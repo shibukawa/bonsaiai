@@ -112,6 +112,19 @@
 
 まだないもの: 作ったあとにそのチップの開発機で全関数を1回ずつ仕上げてみる「確かめ」の段。`.aimodelc` を `AIModel(contentsOf:)` で読む小さなローダーと、`dataflow.graph_v1` を1関数だけ残すやり方で作れる。入れれば `-mark` を自動で打つことになる。
 
+### 5.1 ほかのチップの prebuilt を、そのチップの Mac で確かめてから使わせる (2026-11-29)
+
+`coreai-build` はどのチップ向けにも 1 台の Mac で作れるが、正しく動くかはそのチップでしか分からない (M2 では RTMDet、PP-OCR、DA3 の ViT、MoGe の dense、magenta の temporal の h14g が、仕上がるのに違う答えを出した)。取得元に置いた束はそのチップの Mac が皆使うので、確かめる前に使われないようにする:
+
+1. 作る Mac で `hwnpu-dev models package --packed EXPORT/coreai-ARCH` (取得元に置かない)
+2. `hwnpu-dev prebuild -mark pending -arch ARCH -put -model MODEL EXPORT...` で、印 `pending` を付けて置く。`ok` と `unchecked` のほかの印は落ちた印なので、どの Mac もその部品を使わず端末でコンパイルする
+3. そのチップの Mac で `go run ./tools/coreai/prebuiltcheck` (画像生成とチャットのほかのモデル: 画像と音と音楽)。モデルごとに、名前と署名の識別子を新しくした hwnpud で端末のコンパイルと prebuilt から 1 回ずつ同じ入力で動かし、出力 (標準出力はそのまま、深度と音は cosine 0.999、絵は PSNR 40 dB) と読み込みの時間を比べる。束は取得元から取ってこの Mac でだけ `ok` にして動かす
+4. `-put` で結果を取得元に書く: `ok`、出力が違えば `wrongResults`、2 倍より遅ければ `slowerThanDevice` (モデル全体に)。結果は作業フォルダの `report.md`
+
+部品ごとの切り分け (M2 の DA3 の ViT だけ、MoGe の dense だけ) はしない: 落ちたモデルは全部の部品に印が付く。あとで切り分けて、レシピの決まりに直す
+
+2026-11-29、画像と音と音楽のモデルの h13g と h15g は M2 で作り、`pending` を付けずにそのまま取得元に置いた (利用者の決定: すぐ各チップの Mac で `prebuiltcheck -put` をかけ、落ちたものに印を付ける)。作るときに `coreai-build` が通らなかったものと、tasks がカーネルの外を読むもの (`llirtasks -check`) は、レシピの決まりで端末に任せた: RTMO-s、basic-pitch、magenta の decoder (3 チップとも)、magenta の encoder (h13g)、DA3 の ViT と SigLIP2 の vision (h13g)、PP-OCR の 8 行 × 320 列の認識器 (h13g)
+
 ## 6. 決めたこと (2026-11-26)
 
 1. **`build.json` は束に入れる**。`PackedRoot` の中に置くので `coreai.Bundle` がそのまま入れる。ほかの開発機が前の版の束を取れば、記録も付いてくる。束のバイトは変わるが、鍵 (`ProgramsDigest`) と `Holds` (`.aimodelc` の一覧) は変わらない。束の entry の `revision` が記録の SHA-256 で、記録だけが変わった束 (端末の印) も取得元で置き換わる (2.1節)
