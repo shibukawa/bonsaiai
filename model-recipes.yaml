@@ -649,7 +649,7 @@ models:
       # the depth and temporal transformers in lut8, a lut's values by k-means over the weights' range (the other programs fp16)
       convert: {format: lut8, quant: kmeans-minmax}
       prebuild:
-        - arch: [h14g]
+        - arch: [h13g, h14g, h15g]
           programs: [decoder]
           do: device
           why: "coreai-build crashed (signal: abort trap): Assertion failed: (n < size()), function operator[], file ZinIrMappedData_Impl.h, line 371."
@@ -663,7 +663,7 @@ models:
           do: device
           why: "the h14g prebuilt fails to load on the M2 (Program load failed, bad program image: failedToSpecialize); the fallback in that process ran on the GPU"
           checked: 2026-11-28
-        - arch: [h14g]
+        - arch: [h13g, h14g]
           programs: [encoder]
           do: device
           why: "coreai-build left the program off the Neural Engine (no compiled region): (ANEHostCompiler) Procedure compilation phase failed; MPSGraphANEUtils.mm: ANE compilation failed, full compile on GPU"
@@ -757,6 +757,14 @@ models:
         # dog at 504 x 504 noise (cosine 0.90 against the device's compile), DA3-SMALL's blurred
         # (0.976); with the ViT compiled on the device and the head prebuilt, the same bytes as all
         # compiled on the device. The device compiles a ViT in about 20 s
+        # for the M1 coreai-build's h13g ViT reads past the kernels it loads (llirtasks -check): the
+        # Neural Engine does not end its first call, or the device's finishing service crashes
+        # (docs/known-issues.md 16); it compiles on the device as on the M2
+        - arch: [h13g]
+          programs: [vit]
+          do: device
+          why: "tasks read past the kernel they load in the h13g ViT (llirtasks -check, every size of DA3): the Neural Engine does not end the first call of such a program"
+          checked: 2026-11-29
         - arch: [h14g]
           programs: [vit]
           do: device
@@ -803,6 +811,11 @@ models:
         # the vision encoder's h14g prebuilt gives the same labels as the device's compile on the
         # M2 but loads slower (siglip2-base: 62 s against 18 s, 2026-11-28): nothing gained (the
         # text encoder is left to the device by apple's rule)
+        - arch: [h13g]
+          programs: [vision]
+          do: device
+          why: "tasks read past the kernel they load in the h13g vision encoder (llirtasks -check, base and large): the Neural Engine does not end the first call of such a program"
+          checked: 2026-11-29
         - arch: [h14g]
           programs: [vision]
           do: device
@@ -861,10 +874,10 @@ models:
       code: [internal/pose, internal/onnx]
       convert: {format: fp16}
       prebuild:
-        - arch: [h14g]
+        - arch: [h13g, h14g, h15g]
           programs: [model]
           do: device
-          why: "coreai-build left the program off the Neural Engine (no compiled region): (ANEHostCompiler) Procedure compilation phase failed; MPSGraphANEUtils.mm:403: ANE compilation failed, full compile on GPU"
+          why: "coreai-build left the program off the Neural Engine (no compiled region) for h13g, h14g and h15g: (ANEHostCompiler) Procedure compilation phase failed; MPSGraphANEUtils.mm:403: ANE compilation failed, full compile on GPU"
           checked: 2026-11-28
     amd:
       version: 1
@@ -943,10 +956,10 @@ models:
       code: [internal/notes, internal/onnx]
       convert: {format: fp16}
       prebuild:
-        - arch: [h14g]
+        - arch: [h13g, h14g, h15g]
           programs: [model]
           do: device
-          why: "coreai-build left the program off the Neural Engine (no compiled region): (ANEHostCompiler) Error: kernel width and height should be multiple of 8 for large kernel but are 39 and 3"
+          why: "coreai-build left the program off the Neural Engine (no compiled region) for h13g, h14g and h15g: (ANEHostCompiler) Error: kernel width and height should be multiple of 8 for large kernel but are 39 and 3"
           checked: 2026-11-28
   PP-OCRv6-small:
     apple:
@@ -958,6 +971,12 @@ models:
         # on the M2 the h14g prebuilts found the English line alone of a picture of two lines
         # (score 0.9957), the device's compile both (0.9999, 0.9999); the device compiles them in
         # about 16 s
+        - arch: [h13g]
+          export: "rec-*-8x320x48.coreai"
+          programs: [model]
+          do: device
+          why: "tasks read past the kernel they load in the h13g recognizer of 8 lines of 320 columns (llirtasks -check)"
+          checked: 2026-11-29
         - arch: [h14g]
           programs: [model]
           do: device
