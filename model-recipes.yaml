@@ -789,6 +789,13 @@ models:
         # the dense head from coreai-build's h14g program draws a band across the depth on the M2
         # (moge-2-vits at 700 x 700, PSNR 19 dB against the device's compile); with it compiled on
         # the device and the ViT prebuilt, the same bytes as all compiled on the device
+        # for the M1 coreai-build's h13g ViT reads past the kernels it loads (llirtasks -check), as
+        # DA3's: compiled on the device
+        - arch: [h13g]
+          programs: [vit]
+          do: device
+          why: "tasks read past the kernel they load in the h13g ViT (llirtasks -check, every size of moge-2-vits): the Neural Engine does not end the first call of such a program"
+          checked: 2026-11-29
         - arch: [h14g]
           programs: [dense]
           do: device

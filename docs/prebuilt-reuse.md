@@ -123,7 +123,7 @@
 
 部品ごとの切り分け (M2 の DA3 の ViT だけ、MoGe の dense だけ) はしない: 落ちたモデルは全部の部品に印が付く。あとで切り分けて、レシピの決まりに直す
 
-2026-11-29、画像と音と音楽のモデルの h13g と h15g は M2 で作り、`pending` を付けずにそのまま取得元に置いた (利用者の決定: すぐ各チップの Mac で `prebuiltcheck -put` をかけ、落ちたものに印を付ける)。作るときに `coreai-build` が通らなかったものと、tasks がカーネルの外を読むもの (`llirtasks -check`) は、レシピの決まりで端末に任せた: RTMO-s、basic-pitch、magenta の decoder (3 チップとも)、magenta の encoder (h13g)、DA3 の ViT と SigLIP2 の vision (h13g)、PP-OCR の 8 行 × 320 列の認識器 (h13g)
+2026-11-29、画像と音と音楽のモデルの h13g と h15g は M2 で作り、`pending` を付けずにそのまま取得元に置いた (利用者の決定: すぐ各チップの Mac で `prebuiltcheck -put` をかけ、落ちたものに印を付ける)。作るときに `coreai-build` が通らなかったものと、tasks がカーネルの外を読むもの (`llirtasks -check`) は、レシピの決まりで端末に任せた: RTMO-s、basic-pitch、magenta の decoder (3 チップとも)、magenta の encoder (h13g)、DA3 と MoGe の ViT、SigLIP2 の vision (h13g)、PP-OCR の 8 行 × 320 列の認識器 (h13g)
 
 ## 6. 決めたこと (2026-11-26)
 
