@@ -28,12 +28,21 @@ func TestPrebuiltTaken(t *testing.T) {
 			t.Fatalf("%s: not a model", tc.model)
 		}
 		export := filepath.Join(dir, m.DirName(), "x.coreai")
-		if got := prebuiltTaken(export, tc.arch); got != tc.want {
+		if got := prebuiltTaken(export, "model.part1.aimodel", tc.arch, false); got != tc.want {
 			t.Errorf("%s for %s: %v, want %v", tc.model, tc.arch, got, tc.want)
 		}
 	}
+	// a program its rules leave to the device is not taken, with any too; any takes the others
+	m, _ := Lookup("Qwen3.5-0.8B")
+	export := filepath.Join(dir, m.DirName(), "x.coreai")
+	if prebuiltTaken(export, "q128-last.attn1024.aimodel", "h13g", true) {
+		t.Error("the attention on h13g: taken")
+	}
+	if !prebuiltTaken(export, "model.part1.aimodel", "h14g", true) {
+		t.Error("any on h14g: not taken")
+	}
 	// an export of no model of the definitions takes them
-	if !prebuiltTaken(filepath.Join(dir, "nobody", "x.coreai"), "h13g") {
+	if !prebuiltTaken(filepath.Join(dir, "nobody", "x.coreai"), "model.aimodel", "h13g", false) {
 		t.Error("an export of no model: not taken")
 	}
 }

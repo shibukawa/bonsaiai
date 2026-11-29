@@ -50,9 +50,11 @@
 #   models      MODEL (a model of models.yaml): {apple: ..., amd: ...}. apple as above, its rules
 #               after those of apple. A build that fails on a program no rule names stops, and
 #               says the rule that would leave it to the device. A model's apple also has:
-#     prebuilt  true: its exports' programs are prebuilt for archs when the build names no
-#               architecture (hwnpu-dev models package MODEL, hwnpu-dev prebuild EXPORT) and
-#               put in the sources, where a Mac of the chip takes them at its first run. The
+#     prebuilt  true: its exports' programs are prebuilt for archs when asked with no
+#               architecture named (hwnpu-dev models package --prebuilt MODEL, hwnpu-dev
+#               prebuild EXPORT: opt-in since 2026-11-29, the Macs' compiles preferred until
+#               coreai-build's programs stop computing wrong on some chips) and put in the
+#               sources, where a Mac of the chip takes them at its first run. The
 #               image generators, whose programs the device compiles in minutes to hours, and
 #               chat models checked on the M1 (Qwen3.5-0.8B, 2B and 4B, LFM3-1.7B, VL, Audio and Omni: their archs h13g
 #               alone). A small model's programs may load slower from prebuilt programs than the
@@ -149,6 +151,15 @@ apple:
       do: device
       why: "the attention a kv head at a time (paged.Heads) from coreai-build's h15g program: the second kv head's sum of exps 6 times too large and its output about 0 on the M3; right compiled on the device (Qwen3.5-0.8B, prebuilt against device and Core AI's CPU on the same inputs)"
       checked: 2026-11-27
+    # the same suspected on the M2: Qwen3.5-4B answered garbled text from the h14g prebuilts (the
+    # attention's among them, as there was no rule for h14g) and right compiled on the device
+    # (2026-11-29, the user). Left to the device as on h13g and h15g; whether the parts alone are
+    # right from h14g is to be run again (HWNPU_COREAI_PREBUILT=any keeps this rule)
+    - arch: [h14g]
+      programs: ["*.attn*"]
+      do: device
+      why: "M2: Qwen3.5-4B's answers garbled from the h14g prebuilts, the attention among them; right compiled on the device. The attention a kv head at a time is wrong from h13g and h15g programs (docs/known-issues.md 19)"
+      checked: 2026-11-29
     - arch: [h13g, h13c, h13d, h13s, h14g, h14c, h14d, h14s]
       programs: ["text", "text_*"]
       do: device
@@ -423,15 +434,6 @@ models:
       # peak of the device's compiler. The other chips' programs are not checked yet
       prebuilt: true
       archs: [h13g]
-      prebuild:
-        # on an M2 a run from the h14g prebuilts (version 4's export, HWNPU_COREAI_PREBUILT=any) failed
-        # and the device's compile of the same export ran (2026-11-29, the user). Which program failed
-        # is not known yet: the whole model is left to the device there until it is
-        - arch: [h14g]
-          programs: ["*"]
-          do: device
-          why: "M2: a run from the h14g prebuilts of version 4's export failed, the device's compile of it ran (the program not known yet)"
-          checked: 2026-11-29
       code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, internal/llm/paged, internal/chat/model.go, internal/llm/qwen35, "!internal/llm/qwen35/replay.go"]
     amd:
       # 3: tokenizer_config.json removed (the binary tokenizer holds what hwnpu reads of it)

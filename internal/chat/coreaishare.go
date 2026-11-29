@@ -182,15 +182,15 @@ func init() {
 	coreai.PrebuiltTaken = prebuiltTaken
 }
 
-// takenPrebuilt holds prebuiltTaken's answers, by export and architecture.
+// takenPrebuilt holds prebuiltTaken's answers, by export, program, architecture and any.
 var takenPrebuilt sync.Map
 
-// prebuiltTaken reports whether a run takes the prebuilt programs of the export for arch
-// (coreai.PrebuiltTaken): its model's recipe has apple.prebuilt and arch among its archs. The
-// model is its entry.json's, else the one whose directory holds it; an export of no model
-// takes them.
-func prebuiltTaken(export, arch string) bool {
-	key := export + "\x00" + arch
+// prebuiltTaken reports whether a run takes the prebuilt program of the export for arch
+// (coreai.PrebuiltTaken): its model's recipe has apple.prebuilt and arch among its archs (or
+// any), and no rule of it leaves the program to the device on arch. The model is its
+// entry.json's, else the one whose directory holds it; an export of no model takes them.
+func prebuiltTaken(export, program, arch string, any bool) bool {
+	key := fmt.Sprint(export, "\x00", program, "\x00", arch, "\x00", any)
 	if v, ok := takenPrebuilt.Load(key); ok {
 		return v.(bool)
 	}
@@ -205,7 +205,10 @@ func prebuiltTaken(export, arch string) bool {
 	}
 	if f, err := recipe.Builtin(); ok && err == nil {
 		a := f.AppleOf(cmp.Or(m.Recipe, m.Name))
-		taken = a.Prebuilt && slices.Contains(a.Archs, arch)
+		taken = any || a.Prebuilt && slices.Contains(a.Archs, arch)
+		if _, left := a.Left(filepath.Base(export), program, arch); taken && program != "" && left {
+			taken = false
+		}
 	}
 	takenPrebuilt.Store(key, taken)
 	return taken

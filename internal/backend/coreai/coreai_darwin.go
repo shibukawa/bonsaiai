@@ -362,7 +362,7 @@ func fetchPrebuilt(ctx context.Context, dir string) {
 		return
 	}
 	arch := Arch()
-	if arch == "" || !prebuiltAny() && PrebuiltTaken != nil && !PrebuiltTaken(export, arch) {
+	if arch == "" || PrebuiltTaken != nil && !PrebuiltTaken(export, "", arch, prebuiltAny()) {
 		return
 	}
 	once, _ := fetchedPrebuilt.LoadOrStore(export+"\x00"+arch, new(sync.Once))

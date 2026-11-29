@@ -165,25 +165,27 @@ func LeftToDevice(dir string) bool {
 // model and chip there are, also those its recipe does not prebuild (PrebuiltTaken).
 const PrebuiltEnv = "HWNPU_COREAI_PREBUILT"
 
-// PrebuiltTaken, when set (internal/chat), reports whether a run takes the prebuilt programs of
-// the export for arch: its model's recipe prebuilds them for it (model-recipes.yaml
-// apple.prebuilt and archs). Another chip's, or a model's left to the device, may be in the
-// sources all the same (made to measure them: Qwen3-0.6B's h13g programs loaded in 5 min 23 s
-// against 36 s compiled on the M1, 2026-11-28), and are not taken. PrebuiltEnv=any takes them
-// whatever the recipe says, to check a chip's before its recipe names it.
-var PrebuiltTaken func(export, arch string) bool
+// PrebuiltTaken, when set (internal/chat), reports whether a run takes the prebuilt program of
+// the export for arch (program: its name, as model.part1.aimodel; "" for the export's as a
+// whole, before they are fetched). It takes them when the model's recipe prebuilds them for
+// arch (model-recipes.yaml apple.prebuilt and archs), or when any (PrebuiltEnv=any, to check a
+// chip's before its recipe names it), and never a program its rules leave to the device on
+// arch (do: device): another chip's, a model's left to the device or a program known to compute
+// wrong from its prebuilt may be in the sources all the same (made to measure them: Qwen3-0.6B's
+// h13g programs loaded in 5 min 16 s against 31 s compiled on the M1, 2026-11-28).
+var PrebuiltTaken func(export, program, arch string, any bool) bool
 
-// prebuiltAny is whether PrebuiltEnv takes every prebuilt program there is (any).
+// prebuiltAny is whether PrebuiltEnv takes the prebuilt programs of every model and chip (any).
 func prebuiltAny() bool { return strings.EqualFold(strings.TrimSpace(os.Getenv(PrebuiltEnv)), "any") }
 
-// prebuiltTaken is whether the prebuilt programs for arch of the export holding the asset at dir
-// are taken (PrebuiltTaken); those of an asset of no export are.
+// prebuiltTaken is whether the prebuilt program for arch of the asset at dir is taken
+// (PrebuiltTaken); one of an asset of no export is.
 func prebuiltTaken(dir, arch string) bool {
-	if prebuiltAny() || PrebuiltTaken == nil {
+	if PrebuiltTaken == nil {
 		return true
 	}
 	export, ok := ExportOf(dir)
-	return !ok || PrebuiltTaken(export, arch)
+	return !ok || PrebuiltTaken(export, filepath.Base(filepath.Clean(dir)), arch, prebuiltAny())
 }
 
 // NothingToPrebuild reports whether every program under export is LeftToDevice (FLUX.2 klein's
