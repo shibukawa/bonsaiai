@@ -975,6 +975,11 @@ def main(argv=None) -> int:
                          "4, at most 56; Qwen3.6: at most its 256; LFM2-MoE: 8 to its 32; Ling: 8 to its 256), the experts in "
                          "experts.bin and copied into a place when chosen (hwnpu's pool.go): GPTOSS_EXPERT_PLACES, "
                          "iron_qwen35.POOL, iron_lfm2moe.POOL, iron_bailing.POOL")
+    ap.add_argument("--shared-places", action="store_true",
+                    help="bailing: every MoE layer's places one set of tables (a prompt-only text encoder: no decode "
+                         "step; --expert-places from 4): iron_bailing.SHARED_TABLES")
+    ap.add_argument("--attn-o", choices=("q8", "q4", "bf16"), default=None,
+                    help="bailing with --q4: o_proj's format where not --attn's")
     ap.add_argument("--host-route", action="store_true",
                     help="gpt-oss: the decode step's routing on the host (always for 128 experts): GPTOSS_HOST_ROUTE")
     ap.add_argument("--scan-window", action="store_true",
@@ -991,6 +996,8 @@ def main(argv=None) -> int:
 
     if a.expert_places is not None and not (a.model == "gptoss" or (a.model in ("qwen35moe", "lfm2moe", "bailing") and a.q4)):
         raise SystemExit("--expert-places: gptoss, or qwen35moe, lfm2moe or bailing with --q4")
+    if (a.shared_places or a.attn_o) and not (a.model == "bailing" and a.q4):
+        raise SystemExit("--shared-places, --attn-o: bailing with --q4")
     if a.host_route and a.model != "gptoss":
         raise SystemExit("--host-route: gptoss")
     if a.model.startswith("gemma4") and not a.device_ple:
@@ -1022,7 +1029,8 @@ def main(argv=None) -> int:
     elif a.model == "bailing" and a.q4:
         import iron_bailing
 
-        iron_bailing.install(attn=a.attn, mlp=a.mlp, head=a.head, places=a.expert_places or 0, out=a.out)
+        iron_bailing.install(attn=a.attn, mlp=a.mlp, head=a.head, places=a.expert_places or 0, out=a.out,
+                             shared_places=a.shared_places, attn_o=a.attn_o)
     elif (a.model.startswith("lfm3") or a.model.startswith("d1")) and a.q4:
         import iron_lfm3
 

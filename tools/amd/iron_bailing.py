@@ -111,18 +111,27 @@ HEADLESS_ROWS = 512
 # tables) and hwnpu copies an expert into a place when it is chosen (pool.go).
 POOL = dict(out=None, places=0, layers={})
 
+# With shared places (install's shared_places): the one set of tables every MoE layer reads, P
+# places and no shared expert of its own (the shared expert is each layer's expert number
+# num_experts in experts.bin, copied in as the others are). A prompt chunk runs a layer at a time,
+# so a layer needs places for a pass's slots alone: the places are 19 times fewer, and the decode
+# step (whose operator reads the shared expert as the tables' last) is not run.
+SHARED_TABLES: dict = {}
+
 # Whether the head is HEADLESS_ROWS zero rows (install's headless).
 HEAD = dict(headless=True)
 
 
 def install(attn: str = "q4", mlp: str = "q4", head: str = "q4", places: int = 0, out=None,
-            headless: bool = True, hidden=HIDDEN) -> None:
+            headless: bool = True, hidden=HIDDEN, shared_places: bool = False, attn_o: str | None = None) -> None:
     """Build Ling with its projections in these formats ("q4", "q6", "q8" or "bf16"), F.linear
     running iron_q4's on them, the token embeddings on the host.
 
     ``places``: the places of a MoE layer's experts' tables, 0 for one an expert (at least a
     decode step's TOP); ``out`` the export's directory (experts.bin); ``headless`` a head of zero
-    rows (``head`` then unused); ``hidden`` the hidden states a prompt chunk writes out."""
+    rows (``head`` then unused); ``hidden`` the hidden states a prompt chunk writes out;
+    ``shared_places`` every MoE layer's places one set of tables (SHARED_TABLES: at least a pass's
+    GATHER_SLOTS places, no decode step); ``attn_o`` o_proj's format where not ``attn``'s."""
     import iron_hostple
     import iron_q4
     from iron.common.image import packaging
@@ -133,11 +142,14 @@ def install(attn: str = "q4", mlp: str = "q4", head: str = "q4", places: int = 0
             raise ValueError(f"{part} in {fmt}: q4, q6, q8 or bf16")
     if places and out is None:
         raise ValueError("places: out names the export's directory for experts.bin")
-    if places and places < max(TOP, GATHER_SLOTS):
-        raise ValueError(f"places: {places}, fewer than a decode step's {TOP} experts")
+    if shared_places and not places:
+        raise ValueError("shared_places: with places")
+    if places and places < (GATHER_SLOTS if shared_places else max(TOP, GATHER_SLOTS)):
+        raise ValueError(f"places: {places}, fewer than a pass's experts")
     iron_q4.install_linear()
-    QUANT.update(attn=attn, mlp=mlp, head=head)
-    POOL.update(out=out, places=int(places or 0), layers={})
+    QUANT.update(attn=attn, mlp=mlp, head=head, attn_o=attn_o or attn)
+    POOL.update(out=out, places=int(places or 0), layers={}, shared=bool(shared_places))
+    SHARED_TABLES.clear()
     HEAD.update(headless=bool(headless))
     HIDDEN = tuple(int(i) for i in hidden)
     packaging.SCRATCHPAD_WORDS = min(packaging.SCRATCHPAD_WORDS, SCRATCHPAD_WORDS, iron_hostple.SCRATCHPAD_WORDS)
@@ -390,7 +402,16 @@ class SparseMoe(iron.Graph):
         self.down_bytes = dn_t.nbytes // (N + 1)
         self.gu_rows, self.down_rows = gu_t.shape[0] // (N + 1), dn_t.shape[0] // (N + 1)
         P = self.places = POOL["places"] or N
-        if P < N:  # the places zeros (hwnpu fills them), then the shared expert; every expert's in experts.bin
+        if POOL.get("shared"):  # every expert and the shared one in experts.bin; one set of tables
+            gb, db = gu_t.reshape(-1).view(np.uint8), dn_t.reshape(-1).view(np.uint8)
+            self.write_pool(gb, db)
+            if not SHARED_TABLES:
+                t = iron.Graph()
+                t.gu = iron.param(np.zeros((P * self.gu_rows,) + gu_t.shape[1:], gu_t.dtype))
+                t.down = iron.param(np.zeros((P * self.down_rows,) + dn_t.shape[1:], dn_t.dtype))
+                SHARED_TABLES.update(tables=t, layer=self.index)
+            self.tables = SHARED_TABLES["tables"]
+        elif P < N:  # the places zeros (hwnpu fills them), then the shared expert; every expert's in experts.bin
             gb, db = gu_t.reshape(-1).view(np.uint8), dn_t.reshape(-1).view(np.uint8)
             self.write_pool(gb[: N * self.gu_bytes], db[: N * self.down_bytes])
             g = np.zeros(((P + 1) * self.gu_bytes,), np.uint8)
@@ -400,8 +421,10 @@ class SparseMoe(iron.Graph):
             gu_t, dn_t = g.reshape(-1, gu_t.shape[-1]), d.reshape(-1, dn_t.shape[-1])
         elif P != N:
             raise SystemExit(f"--expert-places {P}: more places than the {N} experts")
-        self.gu = iron.param(gu_t)
-        self.down = iron.param(dn_t)
+        if not POOL.get("shared"):
+            self.tables = iron.Graph()
+            self.tables.gu = iron.param(gu_t)
+            self.tables.down = iron.param(dn_t)
         # the text router's logits, padded to a whole column block
         rows = -(-N // 64) * 64
         router = np.zeros((rows, E), bfloat16)
@@ -443,8 +466,8 @@ class SparseMoe(iron.Graph):
         iron.on_host(lambda: None)  # command B: the experts, at the offsets the image holds
         e = call.experts[self.index]
         EX = iron_moeprobe.experts_operator()
-        y = EX.step(self.gu, self.down, hn.reshape(E), w, h.reshape(E), grows=self.gu.shape[0],
-                    drows=self.down.shape[0], K=E, NE=I, N=E, picked=self.index,
+        y = EX.step(self.tables.gu, self.tables.down, hn.reshape(E), w, h.reshape(E), grows=self.tables.gu.shape[0],
+                    drows=self.tables.down.shape[0], K=E, NE=I, N=E, picked=self.index,
                     **{f"e{i}": e[i] * self.gu_bytes for i in range(len(e))},
                     **{f"d{i}": e[i] * self.down_bytes for i in range(len(e))})
         iron.on_host(lambda: None)
@@ -464,13 +487,13 @@ class SparseMoe(iron.Graph):
         P = Precision.MEDIUM
         es = call.mslots
         xs = [moe.gx[j * R : (j + 1) * R] for j in range(len(es))]
-        wg, wu = ([DG.step(self.gu, fmt="q4", K=E, parity=p, blocks=self.gu_rows // 2, trows=self.gu.shape[0],
+        wg, wu = ([DG.step(self.tables.gu, fmt="q4", K=E, parity=p, blocks=self.gu_rows // 2, trows=self.tables.gu.shape[0],
                            at=e * self.gu_bytes) for e in es] for p in (0, 1))
         g = [linear(x, w, precision=P) for x, w in zip(xs, wg)]
         u = [linear(x, w, precision=P) for x, w in zip(xs, wu)]
         g = [F.silu(v) for v in g]
         a = [v * w for v, w in zip(g, u)]
-        wd = [DD.step(self.down, fmt="q4", K=I, blocks=self.down_rows, trows=self.down.shape[0],
+        wd = [DD.step(self.tables.down, fmt="q4", K=I, blocks=self.down_rows, trows=self.tables.down.shape[0],
                       at=e * self.down_bytes) for e in es]
         y = [linear(v, w, precision=P) for v, w in zip(a, wd)]
         # a Copy into the slot's rows: the GEMM writing the state's view hung the next chunk
@@ -512,7 +535,8 @@ def _hwnpu_route(moe: SparseMoe, C: int) -> dict:
     """The routing a host step of moe's layer takes (hwnpu's sigmoid router with groups)."""
     return dict(layer=moe.index, experts=moe.n, top=TOP, tokens=C, score="sigmoid",
                 bias=iron_lfm2moe._bias16(moe._bias), scale=float(moe.scale), groups=int(moe.groups),
-                group_top=int(moe.group_top), eps=EPS, shared=int(moe.places))
+                group_top=int(moe.group_top), eps=EPS,
+                **(dict(shared_expert=True) if POOL.get("shared") else dict(shared=int(moe.places))))
 
 
 class MoEGatherHost:
@@ -722,9 +746,14 @@ class Bailing(CausalLM):
         if sorted(POOL["layers"]) != moe:
             raise SystemExit(f"experts.bin holds layers {sorted(POOL['layers'])} of {moe}")
         none = dict(gu="", dn="", offset=0, gu_bytes=0, dn_bytes=0)
+        if POOL.get("shared"):  # every layer the one set of tables (named where first held)
+            t = SHARED_TABLES["layer"]
+            return dict(file="experts.bin", experts=int(c.num_experts) + 1, places=int(POOL["places"]), shared_places=True,
+                        layers=[dict(gu=f"model.layers.{t}.mlp.tables.gu", dn=f"model.layers.{t}.mlp.tables.down",
+                                     **POOL["layers"][l]) if l in POOL["layers"] else none for l in range(c.num_hidden_layers)])
         return dict(file="experts.bin", experts=int(c.num_experts), places=int(POOL["places"]),
-                    layers=[dict(gu=f"model.layers.{l}.mlp.gu", dn=f"model.layers.{l}.mlp.down", **POOL["layers"][l])
-                            if l in POOL["layers"] else none for l in range(c.num_hidden_layers)])
+                    layers=[dict(gu=f"model.layers.{l}.mlp.tables.gu", dn=f"model.layers.{l}.mlp.tables.down",
+                                 **POOL["layers"][l]) if l in POOL["layers"] else none for l in range(c.num_hidden_layers)])
 
     def program_rows(self, kernels) -> list:
         """Fill each MoE layer's MoERouteGroups program from the decode step's commands
@@ -766,8 +795,8 @@ class Bailing(CausalLM):
 
         for layer in self.layers:
             a = layer.self_attn
-            for lin in (a.qkv, a.o_proj):
-                q(lin, fmts["attn"])
+            q(a.qkv, fmts["attn"])
+            q(a.o_proj, fmts.get("attn_o") or fmts["attn"])
             if isinstance(layer.mlp, SparseMoe):
                 continue
             mlp = layer.mlp

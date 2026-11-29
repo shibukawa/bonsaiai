@@ -601,6 +601,9 @@ func (m *Model) Step(ctx context.Context, token int32, position int) ([]float32,
 	if position < 0 || position >= m.Manifest.Config.MaxSeqLen {
 		return nil, fmt.Errorf("iron: position %d outside the cache of %d", position, m.Manifest.Config.MaxSeqLen)
 	}
+	if m.pool != nil && m.pool.man.SharedPlaces {
+		return nil, errors.New("iron: the export's experts share their places between layers (a prompt-only text encoder): no decode step")
+	}
 	v := m.decode
 	values, err := m.complete(v, callValues(token, position, 0, 1))
 	if err != nil {

@@ -56,6 +56,9 @@ type HostStep struct {
 	GroupTop int     `json:"group_top,omitempty"`
 	Eps      float32 `json:"eps,omitempty"`
 	Shared   int     `json:"shared,omitempty"`
+	// SharedExpert: the shared expert is the pool's expert number Experts (ExpertsPool.Experts
+	// counts it), copied into a place as the others are (shared places)
+	SharedExpert bool `json:"shared_expert,omitempty"`
 	// moe_rows_plan (LFM2-MoE's, iron_lfm2moe's MoERowsHost), ahead of the command that runs a
 	// prompt chunk's experts a row at a time: a chunk of up to RowMax rows takes that form
 	// (moeRowsPlan), the command run once for every RowTokens rows with the rows' indices in the
@@ -736,9 +739,15 @@ func (m *Model) moeGatherPlan(v *version, h *HostStep, n int) (*moeGather, error
 	g.slots, g.at = gatherSlots(ids, h.Experts, top, h.SlotRows)
 	rows := n * top
 	g.shared = -1
-	if h.Shared > 0 {
+	if h.Shared > 0 || h.SharedExpert {
 		g.shared = rows
+		at := len(g.slots)
 		g.slots = sharedSlots(g.slots, rows, n, h.SlotRows)
+		if h.SharedExpert { // a pool's expert, placed as the others
+			for i := at; i < len(g.slots); i++ {
+				g.slots[i].expert = h.Experts
+			}
+		}
 		rows += n
 	}
 	g.ys = make([]byte, 2*rows*K)
