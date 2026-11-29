@@ -423,6 +423,15 @@ models:
       # peak of the device's compiler. The other chips' programs are not checked yet
       prebuilt: true
       archs: [h13g]
+      prebuild:
+        # on an M2 a run from the h14g prebuilts (version 4's export, HWNPU_COREAI_PREBUILT=any) failed
+        # and the device's compile of the same export ran (2026-11-29, the user). Which program failed
+        # is not known yet: the whole model is left to the device there until it is
+        - arch: [h14g]
+          programs: ["*"]
+          do: device
+          why: "M2: a run from the h14g prebuilts of version 4's export failed, the device's compile of it ran (the program not known yet)"
+          checked: 2026-11-29
       code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, internal/llm/paged, internal/chat/model.go, internal/llm/qwen35, "!internal/llm/qwen35/replay.go"]
     amd:
       # 3: tokenizer_config.json removed (the binary tokenizer holds what hwnpu reads of it)
