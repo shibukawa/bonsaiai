@@ -49,6 +49,8 @@ type AgentCmd struct {
 	SearchFirst bool     `help:"Search before the model answers each task, with a query it writes for the task, so that the facts are in front of it (search must be among --tools)."`
 	System      string   `type:"existingfile" placeholder:"FILE" help:"A file whose text replaces the opening of the system prompt."`
 	Yes         bool     `short:"y" help:"Run commands and change files without asking."`
+	Unconfined  bool     `help:"Let commands write outside the working directory. Without it a command that deletes, moves or writes a file outside it (rm -rf /tmp, > ~/f) is not run, even with --yes, and on Linux every command runs confined to the directory, a TMPDIR of its own and the Go caches (Landlock)."`
+	Writable    string   `placeholder:"PATHS" help:"More paths confined commands may write beneath, comma separated (a package manager's cache)."`
 	Allow       string   `placeholder:"PATTERNS" help:"Commands that run without asking, comma separated, with * for any text, e.g. \"go *,ls*,cat *\" (each part of a command joined with && or ; must match)."`
 	Keep        bool     `name:"keep-thinking" help:"Keep the thinking of earlier rounds of a task in the conversation (costs context)."`
 	Steps       int      `default:"30" help:"Most rounds of one task."`
@@ -128,6 +130,7 @@ func (c *AgentCmd) Run(ctx context.Context, stop context.CancelFunc) error {
 		Think: c.think(e), KeepThinking: c.Keep, ThinkBudget: budget, Sampling: c.sampling(),
 		MaxTokens: c.N, Reserve: c.N, Steps: c.Steps, Dump: c.Dump, Log: os.Stderr,
 		Search: searcher, SearchFirst: c.SearchFirst, AllowList: split(c.Allow),
+		Unconfined: c.Unconfined, Writable: split(c.Writable),
 	}
 	switch {
 	case c.Yes:
@@ -147,6 +150,14 @@ func (c *AgentCmd) Run(ctx context.Context, stop context.CancelFunc) error {
 	}
 	if n, err := s.Count(context.Background()); err == nil {
 		fmt.Fprintf(logw(), "%s, context %d tokens, %d for the system prompt and the tools\n", e.Name(), e.Context(), n)
+	}
+	switch {
+	case c.Unconfined:
+		fmt.Fprintf(logw(), "commands may write anywhere (--unconfined)\n")
+	case coding.Sandboxed():
+		fmt.Fprintf(logw(), "commands write in %s alone (Landlock)\n", work)
+	default:
+		fmt.Fprintf(logw(), "commands that name files outside %s to change are not run (no sandbox on this system)\n", work)
 	}
 	if task := strings.TrimSpace(strings.Join(c.Task, " ")); task != "" {
 		return runTask(s, task)

@@ -90,6 +90,13 @@ type Config struct {
 	// AllowList are patterns of commands that run without asking Allow, such as "go *" or
 	// "ls*" (see Allowed).
 	AllowList []string
+	// Unconfined lets commands write outside the working directory. By default a command that
+	// names a file outside it to delete, move or write (rm /tmp/x, > ~/f) is not run, whatever
+	// Allow says, and on Linux with Landlock every command runs confined: it writes beneath the
+	// working directory, a TMPDIR of its own, the Go caches and Writable alone (Sandboxed).
+	Unconfined bool
+	// Writable are more paths confined commands may write beneath (a package manager's cache).
+	Writable []string
 	// Dump is a directory where each request is written as JSON ("" for none).
 	Dump string
 	// Log receives warnings (nil for none).
