@@ -319,14 +319,19 @@ func (p *Pipeline) Decode(ctx context.Context, lat []float32, w, h int) ([]float
 	return y, nil
 }
 
-// Picture is the RGB of Decode's image (4 x h x w in [-1, 1]); its alpha is left out.
+// Picture is Decode's image (4 x h x w in [-1, 1]) as RGBA, its alpha the fourth channel as Ming
+// draws it (transparent backgrounds when the prompt asks for them; a picture of an opaque scene
+// is 0.94 to 1 there); image.RGBA holds the colors premultiplied by it.
 func Picture(rgba []float32, w, h int) *image.RGBA {
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
-	px := func(v float32) uint8 { return uint8(math.Round(float64((v + 1) * 127.5))) }
+	n := w * h
+	unit := func(v float32) float64 { return max(0, min(1, float64(v+1)/2)) }
 	for y := range h {
 		for x := range w {
 			i := y*w + x
-			img.SetRGBA(x, y, color.RGBA{px(rgba[i]), px(rgba[w*h+i]), px(rgba[2*w*h+i]), 255})
+			a := unit(rgba[3*n+i])
+			px := func(c int) uint8 { return uint8(math.Round(255 * unit(rgba[c*n+i]) * a)) }
+			img.SetRGBA(x, y, color.RGBA{px(0), px(1), px(2), uint8(math.Round(255 * a))})
 		}
 	}
 	return img
