@@ -13,3 +13,6 @@ func makeRaw(int) (func(), error) { return nil, errors.New("console: no raw mode
 func columns(*os.File) int { return 80 }
 
 func size(*os.File) (cols, rows int) { return 0, 0 }
+
+// tty is true here: Terminal goes by the file's mode alone.
+func tty(*os.File) bool { return true }

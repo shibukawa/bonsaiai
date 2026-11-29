@@ -79,11 +79,12 @@ func (c ModelsList) Run(ctx context.Context, app *ai.App) error {
 // prepareFlags are what download and prepare share.
 type prepareFlags struct {
 	AcceptLicense bool `name:"accept-license" help:"Accept the licenses that ask to be accepted before their models are downloaded (they are shown; without this, a terminal is asked)."`
+	Yes           bool `short:"y" help:"Go on without asking: the sizes to download and on the disk are shown first, and a terminal is asked whether to go on."`
 	Quiet         bool `short:"q" help:"Only the stages, not the lines of the downloads and conversions."`
 }
 
 func (f prepareFlags) options() cli.PrepareOptions {
-	return cli.PrepareOptions{AcceptLicenses: f.AcceptLicense, Quiet: f.Quiet}
+	return cli.PrepareOptions{AcceptLicenses: f.AcceptLicense, Yes: f.Yes, Quiet: f.Quiet}
 }
 
 // ModelsDownload is models download (cli.Download).

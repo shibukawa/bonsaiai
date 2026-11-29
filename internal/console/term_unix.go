@@ -51,3 +51,10 @@ func ioctl(fd int, req uintptr, arg unsafe.Pointer) error {
 	}
 	return nil
 }
+
+// tty reports whether f is a terminal, not some other character device (/dev/null): it has
+// the termios of one.
+func tty(f *os.File) bool {
+	var t syscall.Termios
+	return ioctl(int(f.Fd()), ioctlGetTermios, unsafe.Pointer(&t)) == nil
+}

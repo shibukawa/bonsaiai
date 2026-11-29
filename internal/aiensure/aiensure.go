@@ -12,8 +12,10 @@ import (
 	"io"
 	"os"
 	"strings"
+	"text/tabwriter"
 
 	"github.com/shibukawa/hwnpu/ai"
+	"github.com/shibukawa/hwnpu/internal/cache"
 	"github.com/shibukawa/hwnpu/internal/console"
 )
 
@@ -61,6 +63,60 @@ func Ensure(ctx context.Context, app *ai.App, o Options) error {
 		return err
 	}
 	return p.Run(ctx, nil)
+}
+
+// ErrDeclined is Confirm's error when the user does not want the models downloaded.
+var ErrDeclined = errors.New("nothing was downloaded: declined")
+
+// Confirm shows what making the plan's models that are not here ready takes (Plan.Need): each
+// model's download and disk, what they come to, and the free disk that needs at once. Then it
+// asks whether to go on, when in is a terminal and yes is false: ErrDeclined unless the answer
+// is yes. Off a terminal (a script) it only shows them. It shows and asks nothing when every
+// model is here.
+func Confirm(p *ai.Plan, yes bool, in *os.File, out io.Writer) error {
+	n := p.Need()
+	if len(n.Models) == 0 {
+		return nil
+	}
+	fmt.Fprintln(out, "Not here yet:")
+	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	seen := map[string]bool{}
+	for _, it := range p.Items {
+		if it.Ready || seen[it.Model] {
+			continue
+		}
+		seen[it.Model] = true
+		fmt.Fprintf(tw, "  %s\t%s\t%s\n", it.Model, sizeOr(it.Download, "to download", "no download"), sizeOr(it.Disk, "on the disk", "disk not known"))
+	}
+	tw.Flush()
+	switch {
+	case n.DownloadBytes > 0:
+		fmt.Fprintf(out, "About %s to download, %s kept on the disk; about %s of the disk free needed while they are made ready.\n",
+			cache.FormatSize(n.DownloadBytes), cache.FormatSize(n.DiskBytes), cache.FormatSize(n.FreeBytes))
+	case n.DiskBytes > 0:
+		fmt.Fprintf(out, "Nothing to download; about %s of the disk free needed to make them ready.\n", cache.FormatSize(n.FreeBytes))
+	}
+	if yes || !console.Terminal(in) {
+		return nil
+	}
+	what := "Download them?"
+	if n.DownloadBytes == 0 {
+		what = "Make them ready?"
+	}
+	fmt.Fprint(out, what+" [y/N] ")
+	line, _ := bufio.NewReader(in).ReadString('\n')
+	if a := strings.ToLower(strings.TrimSpace(line)); a != "y" && a != "yes" {
+		return ErrDeclined
+	}
+	return nil
+}
+
+// sizeOr is "about N what", or none when n is not known.
+func sizeOr(n int64, what, none string) string {
+	if n <= 0 {
+		return none
+	}
+	return "about " + cache.FormatSize(n) + " " + what
 }
 
 // Licenses shows the licenses of the models to download that ask to be accepted, and accepts
