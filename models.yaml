@@ -1120,6 +1120,9 @@ models:
     tag: 0.2-design
     kind: image
     from: hf:inclusionAI/Ming-Image-0.2-Design@3538f4c311cf8f5256d631ddb7f47793f741aa2e
+    exports:
+      amd-xdna2:
+        ming-image-0.2-design.amd-npu2: v1 sha256:13634a8f05972ad18884a10ed3806d5e00c44680a21485c8b1d5ff1feee49711
     license: {id: mit, url: "https://huggingface.co/inclusionAI/Ming-Image-0.2-Design", class: open}
     sha256:
       mllm/model-00001-of-00007.safetensors: 7cf3d5e41fb13a949e86608409ca1189750aa707c1d15629be96230d676547fb
@@ -1155,6 +1158,9 @@ models:
           "3:2": 1248x832
           "4:3": 1168x880
           "16:9": 1360x752
+    # AMD: the export for the NPU as the sources hold it (packed, files.tar.zst), unpacked here
+    bytes: {amd: 15.65e9}
+    disk: {amd: 17.76e9}
     about: "Ming-Image-0.2-Design (inclusionAI: a 6.15B DiT of Z-Image's shape, its 16B mixture-of-experts language model Ling reads the prompt, a Qwen-Image VAE with alpha): 11 steps without guidance, text to image on AMD's NPU (about 2 min at 1024 x 1024, 54 s at 512 x 512), its text encoder's experts in 4 bits read from disk as chosen; MIT"
   DA3MONO-LARGE:
     family: da3
