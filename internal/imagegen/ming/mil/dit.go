@@ -118,6 +118,17 @@ const ModsPerBlock = 4
 // HeadChunk is the queries the attention takes at a time, a head at a time.
 const HeadChunk = 1024
 
+// headChunk is the queries the attention of rows takes at a time: HeadChunk, or half the rows (a
+// multiple of 64) when they are more than one chunk and less than two, as FLUX.2 klein's (512 x
+// 512's 1536 rows as 1024 and 512 queries left coreai-build's h15g program unloadable,
+// docs/known-issues.md 12).
+func headChunk(rows int) int {
+	if rows > HeadChunk && rows < 2*HeadChunk {
+		return (rows/2 + 63) / 64 * 64
+	}
+	return HeadChunk
+}
+
 type ditGraph struct {
 	*graph
 	c        Dit
@@ -162,7 +173,7 @@ func (d *ditGraph) attention(p string, h *mlpackage.Var, lo, capAt int) *mlpacka
 	q := head("to_q", "norm_q", float32(1/math.Sqrt(float64(D))))
 	k := head("to_k", "norm_k", 1)
 	v := head("to_v", "", 1)
-	o := milpart.HeadOptions{Chunk: HeadChunk, DivideParts: true}
+	o := milpart.HeadOptions{Chunk: headChunk(n), DivideParts: true}
 	if capAt >= 0 {
 		o.Split, o.Bias = capAt, d.kbias
 	}

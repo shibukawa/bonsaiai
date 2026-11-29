@@ -1124,6 +1124,51 @@ models:
     # instead (20.3 GB; not its single-file copy of the DiT nor its fp8 and nvfp4 variants)
     bytes: {amd: 13.76e9, apple: 9.37e9}
     about: "FLUX.3 klein (a 5.5B DiT with each stream's mode blocks then single blocks, Qwen3-VL-4B reads the prompt, the FLUX.2 VAE): 16 flow-map steps without guidance, text to image on AMD's NPU (about 1 min 45 s at 1024 x 1024, 32 s at 512 x 512) and Apple's Neural Engine (lut8 tables fitted to the activations; about 2 min at 1024 x 1024 on an M3); FLUX Kommunity License (not commercial)"
+  Ming-Image-0.2-Design:
+    family: ming-image
+    tag: "0.2"
+    kind: image
+    from: hf:inclusionAI/Ming-Image-0.2-Design@3538f4c311cf8f5256d631ddb7f47793f741aa2e
+    license: {id: mit, url: "https://huggingface.co/inclusionAI/Ming-Image-0.2-Design/blob/main/LICENSE", class: open}
+    sha256:
+      mllm/model-00001-of-00007.safetensors: 7cf3d5e41fb13a949e86608409ca1189750aa707c1d15629be96230d676547fb
+      mllm/model-00002-of-00007.safetensors: 5680a7125f2fe651477965aaa2b6915b86a1c7a29290c352de0aa3b3a024d8af
+      mllm/model-00003-of-00007.safetensors: 98b2769083e814bdf1fdb70005ac3283319c13a8e0d0e0f9aceb610e3072550c
+      mllm/model-00004-of-00007.safetensors: aa782d99765ec843e1ea9760b6f0b274a66a36c761b7de9ee36a1e32485df19d
+      mllm/model-00005-of-00007.safetensors: 92210b0acbca03b224498f8e1bad0fc17ed1898f38cfc5fead5247cb2bcdc3e3
+      mllm/model-00006-of-00007.safetensors: 66c4092e8235aabbfc44ff230bce613f7e31a75f0b14fe7a6532e05889d5dd31
+      mllm/model-00007-of-00007.safetensors: 139c1952cde5680460d02eb1a8ad8d96273f0472afff0460bb39cbbeb43b4692
+      mllm/tokenizer.json: e7ff01708d504f7bf4dbf7f5815adde57bab9a40e7f563ab6ad1acace4464917
+      transformer/diffusion_pytorch_model-00001-of-00005.safetensors: ed3d06ee23f3262cce711ab28474f1d89849c14092c71de26570fcab0f89dd61
+      transformer/diffusion_pytorch_model-00002-of-00005.safetensors: efb606d8e090a294a30b8ff6543619f47fef38e0651c415fc1d3ec9805e78739
+      transformer/diffusion_pytorch_model-00003-of-00005.safetensors: 209c3e966b4277a8a2e10bb2d5da705b5a2d38acb0edefe94ccbcc3673f026fa
+      transformer/diffusion_pytorch_model-00004-of-00005.safetensors: f2119547bc314265cd1822ed85bcc1922de0187929c21c200f151f20313fc28c
+      transformer/diffusion_pytorch_model-00005-of-00005.safetensors: 73a34df0a36e328912c3c9450f06f94e96885bb6e5d335bfc1c52ba99ad65b7f
+      connector/model-00001-of-00002.safetensors: 61de36bbaeb01ea90e951e83c5e51d796212a853cbb3bc46bdda145e14580b15
+      connector/model-00002-of-00002.safetensors: 00791834d06a42457fb6f2d54ce20157edee41091da4bdc830b63095be4cefcc
+      vae/diffusion_pytorch_model.safetensors: 06520463778e64dca1039c7447890065ee220bc408d15412182e5c3e06f304f1
+      mlp/model.safetensors: 7bb7e09c8f56cc568a22afb9e4dfebfdf1efca06586c7dfcb995588cc984ca44
+    machine: 16
+    # Apple: the process's footprint at 512 x 512 peaks at 2.35 GB on an M1 (Ling's experts mapped,
+    # 8.1 GB of page cache besides); 1024 x 1024 not measured yet: an estimate
+    memory: {apple: 3.5}
+    # Apple's Neural Engine alone (Ling's experts on the CPU in MXFP4, internal/imagegen/ming);
+    # every aspect ratio in one export, FLUX.2 klein's sizes on Apple
+    npu:
+      apple:
+        sizes:
+          "1:1": 1024x1024
+          "1:1s": 512x512
+          "2:3": 768x1152
+          "3:4": 768x1024
+          "9:16": 704x1280
+          "3:2": 1152x768
+          "4:3": 1024x768
+          "16:9": 1280x704
+    # the repository's files Convert reads (mllm/, transformer/, connector/, vae/, mlp/: 52 GB);
+    # the export (the derived Ling and the programs) is about 17 GB
+    bytes: {apple: 52.5e9}
+    about: "Ming-Image-0.2-Design (Ling, a 16B mixture of experts, reads the prompt and the learned queries; a Qwen2 connector; Z-Image's 6B DiT; the Qwen-Image VAE): 12 steps without guidance, text to image on Apple's Neural Engine (Ling's experts on the CPU); 42 s at 512 x 512 on an M1; MIT"
   DA3MONO-LARGE:
     family: da3
     tag: mono-large

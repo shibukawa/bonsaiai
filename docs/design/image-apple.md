@@ -193,7 +193,7 @@ Chroma1 (Flash, HD) was removed on 2026-11-24: its programs, formats and numbers
 
 ## Ming-Image-0.2-Design (in progress)
 
-`internal/imagegen/ming`, run by `tools/coreai/mingimage` and `tools/coreai/minghidden`; no catalog entry, recipe or `hwnpu-image` command yet. The parts:
+`internal/imagegen/ming`: `hwnpu-image generate -m Ming-Image-0.2-Design` (models.yaml, model-recipes.yaml; `ming.Prepare` downloads, derives Ling and converts one export of the eight sizes of `npu.apple`), and `tools/coreai/mingimage`, `tools/coreai/minghidden` for checks. Apple only. The parts:
 
 | part | where | form |
 |---|---|---|
@@ -206,7 +206,12 @@ Chroma1 (Flash, HD) was removed on 2026-11-24: its programs, formats and numbers
 - Sampler: Ming's generation default, 12 steps, no CFG, FlowMatchEuler with dynamic shift (`calculate_shift`) and sigma_min 0; the last step (0 → 0) is skipped. `TestSigmas` holds diffusers' values.
 - Reference: `tools/ref/ref_ming_image.py` runs Ming's own code (torch 2.15 CPU float32, each layer's weights streamed; transformers 4.57.1, diffusers 0.36.0 as Ming pins). Its Ling hidden states equal `ref_ming_ling.py`'s numpy to 1e-7.
 - M1 16 GB, 512², the reference's noise and conditions (DiT and VAE alone): VAE alone 60.9 dB; DiT lut8 first-step velocity rel. error 9.8 %, final latent cosine 0.929, 21.1 dB. Everything on the Mac (text, queries, connector): 21.4 dB, the same picture. Warm: 42 s a picture (text 3.5 s, connector 0.5 s, DiT 11 × 3.4 s, VAE 0.5 s), peak 2.35 GB. First run: about 15 min of device compiles for the DiT, 2 min for the text programs.
-- Next: lut8 weighted by activations (FLUX.3 klein's `lut8x2`), lut4 for the experts and the DiT, 1024², the other aspect ratios.
+- **Export** (`ExportName`, `ming-image-0.2-design-8sizes-4d02f40a-lut8x2-v1.coreai`, 9 GB): `ling/` (the derived checkpoint), `text/`, `image/` (the programs; beside them the host's timestep embedder, adaLN weights and learned queries, and the configs). Caption bucket 512 rows (text up to 256 rows), one function a size. Conversion 8 min. Ming's tokenizer is Qwen2's split (`internal/tokenizer`, Ling's pattern added); ids equal Python's for English, Chinese and Japanese.
+- **lut8 fitted to the activations** (`FitCodes`, `ming-image.x2.safetensors` from `ref_ming_image.py dit --stats` over 4 prompts apart from the checked ones; `Prepare` takes it from the exports' folder): weighted error 0.0049. 512², the reference's noise: first-step velocity 9.8 → 8.7 %, final latent cosine 0.929 → 0.934, 21.07 → 21.53 dB. Small: unlike FLUX.3 klein, the table spacing is not what the DiT's error is.
+- 1024² (the reference's noise and conditions): 18.6 s a step, 3 min 20 s a picture; latent cosine 0.918, 21.5 dB, the same composition. A Japanese prompt draws the scene (Ming's own code too); 15.9 dB from the reference with the same noise.
+- **The 8-size program is 1.9× slower at 512²**: 6.9 s a step against 3.6 s from a program of 512² alone (the attention's chunks, 768 + 768 or 1024 + 512, change nothing: 3.63 s either way). Its Neural Engine buffers are the biggest size's (as the VAE's, PR #288). A 512² program of its own would hold the DiT's weights again (+5 GB).
+- First run on the M1 (device compiles, nothing prebuilt): 5 h 25 min (the DiT's 6 groups 50–66 min each, every size at once; the VAE's 10 stages a few minutes).
+- Next: lut4 experts on the Neural Engine (`TextOptions.Experts`, opt-in, not measured yet).
 
 ## Current numbers (Core AI, from the second start, cache warm)
 

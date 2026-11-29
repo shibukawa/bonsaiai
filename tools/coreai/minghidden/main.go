@@ -67,11 +67,15 @@ func main() {
 		rows := fs.String("rows", "", "prompt lengths, comma separated (default 128,512,2048)")
 		format := fs.String("format", "lut8", "the projections' format")
 		backend := fs.String("backend", "coreai", "coreai, or coreml for run -cpu")
+		expertsFrom := fs.String("experts", "", "Ming's mllm/ (or its folder): the routed experts as programs of the Neural Engine in lut4")
 		fs.Parse(os.Args[2:])
 		if fs.NArg() != 2 {
 			usage()
 		}
 		o := ming.TextOptions{Format: *format, Backend: *backend}
+		if *expertsFrom != "" {
+			o.Experts, _ = source(context.Background(), *expertsFrom)
+		}
 		for _, s := range strings.Split(*rows, ",") {
 			var r int
 			if _, err := fmt.Sscan(s, &r); err == nil {
@@ -97,7 +101,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: minghidden derive MING_MLLM DERIVED | convert [-rows 128,512,2048] [-backend coreml] DERIVED EXPORT | run [-cpu] DERIVED EXPORT IDS.json OUT")
+	fmt.Fprintln(os.Stderr, "usage: minghidden derive MING_MLLM DERIVED | convert [-rows 128,512,2048] [-backend coreml] [-experts MING] DERIVED EXPORT | run [-cpu] DERIVED EXPORT IDS.json OUT")
 	os.Exit(2)
 }
 

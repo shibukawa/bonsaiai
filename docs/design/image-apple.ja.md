@@ -194,7 +194,7 @@ Chroma1 (Flash、HD) は 2026-11-24 に外した。プログラム、形式、�
 
 ## Ming-Image-0.2-Design (作業中)
 
-`internal/imagegen/ming`。`tools/coreai/mingimage` と `tools/coreai/minghidden` で動かす。カタログ、レシピ、`hwnpu-image` のコマンドはまだない。部品:
+`internal/imagegen/ming`。`hwnpu-image generate -m Ming-Image-0.2-Design` (models.yaml、model-recipes.yaml。`ming.Prepare` が取得し、Ling を派生し、`npu.apple` の 8 つの大きさを 1 つの書き出しに変換する)。確認用に `tools/coreai/mingimage`、`tools/coreai/minghidden`。Apple だけ。部品:
 
 | 部品 | 場所 | 形 |
 |---|---|---|
@@ -207,7 +207,12 @@ Chroma1 (Flash、HD) は 2026-11-24 に外した。プログラム、形式、�
 - サンプラ: Ming の生成の既定、12 ステップ、CFG なし、動的なシフト (`calculate_shift`) と sigma_min 0 の FlowMatchEuler。最後の段 (0 → 0) は飛ばす。`TestSigmas` が diffusers の値を持つ。
 - 参照: `tools/ref/ref_ming_image.py` が Ming 自身のコードを回す (torch 2.15 の CPU float32、層ごとに重みを流し読み。Ming が固定する transformers 4.57.1、diffusers 0.36.0)。その Ling の隠れ状態は `ref_ming_ling.py` の numpy と 1e-7 で一致。
 - M1 16 GB、512²、参照のノイズと条件 (DiT と VAE だけ): VAE だけで 60.9 dB。DiT lut8 は 1 段目の速度の相対誤差 9.8 %、最後の潜在のコサイン 0.929、21.1 dB。全部 Mac で (テキスト、クエリ、コネクタ): 21.4 dB、同じ絵。温まった状態で 1 枚 42 s (テキスト 3.5 s、コネクタ 0.5 s、DiT 11 × 3.4 s、VAE 0.5 s)、ピーク 2.35 GB。初回は DiT のデバイスでのコンパイルが約 15 分、テキストのプログラムが 2 分。
-- 次: 活性で重みを付けた lut8 (FLUX.3 klein の `lut8x2`)、専門家と DiT の lut4、1024²、ほかの縦横比。
+- **書き出し** (`ExportName`、`ming-image-0.2-design-8sizes-4d02f40a-lut8x2-v1.coreai`、9 GB): `ling/` (派生のチェックポイント)、`text/`、`image/` (プログラムと、その横にホストの時刻の埋め込み、adaLN の重み、学習済みのクエリ、設定)。キャプションの枠は 512 行 (テキスト 256 行まで)、大きさごとに関数。変換 8 分。Ming のトークナイザは Qwen2 の分け方 (`internal/tokenizer` に Ling のパターンを追加)。英語、中国語、日本語で Python と同じ ID。
+- **活性に合わせた lut8** (`FitCodes`、確かめるのと別の 4 プロンプトの `ref_ming_image.py dit --stats` による `ming-image.x2.safetensors`。`Prepare` は書き出しのフォルダから取る): 重み付きの誤差 0.0049。512²、参照のノイズ: 1 段目の速度 9.8 → 8.7 %、最後の潜在のコサイン 0.929 → 0.934、21.07 → 21.53 dB。小さい: FLUX.3 klein と違い、表の取り方は DiT の誤差の主因ではない。
+- 1024² (参照のノイズと条件): 1 段 18.6 s、1 枚 3 分 20 秒。潜在のコサイン 0.918、21.5 dB、同じ構図。日本語のプロンプトも場面を描く (Ming 自身のコードでも)。同じノイズで参照から 15.9 dB。
+- **8 つの大きさのプログラムは 512² で 1.9 倍遅い**: 1 段 6.9 s、512² だけのプログラムなら 3.6 s (注意の塊 768 + 768 でも 1024 + 512 でも 3.63 s で変わらない)。Neural Engine のバッファが最大の大きさのもの (VAE と同じ、PR #288)。512² を別のプログラムにすると DiT の重みをもう一度持つ (+5 GB)。
+- M1 の初回 (デバイスでのコンパイル、プリビルトなし): 5 時間 25 分 (DiT の 6 組がそれぞれ 50〜66 分、全部の大きさを一度に。VAE の 10 段は数分)。
+- 次: Neural Engine での lut4 の専門家 (`TextOptions.Experts`、選んだときだけ、まだ測っていない)。
 
 ## 今の数字 (Core AI、2 回目の起動から、キャッシュあり)
 

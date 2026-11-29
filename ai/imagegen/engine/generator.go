@@ -30,6 +30,7 @@ const (
 	famKlein = bridge.FamKlein
 	famFlux3 = bridge.FamFlux3
 	famAnima = bridge.FamAnima
+	famMing  = bridge.FamMing
 )
 
 func init() {
@@ -44,7 +45,7 @@ func init() {
 
 // familyOf is the family of the generator that draws with m, "" for none.
 func familyOf(m chat.Model) string {
-	for _, f := range []string{famKlein, famFlux3, famAnima} {
+	for _, f := range []string{famKlein, famFlux3, famAnima, famMing} {
 		if strings.HasPrefix(m.Family, f) {
 			return f
 		}
@@ -73,6 +74,8 @@ func prepare(edit bool) func(e airole.PrepareEnv) (airole.Files, error) {
 			f, err = prepareFlux3(e)
 		case famAnima:
 			f, err = prepareAnima(e)
+		case famMing:
+			f, err = prepareMing(e)
 		default:
 			return f, fmt.Errorf("ai/imagegen: %s is not drawn by the library (FLUX.2 klein, FLUX.3 klein and Anima are)", e.Model.Name)
 		}
@@ -101,6 +104,8 @@ func load(name string) func(ctx context.Context, f airole.Files, e airole.LoadEn
 			g.p, err = loadFlux3(ctx, g, f, e)
 		case famAnima:
 			g.p, err = loadAnima(ctx, g, f, e)
+		case famMing:
+			g.p, err = loadMing(ctx, g, f, e)
 		default:
 			err = fmt.Errorf("ai/imagegen: %s was prepared for no family the library draws (%q)", e.Model, g.family)
 		}

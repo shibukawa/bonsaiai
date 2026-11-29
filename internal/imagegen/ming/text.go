@@ -35,12 +35,22 @@ type TextOptions struct {
 	// or llm.BackendCoreML, a package a part and prompt length, which the CPU interpreter runs
 	// in float32 (the reference where no PyTorch runs; OpenText with no device).
 	Backend string
+	// Experts, when set, is Ming's mllm/ to read the routed experts from (bf16), each MoE
+	// layer's into a program of the Neural Engine in lut4 (mil.ExpertsPart, a function each of
+	// ExpertRows): the text encoder then runs them there in place of the CPU's MXFP4.
+	Experts Source
 }
+
+// ExpertRows are the slot sizes of the experts' programs: an expert's rows a call.
+var ExpertRows = []int{16, 64}
 
 // TextPart is a program of the text encoder: the layer whose experts it ends at, and its file.
 type TextPart struct {
 	Layer int    `json:"layer"`
 	Name  string `json:"name"`
+	// Experts is the program of the layer's routed experts on the Neural Engine (lut4, a
+	// function each of ExpertRows, named RowsFunction), "" for none: the CPU runs them.
+	Experts string `json:"experts,omitempty"`
 }
 
 // TextManifest is text.json: the programs of Ling's layers, each a function a prompt length
@@ -54,6 +64,8 @@ type TextManifest struct {
 	Scale   float32    `json:"scale"` // mil.TextScale
 	Hidden  []int      `json:"hidden"`
 	Parts   []TextPart `json:"parts"`
+	// ExpertRows are the slot sizes of the parts' experts' programs (TextPart.Experts).
+	ExpertRows []int `json:"expert_rows,omitempty"`
 }
 
 // RowsFunction is the name of a part's function of rows rows.
@@ -151,6 +163,27 @@ func ConvertText(derived, out string, o TextOptions, log io.Writer) error {
 			}
 			continue
 		}
+		if o.Experts != nil {
+			tp.Experts = fmt.Sprintf("experts_%02d.aimodel", layer)
+			m.Parts[len(m.Parts)-1] = tp
+			m.ExpertRows = ExpertRows
+			layer, ename := layer, tp.Experts
+			jobs.Add(ename, func() (string, error) {
+				gu, dn, err := LayerExperts(o.Experts, layer)
+				if err != nil {
+					return "", err
+				}
+				var fns []llm.AIFunction
+				for _, r := range ExpertRows {
+					fns = append(fns, llm.AIFunction{Name: RowsFunction(r), Model: mil.ExpertsPart(l, layer, r, gu, dn),
+						Options: llm.Options{Backend: llm.BackendCoreAI, Format: "lut4", Group: 16, Quant: "kmeans-minmax"}})
+				}
+				if _, err := llm.WriteAIFunctions(filepath.Join(out, ename), w, fns); err != nil {
+					return "", fmt.Errorf("ming: %s: %w", ename, err)
+				}
+				return fmt.Sprintf("lut4, %d functions", len(fns)), nil
+			})
+		}
 		var fns []llm.AIFunction
 		for _, r := range rows {
 			fns = append(fns, llm.AIFunction{Name: RowsFunction(r), Model: mil.TextPart(l, layer, r), Options: llm.Options{Backend: llm.BackendCoreAI, Format: format}})
@@ -162,7 +195,7 @@ func ConvertText(derived, out string, o TextOptions, log io.Writer) error {
 			return fmt.Sprintf("%s, %d functions", format, len(fns)), nil
 		})
 	}
-	if err := jobs.Run(1 << 30); err != nil {
+	if err := jobs.Run(4 << 30); err != nil {
 		return err
 	}
 	b, err := json.MarshalIndent(m, "", "  ")

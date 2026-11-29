@@ -44,14 +44,15 @@ func main() {
 	case "convert":
 		fs := flag.NewFlagSet("convert", flag.ExitOnError)
 		sizes := fs.String("sizes", "512x512", "picture sizes, comma separated")
-		caps := fs.String("caps", "384", "caption buckets, comma separated")
+		caps := fs.String("caps", "512", "caption buckets, comma separated")
 		format := fs.String("format", "lut8", "the DiT's format")
 		group := fs.Int("group", 5, "the DiT's layers a program")
+		stats := fs.String("stats", "", "the DiT's activation statistics (ref_ming_image.py dit --stats): lut8 tables fitted to them")
 		fs.Parse(os.Args[2:])
 		if fs.NArg() != 2 {
 			usage()
 		}
-		o := ming.ImageOptions{DitFormat: *format, Group: *group}
+		o := ming.ImageOptions{DitFormat: *format, Group: *group, Stats: *stats}
 		for _, s := range strings.Split(*sizes, ",") {
 			var w, h int
 			if _, err := fmt.Sscanf(s, "%dx%d", &w, &h); err != nil {
@@ -89,6 +90,7 @@ func main() {
 		noisePath := fs.String("noise", "", "the starting latents (float32 16 x h/8 x w/8); else Gaussian of -seed")
 		seed := fs.Uint64("seed", 42, "the noise's seed")
 		text := fs.String("text", "", "DERIVED,TEXT_EXPORT: the caption from the text encoder and the connector")
+		hostExperts := fs.Bool("host-experts", false, "with -text, Ling's experts on the CPU even where the text export has their programs")
 		refCaption := fs.Bool("ref-c1", false, "with -text, the connector's rows from COND (the text's rows alone from the text encoder)")
 		fs.Parse(os.Args[2:])
 		if fs.NArg() != 4 {
@@ -122,6 +124,7 @@ func main() {
 			if err != nil {
 				log.Fatal(err)
 			}
+			enc.HostExperts = *hostExperts
 			queries, err := p.LearnedQueries()
 			if err != nil {
 				log.Fatal(err)

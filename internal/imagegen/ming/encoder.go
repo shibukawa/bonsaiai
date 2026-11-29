@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/shibukawa/hwnpu/internal/f32"
 	"io"
 	"math"
 	"os"
@@ -39,6 +40,10 @@ type TextEncoder struct {
 	norm      []float32
 	ahead     bool
 	log       io.Writer
+
+	// HostExperts runs the routed experts on the CPU in MXFP4 even where the export has their
+	// programs for the Neural Engine (TextManifest.ExpertRows): for comparing the two.
+	HostExperts bool
 
 	// Times of the last Encode: the programs (loads included) and the experts
 	Programs, Experts time.Duration
@@ -234,9 +239,25 @@ func (t *TextEncoder) run(ctx context.Context, x []float32, pos []mil.Position, 
 	cos, sin := l.Rope(full)
 	out := Hidden{}
 	want := func(i int) bool { return slices.Contains(t.m.Hidden, i) }
-	names := make([]string, len(t.m.Parts))
-	for i, p := range t.m.Parts {
-		names[i] = t.m.Program(p, R)
+	// with the experts on the Neural Engine, each part is followed by its layer's experts'
+	// program at one slot size for the prompt (an expert's rows a call; more go in further calls)
+	ne := len(t.m.ExpertRows) > 0 && !t.HostExperts
+	slot := 0
+	if ne {
+		slot = t.m.ExpertRows[len(t.m.ExpertRows)-1]
+		for _, r := range t.m.ExpertRows {
+			if n*K <= r*E*3/4 {
+				slot = r
+				break
+			}
+		}
+	}
+	var names []string
+	for _, p := range t.m.Parts {
+		names = append(names, t.m.Program(p, R))
+		if ne {
+			names = append(names, p.Experts+"#"+RowsFunction(slot))
+		}
 	}
 	xs, idx, w, ys := make([][]float32, n), make([][]int, n), make([][]float32, n), make([][]float32, n)
 	for r := range n {
@@ -244,25 +265,39 @@ func (t *TextEncoder) run(ctx context.Context, x []float32, pos []mil.Position, 
 	}
 	t0 := time.Now()
 	var expertsTime time.Duration
+	var y []float32 // the part's output, the next experts' program's rows
+	W := l.PartOut()
 	err := runner.InTurn(ctx, names, t.ahead, t.open, func(i int, p runner.Program) error {
-		layer := t.m.Parts[i].Layer
-		y, err := p.Run(ctx, map[string][]float32{"x": x, "mask": mask, "cos": cos, "sin": sin})
-		if err != nil {
-			return err
+		part := i
+		if ne {
+			part = i / 2
+		}
+		layer := t.m.Parts[part].Layer
+		if !ne || i%2 == 0 {
+			var err error
+			if y, err = p.Run(ctx, map[string][]float32{"x": x, "mask": mask, "cos": cos, "sin": sin}); err != nil {
+				return err
+			}
+			for r := range n {
+				row := y[r*W : (r+1)*W]
+				xs[r] = row[H : 2*H]
+				if r >= imgLo && r < imgHi {
+					l.Choose(row[2*H+E:2*H+2*E], t.imageBias[layer], idx[r], w[r])
+				} else {
+					l.Choose(row[2*H:2*H+E], t.bias[layer], idx[r], w[r])
+				}
+				clear(ys[r])
+			}
+			if ne {
+				return nil // the experts' program next
+			}
 		}
 		te := time.Now()
-		W := l.PartOut()
-		for r := range n {
-			row := y[r*W : (r+1)*W]
-			xs[r] = row[H : 2*H]
-			if r >= imgLo && r < imgHi {
-				l.Choose(row[2*H+E:2*H+2*E], t.imageBias[layer], idx[r], w[r])
-			} else {
-				l.Choose(row[2*H:2*H+E], t.bias[layer], idx[r], w[r])
+		if ne {
+			if err := runExperts(ctx, p, slot, l, xs, idx, w, ys); err != nil {
+				return err
 			}
-			clear(ys[r])
-		}
-		if err := t.host.Run(layer, xs, idx, w, ys); err != nil {
+		} else if err := t.host.Run(layer, xs, idx, w, ys); err != nil {
 			return err
 		}
 		next := make([]float32, R*H)
@@ -336,4 +371,41 @@ func rmsNorm(x, w []float32, eps float64) {
 	for i := range x {
 		x[i] = x[i] * r * w[i]
 	}
+}
+
+// runExperts runs a layer's routed experts with their program on the Neural Engine (mil.ExpertsPart
+// of slot rows an expert): each row's chosen experts get the row in a slot of theirs, a call at a
+// time while some expert has rows left; each output row is added to its row's ys, weighed by w.
+func runExperts(ctx context.Context, p runner.Program, slot int, l Ling, xs [][]float32, idx [][]int, w [][]float32, ys [][]float32) error {
+	E, H := l.Experts, l.Hidden
+	type at struct{ r, k int }
+	by := make([][]at, E)
+	most := 0
+	for r, ix := range idx {
+		for k, e := range ix {
+			by[e] = append(by[e], at{r, k})
+			most = max(most, len(by[e]))
+		}
+	}
+	x := make([]float32, E*slot*H)
+	for pass := 0; pass*slot < most; pass++ {
+		clear(x)
+		for e, list := range by {
+			for j := pass * slot; j < min(len(list), (pass+1)*slot); j++ {
+				copy(x[(e*slot+j-pass*slot)*H:], xs[list[j].r])
+			}
+		}
+		y, err := p.Run(ctx, map[string][]float32{"x": x})
+		if err != nil {
+			return err
+		}
+		for e, list := range by {
+			for j := pass * slot; j < min(len(list), (pass+1)*slot); j++ {
+				a := list[j]
+				o := y[(e*slot+j-pass*slot)*H:][:H]
+				f32.Axpy(ys[a.r], w[a.r][a.k], o)
+			}
+		}
+	}
+	return nil
 }

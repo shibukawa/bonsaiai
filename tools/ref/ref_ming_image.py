@@ -159,6 +159,19 @@ def dit(a):
     known = inspect.signature(DiffusionTransformer.__init__).parameters
     cfg = {k: v for k, v in cfg.items() if k in known}
     tr = streamed(lambda: DiffusionTransformer(**cfg), model / "transformer", ["layers", "noise_refiner", "context_refiner"], torch.float32)
+    stats = {}
+    if a.stats:  # E[x^2] of each linear's input by column, over every row of every step
+        def hook(name):
+            def f(_m, args):
+                x = args[0].detach().float().reshape(-1, args[0].shape[-1])
+                e = stats.setdefault(name, [torch.zeros(x.shape[-1], dtype=torch.float64), 0])
+                e[0] += (x.double() ** 2).sum(0)
+                e[1] += x.shape[0]
+            return f
+
+        for name, m in tr.named_modules():
+            if isinstance(m, torch.nn.Linear):
+                m.register_forward_pre_hook(hook(name))
     c1 = load(out / "scale_embeds.f32")
     c2 = load(out / "directvlm.f32")
     h = w = a.size
@@ -179,6 +192,20 @@ def dit(a):
         save(out, f"step{i}", lat)
         print(f"step {i}: t {float(t):.1f}, |latents| {float(lat.abs().max()):.2f}", file=sys.stderr)
     save(out, "latents", lat)
+    if a.stats:  # added to the file's sums (one file over several prompts), as NAME.weight.x2 of Weights' dit. names
+        from safetensors.torch import load_file, save_file
+
+        path = Path(a.stats)
+        old = load_file(str(path)) if path.exists() else {}
+        acc = {}
+        for name, (sm, n) in stats.items():
+            k = f"dit.{name}.weight"
+            ps, pn = old.get(k + ".sum"), old.get(k + ".n")
+            acc[k + ".sum"] = (sm + (ps.double() if ps is not None else 0)).float()
+            acc[k + ".n"] = torch.tensor([n + (int(pn.item()) if pn is not None else 0)], dtype=torch.float64).float()
+            acc[k + ".x2"] = acc[k + ".sum"] / acc[k + ".n"]
+        save_file(acc, str(path))
+        print(f"E[x^2] of {len(stats)} linears -> {path}", file=sys.stderr)
 
 
 def vae(a):
@@ -215,6 +242,7 @@ def main():
             s.add_argument("--seed", type=int, default=42)
             s.add_argument("--steps", type=int, default=12)
             s.add_argument("--noise")
+            s.add_argument("--stats", help="add E[x^2] of each linear's input to this safetensors file")
         if name == "vae":
             s.add_argument("--latents")
     a = ap.parse_args()

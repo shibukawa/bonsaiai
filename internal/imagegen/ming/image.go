@@ -23,8 +23,8 @@ const ImageVersion = 1
 type ImageOptions struct {
 	// Sizes are the pictures' sizes (w, h), a function each (512 x 512 when empty).
 	Sizes [][2]int
-	// CapRows are the caption buckets (mil.Dit.CapRows), a function each (384 when empty: text of
-	// up to 128 rows).
+	// CapRows are the caption buckets (mil.Dit.CapRows), a function each (DefaultCapRows when
+	// empty).
 	CapRows []int
 	// DitFormat is the DiT's projections' format (lut8 when empty); VaeFormat the VAE's (fp16).
 	DitFormat, VaeFormat string
@@ -32,16 +32,26 @@ type ImageOptions struct {
 	Group int
 	// QChunk is the VAE attention's queries at a time (512 when 0).
 	QChunk int
+	// Stats, when set, is the DiT's inputs' mean squares (FitCodes): its lut8 tables are fitted
+	// to the activations.
+	Stats string
 }
+
+// DefaultCapRows is the caption's rows: the learned queries' 256 and a text of up to 256 rows
+// (Ming's prompts with its system prompt are 38 rows and up), the pads masked. One bucket keeps
+// the DiT's functions one a size.
+const DefaultCapRows = 512
 
 // ImageManifest is image.json: the programs (Core AI, a function each of a size or bucket),
 // relative to the export's directory.
 type ImageManifest struct {
-	Kind      string   `json:"kind"`
-	Version   int      `json:"version"`
-	DitFormat string   `json:"dit_format"`
-	Sizes     [][2]int `json:"sizes"`
-	CapRows   []int    `json:"cap_rows"`
+	Kind      string `json:"kind"`
+	Version   int    `json:"version"`
+	DitFormat string `json:"dit_format"`
+	// FittedTables says the DiT's lut8 tables were fitted to the activations (ImageOptions.Stats).
+	FittedTables bool     `json:"fitted_tables,omitempty"`
+	Sizes        [][2]int `json:"sizes"`
+	CapRows      []int    `json:"cap_rows"`
 	// Directvlm is proj_directvlm's program, a function a text bucket (TextFunction).
 	Directvlm string `json:"directvlm"`
 	// Cap is the caption's program (mil.DitCap), a function a caption bucket (CapFunction).
@@ -107,7 +117,7 @@ func ConvertImage(root, out string, o ImageOptions, log io.Writer) error {
 	}
 	caps := slices.Clone(o.CapRows)
 	if len(caps) == 0 {
-		caps = []int{384}
+		caps = []int{DefaultCapRows}
 	}
 	slices.Sort(caps)
 	ditFormat, vaeFormat := o.DitFormat, o.VaeFormat
@@ -137,6 +147,17 @@ func ConvertImage(root, out string, o ImageOptions, log io.Writer) error {
 		return err
 	}
 	m := ImageManifest{Kind: ImageKind, Version: ImageVersion, DitFormat: ditFormat, Sizes: sizes, CapRows: caps}
+	codes := ""
+	if o.Stats != "" {
+		if ditFormat != "lut8" {
+			return fmt.Errorf("ming: tables fitted to the activations are lut8's; the DiT is %s", ditFormat)
+		}
+		codes = filepath.Join(out, CodesDir)
+		if err := FitCodes(w, c0, o.Stats, codes, log); err != nil {
+			return err
+		}
+		m.FittedTables = true
+	}
 	jobs := console.NewJobs(log)
 	add := func(name string, fns []llm.AIFunction) {
 		jobs.Add(name, func() (string, error) {
@@ -148,6 +169,11 @@ func ConvertImage(root, out string, o ImageOptions, log io.Writer) error {
 	}
 	fn := func(name string, p *mil.Part, format string) llm.AIFunction {
 		return llm.AIFunction{Name: name, Model: p, Options: llm.Options{Backend: llm.BackendCoreAI, Format: format}}
+	}
+	ditFn := func(name string, p *mil.Part) llm.AIFunction {
+		f := fn(name, p, ditFormat)
+		f.Options.Codes = codes
+		return f
 	}
 	// proj_directvlm, a function a text bucket
 	m.Directvlm = "directvlm.aimodel"
@@ -161,7 +187,7 @@ func ConvertImage(root, out string, o ImageOptions, log io.Writer) error {
 	for _, c := range caps {
 		cc := c0
 		cc.CapRows = c
-		fns = append(fns, fn(CapFunction(c), mil.DitCap(cc), ditFormat))
+		fns = append(fns, ditFn(CapFunction(c), mil.DitCap(cc)))
 	}
 	add(m.Cap, fns)
 	for _, gr := range mil.DitGroups(c0, group) {
@@ -174,7 +200,7 @@ func ConvertImage(root, out string, o ImageOptions, log io.Writer) error {
 				if err != nil {
 					return err
 				}
-				fns = append(fns, fn(DitFunction(sz[0], sz[1], c), mil.DitGroup(dc, gr[0], gr[1]), ditFormat))
+				fns = append(fns, ditFn(DitFunction(sz[0], sz[1], c), mil.DitGroup(dc, gr[0], gr[1])))
 			}
 		}
 		add(name, fns)
@@ -199,6 +225,11 @@ func ConvertImage(root, out string, o ImageOptions, log io.Writer) error {
 	}
 	if err := jobs.Run(3 << 30); err != nil {
 		return err
+	}
+	if codes != "" { // the programs hold the tables now
+		if err := os.RemoveAll(codes); err != nil {
+			return err
+		}
 	}
 	b, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {

@@ -2,7 +2,9 @@ package mil
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -44,6 +46,9 @@ func OpenWeights(root string, headDim int) (*Weights, error) {
 			continue
 		}
 		paths, err := shards(dir, d.file)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue // a folder of configs alone (an export's image/)
+		}
 		if err != nil {
 			w.Close()
 			return nil, err
@@ -67,7 +72,7 @@ func shards(dir, base string) ([]string, error) {
 	}
 	b, err := os.ReadFile(filepath.Join(dir, base+".safetensors.index.json"))
 	if err != nil {
-		return nil, fmt.Errorf("ming: %s holds no %s.safetensors: %w", dir, base, err)
+		return nil, fmt.Errorf("ming: %s holds no %s.safetensors: %w", dir, base, err) // wraps fs.ErrNotExist
 	}
 	var idx struct {
 		WeightMap map[string]string `json:"weight_map"`
