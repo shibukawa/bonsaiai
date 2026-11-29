@@ -74,6 +74,10 @@ MODELS = {
     # the device in a decode step, every expert run and the host combining in a prompt chunk
     # (iron_lfm2moe.py).
     "lfm2moe": ("iron_lfm2moe", "Lfm2Moe"),
+    # Ling (bailing_moe_v2: Ming-Image-0.2-Design's language model) as an image model's text encoder:
+    # 8 of 256 experts and a shared one, each expert's rows gathered into slots in a prompt chunk,
+    # the chosen hidden states out, no head (iron_bailing.py).
+    "bailing": ("iron_bailing", "Bailing"),
     # Qwen3.5 (qwen3_5): Gated DeltaNet (iron_gdn.py) and gated attention (iron_qwen35.py).
     "qwen35": ("iron_qwen35", "Qwen35"),
     # Qwen3.6-35B-A3B (qwen3_5_moe): Qwen3.5 with experts routed on the device (iron_moe.py).
@@ -967,10 +971,10 @@ def main(argv=None) -> int:
                     help="for measuring: the prompt chunk a command per step (HWNPU_DEV=iron.timing times each), "
                          "the steps' operators by command in OUT/steps.json")
     ap.add_argument("--expert-places", type=int, default=None, metavar="N",
-                    help="gpt-oss, qwen35moe and lfm2moe: N places of an expert's tables a layer (gpt-oss: a multiple of "
-                         "4, at most 56; Qwen3.6: at most its 256; LFM2-MoE: 8 to its 32), the experts in experts.bin and "
-                         "copied into a place when chosen (hwnpu's pool.go): GPTOSS_EXPERT_PLACES, iron_qwen35.POOL, "
-                         "iron_lfm2moe.POOL")
+                    help="gpt-oss, qwen35moe, lfm2moe and bailing: N places of an expert's tables a layer (gpt-oss: a multiple of "
+                         "4, at most 56; Qwen3.6: at most its 256; LFM2-MoE: 8 to its 32; Ling: 8 to its 256), the experts in "
+                         "experts.bin and copied into a place when chosen (hwnpu's pool.go): GPTOSS_EXPERT_PLACES, "
+                         "iron_qwen35.POOL, iron_lfm2moe.POOL, iron_bailing.POOL")
     ap.add_argument("--host-route", action="store_true",
                     help="gpt-oss: the decode step's routing on the host (always for 128 experts): GPTOSS_HOST_ROUTE")
     ap.add_argument("--scan-window", action="store_true",
@@ -985,8 +989,8 @@ def main(argv=None) -> int:
 
         iron_window.install()
 
-    if a.expert_places is not None and not (a.model == "gptoss" or (a.model in ("qwen35moe", "lfm2moe") and a.q4)):
-        raise SystemExit("--expert-places: gptoss, or qwen35moe or lfm2moe with --q4")
+    if a.expert_places is not None and not (a.model == "gptoss" or (a.model in ("qwen35moe", "lfm2moe", "bailing") and a.q4)):
+        raise SystemExit("--expert-places: gptoss, or qwen35moe, lfm2moe or bailing with --q4")
     if a.host_route and a.model != "gptoss":
         raise SystemExit("--host-route: gptoss")
     if a.model.startswith("gemma4") and not a.device_ple:
@@ -1015,6 +1019,10 @@ def main(argv=None) -> int:
         import iron_qwen3
 
         iron_qwen3.install(attn=a.attn, mlp=a.mlp, head=a.head)
+    elif a.model == "bailing" and a.q4:
+        import iron_bailing
+
+        iron_bailing.install(attn=a.attn, mlp=a.mlp, head=a.head, places=a.expert_places or 0, out=a.out)
     elif (a.model.startswith("lfm3") or a.model.startswith("d1")) and a.q4:
         import iron_lfm3
 

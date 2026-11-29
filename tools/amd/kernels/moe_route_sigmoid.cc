@@ -12,6 +12,12 @@
 // from), as kernels/moe_route.cc's: image[s] = (id[program[4 s]] *
 // program[4 s + 1] + program[4 s + 2]) << program[4 s + 3], or program[4 s + 2]
 // where program[4 s] is negative. Ties go to the lower index.
+//
+// Ling's (Ming's BailingMoeV2Gate, tools/amd/iron_bailing.py) defines more:
+// ROUTE_GROUPS groups of experts in order, of which the ROUTE_GROUP_TOP with
+// the largest sums of their two largest s + bias are the only ones chosen from
+// (group_limited_topk; ties to the lower group); ROUTE_EPS the sum's epsilon;
+// ROUTE_SHARED a shared expert, whose weight w[TOP] is 1.
 //===----------------------------------------------------------------------===//
 
 #include <aie_api/aie.hpp>
@@ -34,12 +40,20 @@
 #ifndef ROUTE_SCALE
 #define ROUTE_SCALE 1.0f
 #endif
+#ifndef ROUTE_EPS
+#define ROUTE_EPS 1e-6f
+#endif
 
 static_assert(ROUTE_TOP < 16 && ROUTE_W >= ROUTE_TOP, "moe_route_sigmoid: up to 15 chosen");
 static_assert(ROUTE_EXPERTS % 16 == 0, "moe_route_sigmoid: experts in whole vectors of 16");
 
 // Kept off the stack (a core's is 1 KiB).
 alignas(64) static float sv[ROUTE_EXPERTS], pick[ROUTE_EXPERTS], lane[16];
+#ifdef ROUTE_GROUPS
+static_assert(ROUTE_EXPERTS % ROUTE_GROUPS == 0 && ROUTE_GROUP_TOP <= ROUTE_GROUPS,
+              "moe_route_sigmoid: whole groups");
+static float gscore[ROUTE_GROUPS];
+#endif
 
 extern "C" void moe_route_sigmoid(const bfloat16 *restrict logits,
                                   const int32_t *restrict program,
@@ -58,6 +72,34 @@ extern "C" void moe_route_sigmoid(const bfloat16 *restrict logits,
       pick[i + j] = sv[i + j] + (float)bias[i + j];
     }
   }
+#ifdef ROUTE_GROUPS
+  // each group's two largest s + bias, summed; the groups not among the
+  // ROUTE_GROUP_TOP largest sums are left out
+  constexpr int GN = ROUTE_EXPERTS / ROUTE_GROUPS;
+  for (int g = 0; g < ROUTE_GROUPS; g++) {
+    float a = -__builtin_inff(), b = -__builtin_inff();
+    for (int i = g * GN; i < (g + 1) * GN; i++) {
+      if (pick[i] > a) {
+        b = a;
+        a = pick[i];
+      } else if (pick[i] > b) {
+        b = pick[i];
+      }
+    }
+    gscore[g] = a + b;
+  }
+  for (int k = 0; k < ROUTE_GROUP_TOP; k++) {
+    int at = 0;
+    for (int g = 1; g < ROUTE_GROUPS; g++)
+      if (gscore[g] > gscore[at])
+        at = g;
+    gscore[at] = __builtin_inff(); // kept
+  }
+  for (int g = 0; g < ROUTE_GROUPS; g++)
+    if (gscore[g] != __builtin_inff())
+      for (int i = g * GN; i < (g + 1) * GN; i++)
+        pick[i] = -__builtin_inff();
+#endif
   int32_t id[ROUTE_TOP];
   float sum = 0;
   for (int k = 0; k < ROUTE_TOP; k++) {
@@ -71,9 +113,12 @@ extern "C" void moe_route_sigmoid(const bfloat16 *restrict logits,
   }
   for (int i = 0; i < ROUTE_W; i++)
     w[i] = (bfloat16)0.0f;
-  const float norm = ROUTE_SCALE / (sum + 1e-6f);
+  const float norm = ROUTE_SCALE / (sum + ROUTE_EPS);
   for (int k = 0; k < ROUTE_TOP; k++)
     w[k] = (bfloat16)(sv[id[k]] * norm);
+#ifdef ROUTE_SHARED
+  w[ROUTE_TOP] = (bfloat16)1.0f;
+#endif
   for (int s = 0; s < ROUTE_SLOTS; s++) {
     const int32_t *p = program + 4 * s;
     const int32_t x = p[0] < 0 ? p[2] : id[p[0]] * p[1] + p[2];

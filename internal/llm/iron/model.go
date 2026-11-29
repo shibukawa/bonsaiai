@@ -65,6 +65,11 @@ type Model struct {
 	pool *expertPool
 	// router routes the decode step on the host (route.go), or nil
 	router *hostRouter
+
+	// ChunkDone, where set, is called after each prompt chunk has run (rows tokens from start),
+	// before the next: a caller reading what a chunk wrote (an image model's text encoder's
+	// hidden states, tools/amd/iron_bailing.py) reads it there with Buffer("prompt", ...).
+	ChunkDone func(start, rows int) error
 }
 
 type version struct {
@@ -1080,6 +1085,11 @@ func (m *Model) chunkOn(ctx context.Context, v *version, ids []int32, start int,
 	}
 	if err := m.joinKV(start, start+rows); err != nil { // the chunk's rows into the decode step's arrays
 		return nil, err
+	}
+	if m.ChunkDone != nil {
+		if err := m.ChunkDone(start, rows); err != nil {
+			return nil, err
+		}
 	}
 	tLogits := time.Now()
 	logits, err := m.logits(v)
