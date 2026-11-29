@@ -47,12 +47,13 @@ func main() {
 		caps := fs.String("caps", "512", "caption buckets, comma separated")
 		format := fs.String("format", "lut8", "the DiT's format")
 		group := fs.Int("group", 5, "the DiT's layers a program")
+		only := fs.String("only", "", "write only the programs whose names hold this (a check of one part)")
 		stats := fs.String("stats", "", "the DiT's activation statistics (ref_ming_image.py dit --stats): lut8 tables fitted to them")
 		fs.Parse(os.Args[2:])
 		if fs.NArg() != 2 {
 			usage()
 		}
-		o := ming.ImageOptions{DitFormat: *format, Group: *group, Stats: *stats}
+		o := ming.ImageOptions{DitFormat: *format, Group: *group, Stats: *stats, Only: *only}
 		for _, s := range strings.Split(*sizes, ",") {
 			var w, h int
 			if _, err := fmt.Sscanf(s, "%dx%d", &w, &h); err != nil {

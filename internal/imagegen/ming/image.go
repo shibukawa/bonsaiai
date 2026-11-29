@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/shibukawa/hwnpu/internal/console"
 	"github.com/shibukawa/hwnpu/internal/imagegen/ming/mil"
@@ -32,6 +33,9 @@ type ImageOptions struct {
 	Group int
 	// QChunk is the VAE attention's queries at a time (512 when 0).
 	QChunk int
+	// Only, when set, writes only the programs whose names hold it (a check of one part); the
+	// manifest still names them all.
+	Only string
 	// Stats, when set, is the DiT's inputs' mean squares (FitCodes): its lut8 tables are fitted
 	// to the activations.
 	Stats string
@@ -160,6 +164,9 @@ func ConvertImage(root, out string, o ImageOptions, log io.Writer) error {
 	}
 	jobs := console.NewJobs(log)
 	add := func(name string, fns []llm.AIFunction) {
+		if o.Only != "" && !strings.Contains(name, o.Only) {
+			return
+		}
 		jobs.Add(name, func() (string, error) {
 			if _, err := llm.WriteAIFunctions(filepath.Join(out, name), w, fns); err != nil {
 				return "", fmt.Errorf("ming: %s: %w", name, err)

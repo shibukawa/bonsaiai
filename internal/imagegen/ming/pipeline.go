@@ -222,6 +222,7 @@ func (p *Pipeline) Generate(ctx context.Context, cond Cond, w, h int, noise []fl
 				in["cap"] = capOut
 			}
 			x, err = prog.Run(ctx, in)
+			prog.Close() // Ring.Take's: the caller closes it (held, each step's would pile up past what the Neural Engine holds)
 			if err != nil {
 				return nil, fmt.Errorf("%s: %w", g.Name, err)
 			}
