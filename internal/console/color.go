@@ -23,10 +23,11 @@ const (
 	reset = "\x1b[0m"
 )
 
-// Terminal reports whether f is a terminal.
+// Terminal reports whether f is a terminal: a character device that is one, not /dev/null
+// (a command run with its input from /dev/null is not asked anything).
 func Terminal(f *os.File) bool {
 	info, err := f.Stat()
-	return err == nil && info.Mode()&os.ModeCharDevice != 0
+	return err == nil && info.Mode()&os.ModeCharDevice != 0 && tty(f)
 }
 
 // Colors reports whether to color what goes to f: a terminal, with NO_COLOR unset and TERM not

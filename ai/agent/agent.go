@@ -12,6 +12,11 @@
 // The conversation is kept short for a quick prompt: it is forgotten after ResetAfter without
 // a request, and its oldest turns are dropped past MaxMessages. The system prompt and the tools
 // do not change, so the model's cache holds them (Prime reads them ahead).
+//
+// With Config.Memory (opt in; ai/agent/memory) the agent keeps notes between conversations in a
+// store of the app's: the tools remember and forget write them, the newest are in the system
+// prompt from the start of a conversation, and the others that share a request's words go with
+// it.
 package agent
 
 import (
@@ -20,10 +25,12 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/shibukawa/hwnpu/ai/agent/memory"
 	"github.com/shibukawa/hwnpu/ai/text"
 )
 
@@ -87,6 +94,16 @@ type Config struct {
 	Rounds int
 	// Failed is what the model is told before the error of a tool (default "失敗しました: ").
 	Failed string
+	// Memory keeps notes between conversations, in the app's place (nil for none): a
+	// memory.File, a memory.Dir's set, or a Store of its own (a database, a server). The tools
+	// remember and forget are offered, the newest notes that fit CoreChars are in the system
+	// prompt as it was when the conversation began (a note added later waits for the next
+	// one), and the Found others that share a request's words are added to it.
+	Memory memory.Store
+	// CoreChars is the most characters of notes in the system prompt (default 1200).
+	CoreChars int
+	// Found is the most notes added to a request (default 3; negative for none).
+	Found int
 	// Log receives what the agent does: the model's stats, the calls (nil for none).
 	Log func(format string, args ...any)
 }
@@ -105,6 +122,8 @@ type Agent struct {
 	mu      sync.Mutex
 	history []text.Message // without the system prompt
 	last    time.Time
+	system  string        // the system prompt of the conversation: Config.System and the core notes
+	core    []memory.Note // the notes in it
 }
 
 // New is an agent of the model with the config.
@@ -123,6 +142,24 @@ func New(m Model, cfg Config) *Agent {
 	}
 	if cfg.Log == nil {
 		cfg.Log = func(string, ...any) {}
+	}
+	if cfg.CoreChars <= 0 {
+		cfg.CoreChars = 1200
+	}
+	if cfg.Found == 0 {
+		cfg.Found = 3
+	}
+	if cfg.Memory != nil {
+		store := cfg.Memory
+		cfg.Tools = append(cfg.Tools[:len(cfg.Tools):len(cfg.Tools)],
+			Tool{Name: "remember", Description: memory.RememberDescription, Parameters: memory.RememberParameters,
+				Run: func(ctx context.Context, args Args) (string, error) {
+					return memory.Remember(ctx, store, args.String("note")), nil
+				}},
+			Tool{Name: "forget", Description: memory.ForgetDescription, Parameters: memory.ForgetParameters,
+				Run: func(ctx context.Context, args Args) (string, error) {
+					return memory.Forget(ctx, store, args.Int("id")), nil
+				}})
 	}
 	o := cfg.Options
 	if o.Think == nil {
@@ -146,14 +183,61 @@ func New(m Model, cfg Config) *Agent {
 		a.tools[t.Name] = t
 	}
 	a.opts = o
+	a.begin(context.Background())
 	return a
 }
 
-// Reset forgets the conversation.
+// begin starts a conversation: its system prompt, with the notes as they are now (a.mu held).
+func (a *Agent) begin(ctx context.Context) {
+	a.history = nil
+	a.system, a.core = a.cfg.System, nil
+	if a.cfg.Memory == nil {
+		return
+	}
+	notes, err := a.cfg.Memory.Notes(ctx)
+	if err != nil {
+		a.cfg.Log("the notes: %v", err)
+	}
+	a.core, _ = memory.Core(notes, a.cfg.CoreChars)
+	a.system += "\n\n" + memory.RememberRule + "\n" + memory.ForgetRule + memory.Prompt(a.core)
+}
+
+// request is a request as the model gets it: with a hint to call remember when it asks for
+// that, and the notes that share its words (besides those of the system prompt).
+func (a *Agent) request(ctx context.Context, r string) string {
+	if a.cfg.Memory == nil {
+		return r
+	}
+	out := r
+	if memory.AsksToRemember(r) {
+		out += "\n\n" + memory.Hint
+	}
+	if a.cfg.Found < 0 {
+		return out
+	}
+	notes, err := a.cfg.Memory.Notes(ctx)
+	if err != nil {
+		a.cfg.Log("the notes: %v", err)
+	}
+	notes = slices.DeleteFunc(notes, func(n memory.Note) bool {
+		return slices.ContainsFunc(a.core, func(c memory.Note) bool { return c.ID == n.ID })
+	})
+	return memory.Attach(out, memory.Search(notes, r, a.cfg.Found)) // the request's words, not the hint's
+}
+
+// Reset forgets the conversation; the next starts with the notes as they are then.
 func (a *Agent) Reset() {
 	a.mu.Lock()
-	a.history = nil
+	a.begin(context.Background())
 	a.mu.Unlock()
+}
+
+// System is the system prompt of the conversation: Config.System, and with a Memory the rules
+// of its tools and the core notes.
+func (a *Agent) System() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.system
 }
 
 // History is the conversation kept (without the system prompt).
@@ -176,7 +260,7 @@ func (a *Agent) Prime(ctx context.Context) error {
 }
 
 func (a *Agent) messages() []text.Message {
-	return append([]text.Message{{Role: "system", Text: a.cfg.System}}, a.history...)
+	return append([]text.Message{{Role: "system", Text: a.system}}, a.history...)
 }
 
 // TurnOptions are where a turn's answer goes. Any may be nil.
@@ -200,7 +284,7 @@ func (a *Agent) Turn(ctx context.Context, request string, o TurnOptions) (string
 	defer a.mu.Unlock()
 	if a.cfg.ResetAfter > 0 && !a.last.IsZero() && time.Since(a.last) > a.cfg.ResetAfter && len(a.history) > 0 {
 		a.cfg.Log("the conversation is forgotten: %v without a request", time.Since(a.last).Round(time.Second))
-		a.history = nil
+		a.begin(ctx)
 	}
 	gate := o.Gate
 	if gate == nil {
@@ -222,7 +306,7 @@ func (a *Agent) Turn(ctx context.Context, request string, o TurnOptions) (string
 	}
 	held := newRelease(gate, out)
 	defer held.close()
-	msgs := append(a.messages(), text.Message{Role: "user", Text: request})
+	msgs := append(a.messages(), text.Message{Role: "user", Text: a.request(ctx, request)})
 	added := msgs[len(msgs)-1:]
 	for round := 1; round <= a.cfg.Rounds; round++ {
 		opts := a.opts

@@ -2,7 +2,7 @@
 
 [English](USAGE_IMAGE.md)
 
-`hwnpu-image` は、画像生成 (`generate`)、深度推定 (`depth`)、顔 (`face-detect`)、物 (`detect`)、人の姿勢 (`pose`)、文字 (`ocr`)、ラベル付けと埋め込み (`label`、`embed`)、切り抜き (`segment`) を NPU で行います。選べるモデルは `hwnpu-image list` で出ます。
+`hwnpu-image` は、画像生成 (`generate`)、深度推定 (`depth`)、顔 (`face-detect`)、物 (`detect`)、人の姿勢 (`pose`)、文字 (`ocr`)、ラベル付けと埋め込み (`label`、`embed`)、切り抜き (`segment`) を NPU で行います。選べるモデルは `hwnpu-image list` で出ます。手元にないモデルを落とす前に、ダウンロードとディスクに要る量を出し、ターミナルなら続けるかを聞きます (`-y` で聞かずに進みます。ターミナルでない、スクリプトからの実行では出すだけです)。
 
 ## 画像生成 (Anima)
 

@@ -57,10 +57,11 @@ func listModels(w io.Writer, st ai.Store, kinds ...string) {
 	}
 }
 
-// open prepares the app's models that are not here and opens its Runtime, whose first load of a
+// open prepares the app's models that are not here, after showing what they take and asking
+// (--yes: not asked), and opens its Runtime, whose first load of a
 // model compiles it for the NPU. opts are the Runtime's others (ai.AllowOffNPU).
 func open(ctx context.Context, app *ai.App, lw io.Writer, opts ...ai.Option) (*ai.Runtime, error) {
-	if err := aicli.Ensure(ctx, app, aicli.PrepareOptions{Log: os.Stderr}); err != nil {
+	if err := aicli.Ensure(ctx, app, aicli.PrepareOptions{Yes: yes, Log: os.Stderr}); err != nil {
 		return nil, err
 	}
 	return app.Open(ctx, append([]ai.Option{ai.CompileOnLoad(), ai.WithLog(lw)}, opts...)...)

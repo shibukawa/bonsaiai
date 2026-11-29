@@ -291,21 +291,67 @@ func (p *Plan) Compiled() bool {
 }
 
 // DiskBytes is about how many bytes the plan's models keep on the disk to run (DownloadBytes
-// more for a while as they are prepared).
+// more for a while as they are prepared). A model two uses pick counts once.
 func (p *Plan) DiskBytes() int64 {
 	var n int64
-	for _, it := range p.Items {
+	for _, it := range p.models() {
 		n += it.Disk
 	}
 	return n
 }
 
-// DownloadBytes is about how many bytes Run downloads.
+// DownloadBytes is about how many bytes Run downloads. A model two uses pick counts once.
 func (p *Plan) DownloadBytes() int64 {
 	var n int64
-	for _, it := range p.Items {
+	for _, it := range p.models() {
 		n += it.Download
 	}
+	return n
+}
+
+// models is the plan's items, one for each model: the first use that picks it.
+func (p *Plan) models() []Item {
+	seen := map[string]bool{}
+	var items []Item
+	for _, it := range p.Items {
+		if !seen[it.Model] {
+			seen[it.Model] = true
+			items = append(items, it)
+		}
+	}
+	return items
+}
+
+// Need is what Run takes of the network and the disk for the plan's models that are not here
+// (Plan.Need): what an app shows, and asks about, before it starts a download of gigabytes.
+// The sizes are the definitions' and about: Download is the most (Item.Download), and a model
+// whose definitions do not say adds nothing.
+type Need struct {
+	// Models are the models that are not here (Item.Ready false), each once.
+	Models []string `json:"models"`
+	// DownloadBytes is about how many bytes Run downloads; 0 when the checkpoints are here and
+	// only their conversions are made.
+	DownloadBytes int64 `json:"download_bytes"`
+	// DiskBytes is about how many bytes the models keep on the disk once they are ready.
+	DiskBytes int64 `json:"disk_bytes"`
+	// FreeBytes is about how many bytes of the disk Run needs free at once: the downloads and
+	// what is made of them, until the downloads are let go.
+	FreeBytes int64 `json:"free_bytes"`
+}
+
+// Need is what Run takes for the models that are not here; its Models are empty when every
+// model is (Ready: Run downloads and converts nothing, it only compiles).
+func (p *Plan) Need() Need {
+	var n Need
+	for _, it := range p.models() {
+		if it.Ready {
+			continue
+		}
+		n.Models = append(n.Models, it.Model)
+		n.DownloadBytes += it.Download
+		n.DiskBytes += it.Disk
+	}
+	n.FreeBytes = n.DownloadBytes + n.DiskBytes
 	return n
 }
 

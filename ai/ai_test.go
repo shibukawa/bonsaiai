@@ -111,6 +111,9 @@ func TestPlanRunOpen(t *testing.T) {
 	if p.DownloadBytes() <= 0 || p.MemoryGB() <= 0 {
 		t.Errorf("download %d bytes, %.1f GB running: the definitions have both", p.DownloadBytes(), p.MemoryGB())
 	}
+	if n := p.Need(); len(n.Models) != 2 || n.DownloadBytes != p.DownloadBytes() || n.FreeBytes != n.DownloadBytes+n.DiskBytes {
+		t.Errorf("need of an empty store: %+v", n)
+	}
 	if ls := p.Licenses(); len(ls) != 2 || !strings.HasPrefix(ls[0].URL, "https://huggingface.co/") || !ls[0].Accepted {
 		t.Errorf("licenses %+v", ls)
 	}
@@ -917,5 +920,25 @@ func TestPlanDownloadWithCheckpoint(t *testing.T) {
 	defer func() { airole.Here = saved }()
 	if it := plan(); it.Ready || it.Download != int64(m.BytesFor("amd")) || it.Download <= 0 {
 		t.Errorf("the checkpoint here, AMD's NPU: ready %v, download %d, want the export's %d", it.Ready, it.Download, int64(m.BytesFor("amd")))
+	}
+}
+
+// TestNeed: Need counts the models that are not here, a model two uses pick once.
+func TestNeed(t *testing.T) {
+	p := &Plan{Items: []Item{
+		{Use: "a", Model: "m1", Download: 100, Disk: 50},
+		{Use: "b", Model: "m1", Download: 100, Disk: 50},
+		{Use: "c", Model: "m2", Ready: true, Disk: 7},
+		{Use: "d", Model: "m3", Disk: 30},
+	}}
+	n := p.Need()
+	if len(n.Models) != 2 || n.Models[0] != "m1" || n.Models[1] != "m3" || n.DownloadBytes != 100 || n.DiskBytes != 80 || n.FreeBytes != 180 {
+		t.Errorf("need %+v", n)
+	}
+	if p.DownloadBytes() != 100 || p.DiskBytes() != 87 {
+		t.Errorf("download %d, disk %d", p.DownloadBytes(), p.DiskBytes())
+	}
+	if n := (&Plan{Items: []Item{{Model: "m", Ready: true}}}).Need(); len(n.Models) != 0 || n.FreeBytes != 0 {
+		t.Errorf("need when all is here: %+v", n)
 	}
 }

@@ -19,6 +19,9 @@ import (
 // acceptLicenses is --accept-license.
 var acceptLicenses bool
 
+// yes is --yes: a model that is not here is downloaded without asking.
+var yes bool
+
 // expandHome is path with a leading ~ made the home directory.
 func expandHome(path string) string {
 	if path == "~" || strings.HasPrefix(path, "~/") || strings.HasPrefix(path, "~"+string(filepath.Separator)) {
@@ -112,7 +115,7 @@ type modelsNamed struct {
 }
 
 func (m modelsNamed) options() aicli.PrepareOptions {
-	return aicli.PrepareOptions{AcceptLicenses: acceptLicenses, Quiet: m.Quiet, Models: m.Models}
+	return aicli.PrepareOptions{AcceptLicenses: acceptLicenses, Yes: yes, Quiet: m.Quiet, Models: m.Models}
 }
 
 // ModelsPrepareCmd is models prepare MODEL...

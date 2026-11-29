@@ -290,15 +290,10 @@ func (t *talker) ask(p *ai.Plan) error {
 	if len(lines) == 0 {
 		return nil
 	}
-	var need int64
-	for _, it := range p.Items {
-		if !it.Ready {
-			need += it.Download + it.Disk
-		}
-	}
+	need := p.Need()
 	for i, line := range lines {
-		if i == len(lines)-1 && p.DownloadBytes() > 0 && need > p.DownloadBytes() {
-			line += fmt.Sprintf(" (%s free needed while it is made ready)", cache.FormatSize(need))
+		if i == len(lines)-1 && need.DownloadBytes > 0 && need.FreeBytes > need.DownloadBytes {
+			line += fmt.Sprintf(" (%s free needed while it is made ready)", cache.FormatSize(need.FreeBytes))
 		}
 		console.Notef("%s\n", line)
 	}
@@ -306,7 +301,7 @@ func (t *talker) ask(p *ai.Plan) error {
 		return nil
 	}
 	what := "Download it?"
-	if p.DownloadBytes() == 0 {
+	if need.DownloadBytes == 0 {
 		what = "Make it ready?"
 	}
 	line, err := t.ed.Ask(what + " [y/N] ")

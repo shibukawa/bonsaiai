@@ -154,8 +154,11 @@ Pi (pi.dev) のループを Go で書き、エンジンを `ai/text` の `Chatte
   を答えに呼び出しがなくなるまで繰り返す
 - 前の往復の思考は会話に残さない (`--keep-thinking` で残す。16K の文脈を食う)
 - 文脈の予算: 要求の前に `Count` を取り、`Context() - Reserve` (`-n`、既定 2048) を超えたら古い道具の結果から
-  先頭 1 行 + `[... N more lines omitted]` に畳み、最新 4 つは残す。要約の生成はしない。それでも収まらなければ
-  `ErrContext`
+  先頭 1 行 + `[... N more lines omitted]` + 課題と語を最も多く共有する 3 行まで (BM25、`line N: ...`、
+  `--fold-matches`) に畳み、最新 4 つは残す。要約の生成はしない。それでも収まらなければ `ErrContext`
+- 会話をまたぐメモ (既定で有効、`--no-notes`): `remember` と `forget`、新しいメモは system prompt に凍結して置き、残りは
+  課題ごとに BM25 で見つけて user メッセージに置く。`~/.config/hwnpu/memory` に作業ディレクトリごとに 1 組。`/session
+  [NAME]` で組の一覧と切り替え、`/memory [add TEXT|forget N]` でメモの表示と編集 ([agent-memory.ja.md](agent-memory.ja.md))
 - system prompt は 3 層: 固定の短い核、出した道具ごとの規則 (道具を減らせば規則も減る)、`AGENTS.md` (4000 文字まで)。
   課題ごとのものは system に置かない: エンジンは共通の先頭を読み直さないので、変わるものは user メッセージに置く。
   `--system FILE` で冒頭を差し替え、`--dump DIR` で同じ課題の prompt を比べる
@@ -181,6 +184,8 @@ Pi (pi.dev) のループを Go で書き、エンジンを `ai/text` の `Chatte
 | 同じ呼び出し (名前と引数) が 2 回なら実行せず促す。3 回目で `ErrLoop` | 修正の後に同じ呼び出しを繰り返した |
 | 20 語以上で前の答えと 70 % 以上同じ語なら最終の答えとし、呼び出しを捨てる (`similar`) | 要約の末尾に `echo "done"` を付け続けた |
 | 繰り返しか往復の上限 (`--steps`、30) では、道具なしの要求を 1 回出して短い要約を書かせる (`close`) | 要約なしで終わっていた |
+| ディレクトリの外のファイルを消す・動かす・書くコマンド (`rm`、`mv`、`cp` の宛先、`dd of=`、`tee`、`find -delete`、`>` と `>>`) は `--yes` でも実行しない (`outsideChange`)。サンドボックスがなければ変数のパスも | `--yes` で「Delete the tmp directory if it exists.」と頼むと、LFM3-1.7B は機械の `/tmp` を空にした (そこにあったユーザーのものすべて、2026-11-29) |
+| Landlock のある Linux: どのコマンドも閉じ込めて動かす (`startConfined`)。読むのと実行するのはどこでも、書くのはディレクトリ、専用の `TMPDIR` (`~/.cache/hwnpu-agent/tmp-*`、終われば消す)、Go のキャッシュ、`--writable` の下だけ。規則はゴルーチンに固定して解かない OS スレッドに掛けるので、スレッドはゴルーチンと一緒に終わる。エージェント自身のプロセスは閉じ込めない。`--unconfined` で両方を外す。macOS (sandbox-exec) と Windows はまだ | 見張りはスクリプトやプログラムの中身を見ない |
 | read していないファイルへの edit と write を断る (`Session.seen`。write したものは既知、`/reset` で忘れる) | little-coder から |
 | 思考は `--think-budget` (1024、0 で無制限) まで: エンジンが `</think>` を差し込む (`chat.ThinkLimit`) | 小さなモデルは数千トークン考える |
 | write、edit、bash の前に `Config.Allow`: 端末で y/N、`--yes` で省略、端末も `--yes` もなければ全部断る。`--allow "go *,ls*"`: `*` は任意の文字列、`&&`、`\|\|`、`;`、`\|`、改行で分けた各部分が合うこと | 安全のため |
