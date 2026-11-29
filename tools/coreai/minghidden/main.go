@@ -31,6 +31,7 @@ import (
 	"github.com/shibukawa/hwnpu/internal/imagegen/ming"
 	"github.com/shibukawa/hwnpu/internal/llm"
 	"github.com/shibukawa/hwnpu/internal/llm/qwen35"
+	"github.com/shibukawa/hwnpu/internal/palette"
 )
 
 func main() {
@@ -46,6 +47,19 @@ func main() {
 		}
 		src, from := source(ctx, os.Args[2])
 		if err := ming.DeriveMXFP4(src, from, os.Args[3], os.Stderr); err != nil {
+			log.Fatal(err)
+		}
+	case "lut4": // experts palettized for tools/ref/ref_ming_ling.py --lut4
+		if len(os.Args) != 5 {
+			usage()
+		}
+		modes := map[string]palette.Mode{"uniform": palette.Uniform, "kmeans": palette.KMeansMinMax}
+		mode, ok := modes[os.Args[4]]
+		if !ok {
+			log.Fatal("lut4 MING_MLLM OUT uniform|kmeans")
+		}
+		src, _ := source(ctx, os.Args[2])
+		if err := ming.ExpertsLUT4(src, os.Args[3], mode, os.Stderr); err != nil {
 			log.Fatal(err)
 		}
 	case "convert":

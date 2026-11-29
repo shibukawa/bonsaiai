@@ -85,6 +85,25 @@ def cond(a):
 
     lm = streamed(lambda: mb.BailingMoeV2ForCausalLM(cfg), mllm, ["model.layers"], torch.float32, rename=rename,
                   skip=("vision.", "linear_proj.", "lm_head."))
+    if a.lut4:  # the routed experts palettized (minghidden lut4), after the layer's own weights
+        from safetensors.numpy import load_file
+
+        def swap(mod, args, kwargs, i):
+            f = Path(a.lut4) / f"lut4-layer-{i:02d}.safetensors"
+            if not f.exists():
+                return None
+            t = load_file(str(f))
+            for e, ex in enumerate(mod.mlp.experts):
+                for n in ("gate", "up", "down"):
+                    lut = t[f"{e}.{n}.lut"].astype(np.float32)
+                    b = t[f"{e}.{n}"]
+                    idx = np.stack([b & 15, b >> 4], -1).reshape(lut.shape[0] * 16, -1).astype(np.int64)
+                    w = np.take_along_axis(np.repeat(lut, 16, 0), idx, 1)
+                    getattr(ex, f"{n}_proj").weight = torch.nn.Parameter(torch.from_numpy(w), requires_grad=False)
+            return None
+
+        for i, layer in enumerate(lm.model.layers):
+            layer.register_forward_pre_hook(lambda m, a_, k, i=i: swap(m, a_, k, i), with_kwargs=True)
     with torch.no_grad():
         emb, image_mask, _ = lm.model.prompt_wrap_navit(input_ids, cfg, query_embeds_image=queries)
         o = lm.model(input_ids=input_ids, attention_mask=torch.ones_like(input_ids), inputs_embeds=emb,
@@ -190,6 +209,7 @@ def main():
         s.add_argument("out")
         if name == "cond":
             s.add_argument("--prompt", required=True)
+            s.add_argument("--lut4", help="the routed experts from minghidden lut4's files")
         if name == "dit":
             s.add_argument("--size", type=int, default=1024)
             s.add_argument("--seed", type=int, default=42)
