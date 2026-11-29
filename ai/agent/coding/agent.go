@@ -6,7 +6,9 @@
 // looks facts up instead of recalling them, which a 1.7B model does badly; with SearchFirst
 // the search is not left to the model. The
 // conversation is kept within the model's context by folding old tool results, not by asking
-// the model for a summary.
+// the model for a summary; a folded result keeps the lines that share the task's words. With a
+// Memory, notes kept by the tools remember and forget reach later conversations: the newest in
+// the system prompt, the others found for each task by its words (docs/design/agent-memory.md).
 //
 // A small model needs guards more than rules: edit and write want the file read first, the
 // thinking is closed at a budget, a call made again is not run, and an answer repeated is the
@@ -25,6 +27,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/shibukawa/hwnpu/ai/agent/memory"
 	"github.com/shibukawa/hwnpu/ai/text"
 )
 
@@ -79,6 +82,10 @@ type Config struct {
 	Reserve int
 	// Keep is how many of the latest tool results are never folded. Default 4.
 	Keep int
+	// FoldMatches is the most lines of a folded result kept besides its first: those that
+	// share the most words with the task (BM25), such as "release code: 3fa2" for "tell me
+	// the release code". Default 3; negative for none.
+	FoldMatches int
 	// ReadLines and ReadBytes limit what read returns; TailLines and TailBytes what bash
 	// returns (its last lines). Defaults 200 lines and 8 KB, 100 lines and 8 KB.
 	ReadLines, ReadBytes, TailLines, TailBytes int
@@ -97,6 +104,16 @@ type Config struct {
 	Unconfined bool
 	// Writable are more paths confined commands may write beneath (a package manager's cache).
 	Writable []string
+	// Memory keeps notes between conversations (nil for none): the tools remember and forget
+	// are offered to write it, the newest notes that fit CoreChars are in the system prompt as
+	// it was when the conversation began, and the Found best of the others for a task's words
+	// go with the task. Session.SetMemory switches it.
+	Memory memory.Store
+	// CoreChars is the most characters of notes in the system prompt. Default 1200 (about 300
+	// tokens of English).
+	CoreChars int
+	// Found is the most notes found for a task. Default 3; negative for none.
+	Found int
 	// Dump is a directory where each request is written as JSON ("" for none).
 	Dump string
 	// Log receives warnings (nil for none).
@@ -127,6 +144,13 @@ func (c *Config) defaults() error {
 	def(&c.Results, 5)
 	def(&c.Searches, 4)
 	def(&c.FetchChars, 6000)
+	def(&c.CoreChars, 1200)
+	if c.FoldMatches == 0 {
+		c.FoldMatches = 3 // negative: none
+	}
+	if c.Found == 0 {
+		c.Found = 3 // negative: none
+	}
 	if c.Search == nil {
 		c.Search = &Wikipedia{}
 	}
@@ -186,6 +210,8 @@ type Session struct {
 	decls  []text.Tool
 	msgs   []text.Message
 	folded map[int]bool    // tool messages shortened to fit the context
+	core   []memory.Note   // the notes in the system prompt
+	task   string          // the task at hand, whose words pick the lines a fold keeps
 	seen   map[string]bool // files read (or written) in this conversation, by absolute path
 	start  time.Time
 	n      int // requests, for Dump
@@ -211,9 +237,44 @@ func New(m Model, cfg Config) (*Session, error) {
 
 // Reset forgets the conversation.
 func (s *Session) Reset() {
-	s.msgs = []text.Message{{Role: "system", Text: Prompt(s.cfg, s.tools)}}
+	system := Prompt(s.cfg, s.tools)
+	s.core = nil
+	if s.cfg.Memory != nil {
+		notes, err := s.cfg.Memory.Notes(context.Background())
+		if err != nil {
+			s.warn("the notes: %v", err)
+		}
+		s.core, _ = memory.Core(notes, s.cfg.CoreChars)
+		system += memory.Prompt(s.core)
+	}
+	s.msgs = []text.Message{{Role: "system", Text: system}}
 	s.folded = map[int]bool{}
 	s.seen = map[string]bool{}
+}
+
+// SetMemory switches the notes to another store (a set of /session) and starts a new
+// conversation with its notes. The session must have been made with a Memory: the tools
+// remember and forget are offered from the start.
+func (s *Session) SetMemory(m memory.Store) error {
+	if s.cfg.Memory == nil || m == nil {
+		return errors.New("coding: the session was made without a memory")
+	}
+	s.cfg.Memory = m
+	s.Reset()
+	return nil
+}
+
+// Memory is the store of the notes (nil for none).
+func (s *Session) Memory() memory.Store { return s.cfg.Memory }
+
+// Core are the notes in the system prompt of this conversation.
+func (s *Session) Core() []memory.Note { return slices.Clone(s.core) }
+
+// warn writes a warning to Config.Log.
+func (s *Session) warn(format string, args ...any) {
+	if s.cfg.Log != nil {
+		fmt.Fprintf(s.cfg.Log, "coding: "+format+"\n", args...)
+	}
 }
 
 // System is the system prompt.
@@ -241,7 +302,8 @@ func (s *Session) Count(ctx context.Context) (int, error) {
 // answer (ErrLoop or ErrSteps when even that gives none).
 func (s *Session) Run(ctx context.Context, task string, ev Events) (string, error) {
 	start := len(s.msgs)
-	s.msgs = append(s.msgs, text.Message{Role: "user", Text: task})
+	s.task = task
+	s.msgs = append(s.msgs, text.Message{Role: "user", Text: s.request(ctx, task)})
 	var prev, prevCall string                     // the content and the call of the round before
 	same := 0                                     // rounds the call has been made in a row
 	first := s.cfg.SearchFirst && s.has("search") // the round to come must be a search
@@ -474,7 +536,7 @@ func (s *Session) fit(ctx context.Context) error {
 		idx = idx[:len(idx)-s.cfg.Keep]
 	}
 	for _, i := range idx {
-		s.msgs[i].Text = fold(s.msgs[i].Text)
+		s.msgs[i].Text = s.fold(s.msgs[i].Text)
 		s.folded[i] = true
 		if n, err = s.Count(ctx); err != nil || n <= limit {
 			return err
@@ -483,13 +545,56 @@ func (s *Session) fit(ctx context.Context) error {
 	return fmt.Errorf("%w: the conversation takes %d tokens, %d are allowed (/reset starts over)", text.ErrContext, n, limit)
 }
 
-// fold keeps the first line of a tool result and counts the rest.
-func fold(text string) string {
+// fold keeps the first line of a tool result, counts the rest, and keeps the lines of the rest
+// that share the most words with the task (FoldMatches): a small model asked about an old
+// result answers from what is left of it, and does not call a tool to see it again.
+func (s *Session) fold(text string) string {
 	first, rest, ok := strings.Cut(text, "\n")
 	if !ok {
 		return text
 	}
-	return fmt.Sprintf("%s\n[... %d more lines omitted]", first, strings.Count(rest, "\n")+1)
+	n := strings.Count(rest, "\n") + 1
+	out := fmt.Sprintf("%s\n[... %d more lines omitted]", first, n)
+	if s.cfg.FoldMatches > 0 && s.task != "" {
+		lines := strings.Split(strings.TrimRight(rest, "\n"), "\n")
+		docs := make([]memory.Note, len(lines))
+		for i, l := range lines {
+			docs[i] = memory.Note{ID: i + 2, Text: l}
+		}
+		hits := memory.Search(docs, s.task, s.cfg.FoldMatches)
+		slices.SortFunc(hits, func(a, b memory.Note) int { return a.ID - b.ID })
+		for _, h := range hits {
+			r := []rune(h.Text)
+			if len(r) > 200 {
+				r = append(r[:200], '…')
+			}
+			out += fmt.Sprintf("\nline %d: %s", h.ID, string(r))
+		}
+	}
+	return out
+}
+
+// request is the user message of a task: with a hint to call remember when it asks for that,
+// and the notes found for it besides those of the system prompt.
+func (s *Session) request(ctx context.Context, task string) string {
+	if s.cfg.Memory == nil {
+		return task
+	}
+	out := task
+	if memory.AsksToRemember(task) {
+		out += "\n\n" + memory.Hint
+	}
+	if s.cfg.Found < 0 {
+		return out
+	}
+	notes, err := s.cfg.Memory.Notes(ctx)
+	if err != nil {
+		s.warn("the notes: %v", err)
+	}
+	notes = slices.DeleteFunc(notes, func(n memory.Note) bool {
+		return slices.ContainsFunc(s.core, func(c memory.Note) bool { return c.ID == n.ID })
+	})
+	return memory.Attach(out, memory.Search(notes, task, s.cfg.Found)) // the task's words, not the hint's
 }
 
 // dump writes the request and the answer to Config.Dump.

@@ -13,10 +13,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/shibukawa/hwnpu/ai/agent/memory"
 	"github.com/shibukawa/hwnpu/ai/text"
 )
 
 // Names are the tools, in the order they are offered: read, edit, write, bash, search, fetch.
+// With Config.Memory, remember and forget follow them.
 var Names = []string{"read", "edit", "write", "bash", "search", "fetch"}
 
 // DefaultTools are the tools offered when Config.Tools names none: the four coding tools.
@@ -62,6 +64,9 @@ func (s *Session) buildTools() ([]*Tool, error) {
 		if !found {
 			return nil, fmt.Errorf("coding: no tool %q; the tools are %s", n, strings.Join(Names, ", "))
 		}
+	}
+	if s.cfg.Memory != nil {
+		out = append(out, s.tool("remember"), s.tool("forget"))
 	}
 	return out, nil
 }
@@ -149,6 +154,26 @@ func (s *Session) tool(name string) *Tool {
   "required": ["url"]}}`, c.FetchChars)),
 			Describe: func(args map[string]any) string { return str(args, "url") },
 			Run:      func(ctx context.Context, args map[string]any) string { return c.fetch(ctx, args) },
+		}
+	case "remember":
+		return &Tool{
+			Name:     "remember",
+			Rule:     memory.RememberRule,
+			Decl:     text.Tool{Name: "remember", Description: memory.RememberDescription, Parameters: json.RawMessage(memory.RememberParameters)},
+			Describe: func(args map[string]any) string { return str(args, "note") },
+			Run: func(ctx context.Context, args map[string]any) string {
+				return memory.Remember(ctx, s.cfg.Memory, str(args, "note"))
+			},
+		}
+	case "forget":
+		return &Tool{
+			Name:     "forget",
+			Rule:     memory.ForgetRule,
+			Decl:     text.Tool{Name: "forget", Description: memory.ForgetDescription, Parameters: json.RawMessage(memory.ForgetParameters)},
+			Describe: func(args map[string]any) string { return fmt.Sprint(intArg(args, "id", 0)) },
+			Run: func(ctx context.Context, args map[string]any) string {
+				return memory.Forget(ctx, s.cfg.Memory, intArg(args, "id", 0))
+			},
 		}
 	}
 	panic("coding: unknown tool " + name)

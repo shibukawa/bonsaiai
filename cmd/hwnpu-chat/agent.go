@@ -12,6 +12,7 @@ import (
 
 	"github.com/shibukawa/hwnpu/ai"
 	"github.com/shibukawa/hwnpu/ai/agent/coding"
+	"github.com/shibukawa/hwnpu/ai/agent/memory"
 	"github.com/shibukawa/hwnpu/ai/text"
 	"github.com/shibukawa/hwnpu/internal/console"
 )
@@ -44,7 +45,7 @@ type AgentCmd struct {
 	Task        []string `arg:"" optional:"" help:"The task; without it, tasks are taken in the terminal."`
 	Model       string   `short:"m" default:"LFM3-1.7B" placeholder:"NAME|EXPORT" help:"The chat model, one with tool calls: a name of hwnpu-chat list, chat for the one recommended for the machine's memory, a family with or without a tag (gemma4, gemma4:e4b), a Hugging Face repository OWNER/NAME, or an export's directory (AMD)."`
 	WorkDir     string   `short:"C" name:"C" default:"." type:"existingdir" placeholder:"DIR" help:"The working directory of the agent."`
-	Tools       string   `default:"read,edit,write,bash" help:"The tools to offer, comma separated: read, edit, write, bash, search, fetch (search alone makes an assistant that looks facts up)."`
+	Tools       string   `default:"read,edit,write,bash" help:"The tools to offer, comma separated: read, edit, write, bash, search, fetch (search alone makes an assistant that looks facts up); remember and forget follow them unless --no-notes."`
 	Search      string   `default:"wikipedia" help:"What the search tool searches: wikipedia, brave (the key in BRAVE_API_KEY), or the URL of a SearXNG instance such as http://localhost:8888."`
 	SearchFirst bool     `help:"Search before the model answers each task, with a query it writes for the task, so that the facts are in front of it (search must be among --tools)."`
 	System      string   `type:"existingfile" placeholder:"FILE" help:"A file whose text replaces the opening of the system prompt."`
@@ -56,6 +57,11 @@ type AgentCmd struct {
 	Steps       int      `default:"30" help:"Most rounds of one task."`
 	N           int      `short:"n" default:"2048" placeholder:"TOKENS" help:"Most tokens of one answer; also the tokens kept free when old tool results are folded to fit the context."`
 	Dump        string   `type:"path" placeholder:"DIR" help:"Write each request, its prompt and the generated text to this directory."`
+	Notes       bool     `default:"true" negatable:"" help:"Keep notes between conversations: the tools remember and forget are offered, the newest notes are in the system prompt and the others are found for each task by its words. They are kept in the user's settings (~/.config/hwnpu/memory), a set for each working directory (/session switches)."`
+	Session     string   `placeholder:"NAME" help:"The set of notes (default: the one /session chose for the working directory, else the directory's name)."`
+	CoreChars   int      `default:"1200" placeholder:"CHARS" help:"Most characters of notes in the system prompt."`
+	Found       int      `default:"3" placeholder:"N" help:"Most notes found for each task besides those of the system prompt (-1 for none)."`
+	FoldMatches int      `default:"3" placeholder:"N" help:"Most lines of an old tool result kept when it is folded to fit the context, besides its first: those that share the most words with the task (-1 for none)."`
 	loadFlags
 	convertFlags
 	samplingFlags
@@ -88,6 +94,13 @@ func (c *AgentCmd) Run(ctx context.Context, stop context.CancelFunc) error {
 		return err
 	}
 	tools := split(c.Tools)
+	var ns *notes
+	var store memory.Store
+	if c.Notes {
+		if ns, store, err = openNotes(ctx, memory.DefaultDir(), work, c.Session); err != nil {
+			return err
+		}
+	}
 	for _, t := range tools {
 		if !slices.Contains(coding.Names, t) {
 			return fmt.Errorf("--tools: no tool %q (%s)", t, strings.Join(coding.Names, ", "))
@@ -130,7 +143,7 @@ func (c *AgentCmd) Run(ctx context.Context, stop context.CancelFunc) error {
 		Think: c.think(e), KeepThinking: c.Keep, ThinkBudget: budget, Sampling: c.sampling(),
 		MaxTokens: c.N, Reserve: c.N, Steps: c.Steps, Dump: c.Dump, Log: os.Stderr,
 		Search: searcher, SearchFirst: c.SearchFirst, AllowList: split(c.Allow),
-		Unconfined: c.Unconfined, Writable: split(c.Writable),
+		CoreChars: c.CoreChars, Unconfined: c.Unconfined, Writable: split(c.Writable), Found: c.Found, FoldMatches: c.FoldMatches,
 	}
 	switch {
 	case c.Yes:
@@ -143,6 +156,9 @@ func (c *AgentCmd) Run(ctx context.Context, stop context.CancelFunc) error {
 	default:
 		cfg.Allow = func(string, string) bool { return false }
 		fmt.Fprintln(os.Stderr, "no terminal: the agent runs no command and changes no file without --yes")
+	}
+	if store != nil {
+		cfg.Memory = store
 	}
 	s, err := coding.New(e, cfg)
 	if err != nil {
@@ -163,14 +179,21 @@ func (c *AgentCmd) Run(ctx context.Context, stop context.CancelFunc) error {
 		return runTask(s, task)
 	}
 	console.Notef("/reset starts a new conversation, /exit (or Ctrl-D) quits, /help lists the commands; Ctrl-C stops the task, ↑ ↓ go through what was typed\n")
+	if ns != nil {
+		all, _ := store.Notes(ctx)
+		console.Notef("notes: session %s, %d notes (/memory shows them, /session switches)\n", ns.name, len(all))
+	}
 	cs := commands{
 		{names: []string{"reset", "clear", "new"}, about: "start a new conversation", run: func(string) bool {
 			s.Reset()
 			console.Notef("[conversation cleared]\n")
 			return false
 		}},
-		quitCommand(),
 	}
+	if ns != nil {
+		cs = append(cs, ns.commands(s)...)
+	}
+	cs = append(cs, quitCommand())
 	for {
 		text, ok := read(ed)
 		if !ok {
