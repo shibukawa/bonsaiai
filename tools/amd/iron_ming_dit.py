@@ -36,8 +36,10 @@ VAE (sizes/WxH/vae); time.f32 is every size's.
 
 The connector's rows: Ming's connector (Qwen2.5-1.5B over the learned queries' hidden states) gives
 nearly the same rows for every prompt (1.5 % apart), and a picture drawn with another prompt's is
-the same picture: ``--connector`` writes fixed rows (connector.f32), so the text encoder runs the
-prompt's tokens alone and no connector runs.
+the same picture: fixed rows (data/ming_connector.bf16, ``--connector``) go in connector.f32, so the
+text encoder runs the prompt's tokens alone and no connector runs.
+
+The text encoder: text/ (export_text, TEXT_ARGS).
 
 The VAE: Ming's AutoencoderKLQwenImage is Qwen-Image's (z 16, /8) with a 4-channel (RGBA) head:
 iron_anima's decoder; its manifest's latents_std is 1 / scaling_factor (8.0064) and latents_mean 0.
@@ -67,6 +69,10 @@ from iron_anima import bf, command_boundary, variant_bank  # noqa: E402
 from iron_graph import bind_device, export_graph, write_check  # noqa: E402
 
 ROUND = 512  # the attention's rows in whole rounds
+# Ming's connector rows every prompt takes (bf16, 256 x 2560): the mean of its connector's output
+# over four prompts of different kinds (Ming's own code on the CPU in float32; each prompt's 0.8-1.1 %
+# from the mean), MIT as the checkpoint
+CONNECTOR = Path(__file__).resolve().parent / "data" / "ming_connector.bf16"
 SEQ_MULTI_OF = 32  # Ming's: the caption's and the image's rows rounded up to this
 PREC = Precision.MEDIUM
 
@@ -119,6 +125,9 @@ class MingConfig:
 @dataclasses.dataclass
 class Formats:
     proj: str = "bfp16"  # the blocks' projections (iron_q4's bfp16, q8, q6, q4 or bf16)
+    # the blocks' SwiGLU MLPs' (w1, w3, w2): q4 (two thirds of the weights; 6.6 -> 4.6 GB, the
+    # pictures' text the same as bfp16's on Ming's prompts, the whole DiT in q4 not: 2026-11-29)
+    mlp: str = "q4"
     mha: str = "qkpv"
 
 
@@ -153,9 +162,12 @@ def angles(c: MingConfig, pos: np.ndarray) -> np.ndarray:
 def stream(c: MingConfig, w, p: str) -> k2._Stream:
     """A block's projections (Ming's TransformerBlock under prefix p)."""
     f = lambda n: np.asarray(w[p + n], np.float32)  # noqa: E731
-    return k2._Stream(c, f("attention.to_q.weight"), f("attention.to_k.weight"), f("attention.to_v.weight"),
-                      f("attention.norm_q.weight"), f("attention.norm_k.weight"), o=f("attention.to_out.0.weight"),
-                      gate=f("feed_forward.w1.weight"), up=f("feed_forward.w3.weight"), down=f("feed_forward.w2.weight"))
+    s = k2._Stream(c, f("attention.to_q.weight"), f("attention.to_k.weight"), f("attention.to_v.weight"),
+                   f("attention.norm_q.weight"), f("attention.norm_k.weight"), o=f("attention.to_out.0.weight"))
+    mf = FMT.mlp or FMT.proj
+    s.gate, s.up, s.down = (iron_dit.qparam(f(n), mf) for n in ("feed_forward.w1.weight", "feed_forward.w3.weight",
+                                                                 "feed_forward.w2.weight"))
+    return s
 
 
 def block(s, x, n1, g1, n2, g2, c: MingConfig, ang, ks, vs, nk, n: int, out, keys=None):
@@ -327,7 +339,7 @@ def export_dit(root: Path, out: Path, c: MingConfig, check: bool, first: MingCon
     banks."""
     w = dit_weights(root)
     rng = np.random.default_rng(0)
-    meta = dict(config=dict(dataclasses.asdict(c), image_rows=c.image_rows, tokens=c.tokens), weights=FMT.proj, mha=FMT.mha)
+    meta = dict(config=dict(dataclasses.asdict(c), image_rows=c.image_rows, tokens=c.tokens), weights=FMT.proj, mlp=FMT.mlp or FMT.proj, mha=FMT.mha)
     E, N, P, T = c.hidden, c.tokens, c.image_rows, c.caption_slot
     first_size = first is None
     own_rows = first_size or P != first.image_rows
@@ -433,6 +445,34 @@ def export_vae(root: Path, out: Path, width: int, height: int, check: bool, only
                                                      latents_std=cfg["latents_std"]), indent=1) + "\n")
 
 
+# The text encoder (iron_bailing.py through iron_export_lm.py bailing, in text/): q4nx experts in 4
+# places every layer shares (a prompt runs a layer at a time), q, k and v in q8, o_proj and layer 0's
+# MLP in q4, no head, hidden states 5, 12 and 20 out; a context of 1024 (the caption slot takes up
+# to 768 tokens of the prompt). On Ming's prompts its NPU buffers peak at 472 MiB.
+TEXT_ARGS = ["--q4", "--attn", "q8", "--attn-o", "q4", "--mlp", "q4", "--expert-places", "4", "--shared-places",
+             "--max-seq-len", "1024", "--prefill-chunk", "1024"]
+
+
+def export_text(root: Path, out: Path, c: MingConfig) -> None:
+    """text/: Ming's language model exported by iron_export_lm.py bailing (TEXT_ARGS) from a
+    checkpoint folder of mllm/ (ming_ling_checkpoint.py), in a process of its own (IRON's installs
+    are global)."""
+    import subprocess
+
+    here = Path(__file__).resolve().parent
+    ckpt = out / "ling-checkpoint"
+    subprocess.run([sys.executable, str(here / "ming_ling_checkpoint.py"), str(root), str(ckpt)], check=True)
+    if c.max_text > 1024:
+        raise SystemExit(f"the caption slot's {c.max_text} tokens pass the text encoder's context of 1024")
+    t0 = time.time()
+    subprocess.run([sys.executable, str(here / "iron_export_lm.py"), "bailing", str(ckpt), str(out / "text"), *TEXT_ARGS,
+                    "--device", ARGS.device, "--cols", str(ARGS.cols)], check=True)
+    import shutil
+
+    shutil.rmtree(ckpt)  # links to mllm/'s files
+    print(f"text: exported in {time.time() - t0:.0f} s", flush=True)
+
+
 def size_dir(width: int, height: int) -> str:
     return f"sizes/{width}x{height}"
 
@@ -453,14 +493,16 @@ def main(argv=None) -> int:
     ap.add_argument("root", type=Path, help="Ming-Image's folder (transformer/, vae/, mlp/)")
     ap.add_argument("out", type=Path)
     ap.add_argument("--size", nargs="+", default=["1024", "512"])
-    ap.add_argument("--parts", nargs="*", default=["caption", "dit_in", "noise", "blocks", "dit_out", "vae"])
+    ap.add_argument("--parts", nargs="*", default=["text", "caption", "dit_in", "noise", "blocks", "dit_out", "vae"])
     ap.add_argument("--stages", type=int, nargs="*")
     ap.add_argument("--steps", type=int, default=12)
-    ap.add_argument("--connector", type=Path, default=None,
-                    help="the connector's 256 rows every prompt takes (256 x 2560 float32): Ming's connector output is "
-                         "nearly the same for every prompt, and a fixed one draws the same picture (written as "
-                         "connector.f32)")
+    ap.add_argument("--connector", type=Path, default=CONNECTOR,
+                    help="the connector's 256 rows every prompt takes (256 x 2560, bf16 if FILE ends in .bf16, else float32), "
+                         "written as connector.f32: Ming's connector output is nearly the same for every prompt, and a fixed one "
+                         "draws the same picture (default: data/ming_connector.bf16)")
     ap.add_argument("--proj", default=FMT.proj, choices=("bf16", "q8", "q6", "q4", "bfp16"))
+    ap.add_argument("--mlp", default=FMT.mlp, choices=("bf16", "q8", "q6", "q4", "bfp16"),
+                    help="the blocks' MLPs' format where not --proj's (two thirds of the DiT's weights)")
     ap.add_argument("--mha", default=FMT.mha, choices=("qk", "qkpv", "bf16"))
     ap.add_argument("--exp", default="mid", choices=("exact", "mid", "instruction"))
     ap.add_argument("--one-group", action="store_true")
@@ -469,7 +511,7 @@ def main(argv=None) -> int:
     ap.add_argument("--device", default="npu2")
     ap.add_argument("--cols", type=int, default=8)
     ARGS = a = ap.parse_args(argv)
-    FMT.proj, FMT.mha = a.proj, a.mha
+    FMT.proj, FMT.mha, FMT.mlp = a.proj, a.mha, a.mlp
     k2.FMT.proj, k2.FMT.mha = a.proj, a.mha
     k2.ARGS = argparse.Namespace(random=a.random, one_group=a.one_group, parts=a.parts)
     iron_anima.DIT_FMT.mha = a.mha
@@ -484,6 +526,8 @@ def main(argv=None) -> int:
     a.out.mkdir(parents=True, exist_ok=True)
     sizes = list(dict.fromkeys(k2.parse_size(x) for x in a.size))
     first = MingConfig(width=sizes[0][0], height=sizes[0][1])
+    if "text" in a.parts:
+        export_text(a.root, a.out, first)
     for i, s in enumerate(sizes):
         c = MingConfig(width=s[0], height=s[1])
         export_dit(a.root, a.out, c, a.check, None if i == 0 else first, size_dir(*s))
@@ -495,7 +539,10 @@ def main(argv=None) -> int:
         for i, (w, h) in enumerate(sizes):
             export_vae(a.root, a.out, w, h, a.check and i == 0, a.stages, "vae" if i == 0 else f"{size_dir(w, h)}/vae")
     if a.connector is not None:
-        cn = np.fromfile(a.connector, np.float32)
+        if str(a.connector).endswith(".bf16"):
+            cn = (np.fromfile(a.connector, np.uint16).astype(np.uint32) << 16).view(np.float32)
+        else:
+            cn = np.fromfile(a.connector, np.float32)
         if cn.size != first.connector * first.cap_dim:
             raise SystemExit(f"--connector: {cn.size} values, not {first.connector} x {first.cap_dim}")
         cn.tofile(a.out / "connector.f32")

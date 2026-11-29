@@ -703,6 +703,13 @@ models:
       finish: [{tokenizer: [text/tokenizer.json]}]
       script: iron_flux3klein.py
       args: ["{in}", "{out}", --size, "{sizes}"]
+  Ming-Image-0.2-Design:
+    amd:
+      version: 1
+      # the text encoder's tokenizer as its binary file (tokenizer.tok), which the runtime maps
+      finish: [{tokenizer: [text/tokenizer.json]}]
+      script: iron_ming_dit.py
+      args: ["{in}", "{out}", --size, "{sizes}"]
   Anima-Aesthetic: &anima-amd
     apple:
       # 3: the VAE's residual blocks' silu in the exp form (export v6): coreai-build places
