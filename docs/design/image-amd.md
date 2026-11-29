@@ -160,14 +160,16 @@ Removed on 2026-11-24: the DiT, the text mask, the export and its numbers are in
 - Connector: Ming's connector (Qwen2.5-1.5B over learned query rows) gives nearly the same 256 rows for every prompt (1–1.5 % apart); a picture drawn with another prompt's rows is the same picture. Fixed rows ship with the exporter (`tools/amd/data/ming_connector.bf16`, the mean over four prompts), so neither the query rows nor the connector run.
 - DiT graphs: `caption` (once a picture: cap_embedder of the connector rows, proj_directvlm of the hidden states with its 6144-wide RMSNorm's weight folded into the Linear, the two context refiners; a slot of 1024 rows, 256 + up to 768 prompt tokens), `dit_in`, `noise` (two noise refiners), `blocks` (30 blocks, two a bank, over [image rows, caption slot], keys packed as FLUX.3 klein's singles), `dit_out`. A block's four RMSNorms take their weights as inputs: the host's rows are the norms' weights times (1 + scale) or tanh(gate), from `time.f32`.
 - Steps: Ming's pipeline asks for dynamic shifting by writing the scheduler's config, which the scheduler does not read: every size takes the static shift 6 (checked against diffusers 0.36), so `time.f32` serves every size. The 12th step is from sigma 0 to 0 and is left out (11 steps, the same picture).
-- Weights: attention bfp16, MLPs q4 (default): 4.6 GB, NPU peak 1.74 GiB. bfp16 throughout 6.6 GB, 1.90 GiB; q4 throughout 3.7 GB, 1.63 GiB but characters changed (餅 → 詳 and a stray subtitle on a Japanese poster). The NPU peak is mostly activations (one bank of two blocks pinned). q6 does not fit: its blocks need in-features in whole 512s (3840 is not).
+- Weights: attention bfp16, MLPs q4 (default): 4.6 GB. bfp16 throughout 6.6 GB; q4 throughout 3.7 GB but characters changed (餅 → 詳 and a stray subtitle on a Japanese poster). q6 does not fit: its blocks need in-features in whole 512s (3840 is not). bfp16 MLPs run the blocks 12 % faster (no dequantization), but every step reads the banks again from the page cache: 6.6 GB of it instead of 4.6, so q4 stays.
+- One bank for the step's graphs: dit_in, the noise refiner, the blocks and dit_out run in turn, so one device buffer as large as the largest's bank (the blocks', 755 MiB) is lent to all four (`iron.GraphOptions.Buffers` with swapped variants; `Graph.Invalidate`, `Reload` give a graph its weights again after another). NPU in the steps 1.74 → 1.02 GiB; the picture the same to the byte. The peak is now the VAE's stages 6–8 (a 782 MiB work area beside 195 MiB in and out, about 1.2 GiB).
+- Short caption slot: the blocks are exported over a slot of 512 rows too (`blocks_c512`, the same banks), which a prompt of up to 256 tokens runs: 4608 rows at ~1 MP, not 5120. The blocks 110.7 → 100.5 s at 1024² (the picture the same to the byte: the slot's pads are no keys). Nearly all of a step is the commands (inputs and outputs under 1 % of it).
 - Sizes: the eight of `internal/imagegen/aspect` in one export, the blocks' banks stored once; ~1 MP sizes pad to 4096 image rows.
 
 | | Time | NPU peak |
 |---|---|---|
-| 1024², 11 steps | 2 min (text 5 s, 11–13 s a step, VAE 12 s) | 1.74 GiB |
-| 512² | 54 s | |
-| other ~1 MP sizes | 2 min–2 min 50 s | |
+| 1024², 11 steps, prompt ≤ 256 tokens | 1 min 51 s (text 3 s, 9.5 s a step, VAE 4 s) | 1.2 GiB (the VAE's; the steps 1.02) |
+| 512² | 48 s | 1.1 GiB |
+| other ~1 MP sizes | about 2 min | 1.2 GiB |
 
 - Accuracy (judged by pictures, Ming's own code on the CPU in float32 from the same condition and noise): 1024² the same picture (characters, layout, photo); 3:2 the same, including a character Ming itself gets wrong at that size (餅 → 詳 on the CPU too).
 

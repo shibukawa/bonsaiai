@@ -1122,7 +1122,7 @@ models:
     from: hf:inclusionAI/Ming-Image-0.2-Design@3538f4c311cf8f5256d631ddb7f47793f741aa2e
     exports:
       amd-xdna2:
-        ming-image-0.2-design.amd-npu2: v1 sha256:13634a8f05972ad18884a10ed3806d5e00c44680a21485c8b1d5ff1feee49711
+        ming-image-0.2-design.amd-npu2: v3 sha256:0349909197398b5b690bdd2676d77f3af44030b82b1cf159f3420007308bcbc0
     license: {id: mit, url: "https://huggingface.co/inclusionAI/Ming-Image-0.2-Design", class: open}
     sha256:
       mllm/model-00001-of-00007.safetensors: 7cf3d5e41fb13a949e86608409ca1189750aa707c1d15629be96230d676547fb
@@ -1141,10 +1141,11 @@ models:
       vae/diffusion_pytorch_model.safetensors: 06520463778e64dca1039c7447890065ee220bc408d15412182e5c3e06f304f1
       mlp/model.safetensors: 7bb7e09c8f56cc568a22afb9e4dfebfdf1efca06586c7dfcb995588cc984ca44
     machine: 16
-    # AMD (a Ryzen AI 9 365, 2026-11-29): the NPU's drm-total-memory peaks at 1.74 GiB at 1024 x
-    # 1024 (the DiT's graphs; the text encoder, 0.47 GiB, and the VAE run with the DiT closed),
-    # the process's RssAnon 0.26 GB (docs/design/image-amd.md)
-    memory: {amd: 2.1}
+    # AMD (a Ryzen AI 9 365, 2026-11-30): the NPU's drm-total-memory peaks at 1.2 GiB at 1024 x
+    # 1024 (the VAE's stages; the DiT's steps 1.02 GiB in one bank its graphs share, the text
+    # encoder 0.47 GiB, each with the others closed), the process's RssAnon 0.26 GB
+    # (docs/design/image-amd.md)
+    memory: {amd: 1.5}
     # AMD: one export of the eight sizes of internal/imagegen/aspect (tools/amd/iron_ming_dit.py),
     # the text encoder (Ling, iron_bailing.py) in text/
     npu:
@@ -1160,7 +1161,7 @@ models:
           "16:9": 1360x752
     # AMD: the export for the NPU as the sources hold it (packed, files.tar.zst), unpacked here
     bytes: {amd: 15.65e9}
-    disk: {amd: 17.76e9}
+    disk: {amd: 17.82e9}
     about: "Ming-Image-0.2-Design (inclusionAI: a 6.15B DiT of Z-Image's shape, its 16B mixture-of-experts language model Ling reads the prompt, a Qwen-Image VAE with alpha): 11 steps without guidance, text to image on AMD's NPU (about 2 min at 1024 x 1024, 54 s at 512 x 512), its text encoder's experts in 4 bits read from disk as chosen; MIT"
   DA3MONO-LARGE:
     family: da3
