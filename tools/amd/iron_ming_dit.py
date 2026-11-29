@@ -69,6 +69,8 @@ from iron_anima import bf, command_boundary, variant_bank  # noqa: E402
 from iron_graph import bind_device, export_graph, write_check  # noqa: E402
 
 ROUND = 512  # the attention's rows in whole rounds
+SHORT_SLOT = 512  # the short caption slot's rows (blocks_c512): 256 connector rows + up to 256 tokens
+SHORT_NAME = f"blocks_c{SHORT_SLOT}"
 # Ming's connector rows every prompt takes (bf16, 256 x 2560): the mean of its connector's output
 # over four prompts of different kinds (Ming's own code on the CPU in float32; each prompt's 0.8-1.1 %
 # from the mean), MIT as the checkpoint
@@ -376,8 +378,15 @@ def export_dit(root: Path, out: Path, c: MingConfig, check: bool, first: MingCon
                        angles(c, image_positions(c, c.connector + 40)), N))
     blocks.append(("blocks", at("blocks"), lambda i: Blocks(c, "layers", c.group, c.rows, i, w, joint=True), c.rows,
                    c.layers // c.group, c.group, ang_joint, N + c.connector + 40))
+    # the blocks again over a caption slot of SHORT_SLOT rows, for prompts of up to SHORT_SLOT - 256
+    # tokens (most): 4608 rows at ~1 MP, not 5120 (the blocks' time is their rows'), on the same banks
+    cs = dataclasses.replace(c, caption_slot=SHORT_SLOT)
+    blocks.append(("blocks", at(SHORT_NAME), lambda i: Blocks(cs, "layers", cs.group, cs.rows, i, w, joint=True), cs.rows,
+                   cs.layers // cs.group, cs.group,
+                   angles(cs, np.concatenate([image_positions(cs, cs.connector + 40), caption_positions(cs)])),
+                   N + cs.connector + 40))
     for part, name, make, rows, groups, group, ang, nk in blocks:
-        if part not in ARGS.parts:
+        if part not in ARGS.parts and Path(name).name not in ARGS.parts:  # --parts blocks_c512: those alone
             continue
         t0 = time.time()
         g = make(0)

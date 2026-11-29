@@ -705,7 +705,8 @@ models:
       args: ["{in}", "{out}", --size, "{sizes}"]
   Ming-Image-0.2-Design:
     amd:
-      version: 1
+      # 2: the blocks over a caption slot of 512 rows too (blocks_c512: prompts of up to 256 tokens)
+      version: 2
       # the text encoder's tokenizer as its binary file (tokenizer.tok), which the runtime maps
       finish: [{tokenizer: [text/tokenizer.json]}]
       script: iron_ming_dit.py

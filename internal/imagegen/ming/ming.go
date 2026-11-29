@@ -161,6 +161,9 @@ func Open(ctx context.Context, dev *hwnpu.Device, dir string, w, h int, log io.W
 	for _, name := range []string{"dit_in", "noise", "blocks", "dit_out", "vae"} {
 		p.parts[name] = p.part(name)
 	}
+	if sp := p.part(ShortBlocks); fileExists(filepath.Join(dir, sp, "manifest.json")) {
+		p.parts[ShortBlocks] = sp
+	}
 	gm, err := iron.ReadGraphManifest(filepath.Join(dir, p.parts["blocks"]))
 	if err != nil {
 		return nil, err
@@ -280,18 +283,29 @@ func (p *Pipeline) open(ctx context.Context, name string, swap bool) (*iron.Grap
 	return iron.OpenGraphWith(ctx, p.dev, filepath.Join(p.dir, name), iron.GraphOptions{SwapVariants: swap, Barrier: true})
 }
 
+// runTimes (HWNPU_DEV-free profiling while measuring): the host's input copies, Run, and the
+// output's sync and copy, summed over the calls.
+var runTimes [3]time.Duration
+
 func run(ctx context.Context, g *iron.Graph, in map[string][]byte, values map[string]int64) ([]byte, error) {
+	t0 := time.Now()
 	for k, v := range in {
 		if err := g.SetInput(k, v); err != nil {
 			return nil, fmt.Errorf("%s: %w", k, err)
 		}
 	}
+	t1 := time.Now()
 	if err := g.Run(ctx, values); err != nil {
 		return nil, err
 	}
+	t2 := time.Now()
 	outs := g.Outputs()
 	b, err := g.Output(outs[len(outs)-1].Name)
-	return append([]byte(nil), b...), err
+	b = append([]byte(nil), b...)
+	runTimes[0] += t1.Sub(t0)
+	runTimes[1] += t2.Sub(t1)
+	runTimes[2] += time.Since(t2)
+	return b, err
 }
 
 // Generate runs the DiT's steps of sig from x (Noise's layout) under cond; the latents.
@@ -322,7 +336,15 @@ func (p *Pipeline) Generate(ctx context.Context, cond Cond, x []float32, sig []f
 	if err != nil {
 		return nil, fmt.Errorf("ming: caption: %w", err)
 	}
-	names := []string{p.parts["dit_in"], p.parts["noise"], p.parts["blocks"], p.parts["dit_out"]}
+	// a caption of up to ShortSlot rows runs the blocks over the short slot (blocks_c512, where the
+	// export has it): its first rows of the caption's, 4608 rows at ~1 MP not 5120
+	blocksPart := p.parts["blocks"]
+	if sp, ok := p.parts[ShortBlocks]; ok && nCap <= ShortSlot {
+		blocksPart = sp
+		capRows = capRows[:2*ShortSlot*E]
+		capPos = capPos[:ShortSlot]
+	}
+	names := []string{p.parts["dit_in"], p.parts["noise"], blocksPart, p.parts["dit_out"]}
 	gs := make([]*iron.Graph, len(names))
 	defer func() {
 		for _, g := range gs {
@@ -331,21 +353,42 @@ func (p *Pipeline) Generate(ctx context.Context, cond Cond, x []float32, sig []f
 			}
 		}
 	}()
+	// The four run in turn: one device buffer, as large as the largest's bank, is every one's
+	// bank (iron.GraphOptions.Buffers), each given its weights again before it runs after
+	// another (Reload; the blocks' groups are read in anyway). The steps then hold one bank, not
+	// four (1.74 -> about 1.1 GiB at 1024 x 1024).
+	shared, err := p.sharedBank(names)
+	if err != nil {
+		return nil, fmt.Errorf("ming: %w", err)
+	}
+	defer shared.Close()
 	for i, n := range names {
-		if gs[i], err = p.open(ctx, n, i == 1 || i == 2); err != nil {
+		o := iron.GraphOptions{SwapVariants: i == 1 || i == 2, Barrier: true, Buffers: map[string]*hwnpu.Buffer{bankKind: shared}}
+		if gs[i], err = iron.OpenGraphWith(ctx, p.dev, filepath.Join(p.dir, n), o); err != nil {
 			return nil, fmt.Errorf("ming: %w", err)
 		}
 	}
 	in, noise, blocks, out := gs[0], gs[1], gs[2], gs[3]
+	// reload gives g its weights again (another graph wrote the shared bank since it ran)
+	reload := func(g *iron.Graph) error {
+		if g.Variants() > 1 {
+			g.Invalidate()
+			return nil
+		}
+		return g.Reload()
+	}
 	imgAng := toBF16(c.angles(imgPos))
 	jointAng := toBF16(c.angles(append(append([][3]float64{}, imgPos...), capPos...)))
 	steps, nb := p.m.Time.Mods[0], p.m.Time.Mods[1]
+	var tUse, tRun time.Duration
 	group := func(g *iron.Graph, h []byte, first, n int, ang []byte, nk, i int) ([]byte, error) {
 		for gi := 0; gi < max(g.Variants(), 1); gi++ {
 			if g.Variants() > 0 {
+				t := time.Now()
 				if err := g.Use(gi); err != nil {
 					return nil, err
 				}
+				tUse += time.Since(t)
 			}
 			m := make([]float32, 0, 4*n*E)
 			for j := 0; j < n; j++ {
@@ -353,9 +396,11 @@ func (p *Pipeline) Generate(ctx context.Context, cond Cond, x []float32, sig []f
 				m = append(m, p.time[o:o+4*E]...)
 			}
 			var err error
+			t := time.Now()
 			if h, err = run(ctx, g, map[string][]byte{"x": h, "mods": toBF16(m), "angles": ang}, map[string]int64{"nk": int64(nk)}); err != nil {
 				return nil, err
 			}
+			tRun += time.Since(t)
 		}
 		return h, nil
 	}
@@ -366,18 +411,28 @@ func (p *Pipeline) Generate(ctx context.Context, cond Cond, x []float32, sig []f
 			continue
 		}
 		t0 := time.Now()
+		if err := reload(in); err != nil {
+			return nil, fmt.Errorf("ming: step %d: %w", i, err)
+		}
 		img, err := run(ctx, in, map[string][]byte{"x": toBF16(c.patchify(x))}, nil)
 		if err != nil {
 			return nil, fmt.Errorf("ming: step %d: dit_in: %w", i, err)
 		}
+		if err := reload(noise); err != nil {
+			return nil, fmt.Errorf("ming: step %d: %w", i, err)
+		}
 		if img, err = group(noise, img, 0, c.Refiners, imgAng, N, i); err != nil {
 			return nil, fmt.Errorf("ming: step %d: noise refiner: %w", i, err)
 		}
+		blocks.Invalidate()
 		joint, err := group(blocks, append(img, capRows...), c.Refiners, c.Group, jointAng, N+nCap, i)
 		if err != nil {
 			return nil, fmt.Errorf("ming: step %d: blocks: %w", i, err)
 		}
 		fo := steps*nb*4*E + i*E
+		if err := reload(out); err != nil {
+			return nil, fmt.Errorf("ming: step %d: %w", i, err)
+		}
 		vb, err := run(ctx, out, map[string][]byte{"x": joint[:2*P*E], "scale": toBF16(p.time[fo : fo+E])}, nil)
 		if err != nil {
 			return nil, fmt.Errorf("ming: step %d: dit_out: %w", i, err)
@@ -391,7 +446,42 @@ func (p *Pipeline) Generate(ctx context.Context, cond Cond, x []float32, sig []f
 			step(i, n, time.Since(t0))
 		}
 	}
+	p.Logf("the steps: banks read in %.2f s, the blocks run %.2f s (inputs %.2f s, runs %.2f s, outputs %.2f s in all calls)",
+		tUse.Seconds(), tRun.Seconds(), runTimes[0].Seconds(), runTimes[1].Seconds(), runTimes[2].Seconds())
 	return x, nil
+}
+
+// ShortBlocks is the blocks' graph over a caption slot of ShortSlot rows (iron_ming_dit's
+// SHORT_NAME), which a prompt of up to ShortSlot - Connector tokens runs.
+const (
+	ShortBlocks = "blocks_c512"
+	ShortSlot   = 512
+)
+
+func fileExists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}
+
+// bankKind is the kind of the DiT's graphs' one bank (iron_graph.py's).
+const bankKind = "scratch"
+
+// sharedBank is a device buffer as large as the largest bank of the graphs names.
+func (p *Pipeline) sharedBank(names []string) (*hwnpu.Buffer, error) {
+	need := 4096
+	for _, n := range names {
+		m, err := iron.ReadGraphManifest(filepath.Join(p.dir, n))
+		if err != nil {
+			return nil, err
+		}
+		for kind, b := range m.Banks {
+			if kind != bankKind {
+				return nil, fmt.Errorf("%s: a bank %s besides %s", n, kind, bankKind)
+			}
+			need = max(need, b.Bytes)
+		}
+	}
+	return p.dev.AllocBuffer(need)
 }
 
 // Decode runs the VAE's stages over the latents (the DiT's graphs are closed by then).
