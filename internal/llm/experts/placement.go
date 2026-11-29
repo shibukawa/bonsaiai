@@ -41,6 +41,10 @@ type Placement struct {
 	// 0 for none (the default): wired, a prompt does not wait for the arrays the system
 	// compressed when memory is short (ParseReserve). The host's experts ignore it.
 	Reserve int64
+	// Unwired leaves every expert to the page cache whatever the memory, none wired nor touched
+	// ahead: for experts run once in a while, for a prompt each (Ming-Image's text encoder,
+	// internal/imagegen/ming), whose pages wired would stay taken between the runs.
+	Unwired bool
 }
 
 // timeNow is time.Now, a test's own.
