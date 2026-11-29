@@ -170,8 +170,13 @@ mature Go agent library fit. System prompt and 4 tool declarations: 629 tokens (
   (with `tool_call_id`), repeat until an answer has no calls.
 - Thinking of earlier rounds is not kept (`--keep-thinking` keeps it; it eats the 16K context).
 - Context budget: before each request, `Count`; past `Context() - Reserve` (`-n`, default 2048), fold old
-  tool results to their first line + `[... N more lines omitted]`, newest 4 kept. No summary generation.
-  Still too long: `ErrContext`.
+  tool results to their first line + `[... N more lines omitted]` + up to 3 lines that share the most words
+  with the task (BM25, `line N: ...`, `--fold-matches`), newest 4 kept. No summary generation. Still too long:
+  `ErrContext`.
+- Notes between conversations (on by default; `--no-notes`): `remember` / `forget`, the newest notes frozen in
+  the system prompt, the others found by BM25 for each task and put in the user message. Kept in
+  `~/.config/hwnpu/memory`, a set per working directory; `/session [NAME]` lists or switches sets, `/memory
+  [add TEXT|forget N]` shows and edits notes ([agent-memory.md](agent-memory.md)).
 - System prompt in 3 layers: a short fixed core, rules per tool offered (fewer tools, fewer rules), and
   `AGENTS.md` (up to 4000 chars). Nothing per task in the system prompt: the engine does not re-read a
   common prefix, so what changes goes in the user message. `--system FILE` replaces the opening;

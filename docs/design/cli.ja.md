@@ -152,8 +152,11 @@ Pi (pi.dev) のループを Go で書き、エンジンを `ai/text` の `Chatte
   を答えに呼び出しがなくなるまで繰り返す
 - 前の往復の思考は会話に残さない (`--keep-thinking` で残す。16K の文脈を食う)
 - 文脈の予算: 要求の前に `Count` を取り、`Context() - Reserve` (`-n`、既定 2048) を超えたら古い道具の結果から
-  先頭 1 行 + `[... N more lines omitted]` に畳み、最新 4 つは残す。要約の生成はしない。それでも収まらなければ
-  `ErrContext`
+  先頭 1 行 + `[... N more lines omitted]` + 課題と語を最も多く共有する 3 行まで (BM25、`line N: ...`、
+  `--fold-matches`) に畳み、最新 4 つは残す。要約の生成はしない。それでも収まらなければ `ErrContext`
+- 会話をまたぐメモ (既定で有効、`--no-notes`): `remember` と `forget`、新しいメモは system prompt に凍結して置き、残りは
+  課題ごとに BM25 で見つけて user メッセージに置く。`~/.config/hwnpu/memory` に作業ディレクトリごとに 1 組。`/session
+  [NAME]` で組の一覧と切り替え、`/memory [add TEXT|forget N]` でメモの表示と編集 ([agent-memory.ja.md](agent-memory.ja.md))
 - system prompt は 3 層: 固定の短い核、出した道具ごとの規則 (道具を減らせば規則も減る)、`AGENTS.md` (4000 文字まで)。
   課題ごとのものは system に置かない: エンジンは共通の先頭を読み直さないので、変わるものは user メッセージに置く。
   `--system FILE` で冒頭を差し替え、`--dump DIR` で同じ課題の prompt を比べる
