@@ -2,7 +2,7 @@
 
 [日本語](USAGE_IMAGE.ja.md)
 
-`hwnpu-image` runs image generation (`generate`), depth estimation (`depth`), faces (`face-detect`), objects (`detect`), human poses (`pose`), text (`ocr`), labels and embeddings (`label`, `embed`) and cutouts (`segment`) on the NPU. `hwnpu-image list` shows the models to choose from.
+`hwnpu-image` runs image generation (`generate`), depth estimation (`depth`), faces (`face-detect`), objects (`detect`), human poses (`pose`), text (`ocr`), labels and embeddings (`label`, `embed`) and cutouts (`segment`) on the NPU. `hwnpu-image list` shows the models to choose from. Before a model that is not here is downloaded, the command shows what it takes to download and on the disk and asks on a terminal whether to go on (`-y` goes on without asking; off a terminal, in a script, it is only shown).
 
 ## Image generation (Anima)
 

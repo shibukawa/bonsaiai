@@ -51,7 +51,7 @@ func (c *ChatCmd) Run(ctx context.Context, stop context.CancelFunc) error {
 	if err != nil {
 		return err
 	}
-	run, err := c.start(ctx, cm, said, nil)
+	run, err := c.start(ctx, cm, nil, nil) // a model that is not here: its sizes shown and asked about
 	if err != nil {
 		return err
 	}
