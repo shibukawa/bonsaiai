@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 
 	"github.com/shibukawa/hwnpu/internal/backend/coreai"
 	"github.com/shibukawa/hwnpu/internal/cache"
@@ -22,6 +21,7 @@ import (
 	"github.com/shibukawa/hwnpu/internal/llm"
 	"github.com/shibukawa/hwnpu/internal/recipe"
 	shared "github.com/shibukawa/hwnpu/internal/store"
+	"github.com/shibukawa/hwnpu/internal/syncx"
 )
 
 // CoreAIKind is the kind of entry of a Core AI export in the shared layers.
@@ -45,13 +45,21 @@ type coreAIShares struct{}
 var sharedLog io.Writer = console.Log(os.Stderr)
 
 func (coreAIShares) Fetch(ctx context.Context, export string) bool {
+	if isCoreML(export) {
+		return fetchCoreML(ctx, export)
+	}
 	m, r := coreAIRecipe(ctx, export)
 	return fetchShared(ctx, CoreAIKind, m, r, export, r["export"])
 }
 
 // Put finishes the export made here as its model's recipe says (apple.finish: FinishCoreAI),
-// then puts it in the layers that are written.
+// then puts it in the layers that are written; a Core ML package (NAME.mlpackage) is put as it
+// is (putCoreML).
 func (coreAIShares) Put(ctx context.Context, export string) {
+	if isCoreML(export) {
+		putCoreML(ctx, export)
+		return
+	}
 	if err := FinishCoreAI(ctx, export); err != nil {
 		fmt.Fprintf(sharedLog, "%s: %v\n", filepath.Base(export), err)
 		return
@@ -183,7 +191,7 @@ func init() {
 }
 
 // takenPrebuilt holds prebuiltTaken's answers, by export, program, architecture and any.
-var takenPrebuilt sync.Map
+var takenPrebuilt syncx.SyncMap[string, bool]
 
 // prebuiltTaken reports whether a run takes the prebuilt program of the export for arch
 // (coreai.PrebuiltTaken): its model's recipe has apple.prebuilt and arch among its archs (or
@@ -192,7 +200,7 @@ var takenPrebuilt sync.Map
 func prebuiltTaken(export, program, arch string, any bool) bool {
 	key := fmt.Sprint(export, "\x00", program, "\x00", arch, "\x00", any)
 	if v, ok := takenPrebuilt.Load(key); ok {
-		return v.(bool)
+		return v
 	}
 	taken := true
 	var m Model
@@ -368,11 +376,11 @@ func modelRecipe(ctx context.Context, path string) (Model, map[string]string) {
 }
 
 // coreAICommits caches sourceCommit by the model's source (it may ask the hub).
-var coreAICommits sync.Map
+var coreAICommits syncx.SyncMap[string, string]
 
 func commitOf(ctx context.Context, m Model) string {
 	if c, ok := coreAICommits.Load(m.Source()); ok {
-		return c.(string)
+		return c
 	}
 	c := sourceCommit(ctx, m)
 	coreAICommits.Store(m.Source(), c)
