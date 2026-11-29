@@ -318,11 +318,21 @@ func (d *device) asset(path string) (dir, fn string, cached bool, owned, stored 
 }
 
 // PrebuiltEnv set to off (or 0, false, no) makes Core AI compile a program on the device even when a prebuilt one
-// (coreai-build's .aimodelc, Prebuilt) lies beside it.
+// (coreai-build's .aimodelc, Prebuilt) lies beside it; on takes the prebuilt ones on a chip
+// PrebuiltNotHere leaves to the device (to check them).
 const PrebuiltEnv = "HWNPU_COREAI_PREBUILT"
 
-// prebuiltOff is whether PrebuiltEnv turns the prebuilt programs off.
-func prebuiltOff() bool { return devenv.Off(strings.TrimSpace(os.Getenv(PrebuiltEnv))) }
+// prebuiltOff is whether the prebuilt programs are off: PrebuiltEnv, else PrebuiltNotHere.
+func prebuiltOff() bool {
+	v := strings.TrimSpace(os.Getenv(PrebuiltEnv))
+	if devenv.Off(v) {
+		return true
+	}
+	if strings.EqualFold(v, "on") {
+		return false
+	}
+	return PrebuiltNotHere != nil && PrebuiltNotHere()
+}
 
 // Prebuilt is the program coreai-build compiled for this device's architecture for the asset at
 // dir, or "" without one of the same source (main.hash): X.ARCH.aimodelc beside X.aimodel

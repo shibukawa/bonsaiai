@@ -52,6 +52,9 @@ var (
 	ModelFiles []string
 	// Aliases run the model of the value wherever the key is picked.
 	Aliases map[string]string
+	// PrebuiltNotOn are the chips that take no prebuilt Core AI program (models.yaml's
+	// prebuilt.not_on): they compile every program on the device.
+	PrebuiltNotOn []string
 )
 
 func init() {
@@ -146,6 +149,7 @@ func LoadModelsWith(files []string, texts []Definitions, user bool, log io.Write
 	}
 	Catalog, Categories, Aliases, ModelFiles, Policy = catalog, categories, aliases, t.files, rules
 	HubPush, HubPushFile = t.hubPush, t.hubFile
+	PrebuiltNotOn = t.prebuiltNotOn
 	setHub(catalog)
 	shared.SetSources(sources, hf)
 	if user {
@@ -315,6 +319,12 @@ type tableFile struct {
 	Cache      any                       `yaml:"cache"`
 	// Policy are items of the model policy (+nsfw, -license:non-commercial), read before PolicyEnv's.
 	Policy []string `yaml:"policy"`
+	// Prebuilt is where Core AI's prebuilt programs are taken (docs/prebuilt.md).
+	Prebuilt *struct {
+		// NotOn are the chips (M1, M2, ...) that compile every program on the device and fetch
+		// no prebuilt one: the last file that gives it wins.
+		NotOn *[]string `yaml:"not_on"`
+	} `yaml:"prebuilt"`
 	// Hub is where hwnpu-dev models hf push puts the conversions (docs/prebuilt.md 4.6).
 	Hub *struct {
 		// Push is the namespace on Hugging Face (an account or an organization): the
@@ -344,19 +354,20 @@ type pick struct {
 
 // table merges definition files.
 type table struct {
-	log        io.Writer
-	files      []string
-	models     map[string]*modelEntry
-	origin     map[string][]string // the files that wrote each model
-	modelOrder []string
-	cats       map[string]*category
-	catOrder   []string
-	aliases    map[string]string
-	aliasFile  map[string]string
-	removed    map[string]string // models a file removed, by the file
-	policy     []Rule            // the files' policy
-	hubPush    string            // hub.push of the last file that gives it
-	hubFile    string            // that file
+	log           io.Writer
+	files         []string
+	models        map[string]*modelEntry
+	origin        map[string][]string // the files that wrote each model
+	modelOrder    []string
+	cats          map[string]*category
+	catOrder      []string
+	aliases       map[string]string
+	aliasFile     map[string]string
+	removed       map[string]string // models a file removed, by the file
+	policy        []Rule            // the files' policy
+	hubPush       string            // hub.push of the last file that gives it
+	prebuiltNotOn []string          // prebuilt.not_on of the last file that gives it
+	hubFile       string            // that file
 }
 
 func newTable(log io.Writer) *table {
@@ -422,6 +433,14 @@ func (t *table) add(name string, raw []byte, builtin bool) error {
 			return err
 		}
 		t.policy = append(t.policy, rules...)
+	}
+	if f.Prebuilt != nil && f.Prebuilt.NotOn != nil {
+		for _, c := range *f.Prebuilt.NotOn {
+			if !slices.Contains(Chips, c) {
+				return fmt.Errorf("chat: %s: prebuilt: not_on %q is not one of %s", name, c, strings.Join(Chips, ", "))
+			}
+		}
+		t.prebuiltNotOn = slices.Clone(*f.Prebuilt.NotOn)
 	}
 	if f.Hub != nil && f.Hub.Push != "" {
 		if !hubNamespace.MatchString(f.Hub.Push) {

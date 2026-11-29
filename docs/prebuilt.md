@@ -298,6 +298,8 @@ hwnpu-dev models hf check [MODEL...] [--remake]
 - 止めるとき: `HWNPU_MODEL_HUGGING_FACE=false` で 3 番も 4 番も読まない。開発で自分の変換を試すなら `HWNPU_MODEL_HUB=false` (3 番だけ止める)。`hwnpu-dev sources` に 3 番を出す
 - トークン: gated でないリポジトリには送らない。gated のもの (6 節) は 5.2 節
 
+- prebuilt を取らないチップ (2026-11-29): `models.yaml` の `prebuilt: {not_on: [M1, M2, M3]}`。そのチップでは Core AI の prebuilt (`coreai-ARCH`) を取得元からも HF からも取らず、手元にあっても使わず、どのプログラムも初回に端末でコンパイルする (`HWNPU_COREAI_PREBUILT=off` と同じ)。M1〜M3 の prebuilt は出力違い (RTMDet、PP-OCR、DA3 の ViT、MoGe、Qwen3 の attention)、読み込めない (magenta)、遅い (whisper、siglip2) が多かったため (prebuilt-reuse.md 5)。作る道具とレシピは残す: Apple の道具が直ったらそのチップを外せば戻る。確かめるときは `HWNPU_COREAI_PREBUILT=on` で取る (`tools/coreai/prebuiltcheck` の prebuilt 側がそうする)
+
 ### 5.1 HF のコミットを固定する (これがロックファイル)
 
 models.yaml の `hub` に、**リポジトリごと、対象ごとの** HF のコミット (40 桁) を書く。読む層は自分の対象のコミットで `resolve/<コミット>/` を読み、`main` は見ない。別のロックファイルは持たない。

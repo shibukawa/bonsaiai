@@ -26,6 +26,11 @@ var Archs = []string{
 	"h18g",
 }
 
+// PrebuiltNotHere, when set, is whether this machine's chip takes no prebuilt program
+// (models.yaml's prebuilt.not_on, set by the model table): its programs are compiled on the
+// device as with PrebuiltEnv off, and none is fetched. PrebuiltEnv on takes them all the same.
+var PrebuiltNotHere func() bool
+
 // The prebuilt programs of an export (a directory NAME.coreai of .aimodel programs) for an
 // architecture are kept packed beside it, in NAME.coreai.prebuilt/ARCH/ with the export's
 // layout: each X.ARCH.aimodelc without its weights (resources.bin, 99 % of it), which are the

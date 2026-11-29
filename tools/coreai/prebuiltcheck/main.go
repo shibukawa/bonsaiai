@@ -288,6 +288,8 @@ func (w *checker) run(t test, mode string) (o outcome, err error) {
 	}
 	if mode == "dev" {
 		env = append(env, "HWNPU_COREAI_PREBUILT=off")
+	} else {
+		env = append(env, "HWNPU_COREAI_PREBUILT=on") // over models.yaml's prebuilt.not_on
 	}
 	sock := filepath.Join(w.work, "s-"+name+".sock")
 	os.Remove(sock)

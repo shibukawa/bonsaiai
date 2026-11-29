@@ -205,7 +205,7 @@ var Keys = []Key{
 	{Name: "memory", Env: "HWNPU_MEMORY", Help: "the machine's memory in GB that models are picked by"},
 	{Name: "backend", Env: "HWNPU_BACKEND", Help: "the backend to run on"},
 	{Name: "device", Env: "HWNPU_DEVICE", Help: "the device to run on"},
-	{Name: "coreai-prebuilt", Env: "HWNPU_COREAI_PREBUILT", Help: "off (or 0, false, no): compile Core AI's programs on the device even when prebuilt ones are there"},
+	{Name: "coreai-prebuilt", Env: "HWNPU_COREAI_PREBUILT", Help: "off (or 0, false, no): compile Core AI's programs on the device even when prebuilt ones are there; on: take them on a chip models.yaml's prebuilt.not_on names"},
 	{Name: "daemon-idle", Env: "HWNPU_DAEMON_IDLE", Help: "how long hwnpud keeps the models without a request (5m; 0 always)"},
 	{Name: "webdav-user", Env: "HWNPU_WEBDAV_USER", Help: "the WebDAV source's user"},
 	{Name: "webdav-password", Env: "HWNPU_WEBDAV_PASSWORD", Help: "the WebDAV source's password"},

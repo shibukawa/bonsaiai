@@ -80,6 +80,16 @@
 #   allowed; a model named is refused with why (docs/model-provenance.md 2)
 version: 1
 
+# prebuilt: not_on: the chips (M1, M2, ...) that take no prebuilt Core AI program (coreai-build's,
+#   from the sources or Hugging Face): every program is compiled on the device at its first run.
+#   HWNPU_COREAI_PREBUILT=on takes them all the same (tools/coreai/prebuiltcheck). The M1, M2 and
+#   M3 since 2026-11-29: their prebuilts gave wrong outputs (RTMDet, PP-OCR, DA3's ViT, MoGe,
+#   Qwen3's attention), failed to load (magenta) or loaded slower (whisper, siglip2) too often
+#   (docs/prebuilt-reuse.md 5). The code and the recipes stay, for when Apple's tools are fixed:
+#   a chip dropped from here takes them again
+prebuilt:
+  not_on: [M1, M2, M3]
+
 # hub: push: the namespace on Hugging Face hwnpu-dev models hf push puts the conversions in (PUSH/MODEL);
 #   a file of your own gives another (an account or an organization of yours)
 hub:

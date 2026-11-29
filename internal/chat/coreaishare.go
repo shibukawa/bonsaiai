@@ -185,7 +185,13 @@ const PrebuiltKind = "coreai-prebuilt"
 // prebuiltFormat is the version of what coreai.Pack writes, part of the key.
 const prebuiltFormat = coreai.PackFormat
 
-func init() { coreai.FetchPrebuilt = FetchPrebuilt }
+func init() {
+	coreai.FetchPrebuilt = FetchPrebuilt
+	coreai.PrebuiltNotHere = func() bool {
+		chip := chipName()
+		return chip != "" && slices.Contains(PrebuiltNotOn, chip)
+	}
+}
 
 // prebuiltPlace is the place of the packed prebuilt programs of the export for arch. Its key is
 // what they are compiled from, the programs' bytecode (coreai.ProgramsDigest), not what the
