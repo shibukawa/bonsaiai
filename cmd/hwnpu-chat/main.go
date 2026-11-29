@@ -92,7 +92,12 @@ type cli struct {
 	OpenCode  OpenCodeCmd  `cmd:"" name:"opencode" help:"Serve the chat models and run OpenCode on them in this terminal."`
 	SystemOne SystemOneCmd `cmd:"" name:"systemone" help:"Answer typed questions about a state with a d1 decision model: the System One API of llama.cpp's server (Apple's Neural Engine, AMD's NPU)."`
 	List      ListCmd      `cmd:"" help:"List the chat and embedding models, what each is for and whether it is downloaded."`
+
+	YesDownload bool `name:"yes-download" help:"Download a model that is not here without being asked: what it takes to download and on the disk is shown first, and a terminal is asked whether to go on (not agent's -y, which runs its commands without asking)."`
 }
+
+// yes is --yes-download: a model that is not here is downloaded without asking.
+var yes bool
 
 func main() {
 	ctx, stop := console.Interrupt() // Ctrl-C ends the command, and the process when the command does not return
@@ -109,6 +114,7 @@ func main() {
 		},
 		kong.BindTo(ctx, (*context.Context)(nil)),
 		kong.Bind(stop))
+	yes = c.YesDownload
 	console.MeasureEnergy(console.Log(os.Stderr)) // HWNPU_ENERGY: the idle power, then each phase's energy in the last lines
 	console.RecordRun()                           // for hwnpu issue: the arguments, the log and how it ended
 	err := console.EndInterrupted(k.Run())
