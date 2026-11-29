@@ -281,11 +281,11 @@ func prepare(ctx context.Context, app *ai.App, c PrepareOptions, noCompile bool)
 }
 
 // Ensure makes the app's models that are not here ready for a command that runs them next: it
-// downloads and converts what is missing, as Download does, and writes nothing when everything
-// is here. It leaves the compiling to the command's first load (open the Runtime with
+// shows what they take and asks as Download does (o.Yes, o.Confirm), then downloads and converts
+// what is missing, and writes nothing when everything is here. It leaves the compiling to the command's first load (open the Runtime with
 // ai.CompileOnLoad), so that a model is loaded once, not once to compile it and once to run it.
 func Ensure(ctx context.Context, app *ai.App, o PrepareOptions) error {
-	return aiensure.Ensure(ctx, app, aiensure.Options{AcceptLicenses: o.AcceptLicenses, Quiet: o.Quiet, Log: o.Log, In: o.In})
+	return aiensure.Ensure(ctx, app, aiensure.Options{AcceptLicenses: o.AcceptLicenses, Yes: o.Yes, Before: o.Confirm, Quiet: o.Quiet, Log: o.Log, In: o.In})
 }
 
 // ErrDeclined is Download's and Prepare's error when the user answers no to the question of

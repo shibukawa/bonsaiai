@@ -87,6 +87,7 @@ type cli struct {
 	List       ListCmd       `cmd:"" help:"List the image and depth models, their exports and what each family picks for a machine's memory."`
 
 	AcceptLicense bool `name:"accept-license" help:"Accept the license of a model whose license restricts its use (Anima: non-commercial) without being asked; kept, as an answer of yes is."`
+	Yes           bool `short:"y" help:"Download a model that is not here without being asked: what it takes to download and on the disk is shown first, and a terminal is asked whether to go on."`
 }
 
 func main() {
@@ -98,7 +99,7 @@ func main() {
 		kong.Description("Image models on an NPU: generation, depth, faces, poses, objects, text, labels and cutouts."),
 		kong.UsageOnError(),
 		kong.BindTo(ctx, (*context.Context)(nil)))
-	acceptLicenses = c.AcceptLicense
+	acceptLicenses, yes = c.AcceptLicense, c.Yes
 	console.MeasureEnergy(console.Log(os.Stderr)) // HWNPU_ENERGY: the idle power, then each phase's energy in the last lines
 	console.RecordRun()                           // for hwnpu issue: the arguments, the log and how it ended
 	err := console.EndInterrupted(k.Run())
