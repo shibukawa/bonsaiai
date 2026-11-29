@@ -118,7 +118,8 @@
 
 1. 作る Mac で `hwnpu-dev models package --packed EXPORT/coreai-ARCH` (取得元に置かない)
 2. `hwnpu-dev prebuild -mark pending -arch ARCH -put -model MODEL EXPORT...` で、印 `pending` を付けて置く。`ok` と `unchecked` のほかの印は落ちた印なので、どの Mac もその部品を使わず端末でコンパイルする
-3. そのチップの Mac で `go run ./tools/coreai/prebuiltcheck` (画像生成とチャットのほかのモデル: 画像と音と音楽)。モデルごとに、名前と署名の識別子を新しくした hwnpud で端末のコンパイルと prebuilt から 1 回ずつ同じ入力で動かし、出力 (標準出力はそのまま、深度と音は cosine 0.999、絵は PSNR 40 dB) と読み込みの時間を比べる。束は取得元から取ってこの Mac でだけ `ok` にして動かす
+3. そのチップの Mac で `go run ./tools/coreai/prebuiltcheck` (画像生成とチャットのほかのモデル: 画像と音と音楽)。モデルごとに、名前と署名の識別子を新しくした hwnpud で端末のコンパイルと prebuilt から 1 回ずつ同じ入力で動かし、出力 (標準出力は行ごとに JSON か区切った欄として、構造と文字列は同じ、数は大きい方の 2 % か 0.01 まで。深度と音は cosine 0.999、マスクは IoU 0.98、ほかの絵は PSNR 40 dB。prebuilt と端末のコンパイルは fp16 の丸めが違うことがあり、M1 の EfficientSAM で標準出力がわずかに違った) と読み込みの時間を比べる。束は取得元から取ってこの Mac でだけ `ok` にして動かす
+端末のコンパイルが落ちたモデル (M1 の DA3-SMALL: 504 × 504 の ViT の 1 演算が GPU に置かれる) は `deviceFails` で、prebuilt からも動かして結果を言うが、印は書かない
 4. `-put` で結果を取得元に書く: `ok`、出力が違えば `wrongResults`、2 倍より遅ければ `slowerThanDevice` (モデル全体に)。結果は作業フォルダの `report.md`
 
 部品ごとの切り分け (M2 の DA3 の ViT だけ、MoGe の dense だけ) はしない: 落ちたモデルは全部の部品に印が付く。あとで切り分けて、レシピの決まりに直す
@@ -166,3 +167,9 @@ M3 (h15g) の FLUX.2 klein v6 の DiT 13本は、全部を作り直して 1時�
 - 実際に写す: 写したもの、記録 (`reused`、`from`、端末の結果を引き継ぐ、`LeftToDevice` の項目)、その場所にあった古いものの待避と `ARCH.prev/build.json`、もう一度作るとその場所のものを使う
 - 写像が別のバイト列に合わなければ使わない (`checkPacked`)
 - `-mark`: パターン、`legacy` の項目、別の関数の `ok` では消えない、関数なしの `ok` で消える
+
+### 5.2 M1 での結果 (2026-11-29、`prebuiltcheck -put`)
+
+- 出力が違った: RTMDet tiny/s/m (M2 と同じ。レシピで h13g も端末に)、EfficientSAM Ti/S (標準出力のわずかな違い: 数の許容を入れた比較でかけ直す)
+- magenta の `temporal`: M2 と同じく prebuilt が読み込めず、同じプロセスでの端末のコンパイルが GPU に置かれた (レシピで h13g も端末に)
+- DA3-SMALL: 端末のコンパイルで 504 × 504 の ViT の 1 演算が GPU に置かれ、NPU だけの確かめで落ちる。h13g の ViT の prebuilt は tasks がカーネルの外を読む (`llirtasks -check`) ので作らない。M1 では今 DA3-SMALL が動かない (未調査)

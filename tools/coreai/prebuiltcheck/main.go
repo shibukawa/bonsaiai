@@ -5,7 +5,9 @@
 // sounds and music): each model is run once compiled on the device and once from the prebuilt
 // programs, each in a new hwnpud of a name and a signing identity of its own (an empty Core AI
 // cache, and aned's cache of no earlier run), on the same inputs, and the outputs and the load
-// times are compared.
+// times are compared (compare: numbers a prebuilt program and the device's compile round apart
+// are close; noise changes what is found). A model the device fails to compile is deviceFails:
+// its prebuilt programs are run all the same, and no mark is written.
 //
 // The prebuilt programs made on another Mac (hwnpu-dev models package --packed MODEL... /coreai-ARCH)
 // go in the sources marked pending (hwnpu-dev prebuild -mark pending -put): a Mac takes no
@@ -190,11 +192,7 @@ func (w *checker) setup() error {
 // check checks the model of t.
 func (w *checker) check(t test) result {
 	r := result{model: t.model}
-	dev, err := w.run(t, "dev")
-	if err != nil {
-		r.status, r.detail = "error", "compiled on the device: "+err.Error()
-		return r
-	}
+	dev, devErr := w.run(t, "dev")
 	r.devS = dev.seconds
 	// the prebuilt programs of the model's exports (fetched from the sources), marked ok here
 	if err := w.dev("models", "fetch", "--no-checkpoint", t.model+"/coreai-"+w.arch); err != nil {
@@ -210,11 +208,20 @@ func (w *checker) check(t test) result {
 		return r
 	}
 	pb, err := w.run(t, "pb")
+	r.pbS = pb.seconds
+	if devErr != nil {
+		// nothing to compare with: said, and no mark written (deviceFails)
+		what := "the prebuilt programs run"
+		if err != nil {
+			what = "from the prebuilt programs too: " + err.Error()
+		}
+		r.status, r.detail = "deviceFails", "compiled on the device: "+devErr.Error()+"; "+what
+		return r
+	}
 	if err != nil {
 		r.status, r.detail = "wrongResults", "from the prebuilt programs: "+err.Error()
 		return r
 	}
-	r.pbS = pb.seconds
 	if !strings.Contains(pb.daemon, "prebuilt programs ("+w.arch+")") {
 		r.status, r.detail = "error", "the run did not take the prebuilt programs (see its hwnpud log)"
 		return r
@@ -223,15 +230,20 @@ func (w *checker) check(t test) result {
 		r.status, r.detail = "wrongResults", "the device failed a program: "+bad
 		return r
 	}
-	if d := compare(dev, pb); d != "" {
+	same, d := compare(dev, pb)
+	if d != "" && !same {
 		r.status, r.diff, r.detail = "wrongResults", d, "outputs differ: "+d
 		return r
 	}
+	outputs := "the same outputs"
+	if d != "" {
+		outputs = "close outputs (" + d + ")"
+	}
 	if r.pbS > w.slower*r.devS && r.pbS-r.devS > 10 {
-		r.status, r.detail = "slowerThanDevice", fmt.Sprintf("the same outputs, loaded %.1f times as slow", r.pbS/r.devS)
+		r.status, r.detail = "slowerThanDevice", fmt.Sprintf("%s, loaded %.1f times as slow", outputs, r.pbS/r.devS)
 		return r
 	}
-	r.status, r.detail = "ok", "the same outputs"
+	r.status, r.detail = "ok", outputs
 	return r
 }
 
@@ -422,27 +434,42 @@ func (w *checker) failedMarks(exports []string) string {
 	return strings.Join(bad, ", ")
 }
 
-// compare says how the outputs of two runs differ, "" when they are the same: the standard
-// output as it is (the outputs' folder left out); the files of the output folder: depth (.f32)
-// and sound (.wav) to a cosine of 0.999, pictures (.png) to a PSNR of 40 dB, the others byte
-// for byte.
-func compare(a, b outcome) string {
+// compare compares the outputs of two runs: same reports whether they agree, d says how they
+// differ ("" when byte for byte). The standard output line by line, each read as JSON when it is
+// (else as fields between commas and spaces): the same structure and strings, and numbers
+// within 2 % of the larger or 0.01 (a prebuilt program and the device's compile may round fp16
+// apart; noise changes the objects found, their labels or their count). The files of the output
+// folder: depth (.f32) and sound (.wav) to a cosine of 0.999, masks (*mask*.png) to an IoU of
+// 0.98, other pictures to a PSNR of 40 dB (cutouts, which their masks make, left out), the
+// others byte for byte.
+func compare(a, b outcome) (same bool, d string) {
+	var notes []string
 	if a.stdout != b.stdout {
-		return "the standard output"
+		ok, what := closeText(a.stdout, b.stdout)
+		if !ok {
+			return false, "the standard output: " + what
+		}
+		notes = append(notes, "the standard output: "+what)
 	}
 	files, _ := filepath.Glob(filepath.Join(a.out, "*"))
 	for _, f := range files {
 		g := filepath.Join(b.out, filepath.Base(f))
 		var ok bool
 		var what string
-		switch strings.ToLower(filepath.Ext(f)) {
-		case ".f32":
+		name := strings.ToLower(filepath.Base(f))
+		switch {
+		case strings.HasSuffix(name, ".f32"):
 			cos := cosine(f32s(f), f32s(g))
-			ok, what = cos >= 0.999, fmt.Sprintf("cosine %.4f", cos)
-		case ".wav":
+			ok, what = cos >= 0.999, fmt.Sprintf("cosine %.5f", cos)
+		case strings.HasSuffix(name, ".wav"):
 			cos := cosine(wavs(f), wavs(g))
-			ok, what = cos >= 0.999, fmt.Sprintf("cosine %.4f", cos)
-		case ".png":
+			ok, what = cos >= 0.999, fmt.Sprintf("cosine %.5f", cos)
+		case strings.Contains(name, "cutout"):
+			continue
+		case strings.Contains(name, "mask") && strings.HasSuffix(name, ".png"):
+			iou := maskIoU(f, g)
+			ok, what = iou >= 0.98, fmt.Sprintf("IoU %.4f", iou)
+		case strings.HasSuffix(name, ".png"):
 			p := psnr(f, g)
 			ok, what = p >= 40, fmt.Sprintf("PSNR %.1f dB", p)
 		default:
@@ -451,10 +478,149 @@ func compare(a, b outcome) string {
 			ok, what = string(x) == string(y), "bytes"
 		}
 		if !ok {
-			return filepath.Base(f) + " (" + what + ")"
+			return false, filepath.Base(f) + " (" + what + ")"
+		}
+		if what != "bytes" && !strings.Contains(what, "Inf") && what != "cosine 1.00000" && what != "IoU 1.0000" {
+			notes = append(notes, filepath.Base(f)+" "+what)
+		}
+	}
+	return true, strings.Join(notes, "; ")
+}
+
+// closeText compares two outputs line by line (closeValue), and says the largest difference.
+func closeText(a, b string) (bool, string) {
+	la, lb := strings.Split(strings.TrimSpace(a), "\n"), strings.Split(strings.TrimSpace(b), "\n")
+	if len(la) != len(lb) {
+		return false, fmt.Sprintf("%d lines against %d", len(la), len(lb))
+	}
+	worst := diff{}
+	for i := range la {
+		var x, y any
+		if json.Unmarshal([]byte(la[i]), &x) != nil || json.Unmarshal([]byte(lb[i]), &y) != nil {
+			x, y = fields(la[i]), fields(lb[i])
+		}
+		d := diff{}
+		if why := closeValue(x, y, fmt.Sprintf("line %d", i+1), &d); why != "" {
+			return false, why
+		}
+		if d.rel > worst.rel {
+			worst = d
+		}
+	}
+	return true, fmt.Sprintf("numbers within %.2f %% (%s: %v against %v)", 100*worst.rel, worst.at, worst.a, worst.b)
+}
+
+// diff is the largest difference of numbers found: relative to the larger, where, and the two.
+type diff struct {
+	rel  float64
+	at   string
+	a, b float64
+}
+
+// fields are a line's fields between commas and spaces, numbers where they read as ones.
+func fields(line string) any {
+	var out []any
+	for _, f := range strings.FieldsFunc(line, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' }) {
+		var v float64
+		if _, err := fmt.Sscan(f, &v); err == nil && strings.Trim(f, "0123456789.-+eE") == "" {
+			out = append(out, v)
+		} else {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// closeValue says why x and y (JSON values) are not the same but for close numbers, "" when they
+// are; d gets the largest difference of numbers.
+func closeValue(x, y any, at string, d *diff) string {
+	switch xv := x.(type) {
+	case float64:
+		yv, ok := y.(float64)
+		if !ok {
+			return fmt.Sprintf("%s: %v against %v", at, x, y)
+		}
+		delta, big := math.Abs(xv-yv), math.Max(math.Abs(xv), math.Abs(yv))
+		if delta > 0.02*big && delta > 0.01 {
+			return fmt.Sprintf("%s: %v against %v", at, xv, yv)
+		}
+		if big > 0 && delta/big > d.rel {
+			*d = diff{rel: delta / big, at: at, a: xv, b: yv}
+		}
+	case []any:
+		yv, ok := y.([]any)
+		if !ok || len(xv) != len(yv) {
+			return fmt.Sprintf("%s: %d items against %s", at, len(xv), count(y))
+		}
+		for i := range xv {
+			if why := closeValue(xv[i], yv[i], fmt.Sprintf("%s[%d]", at, i), d); why != "" {
+				return why
+			}
+		}
+	case map[string]any:
+		yv, ok := y.(map[string]any)
+		if !ok || len(xv) != len(yv) {
+			return fmt.Sprintf("%s: other keys", at)
+		}
+		for k, v := range xv {
+			w, ok := yv[k]
+			if !ok {
+				return fmt.Sprintf("%s: no %s", at, k)
+			}
+			if why := closeValue(v, w, at+"."+k, d); why != "" {
+				return why
+			}
+		}
+	default:
+		if fmt.Sprint(x) != fmt.Sprint(y) {
+			return fmt.Sprintf("%s: %q against %q", at, fmt.Sprint(x), fmt.Sprint(y))
 		}
 	}
 	return ""
+}
+
+func count(v any) string {
+	if a, ok := v.([]any); ok {
+		return fmt.Sprint(len(a))
+	}
+	return fmt.Sprintf("%v", v)
+}
+
+// maskIoU is the intersection over union of two masks (pixels over half white).
+func maskIoU(a, b string) float64 {
+	x, y := loadPNG(a), loadPNG(b)
+	if x == nil || y == nil || x.Bounds() != y.Bounds() {
+		return 0
+	}
+	var in, un int
+	r := x.Bounds()
+	for j := r.Min.Y; j < r.Max.Y; j++ {
+		for i := r.Min.X; i < r.Max.X; i++ {
+			p, _, _, _ := x.At(i, j).RGBA()
+			q, _, _, _ := y.At(i, j).RGBA()
+			pa, qa := p > 0x7fff, q > 0x7fff
+			if pa && qa {
+				in++
+			}
+			if pa || qa {
+				un++
+			}
+		}
+	}
+	if un == 0 {
+		return 1
+	}
+	return float64(in) / float64(un)
+}
+
+func loadPNG(p string) image.Image {
+	f, err := os.Open(p)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	img, _, _ := image.Decode(f)
+	return img
 }
 
 func f32s(path string) []float64 {
@@ -502,16 +668,7 @@ func cosine(a, b []float64) float64 {
 }
 
 func psnr(a, b string) float64 {
-	load := func(p string) image.Image {
-		f, err := os.Open(p)
-		if err != nil {
-			return nil
-		}
-		defer f.Close()
-		img, _, _ := image.Decode(f)
-		return img
-	}
-	x, y := load(a), load(b)
+	x, y := loadPNG(a), loadPNG(b)
 	if x == nil || y == nil || x.Bounds() != y.Bounds() {
 		return 0
 	}

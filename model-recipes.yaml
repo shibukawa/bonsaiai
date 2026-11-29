@@ -658,10 +658,10 @@ models:
         # failedToSpecialize), and compiled on the device after that failure in the same process it
         # went to the GPU, which fails the run; a process that compiles it on the device from the
         # start has it on the Neural Engine
-        - arch: [h14g]
+        - arch: [h13g, h14g]
           programs: [temporal]
           do: device
-          why: "the h14g prebuilt fails to load on the M2 (Program load failed, bad program image: failedToSpecialize); the fallback in that process ran on the GPU"
+          why: "the h13g and h14g prebuilts fail to load on the M1 and the M2 (Program load failed, bad program image: failedToSpecialize); the fallback in that process ran on the GPU"
           checked: 2026-11-28
         - arch: [h13g, h14g]
           programs: [encoder]
@@ -862,10 +862,11 @@ models:
         # on the M2 the h14g prebuilt of every size found boxes of score 1 all over the picture
         # (version 2's exports, the dog and the bench pictures); compiled on the device it finds
         # the dog (0.35 to 0.49) and the bench. The device compiles them in 3 to 8 s
-        - arch: [h14g]
+        # the same on the M1 from h13g programs (prebuiltcheck, every size, 2026-11-29)
+        - arch: [h13g, h14g]
           programs: [model]
           do: device
-          why: "the h14g prebuilt's detections are noise on the M2 (boxes of score 1 everywhere, tiny, s and m); right compiled on the device"
+          why: "the h13g and h14g prebuilts' detections are not the device's compile's on the M1 and the M2 (noise on the M2: boxes of score 1 everywhere, tiny, s and m)"
           checked: 2026-11-28
     amd:
       version: 1
