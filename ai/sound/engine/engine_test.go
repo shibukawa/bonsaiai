@@ -337,3 +337,27 @@ func TestConvertedRoute(t *testing.T) {
 		t.Error("threads many: no error")
 	}
 }
+
+func TestConvertedPrepareKeepsONNXFromNPU(t *testing.T) {
+	e := airole.PrepareEnv{NPU: airole.NPU{Vendor: "apple", Format: "coreai"}}
+	f, err := convertedPrepare(e, func(backend string) (string, string, error) {
+		if backend == "coreml" {
+			// Core ML package with front.onnxpart: no ONNX file downloaded.
+			return "", "/tmp/swift-f0.mlpackage", nil
+		}
+		// NPU backend needed the ONNX file.
+		return "/tmp/model.onnx", "/tmp/swift-f0.coreai", nil
+	})
+	if err != nil {
+		t.Fatalf("convertedPrepare: %v", err)
+	}
+	if got := f.Path("onnx"); got != "/tmp/model.onnx" {
+		t.Errorf("onnx = %q, want %q", got, "/tmp/model.onnx")
+	}
+	if got := f.Path("program-coreml"); got != "/tmp/swift-f0.mlpackage" {
+		t.Errorf("program-coreml = %q, want %q", got, "/tmp/swift-f0.mlpackage")
+	}
+	if got := f.Path("program-coreai"); got != "/tmp/swift-f0.coreai" {
+		t.Errorf("program-coreai = %q, want %q", got, "/tmp/swift-f0.coreai")
+	}
+}

@@ -39,8 +39,12 @@ func convertedPrepare(e airole.PrepareEnv, prepare func(backend string) (model, 
 	f.Set("onnx", model)
 	f.Set("program-"+llm.BackendCoreML, program)
 	if format, err := programFormat(e.NPU); err == nil && format != llm.BackendCoreML {
-		if _, program, err = prepare(format); err != nil {
+		model, program, err = prepare(format)
+		if err != nil {
 			return f, err
+		}
+		if model != "" {
+			f.Set("onnx", model)
 		}
 		f.Set("program-"+format, program)
 	}
