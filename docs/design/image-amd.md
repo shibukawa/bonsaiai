@@ -153,6 +153,24 @@ Removed on 2026-11-24: the DiT, the text mask, the export and its numbers are in
 
 - Accuracy: 512² latent 0.9985 / 39.4 dB (a 91-token prompt 0.984 / 32.2 dB: details diverge in free runs); 3:4 against diffusers bf16 0.990 / 34.1 dB.
 
+### Ming-Image-0.2-Design
+
+- One export (`tools/amd/iron_ming_dit.py`, `internal/imagegen/ming`): the text encoder in `text/` (Ming's language model Ling, a 16B mixture of experts: `iron_bailing.py` through `iron_export_lm.py bailing`), the DiT (Z-Image's S3-DiT shape, 6.15B, 3840 wide, 30 heads of 128) and the VAE (Qwen-Image's decoder with a 4-channel head: iron_anima's, its head as wide as the checkpoint's).
+- Text encoder: the prompt in Ming's chat template; hidden states 5, 12 and 20 of its tokens read after each chunk (`iron.Model.ChunkDone`, `hwnpu_hidden<i>`). No head (512 zero rows). Experts q4nx in 4 places every layer shares (`--expert-places 4 --shared-places`: a prompt runs a layer at a time, so a layer's places need hold only a pass's slots; the decode step is refused), q, k, v q8, o_proj and layer 0's MLP q4. NPU 472 MiB, process 0.2 GB; the experts (8.9 GiB) read with O_DIRECT when chosen. See [moe](moe.md).
+- Connector: Ming's connector (Qwen2.5-1.5B over learned query rows) gives nearly the same 256 rows for every prompt (1–1.5 % apart); a picture drawn with another prompt's rows is the same picture. Fixed rows ship with the exporter (`tools/amd/data/ming_connector.bf16`, the mean over four prompts), so neither the query rows nor the connector run.
+- DiT graphs: `caption` (once a picture: cap_embedder of the connector rows, proj_directvlm of the hidden states with its 6144-wide RMSNorm's weight folded into the Linear, the two context refiners; a slot of 1024 rows, 256 + up to 768 prompt tokens), `dit_in`, `noise` (two noise refiners), `blocks` (30 blocks, two a bank, over [image rows, caption slot], keys packed as FLUX.3 klein's singles), `dit_out`. A block's four RMSNorms take their weights as inputs: the host's rows are the norms' weights times (1 + scale) or tanh(gate), from `time.f32`.
+- Steps: Ming's pipeline asks for dynamic shifting by writing the scheduler's config, which the scheduler does not read: every size takes the static shift 6 (checked against diffusers 0.36), so `time.f32` serves every size. The 12th step is from sigma 0 to 0 and is left out (11 steps, the same picture).
+- Weights: attention bfp16, MLPs q4 (default): 4.6 GB, NPU peak 1.74 GiB. bfp16 throughout 6.6 GB, 1.90 GiB; q4 throughout 3.7 GB, 1.63 GiB but characters changed (餅 → 詳 and a stray subtitle on a Japanese poster). The NPU peak is mostly activations (one bank of two blocks pinned). q6 does not fit: its blocks need in-features in whole 512s (3840 is not).
+- Sizes: the eight of `internal/imagegen/aspect` in one export, the blocks' banks stored once; ~1 MP sizes pad to 4096 image rows.
+
+| | Time | NPU peak |
+|---|---|---|
+| 1024², 11 steps | 2 min (text 5 s, 11–13 s a step, VAE 12 s) | 1.74 GiB |
+| 512² | 54 s | |
+| other ~1 MP sizes | 2 min–2 min 50 s | |
+
+- Accuracy (judged by pictures, Ming's own code on the CPU in float32 from the same condition and noise): 1024² the same picture (characters, layout, photo); 3:2 the same, including a character Ming itself gets wrong at that size (餅 → 詳 on the CPU too).
+
 ## Measuring
 
 - Peak memory: every 0.1 s, `drm-total-memory` of the accel fd in `/proc/PID/fdinfo` (amdxdna's buffers) plus `RssAnon + RssShmem`; the max of the sum.

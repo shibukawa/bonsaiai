@@ -200,6 +200,12 @@ The NPU reads only pinned buffers (banks). An expert's position in its table is 
 - **Copying**: 4 goroutines copy from the page cache mapping, then clflush (`SyncToDevice`). With `directReads` (the experts file is at least half of physical memory; `HWNPU_DEV=iron.moe.direct=0/1`), reads use O_DIRECT through per-goroutine staging buffers (the bank mapping rejects O_DIRECT with EFAULT), 8 pieces an expert. Measured costs: gpt-oss expert (14.3 MB) 1.1 ms from page cache, 2.6 ms O_DIRECT (vs 9.4 ms by faults); Qwen3.6 expert (1.97 MB) 0.4–0.7 ms O_DIRECT, 0.1–0.3 ms from cache.
 - `HWNPU_DEV=iron.moe.check` compares every place with `experts.bin` after filling and at close. Place exports give the same logits bit for bit as all-expert exports (same weights, other places).
 
+### Ling as a text encoder (Ming-Image)
+
+- Ming-Image-0.2-Design's language model (`bailing_moe_v2`, Ling-mini-2.0's shape: 256 experts of 2048 x 512, 8 a token chosen among 4 of 8 groups by sigmoid + bias, a shared expert) as an image model's text encoder (`iron_bailing.py`): the prompt alone, hidden states out, no head. The decode step is Qwen3.6's MoEExperts with MoERouteSigmoid built with the groups (`moe_route_sigmoid.cc` ROUTE_GROUPS, ROUTE_SHARED); a prompt chunk is LFM2-MoE's gathered slots only (the image model's prompts are long), the shared expert slots of every row (its weights held once).
+- Shared places (`--shared-places`, `ExpertsPool.SharedPlaces`): every MoE layer reads one set of P places (a prompt runs a layer at a time); copying into a place empties it for the other layers. 4 places in all: 832 -> 472 MiB of NPU buffers, the same speed; no decode step.
+- Ming's prompts (38 / 227 / 1407 tokens, experts read with O_DIRECT): 3.0 / 5.2 / 13.2 s. The image model's condition against Ming's float32 (centered relative error): 0.08–0.11 with q, k, v in q8; every projection q4 0.10–0.16. GPTQ codes (`ming_ling_gptq.py`, 56 min) gave 4 % less; residual-stream rotation more error (below and [quantization](quantization.md)).
+
 ### Numbers (AMD, Ryzen AI 9 365)
 
 | Model, export | Pinned / peak | Decode | Copied per choice | Prompt |
