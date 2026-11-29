@@ -17,8 +17,9 @@ import (
 // TextKind is the kind of text.json, the manifest of the text encoder's programs (ConvertText).
 const TextKind = "ming-text"
 
-// TextVersion is the layout of ConvertText's export: raised when its programs change.
-const TextVersion = 1
+// TextVersion is the layout of ConvertText's export: raised when its programs change (2: the
+// rotary embedding an input, the image router's logits an output).
+const TextVersion = 2
 
 // DefaultRows are the prompt lengths a part has a function for: a prompt runs at the shortest
 // that holds it (Ming's prompts of text are 38 rows and longer, its system prompt included).

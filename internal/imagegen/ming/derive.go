@@ -62,9 +62,14 @@ func IsDerived(dir string) bool {
 	if json.Unmarshal(raw, &m) != nil {
 		return false
 	}
-	_, ok := m[DeriveKey]
-	return ok
+	var d struct {
+		Version int `json:"version"`
+	}
+	return json.Unmarshal(m[DeriveKey], &d) == nil && d.Version >= DeriveVersion
 }
+
+// DeriveVersion is what DeriveMXFP4 writes: 2 keeps the image router (image_gate).
+const DeriveVersion = 2
 
 // deriveFiles are the files besides the weights DeriveMXFP4 copies when the source has them.
 var deriveFiles = []string{"tokenizer.json", "tokenizer_config.json", "special_tokens_map.json"}
@@ -79,8 +84,8 @@ var deriveFiles = []string{"tokenizer.json", "tokenizer_config.json", "special_t
 // projection (experts, hidden, inter/32, 16) and (experts, hidden, inter/32), each row in blocks
 // of 32 values with a power of two scale (mxfp4.Encode), as gpt-oss's and Qwen3.6's derived ones.
 //
-// Left out: the vision tower (vision.), its projection (linear_proj.), the image and audio
-// routers (a text row takes gate), and the head (model.lm_head: the text encoder reads hidden
+// Left out: the vision tower (vision.), its projection (linear_proj.), the audio router (a text
+// row takes gate, the learned queries' rows image_gate), and the head (model.lm_head: the text encoder reads hidden
 // states, and the vocabulary's 157184 rows are 0.6 GB).
 //
 // It writes a file a layer (model-layer-NN.safetensors) and one of the rest, each whole or not
@@ -148,7 +153,7 @@ func DeriveMXFP4(src Source, from, out string, log io.Writer) error {
 			var i int
 			fmt.Sscan(m[1], &i)
 			rest := m[2]
-			if strings.HasPrefix(rest, "mlp.image_gate.") || strings.HasPrefix(rest, "mlp.audio_gate.") {
+			if strings.HasPrefix(rest, "mlp.audio_gate.") {
 				continue
 			}
 			if e := expertRe.FindStringSubmatch(rest); e != nil {
@@ -248,8 +253,8 @@ func DeriveMXFP4(src Source, from, out string, log io.Writer) error {
 			return err
 		}
 	}
-	cfg[DeriveKey] = map[string]any{"from": from, "experts": "mxfp4 (gate and up interleaved, the gate the even rows)",
-		"renamed": from0 + " to " + mil.Prefix, "dropped": []string{"vision.", "linear_proj.", "lm_head", "image_gate", "audio_gate"}}
+	cfg[DeriveKey] = map[string]any{"version": DeriveVersion, "from": from, "experts": "mxfp4 (gate and up interleaved, the gate the even rows)",
+		"renamed": from0 + " to " + mil.Prefix, "dropped": []string{"vision.", "linear_proj.", "lm_head", "audio_gate"}}
 	cb, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
 		return err

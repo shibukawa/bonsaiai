@@ -129,7 +129,7 @@ hwnpu が専門家の混合 (MoE) のモデルをどう動かすか: Apple の g
 ### テキストエンコーダとしての Ming-Image の Ling (Apple)
 
 - チャットのモデルではない: `internal/imagegen/ming` がプロンプトの行を 1 回通し、隠れ状態 5、12、20 を返す (Ming の `selected_hidden_states_layers`、最後は最終の正規化の後)。カタログにもレシピにもまだない。コネクタ、DiT、VAE は移していない。`tools/coreai/minghidden` が派生、変換、実行をする。
-- **派生チェックポイント** (`ming.DeriveMXFP4`、`minghidden derive`): Ming の `mllm/` (34 GB、専門家の 3 つの射影がそれぞれ bf16 のテンソル) → 8.8 GB。専門家は Qwen3.6 の派生と同じ形 (gate と up を交互、gate が偶数行)、ほかはそのまま Ling 自身の名前で (`model.model.` → `model.`)。視覚のタワー、`linear_proj`、画像と音声の経路 (テキストの行は `gate`)、ヘッド (0.6 GB) は除く。M1 で手元のコピーから 4 分、ピーク 1.7 GB。Hugging Face から 1 層ずつ読むこともできる (`hf:`)。
+- **派生チェックポイント** (`ming.DeriveMXFP4`、`minghidden derive`): Ming の `mllm/` (34 GB、専門家の 3 つの射影がそれぞれ bf16 のテンソル) → 8.8 GB。専門家は Qwen3.6 の派生と同じ形 (gate と up を交互、gate が偶数行)、ほかはそのまま Ling 自身の名前で (`model.model.` → `model.`)。視覚のタワー、`linear_proj`、音声の経路、ヘッド (0.6 GB) は除く。画像の経路 (`image_gate`) は学習済みのクエリの行のために残す (派生の版 2)。M1 で手元のコピーから 4 分、ピーク 1.7 GB。Hugging Face から 1 層ずつ読むこともできる (`hf:`)。
 - **プログラム** (`mil.TextPart`): MoE の層ごとに 1 つ (19)。注意、共有の専門家 (lut8)、経路のロジット (fp16) を専門家の入力と並べて 1 つの出力にする。最初のものは密な層 0 を含む。各プログラムはプロンプトの長さごとに関数を持ち (`r128`、`r512`、`r2048`、重みは 1 回)、プロンプトは収まる最短のもので回り、後ろは詰め物の行 (因果)。注意は 512 クエリずつ、各塊はその最後の行までのキーだけ。部分 RoPE (128 のうち 64)。`video_rope` はテキストの行では普通の RoPE。
 - プログラムの間の**ホストの段**: グループを限った経路 (`mil.Ling.Choose`、BailingMoeV2Gate のもの)、`experts.Host` の専門家、残差の加算、最終の正規化を float32 で。専門家はマップするだけで固定しない (`experts.Placement.Unwired`): 46 トークンのプロンプトでも層の専門家の大半が回り、絵 1 枚に 1 回の段のために 8 GB を固定すると取られたままになる。
 - 残差は最大 14900 (最初のトークン): fp16 に収まるので `TextScale` は 1。
