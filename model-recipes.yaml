@@ -50,9 +50,11 @@
 #   models      MODEL (a model of models.yaml): {apple: ..., amd: ...}. apple as above, its rules
 #               after those of apple. A build that fails on a program no rule names stops, and
 #               says the rule that would leave it to the device. A model's apple also has:
-#     prebuilt  true: its exports' programs are prebuilt for archs when the build names no
-#               architecture (hwnpu-dev models package MODEL, hwnpu-dev prebuild EXPORT) and
-#               put in the sources, where a Mac of the chip takes them at its first run. The
+#     prebuilt  true: its exports' programs are prebuilt for archs when asked with no
+#               architecture named (hwnpu-dev models package --prebuilt MODEL, hwnpu-dev
+#               prebuild EXPORT: opt-in since 2026-11-29, the Macs' compiles preferred until
+#               coreai-build's programs stop computing wrong on some chips) and put in the
+#               sources, where a Mac of the chip takes them at its first run. The
 #               image generators, whose programs the device compiles in minutes to hours, and
 #               chat models checked on the M1 (Qwen3.5-0.8B, 2B and 4B, LFM3-1.7B, VL, Audio and Omni: their archs h13g
 #               alone). A small model's programs may load slower from prebuilt programs than the
@@ -69,7 +71,7 @@
 #               before (2026-11-24), the same bytes, their names kept
 #     code      the Go packages that write its programs, after apple's code (a change of them
 #               is a change of the version, as amd's tools); !FILE leaves out a file of them
-#               only a run reads (experts' host.go, placement.go and debug.go, qwen35's replay.go, lfm3vl's preprocess.go)
+#               only a run reads (experts' host.go, prefill.go, placement.go and debug.go, qwen35's replay.go, lfm3vl's preprocess.go)
 #     finish    what the build does to its Core AI exports once converted, as amd's finish
 #               (their tokenizer files made binary); a model without one leaves them as they are
 #     convert   the values its conversion is made with, by their names in its code
@@ -151,7 +153,8 @@ apple:
       checked: 2026-11-27
     # the same on the M2 from h14g programs: Qwen3-1.7B's answers noise with its attention
     # prebuilt, right with it compiled on the device and the other parts (and mass) prebuilt;
-    # LFM3-1.7B's and Qwen3-0.6B's were right, so it depends on the model
+    # LFM3-1.7B's and Qwen3-0.6B's were right, so it depends on the model. Qwen3.5-4B's answered
+    # garbled text too from its h14g prebuilts with the attention among them (2026-11-29, the user)
     - arch: [h14g]
       programs: ["*.attn*"]
       do: device
@@ -493,7 +496,7 @@ models:
       # 2: the mass program and the activations' layout (the chat models' Core AI version 2, above)
       # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
       version: 3
-      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, internal/llm/paged, internal/chat/model.go, internal/llm/gptoss, internal/llm/experts, "!internal/llm/experts/host.go", "!internal/llm/experts/placement.go", "!internal/llm/experts/debug.go"]
+      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, internal/llm/paged, internal/chat/model.go, internal/llm/gptoss, internal/llm/experts, "!internal/llm/experts/host.go", "!internal/llm/experts/prefill.go", "!internal/llm/experts/placement.go", "!internal/llm/experts/debug.go"]
     amd:
       # 3: tokenizer_config.json removed (the binary tokenizer holds what hwnpu reads of it)
       version: 3
@@ -512,7 +515,7 @@ models:
       # chunks (q128), which the M3 finishes from h15g programs (docs/known-issues.md 12)
       # 4: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
       version: 4
-      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, internal/llm/paged, internal/chat/model.go, internal/llm/qwen35, internal/llm/experts, "!internal/llm/experts/host.go", "!internal/llm/experts/placement.go", "!internal/llm/experts/debug.go", "!internal/llm/qwen35/replay.go"]
+      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, internal/llm/paged, internal/chat/model.go, internal/llm/qwen35, internal/llm/experts, "!internal/llm/experts/host.go", "!internal/llm/experts/prefill.go", "!internal/llm/experts/placement.go", "!internal/llm/experts/debug.go", "!internal/llm/qwen35/replay.go"]
     amd:
       # 3: tokenizer_config.json removed (the binary tokenizer holds what hwnpu reads of it)
       version: 3
@@ -928,7 +931,7 @@ models:
       # 2: the mass program and the activations' layout (the chat models' Core AI version 2, above)
       # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
       version: 3
-      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, internal/llm/paged, internal/chat/model.go, internal/llm/lfm2moe, internal/llm/experts, "!internal/llm/experts/host.go", "!internal/llm/experts/placement.go", "!internal/llm/experts/debug.go"]
+      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, internal/llm/paged, internal/chat/model.go, internal/llm/lfm2moe, internal/llm/experts, "!internal/llm/experts/host.go", "!internal/llm/experts/prefill.go", "!internal/llm/experts/placement.go", "!internal/llm/experts/debug.go"]
     amd:
       # 2: 16 of each layer's 32 experts in places under 16 GB (the variant of 16 is version 1's export)
       version: 2

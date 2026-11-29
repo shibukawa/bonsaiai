@@ -35,6 +35,10 @@ type PackageCmd struct {
 	Sel    []string `arg:"" name:"MODEL[/TARGET]" help:"Models of the definitions, each for a target (amd-xdna2; coreai, the generic exports; coreai-ARCH, those compiled for an architecture of the Neural Engine, h14g..., coreai-all for every one; coreml, the Core ML packages hwnpu's own executor runs on the CPU in place of the ONNX file, of the models the definitions put on the CPU) or for the targets its definition gives versions for (targets), else what its recipe makes (model-recipes.yaml: the Core AI exports prebuilt for its architectures). A Core AI export folder or program (DIR[/coreai-ARCH]) is compiled alone, for the architectures of its model's recipe when none is named."`
 	Memory []int    `help:"Only the forms of machines of these GB (hwnpu-chat --memory); every form the definitions give when left out." placeholder:"GB"`
 	Chip   []string `help:"For coreai, only the exports of Macs of these chips (M1, M2, ...); one of each kind of chip whose exports differ when left out (chat.ExportChips: M1, M2 for the later ones)." placeholder:"CHIP"`
+	// Prebuilt is opt-in (the user, 2026-11-29): the devices' compiles are preferred while
+	// coreai-build's programs of a chip keep failing there in ways an offline build does not see
+	// (garbled answers, bands in pictures), in the hope a later toolchain mends them
+	Prebuilt bool `help:"Also compile the Core AI exports of the models whose recipe prebuilds them (model-recipes.yaml apple.prebuilt) for the recipe's architectures, and put them in the sources. Without it a model's build makes its exports (.aimodel) alone, which the Macs compile; MODEL/coreai-ARCH compiles for that architecture all the same."`
 	compileFlags
 }
 
@@ -71,7 +75,7 @@ func (x PackageCmd) Run(d *devopt.Defs) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	jobs, folders, err := parseSel(x.Sel)
+	jobs, folders, err := parseSel(x.Sel, x.Prebuilt)
 	if err != nil {
 		return err
 	}
@@ -116,7 +120,7 @@ func (x PackageCmd) Run(d *devopt.Defs) error {
 }
 
 // parseSel reads MODEL[/TARGET]s and Core AI export folders (DIR[/coreai-ARCH]).
-func parseSel(sel []string) ([]job, []folder, error) {
+func parseSel(sel []string, prebuilt bool) ([]job, []folder, error) {
 	var models []string
 	var folders []folder
 	for _, s := range sel {
@@ -136,12 +140,15 @@ func parseSel(sel []string) ([]job, []folder, error) {
 			}
 		}
 		if target == "" {
-			// a folder alone: for the recipe's architectures, not only this Mac's
+			// a folder alone: for the recipe's architectures, not only this Mac's, when asked
+			if !prebuilt {
+				return nil, nil, fmt.Errorf("%s: a folder alone is compiled with --prebuilt (for its recipe's architectures) or for an architecture named (%s/%s-ARCH)", s, s, cache.CoreAITarget)
+			}
 			archs = nil
 		}
 		folders = append(folders, folder{[]string{dir}, archs, ""})
 	}
-	jobs, err := parseJobs(models)
+	jobs, err := parseJobs(models, prebuilt)
 	return jobs, folders, err
 }
 
@@ -159,8 +166,10 @@ func archsOf(target string) ([]string, error) {
 	return nil, fmt.Errorf("no architecture %q of the Neural Engine (%s, all)", arch, strings.Join(coreai.Archs, ", "))
 }
 
-// parseJobs reads MODEL[/TARGET]s: a model's coreai-ARCHs are one job of coreai.
-func parseJobs(sel []string) ([]job, error) {
+// parseJobs reads MODEL[/TARGET]s: a model's coreai-ARCHs are one job of coreai. With prebuilt, a
+// model named alone whose recipe prebuilds it has its exports compiled for the recipe's
+// architectures too.
+func parseJobs(sel []string, prebuilt bool) ([]job, error) {
 	var jobs []job
 	for _, s := range sel {
 		name, target, _ := strings.Cut(s, "/")
@@ -225,9 +234,9 @@ func parseJobs(sel []string) ([]job, error) {
 				}
 			}
 			// The Core AI exports are among ts already (the recipe's apple.version is the model's
-			// target's version); a model its recipe prebuilds (apple.prebuilt: the image
-			// generators) has them compiled for the recipe's architectures too
-			if a := recipes.AppleOf(m.Recipe); a.Prebuilt && len(a.Archs) > 0 {
+			// target's version); with --prebuilt, a model its recipe prebuilds (apple.prebuilt)
+			// has them compiled for the recipe's architectures too
+			if a := recipes.AppleOf(m.Recipe); prebuilt && a.Prebuilt && len(a.Archs) > 0 {
 				if err := canCompile(); err != nil {
 					fmt.Fprintf(os.Stderr, "%s: its recipe's prebuilt programs (%s/%s-ARCH) are compiled on a Mac: skipped here\n", m.Name, m.Name, cache.CoreAITarget)
 				} else {

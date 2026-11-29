@@ -40,7 +40,7 @@ func (f FetchCmd) Run(d *devopt.Defs) error {
 	var jobs []job
 	var models []chat.Model
 	for _, s := range f.Sel {
-		js, err := parseJobs([]string{s})
+		js, err := parseJobs([]string{s}, false)
 		if err != nil && !strings.Contains(s, "/") {
 			// a model with no targets: its checkpoint alone
 			m, ok := chat.Lookup(s)
