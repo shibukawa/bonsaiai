@@ -39,7 +39,7 @@ apple:                          # どのモデルにも効く既定
 models:
   FLUX.2-klein-4B:              # models.yaml のモデルの名前
     apple:                      # archs と jobs は既定より優先し、prebuild は既定のあとに足す
-      prebuilt: true            # チップを名指さないビルドでも archs 向けにプリビルドする (画像生成のモデルだけ)
+      prebuilt: true            # --prebuilt のビルドで archs 向けにプリビルドする。動かすときも、archs のチップのものだけを使う
       prebuild:
         - arch: h13g                                    # 1 つか並び。省くと全部
           export: "flux.2-klein-4b-8sizes-*"            # 書き出しの名前のパターン。省くと全部
