@@ -34,6 +34,11 @@ Sizes: ``--size 1024 512 832x1248 ...`` makes one export of them all; the blocks
 first size's (weights stored once), other sizes' graphs are in sizes/WxH on them. Each size has its
 VAE (sizes/WxH/vae); time.f32 is every size's.
 
+The connector's rows: Ming's connector (Qwen2.5-1.5B over the learned queries' hidden states) gives
+nearly the same rows for every prompt (1.5 % apart), and a picture drawn with another prompt's is
+the same picture: ``--connector`` writes fixed rows (connector.f32), so the text encoder runs the
+prompt's tokens alone and no connector runs.
+
 The VAE: Ming's AutoencoderKLQwenImage is Qwen-Image's (z 16, /8) with a 4-channel (RGBA) head:
 iron_anima's decoder; its manifest's latents_std is 1 / scaling_factor (8.0064) and latents_mean 0.
 
@@ -451,6 +456,10 @@ def main(argv=None) -> int:
     ap.add_argument("--parts", nargs="*", default=["caption", "dit_in", "noise", "blocks", "dit_out", "vae"])
     ap.add_argument("--stages", type=int, nargs="*")
     ap.add_argument("--steps", type=int, default=12)
+    ap.add_argument("--connector", type=Path, default=None,
+                    help="the connector's 256 rows every prompt takes (256 x 2560 float32): Ming's connector output is "
+                         "nearly the same for every prompt, and a fixed one draws the same picture (written as "
+                         "connector.f32)")
     ap.add_argument("--proj", default=FMT.proj, choices=("bf16", "q8", "q6", "q4", "bfp16"))
     ap.add_argument("--mha", default=FMT.mha, choices=("qk", "qkpv", "bf16"))
     ap.add_argument("--exp", default="mid", choices=("exact", "mid", "instruction"))
@@ -485,6 +494,11 @@ def main(argv=None) -> int:
     if "vae" in a.parts:
         for i, (w, h) in enumerate(sizes):
             export_vae(a.root, a.out, w, h, a.check and i == 0, a.stages, "vae" if i == 0 else f"{size_dir(w, h)}/vae")
+    if a.connector is not None:
+        cn = np.fromfile(a.connector, np.float32)
+        if cn.size != first.connector * first.cap_dim:
+            raise SystemExit(f"--connector: {cn.size} values, not {first.connector} x {first.cap_dim}")
+        cn.tofile(a.out / "connector.f32")
     write_model(a.root, a.out, sizes, first)
     return 0
 

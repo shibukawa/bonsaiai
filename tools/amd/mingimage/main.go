@@ -148,7 +148,8 @@ func run(ctx context.Context, g *iron.Graph, in map[string][]byte, values map[st
 
 func main() {
 	dir := flag.String("dit", "", "the export of tools/amd/iron_ming_dit.py")
-	connPath := flag.String("conn", "", "the connector's rows (256 x 2560 float32)")
+	connPath := flag.String("conn", "", "the connector's rows (256 x 2560 float32; default the export's connector.f32)")
+	size := flag.String("size", "", "the picture's size WxH (default the export's first)")
 	hidden := flag.String("hidden", "", "the text encoder's hidden states: PREFIX5.f32, PREFIX12.f32, PREFIX20.f32")
 	tokens := flag.Int("tokens", 0, "the prompt's tokens (the hidden states' rows)")
 	noisePath := flag.String("noise", "", "the initial latents (16 x H/8 x W/8 float32)")
@@ -157,10 +158,25 @@ func main() {
 	flag.Parse()
 	ctx := context.Background()
 
+	// part is the directory of a graph for the size: sizes/WxH/name where the export has it, else
+	// the first size's (dit_in, noise and dit_out of as many padded rows)
+	part := func(name string) string {
+		if *size == "" {
+			return name
+		}
+		sized := filepath.Join("sizes", *size, name)
+		if _, err := os.Stat(filepath.Join(*dir, sized, "manifest.json")); err == nil {
+			return sized
+		}
+		return name
+	}
+	if *connPath == "" {
+		*connPath = filepath.Join(*dir, "connector.f32")
+	}
 	var mf struct {
 		Config config `json:"config"`
 	}
-	gm, err := iron.ReadGraphManifest(filepath.Join(*dir, "blocks"))
+	gm, err := iron.ReadGraphManifest(filepath.Join(*dir, part("blocks")))
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -225,7 +241,7 @@ func main() {
 	log.Printf("caption: %d rows in %.2f s", nCap, time.Since(t0).Seconds())
 
 	// the steps
-	in, noise, blocks, out := open("dit_in", false), open("noise", true), open("blocks", true), open("dit_out", false)
+	in, noise, blocks, out := open(part("dit_in"), false), open(part("noise"), true), open(part("blocks"), true), open(part("dit_out"), false)
 	closeDit := func() { // before the VAE: its stages' buffers are the peak with the DiT's beside them
 		for _, g := range []*iron.Graph{in, noise, blocks, out} {
 			g.Close()
@@ -308,7 +324,7 @@ func main() {
 	}
 	closeDit()
 	tv := time.Now()
-	vae, err := anima.OpenVAE(ctx, dev, filepath.Join(*dir, "vae"))
+	vae, err := anima.OpenVAE(ctx, dev, filepath.Join(*dir, part("vae")))
 	if err != nil {
 		log.Fatal(err)
 	}
