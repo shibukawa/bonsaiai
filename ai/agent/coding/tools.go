@@ -370,6 +370,11 @@ func (c *Config) bash(ctx context.Context, args map[string]any) string {
 			return fmt.Sprintf("Commands run in the current directory, where the files are; do not cd to %s. Run: %s", m[2], strings.TrimSpace(command[len(m[0]):]))
 		}
 	}
+	if !c.Unconfined {
+		if why := c.outsideChange(command, !Sandboxed()); why != "" {
+			return why
+		}
+	}
 	timeout := c.Timeout
 	if n := intArg(args, "timeout", 0); n > 0 {
 		timeout = time.Duration(n) * time.Second
@@ -384,7 +389,12 @@ func (c *Config) bash(ctx context.Context, args map[string]any) string {
 	setGroup(cmd)
 	cmd.Cancel = func() error { return killGroup(cmd) }
 	cmd.WaitDelay = time.Second
-	err := cmd.Run()
+	var err error
+	if c.Unconfined {
+		err = cmd.Run()
+	} else {
+		err = c.runConfined(cmd)
+	}
 	// the directory's absolute path is long and a small model copies it wrong: it is "."
 	out, omitted := tail(strings.ReplaceAll(buf.String(), c.Dir, "."), c.TailLines, c.TailBytes)
 	if omitted > 0 {
@@ -518,4 +528,53 @@ func (c *Config) fetch(ctx context.Context, args map[string]any) string {
 		return "The page could not be read: " + err.Error()
 	}
 	return text
+}
+
+// runConfined runs a command where it may write beneath the working directory, a TMPDIR of its
+// own (removed after it), the Go caches and Config.Writable alone, where the system allows that
+// (Sandboxed); elsewhere as it is.
+func (c *Config) runConfined(cmd *exec.Cmd) error {
+	if !Sandboxed() {
+		return cmd.Run()
+	}
+	base, err := os.UserCacheDir()
+	if err != nil {
+		return err
+	}
+	base = filepath.Join(base, "hwnpu-agent")
+	if err := os.MkdirAll(base, 0o700); err != nil {
+		return err
+	}
+	tmp, err := os.MkdirTemp(base, "tmp-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp)
+	cmd.Env = append(os.Environ(), "TMPDIR="+tmp, "TMP="+tmp, "TEMP="+tmp)
+	writable := append([]string{c.Dir, tmp}, goCaches()...)
+	if _, err := startConfined(cmd, append(writable, c.Writable...)); err != nil {
+		return err
+	}
+	return cmd.Wait()
+}
+
+// goCaches are the Go build and module caches, which go build and go test write.
+func goCaches() []string {
+	var out []string
+	if d := os.Getenv("GOCACHE"); d != "" {
+		out = append(out, d)
+	} else if d, err := os.UserCacheDir(); err == nil {
+		out = append(out, filepath.Join(d, "go-build"))
+	}
+	switch {
+	case os.Getenv("GOMODCACHE") != "":
+		out = append(out, os.Getenv("GOMODCACHE"))
+	case os.Getenv("GOPATH") != "":
+		out = append(out, filepath.Join(strings.Split(os.Getenv("GOPATH"), string(os.PathListSeparator))[0], "pkg", "mod"))
+	default:
+		if home, err := os.UserHomeDir(); err == nil {
+			out = append(out, filepath.Join(home, "go", "pkg", "mod"))
+		}
+	}
+	return out
 }
