@@ -211,7 +211,7 @@ Chroma1 (Flash, HD) was removed on 2026-11-24: its programs, formats and numbers
 - 1024² (the reference's noise and conditions): 18.6 s a step, 3 min 20 s a picture; latent cosine 0.918, 21.5 dB, the same composition. A Japanese prompt draws the scene (Ming's own code too); 15.9 dB from the reference with the same noise.
 - **The 8-size program is 1.9× slower at 512²**: 6.9 s a step against 3.6 s from a program of 512² alone (the attention's chunks, 768 + 768 or 1024 + 512, change nothing: 3.63 s either way). Its Neural Engine buffers are the biggest size's (as the VAE's, PR #288). A 512² program of its own would hold the DiT's weights again (+5 GB).
 - First run on the M1 (device compiles, nothing prebuilt): 5 h 25 min (the DiT's 6 groups 50–66 min each, every size at once; the VAE's 10 stages a few minutes).
-- Next: lut4 experts on the Neural Engine (`TextOptions.Experts`, opt-in, not measured yet).
+- lut4 experts on the Neural Engine (`TextOptions.Experts`, opt-in): slower on the M1 than the CPU's MXFP4 (6.7 against 3.5 s), the same picture ([moe.md](moe.md)).
 
 ## Current numbers (Core AI, from the second start, cache warm)
 
