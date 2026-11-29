@@ -17,6 +17,9 @@ import (
 // acceptLicenses is --accept-license.
 var acceptLicenses bool
 
+// yes is --yes: a model that is not here is downloaded without asking.
+var yes bool
+
 // expandHome is path with a leading ~ made the home directory.
 func expandHome(path string) string {
 	if path == "~" || strings.HasPrefix(path, "~/") || strings.HasPrefix(path, "~"+string(filepath.Separator)) {

@@ -71,7 +71,12 @@ type cli struct {
 	Pitch      PitchCmd      `cmd:"" help:"The pitch (F0) of a voice or an instrument every 16 ms, as CSV (SwiftF0)."`
 	Notes      NotesCmd      `cmd:"" help:"The notes of music, as CSV and MIDI (Basic Pitch)."`
 	List       ListCmd       `cmd:"" help:"List the audio models, whether they are downloaded and what each use and family picks for a machine's memory."`
+
+	Yes bool `short:"y" help:"Download a model that is not here without being asked: what it takes to download and on the disk is shown first, and a terminal is asked whether to go on."`
 }
+
+// yes is --yes: a model that is not here is downloaded without asking.
+var yes bool
 
 func main() {
 	ctx, stop := console.Interrupt() // Ctrl-C ends the command, and the process when the command does not return
@@ -89,6 +94,7 @@ func main() {
 			"melodia":      fmt.Sprint(!sound.DefaultNotesOptions.NoMelodia),
 		},
 		kong.BindTo(ctx, (*context.Context)(nil)))
+	yes = c.Yes
 	console.MeasureEnergy(console.Log(os.Stderr)) // HWNPU_ENERGY: the idle power, then each phase's energy in the last lines
 	console.RecordRun()                           // for hwnpu issue: the arguments, the log and how it ended
 	err := console.EndInterrupted(k.Run())

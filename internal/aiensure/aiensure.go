@@ -30,15 +30,19 @@ type Options struct {
 	// acceptance is read from (nil: the standard input).
 	Log io.Writer
 	In  *os.File
+	// Yes goes on without asking: without it, what the models that are not here take is shown
+	// and a terminal is asked whether to download them (Confirm).
+	Yes bool
 	// Before is called with the plan when a model is not here, before its licenses are asked
-	// and it is downloaded and converted: a command says there what that takes (the items'
-	// Download and Disk), or asks; its error ends Ensure. Nil for nothing.
+	// and it is downloaded and converted, in place of Confirm: a command says there what that
+	// takes (the items' Download and Disk), or asks in its own way; its error ends Ensure.
 	Before func(*ai.Plan) error
 }
 
 // Ensure makes the app's models that are not here ready for a command that runs them next: it
-// downloads and converts what is missing and writes nothing when everything is here. It leaves
-// the compiling to the command's first load (ai.CompileOnLoad).
+// shows what they take and asks whether to go on (Confirm, or Before), then downloads and
+// converts what is missing; it writes nothing when everything is here. It leaves the compiling
+// to the command's first load (ai.CompileOnLoad).
 func Ensure(ctx context.Context, app *ai.App, o Options) error {
 	if o.Log == nil {
 		o.Log = os.Stderr
@@ -53,10 +57,12 @@ func Ensure(ctx context.Context, app *ai.App, o Options) error {
 	if p.Ready() {
 		return nil
 	}
-	if o.Before != nil {
-		if err := o.Before(p); err != nil {
-			return err
-		}
+	before := o.Before
+	if before == nil {
+		before = func(p *ai.Plan) error { return Confirm(p, o.Yes, o.In, o.Log) }
+	}
+	if err := before(p); err != nil {
+		return err
 	}
 	p.NoCompile, p.Log, p.Brief = true, o.Log, o.Quiet
 	if err := Licenses(p, o.AcceptLicenses, o.In, o.Log); err != nil {
@@ -89,19 +95,25 @@ func Confirm(p *ai.Plan, yes bool, in *os.File, out io.Writer) error {
 		fmt.Fprintf(tw, "  %s\t%s\t%s\n", it.Model, sizeOr(it.Download, "to download", "no download"), sizeOr(it.Disk, "on the disk", "disk not known"))
 	}
 	tw.Flush()
+	them := "them"
+	if len(n.Models) == 1 {
+		them = "it"
+	}
 	switch {
+	case n.DownloadBytes > 0 && n.DiskBytes > 0:
+		fmt.Fprintf(out, "About %s to download, %s kept on the disk; about %s of the disk free needed while %s made ready.\n",
+			cache.FormatSize(n.DownloadBytes), cache.FormatSize(n.DiskBytes), cache.FormatSize(n.FreeBytes), map[string]string{"it": "it is", "them": "they are"}[them])
 	case n.DownloadBytes > 0:
-		fmt.Fprintf(out, "About %s to download, %s kept on the disk; about %s of the disk free needed while they are made ready.\n",
-			cache.FormatSize(n.DownloadBytes), cache.FormatSize(n.DiskBytes), cache.FormatSize(n.FreeBytes))
+		fmt.Fprintf(out, "About %s to download, and more of the disk free to make %s ready.\n", cache.FormatSize(n.DownloadBytes), them)
 	case n.DiskBytes > 0:
-		fmt.Fprintf(out, "Nothing to download; about %s of the disk free needed to make them ready.\n", cache.FormatSize(n.FreeBytes))
+		fmt.Fprintf(out, "Nothing to download; about %s of the disk free needed to make %s ready.\n", cache.FormatSize(n.FreeBytes), them)
 	}
 	if yes || !console.Terminal(in) {
 		return nil
 	}
-	what := "Download them?"
+	what := "Download " + them + "?"
 	if n.DownloadBytes == 0 {
-		what = "Make them ready?"
+		what = "Make " + them + " ready?"
 	}
 	fmt.Fprint(out, what+" [y/N] ")
 	line, _ := bufio.NewReader(in).ReadString('\n')
