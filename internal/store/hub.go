@@ -243,6 +243,9 @@ func (h Hub) List(context.Context, string) ([]string, error) { return nil, nil }
 // HubRead reads the small file rest of repo at rev (a commit, or main) on Hugging Face, signing
 // in as the hub layer does when the repository refuses. ErrNotFound when it is not there.
 func HubRead(ctx context.Context, repo, rev, rest string) ([]byte, error) {
+	if Offline(ctx) {
+		return nil, ErrNotFound
+	}
 	st, err := hubStore(repo, rev)
 	if err != nil {
 		return nil, err
@@ -254,6 +257,9 @@ func HubRead(ctx context.Context, repo, rev, rest string) ([]byte, error) {
 
 // HubGet downloads the file rest of repo at rev to dst, as HubRead.
 func HubGet(ctx context.Context, repo, rev, rest, dst string, bar func(done, total int64)) (int64, error) {
+	if Offline(ctx) {
+		return 0, ErrNotFound
+	}
 	st, err := hubStore(repo, rev)
 	if err != nil {
 		return 0, err

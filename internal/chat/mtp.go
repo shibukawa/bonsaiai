@@ -272,12 +272,12 @@ func loadMTP(ctx context.Context, e *Engine, c Config) (*mtpDrafter, error) {
 			e.logf("the multi-token prediction layer's program %s is NOT all on the NPU", filepath.Base(pkg))
 		}
 	}
-	if m.sess, err = decode.New(m.chains[0].Program(context.Background()), cm); err != nil {
+	if m.sess, err = decode.New(m.chains[0].Program(context.WithoutCancel(ctx)), cm); err != nil {
 		m.close()
 		return nil, fmt.Errorf("chat: %s: %w", filepath.Base(c.MTP[0]), err)
 	}
 	for _, ch := range m.chains[1:] {
-		if err := m.sess.Add(ch.Program(context.Background())); err != nil {
+		if err := m.sess.Add(ch.Program(context.WithoutCancel(ctx))); err != nil {
 			m.close()
 			return nil, err
 		}

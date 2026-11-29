@@ -99,6 +99,9 @@ func FetchEntry(ctx context.Context, ss []Source, rel string, match func(Entry) 
 
 // ReadEntryAt reads the entry at rel in s.
 func ReadEntryAt(ctx context.Context, s Source, rel string) (Entry, error) {
+	if !reachable(ctx, s) {
+		return Entry{}, ErrNotFound // offline (WithOffline)
+	}
 	b, err := s.Store.Read(ctx, rel+"/"+EntryFile)
 	if err != nil {
 		return Entry{}, err
@@ -266,6 +269,9 @@ func writeEntryAt(ctx context.Context, s Source, rel string, e Entry) error {
 
 // ListEntries lists the folders of the entries s holds (EntryPath), in order.
 func ListEntries(ctx context.Context, s Source) ([]string, error) {
+	if !reachable(ctx, s) {
+		return nil, nil // offline (WithOffline)
+	}
 	keys, err := s.Store.List(ctx, "converted/")
 	if err != nil {
 		return nil, err

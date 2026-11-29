@@ -72,7 +72,7 @@ func PrepareEmbedder(ctx context.Context, s EmbedSetup) (EmbedConfig, error) {
 	format := a.DefaultFormatFor(model, backend)
 	// the checkpoint is downloaded only to write a program or the tables from it (tables.go)
 	checkpoint := sync.OnceValues(func() (string, error) {
-		return fetch(ctx, s.Repo, "model.safetensors", s.Log)
+		return FetchWeights(ctx, s.Repo, s.Log)
 	})
 	var outs, names []string
 	var ps []program
@@ -91,6 +91,10 @@ func PrepareEmbedder(ctx context.Context, s EmbedSetup) (EmbedConfig, error) {
 		missing = !converted(ctx, base+programExt(backend))
 	}
 	if missing {
+		// nothing converted now (hwnpu-dev models fetch): no checkpoint either
+		if err := llm.MayConvert(ctx, base+programExt(backend)); err != nil {
+			return EmbedConfig{}, err
+		}
 		if _, err := checkpoint(); err != nil {
 			return EmbedConfig{}, err
 		}
@@ -217,7 +221,7 @@ func LoadEmbedder(ctx context.Context, c EmbedConfig) (*Embedder, error) {
 			parts = fmt.Sprintf("%d parts", n)
 		}
 		bar.Done(fmt.Sprintf("%s, %s, %s", console.Duration(bar.Elapsed()), parts, where))
-		if err := e.add(ch.Program(context.Background())); err != nil {
+		if err := e.add(ch.Program(context.WithoutCancel(ctx))); err != nil {
 			e.Close()
 			return nil, fmt.Errorf("chat: %s: %w", pkg, err)
 		}

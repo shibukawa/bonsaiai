@@ -655,11 +655,23 @@ func PartBytes(path string) int64 {
 // cache of the machine that converted it: an export shared through the sources (or Hugging Face)
 // names another user's cache. A path that is not here is taken to the same place under this
 // machine's cache (its original/ or derived/ and what follows); else it is kept, for the error.
+//
+// The pack of the checkpoint's experts (experts.WritePack, in the cache's experts/OWNER/NAME:
+// what a machine that prepares the model takes from the sources in place of the checkpoint) is
+// taken first when it is here: the same tensors, in one file mapped whole.
 func localCheckpoint(p string) string {
+	slash := filepath.ToSlash(p)
+	if at := strings.LastIndex(slash, "/original/"); at >= 0 {
+		if parts := strings.SplitN(slash[at+len("/original/"):], "/", 3); len(parts) == 3 {
+			pack := filepath.Join(cache.Root(), "experts", parts[0], parts[1], experts.PackFile)
+			if _, err := os.Stat(pack); err == nil {
+				return pack
+			}
+		}
+	}
 	if _, err := os.Stat(p); err == nil {
 		return p
 	}
-	slash := filepath.ToSlash(p)
 	at := -1
 	for _, dir := range []string{"/original/", "/derived/"} {
 		at = max(at, strings.LastIndex(slash, dir))

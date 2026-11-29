@@ -47,7 +47,7 @@ func (a *App) allowed(m catalog.Model) error {
 
 // Spec is the plan as hwnpud sends it to its client.
 func (p *Plan) Spec() PlanSpec {
-	return PlanSpec{Items: p.Items, Target: p.npu.Target, Machine: p.machine, Licenses: p.Licenses()}
+	return PlanSpec{Items: p.Items, Target: p.npu.Target, Machine: p.machine, Licenses: p.Licenses(), Builder: p.builder}
 }
 
 // RunTo is Run with Quiet, the models' logs written to log as they come: hwnpud's run of a

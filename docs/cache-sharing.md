@@ -20,14 +20,15 @@ If you only want to run models, read part 1. If several machines should not each
 ### 1.1 What happens the first time
 
 ```
-hwnpu-chat -m LFM3-1.7B
+hwnpu models prepare LFM3-1.7B
    │
-   ├─ checkpoint (the original weights)   → downloaded from Hugging Face
-   ├─ conversion for your NPU             → made on this machine (minutes)
-   └─ answers
+   ├─ conversion for your NPU   → taken from the sources (HWNPU_MODEL_SOURCE)
+   └─ compiled for this NPU     → on this machine (seconds to minutes)
+
+hwnpu-chat -m LFM3-1.7B          → runs from the cache, without the network
 ```
 
-Both the downloaded files and the conversion result stay in the cache. The second run starts in seconds, and other hwnpu commands that need the same model use the same files.
+A model is prepared once, then runs without the network (2.7). On a builder, a machine whose source is written back to (`?writeback=true`), a model the sources lack is converted here (minutes, from the checkpoint downloaded from Hugging Face) and put in the source; its commands still prepare a model at their first run. Everything stays in the cache: other hwnpu commands that need the same model use the same files.
 
 ### 1.2 Where it lives
 
@@ -200,6 +201,18 @@ Machines that crash or lose the network in the middle of an upload leave nothing
 
 ---
 
+### 2.7 Prepare, then run
+
+The rule: once a model is prepared, its runs reach no network, neither the sources (a NAS included) nor Hugging Face, unless the machine is a builder (a source written back to).
+
+- **Prepare** with `hwnpu models prepare MODEL...` (or a command's own: `hwnpu-chat models prepare MODEL`, `hwnpu-image ...`, `hwnpu-audio ...`, an app's `APP models prepare`: the same logic, the ai package's `Plan.Run`). It takes from the sources everything a run reads (the conversions, the tables, the tokenizer as its binary file, the depth models' every size, the pack of gpt-oss's experts and Qwen3.6's derived checkpoint), and compiles them for this machine's NPU. `models download MODEL...` takes them without compiling.
+- **Nothing is converted on a machine that is not a builder.** What the sources lack is an error that names it (`... is neither here nor in the sources ... a builder puts it in the sources`): a builder makes it (`hwnpu-dev models package`, or any command there) and puts it in the source. No checkpoint is downloaded either.
+- **A run of a model that is not prepared is an error** (`hwnpu-chat: X is not prepared on this machine: prepare it first (hwnpu models prepare X)`), not a download. On a builder the commands prepare it at their first run, as before.
+- **A run reaches nothing.** hwnpud gives a prepared model's load and every call of it a context with no source (`store.WithOffline`): a size first used, a program first compiled (its prebuilt programs are looked for at the prepare, not at the run) find what is here, or fail.
+- **Checking it**: `hwnpu-dev daemon --offline -- COMMAND` runs the command through a hwnpud of this checkout whose source and proxy are a recorder, lists every request it got and fails if there was one.
+
+The pack of a checkpoint's experts (a model whose experts the CPU runs from its checkpoint as it is: gpt-oss) is what its runs read of the checkpoint, alone: every layer's experts in MXFP4, its router and norm, in one safetensors file whose tensors each begin on a page of their own (16 KiB), mapped whole (mmap) and wired, read ahead and dropped by the page. A builder writes it from the checkpoint (`experts/OWNER/NAME/experts.safetensors` in the cache, an entry of kind `experts` in the source); a machine that prepares the model takes it in place of the checkpoint (gpt-oss-20b: 10.2 GB, not 13.8).
+
 ## 3. User reference
 
 ### 3.1 Environment variables
@@ -255,6 +268,8 @@ Parameters, in the query string:
 | `clear PATTERN [--kind K] [--all]` | Remove named units (asks first in a terminal; `-y`) |
 | `clean [-n] [-y]` | Remove leftovers of cut-off uploads from the sources written back to |
 | `hwnpu memory [MODEL [GB\|--forget]]` | How much memory a model runs as |
+| `hwnpu models prepare MODEL...` | Take the models from the sources and compile them for this NPU; they run without the network after (2.7). `hwnpu-chat`, `hwnpu-image` and `hwnpu-audio` have the same `models prepare` |
+| `hwnpu models download MODEL...` | The same without compiling (no NPU needed) |
 
 `hwnpu-dev models` (for who makes conversions; `MODEL/TARGET`, TARGET `amd-xdna2`, `coreai`, `coreai-ARCH`, `coreai-all`):
 

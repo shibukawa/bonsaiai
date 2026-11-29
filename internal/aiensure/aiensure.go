@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/shibukawa/hwnpu/ai"
@@ -28,6 +29,10 @@ type Options struct {
 	// acceptance is read from (nil: the standard input).
 	Log io.Writer
 	In  *os.File
+	// Prepare makes what is not here ready, as "models prepare" does: without it a model that
+	// is not ready is an error (NotPrepared), unless this machine is a builder (store.Builder),
+	// which prepares it as before.
+	Prepare bool
 	// Before is called with the plan when a model is not here, before its licenses are asked
 	// and it is downloaded and converted: a command says there what that takes (the items'
 	// Download and Disk), or asks; its error ends Ensure. Nil for nothing.
@@ -51,6 +56,10 @@ func Ensure(ctx context.Context, app *ai.App, o Options) error {
 	if p.Ready() {
 		return nil
 	}
+	if !p.Builder() && !o.Prepare {
+		// prepare, then run (ai/offline.go): a run downloads and converts nothing
+		return NotPrepared(app, p)
+	}
 	if o.Before != nil {
 		if err := o.Before(p); err != nil {
 			return err
@@ -61,6 +70,38 @@ func Ensure(ctx context.Context, app *ai.App, o Options) error {
 		return err
 	}
 	return p.Run(ctx, nil)
+}
+
+// NotPreparedError is a command's model that is not ready on a machine that is no builder: it is
+// prepared first (hwnpu models prepare, or the command's own models prepare), and runs without
+// the network after.
+type NotPreparedError struct {
+	App    string   // the command
+	Models []string // the models not ready
+}
+
+func (e *NotPreparedError) Error() string {
+	names := strings.Join(e.Models, " ")
+	return fmt.Sprintf("%s: %s %s not prepared on this machine: prepare %s first (hwnpu models prepare %s), then it runs without the network",
+		e.App, names, plural(len(e.Models), "is", "are"), plural(len(e.Models), "it", "them"), names)
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
+}
+
+// NotPrepared is the NotPreparedError of plan p's models that are not ready.
+func NotPrepared(app *ai.App, p *ai.Plan) error {
+	e := &NotPreparedError{App: app.Name}
+	for _, it := range p.Items {
+		if !it.Ready && !slices.Contains(e.Models, it.Model) {
+			e.Models = append(e.Models, it.Model)
+		}
+	}
+	return e
 }
 
 // Licenses shows the licenses of the models to download that ask to be accepted, and accepts

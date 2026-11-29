@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/shibukawa/hwnpu/ai"
+	aicli "github.com/shibukawa/hwnpu/ai/cli"
 	"github.com/shibukawa/hwnpu/internal/catalog"
 )
 
@@ -94,4 +96,35 @@ func openFile(path string) error {
 	}
 	go c.Wait() // xdg-open returns at once; the process may end first
 	return nil
+}
+
+// ModelsCmd is "hwnpu-image models prepare|download MODEL...": konghelper.ByName, with the
+// licenses accepted by hwnpu-image's own --accept-license (a flag of every command).
+type ModelsCmd struct {
+	Prepare  ModelsPrepareCmd  `cmd:"" aliases:"compile" help:"Make the models named ready: take them from the sources, then load each once on this machine's NPU, which compiles its programs; they run without the network after."`
+	Download ModelsDownloadCmd `cmd:"" help:"Take the models named from the sources, without loading them (no NPU needed); their first run compiles them."`
+}
+
+// modelsNamed are ModelsPrepareCmd's and ModelsDownloadCmd's.
+type modelsNamed struct {
+	Quiet  bool     `short:"q" help:"Only the stages, not the lines of the downloads."`
+	Models []string `arg:"" name:"model" help:"Models of the definitions (their names, or OWNER/NAME)."`
+}
+
+func (m modelsNamed) options() aicli.PrepareOptions {
+	return aicli.PrepareOptions{AcceptLicenses: acceptLicenses, Quiet: m.Quiet, Models: m.Models}
+}
+
+// ModelsPrepareCmd is models prepare MODEL...
+type ModelsPrepareCmd struct{ modelsNamed }
+
+func (c ModelsPrepareCmd) Run(ctx context.Context, app *ai.App) error {
+	return aicli.Prepare(ctx, app, c.options())
+}
+
+// ModelsDownloadCmd is models download MODEL...
+type ModelsDownloadCmd struct{ modelsNamed }
+
+func (c ModelsDownloadCmd) Run(ctx context.Context, app *ai.App) error {
+	return aicli.Download(ctx, app, c.options())
 }

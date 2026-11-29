@@ -164,6 +164,9 @@ func (h *Host) Open(ctx context.Context, spec ai.AppSpec, o ai.OpenSpec, log fun
 		return "", errors.New("aihost: a session opens one Runtime")
 	}
 	h.rt, h.app = rt, spec.Name
+	// every call of the session's models from now on is a run's: on a machine that is no
+	// builder it reaches no source (a size first used, a program first compiled included)
+	h.s.WithContext(ai.RunContext)
 	return rt.Target(), nil
 }
 

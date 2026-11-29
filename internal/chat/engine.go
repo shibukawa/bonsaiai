@@ -377,7 +377,7 @@ func Load(ctx context.Context, c Config) (*Engine, error) {
 				return nil, err
 			}
 			t.chains = append(t.chains, ch)
-			t.progs = append(t.progs, ch.Program(context.Background()))
+			t.progs = append(t.progs, ch.Program(context.WithoutCancel(ctx)))
 			where := "all on the NPU"
 			if !ch.OnNPU() {
 				where, allOnNPU = "NOT all on the NPU", false

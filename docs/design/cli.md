@@ -62,7 +62,10 @@ were removed without wrappers.
   conversion would start (`llm.MayConvert`, in `StartExport`/`StartProgram`, chat's `convert` and
   `convertShared`, the tables, `SharedExportOr` and the image exports) and is listed. It brings the
   checkpoint too (the files the sources' lock names, else a chat model's config, tokenizer and
-  weights; `--no-checkpoint` leaves it), so that conversions can be tried on the model afterwards.
+  weights), so that conversions can be tried on the model afterwards. `--no-checkpoint` leaves it, and
+  also what a conversion missing from the sources would read (`llm.WithNoCheckpoint`: `chat.FetchWeights`
+  downloads nothing, the export is listed) and the checkpoint a run reads beside its conversions
+  (gpt-oss's experts on the CPU), which the run downloads itself.
 - `hwnpu-dev sources` is the upkeep of the sources: `list` (alone: the root and the sources in effect),
   `ls`, `import` (folders made by hand), `update` (locks to a new commit), `verify`, `gc`. What a cut-off
   writeback left is `hwnpu cache clean`'s. `hwnpu-dev cache` and `hwnpu-dev prebuild`, the names of
