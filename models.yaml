@@ -1168,7 +1168,7 @@ models:
     # the repository's files Convert reads (mllm/, transformer/, connector/, vae/, mlp/: 52 GB);
     # the export (the derived Ling and the programs) is about 17 GB
     bytes: {apple: 52.5e9}
-    about: "Ming-Image-0.2-Design (Ling, a 16B mixture of experts, reads the prompt and the learned queries; a Qwen2 connector; Z-Image's 6B DiT; the Qwen-Image VAE): 12 steps without guidance, text to image on Apple's Neural Engine (Ling's experts on the CPU); 42 s at 512 x 512 on an M1; MIT"
+    about: "Ming-Image-0.2-Design (Ling, a 16B mixture of experts, reads the prompt and the learned queries; a Qwen2 connector; Z-Image's 6B DiT; the Qwen-Image VAE): 12 steps without guidance, text to image on Apple's Neural Engine (Ling's experts on the CPU); about 1 min at 512 x 512 and 3 min at 1024 x 1024 on an M1; MIT"
   DA3MONO-LARGE:
     family: da3
     tag: mono-large
