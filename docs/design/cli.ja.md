@@ -240,7 +240,20 @@ Pi (pi.dev) のループを Go で書き、エンジンを `ai/text` の `Chatte
   する。見積もりが 1 秒未満か、何も覚えていなければスピナーだけ。進みは経過 ÷ 見積もりで、0.8 までは比例、その先は
   `1 - 0.04 / (x - 0.6)` (見積もりちょうどで 90 %、2 倍で 97 %)、99 % を超えない。`(estimated)` と出し、残り時間は
   出さない。分けたモデルは `console.LoadingPart(bytes)` で部分を知らせ、失敗した読み込み (`Bar.Failed`) は覚えない。
-  見積もりはプロセスの中だけ。大きさは `llm.ProgramBytes`、`llm.PartBytes`
+  見積もりはプロセスの中だけ (prepare は次のとおり記録を渡す)。大きさは `llm.ProgramBytes`、`llm.PartBytes`
+- `APP models prepare` (`ai.Plan.Run`、`console.Board`): モデルごとの行 (waiting、downloading、to build、converting、
+  compiling、ready) と、作業中のモデルの下に部品の行。進行中のダウンロードとプログラムのロードはそれぞれバー付き、
+  `✓ 17 loaded` と最後のもの、`· 22 to compile` と次の名前。待っているモデルは `40 programs, 3.4 GB to download, ~2h to
+  compile`。合計の行は ready の数、全体のダウンロード量と速さと残り時間、`programs 17/40` と全体のコンパイルの残り。
+  端末の高さに収め (`+N more`)、端末でないときは段階、ダウンロードの 1 割、プログラムのロードごとに 1 行。部品は
+  実行の前にロールから知る (`airole.Role.Parts`: export の `entry.json` を手元か sources から読んでプログラムごとに
+  まとめる、チェックポイントの大きさ) ので、一覧と数は最初から分かる。1 つの `.aimodel` は画像の大きさと編集ごとの
+  関数を持ち (`hwnpu-io-FUNCTION.json`)、最初のロードはそれぞれをコンパイルする。FLUX.2 klein の `dit_double_2` (9 関数)
+  は M1 で 35 分、1 関数のものは約 2 分で、大きさだけでは見誤る (2026-12-01)。そこで prepare はコンパイル (1 秒以上の
+  ロード: バイト数、関数の数、秒) を `cache/work/compile-times.json` にすぐ残し (コンパイル中に止めた prepare は返らない)、
+  プログラムを、残した中で大きさの近いコンパイルの 1 関数あたりの時間 × 大きさの比 × 関数の数と見込み、残り時間を
+  `(estimated)` で出す。正確な数より全体像を、という利用者の求めによる。ほかのコマンドの読み込みのバーはこれまで
+  どおり (大きさで、プロセスの中だけ、残り時間なし)
 - hwnpu-chat の読み込みの行: `[1/2] Qwen3-0.6B 15s, 8 tokens per call, 1 part, all on the NPU`、続けて
   `loaded … in 34s, 2 programs, all on the NPU` と `ready after 35s: converting, loading and compiling 35s`
   (`console.Prepared`)。ファイル名は `HWNPU_PROFILE=1` のときだけ
@@ -350,8 +363,8 @@ Pi (pi.dev) のループを Go で書き、エンジンを `ai/text` の `Chatte
 - チャットのモデルを用途で選ぶ (`-use chat|embed`): 同じ用途のモデルは増えるので名前で選ぶ
 - 並列のダウンロード: 速さの配分が変わるとファイルごとの残り時間が狂う (4 GB と 1 GB を 100 MB/s で並列に落とすと
   80 秒と 20 秒と出るが、どちらも 50 秒で終わり、1 つずつと同じ)
-- 読み込みのバーの残り時間: 見積もりが当てにならない
-- 読み込みの見積もりをディスクに残す
+- ほかのコマンドの読み込みのバーの残り時間と、その見積もりをディスクに残すこと: 大きさだけの見積もりは当てにならない
+  (`models prepare` は関数の数で見積もり、コンパイルを残す。上のとおり)
 - issue に `gh` を使う: 利用者がブラウザで確かめて送る
 - エージェント: 既存の Go のエージェントのライブラリ (kfet/agent は Anthropic の型でプロバイダーなし、pigo と og は
   internal に閉じた CLI)。Pi の TypeScript の拡張の仕組み (`agent.Config` の関数、AGENTS.md、`--system`、`--tools` で
