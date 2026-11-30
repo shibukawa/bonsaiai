@@ -59,6 +59,7 @@ type client struct {
 	updates []sdk.SessionUpdate
 	asked   []string // the titles of the calls asked about
 	answer  string   // the option chosen
+	buffers map[string]string // the editor's buffers, by path (nil: it reads and writes no file)
 }
 
 func (c *client) SessionUpdate(ctx context.Context, n sdk.SessionNotification) error {
@@ -82,11 +83,22 @@ func (c *client) CompleteElicitation(context.Context, sdk.CompleteElicitationNot
 func (c *client) CreateElicitation(context.Context, sdk.CreateElicitationRequest) (sdk.CreateElicitationResponse, error) {
 	return sdk.CreateElicitationResponse{}, sdk.NewMethodNotFound("elicitation/create")
 }
-func (c *client) ReadTextFile(context.Context, sdk.ReadTextFileRequest) (sdk.ReadTextFileResponse, error) {
-	return sdk.ReadTextFileResponse{}, sdk.NewMethodNotFound("fs/read_text_file")
+func (c *client) ReadTextFile(_ context.Context, p sdk.ReadTextFileRequest) (sdk.ReadTextFileResponse, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if t, ok := c.buffers[p.Path]; ok {
+		return sdk.ReadTextFileResponse{Content: t}, nil
+	}
+	return sdk.ReadTextFileResponse{}, sdk.NewRequestError(-32002, "Resource not found", nil)
 }
-func (c *client) WriteTextFile(context.Context, sdk.WriteTextFileRequest) (sdk.WriteTextFileResponse, error) {
-	return sdk.WriteTextFileResponse{}, sdk.NewMethodNotFound("fs/write_text_file")
+func (c *client) WriteTextFile(_ context.Context, p sdk.WriteTextFileRequest) (sdk.WriteTextFileResponse, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.buffers == nil {
+		return sdk.WriteTextFileResponse{}, sdk.NewMethodNotFound("fs/write_text_file")
+	}
+	c.buffers[p.Path] = p.Content
+	return sdk.WriteTextFileResponse{}, nil
 }
 func (c *client) CreateTerminal(context.Context, sdk.CreateTerminalRequest) (sdk.CreateTerminalResponse, error) {
 	return sdk.CreateTerminalResponse{}, sdk.NewMethodNotFound("terminal/create")

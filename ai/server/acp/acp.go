@@ -12,6 +12,19 @@
 // session/cancel stops the task (stopReason cancelled), and the conversation is left as it was
 // before the prompt.
 //
+// A session has a mode (session/set_mode): ask, the default, asks before each command and each
+// change to a file; edit changes files without asking and asks before commands; yes asks before
+// nothing (Agent.Yes makes it the default). The commands stay confined as coding.Config says in
+// every mode.
+//
+// With Agent.Store, a session is kept there as it goes (sessions.go): session/list lists them,
+// session/load puts one back and replays what the client was shown, session/resume puts it back
+// without, session/close lets it go (its MCP servers stop) and session/delete removes it.
+//
+// When the client reads and writes text files (fs.readTextFile, fs.writeTextFile), read, edit and
+// write go through it: a file open in the editor is read as it is there, unsaved changes and all,
+// and a change goes into its buffer.
+//
 // The prompt's text, its resource links (as the path, relative to the cwd) and its embedded
 // resources (the text with its path) are the task; images and audio are not read.
 //
@@ -20,13 +33,13 @@
 // SERVER_TOOL: one the server does not mark read only is asked about as a command is. A server
 // that does not start is logged and left out. They are stopped when the connection ends.
 //
-// Not supported: session/load and the other session methods, modes and config options, and the
-// client's file system and terminals (the agent reads and writes the files and runs the commands
-// itself, confined as coding.Config says).
+// Not supported: config options (such as a model to choose), and the client's terminals (the
+// agent runs the commands itself, confined as coding.Config says).
 package acp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -36,6 +49,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	sdk "github.com/coder/acp-go-sdk"
 	"github.com/shibukawa/hwnpu/ai/agent/coding"
@@ -52,15 +66,19 @@ type Agent struct {
 	// Config is the config of a session working in cwd (an absolute directory); nil for the
 	// zero config. Dir is set to cwd, and Allow to asking the client unless Yes.
 	Config func(ctx context.Context, cwd string) (coding.Config, error)
-	// Yes runs commands and changes files without asking.
+	// Yes makes yes the mode of a new session: commands run and files change without asking.
 	Yes bool
+	// Store is the directory the sessions are kept in, for session/list, load, resume and
+	// delete ("" for none: a session is gone with the connection).
+	Store string
 	// Log receives a line for each session and each prompt (nil for none).
 	Log io.Writer
 
 	conn     *sdk.AgentSideConnection
 	mu       sync.Mutex
 	sessions map[string]*session
-	n        int // sessions made, for their IDs
+	// the client's file system (Initialize's clientCapabilities.fs)
+	fsRead, fsWrite bool
 }
 
 // session is a session/new's conversation.
@@ -73,6 +91,10 @@ type session struct {
 	cancel  context.CancelFunc // the prompt at hand's
 	always  map[string]bool    // calls allowed for the rest of the session (permit)
 	servers []*mcp.Client      // the session's MCP servers
+	mode    string             // ask, edit or yes
+	name    string             // the first prompt, on a line (the session's title)
+	updated time.Time
+	history []json.RawMessage // the updates sent, which session/load replays
 }
 
 var _ sdk.Agent = (*Agent)(nil)
@@ -94,10 +116,7 @@ func (a *Agent) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	a.sessions = map[string]*session{}
 	a.mu.Unlock()
 	for _, s := range sessions {
-		s.stop()
-		for _, c := range s.servers {
-			c.Close()
-		}
+		s.close()
 	}
 	return ctx.Err()
 }
@@ -121,14 +140,20 @@ func (a *Agent) Initialize(ctx context.Context, p sdk.InitializeRequest) (sdk.In
 	if info.Name == "" {
 		info.Name = "hwnpu"
 	}
-	return sdk.InitializeResponse{
-		ProtocolVersion: sdk.ProtocolVersionNumber,
-		AgentInfo:       info,
-		AuthMethods:     []sdk.AuthMethod{},
-		AgentCapabilities: sdk.AgentCapabilities{
-			PromptCapabilities: sdk.PromptCapabilities{EmbeddedContext: true},
-		},
-	}, nil
+	a.mu.Lock()
+	a.fsRead, a.fsWrite = p.ClientCapabilities.Fs.ReadTextFile, p.ClientCapabilities.Fs.WriteTextFile
+	a.mu.Unlock()
+	caps := sdk.AgentCapabilities{
+		PromptCapabilities:  sdk.PromptCapabilities{EmbeddedContext: true},
+		SessionCapabilities: sdk.SessionCapabilities{Close: &sdk.SessionCloseCapabilities{}},
+	}
+	if a.Store != "" {
+		caps.LoadSession = true
+		caps.SessionCapabilities.List = &sdk.SessionListCapabilities{}
+		caps.SessionCapabilities.Resume = &sdk.SessionResumeCapabilities{}
+		caps.SessionCapabilities.Delete = &sdk.SessionDeleteCapabilities{}
+	}
+	return sdk.InitializeResponse{ProtocolVersion: sdk.ProtocolVersionNumber, AgentInfo: info, AuthMethods: []sdk.AuthMethod{}, AgentCapabilities: caps}, nil
 }
 
 // Authenticate has nothing to do: the agent runs here, with no account.
@@ -138,42 +163,55 @@ func (a *Agent) Authenticate(ctx context.Context, p sdk.AuthenticateRequest) (sd
 
 // NewSession makes a coding session working in the request's cwd.
 func (a *Agent) NewSession(ctx context.Context, p sdk.NewSessionRequest) (sdk.NewSessionResponse, error) {
-	if !filepath.IsAbs(p.Cwd) {
-		return sdk.NewSessionResponse{}, sdk.NewInvalidParams(map[string]any{"error": "cwd must be an absolute path", "cwd": p.Cwd})
+	mode := modeAsk
+	if a.Yes {
+		mode = modeYes
 	}
-	if st, err := os.Stat(p.Cwd); err != nil || !st.IsDir() {
-		return sdk.NewSessionResponse{}, sdk.NewInvalidParams(map[string]any{"error": "cwd is not a directory", "cwd": p.Cwd})
-	}
-	m, err := a.Model(ctx)
+	s, err := a.open(ctx, newID(), p.Cwd, p.McpServers, mode)
 	if err != nil {
 		return sdk.NewSessionResponse{}, err
 	}
+	return sdk.NewSessionResponse{SessionId: sdk.SessionId(s.id), Modes: s.modes()}, nil
+}
+
+// open makes the session id working in cwd, with its MCP servers started, and keeps it among
+// the sessions.
+func (a *Agent) open(ctx context.Context, id, cwd string, servers []sdk.McpServer, mode string) (*session, error) {
+	if !filepath.IsAbs(cwd) {
+		return nil, sdk.NewInvalidParams(map[string]any{"error": "cwd must be an absolute path", "cwd": cwd})
+	}
+	if st, err := os.Stat(cwd); err != nil || !st.IsDir() {
+		return nil, sdk.NewInvalidParams(map[string]any{"error": "cwd is not a directory", "cwd": cwd})
+	}
+	m, err := a.Model(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var cfg coding.Config
 	if a.Config != nil {
-		if cfg, err = a.Config(ctx, p.Cwd); err != nil {
-			return sdk.NewSessionResponse{}, err
+		if cfg, err = a.Config(ctx, cwd); err != nil {
+			return nil, err
 		}
 	}
+	s := &session{id: id, cwd: cwd, always: map[string]bool{}, mode: mode, updated: time.Now()}
+	cfg.Dir = cwd
+	cfg.Allow = func(ctx context.Context, c coding.Call) bool { return a.permit(ctx, s, c) }
 	a.mu.Lock()
-	a.n++
-	s := &session{id: fmt.Sprintf("sess_%d", a.n), cwd: p.Cwd, always: map[string]bool{}}
+	read, write := a.fsRead, a.fsWrite
 	a.mu.Unlock()
-	cfg.Dir, cfg.Allow = p.Cwd, nil
-	if !a.Yes {
-		cfg.Allow = func(ctx context.Context, c coding.Call) bool { return a.permit(ctx, s, c) }
+	if read || write {
+		cfg.Files = &editorFiles{a: a, s: s, read: read, write: write}
 	}
-	s.servers, cfg.Extra = a.servers(ctx, p.Cwd, p.McpServers, cfg.Extra)
+	s.servers, cfg.Extra = a.servers(ctx, cwd, servers, cfg.Extra)
 	if s.s, err = coding.New(m, cfg); err != nil {
-		for _, c := range s.servers {
-			c.Close()
-		}
-		return sdk.NewSessionResponse{}, err
+		s.close()
+		return nil, err
 	}
 	a.mu.Lock()
 	a.sessions[s.id] = s
 	a.mu.Unlock()
 	a.logf("acp: %s in %s", s.id, s.cwd)
-	return sdk.NewSessionResponse{SessionId: sdk.SessionId(s.id)}, nil
+	return s, nil
 }
 
 // servers starts the stdio MCP servers of a session/new in cwd, and returns them with their
@@ -249,7 +287,14 @@ func (a *Agent) Prompt(ctx context.Context, p sdk.PromptRequest) (sdk.PromptResp
 	defer cancel()
 	s.mu.Lock()
 	s.cancel = cancel
+	if s.name == "" {
+		s.name = oneLine(task, 80)
+	}
+	for _, b := range p.Prompt {
+		s.record(sdk.UpdateUserMessage(b))
+	}
 	s.mu.Unlock()
+	defer a.save(s)
 	a.logf("acp: %s: %s", s.id, oneLine(task, 80))
 	_, err = s.s.Run(ctx, task, a.events(ctx, s))
 	switch {
@@ -276,6 +321,18 @@ func (a *Agent) Cancel(ctx context.Context, p sdk.CancelNotification) error {
 	return nil
 }
 
+// close stops the prompt at hand and the session's MCP servers.
+func (s *session) close() {
+	s.stop()
+	s.mu.Lock()
+	servers := s.servers
+	s.servers = nil
+	s.mu.Unlock()
+	for _, c := range servers {
+		c.Close()
+	}
+}
+
 // stop cancels the prompt at hand, if any.
 func (s *session) stop() {
 	s.mu.Lock()
@@ -289,9 +346,25 @@ func (s *session) stop() {
 // send sends an update of the session; an error (the client has gone) is logged, and ends the
 // prompt through its context.
 func (a *Agent) send(ctx context.Context, s *session, u sdk.SessionUpdate) {
+	s.mu.Lock()
+	s.record(u)
+	s.mu.Unlock()
+	a.replay(ctx, s, u)
+}
+
+// replay sends an update without keeping it (session/load's).
+func (a *Agent) replay(ctx context.Context, s *session, u sdk.SessionUpdate) {
 	if err := a.client().SessionUpdate(ctx, sdk.SessionNotification{SessionId: sdk.SessionId(s.id), Update: u}); err != nil && ctx.Err() == nil {
 		a.logf("acp: %s: %v", s.id, err)
 	}
+}
+
+// record keeps an update in the session's history. The caller holds s.mu.
+func (s *session) record(u sdk.SessionUpdate) {
+	if b, err := json.Marshal(u); err == nil {
+		s.history = append(s.history, b)
+	}
+	s.updated = time.Now()
 }
 
 // events streams a task's answers and calls to the client.
@@ -307,7 +380,7 @@ func (a *Agent) events(ctx context.Context, s *session) coding.Events {
 		},
 		Call: func(c coding.Call) {
 			status := sdk.ToolCallStatusInProgress
-			if c.Writes && !a.Yes {
+			if s.asks(c) {
 				status = sdk.ToolCallStatusPending // until it is allowed
 			}
 			opts := []sdk.ToolCallStartOpt{sdk.WithStartName(c.Name), sdk.WithStartKind(kind(c.Name)),
@@ -346,12 +419,67 @@ const (
 	rejectOnce  = "reject"
 )
 
-// permit asks the client whether the call may run, unless an earlier answer allowed it for the
-// session: a command alike, edit or write any file.
+// The modes of a session.
+const (
+	modeAsk  = "ask"
+	modeEdit = "edit"
+	modeYes  = "yes"
+)
+
+// modes are the session's modes, its own the current one.
+func (s *session) modes() *sdk.SessionModeState {
+	about := func(t string) *string { return &t }
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return &sdk.SessionModeState{CurrentModeId: sdk.SessionModeId(s.mode), AvailableModes: []sdk.SessionMode{
+		{Id: modeAsk, Name: "Ask", Description: about("Ask before each command and each change to a file")},
+		{Id: modeEdit, Name: "Edit", Description: about("Change files without asking; ask before commands")},
+		{Id: modeYes, Name: "Yes", Description: about("Run commands and change files without asking (the commands stay confined to the directory)")},
+	}}
+}
+
+// asks reports whether the session's mode asks before the call runs (one that writes; the
+// agent's allow list and the answers "always" are permit's).
+func (s *session) asks(c coding.Call) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch {
+	case !c.Writes || s.mode == modeYes:
+		return false
+	case s.mode == modeEdit:
+		return c.Name != "edit" && c.Name != "write"
+	}
+	return true
+}
+
+// SetSessionMode changes the session's mode.
+func (a *Agent) SetSessionMode(ctx context.Context, p sdk.SetSessionModeRequest) (sdk.SetSessionModeResponse, error) {
+	s, err := a.session(p.SessionId)
+	if err != nil {
+		return sdk.SetSessionModeResponse{}, err
+	}
+	switch m := string(p.ModeId); m {
+	case modeAsk, modeEdit, modeYes:
+		s.mu.Lock()
+		s.mode = m
+		s.mu.Unlock()
+	default:
+		return sdk.SetSessionModeResponse{}, sdk.NewInvalidParams(map[string]any{"error": "no mode " + m + ": ask, edit or yes"})
+	}
+	a.save(s)
+	a.logf("acp: %s: mode %s", s.id, p.ModeId)
+	return sdk.SetSessionModeResponse{}, nil
+}
+
+// permit asks the client whether the call may run, unless the session's mode lets it or an
+// earlier answer allowed it for the session: a command alike, edit or write any file.
 func (a *Agent) permit(ctx context.Context, s *session, c coding.Call) bool {
 	key, always := c.Name, "Always allow "+c.Name
 	if c.Name == "bash" {
 		key, always = "bash\x00"+c.What, "Always allow this command"
+	}
+	if !s.asks(c) {
+		return true // the tool call was in progress from the start
 	}
 	s.mu.Lock()
 	ok := s.always[key]
@@ -475,26 +603,6 @@ func (a *Agent) Logout(ctx context.Context, p sdk.LogoutRequest) (sdk.LogoutResp
 	return sdk.LogoutResponse{}, sdk.NewMethodNotFound(sdk.AgentMethodLogout)
 }
 
-func (a *Agent) CloseSession(ctx context.Context, p sdk.CloseSessionRequest) (sdk.CloseSessionResponse, error) {
-	return sdk.CloseSessionResponse{}, sdk.NewMethodNotFound(sdk.AgentMethodSessionClose)
-}
-
-func (a *Agent) DeleteSession(ctx context.Context, p sdk.DeleteSessionRequest) (sdk.DeleteSessionResponse, error) {
-	return sdk.DeleteSessionResponse{}, sdk.NewMethodNotFound(sdk.AgentMethodSessionDelete)
-}
-
-func (a *Agent) ListSessions(ctx context.Context, p sdk.ListSessionsRequest) (sdk.ListSessionsResponse, error) {
-	return sdk.ListSessionsResponse{}, sdk.NewMethodNotFound(sdk.AgentMethodSessionList)
-}
-
-func (a *Agent) ResumeSession(ctx context.Context, p sdk.ResumeSessionRequest) (sdk.ResumeSessionResponse, error) {
-	return sdk.ResumeSessionResponse{}, sdk.NewMethodNotFound(sdk.AgentMethodSessionResume)
-}
-
 func (a *Agent) SetSessionConfigOption(ctx context.Context, p sdk.SetSessionConfigOptionRequest) (sdk.SetSessionConfigOptionResponse, error) {
 	return sdk.SetSessionConfigOptionResponse{}, sdk.NewMethodNotFound(sdk.AgentMethodSessionSetConfigOption)
-}
-
-func (a *Agent) SetSessionMode(ctx context.Context, p sdk.SetSessionModeRequest) (sdk.SetSessionModeResponse, error) {
-	return sdk.SetSessionModeResponse{}, sdk.NewMethodNotFound(sdk.AgentMethodSessionSetMode)
 }
