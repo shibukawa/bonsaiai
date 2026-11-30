@@ -170,17 +170,52 @@ func vaeAttn(g *graph, x *mlpackage.Var, path string, qchunk int) *mlpackage.Var
 		return g.Reshape(g.Transpose(g.Reshape(y, 1, C, n), 0, 2, 1), 1, 1, n, C) // (1, 1, pixels, C)
 	}
 	q, k, v := part(0), part(1), part(2)
-	o := g.QChunkAttention(q, k, v, 1/math.Sqrt(float64(C)), nil, qchunk)
+	// Pixels padded to a whole number of query chunks, the padding's keys masked and its queries
+	// dropped: at 1360 x 752 and 752 x 1360 (15980 pixels, chunks of 512 and one of 108) an M3's
+	// Neural Engine stopped at this attention, compiled on the device or prebuilt alike, until aned
+	// was restarted; 1024 x 1024's 16384 (32 chunks) ran (2026-11-30).
+	var mask *mlpackage.Var
+	np := n
+	if qchunk > 0 && n%qchunk != 0 {
+		np = (n + qchunk - 1) / qchunk * qchunk
+		zeros := g.F16s(fmt.Sprintf("%s.pad_%d", path, np-n), []int{1, 1, np - n, C}, make([]float32, (np-n)*C))
+		q, k, v = g.Concat(2, q, zeros), g.Concat(2, k, zeros), g.Concat(2, v, zeros)
+		m := make([]float32, np)
+		for i := n; i < np; i++ {
+			m[i] = -30000
+		}
+		mask = g.F16s(fmt.Sprintf("%s.mask_%d_%d", path, n, np), []int{1, 1, 1, np}, m)
+	}
+	o := g.QChunkAttention(q, k, v, 1/math.Sqrt(float64(C)), mask, qchunk)
+	if np != n {
+		o = g.Slice(o, 2, 0, n)
+	}
 	o = g.Reshape(g.Transpose(g.Reshape(o, 1, n, C), 0, 2, 1), 1, C, H, W)
 	pw := g.Get(path+".proj.weight", C, C, 1, 1)
 	o = convConst(g, o, path+".proj", pw, g.Get(path+".proj.bias", C), C, 1)
 	return g.Add(x, o)
 }
 
-// vaeUp is nearest 2x upsampling and the upsampler's 3 x 3 convolution, pre-fused into an
-// equivalent ConvTranspose2d(k=4, stride=2, pad=1) to eliminate the 4x upsampled tensor and
-// cut MACs by 2.25x.
+// vaeUp is nearest 2x upsampling and the upsampler's 3 x 3 convolution. upsample_nearest_neighbor
+// is 3 times faster on the Neural Engine than the same as reshapes and tiles (stage 5 at 1024 x
+// 1024 on M3: 412 ms against 1275 ms); OpenVINO IR lowers it to those. vaeUpFused is the two as
+// one transposed convolution, kept for a later Neural Engine compiler (see there).
 func vaeUp(g *graph, x *mlpackage.Var, path string, cout int) *mlpackage.Var {
+	C, H, W := x.Shape[1], x.Shape[2], x.Shape[3]
+	u := g.Op("upsample_nearest_neighbor", map[string]any{"x": x, "scale_factor_height": g.B.ScalarI32(2),
+		"scale_factor_width": g.B.ScalarI32(2)}, 1, C, 2*H, 2*W)
+	return conv(g, u, path+".upsamplers.0.resample.1", cout)
+}
+
+// vaeUpFused is vaeUp as one ConvTranspose2d(k=4, stride=2, pad=1) of pre-combined weights
+// (milpart.UpsampleConv2D): no 4x upsampled tensor and 2.25 times fewer multiply-adds. Unused:
+// alone it matches vaeUp on an M3's Neural Engine at the VAE's sizes (81 to 83 dB, also after a
+// convolution and in programs of several functions: milpart's upsample tests), but in the
+// exports' stages Core AI's compiles on the M3 came out wrong in bands of rows (FLUX.2 klein's
+// decoder: s1, s2 and s5 33 to 38 dB against fp64, the picture gray), and it was no faster there
+// (0.9 to 1.1 times). Try it again with a later compiler, against fp64 stage by stage (PR #384,
+// 2026-11-28). The weight's 5-D form is Cosmos' causal kernel: its last frame is the 2-D one.
+func vaeUpFused(g *graph, x *mlpackage.Var, path string, cout int) *mlpackage.Var {
 	convPath := path + ".upsamplers.0.resample.1"
 	raw, shape, err := g.W.Get(convPath + ".weight")
 	if err != nil {

@@ -985,3 +985,68 @@ func TestExtra(t *testing.T) {
 		t.Error("a tool of the same name as read")
 	}
 }
+
+// memFiles are files in memory, as an editor's buffers: what read sees, where write goes.
+type memFiles map[string]string
+
+func (m memFiles) ReadFile(_ context.Context, path string) ([]byte, error) {
+	if t, ok := m[path]; ok {
+		return []byte(t), nil
+	}
+	return os.ReadFile(path)
+}
+
+func (m memFiles) WriteFile(_ context.Context, path string, data []byte, _ os.FileMode) error {
+	m[path] = string(data)
+	return nil
+}
+
+// read, edit and write go through Config.Files: an unsaved buffer is read, a change goes to it.
+func TestFiles(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "a.txt")
+	os.WriteFile(path, []byte("on disk\n"), 0o644)
+	files := memFiles{path: "in the buffer\n"}
+	m := &script{answers: []text.Answer{
+		calls(call("read", map[string]any{"path": "a.txt"})),
+		calls(call("edit", map[string]any{"path": "a.txt", "old": "buffer", "new": "editor"})),
+		said("ok"),
+	}}
+	s, err := New(m, Config{Dir: dir, Files: files})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Run(context.Background(), "task", Events{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.seen[1][3].Text; got != "in the buffer" {
+		t.Errorf("read %q", got)
+	}
+	if files[path] != "in the editor\n" {
+		t.Errorf("buffer %q", files[path])
+	}
+	if b, _ := os.ReadFile(path); string(b) != "on disk\n" {
+		t.Errorf("the disk was written: %q", b)
+	}
+}
+
+// Restore puts a conversation back, and the call IDs go on from its count.
+func TestRestore(t *testing.T) {
+	dir := t.TempDir()
+	m := &script{answers: []text.Answer{calls(call("read", map[string]any{"path": "none"})), said("ok")}}
+	s, _ := New(m, Config{Dir: dir})
+	s.Restore([]text.Message{{Role: "system", Text: "old"}, {Role: "user", Text: "hi"}, {Role: "assistant", Text: "hello"}}, 7)
+	if msgs := s.Messages(); len(msgs) != 3 || msgs[0].Text == "old" || msgs[1].Text != "hi" {
+		t.Fatalf("messages %+v", msgs)
+	}
+	var id string
+	if _, err := s.Run(context.Background(), "again", Events{Call: func(c Call) { id = c.ID }}); err != nil {
+		t.Fatal(err)
+	}
+	if id != "call_8" || s.Calls() != 8 {
+		t.Errorf("call %s, %d calls", id, s.Calls())
+	}
+	if len(m.seen[0]) != 4 || m.seen[0][2].Text != "hello" {
+		t.Errorf("the model saw %+v", m.seen[0])
+	}
+}

@@ -50,6 +50,7 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
+	"github.com/shibukawa/hwnpu/internal/audiofile"
 	"io"
 	"math"
 	"os"
@@ -111,9 +112,9 @@ func main() {
 
 // GenerateCmd is "hwnpu-audio generate": music, or with a sound effects model a sound effect.
 type GenerateCmd struct {
-	Args     []string       `arg:"" optional:"" name:"STYLE|DESCRIPTION" help:"Music: texts or WAV files of the style, each with an optional weight after @ (\"jazz@2\"), mixed. Sound effects: the description."`
+	Args     []string       `arg:"" optional:"" name:"STYLE|DESCRIPTION" help:"Music: texts or audio files of the style (WAV, MP3, FLAC, Ogg, WebM, M4A, AAC), each with an optional weight after @ (\"jazz@2\"), mixed. Sound effects: the description."`
 	Model    string         `short:"m" default:"music" placeholder:"NAME" help:"The model: a name, a family or a use of models.yaml (music; sfx, moss-soundeffect; a family alone picks for the machine's memory, or for the memory a tag names: moss-soundeffect:8gb)."`
-	Out      string         `short:"o" placeholder:"FILE" help:"The WAV to write (-: stdout); without it the sound plays through the speakers."`
+	Out      string         `short:"o" placeholder:"FILE" help:"The file to write, in the format of its extension: .wav, .mp3, .flac, .ogg or .opus (Opus), .aac, .m4a, .webm (-: WAV to stdout); without it the sound plays through the speakers."`
 	Play     bool           `help:"Play through the speakers (music: as it is generated) besides writing --out."`
 	Duration *time.Duration `placeholder:"10s" help:"How long: 10s, 2m, 1m30s (default 10s; music with --notes: the MIDI file's length; sound effects up to 30s)."`
 	Fade     *time.Duration `placeholder:"2s" help:"Fade out over the last part (music: 2s by default, 0 to stop where the generation does; sound effects: none by default)."`
@@ -122,7 +123,7 @@ type GenerateCmd struct {
 	OffNPU   bool           `name:"allow-off-npu" help:"Go on when part of a program runs off the NPU (on the GPU or the CPU; that has made a Mac sluggish and failed)."`
 
 	Codes       string  `group:"Music" placeholder:"C,..." help:"MusicCoCa's 12 codes of the style, comma separated, instead of texts or audio."`
-	Continue    string  `group:"Music" type:"existingfile" placeholder:"WAV" help:"A WAV to go on from: the music is the clip, then what follows it (its last 20 seconds count)."`
+	Continue    string  `group:"Music" type:"existingfile" placeholder:"FILE" help:"An audio file to go on from (WAV, MP3, FLAC, Ogg, WebM, M4A, AAC): the music is the clip, then what follows it (its last 20 seconds count)."`
 	NewOnly     bool    `group:"Music" help:"With --continue, write what follows the clip alone."`
 	Notes       string  `group:"Music" type:"existingfile" placeholder:"MIDI" help:"A MIDI file whose notes the music plays (the drums' channel 10 left out)."`
 	Onsets      bool    `group:"Music" help:"With --notes, tell the notes' starts (otherwise the model decides where a held note starts again)."`
@@ -162,18 +163,27 @@ func (c *ListCmd) Run(ctx context.Context) error {
 	return cachecmd.List(ctx, os.Stdout, nil, kinds...)
 }
 
-// wavWriter writes a 16-bit stereo WAV as samples come, its sizes set at the end when the file
-// can seek (a stream to stdout says it goes on), and after each write so that a run that fails
-// leaves a WAV of what was done.
+// wavWriter writes the 48 kHz stereo sound to a file in the format of its extension
+// (audiofile.FormatOfPath). A WAV is written as samples come, its sizes set at the end when the
+// file can seek (a stream to stdout says it goes on), and after each write so that a run that
+// fails leaves a WAV of what was done; another format is kept and encoded at the end.
 type wavWriter struct {
 	w      io.Writer
 	f      *os.File
 	frames int
 	gain   float64 // 0.5 for music (the reference's int16 conversion), 1 for sound effects
+	format string  // audiofile's; WAV is written as it comes
+	kept   []float32
 }
 
 func newWAVWriter(path string) (*wavWriter, error) {
-	w := &wavWriter{gain: 0.5}
+	w := &wavWriter{gain: 0.5, format: audiofile.WAV}
+	if path != "-" {
+		w.format = audiofile.FormatOfPath(path)
+		if err := audiofile.CanWrite(w.format); err != nil { // before the sound is made
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
+	}
 	if path == "-" {
 		w.w = os.Stdout
 	} else {
@@ -182,6 +192,9 @@ func newWAVWriter(path string) (*wavWriter, error) {
 			return nil, err
 		}
 		w.w, w.f = f, f
+	}
+	if w.format != audiofile.WAV {
+		return w, nil
 	}
 	h := make([]byte, 44)
 	copy(h, "RIFF")
@@ -202,6 +215,13 @@ func newWAVWriter(path string) (*wavWriter, error) {
 
 // write writes interleaved stereo samples at the writer's gain.
 func (w *wavWriter) write(pcm []float32) error {
+	if w.format != audiofile.WAV {
+		for _, v := range pcm {
+			w.kept = append(w.kept, float32(math.Max(-1, math.Min(1, w.gain*float64(v)))))
+		}
+		w.frames += len(pcm) / 2
+		return nil
+	}
 	b := make([]byte, 2*len(pcm))
 	for i, v := range pcm {
 		x := math.Round(math.Max(-1, math.Min(1, w.gain*float64(v))) * 32767)
@@ -215,7 +235,7 @@ func (w *wavWriter) write(pcm []float32) error {
 }
 
 func (w *wavWriter) sizes() error {
-	if w.f == nil {
+	if w.f == nil || w.format != audiofile.WAV {
 		return nil
 	}
 	size := uint32(4 * w.frames)
@@ -232,6 +252,13 @@ func (w *wavWriter) sizes() error {
 func (w *wavWriter) close() error {
 	if w.f == nil {
 		return nil
+	}
+	if w.format != audiofile.WAV {
+		err := audiofile.Write(w.f, w.format, audiofile.Audio{Samples: w.kept, Rate: sound.MusicRate, Channels: 2})
+		if cerr := w.f.Close(); err == nil {
+			err = cerr
+		}
+		return err
 	}
 	if err := w.sizes(); err != nil {
 		w.f.Close()

@@ -21,9 +21,9 @@ go run ./cmd/hwnpu-server --listen 127.0.0.1:8080 -m LFM3-1.7B,plamo-embedding-1
 | `POST /v1/responses` | Responses API (Codex CLI、OpenAI Agents SDK): `input` (文字列か、項目の配列。`input_text`、`input_image`、`input_audio`、`output_text` のメッセージ、`function_call`、`function_call_output`、`reasoning`)、`instructions`、種類 `function` の `tools` (`web_search` などほかの種類は外してログに書く)、`tool_choice`、`stream` (応答のイベント)、`max_output_tokens`、`reasoning.effort`、`text.format`、`previous_response_id` と `store`、上のサンプリングのフィールド。出力は `reasoning` (考えた文を `reasoning_text` に)、`message`、呼び出しごとの `function_call` です。`GET /v1/responses/{id}` で残した応答を返します |
 | `POST /v1/completions` | 旧来の completions: モデルが `prompt` をそのまま続けます。チャットの形式にはせず (前に付くのはモデルの文頭のトークンだけ)、考えません。`max_tokens` (省くと OpenAI と同じく 16、`-1` でキャッシュが埋まるまで)、`stream`、`echo`、`stop` とサンプリングのフィールド。`suffix`、1 を超える `n` と `best_of`、`logprobs` は断ります |
 | `POST /v1/embeddings` | `input` (文字列かその配列)、`encoding_format` (`float` か `base64`)、`dimensions` (モデルの 2048 のみ)、OpenAI にないものとして `input_type` (`query` か `document`、[CHAT.ja.md](CHAT.ja.md) 4 節) と `truncate` |
-| `POST /v1/audio/transcriptions` | Whisper: マルチパートのフォームで `file` (WAV のみ。8〜32 ビットの PCM か 32 ビットの浮動小数点、レートとチャネル数は問わない。mp3、m4a、webm などは復号器がないので断る)、`model`、`language`、`response_format` (`json`、`text`、区間つきの `verbose_json`、`srt`、`vtt`)、`timestamp_granularities[]` (`segment`。`word` は断る)。`prompt` と `temperature` は読まない |
+| `POST /v1/audio/transcriptions` | Whisper: マルチパートのフォームで `file` (WAV、MP3、FLAC、Ogg Vorbis は Go で復号する。ブラウザやスマートフォンの録音、つまり WebM や Ogg の Opus と M4A や ADTS の AAC は、その機械のコーデックで復号する: macOS は AudioToolbox、Windows は Media Foundation、Linux は libopus と libavcodec か libfdk-aac。無い機械では 501 `codec_unavailable`。レートとチャネル数は問わない)、`model`、`language`、`response_format` (`json`、`text`、区間つきの `verbose_json`、`srt`、`vtt`)、`timestamp_granularities[]` (`segment`。`word` は断る)。`prompt` と `temperature` は読まない |
 | `POST /v1/audio/translations` | 同じく。話された言語にかかわらず英語の文にする |
-| `POST /v1/audio/speech` | `model`、`input`、`voice` (女声か男声。OpenAI の `echo`、`onyx`、`fable`、`ash`、`ballad`、`verse` は男声)、`response_format` (ここでの既定はモデルのレートの `wav`。`pcm` は OpenAI と同じく 24 kHz の 16 ビット、リトルエンディアン、モノラル。`mp3`、`opus`、`aac`、`flac` は符号器がないので断る)、`speed` (話す速さを自分で決めるモデル: Supertonic)、OpenAI にないものとして `language` と `seed` |
+| `POST /v1/audio/speech` | `model`、`input`、`voice` (女声か男声。OpenAI の `echo`、`onyx`、`fable`、`ash`、`ballad`、`verse` は男声)、`response_format` (既定は OpenAI と同じ `mp3`、128 kbit/s。`opus` は Ogg に、`aac` は ADTS に入れ、その機械のコーデックで符号化する。無い機械では 501 `codec_unavailable`。`wav` と `flac` はモデルのレート。`pcm` は OpenAI と同じく 24 kHz の 16 ビット、リトルエンディアン、モノラル)、`speed` (話す速さを自分で決めるモデル: Supertonic)、OpenAI にないものとして `language` と `seed` |
 | `POST /v1/images/generations` | `model`、`prompt`、`n` (10 まで。モデルができるならまとめて描く)、`size` (`WIDTHxHEIGHT`。形の最も近いモデルの大きさで描く。または `auto`)、`response_format` (ここでの既定は `b64_json`。`url` なら 1 時間、最新 32 枚をここに置き `/v1/images/files/NAME` で返す)、`output_format` (`png` か `jpeg`)、`output_compression`、OpenAI にないものとして `seed`、`steps`、`negative_prompt`、`guidance`。`quality`、`style`、`moderation` は読まず、透明の `background` は断る |
 | `POST /v1/images/edits` | 同じ内容をマルチパートのフォームで。編集や合成の元の絵を `image` (か `image[]`、4 枚まで。プロンプトでは「image 1」「image 2」) に入れる。編集できるモデル (FLUX.2 klein) のみ。`mask` は断る |
 
@@ -47,7 +47,11 @@ curl -s localhost:8080/v1/chat/completions -H 'Content-Type: application/json' -
 
 | オプション | 既定 | |
 |---|---|---|
-| `--listen ADDR` | `127.0.0.1:8080` | 待ち受けるアドレス |
+| `--listen ADDR` | `127.0.0.1:8080` | 待ち受けるアドレス。この機械の外から届くアドレス (`127.0.0.1`、`localhost`、`::1` 以外。`:8080` や `0.0.0.0` はすべてのアドレス) は `--api-key` がないと断る (`--no-api-key` で許す) |
+| `--api-key KEY,...` | なし (`HWNPU_SERVER_API_KEY`) | 要求が持つべき API キー (どれか 1 つ)。OpenAI のクライアントがキー (`OPENAI_API_KEY`) を送る形の `Authorization: Bearer KEY`、または `x-api-key` / `api-key`。ない要求は 401 (`invalid_api_key`)。`/health`、ブラウザの CORS の事前確認、画像の URL (名前はランダム) はキーなしで通す |
+| `--api-key-file FILE` | なし | 追加のキー。1 行に 1 つ (`#` で始まる行は注釈) |
+| `--no-api-key` | | 機械の外から届くアドレスでもキーなしで出す。届く人は誰でもモデルを動かせる |
+| `--cors ORIGINS` | なし | ブラウザから API を呼んでよいページのオリジン (`http://localhost:3000`)、または `*` |
 | `-m`、`--model NAME,...` | `LFM3-1.7B` | 起動時に読み込んで置いておくモデル (上のどの用途でも): 定義の名前 (`hwnpu-chat list`、`hwnpu-audio`、`hwnpu-image`)、用途やファミリー (`transcribe`、`speech`、`image`)、リポジトリ `OWNER/NAME`。手元になければ先に準備します (端末なら確認し、`--yes-download` なら確認しない)。`-m ""` でなし |
 | `--default NAME,...` | `-m` の用途ごとの最初のもの、なければ用途の選ぶもの | 名前のない要求が行くモデル: 用途ごとに 1 つ |
 | `--others`、`--no-others` | 出す | 定義にあるこれらの用途のほかのモデルも一覧に出す |

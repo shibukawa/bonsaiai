@@ -104,6 +104,8 @@ type Config struct {
 	Unconfined bool
 	// Writable are more paths confined commands may write beneath (a package manager's cache).
 	Writable []string
+	// Files reads and writes the files of read, edit and write (nil: the disk).
+	Files Files
 	// Extra are more tools, offered after those of Tools (an MCP server's): a Writes tool is
 	// asked about as the others are (Allow). Their names must not be those of Names.
 	Extra []*Tool
@@ -253,6 +255,22 @@ func New(m Model, cfg Config) (*Session, error) {
 	s.Reset()
 	return s, nil
 }
+
+// Restore puts back a conversation of this session's kind (Messages of an earlier session,
+// with or without its system message) and the count of its calls (Calls), from which Call.ID
+// goes on: the system prompt is this config's, and the files read in it are to be read again
+// before edit or write change them.
+func (s *Session) Restore(msgs []text.Message, calls int) {
+	s.Reset()
+	if len(msgs) > 0 && msgs[0].Role == "system" {
+		msgs = msgs[1:]
+	}
+	s.msgs = append(s.msgs, msgs...)
+	s.calls = max(s.calls, calls)
+}
+
+// Calls is the count of the calls run in the session (the last Call.ID's number).
+func (s *Session) Calls() int { return s.calls }
 
 // Reset forgets the conversation.
 func (s *Session) Reset() {

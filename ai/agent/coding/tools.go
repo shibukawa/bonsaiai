@@ -63,6 +63,32 @@ type Change struct {
 	Created bool
 }
 
+// Files reads and writes the files of read, edit and write: the disk (Disk), or an editor's
+// buffers (ai/server/acp: a file open in the editor is read as it is there, unsaved changes and
+// all, and a change goes into its buffer). Whether a file is there, and the directories, are the
+// disk's.
+type Files interface {
+	ReadFile(ctx context.Context, path string) ([]byte, error)
+	WriteFile(ctx context.Context, path string, data []byte, perm os.FileMode) error
+}
+
+// Disk is Files on the disk.
+type Disk struct{}
+
+func (Disk) ReadFile(_ context.Context, path string) ([]byte, error) { return os.ReadFile(path) }
+
+func (Disk) WriteFile(_ context.Context, path string, data []byte, perm os.FileMode) error {
+	return os.WriteFile(path, data, perm)
+}
+
+// files are the config's Files, else the disk.
+func (s *Session) files() Files {
+	if s.cfg.Files != nil {
+		return s.cfg.Files
+	}
+	return Disk{}
+}
+
 // done and failed are the outcomes of a call that did what it was asked and of one that did not.
 func done(text string) Outcome   { return Outcome{Text: text} }
 func failed(text string) Outcome { return Outcome{Text: text, Failed: true} }
@@ -126,7 +152,7 @@ func (s *Session) tool(name string) *Tool {
 				}
 				return s
 			},
-			Run: func(ctx context.Context, args map[string]any) Outcome { return s.read(args) },
+			Run: func(ctx context.Context, args map[string]any) Outcome { return s.read(ctx, args) },
 		}
 	case "edit":
 		return &Tool{
@@ -140,7 +166,7 @@ func (s *Session) tool(name string) *Tool {
   "new": {"type": "string", "description": "Text that replaces it"}},
   "required": ["path", "old", "new"]}}`),
 			Describe: func(args map[string]any) string { return str(args, "path") },
-			Run:      func(ctx context.Context, args map[string]any) Outcome { return s.edit(args) },
+			Run:      func(ctx context.Context, args map[string]any) Outcome { return s.edit(ctx, args) },
 		}
 	case "write":
 		return &Tool{
@@ -153,7 +179,7 @@ func (s *Session) tool(name string) *Tool {
   "content": {"type": "string", "description": "The whole content of the file"}},
   "required": ["path", "content"]}}`),
 			Describe: func(args map[string]any) string { return str(args, "path") },
-			Run:      func(ctx context.Context, args map[string]any) Outcome { return s.write(args) },
+			Run:      func(ctx context.Context, args map[string]any) Outcome { return s.write(ctx, args) },
 		}
 	case "bash":
 		return &Tool{
@@ -280,7 +306,7 @@ func (c *Config) inside(abs string) bool {
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
-func (s *Session) read(args map[string]any) Outcome {
+func (s *Session) read(ctx context.Context, args map[string]any) Outcome {
 	c := &s.cfg
 	path := str(args, "path")
 	if path == "" {
@@ -296,7 +322,7 @@ func (s *Session) read(args map[string]any) Outcome {
 	case info.IsDir():
 		return failed(fmt.Sprintf("%s is a directory; list it with bash (ls).", path))
 	}
-	data, err := os.ReadFile(abs)
+	data, err := s.files().ReadFile(ctx, abs)
 	if err != nil {
 		return failed(err.Error())
 	}
@@ -339,7 +365,7 @@ func (s *Session) read(args map[string]any) Outcome {
 	return done(out)
 }
 
-func (s *Session) write(args map[string]any) Outcome {
+func (s *Session) write(ctx context.Context, args map[string]any) Outcome {
 	c := &s.cfg
 	path, content := str(args, "path"), str(args, "content")
 	if path == "" {
@@ -352,12 +378,12 @@ func (s *Session) write(args map[string]any) Outcome {
 	if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
 		return failed(err.Error())
 	}
-	old, err := os.ReadFile(abs)
+	old, err := s.files().ReadFile(ctx, abs)
 	existed := err == nil
 	if existed && !s.seen[abs] {
 		return failed(fmt.Sprintf("%s exists and you have not read it. Use edit to change it, or read it first.", path))
 	}
-	if err := os.WriteFile(abs, []byte(content), 0o644); err != nil {
+	if err := s.files().WriteFile(ctx, abs, []byte(content), 0o644); err != nil {
 		return failed(err.Error())
 	}
 	s.seen[abs] = true
@@ -368,7 +394,7 @@ func (s *Session) write(args map[string]any) Outcome {
 	return Outcome{Text: fmt.Sprintf("Wrote %s (%d bytes).", path, len(content)), Change: change}
 }
 
-func (s *Session) edit(args map[string]any) Outcome {
+func (s *Session) edit(ctx context.Context, args map[string]any) Outcome {
 	c := &s.cfg
 	path, old, new := str(args, "path"), str(args, "old"), str(args, "new")
 	switch {
@@ -390,7 +416,7 @@ func (s *Session) edit(args map[string]any) Outcome {
 	if !s.seen[abs] {
 		return failed(fmt.Sprintf("Read %s before editing it.", path))
 	}
-	data, err := os.ReadFile(abs)
+	data, err := s.files().ReadFile(ctx, abs)
 	if err != nil {
 		return failed(err.Error())
 	}
@@ -411,7 +437,7 @@ func (s *Session) edit(args map[string]any) Outcome {
 	i := strings.Index(text, old)
 	line := 1 + strings.Count(text[:i], "\n")
 	after := text[:i] + new + text[i+len(old):]
-	if err := os.WriteFile(abs, []byte(after), info.Mode().Perm()); err != nil {
+	if err := s.files().WriteFile(ctx, abs, []byte(after), info.Mode().Perm()); err != nil {
 		return failed(err.Error())
 	}
 	return Outcome{Text: fmt.Sprintf("Edited %s at line %d.", path, line), Change: &Change{Path: abs, Old: text, New: after}}

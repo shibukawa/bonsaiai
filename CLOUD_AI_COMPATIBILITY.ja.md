@@ -95,7 +95,7 @@ AMD の「CPU」の 5 つ (姿勢、検出、OCR、音高、音符) は、どれ
 
 ### 2.4 API の口
 
-`hwnpu-server` ([SERVER.ja.md](SERVER.ja.md)) の口は `/v1/models`、`/v1/chat/completions`、`/v1/responses`、`/v1/completions`、`/v1/embeddings`、`/v1/audio/transcriptions`、`/v1/audio/translations`、`/v1/audio/speech`、`/v1/images/generations`、`/v1/images/edits` です (`ai/server/openai`)。音声は WAV (と出力の PCM) だけです (mp3 や opus の符号器・復号器はない)。モデルはあるのに、口がない機能があります。
+`hwnpu-server` ([SERVER.ja.md](SERVER.ja.md)) の口は `/v1/models`、`/v1/chat/completions`、`/v1/responses`、`/v1/completions`、`/v1/embeddings`、`/v1/audio/transcriptions`、`/v1/audio/translations`、`/v1/audio/speech`、`/v1/images/generations`、`/v1/images/edits` です (`ai/server/openai`)。音声は Go で WAV、MP3、FLAC、Ogg Vorbis を読み、MP3、WAV、FLAC、PCM で返します。Opus (WebM、Ogg) と AAC (M4A、ADTS) は、その機械のコーデックで読み書きします (github.com/shibukawa/hwmediacodec の mediaformat と audiocodec)。モデルはあるのに、口がない機能があります。
 
 - 画像の解析の口 (Cloud Vision の `images:annotate` のように、1 回で検出、OCR、顔、姿勢、ラベルを返す)
 - `/v1/rerank` (2.3 のリランクを入れた後)

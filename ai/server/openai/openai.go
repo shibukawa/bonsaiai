@@ -126,9 +126,21 @@ func Load(ctx context.Context, rt *ai.Runtime, chats []ai.Use[*text.Chatter], em
 	return s, nil
 }
 
-// Handler returns the API's routes.
+// Handler returns the API's routes, and GET /health (ai/server.New serves them with API keys
+// and CORS).
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
+	s.Mount(mux)
+	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "ok\n") })
+	return mux
+}
+
+// Open are the paths served without an API key: the pictures kept for their URLs, whose names
+// are random (a browser's <img> sends no key).
+var Open = []string{"/v1/images/files/"}
+
+// Mount puts the API's routes on mux.
+func (s *Server) Mount(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/models", s.models)
 	mux.HandleFunc("POST /v1/chat/completions", s.chatCompletions)
 	mux.HandleFunc("POST /v1/responses", s.responses)
@@ -141,8 +153,6 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/images/generations", s.generations)
 	mux.HandleFunc("POST /v1/images/edits", s.edits)
 	mux.HandleFunc("GET /v1/images/files/{name}", s.imageFile)
-	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "ok\n") })
-	return mux
 }
 
 // ServeHTTP serves the API (Handler).

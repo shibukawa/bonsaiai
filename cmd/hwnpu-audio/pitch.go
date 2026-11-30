@@ -4,12 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/shibukawa/hwnpu/internal/audiofile"
 	"os"
 	"strconv"
 
 	"github.com/shibukawa/hwnpu/ai"
 	"github.com/shibukawa/hwnpu/ai/sound"
-	"github.com/shibukawa/hwnpu/ai/speech"
 	"github.com/shibukawa/hwnpu/internal/console"
 )
 
@@ -20,7 +20,7 @@ import (
 // (Apple's, Intel's; elsewhere or with --device cpu the ONNX file's CNN with ONNX Runtime on the
 // CPU).
 type PitchCmd struct {
-	Files     []string `arg:"" type:"existingfile" name:"FILE.wav" help:"The WAV files (any rate; resampled to 16 kHz, channels averaged)."`
+	Files     []string `arg:"" type:"existingfile" name:"FILE" help:"The audio files: WAV, MP3, FLAC, Ogg (Vorbis, Opus), WebM, M4A, AAC (any rate; resampled to 16 kHz, channels averaged)."`
 	Model     string   `short:"m" default:"pitch" placeholder:"NAME" help:"The model: a name, a use or a family of models.yaml (pitch, swiftf0)."`
 	JSON      bool     `name:"json" help:"Write JSON instead of CSV."`
 	FMin      float64  `name:"fmin" placeholder:"HZ" help:"The lowest pitch to consider (0: 46.875)."`
@@ -61,7 +61,7 @@ func (c *PitchCmd) Run(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		x, err := speech.ReadWAV(raw, sound.PitchRate) // mono at 16 kHz
+		x, err := audiofile.Read(raw, sound.PitchRate) // mono at 16 kHz
 		if err != nil {
 			return fmt.Errorf("%s: %w", p, err)
 		}

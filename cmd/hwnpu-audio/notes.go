@@ -4,11 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/shibukawa/hwnpu/internal/audiofile"
 	"os"
 
 	"github.com/shibukawa/hwnpu/ai"
 	"github.com/shibukawa/hwnpu/ai/sound"
-	"github.com/shibukawa/hwnpu/ai/speech"
 	"github.com/shibukawa/hwnpu/internal/console"
 )
 
@@ -18,7 +18,7 @@ import (
 // network on the NPU (Apple's, Intel's; elsewhere or with --device cpu the ONNX file's network
 // with ONNX Runtime on the CPU), the making of notes on the host.
 type NotesCmd struct {
-	Files   []string `arg:"" type:"existingfile" name:"FILE.wav" help:"The WAV files (any rate; resampled to 22050 Hz, channels averaged)."`
+	Files   []string `arg:"" type:"existingfile" name:"FILE" help:"The audio files: WAV, MP3, FLAC, Ogg (Vorbis, Opus), WebM, M4A, AAC (any rate; resampled to 22050 Hz, channels averaged)."`
 	Model   string   `short:"m" default:"notes" placeholder:"NAME" help:"The model: a name, a use or a family of models.yaml (notes, basic-pitch)."`
 	MIDI    string   `name:"midi" type:"path" placeholder:"FILE.mid" help:"Also write a MIDI file, with pitch bends (one input)."`
 	JSON    bool     `name:"json" help:"Write JSON (with the pitch bends) instead of CSV."`
@@ -67,7 +67,7 @@ func (c *NotesCmd) Run(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		x, err := speech.ReadWAV(raw, sound.NotesRate) // mono
+		x, err := audiofile.Read(raw, sound.NotesRate) // mono
 		if err != nil {
 			return fmt.Errorf("%s: %w", p, err)
 		}

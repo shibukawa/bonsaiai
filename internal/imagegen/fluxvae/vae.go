@@ -93,10 +93,12 @@ func VaeProgram(v Vae, w, h, i int) *Part {
 			case "attn":
 				x = vaeAttn(g, x, op.Path, v.Groups)
 			case "up":
-				cin := x.Shape[1]
-				wt := g.Get(op.Path+".weight", op.Out, cin, 3, 3)
-				bias := g.Get(op.Path+".bias", op.Out)
-				x = g.UpsampleConv2D(x, op.Path, wt, bias, op.Out)
+				// nearest 2x, then the 3 x 3 convolution (upFused is the two as one transposed
+				// convolution, unused: see there)
+				C, H, W := x.Shape[1], x.Shape[2], x.Shape[3]
+				u := g.Op("upsample_nearest_neighbor", map[string]any{"x": x, "scale_factor_height": g.B.ScalarI32(2),
+					"scale_factor_width": g.B.ScalarI32(2)}, 1, C, 2*H, 2*W)
+				x = conv(g, u, op.Path, op.Out, 3)
 			case "head":
 				x = g.SiLU(GroupNorm(g, x, "vae.decoder.conv_norm_out", v.Groups, 1e-6))
 				x = conv(g, x, "vae.decoder.conv_out", 3, 3)
@@ -138,7 +140,7 @@ func GroupNorm(g *graph, x *mlpackage.Var, path string, groups int, eps float64)
 	}
 	t := g.Reshape(x, 1, groups, n/b, b)
 	reduce := func(typ string, y *mlpackage.Var) *mlpackage.Var { return g.Reduce(typ, g.Reduce(typ, y, 3), 2) }
-	abs := g.Unary("abs", t)
+	abs := g.Op("maximum", map[string]any{"x": t, "y": g.Scale(t, -1)}, t.Shape...)
 	m := g.Op("maximum", map[string]any{"x": reduce("max", abs), "y": g.B.ScalarF16(1e-3)}, 1, groups, 1, 1)
 	t = g.Div(t, m)
 	d := g.Sub(t, reduce("mean", t))
@@ -185,4 +187,17 @@ func vaeAttn(g *graph, x *mlpackage.Var, path string, groups int) *mlpackage.Var
 	o := g.QChunkAttention(q, k, v, 1/math.Sqrt(float64(C)), nil, chunk)
 	o = g.Reshape(g.Transpose(g.Reshape(o, 1, n, C), 0, 2, 1), 1, C, H, W)
 	return g.Add(x, conv(g, o, path+".to_out.0", C, 1))
+}
+
+// upFused is the "up" op as one ConvTranspose2d(k=4, stride=2, pad=1) of pre-combined weights
+// (milpart.UpsampleConv2D): no 4x upsampled tensor and 2.25 times fewer multiply-adds. Unused:
+// alone it matches nearest 2x and the 3 x 3 convolution on an M3's Neural Engine at these sizes
+// (81 to 83 dB, also after a convolution and in programs of several functions: milpart's
+// upsample tests), but in the stages Core AI's compiles on the M3 came out wrong in bands of rows
+// (s1, s2 and s5 at 512 x 512: 33 to 38 dB against fp64 where the stages without it had 107 dB;
+// the picture gray at 1024 x 1024), and it was no faster there (0.9 to 1.1 times). Try it again
+// with a later compiler, against fp64 stage by stage (PR #384, 2026-11-28).
+func upFused(g *graph, x *mlpackage.Var, path string, cout int) *mlpackage.Var {
+	cin := x.Shape[1]
+	return g.UpsampleConv2D(x, path, g.Get(path+".weight", cout, cin, 3, 3), g.Get(path+".bias", cout), cout)
 }

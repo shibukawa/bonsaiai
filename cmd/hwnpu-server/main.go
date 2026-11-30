@@ -51,6 +51,7 @@ import (
 	"github.com/alecthomas/kong"
 	"github.com/shibukawa/hwnpu/ai"
 	"github.com/shibukawa/hwnpu/ai/imagegen"
+	"github.com/shibukawa/hwnpu/ai/server"
 	"github.com/shibukawa/hwnpu/ai/server/openai"
 	"github.com/shibukawa/hwnpu/ai/speech"
 	"github.com/shibukawa/hwnpu/ai/text"
@@ -64,7 +65,11 @@ import (
 )
 
 type cli struct {
-	Listen      string        `default:"127.0.0.1:8080" placeholder:"ADDR" help:"The address to serve at."`
+	Listen      string        `default:"127.0.0.1:8080" placeholder:"ADDR" help:"The address to serve at. Another than the machine's own (127.0.0.1, localhost, ::1) wants --api-key, or --no-api-key."`
+	APIKey      string        `name:"api-key" env:"HWNPU_SERVER_API_KEY" placeholder:"KEY,..." help:"API keys a request must carry one of (Authorization: Bearer KEY, as OpenAI's clients send their key; also x-api-key or api-key), comma separated (default: none asked for)."`
+	APIKeyFile  string        `name:"api-key-file" type:"existingfile" placeholder:"FILE" help:"A file of API keys, one a line (# for a comment), with those of --api-key."`
+	NoAPIKey    bool          `name:"no-api-key" help:"Serve at an address other than the machine's own without an API key: anyone who reaches it runs the models."`
+	CORS        string        `name:"cors" placeholder:"ORIGINS" help:"The origins of the web pages that may call the API from a browser, comma separated (http://localhost:3000), or * for any (default: none)."`
 	Model       string        `short:"m" default:"LFM3-1.7B" placeholder:"NAME,..." help:"The models loaded at the start and kept, comma separated: chat, embedding, transcription, speech or picture models of the definitions, uses or families (translate, transcribe, speech, image, plamo3translate:2b), Hugging Face repositories OWNER/NAME, or an export's directory (a leading /, . or ~: on AMD's NPU, one of tools/amd/iron_export_lm.py); made ready first when they are not here. Empty for none."`
 	Default     string        `placeholder:"NAME,..." help:"The models a request that names none goes to, one of each kind, comma separated: of --model, or others ready here (default: the first of each kind of --model, else the one the kind's use picks)."`
 	Others      bool          `default:"true" negatable:"" help:"Also list the other chat, embedding, transcription, speech and picture models of the definitions: those ready here are loaded at the first request that names one, the others are listed as not available."`
@@ -169,7 +174,32 @@ func use[T io.Closer](st ai.Store, cat *ai.Catalog, u ai.Use[T]) (ai.Use[T], []a
 	}, nil)
 }
 
+// keys are the API keys of --api-key and --api-key-file; an error for an address other than the
+// machine's own with none, unless --no-api-key.
+func (c *cli) keys() ([]string, error) {
+	keys := split(c.APIKey)
+	if c.APIKeyFile != "" {
+		b, err := os.ReadFile(c.APIKeyFile)
+		if err != nil {
+			return nil, err
+		}
+		for _, line := range strings.Split(string(b), "\n") {
+			if line = strings.TrimSpace(line); line != "" && !strings.HasPrefix(line, "#") {
+				keys = append(keys, line)
+			}
+		}
+	}
+	if len(keys) == 0 && !c.NoAPIKey && !server.Loopback(c.Listen) {
+		return nil, fmt.Errorf("--listen %s lets the network reach the models: give --api-key (or HWNPU_SERVER_API_KEY, --api-key-file), or --no-api-key to serve them to anyone", c.Listen)
+	}
+	return keys, nil
+}
+
 func (c *cli) run(ctx context.Context) error {
+	keys, err := c.keys()
+	if err != nil {
+		return err
+	}
 	if err := c.backend(ctx); err != nil {
 		return err
 	}
@@ -266,15 +296,19 @@ func (c *cli) run(ctx context.Context) error {
 			return fmt.Errorf("--default: %w", err)
 		}
 	}
-	return serve(ctx, s, c.Listen)
+	h := server.New(server.Options{Keys: keys, Origins: split(c.CORS), Open: openai.Open}, s)
+	if len(keys) > 0 {
+		fmt.Fprintf(logw(), "requests carry one of %d API keys\n", len(keys))
+	}
+	return serve(ctx, s, h, c.Listen)
 }
 
 // serve serves s at addr until ctx ends: the requests at hand finish their step, and Shutdown
 // waits for their handlers before the models are let go.
-func serve(ctx context.Context, s *openai.Server, addr string) error {
+func serve(ctx context.Context, s *openai.Server, h http.Handler, addr string) error {
 	base, cancelReqs := context.WithCancel(context.Background())
 	defer cancelReqs()
-	srv := &http.Server{Addr: addr, Handler: s.Handler(), BaseContext: func(net.Listener) context.Context { return base }}
+	srv := &http.Server{Addr: addr, Handler: h, BaseContext: func(net.Listener) context.Context { return base }}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)

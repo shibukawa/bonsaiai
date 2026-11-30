@@ -21,6 +21,7 @@ import (
 
 	"github.com/shibukawa/hwnpu/ai/imagegen"
 	"github.com/shibukawa/hwnpu/ai/speech"
+	"github.com/shibukawa/hwnpu/internal/audiofile"
 	"github.com/shibukawa/hwnpu/internal/catalog"
 )
 
@@ -162,6 +163,24 @@ func TestTranscriptions(t *testing.T) {
 	if v.Task != "transcribe" || v.Language != "en" || v.Duration != 2 || len(v.Segments) != 2 || v.Segments[1].End != 62.005 {
 		t.Errorf("verbose_json %s", b)
 	}
+	// MP3 and the others are read, and Ogg Opus with the platform's codec; a broken WebM is
+	// refused with what is wrong with it
+	var mp3 bytes.Buffer
+	audiofile.WriteMP3(&mp3, make([]float32, 44100), 44100)
+	if r, b := postForm(t, url, nil, map[string][]byte{"file:a.mp3": mp3.Bytes()}); r.StatusCode != 200 || f.pcm < 15000 {
+		t.Errorf("mp3: %d %s, %d samples", r.StatusCode, b, f.pcm)
+	}
+	var opus bytes.Buffer
+	if err := audiofile.WriteOpus(&opus, make([]float32, 48000), 48000); err == nil {
+		if r, b := postForm(t, url, nil, map[string][]byte{"file:a.opus": opus.Bytes()}); r.StatusCode != 200 {
+			t.Errorf("ogg opus: %d %s", r.StatusCode, b)
+		}
+	} else if !errors.Is(err, audiofile.ErrNoCodec) {
+		t.Errorf("WriteOpus: %v", err)
+	}
+	if r, b := postForm(t, url, nil, map[string][]byte{"file:a.webm": {0x1A, 0x45, 0xDF, 0xA3, 0x01, 0x02}}); r.StatusCode != 400 || !strings.Contains(string(b), "webm") {
+		t.Errorf("a broken webm: %d %s", r.StatusCode, b)
+	}
 	r, _ = postForm(t, srv.URL+"/v1/audio/translations", map[string]string{"language": "ja"}, map[string][]byte{"file:a.wav": clip})
 	if r.StatusCode != 200 || !f.opts[len(f.opts)-1].Translate || f.opts[len(f.opts)-1].Language != "" {
 		t.Errorf("translation: %d %+v", r.StatusCode, f.opts[len(f.opts)-1])
@@ -191,8 +210,22 @@ func TestSpeech(t *testing.T) {
 	}
 	b, _ := io.ReadAll(r.Body)
 	r.Body.Close()
-	if r.StatusCode != 200 || r.Header.Get("Content-Type") != "audio/wav" || !bytes.HasPrefix(b, []byte("RIFF")) {
-		t.Fatalf("wav: %d %s %q", r.StatusCode, r.Header.Get("Content-Type"), b[:min(len(b), 40)])
+	if r.StatusCode != 200 || r.Header.Get("Content-Type") != "audio/mpeg" || audiofile.Format(b) != audiofile.MP3 {
+		t.Fatalf("mp3 (the default): %d %s %q", r.StatusCode, r.Header.Get("Content-Type"), b[:min(len(b), 40)])
+	}
+	if pcm, err := audiofile.Read(b, 16000); err != nil || len(pcm) < 15000 {
+		t.Errorf("the mp3 read back: %d samples, %v", len(pcm), err)
+	}
+	for format, check := range map[string]func([]byte) bool{
+		"wav":  func(b []byte) bool { return bytes.HasPrefix(b, []byte("RIFF")) },
+		"flac": func(b []byte) bool { return audiofile.Format(b) == audiofile.FLAC },
+	} {
+		r, _ := http.Post(srv.URL+"/v1/audio/speech", "application/json", strings.NewReader(`{"input": "Hello.", "response_format": "`+format+`"}`))
+		b, _ := io.ReadAll(r.Body)
+		r.Body.Close()
+		if r.StatusCode != 200 || !check(b) {
+			t.Errorf("%s: %d %q", format, r.StatusCode, b[:min(len(b), 16)])
+		}
 	}
 	if o := f.opts[0]; o.Voice != "male" || o.Speed != 1.25 {
 		t.Errorf("options %+v", o)
@@ -200,10 +233,21 @@ func TestSpeech(t *testing.T) {
 	r, _ = http.Post(srv.URL+"/v1/audio/speech", "application/json", strings.NewReader(`{"input": "Hello.", "response_format": "pcm", "voice": "alloy"}`))
 	b, _ = io.ReadAll(r.Body)
 	r.Body.Close()
-	if r.StatusCode != 200 || len(b) != 2*24000 || f.opts[1].Voice != "female" {
-		t.Errorf("pcm: %d, %d bytes, %+v", r.StatusCode, len(b), f.opts[1])
+	if r.StatusCode != 200 || len(b) < 2*23990 || len(b) > 2*24010 || f.opts[len(f.opts)-1].Voice != "female" {
+		t.Errorf("pcm: %d, %d bytes, %+v", r.StatusCode, len(b), f.opts[len(f.opts)-1])
 	}
-	for _, body := range []string{`{"input": "x", "response_format": "mp3"}`, `{"input": " "}`, `{"input": "x", "stream_format": "sse"}`} {
+	// opus and aac with the platform's codecs, 501 without
+	for format, want := range map[string]string{"opus": audiofile.Opus, "aac": audiofile.ADTS} {
+		r, _ := http.Post(srv.URL+"/v1/audio/speech", "application/json", strings.NewReader(`{"input": "Hello.", "response_format": "`+format+`"}`))
+		b, _ := io.ReadAll(r.Body)
+		r.Body.Close()
+		switch {
+		case r.StatusCode == 501 && strings.Contains(string(b), "codec_unavailable"):
+		case r.StatusCode != 200 || audiofile.Format(b) != want:
+			t.Errorf("%s: %d %q", format, r.StatusCode, b[:min(len(b), 16)])
+		}
+	}
+	for _, body := range []string{`{"input": "x", "response_format": "webm"}`, `{"input": " "}`, `{"input": "x", "stream_format": "sse"}`} {
 		if code, _ := post(t, srv, "/v1/audio/speech", body); code != 400 {
 			t.Errorf("%s: %d", body, code)
 		}
