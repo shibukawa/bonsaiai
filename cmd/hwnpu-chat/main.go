@@ -7,6 +7,7 @@
 //	hwnpu-chat -m LFM3-VL-2B --image photo.jpg "What is in it?"
 //	hwnpu-chat agent "fix the bug in the add function of main.go"
 //	hwnpu-chat agent -C ~/src/demo --yes "add a mul function"
+//	hwnpu-chat acp -m LFM3-1.7B                       # the agent for an editor (Agent Client Protocol)
 //	hwnpu-chat search -m plamo-embedding-1b           # search the texts typed by their embeddings
 //	hwnpu-chat serve -m LFM3-1.7B,plamo-embedding-1b  # the OpenAI compatible API
 //	hwnpu-chat opencode [-- opencode arguments]       # OpenCode on the server
@@ -62,7 +63,9 @@
 // agent is a coding agent: a chat model with four tools, read, edit, write and bash, in the loop
 // of Pi (pi.dev) written in Go on the same engine (see AgentCmd). opencode serves on a free port
 // from 30000 (or --listen), writes an OpenCode config for the server's chat models, and runs
-// OpenCode on this terminal with the arguments after --; when it exits, so does the server.
+// OpenCode on this terminal with the arguments after --; when it exits, so does the server. acp
+// is the agent for an editor that starts it (Zed's agent_servers), with the Agent Client Protocol
+// on standard input and output (see AcpCmd).
 //
 // Every command runs its models in hwnpud (cmd/hwnpud) through the ai package: hwnpud makes the
 // model ready, as the flags define it, and runs it, this process sends the conversation and
@@ -89,6 +92,7 @@ import (
 type cli struct {
 	Chat      ChatCmd      `cmd:"" default:"withargs" help:"Talk with a chat model, or answer the prompt given and exit (the command when none is named)."`
 	Agent     AgentCmd     `cmd:"" help:"A coding agent with read, edit, write and bash: run the task given, or take tasks in the terminal."`
+	ACP       AcpCmd       `cmd:"" name:"acp" help:"The coding agent for an editor (Zed, ...): the Agent Client Protocol on standard input and output."`
 	Search    SearchCmd    `cmd:"" help:"Search the texts typed by their embeddings (an embedding model)."`
 	Serve     ServeCmd     `cmd:"" help:"Serve the OpenAI compatible API: chat completions and embeddings."`
 	OpenCode  OpenCodeCmd  `cmd:"" name:"opencode" help:"Serve the chat models and run OpenCode on them in this terminal."`

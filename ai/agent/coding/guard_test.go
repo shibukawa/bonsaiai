@@ -43,7 +43,7 @@ func TestBashRefusesOutside(t *testing.T) {
 	os.WriteFile(outside, []byte("x"), 0o644)
 	c := &Config{Dir: t.TempDir()}
 	c.defaults()
-	out := c.bash(t.Context(), map[string]any{"command": "rm -f " + outside})
+	out := c.bash(t.Context(), map[string]any{"command": "rm -f " + outside}).Text
 	if !strings.HasPrefix(out, "Not run:") {
 		t.Errorf("bash: %q", out)
 	}

@@ -45,6 +45,10 @@ func TestParse(t *testing.T) {
 	if c.Serve.Listen != "127.0.0.1:8080" || c.Serve.Sparse || c.Serve.Tier != nil {
 		t.Errorf("serve: %+v", c.Serve)
 	}
+	c, cmd = parse(t, "acp", "-m", "Qwen3-1.7B", "--allow", "go *")
+	if cmd != "acp" || c.ACP.Model != "Qwen3-1.7B" || c.ACP.Allow != "go *" || c.ACP.Yes || !c.ACP.Notes {
+		t.Errorf("acp: %s %+v", cmd, c.ACP)
+	}
 	// given, also as nothing (no shorter caches)
 	c, _ = parse(t, "chat", "--tier", "2048", "hello")
 	if c.Chat.Tier == nil || *c.Chat.Tier != "2048" {
