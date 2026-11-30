@@ -76,7 +76,7 @@ func TestBoardFooter(t *testing.T) {
 	bd.Close()
 	liveLines.Lock()
 	defer liveLines.Unlock()
-	if !strings.Contains(b.String(), "waiting    \x1b[0m\x1b[0m\x1b[K\n\x1b[1m0/1 ready  38 MB / 541 MB") {
+	if !strings.Contains(b.String(), "waiting\x1b[0m\x1b[0m\x1b[K\n\x1b[1m0/1 ready  38 MB / 541 MB") {
 		t.Errorf("no footer under the row: %q", b.String())
 	}
 }
@@ -163,3 +163,33 @@ func (f *fakeTracker) Update(frac float64, detail string) {
 	f.mu.Unlock()
 }
 func (f *fakeTracker) Done(result string) { f.mu.Lock(); f.result = result; f.mu.Unlock() }
+
+// TestBoardSubs draws a row's parts under it, and erases them when they go.
+func TestBoardSubs(t *testing.T) {
+	var b liveBuffer
+	bd := NewBoard(&b, []string{"image (FLUX.2-klein-4B)", "depth (DA3-BASE)"})
+	bd.Set(0, PhaseCompile, -1, "17/40 programs")
+	bd.SetSubs(0, []SubRow{
+		{Mark: "▸", Label: "dit_single_0.aimodel", Active: true, Frac: 0.4, Since: time.Now(), Detail: "(estimated)"},
+		{Mark: "✓", Label: "17 compiled", Detail: "last ctx.aimodel 0.4s"},
+		{Mark: "·", Label: "22 to compile", Detail: "dit_single_1.aimodel, dit_single_2.aimodel, …"},
+	})
+	time.Sleep(150 * time.Millisecond)
+	liveLines.Lock()
+	first := b.String()
+	liveLines.Unlock()
+	for _, want := range []string{"\n    ▸ dit_single_0.aimodel", "40%", "✓ 17 compiled", "· 22 to compile"} {
+		if !strings.Contains(first, want) {
+			t.Errorf("no %q in %q", want, first)
+		}
+	}
+	bd.SetSubs(0, nil)
+	time.Sleep(150 * time.Millisecond)
+	bd.Close()
+	liveLines.Lock()
+	defer liveLines.Unlock()
+	// 2 rows, 3 parts and the footer, then 2 rows and the footer: up 5, then up 2
+	if !strings.Contains(b.String(), "\x1b[5A") || !strings.HasSuffix(strings.TrimSuffix(b.String(), "\n"), "\x1b[J\x1b[?7h") {
+		t.Errorf("the lines of the parts are not erased: %q", b.String()[max(len(b.String())-300, 0):])
+	}
+}
