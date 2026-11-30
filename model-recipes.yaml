@@ -184,8 +184,10 @@ models:
     apple:
       # 5: the attention's parts divided by their sum (export v7), so that the M3's prebuilt
       # single blocks load at every size (docs/known-issues.md 12); 6: the weights the programs'
-      # functions share written once (export v8, PR #384), the VAE as version 5's
-      version: 6
+      # functions share written once (export v8, PR #384), the VAE as version 5's; 7: the DiT's
+      # rotary tables inputs and its sizes' and edits' functions of one program one (export v9:
+      # 13 functions a group become 9, 10 the last, the first load's compile of the DiT shorter)
+      version: 7
       # not prebuilt, on any chip (2026-11-29): on an M3 the h15g programs of export v8 drew
       # bands every 112 rows at 512 x 512 and 768 x 1152 and one VAE stage (768 x 1024's vae_s9)
       # stopped the Neural Engine until aned was restarted; M2's h14g VAE drew bands before. Every

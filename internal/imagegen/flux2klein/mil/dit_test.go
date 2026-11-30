@@ -333,7 +333,34 @@ func TestDitReferences(t *testing.T) {
 	testDit(t, c)
 }
 
-func testDit(t *testing.T, c Dit) {
+// A program of one configuration runs another of the same DitKey given its rotary tables: the
+// programs of 64 x 32 draw 32 x 64, and those of a picture of 4 patches with a reference of its
+// size and one of half (9 image rows) draw one of 9 patches (48 x 48), but for the last group,
+// which gives the picture's patches alone.
+func TestDitKeyShared(t *testing.T) {
+	wide := tiny()
+	wide.Width, wide.Height = 64, 32
+	tall := wide
+	tall.Width, tall.Height = 32, 64
+	if DitKey(wide, true) != DitKey(tall, true) {
+		t.Errorf("keys %s and %s", DitKey(wide, true), DitKey(tall, true))
+	}
+	testDitAs(t, wide, tall)
+	edit := tiny()
+	edit.Refs = []int{1, 2}
+	plain := tiny()
+	plain.Width, plain.Height = 48, 48
+	if DitKey(edit, false) != DitKey(plain, false) || DitKey(edit, true) == DitKey(plain, true) {
+		t.Errorf("keys of an edit and a size of the same image rows: %s %s, last %s %s",
+			DitKey(edit, false), DitKey(plain, false), DitKey(edit, true), DitKey(plain, true))
+	}
+}
+
+func testDit(t *testing.T, c Dit) { testDitAs(t, c, c) }
+
+// testDitAs runs the programs of c on the inputs of run (DitKey's the same) against diffusers'
+// blocks at run.
+func testDitAs(t *testing.T, c, run Dit) {
 	root := t.TempDir()
 	ws := tinyCheckpoint(t, c, root)
 	w, err := OpenWeights(root, c)
@@ -351,19 +378,23 @@ func testDit(t *testing.T, c Dit) {
 	}
 	E, N, R := c.Hidden, c.ImageRows(), c.Rows()
 	x, ctx, mods := randn(N*c.Latent, 1), randn(c.TextRows*E, 1), randn(ModRows*E, 0.3)
-	want := refDit(c, ws, x, ctx, mods)
+	want := refDit(run, ws, x, ctx, mods)
+	cos, sin := RopeValues(run)
+	rope := []int{1, R, 1, c.HeadDim}
 	cs := make([]float32, len(ctx))
 	for i, v := range ctx {
 		cs[i] = v / DitScale
 	}
 	h := writeRun(t, Doubles(c, 0, 1), w, map[string]milcpu.Tensor{
 		"x": {Shape: []int{1, N, c.Latent}, Data: x}, "ctx": {Shape: []int{1, c.TextRows, E}, Data: cs},
-		"mods": {Shape: []int{1, ModSingle, E}, Data: mods[:ModSingle*E]}})
+		"mods": {Shape: []int{1, ModSingle, E}, Data: mods[:ModSingle*E]},
+		"cos":  {Shape: rope, Data: cos}, "sin": {Shape: rope, Data: sin}})
 	if len(h) != R*E {
 		t.Fatalf("the doubles give %d values, want %d", len(h), R*E)
 	}
 	got := writeRun(t, Singles(c, 0, 2), w, map[string]milcpu.Tensor{
-		"x": {Shape: []int{1, R, E}, Data: h}, "mods": {Shape: []int{1, ModRows - ModSingle, E}, Data: mods[ModSingle*E:]}})
+		"x": {Shape: []int{1, R, E}, Data: h}, "mods": {Shape: []int{1, ModRows - ModSingle, E}, Data: mods[ModSingle*E:]},
+		"cos": {Shape: rope, Data: cos}, "sin": {Shape: rope, Data: sin}})
 	if len(got) != len(want) {
 		t.Fatalf("%d values of velocity, want %d", len(got), len(want))
 	}

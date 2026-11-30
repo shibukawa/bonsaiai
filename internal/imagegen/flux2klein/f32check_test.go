@@ -82,15 +82,16 @@ func TestF32Check(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	ropeCos, ropeSin := mil.RopeValues(dc)
 	var gs []grp
 	for i, g := range m.Doubles {
 		g := g
 		first := i == 0
 		gs = append(gs, grp{g.Name, func() *mil.Part { return mil.Doubles(dc, g.First, g.Count) }, func(h []float32) map[string][]float32 {
 			if first {
-				return map[string][]float32{"x": x, "ctx": ctxRows, "mods": md(mil.ModImage, mil.ModSingle)}
+				return map[string][]float32{"x": x, "ctx": ctxRows, "mods": md(mil.ModImage, mil.ModSingle), "cos": ropeCos, "sin": ropeSin}
 			}
-			return map[string][]float32{"x": h, "mods": md(mil.ModImage, mil.ModSingle)}
+			return map[string][]float32{"x": h, "mods": md(mil.ModImage, mil.ModSingle), "cos": ropeCos, "sin": ropeSin}
 		}})
 	}
 	for i, g := range m.Singles {
@@ -98,9 +99,9 @@ func TestF32Check(t *testing.T) {
 		last := i == len(m.Singles)-1
 		gs = append(gs, grp{g.Name, func() *mil.Part { return mil.Singles(dc, g.First, g.Count) }, func(h []float32) map[string][]float32 {
 			if last {
-				return map[string][]float32{"x": h, "mods": md(mil.ModSingle, mil.ModRows)}
+				return map[string][]float32{"x": h, "mods": md(mil.ModSingle, mil.ModRows), "cos": ropeCos, "sin": ropeSin}
 			}
-			return map[string][]float32{"x": h, "mods": md(mil.ModSingle, mil.ModOut)}
+			return map[string][]float32{"x": h, "mods": md(mil.ModSingle, mil.ModOut), "cos": ropeCos, "sin": ropeSin}
 		}})
 	}
 	ctx := context.Background()
@@ -129,7 +130,7 @@ func TestF32Check(t *testing.T) {
 			}
 			in := map[string]milcpu.Tensor{}
 			for k, v := range g.in(h) {
-				shape := map[string][]int{"x": {1, len(v) / E, E}, "ctx": {1, c.TextRows, E}, "mods": {1, len(v) / E, E}}[k]
+				shape := map[string][]int{"x": {1, len(v) / E, E}, "ctx": {1, c.TextRows, E}, "mods": {1, len(v) / E, E}, "cos": {1, dc.Rows(), 1, dc.HeadDim}, "sin": {1, dc.Rows(), 1, dc.HeadDim}}[k]
 				if k == "x" && len(v) == c.Tokens()*c.Latent {
 					shape = []int{1, c.Tokens(), c.Latent}
 				}

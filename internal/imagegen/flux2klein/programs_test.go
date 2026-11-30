@@ -29,7 +29,7 @@ func (p *fakeProgram) Close() error                { return nil }
 
 func (p *fakeProgram) Run(_ context.Context, in map[string][]float32) ([]float32, error) {
 	var keys []string
-	for _, k := range []string{"x", "ctx", "mods", "kbias"} {
+	for _, k := range []string{"x", "ctx", "mods", "cos", "kbias"} {
 		if v, ok := in[k]; ok {
 			keys = append(keys, fmt.Sprintf("%s:%d", k, len(v)))
 		}
@@ -44,7 +44,7 @@ func (p *fakeProgram) Run(_ context.Context, in map[string][]float32) ([]float32
 
 func smallManifest() *ProgramManifest {
 	m := &ProgramManifest{Version: ExportVersion,
-		Dit:  Config{Width: 32, Height: 32, TextRows: 4, Hidden: 2, Latent: 3, Doubles: 3, Singles: 4},
+		Dit:  Config{Width: 32, Height: 32, TextRows: 4, Hidden: 2, HeadDim: 8, Axes: []int{2, 2, 2, 2}, Theta: 2000, Latent: 3, Doubles: 3, Singles: 4},
 		Text: TextConfig{Rows: 4, Hidden: 2}}
 	for i, tap := range []int{-1, 0, 1, -1, 2} {
 		m.TextGroups = append(m.TextGroups, TextProgram{Name: fmt.Sprintf("text_%d", i), Tap: tap})
@@ -111,10 +111,10 @@ func TestEngineFlow(t *testing.T) {
 		t.Errorf("%d values of velocity", len(v))
 	}
 	want = []string{
-		fmt.Sprintf("dit_double_0 x:%d ctx:%d mods:%d", N*c.Latent, c.TextRows*E, mil.ModSingle*E),
-		fmt.Sprintf("dit_double_2 x:%d mods:%d", R*E, mil.ModSingle*E),
-		fmt.Sprintf("dit_single_0 x:%d mods:%d", R*E, 3*E),
-		fmt.Sprintf("dit_single_2 x:%d mods:%d", R*E, 5*E),
+		fmt.Sprintf("dit_double_0 x:%d ctx:%d mods:%d cos:%d", N*c.Latent, c.TextRows*E, mil.ModSingle*E, R*c.HeadDim),
+		fmt.Sprintf("dit_double_2 x:%d mods:%d cos:%d", R*E, mil.ModSingle*E, R*c.HeadDim),
+		fmt.Sprintf("dit_single_0 x:%d mods:%d cos:%d", R*E, 3*E, R*c.HeadDim),
+		fmt.Sprintf("dit_single_2 x:%d mods:%d cos:%d", R*E, 5*E, R*c.HeadDim),
 	}
 	if strings.Join(log, "; ") != strings.Join(want, "; ") {
 		t.Errorf("a step's calls:\n%s\nwant\n%s", strings.Join(log, "\n"), strings.Join(want, "\n"))
@@ -134,15 +134,15 @@ func TestEngineFlow(t *testing.T) {
 
 // An export of 512² and 1024² is named for both and gives each size's functions.
 func TestSizes(t *testing.T) {
-	if n := ExportName("FLUX.2-klein-4B", ConvertOptions{Width: 1024}); n != "flux.2-klein-4b-512+1024-lut8-lut8-v8.coreai" {
+	if n := ExportName("FLUX.2-klein-4B", ConvertOptions{Width: 1024}); n != "flux.2-klein-4b-512+1024-lut8-lut8-v9.coreai" {
 		t.Errorf("export name %s", n)
 	}
-	if n := ExportName("FLUX.2-klein-4B", ConvertOptions{Width: 768}); n != "flux.2-klein-4b-768x768-lut8-lut8-v8.coreai" {
+	if n := ExportName("FLUX.2-klein-4B", ConvertOptions{Width: 768}); n != "flux.2-klein-4b-768x768-lut8-lut8-v9.coreai" {
 		t.Errorf("export name of another size %s", n)
 	}
 	// models.yaml npu.apple's 8: one export, named by their count and a hash of the list
 	eight := [][2]int{{1024, 1024}, {512, 512}, {768, 1152}, {768, 1024}, {704, 1280}, {1152, 768}, {1024, 768}, {1280, 704}}
-	if n := ExportName("FLUX.2-klein-4B", ConvertOptions{Width: 1024, Height: 1024, Sizes: eight}); n != "flux.2-klein-4b-8sizes-4d02f40a-lut8-lut8-v8.coreai" {
+	if n := ExportName("FLUX.2-klein-4B", ConvertOptions{Width: 1024, Height: 1024, Sizes: eight}); n != "flux.2-klein-4b-8sizes-4d02f40a-lut8-lut8-v9.coreai" {
 		t.Errorf("export name of 8 sizes %s", n)
 	}
 	m := &ProgramManifest{Dit: Config{Width: 1024, Height: 1024}, Vae: []string{"vae_s0.aimodel#s1024x1024"},
@@ -197,9 +197,9 @@ func TestEngineEdit(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{
-		fmt.Sprintf("dit_double_0_ref1 x:%d ctx:%d mods:%d", (N+refN)*c.Latent, c.TextRows*E, mil.ModSingle*E),
-		fmt.Sprintf("dit_single_0_ref1 x:%d mods:%d", R*E, 3*E),
-		fmt.Sprintf("dit_single_2_ref1 x:%d mods:%d", R*E, 5*E),
+		fmt.Sprintf("dit_double_0_ref1 x:%d ctx:%d mods:%d cos:%d", (N+refN)*c.Latent, c.TextRows*E, mil.ModSingle*E, R*c.HeadDim),
+		fmt.Sprintf("dit_single_0_ref1 x:%d mods:%d cos:%d", R*E, 3*E, R*c.HeadDim),
+		fmt.Sprintf("dit_single_2_ref1 x:%d mods:%d cos:%d", R*E, 5*E, R*c.HeadDim),
 	}
 	if strings.Join(log, "; ") != strings.Join(want, "; ") {
 		t.Errorf("an edit's step:\n%s\nwant\n%s", strings.Join(log, "\n"), strings.Join(want, "\n"))
@@ -237,7 +237,7 @@ func TestAppleOptions(t *testing.T) {
 	if len(o.Sizes) != 8 || !reflect.DeepEqual(o.Edits, want) {
 		t.Errorf("sizes %v, edits %v", o.Sizes, o.Edits)
 	}
-	if n := ExportName(m.Name, o); !strings.HasPrefix(n, "flux.2-klein-4b-8sizes-4d02f40a-5edits-") || !strings.HasSuffix(n, "-lut8-lut8-v8.coreai") {
+	if n := ExportName(m.Name, o); !strings.HasPrefix(n, "flux.2-klein-4b-8sizes-4d02f40a-5edits-") || !strings.HasSuffix(n, "-lut8-lut8-v9.coreai") {
 		t.Errorf("export name %s", n)
 	}
 	// an M1's export: the one reference of a picture of 1024 x 1024 read at 512, so that none of its
@@ -258,7 +258,7 @@ func TestAppleOptions(t *testing.T) {
 			}
 		}
 	}
-	if a, b := ExportName(m.Name, o), ExportName(m.Name, m1); a != "flux.2-klein-4b-8sizes-4d02f40a-5edits-cacbebeb-lut8-lut8-v8.coreai" || b == a || !strings.HasPrefix(b, "flux.2-klein-4b-8sizes-4d02f40a-5edits-") {
+	if a, b := ExportName(m.Name, o), ExportName(m.Name, m1); a != "flux.2-klein-4b-8sizes-4d02f40a-5edits-cacbebeb-lut8-lut8-v9.coreai" || b == a || !strings.HasPrefix(b, "flux.2-klein-4b-8sizes-4d02f40a-5edits-") {
 		t.Errorf("export names: %s, an M1's %s", a, b)
 	}
 	for _, chip := range []string{"M2", "M3", "M4", "M5"} {
