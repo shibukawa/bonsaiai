@@ -28,7 +28,7 @@ import (
 // hfClientID, asks only for openid and gated-repos: reading public gated repositories the
 // account has agreed to, nothing private) and keeps the token in memory only: hwnpu writes no
 // token anywhere. A 403 sends the person to the repository's page to agree, then tries again.
-// Without a terminal (hwnpu-chat serve, scripts), HF_TOKEN; the error says how to do it by hand.
+// Without a terminal (hwnpu-server, scripts), HF_TOKEN; the error says how to do it by hand.
 // A 401 of a repository the hub's API does not call gated (a name that does not exist or is
 // private) stays the download's error: no sign-in for it.
 

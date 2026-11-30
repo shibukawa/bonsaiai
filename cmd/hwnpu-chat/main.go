@@ -9,7 +9,6 @@
 //	hwnpu-chat agent -C ~/src/demo --yes "add a mul function"
 //	hwnpu-chat acp -m LFM3-1.7B                       # the agent for an editor (Agent Client Protocol)
 //	hwnpu-chat search -m plamo-embedding-1b           # search the texts typed by their embeddings
-//	hwnpu-chat serve -m LFM3-1.7B,plamo-embedding-1b  # the OpenAI compatible API
 //	hwnpu-chat opencode [-- opencode arguments]       # OpenCode on the server
 //	hwnpu-chat systemone request.json                 # d1-2B's decisions on a state (SystemOneCmd)
 //	hwnpu-chat list
@@ -94,7 +93,6 @@ type cli struct {
 	Agent     AgentCmd     `cmd:"" help:"A coding agent with read, edit, write and bash: run the task given, or take tasks in the terminal."`
 	ACP       AcpCmd       `cmd:"" name:"acp" help:"The coding agent for an editor (Zed, ...): the Agent Client Protocol on standard input and output."`
 	Search    SearchCmd    `cmd:"" help:"Search the texts typed by their embeddings (an embedding model)."`
-	Serve     ServeCmd     `cmd:"" help:"Serve the OpenAI compatible API: chat completions and embeddings."`
 	OpenCode  OpenCodeCmd  `cmd:"" name:"opencode" help:"Serve the chat models and run OpenCode on them in this terminal."`
 	SystemOne SystemOneCmd `cmd:"" name:"systemone" help:"Answer typed questions about a state with a d1 decision model: the System One API of llama.cpp's server (Apple's Neural Engine, AMD's NPU)."`
 	List      ListCmd      `cmd:"" help:"List the chat and embedding models, what each is for and whether it is downloaded."`
@@ -112,7 +110,7 @@ func main() {
 	var c cli
 	k := kong.Parse(&c,
 		kong.Name("hwnpu-chat"),
-		kong.Description("Language models on an NPU: chat, a coding agent, search by embeddings and the OpenAI compatible API."),
+		kong.Description("Language models on an NPU: chat, a coding agent (in the terminal or an editor) and search by embeddings; hwnpu-server serves the OpenAI compatible API."),
 		kong.UsageOnError(),
 		kong.Vars{
 			"models_usage": catalog.ModelsUsage,
