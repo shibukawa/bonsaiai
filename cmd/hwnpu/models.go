@@ -17,13 +17,24 @@ import (
 	"github.com/shibukawa/hwnpu/internal/console"
 )
 
-// ModelsCmd is hwnpu models: making models ready ahead of their runs (prepare, download, as
-// konghelper.ByName), and keeping what the cache holds of them current (outdated, update).
+// ModelsCmd is hwnpu models: every model of the definitions (models list), making models ready
+// ahead of their runs (prepare, download: konghelper's), and keeping what the cache holds of
+// them current (outdated, update).
 type ModelsCmd struct {
+	List     ModelsListCmd             `cmd:"" default:"withargs" help:"Every model of the definitions, of every command (or of the kinds named: chat, embedding, image, depth, music, speech, ...): whether it is downloaded and what each use and family picks for a machine's memory (the command when none is named)."`
 	Prepare  konghelper.PrepareByName  `cmd:"" aliases:"compile" help:"Make the models named ready: take them from the sources, then load each once on this machine's NPU, which compiles its programs; they run without the network after."`
 	Download konghelper.DownloadByName `cmd:"" help:"Take the models named from the sources, without loading them (no NPU needed); their first run compiles them."`
 	Outdated cachecmd.OutdatedCmd      `cmd:"" help:"Which conversions of the cache this hwnpu would not take as they are (an earlier version, lowering or commit of what they are made from), and whether the sources hold the current ones. Changes nothing."`
 	Update   UpdateCmd                 `cmd:"" help:"Make the outdated conversions current: remove them and prepare their models again (from the sources; on a builder, converted where the sources lack them). One the sources do not hold is kept on a machine that is no builder."`
+}
+
+// ModelsListCmd is hwnpu models [KIND...] (cachecmd.List).
+type ModelsListCmd struct {
+	Kinds []string `arg:"" optional:"" name:"kind" help:"Only the models of these kinds."`
+}
+
+func (c ModelsListCmd) Run(ctx context.Context) error {
+	return cachecmd.List(ctx, os.Stdout, nil, c.Kinds...)
 }
 
 // UpdateCmd is hwnpu models update [MODEL...].

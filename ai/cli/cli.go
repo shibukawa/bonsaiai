@@ -42,6 +42,9 @@ import (
 type ListOptions struct {
 	// JSON writes the plan as JSON instead of the table.
 	JSON bool
+	// Models are models of the definitions to list in place of the app's uses (ai.ModelsApp),
+	// as PrepareOptions.Models are prepared.
+	Models []string
 	// Out is where it is written (nil: the standard output).
 	Out io.Writer
 }
@@ -69,6 +72,13 @@ func List(ctx context.Context, app *ai.App, o ListOptions) error {
 	out := o.Out
 	if out == nil {
 		out = os.Stdout
+	}
+	if len(o.Models) > 0 {
+		a, err := ai.ModelsApp(app, o.Models...)
+		if err != nil {
+			return err
+		}
+		app = a
 	}
 	p, err := app.Plan(ctx)
 	if err != nil {

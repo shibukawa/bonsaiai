@@ -26,6 +26,7 @@ package konghelper
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"time"
@@ -156,38 +157,78 @@ func (c Status) Run(ctx context.Context, app *ai.App) error {
 	return cli.Status(ctx, app, cli.StatusOptions{JSON: c.JSON, Watch: c.Watch, Wake: c.Wake})
 }
 
-// ByName is the command of the models a program names on its command line rather than in its
-// app (hwnpu, hwnpu-chat, hwnpu-image, hwnpu-audio): models prepare MODEL... and models download
-// MODEL..., which make those models of the definitions ready as an app's models prepare does
-// (ai.ModelsApp): taken from the sources, and on a builder (a source written back to) converted
-// where they lack them. A prepared model runs without the network. Bind gives it an app for its
-// name and store (ai.NewApp(PROGRAM)).
-type ByName struct {
-	Prepare  PrepareByName  `cmd:"" aliases:"compile" help:"Make the models named ready: take them from the sources, then load each once on this machine's NPU, which compiles its programs; they run without the network after."`
-	Download DownloadByName `cmd:"" help:"Take the models named from the sources, without loading them (no NPU needed); their first run compiles them."`
-}
+// PrepareByName and DownloadByName are the commands of the models a program names on its
+// command line rather than in its app (hwnpu, hwnpu-chat, hwnpu-image, hwnpu-audio): models
+// prepare [MODEL...] and models download [MODEL...], which make those models of the definitions
+// ready as an app's models prepare does (ai.ModelsApp): taken from the sources, and on a builder
+// (a source written back to) converted where they lack them. A prepared model runs without the
+// network. Bind gives them an app for its name and store (ai.NewApp(PROGRAM)).
+//
+// A program whose commands run a model when none is named (hwnpu-chat's LFM3-1.7B, hwnpu-image's
+// image) calls RunFor with those from its own command's Run, so that a bare "models prepare"
+// makes them ready; ListRequired shows them for its "models".
 
 // byNameFlags are PrepareByName's and DownloadByName's.
 type byNameFlags struct {
 	AcceptLicense bool     `name:"accept-license" help:"Accept the licenses that ask to be accepted before their models are downloaded (they are shown; without this, a terminal is asked)."`
+	Yes           bool     `short:"y" help:"Go on without asking: the sizes to download and on the disk are shown first, and a terminal is asked whether to go on."`
 	Quiet         bool     `short:"q" help:"Only the stages, not the lines of the downloads."`
-	Models        []string `arg:"" name:"model" help:"Models of the definitions (their names, or OWNER/NAME)."`
+	Models        []string `arg:"" optional:"" name:"model" help:"Models of the definitions (their names, OWNER/NAME, or a use: the model it picks for this machine's memory); the program's required models when none is named."`
 }
 
-func (f byNameFlags) options() cli.PrepareOptions {
-	return cli.PrepareOptions{AcceptLicenses: f.AcceptLicense, Quiet: f.Quiet, Models: f.Models}
+// Options are the flags as cli's options, with the models named, else required; an error when
+// neither names one.
+func (f byNameFlags) Options(app *ai.App, required ...string) (cli.PrepareOptions, error) {
+	models := f.Models
+	if len(models) == 0 {
+		models = required
+	}
+	if len(models) == 0 {
+		return cli.PrepareOptions{}, fmt.Errorf("name the models to make ready (\"%s models\" shows them)", app.Name)
+	}
+	return cli.PrepareOptions{AcceptLicenses: f.AcceptLicense, Yes: f.Yes, Quiet: f.Quiet, Models: models}, nil
 }
 
-// PrepareByName is models prepare MODEL... (cli.Prepare of ai.ModelsApp).
+// PrepareByName is models prepare [MODEL...] (cli.Prepare of ai.ModelsApp).
 type PrepareByName struct{ byNameFlags }
 
-func (c PrepareByName) Run(ctx context.Context, app *ai.App) error {
-	return cli.Prepare(ctx, app, c.options())
+func (c PrepareByName) Run(ctx context.Context, app *ai.App) error { return c.RunFor(ctx, app) }
+
+// RunFor is Run with required made ready when no model is named.
+func (c PrepareByName) RunFor(ctx context.Context, app *ai.App, required ...string) error {
+	o, err := c.Options(app, required...)
+	if err != nil {
+		return err
+	}
+	return cli.Prepare(ctx, app, o)
 }
 
-// DownloadByName is models download MODEL... (cli.Download of ai.ModelsApp).
+// DownloadByName is models download [MODEL...] (cli.Download of ai.ModelsApp).
 type DownloadByName struct{ byNameFlags }
 
-func (c DownloadByName) Run(ctx context.Context, app *ai.App) error {
-	return cli.Download(ctx, app, c.options())
+func (c DownloadByName) Run(ctx context.Context, app *ai.App) error { return c.RunFor(ctx, app) }
+
+// RunFor is Run with required downloaded when no model is named.
+func (c DownloadByName) RunFor(ctx context.Context, app *ai.App, required ...string) error {
+	o, err := c.Options(app, required...)
+	if err != nil {
+		return err
+	}
+	return cli.Download(ctx, app, o)
+}
+
+// ListRequired writes the head of a program's "models": its required models (the models or
+// uses its commands run when none is named) as cli.List plans them, which are here, what the
+// others take to download and to compile, then the heading of the optional ones, for the
+// program's list of every model it runs to follow.
+func ListRequired(ctx context.Context, app *ai.App, w io.Writer, required ...string) error {
+	if len(required) > 0 {
+		fmt.Fprintf(w, "Required: what %s runs when no model is named (\"%s models prepare\" makes it ready)\n\n", app.Name, app.Name)
+		if err := cli.List(ctx, app, cli.ListOptions{Models: required, Out: w}); err != nil {
+			return err
+		}
+		fmt.Fprintln(w)
+	}
+	fmt.Fprintf(w, "Optional: the models %s runs by name, use or family (--model); \"%s models prepare NAME...\" makes them ready\n\n", app.Name, app.Name)
+	return nil
 }

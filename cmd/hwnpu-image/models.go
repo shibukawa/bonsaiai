@@ -13,6 +13,7 @@ import (
 
 	"github.com/shibukawa/hwnpu/ai"
 	aicli "github.com/shibukawa/hwnpu/ai/cli"
+	"github.com/shibukawa/hwnpu/ai/cli/konghelper"
 	"github.com/shibukawa/hwnpu/internal/catalog"
 )
 
@@ -35,28 +36,6 @@ func expandHome(path string) string {
 // definitions: a name with a path separator or a leading . or ~ (./export for one here).
 func isPath(name string) bool {
 	return strings.ContainsAny(name, `/\`) || strings.HasPrefix(name, ".") || strings.HasPrefix(name, "~")
-}
-
-// ListCmd is "hwnpu-image list": the image, depth, face-detect, pose, detect, ocr and label models of the definitions (models.yaml),
-// whether their exports are here, and what each use and family picks for each machine's memory.
-type ListCmd struct {
-	Kind string `arg:"" optional:"" enum:"image,depth,face-detect,pose,detect,ocr,label," default:"" help:"Only image, depth, face-detect, pose, detect, ocr or label models."`
-}
-
-// Run lists the models.
-func (c *ListCmd) Run() error {
-	// the definitions as ai reads them (its catalog: the built-in, the machine's and the user's)
-	cat, err := (ai.Store{}).Catalog()
-	if err != nil {
-		return err
-	}
-	if c.Kind != "" {
-		listModels(os.Stdout, cat, catalog.Kind(c.Kind))
-	} else {
-		listModels(os.Stdout, cat, catalog.KindImage, catalog.KindDepth, catalog.KindFace, catalog.KindPose, catalog.KindDetect, catalog.KindOCR,
-			catalog.KindLabel, catalog.KindSegment)
-	}
-	return nil
 }
 
 // freeName is the first of base, "stem (2).ext", "stem (3).ext", ... that does not exist and
@@ -101,31 +80,68 @@ func openFile(path string) error {
 	return nil
 }
 
-// ModelsCmd is "hwnpu-image models prepare|download MODEL...": konghelper.ByName, with the
-// licenses accepted by hwnpu-image's own --accept-license (a flag of every command).
+// required are the models hwnpu-image runs when none is named: generate's --model
+// (main_test checks they agree), which a bare "models prepare" makes ready.
+var required = []string{"image"}
+
+// ModelsCmd is "hwnpu-image models": the required model and every model of the commands
+// (models list), made ready ahead of their runs (prepare, download), with the licenses accepted
+// by hwnpu-image's own --accept-license and --yes (flags of every command).
 type ModelsCmd struct {
-	Prepare  ModelsPrepareCmd  `cmd:"" aliases:"compile" help:"Make the models named ready: take them from the sources, then load each once on this machine's NPU, which compiles its programs; they run without the network after."`
-	Download ModelsDownloadCmd `cmd:"" help:"Take the models named from the sources, without loading them (no NPU needed); their first run compiles them."`
+	List     ModelsListCmd     `cmd:"" default:"withargs" help:"The required model (what generate runs when none is named: here or not, what it takes to download and compile) and the optional ones: the image, depth, face-detect, pose, detect, ocr, label and segment models of the definitions, their exports and what each use and family picks for a machine's memory (the command when none is named)."`
+	Prepare  ModelsPrepareCmd  `cmd:"" aliases:"compile" help:"Make the models named ready, the required one when none is: take them from the sources, then load each once on this machine's NPU, which compiles its programs; they run without the network after."`
+	Download ModelsDownloadCmd `cmd:"" help:"Take the models named from the sources, the required one when none is, without loading them (no NPU needed); their first run compiles them."`
+}
+
+// ModelsListCmd is "hwnpu-image models [KIND]": the required model as its plan shows it
+// (konghelper.ListRequired), then the models of the definitions (models.yaml) of the commands'
+// kinds, whether their exports are here, and what each use and family picks for each machine's
+// memory.
+type ModelsListCmd struct {
+	Kind string `arg:"" optional:"" enum:"image,depth,face-detect,pose,detect,ocr,label,segment," default:"" help:"Only image, depth, face-detect, pose, detect, ocr, label or segment models (and not the required one)."`
+}
+
+// Run lists the models.
+func (c *ModelsListCmd) Run(ctx context.Context, app *ai.App) error {
+	// the definitions as ai reads them (its catalog: the built-in, the machine's and the user's)
+	cat, err := (ai.Store{}).Catalog()
+	if err != nil {
+		return err
+	}
+	if c.Kind != "" {
+		listModels(os.Stdout, cat, catalog.Kind(c.Kind))
+		return nil
+	}
+	if err := konghelper.ListRequired(ctx, app, os.Stdout, required...); err != nil {
+		return err
+	}
+	listModels(os.Stdout, cat, catalog.KindImage, catalog.KindDepth, catalog.KindFace, catalog.KindPose, catalog.KindDetect, catalog.KindOCR,
+		catalog.KindLabel, catalog.KindSegment)
+	return nil
 }
 
 // modelsNamed are ModelsPrepareCmd's and ModelsDownloadCmd's.
 type modelsNamed struct {
 	Quiet  bool     `short:"q" help:"Only the stages, not the lines of the downloads."`
-	Models []string `arg:"" name:"model" help:"Models of the definitions (their names, or OWNER/NAME)."`
+	Models []string `arg:"" optional:"" name:"model" help:"Models of the definitions (their names, OWNER/NAME, or a use: the model it picks for this machine's memory); the required one when none is named."`
 }
 
 func (m modelsNamed) options() aicli.PrepareOptions {
-	return aicli.PrepareOptions{AcceptLicenses: acceptLicenses, Yes: yes, Quiet: m.Quiet, Models: m.Models}
+	models := m.Models
+	if len(models) == 0 {
+		models = required
+	}
+	return aicli.PrepareOptions{AcceptLicenses: acceptLicenses, Yes: yes, Quiet: m.Quiet, Models: models}
 }
 
-// ModelsPrepareCmd is models prepare MODEL...
+// ModelsPrepareCmd is models prepare [MODEL...]
 type ModelsPrepareCmd struct{ modelsNamed }
 
 func (c ModelsPrepareCmd) Run(ctx context.Context, app *ai.App) error {
 	return aicli.Prepare(ctx, app, c.options())
 }
 
-// ModelsDownloadCmd is models download MODEL...
+// ModelsDownloadCmd is models download [MODEL...]
 type ModelsDownloadCmd struct{ modelsNamed }
 
 func (c ModelsDownloadCmd) Run(ctx context.Context, app *ai.App) error {

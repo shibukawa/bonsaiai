@@ -34,7 +34,7 @@ uses                    bytes to download,   compile for the NPU         store a
 
 **Words**
 
-- **Use**: the name of a purpose, such as `transcribe` or `translate`. Uses are models.yaml's `categories`; each picks a model that fits the machine's memory. `hwnpu-chat list` shows them
+- **Use**: the name of a purpose, such as `transcribe` or `translate`. Uses are models.yaml's `categories`; each picks a model that fits the machine's memory. `hwnpu-chat models` shows them
 - **Family and tag**: a line of models and one of them, as in `plamo3translate:2b`
 - **Role**: what a model runs as (`transcribe`, `translate`, `chat`, `speak`). The function of a package of models (`speech.Transcribe` and the others) decides it
 - **Store**: where the models' files and programs are. By default it is the commands' cache (`~/.cache/hwnpu` and the like)

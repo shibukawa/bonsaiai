@@ -268,8 +268,9 @@ Parameters, in the query string:
 | `clear PATTERN [--kind K] [--all]` | Remove named units (asks first in a terminal; `-y`) |
 | `clean [-n] [-y]` | Remove leftovers of cut-off uploads from the sources written back to |
 | `hwnpu memory [MODEL [GB\|--forget]]` | How much memory a model runs as |
-| `hwnpu models prepare MODEL...` | Take the models from the sources and compile them for this NPU; they run without the network after (2.7). `hwnpu-chat`, `hwnpu-image` and `hwnpu-audio` have the same `models prepare` |
-| `hwnpu models download MODEL...` | The same without compiling (no NPU needed) |
+| `hwnpu models [KIND...]` | Every model of the definitions, whether it is downloaded, and what each use and family picks. `hwnpu-chat models`, `hwnpu-image models [KIND]` and `hwnpu-audio models [KIND]` show their own kinds, after the required model: what the command runs when none is named (LFM3-1.7B, `image`, `music`), as its plan (here or not, the download, the compile) |
+| `hwnpu models prepare MODEL...` | Take the models from the sources and compile them for this NPU; they run without the network after (2.7). `hwnpu-chat`, `hwnpu-image` and `hwnpu-audio` have the same `models prepare [MODEL...]`, which prepares the required model when none is named |
+| `hwnpu models download MODEL...` | The same without compiling (no NPU needed); the commands' `models download` too takes the required model when none is named |
 | `hwnpu models outdated [--all] [--json] [--offline]` | The conversions of the cache this hwnpu would not take as they are: an earlier version, lowering or commit of what they are made from (a run takes one found here by its version alone, so it is used until made again), and whether the sources hold the current one. Changes nothing |
 | `hwnpu models update [MODEL...] [-n] [-y]` | Remove the outdated conversions (of the models named) and prepare their models again: from the sources, or converted on a builder. On a machine that is no builder, one the sources do not hold yet is kept |
 

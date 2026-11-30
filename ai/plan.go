@@ -193,7 +193,7 @@ func resolve(r requirement, memory int) (m catalog.Model, why string, err error)
 		return m, "", fmt.Errorf("ai: %w", err)
 	}
 	if !ok {
-		return m, "", fmt.Errorf("ai: no model, family or use %q in the definitions (hwnpu-chat list shows them)", name)
+		return m, "", fmt.Errorf("ai: no model, family or use %q in the definitions (hwnpu-chat models shows them)", name)
 	}
 	if err := r.role.Accepts(m); err != nil {
 		return m, "", err

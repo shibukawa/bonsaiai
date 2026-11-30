@@ -167,7 +167,7 @@ func export(cat *ai.Catalog, name string) (ai.Definition, error) {
 // Face repository the definitions do not have).
 func use[T io.Closer](st ai.Store, cat *ai.Catalog, u ai.Use[T]) (ai.Use[T], []ai.Definition, error) {
 	return aiensure.ResolveUse(cat, u, aiensure.ResolveOptions{
-		ListCommand: "hwnpu-chat list",
+		ListCommand: "hwnpu-chat models",
 		List: func(w io.Writer, kind string) error {
 			return chatcmd.List(context.Background(), st, w, chatcmd.ListRequest{Kinds: []string{kind}})
 		},

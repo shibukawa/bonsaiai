@@ -204,7 +204,7 @@ func ResolveForKinds(name string, log io.Writer, kinds ...Kind) (Model, error) {
 type NoModelError struct{ Name string }
 
 func (e *NoModelError) Error() string {
-	return fmt.Sprintf("chat: no model %q (hwnpu-chat list shows the models, their families and the uses that pick one; a repository is written OWNER/NAME)", e.Name)
+	return fmt.Sprintf("chat: no model %q (hwnpu-chat models shows the models, their families and the uses that pick one; a repository is written OWNER/NAME)", e.Name)
 }
 
 func errNoModel(name string) error { return &NoModelError{Name: name} }

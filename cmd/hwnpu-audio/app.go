@@ -41,7 +41,7 @@ func useFor[T io.Closer](st ai.Store, u ai.Use[T]) (ai.Use[T], []ai.Definition, 
 		return u, nil, err
 	}
 	return aiensure.ResolveUse(cat, u, aiensure.ResolveOptions{
-		ListCommand: "hwnpu-audio list %s",
+		ListCommand: "hwnpu-audio models %s",
 		List: func(w io.Writer, kind string) error {
 			listModels(w, st, kind)
 			return nil

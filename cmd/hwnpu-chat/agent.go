@@ -50,7 +50,7 @@ type AgentCmd struct {
 
 // agentFlags are the coding agent's model and how it works (agent, acp).
 type agentFlags struct {
-	Model       string `short:"m" default:"LFM3-1.7B" placeholder:"NAME|EXPORT" help:"The chat model, one with tool calls: a name of hwnpu-chat list, chat for the one recommended for the machine's memory, a family with or without a tag (gemma4, gemma4:e4b), a Hugging Face repository OWNER/NAME, or an export's directory (AMD)."`
+	Model       string `short:"m" default:"LFM3-1.7B" placeholder:"NAME|EXPORT" help:"The chat model, one with tool calls: a name of hwnpu-chat models, chat for the one recommended for the machine's memory, a family with or without a tag (gemma4, gemma4:e4b), a Hugging Face repository OWNER/NAME, or an export's directory (AMD)."`
 	Tools       string `default:"read,edit,write,bash" help:"The tools to offer, comma separated: read, edit, write, bash, search, fetch (search alone makes an assistant that looks facts up); remember and forget follow them unless --no-notes."`
 	Search      string `default:"wikipedia" help:"What the search tool searches: wikipedia, brave (the key in BRAVE_API_KEY), or the URL of a SearXNG instance such as http://localhost:8888."`
 	SearchFirst bool   `help:"Search before the model answers each task, with a query it writes for the task, so that the facts are in front of it (search must be among --tools)."`
@@ -210,7 +210,7 @@ func (f *agentFlags) load(ctx context.Context) (*text.Chatter, *ai.Runtime, erro
 	cm.keep(ctx)
 	if f := e.Features(); len(f) > 0 && !slices.Contains(f, "tools") {
 		rt.Close()
-		return nil, nil, fmt.Errorf("%s has no tool calls; the agent needs a model with the tools feature (hwnpu-chat list)", cm.base)
+		return nil, nil, fmt.Errorf("%s has no tool calls; the agent needs a model with the tools feature (hwnpu-chat models)", cm.base)
 	}
 	return e, rt, nil
 }

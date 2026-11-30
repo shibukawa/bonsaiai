@@ -38,7 +38,7 @@
 - **Apple は Core AI だけ**。Mac の `hwnpu-image` は macOS 27 が要り、Core AI がなければエラー (`errNoCoreAI`)。Core ML へは落とさない。`--backend coreml` と `HWNPU_BACKEND=coreml` は Core AI に読み替える。プログラムは ONNX やチェックポイントから直接 `.aimodel` に書く。[apple-coreai.md](apple-coreai.md)
 - `--cpu` (detect、pose、ocr。label/embed も) は Core ML の `.mlpackage` を CPU インタプリタ (`milcpu`) で動かす。変換の確かめ用で、遅い
 - **Intel** (OpenVINO の CPU プラグインだけで確かめた。`HWNPU_BACKEND=openvino`、Ryzen の機械): pose、detect、ocr、face-detect、depth (DA3、MoGe-2)、segment は CPU や AMD の経路と同じ結果。NPU のコンパイラが DepthToSpace、ConvolutionBackpropData、Clamp、MaxPool、EfficientSAM の 4096 トークンの注意を受け付けるかは未確認。[intel.md](intel.md)
-- **置き場所**: models.yaml の `device` をベンダーごとに (`{amd: cpu}`。書かないベンダーは npu)。上書きの順は `--device`、`HWNPU_DEVICE`、models.yaml (`chat.ChooseDevice`、理由も返す)。`chat.ConvertedDevice` は NPU の形のない ONNX のモデルを CPU に置く。この NPU の形がないモデルは動ける所に落ちてその旨を出し、`--device npu` を明示したときだけエラー。`hwnpu-image list` の RUNS FROM に置き場所 (`CPU (ONNX Runtime)` か書き出し)
+- **置き場所**: models.yaml の `device` をベンダーごとに (`{amd: cpu}`。書かないベンダーは npu)。上書きの順は `--device`、`HWNPU_DEVICE`、models.yaml (`chat.ChooseDevice`、理由も返す)。`chat.ConvertedDevice` は NPU の形のない ONNX のモデルを CPU に置く。この NPU の形がないモデルは動ける所に落ちてその旨を出し、`--device npu` を明示したときだけエラー。`hwnpu-image models` の RUNS FROM に置き場所 (`CPU (ONNX Runtime)` か書き出し)
 - `hwnpu-image` は Neural Engine のロックを取る (`llm.OpenDevice`)。配置は厳密 (確かめられないときは理由を出す)。`aicheck run` と `probe` もロックを取る (`llm.LockNPU`)。[apple-neural-engine.ja.md](apple-neural-engine.ja.md)
 
 ### CPU の経路

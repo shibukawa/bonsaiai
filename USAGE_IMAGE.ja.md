@@ -2,7 +2,7 @@
 
 [English](USAGE_IMAGE.md)
 
-`hwnpu-image` は、画像生成 (`generate`)、深度推定 (`depth`)、顔 (`face-detect`)、物 (`detect`)、人の姿勢 (`pose`)、文字 (`ocr`)、ラベル付けと埋め込み (`label`、`embed`)、切り抜き (`segment`) を NPU で行います。選べるモデルは `hwnpu-image list` で出ます。手元にないモデルを落とす前に、ダウンロードとディスクに要る量を出し、ターミナルなら続けるかを聞きます (`-y` で聞かずに進みます。ターミナルでない、スクリプトからの実行では出すだけです)。
+`hwnpu-image` は、画像生成 (`generate`)、深度推定 (`depth`)、顔 (`face-detect`)、物 (`detect`)、人の姿勢 (`pose`)、文字 (`ocr`)、ラベル付けと埋め込み (`label`、`embed`)、切り抜き (`segment`) を NPU で行います。選べるモデルは `hwnpu-image models` で出ます。手元にないモデルを落とす前に、ダウンロードとディスクに要る量を出し、ターミナルなら続けるかを聞きます (`-y` で聞かずに進みます。ターミナルでない、スクリプトからの実行では出すだけです)。
 
 ## 画像生成 (Anima)
 
@@ -22,7 +22,7 @@ python tools/amd/iron_anima.py ~/models/Anima ~/models/anima-aesthetic.amd-npu2 
 go run ./cmd/hwnpu-image generate -m anima "masterpiece, best quality, safe, 1girl, cherry blossoms" --negative "worst quality, low quality"
 ```
 
-AMD の NPU では、`-m` の名前で `~/models/NAME.amd-npu2` (`anima-turbo.amd-npu2`、`anima-aesthetic.amd-npu2` など。どれも 8 つのアスペクト比) を使います。モデルは models.yaml の名前、ファミリー (`anima-turbo`、`anima`、`flux2-klein`)、書き出しのディレクトリのどれでも指定できます。ファミリーだけのときは、マシンのメモリで大きさを選びます (深度の `moge` は 24 GB 以上で MoGe-2 ViT-L、16 GB 以上で ViT-B、それ未満で ViT-S)。メモリは `-m moge:8g` (`8G`、`8GB`、表の列にない `12g` も可) のように明示でき、そのメモリのマシンで選ばれるものになります。`hwnpu-image list` (`list image`、`list depth`、`list face-detect`) が、モデル、AMD の書き出しの有無、ファミリーと用途がメモリごとに選ぶものを表で出します。`-m` に合うものがないときも同じ表を出します。名前で選んだモデルは `~/models/NAME.amd-npu2` (小文字、`-1024` 付きも) を探します。`-o` を省くと、今のディレクトリの `image.png` (あれば `image (2).png`、`image (3).png`、…) に書き、OS のビューア (macOS は open、Windows は関連付け、Linux は xdg-open) で開きます。
+AMD の NPU では、`-m` の名前で `~/models/NAME.amd-npu2` (`anima-turbo.amd-npu2`、`anima-aesthetic.amd-npu2` など。どれも 8 つのアスペクト比) を使います。モデルは models.yaml の名前、ファミリー (`anima-turbo`、`anima`、`flux2-klein`)、書き出しのディレクトリのどれでも指定できます。ファミリーだけのときは、マシンのメモリで大きさを選びます (深度の `moge` は 24 GB 以上で MoGe-2 ViT-L、16 GB 以上で ViT-B、それ未満で ViT-S)。メモリは `-m moge:8g` (`8G`、`8GB`、表の列にない `12g` も可) のように明示でき、そのメモリのマシンで選ばれるものになります。`hwnpu-image models` (`list image`、`list depth`、`list face-detect`) が、モデル、AMD の書き出しの有無、ファミリーと用途がメモリごとに選ぶものを表で出します。`-m` に合うものがないときも同じ表を出します。名前で選んだモデルは `~/models/NAME.amd-npu2` (小文字、`-1024` 付きも) を探します。`-o` を省くと、今のディレクトリの `image.png` (あれば `image (2).png`、`image (3).png`、…) に書き、OS のビューア (macOS は open、Windows は関連付け、Linux は xdg-open) で開きます。
 
 Ryzen AI 9 365 で、1024 × 1024 の 1 枚が Anima-Turbo の 8 ステップで約 44 秒 (DiT 1 ステップ 4.6 秒)、Anima-Aesthetic (CFG 4) で約 3 分 20 秒 (1 枚 3.8 kJ。Turbo は 715 J) です。Anima-Aesthetic は、モデルカードのオイラー法 30 ステップの代わりに DPM-Solver++ 2M の 25 ステップで、CFG は雑音の多いステップだけにかけます (絵は同じで、30 ステップのときは 4 分 40 秒、4.8 kJ。`--sampler euler --steps 30 --cfg-sigmas 0,1` で戻せます)。NPU に固定されるメモリは最大 2.4 GiB (VAE の段) で、どのモデルでも同じです。`~/models/Anima` の置き方と、精度の測定は [docs/amd-npu-models.md](docs/amd-npu-models.md) の 11 節にあります。
 
@@ -93,7 +93,7 @@ go run ./cmd/hwnpu-image depth -m moge:vits --normal photo.jpg
 
 `go run ./cmd/hwnpu-image face-detect` は、写真の顔を探します (YuNet、OpenCV Zoo、MIT)。画像ごとに 1 行の JSON で、顔の枠 (x, y, w, h)、スコア、5 点 (右目、左目、鼻先、口の右端と左端) を出します。`--draw` で枠と点を描いた `NAME.faces.png` も書きます。大きさは 320×256 と 640×480 で、画像を縮める割合が最も小さいものを使います (`--size` で固定)。結果は OpenCV の FaceDetectorYN と一致します。
 
-どこで動かすかは、models.yaml の `device` が NPU のベンダーごとに決めます。YuNet は AMD では CPU、Apple では Neural Engine です (ONNX のグラフをそのまま Core ML に変換、640×480 で 1 枚 3.4 ms)。AMD の NPU では、この小さなモデルの演算ごとの切り替えが重く、320×256 で 1 枚 30 ms・137 mJ かかるのに対し、CPU では 4 ms・10 mJ だからです (docs/amd-npu-models.md 17 節)。CPU では ONNX Runtime の共有ライブラリを使います。[リリース](https://github.com/microsoft/onnxruntime/releases)の `lib/libonnxruntime.so` を置いて、`HWNPU_ONNXRUNTIME` にそのパスを入れてください (システムにあればそれを使います)。ONNX のファイルは自動で取ってきます。`--device npu|cpu` か `HWNPU_DEVICE` で、置き場所を上書きできます (ゲームなどで CPU を空けたいときは `--device npu`)。`hwnpu-image list` の RUNS FROM の列に、このマシンでの置き場所が出ます。
+どこで動かすかは、models.yaml の `device` が NPU のベンダーごとに決めます。YuNet は AMD では CPU、Apple では Neural Engine です (ONNX のグラフをそのまま Core ML に変換、640×480 で 1 枚 3.4 ms)。AMD の NPU では、この小さなモデルの演算ごとの切り替えが重く、320×256 で 1 枚 30 ms・137 mJ かかるのに対し、CPU では 4 ms・10 mJ だからです (docs/amd-npu-models.md 17 節)。CPU では ONNX Runtime の共有ライブラリを使います。[リリース](https://github.com/microsoft/onnxruntime/releases)の `lib/libonnxruntime.so` を置いて、`HWNPU_ONNXRUNTIME` にそのパスを入れてください (システムにあればそれを使います)。ONNX のファイルは自動で取ってきます。`--device npu|cpu` か `HWNPU_DEVICE` で、置き場所を上書きできます (ゲームなどで CPU を空けたいときは `--device npu`)。`hwnpu-image models` の RUNS FROM の列に、このマシンでの置き場所が出ます。
 
 ```bash
 python tools/amd/iron_yunet.py ~/models/face_detection_yunet ~/models/yunet.amd-npu2   # hf:opencv/face_detection_yunet

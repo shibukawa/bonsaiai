@@ -990,7 +990,7 @@ go run ./cmd/hwnpu-image embed --compare a.jpg b.jpg -t "a cat on a sofa"
 `internal/onnx` で Core ML と OpenVINO IR に変換する 5 つのモデル (RTMO、RTMDet、PP-OCRv6、SwiftF0、Basic Pitch) は、AMD の NPU の形がない。今までは `--cpu` (変換したプログラムを CPU インタプリタで) だけで、RTMDet-m が 1 枚 8.5 秒、OCR が 13 秒かかった。YuNet と同じく ONNX Runtime (`internal/onnxrt`) で CPU に置いた。
 
 - `onnxrt.Cut`: ONNX のグラフを、値から値までに切る (その間のノードだけ、入力と出力は float のテンソル)。`onnxrt.Program` は onnx.Program と同じ入力と出力 (Flat なら行ごとに並べる) を `runner.Program` として返すので、各モデルのホストの処理 (箱の復号、keypoint、CTC、音符) はそのまま。Basic Pitch はホストの CQT の後から、SwiftF0 はホストの特徴量の後から (窓をその長さで回すのでマスクが要らない) 切る
-- 置き場所は `chat.ConvertedDevice`: Apple と Intel は NPU、それ以外 (AMD、NPU なし) は CPU。`--device npu|cpu`、`HWNPU_DEVICE` で上書き。`hwnpu-image list` の RUNS FROM は AMD で `CPU (ONNX Runtime)`
+- 置き場所は `chat.ConvertedDevice`: Apple と Intel は NPU、それ以外 (AMD、NPU なし) は CPU。`--device npu|cpu`、`HWNPU_DEVICE` で上書き。`hwnpu-image models` の RUNS FROM は AMD で `CPU (ONNX Runtime)`
 - 結果は CPU インタプリタと同じ (RTMDet-m の箱の差 0.1 px 未満、RTMO の点 0.02 px、OCR の 3 行が同じ、音符が同じ、音高の差 0.11 Hz)。時間 (1 スレッド、NPU は別の作業が使用中):
 
 | | ONNX Runtime | CPU インタプリタ |

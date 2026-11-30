@@ -425,7 +425,7 @@ A model is not done until a name, a family or a use prepares and runs it on ever
 | Field | What | How | Pitfalls |
 |---|---|---|---|
 | `bytes` | The download | Sum of HF's `lfs.size` for the files fetched. Where preparation fetches the export from the sources instead (AMD's NPU; Apple's Core AI exports of the image models): the export's size as the sources hold it, in a vendor table (`{amd: 12.50e9, apple: 7.87e9}`), on Apple with the largest chip's prebuilt programs added. That is `pack.size` of the entry's `entry.json` when the entry is packed (`files.tar.zst`), else the sum of its `files` (`hwnpu-dev sources ls` prints the unpacked size) | GB is 10⁹; `du -h` prints GiB. The export on the disk is not the download: a packed one is smaller (FLUX.2 klein 16.0 GB on the disk, 12.5 GB packed). An export of pictures kept as files holds a program of each size with the weights, several times the checkpoint (DA3MONO-LARGE 6.59 GB against 1.4 GB). A vendor the table leaves out takes the largest value |
-| `disk` | What stays on the disk to run | The conversion unpacked plus its tables, by vendor (`{amd: 2.28e9}`): the sum of `files` of the entries. Written by `hwnpu-dev models hf sizes --write models.yaml` from the sources (AMD: the export of the model itself, not its variants'; Core AI: only exports at the model's version, so after a Mac ran it once) | Not the checkpoint (only converting reads it), nor Core AI's own compiled programs on a Mac (outside hwnpu's cache). A vendor the table leaves out is unknown (`-` in `hwnpu-chat list`), not the largest value. Preparing needs `bytes` and `disk` at once for a while |
+| `disk` | What stays on the disk to run | The conversion unpacked plus its tables, by vendor (`{amd: 2.28e9}`): the sum of `files` of the entries. Written by `hwnpu-dev models hf sizes --write models.yaml` from the sources (AMD: the export of the model itself, not its variants'; Core AI: only exports at the model's version, so after a Mac ran it once) | Not the checkpoint (only converting reads it), nor Core AI's own compiled programs on a Mac (outside hwnpu's cache). A vendor the table leaves out is unknown (`-` in `hwnpu-chat models`), not the largest value. Preparing needs `bytes` and `disk` at once for a while |
 | `memory` | The peak while running | Sample every 0.1 s over a whole run (`tools/memwatch`; AMD: accel mappings + RSS) | The peak of the run, not after loading (text stage, VAE) |
 | `machine` | Least machine memory the family recommends it for | `memory` + room for the OS and apps | Keep models of the same size alike |
 | `file` | The checkpoint file when a repository holds several | File list | Tensor prefixes can differ |
@@ -434,7 +434,7 @@ A model is not done until a name, a family or a use prepares and runs it on ever
 - **Licenses to accept** (`license: {id, url, terms, accept: true}`): asked once on a terminal, kept in `~/.config/hwnpu/licenses.json`; otherwise `--accept-license` / `HWNPU_ACCEPT_LICENSE`
 - **Values that differ by NPU**: a table by vendor (`memory: {amd: 3.5, apple: 4.1}`), a chip may be named (`M1: 1.7`); a vendor left out takes the largest
 - **Uses pick by memory like their families**: give a use's `picks` the same steps as its family
-- **Check**: `hwnpu-image list` / `hwnpu-chat list` with `HWNPU_MEMORY=8`, `16`, `24`; each NPU shows the right size, memory and RUNS FROM
+- **Check**: `hwnpu-image models` / `hwnpu-chat models` with `HWNPU_MEMORY=8`, `16`, `24`; each NPU shows the right size, memory and RUNS FROM
 
 An example measurement script (AMD):
 

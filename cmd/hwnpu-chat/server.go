@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/shibukawa/hwnpu/ai"
+	"github.com/shibukawa/hwnpu/ai/cli/konghelper"
 	"github.com/shibukawa/hwnpu/ai/server/openai"
 	"github.com/shibukawa/hwnpu/ai/text"
 	"github.com/shibukawa/hwnpu/internal/cache"
@@ -19,7 +20,7 @@ import (
 
 // serverFlags are the models a server runs and how they answer (serve, opencode).
 type serverFlags struct {
-	Model string `short:"m" default:"LFM3-1.7B" placeholder:"NAME,..." help:"The models to serve, comma separated: names of hwnpu-chat list, uses or families (translate, plamo3translate:2b), Hugging Face repositories OWNER/NAME, or an export's directory (AMD: one chat model). A request goes to the model it names."`
+	Model string `short:"m" default:"LFM3-1.7B" placeholder:"NAME,..." help:"The models to serve, comma separated: names of hwnpu-chat models, uses or families (translate, plamo3translate:2b), Hugging Face repositories OWNER/NAME, or an export's directory (AMD: one chat model). A request goes to the model it names."`
 	Dump  string `type:"path" placeholder:"DIR" help:"Write each chat request, its prompt and the generated text to this directory."`
 	loadFlags
 	convertFlags
@@ -130,7 +131,7 @@ func (c *OpenCodeCmd) openCodeArgs() []string {
 // SearchCmd is "hwnpu-chat search": each text typed is a document kept for searching, and a text
 // starting with ? is a query, which lists the documents most similar to it.
 type SearchCmd struct {
-	Model string `short:"m" default:"embedding" placeholder:"NAME" help:"The embedding model: a name of hwnpu-chat list, embedding for the one picked for the machine's memory, or a Hugging Face repository OWNER/NAME."`
+	Model string `short:"m" default:"embedding" placeholder:"NAME" help:"The embedding model: a name of hwnpu-chat models, embedding for the one picked for the machine's memory, or a Hugging Face repository OWNER/NAME."`
 	loadFlags
 	embedFlags
 }
@@ -244,17 +245,47 @@ func oneLine(s string) string {
 	return s
 }
 
-// ListCmd is "hwnpu-chat list": the chat and embedding models of the definitions (models.yaml),
-// whether they are downloaded (on AMD's NPU: the export each runs from), and what the features
-// mean, as hwnpud has them (chatcmd.List).
-type ListCmd struct {
+// required are the models hwnpu-chat runs when none is named: chat's and agent's --model
+// (main_test checks they agree), which a bare "models prepare" makes ready.
+var required = []string{"LFM3-1.7B"}
+
+// ModelsCmd is "hwnpu-chat models": the required model and every chat and embedding model of
+// the definitions (models list), made ready ahead of their runs (prepare, download).
+type ModelsCmd struct {
+	List     ModelsListCmd     `cmd:"" default:"withargs" help:"The required model (what the commands run when none is named: here or not, what it takes to download and compile) and the optional ones: every chat and embedding model of the definitions, what each is for and whether it is downloaded (the command when none is named)."`
+	Prepare  ModelsPrepareCmd  `cmd:"" aliases:"compile" help:"Make the models named ready, the required one when none is: take them from the sources, then load each once on this machine's NPU, which compiles its programs; they run without the network after."`
+	Download ModelsDownloadCmd `cmd:"" help:"Take the models named from the sources, the required one when none is, without loading them (no NPU needed); their first run compiles them."`
+}
+
+// ModelsPrepareCmd is models prepare [MODEL...]: konghelper's, the required model when none is named.
+type ModelsPrepareCmd struct{ konghelper.PrepareByName }
+
+func (c ModelsPrepareCmd) Run(ctx context.Context, app *ai.App) error {
+	return c.RunFor(ctx, app, required...)
+}
+
+// ModelsDownloadCmd is models download [MODEL...]: konghelper's, the required model when none is named.
+type ModelsDownloadCmd struct{ konghelper.DownloadByName }
+
+func (c ModelsDownloadCmd) Run(ctx context.Context, app *ai.App) error {
+	return c.RunFor(ctx, app, required...)
+}
+
+// ModelsListCmd is "hwnpu-chat models": the required model as its plan shows it
+// (konghelper.ListRequired), then the chat and embedding models of the definitions
+// (models.yaml), whether they are downloaded (on AMD's NPU: the export each runs from), and what
+// the features mean, as hwnpud has them (chatcmd.List).
+type ModelsListCmd struct {
 	Models string `placeholder:"FILES" help:"${models_usage}."`
 }
 
 // Run lists the models.
-func (c *ListCmd) Run(ctx context.Context) error {
+func (c *ModelsListCmd) Run(ctx context.Context, app *ai.App) error {
 	st := store(c.Models)
 	if _, err := st.Catalog(); err != nil { // the definitions, as the commands read them
+		return err
+	}
+	if err := konghelper.ListRequired(ctx, app, os.Stdout, required...); err != nil {
 		return err
 	}
 	return chatcmd.List(ctx, st, os.Stdout, chatcmd.ListRequest{Full: true, Backend: strings.TrimSpace(os.Getenv(backendEnv))})

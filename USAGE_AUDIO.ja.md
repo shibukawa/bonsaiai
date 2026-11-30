@@ -2,7 +2,7 @@
 
 [English](USAGE_AUDIO.md)
 
-`hwnpu-audio` は、音楽と効果音の生成 (`generate`)、読み上げ (`tts`)、書き起こし (`transcribe`)、音高 (`pitch`)、音符 (`notes`) を NPU で行います。どれも初回にモデルを落として自分で変換します。選べるモデルは `hwnpu-audio list` で出ます。手元にないモデルを落とす前に、ダウンロードとディスクに要る量を出し、ターミナルなら続けるかを聞きます (`-y` で聞かずに進みます。ターミナルでない、スクリプトからの実行では出すだけです)。コマンドはアプリ向けのライブラリ `ai` のデモです ([docs/app-api.md](docs/app-api.md)。音楽、効果音、音高、音符は `ai/sound`、読み上げと書き起こしは `ai/speech`)。動かす前に足りないものだけを準備し、コンパイルしたプログラムは hwnpu の利用者のキャッシュに置きます (`--cache` はありません)。モデルの作り方や動かし方を変えるフラグ (`--format`、`--text-format`、`--dit-format`、`--cpu`、`--device`、`--threads`) は、元のモデルとは別に準備する、そのモデルだけのモデルになります。
+`hwnpu-audio` は、音楽と効果音の生成 (`generate`)、読み上げ (`tts`)、書き起こし (`transcribe`)、音高 (`pitch`)、音符 (`notes`) を NPU で行います。どれも初回にモデルを落として自分で変換します。選べるモデルは `hwnpu-audio models` で出ます。手元にないモデルを落とす前に、ダウンロードとディスクに要る量を出し、ターミナルなら続けるかを聞きます (`-y` で聞かずに進みます。ターミナルでない、スクリプトからの実行では出すだけです)。コマンドはアプリ向けのライブラリ `ai` のデモです ([docs/app-api.md](docs/app-api.md)。音楽、効果音、音高、音符は `ai/sound`、読み上げと書き起こしは `ai/speech`)。動かす前に足りないものだけを準備し、コンパイルしたプログラムは hwnpu の利用者のキャッシュに置きます (`--cache` はありません)。モデルの作り方や動かし方を変えるフラグ (`--format`、`--text-format`、`--dit-format`、`--cpu`、`--device`、`--threads`) は、元のモデルとは別に準備する、そのモデルだけのモデルになります。
 
 Mac では Core AI を通して Neural Engine で動かすだけなので、macOS 27 が要ります (macOS 26 以前では、そう書いたエラーで止まります)。モデルは Core AI 向け (モデルのディレクトリの書き出し `NAME.coreai` に `.aimodel`、hwnpu-chat や hwnpu-image と同じ) に変換し、コンパイルした結果は Core AI が自分のキャッシュに持つので、2 回目からの読み込みは 0.1 秒です ([docs/design/audio-models.ja.md](docs/design/audio-models.ja.md))。`--cpu` は確かめ用に、Core ML の書き出しを CPU のインタプリタで動かします。
 

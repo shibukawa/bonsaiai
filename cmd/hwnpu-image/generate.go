@@ -251,7 +251,7 @@ func imageUse[T io.Closer](cat *ai.Catalog, u ai.Use[T]) (ai.Use[T], []ai.Defini
 		fmt.Fprintf(os.Stderr, "no image model %q; the image models of the definitions:\n\n", e.Name)
 		listModels(os.Stderr, cat, catalog.KindImage)
 		fmt.Fprintln(os.Stderr)
-		return u, nil, fmt.Errorf("no image model, family or use %q (hwnpu-image list shows them)", e.Name)
+		return u, nil, fmt.Errorf("no image model, family or use %q (hwnpu-image models shows them)", e.Name)
 	}
 	if err != nil {
 		return u, nil, err

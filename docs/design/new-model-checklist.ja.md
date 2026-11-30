@@ -425,7 +425,7 @@ KL だけで決めない。用途での答えを bf16 / fp16 と並べる:
 | 欄 | 何 | どう測る | 落とし穴 |
 |---|---|---|---|
 | `bytes` | ダウンロード | 取るファイルの HF の `lfs.size` の和。AMD の NPU で、準備がチェックポイントでなく取得元の書き出しを取るものは、取得元に置かれた書き出しの大きさを NPU の種類ごとの表に (`{amd: 12.50e9, apple: 1.6e10}`)。エントリが圧縮されていれば (`files.tar.zst`) `entry.json` の `pack.size`、そうでなければ `files` の和 (`hwnpu-dev sources ls` が出すのは展開後の大きさ) | GB は 10⁹。`du -h` は GiB を出す。ディスクの上の書き出しはダウンロードの量ではない: 圧縮されたものはもっと小さい (FLUX.2 klein はディスクで 16.0 GB、圧縮で 12.5 GB)。ファイルのまま置かれた画像の書き出しは、大きさごとのプログラムが重みごと入り、チェックポイントの数倍になる (DA3MONO-LARGE は 1.4 GB に対して 6.59 GB)。表にない種類は一番大きい値になる |
-| `disk` | 動かすのにディスクに残る量 | 展開した変換結果と表の和を NPU の種類ごとに (`{amd: 2.28e9}`)。エントリの `files` の和。`hwnpu-dev models hf sizes --write models.yaml` が取得元から書く (AMD はそのモデル自身の書き出しで、変種のものではない。Core AI はモデルの版のエントリだけなので、Mac で一度動かしたあと) | チェックポイント (変換するときだけ読む) と、Mac で Core AI が作るコンパイル結果 (hwnpu のキャッシュの外) は入れない。表にない種類は不明 (`hwnpu-chat list` で `-`) で、一番大きい値にはならない。準備のあいだは `bytes` と `disk` を同時に使う |
+| `disk` | 動かすのにディスクに残る量 | 展開した変換結果と表の和を NPU の種類ごとに (`{amd: 2.28e9}`)。エントリの `files` の和。`hwnpu-dev models hf sizes --write models.yaml` が取得元から書く (AMD はそのモデル自身の書き出しで、変種のものではない。Core AI はモデルの版のエントリだけなので、Mac で一度動かしたあと) | チェックポイント (変換するときだけ読む) と、Mac で Core AI が作るコンパイル結果 (hwnpu のキャッシュの外) は入れない。表にない種類は不明 (`hwnpu-chat models` で `-`) で、一番大きい値にはならない。準備のあいだは `bytes` と `disk` を同時に使う |
 | `memory` | 動いている間の最大 | 1 回の実行の全体を 0.1 秒ごとに (`tools/memwatch`。AMD は accel の割り付け + RSS) | 読み込みの直後でなく実行の最大 (文の段、VAE) |
 | `machine` | ファミリーがそのモデルを勧める最小の機械のメモリ | `memory` + OS とアプリの余裕 | 同じ大きさのモデルは揃える |
 | `file` | 1 つのリポジトリに何本もあるときのチェックポイントのファイル | ファイルの一覧 | テンソルの名前の頭が違うことがある |
@@ -436,7 +436,7 @@ Apple の画像モデルの Core AI の `bytes` には、いちばん大きい�
 - **受け入れの要るライセンス** (`license: {id, url, terms, accept: true}`): 端末で 1 回聞き、`~/.config/hwnpu/licenses.json` に残す。端末がなければ `--accept-license` / `HWNPU_ACCEPT_LICENSE`
 - **NPU で違う値**: 会社ごとの表 (`memory: {amd: 3.5, apple: 4.1}`)。チップの名前も書ける (`M1: 1.7`)。表にない会社は最大の値
 - **用途はファミリーと同じくメモリで選ぶ**: 用途の `picks` にファミリーと同じ段を
-- **確かめる**: `HWNPU_MEMORY=8`、`16`、`24` で `hwnpu-image list` / `hwnpu-chat list`。各 NPU で大きさ、メモリ、RUNS FROM が正しい
+- **確かめる**: `HWNPU_MEMORY=8`、`16`、`24` で `hwnpu-image models` / `hwnpu-chat models`。各 NPU で大きさ、メモリ、RUNS FROM が正しい
 
 測る台本の例 (AMD):
 

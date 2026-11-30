@@ -41,7 +41,7 @@ func store(models string) ai.Store {
 // of none is an error after the models of the role's kind are listed.
 func useFor[T io.Closer](st ai.Store, cat *ai.Catalog, u ai.Use[T]) (ai.Use[T], []ai.Definition, error) {
 	return aiensure.ResolveUse(cat, u, aiensure.ResolveOptions{
-		ListCommand: "hwnpu-chat list",
+		ListCommand: "hwnpu-chat models",
 		List: func(w io.Writer, kind string) error {
 			return chatcmd.List(context.Background(), st, w, chatcmd.ListRequest{Kinds: []string{kind}})
 		},

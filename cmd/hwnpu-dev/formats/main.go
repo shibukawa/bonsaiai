@@ -68,7 +68,7 @@ type result struct {
 }
 
 func Main() {
-	use := flag.String("use", "LFM3-1.7B", "the chat model: a name that hwnpu-chat list shows, or a Hugging Face repository OWNER/NAME")
+	use := flag.String("use", "LFM3-1.7B", "the chat model: a name that hwnpu-chat models shows, or a Hugging Face repository OWNER/NAME")
 	formats := flag.String("formats", "int8,int4-g128,int4", "weight formats to compare, comma separated")
 	ref := flag.String("ref", "fp16", "the reference format (\"none\": no reference, perplexity and time only)")
 	backend := flag.String("backend", "", "the NPU (as hwnpu-chat's --backend; default: HWNPU_BACKEND, else the NPU found)")

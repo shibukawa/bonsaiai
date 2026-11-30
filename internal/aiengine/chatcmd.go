@@ -66,7 +66,7 @@ func keepMemory(m chat.Model, gb int, log io.Writer) {
 }
 
 // showModels writes the models of the definitions hwnpu-chat runs (chat.List) and what the
-// features mean (hwnpu-chat list); amd: the export each runs from on AMD's NPU.
+// features mean (hwnpu-chat models); amd: the export each runs from on AMD's NPU.
 func showModels(w io.Writer, amd bool) {
 	if amd { // what runs: the export here, or the one the first run makes
 		chat.ListHave(w, "RUNS FROM", func(m chat.Model) string {

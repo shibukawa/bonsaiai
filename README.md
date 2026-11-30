@@ -19,7 +19,7 @@ Commands, written in Go without cgo, that run the NPU built into the CPU (a Go l
 
 ```bash
 go run ./cmd/hwnpu-chat "What is the capital of Japan?"   # the first run downloads the model and converts it for the NPU
-go run ./cmd/hwnpu-chat list                               # the models, and which one this machine picks
+go run ./cmd/hwnpu-chat models                             # the models, and which one this machine picks
 go run ./cmd/hwnpu-dev report -o report.md                 # check that hwnpu runs this machine's NPU
 ```
 

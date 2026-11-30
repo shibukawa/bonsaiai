@@ -438,7 +438,7 @@ hwnpud に聞く。アプリが自分のプロセスでモデルを動かすの�
    自分のインターフェースで hwnpud に聞く: `internal/chatcmd` (一覧、使い方の選んだもの、`--memory` を残すこと、
    デバイスの確かめ、プロファイル)、`internal/imagewire` (一覧、書き出しの family、固定した書き出し、
    `hwnpu-image convert`。hwnpud のエンジンで動かし、ログを返す)、`npustatus.Host` (`status --wake` の
-   デバイス)、`cachecmd.ListHost` (`hwnpu-audio list`)。`internal/aihost` が実装し、エンジンの側は
+   デバイス)、`cachecmd.ListHost` (`hwnpu-audio models`)。`internal/aihost` が実装し、エンジンの側は
    `internal/aieng` のほかのインターフェース (`aieng.Chat`、`aieng.M`)。`ai/cli`、`ai/server/openai`、
    `internal/npustatus`、`internal/cachecmd` も軽い。`hwnpu-dev` はエンジンを持つ
 6. 済み: エンジンを読まずに `HWNPU_DAEMON=off` は `aieng.ErrNone` で、hwnpud を通すよう伝える。チェックアウトの

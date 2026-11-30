@@ -16,7 +16,7 @@ go run ./cmd/hwnpu-server --listen 127.0.0.1:8080 -m LFM3-1.7B,plamo-embedding-1
 
 | エンドポイント | |
 |---|---|
-| `GET /v1/models` | モデル (下記) の名前 (`LFM3-1.7B`、`plamo-embedding-1b`)、用途 `kind` (`chat` か `embedding`)、機能 `capabilities` (`hwnpu-chat list` にあるモデルのみ)、`available`、`loaded`、`status` (`loaded`、`loaded at its first request`、`not available: ` と理由)、`default`、読み込み済みのモデルは `context_length`、埋め込みモデルは `dimensions` も |
+| `GET /v1/models` | モデル (下記) の名前 (`LFM3-1.7B`、`plamo-embedding-1b`)、用途 `kind` (`chat` か `embedding`)、機能 `capabilities` (`hwnpu-chat models` にあるモデルのみ)、`available`、`loaded`、`status` (`loaded`、`loaded at its first request`、`not available: ` と理由)、`default`、読み込み済みのモデルは `context_length`、埋め込みモデルは `dimensions` も |
 | `POST /v1/chat/completions` | `stream` (SSE)、`tools` と `tool_calls`、`reasoning_content`、`max_tokens`、`temperature`、`top_p`、`top_k`、`repetition_penalty`、`seed`、`stop`、`stream_options.include_usage` |
 | `POST /v1/responses` | Responses API (Codex CLI、OpenAI Agents SDK): `input` (文字列か、項目の配列。`input_text`、`input_image`、`input_audio`、`output_text` のメッセージ、`function_call`、`function_call_output`、`reasoning`)、`instructions`、種類 `function` の `tools` (`web_search` などほかの種類は外してログに書く)、`tool_choice`、`stream` (応答のイベント)、`max_output_tokens`、`reasoning.effort`、`text.format`、`previous_response_id` と `store`、上のサンプリングのフィールド。出力は `reasoning` (考えた文を `reasoning_text` に)、`message`、呼び出しごとの `function_call` です。`GET /v1/responses/{id}` で残した応答を返します |
 | `POST /v1/completions` | 旧来の completions: モデルが `prompt` をそのまま続けます。チャットの形式にはせず (前に付くのはモデルの文頭のトークンだけ)、考えません。`max_tokens` (省くと OpenAI と同じく 16、`-1` でキャッシュが埋まるまで)、`stream`、`echo`、`stop` とサンプリングのフィールド。`suffix`、1 を超える `n` と `best_of`、`logprobs` は断ります |
@@ -52,7 +52,7 @@ curl -s localhost:8080/v1/chat/completions -H 'Content-Type: application/json' -
 | `--api-key-file FILE` | なし | 追加のキー。1 行に 1 つ (`#` で始まる行は注釈) |
 | `--no-api-key` | | 機械の外から届くアドレスでもキーなしで出す。届く人は誰でもモデルを動かせる |
 | `--cors ORIGINS` | なし | ブラウザから API を呼んでよいページのオリジン (`http://localhost:3000`)、または `*` |
-| `-m`、`--model NAME,...` | `LFM3-1.7B` | 起動時に読み込んで置いておくモデル (上のどの用途でも): 定義の名前 (`hwnpu-chat list`、`hwnpu-audio`、`hwnpu-image`)、用途やファミリー (`transcribe`、`speech`、`image`)、リポジトリ `OWNER/NAME`。先に準備しておきます (`hwnpu models prepare NAME`)。手元にないモデルはエラーです。ただしビルダー (`?writeback=true` の取得元のある機械、[CHAT.ja.md](CHAT.ja.md)) は準備します (端末なら確認し、`--yes-download` なら確認しない)。`-m ""` でなし |
+| `-m`、`--model NAME,...` | `LFM3-1.7B` | 起動時に読み込んで置いておくモデル (上のどの用途でも): 定義の名前 (`hwnpu-chat models`、`hwnpu-audio`、`hwnpu-image`)、用途やファミリー (`transcribe`、`speech`、`image`)、リポジトリ `OWNER/NAME`。先に準備しておきます (`hwnpu models prepare NAME`)。手元にないモデルはエラーです。ただしビルダー (`?writeback=true` の取得元のある機械、[CHAT.ja.md](CHAT.ja.md)) は準備します (端末なら確認し、`--yes-download` なら確認しない)。`-m ""` でなし |
 | `--default NAME,...` | `-m` の用途ごとの最初のもの、なければ用途の選ぶもの | 名前のない要求が行くモデル: 用途ごとに 1 つ |
 | `--others`、`--no-others` | 出す | 定義にあるこれらの用途のほかのモデルも一覧に出す |
 | `--unload-after DURATION` | `10m` | 要求で読み込んだモデルを、要求のないままこの時間たったら手放す (`0` で手放さない) |

@@ -9,7 +9,7 @@ LFM3-1.7B と PLaMo-Embedding-1B を Apple の Neural Engine だけで動かし�
 hwnpu-chat はサブコマンドで使い分けます。`chat` (省略したときのもの。`hwnpu-chat` だけなら端末で対話、`hwnpu-chat "..."` ならその質問に答えて終わる)、`agent` (7 節)、`search` (4 節)、`opencode` (6 節)、`acp` (8 節)、`list` です。使うモデルは `-m` (`--model`) に名前で指定します。選べるモデルの名前と用途は `list` で出ます。
 
 ```bash
-go run ./cmd/hwnpu-chat list
+go run ./cmd/hwnpu-chat models
 ```
 
 | 名前 | 用途 | 機能 | ターミナル | `hwnpu-server` のとき ([SERVER.ja.md](SERVER.ja.md)) |
@@ -34,8 +34,8 @@ go run ./cmd/hwnpu-chat list
 | `audio` | ユーザーのメッセージの音声 (`input_audio`、WAV) を読む。対話では `/audio FILE.wav` |
 
 - ターミナルで動かすのは `-m` に指定した 1 つのモデルです。チャットのモデルは `chat` と `agent`、埋め込みモデルは `search` で使います。`hwnpu-server` はいくつでも動かせ (例 `-m LFM3-1.7B,plamo-embedding-1b`)、ほかのモデルも一覧に出します ([SERVER.ja.md](SERVER.ja.md))
-- 用途かファミリーの名前を書くと、機械のメモリに合うモデルを [MODEL.ja.md](MODEL.ja.md) の表のとおりに選びます。`-m translate` は 8 GB の機械で PLaMo 3 Translate 0.8B、16 GB 以上で 8B です (M1 では 8B が遅すぎるので 2B)。`-m chat` は 8 GB で LFM3-1.7B、16 GB で Gemma 4 E2B、24 GB 以上で E4B です。Docker のイメージのようにタグで決めることもできます。タグはモデルの大きさ (`-m plamo3translate:2b`、`-m gemma4:e4b`、`-m chat:e4b`) か、機械のメモリ、つまり MODEL.ja.md の表の列 (`-m chat:24g` は 24 GB の機械で動かすもの、`-m plamo3translate:8g`) です。用途は `chat` (`code`、`agent`)、`vision`、`audio`、`translate`、`embedding` (`embed`、`search`) です。ファミリーとタグ、この機械でどれが選ばれるかは `hwnpu-chat list` に出ます。ダウンロードと変換は選ばれたモデルの分だけです。`HWNPU_MEMORY=24` で 24 GB の機械と同じに選びます。API のリクエストの `model` も同じ書き方ができます
-- モデル、用途、選ばれるモデルは、hwnpu に組み込まれた [models.yaml](models.yaml) から来ます。自分のファイル `~/.config/hwnpu/models.yaml` (Windows は `%LOCALAPPDATA%\hwnpu\models.yaml`。`HWNPU_MODELS` と `--models FILE` も) に差分だけを書くと、それに重ねて読みます。自分のモデル (`like:` で別のモデルの欄を引き継ぐ、`from: hf:OWNER/NAME@REVISION`)、用途の列 (`categories: translate: picks: [{machine: 8, model: ...}]`)、あるモデルが選ばれるところで別のモデルを動かすエイリアス (`aliases: plamo-3-translate-0.8b: my-distill`) が書けます。読んだファイルとエイリアスは `hwnpu-chat list` に出ます (docs/model-table.md)
+- 用途かファミリーの名前を書くと、機械のメモリに合うモデルを [MODEL.ja.md](MODEL.ja.md) の表のとおりに選びます。`-m translate` は 8 GB の機械で PLaMo 3 Translate 0.8B、16 GB 以上で 8B です (M1 では 8B が遅すぎるので 2B)。`-m chat` は 8 GB で LFM3-1.7B、16 GB で Gemma 4 E2B、24 GB 以上で E4B です。Docker のイメージのようにタグで決めることもできます。タグはモデルの大きさ (`-m plamo3translate:2b`、`-m gemma4:e4b`、`-m chat:e4b`) か、機械のメモリ、つまり MODEL.ja.md の表の列 (`-m chat:24g` は 24 GB の機械で動かすもの、`-m plamo3translate:8g`) です。用途は `chat` (`code`、`agent`)、`vision`、`audio`、`translate`、`embedding` (`embed`、`search`) です。ファミリーとタグ、この機械でどれが選ばれるかは `hwnpu-chat models` に出ます。ダウンロードと変換は選ばれたモデルの分だけです。`HWNPU_MEMORY=24` で 24 GB の機械と同じに選びます。API のリクエストの `model` も同じ書き方ができます
+- モデル、用途、選ばれるモデルは、hwnpu に組み込まれた [models.yaml](models.yaml) から来ます。自分のファイル `~/.config/hwnpu/models.yaml` (Windows は `%LOCALAPPDATA%\hwnpu\models.yaml`。`HWNPU_MODELS` と `--models FILE` も) に差分だけを書くと、それに重ねて読みます。自分のモデル (`like:` で別のモデルの欄を引き継ぐ、`from: hf:OWNER/NAME@REVISION`)、用途の列 (`categories: translate: picks: [{machine: 8, model: ...}]`)、あるモデルが選ばれるところで別のモデルを動かすエイリアス (`aliases: plamo-3-translate-0.8b: my-distill`) が書けます。読んだファイルとエイリアスは `hwnpu-chat models` に出ます (docs/model-table.md)
 - 取得元: Hugging Face より先に (または代わりに) 共有の場所からモデルを取れます。環境変数か `.env` (カレントディレクトリ、`~/.config/hwnpu/`、`/etc/hwnpu/`) に URL で書きます: `HWNPU_MODEL_SOURCE=file:///mnt/nas/hwnpu?writeback=true` (マウントしたフォルダ)、`HWNPU_MODEL_SOURCE_1=https://USER:PASSWORD@nas:5006/hwnpu` (WebDAV。読むだけならどの HTTP サーバーでも)、`HWNPU_MODEL_SOURCE_2=s3://models/hwnpu?endpoint=http://rustfs.lab:9000&profile=rustfs`。番号の順に探します。`?writeback=true` を付けると、手元で落としたものと変換したものをそこへ置き、次の機械はどちらも要りません。`HWNPU_MODEL_HUGGING_FACE=false` で Hugging Face に出ません。取得元には `original/OWNER/NAME/` (コミットとファイルの sha256 を書いた `hwnpu-lock.json` と一緒に) と `converted/` があり、`hwnpu-dev sources update` で Hugging Face の新しいコミットに移します (docs/cache-sharing-design.md 7 節)。`sha256: {config.json: ...}` を書くと、どこから取ってもそのファイルを確かめます
 - 名前の大文字と小文字は区別せず、一覧のリポジトリ名でも指定できます。一覧にない Hugging Face のリポジトリも `-m OWNER/NAME` で指定でき、hwnpu-chat が動かせる構造 (チャットは LFM3、埋め込みは PLaMo のエンコーダ) なら `config.json` から用途を判断します
 - 同意の要るリポジトリ (FLUX.1 [schnell] のように、Hugging Face のページで利用条件への同意を求めるもの): そのページで同意してから、端末で最初にダウンロードすると Hugging Face にサインインします。表示されるコードを https://hf.co/oauth/device に入れると、hwnpu に「同意済みの同意制リポジトリを読む」ことだけを許すか Hugging Face が尋ねます (ほかのことや非公開のリポジトリは許しません)。トークンはそのプロセスの中だけに持ち、保存しません。アカウントがまだ同意していなければそう表示するので、同意して Enter を押します。手持ちのトークンがあればそちらを使います: `HF_TOKEN`、または `hf auth login` が保存したもの (`~/.cache/huggingface/token`)。端末のないとき (`hwnpu-server`、スクリプト) は `HF_TOKEN` に read のトークンを入れます
@@ -75,9 +75,9 @@ go run ./cmd/hwnpu-chat -m translate "桜が満開です。"
   | `/exit` (`/quit`、`/bye`) | 終わります |
 
   `/model` は、新しいモデルの用意ができてから、読み込む前に今のモデルを手放します。2 つが同時にメモリに載ることはありません。手元にないモデルは、大きさを出して `Download it? [y/N]` と聞いてからダウンロードします。新しいモデルを読み込めなかったときは、前のモデルを読み込み直します。会話は新しいモデルで続きます。どちらかが翻訳のモデルのときと、新しいモデルが読めない画像や音声が会話にあるときは、会話を始め直します。コマンドラインのフラグ (`--context`、`--memory` など) は替えたモデルにも効きます。最初のモデルのために手で作ったファイル (`--package`、`--tokenizer` など) は効きません。コマンドの打ち間違い (`/modle`) は、そう伝えるだけでモデルには送りません。それ以外の行はメッセージです。パスで始まる行 (`/tmp is full`) もメッセージです
-- 起動のとき、手元にないモデルは、ダウンロードを始める前に大きさを出します (`gemma-4-E4B-it is not here yet: about 7.5 GB to download, 8.1 GB kept on the disk`。全部のモデルの大きさは `hwnpu-chat list` に出ます)。用意している間は、この 2 つが同時にディスクに載ります
+- 起動のとき、手元にないモデルは、ダウンロードを始める前に大きさを出します (`gemma-4-E4B-it is not here yet: about 7.5 GB to download, 8.1 GB kept on the disk`。全部のモデルの大きさは `hwnpu-chat models` に出ます)。用意している間は、この 2 つが同時にディスクに載ります
 - 入力はシェルのように編集できます: ↑ ↓ (Ctrl-P、Ctrl-N) で前に打ったものを出し (`~/Library/Caches/hwnpu/history/chat` に 1000 件まで残り、次の起動でも出せる)、← → と Home、End、Ctrl-A、Ctrl-E、Ctrl-K、Ctrl-U、Ctrl-W が使えます。日本語は 2 桁幅で扱います。貼り付けた複数行はそのまま 1 つの入力になり、改行は `⏎` と表示します。入力中の Ctrl-C は行を消し、空の行での Ctrl-C は終了です
-- AMD の NPU では、書き出しが手元になければ、ほかの NPU と同じく初回に用意します: チェックポイントを落とし、IRON で書き出します (`tools/amd/iron_export_lm.py`、書き出し方は model-recipes.yaml の `amd`)。行き先は `~/models/NAME.amd-npu2-q4`。IRON の環境 (INSTALL_AMD.ja.md の 2) が要り、`HWNPU_IRON_ENV` (仮想環境か、それを整えるスクリプト) か PATH の python3 で探します。なければ、何を入れればよいかを言って止まります。`hwnpu-chat list` の RUNS FROM の列に、モデルごとの書き出しが出ます
+- AMD の NPU では、書き出しが手元になければ、ほかの NPU と同じく初回に用意します: チェックポイントを落とし、IRON で書き出します (`tools/amd/iron_export_lm.py`、書き出し方は model-recipes.yaml の `amd`)。行き先は `~/models/NAME.amd-npu2-q4`。IRON の環境 (INSTALL_AMD.ja.md の 2) が要り、`HWNPU_IRON_ENV` (仮想環境か、それを整えるスクリプト) か PATH の python3 で探します。なければ、何を入れればよいかを言って止まります。`hwnpu-chat models` の RUNS FROM の列に、モデルごとの書き出しが出ます
 - 読み込みの表示や説明は灰色で出し、Neural Engine に全部載ったら `all on the NPU` を緑、載らなかったら `NOT all on the NPU` を赤で出します。端末でないときと `NO_COLOR` を設定したときは色を付けません (`hwnpu-chat agent` も同じ)。AMD の NPU でも書き出しの部分 (`decode`、`prompt`) ごとに `all on the NPU` と出し、ホストで動くステップ (Qwen3.6 のプロンプトの専門家) があれば `NOT all on the NPU` と出します
 - 答えは標準出力に、それ以外 (読み込み、考えた内容、統計) は標準エラー出力に出すので、`hwnpu-chat "..." > answer.txt` なら答えだけが残ります
 - 会話の 2 回目以降は、前回からの差分だけを読みます
@@ -137,7 +137,7 @@ curl -s localhost:8080/v1/chat/completions -H 'Content-Type: application/json' -
 
 | フラグ | 既定 | |
 |---|---|---|
-| `-m`、`--model NAME` | `LFM3-1.7B` (`search` は `embedding`) | 動かすモデル: `hwnpu-chat list` の名前、用途やファミリー (`translate`、`plamo3translate`、`plamo3translate:2b`)、リポジトリ `OWNER/NAME`、書き出したディレクトリ (`/`、`.`、`~` で始まるもの。AMD の NPU では `tools/amd/iron_export_lm.py` の書き出し)。`opencode` はカンマ区切りでいくつでも |
+| `-m`、`--model NAME` | `LFM3-1.7B` (`search` は `embedding`) | 動かすモデル: `hwnpu-chat models` の名前、用途やファミリー (`translate`、`plamo3translate`、`plamo3translate:2b`)、リポジトリ `OWNER/NAME`、書き出したディレクトリ (`/`、`.`、`~` で始まるもの。AMD の NPU では `tools/amd/iron_export_lm.py` の書き出し)。`opencode` はカンマ区切りでいくつでも |
 | `--listen ADDR` | 30000 番からの空きポート | `opencode`: 立てるサーバーのアドレス |
 | `--image FILE`、`--audio FILE.wav` | なし | 引数に質問を書いた `chat`: 一緒に送る画像か音声 |
 | `--think` | `true` | 答える前に考えさせる |

@@ -14,7 +14,7 @@
 //		app = ai.NewApp("interpreter", stt, tr, tts)
 //	)
 //
-// The names are models, families and uses of the definitions (models.yaml; hwnpu-chat list
+// The names are models, families and uses of the definitions (models.yaml; hwnpu-chat models
 // shows them). A use picks its model for the machine's memory; At and As set the app's own
 // line-up by memory, for models that run beside each other.
 //
