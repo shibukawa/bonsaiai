@@ -91,9 +91,9 @@ type Config struct {
 	ReadLines, ReadBytes, TailLines, TailBytes int
 	// Timeout is the default time a command may take. Default 60 seconds.
 	Timeout time.Duration
-	// Allow is asked before a tool that writes or runs anything (name and what it does); nil
-	// allows everything.
-	Allow func(tool, what string) bool
+	// Allow is asked before a tool that writes or runs anything runs, with the call; nil allows
+	// everything. ctx is the task's: it ends when the task is stopped.
+	Allow func(ctx context.Context, c Call) bool
 	// AllowList are patterns of commands that run without asking Allow, such as "go *" or
 	// "ls*" (see Allowed).
 	AllowList []string
@@ -104,6 +104,9 @@ type Config struct {
 	Unconfined bool
 	// Writable are more paths confined commands may write beneath (a package manager's cache).
 	Writable []string
+	// Extra are more tools, offered after those of Tools (an MCP server's): a Writes tool is
+	// asked about as the others are (Allow). Their names must not be those of Names.
+	Extra []*Tool
 	// Memory keeps notes between conversations (nil for none): the tools remember and forget
 	// are offered to write it, the newest notes that fit CoreChars are in the system prompt as
 	// it was when the conversation began, and the Found best of the others for a task's words
@@ -163,14 +166,29 @@ func (c *Config) defaults() error {
 	return nil
 }
 
+// Call is a call of a tool as Events and Config.Allow see it.
+type Call struct {
+	// ID tells the session's calls apart: call_1, call_2, ... (the model's own IDs repeat).
+	ID string
+	// Name is the tool's, What what the call does in a few words (the command, the path).
+	Name, What string
+	// Args are the arguments the model wrote.
+	Args map[string]any
+	// Path is the absolute path of the file the call reads or changes ("" for none).
+	Path string
+	// Writes says that the tool changes files or runs commands (Tool.Writes).
+	Writes bool
+}
+
 // Events are called as a task runs (any may be nil).
 type Events struct {
 	// Delta gets what the answer adds to its reasoning and its content, as it is generated.
 	Delta func(reasoning, content string)
-	// Call is called before a tool runs, with its name and what it does.
-	Call func(name, what string)
-	// Result is called after a tool ran, with what the model is told.
-	Result func(name, result string)
+	// Call is called before a tool runs (and before Config.Allow is asked).
+	Call func(c Call)
+	// Result is called after the call, with what it did (Outcome.Text is what the model is
+	// told); a call that Config.Allow refused has Failed set.
+	Result func(c Call, o Outcome)
 	// Done is called after each answer of the model, with its stats.
 	Done func(a text.Answer)
 	// Note is called when the agent steps in, such as cutting the thinking.
@@ -215,6 +233,7 @@ type Session struct {
 	seen   map[string]bool // files read (or written) in this conversation, by absolute path
 	start  time.Time
 	n      int // requests, for Dump
+	calls  int // tool calls run, for Call.ID
 }
 
 // New makes a session of the model with the config.
@@ -495,24 +514,28 @@ func (s *Session) call(ctx context.Context, tc text.ToolCall, ev Events) string 
 		}
 		return fmt.Sprintf("There is no tool %q. The tools are %s.", tc.Name, strings.Join(names, ", "))
 	}
-	what := t.Describe(args)
+	s.calls++
+	c := Call{ID: fmt.Sprintf("call_%d", s.calls), Name: t.Name, What: t.Describe(args), Args: args, Writes: t.Writes}
+	if p := str(args, "path"); p != "" {
+		c.Path = s.cfg.resolve(p, t.Name == "write")
+	}
 	if ev.Call != nil {
-		ev.Call(t.Name, what)
+		ev.Call(c)
 	}
 	ask := t.Writes && s.cfg.Allow != nil
-	if t.Name == "bash" && Allowed(what, s.cfg.AllowList) {
+	if t.Name == "bash" && Allowed(c.What, s.cfg.AllowList) {
 		ask = false
 	}
-	var out string
-	if ask && !s.cfg.Allow(t.Name, what) {
-		out = "Not allowed by the user."
+	var out Outcome
+	if ask && !s.cfg.Allow(ctx, c) {
+		out = failed("Not allowed by the user.")
 	} else {
 		out = t.Run(ctx, args)
 	}
 	if ev.Result != nil {
-		ev.Result(t.Name, out)
+		ev.Result(c, out)
 	}
-	return out
+	return out.Text
 }
 
 // fit folds old tool results until the conversation leaves Reserve tokens of the context for

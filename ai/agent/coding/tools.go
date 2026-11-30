@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -37,9 +38,34 @@ type Tool struct {
 	Writes bool
 	// Describe says what a call does in a few words (the command, the path), for the screen.
 	Describe func(args map[string]any) string
-	// Run does the call and returns what the model is told, also when it failed.
-	Run func(ctx context.Context, args map[string]any) string
+	// Run does the call and returns what it did, also when it failed.
+	Run func(ctx context.Context, args map[string]any) Outcome
 }
+
+// Outcome is what a call did.
+type Outcome struct {
+	// Text is what the model is told.
+	Text string
+	// Failed says that the call did not do what it was asked: its arguments were wrong, the file
+	// was not there, the command exited with an error or was killed, or it was not run.
+	Failed bool
+	// Change is the file that a call of edit or write changed (nil for none).
+	Change *Change
+}
+
+// Change is a file's content before and after a call changed it.
+type Change struct {
+	// Path is the file's absolute path.
+	Path string
+	// Old is its content before ("" when Created), New after.
+	Old, New string
+	// Created says that the file was not there before.
+	Created bool
+}
+
+// done and failed are the outcomes of a call that did what it was asked and of one that did not.
+func done(text string) Outcome   { return Outcome{Text: text} }
+func failed(text string) Outcome { return Outcome{Text: text, Failed: true} }
 
 // buildTools builds the tools named in the config, in the order of Names.
 func (s *Session) buildTools() ([]*Tool, error) {
@@ -68,6 +94,15 @@ func (s *Session) buildTools() ([]*Tool, error) {
 	if s.cfg.Memory != nil {
 		out = append(out, s.tool("remember"), s.tool("forget"))
 	}
+	for _, t := range s.cfg.Extra {
+		if slices.ContainsFunc(out, func(u *Tool) bool { return u.Name == t.Name }) {
+			return nil, fmt.Errorf("coding: a tool %q is offered twice", t.Name)
+		}
+		if t.Describe == nil {
+			t.Describe = func(map[string]any) string { return "" }
+		}
+		out = append(out, t)
+	}
 	return out, nil
 }
 
@@ -91,7 +126,7 @@ func (s *Session) tool(name string) *Tool {
 				}
 				return s
 			},
-			Run: func(ctx context.Context, args map[string]any) string { return s.read(args) },
+			Run: func(ctx context.Context, args map[string]any) Outcome { return s.read(args) },
 		}
 	case "edit":
 		return &Tool{
@@ -105,7 +140,7 @@ func (s *Session) tool(name string) *Tool {
   "new": {"type": "string", "description": "Text that replaces it"}},
   "required": ["path", "old", "new"]}}`),
 			Describe: func(args map[string]any) string { return str(args, "path") },
-			Run:      func(ctx context.Context, args map[string]any) string { return s.edit(args) },
+			Run:      func(ctx context.Context, args map[string]any) Outcome { return s.edit(args) },
 		}
 	case "write":
 		return &Tool{
@@ -118,7 +153,7 @@ func (s *Session) tool(name string) *Tool {
   "content": {"type": "string", "description": "The whole content of the file"}},
   "required": ["path", "content"]}}`),
 			Describe: func(args map[string]any) string { return str(args, "path") },
-			Run:      func(ctx context.Context, args map[string]any) string { return s.write(args) },
+			Run:      func(ctx context.Context, args map[string]any) Outcome { return s.write(args) },
 		}
 	case "bash":
 		return &Tool{
@@ -131,7 +166,7 @@ func (s *Session) tool(name string) *Tool {
   "timeout": {"type": "integer", "description": "Seconds before the command is killed (default %d)"}},
   "required": ["command"]}}`, c.TailLines, int(c.Timeout.Seconds()))),
 			Describe: func(args map[string]any) string { return str(args, "command") },
-			Run:      func(ctx context.Context, args map[string]any) string { return c.bash(ctx, args) },
+			Run:      func(ctx context.Context, args map[string]any) Outcome { return c.bash(ctx, args) },
 		}
 	case "search":
 		return &Tool{
@@ -142,7 +177,7 @@ func (s *Session) tool(name string) *Tool {
   "query": {"type": "string", "description": "The search query: the names and words of the things asked about"}},
   "required": ["query"]}}`, c.Search.About())),
 			Describe: func(args map[string]any) string { return str(args, "query") },
-			Run:      func(ctx context.Context, args map[string]any) string { return c.search(ctx, args) },
+			Run:      func(ctx context.Context, args map[string]any) Outcome { return c.search(ctx, args) },
 		}
 	case "fetch":
 		return &Tool{
@@ -153,7 +188,7 @@ func (s *Session) tool(name string) *Tool {
   "url": {"type": "string", "description": "The URL of the page, from a search result"}},
   "required": ["url"]}}`, c.FetchChars)),
 			Describe: func(args map[string]any) string { return str(args, "url") },
-			Run:      func(ctx context.Context, args map[string]any) string { return c.fetch(ctx, args) },
+			Run:      func(ctx context.Context, args map[string]any) Outcome { return c.fetch(ctx, args) },
 		}
 	case "remember":
 		return &Tool{
@@ -161,8 +196,8 @@ func (s *Session) tool(name string) *Tool {
 			Rule:     memory.RememberRule,
 			Decl:     text.Tool{Name: "remember", Description: memory.RememberDescription, Parameters: json.RawMessage(memory.RememberParameters)},
 			Describe: func(args map[string]any) string { return str(args, "note") },
-			Run: func(ctx context.Context, args map[string]any) string {
-				return memory.Remember(ctx, s.cfg.Memory, str(args, "note"))
+			Run: func(ctx context.Context, args map[string]any) Outcome {
+				return done(memory.Remember(ctx, s.cfg.Memory, str(args, "note")))
 			},
 		}
 	case "forget":
@@ -171,8 +206,8 @@ func (s *Session) tool(name string) *Tool {
 			Rule:     memory.ForgetRule,
 			Decl:     text.Tool{Name: "forget", Description: memory.ForgetDescription, Parameters: json.RawMessage(memory.ForgetParameters)},
 			Describe: func(args map[string]any) string { return fmt.Sprint(intArg(args, "id", 0)) },
-			Run: func(ctx context.Context, args map[string]any) string {
-				return memory.Forget(ctx, s.cfg.Memory, intArg(args, "id", 0))
+			Run: func(ctx context.Context, args map[string]any) Outcome {
+				return done(memory.Forget(ctx, s.cfg.Memory, intArg(args, "id", 0)))
 			},
 		}
 	}
@@ -245,32 +280,32 @@ func (c *Config) inside(abs string) bool {
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
-func (s *Session) read(args map[string]any) string {
+func (s *Session) read(args map[string]any) Outcome {
 	c := &s.cfg
 	path := str(args, "path")
 	if path == "" {
-		return "path is required."
+		return failed("path is required.")
 	}
 	abs := c.resolve(path, false)
 	info, err := os.Stat(abs)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
-		return c.missing(path)
+		return failed(c.missing(path))
 	case err != nil:
-		return err.Error()
+		return failed(err.Error())
 	case info.IsDir():
-		return fmt.Sprintf("%s is a directory; list it with bash (ls).", path)
+		return failed(fmt.Sprintf("%s is a directory; list it with bash (ls).", path))
 	}
 	data, err := os.ReadFile(abs)
 	if err != nil {
-		return err.Error()
+		return failed(err.Error())
 	}
 	s.seen[abs] = true
 	if bytes.IndexByte(data[:min(len(data), 8192)], 0) >= 0 {
-		return fmt.Sprintf("%s is a binary file.", path)
+		return failed(fmt.Sprintf("%s is a binary file.", path))
 	}
 	if len(data) == 0 {
-		return "(empty file)"
+		return done("(empty file)")
 	}
 	lines := strings.SplitAfter(string(data), "\n")
 	if lines[len(lines)-1] == "" {
@@ -282,7 +317,7 @@ func (s *Session) read(args map[string]any) string {
 		limit = c.ReadLines
 	}
 	if offset > len(lines) {
-		return fmt.Sprintf("%s has %d lines; offset %d is past the end.", path, len(lines), offset)
+		return failed(fmt.Sprintf("%s has %d lines; offset %d is past the end.", path, len(lines), offset))
 	}
 	end, size := offset-1, 0
 	for end < len(lines) && end-(offset-1) < limit {
@@ -301,62 +336,63 @@ func (s *Session) read(args map[string]any) string {
 	case offset > 1:
 		out += fmt.Sprintf("\n[Lines %d-%d of %d.]", offset, end, len(lines))
 	}
-	return out
+	return done(out)
 }
 
-func (s *Session) write(args map[string]any) string {
+func (s *Session) write(args map[string]any) Outcome {
 	c := &s.cfg
 	path, content := str(args, "path"), str(args, "content")
 	if path == "" {
-		return "path is required."
+		return failed("path is required.")
 	}
 	abs := c.resolve(path, true)
 	if !c.inside(abs) {
-		return outside(path)
+		return failed(outside(path))
 	}
 	if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
-		return err.Error()
+		return failed(err.Error())
 	}
-	_, err := os.Stat(abs)
+	old, err := os.ReadFile(abs)
 	existed := err == nil
 	if existed && !s.seen[abs] {
-		return fmt.Sprintf("%s exists and you have not read it. Use edit to change it, or read it first.", path)
+		return failed(fmt.Sprintf("%s exists and you have not read it. Use edit to change it, or read it first.", path))
 	}
 	if err := os.WriteFile(abs, []byte(content), 0o644); err != nil {
-		return err.Error()
+		return failed(err.Error())
 	}
 	s.seen[abs] = true
+	change := &Change{Path: abs, Old: string(old), New: content, Created: !existed}
 	if existed {
-		return fmt.Sprintf("Replaced %s (%d bytes).", path, len(content))
+		return Outcome{Text: fmt.Sprintf("Replaced %s (%d bytes).", path, len(content)), Change: change}
 	}
-	return fmt.Sprintf("Wrote %s (%d bytes).", path, len(content))
+	return Outcome{Text: fmt.Sprintf("Wrote %s (%d bytes).", path, len(content)), Change: change}
 }
 
-func (s *Session) edit(args map[string]any) string {
+func (s *Session) edit(args map[string]any) Outcome {
 	c := &s.cfg
 	path, old, new := str(args, "path"), str(args, "old"), str(args, "new")
 	switch {
 	case path == "":
-		return "path is required."
+		return failed("path is required.")
 	case old == "":
-		return "old is empty: copy the text to replace from the file."
+		return failed("old is empty: copy the text to replace from the file.")
 	}
 	abs := c.resolve(path, false)
 	if !c.inside(abs) {
-		return outside(path)
+		return failed(outside(path))
 	}
 	info, err := os.Stat(abs)
 	if errors.Is(err, os.ErrNotExist) {
-		return c.missing(path) + " Use write to create a file."
+		return failed(c.missing(path) + " Use write to create a file.")
 	} else if err != nil {
-		return err.Error()
+		return failed(err.Error())
 	}
 	if !s.seen[abs] {
-		return fmt.Sprintf("Read %s before editing it.", path)
+		return failed(fmt.Sprintf("Read %s before editing it.", path))
 	}
 	data, err := os.ReadFile(abs)
 	if err != nil {
-		return err.Error()
+		return failed(err.Error())
 	}
 	text := string(data)
 	n := strings.Count(text, old)
@@ -368,22 +404,23 @@ func (s *Session) edit(args map[string]any) string {
 	}
 	switch {
 	case n == 0:
-		return fmt.Sprintf("old was not found in %s. Read the file and copy the text exactly, with its indentation.", path)
+		return failed(fmt.Sprintf("old was not found in %s. Read the file and copy the text exactly, with its indentation.", path))
 	case n > 1:
-		return fmt.Sprintf("old occurs %d times in %s. Include more of the lines around it so that it occurs once.", n, path)
+		return failed(fmt.Sprintf("old occurs %d times in %s. Include more of the lines around it so that it occurs once.", n, path))
 	}
 	i := strings.Index(text, old)
 	line := 1 + strings.Count(text[:i], "\n")
-	if err := os.WriteFile(abs, []byte(text[:i]+new+text[i+len(old):]), info.Mode().Perm()); err != nil {
-		return err.Error()
+	after := text[:i] + new + text[i+len(old):]
+	if err := os.WriteFile(abs, []byte(after), info.Mode().Perm()); err != nil {
+		return failed(err.Error())
 	}
-	return fmt.Sprintf("Edited %s at line %d.", path, line)
+	return Outcome{Text: fmt.Sprintf("Edited %s at line %d.", path, line), Change: &Change{Path: abs, Old: text, New: after}}
 }
 
-func (c *Config) bash(ctx context.Context, args map[string]any) string {
+func (c *Config) bash(ctx context.Context, args map[string]any) Outcome {
 	command := str(args, "command")
 	if strings.TrimSpace(command) == "" {
-		return "command is required."
+		return failed("command is required.")
 	}
 	if m := cdRe.FindStringSubmatch(command); m != nil {
 		// a small model writes cd /tmp && go run main.go for a directory it has not seen
@@ -392,12 +429,12 @@ func (c *Config) bash(ctx context.Context, args map[string]any) string {
 			dir = home + dir[1:]
 		}
 		if abs := c.resolve(dir, false); !c.inside(abs) {
-			return fmt.Sprintf("Commands run in the current directory, where the files are; do not cd to %s. Run: %s", m[2], strings.TrimSpace(command[len(m[0]):]))
+			return failed(fmt.Sprintf("Commands run in the current directory, where the files are; do not cd to %s. Run: %s", m[2], strings.TrimSpace(command[len(m[0]):])))
 		}
 	}
 	if !c.Unconfined {
 		if why := c.outsideChange(command, !Sandboxed()); why != "" {
-			return why
+			return failed(why)
 		}
 	}
 	timeout := c.Timeout
@@ -437,7 +474,7 @@ func (c *Config) bash(ctx context.Context, args map[string]any) string {
 	case err != nil:
 		out += fmt.Sprintf("\n[%v]", err)
 	}
-	return out
+	return Outcome{Text: out, Failed: err != nil}
 }
 
 // missing says that a file does not exist, and what the working directory holds.
@@ -524,35 +561,35 @@ func tail(s string, maxLines, maxBytes int) (string, int) {
 }
 
 // search runs the search tool: the results formatted for the model, or what went wrong.
-func (c *Config) search(ctx context.Context, args map[string]any) string {
+func (c *Config) search(ctx context.Context, args map[string]any) Outcome {
 	query := strings.Join(strings.Fields(str(args, "query")), " ")
 	if query == "" {
-		return "query is required."
+		return failed("query is required.")
 	}
 	results, err := c.Search.Search(ctx, query, c.Results)
 	switch {
 	case err != nil:
-		return "The search failed: " + err.Error()
+		return failed("The search failed: " + err.Error())
 	case len(results) == 0:
-		return fmt.Sprintf("No results for %q. Try other words: the name of the thing asked about.", query)
+		return done(fmt.Sprintf("No results for %q. Try other words: the name of the thing asked about.", query))
 	}
-	return Format(results)
+	return done(Format(results))
 }
 
 // fetch runs the fetch tool: the page as text, or what went wrong.
-func (c *Config) fetch(ctx context.Context, args map[string]any) string {
+func (c *Config) fetch(ctx context.Context, args map[string]any) Outcome {
 	u := strings.TrimSpace(str(args, "url"))
 	if u == "" {
-		return "url is required."
+		return failed("url is required.")
 	}
 	if !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
-		return "url must begin with http:// or https://: copy it from a search result."
+		return failed("url must begin with http:// or https://: copy it from a search result.")
 	}
 	text, err := Fetch(ctx, nil, u, c.FetchChars)
 	if err != nil {
-		return "The page could not be read: " + err.Error()
+		return failed("The page could not be read: " + err.Error())
 	}
-	return text
+	return done(text)
 }
 
 // runConfined runs a command where it may write beneath the working directory, a TMPDIR of its
