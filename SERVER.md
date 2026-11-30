@@ -47,7 +47,11 @@ curl -s localhost:8080/v1/chat/completions -H 'Content-Type: application/json' -
 
 | Option | Default | |
 |---|---|---|
-| `--listen ADDR` | `127.0.0.1:8080` | the address to serve at |
+| `--listen ADDR` | `127.0.0.1:8080` | the address to serve at. One other than the machine's own (`127.0.0.1`, `localhost`, `::1`; `:8080` and `0.0.0.0` are every address) is refused without `--api-key`, or `--no-api-key` |
+| `--api-key KEY,...` | none (`HWNPU_SERVER_API_KEY`) | API keys a request must carry one of: `Authorization: Bearer KEY`, as OpenAI's clients send their key (their `OPENAI_API_KEY`), or `x-api-key` / `api-key`; without one a request answers 401 (`invalid_api_key`). `/health`, a browser's CORS preflight and the pictures' URLs (random names) need none |
+| `--api-key-file FILE` | none | more keys, one a line (`#` for a comment) |
+| `--no-api-key` | | serve at another address without a key: anyone who reaches it runs the models |
+| `--cors ORIGINS` | none | the origins of the web pages that may call the API from a browser (`http://localhost:3000`), or `*` |
 | `-m`, `--model NAME,...` | `LFM3-1.7B` | the models loaded at the start and kept, of any kind above: names of the definitions (`hwnpu-chat list`, `hwnpu-audio`, `hwnpu-image`), uses or families (`transcribe`, `speech`, `image`), or repositories `OWNER/NAME`. They are made ready first when they are not here (asked on a terminal; `--yes-download` does not ask). Empty (`-m ""`) for none |
 | `--default NAME,...` | the first of each kind of `-m`, else the kind's use | the models a request that names none goes to: one of each kind |
 | `--others`, `--no-others` | on | list the other models of the definitions of these kinds |

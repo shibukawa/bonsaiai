@@ -47,7 +47,11 @@ curl -s localhost:8080/v1/chat/completions -H 'Content-Type: application/json' -
 
 | オプション | 既定 | |
 |---|---|---|
-| `--listen ADDR` | `127.0.0.1:8080` | 待ち受けるアドレス |
+| `--listen ADDR` | `127.0.0.1:8080` | 待ち受けるアドレス。この機械の外から届くアドレス (`127.0.0.1`、`localhost`、`::1` 以外。`:8080` や `0.0.0.0` はすべてのアドレス) は `--api-key` がないと断る (`--no-api-key` で許す) |
+| `--api-key KEY,...` | なし (`HWNPU_SERVER_API_KEY`) | 要求が持つべき API キー (どれか 1 つ)。OpenAI のクライアントがキー (`OPENAI_API_KEY`) を送る形の `Authorization: Bearer KEY`、または `x-api-key` / `api-key`。ない要求は 401 (`invalid_api_key`)。`/health`、ブラウザの CORS の事前確認、画像の URL (名前はランダム) はキーなしで通す |
+| `--api-key-file FILE` | なし | 追加のキー。1 行に 1 つ (`#` で始まる行は注釈) |
+| `--no-api-key` | | 機械の外から届くアドレスでもキーなしで出す。届く人は誰でもモデルを動かせる |
+| `--cors ORIGINS` | なし | ブラウザから API を呼んでよいページのオリジン (`http://localhost:3000`)、または `*` |
 | `-m`、`--model NAME,...` | `LFM3-1.7B` | 起動時に読み込んで置いておくモデル (上のどの用途でも): 定義の名前 (`hwnpu-chat list`、`hwnpu-audio`、`hwnpu-image`)、用途やファミリー (`transcribe`、`speech`、`image`)、リポジトリ `OWNER/NAME`。手元になければ先に準備します (端末なら確認し、`--yes-download` なら確認しない)。`-m ""` でなし |
 | `--default NAME,...` | `-m` の用途ごとの最初のもの、なければ用途の選ぶもの | 名前のない要求が行くモデル: 用途ごとに 1 つ |
 | `--others`、`--no-others` | 出す | 定義にあるこれらの用途のほかのモデルも一覧に出す |

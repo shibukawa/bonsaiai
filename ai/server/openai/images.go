@@ -16,7 +16,9 @@ package openai
 
 import (
 	"bytes"
+	"crypto/rand"
 	"encoding/base64"
+	"encoding/hex"
 	"fmt"
 	"image"
 	"image/jpeg"
@@ -234,7 +236,7 @@ func (s *Server) draw(w http.ResponseWriter, r *http.Request, req imageRequest, 
 			d["seed"] = p.Seeds[i]
 		}
 		if rf == "url" {
-			name := fmt.Sprintf("%s-%d.%s", id, i, map[string]string{"png": "png", "jpeg": "jpg"}[out])
+			name := randomName() + "." + map[string]string{"png": "png", "jpeg": "jpg"}[out]
 			s.images.put(name, buf.Bytes())
 			d["url"] = baseURL(r) + "/v1/images/files/" + name
 		} else {
@@ -244,6 +246,14 @@ func (s *Server) draw(w http.ResponseWriter, r *http.Request, req imageRequest, 
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"created": time.Now().Unix(), "data": data,
 		"size": fmt.Sprintf("%dx%d", p.Size.X, p.Size.Y), "output_format": out})
+}
+
+// randomName is a picture's name at its URL: random, so that the URL alone is what lets one see
+// it (it is served without an API key, Open).
+func randomName() string {
+	b := make([]byte, 16)
+	rand.Read(b)
+	return "img-" + hex.EncodeToString(b)
 }
 
 // baseURL is the server's address as the request reached it.
