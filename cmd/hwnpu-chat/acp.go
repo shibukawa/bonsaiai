@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"os"
+	"path/filepath"
 
 	"github.com/shibukawa/hwnpu/ai"
 	"github.com/shibukawa/hwnpu/ai/agent/coding"
@@ -10,6 +11,7 @@ import (
 	"github.com/shibukawa/hwnpu/ai/server/acp"
 	"github.com/shibukawa/hwnpu/ai/text"
 	"github.com/shibukawa/hwnpu/internal/console"
+	"github.com/shibukawa/hwnpu/internal/envfile"
 )
 
 // AcpCmd is "hwnpu-chat acp": the coding agent of AgentCmd for an editor, with the Agent Client
@@ -22,10 +24,14 @@ import (
 // tools of the MCP servers it passes (stdio; ai/agent/mcp), all on one chat model, loaded while
 // the editor starts: the first session waits for it, and a model that is not here is downloaded
 // without asking (what it takes is logged). Before a command or a change to a file the editor
-// asks, unless --yes or the command matches --allow. What goes on is logged on standard error,
-// which the editor keeps; anything else printed goes there too, so that standard output holds
-// the protocol alone.
+// asks, as the session's mode says (ask; edit changes files without asking; yes, which --yes
+// makes the default, asks nothing), unless the command matches --allow. The sessions are kept in
+// ~/.config/hwnpu/sessions (--no-keep-sessions: not), so that the editor lists them and opens one
+// again; with an editor that reads and writes files, the agent reads its buffers and its changes
+// go into them. What goes on is logged on standard error, which the editor keeps; anything else
+// printed goes there too, so that standard output holds the protocol alone.
 type AcpCmd struct {
+	Keep bool `name:"keep-sessions" default:"true" negatable:"" help:"Keep the sessions in the user's settings (~/.config/hwnpu/sessions), so that the editor lists them and opens one again (session/list, load, resume)."`
 	agentFlags
 }
 
@@ -64,8 +70,12 @@ func (c *AcpCmd) Run(ctx context.Context) error {
 			return nil, ctx.Err()
 		}
 	}
+	store := ""
+	if d := envfile.UserDir(); c.Keep && d != "" {
+		store = filepath.Join(d, "sessions")
+	}
 	a := &acp.Agent{
-		Name: "hwnpu-chat", Yes: c.Yes, Log: logw(),
+		Name: "hwnpu-chat", Yes: c.Yes, Log: logw(), Store: store,
 		Model: func(ctx context.Context) (coding.Model, error) {
 			e, err := model(ctx)
 			if err != nil {
