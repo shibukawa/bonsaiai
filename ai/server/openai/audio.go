@@ -4,16 +4,18 @@ package openai
 // models (speech.Speak):
 //
 // POST /v1/audio/transcriptions and /v1/audio/translations (English text whatever the speech's
-// language) take a multipart form: file (WAV, MP3, FLAC or Ogg Vorbis, any rate and channels;
-// WebM, Ogg Opus and M4A are refused, there is no decoder of them in Go here), model, language
+// language) take a multipart form: file (WAV, MP3, FLAC or Ogg Vorbis, read in Go; Opus in WebM
+// or Ogg and AAC in M4A or ADTS, the browsers' and phones' recordings, read with the platform's
+// codecs, 501 codec_unavailable on a machine without them; any rate and channels), model, language
 // (transcriptions), response_format (json, text, verbose_json with the segments, srt, vtt) and
 // timestamp_granularities[] (segment; word is refused). prompt and temperature are not read.
 //
 // POST /v1/audio/speech takes model, input, voice (OpenAI's voices are a female or a male one:
 // echo, onyx, fable, ash, ballad and verse are male), response_format (mp3, the default as in
-// OpenAI's; wav and flac at the model's rate; pcm: 16 bit little endian mono at 24 kHz, as
-// OpenAI's; opus and aac are refused, there is no encoder of them here), speed (by a model that paces its speech,
-// Supertonic) and, besides OpenAI's, language and seed.
+// OpenAI's; opus in Ogg and aac in ADTS with the platform's codecs, 501 codec_unavailable
+// without; wav and flac at the model's rate; pcm: 16 bit little endian mono at 24 kHz, as
+// OpenAI's), speed (by a model that paces its speech, Supertonic) and, besides OpenAI's,
+// language and seed.
 
 import (
 	"bytes"
@@ -80,9 +82,12 @@ func (s *Server) transcribe(w http.ResponseWriter, r *http.Request, translate bo
 	}
 	pcm, err := audiofile.Read(data, speech.TranscribeRate)
 	if err != nil {
-		if f := audiofile.Format(data); errors.Is(err, audiofile.ErrFormat) && f != audiofile.Unknown {
-			bad(fmt.Sprintf("%s is %s, which is not read here: send WAV, MP3, FLAC or Ogg Vorbis", hdr.Filename, f))
-		} else {
+		switch {
+		case errors.Is(err, audiofile.ErrNoCodec):
+			apiError(w, http.StatusNotImplemented, "server_error", "codec_unavailable", fmt.Sprintf("%s (%s): %v", hdr.Filename, audiofile.Format(data), err))
+		case errors.Is(err, audiofile.ErrFormat):
+			bad(fmt.Sprintf("%s is no audio file read here: send WAV, MP3, FLAC, Ogg (Vorbis or Opus), WebM, M4A or AAC", hdr.Filename))
+		default:
 			bad(fmt.Sprintf("%s: %v", hdr.Filename, err))
 		}
 		return
@@ -209,10 +214,13 @@ func (s *Server) speech(w http.ResponseWriter, r *http.Request) {
 		format = "mp3" // OpenAI's
 	case "mp3", "wav", "flac", "pcm":
 	case "opus", "aac":
-		bad(format + " is not supported (there is no encoder of it here): use mp3, wav, flac or pcm")
-		return
+		f := map[string]string{"opus": audiofile.Opus, "aac": audiofile.ADTS}[format]
+		if err := audiofile.CanWrite(f); err != nil {
+			apiError(w, http.StatusNotImplemented, "server_error", "codec_unavailable", format+": "+err.Error()+"; use mp3, wav, flac or pcm")
+			return
+		}
 	default:
-		bad("response_format is mp3, wav, flac or pcm")
+		bad("response_format is mp3, opus, aac, flac, wav or pcm")
 		return
 	}
 	en, v, ok := s.use(w, r, req.Model, catalog.KindSpeech)
@@ -260,6 +268,12 @@ func (s *Server) speech(w http.ResponseWriter, r *http.Request) {
 	case "flac":
 		err = audiofile.WriteFLAC(&buf, a.Samples, a.Rate)
 		w.Header().Set("Content-Type", "audio/flac")
+	case "opus":
+		err = audiofile.WriteOpus(&buf, a.Samples, a.Rate)
+		w.Header().Set("Content-Type", "audio/ogg")
+	case "aac":
+		err = audiofile.WriteAAC(&buf, a.Samples, a.Rate)
+		w.Header().Set("Content-Type", "audio/aac")
 	default:
 		err = speech.WriteWAV(&buf, a.Samples, a.Rate)
 		w.Header().Set("Content-Type", "audio/wav")

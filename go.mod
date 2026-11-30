@@ -14,6 +14,8 @@ require (
 	github.com/klauspost/compress v1.20.3
 	github.com/mewkiz/flac v1.0.14
 	github.com/shibukawa/configdir v1.1.0
+	github.com/shibukawa/hwmediacodec/audiocodec v0.1.0
+	github.com/shibukawa/hwmediacodec/mediaformat v0.1.0
 	github.com/shibukawa/tinygodriver v1.3.10
 	golang.org/x/net v0.61.0
 	golang.org/x/sys v0.50.0

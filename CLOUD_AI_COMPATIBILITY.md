@@ -95,7 +95,7 @@ Left out:
 
 ### 2.4 API endpoints
 
-`hwnpu-server` ([SERVER.md](SERVER.md)) has `/v1/models`, `/v1/chat/completions`, `/v1/responses`, `/v1/completions`, `/v1/embeddings`, `/v1/audio/transcriptions`, `/v1/audio/translations`, `/v1/audio/speech`, `/v1/images/generations` and `/v1/images/edits` (`ai/server/openai`). Audio is read from WAV, MP3, FLAC and Ogg Vorbis and written as MP3, WAV, FLAC and PCM, in Go alone; Opus (a browser's recording) and AAC are neither. Some features have the model but no endpoint:
+`hwnpu-server` ([SERVER.md](SERVER.md)) has `/v1/models`, `/v1/chat/completions`, `/v1/responses`, `/v1/completions`, `/v1/embeddings`, `/v1/audio/transcriptions`, `/v1/audio/translations`, `/v1/audio/speech`, `/v1/images/generations` and `/v1/images/edits` (`ai/server/openai`). Audio is read from WAV, MP3, FLAC and Ogg Vorbis and written as MP3, WAV, FLAC and PCM in Go; Opus (WebM, Ogg) and AAC (M4A, ADTS) are read and written with the platform's codecs (github.com/shibukawa/hwmediacodec's mediaformat and audiocodec). Some features have the model but no endpoint:
 
 - An image analysis endpoint (as Cloud Vision's `images:annotate`: objects, text, faces, poses and labels in one call)
 - `/v1/rerank` (after the reranker of 2.3)

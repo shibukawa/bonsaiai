@@ -51,6 +51,9 @@ func TestFormat(t *testing.T) {
 	if Format([]byte{0xFF, 0xFB, 0x90, 0x00}) != MP3 {
 		t.Error("an MP3 frame without ID3")
 	}
+	if Format([]byte{0xFF, 0xF1, 0x50, 0x80}) != ADTS || Format(append([]byte("ID3\x04\x00\x00\x00\x00\x00\x00"), 0xFF, 0xF9, 0x50)) != ADTS {
+		t.Error("ADTS, with and without ID3")
+	}
 }
 
 // MP3 written is read back as the same tone, at the rate asked.
@@ -123,10 +126,13 @@ func TestVorbis(t *testing.T) {
 	}
 }
 
-// The formats not read are refused, named.
+// What is no audio file is refused; a broken file of a format read is an error of its own.
 func TestNotRead(t *testing.T) {
-	for _, data := range [][]byte{{0x1A, 0x45, 0xDF, 0xA3, 0x01}, []byte("\x00\x00\x00\x20ftypM4A "), []byte("hello")} {
-		if _, err := Read(data, 16000); !errors.Is(err, ErrFormat) {
+	if _, err := Read([]byte("hello"), 16000); !errors.Is(err, ErrFormat) {
+		t.Errorf("hello: %v", err)
+	}
+	for _, data := range [][]byte{{0x1A, 0x45, 0xDF, 0xA3, 0x01}, []byte("\x00\x00\x00\x20ftypM4A ")} {
+		if _, err := Read(data, 16000); err == nil || errors.Is(err, ErrFormat) {
 			t.Errorf("%q: %v", data, err)
 		}
 	}

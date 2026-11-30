@@ -1,8 +1,9 @@
-// Package audiofile reads and writes the audio files the cloud's APIs take and give, in Go
-// alone: WAV, MP3, FLAC and Ogg Vorbis in (Read), MP3 and FLAC out (WriteMP3, WriteFLAC; WAV is
-// speechwire's). A browser's recording (WebM or Ogg with Opus), M4A (AAC) and the others are
-// named by Format, so that a refusal says what was sent, and not read: there is no decoder of
-// them in Go here.
+// Package audiofile reads and writes the audio files the cloud's APIs take and give: WAV, MP3,
+// FLAC and Ogg Vorbis in Go alone, in (Read) and MP3 and FLAC out (WriteMP3, WriteFLAC; WAV is
+// speechwire's); and the browsers' and phones' compressed formats, Opus in WebM or Ogg and AAC
+// in M4A or ADTS, in (Read) and out (WriteOpus, WriteAAC) with the platform's codecs
+// (compressed.go). Format names a file by its first bytes, so that a refusal says what was
+// sent.
 package audiofile
 
 import (
@@ -27,9 +28,10 @@ const (
 	MP3     = "mp3"
 	FLAC    = "flac"
 	Vorbis  = "ogg"  // Ogg Vorbis
-	Opus    = "opus" // Ogg Opus: not read
-	WebM    = "webm" // WebM or Matroska (a browser's recording, Opus): not read
-	M4A     = "m4a"  // MP4 or M4A (AAC): not read
+	Opus    = "opus" // Ogg Opus (Firefox's recordings)
+	WebM    = "webm" // WebM or Matroska (Chrome's recordings, Opus)
+	M4A     = "m4a"  // MP4 or M4A (AAC: Safari's recordings, an iPhone's voice memos)
+	ADTS    = "aac"  // AAC in ADTS (.aac)
 	Unknown = ""
 )
 
@@ -49,17 +51,35 @@ func Format(data []byte) string {
 		return WebM
 	case len(data) >= 8 && string(data[4:8]) == "ftyp":
 		return M4A
-	case len(data) >= 3 && string(data[:3]) == "ID3", len(data) >= 2 && data[0] == 0xFF && data[1]&0xE0 == 0xE0:
+	}
+	// MP3 and ADTS both start with the frame sync (after an ID3 tag, when there is one); ADTS's
+	// layer bits are 00, MP3's are not
+	b := data
+	if len(b) >= 3 && string(b[:3]) == "ID3" {
+		if len(b) < 10 {
+			return MP3 // the start of a tag: MP3's, as a rule
+		}
+		size := 10 + int(b[6]&0x7F)<<21 | int(b[7]&0x7F)<<14 | int(b[8]&0x7F)<<7 | int(b[9]&0x7F)
+		if size >= len(b) {
+			return MP3 // a tag alone: MP3's, as a rule
+		}
+		b = b[size:]
+	}
+	switch {
+	case len(b) >= 2 && b[0] == 0xFF && b[1]&0xF6 == 0xF0:
+		return ADTS
+	case len(b) >= 2 && b[0] == 0xFF && b[1]&0xE0 == 0xE0:
 		return MP3
 	}
 	return Unknown
 }
 
 // ErrFormat is Read's error for a format it does not read.
-var ErrFormat = errors.New("audiofile: not a format read here (WAV, MP3, FLAC, Ogg Vorbis)")
+var ErrFormat = errors.New("audiofile: not a format read here (WAV, MP3, FLAC, Ogg Vorbis or Opus, WebM, M4A, AAC)")
 
-// Read decodes an audio file of a format it reads (WAV, MP3, FLAC, Ogg Vorbis) into mono samples
-// in [-1, 1] at rate samples a second: its channels averaged, resampled.
+// Read decodes an audio file of a format it reads (WAV, MP3, FLAC, Ogg Vorbis; Ogg Opus, WebM,
+// M4A and ADTS with the platform's codecs, ErrNoCodec without) into mono samples in [-1, 1] at
+// rate samples a second: its channels averaged, resampled.
 func Read(data []byte, rate int) ([]float32, error) {
 	var (
 		pcm  []float32
@@ -75,10 +95,10 @@ func Read(data []byte, rate int) ([]float32, error) {
 		pcm, from, err = readFLAC(data)
 	case Vorbis:
 		pcm, from, err = readVorbis(data)
-	case Unknown:
-		return nil, ErrFormat
+	case Opus, WebM, M4A, ADTS:
+		return readCompressed(data, f, rate)
 	default:
-		return nil, fmt.Errorf("%w: %s is not", ErrFormat, f)
+		return nil, ErrFormat
 	}
 	if err != nil {
 		return nil, err
