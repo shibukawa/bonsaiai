@@ -1,6 +1,7 @@
 package console
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -448,4 +449,22 @@ type Tracked interface {
 // and once more before Done.
 type TrackedBytes interface {
 	Bytes(done, total int64)
+}
+
+// logKey marks a context of WithLog.
+type logKey struct{}
+
+// WithLog is ctx whose work writes its log, and starts its bars, on w: what a library fetches on
+// its own log (chat's shared exports, written to stderr) goes to the log of the model it is
+// fetched for, a row of ai.Plan.Run's (a Tracker), not over the rows (2026-11-30).
+func WithLog(ctx context.Context, w io.Writer) context.Context {
+	return context.WithValue(ctx, logKey{}, w)
+}
+
+// LogOf is the log WithLog put in ctx, else or.
+func LogOf(ctx context.Context, or io.Writer) io.Writer {
+	if w, ok := ctx.Value(logKey{}).(io.Writer); ok && w != nil {
+		return w
+	}
+	return or
 }

@@ -625,9 +625,11 @@ func (p *Plan) Run(ctx context.Context, fn func(Progress)) (err error) {
 			defer func() { <-slots }()
 			r := reports[n]
 			r.set(StageDownload)
-			// what fails is left to the build, which downloads it again and reports it
-			it.req.role.Prepare(airole.PrepareEnv{Ctx: aieng.Must().WithModel(dctx, it.model), Model: it.model,
-				Base: p.store.base(it.model), Dir: aieng.Must().ModelDir(it.model), NPU: p.npu, Log: r.writer()})
+			// what fails is left to the build, which downloads it again and reports it; what the
+			// role fetches on a log of its own (the shared exports') goes to the row too
+			out := r.writer()
+			it.req.role.Prepare(airole.PrepareEnv{Ctx: console.WithLog(aieng.Must().WithModel(dctx, it.model), out), Model: it.model,
+				Base: p.store.base(it.model), Dir: aieng.Must().ModelDir(it.model), NPU: p.npu, Log: out})
 		}()
 	}
 	if len(held) > 0 {
@@ -665,7 +667,7 @@ func (p *Plan) Run(ctx context.Context, fn func(Progress)) (err error) {
 			}
 			r.set(StagePrepare)
 			dir := aieng.Must().ModelDir(it.model)
-			files, err := it.req.role.Prepare(airole.PrepareEnv{Ctx: aieng.Must().WithModel(pctx, it.model), Model: it.model, Base: p.store.base(it.model), Dir: dir, NPU: p.npu, Log: out})
+			files, err := it.req.role.Prepare(airole.PrepareEnv{Ctx: console.WithLog(aieng.Must().WithModel(pctx, it.model), out), Model: it.model, Base: p.store.base(it.model), Dir: dir, NPU: p.npu, Log: out})
 			if err != nil {
 				return fmt.Errorf("ai: preparing %s (%s): %w", it.Use, it.Model, notInSources(err))
 			}
@@ -684,7 +686,7 @@ func (p *Plan) Run(ctx context.Context, fn func(Progress)) (err error) {
 			r.set(StageCompile)
 			t0 := time.Now()
 			// the model in the context too: what a load converts (a size at its first picture) is made from its recipe
-			l, err := it.req.role.Load(aieng.Must().WithModel(pctx, it.model), rec.Files, airole.LoadEnv{Model: it.Model, Def: it.model, NPU: p.npu, Cache: p.store.cacheDir(), Log: out, AllowOffNPU: p.AllowOffNPU})
+			l, err := it.req.role.Load(console.WithLog(aieng.Must().WithModel(pctx, it.model), out), rec.Files, airole.LoadEnv{Model: it.Model, Def: it.model, NPU: p.npu, Cache: p.store.cacheDir(), Log: out, AllowOffNPU: p.AllowOffNPU})
 			if err != nil {
 				return fmt.Errorf("ai: loading %s (%s) once: %w", it.Use, it.Model, err)
 			}
