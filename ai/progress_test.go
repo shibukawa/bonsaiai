@@ -221,6 +221,8 @@ func TestPartName(t *testing.T) {
 		"  loading prog.aimodel#s512x512":                  "prog.aimodel",
 		"  loading /abs/dir/x.coreai/dit_double_1.aimodel": "dit_double_1.aimodel",
 		"  [ 2/4] c262144-q8 (Qwen3-0.6B)":                 "c262144-q8",
+		// a program of an export downloading (store's part bars)
+		"downloading dit_blocks_0.aimodel from nas (webdav https://h:5006/llm)": "dit_blocks_0.aimodel",
 	} {
 		if got := partName(label); got != want {
 			t.Errorf("%q: %q, want %q", label, got, want)
