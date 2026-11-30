@@ -120,6 +120,13 @@ func (b *Board) Set(i int, p Phase, frac float64, detail string) {
 	}
 }
 
+// Footer is the line SetFooter said.
+func (b *Board) Footer() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.footer
+}
+
 // SetFooter says the line drawn under the rows on a terminal (of them all: the bytes downloaded
 // and to download, the time left), and after it the time since the board began.
 func (b *Board) SetFooter(s string) {

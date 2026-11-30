@@ -1023,7 +1023,10 @@ func (d *display) stage(pr Progress) {
 			d.bytes[i], d.total[i] = pr.Bytes, pr.TotalBytes
 		}
 	case StageDownloaded:
-		d.bytes[i] = pr.Bytes // what came ahead; the build may download the rest
+		// what came, in place of the estimate (Item.Download: the size in the definitions, of a
+		// model whose exports were here all along too, DA3-BASE's 500 MB of nothing, 2026-12-01);
+		// what its build downloads after is told by its StagePrepare
+		d.bytes[i], d.total[i] = pr.Bytes, pr.Bytes
 	case StageCompile, StageDone:
 		d.total[i] = d.bytes[i] // downloaded: what was to download was this (Item.Download is the most)
 	}

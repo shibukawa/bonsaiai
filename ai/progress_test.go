@@ -103,3 +103,19 @@ func TestItemReportLastLine(t *testing.T) {
 		t.Errorf("detail %q", last.Detail)
 	}
 }
+
+// TestFooterActualDownload: a model whose download ahead ends takes what came in place of the
+// estimate in the sum.
+func TestFooterActualDownload(t *testing.T) {
+	var b strings.Builder
+	d := newDisplay(&b, true)
+	d.stage(Progress{Use: "depth", Model: "DA3-BASE", Stage: StageQueued, Item: 1, Items: 2, TotalBytes: 500e6})
+	d.stage(Progress{Use: "image", Model: "FLUX.2-klein-4B", Stage: StageQueued, Item: 2, Items: 2})
+	d.stage(Progress{Use: "depth", Model: "DA3-BASE", Stage: StageDownload, Item: 1, Items: 2, TotalBytes: 500e6})
+	d.stage(Progress{Use: "depth", Model: "DA3-BASE", Stage: StageDownloaded, Item: 1, Items: 2})
+	footer := d.board.Footer()
+	d.finish(nil)
+	if strings.Contains(footer, "500 MB") {
+		t.Errorf("the estimate is still in the sum: %q", footer)
+	}
+}
