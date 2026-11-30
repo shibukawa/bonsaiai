@@ -70,12 +70,15 @@ func (s *Server) completions(w http.ResponseWriter, r *http.Request) {
 		apiError(w, http.StatusBadRequest, "invalid_request_error", "", err.Error())
 		return
 	}
-	en, ok := s.use(w, r, req.Model, catalog.KindChat)
+	en, v, ok := s.use(w, r, req.Model, catalog.KindChat)
 	if !ok {
 		return
 	}
 	defer s.done(en)
-	c := en.c
+	c, ok := as[chatter](w, en, v)
+	if !ok {
+		return
+	}
 	maxTokens := 16
 	if req.MaxTokens != nil {
 		maxTokens = *req.MaxTokens // -1 and 0: until the cache is full

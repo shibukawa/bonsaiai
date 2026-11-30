@@ -346,12 +346,15 @@ func (s *Server) responses(w http.ResponseWriter, r *http.Request) {
 		apiError(w, http.StatusBadRequest, "invalid_request_error", "", err.Error())
 		return
 	}
-	en, ok := s.use(w, r, req.Model, catalog.KindChat)
+	en, v, ok := s.use(w, r, req.Model, catalog.KindChat)
 	if !ok {
 		return
 	}
 	defer s.done(en)
-	c := en.c
+	c, ok := as[chatter](w, en, v)
+	if !ok {
+		return
+	}
 	effort := ""
 	if req.Reasoning != nil {
 		effort = req.Reasoning.Effort

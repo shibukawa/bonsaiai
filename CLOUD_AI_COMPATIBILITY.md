@@ -36,10 +36,10 @@ The NPUs:
 | Questions about audio | GPT's audio input, Gemini | `hwnpu-chat -m audio` | LFM3-Audio / Omni, Gemma 4 E2B | ◎ | ○ | ◎ |
 | Translation | Cloud Translation, Azure Translator, DeepL | `hwnpu-chat -m translate` | PLaMo 3 Translate 0.8B / 2B | ◎ | ○ | ◎ |
 | Text embeddings | OpenAI Embeddings, Vertex text embeddings | `hwnpu-chat search`, `/v1/embeddings` | PLaMo-Embedding-1B | ◎ | ○ | — (no export) |
-| Transcription | Speech-to-Text, Transcribe, Azure Speech, OpenAI `/v1/audio/transcriptions` | `hwnpu-audio transcribe` (no endpoint yet) | Whisper large-v3-turbo | ◎ | — (writes Core ML packages only) | — |
-| Speech | Text-to-Speech, Polly, Azure TTS, OpenAI `/v1/audio/speech` | `hwnpu-audio tts` (no endpoint yet) | LFM3-Audio-2B | ◎ | — | — |
+| Transcription | Speech-to-Text, Transcribe, Azure Speech, OpenAI `/v1/audio/transcriptions` | `hwnpu-audio transcribe`, `hwnpu-server` (`/v1/audio/transcriptions`, `/v1/audio/translations`) | Whisper large-v3-turbo | ◎ | — (writes Core ML packages only) | — |
+| Speech | Text-to-Speech, Polly, Azure TTS, OpenAI `/v1/audio/speech` | `hwnpu-audio tts`, `hwnpu-server` (`/v1/audio/speech`) | LFM3-Audio-2B | ◎ | — | — |
 | Decisions about a state | (llama.cpp's System One API) | `hwnpu-chat systemone` | d1-2B, d1-Omni-2B | ◎ | — | — |
-| Image generation | OpenAI Images, Imagen | `hwnpu-image generate` (no endpoint yet) | Anima-Turbo | ◎ | ○ | ◎ |
+| Image generation | OpenAI Images, Imagen | `hwnpu-image generate`, `hwnpu-server` (`/v1/images/generations`, `/v1/images/edits`) | Anima-Turbo | ◎ | ○ | ◎ |
 | Depth, points, normals | (no common cloud API) | `hwnpu-image depth` | Depth Anything 3, MoGe-2 | ○ (converted, not measured) | — | ◎ |
 | Faces (boxes and 5 landmarks) | Cloud Vision face detection, Rekognition DetectFaces, Azure Face, Apple Vision | `hwnpu-image face-detect` | YuNet | ○ (not measured) | — | CPU (it runs on the NPU, at 16–40× the CPU's energy; docs/amd-npu-models.md 17) |
 | People's poses (17 points) | Apple Vision's body pose, Video Intelligence's person detection | `hwnpu-image pose` | RTMO-s | ◎ | ○ | ◎ (exported on the first run, docs/amd-npu-models.md 22) |
@@ -95,9 +95,8 @@ Left out:
 
 ### 2.4 API endpoints
 
-`hwnpu-server` ([SERVER.md](SERVER.md)) has `/v1/models`, `/v1/chat/completions`, `/v1/responses`, `/v1/completions` and `/v1/embeddings` (`ai/server/openai`). Some features have the model but no endpoint:
+`hwnpu-server` ([SERVER.md](SERVER.md)) has `/v1/models`, `/v1/chat/completions`, `/v1/responses`, `/v1/completions`, `/v1/embeddings`, `/v1/audio/transcriptions`, `/v1/audio/translations`, `/v1/audio/speech`, `/v1/images/generations` and `/v1/images/edits` (`ai/server/openai`). Audio is WAV (and PCM out) alone: there is no mp3 or opus codec here. Some features have the model but no endpoint:
 
-- `/v1/audio/transcriptions` (Whisper), `/v1/audio/speech` (LFM3-Audio), `/v1/images/generations` (FLUX.2 klein, Anima)
 - An image analysis endpoint (as Cloud Vision's `images:annotate`: objects, text, faces, poses and labels in one call)
 - `/v1/rerank` (after the reranker of 2.3)
 
