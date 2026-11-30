@@ -174,6 +174,18 @@ func TestEnsureOwn(t *testing.T) {
 		t.Errorf("again: %v, prepared %d times", err, prepared)
 	}
 
+	// a model of an export the definitions pin by name: "models prepare" takes the export's name
+	x := ai.PinnedExport("whisper-large-v3-turbo", "whisper-x.amd-npu2")
+	named := ai.NewApp("demo", ai.Define[fakeModel](role, x.ID()))
+	named.Store = app.Store
+	named.Store.Definitions = []ai.Definition{x}
+	missing, np = true, nil
+	if err := Ensure(ctx, named, PrepareOptions{Log: io.Discard}); !errors.As(err, &np) || !slices.Equal(np.Prepare, []string{"whisper-x.amd-npu2"}) ||
+		!strings.HasSuffix(err.Error(), "(hwnpu models prepare whisper-x.amd-npu2 prepares what it is made of)") {
+		t.Errorf("a model of a pinned export that is not here: %v (%+v)", err, np)
+	}
+	missing = false
+
 	// a model of files of the user's own: nothing of the definitions prepares it
 	e := &aiensure.NotPreparedError{App: "demo", Models: []string{"depth+1234abcd"}, Err: errors.New("x is not an export")}
 	if got, want := e.Error(), "demo: depth+1234abcd (a model the flags make) is not prepared on this machine, and what is here does not make it ready: x is not an export"; got != want {

@@ -6,7 +6,6 @@ package imagecmd
 
 import (
 	"cmp"
-	"context"
 	"fmt"
 	"io"
 	"os"
@@ -119,19 +118,6 @@ func Picked(name string, log io.Writer) error {
 
 // Export is the model an export's directory runs as (imagegen.Export).
 func Export(dir string) (ai.Definition, error) { return imagegen.Export(dir) }
-
-// Pinned is the directory of the export the definitions pin by name for AMD's NPU, here or
-// fetched from the sources; "" for none.
-func Pinned(ctx context.Context, name string, log io.Writer) (string, error) {
-	if err := definitions(); err != nil {
-		return "", err
-	}
-	m, ok := chat.PinnedAMDModel(name)
-	if !ok {
-		return "", nil
-	}
-	return chat.AMDNamed(ctx, m, []string{name}, func(d string) bool { _, err := os.Stat(d); return err == nil }, log), nil
-}
 
 // Convert converts an Anima checkpoint into an export, as hwnpu-image convert does.
 func Convert(c imagewire.Convert, log io.Writer) error {

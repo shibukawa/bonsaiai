@@ -103,6 +103,11 @@ func ensureOwn(ctx context.Context, app *ai.App, p *ai.Plan, o Options) error {
 		case !ok:
 			all = false
 			e.Prepare = append(e.Prepare, it.Model)
+		case d.Settings[ai.ExportSetting] != "":
+			// an export the definitions pin by name (ai.PinnedExport): "models prepare" takes it
+			if x := d.Settings[ai.ExportSetting]; !slices.Contains(e.Prepare, x) {
+				e.Prepare = append(e.Prepare, x)
+			}
 		case d.Like != "" && len(d.Programs) == 0 && !slices.Contains(e.Prepare, d.Like):
 			// made of the model it is like: that one is what "models prepare" takes
 			e.Prepare = append(e.Prepare, d.Like)

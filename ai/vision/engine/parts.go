@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/shibukawa/hwnpu/ai"
 	"github.com/shibukawa/hwnpu/internal/airole"
 	"github.com/shibukawa/hwnpu/internal/chat"
 	"github.com/shibukawa/hwnpu/internal/imagedev"
@@ -191,6 +192,13 @@ func partsDepth(e airole.PrepareEnv) ([]airole.Part, error) {
 	m := e.Model
 	if program(m, "export") != "" {
 		return nil, nil // the app's export: nothing prepared
+	}
+	if name := m.Settings[ai.ExportSetting]; name != "" {
+		// an export the definitions pin by name (prepareDepth): that one, here or in a source
+		if !e.NPU.AMD() {
+			return nil, nil
+		}
+		return chat.AMDNamedParts(e.Ctx, e.Base, []string{name}), nil
 	}
 	mg := m.Family == "moge"
 	if e.NPU.AMD() {

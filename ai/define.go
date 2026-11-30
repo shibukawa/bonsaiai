@@ -58,6 +58,18 @@ type Definition struct {
 	Programs map[string][]string
 }
 
+// ExportSetting is the setting of a model run from an export the definitions pin for the model
+// it is like by name (PinnedExport), for a role that takes it (airole.Role.NamedExports).
+const ExportSetting = "export"
+
+// PinnedExport is the model that runs model's export the definitions pin under the name export
+// beside the model's own (Catalog.PinnedExport: DA3-SMALL's da3-small-mv3.amd-npu2, its form of
+// several views). A command runs it by the export's name, and "models prepare" with that name
+// prepares this same model (ModelsApp), so that the run finds it prepared.
+func PinnedExport(model, export string) Definition {
+	return Definition{Like: model, Settings: map[string]string{ExportSetting: export}}
+}
+
 // ID is the model's name: Name, else Like with a hash of the rest (whisper-large-v3-turbo+3f2a9c1d),
 // the same for the same definition, so that a command run again with the same flags finds the
 // model it prepared before.

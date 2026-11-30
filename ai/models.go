@@ -13,7 +13,9 @@ import (
 // each a use for every role registered that runs it, on the store of app: what "hwnpu models
 // prepare MODEL..." and a command's "models prepare MODEL..." make ready, the same way an app's
 // Plan and its Run do. The roles are those of the packages of models the program links (ai/text,
-// ai/vision, ai/speech, ai/sound, ai/imagegen); a model none of them runs is an error.
+// ai/vision, ai/speech, ai/sound, ai/imagegen); a model none of them runs is an error. A name
+// may also be an export the definitions pin for a model beside its own, which a command runs
+// by that name (PinnedExport: da3-small-mv3.amd-npu2), for the roles that take one.
 func ModelsApp(app *App, names ...string) (*App, error) {
 	if len(names) == 0 {
 		return nil, fmt.Errorf("ai: no model named to prepare")
@@ -24,10 +26,14 @@ func ModelsApp(app *App, names ...string) (*App, error) {
 	}
 	out := NewApp(app.Name)
 	out.Store, out.memory = app.Store, app.memory
+	out.Store.Definitions = slices.Clone(app.Store.Definitions) // exportUses adds to them
 	for _, n := range names {
 		mi, ok := cat.Model(n)
 		if !ok {
-			return nil, fmt.Errorf("ai: the definitions have no model %q (hwnpu list shows them)", n)
+			if err := exportUses(out, cat, n); err != nil {
+				return nil, err
+			}
+			continue
 		}
 		m := catalog.Model{Name: mi.Name, Kind: catalog.Kind(mi.Kind), Features: slices.Clone(mi.Features)}
 		roles := airole.Every(m)
@@ -39,4 +45,28 @@ func ModelsApp(app *App, names ...string) (*App, error) {
 		}
 	}
 	return out, nil
+}
+
+// exportUses adds to out the uses of the export the definitions pin under name: the model
+// PinnedExport makes of it, for each role of its model that takes an export by name.
+func exportUses(out *App, cat *Catalog, name string) error {
+	mi, export, ok := cat.PinnedExport(name)
+	if !ok {
+		return fmt.Errorf("ai: the definitions have no model %q (hwnpu list shows them)", name)
+	}
+	var roles []*airole.Role
+	for _, r := range airole.Every(catalog.Model{Name: mi.Name, Kind: catalog.Kind(mi.Kind), Features: slices.Clone(mi.Features)}) {
+		if r.NamedExports {
+			roles = append(roles, r)
+		}
+	}
+	if len(roles) == 0 {
+		return fmt.Errorf("ai: %s is an export of %s, which is not run by that name: its model is what is prepared (hwnpu models prepare %s)", export, mi.Name, mi.Name)
+	}
+	d := PinnedExport(mi.Name, export)
+	out.Define(d)
+	for _, r := range roles {
+		out.Use(Define[io.Closer](r, d.ID()))
+	}
+	return nil
 }

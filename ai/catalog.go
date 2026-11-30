@@ -13,6 +13,7 @@ import (
 	"github.com/shibukawa/hwnpu/internal/aieng"
 	"github.com/shibukawa/hwnpu/internal/airole"
 	"github.com/shibukawa/hwnpu/internal/airpc"
+	"github.com/shibukawa/hwnpu/internal/cache"
 	"github.com/shibukawa/hwnpu/internal/catalog"
 	"github.com/shibukawa/hwnpu/internal/daemon"
 )
@@ -63,6 +64,9 @@ type ModelInfo struct {
 	// Develop marks a model in development; Defined one the app made (Definition).
 	Develop bool `json:"develop,omitempty"`
 	Defined bool `json:"defined,omitempty"`
+	// Exports are the exports the definitions pin for it by name for this machine's NPU (AMD's:
+	// NAME.amd-npu2, ...), its own and any other (Catalog.PinnedExport).
+	Exports []string `json:"exports,omitempty"`
 }
 
 // UseInfo is a use of the definitions (translate, transcribe, speech): a name that picks a model
@@ -135,10 +139,29 @@ func (s Store) catalog() (*Catalog, error) {
 }
 
 func (c *Catalog) info(m catalog.Model, defined bool) ModelInfo {
+	var exports []string
+	if c.vendor == "amd" {
+		exports = slices.Sorted(maps.Keys(m.Pins[cache.AMDTarget]))
+	}
 	return ModelInfo{Name: m.Name, Kind: string(m.Kind), Family: m.Family, Tag: m.Tag, Machine: m.MachineFor(c.vendor),
 		Repo: m.Source(), About: m.About, Features: slices.Clone(m.Features), MemoryGB: m.MemoryFor(c.vendor),
 		DownloadBytes: int64(m.BytesFor(c.vendor)), Device: m.DeviceFor(c.vendor), License: license(m),
-		Downloaded: aieng.Must().Downloaded(m), Develop: m.Develop, Defined: defined}
+		Downloaded: aieng.Must().Downloaded(m), Develop: m.Develop, Defined: defined, Exports: exports}
+}
+
+// PinnedExport is the model of the definitions that pins an export for this machine's NPU
+// under name (DA3-SMALL for da3-small-mv3.amd-npu2), and the export's name as the definitions
+// write it. A model of the app's own (Definition) pins none.
+func (c *Catalog) PinnedExport(name string) (ModelInfo, string, bool) {
+	for _, m := range c.Models {
+		if m.Defined {
+			continue
+		}
+		if i := slices.IndexFunc(m.Exports, func(e string) bool { return strings.EqualFold(e, name) }); i >= 0 {
+			return m, m.Exports[i], true
+		}
+	}
+	return ModelInfo{}, "", false
 }
 
 // OfKind are the models of the kinds named (all of them when none is).
