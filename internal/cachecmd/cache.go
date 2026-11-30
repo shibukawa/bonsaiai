@@ -23,7 +23,7 @@ type CacheCmd struct {
 	Ls    LsCmd    `cmd:"" help:"What the cache holds (or what PATTERN names) by model and kind: the units, size, when last used; the least recently used first (--units: each unit)."`
 	Prune PruneCmd `cmd:"" help:"Remove the units least recently used until the cache holds --max-size, or those not used for --older-than. Units used in the last hour are kept."`
 	Clear ClearCmd `cmd:"" help:"Remove the units PATTERN names (a model's name, OWNER/NAME, a glob: 'Qwen*'), of --kind, or --all. Core AI's compiled programs of the exports in them (~/Library/Caches/coreai-cache) go too, as with prune."`
-	Clean CleanCmd `cmd:"" help:"Remove from the sources written back to (HWNPU_MODEL_SOURCE ?writeback=true) what a writeback cut off left: an export's folder with no entry.json, a repository's files its hwnpu-lock.json does not name, the temporary files of uploads, in S3 the uploads in parts cut off over an hour ago. Folders being written now are left."`
+	Clean CleanCmd `cmd:"" help:"Remove from the sources written back to (model-sources of hwnpu config with ?writeback=true) what a writeback cut off left: an export's folder with no entry.json, a repository's files its hwnpu-lock.json does not name, the temporary files of uploads, in S3 the uploads in parts cut off over an hour ago. Folders being written now are left."`
 }
 
 // open opens hwnpu's store as the commands do, its downloads' log to e.Err.
@@ -473,7 +473,7 @@ func (c CleanCmd) exec(e *Env) error {
 		return err
 	}
 	if len(plans) == 0 {
-		fmt.Fprintln(e.Out, "no source is written back to (HWNPU_MODEL_SOURCE ?writeback=true)")
+		fmt.Fprintln(e.Out, "no source is written back to (a model-source of hwnpu config with ?writeback=true)")
 		return nil
 	}
 	var folders, files, uploads int

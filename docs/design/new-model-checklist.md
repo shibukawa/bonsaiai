@@ -434,7 +434,7 @@ A model is not done until a name, a family or a use prepares and runs it on ever
 - **Licenses to accept** (`license: {id, url, terms, accept: true}`): asked once on a terminal, kept in `~/.config/hwnpu/licenses.json`; otherwise `--accept-license` / `HWNPU_ACCEPT_LICENSE`
 - **Values that differ by NPU**: a table by vendor (`memory: {amd: 3.5, apple: 4.1}`), a chip may be named (`M1: 1.7`); a vendor left out takes the largest
 - **Uses pick by memory like their families**: give a use's `picks` the same steps as its family
-- **Check**: `hwnpu-image models` / `hwnpu-chat models` with `HWNPU_MEMORY=8`, `16`, `24`; each NPU shows the right size, memory and RUNS FROM
+- **Check**: `hwnpu-image models list` / `hwnpu-chat models list` with `HWNPU_MEMORY=8`, `16`, `24`; each NPU shows the right size, memory and RUNS FROM
 
 An example measurement script (AMD):
 

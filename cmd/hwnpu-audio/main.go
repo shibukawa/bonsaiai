@@ -149,7 +149,8 @@ var required = []string{"music"}
 // ModelsCmd is "hwnpu-audio models": the required model and every audio model of the
 // definitions (models list), made ready ahead of their runs (prepare, download).
 type ModelsCmd struct {
-	List     ModelsListCmd     `cmd:"" default:"withargs" help:"The required model (what generate runs when none is named: here or not, what it takes to download and compile) and the optional ones: the audio models of the definitions, whether they are downloaded and what each use and family picks for a machine's memory (the command when none is named)."`
+	Brief    ModelsBriefCmd    `cmd:"" default:"withargs" hidden:"" help:"A line a model: the required one and the optional ones, their kinds and the uses that pick them here; then the commands that follow (the command when none is named)."`
+	List     ModelsListCmd     `cmd:"" help:"The required model (what generate runs when none is named: here or not, what it takes to download and compile) and the optional ones: the audio models of the definitions, whether they are downloaded and what each use and family picks for a machine's memory."`
 	Prepare  ModelsPrepareCmd  `cmd:"" aliases:"compile" help:"Make the models named ready, the required one when none is: take them from the sources, then load each once on this machine's NPU, which compiles its programs; they run without the network after."`
 	Download ModelsDownloadCmd `cmd:"" help:"Take the models named from the sources, the required one when none is, without loading them (no NPU needed); their first run compiles them."`
 }
@@ -168,7 +169,31 @@ func (c ModelsDownloadCmd) Run(ctx context.Context, app *ai.App) error {
 	return c.RunFor(ctx, app, required...)
 }
 
-// ModelsListCmd is "hwnpu-audio models [KIND]": the required model as its plan shows it
+// kinds are the kinds of the models of hwnpu-audio's commands.
+var kinds = []string{string(catalog.KindMusic), string(catalog.KindSFX), string(catalog.KindSpeech), string(catalog.KindTranscribe),
+	string(catalog.KindPitch), string(catalog.KindNotes)}
+
+// ModelsBriefCmd is "hwnpu-audio models [KIND]": a line a model, the required one first
+// (konghelper.ListBrief), then the commands that follow.
+type ModelsBriefCmd struct {
+	Kind string `arg:"" optional:"" enum:"music,sfx,speech,transcribe,pitch,notes," default:"" help:"Only music, sfx, speech, transcribe, pitch or notes models."`
+}
+
+// Run lists the models.
+func (c *ModelsBriefCmd) Run(app *ai.App) error {
+	cat, err := (ai.Store{}).Catalog()
+	if err != nil {
+		return err
+	}
+	ks := kinds
+	if c.Kind != "" {
+		ks = []string{c.Kind}
+	}
+	konghelper.ListBrief(os.Stdout, app, cat, required, ks...)
+	return nil
+}
+
+// ModelsListCmd is "hwnpu-audio models list [KIND]": the required model as its plan shows it
 // (konghelper.ListRequired), then the audio models of the definitions (models.yaml), whether
 // they are downloaded, and what each use and family picks for each machine's memory.
 type ModelsListCmd struct {
@@ -178,17 +203,17 @@ type ModelsListCmd struct {
 // Run lists the models of the definitions the commands' store reads (ai.Store.Catalog), as
 // hwnpu-chat models shows them.
 func (c *ModelsListCmd) Run(ctx context.Context, app *ai.App) error {
+	ks := kinds
 	if c.Kind != "" {
-		return cachecmd.List(ctx, os.Stdout, nil, c.Kind)
-	}
-	if err := konghelper.ListRequired(ctx, app, os.Stdout, required...); err != nil {
+		ks = []string{c.Kind}
+	} else if err := konghelper.ListRequired(ctx, app, os.Stdout, required...); err != nil {
 		return err
 	}
-	kinds := []string{}
-	for _, k := range []catalog.Kind{catalog.KindMusic, catalog.KindSFX, catalog.KindSpeech, catalog.KindTranscribe, catalog.KindPitch, catalog.KindNotes} {
-		kinds = append(kinds, string(k))
+	if err := cachecmd.List(ctx, os.Stdout, nil, ks...); err != nil {
+		return err
 	}
-	return cachecmd.List(ctx, os.Stdout, nil, kinds...)
+	konghelper.Next(os.Stdout, app, false, required...)
+	return nil
 }
 
 // wavWriter writes the 48 kHz stereo sound to a file in the format of its extension

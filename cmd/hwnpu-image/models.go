@@ -88,12 +88,40 @@ var required = []string{"image"}
 // (models list), made ready ahead of their runs (prepare, download), with the licenses accepted
 // by hwnpu-image's own --accept-license and --yes (flags of every command).
 type ModelsCmd struct {
-	List     ModelsListCmd     `cmd:"" default:"withargs" help:"The required model (what generate runs when none is named: here or not, what it takes to download and compile) and the optional ones: the image, depth, face-detect, pose, detect, ocr, label and segment models of the definitions, their exports and what each use and family picks for a machine's memory (the command when none is named)."`
+	Brief    ModelsBriefCmd    `cmd:"" default:"withargs" hidden:"" help:"A line a model: the required one and the optional ones, their kinds and the uses that pick them here; then the commands that follow (the command when none is named)."`
+	List     ModelsListCmd     `cmd:"" help:"The required model (what generate runs when none is named: here or not, what it takes to download and compile) and the optional ones: the image, depth, face-detect, pose, detect, ocr, label and segment models of the definitions, their exports and what each use and family picks for a machine's memory."`
 	Prepare  ModelsPrepareCmd  `cmd:"" aliases:"compile" help:"Make the models named ready, the required one when none is: take them from the sources, then load each once on this machine's NPU, which compiles its programs; they run without the network after."`
 	Download ModelsDownloadCmd `cmd:"" help:"Take the models named from the sources, the required one when none is, without loading them (no NPU needed); their first run compiles them."`
 }
 
-// ModelsListCmd is "hwnpu-image models [KIND]": the required model as its plan shows it
+// kinds are the kinds of the models of hwnpu-image's commands.
+var kinds = []catalog.Kind{catalog.KindImage, catalog.KindDepth, catalog.KindFace, catalog.KindPose, catalog.KindDetect, catalog.KindOCR,
+	catalog.KindLabel, catalog.KindSegment}
+
+// ModelsBriefCmd is "hwnpu-image models [KIND]": a line a model, the required one first
+// (konghelper.ListBrief), then the commands that follow.
+type ModelsBriefCmd struct {
+	Kind string `arg:"" optional:"" enum:"image,depth,face-detect,pose,detect,ocr,label,segment," default:"" help:"Only image, depth, face-detect, pose, detect, ocr, label or segment models."`
+}
+
+// Run lists the models.
+func (c *ModelsBriefCmd) Run(app *ai.App) error {
+	cat, err := (ai.Store{}).Catalog()
+	if err != nil {
+		return err
+	}
+	ks := []string{c.Kind}
+	if c.Kind == "" {
+		ks = nil
+		for _, k := range kinds {
+			ks = append(ks, string(k))
+		}
+	}
+	konghelper.ListBrief(os.Stdout, app, cat, required, ks...)
+	return nil
+}
+
+// ModelsListCmd is "hwnpu-image models list [KIND]": the required model as its plan shows it
 // (konghelper.ListRequired), then the models of the definitions (models.yaml) of the commands'
 // kinds, whether their exports are here, and what each use and family picks for each machine's
 // memory.
@@ -110,13 +138,13 @@ func (c *ModelsListCmd) Run(ctx context.Context, app *ai.App) error {
 	}
 	if c.Kind != "" {
 		listModels(os.Stdout, cat, catalog.Kind(c.Kind))
-		return nil
+	} else {
+		if err := konghelper.ListRequired(ctx, app, os.Stdout, required...); err != nil {
+			return err
+		}
+		listModels(os.Stdout, cat, kinds...)
 	}
-	if err := konghelper.ListRequired(ctx, app, os.Stdout, required...); err != nil {
-		return err
-	}
-	listModels(os.Stdout, cat, catalog.KindImage, catalog.KindDepth, catalog.KindFace, catalog.KindPose, catalog.KindDetect, catalog.KindOCR,
-		catalog.KindLabel, catalog.KindSegment)
+	konghelper.Next(os.Stdout, app, false, required...)
 	return nil
 }
 

@@ -78,7 +78,7 @@ func TestModelsParse(t *testing.T) {
 	if c.Chat.Model != required[0] || c.Agent.Model != required[0] {
 		t.Errorf("required %v, chat runs %s and agent %s", required, c.Chat.Model, c.Agent.Model)
 	}
-	if _, cmd = parse(t, "models"); cmd != "models list" {
+	if _, cmd = parse(t, "models"); cmd != "models brief" {
 		t.Errorf("models: %s", cmd)
 	}
 	if c, cmd = parse(t, "models", "prepare"); cmd != "models prepare" || len(c.Models.Prepare.Models) != 0 {

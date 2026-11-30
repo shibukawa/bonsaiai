@@ -28,11 +28,14 @@ func TestModelsParse(t *testing.T) {
 	if c.Generate.Model != required[0] {
 		t.Errorf("required %v, generate runs %s", required, c.Generate.Model)
 	}
-	if _, cmd := parse("models"); cmd != "models list" {
+	if _, cmd := parse("models"); cmd != "models brief" {
 		t.Errorf("models: %s", cmd)
 	}
-	if c, cmd := parse("models", "sfx"); cmd != "models list <kind>" || c.Models.List.Kind != "sfx" {
+	if c, cmd := parse("models", "sfx"); cmd != "models brief <kind>" || c.Models.Brief.Kind != "sfx" {
 		t.Errorf("models sfx: %s %q", cmd, c.Models.List.Kind)
+	}
+	if _, cmd := parse("models", "list"); cmd != "models list" {
+		t.Errorf("models list: %s", cmd)
 	}
 	if c, cmd := parse("models", "prepare"); cmd != "models prepare" || len(c.Models.Prepare.Models) != 0 {
 		t.Errorf("models prepare: %s %v", cmd, c.Models.Prepare.Models)

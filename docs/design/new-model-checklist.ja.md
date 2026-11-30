@@ -436,7 +436,7 @@ Apple の画像モデルの Core AI の `bytes` には、いちばん大きい�
 - **受け入れの要るライセンス** (`license: {id, url, terms, accept: true}`): 端末で 1 回聞き、`~/.config/hwnpu/licenses.json` に残す。端末がなければ `--accept-license` / `HWNPU_ACCEPT_LICENSE`
 - **NPU で違う値**: 会社ごとの表 (`memory: {amd: 3.5, apple: 4.1}`)。チップの名前も書ける (`M1: 1.7`)。表にない会社は最大の値
 - **用途はファミリーと同じくメモリで選ぶ**: 用途の `picks` にファミリーと同じ段を
-- **確かめる**: `HWNPU_MEMORY=8`、`16`、`24` で `hwnpu-image models` / `hwnpu-chat models`。各 NPU で大きさ、メモリ、RUNS FROM が正しい
+- **確かめる**: `HWNPU_MEMORY=8`、`16`、`24` で `hwnpu-image models list` / `hwnpu-chat models list`。各 NPU で大きさ、メモリ、RUNS FROM が正しい
 
 測る台本の例 (AMD):
 

@@ -267,7 +267,8 @@ URL の後ろに足せる設定:
 | `clear PATTERN [--kind K] [--all]` | 名前の単位を消す (端末では確かめる。`-y`) |
 | `clean [-n] [-y]` | 書き戻す取得元から、切れた書き戻しの残りを消す |
 | `hwnpu memory [MODEL [GB\|--forget]]` | モデルを何 GB の形で動かすか |
-| `hwnpu models [KIND...]` | 定義のすべてのモデルと、ダウンロード済みか、用途とファミリーが何を選ぶか。`hwnpu-chat models`、`hwnpu-image models [KIND]`、`hwnpu-audio models [KIND]` はそのコマンドの種類のものを、必須のモデル (名前を指さないときにコマンドが動かすもの: LFM3-1.7B、`image`、`music`) の計画 (手元にあるか、ダウンロード、コンパイル) のあとに出す |
+| `hwnpu models [KIND...]` | 定義のモデルを 1 行に 1 つ (名前、種類、この機械でそれを選ぶ用途) と、次に打てるコマンド (`models list`、`models download`、`models prepare`)。`hwnpu-chat models`、`hwnpu-image models [KIND]`、`hwnpu-audio models [KIND]` はそのコマンドの種類のものを、必須のモデル (名前を指さないときにコマンドが動かすもの: LFM3-1.7B、`image`、`music`) を先に出す |
+| `hwnpu models list [KIND...]` | すべてのモデルの詳細: ダウンロード済みか、要るもの、用途とファミリーが何を選ぶか。コマンドの `models list` は先に必須のモデルの計画 (手元にあるか、ダウンロード、コンパイル) を出す |
 | `hwnpu models prepare MODEL...` | モデルを取得元から取り、この NPU 向けにコンパイルする。そのあとはネットにつながずに動く (2.7)。`hwnpu-chat`、`hwnpu-image`、`hwnpu-audio` にも同じ `models prepare [MODEL...]` があり、名前を指さなければ必須のモデルを準備する |
 | `hwnpu models download MODEL...` | コンパイルせずに取るだけ (NPU はいらない)。コマンドの `models download` も、名前を指さなければ必須のモデルを取る |
 | `hwnpu models outdated [--all] [--json] [--offline]` | キャッシュの変換のうち、今の hwnpu がそのままでは取らないもの (版、lowering、元のファイルのコミットが古い) と、取得元に今のものがあるか。実行は手元の変換を版だけで判断するので、古い lowering などは作り直すまで使われる。何も変えない |

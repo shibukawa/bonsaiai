@@ -28,6 +28,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -217,18 +218,76 @@ func (c DownloadByName) RunFor(ctx context.Context, app *ai.App, required ...str
 	return cli.Download(ctx, app, o)
 }
 
-// ListRequired writes the head of a program's "models": its required models (the models or
+// ListRequired writes the head of a program's "models list": its required models (the models or
 // uses its commands run when none is named) as cli.List plans them, which are here, what the
 // others take to download and to compile, then the heading of the optional ones, for the
-// program's list of every model it runs to follow.
+// program's list of every model it runs to follow (then Next).
 func ListRequired(ctx context.Context, app *ai.App, w io.Writer, required ...string) error {
 	if len(required) > 0 {
-		fmt.Fprintf(w, "Required: what %s runs when no model is named (\"%s models prepare\" makes it ready)\n\n", app.Name, app.Name)
-		if err := cli.List(ctx, app, cli.ListOptions{Models: required, Out: w}); err != nil {
+		fmt.Fprintf(w, "Required: what %s runs when no model is named\n\n", app.Name)
+		if err := cli.List(ctx, app, cli.ListOptions{Models: required, Out: w, NoNext: true}); err != nil {
 			return err
 		}
 		fmt.Fprintln(w)
 	}
-	fmt.Fprintf(w, "Optional: the models %s runs by name, use or family (--model); \"%s models prepare NAME...\" makes them ready\n\n", app.Name, app.Name)
+	fmt.Fprintf(w, "Optional: the models %s runs by name, use or family (--model NAME)\n\n", app.Name)
 	return nil
+}
+
+// Next writes the commands that follow a program's "models" (list: its "models list" too, after
+// "models", which is a summary): models list, models download [model-name], models prepare
+// [model-name]. A program without required models takes <model-name>.
+func Next(w io.Writer, app *ai.App, list bool, required ...string) {
+	cli.WriteNext(w, app.Name+" models", cli.NextOptions{List: list, Named: true, Required: len(required) == 0})
+}
+
+// ListBrief writes a program's "models": a line a model of kinds (all for none) in cat, its name,
+// its kind and the uses that pick it on this machine, the required models (names or uses) first,
+// then the others as optional, then the commands that follow (Next). It downloads nothing.
+func ListBrief(w io.Writer, app *ai.App, cat *ai.Catalog, required []string, kinds ...string) {
+	picked := map[string][]string{} // a model's uses that pick it here
+	for _, u := range cat.Uses {
+		if u.Model != "" {
+			picked[u.Model] = append(picked[u.Model], u.Name)
+		}
+	}
+	models := cat.OfKind(kinds...)
+	var req []ai.ModelInfo
+	for _, r := range required {
+		name := r
+		if _, ok := cat.Model(r); !ok {
+			for _, u := range cat.Uses {
+				if strings.EqualFold(u.Name, r) || slices.ContainsFunc(u.Aliases, func(a string) bool { return strings.EqualFold(a, r) }) {
+					name = u.Model
+				}
+			}
+		}
+		if i := slices.IndexFunc(models, func(m ai.ModelInfo) bool { return strings.EqualFold(m.Name, name) }); i >= 0 {
+			req = append(req, models[i])
+			models = slices.Delete(models, i, i+1)
+		}
+	}
+	// the columns as wide as the longest of both groups (a tabwriter aligns a group at a time)
+	nameW, kindW := 0, 0
+	for _, m := range slices.Concat(req, models) {
+		nameW, kindW = max(nameW, len(m.Name)), max(kindW, len(m.Kind))
+	}
+	line := func(m ai.ModelInfo) {
+		uses := ""
+		if u := picked[m.Name]; len(u) > 0 {
+			uses = "picked by " + strings.Join(u, ", ")
+		}
+		fmt.Fprintln(w, strings.TrimRight(fmt.Sprintf("  %-*s  %-*s  %s", nameW, m.Name, kindW, m.Kind, uses), " "))
+	}
+	if len(req) > 0 {
+		fmt.Fprintf(w, "Required (what %s runs when no model is named):\n", app.Name)
+		for _, m := range req {
+			line(m)
+		}
+		fmt.Fprintln(w, "Optional (--model NAME, a use or a family):")
+	}
+	for _, m := range models {
+		line(m)
+	}
+	Next(w, app, true, required...)
 }
