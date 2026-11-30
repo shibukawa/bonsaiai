@@ -639,7 +639,8 @@ type PartProgress struct {
 // partName is the part a bar's label names, as Item.Parts name them: "  [ 3/13] dit_blocks_0.aimodel",
 // "  loading dit_single_0.aimodel", "downloading model.safetensors from owner/name" name
 // dit_blocks_0.aimodel, dit_single_0.aimodel and model.safetensors; a function of a program
-// (x.aimodel#s512x512) its program.
+// (x.aimodel#s512x512) its program; a program of a size (504x504/vit.aimodel) or an export's one
+// (NAME.coreai/model.aimodel) as airole.ProgramName names it.
 func partName(label string) string {
 	l := strings.TrimSpace(label)
 	if strings.HasPrefix(l, "[") {
@@ -653,7 +654,7 @@ func partName(label string) string {
 	l, _, _ = strings.Cut(l, " from ")
 	l, _, _ = strings.Cut(l, " (") // "c262144-q8 (Qwen3-0.6B)": a chat package, its model after
 	l, _, _ = strings.Cut(l, "#")
-	return filepath.Base(l)
+	return airole.ProgramName(l)
 }
 
 // lineWriter calls fn with each line written to it, on \n or \r (a progress bar redrawn).

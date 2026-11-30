@@ -15,6 +15,8 @@ import (
 	"github.com/shibukawa/hwnpu/ai/vision/internal/bridge"
 	"github.com/shibukawa/hwnpu/internal/airole"
 	"github.com/shibukawa/hwnpu/internal/chat"
+	"github.com/shibukawa/hwnpu/internal/console"
+	"github.com/shibukawa/hwnpu/internal/llm/chain"
 	"github.com/shibukawa/hwnpu/internal/llm/iron"
 	"github.com/shibukawa/hwnpu/internal/vision/depth"
 	"github.com/shibukawa/hwnpu/internal/vision/moge"
@@ -22,7 +24,7 @@ import (
 
 func init() {
 	r := bridge.Roles["depth"]
-	r.Prepare = prepareDepth
+	r.Prepare, r.Parts = prepareDepth, partsDepth
 	r.FetchInputs = func(e airole.PrepareEnv) error {
 		// the checkpoint the sizes are converted from (depth.ConvertSizes, moge.PrepareSizes)
 		files := []string{"config.json", "model.safetensors"}
@@ -86,6 +88,7 @@ func prepareDepth(e airole.PrepareEnv) (f airole.Files, err error) {
 }
 
 func loadDepth(ctx context.Context, f airole.Files, e airole.LoadEnv) (io.Closer, error) {
+	ctx = chain.WithLoadBars(ctx, e.Log)
 	dir := f.Path("export")
 	dev, err := openDevice(ctx, e)
 	if err != nil {
@@ -237,6 +240,8 @@ func (d *depthEstimator) Warm(ctx context.Context) error {
 	if d.da == nil {
 		return nil
 	}
+	// a bar for each size's programs, which Warm loads (their first load compiles them)
+	ctx = chain.WithLoadBars(ctx, console.LogOf(ctx, nil))
 	return d.da.Warm(chat.WithModel(ctx, d.model))
 }
 

@@ -24,7 +24,7 @@ import (
 
 func init() {
 	r := bridge.Roles["ocr"]
-	r.Prepare = prepareOCR
+	r.Prepare, r.Parts = prepareOCR, partsOCR
 	r.Load = loadOCR
 }
 

@@ -11,6 +11,7 @@ import (
 	"github.com/shibukawa/hwnpu/internal/airole"
 	"github.com/shibukawa/hwnpu/internal/chat"
 	"github.com/shibukawa/hwnpu/internal/llm"
+	"github.com/shibukawa/hwnpu/internal/llm/chain"
 	"github.com/shibukawa/hwnpu/internal/milcpu"
 	"github.com/shibukawa/hwnpu/internal/onnxrt"
 )
@@ -115,6 +116,8 @@ type convertedOpener[T io.Closer] struct {
 // (nil on the CPU), which the caller closes after it.
 func convertedLoad[T io.Closer](ctx context.Context, f airole.Files, e airole.LoadEnv, r route, o convertedOpener[T]) (T, *hwnpu.Device, error) {
 	var zero T
+	// a bar for the program it loads (and so compiles), as ai.Plan's row of it shows it
+	ctx = chain.WithLoadBars(ctx, e.Log)
 	if r.runtime == "onnxruntime" && f.Path("onnx") == "" && f.Path("program-"+llm.BackendCoreML) != "" {
 		// prepared from a Core ML package of the shared layers with its part file, no ONNX file
 		// downloaded: run on hwnpu's own executor even where ONNX Runtime is

@@ -141,8 +141,10 @@ type preload struct {
 
 // Open loads the model at path on dev: a manifest of parts (out.parts.json), whose first tier is
 // loaded when it has several, or a single package.
-func Open(ctx context.Context, dev *hwnpu.Device, path string) (*Chain, error) {
+func Open(ctx context.Context, dev *hwnpu.Device, path string) (_ *Chain, err error) {
 	defer console.Loading(path)()
+	bar := loadBar(ctx, path)
+	defer func() { bar(err) }()
 	man, err := llm.ReadManifest(path)
 	if err != nil {
 		return nil, err
@@ -161,8 +163,10 @@ type Options struct {
 }
 
 // OpenWith is Open with o.
-func OpenWith(ctx context.Context, dev *hwnpu.Device, path string, o Options) (*Chain, error) {
+func OpenWith(ctx context.Context, dev *hwnpu.Device, path string, o Options) (_ *Chain, err error) {
 	defer console.Loading(path)()
+	bar := loadBar(ctx, path)
+	defer func() { bar(err) }()
 	man, err := llm.ReadManifest(path)
 	if err != nil {
 		return nil, err
@@ -172,8 +176,10 @@ func OpenWith(ctx context.Context, dev *hwnpu.Device, path string, o Options) (*
 
 // OpenOn is Open with every part run on the units given (hwnpu.GraphSource.Units: "gpu", "cpu";
 // "" the Neural Engine).
-func OpenOn(ctx context.Context, dev *hwnpu.Device, path, units string) (*Chain, error) {
+func OpenOn(ctx context.Context, dev *hwnpu.Device, path, units string) (_ *Chain, err error) {
 	defer console.Loading(path)()
+	bar := loadBar(ctx, path)
+	defer func() { bar(err) }()
 	man, err := llm.ReadManifest(path)
 	if err != nil {
 		return nil, err
@@ -185,8 +191,10 @@ func OpenOn(ctx context.Context, dev *hwnpu.Device, path, units string) (*Chain,
 // buffers of the same inputs of c's loaded tier, so that both chains continue one sequence
 // (decode.Session.Add): the same model converted with another number of tokens per call. The
 // buffers stay c's; close the new chain before c, and do not Grow either chain while they share.
-func (c *Chain) Share(ctx context.Context, dev *hwnpu.Device, path string) (*Chain, error) {
+func (c *Chain) Share(ctx context.Context, dev *hwnpu.Device, path string) (_ *Chain, err error) {
 	defer console.Loading(path)()
+	bar := loadBar(ctx, path)
+	defer func() { bar(err) }()
 	man, err := llm.ReadManifest(path)
 	if err != nil {
 		return nil, err

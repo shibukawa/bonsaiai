@@ -55,12 +55,15 @@ var detectCNN = cnn[*detect.Detector]{
 	open: func(ctx context.Context, dev *hwnpu.Device, _, program string) (*detect.Detector, error) {
 		return detect.Open(ctx, dev, program)
 	},
-	onNPU: (*detect.Detector).OnNPU,
+	onNPU:   (*detect.Detector).OnNPU,
+	program: detectProgram,
+	files:   detectFiles,
 }
 
 func init() {
 	r := bridge.Roles["detect"]
 	r.Prepare, r.FetchInputs = detectCNN.prepare, detectCNN.fetchInputs
+	r.Parts = detectCNN.parts
 	r.Load = func(ctx context.Context, f airole.Files, e airole.LoadEnv) (io.Closer, error) {
 		d, device, where, closeDev, err := detectCNN.load(ctx, f, e)
 		if err != nil {
