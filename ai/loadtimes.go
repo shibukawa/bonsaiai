@@ -23,6 +23,9 @@ type compileSample struct {
 	Bytes     int64   `json:"bytes"`
 	Functions int     `json:"functions"`
 	Seconds   float64 `json:"seconds"`
+	// Prebuilt: the load finished a prebuilt program (Part.Prebuilt), not a compile from the
+	// program's bytecode.
+	Prebuilt bool `json:"prebuilt,omitempty"`
 }
 
 // perFunction is the sample's time a function.
@@ -75,13 +78,16 @@ func seedCompileTimes() {
 // noteCompile keeps the load of part that took d, when it was a compile, and writes the file at
 // once: a prepare stopped while a program compiles ends without Run returning (the compile is not
 // cut off), and kept none at its end (2026-12-01).
+//
+// A program planned as compiled already (Part.Compiled) is not kept: its load was the cache's,
+// however long it took.
 func noteCompile(part Part, d time.Duration) {
-	if d < slowCompile || part.Bytes <= 0 {
+	if d < slowCompile || part.Bytes <= 0 || part.Compiled {
 		return
 	}
 	compiles.Lock()
 	defer compiles.Unlock()
-	compiles.samples = append(compiles.samples, compileSample{Bytes: part.Bytes, Functions: max(part.Functions, 1), Seconds: d.Seconds()})
+	compiles.samples = append(compiles.samples, compileSample{Bytes: part.Bytes, Functions: max(part.Functions, 1), Seconds: d.Seconds(), Prebuilt: part.Prebuilt})
 	saveCompileTimes()
 }
 
@@ -108,34 +114,58 @@ func saveCompileTimes() {
 	}
 }
 
+// prebuiltSpeedup is how many times faster a prebuilt program finishes than its program compiles
+// on the device, for the estimate of a prebuilt one when no prebuilt's load is kept yet: 3 to 5
+// times for a large program (docs/design/apple-coreai.md); the lower, the estimate the longer.
+const prebuiltSpeedup = 3
+
 // compileEstimate is how long compiling part takes: the time a function of the compile kept
 // nearest in size (the last of them), in proportion to the sizes, times its functions; 0 when
-// none is kept.
+// none is kept. A prebuilt part goes by the prebuilt programs' loads kept, else by the compiles
+// a few times faster (prebuiltSpeedup); a compile by the compiles, else by the prebuilt ones'
+// as many times slower. None for a part compiled already (Part.Compiled).
 func compileEstimate(part Part) time.Duration {
+	if part.Compiled {
+		return 0
+	}
 	compiles.Lock()
 	defer compiles.Unlock()
 	bytes := max(part.Bytes, 1<<20)
-	best, dist := -1, 0.0
-	for i, s := range compiles.samples {
-		if d := math.Abs(math.Log(float64(bytes) / float64(max(s.Bytes, 1<<20)))); best < 0 || d <= dist {
-			best, dist = i, d
+	nearest := func(prebuilt bool) int {
+		best, dist := -1, 0.0
+		for i, s := range compiles.samples {
+			if s.Prebuilt != prebuilt {
+				continue
+			}
+			if d := math.Abs(math.Log(float64(bytes) / float64(max(s.Bytes, 1<<20)))); best < 0 || d <= dist {
+				best, dist = i, d
+			}
+		}
+		return best
+	}
+	scale := 1.0
+	best := nearest(part.Prebuilt)
+	if best < 0 {
+		if best = nearest(!part.Prebuilt); best < 0 {
+			return 0
+		}
+		scale = prebuiltSpeedup
+		if part.Prebuilt {
+			scale = 1.0 / prebuiltSpeedup
 		}
 	}
-	if best < 0 {
-		return 0
-	}
 	s := compiles.samples[best]
-	sec := s.perFunction() * float64(bytes) / float64(max(s.Bytes, 1<<20)) * float64(max(part.Functions, 1))
+	sec := s.perFunction() * float64(bytes) / float64(max(s.Bytes, 1<<20)) * float64(max(part.Functions, 1)) * scale
 	return time.Duration(sec * float64(time.Second))
 }
 
 // compileLeft is about how long compiling parts takes still: the estimate of each program not
-// loaded yet (loaded: by name), less the time gone of one loading now (since); 0 when a program
-// has no estimate (no compile of this machine tells yet).
+// loaded yet (loaded: by name) nor compiled before (Part.Compiled), less the time gone of one
+// loading now (since); 0 when a program has no estimate (no compile of this machine tells yet).
 func compileLeft(parts []Part, loaded map[string]bool, since map[string]time.Time) time.Duration {
 	var left time.Duration
 	for _, pt := range parts {
-		if !pt.Compile || loaded[pt.Name] {
+		if !pt.Compile || pt.Compiled || loaded[pt.Name] {
 			continue
 		}
 		est := compileEstimate(pt)

@@ -34,6 +34,7 @@ import (
 	"github.com/shibukawa/hwnpu/ai/flow"
 	"github.com/shibukawa/hwnpu/internal/aiensure"
 	"github.com/shibukawa/hwnpu/internal/cache"
+	"github.com/shibukawa/hwnpu/internal/console"
 	"github.com/shibukawa/hwnpu/internal/npustatus"
 )
 
@@ -102,25 +103,22 @@ func state(it ai.Item, target string) string {
 	return "prepared, not compiled"
 }
 
-// compiles is what the first load of an item compiles, as the list says it: its programs, "-"
-// when it is compiled, runs on no NPU here or its parts are not known.
+// compiles is what the first load of an item compiles, as the list says it: its programs (those
+// not compiled here before) and about how long they take when this machine's compiles of before
+// tell ("40 programs, ~3h00m"); "-" when it is compiled, runs on no NPU here, its parts are not
+// known or all are compiled.
 func compiles(it ai.Item, target string) string {
 	if it.Compiled || target == "" {
 		return "-"
 	}
-	n := 0
-	for _, pt := range it.Parts {
-		if pt.Compile {
-			n++
-		}
-	}
-	switch n {
-	case 0:
+	out := ai.ProgramsToCompile(it.Parts)
+	if out == "" {
 		return "-"
-	case 1:
-		return "1 program"
 	}
-	return fmt.Sprintf("%d programs", n)
+	if left := it.CompileTime(); left > 0 {
+		out += ", ~" + console.Duration(left)
+	}
+	return out
 }
 
 func size(n int64) string {

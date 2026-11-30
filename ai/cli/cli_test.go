@@ -183,6 +183,15 @@ func TestStateParts(t *testing.T) {
 	if c := compiles(ai.Item{Ready: true, Compiled: true, Parts: here.Parts}, "coreai"); c != "-" {
 		t.Errorf("compiled: %q", c)
 	}
+	// a program compiled here before (Core AI's cache holds it) is not to compile
+	half := ai.Item{Ready: true, Parts: []ai.Part{{Name: "a.aimodel", Here: true, Compile: true, Compiled: true}, {Name: "b.aimodel", Here: true, Compile: true}}}
+	if c := compiles(half, "coreai"); !strings.HasPrefix(c, "1 of 2 programs") {
+		t.Errorf("half compiled: %q", c)
+	}
+	half.Parts = half.Parts[:1]
+	if c := compiles(half, "coreai"); c != "-" {
+		t.Errorf("all compiled: %q", c)
+	}
 }
 
 // TestStateUnknownSize: a part to download whose size is not known is still to download.
