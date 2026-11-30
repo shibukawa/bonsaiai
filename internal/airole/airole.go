@@ -35,6 +35,13 @@ type Role struct {
 	// 2026-11-30). A role sets it beside Prepare, outside the packages that convert: those are
 	// hashed for the exports' versions (internal/recipe CodeHash), and fetching changes no export.
 	FetchInputs func(PrepareEnv) error
+	// Parts, when not nil, says what Prepare and the first load will download and compile, before
+	// they start: each part (a program of the export, the checkpoint's files), its bytes, whether
+	// it is here and whether the first load compiles it. It reads (a source's entry.json, the
+	// sizes of a repository's files) and fetches nothing. ai.Plan shows them (models list) and
+	// Run draws a row for each (2026-12-01). A role sets it beside Prepare, outside the packages
+	// that convert, as FetchInputs.
+	Parts func(PrepareEnv) ([]Part, error)
 	// Load loads the model from the files alone: no network, no conversion.
 	Load func(ctx context.Context, f Files, env LoadEnv) (io.Closer, error)
 	// Revision counts the changes to what Prepare makes that call for preparing again: a store
@@ -101,6 +108,29 @@ func WithPrefetch(ctx context.Context) context.Context {
 func Prefetch(ctx context.Context) bool {
 	v, _ := ctx.Value(prefetchKey{}).(bool)
 	return v
+}
+
+// Part is a part of what a model's preparing makes ready: a program (compiled at the first
+// load) and the files it is downloaded in, or files it is converted from (a checkpoint's).
+type Part struct {
+	// Name names it as the bars of its download and its load do (dit_single_0.aimodel,
+	// transformer/diffusion_pytorch_model.safetensors); Of is what it is of (an export's name,
+	// a repository), shown before it.
+	Name, Of string
+	// Bytes is its size, 0 when not known; Here says it is on this machine (nothing downloaded).
+	Bytes int64
+	Here  bool
+	// Compile: the first load compiles it for the NPU. Built: it is converted here (no source has
+	// the export), not downloaded. Input: a file it is converted from (a checkpoint's), not run.
+	Compile, Built, Input bool
+}
+
+// Download is the bytes of p to download: none when it is here or built here.
+func (p Part) Download() int64 {
+	if p.Here || p.Built {
+		return 0
+	}
+	return p.Bytes
 }
 
 // PrepareEnv is what a role's Prepare is given.

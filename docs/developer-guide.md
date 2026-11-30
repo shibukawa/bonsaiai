@@ -799,7 +799,7 @@ func (c *RunCmd) Run(ctx context.Context, app *ai.App) error { ... }
 
 | Command | Function | What it does |
 |---|---|---|
-| `APP models` | `cli.List` | The models the app uses: their state (missing; ready, not compiled; compiled; bundled), bytes to download, memory, license, what they take together and what this machine has for models, why the app's line-up picked them, the network. `--json` |
+| `APP models` | `cli.List` | The models the app uses: their state (missing; downloaded, not prepared; prepared, not compiled; compiled; bundled), bytes to download, programs to compile, memory, license, what they take together and what this machine has for models, why the app's line-up picked them, the network. `--json` |
 | `APP models download` | `cli.Download` | Downloads and converts. No NPU is needed. `--accept-license`, `-q` |
 | `APP models prepare` (`compile`) | `cli.Prepare` | As download, then loads each model once to compile it |
 | `APP status` | `cli.Status` | `hwnpu status`: the device, its driver, how busy it is, its power, the processes that use it and the NPU's memory each holds, the cache. `-w 2s`, `--json`, `--wake` |

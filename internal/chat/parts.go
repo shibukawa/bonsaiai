@@ -1,0 +1,114 @@
+package chat
+
+// What a model's preparing will download and compile, known before it starts (ai.Plan's
+// Item.Parts, airole.Role.Parts): read, never fetched nor converted. Kept apart from model.go,
+// which is hashed as the chat models' conversion (internal/recipe CodeHash): what is planned
+// changes no export.
+
+import (
+	"context"
+	"os"
+	"path"
+	"strings"
+
+	"github.com/shibukawa/hwnpu/internal/llm"
+	shared "github.com/shibukawa/hwnpu/internal/store"
+	"github.com/shibukawa/hwnpu/internal/syncx"
+)
+
+// ExportPlan is what a Core AI export is made of, as PlanExport finds it.
+type ExportPlan struct {
+	// Here: the export is whole on this machine (its NAME.done); Found: its entry was read, here
+	// or in a source (Entry); neither: no source has it (it is converted, from the checkpoint).
+	Here, Found bool
+	Entry       shared.Entry
+}
+
+// PlanExport finds the Core AI export at export (a directory NAME.coreai) here, else its entry in
+// the first source that has it, as llm.FetchExport would take it: one small read of entry.json
+// a source, nothing downloaded. ctx names the model when the export's folder does not
+// (WithModel), as for FetchExport.
+func PlanExport(ctx context.Context, export string) ExportPlan {
+	if llm.ExportDone(export + ".done") {
+		e, err := shared.ReadEntry(export)
+		return ExportPlan{Here: true, Found: err == nil, Entry: e}
+	}
+	m, r := coreAIRecipe(ctx, export)
+	if r == nil {
+		return ExportPlan{}
+	}
+	p := placeOf(CoreAIKind, m, r["target"], r["export"], r)
+	for _, s := range shared.Sources() {
+		if p.pin != nil {
+			if e, err := shared.ReadEntryAt(ctx, s, p.pinned); err == nil && p.takesPinned(e) {
+				return ExportPlan{Found: true, Entry: e}
+			}
+		}
+		if e, err := shared.ReadEntryAt(ctx, s, p.entry.Path); err == nil && p.takes(e) {
+			return ExportPlan{Found: true, Entry: e}
+		}
+	}
+	return ExportPlan{}
+}
+
+// ExportProgram is a program of an export (a directory NAME.aimodel, NAME.mlpackage or
+// NAME.mlmodelc at its top) and its bytes; Name "" holds the export's other files (its tables,
+// its tokenizer).
+type ExportProgram struct {
+	Name  string
+	Bytes int64
+}
+
+// Programs are the programs of an entry's files, in the order of the files, the other files
+// last (when there are any).
+func (p ExportPlan) Programs() []ExportProgram {
+	var out []ExportProgram
+	at := map[string]int{}
+	var rest int64
+	for _, f := range p.Entry.Files {
+		top, _, _ := strings.Cut(f.Path, "/")
+		switch path.Ext(top) {
+		case ".aimodel", ".mlpackage", ".mlmodelc":
+			i, ok := at[top]
+			if !ok {
+				i = len(out)
+				at[top] = i
+				out = append(out, ExportProgram{Name: top})
+			}
+			out[i].Bytes += f.Size
+		default:
+			rest += f.Size
+		}
+	}
+	if rest > 0 {
+		out = append(out, ExportProgram{Bytes: rest})
+	}
+	return out
+}
+
+// FileSize is a file of a repository and its size; Here says it is on this machine.
+type FileSize struct {
+	File
+	Size int64 // 0 when not known
+	Here bool
+}
+
+// PlanFiles are the sizes of files of repositories, as FetchFiles would download them: from
+// this machine, the sources' lock or Hugging Face (a HEAD request), eight at a time; nothing
+// downloaded.
+func PlanFiles(ctx context.Context, files []File) []FileSize {
+	out := make([]FileSize, len(files))
+	_ = syncx.ForEachIndex(ctx, 8, len(files), func(ctx context.Context, i int) error {
+		f := files[i]
+		out[i].File = f
+		if fi, err := os.Stat(f.Path()); err == nil {
+			out[i].Size, out[i].Here = fi.Size(), true
+			return nil
+		}
+		if n, ok := fileSize(ctx, f.Repo, f.Name); ok {
+			out[i].Size = n
+		}
+		return nil
+	})
+	return out
+}
