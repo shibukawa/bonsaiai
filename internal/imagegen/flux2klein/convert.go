@@ -33,8 +33,10 @@ import (
 // DivideParts: the prebuilt single blocks for an M3 failed to load at 704 x 1280 and 1280 x 704,
 // docs/known-issues.md 12); 8: the weights a program's functions share written once and the
 // programs' locations compacted (llm.WriteAIFunctions, mlirbc; PR #384); the VAE as 7's (the
-// PR's fused upsampler is unused: fluxvae.upFused).
-const ExportVersion = 8
+// PR's fused upsampler is unused: fluxvae.upFused); 9: the DiT's rotary tables inputs (cos, sin),
+// and a group's configurations of one program (mil.DitKey) one function: 13 a group of the 8
+// sizes and 5 edits become 9 (10 for the last), which the device compiles at the first load.
+const ExportVersion = 9
 
 // ConvertOptions select what Convert writes.
 type ConvertOptions struct {
@@ -326,10 +328,18 @@ func Convert(root, out string, o ConvertOptions, log io.Writer) (err error) {
 			dits = append(dits, ditFn{EditFunction(ed.Width, ed.Height, refs), c})
 		}
 	}
-	writeDit := func(kind string, part func(c mil.Dit) *mil.Part) []string {
+	// a configuration of the key (mil.DitKey) of one before it runs that one's function (the
+	// rows' positions are the inputs cos and sin), named for the first
+	writeDit := func(kind string, part func(c mil.Dit) *mil.Part, key func(c mil.Dit) string) []string {
 		var vs, dvs []variant
 		var at []int // each of dits' index in vs (>= 0) or in dvs (-1 - i)
+		seen := map[string]int{}
 		for _, d := range dits {
+			k := key(d.c)
+			if i, ok := seen[k]; ok {
+				at = append(at, i)
+				continue
+			}
 			v := variant{d.fn, func() *mil.Part { return part(d.c) }}
 			if d.c.Rows() >= PrebuiltKeys {
 				at = append(at, -1-len(dvs))
@@ -338,6 +348,7 @@ func Convert(root, out string, o ConvertOptions, log io.Writer) (err error) {
 				at = append(at, len(vs))
 				vs = append(vs, v)
 			}
+			seen[k] = at[len(at)-1]
 		}
 		names := writeFns(kind, "", vs, o.DitFormat)
 		var dnames []string
@@ -415,10 +426,13 @@ func Convert(root, out string, o ConvertOptions, log io.Writer) (err error) {
 		}
 	}
 	for _, gr := range mil.Groups(dc.Doubles, o.DoubleGroup) {
-		add(writeDit("doubles", func(c mil.Dit) *mil.Part { return mil.Doubles(c, gr[0], gr[1]) }), gr, true)
+		add(writeDit("doubles", func(c mil.Dit) *mil.Part { return mil.Doubles(c, gr[0], gr[1]) },
+			func(c mil.Dit) string { return mil.DitKey(c, false) }), gr, true)
 	}
 	for _, gr := range mil.Groups(dc.Singles, o.SingleGroup) {
-		add(writeDit("singles", func(c mil.Dit) *mil.Part { return mil.Singles(c, gr[0], gr[1]) }), gr, false)
+		last := gr[0]+gr[1] == dc.Singles
+		add(writeDit("singles", func(c mil.Dit) *mil.Part { return mil.Singles(c, gr[0], gr[1]) },
+			func(c mil.Dit) string { return mil.DitKey(c, last) }), gr, false)
 	}
 	// the VAE's encoder of each reference size of the edits: one program a stage, a function for
 	// each size

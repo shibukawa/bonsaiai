@@ -163,8 +163,11 @@ type progEngine struct {
 	// time is the time embedding's weights (TimeFile), read when a sigma's modulation rows are
 	// missing (modulations) and dropped once they are made: 0.7 GB of float32 that the VAE's
 	// stages need not share the memory with; mods are the rows of each sigma made so far
-	time  *timeEmbed
-	mods  map[float64][]float32
+	time *timeEmbed
+	mods map[float64][]float32
+	// ropes are the DiT's rotary tables (cos, sin: its programs' inputs) of each step's
+	// references (by mil.RefsName) at the pictures' size
+	ropes map[string][2][]float32
 	ahead bool
 	// checked says each of the DiT's groups of a step (by mil.RefsName of its references) was
 	// loaded once (the first load compiles it) and seen on the NPU; ring loads the groups of the
@@ -351,6 +354,23 @@ func (e *progEngine) encode(ctx context.Context, xs [][]float32, ns []int) ([][]
 	return out, nil
 }
 
+// rope is the DiT's rotary tables (cos, sin) of a step with references of the picture's sides
+// over divs, made once.
+func (e *progEngine) rope(divs []int) ([]float32, []float32) {
+	key := mil.RefsName(divs)
+	if r, ok := e.ropes[key]; ok {
+		return r[0], r[1]
+	}
+	c := e.m.Dit
+	cs, sn := mil.RopeValues(mil.Dit{Width: c.Width, Height: c.Height, HeadDim: c.HeadDim, Axes: c.Axes, Theta: c.Theta,
+		TextRows: c.TextRows, Refs: divs})
+	if e.ropes == nil {
+		e.ropes = map[string][2][]float32{}
+	}
+	e.ropes[key] = [2][]float32{cs, sn}
+	return cs, sn
+}
+
 // step is the DiT's groups of a step with references of the picture's sides over divs: the
 // size's for none, else the edit's (ProgramManifest.Edits).
 func (e *progEngine) step(divs []int) (doubles, singles []Group, err error) {
@@ -440,6 +460,7 @@ func (e *progEngine) velocities(ctx context.Context, rows, xs [][]float32, refs 
 	}
 	mods := e.mods[sigma]
 	m := func(lo, hi int) []float32 { return mods[lo*E : hi*E] }
+	cos, sin := e.rope(divs)
 	hs := make([][]float32, len(xs))
 	for i, name := range groups(ds, ss) {
 		p, err := e.ring.Take(ctx, i)
@@ -462,6 +483,7 @@ func (e *progEngine) velocities(ctx context.Context, rows, xs [][]float32, refs 
 			default:
 				in = map[string][]float32{"x": hs[k], "mods": m(mil.ModSingle, mil.ModOut)}
 			}
+			in["cos"], in["sin"] = cos, sin
 			if hs[k], err = p.Run(ctx, in); err != nil {
 				p.Close()
 				return nil, fmt.Errorf("%s: %w", filepath.Base(name), err)
