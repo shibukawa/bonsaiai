@@ -7,12 +7,12 @@
 //	hwnpu-server -m LFM3-1.7B,plamo-embedding-1b --listen 127.0.0.1:8080
 //	hwnpu-server --default Qwen3.5-0.8B --unload-after 30m
 //
-// The models of --model are made ready (downloaded and converted, as hwnpu-chat does) and loaded
-// at the start, and kept. The other models of these kinds of the definitions are listed too
-// (--no-others: not): those ready here are loaded at the first request that names one and let
-// go after --unload-after without a request; the others are listed as not available, with what
-// they lack, and a request for one is refused (nothing is downloaded for a request: --model, or
-// hwnpu-chat -m NAME, does that). A request that names no model (or one of OpenAI's own:
+// The models of --model are loaded at the start and kept; they are prepared first (hwnpu models
+// prepare), except on a builder, which makes them ready here as hwnpu-chat does. The other models
+// of these kinds of the definitions are listed too (--no-others: not): those ready here are
+// loaded at the first request that names one and let go after --unload-after without a request;
+// the others are listed as not available, with what they lack, and a request for one is refused
+// (nothing is downloaded for a request: hwnpu models prepare NAME does that). A request that names no model (or one of OpenAI's own:
 // whisper-1, tts-1, dall-e-3, gpt-image-1, ...) goes to --default (a model of each kind), else to
 // the first of the kind of --model, else to the one the kind's use picks here (transcribe,
 // speech, image).
@@ -81,7 +81,7 @@ type cli struct {
 	PromptCache string        `placeholder:"DIR" help:"Keep the prompts read on disk, so that a prompt beginning like an earlier one is not read again after a restart (default: prompts in the cache; \"off\" for none)."`
 	Idle        time.Duration `default:"5m" help:"AMD's NPU: give the NPU's memory back after this long without a request and load the model again for the next one (0: never)."`
 	Models      string        `placeholder:"FILES" help:"More definition files of models (models.yaml's form), comma separated."`
-	Yes         bool          `name:"yes-download" help:"Make the models of --model ready without asking on a terminal."`
+	Yes         bool          `name:"yes-download" help:"On a builder (a source written back to), make the models of --model that are not here ready without asking on a terminal; elsewhere they are prepared first (hwnpu models prepare)."`
 }
 
 func main() {
@@ -447,9 +447,9 @@ func otherModels(ctx context.Context, st ai.Store, cat *ai.Catalog, served map[s
 		case err != nil:
 			om.Why = err.Error()
 		case !p.Ready():
-			om.Why = "not prepared here (hwnpu-server -m " + m.Name + " prepares it)"
+			om.Why = "not prepared here (hwnpu models prepare " + m.Name + ")"
 			if b := p.DownloadBytes(); b > 0 {
-				om.Why = fmt.Sprintf("not downloaded (about %s; hwnpu-server -m %s downloads and prepares it)", cache.FormatSize(b), m.Name)
+				om.Why = fmt.Sprintf("not downloaded (about %s; hwnpu models prepare %s downloads and prepares it)", cache.FormatSize(b), m.Name)
 			}
 		}
 		if om.Why != "" {
