@@ -1,6 +1,7 @@
 package ai
 
 import (
+	"io"
 	"strings"
 	"sync"
 	"testing"
@@ -89,5 +90,16 @@ func TestItemReportLoadsCounted(t *testing.T) {
 	b.Done("1.0s")
 	if !strings.HasPrefix(pr.Detail, "2 loaded  ") || !strings.HasSuffix(pr.Detail, "loading dit_single_0.aimodel") {
 		t.Errorf("loading: %q", pr.Detail)
+	}
+}
+
+// TestItemReportLastLine: a compile with no bar yet shows the last line of its log.
+func TestItemReportLastLine(t *testing.T) {
+	var last Progress
+	r := &itemReport{base: Progress{Use: "image", Item: 1, Items: 1}, emit: func(pr Progress) { last = pr }}
+	r.set(StageCompile)
+	io.WriteString(r.writer(), "  compiling the programs of 1024 x 1024: a picture of one step\n")
+	if last.Detail != "compiling the programs of 1024 x 1024: a picture of one step" {
+		t.Errorf("detail %q", last.Detail)
 	}
 }

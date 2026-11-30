@@ -3,6 +3,7 @@ package aihost
 import (
 	"context"
 	"errors"
+	"github.com/shibukawa/hwnpu/internal/console"
 	"io"
 	"net"
 	"net/http"
@@ -96,6 +97,10 @@ var (
 			}
 			if e.Log != nil {
 				io.WriteString(e.Log, "loading "+e.Model+"\n")
+				// a program's load, as a compile's: its bar is told to the client's row
+				b := console.NewLoadBar(e.Log, "  loading program.xml", 1<<20)
+				time.Sleep(300 * time.Millisecond)
+				b.Done("0.3s")
 			}
 			return &fakeModel{name: e.Model}, nil
 		},
@@ -180,12 +185,16 @@ func TestThroughHwnpud(t *testing.T) {
 	// the run is hwnpud's: its stages and lines are told here, the models' logs written here
 	var log strings.Builder
 	var stages []ai.Stage
-	var lines []string
+	var lines, details []string
 	p.Log = &log
 	if err := p.Run(ctx, func(pr ai.Progress) {
-		if pr.Message != "" {
+		switch {
+		case pr.Message != "":
 			lines = append(lines, pr.Message)
-		} else {
+		case len(stages) > 0 && stages[len(stages)-1] == pr.Stage:
+			// the stage's progress: its bars
+			details = append(details, pr.Detail)
+		default:
 			stages = append(stages, pr.Stage)
 		}
 	}); err != nil {
@@ -197,6 +206,9 @@ func TestThroughHwnpud(t *testing.T) {
 	}
 	if want := []ai.Stage{ai.StageQueued, ai.StageDownload, ai.StageDownloaded, ai.StagePrepare, ai.StageCompile, ai.StageDone}; !slices.Equal(stages, want) {
 		t.Errorf("stages %v, want %v", stages, want)
+	}
+	if !slices.ContainsFunc(details, func(d string) bool { return strings.Contains(d, "loading program.xml") }) {
+		t.Errorf("the compile's load bar is not told through hwnpud: %q", details)
 	}
 	if len(lines) == 0 || lines[0] != "converting whisper-large-v3-turbo" {
 		t.Errorf("lines %q", lines)

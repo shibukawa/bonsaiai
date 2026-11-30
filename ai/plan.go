@@ -739,6 +739,7 @@ type itemReport struct {
 	finished int64      // the bytes of the downloads done
 	loaded   int        // the programs loaded in the stage (load bars done), the last's name and result
 	lastLoad string
+	lastLine string    // the last line of the log in the stage
 	rateAt   time.Time // when the bytes were first told in the stage, and how many then
 	rateFrom int64
 }
@@ -747,7 +748,7 @@ type itemReport struct {
 func (r *itemReport) set(s Stage) {
 	r.mu.Lock()
 	r.stage, r.since, r.bars, r.rateAt = s, time.Now(), nil, time.Time{}
-	r.loaded, r.lastLoad = 0, ""
+	r.loaded, r.lastLoad, r.lastLine = 0, "", ""
 	pr := r.progress()
 	r.mu.Unlock()
 	r.emit(pr)
@@ -811,6 +812,10 @@ func (r *itemReport) progress() Progress {
 		pr.Detail = strings.Join(slices.DeleteFunc([]string{count, last.detail, barName(last.label)}, func(s string) bool { return s == "" }), "  ")
 	case r.loaded > 0:
 		pr.Detail = count + "  last " + r.lastLoad
+	default:
+		// no bar yet: what the log said last (a step that draws no bar, FLUX.2 klein's compile
+		// a minute long with nothing on its row, 2026-11-30)
+		pr.Detail = r.lastLine
 	}
 	return pr
 }
@@ -837,6 +842,9 @@ func sizes(n, total int64) string {
 func (r *itemReport) writer() io.Writer {
 	lines := &lineWriter{fn: func(line string) {
 		r.mu.Lock()
+		if l := strings.TrimSpace(line); l != "" {
+			r.lastLine = l
+		}
 		pr := r.progress()
 		r.mu.Unlock()
 		pr.Message = line
@@ -983,9 +991,11 @@ func newDisplay(w io.Writer, brief bool) *display {
 // stage shows pr on its row: Run tells every use first (StageQueued), then each one's stages and
 // its bars' progress as they go.
 func (d *display) stage(pr Progress) {
-	if pr.Message != "" || pr.Item < 1 {
-		return // the log shows its lines itself
+	if pr.Item < 1 {
+		return
 	}
+	// a line of the log (shown above the rows by the log itself) is told with the row's detail,
+	// which may be that line (itemReport.progress)
 	i := pr.Item - 1
 	if d.board == nil {
 		if len(d.labels) < pr.Items {
@@ -1012,6 +1022,8 @@ func (d *display) stage(pr Progress) {
 		if pr.TotalBytes > 0 {
 			d.bytes[i], d.total[i] = pr.Bytes, pr.TotalBytes
 		}
+	case StageDownloaded:
+		d.bytes[i] = pr.Bytes // what came ahead; the build may download the rest
 	case StageCompile, StageDone:
 		d.total[i] = d.bytes[i] // downloaded: what was to download was this (Item.Download is the most)
 	}
