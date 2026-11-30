@@ -4,12 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
-	"net/http"
 	"os"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/shibukawa/hwnpu/ai"
 	"github.com/shibukawa/hwnpu/ai/server/openai"
@@ -32,7 +29,7 @@ type serverFlags struct {
 }
 
 // server loads the models of --model into the OpenAI API's server (ai/server/openai), on the
-// Runtime returned, which the caller closes.
+// Runtime returned, which the caller closes (opencode; hwnpu-server serves the API on its own).
 func (f *serverFlags) server(ctx context.Context) (*openai.Server, *ai.Runtime, error) {
 	st, cat, err := f.loadFlags.prepare(ctx)
 	if err != nil {
@@ -94,62 +91,6 @@ func (f *serverFlags) server(ctx context.Context) (*openai.Server, *ai.Runtime, 
 	sm := f.sampling()
 	s.Sampling = &sm
 	return s, rt, nil
-}
-
-// ServeCmd is "hwnpu-chat serve": the OpenAI compatible API, chat completions for the chat models
-// and embeddings for the embedding models.
-type ServeCmd struct {
-	Listen string `default:"127.0.0.1:8080" placeholder:"ADDR" help:"The address to serve at."`
-	serverFlags
-}
-
-// Run loads the models and serves until Ctrl-C.
-func (c *ServeCmd) Run(ctx context.Context, stop context.CancelFunc) error {
-	s, rt, err := c.server(ctx)
-	if err != nil {
-		return err
-	}
-	defer rt.Close()
-	// The requests' contexts end with base: on Ctrl-C, active generations finish their current
-	// step and Shutdown waits for all handlers to return before defer rt.Close() releases models.
-	base, cancelReqs := context.WithCancel(context.Background())
-	defer cancelReqs()
-	srv := &http.Server{
-		Addr:        c.Listen,
-		Handler:     s.Handler(),
-		BaseContext: func(net.Listener) context.Context { return base },
-	}
-	listenDone := make(chan struct{})
-	shutdownDone := make(chan struct{})
-	go func() {
-		defer close(shutdownDone)
-		select {
-		case <-ctx.Done():
-			stop() // Ctrl-C is how serving ends: wait for active calls before closing models (console.Interrupt)
-			cancelReqs()
-			sctx, scancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer scancel()
-			if err := srv.Shutdown(sctx); err != nil {
-				srv.Close()
-			}
-		case <-listenDone:
-		}
-	}()
-	var what []string
-	for _, e := range s.Chats {
-		what = append(what, fmt.Sprintf("%s (chat, context %d tokens)", e.Name(), e.Context()))
-	}
-	for _, e := range s.Embedders {
-		what = append(what, fmt.Sprintf("%s (embeddings, up to %d tokens)", e.Name(), e.MaxTokens()))
-	}
-	fmt.Fprintf(os.Stderr, "serving %s at http://%s/v1\n", strings.Join(what, " and "), c.Listen)
-	err = srv.ListenAndServe()
-	close(listenDone)
-	<-shutdownDone
-	if !errors.Is(err, http.ErrServerClosed) {
-		return err
-	}
-	return nil
 }
 
 // OpenCodeCmd is "hwnpu-chat opencode": the server on a free port from 30000 (or --listen), an

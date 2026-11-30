@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/shibukawa/hwnpu/ai/text"
-	"github.com/shibukawa/hwnpu/internal/catalog"
 )
 
 // A server without models answers the requests it can without one: the list, the health, and
@@ -57,24 +56,6 @@ func TestServerErrors(t *testing.T) {
 	}
 }
 
-// route picks the model named, the only one whatever is named, and refuses a model of the
-// other kind.
-func TestRoute(t *testing.T) {
-	names, others := []string{"LFM3-1.7B", "Qwen3.5-0.8B"}, []string{"plamo-embedding-1b"}
-	if i, _, _ := route("qwen3.5-0.8b", names, others, catalog.KindChat, "/v1/embeddings", nil); i != 1 {
-		t.Errorf("by name: %d", i)
-	}
-	if i, _, _ := route("gpt-4", names[:1], others, catalog.KindChat, "/v1/embeddings", nil); i != 0 {
-		t.Errorf("the only one: %d", i)
-	}
-	if i, code, msg := route("plamo-embedding-1b", names, others, catalog.KindChat, "/v1/embeddings", nil); i >= 0 || code != 400 || !strings.Contains(msg, "/v1/embeddings") {
-		t.Errorf("of the other kind: %d %d %s", i, code, msg)
-	}
-	if i, code, _ := route("gpt-4", names, others, catalog.KindChat, "/v1/embeddings", nil); i >= 0 || code != 404 {
-		t.Errorf("none of several: %d %d", i, code)
-	}
-}
-
 // A request's messages and fields become the text package's messages and options.
 func TestRequest(t *testing.T) {
 	var req chatRequest
@@ -114,7 +95,7 @@ func TestRequest(t *testing.T) {
 	if o, _ := s.options(&req, true); len(o.Tools) != 0 || o.MaxTokens != text.Unlimited || o.Seed == 0 {
 		t.Errorf("tool_choice none, no max_tokens, no seed: %+v", o)
 	}
-	req = chatRequest{Stop: json.RawMessage(`3`)}
+	req = chatRequest{generation: generation{Stop: json.RawMessage(`3`)}}
 	if _, err := s.options(&req, true); err == nil {
 		t.Error("a stop of a number was taken")
 	}
