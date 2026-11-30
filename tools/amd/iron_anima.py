@@ -880,12 +880,14 @@ class VaeStage(iron.Graph):
                 self._param(f"{path}.up.b", np.asarray(w[f"{path}.upsamplers.0.resample.1.bias"], np.float32))
             elif kind == "head":
                 self._param("head.norm", np.asarray(w["decoder.norm_out.gamma"], np.float32).reshape(-1))
-                wt = np.asarray(w["decoder.conv_out.weight"], np.float32)[:, :, 2]  # (3, 96, 3, 3)
+                # (channels, 96, 3, 3): 3, or Ming's 4 (RGBA)
+                wt = np.asarray(w["decoder.conv_out.weight"], np.float32)[:, :, 2]
+                ch = wt.shape[0]
                 full = np.zeros((64,) + wt.shape[1:], np.float32)
-                full[:3] = wt
+                full[:ch] = wt
                 self._conv_weight("head", full.transpose(0, 2, 3, 1).reshape(64, -1))
                 b = np.zeros(64, np.float32)
-                b[:3] = np.asarray(w["decoder.conv_out.bias"], np.float32)
+                b[:ch] = np.asarray(w["decoder.conv_out.bias"], np.float32)
                 self._param("head.b", b)
             else:
                 raise ValueError(op)

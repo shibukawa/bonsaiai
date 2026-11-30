@@ -210,6 +210,10 @@ func (m *Model) fillPool() error {
 		return nil
 	}
 	m.waitGuesses()
+	if p.man != nil && p.man.SharedPlaces { // the places are every layer's: each pass copies in its own
+		p.filled = true
+		return nil
+	}
 	t0 := time.Now()
 	order := make([]int, p.E)
 	for l := range p.L {
@@ -401,6 +405,14 @@ func (p *expertPool) place(l, e, i int) {
 		pl.of[old] = -1
 	}
 	pl.at[i], pl.of[e] = e, i
+	if p.man != nil && p.man.SharedPlaces { // the place is every layer's: the others' expert there is gone
+		for l2 := range p.places {
+			if o := &p.places[l2]; l2 != l && o.at != nil && o.at[i] >= 0 {
+				o.of[o.at[i]] = -1
+				o.at[i] = -1
+			}
+		}
+	}
 }
 
 // placeChoices gives layer l's chosen experts ids their places: those not in one copied in over

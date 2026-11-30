@@ -156,7 +156,10 @@ type GraphOptions struct {
 	// bank's is filled from its image and zeroed past it (the states a graph expects zero);
 	// an argument's is taken as it is. Allocating a device buffer pins and zeroes its pages in
 	// the kernel, 0.33 s a GiB, and closing it 0.11 s a GiB: a VAE's stages, each a graph with
-	// work areas of 1 to 3 GiB, share one (anima.VAE). Not with variants.
+	// work areas of 1 to 3 GiB, share one (anima.VAE). With variants only when they are swapped
+	// (SwapVariants, not Prefetch): graphs open together and run in turn may share one
+	// (Ming-Image's noise refiner and blocks), each then given its weights again before it runs
+	// after another (Invalidate, Reload).
 	Buffers map[string]*hwnpu.Buffer
 }
 
@@ -207,7 +210,7 @@ func OpenGraphWith(ctx context.Context, dev *hwnpu.Device, dir string, opt Graph
 		images = images[:1]
 	}
 	lent := func(kind string, n int) *hwnpu.Buffer {
-		if b := opt.Buffers[kind]; b != nil && b.Size() >= n && len(images) == 1 && !g.swapped {
+		if b := opt.Buffers[kind]; b != nil && b.Size() >= n && len(images) == 1 && !g.prefetch {
 			if g.lent == nil {
 				g.lent = map[string]bool{}
 			}
@@ -381,6 +384,42 @@ func (g *Graph) Close() error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// Invalidate says the banks no longer hold the variant in use (another graph wrote a lent one):
+// the next Use reads it again, whichever it is. Only with SwapVariants.
+func (g *Graph) Invalidate() {
+	if g.swapped {
+		g.cur = -1
+	}
+}
+
+// Reload reads the banks' images of a graph without swapped variants again (another graph wrote a
+// lent bank since it ran) and syncs them to the device.
+func (g *Graph) Reload() error {
+	if g.swapped {
+		return fmt.Errorf("iron: %s: Reload of swapped variants (Invalidate, then Use)", g.Manifest.Name)
+	}
+	for kind, b := range g.Manifest.Banks {
+		name := b.Image
+		if len(g.Manifest.Variants) > 0 {
+			if s, ok := g.Manifest.Variants[0][kind]; ok {
+				name = s
+			}
+		}
+		if name == "" {
+			continue
+		}
+		buf := g.banks[kind]
+		n, err := readPrefix(filepath.Join(g.dir, name), buf.Bytes())
+		if err != nil {
+			return fmt.Errorf("iron: %s: bank %s: %w", g.Manifest.Name, kind, err)
+		}
+		if err := buf.SyncToDevice(0, n); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Variants is the number of bank variants (1 without any).

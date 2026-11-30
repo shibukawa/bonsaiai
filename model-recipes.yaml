@@ -721,6 +721,16 @@ models:
       finish: [{tokenizer: [text/tokenizer.json]}]
       script: iron_flux3klein.py
       args: ["{in}", "{out}", --size, "{sizes}"]
+  Ming-Image-0.2-Design:
+    amd:
+      # 2: the blocks over a caption slot of 512 rows too (blocks_c512: prompts of up to 256 tokens)
+      # 3: edits: the VAE's encoder, the edit graphs and the vision tower of each ~1 MP size; the
+      # text encoder takes the reference's image tokens (its image router, RoPE rows from the host)
+      version: 3
+      # the text encoder's tokenizer as its binary file (tokenizer.tok), which the runtime maps
+      finish: [{tokenizer: [text/tokenizer.json]}]
+      script: iron_ming_dit.py
+      args: ["{in}", "{out}", --size, "{sizes}"]
   Anima-Aesthetic: &anima-amd
     apple:
       # 3: the VAE's residual blocks' silu in the exp form (export v6): coreai-build places

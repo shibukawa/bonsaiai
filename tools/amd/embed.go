@@ -12,7 +12,7 @@ import (
 	"path/filepath"
 )
 
-//go:embed *.py kernels
+//go:embed *.py kernels data
 var files embed.FS
 
 // Hash is the SHA-256 of the exporters (their paths and contents), in hex: what an export made

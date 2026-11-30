@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"runtime"
+	"slices"
 	"sync"
 	"time"
 
@@ -47,6 +48,22 @@ type HostStep struct {
 	Score string    `json:"score,omitempty"`
 	Bias  []float32 `json:"bias,omitempty"`
 	Scale float32   `json:"scale,omitempty"`
+	// Ling's (tools/amd/iron_bailing.py): the experts in Groups groups in order, of which only the
+	// GroupTop with the largest sums of their two largest score + Bias are chosen from; Eps the
+	// chosen scores' sum's epsilon (0: 1e-6); Shared, where above 0, the place in the tables of
+	// a shared expert that every row runs unweighted (moe_gather gives it slots of every row)
+	Groups   int     `json:"groups,omitempty"`
+	GroupTop int     `json:"group_top,omitempty"`
+	Eps      float32 `json:"eps,omitempty"`
+	Shared   int     `json:"shared,omitempty"`
+	// SharedExpert: the shared expert is the pool's expert number Experts (ExpertsPool.Experts
+	// counts it), copied into a place as the others are (shared places)
+	SharedExpert bool `json:"shared_expert,omitempty"`
+	// ImageBias, where set, is the bias of Ming's second router (Ling's image_gate, its MultiRouter):
+	// its logits follow the text router's at column ImageAt of each row, and a prompt row the
+	// model's ImageRows marks takes it (moe_gather alone)
+	ImageBias []float32 `json:"image_bias,omitempty"`
+	ImageAt   int       `json:"image_at,omitempty"`
 	// moe_rows_plan (LFM2-MoE's, iron_lfm2moe's MoERowsHost), ahead of the command that runs a
 	// prompt chunk's experts a row at a time: a chunk of up to RowMax rows takes that form
 	// (moeRowsPlan), the command run once for every RowTokens rows with the rows' indices in the
@@ -229,6 +246,41 @@ func newRouter(h *HostStep) (expertRouter, error) {
 		return newSigmoidRouter(h), nil
 	}
 	return nil, fmt.Errorf("iron: layer %d: experts scored by %q", h.Layer, h.Score)
+}
+
+// imageRouter routes the rows image marks by image (its logits at column at of a row), the others
+// by text; both write the same choice (routed).
+type imageRouter struct {
+	text, image expertRouter
+	at          int
+	isImage     func(t int) bool
+}
+
+func (r *imageRouter) route(logits []byte, t, L int) {
+	if r.isImage(t) {
+		r.image.route(logits[2*r.at:], t, L)
+		return
+	}
+	r.text.route(logits, t, L)
+}
+
+func (r *imageRouter) chosen() ([]int, []float32) { return r.text.chosen() }
+
+// newImageRouter is h's router of a prompt chunk from start, where h has an image router
+// (ImageBias) and image marks positions: the chunk's rows image marks take it.
+func newImageRouter(h *HostStep, text expertRouter, L, start int, image func(pos int) bool) (expertRouter, error) {
+	if len(h.ImageBias) == 0 || image == nil {
+		return text, nil
+	}
+	st, ok := text.(*sigmoidRouter)
+	if !ok || len(h.ImageBias) != h.Experts || h.ImageAt < h.Experts || h.ImageAt+h.Experts > L {
+		return nil, fmt.Errorf("iron: layer %d: an image router of %d biases at column %d of %d", h.Layer, len(h.ImageBias), h.ImageAt, L)
+	}
+	ih := *h
+	ih.Bias = h.ImageBias
+	ir := newSigmoidRouter(&ih)
+	ir.routed = st.routed // one choice for routeRows to read
+	return &imageRouter{text: st, image: ir, at: h.ImageAt, isImage: func(t int) bool { return image(start + t) }}, nil
 }
 
 // softmaxRouter takes the Top largest of the first E logits (ties to the lower index) and
@@ -459,20 +511,58 @@ func combineRows(out, resid, shared []byte, gate, w []float32, n, K, top int, ro
 // expert's score is the sigmoid of its logit, the Top largest of score + bias are chosen (ties to
 // the lower index), and their weights are the scores over the chosen's sum, times the scale,
 // rounded to bf16.
+//
+// With groups (Ling's group_limited_topk) only the groupTop groups of the largest sums of their
+// two largest score + bias are chosen from (ties to the lower group).
 type sigmoidRouter struct {
 	routed
-	bias    []float32
-	scale   float32
-	s, pick []float32
+	bias             []float32
+	scale, eps       float32
+	s, pick          []float32
+	groups, groupTop int
+	gscore           []float32
+	gbest            []int
 }
 
 func newSigmoidRouter(h *HostStep) *sigmoidRouter {
-	scale := h.Scale
+	scale, eps := h.Scale, h.Eps
 	if scale == 0 {
 		scale = 1
 	}
-	return &sigmoidRouter{routed: routed{best: make([]int, h.Top), w: make([]float32, h.Top)}, bias: h.Bias, scale: scale,
+	if eps == 0 {
+		eps = 1e-6
+	}
+	r := &sigmoidRouter{routed: routed{best: make([]int, h.Top), w: make([]float32, h.Top)}, bias: h.Bias, scale: scale, eps: eps,
 		s: make([]float32, h.Experts), pick: make([]float32, h.Experts)}
+	if h.Groups > 1 && h.GroupTop < h.Groups {
+		r.groups, r.groupTop = h.Groups, h.GroupTop
+		r.gscore, r.gbest = make([]float32, h.Groups), make([]int, h.GroupTop)
+	}
+	return r
+}
+
+// limitGroups leaves in pick only the experts of the groupTop best groups (the others -Inf).
+func (r *sigmoidRouter) limitGroups() {
+	n := len(r.pick) / r.groups
+	for g := range r.gscore {
+		a, b := float32(math.Inf(-1)), float32(math.Inf(-1))
+		for _, x := range r.pick[g*n : (g+1)*n] {
+			if x > a {
+				a, b = x, a
+			} else if x > b {
+				b = x
+			}
+		}
+		r.gscore[g] = a + b
+	}
+	topK(r.gbest, r.gscore)
+	for g := range r.gscore {
+		if !slices.Contains(r.gbest, g) {
+			for i := g * n; i < (g+1)*n; i++ {
+				r.pick[i] = float32(math.Inf(-1))
+			}
+		}
+	}
 }
 
 // route fills best and w for row t of logits (rows of L bf16 values).
@@ -481,12 +571,15 @@ func (r *sigmoidRouter) route(logits []byte, t, L int) {
 		r.s[i] = float32(1 / (1 + math.Exp(-float64(bf16At(logits, t*L+i)))))
 		r.pick[i] = r.s[i] + r.bias[i]
 	}
+	if r.groups > 0 {
+		r.limitGroups()
+	}
 	topK(r.best, r.pick)
 	var sum float32
 	for _, e := range r.best {
 		sum += r.s[e]
 	}
-	norm := r.scale / (sum + 1e-6)
+	norm := r.scale / (sum + r.eps)
 	for k, e := range r.best {
 		r.w[k] = roundBF16(r.s[e] * norm)
 	}
@@ -600,13 +693,19 @@ type moeGather struct {
 	slots []gatherSlot
 	x     []byte // the chunk's rows of the experts' input, as the plan read them
 	ys    []byte
+	// shared: the first of the shared expert's rows among the slots' rows (row t's at shared +
+	// t), -1 without one
+	shared int
 }
 
 type gatherSlot struct {
-	expert int
+	expert int     // sharedExpert: the step's shared expert
 	rows   []int32 // the chunk's rows
 	first  int     // the slot's first row among the slots' rows
 }
+
+// sharedExpert is a gather slot's expert where it is the shared one (HostStep.Shared).
+const sharedExpert = -1
 
 // gatherPad is the rows a slot's rows are padded to with zero rows: the GEMM packs its rows in
 // blocks, and what a slot held before must not share one with a row that is read.
@@ -636,9 +735,22 @@ func gatherSlots(ids []int32, experts, top, slotRows int) ([]gatherSlot, []int32
 	return slots, at
 }
 
+// sharedSlots appends to slots, whose rows end at first, the shared expert's slots of every one
+// of n rows in order, up to slotRows a slot.
+func sharedSlots(slots []gatherSlot, first, n, slotRows int) []gatherSlot {
+	for t := 0; t < n; t += slotRows {
+		s := gatherSlot{expert: sharedExpert, first: first + t}
+		for r := t; r < min(n, t+slotRows); r++ {
+			s.rows = append(s.rows, int32(r))
+		}
+		slots = append(slots, s)
+	}
+	return slots
+}
+
 // moeGatherPlan runs a moe_gather step for a chunk of n rows: the rows' routing from the
 // router's logits (its first read) and the slots of the rows of the experts' input (its second).
-func (m *Model) moeGatherPlan(v *version, h *HostStep, n int) (*moeGather, error) {
+func (m *Model) moeGatherPlan(v *version, h *HostStep, start, n int) (*moeGather, error) {
 	if len(h.Reads) != 2 || len(h.Writes) != 1 || h.Score != "sigmoid" || h.Slots < 1 || h.SlotRows < 1 ||
 		len(h.SlotValues) != h.Slots || h.Top < 1 {
 		return nil, fmt.Errorf("iron: moe_gather of layer %d: %d reads, %d writes, score %q, %d slots of %d rows", h.Layer, len(h.Reads), len(h.Writes), h.Score, h.Slots, h.SlotRows)
@@ -658,6 +770,9 @@ func (m *Model) moeGatherPlan(v *version, h *HostStep, n int) (*moeGather, error
 		return nil, err
 	}
 	r, err := newRouter(h)
+	if err == nil {
+		r, err = newImageRouter(h, r, L, start, m.ImageRows)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -665,7 +780,20 @@ func (m *Model) moeGatherPlan(v *version, h *HostStep, n int) (*moeGather, error
 	ids, g.w = routeRows(r, logits, n, L, nil)
 	m.countPrompt(h.Layer, ids)
 	g.slots, g.at = gatherSlots(ids, h.Experts, top, h.SlotRows)
-	g.ys = make([]byte, 2*n*top*K)
+	rows := n * top
+	g.shared = -1
+	if h.Shared > 0 || h.SharedExpert {
+		g.shared = rows
+		at := len(g.slots)
+		g.slots = sharedSlots(g.slots, rows, n, h.SlotRows)
+		if h.SharedExpert { // a pool's expert, placed as the others
+			for i := at; i < len(g.slots); i++ {
+				g.slots[i].expert = h.Experts
+			}
+		}
+		rows += n
+	}
+	g.ys = make([]byte, 2*rows*K)
 	return g, nil
 }
 
@@ -675,7 +803,7 @@ func (m *Model) moeGatherPlan(v *version, h *HostStep, n int) (*moeGather, error
 // slots' rows of the command's output (combine's fourth read) copied out after it. A last run
 // short of slots gives the others the last slot's expert and no rows.
 func (m *Model) runMoEGather(ctx context.Context, v *version, k int, h, combine *HostStep, g *moeGather, values map[string]int64) error {
-	if len(combine.Reads) != 5 || combine.Reads[3].Bytes < h.Writes[0].Bytes {
+	if len(combine.Reads) < 4 || combine.Reads[3].Bytes < h.Writes[0].Bytes {
 		return fmt.Errorf("iron: moe_gather_combine of layer %d has no slots' output", h.Layer)
 	}
 	gx, gy := h.Writes[0], combine.Reads[3]
@@ -708,18 +836,27 @@ func (m *Model) runMoEGather(ctx context.Context, v *version, k int, h, combine 
 		}
 		return nil
 	}
-	ids := make([]int32, h.Slots)
+	ids := make([]int32, 0, h.Slots)
 	for first := 0; first < len(g.slots); first += h.Slots {
 		pass := g.slots[first:min(first+h.Slots, len(g.slots))]
-		for j := range ids {
-			ids[j] = int32(pass[min(j, len(pass)-1)].expert)
+		ids = ids[:0]
+		for j := range h.Slots {
+			if e := pass[min(j, len(pass)-1)].expert; e != sharedExpert {
+				ids = append(ids, int32(e))
+			}
 		}
 		places, err := m.placePass(h.Layer, ids) // an expert's place: itself where every one has its own
 		if err != nil {
 			return err
 		}
+		at := 0
 		for j, name := range h.SlotValues {
-			values[name] = int64(places[j])
+			if pass[min(j, len(pass)-1)].expert == sharedExpert {
+				values[name] = int64(h.Shared) // its own place, after the experts'
+				continue
+			}
+			values[name] = int64(places[at])
+			at++
 		}
 		err = each(pass, func(j int, s gatherSlot) error {
 			padded := min(R, (len(s.rows)+gatherPad-1)/gatherPad*gatherPad)
@@ -758,7 +895,7 @@ func (m *Model) runMoEGather(ctx context.Context, v *version, k int, h, combine 
 // output, summed in float32 in the order chosen (iron_lfm2moe's MoECombineHost). The output's
 // rows past n keep what they held: no row of the chunk reads them.
 func (m *Model) moeGatherCombine(v *version, h *HostStep, g *moeGather, n int) error {
-	if len(h.Reads) != 5 || len(h.Writes) != 1 || g == nil || g.n != n || len(h.Reads[1].Shape) != 2 {
+	if len(h.Reads) < 4 || len(h.Writes) != 1 || g == nil || g.n != n || len(h.Reads[1].Shape) != 2 {
 		return fmt.Errorf("iron: moe_gather_combine of layer %d without its moe_gather", h.Layer)
 	}
 	K, top := h.Reads[1].Shape[1], h.Top
@@ -767,7 +904,16 @@ func (m *Model) moeGatherCombine(v *version, h *HostStep, g *moeGather, n int) e
 		return err
 	}
 	o := make([]byte, 2*n*K)
-	combineRows(o, res, nil, nil, g.w, n, K, top, func(c int) []byte {
+	var shared []byte
+	var ones []float32
+	if g.shared >= 0 { // the shared expert's rows, unweighted
+		shared = g.ys[2*g.shared*K : 2*(g.shared+n)*K]
+		ones = make([]float32, n)
+		for i := range ones {
+			ones[i] = 1
+		}
+	}
+	combineRows(o, res, shared, ones, g.w, n, K, top, func(c int) []byte {
 		row := int(g.at[c]) * K
 		return g.ys[2*row : 2*(row+K)]
 	})

@@ -23,6 +23,7 @@ const (
 	FamKlein = "flux2-klein"
 	FamFlux3 = "flux3-klein"
 	FamAnima = "anima"
+	FamMing  = "ming-image"
 )
 
 // ExportFamily is the family of the export in dir, "" for none (imagegen.Export): the engine's,

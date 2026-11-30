@@ -175,6 +175,8 @@ Codes:
 - On the Neural Engine (`rotkl -ane -per-part 6`, M2, 2B, 128 tokens against the CPU's fp16): lut6 0.0537 → **0.0288**; lut8 0.0079 → 0.0091 (the NE's own fp16 error hides the gain)
 - **Default for Qwen3.5's lut6 exports on Apple** (the 2B): `chat.Prepare` rotates rotatable models at lut6 and below on Core AI and Core ML (`-rot` in the export name). AMD and Intel exports are not rotated; Qwen3.6 is not (its experts are MXFP4 on the CPU and would need re-quantizing). Results and the MTP / table handling: [Qwen](llm-qwen.md)
 
+- **Rotation before q4nx (AMD)**: tried on Ming-Image's Ling (a residual-stream Walsh–Hadamard with random signs, the norms folded into the matrices, then fake q4nx on the CPU): the image model's condition error rose, 0.136 -> 0.170 with every projection q4nx and 0.079 -> 0.096 with the experts alone. q4nx's groups of 32 have their own scale and minimum, so an outlier channel stays in its group; the rotation spreads the norm-folded large channels into every group. Not adopted for q4nx.
+
 ## Failure modes
 
 - **Per-row int8 overflows on the Neural Engine** on large outputs: it seems to sum the integer products and apply the row scale last, so the middle passes fp16. Qwen3-VL's text encoder gave NaN at attention sinks (layer 6 `down_proj` row 0: 13120); Chroma's T5 `wo` and DiT gave infinities; SANA 1.5's int8 DiT broke. lut8 (tables turned back to fp16 before the sum) is clean. Use lut8 in large models

@@ -86,7 +86,7 @@ func newRole(name string) *airole.Role {
 }
 
 // Export is the model an export's directory runs as (an ai.Definition the app defines and uses
-// by its ID): an export of tools/amd/iron_flux2klein.py, iron_flux3klein.py or iron_anima.py
+// by its ID): an export of tools/amd/iron_flux2klein.py, iron_flux3klein.py, iron_anima.py or iron_ming_dit.py
 // for AMD's NPU, or of hwnpu-image convert (Anima) and the library's conversions for Apple's
 // Neural Engine or Intel's NPU. It is like the family's model of the definitions
 // (FLUX.2-klein-4B, flux-3-image-klein, Anima-Turbo), which names
@@ -100,9 +100,10 @@ func Export(dir string) (ai.Definition, error) {
 	if bridge.ExportFamily == nil {
 		return ai.Definition{}, fmt.Errorf("ai/imagegen: reading the export %s takes the engine (import _ \"github.com/shibukawa/hwnpu/ai/engine\")", dir)
 	}
-	like := map[string]string{bridge.FamKlein: "FLUX.2-klein-4B", bridge.FamFlux3: "flux-3-image-klein", bridge.FamAnima: "Anima-Turbo"}[bridge.ExportFamily(abs)]
+	like := map[string]string{bridge.FamKlein: "FLUX.2-klein-4B", bridge.FamFlux3: "flux-3-image-klein", bridge.FamAnima: "Anima-Turbo",
+		bridge.FamMing: "Ming-Image-0.2-Design"}[bridge.ExportFamily(abs)]
 	if like == "" {
-		return ai.Definition{}, fmt.Errorf("ai/imagegen: %s is no export of a picture model (FLUX.2 klein, FLUX.3 klein, Anima)", dir)
+		return ai.Definition{}, fmt.Errorf("ai/imagegen: %s is no export of a picture model (FLUX.2 klein, FLUX.3 klein, Anima, Ming-Image)", dir)
 	}
 	return ai.Definition{Like: like, Programs: map[string][]string{ProgramExport: {abs}}}, nil
 }
@@ -130,7 +131,7 @@ type generatorImpl interface {
 // Model is the name of the model in the definitions.
 func (g *Generator) Model() string { return airpc.ProxyValue(g.p, "Model", generatorImpl.Model) }
 
-// Family is the model's family: flux2-klein, flux3-klein or anima.
+// Family is the model's family: flux2-klein, flux3-klein, anima or ming-image.
 func (g *Generator) Family() string { return airpc.ProxyValue(g.p, "Family", generatorImpl.Family) }
 
 // Edits reports whether it draws from reference pictures (Options.References).

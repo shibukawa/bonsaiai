@@ -69,7 +69,8 @@ func List(w io.Writer, vendor string, kinds ...string) error {
 		if d := chat.AMDPictureExportHere(m); d != "" {
 			return shortHome(d)
 		}
-		if m.Kind == chat.KindImage && (strings.HasPrefix(m.Family, "flux2-klein") || strings.HasPrefix(m.Family, "flux3-klein")) && vendor == "amd" { // flux2klein.PrepareAMD, flux3klein.PrepareAMD
+		if m.Kind == chat.KindImage && (strings.HasPrefix(m.Family, "flux2-klein") || strings.HasPrefix(m.Family, "flux3-klein") ||
+			strings.HasPrefix(m.Family, "ming-image")) && vendor == "amd" { // flux2klein, flux3klein and ming's PrepareAMD
 			return "exported on first run (IRON)"
 		}
 		if m.Kind == chat.KindLabel && strings.EqualFold(vendor, hwnpu.VendorApple.String()) { // siglip.Prepare
