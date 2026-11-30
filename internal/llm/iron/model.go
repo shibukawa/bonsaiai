@@ -70,6 +70,13 @@ type Model struct {
 	// before the next: a caller reading what a chunk wrote (an image model's text encoder's
 	// hidden states, tools/amd/iron_bailing.py) reads it there with Buffer("prompt", ...).
 	ChunkDone func(start, rows int) error
+	// ChunkStart, where set, is called before each prompt chunk runs, after its tokens'
+	// embeddings are in the host tables' buffers: a caller writing rows of its own (an image's
+	// rows in place of its tokens', WriteBuffer) writes them there.
+	ChunkStart func(start, rows int) error
+	// ImageRows, where set, marks the prompt's positions that are an image's rows: their experts
+	// chosen by the image router of an export that has one (HostStep.ImageBias).
+	ImageRows func(pos int) bool
 }
 
 type version struct {
@@ -926,6 +933,11 @@ func (m *Model) chunkOn(ctx context.Context, v *version, ids []int32, start int,
 	if err := m.fillHostTables(ids); err != nil {
 		return nil, err
 	}
+	if m.ChunkStart != nil {
+		if err := m.ChunkStart(start, rows); err != nil {
+			return nil, err
+		}
+	}
 	if v.steps != nil {
 		if err := m.runSteps(ctx, v, values); err != nil {
 			return nil, err
@@ -998,7 +1010,7 @@ func (m *Model) chunkOn(ctx context.Context, v *version, ids []int32, start int,
 					skip = true
 					break
 				}
-				plan, err := m.moeGatherPlan(v, h, rows)
+				plan, err := m.moeGatherPlan(v, h, start, rows)
 				if err != nil {
 					return nil, err
 				}
@@ -1179,6 +1191,24 @@ func (m *Model) Buffer(version, name string) ([]byte, Placement, error) {
 		return nil, p, err
 	}
 	return buf.Bytes()[p.Offset : p.Offset+p.Bytes], p, nil
+}
+
+// WriteBuffer writes data into version's buffer name from byte off (to the device).
+func (m *Model) WriteBuffer(version, name string, off int, data []byte) error {
+	v := m.version(version)
+	if v == nil {
+		return fmt.Errorf("iron: no version %s", version)
+	}
+	p, ok := v.m.Buffers[name]
+	if !ok {
+		return fmt.Errorf("iron: %s has no buffer %s", version, name)
+	}
+	buf := m.buffer(v, p.Argument)
+	if buf == nil || off < 0 || off+len(data) > p.Bytes || p.Offset+p.Bytes > buf.Size() {
+		return fmt.Errorf("iron: %d bytes from %d into %s's buffer %s of %d", len(data), off, version, name, p.Bytes)
+	}
+	copy(buf.Bytes()[p.Offset+off:], data)
+	return buf.SyncToDevice(p.Offset+off, len(data))
 }
 
 // Buffers lists the version's buffers.

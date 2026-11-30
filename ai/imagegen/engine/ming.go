@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"image"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/shibukawa/hwnpu/ai/imagegen"
@@ -18,8 +19,9 @@ import (
 )
 
 // Ming-Image: 12 steps (the last from sigma 0 to 0, left out) without guidance, a prompt after
-// another, from a prompt alone, on AMD's NPU: the export of tools/amd/iron_ming_dit.py of every size
-// of models.yaml's npu.amd (its text encoder in text/).
+// another, from a prompt alone or an edit of one reference (its latents the second frame, its
+// image tokens before the prompt where the export has the vision tower), on AMD's NPU: the export
+// of tools/amd/iron_ming_dit.py of every size of models.yaml's npu.amd (its text encoder in text/).
 
 func prepareMing(e airole.PrepareEnv) (f airole.Files, err error) {
 	m, base := e.Model, e.Base
@@ -58,6 +60,9 @@ func loadMing(ctx context.Context, g *generator, f airole.Files, e airole.LoadEn
 	g.amd = true
 	g.parse = func(spec string) (int, int, error) { return aspect.ParseOrSide(spec, 16) }
 	g.sizes = points(ming.Sizes(x.dir))
+	if es := ming.EditSizes(x.dir); len(es) > 0 { // the ~1 MP sizes: an edit of one reference
+		g.edits, g.editSizes = true, points(es)
+	}
 	if len(g.sizes) == 0 {
 		return nil, fmt.Errorf("ai/imagegen: the export %s draws no size", x.dir)
 	}
@@ -104,8 +109,8 @@ func (x *mingFam) draw(ctx context.Context, r *run) error {
 	if o.Negative != "" || o.Guidance > 1 {
 		return errors.New("Ming-Image draws without classifier-free guidance (Negative, Guidance)")
 	}
-	if len(o.References) > 0 {
-		return errors.New("ai/imagegen: Ming-Image's edits are not supported yet (text to image only)")
+	if len(o.References) > 1 {
+		return fmt.Errorf("ai/imagegen: Ming-Image edits from one reference, not %d", len(o.References))
 	}
 	p, err := x.open(ctx, r.size)
 	if err != nil {
@@ -129,16 +134,43 @@ func (x *mingFam) drawSteps(ctx context.Context, r *run, sig []float64) error {
 		return err
 	}
 	r.opened(t0)
+	// an edit's reference: its latents once (the VAE's encoder), the second frame of every step,
+	// and its image tokens once (the vision tower), before each prompt in the text encoder
+	var ref []float32
+	var seen *ming.Vision
+	if len(r.o.References) == 1 {
+		if !p.CanEdit() {
+			return fmt.Errorf("ai/imagegen: Ming-Image's export draws edits at %s, not %dx%d", sizeList(x.g.EditSizes()), r.size.X, r.size.Y)
+		}
+		r.phase(imagegen.PhaseReferences)
+		t := time.Now()
+		var err error
+		if ref, err = p.EncodeImage(ctx, r.o.References[0]); err != nil {
+			return err
+		}
+		if p.CanSee() {
+			if seen, err = p.SeeImage(ctx, r.o.References[0]); err != nil {
+				return err
+			}
+		}
+		r.out.References = time.Since(t)
+		x.g.logf("reference in %.2f s", r.out.References.Seconds())
+	}
 	for i, prompt := range r.prompts {
 		r.phase(imagegen.PhasePrompt)
 		t := time.Now()
-		cond, err := p.Encode(ctx, prompt)
+		cond, err := p.EncodeEdit(ctx, prompt, seen)
 		if err != nil {
 			return err
 		}
 		r.out.Prompts += time.Since(t)
 		xs := r.batch(i, i+1, len(sig)-1, p.Noise)
-		lat, err := p.Generate(ctx, cond, xs[0], sig, ming.StepFunc(r.stepsOf(sig)))
+		var lat []float32
+		if ref != nil {
+			lat, err = p.GenerateEdit(ctx, cond, xs[0], ref, sig, ming.StepFunc(r.stepsOf(sig)))
+		} else {
+			lat, err = p.Generate(ctx, cond, xs[0], sig, ming.StepFunc(r.stepsOf(sig)))
+		}
 		if err != nil {
 			return err
 		}
@@ -154,6 +186,14 @@ func (x *mingFam) drawSteps(ctx context.Context, r *run, sig []float64) error {
 		}
 	}
 	return nil
+}
+
+func sizeList(ps []image.Point) string {
+	s := make([]string, len(ps))
+	for i, p := range ps {
+		s[i] = fmt.Sprintf("%dx%d", p.X, p.Y)
+	}
+	return strings.Join(s, ", ")
 }
 
 func (x *mingFam) close() error {

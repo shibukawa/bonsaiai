@@ -975,6 +975,9 @@ def main(argv=None) -> int:
                          "4, at most 56; Qwen3.6: at most its 256; LFM2-MoE: 8 to its 32; Ling: 8 to its 256), the experts in "
                          "experts.bin and copied into a place when chosen (hwnpu's pool.go): GPTOSS_EXPERT_PLACES, "
                          "iron_qwen35.POOL, iron_lfm2moe.POOL, iron_bailing.POOL")
+    ap.add_argument("--images", action="store_true",
+                    help="bailing with --shared-places: the prompt takes an image's rows (Ming's edits: the image router, "
+                         "RoPE rows from the host): iron_bailing.IMAGES")
     ap.add_argument("--shared-places", action="store_true",
                     help="bailing: every MoE layer's places one set of tables (a prompt-only text encoder: no decode "
                          "step; --expert-places from 4): iron_bailing.SHARED_TABLES")
@@ -998,6 +1001,8 @@ def main(argv=None) -> int:
         raise SystemExit("--expert-places: gptoss, or qwen35moe, lfm2moe or bailing with --q4")
     if (a.shared_places or a.attn_o) and not (a.model == "bailing" and a.q4):
         raise SystemExit("--shared-places, --attn-o: bailing with --q4")
+    if a.images and not (a.model == "bailing" and a.shared_places):
+        raise SystemExit("--images: bailing with --shared-places")
     if a.host_route and a.model != "gptoss":
         raise SystemExit("--host-route: gptoss")
     if a.model.startswith("gemma4") and not a.device_ple:
@@ -1030,7 +1035,7 @@ def main(argv=None) -> int:
         import iron_bailing
 
         iron_bailing.install(attn=a.attn, mlp=a.mlp, head=a.head, places=a.expert_places or 0, out=a.out,
-                             shared_places=a.shared_places, attn_o=a.attn_o)
+                             shared_places=a.shared_places, attn_o=a.attn_o, images=a.images)
     elif (a.model.startswith("lfm3") or a.model.startswith("d1")) and a.q4:
         import iron_lfm3
 

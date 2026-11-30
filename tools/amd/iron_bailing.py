@@ -51,6 +51,15 @@ output) into the states ``hwnpu_hidden<i>`` (prefill_chunk, hidden), which hwnpu
 chunk (iron.Model's ChunkDone). With ``headless`` the head is a block of zero rows: its logits are
 not read, and the vocabulary's 157184 rows would be the largest part of the device's memory.
 
+With ``images`` (``--images``, Ming's edits: a reference image's rows in the prompt) the router's
+logits are the text router's (``gate``) then, from column ROUTER_ROWS, the image router's
+(``image_gate``, its own bias: the host step's ``image_bias``), and the host routes a row of the
+image's by the second (hwnpu's ImageRows); the host writes the image's rows into the embeddings'
+state (in place of its patch tokens'), and a prompt chunk's RoPE rows come from the state
+ROPE_ROWS, which the host fills for every chunk: Ming's video_rope gives an image row three
+positions (time, height, width), frequency f < 24 of the height where even, else of the width, the
+others of the time (BailingMoeV2's apply_rotary_pos_emb), so no table holds them.
+
 With install() (``iron_export_lm.py bailing --q4``) the attention's projections are in ``attn``,
 the dense MLP's in ``mlp`` (q4 by default); the experts are q4nx whatever install says; the
 token embeddings go to the host (iron_hostple's embed.bin).
@@ -121,9 +130,17 @@ SHARED_TABLES: dict = {}
 # Whether the head is HEADLESS_ROWS zero rows (install's headless).
 HEAD = dict(headless=True)
 
+# Whether the prompt takes an image's rows (install's images: module docstring): the router's
+# rows of each router, padded to a whole column block (ROUTER_ROWS), and the state of a chunk's
+# RoPE rows the host writes.
+IMAGES = dict(on=False)
+ROUTER_ROWS = 256
+ROPE_ROWS = "hwnpu_rope_rows"
+
 
 def install(attn: str = "q4", mlp: str = "q4", head: str = "q4", places: int = 0, out=None,
-            headless: bool = True, hidden=HIDDEN, shared_places: bool = False, attn_o: str | None = None) -> None:
+            headless: bool = True, hidden=HIDDEN, shared_places: bool = False, attn_o: str | None = None,
+            images: bool = False) -> None:
     """Build Ling with its projections in these formats ("q4", "q6", "q8" or "bf16"), F.linear
     running iron_q4's on them, the token embeddings on the host.
 
@@ -131,7 +148,8 @@ def install(attn: str = "q4", mlp: str = "q4", head: str = "q4", places: int = 0
     decode step's TOP); ``out`` the export's directory (experts.bin); ``headless`` a head of zero
     rows (``head`` then unused); ``hidden`` the hidden states a prompt chunk writes out;
     ``shared_places`` every MoE layer's places one set of tables (SHARED_TABLES: at least a pass's
-    GATHER_SLOTS places, no decode step); ``attn_o`` o_proj's format where not ``attn``'s."""
+    GATHER_SLOTS places, no decode step); ``attn_o`` o_proj's format where not ``attn``'s;
+    ``images`` the prompt's image rows (IMAGES: module docstring; with shared_places)."""
     import iron_hostple
     import iron_q4
     from iron.common.image import packaging
@@ -144,6 +162,8 @@ def install(attn: str = "q4", mlp: str = "q4", head: str = "q4", places: int = 0
         raise ValueError("places: out names the export's directory for experts.bin")
     if shared_places and not places:
         raise ValueError("shared_places: with places")
+    if images and not shared_places:
+        raise ValueError("images: with shared_places (no decode step)")
     if places and places < (GATHER_SLOTS if shared_places else max(TOP, GATHER_SLOTS)):
         raise ValueError(f"places: {places}, fewer than a pass's experts")
     iron_q4.install_linear()
@@ -151,6 +171,7 @@ def install(attn: str = "q4", mlp: str = "q4", head: str = "q4", places: int = 0
     POOL.update(out=out, places=int(places or 0), layers={}, shared=bool(shared_places))
     SHARED_TABLES.clear()
     HEAD.update(headless=bool(headless))
+    IMAGES.update(on=bool(images))
     HIDDEN = tuple(int(i) for i in hidden)
     packaging.SCRATCHPAD_WORDS = min(packaging.SCRATCHPAD_WORDS, SCRATCHPAD_WORDS, iron_hostple.SCRATCHPAD_WORDS)
 
@@ -425,10 +446,17 @@ class SparseMoe(iron.Graph):
             self.tables = iron.Graph()
             self.tables.gu = iron.param(gu_t)
             self.tables.down = iron.param(dn_t)
-        # the text router's logits, padded to a whole column block
+        # the text router's logits, padded to a whole column block (ROUTER_ROWS), then with images
+        # the image router's
         rows = -(-N // 64) * 64
-        router = np.zeros((rows, E), bfloat16)
+        if rows != ROUTER_ROWS:
+            raise SystemExit(f"{N} experts: the router's rows are {ROUTER_ROWS}")
+        router = np.zeros((2 * rows if IMAGES["on"] else rows, E), bfloat16)
         router[:N] = np.asarray(self.gate.weight)
+        self._image_bias = None
+        if IMAGES["on"]:
+            router[rows : rows + N] = np.asarray(self.image_gate.weight)
+            self._image_bias = np.asarray(self.image_gate.expert_bias, np.float32).copy()
         self.router = iron.param(router)
         self._bias = np.asarray(self.gate.expert_bias, np.float32).copy()
         # B's scratchpad image (written once the lowering has placed its words, program_rows),
@@ -459,7 +487,9 @@ class SparseMoe(iron.Graph):
         E, I = self.hidden, self.inter
         Route = route_operator()
         logits = F.linear(hn, self.router, precision=self.precision)
-        n = self.router.shape[0]
+        n = ROUTER_ROWS  # the text router's (a decode step is no image's)
+        if self.router.shape[0] > n:
+            logits = Copy.step(logits.reshape(self.router.shape[0])[0:n])
         w, image = Route.step(logits.reshape(n), self.program, n=n, experts=self.n, groups=self.groups,
                               group_top=self.group_top, scale=self.scale, picked=self.index)
         call.feedback.append((self.index, image.name))
@@ -522,7 +552,7 @@ class MoEStates:
     rows in and out."""
 
     def __init__(self, C: int, E: int, experts: int):
-        rows = -(-experts // 64) * 64
+        rows = -(-experts // 64) * 64 * (2 if IMAGES["on"] else 1)
         self.h = iron.state((C, E), bfloat16, name="moe_h")
         self.x = iron.state((C, E), bfloat16, name="moe_x")
         self.logits = iron.state((C, rows), bfloat16, name="moe_logits")
@@ -536,6 +566,7 @@ def _hwnpu_route(moe: SparseMoe, C: int) -> dict:
     return dict(layer=moe.index, experts=moe.n, top=TOP, tokens=C, score="sigmoid",
                 bias=iron_lfm2moe._bias16(moe._bias), scale=float(moe.scale), groups=int(moe.groups),
                 group_top=int(moe.group_top), eps=EPS,
+                **(dict(image_bias=iron_lfm2moe._bias16(moe._image_bias), image_at=ROUTER_ROWS) if moe._image_bias is not None else {}),
                 **(dict(shared_expert=True) if POOL.get("shared") else dict(shared=int(moe.places))))
 
 
@@ -663,6 +694,7 @@ class Bailing(CausalLM):
                 raise SystemExit(f"hidden state {i}: of 1 .. {c.num_hidden_layers}")
         self.hidden = {i: iron.state((c.prefill_chunk, c.hidden_size), bfloat16, name=HIDDEN_NAME.format(i))
                        for i in HIDDEN}
+        self.rope_rows = iron.state((c.prefill_chunk, c.rope_width), bfloat16, name=ROPE_ROWS) if IMAGES["on"] else None
         if QUANT:
             self.quantize(QUANT)
             self.embed_on_host()
@@ -681,7 +713,11 @@ class Bailing(CausalLM):
         call.embeddings = x
         for rope in (layer.rope for layer in self.layers):
             if rope is not None and rope not in call.ropes:
-                call.ropes[rope] = rope.rows(call)
+                if self.rope_rows is not None:  # the host's (IMAGES)
+                    r = Copy.step(self.rope_rows[0 : c.prefill_chunk][: call.rows])
+                    call.ropes[rope] = (r, r)
+                else:
+                    call.ropes[rope] = rope.rows(call)
         x = self.positions(x, call)
         for i, weights in enumerate(self.layers):
             x = self.layer(call, i, weights, x)

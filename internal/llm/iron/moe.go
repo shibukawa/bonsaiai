@@ -59,6 +59,11 @@ type HostStep struct {
 	// SharedExpert: the shared expert is the pool's expert number Experts (ExpertsPool.Experts
 	// counts it), copied into a place as the others are (shared places)
 	SharedExpert bool `json:"shared_expert,omitempty"`
+	// ImageBias, where set, is the bias of Ming's second router (Ling's image_gate, its MultiRouter):
+	// its logits follow the text router's at column ImageAt of each row, and a prompt row the
+	// model's ImageRows marks takes it (moe_gather alone)
+	ImageBias []float32 `json:"image_bias,omitempty"`
+	ImageAt   int       `json:"image_at,omitempty"`
 	// moe_rows_plan (LFM2-MoE's, iron_lfm2moe's MoERowsHost), ahead of the command that runs a
 	// prompt chunk's experts a row at a time: a chunk of up to RowMax rows takes that form
 	// (moeRowsPlan), the command run once for every RowTokens rows with the rows' indices in the
@@ -241,6 +246,41 @@ func newRouter(h *HostStep) (expertRouter, error) {
 		return newSigmoidRouter(h), nil
 	}
 	return nil, fmt.Errorf("iron: layer %d: experts scored by %q", h.Layer, h.Score)
+}
+
+// imageRouter routes the rows image marks by image (its logits at column at of a row), the others
+// by text; both write the same choice (routed).
+type imageRouter struct {
+	text, image expertRouter
+	at          int
+	isImage     func(t int) bool
+}
+
+func (r *imageRouter) route(logits []byte, t, L int) {
+	if r.isImage(t) {
+		r.image.route(logits[2*r.at:], t, L)
+		return
+	}
+	r.text.route(logits, t, L)
+}
+
+func (r *imageRouter) chosen() ([]int, []float32) { return r.text.chosen() }
+
+// newImageRouter is h's router of a prompt chunk from start, where h has an image router
+// (ImageBias) and image marks positions: the chunk's rows image marks take it.
+func newImageRouter(h *HostStep, text expertRouter, L, start int, image func(pos int) bool) (expertRouter, error) {
+	if len(h.ImageBias) == 0 || image == nil {
+		return text, nil
+	}
+	st, ok := text.(*sigmoidRouter)
+	if !ok || len(h.ImageBias) != h.Experts || h.ImageAt < h.Experts || h.ImageAt+h.Experts > L {
+		return nil, fmt.Errorf("iron: layer %d: an image router of %d biases at column %d of %d", h.Layer, len(h.ImageBias), h.ImageAt, L)
+	}
+	ih := *h
+	ih.Bias = h.ImageBias
+	ir := newSigmoidRouter(&ih)
+	ir.routed = st.routed // one choice for routeRows to read
+	return &imageRouter{text: st, image: ir, at: h.ImageAt, isImage: func(t int) bool { return image(start + t) }}, nil
 }
 
 // softmaxRouter takes the Top largest of the first E logits (ties to the lower index) and
@@ -710,7 +750,7 @@ func sharedSlots(slots []gatherSlot, first, n, slotRows int) []gatherSlot {
 
 // moeGatherPlan runs a moe_gather step for a chunk of n rows: the rows' routing from the
 // router's logits (its first read) and the slots of the rows of the experts' input (its second).
-func (m *Model) moeGatherPlan(v *version, h *HostStep, n int) (*moeGather, error) {
+func (m *Model) moeGatherPlan(v *version, h *HostStep, start, n int) (*moeGather, error) {
 	if len(h.Reads) != 2 || len(h.Writes) != 1 || h.Score != "sigmoid" || h.Slots < 1 || h.SlotRows < 1 ||
 		len(h.SlotValues) != h.Slots || h.Top < 1 {
 		return nil, fmt.Errorf("iron: moe_gather of layer %d: %d reads, %d writes, score %q, %d slots of %d rows", h.Layer, len(h.Reads), len(h.Writes), h.Score, h.Slots, h.SlotRows)
@@ -730,6 +770,9 @@ func (m *Model) moeGatherPlan(v *version, h *HostStep, n int) (*moeGather, error
 		return nil, err
 	}
 	r, err := newRouter(h)
+	if err == nil {
+		r, err = newImageRouter(h, r, L, start, m.ImageRows)
+	}
 	if err != nil {
 		return nil, err
 	}

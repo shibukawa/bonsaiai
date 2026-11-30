@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"image/color"
 	"io"
 	"math"
 	"math/rand/v2"
@@ -28,6 +29,7 @@ import (
 	"github.com/shibukawa/hwnpu"
 	"github.com/shibukawa/hwnpu/internal/imagegen/anima"
 	"github.com/shibukawa/hwnpu/internal/llm/iron"
+	"github.com/shibukawa/hwnpu/internal/pixels"
 	"github.com/shibukawa/hwnpu/internal/tokenizer"
 	"github.com/shibukawa/hwnpu/internal/vecops"
 )
@@ -61,6 +63,9 @@ type Config struct {
 	Refiners    int     `json:"refiners"`
 	Layers      int     `json:"layers"`
 	Group       int     `json:"group"`
+	// Frames is the latents' frames the graphs take: 1, or 2 for an edit's (the picture's, then
+	// the reference's); 0 reads as 1
+	Frames int `json:"frames"`
 }
 
 // MaxText is the prompt's tokens the caption slot holds.
@@ -113,6 +118,30 @@ func Sizes(dir string) [][2]int {
 	return m.Sizes
 }
 
+// EditSizes are the sizes the export draws edits at: those with the edit graphs and the VAE's
+// encoder (the first size's in the export's top, another's in sizes/WxH).
+func EditSizes(dir string) [][2]int {
+	m, err := ReadModel(dir)
+	if err != nil || len(m.Sizes) == 0 {
+		return nil
+	}
+	var out [][2]int
+	for i, s := range m.Sizes {
+		at := dir
+		if i > 0 {
+			at = filepath.Join(dir, "sizes", fmt.Sprintf("%dx%d", s[0], s[1]))
+		}
+		whole := true
+		for _, n := range editParts {
+			whole = whole && fileExists(filepath.Join(at, n, "manifest.json"))
+		}
+		if whole {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
 // Pipeline draws pictures of one size with an export.
 type Pipeline struct {
 	dev        *hwnpu.Device
@@ -163,6 +192,17 @@ func Open(ctx context.Context, dev *hwnpu.Device, dir string, w, h int, log io.W
 	}
 	if sp := p.part(ShortBlocks); fileExists(filepath.Join(dir, sp, "manifest.json")) {
 		p.parts[ShortBlocks] = sp
+	}
+	for _, n := range editParts { // an edit's graphs: the size's own (sizes/WxH), else the first size's when it is it
+		if ep := p.part(n); fileExists(filepath.Join(dir, ep, "manifest.json")) {
+			if ep == n && [2]int{w, h} != p.sizeFirst {
+				continue
+			}
+			p.parts[n] = ep
+		}
+	}
+	if vp := p.part(VisionDir); fileExists(filepath.Join(dir, vp, "vit_blocks", "manifest.json")) && (vp != VisionDir || [2]int{w, h} == p.sizeFirst) {
+		p.parts["vision"] = vp // the size's own grid (sizes/WxH/vision), else the first size's for it alone
 	}
 	gm, err := iron.ReadGraphManifest(filepath.Join(dir, p.parts["blocks"]))
 	if err != nil {
@@ -227,8 +267,24 @@ func (p *Pipeline) Tokens(prompt string) []int32 {
 // Encode runs the text encoder over the prompt in Ming's template and keeps the hidden states the
 // DiT reads.
 func (p *Pipeline) Encode(ctx context.Context, prompt string) (Cond, error) {
+	return p.encode(ctx, p.Tokens(prompt), 0, nil)
+}
+
+// EncodeEdit is Encode of an edit's prompt with its reference's image tokens v (SeeImage) before
+// it, as Ming's edits read them; v nil: Encode.
+func (p *Pipeline) EncodeEdit(ctx context.Context, prompt string, v *Vision) (Cond, error) {
+	if v == nil {
+		return p.Encode(ctx, prompt)
+	}
+	ids, first := p.EditTokens(prompt, v)
+	return p.encode(ctx, ids, first, v)
+}
+
+// encode runs the text encoder over ids, an image's tokens v from first (or none): their rows in
+// place of the patch tokens' embeddings, routed by the image router (iron_bailing.py's IMAGES),
+// and every row's RoPE row from Ming's 3D positions where the export takes them from the host.
+func (p *Pipeline) encode(ctx context.Context, ids []int32, first int, v *Vision) (Cond, error) {
 	t0 := time.Now()
-	ids := p.Tokens(prompt)
 	if len(ids) > p.c.MaxText() {
 		return Cond{}, fmt.Errorf("ming: the prompt is %d tokens in Ming's template; the export takes up to %d", len(ids), p.c.MaxText())
 	}
@@ -258,6 +314,9 @@ func (p *Pipeline) Encode(ctx context.Context, prompt string) (Cond, error) {
 		}
 		return nil
 	}
+	if err := p.imageRows(m, ids, first, v); err != nil {
+		return Cond{}, err
+	}
 	if _, err := m.Prompt(ctx, ids, 0); err != nil {
 		return Cond{}, fmt.Errorf("ming: text encoder: %w", err)
 	}
@@ -265,6 +324,50 @@ func (p *Pipeline) Encode(ctx context.Context, prompt string) (Cond, error) {
 	p.Logf("text: %d tokens in %.2f s", len(ids), p.lastEncode.Seconds())
 	return Cond{Tokens: len(ids), hidden: h}, nil
 }
+
+// imageRows sets m's hooks for v's rows in ids from first: each chunk's RoPE rows (all of them,
+// where the export reads them from the host) and the image's rows into the embeddings.
+func (p *Pipeline) imageRows(m *iron.Model, ids []int32, first int, v *Vision) error {
+	bufs := m.Buffers("prompt")
+	rp, hostRope := bufs[ropeRowsBuffer]
+	if v != nil && !hostRope {
+		return errors.New("ming: the export's text encoder reads no image (no " + ropeRowsBuffer + ": export it again)")
+	}
+	if !hostRope {
+		return nil
+	}
+	E := m.Manifest.Config.HiddenSize
+	if v != nil {
+		if len(v.rows) != v.GH*v.GW*E {
+			return fmt.Errorf("ming: %d image values for %d x %d units of %d", len(v.rows), v.GH, v.GW, E)
+		}
+		n := v.GH * v.GW
+		m.ImageRows = func(pos int) bool { return pos >= first && pos < first+n }
+	}
+	ang := ropeRows(ropePositions(len(ids), first, v))
+	m.ChunkStart = func(start, rows int) error {
+		if 2*rows*ropeWidth > rp.Bytes {
+			return fmt.Errorf("ming: %d RoPE rows for %s of %d bytes", rows, ropeRowsBuffer, rp.Bytes)
+		}
+		if err := m.WriteBuffer("prompt", ropeRowsBuffer, 0, toBF16(ang[start*ropeWidth:(start+rows)*ropeWidth])); err != nil {
+			return err
+		}
+		if v == nil {
+			return nil
+		}
+		n := v.GH * v.GW
+		a, b := max(start, first), min(start+rows, first+n)
+		if a >= b {
+			return nil
+		}
+		return m.WriteBuffer("prompt", iron.EmbedTable, 2*(a-start)*E, toBF16(v.rows[(a-first)*E:(b-first)*E]))
+	}
+	return nil
+}
+
+// ropeRowsBuffer is the state of a prompt chunk's RoPE rows the host writes (iron_bailing.py's
+// ROPE_ROWS).
+const ropeRowsBuffer = "hwnpu_rope_rows"
 
 // Noise is Gaussian latents for seed (16 x H/8 x W/8, the VAE's latent channels first).
 func (p *Pipeline) Noise(seed uint64) []float32 {
@@ -310,6 +413,77 @@ func run(ctx context.Context, g *iron.Graph, in map[string][]byte, values map[st
 
 // Generate runs the DiT's steps of sig from x (Noise's layout) under cond; the latents.
 func (p *Pipeline) Generate(ctx context.Context, cond Cond, x []float32, sig []float64, step StepFunc) ([]float32, error) {
+	return p.generate(ctx, cond, x, nil, sig, step)
+}
+
+// CanEdit reports whether the export draws edits at the pipeline's size: its edit graphs and the
+// VAE's encoder (iron_ming_dit.py's edit part; the ~1 MP sizes).
+func (p *Pipeline) CanEdit() bool {
+	for _, n := range editParts {
+		if _, ok := p.parts[n]; !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// editParts are an edit's graphs.
+var editParts = []string{"edit_dit_in", "edit_noise", "edit_blocks", "vae_enc"}
+
+// EncodeImage is a reference's latents for an edit (16 x H/8 x W/8, Noise's layout): the picture
+// stretched to the pipeline's size (antialiased bilinear, as Ming's transform_reference_images),
+// RGBA with straight alpha in [-1, 1], through the VAE's encoder (its means times the scaling
+// factor, as the DiT reads them).
+func (p *Pipeline) EncodeImage(ctx context.Context, img image.Image) ([]float32, error) {
+	if !p.CanEdit() {
+		return nil, fmt.Errorf("ming: the export draws no edit at %dx%d", p.W, p.H)
+	}
+	W, H := p.W, p.H
+	b := img.Bounds()
+	rgb := pixels.ResizeRGB(pixels.RGB(img), b.Dx(), b.Dy(), W, H, "bilinear")
+	alpha := make([]uint8, 3*b.Dx()*b.Dy())
+	for y := 0; y < b.Dy(); y++ {
+		for x := 0; x < b.Dx(); x++ {
+			a := color.NRGBAModel.Convert(img.At(b.Min.X+x, b.Min.Y+y)).(color.NRGBA).A
+			i := 3 * (y*b.Dx() + x)
+			alpha[i], alpha[i+1], alpha[i+2] = a, a, a
+		}
+	}
+	alpha = pixels.ResizeRGB(alpha, b.Dx(), b.Dy(), W, H, "bilinear")
+	px := make([]float32, 4*H*W)
+	for i := 0; i < H*W; i++ {
+		for k := 0; k < 3; k++ {
+			px[k*H*W+i] = float32(rgb[3*i+k])/127.5 - 1
+		}
+		px[3*H*W+i] = float32(alpha[3*i])/127.5 - 1
+	}
+	enc, err := anima.OpenVAE(ctx, p.dev, filepath.Join(p.dir, p.parts["vae_enc"]))
+	if err != nil {
+		return nil, fmt.Errorf("ming: the VAE's encoder: %w", err)
+	}
+	z, err := enc.Encode(ctx, px)
+	if err != nil {
+		return nil, fmt.Errorf("ming: the VAE's encoder: %w", err)
+	}
+	if len(z) != 16*(H/8)*(W/8) {
+		return nil, fmt.Errorf("ming: the encoder gave %d values for 16 x %d x %d", len(z), H/8, W/8)
+	}
+	return z, nil
+}
+
+// GenerateEdit is Generate of an edit: the reference's latents ref (EncodeImage) are the
+// latents' second frame every step (Ming's ref_x), not noised and not stepped.
+func (p *Pipeline) GenerateEdit(ctx context.Context, cond Cond, x, ref []float32, sig []float64, step StepFunc) ([]float32, error) {
+	if !p.CanEdit() {
+		return nil, fmt.Errorf("ming: the export draws no edit at %dx%d", p.W, p.H)
+	}
+	if len(ref) != len(x) {
+		return nil, fmt.Errorf("ming: a reference of %d latent values for %d", len(ref), len(x))
+	}
+	return p.generate(ctx, cond, x, ref, sig, step)
+}
+
+func (p *Pipeline) generate(ctx context.Context, cond Cond, x, ref []float32, sig []float64, step StepFunc) ([]float32, error) {
 	c := p.c
 	E, N, P, L := c.Hidden, c.Tokens, c.ImageRows, c.Latent
 	gw, gh := c.Width/16, c.Height/16
@@ -322,7 +496,18 @@ func (p *Pipeline) Generate(ctx context.Context, cond Cond, x []float32, sig []f
 	}
 	x = append([]float32(nil), x...)
 	nCap := c.Connector + cond.Tokens
-	imgPos, capPos := c.positions(nCap)
+	// ce is the image rows' shape: the picture's frame, or with a reference both frames
+	ce := c
+	if ref != nil {
+		var err error
+		if ce, err = p.configOf(p.parts["edit_dit_in"]); err != nil {
+			return nil, err
+		}
+		if ce.Frames != 2 || ce.Width != c.Width || ce.Height != c.Height {
+			return nil, fmt.Errorf("ming: %s is %d frames of %dx%d", p.parts["edit_dit_in"], ce.Frames, ce.Width, ce.Height)
+		}
+	}
+	imgPos, capPos := ce.positions(nCap)
 	// the caption, once
 	h := make([]float32, c.MaxText()*c.VlmDim)
 	copy(h, cond.hidden)
@@ -339,12 +524,16 @@ func (p *Pipeline) Generate(ctx context.Context, cond Cond, x []float32, sig []f
 	// a caption of up to ShortSlot rows runs the blocks over the short slot (blocks_c512, where the
 	// export has it): its first rows of the caption's, 4608 rows at ~1 MP not 5120
 	blocksPart := p.parts["blocks"]
-	if sp, ok := p.parts[ShortBlocks]; ok && nCap <= ShortSlot {
+	if sp, ok := p.parts[ShortBlocks]; ok && nCap <= ShortSlot && ref == nil {
 		blocksPart = sp
 		capRows = capRows[:2*ShortSlot*E]
 		capPos = capPos[:ShortSlot]
 	}
 	names := []string{p.parts["dit_in"], p.parts["noise"], blocksPart, p.parts["dit_out"]}
+	if ref != nil {
+		names = []string{p.parts["edit_dit_in"], p.parts["edit_noise"], p.parts["edit_blocks"], p.parts["dit_out"]}
+	}
+	Ne := ce.Tokens // the image rows' patches: N, or both frames' 2 N
 	gs := make([]*iron.Graph, len(names))
 	defer func() {
 		for _, g := range gs {
@@ -414,18 +603,23 @@ func (p *Pipeline) Generate(ctx context.Context, cond Cond, x []float32, sig []f
 		if err := reload(in); err != nil {
 			return nil, fmt.Errorf("ming: step %d: %w", i, err)
 		}
-		img, err := run(ctx, in, map[string][]byte{"x": toBF16(c.patchify(x))}, nil)
+		rows := c.patchify(x)
+		if ref != nil { // the reference's patches after the picture's, as the second frame
+			rows = append(rows[:N*L], c.patchify(ref)[:N*L]...)
+			rows = append(rows, make([]float32, (ce.ImageRows-2*N)*L)...)
+		}
+		img, err := run(ctx, in, map[string][]byte{"x": toBF16(rows)}, nil)
 		if err != nil {
 			return nil, fmt.Errorf("ming: step %d: dit_in: %w", i, err)
 		}
 		if err := reload(noise); err != nil {
 			return nil, fmt.Errorf("ming: step %d: %w", i, err)
 		}
-		if img, err = group(noise, img, 0, c.Refiners, imgAng, N, i); err != nil {
+		if img, err = group(noise, img, 0, c.Refiners, imgAng, Ne, i); err != nil {
 			return nil, fmt.Errorf("ming: step %d: noise refiner: %w", i, err)
 		}
 		blocks.Invalidate()
-		joint, err := group(blocks, append(img, capRows...), c.Refiners, c.Group, jointAng, N+nCap, i)
+		joint, err := group(blocks, append(img, capRows...), c.Refiners, c.Group, jointAng, Ne+nCap, i)
 		if err != nil {
 			return nil, fmt.Errorf("ming: step %d: blocks: %w", i, err)
 		}
@@ -461,6 +655,21 @@ const (
 func fileExists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil
+}
+
+// configOf is the DiT's shape a graph's manifest holds.
+func (p *Pipeline) configOf(part string) (Config, error) {
+	gm, err := iron.ReadGraphManifest(filepath.Join(p.dir, part))
+	if err != nil {
+		return Config{}, err
+	}
+	var x struct {
+		Config Config `json:"config"`
+	}
+	if err := json.Unmarshal(gm.Meta, &x); err != nil {
+		return Config{}, fmt.Errorf("ming: %s: %w", part, err)
+	}
+	return x.Config, nil
 }
 
 // bankKind is the kind of the DiT's graphs' one bank (iron_graph.py's).
@@ -538,9 +747,11 @@ func (c Config) unpatchify(v, lat []float32) {
 func (c Config) positions(caption int) (img, cap [][3]float64) {
 	L := (caption + 31) / 32 * 32
 	gw := c.Width / 16
+	n := gw * (c.Height / 16) // a frame's patches; frame f at L + 1 + f (an edit's reference the second)
 	img = make([][3]float64, c.ImageRows)
 	for r := 0; r < c.Tokens; r++ {
-		img[r] = [3]float64{float64(L + 1), float64(r / gw), float64(r % gw)}
+		f, q := r/n, r%n
+		img[r] = [3]float64{float64(L + 1 + f), float64(q / gw), float64(q % gw)}
 	}
 	cap = make([][3]float64, c.CaptionSlot)
 	for i := range cap {

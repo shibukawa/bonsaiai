@@ -378,3 +378,34 @@ func TestSharedSlots(t *testing.T) {
 		t.Fatalf("%d choices' rows", len(at))
 	}
 }
+
+// TestImageRouter: the rows ImageRows marks take the image router (its logits from ImageAt, its
+// bias), the others the text router; one choice for routeRows either way.
+func TestImageRouter(t *testing.T) {
+	const E, L, top = 8, 16, 2
+	h := &HostStep{Layer: 1, Experts: E, Top: top, Score: "sigmoid", Bias: make([]float32, E), ImageBias: make([]float32, E), ImageAt: E, Scale: 1}
+	h.ImageBias[3] = 10 // the image router's bias alone picks expert 3
+	logits := make([]byte, 2*3*L)
+	for row := 0; row < 3; row++ {
+		putBF16(logits, row*L+0, 4) // text: 0 and 1
+		putBF16(logits, row*L+1, 3)
+		putBF16(logits, row*L+E+6, 4) // image: 6, and 3 by its bias
+	}
+	text, err := newRouter(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := newImageRouter(h, text, L, 10, func(pos int) bool { return pos == 11 })
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids, _ := routeRows(r, logits, 3, L, nil)
+	want := []int32{0, 1, 3, 6, 0, 1}
+	if !slices.Equal(ids, want) {
+		t.Fatalf("ids %v, want %v", ids, want)
+	}
+	h.ImageAt = 12 // past the row
+	if _, err := newImageRouter(h, text, L, 0, func(int) bool { return false }); err == nil {
+		t.Fatal("an image router past the logits' row was taken")
+	}
+}

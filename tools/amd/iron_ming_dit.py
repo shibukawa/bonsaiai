@@ -39,7 +39,11 @@ nearly the same rows for every prompt (1.5 % apart), and a picture drawn with an
 the same picture: fixed rows (data/ming_connector.bf16, ``--connector``) go in connector.f32, so the
 text encoder runs the prompt's tokens alone and no connector runs.
 
-The text encoder: text/ (export_text, TEXT_ARGS).
+The text encoder: text/ (export_text, TEXT_ARGS; --images: an edit's reference as image tokens).
+
+An edit's reference (part edit, the ~1 MP sizes): the VAE's encoder (vae_enc) and the edit graphs of
+two frames; and Ming's vision tower (vision/: vit_in, vit_blocks, vit_out of vit_grid's grid, each
+size's on the first's banks), whose image tokens the text encoder reads before the instruction.
 
 The VAE: Ming's AutoencoderKLQwenImage is Qwen-Image's (z 16, /8) with a 4-channel (RGBA) head:
 iron_anima's decoder; its manifest's latents_std is 1 / scaling_factor (8.0064) and latents_mean 0.
@@ -98,6 +102,9 @@ class MingConfig:
     layers: int = 30
     refiners: int = 2
     group: int = 2  # blocks a bank
+    # the latents' frames: 1, or 2 for an edit (the picture's, then the reference's: Ming's
+    # patchify_and_embed of the image and image_ref side by side on the frame axis)
+    frames: int = 1
 
     @property
     def gh(self) -> int:
@@ -109,7 +116,7 @@ class MingConfig:
 
     @property
     def tokens(self) -> int:
-        return self.gh * self.gw
+        return self.frames * self.gh * self.gw
 
     @property
     def image_rows(self) -> int:
@@ -148,9 +155,11 @@ def image_positions(c: MingConfig, caption: int) -> np.ndarray:
     pads' 0."""
     L = -(-caption // SEQ_MULTI_OF) * SEQ_MULTI_OF
     pos = np.zeros((c.image_rows, 3))
-    pos[: c.tokens, 0] = L + 1
-    pos[: c.tokens, 1] = np.repeat(np.arange(c.gh), c.gw)
-    pos[: c.tokens, 2] = np.tile(np.arange(c.gw), c.gh)
+    n = c.gh * c.gw
+    for f in range(c.frames):  # frame f at L + 1 + f (an edit's reference the second)
+        pos[f * n : (f + 1) * n, 0] = L + 1 + f
+        pos[f * n : (f + 1) * n, 1] = np.repeat(np.arange(c.gh), c.gw)
+        pos[f * n : (f + 1) * n, 2] = np.tile(np.arange(c.gw), c.gh)
     return pos
 
 
@@ -385,14 +394,35 @@ def export_dit(root: Path, out: Path, c: MingConfig, check: bool, first: MingCon
                    cs.layers // cs.group, cs.group,
                    angles(cs, np.concatenate([image_positions(cs, cs.connector + 40), caption_positions(cs)])),
                    N + cs.connector + 40))
+    if "edit" in ARGS.parts and c.gh * c.gw >= 4096 - ROUND:  # ~1 MP sizes: Ming edits at 1024
+        # an edit: the latents' two frames (the picture's, then the reference's), dit_in and the
+        # noise refiner over their rows, the blocks over them and the caption slot, on the same
+        # banks; dit_out takes the first frame's rows (the size's own)
+        ce = dataclasses.replace(c, frames=2)
+        Pe, Ne = ce.image_rows, ce.tokens
+        small_edit = ("edit_dit_in", at("edit_dit_in"), lambda: DitIn(ce, w), dict(x=(Pe, ce.latent)))
+        t0 = time.time()
+        g = small_edit[2]()
+        m = export_graph(g.compile(**small_edit[3]), out / small_edit[1], small_edit[0], dict(meta, config=dict(
+            dataclasses.asdict(ce), image_rows=Pe, tokens=Ne)))
+        print(f"{small_edit[1]}: compiled in {time.time() - t0:.0f} s; {m['graph']['plan']}", flush=True)
+        blocks.append(("noise", at("edit_noise"), lambda i: Blocks(ce, "noise_refiner", ce.refiners, Pe, 0, w), Pe, 1,
+                       ce.refiners, angles(ce, image_positions(ce, ce.connector + 40)), Ne))
+        blocks.append(("blocks", at("edit_blocks"), lambda i: Blocks(ce, "layers", ce.group, ce.rows, i, w, joint=True),
+                       ce.rows, ce.layers // ce.group, ce.group,
+                       angles(ce, np.concatenate([image_positions(ce, ce.connector + 40), caption_positions(ce)])),
+                       Ne + ce.connector + 40))
     for part, name, make, rows, groups, group, ang, nk in blocks:
-        if part not in ARGS.parts and Path(name).name not in ARGS.parts:  # --parts blocks_c512: those alone
+        if part not in ARGS.parts and Path(name).name not in ARGS.parts and not (
+                "edit" in ARGS.parts and Path(name).name.startswith("edit_")):  # --parts blocks_c512: those alone
             continue
         t0 = time.time()
         g = make(0)
         cg = g.compile(x=(rows, E), mods=(4 * group * E,), angles=(rows, c.head_dim))
         d = out / name
-        m = export_graph(cg, d, Path(name).name, dict(meta, groups=groups, group=group, rows=rows))
+        gc = g.c  # the graph's own shape (an edit's two frames)
+        m = export_graph(cg, d, Path(name).name, dict(meta, config=dict(dataclasses.asdict(gc), image_rows=gc.image_rows,
+                                                                        tokens=gc.tokens), groups=groups, group=group, rows=rows))
         print(f"{name}: compiled in {time.time() - t0:.0f} s; {m['graph']['plan']}", flush=True)
         variants = [{k: b["image"] for k, b in m["banks"].items()}]
         shared = name != part and iron_dit.share_banks(m, d, out / part)
@@ -459,7 +489,7 @@ def export_vae(root: Path, out: Path, width: int, height: int, check: bool, only
 # MLP in q4, no head, hidden states 5, 12 and 20 out; a context of 1024 (the caption slot takes up
 # to 768 tokens of the prompt). On Ming's prompts its NPU buffers peak at 472 MiB.
 TEXT_ARGS = ["--q4", "--attn", "q8", "--attn-o", "q4", "--mlp", "q4", "--expert-places", "4", "--shared-places",
-             "--max-seq-len", "1024", "--prefill-chunk", "1024"]
+             "--images", "--max-seq-len", "1024", "--prefill-chunk", "1024"]
 
 
 def export_text(root: Path, out: Path, c: MingConfig) -> None:
@@ -482,6 +512,462 @@ def export_text(root: Path, out: Path, c: MingConfig) -> None:
     print(f"text: exported in {time.time() - t0:.0f} s", flush=True)
 
 
+# --- the vision tower (an edit's reference as the text encoder's image tokens) --------------
+
+
+@dataclasses.dataclass(frozen=True)
+class VitConfig:
+    """Qwen2.5-VL's vision tower as Ming holds it (vision.*, linear_proj.*) on a grid of gh x gw
+    patches of 14 pixels, both multiples of 8 (a window of 112 pixels, 8 x 8 patches, is always
+    whole: an attention of its 64 rows; the full-attention blocks over every patch): vit_grid's of
+    a size."""
+
+    gh: int = 48
+    gw: int = 48
+    hidden: int = 1280
+    heads: int = 16
+    head_dim: int = 80  # padded to PAD_DIM in the projections (IRON's MHA takes multiples of 64)
+    mlp: int = 3456
+    depth: int = 32
+    group: int = 8  # blocks a graph: 7 windowed, then 1 full (fullatt_block_indexes 7, 15, 23, 31)
+    patch_in: int = 1176  # 3 x 2 x 14 x 14
+    merged: int = 8192  # the merger's out
+    text: int = 2048  # linear_proj's out: the language model's hidden size
+    eps: float = 1e-6
+    theta: float = 10000.0
+
+    @property
+    def rows(self) -> int:
+        return self.gh * self.gw
+
+    @property
+    def windows(self) -> int:
+        return (self.gh // 8) * (self.gw // 8)
+
+
+VIT_PAD_DIM = 128  # a head's features in the graphs: its 80, padded with zeros
+
+
+def vit_head_perm(c: VitConfig) -> np.ndarray:
+    """Where each of a head's 80 features goes in its 128: rotate_half's pair (i, i + 40) at IRON's
+    RoPE pair (i, i + 64); the others zero (index -1)."""
+    D, P = c.head_dim, VIT_PAD_DIM
+    perm = -np.ones(P, np.int64)
+    perm[: D // 2] = np.arange(D // 2)
+    perm[P // 2 : P // 2 + D // 2] = np.arange(D // 2, D)
+    return perm
+
+
+def vit_pad_rows(w: np.ndarray, c: VitConfig) -> np.ndarray:
+    """A projection's out-features (heads x 80, ...) as heads x 128 (vit_head_perm), zeros between."""
+    perm = vit_head_perm(c)
+    w = np.asarray(w, np.float32).reshape(c.heads, c.head_dim, *w.shape[1:])
+    out = np.zeros((c.heads, VIT_PAD_DIM) + w.shape[2:], np.float32)
+    keep = perm >= 0
+    out[:, keep] = w[:, perm[keep]]
+    return out.reshape(c.heads * VIT_PAD_DIM, *w.shape[2:])
+
+
+def vit_angles(c: VitConfig, pos: np.ndarray) -> np.ndarray:
+    """IRON's RoPE table (rows, 128) of the patches' (h, w) positions pos: frequency j < 20 of h, j
+    < 40 of w (Qwen2_5_VisionRotaryEmbedding of head_dim / 2), the padded pairs angle 0."""
+    half = c.head_dim // 2  # 40: 20 frequencies an axis
+    inv = 1.0 / (c.theta ** (np.arange(0, half, 2, dtype=np.float64) / half))  # (20,)
+    ang = np.zeros((pos.shape[0], VIT_PAD_DIM // 2))
+    ang[:, : half // 2] = pos[:, 0:1] * inv
+    ang[:, half // 2 : half] = pos[:, 1:2] * inv
+    out = np.empty((pos.shape[0], VIT_PAD_DIM), np.float32)
+    out[:, ::2] = np.cos(ang)
+    out[:, 1::2] = np.sin(ang)
+    return out
+
+
+def vit_vec(w):
+    return iron.param(bf(np.asarray(w, np.float32)))
+
+
+class VitIn(iron.Graph):
+    """patch_embed of the patches (rows, 1280: their 1176 values, zeros after)."""
+
+    def __init__(self, c: VitConfig, w):
+        pe = np.asarray(w["vision.patch_embed.proj.weight"], np.float32).reshape(c.hidden, -1)
+        full = np.zeros((c.hidden, c.hidden), np.float32)
+        full[:, : pe.shape[1]] = pe
+        self.w = vit_vec(full)
+
+    def body(self, x):
+        return F.linear(x, self.w, precision=Precision.HIGHEST)
+
+
+class VitBlocks(iron.Graph):
+    """``group`` vision blocks from block ``first`` over the patches in window order (rows, 1280):
+    each x += proj(attention(norm1 x)); x += MLP(norm2 x). The first group - 1 attend within each
+    window of 64 rows (the windows made heads of one attention), the last over every row."""
+
+    def __init__(self, c: VitConfig, first: int, w):
+        self.c = c
+        P = VIT_PAD_DIM
+        scale = (P / c.head_dim) ** 0.5  # IRON's MHA scales by 1 / sqrt(128): 1 / sqrt(80) folded in
+        f = lambda n: np.asarray(w[n], np.float32)  # noqa: E731
+        for j in range(c.group):
+            p = f"vision.blocks.{first + j}."
+            qkv, qb = f(p + "attn.qkv.weight"), f(p + "attn.qkv.bias")
+            E = c.hidden
+            for i, n in enumerate("qkv"):
+                wt = vit_pad_rows(qkv[i * E : (i + 1) * E], c)
+                bt = vit_pad_rows(qb[i * E : (i + 1) * E], c)
+                if n == "q":
+                    wt, bt = wt * scale, bt * scale
+                setattr(self, f"b{j}_{n}", vit_vec(wt))
+                setattr(self, f"b{j}_{n}b", vit_vec(bt))
+            proj = f(p + "attn.proj.weight")  # (E, heads x 80): its in-features padded as q's
+            setattr(self, f"b{j}_o", vit_vec(vit_pad_rows(proj.T, c).T))
+            setattr(self, f"b{j}_ob", vit_vec(f(p + "attn.proj.bias")))
+            for n in ("gate", "up", "down"):
+                setattr(self, f"b{j}_{n}", vit_vec(f(p + f"mlp.{n}_proj.weight")))
+                setattr(self, f"b{j}_{n}b", vit_vec(f(p + f"mlp.{n}_proj.bias")))
+            setattr(self, f"b{j}_n1", vit_vec(f(p + "norm1.weight")))
+            setattr(self, f"b{j}_n2", vit_vec(f(p + "norm2.weight")))
+        self.out = iron.state((c.rows, c.hidden))
+
+    def body(self, x, angles):
+        import iron_mha
+        from iron_anima import tap
+
+        c = self.c
+        N, E, H, P = c.rows, c.hidden, c.heads, VIT_PAD_DIM
+        C, W = H * P, c.windows
+        prec = Precision.HIGHEST
+        g = lambda j, n: getattr(self, f"b{j}_{n}")  # noqa: E731
+        for j in range(c.group):
+            h = F.rms_norm(x, (E,), weight=g(j, "n1"), eps=c.eps)
+            q, k, v = (F.linear(h, g(j, n), g(j, n + "b"), precision=prec) for n in "qkv")
+            q = F.rope(q.reshape(N * H, P), angles).reshape(N, C)
+            k = F.rope(k.reshape(N * H, P), angles).reshape(N, C)
+            if j < c.group - 1:  # within each window: (64 rows, windows x heads)
+                win = lambda t: Copy.step(t, src=tap((N, C), 0, [64, W, C], [C, 64 * C, 1])).reshape(64, W * H, P)  # noqa: E731
+                # a window's 64 rows are one round of one pipeline (MHA wants whole rounds of 64 on each)
+                o = iron_mha.ImageMHA.step(win(q), win(k), win(v), heads_interleaved=True, kv_interleaved=True,
+                                           causal=False, num_pipelines=1, B_q=32, pv_cores=2, qk_bfp16=False,
+                                           pv_bfp16=False, exp=iron_mha.EXP[0])
+                o = Copy.step(o.reshape(64, W * C), src=tap((64, W * C), 0, [W, 64, C], [C, W * C, 1])).reshape(N, C)
+            else:
+                # whole rounds of 64 rows on each pipeline: 2304 rows = 36 rounds, 4 pipelines
+                pipes = next(n for n in (8, 4, 2, 1) if N % (64 * n) == 0)
+                o = iron_mha.ImageMHA.step(q.reshape(N, H, P), k.reshape(N, H, P), v.reshape(N, H, P),
+                                           heads_interleaved=True, kv_interleaved=True, causal=False,
+                                           num_pipelines=pipes, B_q=32, pv_cores=2, qk_bfp16=False,
+                                           pv_bfp16=False, exp=iron_mha.EXP[0]).reshape(N, C)
+            x = x + F.linear(o, g(j, "o"), g(j, "ob"), precision=prec)
+            h = F.rms_norm(x, (E,), weight=g(j, "n2"), eps=c.eps)
+            a = F.silu(F.linear(h, g(j, "gate"), g(j, "gateb"), precision=prec)) * F.linear(h, g(j, "up"), g(j, "upb"), precision=prec)
+            self.out[0:N] = x + F.linear(a, g(j, "down"), g(j, "downb"), precision=prec)
+            x = Copy.step(self.out[0:N])
+            command_boundary()
+        return x
+
+
+class VitOut(iron.Graph):
+    """The merger (ln_q, each merged unit's 4 patches side by side, Linear, GELU, Linear) and
+    linear_proj (Linear, GELU, Linear) of the patches in window order: (rows / 4, 2048), in the
+    windows' order of merged units (the host puts them back and L2-normalizes them). IRON's GEMM at
+    full precision takes up to about 2048 out-features (more ran out of a shim tile's buffer
+    descriptors), so the merger's 5120 and 8192 are pieces: the next Linear sums its pieces'
+    products (no concatenation)."""
+
+    P0, P2 = 2560, 2048  # the merger's two Linears' out pieces
+
+    def __init__(self, c: VitConfig, w):
+        self.c = c
+        f = lambda n: np.asarray(w[n], np.float32)  # noqa: E731
+        self.ln = vit_vec(f("vision.merger.ln_q.weight"))
+        m0, m0b = f("vision.merger.mlp.0.weight"), f("vision.merger.mlp.0.bias")
+        m2, m2b = f("vision.merger.mlp.2.weight"), f("vision.merger.mlp.2.bias")
+        p0, p0b = f("linear_proj.0.weight"), f("linear_proj.0.bias")
+        self.n0, self.n2 = m0.shape[0] // self.P0, m2.shape[0] // self.P2
+        for i in range(self.n0):
+            r = slice(i * self.P0, (i + 1) * self.P0)
+            setattr(self, f"m0_{i}", vit_vec(m0[r]))
+            setattr(self, f"m0b_{i}", vit_vec(m0b[r]))
+        for j in range(self.n2):
+            r = slice(j * self.P2, (j + 1) * self.P2)
+            for i in range(self.n0):
+                setattr(self, f"m2_{j}_{i}", vit_vec(m2[r, i * self.P0 : (i + 1) * self.P0]))
+            setattr(self, f"m2b_{j}", vit_vec(m2b[r]))
+            setattr(self, f"p0_{j}", vit_vec(p0[:, r]))
+        self.p0b = vit_vec(p0b)
+        self.p2, self.p2b = vit_vec(f("linear_proj.2.weight")), vit_vec(f("linear_proj.2.bias"))
+
+    def body(self, x):
+        c = self.c
+        prec = Precision.HIGHEST
+        g = lambda n: getattr(self, n)  # noqa: E731
+        h = F.rms_norm(x, (c.hidden,), weight=self.ln, eps=c.eps).reshape(c.rows // 4, 4 * c.hidden)
+        a = [F.gelu(F.linear(h, g(f"m0_{i}"), g(f"m0b_{i}"), precision=prec), approximate="none") for i in range(self.n0)]
+        z = None
+        for j in range(self.n2):
+            y = F.linear(a[0], g(f"m2_{j}_0"), g(f"m2b_{j}"), precision=prec)
+            for i in range(1, self.n0):
+                y = y + F.linear(a[i], g(f"m2_{j}_{i}"), precision=prec)
+            t = F.linear(y, g(f"p0_{j}"), self.p0b if j == 0 else None, precision=prec)
+            z = t if z is None else z + t
+        z = F.gelu(z, approximate="none")
+        return F.linear(z, self.p2, self.p2b, precision=prec)
+
+
+def vit_grid(width: int, height: int) -> tuple[int, int]:
+    """The vision tower's grid (patches high, wide) of a reference drawn at width x height: Ming's
+    processor's sides (process_vision_info's smart_resize, then the image processor's to 451584
+    pixels: whole 28s) rounded to whole windows of 112 pixels (8 patches), as the graphs take
+    them (Ming's own keep 28s: a window cut at the edge)."""
+    import math
+
+    def smart(h, w, factor, lo, hi):
+        hb, wb = max(factor, round(h / factor) * factor), max(factor, round(w / factor) * factor)
+        if hb * wb > hi:
+            beta = math.sqrt(h * w / hi)
+            hb, wb = max(factor, math.floor(h / beta / factor) * factor), max(factor, math.floor(w / beta / factor) * factor)
+        elif hb * wb < lo:
+            beta = math.sqrt(lo / (h * w))
+            hb, wb = math.ceil(h * beta / factor) * factor, math.ceil(w * beta / factor) * factor
+        return hb, wb
+
+    h1, w1 = smart(height, width, 28, 4 * 28 * 28, 1024 * 28 * 28)
+    h2, w2 = smart(h1, w1, 28, 451584, 451584)
+    # the windows nearest the aspect of about as many (within a quarter of Ming's area)
+    area, want = h2 * w2 / 112**2, math.log(h2 / w2)
+    best = min(((a, b) for a in range(1, 13) for b in range(1, 13) if abs(a * b - area) <= area / 4),
+               key=lambda ab: (round(abs(math.log(ab[0] / ab[1]) - want), 6), abs(ab[0] * ab[1] - area)))
+    return 8 * best[0], 8 * best[1]
+
+
+def shared_with(m: dict, d: Path, first: Path):
+    """iron_dit.share_banks of graph dir d (manifest m) on the same graph's in first, the paths
+    made relative to d: the variants, or None (d keeps its own)."""
+    import os
+
+    shared = iron_dit.share_banks(m, d, first)
+    if not shared:
+        return None
+    rel = os.path.relpath(first, d) + "/"
+    fix = lambda f: f.replace(f"../{first.name}/", rel)  # noqa: E731
+    for b in m["banks"].values():
+        if b.get("image"):
+            b["image"] = fix(b["image"])
+    return [{k: fix(f) for k, f in v.items()} for v in shared]
+
+
+def export_vit(ckpt: Path, out: Path, c: VitConfig, check: bool, name: str, first: str | None = None) -> None:
+    """name/: vit_in, vit_blocks (a group of blocks a bank variant) and vit_out of grid c; with
+    first (another size's vision/), on its banks where they are byte for byte its."""
+    w = iron_dit.Checkpoint(ckpt / "mllm", random=ARGS.random)
+    d = out / name
+    rng = np.random.default_rng(0)
+    meta = dict(config=dataclasses.asdict(c))
+    t0 = time.time()
+
+    def write(m, gname, variants):
+        """m's manifest: on first's banks where they are its, else variants (None: one bank)."""
+        shared = shared_with(m, d / gname, out / first / gname) if first else None
+        if shared:
+            print(f"{name}/{gname}: the banks are {first}'s: stored once", flush=True)
+            m["variants"] = shared
+        elif variants:
+            m["variants"] = variants
+        (d / gname / "manifest.json").write_text(json.dumps(m, indent=1) + "\n")
+        return shared is not None
+
+    for gname, make, shapes in (("vit_in", lambda: VitIn(c, w), dict(x=(c.rows, c.hidden))),
+                                ("vit_out", lambda: VitOut(c, w), dict(x=(c.rows, c.hidden)))):
+        g = make()
+        m = export_graph(g.compile(**shapes), d / gname, gname, meta)
+        print(f"{name}/{gname}: compiled in {time.time() - t0:.0f} s; {m['graph']['plan']}", flush=True)
+        if first:
+            write(m, gname, None)
+            m.pop("variants", None)  # one bank: no variants
+            (d / gname / "manifest.json").write_text(json.dumps(m, indent=1) + "\n")
+        if check:
+            write_check(g, m, d / gname, dict(x=bf(0.1 * rng.standard_normal((c.rows, c.hidden)))))
+    g = VitBlocks(c, 0, w)
+    cg = g.compile(x=(c.rows, c.hidden), angles=(c.rows, VIT_PAD_DIM))
+    groups = c.depth // c.group
+    m = export_graph(cg, d / "vit_blocks", "vit_blocks", dict(meta, groups=groups, group=c.group))
+    print(f"{name}/vit_blocks: compiled in {time.time() - t0:.0f} s; {m['graph']['plan']}", flush=True)
+    if not (first and write(m, "vit_blocks", None)):
+        variants = [{k: b["image"] for k, b in m["banks"].items()}]
+        for i in range(1, 1 if ARGS.one_group else groups):
+            variants.append(variant_bank(cg, VitBlocks(c, i * c.group, w), d / "vit_blocks", f"bank_g{i}"))
+        m["variants"] = variants
+        (d / "vit_blocks" / "manifest.json").write_text(json.dumps(m, indent=1) + "\n")
+    if check:
+        pos = np.stack(np.meshgrid(np.arange(c.gh), np.arange(c.gw), indexing="ij"), -1).reshape(-1, 2)
+        write_check(g, m, d / "vit_blocks", dict(x=bf(rng.standard_normal((c.rows, c.hidden))),
+                                                  angles=bf(vit_angles(c, pos.astype(np.float64)))))
+
+
+# --- the VAE's encoder (an edit's reference) ------------------------------------------------
+
+
+def make_enc_stage():
+    """The Qwen-Image VAE's encoder in stages (iron_anima.VaeStage's grids, norms and causal
+    convolutions' last temporal tap), for an edit's reference: ("enc_in",) conv_in of the RGBA
+    pixels (in a grid of 64 channels); ("res", path, cin, cout); ("attn", path) (the mid block's);
+    ("down", path, c) a resample's 3 x 3 convolution of stride 2 padded on the right and below
+    (iron_flux2klein's Downsample2D; a frame's resample, so its time_conv is not run);
+    ("enc_head",) norm_out, SiLU, conv_out and quant_conv folded: the latents' means times the
+    scaling factor (Ming's pipeline takes the mode), the first 16 of 64 channels."""
+    from iron_anima import GridShape, attn_rows, tap
+
+    class QwenEncStage(iron_anima.VaeStage):
+        def __init__(self, ops: list, g, w, vae_cfg: dict):
+            self.ops, self.g_in = ops, g
+            self.params, self._index, self.states = [], {}, []
+            f = lambda n: np.asarray(w[n], np.float32)  # noqa: E731
+            gg = g
+            for op in ops:
+                kind = op[0]
+                if kind == "enc_in":
+                    self._conv3("conv_in", w, "encoder.conv_in", 64)
+                    gg = GridShape(gg.H, gg.W, f("encoder.conv_in.weight").shape[0])
+                elif kind == "res":
+                    _, path, cin, cout = op
+                    self._param(f"{path}.norm1", f(f"{path}.norm1.gamma").reshape(-1))
+                    self._conv3(f"{path}.conv1", w, f"{path}.conv1", cin)
+                    self._param(f"{path}.norm2", f(f"{path}.norm2.gamma").reshape(-1))
+                    self._conv3(f"{path}.conv2", w, f"{path}.conv2", cout)
+                    if cin != cout:
+                        self._param(f"{path}.sc.w", f(f"{path}.conv_shortcut.weight")[:, :, 0, 0, 0])
+                        self._param(f"{path}.sc.b", f(f"{path}.conv_shortcut.bias"))
+                    gg = GridShape(gg.H, gg.W, cout)
+                elif kind == "attn":
+                    _, path = op
+                    self._param(f"{path}.norm", f(f"{path}.norm.gamma").reshape(-1))
+                    qkv = f(f"{path}.to_qkv.weight")[:, :, 0, 0]
+                    qb = f(f"{path}.to_qkv.bias")
+                    C = qkv.shape[1]
+                    for i, n in enumerate("qkv"):
+                        self._param(f"{path}.{n}.w", qkv[i * C : (i + 1) * C])
+                        self._param(f"{path}.{n}.b", qb[i * C : (i + 1) * C])
+                    self._param(f"{path}.proj.w", f(f"{path}.proj.weight")[:, :, 0, 0])
+                    self._param(f"{path}.proj.b", f(f"{path}.proj.bias"))
+                    n = gg.H * gg.W
+                    pr = attn_rows(n)
+                    if pr != n:  # attn_masked's constants
+                        self._param(f"eye{C}", np.eye(C, dtype=np.float32))
+                        m = np.zeros((pr, 64), np.float32)
+                        m[n:, 0] = -30000.0
+                        self._param(f"mask{n}", m)
+                        self._param("ones256x64", np.ones((256, 64), np.float32))
+                elif kind == "down":
+                    _, path, c = op
+                    wt = f(f"{path}.resample.1.weight")  # (c, c, 3, 3): a 2-D convolution
+                    self._conv_weight(f"{path}.down", wt.transpose(0, 2, 3, 1).reshape(c, -1))
+                    self._param(f"{path}.down.b", f(f"{path}.resample.1.bias"))
+                    gg = GridShape(gg.H // 2, gg.W // 2, c)
+                elif kind == "enc_head":
+                    self._param("head.norm", f("encoder.norm_out.gamma").reshape(-1))
+                    wq, bq = f("quant_conv.weight")[:, :, 0, 0, 0], f("quant_conv.bias")
+                    wt = np.einsum("om,mcyx->ocyx", wq, f("encoder.conv_out.weight")[:, :, 2])  # (32, 384, 3, 3)
+                    b = wq @ f("encoder.conv_out.bias") + bq
+                    L = wt.shape[0] // 2  # the means (the log variances are not read)
+                    sf = float(vae_cfg["scaling_factor"])
+                    full = np.zeros((64,) + wt.shape[1:], np.float32)
+                    full[:L] = wt[:L] * sf
+                    self._conv_weight("head", full.transpose(0, 2, 3, 1).reshape(64, -1))
+                    b64 = np.zeros(64, np.float32)
+                    b64[:L] = (b[:L] - float(vae_cfg.get("shift_factor") or 0.0)) * sf
+                    self._param("head.b", b64)
+                else:
+                    raise ValueError(op)
+
+        def down(self, x, g, path: str):
+            C = g.C
+            y, gy = self.conv3(x, g, f"{path}.down", C)
+            command_boundary()
+            gout = GridShape(g.H // 2, g.W // 2, C)
+            out = self.new_grid(gout)
+            Copy.step(y, out,
+                      src=tap((gy.rows, C), gy.pixel(1, 1) * C, [gout.H, gout.W, C], [2 * gy.Wp * C, 2 * C, 1]),
+                      dst=tap((gout.rows, C), gout.pixel(0, 0) * C, [gout.H, gout.W, C], [gout.Wp * C, C, 1]))
+            return self.view(out), gout
+
+        def body(self, x):
+            g = self.g_in
+            for op in self.ops:
+                kind = op[0]
+                if kind == "enc_in":
+                    x, g = self.conv3(x, g, "conv_in", self.params[self._index["conv_in.b"]].shape[0])
+                elif kind == "res":
+                    x, g = self.res(x, g, op[1], op[3])
+                elif kind == "attn":
+                    x, g = self.attn(x, g, op[1])
+                elif kind == "down":
+                    x, g = self.down(x, g, op[1])
+                elif kind == "enc_head":
+                    h = self.norm_silu(x, g, "head.norm")
+                    y, gy = self.conv3(h, g, "head", 64)
+                    n = g.H * g.W
+                    return Copy.step(y, src=tap((gy.rows, 64), gy.pixel(0, 0) * 64, [g.H, g.W * 64],
+                                                [gy.Wp * 64, 1])).reshape(n, 64)
+                if op is not self.ops[-1]:
+                    command_boundary()
+            self.g_out = g
+            return x if self.ops[-1][0] == "res" else Copy.step(x)
+
+    return QwenEncStage
+
+
+def enc_stages(width: int, height: int) -> list:
+    """The encoder in stages each under amdxdna's 2 s at ~1 MP (a residual block a stage at the
+    full size, as the decoder's), with each one's input grid."""
+    from iron_anima import GridShape
+
+    e = "encoder.down_blocks"
+    h, w = height, width
+    return [
+        ([("enc_in",), ("res", f"{e}.0", 96, 96)], GridShape(h, w, 64)),
+        ([("res", f"{e}.1", 96, 96)], GridShape(h, w, 96)),
+        ([("down", f"{e}.2", 96), ("res", f"{e}.3", 96, 192)], GridShape(h, w, 96)),
+        ([("res", f"{e}.4", 192, 192), ("down", f"{e}.5", 192)], GridShape(h // 2, w // 2, 192)),
+        ([("res", f"{e}.6", 192, 384), ("res", f"{e}.7", 384, 384), ("down", f"{e}.8", 384)], GridShape(h // 4, w // 4, 192)),
+        ([("res", f"{e}.9", 384, 384), ("res", f"{e}.10", 384, 384), ("res", "encoder.mid_block.resnets.0", 384, 384),
+          ("attn", "encoder.mid_block.attentions.0"), ("res", "encoder.mid_block.resnets.1", 384, 384), ("enc_head",)],
+         GridShape(h // 8, w // 8, 384)),
+    ]
+
+
+def export_encoder(root: Path, out: Path, width: int, height: int, check: bool, only: list | None, name: str) -> None:
+    """vae_enc/s*: the encoder's stages; its manifest's channels 4 (RGBA) and latent 16."""
+    cls = iron_anima.RandomWeights if ARGS.random else iron_anima.Safetensors
+    w = cls(root / "vae" / "diffusion_pytorch_model.safetensors")
+    cfg = json.loads((root / "vae" / "config.json").read_text())
+    Stage = make_enc_stage()
+    stages = enc_stages(width, height)
+    d = out / name
+    d.mkdir(parents=True, exist_ok=True)
+    rng = np.random.default_rng(0)
+    for i, (ops, g) in enumerate(stages):
+        if only and i not in only:
+            continue
+        t0 = time.time()
+        st = Stage(ops, g, w, cfg)
+        cg = st.compile(x=(g.rows, g.C))
+        go = st.g_out if ops[-1][0] != "enc_head" else None
+        meta = dict(stage=i, ops=[list(o) for o in ops], grid_in=dataclasses.asdict(g),
+                    grid_out=None if go is None else dataclasses.asdict(go), pad=iron_anima.VAE_PAD, width=width, height=height)
+        m = export_graph(cg, d / f"s{i}", f"vae_enc_s{i}", meta)
+        print(f"{name} s{i}: compiled in {time.time() - t0:.0f} s; {m['graph']['plan']}", flush=True)
+        if check:
+            x = np.zeros((g.rows, g.C), np.float32)
+            for y in range(g.H):
+                x[g.pixel(y, 0) : g.pixel(y, 0) + g.W] = rng.standard_normal((g.W, g.C))
+            if ops[0][0] == "enc_in":
+                x[:, 4:] = 0
+            write_check(st, m, d / f"s{i}", dict(x=bf(x)))
+    (d / "manifest.json").write_text(json.dumps(dict(stages=len(stages), width=width, height=height, pad=iron_anima.VAE_PAD,
+                                                     channels=4, latent=16), indent=1) + "\n")
+
+
 def size_dir(width: int, height: int) -> str:
     return f"sizes/{width}x{height}"
 
@@ -502,7 +988,7 @@ def main(argv=None) -> int:
     ap.add_argument("root", type=Path, help="Ming-Image's folder (transformer/, vae/, mlp/)")
     ap.add_argument("out", type=Path)
     ap.add_argument("--size", nargs="+", default=["1024", "512"])
-    ap.add_argument("--parts", nargs="*", default=["text", "caption", "dit_in", "noise", "blocks", "dit_out", "vae"])
+    ap.add_argument("--parts", nargs="*", default=["text", "caption", "dit_in", "noise", "blocks", "dit_out", "vae", "edit"])
     ap.add_argument("--stages", type=int, nargs="*")
     ap.add_argument("--steps", type=int, default=12)
     ap.add_argument("--connector", type=Path, default=CONNECTOR,
@@ -544,6 +1030,18 @@ def main(argv=None) -> int:
     import iron_chroma_parts
 
     iron_chroma_parts.HOST_NORM[0] = True
+    if "vision" in a.parts or "edit" in a.parts:  # an edit's reference for the text encoder: each ~1 MP size's grid
+        firsts = None
+        for i, (w, h) in enumerate(sizes):
+            if (w // 16) * (h // 16) >= 4096 - ROUND:
+                gh, gw = vit_grid(w, h)
+                name = "vision" if i == 0 else f"{size_dir(w, h)}/vision"
+                export_vit(a.root, a.out, VitConfig(gh=gh, gw=gw), a.check and i == 0, name, firsts)
+                firsts = firsts or name
+    if "edit" in a.parts or "vae_enc" in a.parts:  # an edit's reference: the encoder of each ~1 MP size (Ming edits at 1024)
+        for i, (w, h) in enumerate(sizes):
+            if (w // 16) * (h // 16) >= 4096 - ROUND:
+                export_encoder(a.root, a.out, w, h, a.check and i == 0, a.stages, "vae_enc" if i == 0 else f"{size_dir(w, h)}/vae_enc")
     if "vae" in a.parts:
         for i, (w, h) in enumerate(sizes):
             export_vae(a.root, a.out, w, h, a.check and i == 0, a.stages, "vae" if i == 0 else f"{size_dir(w, h)}/vae")
