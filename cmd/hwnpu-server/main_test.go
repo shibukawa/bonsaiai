@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -46,5 +47,26 @@ func TestExport(t *testing.T) {
 	d, err := export(&ai.Catalog{}, dir)
 	if err != nil || d.Name != "my_export" || d.Like != "LFM3-1.7B" || d.Programs["iron"][0] != dir {
 		t.Errorf("export %+v, %v", d, err)
+	}
+}
+
+// The API keys come from --api-key and --api-key-file; an address other than the machine's own
+// wants one, unless --no-api-key.
+func TestKeys(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "keys")
+	os.WriteFile(file, []byte("# the team's\nk2\n\n k3 \n"), 0o600)
+	c := cli{Listen: "0.0.0.0:8080", APIKey: "k1", APIKeyFile: file}
+	keys, err := c.keys()
+	if err != nil || len(keys) != 3 || keys[0] != "k1" || keys[2] != "k3" {
+		t.Errorf("keys %q, %v", keys, err)
+	}
+	if _, err := (&cli{Listen: "0.0.0.0:8080"}).keys(); err == nil || !strings.Contains(err.Error(), "--api-key") {
+		t.Errorf("no key on the network: %v", err)
+	}
+	if _, err := (&cli{Listen: ":8080", NoAPIKey: true}).keys(); err != nil {
+		t.Errorf("--no-api-key: %v", err)
+	}
+	if keys, err := (&cli{Listen: "127.0.0.1:8080"}).keys(); err != nil || len(keys) != 0 {
+		t.Errorf("loopback: %q %v", keys, err)
 	}
 }
