@@ -1122,7 +1122,7 @@ models:
     from: hf:inclusionAI/Ming-Image-0.2-Design@3538f4c311cf8f5256d631ddb7f47793f741aa2e
     exports:
       amd-xdna2:
-        ming-image-0.2-design.amd-npu2: v2-03499091 sha256:0349909197398b5b690bdd2676d77f3af44030b82b1cf159f3420007308bcbc0
+        ming-image-0.2-design.amd-npu2: v3-34e8804a sha256:34e8804a56486b765b0a07bd37fe8236d2f5682b9f106f7ad85c1d194d15450f
     license: {id: mit, url: "https://huggingface.co/inclusionAI/Ming-Image-0.2-Design", class: open}
     sha256:
       mllm/model-00001-of-00007.safetensors: 7cf3d5e41fb13a949e86608409ca1189750aa707c1d15629be96230d676547fb
