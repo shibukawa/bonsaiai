@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"github.com/shibukawa/hwnpu/internal/audiofile"
 	"os"
 	"time"
 
@@ -20,7 +21,7 @@ import (
 // resampled to 16 kHz), 30 seconds at a time; each window's language is detected unless
 // --language says it, and the text is greedy (internal/transcribe).
 type TranscribeCmd struct {
-	Files      []string `arg:"" type:"existingfile" name:"FILE.wav" help:"The WAV files of speech."`
+	Files      []string `arg:"" type:"existingfile" name:"FILE" help:"The audio files of speech: WAV, MP3, FLAC, Ogg (Vorbis, Opus), WebM, M4A, AAC."`
 	Model      string   `short:"m" default:"transcribe" placeholder:"NAME" help:"The Whisper model: a name, a use or a family of models.yaml (transcribe, whisper:large-v3-turbo), a Hugging Face repository OWNER/NAME, or on AMD's NPU an export's directory (tools/amd/iron_whisper.py)."`
 	Language   string   `short:"l" placeholder:"CODE" help:"The language of the speech (ja, en, ...); none: detected in each 30 seconds."`
 	Translate  bool     `help:"Turn the speech into English text instead of its own language's."`
@@ -62,7 +63,7 @@ func (c *TranscribeCmd) Run(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		samples, err := speech.ReadWAV(raw, speech.TranscribeRate) // mono, at 16 kHz
+		samples, err := audiofile.Read(raw, speech.TranscribeRate) // mono, at 16 kHz
 		if err != nil {
 			return fmt.Errorf("%s: %w", p, err)
 		}

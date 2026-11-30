@@ -6,11 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/shibukawa/hwmediacodec/audiocodec"
-	"github.com/shibukawa/hwmediacodec/mediaformat"
-	"github.com/shibukawa/hwmediacodec/mediaformat/mp4"
-	"github.com/shibukawa/hwmediacodec/mediaformat/webm"
 )
 
 // skipNoCodec skips a test on a machine without the platform's codec.
@@ -52,66 +47,69 @@ func TestAAC(t *testing.T) {
 	checkTone(t, buf.Bytes(), ADTS, 880)
 }
 
-// packets encodes a second of a tone with the codec, for a container of a test.
-func packets(t *testing.T, c audiocodec.Codec, freq float64, rate int) (mediaformat.AudioFormat, []mediaformat.Packet) {
-	t.Helper()
-	var f mediaformat.AudioFormat
-	var out []mediaformat.Packet
-	err := encode(c, sine(freq, rate), rate, []int{rate}, func(af mediaformat.AudioFormat, ps []audiocodec.Packet) error {
-		f = af
-		for _, p := range ps {
-			out = append(out, mediaformat.Packet(p))
-		}
-		return nil
-	})
-	skipNoCodec(t, noCodec(c, err))
-	return f, out
+// twoTones is a second of stereo: 440 Hz on the left, 880 Hz on the right.
+func twoTones(rate int) Audio {
+	l, r := sine(440, rate), sine(880, rate)
+	return Audio{Samples: interleave([][]float32{l, r}), Rate: rate, Channels: 2}
 }
 
-// A WebM of Opus, as Chrome records.
-func TestWebM(t *testing.T) {
-	f, ps := packets(t, audiocodec.Opus, 440, 48000)
-	path := filepath.Join(t.TempDir(), "a.webm")
-	m, err := webm.Create(path)
-	if err != nil {
-		t.Fatal(err)
+// Every format written keeps the two channels apart: written to a file (M4A and WebM seek), read
+// back with Decode.
+func TestStereo(t *testing.T) {
+	for _, f := range []string{WAV, MP3, FLAC, Opus, ADTS, M4A, WebM} {
+		t.Run(f, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "a."+f)
+			out, err := os.Create(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = Write(out, f, twoTones(48000))
+			out.Close()
+			skipNoCodec(t, err)
+			data, _ := os.ReadFile(path)
+			if got := Format(data); got != f {
+				t.Fatalf("written as %q", got)
+			}
+			a, err := Decode(data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if a.Channels != 2 || a.Seconds() < 0.9 || a.Seconds() > 1.2 {
+				t.Fatalf("%d channels, %.2f s", a.Channels, a.Seconds())
+			}
+			chs := Channels(a)
+			if l, r := tone(chs[0], a.Rate), tone(chs[1], a.Rate); l != 440 || r != 880 {
+				t.Errorf("left %g, right %g", l, r)
+			}
+		})
 	}
-	w, err := m.AddAudioTrack(f, uint32(f.SampleRate))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, p := range ps {
-		if err := w.WritePacket(p); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := m.Close(); err != nil {
-		t.Fatal(err)
-	}
-	data, _ := os.ReadFile(path)
-	checkTone(t, data, WebM, 440)
 }
 
-// An M4A of AAC, as Safari and an iPhone record.
-func TestM4A(t *testing.T) {
-	f, ps := packets(t, audiocodec.AAC, 880, 44100)
-	path := filepath.Join(t.TempDir(), "a.m4a")
-	m, err := mp4.Create(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	w, err := m.AddAudioTrack(f, uint32(f.SampleRate))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, p := range ps {
-		if err := w.WritePacket(p); err != nil {
-			t.Fatal(err)
+func TestFormatOfPath(t *testing.T) {
+	for path, want := range map[string]string{"a.wav": WAV, "b.MP3": MP3, "c.flac": FLAC, "d.ogg": Opus, "e.opus": Opus,
+		"f.aac": ADTS, "g.m4a": M4A, "h.webm": WebM, "i": WAV, "-": WAV} {
+		if got := FormatOfPath(path); got != want {
+			t.Errorf("%s: %q, want %q", path, got, want)
 		}
 	}
-	if err := m.Close(); err != nil {
-		t.Fatal(err)
+}
+
+// Write leaves the writer open, whatever the format's encoder or muxer does: the caller closes it.
+func TestWriteLeavesOpen(t *testing.T) {
+	for _, f := range []string{WAV, MP3, FLAC, Opus, ADTS, M4A, WebM} {
+		out, err := os.Create(filepath.Join(t.TempDir(), "a."+f))
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = Write(out, f, Audio{Samples: sine(440, 48000), Rate: 48000, Channels: 1})
+		if errors.Is(err, ErrNoCodec) {
+			out.Close()
+			continue
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		if err := out.Close(); err != nil {
+			t.Errorf("%s: the file was closed: %v", f, err)
+		}
 	}
-	data, _ := os.ReadFile(path)
-	checkTone(t, data, M4A, 880)
 }

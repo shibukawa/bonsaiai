@@ -8,6 +8,8 @@ On a Mac, hwnpu-audio runs on the Neural Engine through Core AI alone, so it nee
 
 On AMD's NPU (Ryzen AI 300 and later) each model runs from an export of IRON's (`tools/amd`), which the first run makes (IRON's environment as [INSTALL_AMD.md](INSTALL_AMD.md) says) unless a source has it, and puts in the sources written back to: transcription, speech and sound effects on the NPU, music's decoder on the NPU and its language model on the CPU. `pitch` and `notes` run on the CPU.
 
+Audio files of any of these formats go in and out where a command takes or writes one (a style's recording, `--continue`, `transcribe`, `pitch`, `notes`; `-o` of `generate` and `tts`, by its extension): WAV, MP3 (`.mp3`), FLAC (`.flac`) and, read only, Ogg Vorbis, in Go; Opus in Ogg (`.ogg`, `.opus`) or WebM (`.webm`) and AAC in ADTS (`.aac`) or M4A (`.m4a`), the browsers' and phones' recordings, with the system's codecs: AudioToolbox on macOS, Media Foundation on Windows, libopus and libavcodec or libfdk-aac on Linux (a machine without them says what to install). `-o -` writes WAV to standard output; music and sound effects are written as they come in WAV, and encoded at the end in the other formats.
+
 ## Music (Magenta RealTime 2)
 
 `go run ./cmd/hwnpu-audio generate "disco funk"` uses Magenta RealTime 2 small to make 48 kHz stereo music in the style a text names, and plays it on the speakers as it goes (`-o out.wav` writes a file). On an M1 it runs about 1.4 times faster than real time. The weights are CC-BY 4.0, so when you use them, credit "Magenta RealTime 2 by Google DeepMind".

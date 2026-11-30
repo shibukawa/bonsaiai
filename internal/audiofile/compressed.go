@@ -75,21 +75,19 @@ func source(data []byte, f string) (mediaformat.PacketReader, mediaformat.AudioF
 	return nil, mediaformat.AudioFormat{}, fmt.Errorf("%w: %s", ErrFormat, f)
 }
 
-// readCompressed decodes a compressed file into mono at rate: the encoder's delay at its start
-// is dropped.
-func readCompressed(data []byte, f string, rate int) ([]float32, error) {
+// readCompressed decodes a compressed file: the encoder's delay at its start is dropped.
+func readCompressed(data []byte, f string) (Audio, error) {
 	src, format, err := source(data, f)
 	if err != nil {
-		return nil, err
+		return Audio{}, err
 	}
 	ctx := context.Background()
 	dec, err := audiocodec.NewDecoder(ctx, audiocodec.Format(format), audiocodec.WithSampleFormat(audiocodec.F32))
 	if err != nil {
-		return nil, noCodec(format.Codec, err)
+		return Audio{}, noCodec(format.Codec, err)
 	}
 	defer dec.Close()
-	var out []float32
-	from, channels := format.SampleRate, max(format.Channels, 1)
+	a := Audio{Rate: format.SampleRate, Channels: max(format.Channels, 1)}
 	drain := func() error {
 		for {
 			fr, err := dec.Receive(ctx)
@@ -98,8 +96,8 @@ func readCompressed(data []byte, f string, rate int) ([]float32, error) {
 			} else if err != nil {
 				return err
 			}
-			from, channels = fr.SampleRate, fr.Channels
-			out = append(out, fr.Float32s()...)
+			a.Rate, a.Channels = fr.SampleRate, fr.Channels
+			a.Samples = append(a.Samples, fr.Float32s()...)
 		}
 	}
 	for {
@@ -107,59 +105,75 @@ func readCompressed(data []byte, f string, rate int) ([]float32, error) {
 		if err == io.EOF {
 			break
 		} else if err != nil {
-			return nil, fmt.Errorf("audiofile: %s: %w", f, err)
+			return Audio{}, fmt.Errorf("audiofile: %s: %w", f, err)
 		}
 		for {
 			err := dec.Send(ctx, audiocodec.Packet(p))
 			if !errors.Is(err, audiocodec.ErrAgain) {
 				if err != nil {
-					return nil, fmt.Errorf("audiofile: %s: %w", f, err)
+					return Audio{}, fmt.Errorf("audiofile: %s: %w", f, err)
 				}
 				break
 			}
 			if err := drain(); err != nil {
-				return nil, err
+				return Audio{}, err
 			}
 		}
 		if err := drain(); err != nil {
-			return nil, err
+			return Audio{}, err
 		}
 	}
 	if err := dec.Flush(ctx); err != nil {
-		return nil, fmt.Errorf("audiofile: %s: %w", f, err)
+		return Audio{}, fmt.Errorf("audiofile: %s: %w", f, err)
 	}
 	if err := drain(); err != nil {
-		return nil, err
+		return Audio{}, err
 	}
-	if skip := format.Delay * channels; skip > 0 && skip < len(out) {
-		out = out[skip:]
+	if skip := format.Delay * a.Channels; skip > 0 && skip < len(a.Samples) {
+		a.Samples = a.Samples[skip:]
 	}
-	return speechwire.Resample(mono(out, channels), from, rate), nil
+	return a, nil
 }
 
-// encode encodes mono samples at rate with the codec c, the first of rates it takes (the
-// samples resampled to it), and hands the stream's format and its packets to write.
-func encode(c audiocodec.Codec, x []float32, rate int, rates []int, write func(mediaformat.AudioFormat, []audiocodec.Packet) error) error {
+// codecOf is the codec of a compressed format, and the rates to try for it.
+func codecOf(f string, rate int) (audiocodec.Codec, []int) {
+	if f == Opus || f == WebM {
+		return audiocodec.Opus, []int{48000, 24000}
+	}
+	return audiocodec.AAC, []int{rate, 48000, 44100}
+}
+
+// encode encodes a clip with the codec c at the first of rates it takes (up to 2 channels; the
+// samples resampled to it), and returns the stream's format and its packets.
+func encode(c audiocodec.Codec, a Audio, rates []int) (mediaformat.AudioFormat, []mediaformat.Packet, error) {
+	if a.Channels > 2 {
+		a = Audio{Samples: stereo(a), Rate: a.Rate, Channels: 2}
+	}
 	ctx := context.Background()
 	var (
 		enc audiocodec.Encoder
 		err error
 	)
 	for _, r := range rates {
-		if enc, err = audiocodec.NewEncoder(ctx, c, r, 1, audiocodec.WithSampleFormat(audiocodec.F32)); err == nil {
-			x = speechwire.Resample(x, rate, r)
-			rate = r
+		if enc, err = audiocodec.NewEncoder(ctx, c, r, a.Channels, audiocodec.WithSampleFormat(audiocodec.F32)); err == nil {
+			if r != a.Rate {
+				chs := Channels(a)
+				for i := range chs {
+					chs[i] = speechwire.Resample(chs[i], a.Rate, r)
+				}
+				a = Audio{Samples: interleave(chs), Rate: r, Channels: a.Channels}
+			}
 			break
 		}
 		if !errors.Is(err, audiocodec.ErrUnsupported) {
-			return err
+			return mediaformat.AudioFormat{}, nil, err
 		}
 	}
 	if enc == nil {
-		return noCodec(c, err)
+		return mediaformat.AudioFormat{}, nil, noCodec(c, err)
 	}
 	defer enc.Close()
-	var packets []audiocodec.Packet
+	var packets []mediaformat.Packet
 	drain := func() error {
 		for {
 			p, err := enc.Receive(ctx)
@@ -168,75 +182,107 @@ func encode(c audiocodec.Codec, x []float32, rate int, rates []int, write func(m
 			} else if err != nil {
 				return err
 			}
-			packets = append(packets, p)
+			packets = append(packets, mediaformat.Packet(p))
 		}
 	}
 	for {
-		err := enc.Send(ctx, audiocodec.F32Frame(x, rate, 1, 0))
+		err := enc.Send(ctx, audiocodec.F32Frame(a.Samples, a.Rate, a.Channels, 0))
 		if !errors.Is(err, audiocodec.ErrAgain) {
 			if err != nil {
-				return err
+				return mediaformat.AudioFormat{}, nil, err
 			}
 			break
 		}
 		if err := drain(); err != nil {
-			return err
+			return mediaformat.AudioFormat{}, nil, err
 		}
 	}
 	if err := enc.Flush(ctx); err != nil {
-		return err
+		return mediaformat.AudioFormat{}, nil, err
 	}
 	if err := drain(); err != nil {
+		return mediaformat.AudioFormat{}, nil, err
+	}
+	return mediaformat.AudioFormat(enc.Format()), packets, nil
+}
+
+// writeCompressed encodes a clip and puts it in its container: Opus in Ogg or WebM, AAC in ADTS
+// or M4A (WebM and M4A want w to seek).
+func writeCompressed(w io.Writer, f string, a Audio) error {
+	c, rates := codecOf(f, a.Rate)
+	format, packets, err := encode(c, a, rates)
+	if err != nil {
 		return err
 	}
-	return write(mediaformat.AudioFormat(enc.Format()), packets)
-}
-
-// WriteOpus writes mono samples in [-1, 1] as Ogg Opus (OpenAI's "opus"), at 48 kHz (24 kHz
-// where the codec takes no other).
-func WriteOpus(w io.Writer, x []float32, rate int) error {
-	return encode(audiocodec.Opus, x, rate, []int{48000, 24000}, func(f mediaformat.AudioFormat, ps []audiocodec.Packet) error {
-		ow, err := ogg.NewWriter(w, f, uint32(f.SampleRate))
-		if err != nil {
-			return err
-		}
-		for _, p := range ps {
-			if err := ow.WritePacket(mediaformat.Packet(p)); err != nil {
-				return err
-			}
-		}
-		return ow.Close()
-	})
-}
-
-// WriteAAC writes mono samples in [-1, 1] as AAC in ADTS (OpenAI's "aac"), at the rate given
-// when the codec takes it, else 48 or 44.1 kHz.
-func WriteAAC(w io.Writer, x []float32, rate int) error {
-	return encode(audiocodec.AAC, x, rate, []int{rate, 48000, 44100}, func(f mediaformat.AudioFormat, ps []audiocodec.Packet) error {
-		aw, err := adts.NewWriter(w, f)
-		if err != nil {
-			return err
-		}
-		for _, p := range ps {
-			if err := aw.WritePacket(mediaformat.Packet(p)); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-}
-
-// CanWrite reports whether this machine has the codec to write the format (Opus or ADTS; the
-// others are written in Go): nil, else an error that matches ErrNoCodec.
-func CanWrite(f string) error {
-	c, rates := audiocodec.Opus, []int{48000, 24000}
+	var pw mediaformat.PacketWriter
+	closer := func() error { return nil }
 	switch f {
 	case Opus:
+		ow, err := ogg.NewWriter(w, format, uint32(format.SampleRate))
+		if err != nil {
+			return err
+		}
+		pw, closer = ow, ow.Close
 	case ADTS:
-		c, rates = audiocodec.AAC, []int{48000, 44100}
+		aw, err := adts.NewWriter(w, format)
+		if err != nil {
+			return err
+		}
+		pw = aw
+	case M4A, WebM:
+		ws, ok := w.(io.WriteSeeker)
+		if !ok {
+			return fmt.Errorf("audiofile: %s is written to a file (it seeks)", f)
+		}
+		if f == M4A {
+			m, err := mp4.NewMuxer(ws)
+			if err != nil {
+				return err
+			}
+			aw, err := m.AddAudioTrack(format, uint32(format.SampleRate))
+			if err != nil {
+				return err
+			}
+			pw, closer = aw, m.Close
+		} else {
+			m, err := webm.NewMuxer(ws)
+			if err != nil {
+				return err
+			}
+			aw, err := m.AddAudioTrack(format, uint32(format.SampleRate))
+			if err != nil {
+				return err
+			}
+			pw, closer = aw, m.Close
+		}
+	}
+	for _, p := range packets {
+		if err := pw.WritePacket(p); err != nil {
+			return err
+		}
+	}
+	return closer()
+}
+
+// WriteOpus writes mono samples in [-1, 1] as Ogg Opus (OpenAI's "opus", Write).
+func WriteOpus(w io.Writer, x []float32, rate int) error {
+	return Write(w, Opus, Audio{Samples: x, Rate: rate, Channels: 1})
+}
+
+// WriteAAC writes mono samples in [-1, 1] as AAC in ADTS (OpenAI's "aac", Write).
+func WriteAAC(w io.Writer, x []float32, rate int) error {
+	return Write(w, ADTS, Audio{Samples: x, Rate: rate, Channels: 1})
+}
+
+// CanWrite reports whether this machine has the codec to write the format (Opus, ADTS, M4A,
+// WebM; the others are written in Go): nil, else an error that matches ErrNoCodec.
+func CanWrite(f string) error {
+	switch f {
+	case Opus, ADTS, M4A, WebM:
 	default:
 		return nil
 	}
+	c, rates := codecOf(f, 48000)
 	var err error
 	for _, r := range rates {
 		var enc audiocodec.Encoder

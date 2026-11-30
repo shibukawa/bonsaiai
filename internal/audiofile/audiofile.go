@@ -1,9 +1,12 @@
-// Package audiofile reads and writes the audio files the cloud's APIs take and give: WAV, MP3,
-// FLAC and Ogg Vorbis in Go alone, in (Read) and MP3 and FLAC out (WriteMP3, WriteFLAC; WAV is
-// speechwire's); and the browsers' and phones' compressed formats, Opus in WebM or Ogg and AAC
-// in M4A or ADTS, in (Read) and out (WriteOpus, WriteAAC) with the platform's codecs
-// (compressed.go). Format names a file by its first bytes, so that a refusal says what was
-// sent.
+// Package audiofile reads and writes the audio files the cloud's APIs and the commands take and
+// give: WAV, MP3, FLAC and Ogg Vorbis in Go alone, and the browsers' and phones' compressed
+// formats, Opus in WebM or Ogg and AAC in M4A or ADTS, with the platform's codecs
+// (compressed.go).
+//
+// Decode reads a file as it is (its channels and rate), Read as mono at a rate; Write writes one
+// in a format (WAV, MP3, FLAC; Ogg Opus, ADTS, M4A, WebM with the codecs), FormatOfPath names the
+// format of a file name's extension. Format names a file by its first bytes, so that a refusal
+// says what was sent.
 package audiofile
 
 import (
@@ -12,6 +15,8 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"path/filepath"
+	"strings"
 
 	"github.com/braheezy/shine-mp3/pkg/mp3"
 	gomp3 "github.com/hajimehoshi/go-mp3"
@@ -19,6 +24,7 @@ import (
 	"github.com/mewkiz/flac"
 	"github.com/mewkiz/flac/frame"
 	"github.com/mewkiz/flac/meta"
+	"github.com/shibukawa/hwnpu/internal/soundwire"
 	"github.com/shibukawa/hwnpu/internal/speechwire"
 )
 
@@ -27,13 +33,25 @@ const (
 	WAV     = "wav"
 	MP3     = "mp3"
 	FLAC    = "flac"
-	Vorbis  = "ogg"  // Ogg Vorbis
+	Vorbis  = "ogg"  // Ogg Vorbis (read only)
 	Opus    = "opus" // Ogg Opus (Firefox's recordings)
 	WebM    = "webm" // WebM or Matroska (Chrome's recordings, Opus)
 	M4A     = "m4a"  // MP4 or M4A (AAC: Safari's recordings, an iPhone's voice memos)
 	ADTS    = "aac"  // AAC in ADTS (.aac)
 	Unknown = ""
 )
+
+// Audio is a clip: interleaved samples in [-1, 1].
+type Audio struct {
+	Samples  []float32
+	Rate     int
+	Channels int
+}
+
+// Seconds is how long the clip lasts.
+func (a Audio) Seconds() float64 {
+	return float64(len(a.Samples)) / float64(max(a.Channels, 1)) / float64(max(a.Rate, 1))
+}
 
 // Format is the format of an audio file by its first bytes.
 func Format(data []byte) string {
@@ -74,39 +92,69 @@ func Format(data []byte) string {
 	return Unknown
 }
 
+// FormatOfPath is the format a file name's extension asks for: .wav, .mp3, .flac, .ogg and
+// .opus (Ogg Opus: Vorbis is not written), .aac, .m4a and .mp4, .webm; WAV for any other.
+func FormatOfPath(path string) string {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".mp3":
+		return MP3
+	case ".flac":
+		return FLAC
+	case ".ogg", ".oga", ".opus":
+		return Opus
+	case ".aac":
+		return ADTS
+	case ".m4a", ".mp4":
+		return M4A
+	case ".webm", ".weba", ".mka":
+		return WebM
+	}
+	return WAV
+}
+
 // ErrFormat is Read's error for a format it does not read.
 var ErrFormat = errors.New("audiofile: not a format read here (WAV, MP3, FLAC, Ogg Vorbis or Opus, WebM, M4A, AAC)")
 
-// Read decodes an audio file of a format it reads (WAV, MP3, FLAC, Ogg Vorbis; Ogg Opus, WebM,
-// M4A and ADTS with the platform's codecs, ErrNoCodec without) into mono samples in [-1, 1] at
-// rate samples a second: its channels averaged, resampled.
-func Read(data []byte, rate int) ([]float32, error) {
-	var (
-		pcm  []float32
-		from int
-		err  error
-	)
+// Decode reads an audio file of a format it reads (WAV, MP3, FLAC, Ogg Vorbis; Ogg Opus, WebM,
+// M4A and ADTS with the platform's codecs, ErrNoCodec without) as it is: its channels, its rate.
+func Decode(data []byte) (Audio, error) {
 	switch f := Format(data); f {
 	case WAV:
-		return speechwire.ReadWAVAt(data, rate)
+		chs, rate, err := soundwire.DecodeWAV(data)
+		if err != nil {
+			return Audio{}, err
+		}
+		return Audio{Samples: interleave(chs), Rate: rate, Channels: len(chs)}, nil
 	case MP3:
-		pcm, from, err = readMP3(data)
+		return readMP3(data)
 	case FLAC:
-		pcm, from, err = readFLAC(data)
+		return readFLAC(data)
 	case Vorbis:
-		pcm, from, err = readVorbis(data)
+		return readVorbis(data)
 	case Opus, WebM, M4A, ADTS:
-		return readCompressed(data, f, rate)
-	default:
-		return nil, ErrFormat
+		return readCompressed(data, f)
 	}
+	return Audio{}, ErrFormat
+}
+
+// Read decodes an audio file as Decode does, into mono samples at rate samples a second: its
+// channels averaged, resampled.
+func Read(data []byte, rate int) ([]float32, error) {
+	if Format(data) == WAV {
+		return speechwire.ReadWAVAt(data, rate)
+	}
+	a, err := Decode(data)
 	if err != nil {
 		return nil, err
 	}
-	return speechwire.Resample(pcm, from, rate), nil
+	return speechwire.Resample(Mono(a), a.Rate, rate), nil
 }
 
-// mono averages interleaved channels.
+// Mono averages a clip's channels.
+func Mono(a Audio) []float32 {
+	return mono(a.Samples, a.Channels)
+}
+
 func mono(x []float32, channels int) []float32 {
 	if channels <= 1 {
 		return x
@@ -122,58 +170,109 @@ func mono(x []float32, channels int) []float32 {
 	return out
 }
 
+// Channels are a clip's samples, a slice a channel.
+func Channels(a Audio) [][]float32 {
+	n := max(a.Channels, 1)
+	out := make([][]float32, n)
+	frames := len(a.Samples) / n
+	for c := range out {
+		out[c] = make([]float32, frames)
+		for i := range frames {
+			out[c][i] = a.Samples[i*n+c]
+		}
+	}
+	return out
+}
+
+// interleave puts channels' samples in one slice.
+func interleave(chs [][]float32) []float32 {
+	if len(chs) == 1 {
+		return chs[0]
+	}
+	n := 0
+	for _, c := range chs {
+		n = max(n, len(c))
+	}
+	out := make([]float32, n*len(chs))
+	for c, ch := range chs {
+		for i, v := range ch {
+			out[i*len(chs)+c] = v
+		}
+	}
+	return out
+}
+
+// stereo is a clip's samples in two channels: mono doubled, more than two mixed down to their
+// first two.
+func stereo(a Audio) []float32 {
+	switch a.Channels {
+	case 2:
+		return a.Samples
+	case 0, 1:
+		out := make([]float32, 2*len(a.Samples))
+		for i, v := range a.Samples {
+			out[2*i], out[2*i+1] = v, v
+		}
+		return out
+	}
+	frames := len(a.Samples) / a.Channels
+	out := make([]float32, 2*frames)
+	for i := range frames {
+		out[2*i], out[2*i+1] = a.Samples[i*a.Channels], a.Samples[i*a.Channels+1]
+	}
+	return out
+}
+
 // readMP3 decodes MP3 (go-mp3 gives 16 bit stereo).
-func readMP3(data []byte) ([]float32, int, error) {
+func readMP3(data []byte) (Audio, error) {
 	d, err := gomp3.NewDecoder(bytes.NewReader(data))
 	if err != nil {
-		return nil, 0, fmt.Errorf("audiofile: mp3: %w", err)
+		return Audio{}, fmt.Errorf("audiofile: mp3: %w", err)
 	}
 	raw, err := io.ReadAll(d)
 	if err != nil {
-		return nil, 0, fmt.Errorf("audiofile: mp3: %w", err)
+		return Audio{}, fmt.Errorf("audiofile: mp3: %w", err)
 	}
 	x := make([]float32, len(raw)/2)
 	for i := range x {
 		x[i] = float32(int16(uint16(raw[2*i])|uint16(raw[2*i+1])<<8)) / 32768
 	}
-	return mono(x, 2), d.SampleRate(), nil
+	return Audio{Samples: x, Rate: d.SampleRate(), Channels: 2}, nil
 }
 
 // readFLAC decodes FLAC.
-func readFLAC(data []byte) ([]float32, int, error) {
+func readFLAC(data []byte) (Audio, error) {
 	s, err := flac.New(bytes.NewReader(data))
 	if err != nil {
-		return nil, 0, fmt.Errorf("audiofile: flac: %w", err)
+		return Audio{}, fmt.Errorf("audiofile: flac: %w", err)
 	}
 	defer s.Close()
 	scale := float32(math.Ldexp(1, int(s.Info.BitsPerSample)-1))
+	channels := int(s.Info.NChannels)
 	var out []float32
 	for {
 		f, err := s.ParseNext()
 		if err == io.EOF {
 			break
 		} else if err != nil {
-			return nil, 0, fmt.Errorf("audiofile: flac: %w", err)
+			return Audio{}, fmt.Errorf("audiofile: flac: %w", err)
 		}
-		n := int(f.BlockSize)
-		for i := range n {
-			var v float32
+		for i := range int(f.BlockSize) {
 			for _, sub := range f.Subframes {
-				v += float32(sub.Samples[i])
+				out = append(out, float32(sub.Samples[i])/scale)
 			}
-			out = append(out, v/float32(len(f.Subframes))/scale)
 		}
 	}
-	return out, int(s.Info.SampleRate), nil
+	return Audio{Samples: out, Rate: int(s.Info.SampleRate), Channels: channels}, nil
 }
 
 // readVorbis decodes Ogg Vorbis.
-func readVorbis(data []byte) ([]float32, int, error) {
+func readVorbis(data []byte) (Audio, error) {
 	x, f, err := oggvorbis.ReadAll(bytes.NewReader(data))
 	if err != nil {
-		return nil, 0, fmt.Errorf("audiofile: ogg vorbis: %w", err)
+		return Audio{}, fmt.Errorf("audiofile: ogg vorbis: %w", err)
 	}
-	return mono(x, f.Channels), f.SampleRate, nil
+	return Audio{Samples: x, Rate: f.SampleRate, Channels: f.Channels}, nil
 }
 
 // pcm16 are samples in [-1, 1] as 16 bit integers.
@@ -185,44 +284,97 @@ func pcm16(x []float32) []int16 {
 	return out
 }
 
+// writerOnly and writeSeekerOnly hide a writer's Close from the encoders and muxers that close
+// what they are given (mewkiz/flac's): the caller closes its file.
+type writerOnly struct{ io.Writer }
+
+type writeSeekerOnly struct{ io.WriteSeeker }
+
+// Write writes a clip in a format: WAV, MP3, FLAC; Ogg Opus, ADTS, M4A and WebM with the
+// platform's codecs (ErrNoCodec without). M4A and WebM want w to seek (a file). w is not closed.
+func Write(w io.Writer, format string, a Audio) error {
+	if a.Channels < 1 {
+		a.Channels = 1
+	}
+	if ws, ok := w.(io.WriteSeeker); ok {
+		w = writeSeekerOnly{ws}
+	} else {
+		w = writerOnly{w}
+	}
+	switch format {
+	case WAV:
+		return speechwire.WriteWAVChannels(w, a.Samples, a.Rate, a.Channels)
+	case MP3:
+		return writeMP3(w, a)
+	case FLAC:
+		return writeFLAC(w, a)
+	case Opus, ADTS, M4A, WebM:
+		return writeCompressed(w, format, a)
+	}
+	return fmt.Errorf("%w: %q is not written", ErrFormat, format)
+}
+
+// WriteMP3 writes mono samples in [-1, 1] as MP3 (Write).
+func WriteMP3(w io.Writer, x []float32, rate int) error {
+	return Write(w, MP3, Audio{Samples: x, Rate: rate, Channels: 1})
+}
+
+// WriteFLAC writes mono samples in [-1, 1] as 16 bit FLAC (Write).
+func WriteFLAC(w io.Writer, x []float32, rate int) error {
+	return Write(w, FLAC, Audio{Samples: x, Rate: rate, Channels: 1})
+}
+
 // mp3Rates are the rates MP3 (MPEG 1, 2 and 2.5 layer III) takes.
 var mp3Rates = []int{48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000}
 
-// WriteMP3 writes mono samples in [-1, 1] as MP3 at 128 kbit/s, the same in both channels (the
-// encoder's mono frames are not read back by go-mp3); a rate MP3 does not take is resampled to
-// 24 kHz.
-func WriteMP3(w io.Writer, x []float32, rate int) error {
+// writeMP3 writes a clip as stereo MP3 at 128 kbit/s (mono in both channels: the encoder's mono
+// frames are not read back by go-mp3); a rate MP3 does not take is resampled to 24 kHz.
+func writeMP3(w io.Writer, a Audio) error {
+	x, rate := stereo(a), a.Rate
 	ok := false
 	for _, r := range mp3Rates {
 		ok = ok || r == rate
 	}
 	if !ok {
-		x, rate = speechwire.Resample(x, rate, 24000), 24000
+		chs := Channels(Audio{Samples: x, Rate: rate, Channels: 2})
+		for c := range chs {
+			chs[c] = speechwire.Resample(chs[c], rate, 24000)
+		}
+		x, rate = interleave(chs), 24000
 	}
-	s := pcm16(x)
-	both := make([]int16, 2*len(s))
-	for i, v := range s {
-		both[2*i], both[2*i+1] = v, v
-	}
-	return mp3.NewEncoder(rate, 2).Write(w, both)
+	return mp3.NewEncoder(rate, 2).Write(w, pcm16(x))
 }
 
-// WriteFLAC writes mono samples in [-1, 1] as 16 bit FLAC.
-func WriteFLAC(w io.Writer, x []float32, rate int) error {
-	enc, err := flac.NewEncoder(w, &meta.StreamInfo{BlockSizeMin: 4096, BlockSizeMax: 4096, SampleRate: uint32(rate), NChannels: 1, BitsPerSample: 16, NSamples: uint64(len(x))})
+// writeFLAC writes a clip as 16 bit FLAC (up to 2 channels; more are mixed down to their first
+// two).
+func writeFLAC(w io.Writer, a Audio) error {
+	if a.Channels > 2 {
+		a = Audio{Samples: stereo(a), Rate: a.Rate, Channels: 2}
+	}
+	n := a.Channels
+	enc, err := flac.NewEncoder(w, &meta.StreamInfo{BlockSizeMin: 4096, BlockSizeMax: 4096, SampleRate: uint32(a.Rate),
+		NChannels: uint8(n), BitsPerSample: 16, NSamples: uint64(len(a.Samples) / n)})
 	if err != nil {
 		return err
 	}
-	s := pcm16(x)
-	for i := 0; i < len(s); i += 4096 {
-		block := s[i:min(len(s), i+4096)]
-		samples := make([]int32, len(block))
-		for j, v := range block {
-			samples[j] = int32(v)
+	layout := frame.ChannelsMono
+	if n == 2 {
+		layout = frame.ChannelsLR
+	}
+	s := pcm16(a.Samples)
+	frames := len(s) / n
+	for i := 0; i < frames; i += 4096 {
+		size := min(4096, frames-i)
+		subs := make([]*frame.Subframe, n)
+		for c := range n {
+			samples := make([]int32, size)
+			for j := range size {
+				samples[j] = int32(s[(i+j)*n+c])
+			}
+			subs[c] = &frame.Subframe{SubHeader: frame.SubHeader{Pred: frame.PredVerbatim}, NSamples: size, Samples: samples}
 		}
-		f := &frame.Frame{Header: frame.Header{HasFixedBlockSize: true, BlockSize: uint16(len(block)), SampleRate: uint32(rate),
-			Channels: frame.ChannelsMono, BitsPerSample: 16},
-			Subframes: []*frame.Subframe{{SubHeader: frame.SubHeader{Pred: frame.PredVerbatim}, NSamples: len(block), Samples: samples}}}
+		f := &frame.Frame{Header: frame.Header{HasFixedBlockSize: true, BlockSize: uint16(size), SampleRate: uint32(a.Rate),
+			Channels: layout, BitsPerSample: 16}, Subframes: subs}
 		if err := enc.WriteFrame(f); err != nil {
 			return err
 		}
