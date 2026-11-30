@@ -31,8 +31,10 @@ import (
 // Engine on an M1 and an M2, "RegAlloc: failed to allocate tensors with fixed L2 hint", and every
 // size off it on an M1); 7: the attention's parts divided by their sum (milpart.HeadOptions
 // DivideParts: the prebuilt single blocks for an M3 failed to load at 704 x 1280 and 1280 x 704,
-// docs/known-issues.md 12).
-const ExportVersion = 7
+// docs/known-issues.md 12); 8: the weights a program's functions share written once and the
+// programs' locations compacted (llm.WriteAIFunctions, mlirbc; PR #384); the VAE as 7's (the
+// PR's fused upsampler is unused: fluxvae.upFused).
+const ExportVersion = 8
 
 // ConvertOptions select what Convert writes.
 type ConvertOptions struct {

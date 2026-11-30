@@ -22,8 +22,10 @@ import (
 )
 
 // ExportVersion is the layout of the programs Convert writes; an export of another is converted
-// again.
-const ExportVersion = 1
+// again. 2: the text's norms scaled by their abs (milpart.ScaledRMSNorm), the weights a
+// program's functions share written once and the programs' locations compacted
+// (llm.WriteAIFunctions, mlirbc; PR #384); the VAE as 1's.
+const ExportVersion = 2
 
 // ConvertOptions select what Convert writes.
 type ConvertOptions struct {
