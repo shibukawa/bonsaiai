@@ -19,12 +19,13 @@ import (
 	"github.com/shibukawa/hwnpu/internal/airole"
 	"github.com/shibukawa/hwnpu/internal/chat"
 	"github.com/shibukawa/hwnpu/internal/imagedev"
+	"github.com/shibukawa/hwnpu/internal/llm/chain"
 	"github.com/shibukawa/hwnpu/internal/vision/segment"
 )
 
 func init() {
 	r := bridge.Roles["segment"]
-	r.Prepare = prepareSegment
+	r.Prepare, r.Parts = prepareSegment, partsSegment
 	r.FetchInputs = func(e airole.PrepareEnv) error {
 		s, err := segmentSetup(e.Model, e.Log)
 		if err == nil {
@@ -99,6 +100,7 @@ func prepareSegment(e airole.PrepareEnv) (f airole.Files, err error) {
 }
 
 func loadSegment(ctx context.Context, f airole.Files, e airole.LoadEnv) (io.Closer, error) {
+	ctx = chain.WithLoadBars(ctx, e.Log) // a bar for the encoder's load (its first compiles it)
 	var (
 		sm  *segment.Model
 		dev *hwnpu.Device

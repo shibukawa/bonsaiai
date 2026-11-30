@@ -23,7 +23,7 @@ import (
 
 func init() {
 	r := bridge.Roles["label"]
-	r.Prepare = prepareLabel
+	r.Prepare, r.Parts = prepareLabel, partsLabel
 	r.Load = loadLabel
 }
 

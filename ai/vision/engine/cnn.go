@@ -12,6 +12,7 @@ import (
 	"github.com/shibukawa/hwnpu/internal/chat"
 	"github.com/shibukawa/hwnpu/internal/imagedev"
 	"github.com/shibukawa/hwnpu/internal/llm"
+	"github.com/shibukawa/hwnpu/internal/llm/chain"
 	"github.com/shibukawa/hwnpu/internal/milcpu"
 )
 
@@ -41,6 +42,10 @@ type cnn[T io.Closer] struct {
 	// on the CPU one from the shared layers (chat.CoreMLKind) is run on hwnpu's own executor in
 	// place of the ONNX file, even where ONNX Runtime is, and the ONNX file is not downloaded
 	programOnly bool
+	// program is where convert puts the program for backend (llm.ProgramPath's), files the ONNX
+	// file it is converted from: what parts tells before a prepare (airole.Role.Parts)
+	program func(ctx context.Context, m, base chat.Model, backend string) (string, error)
+	files   func(m chat.Model) []chat.File
 }
 
 // fetchInputs downloads the ONNX file the conversion reads (airole.Role.FetchInputs).
@@ -103,6 +108,7 @@ func (c cnn[T]) prepare(e airole.PrepareEnv) (f airole.Files, err error) {
 // or cpu), and the words of the log ("on the CPU (ONNX Runtime, 1 threads)"). The device closes
 // with closeDev.
 func (c cnn[T]) load(ctx context.Context, f airole.Files, e airole.LoadEnv) (t T, device, where string, closeDev func(), err error) {
+	ctx = chain.WithLoadBars(ctx, e.Log) // a bar for the program's load (its first compiles it)
 	m := e.Def
 	n := threads(m)
 	if dir := f.Path("export"); dir != "" {

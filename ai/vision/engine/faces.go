@@ -14,8 +14,10 @@ import (
 	"github.com/shibukawa/hwnpu/ai/vision/internal/bridge"
 	"github.com/shibukawa/hwnpu/internal/airole"
 	"github.com/shibukawa/hwnpu/internal/chat"
+	"github.com/shibukawa/hwnpu/internal/console"
 	"github.com/shibukawa/hwnpu/internal/imagedev"
 	"github.com/shibukawa/hwnpu/internal/llm"
+	"github.com/shibukawa/hwnpu/internal/llm/chain"
 	"github.com/shibukawa/hwnpu/internal/llm/iron"
 	"github.com/shibukawa/hwnpu/internal/milcpu"
 	"github.com/shibukawa/hwnpu/internal/onnxrt"
@@ -26,6 +28,7 @@ func init() {
 	r := bridge.Roles["faces"]
 	r.Usable = usableFaces
 	r.Prepare = prepareFaces
+	r.Parts = partsFaces
 	r.Load = loadFaces
 }
 
@@ -224,7 +227,8 @@ func (d *faceDetector) Where() string {
 func (d *faceDetector) Warm(ctx context.Context) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return d.d.Warm(ctx)
+	// a bar for each size's program, which Warm loads (their first load compiles them)
+	return d.d.Warm(chain.WithLoadBars(ctx, console.LogOf(ctx, nil)))
 }
 
 func (d *faceDetector) DetectWith(ctx context.Context, img image.Image, o vision.FaceOptions) ([]vision.Face, error) {
