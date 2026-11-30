@@ -66,7 +66,7 @@ type Models struct {
 	List     ModelsList     `cmd:"" default:"1" help:"The models the app uses and its network: which are here, what the others take to download, what they take running beside what this machine has for models, their licenses (the command when none is named)."`
 	Download ModelsDownload `cmd:"" help:"Download the models that are not here and convert their programs, without loading them: no NPU is needed, and the app then starts without the network."`
 	Prepare  ModelsPrepare  `cmd:"" aliases:"compile" help:"Download and convert as download does, then load each model once on this machine's NPU, which compiles its programs for it, so that the app's first run does not wait for that."`
-	Env      ModelsEnv      `cmd:"" help:"The settings the models are prepared and run with, as go env shows Go's: hwnpud's (the ones used) beside this shell's, those that differ marked."`
+	Env      ModelsEnv      `cmd:"" help:"The settings the models are prepared and run with, as go env shows Go's: hwnpud's, from the .env files it reads, and the names of what the shell sets that it does not use."`
 }
 
 // ModelsEnv is models env (cli.Env).
