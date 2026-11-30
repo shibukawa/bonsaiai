@@ -5,7 +5,6 @@ import (
 	"context"
 	"flag"
 	"fmt"
-	"github.com/shibukawa/hwnpu/internal/cache"
 	"io"
 	"os"
 	"path/filepath"
@@ -13,11 +12,25 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/shibukawa/hwnpu/internal/cache"
+
 	"github.com/shibukawa/hwnpu/internal/chat"
 	"github.com/shibukawa/hwnpu/internal/console"
 	"github.com/shibukawa/hwnpu/internal/llm"
 	"github.com/shibukawa/hwnpu/internal/llm/whisper"
 )
+
+// Config names a checkpoint's directory (config.json, generation_config.json, tokenizer.json)
+// and its three programs. Weights is the file the decoder's token embeddings are read from: the
+// tables Prepare writes (chat.TablesFile), or the checkpoint ("": model.safetensors in Dir).
+type Config struct {
+	Dir                     string
+	Encoder, Cross, Decoder string
+	Weights                 string
+	// Tokenizer is the tokenizer to load ("": Dir's tokenizer.json, or its binary file):
+	// Prepare's of chat.PrepareTokenizer.
+	Tokenizer string
+}
 
 // DefaultRepo is the checkpoint hwnpu-audio transcribe uses when not told.
 const DefaultRepo = "openai/whisper-large-v3-turbo"
