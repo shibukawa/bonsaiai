@@ -128,18 +128,18 @@ func partsKlein(e airole.PrepareEnv, edit bool) ([]airole.Part, error) {
 			return nil, err
 		}
 	}
-	parts := exportParts(ctx, out)
+	parts := chat.ExportParts(ctx, out)
 	if parts == nil {
 		// in no source: converted here from the checkpoint, its programs known once it is
 		var files []chat.File
 		for _, name := range flux2klein.Files {
 			files = append(files, chat.File{Repo: e.Base.Repo, Name: name})
 		}
-		return inputParts(ctx, files), nil
+		return chat.InputParts(ctx, files), nil
 	}
 	if edit {
 		if man, err := flux2klein.ReadProgramManifest(out); err == nil && man.Device != "" {
-			parts = append(parts, exportParts(ctx, flux2klein.DeviceExport(out))...)
+			parts = append(parts, chat.ExportParts(ctx, flux2klein.DeviceExport(out))...)
 		}
 	}
 	return parts, nil

@@ -9,7 +9,10 @@ import (
 	"context"
 	"os"
 	"path"
+	"path/filepath"
 	"strings"
+
+	"github.com/shibukawa/hwnpu/internal/airole"
 
 	"github.com/shibukawa/hwnpu/internal/llm"
 	shared "github.com/shibukawa/hwnpu/internal/store"
@@ -118,4 +121,34 @@ func PlanFiles(ctx context.Context, files []File) []FileSize {
 		return nil
 	})
 	return out
+}
+
+// ExportParts are the parts of the Core AI export at out (airole.Role.Parts), here or in a
+// source: a part each program (compiled at the first load, with its functions) and one of its
+// other files; nil when neither has it. ctx names the model as for PlanExport.
+func ExportParts(ctx context.Context, out string) []airole.Part {
+	p := PlanExport(ctx, out)
+	if !p.Found {
+		return nil
+	}
+	name := filepath.Base(out)
+	var parts []airole.Part
+	for _, prog := range p.Programs() {
+		pt := airole.Part{Name: prog.Name, Of: name, Bytes: prog.Bytes, Here: p.Here, Functions: len(prog.Functions), Compile: prog.Name != ""}
+		if prog.Name == "" {
+			pt.Name = "other files"
+		}
+		parts = append(parts, pt)
+	}
+	return parts
+}
+
+// InputParts are files a conversion reads (airole.Part.Input), with their sizes as PlanFiles
+// finds them (0: not told).
+func InputParts(ctx context.Context, files []File) []airole.Part {
+	var parts []airole.Part
+	for _, f := range PlanFiles(ctx, files) {
+		parts = append(parts, airole.Part{Name: f.Name, Of: f.Repo, Bytes: f.Size, Here: f.Here, Input: true})
+	}
+	return parts
 }
