@@ -126,6 +126,12 @@ type Part struct {
 	// Compile: the first load compiles it for the NPU. Built: it is converted here (no source has
 	// the export), not downloaded. Input: a file it is converted from (a checkpoint's), not run.
 	Compile, Built, Input bool
+	// Compiled: a program to compile that is compiled on this machine already (the NPU's
+	// compiler's cache holds it), its load a matter of seconds. Prebuilt: one not compiled that
+	// a prebuilt program for this chip makes (its compile finished on the device, a few times
+	// faster). A partly prepared model counted all its programs as to compile: 19 of 40 compiled
+	// showed hours left (2026-12-01).
+	Compiled, Prebuilt bool
 }
 
 // Download is the bytes of p to download: none when it is here or built here.

@@ -187,6 +187,31 @@ func TestDisplayParts(t *testing.T) {
 	}
 }
 
+// TestDisplayPartsCompiled: a program compiled here before counts as done from the start, and
+// the row waiting says how many of all are to compile.
+func TestDisplayPartsCompiled(t *testing.T) {
+	planned := []Part{{Name: "text_0.aimodel", Bytes: 3e8, Here: true, Compile: true, Compiled: true}, {Name: "dit_double_0.aimodel", Bytes: 5e8, Here: true, Compile: true},
+		{Name: "dit_single_0.aimodel", Bytes: 3e8, Here: true, Compile: true, Prebuilt: true}, {Name: "other files", Bytes: 1e8, Here: true}}
+	if got, want := partsSummary(planned), "2 of 3 programs"; got != want {
+		t.Errorf("summary %q, want %q", got, want)
+	}
+	var b strings.Builder
+	d := newDisplay(&b, true)
+	d.stage(Progress{Use: "image", Model: "FLUX.2-klein-4B", Stage: StageQueued, Item: 1, Items: 1, Planned: planned})
+	r := &itemReport{base: Progress{Use: "image", Model: "FLUX.2-klein-4B", Item: 1, Items: 1}, emit: d.stage, planned: planned}
+	r.set(StageCompile)
+	footer := d.board.Footer()
+	w := r.writer()
+	console.NewLoadBar(w, "  loading dit_double_0.aimodel", 1<<20).Done("1.0s")
+	d.finish(nil)
+	if !strings.Contains(footer, "programs 1/3") {
+		t.Errorf("footer %q", footer)
+	}
+	if got := b.String(); !strings.Contains(got, "loaded dit_double_0.aimodel 1.0s (2/3 programs)") {
+		t.Errorf("no load counted with the compiled one in %q", got)
+	}
+}
+
 // TestPartName: the bars' labels name the parts as Item.Parts do.
 func TestPartName(t *testing.T) {
 	for label, want := range map[string]string{

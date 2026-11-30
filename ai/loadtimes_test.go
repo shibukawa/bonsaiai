@@ -48,3 +48,51 @@ func TestCompileTimes(t *testing.T) {
 		t.Errorf("left %v, want about %v", got, want)
 	}
 }
+
+// TestCompileTimesCompiledPrebuilt: a program compiled here before counts nothing and its load is
+// not kept as a compile; a prebuilt one is estimated by the compiles a few times faster until a
+// prebuilt's load is kept, then by those; a compile by the prebuilt ones' as many times slower.
+func TestCompileTimesCompiledPrebuilt(t *testing.T) {
+	compiles.Lock()
+	saved := compiles.samples
+	compiles.samples, compiles.seeded, compiles.saved = nil, true, 0
+	compiles.Unlock()
+	t.Cleanup(func() { compiles.Lock(); compiles.samples = saved; compiles.Unlock() })
+	done := Part{Name: "done.aimodel", Bytes: 100 << 20, Compile: true, Compiled: true}
+	noteCompile(done, time.Minute) // a cache's load that took long: not a compile
+	if len(compiles.samples) != 0 {
+		t.Fatalf("a compiled program's load kept: %+v", compiles.samples)
+	}
+	pb := Part{Name: "pb.aimodel", Bytes: 100 << 20, Compile: true, Prebuilt: true}
+	if compileEstimate(pb) != 0 {
+		t.Fatal("an estimate with nothing kept")
+	}
+	noteCompile(Part{Name: "x.aimodel", Bytes: 100 << 20}, 90*time.Second)
+	if got := compileEstimate(pb); got != 30*time.Second {
+		t.Errorf("prebuilt by a compile: %v, want 30s", got)
+	}
+	if got := compileEstimate(done); got != 0 {
+		t.Errorf("compiled: %v, want none", got)
+	}
+	todo := Part{Name: "todo.aimodel", Bytes: 100 << 20, Compile: true}
+	if got := compileLeft([]Part{done, todo, pb}, nil, nil); got != 2*time.Minute {
+		t.Errorf("left %v, want 2m (the compiled one none)", got)
+	}
+	noteCompile(Part{Name: "y.aimodel", Bytes: 100 << 20, Prebuilt: true}, 10*time.Second)
+	if got := compileEstimate(pb); got != 10*time.Second {
+		t.Errorf("prebuilt by a prebuilt's: %v, want 10s", got)
+	}
+	if got := compileEstimate(todo); got != 90*time.Second {
+		t.Errorf("a compile by the compiles: %v, want 1m30s", got)
+	}
+	compiles.samples = compiles.samples[1:] // the prebuilt's alone
+	if got := compileEstimate(todo); got != 30*time.Second {
+		t.Errorf("a compile by a prebuilt's: %v, want 30s", got)
+	}
+	if got, want := ProgramsToCompile([]Part{done, todo, pb, {Name: "other files"}}), "2 of 3 programs"; got != want {
+		t.Errorf("to compile %q, want %q", got, want)
+	}
+	if got := ProgramsToCompile([]Part{done}); got != "" {
+		t.Errorf("all compiled: %q", got)
+	}
+}

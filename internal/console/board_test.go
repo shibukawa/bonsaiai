@@ -2,6 +2,7 @@ package console
 
 import (
 	"bytes"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -78,6 +79,49 @@ func TestBoardFooter(t *testing.T) {
 	defer liveLines.Unlock()
 	if !strings.Contains(b.String(), "waiting\x1b[0m\x1b[0m\x1b[K\n\x1b[1m0/1 ready  38 MB / 541 MB") {
 		t.Errorf("no footer under the row: %q", b.String())
+	}
+}
+
+// shortTerminal is a terminal of rows lines (rowsOf).
+type shortTerminal struct {
+	liveBuffer
+	rows int
+}
+
+func (s *shortTerminal) Rows() int { return s.rows }
+
+// TestBoardHeight cuts the parts' lines to the terminal's height: the rows and the footer all
+// drawn, the parts of the first that fit and "+N more" for the rest, none of the next past it.
+func TestBoardHeight(t *testing.T) {
+	b := &shortTerminal{rows: 8}
+	bd := NewBoard(b, []string{"image (FLUX.2-klein-4B)", "depth (DA3-BASE)"})
+	var subs []SubRow
+	for k := range 10 {
+		subs = append(subs, SubRow{Mark: "·", Label: fmt.Sprintf("part%02d", k)})
+	}
+	bd.Set(0, PhaseCompile, -1, "3/10 programs")
+	bd.SetSubs(0, subs)
+	bd.Set(1, PhaseDownload, 0.5, "")
+	bd.SetSubs(1, []SubRow{{Mark: "▸", Label: "model.safetensors"}})
+	bd.SetFooter("0/2 ready")
+	bd.Close()
+	liveLines.Lock()
+	s := b.String()
+	liveLines.Unlock()
+	last := s[strings.LastIndex(s, "\x1b[?7l\r"):]
+	// 8 lines less one: the 2 rows, 4 of parts, the footer (Close then a newline)
+	if n := strings.Count(strings.TrimSuffix(last, "\n"), "\n") + 1; n != 7 {
+		t.Errorf("%d lines drawn on a terminal of 8: %q", n, last)
+	}
+	for _, want := range []string{"image (FLUX.2-klein-4B)", "depth (DA3-BASE)", "part00", "part02", "+7 more", "0/2 ready"} {
+		if !strings.Contains(last, want) {
+			t.Errorf("no %q in %q", want, last)
+		}
+	}
+	for _, not := range []string{"part03", "model.safetensors"} {
+		if strings.Contains(last, not) {
+			t.Errorf("%q drawn past the height: %q", not, last)
+		}
 	}
 }
 

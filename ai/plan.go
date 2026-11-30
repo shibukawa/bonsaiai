@@ -134,6 +134,11 @@ type Part struct {
 	Compile bool `json:"compile,omitempty"`
 	Built   bool `json:"built,omitempty"`
 	Input   bool `json:"input,omitempty"`
+	// Compiled: a program compiled on this machine already (the NPU's compiler's cache holds it),
+	// counted as done. Prebuilt: one that a prebuilt program for this chip makes, faster than a
+	// compile (airole.Part).
+	Compiled bool `json:"compiled,omitempty"`
+	Prebuilt bool `json:"prebuilt,omitempty"`
 }
 
 // Download is the bytes of the part to download: none when it is here or built here.
@@ -296,7 +301,8 @@ func (p *Plan) planParts(ctx context.Context) {
 			var down int64
 			unknown := false
 			for k, pt := range parts {
-				it.Parts[k] = Part{Name: pt.Name, Of: pt.Of, Bytes: pt.Bytes, Here: pt.Here, Functions: pt.Functions, Compile: pt.Compile, Built: pt.Built, Input: pt.Input}
+				it.Parts[k] = Part{Name: pt.Name, Of: pt.Of, Bytes: pt.Bytes, Here: pt.Here, Functions: pt.Functions, Compile: pt.Compile, Built: pt.Built, Input: pt.Input,
+					Compiled: pt.Compiled, Prebuilt: pt.Prebuilt}
 				down += pt.Download()
 				// a file to download whose size no source told (a gated repository): not none
 				unknown = unknown || !pt.Here && !pt.Built && pt.Bytes == 0
@@ -1013,7 +1019,7 @@ func (r *itemReport) progress() Progress {
 			// a program compiling: its share by this machine's compiles of before, its
 			// functions counted (the console's bar goes by the bytes alone)
 			for _, pt := range r.planned {
-				if pt.Name != p.Name || !pt.Compile {
+				if pt.Name != p.Name || !pt.Compile || pt.Compiled {
 					continue
 				}
 				if est := compileEstimate(pt); est > 0 {
@@ -1457,7 +1463,7 @@ func (d *display) parts(i int, pr Progress) {
 		}
 		var rest []string
 		for _, pt := range d.planned[i] {
-			if pt.Compile && d.compiled[i][pt.Name] == 0 && !going[pt.Name] {
+			if pt.Compile && !pt.Compiled && d.compiled[i][pt.Name] == 0 && !going[pt.Name] {
 				rest = append(rest, pt.Name)
 			}
 		}
@@ -1472,15 +1478,47 @@ func (d *display) parts(i int, pr Progress) {
 	d.board.SetSubs(i, subs)
 }
 
-// done is how many of row i's planned programs have loaded.
+// done is how many of row i's planned programs have loaded, or were compiled before
+// (Part.Compiled).
 func (d *display) done(i int) int {
 	n := 0
 	for _, pt := range d.planned[i] {
-		if pt.Compile && d.compiled[i][pt.Name] > 0 {
+		if pt.Compile && (pt.Compiled || d.compiled[i][pt.Name] > 0) {
 			n++
 		}
 	}
 	return n
+}
+
+// ProgramsToCompile says how many of parts' programs the first load compiles: "40 programs", "1
+// program", "21 of 40 programs" when 19 are compiled here already (Part.Compiled); "" for none.
+func ProgramsToCompile(parts []Part) string {
+	all, n := 0, 0
+	for _, pt := range parts {
+		if pt.Compile {
+			all++
+			if !pt.Compiled {
+				n++
+			}
+		}
+	}
+	switch {
+	case n == 0:
+		return ""
+	case n < all:
+		return fmt.Sprintf("%d of %d programs", n, all)
+	case n == 1:
+		return "1 program"
+	}
+	return fmt.Sprintf("%d programs", n)
+}
+
+// CompileTime is about how long the first load of the item's programs compiles them (those not
+// compiled here before), by the compiles this machine made before of programs of their size; 0
+// when not known (no part told, none to compile, or no compile of this machine tells yet).
+func (it Item) CompileTime() time.Duration {
+	seedCompileTimes()
+	return compileLeft(it.Parts, nil, nil)
 }
 
 // compileParts is how many of parts the first load compiles.
@@ -1495,19 +1533,15 @@ func compileParts(parts []Part) int {
 }
 
 // partsSummary is what a use's parts come to, for its row while it waits: "40 programs, 3.4 GB to
-// download"; "" when they are not known.
+// download", "21 of 40 programs" when 19 are compiled already; "" when they are not known.
 func partsSummary(parts []Part) string {
 	var down int64
 	for _, pt := range parts {
 		down += pt.Download()
 	}
 	var out []string
-	switch n := compileParts(parts); n {
-	case 0:
-	case 1:
-		out = append(out, "1 program")
-	default:
-		out = append(out, fmt.Sprintf("%d programs", n))
+	if s := ProgramsToCompile(parts); s != "" {
+		out = append(out, s)
 	}
 	if down > 0 {
 		out = append(out, strings.SplitN(sizes(down, down), " / ", 2)[1]+" to download")

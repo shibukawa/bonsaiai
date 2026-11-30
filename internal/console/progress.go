@@ -375,13 +375,17 @@ func columnsOf(w io.Writer) int {
 	return 0
 }
 
-// rowsOf is the height of the terminal w writes to, 0 when not known.
+// rowsOf is the height of the terminal w writes to, 0 when not known. A writer that tells its own
+// (Rows) is taken at its word: the tests' terminals of a few lines (Board's cut to the height).
 func rowsOf(w io.Writer) int {
 	switch l := w.(type) {
 	case logWriter:
 		w = l.w
 	case teeRun:
 		w = l.w
+	}
+	if r, ok := w.(interface{ Rows() int }); ok {
+		return r.Rows()
 	}
 	if f, ok := w.(*os.File); ok {
 		_, rows := size(f)

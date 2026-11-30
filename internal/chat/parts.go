@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/shibukawa/hwnpu/internal/airole"
+	"github.com/shibukawa/hwnpu/internal/backend/coreai"
 
 	"github.com/shibukawa/hwnpu/internal/llm"
 	shared "github.com/shibukawa/hwnpu/internal/store"
@@ -180,15 +181,40 @@ func ExportParts(ctx context.Context, out string) []airole.Part {
 		return nil
 	}
 	name := filepath.Base(out)
+	arch := hubArch()
 	var parts []airole.Part
 	for _, prog := range p.Programs() {
 		pt := airole.Part{Name: prog.Name, Of: name, Bytes: prog.Bytes, Here: p.Here, Functions: len(prog.Functions), Compile: prog.Name != ""}
 		if prog.Name == "" {
 			pt.Name = "other files"
 		}
+		if pt.Compile && p.Here {
+			// compiled already (Core AI's cache holds it): its load takes seconds (a model 19 of
+			// 40 programs compiled counted the 40 in its time left, 2026-12-01)
+			pt.Compiled = coreai.Compiled(filepath.Join(out, prog.Name))
+		}
+		if pt.Compile && !pt.Compiled {
+			pt.Prebuilt = plannedPrebuilt(p, out, prog.Name, arch)
+		}
 		parts = append(parts, pt)
 	}
 	return parts
+}
+
+// plannedPrebuilt reports whether the program of the export at out (planned as p) would load
+// from a prebuilt program for arch, as the backend takes them (coreai.Prebuilt): the recipe of the
+// entry's model prebuilds it for arch (prebuiltTakenOf) and no rule leaves it to the device. The
+// sources are not asked whether they hold it: a recipe's prebuilds are put with the export. An
+// entry of no model known is not (the estimate of a compile is the larger).
+func plannedPrebuilt(p ExportPlan, out, program, arch string) bool {
+	if arch == "" || program == "" || coreai.PrebuiltOff() || coreai.LeftToDevice(program) || p.Entry.Model == "" {
+		return false
+	}
+	m, ok := Lookup(p.Entry.Model)
+	if !ok {
+		return false
+	}
+	return prebuiltTakenOf(m, out, program, arch, strings.EqualFold(strings.TrimSpace(os.Getenv(coreai.PrebuiltEnv)), "any"))
 }
 
 // InputParts are files a conversion reads (airole.Part.Input), with their sizes as PlanFiles

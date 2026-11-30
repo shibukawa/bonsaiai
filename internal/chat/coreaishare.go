@@ -211,14 +211,25 @@ func prebuiltTaken(export, program, arch string, any bool) bool {
 	if !ok {
 		m, _, ok = modelOfDir(export)
 	}
-	if f, err := recipe.Builtin(); ok && err == nil {
-		a := f.AppleOf(cmp.Or(m.Recipe, m.Name))
-		taken = any || a.Prebuilt && slices.Contains(a.Archs, arch)
-		if _, left := a.Left(filepath.Base(export), program, arch); taken && program != "" && left {
-			taken = false
-		}
+	if ok {
+		taken = prebuiltTakenOf(m, export, program, arch, any)
 	}
 	takenPrebuilt.Store(key, taken)
+	return taken
+}
+
+// prebuiltTakenOf is prebuiltTaken for the export of model m (true when the recipes cannot be
+// read).
+func prebuiltTakenOf(m Model, export, program, arch string, any bool) bool {
+	f, err := recipe.Builtin()
+	if err != nil {
+		return true
+	}
+	a := f.AppleOf(cmp.Or(m.Recipe, m.Name))
+	taken := any || a.Prebuilt && slices.Contains(a.Archs, arch)
+	if _, left := a.Left(filepath.Base(export), program, arch); taken && program != "" && left {
+		taken = false
+	}
 	return taken
 }
 
