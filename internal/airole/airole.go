@@ -79,6 +79,22 @@ func (r *Role) Accepts(m catalog.Model) error {
 	return nil
 }
 
+// prefetchKey marks a context of WithPrefetch.
+type prefetchKey struct{}
+
+// WithPrefetch is ctx for a Prepare that ai.Plan.Run calls ahead, to download a model while it
+// compiles the one before (it converts nothing: the store's FetchOnly is set too). A role whose
+// Prepare does more than fetch and convert through the store (the tests' fakes) returns at once.
+func WithPrefetch(ctx context.Context) context.Context {
+	return context.WithValue(ctx, prefetchKey{}, true)
+}
+
+// Prefetch reports whether ctx is WithPrefetch's.
+func Prefetch(ctx context.Context) bool {
+	v, _ := ctx.Value(prefetchKey{}).(bool)
+	return v
+}
+
 // PrepareEnv is what a role's Prepare is given.
 type PrepareEnv struct {
 	Ctx   context.Context

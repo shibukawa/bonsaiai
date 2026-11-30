@@ -424,10 +424,12 @@ func license(m catalog.Model) License {
 type Stage string
 
 const (
-	StagePrepare Stage = "prepare" // downloading and converting
-	StageCompile Stage = "compile" // loading once: compiling the programs for the NPU
-	StageLoad    Stage = "load"    // loading for a Get, from the NPU compiler's cache (WithLoading)
-	StageDone    Stage = "done"
+	StageQueued   Stage = "queued"   // waiting for its download or its build (Run tells every use first)
+	StageDownload Stage = "download" // downloading what it lacks, converting nothing, while others build
+	StagePrepare  Stage = "prepare"  // converting (and downloading what the download left)
+	StageCompile  Stage = "compile"  // loading once: compiling the programs for the NPU
+	StageLoad     Stage = "load"     // loading for a Get, from the NPU compiler's cache (WithLoading)
+	StageDone     Stage = "done"
 )
 
 // Progress is what Run reports as it goes.
@@ -442,6 +444,11 @@ type Progress struct {
 	// 0 when not known, and Since when the stage began.
 	Expected time.Duration
 	Since    time.Time
+	// Fraction is how far the stage's work now is (0 to 1; negative when not known) and Detail
+	// what it is (a file's bytes downloading, a program compiling): of the bar its preparing or
+	// its compile has going (StageDownload, StagePrepare, StageCompile).
+	Fraction float64 `json:"fraction"`
+	Detail   string  `json:"detail,omitempty"`
 }
 
 // lineWriter calls fn with each line written to it, on \n or \r (a progress bar redrawn).
@@ -496,7 +503,9 @@ func stripANSI(s string) string {
 // and puts what it downloaded and made into the layers that take it (Store.Models). Then, unless
 // NoCompile, it loads each use that was not loaded on this machine before once, which compiles
 // its programs for the NPU, and writes it into the store. fn (nil for none) is called in Run's
-// goroutine. A Run cut off (ctx, a network error) goes on from where it stopped when run again.
+// goroutine or a download's, one call at a time. A Run cut off (ctx, a network error) goes on from
+// where it stopped when run again. The uses are downloaded two at a time and built (converted, then
+// compiled) one at a time as their downloads end: one compiles while the next downloads.
 func (p *Plan) Run(ctx context.Context, fn func(Progress)) (err error) {
 	told := fn
 	var show *display
@@ -535,44 +544,129 @@ func (p *Plan) Run(ctx context.Context, fn func(Progress)) (err error) {
 			todo = append(todo, i)
 		}
 	}
+	// the logs of the models' preparing: the terminal's (in gray) or the plan's own
+	var term io.Writer
+	switch {
+	case show != nil:
+		term = show.log
+	case p.logTo != nil:
+		term = p.logTo
+	}
+	// the licenses: accepted (AcceptLicenses) before the downloads begin; one not accepted stops
+	// Run with a LicenseError when its model's turn to build comes, after the models before it
+	held := map[int]bool{} // todo's indices of the models whose license is not accepted
 	for n, i := range todo {
 		it := &p.Items[i]
-		report := func(stage Stage, msg string) {
-			fn(Progress{Use: it.Use, Role: it.Role, Model: it.Model, Stage: stage, Item: n + 1, Items: len(todo), Message: msg})
+		if it.Ready {
+			continue
 		}
-		log := &lineWriter{fn: func(line string) { report(StagePrepare, line) }}
-		var out io.Writer = log
-		if show != nil {
-			out = &teeLog{term: show.log, lines: log}
-		} else if p.logTo != nil {
-			out = &teeLog{term: p.logTo, lines: log}
+		if l := license(it.model); !l.Accepted {
+			if !p.AcceptLicenses {
+				held[n] = true
+				continue
+			}
+			if err := aieng.Must().AcceptLicense(it.model, true, false, nil, cmp.Or[io.Writer](term, io.Discard)); err != nil {
+				return fmt.Errorf("ai: %w", err)
+			}
 		}
-		var r *record
+	}
+	// fn is called from the downloads' goroutines too: one call at a time
+	var fnMu sync.Mutex
+	emit := func(pr Progress) {
+		fnMu.Lock()
+		defer fnMu.Unlock()
+		fn(pr)
+	}
+	reports := make([]*itemReport, len(todo))
+	for n, i := range todo {
+		it := &p.Items[i]
+		reports[n] = &itemReport{base: Progress{Use: it.Use, Role: it.Role, Model: it.Model, Item: n + 1, Items: len(todo)}, emit: emit, term: term}
+		reports[n].set(StageQueued)
+	}
+	// A pipeline: what is missing is downloaded, two models at a time and converting nothing
+	// (shared.WithFetchOnly), and each model downloaded is built in the order they end: converted
+	// (what the download left: on a machine that is no builder, nothing), then compiled for the
+	// NPU, one model at a time (a conversion and a compile take the CPU and memory, the second the
+	// Neural Engine too). The network then goes on while a model compiles (an image model's first
+	// compile takes 1 to 3 hours on an M3).
+	dctx, cancel := context.WithCancel(airole.WithPrefetch(shared.WithFetchOnly(pctx)))
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	defer cancel()
+	downloaded := make(chan int, len(todo)) // todo's indices, as their downloads end
+	slots := make(chan struct{}, downloadsAtOnce)
+	var downloads sync.WaitGroup
+	for n, i := range todo {
+		it := p.Items[i]
+		if it.Ready {
+			downloaded <- n
+			continue
+		}
+		if held[n] {
+			continue
+		}
+		wg.Add(1)
+		downloads.Add(1)
+		go func() {
+			defer wg.Done()
+			defer downloads.Done()
+			defer func() { downloaded <- n }()
+			select {
+			case slots <- struct{}{}:
+			case <-dctx.Done():
+				return
+			}
+			defer func() { <-slots }()
+			r := reports[n]
+			r.set(StageDownload)
+			// what fails is left to the build, which downloads it again and reports it
+			it.req.role.Prepare(airole.PrepareEnv{Ctx: aieng.Must().WithModel(dctx, it.model), Model: it.model,
+				Base: p.store.base(it.model), Dir: aieng.Must().ModelDir(it.model), NPU: p.npu, Log: r.writer()})
+		}()
+	}
+	if len(held) > 0 {
+		// last, so that the models before them are made ready first
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			downloads.Wait()
+			for n := range todo {
+				if held[n] {
+					downloaded <- n
+				}
+			}
+		}()
+	}
+	for range todo {
+		var n int
+		select {
+		case n = <-downloaded:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		it, r := &p.Items[todo[n]], reports[n]
+		out := r.writer()
+		var rec *record
 		if it.Ready {
 			loc, err := p.store.find(it.req.key(), p.npu, it.model, it.req.role.Revision, it.req.role.Usable)
 			if err != nil {
 				return err
 			}
-			r = loc.record
+			rec = loc.record
 		} else {
-			if l := license(it.model); !l.Accepted {
-				if !p.AcceptLicenses {
-					return &LicenseError{License: l}
-				}
-				if err := aieng.Must().AcceptLicense(it.model, true, false, nil, out); err != nil {
-					return fmt.Errorf("ai: %w", err)
-				}
+			if held[n] {
+				return &LicenseError{License: license(it.model)}
 			}
-			report(StagePrepare, "")
+			r.set(StagePrepare)
 			dir := aieng.Must().ModelDir(it.model)
 			files, err := it.req.role.Prepare(airole.PrepareEnv{Ctx: aieng.Must().WithModel(pctx, it.model), Model: it.model, Base: p.store.base(it.model), Dir: dir, NPU: p.npu, Log: out})
 			if err != nil {
 				return fmt.Errorf("ai: preparing %s (%s): %w", it.Use, it.Model, notInSources(err))
 			}
-			r = &record{Model: it.Model, Role: it.Role, Run: it.model.Run, Spec: spec(it.model), MemoryGB: it.MemoryGB, Files: files,
+			rec = &record{Model: it.Model, Role: it.Role, Run: it.model.Run, Spec: spec(it.model), MemoryGB: it.MemoryGB, Files: files,
 				Prepared: time.Now().UTC().Truncate(time.Second), Revision: it.req.role.Revision}
 			// written before the load, so that a compile cut off does not download again
-			if err := p.store.put(ctx, it.req.key(), p.npu, r); err != nil {
+			if err := p.store.put(ctx, it.req.key(), p.npu, rec); err != nil {
 				return err
 			}
 			it.Ready, it.Download = true, 0
@@ -581,11 +675,10 @@ func (p *Plan) Run(ctx context.Context, fn func(Progress)) (err error) {
 			it.Compiled = true // nothing to compile for the NPU
 		}
 		if compile && !it.Compiled {
-			report(StageCompile, "")
-			log.fn = func(line string) { report(StageCompile, line) }
+			r.set(StageCompile)
 			t0 := time.Now()
 			// the model in the context too: what a load converts (a size at its first picture) is made from its recipe
-			l, err := it.req.role.Load(aieng.Must().WithModel(pctx, it.model), r.Files, airole.LoadEnv{Model: it.Model, Def: it.model, NPU: p.npu, Cache: p.store.cacheDir(), Log: out, AllowOffNPU: p.AllowOffNPU})
+			l, err := it.req.role.Load(aieng.Must().WithModel(pctx, it.model), rec.Files, airole.LoadEnv{Model: it.Model, Def: it.model, NPU: p.npu, Cache: p.store.cacheDir(), Log: out, AllowOffNPU: p.AllowOffNPU})
 			if err != nil {
 				return fmt.Errorf("ai: loading %s (%s) once: %w", it.Use, it.Model, err)
 			}
@@ -598,19 +691,132 @@ func (p *Plan) Run(ctx context.Context, fn func(Progress)) (err error) {
 			if err := l.Close(); err != nil {
 				return err
 			}
-			r.markCompiled()
-			r.Compile = time.Since(t0)
-			if err := p.store.put(ctx, it.req.key(), p.npu, r); err != nil {
+			rec.markCompiled()
+			rec.Compile = time.Since(t0)
+			if err := p.store.put(ctx, it.req.key(), p.npu, rec); err != nil {
 				return err
 			}
 			it.Compiled = true
 		}
-		report(StageDone, "")
+		r.set(StageDone)
 	}
 	// what was made here is on its way to the sources written back to: wait for it, so that a
 	// process that ends after Run does not cut it off (ctx's end leaves the rest for the next run)
 	shared.Flush(ctx)
 	return ctx.Err()
+}
+
+// downloadsAtOnce is the models Run downloads together: two, as browsers took of a host in HTTP
+// 1.0's time; the builds after are one at a time and take longer, so more would not end sooner.
+const downloadsAtOnce = 2
+
+// itemReport is what Run tells of a use it makes ready: its stage, the lines of its log and the
+// bars its preparing and its compile start (console.Tracker), as Progress.
+type itemReport struct {
+	base Progress
+	emit func(Progress)
+	term io.Writer // where the log's lines go too: the terminal's, or the plan's log
+
+	mu    sync.Mutex
+	stage Stage
+	since time.Time
+	bars  []*itemBar // started and not done, the last shown
+	last  time.Time  // when a bar's progress was last told
+}
+
+// set tells that the use goes on to stage s.
+func (r *itemReport) set(s Stage) {
+	r.mu.Lock()
+	r.stage, r.since, r.bars = s, time.Now(), nil
+	pr := r.progress()
+	r.mu.Unlock()
+	r.emit(pr)
+}
+
+// progress is the Progress of the stage now, with the last bar's share and detail (r.mu held).
+func (r *itemReport) progress() Progress {
+	pr := r.base
+	pr.Stage, pr.Since, pr.Fraction = r.stage, r.since, -1
+	if n := len(r.bars); n > 0 {
+		b := r.bars[n-1]
+		pr.Fraction, pr.Detail = b.frac, strings.TrimSpace(b.label+"  "+b.detail)
+	}
+	return pr
+}
+
+// writer is the log a role's Prepare or Load writes: its lines go to r.term and are told as
+// Progress.Message, and the bars started on it are told as the stage's Fraction and Detail.
+func (r *itemReport) writer() io.Writer {
+	lines := &lineWriter{fn: func(line string) {
+		r.mu.Lock()
+		pr := r.progress()
+		r.mu.Unlock()
+		pr.Message = line
+		r.emit(pr)
+	}}
+	return &itemLog{r: r, lines: lines}
+}
+
+// itemLog is an itemReport's writer.
+type itemLog struct {
+	r     *itemReport
+	lines *lineWriter
+}
+
+func (l *itemLog) Write(b []byte) (int, error) {
+	if l.r.term != nil {
+		l.r.term.Write(b)
+	}
+	return l.lines.Write(b)
+}
+
+// Track takes a bar started on the log (console.Tracker).
+func (l *itemLog) Track(label string) console.Tracked {
+	b := &itemBar{log: l, label: label, frac: -1}
+	l.r.mu.Lock()
+	l.r.bars = append(l.r.bars, b)
+	l.r.mu.Unlock()
+	return b
+}
+
+// itemBar is a bar an itemLog tracks.
+type itemBar struct {
+	log    *itemLog
+	label  string
+	frac   float64
+	detail string
+}
+
+// Update tells the bar's progress, ten times a second at most.
+func (b *itemBar) Update(frac float64, detail string) {
+	r := b.log.r
+	r.mu.Lock()
+	b.frac, b.detail = frac, detail
+	now := time.Now()
+	tell := now.Sub(r.last) >= 100*time.Millisecond
+	var pr Progress
+	if tell {
+		r.last = now
+		pr = r.progress()
+	}
+	r.mu.Unlock()
+	if tell {
+		r.emit(pr)
+	}
+}
+
+// Done ends the bar: its line goes to the log, as a bar leaves it.
+func (b *itemBar) Done(result string) {
+	r := b.log.r
+	r.mu.Lock()
+	for i, x := range r.bars {
+		if x == b {
+			r.bars = append(r.bars[:i], r.bars[i+1:]...)
+			break
+		}
+	}
+	r.mu.Unlock()
+	fmt.Fprintf(b.log, "%s %s\n", b.label, result)
 }
 
 // Warmer is a model that makes some of its programs at its first use of a kind of input (a
@@ -631,42 +837,22 @@ func (a *App) Prepare(ctx context.Context, fn func(Progress)) error {
 	return p.Run(ctx, fn)
 }
 
-// teeLog writes the logs of a model's preparing both to the terminal's log and to the lines
-// told to Run's fn, a writer the bars redraw on (console.Live) when the terminal's is one.
-type teeLog struct {
-	term  io.Writer
-	lines *lineWriter
-}
-
-func (t *teeLog) Write(b []byte) (int, error) {
-	t.lines.Write(b)
-	return t.term.Write(b)
-}
-
-// Terminal says whether the bars written to t can be redrawn in place.
-func (t *teeLog) Terminal() bool { return console.Live(t.term) }
-
-// Direct is t for a bar's line, written while the bars' lines are held (console.Log's Direct).
-func (t *teeLog) Direct() io.Writer {
-	if d, ok := t.term.(interface{ Direct() io.Writer }); ok {
-		return &teeLog{term: d.Direct(), lines: t.lines}
-	}
-	return t
-}
-
-// display is what Run shows of itself on a terminal or a log (Plan.Quiet).
+// display is what Run shows of itself on a terminal or a log (Plan.Quiet): a row for each use it
+// makes ready (console.Board), from its download to its compile, all of them at once; the models'
+// logs above them, in gray on a terminal.
 type display struct {
-	w     io.Writer // where the stages go
+	w     io.Writer // where the rows go
 	log   io.Writer // where the models' logs go: in gray on a terminal
-	live  bool
-	bar   *console.Bar
-	as    string // what the bar's stage is when done
 	start time.Time
-	any   bool // a stage was shown
+
+	board   *console.Board
+	labels  []string    // the rows', told by StageQueued before the board starts
+	started []time.Time // when each row left waiting
+	ended   []bool
 }
 
 func newDisplay(w io.Writer, brief bool) *display {
-	d := &display{w: w, log: w, live: console.Live(w), start: time.Now()}
+	d := &display{w: w, log: w, start: time.Now()}
 	switch f, ok := w.(*os.File); {
 	case brief:
 		d.log = io.Discard
@@ -676,50 +862,57 @@ func newDisplay(w io.Writer, brief bool) *display {
 	return d
 }
 
-// stage shows pr's stage beginning or its model done.
+// stage shows pr on its row: Run tells every use first (StageQueued), then each one's stages and
+// its bars' progress as they go.
 func (d *display) stage(pr Progress) {
-	if pr.Message != "" {
+	if pr.Message != "" || pr.Item < 1 {
 		return // the log shows its lines itself
 	}
-	head := fmt.Sprintf("[%d/%d] %s (%s)", pr.Item, pr.Items, pr.Use, pr.Model)
-	d.end()
-	switch pr.Stage {
-	case StagePrepare:
-		d.begin(head, "downloading and converting", "downloaded and converted")
-	case StageCompile:
-		d.begin(head, "compiling for the NPU", "compiled")
-	case StageDone:
-		if !d.live {
-			fmt.Fprintf(d.w, "%s: done\n", head)
+	i := pr.Item - 1
+	if d.board == nil {
+		if len(d.labels) < pr.Items {
+			d.labels = append(d.labels, make([]string, pr.Items-len(d.labels))...)
 		}
+		d.labels[i] = fmt.Sprintf("%s (%s)", pr.Use, pr.Model)
+		if pr.Stage == StageQueued && slices.Contains(d.labels, "") {
+			return // the rows are drawn once all are told
+		}
+		d.board = console.NewBoard(d.w, d.labels)
+		d.started, d.ended = make([]time.Time, len(d.labels)), make([]bool, len(d.labels))
 	}
-}
-
-func (d *display) begin(head, doing, as string) {
-	d.any = true
-	if d.live {
-		d.bar, d.as = console.NewBar(d.w, head+": "+doing), as
+	if i >= len(d.ended) || d.ended[i] {
 		return
 	}
-	fmt.Fprintf(d.w, "%s: %s\n", head, doing)
-}
-
-func (d *display) end() {
-	if d.bar != nil {
-		d.bar.Done(d.as + " in " + console.Duration(d.bar.Elapsed()))
-		d.bar = nil
+	if pr.Stage != StageQueued && d.started[i].IsZero() {
+		d.started[i] = time.Now()
+	}
+	switch pr.Stage {
+	case StageDownload:
+		d.board.Set(i, console.PhaseDownload, pr.Fraction, pr.Detail)
+	case StagePrepare:
+		d.board.Set(i, console.PhaseConvert, pr.Fraction, pr.Detail)
+	case StageCompile:
+		d.board.Set(i, console.PhaseCompile, pr.Fraction, pr.Detail)
+	case StageDone:
+		d.ended[i] = true
+		d.board.Done(i, "ready in "+console.Duration(time.Since(d.started[i])), false)
 	}
 }
 
-// finish ends the stage going on and shows the time of it all, or that there was nothing to do.
+// finish ends the rows (one cut off by err as stopped) and shows the time of it all, or that
+// there was nothing to do.
 func (d *display) finish(err error) {
-	if d.bar != nil {
-		d.bar.Done("stopped after " + console.Duration(d.bar.Elapsed()))
-		d.bar = nil
+	if d.board != nil {
+		for i, ended := range d.ended {
+			if !ended && !d.started[i].IsZero() {
+				d.board.Done(i, "stopped after "+console.Duration(time.Since(d.started[i])), true)
+			}
+		}
+		d.board.Close()
 	}
 	switch {
 	case err != nil:
-	case d.any:
+	case d.board != nil:
 		fmt.Fprintf(d.w, "done in %s\n", console.Duration(time.Since(d.start)))
 	default:
 		fmt.Fprintln(d.w, "nothing to do")

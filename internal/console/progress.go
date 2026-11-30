@@ -26,6 +26,7 @@ type Bar struct {
 	detail string
 	load   *loadState // of NewLoadBar: the bar is estimated while frac is not known
 	steps  *steps     // of NewTransferBar on no terminal: lines as it goes
+	track  Tracked    // of a writer that is a Tracker: told in place of drawing
 
 	done, exited chan struct{}
 }
@@ -41,7 +42,7 @@ func NewBar(w io.Writer, label string) *Bar { return newBar(w, label, nil) }
 // stepEvery while the share is not known), where NewBar writes nothing until Done.
 func NewTransferBar(w io.Writer, label string) *Bar {
 	b := newBar(w, label, nil)
-	if w != nil && !b.live {
+	if w != nil && !b.live && b.track == nil {
 		b.steps = &steps{last: time.Now()}
 		fmt.Fprintf(w, "%s ...\n", label)
 	}
@@ -62,6 +63,26 @@ func newBar(w io.Writer, label string, load *loadState) *Bar {
 	if load != nil {
 		load.start, load.curStart = b.start, b.start
 		pushLoad(b)
+	}
+	if t, ok := w.(Tracker); ok {
+		// told ten times a second what it would draw, as a row of a Board shows it
+		b.track = t.Track(label)
+		b.done, b.exited = make(chan struct{}), make(chan struct{})
+		b.report()
+		go func() {
+			defer close(b.exited)
+			t := time.NewTicker(100 * time.Millisecond)
+			defer t.Stop()
+			for {
+				select {
+				case <-b.done:
+					return
+				case <-t.C:
+					b.report()
+				}
+			}
+		}()
+		return b
 	}
 	if !b.live {
 		return b
@@ -121,6 +142,12 @@ func (b *Bar) Done(result string) {
 }
 
 func (b *Bar) end(result string) {
+	if b.track != nil {
+		close(b.done)
+		<-b.exited
+		b.track.Done(result)
+		return
+	}
 	if b.w == nil {
 		return
 	}
@@ -133,15 +160,27 @@ func (b *Bar) end(result string) {
 	fmt.Fprintf(b.w, "%s %s\n", b.label, result)
 }
 
-func (b *Bar) draw(i int) {
+// now is the share and the detail to show: a load's estimate while the share is not known.
+func (b *Bar) now() (float64, string) {
 	b.mu.Lock()
+	defer b.mu.Unlock()
 	frac, detail := b.frac, b.detail
 	if frac < 0 && b.load != nil {
 		if frac = b.load.frac(time.Now()); frac >= 0 && detail == "" {
 			detail = "(estimated)"
 		}
 	}
-	b.mu.Unlock()
+	return frac, detail
+}
+
+// report tells the bar's Tracked what it would draw.
+func (b *Bar) report() {
+	frac, detail := b.now()
+	b.track.Update(frac, detail)
+}
+
+func (b *Bar) draw(i int) {
+	frac, detail := b.now()
 	line := barLine(b.label, spinFrames[i%len(spinFrames)], frac, time.Since(b.start), detail, columnsOf(b.w))
 	b.line.draw(func() { io.WriteString(b.w, oneLine(b.w, "\r"+line)) })
 }
@@ -196,11 +235,15 @@ var liveLines struct {
 	stack []*liveLine
 }
 
-// liveLine is a place in liveLines.
-type liveLine struct{ _ byte } // not of size 0, whose pointers may all be equal
+// liveLine is a place in liveLines: one line, or a Board's rows (height). cleared says that Above
+// erased the rows it last drew, so that it draws them again from where the cursor is.
+type liveLine struct {
+	height  int
+	cleared bool
+}
 
 func pushLine() *liveLine {
-	l := new(liveLine)
+	l := &liveLine{height: 1}
 	liveLines.Lock()
 	liveLines.stack = append(liveLines.stack, l)
 	liveLines.Unlock()
@@ -235,8 +278,17 @@ func (l *liveLine) end(write func()) {
 func Above(w io.Writer, s string) (int, error) {
 	liveLines.Lock()
 	defer liveLines.Unlock()
-	if len(liveLines.stack) > 0 {
-		s = "\r\x1b[K" + s
+	if n := len(liveLines.stack); n > 0 {
+		top := liveLines.stack[n-1]
+		switch {
+		case top.cleared:
+		case top.height > 1:
+			// a Board's rows: back to the first and erase them all
+			s = fmt.Sprintf("\r\x1b[%dA\x1b[J", top.height-1) + s
+		default:
+			s = "\r\x1b[K" + s
+		}
+		top.cleared = top.height > 1
 	}
 	return io.WriteString(w, s)
 }
@@ -355,4 +407,19 @@ func (r *relayWriter) Write(p []byte) (int, error) {
 		return r.w.Write(p)
 	}
 	return len(p), nil
+}
+
+// Tracker is a writer that takes the bars started on it (NewBar, NewTransferBar, NewLoadBar) in
+// place of their drawing: Track is told each one's label when it starts, and the Tracked it gives
+// what the bar would draw, ten times a second, then its result (ai.Plan.Run's rows of a Board).
+type Tracker interface {
+	Track(label string) Tracked
+}
+
+// Tracked is what a Tracker gives for a bar.
+type Tracked interface {
+	// Update is the share done (negative when not known) and the detail after the bar.
+	Update(frac float64, detail string)
+	// Done is the bar's result.
+	Done(result string)
 }
