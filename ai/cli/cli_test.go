@@ -91,7 +91,7 @@ func TestCommands(t *testing.T) {
 	if !strings.Contains(log.String(), "Not here yet:\n  whisper-large-v3-turbo  about 1.6 GB to download") || strings.Contains(log.String(), "[y/N]") {
 		t.Errorf("the sizes before the download:\n%s", log.String())
 	}
-	if !strings.Contains(log.String(), "[1/1] transcribe (whisper-large-v3-turbo): downloading and converting") || !strings.Contains(out.String(), "ready, not compiled") {
+	if !strings.Contains(log.String(), "transcribe (whisper-large-v3-turbo): downloading\n") || !strings.Contains(out.String(), "ready, not compiled") {
 		t.Errorf("download wrote:\n%s\n%s", log.String(), out.String())
 	}
 	if s := list(); !strings.Contains(s, "ready, not compiled") || !strings.Contains(s, "All here;") {
