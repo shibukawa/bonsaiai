@@ -128,7 +128,7 @@ per-flag choice. The user only chooses which memory class this machine counts as
   the machine's memory.
 - `memory`: GB the model takes; per vendor and per chip (`chat.PerVendor`):
   `memory: {amd: 2.2, apple: 3.1, M1: 1.7}`. On Apple's NPU the chip's key (`chat.Chips`: M1–M5, the same
-  names as `not_on`) wins. `hwnpu-chat list` shows it; comparing candidates of one family (`Model.Memory`)
+  names as `not_on`) wins. `hwnpu-chat models list` shows it; comparing candidates of one family (`Model.Memory`)
   ignores the chip.
 - `variants: {16: {…}}`: per-memory differences of the run fields (`chat.Run`: `prefill`, `format`,
   `context`, `paged`, `tier`). `tier` takes the same values as `--tier` (`auto`, `none`, lengths).

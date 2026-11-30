@@ -6,7 +6,7 @@
 
 - 直下の `models.yaml` (`hwnpu.ModelsYAML` で組み込み) から `chat.Catalog`、`chat.Categories`、`chat.Aliases` を作る (`internal/chat/table.go`)。`models`、`categories`、`aliases` と、モデルの `family`、`tag`、`kind`、`from` (`hf:` だけ、`@REVISION` 可)、`arch`、`machine`、`memory`、`bytes`、`features`、`no_think`、`about`、`like`、`remove`
 - ユーザーのファイル (`~/.config/hwnpu/models.yaml`、Windows は `%LOCALAPPDATA%\hwnpu\models.yaml`)、`HWNPU_MODELS`、`-models` を差分として重ねる。用途の `picks` は列ごと。版の扱いは 13 節のとおり (組み込みは厳しく、ユーザーの知らないモデルへの上書きと新しい版の知らないキーは警告)。`sources`、`npus`、`builds`、`cache` は、ユーザーのファイルにあれば「まだ読まない」と警告して飛ばす
-- `hwnpu-chat list` と `-list` (hwnpu-transcribe、hwnpu-tts、hwnpu-systemone) に、そのコマンドの種類のモデル、エイリアス、読んだファイル
+- `hwnpu-chat models` と `-list` (hwnpu-transcribe、hwnpu-tts、hwnpu-systemone) に、そのコマンドの種類のモデル、エイリアス、読んだファイル
 - hwnpu-transcribe、hwnpu-tts、hwnpu-systemone が `-use` (`transcribe`、`speech`、`decision`、ファミリー、タグ、`OWNER/NAME`) で選ぶ。hwnpu-tts と hwnpu-systemone は自動で落として変換する (`speech.Prepare`、`systemone.Prepare`)。手で変換したものを渡す今までの形も残す
 - 3 つとも、変換が済んでいればチェックポイントを落とさず、表 (T5) を書いてそれで動く: hwnpu-transcribe は `tables.safetensors` (デコーダの単語の埋め込み)、hwnpu-tts は `speech-tables.safetensors` (テキスト部の埋め込み、depthformer の表、feedback、マスク)、hwnpu-systemone は `tables.safetensors` (埋め込みと、答えのラベルの出力の行)
 - 取得元 (`internal/chat/sources.go`): 2026-11-15 から定義のファイルの `sources`、`search`、`cache.layers` と `from: SOURCE:NAME` は読まない。環境変数か `.env` の URL (`HWNPU_MODEL_SOURCE`、`_1`、... と `HWNPU_MODEL_HUGGING_FACE`) にした (docs/cache-sharing-design.md 7 節、[docs/design/distribution.md](design/distribution.md))。下の 5 節の `sources` と `search` の例は、それより前の設計
@@ -353,7 +353,7 @@ search: [team-share, lab-s3, hf]      # 全体の探索順。既定は [hf]
 - 動かし方の欄は `prefill` (auto、on、off)、`format` (重みの形式)、`context` (トークン)、`paged` (塊のトークン、-1 は分けない)、`tier` (会話の短いうちに使う短いキャッシュ。auto、none、長さの並び。LFM3-1.7B は 8 GB で `none`、16 GB から `auto`: 短い会話用の 1 本は重みをもう 1 組持ち、8 GB の機械の目安を越える)。hwnpu-chat の同じ名前のフラグの既定になり、フラグを与えればフラグが勝つ。チャットのモデルだけが持てる
 - `variants` のキーは機械のメモリ (GB)。機械が持つ最大のキーの差分を 1 つだけ、モデルの欄の上に重ねる (16 と 32 があれば、32 GB の機械では 32 の差分だけ)。差分が書けるのは `memory` と動かし方の 5 つで、書いた欄だけが変わる。AMD の書き出しの引数の差分は model-recipes.yaml の `variants` (同じ GB のキー) に書き、それで AMD の書き出しが別になる (gpt-oss-20b: 16 GB は専門家の置き場 16 個の `--expert-places 16 --host-route`、書き出しの名前は `-p16` つき。24 GB 以上は全部置く書き出し)。キーは `machine` より大きくなければならない (`machine` の欄がモデル自身)
 - どの機械の差分か: 名前で選んだとき (`-m Qwen3-1.7B`) はこの機械のメモリ (`HWNPU_MEMORY` で上書き)、ファミリーと用途では選ぶときの機械 (`qwen3:16g` なら 16 GB)。ファミリーで同じ列の候補を比べる `memory` も、その機械の差分のもの (8 GB で、Qwen3-0.6B の 1.6 GB と Qwen3-1.7B の 2.1 GB から 1.7B)
-- `hwnpu-chat list` の MEMORY はこの機械の差分のもの。`chat.Lookup` と `chat.Catalog` は差分を当てる前のモデル、`Model.On(machine)` が当てたもの
+- `hwnpu-chat models list` の MEMORY はこの機械の差分のもの。`chat.Lookup` と `chat.Catalog` は差分を当てる前のモデル、`Model.On(machine)` が当てたもの
 - ユーザーのファイルは、名前を書いた差分だけを替え、ほかは残す (`device` と同じ)。`like` は動かし方と差分を引き継ぐ
 - `builds` (6 節) を実装するときは、`builds` の欄がモデルの欄と差分より先に来る (NPU ごとの事情の方が具体的)。今は NPU で分ける必要がない (Qwen3-1.7B は Apple だけ)
 

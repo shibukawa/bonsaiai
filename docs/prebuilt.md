@@ -292,7 +292,7 @@ hwnpu-dev models hf check [MODEL...] [--remake]
    どこにもなければ手元で作る
 ```
 
-- `models.yaml` に `hub` (リポジトリと対象ごとのコミット、5.1 節) を足す (上げたモデルだけ)。`hub` のないモデルは 3 番に聞かない (存在しないリポジトリへの 404 を毎回出さない。オフラインでも何が配られているか分かり、`hwnpu-chat list` に「変換済みあり」と出せる)。`hub` は鍵に入れない
+- `models.yaml` に `hub` (リポジトリと対象ごとのコミット、5.1 節) を足す (上げたモデルだけ)。`hub` のないモデルは 3 番に聞かない (存在しないリポジトリへの 404 を毎回出さない。オフラインでも何が配られているか分かり、`hwnpu-chat models` に「変換済みあり」と出せる)。`hub` は鍵に入れない
 - `store` に読むだけの取得元を 1 つ足す: `converted/MODEL/REST` → `https://huggingface.co/<hub>/resolve/<コミット>/REST`。中身は今の読むだけの HTTP (GET と HEAD) で足りる。HF は 302 で CDN に回し、Range も効く (今の再開がそのまま使える)。HEAD は 302 を追った先の大きさ (または `X-Linked-Size`) を使う
 - 当たったものは、今の仕組みのとおり 0 番と `?writeback=true` の取得元に写る (チームの 2 台目以降は NAS から)
 - 止めるとき: `HWNPU_MODEL_HUGGING_FACE=false` で 3 番も 4 番も読まない。開発で自分の変換を試すなら `HWNPU_MODEL_HUB=false` (3 番だけ止める)。`hwnpu-dev sources` に 3 番を出す

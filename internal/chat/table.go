@@ -831,7 +831,7 @@ func toModel(name string, e *modelEntry) (Model, error) {
 	if e.Features != nil {
 		for _, f := range *e.Features {
 			if !slices.ContainsFunc(Features, func(k struct{ Name, About string }) bool { return k.Name == f }) {
-				return m, fmt.Errorf("model %s: feature %q is not one of hwnpu-chat list's", name, f)
+				return m, fmt.Errorf("model %s: feature %q is not one of the features hwnpu-chat models explains", name, f)
 			}
 		}
 		m.Features = slices.Clone(*e.Features)

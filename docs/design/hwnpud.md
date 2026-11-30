@@ -554,7 +554,7 @@ engine, and each stage adds its own:
    list, a use's pick, keeping `--memory`, the device check, the profile), `internal/imagewire`
    (the list, an export's family, a pinned export, `hwnpu-image convert`, which runs in hwnpud's
    engine with its log streamed back), `npustatus.Host` (`status --wake`'s devices) and
-   `cachecmd.ListHost` (`hwnpu-audio list`); `internal/aihost` implements them, the engine side in
+   `cachecmd.ListHost` (`hwnpu-audio models`); `internal/aihost` implements them, the engine side in
    `internal/aieng`'s other interfaces (`aieng.Chat`, `aieng.M`). `ai/cli`, `ai/server/openai`,
    `internal/npustatus` and `internal/cachecmd` are light too. `hwnpu-dev` keeps the engine.
 6. Done: `HWNPU_DAEMON=off` without the engine imported is `aieng.ErrNone`, which says to go through

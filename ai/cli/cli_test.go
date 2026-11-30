@@ -71,7 +71,8 @@ func TestCommands(t *testing.T) {
 		return b.String()
 	}
 	if s := list(); !strings.Contains(s, "demo's models, for this machine's NPU (intel)") || !strings.Contains(s, "missing") || !strings.Contains(s, "1.6 GB to download") ||
-		!strings.Contains(s, "hwnpu counts on about 3 GB for models on a machine of 8 GB") {
+		!strings.Contains(s, "hwnpu counts on about 3 GB for models on a machine of 8 GB") ||
+		!strings.Contains(s, "Next:\n  demo models download   download and convert the models") || strings.Contains(s, "model-name") || strings.Contains(s, "models list") {
 		t.Errorf("the list before anything:\n%s", s)
 	}
 	// an app's own question that says no: nothing is downloaded, and it saw the sizes
@@ -97,7 +98,7 @@ func TestCommands(t *testing.T) {
 	if !strings.Contains(log.String(), "transcribe (whisper-large-v3-turbo): downloading\n") || !strings.Contains(out.String(), "prepared, not compiled") {
 		t.Errorf("download wrote:\n%s\n%s", log.String(), out.String())
 	}
-	if s := list(); !strings.Contains(s, "prepared, not compiled") || !strings.Contains(s, "All here;") {
+	if s := list(); !strings.Contains(s, "prepared, not compiled") || !strings.Contains(s, "All here, not compiled") {
 		t.Errorf("the list after the download:\n%s", s)
 	}
 	if err := Prepare(ctx, app, PrepareOptions{Quiet: true, Out: io.Discard, Log: io.Discard}); err != nil {

@@ -31,7 +31,7 @@ hwnpu がモデルを探し、落とし、変換し、共有し、消す仕組�
 - `HWNPU_MEMORY` は機械をその GB として扱う。`hwnpu memory MODEL GB` はモデルごとの選択を `~/.config/hwnpu/run.json` に残す
 - `not_on: [M1, …]`: ファミリーや用途はそのチップではこのモデルを飛ばし次を選ぶ。名前で指せば動く
 - `tier`、`prefill`、`format`、`context`、`paged`: フラグがないときの hwnpu-chat のチャットのモデルの動かし方 ([llm-engine.md](llm-engine.md))。`variants: {16: {...}}` は大きな機械でこれらと `memory` を変える (AMD の書き出しの引数は model-recipes.yaml の `variants`)
-- `hwnpu-chat list` と `hwnpu-image list [image|depth]` は 1 つの表 (`chat.ListHave`) で、この NPU の DOWNLOAD、MEMORY、RUNS FROM を出す
+- `hwnpu-chat models list` と `hwnpu-image models list [image|depth]` は 1 つの表 (`chat.ListHave`) で、この NPU の DOWNLOAD、MEMORY、RUNS FROM を出す
 
 ### NPU ごとに測る値
 

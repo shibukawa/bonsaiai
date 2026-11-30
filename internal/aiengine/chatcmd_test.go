@@ -31,14 +31,14 @@ func TestKeepMemory(t *testing.T) {
 	}
 }
 
-// The list of hwnpu-chat list has the models and what the features mean; that of a kind its
+// The list of hwnpu-chat models has the models and what the features mean; that of a kind its
 // models alone.
 func TestChatList(t *testing.T) {
 	var full, kind bytes.Buffer
 	aieng.Chat.List(t.Context(), &full, nil, true, "coreai")
 	aieng.Chat.List(t.Context(), &kind, []string{"embedding"}, false, "")
 	if !bytes.Contains(full.Bytes(), []byte("LFM3-1.7B")) || !bytes.Contains(full.Bytes(), []byte("\nFeatures:")) {
-		t.Errorf("hwnpu-chat list:\n%s", full.String())
+		t.Errorf("hwnpu-chat models:\n%s", full.String())
 	}
 	if bytes.Contains(kind.Bytes(), []byte("\nFeatures:")) || bytes.Contains(kind.Bytes(), []byte("LFM3-1.7B  ")) {
 		t.Errorf("the embedding models:\n%s", kind.String())

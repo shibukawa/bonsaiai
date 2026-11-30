@@ -24,7 +24,7 @@ func TestChatThroughHwnpud(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !strings.Contains(list.String(), "LFM3-1.7B") || !strings.Contains(list.String(), "\nFeatures:") {
-		t.Errorf("hwnpu-chat list:\n%s", list.String())
+		t.Errorf("hwnpu-chat models:\n%s", list.String())
 	}
 	var picked bytes.Buffer
 	if err := chatcmd.Picked(ctx, st, "translate", &picked); err != nil || !strings.HasPrefix(picked.String(), "translate: ") {

@@ -26,7 +26,9 @@ package konghelper
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -34,6 +36,7 @@ import (
 
 	"github.com/shibukawa/hwnpu/ai"
 	"github.com/shibukawa/hwnpu/ai/cli"
+	"github.com/shibukawa/hwnpu/internal/cache"
 )
 
 // Bind is the kong option that gives the commands of this package, and the app's own, the
@@ -156,38 +159,152 @@ func (c Status) Run(ctx context.Context, app *ai.App) error {
 	return cli.Status(ctx, app, cli.StatusOptions{JSON: c.JSON, Watch: c.Watch, Wake: c.Wake})
 }
 
-// ByName is the command of the models a program names on its command line rather than in its
-// app (hwnpu, hwnpu-chat, hwnpu-image, hwnpu-audio): models prepare MODEL... and models download
-// MODEL..., which make those models of the definitions ready as an app's models prepare does
-// (ai.ModelsApp): taken from the sources, and on a builder (a source written back to) converted
-// where they lack them. A prepared model runs without the network. Bind gives it an app for its
-// name and store (ai.NewApp(PROGRAM)).
-type ByName struct {
-	Prepare  PrepareByName  `cmd:"" aliases:"compile" help:"Make the models named ready: take them from the sources, then load each once on this machine's NPU, which compiles its programs; they run without the network after."`
-	Download DownloadByName `cmd:"" help:"Take the models named from the sources, without loading them (no NPU needed); their first run compiles them."`
-}
+// PrepareByName and DownloadByName are the commands of the models a program names on its
+// command line rather than in its app (hwnpu, hwnpu-chat, hwnpu-image, hwnpu-audio): models
+// prepare [MODEL...] and models download [MODEL...], which make those models of the definitions
+// ready as an app's models prepare does (ai.ModelsApp): taken from the sources, and on a builder
+// (a source written back to) converted where they lack them. A prepared model runs without the
+// network. Bind gives them an app for its name and store (ai.NewApp(PROGRAM)).
+//
+// A program whose commands run a model when none is named (hwnpu-chat's LFM3-1.7B, hwnpu-image's
+// image) calls RunFor with those from its own command's Run, so that a bare "models prepare"
+// makes them ready; ListRequired shows them for its "models".
 
 // byNameFlags are PrepareByName's and DownloadByName's.
 type byNameFlags struct {
 	AcceptLicense bool     `name:"accept-license" help:"Accept the licenses that ask to be accepted before their models are downloaded (they are shown; without this, a terminal is asked)."`
+	Yes           bool     `short:"y" help:"Go on without asking: the sizes to download and on the disk are shown first, and a terminal is asked whether to go on."`
 	Quiet         bool     `short:"q" help:"Only the stages, not the lines of the downloads."`
-	Models        []string `arg:"" name:"model" help:"Models of the definitions (their names, or OWNER/NAME)."`
+	Models        []string `arg:"" optional:"" name:"model" help:"Models of the definitions (their names, OWNER/NAME, or a use: the model it picks for this machine's memory); the program's required models when none is named."`
 }
 
-func (f byNameFlags) options() cli.PrepareOptions {
-	return cli.PrepareOptions{AcceptLicenses: f.AcceptLicense, Quiet: f.Quiet, Models: f.Models}
+// Options are the flags as cli's options, with the models named, else required; an error when
+// neither names one.
+func (f byNameFlags) Options(app *ai.App, required ...string) (cli.PrepareOptions, error) {
+	models := f.Models
+	if len(models) == 0 {
+		models = required
+	}
+	if len(models) == 0 {
+		return cli.PrepareOptions{}, fmt.Errorf("name the models to make ready (\"%s models\" shows them)", app.Name)
+	}
+	return cli.PrepareOptions{AcceptLicenses: f.AcceptLicense, Yes: f.Yes, Quiet: f.Quiet, Models: models}, nil
 }
 
-// PrepareByName is models prepare MODEL... (cli.Prepare of ai.ModelsApp).
+// PrepareByName is models prepare [MODEL...] (cli.Prepare of ai.ModelsApp).
 type PrepareByName struct{ byNameFlags }
 
-func (c PrepareByName) Run(ctx context.Context, app *ai.App) error {
-	return cli.Prepare(ctx, app, c.options())
+func (c PrepareByName) Run(ctx context.Context, app *ai.App) error { return c.RunFor(ctx, app) }
+
+// RunFor is Run with required made ready when no model is named.
+func (c PrepareByName) RunFor(ctx context.Context, app *ai.App, required ...string) error {
+	o, err := c.Options(app, required...)
+	if err != nil {
+		return err
+	}
+	return cli.Prepare(ctx, app, o)
 }
 
-// DownloadByName is models download MODEL... (cli.Download of ai.ModelsApp).
+// DownloadByName is models download [MODEL...] (cli.Download of ai.ModelsApp).
 type DownloadByName struct{ byNameFlags }
 
-func (c DownloadByName) Run(ctx context.Context, app *ai.App) error {
-	return cli.Download(ctx, app, c.options())
+func (c DownloadByName) Run(ctx context.Context, app *ai.App) error { return c.RunFor(ctx, app) }
+
+// RunFor is Run with required downloaded when no model is named.
+func (c DownloadByName) RunFor(ctx context.Context, app *ai.App, required ...string) error {
+	o, err := c.Options(app, required...)
+	if err != nil {
+		return err
+	}
+	return cli.Download(ctx, app, o)
+}
+
+// ListRequired writes the head of a program's "models list": its required models (the models or
+// uses its commands run when none is named) as cli.List plans them, which are here, what the
+// others take to download and to compile, then the heading of the optional ones, for the
+// program's list of every model it runs to follow (then Next).
+func ListRequired(ctx context.Context, app *ai.App, w io.Writer, required ...string) error {
+	if len(required) > 0 {
+		fmt.Fprintf(w, "Required: what %s runs when no model is named\n\n", app.Name)
+		if err := cli.List(ctx, app, cli.ListOptions{Models: required, Out: w, NoNext: true}); err != nil {
+			return err
+		}
+		fmt.Fprintln(w)
+	}
+	fmt.Fprintf(w, "Optional: the models %s runs by name, use or family (--model NAME)\n\n", app.Name)
+	return nil
+}
+
+// Next writes the commands that follow a program's "models" (list: its "models list" too, after
+// "models", which is a summary): models list, models download [model-name], models prepare
+// [model-name]. A program without required models takes <model-name>.
+func Next(w io.Writer, app *ai.App, list bool, required ...string) {
+	cli.WriteNext(w, app.Name+" models", cli.NextOptions{List: list, Named: true, Required: len(required) == 0})
+}
+
+// ListBrief writes a program's "models": a line a model of kinds (all for none) in cat, its name,
+// its tag (FAMILY:TAG, "(default)" for the model its family picks here without one), its kind, what preparing it downloads and the uses that pick it on this
+// machine, the required models (names or uses) first,
+// then the others as optional, then the commands that follow (Next). It downloads nothing.
+func ListBrief(w io.Writer, app *ai.App, cat *ai.Catalog, required []string, kinds ...string) {
+	picked := map[string][]string{} // a model's uses that pick it here
+	for _, u := range cat.Uses {
+		if u.Model != "" {
+			picked[u.Model] = append(picked[u.Model], u.Name)
+		}
+	}
+	models := cat.OfKind(kinds...)
+	var req []ai.ModelInfo
+	for _, r := range required {
+		name := r
+		if _, ok := cat.Model(r); !ok {
+			for _, u := range cat.Uses {
+				if strings.EqualFold(u.Name, r) || slices.ContainsFunc(u.Aliases, func(a string) bool { return strings.EqualFold(a, r) }) {
+					name = u.Model
+				}
+			}
+		}
+		if i := slices.IndexFunc(models, func(m ai.ModelInfo) bool { return strings.EqualFold(m.Name, name) }); i >= 0 {
+			req = append(req, models[i])
+			models = slices.Delete(models, i, i+1)
+		}
+	}
+	// the columns as wide as the longest of both groups (a tabwriter aligns a group at a time)
+	tag := func(m ai.ModelInfo) string {
+		if m.Family == "" || m.Tag == "" {
+			return "-"
+		}
+		if m.FamilyDefault {
+			return m.Family + ":" + m.Tag + " (default)"
+		}
+		return m.Family + ":" + m.Tag
+	}
+	size := func(m ai.ModelInfo) string {
+		if m.DownloadBytes <= 0 {
+			return "-"
+		}
+		return cache.FormatSize(m.DownloadBytes)
+	}
+	var nameW, tagW, kindW, sizeW int
+	for _, m := range slices.Concat(req, models) {
+		nameW, tagW, kindW, sizeW = max(nameW, len(m.Name)), max(tagW, len(tag(m))), max(kindW, len(m.Kind)), max(sizeW, len(size(m)))
+	}
+	line := func(m ai.ModelInfo) {
+		uses := ""
+		if u := picked[m.Name]; len(u) > 0 {
+			uses = "picked by " + strings.Join(u, ", ")
+		}
+		fmt.Fprintln(w, strings.TrimRight(fmt.Sprintf("  %-*s  %-*s  %-*s  %*s  %s", nameW, m.Name, tagW, tag(m), kindW, m.Kind, sizeW, size(m), uses), " "))
+	}
+	if len(req) > 0 {
+		fmt.Fprintf(w, "Required (what %s runs when no model is named):\n", app.Name)
+		for _, m := range req {
+			line(m)
+		}
+		fmt.Fprintln(w, "Optional (--model NAME, a use or a family):")
+	}
+	for _, m := range models {
+		line(m)
+	}
+	Next(w, app, true, required...)
 }

@@ -25,7 +25,7 @@ func chatEngine(st *ai.StoreSpec) (aieng.ChatCommands, error) {
 	return aieng.Chat, nil
 }
 
-// ChatList is hwnpu-chat's list of the models (hwnpu-chat list, and the models of a kind when
+// ChatList is hwnpu-chat's list of the models (hwnpu-chat models, and the models of a kind when
 // --model names none) in the engine's definitions.
 func (h *Host) ChatList(ctx context.Context, st ai.StoreSpec, r chatcmd.ListRequest) (string, error) {
 	e, err := chatEngine(&st)

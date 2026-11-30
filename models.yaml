@@ -54,7 +54,7 @@
 #                 differ (memory: {amd: 3.5, apple: 4.1}); a vendor the table leaves out takes its
 #                 largest. The table may name Apple's chips too (M1, M2, ...), where one differs
 #                 from the others (memory: {amd: 2.2, apple: 3.1, M1: 1.7})
-#   features      what it can do besides its kind (hwnpu-chat list explains them)
+#   features      what it can do besides its kind (hwnpu-chat models explains them)
 #   no_think      answers without thinking unless asked (its chat template's own default)
 #   prefill, format, context, paged, tier
 #                 how hwnpu-chat runs a chat model when its flags (--prefill, --format, --context,

@@ -60,7 +60,7 @@ type Requirement interface {
 type Use[T io.Closer] struct{ req requirement }
 
 // Define makes the Use of a role's model named name: a model, a family or a use of the
-// definitions (models.yaml; hwnpu-chat list shows them). It is for hwnpu's own packages of
+// definitions (models.yaml; hwnpu-chat models shows them). It is for hwnpu's own packages of
 // models, which hold the roles; an app gets its uses from those.
 func Define[T io.Closer](role *airole.Role, name string) Use[T] {
 	return Use[T]{requirement{name: strings.TrimSpace(name), role: role}}

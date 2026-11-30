@@ -16,7 +16,7 @@
 //	hwnpu-audio transcribe -l ja --timestamps a.wav b.wav
 //	hwnpu-audio pitch voice.wav                                          # CSV: the pitch every 16 ms (SwiftF0)
 //	hwnpu-audio notes --midi song.mid song.wav                           # CSV and MIDI: the notes (Basic Pitch)
-//	hwnpu-audio list [music|sfx|speech|transcribe|pitch|notes]
+//	hwnpu-audio models [music|sfx|speech|transcribe|pitch|notes]
 //
 // --model takes a name, a family or a use of models.yaml (music, magenta-realtime-2; sfx,
 // moss-soundeffect; speech; transcribe, whisper:large-v3-turbo; pitch; notes): a family alone
@@ -68,13 +68,12 @@ import (
 )
 
 type cli struct {
-	Generate   GenerateCmd       `cmd:"" help:"Make music from styles (Magenta RealTime 2), or a sound effect from a description (-m sfx: MOSS-SoundEffect v2.0)."`
-	TTS        TTSCmd            `cmd:"" name:"tts" help:"Speak a text into a WAV file (LFM3-Audio-2B; Apple's Neural Engine)."`
-	Transcribe TranscribeCmd     `cmd:"" help:"Turn speech in WAV files into text (Whisper)."`
-	Pitch      PitchCmd          `cmd:"" help:"The pitch (F0) of a voice or an instrument every 16 ms, as CSV (SwiftF0)."`
-	Notes      NotesCmd          `cmd:"" help:"The notes of music, as CSV and MIDI (Basic Pitch)."`
-	List       ListCmd           `cmd:"" help:"List the audio models, whether they are downloaded and what each use and family picks for a machine's memory."`
-	Models     konghelper.ByName `cmd:"" help:"Make models ready ahead of their runs: prepare MODEL... takes them from the sources and compiles them for this machine's NPU (download MODEL...: without compiling); a run needs no network after, and a model not prepared is an error."`
+	Generate   GenerateCmd   `cmd:"" help:"Make music from styles (Magenta RealTime 2), or a sound effect from a description (-m sfx: MOSS-SoundEffect v2.0)."`
+	TTS        TTSCmd        `cmd:"" name:"tts" help:"Speak a text into a WAV file (LFM3-Audio-2B; Apple's Neural Engine)."`
+	Transcribe TranscribeCmd `cmd:"" help:"Turn speech in WAV files into text (Whisper)."`
+	Pitch      PitchCmd      `cmd:"" help:"The pitch (F0) of a voice or an instrument every 16 ms, as CSV (SwiftF0)."`
+	Notes      NotesCmd      `cmd:"" help:"The notes of music, as CSV and MIDI (Basic Pitch)."`
+	Models     ModelsCmd     `cmd:"" help:"The models: the required one and the optional ones (models), made ready ahead of their runs: prepare [MODEL...] takes them from the sources and compiles them for this machine's NPU (download [MODEL...]: without compiling), the required one when none is named; a run needs no network after, and a model not prepared is an error."`
 
 	Yes bool `short:"y" help:"Download a model that is not here without being asked: what it takes to download and on the disk is shown first, and a terminal is asked whether to go on."`
 }
@@ -143,24 +142,78 @@ type GenerateCmd struct {
 	DitFormat  string  `group:"Sound effects" placeholder:"FORMAT" help:"The DiT's weight format, lut8 (default) or fp16."`
 }
 
-// ListCmd is "hwnpu-audio list": the audio models of the definitions
-// (models.yaml), whether they are downloaded, and what each use and family picks for each
-// machine's memory.
-type ListCmd struct {
+// required are the models hwnpu-audio runs when none is named: generate's --model (main_test
+// checks they agree), which a bare "models prepare" makes ready.
+var required = []string{"music"}
+
+// ModelsCmd is "hwnpu-audio models": the required model and every audio model of the
+// definitions (models list), made ready ahead of their runs (prepare, download).
+type ModelsCmd struct {
+	Brief    ModelsBriefCmd    `cmd:"" default:"withargs" hidden:"" help:"A line a model: the required one and the optional ones, their tags, kinds, downloads and the uses that pick them here; then the commands that follow (the command when none is named)."`
+	List     ModelsListCmd     `cmd:"" help:"The required model (what generate runs when none is named: here or not, what it takes to download and compile) and the optional ones: the audio models of the definitions, whether they are downloaded and what each use and family picks for a machine's memory."`
+	Prepare  ModelsPrepareCmd  `cmd:"" aliases:"compile" help:"Make the models named ready, the required one when none is: take them from the sources, then load each once on this machine's NPU, which compiles its programs; they run without the network after."`
+	Download ModelsDownloadCmd `cmd:"" help:"Take the models named from the sources, the required one when none is, without loading them (no NPU needed); their first run compiles them."`
+}
+
+// ModelsPrepareCmd is models prepare [MODEL...]: konghelper's, the required model when none is named.
+type ModelsPrepareCmd struct{ konghelper.PrepareByName }
+
+func (c ModelsPrepareCmd) Run(ctx context.Context, app *ai.App) error {
+	return c.RunFor(ctx, app, required...)
+}
+
+// ModelsDownloadCmd is models download [MODEL...]: konghelper's, the required model when none is named.
+type ModelsDownloadCmd struct{ konghelper.DownloadByName }
+
+func (c ModelsDownloadCmd) Run(ctx context.Context, app *ai.App) error {
+	return c.RunFor(ctx, app, required...)
+}
+
+// kinds are the kinds of the models of hwnpu-audio's commands.
+var kinds = []string{string(catalog.KindMusic), string(catalog.KindSFX), string(catalog.KindSpeech), string(catalog.KindTranscribe),
+	string(catalog.KindPitch), string(catalog.KindNotes)}
+
+// ModelsBriefCmd is "hwnpu-audio models [KIND]": a line a model, the required one first
+// (konghelper.ListBrief), then the commands that follow.
+type ModelsBriefCmd struct {
 	Kind string `arg:"" optional:"" enum:"music,sfx,speech,transcribe,pitch,notes," default:"" help:"Only music, sfx, speech, transcribe, pitch or notes models."`
 }
 
-// Run lists the models of the definitions the commands' store reads (ai.Store.Catalog), as
-// hwnpu-chat list shows them.
-func (c *ListCmd) Run(ctx context.Context) error {
-	kinds := []string{}
-	for _, k := range []catalog.Kind{catalog.KindMusic, catalog.KindSFX, catalog.KindSpeech, catalog.KindTranscribe, catalog.KindPitch, catalog.KindNotes} {
-		kinds = append(kinds, string(k))
+// Run lists the models.
+func (c *ModelsBriefCmd) Run(app *ai.App) error {
+	cat, err := (ai.Store{}).Catalog()
+	if err != nil {
+		return err
 	}
+	ks := kinds
 	if c.Kind != "" {
-		kinds = []string{c.Kind}
+		ks = []string{c.Kind}
 	}
-	return cachecmd.List(ctx, os.Stdout, nil, kinds...)
+	konghelper.ListBrief(os.Stdout, app, cat, required, ks...)
+	return nil
+}
+
+// ModelsListCmd is "hwnpu-audio models list [KIND]": the required model as its plan shows it
+// (konghelper.ListRequired), then the audio models of the definitions (models.yaml), whether
+// they are downloaded, and what each use and family picks for each machine's memory.
+type ModelsListCmd struct {
+	Kind string `arg:"" optional:"" enum:"music,sfx,speech,transcribe,pitch,notes," default:"" help:"Only music, sfx, speech, transcribe, pitch or notes models (and not the required one)."`
+}
+
+// Run lists the models of the definitions the commands' store reads (ai.Store.Catalog), as
+// hwnpu-chat models shows them.
+func (c *ModelsListCmd) Run(ctx context.Context, app *ai.App) error {
+	ks := kinds
+	if c.Kind != "" {
+		ks = []string{c.Kind}
+	} else if err := konghelper.ListRequired(ctx, app, os.Stdout, required...); err != nil {
+		return err
+	}
+	if err := cachecmd.List(ctx, os.Stdout, nil, ks...); err != nil {
+		return err
+	}
+	konghelper.Next(os.Stdout, app, false, required...)
+	return nil
 }
 
 // wavWriter writes the 48 kHz stereo sound to a file in the format of its extension

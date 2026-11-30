@@ -23,7 +23,7 @@ import (
 // redraws its bars (console.Live).
 type Host interface {
 	// ImageList writes the models of kinds (all of hwnpu-image's when none) with what each runs
-	// from on a machine whose NPU is vendor's, as hwnpu-image list shows them.
+	// from on a machine whose NPU is vendor's, as hwnpu-image models shows them.
 	ImageList(ctx context.Context, kinds []string, vendor string, out func([]byte)) error
 	// ImagePicked writes why name, a family or a use, picks the model it picks on this machine
 	// (nothing for a model's name).

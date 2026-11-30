@@ -11,7 +11,7 @@
 //	hwnpu-chat search -m plamo-embedding-1b           # search the texts typed by their embeddings
 //	hwnpu-chat opencode [-- opencode arguments]       # OpenCode on the server
 //	hwnpu-chat systemone request.json                 # d1-2B's decisions on a state (SystemOneCmd)
-//	hwnpu-chat list
+//	hwnpu-chat models
 //
 // chat (the command when none is named) and agent take a prompt or a task on the command line,
 // answer it and exit; without one they take them in the terminal. What the user asked for (the
@@ -29,7 +29,8 @@
 // --model (-m) takes a name, a family or a use of models.yaml (LFM3-1.7B, chat, translate,
 // plamo3translate:2b; a family alone picks for the machine's memory), a Hugging Face repository
 // OWNER/NAME, or an export's directory (a value with a / or a leading . or ~: on AMD's NPU, one of
-// tools/amd/iron_export_lm.py). list shows the models.
+// tools/amd/iron_export_lm.py). models shows the models: the required one (LFM3-1.7B, what chat
+// and agent run when none is named; models prepare makes it ready) and the optional ones.
 //
 // A model's files are kept in hwnpu/original/OWNER/NAME in the user cache directory
 // (HWNPU_CACHE moves it; docs/cache-sharing-design.md 7), its programs in hwnpu/models/NAME. On Apple's Neural
@@ -82,7 +83,6 @@ import (
 
 	"github.com/alecthomas/kong"
 	"github.com/shibukawa/hwnpu/ai"
-	"github.com/shibukawa/hwnpu/ai/cli/konghelper"
 	"github.com/shibukawa/hwnpu/internal/catalog"
 	"github.com/shibukawa/hwnpu/internal/console"
 	shared "github.com/shibukawa/hwnpu/internal/store"
@@ -95,10 +95,9 @@ type cli struct {
 	Search    SearchCmd    `cmd:"" help:"Search the texts typed by their embeddings (an embedding model)."`
 	OpenCode  OpenCodeCmd  `cmd:"" name:"opencode" help:"Serve the chat models and run OpenCode on them in this terminal."`
 	SystemOne SystemOneCmd `cmd:"" name:"systemone" help:"Answer typed questions about a state with a d1 decision model: the System One API of llama.cpp's server (Apple's Neural Engine, AMD's NPU)."`
-	List      ListCmd      `cmd:"" help:"List the chat and embedding models, what each is for and whether it is downloaded."`
 
-	YesDownload bool              `name:"yes-download" help:"Download a model that is not here without being asked: what it takes to download and on the disk is shown first, and a terminal is asked whether to go on (not agent's -y, which runs its commands without asking)."`
-	Models      konghelper.ByName `cmd:"" help:"Make models ready ahead of their runs: prepare MODEL... takes them from the sources and compiles them for this machine's NPU (download MODEL...: without compiling); a run needs no network after, and a model not prepared is an error."`
+	YesDownload bool      `name:"yes-download" help:"Download a model that is not here without being asked: what it takes to download and on the disk is shown first, and a terminal is asked whether to go on (not agent's -y, which runs its commands without asking)."`
+	Models      ModelsCmd `cmd:"" help:"The models: the required one and the optional ones (models), made ready ahead of their runs: prepare [MODEL...] takes them from the sources and compiles them for this machine's NPU (download [MODEL...]: without compiling), the required one when none is named; a run needs no network after, and a model not prepared is an error."`
 }
 
 // yes is --yes-download: a model that is not here is downloaded without asking.

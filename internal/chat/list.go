@@ -146,17 +146,23 @@ func ListHave(w io.Writer, column string, have func(Model) string, ks ...Kind) {
 			fmt.Fprintf(w, "  %s -> %s\n", from, Aliases[from])
 		}
 	}
+	// the sources are hwnpud's settings (hwnpu config: model-source, model-hugging-face), not the
+	// shell's variables, so they are told by their keys
 	var srcs []string
 	for _, s := range shared.Sources() {
-		srcs = append(srcs, s.String())
+		str := s.String()
+		if rest, ok := strings.CutPrefix(str, s.From+" ("); ok { // "HWNPU_MODEL_SOURCE (webdav URL)"
+			str = strings.TrimSuffix(rest, ")")
+		}
+		srcs = append(srcs, str)
 	}
 	if shared.HuggingFace() {
 		srcs = append(srcs, "Hugging Face")
 	}
 	if len(srcs) == 0 {
-		srcs = []string{"nowhere (" + shared.HuggingFaceEnv + "=false and no " + shared.SourceEnv + ")"}
+		srcs = []string{"nowhere (model-hugging-face is false and model-source has none)"}
 	}
-	fmt.Fprintf(w, "\nModels are looked for in: %s\n", strings.Join(srcs, ", "))
+	fmt.Fprintf(w, "\nModels are looked for in: %s (hwnpu config add model-source URL adds a source)\n", strings.Join(srcs, ", "))
 	fmt.Fprintf(w, "Definitions: %s (yours: %s, %s, -models)\n", strings.Join(ModelFiles, ", "), UserModelsFile(), ModelsEnv)
 }
 

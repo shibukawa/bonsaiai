@@ -56,7 +56,7 @@ func (c *GenerateCmd) isEffect(st ai.Store) (bool, error) {
 	fmt.Fprintf(os.Stderr, "no model %q; the music and sound effects models of the definitions:\n\n", c.Model)
 	listModels(os.Stderr, st, string(catalog.KindMusic), string(catalog.KindSFX))
 	fmt.Fprintln(os.Stderr)
-	return false, fmt.Errorf("no music or sound effects model, family or use %q (hwnpu-audio list shows them)", c.Model)
+	return false, fmt.Errorf("no music or sound effects model, family or use %q (hwnpu-audio models shows them)", c.Model)
 }
 
 // spinner shows label with a spinner on the log until the function it returns is called with

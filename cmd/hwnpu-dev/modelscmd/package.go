@@ -175,7 +175,7 @@ func parseJobs(sel []string, prebuilt bool) ([]job, error) {
 		name, target, _ := strings.Cut(s, "/")
 		m, ok := chat.Lookup(name)
 		if !ok {
-			return nil, fmt.Errorf("%s is not a model of the definitions (hwnpu-chat list, hwnpu-audio list, hwnpu-image list)", name)
+			return nil, fmt.Errorf("%s is not a model of the definitions (hwnpu-chat models, hwnpu-audio models, hwnpu-image models)", name)
 		}
 		var ts []string
 		var archs []string

@@ -122,7 +122,7 @@
 - `machine`: そのモデルを出す最小の区分。ファミリーや用途の名前 (`lfm3`、`qwen3.5`) は機械のメモリで選ぶ
 - `memory`: モデルが使う GB。ベンダーごと、チップごと (`chat.PerVendor`): `memory: {amd: 2.2, apple: 3.1, M1: 1.7}`。
   Apple の NPU では、その Mac のチップの欄 (`chat.Chips`: M1〜M5、`not_on` と同じ名前) があればそれを取る。
-  `hwnpu-chat list` が出す。同じファミリーの候補を比べる値 (`Model.Memory`) はチップを見ない
+  `hwnpu-chat models list` が出す。同じファミリーの候補を比べる値 (`Model.Memory`) はチップを見ない
 - `variants: {16: {…}}`: メモリごとの動かし方の差分 (`chat.Run`: `prefill`、`format`、`context`、`paged`、`tier`)。
   `tier` は `--tier` と同じ値 (`auto`、`none`、長さの並び)
 - 8 GB の機械の目安は 1 モデル約 3 GB

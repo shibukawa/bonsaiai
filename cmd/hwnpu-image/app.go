@@ -32,7 +32,7 @@ func useFor[T io.Closer](ctx context.Context, st ai.Store, u ai.Use[T], say bool
 		return u, nil, err
 	}
 	return aiensure.ResolveUse(cat, u, aiensure.ResolveOptions{
-		ListCommand: "hwnpu-image list",
+		ListCommand: "hwnpu-image models",
 		List: func(w io.Writer, kind string) error {
 			listModels(w, cat, catalog.Kind(kind))
 			return nil

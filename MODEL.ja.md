@@ -8,7 +8,7 @@ English: [MODEL.md](MODEL.md)
 
 列は機械に積んだメモリの量です。OS とふだんのアプリの分を引いて、モデルに使える量の目安を 2 行目に書きました。NPU のバッファは固定されたメモリで、スワップに逃がせません。目安を超えると、ほかのアプリがスワップに追い出されます。
 
-hwnpu-chat と hwnpu-chat agent は、この表から自分でモデルを選びます。用途の欄の名前 (`-m translate`、`-m chat`) で、機械のメモリの列のモデルを動かし、ダウンロードもそのモデルの分だけです。ファミリーの名前でも同じように選びます (`-m plamo3translate`、`-m gemma4`)。Docker のイメージのようにタグを付けると、メモリによらずそのモデルです。タグはモデルの大きさ (`-m plamo3translate:2b`、`-m chat:e4b`) か、表の列 (`-m chat:24g`、`-m plamo3translate:8g`。そのメモリの機械で動かすもの) です。この機械でどれが選ばれるかは `hwnpu-chat list` に出ます。`HWNPU_MEMORY=24` で 24 GB の機械と同じに選びます。hwnpu-audio transcribe (`-m transcribe`)、hwnpu-audio tts (`-m speech`)、hwnpu-chat systemone (`-m decision`) も同じように選びます。表は [models.yaml](models.yaml) (`categories` と、各モデルの `machine`) から来ていて、hwnpu に組み込まれています。自分のファイルで、モデルを足す、列のモデルを替える、あるモデルを別のモデルに差し替える (エイリアス) ができます。書くのは差分だけです ([docs/model-table.md](docs/model-table.md))。
+hwnpu-chat と hwnpu-chat agent は、この表から自分でモデルを選びます。用途の欄の名前 (`-m translate`、`-m chat`) で、機械のメモリの列のモデルを動かし、ダウンロードもそのモデルの分だけです。ファミリーの名前でも同じように選びます (`-m plamo3translate`、`-m gemma4`)。Docker のイメージのようにタグを付けると、メモリによらずそのモデルです。タグはモデルの大きさ (`-m plamo3translate:2b`、`-m chat:e4b`) か、表の列 (`-m chat:24g`、`-m plamo3translate:8g`。そのメモリの機械で動かすもの) です。この機械でどれが選ばれるかは `hwnpu-chat models` に出ます。`HWNPU_MEMORY=24` で 24 GB の機械と同じに選びます。hwnpu-audio transcribe (`-m transcribe`)、hwnpu-audio tts (`-m speech`)、hwnpu-chat systemone (`-m decision`) も同じように選びます。表は [models.yaml](models.yaml) (`categories` と、各モデルの `machine`) から来ていて、hwnpu に組み込まれています。自分のファイルで、モデルを足す、列のモデルを替える、あるモデルを別のモデルに差し替える (エイリアス) ができます。書くのは差分だけです ([docs/model-table.md](docs/model-table.md))。
 
 <table>
 <thead>

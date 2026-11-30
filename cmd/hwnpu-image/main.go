@@ -85,11 +85,10 @@ type cli struct {
 	Embed      EmbedCmd      `cmd:"" help:"Embed pictures and texts in one space, for search and similarity (SigLIP 2; AMD's NPU, Apple's Neural Engine)."`
 	Segment    SegmentCmd    `cmd:"" help:"Cut out the thing a point or a box picks in pictures: its mask and a transparent cutout (EfficientSAM; AMD's NPU, Apple's Neural Engine, Intel's NPU, the CPU)."`
 	Convert    ConvertCmd    `cmd:"" help:"Convert an Anima directory into a Core AI export (--backend coreml: the Core ML one --cpu runs; intel: OpenVINO IR)."`
-	List       ListCmd       `cmd:"" help:"List the image and depth models, their exports and what each family picks for a machine's memory."`
 
 	AcceptLicense bool      `name:"accept-license" help:"Accept the license of a model whose license restricts its use (Anima: non-commercial) without being asked; kept, as an answer of yes is."`
 	Yes           bool      `short:"y" help:"Download a model that is not here without being asked: what it takes to download and on the disk is shown first, and a terminal is asked whether to go on."`
-	Models        ModelsCmd `cmd:"" help:"Make models ready ahead of their runs: prepare MODEL... takes them from the sources and compiles them for this machine's NPU (download MODEL...: without compiling); a run needs no network after, and a model not prepared is an error."`
+	Models        ModelsCmd `cmd:"" help:"The models: the required one and the optional ones (models), made ready ahead of their runs: prepare [MODEL...] takes them from the sources and compiles them for this machine's NPU (download [MODEL...]: without compiling), the required one when none is named; a run needs no network after, and a model not prepared is an error."`
 }
 
 func main() {

@@ -70,3 +70,21 @@ func TestIsPath(t *testing.T) {
 		}
 	}
 }
+
+// TestModelsParse checks that models lists without a subcommand, that prepare and download take
+// no model (the required ones then), and that required is what chat and agent run by default.
+func TestModelsParse(t *testing.T) {
+	c, cmd := parse(t)
+	if c.Chat.Model != required[0] || c.Agent.Model != required[0] {
+		t.Errorf("required %v, chat runs %s and agent %s", required, c.Chat.Model, c.Agent.Model)
+	}
+	if _, cmd = parse(t, "models"); cmd != "models brief" {
+		t.Errorf("models: %s", cmd)
+	}
+	if c, cmd = parse(t, "models", "prepare"); cmd != "models prepare" || len(c.Models.Prepare.Models) != 0 {
+		t.Errorf("models prepare: %s %v", cmd, c.Models.Prepare.Models)
+	}
+	if c, cmd = parse(t, "models", "download", "-y", "gemma4"); cmd != "models download <model>" || !slices.Equal(c.Models.Download.Models, []string{"gemma4"}) || !c.Models.Download.Yes {
+		t.Errorf("models download: %s %+v", cmd, c.Models.Download)
+	}
+}

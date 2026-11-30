@@ -11,7 +11,7 @@ import (
 // engine (internal/aiengine) sets Chat; hwnpud serves it to its clients (internal/aihost).
 type ChatCommands interface {
 	// List writes hwnpu-chat's list of the models of kinds (all for none); full adds what
-	// hwnpu-chat list shows besides (the export each runs from on AMD's NPU, the features,
+	// hwnpu-chat models shows besides (the export each runs from on AMD's NPU, the features,
 	// where the models are kept). backend is the client's HWNPU_BACKEND.
 	List(ctx context.Context, w io.Writer, kinds []string, full bool, backend string)
 	// Picked writes to log why the model name means was picked (a use or a family), nothing

@@ -31,7 +31,7 @@ How hwnpu finds, downloads, converts, shares and removes models. This file is th
 - `HWNPU_MEMORY` treats the machine as that many GB; `hwnpu memory MODEL GB` stores a per-model choice in `~/.config/hwnpu/run.json`.
 - `not_on: [M1, …]`: a family or a use skips the model on that chip and picks the next; the name still runs it.
 - `tier`, `prefill`, `format`, `context`, `paged`: how hwnpu-chat runs a chat model when the flags do not say (see [llm-engine.md](llm-engine.md)). `variants: {16: {...}}` changes them and `memory` on bigger machines.
-- `hwnpu-chat list` and `hwnpu-image list [image|depth]` print one table (`chat.ListHave`) with this NPU's DOWNLOAD, MEMORY and RUNS FROM.
+- `hwnpu-chat models list` and `hwnpu-image models list [image|depth]` print one table (`chat.ListHave`) with this NPU's DOWNLOAD, MEMORY and RUNS FROM.
 
 ### Values measured per NPU
 

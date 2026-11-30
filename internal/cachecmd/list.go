@@ -12,7 +12,7 @@ import (
 	"github.com/shibukawa/hwnpu/modelstore"
 )
 
-// ListHost is what hwnpud's engine serves of the commands' list of models (hwnpu-audio list,
+// ListHost is what hwnpud's engine serves of the commands' list of models (hwnpu-audio models,
 // and the list a command shows when --model names none) on a session (internal/aihost): the
 // definitions, whether each model is here, and what the uses pick are the engine's.
 type ListHost interface {

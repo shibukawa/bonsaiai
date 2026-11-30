@@ -42,6 +42,11 @@ import (
 type ListOptions struct {
 	// JSON writes the plan as JSON instead of the table.
 	JSON bool
+	// Models are models of the definitions to list in place of the app's uses (ai.ModelsApp),
+	// as PrepareOptions.Models are prepared.
+	Models []string
+	// NoNext leaves out the commands that follow (WriteNext): for a program that writes its own.
+	NoNext bool
 	// Out is where it is written (nil: the standard output).
 	Out io.Writer
 }
@@ -70,6 +75,13 @@ func List(ctx context.Context, app *ai.App, o ListOptions) error {
 	if out == nil {
 		out = os.Stdout
 	}
+	if len(o.Models) > 0 {
+		a, err := ai.ModelsApp(app, o.Models...)
+		if err != nil {
+			return err
+		}
+		app = a
+	}
 	p, err := app.Plan(ctx)
 	if err != nil {
 		return err
@@ -81,7 +93,39 @@ func List(ctx context.Context, app *ai.App, o ListOptions) error {
 			DownloadBytes: p.DownloadBytes(), MemoryGB: p.MemoryGB(), InTurns: p.InTurns(), Items: p.Items, Licenses: p.Licenses()})
 	}
 	WritePlan(out, app, p)
+	if !o.NoNext {
+		WriteNext(out, app.Name+" models", NextOptions{})
+	}
 	return nil
+}
+
+// NextOptions are what WriteNext writes.
+type NextOptions struct {
+	// List writes "models list" too: for a program whose "models" is a summary.
+	List bool
+	// Named writes the commands with [model-name] (Required: <model-name>), for a program whose
+	// download and prepare take the models to make ready.
+	Named, Required bool
+}
+
+// WriteNext writes the commands that follow a list of the models (models is "APP models"), so
+// that its user knows what to run next: models list, models download and models prepare.
+func WriteNext(w io.Writer, models string, o NextOptions) {
+	arg, which := "", "the models"
+	switch {
+	case o.Required:
+		arg, which = " <model-name>", "the models named"
+	case o.Named:
+		arg, which = " [model-name]", "the required models, or those named"
+	}
+	tw := tabwriter.NewWriter(w, 0, 0, 3, ' ', 0)
+	fmt.Fprintln(tw, "\nNext:")
+	if o.List {
+		fmt.Fprintf(tw, "  %s list\tevery model in full: what it takes to download and running, what each use picks\n", models)
+	}
+	fmt.Fprintf(tw, "  %s download%s\tdownload and convert %s (no NPU needed)\n", models, arg, which)
+	fmt.Fprintf(tw, "  %s prepare%s\tdownload, then compile for this machine's NPU: runs without the network after\n", models, arg)
+	tw.Flush()
 }
 
 // state is how the list says where an item stands: not here, its files here but not prepared
@@ -176,13 +220,13 @@ func WritePlan(w io.Writer, app *ai.App, p *ai.Plan) {
 	case p.Compiled():
 		fmt.Fprintf(w, "All here and compiled; %s.\n", running)
 	case p.Ready():
-		fmt.Fprintf(w, "All here; %s. \"models prepare\" compiles them for the NPU ahead of the first run.\n", running)
+		fmt.Fprintf(w, "All here, not compiled for the NPU yet (prepare compiles them ahead of the first run); %s.\n", running)
 	default:
 		down := "Their checkpoints are here or come from the sources"
 		if n := p.DownloadBytes(); n > 0 {
 			down = "About " + size(n) + " to download"
 		}
-		fmt.Fprintf(w, "%s; %s. \"models download\" downloads and converts; \"models prepare\" compiles for the NPU too.\n", down, running)
+		fmt.Fprintf(w, "%s; %s.\n", down, running)
 	}
 	if !p.Fits() {
 		fmt.Fprintf(w, "Together they take more than hwnpu counts on for models here, and the NPU's memory cannot be swapped out: the other applications may be pushed to swap. The app is to pick smaller models for this memory (ai.Use's At and As) or run them one after another (App.InTurns).\n")

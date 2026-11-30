@@ -34,7 +34,7 @@ ai.NewApp(uses...)  →  app.Plan(ctx)   →   plan.Run(ctx, fn)     →    app.
 
 **用語**
 
-- **用途 (use)**: `transcribe` や `translate` のような、目的の名前。models.yaml の `categories` にあり、機械のメモリに合うモデルを選びます。`hwnpu-chat list` で見られます
+- **用途 (use)**: `transcribe` や `translate` のような、目的の名前。models.yaml の `categories` にあり、機械のメモリに合うモデルを選びます。`hwnpu-chat models` で見られます
 - **ファミリーとタグ**: `plamo3translate:2b` のように、モデルの系列とその中の 1 つ
 - **役割 (role)**: モデルが何として動くか (`transcribe`、`translate`、`chat`、`speak`)。機能のパッケージの関数 (`speech.Transcribe` など) が決めます
 - **置き場 (store)**: モデルのファイルとプログラムのある場所。既定はコマンドと同じキャッシュ (`~/.cache/hwnpu` など) です

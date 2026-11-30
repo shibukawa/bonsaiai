@@ -19,7 +19,7 @@ CPU 内蔵の NPU を cgo なしで Go から使うためのコマンドです (
 
 ```bash
 go run ./cmd/hwnpu-chat "日本の首都は？"     # 初回にモデルを落として NPU 向けに変換する
-go run ./cmd/hwnpu-chat list                 # 選べるモデルと、このマシンで選ばれるもの
+go run ./cmd/hwnpu-chat models               # 選べるモデルと、このマシンで選ばれるもの
 go run ./cmd/hwnpu-dev report -o report.md   # この機械の NPU で hwnpu が動くかを確かめる
 ```
 
