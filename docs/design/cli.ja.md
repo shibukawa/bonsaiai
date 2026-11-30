@@ -254,7 +254,8 @@ Pi (pi.dev) のループを Go で書き、エンジンを `ai/text` の `Chatte
   プログラムを、残した中で大きさの近いコンパイルの 1 関数あたりの時間 × 大きさの比 × 関数の数と見込み、残り時間を
   `(estimated)` で出す。正確な数より全体像を、という利用者の求めによる。ほかのコマンドの読み込みのバーはこれまで
   どおり (大きさで、プロセスの中だけ、残り時間なし)
-- hwnpu-chat の読み込みの行: `[1/2] Qwen3-0.6B 15s, 8 tokens per call, 1 part, all on the NPU`、続けて
+- hwnpu-chat の読み込みの行: `[1/2] c40960-q8 (Qwen3-0.6B) 15s, 8 tokens per call, 1 part, all on the NPU` (先に
+  パッケージ。prepare の部品の名前と同じ)、続けて
   `loaded … in 34s, 2 programs, all on the NPU` と `ready after 35s: converting, loading and compiling 35s`
   (`console.Prepared`)。ファイル名は `HWNPU_PROFILE=1` のときだけ
 - hwnpu-image: 書き出しと読み込みは部品ごとの数えとスピナー、ステップのバー (1 ステップの時間と残り時間)、VAE の段の

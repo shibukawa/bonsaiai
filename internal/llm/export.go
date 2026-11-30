@@ -159,6 +159,7 @@ var SharedExports Sharer
 // FetchExport reports whether the export whose mark is done is whole: here, or made from the
 // shared layers (SharedExports), its mark then written.
 func FetchExport(ctx context.Context, export, done string) bool {
+	shared.ExportSeen(ctx, export)
 	if ExportDone(done) {
 		return true
 	}

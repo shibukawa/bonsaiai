@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"github.com/shibukawa/hwnpu/internal/airole"
+	"github.com/shibukawa/hwnpu/internal/cache"
 	shared "github.com/shibukawa/hwnpu/internal/store"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -192,9 +195,43 @@ func TestPartName(t *testing.T) {
 		"downloading model.safetensors from owner/name":    "model.safetensors",
 		"  loading prog.aimodel#s512x512":                  "prog.aimodel",
 		"  loading /abs/dir/x.coreai/dit_double_1.aimodel": "dit_double_1.aimodel",
+		"  [ 2/4] c262144-q8 (Qwen3-0.6B)":                 "c262144-q8",
 	} {
 		if got := partName(label); got != want {
 			t.Errorf("%q: %q, want %q", label, got, want)
 		}
+	}
+}
+
+// TestLearnParts: a use whose role tells no parts learns them from the exports its preparing
+// looked for, here; and the store's record names the exports of one prepared before.
+func TestLearnParts(t *testing.T) {
+	export := filepath.Join(cache.Root(), "learn-parts", "m-v1.coreai")
+	if err := os.MkdirAll(filepath.Join(export, "a.aimodel"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(export, "a.aimodel", "main.mlirb"), make([]byte, 10), 0o644)
+	os.WriteFile(filepath.Join(export, "tables.safetensors"), make([]byte, 3), 0o644)
+	if _, err := shared.Describe(export, shared.Entry{Kind: "coreai"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := cache.WriteDone(export+".done", export); err != nil {
+		t.Fatal(err)
+	}
+	var last Progress
+	r := &itemReport{base: Progress{Use: "chat", Item: 1, Items: 1}, emit: func(pr Progress) { last = pr }}
+	ctx := r.seeing(context.Background())
+	shared.ExportSeen(ctx, export)
+	shared.ExportSeen(ctx, export)
+	r.learnParts(ctx)
+	r.set(StageDownloaded)
+	if len(last.Planned) != 2 || last.Planned[0].Name != "a.aimodel" || !last.Planned[0].Compile || !last.Planned[0].Here {
+		t.Errorf("planned %+v", last.Planned)
+	}
+	var f airole.Files
+	f.Set("packages", filepath.Join(export, "a.parts.json"), filepath.Join(export, "b.parts.json"))
+	f.Set("config", "/elsewhere/config.json")
+	if got := exportsOf(f); len(got) != 1 || got[0] != export {
+		t.Errorf("exports %v", got)
 	}
 }
