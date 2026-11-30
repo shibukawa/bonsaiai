@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/shibukawa/hwnpu/internal/daemon"
@@ -34,6 +35,12 @@ func runContext(ctx context.Context) context.Context {
 	if shared.Builder() {
 		return ctx
 	}
+	return shared.WithOffline(shared.WithFetchOnly(shared.WithNoCheckpoint(ctx)))
+}
+
+// localContext is the context a Plan of Local prepares in, on any machine: no source is reached,
+// nothing converted and no checkpoint downloaded.
+func localContext(ctx context.Context) context.Context {
 	return shared.WithOffline(shared.WithFetchOnly(shared.WithNoCheckpoint(ctx)))
 }
 
@@ -86,6 +93,27 @@ func hwnpudSourcesHint(err error, c *daemon.Client) error {
 type notFetched interface {
 	error
 	NotFetched() string
+}
+
+// NotHereError is a model's file that a Plan of Local did not find on this machine (the sources
+// are not asked there).
+type NotHereError struct {
+	What string // the file or export
+	err  error  // as the preparing said it (not sent to hwnpud's clients)
+}
+
+func (e *NotHereError) Error() string { return filepath.Base(e.What) + " is not here" }
+
+func (e *NotHereError) Unwrap() error { return e.err }
+
+// notHere is err, or a NotHereError when it says a file was not found (in a context that reaches
+// no source: here).
+func notHere(err error) error {
+	var nf notFetched
+	if errors.As(err, &nf) {
+		return &NotHereError{What: nf.NotFetched(), err: err}
+	}
+	return err
 }
 
 // notInSources is err, or a NotInSourcesError when it says a file is in no source.

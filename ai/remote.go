@@ -111,6 +111,8 @@ type PlanSpec struct {
 type RunSpec struct {
 	NoCompile, AcceptLicenses, AllowOffNPU bool
 	Live                                   bool
+	// Local is Plan.Local: from what hwnpud's machine has alone
+	Local bool `json:",omitempty"`
 }
 
 // OpenSpec are an Open's options as hwnpud takes them (CompileOnLoad, AllowOffNPU,
@@ -136,6 +138,7 @@ func init() {
 	airpc.RegisterErrorType[*LicenseError]("ai.LicenseError")
 	airpc.RegisterErrorType[*catalog.PolicyError]("catalog.PolicyError")
 	airpc.RegisterErrorType[*NoModelError]("ai.NoModelError")
+	airpc.RegisterErrorType[*NotHereError]("ai.NotHereError")
 }
 
 // Spec is the app as it is sent to hwnpud. It is for hwnpud's sessions.
@@ -301,7 +304,7 @@ func (p *Plan) runRemote(ctx context.Context, fn func(Progress), log io.Writer) 
 		logFn = func(b []byte) { lw.Write(b) }
 	}
 	items, err := airpc.Call1[[]Item](host, ctx, "Run", spec,
-		RunSpec{NoCompile: p.NoCompile, AcceptLicenses: p.AcceptLicenses, AllowOffNPU: p.AllowOffNPU, Live: log != nil && console.Live(log)}, logFn, fn)
+		RunSpec{NoCompile: p.NoCompile, AcceptLicenses: p.AcceptLicenses, AllowOffNPU: p.AllowOffNPU, Live: log != nil && console.Live(log), Local: p.Local}, logFn, fn)
 	for i := range min(len(items), len(p.Items)) {
 		it := &p.Items[i]
 		it.Ready, it.Compiled, it.Download, it.Bundle = items[i].Ready, items[i].Compiled, items[i].Download, items[i].Bundle

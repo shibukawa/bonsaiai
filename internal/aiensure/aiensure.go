@@ -64,7 +64,7 @@ func Ensure(ctx context.Context, app *ai.App, o Options) error {
 	}
 	if !p.Builder() && !o.Prepare {
 		// prepare, then run (ai/offline.go): a run downloads and converts nothing
-		return NotPrepared(app, p)
+		return ensureOwn(ctx, app, p, o)
 	}
 	before := o.Before
 	if before == nil {
@@ -80,19 +80,85 @@ func Ensure(ctx context.Context, app *ai.App, o Options) error {
 	return p.Run(ctx, nil)
 }
 
+// ensureOwn is Ensure on a machine that is no builder, for a plan that is not ready. The models
+// the command's flags made (the app's own definitions: an export's directory, --threads, --cpu,
+// --context, ...) are made ready from what is here, with no source reached and nothing
+// converted (ai.Plan.Local): no "models prepare" names them, and what they are made of is here
+// once the model they are like is prepared. A model of the definitions that is not ready, or
+// one of the command's own that what is here does not make, is a NotPreparedError.
+func ensureOwn(ctx context.Context, app *ai.App, p *ai.Plan, o Options) error {
+	own := map[string]ai.Definition{}
+	for _, d := range app.Store.Definitions {
+		own[d.ID()] = d
+	}
+	e := &NotPreparedError{App: app.Name}
+	all := true
+	for _, it := range p.Items {
+		if it.Ready || slices.Contains(e.Models, it.Model) {
+			continue
+		}
+		e.Models = append(e.Models, it.Model)
+		d, ok := own[it.Model]
+		switch {
+		case !ok:
+			all = false
+			e.Prepare = append(e.Prepare, it.Model)
+		case d.Like != "" && len(d.Programs) == 0 && !slices.Contains(e.Prepare, d.Like):
+			// made of the model it is like: that one is what "models prepare" takes
+			e.Prepare = append(e.Prepare, d.Like)
+		}
+	}
+	if !all {
+		return e
+	}
+	if err := Licenses(p, o.AcceptLicenses, o.In, o.Log); err != nil {
+		return err
+	}
+	p.NoCompile, p.Quiet, p.Local = true, true, true
+	if err := p.Run(ctx, nil); err != nil {
+		if ctx.Err() != nil {
+			return err
+		}
+		// what is not here, without the plan's words around it when that is all it says
+		e.Err = err
+		if nh := (*ai.NotHereError)(nil); errors.As(err, &nh) {
+			e.Err = nh
+		}
+		return e
+	}
+	return nil
+}
+
 // NotPreparedError is a command's model that is not ready on a machine that is no builder: it is
 // prepared first (hwnpu models prepare, or the command's own models prepare), and runs without
 // the network after.
 type NotPreparedError struct {
 	App    string   // the command
 	Models []string // the models not ready
+	// Prepare are the models of the definitions that "models prepare" takes for them: Models,
+	// but for a model the command's flags made the one it is like (none for one made of files
+	// of the user's own)
+	Prepare []string
+	// Err is why what is here does not make a model of the command's flags ready (nil for a
+	// model of the definitions, which is not looked for here)
+	Err error
 }
 
 func (e *NotPreparedError) Error() string {
 	names := strings.Join(e.Models, " ")
-	return fmt.Sprintf("%s: %s %s not prepared on this machine: prepare %s first (hwnpu models prepare %s), then it runs without the network",
-		e.App, names, plural(len(e.Models), "is", "are"), plural(len(e.Models), "it", "them"), names)
+	if e.Err == nil {
+		return fmt.Sprintf("%s: %s %s not prepared on this machine: prepare %s first (hwnpu models prepare %s), then it runs without the network",
+			e.App, names, plural(len(e.Models), "is", "are"), plural(len(e.Models), "it", "them"), strings.Join(e.Prepare, " "))
+	}
+	msg := fmt.Sprintf("%s: %s (%s) %s not prepared on this machine, and what is here does not make %s ready: %v",
+		e.App, names, plural(len(e.Models), "a model the flags make", "models the flags make"), plural(len(e.Models), "is", "are"), plural(len(e.Models), "it", "them"), e.Err)
+	if len(e.Prepare) > 0 {
+		msg += fmt.Sprintf(" (hwnpu models prepare %s prepares what %s made of)", strings.Join(e.Prepare, " "), plural(len(e.Models), "it is", "they are"))
+	}
+	return msg
 }
+
+func (e *NotPreparedError) Unwrap() error { return e.Err }
 
 func plural(n int, one, many string) string {
 	if n == 1 {
@@ -109,6 +175,7 @@ func NotPrepared(app *ai.App, p *ai.Plan) error {
 			e.Models = append(e.Models, it.Model)
 		}
 	}
+	e.Prepare = e.Models
 	return e
 }
 

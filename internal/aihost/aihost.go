@@ -122,7 +122,7 @@ func (h *Host) Run(ctx context.Context, spec ai.AppSpec, o ai.RunSpec, log func(
 	if err != nil {
 		return nil, err
 	}
-	p.NoCompile, p.AcceptLicenses, p.AllowOffNPU = o.NoCompile, o.AcceptLicenses, o.AllowOffNPU
+	p.NoCompile, p.AcceptLicenses, p.AllowOffNPU, p.Local = o.NoCompile, o.AcceptLicenses, o.AllowOffNPU, o.Local
 	if !p.Compiled() {
 		h.logf("preparing %s's models", spec.Name)
 	}

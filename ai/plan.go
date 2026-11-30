@@ -49,6 +49,11 @@ type Plan struct {
 	AllowOffNPU bool
 	// Log is where Run shows it (standard error when nil).
 	Log io.Writer
+	// Local makes the uses ready from what this machine has alone: no source is reached, nothing
+	// is downloaded or converted, and what is missing is the error. A command does so for a
+	// model its flags made of files that are here, on a machine that is no builder: nothing
+	// else prepares such a model there ("models prepare" takes the definitions' names).
+	Local bool
 
 	store   Store
 	npu     airole.NPU
@@ -757,6 +762,9 @@ func (p *Plan) Run(ctx context.Context, fn func(Progress)) (err error) {
 	// nor downloads a checkpoint: what they lack is an error that names it (a builder, a source
 	// written back to, converts it and puts it there for the others: store.Builder)
 	pctx := prepareContext(ctx)
+	if p.Local {
+		pctx = localContext(ctx)
+	}
 	var todo []int
 	for i, it := range p.Items {
 		if !it.Ready || compile && !it.Compiled && !p.npu.CPU(it.model) {
@@ -888,6 +896,10 @@ func (p *Plan) Run(ctx context.Context, fn func(Progress)) (err error) {
 			dir := aieng.Must().ModelDir(it.model)
 			files, err := it.req.role.Prepare(airole.PrepareEnv{Ctx: r.seeing(console.WithLog(aieng.Must().WithModel(pctx, it.model), out)), Model: it.model, Base: p.store.base(it.model), Dir: dir, NPU: p.npu, Log: out})
 			if err != nil {
+				if p.Local {
+					// the sources were not asked: what is missing is not here, no more
+					return fmt.Errorf("ai: preparing %s (%s): %w", it.Use, it.Model, notHere(err))
+				}
 				return fmt.Errorf("ai: preparing %s (%s): %w", it.Use, it.Model, notInSources(err))
 			}
 			r.learnParts(pctx)
