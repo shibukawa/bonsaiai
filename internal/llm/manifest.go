@@ -654,7 +654,8 @@ func PartBytes(path string) int64 {
 // machine. The conversion records the absolute path it read the checkpoint from, which is in the
 // cache of the machine that converted it: an export shared through the sources (or Hugging Face)
 // names another user's cache. A path that is not here is taken to the same place under this
-// machine's cache (its original/ or derived/ and what follows); else it is kept, for the error.
+// machine's cache (its original/, derived/ or experts/ and what follows: an export converted
+// from the pack names the pack); else it is kept, for the error.
 //
 // The pack of the checkpoint's experts (experts.WritePack, in the cache's experts/OWNER/NAME:
 // what a machine that prepares the model takes from the sources in place of the checkpoint) is
@@ -673,7 +674,7 @@ func localCheckpoint(p string) string {
 		return p
 	}
 	at := -1
-	for _, dir := range []string{"/original/", "/derived/"} {
+	for _, dir := range []string{"/original/", "/derived/", "/experts/"} {
 		at = max(at, strings.LastIndex(slash, dir))
 	}
 	if at < 0 {
