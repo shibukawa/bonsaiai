@@ -285,11 +285,14 @@ func (p *Plan) planParts(ctx context.Context) {
 			}
 			it.Parts = make([]Part, len(parts))
 			var down int64
+			unknown := false
 			for k, pt := range parts {
 				it.Parts[k] = Part{Name: pt.Name, Of: pt.Of, Bytes: pt.Bytes, Here: pt.Here, Functions: pt.Functions, Compile: pt.Compile, Built: pt.Built, Input: pt.Input}
 				down += pt.Download()
+				// a file to download whose size no source told (a gated repository): not none
+				unknown = unknown || !pt.Here && !pt.Built && pt.Bytes == 0
 			}
-			if !it.Ready {
+			if !it.Ready && !unknown {
 				it.Download = down
 			}
 		}()
@@ -304,8 +307,8 @@ func (it Item) Downloaded() bool {
 		return false
 	}
 	for _, pt := range it.Parts {
-		if pt.Download() > 0 {
-			return false
+		if !pt.Here && !pt.Built {
+			return false // to download, its size known or not
 		}
 	}
 	return true

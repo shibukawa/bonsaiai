@@ -184,3 +184,11 @@ func TestStateParts(t *testing.T) {
 		t.Errorf("compiled: %q", c)
 	}
 }
+
+// TestStateUnknownSize: a part to download whose size is not known is still to download.
+func TestStateUnknownSize(t *testing.T) {
+	it := ai.Item{Parts: []ai.Part{{Name: "transformer/config.json", Input: true}}}
+	if s := state(it, "coreai"); s != "missing" {
+		t.Errorf("a file of unknown size, not here: %q", s)
+	}
+}
