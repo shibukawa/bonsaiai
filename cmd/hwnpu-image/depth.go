@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/shibukawa/hwnpu/ai"
 	"github.com/shibukawa/hwnpu/ai/vision"
 	"github.com/shibukawa/hwnpu/internal/console"
 	"github.com/shibukawa/hwnpu/internal/pixels"
@@ -36,7 +37,7 @@ import (
 // the cameras in cameras.json and with --ply the points in one frame.
 type DepthCmd struct {
 	Pictures    []string `arg:"" type:"existingfile" help:"The pictures (with a multi-view export, exactly its views)."`
-	Model       string   `short:"m" placeholder:"NAME|EXPORT" default:"depth" help:"The model: a name, a family or a use of models.yaml (depth: DA3-SMALL, DA3-BASE or DA3MONO-LARGE by the memory, as da3; da3, da3:small, da3metric, moge, moge:vitl; a family alone picks for the machine's memory, or for the memory a tag names: moge:8g), run from NAME.amd-npu2 (in the cache's entries/amd-xdna2 or ~/models), or an export's directory (tools/amd/iron_da3.py, iron_moge.py; a multi-view one of iron_da3.py --views)."`
+	Model       string   `short:"m" placeholder:"NAME|EXPORT" default:"depth" help:"The model: a name, a family or a use of models.yaml (depth: DA3-SMALL, DA3-BASE or DA3MONO-LARGE by the memory, as da3; da3, da3:small, da3metric, moge, moge:vitl; a family alone picks for the machine's memory, or for the memory a tag names: moge:8g), run from NAME.amd-npu2 (in the cache's entries/amd-xdna2 or ~/models), an export the definitions pin by a name of its own (da3-small-mv3.amd-npu2, DA3-SMALL's of three views: hwnpu models prepare takes that name), or an export's directory (tools/amd/iron_da3.py, iron_moge.py; a multi-view one of iron_da3.py --views)."`
 	Out         string   `short:"o" type:"path" placeholder:"DIR" help:"The directory to write into (default: next to each picture)."`
 	Raw         bool     `help:"Also write the depth as raw float32 (NAME.depth.f32, at the export's size; MoGe-2 also NAME.points.f32)."`
 	Sky         bool     `help:"Also write the sky mask (NAME.sky.png); DA3-SMALL / BASE: the confidence (NAME.conf.png); MoGe-2: the mask (NAME.mask.png)."`
@@ -61,14 +62,16 @@ func (c *DepthCmd) Run(ctx context.Context) error {
 	var how made
 	name := c.Model
 	if !isPath(c.Model) {
-		// an export models.yaml pins by its name (one made by hand: DA3-SMALL's multi-view
-		// da3-small-mv3.amd-npu2), here or fetched from hwnpud's sources, run from its directory
-		d, err := pinnedExport(ctx, c.Model, lw)
+		// an export models.yaml pins by its name beside its model's own (DA3-SMALL's multi-view
+		// da3-small-mv3.amd-npu2): the model ai.PinnedExport makes of it, which "models prepare"
+		// with that name takes from the sources (a builder at this run)
+		cat, err := ai.Store{}.Catalog()
 		if err != nil {
 			return err
 		}
-		if d != "" {
-			c.Model, name = d, d
+		if m, export, ok := cat.PinnedExport(c.Model); ok {
+			d := ai.PinnedExport(m.Name, export)
+			how.settings, name = d.Settings, d.Like
 		}
 	}
 	if isPath(c.Model) {

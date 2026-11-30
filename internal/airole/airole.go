@@ -47,6 +47,11 @@ type Role struct {
 	// Revision counts the changes to what Prepare makes that call for preparing again: a store
 	// prepared by an earlier revision counts as not prepared.
 	Revision int
+	// NamedExports says that Prepare takes the setting export (ai.ExportSetting): the name of an
+	// export the definitions pin for the model beside its own (DA3-SMALL's multi-view
+	// da3-small-mv3.amd-npu2), taken from the sources as the model's own is. "models prepare"
+	// then takes that name (ai.ModelsApp), and a command runs it by it.
+	NamedExports bool
 	// Usable, when not nil, says whether what Prepare made still runs here (nil when it does):
 	// a store whose files depend on what this machine had when it was prepared (ONNX Runtime's
 	// library for a model it put on the CPU) counts as not prepared when that is gone, so that

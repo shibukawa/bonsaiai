@@ -24,13 +24,16 @@ func Depth(name string) ai.Use[*DepthEstimator] {
 
 // The definition of a depth model may give the programs export: a directory of
 // tools/amd/iron_da3.py (one of --views N among them: a multi-view export, EstimateViews),
-// iron_moge.py, or one Prepare made for Apple's or Intel's NPU. depthRole's Prepare and Load
-// are the engine's (ai/vision/engine).
+// iron_moge.py, or one Prepare made for Apple's or Intel's NPU; or the setting export
+// (ai.ExportSetting, ai.PinnedExport): the name of an export the definitions pin for the model
+// beside its own (DA3-SMALL's da3-small-mv3.amd-npu2, of three views), which Prepare takes from
+// the sources. depthRole's Prepare and Load are the engine's (ai/vision/engine).
 var depthRole = &airole.Role{
-	Name:     "depth",
-	Remote:   func(h *airpc.Handle) io.Closer { return &DepthEstimator{p: airpc.RemoteProxy[depthEstimatorImpl](h)} },
-	Revision: 2, // 1: every size's programs made at Prepare; 2: MoGe-2's too (a run reaches no source)
-	Kinds:    []catalog.Kind{catalog.KindDepth},
+	Name:         "depth",
+	Remote:       func(h *airpc.Handle) io.Closer { return &DepthEstimator{p: airpc.RemoteProxy[depthEstimatorImpl](h)} },
+	Revision:     2, // 1: every size's programs made at Prepare; 2: MoGe-2's too (a run reaches no source)
+	Kinds:        []catalog.Kind{catalog.KindDepth},
+	NamedExports: true,
 }
 
 // DepthMap is the depth of a picture.

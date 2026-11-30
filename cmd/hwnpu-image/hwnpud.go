@@ -14,7 +14,7 @@ import (
 
 // hwnpu-image runs no engine of its own: its models run in hwnpud through the ai package, and
 // what it asks that is not a model (its list, why a family picked a model, an export's family,
-// an export the definitions pin, Anima's conversion) goes to hwnpud's engine on a session of its
+// Anima's conversion) goes to hwnpud's engine on a session of its
 // own (internal/imagewire.Host). With HWNPU_DAEMON=off it says that it needs hwnpud.
 
 // hwnpud runs fn on a session with hwnpud, whose notes went to the log of ai's session before.
@@ -65,14 +65,4 @@ func imageExport(ctx context.Context, dir string) (d ai.Definition, err error) {
 		return err
 	})
 	return d, err
-}
-
-// pinnedExport is the export the definitions pin by name for AMD's NPU, here or fetched from
-// hwnpud's sources; "" for none.
-func pinnedExport(ctx context.Context, name string, log io.Writer) (dir string, err error) {
-	err = hwnpud(ctx, func(s *imagewire.Session) error {
-		dir, err = s.Pinned(ctx, name, log)
-		return err
-	})
-	return dir, err
 }
