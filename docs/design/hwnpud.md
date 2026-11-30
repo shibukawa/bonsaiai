@@ -329,7 +329,8 @@ With hwnpud they split in two.
   that hwnpud's settings are used and which files hwnpud reads; with `auto` it runs in its own
   process with its own settings. `hwnpu service status` shows the settings and what differs in the
   shell it runs in; `hwnpu service install` warns of the variables only the shell sets.
-  An app's `models env` (`ai/cli.Env`) shows hwnpud's settings beside its shell's, and when a
+  An app's `models env` (`ai/cli.Env`) shows the settings in effect, hwnpud's, and only the
+  names of what the shell sets that hwnpud does not take (its values would read as used), and when a
   prepare stops at what the sources lack (`ai.ErrNotInSources`, which crosses the socket) while
   only the shell has a source written back to, the client adds how to give hwnpud that source
   (`hwnpu config add model-source`): hwnpud's settings stay its own (2026-11-30).

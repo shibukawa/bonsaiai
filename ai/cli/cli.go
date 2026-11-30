@@ -364,8 +364,8 @@ const Usage = `  models [--json]                          the models the app use
                                            download as above, and compile for this machine's NPU;
                                            both show the sizes first and ask (-y: do not ask);
                                            the app then runs without the network
-  models env [--json]                      the settings the models are prepared and run with:
-                                           hwnpud's beside this shell's, those that differ marked
+  models env [--json]                      the settings the models are prepared and run with
+                                           (hwnpud's), and what the shell sets that is not used
   status [--json] [-w EVERY] [--wake]      this machine's NPU: the device, how busy it is, what uses it`
 
 // Run runs the command the arguments name, for an app that parses its command line itself:

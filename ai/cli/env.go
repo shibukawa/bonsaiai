@@ -29,67 +29,64 @@ type EnvOptions struct {
 type envJSON struct {
 	App string `json:"app"`
 	// Through is who prepares and runs the models: "hwnpud", or "here" (HWNPU_DAEMON=off, or
-	// auto with no hwnpud answering).
+	// auto with hwnpud not answering or of other settings).
 	Through string `json:"through"`
 	// Error is why hwnpud did not answer, "" when it did or was not asked.
-	Error  string   `json:"error,omitempty"`
-	Hwnpud *envSide `json:"hwnpud,omitempty"`
-	Here   envSide  `json:"here"`
-	Differ []string `json:"differ,omitempty"`
-}
-
-// envSide is one side's settings.
-type envSide struct {
-	PID      int               `json:"pid,omitempty"`
-	Service  string            `json:"service,omitempty"`
+	Error string `json:"error,omitempty"`
+	// PID and Service are hwnpud's, when it prepares and runs them.
+	PID     int    `json:"pid,omitempty"`
+	Service string `json:"service,omitempty"`
+	// Settings are the settings in effect: hwnpud's when it prepares and runs the models, this
+	// process's otherwise. Passwords in URLs are taken out, credentials shown only as set.
 	Settings map[string]string `json:"settings"`
-	Files    []string          `json:"files,omitempty"`
-	// Builder is whether it converts what the sources lack (a source written back to), and
+	// Files are the .env files hwnpud reads.
+	Files []string `json:"files,omitempty"`
+	// Builder is whether what the sources lack is converted (a source written back to), and
 	// Writebacks those sources.
 	Builder    bool     `json:"builder"`
 	Writebacks []string `json:"writebacks,omitempty"`
+	// Unused are the variables this process has that hwnpud does not take (set in the shell
+	// alone, or otherwise there): only their names.
+	Unused []string `json:"unused,omitempty"`
 }
 
-func side(settings map[string]string) envSide {
-	w := daemon.Writebacks(settings)
-	return envSide{Settings: settings, Builder: len(w) > 0, Writebacks: w}
-}
-
-// Env writes the settings the app's models are prepared and run with, as go env does Go's:
-// where the models are and come from (hwnpud's, from the .env files it reads, as it prepares
-// and runs them) beside this process's own (its shell and .env files), with those that differ
-// marked. hwnpud's are the ones used (docs/design/hwnpud.md, Settings): one set in the shell
-// alone (~/.zprofile) does not reach it. Passwords in URLs are taken out, and credentials shown
-// only as set.
+// Env writes the settings the app's models are prepared and run with, as go env does Go's.
+// Through hwnpud they are hwnpud's (from the .env files it reads, docs/design/hwnpud.md,
+// Settings), not the shell's: the variables the shell sets that hwnpud does not take are named,
+// with the key that gives hwnpud them, but their values are not shown. Passwords in URLs are taken
+// out, and credentials shown only as set.
 func Env(ctx context.Context, app *ai.App, o EnvOptions) error {
 	out := cmp.Or[io.Writer](o.Out, os.Stdout)
-	j := envJSON{App: app.Name, Through: "here", Here: side(daemon.LocalSettings())}
+	here := daemon.LocalSettings()
+	j := envJSON{App: app.Name, Through: "here", Settings: here}
 	mode := daemon.Mode(daemon.DefaultMode())
 	if mode != "off" {
 		hctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		h, err := daemon.NewClient("").Hello(hctx)
 		cancel()
+		if err == nil && h.Protocol != daemon.Protocol {
+			err = fmt.Errorf("hwnpud speaks protocol %d, this client %d", h.Protocol, daemon.Protocol)
+		}
+		var unused []string
+		for _, m := range daemon.Compare(here, h.Settings) {
+			if m.Here != "" {
+				unused = append(unused, m.Name)
+			}
+		}
 		switch {
 		case err != nil:
 			j.Error = err.Error()
-		case h.Protocol != daemon.Protocol:
-			j.Error = fmt.Sprintf("hwnpud speaks protocol %d, this client %d", h.Protocol, daemon.Protocol)
-		default:
-			s := side(h.Settings)
-			if s.Settings == nil {
-				s.Settings = map[string]string{}
-			}
-			s.PID, s.Service, s.Files = h.PID, h.Service, h.Files
-			j.Hwnpud = &s
-			for _, m := range daemon.Compare(j.Here.Settings, h.Settings) {
-				j.Differ = append(j.Differ, m.Name)
-			}
-			// with auto, a client of other settings runs here (daemon.Use)
-			if mode == "on" || len(j.Differ) == 0 {
-				j.Through = "hwnpud"
+		// with auto, a client of other settings runs here with its own (daemon.Use)
+		case mode == "on" || len(daemon.Compare(here, h.Settings)) == 0:
+			j.Through, j.PID, j.Service, j.Files, j.Unused = "hwnpud", h.PID, h.Service, h.Files, unused
+			j.Settings = h.Settings
+			if j.Settings == nil {
+				j.Settings = map[string]string{}
 			}
 		}
 	}
+	j.Writebacks = daemon.Writebacks(j.Settings)
+	j.Builder = len(j.Writebacks) > 0
 	if o.JSON {
 		e := json.NewEncoder(out)
 		e.SetIndent("", "  ")
@@ -101,92 +98,66 @@ func Env(ctx context.Context, app *ai.App, o EnvOptions) error {
 }
 
 func writeEnv(out io.Writer, j envJSON, mode string) {
-	builder := func(s envSide) string {
-		if s.Builder {
-			return "converts what the sources lack and puts it in " + strings.Join(s.Writebacks, ", ")
-		}
-		return "converts nothing: takes only what the sources hold (no source with ?writeback=true)"
-	}
-	if j.Hwnpud == nil {
-		switch {
-		case mode == "off":
-			fmt.Fprintf(out, "%s prepares and runs the models in its own process (%s=off), with these settings:\n", j.App, daemon.ModeEnv)
-		case j.Error != "":
-			fmt.Fprintf(out, "hwnpud does not answer (%s); %s's own settings:\n", j.Error, j.App)
-		}
-		writeSettings(out, nil, j.Here.Settings, nil)
-		fmt.Fprintf(out, "\nthis process %s\n", builder(j.Here))
-		return
-	}
-	who := "hwnpud"
-	if j.Hwnpud.PID != 0 {
-		who = fmt.Sprintf("hwnpud (pid %d", j.Hwnpud.PID)
-		if j.Hwnpud.Service != "" {
-			who += ", " + j.Hwnpud.Service
-		}
-		who += ")"
-	}
-	if j.Through == "hwnpud" {
-		fmt.Fprintf(out, "%s prepares and runs the models, with its settings, not this shell's:\n", who)
-	} else {
-		fmt.Fprintf(out, "%s runs the models in its own process (%s=auto: %s's settings differ):\n", j.App, daemon.ModeEnv, who)
-	}
-	writeSettings(out, j.Hwnpud.Settings, j.Here.Settings, j.Differ)
-	files := j.Hwnpud.Files
-	if len(files) == 0 {
-		files = []string{envfile.UserFile()}
-	}
-	fmt.Fprintf(out, "\nhwnpud reads %s\n", strings.Join(files, ", "))
-	fmt.Fprintf(out, "hwnpud %s\n", builder(*j.Hwnpud))
 	switch {
-	case j.Here.Builder && !j.Hwnpud.Builder:
-		fmt.Fprintf(out, "this shell would convert them (%s has ?writeback=true), but hwnpud does not see it\n", strings.Join(j.Here.Writebacks, ", "))
-	case !j.Here.Builder && j.Hwnpud.Builder:
-		fmt.Fprintf(out, "this shell would convert nothing; hwnpud's settings are used\n")
+	case j.Through == "hwnpud":
+		who := "hwnpud"
+		if j.PID != 0 {
+			who = fmt.Sprintf("hwnpud (pid %d", j.PID)
+			if j.Service != "" {
+				who += ", " + j.Service
+			}
+			who += ")"
+		}
+		files := j.Files
+		if len(files) == 0 {
+			files = []string{envfile.UserFile()}
+		}
+		fmt.Fprintf(out, "%s prepares and runs the models, with the settings of %s:\n", who, strings.Join(files, ", "))
+	case mode == "off":
+		fmt.Fprintf(out, "%s prepares and runs the models in its own process (%s=off), with these settings:\n", j.App, daemon.ModeEnv)
+	case j.Error != "":
+		fmt.Fprintf(out, "hwnpud does not answer (%s); %s prepares and runs the models in its own process, with these settings:\n", j.Error, j.App)
+	default:
+		fmt.Fprintf(out, "%s prepares and runs the models in its own process (%s=auto: hwnpud's settings differ), with these settings:\n", j.App, daemon.ModeEnv)
 	}
-	if len(j.Differ) > 0 && j.Through == "hwnpud" {
-		fmt.Fprintf(out, "\n* differs: hwnpud's is used. hwnpu config set|add KEY VALUE writes it where hwnpud reads it (hwnpu config keys; hwnpu config list)\n")
+	writeSettings(out, j.Settings)
+	if j.Builder {
+		fmt.Fprintf(out, "\nwhat the sources lack is converted here and put in %s\n", strings.Join(j.Writebacks, ", "))
+	} else {
+		fmt.Fprintf(out, "\nnothing is converted: only what the sources hold is taken (no source with ?writeback=true)\n")
+	}
+	if len(j.Unused) > 0 {
+		fmt.Fprintf(out, "\nset in this shell, not used (hwnpud does not read the shell):\n")
+		tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+		for _, n := range j.Unused {
+			fix := "hwnpud does not take it"
+			if k, ok := envfile.KeyOf(n); ok {
+				verb := "set"
+				if k.List() {
+					verb = "add"
+				}
+				fix = fmt.Sprintf("hwnpu config %s %s VALUE gives it to hwnpud", verb, k.Name)
+			}
+			fmt.Fprintf(tw, "  %s\t%s\n", n, fix)
+		}
+		tw.Flush()
 	}
 }
 
-// writeSettings writes the settings by name: hwnpud's and this process's when there is a hwnpud
-// (there not nil), this process's alone otherwise.
-func writeSettings(out io.Writer, there, here map[string]string, differ []string) {
+// writeSettings writes the settings by name.
+func writeSettings(out io.Writer, settings map[string]string) {
 	var names []string
-	for k := range here {
+	for k := range settings {
 		names = append(names, k)
-	}
-	for k := range there {
-		if _, ok := here[k]; !ok {
-			names = append(names, k)
-		}
 	}
 	slices.Sort(names)
 	if len(names) == 0 {
 		fmt.Fprintln(out, "  nothing set")
 		return
 	}
-	show := func(m map[string]string, k string) string {
-		if v, ok := m[k]; ok {
-			return cmp.Or(v, `""`)
-		}
-		return "-"
-	}
 	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	if there == nil {
-		for _, k := range names {
-			fmt.Fprintf(tw, "  %s\t%s\n", k, show(here, k))
-		}
-		tw.Flush()
-		return
-	}
-	fmt.Fprintf(tw, "  \tHWNPUD\tTHIS SHELL\n")
 	for _, k := range names {
-		mark := ""
-		if slices.Contains(differ, k) {
-			mark = " *"
-		}
-		fmt.Fprintf(tw, "  %s%s\t%s\t%s\n", k, mark, show(there, k), show(here, k))
+		fmt.Fprintf(tw, "  %s\t%s\n", k, cmp.Or(settings[k], `""`))
 	}
 	tw.Flush()
 }
