@@ -205,29 +205,6 @@ func Prepare(ctx context.Context, s Setup) (string, error) {
 	return out, os.WriteFile(filepath.Join(out, "model.json"), append(b, '\n'), 0o644)
 }
 
-// ExportFormat is an export's Format for a program format (llm.Options.Backend): "intel" for
-// OpenVINO IR, "coreai" for Core AI's programs, else "coreml".
-func ExportFormat(backend string) string {
-	switch backend {
-	case llm.BackendIntel, llm.BackendCoreAI:
-		return backend
-	}
-	return "coreml"
-}
-
-// ProgramExt is the file name extension of a program of an export's Format.
-func ProgramExt(format string) string { return llm.ProgramExt(ProgramBackend(format)) }
-
-// ProgramBackend is the program format (llm.Options.Backend) of an export's Format ("" for an
-// export before Format: coreml).
-func ProgramBackend(format string) string {
-	switch format {
-	case llm.BackendIntel, llm.BackendCoreAI:
-		return format
-	}
-	return llm.BackendCoreML
-}
-
 // ConvertSizes converts each size of the export of Prepare in dir (Core AI or Core ML programs,
 // OpenVINO IR) ahead, or takes it from the shared layers, as the first picture of each aspect
 // would: an Estimator then needs no network nor conversion. log (nil: nowhere) is told of each

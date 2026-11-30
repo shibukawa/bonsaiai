@@ -62,23 +62,6 @@ func (c vitConfig) tokens() int { return c.rows() / 4 }
 // CLIP's mean and std (Ming's processor's image_mean, image_std).
 var clipMean, clipStd = [3]float32{0.48145466, 0.4578275, 0.40821073}, [3]float32{0.26862954, 0.26130258, 0.27577711}
 
-// smartResize is Ming's smart_resize (bailingmm_utils.py's, Qwen2-VL's): h x w to sides of
-// whole factors, the aspect kept, its pixels within minPixels and maxPixels.
-func smartResize(h, w, factor, minPixels, maxPixels int) (int, int) {
-	f := float64(factor)
-	round := func(x float64) int { return max(factor, int(math.RoundToEven(x/f))*factor) }
-	hb, wb := round(float64(h)), round(float64(w))
-	switch {
-	case hb*wb > maxPixels:
-		beta := math.Sqrt(float64(h*w) / float64(maxPixels))
-		hb, wb = max(factor, int(math.Floor(float64(h)/beta/f))*factor), max(factor, int(math.Floor(float64(w)/beta/f))*factor)
-	case hb*wb < minPixels:
-		beta := math.Sqrt(float64(minPixels) / float64(h*w))
-		hb, wb = int(math.Ceil(float64(h)*beta/f))*factor, int(math.Ceil(float64(w)*beta/f))*factor
-	}
-	return hb, wb
-}
-
 // vitPatches are img's patches as Ming's processor gives them: process_vision_info's resize
 // (fetch_image: sides of whole 28s, 3136 to 802816 pixels), then to gw x gh patches of 14 (the
 // image processor's, its sides those of the graphs), both bicubic as PIL's; rescaled and

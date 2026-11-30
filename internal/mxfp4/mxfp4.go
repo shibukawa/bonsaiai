@@ -10,12 +10,6 @@ package mxfp4
 
 import "math"
 
-// Block is the values of a block.
-const Block = 32
-
-// Values are e2m1's values by their 4 bits.
-var Values = [16]float32{0, 0.5, 1, 1.5, 2, 3, 4, 6, -0, -0.5, -1, -1.5, -2, -3, -4, -6}
-
 // doubled are Values times 2, integers.
 var doubled = [16]int8{0, 1, 2, 3, 4, 6, 8, 12, 0, -1, -2, -3, -4, -6, -8, -12}
 
@@ -72,9 +66,6 @@ func interleave(a, b *Vec) pairVec {
 	}
 	return p
 }
-
-// scale is 2^(e-127), and 2^-127 for e of 0 (a value under float32's normal ones, as zero).
-func scale(e byte) float32 { return math.Float32frombits(uint32(e) << 23) }
 
 // dotGo is Dot without the kernel.
 func dotGo(w, e []byte, v *Vec) float32 {

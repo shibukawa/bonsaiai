@@ -38,9 +38,6 @@ import (
 // add_generation_prompt, as Ming's image generation renders it).
 const Template = "<role>SYSTEM</role>你是一个友好的AI助手。\n\ndetailed thinking off<|role_end|><role>HUMAN</role>%s<|role_end|><role>ASSISTANT</role>"
 
-// TextDir is the text encoder's directory in the export.
-const TextDir = "text"
-
 // HiddenLayers are the text encoder's hidden states the DiT reads (Ming's
 // selected_hidden_states_layers), in the order the caption graph takes them side by side.
 var HiddenLayers = []int{5, 12, 20}
