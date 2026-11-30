@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/shibukawa/hwnpu/internal/f32"
 	"io"
 	"math"
 	"os"
@@ -39,6 +40,10 @@ type TextEncoder struct {
 	norm      []float32
 	ahead     bool
 	log       io.Writer
+
+	// HostExperts runs the routed experts on the CPU in MXFP4 even where the export has their
+	// programs for the Neural Engine (TextManifest.ExpertRows): for comparing the two.
+	HostExperts bool
 
 	// Times of the last Encode: the programs (loads included) and the experts
 	Programs, Experts time.Duration
@@ -132,19 +137,32 @@ func (t *TextEncoder) Encode(ctx context.Context, ids []int32) (Hidden, error) {
 	for r := range pos {
 		pos[r] = mil.Position{r, r, r}
 	}
-	h, _, err := t.run(ctx, x, pos, 0, n)
+	h, _, err := t.run(ctx, x, pos, nil)
 	return h, err
 }
 
 // Queries is the rows of the image model's learned queries (Ming's img_gen_scales 16: 16 x 16).
 const Queries = mil.CapQueries
 
+// InputImage is an edit's image as Ling reads it: its rows (the vision tower's, Tokens x hidden,
+// row by row over a grid of GH x GW merged patches), which take the places of the prompt's patch
+// tokens (EditPrompt).
+type InputImage struct {
+	Rows   []float32
+	GH, GW int
+}
+
+// Tokens is the image's rows.
+func (im *InputImage) Tokens() int { return im.GH * im.GW }
+
 // EncodeImage runs the prompt ids with the image's learned queries after it, as Ming's
-// get_condition_embeds_for_image_gen does: the text's rows, the image's start token, the queries'
-// rows (queries, Queries x hidden, mlp/'s query_tokens_dict) at 3 D positions and routed by the
-// image router, the end token. It returns the hidden states mil.Hidden of the text's rows and the
-// last (after the final norm) of the queries' rows, the connector's input.
-func (t *TextEncoder) EncodeImage(ctx context.Context, ids []int32, queries []float32) (Hidden, []float32, error) {
+// get_condition_embeds_for_image_gen does: the text's rows (with an edit's image, in among them,
+// at the patch tokens), the image's start token, the queries' rows (queries, Queries x hidden,
+// mlp/'s query_tokens_dict), the end token. Image rows (the edit's and the queries) take 3 D
+// positions and the image router. It returns the hidden states mil.Hidden of the text's rows
+// (the input image's included) and the last (after the final norm) of the queries' rows, the
+// connector's input.
+func (t *TextEncoder) EncodeImage(ctx context.Context, ids []int32, queries []float32, img *InputImage) (Hidden, []float32, error) {
 	l := t.l
 	H := l.Hidden
 	n := len(ids)
@@ -163,23 +181,61 @@ func (t *TextEncoder) EncodeImage(ctx context.Context, ids []int32, queries []fl
 		return nil, nil, err
 	}
 	inv := 1 / t.m.Scale
+	isImage := make([]bool, len(all))
+	// the edit's image rows at its patch tokens
+	at := -1
+	if img != nil {
+		at = slices.Index(ids, patch)
+		if at < 0 || at+img.Tokens() > n || slices.ContainsFunc(ids[at:at+img.Tokens()], func(id int32) bool { return id != patch }) || len(img.Rows) != img.Tokens()*H {
+			return nil, nil, fmt.Errorf("ming: the prompt holds no %d patch tokens for the image's rows", img.Tokens())
+		}
+		for j, v := range img.Rows {
+			x[at*H+j] = v * inv
+		}
+		for r := at; r < at+img.Tokens(); r++ {
+			isImage[r] = true
+		}
+	}
 	for j, v := range queries {
 		x[(n+1)*H+j] = v * inv
 	}
 	for j, v := range end {
 		x[(n+1+Queries)*H+j] = v * inv
 	}
-	// get_t_scale_rope_index: the queries a grid of 1 x Queries (thw 1, 2, 2 Queries merged by 2),
-	// t = h = the text's rows and the start token, w from there minus (Queries - 1) / 2
+	for r := n + 1; r < n+1+Queries; r++ {
+		isImage[r] = true
+	}
+	// get_t_scale_rope_index: text rows count on from the last position; an image's grid of gh x
+	// gw takes t = h = w = where the text left off, h and w then plus its row and column less
+	// (side - 1) / 2; the text after it goes on from t + 1. The queries are a grid of 1 x Queries
+	// (thw 1, 2, 2 Queries merged by 2)
+	type grid struct{ at, gh, gw int }
+	var grids []grid
+	if img != nil {
+		grids = append(grids, grid{at, img.GH, img.GW})
+	}
+	grids = append(grids, grid{n + 1, 1, Queries})
 	pos := make([]mil.Position, len(all))
-	for r := 0; r <= n; r++ {
-		pos[r] = mil.Position{r, r, r}
+	next, r := 0, 0
+	for _, gr := range grids {
+		for ; r < gr.at; r++ {
+			pos[r] = mil.Position{next, next, next}
+			next++
+		}
+		t0 := next
+		for y := range gr.gh {
+			for c := range gr.gw {
+				pos[r] = mil.Position{t0, t0 + y - (gr.gh-1)/2, t0 + c - (gr.gw-1)/2}
+				r++
+			}
+		}
+		next = t0 + 1
 	}
-	for j := range Queries {
-		pos[n+1+j] = mil.Position{n + 1, n + 1, n + 1 + j - (Queries-1)/2}
+	for ; r < len(all); r++ {
+		pos[r] = mil.Position{next, next, next}
+		next++
 	}
-	pos[n+1+Queries] = mil.Position{n + 2, n + 2, n + 2}
-	h, last, err := t.run(ctx, x, pos, n+1, n+1+Queries)
+	h, last, err := t.run(ctx, x, pos, isImage)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -212,9 +268,9 @@ func (t *TextEncoder) embed(ids []int32, m int) ([]float32, error) {
 }
 
 // run runs the parts over x (the bucket's rows, the first len(pos) real, at pos), the rows
-// [imgLo, imgHi) routed by the image router: the hidden states mil.Hidden of the real rows, and
+// isImage (nil for none) routed by the image router: the hidden states mil.Hidden of the real rows, and
 // the last after the final norm.
-func (t *TextEncoder) run(ctx context.Context, x []float32, pos []mil.Position, imgLo, imgHi int) (Hidden, []float32, error) {
+func (t *TextEncoder) run(ctx context.Context, x []float32, pos []mil.Position, isImage []bool) (Hidden, []float32, error) {
 	l := t.l
 	H, E, K := l.Hidden, l.Experts, l.TopK
 	n := len(pos)
@@ -234,9 +290,25 @@ func (t *TextEncoder) run(ctx context.Context, x []float32, pos []mil.Position, 
 	cos, sin := l.Rope(full)
 	out := Hidden{}
 	want := func(i int) bool { return slices.Contains(t.m.Hidden, i) }
-	names := make([]string, len(t.m.Parts))
-	for i, p := range t.m.Parts {
-		names[i] = t.m.Program(p, R)
+	// with the experts on the Neural Engine, each part is followed by its layer's experts'
+	// program at one slot size for the prompt (an expert's rows a call; more go in further calls)
+	ne := len(t.m.ExpertRows) > 0 && !t.HostExperts
+	slot := 0
+	if ne {
+		slot = t.m.ExpertRows[len(t.m.ExpertRows)-1]
+		for _, r := range t.m.ExpertRows {
+			if n*K <= r*E*3/4 {
+				slot = r
+				break
+			}
+		}
+	}
+	var names []string
+	for _, p := range t.m.Parts {
+		names = append(names, t.m.Program(p, R))
+		if ne {
+			names = append(names, p.Experts+"#"+RowsFunction(slot))
+		}
 	}
 	xs, idx, w, ys := make([][]float32, n), make([][]int, n), make([][]float32, n), make([][]float32, n)
 	for r := range n {
@@ -244,25 +316,39 @@ func (t *TextEncoder) run(ctx context.Context, x []float32, pos []mil.Position, 
 	}
 	t0 := time.Now()
 	var expertsTime time.Duration
+	var y []float32 // the part's output, the next experts' program's rows
+	W := l.PartOut()
 	err := runner.InTurn(ctx, names, t.ahead, t.open, func(i int, p runner.Program) error {
-		layer := t.m.Parts[i].Layer
-		y, err := p.Run(ctx, map[string][]float32{"x": x, "mask": mask, "cos": cos, "sin": sin})
-		if err != nil {
-			return err
+		part := i
+		if ne {
+			part = i / 2
+		}
+		layer := t.m.Parts[part].Layer
+		if !ne || i%2 == 0 {
+			var err error
+			if y, err = p.Run(ctx, map[string][]float32{"x": x, "mask": mask, "cos": cos, "sin": sin}); err != nil {
+				return err
+			}
+			for r := range n {
+				row := y[r*W : (r+1)*W]
+				xs[r] = row[H : 2*H]
+				if isImage != nil && isImage[r] {
+					l.Choose(row[2*H+E:2*H+2*E], t.imageBias[layer], idx[r], w[r])
+				} else {
+					l.Choose(row[2*H:2*H+E], t.bias[layer], idx[r], w[r])
+				}
+				clear(ys[r])
+			}
+			if ne {
+				return nil // the experts' program next
+			}
 		}
 		te := time.Now()
-		W := l.PartOut()
-		for r := range n {
-			row := y[r*W : (r+1)*W]
-			xs[r] = row[H : 2*H]
-			if r >= imgLo && r < imgHi {
-				l.Choose(row[2*H+E:2*H+2*E], t.imageBias[layer], idx[r], w[r])
-			} else {
-				l.Choose(row[2*H:2*H+E], t.bias[layer], idx[r], w[r])
+		if ne {
+			if err := runExperts(ctx, p, slot, l, xs, idx, w, ys); err != nil {
+				return err
 			}
-			clear(ys[r])
-		}
-		if err := t.host.Run(layer, xs, idx, w, ys); err != nil {
+		} else if err := t.host.Run(layer, xs, idx, w, ys); err != nil {
 			return err
 		}
 		next := make([]float32, R*H)
@@ -336,4 +422,41 @@ func rmsNorm(x, w []float32, eps float64) {
 	for i := range x {
 		x[i] = x[i] * r * w[i]
 	}
+}
+
+// runExperts runs a layer's routed experts with their program on the Neural Engine (mil.ExpertsPart
+// of slot rows an expert): each row's chosen experts get the row in a slot of theirs, a call at a
+// time while some expert has rows left; each output row is added to its row's ys, weighed by w.
+func runExperts(ctx context.Context, p runner.Program, slot int, l Ling, xs [][]float32, idx [][]int, w [][]float32, ys [][]float32) error {
+	E, H := l.Experts, l.Hidden
+	type at struct{ r, k int }
+	by := make([][]at, E)
+	most := 0
+	for r, ix := range idx {
+		for k, e := range ix {
+			by[e] = append(by[e], at{r, k})
+			most = max(most, len(by[e]))
+		}
+	}
+	x := make([]float32, E*slot*H)
+	for pass := 0; pass*slot < most; pass++ {
+		clear(x)
+		for e, list := range by {
+			for j := pass * slot; j < min(len(list), (pass+1)*slot); j++ {
+				copy(x[(e*slot+j-pass*slot)*H:], xs[list[j].r])
+			}
+		}
+		y, err := p.Run(ctx, map[string][]float32{"x": x})
+		if err != nil {
+			return err
+		}
+		for e, list := range by {
+			for j := pass * slot; j < min(len(list), (pass+1)*slot); j++ {
+				a := list[j]
+				o := y[(e*slot+j-pass*slot)*H:][:H]
+				f32.Axpy(ys[a.r], w[a.r][a.k], o)
+			}
+		}
+	}
+	return nil
 }

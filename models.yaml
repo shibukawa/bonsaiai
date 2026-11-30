@@ -1158,6 +1158,8 @@ models:
       transformer/diffusion_pytorch_model-00003-of-00005.safetensors: 209c3e966b4277a8a2e10bb2d5da705b5a2d38acb0edefe94ccbcc3673f026fa
       transformer/diffusion_pytorch_model-00004-of-00005.safetensors: f2119547bc314265cd1822ed85bcc1922de0187929c21c200f151f20313fc28c
       transformer/diffusion_pytorch_model-00005-of-00005.safetensors: 73a34df0a36e328912c3c9450f06f94e96885bb6e5d335bfc1c52ba99ad65b7f
+      connector/model-00001-of-00002.safetensors: 61de36bbaeb01ea90e951e83c5e51d796212a853cbb3bc46bdda145e14580b15
+      connector/model-00002-of-00002.safetensors: 00791834d06a42457fb6f2d54ce20157edee41091da4bdc830b63095be4cefcc
       vae/diffusion_pytorch_model.safetensors: 06520463778e64dca1039c7447890065ee220bc408d15412182e5c3e06f304f1
       mlp/model.safetensors: 7bb7e09c8f56cc568a22afb9e4dfebfdf1efca06586c7dfcb995588cc984ca44
     machine: 16
@@ -1165,9 +1167,15 @@ models:
     # 1024 (the VAE's stages; the DiT's steps 1.02 GiB in one bank its graphs share, the text
     # encoder 0.47 GiB, each with the others closed), the process's RssAnon 0.26 GB
     # (docs/design/image-amd.md)
-    memory: {amd: 1.5}
+    # Apple: footprint + the Neural Engine's peak in the DiT's first step, export v2 on an M1
+    # (memwatch, 2026-11-30): text to image 4.94 GB at 512 x 512 and 5.03 GB at 1024 x 1024, an
+    # edit 4.71 and 4.83 GB (3.6-3.8 GB of it the Neural Engine: two DiT groups held); Ling's
+    # experts are mapped besides (8.1 GB of page cache, not counted)
+    memory: {amd: 1.5, apple: 5.1}
     # AMD: one export of the eight sizes of internal/imagegen/aspect (tools/amd/iron_ming_dit.py),
     # the text encoder (Ling, iron_bailing.py) in text/
+    # Apple: the Neural Engine alone (Ling's experts on the CPU in MXFP4, internal/imagegen/ming);
+    # every aspect ratio in one export, FLUX.2 klein's sizes on Apple
     npu:
       amd:
         sizes:
@@ -1179,10 +1187,29 @@ models:
           "3:2": 1248x832
           "4:3": 1168x880
           "16:9": 1360x752
-    # AMD: the export for the NPU as the sources hold it (packed, files.tar.zst), unpacked here
-    bytes: {amd: 15.65e9}
+      apple:
+        sizes:
+          "1:1": 1024x1024
+          "1:1s": 512x512
+          "2:3": 768x1152
+          "3:4": 768x1024
+          "9:16": 704x1280
+          "3:2": 1152x768
+          "4:3": 1024x768
+          "16:9": 1280x704
+        # edits of one reference picture of the picture's size, in the same export (the DiT's
+        # groups get a function each over the picture's and the reference's rows, a caption of
+        # 1024; the vision tower and the VAE's encoder come in). An edit at 512 x 512 on an M1:
+        # 8.3 s a step, the picture as Ming's own (2026-11-30)
+        edits:
+          "1:1": ["1"]
+          "1:1s": ["1"]
+    # AMD: the export for the NPU as the sources hold it (packed, files.tar.zst), unpacked here;
+    # Apple: the repository's files Convert reads (mllm/, transformer/, connector/, vae/, mlp/:
+    # 52 GB), the export (the derived Ling and the programs) about 17 GB
+    bytes: {amd: 15.65e9, apple: 52.5e9}
     disk: {amd: 17.82e9}
-    about: "Ming-Image-0.2-Design (inclusionAI: a 6.15B DiT of Z-Image's shape, its 16B mixture-of-experts language model Ling reads the prompt, a Qwen-Image VAE with alpha): 11 steps without guidance, text to image on AMD's NPU (about 2 min at 1024 x 1024, 54 s at 512 x 512), its text encoder's experts in 4 bits read from disk as chosen; MIT"
+    about: "Ming-Image-0.2-Design (inclusionAI: a 6.15B DiT of Z-Image's shape, its 16B mixture-of-experts language model Ling reads the prompt, a Qwen-Image VAE with alpha): 11 steps without guidance, on AMD's NPU text to image (about 2 min at 1024 x 1024, 54 s at 512 x 512), its text encoder's experts in 4 bits read from disk as chosen; on Apple's Neural Engine text to image and edits of a picture (Ling's experts on the CPU; on an M1 about 1 min at 512 x 512 and 3 min at 1024 x 1024, an edit 2 and 8 min); MIT"
   DA3MONO-LARGE:
     family: da3
     tag: mono-large

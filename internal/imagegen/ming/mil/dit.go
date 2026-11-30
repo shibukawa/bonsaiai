@@ -41,13 +41,20 @@ type Dit struct {
 	// CapRows is the caption's rows the programs take (a bucket: Ming pads its caption to a
 	// multiple of 32, the host further, the pads masked as keys).
 	CapRows int
+	// Refs is the reference images of an edit (0 or 1): their latents' rows follow the picture's
+	// as further frames (Ming's patchify_and_embed of image_ref), each a step on the first
+	// position axis, attended to and refined as the picture's; the output is the picture's alone.
+	Refs int
 }
 
 // GH and GW are the patches' rows and columns; ImageRows their count; Rows every row.
 func (c Dit) GH() int        { return c.Height / 16 }
 func (c Dit) GW() int        { return c.Width / 16 }
 func (c Dit) ImageRows() int { return c.GH() * c.GW() }
-func (c Dit) Rows() int      { return c.ImageRows() + c.CapRows }
+func (c Dit) Rows() int      { return c.FrameRows() + c.CapRows }
+
+// FrameRows is the rows of the picture and its references' frames.
+func (c Dit) FrameRows() int { return c.ImageRows() * (1 + c.Refs) }
 
 // TextRows is the most rows of the second caption (the text's) the bucket holds.
 func (c Dit) TextRows() int { return c.CapRows - CapQueries }
@@ -118,6 +125,17 @@ const ModsPerBlock = 4
 // HeadChunk is the queries the attention takes at a time, a head at a time.
 const HeadChunk = 1024
 
+// headChunk is the queries the attention of rows takes at a time: HeadChunk, or half the rows (a
+// multiple of 64) when they are more than one chunk and less than two, as FLUX.2 klein's (512 x
+// 512's 1536 rows as 1024 and 512 queries left coreai-build's h15g program unloadable,
+// docs/known-issues.md 12).
+func headChunk(rows int) int {
+	if rows > HeadChunk && rows < 2*HeadChunk {
+		return (rows/2 + 63) / 64 * 64
+	}
+	return HeadChunk
+}
+
 type ditGraph struct {
 	*graph
 	c        Dit
@@ -162,7 +180,7 @@ func (d *ditGraph) attention(p string, h *mlpackage.Var, lo, capAt int) *mlpacka
 	q := head("to_q", "norm_q", float32(1/math.Sqrt(float64(D))))
 	k := head("to_k", "norm_k", 1)
 	v := head("to_v", "", 1)
-	o := milpart.HeadOptions{Chunk: HeadChunk, DivideParts: true}
+	o := milpart.HeadOptions{Chunk: headChunk(n), DivideParts: true}
 	if capAt >= 0 {
 		o.Split, o.Bias = capAt, d.kbias
 	}
@@ -257,13 +275,17 @@ func DitMods(c Dit, first, count int) int {
 // (last group). The last group ends with the final layer of the image's rows: output (1,
 // ImageRows, Latent), the DiT's output for the patches; else the residual stream.
 func DitGroup(c Dit, first, count int) *Part {
-	return part(fmt.Sprintf("dit_%02d_c%d", first, c.CapRows), func(g *graph) {
-		N, R, E := c.ImageRows(), c.Rows(), c.Hidden
+	name := fmt.Sprintf("dit_%02d_c%d", first, c.CapRows)
+	if c.Refs > 0 {
+		name += fmt.Sprintf("_r%d", c.Refs)
+	}
+	return part(name, func(g *graph) {
+		N, F, R, E := c.ImageRows(), c.FrameRows(), c.Rows(), c.Hidden
 		d := newDitGraph(g, c, R, DitMods(c, first, count))
 		r := 0
 		var x *mlpackage.Var
 		if first == 0 {
-			p := g.Input("x", 1, N, c.Latent)
+			p := g.Input("x", 1, F, c.Latent)
 			cp := g.Input("cap", 1, c.CapRows, E)
 			x = g.Scale(g.LinearBias(p, "dit.all_x_embedder.2-1.weight", "dit.all_x_embedder.2-1.bias", "", E), 1.0/DitScale)
 			for i := 0; i < c.Refiners; i++ {
@@ -275,7 +297,7 @@ func DitGroup(c Dit, first, count int) *Part {
 			x = g.Input("x", 1, R, E)
 		}
 		for j := 0; j < count; j++ {
-			x = d.block(fmt.Sprintf("dit.layers.%d.", first+j), x, 0, N, r)
+			x = d.block(fmt.Sprintf("dit.layers.%d.", first+j), x, 0, F, r)
 			r += ModsPerBlock
 		}
 		if first+count == c.Layers {
@@ -294,9 +316,11 @@ func DitGroup(c Dit, first, count int) *Part {
 func Rope(c Dit, capLen int) (cos, sin []float32) {
 	capPadded := (capLen + 31) / 32 * 32
 	pos := make([][3]int, 0, c.Rows())
-	for y := 0; y < c.GH(); y++ {
-		for x := 0; x < c.GW(); x++ {
-			pos = append(pos, [3]int{capPadded + 1, y, x})
+	for f := 0; f <= c.Refs; f++ {
+		for y := 0; y < c.GH(); y++ {
+			for x := 0; x < c.GW(); x++ {
+				pos = append(pos, [3]int{capPadded + 1 + f, y, x})
+			}
 		}
 	}
 	for l := 0; l < c.CapRows; l++ {
@@ -308,14 +332,14 @@ func Rope(c Dit, capLen int) (cos, sin []float32) {
 // CaptionRope is Rope's rows of the caption alone (DitCap's).
 func CaptionRope(c Dit, capLen int) (cos, sin []float32) {
 	cs, sn := Rope(c, capLen)
-	o := c.ImageRows() * c.HeadDim
+	o := c.FrameRows() * c.HeadDim
 	return cs[o:], sn[o:]
 }
 
 // ImageRope is Rope's rows of the image alone.
 func ImageRope(c Dit, capLen int) (cos, sin []float32) {
 	cs, sn := Rope(c, capLen)
-	o := c.ImageRows() * c.HeadDim
+	o := c.FrameRows() * c.HeadDim
 	return cs[:o], sn[:o]
 }
 

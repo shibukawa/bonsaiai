@@ -44,20 +44,29 @@ func main() {
 	case "convert":
 		fs := flag.NewFlagSet("convert", flag.ExitOnError)
 		sizes := fs.String("sizes", "512x512", "picture sizes, comma separated")
-		caps := fs.String("caps", "384", "caption buckets, comma separated")
+		caps := fs.String("caps", "512", "caption buckets, comma separated")
 		format := fs.String("format", "lut8", "the DiT's format")
 		group := fs.Int("group", 5, "the DiT's layers a program")
+		edits := fs.String("edits", "", "edit sizes, comma separated (WxH)")
+		only := fs.String("only", "", "write only the programs whose names hold this (a check of one part)")
+		stats := fs.String("stats", "", "the DiT's activation statistics (ref_ming_image.py dit --stats): lut8 tables fitted to them")
 		fs.Parse(os.Args[2:])
 		if fs.NArg() != 2 {
 			usage()
 		}
-		o := ming.ImageOptions{DitFormat: *format, Group: *group}
+		o := ming.ImageOptions{DitFormat: *format, Group: *group, Stats: *stats, Only: *only}
 		for _, s := range strings.Split(*sizes, ",") {
 			var w, h int
 			if _, err := fmt.Sscanf(s, "%dx%d", &w, &h); err != nil {
 				log.Fatalf("size %q", s)
 			}
 			o.Sizes = append(o.Sizes, [2]int{w, h})
+		}
+		for _, s := range strings.Split(*edits, ",") {
+			var w, h int
+			if _, err := fmt.Sscanf(s, "%dx%d", &w, &h); err == nil {
+				o.Edits = append(o.Edits, [2]int{w, h})
+			}
 		}
 		for _, s := range strings.Split(*caps, ",") {
 			var c int
@@ -70,6 +79,66 @@ func main() {
 			log.Fatal(err)
 		}
 		log.Printf("converted in %.0f s", time.Since(t).Seconds())
+	case "check-edit": // the vision tower and the VAE's encoder against an edit's reference (ref_ming_image.py cond --image, dit)
+		if len(os.Args) != 6 {
+			usage()
+		}
+		root, export, ref := os.Args[2], os.Args[3], os.Args[4]
+		var size int
+		fmt.Sscan(os.Args[5], &size)
+		p := open(ctx, root, export)
+		f, err := os.Open(filepath.Join(ref, "input.png"))
+		if err != nil {
+			log.Fatal(err)
+		}
+		img, err := png.Decode(f)
+		f.Close()
+		if err != nil {
+			log.Fatal(err)
+		}
+		rel := func(name string, got []float32) {
+			want, _ := read(filepath.Join(ref, name))
+			var num, den float64
+			for i := range want {
+				d := float64(got[i] - want[i])
+				num += d * d
+				den += float64(want[i]) * float64(want[i])
+			}
+			log.Printf("%s: rel %.4f (%d values)", name, math.Sqrt(num/den), len(want))
+		}
+		t := time.Now()
+		in, err := p.Vision(ctx, ming.CenterSquare(img))
+		if err != nil {
+			log.Fatal(err)
+		}
+		log.Printf("the vision tower in %.2f s", time.Since(t).Seconds())
+		rel("image_embeds.f32", in.Rows)
+		t = time.Now()
+		z, err := p.EncodeRef(ctx, ming.RefPixels(ming.CenterSquare(img), size, size), size, size)
+		if err != nil {
+			log.Fatal(err)
+		}
+		log.Printf("the VAE's encoder in %.2f s", time.Since(t).Seconds())
+		rel("ref_latents.f32", z)
+	case "vit-cpu": // the vision tower's first programs as Core ML packages on the CPU interpreter (float32), each output dumped
+		if len(os.Args) != 6 {
+			usage()
+		}
+		root, dir, ref := os.Args[2], os.Args[3], os.Args[4]
+		var n int
+		fmt.Sscan(os.Args[5], &n)
+		f, err := os.Open(filepath.Join(ref, "input.png"))
+		if err != nil {
+			log.Fatal(err)
+		}
+		img, err := png.Decode(f)
+		f.Close()
+		if err != nil {
+			log.Fatal(err)
+		}
+		if err := ming.VisionCPU(ctx, root, dir, ming.CenterSquare(img), n); err != nil {
+			log.Fatal(err)
+		}
 	case "decode":
 		if len(os.Args) != 6 {
 			usage()
@@ -89,12 +158,15 @@ func main() {
 		noisePath := fs.String("noise", "", "the starting latents (float32 16 x h/8 x w/8); else Gaussian of -seed")
 		seed := fs.Uint64("seed", 42, "the noise's seed")
 		text := fs.String("text", "", "DERIVED,TEXT_EXPORT: the caption from the text encoder and the connector")
+		edit := fs.String("edit", "", "with -text: an edit of this image (COND/ids.json then holds its patch tokens)")
+		hostExperts := fs.Bool("host-experts", false, "with -text, Ling's experts on the CPU even where the text export has their programs")
 		refCaption := fs.Bool("ref-c1", false, "with -text, the connector's rows from COND (the text's rows alone from the text encoder)")
 		fs.Parse(os.Args[2:])
 		if fs.NArg() != 4 {
 			usage()
 		}
 		root, export, cond, out := fs.Arg(0), fs.Arg(1), fs.Arg(2), fs.Arg(3)
+		var editImage image.Image
 		if err := os.MkdirAll(out, 0o755); err != nil {
 			log.Fatal(err)
 		}
@@ -122,12 +194,29 @@ func main() {
 			if err != nil {
 				log.Fatal(err)
 			}
+			enc.HostExperts = *hostExperts
 			queries, err := p.LearnedQueries()
 			if err != nil {
 				log.Fatal(err)
 			}
 			t := time.Now()
-			h, last, err := enc.EncodeImage(ctx, ids, queries)
+			var in *ming.InputImage
+			if *edit != "" {
+				f, err := os.Open(*edit)
+				if err != nil {
+					log.Fatal(err)
+				}
+				img, err := png.Decode(f)
+				f.Close()
+				if err != nil {
+					log.Fatal(err)
+				}
+				editImage = ming.CenterSquare(img)
+				if in, err = p.Vision(ctx, editImage); err != nil {
+					log.Fatal(err)
+				}
+			}
+			h, last, err := enc.EncodeImage(ctx, ids, queries, in)
 			enc.Close()
 			if err != nil {
 				log.Fatal(err)
@@ -162,7 +251,14 @@ func main() {
 			}
 		}
 		write(filepath.Join(out, "noise.f32"), noise)
-		lat, err := p.Generate(ctx, c, *size, *size, noise, *steps, func(i int, l []float32) {
+		var ref []float32
+		if editImage != nil {
+			if ref, err = p.EncodeRef(ctx, ming.RefPixels(editImage, *size, *size), *size, *size); err != nil {
+				log.Fatal(err)
+			}
+			write(filepath.Join(out, "ref_latents.f32"), ref)
+		}
+		lat, err := p.GenerateEdit(ctx, c, *size, *size, noise, ref, *steps, func(i int, l []float32) {
 			write(filepath.Join(out, fmt.Sprintf("step%d.f32", i)), l)
 		})
 		if err != nil {

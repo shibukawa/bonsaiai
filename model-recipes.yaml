@@ -739,6 +739,14 @@ models:
       finish: [{tokenizer: [text/tokenizer.json]}]
       script: iron_ming_dit.py
       args: ["{in}", "{out}", --size, "{sizes}"]
+    apple:
+      # 2: the edits of models.yaml npu.apple (the vision tower, the VAE's encoder, the DiT's
+      # edit functions; export v2, 2026-11-30)
+      version: 2
+      # the text encoder's experts run on the CPU from the derived checkpoint in the export
+      # (internal/llm/experts' host); the derive, the programs and the host's weights are
+      # internal/imagegen/ming's (not its AMD runtime: amd.go, ming.go, vision.go)
+      code: [internal/imagegen/ming, internal/imagegen/ming/mil, internal/imagegen/anima/mil, internal/imagegen/flux2klein/mil, internal/imagegen/milpart, internal/mxfp4, "!internal/imagegen/ming/pipeline.go", "!internal/imagegen/ming/encoder.go", "!internal/imagegen/ming/model.go", "!internal/imagegen/ming/timeembed.go", "!internal/imagegen/ming/preprocess.go", "!internal/imagegen/ming/amd.go", "!internal/imagegen/ming/ming.go", "!internal/imagegen/ming/vision.go"]
   Anima-Aesthetic: &anima-amd
     apple:
       # 3: the VAE's residual blocks' silu in the exp form (export v6): coreai-build places

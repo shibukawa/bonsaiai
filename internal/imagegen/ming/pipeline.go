@@ -2,12 +2,15 @@ package ming
 
 import (
 	"context"
+	"encoding/binary"
 	"fmt"
 	"image"
 	"image/color"
 	"io"
 	"math"
+	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/shibukawa/hwnpu"
@@ -90,6 +93,9 @@ type NECond struct {
 // the DiT's width).
 func (p *NEPipeline) Directvlm(ctx context.Context, h Hidden, n int) ([]float32, error) {
 	cap, err := p.m.CapFor(n)
+	if err != nil && p.m.EditCapRows > 0 && mil.CapQueries+n <= p.m.EditCapRows {
+		cap, err = p.m.EditCapRows, nil // an edit's text, its image's rows among them
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -167,14 +173,36 @@ func Sigmas(steps, rows int) []float64 {
 // draws them) of a w x h picture under cond for steps steps (Ming's generation default 12, no
 // CFG): the latents.
 func (p *NEPipeline) Generate(ctx context.Context, cond NECond, w, h int, noise []float32, steps int, step NEStepFunc) ([]float32, error) {
+	return p.GenerateEdit(ctx, cond, w, h, noise, nil, steps, step)
+}
+
+// GenerateEdit is Generate with an edit's reference latents ref (EncodeRef: 16 x h/8 x w/8, of
+// the picture's size; nil for none): their rows follow the picture's in the DiT.
+func (p *NEPipeline) GenerateEdit(ctx context.Context, cond NECond, w, h int, noise, ref []float32, steps int, step NEStepFunc) ([]float32, error) {
 	t0 := time.Now()
 	capRows, err := p.m.CapFor(cond.N)
+	if ref != nil {
+		capRows, err = p.m.EditCapRows, nil
+		if mil.CapQueries+cond.N > capRows {
+			err = fmt.Errorf("ming: an edit's text of %d rows, longer than its caption holds (%d)", cond.N, capRows-mil.CapQueries)
+		}
+		if !slices.Contains(p.m.Edits, [2]int{w, h}) {
+			err = fmt.Errorf("ming: the export draws no edit at %dx%d (%v)", w, h, p.m.Edits)
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
 	c, err := mil.ReadDit(p.root, w, h, capRows)
 	if err != nil {
 		return nil, err
+	}
+	fn := DitFunction(w, h, capRows)
+	var refPatches []float32
+	if ref != nil {
+		c.Refs = 1
+		fn = DitEditFunction(w, h)
+		refPatches = patchify(ref, c)
 	}
 	capLen := mil.CapQueries + cond.N
 	sig := Sigmas(steps, c.ImageRows())
@@ -197,7 +225,6 @@ func (p *NEPipeline) Generate(ctx context.Context, cond NECond, w, h int, noise 
 		return nil, err
 	}
 	cos, sin := mil.Rope(c, capLen)
-	fn := DitFunction(w, h, capRows)
 	names := make([]string, len(p.m.Dit))
 	for i, g := range p.m.Dit {
 		names[i] = g.Name + "#" + fn
@@ -211,7 +238,7 @@ func (p *NEPipeline) Generate(ctx context.Context, cond NECond, w, h int, noise 
 			continue // Ming's last step, from sigma 0 to 0, changes nothing
 		}
 		ts := time.Now()
-		x := patchify(lat, c)
+		x := append(patchify(lat, c), refPatches...)
 		for gi, g := range p.m.Dit {
 			prog, err := ring.Take(ctx, gi)
 			if err != nil {
@@ -222,6 +249,7 @@ func (p *NEPipeline) Generate(ctx context.Context, cond NECond, w, h int, noise 
 				in["cap"] = capOut
 			}
 			x, err = prog.Run(ctx, in)
+			prog.Close() // Ring.Take's: the caller closes it (held, each step's would pile up past what the Neural Engine holds)
 			if err != nil {
 				return nil, fmt.Errorf("%s: %w", g.Name, err)
 			}
@@ -318,15 +346,157 @@ func (p *NEPipeline) Decode(ctx context.Context, lat []float32, w, h int) ([]flo
 	return y, nil
 }
 
-// Picture is the RGB of Decode's image (4 x h x w in [-1, 1]); its alpha is left out.
+// Picture is Decode's image (4 x h x w in [-1, 1]) as RGBA, its alpha the fourth channel as Ming
+// draws it (transparent backgrounds when the prompt asks for them; a picture of an opaque scene
+// is 0.94 to 1 there); image.RGBA holds the colors premultiplied by it.
 func Picture(rgba []float32, w, h int) *image.RGBA {
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
-	px := func(v float32) uint8 { return uint8(math.Round(float64((v + 1) * 127.5))) }
+	n := w * h
+	unit := func(v float32) float64 { return max(0, min(1, float64(v+1)/2)) }
 	for y := range h {
 		for x := range w {
 			i := y*w + x
-			img.SetRGBA(x, y, color.RGBA{px(rgba[i]), px(rgba[w*h+i]), px(rgba[2*w*h+i]), 255})
+			a := unit(rgba[3*n+i])
+			px := func(c int) uint8 { return uint8(math.Round(255 * unit(rgba[c*n+i]) * a)) }
+			img.SetRGBA(x, y, color.RGBA{px(0), px(1), px(2), uint8(math.Round(255 * a))})
 		}
 	}
 	return img
+}
+
+// Vision runs the vision tower on an edit's image (square: CenterSquare first): its rows for Ling
+// (InputImage, row by row over the merged grid).
+func (p *NEPipeline) Vision(ctx context.Context, img image.Image) (*InputImage, error) {
+	v := p.m.Vision
+	if v == nil {
+		return nil, fmt.Errorf("ming: the export holds no vision tower (no edits)")
+	}
+	px := VisionPixels(img, *v)
+	if f := os.Getenv("HWNPU_MING_VIT_PIXELS"); f != "" { // a check: the processor's own pixels
+		if b, err := os.ReadFile(f); err == nil && len(b) == 4*len(px) {
+			for i := range px {
+				px[i] = math.Float32frombits(binary.LittleEndian.Uint32(b[4*i:]))
+			}
+		}
+	}
+	cs, sn := mil.VisionRope(*v)
+	order := mil.VisionOrder(*v)
+	D, P := v.HeadDim(), v.PatchDim()
+	x := make([]float32, len(px))
+	cos, sin := make([]float32, len(cs)), make([]float32, len(sn))
+	for i, src := range order {
+		copy(x[i*P:(i+1)*P], px[src*P:(src+1)*P])
+		copy(cos[i*D:(i+1)*D], cs[src*D:(src+1)*D])
+		copy(sin[i*D:(i+1)*D], sn[src*D:(src+1)*D])
+	}
+	names := make([]string, len(p.m.VisionPart))
+	for i, n := range p.m.VisionPart {
+		names[i] = n + "#main"
+	}
+	dump := os.Getenv("HWNPU_MING_DUMP") // each program's output, for checking against the reference
+	err := runner.InTurn(ctx, names, p.ahead, p.open, func(i int, prog runner.Program) error {
+		var err error
+		x, err = prog.Run(ctx, map[string][]float32{"x": x, "cos": cos, "sin": sin})
+		if dump != "" {
+			writeF32(filepath.Join(dump, fmt.Sprintf("vit%d.f32", i)), x)
+		}
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	// the merged rows are in window order: back to the units' raster order
+	M := v.Merge * v.Merge
+	L := v.LLM
+	out := make([]float32, v.Merged()*L)
+	for i := range v.Merged() {
+		unit := order[i*M] / M
+		copy(out[unit*L:(unit+1)*L], x[i*L:(i+1)*L])
+	}
+	return &InputImage{Rows: out, GH: v.GH / v.Merge, GW: v.GW / v.Merge}, nil
+}
+
+// EncodeRef runs the VAE's encoder on an edit's reference (RefPixels: 4 x h x w in [-1, 1]): its
+// latents as the DiT reads them (16 x h/8 x w/8).
+func (p *NEPipeline) EncodeRef(ctx context.Context, px []float32, w, h int) ([]float32, error) {
+	names := make([]string, len(p.m.VaeEnc))
+	for i, s := range p.m.VaeEnc {
+		names[i] = s + "#" + SizeFunction(w, h)
+	}
+	ys, err := runner.Stages(ctx, names, p.ahead, p.open, [][]float32{px}, runner.StageBudget,
+		func(_ int, prog runner.Program, x []float32) ([]float32, error) {
+			return prog.Run(ctx, map[string][]float32{"x": x})
+		}, nil)
+	if err != nil {
+		return nil, err
+	}
+	return ys[0], nil
+}
+
+func writeF32(path string, v []float32) {
+	b := make([]byte, 4*len(v))
+	for i, x := range v {
+		binary.LittleEndian.PutUint32(b[4*i:], math.Float32bits(x))
+	}
+	os.WriteFile(path, b, 0o644)
+}
+
+// VisionCPU writes the vision tower's first n programs of root as Core ML packages into dir and
+// runs them with the CPU interpreter in float32 (fp16 weights) on img, each output into
+// dir/vit<i>.f32 (window order, divided by mil.VitScale): for telling the graph's errors from the
+// Neural Engine's.
+func VisionCPU(ctx context.Context, root, dir string, img image.Image, n int) error {
+	gh, gw := VisionGrid(1024, 1024)
+	v, err := mil.ReadVision(root, gh, gw)
+	if err != nil {
+		return err
+	}
+	w, err := mil.OpenWeights(root, 128)
+	if err != nil {
+		return err
+	}
+	defer w.Close()
+	px := VisionPixels(img, v)
+	if f := os.Getenv("HWNPU_MING_VIT_PIXELS"); f != "" { // the processor's own (ref_ming_image.py's pixel_values.f32)
+		b, err := os.ReadFile(f)
+		if err != nil {
+			return err
+		}
+		for i := range px {
+			px[i] = math.Float32frombits(binary.LittleEndian.Uint32(b[4*i:]))
+		}
+	}
+	cs, sn := mil.VisionRope(v)
+	order := mil.VisionOrder(v)
+	D, P := v.HeadDim(), v.PatchDim()
+	x := make([]float32, len(px))
+	cos, sin := make([]float32, len(cs)), make([]float32, len(sn))
+	for i, src := range order {
+		copy(x[i*P:(i+1)*P], px[src*P:(src+1)*P])
+		copy(cos[i*D:(i+1)*D], cs[src*D:(src+1)*D])
+		copy(sin[i*D:(i+1)*D], sn[src*D:(src+1)*D])
+	}
+	per := 8
+	if s := os.Getenv("HWNPU_MING_VIT_PER"); s != "" {
+		fmt.Sscan(s, &per)
+	}
+	for i, gr := range mil.VisionGroups(v, per)[:n] {
+		path := filepath.Join(dir, fmt.Sprintf("vit_%02d_%d.mlpackage", gr[0], gr[1]))
+		if _, err := os.Stat(path); err != nil {
+			if _, err := llm.WritePart(path, mil.VisionPart(v, gr[0], gr[1]), w, llm.Options{Format: "fp16"}, nil); err != nil {
+				return err
+			}
+		}
+		prog, err := runner.Open(ctx, nil, path)
+		if err != nil {
+			return err
+		}
+		x, err = prog.Run(ctx, map[string][]float32{"x": x, "cos": cos, "sin": sin})
+		prog.Close()
+		if err != nil {
+			return err
+		}
+		writeF32(filepath.Join(dir, fmt.Sprintf("vit%d.f32", i)), x)
+	}
+	return nil
 }

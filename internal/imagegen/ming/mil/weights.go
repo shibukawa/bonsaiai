@@ -2,7 +2,9 @@ package mil
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -38,18 +40,25 @@ func OpenWeights(root string, headDim int) (*Weights, error) {
 		{"vae.", "vae", "diffusion_pytorch_model"},
 		{"mlp.", "mlp", "model"},
 		{"con.", "connector", "model"},
+		{"vis.", "mllm", "model"}, // the vision tower and linear_proj (an edit's image)
 	} {
 		dir := filepath.Join(root, d.dir)
 		if _, err := os.Stat(dir); err != nil {
 			continue
 		}
 		paths, err := shards(dir, d.file)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue // a folder of configs alone (an export's image/)
+		}
 		if err != nil {
 			w.Close()
 			return nil, err
 		}
 		for _, p := range paths {
 			f, err := safetensors.Open(p)
+			if errors.Is(err, fs.ErrNotExist) {
+				continue // a shard not here (deleted after the conversion): Get says so when one of its tensors is asked for
+			}
 			if err != nil {
 				w.Close()
 				return nil, err
@@ -67,7 +76,7 @@ func shards(dir, base string) ([]string, error) {
 	}
 	b, err := os.ReadFile(filepath.Join(dir, base+".safetensors.index.json"))
 	if err != nil {
-		return nil, fmt.Errorf("ming: %s holds no %s.safetensors: %w", dir, base, err)
+		return nil, fmt.Errorf("ming: %s holds no %s.safetensors: %w", dir, base, err) // wraps fs.ErrNotExist
 	}
 	var idx struct {
 		WeightMap map[string]string `json:"weight_map"`

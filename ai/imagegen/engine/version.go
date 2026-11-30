@@ -10,6 +10,7 @@ import (
 	"github.com/shibukawa/hwnpu/internal/imagegen/anima"
 	"github.com/shibukawa/hwnpu/internal/imagegen/flux2klein"
 	"github.com/shibukawa/hwnpu/internal/imagegen/flux3klein"
+	"github.com/shibukawa/hwnpu/internal/imagegen/ming"
 )
 
 // coreAIVersion is the version in the name of a Core AI export Prepare makes (NAME-vN.coreai,
@@ -25,6 +26,7 @@ var exportVersions = map[string]int{
 	famKlein: flux2klein.ExportVersion,
 	famFlux3: flux3klein.ExportVersion,
 	famAnima: anima.CoreAIExportVersion,
+	famMing:  ming.ExportVersion,
 }
 
 // currentExport is the role's Usable: a store's record of a Core AI export of another version

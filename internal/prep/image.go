@@ -12,6 +12,7 @@ import (
 	"github.com/shibukawa/hwnpu/internal/imagegen/aspect"
 	"github.com/shibukawa/hwnpu/internal/imagegen/flux2klein"
 	"github.com/shibukawa/hwnpu/internal/imagegen/flux3klein"
+	"github.com/shibukawa/hwnpu/internal/imagegen/ming"
 	"github.com/shibukawa/hwnpu/internal/llm"
 )
 
@@ -52,6 +53,17 @@ func init() {
 			}
 		case strings.HasPrefix(m.Family, "flux3-klein"):
 			dir, err := flux3klein.Prepare(ctx, flux3klein.Setup{Dir: filepath.Join(chat.ModelsDir(), "FLUX.3-klein"), Repo: m.Repo, Name: m.Name, Log: e.Log})
+			if err != nil {
+				return err
+			}
+			f.Set("export", dir)
+		case strings.HasPrefix(m.Family, "ming-image"):
+			as, err := flux2klein.NPUAspects(m, "apple", flux2klein.NPUGeneration("apple"))
+			if err != nil {
+				return err
+			}
+			dir, err := ming.Prepare(ctx, ming.Setup{Dir: filepath.Join(chat.ModelsDir(), "Ming-Image"), Repo: m.Repo, Name: m.Name,
+				ConvertOptions: ming.ConvertOptions{Image: ming.ImageOptions{Sizes: aspect.SizesOf(as)}}, Log: e.Log})
 			if err != nil {
 				return err
 			}

@@ -33,6 +33,8 @@ func exportFamily(dir string) string {
 		return famKlein
 	case anima.IsProgramExport(dir) || len(anima.IronSizes(dir)) > 0:
 		return famAnima
+	case ming.IsExport(dir):
+		return famMing
 	}
 	return ""
 }

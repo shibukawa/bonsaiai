@@ -194,7 +194,7 @@ Chroma1 (Flash, HD) was removed on 2026-11-24: its programs, formats and numbers
 
 ## Ming-Image-0.2-Design (in progress)
 
-`internal/imagegen/ming`, run by `tools/coreai/mingimage` and `tools/coreai/minghidden`; no catalog entry, recipe or `hwnpu-image` command yet. The parts:
+`internal/imagegen/ming`: `hwnpu-image generate -m Ming-Image-0.2-Design` (models.yaml, model-recipes.yaml; `ming.Prepare` downloads, derives Ling and converts one export of the eight sizes of `npu.apple`), and `tools/coreai/mingimage`, `tools/coreai/minghidden` for checks. Apple only. The parts:
 
 | part | where | form |
 |---|---|---|
@@ -202,12 +202,29 @@ Chroma1 (Flash, HD) was removed on 2026-11-24: its programs, formats and numbers
 | `proj_directvlm` of hidden states 5, 12, 20 (the text rows) | NE, `directvlm` (a function a text bucket) | the DiT's second caption (3840) |
 | connector: Qwen2 1.5B, bidirectional over the 256 queries' last hidden state, with `proj_in` / `proj_out` | NE, 4 programs of 7 layers (`ConScale` 16) | the DiT's first caption (2560). It depends on the prompt: between two prompts the rows differ 1.3 % in all but 56 % around their mean, so it is not a constant |
 | DiT: Z-Image's single-stream DiT (6.15B, dim 3840, 30 layers + 2 noise and 2 context refiners, sandwich RMS norms, tanh gates, 3 D RoPE 32/48/48 θ 256 interleaved → `RopePerm`) | NE, 6 groups of 5 layers (lut8, `DitScale` 8), a function a size × caption bucket; the context refiner (`dit_cap`) once a picture | timestep embedding and every block's modulation on the host (float32); caption rows padded to the bucket with their keys masked (`zero_masked`) and their positions as Ming's (multiple of 32) |
-| VAE: AutoencoderKLQwenImage (Wan 2.1, z 16, RGBA out) | NE, Anima's stages, the head with 4 channels; latents / 8.0064 | alpha is dropped |
+| VAE: AutoencoderKLQwenImage (Wan 2.1, z 16, RGBA out) | NE, Anima's stages, the head with 4 channels; latents / 8.0064 | the fourth channel is the picture's alpha (`Picture`: RGBA, transparent backgrounds) |
 
 - Sampler: Ming's generation default, 12 steps, no CFG, FlowMatchEuler with dynamic shift (`calculate_shift`) and sigma_min 0; the last step (0 → 0) is skipped. `TestSigmas` holds diffusers' values.
 - Reference: `tools/ref/ref_ming_image.py` runs Ming's own code (torch 2.15 CPU float32, each layer's weights streamed; transformers 4.57.1, diffusers 0.36.0 as Ming pins). Its Ling hidden states equal `ref_ming_ling.py`'s numpy to 1e-7.
 - M1 16 GB, 512², the reference's noise and conditions (DiT and VAE alone): VAE alone 60.9 dB; DiT lut8 first-step velocity rel. error 9.8 %, final latent cosine 0.929, 21.1 dB. Everything on the Mac (text, queries, connector): 21.4 dB, the same picture. Warm: 42 s a picture (text 3.5 s, connector 0.5 s, DiT 11 × 3.4 s, VAE 0.5 s), peak 2.35 GB. First run: about 15 min of device compiles for the DiT, 2 min for the text programs.
-- Next: lut8 weighted by activations (FLUX.3 klein's `lut8x2`), lut4 for the experts and the DiT, 1024², the other aspect ratios.
+- **Export** (`ExportName`, `ming-image-0.2-design-8sizes-4d02f40a-lut8x2-v2.coreai`; v1 without the edits): `ling/` (the derived checkpoint), `text/`, `image/` (the programs; beside them the host's timestep embedder, adaLN weights and learned queries, and the configs). Caption bucket 512 rows (text up to 256 rows), one function a size. Conversion 8 min. Ming's tokenizer is Qwen2's split (`internal/tokenizer`, Ling's pattern added); ids equal Python's for English, Chinese and Japanese.
+- **lut8 fitted to the activations** (`FitCodes`, `ming-image.x2.safetensors` from `ref_ming_image.py dit --stats` over 4 prompts apart from the checked ones; `Prepare` takes it from the exports' folder): weighted error 0.0049. 512², the reference's noise: first-step velocity 9.8 → 8.7 %, final latent cosine 0.929 → 0.934, 21.07 → 21.53 dB. Small: unlike FLUX.3 klein, the table spacing is not what the DiT's error is.
+- 1024² (the reference's noise and conditions): 15.6 s a step, 2 min 52 s a picture; latent cosine 0.918, 21.5 dB, the same composition. A Japanese prompt draws the scene (Ming's own code too); 15.9 dB from the reference with the same noise.
+- **The 8-size program at 512²**: 4.6 s a step against about 3.6 s from a program of 512² alone (1024²: 15.6 s). A call itself is the same (`aicheck run`, `dit_05#s512x512_c512`: 540 ms after the first in both); what differs is each load's fixed cost, which the M1 pays every step since the DiT's 6 groups (5 GB) are not held: the load 0.18–0.27 s against 0.05 s, the first call after it 745 against 595 ms, about 1 s a step. Not worth a 512² program of its own (the DiT's weights again, +5 GB). (An earlier 1.9× was the pipeline not closing each step's groups, which piled up past what the Neural Engine holds: 6.9 → 4.6 s at 512², 18.6 → 15.6 s at 1024², the same latents.)
+- First run on the M1 (device compiles, nothing prebuilt): 5 h 25 min (the DiT's 6 groups 50–66 min each, every size at once; the VAE's 10 stages a few minutes).
+- lut4 experts on the Neural Engine (`TextOptions.Experts`, opt-in): slower on the M1 than the CPU's MXFP4 (6.7 against 3.5 s), the same picture ([moe.md](moe.md)).
+- **Edits** (`hwnpu-image generate -i FILE`, `Model.Edit`, `Pipeline.GenerateEdit`; the sizes of models.yaml `npu.apple.edits`, 1024² and 512², one reference of the picture's size, in the same export, export v2): the picture's centred square goes through the vision tower (Qwen2.5-VL's, 672² → 48 × 48 patches, windowed attention, full in blocks 7/15/23/31, the merger, `linear_proj`, normalized: `mil.VisionPart`, 6 programs) and its 576 rows sit in Ling's text between `<image>` and `</image>` (`EditPrompt`, 3 D positions, the image router); the same square through the VAE's encoder (`mil.VaeEnc`, 5 stages, the mean × 8.0064) gives the reference's latents, whose rows follow the picture's in the DiT as frame 2 (`mil.Dit.Refs`, a function `…_r1` of each group, caption bucket 1024 = `EditCapRows`). The preprocessing is Ming's (`VisionPixels`: two bicubic resizes and CLIP's normalization, 0.14 % from Python's; `RefPixels`: bilinear RGBA, exact).
+  - fp16: the ViT's residual reaches 92 k around a few massive-activation rows, so `VitScale` 16 is folded into the down and proj linears' weights and bias. The tower is chaotic there: from the same graph on the CPU in float32, 0.14 % in the pixels gives 29 % in its output, and Ming's own bf16 run is 24 % from float32; the NE's fp16 is 20–29 %. The picture does not care: at 512² the NE's edit (the reference's noise) is the same picture as Ming's float32 one, 24.7 dB, latent cosine 0.883 (directvlm 30 %, scale_embeds 0.8 %, reference latents 0.34 %).
+  - M1, hwnpu-image from the export v2, cache warm (memwatch, 2026-11-30; peak = footprint + Neural Engine at the same sample, in the DiT's first step):
+
+    | | the image and the prompt | a step | VAE | a picture | peak |
+    |---|---|---|---|---|---|
+    | edit 1024² | 9.7 s | 44.6 s | 2.1 s | 8 min 15 s | 4.83 GB (NE 3.62) |
+    | edit 512² | 8.8 s | 10.0 s | 0.7 s | 1 min 52 s | 4.71 GB (NE 3.69) |
+    | text to image 1024² | 4.1 s | 16.6 s | 2.1 s | 3 min 05 s | 5.03 GB (NE 3.82) |
+    | text to image 512² | 4.0 s | 5.4 s | 0.7 s | 1 min 02 s | 4.94 GB (NE 3.81) |
+
+    An edit's DiT has the reference's rows besides the picture's (1024²: 9216 rows against 5120). The footprint alone is largest at the end (3.1–3.3 GB at 1024², the VAE and the PNG, the NE released). Text to image is slower than in v1 (512² 4.7 → 5.4 s a step, 1024² 15.8 → 16.6 s) with the edit functions in the same programs; why is not measured (the buffers sized for the largest function is a guess). The first run compiled the whole export on the M1 in 7 h 41 min (the DiT's 6 groups about 1 h 28 min each, every size and edit at once); a scratch export of 512² alone and its edit drew the 512² edit at 8.3 s a step.
 
 ## Current numbers (Core AI, from the second start, cache warm)
 

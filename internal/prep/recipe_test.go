@@ -50,6 +50,9 @@ func TestAMDRecipes(t *testing.T) {
 		if m.Kind == chat.KindEmbed && !strings.HasPrefix(m.Family, "plamo-embedding") {
 			continue
 		}
+		if _, amd := m.MemoryBy["amd"]; m.Kind == chat.KindImage && !amd {
+			continue // a picture model of Apple's Neural Engine alone (Ming-Image: no AMD memory)
+		}
 		c, err := chat.AMDCommand(m, allVars, want...)
 		if err != nil {
 			t.Errorf("%s: %v", m.Name, err)
