@@ -36,8 +36,13 @@ const PaddedExportVersion = 5
 
 // CoreAIExportVersion is the version of a Core AI export, padded or not: its VAE's residual
 // blocks' silu in the exp form, which coreai-build places on the Neural Engine (mil.vaeRes), so
-// that the stages can be prebuilt. Core ML's and OpenVINO IR's programs are as before.
-const CoreAIExportVersion = 6
+// that the stages can be prebuilt. Core ML's and OpenVINO IR's programs are as before. 7: the
+// text's norms scaled by their abs (milpart.ScaledRMSNorm), the weights a program's functions
+// share written once and the programs' locations compacted (llm.WriteAIFunctions, mlirbc; PR
+// #384); the VAE's mid-block attention padded to whole query chunks, its padding's keys masked
+// (mil.vaeAttn: 1360 x 752 and 752 x 1360 stopped an M3's Neural Engine), the PR's fused upsampler
+// unused (mil.vaeUpFused).
+const CoreAIExportVersion = 7
 
 // exportVersion is the version in the name of o's export: CoreAIExportVersion for Core AI, else
 // PaddedExportVersion when one of its sizes is padded.

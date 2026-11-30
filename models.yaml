@@ -871,7 +871,8 @@ models:
     # AMD: the NPU's 2.4 GiB peak (the VAE's stages) and the process's 0.9 GiB, measured. Apple:
     # the peak of the footprint and the Neural Engine footprint together, 4.8 GB at 1024 x 1024 on
     # an M1 (3.1 GiB of the process and 1.4 GiB on the Neural Engine, docs/design/image-models.md)
-    memory: {amd: 3.5, apple: 4.8}
+    # M3: 2.84 GB over all eight sizes, the programs compiled on the device (2026-11-30)
+    memory: {amd: 3.5, apple: 4.8, M3: 2.9}
     # AMD: the export of the eight aspect ratios (anima-turbo.amd-npu2, 6.13 GB) packed in the
     # sources (files.tar.zst)
     bytes: {amd: 4.24e9, apple: 5.9e9}
@@ -899,8 +900,8 @@ models:
       diffusers/t5_tokenizer/tokenizer.json: 2432e8aa83414a69884a5cbd54a68f528c042d1f30780affbefcbb85091f022e
       split_files/diffusion_models/anima-aesthetic-v1.1.safetensors: 3c1868387a3a1ff504bbb87c33678321965ead381fcf87afbd0264daa600c082
     machine: 8
-    # Anima-Turbo's programs with other weights: its memory and download
-    memory: {amd: 3.5, apple: 4.8}
+    # Anima-Turbo's programs with other weights: its memory and download (M3: 2.71 GB, 2026-11-30)
+    memory: {amd: 3.5, apple: 4.8, M3: 2.9}
     bytes: {amd: 4.24e9, apple: 5.9e9}
     about: "Anima-Aesthetic v1.1: Anima tuned on high-quality pictures, 25 DPM-Solver++ steps with classifier-free guidance (--guidance, --negative), about 4.5 times Anima-Turbo's time"
   FLUX.2-klein-4B:
@@ -926,14 +927,16 @@ models:
     # Apple: the peak of the process's footprint and its Neural Engine footprint together at
     # 1024 x 1024 on an M1, 4.9 GB (in the VAE's stages: 3.8 GiB of the process and 0.8 GiB on the
     # Neural Engine; 3.1 GB at 512 x 512), measured (docs/design/image-apple.md, docs/design/image-models.md)
-    memory: {amd: 3.9, apple: 4.9}
+    # M3: 3.92 GB at most over the eight sizes, the programs compiled on the device (2026-11-30)
+    memory: {amd: 3.9, apple: 4.9, M3: 3.9}
     # AMD: the export for the NPU as the sources hold it (packed, files.tar.zst). Apple: the
     # export of the eight sizes and the edits below, one for every chip but the M1
-    # (flux.2-klein-4b-8sizes-4d02f40a-5edits-cacbebeb-lut8-lut8-v6.coreai; an M1's, of its own
-    # edits below, is ...-5edits-624c2d9e-..., the same size), and the chip's
-    # prebuilt programs (0.3 GB on an M3 at v5). Converting here fetches the repository's
-    # diffusers layout instead (16 GB; not its single-file DiT)
-    bytes: {amd: 12.50e9, apple: 7.97e9}
+    # (flux.2-klein-4b-8sizes-4d02f40a-5edits-cacbebeb-lut8-lut8-v8.coreai, 8.28 GB unpacked; an
+    # M1's, of its own edits below, is ...-5edits-624c2d9e-..., the same size), no prebuilt
+    # programs (model-recipes.yaml). Packed: estimated from FLUX.3's ratio, to be written by
+    # hwnpu-dev models hf sizes once the sources hold v8. Converting here fetches the
+    # repository's diffusers layout instead (16 GB; not its single-file DiT)
+    bytes: {amd: 12.50e9, apple: 7.6e9}
     features: [edit]
     # The NPU exports: each vendor's weight formats and picture sizes. The sizes are the default on
     # every generation of the vendor's NPU, and a generation that a bigger one does better
@@ -1018,9 +1021,11 @@ models:
     machine: 16
     # Apple: the process's footprint at 1024 x 1024 peaks at 4.1 GB (M3, measured); the Neural
     # Engine's own is not measured yet (the DiT's programs a group at a time, 0.6 GB each at lut8):
-    # an estimate (docs/design/image-apple.md). AMD: the NPU's drm-total-memory and RssAnon + RssShmem peak at
-    # 3.6 GiB at 1024 x 1024 (2.5 GiB at 512 x 512), measured (docs/design/image-amd.md)
-    memory: {amd: 3.9, apple: 5.5}
+    # an estimate (docs/design/image-apple.md); M3: 4.64 GB at most, footprint and Neural Engine
+    # together, the programs compiled on the device (2026-11-30). AMD: the NPU's drm-total-memory
+    # and RssAnon + RssShmem peak at 3.6 GiB at 1024 x 1024 (2.5 GiB at 512 x 512), measured
+    # (docs/design/image-amd.md)
+    memory: {amd: 3.9, apple: 5.5, M3: 4.7}
     # AMD: the export of all eight (one export, tools/amd/iron_flux3klein.py; 2026-11-18): the
     # image's rows are padded to whole rounds of 512, so every size but 512 x 512 runs 1024 x
     # 1024's graphs but the single blocks (docs/design/image-amd.md). FLUX.2 klein's sizes on AMD
@@ -1036,11 +1041,12 @@ models:
           "4:3": 1168x880
           "16:9": 1344x768
     # AMD: the export for the NPU as the sources hold it (packed, files.tar.zst). Apple: the
-    # export of every chip (flux-3-image-klein-512+1024-t80+160-lut8-lut8x2-v1.coreai, 9.22 GB
-    # packed, 10.09 GB unpacked) and the chip's prebuilt programs (0.12 GB on an M2 and an M3,
-    # 0.15 GB on an M1; 2026-11-25). Converting here fetches the repository's diffusers layout
-    # instead (20.3 GB; not its single-file copy of the DiT nor its fp8 and nvfp4 variants)
-    bytes: {amd: 13.76e9, apple: 9.37e9}
+    # export of every chip (flux-3-image-klein-512+1024-t80+160-lut8-lut8x2-v2.coreai, 9.35 GB
+    # unpacked; v1 was 9.22 GB packed of 10.09), no prebuilt programs (model-recipes.yaml).
+    # Packed: estimated, to be written by hwnpu-dev models hf sizes once the sources hold v2.
+    # Converting here fetches the repository's diffusers layout instead (20.3 GB; not its
+    # single-file copy of the DiT nor its fp8 and nvfp4 variants)
+    bytes: {amd: 13.76e9, apple: 8.6e9}
     about: "FLUX.3 klein (a 5.5B DiT with each stream's mode blocks then single blocks, Qwen3-VL-4B reads the prompt, the FLUX.2 VAE): 16 flow-map steps without guidance, text to image on AMD's NPU (about 1 min 45 s at 1024 x 1024, 32 s at 512 x 512) and Apple's Neural Engine (lut8 tables fitted to the activations; about 2 min at 1024 x 1024 on an M3); FLUX Kommunity License (not commercial)"
   DA3MONO-LARGE:
     family: da3

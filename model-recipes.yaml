@@ -172,9 +172,15 @@ models:
       args: ["{in}", "{out}", --size, "{sizes}"]
     apple:
       # 5: the attention's parts divided by their sum (export v7), so that the M3's prebuilt
-      # single blocks load at every size (docs/known-issues.md 12)
-      version: 5
-      prebuilt: true
+      # single blocks load at every size (docs/known-issues.md 12); 6: the weights the programs'
+      # functions share written once (export v8, PR #384), the VAE as version 5's
+      version: 6
+      # not prebuilt, on any chip (2026-11-29): on an M3 the h15g programs of export v8 drew
+      # bands every 112 rows at 512 x 512 and 768 x 1152 and one VAE stage (768 x 1024's vae_s9)
+      # stopped the Neural Engine until aned was restarted; M2's h14g VAE drew bands before. Every
+      # Mac compiles the programs at the first run (Anima-Turbo 16.5 min on an M3). The prebuild
+      # rules below stay for builds that name architectures (MODEL/coreai-ARCH)
+      prebuilt: false
       # the tokenizer as its binary file (tokenizer.tok), which the runtime maps (version 4; the
       # programs as version 3's, so its prebuilt programs are the same)
       finish: [{tokenizer: [text/tokenizer.json]}]
@@ -618,8 +624,15 @@ models:
       args: ["{in}", "{out}"]
   flux-3-image-klein:
     apple:
-      version: 2
-      prebuilt: true
+      # 3: the text's norms scaled by their abs and the weights the programs' functions share
+      # written once (export v2, PR #384), the VAE as version 2's
+      version: 3
+      # not prebuilt, on any chip (2026-11-29): on an M3 the h15g programs of export v8 drew
+      # bands every 112 rows at 512 x 512 and 768 x 1152 and one VAE stage (768 x 1024's vae_s9)
+      # stopped the Neural Engine until aned was restarted; M2's h14g VAE drew bands before. Every
+      # Mac compiles the programs at the first run (Anima-Turbo 16.5 min on an M3). The prebuild
+      # rules below stay for builds that name architectures (MODEL/coreai-ARCH)
+      prebuilt: false
       # the tokenizer as its binary file (tokenizer.tok), which the runtime maps
       finish: [{tokenizer: [text/tokenizer.json]}]
       code: [internal/imagegen/flux3klein, internal/imagegen/flux3klein/mil, internal/imagegen/flux2klein/mil, internal/imagegen/fluxvae, internal/imagegen/anima/mil, internal/imagegen/milpart]
@@ -649,9 +662,17 @@ models:
   Anima-Aesthetic: &anima-amd
     apple:
       # 3: the VAE's residual blocks' silu in the exp form (export v6): coreai-build places
-      # every stage on the Neural Engine, so that they can be prebuilt (below)
-      version: 3
-      prebuilt: true
+      # every stage on the Neural Engine, so that they can be prebuilt (below); 4: the text's
+      # norms scaled by their abs and the weights the programs' functions share written once
+      # (export v7, PR #384), the VAE's mid-block attention padded to whole query chunks (1360 x
+      # 752 and 752 x 1360 stopped an M3's Neural Engine without it)
+      version: 4
+      # not prebuilt, on any chip (2026-11-29): on an M3 the h15g programs of export v8 drew
+      # bands every 112 rows at 512 x 512 and 768 x 1152 and one VAE stage (768 x 1024's vae_s9)
+      # stopped the Neural Engine until aned was restarted; M2's h14g VAE drew bands before. Every
+      # Mac compiles the programs at the first run (Anima-Turbo 16.5 min on an M3). The prebuild
+      # rules below stay for builds that name architectures (MODEL/coreai-ARCH)
+      prebuilt: false
       # the tokenizer as its binary file (tokenizer.tok), which the runtime maps
       finish: [{tokenizer: [text/qwen_tokenizer.json, text/t5_tokenizer.json]}]
       code: [internal/imagegen/anima, internal/imagegen/anima/mil, internal/imagegen/milpart]
