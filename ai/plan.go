@@ -424,12 +424,13 @@ func license(m catalog.Model) License {
 type Stage string
 
 const (
-	StageQueued   Stage = "queued"   // waiting for its download or its build (Run tells every use first)
-	StageDownload Stage = "download" // downloading what it lacks, converting nothing, while others build
-	StagePrepare  Stage = "prepare"  // converting (and downloading what the download left)
-	StageCompile  Stage = "compile"  // loading once: compiling the programs for the NPU
-	StageLoad     Stage = "load"     // loading for a Get, from the NPU compiler's cache (WithLoading)
-	StageDone     Stage = "done"
+	StageQueued     Stage = "queued"     // waiting for its download or its build (Run tells every use first)
+	StageDownload   Stage = "download"   // downloading what it lacks, converting nothing, while others build
+	StageDownloaded Stage = "downloaded" // its download done, waiting for its build (Bytes: what came)
+	StagePrepare    Stage = "prepare"    // converting (and downloading what the download left)
+	StageCompile    Stage = "compile"    // loading once: compiling the programs for the NPU
+	StageLoad       Stage = "load"       // loading for a Get, from the NPU compiler's cache (WithLoading)
+	StageDone       Stage = "done"
 )
 
 // Progress is what Run reports as it goes.
@@ -595,7 +596,8 @@ func (p *Plan) Run(ctx context.Context, fn func(Progress)) (err error) {
 	// NPU, one model at a time (a conversion and a compile take the CPU and memory, the second the
 	// Neural Engine too). The network then goes on while a model compiles (an image model's first
 	// compile takes 1 to 3 hours on an M3).
-	dctx, cancel := context.WithCancel(airole.WithPrefetch(shared.WithFetchOnly(pctx)))
+	// on a machine that converts, what a conversion reads (a checkpoint) comes ahead too
+	dctx, cancel := context.WithCancel(airole.WithPrefetch(shared.WithInputsAhead(shared.WithFetchOnly(pctx))))
 	var wg sync.WaitGroup
 	defer wg.Wait()
 	defer cancel()
@@ -630,6 +632,8 @@ func (p *Plan) Run(ctx context.Context, fn func(Progress)) (err error) {
 			out := r.writer()
 			it.req.role.Prepare(airole.PrepareEnv{Ctx: console.WithLog(aieng.Must().WithModel(dctx, it.model), out), Model: it.model,
 				Base: p.store.base(it.model), Dir: aieng.Must().ModelDir(it.model), NPU: p.npu, Log: out})
+			// its build waits for the one before: the row says so, not "downloading" (2026-11-30)
+			r.set(StageDownloaded)
 		}()
 	}
 	if len(held) > 0 {
@@ -691,7 +695,7 @@ func (p *Plan) Run(ctx context.Context, fn func(Progress)) (err error) {
 				return fmt.Errorf("ai: loading %s (%s) once: %w", it.Use, it.Model, err)
 			}
 			if w, ok := l.(Warmer); ok {
-				if err := w.Warm(pctx); err != nil {
+				if err := w.Warm(console.WithLog(pctx, out)); err != nil {
 					l.Close()
 					return fmt.Errorf("ai: compiling %s (%s): %w", it.Use, it.Model, err)
 				}
@@ -733,7 +737,9 @@ type itemReport struct {
 	bars     []*itemBar // started and not done, the last shown
 	last     time.Time  // when a bar's progress was last told
 	finished int64      // the bytes of the downloads done
-	rateAt   time.Time  // when the bytes were first told in the stage, and how many then
+	loaded   int        // the programs loaded in the stage (load bars done), the last's name and result
+	lastLoad string
+	rateAt   time.Time // when the bytes were first told in the stage, and how many then
 	rateFrom int64
 }
 
@@ -741,6 +747,7 @@ type itemReport struct {
 func (r *itemReport) set(s Stage) {
 	r.mu.Lock()
 	r.stage, r.since, r.bars, r.rateAt = s, time.Now(), nil, time.Time{}
+	r.loaded, r.lastLoad = 0, ""
 	pr := r.progress()
 	r.mu.Unlock()
 	r.emit(pr)
@@ -759,6 +766,9 @@ func (r *itemReport) progress() Progress {
 	switch r.stage {
 	case StageQueued:
 		pr.TotalBytes = r.expect
+		return pr
+	case StageDownloaded:
+		pr.Bytes, pr.TotalBytes = r.finished, r.finished
 		return pr
 	case StageDownload, StagePrepare:
 		done, known, has := r.finished, r.finished, r.finished > 0
@@ -787,9 +797,20 @@ func (r *itemReport) progress() Progress {
 		pr.Detail = detail
 		return pr
 	}
-	if last != nil {
+	// a compile loads its programs one after another (twenty of an image model): how many are
+	// loaded and the one loading, or the last loaded between them (a picture's step runs), so that
+	// the row shows it goes on (a row of "compiling" alone for minutes, 2026-11-30)
+	count := ""
+	if r.loaded > 0 {
+		count = fmt.Sprintf("%d loaded", r.loaded)
+	}
+	switch {
+	case last != nil:
 		// the numbers first: a narrow row cuts its end (console.Board)
-		pr.Fraction, pr.Detail = last.frac, strings.TrimSpace(last.detail+"  "+barName(last.label))
+		pr.Fraction = last.frac
+		pr.Detail = strings.Join(slices.DeleteFunc([]string{count, last.detail, barName(last.label)}, func(s string) bool { return s == "" }), "  ")
+	case r.loaded > 0:
+		pr.Detail = count + "  last " + r.lastLoad
 	}
 	return pr
 }
@@ -846,6 +867,13 @@ func (l *itemLog) Track(label string) console.Tracked {
 	return b
 }
 
+// TrackLoad takes a program's load bar (console.LoadTracker): the row counts them.
+func (l *itemLog) TrackLoad(label string) console.Tracked {
+	b := l.Track(label).(*itemBar)
+	b.load = true
+	return b
+}
+
 // itemBar is a bar an itemLog tracks.
 type itemBar struct {
 	log    *itemLog
@@ -855,6 +883,7 @@ type itemBar struct {
 	// a download's bytes (console.TrackedBytes)
 	done, total int64
 	hasBytes    bool
+	load        bool // a program's load (TrackLoad)
 }
 
 // Bytes tells the bytes of a download's bar.
@@ -892,6 +921,10 @@ func (b *itemBar) Done(result string) {
 			r.bars = append(r.bars[:i], r.bars[i+1:]...)
 			if b.hasBytes {
 				r.finished += b.done
+			}
+			if b.load {
+				r.loaded++
+				r.lastLoad = strings.TrimSpace(strings.TrimPrefix(barName(b.label), "loading ") + " " + result)
 			}
 			break
 		}
@@ -986,6 +1019,12 @@ func (d *display) stage(pr Progress) {
 	switch pr.Stage {
 	case StageDownload:
 		d.board.Set(i, console.PhaseDownload, pr.Fraction, pr.Detail)
+	case StageDownloaded:
+		detail := "nothing downloaded ahead"
+		if pr.Bytes > 0 {
+			detail = "downloaded " + strings.TrimSpace(strings.SplitN(sizes(pr.Bytes, pr.Bytes), " / ", 2)[1])
+		}
+		d.board.Set(i, console.PhaseToBuild, -1, detail+"; builds after the one before")
 	case StagePrepare:
 		d.board.Set(i, console.PhaseConvert, pr.Fraction, pr.Detail)
 	case StageCompile:

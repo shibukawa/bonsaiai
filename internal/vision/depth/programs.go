@@ -245,7 +245,7 @@ func ConvertSizes(ctx context.Context, dir string, log io.Writer) error {
 		if llm.FetchExport(ctx, d, d+".done") {
 			continue
 		}
-		if err := llm.MayConvert(ctx, d); err != nil {
+		if err := llm.MayConvertFetching(ctx, d, func() error { return x.fetchCheckpoint(ctx, log) }); err != nil {
 			return err
 		}
 		if log != nil {
