@@ -108,9 +108,12 @@ func kleinAppleSetup(e airole.PrepareEnv, as []aspect.Aspect) (flux2klein.Setup,
 
 // partsKlein are the parts of FLUX.2 klein's Core AI export (airole.Role.Parts): its programs,
 // here or in a source (their entry), else the checkpoint's files it is converted from; edit adds
-// the DeviceExport's programs once the export names one. Not on AMD's NPU (nil).
+// the DeviceExport's programs once the export names one. On AMD's NPU its IRON export (partsKleinAMD).
 func partsKlein(e airole.PrepareEnv, edit bool) ([]airole.Part, error) {
-	if e.NPU.AMD() || e.NPU.Format != llm.BackendCoreAI {
+	if e.NPU.AMD() {
+		return partsKleinAMD(e)
+	}
+	if e.NPU.Format != llm.BackendCoreAI {
 		return nil, nil
 	}
 	ctx := chat.WithModel(e.Ctx, e.Base)

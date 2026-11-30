@@ -15,6 +15,7 @@ import (
 
 	"github.com/shibukawa/hwnpu/internal/airole"
 	"github.com/shibukawa/hwnpu/internal/backend/coreai"
+	"github.com/shibukawa/hwnpu/internal/cache"
 
 	"github.com/shibukawa/hwnpu/internal/llm"
 	shared "github.com/shibukawa/hwnpu/internal/store"
@@ -226,4 +227,73 @@ func InputParts(ctx context.Context, files []File) []airole.Part {
 		parts = append(parts, airole.Part{Name: f.Name, Of: f.Repo, Bytes: f.Size, Here: f.Here, Input: true})
 	}
 	return parts
+}
+
+// AMDExportParts are the parts of the export for AMD's NPU at out (AMDRoot()/NAME.amd-npu2) as
+// SharedExportOr, or AMDNamed for others alone, would take it, nothing fetched: one of its name
+// here (cache.ExportRoots) that have takes, else its entry in the first source that has one at
+// the place of kind and recipe, then of each of others (each place's pin of models.yaml first:
+// fetchFromErr's order). A nil recipe looks at others alone. The export is one part, its
+// download: a packed entry is one file (its Pack.Size), unpacked into the export. IRON's programs
+// (its xclbins) are compiled when the export is made, and a load reads them as they are, so no
+// part is Compile. nil when neither has it: made here with IRON, what that comes to is not known
+// (the definitions' size stands).
+func AMDExportParts(ctx context.Context, out string, have func(dir string) bool, kind string, recipe map[string]string, others []SharedRecipe) []airole.Part {
+	name := filepath.Base(out)
+	for _, r := range cache.ExportRoots() {
+		// cache.FindExport's test, without touching it (a plan is no use)
+		if d := filepath.Join(r, name); have(d) && !cache.ExportStale(d) {
+			var n int64
+			if e, err := shared.ReadEntry(d); err == nil {
+				n = e.Bytes()
+			}
+			return []airole.Part{{Name: name, Of: name, Bytes: n, Here: true}}
+		}
+	}
+	var places []place
+	if recipe != nil {
+		places = append(places, sharedPlace(kind, recipe, out))
+	}
+	for _, o := range others {
+		places = append(places, sharedPlace(o.Kind, o.Recipe, out))
+	}
+	for _, q := range places {
+		e, ok := planPlace(ctx, q)
+		if !ok {
+			continue
+		}
+		n := e.Bytes()
+		if e.Pack != nil {
+			n = e.Pack.Size
+		}
+		return []airole.Part{{Name: name, Of: name, Bytes: n}}
+	}
+	return nil
+}
+
+// planPlace is the entry fetchFromErr would fetch for p, read from the first source that has
+// it: the pinned one, else the one at p's place, else (a published version none has yet) the
+// same key with no version. It reports whether one was found.
+func planPlace(ctx context.Context, p place) (shared.Entry, bool) {
+	ss := shared.Sources()
+	find := func(rel string, take func(shared.Entry) bool) (shared.Entry, bool) {
+		for _, s := range ss {
+			if e, err := shared.ReadEntryAt(ctx, s, rel); err == nil && take(e) {
+				return e, true
+			}
+		}
+		return shared.Entry{}, false
+	}
+	if p.pin != nil {
+		if e, ok := find(p.pinned, p.takesPinned); ok {
+			return e, true
+		}
+	}
+	if e, ok := find(p.entry.Path, p.takes); ok {
+		return e, true
+	}
+	if p.released() {
+		return find(Unversioned(p.entry), func(e shared.Entry) bool { return e.Key == p.entry.Key })
+	}
+	return shared.Entry{}, false
 }
