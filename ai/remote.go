@@ -294,7 +294,10 @@ func (p *Plan) runRemote(ctx context.Context, fn func(Progress), log io.Writer) 
 	defer s.Close()
 	var logFn func([]byte)
 	if log != nil {
-		logFn = func(b []byte) { log.Write(b) }
+		// hwnpud draws its bars (a download's) frame by frame: they hold the line while they go on,
+		// so that the stage's bar here does not redraw it in turn (console.Relay)
+		lw := console.Relay(log)
+		logFn = func(b []byte) { lw.Write(b) }
 	}
 	items, err := airpc.Call1[[]Item](host, ctx, "Run", spec,
 		RunSpec{NoCompile: p.NoCompile, AcceptLicenses: p.AcceptLicenses, AllowOffNPU: p.AllowOffNPU, Live: log != nil && console.Live(log)}, logFn, fn)
@@ -333,7 +336,8 @@ func (a *App) openRemote(ctx context.Context, c *daemon.Client, opts []Option) (
 	o := OpenSpec{Compile: rt.o.compile, AllowOffNPU: rt.o.allowOffNPU, Settings: rt.o.settings}
 	var logFn func([]byte)
 	if w := rt.o.log; w != nil {
-		logFn = func(b []byte) { w.Write(b) }
+		lw := console.Relay(w) // hwnpud's bars hold the line while they go on (runRemote)
+		logFn = func(b []byte) { lw.Write(b) }
 		o.Live = console.Live(w)
 	}
 	// the log and the loading's are kept: hwnpud's models write their logs after their loads too
