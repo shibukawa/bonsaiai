@@ -630,8 +630,10 @@ func (p *Plan) Run(ctx context.Context, fn func(Progress)) (err error) {
 			// what fails is left to the build, which downloads it again and reports it; what the
 			// role fetches on a log of its own (the shared exports') goes to the row too
 			out := r.writer()
-			it.req.role.Prepare(airole.PrepareEnv{Ctx: console.WithLog(aieng.Must().WithModel(dctx, it.model), out), Model: it.model,
-				Base: p.store.base(it.model), Dir: aieng.Must().ModelDir(it.model), NPU: p.npu, Log: out})
+			env := airole.PrepareEnv{Ctx: console.WithLog(aieng.Must().WithModel(dctx, it.model), out), Model: it.model,
+				Base: p.store.base(it.model), Dir: aieng.Must().ModelDir(it.model), NPU: p.npu, Log: out}
+			_, err := it.req.role.Prepare(env)
+			fetchInputs(it.req.role, env, err)
 			// its build waits for the one before: the row says so, not "downloading" (2026-11-30)
 			r.set(StageDownloaded)
 		}()
@@ -716,6 +718,17 @@ func (p *Plan) Run(ctx context.Context, fn func(Progress)) (err error) {
 	// process that ends after Run does not cut it off (ctx's end leaves the rest for the next run)
 	shared.Flush(ctx)
 	return ctx.Err()
+}
+
+// fetchInputs calls the role's FetchInputs after its Prepare of a download ahead returned err,
+// when err says the conversion is in no source and this machine converts (store.InputsAhead):
+// what the build converts from then comes while the model before compiles. What fails is left to
+// the build, which downloads it again and reports it.
+func fetchInputs(role *airole.Role, env airole.PrepareEnv, err error) {
+	var nf notFetched
+	if errors.As(err, &nf) && role.FetchInputs != nil && shared.InputsAhead(env.Ctx) {
+		role.FetchInputs(env)
+	}
 }
 
 // downloadsAtOnce is the models Run downloads together: two, as browsers took of a host in HTTP

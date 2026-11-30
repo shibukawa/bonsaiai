@@ -25,6 +25,13 @@ import (
 func init() {
 	r := bridge.Roles["segment"]
 	r.Prepare = prepareSegment
+	r.FetchInputs = func(e airole.PrepareEnv) error {
+		s, err := segmentSetup(e.Model, e.Log)
+		if err == nil {
+			_, _, err = segment.Fetch(e.Ctx, s)
+		}
+		return err
+	}
 	r.Load = loadSegment
 }
 

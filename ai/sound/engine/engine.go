@@ -16,6 +16,8 @@ import (
 	"github.com/shibukawa/hwnpu/ai/sound/internal/bridge"
 	"github.com/shibukawa/hwnpu/internal/airole"
 	"github.com/shibukawa/hwnpu/internal/llm"
+	"github.com/shibukawa/hwnpu/internal/notes"
+	"github.com/shibukawa/hwnpu/internal/pitch"
 )
 
 func init() {
@@ -23,6 +25,15 @@ func init() {
 	bridge.Roles["sfx"].Prepare, bridge.Roles["sfx"].Load = prepareEffect, loadEffect
 	bridge.Roles["pitch"].Prepare, bridge.Roles["pitch"].Load = preparePitch, loadPitch
 	bridge.Roles["notes"].Prepare, bridge.Roles["notes"].Load = prepareNotes, loadNotes
+	// the ONNX file the conversion reads, ahead (airole.Role.FetchInputs)
+	bridge.Roles["pitch"].FetchInputs = func(e airole.PrepareEnv) error {
+		_, err := pitch.Fetch(e.Ctx, pitch.Setup{Dir: e.Dir, Repo: e.Model.Source(), Log: e.Log})
+		return err
+	}
+	bridge.Roles["notes"].FetchInputs = func(e airole.PrepareEnv) error {
+		_, err := notes.Fetch(e.Ctx, notes.Setup{Dir: e.Dir, Repo: e.Model.Source(), SHA256: e.Model.SHA256[notes.ModelFile], Log: e.Log})
+		return err
+	}
 }
 
 // logf writes lines to w (nil for nowhere).

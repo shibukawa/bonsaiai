@@ -88,9 +88,8 @@ func Prepare(ctx context.Context, s Setup) (model, program string, err error) {
 		return "", program, nil
 	}
 	if !ready {
-		// nothing converted now: the ONNX file is not downloaded either, but ahead of a build
-		if err := llm.MayConvertFetching(ctx, program, func() error { _, err := Fetch(ctx, s); return err }); err != nil {
-			return "", "", err
+		if err := llm.MayConvert(ctx, program); err != nil {
+			return "", "", err // nothing converted now: the ONNX file is not downloaded either
 		}
 	}
 	if model, err = Fetch(ctx, s); err != nil {

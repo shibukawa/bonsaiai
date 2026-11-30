@@ -27,6 +27,14 @@ type Role struct {
 	// what is missing from the shared layers or downloads it, and converts the programs unless
 	// a layer has them. It returns the files Load reads.
 	Prepare func(PrepareEnv) (Files, error)
+	// FetchInputs, when not nil, downloads what Prepare's conversion reads (the checkpoint),
+	// converting nothing. ai.Plan.Run calls it when its download of a model ahead (Prepare in a
+	// ctx of store.WithFetchOnly) found the conversion in no source (a *NotFetchedError) on a
+	// machine that converts (store.InputsAhead): the checkpoint then comes while another model
+	// compiles, not at this one's build (DA3-BASE's 500 MB waited through FLUX.2 klein's compile,
+	// 2026-11-30). A role sets it beside Prepare, outside the packages that convert: those are
+	// hashed for the exports' versions (internal/recipe CodeHash), and fetching changes no export.
+	FetchInputs func(PrepareEnv) error
 	// Load loads the model from the files alone: no network, no conversion.
 	Load func(ctx context.Context, f Files, env LoadEnv) (io.Closer, error)
 	// Revision counts the changes to what Prepare makes that call for preparing again: a store

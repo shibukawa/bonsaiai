@@ -1,6 +1,10 @@
 package ai
 
 import (
+	"context"
+	"errors"
+	"github.com/shibukawa/hwnpu/internal/airole"
+	shared "github.com/shibukawa/hwnpu/internal/store"
 	"io"
 	"strings"
 	"sync"
@@ -102,4 +106,36 @@ func TestItemReportLastLine(t *testing.T) {
 	if last.Detail != "compiling the programs of 1024 x 1024: a picture of one step" {
 		t.Errorf("detail %q", last.Detail)
 	}
+}
+
+// fakeNotFetched is internal/llm's NotFetchedError as the ai package matches it.
+type fakeNotFetched struct{}
+
+func (fakeNotFetched) Error() string      { return "x.coreai is neither here nor in the sources" }
+func (fakeNotFetched) NotFetched() string { return "x.coreai" }
+
+// TestFetchInputs: a download ahead whose conversion is in no source fetches what it reads, on a
+// machine that converts alone.
+func TestFetchInputs(t *testing.T) {
+	only := shared.WithFetchOnly(context.Background())
+	for _, c := range []struct {
+		name  string
+		ctx   context.Context
+		err   error
+		fetch bool
+	}{
+		{"ahead", shared.WithInputsAhead(only), fakeNotFetched{}, true},
+		{"fetch only", only, fakeNotFetched{}, false},
+		{"no checkpoint", shared.WithInputsAhead(shared.WithNoCheckpoint(only)), fakeNotFetched{}, false},
+		{"other error", shared.WithInputsAhead(only), errors.New("no room"), false},
+		{"prepared", shared.WithInputsAhead(only), nil, false},
+	} {
+		fetched := false
+		role := &airole.Role{FetchInputs: func(airole.PrepareEnv) error { fetched = true; return nil }}
+		fetchInputs(role, airole.PrepareEnv{Ctx: c.ctx}, c.err)
+		if fetched != c.fetch {
+			t.Errorf("%s: fetched %v", c.name, fetched)
+		}
+	}
+	fetchInputs(&airole.Role{}, airole.PrepareEnv{Ctx: shared.WithInputsAhead(only)}, fakeNotFetched{}) // no FetchInputs
 }

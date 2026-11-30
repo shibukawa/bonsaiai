@@ -43,6 +43,12 @@ type cnn[T io.Closer] struct {
 	programOnly bool
 }
 
+// fetchInputs downloads the ONNX file the conversion reads (airole.Role.FetchInputs).
+func (c cnn[T]) fetchInputs(e airole.PrepareEnv) error {
+	_, err := c.fetch(e.Ctx, e.Model, e.Log)
+	return err
+}
+
 func (c cnn[T]) prepare(e airole.PrepareEnv) (f airole.Files, err error) {
 	m := e.Model
 	flag, interp := imagedev.DeviceFlag(m), interpreter(m)

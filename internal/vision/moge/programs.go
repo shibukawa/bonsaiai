@@ -205,13 +205,7 @@ func makeSize(ctx context.Context, d string, x *Export, w, h int, logf func(stri
 	if llm.FetchExport(ctx, d, d+".done") { // here, or from the shared layers
 		return nil
 	}
-	if err := llm.MayConvertFetching(ctx, d, func() error {
-		if x.Repo == "" {
-			return nil
-		}
-		_, err := chat.Fetch(ctx, x.Repo, "model.pt", depth.LogWriter(logf))
-		return err
-	}); err != nil {
+	if err := llm.MayConvert(ctx, d); err != nil {
 		return err
 	}
 	if logf != nil {

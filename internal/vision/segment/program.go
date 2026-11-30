@@ -153,9 +153,8 @@ func PrepareCPU(ctx context.Context, s Setup, dir string) (string, error) {
 		return path, nil
 	}
 	if !ready {
-		// nothing converted now: the ONNX files are not downloaded either, but ahead of a build
-		if err := llm.MayConvertFetching(ctx, path, func() error { _, _, err := Fetch(ctx, s); return err }); err != nil {
-			return "", err
+		if err := llm.MayConvert(ctx, path); err != nil {
+			return "", err // nothing converted now: the ONNX files are not downloaded either
 		}
 	}
 	enc, dec, err := Fetch(ctx, s)
