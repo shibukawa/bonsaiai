@@ -205,6 +205,11 @@ type ChatOptions struct {
 	// History and MaxTokens are not read: the conversation is the history); other models ignore
 	// it. Translator does the same with a history of its own.
 	Translation *TranslateOptions
+	// Raw gives the conversation's one message, its text, as the prompt as it is: not in the
+	// model's chat format (only its beginning of sequence goes before it), with no system prompt,
+	// tools or thinking; the answer is the text generated after it, its special tokens
+	// included (the completions API of OpenAI's, which continues a text).
+	Raw bool
 }
 
 // Answer is a chat model's answer.

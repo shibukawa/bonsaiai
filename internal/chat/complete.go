@@ -44,6 +44,16 @@ func (e *Engine) Complete(ctx context.Context, msgs []Message, tools []Tool, o O
 	return c, nil
 }
 
+// Begin is the text a prompt for t begins with when it is given as it is, without the chat
+// format: the beginning of sequence that its Render writes first ("" for a format with none,
+// Qwen's and gpt-oss's).
+func Begin(t Template) string {
+	if b, ok := t.(interface{ Begin() string }); ok {
+		return b.Begin()
+	}
+	return ""
+}
+
 // Count returns the tokens of the prompt that msgs and tools render to.
 func (e *Engine) Count(ctx context.Context, msgs []Message, tools []Tool, o Options) (int, error) {
 	prompt, _, err := e.Template.Render(msgs, tools, o)

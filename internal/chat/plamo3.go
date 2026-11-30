@@ -36,6 +36,8 @@ type Term struct {
 
 type plamo3Format struct{}
 
+func (plamo3Format) Begin() string { return "<|plamo:bos|>" }
+
 func (plamo3Format) Stops() []string {
 	return []string{"<|plamo:tag|>", "<|plamo:bos|>", "<|plamo:eos|>"}
 }
