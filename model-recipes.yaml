@@ -650,7 +650,9 @@ models:
     apple:
       # 2: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
       version: 2
-      code: [internal/supertonic, internal/onnx]
+      # parts.go names the export for the parts a prepare plans, not converted: left out
+      # (2026-12-01)
+      code: [internal/supertonic, "!internal/supertonic/parts.go", internal/onnx]
     amd:
       version: 1
       # {in} the repository's onnx/; the sizes of supertonic.Sizes (T x L)

@@ -19,9 +19,9 @@ var _ = [1]struct{}{}[speechwire.TranscribeRate-whisper.SampleRate]
 
 func init() {
 	t := bridge.Roles["transcribe"]
-	t.Prepare, t.Load = prepareTranscribe, loadTranscribe
+	t.Prepare, t.Load, t.Parts = prepareTranscribe, loadTranscribe, partsTranscribe
 	s := bridge.Roles["speak"]
-	s.Prepare, s.Load = prepareSpeak, loadSpeak
+	s.Prepare, s.Load, s.Parts = prepareSpeak, loadSpeak, partsSpeak
 }
 
 // first is the first of ps, "" for none.

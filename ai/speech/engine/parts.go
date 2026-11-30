@@ -1,0 +1,259 @@
+package engine
+
+// The speech roles' parts (airole.Role.Parts): what preparing a transcription or a speech model
+// downloads and compiles, found as its Prepare finds it, read and never fetched nor converted.
+// Kept out of the packages that convert (internal/transcribe, internal/speech,
+// internal/supertonic), which are hashed for the exports' versions (2026-12-01).
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/shibukawa/hwnpu/internal/airole"
+	"github.com/shibukawa/hwnpu/internal/cache"
+	"github.com/shibukawa/hwnpu/internal/chat"
+	"github.com/shibukawa/hwnpu/internal/llm"
+	"github.com/shibukawa/hwnpu/internal/llm/lfm3"
+	"github.com/shibukawa/hwnpu/internal/llm/lfm3gen"
+	"github.com/shibukawa/hwnpu/internal/llm/whisper"
+	isp "github.com/shibukawa/hwnpu/internal/speech"
+	"github.com/shibukawa/hwnpu/internal/supertonic"
+	"github.com/shibukawa/hwnpu/internal/transcribe"
+)
+
+// partsTranscribe are the parts of Whisper: on AMD's NPU the export of transcribe.PrepareAMD, on
+// Apple's Neural Engine the Core AI export of its three programs (its name has the checkpoint's
+// max_target_positions: not known before its config.json is here, nil then), on the CPU and
+// Core ML the packages made here. The checkpoint's files when they are to be converted.
+func partsTranscribe(e airole.PrepareEnv) ([]airole.Part, error) {
+	m := e.Model
+	if len(m.Programs) > 0 {
+		return nil, nil // converted by hand: nothing to download
+	}
+	cpu := e.NPU.CPU(m)
+	if e.NPU.AMD() && !cpu {
+		return amdParts(e.Ctx, e.Base, transcribe.AMDExportName(e.Base.Name), transcribe.AMDTool, transcribe.AMDRecipe(e.Base), transcribe.IsIronExport, transcribe.AMDFiles), nil
+	}
+	backend := e.NPU.Format
+	if cpu {
+		backend = llm.BackendCoreML
+	}
+	raw, err := os.ReadFile(filepath.Join(chat.RepoDir(m.Source()), "config.json"))
+	if err != nil {
+		return nil, nil // the export's name waits for config.json: the definitions' estimate
+	}
+	wc, err := whisper.ParseConfig(raw)
+	if err != nil {
+		return nil, nil
+	}
+	inputs := func() []airole.Part {
+		return chat.InputParts(e.Ctx, files(m.Source(), "config.json", "generation_config.json", "tokenizer.json", "model.safetensors"))
+	}
+	format := m.Settings["format"]
+	switch backend {
+	case llm.BackendCoreAI:
+		if parts := chat.ExportParts(e.Ctx, whisperExport(e.Dir, format, wc.TargetPositions)); parts != nil {
+			return parts, nil
+		}
+		return inputs(), nil
+	case llm.BackendCoreML:
+		var parts []airole.Part
+		built := false
+		for _, out := range whisperPackages(e.Dir, format, wc.TargetPositions) {
+			pt, here := donePackage(out, cpu)
+			built = built || !here
+			parts = append(parts, pt)
+		}
+		if built {
+			parts = append(parts, inputs()...)
+		}
+		return parts, nil
+	}
+	return nil, nil
+}
+
+// whisperExport is the Core AI export of transcribe.Prepare in dir, of weight format (""
+// the architectures') and a decoder of positions positions.
+func whisperExport(dir, format string, positions int) string {
+	export, _ := llm.CoreAIExport(dir, fmt.Sprintf("whisper-r%d.%d.%d-%s-c%d", whisper.EncoderArch.Revision,
+		whisper.CrossArch.Revision, whisper.Arch.Revision, cmp.Or(format, whisper.Arch.Format), positions))
+	return export
+}
+
+// whisperPackages are the Core ML packages of transcribe.Prepare in dir: the encoder, the cross
+// program and the decoder of positions positions, one token a call.
+func whisperPackages(dir, format string, positions int) []string {
+	var out []string
+	for _, a := range []*llm.Arch{whisper.EncoderArch, whisper.CrossArch, whisper.Arch} {
+		name := a.Name + a.Rev() + "-" + cmp.Or(format, a.Format)
+		if a == whisper.Arch {
+			name += fmt.Sprintf("-c%d-q%d", positions, 1)
+		}
+		out = append(out, filepath.Join(dir, name+llm.ProgramExt(llm.BackendCoreML)))
+	}
+	return out
+}
+
+// donePackage is the part of a Core ML package made here (its NAME.done, cache.WriteDone; the
+// speech models' are not in the sources): here, else built here. It compiles at its first load
+// unless cpu.
+func donePackage(out string, cpu bool) (airole.Part, bool) {
+	pt := airole.Part{Name: filepath.Base(out), Of: filepath.Base(out), Compile: !cpu}
+	done := strings.TrimSuffix(out, filepath.Ext(out)) + ".done"
+	if path, ok := cache.ReadDone(done); ok {
+		pt.Here, pt.Bytes = true, llm.ProgramBytes(path)
+		return pt, true
+	}
+	pt.Built = true
+	return pt, false
+}
+
+// partsSpeak are the parts of a speech model: Supertonic's (partsSupertonic), or LFM3-Audio's:
+// on AMD's NPU the export of speech.PrepareAMD, on Apple's Neural Engine its Core AI exports (the
+// text model's two programs in one, the depthformer, the codec decoder), on the CPU and Core ML
+// its packages. Their weight format is the architecture's for the checkpoint's config.json:
+// not known before it is here (nil then). The checkpoint's files when some are to be converted.
+func partsSpeak(e airole.PrepareEnv) ([]airole.Part, error) {
+	if isSupertonic(e.Model) || isSupertonic(e.Base) {
+		return partsSupertonic(e)
+	}
+	m := e.Model
+	if len(m.Programs) > 0 {
+		return nil, nil // converted by hand
+	}
+	cpu := e.NPU.CPU(m)
+	if e.NPU.AMD() && !cpu {
+		return amdParts(e.Ctx, e.Base, isp.AMDExportName(e.Base.Name), isp.AMDTool, isp.AMDRecipe(e.Base), isp.IsIronExport, isp.AMDFiles), nil
+	}
+	backend := e.NPU.Format
+	if cpu {
+		backend = ""
+	}
+	if backend != llm.BackendCoreAI && backend != "" && backend != llm.BackendCoreML {
+		return nil, nil // Intel's: not planned yet
+	}
+	a, tm, err := llm.LoadConfig(filepath.Join(chat.RepoDir(m.Source()), "config.json"), lfm3.Arch.Name)
+	if err != nil {
+		return nil, nil // the programs' names wait for config.json: the definitions' estimate
+	}
+	format := cmp.Or(m.Settings["format"], a.DefaultFormatFor(tm, backend))
+	text, depth, codec := speakPrograms(e.Dir, format, a.Rev(), isp.DefaultCache, backend)
+	var parts []airole.Part
+	var checkpoint, codecFiles bool
+	for i, out := range append(text, depth, codec) {
+		var got []airole.Part
+		if backend == llm.BackendCoreAI {
+			got = chat.ExportParts(e.Ctx, out)
+		} else if pt, here := donePackage(out, cpu); here {
+			got = []airole.Part{pt}
+		} else {
+			parts = append(parts, pt)
+		}
+		if got != nil {
+			parts = append(parts, got...)
+			continue
+		}
+		if i == len(text)+1 {
+			codecFiles = true
+		} else {
+			checkpoint = true
+		}
+	}
+	var in []chat.File
+	if checkpoint {
+		in = append(in, files(m.Source(), "config.json", "tokenizer.json", "model.safetensors")...)
+	}
+	if codecFiles {
+		in = append(in, files(m.Source(), "audio_tokenizer/config.json", "audio_tokenizer/model.safetensors")...)
+	}
+	if len(in) > 0 {
+		parts = append(parts, chat.InputParts(e.Ctx, in)...)
+	}
+	return parts, nil
+}
+
+// speakPrograms are the programs speech.Prepare makes in dir for backend (Core AI or Core ML),
+// the text model's of weight format format, revision rev (lfm3's Arch.Rev) and a KV cache of
+// cache: Core AI's text model is one export of its two programs, Core ML's two packages.
+func speakPrograms(dir, format, rev string, cache int, backend string) (text []string, depth, codec string) {
+	ext := llm.ProgramExt(llm.BackendCoreML)
+	if backend == llm.BackendCoreAI {
+		ext = ".coreai"
+	}
+	base := fmt.Sprintf("tts-%s%s-%s-c%d", lfm3.Arch.Name, rev, format, cache)
+	if backend == llm.BackendCoreAI {
+		text = []string{filepath.Join(dir, base+"-q1-q64"+ext)}
+	} else {
+		text = []string{filepath.Join(dir, base+"-q1"+ext), filepath.Join(dir, base+"-q64"+ext)}
+	}
+	d, c := lfm3gen.DepthArch, lfm3gen.CodecArch
+	depth = filepath.Join(dir, "tts-"+d.Name+d.Rev()+"-fp16"+ext)
+	codec = filepath.Join(dir, "tts-"+c.Name+c.Rev()+"-fp16-f64"+ext)
+	return text, depth, codec
+}
+
+// partsSupertonic are the parts of Supertonic: its files, always downloaded (the CPU runs its
+// graphs; the NPU's programs are converted from them), and on AMD's NPU the export of
+// supertonic.PrepareAMD, on Apple's Neural Engine its Core ML packages (supertonic.ProgramNames),
+// here or in a source, else converted here.
+func partsSupertonic(e airole.PrepareEnv) ([]airole.Part, error) {
+	m := e.Model
+	cpu := e.NPU.CPU(m)
+	var in []chat.File
+	for _, f := range supertonic.Files() {
+		in = append(in, chat.File{Repo: m.Source(), Name: f})
+	}
+	parts := chat.InputParts(e.Ctx, in)
+	switch {
+	case cpu:
+		return parts, nil
+	case e.NPU.AMD():
+		return append(parts, amdParts(e.Ctx, e.Base, supertonic.AMDExportName(e.Base.Name), supertonic.AMDTool,
+			chat.PinnedRecipe(e.Base, supertonic.AMDTool, supertonic.AMDExportVersion), supertonic.IsIronExport, nil)...), nil
+	case !llm.AppleFormat(e.NPU.Format):
+		return nil, nil
+	}
+	// Core ML's packages on Core AI too (prepareSupertonic: Core AI's lowering has no 1-D
+	// convolution)
+	for _, name := range supertonic.ProgramNames() {
+		pkg := filepath.Join(e.Dir, name+llm.ProgramExt(llm.BackendCoreML))
+		if got := chat.CoreMLParts(e.Ctx, pkg, false); got != nil {
+			parts = append(parts, got...)
+			continue
+		}
+		parts = append(parts, airole.Part{Name: filepath.Base(pkg), Of: filepath.Base(pkg), Compile: true, Built: true})
+	}
+	return parts, nil
+}
+
+// amdParts are the parts of an export for AMD's NPU named name that a PrepareAMD of tool takes:
+// one here (cache.ExportRoots, a directory have takes), else the sources' of recipe (a first
+// run's) or one made by hand (ImportKind); else, made here with IRON, the repository's files the
+// tool reads (inputs; none when nil).
+func amdParts(ctx context.Context, m chat.Model, name, tool string, recipe map[string]string, have func(string) bool, inputs []string) []airole.Part {
+	for _, root := range cache.ExportRoots() {
+		if d := filepath.Join(root, name); have(d) && !cache.ExportStale(d) {
+			return []airole.Part{{Name: name, Of: name, Bytes: llm.PartBytes(d), Here: true}}
+		}
+	}
+	if parts := chat.AMDParts(ctx, chat.ExportKind(tool), recipe, filepath.Join(chat.AMDRoot(), name)); parts != nil {
+		return parts
+	}
+	if parts := chat.AMDNamedParts(ctx, m, []string{name}); parts != nil {
+		return parts
+	}
+	return chat.InputParts(ctx, files(m.Repo, inputs...))
+}
+
+// files are names of repo's files.
+func files(repo string, names ...string) []chat.File {
+	var out []chat.File
+	for _, n := range names {
+		out = append(out, chat.File{Repo: repo, Name: n})
+	}
+	return out
+}

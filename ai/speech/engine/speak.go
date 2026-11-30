@@ -18,6 +18,7 @@ import (
 	"github.com/shibukawa/hwnpu/internal/airole"
 	"github.com/shibukawa/hwnpu/internal/catalog"
 	"github.com/shibukawa/hwnpu/internal/llm"
+	"github.com/shibukawa/hwnpu/internal/llm/chain"
 	"github.com/shibukawa/hwnpu/internal/llm/iron"
 	isp "github.com/shibukawa/hwnpu/internal/speech"
 	"github.com/shibukawa/hwnpu/internal/supertonic"
@@ -70,6 +71,8 @@ func prepareSpeak(e airole.PrepareEnv) (f airole.Files, err error) {
 
 // loadSpeak is the speech role's Load.
 func loadSpeak(ctx context.Context, f airole.Files, e airole.LoadEnv) (io.Closer, error) {
+	// a load bar for each program (its first load compiles it), by which ai.Plan shows its parts
+	ctx = chain.WithLoadBars(ctx, e.Log)
 	if f.Path("supertonic") != "" {
 		return loadSupertonic(ctx, f, e)
 	}
