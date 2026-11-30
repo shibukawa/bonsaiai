@@ -269,6 +269,8 @@ URL の後ろに足せる設定:
 | `hwnpu memory [MODEL [GB\|--forget]]` | モデルを何 GB の形で動かすか |
 | `hwnpu models prepare MODEL...` | モデルを取得元から取り、この NPU 向けにコンパイルする。そのあとはネットにつながずに動く (2.7)。`hwnpu-chat`、`hwnpu-image`、`hwnpu-audio` にも同じ `models prepare` がある |
 | `hwnpu models download MODEL...` | コンパイルせずに取るだけ (NPU はいらない) |
+| `hwnpu models outdated [--all] [--json] [--offline]` | キャッシュの変換のうち、今の hwnpu がそのままでは取らないもの (版、lowering、元のファイルのコミットが古い) と、取得元に今のものがあるか。実行は手元の変換を版だけで判断するので、古い lowering などは作り直すまで使われる。何も変えない |
+| `hwnpu models update [MODEL...] [-n] [-y]` | 古い変換 (名指ししたモデルのもの) を消し、そのモデルを準備し直す (取得元から。ビルド役では取得元にないものを変換する)。ビルド役でない機械では、取得元にまだ今のものがない変換は残す |
 
 `hwnpu-dev models` (変換を作る人向け。`MODEL/TARGET` の TARGET は `amd-xdna2`、`coreai`、`coreai-ARCH`、`coreai-all`):
 

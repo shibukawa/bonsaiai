@@ -11,6 +11,7 @@ import (
 	"github.com/shibukawa/configdir"
 	"github.com/shibukawa/hwnpu"
 	"github.com/shibukawa/hwnpu/internal/aieng"
+	"github.com/shibukawa/hwnpu/internal/cache"
 	"github.com/shibukawa/hwnpu/internal/catalog"
 	"github.com/shibukawa/hwnpu/internal/chat"
 	"github.com/shibukawa/hwnpu/internal/daemon"
@@ -75,4 +76,8 @@ func (local) FetchWeights(ctx context.Context, repo string, log io.Writer) (stri
 }
 
 func (local) RepoDir(repo string) string { return chat.RepoDir(repo) }
-func (local) NotFound(err error) bool    { return chat.NotFound(err) }
+
+func (local) CheckExports(ctx context.Context, sources bool) ([]cache.ExportState, error) {
+	return chat.CheckExports(ctx, sources)
+}
+func (local) NotFound(err error) bool { return chat.NotFound(err) }
