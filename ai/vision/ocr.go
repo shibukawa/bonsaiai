@@ -28,6 +28,8 @@ var ocrRole = &airole.Role{
 	Remote: func(h *airpc.Handle) io.Closer { return &TextReader{p: airpc.RemoteProxy[textReaderImpl](h)} },
 	Name:   "ocr",
 	Kinds:  []catalog.Kind{catalog.KindOCR},
+	// 1: every size's programs made at Prepare (a run of a prepared model reaches no source)
+	Revision: 1,
 }
 
 // TextLine is a line of text found in a picture: its box (four corners clockwise from the top
