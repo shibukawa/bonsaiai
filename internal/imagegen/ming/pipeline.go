@@ -32,6 +32,11 @@ type NEPipeline struct {
 	ahead bool
 	log   io.Writer
 	logf  func(string, ...any)
+	// DitAhead is whether the DiT's next group loads while one runs (OpenImage: on Core AI), so
+	// that two are held. Off, one group is held at a time: on an M1 the peak is 3.6 GB in place
+	// of 5.0 GB (the Neural Engine's 2.45 against 3.82 GB) and a step 2.6 s longer, the group's
+	// load not hidden (512 x 512: 5.4 -> 8.0 s, 1024 x 1024: 16.6 -> 19.2 s, 2026-11-30)
+	DitAhead bool
 }
 
 // OpenImage opens the export dir of ConvertImage for Ming-Image's folder root, on dev (nil: the
@@ -47,6 +52,7 @@ func OpenImage(dev *hwnpu.Device, dir, root string, log io.Writer) (*NEPipeline,
 	}
 	if dev != nil {
 		p.ahead = runner.Ahead(dev)
+		p.DitAhead = p.ahead
 	}
 	return p, nil
 }
@@ -229,7 +235,7 @@ func (p *NEPipeline) GenerateEdit(ctx context.Context, cond NECond, w, h int, no
 	for i, g := range p.m.Dit {
 		names[i] = g.Name + "#" + fn
 	}
-	ring := runner.NewRing(names, p.ahead, p.open)
+	ring := runner.NewRing(names, p.DitAhead, p.open)
 	defer ring.Close()
 	lat := append([]float32(nil), noise...)
 	t1 := time.Now()

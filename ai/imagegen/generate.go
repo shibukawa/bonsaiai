@@ -44,6 +44,9 @@ func Edit(name string) ai.Use[*Generator] {
 //	          dit          Anima: the diffusion model, a file of split_files/diffusion_models/
 //	          dit-group    Anima: the DiT's blocks a program holds
 //	          qchunk       Anima: the queries an attention scores at a time (default 512)
+//	          dit-ahead    Ming-Image on Apple's Neural Engine: off holds one of the DiT's groups
+//	                       at a time in place of two (the next loading while one runs): about
+//	                       1.4 GB less at the peak, 2.6 s more a step on an M1
 //	programs: export       an export's directory (Export): of tools/amd/iron_*.py for AMD's NPU,
 //	                       or of hwnpu-image convert; run as it is
 //
@@ -56,6 +59,7 @@ const (
 	SettingDit        = "dit"
 	SettingDitGroup   = "dit-group"
 	SettingQChunk     = "qchunk"
+	SettingDitAhead   = "dit-ahead"
 	ProgramExport     = "export"
 )
 
