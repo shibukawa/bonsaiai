@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
+	"github.com/shibukawa/hwnpu/internal/daemon"
+	"github.com/shibukawa/hwnpu/internal/envfile"
 	shared "github.com/shibukawa/hwnpu/internal/store"
 )
 
@@ -47,6 +50,36 @@ func (e *NotInSourcesError) Error() string {
 }
 
 func (e *NotInSourcesError) Unwrap() error { return e.Err }
+
+// Is makes a NotInSourcesError ErrNotInSources, which crosses hwnpud's socket (the error itself
+// does not: its Err is of the engine's types).
+func (e *NotInSourcesError) Is(target error) bool { return target == ErrNotInSources }
+
+// ErrNotInSources is what a NotInSourcesError is (errors.Is), here and through hwnpud.
+var ErrNotInSources = errors.New("ai: not in the sources, and this machine converts nothing")
+
+// hwnpudSourcesHint is err with what to do when hwnpud is no builder while this process would be:
+// a source written back to set only in the shell (~/.zprofile), which launchd and systemd do
+// not read. hwnpud's settings are its own (docs/design/hwnpud.md, Settings), so the way is to
+// give it the source, not to send this one.
+func hwnpudSourcesHint(err error, c *daemon.Client) error {
+	if err == nil || c == nil || !errors.Is(err, ErrNotInSources) {
+		return err
+	}
+	if len(daemon.Writebacks(c.Server.Settings)) > 0 {
+		return err
+	}
+	here := daemon.Writebacks(daemon.LocalSettings())
+	if len(here) == 0 {
+		return err
+	}
+	files := c.Server.Files
+	if len(files) == 0 {
+		files = []string{envfile.UserFile()}
+	}
+	return fmt.Errorf("%w\nhwnpud prepares the models, and it writes back to no source; %s with ?writeback=true is set here, not in hwnpud (it reads %s, not the shell's profile): hwnpu config add model-source URL gives it the source (the WebDAV password: hwnpu config set webdav-password), and \"models env\" shows the settings of both",
+		err, strings.Join(here, ", "), strings.Join(files, ", "))
+}
 
 // notFetched is the error of internal/llm's MayConvert in a context that converts nothing,
 // matched by its method set: the ai package does not link the engine.

@@ -528,7 +528,7 @@ func Use(ctx context.Context, def string, log io.Writer) (*Client, error) {
 	if note := VersionNote(h); note != "" {
 		fmt.Fprintln(log, note)
 	}
-	if ms := Compare(localSettings(), h.Settings); len(ms) > 0 {
+	if ms := Compare(LocalSettings(), h.Settings); len(ms) > 0 {
 		var parts []string
 		for _, m := range ms {
 			parts = append(parts, m.String())

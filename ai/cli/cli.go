@@ -364,10 +364,12 @@ const Usage = `  models [--json]                          the models the app use
                                            download as above, and compile for this machine's NPU;
                                            both show the sizes first and ask (-y: do not ask);
                                            the app then runs without the network
+  models env [--json]                      the settings the models are prepared and run with:
+                                           hwnpud's beside this shell's, those that differ marked
   status [--json] [-w EVERY] [--wake]      this machine's NPU: the device, how busy it is, what uses it`
 
 // Run runs the command the arguments name, for an app that parses its command line itself:
-// "models" (with "list", "download" or "prepare"; "compile" is prepare) and "status", with their
+// "models" (with "list", "download", "prepare" or "env"; "compile" is prepare) and "status", with their
 // flags (Usage). handled is false, and nothing is done, when the arguments begin with neither:
 // they are the app's own.
 func Run(ctx context.Context, app *ai.App, args []string) (handled bool, err error) {
@@ -393,16 +395,19 @@ func Run(ctx context.Context, app *ai.App, args []string) (handled bool, err err
 		var (
 			lo ListOptions
 			po PrepareOptions
+			eo EnvOptions
 		)
 		switch sub {
 		case "list":
 			fs.BoolVar(&lo.JSON, "json", false, "write the plan as JSON")
+		case "env":
+			fs.BoolVar(&eo.JSON, "json", false, "write the settings as JSON")
 		case "download", "prepare", "compile":
 			fs.BoolVar(&po.AcceptLicenses, "accept-license", false, "accept the licenses that ask to be accepted")
 			fs.BoolVar(&po.Yes, "y", false, "go on without asking after the sizes are shown")
 			fs.BoolVar(&po.Quiet, "q", false, "only the stages")
 		default:
-			return true, fmt.Errorf("%s models: no command %q (list, download, prepare)", app.Name, sub)
+			return true, fmt.Errorf("%s models: no command %q (list, download, prepare, env)", app.Name, sub)
 		}
 		if err := fs.Parse(rest); err != nil {
 			return true, err
@@ -413,6 +418,8 @@ func Run(ctx context.Context, app *ai.App, args []string) (handled bool, err err
 			return true, List(ctx, app, lo)
 		case "download":
 			return true, Download(ctx, app, po)
+		case "env":
+			return true, Env(ctx, app, eo)
 		}
 		return true, Prepare(ctx, app, po)
 	}

@@ -329,6 +329,10 @@ With hwnpud they split in two.
   that hwnpud's settings are used and which files hwnpud reads; with `auto` it runs in its own
   process with its own settings. `hwnpu service status` shows the settings and what differs in the
   shell it runs in; `hwnpu service install` warns of the variables only the shell sets.
+  An app's `models env` (`ai/cli.Env`) shows hwnpud's settings beside its shell's, and when a
+  prepare stops at what the sources lack (`ai.ErrNotInSources`, which crosses the socket) while
+  only the shell has a source written back to, the client adds how to give hwnpud that source
+  (`hwnpu config add model-source`): hwnpud's settings stay its own (2026-11-30).
 - **The policy narrows, never widens.** A client sends its `HWNPU_MODEL_ALLOWLIST`
   (`LoadRequest.allowlist`, `X-Hwnpu-Model-Allowlist`). hwnpud runs a model when its own policy
   allows it and the definition files' rules with the client's items do too

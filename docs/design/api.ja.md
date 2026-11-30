@@ -317,7 +317,7 @@ hwnpu を NPU でモデルを動かす Go のライブラリの集まりにし�
 | `ai` | `App` がアプリの使うモデルを登録し、`Use[T]` は型のついた取っ手 (`stt.Get(ctx, rt)` が `*speech.Transcriber` を返す)。`Plan` (足りないもの、ダウンロードの量、メモリ、ライセンス。ダウンロードと変換、NPU 向けのコンパイルの 2 段)。`Runtime` は準備済みの置き場からだけ読む | v0 |
 | `ai/speech`、`ai/text` | 文字起こし、読み上げ、音量の VAD、WAV。翻訳、チャット。機能のパッケージが自分のモデルの準備と読み込み (`internal/airole.Role`) を持ち、`ai` はそれらを import しないので、アプリには使う機能だけが入る | v0 |
 | `ai/flow` | 塊の流れ (`Stream[T]`、`iter.Seq2`) とモデルの間のネットワーク | v0 |
-| `ai/cli` (+ `konghelper`) | アプリに足すサブコマンド: `models`、`models download`、`models prepare`、`status` (`internal/npustatus` で `hwnpu status` と共有) | v0 |
+| `ai/cli` (+ `konghelper`) | アプリに足すサブコマンド: `models`、`models download`、`models prepare`、`models env`、`status` (`internal/npustatus` で `hwnpu status` と共有) | v0 |
 | `ai/vision` | `Depth` (用途 `depth`: Depth Anything 3、MoGe-2。`DepthMap.Near` が近さを 0〜1 で)、`Faces` (`face-detect`: YuNet。AMD の機械では CPU)、`HeadOf` / `NearestHead` / `HeadNode` (両目の間隔 63 mm とカメラの画角 60 度から頭の位置。モデルなし) | v0 |
 | `ai/imagegen` | `Generate` (用途 `image`): 文と参照の絵から絵を、`GenerateNode`。頼まれた形に一番近い書き出しの大きさ (`SizeFor`)。FLUX.2 klein だけ (Anima、FLUX.3 klein は準備のときに断る) | v0 |
 | `ai/sound`、`ai/vision` の物体、姿勢、切り抜き、OCR、ラベル | 音楽、効果音、音高 | まだ |
