@@ -105,7 +105,7 @@ func main() {
 			log.Fatal(err)
 		}
 		c1, _ := read(filepath.Join(cond, "scale_embeds.f32"))
-		var c ming.Cond
+		var c ming.NECond
 		c.C1 = c1
 		switch {
 		case *text != "":
@@ -192,7 +192,7 @@ func device(ctx context.Context) *hwnpu.Device {
 	return dev
 }
 
-func open(ctx context.Context, root, export string) *ming.Pipeline {
+func open(ctx context.Context, root, export string) *ming.NEPipeline {
 	p, err := ming.OpenImage(device(ctx), export, root, os.Stderr)
 	if err != nil {
 		log.Fatal(err)

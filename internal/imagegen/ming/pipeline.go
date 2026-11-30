@@ -21,7 +21,7 @@ import (
 // groups each step (each loaded for its turn, on Core AI the next one while one runs), the VAE's
 // stages; the timestep's embedding and every block's modulation in float32 on the host, from
 // root's transformer/.
-type Pipeline struct {
+type NEPipeline struct {
 	m     *ImageManifest
 	dir   string
 	root  string
@@ -33,12 +33,12 @@ type Pipeline struct {
 
 // OpenImage opens the export dir of ConvertImage for Ming-Image's folder root, on dev (nil: the
 // CPU interpreter, which needs a Core ML export).
-func OpenImage(dev *hwnpu.Device, dir, root string, log io.Writer) (*Pipeline, error) {
+func OpenImage(dev *hwnpu.Device, dir, root string, log io.Writer) (*NEPipeline, error) {
 	m, err := ReadImageManifest(dir)
 	if err != nil {
 		return nil, err
 	}
-	p := &Pipeline{m: m, dir: dir, root: root, dev: dev, log: log, logf: func(string, ...any) {}}
+	p := &NEPipeline{m: m, dir: dir, root: root, dev: dev, log: log, logf: func(string, ...any) {}}
 	if log != nil {
 		p.logf = func(f string, a ...any) { fmt.Fprintf(log, f+"\n", a...) }
 	}
@@ -48,7 +48,7 @@ func OpenImage(dev *hwnpu.Device, dir, root string, log io.Writer) (*Pipeline, e
 	return p, nil
 }
 
-func (p *Pipeline) open(ctx context.Context, name string) (runner.Program, error) {
+func (p *NEPipeline) open(ctx context.Context, name string) (runner.Program, error) {
 	path := filepath.Join(p.dir, name)
 	var bar *console.Bar
 	if p.log != nil {
@@ -69,7 +69,7 @@ func (p *Pipeline) open(ctx context.Context, name string) (runner.Program, error
 	return prog, err
 }
 
-func (p *Pipeline) once(ctx context.Context, name string, in map[string][]float32) ([]float32, error) {
+func (p *NEPipeline) once(ctx context.Context, name string, in map[string][]float32) ([]float32, error) {
 	prog, err := p.open(ctx, name)
 	if err != nil {
 		return nil, err
@@ -80,7 +80,7 @@ func (p *Pipeline) once(ctx context.Context, name string, in map[string][]float3
 
 // Cond is a prompt's condition: the connector's rows (CapQueries x 2560) and the text's rows of
 // proj_directvlm (n x hidden).
-type Cond struct {
+type NECond struct {
 	C1 []float32
 	C2 []float32
 	N  int
@@ -88,7 +88,7 @@ type Cond struct {
 
 // Directvlm is proj_directvlm of Ling's hidden states (TextEncoder.Encode) of n text rows: (n x
 // the DiT's width).
-func (p *Pipeline) Directvlm(ctx context.Context, h Hidden, n int) ([]float32, error) {
+func (p *NEPipeline) Directvlm(ctx context.Context, h Hidden, n int) ([]float32, error) {
 	cap, err := p.m.CapFor(n)
 	if err != nil {
 		return nil, err
@@ -110,7 +110,7 @@ func (p *Pipeline) Directvlm(ctx context.Context, h Hidden, n int) ([]float32, e
 
 // Connector runs the connector on the learned queries' last hidden state of Ling
 // (TextEncoder.EncodeImage: Queries x 2048): the DiT's first caption (Queries x 2560).
-func (p *Pipeline) Connector(ctx context.Context, last []float32) ([]float32, error) {
+func (p *NEPipeline) Connector(ctx context.Context, last []float32) ([]float32, error) {
 	x := last
 	err := runner.InTurn(ctx, p.connectorNames(), p.ahead, p.open, func(_ int, prog runner.Program) error {
 		var err error
@@ -122,7 +122,7 @@ func (p *Pipeline) Connector(ctx context.Context, last []float32) ([]float32, er
 
 // LearnedQueries is mlp/'s query_tokens_dict of the 16 x 16 scale (Queries x 2048), the rows
 // TextEncoder.EncodeImage runs after the prompt.
-func (p *Pipeline) LearnedQueries() ([]float32, error) {
+func (p *NEPipeline) LearnedQueries() ([]float32, error) {
 	w, err := mil.OpenWeights(p.root, 128)
 	if err != nil {
 		return nil, err
@@ -132,7 +132,7 @@ func (p *Pipeline) LearnedQueries() ([]float32, error) {
 	return v, err
 }
 
-func (p *Pipeline) connectorNames() []string {
+func (p *NEPipeline) connectorNames() []string {
 	out := make([]string, len(p.m.Connector))
 	for i, n := range p.m.Connector {
 		out[i] = n + "#main"
@@ -141,7 +141,7 @@ func (p *Pipeline) connectorNames() []string {
 }
 
 // StepFunc, when not nil, is told each step's latents (16 x h/8 x w/8).
-type StepFunc func(i int, latents []float32)
+type NEStepFunc func(i int, latents []float32)
 
 // Sigmas are Ming's pipeline's sigmas for steps steps at a picture of rows patches:
 // FlowMatchEulerDiscreteScheduler with dynamic shifting by calculate_shift's mu and sigma_min 0
@@ -166,7 +166,7 @@ func Sigmas(steps, rows int) []float64 {
 // Generate denoises noise (16 x h/8 x w/8, the VAE's latents times VaeScale as Ming's pipeline
 // draws them) of a w x h picture under cond for steps steps (Ming's generation default 12, no
 // CFG): the latents.
-func (p *Pipeline) Generate(ctx context.Context, cond Cond, w, h int, noise []float32, steps int, step StepFunc) ([]float32, error) {
+func (p *NEPipeline) Generate(ctx context.Context, cond NECond, w, h int, noise []float32, steps int, step NEStepFunc) ([]float32, error) {
 	t0 := time.Now()
 	capRows, err := p.m.CapFor(cond.N)
 	if err != nil {
@@ -297,7 +297,7 @@ func unpatchify(x []float32, c mil.Dit) []float32 {
 
 // Decode runs the VAE's stages on latents (16 x h/8 x w/8) of a w x h picture: the RGBA image (4
 // x h x w, clamped to [-1, 1]).
-func (p *Pipeline) Decode(ctx context.Context, lat []float32, w, h int) ([]float32, error) {
+func (p *NEPipeline) Decode(ctx context.Context, lat []float32, w, h int) ([]float32, error) {
 	t0 := time.Now()
 	names := make([]string, len(p.m.Vae))
 	for i, s := range p.m.Vae {
