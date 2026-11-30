@@ -1017,14 +1017,13 @@ models:
     memory: {amd: 3.9, apple: 4.9, M3: 3.9}
     # AMD: the export for the NPU as the sources hold it (packed, files.tar.zst). Apple: the
     # export of the eight sizes and the edits below, one for every chip but the M1
-    # (flux.2-klein-4b-8sizes-4d02f40a-5edits-cacbebeb-lut8-lut8-v8.coreai, 8.28 GB unpacked; an
-    # M1's, of its own edits below, is ...-5edits-624c2d9e-..., the same size), no prebuilt
-    # programs (model-recipes.yaml): 7.75 GB packed in the sources (2026-11-30; hwnpu-dev models hf
-    # sizes adds the two chips' exports, 15.50, where a Mac fetches one). Converting here fetches
-    # the repository's diffusers layout instead (16 GB; not its single-file DiT)
+    # (flux.2-klein-4b-8sizes-4d02f40a-5edits-cacbebeb-lut8-lut8-v9.coreai, 7.87 GB unpacked; an
+    # M1's, of its own edits below, is ...-5edits-624c2d9e-..., 7.86 GB), no prebuilt programs
+    # (model-recipes.yaml): 7.75 GB packed in the sources (v9, 2026-11-30; the M1's 7.74). Converting
+    # here fetches the repository's diffusers layout instead (16 GB; not its single-file DiT)
     bytes: {amd: 12.50e9, apple: 7.75e9}
-    # unpacked: one chip's export (8.27 GB; the M1's 8.25)
-    disk: {amd: 16.00e9, apple: 8.27e9}
+    # unpacked: one chip's export (7.87 GB; the M1's 7.86), as the sources' queue log packed it
+    disk: {amd: 16.00e9, apple: 7.87e9}
     features: [edit]
     # The NPU exports: each vendor's weight formats and picture sizes. The sizes are the default on
     # every generation of the vendor's NPU, and a generation that a bigger one does better
