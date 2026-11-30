@@ -1149,10 +1149,11 @@ models:
       vae/diffusion_pytorch_model.safetensors: 06520463778e64dca1039c7447890065ee220bc408d15412182e5c3e06f304f1
       mlp/model.safetensors: 7bb7e09c8f56cc568a22afb9e4dfebfdf1efca06586c7dfcb995588cc984ca44
     machine: 16
-    # Apple: footprint + the Neural Engine's peak in the DiT, 4.94 GB at 512 x 512 and 4.65 GB at
-    # 1024 x 1024 on an M1 (memwatch, 2026-11-30: two DiT groups held, 3.79 GB of the Neural
-    # Engine); Ling's experts are mapped besides (8.1 GB of page cache, not counted)
-    memory: {apple: 5.0}
+    # Apple: footprint + the Neural Engine's peak in the DiT's first step, export v2 on an M1
+    # (memwatch, 2026-11-30): text to image 4.94 GB at 512 x 512 and 5.03 GB at 1024 x 1024, an
+    # edit 4.71 and 4.83 GB (3.6-3.8 GB of it the Neural Engine: two DiT groups held); Ling's
+    # experts are mapped besides (8.1 GB of page cache, not counted)
+    memory: {apple: 5.1}
     # Apple's Neural Engine alone (Ling's experts on the CPU in MXFP4, internal/imagegen/ming);
     # every aspect ratio in one export, FLUX.2 klein's sizes on Apple
     npu:
@@ -1176,7 +1177,7 @@ models:
     # the repository's files Convert reads (mllm/, transformer/, connector/, vae/, mlp/: 52 GB);
     # the export (the derived Ling and the programs) is about 17 GB
     bytes: {apple: 52.5e9}
-    about: "Ming-Image-0.2-Design (Ling, a 16B mixture of experts, reads the prompt and the learned queries; a Qwen2 connector; Z-Image's 6B DiT; the Qwen-Image VAE): 12 steps without guidance, text to image on Apple's Neural Engine (Ling's experts on the CPU); about 1 min at 512 x 512 and 3 min at 1024 x 1024 on an M1; MIT"
+    about: "Ming-Image-0.2-Design (Ling, a 16B mixture of experts, reads the prompt and the learned queries; a Qwen2 connector; Z-Image's 6B DiT; the Qwen-Image VAE): 12 steps without guidance, text to image and edits of a picture on Apple's Neural Engine (Ling's experts on the CPU); on an M1 about 1 min at 512 x 512 and 3 min at 1024 x 1024, an edit 2 and 8 min; MIT"
   DA3MONO-LARGE:
     family: da3
     tag: mono-large

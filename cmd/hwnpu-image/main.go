@@ -74,7 +74,7 @@ import (
 )
 
 type cli struct {
-	Generate   GenerateCmd   `cmd:"" help:"Draw a picture from a prompt (FLUX.2 klein, FLUX.3 klein, Anima)."`
+	Generate   GenerateCmd   `cmd:"" help:"Draw a picture from a prompt (FLUX.2 klein, FLUX.3 klein, Anima, Ming-Image)."`
 	Depth      DepthCmd      `cmd:"" help:"Estimate the depth of pictures (Depth Anything 3, MoGe-2; AMD's and Apple's NPU)."`
 	FaceDetect FaceDetectCmd `cmd:"" name:"face-detect" help:"Find the faces in pictures: boxes and five landmarks (YuNet; the CPU, AMD's or Apple's NPU)."`
 	Pose       PoseCmd       `cmd:"" help:"Find the people in pictures and their 17 keypoints (RTMO; Apple's Neural Engine, Intel's NPU, the CPU)."`
