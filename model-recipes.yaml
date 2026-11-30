@@ -662,7 +662,9 @@ models:
     apple:
       # 2: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
       version: 2
-      code: [internal/music, internal/notes, internal/onnx]
+      # parts.go names the export for the parts a prepare plans, not converted: left out
+      # (2026-12-01)
+      code: [internal/music, "!internal/music/parts.go", internal/notes, internal/onnx]
       # the depth and temporal transformers in lut8, a lut's values by k-means over the weights' range (the other programs fp16)
       convert: {format: lut8, quant: kmeans-minmax}
       prebuild:

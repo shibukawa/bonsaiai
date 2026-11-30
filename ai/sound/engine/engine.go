@@ -25,6 +25,9 @@ func init() {
 	bridge.Roles["sfx"].Prepare, bridge.Roles["sfx"].Load = prepareEffect, loadEffect
 	bridge.Roles["pitch"].Prepare, bridge.Roles["pitch"].Load = preparePitch, loadPitch
 	bridge.Roles["notes"].Prepare, bridge.Roles["notes"].Load = prepareNotes, loadNotes
+	// what preparing will download and compile, before it starts (parts.go)
+	bridge.Roles["music"].Parts, bridge.Roles["sfx"].Parts = partsMusic, partsEffect
+	bridge.Roles["pitch"].Parts, bridge.Roles["notes"].Parts = partsPitch, partsNotes
 	// the ONNX file the conversion reads, ahead (airole.Role.FetchInputs)
 	bridge.Roles["pitch"].FetchInputs = func(e airole.PrepareEnv) error {
 		_, err := pitch.Fetch(e.Ctx, pitch.Setup{Dir: e.Dir, Repo: e.Model.Source(), Log: e.Log})
