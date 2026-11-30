@@ -751,7 +751,9 @@ models:
       prebuilt: false
       # the tokenizer as its binary file (tokenizer.tok), which the runtime maps
       finish: [{tokenizer: [text/qwen_tokenizer.json, text/t5_tokenizer.json]}]
-      code: [internal/imagegen/anima, internal/imagegen/anima/mil, internal/imagegen/milpart]
+      # parts.go names the export for the parts a prepare plans, not converted: left out
+      # (2026-12-01)
+      code: [internal/imagegen/anima, "!internal/imagegen/anima/parts.go", internal/imagegen/anima/mil, internal/imagegen/milpart]
       # int8 both: the text's 1.0 GB at fp16 is over a program's limit, and the DiT is as fast at
       # int8 as at fp16 and nearer it than lut8; 4 DiT blocks a program; 512 queries an
       # attention scores at a time (M3: 25 % faster than 1024 at 1024 x 1024)
