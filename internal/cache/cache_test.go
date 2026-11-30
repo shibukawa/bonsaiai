@@ -101,8 +101,14 @@ func TestCachedTreeDigest(t *testing.T) {
 	if err != nil || string(got) != string(want) {
 		t.Fatalf("first: %x, %v, want %x", got, err, want)
 	}
-	if src, ok := Source(dir, findKey(t, dir, digestSuffix)); !ok || src != root {
-		t.Errorf("source %q (%v), want %s", src, ok, root)
+	// the source is the tree's real path: CachedTreeDigest resolves links (a temporary folder
+	// on macOS is /var/..., a link to /private/var/...)
+	real, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if src, ok := Source(dir, findKey(t, dir, digestSuffix)); !ok || src != real {
+		t.Errorf("source %q (%v), want %s", src, ok, real)
 	}
 	// kept: the files are not read again (unreadable now, the digest still comes)
 	os.Chmod(w, 0)
