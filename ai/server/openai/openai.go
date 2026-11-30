@@ -9,11 +9,16 @@
 //	POST /v1/completions       a chat model continuing a text, without its chat format
 //	                           (completions.go)
 //	POST /v1/embeddings        the embedding models (text.Embed)
+//	POST /v1/audio/transcriptions, /v1/audio/translations
+//	                           the transcription models (speech.Transcribe; audio.go)
+//	POST /v1/audio/speech      the speech models (speech.Speak; audio.go)
+//	POST /v1/images/generations, /v1/images/edits
+//	                           the picture models (imagegen.Generate; images.go)
 //	GET  /health               ok
 //
 // A request goes to the model of its endpoint's kind that its model field names (its name, or
 // a use or a family of the definitions that picks it here), to the default of the kind when it
-// names none (DefaultChat, DefaultEmbed), or to the only one available of that kind whatever it
+// names none (Defaults; OpenAI's own names of a kind, whisper-1, tts-1, dall-e-3, gpt-image-1, name it too), or to the only one available of that kind whatever it
 // names. A model of Others is loaded at the first request that names it, and let go after Idle
 // without one; a model that is not available is listed with "available": false and why, and a
 // request that names it is refused (404, model_not_available).
@@ -65,9 +70,9 @@ type Server struct {
 	Others []Model
 	// Idle is how long a model of Others is kept loaded without a request (0: for good).
 	Idle time.Duration
-	// DefaultChat and DefaultEmbed name the models a request that names none goes to ("": the
-	// first of Chats, of Embedders).
-	DefaultChat, DefaultEmbed string
+	// Defaults name the model of each kind a request that names none goes to (none: the first
+	// of Chats or Embedders, else of the models kept, else the one the kind's use picks here).
+	Defaults map[catalog.Kind]string
 	// Think is whether a chat model thinks before it answers when a request does not say
 	// (reasoning_effort, chat_template_kwargs.enable_thinking); nil for each model's own
 	// (text.Chatter.Thinks).
@@ -93,6 +98,7 @@ type Server struct {
 	list   []*entry // entries
 	closed atomic.Bool
 	stored responses // the responses kept for previous_response_id
+	images pictures  // the pictures kept for the URLs of /v1/images
 }
 
 // Load is the Server of the uses' models in rt, loaded now (Use.Get).
@@ -129,6 +135,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/responses/{id}", s.getResponse)
 	mux.HandleFunc("POST /v1/completions", s.completions)
 	mux.HandleFunc("POST /v1/embeddings", s.embeddings)
+	mux.HandleFunc("POST /v1/audio/transcriptions", s.transcriptions)
+	mux.HandleFunc("POST /v1/audio/translations", s.translations)
+	mux.HandleFunc("POST /v1/audio/speech", s.speech)
+	mux.HandleFunc("POST /v1/images/generations", s.generations)
+	mux.HandleFunc("POST /v1/images/edits", s.edits)
+	mux.HandleFunc("GET /v1/images/files/{name}", s.imageFile)
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "ok\n") })
 	return mux
 }
@@ -137,62 +149,54 @@ func (s *Server) Handler() http.Handler {
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) { s.Handler().ServeHTTP(w, r) }
 
 // models lists the models: with their kind and features, whether they are available and loaded,
-// and what the loaded ones read.
+// and what the loaded ones take.
 func (s *Server) models(w http.ResponseWriter, r *http.Request) {
 	data := []map[string]any{}
-	dc, de := s.defaultOf(catalog.KindChat), s.defaultOf(catalog.KindEmbed)
+	defaults := map[*entry]bool{}
+	for _, k := range Kinds {
+		if d := s.defaultOf(k); d != nil {
+			defaults[d] = true
+		}
+	}
 	for _, en := range s.entries() {
-		en.mu.Lock()
-		c, e := en.c, en.e
-		en.mu.Unlock()
+		v := en.loaded()
 		m := map[string]any{"id": en.name, "object": "model", "created": 0, "owned_by": "hwnpu", "kind": en.kind,
-			"capabilities": append([]string{}, en.features...), "available": en.available(), "loaded": c != nil || e != nil}
+			"capabilities": append([]string{}, en.features...), "available": en.available(), "loaded": v != nil}
 		switch {
 		case !en.available():
 			m["status"] = "not available: " + en.why
-		case c != nil || e != nil:
+		case v != nil:
 			m["status"] = "loaded"
 		default:
 			m["status"] = "loaded at its first request"
 		}
-		if en == dc || en == de {
+		if defaults[en] {
 			m["default"] = true
 		}
-		if c != nil {
+		switch x := v.(type) {
+		case chatter:
 			in := []string{"text"}
-			if c.Images() {
+			if x.Images() {
 				in = append(in, "image")
 			}
-			if c.Audio() {
+			if x.Audio() {
 				in = append(in, "audio")
 			}
-			m["context_length"] = c.Context()
+			m["context_length"] = x.Context()
 			m["architecture"] = map[string]any{"input_modalities": in, "output_modalities": []string{"text"}}
-		}
-		if e != nil {
-			m["context_length"], m["dimensions"] = e.MaxTokens(), e.Dim()
+		case embedder:
+			m["context_length"], m["dimensions"] = x.MaxTokens(), x.Dim()
+		case speaker:
+			m["sample_rate"] = x.Rate()
+		case imager:
+			m["sizes"] = sizeNames(x.Sizes())
+			if x.Edits() {
+				m["edit_sizes"] = sizeNames(x.EditSizes())
+			}
 		}
 		data = append(data, m)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"object": "list", "data": data})
-}
-
-// pick is the model a family or a use named model picks here (Catalog.Find, as a chat model,
-// else as an embedding model), "" for none: a model's own name picks none, as no name of the
-// definitions does.
-func (s *Server) pick(model string) string {
-	if s.Catalog == nil || model == "" {
-		return ""
-	}
-	if _, ok := s.Catalog.Model(model); ok {
-		return ""
-	}
-	for _, u := range []ai.Requirement{text.Chat(model), text.Embed(model)} {
-		if m, err := s.Catalog.Find(model, u); err == nil {
-			return m.Name
-		}
-	}
-	return ""
 }
 
 // generation are the fields of the requests that generate (chat completions, responses,
@@ -372,21 +376,32 @@ func readJSON(w http.ResponseWriter, r *http.Request, v any) ([]byte, bool) {
 	return body, true
 }
 
-// use is the chat or embedding model a request names, loaded and counted as in use until
-// s.done; on false the error is answered.
-func (s *Server) use(w http.ResponseWriter, r *http.Request, model string, kind catalog.Kind) (*entry, bool) {
+// use is the model of the kind a request names, loaded and counted as in use until s.done; on
+// false the error is answered.
+func (s *Server) use(w http.ResponseWriter, r *http.Request, model string, kind catalog.Kind) (*entry, any, bool) {
 	en, code, ecode, msg := s.find(model, kind)
 	if en == nil {
 		apiError(w, code, "invalid_request_error", ecode, msg)
-		return nil, false
+		return nil, nil, false
 	}
-	if err := s.acquire(r.Context(), en); err != nil {
+	v, err := s.acquire(r.Context(), en)
+	if err != nil {
 		if r.Context().Err() == nil {
 			apiError(w, http.StatusServiceUnavailable, "server_error", "model_not_loaded", fmt.Sprintf("%s could not be loaded: %v", en.name, err))
 		}
-		return nil, false
+		return nil, nil, false
 	}
-	return en, true
+	return en, v, true
+}
+
+// as is a model loaded as the kind it was asked for, or the error answered (a Model's Load
+// that returned another).
+func as[T any](w http.ResponseWriter, en *entry, v any) (T, bool) {
+	t, ok := v.(T)
+	if !ok {
+		apiError(w, http.StatusInternalServerError, "server_error", "", fmt.Sprintf("%s was loaded as %T, not a %s model", en.name, v, en.kind))
+	}
+	return t, ok
 }
 
 // count is the tokens of the request's prompt; on false the error is answered (a template that
@@ -464,12 +479,15 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	en, ok := s.use(w, r, req.Model, catalog.KindChat)
+	en, v, ok := s.use(w, r, req.Model, catalog.KindChat)
 	if !ok {
 		return
 	}
 	defer s.done(en)
-	c := en.c
+	c, ok := as[chatter](w, en, v)
+	if !ok {
+		return
+	}
 	if len(req.Messages) == 0 {
 		apiError(w, http.StatusBadRequest, "invalid_request_error", "", "messages is empty")
 		return
@@ -606,12 +624,15 @@ func (s *Server) embeddings(w http.ResponseWriter, r *http.Request) {
 	if _, ok := readJSON(w, r, &req); !ok {
 		return
 	}
-	en, ok := s.use(w, r, req.Model, catalog.KindEmbed)
+	en, v, ok := s.use(w, r, req.Model, catalog.KindEmbed)
 	if !ok {
 		return
 	}
 	defer s.done(en)
-	emb := en.e
+	emb, ok := as[embedder](w, en, v)
+	if !ok {
+		return
+	}
 	var texts []string
 	var one string
 	if json.Unmarshal(req.Input, &one) == nil {

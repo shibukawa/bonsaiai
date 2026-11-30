@@ -36,10 +36,10 @@ func TestServerErrors(t *testing.T) {
 		code       int
 		want       string
 	}{
-		{"/v1/chat/completions", `{"model": "x", "messages": [{"role": "user", "content": "hi"}]}`, 404, "no chat model is loaded"},
+		{"/v1/chat/completions", `{"model": "x", "messages": [{"role": "user", "content": "hi"}]}`, 404, "no chat model is ready here"},
 		{"/v1/chat/completions", `{"messages": [}`, 400, "invalid character"},
 		{"/v1/chat/completions", `{"messages": [{"role": "user", "content": 3}]}`, 400, "neither a string nor a list of parts"},
-		{"/v1/embeddings", `{"input": "hi"}`, 404, "no embedding model is loaded"},
+		{"/v1/embeddings", `{"input": "hi"}`, 404, "no embedding model is ready here"},
 	} {
 		r, err := http.Post(srv.URL+c.path, "application/json", strings.NewReader(c.body))
 		if err != nil {

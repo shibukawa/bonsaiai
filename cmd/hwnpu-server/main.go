@@ -1,23 +1,30 @@
 // hwnpu-server serves the NPU's models with the APIs of the cloud's services, for the programs
-// written for them: the OpenAI API (ai/server/openai) for the chat and embedding models.
+// written for them: the OpenAI API (ai/server/openai) for the chat and embedding models, the
+// transcription and speech models (hwnpu-audio's transcribe and tts) and the picture models
+// (hwnpu-image generate).
 //
 //	hwnpu-server                                   # LFM3-1.7B, and the other models listed
 //	hwnpu-server -m LFM3-1.7B,plamo-embedding-1b --listen 127.0.0.1:8080
 //	hwnpu-server --default Qwen3.5-0.8B --unload-after 30m
 //
 // The models of --model are made ready (downloaded and converted, as hwnpu-chat does) and loaded
-// at the start, and kept. The other chat and embedding models of the definitions are listed too
+// at the start, and kept. The other models of these kinds of the definitions are listed too
 // (--no-others: not): those ready here are loaded at the first request that names one and let
 // go after --unload-after without a request; the others are listed as not available, with what
 // they lack, and a request for one is refused (nothing is downloaded for a request: --model, or
-// hwnpu-chat -m NAME, does that). A request that names no model goes to --default (a chat model
-// and an embedding model), else to the first of each kind of --model.
+// hwnpu-chat -m NAME, does that). A request that names no model (or one of OpenAI's own:
+// whisper-1, tts-1, dall-e-3, gpt-image-1, ...) goes to --default (a model of each kind), else to
+// the first of the kind of --model, else to the one the kind's use picks here (transcribe,
+// speech, image).
 //
 //	GET  /v1/models            the models, whether each is available and loaded
 //	POST /v1/chat/completions  the chat models
 //	POST /v1/responses         the chat models with the Responses API (Codex CLI)
 //	POST /v1/completions       a chat model continuing a text as it is
 //	POST /v1/embeddings        the embedding models
+//	POST /v1/audio/transcriptions, /v1/audio/translations   the transcription models (WAV)
+//	POST /v1/audio/speech      the speech models (WAV, PCM)
+//	POST /v1/images/generations, /v1/images/edits          the picture models
 //
 // The models run in hwnpud (cmd/hwnpud) through the ai package, as hwnpu-chat's do: hwnpud makes
 // them ready and runs them; two programs using the same model share one copy of it there. Where
@@ -43,7 +50,9 @@ import (
 
 	"github.com/alecthomas/kong"
 	"github.com/shibukawa/hwnpu/ai"
+	"github.com/shibukawa/hwnpu/ai/imagegen"
 	"github.com/shibukawa/hwnpu/ai/server/openai"
+	"github.com/shibukawa/hwnpu/ai/speech"
 	"github.com/shibukawa/hwnpu/ai/text"
 	"github.com/shibukawa/hwnpu/internal/aiensure"
 	"github.com/shibukawa/hwnpu/internal/cache"
@@ -56,9 +65,9 @@ import (
 
 type cli struct {
 	Listen      string        `default:"127.0.0.1:8080" placeholder:"ADDR" help:"The address to serve at."`
-	Model       string        `short:"m" default:"LFM3-1.7B" placeholder:"NAME,..." help:"The models loaded at the start and kept, comma separated: names of hwnpu-chat list, uses or families (translate, plamo3translate:2b), Hugging Face repositories OWNER/NAME, or an export's directory (a leading /, . or ~: on AMD's NPU, one of tools/amd/iron_export_lm.py); made ready first when they are not here. Empty for none."`
-	Default     string        `placeholder:"NAME,..." help:"The models a request that names none goes to, a chat model and an embedding model, comma separated: of --model, or others ready here (default: the first of each kind of --model)."`
-	Others      bool          `default:"true" negatable:"" help:"Also list the other chat and embedding models of the definitions (hwnpu-chat list): those ready here are loaded at the first request that names one, the others are listed as not available."`
+	Model       string        `short:"m" default:"LFM3-1.7B" placeholder:"NAME,..." help:"The models loaded at the start and kept, comma separated: chat, embedding, transcription, speech or picture models of the definitions, uses or families (translate, transcribe, speech, image, plamo3translate:2b), Hugging Face repositories OWNER/NAME, or an export's directory (a leading /, . or ~: on AMD's NPU, one of tools/amd/iron_export_lm.py); made ready first when they are not here. Empty for none."`
+	Default     string        `placeholder:"NAME,..." help:"The models a request that names none goes to, one of each kind, comma separated: of --model, or others ready here (default: the first of each kind of --model, else the one the kind's use picks)."`
+	Others      bool          `default:"true" negatable:"" help:"Also list the other chat, embedding, transcription, speech and picture models of the definitions: those ready here are loaded at the first request that names one, the others are listed as not available."`
 	UnloadAfter time.Duration `default:"10m" help:"Let a model loaded at a request go after this long without one (0: keep it); those of --model are kept."`
 	Think       *bool         `negatable:"" help:"Let the chat models think before they answer when a request does not say (reasoning_effort, enable_thinking) (default: each model's definition)."`
 	ThinkBudget int           `default:"1024" placeholder:"TOKENS" help:"Most tokens a model thinks before it is made to answer (0: no limit)."`
@@ -75,7 +84,7 @@ func main() {
 	defer stop()
 	var c cli
 	k := kong.Parse(&c, kong.Name("hwnpu-server"),
-		kong.Description("The NPU's models with the APIs of the cloud's services: the OpenAI API for the chat and embedding models."),
+		kong.Description("The NPU's models with the APIs of the cloud's services: the OpenAI API for the chat, embedding, transcription, speech and picture models."),
 		kong.UsageOnError())
 	console.RecordRun()
 	err := c.run(ctx)
@@ -172,8 +181,11 @@ func (c *cli) run(ctx context.Context) error {
 	var (
 		chats  []ai.Use[*text.Chatter]
 		embeds []ai.Use[*text.Embedder]
+		kept   []openai.Model // the speech and picture models of --model
 		defs   []ai.Definition
+		rt     *ai.Runtime
 	)
+	app := ai.NewApp("hwnpu-server")
 	served := map[string]bool{}
 	for _, name := range split(c.Model) {
 		if isPath(name) {
@@ -185,22 +197,30 @@ func (c *cli) run(ctx context.Context) error {
 			chats, defs, served[strings.ToLower(d.Like)] = append(chats, u), append(defs, d), true
 			continue
 		}
-		if m, err := cat.Find(name, text.Embed(name)); err == nil && m.Kind == string(catalog.KindEmbed) {
+		kind := kindOf(cat, name)
+		switch kind {
+		case catalog.KindEmbed:
 			u, d, err := use(st, cat, text.Embed(name))
 			if err != nil {
 				return err
 			}
 			embeds, defs, served[strings.ToLower(u.Name())] = append(embeds, u), append(defs, d...), true
-			continue
+		case catalog.KindChat:
+			u, d, err := use(st, cat, text.Chat(name))
+			if err != nil {
+				return err
+			}
+			chats, defs, served[strings.ToLower(u.Name())] = append(chats, u), append(defs, d...), true
+		default:
+			m, d, err := resolve(st, cat, kind, name, app, &rt)
+			if err != nil {
+				return err
+			}
+			m.Keep = true
+			kept, defs, served[strings.ToLower(m.Name)] = append(kept, m), append(defs, d...), true
 		}
-		u, d, err := use(st, cat, text.Chat(name))
-		if err != nil {
-			return err
-		}
-		chats, defs, served[strings.ToLower(u.Name())] = append(chats, u), append(defs, d...), true
 	}
 	st.Definitions = defs
-	app := ai.NewApp("hwnpu-server")
 	for _, u := range chats {
 		app.Use(u)
 	}
@@ -208,10 +228,9 @@ func (c *cli) run(ctx context.Context) error {
 		app.Use(u)
 	}
 	app.Store = st
-	var rt *ai.Runtime
-	var others []openai.Model
+	others := kept
 	if c.Others {
-		others = otherModels(ctx, st, cat, served, app, &rt)
+		others = append(others, otherModels(ctx, st, cat, served, app, &rt)...)
 	}
 	// the models of --model are made ready (asking on a terminal), the others are ready already
 	if err := aiensure.Ensure(ctx, app, aiensure.Options{Log: os.Stderr, Yes: c.Yes}); err != nil {
@@ -235,6 +254,9 @@ func (c *cli) run(ctx context.Context) error {
 	}
 	defer s.Close()
 	s.Others, s.Idle, s.Think, s.Log, s.Dump = others, c.UnloadAfter, c.Think, logw(), c.Dump
+	if err := s.Preload(ctx); err != nil { // the speech and picture models of --model
+		return err
+	}
 	s.ThinkBudget = c.ThinkBudget
 	if s.ThinkBudget <= 0 {
 		s.ThinkBudget = -1
@@ -293,22 +315,97 @@ func serve(ctx context.Context, s *openai.Server, addr string) error {
 	return err
 }
 
-// otherModels are the chat and embedding models of the definitions besides those served (by
-// their lowercase names), as the server lists them: those ready here (Plan) are registered in
-// app and loaded on *rt when asked for; the others say what they lack. A model in development
-// is listed only when it is ready.
+// kindOf is the kind of model name names: a model of the definitions, or a use or a family
+// that picks one (transcribe, speech, image, translate, gemma4); else a chat model (a Hugging
+// Face repository).
+func kindOf(cat *ai.Catalog, name string) catalog.Kind {
+	if m, ok := cat.Model(name); ok {
+		return catalog.Kind(m.Kind)
+	}
+	for _, k := range openai.Kinds {
+		u, _, _ := useOf(k, name)
+		if m, err := cat.Find(name, u); err == nil && m.Kind == string(k) {
+			return k
+		}
+	}
+	return catalog.KindChat
+}
+
+// useOf is the use of a model of the kind named name, with how a server loads it on a Runtime
+// and lets it go.
+func useOf(kind catalog.Kind, name string) (ai.Requirement, func(context.Context, *ai.Runtime) (any, error), func(*ai.Runtime) error) {
+	switch kind {
+	case catalog.KindEmbed:
+		u := text.Embed(name)
+		return u, func(ctx context.Context, rt *ai.Runtime) (any, error) { return u.Get(ctx, rt) }, u.Release
+	case catalog.KindTranscribe:
+		u := speech.Transcribe(name)
+		return u, func(ctx context.Context, rt *ai.Runtime) (any, error) { return u.Get(ctx, rt) }, u.Release
+	case catalog.KindSpeech:
+		u := speech.Speak(name)
+		return u, func(ctx context.Context, rt *ai.Runtime) (any, error) { return u.Get(ctx, rt) }, u.Release
+	case catalog.KindImage:
+		u := imagegen.Generate(name)
+		return u, func(ctx context.Context, rt *ai.Runtime) (any, error) { return u.Get(ctx, rt) }, u.Release
+	}
+	u := text.Chat(name)
+	return u, func(ctx context.Context, rt *ai.Runtime) (any, error) { return u.Get(ctx, rt) }, u.Release
+}
+
+// resolve is the speech or picture model of --model that name names (a use or a family picks
+// one for the machine), registered in app and loaded on *rt, with the definitions it needs.
+func resolve(st ai.Store, cat *ai.Catalog, kind catalog.Kind, name string, app *ai.App, rt **ai.Runtime) (openai.Model, []ai.Definition, error) {
+	var (
+		model string
+		defs  []ai.Definition
+		err   error
+	)
+	switch kind {
+	case catalog.KindTranscribe:
+		var u ai.Use[*speech.Transcriber]
+		u, defs, err = use(st, cat, speech.Transcribe(name))
+		model = u.Name()
+	case catalog.KindSpeech:
+		var u ai.Use[*speech.Speaker]
+		u, defs, err = use(st, cat, speech.Speak(name))
+		model = u.Name()
+	case catalog.KindImage:
+		var u ai.Use[*imagegen.Generator]
+		u, defs, err = use(st, cat, imagegen.Generate(name))
+		model = u.Name()
+	default:
+		return openai.Model{}, nil, fmt.Errorf("%s is a %s model, which hwnpu-server does not serve", name, kind)
+	}
+	if err != nil {
+		return openai.Model{}, nil, err
+	}
+	u, load, release := useOf(kind, model)
+	app.Use(u)
+	m := openai.Model{Name: model, Kind: kind,
+		Load:    func(ctx context.Context) (any, error) { return load(ctx, *rt) },
+		Release: func() error { return release(*rt) }}
+	if info, ok := cat.Model(model); ok {
+		m.Features = info.Features
+	}
+	return m, defs, nil
+}
+
+// otherModels are the models of the definitions of the kinds served besides those of --model
+// (by their lowercase names), as the server lists them: those ready here (Plan) are registered
+// in app and loaded on *rt when asked for; the others say what they lack. A model in
+// development is listed only when it is ready.
 func otherModels(ctx context.Context, st ai.Store, cat *ai.Catalog, served map[string]bool, app *ai.App, rt **ai.Runtime) []openai.Model {
+	var kinds []string
+	for _, k := range openai.Kinds {
+		kinds = append(kinds, string(k))
+	}
 	var out []openai.Model
-	for _, m := range cat.OfKind(string(catalog.KindChat), string(catalog.KindEmbed)) {
+	for _, m := range cat.OfKind(kinds...) {
 		if served[strings.ToLower(m.Name)] {
 			continue
 		}
 		om := openai.Model{Name: m.Name, Kind: catalog.Kind(m.Kind), Features: m.Features}
-		chat, embed := text.Chat(m.Name), text.Embed(m.Name)
-		var u ai.Requirement = chat
-		if om.Kind == catalog.KindEmbed {
-			u = embed
-		}
+		u, load, release := useOf(om.Kind, m.Name)
 		pa := ai.NewApp("hwnpu-server", u)
 		pa.Store = st
 		p, err := pa.Plan(ctx)
@@ -328,13 +425,8 @@ func otherModels(ctx context.Context, st ai.Store, cat *ai.Catalog, served map[s
 			continue
 		}
 		app.Use(u)
-		if om.Kind == catalog.KindChat {
-			om.Chat = func(ctx context.Context) (*text.Chatter, error) { return chat.Get(ctx, *rt) }
-			om.Release = func() error { return chat.Release(*rt) }
-		} else {
-			om.Embed = func(ctx context.Context) (*text.Embedder, error) { return embed.Get(ctx, *rt) }
-			om.Release = func() error { return embed.Release(*rt) }
-		}
+		om.Load = func(ctx context.Context) (any, error) { return load(ctx, *rt) }
+		om.Release = func() error { return release(*rt) }
 		out = append(out, om)
 	}
 	return out
