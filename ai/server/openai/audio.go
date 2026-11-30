@@ -4,20 +4,21 @@ package openai
 // models (speech.Speak):
 //
 // POST /v1/audio/transcriptions and /v1/audio/translations (English text whatever the speech's
-// language) take a multipart form: file (WAV: PCM of 8 to 32 bits or 32 bit float, any rate and
-// channels; other formats are refused, there is no decoder of them here), model, language
+// language) take a multipart form: file (WAV, MP3, FLAC or Ogg Vorbis, any rate and channels;
+// WebM, Ogg Opus and M4A are refused, there is no decoder of them in Go here), model, language
 // (transcriptions), response_format (json, text, verbose_json with the segments, srt, vtt) and
 // timestamp_granularities[] (segment; word is refused). prompt and temperature are not read.
 //
 // POST /v1/audio/speech takes model, input, voice (OpenAI's voices are a female or a male one:
-// echo, onyx, fable, ash, ballad and verse are male), response_format (wav, the default here,
-// or pcm: 16 bit little endian mono at 24 kHz, as OpenAI's; mp3, opus, aac and flac are
-// refused, there is no encoder of them here), speed (by a model that paces its speech,
+// echo, onyx, fable, ash, ballad and verse are male), response_format (mp3, the default as in
+// OpenAI's; wav and flac at the model's rate; pcm: 16 bit little endian mono at 24 kHz, as
+// OpenAI's; opus and aac are refused, there is no encoder of them here), speed (by a model that paces its speech,
 // Supertonic) and, besides OpenAI's, language and seed.
 
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -27,7 +28,9 @@ import (
 	"time"
 
 	"github.com/shibukawa/hwnpu/ai/speech"
+	"github.com/shibukawa/hwnpu/internal/audiofile"
 	"github.com/shibukawa/hwnpu/internal/catalog"
+	"github.com/shibukawa/hwnpu/internal/speechwire"
 )
 
 // maxUpload is the most bytes of a request with a file (an audio clip, pictures).
@@ -75,9 +78,13 @@ func (s *Server) transcribe(w http.ResponseWriter, r *http.Request, translate bo
 		bad("timestamp_granularities: word is not supported (segment is)")
 		return
 	}
-	pcm, err := speech.ReadWAV(data, speech.TranscribeRate)
+	pcm, err := audiofile.Read(data, speech.TranscribeRate)
 	if err != nil {
-		bad(fmt.Sprintf("%s: only WAV audio is read here (PCM or float; mp3, m4a, webm and the others are not): %v", hdr.Filename, err))
+		if f := audiofile.Format(data); errors.Is(err, audiofile.ErrFormat) && f != audiofile.Unknown {
+			bad(fmt.Sprintf("%s is %s, which is not read here: send WAV, MP3, FLAC or Ogg Vorbis", hdr.Filename, f))
+		} else {
+			bad(fmt.Sprintf("%s: %v", hdr.Filename, err))
+		}
 		return
 	}
 	en, v, ok := s.use(w, r, r.FormValue("model"), catalog.KindTranscribe)
@@ -199,13 +206,13 @@ func (s *Server) speech(w http.ResponseWriter, r *http.Request) {
 	format := req.ResponseFormat
 	switch format {
 	case "":
-		format = "wav"
-	case "wav", "pcm":
-	case "mp3", "opus", "aac", "flac":
-		bad(format + " is not supported (there is no encoder of it here): use wav or pcm")
+		format = "mp3" // OpenAI's
+	case "mp3", "wav", "flac", "pcm":
+	case "opus", "aac":
+		bad(format + " is not supported (there is no encoder of it here): use mp3, wav, flac or pcm")
 		return
 	default:
-		bad("response_format is wav or pcm")
+		bad("response_format is mp3, wav, flac or pcm")
 		return
 	}
 	en, v, ok := s.use(w, r, req.Model, catalog.KindSpeech)
@@ -238,43 +245,31 @@ func (s *Server) speech(w http.ResponseWriter, r *http.Request) {
 	}
 	s.logf("%s: %.1f seconds of speech in %.1fs, seed %d", id, float64(len(a.Samples))/float64(a.Rate), a.Stats.Took.Seconds(), a.Stats.Seed)
 	var buf bytes.Buffer
-	if format == "pcm" {
-		pcm := resample(a.Samples, a.Rate, 24000)
+	switch format {
+	case "pcm":
+		pcm := speechwire.Resample(a.Samples, a.Rate, 24000)
 		b := make([]byte, 2*len(pcm))
 		for i, x := range pcm {
 			binary.LittleEndian.PutUint16(b[2*i:], uint16(int16(math.Round(float64(max(-1, min(1, x)))*32767))))
 		}
 		buf.Write(b)
 		w.Header().Set("Content-Type", "audio/pcm")
-	} else {
-		if err := speech.WriteWAV(&buf, a.Samples, a.Rate); err != nil {
-			apiError(w, http.StatusInternalServerError, "server_error", "", err.Error())
-			return
-		}
+	case "mp3":
+		err = audiofile.WriteMP3(&buf, a.Samples, a.Rate)
+		w.Header().Set("Content-Type", "audio/mpeg")
+	case "flac":
+		err = audiofile.WriteFLAC(&buf, a.Samples, a.Rate)
+		w.Header().Set("Content-Type", "audio/flac")
+	default:
+		err = speech.WriteWAV(&buf, a.Samples, a.Rate)
 		w.Header().Set("Content-Type", "audio/wav")
 	}
+	if err != nil {
+		w.Header().Del("Content-Type")
+		apiError(w, http.StatusInternalServerError, "server_error", "", err.Error())
+		return
+	}
 	w.Write(buf.Bytes())
-}
-
-// resample is mono audio at rate from at rate to, linearly interpolated.
-func resample(x []float32, from, to int) []float32 {
-	if from == to || from <= 0 || len(x) == 0 {
-		return x
-	}
-	n := int(int64(len(x)) * int64(to) / int64(from))
-	out := make([]float32, n)
-	step := float64(from) / float64(to)
-	for i := range out {
-		p := float64(i) * step
-		j := int(p)
-		if j+1 >= len(x) {
-			out[i] = x[len(x)-1]
-			continue
-		}
-		f := float32(p - float64(j))
-		out[i] = x[j]*(1-f) + x[j+1]*f
-	}
-	return out
 }
 
 func cmpOr(s, def string) string {
