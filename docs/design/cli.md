@@ -266,7 +266,22 @@ program that holds the prompt. `--cpu` runs `milcpu` for checking. Model details
   < 1 s or nothing is known. Progress = elapsed ÷ estimate, linear to 0.8, then `1 - 0.04 / (x - 0.6)`
   (90 % at the estimate, 97 % at twice), never past 99 %; `(estimated)`, no time left. Split models report
   parts with `console.LoadingPart(bytes)`; failed loads (`Bar.Failed`) are not learned. Estimates live in
-  the process only. Sizes: `llm.ProgramBytes`, `llm.PartBytes`.
+  the process only (a prepare seeds them, below). Sizes: `llm.ProgramBytes`, `llm.PartBytes`.
+- `APP models prepare` (`ai.Plan.Run`, `console.Board`): a row per model (waiting, downloading, to build,
+  converting, compiling, ready) and its parts under the one at work: each download and program load going
+  on with its bar, `✓ 17 loaded` with the last, `· 22 to compile` with the next names; a waiting model shows
+  `40 programs, 3.4 GB to download, ~2h to compile`; the footer the models ready, the bytes downloaded of all
+  with speed and time left, `programs 17/40` and the compile left of all. Cut to the terminal's height
+  (`+N more`); on no terminal a line at each phase, tenth of a download and program loaded. The parts come
+  before the run from the role (`airole.Role.Parts`: an export's `entry.json` here or in a source, grouped by
+  program; a checkpoint's sizes), so the list and the counts are known from the start. One `.aimodel` holds
+  a function per picture size and edit (`hwnpu-io-FUNCTION.json`), and its first load compiles each: FLUX.2
+  klein's `dit_double_2` of 9 took 35 min on the M1, one of 1 about 2 min — the size alone misses this
+  (2026-12-01). So a prepare keeps each compile (a load of ≥ 1 s: bytes, functions, seconds) in
+  `cache/work/compile-times.json` at once (a prepare stopped in a compile never returns), estimates a program
+  as the nearest kept compile's time a function × the size ratio × its functions, and shows the time left
+  `(estimated)` — the user asked for the whole picture over an exact figure. The console's load bars of the
+  other commands keep their own (by size, in the process, no time left).
 - hwnpu-chat load lines: `[1/2] Qwen3-0.6B 15s, 8 tokens per call, 1 part, all on the NPU`, then `loaded
   … in 34s, 2 programs, all on the NPU` and `ready after 35s: converting, loading and compiling 35s`
   (`console.Prepared`). File names only with `HWNPU_PROFILE=1`.
@@ -382,8 +397,8 @@ program that holds the prompt. `--cpu` runs `milcpu` for checking. Model details
 - Choosing a chat model by use (`-use chat|embed`): models of one use will multiply; names instead.
 - Parallel downloads: per-file time left is wrong when the bandwidth shifts (4 GB + 1 GB at 100 MB/s show
   80 s and 20 s; both end at 50 s, the same as one at a time).
-- A time-left figure on load bars: the estimate is unreliable.
-- Keeping load estimates on disk.
+- A time-left figure on the other commands' load bars, and their estimates on disk: the estimate by size
+  alone is unreliable (`models prepare` estimates by functions and keeps its compiles, above).
 - `gh` for issues: the user checks and sends in the browser.
 - Agent: an existing Go agent library (kfet/agent has Anthropic types and no provider; pigo and og are CLIs
   with internal packages); Pi's TypeScript extension system (`agent.Config` functions, AGENTS.md,
