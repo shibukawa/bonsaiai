@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -539,6 +540,48 @@ type Progress struct {
 	// TotalBytes and Detail starts with them, the speed and the time left.
 	Bytes      int64 `json:"bytes,omitempty"`
 	TotalBytes int64 `json:"total_bytes,omitempty"`
+	// Planned are the use's parts (Item.Parts), told with StageQueued; Parts how those going on
+	// and done in the stage now go (its downloads, its programs' loads), by the names of their
+	// bars.
+	Planned []Part         `json:"planned,omitempty"`
+	Parts   []PartProgress `json:"parts,omitempty"`
+}
+
+// PartProgress is how a part of a use goes in a stage (Progress.Parts): the bar of its download
+// or its load going on, and how many of them ended (a program loaded once at each size).
+type PartProgress struct {
+	Name string `json:"name"`
+	// Download: a download, a copy or an unpacking; else a program's load (its compile).
+	Download bool `json:"download,omitempty"`
+	// Function is the function of the program loading now (its size: s1024x1024), "" for all.
+	Function string    `json:"function,omitempty"`
+	Active   bool      `json:"active,omitempty"`
+	Fraction float64   `json:"fraction"`
+	Detail   string    `json:"detail,omitempty"`
+	Since    time.Time `json:"since"`
+	// Ended is the bars of it that ended, the last's result and when.
+	Ended   int       `json:"ended,omitempty"`
+	Result  string    `json:"result,omitempty"`
+	EndedAt time.Time `json:"ended_at"`
+}
+
+// partName is the part a bar's label names, as Item.Parts name them: "  [ 3/13] dit_blocks_0.aimodel",
+// "  loading dit_single_0.aimodel", "downloading model.safetensors from owner/name" name
+// dit_blocks_0.aimodel, dit_single_0.aimodel and model.safetensors; a function of a program
+// (x.aimodel#s512x512) its program.
+func partName(label string) string {
+	l := strings.TrimSpace(label)
+	if strings.HasPrefix(l, "[") {
+		if i := strings.Index(l, "] "); i > 0 {
+			l = strings.TrimSpace(l[i+2:])
+		}
+	}
+	for _, p := range []string{"loading ", "downloading ", "copying ", "unpacking "} {
+		l = strings.TrimPrefix(l, p)
+	}
+	l, _, _ = strings.Cut(l, " from ")
+	l, _, _ = strings.Cut(l, "#")
+	return filepath.Base(l)
 }
 
 // lineWriter calls fn with each line written to it, on \n or \r (a progress bar redrawn).
@@ -670,7 +713,7 @@ func (p *Plan) Run(ctx context.Context, fn func(Progress)) (err error) {
 	reports := make([]*itemReport, len(todo))
 	for n, i := range todo {
 		it := &p.Items[i]
-		reports[n] = &itemReport{base: Progress{Use: it.Use, Role: it.Role, Model: it.Model, Item: n + 1, Items: len(todo)}, emit: emit, term: term, expect: it.Download}
+		reports[n] = &itemReport{base: Progress{Use: it.Use, Role: it.Role, Model: it.Model, Item: n + 1, Items: len(todo)}, emit: emit, term: term, expect: it.Download, planned: it.Parts}
 		reports[n].set(StageQueued)
 	}
 	// A pipeline: what is missing is downloaded, two models at a time and converting nothing
@@ -825,7 +868,8 @@ type itemReport struct {
 	emit func(Progress)
 	term io.Writer // where the log's lines go too: the terminal's, or the plan's log
 
-	expect int64 // the bytes it downloads, about (Item.Download)
+	expect  int64  // the bytes it downloads, about (Item.Download)
+	planned []Part // its parts (Item.Parts), told with StageQueued
 
 	mu       sync.Mutex
 	stage    Stage
@@ -835,15 +879,16 @@ type itemReport struct {
 	finished int64      // the bytes of the downloads done
 	loaded   int        // the programs loaded in the stage (load bars done), the last's name and result
 	lastLoad string
-	lastLine string    // the last line of the log in the stage
-	rateAt   time.Time // when the bytes were first told in the stage, and how many then
+	lastLine string          // the last line of the log in the stage
+	parts    []*PartProgress // of the stage, by their bars' names (Progress.Parts)
+	rateAt   time.Time       // when the bytes were first told in the stage, and how many then
 	rateFrom int64
 }
 
 // set tells that the use goes on to stage s.
 func (r *itemReport) set(s Stage) {
 	r.mu.Lock()
-	r.stage, r.since, r.bars, r.rateAt = s, time.Now(), nil, time.Time{}
+	r.stage, r.since, r.bars, r.rateAt, r.parts = s, time.Now(), nil, time.Time{}, nil
 	r.loaded, r.lastLoad, r.lastLine = 0, "", ""
 	pr := r.progress()
 	r.mu.Unlock()
@@ -856,13 +901,16 @@ func (r *itemReport) set(s Stage) {
 func (r *itemReport) progress() Progress {
 	pr := r.base
 	pr.Stage, pr.Since, pr.Fraction = r.stage, r.since, -1
+	for _, pp := range r.parts {
+		pr.Parts = append(pr.Parts, *pp)
+	}
 	var last *itemBar
 	if n := len(r.bars); n > 0 {
 		last = r.bars[n-1]
 	}
 	switch r.stage {
 	case StageQueued:
-		pr.TotalBytes = r.expect
+		pr.TotalBytes, pr.Planned = r.expect, r.planned
 		return pr
 	case StageDownloaded:
 		pr.Bytes, pr.TotalBytes = r.finished, r.finished
@@ -964,16 +1012,32 @@ func (l *itemLog) Write(b []byte) (int, error) {
 
 // Track takes a bar started on the log (console.Tracker).
 func (l *itemLog) Track(label string) console.Tracked {
+	return l.track(label, true)
+}
+
+func (l *itemLog) track(label string, download bool) *itemBar {
 	b := &itemBar{log: l, label: label, frac: -1}
+	name := partName(label)
 	l.r.mu.Lock()
 	l.r.bars = append(l.r.bars, b)
+	for _, pp := range l.r.parts {
+		if pp.Name == name && pp.Download == download {
+			b.part = pp
+		}
+	}
+	if b.part == nil {
+		b.part = &PartProgress{Name: name, Download: download}
+		l.r.parts = append(l.r.parts, b.part)
+	}
+	b.part.Active, b.part.Fraction, b.part.Detail, b.part.Since = true, -1, "", time.Now()
+	_, b.part.Function, _ = strings.Cut(strings.TrimSpace(label), "#")
 	l.r.mu.Unlock()
 	return b
 }
 
 // TrackLoad takes a program's load bar (console.LoadTracker): the row counts them.
 func (l *itemLog) TrackLoad(label string) console.Tracked {
-	b := l.Track(label).(*itemBar)
+	b := l.track(label, false)
 	b.load = true
 	return b
 }
@@ -987,7 +1051,8 @@ type itemBar struct {
 	// a download's bytes (console.TrackedBytes)
 	done, total int64
 	hasBytes    bool
-	load        bool // a program's load (TrackLoad)
+	load        bool          // a program's load (TrackLoad)
+	part        *PartProgress // its part (r.parts), guarded by r.mu
 }
 
 // Bytes tells the bytes of a download's bar.
@@ -1003,6 +1068,9 @@ func (b *itemBar) Update(frac float64, detail string) {
 	r := b.log.r
 	r.mu.Lock()
 	b.frac, b.detail = frac, detail
+	if b.part != nil {
+		b.part.Fraction, b.part.Detail = frac, detail
+	}
 	now := time.Now()
 	tell := now.Sub(r.last) >= 100*time.Millisecond
 	var pr Progress
@@ -1030,10 +1098,15 @@ func (b *itemBar) Done(result string) {
 				r.loaded++
 				r.lastLoad = strings.TrimSpace(strings.TrimPrefix(barName(b.label), "loading ") + " " + result)
 			}
+			if pp := b.part; pp != nil {
+				pp.Active, pp.Ended, pp.Result, pp.EndedAt = false, pp.Ended+1, result, time.Now()
+			}
 			break
 		}
 	}
+	pr := r.progress()
 	r.mu.Unlock()
+	r.emit(pr) // the part's end, at once
 	fmt.Fprintf(b.log, "%s %s\n", b.label, result)
 }
 
@@ -1071,6 +1144,8 @@ type display struct {
 	total    []int64
 	rateAt   time.Time // when bytes were first downloaded, and the bytes then
 	rateFrom int64
+	planned  [][]Part         // each row's parts (Progress.Planned)
+	compiled []map[string]int // each row's programs loaded, by name: the loads of each
 }
 
 func newDisplay(w io.Writer, brief bool) *display {
@@ -1101,11 +1176,21 @@ func (d *display) stage(pr Progress) {
 		}
 		d.labels[i] = fmt.Sprintf("%s (%s)", pr.Use, pr.Model)
 		d.total[i] = pr.TotalBytes
+		if len(d.planned) < pr.Items {
+			d.planned = append(d.planned, make([][]Part, pr.Items-len(d.planned))...)
+		}
+		d.planned[i] = pr.Planned
 		if pr.Stage == StageQueued && slices.Contains(d.labels, "") {
 			return // the rows are drawn once all are told
 		}
 		d.board = console.NewBoard(d.w, d.labels)
 		d.started, d.ended = make([]time.Time, len(d.labels)), make([]bool, len(d.labels))
+		d.compiled = make([]map[string]int, len(d.labels))
+		d.planned = append(d.planned, make([][]Part, len(d.labels)-len(d.planned))...)
+		for k := range d.labels {
+			// what each will take, on its row while it waits
+			d.board.Set(k, console.PhaseWaiting, -1, partsSummary(d.planned[k]))
+		}
 	}
 	if i >= len(d.ended) || d.ended[i] {
 		return
@@ -1119,11 +1204,15 @@ func (d *display) stage(pr Progress) {
 			d.bytes[i], d.total[i] = pr.Bytes, pr.TotalBytes
 		}
 	case StageDownloaded:
-		d.bytes[i] = pr.Bytes // what came ahead; the build may download the rest
+		// what came, in place of the estimate (Item.Download: the size in the definitions, of a
+		// model whose exports were here all along too, DA3-BASE's 500 MB of nothing, 2026-12-01);
+		// what its build downloads after is told by its StagePrepare
+		d.bytes[i], d.total[i] = pr.Bytes, pr.Bytes
 	case StageCompile, StageDone:
 		d.total[i] = d.bytes[i] // downloaded: what was to download was this (Item.Download is the most)
 	}
 	defer d.footer()
+	d.parts(i, pr)
 	switch pr.Stage {
 	case StageDownload:
 		d.board.Set(i, console.PhaseDownload, pr.Fraction, pr.Detail)
@@ -1136,11 +1225,121 @@ func (d *display) stage(pr Progress) {
 	case StagePrepare:
 		d.board.Set(i, console.PhaseConvert, pr.Fraction, pr.Detail)
 	case StageCompile:
-		d.board.Set(i, console.PhaseCompile, pr.Fraction, pr.Detail)
+		detail := pr.Detail
+		if n := compileParts(d.planned[i]); n > 0 {
+			// how far of all its programs; what goes on is in its parts' lines
+			detail = fmt.Sprintf("%d/%d programs", d.done(i), n)
+		}
+		d.board.Set(i, console.PhaseCompile, pr.Fraction, detail)
 	case StageDone:
 		d.ended[i] = true
 		d.board.Done(i, "ready in "+console.Duration(time.Since(d.started[i])), false)
 	}
+}
+
+// parts shows the parts of row i under it as pr tells them (Progress.Parts): each going on, with
+// its bar; the programs loaded so far and the last; those to come. A row in no stage of work has
+// none. On no terminal a line is written at each part's end.
+func (d *display) parts(i int, pr Progress) {
+	switch pr.Stage {
+	case StageDownload, StagePrepare, StageCompile:
+	default:
+		d.board.SetSubs(i, nil)
+		return
+	}
+	if d.compiled[i] == nil {
+		d.compiled[i] = map[string]int{}
+	}
+	var subs []console.SubRow
+	going := map[string]bool{}
+	var last *PartProgress
+	for k := range pr.Parts {
+		pp := &pr.Parts[k]
+		if pp.Active {
+			going[pp.Name] = true
+			label := strings.TrimSpace(pp.Name + " " + pp.Function)
+			if pp.Ended > 0 {
+				label += fmt.Sprintf(" (load %d)", pp.Ended+1) // a program loaded again at another size
+			}
+			subs = append(subs, console.SubRow{Mark: "▸", Label: label, Active: true, Frac: pp.Fraction, Since: pp.Since, Detail: pp.Detail})
+		}
+		if pp.Ended == 0 {
+			continue
+		}
+		if last == nil || pp.EndedAt.After(last.EndedAt) {
+			last = pp
+		}
+		if !pp.Download && pp.Ended > d.compiled[i][pp.Name] {
+			d.compiled[i][pp.Name] = pp.Ended
+			d.board.Note(fmt.Sprintf("%s: loaded %s %s (%d/%d programs)", d.labels[i], pp.Name, pp.Result, d.done(i), compileParts(d.planned[i])))
+		}
+	}
+	if pr.Stage == StageCompile {
+		if n := len(d.compiled[i]); n > 0 {
+			detail := ""
+			if last != nil {
+				detail = "last " + last.Name + " " + last.Result
+			}
+			subs = append(subs, console.SubRow{Mark: "✓", Label: fmt.Sprintf("%d loaded", n), Detail: detail})
+		}
+		var rest []string
+		for _, pt := range d.planned[i] {
+			if pt.Compile && d.compiled[i][pt.Name] == 0 && !going[pt.Name] {
+				rest = append(rest, pt.Name)
+			}
+		}
+		if len(rest) > 0 {
+			names := strings.Join(rest[:min(len(rest), 3)], ", ")
+			if len(rest) > 3 {
+				names += ", …"
+			}
+			subs = append(subs, console.SubRow{Mark: "·", Label: fmt.Sprintf("%d to compile", len(rest)), Detail: names})
+		}
+	}
+	d.board.SetSubs(i, subs)
+}
+
+// done is how many of row i's planned programs have loaded.
+func (d *display) done(i int) int {
+	n := 0
+	for _, pt := range d.planned[i] {
+		if pt.Compile && d.compiled[i][pt.Name] > 0 {
+			n++
+		}
+	}
+	return n
+}
+
+// compileParts is how many of parts the first load compiles.
+func compileParts(parts []Part) int {
+	n := 0
+	for _, pt := range parts {
+		if pt.Compile {
+			n++
+		}
+	}
+	return n
+}
+
+// partsSummary is what a use's parts come to, for its row while it waits: "40 programs, 3.4 GB to
+// download"; "" when they are not known.
+func partsSummary(parts []Part) string {
+	var down int64
+	for _, pt := range parts {
+		down += pt.Download()
+	}
+	var out []string
+	switch n := compileParts(parts); n {
+	case 0:
+	case 1:
+		out = append(out, "1 program")
+	default:
+		out = append(out, fmt.Sprintf("%d programs", n))
+	}
+	if down > 0 {
+		out = append(out, strings.SplitN(sizes(down, down), " / ", 2)[1]+" to download")
+	}
+	return strings.Join(out, ", ")
 }
 
 // footer shows the rows' sum under them: the uses ready, the bytes downloaded and to download,
@@ -1153,6 +1352,20 @@ func (d *display) footer() {
 		}
 	}
 	line := fmt.Sprintf("%d/%d ready", ready, len(d.ended))
+	programs, loaded := 0, 0
+	for k := range d.planned {
+		n := compileParts(d.planned[k])
+		programs += n
+		switch {
+		case k < len(d.ended) && d.ended[k]:
+			loaded += n // ready: compiled, whatever its loads said
+		case k < len(d.compiled):
+			loaded += d.done(k)
+		}
+	}
+	if programs > 0 {
+		line += fmt.Sprintf("  programs %d/%d", loaded, programs)
+	}
 	var done, total int64
 	for i := range d.total {
 		done, total = done+d.bytes[i], total+max(d.total[i], d.bytes[i])

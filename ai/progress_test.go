@@ -139,3 +139,62 @@ func TestFetchInputs(t *testing.T) {
 	}
 	fetchInputs(&airole.Role{}, airole.PrepareEnv{Ctx: shared.WithInputsAhead(only)}, fakeNotFetched{}) // no FetchInputs
 }
+
+// TestFooterActualDownload: a model whose download ahead ends takes what came in place of the
+// estimate in the sum.
+func TestFooterActualDownload(t *testing.T) {
+	var b strings.Builder
+	d := newDisplay(&b, true)
+	d.stage(Progress{Use: "depth", Model: "DA3-BASE", Stage: StageQueued, Item: 1, Items: 2, TotalBytes: 500e6})
+	d.stage(Progress{Use: "image", Model: "FLUX.2-klein-4B", Stage: StageQueued, Item: 2, Items: 2})
+	d.stage(Progress{Use: "depth", Model: "DA3-BASE", Stage: StageDownload, Item: 1, Items: 2, TotalBytes: 500e6})
+	d.stage(Progress{Use: "depth", Model: "DA3-BASE", Stage: StageDownloaded, Item: 1, Items: 2})
+	footer := d.board.Footer()
+	d.finish(nil)
+	if strings.Contains(footer, "500 MB") {
+		t.Errorf("the estimate is still in the sum: %q", footer)
+	}
+}
+
+// TestDisplayParts: a compiling use's row shows its programs loaded of all, the one loading, and
+// those to come; the footer counts the programs of all the uses.
+func TestDisplayParts(t *testing.T) {
+	var b strings.Builder
+	d := newDisplay(&b, true)
+	planned := []Part{{Name: "text_0.aimodel", Bytes: 3e8, Here: true, Compile: true}, {Name: "dit_double_0.aimodel", Bytes: 5e8, Here: true, Compile: true},
+		{Name: "dit_single_0.aimodel", Bytes: 3e8, Here: true, Compile: true}, {Name: "other files", Bytes: 1e8, Here: true}}
+	d.stage(Progress{Use: "image", Model: "FLUX.2-klein-4B", Stage: StageQueued, Item: 1, Items: 1, Planned: planned})
+	r := &itemReport{base: Progress{Use: "image", Model: "FLUX.2-klein-4B", Item: 1, Items: 1}, emit: d.stage}
+	r.set(StageCompile)
+	w := r.writer()
+	console.NewLoadBar(w, "  loading text_0.aimodel", 1<<20).Done("9.0s, all on the NPU")
+	bar := console.NewLoadBar(w, "  loading dit_double_0.aimodel", 1<<20)
+	time.Sleep(150 * time.Millisecond)
+	footer := d.board.Footer()
+	bar.Done("1.0s")
+	d.finish(nil)
+	if !strings.Contains(footer, "programs 1/3") {
+		t.Errorf("footer %q", footer)
+	}
+	got := b.String() // no terminal: a line at each program loaded
+	for _, want := range []string{"loaded text_0.aimodel 9.0s, all on the NPU (1/3 programs)", "loaded dit_double_0.aimodel 1.0s (2/3 programs)"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("no %q in %q", want, got)
+		}
+	}
+}
+
+// TestPartName: the bars' labels name the parts as Item.Parts do.
+func TestPartName(t *testing.T) {
+	for label, want := range map[string]string{
+		"  [ 3/13] dit_blocks_0.aimodel":                   "dit_blocks_0.aimodel",
+		"  loading dit_single_0.aimodel":                   "dit_single_0.aimodel",
+		"downloading model.safetensors from owner/name":    "model.safetensors",
+		"  loading prog.aimodel#s512x512":                  "prog.aimodel",
+		"  loading /abs/dir/x.coreai/dit_double_1.aimodel": "dit_double_1.aimodel",
+	} {
+		if got := partName(label); got != want {
+			t.Errorf("%q: %q, want %q", label, got, want)
+		}
+	}
+}

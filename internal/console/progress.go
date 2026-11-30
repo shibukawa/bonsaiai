@@ -375,6 +375,21 @@ func columnsOf(w io.Writer) int {
 	return 0
 }
 
+// rowsOf is the height of the terminal w writes to, 0 when not known.
+func rowsOf(w io.Writer) int {
+	switch l := w.(type) {
+	case logWriter:
+		w = l.w
+	case teeRun:
+		w = l.w
+	}
+	if f, ok := w.(*os.File); ok {
+		_, rows := size(f)
+		return rows
+	}
+	return 0
+}
+
 // Duration is d for a person: 0.4s, 12s, 3m05s, 1h02m.
 func Duration(d time.Duration) string {
 	switch {
