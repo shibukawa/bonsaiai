@@ -37,24 +37,17 @@ type ExportPlan struct {
 func PlanExport(ctx context.Context, export string) ExportPlan {
 	if llm.ExportDone(export + ".done") {
 		e, err := shared.ReadEntry(export)
+		if err != nil {
+			// made here, without an entry.json: its files as they are
+			e, err = hereEntry(export)
+		}
 		return ExportPlan{Here: true, Found: err == nil, Entry: e}
 	}
 	m, r := coreAIRecipe(ctx, export)
 	if r == nil {
 		return ExportPlan{}
 	}
-	p := placeOf(CoreAIKind, m, r["target"], r["export"], r)
-	for _, s := range shared.Sources() {
-		if p.pin != nil {
-			if e, err := shared.ReadEntryAt(ctx, s, p.pinned); err == nil && p.takesPinned(e) {
-				return ExportPlan{Found: true, Entry: e}
-			}
-		}
-		if e, err := shared.ReadEntryAt(ctx, s, p.entry.Path); err == nil && p.takes(e) {
-			return ExportPlan{Found: true, Entry: e}
-		}
-	}
-	return ExportPlan{}
+	return planAt(ctx, placeOf(CoreAIKind, m, r["target"], r["export"], r))
 }
 
 // ExportProgram is a program of an export (a directory NAME.aimodel, NAME.mlpackage or
@@ -183,12 +176,20 @@ func ExportParts(ctx context.Context, out string) []airole.Part {
 	}
 	name := filepath.Base(out)
 	arch := hubArch()
+	if airole.IsSizeName(name) {
+		name = filepath.Base(filepath.Dir(out)) + "/" + name // a size of depth's export
+	}
 	var parts []airole.Part
 	for _, prog := range p.Programs() {
-		pt := airole.Part{Name: prog.Name, Of: name, Bytes: prog.Bytes, Here: p.Here, Functions: len(prog.Functions),
+		// named as its load bar names it (a size's vit.aimodel 504x504/vit.aimodel, the one
+		// program model.aimodel of an export of llm.ProgramPath its export's name)
+		pt := airole.Part{Name: airole.ProgramName(filepath.Join(out, prog.Name)), Of: name, Bytes: prog.Bytes, Here: p.Here, Functions: len(prog.Functions),
 			FunctionNames: prog.Functions, Compile: prog.Name != ""}
 		if prog.Name == "" {
 			pt.Name = "other files"
+			if s := filepath.Base(out); airole.IsSizeName(s) {
+				pt.Name = s + "/other files"
+			}
 		}
 		if pt.Compile && p.Here {
 			// compiled already (Core AI's cache holds it): its load takes seconds (a model 19 of

@@ -1,6 +1,9 @@
 package chat
 
 import (
+	"context"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -48,5 +51,45 @@ func TestExportProgramsPackages(t *testing.T) {
 		if got[i].Name != want[i].Name || got[i].Bytes != want[i].Bytes {
 			t.Errorf("%d: %+v, want %+v", i, got[i], want[i])
 		}
+	}
+}
+
+// TestExportPartsHere: an export made here without an entry.json tells its programs from its
+// files; a size's programs are named with their size, an export's one program by the export.
+func TestExportPartsHere(t *testing.T) {
+	dir := t.TempDir()
+	write := func(rel string, n int) {
+		p := filepath.Join(dir, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, make([]byte, n), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	size := filepath.Join(dir, "da3-base-v1.coreai", "504x378")
+	write("da3-base-v1.coreai/504x378/vit.aimodel/main.mlirb", 100)
+	write("da3-base-v1.coreai/504x378/head.aimodel/main.mlirb", 10)
+	write("da3-base-v1.coreai/504x378/model.json", 1)
+	write("da3-base-v1.coreai/504x378.done", 0)
+	got := ExportParts(context.Background(), size)
+	if len(got) != 3 || got[0].Name != "504x378/head.aimodel" || got[1].Name != "504x378/vit.aimodel" || got[1].Bytes != 100 ||
+		got[2].Name != "504x378/other files" || !got[0].Here || !got[0].Compile || got[2].Compile || got[0].Of != "da3-base-v1.coreai/504x378" {
+		t.Fatalf("parts %+v", got)
+	}
+	write("rtmdet-r1-fp16-640.coreai/model.aimodel/main.mlirb", 50)
+	write("rtmdet-r1-fp16-640.coreai.done", 0)
+	got = ProgramParts(context.Background(), filepath.Join(dir, "rtmdet-r1-fp16-640.coreai", "model.aimodel"), false)
+	if len(got) != 1 || got[0].Name != "rtmdet-r1-fp16-640.coreai" || got[0].Bytes != 50 || !got[0].Compile {
+		t.Fatalf("one program %+v", got)
+	}
+	write("rtmo-r1-fp16-640.mlpackage/Manifest.json", 7)
+	write("rtmo-r1-fp16-640.mlpackage.done", 0)
+	got = ProgramParts(context.Background(), filepath.Join(dir, "rtmo-r1-fp16-640.mlpackage"), true)
+	if len(got) != 1 || got[0].Name != "rtmo-r1-fp16-640.mlpackage" || got[0].Bytes != 7 || got[0].Compile || !got[0].Here {
+		t.Fatalf("package %+v", got)
+	}
+	if got := ExportParts(context.Background(), filepath.Join(dir, "none.coreai")); got != nil {
+		t.Errorf("an export nowhere: %+v", got)
 	}
 }
