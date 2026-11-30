@@ -1,19 +1,24 @@
 package engine
 
 import (
-	"github.com/shibukawa/hwnpu/internal/imagegen/anima"
-	"github.com/shibukawa/hwnpu/internal/imagegen/flux3klein"
-	"github.com/shibukawa/hwnpu/internal/llm"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	"github.com/shibukawa/hwnpu/ai/imagegen"
 	"github.com/shibukawa/hwnpu/internal/airole"
+	hcache "github.com/shibukawa/hwnpu/internal/cache"
 	"github.com/shibukawa/hwnpu/internal/chat"
+	"github.com/shibukawa/hwnpu/internal/imagegen/anima"
+	"github.com/shibukawa/hwnpu/internal/imagegen/aspect"
+	"github.com/shibukawa/hwnpu/internal/imagegen/flux2klein"
+	"github.com/shibukawa/hwnpu/internal/imagegen/flux3klein"
+	"github.com/shibukawa/hwnpu/internal/llm"
 )
 
 // parts is the Parts of a generator's role (airole.Role.Parts): FLUX.2 klein's, FLUX.3 klein's and
-// Anima's on Apple's Neural Engine; Ming-Image and AMD's exports tell none yet (nil: the
-// definitions' size stands).
+// Anima's on Apple's Neural Engine and AMD's NPU; Ming-Image tells none yet (nil: the definitions'
+// size stands).
 func parts(edit bool) func(e airole.PrepareEnv) ([]airole.Part, error) {
 	return func(e airole.PrepareEnv) ([]airole.Part, error) {
 		fam := familyOf(e.Base)
@@ -40,7 +45,10 @@ func partsFlux3(e airole.PrepareEnv) ([]airole.Part, error) {
 	if dir := first(m.Programs[imagegen.ProgramExport]); dir != "" {
 		return chat.ExportParts(chat.WithModel(e.Ctx, e.Base), dir), nil
 	}
-	if e.NPU.AMD() || e.NPU.Format != llm.BackendCoreAI {
+	if e.NPU.AMD() {
+		return partsFlux3AMD(e)
+	}
+	if e.NPU.Format != llm.BackendCoreAI {
 		return nil, nil
 	}
 	ctx := chat.WithModel(e.Ctx, e.Base)
@@ -59,8 +67,8 @@ func partsFlux3(e airole.PrepareEnv) ([]airole.Part, error) {
 	return chat.InputParts(ctx, files), nil
 }
 
-// partsAnima are the parts of Anima's export (Core AI or Core ML, as Prepare makes it); AMD's
-// tell none yet.
+// partsAnima are the parts of Anima's export (Core AI or Core ML, as Prepare makes it; on AMD's
+// NPU its IRON export, partsAnimaAMD).
 func partsAnima(e airole.PrepareEnv) ([]airole.Part, error) {
 	m := e.Model
 	if dir := first(m.Programs[imagegen.ProgramExport]); dir != "" {
@@ -68,7 +76,7 @@ func partsAnima(e airole.PrepareEnv) ([]airole.Part, error) {
 	}
 	cpu := e.NPU.CPU(m)
 	if e.NPU.AMD() && !cpu {
-		return nil, nil
+		return partsAnimaAMD(e), nil
 	}
 	backend := e.NPU.Format
 	if cpu {
@@ -90,4 +98,51 @@ func partsAnima(e airole.PrepareEnv) ([]airole.Part, error) {
 		files = append(files, chat.File{Repo: f.Repo, Name: f.Name})
 	}
 	return chat.InputParts(e.Ctx, files), nil
+}
+
+// partsKleinAMD are the parts of FLUX.2 klein's IRON export for AMD's NPU, of every size of
+// models.yaml's npu.amd, as flux2klein.PrepareAMD finds it (chat.AMDExportParts); nil for an
+// export the model names (nothing to download) or one no source has (made with IRON).
+func partsKleinAMD(e airole.PrepareEnv) ([]airole.Part, error) {
+	if first(e.Model.Programs[imagegen.ProgramExport]) != "" {
+		return nil, nil
+	}
+	as, err := flux2klein.NPUAspects(e.Model, "amd", flux2klein.NPUGeneration("amd"))
+	if err != nil {
+		return nil, err
+	}
+	sizes := aspect.SizesOf(as)
+	name := flux2klein.AMDExportName(e.Base.Name)
+	draws := func(d string) bool { return slices.Contains(flux2klein.IronSizes(d), sizes[0]) }
+	return chat.AMDExportParts(chat.WithModel(e.Ctx, e.Base), filepath.Join(chat.AMDRoot(), name), draws,
+		chat.ExportKind(flux2klein.AMDTool), flux2klein.AMDRecipe(e.Base, sizes...), importedAMD(e.Base, name)), nil
+}
+
+// partsFlux3AMD is partsKleinAMD of FLUX.3 klein (flux3klein.PrepareAMD).
+func partsFlux3AMD(e airole.PrepareEnv) ([]airole.Part, error) {
+	as, err := flux2klein.NPUAspects(e.Model, "amd", flux2klein.NPUGeneration("amd"))
+	if err != nil {
+		return nil, err
+	}
+	sizes := aspect.SizesOf(as)
+	name := flux3klein.AMDExportName(e.Base.Name)
+	draws := func(d string) bool {
+		return flux3klein.IsIronExport(d) && slices.Contains(flux3klein.IronSizes(d), sizes[0])
+	}
+	return chat.AMDExportParts(chat.WithModel(e.Ctx, e.Base), filepath.Join(chat.AMDRoot(), name), draws,
+		chat.ExportKind(flux3klein.AMDTool), flux3klein.AMDRecipe(e.Base, sizes), importedAMD(e.Base, name)), nil
+}
+
+// partsAnimaAMD are the parts of Anima's IRON export for AMD's NPU, as aspectsAMD finds it: by
+// its name alone (made by hand: chat.AMDNamed), here or in the sources.
+func partsAnimaAMD(e airole.PrepareEnv) []airole.Part {
+	name := strings.ToLower(e.Base.Name) + ".amd-npu2"
+	draws := func(d string) bool { return isDir(d) && slices.Contains(anima.IronSizes(d), [2]int{1024, 1024}) }
+	return chat.AMDExportParts(e.Ctx, filepath.Join(chat.AMDRoot(), name), draws, "", nil, importedAMD(e.Base, name))
+}
+
+// importedAMD is the place of an export for AMD's NPU of m named name made by hand, which the
+// PrepareAMDs and chat.AMDNamed look in after their recipe's.
+func importedAMD(m chat.Model, name string) []chat.SharedRecipe {
+	return []chat.SharedRecipe{{Kind: chat.ImportKind, Recipe: chat.ImportedRecipe(m, hcache.AMDTarget, name)}}
 }
