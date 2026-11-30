@@ -2,6 +2,19 @@ package mxfp4
 
 import "math"
 
+// The format, which what writes MXFP4 (Encode: Qwen3.6's derived checkpoint, Ming's experts) and
+// what multiplies by it share. This file alone is in a recipe's code where the package's run is
+// not (model-recipes.yaml Qwen3.6-35B-A3B).
+
+// Block is the values of a block.
+const Block = 32
+
+// Values are e2m1's values by their 4 bits.
+var Values = [16]float32{0, 0.5, 1, 1.5, 2, 3, 4, 6, -0, -0.5, -1, -1.5, -2, -3, -4, -6}
+
+// scale is 2^(e-127), and 2^-127 for e of 0 (a value under float32's normal ones, as zero).
+func scale(e byte) float32 { return math.Float32frombits(uint32(e) << 23) }
+
 // Encode writes a row of values (a multiple of Block) in MXFP4: its blocks w (16 bytes a
 // block, the even value in the low nibble) and their scales e, as a checkpoint holds them. A
 // block's scale is the power of two of OCP's rule (its largest magnitude's exponent less e2m1's

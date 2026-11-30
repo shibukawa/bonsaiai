@@ -71,7 +71,9 @@
 #               before (2026-11-24), the same bytes, their names kept
 #     code      the Go packages that write its programs, after apple's code (a change of them
 #               is a change of the version, as amd's tools); !FILE leaves out a file of them
-#               only a run reads (experts' host.go, prefill.go, placement.go and debug.go, qwen35's replay.go, lfm3vl's preprocess.go)
+#               only a run reads (experts' host.go, prefill.go, placement.go and debug.go, qwen35's replay.go, lfm3vl's preprocess.go):
+#               the package's other files must not use what it defines (internal/recipe
+#               TestExcludedFilesUnused type-checks them without it)
 #     finish    what the build does to its Core AI exports once converted, as amd's finish
 #               (their tokenizer files made binary); a model without one leaves them as they are
 #     convert   the values its conversion is made with, by their names in its code
@@ -508,7 +510,7 @@ models:
       # 4: the norms scale each row by its largest value first (MaxAbsRMSNorm): the residual's rows
       #    past 4e4 overflowed fp16 when squared, and the model missed harmony's <|channel|>
       version: 4
-      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, internal/llm/paged, internal/chat/model.go, internal/llm/gptoss, internal/llm/experts, "!internal/llm/experts/host.go", "!internal/llm/experts/prefill.go", "!internal/llm/experts/placement.go", "!internal/llm/experts/debug.go", "!internal/llm/experts/pack.go", "!internal/llm/experts/prefetch.go"]
+      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, internal/llm/paged, internal/chat/model.go, internal/llm/gptoss, internal/llm/experts, "!internal/llm/experts/host.go", "!internal/llm/experts/prefill.go", "!internal/llm/experts/placement.go", "!internal/llm/experts/debug.go", "!internal/llm/experts/pack.go", "!internal/llm/experts/prefetch.go", "!internal/llm/experts/fetch.go", "!internal/llm/experts/runtimes.go"]
     amd:
       # 3: tokenizer_config.json removed (the binary tokenizer holds what hwnpu reads of it)
       version: 3
@@ -527,7 +529,7 @@ models:
       # chunks (q128), which the M3 finishes from h15g programs (docs/known-issues.md 12)
       # 4: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
       version: 4
-      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, internal/llm/paged, internal/chat/model.go, internal/llm/qwen35, internal/llm/experts, "!internal/llm/experts/host.go", "!internal/llm/experts/prefill.go", "!internal/llm/experts/placement.go", "!internal/llm/experts/debug.go", "!internal/llm/experts/pack.go", "!internal/llm/experts/prefetch.go", "!internal/llm/qwen35/replay.go"]
+      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, internal/llm/paged, internal/chat/model.go, internal/llm/qwen35, internal/mxfp4/encode.go, internal/llm/experts, "!internal/llm/experts/host.go", "!internal/llm/experts/prefill.go", "!internal/llm/experts/placement.go", "!internal/llm/experts/debug.go", "!internal/llm/experts/pack.go", "!internal/llm/experts/prefetch.go", "!internal/llm/experts/fetch.go", "!internal/llm/experts/runtimes.go", "!internal/llm/qwen35/replay.go"]
     amd:
       # 3: tokenizer_config.json removed (the binary tokenizer holds what hwnpu reads of it)
       version: 3
@@ -837,7 +839,7 @@ models:
       # 3: version 2 in the sources took the exports of before (ailower.FormatVersion 2 kept their
       # key); made again with FormatVersion 3
       version: 3
-      code: [internal/vision/moge, internal/vision/moge/mil, internal/vision/depth/mil, internal/imagegen/milpart]
+      code: [internal/vision/moge, internal/vision/moge/mil, internal/vision/depth/format.go, internal/vision/depth/mil, internal/imagegen/milpart]
       convert: {format: fp16}
       prebuild:
         # the dense head from coreai-build's h14g program draws a band across the depth on the M2
@@ -982,7 +984,7 @@ models:
       # 2: the mass program and the activations' layout (the chat models' Core AI version 2, above)
       # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
       version: 3
-      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, internal/llm/paged, internal/chat/model.go, internal/llm/lfm2moe, internal/llm/experts, "!internal/llm/experts/host.go", "!internal/llm/experts/prefill.go", "!internal/llm/experts/placement.go", "!internal/llm/experts/debug.go", "!internal/llm/experts/pack.go", "!internal/llm/experts/prefetch.go"]
+      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, internal/llm/paged, internal/chat/model.go, internal/llm/lfm2moe, internal/llm/experts, "!internal/llm/experts/host.go", "!internal/llm/experts/prefill.go", "!internal/llm/experts/placement.go", "!internal/llm/experts/debug.go", "!internal/llm/experts/pack.go", "!internal/llm/experts/prefetch.go", "!internal/llm/experts/fetch.go", "!internal/llm/experts/runtimes.go"]
     amd:
       # 2: 16 of each layer's 32 experts in places under 16 GB (the variant of 16 is version 1's export)
       version: 2

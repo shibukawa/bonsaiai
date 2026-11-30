@@ -8,22 +8,6 @@ import (
 	"github.com/shibukawa/hwnpu/internal/pixels"
 )
 
-// The processor's sizes (bailingmm_utils.fetch_image, mllm/preprocessor_config.json); smartResize
-// and CLIP's normalization (clipMean, clipStd) are vision.go's.
-const (
-	fetchMinPixels = 4 * 28 * 28
-	fetchMaxPixels = 1024 * 28 * 28
-	visionPixels   = 451584 // min_pixels = max_pixels: 672 x 672 for a square
-)
-
-// VisionGrid is the vision tower's grid of patches (rows, columns) for an image of w x h, as
-// Ming's processor resizes it.
-func VisionGrid(w, h int) (gh, gw int) {
-	fh, fw := smartResize(h, w, 28, fetchMinPixels, fetchMaxPixels)
-	vh, vw := smartResize(fh, fw, 28, visionPixels, visionPixels)
-	return vh / 14, vw / 14
-}
-
 // VisionPixels is img as the vision tower's patches (VisionGrid's, each of PatchDim values: two
 // equal frames, channels first), as Ming's processor makes them: fetch_image's bicubic resize,
 // then the image processor's bicubic resize to visionPixels, rescaled to [0, 1] and normalized by
