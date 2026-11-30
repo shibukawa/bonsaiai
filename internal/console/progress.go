@@ -310,3 +310,49 @@ func Duration(d time.Duration) string {
 	}
 	return fmt.Sprintf("%dh%02dm", int(d.Hours()), int(d.Minutes())%60)
 }
+
+// Relay is w for the log of a process that draws its own bars (hwnpud's, sent here frame by
+// frame): a write that redraws a line (a "\r" and no newline) takes the live line over as a bar
+// started here would, so that the bars drawn here wait instead of redrawing the same line in turn
+// with it (a download's bar from hwnpud and "[1/3] depth (DA3-BASE): downloading and converting"
+// flickered, 2026-11-30); the write that ends that line (its newline) gives the line back. Other
+// writes go to w as they are.
+func Relay(w io.Writer) io.Writer {
+	if !Live(w) {
+		return w
+	}
+	r := &relayWriter{w: w, direct: w}
+	if d, ok := w.(interface{ Direct() io.Writer }); ok {
+		r.direct = d.Direct() // written holding the live lines' lock (Log's own writes take it)
+	}
+	return r
+}
+
+type relayWriter struct {
+	w, direct io.Writer
+	mu        sync.Mutex
+	line      *liveLine // the line its frames hold, nil between them
+}
+
+// Terminal says that the relayed writes redraw a terminal's line (console.Live).
+func (r *relayWriter) Terminal() bool { return true }
+
+func (r *relayWriter) Write(p []byte) (int, error) {
+	s := string(p)
+	redraw := strings.Contains(s, "\r")
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	switch {
+	case redraw && !strings.HasSuffix(s, "\n"):
+		if r.line == nil {
+			r.line = pushLine()
+		}
+		r.line.draw(func() { io.WriteString(r.direct, s) })
+	case redraw && r.line != nil:
+		r.line.end(func() { io.WriteString(r.direct, s) })
+		r.line = nil
+	default:
+		return r.w.Write(p)
+	}
+	return len(p), nil
+}

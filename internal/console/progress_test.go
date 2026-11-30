@@ -161,3 +161,35 @@ func TestBarLineNarrow(t *testing.T) {
 		t.Errorf("wide: %q", line)
 	}
 }
+
+// TestRelay keeps a bar drawn here off the line while another process's bar redraws it (its
+// frames relayed), and gives the line back at that bar's end.
+func TestRelay(t *testing.T) {
+	var b liveBuffer
+	written := func() string {
+		liveLines.Lock()
+		defer liveLines.Unlock()
+		return b.String()
+	}
+	stage := NewBar(&b, "[1/3] depth: downloading and converting")
+	r := Relay(&b)
+	r.Write([]byte("\x1b[?7l\rdownloading model.safetensors  7%\x1b[K\x1b[?7h"))
+	n := len(written())
+	time.Sleep(350 * time.Millisecond)
+	during := written()[n:]
+	r.Write([]byte("\x1b[?7l\rdownloading model.safetensors  8%\x1b[K\x1b[?7h"))
+	r.Write([]byte("\rdownloading model.safetensors 541.52 MB in 3m50s\x1b[K\n"))
+	n = len(written())
+	time.Sleep(250 * time.Millisecond)
+	after := written()[n:]
+	stage.Done("downloaded and converted in 4m")
+	if strings.Contains(during, "[1/3]") {
+		t.Errorf("the bar here drew while the relayed one went on: %q", during)
+	}
+	if !strings.Contains(b.String(), "8%") || !strings.Contains(b.String(), "in 3m50s") {
+		t.Errorf("the relayed frames were not written: %q", b.String())
+	}
+	if !strings.Contains(after, "[1/3]") {
+		t.Errorf("the bar here did not draw again after the relayed one ended: %q", after)
+	}
+}
