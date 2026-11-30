@@ -13,36 +13,6 @@ import (
 	"fmt"
 )
 
-// Section ids.
-const (
-	secString = iota
-	secDialect
-	secAttrType
-	secAttrTypeOffset
-	secIR
-	secResource
-	secResourceOffset
-	secDialectVersions
-	secProperties
-	numSections
-)
-
-// Op encoding mask bits.
-const (
-	opHasAttrs         = 1 << 0
-	opHasResults       = 1 << 1
-	opHasOperands      = 1 << 2
-	opHasSuccessors    = 1 << 3
-	opHasInlineRegions = 1 << 4
-	opHasUseListOrders = 1 << 5
-	opHasProperties    = 1 << 6
-)
-
-// Version is the bytecode version read and written.
-const Version = 6
-
-var magic = []byte("ML\xefR")
-
 type reader struct {
 	b   []byte
 	off int
