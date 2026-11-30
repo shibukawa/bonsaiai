@@ -7,15 +7,18 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/shibukawa/hwnpu/ai"
 	"github.com/shibukawa/hwnpu/ai/flow"
+	"github.com/shibukawa/hwnpu/internal/aiensure"
 	"github.com/shibukawa/hwnpu/internal/airole"
 	"github.com/shibukawa/hwnpu/internal/cache"
 	"github.com/shibukawa/hwnpu/internal/chat"
 	"github.com/shibukawa/hwnpu/internal/llm"
+	shared "github.com/shibukawa/hwnpu/internal/store"
 	"github.com/shibukawa/hwnpu/modelstore"
 )
 
@@ -106,6 +109,101 @@ func TestCommands(t *testing.T) {
 	var j bytes.Buffer
 	if err := List(ctx, app, ListOptions{JSON: true, Out: &j}); err != nil || !strings.Contains(j.String(), `"usable_gb": 3`) || !strings.Contains(j.String(), `"compiled": true`) {
 		t.Errorf("the list as JSON: %v\n%s", err, j.String())
+	}
+}
+
+// TestEnsureOwn: on a machine that is no builder, a command's Ensure does not prepare a model of
+// the definitions (a NotPreparedError names what "models prepare" takes), and makes a model the
+// flags made ready from what is here alone: no source reached, nothing converted.
+func TestEnsureOwn(t *testing.T) {
+	app := testApp(t)
+	ctx := context.Background()
+	var np *aiensure.NotPreparedError
+	if err := Ensure(ctx, app, PrepareOptions{Log: io.Discard}); !errors.As(err, &np) || np.Err != nil ||
+		!slices.Equal(np.Models, []string{"whisper-large-v3-turbo"}) || !slices.Equal(np.Prepare, []string{"whisper-large-v3-turbo"}) {
+		t.Fatalf("a model of the definitions that is not here: %v (%+v)", err, np)
+	}
+
+	var prepared, asked int
+	var local, missing bool
+	role := &airole.Role{Name: "transcribe", Kinds: []chat.Kind{chat.KindTranscribe},
+		// the plan's parts: Ensure plans from what is here (PlanHere), no source asked
+		Parts: func(e airole.PrepareEnv) ([]airole.Part, error) {
+			if !shared.Offline(e.Ctx) {
+				asked++
+			}
+			return nil, nil
+		},
+		Prepare: func(e airole.PrepareEnv) (f airole.Files, err error) {
+			if airole.Prefetch(e.Ctx) {
+				return f, nil
+			}
+			prepared++
+			local = shared.Offline(e.Ctx) && shared.FetchOnly(e.Ctx) && shared.NoCheckpoint(e.Ctx)
+			p := filepath.Join(e.Dir, "program.xml")
+			if missing {
+				// what a role does for a program that is neither here nor converted now
+				return f, llm.MayConvert(e.Ctx, p)
+			}
+			if err := os.MkdirAll(e.Dir, 0o755); err != nil {
+				return f, err
+			}
+			f.Set("program", p)
+			return f, os.WriteFile(p, nil, 0o644)
+		},
+		Load: func(context.Context, airole.Files, airole.LoadEnv) (io.Closer, error) { return fakeModel{}, nil }}
+	d := ai.Definition{Like: "whisper-large-v3-turbo", Settings: map[string]string{"threads": "2"}}
+	own := ai.NewApp("demo", ai.Define[fakeModel](role, d.ID()))
+	own.Store = app.Store
+	own.Store.Definitions = []ai.Definition{d}
+
+	// what is here does not make it: the error says what is missing and what prepares it
+	missing = true
+	np = nil
+	err := Ensure(ctx, own, PrepareOptions{Log: io.Discard})
+	var nh *ai.NotHereError
+	if !errors.As(err, &np) || !errors.As(err, &nh) || !slices.Equal(np.Models, []string{d.ID()}) || !slices.Equal(np.Prepare, []string{"whisper-large-v3-turbo"}) {
+		t.Fatalf("a model of the flags that what is here does not make: %v (%+v)", err, np)
+	}
+	if want := "program.xml is not here (hwnpu models prepare whisper-large-v3-turbo prepares what it is made of)"; !strings.HasSuffix(err.Error(), want) || !local {
+		t.Errorf("its error: %v (prepared with no source: %v), want it to end %q", err, local, want)
+	}
+
+	// what is here makes it: prepared, with no source reached
+	missing, local, prepared = false, false, 0
+	if err := Ensure(ctx, own, PrepareOptions{Log: io.Discard}); err != nil || prepared != 1 || !local {
+		t.Fatalf("a model of the flags: %v, prepared %d times (with no source: %v)", err, prepared, local)
+	}
+	if p, err := own.PlanHere(ctx); err != nil || !p.Ready() {
+		t.Errorf("after it: %v, ready %v", err, p != nil && p.Ready())
+	}
+	if err := Ensure(ctx, own, PrepareOptions{Log: io.Discard}); err != nil || prepared != 1 {
+		t.Errorf("again: %v, prepared %d times", err, prepared)
+	}
+	if asked != 0 {
+		t.Errorf("the plans of Ensure asked the sources for the parts %d times", asked)
+	}
+	// Plan ("models prepare", a list) asks the sources, for what a download takes
+	if p, err := own.Plan(ctx); err != nil || !p.Ready() || asked == 0 {
+		t.Errorf("Plan: %v, the sources asked for the parts %d times", err, asked)
+	}
+
+	// a model of an export the definitions pin by name: "models prepare" takes the export's name
+	x := ai.PinnedExport("whisper-large-v3-turbo", "whisper-x.amd-npu2")
+	named := ai.NewApp("demo", ai.Define[fakeModel](role, x.ID()))
+	named.Store = app.Store
+	named.Store.Definitions = []ai.Definition{x}
+	missing, np = true, nil
+	if err := Ensure(ctx, named, PrepareOptions{Log: io.Discard}); !errors.As(err, &np) || !slices.Equal(np.Prepare, []string{"whisper-x.amd-npu2"}) ||
+		!strings.HasSuffix(err.Error(), "(hwnpu models prepare whisper-x.amd-npu2 prepares what it is made of)") {
+		t.Errorf("a model of a pinned export that is not here: %v (%+v)", err, np)
+	}
+	missing = false
+
+	// a model of files of the user's own: nothing of the definitions prepares it
+	e := &aiensure.NotPreparedError{App: "demo", Models: []string{"depth+1234abcd"}, Err: errors.New("x is not an export")}
+	if got, want := e.Error(), "demo: depth+1234abcd (a model the flags make) is not prepared on this machine, and what is here does not make it ready: x is not an export"; got != want {
+		t.Errorf("the error of a model of the user's files:\n%s\nwant\n%s", got, want)
 	}
 }
 

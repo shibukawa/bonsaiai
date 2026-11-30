@@ -49,6 +49,11 @@ type Plan struct {
 	AllowOffNPU bool
 	// Log is where Run shows it (standard error when nil).
 	Log io.Writer
+	// Local makes the uses ready from what this machine has alone: no source is reached, nothing
+	// is downloaded or converted, and what is missing is the error. A command does so for a
+	// model its flags made of files that are here, on a machine that is no builder: nothing
+	// else prepares such a model there ("models prepare" takes the definitions' names).
+	Local bool
 
 	store   Store
 	npu     airole.NPU
@@ -213,18 +218,27 @@ func resolve(r requirement, memory int) (m catalog.Model, why string, err error)
 
 // Plan resolves the app's uses for the machine (or Memory) and finds what the store lacks. It
 // sets the process's layers and reads the definitions as the app's Store says (modelstore.Open).
-func (a *App) Plan(ctx context.Context) (*Plan, error) {
+func (a *App) Plan(ctx context.Context) (*Plan, error) { return a.planFrom(ctx, false) }
+
+// PlanHere is Plan from what this machine has alone: the parts of the uses that are not ready
+// are looked for here and no source is asked for them (their Download is the definitions'
+// size then). A command plans so before it runs its models: what is ready runs with no source
+// reached, and on a machine that is no builder what is not ready is an error, or is made of
+// what is here (Plan.Local), not a download. Plan asks the sources, for what a download takes.
+func (a *App) PlanHere(ctx context.Context) (*Plan, error) { return a.planFrom(ctx, true) }
+
+func (a *App) planFrom(ctx context.Context, here bool) (*Plan, error) {
 	c, err := a.through(ctx)
 	if err != nil {
 		return nil, err
 	}
 	if c != nil {
-		return a.planRemote(ctx, c)
+		return a.planRemote(ctx, c, here)
 	}
-	return a.plan(ctx, a.requirements())
+	return a.plan(ctx, a.requirements(), here)
 }
 
-func (a *App) plan(ctx context.Context, reqs []requirement) (*Plan, error) {
+func (a *App) plan(ctx context.Context, reqs []requirement, here bool) (*Plan, error) {
 	openMu.Lock()
 	defer openMu.Unlock()
 	if err := a.Store.open(); err != nil {
@@ -262,6 +276,9 @@ func (a *App) plan(ctx context.Context, reqs []requirement) (*Plan, error) {
 			it.Download = int64(m.BytesFor(p.npu.Vendor))
 		}
 		p.Items = append(p.Items, it)
+	}
+	if here {
+		ctx = shared.WithOffline(ctx) // the parts that are here; no source asked for the others
 	}
 	p.planParts(ctx)
 	return p, nil
@@ -757,6 +774,9 @@ func (p *Plan) Run(ctx context.Context, fn func(Progress)) (err error) {
 	// nor downloads a checkpoint: what they lack is an error that names it (a builder, a source
 	// written back to, converts it and puts it there for the others: store.Builder)
 	pctx := prepareContext(ctx)
+	if p.Local {
+		pctx = localContext(ctx)
+	}
 	var todo []int
 	for i, it := range p.Items {
 		if !it.Ready || compile && !it.Compiled && !p.npu.CPU(it.model) {
@@ -888,6 +908,10 @@ func (p *Plan) Run(ctx context.Context, fn func(Progress)) (err error) {
 			dir := aieng.Must().ModelDir(it.model)
 			files, err := it.req.role.Prepare(airole.PrepareEnv{Ctx: r.seeing(console.WithLog(aieng.Must().WithModel(pctx, it.model), out)), Model: it.model, Base: p.store.base(it.model), Dir: dir, NPU: p.npu, Log: out})
 			if err != nil {
+				if p.Local {
+					// the sources were not asked: what is missing is not here, no more
+					return fmt.Errorf("ai: preparing %s (%s): %w", it.Use, it.Model, notHere(err))
+				}
 				return fmt.Errorf("ai: preparing %s (%s): %w", it.Use, it.Model, notInSources(err))
 			}
 			r.learnParts(pctx)

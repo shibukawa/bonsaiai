@@ -21,15 +21,16 @@ func OCR(name string) ai.Use[*TextReader] {
 }
 
 // The definition of an OCR model may give the settings threads and cpu, and the device
-// (common.go). On an NPU each size of the detector's and the recognizer's programs is converted
-// the first time a picture (a line) takes it. ocrRole's Prepare and Load are the engine's
-// (ai/vision/engine).
+// (common.go). The detector's program of each size and the recognizer's of each width are made
+// ready when the model is prepared (a size of OCROptions.Size's own the first time a picture
+// takes it). ocrRole's Prepare and Load are the engine's (ai/vision/engine).
 var ocrRole = &airole.Role{
 	Remote: func(h *airpc.Handle) io.Closer { return &TextReader{p: airpc.RemoteProxy[textReaderImpl](h)} },
 	Name:   "ocr",
 	Kinds:  []catalog.Kind{catalog.KindOCR},
 	// 1: every size's programs made at Prepare (a run of a prepared model reaches no source)
-	Revision: 1,
+	// 2: the CPU's packages of every size too (hwnpu's own executor, the CPU interpreter)
+	Revision: 2,
 }
 
 // TextLine is a line of text found in a picture: its box (four corners clockwise from the top

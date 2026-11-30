@@ -11,11 +11,14 @@ import (
 	"time"
 
 	"github.com/shibukawa/hwnpu"
+	"github.com/shibukawa/hwnpu/ai"
 	"github.com/shibukawa/hwnpu/ai/vision"
 	"github.com/shibukawa/hwnpu/ai/vision/internal/bridge"
 	"github.com/shibukawa/hwnpu/internal/airole"
+	"github.com/shibukawa/hwnpu/internal/cache"
 	"github.com/shibukawa/hwnpu/internal/chat"
 	"github.com/shibukawa/hwnpu/internal/console"
+	"github.com/shibukawa/hwnpu/internal/llm"
 	"github.com/shibukawa/hwnpu/internal/llm/chain"
 	"github.com/shibukawa/hwnpu/internal/llm/iron"
 	"github.com/shibukawa/hwnpu/internal/vision/depth"
@@ -53,6 +56,17 @@ func prepareDepth(e airole.PrepareEnv) (f airole.Files, err error) {
 		f.Set("export", dir)
 		return f, nil
 	}
+	if name := m.Settings[ai.ExportSetting]; name != "" {
+		// an export the definitions pin for the model by name beside its own (DA3-SMALL's
+		// da3-small-mv3.amd-npu2): here, or taken from the sources now, as the model's own is
+		dir, err := pinnedExport(e, name)
+		if err != nil {
+			return f, err
+		}
+		iron.ShareExport(dir, logf(e.Log))
+		f.Set("export", dir)
+		return f, nil
+	}
 	var dir string
 	switch mg := m.Family == "moge"; {
 	case e.NPU.AMD():
@@ -85,6 +99,25 @@ func prepareDepth(e airole.PrepareEnv) (f airole.Files, err error) {
 	}
 	f.Set("export", dir)
 	return f, nil
+}
+
+// pinnedExport is the directory of the export for AMD's NPU that the definitions pin under name
+// for the model e's was made from: the one here, or fetched from the sources (chat.AMDNamed:
+// not in a context that reaches none, where one that is not here is a *llm.NotFetchedError, as
+// one no source has is).
+func pinnedExport(e airole.PrepareEnv, name string) (string, error) {
+	if !e.NPU.AMD() {
+		return "", fmt.Errorf("%s is an export of AMD's NPU, which this machine's is not", name)
+	}
+	if _, ok := e.Base.Pins[cache.AMDTarget][name]; !ok {
+		return "", fmt.Errorf("the definitions pin no export %s of %s", name, e.Base.Name)
+	}
+	is := func(dir string) bool { return depth.IsExport(dir) || depth.IsMultiExport(dir) || moge.IsExport(dir) }
+	dir := chat.AMDNamed(e.Ctx, e.Base, []string{name}, is, e.Log)
+	if dir == "" {
+		return "", &llm.NotFetchedError{What: name}
+	}
+	return dir, nil
 }
 
 func loadDepth(ctx context.Context, f airole.Files, e airole.LoadEnv) (io.Closer, error) {

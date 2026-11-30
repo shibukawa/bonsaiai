@@ -30,10 +30,6 @@ type Host interface {
 	ImagePicked(ctx context.Context, name string, log func([]byte)) error
 	// ImageExport is the model an export's directory runs as (ai/imagegen.Export).
 	ImageExport(ctx context.Context, dir string) (ai.Definition, error)
-	// ImagePinned is the directory of the export for AMD's NPU the definitions pin by name
-	// (DA3-SMALL's multi-view da3-small-mv3.amd-npu2), here or fetched from the sources; "" for
-	// none.
-	ImagePinned(ctx context.Context, name string, live bool, log func([]byte)) (string, error)
 	// ImageConvert converts an Anima checkpoint into an export (hwnpu-image convert).
 	ImageConvert(ctx context.Context, c Convert, live bool, log func([]byte)) error
 }
@@ -91,12 +87,6 @@ func (s *Session) Picked(ctx context.Context, name string, log io.Writer) error 
 // Export is Host.ImageExport.
 func (s *Session) Export(ctx context.Context, dir string) (ai.Definition, error) {
 	d, err := airpc.Call1[ai.Definition](s.h, ctx, "ImageExport", dir)
-	return d, older(err)
-}
-
-// Pinned is Host.ImagePinned, its log to log.
-func (s *Session) Pinned(ctx context.Context, name string, log io.Writer) (string, error) {
-	d, err := airpc.Call1[string](s.h, ctx, "ImagePinned", name, console.Live(log), write(log))
 	return d, older(err)
 }
 

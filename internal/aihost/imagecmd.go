@@ -28,12 +28,6 @@ func (h *Host) ImageExport(ctx context.Context, dir string) (ai.Definition, erro
 	return imagecmd.Export(dir)
 }
 
-// ImagePinned is the export the definitions pin by name for AMD's NPU, fetched when it is not
-// here.
-func (h *Host) ImagePinned(ctx context.Context, name string, live bool, log func([]byte)) (string, error) {
-	return imagecmd.Pinned(ctx, name, writer(log, live))
-}
-
 // ImageConvert converts an Anima checkpoint into an export (hwnpu-image convert), its log at
 // the client.
 func (h *Host) ImageConvert(ctx context.Context, c imagewire.Convert, live bool, log func([]byte)) error {
