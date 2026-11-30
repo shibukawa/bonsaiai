@@ -27,6 +27,9 @@ type Bar struct {
 	load   *loadState // of NewLoadBar: the bar is estimated while frac is not known
 	steps  *steps     // of NewTransferBar on no terminal: lines as it goes
 	track  Tracked    // of a writer that is a Tracker: told in place of drawing
+	// the bytes a download has here and in all (SetBytes); total < 0: not known
+	bytes, total int64
+	hasBytes     bool
 
 	done, exited chan struct{}
 }
@@ -130,6 +133,14 @@ func (b *Bar) Set(frac float64, detail string) {
 	}
 }
 
+// SetBytes says that a download (or copy) has done of total bytes here (total < 0: not known),
+// for a Tracker to add up the bytes of all a model's files (TrackedBytes): Set draws the line.
+func (b *Bar) SetBytes(done, total int64) {
+	b.mu.Lock()
+	b.bytes, b.total, b.hasBytes = done, total, true
+	b.mu.Unlock()
+}
+
 // Elapsed is the time since the bar started.
 func (b *Bar) Elapsed() time.Duration { return time.Since(b.start) }
 
@@ -145,6 +156,7 @@ func (b *Bar) end(result string) {
 	if b.track != nil {
 		close(b.done)
 		<-b.exited
+		b.report() // the last bytes
 		b.track.Done(result)
 		return
 	}
@@ -176,6 +188,14 @@ func (b *Bar) now() (float64, string) {
 // report tells the bar's Tracked what it would draw.
 func (b *Bar) report() {
 	frac, detail := b.now()
+	if t, ok := b.track.(TrackedBytes); ok {
+		b.mu.Lock()
+		done, total, has := b.bytes, b.total, b.hasBytes
+		b.mu.Unlock()
+		if has {
+			t.Bytes(done, total)
+		}
+	}
 	b.track.Update(frac, detail)
 }
 
@@ -422,4 +442,10 @@ type Tracked interface {
 	Update(frac float64, detail string)
 	// Done is the bar's result.
 	Done(result string)
+}
+
+// TrackedBytes is a Tracked told the bytes of a download's bar (SetBytes), before each Update
+// and once more before Done.
+type TrackedBytes interface {
+	Bytes(done, total int64)
 }

@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// TestBoardNotLive writes a line at each change of phase and at each end.
+// TestBoardNotLive writes a line at each change of phase, at each tenth done and at each end.
 func TestBoardNotLive(t *testing.T) {
 	var b bytes.Buffer
 	bd := NewBoard(&b, []string{"depth (DA3-BASE)", "label (siglip2)"})
@@ -19,7 +19,7 @@ func TestBoardNotLive(t *testing.T) {
 	bd.Done(0, "done in 3m", false)
 	bd.Done(1, "failed: no room", true)
 	bd.Close()
-	want := "depth (DA3-BASE): downloading\nlabel (siglip2): downloading\ndepth (DA3-BASE): compiling\n" +
+	want := "depth (DA3-BASE): downloading\ndepth (DA3-BASE): downloading 50% 0.0s  5 / 10 MB\nlabel (siglip2): downloading\ndepth (DA3-BASE): compiling\n" +
 		"depth (DA3-BASE): done in 3m\nlabel (siglip2): failed: no room\n"
 	if b.String() != want {
 		t.Errorf("got %q, want %q", b.String(), want)
@@ -51,11 +51,11 @@ func TestBoardLive(t *testing.T) {
 			t.Errorf("the rows do not show %q: %q", s, first)
 		}
 	}
-	// back to the first of three rows each redraw
-	if !strings.Contains(first, "\x1b[2A") {
+	// back to the first of three rows and the footer each redraw
+	if !strings.Contains(first, "\x1b[3A") {
 		t.Errorf("a redraw does not go back to the first row: %q", first)
 	}
-	if !strings.Contains(written(), "\r\x1b[2A\x1b[Ja log line\n") {
+	if !strings.Contains(written(), "\r\x1b[3A\x1b[Ja log line\n") {
 		t.Errorf("the log line does not erase the rows first: %q", written())
 	}
 	// after the log, drawn again from where the cursor is (not up into the log)
@@ -64,6 +64,54 @@ func TestBoardLive(t *testing.T) {
 	}
 	if !strings.Contains(written(), "✓ done in 3m") {
 		t.Errorf("the ended row: %q", written())
+	}
+}
+
+// TestBoardFooter draws the footer under the rows.
+func TestBoardFooter(t *testing.T) {
+	var b liveBuffer
+	bd := NewBoard(&b, []string{"depth (DA3-BASE)"})
+	bd.SetFooter("0/1 ready  38 MB / 541 MB")
+	time.Sleep(150 * time.Millisecond)
+	bd.Close()
+	liveLines.Lock()
+	defer liveLines.Unlock()
+	if !strings.Contains(b.String(), "waiting    \x1b[0m\x1b[0m\x1b[K\n\x1b[1m0/1 ready  38 MB / 541 MB") {
+		t.Errorf("no footer under the row: %q", b.String())
+	}
+}
+
+// TestRowRest keeps the bar and the sizes at the start of the detail in a narrow terminal, and
+// cuts the file's name after them.
+func TestRowRest(t *testing.T) {
+	detail := "1.23 / 7.75 GB  45.0 MB/s  2m10s left  diffusion_pytorch_model-00001-of-00003.safetensors from black-forest-labs/FLUX.2-klein-4B"
+	got := rowRest("⠋", 0.16, 65*time.Second, detail, 80)
+	if columnsIn(got) > 80 {
+		t.Errorf("%d columns: %q", columnsIn(got), got)
+	}
+	for _, s := range []string{"▕", "16%", "1m05s", "1.23 / 7.75 GB", "2m10s left"} {
+		if !strings.Contains(got, s) {
+			t.Errorf("no %q in %q", s, got)
+		}
+	}
+	// too narrow for a bar: the share and the sizes
+	got = rowRest("⠋", 0.16, 65*time.Second, detail, 40)
+	if strings.Contains(got, "▕") || !strings.Contains(got, "16%") || !strings.Contains(got, "1.23 / 7") {
+		t.Errorf("narrow: %q", got)
+	}
+}
+
+// TestTrackedBytes: a download's bytes (SetBytes) are told to a TrackedBytes, the last before Done.
+func TestTrackedBytes(t *testing.T) {
+	tr := &fakeTracker{}
+	bar := NewTransferBar(tr, "downloading model.safetensors")
+	bar.SetBytes(270, 541)
+	bar.SetBytes(541, 541)
+	bar.Done("541 MB in 4s")
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	if tr.done != 541 || tr.total != 541 {
+		t.Errorf("bytes %d / %d", tr.done, tr.total)
 	}
 }
 
@@ -88,6 +136,13 @@ type fakeTracker struct {
 	mu                             sync.Mutex
 	label, detail, result, written string
 	frac                           float64
+	done, total                    int64
+}
+
+func (f *fakeTracker) Bytes(done, total int64) {
+	f.mu.Lock()
+	f.done, f.total = done, total
+	f.mu.Unlock()
 }
 
 func (f *fakeTracker) Write(p []byte) (int, error) {

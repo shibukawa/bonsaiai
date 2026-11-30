@@ -449,6 +449,12 @@ type Progress struct {
 	// its compile has going (StageDownload, StagePrepare, StageCompile).
 	Fraction float64 `json:"fraction"`
 	Detail   string  `json:"detail,omitempty"`
+	// Bytes is what the model's downloads have here so far, of about TotalBytes (Item.Download,
+	// or what the downloads tell when more): StageQueued tells TotalBytes alone, StageDownload and
+	// StagePrepare both (0 when nothing is downloaded); then the stage's Fraction is Bytes of
+	// TotalBytes and Detail starts with them, the speed and the time left.
+	Bytes      int64 `json:"bytes,omitempty"`
+	TotalBytes int64 `json:"total_bytes,omitempty"`
 }
 
 // lineWriter calls fn with each line written to it, on \n or \r (a progress bar redrawn).
@@ -580,7 +586,7 @@ func (p *Plan) Run(ctx context.Context, fn func(Progress)) (err error) {
 	reports := make([]*itemReport, len(todo))
 	for n, i := range todo {
 		it := &p.Items[i]
-		reports[n] = &itemReport{base: Progress{Use: it.Use, Role: it.Role, Model: it.Model, Item: n + 1, Items: len(todo)}, emit: emit, term: term}
+		reports[n] = &itemReport{base: Progress{Use: it.Use, Role: it.Role, Model: it.Model, Item: n + 1, Items: len(todo)}, emit: emit, term: term, expect: it.Download}
 		reports[n].set(StageQueued)
 	}
 	// A pipeline: what is missing is downloaded, two models at a time and converting nothing
@@ -717,31 +723,90 @@ type itemReport struct {
 	emit func(Progress)
 	term io.Writer // where the log's lines go too: the terminal's, or the plan's log
 
-	mu    sync.Mutex
-	stage Stage
-	since time.Time
-	bars  []*itemBar // started and not done, the last shown
-	last  time.Time  // when a bar's progress was last told
+	expect int64 // the bytes it downloads, about (Item.Download)
+
+	mu       sync.Mutex
+	stage    Stage
+	since    time.Time
+	bars     []*itemBar // started and not done, the last shown
+	last     time.Time  // when a bar's progress was last told
+	finished int64      // the bytes of the downloads done
+	rateAt   time.Time  // when the bytes were first told in the stage, and how many then
+	rateFrom int64
 }
 
 // set tells that the use goes on to stage s.
 func (r *itemReport) set(s Stage) {
 	r.mu.Lock()
-	r.stage, r.since, r.bars = s, time.Now(), nil
+	r.stage, r.since, r.bars, r.rateAt = s, time.Now(), nil, time.Time{}
 	pr := r.progress()
 	r.mu.Unlock()
 	r.emit(pr)
 }
 
-// progress is the Progress of the stage now, with the last bar's share and detail (r.mu held).
+// progress is the Progress of the stage now (r.mu held): while it downloads, the bytes of all
+// the model's files (a model is many files, two at a time from the sources); else the last
+// bar's share and detail.
 func (r *itemReport) progress() Progress {
 	pr := r.base
 	pr.Stage, pr.Since, pr.Fraction = r.stage, r.since, -1
+	var last *itemBar
 	if n := len(r.bars); n > 0 {
-		b := r.bars[n-1]
-		pr.Fraction, pr.Detail = b.frac, strings.TrimSpace(b.label+"  "+b.detail)
+		last = r.bars[n-1]
+	}
+	switch r.stage {
+	case StageQueued:
+		pr.TotalBytes = r.expect
+		return pr
+	case StageDownload, StagePrepare:
+		done, known, has := r.finished, r.finished, r.finished > 0
+		for _, b := range r.bars {
+			if b.hasBytes {
+				done, known, has = done+b.done, known+max(b.total, b.done), true
+			}
+		}
+		if !has && (r.stage != StageDownload || r.expect == 0) {
+			break // a conversion's bars: as other stages'
+		}
+		total := max(r.expect, known)
+		pr.Bytes, pr.TotalBytes = done, total
+		pr.Fraction = float64(done) / float64(max(total, 1))
+		detail := sizes(done, total)
+		if has && r.rateAt.IsZero() {
+			r.rateAt, r.rateFrom = time.Now(), done
+		}
+		if t := time.Since(r.rateAt).Seconds(); has && t >= 2 && done > r.rateFrom {
+			rate := float64(done-r.rateFrom) / t
+			detail += fmt.Sprintf("  %.1f MB/s  %s left", rate/1e6, console.Duration(time.Duration(float64(total-done)/rate*float64(time.Second))))
+		}
+		if last != nil {
+			detail += "  " + barName(last.label)
+		}
+		pr.Detail = detail
+		return pr
+	}
+	if last != nil {
+		// the numbers first: a narrow row cuts its end (console.Board)
+		pr.Fraction, pr.Detail = last.frac, strings.TrimSpace(last.detail+"  "+barName(last.label))
 	}
 	return pr
+}
+
+// barName is a bar's label as a row shows it after the numbers: what the row's phase says
+// ("downloading") and where from left out.
+func barName(label string) string {
+	label = strings.TrimPrefix(strings.TrimSpace(label), "downloading ")
+	label, _, _ = strings.Cut(label, " from ")
+	return label
+}
+
+// sizes is bytes of total for a person: "1.23 / 7.75 GB", "38 / 541 MB".
+func sizes(n, total int64) string {
+	unit, div, f := "GB", 1e9, "%.2f / %.2f %s"
+	if total < 1e9 {
+		unit, div, f = "MB", 1e6, "%.0f / %.0f %s"
+	}
+	return fmt.Sprintf(f, float64(n)/div, float64(total)/div, unit)
 }
 
 // writer is the log a role's Prepare or Load writes: its lines go to r.term and are told as
@@ -785,6 +850,17 @@ type itemBar struct {
 	label  string
 	frac   float64
 	detail string
+	// a download's bytes (console.TrackedBytes)
+	done, total int64
+	hasBytes    bool
+}
+
+// Bytes tells the bytes of a download's bar.
+func (b *itemBar) Bytes(done, total int64) {
+	r := b.log.r
+	r.mu.Lock()
+	b.done, b.total, b.hasBytes = done, total, true
+	r.mu.Unlock()
 }
 
 // Update tells the bar's progress, ten times a second at most.
@@ -812,6 +888,9 @@ func (b *itemBar) Done(result string) {
 	for i, x := range r.bars {
 		if x == b {
 			r.bars = append(r.bars[:i], r.bars[i+1:]...)
+			if b.hasBytes {
+				r.finished += b.done
+			}
 			break
 		}
 	}
@@ -845,10 +924,14 @@ type display struct {
 	log   io.Writer // where the models' logs go: in gray on a terminal
 	start time.Time
 
-	board   *console.Board
-	labels  []string    // the rows', told by StageQueued before the board starts
-	started []time.Time // when each row left waiting
-	ended   []bool
+	board    *console.Board
+	labels   []string    // the rows', told by StageQueued before the board starts
+	started  []time.Time // when each row left waiting
+	ended    []bool
+	bytes    []int64 // each row's bytes downloaded and to download (Progress.Bytes, TotalBytes)
+	total    []int64
+	rateAt   time.Time // when bytes were first downloaded, and the bytes then
+	rateFrom int64
 }
 
 func newDisplay(w io.Writer, brief bool) *display {
@@ -872,8 +955,11 @@ func (d *display) stage(pr Progress) {
 	if d.board == nil {
 		if len(d.labels) < pr.Items {
 			d.labels = append(d.labels, make([]string, pr.Items-len(d.labels))...)
+			d.bytes = append(d.bytes, make([]int64, pr.Items-len(d.bytes))...)
+			d.total = append(d.total, make([]int64, pr.Items-len(d.total))...)
 		}
 		d.labels[i] = fmt.Sprintf("%s (%s)", pr.Use, pr.Model)
+		d.total[i] = pr.TotalBytes
 		if pr.Stage == StageQueued && slices.Contains(d.labels, "") {
 			return // the rows are drawn once all are told
 		}
@@ -887,6 +973,15 @@ func (d *display) stage(pr Progress) {
 		d.started[i] = time.Now()
 	}
 	switch pr.Stage {
+	case StageDownload, StagePrepare:
+		if pr.TotalBytes > 0 {
+			d.bytes[i], d.total[i] = pr.Bytes, pr.TotalBytes
+		}
+	case StageCompile, StageDone:
+		d.total[i] = d.bytes[i] // downloaded: what was to download was this (Item.Download is the most)
+	}
+	defer d.footer()
+	switch pr.Stage {
 	case StageDownload:
 		d.board.Set(i, console.PhaseDownload, pr.Fraction, pr.Detail)
 	case StagePrepare:
@@ -897,6 +992,33 @@ func (d *display) stage(pr Progress) {
 		d.ended[i] = true
 		d.board.Done(i, "ready in "+console.Duration(time.Since(d.started[i])), false)
 	}
+}
+
+// footer shows the rows' sum under them: the uses ready, the bytes downloaded and to download,
+// with the time left at the speed so far (the board adds the time since it began).
+func (d *display) footer() {
+	ready := 0
+	for _, e := range d.ended {
+		if e {
+			ready++
+		}
+	}
+	line := fmt.Sprintf("%d/%d ready", ready, len(d.ended))
+	var done, total int64
+	for i := range d.total {
+		done, total = done+d.bytes[i], total+max(d.total[i], d.bytes[i])
+	}
+	if total > 0 {
+		line += "  downloaded " + sizes(done, total)
+		if done > 0 && d.rateAt.IsZero() {
+			d.rateAt, d.rateFrom = time.Now(), done
+		}
+		if t := time.Since(d.rateAt).Seconds(); done < total && !d.rateAt.IsZero() && t >= 2 && done > d.rateFrom {
+			rate := float64(done-d.rateFrom) / t
+			line += fmt.Sprintf("  %.1f MB/s, %s left", rate/1e6, console.Duration(time.Duration(float64(total-done)/rate*float64(time.Second))))
+		}
+	}
+	d.board.SetFooter(line)
 }
 
 // finish ends the rows (one cut off by err as stopped) and shows the time of it all, or that

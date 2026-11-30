@@ -196,14 +196,14 @@ func materializePacked(ctx context.Context, s Source, e Entry, rel, dst string, 
 		return err
 	}
 	if !have {
-		br, set := bar(log, fmt.Sprintf("downloading %s from %s", filepath.Base(dst), s))
+		br, set := bar(log, fmt.Sprintf("downloading %s from %s", filepath.Base(dst), s), true)
 		if err := getChecked(ctx, s.Store, rel+"/"+e.Pack.Path, e.Pack.SHA256, arch, set); err != nil {
 			br.Done("failed")
 			return err
 		}
 		br.Done(rate(e.Pack.Size, br.Elapsed()))
 	}
-	br, set := bar(log, "unpacking "+filepath.Base(dst))
+	br, set := bar(log, "unpacking "+filepath.Base(dst), false)
 	if err := unpack(ctx, arch, e, part, func(n int64) { set(n, total) }); err != nil {
 		br.Done("failed")
 		os.Remove(arch) // a pack that does not unpack is fetched again

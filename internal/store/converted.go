@@ -51,10 +51,14 @@ func logf(log io.Writer) func(string, ...any) {
 	return func(format string, args ...any) { fmt.Fprintf(log, format+"\n", args...) }
 }
 
-// bar shows a download from a source on log.
-func bar(log io.Writer, what string) (*console.Bar, func(done, total int64)) {
+// bar shows a download from a source on log; download says that its bytes are downloaded ones
+// (console.Bar.SetBytes: a prepare's row adds them up), not those of an unpacking.
+func bar(log io.Writer, what string, download bool) (*console.Bar, func(done, total int64)) {
 	b := console.NewTransferBar(log, what)
 	return b, func(done, total int64) {
+		if download {
+			b.SetBytes(done, max(total, -1))
+		}
 		speed := ""
 		if t := b.Elapsed().Seconds(); t >= 1 && done > 0 {
 			speed = fmt.Sprintf(", %.1f MB/s", float64(done)/1e6/t)
@@ -127,7 +131,7 @@ func materialize(ctx context.Context, s Source, e Entry, rel, dst string, log io
 	if err := cache.Room(total, dst, logf(log)); err != nil {
 		return err
 	}
-	br, set := bar(log, fmt.Sprintf("downloading %s from %s", filepath.Base(dst), s))
+	br, set := bar(log, fmt.Sprintf("downloading %s from %s", filepath.Base(dst), s), true)
 	order := make([]int, len(e.Files))
 	for i := range order {
 		order[i] = i
