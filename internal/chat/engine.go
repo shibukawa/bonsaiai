@@ -359,9 +359,12 @@ func Load(ctx context.Context, c Config) (*Engine, error) {
 		var t tier
 		for i, pkg := range pkgs {
 			loaded++
-			label := name
+			// the package first (c262144-q8, of c262144-q8.parts.json), as a prepare's parts name
+			// it (chat.ExportPlan.Programs), then the model; the file with the profile on, which
+			// keeps it
+			label := strings.TrimSuffix(filepath.Base(pkg), ".parts.json") + " (" + name + ")"
 			if console.Profile {
-				label += " (" + filepath.Base(pkg) + ")" // the file, which the profile keeps
+				label += " (" + filepath.Base(pkg) + ")"
 			}
 			bar := console.NewLoadBar(c.Log, fmt.Sprintf("  [%d/%d] %s", loaded, total, label), llm.ProgramBytes(pkg))
 			var ch *chain.Chain

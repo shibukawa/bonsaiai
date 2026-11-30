@@ -11,6 +11,7 @@ import (
 	"github.com/shibukawa/configdir"
 	"github.com/shibukawa/hwnpu"
 	"github.com/shibukawa/hwnpu/internal/aieng"
+	"github.com/shibukawa/hwnpu/internal/airole"
 	"github.com/shibukawa/hwnpu/internal/cache"
 	"github.com/shibukawa/hwnpu/internal/catalog"
 	"github.com/shibukawa/hwnpu/internal/chat"
@@ -81,3 +82,7 @@ func (local) CheckExports(ctx context.Context, sources bool) ([]cache.ExportStat
 	return chat.CheckExports(ctx, sources)
 }
 func (local) NotFound(err error) bool { return chat.NotFound(err) }
+
+func (local) ExportParts(ctx context.Context, export string) []airole.Part {
+	return chat.ExportParts(ctx, export)
+}

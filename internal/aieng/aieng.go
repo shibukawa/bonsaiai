@@ -11,6 +11,7 @@ import (
 	"io"
 
 	"github.com/shibukawa/configdir"
+	"github.com/shibukawa/hwnpu/internal/airole"
 	"github.com/shibukawa/hwnpu/internal/cache"
 	"github.com/shibukawa/hwnpu/internal/catalog"
 )
@@ -57,6 +58,9 @@ type Engine interface {
 	// (hwnpu models outdated); with sources, whether a source holds the one it takes instead.
 	CheckExports(ctx context.Context, sources bool) ([]cache.ExportState, error)
 	NotFound(err error) bool
+	// ExportParts are the parts of the Core AI export at export, here or in a source
+	// (chat.ExportParts); nil when neither has it.
+	ExportParts(ctx context.Context, export string) []airole.Part
 }
 
 // E is the engine of this process, nil without one.

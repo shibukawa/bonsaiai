@@ -111,8 +111,9 @@ type Item struct {
 	// does not tell. Download is then the bytes of those not here.
 	Parts []Part `json:"parts,omitempty"`
 
-	model catalog.Model
-	req   requirement
+	model   catalog.Model
+	req     requirement
+	exports []string // the Core AI exports its store's record names (prepared before)
 }
 
 // Part is a part of what preparing a use downloads and compiles: a program of its export,
@@ -239,6 +240,7 @@ func (a *App) plan(ctx context.Context, reqs []requirement) (*Plan, error) {
 			// a prepared cache is read only: what it holds counts as compiled (the first load
 			// compiles it, and nothing can be written there to say so); with no NPU, nothing is
 			it.Ready, it.Compiled = true, loc.compiled() || loc.bundle || p.npu.Target == "" || p.npu.CPU(m)
+			it.exports = exportsOf(loc.record.Files)
 			if loc.bundle {
 				it.Bundle = loc.root
 			}
@@ -271,16 +273,23 @@ func (p *Plan) planParts(ctx context.Context) {
 	var wg sync.WaitGroup
 	for i := range p.Items {
 		it := &p.Items[i]
-		if it.req.role == nil || it.req.role.Parts == nil || it.Ready && it.Compiled {
+		if it.req.role == nil || it.Ready && it.Compiled {
 			continue
 		}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			env := airole.PrepareEnv{Ctx: aieng.Must().WithModel(prepareContext(ctx), it.model), Model: it.model,
-				Base: p.store.base(it.model), Dir: aieng.Must().ModelDir(it.model), NPU: p.npu}
-			parts, err := it.req.role.Parts(env)
-			if err != nil || len(parts) == 0 {
+			mctx := aieng.Must().WithModel(prepareContext(ctx), it.model)
+			var parts []airole.Part
+			if it.req.role.Parts != nil {
+				env := airole.PrepareEnv{Ctx: mctx, Model: it.model, Base: p.store.base(it.model), Dir: aieng.Must().ModelDir(it.model), NPU: p.npu}
+				parts, _ = it.req.role.Parts(env)
+			}
+			if len(parts) == 0 {
+				// a role that tells none: the exports of what it prepared before, here
+				parts = exportParts(mctx, it.exports)
+			}
+			if len(parts) == 0 {
 				return // the definitions' size stays
 			}
 			it.Parts = make([]Part, len(parts))
@@ -298,6 +307,46 @@ func (p *Plan) planParts(ctx context.Context) {
 		}()
 	}
 	wg.Wait()
+}
+
+// exportsOf are the Core AI exports (NAME.coreai) the paths of files are in or are; another
+// kind's (AMD's) the store names by its directory, learned in the run instead.
+func exportsOf(f airole.Files) []string {
+	var out []string
+	for _, paths := range f.Paths {
+		for _, p := range paths {
+			for d := p; d != "." && d != "/" && d != ""; d = filepath.Dir(d) {
+				if filepath.Ext(d) == ".coreai" {
+					if !slices.Contains(out, d) {
+						out = append(out, d)
+					}
+					break
+				}
+			}
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// exportParts are the parts of the Core AI exports, here or in a source (chat.ExportParts):
+// the parts of a role that tells none ahead (airole.Role.Parts), learned from the exports it
+// prepared before or looked for now (store.WithExportSeen).
+func exportParts(ctx context.Context, exports []string) []airole.Part {
+	var parts []airole.Part
+	for _, x := range exports {
+		parts = append(parts, aieng.Must().ExportParts(ctx, x)...)
+	}
+	return parts
+}
+
+// toParts are parts as Item.Parts holds them.
+func toParts(parts []airole.Part) []Part {
+	out := make([]Part, len(parts))
+	for k, pt := range parts {
+		out[k] = Part{Name: pt.Name, Of: pt.Of, Bytes: pt.Bytes, Here: pt.Here, Functions: pt.Functions, Compile: pt.Compile, Built: pt.Built, Input: pt.Input}
+	}
+	return out
 }
 
 // Downloaded reports whether what preparing the item downloads is here (its parts all are), so
@@ -590,6 +639,7 @@ func partName(label string) string {
 		l = strings.TrimPrefix(l, p)
 	}
 	l, _, _ = strings.Cut(l, " from ")
+	l, _, _ = strings.Cut(l, " (") // "c262144-q8 (Qwen3-0.6B)": a chat package, its model after
 	l, _, _ = strings.Cut(l, "#")
 	return filepath.Base(l)
 }
@@ -770,10 +820,11 @@ func (p *Plan) Run(ctx context.Context, fn func(Progress)) (err error) {
 			// what fails is left to the build, which downloads it again and reports it; what the
 			// role fetches on a log of its own (the shared exports') goes to the row too
 			out := r.writer()
-			env := airole.PrepareEnv{Ctx: console.WithLog(aieng.Must().WithModel(dctx, it.model), out), Model: it.model,
+			env := airole.PrepareEnv{Ctx: r.seeing(console.WithLog(aieng.Must().WithModel(dctx, it.model), out)), Model: it.model,
 				Base: p.store.base(it.model), Dir: aieng.Must().ModelDir(it.model), NPU: p.npu, Log: out}
 			_, err := it.req.role.Prepare(env)
 			fetchInputs(it.req.role, env, err)
+			r.learnParts(env.Ctx)
 			// its build waits for the one before: the row says so, not "downloading" (2026-11-30)
 			r.set(StageDownloaded)
 		}()
@@ -813,10 +864,11 @@ func (p *Plan) Run(ctx context.Context, fn func(Progress)) (err error) {
 			}
 			r.set(StagePrepare)
 			dir := aieng.Must().ModelDir(it.model)
-			files, err := it.req.role.Prepare(airole.PrepareEnv{Ctx: console.WithLog(aieng.Must().WithModel(pctx, it.model), out), Model: it.model, Base: p.store.base(it.model), Dir: dir, NPU: p.npu, Log: out})
+			files, err := it.req.role.Prepare(airole.PrepareEnv{Ctx: r.seeing(console.WithLog(aieng.Must().WithModel(pctx, it.model), out)), Model: it.model, Base: p.store.base(it.model), Dir: dir, NPU: p.npu, Log: out})
 			if err != nil {
 				return fmt.Errorf("ai: preparing %s (%s): %w", it.Use, it.Model, notInSources(err))
 			}
+			r.learnParts(pctx)
 			rec = &record{Model: it.Model, Role: it.Role, Run: it.model.Run, Spec: spec(it.model), MemoryGB: it.MemoryGB, Files: files,
 				Prepared: time.Now().UTC().Truncate(time.Second), Revision: it.req.role.Revision}
 			// written before the load, so that a compile cut off does not download again
@@ -883,7 +935,10 @@ type itemReport struct {
 	term io.Writer // where the log's lines go too: the terminal's, or the plan's log
 
 	expect  int64  // the bytes it downloads, about (Item.Download)
-	planned []Part // its parts (Item.Parts), told with StageQueued
+	planned []Part // its parts (Item.Parts), told with StageQueued (and once learned: learnParts)
+
+	seenMu sync.Mutex
+	seen   []string // the exports its preparing looked for (store.WithExportSeen)
 
 	mu       sync.Mutex
 	stage    Stage
@@ -894,9 +949,43 @@ type itemReport struct {
 	loaded   int        // the programs loaded in the stage (load bars done), the last's name and result
 	lastLoad string
 	lastLine string          // the last line of the log in the stage
+	learned  bool            // planned was learned in the run (learnParts): told with each Progress
 	parts    []*PartProgress // of the stage, by their bars' names (Progress.Parts)
 	rateAt   time.Time       // when the bytes were first told in the stage, and how many then
 	rateFrom int64
+}
+
+// seeing is ctx that keeps the exports the preparing in it looks for.
+func (r *itemReport) seeing(ctx context.Context) context.Context {
+	return shared.WithExportSeen(ctx, func(export string) {
+		r.seenMu.Lock()
+		if !slices.Contains(r.seen, export) {
+			r.seen = append(r.seen, export)
+		}
+		r.seenMu.Unlock()
+	})
+}
+
+// learnParts takes, for a use whose parts were not known ahead (its role tells none), those of
+// the exports its preparing looked for (here, or in a source), and tells them with its next
+// Progress (Planned): the rows then count its programs as those of the others (2026-12-01).
+func (r *itemReport) learnParts(ctx context.Context) {
+	r.mu.Lock()
+	known := len(r.planned) > 0
+	r.mu.Unlock()
+	if known {
+		return
+	}
+	r.seenMu.Lock()
+	seen := slices.Clone(r.seen)
+	r.seenMu.Unlock()
+	parts := exportParts(ctx, seen)
+	if len(parts) == 0 {
+		return
+	}
+	r.mu.Lock()
+	r.planned, r.learned = toParts(parts), true
+	r.mu.Unlock()
 }
 
 // set tells that the use goes on to stage s.
@@ -915,6 +1004,9 @@ func (r *itemReport) set(s Stage) {
 func (r *itemReport) progress() Progress {
 	pr := r.base
 	pr.Stage, pr.Since, pr.Fraction = r.stage, r.since, -1
+	if r.learned {
+		pr.Planned = r.planned
+	}
 	for _, pp := range r.parts {
 		p := *pp
 		if p.Active && !p.Download {
@@ -1266,6 +1358,9 @@ func (d *display) stage(pr Progress) {
 	}
 	if pr.Stage != StageQueued && d.started[i].IsZero() {
 		d.started[i] = time.Now()
+	}
+	if pr.Planned != nil && pr.Stage != StageQueued {
+		d.planned[i] = pr.Planned // learned in the run (itemReport.learnParts)
 	}
 	switch pr.Stage {
 	case StageDownload, StagePrepare:

@@ -10,6 +10,7 @@ import (
 	"github.com/shibukawa/hwnpu/internal/cache"
 	"github.com/shibukawa/hwnpu/internal/llm"
 	"github.com/shibukawa/hwnpu/internal/safetensors"
+	shared "github.com/shibukawa/hwnpu/internal/store"
 )
 
 // TablesFile is the file in a model's directory that holds the tables the host reads rows of
@@ -210,6 +211,7 @@ func ProgramFile(dir, name, backend string) (string, error) {
 // through llm.ExportDone for this; the chat models' marks were only looked for, so the first
 // raise of their version (2026-11-27) would have left every old export in use.
 func converted(ctx context.Context, out string) bool {
+	shared.ExportSeen(ctx, out)
 	done := doneFile(out)
 	stale := false
 	if exists(done) {

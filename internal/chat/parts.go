@@ -10,6 +10,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/shibukawa/hwnpu/internal/airole"
@@ -67,13 +68,53 @@ type ExportProgram struct {
 }
 
 // Programs are the programs of an entry's files, in the order of the files, the other files
-// last (when there are any).
+// last (when there are any). A language model's export loads its programs a package at a time
+// (PKG.parts.json: the parts of one cache's program, llm.ReadManifest), so its .aimodel files
+// count as the package whose name they start with (c262144-q8.attn.aimodel is c262144-q8's):
+// a load's line names the package, not each file (2026-12-01). Programs that start with none
+// (Qwen3's model.part1.aimodel …, whose functions are the packages') are shared: their bytes go
+// to the packages evenly, which then load them.
 func (p ExportPlan) Programs() []ExportProgram {
+	var pkgs []string
+	for _, f := range p.Entry.Files {
+		if name, ok := strings.CutSuffix(f.Path, ".parts.json"); ok && !strings.Contains(name, "/") {
+			pkgs = append(pkgs, name)
+		}
+	}
+	// the longest name first: c2048-q64-last before c2048-q64
+	slices.SortFunc(pkgs, func(a, b string) int { return len(b) - len(a) })
 	var out []ExportProgram
 	at := map[string]int{}
-	var rest int64
+	var rest, shared int64
 	for _, f := range p.Entry.Files {
 		top, _, _ := strings.Cut(f.Path, "/")
+		if path.Ext(top) == ".aimodel" && len(pkgs) > 0 {
+			of := ""
+			for _, pkg := range pkgs {
+				if strings.HasPrefix(top, pkg+".") {
+					of = pkg
+					break
+				}
+			}
+			if of == "" {
+				shared += f.Size
+				continue
+			}
+			top = of
+		}
+		if name, ok := strings.CutSuffix(top, ".parts.json"); ok && slices.Contains(pkgs, name) {
+			top = name // the package's manifest is its part too
+		}
+		if slices.Contains(pkgs, top) {
+			i, ok := at[top]
+			if !ok {
+				i = len(out)
+				at[top] = i
+				out = append(out, ExportProgram{Name: top})
+			}
+			out[i].Bytes += f.Size
+			continue
+		}
 		switch path.Ext(top) {
 		case ".aimodel", ".mlpackage", ".mlmodelc":
 			i, ok := at[top]
@@ -88,6 +129,13 @@ func (p ExportPlan) Programs() []ExportProgram {
 			}
 		default:
 			rest += f.Size
+		}
+	}
+	if n := int64(len(pkgs)); shared > 0 && n > 0 {
+		for i := range out {
+			if out[i].Name != "" && slices.Contains(pkgs, out[i].Name) {
+				out[i].Bytes += shared / n
+			}
 		}
 	}
 	if rest > 0 {

@@ -26,3 +26,27 @@ func TestExportPrograms(t *testing.T) {
 		t.Errorf("functions %v, %v", got[0].Functions, got[1].Functions)
 	}
 }
+
+// TestExportProgramsPackages: a language model's .aimodel files count as the package
+// (PKG.parts.json) they start with, the longest name first.
+func TestExportProgramsPackages(t *testing.T) {
+	p := ExportPlan{Found: true, Entry: shared.Entry{Files: []shared.File{
+		{Path: "c2048-q64-last.parts.json", Size: 1},
+		{Path: "c2048-q64.parts.json", Size: 1},
+		{Path: "c2048-q64-last.attn.aimodel/main.mlirb", Size: 100},
+		{Path: "c2048-q64.mass.aimodel/main.mlirb", Size: 200},
+		{Path: "c2048-q64.attn1024.aimodel/main.mlirb", Size: 30},
+		{Path: "model.part1.aimodel/main.mlirb", Size: 600}, // shared: half each
+		{Path: "tables.safetensors", Size: 7},
+	}}}
+	got := p.Programs()
+	want := []ExportProgram{{Name: "c2048-q64-last", Bytes: 401}, {Name: "c2048-q64", Bytes: 531}, {Bytes: 7}}
+	if len(got) != len(want) {
+		t.Fatalf("programs %+v", got)
+	}
+	for i := range want {
+		if got[i].Name != want[i].Name || got[i].Bytes != want[i].Bytes {
+			t.Errorf("%d: %+v, want %+v", i, got[i], want[i])
+		}
+	}
+}

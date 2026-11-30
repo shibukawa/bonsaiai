@@ -12,7 +12,23 @@ type (
 	fetchOnlyKey    struct{}
 	noCheckpointKey struct{}
 	inputsAheadKey  struct{}
+	exportSeenKey   struct{}
 )
+
+// WithExportSeen is ctx in which each export a preparing looks for (here, else in the sources:
+// llm.FetchExport, chat's converted) is told to fn: ai.Plan.Run learns from them the parts of a
+// model whose role tells none ahead (airole.Role.Parts), once its download ahead has looked
+// (2026-12-01).
+func WithExportSeen(ctx context.Context, fn func(export string)) context.Context {
+	return context.WithValue(ctx, exportSeenKey{}, fn)
+}
+
+// ExportSeen tells ctx's WithExportSeen of export, if any.
+func ExportSeen(ctx context.Context, export string) {
+	if fn, ok := ctx.Value(exportSeenKey{}).(func(string)); ok {
+		fn(export)
+	}
+}
 
 // WithInputsAhead is a ctx of WithFetchOnly in which what a conversion would read (a checkpoint)
 // is downloaded, though nothing is converted: ai.Plan.Run's download of a model ahead, on a

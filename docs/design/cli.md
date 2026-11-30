@@ -282,7 +282,8 @@ program that holds the prompt. `--cpu` runs `milcpu` for checking. Model details
   as the nearest kept compile's time a function × the size ratio × its functions, and shows the time left
   `(estimated)` — the user asked for the whole picture over an exact figure. The console's load bars of the
   other commands keep their own (by size, in the process, no time left).
-- hwnpu-chat load lines: `[1/2] Qwen3-0.6B 15s, 8 tokens per call, 1 part, all on the NPU`, then `loaded
+- hwnpu-chat load lines: `[1/2] c40960-q8 (Qwen3-0.6B) 15s, 8 tokens per call, 1 part, all on the NPU` (the
+  package first, as a prepare's parts name it), then `loaded
   … in 34s, 2 programs, all on the NPU` and `ready after 35s: converting, loading and compiling 35s`
   (`console.Prepared`). File names only with `HWNPU_PROFILE=1`.
 - hwnpu-image: per-part counts and spinners for export and load; a step bar (time per step, time left);
