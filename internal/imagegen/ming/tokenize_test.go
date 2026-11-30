@@ -34,3 +34,21 @@ func TestTokenize(t *testing.T) {
 		}
 	}
 }
+
+// An edit's ids (ref_ming_image.py cond --image writes them from Ming's processor).
+func TestEditPrompt(t *testing.T) {
+	root := os.Getenv("HWNPU_TEST_MING")
+	b, err := os.ReadFile("/tmp/ming-edit512/ids.json")
+	if root == "" || err != nil {
+		t.Skip("HWNPU_TEST_MING and an edit's ids.json")
+	}
+	var want []int32
+	json.Unmarshal(b, &want)
+	tok, err := OpenTokenizer(filepath.Join(root, "mllm"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := tok.EditPrompt("Make the fox wear a red knitted scarf.", 576); !slices.Equal(got, want) {
+		t.Errorf("got %d ids %v\nwant %d %v", len(got), got[:30], len(want), want[:30])
+	}
+}

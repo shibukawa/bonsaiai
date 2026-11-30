@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/shibukawa/hwnpu/internal/tokenizer"
 )
@@ -53,4 +54,12 @@ func OpenTokenizer(dir string) (*Tokenizer, error) {
 // tokens added).
 func (t *Tokenizer) Prompt(prompt string) []int32 {
 	return t.t.Encode(SystemPrompt + t.eos + "<role>HUMAN</role>" + prompt + t.eos + "<role>ASSISTANT</role>")
+}
+
+// EditPrompt is the ids of an edit's prompt as Ming's processor makes them: the HUMAN's turn
+// holds the image (its start token, imageTokens patch tokens, its end token and a line break:
+// _expand_image_tokens of <IMAGE>) before the prompt.
+func (t *Tokenizer) EditPrompt(prompt string, imageTokens int) []int32 {
+	img := "<image>" + strings.Repeat("<imagePatch>", imageTokens) + "</image>\n"
+	return t.t.Encode(SystemPrompt + t.eos + "<role>HUMAN</role>" + img + prompt + t.eos + "<role>ASSISTANT</role>")
 }

@@ -33,6 +33,11 @@ type ImageOptions struct {
 	Group int
 	// QChunk is the VAE attention's queries at a time (512 when 0).
 	QChunk int
+	// Edits are the sizes (w, h) an edit draws at, from one reference image of the same size:
+	// the DiT's groups get a function each over the picture's and the reference's rows and a
+	// caption of EditCapRows (the image's rows of the vision tower are text rows there); the
+	// VAE's encoder and the vision tower come in. None when empty.
+	Edits [][2]int
 	// Only, when set, writes only the programs whose names hold it (a check of one part); the
 	// manifest still names them all.
 	Only string
@@ -68,7 +73,24 @@ type ImageManifest struct {
 	// Connector is the connector's programs in order (mil.ConnectorPart: proj_in, Qwen2's layers,
 	// the final norm and proj_out), one function each.
 	Connector []string `json:"connector"`
+	// Edits are the sizes an edit draws at (ImageOptions.Edits), its caption EditCapRows; the
+	// DiT's functions DitEditFunction.
+	Edits       [][2]int `json:"edits,omitempty"`
+	EditCapRows int      `json:"edit_cap_rows,omitempty"`
+	// VaeEnc is the VAE encoder's stages in order, a function an edit's size (SizeFunction).
+	VaeEnc []string `json:"vae_enc,omitempty"`
+	// Vision is the vision tower's shape (one grid: an edit's image is square) and its programs in
+	// order, one function each.
+	Vision     *mil.Vision `json:"vision,omitempty"`
+	VisionPart []string    `json:"vision_parts,omitempty"`
 }
+
+// EditCapRows is an edit's caption: the learned queries' 256 and the text's rows with the image's
+// 576 of the vision tower (a square image), up to 768.
+const EditCapRows = 1024
+
+// DitEditFunction names the DiT's function of an edit at w x h.
+func DitEditFunction(w, h int) string { return DitFunction(w, h, EditCapRows) + "_r1" }
 
 // DitGroup is a program of the DiT's layers First..First+Count-1.
 type DitGroup struct {
@@ -110,7 +132,8 @@ func (m *ImageManifest) CapFor(n int) (int, error) {
 }
 
 // ConvertImage writes the image side's programs for Ming-Image's folder root (transformer/,
-// vae/, mlp/) into out, and image.json last.
+// vae/, mlp/, connector/, mllm/'s vision tower) into out, the host's weights and the configs
+// beside them (hostWeights), and image.json last.
 func ConvertImage(root, out string, o ImageOptions, log io.Writer) error {
 	if log == nil {
 		log = io.Discard
@@ -150,7 +173,14 @@ func ConvertImage(root, out string, o ImageOptions, log io.Writer) error {
 	if err := os.MkdirAll(out, 0o755); err != nil {
 		return err
 	}
-	m := ImageManifest{Kind: ImageKind, Version: ImageVersion, DitFormat: ditFormat, Sizes: sizes, CapRows: caps}
+	m := ImageManifest{Kind: ImageKind, Version: ImageVersion, DitFormat: ditFormat, Sizes: sizes, CapRows: caps, Edits: o.Edits}
+	allCaps := caps
+	if len(o.Edits) > 0 {
+		m.EditCapRows = EditCapRows
+		if !slices.Contains(caps, EditCapRows) {
+			allCaps = append(slices.Clone(caps), EditCapRows)
+		}
+	}
 	codes := ""
 	if o.Stats != "" {
 		if ditFormat != "lut8" {
@@ -185,13 +215,13 @@ func ConvertImage(root, out string, o ImageOptions, log io.Writer) error {
 	// proj_directvlm, a function a text bucket
 	m.Directvlm = "directvlm.aimodel"
 	var fns []llm.AIFunction
-	for _, c := range caps {
+	for _, c := range allCaps {
 		fns = append(fns, fn(TextFunction(c-mil.CapQueries), mil.Directvlm(c-mil.CapQueries, c0.Hidden), ditFormat))
 	}
 	add(m.Directvlm, fns)
 	m.Cap = "dit_cap.aimodel"
 	fns = nil
-	for _, c := range caps {
+	for _, c := range allCaps {
 		cc := c0
 		cc.CapRows = c
 		fns = append(fns, ditFn(CapFunction(c), mil.DitCap(cc)))
@@ -210,7 +240,37 @@ func ConvertImage(root, out string, o ImageOptions, log io.Writer) error {
 				fns = append(fns, ditFn(DitFunction(sz[0], sz[1], c), mil.DitGroup(dc, gr[0], gr[1])))
 			}
 		}
+		for _, sz := range o.Edits {
+			dc, err := mil.ReadDit(root, sz[0], sz[1], EditCapRows)
+			if err != nil {
+				return err
+			}
+			dc.Refs = 1
+			fns = append(fns, ditFn(DitEditFunction(sz[0], sz[1]), mil.DitGroup(dc, gr[0], gr[1])))
+		}
 		add(name, fns)
+	}
+	if len(o.Edits) > 0 {
+		for i := range mil.VaeEncStages(o.Edits[0][0], o.Edits[0][1]) {
+			name := fmt.Sprintf("vae_enc_s%d.aimodel", i)
+			m.VaeEnc = append(m.VaeEnc, name)
+			var fns []llm.AIFunction
+			for _, sz := range o.Edits {
+				fns = append(fns, fn(SizeFunction(sz[0], sz[1]), mil.VaeEnc(sz[0], sz[1], i, qchunk), vaeFormat))
+			}
+			add(name, fns)
+		}
+		gh, gw := VisionGrid(1024, 1024) // a square image
+		v, err := mil.ReadVision(root, gh, gw)
+		if err != nil {
+			return err
+		}
+		m.Vision = &v
+		for _, gr := range mil.VisionGroups(v, 8) {
+			name := fmt.Sprintf("vit_%02d.aimodel", gr[0])
+			m.VisionPart = append(m.VisionPart, name)
+			add(name, []llm.AIFunction{fn("main", mil.VisionPart(v, gr[0], gr[1]), ditFormat)})
+		}
 	}
 	con, err := mil.ReadConnector(root, 2048, c0.CapFeat)
 	if err != nil {
@@ -237,6 +297,10 @@ func ConvertImage(root, out string, o ImageOptions, log io.Writer) error {
 		if err := os.RemoveAll(codes); err != nil {
 			return err
 		}
+	}
+	// beside the programs, what a run reads on the host: the export opens as root does
+	if err := hostWeights(root, out); err != nil {
+		return err
 	}
 	b, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {

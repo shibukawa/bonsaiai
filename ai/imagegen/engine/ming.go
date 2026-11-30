@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"image"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/shibukawa/hwnpu/ai/imagegen"
@@ -19,6 +21,7 @@ import (
 // Ming-Image: Ling (a 16B mixture of experts, its experts on the CPU in MXFP4) reads the prompt and
 // the learned queries, a connector and a Z-Image DiT draw, 12 steps without guidance, on Apple's
 // Neural Engine alone (internal/imagegen/ming): a Core AI export converted from the checkpoint.
+// It edits a reference picture at the sizes of models.yaml npu.apple edits (the same export).
 
 func prepareMing(e airole.PrepareEnv) (f airole.Files, err error) {
 	m, base := e.Model, e.Base
@@ -35,13 +38,34 @@ func prepareMing(e airole.PrepareEnv) (f airole.Files, err error) {
 		return f, err
 	}
 	sizes := aspect.SizesOf(as)
+	edits, err := mingEdits(m)
+	if err != nil {
+		return f, err
+	}
 	dir, err := ming.Prepare(ctx, ming.Setup{Dir: filepath.Join(chat.ModelsDir(), "Ming-Image"), Repo: base.Repo, Name: base.Name,
-		ConvertOptions: ming.ConvertOptions{Image: ming.ImageOptions{DitFormat: m.Settings[imagegen.SettingDitFormat], Sizes: sizes}}, Log: e.Log})
+		ConvertOptions: ming.ConvertOptions{Image: ming.ImageOptions{DitFormat: m.Settings[imagegen.SettingDitFormat], Sizes: sizes, Edits: edits}}, Log: e.Log})
 	if err != nil {
 		return f, err
 	}
 	f.Set("export", dir)
 	return f, nil
+}
+
+// mingEdits are the sizes of m's edits on Apple's (models.yaml npu.apple edits): Ming edits from
+// one reference of the picture's size ("1") alone.
+func mingEdits(m chat.Model) ([][2]int, error) {
+	es, err := flux2klein.NPUEdits(m, "apple", flux2klein.NPUGeneration("apple"))
+	if err != nil {
+		return nil, err
+	}
+	var out [][2]int
+	for _, e := range es {
+		if len(e.Refs) != 1 || len(e.Refs[0]) != 1 || e.Refs[0][0] != 1 {
+			return nil, fmt.Errorf("ai/imagegen: %s edits from one reference of the picture's size (\"1\"); models.yaml npu.apple edits names %v at %d x %d", m.Name, e.Refs, e.Width, e.Height)
+		}
+		out = append(out, [2]int{e.Width, e.Height})
+	}
+	return out, nil
 }
 
 // mingFam draws with Ming-Image.
@@ -67,6 +91,14 @@ func loadMing(ctx context.Context, g *generator, f airole.Files, e airole.LoadEn
 	}
 	g.parse = func(spec string) (int, int, error) { return aspect.ParseOrSideIn(spec, as, 16) }
 	g.sizes = points(m.Sizes())
+	// the edits the export holds: from one reference each
+	if es := m.Edits(); len(es) > 0 {
+		g.edits = true
+		g.editSizes, g.editRefs = points(es), map[image.Point][][]int{}
+		for _, s := range g.editSizes {
+			g.editRefs[s] = [][]int{{1}}
+		}
+	}
 	return &mingFam{g: g, m: m}, nil
 }
 
@@ -80,8 +112,8 @@ func (x *mingFam) draw(ctx context.Context, r *run) error {
 	if o.Negative != "" || o.Guidance > 1 {
 		return errors.New("Ming-Image draws without classifier-free guidance at its default (Negative, Guidance)")
 	}
-	if len(o.References) > 0 {
-		return errors.New("ai/imagegen: Ming-Image's edits are not supported yet (text to image only)")
+	if len(o.References) > 1 {
+		return fmt.Errorf("ai/imagegen: Ming-Image edits from one reference picture, not %d", len(o.References))
 	}
 	steps := ming.Steps
 	if o.Steps > 0 {
@@ -90,14 +122,31 @@ func (x *mingFam) draw(ctx context.Context, r *run) error {
 	return x.drawSteps(ctx, r, steps, ming.Sigmas(steps, (r.size.X/16)*(r.size.Y/16)))
 }
 
-// drawSteps draws r's pictures in steps steps (sig its sigmas), a prompt after another.
+// drawSteps draws r's pictures in steps steps (sig its sigmas), a prompt after another; an edit's
+// (a reference picture) with the reference read with each prompt (the vision tower's rows sit
+// among the prompt's in Ling).
 func (x *mingFam) drawSteps(ctx context.Context, r *run, steps int, sig []float64) error {
 	ctx = chat.WithModel(ctx, x.g.model)
 	w, h := r.size.X, r.size.Y
+	var refImg image.Image
+	if len(r.o.References) > 0 {
+		refImg = r.o.References[0]
+		if !slices.Contains(x.m.Edits(), [2]int{w, h}) {
+			return fmt.Errorf("ai/imagegen: %s here edits at %v, not %d x %d", x.g.name, x.m.Edits(), w, h)
+		}
+	}
 	for i, prompt := range r.prompts {
 		r.phase(imagegen.PhasePrompt)
 		t := time.Now()
-		cond, err := x.m.Encode(ctx, prompt)
+		var cond ming.Cond
+		var ref []float32
+		var err error
+		if refImg != nil {
+			r.phase(imagegen.PhaseReferences)
+			cond, ref, err = x.m.Edit(ctx, prompt, refImg, w, h)
+		} else {
+			cond, err = x.m.Encode(ctx, prompt)
+		}
 		if err != nil {
 			return err
 		}
@@ -105,7 +154,7 @@ func (x *mingFam) drawSteps(ctx context.Context, r *run, steps int, sig []float6
 		xs := r.batch(i, i+1, steps, func(seed uint64) []float32 { return ming.Noise(seed, w, h) })
 		report := r.stepsOf(sig)
 		last := time.Now()
-		lat, err := x.m.Image.Generate(ctx, cond, w, h, xs[0], steps, func(s int, _ []float32) {
+		lat, err := x.m.Image.GenerateEdit(ctx, cond, w, h, xs[0], ref, steps, func(s int, _ []float32) {
 			report(s, steps, time.Since(last))
 			last = time.Now()
 		})

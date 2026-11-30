@@ -65,11 +65,46 @@ def cond(a):
     raw = json.loads((mllm / "config.json").read_text())["llm_config"]
     cfg = BailingMoeV2Config(**raw)
     cfg._attn_implementation = "eager"
-    tok = Tokenizer.from_file(str(mllm / "tokenizer.json"))
-    eos = json.loads((mllm / "special_tokens_map.json").read_text())["eos_token"]
-    eos = eos["content"] if isinstance(eos, dict) else eos
-    text = SYSTEM + eos + "<role>HUMAN</role>" + a.prompt + eos + "<role>ASSISTANT</role>"
-    ids = tok.encode(text, add_special_tokens=False).ids
+    image_embeds, thw_in = None, None
+    if a.image:  # an edit: Ming's processor (the image to the vision tower, the reference to the VAE)
+        from PIL import Image
+        from processing_bailingmm2 import load_bailingmm2_processor
+
+        proc = load_bailingmm2_processor(mllm)
+        msgs = [{"role": "HUMAN", "content": [{"type": "image", "image": a.image}, {"type": "text", "text": a.prompt}]}]
+        text = proc.apply_chat_template(msgs, add_generation_prompt=True)
+        image_inputs, _, _ = proc.process_vision_info(msgs)
+        ref = Image.open(a.image).convert("RGBA")
+        inputs = proc(text=[text], images=image_inputs, return_tensors="pt", image_gen_highres=a.size,
+                      image_gen_ref_images=ref, image_gen_input_channels=4)
+        ids = inputs["input_ids"][0].tolist()
+        thw_in = inputs["image_grid_thw"]
+        save(out, "pixel_values", inputs["pixel_values"])
+        save(out, "image_grid_thw", thw_in)
+        save(out, "ref_pixels", inputs["image_gen_pixel_values_reference"][0])
+        from qwen2_5_vit import Qwen2_5_VLVisionConfig, Qwen2_5_VisionTransformer
+
+        vraw = json.loads((mllm / "config.json").read_text())["vision_config"]
+        vraw["_attn_implementation"] = "sdpa"  # flash attention is not on the CPU
+        vcfg = Qwen2_5_VLVisionConfig(**vraw)
+        vcfg._attn_implementation = "sdpa"
+        vis = streamed(lambda: Qwen2_5_VisionTransformer(vcfg), mllm, ["blocks"], torch.float32,
+                       rename=lambda n: n[len("vision."):] if n.startswith("vision.") else "skip." + n, skip=("skip.",))
+        ck = Checkpoint(mllm)
+        with torch.no_grad():
+            v = vis(inputs["pixel_values"].float(), grid_thw=thw_in)
+            save(out, "vision", v)
+            h = torch.nn.functional.gelu(v @ ck.get("linear_proj.0.weight").float().T + ck.get("linear_proj.0.bias").float())
+            h = h @ ck.get("linear_proj.2.weight").float().T + ck.get("linear_proj.2.bias").float()
+            image_embeds = torch.nn.functional.normalize(h, dim=-1)
+        save(out, "image_embeds", image_embeds)
+        del vis
+    else:
+        tok = Tokenizer.from_file(str(mllm / "tokenizer.json"))
+        eos = json.loads((mllm / "special_tokens_map.json").read_text())["eos_token"]
+        eos = eos["content"] if isinstance(eos, dict) else eos
+        text = SYSTEM + eos + "<role>HUMAN</role>" + a.prompt + eos + "<role>ASSISTANT</role>"
+        ids = tok.encode(text, add_special_tokens=False).ids
     (out / "ids.json").write_text(json.dumps(ids))
     n = len(ids)
     # Ming's append_input_ids_with_multiscale_learnable_tokens and appand_learnable_tokens (one scale)
@@ -77,6 +112,8 @@ def cond(a):
     gen = [patch + 1] + [patch] * (SCALE * SCALE) + [patch + 2]
     input_ids = torch.tensor([ids + gen])
     thw = torch.tensor([[1, 2, SCALE * SCALE * 2]])
+    if thw_in is not None:
+        thw = torch.cat([thw_in, thw])
     mlp = Checkpoint(model / "mlp")
     queries = mlp.get(f"query_tokens_dict.{SCALE}x{SCALE}").float()
 
@@ -105,7 +142,8 @@ def cond(a):
         for i, layer in enumerate(lm.model.layers):
             layer.register_forward_pre_hook(lambda m, a_, k, i=i: swap(m, a_, k, i), with_kwargs=True)
     with torch.no_grad():
-        emb, image_mask, _ = lm.model.prompt_wrap_navit(input_ids, cfg, query_embeds_image=queries)
+        q = queries if image_embeds is None else torch.cat([image_embeds.float(), queries])
+        emb, image_mask, _ = lm.model.prompt_wrap_navit(input_ids, cfg, query_embeds_image=q)
         o = lm.model(input_ids=input_ids, attention_mask=torch.ones_like(input_ids), inputs_embeds=emb,
                      image_grid_thw=thw, image_mask=image_mask, use_cache=False, output_hidden_states=True)
     hs = o.hidden_states
@@ -180,13 +218,28 @@ def dit(a):
     else:
         noise = torch.randn((1, 16, h // 8, w // 8), generator=torch.manual_seed(a.seed), dtype=torch.float32)
     save(out, "noise", noise)
+    ref = None
+    if (out / "ref_pixels.f32").exists():  # an edit: the reference through the VAE's encoder (mode), scaled
+        from diffusion.autoencoder_kl_qwenimage import AutoencoderKLQwenImage
+
+        v = AutoencoderKLQwenImage.from_pretrained(model / "vae", torch_dtype=torch.float32)
+        px = load(out / "ref_pixels.f32")
+        with torch.no_grad():
+            z = v.encode(px[None].unsqueeze(2)).latent_dist.mode()
+        ref = ((z - 0.0) * 8.0064)[0]  # (16, 1, h/8, w/8)
+        save(out, "ref_latents", ref[:, 0])
+        h, w = px.shape[-2], px.shape[-1]
+        del v
+        if a.noise is None:
+            noise = torch.randn((1, 16, h // 8, w // 8), generator=torch.manual_seed(a.seed), dtype=torch.float32)
+            save(out, "noise", noise)
     sch = sigmas_for(a.steps, (h // 16) * (w // 16))
     (out / "sigmas.json").write_text(json.dumps([float(v) for v in sch.sigmas]))
     lat = noise.clone()
     for i, t in enumerate(sch.timesteps):
         tm = (1000 - t.expand(1)) / 1000
         with torch.no_grad():
-            o = tr([lat.unsqueeze(2)[0]], tm, [c1], cap_feats_2=[c2], return_dict=False)[0][0]
+            o = tr([lat.unsqueeze(2)[0]], tm, [c1], cap_feats_2=[c2], ref_x=None if ref is None else [ref], return_dict=False)[0][0]
         pred = -o[:, 0].float()[None]
         lat = sch.step(pred, t, lat, return_dict=False)[0]
         save(out, f"step{i}", lat)
@@ -237,6 +290,8 @@ def main():
         if name == "cond":
             s.add_argument("--prompt", required=True)
             s.add_argument("--lut4", help="the routed experts from minghidden lut4's files")
+            s.add_argument("--image", help="an edit of this image (the vision tower's input and the DiT's reference)")
+            s.add_argument("--size", type=int, default=1024, help="with --image: the picture's resolution bucket")
         if name == "dit":
             s.add_argument("--size", type=int, default=1024)
             s.add_argument("--seed", type=int, default=42)

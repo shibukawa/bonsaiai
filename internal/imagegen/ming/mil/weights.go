@@ -40,6 +40,7 @@ func OpenWeights(root string, headDim int) (*Weights, error) {
 		{"vae.", "vae", "diffusion_pytorch_model"},
 		{"mlp.", "mlp", "model"},
 		{"con.", "connector", "model"},
+		{"vis.", "mllm", "model"}, // the vision tower and linear_proj (an edit's image)
 	} {
 		dir := filepath.Join(root, d.dir)
 		if _, err := os.Stat(dir); err != nil {
@@ -55,6 +56,9 @@ func OpenWeights(root string, headDim int) (*Weights, error) {
 		}
 		for _, p := range paths {
 			f, err := safetensors.Open(p)
+			if errors.Is(err, fs.ErrNotExist) {
+				continue // a shard not here (deleted after the conversion): Get says so when one of its tensors is asked for
+			}
 			if err != nil {
 				w.Close()
 				return nil, err

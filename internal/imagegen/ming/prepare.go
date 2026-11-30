@@ -20,7 +20,7 @@ import (
 )
 
 // ExportVersion is the layout of Convert's export, in its name: raised when its programs change.
-const ExportVersion = 1
+const ExportVersion = 2 // 2: the edits (ImageOptions.Edits)
 
 // Files are the files of the repository Convert reads (models.yaml pins the large ones' sha256).
 var Files = func() []string {
@@ -76,9 +76,8 @@ const (
 )
 
 // Convert writes the export of Ming-Image's folder root into out: the derived Ling (DeriveMXFP4),
-// the text encoder's programs (ConvertText), the image side's (ConvertImage) and, beside them in
-// image/, the host's few weights of the transformer and mlp/ (hostWeights) and the configs the
-// programs' shapes come from, so that a run reads the export alone.
+// the text encoder's programs (ConvertText), the image side's (ConvertImage, with the host's few
+// weights and the configs beside them), so that a run reads the export alone.
 func Convert(root, out string, o ConvertOptions, log io.Writer) error {
 	o.defaults()
 	ling := filepath.Join(out, LingDir)
@@ -90,11 +89,7 @@ func Convert(root, out string, o ConvertOptions, log io.Writer) error {
 	if err := ConvertText(ling, filepath.Join(out, TextDir), o.Text, log); err != nil {
 		return err
 	}
-	img := filepath.Join(out, ImageDir)
-	if err := ConvertImage(root, img, o.Image, log); err != nil {
-		return err
-	}
-	return hostWeights(root, img)
+	return ConvertImage(root, filepath.Join(out, ImageDir), o.Image, log)
 }
 
 // hostWeights writes into dir what a run reads on the host: the transformer's timestep embedder
