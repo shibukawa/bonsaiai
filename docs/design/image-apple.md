@@ -33,11 +33,11 @@ Current state (migration is open):
 
 | model | Apple export now |
 |---|---|
-| Anima | one export per size (`anima-turbo-v1.1-WxH-int8-int8-g4-q512-v4.coreai`; `-v5` for the sizes whose patches are not a multiple of 8) |
-| FLUX.2 klein | 512² + 1024² in one (7.5 GB, against 7.3 + 7.5 GB apart); the other six sizes of `npu.apple.sizes` separately |
-| FLUX.3 klein | 512² and 1024² × text rows 80 and 160 in one (`DefaultSizes`, `DefaultTextRows`) |
+| Anima | the eight sizes of `aspect.All` in one (`anima-turbo-v1.1-8sizes-ffe2f7fe-int8-int8-g4-q512-v7.coreai`) |
+| FLUX.2 klein | the eight sizes of `npu.apple.sizes` and five edits in one (v9: below) |
+| FLUX.3 klein | the eight sizes of `npu.apple.sizes` (FLUX.2 klein's) × text rows 80 and 160 in one (v3, 2026-11-30: below) |
 
-Migration order: Anima-Turbo → Anima-Aesthetic → FLUX.2 klein (the eight sizes of `npu.apple.sizes`) → FLUX.3 klein (Chroma1 was removed: [not-adopted/chroma1.md](../not-adopted/chroma1.md)); chips M1, M2, M3 (h13g, h14g, h15g) first.
+Migrated in the order Anima-Turbo → Anima-Aesthetic → FLUX.2 klein → FLUX.3 klein (Chroma1 was removed: [not-adopted/chroma1.md](../not-adopted/chroma1.md)).
 
 ## What is not prebuilt
 
@@ -178,6 +178,7 @@ Chroma1 (Flash, HD) was removed on 2026-11-24: its programs, formats and numbers
 - Modulation on the host (14 rows): image `silu(temb(t) + temb'(t'))`, text `silu(temb(0) + temb'(t'))`. The flow-map target t' reaches the text too, so the text mode blocks run every step. `norm_out` is scale then shift. The timestep is rounded to bf16, ×1000, rounded again (as the pipeline does). Rel. RMS 1e-7 vs diffusers (`TestModulation`).
 - RoPE: 4 axes × 32, θ 10000, image row/column ×0.5 (`image_rope_scale`), text (0, 0, 0, i); `RopePerm`.
 - Export: 512² and 1024² × text 80 and 160 rows in one (text, `ctx` and text mode blocks per row count; image mode blocks and VAE per size; single blocks per combination). Qwen3-VL and DiT lut8, `ctx` and VAE fp16. Convert 2 m 37 s (tables 1 m 23 s), 9.4 GB; first compile about 50 min (a single-block group 6.5 min; 512²'s first run compiles 1024² too).
+- **Since v3 (2026-11-30) the eight sizes of models.yaml `npu.apple.sizes`** in the one export (`flux-3-image-klein-8sizes-4d02f40a-t80+160-lut8-lut8x2-v3.coreai`), FLUX.2 klein's sizes on Apple (the same VAE; 832 × 1248 and 1344 × 768 failed the Neural Engine's compile for FLUX.2 klein and Chroma1). As FLUX.2 klein's v9, the image mode blocks' and the single blocks' RoPE tables are inputs (`cos`, `sin`, made on the host per picture: `Pipeline.Generate`), and the sizes of the same patches are one function, named for the first (`mil.ImageKey`, `mil.JointKey`): 768 × 1152 and 1152 × 768 (and the other two pairs) share one. The image mode blocks hold 5 functions, not 8; each single-block group 10, not 16 (× the two text lengths); the VAE's stages 8. The text mode blocks keep their tables as constants (they depend on the text rows alone). `TestDitKeyShared` runs the programs of 48 × 32 at 32 × 48 (relative RMS 3.3e-4; 0.043 with the tables of 48 × 32). Not yet converted from the checkpoint nor run on a Neural Engine: the size of the export, its first compile and each size's picture on the lowest machine are to be measured.
 - DiT lut8 tables are fitted to activations: weighted Lloyd from the uniform (min/max) levels with E[x²] per input column (`palette.QuantizeWeightedMinMax`; export name `lut8x2`). Statistics: `flux3-klein.x2.safetensors` in the exports' folder, else from the source `original/hwnpu/flux-3-image-klein-calibration/` (not on Hugging Face; SHA-256 fixed in code, `StatsSHA256`); without either, uniform with a warning. Made by `ref_flux3klein.py --stats` (int8 DiT, 4 prompts separate from evaluation).
 
 | DiT format (MPS bf16 reference, 512², final latent cosine) | portrait | 8 prompts mean / median |

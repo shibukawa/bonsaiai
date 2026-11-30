@@ -698,8 +698,10 @@ models:
   flux-3-image-klein:
     apple:
       # 3: the text's norms scaled by their abs and the weights the programs' functions share
-      # written once (export v2, PR #384), the VAE as version 2's
-      version: 3
+      # written once (export v2, PR #384), the VAE as version 2's; 4: models.yaml npu.apple's eight
+      # sizes in one export (v3), the image's and the single blocks' rotary tables inputs and a
+      # size and its transpose one function of the DiT's programs (5 and 10 functions, not 8 and 16)
+      version: 4
       # not prebuilt, on any chip (2026-11-29): on an M3 the h15g programs of export v8 drew
       # bands every 112 rows at 512 x 512 and 768 x 1152 and one VAE stage (768 x 1024's vae_s9)
       # stopped the Neural Engine until aned was restarted; M2's h14g VAE drew bands before. Every

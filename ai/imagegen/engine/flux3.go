@@ -21,8 +21,8 @@ import (
 // FLUX.3 klein: 16 flow-map steps without guidance, a prompt after another, from a prompt alone.
 // AMD's NPU runs the export of tools/amd/iron_flux3klein.py of every size of models.yaml's
 // npu.amd (one export, from the shared layers or made with IRON); Apple's Neural Engine a Core AI
-// export converted from the checkpoint (with the DiT's lut8 tables fitted to the activations when
-// the exports' directory or a source holds flux3klein.StatsFile).
+// export of every size of npu.apple, converted from the checkpoint (with the DiT's lut8 tables
+// fitted to the activations when the exports' directory or a source holds flux3klein.StatsFile).
 
 func prepareFlux3(e airole.PrepareEnv) (f airole.Files, err error) {
 	m, base := e.Model, e.Base
@@ -46,7 +46,11 @@ func prepareFlux3(e airole.PrepareEnv) (f airole.Files, err error) {
 			return f, err
 		}
 	case e.NPU.Format == llm.BackendCoreAI:
-		o := flux3klein.ConvertOptions{TextFormat: m.Settings[imagegen.SettingTextFormat], DitFormat: m.Settings[imagegen.SettingDitFormat]}
+		as, err := flux2klein.NPUAspects(m, "apple", flux2klein.NPUGeneration("apple"))
+		if err != nil {
+			return f, err
+		}
+		o := flux3klein.ConvertOptions{Sizes: aspect.SizesOf(as), TextFormat: m.Settings[imagegen.SettingTextFormat], DitFormat: m.Settings[imagegen.SettingDitFormat]}
 		dir, err = flux3klein.Prepare(ctx, flux3klein.Setup{Dir: filepath.Join(chat.ModelsDir(), "FLUX.3-klein"), Repo: base.Repo,
 			Name: base.Name, ConvertOptions: o, Log: e.Log})
 		if err != nil {
@@ -87,7 +91,11 @@ func loadFlux3(ctx context.Context, g *generator, f airole.Files, e airole.LoadE
 		}
 		iron.ShareExport(x.dir, logfOf(e.Log))
 	} else {
-		g.parse = func(spec string) (int, int, error) { return aspect.ParseOrSide(spec, 16) }
+		as, err := flux2klein.NPUAspects(g.model, "apple", flux2klein.NPUGeneration("apple"))
+		if err != nil {
+			return nil, err
+		}
+		g.parse = func(spec string) (int, int, error) { return aspect.ParseOrSideIn(spec, as, 16) }
 		man, err := flux3klein.ReadProgramManifest(x.dir)
 		if err != nil {
 			return nil, err
