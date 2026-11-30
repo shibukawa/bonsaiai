@@ -50,3 +50,44 @@ func TestItemReportBytes(t *testing.T) {
 		t.Errorf("total %d", pr.TotalBytes)
 	}
 }
+
+// TestItemReportLoadBar: a compile's load bar (console.NewLoadBar on the role's log) is the row's
+// detail while it goes on.
+func TestItemReportLoadBar(t *testing.T) {
+	r := &itemReport{base: Progress{Use: "image", Item: 1, Items: 1}, emit: func(Progress) {}}
+	r.set(StageCompile)
+	b := console.NewLoadBar(r.writer(), "  loading dit_single_0.aimodel", 1<<20)
+	time.Sleep(150 * time.Millisecond)
+	r.mu.Lock()
+	pr := r.progress()
+	r.mu.Unlock()
+	b.Done("1.0s")
+	if !strings.Contains(pr.Detail, "loading dit_single_0.aimodel") {
+		t.Errorf("detail %q", pr.Detail)
+	}
+}
+
+// TestItemReportLoadsCounted: the loads done are counted, and between them the last one shows.
+func TestItemReportLoadsCounted(t *testing.T) {
+	r := &itemReport{base: Progress{Use: "image", Item: 1, Items: 1}, emit: func(Progress) {}}
+	r.set(StageCompile)
+	w := r.writer()
+	for _, n := range []string{"text_0.aimodel", "dit_double_0.aimodel"} {
+		console.NewLoadBar(w, "  loading "+n, 1<<20).Done("1.0s, all on the NPU")
+	}
+	r.mu.Lock()
+	pr := r.progress()
+	r.mu.Unlock()
+	if pr.Detail != "2 loaded  last dit_double_0.aimodel 1.0s, all on the NPU" {
+		t.Errorf("between: %q", pr.Detail)
+	}
+	b := console.NewLoadBar(w, "  loading dit_single_0.aimodel", 1<<20)
+	time.Sleep(150 * time.Millisecond)
+	r.mu.Lock()
+	pr = r.progress()
+	r.mu.Unlock()
+	b.Done("1.0s")
+	if !strings.HasPrefix(pr.Detail, "2 loaded  ") || !strings.HasSuffix(pr.Detail, "loading dit_single_0.aimodel") {
+		t.Errorf("loading: %q", pr.Detail)
+	}
+}

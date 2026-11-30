@@ -17,6 +17,7 @@ var (
 	PhaseDownload = Phase{"downloading", "\x1b[34m"}
 	PhaseConvert  = Phase{"converting", "\x1b[33m"}
 	PhaseCompile  = Phase{"compiling", "\x1b[35m"}
+	PhaseToBuild  = Phase{"to build", gray} // downloaded, its build waiting for the one before
 )
 
 // Board is rows of progress, one for each of several things going on together (the models a
@@ -200,8 +201,12 @@ func (b *Board) rowLine(r boardRow, spin string, cols int) string {
 		return label + "  " + color + mark + " " + r.result + reset
 	}
 	word := fmt.Sprintf("%-11s", r.phase.Word)
-	if r.phase == PhaseWaiting {
+	switch r.phase {
+	case PhaseWaiting:
 		return label + "  " + gray + word + reset
+	case PhaseToBuild:
+		// nothing going on: no spinner
+		return label + "  " + gray + word + reset + " " + r.detail
 	}
 	room := 0 // the columns after the phase's word, 0: not known
 	if cols > 0 {

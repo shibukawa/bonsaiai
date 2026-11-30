@@ -91,8 +91,9 @@ func PrepareEmbedder(ctx context.Context, s EmbedSetup) (EmbedConfig, error) {
 		missing = !converted(ctx, base+programExt(backend))
 	}
 	if missing {
-		// nothing converted now (hwnpu-dev models fetch): no checkpoint either
-		if err := llm.MayConvert(ctx, base+programExt(backend)); err != nil {
+		// nothing converted now (hwnpu-dev models fetch): no checkpoint either, but ahead of a
+		// build (store.WithInputsAhead)
+		if err := llm.MayConvertFetching(ctx, base+programExt(backend), func() error { _, err := checkpoint(); return err }); err != nil {
 			return EmbedConfig{}, err
 		}
 		if _, err := checkpoint(); err != nil {

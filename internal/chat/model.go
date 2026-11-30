@@ -714,8 +714,9 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 		return Config{}, noRoom
 	}
 	if missing {
-		// nothing converted now (hwnpu-dev models fetch): neither the codes nor the checkpoint
-		if err := llm.MayConvert(ctx, first); err != nil {
+		// nothing converted now (hwnpu-dev models fetch): neither the codes nor the checkpoint;
+		// the checkpoint ahead of a build (store.WithInputsAhead)
+		if err := llm.MayConvertFetching(ctx, first, func() error { _, err := checkpoint(); return err }); err != nil {
 			return Config{}, err
 		}
 		if s.CodesHash != "" && codes == "" {

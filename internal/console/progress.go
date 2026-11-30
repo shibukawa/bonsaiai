@@ -70,7 +70,11 @@ func newBar(w io.Writer, label string, load *loadState) *Bar {
 	}
 	if t, ok := w.(Tracker); ok {
 		// told ten times a second what it would draw, as a row of a Board shows it
-		b.track = t.Track(label)
+		if lt, ok := w.(LoadTracker); ok && load != nil {
+			b.track = lt.TrackLoad(label)
+		} else {
+			b.track = t.Track(label)
+		}
 		b.done, b.exited = make(chan struct{}), make(chan struct{})
 		b.report()
 		go func() {
@@ -443,6 +447,12 @@ type Tracked interface {
 	Update(frac float64, detail string)
 	// Done is the bar's result.
 	Done(result string)
+}
+
+// LoadTracker is a Tracker told which bars are loads of programs (NewLoadBar: a compile's, one
+// a program), to count them.
+type LoadTracker interface {
+	TrackLoad(label string) Tracked
 }
 
 // TrackedBytes is a Tracked told the bytes of a download's bar (SetBytes), before each Update

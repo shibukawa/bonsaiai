@@ -119,6 +119,20 @@ func MayConvert(ctx context.Context, what string) error {
 	return nil
 }
 
+// MayConvertFetching is MayConvert for a conversion that reads what fetch downloads (its
+// checkpoint): in a ctx that converts nothing yet downloads ahead (store.WithInputsAhead), fetch
+// is called before the *NotFetchedError is returned, so that the build after has them here.
+func MayConvertFetching(ctx context.Context, what string, fetch func() error) error {
+	err := MayConvert(ctx, what)
+	var nf *NotFetchedError
+	if errors.As(err, &nf) && shared.InputsAhead(ctx) {
+		if ferr := fetch(); ferr != nil {
+			return ferr
+		}
+	}
+	return err
+}
+
 // noRoom holds, by export, the error of the last fetch from the shared layers the cache had no
 // room for (cache.ErrNoRoom).
 var noRoom syncx.SyncMap[string, error]

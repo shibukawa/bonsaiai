@@ -11,7 +11,23 @@ type (
 	offlineKey      struct{}
 	fetchOnlyKey    struct{}
 	noCheckpointKey struct{}
+	inputsAheadKey  struct{}
 )
+
+// WithInputsAhead is a ctx of WithFetchOnly in which what a conversion would read (a checkpoint)
+// is downloaded, though nothing is converted: ai.Plan.Run's download of a model ahead, on a
+// machine that converts, while another compiles, so that its build after finds them here (the
+// download of DA3-BASE stood at 0 of 500 MB through FLUX.2 klein's compile and its checkpoint
+// came only at its build, 2026-11-30). Not with NoCheckpoint.
+func WithInputsAhead(ctx context.Context) context.Context {
+	return context.WithValue(ctx, inputsAheadKey{}, true)
+}
+
+// InputsAhead reports whether ctx downloads what a conversion would read (WithInputsAhead).
+func InputsAhead(ctx context.Context) bool {
+	b, _ := ctx.Value(inputsAheadKey{}).(bool)
+	return b && !NoCheckpoint(ctx)
+}
 
 // WithOffline is ctx in which no source is reached: neither the sources of the environment nor
 // Hugging Face, only this machine's cache and the folders installed with the application

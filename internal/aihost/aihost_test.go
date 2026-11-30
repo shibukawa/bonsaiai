@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -190,16 +191,17 @@ func TestThroughHwnpud(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if counts.prepared.Load() != 1 || counts.loads.Load() != 1 || counts.warmed.Load() != 1 || counts.closed.Load() != 1 {
+	// prepared twice: its download ahead (converting nothing), then its build
+	if counts.prepared.Load() != 2 || counts.loads.Load() != 1 || counts.warmed.Load() != 1 || counts.closed.Load() != 1 {
 		t.Errorf("run: prepared %d, loaded %d, warmed %d, closed %d", counts.prepared.Load(), counts.loads.Load(), counts.warmed.Load(), counts.closed.Load())
 	}
-	if len(stages) != 3 || stages[0] != ai.StagePrepare || stages[1] != ai.StageCompile || stages[2] != ai.StageDone {
-		t.Errorf("stages %v", stages)
+	if want := []ai.Stage{ai.StageQueued, ai.StageDownload, ai.StageDownloaded, ai.StagePrepare, ai.StageCompile, ai.StageDone}; !slices.Equal(stages, want) {
+		t.Errorf("stages %v, want %v", stages, want)
 	}
 	if len(lines) == 0 || lines[0] != "converting whisper-large-v3-turbo" {
 		t.Errorf("lines %q", lines)
 	}
-	if !strings.Contains(log.String(), "converting whisper-large-v3-turbo") || !strings.Contains(log.String(), "compiling for the NPU") {
+	if !strings.Contains(log.String(), "converting whisper-large-v3-turbo") || !strings.Contains(log.String(), ": compiling") {
 		t.Errorf("the run's log here: %q", log.String())
 	}
 	if !p.Ready() || !p.Compiled() {
