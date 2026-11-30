@@ -8,6 +8,8 @@ Mac では Core AI を通して Neural Engine で動かすだけなので、macO
 
 AMD の NPU (Ryzen AI 300 以降) では、どのモデルも IRON の書き出し (`tools/amd`) で動きます。初回は、取得元になければ自分で書き出し (IRON の環境は [INSTALL_AMD.ja.md](INSTALL_AMD.ja.md) のとおり)、書き戻す取得元に置きます。書き起こし、読み上げ、効果音は NPU で、音楽は復号器が NPU、言語モデルが CPU です。`pitch` と `notes` は CPU で動きます。
 
+音声ファイルを読み書きするところ (スタイルの録音、`--continue`、`transcribe`、`pitch`、`notes`、`generate` と `tts` の `-o` は拡張子で) は、次の形式を扱えます。WAV、MP3 (`.mp3`)、FLAC (`.flac`)、読むだけの Ogg Vorbis は Go で読み書きし、ブラウザやスマートフォンの録音である Ogg (`.ogg`、`.opus`) や WebM (`.webm`) の Opus と ADTS (`.aac`) や M4A (`.m4a`) の AAC は、その機械のコーデックを使います (macOS は AudioToolbox、Windows は Media Foundation、Linux は libopus と libavcodec か libfdk-aac。無い機械では、何を入れればよいかを言って止まります)。`-o -` は WAV を標準出力に書きます。音楽と効果音は、WAV ならできたそばから書き、ほかの形式は最後にまとめて符号化します。
+
 ## 音楽 (Magenta RealTime 2)
 
 `go run ./cmd/hwnpu-audio generate "disco funk"` は Magenta RealTime 2 small で、文で指定した曲調の 48 kHz ステレオの音楽を作り、そのままスピーカーで鳴らします (`-o out.wav` でファイルに)。M1 で実時間の約 1.4 倍の速さです。重みは CC-BY 4.0 なので、使うときは「Magenta RealTime 2 by Google DeepMind」と表示してください。

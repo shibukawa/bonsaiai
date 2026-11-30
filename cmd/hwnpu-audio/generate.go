@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/shibukawa/hwnpu/internal/audiofile"
 	"math"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -67,7 +69,7 @@ func spinner(lw interface{ Write([]byte) (int, error) }, label string) func(resu
 	}
 }
 
-// parseStyles reads the STYLE arguments: texts or WAV files, each with an optional weight after
+// parseStyles reads the STYLE arguments: texts or audio files, each with an optional weight after
 // @; names says each for the log.
 func parseStyles(args []string) (styles []sound.Style, names []string, err error) {
 	for _, a := range args {
@@ -80,13 +82,13 @@ func parseStyles(args []string) (styles []sound.Style, names []string, err error
 				text, weight = a[:i], w
 			}
 		}
-		if strings.HasSuffix(strings.ToLower(text), ".wav") {
+		if audioPath(text) {
 			if _, err := os.Stat(text); err == nil {
 				raw, err := os.ReadFile(text)
 				if err != nil {
 					return nil, nil, err
 				}
-				clip, err := sound.DecodeWAV(raw)
+				clip, err := decodeClip(raw)
 				if err != nil {
 					return nil, nil, fmt.Errorf("%s: %w", text, err)
 				}
@@ -99,6 +101,25 @@ func parseStyles(args []string) (styles []sound.Style, names []string, err error
 		names = append(names, strconv.Quote(text))
 	}
 	return styles, names, nil
+}
+
+// audioPath reports whether a STYLE argument names an audio file by its extension (else it is a
+// text, even when a file of that name is there).
+func audioPath(p string) bool {
+	switch strings.ToLower(filepath.Ext(p)) {
+	case ".wav", ".mp3", ".flac", ".ogg", ".oga", ".opus", ".aac", ".m4a", ".mp4", ".webm", ".weba", ".mka":
+		return true
+	}
+	return false
+}
+
+// decodeClip reads an audio file of any format audiofile reads as a clip of its channels.
+func decodeClip(raw []byte) (sound.Clip, error) {
+	a, err := audiofile.Decode(raw)
+	if err != nil {
+		return sound.Clip{}, err
+	}
+	return sound.Clip{Channels: audiofile.Channels(a), Rate: a.Rate}, nil
 }
 
 // musicUse is the music model --model names, as the flags make it: a model of its own for
@@ -182,7 +203,7 @@ func (c *GenerateCmd) runMusic(ctx context.Context, st ai.Store) error {
 		if err != nil {
 			return err
 		}
-		if o.Continue, err = sound.DecodeWAV(raw); err != nil {
+		if o.Continue, err = decodeClip(raw); err != nil {
 			return fmt.Errorf("%s: %w", c.Continue, err)
 		}
 	}
