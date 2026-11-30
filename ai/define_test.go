@@ -6,6 +6,7 @@ import (
 	"github.com/shibukawa/hwnpu/internal/catalog"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/shibukawa/hwnpu/internal/airole"
@@ -80,7 +81,12 @@ func TestDefinitionPreparedApart(t *testing.T) {
 	if len(seen) != 2 {
 		t.Fatalf("prepared %d models, want the base and the definition apart", len(seen))
 	}
-	m, b := seen[1].Model, seen[1].Base
+	// the two are built in the order their downloads end, whichever that is
+	i := slices.IndexFunc(seen, func(e airole.PrepareEnv) bool { return e.Model.Name == d.ID() })
+	if i < 0 {
+		t.Fatalf("the definition %s was not prepared (%s, %s)", d.ID(), seen[0].Model.Name, seen[1].Model.Name)
+	}
+	m, b := seen[i].Model, seen[i].Base
 	if m.Name != d.ID() || b.Name != "whisper-large-v3-turbo" || m.Repo != b.Repo || m.Family != "" || b.Family == "" {
 		t.Errorf("the definition %s (family %q) of %s (family %q)", m.Name, m.Family, b.Name, b.Family)
 	}
