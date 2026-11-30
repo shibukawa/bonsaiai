@@ -131,3 +131,24 @@ func TestLoadingPart(t *testing.T) {
 	}
 	LoadingPart(100)(true) // no bar going on: nothing to count
 }
+
+// TestSeedLoadSamples: the compiles of processes before give the first load its estimate, and
+// this process's own are preferred when as near in size.
+func TestSeedLoadSamples(t *testing.T) {
+	loads.Lock()
+	saved := loads.samples
+	loads.samples = nil
+	loads.Unlock()
+	t.Cleanup(func() { loads.Lock(); loads.samples = saved; loads.Unlock() })
+	if estimate(100<<20) != 0 {
+		t.Fatal("an estimate with no compile known")
+	}
+	SeedLoadSamples([]LoadSample{{Bytes: 100 << 20, Seconds: 60}, {Bytes: 0, Seconds: 5}})
+	if got := estimate(200 << 20); got != 2*time.Minute {
+		t.Errorf("estimate %v, want 2m", got)
+	}
+	observe(100<<20, 30*time.Second)
+	if got := estimate(100 << 20); got != 30*time.Second {
+		t.Errorf("this process's own is not preferred: %v", got)
+	}
+}
