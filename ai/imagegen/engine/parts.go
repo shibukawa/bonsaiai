@@ -34,7 +34,7 @@ func exportParts(ctx context.Context, out string) []airole.Part {
 	name := filepath.Base(out)
 	var parts []airole.Part
 	for _, prog := range p.Programs() {
-		pt := airole.Part{Name: prog.Name, Of: name, Bytes: prog.Bytes, Here: p.Here, Compile: prog.Name != ""}
+		pt := airole.Part{Name: prog.Name, Of: name, Bytes: prog.Bytes, Here: p.Here, Functions: len(prog.Functions), Compile: prog.Name != ""}
 		if prog.Name == "" {
 			pt.Name = "other files"
 		}

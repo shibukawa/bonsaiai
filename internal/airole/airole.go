@@ -120,6 +120,9 @@ type Part struct {
 	// Bytes is its size, 0 when not known; Here says it is on this machine (nothing downloaded).
 	Bytes int64
 	Here  bool
+	// Functions is how many functions the program has (its sizes), each compiled at its first
+	// load; 0 or 1 for one.
+	Functions int
 	// Compile: the first load compiles it for the NPU. Built: it is converted here (no source has
 	// the export), not downloaded. Input: a file it is converted from (a checkpoint's), not run.
 	Compile, Built, Input bool

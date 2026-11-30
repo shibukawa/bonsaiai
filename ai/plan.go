@@ -125,6 +125,9 @@ type Part struct {
 	// Bytes is its size (0: not known); Here: on this machine already.
 	Bytes int64 `json:"bytes"`
 	Here  bool  `json:"here,omitempty"`
+	// Functions is how many functions the program has (its sizes), each compiled at its first
+	// load; 0 or 1 for one.
+	Functions int `json:"functions,omitempty"`
 	// Compile: the first load compiles it for the NPU. Built: converted here (no source has the
 	// export), not downloaded. Input: a file it is converted from, not run.
 	Compile bool `json:"compile,omitempty"`
@@ -283,7 +286,7 @@ func (p *Plan) planParts(ctx context.Context) {
 			it.Parts = make([]Part, len(parts))
 			var down int64
 			for k, pt := range parts {
-				it.Parts[k] = Part{Name: pt.Name, Of: pt.Of, Bytes: pt.Bytes, Here: pt.Here, Compile: pt.Compile, Built: pt.Built, Input: pt.Input}
+				it.Parts[k] = Part{Name: pt.Name, Of: pt.Of, Bytes: pt.Bytes, Here: pt.Here, Functions: pt.Functions, Compile: pt.Compile, Built: pt.Built, Input: pt.Input}
 				down += pt.Download()
 			}
 			if !it.Ready {
@@ -545,6 +548,10 @@ type Progress struct {
 	// bars.
 	Planned []Part         `json:"planned,omitempty"`
 	Parts   []PartProgress `json:"parts,omitempty"`
+	// Left is about how long compiling its programs takes still (StageQueued: all of them;
+	// StageCompile: those not loaded yet), by the compiles this machine made before of programs
+	// of their size; 0 when not known.
+	Left time.Duration `json:"left,omitempty"`
 }
 
 // PartProgress is how a part of a use goes in a stage (Progress.Parts): the bar of its download
@@ -667,6 +674,10 @@ func (p *Plan) Run(ctx context.Context, fn func(Progress)) (err error) {
 		return p.runRemote(ctx, fn, log)
 	}
 	compile := !p.NoCompile && p.npu.Target != ""
+	if compile {
+		// the compiles of before for the estimates, and this run's kept for the next
+		seedCompileTimes()
+	}
 	// a machine that writes back to no source takes what the sources hold and converts nothing,
 	// nor downloads a checkpoint: what they lack is an error that names it (a builder, a source
 	// written back to, converts it and puts it there for the others: store.Builder)
@@ -902,7 +913,38 @@ func (r *itemReport) progress() Progress {
 	pr := r.base
 	pr.Stage, pr.Since, pr.Fraction = r.stage, r.since, -1
 	for _, pp := range r.parts {
-		pr.Parts = append(pr.Parts, *pp)
+		p := *pp
+		if p.Active && !p.Download {
+			// a program compiling: its share by this machine's compiles of before, its
+			// functions counted (the console's bar goes by the bytes alone)
+			for _, pt := range r.planned {
+				if pt.Name != p.Name || !pt.Compile {
+					continue
+				}
+				if est := compileEstimate(pt); est > 0 {
+					gone := time.Since(p.Since)
+					p.Fraction = pseudo(gone.Seconds() / est.Seconds())
+					p.Detail = "~" + console.Duration(max(est-gone, 0)) + " left (estimated)"
+					if pt.Functions > 1 {
+						p.Detail = fmt.Sprintf("%d functions, %s", pt.Functions, p.Detail)
+					}
+				}
+			}
+		}
+		pr.Parts = append(pr.Parts, p)
+	}
+	if r.stage == StageCompile && len(r.planned) > 0 {
+		loaded, since := map[string]bool{}, map[string]time.Time{}
+		for _, pp := range r.parts {
+			switch {
+			case pp.Download:
+			case pp.Ended > 0 && !pp.Active:
+				loaded[pp.Name] = true
+			case pp.Active:
+				since[pp.Name] = pp.Since
+			}
+		}
+		pr.Left = compileLeft(r.planned, loaded, since)
 	}
 	var last *itemBar
 	if n := len(r.bars); n > 0 {
@@ -911,6 +953,7 @@ func (r *itemReport) progress() Progress {
 	switch r.stage {
 	case StageQueued:
 		pr.TotalBytes, pr.Planned = r.expect, r.planned
+		pr.Left = compileLeft(r.planned, nil, nil)
 		return pr
 	case StageDownloaded:
 		pr.Bytes, pr.TotalBytes = r.finished, r.finished
@@ -1088,6 +1131,11 @@ func (b *itemBar) Update(frac float64, detail string) {
 func (b *itemBar) Done(result string) {
 	r := b.log.r
 	r.mu.Lock()
+	var name string
+	var since time.Time
+	if b.part != nil {
+		name, since = b.part.Name, b.part.Since
+	}
 	for i, x := range r.bars {
 		if x == b {
 			r.bars = append(r.bars[:i], r.bars[i+1:]...)
@@ -1106,6 +1154,14 @@ func (b *itemBar) Done(result string) {
 	}
 	pr := r.progress()
 	r.mu.Unlock()
+	if b.load && name != "" {
+		// a compile's time, kept at once, as the program's (its bytes and functions) when planned
+		for _, pt := range r.planned {
+			if pt.Compile && pt.Name == name {
+				noteCompile(pt, time.Since(since))
+			}
+		}
+	}
 	r.emit(pr) // the part's end, at once
 	fmt.Fprintf(b.log, "%s %s\n", b.label, result)
 }
@@ -1145,6 +1201,7 @@ type display struct {
 	rateAt   time.Time // when bytes were first downloaded, and the bytes then
 	rateFrom int64
 	planned  [][]Part         // each row's parts (Progress.Planned)
+	left     []time.Duration  // each row's compile still to go, as last told (Progress.Left)
 	compiled []map[string]int // each row's programs loaded, by name: the loads of each
 }
 
@@ -1180,6 +1237,10 @@ func (d *display) stage(pr Progress) {
 			d.planned = append(d.planned, make([][]Part, pr.Items-len(d.planned))...)
 		}
 		d.planned[i] = pr.Planned
+		if len(d.left) < pr.Items {
+			d.left = append(d.left, make([]time.Duration, pr.Items-len(d.left))...)
+		}
+		d.left[i] = pr.Left
 		if pr.Stage == StageQueued && slices.Contains(d.labels, "") {
 			return // the rows are drawn once all are told
 		}
@@ -1187,9 +1248,14 @@ func (d *display) stage(pr Progress) {
 		d.started, d.ended = make([]time.Time, len(d.labels)), make([]bool, len(d.labels))
 		d.compiled = make([]map[string]int, len(d.labels))
 		d.planned = append(d.planned, make([][]Part, len(d.labels)-len(d.planned))...)
+		d.left = append(d.left, make([]time.Duration, len(d.labels)-len(d.left))...)
 		for k := range d.labels {
 			// what each will take, on its row while it waits
-			d.board.Set(k, console.PhaseWaiting, -1, partsSummary(d.planned[k]))
+			summary := partsSummary(d.planned[k])
+			if d.left[k] > 0 {
+				summary += ", ~" + console.Duration(d.left[k]) + " to compile"
+			}
+			d.board.Set(k, console.PhaseWaiting, -1, strings.TrimPrefix(summary, ", "))
 		}
 	}
 	if i >= len(d.ended) || d.ended[i] {
@@ -1212,6 +1278,12 @@ func (d *display) stage(pr Progress) {
 		d.total[i] = d.bytes[i] // downloaded: what was to download was this (Item.Download is the most)
 	}
 	defer d.footer()
+	switch pr.Stage {
+	case StageCompile:
+		d.left[i] = pr.Left
+	case StageDone:
+		d.left[i] = 0
+	}
 	d.parts(i, pr)
 	switch pr.Stage {
 	case StageDownload:
@@ -1229,6 +1301,9 @@ func (d *display) stage(pr Progress) {
 		if n := compileParts(d.planned[i]); n > 0 {
 			// how far of all its programs; what goes on is in its parts' lines
 			detail = fmt.Sprintf("%d/%d programs", d.done(i), n)
+			if pr.Left > 0 {
+				detail += "  ~" + console.Duration(pr.Left) + " left (estimated)"
+			}
 		}
 		d.board.Set(i, console.PhaseCompile, pr.Fraction, detail)
 	case StageDone:
@@ -1365,6 +1440,16 @@ func (d *display) footer() {
 	}
 	if programs > 0 {
 		line += fmt.Sprintf("  programs %d/%d", loaded, programs)
+		// the builds go one after another: their compiles' estimates add up
+		var left time.Duration
+		for k, l := range d.left {
+			if k < len(d.ended) && !d.ended[k] {
+				left += l
+			}
+		}
+		if left > 0 {
+			line += ", ~" + console.Duration(left) + " to compile"
+		}
 	}
 	var done, total int64
 	for i := range d.total {

@@ -57,6 +57,10 @@ func PlanExport(ctx context.Context, export string) ExportPlan {
 type ExportProgram struct {
 	Name  string
 	Bytes int64
+	// Functions are its functions (a size of a picture: s1024x1024, an edit's: s1024x1024_refh1),
+	// by their hwnpu-io-FUNCTION.json; none for a program of one. Its first load compiles each:
+	// FLUX.2 klein's dit_double_2 of 9 took half an hour on the M1, one of 1 seconds (2026-12-01).
+	Functions []string
 }
 
 // Programs are the programs of an entry's files, in the order of the files, the other files
@@ -76,6 +80,9 @@ func (p ExportPlan) Programs() []ExportProgram {
 				out = append(out, ExportProgram{Name: top})
 			}
 			out[i].Bytes += f.Size
+			if fn, ok := strings.CutPrefix(path.Base(f.Path), "hwnpu-io-"); ok && path.Dir(f.Path) == top {
+				out[i].Functions = append(out[i].Functions, strings.TrimSuffix(fn, ".json"))
+			}
 		default:
 			rest += f.Size
 		}
