@@ -105,9 +105,38 @@ type Item struct {
 	Disk int64 `json:"disk_bytes"`
 	// MemoryGB is what the model takes running, from the definitions (0: not known).
 	MemoryGB float64 `json:"memory_gb"`
+	// Parts are what preparing it downloads and compiles, part by part, as its role tells them
+	// before it starts (the programs of its export, the checkpoint's files); nil when the role
+	// does not tell. Download is then the bytes of those not here.
+	Parts []Part `json:"parts,omitempty"`
 
 	model catalog.Model
 	req   requirement
+}
+
+// Part is a part of what preparing a use downloads and compiles: a program of its export,
+// compiled at its first load, or a file of the checkpoint it is converted from.
+type Part struct {
+	// Name names it as the lines of its download and its load do; Of is what it is of (an
+	// export, a repository).
+	Name string `json:"name"`
+	Of   string `json:"of,omitempty"`
+	// Bytes is its size (0: not known); Here: on this machine already.
+	Bytes int64 `json:"bytes"`
+	Here  bool  `json:"here,omitempty"`
+	// Compile: the first load compiles it for the NPU. Built: converted here (no source has the
+	// export), not downloaded. Input: a file it is converted from, not run.
+	Compile bool `json:"compile,omitempty"`
+	Built   bool `json:"built,omitempty"`
+	Input   bool `json:"input,omitempty"`
+}
+
+// Download is the bytes of the part to download: none when it is here or built here.
+func (p Part) Download() int64 {
+	if p.Here || p.Built {
+		return 0
+	}
+	return p.Bytes
 }
 
 // License is what a model's terms ask an app to show or agree to (models.yaml's license).
@@ -221,7 +250,61 @@ func (a *App) plan(ctx context.Context, reqs []requirement) (*Plan, error) {
 		}
 		p.Items = append(p.Items, it)
 	}
+	p.planParts(ctx)
 	return p, nil
+}
+
+// partsTimeout is the most planParts waits for the sources (a NAS asleep, Hugging Face).
+const partsTimeout = 20 * time.Second
+
+// planParts asks the roles that tell them (airole.Role.Parts) for the parts of the uses not
+// ready, all at once: each reads its export's entry here or in a source, or the sizes of its
+// checkpoint's files. A use's Download is then what of them is not here (the definitions' size
+// counted a model whose export was here, FLUX.2 klein's 7.8 GB of nothing, 2026-11-30).
+func (p *Plan) planParts(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, partsTimeout)
+	defer cancel()
+	var wg sync.WaitGroup
+	for i := range p.Items {
+		it := &p.Items[i]
+		if it.req.role == nil || it.req.role.Parts == nil || it.Ready && it.Compiled {
+			continue
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			env := airole.PrepareEnv{Ctx: aieng.Must().WithModel(prepareContext(ctx), it.model), Model: it.model,
+				Base: p.store.base(it.model), Dir: aieng.Must().ModelDir(it.model), NPU: p.npu}
+			parts, err := it.req.role.Parts(env)
+			if err != nil || len(parts) == 0 {
+				return // the definitions' size stays
+			}
+			it.Parts = make([]Part, len(parts))
+			var down int64
+			for k, pt := range parts {
+				it.Parts[k] = Part{Name: pt.Name, Of: pt.Of, Bytes: pt.Bytes, Here: pt.Here, Compile: pt.Compile, Built: pt.Built, Input: pt.Input}
+				down += pt.Download()
+			}
+			if !it.Ready {
+				it.Download = down
+			}
+		}()
+	}
+	wg.Wait()
+}
+
+// Downloaded reports whether what preparing the item downloads is here (its parts all are), so
+// that preparing it converts or registers what is here: false when its parts are not known.
+func (it Item) Downloaded() bool {
+	if len(it.Parts) == 0 {
+		return false
+	}
+	for _, pt := range it.Parts {
+		if pt.Download() > 0 {
+			return false
+		}
+	}
+	return true
 }
 
 // Target names the NPU the plan prepares for, as the shared layers name it: coreai, intel or

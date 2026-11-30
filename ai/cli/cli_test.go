@@ -91,10 +91,10 @@ func TestCommands(t *testing.T) {
 	if !strings.Contains(log.String(), "Not here yet:\n  whisper-large-v3-turbo  about 1.6 GB to download") || strings.Contains(log.String(), "[y/N]") {
 		t.Errorf("the sizes before the download:\n%s", log.String())
 	}
-	if !strings.Contains(log.String(), "transcribe (whisper-large-v3-turbo): downloading\n") || !strings.Contains(out.String(), "ready, not compiled") {
+	if !strings.Contains(log.String(), "transcribe (whisper-large-v3-turbo): downloading\n") || !strings.Contains(out.String(), "prepared, not compiled") {
 		t.Errorf("download wrote:\n%s\n%s", log.String(), out.String())
 	}
-	if s := list(); !strings.Contains(s, "ready, not compiled") || !strings.Contains(s, "All here;") {
+	if s := list(); !strings.Contains(s, "prepared, not compiled") || !strings.Contains(s, "All here;") {
 		t.Errorf("the list after the download:\n%s", s)
 	}
 	if err := Prepare(ctx, app, PrepareOptions{Quiet: true, Out: io.Discard, Log: io.Discard}); err != nil {
@@ -153,5 +153,34 @@ func TestNetworkLines(t *testing.T) {
 	}
 	if got := network(nil); len(got) != 0 {
 		t.Errorf("no network gave %q", got)
+	}
+}
+
+// TestStateParts: the list tells a model whose parts are all here from one to download, and
+// counts the programs its first load compiles.
+func TestStateParts(t *testing.T) {
+	here := ai.Item{Parts: []ai.Part{{Name: "a.aimodel", Bytes: 10, Here: true, Compile: true}, {Name: "b.aimodel", Bytes: 20, Here: true, Compile: true}, {Name: "other files", Bytes: 5, Here: true}}}
+	if s := state(here, "coreai"); s != "downloaded, not prepared" {
+		t.Errorf("parts here: %q", s)
+	}
+	if c := compiles(here, "coreai"); c != "2 programs" {
+		t.Errorf("compiles %q", c)
+	}
+	away := ai.Item{Parts: []ai.Part{{Name: "a.aimodel", Bytes: 10, Compile: true}}}
+	if s := state(away, "coreai"); s != "missing" {
+		t.Errorf("a part to download: %q", s)
+	}
+	built := ai.Item{Parts: []ai.Part{{Name: "model.safetensors", Bytes: 10, Here: true, Input: true}}}
+	if s := state(built, "coreai"); s != "downloaded, not prepared" {
+		t.Errorf("the checkpoint here: %q", s)
+	}
+	if s := state(ai.Item{}, "coreai"); s != "missing" {
+		t.Errorf("no parts known: %q", s)
+	}
+	if s := state(ai.Item{Ready: true}, "coreai"); s != "prepared, not compiled" {
+		t.Errorf("prepared: %q", s)
+	}
+	if c := compiles(ai.Item{Ready: true, Compiled: true, Parts: here.Parts}, "coreai"); c != "-" {
+		t.Errorf("compiled: %q", c)
 	}
 }

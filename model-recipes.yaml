@@ -197,7 +197,9 @@ models:
       # the tokenizer as its binary file (tokenizer.tok), which the runtime maps (version 4; the
       # programs as version 3's, so its prebuilt programs are the same)
       finish: [{tokenizer: [text/tokenizer.json]}]
-      code: [internal/imagegen/flux2klein, internal/imagegen/flux2klein/mil, internal/imagegen/fluxvae, internal/imagegen/anima/mil, internal/imagegen/milpart]
+      # parts.go names the export for the parts a prepare plans, not converted: left out
+      # (2026-12-01)
+      code: [internal/imagegen/flux2klein, "!internal/imagegen/flux2klein/parts.go", internal/imagegen/flux2klein/mil, internal/imagegen/fluxvae, internal/imagegen/anima/mil, internal/imagegen/milpart]
       # a program: 3 of Qwen3's layers (0.3 GB at 8 bits), 2 double blocks (0.5 GB), 2 single
       # blocks (0.26 GB); the formats are models.yaml's npu.apple (a run reads them).
       # single_group 2: with 5 a program, coreai-build left the edit at 1024 x 1024 from three

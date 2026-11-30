@@ -187,7 +187,7 @@ k.FatalIfErrorf(k.Run())
 
 | コマンド | 中身 |
 |---|---|
-| `APP models` (`list`) | 使うモデルの一覧: 状態 (missing、ready, not compiled、compiled、bundled)、落とす量、メモリ、ライセンス、同時に動かす合計と機械のメモリ、アプリが構成で選んだ理由。`--json` |
+| `APP models` (`list`) | 使うモデルの一覧: 状態 (missing、downloaded, not prepared、prepared, not compiled、compiled、bundled)、落とす量、コンパイルするプログラムの数、メモリ、ライセンス、同時に動かす合計と機械のメモリ、アプリが構成で選んだ理由。`--json` |
 | `APP models download` | 足りないものを落として変換する。読み込まない (NPU は要らない)。この後はネットワークなしで起動できる |
 | `APP models prepare` (`compile`) | download のあと、各モデルを 1 回読み込んで NPU 向けにコンパイルする |
 | `APP status` | `hwnpu status` と同じ (デバイス、ドライバ、負荷、電力、使っているプロセス、キャッシュ)。`-w`、`--json`、`--wake` |

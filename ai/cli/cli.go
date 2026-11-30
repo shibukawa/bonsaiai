@@ -83,9 +83,13 @@ func List(ctx context.Context, app *ai.App, o ListOptions) error {
 	return nil
 }
 
-// state is how the list says where an item stands.
+// state is how the list says where an item stands: not here, its files here but not prepared
+// (its parts all here: preparing registers or converts them, downloading nothing), prepared and
+// not compiled (its first load compiles it), or ready.
 func state(it ai.Item, target string) string {
 	switch {
+	case !it.Ready && it.Downloaded():
+		return "downloaded, not prepared"
 	case !it.Ready:
 		return "missing"
 	case it.Bundle != "":
@@ -95,7 +99,28 @@ func state(it ai.Item, target string) string {
 	case target == "":
 		return "ready"
 	}
-	return "ready, not compiled"
+	return "prepared, not compiled"
+}
+
+// compiles is what the first load of an item compiles, as the list says it: its programs, "-"
+// when it is compiled, runs on no NPU here or its parts are not known.
+func compiles(it ai.Item, target string) string {
+	if it.Compiled || target == "" {
+		return "-"
+	}
+	n := 0
+	for _, pt := range it.Parts {
+		if pt.Compile {
+			n++
+		}
+	}
+	switch n {
+	case 0:
+		return "-"
+	case 1:
+		return "1 program"
+	}
+	return fmt.Sprintf("%d programs", n)
 }
 
 func size(n int64) string {
@@ -126,7 +151,7 @@ func WritePlan(w io.Writer, app *ai.App, p *ai.Plan) {
 		licenses[l.Model] = l
 	}
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "USE\tROLE\tMODEL\tSTATE\tDOWNLOAD\tMEMORY\tLICENSE")
+	fmt.Fprintln(tw, "USE\tROLE\tMODEL\tSTATE\tDOWNLOAD\tCOMPILE\tMEMORY\tLICENSE")
 	for _, it := range p.Items {
 		l := licenses[it.Model]
 		lic := l.ID
@@ -136,7 +161,7 @@ func WritePlan(w io.Writer, app *ai.App, p *ai.Plan) {
 		if l.Accept && !l.Accepted {
 			lic += ", to accept"
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", it.Use, it.Role, it.Model, state(it, target), size(it.Download), gb(it.MemoryGB), lic)
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", it.Use, it.Role, it.Model, state(it, target), size(it.Download), compiles(it, target), gb(it.MemoryGB), lic)
 	}
 	tw.Flush()
 	fmt.Fprintln(w)

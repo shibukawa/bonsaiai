@@ -799,7 +799,7 @@ func (c *RunCmd) Run(ctx context.Context, app *ai.App) error { ... }
 
 | コマンド | 関数 | 中身 |
 |---|---|---|
-| `APP models` | `cli.List` | 使うモデルの一覧: 状態 (missing、ready, not compiled、compiled、bundled)、落とす量、メモリ、ライセンス、同時に動かす合計とこの機械でモデルに使える量、アプリが構成で選んだ理由、ネットワーク。`--json` |
+| `APP models` | `cli.List` | 使うモデルの一覧: 状態 (missing、downloaded, not prepared、prepared, not compiled、compiled、bundled)、落とす量、コンパイルするプログラムの数、メモリ、ライセンス、同時に動かす合計とこの機械でモデルに使える量、アプリが構成で選んだ理由、ネットワーク。`--json` |
 | `APP models download` | `cli.Download` | ダウンロードと変換。NPU は要りません。`--accept-license`、`-q` |
 | `APP models prepare` (`compile`) | `cli.Prepare` | download のあと、各モデルを 1 回読み込んでコンパイル |
 | `APP status` | `cli.Status` | `hwnpu status` と同じ: デバイス、ドライバ、負荷、電力、使っているプロセスと NPU のメモリ、キャッシュ。`-w 2s`、`--json`、`--wake` |

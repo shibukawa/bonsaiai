@@ -37,7 +37,7 @@ func init() {
 	for name, edit := range map[string]bool{"image": false, "image-edit": true} {
 		r := bridge.Roles[name]
 		r.Usable = currentExport
-		r.Prepare = prepare(edit)
+		r.Prepare, r.Parts = prepare(edit), parts(edit)
 		r.Load = load(name)
 	}
 	bridge.ExportFamily = exportFamily
