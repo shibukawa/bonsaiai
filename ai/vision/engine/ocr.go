@@ -24,7 +24,7 @@ import (
 
 func init() {
 	r := bridge.Roles["ocr"]
-	r.Prepare = prepareOCR
+	r.Prepare, r.Parts = prepareOCR, partsOCR
 	r.Load = loadOCR
 }
 
@@ -56,6 +56,22 @@ func prepareOCR(e airole.PrepareEnv) (f airole.Files, err error) {
 	ort, builtin := imagedev.CPURoute(e.Ctx, m, imagedev.DeviceFlag(m), interpreter(m), threads(m), quiet)
 	if !ort && !interpreter(m) && !builtin && e.NPU.Format == "" {
 		return f, errors.New("this machine's NPU runs neither Core AI programs nor OpenVINO IR (--device cpu runs PP-OCR on the CPU)")
+	}
+	if !ort && !builtin && !interpreter(m) {
+		// the NPU: every size's programs now (the detector's and the recognizer's), taken from
+		// the sources or converted on a builder, not at the first picture: a run of a prepared
+		// model reaches no source
+		s.Backend = e.NPU.Format
+		r, err := ocr.Open(e.Ctx, nil, s)
+		if err != nil {
+			return f, err
+		}
+		defer r.Close()
+		if err := r.PreparePrograms(chat.WithModel(e.Ctx, m)); err != nil {
+			return f, err
+		}
+		f.Set("models", s.Dir)
+		return f, nil
 	}
 	if ort || builtin || interpreter(m) {
 		// the CPU: the Core ML packages with their settings' part files made before (hwnpu-dev

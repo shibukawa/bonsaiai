@@ -25,6 +25,8 @@ import (
 // exportFamily is the family of the export dir, "" for none.
 func exportFamily(dir string) string {
 	switch {
+	case ming.IsIronExport(dir):
+		return famMing
 	case flux3klein.IsExport(dir):
 		return famFlux3
 	case flux2klein.IsExport(dir):

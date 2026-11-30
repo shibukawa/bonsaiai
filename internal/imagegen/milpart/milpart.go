@@ -703,7 +703,9 @@ func FuseNearest2xConv3x3(wt []float32, cout, cin int) []float32 {
 
 // UpsampleConv2D is 2x nearest-neighbor upsampling followed by a pad-1 3x3 convolution (wt
 // (cout, cin, 3, 3), optional bias), fused at export time into a single ConvTranspose2d(k=4,
-// stride=2, pad=1).
+// stride=2, pad=1). No export uses it now: the VAEs' stages with it came out wrong on an M3's
+// Neural Engine though it is right alone (fluxvae's upFused and Anima's vaeUpFused keep the
+// calls; PR #384, 2026-11-28).
 func (g *Graph) UpsampleConv2D(x *mlpackage.Var, name string, wt, bias []float32, cout int) *mlpackage.Var {
 	cin, H, W := x.Shape[1], x.Shape[2], x.Shape[3]
 	if len(wt) != cout*cin*9 {

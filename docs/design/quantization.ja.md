@@ -175,6 +175,8 @@ codes:
 - Neural Engine で (`rotkl -ane -per-part 6`、M2、2B、128 トークン、CPU の fp16 と比べる): lut6 0.0537 → **0.0288**。lut8 は 0.0079 → 0.0091 (NE 自身の fp16 の誤差に隠れる)
 - **Apple の Qwen3.5 の lut6 の書き出し (2B) は既定で回す**: `chat.Prepare` は回せるモデルを、Core AI と Core ML で lut6 以下のときだけ回す (書き出しの名前に `-rot`)。AMD と Intel の書き出しは回さない。Qwen3.6 も回さない (専門家は CPU の MXFP4 で、量子化し直すことになる)。結果と MTP、表の扱いは [Qwen](llm-qwen.ja.md)
 
+- **q4nx の前の回転 (AMD)**: Ming-Image の Ling で試した (残差の流れにランダムな符号つきの Walsh–Hadamard、ノルムは行列に畳み込み、CPU で q4nx を模擬)。画像モデルの条件の誤差が増えた: 射影を全部 q4nx で 0.136 → 0.170、専門家だけで 0.079 → 0.096。q4nx は 32 ごとに尺度と最小値を持つので、外れ値のチャネルはそのグループに留まる。回転はノルムを畳み込んだ大きなチャネルを全グループに広げる。q4nx では採らない。
+
 ## 失敗の形
 
 - **行ごとの int8 は Neural Engine で大きな出力があふれる**: 整数の積を足してから最後に行の scale を掛けるらしく、途中が fp16 を超える。Qwen3-VL のテキストのエンコーダは attention sink で NaN (層 6 の `down_proj` の行 0 で 13120)、Chroma の T5 の `wo` と DiT は無限大、SANA 1.5 の int8 の DiT は崩れた。lut8 (表を fp16 に戻してから足す) は問題ない。大きなモデルは lut8 に

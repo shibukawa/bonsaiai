@@ -14,7 +14,7 @@ func testDit(w, h int) mil.Dit {
 
 // The patches are Ming's patchify_and_embed's: (row, column) of 2 x 2 patches, each (dy, dx,
 // channel); unpatchify is the inverse.
-func TestPatchify(t *testing.T) {
+func TestNEPatchify(t *testing.T) {
 	c := testDit(64, 32)
 	lat := make([]float32, 16*4*8)
 	for i := range lat {

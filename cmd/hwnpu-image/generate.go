@@ -82,7 +82,7 @@ func (c *GenerateCmd) Run(ctx context.Context) error {
 	st.Definitions = defs
 	app := ai.NewApp("hwnpu-image", use)
 	app.Store = st
-	if err := aicli.Ensure(ctx, app, aicli.PrepareOptions{AcceptLicenses: acceptLicenses, Log: os.Stderr}); err != nil {
+	if err := aicli.Ensure(ctx, app, aicli.PrepareOptions{AcceptLicenses: acceptLicenses, Yes: yes, Log: os.Stderr}); err != nil {
 		return err
 	}
 	t0 := time.Now()

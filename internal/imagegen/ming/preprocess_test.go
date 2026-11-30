@@ -10,7 +10,7 @@ import (
 	"github.com/shibukawa/hwnpu/internal/imagegen/ming/mil"
 )
 
-func readF32(t *testing.T, path string) []float32 {
+func readTestF32(t *testing.T, path string) []float32 {
 	b, err := os.ReadFile(path)
 	if err != nil {
 		t.Skip(err)
@@ -34,7 +34,7 @@ func TestPreprocessAgainstMing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := readF32(t, "/tmp/ming-edit512/pixel_values.f32")
+	want := readTestF32(t, "/tmp/ming-edit512/pixel_values.f32")
 	gh, gw := VisionGrid(1024, 1024)
 	v := mil.Vision{Patch: 14, Temporal: 2, Merge: 2, GH: gh, GW: gw}
 	got := VisionPixels(img, v)
@@ -56,7 +56,7 @@ func TestPreprocessAgainstMing(t *testing.T) {
 	if r > 0.02 {
 		t.Errorf("vision pixels differ: rel %.4f", r)
 	}
-	wantRef := readF32(t, "/tmp/ming-edit512/ref_pixels.f32")
+	wantRef := readTestF32(t, "/tmp/ming-edit512/ref_pixels.f32")
 	gotRef := RefPixels(img, 512, 512)
 	r, mx = rel(gotRef, wantRef)
 	t.Logf("reference pixels: rel %.5f, max %.4f", r, mx)

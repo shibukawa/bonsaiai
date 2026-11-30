@@ -34,6 +34,7 @@ import (
 	"github.com/shibukawa/hwnpu/ai/flow"
 	"github.com/shibukawa/hwnpu/internal/aiensure"
 	"github.com/shibukawa/hwnpu/internal/cache"
+	"github.com/shibukawa/hwnpu/internal/console"
 	"github.com/shibukawa/hwnpu/internal/npustatus"
 )
 
@@ -83,9 +84,13 @@ func List(ctx context.Context, app *ai.App, o ListOptions) error {
 	return nil
 }
 
-// state is how the list says where an item stands.
+// state is how the list says where an item stands: not here, its files here but not prepared
+// (its parts all here: preparing registers or converts them, downloading nothing), prepared and
+// not compiled (its first load compiles it), or ready.
 func state(it ai.Item, target string) string {
 	switch {
+	case !it.Ready && it.Downloaded():
+		return "downloaded, not prepared"
 	case !it.Ready:
 		return "missing"
 	case it.Bundle != "":
@@ -95,7 +100,25 @@ func state(it ai.Item, target string) string {
 	case target == "":
 		return "ready"
 	}
-	return "ready, not compiled"
+	return "prepared, not compiled"
+}
+
+// compiles is what the first load of an item compiles, as the list says it: its programs (those
+// not compiled here before) and about how long they take when this machine's compiles of before
+// tell ("40 programs, ~3h00m"); "-" when it is compiled, runs on no NPU here, its parts are not
+// known or all are compiled.
+func compiles(it ai.Item, target string) string {
+	if it.Compiled || target == "" {
+		return "-"
+	}
+	out := ai.ProgramsToCompile(it.Parts)
+	if out == "" {
+		return "-"
+	}
+	if left := it.CompileTime(); left > 0 {
+		out += ", ~" + console.Duration(left)
+	}
+	return out
 }
 
 func size(n int64) string {
@@ -126,7 +149,7 @@ func WritePlan(w io.Writer, app *ai.App, p *ai.Plan) {
 		licenses[l.Model] = l
 	}
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "USE\tROLE\tMODEL\tSTATE\tDOWNLOAD\tMEMORY\tLICENSE")
+	fmt.Fprintln(tw, "USE\tROLE\tMODEL\tSTATE\tDOWNLOAD\tCOMPILE\tMEMORY\tLICENSE")
 	for _, it := range p.Items {
 		l := licenses[it.Model]
 		lic := l.ID
@@ -136,7 +159,7 @@ func WritePlan(w io.Writer, app *ai.App, p *ai.Plan) {
 		if l.Accept && !l.Accepted {
 			lic += ", to accept"
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", it.Use, it.Role, it.Model, state(it, target), size(it.Download), gb(it.MemoryGB), lic)
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", it.Use, it.Role, it.Model, state(it, target), size(it.Download), compiles(it, target), gb(it.MemoryGB), lic)
 	}
 	tw.Flush()
 	fmt.Fprintln(w)
@@ -216,8 +239,19 @@ type PrepareOptions struct {
 	// downloaded (they are shown). Without it they are asked for when In is a terminal, and
 	// refused otherwise.
 	AcceptLicenses bool
+	// Yes goes on without asking. Without it, what the models that are not here take to
+	// download and on the disk is shown first (ai.Plan.Need), and a terminal is asked whether to
+	// go on (Confirm); off a terminal it is only shown.
+	Yes bool
+	// Confirm, when set, is called in place of the question with the plan when a model is not
+	// here, before anything is downloaded: an app's own way of asking (a dialog), with
+	// Plan.Need's sizes. Its error ends the run, and nothing is downloaded.
+	Confirm func(*ai.Plan) error
 	// Quiet leaves out the lines of the downloads and conversions: only the stages are written.
 	Quiet bool
+	// Models are models of the definitions to prepare in place of the app's uses (ai.ModelsApp:
+	// each for every role that runs it), as hwnpu models prepare MODEL... does.
+	Models []string
 	// Out is where the list is written at the end (nil: the standard output), Log where the
 	// progress is (nil: the standard error), In where a license's acceptance is read from (nil:
 	// the standard input).
@@ -249,6 +283,13 @@ func prepare(ctx context.Context, app *ai.App, c PrepareOptions, noCompile bool)
 		c.In = os.Stdin
 	}
 	out := c.Log
+	if len(c.Models) > 0 {
+		a, err := ai.ModelsApp(app, c.Models...)
+		if err != nil {
+			return err
+		}
+		app = a
+	}
 	p, err := app.Plan(ctx)
 	if err != nil {
 		return err
@@ -258,6 +299,9 @@ func prepare(ctx context.Context, app *ai.App, c PrepareOptions, noCompile bool)
 	p.NoCompile, p.Log, p.Brief = noCompile, c.Log, c.Quiet
 	if !noCompile && p.Target() == "" {
 		fmt.Fprintln(out, "no NPU that runs the models was found here: downloading and converting only")
+	}
+	if err := confirm(p, c, out); err != nil {
+		return err
 	}
 	if err := licenses(p, c, out); err != nil {
 		return err
@@ -270,11 +314,42 @@ func prepare(ctx context.Context, app *ai.App, c PrepareOptions, noCompile bool)
 }
 
 // Ensure makes the app's models that are not here ready for a command that runs them next: it
-// downloads and converts what is missing, as Download does, and writes nothing when everything
-// is here. It leaves the compiling to the command's first load (open the Runtime with
+// shows what they take and asks as Download does (o.Yes, o.Confirm), then downloads and converts
+// what is missing, and writes nothing when everything is here. It leaves the compiling to the command's first load (open the Runtime with
 // ai.CompileOnLoad), so that a model is loaded once, not once to compile it and once to run it.
 func Ensure(ctx context.Context, app *ai.App, o PrepareOptions) error {
-	return aiensure.Ensure(ctx, app, aiensure.Options{AcceptLicenses: o.AcceptLicenses, Quiet: o.Quiet, Log: o.Log, In: o.In})
+	return aiensure.Ensure(ctx, app, aiensure.Options{AcceptLicenses: o.AcceptLicenses, Yes: o.Yes, Before: o.Confirm, Quiet: o.Quiet, Log: o.Log, In: o.In})
+}
+
+// ErrDeclined is Download's and Prepare's error when the user answers no to the question of
+// Confirm: nothing was downloaded.
+var ErrDeclined = aiensure.ErrDeclined
+
+// Confirm shows what making the plan's models that are not here ready takes, each model's
+// download and disk and what they come to (ai.Plan.Need), on out, and asks whether to go on when
+// in is a terminal and o.Yes is false: ErrDeclined unless the answer is yes. Off a terminal it
+// only shows them; when every model is here it does nothing. Download and Prepare call it
+// before they download (or o.Confirm in its place); an app that runs Plan.Run itself calls it
+// first.
+func Confirm(p *ai.Plan, o PrepareOptions, out io.Writer) error {
+	if o.In == nil {
+		o.In = os.Stdin
+	}
+	if out == nil {
+		out = os.Stderr
+	}
+	return aiensure.Confirm(p, o.Yes, o.In, out)
+}
+
+// confirm is prepare's question: o.Confirm, else Confirm.
+func confirm(p *ai.Plan, o PrepareOptions, out io.Writer) error {
+	if o.Confirm == nil {
+		return Confirm(p, o, out)
+	}
+	if p.Ready() {
+		return nil
+	}
+	return o.Confirm(p)
 }
 
 // licenses shows the licenses of the models to download that ask to be accepted, and accepts
@@ -305,12 +380,19 @@ func Status(ctx context.Context, app *ai.App, o StatusOptions) error {
 // Usage is the help of the commands Run takes, for an app's own help.
 const Usage = `  models [--json]                          the models the app uses and its network: which are here,
                                            what they take to download and running, their licenses
-  models download [--accept-license] [-q]  download and convert what is not here (no NPU needed)
-  models prepare [--accept-license] [-q]   download, convert, and compile for this machine's NPU
+  models download [--accept-license] [-y] [-q] [MODEL...]
+                                           take what is not here from the sources (no NPU needed);
+                                           with MODELs, those models of the definitions
+  models prepare [--accept-license] [-y] [-q] [MODEL...]
+                                           download as above, and compile for this machine's NPU;
+                                           both show the sizes first and ask (-y: do not ask);
+                                           the app then runs without the network
+  models env [--json]                      the settings the models are prepared and run with
+                                           (hwnpud's), and what the shell sets that is not used
   status [--json] [-w EVERY] [--wake]      this machine's NPU: the device, how busy it is, what uses it`
 
 // Run runs the command the arguments name, for an app that parses its command line itself:
-// "models" (with "list", "download" or "prepare"; "compile" is prepare) and "status", with their
+// "models" (with "list", "download", "prepare" or "env"; "compile" is prepare) and "status", with their
 // flags (Usage). handled is false, and nothing is done, when the arguments begin with neither:
 // they are the app's own.
 func Run(ctx context.Context, app *ai.App, args []string) (handled bool, err error) {
@@ -336,24 +418,31 @@ func Run(ctx context.Context, app *ai.App, args []string) (handled bool, err err
 		var (
 			lo ListOptions
 			po PrepareOptions
+			eo EnvOptions
 		)
 		switch sub {
 		case "list":
 			fs.BoolVar(&lo.JSON, "json", false, "write the plan as JSON")
+		case "env":
+			fs.BoolVar(&eo.JSON, "json", false, "write the settings as JSON")
 		case "download", "prepare", "compile":
 			fs.BoolVar(&po.AcceptLicenses, "accept-license", false, "accept the licenses that ask to be accepted")
+			fs.BoolVar(&po.Yes, "y", false, "go on without asking after the sizes are shown")
 			fs.BoolVar(&po.Quiet, "q", false, "only the stages")
 		default:
-			return true, fmt.Errorf("%s models: no command %q (list, download, prepare)", app.Name, sub)
+			return true, fmt.Errorf("%s models: no command %q (list, download, prepare, env)", app.Name, sub)
 		}
 		if err := fs.Parse(rest); err != nil {
 			return true, err
 		}
+		po.Models = fs.Args()
 		switch sub {
 		case "list":
 			return true, List(ctx, app, lo)
 		case "download":
 			return true, Download(ctx, app, po)
+		case "env":
+			return true, Env(ctx, app, eo)
 		}
 		return true, Prepare(ctx, app, po)
 	}

@@ -52,7 +52,9 @@ func TestDefinitionPreparedApart(t *testing.T) {
 	role := f.role("transcribe", "", chat.KindTranscribe)
 	prepare := role.Prepare
 	role.Prepare = func(e airole.PrepareEnv) (airole.Files, error) {
-		seen = append(seen, e)
+		if !airole.Prefetch(e.Ctx) {
+			seen = append(seen, e)
+		}
 		return prepare(e)
 	}
 	ctx := context.Background()

@@ -215,3 +215,26 @@ func TestPlaceExpertsCore(t *testing.T) {
 		}
 	}
 }
+
+// TestSharedPlaces: with every layer's places one set of tables, an expert placed for one layer
+// leaves the place empty for the others, and the next layer's victim takes an empty place.
+func TestSharedPlaces(t *testing.T) {
+	p := testPool(3, 8, 4)
+	p.man = &ExpertsPool{SharedPlaces: true}
+	p.place(1, 6, 2) // layer 1's expert 6 into place 2
+	for l := range 3 {
+		pl := p.places[l]
+		if l == 1 {
+			if pl.at[2] != 6 || pl.of[6] != 2 || pl.of[2] != -1 {
+				t.Fatalf("layer 1: place 2 holds %d, expert 6 at %d, expert 2 at %d", pl.at[2], pl.of[6], pl.of[2])
+			}
+			continue
+		}
+		if pl.at[2] != -1 || pl.of[2] != -1 {
+			t.Fatalf("layer %d: place 2 still holds %d (expert 2 at %d)", l, pl.at[2], pl.of[2])
+		}
+	}
+	if i := p.victim(0, func(int) bool { return false }); i != 2 {
+		t.Fatalf("layer 0's victim %d, want the emptied place 2", i)
+	}
+}

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/shibukawa/hwnpu/internal/cache"
+	shared "github.com/shibukawa/hwnpu/internal/store"
 	"github.com/shibukawa/hwnpu/internal/syncx"
 )
 
@@ -76,22 +77,30 @@ type Sharer interface {
 	Put(ctx context.Context, export string)
 }
 
-type fetchOnlyKey struct{}
-
-// WithFetchOnly is ctx in which nothing is converted: what is neither here nor in the shared
-// layers is not made (MayConvert), while the files a conversion would read are still fetched
-// (hwnpu-dev models fetch, which brings a model here and to the sources written back to, to
-// try conversions on it after).
-func WithFetchOnly(ctx context.Context) context.Context {
-	return context.WithValue(ctx, fetchOnlyKey{}, true)
-}
+// WithFetchOnly is ctx in which nothing is converted (store.WithFetchOnly): what is neither here
+// nor in the shared layers is not made (MayConvert), while the files a conversion would read are
+// still fetched unless NoCheckpoint (hwnpu-dev models fetch, which brings a model here and to the
+// sources written back to, to try conversions on it after).
+func WithFetchOnly(ctx context.Context) context.Context { return shared.WithFetchOnly(ctx) }
 
 // FetchOnly reports whether ctx converts nothing (WithFetchOnly).
-func FetchOnly(ctx context.Context) bool { b, _ := ctx.Value(fetchOnlyKey{}).(bool); return b }
+func FetchOnly(ctx context.Context) bool { return shared.FetchOnly(ctx) }
+
+// WithNoCheckpoint is ctx in which no checkpoint is downloaded (store.WithNoCheckpoint;
+// hwnpu-dev models fetch --no-checkpoint, a prepare): what would be converted from one is listed
+// as not in the sources instead (NotFetchedError).
+func WithNoCheckpoint(ctx context.Context) context.Context { return shared.WithNoCheckpoint(ctx) }
+
+// NoCheckpoint reports whether ctx downloads no checkpoint (WithNoCheckpoint).
+func NoCheckpoint(ctx context.Context) bool { return shared.NoCheckpoint(ctx) }
 
 // NotFetchedError is what MayConvert returns in a ctx that converts nothing: What (a path or a
 // name) is neither here nor in the shared layers.
 type NotFetchedError struct{ What string }
+
+// NotFetched is what is not here (the ai package matches the error by it, without linking the
+// engine).
+func (e *NotFetchedError) NotFetched() string { return e.What }
 
 func (e *NotFetchedError) Error() string {
 	return filepath.Base(e.What) + " is neither here nor in the sources, and nothing is converted now (hwnpu-dev models package makes it)"
@@ -150,6 +159,7 @@ var SharedExports Sharer
 // FetchExport reports whether the export whose mark is done is whole: here, or made from the
 // shared layers (SharedExports), its mark then written.
 func FetchExport(ctx context.Context, export, done string) bool {
+	shared.ExportSeen(ctx, export)
 	if ExportDone(done) {
 		return true
 	}

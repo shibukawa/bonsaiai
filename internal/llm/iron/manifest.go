@@ -90,6 +90,10 @@ type ExpertsPool struct {
 	Experts int         `json:"experts"`
 	Places  int         `json:"places"`
 	Layers  []PoolLayer `json:"layers"`
+	// SharedPlaces: every layer's tables are the same buffers (tools/amd/iron_bailing.py's
+	// prompt-only text encoder, whose prompt runs a layer at a time): an expert copied into a
+	// place leaves that place empty for every other layer. The decode step is not run.
+	SharedPlaces bool `json:"shared_places,omitempty"`
 }
 
 // PoolLayer is a layer of ExpertsPool; one without experts (LFM2-MoE's first, dense ones) names

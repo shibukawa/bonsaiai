@@ -15,6 +15,8 @@ import (
 	"github.com/shibukawa/hwnpu/ai/vision/internal/bridge"
 	"github.com/shibukawa/hwnpu/internal/airole"
 	"github.com/shibukawa/hwnpu/internal/chat"
+	"github.com/shibukawa/hwnpu/internal/console"
+	"github.com/shibukawa/hwnpu/internal/llm/chain"
 	"github.com/shibukawa/hwnpu/internal/llm/iron"
 	"github.com/shibukawa/hwnpu/internal/vision/depth"
 	"github.com/shibukawa/hwnpu/internal/vision/moge"
@@ -22,7 +24,20 @@ import (
 
 func init() {
 	r := bridge.Roles["depth"]
-	r.Prepare = prepareDepth
+	r.Prepare, r.Parts = prepareDepth, partsDepth
+	r.FetchInputs = func(e airole.PrepareEnv) error {
+		// the checkpoint the sizes are converted from (depth.ConvertSizes, moge.PrepareSizes)
+		files := []string{"config.json", "model.safetensors"}
+		if e.Model.Family == "moge" {
+			files = []string{"model.pt"}
+		}
+		for _, name := range files {
+			if _, err := chat.Fetch(e.Ctx, e.Model.Repo, name, e.Log); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 	r.Load = loadDepth
 }
 
@@ -55,10 +70,15 @@ func prepareDepth(e airole.PrepareEnv) (f airole.Files, err error) {
 	default:
 		dir, err = depth.Prepare(e.Ctx, depth.Setup{Dir: chat.ModelsDir(), Repo: m.Repo, Name: e.Base.Name, Backend: e.NPU.Format, Log: e.Log})
 	}
-	if err == nil && m.Family != "moge" && !e.NPU.AMD() {
+	if err == nil && !e.NPU.AMD() {
 		// every aspect's programs now, not at the first picture of each: after "models
-		// prepare" a run needs no network nor conversion (Warm compiles them)
-		err = depth.ConvertSizes(e.Ctx, dir, e.Log)
+		// prepare" a run needs no network nor conversion (Warm compiles them); MoGe-2's too,
+		// whose run of a prepared model would else find its sizes in no source it may reach
+		if m.Family == "moge" {
+			err = moge.PrepareSizes(e.Ctx, dir, logf(e.Log))
+		} else {
+			err = depth.ConvertSizes(e.Ctx, dir, e.Log)
+		}
 	}
 	if err != nil {
 		return f, err
@@ -68,6 +88,7 @@ func prepareDepth(e airole.PrepareEnv) (f airole.Files, err error) {
 }
 
 func loadDepth(ctx context.Context, f airole.Files, e airole.LoadEnv) (io.Closer, error) {
+	ctx = chain.WithLoadBars(ctx, e.Log)
 	dir := f.Path("export")
 	dev, err := openDevice(ctx, e)
 	if err != nil {
@@ -219,6 +240,8 @@ func (d *depthEstimator) Warm(ctx context.Context) error {
 	if d.da == nil {
 		return nil
 	}
+	// a bar for each size's programs, which Warm loads (their first load compiles them)
+	ctx = chain.WithLoadBars(ctx, console.LogOf(ctx, nil))
 	return d.da.Warm(chat.WithModel(ctx, d.model))
 }
 

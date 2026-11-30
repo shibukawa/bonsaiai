@@ -27,13 +27,20 @@ import (
 	"github.com/shibukawa/hwnpu/internal/systemone"
 )
 
+// fetchWeights downloads the checkpoint a language model's programs are converted from
+// (airole.Role.FetchInputs).
+func fetchWeights(e airole.PrepareEnv) error {
+	_, err := chat.FetchWeights(e.Ctx, e.Model.Source(), e.Log)
+	return err
+}
+
 func init() {
 	for name, r := range bridge.Roles {
 		switch name {
 		case "chat", "translate":
-			r.Prepare = prepareEngine
+			r.Prepare, r.FetchInputs = prepareEngine, fetchWeights
 		case "embed":
-			r.Prepare = prepareEmbed
+			r.Prepare, r.FetchInputs = prepareEmbed, fetchWeights
 		case "decide":
 			r.Prepare = prepareDecide
 		}
@@ -77,6 +84,22 @@ func (c *chatter) OnNPU() bool        { return c.e.OnNPU() }
 func (c *chatter) Device() string     { return c.e.DeviceName() }
 
 func (c *chatter) Reply(ctx context.Context, msgs []text.Message, o text.ChatOptions, fn func(text.Delta) bool) (text.Answer, error) {
+	if o.Raw {
+		prompt, err := rawPrompt(msgs, o)
+		if err != nil {
+			return text.Answer{}, err
+		}
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		a, err := generateRaw(ctx, c.e, prompt, request(o.Sampling, text.DefaultSampling, o.MaxTokens, o.Seed), o.Stop, fn)
+		if err == nil && o.Format != nil {
+			var t string
+			if t, err = o.Format.Check(a.Text); err == nil {
+				a.Text = t
+			}
+		}
+		return a, err
+	}
 	in, err := chatMessages(msgs)
 	if err != nil {
 		return text.Answer{}, err
@@ -109,6 +132,16 @@ func (c *chatter) Reply(ctx context.Context, msgs []text.Message, o text.ChatOpt
 }
 
 func (c *chatter) Count(ctx context.Context, msgs []text.Message, o text.ChatOptions) (int, error) {
+	if o.Raw {
+		prompt, err := rawPrompt(msgs, o)
+		if err != nil {
+			return 0, err
+		}
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		ids, err := c.e.Tokens(ctx, chat.Begin(c.e.Template)+prompt, nil)
+		return len(ids), err
+	}
 	in, err := chatMessages(msgs)
 	if err != nil {
 		return 0, err

@@ -71,7 +71,6 @@ func ExportName(name string, o ConvertOptions) string {
 // The export's parts (Convert): the derived Ling, the text encoder's programs, the image side's.
 const (
 	LingDir  = "ling"
-	TextDir  = "text"
 	ImageDir = "image"
 )
 

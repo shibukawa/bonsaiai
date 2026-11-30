@@ -183,13 +183,23 @@ models:
       args: ["{in}", "{out}", --size, "{sizes}"]
     apple:
       # 5: the attention's parts divided by their sum (export v7), so that the M3's prebuilt
-      # single blocks load at every size (docs/known-issues.md 12)
-      version: 5
-      prebuilt: true
+      # single blocks load at every size (docs/known-issues.md 12); 6: the weights the programs'
+      # functions share written once (export v8, PR #384), the VAE as version 5's; 7: the DiT's
+      # rotary tables inputs and its sizes' and edits' functions of one program one (export v9:
+      # 13 functions a group become 9, 10 the last, the first load's compile of the DiT shorter)
+      version: 7
+      # not prebuilt, on any chip (2026-11-29): on an M3 the h15g programs of export v8 drew
+      # bands every 112 rows at 512 x 512 and 768 x 1152 and one VAE stage (768 x 1024's vae_s9)
+      # stopped the Neural Engine until aned was restarted; M2's h14g VAE drew bands before. Every
+      # Mac compiles the programs at the first run (Anima-Turbo 16.5 min on an M3). The prebuild
+      # rules below stay for builds that name architectures (MODEL/coreai-ARCH)
+      prebuilt: false
       # the tokenizer as its binary file (tokenizer.tok), which the runtime maps (version 4; the
       # programs as version 3's, so its prebuilt programs are the same)
       finish: [{tokenizer: [text/tokenizer.json]}]
-      code: [internal/imagegen/flux2klein, internal/imagegen/flux2klein/mil, internal/imagegen/fluxvae, internal/imagegen/anima/mil, internal/imagegen/milpart]
+      # parts.go names the export for the parts a prepare plans, not converted: left out
+      # (2026-12-01)
+      code: [internal/imagegen/flux2klein, "!internal/imagegen/flux2klein/parts.go", internal/imagegen/flux2klein/mil, internal/imagegen/fluxvae, internal/imagegen/anima/mil, internal/imagegen/milpart]
       # a program: 3 of Qwen3's layers (0.3 GB at 8 bits), 2 double blocks (0.5 GB), 2 single
       # blocks (0.26 GB); the formats are models.yaml's npu.apple (a run reads them).
       # single_group 2: with 5 a program, coreai-build left the edit at 1024 x 1024 from three
@@ -495,8 +505,10 @@ models:
     apple:
       # 2: the mass program and the activations' layout (the chat models' Core AI version 2, above)
       # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
-      version: 3
-      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, internal/llm/paged, internal/chat/model.go, internal/llm/gptoss, internal/llm/experts, "!internal/llm/experts/host.go", "!internal/llm/experts/prefill.go", "!internal/llm/experts/placement.go", "!internal/llm/experts/debug.go"]
+      # 4: the norms scale each row by its largest value first (MaxAbsRMSNorm): the residual's rows
+      #    past 4e4 overflowed fp16 when squared, and the model missed harmony's <|channel|>
+      version: 4
+      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, internal/llm/paged, internal/chat/model.go, internal/llm/gptoss, internal/llm/experts, "!internal/llm/experts/host.go", "!internal/llm/experts/prefill.go", "!internal/llm/experts/placement.go", "!internal/llm/experts/debug.go", "!internal/llm/experts/pack.go", "!internal/llm/experts/prefetch.go"]
     amd:
       # 3: tokenizer_config.json removed (the binary tokenizer holds what hwnpu reads of it)
       version: 3
@@ -515,7 +527,7 @@ models:
       # chunks (q128), which the M3 finishes from h15g programs (docs/known-issues.md 12)
       # 4: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
       version: 4
-      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, internal/llm/paged, internal/chat/model.go, internal/llm/qwen35, internal/llm/experts, "!internal/llm/experts/host.go", "!internal/llm/experts/prefill.go", "!internal/llm/experts/placement.go", "!internal/llm/experts/debug.go", "!internal/llm/qwen35/replay.go"]
+      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, internal/llm/paged, internal/chat/model.go, internal/llm/qwen35, internal/llm/experts, "!internal/llm/experts/host.go", "!internal/llm/experts/prefill.go", "!internal/llm/experts/placement.go", "!internal/llm/experts/debug.go", "!internal/llm/experts/pack.go", "!internal/llm/experts/prefetch.go", "!internal/llm/qwen35/replay.go"]
     amd:
       # 3: tokenizer_config.json removed (the binary tokenizer holds what hwnpu reads of it)
       version: 3
@@ -638,7 +650,9 @@ models:
     apple:
       # 2: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
       version: 2
-      code: [internal/supertonic, internal/onnx]
+      # parts.go names the export for the parts a prepare plans, not converted: left out
+      # (2026-12-01)
+      code: [internal/supertonic, "!internal/supertonic/parts.go", internal/onnx]
     amd:
       version: 1
       # {in} the repository's onnx/; the sizes of supertonic.Sizes (T x L)
@@ -648,7 +662,9 @@ models:
     apple:
       # 2: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
       version: 2
-      code: [internal/music, internal/notes, internal/onnx]
+      # parts.go names the export for the parts a prepare plans, not converted: left out
+      # (2026-12-01)
+      code: [internal/music, "!internal/music/parts.go", internal/notes, internal/onnx]
       # the depth and temporal transformers in lut8, a lut's values by k-means over the weights' range (the other programs fp16)
       convert: {format: lut8, quant: kmeans-minmax}
       prebuild:
@@ -678,8 +694,15 @@ models:
       args: ["{in}", "{out}"]
   flux-3-image-klein:
     apple:
-      version: 2
-      prebuilt: true
+      # 3: the text's norms scaled by their abs and the weights the programs' functions share
+      # written once (export v2, PR #384), the VAE as version 2's
+      version: 3
+      # not prebuilt, on any chip (2026-11-29): on an M3 the h15g programs of export v8 drew
+      # bands every 112 rows at 512 x 512 and 768 x 1152 and one VAE stage (768 x 1024's vae_s9)
+      # stopped the Neural Engine until aned was restarted; M2's h14g VAE drew bands before. Every
+      # Mac compiles the programs at the first run (Anima-Turbo 16.5 min on an M3). The prebuild
+      # rules below stay for builds that name architectures (MODEL/coreai-ARCH)
+      prebuilt: false
       # the tokenizer as its binary file (tokenizer.tok), which the runtime maps
       finish: [{tokenizer: [text/tokenizer.json]}]
       code: [internal/imagegen/flux3klein, internal/imagegen/flux3klein/mil, internal/imagegen/flux2klein/mil, internal/imagegen/fluxvae, internal/imagegen/anima/mil, internal/imagegen/milpart]
@@ -707,23 +730,42 @@ models:
       script: iron_flux3klein.py
       args: ["{in}", "{out}", --size, "{sizes}"]
   Ming-Image-0.2-Design:
+    amd:
+      # 2: the blocks over a caption slot of 512 rows too (blocks_c512: prompts of up to 256 tokens)
+      # 3: edits: the VAE's encoder, the edit graphs and the vision tower of each ~1 MP size; the
+      # text encoder takes the reference's image tokens (its image router, RoPE rows from the host)
+      version: 3
+      # the text encoder's tokenizer as its binary file (tokenizer.tok), which the runtime maps
+      finish: [{tokenizer: [text/tokenizer.json]}]
+      script: iron_ming_dit.py
+      args: ["{in}", "{out}", --size, "{sizes}"]
     apple:
       # 2: the edits of models.yaml npu.apple (the vision tower, the VAE's encoder, the DiT's
       # edit functions; export v2, 2026-11-30)
       version: 2
       # the text encoder's experts run on the CPU from the derived checkpoint in the export
       # (internal/llm/experts' host); the derive, the programs and the host's weights are
-      # internal/imagegen/ming's
-      code: [internal/imagegen/ming, internal/imagegen/ming/mil, internal/imagegen/anima/mil, internal/imagegen/flux2klein/mil, internal/imagegen/milpart, internal/mxfp4, "!internal/imagegen/ming/pipeline.go", "!internal/imagegen/ming/encoder.go", "!internal/imagegen/ming/model.go", "!internal/imagegen/ming/timeembed.go", "!internal/imagegen/ming/preprocess.go"]
+      # internal/imagegen/ming's (not its AMD runtime: amd.go, ming.go, vision.go)
+      code: [internal/imagegen/ming, internal/imagegen/ming/mil, internal/imagegen/anima/mil, internal/imagegen/flux2klein/mil, internal/imagegen/milpart, internal/mxfp4, "!internal/imagegen/ming/pipeline.go", "!internal/imagegen/ming/encoder.go", "!internal/imagegen/ming/model.go", "!internal/imagegen/ming/timeembed.go", "!internal/imagegen/ming/preprocess.go", "!internal/imagegen/ming/amd.go", "!internal/imagegen/ming/ming.go", "!internal/imagegen/ming/vision.go"]
   Anima-Aesthetic: &anima-amd
     apple:
       # 3: the VAE's residual blocks' silu in the exp form (export v6): coreai-build places
-      # every stage on the Neural Engine, so that they can be prebuilt (below)
-      version: 3
-      prebuilt: true
+      # every stage on the Neural Engine, so that they can be prebuilt (below); 4: the text's
+      # norms scaled by their abs and the weights the programs' functions share written once
+      # (export v7, PR #384), the VAE's mid-block attention padded to whole query chunks (1360 x
+      # 752 and 752 x 1360 stopped an M3's Neural Engine without it)
+      version: 4
+      # not prebuilt, on any chip (2026-11-29): on an M3 the h15g programs of export v8 drew
+      # bands every 112 rows at 512 x 512 and 768 x 1152 and one VAE stage (768 x 1024's vae_s9)
+      # stopped the Neural Engine until aned was restarted; M2's h14g VAE drew bands before. Every
+      # Mac compiles the programs at the first run (Anima-Turbo 16.5 min on an M3). The prebuild
+      # rules below stay for builds that name architectures (MODEL/coreai-ARCH)
+      prebuilt: false
       # the tokenizer as its binary file (tokenizer.tok), which the runtime maps
       finish: [{tokenizer: [text/qwen_tokenizer.json, text/t5_tokenizer.json]}]
-      code: [internal/imagegen/anima, internal/imagegen/anima/mil, internal/imagegen/milpart]
+      # parts.go names the export for the parts a prepare plans, not converted: left out
+      # (2026-12-01)
+      code: [internal/imagegen/anima, "!internal/imagegen/anima/parts.go", internal/imagegen/anima/mil, internal/imagegen/milpart]
       # int8 both: the text's 1.0 GB at fp16 is over a program's limit, and the DiT is as fast at
       # int8 as at fp16 and nearer it than lut8; 4 DiT blocks a program; 512 queries an
       # attention scores at a time (M3: 25 % faster than 1024 at 1024 x 1024)
@@ -940,7 +982,7 @@ models:
       # 2: the mass program and the activations' layout (the chat models' Core AI version 2, above)
       # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
       version: 3
-      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, internal/llm/paged, internal/chat/model.go, internal/llm/lfm2moe, internal/llm/experts, "!internal/llm/experts/host.go", "!internal/llm/experts/prefill.go", "!internal/llm/experts/placement.go", "!internal/llm/experts/debug.go"]
+      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, internal/llm/paged, internal/chat/model.go, internal/llm/lfm2moe, internal/llm/experts, "!internal/llm/experts/host.go", "!internal/llm/experts/prefill.go", "!internal/llm/experts/placement.go", "!internal/llm/experts/debug.go", "!internal/llm/experts/pack.go", "!internal/llm/experts/prefetch.go"]
     amd:
       # 2: 16 of each layer's 32 experts in places under 16 GB (the variant of 16 is version 1's export)
       version: 2

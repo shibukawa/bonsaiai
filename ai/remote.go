@@ -102,6 +102,8 @@ type PlanSpec struct {
 	Target   string
 	Machine  int
 	Licenses []License
+	// Builder is whether hwnpud converts what the sources lack (store.Builder: its sources)
+	Builder bool `json:",omitempty"`
 }
 
 // RunSpec is how hwnpud runs a Plan (its fields of the same names); Live says that the client's
@@ -129,6 +131,7 @@ type GotSpec struct {
 func init() {
 	airpc.RegisterError("ai.ErrNotPrepared", ErrNotPrepared)
 	airpc.RegisterError("ai.ErrBundleTarget", ErrBundleTarget)
+	airpc.RegisterError("ai.ErrNotInSources", ErrNotInSources)
 	airpc.RegisterError("modelstore.ErrNoRoom", modelstore.ErrNoRoom)
 	airpc.RegisterErrorType[*LicenseError]("ai.LicenseError")
 	airpc.RegisterErrorType[*catalog.PolicyError]("catalog.PolicyError")
@@ -271,7 +274,7 @@ func (a *App) planRemote(ctx context.Context, c *daemon.Client) (*Plan, error) {
 		return nil, err
 	}
 	p := &Plan{Items: ps.Items, store: a.Store, npu: airole.NPU{Target: ps.Target}, machine: ps.Machine, turns: a.turns,
-		remote: a, client: c, licenses: ps.Licenses}
+		remote: a, client: c, licenses: ps.Licenses, builder: ps.Builder}
 	reqs := a.requirements()
 	for i := range p.Items {
 		it := &p.Items[i]
@@ -292,7 +295,10 @@ func (p *Plan) runRemote(ctx context.Context, fn func(Progress), log io.Writer) 
 	defer s.Close()
 	var logFn func([]byte)
 	if log != nil {
-		logFn = func(b []byte) { log.Write(b) }
+		// hwnpud draws its bars (a download's) frame by frame: they hold the line while they go on,
+		// so that the stage's bar here does not redraw it in turn (console.Relay)
+		lw := console.Relay(log)
+		logFn = func(b []byte) { lw.Write(b) }
 	}
 	items, err := airpc.Call1[[]Item](host, ctx, "Run", spec,
 		RunSpec{NoCompile: p.NoCompile, AcceptLicenses: p.AcceptLicenses, AllowOffNPU: p.AllowOffNPU, Live: log != nil && console.Live(log)}, logFn, fn)
@@ -300,7 +306,7 @@ func (p *Plan) runRemote(ctx context.Context, fn func(Progress), log io.Writer) 
 		it := &p.Items[i]
 		it.Ready, it.Compiled, it.Download, it.Bundle = items[i].Ready, items[i].Compiled, items[i].Download, items[i].Bundle
 	}
-	return err
+	return hwnpudSourcesHint(err, p.client)
 }
 
 // remoteRuntime is a Runtime whose models hwnpud holds: a session, its Host, and the target
@@ -331,7 +337,8 @@ func (a *App) openRemote(ctx context.Context, c *daemon.Client, opts []Option) (
 	o := OpenSpec{Compile: rt.o.compile, AllowOffNPU: rt.o.allowOffNPU, Settings: rt.o.settings}
 	var logFn func([]byte)
 	if w := rt.o.log; w != nil {
-		logFn = func(b []byte) { w.Write(b) }
+		lw := console.Relay(w) // hwnpud's bars hold the line while they go on (runRemote)
+		logFn = func(b []byte) { lw.Write(b) }
 		o.Live = console.Live(w)
 	}
 	// the log and the loading's are kept: hwnpud's models write their logs after their loads too

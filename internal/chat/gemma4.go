@@ -27,6 +27,8 @@ type gemma4 struct{}
 // turn, and the start of a tool response, which follows a tool call.
 func (gemma4) Stops() []string { return []string{"<turn|>", "<eos>", "<|tool_response>"} }
 
+func (gemma4) Begin() string { return "<bos>" }
+
 func (gemma4) Think() (open, close, end string) {
 	return "<|channel>", "<channel|>", thinkOver + "<channel|>"
 }

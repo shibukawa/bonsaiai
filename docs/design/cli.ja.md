@@ -53,7 +53,9 @@
   (`llm.WithFetchOnly`)。手元にも取得元にもないものは、変換を始めるところ (`llm.MayConvert`。`StartExport` /
   `StartProgram`、chat の `convert` と `convertShared`、表、`SharedExportOr`、画像の書き出し) で止めて一覧に出す。
   チェックポイントも持ってくる (取得元のロックが挙げるファイル。なければチャットのモデルの config、トークナイザ、
-  重み。`--no-checkpoint` で外す)。あとでそのモデルで変換を試せるように。
+  重み)。あとでそのモデルで変換を試せるように。`--no-checkpoint` はそれを外し、取得元にない変換が読むもの
+  (`llm.WithNoCheckpoint`: `chat.FetchWeights` は何も落とさず、書き出しを一覧に出す) と、実行が変換と並べて読む
+  チェックポイント (gpt-oss の CPU で動く experts。実行のときに落とす) も落とさない。
 - `hwnpu-dev sources` は取得元の保守: `list` (引数なしでもこれ。根と効いている取得元)、`ls`、`import` (手で作った
   フォルダ)、`update` (ロックを新しいコミットへ)、`verify`、`gc`。書き戻しが切れて残したものは `hwnpu cache clean`。
   前の名前の `hwnpu-dev cache` と `hwnpu-dev prebuild` は 2026-11-22 に外した。`flush` (どのコマンドもキューを待つ)、
@@ -152,8 +154,11 @@ Pi (pi.dev) のループを Go で書き、エンジンを `ai/text` の `Chatte
   を答えに呼び出しがなくなるまで繰り返す
 - 前の往復の思考は会話に残さない (`--keep-thinking` で残す。16K の文脈を食う)
 - 文脈の予算: 要求の前に `Count` を取り、`Context() - Reserve` (`-n`、既定 2048) を超えたら古い道具の結果から
-  先頭 1 行 + `[... N more lines omitted]` に畳み、最新 4 つは残す。要約の生成はしない。それでも収まらなければ
-  `ErrContext`
+  先頭 1 行 + `[... N more lines omitted]` + 課題と語を最も多く共有する 3 行まで (BM25、`line N: ...`、
+  `--fold-matches`) に畳み、最新 4 つは残す。要約の生成はしない。それでも収まらなければ `ErrContext`
+- 会話をまたぐメモ (既定で有効、`--no-notes`): `remember` と `forget`、新しいメモは system prompt に凍結して置き、残りは
+  課題ごとに BM25 で見つけて user メッセージに置く。`~/.config/hwnpu/memory` に作業ディレクトリごとに 1 組。`/session
+  [NAME]` で組の一覧と切り替え、`/memory [add TEXT|forget N]` でメモの表示と編集 ([agent-memory.ja.md](agent-memory.ja.md))
 - system prompt は 3 層: 固定の短い核、出した道具ごとの規則 (道具を減らせば規則も減る)、`AGENTS.md` (4000 文字まで)。
   課題ごとのものは system に置かない: エンジンは共通の先頭を読み直さないので、変わるものは user メッセージに置く。
   `--system FILE` で冒頭を差し替え、`--dump DIR` で同じ課題の prompt を比べる
@@ -179,6 +184,8 @@ Pi (pi.dev) のループを Go で書き、エンジンを `ai/text` の `Chatte
 | 同じ呼び出し (名前と引数) が 2 回なら実行せず促す。3 回目で `ErrLoop` | 修正の後に同じ呼び出しを繰り返した |
 | 20 語以上で前の答えと 70 % 以上同じ語なら最終の答えとし、呼び出しを捨てる (`similar`) | 要約の末尾に `echo "done"` を付け続けた |
 | 繰り返しか往復の上限 (`--steps`、30) では、道具なしの要求を 1 回出して短い要約を書かせる (`close`) | 要約なしで終わっていた |
+| ディレクトリの外のファイルを消す・動かす・書くコマンド (`rm`、`mv`、`cp` の宛先、`dd of=`、`tee`、`find -delete`、`>` と `>>`) は `--yes` でも実行しない (`outsideChange`)。サンドボックスがなければ変数のパスも | `--yes` で「Delete the tmp directory if it exists.」と頼むと、LFM3-1.7B は機械の `/tmp` を空にした (そこにあったユーザーのものすべて、2026-11-29) |
+| Landlock のある Linux: どのコマンドも閉じ込めて動かす (`startConfined`)。読むのと実行するのはどこでも、書くのはディレクトリ、専用の `TMPDIR` (`~/.cache/hwnpu-agent/tmp-*`、終われば消す)、Go のキャッシュ、`--writable` の下だけ。規則はゴルーチンに固定して解かない OS スレッドに掛けるので、スレッドはゴルーチンと一緒に終わる。エージェント自身のプロセスは閉じ込めない。`--unconfined` で両方を外す。macOS (sandbox-exec) と Windows はまだ | 見張りはスクリプトやプログラムの中身を見ない |
 | read していないファイルへの edit と write を断る (`Session.seen`。write したものは既知、`/reset` で忘れる) | little-coder から |
 | 思考は `--think-budget` (1024、0 で無制限) まで: エンジンが `</think>` を差し込む (`chat.ThinkLimit`) | 小さなモデルは数千トークン考える |
 | write、edit、bash の前に `Config.Allow`: 端末で y/N、`--yes` で省略、端末も `--yes` もなければ全部断る。`--allow "go *,ls*"`: `*` は任意の文字列、`&&`、`\|\|`、`;`、`\|`、改行で分けた各部分が合うこと | 安全のため |
@@ -233,8 +240,22 @@ Pi (pi.dev) のループを Go で書き、エンジンを `ai/text` の `Chatte
   する。見積もりが 1 秒未満か、何も覚えていなければスピナーだけ。進みは経過 ÷ 見積もりで、0.8 までは比例、その先は
   `1 - 0.04 / (x - 0.6)` (見積もりちょうどで 90 %、2 倍で 97 %)、99 % を超えない。`(estimated)` と出し、残り時間は
   出さない。分けたモデルは `console.LoadingPart(bytes)` で部分を知らせ、失敗した読み込み (`Bar.Failed`) は覚えない。
-  見積もりはプロセスの中だけ。大きさは `llm.ProgramBytes`、`llm.PartBytes`
-- hwnpu-chat の読み込みの行: `[1/2] Qwen3-0.6B 15s, 8 tokens per call, 1 part, all on the NPU`、続けて
+  見積もりはプロセスの中だけ (prepare は次のとおり記録を渡す)。大きさは `llm.ProgramBytes`、`llm.PartBytes`
+- `APP models prepare` (`ai.Plan.Run`、`console.Board`): モデルごとの行 (waiting、downloading、to build、converting、
+  compiling、ready) と、作業中のモデルの下に部品の行。進行中のダウンロードとプログラムのロードはそれぞれバー付き、
+  `✓ 17 loaded` と最後のもの、`· 22 to compile` と次の名前。待っているモデルは `40 programs, 3.4 GB to download, ~2h to
+  compile`。合計の行は ready の数、全体のダウンロード量と速さと残り時間、`programs 17/40` と全体のコンパイルの残り。
+  端末の高さに収め (`+N more`)、端末でないときは段階、ダウンロードの 1 割、プログラムのロードごとに 1 行。部品は
+  実行の前にロールから知る (`airole.Role.Parts`: export の `entry.json` を手元か sources から読んでプログラムごとに
+  まとめる、チェックポイントの大きさ) ので、一覧と数は最初から分かる。1 つの `.aimodel` は画像の大きさと編集ごとの
+  関数を持ち (`hwnpu-io-FUNCTION.json`)、最初のロードはそれぞれをコンパイルする。FLUX.2 klein の `dit_double_2` (9 関数)
+  は M1 で 35 分、1 関数のものは約 2 分で、大きさだけでは見誤る (2026-12-01)。そこで prepare はコンパイル (1 秒以上の
+  ロード: バイト数、関数の数、秒) を `cache/work/compile-times.json` にすぐ残し (コンパイル中に止めた prepare は返らない)、
+  プログラムを、残した中で大きさの近いコンパイルの 1 関数あたりの時間 × 大きさの比 × 関数の数と見込み、残り時間を
+  `(estimated)` で出す。正確な数より全体像を、という利用者の求めによる。ほかのコマンドの読み込みのバーはこれまで
+  どおり (大きさで、プロセスの中だけ、残り時間なし)
+- hwnpu-chat の読み込みの行: `[1/2] c40960-q8 (Qwen3-0.6B) 15s, 8 tokens per call, 1 part, all on the NPU` (先に
+  パッケージ。prepare の部品の名前と同じ)、続けて
   `loaded … in 34s, 2 programs, all on the NPU` と `ready after 35s: converting, loading and compiling 35s`
   (`console.Prepared`)。ファイル名は `HWNPU_PROFILE=1` のときだけ
 - hwnpu-image: 書き出しと読み込みは部品ごとの数えとスピナー、ステップのバー (1 ステップの時間と残り時間)、VAE の段の
@@ -343,8 +364,8 @@ Pi (pi.dev) のループを Go で書き、エンジンを `ai/text` の `Chatte
 - チャットのモデルを用途で選ぶ (`-use chat|embed`): 同じ用途のモデルは増えるので名前で選ぶ
 - 並列のダウンロード: 速さの配分が変わるとファイルごとの残り時間が狂う (4 GB と 1 GB を 100 MB/s で並列に落とすと
   80 秒と 20 秒と出るが、どちらも 50 秒で終わり、1 つずつと同じ)
-- 読み込みのバーの残り時間: 見積もりが当てにならない
-- 読み込みの見積もりをディスクに残す
+- ほかのコマンドの読み込みのバーの残り時間と、その見積もりをディスクに残すこと: 大きさだけの見積もりは当てにならない
+  (`models prepare` は関数の数で見積もり、コンパイルを残す。上のとおり)
 - issue に `gh` を使う: 利用者がブラウザで確かめて送る
 - エージェント: 既存の Go のエージェントのライブラリ (kfet/agent は Anthropic の型でプロバイダーなし、pigo と og は
   internal に閉じた CLI)。Pi の TypeScript の拡張の仕組み (`agent.Config` の関数、AGENTS.md、`--system`、`--tools` で

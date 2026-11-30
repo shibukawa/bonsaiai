@@ -181,6 +181,8 @@ func (lfm2Format) Parse(text string, thinking bool, tools []Tool, final bool) An
 
 func (lfm2Format) Stops() []string { return []string{"<|im_end|>", "<|endoftext|>"} }
 
+func (lfm2Format) Begin() string { return "<|startoftext|>" }
+
 func (lfm2Format) Think() (open, close, end string) { return "", "", "" }
 
 // parsePyCalls reads a Python list of calls, [f(a=1, b='x'), g()], each argument's value a

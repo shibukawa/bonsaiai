@@ -23,6 +23,7 @@ type Cmd struct {
 	Socket  string        `placeholder:"PATH" help:"The socket to serve on (default: hwnpud.sock in a new folder of the user's cache)."`
 	Idle    time.Duration `default:"10m" help:"How long the engine keeps its models without a request."`
 	Command []string      `arg:"" optional:"" passthrough:"" help:"A command to run with HWNPU_DAEMON_SOCKET set to the socket (after --); the hwnpud stops when it ends. Without one, it serves until interrupted and prints the variable to set."`
+	Offline bool          `help:"Check that the command runs without the network, as a prepared model does: hwnpud's source and its proxy are a recorder here (no source written back to, so a reader), every request it gets is listed when the command ends, and any is an error."`
 }
 
 // Run builds ./cmd/hwnpud of the module here, serves on the socket and runs the command.
@@ -50,8 +51,17 @@ func (c *Cmd) Run() error {
 	if sock == "" {
 		sock = filepath.Join(dir, "hwnpud.sock")
 	}
+	env := os.Environ()
+	var rec *recorder
+	if c.Offline {
+		if rec, err = startRecorder(); err != nil {
+			return err
+		}
+		defer rec.close()
+		env = rec.environ(env)
+	}
 	srv := exec.Command(bin, "serve", "--socket", sock, "--idle", c.Idle.String())
-	srv.Env = append(os.Environ(), daemon.SocketEnv+"="+sock)
+	srv.Env = append(env, daemon.SocketEnv+"="+sock)
 	srv.Stdout, srv.Stderr = os.Stderr, os.Stderr
 	if err := srv.Start(); err != nil {
 		return err
@@ -71,9 +81,20 @@ func (c *Cmd) Run() error {
 		return nil
 	}
 	cmd := exec.CommandContext(ctx, c.Command[0], c.Command[1:]...)
-	cmd.Env = append(os.Environ(), daemon.SocketEnv+"="+sock, daemon.ModeEnv+"=on")
+	cmd.Env = append(env, daemon.SocketEnv+"="+sock, daemon.ModeEnv+"=on")
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	return cmd.Run()
+	err = cmd.Run()
+	if rec != nil {
+		if got := rec.requests(); len(got) > 0 {
+			fmt.Fprintf(os.Stderr, "hwnpu-dev daemon --offline: %d requests to the network:\n", len(got))
+			for _, r := range got {
+				fmt.Fprintf(os.Stderr, "  %s\n", r)
+			}
+			return errors.Join(err, fmt.Errorf("hwnpu-dev daemon --offline: the command reached the network %d times", len(got)))
+		}
+		fmt.Fprintln(os.Stderr, "hwnpu-dev daemon --offline: no request to the network")
+	}
+	return err
 }
 
 // moduleRoot is the folder of the go.mod of hwnpu here (go env GOMOD).

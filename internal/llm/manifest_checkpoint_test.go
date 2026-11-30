@@ -14,7 +14,7 @@ func TestLocalCheckpoint(t *testing.T) {
 	root := t.TempDir()
 	cache.SetRoot(root)
 	t.Cleanup(func() { cache.SetRoot("") })
-	for _, rel := range []string{"original/openai/gpt-oss-20b/model.safetensors.index.json", "derived/Qwen/Qwen3.6-35B-A3B/model.safetensors.index.json"} {
+	for _, rel := range []string{"original/openai/gpt-oss-20b/model.safetensors.index.json", "derived/Qwen/Qwen3.6-35B-A3B/model.safetensors.index.json", "experts/openai/gpt-oss-20b/experts.safetensors"} {
 		local := filepath.Join(root, rel)
 		if err := os.MkdirAll(filepath.Dir(local), 0o755); err != nil {
 			t.Fatal(err)

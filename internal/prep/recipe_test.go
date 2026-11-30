@@ -7,6 +7,7 @@ import (
 	"github.com/shibukawa/hwnpu/internal/chat"
 	"github.com/shibukawa/hwnpu/internal/imagegen/flux2klein"
 	"github.com/shibukawa/hwnpu/internal/imagegen/flux3klein"
+	"github.com/shibukawa/hwnpu/internal/imagegen/ming"
 	"github.com/shibukawa/hwnpu/internal/music"
 	"github.com/shibukawa/hwnpu/internal/recipe"
 	"github.com/shibukawa/hwnpu/internal/sfx"
@@ -24,7 +25,7 @@ var amdScripts = map[chat.Kind][]string{
 	chat.KindSpeech:     {speech.AMDTool, supertonic.AMDTool},
 	chat.KindMusic:      {music.AMDTool},
 	chat.KindSFX:        {sfx.AMDTool},
-	chat.KindImage:      {flux2klein.AMDTool, flux3klein.AMDTool, "iron_anima.py"},
+	chat.KindImage:      {flux2klein.AMDTool, flux3klein.AMDTool, "iron_anima.py", ming.AMDTool},
 	chat.KindDetect:     {ironcnn.Tool},
 	chat.KindPose:       {ironcnn.Tool},
 	chat.KindSegment:    {segment.Tool},

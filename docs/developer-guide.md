@@ -211,7 +211,7 @@ err = plan.Run(ctx, func(p ai.Progress) {   // p.Stage: prepare, compile, done
 | Compile | Loads each model once. Compiling for Apple's Neural Engine takes from seconds to minutes on the first load (100 s for Gemma 4), and what it makes belongs to the machine | Needed |
 
 - A `plan.Run` that was cut off goes on from where it stopped when called again
-- `Progress.Message` is a line of the log of a download or a conversion. There are no byte counts yet ([D15](#10-design-questions))
+- `Progress.Message` is a line of the log of a download or a conversion. There are also the share and its detail (`Fraction`, `Detail`), the bytes downloaded of all (`Bytes`, `TotalBytes`), the parts planned (`Planned`) and how each goes (`Parts`), and the compile left (`Left`) ([D15](#10-design-questions))
 - `app.Prepare(ctx, fn)` is `Plan` and then `Run`
 - What was made also goes to the sources that are written back to (`?writeback=true`). `Run` waits for that before it returns
 
@@ -246,7 +246,7 @@ err = stt.Release(rt)               // unloads it and frees its memory; the next
 rt.Loaded()                         // the models held now: use, model, memory, how long loading took
 ```
 
-- **It touches no network, converts and compiles nothing.** A use that is not prepared, or not compiled for this program, is `ai.ErrNotPrepared`: `APP models prepare` (`Plan.Run`) makes them all ready ahead, so that a user never waits on a download or a compile while the app runs, which they could not tell from the app being slow. An app's commands open their Runtime with `konghelper.Open(ctx, app)`, which fails before the command starts, naming the models that are not ready and saying to run `APP models prepare` (`konghelper.Ready` checks alone, before `app.Run`). `Plan.Run` shows its work as hwnpu's commands do, on standard error unless `Plan.Log` says where: on a terminal a line for each stage of each model with a spinner and a stopwatch, the downloads' and programs' bars over it while they go, the logs in gray, and the time of it all; elsewhere a line as each stage begins and ends. `Plan.Brief` leaves out the logs, `Plan.Quiet` shows nothing; the callback is told it all either way (`Progress.Message` has the logs' lines), for an app that shows it its own way. An app with a window of its own adds `ai.WithLoading(fn)`: `fn` gets each model a `Get` loads (`ai.Progress`, `StageLoad` then `StageDone`), with `Since` and `Expected`, how long its load took the last time on this machine (kept in the store), so that the window can show a time and a bar instead of looking still
+- **It touches no network, converts and compiles nothing.** A use that is not prepared, or not compiled for this program, is `ai.ErrNotPrepared`: `APP models prepare` (`Plan.Run`) makes them all ready ahead, so that a user never waits on a download or a compile while the app runs, which they could not tell from the app being slow. An app's commands open their Runtime with `konghelper.Open(ctx, app)`, which fails before the command starts, naming the models that are not ready and saying to run `APP models prepare` (`konghelper.Ready` checks alone, before `app.Run`). `Plan.Run` shows its work as hwnpu's commands do, on standard error unless `Plan.Log` says where: on a terminal a row for each model with its stage, bar and time (one downloads while another compiles), the parts of the one at work under it (each download and program load with its bar, those loaded, those to come), a line of them all (models ready, bytes downloaded, programs compiled, time left), the logs in gray above; elsewhere a line as each stage begins and ends and each part is done. `Plan.Brief` leaves out the logs, `Plan.Quiet` shows nothing; the callback is told it all either way (`Progress.Message` has the logs' lines), for an app that shows it its own way. An app with a window of its own adds `ai.WithLoading(fn)`: `fn` gets each model a `Get` loads (`ai.Progress`, `StageLoad` then `StageDone`), with `Since` and `Expected`, how long its load took the last time on this machine (kept in the store), so that the window can show a time and a bar instead of looking still
 - **After `APP models prepare` a run needs no network and compiles nothing.** A role whose programs depend on the input (YuNet's sizes, DA3's aspects) makes them all at its Prepare, and its model is an `ai.Warmer`: the load of `models prepare` calls `Warm`, which loads each once to compile it. A role that changes what its Prepare makes raises its `Revision`, and a store prepared by an earlier one counts as not prepared
 - **A store whose record is not what is picked now counts as not prepared.** When the use was prepared as another model (the app's line-up changed, or the machine's memory setting did), the old one is not loaded in its place
 - **Loads run one at a time.** Each model runs one request at a time (others wait). Different models may be called at the same time
@@ -782,7 +782,7 @@ func main() {
 ```go
 var cmds struct {
 	Run    RunCmd            `cmd:"" default:"withargs" help:"..."`
-	Models konghelper.Models `cmd:"" help:"The models the app uses: list, download, prepare."`
+	Models konghelper.Models `cmd:"" help:"The models the app uses: list, download, prepare, env."`
 	Status konghelper.Status `cmd:"" help:"This machine's NPU and what uses it."`
 }
 
@@ -799,7 +799,7 @@ func (c *RunCmd) Run(ctx context.Context, app *ai.App) error { ... }
 
 | Command | Function | What it does |
 |---|---|---|
-| `APP models` | `cli.List` | The models the app uses: their state (missing; ready, not compiled; compiled; bundled), bytes to download, memory, license, what they take together and what this machine has for models, why the app's line-up picked them, the network. `--json` |
+| `APP models` | `cli.List` | The models the app uses: their state (missing; downloaded, not prepared; prepared, not compiled; compiled; bundled), bytes to download, programs to compile, memory, license, what they take together and what this machine has for models, why the app's line-up picked them, the network. `--json` |
 | `APP models download` | `cli.Download` | Downloads and converts. No NPU is needed. `--accept-license`, `-q` |
 | `APP models prepare` (`compile`) | `cli.Prepare` | As download, then loads each model once to compile it |
 | `APP status` | `cli.Status` | `hwnpu status`: the device, its driver, how busy it is, its power, the processes that use it and the NPU's memory each holds, the cache. `-w 2s`, `--json`, `--wake` |
@@ -1056,7 +1056,7 @@ For each: what it is now, why, and the other options. Those **not decided** are 
 
 ### The rest
 
-**D15. Progress** — now: the stage and a line of the log (`Progress.Message`). No bytes or percentages, because the `Prepare` underneath downloads and converts in one function and only writes a log.
+**D15. Progress** — now: the stage, a line of the log (`Progress.Message`), and from the bars the roles' functions start: the share and detail (`Fraction`, `Detail`), the bytes downloaded of all (`Bytes`, `TotalBytes`), the parts planned (`Planned`, from `Role.Parts`) and how each goes (`Parts`), and the compile left (`Left`, from this machine's compiles kept). A role without `Parts` tells no list.
 
 **D16. How settings are given** — now: a struct for the settings of a call (`TranscribeOptions{...}`), functions for those of `Open` (`ai.WithLog(w)`). The settings of a conversion (the weights' format, the context's length) are models.yaml's and cannot be changed from code.
 
@@ -1143,6 +1143,9 @@ var depthRole = &airole.Role{
 
 - **`Prepare` and `Load` are apart**: `Prepare` downloads and converts, and `Load` reads only the paths written in `Files`. Those paths go into the store's `store.json` relative to the cache's root, so that what was prepared can be copied elsewhere and shipped
 - **Call the same functions as the command, with the same settings**: the programs then have the command's names and places, and each uses what the other prepared. Steps that are inside a command (`cmd/...`) move into `internal` first
+- **Tell what preparing takes, before it starts** (`Parts`): a function that reads, never fetches, what `Prepare` and the first load will download and compile — the programs of its export (`chat.PlanExport` reads its `entry.json` here or in a source; `Programs()` groups the files by program with their functions) or the checkpoint's files it is converted from (`chat.PlanFiles`). `models list` shows the bytes and programs from it, and `models prepare` a row for each. It is one function a family of models (FLUX.2 klein's serves every FLUX.2 klein), not a definition a model. A role without it keeps the definitions' size
+- **Fetch the conversion's inputs ahead** (`FetchInputs`): what the conversion reads (the checkpoint), converting nothing. `models prepare` downloads the next model while one compiles, and calls it when that download found the export in no source on a machine that converts, so the checkpoint comes during the compile, not at the build
+- **Keep both outside the conversion's code**: set them in `ai/*/engine`; what they need of a package that converts (the export's name) goes in a file of its own that `model-recipes.yaml`'s `apple.code` leaves out (`"!internal/imagegen/flux2klein/parts.go"`). The packages that convert are hashed for the exports' versions (`TestAppleVersions`), and naming or fetching changes no export
 - **What differs by NPU** is read from `e.NPU`: an export of IRON when `e.NPU.AMD()`, else programs in `e.NPU.Format` (`coreai`, `intel`)
 - **Give both a batch form and a stream form.** The stream form may start as a batch call at each segment (`Final`)
 - **A model's value is an `io.Closer`** and runs one request at a time (it locks inside)

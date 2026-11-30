@@ -211,7 +211,7 @@ err = plan.Run(ctx, func(p ai.Progress) {   // p.Stage: prepare、compile、done
 | コンパイル | 各モデルを 1 回読み込む。Apple の Neural Engine のコンパイルは初回に数秒から数分かかり (Gemma 4 で 100 秒)、結果はその機械のもの | 要る |
 
 - `plan.Run` は途中で切れても、もう一度呼べば続きから進みます
-- `Progress.Message` は、ダウンロードや変換のログの 1 行です。バイト数の入った値はまだありません ([D15](#10-設計の論点))
+- `Progress.Message` は、ダウンロードや変換のログの 1 行です。割合と詳しさ (`Fraction`、`Detail`)、全体のダウンロード量 (`Bytes`、`TotalBytes`)、部品の一覧 (`Planned`) とそれぞれの進み (`Parts`)、コンパイルの残りの見込み (`Left`) もあります ([D15](#10-設計の論点))
 - `app.Prepare(ctx, fn)` は `Plan` と `Run` を続けて呼びます
 - 作ったものは、書き戻し先の取得元 (`?writeback=true`) にも置かれます。`Run` はそれが終わるのを待ってから返ります
 
@@ -246,7 +246,7 @@ err = stt.Release(rt)               // 下ろしてメモリを空ける。次�
 rt.Loaded()                         // 今持っているモデル: 用途、モデル、メモリ、読み込みにかかった時間
 ```
 
-- **ネットワークにも変換にもコンパイルにも触りません。** 準備されていない用途や、このプログラム向けにコンパイルされていない用途は `ai.ErrNotPrepared` です。`APP models prepare` (`Plan.Run`) が先に全部用意するので、アプリの実行中にダウンロードやコンパイルを待つことはありません (アプリが遅いのか準備が遅いのか、使う人には区別がつかないため)。アプリのコマンドは `konghelper.Open(ctx, app)` で Runtime を開きます。用意できていないモデルがあれば、コマンドが始まる前に、そのモデルを挙げて `APP models prepare` を案内して失敗します (`app.Run` の前に確かめるだけなら `konghelper.Ready`)。`Plan.Run` は、hwnpu のコマンドと同じ見た目で、標準エラー (`Plan.Log` があればそこ) に出します: 端末ではモデルの段ごとにスピナーとストップウォッチの行、その上にダウンロードやプログラムのバー、灰色のログ、最後に全体の時間。端末でなければ、段の始まりと終わりの行です。`Plan.Brief` はログを省き、`Plan.Quiet` は何も出しません。どちらでもコールバックには全部届くので (`Progress.Message` がログの行)、アプリは自分の見せ方もできます。自分の窓を持つアプリは `ai.WithLoading(fn)` を足します: `Get` が読み込むモデルごとに `fn` が呼ばれ (`ai.Progress`。`StageLoad` のあと `StageDone`)、`Since` と、前回この機械で読み込みにかかった時間 `Expected` (ストアに記録) が付くので、止まって見えないように経過時間とバーを出せます
+- **ネットワークにも変換にもコンパイルにも触りません。** 準備されていない用途や、このプログラム向けにコンパイルされていない用途は `ai.ErrNotPrepared` です。`APP models prepare` (`Plan.Run`) が先に全部用意するので、アプリの実行中にダウンロードやコンパイルを待つことはありません (アプリが遅いのか準備が遅いのか、使う人には区別がつかないため)。アプリのコマンドは `konghelper.Open(ctx, app)` で Runtime を開きます。用意できていないモデルがあれば、コマンドが始まる前に、そのモデルを挙げて `APP models prepare` を案内して失敗します (`app.Run` の前に確かめるだけなら `konghelper.Ready`)。`Plan.Run` は、hwnpu のコマンドと同じ見た目で、標準エラー (`Plan.Log` があればそこ) に出します: 端末ではモデルごとに段とバーと時間の行 (あるモデルのダウンロード中に別のモデルがコンパイルする)、作業中のモデルの下に部品の行 (ダウンロードとプログラムのロードはそれぞれバー付き、ロードし終えたもの、これからのもの)、全体の行 (ready の数、ダウンロード量、コンパイルしたプログラムの数、残り時間)、その上に灰色のログ。端末でなければ、段の始まりと終わり、部品が終わるごとの行です。`Plan.Brief` はログを省き、`Plan.Quiet` は何も出しません。どちらでもコールバックには全部届くので (`Progress.Message` がログの行)、アプリは自分の見せ方もできます。自分の窓を持つアプリは `ai.WithLoading(fn)` を足します: `Get` が読み込むモデルごとに `fn` が呼ばれ (`ai.Progress`。`StageLoad` のあと `StageDone`)、`Since` と、前回この機械で読み込みにかかった時間 `Expected` (ストアに記録) が付くので、止まって見えないように経過時間とバーを出せます
 - **`APP models prepare` のあとの実行は、ネットワークに触らず、コンパイルもしません。** 入力で決まるプログラム (YuNet の大きさ、DA3 の縦横比) を持つ役割は、Prepare で全部作り、モデルは `ai.Warmer` です。`models prepare` の読み込みが `Warm` を呼び、それぞれを 1 回読み込んでコンパイルします。Prepare で作るものを変えた役割は `Revision` を上げ、前の版で準備した置き場は準備されていない扱いになります
 - **置き場の記録が今の選び方と違えば、準備されていない扱いです。** 別のモデルで準備してある (アプリの構成が変わった、機械のメモリの設定が変わった) とき、前のものを黙って読み込みません
 - **読み込みは 1 つずつ**進みます。モデルは、それぞれ 1 回に 1 つの要求を通します (ほかは待ちます)。別のモデルどうしは同時に呼べます
@@ -782,7 +782,7 @@ func main() {
 ```go
 var cmds struct {
 	Run    RunCmd            `cmd:"" default:"withargs" help:"..."`
-	Models konghelper.Models `cmd:"" help:"The models the app uses: list, download, prepare."`
+	Models konghelper.Models `cmd:"" help:"The models the app uses: list, download, prepare, env."`
 	Status konghelper.Status `cmd:"" help:"This machine's NPU and what uses it."`
 }
 
@@ -799,7 +799,7 @@ func (c *RunCmd) Run(ctx context.Context, app *ai.App) error { ... }
 
 | コマンド | 関数 | 中身 |
 |---|---|---|
-| `APP models` | `cli.List` | 使うモデルの一覧: 状態 (missing、ready, not compiled、compiled、bundled)、落とす量、メモリ、ライセンス、同時に動かす合計とこの機械でモデルに使える量、アプリが構成で選んだ理由、ネットワーク。`--json` |
+| `APP models` | `cli.List` | 使うモデルの一覧: 状態 (missing、downloaded, not prepared、prepared, not compiled、compiled、bundled)、落とす量、コンパイルするプログラムの数、メモリ、ライセンス、同時に動かす合計とこの機械でモデルに使える量、アプリが構成で選んだ理由、ネットワーク。`--json` |
 | `APP models download` | `cli.Download` | ダウンロードと変換。NPU は要りません。`--accept-license`、`-q` |
 | `APP models prepare` (`compile`) | `cli.Prepare` | download のあと、各モデルを 1 回読み込んでコンパイル |
 | `APP status` | `cli.Status` | `hwnpu status` と同じ: デバイス、ドライバ、負荷、電力、使っているプロセスと NPU のメモリ、キャッシュ。`-w 2s`、`--json`、`--wake` |
@@ -1056,7 +1056,7 @@ about 7.8 GB running together; hwnpu counts on about 9 GB for models on a machin
 
 ### そのほか
 
-**D15. 進み具合** — 今: 段階と、ログの 1 行 (`Progress.Message`)。バイト数や割合はない (中の `Prepare` が取得と変換を 1 つの関数で行い、ログを書くだけなので)。
+**D15. 進み具合** — 今: 段階、ログの 1 行 (`Progress.Message`)、そしてロールの関数が出すバーから、割合と詳しさ (`Fraction`、`Detail`)、全体のダウンロード量 (`Bytes`、`TotalBytes`)、予定の部品 (`Planned`、`Role.Parts` から) とそれぞれの進み (`Parts`)、コンパイルの残り (`Left`、この機械で残したコンパイルから)。`Parts` の無いロールは一覧を出さない。
 
 **D16. 設定の渡し方** — 今: 実行の設定は構造体 (`TranscribeOptions{...}`)、`Open` の設定は関数 (`ai.WithLog(w)`)。変換の設定 (重みの形式、文脈の長さ) は models.yaml の定義で、コードからは変えられない。
 
@@ -1143,6 +1143,9 @@ var depthRole = &airole.Role{
 
 - **`Prepare` と `Load` を分ける**: `Prepare` は取得と変換、`Load` は `Files` に書いた道筋だけを読みます。`Files` の道筋は、置き場の目録にキャッシュの根からの相対で書かれます (準備済みのものを別の場所に写して配れるように)
 - **コマンドと同じ関数を同じ設定で呼ぶ**: プログラムの名前と置き場所がコマンドと同じになり、互いに準備したものを使えます。コマンドの中 (`cmd/...`) にある手順は、先に `internal` に移します
+- **準備が何を取り、何をコンパイルするかを、始める前に返す** (`Parts`): 読むだけで何も取らない関数です。`Prepare` と最初のロードがダウンロードしてコンパイルするもの、つまり export のプログラム (`chat.PlanExport` が手元か取得元の `entry.json` を読み、`Programs()` がファイルをプログラムと関数ごとにまとめる) か、変換のもとになるチェックポイントのファイル (`chat.PlanFiles`) を返します。`models list` はこれでダウンロード量とプログラムの数を出し、`models prepare` は部品ごとの行を出します。モデルの系統ごとに 1 つの関数で (FLUX.2 klein のものはすべての FLUX.2 klein に使える)、モデルごとの定義は要りません。無いロールは定義の大きさのままです
+- **変換のもとを先に取る** (`FetchInputs`): 変換が読むもの (チェックポイント) を、何も変換せずに取ります。`models prepare` はあるモデルのコンパイル中に次のモデルをダウンロードし、そのダウンロードで export がどの取得元にも無く、この機械が変換するときに呼びます。チェックポイントはビルドの番を待たずに、コンパイルのあいだに届きます
+- **どちらも変換のコードの外に置く**: `ai/*/engine` で設定します。変換するパッケージから要るもの (export の名前) は、そのパッケージの別ファイルにし、`model-recipes.yaml` の `apple.code` から外します (`"!internal/imagegen/flux2klein/parts.go"`)。変換するパッケージは書き出しの版のためにハッシュされ (`TestAppleVersions`)、名前を求めることや取ることは書き出しを変えないからです
 - **NPU ごとの分かれ道**は `e.NPU` で見ます: `e.NPU.AMD()` なら IRON の書き出し、ほかは `e.NPU.Format` (`coreai`、`intel`) のプログラム
 - **一括と流れの両方**を出します。流れの形は、区切り (`Final`) ごとに一括を呼ぶところから始めて構いません
 - **モデルの値は `io.Closer`** で、1 回に 1 つの要求を通すようにします (中で排他する)

@@ -66,6 +66,9 @@ func clearLocks() {
 
 // ReadLock reads the lock of repo in s (once per process); ErrNotFound when there is none.
 func ReadLock(ctx context.Context, s Source, repo string) (Lock, error) {
+	if !reachable(ctx, s) {
+		return Lock{}, ErrNotFound // offline (WithOffline): not asked, nor remembered as missing
+	}
 	id := s.String() + "|" + repo
 	locksMu.Lock()
 	l, ok := locks[id]
@@ -162,7 +165,7 @@ func FetchOriginal(ctx context.Context, ss []Source, repo, commit, name, sum, ds
 		if err := cache.Room(f.Size, dst, logf(log)); err != nil {
 			return -1, Lock{}, err
 		}
-		br, set := bar(log, fmt.Sprintf("downloading %s from %s", filepath.Base(name), s))
+		br, set := bar(log, fmt.Sprintf("downloading %s from %s", filepath.Base(name), s), true)
 		if err := getChecked(ctx, s.Store, OriginalKey(repo, name), f.SHA256, dst, func(n, _ int64) { set(n, f.Size) }); err != nil {
 			br.Done("failed")
 			errs = append(errs, fmt.Errorf("%s: %w", s, err))

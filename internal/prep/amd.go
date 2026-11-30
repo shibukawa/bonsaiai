@@ -12,6 +12,7 @@ import (
 	"github.com/shibukawa/hwnpu/internal/imagegen/aspect"
 	"github.com/shibukawa/hwnpu/internal/imagegen/flux2klein"
 	"github.com/shibukawa/hwnpu/internal/imagegen/flux3klein"
+	"github.com/shibukawa/hwnpu/internal/imagegen/ming"
 	"github.com/shibukawa/hwnpu/internal/music"
 	"github.com/shibukawa/hwnpu/internal/pose"
 	"github.com/shibukawa/hwnpu/internal/sfx"
@@ -110,6 +111,13 @@ func init() {
 			} else {
 				dir, err = flux3klein.PrepareAMD(ctx, m, aspect.SizesOf(as), as[0].Width, as[0].Height, e.Log)
 			}
+		case strings.HasPrefix(m.Family, "ming-image"):
+			// one export of every size of models.yaml npu.amd, its text encoder in text/
+			as, aerr := flux2klein.NPUAspects(m, "amd", flux2klein.NPUGeneration("amd"))
+			if aerr != nil {
+				return aerr
+			}
+			dir, err = ming.PrepareAMD(ctx, m, aspect.SizesOf(as), as[0].Width, as[0].Height, e.Log)
 		case strings.HasPrefix(m.Family, "anima"):
 			dir, err = imageHandMade(e)
 		default:

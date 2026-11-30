@@ -37,7 +37,7 @@ func init() {
 	for name, edit := range map[string]bool{"image": false, "image-edit": true} {
 		r := bridge.Roles[name]
 		r.Usable = currentExport
-		r.Prepare = prepare(edit)
+		r.Prepare, r.Parts = prepare(edit), parts(edit)
 		r.Load = load(name)
 	}
 	bridge.ExportFamily = exportFamily
@@ -63,7 +63,7 @@ func prepare(edit bool) func(e airole.PrepareEnv) (airole.Files, error) {
 		if dir := first(e.Model.Programs[imagegen.ProgramExport]); dir != "" {
 			fam = exportFamily(dir)
 			if fam == "" {
-				return f, fmt.Errorf("ai/imagegen: %s is no export of a picture model (FLUX.2 klein, FLUX.3 klein, Anima)", dir)
+				return f, fmt.Errorf("ai/imagegen: %s is no export of a picture model (FLUX.2 klein, FLUX.3 klein, Anima, Ming-Image)", dir)
 			}
 		}
 		var err error
@@ -77,7 +77,7 @@ func prepare(edit bool) func(e airole.PrepareEnv) (airole.Files, error) {
 		case famMing:
 			f, err = prepareMing(e)
 		default:
-			return f, fmt.Errorf("ai/imagegen: %s is not drawn by the library (FLUX.2 klein, FLUX.3 klein and Anima are)", e.Model.Name)
+			return f, fmt.Errorf("ai/imagegen: %s is not drawn by the library (FLUX.2 klein, FLUX.3 klein, Anima and Ming-Image are)", e.Model.Name)
 		}
 		f.SetValue("family", fam)
 		f.SetValue("base", e.Base.Name)

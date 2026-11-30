@@ -303,8 +303,27 @@ func (s *davStream) abort() {
 }
 
 func (s *davStream) remove() {
-	s.w.do(context.WithoutCancel(s.ctx), http.MethodDelete, s.w.url(s.tmp), nil, nil, http.StatusNoContent, http.StatusOK, http.StatusNotFound)
+	ctx := context.WithoutCancel(s.ctx)
+	for try := 1; ; try++ {
+		resp, err := s.w.do(ctx, http.MethodDelete, s.w.url(s.tmp), nil, nil, http.StatusNoContent, http.StatusOK, http.StatusNotFound)
+		// the server may still be handling the PUT that ended early (the client returns as soon
+		// as its body fails): it holds the file locked (423) until it is done, or has not
+		// created it yet (404) and does after this DELETE; either way, asked again shortly
+		var de *davError
+		again := errors.As(err, &de) && de.StatusCode == http.StatusLocked || err == nil && resp != nil && resp.StatusCode == http.StatusNotFound
+		if !again || try == davRemoveTries {
+			return
+		}
+		time.Sleep(davRemoveWait)
+	}
 }
+
+// davRemoveTries and davRemoveWait bound how long remove looks for a temporary file the server
+// had not created yet when it was first asked to delete it.
+const (
+	davRemoveTries = 5
+	davRemoveWait  = 200 * time.Millisecond
+)
 
 // putOnce PUTs body (of size bytes) to u in one request, signed in as the store's requests are.
 func (w *WebDAV) putOnce(ctx context.Context, u string, body io.Reader, size int64) error {

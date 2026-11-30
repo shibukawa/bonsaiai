@@ -38,12 +38,20 @@ func build(b *mlpackage.Builder, cfg *Config, w llm.Weights, opts llm.Options) (
 	return blocks.BuildRouted(m, first, afterAttn, m.seq, m.d, cfg.NumLayers, cfg.VocabSize, cfg.Head())
 }
 
-func (m *builder) IsRouted(int) bool                        { return true }
-func (m *builder) IsPaged(i int) bool                       { return m.opts.Paged > 0 && !m.cfg.IsSliding(i) }
+func (m *builder) IsRouted(int) bool                               { return true }
+func (m *builder) IsPaged(i int) bool                              { return m.opts.Paged > 0 && !m.cfg.IsSliding(i) }
 func (m *builder) DenseFFN(_ int, h *mlpackage.Var) *mlpackage.Var { return h }
 
+// norm is an RMS norm of the residual stream scaled by each row's largest value first
+// (MaxAbsRMSNorm): gpt-oss's stream holds rows past 4e4 from layer 7 on (the first token's), whose
+// squares overflow fp16 on the Neural Engine (past 256), which made the row's norm 0 and the
+// model miss harmony's tokens (<|channel|> after <|start|>assistant: logit 10.9, not 44.8).
+func (m *builder) norm(h *mlpackage.Var, name string) *mlpackage.Var {
+	return m.MaxAbsRMSNorm(h, name, m.Get(name, m.d))
+}
+
 func (m *builder) FinalNorm(h *mlpackage.Var) *mlpackage.Var {
-	return m.RMSNorm(h, "model.norm.weight", m.d, m.cfg.NormEps, 1)
+	return m.norm(h, "model.norm.weight")
 }
 
 func (m *builder) AfterAttention(i int) *mlpackage.Var {
@@ -54,7 +62,7 @@ func (m *builder) AfterAttention(i int) *mlpackage.Var {
 // and the router's logits moe_logits_N, its weight in fp16 (llm.Routed).
 func (m *builder) MoEHead(i int, h *mlpackage.Var) *mlpackage.Var {
 	p := fmt.Sprintf("model.layers.%d.", i)
-	f := m.RMSNorm(h, p+"post_attention_layernorm.weight", m.d, m.cfg.NormEps, 1)
+	f := m.norm(h, p+"post_attention_layernorm.weight")
 	m.EmitMoERouter(i, f, p+"mlp.router.weight", p+"mlp.router.bias", m.cfg.NumExperts)
 	return h
 }
@@ -62,14 +70,14 @@ func (m *builder) MoEHead(i int, h *mlpackage.Var) *mlpackage.Var {
 // Mixer is the first half of a layer the program attends for: the norm, the attention, the
 // residual.
 func (m *builder) Mixer(i int, h *mlpackage.Var) *mlpackage.Var {
-	n := m.RMSNorm(h, fmt.Sprintf("model.layers.%d.input_layernorm.weight", i), m.d, m.cfg.NormEps, 1)
+	n := m.norm(h, fmt.Sprintf("model.layers.%d.input_layernorm.weight", i))
 	return m.Op("add", map[string]any{"x": m.attention(i, n), "y": h}, h.Shape...)
 }
 
 // BeforeAttention ends a part before layer i's attention, which the host runs: the queries, the
 // step's keys and values, and the sinks.
 func (m *builder) BeforeAttention(i int, h *mlpackage.Var) {
-	n := m.RMSNorm(h, fmt.Sprintf("model.layers.%d.input_layernorm.weight", i), m.d, m.cfg.NormEps, 1)
+	n := m.norm(h, fmt.Sprintf("model.layers.%d.input_layernorm.weight", i))
 	q, k, v := m.qkv(i, n)
 	m.EmitPagedQKV(i, q, k, v)
 	nh := m.cfg.NumHeads

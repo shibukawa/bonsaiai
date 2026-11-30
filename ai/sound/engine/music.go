@@ -19,6 +19,7 @@ import (
 	"github.com/shibukawa/hwnpu/internal/airole"
 	"github.com/shibukawa/hwnpu/internal/chat"
 	"github.com/shibukawa/hwnpu/internal/llm"
+	"github.com/shibukawa/hwnpu/internal/llm/chain"
 	"github.com/shibukawa/hwnpu/internal/music"
 	"github.com/shibukawa/hwnpu/internal/notes"
 )
@@ -77,6 +78,8 @@ func loadMusic(ctx context.Context, f airole.Files, e airole.LoadEnv) (io.Closer
 	for name, path := range musicPaths(&p) {
 		*path = f.Path(name)
 	}
+	// a bar for each program it loads (and so compiles), as ai.Plan's row of it shows them
+	ctx = chain.WithLoadBars(ctx, e.Log)
 	m := &musicGenerator{p: p, model: e.Model, cpu: e.NPU.CPU(e.Def), allow: e.AllowOffNPU, log: e.Log}
 	m.amd = !m.cpu && p.IronDecoder != ""
 	var err error

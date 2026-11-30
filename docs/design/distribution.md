@@ -154,7 +154,7 @@ converted/MODEL/TARGET/EXPORT/VERSION/   a conversion; entry.json written last
 - On 401, if the API (`/api/models/OWNER/NAME`, no token) says `gated` and a terminal is present, sign in with OAuth 2.0 device flow (RFC 8628): hwnpu's public OAuth app (`hfClientID`, no secret; `HWNPU_HF_CLIENT_ID` replaces it), scopes `openid` and `gated-repos` only (reads public gated repositories the account accepted; no private repositories, no profile). The user enters the code at https://hf.co/oauth/device. Works over SSH and on machines without a browser.
 - Tokens are kept in process memory only. The access token lives 15 minutes; the refresh token (also memory only) renews it silently on 401; if that fails, sign in again.
 - 403 (account has not accepted): show the repository page, retry on Enter.
-- No terminal (`hwnpu-chat serve`, scripts): an error with the page and how to make `HF_TOKEN`.
+- No terminal (`hwnpu-server`, scripts): an error with the page and how to make `HF_TOKEN`.
 - A 401 the API does not call gated (unknown or private name) is a plain error, no sign-in.
 - `HF_TOKEN` is recommended only for CI.
 

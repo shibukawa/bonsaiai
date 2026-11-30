@@ -33,7 +33,7 @@ var sha256RE = regexp.MustCompile(`^[0-9a-f]{64}$`)
 // LFS: the large ones) and the commit it is of. Either is "" when it does not say, and both when
 // hwnpu keeps off Hugging Face.
 func hubFile(ctx context.Context, repo, name string) (sum, commit string) {
-	if !shared.HuggingFace() {
+	if !shared.HuggingFaceAt(ctx) {
 		return "", ""
 	}
 	base, rev, _ := strings.Cut(repo, "@")

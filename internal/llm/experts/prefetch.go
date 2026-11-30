@@ -73,13 +73,10 @@ func (r *router) logits(dst, y, row []float32) {
 // Router and Norm), or gpt-oss's beside the experts' tensors; nil when they are not there.
 func hostRouters(rec *HostRecord, sh Shape, floats func(string, int) ([]float32, error), bf16 func(string, int) []byte) map[int]*router {
 	out := map[int]*router{}
-	for l, n := range rec.Layers {
-		if n.Router == "" {
-			p, ok := strings.CutSuffix(n.GateUpBlocks, "mlp.experts.gate_up_proj_blocks")
-			if !ok || rec.Act.Kind != ActGptOss {
-				return nil
-			}
-			n.Router, n.RouterBias, n.Norm = p+"mlp.router.weight", p+"mlp.router.bias", p+"post_attention_layernorm.weight"
+	for l := range rec.Layers {
+		n, ok := routerNames(rec, l)
+		if !ok {
+			return nil
 		}
 		r := &router{}
 		var err error
@@ -104,6 +101,22 @@ func hostRouters(rec *HostRecord, sh Shape, floats func(string, int) ([]float32,
 		out[l] = r
 	}
 	return out
+}
+
+// routerNames is layer l's record with the names of its router and the norm before it: the
+// record's own, or gpt-oss's beside its experts' tensors (its records name none). ok is false
+// when it has none.
+func routerNames(rec *HostRecord, l int) (MXFP4, bool) {
+	n := rec.Layers[l]
+	if n.Router != "" {
+		return n, true
+	}
+	p, ok := strings.CutSuffix(n.GateUpBlocks, "mlp.experts.gate_up_proj_blocks")
+	if !ok || rec.Act.Kind != ActGptOss {
+		return n, false
+	}
+	n.Router, n.RouterBias, n.Norm = p+"mlp.router.weight", p+"mlp.router.bias", p+"post_attention_layernorm.weight"
+	return n, true
 }
 
 // prefetchN is how many guessed experts are brought in: HWNPU_DEV's moe.prefetch=N (0: none),

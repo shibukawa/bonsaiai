@@ -1,15 +1,27 @@
 // Package openai serves an app's text models with the OpenAI API, as an http.Handler for the
-// app to serve or to mount in a server of its own (hwnpu-chat serve uses it):
+// app to serve or to mount in a server of its own (hwnpu-server serves it, hwnpu-chat opencode runs it):
 //
-//	GET  /v1/models            the models served
+//	GET  /v1/models            the models: those loaded, those loaded at their first request,
+//	                           and those not available here (not downloaded, not prepared)
 //	POST /v1/chat/completions  the chat models (text.Chat, and translation models), streamed with
 //	                           server-sent events or not, with tools and response_format
+//	POST /v1/responses         the chat models with the Responses API (responses.go)
+//	POST /v1/completions       a chat model continuing a text, without its chat format
+//	                           (completions.go)
 //	POST /v1/embeddings        the embedding models (text.Embed)
+//	POST /v1/audio/transcriptions, /v1/audio/translations
+//	                           the transcription models (speech.Transcribe; audio.go)
+//	POST /v1/audio/speech      the speech models (speech.Speak; audio.go)
+//	POST /v1/images/generations, /v1/images/edits
+//	                           the picture models (imagegen.Generate; images.go)
 //	GET  /health               ok
 //
 // A request goes to the model of its endpoint's kind that its model field names (its name, or
-// a use or a family of the definitions that picks it here), or to the only one of that kind
-// whatever it names.
+// a use or a family of the definitions that picks it here), to the default of the kind when it
+// names none (Defaults; OpenAI's own names of a kind, whisper-1, tts-1, dall-e-3, gpt-image-1, name it too), or to the only one available of that kind whatever it
+// names. A model of Others is loaded at the first request that names it, and let go after Idle
+// without one; a model that is not available is listed with "available": false and why, and a
+// request that names it is refused (404, model_not_available).
 //
 // Of the chat completions' fields it reads messages (with image_url and input_audio parts for
 // the models that read images and audio, tool_calls and tool messages), tools and tool_choice
@@ -37,7 +49,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -50,8 +62,17 @@ import (
 // Server serves chat and embedding models with the OpenAI API. Each model runs one request at a
 // time; the others wait.
 type Server struct {
+	// Chats and Embedders are the models loaded for good.
 	Chats     []*text.Chatter
 	Embedders []*text.Embedder
+	// Others are the models listed besides them (Model): loaded at the first request that names
+	// one, or not available.
+	Others []Model
+	// Idle is how long a model of Others is kept loaded without a request (0: for good).
+	Idle time.Duration
+	// Defaults name the model of each kind a request that names none goes to (none: the first
+	// of Chats or Embedders, else of the models kept, else the one the kind's use picks here).
+	Defaults map[catalog.Kind]string
 	// Think is whether a chat model thinks before it answers when a request does not say
 	// (reasoning_effort, chat_template_kwargs.enable_thinking); nil for each model's own
 	// (text.Chatter.Thinks).
@@ -72,7 +93,12 @@ type Server struct {
 	// alone.
 	Catalog *ai.Catalog
 
-	n atomic.Int64
+	n      atomic.Int64
+	once   sync.Once
+	list   []*entry // entries
+	closed atomic.Bool
+	stored responses // the responses kept for previous_response_id
+	images pictures  // the pictures kept for the URLs of /v1/images
 }
 
 // Load is the Server of the uses' models in rt, loaded now (Use.Get).
@@ -100,116 +126,98 @@ func Load(ctx context.Context, rt *ai.Runtime, chats []ai.Use[*text.Chatter], em
 	return s, nil
 }
 
-// Handler returns the API's routes.
+// Handler returns the API's routes, and GET /health (ai/server.New serves them with API keys
+// and CORS).
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /v1/models", s.models)
-	mux.HandleFunc("POST /v1/chat/completions", s.completions)
-	mux.HandleFunc("POST /v1/embeddings", s.embeddings)
+	s.Mount(mux)
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "ok\n") })
 	return mux
+}
+
+// Open are the paths served without an API key: the pictures kept for their URLs, whose names
+// are random (a browser's <img> sends no key).
+var Open = []string{"/v1/images/files/"}
+
+// Mount puts the API's routes on mux.
+func (s *Server) Mount(mux *http.ServeMux) {
+	mux.HandleFunc("GET /v1/models", s.models)
+	mux.HandleFunc("POST /v1/chat/completions", s.chatCompletions)
+	mux.HandleFunc("POST /v1/responses", s.responses)
+	mux.HandleFunc("GET /v1/responses/{id}", s.getResponse)
+	mux.HandleFunc("POST /v1/completions", s.completions)
+	mux.HandleFunc("POST /v1/embeddings", s.embeddings)
+	mux.HandleFunc("POST /v1/audio/transcriptions", s.transcriptions)
+	mux.HandleFunc("POST /v1/audio/translations", s.translations)
+	mux.HandleFunc("POST /v1/audio/speech", s.speech)
+	mux.HandleFunc("POST /v1/images/generations", s.generations)
+	mux.HandleFunc("POST /v1/images/edits", s.edits)
+	mux.HandleFunc("GET /v1/images/files/{name}", s.imageFile)
 }
 
 // ServeHTTP serves the API (Handler).
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) { s.Handler().ServeHTTP(w, r) }
 
+// models lists the models: with their kind and features, whether they are available and loaded,
+// and what the loaded ones take.
 func (s *Server) models(w http.ResponseWriter, r *http.Request) {
 	data := []map[string]any{}
-	for _, c := range s.Chats {
-		in := []string{"text"}
-		if c.Images() {
-			in = append(in, "image")
+	defaults := map[*entry]bool{}
+	for _, k := range Kinds {
+		if d := s.defaultOf(k); d != nil {
+			defaults[d] = true
 		}
-		if c.Audio() {
-			in = append(in, "audio")
-		}
-		data = append(data, describe(c.Name(), catalog.KindChat, c.Features(), map[string]any{"context_length": c.Context(),
-			"architecture": map[string]any{"input_modalities": in, "output_modalities": []string{"text"}}}))
 	}
-	for _, e := range s.Embedders {
-		f := []string{}
-		if s.Catalog != nil {
-			if m, ok := s.Catalog.Model(e.Model()); ok && m.Features != nil {
-				f = m.Features
+	for _, en := range s.entries() {
+		v := en.loaded()
+		m := map[string]any{"id": en.name, "object": "model", "created": 0, "owned_by": "hwnpu", "kind": en.kind,
+			"capabilities": append([]string{}, en.features...), "available": en.available(), "loaded": v != nil}
+		switch {
+		case !en.available():
+			m["status"] = "not available: " + en.why
+		case v != nil:
+			m["status"] = "loaded"
+		default:
+			m["status"] = "loaded at its first request"
+		}
+		if defaults[en] {
+			m["default"] = true
+		}
+		switch x := v.(type) {
+		case chatter:
+			in := []string{"text"}
+			if x.Images() {
+				in = append(in, "image")
+			}
+			if x.Audio() {
+				in = append(in, "audio")
+			}
+			m["context_length"] = x.Context()
+			m["architecture"] = map[string]any{"input_modalities": in, "output_modalities": []string{"text"}}
+		case embedder:
+			m["context_length"], m["dimensions"] = x.MaxTokens(), x.Dim()
+		case speaker:
+			m["sample_rate"] = x.Rate()
+		case imager:
+			m["sizes"] = sizeNames(x.Sizes())
+			if x.Edits() {
+				m["edit_sizes"] = sizeNames(x.EditSizes())
 			}
 		}
-		data = append(data, describe(e.Name(), catalog.KindEmbed, f, map[string]any{"context_length": e.MaxTokens(), "dimensions": e.Dim()}))
+		data = append(data, m)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"object": "list", "data": data})
 }
 
-// describe is a model's entry in /v1/models: with its kind and its features (capabilities).
-func describe(name string, kind catalog.Kind, features []string, more map[string]any) map[string]any {
-	m := map[string]any{"id": name, "object": "model", "created": 0, "owned_by": "hwnpu", "kind": kind,
-		"capabilities": append([]string{}, features...)}
-	for k, v := range more {
-		m[k] = v
-	}
-	return m
-}
-
-func (s *Server) names() (chats, embedders []string) {
-	for _, c := range s.Chats {
-		chats = append(chats, c.Name())
-	}
-	for _, e := range s.Embedders {
-		embedders = append(embedders, e.Name())
-	}
-	return chats, embedders
-}
-
-// route picks the model a request names among those of the endpoint's kind (names): the one of
-// that name, or the only one. A name of a model of the other kind (others) is an error, so that
-// a client set up with the wrong model finds out. pick is the model a family or a use names
-// here ("" for none; pick may be nil). It returns the index, or -1 with the error's status and
-// message.
-func route(model string, names, others []string, kind catalog.Kind, other string, pick func(string) string) (int, int, string) {
-	for i, n := range names {
-		if strings.EqualFold(model, n) {
-			return i, 0, ""
-		}
-	}
-	// a family or a use (translate, plamo3translate:2b) names the model it picks here
-	if pick != nil {
-		if p := pick(model); p != "" {
-			for i, n := range names {
-				if strings.EqualFold(p, n) {
-					return i, 0, ""
-				}
-			}
-			model = p
-		}
-	}
-	for _, n := range others {
-		if strings.EqualFold(model, n) {
-			return -1, http.StatusBadRequest, fmt.Sprintf("%s is not a %s model: use %s", n, kind, other)
-		}
-	}
-	switch len(names) {
-	case 0:
-		return -1, http.StatusNotFound, fmt.Sprintf("no %s model is loaded: add one to --model (hwnpu-chat list shows them)", kind)
-	case 1:
-		return 0, 0, ""
-	}
-	return -1, http.StatusNotFound, fmt.Sprintf("no %s model %q: the model is one of %s", kind, model, strings.Join(names, ", "))
-}
-
-// pick is the model a family or a use named model picks here (Catalog.Find, as a chat model,
-// else as an embedding model), "" for none: a model's own name picks none, as no name of the
-// definitions does.
-func (s *Server) pick(model string) string {
-	if s.Catalog == nil || model == "" {
-		return ""
-	}
-	if _, ok := s.Catalog.Model(model); ok {
-		return ""
-	}
-	for _, u := range []ai.Requirement{text.Chat(model), text.Embed(model)} {
-		if m, err := s.Catalog.Find(model, u); err == nil {
-			return m.Name
-		}
-	}
-	return ""
+// generation are the fields of the requests that generate (chat completions, responses,
+// completions) that say how the tokens are drawn; the zero value of each is the server's.
+type generation struct {
+	Temperature       *float64        `json:"temperature"`
+	TopP              *float64        `json:"top_p"`
+	TopK              *int            `json:"top_k"`
+	RepetitionPenalty *float64        `json:"repetition_penalty"`
+	Seed              uint64          `json:"seed"`
+	Stop              json.RawMessage `json:"stop"`
 }
 
 type chatRequest struct {
@@ -221,16 +229,11 @@ type chatRequest struct {
 	StreamOptions struct {
 		IncludeUsage bool `json:"include_usage"`
 	} `json:"stream_options"`
-	MaxTokens           int             `json:"max_tokens"`
-	MaxCompletionTokens int             `json:"max_completion_tokens"`
-	Temperature         *float64        `json:"temperature"`
-	TopP                *float64        `json:"top_p"`
-	TopK                *int            `json:"top_k"`
-	RepetitionPenalty   *float64        `json:"repetition_penalty"`
-	Seed                uint64          `json:"seed"`
-	Stop                json.RawMessage `json:"stop"`
-	ReasoningEffort     string          `json:"reasoning_effort"`
-	ResponseFormat      *struct {
+	MaxTokens           int `json:"max_tokens"`
+	MaxCompletionTokens int `json:"max_completion_tokens"`
+	generation
+	ReasoningEffort string `json:"reasoning_effort"`
+	ResponseFormat  *struct {
 		Type       string `json:"type"`
 		JSONSchema *struct {
 			Schema json.RawMessage `json:"schema"`
@@ -251,14 +254,15 @@ type chatRequest struct {
 	} `json:"chat_template_kwargs"`
 }
 
-// thinks decides whether the model thinks before answering req: the server's default (Think),
-// else the model's own, then what the request asks.
-func (s *Server) thinks(c *text.Chatter, req *chatRequest) bool {
+// thinks decides whether model c thinks before it answers: the server's default (Think), else
+// the model's own, then what the request asks: its reasoning effort (none, minimal and low turn
+// the thinking off, medium and high on), then enable ("" and nil for not said).
+func (s *Server) thinks(c chatter, effort string, enable *bool) bool {
 	think := c.Thinks()
 	if s.Think != nil {
 		think = *s.Think
 	}
-	switch req.ReasoningEffort {
+	switch effort {
 	case "none", "minimal", "low":
 		// A small model thinks at length whatever it is asked; the side tasks of agents
 		// (titles) ask for little thinking and want the answer.
@@ -266,71 +270,99 @@ func (s *Server) thinks(c *text.Chatter, req *chatRequest) bool {
 	case "medium", "high":
 		think = true
 	}
-	if req.ChatTemplateKwargs.EnableThinking != nil {
-		think = *req.ChatTemplateKwargs.EnableThinking
+	if enable != nil {
+		think = *enable
 	}
 	return think
 }
 
-// options are the request's ChatOptions.
-func (s *Server) options(req *chatRequest, think bool) (text.ChatOptions, error) {
-	o := text.ChatOptions{Think: &think, ThinkBudget: s.ThinkBudget, KeepThinking: req.ChatTemplateKwargs.PreserveThinking,
-		Seed: req.Seed, MaxTokens: text.Unlimited}
-	if string(req.ToolChoice) != `"none"` {
-		for _, raw := range req.Tools {
-			t, err := text.ParseTool(raw)
-			if err != nil {
-				return o, err
-			}
-			o.Tools = append(o.Tools, t)
-		}
-	}
+// generating are the options of a request that generates: its sampling and stop texts, at most
+// maxTokens tokens (0: until the cache is full), thinking or not.
+func (s *Server) generating(g generation, maxTokens int, think bool) (text.ChatOptions, error) {
+	o := text.ChatOptions{Think: &think, ThinkBudget: s.ThinkBudget, Seed: g.Seed, MaxTokens: text.Unlimited}
 	if o.Seed == 0 {
 		o.Seed = rand.Uint64() // drawn here so that the response and the log tell it
 	}
-	if req.MaxTokens > 0 {
-		o.MaxTokens = req.MaxTokens
-	}
-	if req.MaxCompletionTokens > 0 {
-		o.MaxTokens = req.MaxCompletionTokens
+	if maxTokens > 0 {
+		o.MaxTokens = maxTokens
 	}
 	sm := text.DefaultSampling
 	if s.Sampling != nil {
 		sm = *s.Sampling
 	}
-	if req.Temperature != nil {
-		sm.Temperature = *req.Temperature
+	if g.Temperature != nil {
+		sm.Temperature = *g.Temperature
 	}
-	if req.TopP != nil {
-		sm.TopP = *req.TopP
+	if g.TopP != nil {
+		sm.TopP = *g.TopP
 	}
-	if req.TopK != nil {
-		sm.TopK = *req.TopK
+	if g.TopK != nil {
+		sm.TopK = *g.TopK
 	}
-	if req.RepetitionPenalty != nil {
-		sm.Repetition = *req.RepetitionPenalty
+	if g.RepetitionPenalty != nil {
+		sm.Repetition = *g.RepetitionPenalty
 	}
 	o.Sampling = &sm
-	if len(req.Stop) > 0 && string(req.Stop) != "null" {
+	if len(g.Stop) > 0 && string(g.Stop) != "null" {
 		var one string
-		if json.Unmarshal(req.Stop, &one) == nil {
+		if json.Unmarshal(g.Stop, &one) == nil {
 			o.Stop = []string{one}
-		} else if err := json.Unmarshal(req.Stop, &o.Stop); err != nil {
+		} else if err := json.Unmarshal(g.Stop, &o.Stop); err != nil {
 			return o, errors.New("stop is neither a string nor a list of strings")
 		}
 	}
+	return o, nil
+}
+
+// tools are the tools of a request, unless its tool_choice is none.
+func tools(raws []json.RawMessage, choice json.RawMessage) ([]text.Tool, error) {
+	if string(choice) == `"none"` {
+		return nil, nil
+	}
+	var out []text.Tool
+	for _, raw := range raws {
+		t, err := text.ParseTool(raw)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, nil
+}
+
+// format is the text.Format of a response format's type and schema (nil for text).
+func format(typ string, schema json.RawMessage) (*text.Format, error) {
+	switch typ {
+	case "", "text":
+		return nil, nil
+	case "json_object":
+		return &text.Format{}, nil
+	case "json_schema":
+		return &text.Format{Schema: schema}, nil
+	}
+	return nil, fmt.Errorf("the response format %q is neither text, json_object nor json_schema", typ)
+}
+
+// options are the chat completions request's ChatOptions.
+func (s *Server) options(req *chatRequest, think bool) (text.ChatOptions, error) {
+	o, err := s.generating(req.generation, max(req.MaxTokens, req.MaxCompletionTokens), think)
+	if err != nil {
+		return o, err
+	}
+	if req.MaxCompletionTokens > 0 {
+		o.MaxTokens = req.MaxCompletionTokens
+	}
+	o.KeepThinking = req.ChatTemplateKwargs.PreserveThinking
+	if o.Tools, err = tools(req.Tools, req.ToolChoice); err != nil {
+		return o, err
+	}
 	if f := req.ResponseFormat; f != nil {
-		switch f.Type {
-		case "", "text":
-		case "json_object":
-			o.Format = &text.Format{}
-		case "json_schema":
-			o.Format = &text.Format{}
-			if f.JSONSchema != nil {
-				o.Format.Schema = f.JSONSchema.Schema
-			}
-		default:
-			return o, fmt.Errorf("response_format %q is neither text, json_object nor json_schema", f.Type)
+		var schema json.RawMessage
+		if f.JSONSchema != nil {
+			schema = f.JSONSchema.Schema
+		}
+		if o.Format, err = format(f.Type, schema); err != nil {
+			return o, err
 		}
 	}
 	k := req.ChatTemplateKwargs
@@ -341,95 +373,76 @@ func (s *Server) options(req *chatRequest, think bool) (text.ChatOptions, error)
 	return o, nil
 }
 
-func (s *Server) completions(w http.ResponseWriter, r *http.Request) {
-	var req chatRequest
+// readJSON reads a request's body into v, and answers 400 when it is not that JSON.
+func readJSON(w http.ResponseWriter, r *http.Request, v any) ([]byte, bool) {
 	body, err := io.ReadAll(r.Body)
 	if err == nil {
-		err = json.Unmarshal(body, &req)
+		err = json.Unmarshal(body, v)
 	}
 	if err != nil {
 		apiError(w, http.StatusBadRequest, "invalid_request_error", "", err.Error())
-		return
+		return nil, false
 	}
-	chats, embedders := s.names()
-	i, code, msg := route(req.Model, chats, embedders, catalog.KindChat, "/v1/embeddings", s.pick)
-	if i < 0 {
-		apiError(w, code, "invalid_request_error", "model_not_found", msg)
-		return
+	return body, true
+}
+
+// use is the model of the kind a request names, loaded and counted as in use until s.done; on
+// false the error is answered.
+func (s *Server) use(w http.ResponseWriter, r *http.Request, model string, kind catalog.Kind) (*entry, any, bool) {
+	en, code, ecode, msg := s.find(model, kind)
+	if en == nil {
+		apiError(w, code, "invalid_request_error", ecode, msg)
+		return nil, nil, false
 	}
-	c := s.Chats[i]
-	if len(req.Messages) == 0 {
-		apiError(w, http.StatusBadRequest, "invalid_request_error", "", "messages is empty")
-		return
-	}
-	o, err := s.options(&req, s.thinks(c, &req))
+	v, err := s.acquire(r.Context(), en)
 	if err != nil {
-		apiError(w, http.StatusBadRequest, "invalid_request_error", "", err.Error())
-		return
+		if r.Context().Err() == nil {
+			apiError(w, http.StatusServiceUnavailable, "server_error", "model_not_loaded", fmt.Sprintf("%s could not be loaded: %v", en.name, err))
+		}
+		return nil, nil, false
 	}
-	msgs := make([]text.Message, len(req.Messages))
-	for i, m := range req.Messages {
-		msgs[i] = m.message()
+	return en, v, true
+}
+
+// as is a model loaded as the kind it was asked for, or the error answered (a Model's Load
+// that returned another).
+func as[T any](w http.ResponseWriter, en *entry, v any) (T, bool) {
+	t, ok := v.(T)
+	if !ok {
+		apiError(w, http.StatusInternalServerError, "server_error", "", fmt.Sprintf("%s was loaded as %T, not a %s model", en.name, v, en.kind))
 	}
+	return t, ok
+}
+
+// count is the tokens of the request's prompt; on false the error is answered (a template that
+// refuses the conversation, an image or a clip the model does not read).
+func count(w http.ResponseWriter, r *http.Request, c chatter, msgs []text.Message, o text.ChatOptions) (int, bool) {
 	n, err := c.Count(r.Context(), msgs, o)
 	if err != nil {
-		// a template that refuses the conversation, an image or a clip the model does not read
 		code, typ := http.StatusBadRequest, "invalid_request_error"
 		if errors.Is(err, chatwire.ErrClosed) || r.Context().Err() != nil {
 			code, typ = http.StatusInternalServerError, "server_error"
 		}
 		apiError(w, code, typ, "", err.Error())
-		return
+		return 0, false
 	}
+	return n, true
+}
 
-	id := fmt.Sprintf("chatcmpl-%d-%d", time.Now().Unix(), s.n.Add(1))
-	created := time.Now().Unix()
-	// a long prompt on a large cache takes minutes before its first token
-	s.logf("%s: %d tokens of prompt, %d messages, %d tools, seed %d", id, n, len(req.Messages), len(o.Tools), o.Seed)
-	chunk := func(delta map[string]any, finish any) map[string]any {
-		return map[string]any{
-			"id": id, "object": "chat.completion.chunk", "created": created, "model": c.Name(), "seed": o.Seed,
-			"choices": []map[string]any{{"index": 0, "delta": delta, "finish_reason": finish}},
-		}
-	}
-	var fn func(text.Delta) bool
-	flush := func() {}
-	if req.Stream {
-		w.Header().Set("Content-Type", "text/event-stream")
-		w.Header().Set("Cache-Control", "no-cache")
-		w.WriteHeader(http.StatusOK)
-		rc := http.NewResponseController(w)
-		flush = func() { rc.Flush() }
-		sse(w, chunk(map[string]any{"role": "assistant", "content": ""}, nil))
-		flush()
-		fn = func(d text.Delta) bool {
-			if d.Reasoning != "" {
-				sse(w, chunk(map[string]any{"reasoning_content": d.Reasoning}, nil))
-			}
-			if d.Text != "" {
-				sse(w, chunk(map[string]any{"content": d.Text}, nil))
-			}
-			flush()
-			return true
-		}
-	}
-	a, err := c.Reply(r.Context(), msgs, o, fn)
+// replyError is the status, type and code of an error of Reply.
+func replyError(err error) (int, string, string) {
 	var bad *text.FormatError
-	if err != nil && !errors.As(err, &bad) {
-		code := http.StatusInternalServerError
-		typ, ecode := "server_error", ""
-		if errors.Is(err, text.ErrContext) {
-			code, typ, ecode = http.StatusBadRequest, "invalid_request_error", "context_length_exceeded"
-		}
-		s.logf("%s: %v", id, err)
-		if req.Stream {
-			sse(w, map[string]any{"error": map[string]any{"message": err.Error(), "type": typ, "code": ecode}})
-			flush()
-			return
-		}
-		apiError(w, code, typ, ecode, err.Error())
-		return
+	switch {
+	case errors.Is(err, text.ErrContext):
+		return http.StatusBadRequest, "invalid_request_error", "context_length_exceeded"
+	case errors.As(err, &bad):
+		return http.StatusInternalServerError, "server_error", "response_format_failed"
 	}
+	return http.StatusInternalServerError, "server_error", ""
+}
+
+// finished logs how an answer went, and dumps the request (Dump).
+func (s *Server) finished(id string, c chatter, body []byte, a text.Answer) {
 	stats := a.Stats
 	if s.Dump != "" {
 		b, _ := json.MarshalIndent(map[string]any{"request": json.RawMessage(body), "prompt": a.Prompt, "generated": a.Raw, "stats": stats}, "", " ")
@@ -459,6 +472,91 @@ func (s *Server) completions(w http.ResponseWriter, r *http.Request) {
 	s.logf("%s: prompt %d tokens (%d reused) in %.1fs, %d tokens in %.1fs (%.1f ms/token), %s%s",
 		id, stats.Prompt, stats.Reused, stats.Prefill.Seconds(), stats.Generated, stats.Decode.Seconds(),
 		float64(stats.Decode.Milliseconds())/float64(max(stats.Generated, 1)), a.Finish, looped)
+}
+
+// stream starts an answer of server-sent events, and returns its flush.
+func stream(w http.ResponseWriter) func() {
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.WriteHeader(http.StatusOK)
+	rc := http.NewResponseController(w)
+	return func() { rc.Flush() }
+}
+
+func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
+	var req chatRequest
+	body, ok := readJSON(w, r, &req)
+	if !ok {
+		return
+	}
+	en, v, ok := s.use(w, r, req.Model, catalog.KindChat)
+	if !ok {
+		return
+	}
+	defer s.done(en)
+	c, ok := as[chatter](w, en, v)
+	if !ok {
+		return
+	}
+	if len(req.Messages) == 0 {
+		apiError(w, http.StatusBadRequest, "invalid_request_error", "", "messages is empty")
+		return
+	}
+	o, err := s.options(&req, s.thinks(c, req.ReasoningEffort, req.ChatTemplateKwargs.EnableThinking))
+	if err != nil {
+		apiError(w, http.StatusBadRequest, "invalid_request_error", "", err.Error())
+		return
+	}
+	msgs := make([]text.Message, len(req.Messages))
+	for i, m := range req.Messages {
+		msgs[i] = m.message()
+	}
+	n, ok := count(w, r, c, msgs, o)
+	if !ok {
+		return
+	}
+
+	id := fmt.Sprintf("chatcmpl-%d-%d", time.Now().Unix(), s.n.Add(1))
+	created := time.Now().Unix()
+	// a long prompt on a large cache takes minutes before its first token
+	s.logf("%s: %s, %d tokens of prompt, %d messages, %d tools, seed %d", id, c.Name(), n, len(req.Messages), len(o.Tools), o.Seed)
+	chunk := func(delta map[string]any, finish any) map[string]any {
+		return map[string]any{
+			"id": id, "object": "chat.completion.chunk", "created": created, "model": c.Name(), "seed": o.Seed,
+			"choices": []map[string]any{{"index": 0, "delta": delta, "finish_reason": finish}},
+		}
+	}
+	var fn func(text.Delta) bool
+	flush := func() {}
+	if req.Stream {
+		flush = stream(w)
+		sse(w, chunk(map[string]any{"role": "assistant", "content": ""}, nil))
+		flush()
+		fn = func(d text.Delta) bool {
+			if d.Reasoning != "" {
+				sse(w, chunk(map[string]any{"reasoning_content": d.Reasoning}, nil))
+			}
+			if d.Text != "" {
+				sse(w, chunk(map[string]any{"content": d.Text}, nil))
+			}
+			flush()
+			return true
+		}
+	}
+	a, err := c.Reply(r.Context(), msgs, o, fn)
+	var bad *text.FormatError
+	if err != nil && !errors.As(err, &bad) {
+		code, typ, ecode := replyError(err)
+		s.logf("%s: %v", id, err)
+		if req.Stream {
+			sse(w, map[string]any{"error": map[string]any{"message": err.Error(), "type": typ, "code": ecode}})
+			flush()
+			return
+		}
+		apiError(w, code, typ, ecode, err.Error())
+		return
+	}
+	s.finished(id, c, body, a)
 	if bad != nil {
 		s.logf("%s: %v", id, err)
 		if req.Stream {
@@ -469,6 +567,7 @@ func (s *Server) completions(w http.ResponseWriter, r *http.Request) {
 		apiError(w, http.StatusInternalServerError, "server_error", "response_format_failed", err.Error())
 		return
 	}
+	stats := a.Stats
 	usage := map[string]any{
 		"prompt_tokens": stats.Prompt, "completion_tokens": stats.Generated, "total_tokens": stats.Prompt + stats.Generated,
 		"prompt_tokens_details": map[string]any{"cached_tokens": stats.Reused},
@@ -532,21 +631,18 @@ type embedRequest struct {
 
 func (s *Server) embeddings(w http.ResponseWriter, r *http.Request) {
 	var req embedRequest
-	body, err := io.ReadAll(r.Body)
-	if err == nil {
-		err = json.Unmarshal(body, &req)
-	}
-	if err != nil {
-		apiError(w, http.StatusBadRequest, "invalid_request_error", "", err.Error())
+	if _, ok := readJSON(w, r, &req); !ok {
 		return
 	}
-	chats, embedders := s.names()
-	i, code, msg := route(req.Model, embedders, chats, catalog.KindEmbed, "/v1/chat/completions", s.pick)
-	if i < 0 {
-		apiError(w, code, "invalid_request_error", "model_not_found", msg)
+	en, v, ok := s.use(w, r, req.Model, catalog.KindEmbed)
+	if !ok {
 		return
 	}
-	emb := s.Embedders[i]
+	defer s.done(en)
+	emb, ok := as[embedder](w, en, v)
+	if !ok {
+		return
+	}
 	var texts []string
 	var one string
 	if json.Unmarshal(req.Input, &one) == nil {

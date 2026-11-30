@@ -68,11 +68,11 @@ func setBackend(ctx context.Context, name string) error {
 	return os.Setenv(backendEnv, d)
 }
 
-// open prepares the app's models that are not here, saying what each takes to download and on
-// the disk first (toFetch), and opens its Runtime, whose first load of a model compiles it for
-// the NPU.
+// open prepares the app's models that are not here, after saying what each takes to download
+// and on the disk and asking on a terminal (aiensure.Confirm; --yes: not asked), and opens its
+// Runtime, whose first load of a model compiles it for the NPU.
 func open(ctx context.Context, app *ai.App, opts ...ai.Option) (*ai.Runtime, error) {
-	return openAfter(ctx, app, said, nil, opts...)
+	return openAfter(ctx, app, nil, nil, opts...)
 }
 
 // said is openAfter's before that says what the models that are not here take (toFetch) and
@@ -85,11 +85,11 @@ func said(p *ai.Plan) error {
 }
 
 // openAfter is open with what is done when a model is not here, before it is made ready
-// (before: aiensure's Options.Before, whose error ends it), and once the models are ready,
+// (before: aiensure's Options.Before, whose error ends it; nil: aiensure.Confirm), and once the models are ready,
 // before the Runtime is opened (ready; nil for nothing): /model asks before a download, and
 // lets the model at hand go before the next is loaded.
 func openAfter(ctx context.Context, app *ai.App, before func(*ai.Plan) error, ready func(), opts ...ai.Option) (*ai.Runtime, error) {
-	if err := aiensure.Ensure(ctx, app, aiensure.Options{Log: os.Stderr, Before: before}); err != nil {
+	if err := aiensure.Ensure(ctx, app, aiensure.Options{Log: os.Stderr, Yes: yes, Before: before}); err != nil {
 		return nil, err
 	}
 	if ready != nil {

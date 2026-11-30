@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"github.com/shibukawa/hwnpu/internal/audiofile"
 	"os"
 	"strings"
 
@@ -33,7 +34,7 @@ import (
 type TTSCmd struct {
 	Text      []string `arg:"" name:"TEXT" help:"The text to speak (the words are joined with spaces)."`
 	Model     string   `short:"m" default:"speech" placeholder:"NAME" help:"The model: a name, a use or a family of models.yaml (speech, lfm3-audio-tts:2b), a Hugging Face repository OWNER/NAME of an LFM3-Audio checkpoint, or on AMD's NPU an export's directory (tools/amd/iron_lfm3speech.py)."`
-	Out       string   `short:"o" default:"out.wav" type:"path" placeholder:"FILE" help:"The WAV file to write."`
+	Out       string   `short:"o" default:"out.wav" type:"path" placeholder:"FILE" help:"The file to write, in the format of its extension: .wav, .mp3, .flac, .ogg or .opus (Opus), .aac, .m4a, .webm."`
 	Lang      string   `default:"en" placeholder:"LANG" help:"The language: a code of the model card (en, en-gb, ja, zh, ...) or a language's name."`
 	Voice     string   `default:"female" help:"The voice: female or male; Supertonic's by its name too (F1 ... F5, M1 ... M5)."`
 	Seed      uint64   `placeholder:"N" help:"The random seed of the speech codes (0: a new one, logged so that it can be repeated)."`
@@ -78,7 +79,7 @@ func (c *TTSCmd) Run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := speech.WriteWAV(f, a.Samples, a.Rate); err != nil {
+	if err := audiofile.Write(f, audiofile.FormatOfPath(c.Out), audiofile.Audio{Samples: a.Samples, Rate: a.Rate, Channels: 1}); err != nil {
 		f.Close()
 		return err
 	}

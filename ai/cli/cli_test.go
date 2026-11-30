@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -70,14 +71,30 @@ func TestCommands(t *testing.T) {
 		!strings.Contains(s, "hwnpu counts on about 3 GB for models on a machine of 8 GB") {
 		t.Errorf("the list before anything:\n%s", s)
 	}
+	// an app's own question that says no: nothing is downloaded, and it saw the sizes
+	var need ai.Need
+	no := func(p *ai.Plan) error { need = p.Need(); return ErrDeclined }
+	if err := Download(ctx, app, PrepareOptions{Confirm: no, Out: io.Discard, Log: io.Discard}); !errors.Is(err, ErrDeclined) {
+		t.Fatalf("download declined: %v", err)
+	}
+	if len(need.Models) != 1 || need.Models[0] != "whisper-large-v3-turbo" || need.DownloadBytes <= 0 || need.FreeBytes != need.DownloadBytes+need.DiskBytes {
+		t.Errorf("the need asked about: %+v", need)
+	}
+	if p, err := app.Plan(ctx); err != nil || p.Ready() {
+		t.Fatalf("after a declined download: %v, ready %v", err, p != nil && p.Ready())
+	}
 	var out, log bytes.Buffer
 	if err := Download(ctx, app, PrepareOptions{Quiet: true, Out: &out, Log: &log}); err != nil {
 		t.Fatalf("download: %v", err)
 	}
-	if !strings.Contains(log.String(), "[1/1] transcribe (whisper-large-v3-turbo): downloading and converting") || !strings.Contains(out.String(), "ready, not compiled") {
+	// off a terminal the sizes are shown, not asked about
+	if !strings.Contains(log.String(), "Not here yet:\n  whisper-large-v3-turbo  about 1.6 GB to download") || strings.Contains(log.String(), "[y/N]") {
+		t.Errorf("the sizes before the download:\n%s", log.String())
+	}
+	if !strings.Contains(log.String(), "transcribe (whisper-large-v3-turbo): downloading\n") || !strings.Contains(out.String(), "prepared, not compiled") {
 		t.Errorf("download wrote:\n%s\n%s", log.String(), out.String())
 	}
-	if s := list(); !strings.Contains(s, "ready, not compiled") || !strings.Contains(s, "All here;") {
+	if s := list(); !strings.Contains(s, "prepared, not compiled") || !strings.Contains(s, "All here;") {
 		t.Errorf("the list after the download:\n%s", s)
 	}
 	if err := Prepare(ctx, app, PrepareOptions{Quiet: true, Out: io.Discard, Log: io.Discard}); err != nil {
@@ -136,5 +153,51 @@ func TestNetworkLines(t *testing.T) {
 	}
 	if got := network(nil); len(got) != 0 {
 		t.Errorf("no network gave %q", got)
+	}
+}
+
+// TestStateParts: the list tells a model whose parts are all here from one to download, and
+// counts the programs its first load compiles.
+func TestStateParts(t *testing.T) {
+	here := ai.Item{Parts: []ai.Part{{Name: "a.aimodel", Bytes: 10, Here: true, Compile: true}, {Name: "b.aimodel", Bytes: 20, Here: true, Compile: true}, {Name: "other files", Bytes: 5, Here: true}}}
+	if s := state(here, "coreai"); s != "downloaded, not prepared" {
+		t.Errorf("parts here: %q", s)
+	}
+	if c := compiles(here, "coreai"); c != "2 programs" {
+		t.Errorf("compiles %q", c)
+	}
+	away := ai.Item{Parts: []ai.Part{{Name: "a.aimodel", Bytes: 10, Compile: true}}}
+	if s := state(away, "coreai"); s != "missing" {
+		t.Errorf("a part to download: %q", s)
+	}
+	built := ai.Item{Parts: []ai.Part{{Name: "model.safetensors", Bytes: 10, Here: true, Input: true}}}
+	if s := state(built, "coreai"); s != "downloaded, not prepared" {
+		t.Errorf("the checkpoint here: %q", s)
+	}
+	if s := state(ai.Item{}, "coreai"); s != "missing" {
+		t.Errorf("no parts known: %q", s)
+	}
+	if s := state(ai.Item{Ready: true}, "coreai"); s != "prepared, not compiled" {
+		t.Errorf("prepared: %q", s)
+	}
+	if c := compiles(ai.Item{Ready: true, Compiled: true, Parts: here.Parts}, "coreai"); c != "-" {
+		t.Errorf("compiled: %q", c)
+	}
+	// a program compiled here before (Core AI's cache holds it) is not to compile
+	half := ai.Item{Ready: true, Parts: []ai.Part{{Name: "a.aimodel", Here: true, Compile: true, Compiled: true}, {Name: "b.aimodel", Here: true, Compile: true}}}
+	if c := compiles(half, "coreai"); !strings.HasPrefix(c, "1 of 2 programs") {
+		t.Errorf("half compiled: %q", c)
+	}
+	half.Parts = half.Parts[:1]
+	if c := compiles(half, "coreai"); c != "-" {
+		t.Errorf("all compiled: %q", c)
+	}
+}
+
+// TestStateUnknownSize: a part to download whose size is not known is still to download.
+func TestStateUnknownSize(t *testing.T) {
+	it := ai.Item{Parts: []ai.Part{{Name: "transformer/config.json", Input: true}}}
+	if s := state(it, "coreai"); s != "missing" {
+		t.Errorf("a file of unknown size, not here: %q", s)
 	}
 }

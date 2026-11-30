@@ -105,6 +105,7 @@ func fetchFrom(ctx context.Context, p place, dst string, log io.Writer) bool {
 // when that is the cache's room (cache.ErrNoRoom): to be said, not followed by a build that
 // would need the room as well (and IRON, which a machine of fetched exports has not).
 func fetchFromErr(ctx context.Context, p place, dst string, log io.Writer) (bool, error) {
+	shared.ExportSeen(ctx, dst) // a prepare learns its parts from it (store.WithExportSeen)
 	ss := shared.Sources()
 	if len(ss) == 0 {
 		return false, nil

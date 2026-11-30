@@ -91,7 +91,7 @@ func openStepOn(ctx context.Context, dev *hwnpu.Device, path, units string) (*st
 			where = fmt.Sprintf("%d operations on the NPU, %d elsewhere: %s", pl.NPUOps, len(pl.Ops), strings.Join(parts, ", "))
 		}
 	}
-	p := c.Program(context.Background())
+	p := c.Program(context.WithoutCancel(ctx))
 	outs := map[string][]float32{}
 	for name, b := range p.Out {
 		outs[name] = make([]float32, len(b)/2)

@@ -41,11 +41,14 @@ var poseCNN = cnn[*pose.Estimator]{
 	onNPU: (*pose.Estimator).OnNPU,
 	// a Core ML package with its host's part (pose.HostPart) spares the ONNX file
 	programOnly: true,
+	program:     poseProgram,
+	files:       poseFiles,
 }
 
 func init() {
 	r := bridge.Roles["pose"]
-	r.Prepare = poseCNN.prepare
+	r.Prepare, r.FetchInputs = poseCNN.prepare, poseCNN.fetchInputs
+	r.Parts = poseCNN.parts
 	r.Load = func(ctx context.Context, f airole.Files, e airole.LoadEnv) (io.Closer, error) {
 		p, device, where, closeDev, err := poseCNN.load(ctx, f, e)
 		if err != nil {

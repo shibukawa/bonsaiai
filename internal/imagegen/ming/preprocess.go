@@ -3,41 +3,17 @@ package ming
 import (
 	"image"
 	"image/color"
-	"math"
 
 	"github.com/shibukawa/hwnpu/internal/imagegen/ming/mil"
 	"github.com/shibukawa/hwnpu/internal/pixels"
 )
 
-// smartResize is Qwen2.5-VL's smart_resize: the sides rounded to multiples of factor, scaled
-// into [minPixels, maxPixels] keeping the aspect.
-func smartResize(h, w, factor, minPixels, maxPixels int) (int, int) {
-	round := func(x float64) int { return int(math.RoundToEven(x/float64(factor))) * factor }
-	hb, wb := max(factor, round(float64(h))), max(factor, round(float64(w)))
-	switch {
-	case hb*wb > maxPixels:
-		beta := math.Sqrt(float64(h*w) / float64(maxPixels))
-		hb = int(math.Floor(float64(h)/beta/float64(factor))) * factor
-		wb = int(math.Floor(float64(w)/beta/float64(factor))) * factor
-	case hb*wb < minPixels:
-		beta := math.Sqrt(float64(minPixels) / float64(h*w))
-		hb = int(math.Ceil(float64(h)*beta/float64(factor))) * factor
-		wb = int(math.Ceil(float64(w)*beta/float64(factor))) * factor
-	}
-	return hb, wb
-}
-
-// The processor's sizes (bailingmm_utils.fetch_image, mllm/preprocessor_config.json) and CLIP's
-// normalization.
+// The processor's sizes (bailingmm_utils.fetch_image, mllm/preprocessor_config.json); smartResize
+// and CLIP's normalization (clipMean, clipStd) are vision.go's.
 const (
 	fetchMinPixels = 4 * 28 * 28
 	fetchMaxPixels = 1024 * 28 * 28
 	visionPixels   = 451584 // min_pixels = max_pixels: 672 x 672 for a square
-)
-
-var (
-	clipMean = [3]float32{0.48145466, 0.4578275, 0.40821073}
-	clipStd  = [3]float32{0.26862954, 0.26130258, 0.27577711}
 )
 
 // VisionGrid is the vision tower's grid of patches (rows, columns) for an image of w x h, as

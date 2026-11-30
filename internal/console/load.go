@@ -180,3 +180,25 @@ func LoadingPart(bytes int64) (done func(ok bool)) {
 		})
 	}
 }
+
+// LoadSample is how long a slow load (a compile) of a program of Bytes took, for the next
+// processes' estimates (SeedLoadSamples): a process knows only its own loads, and the first
+// program it compiles showed no bar (FLUX.2 klein's prepare on the M1, 2026-12-01).
+type LoadSample struct {
+	Bytes   int64   `json:"bytes"`
+	Seconds float64 `json:"seconds"`
+}
+
+// SeedLoadSamples adds the slow loads of processes before (a file the caller keeps) ahead of
+// this process's own, which the estimates prefer when as near in size.
+func SeedLoadSamples(ss []LoadSample) {
+	var seeds []loadSample
+	for _, s := range ss {
+		if s.Bytes > 0 && s.Seconds > 0 {
+			seeds = append(seeds, loadSample{s.Bytes, time.Duration(s.Seconds * float64(time.Second))})
+		}
+	}
+	loads.Lock()
+	loads.samples = append(seeds, loads.samples...)
+	loads.Unlock()
+}

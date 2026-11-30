@@ -13,6 +13,7 @@ import (
 	"github.com/shibukawa/hwnpu/ai/speech/internal/bridge"
 	"github.com/shibukawa/hwnpu/internal/airole"
 	"github.com/shibukawa/hwnpu/internal/llm"
+	"github.com/shibukawa/hwnpu/internal/llm/chain"
 	"github.com/shibukawa/hwnpu/internal/llm/iron"
 	"github.com/shibukawa/hwnpu/internal/transcribe"
 )
@@ -62,6 +63,8 @@ func loadTranscribe(ctx context.Context, f airole.Files, e airole.LoadEnv) (io.C
 		err error
 	)
 	cpu := e.NPU.CPU(e.Def)
+	// a load bar for each program (its first load compiles it), by which ai.Plan shows its parts
+	ctx = chain.WithLoadBars(ctx, e.Log)
 	if dir := f.Path("iron"); dir != "" {
 		if dev, err = hwnpu.Open(ctx, hwnpu.WithVendor(hwnpu.VendorAMD)); err != nil {
 			return nil, err

@@ -27,6 +27,21 @@ type Role struct {
 	// what is missing from the shared layers or downloads it, and converts the programs unless
 	// a layer has them. It returns the files Load reads.
 	Prepare func(PrepareEnv) (Files, error)
+	// FetchInputs, when not nil, downloads what Prepare's conversion reads (the checkpoint),
+	// converting nothing. ai.Plan.Run calls it when its download of a model ahead (Prepare in a
+	// ctx of store.WithFetchOnly) found the conversion in no source (a *NotFetchedError) on a
+	// machine that converts (store.InputsAhead): the checkpoint then comes while another model
+	// compiles, not at this one's build (DA3-BASE's 500 MB waited through FLUX.2 klein's compile,
+	// 2026-11-30). A role sets it beside Prepare, outside the packages that convert: those are
+	// hashed for the exports' versions (internal/recipe CodeHash), and fetching changes no export.
+	FetchInputs func(PrepareEnv) error
+	// Parts, when not nil, says what Prepare and the first load will download and compile, before
+	// they start: each part (a program of the export, the checkpoint's files), its bytes, whether
+	// it is here and whether the first load compiles it. It reads (a source's entry.json, the
+	// sizes of a repository's files) and fetches nothing. ai.Plan shows them (models list) and
+	// Run draws a row for each (2026-12-01). A role sets it beside Prepare, outside the packages
+	// that convert, as FetchInputs.
+	Parts func(PrepareEnv) ([]Part, error)
 	// Load loads the model from the files alone: no network, no conversion.
 	Load func(ctx context.Context, f Files, env LoadEnv) (io.Closer, error)
 	// Revision counts the changes to what Prepare makes that call for preparing again: a store
@@ -77,6 +92,56 @@ func (r *Role) Accepts(m catalog.Model) error {
 		return fmt.Errorf("ai: %s has no %s, which the role %s needs", m.Name, r.Feature, r.Name)
 	}
 	return nil
+}
+
+// prefetchKey marks a context of WithPrefetch.
+type prefetchKey struct{}
+
+// WithPrefetch is ctx for a Prepare that ai.Plan.Run calls ahead, to download a model while it
+// compiles the one before (it converts nothing: the store's FetchOnly is set too). A role whose
+// Prepare does more than fetch and convert through the store (the tests' fakes) returns at once.
+func WithPrefetch(ctx context.Context) context.Context {
+	return context.WithValue(ctx, prefetchKey{}, true)
+}
+
+// Prefetch reports whether ctx is WithPrefetch's.
+func Prefetch(ctx context.Context) bool {
+	v, _ := ctx.Value(prefetchKey{}).(bool)
+	return v
+}
+
+// Part is a part of what a model's preparing makes ready: a program (compiled at the first
+// load) and the files it is downloaded in, or files it is converted from (a checkpoint's).
+type Part struct {
+	// Name names it as the bars of its download and its load do (dit_single_0.aimodel,
+	// transformer/diffusion_pytorch_model.safetensors); Of is what it is of (an export's name,
+	// a repository), shown before it.
+	Name, Of string
+	// Bytes is its size, 0 when not known; Here says it is on this machine (nothing downloaded).
+	Bytes int64
+	Here  bool
+	// Functions is how many functions the program has (its sizes), each compiled at its first
+	// load; 0 or 1 for one. FunctionNames are their names (s1024x1024, s1024x1024_refh1), as the
+	// Neural Engine's compiler names its procedures: how far a compile is (ai's compiler's log).
+	Functions     int
+	FunctionNames []string
+	// Compile: the first load compiles it for the NPU. Built: it is converted here (no source has
+	// the export), not downloaded. Input: a file it is converted from (a checkpoint's), not run.
+	Compile, Built, Input bool
+	// Compiled: a program to compile that is compiled on this machine already (the NPU's
+	// compiler's cache holds it), its load a matter of seconds. Prebuilt: one not compiled that
+	// a prebuilt program for this chip makes (its compile finished on the device, a few times
+	// faster). A partly prepared model counted all its programs as to compile: 19 of 40 compiled
+	// showed hours left (2026-12-01).
+	Compiled, Prebuilt bool
+}
+
+// Download is the bytes of p to download: none when it is here or built here.
+func (p Part) Download() int64 {
+	if p.Here || p.Built {
+		return 0
+	}
+	return p.Bytes
 }
 
 // PrepareEnv is what a role's Prepare is given.
@@ -205,6 +270,18 @@ func Lookup(name string) *Role {
 		}
 	}
 	return nil
+}
+
+// Every are the roles registered that run m (Accepts), in the order they were registered: what
+// a model is prepared for when it is named alone (ai.ModelsApp, hwnpu models prepare).
+func Every(m catalog.Model) []*Role {
+	var out []*Role
+	for _, r := range registered {
+		if r.Accepts(m) == nil {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 // For is the first role registered that runs m; nil when none does (or its package is not

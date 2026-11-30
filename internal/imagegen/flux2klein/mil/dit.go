@@ -86,16 +86,19 @@ func textStream(p string) stream {
 type ditGraph struct {
 	*graph
 	c        Dit
-	cos, sin *mlpackage.Var // (1, rows, 1, head_dim)
+	cos, sin *mlpackage.Var // (1, rows, 1, head_dim): the inputs cos and sin (RopeValues)
 	m        *mlpackage.Var // (1, mods, hidden): the program's modulation rows
 }
 
 func newDitGraph(g *graph, c Dit, mods int) *ditGraph {
 	d := &ditGraph{graph: g, c: c}
-	cs, sn := RopeValues(c)
+	// inputs, not constants: the programs of two sizes of the same rows (768 x 1152 and 1152 x
+	// 768) or of an edit and a size of the same image rows are then one function (DitKey), which
+	// the device compiles once. Measured on an M1 (two single blocks, 2026-11-30): the same
+	// time a call (154.4 ms at 512 x 512, 772 ms at 1024 x 1024) and compile, the same output
 	R := c.Rows()
-	d.cos = g.F16s(fmt.Sprintf("dit_rope_cos_%d", R), []int{1, R, 1, c.HeadDim}, cs)
-	d.sin = g.F16s(fmt.Sprintf("dit_rope_sin_%d", R), []int{1, R, 1, c.HeadDim}, sn)
+	d.cos = g.Input("cos", 1, R, 1, c.HeadDim)
+	d.sin = g.Input("sin", 1, R, 1, c.HeadDim)
 	d.m = g.Input("mods", 1, mods, c.Hidden)
 	return d
 }
@@ -211,8 +214,9 @@ func (d *ditGraph) single(i int, x *mlpackage.Var, r int) *mlpackage.Var {
 // streams (the image stream's rows, then the text's) divided by DitScale; for the first group x
 // is the latents' patches (1, image rows, 128: the picture's, then the references'), which it
 // embeds, and ctx (1, text rows, hidden) Ctx's output. mods (1, 12, hidden): the double blocks'
-// image modulation rows, then their text's (the same for every block). Output y, the residual
-// streams after them. With references the program's name ends with their RefsName.
+// image modulation rows, then their text's (the same for every block); cos and sin (1, rows, 1,
+// head_dim) the rows' rotary embedding (RopeValues). Output y, the residual streams after them.
+// With references the program's name ends with their RefsName.
 func Doubles(c Dit, first, count int) *Part {
 	return part(fmt.Sprintf("dit_double_%d%s", first, refsSuffix(c)), func(g *graph) {
 		N, E := c.ImageRows(), c.Hidden
@@ -233,7 +237,7 @@ func Doubles(c Dit, first, count int) *Part {
 }
 
 // Singles is the single blocks first..first+count-1 over x as Doubles' output; mods (1, 3,
-// hidden) their shift, scale and gate rows. The last group ends with norm_out and proj_out of the
+// hidden) their shift, scale and gate rows; cos and sin as Doubles'. The last group ends with norm_out and proj_out of the
 // image's rows, its mods 2 rows more (norm_out's scale and shift): output (1, tokens, 128), the
 // velocity of the patches. Else the output is the residual streams.
 func Singles(c Dit, first, count int) *Part {
@@ -254,6 +258,19 @@ func Singles(c Dit, first, count int) *Part {
 		}
 		g.Output(x)
 	})
+}
+
+// DitKey is what a group of the DiT's blocks depends on of c: the image stream's rows and the
+// text's, and for the last group of single blocks (last) the picture's patches it gives. Two
+// configurations of one key have the same program, their positions told by the inputs cos and
+// sin (RopeValues): 768 x 1152 and 1152 x 768, or 512 x 512 from two references of 512 and 768 x
+// 1024 before the last group.
+func DitKey(c Dit, last bool) string {
+	k := fmt.Sprintf("i%d_t%d", c.ImageRows(), c.TextRows)
+	if last {
+		k += fmt.Sprintf("_p%d", c.Tokens())
+	}
+	return k
 }
 
 // refsSuffix is the end of the name of a program of c's references: "" without any.

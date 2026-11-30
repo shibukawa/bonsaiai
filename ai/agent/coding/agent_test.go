@@ -102,14 +102,14 @@ func TestRun(t *testing.T) {
 	}
 	var log []string
 	ev := Events{
-		Call:   func(name, what string) { log = append(log, name+" "+what) },
-		Result: func(name, result string) { log = append(log, "= "+strings.SplitN(result, "\n", 2)[0]) },
+		Call:   func(c Call) { log = append(log, c.ID+" "+c.Name+" "+c.What) },
+		Result: func(c Call, o Outcome) { log = append(log, "= "+strings.SplitN(o.Text, "\n", 2)[0]) },
 	}
 	got, err := s.Run(context.Background(), "fix add", ev)
 	if err != nil || got != "Fixed add." {
 		t.Fatalf("Run = %q, %v", got, err)
 	}
-	want := []string{"read main.go", "= package main", "edit main.go", "= Edited main.go at line 6.", "bash grep -n 'a + b' main.go", "= 6:\treturn a + b"}
+	want := []string{"call_1 read main.go", "= package main", "call_2 edit main.go", "= Edited main.go at line 6.", "call_3 bash grep -n 'a + b' main.go", "= 6:\treturn a + b"}
 	if !slices.Equal(log, want) {
 		t.Errorf("events %q\nwant   %q", log, want)
 	}
@@ -604,8 +604,8 @@ func TestAllow(t *testing.T) {
 		said("ok"),
 	}}
 	var asked []string
-	s, err := New(m, Config{Dir: dir, Allow: func(tool, what string) bool {
-		asked = append(asked, tool+" "+what)
+	s, err := New(m, Config{Dir: dir, Allow: func(_ context.Context, c Call) bool {
+		asked = append(asked, c.Name+" "+c.What)
 		return false
 	}})
 	if err != nil {
@@ -629,8 +629,8 @@ func TestAllow(t *testing.T) {
 	// a command on the allow list runs without asking
 	m = &script{answers: []text.Answer{calls(call("bash", map[string]any{"command": "touch made"})), said("ok")}}
 	asked = nil
-	s, _ = New(m, Config{Dir: dir, AllowList: []string{"touch *", "ls*"}, Allow: func(tool, what string) bool {
-		asked = append(asked, tool+" "+what)
+	s, _ = New(m, Config{Dir: dir, AllowList: []string{"touch *", "ls*"}, Allow: func(_ context.Context, c Call) bool {
+		asked = append(asked, c.Name+" "+c.What)
 		return false
 	}})
 	if _, err := s.Run(context.Background(), "task", Events{}); err != nil {
@@ -830,7 +830,7 @@ func TestSearchTool(t *testing.T) {
 		t.Errorf("no query: %q", got)
 	}
 	fs.err = errors.New("boom")
-	if got := s.cfg.search(context.Background(), map[string]any{"query": "y"}); got != "The search failed: boom" {
+	if got := s.cfg.search(context.Background(), map[string]any{"query": "y"}).Text; got != "The search failed: boom" {
 		t.Errorf("failure: %q", got)
 	}
 }
@@ -901,5 +901,152 @@ func TestSearchFirst(t *testing.T) {
 	}
 	if r := []rune(firstLine(strings.Repeat("あ", 120) + "\nx")); len(r) != 100 {
 		t.Errorf("firstLine: %d runes", len(r))
+	}
+}
+
+// The events say each call's ID and file, whether it failed and what it changed.
+func TestOutcomes(t *testing.T) {
+	skipShell(t)
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "a.txt"), []byte("one\n"), 0o644)
+	m := &script{answers: []text.Answer{
+		calls(call("read", map[string]any{"path": "none"})),
+		calls(call("read", map[string]any{"path": "a.txt"})),
+		calls(call("edit", map[string]any{"path": "a.txt", "old": "one", "new": "two"})),
+		calls(call("write", map[string]any{"path": "b.txt", "content": "new\n"})),
+		calls(call("bash", map[string]any{"command": "exit 3"})),
+		calls(call("bash", map[string]any{"command": "touch c"})),
+		said("ok"),
+	}}
+	type got struct {
+		c Call
+		o Outcome
+	}
+	var log []got
+	s, err := New(m, Config{Dir: dir, Allow: func(_ context.Context, c Call) bool { return c.What != "touch c" }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ev := Events{Result: func(c Call, o Outcome) { log = append(log, got{c, o}) }}
+	if _, err := s.Run(context.Background(), "task", ev); err != nil {
+		t.Fatal(err)
+	}
+	if len(log) != 6 {
+		t.Fatalf("%d results", len(log))
+	}
+	for i, want := range []struct {
+		id, path string
+		failed   bool
+	}{
+		{"call_1", filepath.Join(dir, "none"), true},
+		{"call_2", filepath.Join(dir, "a.txt"), false},
+		{"call_3", filepath.Join(dir, "a.txt"), false},
+		{"call_4", filepath.Join(dir, "b.txt"), false},
+		{"call_5", "", true},
+		{"call_6", "", true},
+	} {
+		if g := log[i]; g.c.ID != want.id || g.c.Path != want.path || g.o.Failed != want.failed {
+			t.Errorf("result %d: %s %q failed %v, want %s %q %v (%q)", i, g.c.ID, g.c.Path, g.o.Failed, want.id, want.path, want.failed, g.o.Text)
+		}
+	}
+	if c := log[2].o.Change; c == nil || c.Old != "one\n" || c.New != "two\n" || c.Created {
+		t.Errorf("edit's change %+v", c)
+	}
+	if c := log[3].o.Change; c == nil || c.Old != "" || c.New != "new\n" || !c.Created {
+		t.Errorf("write's change %+v", c)
+	}
+	if log[0].o.Change != nil || log[4].o.Change != nil {
+		t.Error("a change for a call that changed nothing")
+	}
+}
+
+// Extra tools are offered after the others, and asked about when they write.
+func TestExtra(t *testing.T) {
+	ran := 0
+	extra := &Tool{Name: "lookup", Writes: true, Decl: text.Tool{Name: "lookup", Parameters: json.RawMessage(`{"type":"object"}`)},
+		Run: func(context.Context, map[string]any) Outcome { ran++; return done("found") }}
+	m := &script{answers: []text.Answer{calls(call("lookup", map[string]any{})), said("ok")}}
+	asked := 0
+	s, err := New(m, Config{Dir: t.TempDir(), Tools: []string{"read"}, Extra: []*Tool{extra},
+		Allow: func(context.Context, Call) bool { asked++; return true }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if names := s.Tools(); len(names) != 2 || names[1].Name != "lookup" {
+		t.Fatalf("tools %+v", names)
+	}
+	if _, err := s.Run(context.Background(), "task", Events{}); err != nil {
+		t.Fatal(err)
+	}
+	if ran != 1 || asked != 1 || m.seen[1][3].Text != "found" {
+		t.Errorf("ran %d, asked %d, told %q", ran, asked, m.seen[1][3].Text)
+	}
+	if _, err := New(m, Config{Dir: t.TempDir(), Tools: []string{"read"}, Extra: []*Tool{{Name: "read"}}}); err == nil {
+		t.Error("a tool of the same name as read")
+	}
+}
+
+// memFiles are files in memory, as an editor's buffers: what read sees, where write goes.
+type memFiles map[string]string
+
+func (m memFiles) ReadFile(_ context.Context, path string) ([]byte, error) {
+	if t, ok := m[path]; ok {
+		return []byte(t), nil
+	}
+	return os.ReadFile(path)
+}
+
+func (m memFiles) WriteFile(_ context.Context, path string, data []byte, _ os.FileMode) error {
+	m[path] = string(data)
+	return nil
+}
+
+// read, edit and write go through Config.Files: an unsaved buffer is read, a change goes to it.
+func TestFiles(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "a.txt")
+	os.WriteFile(path, []byte("on disk\n"), 0o644)
+	files := memFiles{path: "in the buffer\n"}
+	m := &script{answers: []text.Answer{
+		calls(call("read", map[string]any{"path": "a.txt"})),
+		calls(call("edit", map[string]any{"path": "a.txt", "old": "buffer", "new": "editor"})),
+		said("ok"),
+	}}
+	s, err := New(m, Config{Dir: dir, Files: files})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Run(context.Background(), "task", Events{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.seen[1][3].Text; got != "in the buffer" {
+		t.Errorf("read %q", got)
+	}
+	if files[path] != "in the editor\n" {
+		t.Errorf("buffer %q", files[path])
+	}
+	if b, _ := os.ReadFile(path); string(b) != "on disk\n" {
+		t.Errorf("the disk was written: %q", b)
+	}
+}
+
+// Restore puts a conversation back, and the call IDs go on from its count.
+func TestRestore(t *testing.T) {
+	dir := t.TempDir()
+	m := &script{answers: []text.Answer{calls(call("read", map[string]any{"path": "none"})), said("ok")}}
+	s, _ := New(m, Config{Dir: dir})
+	s.Restore([]text.Message{{Role: "system", Text: "old"}, {Role: "user", Text: "hi"}, {Role: "assistant", Text: "hello"}}, 7)
+	if msgs := s.Messages(); len(msgs) != 3 || msgs[0].Text == "old" || msgs[1].Text != "hi" {
+		t.Fatalf("messages %+v", msgs)
+	}
+	var id string
+	if _, err := s.Run(context.Background(), "again", Events{Call: func(c Call) { id = c.ID }}); err != nil {
+		t.Fatal(err)
+	}
+	if id != "call_8" || s.Calls() != 8 {
+		t.Errorf("call %s, %d calls", id, s.Calls())
+	}
+	if len(m.seen[0]) != 4 || m.seen[0][2].Text != "hello" {
+		t.Errorf("the model saw %+v", m.seen[0])
 	}
 }

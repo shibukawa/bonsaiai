@@ -20,14 +20,15 @@ hwnpu は、モデルを手で変換させません。初めて使うときに�
 ### 1.1 初めて使うとき
 
 ```
-hwnpu-chat -m LFM3-1.7B
+hwnpu models prepare LFM3-1.7B
    │
-   ├─ チェックポイント (元の重み)   → Hugging Face から取る
-   ├─ NPU 向けの変換               → この機械で作る (数分)
-   └─ 答える
+   ├─ NPU 向けの変換       → 取得元 (HWNPU_MODEL_SOURCE) から取る
+   └─ この NPU 向けのコンパイル → この機械で (数秒から数分)
+
+hwnpu-chat -m LFM3-1.7B    → キャッシュから、ネットにつながずに動く
 ```
 
-ダウンロードしたファイルも、変換の結果も、キャッシュに残ります。2 回目は数秒で始まり、同じモデルを使うほかの hwnpu のコマンドも同じファイルを使います。
+モデルは 1 度準備し、そのあとはネットにつながずに動きます (2.7)。ビルド役 (取得元に書き戻す `?writeback=true` の機械) では、取得元にないモデルをこの機械で変換し (数分。チェックポイントは Hugging Face から取る)、取得元に置きます。ビルド役のコマンドは、今までどおり初回の実行で準備もします。どれもキャッシュに残り、同じモデルを使うほかの hwnpu のコマンドも同じファイルを使います。
 
 ### 1.2 置き場所
 
@@ -199,6 +200,18 @@ hwnpu cache clean                   書き戻しが切れて残したものを�
 
 ---
 
+### 2.7 準備してから動かす
+
+決まり: 準備したモデルの実行は、ネットにつながない。取得元 (NAS も) にも Hugging Face にも。ただしビルド役 (取得元に書き戻す機械) は別。
+
+- **準備**は `hwnpu models prepare MODEL...` (コマンドごとの `hwnpu-chat models prepare MODEL`、`hwnpu-image ...`、`hwnpu-audio ...`、アプリの `APP models prepare` も同じ処理。ai パッケージの `Plan.Run`)。実行が読むものを全部取得元から取り (変換、表、トークナイザのバイナリ、深度モデルの全サイズ、gpt-oss の experts のパック、Qwen3.6 の派生チェックポイント)、この機械の NPU 向けにコンパイルします。`models download MODEL...` はコンパイルせずに取るだけ。
+- **ビルド役でない機械は変換しません。** 取得元にないものは、それを名指しするエラー (`... is neither here nor in the sources ... a builder puts it in the sources`) になります。ビルド役が作って (`hwnpu-dev models package`、またはそこでの任意のコマンド) 取得元に置きます。チェックポイントも落としません。
+- **準備していないモデルの実行はエラー**です (`hwnpu-chat: X is not prepared on this machine: prepare it first (hwnpu models prepare X)`)。ダウンロードはしません。ビルド役では今までどおり、コマンドの初回で準備します。
+- **実行は何にもつながりません。** hwnpud は準備したモデルの読み込みとその呼び出しすべてに、取得元のない文脈 (`store.WithOffline`) を渡します。初めて使うサイズも、初めてコンパイルするプログラムも (ビルド済みプログラムは準備のときに探し、実行のときには探さない)、手元のものを使うか、失敗します。
+- **確かめ方**: `hwnpu-dev daemon --offline -- COMMAND` は、このチェックアウトの hwnpud を、取得元とプロキシを記録係にして動かし、受けたリクエストを全部出して、1 つでもあれば失敗にします。
+
+experts のパック (チェックポイントのままの experts を CPU で動かすモデル: gpt-oss) は、実行がチェックポイントから読むものだけを集めたものです。各層の MXFP4 の experts、ルーター、norm を 1 つの safetensors に入れ、テンソルごとに 16 KiB のページの頭から置きます。丸ごと mmap し、ページ単位でワイヤ、先読み、解放します。ビルド役がチェックポイントから書き (キャッシュの `experts/OWNER/NAME/experts.safetensors`、取得元では種類 `experts` のエントリ)、準備する機械はチェックポイントの代わりにこれを取ります (gpt-oss-20b: 13.8 GB ではなく 10.2 GB)。
+
 ## 3. ユーザーリファレンス
 
 ### 3.1 環境変数
@@ -254,6 +267,10 @@ URL の後ろに足せる設定:
 | `clear PATTERN [--kind K] [--all]` | 名前の単位を消す (端末では確かめる。`-y`) |
 | `clean [-n] [-y]` | 書き戻す取得元から、切れた書き戻しの残りを消す |
 | `hwnpu memory [MODEL [GB\|--forget]]` | モデルを何 GB の形で動かすか |
+| `hwnpu models prepare MODEL...` | モデルを取得元から取り、この NPU 向けにコンパイルする。そのあとはネットにつながずに動く (2.7)。`hwnpu-chat`、`hwnpu-image`、`hwnpu-audio` にも同じ `models prepare` がある |
+| `hwnpu models download MODEL...` | コンパイルせずに取るだけ (NPU はいらない) |
+| `hwnpu models outdated [--all] [--json] [--offline]` | キャッシュの変換のうち、今の hwnpu がそのままでは取らないもの (版、lowering、元のファイルのコミットが古い) と、取得元に今のものがあるか。実行は手元の変換を版だけで判断するので、古い lowering などは作り直すまで使われる。何も変えない |
+| `hwnpu models update [MODEL...] [-n] [-y]` | 古い変換 (名指ししたモデルのもの) を消し、そのモデルを準備し直す (取得元から。ビルド役では取得元にないものを変換する)。ビルド役でない機械では、取得元にまだ今のものがない変換は残す |
 
 `hwnpu-dev models` (変換を作る人向け。`MODEL/TARGET` の TARGET は `amd-xdna2`、`coreai`、`coreai-ARCH`、`coreai-all`):
 

@@ -62,7 +62,10 @@ were removed without wrappers.
   conversion would start (`llm.MayConvert`, in `StartExport`/`StartProgram`, chat's `convert` and
   `convertShared`, the tables, `SharedExportOr` and the image exports) and is listed. It brings the
   checkpoint too (the files the sources' lock names, else a chat model's config, tokenizer and
-  weights; `--no-checkpoint` leaves it), so that conversions can be tried on the model afterwards.
+  weights), so that conversions can be tried on the model afterwards. `--no-checkpoint` leaves it, and
+  also what a conversion missing from the sources would read (`llm.WithNoCheckpoint`: `chat.FetchWeights`
+  downloads nothing, the export is listed) and the checkpoint a run reads beside its conversions
+  (gpt-oss's experts on the CPU), which the run downloads itself.
 - `hwnpu-dev sources` is the upkeep of the sources: `list` (alone: the root and the sources in effect),
   `ls`, `import` (folders made by hand), `update` (locks to a new commit), `verify`, `gc`. What a cut-off
   writeback left is `hwnpu cache clean`'s. `hwnpu-dev cache` and `hwnpu-dev prebuild`, the names of
@@ -170,8 +173,13 @@ mature Go agent library fit. System prompt and 4 tool declarations: 629 tokens (
   (with `tool_call_id`), repeat until an answer has no calls.
 - Thinking of earlier rounds is not kept (`--keep-thinking` keeps it; it eats the 16K context).
 - Context budget: before each request, `Count`; past `Context() - Reserve` (`-n`, default 2048), fold old
-  tool results to their first line + `[... N more lines omitted]`, newest 4 kept. No summary generation.
-  Still too long: `ErrContext`.
+  tool results to their first line + `[... N more lines omitted]` + up to 3 lines that share the most words
+  with the task (BM25, `line N: ...`, `--fold-matches`), newest 4 kept. No summary generation. Still too long:
+  `ErrContext`.
+- Notes between conversations (on by default; `--no-notes`): `remember` / `forget`, the newest notes frozen in
+  the system prompt, the others found by BM25 for each task and put in the user message. Kept in
+  `~/.config/hwnpu/memory`, a set per working directory; `/session [NAME]` lists or switches sets, `/memory
+  [add TEXT|forget N]` shows and edits notes ([agent-memory.md](agent-memory.md)).
 - System prompt in 3 layers: a short fixed core, rules per tool offered (fewer tools, fewer rules), and
   `AGENTS.md` (up to 4000 chars). Nothing per task in the system prompt: the engine does not re-read a
   common prefix, so what changes goes in the user message. `--system FILE` replaces the opening;
@@ -198,6 +206,8 @@ Guards (a 1.7B model needs guards more than rules):
 | Same call (name + args) twice: not run, a nudge; third: `ErrLoop` | Repeated calls after the fix |
 | Answer ≥ 20 words and ≥ 70 % the same words as the previous answer: final, calls dropped (`similar`) | The model kept appending `echo "done"` to its summary |
 | On a loop or the round limit (`--steps`, 30), one request without tools asks for a short summary (`close`) | Tasks ended with no summary |
+| A command that names a file outside the directory to delete, move or write (`rm`, `mv`, `cp`'s target, `dd of=`, `tee`, `find -delete`, `>` / `>>`) is not run, even with `--yes` (`outsideChange`); without a sandbox, a path from a variable too | Told "Delete the tmp directory if it exists." under `--yes`, LFM3-1.7B emptied the machine's `/tmp` (everything of the user's there, 2026-11-29) |
+| Linux with Landlock: every command runs confined (`startConfined`): it reads and runs anything, writes beneath the directory, a `TMPDIR` of its own (`~/.cache/hwnpu-agent/tmp-*`, removed after it), the Go caches and `--writable` alone. The rules are set on an OS thread locked to its goroutine and never unlocked, so the thread ends with it; the agent's own process is not confined. `--unconfined` turns both off. macOS (sandbox-exec) and Windows: not yet | The guard does not see what a script or a program does |
 | edit/write a file not read: refused (`Session.seen`; written files count; `/reset` forgets) | From little-coder |
 | Thinking capped at `--think-budget` (1024; 0 none): the engine inserts `</think>` (`chat.ThinkLimit`) | Small models think for thousands of tokens |
 | Before write/edit/bash, `Config.Allow`: y/N on the terminal; `--yes` skips; no terminal and no `--yes`: refuse all. `--allow "go *,ls*"`: `*` any text, each part split at `&&`, `\|\|`, `;`, `\|`, newline must match | Safety |
@@ -256,8 +266,24 @@ program that holds the prompt. `--cpu` runs `milcpu` for checking. Model details
   < 1 s or nothing is known. Progress = elapsed ÷ estimate, linear to 0.8, then `1 - 0.04 / (x - 0.6)`
   (90 % at the estimate, 97 % at twice), never past 99 %; `(estimated)`, no time left. Split models report
   parts with `console.LoadingPart(bytes)`; failed loads (`Bar.Failed`) are not learned. Estimates live in
-  the process only. Sizes: `llm.ProgramBytes`, `llm.PartBytes`.
-- hwnpu-chat load lines: `[1/2] Qwen3-0.6B 15s, 8 tokens per call, 1 part, all on the NPU`, then `loaded
+  the process only (a prepare seeds them, below). Sizes: `llm.ProgramBytes`, `llm.PartBytes`.
+- `APP models prepare` (`ai.Plan.Run`, `console.Board`): a row per model (waiting, downloading, to build,
+  converting, compiling, ready) and its parts under the one at work: each download and program load going
+  on with its bar, `✓ 17 loaded` with the last, `· 22 to compile` with the next names; a waiting model shows
+  `40 programs, 3.4 GB to download, ~2h to compile`; the footer the models ready, the bytes downloaded of all
+  with speed and time left, `programs 17/40` and the compile left of all. Cut to the terminal's height
+  (`+N more`); on no terminal a line at each phase, tenth of a download and program loaded. The parts come
+  before the run from the role (`airole.Role.Parts`: an export's `entry.json` here or in a source, grouped by
+  program; a checkpoint's sizes), so the list and the counts are known from the start. One `.aimodel` holds
+  a function per picture size and edit (`hwnpu-io-FUNCTION.json`), and its first load compiles each: FLUX.2
+  klein's `dit_double_2` of 9 took 35 min on the M1, one of 1 about 2 min — the size alone misses this
+  (2026-12-01). So a prepare keeps each compile (a load of ≥ 1 s: bytes, functions, seconds) in
+  `cache/work/compile-times.json` at once (a prepare stopped in a compile never returns), estimates a program
+  as the nearest kept compile's time a function × the size ratio × its functions, and shows the time left
+  `(estimated)` — the user asked for the whole picture over an exact figure. The console's load bars of the
+  other commands keep their own (by size, in the process, no time left).
+- hwnpu-chat load lines: `[1/2] c40960-q8 (Qwen3-0.6B) 15s, 8 tokens per call, 1 part, all on the NPU` (the
+  package first, as a prepare's parts name it), then `loaded
   … in 34s, 2 programs, all on the NPU` and `ready after 35s: converting, loading and compiling 35s`
   (`console.Prepared`). File names only with `HWNPU_PROFILE=1`.
 - hwnpu-image: per-part counts and spinners for export and load; a step bar (time per step, time left);
@@ -372,8 +398,8 @@ program that holds the prompt. `--cpu` runs `milcpu` for checking. Model details
 - Choosing a chat model by use (`-use chat|embed`): models of one use will multiply; names instead.
 - Parallel downloads: per-file time left is wrong when the bandwidth shifts (4 GB + 1 GB at 100 MB/s show
   80 s and 20 s; both end at 50 s, the same as one at a time).
-- A time-left figure on load bars: the estimate is unreliable.
-- Keeping load estimates on disk.
+- A time-left figure on the other commands' load bars, and their estimates on disk: the estimate by size
+  alone is unreliable (`models prepare` estimates by functions and keeps its compiles, above).
 - `gh` for issues: the user checks and sends in the browser.
 - Agent: an existing Go agent library (kfet/agent has Anthropic types and no provider; pigo and og are CLIs
   with internal packages); Pi's TypeScript extension system (`agent.Config` functions, AGENTS.md,

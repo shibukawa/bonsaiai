@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/shibukawa/hwnpu/ai/flow"
 	"github.com/shibukawa/hwnpu/internal/airole"
@@ -39,6 +40,9 @@ type fakes struct{ prepared, loads, closed, warmed int }
 func (f *fakes) role(name, feature string, kinds ...chat.Kind) *airole.Role {
 	return &airole.Role{Name: name, Kinds: kinds, Feature: feature,
 		Prepare: func(e airole.PrepareEnv) (files airole.Files, err error) {
+			if airole.Prefetch(e.Ctx) {
+				return files, nil // nothing to download ahead
+			}
 			f.prepared++
 			if err := os.MkdirAll(e.Dir, 0o755); err != nil {
 				return files, err
@@ -111,6 +115,9 @@ func TestPlanRunOpen(t *testing.T) {
 	if p.DownloadBytes() <= 0 || p.MemoryGB() <= 0 {
 		t.Errorf("download %d bytes, %.1f GB running: the definitions have both", p.DownloadBytes(), p.MemoryGB())
 	}
+	if n := p.Need(); len(n.Models) != 2 || n.DownloadBytes != p.DownloadBytes() || n.FreeBytes != n.DownloadBytes+n.DiskBytes {
+		t.Errorf("need of an empty store: %+v", n)
+	}
 	if ls := p.Licenses(); len(ls) != 2 || !strings.HasPrefix(ls[0].URL, "https://huggingface.co/") || !ls[0].Accepted {
 		t.Errorf("licenses %+v", ls)
 	}
@@ -128,7 +135,9 @@ func TestPlanRunOpen(t *testing.T) {
 	if f.prepared != 2 || f.loads != 0 {
 		t.Errorf("download: prepared %d, loaded %d, want 2 and 0", f.prepared, f.loads)
 	}
-	if len(lines) != 2 || lines[0] != "converting whisper-large-v3-turbo" {
+	// the two download together: their conversions are in the order the downloads end
+	slices.Sort(lines)
+	if len(lines) != 2 || lines[0] != "converting plamo-3-translate-0.8b" || lines[1] != "converting whisper-large-v3-turbo" {
 		t.Errorf("progress lines %q", lines)
 	}
 	if !p.Ready() || p.Compiled() {
@@ -164,7 +173,7 @@ func TestPlanRunOpen(t *testing.T) {
 	if f.prepared != 2 || f.loads != 2 || f.closed != 2 {
 		t.Errorf("prepare: prepared %d, loaded %d, closed %d, want 2, 2 and 2", f.prepared, f.loads, f.closed)
 	}
-	if want := []Stage{StageCompile, StageDone, StageCompile, StageDone}; !slices.Equal(stages, want) {
+	if want := []Stage{StageQueued, StageQueued, StageCompile, StageDone, StageCompile, StageDone}; !slices.Equal(stages, want) {
 		t.Errorf("stages %v, want %v", stages, want)
 	}
 	if f.warmed != 2 {
@@ -201,7 +210,7 @@ func TestPlanRunOpen(t *testing.T) {
 				messages++
 			}
 		})
-		if err != nil || messages != 1 || !strings.Contains(log.String(), "converting ") || !strings.Contains(log.String(), "downloading and converting") || !strings.Contains(log.String(), "done in") {
+		if err != nil || messages != 1 || !strings.Contains(log.String(), "converting ") || !strings.Contains(log.String(), "): downloading\n") || !strings.Contains(log.String(), "done in") {
 			t.Errorf("with Plan.Log: %v, %d messages, log %q", err, messages, log.String())
 		}
 	}
@@ -917,5 +926,69 @@ func TestPlanDownloadWithCheckpoint(t *testing.T) {
 	defer func() { airole.Here = saved }()
 	if it := plan(); it.Ready || it.Download != int64(m.BytesFor("amd")) || it.Download <= 0 {
 		t.Errorf("the checkpoint here, AMD's NPU: ready %v, download %d, want the export's %d", it.Ready, it.Download, int64(m.BytesFor("amd")))
+	}
+}
+
+// TestNeed: Need counts the models that are not here, a model two uses pick once.
+func TestNeed(t *testing.T) {
+	p := &Plan{Items: []Item{
+		{Use: "a", Model: "m1", Download: 100, Disk: 50},
+		{Use: "b", Model: "m1", Download: 100, Disk: 50},
+		{Use: "c", Model: "m2", Ready: true, Disk: 7},
+		{Use: "d", Model: "m3", Disk: 30},
+	}}
+	n := p.Need()
+	if len(n.Models) != 2 || n.Models[0] != "m1" || n.Models[1] != "m3" || n.DownloadBytes != 100 || n.DiskBytes != 80 || n.FreeBytes != 180 {
+		t.Errorf("need %+v", n)
+	}
+	if p.DownloadBytes() != 100 || p.DiskBytes() != 87 {
+		t.Errorf("download %d, disk %d", p.DownloadBytes(), p.DiskBytes())
+	}
+	if n := (&Plan{Items: []Item{{Model: "m", Ready: true}}}).Need(); len(n.Models) != 0 || n.FreeBytes != 0 {
+		t.Errorf("need when all is here: %+v", n)
+	}
+}
+
+// TestPrefetchWhileCompiling: while the first model compiles, the next one is downloaded ahead
+// (its Prepare with airole.Prefetch), and Run's own preparing of it comes after, once.
+func TestPrefetchWhileCompiling(t *testing.T) {
+	ownDefinitions(t)
+	var f fakes
+	ahead := make(chan string, 4)
+	stt := f.role("transcribe", "", chat.KindTranscribe)
+	tr := f.role("translate", "translation", chat.KindChat)
+	prepare := tr.Prepare
+	tr.Prepare = func(e airole.PrepareEnv) (airole.Files, error) {
+		if airole.Prefetch(e.Ctx) {
+			ahead <- e.Model.Name
+		}
+		return prepare(e)
+	}
+	// the first model's compile goes on until the second was fetched ahead (or a timeout)
+	load := stt.Load
+	var during bool
+	stt.Load = func(ctx context.Context, files airole.Files, e airole.LoadEnv) (io.Closer, error) {
+		select {
+		case <-ahead:
+			during = true
+		case <-time.After(5 * time.Second):
+		}
+		return load(ctx, files, e)
+	}
+	ctx := context.Background()
+	app := NewApp("test", Define[*fakeModel](stt, "transcribe"), Define[*fakeModel](tr, "translate")).Memory(8)
+	app.Store = testStore(t)
+	p, err := app.Plan(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Run(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !during {
+		t.Error("the second model was not fetched ahead while the first compiled")
+	}
+	if f.prepared != 2 || f.loads != 2 {
+		t.Errorf("prepared %d, loaded %d, want 2 and 2 (the fetch ahead is not a preparing)", f.prepared, f.loads)
 	}
 }

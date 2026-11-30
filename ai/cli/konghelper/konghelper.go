@@ -60,11 +60,22 @@ func HelpWithoutArgs() kong.Option {
 	})
 }
 
-// Models is the command of an app's models: models (the list), models download, models prepare.
+// Models is the command of an app's models: models (the list), models download, models prepare,
+// models env.
 type Models struct {
 	List     ModelsList     `cmd:"" default:"1" help:"The models the app uses and its network: which are here, what the others take to download, what they take running beside what this machine has for models, their licenses (the command when none is named)."`
 	Download ModelsDownload `cmd:"" help:"Download the models that are not here and convert their programs, without loading them: no NPU is needed, and the app then starts without the network."`
 	Prepare  ModelsPrepare  `cmd:"" aliases:"compile" help:"Download and convert as download does, then load each model once on this machine's NPU, which compiles its programs for it, so that the app's first run does not wait for that."`
+	Env      ModelsEnv      `cmd:"" help:"The settings the models are prepared and run with, as go env shows Go's: hwnpud's, from the .env files it reads, and the names of what the shell sets that it does not use."`
+}
+
+// ModelsEnv is models env (cli.Env).
+type ModelsEnv struct {
+	JSON bool `help:"Write the settings as JSON."`
+}
+
+func (c ModelsEnv) Run(ctx context.Context, app *ai.App) error {
+	return cli.Env(ctx, app, cli.EnvOptions{JSON: c.JSON})
 }
 
 // ModelsList is models list (cli.List).
@@ -79,11 +90,14 @@ func (c ModelsList) Run(ctx context.Context, app *ai.App) error {
 // prepareFlags are what download and prepare share.
 type prepareFlags struct {
 	AcceptLicense bool `name:"accept-license" help:"Accept the licenses that ask to be accepted before their models are downloaded (they are shown; without this, a terminal is asked)."`
+	Yes           bool `short:"y" help:"Go on without asking: the sizes to download and on the disk are shown first, and a terminal is asked whether to go on."`
 	Quiet         bool `short:"q" help:"Only the stages, not the lines of the downloads and conversions."`
+	// Models are models of the definitions to prepare in place of the app's uses.
+	Models []string `arg:"" optional:"" name:"model" help:"Models of the definitions to make ready in place of the app's own (each for every use of it this program has)."`
 }
 
 func (f prepareFlags) options() cli.PrepareOptions {
-	return cli.PrepareOptions{AcceptLicenses: f.AcceptLicense, Quiet: f.Quiet}
+	return cli.PrepareOptions{AcceptLicenses: f.AcceptLicense, Yes: f.Yes, Quiet: f.Quiet, Models: f.Models}
 }
 
 // ModelsDownload is models download (cli.Download).
@@ -140,4 +154,40 @@ type Status struct {
 
 func (c Status) Run(ctx context.Context, app *ai.App) error {
 	return cli.Status(ctx, app, cli.StatusOptions{JSON: c.JSON, Watch: c.Watch, Wake: c.Wake})
+}
+
+// ByName is the command of the models a program names on its command line rather than in its
+// app (hwnpu, hwnpu-chat, hwnpu-image, hwnpu-audio): models prepare MODEL... and models download
+// MODEL..., which make those models of the definitions ready as an app's models prepare does
+// (ai.ModelsApp): taken from the sources, and on a builder (a source written back to) converted
+// where they lack them. A prepared model runs without the network. Bind gives it an app for its
+// name and store (ai.NewApp(PROGRAM)).
+type ByName struct {
+	Prepare  PrepareByName  `cmd:"" aliases:"compile" help:"Make the models named ready: take them from the sources, then load each once on this machine's NPU, which compiles its programs; they run without the network after."`
+	Download DownloadByName `cmd:"" help:"Take the models named from the sources, without loading them (no NPU needed); their first run compiles them."`
+}
+
+// byNameFlags are PrepareByName's and DownloadByName's.
+type byNameFlags struct {
+	AcceptLicense bool     `name:"accept-license" help:"Accept the licenses that ask to be accepted before their models are downloaded (they are shown; without this, a terminal is asked)."`
+	Quiet         bool     `short:"q" help:"Only the stages, not the lines of the downloads."`
+	Models        []string `arg:"" name:"model" help:"Models of the definitions (their names, or OWNER/NAME)."`
+}
+
+func (f byNameFlags) options() cli.PrepareOptions {
+	return cli.PrepareOptions{AcceptLicenses: f.AcceptLicense, Quiet: f.Quiet, Models: f.Models}
+}
+
+// PrepareByName is models prepare MODEL... (cli.Prepare of ai.ModelsApp).
+type PrepareByName struct{ byNameFlags }
+
+func (c PrepareByName) Run(ctx context.Context, app *ai.App) error {
+	return cli.Prepare(ctx, app, c.options())
+}
+
+// DownloadByName is models download MODEL... (cli.Download of ai.ModelsApp).
+type DownloadByName struct{ byNameFlags }
+
+func (c DownloadByName) Run(ctx context.Context, app *ai.App) error {
+	return cli.Download(ctx, app, c.options())
 }

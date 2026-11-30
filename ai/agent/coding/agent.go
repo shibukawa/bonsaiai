@@ -6,7 +6,9 @@
 // looks facts up instead of recalling them, which a 1.7B model does badly; with SearchFirst
 // the search is not left to the model. The
 // conversation is kept within the model's context by folding old tool results, not by asking
-// the model for a summary.
+// the model for a summary; a folded result keeps the lines that share the task's words. With a
+// Memory, notes kept by the tools remember and forget reach later conversations: the newest in
+// the system prompt, the others found for each task by its words (docs/design/agent-memory.md).
 //
 // A small model needs guards more than rules: edit and write want the file read first, the
 // thinking is closed at a budget, a call made again is not run, and an answer repeated is the
@@ -25,6 +27,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/shibukawa/hwnpu/ai/agent/memory"
 	"github.com/shibukawa/hwnpu/ai/text"
 )
 
@@ -79,17 +82,43 @@ type Config struct {
 	Reserve int
 	// Keep is how many of the latest tool results are never folded. Default 4.
 	Keep int
+	// FoldMatches is the most lines of a folded result kept besides its first: those that
+	// share the most words with the task (BM25), such as "release code: 3fa2" for "tell me
+	// the release code". Default 3; negative for none.
+	FoldMatches int
 	// ReadLines and ReadBytes limit what read returns; TailLines and TailBytes what bash
 	// returns (its last lines). Defaults 200 lines and 8 KB, 100 lines and 8 KB.
 	ReadLines, ReadBytes, TailLines, TailBytes int
 	// Timeout is the default time a command may take. Default 60 seconds.
 	Timeout time.Duration
-	// Allow is asked before a tool that writes or runs anything (name and what it does); nil
-	// allows everything.
-	Allow func(tool, what string) bool
+	// Allow is asked before a tool that writes or runs anything runs, with the call; nil allows
+	// everything. ctx is the task's: it ends when the task is stopped.
+	Allow func(ctx context.Context, c Call) bool
 	// AllowList are patterns of commands that run without asking Allow, such as "go *" or
 	// "ls*" (see Allowed).
 	AllowList []string
+	// Unconfined lets commands write outside the working directory. By default a command that
+	// names a file outside it to delete, move or write (rm /tmp/x, > ~/f) is not run, whatever
+	// Allow says, and on Linux with Landlock every command runs confined: it writes beneath the
+	// working directory, a TMPDIR of its own, the Go caches and Writable alone (Sandboxed).
+	Unconfined bool
+	// Writable are more paths confined commands may write beneath (a package manager's cache).
+	Writable []string
+	// Files reads and writes the files of read, edit and write (nil: the disk).
+	Files Files
+	// Extra are more tools, offered after those of Tools (an MCP server's): a Writes tool is
+	// asked about as the others are (Allow). Their names must not be those of Names.
+	Extra []*Tool
+	// Memory keeps notes between conversations (nil for none): the tools remember and forget
+	// are offered to write it, the newest notes that fit CoreChars are in the system prompt as
+	// it was when the conversation began, and the Found best of the others for a task's words
+	// go with the task. Session.SetMemory switches it.
+	Memory memory.Store
+	// CoreChars is the most characters of notes in the system prompt. Default 1200 (about 300
+	// tokens of English).
+	CoreChars int
+	// Found is the most notes found for a task. Default 3; negative for none.
+	Found int
 	// Dump is a directory where each request is written as JSON ("" for none).
 	Dump string
 	// Log receives warnings (nil for none).
@@ -120,6 +149,13 @@ func (c *Config) defaults() error {
 	def(&c.Results, 5)
 	def(&c.Searches, 4)
 	def(&c.FetchChars, 6000)
+	def(&c.CoreChars, 1200)
+	if c.FoldMatches == 0 {
+		c.FoldMatches = 3 // negative: none
+	}
+	if c.Found == 0 {
+		c.Found = 3 // negative: none
+	}
 	if c.Search == nil {
 		c.Search = &Wikipedia{}
 	}
@@ -132,14 +168,29 @@ func (c *Config) defaults() error {
 	return nil
 }
 
+// Call is a call of a tool as Events and Config.Allow see it.
+type Call struct {
+	// ID tells the session's calls apart: call_1, call_2, ... (the model's own IDs repeat).
+	ID string
+	// Name is the tool's, What what the call does in a few words (the command, the path).
+	Name, What string
+	// Args are the arguments the model wrote.
+	Args map[string]any
+	// Path is the absolute path of the file the call reads or changes ("" for none).
+	Path string
+	// Writes says that the tool changes files or runs commands (Tool.Writes).
+	Writes bool
+}
+
 // Events are called as a task runs (any may be nil).
 type Events struct {
 	// Delta gets what the answer adds to its reasoning and its content, as it is generated.
 	Delta func(reasoning, content string)
-	// Call is called before a tool runs, with its name and what it does.
-	Call func(name, what string)
-	// Result is called after a tool ran, with what the model is told.
-	Result func(name, result string)
+	// Call is called before a tool runs (and before Config.Allow is asked).
+	Call func(c Call)
+	// Result is called after the call, with what it did (Outcome.Text is what the model is
+	// told); a call that Config.Allow refused has Failed set.
+	Result func(c Call, o Outcome)
 	// Done is called after each answer of the model, with its stats.
 	Done func(a text.Answer)
 	// Note is called when the agent steps in, such as cutting the thinking.
@@ -179,9 +230,12 @@ type Session struct {
 	decls  []text.Tool
 	msgs   []text.Message
 	folded map[int]bool    // tool messages shortened to fit the context
+	core   []memory.Note   // the notes in the system prompt
+	task   string          // the task at hand, whose words pick the lines a fold keeps
 	seen   map[string]bool // files read (or written) in this conversation, by absolute path
 	start  time.Time
 	n      int // requests, for Dump
+	calls  int // tool calls run, for Call.ID
 }
 
 // New makes a session of the model with the config.
@@ -202,11 +256,62 @@ func New(m Model, cfg Config) (*Session, error) {
 	return s, nil
 }
 
+// Restore puts back a conversation of this session's kind (Messages of an earlier session,
+// with or without its system message) and the count of its calls (Calls), from which Call.ID
+// goes on: the system prompt is this config's, and the files read in it are to be read again
+// before edit or write change them.
+func (s *Session) Restore(msgs []text.Message, calls int) {
+	s.Reset()
+	if len(msgs) > 0 && msgs[0].Role == "system" {
+		msgs = msgs[1:]
+	}
+	s.msgs = append(s.msgs, msgs...)
+	s.calls = max(s.calls, calls)
+}
+
+// Calls is the count of the calls run in the session (the last Call.ID's number).
+func (s *Session) Calls() int { return s.calls }
+
 // Reset forgets the conversation.
 func (s *Session) Reset() {
-	s.msgs = []text.Message{{Role: "system", Text: Prompt(s.cfg, s.tools)}}
+	system := Prompt(s.cfg, s.tools)
+	s.core = nil
+	if s.cfg.Memory != nil {
+		notes, err := s.cfg.Memory.Notes(context.Background())
+		if err != nil {
+			s.warn("the notes: %v", err)
+		}
+		s.core, _ = memory.Core(notes, s.cfg.CoreChars)
+		system += memory.Prompt(s.core)
+	}
+	s.msgs = []text.Message{{Role: "system", Text: system}}
 	s.folded = map[int]bool{}
 	s.seen = map[string]bool{}
+}
+
+// SetMemory switches the notes to another store (a set of /session) and starts a new
+// conversation with its notes. The session must have been made with a Memory: the tools
+// remember and forget are offered from the start.
+func (s *Session) SetMemory(m memory.Store) error {
+	if s.cfg.Memory == nil || m == nil {
+		return errors.New("coding: the session was made without a memory")
+	}
+	s.cfg.Memory = m
+	s.Reset()
+	return nil
+}
+
+// Memory is the store of the notes (nil for none).
+func (s *Session) Memory() memory.Store { return s.cfg.Memory }
+
+// Core are the notes in the system prompt of this conversation.
+func (s *Session) Core() []memory.Note { return slices.Clone(s.core) }
+
+// warn writes a warning to Config.Log.
+func (s *Session) warn(format string, args ...any) {
+	if s.cfg.Log != nil {
+		fmt.Fprintf(s.cfg.Log, "coding: "+format+"\n", args...)
+	}
 }
 
 // System is the system prompt.
@@ -234,7 +339,8 @@ func (s *Session) Count(ctx context.Context) (int, error) {
 // answer (ErrLoop or ErrSteps when even that gives none).
 func (s *Session) Run(ctx context.Context, task string, ev Events) (string, error) {
 	start := len(s.msgs)
-	s.msgs = append(s.msgs, text.Message{Role: "user", Text: task})
+	s.task = task
+	s.msgs = append(s.msgs, text.Message{Role: "user", Text: s.request(ctx, task)})
 	var prev, prevCall string                     // the content and the call of the round before
 	same := 0                                     // rounds the call has been made in a row
 	first := s.cfg.SearchFirst && s.has("search") // the round to come must be a search
@@ -426,24 +532,28 @@ func (s *Session) call(ctx context.Context, tc text.ToolCall, ev Events) string 
 		}
 		return fmt.Sprintf("There is no tool %q. The tools are %s.", tc.Name, strings.Join(names, ", "))
 	}
-	what := t.Describe(args)
+	s.calls++
+	c := Call{ID: fmt.Sprintf("call_%d", s.calls), Name: t.Name, What: t.Describe(args), Args: args, Writes: t.Writes}
+	if p := str(args, "path"); p != "" {
+		c.Path = s.cfg.resolve(p, t.Name == "write")
+	}
 	if ev.Call != nil {
-		ev.Call(t.Name, what)
+		ev.Call(c)
 	}
 	ask := t.Writes && s.cfg.Allow != nil
-	if t.Name == "bash" && Allowed(what, s.cfg.AllowList) {
+	if t.Name == "bash" && Allowed(c.What, s.cfg.AllowList) {
 		ask = false
 	}
-	var out string
-	if ask && !s.cfg.Allow(t.Name, what) {
-		out = "Not allowed by the user."
+	var out Outcome
+	if ask && !s.cfg.Allow(ctx, c) {
+		out = failed("Not allowed by the user.")
 	} else {
 		out = t.Run(ctx, args)
 	}
 	if ev.Result != nil {
-		ev.Result(t.Name, out)
+		ev.Result(c, out)
 	}
-	return out
+	return out.Text
 }
 
 // fit folds old tool results until the conversation leaves Reserve tokens of the context for
@@ -467,7 +577,7 @@ func (s *Session) fit(ctx context.Context) error {
 		idx = idx[:len(idx)-s.cfg.Keep]
 	}
 	for _, i := range idx {
-		s.msgs[i].Text = fold(s.msgs[i].Text)
+		s.msgs[i].Text = s.fold(s.msgs[i].Text)
 		s.folded[i] = true
 		if n, err = s.Count(ctx); err != nil || n <= limit {
 			return err
@@ -476,13 +586,56 @@ func (s *Session) fit(ctx context.Context) error {
 	return fmt.Errorf("%w: the conversation takes %d tokens, %d are allowed (/reset starts over)", text.ErrContext, n, limit)
 }
 
-// fold keeps the first line of a tool result and counts the rest.
-func fold(text string) string {
+// fold keeps the first line of a tool result, counts the rest, and keeps the lines of the rest
+// that share the most words with the task (FoldMatches): a small model asked about an old
+// result answers from what is left of it, and does not call a tool to see it again.
+func (s *Session) fold(text string) string {
 	first, rest, ok := strings.Cut(text, "\n")
 	if !ok {
 		return text
 	}
-	return fmt.Sprintf("%s\n[... %d more lines omitted]", first, strings.Count(rest, "\n")+1)
+	n := strings.Count(rest, "\n") + 1
+	out := fmt.Sprintf("%s\n[... %d more lines omitted]", first, n)
+	if s.cfg.FoldMatches > 0 && s.task != "" {
+		lines := strings.Split(strings.TrimRight(rest, "\n"), "\n")
+		docs := make([]memory.Note, len(lines))
+		for i, l := range lines {
+			docs[i] = memory.Note{ID: i + 2, Text: l}
+		}
+		hits := memory.Search(docs, s.task, s.cfg.FoldMatches)
+		slices.SortFunc(hits, func(a, b memory.Note) int { return a.ID - b.ID })
+		for _, h := range hits {
+			r := []rune(h.Text)
+			if len(r) > 200 {
+				r = append(r[:200], '…')
+			}
+			out += fmt.Sprintf("\nline %d: %s", h.ID, string(r))
+		}
+	}
+	return out
+}
+
+// request is the user message of a task: with a hint to call remember when it asks for that,
+// and the notes found for it besides those of the system prompt.
+func (s *Session) request(ctx context.Context, task string) string {
+	if s.cfg.Memory == nil {
+		return task
+	}
+	out := task
+	if memory.AsksToRemember(task) {
+		out += "\n\n" + memory.Hint
+	}
+	if s.cfg.Found < 0 {
+		return out
+	}
+	notes, err := s.cfg.Memory.Notes(ctx)
+	if err != nil {
+		s.warn("the notes: %v", err)
+	}
+	notes = slices.DeleteFunc(notes, func(n memory.Note) bool {
+		return slices.ContainsFunc(s.core, func(c memory.Note) bool { return c.ID == n.ID })
+	})
+	return memory.Attach(out, memory.Search(notes, task, s.cfg.Found)) // the task's words, not the hint's
 }
 
 // dump writes the request and the answer to Config.Dump.

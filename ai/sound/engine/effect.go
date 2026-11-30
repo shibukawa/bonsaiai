@@ -17,7 +17,9 @@ import (
 	"github.com/shibukawa/hwnpu/ai/sound/internal/bridge"
 	"github.com/shibukawa/hwnpu/internal/airole"
 	"github.com/shibukawa/hwnpu/internal/chat"
+	"github.com/shibukawa/hwnpu/internal/console"
 	"github.com/shibukawa/hwnpu/internal/llm"
+	"github.com/shibukawa/hwnpu/internal/llm/chain"
 	"github.com/shibukawa/hwnpu/internal/llm/runner"
 	"github.com/shibukawa/hwnpu/internal/sfx"
 )
@@ -230,6 +232,8 @@ func (g *effectGenerator) Generate(ctx context.Context, description string, o so
 func (g *effectGenerator) Warm(ctx context.Context) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	// a bar for each program it loads (and so compiles), as ai.Plan's row of it shows them
+	ctx = chain.WithLoadBars(ctx, console.LogOf(ctx, nil))
 	if _, _, err := g.g.Encode(ctx, "rain", 1, nil); err != nil {
 		return err
 	}

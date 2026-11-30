@@ -144,7 +144,7 @@ func fileSize(ctx context.Context, repo, name string) (int64, bool) {
 			}
 		}
 	}
-	if !shared.HuggingFace() {
+	if !shared.HuggingFaceAt(ctx) {
 		return 0, false
 	}
 	if commit != "" {

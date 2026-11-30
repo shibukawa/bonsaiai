@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"math/rand"
+	"slices"
 	"sort"
 	"testing"
 )
@@ -273,5 +274,138 @@ func TestByExpert(t *testing.T) {
 	}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("byExpert %v, the loop's %v", got, want)
+	}
+}
+
+// TestSigmoidRouterGroups checks Ling's group-limited routing (BailingMoeV2Gate's
+// group_limited_topk) against a plain reading of it: groups scored by their two largest score +
+// bias, the best GroupTop kept, the top of score + bias among their experts.
+func TestSigmoidRouterGroups(t *testing.T) {
+	const E, L, top, groups, groupTop = 256, 256, 8, 8, 4
+	r := rand.New(rand.NewSource(3))
+	h := &HostStep{Experts: E, Top: top, Bias: make([]float32, E), Scale: 2.5, Groups: groups, GroupTop: groupTop, Eps: 1e-20}
+	for i := range h.Bias {
+		h.Bias[i] = float32(r.NormFloat64()) * 0.05
+	}
+	rt := newSigmoidRouter(h)
+	const rows = 40
+	logits := make([]byte, 2*rows*L)
+	for i := 0; i < rows*L; i++ {
+		putBF16(logits, i, float32(r.NormFloat64())*2)
+	}
+	limited := 0
+	for row := 0; row < rows; row++ {
+		s, pick := make([]float32, E), make([]float32, E)
+		for i := range s {
+			s[i] = float32(1 / (1 + math.Exp(-float64(bf16At(logits, row*L+i)))))
+			pick[i] = s[i] + h.Bias[i]
+		}
+		n := E / groups
+		score := make([]float32, groups)
+		for g := range score {
+			v := append([]float32(nil), pick[g*n:(g+1)*n]...)
+			sort.Slice(v, func(a, b int) bool { return v[a] > v[b] })
+			score[g] = v[0] + v[1]
+		}
+		gs := make([]int, groups)
+		for i := range gs {
+			gs[i] = i
+		}
+		sort.SliceStable(gs, func(a, b int) bool { return score[gs[a]] > score[gs[b]] })
+		var cand []int
+		for _, g := range gs[:groupTop] {
+			for i := g * n; i < (g+1)*n; i++ {
+				cand = append(cand, i)
+			}
+		}
+		sort.SliceStable(cand, func(a, b int) bool {
+			if pick[cand[a]] != pick[cand[b]] {
+				return pick[cand[a]] > pick[cand[b]]
+			}
+			return cand[a] < cand[b]
+		})
+		all := make([]int, E)
+		for i := range all {
+			all[i] = i
+		}
+		sort.SliceStable(all, func(a, b int) bool { return pick[all[a]] > pick[all[b]] })
+		if !slices.Equal(all[:top], cand[:top]) {
+			limited++
+		}
+		var sum float32
+		for _, e := range cand[:top] {
+			sum += s[e]
+		}
+		rt.route(logits, row, L)
+		for k, e := range rt.best {
+			if e != cand[k] {
+				t.Fatalf("row %d: experts %v, want %v", row, rt.best, cand[:top])
+			}
+			if want := roundBF16(s[e] * (2.5 / (sum + 1e-20))); rt.w[k] != want {
+				t.Fatalf("row %d: weight %d %v, want %v", row, k, rt.w[k], want)
+			}
+		}
+	}
+	if limited == 0 {
+		t.Fatal("no row's choice changed by the groups: the test does not test them")
+	}
+}
+
+// TestSharedSlots checks that the shared expert's slots take every row once, in order, after the
+// routed experts' rows.
+func TestSharedSlots(t *testing.T) {
+	ids := []int32{0, 1, 1, 2, 0, 2} // 3 rows of 2
+	slots, at := gatherSlots(ids, 3, 2, 256)
+	first := len(ids)
+	slots = sharedSlots(slots, first, 600, 256)
+	var shared []gatherSlot
+	for _, s := range slots {
+		if s.expert == sharedExpert {
+			shared = append(shared, s)
+		}
+	}
+	if len(shared) != 3 || len(shared[0].rows) != 256 || len(shared[2].rows) != 88 {
+		t.Fatalf("shared slots %d, rows %d .. %d", len(shared), len(shared[0].rows), len(shared[len(shared)-1].rows))
+	}
+	for _, s := range shared {
+		for r, row := range s.rows {
+			if s.first+r != first+int(row) {
+				t.Fatalf("shared row %d at %d, want %d", row, s.first+r, first+int(row))
+			}
+		}
+	}
+	if len(at) != len(ids) {
+		t.Fatalf("%d choices' rows", len(at))
+	}
+}
+
+// TestImageRouter: the rows ImageRows marks take the image router (its logits from ImageAt, its
+// bias), the others the text router; one choice for routeRows either way.
+func TestImageRouter(t *testing.T) {
+	const E, L, top = 8, 16, 2
+	h := &HostStep{Layer: 1, Experts: E, Top: top, Score: "sigmoid", Bias: make([]float32, E), ImageBias: make([]float32, E), ImageAt: E, Scale: 1}
+	h.ImageBias[3] = 10 // the image router's bias alone picks expert 3
+	logits := make([]byte, 2*3*L)
+	for row := 0; row < 3; row++ {
+		putBF16(logits, row*L+0, 4) // text: 0 and 1
+		putBF16(logits, row*L+1, 3)
+		putBF16(logits, row*L+E+6, 4) // image: 6, and 3 by its bias
+	}
+	text, err := newRouter(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := newImageRouter(h, text, L, 10, func(pos int) bool { return pos == 11 })
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids, _ := routeRows(r, logits, 3, L, nil)
+	want := []int32{0, 1, 3, 6, 0, 1}
+	if !slices.Equal(ids, want) {
+		t.Fatalf("ids %v, want %v", ids, want)
+	}
+	h.ImageAt = 12 // past the row
+	if _, err := newImageRouter(h, text, L, 0, func(int) bool { return false }); err == nil {
+		t.Fatal("an image router past the logits' row was taken")
 	}
 }

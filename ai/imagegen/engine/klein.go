@@ -73,14 +73,10 @@ func prepareKlein(e airole.PrepareEnv, edit bool) (f airole.Files, err error) {
 		f.Set("export", dir)
 		return f, nil
 	}
-	// every size and edit of models.yaml npu.apple in one export (the weights once), as hwnpu-image's
-	spec := m.NPU["apple"]
-	o, err := flux2klein.AppleOptions(m, flux2klein.NPUGeneration(vendor), as[0].Width, as[0].Height,
-		setting(m, imagegen.SettingTextFormat, spec.Text), setting(m, imagegen.SettingDitFormat, spec.Dit))
+	setup, err := kleinAppleSetup(e, as)
 	if err != nil {
 		return f, err
 	}
-	setup := kleinSetup(base, o, e.Log)
 	if dir, err = flux2klein.Prepare(ctx, setup); err != nil {
 		return f, err
 	}
@@ -95,6 +91,61 @@ func prepareKlein(e airole.PrepareEnv, edit bool) (f airole.Files, err error) {
 		}
 	}
 	return f, nil
+}
+
+// kleinAppleSetup is the Setup of the Core AI export of every size and edit of models.yaml
+// npu.apple in one (the weights once), as hwnpu-image's, of the aspects as.
+func kleinAppleSetup(e airole.PrepareEnv, as []aspect.Aspect) (flux2klein.Setup, error) {
+	m := e.Model
+	spec := m.NPU["apple"]
+	o, err := flux2klein.AppleOptions(m, flux2klein.NPUGeneration("apple"), as[0].Width, as[0].Height,
+		setting(m, imagegen.SettingTextFormat, spec.Text), setting(m, imagegen.SettingDitFormat, spec.Dit))
+	if err != nil {
+		return flux2klein.Setup{}, err
+	}
+	return kleinSetup(e.Base, o, e.Log), nil
+}
+
+// partsKlein are the parts of FLUX.2 klein's Core AI export (airole.Role.Parts): its programs,
+// here or in a source (their entry), else the checkpoint's files it is converted from; edit adds
+// the DeviceExport's programs once the export names one. On AMD's NPU its IRON export (partsKleinAMD).
+func partsKlein(e airole.PrepareEnv, edit bool) ([]airole.Part, error) {
+	if e.NPU.AMD() {
+		return partsKleinAMD(e)
+	}
+	if e.NPU.Format != llm.BackendCoreAI {
+		return nil, nil
+	}
+	ctx := chat.WithModel(e.Ctx, e.Base)
+	out := first(e.Model.Programs[imagegen.ProgramExport])
+	if out == "" {
+		as, err := flux2klein.NPUAspects(e.Model, "apple", flux2klein.NPUGeneration("apple"))
+		if err != nil {
+			return nil, err
+		}
+		setup, err := kleinAppleSetup(e, as)
+		if err != nil {
+			return nil, err
+		}
+		if out, err = flux2klein.ExportPath(setup); err != nil {
+			return nil, err
+		}
+	}
+	parts := chat.ExportParts(ctx, out)
+	if parts == nil {
+		// in no source: converted here from the checkpoint, its programs known once it is
+		var files []chat.File
+		for _, name := range flux2klein.Files {
+			files = append(files, chat.File{Repo: e.Base.Repo, Name: name})
+		}
+		return chat.InputParts(ctx, files), nil
+	}
+	if edit {
+		if man, err := flux2klein.ReadProgramManifest(out); err == nil && man.Device != "" {
+			parts = append(parts, chat.ExportParts(ctx, flux2klein.DeviceExport(out))...)
+		}
+	}
+	return parts, nil
 }
 
 // kleinSetup is the Setup of FLUX.2 klein's Core AI export of base, in the models' FLUX.2-klein.

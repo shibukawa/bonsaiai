@@ -12,6 +12,7 @@ import (
 
 	"github.com/shibukawa/hwnpu/ai"
 	"github.com/shibukawa/hwnpu/ai/agent/coding"
+	"github.com/shibukawa/hwnpu/ai/agent/memory"
 	"github.com/shibukawa/hwnpu/ai/text"
 	"github.com/shibukawa/hwnpu/internal/console"
 )
@@ -41,19 +42,31 @@ import (
 //
 //	hwnpu-chat agent --tools search,fetch --search-first --no-think
 type AgentCmd struct {
-	Task        []string `arg:"" optional:"" help:"The task; without it, tasks are taken in the terminal."`
-	Model       string   `short:"m" default:"LFM3-1.7B" placeholder:"NAME|EXPORT" help:"The chat model, one with tool calls: a name of hwnpu-chat list, chat for the one recommended for the machine's memory, a family with or without a tag (gemma4, gemma4:e4b), a Hugging Face repository OWNER/NAME, or an export's directory (AMD)."`
-	WorkDir     string   `short:"C" name:"C" default:"." type:"existingdir" placeholder:"DIR" help:"The working directory of the agent."`
-	Tools       string   `default:"read,edit,write,bash" help:"The tools to offer, comma separated: read, edit, write, bash, search, fetch (search alone makes an assistant that looks facts up)."`
-	Search      string   `default:"wikipedia" help:"What the search tool searches: wikipedia, brave (the key in BRAVE_API_KEY), or the URL of a SearXNG instance such as http://localhost:8888."`
-	SearchFirst bool     `help:"Search before the model answers each task, with a query it writes for the task, so that the facts are in front of it (search must be among --tools)."`
-	System      string   `type:"existingfile" placeholder:"FILE" help:"A file whose text replaces the opening of the system prompt."`
-	Yes         bool     `short:"y" help:"Run commands and change files without asking."`
-	Allow       string   `placeholder:"PATTERNS" help:"Commands that run without asking, comma separated, with * for any text, e.g. \"go *,ls*,cat *\" (each part of a command joined with && or ; must match)."`
-	Keep        bool     `name:"keep-thinking" help:"Keep the thinking of earlier rounds of a task in the conversation (costs context)."`
-	Steps       int      `default:"30" help:"Most rounds of one task."`
-	N           int      `short:"n" default:"2048" placeholder:"TOKENS" help:"Most tokens of one answer; also the tokens kept free when old tool results are folded to fit the context."`
-	Dump        string   `type:"path" placeholder:"DIR" help:"Write each request, its prompt and the generated text to this directory."`
+	Task    []string `arg:"" optional:"" help:"The task; without it, tasks are taken in the terminal."`
+	WorkDir string   `short:"C" name:"C" default:"." type:"existingdir" placeholder:"DIR" help:"The working directory of the agent."`
+	Session string   `placeholder:"NAME" help:"The set of notes (default: the one /session chose for the working directory, else the directory's name)."`
+	agentFlags
+}
+
+// agentFlags are the coding agent's model and how it works (agent, acp).
+type agentFlags struct {
+	Model       string `short:"m" default:"LFM3-1.7B" placeholder:"NAME|EXPORT" help:"The chat model, one with tool calls: a name of hwnpu-chat list, chat for the one recommended for the machine's memory, a family with or without a tag (gemma4, gemma4:e4b), a Hugging Face repository OWNER/NAME, or an export's directory (AMD)."`
+	Tools       string `default:"read,edit,write,bash" help:"The tools to offer, comma separated: read, edit, write, bash, search, fetch (search alone makes an assistant that looks facts up); remember and forget follow them unless --no-notes."`
+	Search      string `default:"wikipedia" help:"What the search tool searches: wikipedia, brave (the key in BRAVE_API_KEY), or the URL of a SearXNG instance such as http://localhost:8888."`
+	SearchFirst bool   `help:"Search before the model answers each task, with a query it writes for the task, so that the facts are in front of it (search must be among --tools)."`
+	System      string `type:"existingfile" placeholder:"FILE" help:"A file whose text replaces the opening of the system prompt."`
+	Yes         bool   `short:"y" help:"Run commands and change files without asking."`
+	Unconfined  bool   `help:"Let commands write outside the working directory. Without it a command that deletes, moves or writes a file outside it (rm -rf /tmp, > ~/f) is not run, even with --yes, and on Linux every command runs confined to the directory, a TMPDIR of its own and the Go caches (Landlock)."`
+	Writable    string `placeholder:"PATHS" help:"More paths confined commands may write beneath, comma separated (a package manager's cache)."`
+	Allow       string `placeholder:"PATTERNS" help:"Commands that run without asking, comma separated, with * for any text, e.g. \"go *,ls*,cat *\" (each part of a command joined with && or ; must match)."`
+	Keep        bool   `name:"keep-thinking" help:"Keep the thinking of earlier rounds of a task in the conversation (costs context)."`
+	Steps       int    `default:"30" help:"Most rounds of one task."`
+	N           int    `short:"n" default:"2048" placeholder:"TOKENS" help:"Most tokens of one answer; also the tokens kept free when old tool results are folded to fit the context."`
+	Dump        string `type:"path" placeholder:"DIR" help:"Write each request, its prompt and the generated text to this directory."`
+	Notes       bool   `default:"true" negatable:"" help:"Keep notes between conversations: the tools remember and forget are offered, the newest notes are in the system prompt and the others are found for each task by its words. They are kept in the user's settings (~/.config/hwnpu/memory), a set for each working directory (/session switches)."`
+	CoreChars   int    `default:"1200" placeholder:"CHARS" help:"Most characters of notes in the system prompt."`
+	Found       int    `default:"3" placeholder:"N" help:"Most notes found for each task besides those of the system prompt (-1 for none)."`
+	FoldMatches int    `default:"3" placeholder:"N" help:"Most lines of an old tool result kept when it is folded to fit the context, besides its first: those that share the most words with the task (-1 for none)."`
 	loadFlags
 	convertFlags
 	samplingFlags
@@ -61,85 +74,46 @@ type AgentCmd struct {
 
 // Run loads the model and runs the task, or takes tasks in the terminal.
 func (c *AgentCmd) Run(ctx context.Context, stop context.CancelFunc) error {
-	st, cat, err := c.loadFlags.prepare(ctx)
-	if err != nil {
-		return err
-	}
 	work, err := filepath.Abs(c.WorkDir)
 	if err != nil {
 		return err
 	}
-	opening := ""
-	if c.System != "" {
-		b, err := os.ReadFile(c.System)
-		if err != nil {
+	if err := c.check(); err != nil {
+		return err
+	}
+	var ns *notes
+	var store memory.Store
+	if c.Notes {
+		if ns, store, err = openNotes(ctx, memory.DefaultDir(), work, c.Session); err != nil {
 			return err
 		}
-		opening = string(b)
 	}
-	instructions := ""
-	if b, err := os.ReadFile(filepath.Join(work, "AGENTS.md")); err == nil {
-		instructions = string(b)
-	}
-	searcher, err := coding.NewSearcher(c.Search, os.Getenv("BRAVE_API_KEY"))
-	if err != nil {
-		return err
-	}
-	tools := split(c.Tools)
-	for _, t := range tools {
-		if !slices.Contains(coding.Names, t) {
-			return fmt.Errorf("--tools: no tool %q (%s)", t, strings.Join(coding.Names, ", "))
-		}
-	}
-	if c.SearchFirst && !slices.Contains(tools, "search") {
-		return errors.New("--search-first needs search among --tools")
-	}
-
-	cm, err := chatModelOf(st, cat, c.Model, &c.convertFlags, nil)
-	if err != nil {
-		return err
-	}
-	st.Definitions = cm.defs
-	app := ai.NewApp("hwnpu-chat", cm.chat)
-	app.Store = st
-	rt, err := open(ctx, app, options(&c.loadFlags, &c.convertFlags, "agent")...)
+	e, rt, err := c.load(ctx)
 	if err != nil {
 		return err
 	}
 	defer rt.Close()
-	e, err := cm.chat.Get(ctx, rt)
-	if err != nil {
-		return err
-	}
-	prepared(rt)
-	cm.keep(ctx)
-	if f := e.Features(); len(f) > 0 && !slices.Contains(f, "tools") {
-		return fmt.Errorf("%s has no tool calls; the agent needs a model with the tools feature (hwnpu-chat list)", cm.base)
-	}
 	stop()
 
-	budget := c.ThinkBudget
-	if budget <= 0 {
-		budget = -1 // no limit
-	}
 	ed := console.NewEditor("agent")
-	cfg := coding.Config{
-		Dir: work, Tools: tools, System: opening, Instructions: instructions,
-		Think: c.think(e), KeepThinking: c.Keep, ThinkBudget: budget, Sampling: c.sampling(),
-		MaxTokens: c.N, Reserve: c.N, Steps: c.Steps, Dump: c.Dump, Log: os.Stderr,
-		Search: searcher, SearchFirst: c.SearchFirst, AllowList: split(c.Allow),
+	cfg, err := c.config(e, work)
+	if err != nil {
+		return err
 	}
 	switch {
 	case c.Yes:
 	case console.Terminal(os.Stdin):
-		cfg.Allow = func(tool, what string) bool {
-			line, _ := ed.Ask(fmt.Sprintf("%s%s %s%s [y/N] ", bold, tool, what, reset))
+		cfg.Allow = func(_ context.Context, c coding.Call) bool {
+			line, _ := ed.Ask(fmt.Sprintf("%s%s %s%s [y/N] ", bold, c.Name, c.What, reset))
 			line = strings.ToLower(strings.TrimSpace(line))
 			return line == "y" || line == "yes"
 		}
 	default:
-		cfg.Allow = func(string, string) bool { return false }
+		cfg.Allow = func(context.Context, coding.Call) bool { return false }
 		fmt.Fprintln(os.Stderr, "no terminal: the agent runs no command and changes no file without --yes")
+	}
+	if store != nil {
+		cfg.Memory = store
 	}
 	s, err := coding.New(e, cfg)
 	if err != nil {
@@ -148,18 +122,33 @@ func (c *AgentCmd) Run(ctx context.Context, stop context.CancelFunc) error {
 	if n, err := s.Count(context.Background()); err == nil {
 		fmt.Fprintf(logw(), "%s, context %d tokens, %d for the system prompt and the tools\n", e.Name(), e.Context(), n)
 	}
+	switch {
+	case c.Unconfined:
+		fmt.Fprintf(logw(), "commands may write anywhere (--unconfined)\n")
+	case coding.Sandboxed():
+		fmt.Fprintf(logw(), "commands write in %s alone (Landlock)\n", work)
+	default:
+		fmt.Fprintf(logw(), "commands that name files outside %s to change are not run (no sandbox on this system)\n", work)
+	}
 	if task := strings.TrimSpace(strings.Join(c.Task, " ")); task != "" {
 		return runTask(s, task)
 	}
 	console.Notef("/reset starts a new conversation, /exit (or Ctrl-D) quits, /help lists the commands; Ctrl-C stops the task, ↑ ↓ go through what was typed\n")
+	if ns != nil {
+		all, _ := store.Notes(ctx)
+		console.Notef("notes: session %s, %d notes (/memory shows them, /session switches)\n", ns.name, len(all))
+	}
 	cs := commands{
 		{names: []string{"reset", "clear", "new"}, about: "start a new conversation", run: func(string) bool {
 			s.Reset()
 			console.Notef("[conversation cleared]\n")
 			return false
 		}},
-		quitCommand(),
 	}
+	if ns != nil {
+		cs = append(cs, ns.commands(s)...)
+	}
+	cs = append(cs, quitCommand())
 	for {
 		text, ok := read(ed)
 		if !ok {
@@ -178,6 +167,84 @@ func (c *AgentCmd) Run(ctx context.Context, stop context.CancelFunc) error {
 			printError(err)
 		}
 	}
+}
+
+// check checks the flags before the model is loaded.
+func (f *agentFlags) check() error {
+	for _, t := range split(f.Tools) {
+		if !slices.Contains(coding.Names, t) {
+			return fmt.Errorf("--tools: no tool %q (%s)", t, strings.Join(coding.Names, ", "))
+		}
+	}
+	if f.SearchFirst && !slices.Contains(split(f.Tools), "search") {
+		return errors.New("--search-first needs search among --tools")
+	}
+	_, err := coding.NewSearcher(f.Search, os.Getenv("BRAVE_API_KEY"))
+	return err
+}
+
+// load loads the chat model (one with tool calls), on the Runtime returned, which the caller
+// closes.
+func (f *agentFlags) load(ctx context.Context) (*text.Chatter, *ai.Runtime, error) {
+	st, cat, err := f.loadFlags.prepare(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	cm, err := chatModelOf(st, cat, f.Model, &f.convertFlags, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	st.Definitions = cm.defs
+	app := ai.NewApp("hwnpu-chat", cm.chat)
+	app.Store = st
+	rt, err := open(ctx, app, options(&f.loadFlags, &f.convertFlags, "agent")...)
+	if err != nil {
+		return nil, nil, err
+	}
+	e, err := cm.chat.Get(ctx, rt)
+	if err != nil {
+		rt.Close()
+		return nil, nil, err
+	}
+	prepared(rt)
+	cm.keep(ctx)
+	if f := e.Features(); len(f) > 0 && !slices.Contains(f, "tools") {
+		rt.Close()
+		return nil, nil, fmt.Errorf("%s has no tool calls; the agent needs a model with the tools feature (hwnpu-chat list)", cm.base)
+	}
+	return e, rt, nil
+}
+
+// config is the agent's config for the working directory work: its AGENTS.md, the flags; no
+// Allow and no Memory.
+func (f *agentFlags) config(e *text.Chatter, work string) (coding.Config, error) {
+	opening := ""
+	if f.System != "" {
+		b, err := os.ReadFile(f.System)
+		if err != nil {
+			return coding.Config{}, err
+		}
+		opening = string(b)
+	}
+	instructions := ""
+	if b, err := os.ReadFile(filepath.Join(work, "AGENTS.md")); err == nil {
+		instructions = string(b)
+	}
+	searcher, err := coding.NewSearcher(f.Search, os.Getenv("BRAVE_API_KEY"))
+	if err != nil {
+		return coding.Config{}, err
+	}
+	budget := f.ThinkBudget
+	if budget <= 0 {
+		budget = -1 // no limit
+	}
+	return coding.Config{
+		Dir: work, Tools: split(f.Tools), System: opening, Instructions: instructions,
+		Think: f.think(e), KeepThinking: f.Keep, ThinkBudget: budget, Sampling: f.sampling(),
+		MaxTokens: f.N, Reserve: f.N, Steps: f.Steps, Dump: f.Dump, Log: os.Stderr,
+		Search: searcher, SearchFirst: f.SearchFirst, AllowList: split(f.Allow),
+		CoreChars: f.CoreChars, Unconfined: f.Unconfined, Writable: split(f.Writable), Found: f.Found, FoldMatches: f.FoldMatches,
+	}, nil
 }
 
 // runTask gives the agent one task, showing what it does: the answer and the calls on standard
@@ -200,18 +267,18 @@ func runTask(s *coding.Session, task string) error {
 				answered = true
 			}
 		},
-		Call: func(name, what string) {
+		Call: func(c coding.Call) {
 			if thought || answered {
 				fmt.Println()
 			}
-			if name == "bash" {
-				fmt.Printf("%s$ %s%s\n", bold, what, reset)
+			if c.Name == "bash" {
+				fmt.Printf("%s$ %s%s\n", bold, c.What, reset)
 			} else {
-				fmt.Printf("%s%s %s%s\n", bold, name, what, reset)
+				fmt.Printf("%s%s %s%s\n", bold, c.Name, c.What, reset)
 			}
 		},
-		Result: func(name, result string) {
-			fmt.Fprintln(os.Stderr, dimmed(preview(result, 5)))
+		Result: func(_ coding.Call, o coding.Outcome) {
+			fmt.Fprintln(os.Stderr, dimmed(preview(o.Text, 5)))
 			thought, answered = false, false
 		},
 		Note: func(text string) {
