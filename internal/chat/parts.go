@@ -184,7 +184,8 @@ func ExportParts(ctx context.Context, out string) []airole.Part {
 	arch := hubArch()
 	var parts []airole.Part
 	for _, prog := range p.Programs() {
-		pt := airole.Part{Name: prog.Name, Of: name, Bytes: prog.Bytes, Here: p.Here, Functions: len(prog.Functions), Compile: prog.Name != ""}
+		pt := airole.Part{Name: prog.Name, Of: name, Bytes: prog.Bytes, Here: p.Here, Functions: len(prog.Functions),
+			FunctionNames: prog.Functions, Compile: prog.Name != ""}
 		if prog.Name == "" {
 			pt.Name = "other files"
 		}

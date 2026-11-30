@@ -129,6 +129,8 @@ type Part struct {
 	// Functions is how many functions the program has (its sizes), each compiled at its first
 	// load; 0 or 1 for one.
 	Functions int `json:"functions,omitempty"`
+	// FunctionNames are their names, as the Neural Engine's compiler's log names them (compileLog).
+	FunctionNames []string `json:"function_names,omitempty"`
 	// Compile: the first load compiles it for the NPU. Built: converted here (no source has the
 	// export), not downloaded. Input: a file it is converted from, not run.
 	Compile bool `json:"compile,omitempty"`
@@ -301,7 +303,7 @@ func (p *Plan) planParts(ctx context.Context) {
 			var down int64
 			unknown := false
 			for k, pt := range parts {
-				it.Parts[k] = Part{Name: pt.Name, Of: pt.Of, Bytes: pt.Bytes, Here: pt.Here, Functions: pt.Functions, Compile: pt.Compile, Built: pt.Built, Input: pt.Input,
+				it.Parts[k] = Part{Name: pt.Name, Of: pt.Of, Bytes: pt.Bytes, Here: pt.Here, Functions: pt.Functions, FunctionNames: pt.FunctionNames, Compile: pt.Compile, Built: pt.Built, Input: pt.Input,
 					Compiled: pt.Compiled, Prebuilt: pt.Prebuilt}
 				down += pt.Download()
 				// a file to download whose size no source told (a gated repository): not none
@@ -624,6 +626,10 @@ type PartProgress struct {
 	Fraction float64   `json:"fraction"`
 	Detail   string    `json:"detail,omitempty"`
 	Since    time.Time `json:"since"`
+	// FunctionsDone of FunctionsTotal are compiled of a program compiling, as the Neural Engine
+	// compiler's log tells (0 of 0 when it tells nothing).
+	FunctionsDone  int `json:"functions_done,omitempty"`
+	FunctionsTotal int `json:"functions_total,omitempty"`
 	// Ended is the bars of it that ended, the last's result and when.
 	Ended   int       `json:"ended,omitempty"`
 	Result  string    `json:"result,omitempty"`
@@ -733,9 +739,18 @@ func (p *Plan) Run(ctx context.Context, fn func(Progress)) (err error) {
 		return p.runRemote(ctx, fn, log)
 	}
 	compile := !p.NoCompile && p.npu.Target != ""
+	var watch *compileLog
 	if compile {
 		// the compiles of before for the estimates, and this run's kept for the next
 		seedCompileTimes()
+		if p.compilesFunctions() {
+			// the compiler's log, read from the start: its first lines of a compile come all at
+			// once as it begins, and a reader started at a program's load would miss them; ended
+			// (the command killed) as Run returns
+			wctx, stop := context.WithCancel(ctx)
+			defer stop()
+			watch = startCompileLog(wctx)
+		}
 	}
 	// a machine that writes back to no source takes what the sources hold and converts nothing,
 	// nor downloads a checkpoint: what they lack is an error that names it (a builder, a source
@@ -783,7 +798,7 @@ func (p *Plan) Run(ctx context.Context, fn func(Progress)) (err error) {
 	reports := make([]*itemReport, len(todo))
 	for n, i := range todo {
 		it := &p.Items[i]
-		reports[n] = &itemReport{base: Progress{Use: it.Use, Role: it.Role, Model: it.Model, Item: n + 1, Items: len(todo)}, emit: emit, term: term, expect: it.Download, planned: it.Parts}
+		reports[n] = &itemReport{base: Progress{Use: it.Use, Role: it.Role, Model: it.Model, Item: n + 1, Items: len(todo)}, emit: emit, term: term, expect: it.Download, planned: it.Parts, watch: watch}
 		reports[n].set(StageQueued)
 	}
 	// A pipeline: what is missing is downloaded, two models at a time and converting nothing
@@ -946,6 +961,8 @@ type itemReport struct {
 	seenMu sync.Mutex
 	seen   []string // the exports its preparing looked for (store.WithExportSeen)
 
+	watch *compileLog // the Neural Engine compiler's log, nil when not read
+
 	mu       sync.Mutex
 	stage    Stage
 	since    time.Time
@@ -1013,21 +1030,25 @@ func (r *itemReport) progress() Progress {
 	if r.learned {
 		pr.Planned = r.planned
 	}
+	known := map[string]time.Duration{} // the time left of programs compiling, by the compiler's log
+	now := time.Now()
 	for _, pp := range r.parts {
 		p := *pp
 		if p.Active && !p.Download {
-			// a program compiling: its share by this machine's compiles of before, its
-			// functions counted (the console's bar goes by the bytes alone)
+			// a program compiling: its share by its functions compiled (the compiler's log) and
+			// this machine's compiles of before (the console's bar goes by the bytes alone)
 			for _, pt := range r.planned {
 				if pt.Name != p.Name || !pt.Compile || pt.Compiled {
 					continue
 				}
-				if est := compileEstimate(pt); est > 0 {
-					gone := time.Since(p.Since)
-					p.Fraction = pseudo(gone.Seconds() / est.Seconds())
-					p.Detail = "~" + console.Duration(max(est-gone, 0)) + " left (estimated)"
-					if pt.Functions > 1 {
-						p.Detail = fmt.Sprintf("%d functions, %s", pt.Functions, p.Detail)
+				st, logged := r.watch.progress(pt.FunctionNames, p.Since)
+				if frac, left, detail, ok := compileShare(pt, compileEstimate(pt), p.Since, now, st, logged); ok {
+					p.Fraction, p.Detail = frac, detail
+					if logged {
+						p.FunctionsDone, p.FunctionsTotal = st.Done, cmp.Or(st.Total, functionsOf(pt))
+						if left > 0 || st.Done >= p.FunctionsTotal {
+							known[pt.Name] = left // else no time a function is known yet
+						}
 					}
 				}
 			}
@@ -1045,7 +1066,7 @@ func (r *itemReport) progress() Progress {
 				since[pp.Name] = pp.Since
 			}
 		}
-		pr.Left = compileLeft(r.planned, loaded, since)
+		pr.Left = compileLeft(r.planned, loaded, since, known)
 	}
 	var last *itemBar
 	if n := len(r.bars); n > 0 {
@@ -1054,7 +1075,7 @@ func (r *itemReport) progress() Progress {
 	switch r.stage {
 	case StageQueued:
 		pr.TotalBytes, pr.Planned = r.expect, r.planned
-		pr.Left = compileLeft(r.planned, nil, nil)
+		pr.Left = compileLeft(r.planned, nil, nil, nil)
 		return pr
 	case StageDownloaded:
 		pr.Bytes, pr.TotalBytes = r.finished, r.finished
@@ -1518,7 +1539,7 @@ func ProgramsToCompile(parts []Part) string {
 // when not known (no part told, none to compile, or no compile of this machine tells yet).
 func (it Item) CompileTime() time.Duration {
 	seedCompileTimes()
-	return compileLeft(it.Parts, nil, nil)
+	return compileLeft(it.Parts, nil, nil, nil)
 }
 
 // compileParts is how many of parts the first load compiles.

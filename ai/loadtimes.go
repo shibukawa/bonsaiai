@@ -161,11 +161,16 @@ func compileEstimate(part Part) time.Duration {
 
 // compileLeft is about how long compiling parts takes still: the estimate of each program not
 // loaded yet (loaded: by name) nor compiled before (Part.Compiled), less the time gone of one
-// loading now (since); 0 when a program has no estimate (no compile of this machine tells yet).
-func compileLeft(parts []Part, loaded map[string]bool, since map[string]time.Time) time.Duration {
+// loading now (since), or what the compiler's log tells of it (known: by name, compileShare); 0
+// when a program has no estimate (no compile of this machine tells yet).
+func compileLeft(parts []Part, loaded map[string]bool, since map[string]time.Time, known map[string]time.Duration) time.Duration {
 	var left time.Duration
 	for _, pt := range parts {
 		if !pt.Compile || pt.Compiled || loaded[pt.Name] {
+			continue
+		}
+		if l, ok := known[pt.Name]; ok {
+			left += l
 			continue
 		}
 		est := compileEstimate(pt)

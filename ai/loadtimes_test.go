@@ -27,7 +27,7 @@ func TestCompileTimes(t *testing.T) {
 	compiles.Unlock()
 	t.Cleanup(func() { compiles.Lock(); compiles.samples = saved; compiles.Unlock() })
 	a := Part{Name: "a.aimodel", Bytes: 100 << 20, Functions: 3, Compile: true}
-	if compileEstimate(a) != 0 || compileLeft([]Part{a}, nil, nil) != 0 {
+	if compileEstimate(a) != 0 || compileLeft([]Part{a}, nil, nil, nil) != 0 {
 		t.Fatal("an estimate with no compile known")
 	}
 	noteCompile(Part{Name: "x.aimodel", Bytes: 100 << 20, Functions: 2}, time.Minute) // 30 s a function
@@ -43,7 +43,7 @@ func TestCompileTimes(t *testing.T) {
 	}
 	b := Part{Name: "b.aimodel", Bytes: 100 << 20, Compile: true}
 	c := Part{Name: "c.aimodel", Bytes: 100 << 20, Compile: true}
-	got := compileLeft([]Part{a, b, c, {Name: "other files", Bytes: 1 << 30}}, map[string]bool{"a.aimodel": true}, map[string]time.Time{"b.aimodel": time.Now().Add(-10 * time.Second)})
+	got := compileLeft([]Part{a, b, c, {Name: "other files", Bytes: 1 << 30}}, map[string]bool{"a.aimodel": true}, map[string]time.Time{"b.aimodel": time.Now().Add(-10 * time.Second)}, nil)
 	if want := 20*time.Second + 30*time.Second; got < want-time.Second || got > want+time.Second {
 		t.Errorf("left %v, want about %v", got, want)
 	}
@@ -75,7 +75,7 @@ func TestCompileTimesCompiledPrebuilt(t *testing.T) {
 		t.Errorf("compiled: %v, want none", got)
 	}
 	todo := Part{Name: "todo.aimodel", Bytes: 100 << 20, Compile: true}
-	if got := compileLeft([]Part{done, todo, pb}, nil, nil); got != 2*time.Minute {
+	if got := compileLeft([]Part{done, todo, pb}, nil, nil, nil); got != 2*time.Minute {
 		t.Errorf("left %v, want 2m (the compiled one none)", got)
 	}
 	noteCompile(Part{Name: "y.aimodel", Bytes: 100 << 20, Prebuilt: true}, 10*time.Second)

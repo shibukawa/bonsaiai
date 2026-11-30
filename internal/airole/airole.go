@@ -121,8 +121,10 @@ type Part struct {
 	Bytes int64
 	Here  bool
 	// Functions is how many functions the program has (its sizes), each compiled at its first
-	// load; 0 or 1 for one.
-	Functions int
+	// load; 0 or 1 for one. FunctionNames are their names (s1024x1024, s1024x1024_refh1), as the
+	// Neural Engine's compiler names its procedures: how far a compile is (ai's compiler's log).
+	Functions     int
+	FunctionNames []string
 	// Compile: the first load compiles it for the NPU. Built: it is converted here (no source has
 	// the export), not downloaded. Input: a file it is converted from (a checkpoint's), not run.
 	Compile, Built, Input bool
