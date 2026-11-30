@@ -240,8 +240,40 @@ func ExpertsNames(i int) experts.MXFP4 {
 		DownBlocks: e + "down_proj_blocks", DownScales: e + "down_proj_scales"}
 }
 
-// ExpertBias is layer i's bias of the choice.
+// ExpertBias is layer i's bias of the choice; ImageBias the image router's.
 func ExpertBias(i int) string { return Layer(i) + "mlp.gate.expert_bias" }
+func ImageBias(i int) string  { return Layer(i) + "mlp.image_gate.expert_bias" }
+
+// Position is a row's three positions (t, h, w) for Ling's video_rope: a text row's are one.
+type Position [3]int
+
+// Rope is the rotary embedding of rows at pos as cos and sin (rows, RotaryDim), laid out as
+// Ming's apply_3d_rotary_pos_emb with video_rope composes them: each of the RotaryDim values takes
+// one axis's position at the frequency of its index (cat(freqs, freqs) of RotaryDim/2), the first
+// 24 alternating h and w, the next 8 t, again 24 and 8 (mrope_section 8, 12, 12 reversed).
+func (l Ling) Rope(pos []Position) (cos, sin []float32) {
+	D := l.RotaryDim
+	half := D / 2
+	inv := milpart.InvFreq(D, l.Theta)
+	axis := make([]int, D)
+	for d := range D {
+		j := d % half
+		switch {
+		case j < 24: // h for the even, w for the odd
+			axis[d] = 1 + j%2
+		default:
+			axis[d] = 0
+		}
+	}
+	cos, sin = make([]float32, len(pos)*D), make([]float32, len(pos)*D)
+	for r, p := range pos {
+		for d := range D {
+			a := float64(float32(float64(p[axis[d]]) * inv[d%half]))
+			cos[r*D+d], sin[r*D+d] = float32(math.Cos(a)), float32(math.Sin(a))
+		}
+	}
+	return cos, sin
+}
 
 // Embedding is the token embedding table; FinalNorm the norm after the last layer.
 const (
@@ -250,8 +282,9 @@ const (
 )
 
 // PartOut is the width of a part's output row (TextPart): the residual after the layer's
-// attention plus its shared expert, the experts' input and the router's logits, side by side.
-func (l Ling) PartOut() int { return 2*l.Hidden + l.Experts }
+// attention plus its shared expert, the experts' input, the text router's logits and the image
+// router's (the learned queries' rows take it), side by side.
+func (l Ling) PartOut() int { return 2*l.Hidden + 2*l.Experts }
 
 // PartName is the name of the program that ends at layer's experts.
 func PartName(layer int) string { return fmt.Sprintf("text_%02d", layer) }
@@ -263,10 +296,12 @@ const AttnChunk = 512
 // TextPart is the program over rows rows that ends at layer's experts: input x (1, rows, hidden),
 // the hidden state entering layer (divided by TextScale), the first part's that of layer 0 (the
 // embedding rows) whose dense layers it runs whole first; mask (1, 1, rows, rows), 0 where a row
-// sees a key (itself and the rows before it) and -10000 elsewhere. Output (1, rows, PartOut):
-// the residual after layer's attention plus its shared expert (divided by TextScale), to which
-// the host adds the routed experts' output; the post-attention norm's output, which the experts
-// take; and the router's logits (its weight kept in fp16: the choice turns on small differences).
+// sees a key (itself and the rows before it) and -10000 elsewhere; cos, sin (1, rows, 1,
+// RotaryDim), the rows' rotary embedding (Rope: a text row's three positions are one, a learned
+// query's are not). Output (1, rows, PartOut): the residual after layer's attention plus its
+// shared expert (divided by TextScale), to which the host adds the routed experts' output; the
+// post-attention norm's output, which the experts take; and the routers' logits, gate's then
+// image_gate's (their weights kept in fp16: the choice turns on small differences).
 func TextPart(l Ling, layer, rows int) *Part {
 	first := layer
 	if layer == l.Dense {
@@ -275,7 +310,8 @@ func TextPart(l Ling, layer, rows int) *Part {
 	return part(PartName(layer), func(g *graph) {
 		x := g.Input("x", 1, rows, l.Hidden)
 		mask := g.Input("mask", 1, 1, rows, rows)
-		cos, sin := g.RopeTables("ling", milpart.InvFreq(l.RotaryDim, l.Theta), rows, l.RotaryDim)
+		cos := g.Input("cos", 1, rows, 1, l.RotaryDim)
+		sin := g.Input("sin", 1, rows, 1, l.RotaryDim)
 		for i := first; i < layer; i++ {
 			x = mlp(g, l, i, attention(g, l, i, x, mask, cos, sin))
 		}
@@ -283,9 +319,10 @@ func TextPart(l Ling, layer, rows int) *Part {
 		p := Layer(layer) + "mlp."
 		h := g.ScaledRMSNorm(x, Layer(layer)+"post_attention_layernorm.weight", l.Eps)
 		logits := g.LinearConst(h, p+"gate.weight", g.Get(p+"gate.weight", l.Experts, l.Hidden), l.Experts, nil)
+		image := g.LinearConst(h, p+"image_gate.weight", g.Get(p+"image_gate.weight", l.Experts, l.Hidden), l.Experts, nil)
 		sh := g.SwiGLU(h, p+"shared_experts.gate_proj.weight", p+"shared_experts.up_proj.weight", p+"shared_experts.down_proj.weight",
 			l.Shared, l.Hidden, 1.0/TextScale)
-		g.Output(g.Concat(-1, g.Add(x, sh), h, logits))
+		g.Output(g.Concat(-1, g.Add(x, sh), h, logits, image))
 	})
 }
 

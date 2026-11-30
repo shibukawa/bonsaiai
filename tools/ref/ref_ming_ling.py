@@ -35,10 +35,11 @@ HIDDEN = (5, 12, 20)
 class Checkpoint:
     """safetensors shards by an index, tensors as float32 numpy arrays (bf16 widened)."""
 
-    def __init__(self, folder):
+    def __init__(self, folder, files=None):
         self.dir = Path(folder)
         idx = self.dir / "model.safetensors.index.json"
-        files = sorted(set(json.loads(idx.read_text())["weight_map"].values())) if idx.exists() else ["model.safetensors"]
+        if files is None:
+            files = sorted(set(json.loads(idx.read_text())["weight_map"].values())) if idx.exists() else ["model.safetensors"]
         self.where = {}
         self.maps = {}
         for f in files:
@@ -94,6 +95,17 @@ def dequant(blocks, scales):
     return (v * s).reshape(*b.shape[:-2], -1)
 
 
+def lutw(ck, name):
+    """an expert's projection from minghidden lut4's file: 4 bit indices, a 16 entry table a block
+    of 16 rows."""
+    t = ck.get(name + ".lut").astype(np.float32)  # (rows/16, 16)
+    b = ck.get(name)
+    idx = np.stack([b & 15, b >> 4], -1).reshape(-1)
+    rows = t.shape[0] * 16
+    idx = idx.reshape(rows, -1)
+    return np.take_along_axis(np.repeat(t, 16, 0), idx.astype(np.int64), 1)
+
+
 def rms(x, w, eps):
     x = x.astype(np.float32)
     return x / np.sqrt(np.mean(x * x, axis=-1, keepdims=True) + eps) * w
@@ -125,6 +137,7 @@ def main_ref(a):
     ck = Checkpoint(src)
     pre = "model.model." if ck.has("model.model.word_embeddings.weight") else "model."
     der = Checkpoint(a.mxfp4) if a.mxfp4 else None
+    lut = Path(a.lut4) if a.lut4 else None
     prompts = json.loads(Path(a.ids).read_text())
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -149,6 +162,9 @@ def main_ref(a):
         else:
             router, bias = g("mlp.gate.weight"), g("mlp.gate.expert_bias")
             sg, su, sd = g("mlp.shared_experts.gate_proj.weight"), g("mlp.shared_experts.up_proj.weight"), g("mlp.shared_experts.down_proj.weight")
+            if lut is not None:
+                lcur = Checkpoint.__new__(Checkpoint)
+                lcur.__init__(lut, files=[f"lut4-layer-{i:02d}.safetensors"])
             if der is not None:
                 dp = f"model.layers.{i}.mlp.experts."
                 gu_all = dequant(der.get(dp + "gate_up_proj_blocks"), der.get(dp + "gate_up_proj_scales"))  # (E, 2I, H)
@@ -198,7 +214,9 @@ def main_ref(a):
                 y = (silu(h @ sg.T) * (h @ su.T)) @ sd.T
                 for e in np.unique(idx):
                     rr, kk_ = np.nonzero(idx == e)
-                    if der is not None:
+                    if lut is not None:
+                        gate_w, up_w, down_w = (lutw(lcur, f"{e}.{n}") for n in ("gate", "up", "down"))
+                    elif der is not None:
                         gu = gu_all[e]
                         gate_w, up_w, down_w = gu[0::2], gu[1::2], dn_all[e]
                     else:
@@ -251,6 +269,7 @@ def main():
     s.add_argument("ids")
     s.add_argument("out")
     s.add_argument("--mxfp4")
+    s.add_argument("--lut4", help="the routed experts from minghidden lut4's files")
     s = sub.add_parser("compare")
     s.add_argument("ming")
     s.add_argument("ref")

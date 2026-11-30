@@ -192,6 +192,23 @@ Chroma1 (Flash, HD) was removed on 2026-11-24: its programs, formats and numbers
 - fp16: image stream 1/32, text 1/1024 (above). Pad rows' text state drifts 50 % from the reference (prompt rows 3–7 %): pad position 1 equals the attention-sink row 2, which picks up Qwen3-VL's lut8 error. Not visible in pictures.
 - M3, 512², same noise as reference: 37.0 dB, first-step velocity cosine 0.9997 (rel. RMS 2.5 %), last step 0.993.
 
+## Ming-Image-0.2-Design (in progress)
+
+`internal/imagegen/ming`, run by `tools/coreai/mingimage` and `tools/coreai/minghidden`; no catalog entry, recipe or `hwnpu-image` command yet. The parts:
+
+| part | where | form |
+|---|---|---|
+| Ling (`bailing_moe_v2`, 16B MoE) over the prompt, then the image's start token, 256 learned queries (3 D positions, the image router), the end token | text programs on the NE (lut8), experts on the CPU in MXFP4 | [moe.md](moe.md) |
+| `proj_directvlm` of hidden states 5, 12, 20 (the text rows) | NE, `directvlm` (a function a text bucket) | the DiT's second caption (3840) |
+| connector: Qwen2 1.5B, bidirectional over the 256 queries' last hidden state, with `proj_in` / `proj_out` | NE, 4 programs of 7 layers (`ConScale` 16) | the DiT's first caption (2560). It depends on the prompt: between two prompts the rows differ 1.3 % in all but 56 % around their mean, so it is not a constant |
+| DiT: Z-Image's single-stream DiT (6.15B, dim 3840, 30 layers + 2 noise and 2 context refiners, sandwich RMS norms, tanh gates, 3 D RoPE 32/48/48 θ 256 interleaved → `RopePerm`) | NE, 6 groups of 5 layers (lut8, `DitScale` 8), a function a size × caption bucket; the context refiner (`dit_cap`) once a picture | timestep embedding and every block's modulation on the host (float32); caption rows padded to the bucket with their keys masked (`zero_masked`) and their positions as Ming's (multiple of 32) |
+| VAE: AutoencoderKLQwenImage (Wan 2.1, z 16, RGBA out) | NE, Anima's stages, the head with 4 channels; latents / 8.0064 | alpha is dropped |
+
+- Sampler: Ming's generation default, 12 steps, no CFG, FlowMatchEuler with dynamic shift (`calculate_shift`) and sigma_min 0; the last step (0 → 0) is skipped. `TestSigmas` holds diffusers' values.
+- Reference: `tools/ref/ref_ming_image.py` runs Ming's own code (torch 2.15 CPU float32, each layer's weights streamed; transformers 4.57.1, diffusers 0.36.0 as Ming pins). Its Ling hidden states equal `ref_ming_ling.py`'s numpy to 1e-7.
+- M1 16 GB, 512², the reference's noise and conditions (DiT and VAE alone): VAE alone 60.9 dB; DiT lut8 first-step velocity rel. error 9.8 %, final latent cosine 0.929, 21.1 dB. Everything on the Mac (text, queries, connector): 21.4 dB, the same picture. Warm: 42 s a picture (text 3.5 s, connector 0.5 s, DiT 11 × 3.4 s, VAE 0.5 s), peak 2.35 GB. First run: about 15 min of device compiles for the DiT, 2 min for the text programs.
+- Next: lut8 weighted by activations (FLUX.3 klein's `lut8x2`), lut4 for the experts and the DiT, 1024², the other aspect ratios.
+
 ## Current numbers (Core AI, from the second start, cache warm)
 
 | model | machine | 512² | 1024² | memory peak (process + NE) |

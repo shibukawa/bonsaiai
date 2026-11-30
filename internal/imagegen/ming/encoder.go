@@ -2,6 +2,7 @@ package ming
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"math"
@@ -24,16 +25,20 @@ import (
 // wired (experts.Placement.Unwired): a prompt runs nearly every expert of a layer once, and the
 // page cache keeps what fits between prompts.
 type TextEncoder struct {
-	l     Ling
-	m     *TextManifest
-	dir   string
-	dev   *hwnpu.Device
-	w     llm.Weights
-	host  *experts.Host
-	bias  map[int][]float32
-	norm  []float32
-	ahead bool
-	log   io.Writer
+	l    Ling
+	m    *TextManifest
+	dir  string
+	dev  *hwnpu.Device
+	w    llm.Weights
+	host *experts.Host
+	bias map[int][]float32
+	// imageBias is the image router's bias by layer; patch the image patch token (config.json's
+	// image_patch_token: the start token is it + 1, the end + 2)
+	imageBias map[int][]float32
+	patch     int
+	norm      []float32
+	ahead     bool
+	log       io.Writer
 
 	// Times of the last Encode: the programs (loads included) and the experts
 	Programs, Experts time.Duration
@@ -55,12 +60,18 @@ func OpenText(dev *hwnpu.Device, dir, derived string, log io.Writer) (*TextEncod
 	if err != nil {
 		return nil, err
 	}
+	var tok struct {
+		Patch int `json:"image_patch_token"`
+	}
+	if err := json.Unmarshal(raw, &tok); err != nil || tok.Patch == 0 {
+		return nil, fmt.Errorf("ming: %s/config.json has no image_patch_token", derived)
+	}
 	index := filepath.Join(derived, "model.safetensors.index.json")
 	w, err := llm.OpenWeights(index, &llm.Arch{Name: "ming"})
 	if err != nil {
 		return nil, err
 	}
-	t := &TextEncoder{l: l, m: m, dir: dir, dev: dev, w: w, bias: map[int][]float32{}, log: log}
+	t := &TextEncoder{patch: tok.Patch, l: l, m: m, dir: dir, dev: dev, w: w, bias: map[int][]float32{}, imageBias: map[int][]float32{}, log: log}
 	if dev != nil {
 		t.ahead = runner.Ahead(dev)
 	}
@@ -73,6 +84,10 @@ func OpenText(dev *hwnpu.Device, dir, derived string, log io.Writer) (*TextEncod
 			return nil, err
 		}
 		t.bias[i] = b
+		if t.imageBias[i], _, err = w.Get(mil.ImageBias(i)); err != nil {
+			t.Close()
+			return nil, err
+		}
 	}
 	if t.norm, _, err = w.Get(mil.FinalNorm); err != nil {
 		t.Close()
@@ -105,20 +120,86 @@ type Hidden map[int][]float32
 
 // Encode runs the prompt ids and returns its hidden states mil.Hidden of its rows.
 func (t *TextEncoder) Encode(ctx context.Context, ids []int32) (Hidden, error) {
-	l := t.l
-	H, E, K := l.Hidden, l.Experts, l.TopK
 	n := len(ids)
 	if n == 0 {
 		return nil, fmt.Errorf("ming: an empty prompt")
 	}
-	R, err := t.m.For(n)
+	x, err := t.embed(ids, n)
 	if err != nil {
 		return nil, err
 	}
-	t.Programs, t.Experts = 0, 0
+	pos := make([]mil.Position, n)
+	for r := range pos {
+		pos[r] = mil.Position{r, r, r}
+	}
+	h, _, err := t.run(ctx, x, pos, 0, n)
+	return h, err
+}
+
+// Queries is the rows of the image model's learned queries (Ming's img_gen_scales 16: 16 x 16).
+const Queries = mil.CapQueries
+
+// EncodeImage runs the prompt ids with the image's learned queries after it, as Ming's
+// get_condition_embeds_for_image_gen does: the text's rows, the image's start token, the queries'
+// rows (queries, Queries x hidden, mlp/'s query_tokens_dict) at 3 D positions and routed by the
+// image router, the end token. It returns the hidden states mil.Hidden of the text's rows and the
+// last (after the final norm) of the queries' rows, the connector's input.
+func (t *TextEncoder) EncodeImage(ctx context.Context, ids []int32, queries []float32) (Hidden, []float32, error) {
+	l := t.l
+	H := l.Hidden
+	n := len(ids)
+	if n == 0 || len(queries) != Queries*H {
+		return nil, nil, fmt.Errorf("ming: %d text rows, %d values of queries", n, len(queries))
+	}
+	patch := int32(t.patch)
+	all := append(append(append([]int32(nil), ids...), patch+1), make([]int32, Queries)...)
+	all = append(all, patch+2)
+	x, err := t.embed(all, n+1)
+	if err != nil {
+		return nil, nil, err
+	}
+	end, err := t.w.Rows(mil.Embedding, int(patch)+2, int(patch)+3)
+	if err != nil {
+		return nil, nil, err
+	}
 	inv := 1 / t.m.Scale
-	x := make([]float32, R*H) // the hidden state entering the part, divided by the scale; zeros past the prompt
-	for r, id := range ids {
+	for j, v := range queries {
+		x[(n+1)*H+j] = v * inv
+	}
+	for j, v := range end {
+		x[(n+1+Queries)*H+j] = v * inv
+	}
+	// get_t_scale_rope_index: the queries a grid of 1 x Queries (thw 1, 2, 2 Queries merged by 2),
+	// t = h = the text's rows and the start token, w from there minus (Queries - 1) / 2
+	pos := make([]mil.Position, len(all))
+	for r := 0; r <= n; r++ {
+		pos[r] = mil.Position{r, r, r}
+	}
+	for j := range Queries {
+		pos[n+1+j] = mil.Position{n + 1, n + 1, n + 1 + j - (Queries-1)/2}
+	}
+	pos[n+1+Queries] = mil.Position{n + 2, n + 2, n + 2}
+	h, last, err := t.run(ctx, x, pos, n+1, n+1+Queries)
+	if err != nil {
+		return nil, nil, err
+	}
+	for k := range h {
+		h[k] = h[k][:n*H]
+	}
+	return h, last[(n+1)*H : (n+1+Queries)*H], nil
+}
+
+// embed is the embedding rows of ids[:m] (divided by the scale) in rows of the bucket that
+// holds len(ids); zeros past them.
+func (t *TextEncoder) embed(ids []int32, m int) ([]float32, error) {
+	H := t.l.Hidden
+	R, err := t.m.For(len(ids))
+	if err != nil {
+		return nil, err
+	}
+	inv := 1 / t.m.Scale
+	x := make([]float32, R*H)
+	for r, id := range ids[:m] {
 		row, err := t.w.Rows(mil.Embedding, int(id), int(id)+1)
 		if err != nil {
 			return nil, err
@@ -127,12 +208,30 @@ func (t *TextEncoder) Encode(ctx context.Context, ids []int32) (Hidden, error) {
 			x[r*H+j] = v * inv
 		}
 	}
+	return x, nil
+}
+
+// run runs the parts over x (the bucket's rows, the first len(pos) real, at pos), the rows
+// [imgLo, imgHi) routed by the image router: the hidden states mil.Hidden of the real rows, and
+// the last after the final norm.
+func (t *TextEncoder) run(ctx context.Context, x []float32, pos []mil.Position, imgLo, imgHi int) (Hidden, []float32, error) {
+	l := t.l
+	H, E, K := l.Hidden, l.Experts, l.TopK
+	n := len(pos)
+	R := len(x) / H
+	t.Programs, t.Experts = 0, 0
+	inv := 1 / t.m.Scale
 	mask := make([]float32, R*R)
 	for q := range R {
 		for k := q + 1; k < R; k++ {
 			mask[q*R+k] = -1e4
 		}
 	}
+	full := append(append([]mil.Position(nil), pos...), make([]mil.Position, R-n)...)
+	for r := n; r < R; r++ {
+		full[r] = mil.Position{r, r, r}
+	}
+	cos, sin := l.Rope(full)
 	out := Hidden{}
 	want := func(i int) bool { return slices.Contains(t.m.Hidden, i) }
 	names := make([]string, len(t.m.Parts))
@@ -145,9 +244,9 @@ func (t *TextEncoder) Encode(ctx context.Context, ids []int32) (Hidden, error) {
 	}
 	t0 := time.Now()
 	var expertsTime time.Duration
-	err = runner.InTurn(ctx, names, t.ahead, t.open, func(i int, p runner.Program) error {
+	err := runner.InTurn(ctx, names, t.ahead, t.open, func(i int, p runner.Program) error {
 		layer := t.m.Parts[i].Layer
-		y, err := p.Run(ctx, map[string][]float32{"x": x, "mask": mask})
+		y, err := p.Run(ctx, map[string][]float32{"x": x, "mask": mask, "cos": cos, "sin": sin})
 		if err != nil {
 			return err
 		}
@@ -156,7 +255,11 @@ func (t *TextEncoder) Encode(ctx context.Context, ids []int32) (Hidden, error) {
 		for r := range n {
 			row := y[r*W : (r+1)*W]
 			xs[r] = row[H : 2*H]
-			l.Choose(row[2*H:2*H+E], t.bias[layer], idx[r], w[r])
+			if r >= imgLo && r < imgHi {
+				l.Choose(row[2*H+E:2*H+2*E], t.imageBias[layer], idx[r], w[r])
+			} else {
+				l.Choose(row[2*H:2*H+E], t.bias[layer], idx[r], w[r])
+			}
 			clear(ys[r])
 		}
 		if err := t.host.Run(layer, xs, idx, w, ys); err != nil {
@@ -177,18 +280,18 @@ func (t *TextEncoder) Encode(ctx context.Context, ids []int32) (Hidden, error) {
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
+	}
+	last := scaled(x[:n*H], t.m.Scale)
+	for r := range n {
+		rmsNorm(last[r*H:(r+1)*H], t.norm, l.Eps)
 	}
 	if want(l.Layers) {
-		h := scaled(x[:n*H], t.m.Scale)
-		for r := range n {
-			rmsNorm(h[r*H:(r+1)*H], t.norm, l.Eps)
-		}
-		out[l.Layers] = h
+		out[l.Layers] = last
 	}
 	t.Experts = expertsTime
 	t.Programs = time.Since(t0) - expertsTime
-	return out, nil
+	return out, last, nil
 }
 
 // open loads a part's function, on the device unless it is nil, and fails unless it runs on the

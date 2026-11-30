@@ -21,11 +21,13 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/shibukawa/hwnpu/internal/imagegen/ming/mil"
 	"github.com/shibukawa/hwnpu/internal/llm/qwen35"
 	"github.com/shibukawa/hwnpu/internal/mxfp4"
+	"github.com/shibukawa/hwnpu/internal/palette"
 	"github.com/shibukawa/hwnpu/internal/safetensors"
 	"github.com/shibukawa/hwnpu/internal/syncx"
 	"github.com/shibukawa/hwnpu/internal/vecops"
@@ -62,9 +64,14 @@ func IsDerived(dir string) bool {
 	if json.Unmarshal(raw, &m) != nil {
 		return false
 	}
-	_, ok := m[DeriveKey]
-	return ok
+	var d struct {
+		Version int `json:"version"`
+	}
+	return json.Unmarshal(m[DeriveKey], &d) == nil && d.Version >= DeriveVersion
 }
+
+// DeriveVersion is what DeriveMXFP4 writes: 2 keeps the image router (image_gate).
+const DeriveVersion = 2
 
 // deriveFiles are the files besides the weights DeriveMXFP4 copies when the source has them.
 var deriveFiles = []string{"tokenizer.json", "tokenizer_config.json", "special_tokens_map.json"}
@@ -79,8 +86,8 @@ var deriveFiles = []string{"tokenizer.json", "tokenizer_config.json", "special_t
 // projection (experts, hidden, inter/32, 16) and (experts, hidden, inter/32), each row in blocks
 // of 32 values with a power of two scale (mxfp4.Encode), as gpt-oss's and Qwen3.6's derived ones.
 //
-// Left out: the vision tower (vision.), its projection (linear_proj.), the image and audio
-// routers (a text row takes gate), and the head (model.lm_head: the text encoder reads hidden
+// Left out: the vision tower (vision.), its projection (linear_proj.), the audio router (a text
+// row takes gate, the learned queries' rows image_gate), and the head (model.lm_head: the text encoder reads hidden
 // states, and the vocabulary's 157184 rows are 0.6 GB).
 //
 // It writes a file a layer (model-layer-NN.safetensors) and one of the rest, each whole or not
@@ -148,7 +155,7 @@ func DeriveMXFP4(src Source, from, out string, log io.Writer) error {
 			var i int
 			fmt.Sscan(m[1], &i)
 			rest := m[2]
-			if strings.HasPrefix(rest, "mlp.image_gate.") || strings.HasPrefix(rest, "mlp.audio_gate.") {
+			if strings.HasPrefix(rest, "mlp.audio_gate.") {
 				continue
 			}
 			if e := expertRe.FindStringSubmatch(rest); e != nil {
@@ -248,8 +255,8 @@ func DeriveMXFP4(src Source, from, out string, log io.Writer) error {
 			return err
 		}
 	}
-	cfg[DeriveKey] = map[string]any{"from": from, "experts": "mxfp4 (gate and up interleaved, the gate the even rows)",
-		"renamed": from0 + " to " + mil.Prefix, "dropped": []string{"vision.", "linear_proj.", "lm_head", "image_gate", "audio_gate"}}
+	cfg[DeriveKey] = map[string]any{"version": DeriveVersion, "from": from, "experts": "mxfp4 (gate and up interleaved, the gate the even rows)",
+		"renamed": from0 + " to " + mil.Prefix, "dropped": []string{"vision.", "linear_proj.", "lm_head", "audio_gate"}}
 	cb, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
 		return err
@@ -399,4 +406,167 @@ func decode(dst []float32, raw []byte, dtype string) bool {
 		return false
 	}
 	return true
+}
+
+// ExpertsLUT4 writes into out, a file a MoE layer (lut4-layer-NN.safetensors), Ming's routed
+// experts (src, its mllm/) palettized as the Neural Engine reads constant weights: a 16 entry
+// table a block of 16 rows (palette.Quantize, whole rows: the Neural Engine uses the first
+// column block alone), with mode's fitting. Each expert's projections are E.gate, E.up, E.down
+// (indices, packed low nibble first) and E.gate.lut, ... (fp16 tables, rows/16 x 16). For
+// measuring what lut4 experts cost against MXFP4 (tools/ref/ref_ming_ling.py --lut4).
+func ExpertsLUT4(src Source, out string, mode palette.Mode, log io.Writer) error {
+	raw, err := src.ReadFile("config.json")
+	if err != nil {
+		return err
+	}
+	l, err := mil.ParseLing(raw)
+	if err != nil {
+		return err
+	}
+	idx, err := src.ReadFile("model.safetensors.index.json")
+	if err != nil {
+		return err
+	}
+	var ix struct {
+		WeightMap map[string]string `json:"weight_map"`
+	}
+	if err := json.Unmarshal(idx, &ix); err != nil {
+		return err
+	}
+	headers := map[string]*header{}
+	at := func(name string) (tensorAt, error) {
+		f, ok := ix.WeightMap[name]
+		if !ok {
+			return tensorAt{}, fmt.Errorf("ming: no tensor %s", name)
+		}
+		h := headers[f]
+		if h == nil {
+			if h, err = readHeader(src, f); err != nil {
+				return tensorAt{}, err
+			}
+			headers[f] = h
+		}
+		return tensorAt{name: name, file: f, header: h, t: h.tensors[name]}, nil
+	}
+	if err := os.MkdirAll(out, 0o755); err != nil {
+		return err
+	}
+	from0 := "model.model."
+	if _, ok := ix.WeightMap[from0+"word_embeddings.weight"]; !ok {
+		from0 = mil.Prefix
+	}
+	for layer := l.Dense; layer < l.Layers; layer++ {
+		path := filepath.Join(out, fmt.Sprintf("lut4-layer-%02d.safetensors", layer))
+		if _, err := os.Stat(path); err == nil {
+			continue
+		}
+		t0 := time.Now()
+		outs := make([][]safetensors.Out, l.Experts)
+		err := syncx.ForEachIndexAll(context.Background(), 4, l.Experts, func(_ context.Context, e int) error {
+			for _, p := range []struct {
+				name       string
+				rows, cols int
+			}{{"gate", l.Inter, l.Hidden}, {"up", l.Inter, l.Hidden}, {"down", l.Hidden, l.Inter}} {
+				t, err := at(fmt.Sprintf("%slayers.%d.mlp.experts.%d.%s_proj.weight", from0, layer, e, p.name))
+				if err != nil {
+					return err
+				}
+				b, err := t.read(src, 0, t.t.Offsets[1]-t.t.Offsets[0])
+				if err != nil {
+					return err
+				}
+				v := make([]float32, p.rows*p.cols)
+				if !decode(v, b, t.t.DType) {
+					return fmt.Errorf("%s: dtype %s", t.name, t.t.DType)
+				}
+				q := palette.Quantize(v, p.rows, p.cols, 16, 0, 8, mode)
+				lut := make([]byte, 2*len(q.LUT))
+				for i, x := range q.LUT {
+					binary.LittleEndian.PutUint16(lut[2*i:], x)
+				}
+				n := fmt.Sprintf("%d.%s", e, p.name)
+				outs[e] = append(outs[e],
+					safetensors.Out{Name: n, DType: "U8", Shape: []int{len(q.Indices)}, Size: int64(len(q.Indices)), Data: bytes.NewReader(q.Indices)},
+					safetensors.Out{Name: n + ".lut", DType: "F16", Shape: []int{p.rows / 16, 16}, Size: int64(len(lut)), Data: bytes.NewReader(lut)})
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		var all []safetensors.Out
+		for _, o := range outs {
+			all = append(all, o...)
+		}
+		if err := safetensors.Write(path, all, nil); err != nil {
+			return err
+		}
+		fmt.Fprintf(log, "%s in %.0f s\n", filepath.Base(path), time.Since(t0).Seconds())
+	}
+	return nil
+}
+
+// LayerExperts reads layer's routed experts from Ming's mllm/ (src) as float32: every expert's
+// gate rows then its up rows (experts x 2 inter, hidden), and every expert's down projection
+// (experts x hidden, inter), mil.ExpertsPart's inputs.
+func LayerExperts(src Source, layer int) (gateUp, down []float32, err error) {
+	raw, err := src.ReadFile("config.json")
+	if err != nil {
+		return nil, nil, err
+	}
+	l, err := mil.ParseLing(raw)
+	if err != nil {
+		return nil, nil, err
+	}
+	idx, err := src.ReadFile("model.safetensors.index.json")
+	if err != nil {
+		return nil, nil, err
+	}
+	var ix struct {
+		WeightMap map[string]string `json:"weight_map"`
+	}
+	if err := json.Unmarshal(idx, &ix); err != nil {
+		return nil, nil, err
+	}
+	headers := map[string]*header{}
+	var mu sync.Mutex
+	read := func(name string, dst []float32) error {
+		f, ok := ix.WeightMap[name]
+		if !ok {
+			return fmt.Errorf("ming: no tensor %s", name)
+		}
+		mu.Lock()
+		h := headers[f]
+		if h == nil {
+			var err error
+			if h, err = readHeader(src, f); err != nil {
+				mu.Unlock()
+				return err
+			}
+			headers[f] = h
+		}
+		mu.Unlock()
+		t := tensorAt{name: name, file: f, header: h, t: h.tensors[name]}
+		b, err := t.read(src, 0, t.t.Offsets[1]-t.t.Offsets[0])
+		if err != nil {
+			return err
+		}
+		if !decode(dst, b, t.t.DType) {
+			return fmt.Errorf("%s: dtype %s", name, t.t.DType)
+		}
+		return nil
+	}
+	E, H, I := l.Experts, l.Hidden, l.Inter
+	gateUp, down = make([]float32, E*2*I*H), make([]float32, E*H*I)
+	p := fmt.Sprintf("model.model.layers.%d.mlp.experts.", layer)
+	err = syncx.ForEachIndexAll(context.Background(), 8, E, func(_ context.Context, e int) error {
+		if err := read(fmt.Sprintf("%s%d.gate_proj.weight", p, e), gateUp[e*2*I*H:(e*2*I+I)*H]); err != nil {
+			return err
+		}
+		if err := read(fmt.Sprintf("%s%d.up_proj.weight", p, e), gateUp[(e*2*I+I)*H:(e+1)*2*I*H]); err != nil {
+			return err
+		}
+		return read(fmt.Sprintf("%s%d.down_proj.weight", p, e), down[e*H*I:(e+1)*H*I])
+	})
+	return gateUp, down, err
 }
