@@ -149,7 +149,7 @@ var required = []string{"music"}
 // ModelsCmd is "hwnpu-audio models": the required model and every audio model of the
 // definitions (models list), made ready ahead of their runs (prepare, download).
 type ModelsCmd struct {
-	Brief    ModelsBriefCmd    `cmd:"" default:"withargs" hidden:"" help:"A line a model: the required one and the optional ones, their kinds and the uses that pick them here; then the commands that follow (the command when none is named)."`
+	Brief    ModelsBriefCmd    `cmd:"" default:"withargs" hidden:"" help:"A line a model: the required one and the optional ones, their tags, kinds, downloads and the uses that pick them here; then the commands that follow (the command when none is named)."`
 	List     ModelsListCmd     `cmd:"" help:"The required model (what generate runs when none is named: here or not, what it takes to download and compile) and the optional ones: the audio models of the definitions, whether they are downloaded and what each use and family picks for a machine's memory."`
 	Prepare  ModelsPrepareCmd  `cmd:"" aliases:"compile" help:"Make the models named ready, the required one when none is: take them from the sources, then load each once on this machine's NPU, which compiles its programs; they run without the network after."`
 	Download ModelsDownloadCmd `cmd:"" help:"Take the models named from the sources, the required one when none is, without loading them (no NPU needed); their first run compiles them."`

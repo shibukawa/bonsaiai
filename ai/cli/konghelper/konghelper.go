@@ -36,6 +36,7 @@ import (
 
 	"github.com/shibukawa/hwnpu/ai"
 	"github.com/shibukawa/hwnpu/ai/cli"
+	"github.com/shibukawa/hwnpu/internal/cache"
 )
 
 // Bind is the kong option that gives the commands of this package, and the app's own, the
@@ -242,7 +243,8 @@ func Next(w io.Writer, app *ai.App, list bool, required ...string) {
 }
 
 // ListBrief writes a program's "models": a line a model of kinds (all for none) in cat, its name,
-// its kind and the uses that pick it on this machine, the required models (names or uses) first,
+// its tag (FAMILY:TAG), its kind, what preparing it downloads and the uses that pick it on this
+// machine, the required models (names or uses) first,
 // then the others as optional, then the commands that follow (Next). It downloads nothing.
 func ListBrief(w io.Writer, app *ai.App, cat *ai.Catalog, required []string, kinds ...string) {
 	picked := map[string][]string{} // a model's uses that pick it here
@@ -268,16 +270,28 @@ func ListBrief(w io.Writer, app *ai.App, cat *ai.Catalog, required []string, kin
 		}
 	}
 	// the columns as wide as the longest of both groups (a tabwriter aligns a group at a time)
-	nameW, kindW := 0, 0
+	tag := func(m ai.ModelInfo) string {
+		if m.Family == "" || m.Tag == "" {
+			return "-"
+		}
+		return m.Family + ":" + m.Tag
+	}
+	size := func(m ai.ModelInfo) string {
+		if m.DownloadBytes <= 0 {
+			return "-"
+		}
+		return cache.FormatSize(m.DownloadBytes)
+	}
+	var nameW, tagW, kindW, sizeW int
 	for _, m := range slices.Concat(req, models) {
-		nameW, kindW = max(nameW, len(m.Name)), max(kindW, len(m.Kind))
+		nameW, tagW, kindW, sizeW = max(nameW, len(m.Name)), max(tagW, len(tag(m))), max(kindW, len(m.Kind)), max(sizeW, len(size(m)))
 	}
 	line := func(m ai.ModelInfo) {
 		uses := ""
 		if u := picked[m.Name]; len(u) > 0 {
 			uses = "picked by " + strings.Join(u, ", ")
 		}
-		fmt.Fprintln(w, strings.TrimRight(fmt.Sprintf("  %-*s  %-*s  %s", nameW, m.Name, kindW, m.Kind, uses), " "))
+		fmt.Fprintln(w, strings.TrimRight(fmt.Sprintf("  %-*s  %-*s  %-*s  %*s  %s", nameW, m.Name, tagW, tag(m), kindW, m.Kind, sizeW, size(m), uses), " "))
 	}
 	if len(req) > 0 {
 		fmt.Fprintf(w, "Required (what %s runs when no model is named):\n", app.Name)
