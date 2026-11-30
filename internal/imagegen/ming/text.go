@@ -1,0 +1,172 @@
+package ming
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/shibukawa/hwnpu/internal/console"
+	"github.com/shibukawa/hwnpu/internal/imagegen/ming/mil"
+	"github.com/shibukawa/hwnpu/internal/llm"
+)
+
+// TextKind is the kind of text.json, the manifest of the text encoder's programs (ConvertText).
+const TextKind = "ming-text"
+
+// TextVersion is the layout of ConvertText's export: raised when its programs change.
+const TextVersion = 1
+
+// DefaultRows are the prompt lengths a part has a function for: a prompt runs at the shortest
+// that holds it (Ming's prompts of text are 38 rows and longer, its system prompt included).
+var DefaultRows = []int{128, 512, 2048}
+
+// TextOptions select what ConvertText writes.
+type TextOptions struct {
+	// Rows are the prompt lengths of the functions (DefaultRows when empty).
+	Rows []int
+	// Format is the projections' format (lut8 when empty); the router is fp16 whatever it says.
+	Format string
+	// Backend is llm.BackendCoreAI (when empty): a program a part with a function each of Rows;
+	// or llm.BackendCoreML, a package a part and prompt length, which the CPU interpreter runs
+	// in float32 (the reference where no PyTorch runs; OpenText with no device).
+	Backend string
+}
+
+// TextPart is a program of the text encoder: the layer whose experts it ends at, and its file.
+type TextPart struct {
+	Layer int    `json:"layer"`
+	Name  string `json:"name"`
+}
+
+// TextManifest is text.json: the programs of Ling's layers, each a function a prompt length
+// (Rows, named RowsFunction), relative to the export's directory.
+type TextManifest struct {
+	Kind    string     `json:"kind"`
+	Version int        `json:"version"`
+	Backend string     `json:"backend"`
+	Format  string     `json:"format"`
+	Rows    []int      `json:"rows"`
+	Scale   float32    `json:"scale"` // mil.TextScale
+	Hidden  []int      `json:"hidden"`
+	Parts   []TextPart `json:"parts"`
+}
+
+// RowsFunction is the name of a part's function of rows rows.
+func RowsFunction(rows int) string { return fmt.Sprintf("r%d", rows) }
+
+// Program is the file (with its function) of part p over rows rows.
+func (m *TextManifest) Program(p TextPart, rows int) string {
+	if m.Backend == llm.BackendCoreML {
+		return fmt.Sprintf("%s_%s.mlpackage", strings.TrimSuffix(p.Name, filepath.Ext(p.Name)), RowsFunction(rows))
+	}
+	return p.Name + "#" + RowsFunction(rows)
+}
+
+// ReadTextManifest reads dir/text.json.
+func ReadTextManifest(dir string) (*TextManifest, error) {
+	b, err := os.ReadFile(filepath.Join(dir, "text.json"))
+	if err != nil {
+		return nil, err
+	}
+	var m TextManifest
+	if err := json.Unmarshal(b, &m); err != nil {
+		return nil, fmt.Errorf("ming: %s/text.json: %w", dir, err)
+	}
+	if m.Kind != TextKind {
+		return nil, fmt.Errorf("ming: %s/text.json is a %q, not %q", dir, m.Kind, TextKind)
+	}
+	if m.Version != TextVersion {
+		return nil, fmt.Errorf("ming: %s is of layout %d, this hwnpu reads %d: convert it again", dir, m.Version, TextVersion)
+	}
+	return &m, nil
+}
+
+// For is the shortest of the manifest's prompt lengths that holds n rows.
+func (m *TextManifest) For(n int) (int, error) {
+	for _, r := range m.Rows {
+		if n <= r {
+			return r, nil
+		}
+	}
+	return 0, fmt.Errorf("ming: a prompt of %d tokens, longer than the text encoder's %d", n, m.Rows[len(m.Rows)-1])
+}
+
+// ConvertText writes the text encoder's programs for the checkpoint derived (DeriveMXFP4) into
+// out, and text.json last: a Core AI program a MoE layer (mil.TextPart, the first holding the
+// dense layers before it) with a function each of o.Rows, the weights once. The experts are not in
+// them: the host runs them from derived.
+func ConvertText(derived, out string, o TextOptions, log io.Writer) error {
+	if log == nil {
+		log = io.Discard
+	}
+	rows := slices.Clone(o.Rows)
+	if len(rows) == 0 {
+		rows = slices.Clone(DefaultRows)
+	}
+	slices.Sort(rows)
+	format := o.Format
+	if format == "" {
+		format = "lut8"
+	}
+	raw, err := os.ReadFile(filepath.Join(derived, "config.json"))
+	if err != nil {
+		return err
+	}
+	l, err := mil.ParseLing(raw)
+	if err != nil {
+		return err
+	}
+	w, err := llm.OpenWeights(filepath.Join(derived, "model.safetensors.index.json"), &llm.Arch{Name: "ming"})
+	if err != nil {
+		return err
+	}
+	defer w.Close()
+	if err := os.MkdirAll(out, 0o755); err != nil {
+		return err
+	}
+	backend := o.Backend
+	if backend == "" {
+		backend = llm.BackendCoreAI
+	}
+	m := TextManifest{Kind: TextKind, Version: TextVersion, Backend: backend, Format: format, Rows: rows, Scale: mil.TextScale, Hidden: mil.Hidden}
+	jobs := console.NewJobs(log)
+	for layer := l.Dense; layer < l.Layers; layer++ {
+		name := mil.PartName(layer) + ".aimodel"
+		tp := TextPart{Layer: layer, Name: name}
+		m.Parts = append(m.Parts, tp)
+		if backend == llm.BackendCoreML {
+			for _, r := range rows {
+				file, p := m.Program(tp, r), mil.TextPart(l, layer, r)
+				jobs.Add(file, func() (string, error) {
+					if _, err := llm.WritePart(filepath.Join(out, file), p, w, llm.Options{Format: format}, nil); err != nil {
+						return "", fmt.Errorf("ming: %s: %w", file, err)
+					}
+					return format, nil
+				})
+			}
+			continue
+		}
+		var fns []llm.AIFunction
+		for _, r := range rows {
+			fns = append(fns, llm.AIFunction{Name: RowsFunction(r), Model: mil.TextPart(l, layer, r), Options: llm.Options{Backend: llm.BackendCoreAI, Format: format}})
+		}
+		jobs.Add(name, func() (string, error) {
+			if _, err := llm.WriteAIFunctions(filepath.Join(out, name), w, fns); err != nil {
+				return "", fmt.Errorf("ming: %s: %w", name, err)
+			}
+			return fmt.Sprintf("%s, %d functions", format, len(fns)), nil
+		})
+	}
+	if err := jobs.Run(1 << 30); err != nil {
+		return err
+	}
+	b, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeFile(filepath.Join(out, "text.json"), append(b, '\n'))
+}
