@@ -6,13 +6,13 @@ LFM3-1.7B と PLaMo-Embedding-1B を Apple の Neural Engine だけで動かし�
 
 同じコマンドが Intel の NPU (Core Ultra) でも動きます。モデルは OpenVINO IR に変換され、NPU のドライバがコンパイルします。実機ではまだ試していません。[INSTALL_INTEL.ja.md](INSTALL_INTEL.ja.md) の 6 節を見てください。
 
-hwnpu-chat はサブコマンドで使い分けます。`chat` (省略したときのもの。`hwnpu-chat` だけなら端末で対話、`hwnpu-chat "..."` ならその質問に答えて終わる)、`agent` (7 節)、`search` (4 節)、`serve` (3 節)、`opencode` (6 節)、`list` です。使うモデルは `-m` (`--model`) に名前で指定します。選べるモデルの名前と用途は `list` で出ます。
+hwnpu-chat はサブコマンドで使い分けます。`chat` (省略したときのもの。`hwnpu-chat` だけなら端末で対話、`hwnpu-chat "..."` ならその質問に答えて終わる)、`agent` (7 節)、`search` (4 節)、`opencode` (6 節)、`acp` (8 節)、`list` です。使うモデルは `-m` (`--model`) に名前で指定します。選べるモデルの名前と用途は `list` で出ます。
 
 ```bash
 go run ./cmd/hwnpu-chat list
 ```
 
-| 名前 | 用途 | 機能 | ターミナル | `serve` のとき (3 節) |
+| 名前 | 用途 | 機能 | ターミナル | `hwnpu-server` のとき ([SERVER.ja.md](SERVER.ja.md)) |
 |---|---|---|---|---|
 | `LFM3-1.7B` (既定) | chat | `tools`、`thinking` | 対話する (1 節) | `/v1/chat/completions` |
 | `LFM3-VL-2B` | chat | `tools`、`thinking`、`vision` | 画像を交えて対話する (1 節) | `/v1/chat/completions` |
@@ -33,12 +33,12 @@ go run ./cmd/hwnpu-chat list
 | `vision` | ユーザーのメッセージの画像 (`image_url`) を読む。対話では `/image FILE` |
 | `audio` | ユーザーのメッセージの音声 (`input_audio`、WAV) を読む。対話では `/audio FILE.wav` |
 
-- ターミナルで動かすのは `-m` に指定した 1 つのモデルです。チャットのモデルは `chat` と `agent`、埋め込みモデルは `search` で使います。サーバー (`serve`) はいくつでも動かせます (例 `-m LFM3-1.7B,plamo-embedding-1b`)
+- ターミナルで動かすのは `-m` に指定した 1 つのモデルです。チャットのモデルは `chat` と `agent`、埋め込みモデルは `search` で使います。`hwnpu-server` はいくつでも動かせ (例 `-m LFM3-1.7B,plamo-embedding-1b`)、ほかのモデルも一覧に出します ([SERVER.ja.md](SERVER.ja.md))
 - 用途かファミリーの名前を書くと、機械のメモリに合うモデルを [MODEL.ja.md](MODEL.ja.md) の表のとおりに選びます。`-m translate` は 8 GB の機械で PLaMo 3 Translate 0.8B、16 GB 以上で 8B です (M1 では 8B が遅すぎるので 2B)。`-m chat` は 8 GB で LFM3-1.7B、16 GB で Gemma 4 E2B、24 GB 以上で E4B です。Docker のイメージのようにタグで決めることもできます。タグはモデルの大きさ (`-m plamo3translate:2b`、`-m gemma4:e4b`、`-m chat:e4b`) か、機械のメモリ、つまり MODEL.ja.md の表の列 (`-m chat:24g` は 24 GB の機械で動かすもの、`-m plamo3translate:8g`) です。用途は `chat` (`code`、`agent`)、`vision`、`audio`、`translate`、`embedding` (`embed`、`search`) です。ファミリーとタグ、この機械でどれが選ばれるかは `hwnpu-chat list` に出ます。ダウンロードと変換は選ばれたモデルの分だけです。`HWNPU_MEMORY=24` で 24 GB の機械と同じに選びます。API のリクエストの `model` も同じ書き方ができます
 - モデル、用途、選ばれるモデルは、hwnpu に組み込まれた [models.yaml](models.yaml) から来ます。自分のファイル `~/.config/hwnpu/models.yaml` (Windows は `%LOCALAPPDATA%\hwnpu\models.yaml`。`HWNPU_MODELS` と `--models FILE` も) に差分だけを書くと、それに重ねて読みます。自分のモデル (`like:` で別のモデルの欄を引き継ぐ、`from: hf:OWNER/NAME@REVISION`)、用途の列 (`categories: translate: picks: [{machine: 8, model: ...}]`)、あるモデルが選ばれるところで別のモデルを動かすエイリアス (`aliases: plamo-3-translate-0.8b: my-distill`) が書けます。読んだファイルとエイリアスは `hwnpu-chat list` に出ます (docs/model-table.md)
 - 取得元: Hugging Face より先に (または代わりに) 共有の場所からモデルを取れます。環境変数か `.env` (カレントディレクトリ、`~/.config/hwnpu/`、`/etc/hwnpu/`) に URL で書きます: `HWNPU_MODEL_SOURCE=file:///mnt/nas/hwnpu?writeback=true` (マウントしたフォルダ)、`HWNPU_MODEL_SOURCE_1=https://USER:PASSWORD@nas:5006/hwnpu` (WebDAV。読むだけならどの HTTP サーバーでも)、`HWNPU_MODEL_SOURCE_2=s3://models/hwnpu?endpoint=http://rustfs.lab:9000&profile=rustfs`。番号の順に探します。`?writeback=true` を付けると、手元で落としたものと変換したものをそこへ置き、次の機械はどちらも要りません。`HWNPU_MODEL_HUGGING_FACE=false` で Hugging Face に出ません。取得元には `original/OWNER/NAME/` (コミットとファイルの sha256 を書いた `hwnpu-lock.json` と一緒に) と `converted/` があり、`hwnpu-dev sources update` で Hugging Face の新しいコミットに移します (docs/cache-sharing-design.md 7 節)。`sha256: {config.json: ...}` を書くと、どこから取ってもそのファイルを確かめます
 - 名前の大文字と小文字は区別せず、一覧のリポジトリ名でも指定できます。一覧にない Hugging Face のリポジトリも `-m OWNER/NAME` で指定でき、hwnpu-chat が動かせる構造 (チャットは LFM3、埋め込みは PLaMo のエンコーダ) なら `config.json` から用途を判断します
-- 同意の要るリポジトリ (FLUX.1 [schnell] のように、Hugging Face のページで利用条件への同意を求めるもの): そのページで同意してから、端末で最初にダウンロードすると Hugging Face にサインインします。表示されるコードを https://hf.co/oauth/device に入れると、hwnpu に「同意済みの同意制リポジトリを読む」ことだけを許すか Hugging Face が尋ねます (ほかのことや非公開のリポジトリは許しません)。トークンはそのプロセスの中だけに持ち、保存しません。アカウントがまだ同意していなければそう表示するので、同意して Enter を押します。手持ちのトークンがあればそちらを使います: `HF_TOKEN`、または `hf auth login` が保存したもの (`~/.cache/huggingface/token`)。端末のないとき (`serve`、スクリプト) は `HF_TOKEN` に read のトークンを入れます
+- 同意の要るリポジトリ (FLUX.1 [schnell] のように、Hugging Face のページで利用条件への同意を求めるもの): そのページで同意してから、端末で最初にダウンロードすると Hugging Face にサインインします。表示されるコードを https://hf.co/oauth/device に入れると、hwnpu に「同意済みの同意制リポジトリを読む」ことだけを許すか Hugging Face が尋ねます (ほかのことや非公開のリポジトリは許しません)。トークンはそのプロセスの中だけに持ち、保存しません。アカウントがまだ同意していなければそう表示するので、同意して Enter を押します。手持ちのトークンがあればそちらを使います: `HF_TOKEN`、または `hf auth login` が保存したもの (`~/.cache/huggingface/token`)。端末のないとき (`hwnpu-server`、スクリプト) は `HF_TOKEN` に read のトークンを入れます
 
 ## 1. 対話する
 
@@ -137,8 +137,8 @@ curl -s localhost:8080/v1/chat/completions -H 'Content-Type: application/json' -
 
 | フラグ | 既定 | |
 |---|---|---|
-| `-m`、`--model NAME` | `LFM3-1.7B` (`search` は `embedding`) | 動かすモデル: `hwnpu-chat list` の名前、用途やファミリー (`translate`、`plamo3translate`、`plamo3translate:2b`)、リポジトリ `OWNER/NAME`、書き出したディレクトリ (`/`、`.`、`~` で始まるもの。AMD の NPU では `tools/amd/iron_export_lm.py` の書き出し)。`serve` と `opencode` はカンマ区切りでいくつでも |
-| `--listen ADDR` | `127.0.0.1:8080` | `serve`: OpenAI 互換のサーバーのアドレス (3 節) |
+| `-m`、`--model NAME` | `LFM3-1.7B` (`search` は `embedding`) | 動かすモデル: `hwnpu-chat list` の名前、用途やファミリー (`translate`、`plamo3translate`、`plamo3translate:2b`)、リポジトリ `OWNER/NAME`、書き出したディレクトリ (`/`、`.`、`~` で始まるもの。AMD の NPU では `tools/amd/iron_export_lm.py` の書き出し)。`opencode` はカンマ区切りでいくつでも |
+| `--listen ADDR` | 30000 番からの空きポート | `opencode`: 立てるサーバーのアドレス |
 | `--image FILE`、`--audio FILE.wav` | なし | 引数に質問を書いた `chat`: 一緒に送る画像か音声 |
 | `--think` | `true` | 答える前に考えさせる |
 | `--think-budget N` | `1024` | 考えるトークン数の上限。超えたら答えに移らせる (0 は無制限) |
@@ -199,32 +199,7 @@ curl -s localhost:8080/v1/chat/completions -H 'Content-Type: application/json' -
 
 ## 3. OpenAI 互換のサーバー
 
-```bash
-go run ./cmd/hwnpu-chat serve
-```
-
-```bash
-go run ./cmd/hwnpu-chat serve --listen 127.0.0.1:8080 -m LFM3-1.7B,plamo-embedding-1b
-```
-
-| エンドポイント | |
-|---|---|
-| `GET /v1/models` | 読み込んだモデルの名前 (`LFM3-1.7B`、`plamo-embedding-1b`)、用途 `kind` (`chat` か `embedding`)、機能 `capabilities` (`hwnpu-chat list` にあるモデルのみ)、`context_length`、埋め込みモデルは `dimensions` も |
-| `POST /v1/chat/completions` | `stream` (SSE)、`tools` と `tool_calls`、`reasoning_content`、`max_tokens`、`temperature`、`top_p`、`top_k`、`repetition_penalty`、`seed`、`stop`、`stream_options.include_usage` |
-| `POST /v1/embeddings` | `input` (文字列かその配列)、`encoding_format` (`float` か `base64`)、`dimensions` (モデルの 2048 のみ)、OpenAI にないものとして `input_type` (`query` か `document`、4 節) と `truncate` |
-
-- 考えるかどうかは `--think` (既定 true) で決め、要求ごとに `reasoning_effort` (none、minimal、low で考えない、medium、high で考える) か `chat_template_kwargs.enable_thinking` で変えられます
-- `--think-budget` (既定 1024) は考えるトークン数の上限です。超えたら「もう時間がない」という一文で思考を閉じ、そこまでの考えで答えさせます。小さなモデルは放っておくと数千トークン考え (1 トークン 64 ms なら数分)、エージェントはその間待たされます。切ったときはログに `thinking cut` と出ます。`0` で無制限
-- 要求は 1 つずつ処理します。前の要求と共通の先頭は読み直さず、`usage.prompt_tokens_details.cached_tokens` にその数が入ります。別の会話が割り込んでも、長い会話は 2 本まで取っておいて戻ります
-- 読んだプロンプトはディスクにも残します (`--prompt-cache`、既定は `~/Library/Caches/hwnpu/prompts`)。起動し直した後、先頭が同じプロンプトは、共通の先頭の中の最後の印 (512 トークンごとと各プロンプトの終わりに取る) からディスクで戻り、残りだけを読みます。ログに `N tokens from the prompt store` と出ます。モデルと変換ごとに 1024 トークン以上の系列を 4 本まで残し、LFM3-1.7B で 1 トークンあたり約 19 KiB (全注意の層の K/V が 1 トークン 12 KiB、印ごとのリングと窓とロジットが 3.5 MB。OpenCode の最初の要求 7.9K トークンで 145 MB)、使われていないものから消します。M3 では、その要求を冷えた状態で読むと 14.6 秒、ストアから戻すと 0.2 秒です。`--prompt-cache off` で止まります
-- 堂々めぐりを始めたら止めます。短い同じ並びの繰り返しのほか、同じ行 (やトークンの並び) が 3 回目以降も戻ってくる繰り返しです。小さなモデルは知らないことを聞かれるとこれに落ちます (「- Gifu? Already.」「- Mie? Already.」…)。下書きをもう 1 回清書する答えは止めません。思考の中なら `--think-budget` に届いたときと同じく思考を閉じて答えさせます。ログに `stopped repeating itself` か `thinking cut going round in circles` と出ます
-- `seed` を省くか 0 にすると要求ごとに新しい seed を引きます。使った seed は応答 (ストリームなら各チャンクにも) の `seed` とログに出ます。その `seed` で送り直せば同じ答えになります
-- `--dump DIR` で、要求、プロンプト、生成した文を要求ごとに保存します。クライアントが何を送っているかを調べるときに使います
-- 要求は、エンドポイントの用途のモデルのうち `model` の名前 (大文字小文字は区別しない) のものに行きます。その用途のモデルが 1 つだけなら、名前にかかわらずそれが答えます。複数あるときに知らない名前なら 404 です。用途の違うモデルの名前 (`/v1/chat/completions` に `plamo-embedding-1b`) や、その用途のモデルを読み込んでいないエンドポイントはエラーになります
-
-```bash
-curl -s localhost:8080/v1/chat/completions -H 'Content-Type: application/json' -d '{"model":"lfm3","messages":[{"role":"user","content":"日本の首都は？"}]}'
-```
+OpenAI 互換の API (`/v1/chat/completions`、`/v1/responses`、`/v1/completions`、`/v1/embeddings`) は `hwnpu-server` が出します。[SERVER.ja.md](SERVER.ja.md) を見てください。`hwnpu-chat opencode` (6 節) は同じサーバーを OpenCode のために自分で立てます。
 
 ## 4. 埋め込み (PLaMo-Embedding-1B)
 
@@ -242,7 +217,7 @@ go run ./cmd/hwnpu-chat search -m plamo-embedding-1b
 > ? 日本の首都はどこ？
 ```
 
-API では (`serve` の `-m` に `plamo-embedding-1b` を入れて) 次のようにします。
+API では (`hwnpu-server` の `-m` に `plamo-embedding-1b` を入れて、[SERVER.ja.md](SERVER.ja.md)) 次のようにします。
 
 ```bash
 curl -s localhost:8080/v1/embeddings -H 'Content-Type: application/json' -d '{"model":"plamo-embedding-1b","input":["東京は日本の首都です。","最近は随分と暖かくなりましたね。"]}'
@@ -380,7 +355,28 @@ go run ./cmd/hwnpu-chat agent
 - 1.7B のモデルには規則より強制が効きます (Pi を小さなモデル向けに調整した little-coder の知見)。会話の中で read していないファイルへの `edit` と `write` は断り、先に読むよう促します。思考は `--think-budget` トークン (1024、hwnpu-chat と同じ) で閉じ、考えた分から答えさせます。最終回答を書いたあとに道具の呼び出しを付けることを繰り返すときは 2 回目の回答で課題を終え、同じ呼び出しが 2 回続いたら実行せずに止めるよう促し、3 回目と往復切れのときは道具なしの要求を 1 回出して要約を書かせます。`main.go` のつもりで書く `/main.go` のようなパスは相対として扱い、見たことのないディレクトリへの `cd` は断って残りのコマンドを示し、作業ディレクトリの長い絶対パスは `.` にして見せます
 - M3 での例、「main.go の add 関数のバグを直して」(`a - b` → `a + b`): 8 要求、53 秒 (モデルがコンパイル済みのとき。読み込みはそのとき約 15 秒、初回は Core ML のコンパイルで約 3 分。今の hwnpu-chat は Core AI で動く)。最初の要求は 629 トークンを 1.3 秒で読み、以後は新しいメッセージの分だけ (0.1〜0.4 秒)、生成は 15〜16 tokens/s でした。ファイルを読み、edit で 1 行を直し、読み直し、`cd /tmp` を試して断られ、`go run main.go` で 5 を見て、要約を書いて終わりました。前の形の prompt では 1.7B のモデルの弱さが見えます。system prompt に作業ディレクトリの絶対パスを書くと 30 往復写し間違え続け、`/main.go` を「外」と断るとまた 30 往復、最終回答のあとに `echo done` を付け続けて止まりませんでした。詳しくは [docs/design/cli.ja.md](docs/design/cli.ja.md) にあります
 
-## 8. 限界
+## 8. `hwnpu-chat acp`: エディタの中のエージェント (Agent Client Protocol)
+
+`hwnpu-chat acp` は 7 節のエージェントを、[Agent Client Protocol](https://agentclientprotocol.com) でエージェントを動かすエディタ (Zed など、この規約を話すもの) から使うためのものです。エディタがこれを起動し、標準入出力で JSON-RPC を話します。Zed なら `settings.json` に:
+
+```json
+{
+  "agent_servers": {
+    "hwnpu": { "command": "hwnpu-chat", "args": ["acp", "-m", "LFM3-1.7B"] }
+  }
+}
+```
+
+- フラグは `agent` と同じです (課題、`-C`、`--session` を除く)。セッションはエディタが渡すディレクトリの中で働き、そのディレクトリの `AGENTS.md` とメモを使います。どのセッションも 1 つのチャットモデルで動き、モデルはエディタの起動中に読み込みます。最初のセッションはそれを待ちます。手元にないモデルは確認せずにダウンロードし (標準入力はエディタのものなので)、何が要るかはログに書きます
+- モデルの思考と答えはエディタのパネルに流れ、道具の呼び出しはそれぞれ種類 (read、edit、execute、search、fetch) とファイル付きの tool call として出て、モデルに伝えた結果とともに completed か failed で終わります。edit と write は差分を見せます
+- コマンドの実行とファイルの変更の前にエディタが確認します。許可、常に許可 (そのセッションの間。コマンドならそのコマンド、edit と write ならどのファイルでも)、拒否から選びます。`--yes` なら確認せず、`--allow` は `agent` と同じです。7 節の閉じ込めはそのまま効きます
+- エディタで止めると (session/cancel) 課題が止まり、会話はプロンプトの前に戻ります
+- プロンプト中のファイルへの言及はそのパス (ディレクトリからの相対) にし、エディタが埋め込んだファイルは本文付きでプロンプトの後ろに付けます。画像は読みません
+- エディタが渡す MCP サーバー (コンテキストサーバー、stdio のもの) はセッションのディレクトリで起動し、その道具をエージェント自身の道具のあとに `SERVER_TOOL` の名前で出します。サーバーが読み取り専用と印を付けていない道具は、コマンドと同じく確認します。起動できないサーバーはログに書いて外します。エディタが接続を閉じると止めます。道具ごとに宣言が毎回の要求に入るので、1.7B のモデルに道具を多く渡すと文脈が減り、選び方も悪くなります。課題に要るサーバーだけを渡してください
+- まだないもの: 前のセッションの読み込みや一覧、モードと設定項目 (モデルの選択など)、エディタのファイルシステムと端末 (エージェントが自分でファイルを読み書きし、コマンドを実行します)
+- ログ (読み込み、セッションとプロンプトごとに 1 行) は標準エラーに出し、エディタが保持します (Zed なら `dev: open acp logs`)。ほかに印字されるものもそちらに回し、標準出力には規約の通信だけが流れます
+
+## 9. 限界
 
 - OpenCode は最初に会話の題名を頼みます。このモデルは考えないよう指示しても考えてから答え、その間は本題の要求が待ちます。`--think-budget` (既定 1024 トークン、1 分前後) で待ちに上限が付きます
 - 1.7B で 4 ビットの重みなので、知識の問いは誤ることがあります。考えさせたほうが正確です

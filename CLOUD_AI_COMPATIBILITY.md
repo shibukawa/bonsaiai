@@ -95,7 +95,7 @@ Left out:
 
 ### 2.4 API endpoints
 
-`hwnpu-chat serve` has three: `/v1/models`, `/v1/chat/completions` and `/v1/embeddings` (`internal/chat/server.go`). Some features have the model but no endpoint:
+`hwnpu-server` ([SERVER.md](SERVER.md)) has `/v1/models`, `/v1/chat/completions`, `/v1/responses`, `/v1/completions` and `/v1/embeddings` (`ai/server/openai`). Some features have the model but no endpoint:
 
 - `/v1/audio/transcriptions` (Whisper), `/v1/audio/speech` (LFM3-Audio), `/v1/images/generations` (FLUX.2 klein, Anima)
 - An image analysis endpoint (as Cloud Vision's `images:annotate`: objects, text, faces, poses and labels in one call)
