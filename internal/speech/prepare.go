@@ -18,6 +18,37 @@ import (
 	"github.com/shibukawa/hwnpu/internal/llm/lfm3gen"
 )
 
+// Config says where the model is.
+type Config struct {
+	// Text are the text model converted with a KV cache and -hidden-out 1, one or more packages
+	// of the same cache and different -seq (1 to generate; a longer one reads the prompt fast).
+	Text []string
+	// Depth is the depthformer (-arch lfm3-depthformer), Codec the codec decoder (-arch
+	// lfm3-codec).
+	Depth, Codec string
+	// Dir holds the checkpoint: config.json, model.safetensors (the text model's embeddings and
+	// the depthformer's code tables), tokenizer.json, generation_config.json (optional), and
+	// audio_tokenizer/config.json.
+	Dir string
+	// Tokenizer is the tokenizer to load ("": Dir's tokenizer.json, or its binary file):
+	// Prepare's of chat.PrepareTokenizer.
+	Tokenizer string
+	// Weights is the file the host's tables are read from: the tables Prepare writes
+	// (TablesFile), or the checkpoint ("": model.safetensors in Dir).
+	Weights string
+	// CacheDir is the compile cache ("" for none). CPU runs everything with the CPU interpreter.
+	CacheDir string
+	CPU      bool
+	// Device is the device backend to run on (llm.OpenDevice's name: coreai for Core AI's
+	// programs; "": HWNPU_BACKEND, else the NPU found).
+	Device string
+	// IronText is, on AMD's NPU, the text model's export of tools/amd/iron_lfm3tts.py (in place
+	// of Text); Depth and Codec are then graphs of tools/amd/iron_lfm3speech.py (or Core ML
+	// packages, run on the CPU interpreter).
+	IronText string
+	Log      io.Writer
+}
+
 // DefaultCache is the KV cache of the text model's programs Prepare converts: the TTS prompt and
 // about two minutes of audio frames (80 ms each, one position per frame).
 const DefaultCache = 2048
