@@ -243,7 +243,7 @@ func Next(w io.Writer, app *ai.App, list bool, required ...string) {
 }
 
 // ListBrief writes a program's "models": a line a model of kinds (all for none) in cat, its name,
-// its tag (FAMILY:TAG), its kind, what preparing it downloads and the uses that pick it on this
+// its tag (FAMILY:TAG, "(default)" for the model its family picks here without one), its kind, what preparing it downloads and the uses that pick it on this
 // machine, the required models (names or uses) first,
 // then the others as optional, then the commands that follow (Next). It downloads nothing.
 func ListBrief(w io.Writer, app *ai.App, cat *ai.Catalog, required []string, kinds ...string) {
@@ -273,6 +273,9 @@ func ListBrief(w io.Writer, app *ai.App, cat *ai.Catalog, required []string, kin
 	tag := func(m ai.ModelInfo) string {
 		if m.Family == "" || m.Tag == "" {
 			return "-"
+		}
+		if m.FamilyDefault {
+			return m.Family + ":" + m.Tag + " (default)"
 		}
 		return m.Family + ":" + m.Tag
 	}

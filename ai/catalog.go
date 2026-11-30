@@ -63,6 +63,9 @@ type ModelInfo struct {
 	// Develop marks a model in development; Defined one the app made (Definition).
 	Develop bool `json:"develop,omitempty"`
 	Defined bool `json:"defined,omitempty"`
+	// FamilyDefault marks the model its family picks on this machine when it is named without a
+	// tag (lfm3 for lfm3:1.7b).
+	FamilyDefault bool `json:"family_default,omitempty"`
 }
 
 // UseInfo is a use of the definitions (translate, transcribe, speech): a name that picks a model
@@ -119,6 +122,19 @@ func (s Store) catalog() (*Catalog, error) {
 	}
 	for _, m := range models {
 		c.Models = append(c.Models, c.info(m, defined[m.Name]))
+	}
+	// what each family picks here when named without a tag
+	picked := map[string]bool{}
+	for _, m := range c.Models {
+		if m.Family == "" || m.Tag == "" || picked[m.Family] {
+			continue
+		}
+		picked[m.Family] = true
+		if p, _, ok, err := e.Pick(m.Family, c.machine); ok && err == nil {
+			if i := slices.IndexFunc(c.Models, func(x ModelInfo) bool { return x.Name == p.Name }); i >= 0 {
+				c.Models[i].FamilyDefault = true
+			}
+		}
 	}
 	for _, cat := range uses {
 		u := UseInfo{Name: cat.Name, Aliases: slices.Clone(cat.Aliases), About: cat.About}
