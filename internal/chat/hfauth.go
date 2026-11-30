@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/shibukawa/hwnpu/internal/console"
+	shared "github.com/shibukawa/hwnpu/internal/store"
 )
 
 // Gated repositories: a model whose repository on Hugging Face asks people to agree to its terms
@@ -82,6 +83,9 @@ func hfTokenPath() string {
 
 // isGated asks the hub's API, without a token, whether repo is a public gated repository.
 func isGated(ctx context.Context, repo string) bool {
+	if !shared.HuggingFaceAt(ctx) {
+		return false
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, hubURL+"api/models/"+repo, nil)
 	if err != nil {
 		return false

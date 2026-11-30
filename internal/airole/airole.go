@@ -207,6 +207,18 @@ func Lookup(name string) *Role {
 	return nil
 }
 
+// Every are the roles registered that run m (Accepts), in the order they were registered: what
+// a model is prepared for when it is named alone (ai.ModelsApp, hwnpu models prepare).
+func Every(m catalog.Model) []*Role {
+	var out []*Role
+	for _, r := range registered {
+		if r.Accepts(m) == nil {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
 // For is the first role registered that runs m; nil when none does (or its package is not
 // imported).
 func For(m catalog.Model) *Role {

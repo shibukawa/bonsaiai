@@ -16,6 +16,7 @@ import (
 	"github.com/shibukawa/hwnpu/internal/cache"
 	"github.com/shibukawa/hwnpu/internal/chat"
 	"github.com/shibukawa/hwnpu/internal/console"
+	"github.com/shibukawa/hwnpu/internal/llm"
 	shared "github.com/shibukawa/hwnpu/internal/store"
 )
 
@@ -28,7 +29,7 @@ type FetchCmd struct {
 	Sel          []string `arg:"" name:"MODEL[/TARGET]" help:"Models of the definitions, each for a target (amd-xdna2, coreai, coreai-ARCH, coreai-all: as package) or for the targets its definition gives versions for (targets); a model with neither, its checkpoint alone."`
 	Memory       []int    `help:"Only the forms of machines of these GB (as package)." placeholder:"GB"`
 	Chip         []string `help:"For coreai, only the exports of Macs of these chips (as package)." placeholder:"CHIP"`
-	NoCheckpoint bool     `help:"Not the checkpoint: the conversions alone."`
+	NoCheckpoint bool     `help:"Not the checkpoint, nor what a conversion missing from the sources would read: the conversions alone (a run downloads what it reads beside them)."`
 }
 
 func (f FetchCmd) Run(d *devopt.Defs) error {
@@ -67,6 +68,10 @@ func (f FetchCmd) Run(d *devopt.Defs) error {
 				return fmt.Errorf("%s: %w", m.Name, err)
 			}
 		}
+	}
+	if f.NoCheckpoint {
+		// nor what a conversion would read: what is not in the sources is listed alone
+		ctx = llm.WithNoCheckpoint(ctx)
 	}
 	var missing []string
 	done, err := prepare(ctx, jobs, f.Memory, f.Chip, &missing)

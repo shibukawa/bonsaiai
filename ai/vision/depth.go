@@ -29,7 +29,7 @@ func Depth(name string) ai.Use[*DepthEstimator] {
 var depthRole = &airole.Role{
 	Name:     "depth",
 	Remote:   func(h *airpc.Handle) io.Closer { return &DepthEstimator{p: airpc.RemoteProxy[depthEstimatorImpl](h)} },
-	Revision: 1, // 1: every size's programs made at Prepare
+	Revision: 2, // 1: every size's programs made at Prepare; 2: MoGe-2's too (a run reaches no source)
 	Kinds:    []catalog.Kind{catalog.KindDepth},
 }
 

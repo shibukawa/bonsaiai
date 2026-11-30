@@ -79,6 +79,8 @@ import (
 	"os"
 
 	"github.com/alecthomas/kong"
+	"github.com/shibukawa/hwnpu/ai"
+	"github.com/shibukawa/hwnpu/ai/cli/konghelper"
 	"github.com/shibukawa/hwnpu/internal/catalog"
 	"github.com/shibukawa/hwnpu/internal/console"
 	shared "github.com/shibukawa/hwnpu/internal/store"
@@ -93,7 +95,8 @@ type cli struct {
 	SystemOne SystemOneCmd `cmd:"" name:"systemone" help:"Answer typed questions about a state with a d1 decision model: the System One API of llama.cpp's server (Apple's Neural Engine, AMD's NPU)."`
 	List      ListCmd      `cmd:"" help:"List the chat and embedding models, what each is for and whether it is downloaded."`
 
-	YesDownload bool `name:"yes-download" help:"Download a model that is not here without being asked: what it takes to download and on the disk is shown first, and a terminal is asked whether to go on (not agent's -y, which runs its commands without asking)."`
+	YesDownload bool              `name:"yes-download" help:"Download a model that is not here without being asked: what it takes to download and on the disk is shown first, and a terminal is asked whether to go on (not agent's -y, which runs its commands without asking)."`
+	Models      konghelper.ByName `cmd:"" help:"Make models ready ahead of their runs: prepare MODEL... takes them from the sources and compiles them for this machine's NPU (download MODEL...: without compiling); a run needs no network after, and a model not prepared is an error."`
 }
 
 // yes is --yes-download: a model that is not here is downloaded without asking.
@@ -113,6 +116,7 @@ func main() {
 			"mtp":          mtpAuto,
 		},
 		kong.BindTo(ctx, (*context.Context)(nil)),
+		kong.Bind(ai.NewApp("hwnpu-chat")),
 		kong.Bind(stop))
 	yes = c.YesDownload
 	console.MeasureEnergy(console.Log(os.Stderr)) // HWNPU_ENERGY: the idle power, then each phase's energy in the last lines

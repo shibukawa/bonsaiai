@@ -506,7 +506,10 @@ func (s *Session) serveCall(m *msg) {
 		fail(fmt.Errorf("airpc: %s takes %d arguments, sent %d (hwnpud and this program are of other builds?)", m.Method, n, len(m.Values)))
 		return
 	}
-	ctx, cancel := context.WithCancel(s.ctx)
+	s.mu.Lock()
+	base := s.ctx
+	s.mu.Unlock()
+	ctx, cancel := context.WithCancel(base)
 	var once sync.Once
 	finish := func() {
 		once.Do(func() {

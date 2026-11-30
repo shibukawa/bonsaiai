@@ -68,6 +68,7 @@ import (
 	"os"
 
 	"github.com/alecthomas/kong"
+	"github.com/shibukawa/hwnpu/ai"
 
 	"github.com/shibukawa/hwnpu/internal/console"
 	shared "github.com/shibukawa/hwnpu/internal/store"
@@ -86,8 +87,9 @@ type cli struct {
 	Convert    ConvertCmd    `cmd:"" help:"Convert an Anima directory into a Core AI export (--backend coreml: the Core ML one --cpu runs; intel: OpenVINO IR)."`
 	List       ListCmd       `cmd:"" help:"List the image and depth models, their exports and what each family picks for a machine's memory."`
 
-	AcceptLicense bool `name:"accept-license" help:"Accept the license of a model whose license restricts its use (Anima: non-commercial) without being asked; kept, as an answer of yes is."`
-	Yes           bool `short:"y" help:"Download a model that is not here without being asked: what it takes to download and on the disk is shown first, and a terminal is asked whether to go on."`
+	AcceptLicense bool      `name:"accept-license" help:"Accept the license of a model whose license restricts its use (Anima: non-commercial) without being asked; kept, as an answer of yes is."`
+	Yes           bool      `short:"y" help:"Download a model that is not here without being asked: what it takes to download and on the disk is shown first, and a terminal is asked whether to go on."`
+	Models        ModelsCmd `cmd:"" help:"Make models ready ahead of their runs: prepare MODEL... takes them from the sources and compiles them for this machine's NPU (download MODEL...: without compiling); a run needs no network after, and a model not prepared is an error."`
 }
 
 func main() {
@@ -98,7 +100,8 @@ func main() {
 		kong.Name("hwnpu-image"),
 		kong.Description("Image models on an NPU: generation, depth, faces, poses, objects, text, labels and cutouts."),
 		kong.UsageOnError(),
-		kong.BindTo(ctx, (*context.Context)(nil)))
+		kong.BindTo(ctx, (*context.Context)(nil)),
+		kong.Bind(ai.NewApp("hwnpu-image")))
 	acceptLicenses, yes = c.AcceptLicense, c.Yes
 	console.MeasureEnergy(console.Log(os.Stderr)) // HWNPU_ENERGY: the idle power, then each phase's energy in the last lines
 	console.RecordRun()                           // for hwnpu issue: the arguments, the log and how it ended

@@ -59,11 +59,12 @@ func Open(ctx context.Context, dev *hwnpu.Device, path string) (Program, error) 
 	if err != nil {
 		return nil, err
 	}
-	// the program keeps the context it is taken with for every run, so it must not be the
-	// caller's: hwnpu-chat loads under a signal.NotifyContext whose stop cancels it once the
-	// model is up, and the vision encoder then failed every image with "context canceled"
-	// (the context of a run is checked in Run)
-	return &devProgram{c: c, p: c.Program(context.Background()), meta: meta}, nil
+	// the program keeps the context it is taken with for every run, so it must not be cancelled
+	// with the caller's: hwnpu-chat loads under a signal.NotifyContext whose stop cancels it once
+	// the model is up, and the vision encoder then failed every image with "context canceled"
+	// (the context of a run is checked in Run). Its values stay: a run of a prepared model reaches
+	// no source (store.WithOffline), its compiles included
+	return &devProgram{c: c, p: c.Program(context.WithoutCancel(ctx)), meta: meta}, nil
 }
 
 func count(shape []int) int {
@@ -298,7 +299,7 @@ func OpenPrograms(ctx context.Context, dev *hwnpu.Device, paths []string) ([]dec
 				return nil, nil, err
 			}
 			closers = append(closers, c)
-			p = c.Program(context.Background()) // not the caller's context: see Open
+			p = c.Program(context.WithoutCancel(ctx)) // not the caller's context: see Open
 		} else {
 			cp, c, err := cachedCPU(path, shared)
 			if err != nil {

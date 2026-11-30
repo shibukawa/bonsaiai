@@ -102,6 +102,8 @@ type PlanSpec struct {
 	Target   string
 	Machine  int
 	Licenses []License
+	// Builder is whether hwnpud converts what the sources lack (store.Builder: its sources)
+	Builder bool `json:",omitempty"`
 }
 
 // RunSpec is how hwnpud runs a Plan (its fields of the same names); Live says that the client's
@@ -271,7 +273,7 @@ func (a *App) planRemote(ctx context.Context, c *daemon.Client) (*Plan, error) {
 		return nil, err
 	}
 	p := &Plan{Items: ps.Items, store: a.Store, npu: airole.NPU{Target: ps.Target}, machine: ps.Machine, turns: a.turns,
-		remote: a, client: c, licenses: ps.Licenses}
+		remote: a, client: c, licenses: ps.Licenses, builder: ps.Builder}
 	reqs := a.requirements()
 	for i := range p.Items {
 		it := &p.Items[i]

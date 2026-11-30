@@ -56,6 +56,8 @@ import (
 	"time"
 
 	"github.com/alecthomas/kong"
+	"github.com/shibukawa/hwnpu/ai"
+	"github.com/shibukawa/hwnpu/ai/cli/konghelper"
 
 	"github.com/shibukawa/hwnpu/ai/sound"
 	"github.com/shibukawa/hwnpu/internal/cachecmd"
@@ -65,12 +67,13 @@ import (
 )
 
 type cli struct {
-	Generate   GenerateCmd   `cmd:"" help:"Make music from styles (Magenta RealTime 2), or a sound effect from a description (-m sfx: MOSS-SoundEffect v2.0)."`
-	TTS        TTSCmd        `cmd:"" name:"tts" help:"Speak a text into a WAV file (LFM3-Audio-2B; Apple's Neural Engine)."`
-	Transcribe TranscribeCmd `cmd:"" help:"Turn speech in WAV files into text (Whisper)."`
-	Pitch      PitchCmd      `cmd:"" help:"The pitch (F0) of a voice or an instrument every 16 ms, as CSV (SwiftF0)."`
-	Notes      NotesCmd      `cmd:"" help:"The notes of music, as CSV and MIDI (Basic Pitch)."`
-	List       ListCmd       `cmd:"" help:"List the audio models, whether they are downloaded and what each use and family picks for a machine's memory."`
+	Generate   GenerateCmd       `cmd:"" help:"Make music from styles (Magenta RealTime 2), or a sound effect from a description (-m sfx: MOSS-SoundEffect v2.0)."`
+	TTS        TTSCmd            `cmd:"" name:"tts" help:"Speak a text into a WAV file (LFM3-Audio-2B; Apple's Neural Engine)."`
+	Transcribe TranscribeCmd     `cmd:"" help:"Turn speech in WAV files into text (Whisper)."`
+	Pitch      PitchCmd          `cmd:"" help:"The pitch (F0) of a voice or an instrument every 16 ms, as CSV (SwiftF0)."`
+	Notes      NotesCmd          `cmd:"" help:"The notes of music, as CSV and MIDI (Basic Pitch)."`
+	List       ListCmd           `cmd:"" help:"List the audio models, whether they are downloaded and what each use and family picks for a machine's memory."`
+	Models     konghelper.ByName `cmd:"" help:"Make models ready ahead of their runs: prepare MODEL... takes them from the sources and compiles them for this machine's NPU (download MODEL...: without compiling); a run needs no network after, and a model not prepared is an error."`
 
 	Yes bool `short:"y" help:"Download a model that is not here without being asked: what it takes to download and on the disk is shown first, and a terminal is asked whether to go on."`
 }
@@ -93,7 +96,8 @@ func main() {
 			"min_note":     fmt.Sprint(sound.DefaultNotesOptions.MinNoteMS),
 			"melodia":      fmt.Sprint(!sound.DefaultNotesOptions.NoMelodia),
 		},
-		kong.BindTo(ctx, (*context.Context)(nil)))
+		kong.BindTo(ctx, (*context.Context)(nil)),
+		kong.Bind(ai.NewApp("hwnpu-audio")))
 	yes = c.Yes
 	console.MeasureEnergy(console.Log(os.Stderr)) // HWNPU_ENERGY: the idle power, then each phase's energy in the last lines
 	console.RecordRun()                           // for hwnpu issue: the arguments, the log and how it ended

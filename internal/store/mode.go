@@ -1,0 +1,65 @@
+package store
+
+import "context"
+
+// How a context reaches the sources, set by the ai package (Plan.Run, Runtime): a model is
+// prepared from the sources (hwnpu models prepare), then runs from this machine alone. These
+// live here, not in internal/llm, so that the clients of hwnpud, which link the store but not the
+// engine, set them for the engine they ask.
+
+type (
+	offlineKey      struct{}
+	fetchOnlyKey    struct{}
+	noCheckpointKey struct{}
+)
+
+// WithOffline is ctx in which no source is reached: neither the sources of the environment nor
+// Hugging Face, only this machine's cache and the folders installed with the application
+// (SetBundles). A run of a prepared model goes on in it: what it reads is here, and anything
+// else is not found rather than downloaded (docs/cache-sharing.md, "Prepare, then run").
+func WithOffline(ctx context.Context) context.Context {
+	return context.WithValue(ctx, offlineKey{}, true)
+}
+
+// Offline reports whether ctx reaches no source (WithOffline).
+func Offline(ctx context.Context) bool { b, _ := ctx.Value(offlineKey{}).(bool); return b }
+
+// WithFetchOnly is ctx in which nothing is converted: what is neither here nor in the sources is
+// not made (llm.MayConvert says so), while the files a conversion would read are still fetched
+// unless NoCheckpoint (hwnpu-dev models fetch; a prepare on a machine that writes back to no
+// source).
+func WithFetchOnly(ctx context.Context) context.Context {
+	return context.WithValue(ctx, fetchOnlyKey{}, true)
+}
+
+// FetchOnly reports whether ctx converts nothing (WithFetchOnly).
+func FetchOnly(ctx context.Context) bool { b, _ := ctx.Value(fetchOnlyKey{}).(bool); return b }
+
+// WithNoCheckpoint is ctx in which no checkpoint is downloaded: what would be converted from one
+// is listed as not in the sources instead, and a checkpoint a run would read beside its
+// conversions is not taken in its place (hwnpu-dev models fetch --no-checkpoint, a prepare).
+func WithNoCheckpoint(ctx context.Context) context.Context {
+	return context.WithValue(ctx, noCheckpointKey{}, true)
+}
+
+// NoCheckpoint reports whether ctx downloads no checkpoint (WithNoCheckpoint).
+func NoCheckpoint(ctx context.Context) bool { b, _ := ctx.Value(noCheckpointKey{}).(bool); return b }
+
+// Builder reports whether this machine converts what the sources lack: a source is written back
+// to (?writeback=true), so what it makes goes there for the others. Elsewhere a model is
+// prepared from the sources alone and run without them.
+func Builder() bool { return len(Writebacks()) > 0 }
+
+// reachable reports whether s may be read in ctx: in an offline one, only a folder installed
+// with the application (SetBundles) is.
+func reachable(ctx context.Context, s Source) bool {
+	if !Offline(ctx) {
+		return true
+	}
+	d, ok := s.Store.(Dir)
+	return ok && d.InPlace
+}
+
+// HuggingFaceAt reports whether Hugging Face is read after the sources in ctx: not in an offline
+// one (WithOffline).
+func HuggingFaceAt(ctx context.Context) bool { return HuggingFace() && !Offline(ctx) }

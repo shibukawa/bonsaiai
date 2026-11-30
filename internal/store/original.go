@@ -66,6 +66,9 @@ func clearLocks() {
 
 // ReadLock reads the lock of repo in s (once per process); ErrNotFound when there is none.
 func ReadLock(ctx context.Context, s Source, repo string) (Lock, error) {
+	if !reachable(ctx, s) {
+		return Lock{}, ErrNotFound // offline (WithOffline): not asked, nor remembered as missing
+	}
 	id := s.String() + "|" + repo
 	locksMu.Lock()
 	l, ok := locks[id]

@@ -53,7 +53,9 @@
   (`llm.WithFetchOnly`)。手元にも取得元にもないものは、変換を始めるところ (`llm.MayConvert`。`StartExport` /
   `StartProgram`、chat の `convert` と `convertShared`、表、`SharedExportOr`、画像の書き出し) で止めて一覧に出す。
   チェックポイントも持ってくる (取得元のロックが挙げるファイル。なければチャットのモデルの config、トークナイザ、
-  重み。`--no-checkpoint` で外す)。あとでそのモデルで変換を試せるように。
+  重み)。あとでそのモデルで変換を試せるように。`--no-checkpoint` はそれを外し、取得元にない変換が読むもの
+  (`llm.WithNoCheckpoint`: `chat.FetchWeights` は何も落とさず、書き出しを一覧に出す) と、実行が変換と並べて読む
+  チェックポイント (gpt-oss の CPU で動く experts。実行のときに落とす) も落とさない。
 - `hwnpu-dev sources` は取得元の保守: `list` (引数なしでもこれ。根と効いている取得元)、`ls`、`import` (手で作った
   フォルダ)、`update` (ロックを新しいコミットへ)、`verify`、`gc`。書き戻しが切れて残したものは `hwnpu cache clean`。
   前の名前の `hwnpu-dev cache` と `hwnpu-dev prebuild` は 2026-11-22 に外した。`flush` (どのコマンドもキューを待つ)、

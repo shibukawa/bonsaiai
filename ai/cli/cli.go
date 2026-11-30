@@ -226,6 +226,9 @@ type PrepareOptions struct {
 	Confirm func(*ai.Plan) error
 	// Quiet leaves out the lines of the downloads and conversions: only the stages are written.
 	Quiet bool
+	// Models are models of the definitions to prepare in place of the app's uses (ai.ModelsApp:
+	// each for every role that runs it), as hwnpu models prepare MODEL... does.
+	Models []string
 	// Out is where the list is written at the end (nil: the standard output), Log where the
 	// progress is (nil: the standard error), In where a license's acceptance is read from (nil:
 	// the standard input).
@@ -257,6 +260,13 @@ func prepare(ctx context.Context, app *ai.App, c PrepareOptions, noCompile bool)
 		c.In = os.Stdin
 	}
 	out := c.Log
+	if len(c.Models) > 0 {
+		a, err := ai.ModelsApp(app, c.Models...)
+		if err != nil {
+			return err
+		}
+		app = a
+	}
 	p, err := app.Plan(ctx)
 	if err != nil {
 		return err
@@ -347,11 +357,13 @@ func Status(ctx context.Context, app *ai.App, o StatusOptions) error {
 // Usage is the help of the commands Run takes, for an app's own help.
 const Usage = `  models [--json]                          the models the app uses and its network: which are here,
                                            what they take to download and running, their licenses
-  models download [--accept-license] [-y] [-q]
-                                           download and convert what is not here (no NPU needed)
-  models prepare [--accept-license] [-y] [-q]
-                                           download, convert, and compile for this machine's NPU;
-                                           both show the sizes first and ask (-y: do not ask)
+  models download [--accept-license] [-y] [-q] [MODEL...]
+                                           take what is not here from the sources (no NPU needed);
+                                           with MODELs, those models of the definitions
+  models prepare [--accept-license] [-y] [-q] [MODEL...]
+                                           download as above, and compile for this machine's NPU;
+                                           both show the sizes first and ask (-y: do not ask);
+                                           the app then runs without the network
   status [--json] [-w EVERY] [--wake]      this machine's NPU: the device, how busy it is, what uses it`
 
 // Run runs the command the arguments name, for an app that parses its command line itself:
@@ -395,6 +407,7 @@ func Run(ctx context.Context, app *ai.App, args []string) (handled bool, err err
 		if err := fs.Parse(rest); err != nil {
 			return true, err
 		}
+		po.Models = fs.Args()
 		switch sub {
 		case "list":
 			return true, List(ctx, app, lo)

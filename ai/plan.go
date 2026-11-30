@@ -60,7 +60,16 @@ type Plan struct {
 	licenses []License
 	// logTo is where a Quiet Run writes the models' logs (RunTo: hwnpud's, to its client)
 	logTo io.Writer
+	// builder is whether the process that prepares converts what the sources lack
+	// (store.Builder: hwnpud's sources for a plan it made)
+	builder bool
 }
+
+// Builder reports whether the machine that prepares the plan (hwnpud, or this process) is a
+// builder: a source is written back to, so what the sources lack is converted and put there.
+// Elsewhere a model is taken from the sources alone, and a command does not prepare one at its
+// run ("models prepare" does).
+func (p *Plan) Builder() bool { return p.builder }
 
 // Item is a use of a plan.
 type Item struct {
@@ -180,7 +189,7 @@ func (a *App) plan(ctx context.Context, reqs []requirement) (*Plan, error) {
 	if err := a.Store.open(); err != nil {
 		return nil, err
 	}
-	p := &Plan{store: a.Store, npu: airole.Here(ctx), machine: cmp.Or(a.memory, aieng.Must().MachineMemory()), turns: a.turns}
+	p := &Plan{store: a.Store, npu: airole.Here(ctx), machine: cmp.Or(a.memory, aieng.Must().MachineMemory()), turns: a.turns, builder: shared.Builder()}
 	for _, r := range reqs {
 		m, why, err := resolve(r, a.memory)
 		if err != nil {
@@ -516,6 +525,10 @@ func (p *Plan) Run(ctx context.Context, fn func(Progress)) (err error) {
 		return p.runRemote(ctx, fn, log)
 	}
 	compile := !p.NoCompile && p.npu.Target != ""
+	// a machine that writes back to no source takes what the sources hold and converts nothing,
+	// nor downloads a checkpoint: what they lack is an error that names it (a builder, a source
+	// written back to, converts it and puts it there for the others: store.Builder)
+	pctx := prepareContext(ctx)
 	var todo []int
 	for i, it := range p.Items {
 		if !it.Ready || compile && !it.Compiled && !p.npu.CPU(it.model) {
@@ -552,9 +565,9 @@ func (p *Plan) Run(ctx context.Context, fn func(Progress)) (err error) {
 			}
 			report(StagePrepare, "")
 			dir := aieng.Must().ModelDir(it.model)
-			files, err := it.req.role.Prepare(airole.PrepareEnv{Ctx: aieng.Must().WithModel(ctx, it.model), Model: it.model, Base: p.store.base(it.model), Dir: dir, NPU: p.npu, Log: out})
+			files, err := it.req.role.Prepare(airole.PrepareEnv{Ctx: aieng.Must().WithModel(pctx, it.model), Model: it.model, Base: p.store.base(it.model), Dir: dir, NPU: p.npu, Log: out})
 			if err != nil {
-				return fmt.Errorf("ai: preparing %s (%s): %w", it.Use, it.Model, err)
+				return fmt.Errorf("ai: preparing %s (%s): %w", it.Use, it.Model, notInSources(err))
 			}
 			r = &record{Model: it.Model, Role: it.Role, Run: it.model.Run, Spec: spec(it.model), MemoryGB: it.MemoryGB, Files: files,
 				Prepared: time.Now().UTC().Truncate(time.Second), Revision: it.req.role.Revision}
@@ -572,12 +585,12 @@ func (p *Plan) Run(ctx context.Context, fn func(Progress)) (err error) {
 			log.fn = func(line string) { report(StageCompile, line) }
 			t0 := time.Now()
 			// the model in the context too: what a load converts (a size at its first picture) is made from its recipe
-			l, err := it.req.role.Load(aieng.Must().WithModel(ctx, it.model), r.Files, airole.LoadEnv{Model: it.Model, Def: it.model, NPU: p.npu, Cache: p.store.cacheDir(), Log: out, AllowOffNPU: p.AllowOffNPU})
+			l, err := it.req.role.Load(aieng.Must().WithModel(pctx, it.model), r.Files, airole.LoadEnv{Model: it.Model, Def: it.model, NPU: p.npu, Cache: p.store.cacheDir(), Log: out, AllowOffNPU: p.AllowOffNPU})
 			if err != nil {
 				return fmt.Errorf("ai: loading %s (%s) once: %w", it.Use, it.Model, err)
 			}
 			if w, ok := l.(Warmer); ok {
-				if err := w.Warm(ctx); err != nil {
+				if err := w.Warm(pctx); err != nil {
 					l.Close()
 					return fmt.Errorf("ai: compiling %s (%s): %w", it.Use, it.Model, err)
 				}
