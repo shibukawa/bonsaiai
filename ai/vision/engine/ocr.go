@@ -80,26 +80,52 @@ func prepareOCR(e airole.PrepareEnv) (f airole.Files, err error) {
 		p := s
 		p.Backend, p.Parts = llm.BackendCoreML, true
 		if r, err := ocr.Open(e.Ctx, nil, p); err == nil {
-			r.Close()
+			// opened from the first detector's and recognizer's packages: the others now
+			if err := allPrograms(e, r); err != nil {
+				return f, err
+			}
 			f.Set("models", s.Dir)
 			f.SetValue("prebuilt", "1")
 			return f, nil
 		}
 	}
-	// the repositories' files (opening the reader downloads them; its programs are made later)
+	// the repositories' files (opening the reader downloads them)
 	s.CPU = true
 	r, err := ocr.Open(e.Ctx, nil, s)
 	if err != nil {
 		return f, err
 	}
 	r.Close()
-	// the programs are made in s.Dir at the first picture: it is there for the record of the
-	// store, which counts a use whose files are missing as not prepared (a fresh cache has none)
+	// s.Dir is there for the record of the store, which counts a use whose files are missing as
+	// not prepared (ONNX Runtime makes no program in it)
 	if err := os.MkdirAll(s.Dir, 0o755); err != nil {
 		return f, err
 	}
+	if !ort {
+		// the Core ML packages the load opens on the CPU (hwnpu's own executor, the CPU
+		// interpreter), which no source had made before: converted here, of every size
+		p := s
+		p.CPU, p.Backend = false, llm.BackendCoreML
+		r, err := ocr.Open(e.Ctx, nil, p)
+		if err != nil {
+			return f, err
+		}
+		if err := allPrograms(e, r); err != nil {
+			return f, err
+		}
+	}
 	f.Set("models", s.Dir)
 	return f, nil
+}
+
+// allPrograms makes the CPU's programs of every size r takes (the detector's sizes, the
+// recognizer's widths) ready now, as the NPU's above, not as a picture first takes each, and
+// closes r: a run reaches no source and converts nothing on a machine that is no builder
+// (ai.RunContext), so a size left to its first picture would fail there. They are taken from
+// the sources; one they lack is converted here by a builder, and is the error elsewhere.
+func allPrograms(e airole.PrepareEnv, r *ocr.Reader) error {
+	defer r.Close()
+	return r.PreparePrograms(e.Ctx)
 }
 
 func loadOCR(ctx context.Context, f airole.Files, e airole.LoadEnv) (io.Closer, error) {

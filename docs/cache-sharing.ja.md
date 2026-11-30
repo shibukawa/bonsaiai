@@ -204,7 +204,7 @@ hwnpu cache clean                   書き戻しが切れて残したものを�
 
 決まり: 準備したモデルの実行は、ネットにつながない。取得元 (NAS も) にも Hugging Face にも。ただしビルド役 (取得元に書き戻す機械) は別。
 
-- **準備**は `hwnpu models prepare MODEL...` (コマンドごとの `hwnpu-chat models prepare MODEL`、`hwnpu-image ...`、`hwnpu-audio ...`、アプリの `APP models prepare` も同じ処理。ai パッケージの `Plan.Run`)。実行が読むものを全部取得元から取り (変換、表、トークナイザのバイナリ、深度モデルの全サイズ、gpt-oss の experts のパック、Qwen3.6 の派生チェックポイント)、この機械の NPU 向けにコンパイルします。`models download MODEL...` はコンパイルせずに取るだけ。
+- **準備**は `hwnpu models prepare MODEL...` (コマンドごとの `hwnpu-chat models prepare MODEL`、`hwnpu-image ...`、`hwnpu-audio ...`、アプリの `APP models prepare` も同じ処理。ai パッケージの `Plan.Run`)。実行が読むものを全部取得元から取り (変換、表、トークナイザのバイナリ、深度モデルと PP-OCR の全サイズ、gpt-oss の experts のパック、Qwen3.6 の派生チェックポイント)、この機械の NPU 向けにコンパイルします。`models download MODEL...` はコンパイルせずに取るだけ。
 - **ビルド役でない機械は変換しません。** 取得元にないものは、それを名指しするエラー (`... is neither here nor in the sources ... a builder puts it in the sources`) になります。ビルド役が作って (`hwnpu-dev models package`、またはそこでの任意のコマンド) 取得元に置きます。チェックポイントも落としません。
 - **準備していないモデルの実行はエラー**です (`hwnpu-chat: X is not prepared on this machine: prepare it first (hwnpu models prepare X)`)。ダウンロードはしません。ビルド役では今までどおり、コマンドの初回で準備します。
 - **実行は何にもつながりません。** hwnpud は準備したモデルの読み込みとその呼び出しすべてに、取得元のない文脈 (`store.WithOffline`) を渡します。初めて使うサイズも、初めてコンパイルするプログラムも (ビルド済みプログラムは準備のときに探し、実行のときには探さない)、手元のものを使うか、失敗します。
