@@ -131,6 +131,7 @@ type GotSpec struct {
 func init() {
 	airpc.RegisterError("ai.ErrNotPrepared", ErrNotPrepared)
 	airpc.RegisterError("ai.ErrBundleTarget", ErrBundleTarget)
+	airpc.RegisterError("ai.ErrNotInSources", ErrNotInSources)
 	airpc.RegisterError("modelstore.ErrNoRoom", modelstore.ErrNoRoom)
 	airpc.RegisterErrorType[*LicenseError]("ai.LicenseError")
 	airpc.RegisterErrorType[*catalog.PolicyError]("catalog.PolicyError")
@@ -305,7 +306,7 @@ func (p *Plan) runRemote(ctx context.Context, fn func(Progress), log io.Writer) 
 		it := &p.Items[i]
 		it.Ready, it.Compiled, it.Download, it.Bundle = items[i].Ready, items[i].Compiled, items[i].Download, items[i].Bundle
 	}
-	return err
+	return hwnpudSourcesHint(err, p.client)
 }
 
 // remoteRuntime is a Runtime whose models hwnpud holds: a session, its Host, and the target

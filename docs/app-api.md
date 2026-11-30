@@ -177,7 +177,7 @@ var (
 ```go
 var cmds struct {
 	Run    RunCmd            `cmd:"" default:"withargs" help:"..."`
-	Models konghelper.Models `cmd:"" help:"The models interpreter uses: list, download, prepare."`
+	Models konghelper.Models `cmd:"" help:"The models interpreter uses: list, download, prepare, env."`
 	Status konghelper.Status `cmd:"" help:"This machine's NPU and what uses it."`
 }
 

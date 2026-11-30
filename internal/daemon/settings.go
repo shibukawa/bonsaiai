@@ -6,6 +6,7 @@ import (
 	"os"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/shibukawa/hwnpu/internal/envfile"
@@ -160,5 +161,26 @@ func changed(a, b map[string]string) []string {
 	return out
 }
 
-// localSettings are this process's settings (its environment and the .env files it read).
-func localSettings() map[string]string { return Settings(os.Environ()) }
+// LocalSettings are this process's settings (its environment and the .env files it read).
+func LocalSettings() map[string]string { return Settings(os.Environ()) }
+
+// Writebacks are the names of the sources among settings (Settings) that are written back to
+// (?writeback=true): with one, a machine converts what the sources lack (store.Builder), and
+// without, its prepare takes only what they hold. Read from the URLs as ParseSource does.
+func Writebacks(settings map[string]string) []string {
+	var out []string
+	for k, v := range settings {
+		if !slices.ContainsFunc(settingPrefixes, func(p string) bool { return strings.HasPrefix(k, p) }) {
+			continue
+		}
+		u, err := url.Parse(strings.TrimSpace(v))
+		if err != nil {
+			continue
+		}
+		if b, err := strconv.ParseBool(u.Query().Get("writeback")); err == nil && b {
+			out = append(out, k)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
