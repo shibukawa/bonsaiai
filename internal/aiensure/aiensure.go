@@ -55,7 +55,8 @@ func Ensure(ctx context.Context, app *ai.App, o Options) error {
 	if o.In == nil {
 		o.In = os.Stdin
 	}
-	p, err := app.Plan(ctx)
+	// from what is here first: a run of models that are ready asks no source
+	p, err := app.PlanHere(ctx)
 	if err != nil {
 		return err
 	}
@@ -65,6 +66,13 @@ func Ensure(ctx context.Context, app *ai.App, o Options) error {
 	if !p.Builder() && !o.Prepare {
 		// prepare, then run (ai/offline.go): a run downloads and converts nothing
 		return ensureOwn(ctx, app, p, o)
+	}
+	// what is not here is taken from the sources: what that takes, from them
+	if p, err = app.Plan(ctx); err != nil {
+		return err
+	}
+	if p.Ready() {
+		return nil
 	}
 	before := o.Before
 	if before == nil {

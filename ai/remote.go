@@ -64,6 +64,8 @@ type AppSpec struct {
 	Store  StoreSpec
 	// Allowlist is the client's model policy (its HWNPU_MODEL_ALLOWLIST): it narrows hwnpud's.
 	Allowlist string
+	// Here asks Host.Plan for PlanHere: no source asked for the parts of what is not ready
+	Here bool `json:",omitempty"`
 }
 
 // UseSpec is a use of an AppSpec: its role's name, the name it is picked by, Use.As and Use.At.
@@ -262,8 +264,8 @@ func hostSession(ctx context.Context, c *daemon.Client) (*airpc.Session, *airpc.
 	return s, airpc.Root[Host](s), nil
 }
 
-// planRemote is Plan made by hwnpud.
-func (a *App) planRemote(ctx context.Context, c *daemon.Client) (*Plan, error) {
+// planRemote is Plan made by hwnpud (PlanHere when here).
+func (a *App) planRemote(ctx context.Context, c *daemon.Client, here bool) (*Plan, error) {
 	if err := a.remoteRoles(); err != nil {
 		return nil, err
 	}
@@ -272,6 +274,7 @@ func (a *App) planRemote(ctx context.Context, c *daemon.Client) (*Plan, error) {
 		return nil, err
 	}
 	defer s.Close()
+	spec.Here = here
 	ps, err := airpc.Call1[PlanSpec](host, ctx, "Plan", spec)
 	if err != nil {
 		return nil, err

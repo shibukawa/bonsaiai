@@ -124,9 +124,16 @@ func TestEnsureOwn(t *testing.T) {
 		t.Fatalf("a model of the definitions that is not here: %v (%+v)", err, np)
 	}
 
-	var prepared int
+	var prepared, asked int
 	var local, missing bool
 	role := &airole.Role{Name: "transcribe", Kinds: []chat.Kind{chat.KindTranscribe},
+		// the plan's parts: Ensure plans from what is here (PlanHere), no source asked
+		Parts: func(e airole.PrepareEnv) ([]airole.Part, error) {
+			if !shared.Offline(e.Ctx) {
+				asked++
+			}
+			return nil, nil
+		},
 		Prepare: func(e airole.PrepareEnv) (f airole.Files, err error) {
 			if airole.Prefetch(e.Ctx) {
 				return f, nil
@@ -167,11 +174,18 @@ func TestEnsureOwn(t *testing.T) {
 	if err := Ensure(ctx, own, PrepareOptions{Log: io.Discard}); err != nil || prepared != 1 || !local {
 		t.Fatalf("a model of the flags: %v, prepared %d times (with no source: %v)", err, prepared, local)
 	}
-	if p, err := own.Plan(ctx); err != nil || !p.Ready() {
+	if p, err := own.PlanHere(ctx); err != nil || !p.Ready() {
 		t.Errorf("after it: %v, ready %v", err, p != nil && p.Ready())
 	}
 	if err := Ensure(ctx, own, PrepareOptions{Log: io.Discard}); err != nil || prepared != 1 {
 		t.Errorf("again: %v, prepared %d times", err, prepared)
+	}
+	if asked != 0 {
+		t.Errorf("the plans of Ensure asked the sources for the parts %d times", asked)
+	}
+	// Plan ("models prepare", a list) asks the sources, for what a download takes
+	if p, err := own.Plan(ctx); err != nil || !p.Ready() || asked == 0 {
+		t.Errorf("Plan: %v, the sources asked for the parts %d times", err, asked)
 	}
 
 	// a model of an export the definitions pin by name: "models prepare" takes the export's name

@@ -102,7 +102,11 @@ func (h *Host) Plan(ctx context.Context, spec ai.AppSpec) (ai.PlanSpec, error) {
 	if err != nil {
 		return ai.PlanSpec{}, err
 	}
-	p, err := app.Plan(ctx)
+	plan := app.Plan
+	if spec.Here {
+		plan = app.PlanHere
+	}
+	p, err := plan(ctx)
 	if err != nil {
 		return ai.PlanSpec{}, err
 	}
@@ -118,7 +122,11 @@ func (h *Host) Run(ctx context.Context, spec ai.AppSpec, o ai.RunSpec, log func(
 	}
 	loading.Lock()
 	defer loading.Unlock()
-	p, err := app.Plan(ctx)
+	plan := app.Plan
+	if o.Local {
+		plan = app.PlanHere // from what is here: no source asked for its parts either
+	}
+	p, err := plan(ctx)
 	if err != nil {
 		return nil, err
 	}
