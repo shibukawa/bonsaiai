@@ -7,8 +7,8 @@
 //	hwnpu-chat -m LFM3-VL-2B --image photo.jpg "What is in it?"
 //	hwnpu-chat agent "fix the bug in the add function of main.go"
 //	hwnpu-chat agent -C ~/src/demo --yes "add a mul function"
+//	hwnpu-chat acp -m LFM3-1.7B                       # the agent for an editor (Agent Client Protocol)
 //	hwnpu-chat search -m plamo-embedding-1b           # search the texts typed by their embeddings
-//	hwnpu-chat serve -m LFM3-1.7B,plamo-embedding-1b  # the OpenAI compatible API
 //	hwnpu-chat opencode [-- opencode arguments]       # OpenCode on the server
 //	hwnpu-chat systemone request.json                 # d1-2B's decisions on a state (SystemOneCmd)
 //	hwnpu-chat list
@@ -18,6 +18,13 @@
 // answer, the server's address) is printed as it is; what goes on (downloads, conversions,
 // loading) is logged in gray, with "all on the NPU" in green and "NOT all on the NPU" in red for
 // each program loaded.
+//
+// In the terminal a line that starts with / is a command, named as the other chat programs
+// name theirs (/help lists them: /exit or /quit, /reset or /clear, and in chat /model, /retry,
+// /system, /think, /status). /model lists the chat models to choose one from, each with what
+// it takes running and, when it is not here, what it downloads and keeps on the disk; /model
+// NAME loads one, asking before a download, and the conversation goes on with it. A model that
+// is not here says those sizes before any command downloads it.
 //
 // --model (-m) takes a name, a family or a use of models.yaml (LFM3-1.7B, chat, translate,
 // plamo3translate:2b; a family alone picks for the machine's memory), a Hugging Face repository
@@ -55,7 +62,9 @@
 // agent is a coding agent: a chat model with four tools, read, edit, write and bash, in the loop
 // of Pi (pi.dev) written in Go on the same engine (see AgentCmd). opencode serves on a free port
 // from 30000 (or --listen), writes an OpenCode config for the server's chat models, and runs
-// OpenCode on this terminal with the arguments after --; when it exits, so does the server.
+// OpenCode on this terminal with the arguments after --; when it exits, so does the server. acp
+// is the agent for an editor that starts it (Zed's agent_servers), with the Agent Client Protocol
+// on standard input and output (see AcpCmd).
 //
 // Every command runs its models in hwnpud (cmd/hwnpud) through the ai package: hwnpud makes the
 // model ready, as the flags define it, and runs it, this process sends the conversation and
@@ -72,6 +81,8 @@ import (
 	"os"
 
 	"github.com/alecthomas/kong"
+	"github.com/shibukawa/hwnpu/ai"
+	"github.com/shibukawa/hwnpu/ai/cli/konghelper"
 	"github.com/shibukawa/hwnpu/internal/catalog"
 	"github.com/shibukawa/hwnpu/internal/console"
 	shared "github.com/shibukawa/hwnpu/internal/store"
@@ -80,12 +91,18 @@ import (
 type cli struct {
 	Chat      ChatCmd      `cmd:"" default:"withargs" help:"Talk with a chat model, or answer the prompt given and exit (the command when none is named)."`
 	Agent     AgentCmd     `cmd:"" help:"A coding agent with read, edit, write and bash: run the task given, or take tasks in the terminal."`
+	ACP       AcpCmd       `cmd:"" name:"acp" help:"The coding agent for an editor (Zed, ...): the Agent Client Protocol on standard input and output."`
 	Search    SearchCmd    `cmd:"" help:"Search the texts typed by their embeddings (an embedding model)."`
-	Serve     ServeCmd     `cmd:"" help:"Serve the OpenAI compatible API: chat completions and embeddings."`
 	OpenCode  OpenCodeCmd  `cmd:"" name:"opencode" help:"Serve the chat models and run OpenCode on them in this terminal."`
 	SystemOne SystemOneCmd `cmd:"" name:"systemone" help:"Answer typed questions about a state with a d1 decision model: the System One API of llama.cpp's server (Apple's Neural Engine, AMD's NPU)."`
 	List      ListCmd      `cmd:"" help:"List the chat and embedding models, what each is for and whether it is downloaded."`
+
+	YesDownload bool              `name:"yes-download" help:"Download a model that is not here without being asked: what it takes to download and on the disk is shown first, and a terminal is asked whether to go on (not agent's -y, which runs its commands without asking)."`
+	Models      konghelper.ByName `cmd:"" help:"Make models ready ahead of their runs: prepare MODEL... takes them from the sources and compiles them for this machine's NPU (download MODEL...: without compiling); a run needs no network after, and a model not prepared is an error."`
 }
+
+// yes is --yes-download: a model that is not here is downloaded without asking.
+var yes bool
 
 func main() {
 	ctx, stop := console.Interrupt() // Ctrl-C ends the command, and the process when the command does not return
@@ -93,7 +110,7 @@ func main() {
 	var c cli
 	k := kong.Parse(&c,
 		kong.Name("hwnpu-chat"),
-		kong.Description("Language models on an NPU: chat, a coding agent, search by embeddings and the OpenAI compatible API."),
+		kong.Description("Language models on an NPU: chat, a coding agent (in the terminal or an editor) and search by embeddings; hwnpu-server serves the OpenAI compatible API."),
 		kong.UsageOnError(),
 		kong.Vars{
 			"models_usage": catalog.ModelsUsage,
@@ -101,7 +118,9 @@ func main() {
 			"mtp":          mtpAuto,
 		},
 		kong.BindTo(ctx, (*context.Context)(nil)),
+		kong.Bind(ai.NewApp("hwnpu-chat")),
 		kong.Bind(stop))
+	yes = c.YesDownload
 	console.MeasureEnergy(console.Log(os.Stderr)) // HWNPU_ENERGY: the idle power, then each phase's energy in the last lines
 	console.RecordRun()                           // for hwnpu issue: the arguments, the log and how it ended
 	err := console.EndInterrupted(k.Run())

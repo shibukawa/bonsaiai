@@ -143,6 +143,15 @@ func Serve(conn io.ReadWriteCloser, r io.Reader, root func(s *Session) any) erro
 	return s.err
 }
 
+// WithContext makes the server's calls from now on run in fn of the context they ran in: values
+// every later call of the session carries (hwnpud's: a Runtime opened, its models' calls reach no
+// source, ai.RunContext). The session's end still cancels them.
+func (s *Session) WithContext(fn func(context.Context) context.Context) {
+	s.mu.Lock()
+	s.ctx = fn(s.ctx)
+	s.mu.Unlock()
+}
+
 // Done is closed when the session has ended.
 func (s *Session) Done() <-chan struct{} { return s.done }
 

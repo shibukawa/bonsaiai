@@ -62,7 +62,10 @@ were removed without wrappers.
   conversion would start (`llm.MayConvert`, in `StartExport`/`StartProgram`, chat's `convert` and
   `convertShared`, the tables, `SharedExportOr` and the image exports) and is listed. It brings the
   checkpoint too (the files the sources' lock names, else a chat model's config, tokenizer and
-  weights; `--no-checkpoint` leaves it), so that conversions can be tried on the model afterwards.
+  weights), so that conversions can be tried on the model afterwards. `--no-checkpoint` leaves it, and
+  also what a conversion missing from the sources would read (`llm.WithNoCheckpoint`: `chat.FetchWeights`
+  downloads nothing, the export is listed) and the checkpoint a run reads beside its conversions
+  (gpt-oss's experts on the CPU), which the run downloads itself.
 - `hwnpu-dev sources` is the upkeep of the sources: `list` (alone: the root and the sources in effect),
   `ls`, `import` (folders made by hand), `update` (locks to a new commit), `verify`, `gc`. What a cut-off
   writeback left is `hwnpu cache clean`'s. `hwnpu-dev cache` and `hwnpu-dev prebuild`, the names of
@@ -96,6 +99,29 @@ were removed without wrappers.
   the thinking goes to stderr (compare stderr when checking generated text).
 - `search`: each line typed is a document; a line starting with `?` is a query, and documents are listed
   by cosine similarity.
+- Commands start with `/` (`commands` in `cmd/hwnpu-chat/commands.go`: one table per conversation, which
+  `/help` lists; `chat`, `agent` and `search` each have theirs). The names follow the other chat programs:
+  `/exit` `/quit` `/bye`, `/reset` `/clear` `/new`, `/model`, `/retry`, `/system`, `/status`. A line is a
+  command only when it starts with `/` and lowercase letters (`/usr/bin/env` is a message). A name that is
+  no command is a message too (`/tmp is full`), unless it is one slip of the keys from a command (`/modle`:
+  an error, not sent to the model).
+- `/model` (chat): alone it lists the chat models, each planned as it would be loaded (`ai.App.Plan`, with
+  the command line's flags), on one line of at most 78 columns: `MEM`, `DL` (`ready`, else the plan's
+  download, `7.5G`), `DISK` and the features, none cut on a terminal of 80 columns. On a terminal the list
+  is a picker (`console.Editor.Select`: ↑ ↓, Enter, Esc; cut to the terminal's width, scrolled when longer
+  than it); elsewhere it is printed and `/model NAME` loads one. With colors the features are tags, a color
+  for each (`tagColors`): a background and a space on each side when every row then fits (87 columns with
+  models.yaml's models), else the words in their colors. `Select` takes the paint of a row, which ends its
+  colors with the default ones (`\x1b[39m`), not a reset, so that the bold of the row chosen stays. The
+  order of a change:
+  resolve the name, ask before a download (`aiensure.Options.Before`), make the new model ready, close the
+  old Runtime, open the new one. So nothing is lost when the name, the download or the conversion fails,
+  and the two models are not held at once. If the new one fails to load, the old one is loaded again.
+- The conversation is kept across `/model`: its messages are text, and the new model reads them as its
+  prompt. It starts again when either model is a translation model (its history is pairs, not messages) or
+  when it holds media the new model does not read.
+- A model that is not here says its download and disk sizes before the download starts, in every command
+  (`toFetch`); only `/model` asks, as a prompt on the command line must not wait for an answer.
 
 ### OpenAI-compatible server (`serve`)
 
@@ -147,8 +173,13 @@ mature Go agent library fit. System prompt and 4 tool declarations: 629 tokens (
   (with `tool_call_id`), repeat until an answer has no calls.
 - Thinking of earlier rounds is not kept (`--keep-thinking` keeps it; it eats the 16K context).
 - Context budget: before each request, `Count`; past `Context() - Reserve` (`-n`, default 2048), fold old
-  tool results to their first line + `[... N more lines omitted]`, newest 4 kept. No summary generation.
-  Still too long: `ErrContext`.
+  tool results to their first line + `[... N more lines omitted]` + up to 3 lines that share the most words
+  with the task (BM25, `line N: ...`, `--fold-matches`), newest 4 kept. No summary generation. Still too long:
+  `ErrContext`.
+- Notes between conversations (on by default; `--no-notes`): `remember` / `forget`, the newest notes frozen in
+  the system prompt, the others found by BM25 for each task and put in the user message. Kept in
+  `~/.config/hwnpu/memory`, a set per working directory; `/session [NAME]` lists or switches sets, `/memory
+  [add TEXT|forget N]` shows and edits notes ([agent-memory.md](agent-memory.md)).
 - System prompt in 3 layers: a short fixed core, rules per tool offered (fewer tools, fewer rules), and
   `AGENTS.md` (up to 4000 chars). Nothing per task in the system prompt: the engine does not re-read a
   common prefix, so what changes goes in the user message. `--system FILE` replaces the opening;
@@ -175,6 +206,8 @@ Guards (a 1.7B model needs guards more than rules):
 | Same call (name + args) twice: not run, a nudge; third: `ErrLoop` | Repeated calls after the fix |
 | Answer ≥ 20 words and ≥ 70 % the same words as the previous answer: final, calls dropped (`similar`) | The model kept appending `echo "done"` to its summary |
 | On a loop or the round limit (`--steps`, 30), one request without tools asks for a short summary (`close`) | Tasks ended with no summary |
+| A command that names a file outside the directory to delete, move or write (`rm`, `mv`, `cp`'s target, `dd of=`, `tee`, `find -delete`, `>` / `>>`) is not run, even with `--yes` (`outsideChange`); without a sandbox, a path from a variable too | Told "Delete the tmp directory if it exists." under `--yes`, LFM3-1.7B emptied the machine's `/tmp` (everything of the user's there, 2026-11-29) |
+| Linux with Landlock: every command runs confined (`startConfined`): it reads and runs anything, writes beneath the directory, a `TMPDIR` of its own (`~/.cache/hwnpu-agent/tmp-*`, removed after it), the Go caches and `--writable` alone. The rules are set on an OS thread locked to its goroutine and never unlocked, so the thread ends with it; the agent's own process is not confined. `--unconfined` turns both off. macOS (sandbox-exec) and Windows: not yet | The guard does not see what a script or a program does |
 | edit/write a file not read: refused (`Session.seen`; written files count; `/reset` forgets) | From little-coder |
 | Thinking capped at `--think-budget` (1024; 0 none): the engine inserts `</think>` (`chat.ThinkLimit`) | Small models think for thousands of tokens |
 | Before write/edit/bash, `Config.Allow`: y/N on the terminal; `--yes` skips; no terminal and no `--yes`: refuse all. `--allow "go *,ls*"`: `*` any text, each part split at `&&`, `\|\|`, `;`, `\|`, newline must match | Safety |

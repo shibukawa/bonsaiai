@@ -160,6 +160,34 @@ func LeftToDevice(dir string) bool {
 	return strings.HasSuffix(strings.TrimSuffix(base, ".aimodel"), "_device")
 }
 
+// PrebuiltEnv set to off (or 0, false, no) makes Core AI compile a program on the device even when a prebuilt one
+// (coreai-build's .aimodelc, Prebuilt) lies beside it; any takes the prebuilt programs of every
+// model and chip there are, also those its recipe does not prebuild (PrebuiltTaken).
+const PrebuiltEnv = "HWNPU_COREAI_PREBUILT"
+
+// PrebuiltTaken, when set (internal/chat), reports whether a run takes the prebuilt program of
+// the export for arch (program: its name, as model.part1.aimodel; "" for the export's as a
+// whole, before they are fetched). It takes them when the model's recipe prebuilds them for
+// arch (model-recipes.yaml apple.prebuilt and archs), or when any (PrebuiltEnv=any, to check a
+// chip's before its recipe names it), and never a program its rules leave to the device on
+// arch (do: device): another chip's, a model's left to the device or a program known to compute
+// wrong from its prebuilt may be in the sources all the same (made to measure them: Qwen3-0.6B's
+// h13g programs loaded in 5 min 16 s against 31 s compiled on the M1, 2026-11-28).
+var PrebuiltTaken func(export, program, arch string, any bool) bool
+
+// prebuiltAny is whether PrebuiltEnv takes the prebuilt programs of every model and chip (any).
+func prebuiltAny() bool { return strings.EqualFold(strings.TrimSpace(os.Getenv(PrebuiltEnv)), "any") }
+
+// prebuiltTaken is whether the prebuilt program for arch of the asset at dir is taken
+// (PrebuiltTaken); one of an asset of no export is.
+func prebuiltTaken(dir, arch string) bool {
+	if PrebuiltTaken == nil {
+		return true
+	}
+	export, ok := ExportOf(dir)
+	return !ok || PrebuiltTaken(export, filepath.Base(filepath.Clean(dir)), arch, prebuiltAny())
+}
+
 // NothingToPrebuild reports whether every program under export is LeftToDevice (FLUX.2 klein's
 // DeviceExport): no prebuilt of it is made, or looked for.
 func NothingToPrebuild(export string) bool {

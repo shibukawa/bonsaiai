@@ -164,9 +164,12 @@ func TestHubLayer(t *testing.T) {
 }
 
 func TestHubPin(t *testing.T) {
-	pins := map[string]string{"amd-xdna2": "a", "apple": "b", "coreai-h14g": "c"}
+	pins := map[string]string{"amd-xdna2": "a", "apple": "b", "coreai-h14g": "c", "coreml": "d"}
 	for _, tc := range []struct{ target, arch, want string }{
 		{"amd-xdna2", "", "a"},
+		// the CPU's Core ML packages, on any machine (a Mac's chip changes nothing)
+		{"coreml", "", "d"},
+		{"coreml", "h14g", "d"},
 		{"coreai", "h13g", "b"},
 		{"coreai", "h14g", "c"},
 		{"coreai-h14g", "h14g", "c"},
@@ -180,12 +183,27 @@ func TestHubPin(t *testing.T) {
 	}
 }
 
+// A repository of hub may pin a commit for the CPU's Core ML packages (coreml) beside the NPUs'.
+func TestHubTargetCoreML(t *testing.T) {
+	for _, tc := range []struct {
+		target string
+		ok     bool
+	}{{"coreml", true}, {"apple", true}, {"coreai-h14g", true}, {"cpu", false}, {"coremlx", false}} {
+		if got := HubTarget.MatchString(tc.target); got != tc.ok {
+			t.Errorf("HubTarget %q: %v, want %v", tc.target, got, tc.ok)
+		}
+	}
+	if _, err := toHub(map[string]map[string]string{"hwnpu/YuNet": {"coreml": "main", "apple": "main"}}, nil); err != nil {
+		t.Errorf("a hub of coreml: %v", err)
+	}
+}
+
 // disk is read by vendor; a vendor it leaves out is not known (not the largest, as bytes).
 func TestDisk(t *testing.T) {
-	if _, err := userFiles(t, "version: 1\nmodels:\n  LFM3-1.7B:\n    disk: {amd: 2.28e9}\n  Qwen3-0.6B:\n    disk: 1.5e9\n"); err != nil {
+	if _, err := userFiles(t, "version: 1\nmodels:\n  Qwen2.5-Coder-7B-Instruct:\n    disk: {amd: 2.28e9}\n  Qwen3-0.6B:\n    disk: 1.5e9\n"); err != nil {
 		t.Fatal(err)
 	}
-	m, _ := Lookup("LFM3-1.7B")
+	m, _ := Lookup("Qwen2.5-Coder-7B-Instruct")
 	if m.DiskFor("amd") != 2.28e9 || m.DiskFor("apple") != 0 || m.BytesFor("amd") == 0 {
 		t.Errorf("amd %v apple %v", m.DiskFor("amd"), m.DiskFor("apple"))
 	}

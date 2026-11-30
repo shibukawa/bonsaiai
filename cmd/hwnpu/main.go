@@ -71,6 +71,14 @@ import (
 	"os"
 
 	"github.com/alecthomas/kong"
+	"github.com/shibukawa/hwnpu/ai"
+	"github.com/shibukawa/hwnpu/ai/cli/konghelper"
+	// the roles of every package of models, which hwnpu models prepare makes a model ready for
+	_ "github.com/shibukawa/hwnpu/ai/imagegen"
+	_ "github.com/shibukawa/hwnpu/ai/sound"
+	_ "github.com/shibukawa/hwnpu/ai/speech"
+	_ "github.com/shibukawa/hwnpu/ai/text"
+	_ "github.com/shibukawa/hwnpu/ai/vision"
 
 	"github.com/shibukawa/hwnpu/internal/cache"
 	"github.com/shibukawa/hwnpu/internal/cachecmd"
@@ -85,6 +93,7 @@ type cli struct {
 	Cache   cachecmd.CacheCmd  `cmd:"" help:"What the cache of models holds, the disk's free space; remove what is not used."`
 	Memory  cachecmd.MemoryCmd `cmd:"" help:"The memory each model runs as on this machine, in every hwnpu command: choose a smaller one (hwnpu memory LFM3-1.7B 8) to run a model beside other programs, the way models.yaml defines for that memory."`
 	Service servicecmd.Cmd     `cmd:"" help:"hwnpud, which owns the NPU and the models for the commands and the apps: install (as a service that starts at the first connection), status, start (not installed: in the foreground), stop, restart, uninstall."`
+	Models  konghelper.ByName  `cmd:"" help:"Make models ready ahead of their runs: prepare MODEL... takes them from the sources (HWNPU_MODEL_SOURCE) and compiles them for this machine's NPU, download MODEL... without compiling. A prepared model runs without the network in every command (hwnpu-chat, hwnpu-image, hwnpu-audio, apps made with the ai package); one not prepared is an error."`
 	Config  ConfigCmd          `cmd:"" help:"hwnpu's settings by key, as git config (model-source, model-allowlist: config keys): set, get and remove; add, get and remove N of a list. Kept in ~/.config/hwnpu/.env, which hwnpud reads and applies at once."`
 	Issue   IssueCmd           `cmd:"" help:"Draft an issue about the last command that failed, with this machine's status (names and secrets hidden), and open it in the browser to check and send."`
 }
@@ -98,7 +107,8 @@ func main() {
 		kong.Description("Look after what hwnpu keeps on this machine: the models downloaded and the programs converted from them."),
 		kong.UsageOnError(),
 		kong.Vars{"kinds": cachecmd.KindHelp, "max_size_env": cache.MaxSizeEnv},
-		kong.BindTo(ctx, (*context.Context)(nil)))
+		kong.BindTo(ctx, (*context.Context)(nil)),
+		kong.Bind(ai.NewApp("hwnpu")))
 	err := console.EndInterrupted(k.Run())
 	shared.Wait(console.Log(os.Stderr)) // what was made here goes in the sources written back to
 	k.FatalIfErrorf(err)

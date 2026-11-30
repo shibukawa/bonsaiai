@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/shibukawa/hwnpu/ai/text"
-	"github.com/shibukawa/hwnpu/internal/catalog"
 )
 
 // A server without models answers the requests it can without one: the list, the health, and
@@ -37,10 +36,10 @@ func TestServerErrors(t *testing.T) {
 		code       int
 		want       string
 	}{
-		{"/v1/chat/completions", `{"model": "x", "messages": [{"role": "user", "content": "hi"}]}`, 404, "no chat model is loaded"},
+		{"/v1/chat/completions", `{"model": "x", "messages": [{"role": "user", "content": "hi"}]}`, 404, "no chat model is ready here"},
 		{"/v1/chat/completions", `{"messages": [}`, 400, "invalid character"},
 		{"/v1/chat/completions", `{"messages": [{"role": "user", "content": 3}]}`, 400, "neither a string nor a list of parts"},
-		{"/v1/embeddings", `{"input": "hi"}`, 404, "no embedding model is loaded"},
+		{"/v1/embeddings", `{"input": "hi"}`, 404, "no embedding model is ready here"},
 	} {
 		r, err := http.Post(srv.URL+c.path, "application/json", strings.NewReader(c.body))
 		if err != nil {
@@ -54,24 +53,6 @@ func TestServerErrors(t *testing.T) {
 		if r.StatusCode != c.code || !strings.Contains(e.Error.Message, c.want) {
 			t.Errorf("%s %s: %d %q, want %d %q", c.path, c.body, r.StatusCode, e.Error.Message, c.code, c.want)
 		}
-	}
-}
-
-// route picks the model named, the only one whatever is named, and refuses a model of the
-// other kind.
-func TestRoute(t *testing.T) {
-	names, others := []string{"LFM3-1.7B", "Qwen3.5-0.8B"}, []string{"plamo-embedding-1b"}
-	if i, _, _ := route("qwen3.5-0.8b", names, others, catalog.KindChat, "/v1/embeddings", nil); i != 1 {
-		t.Errorf("by name: %d", i)
-	}
-	if i, _, _ := route("gpt-4", names[:1], others, catalog.KindChat, "/v1/embeddings", nil); i != 0 {
-		t.Errorf("the only one: %d", i)
-	}
-	if i, code, msg := route("plamo-embedding-1b", names, others, catalog.KindChat, "/v1/embeddings", nil); i >= 0 || code != 400 || !strings.Contains(msg, "/v1/embeddings") {
-		t.Errorf("of the other kind: %d %d %s", i, code, msg)
-	}
-	if i, code, _ := route("gpt-4", names, others, catalog.KindChat, "/v1/embeddings", nil); i >= 0 || code != 404 {
-		t.Errorf("none of several: %d %d", i, code)
 	}
 }
 
@@ -114,7 +95,7 @@ func TestRequest(t *testing.T) {
 	if o, _ := s.options(&req, true); len(o.Tools) != 0 || o.MaxTokens != text.Unlimited || o.Seed == 0 {
 		t.Errorf("tool_choice none, no max_tokens, no seed: %+v", o)
 	}
-	req = chatRequest{Stop: json.RawMessage(`3`)}
+	req = chatRequest{generation: generation{Stop: json.RawMessage(`3`)}}
 	if _, err := s.options(&req, true); err == nil {
 		t.Error("a stop of a number was taken")
 	}

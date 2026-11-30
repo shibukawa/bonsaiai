@@ -40,10 +40,14 @@ func TestParse(t *testing.T) {
 	if !slices.Equal(c.OpenCode.openCodeArgs(), []string{"run", "-m", "x"}) || c.OpenCode.Model != "chat" {
 		t.Errorf("opencode: %+v", c.OpenCode)
 	}
-	c, _ = parse(t, "serve", "-m", "LFM3-1.7B,plamo-embedding-1b", "--no-sparse")
+	c, _ = parse(t, "opencode", "-m", "LFM3-1.7B,plamo-embedding-1b", "--no-sparse")
 	// --tier not given: the model's definition, else auto (loadChat)
-	if c.Serve.Listen != "127.0.0.1:8080" || c.Serve.Sparse || c.Serve.Tier != nil {
-		t.Errorf("serve: %+v", c.Serve)
+	if c.OpenCode.Listen != "" || c.OpenCode.Sparse || c.OpenCode.Tier != nil {
+		t.Errorf("opencode: %+v", c.OpenCode)
+	}
+	c, cmd = parse(t, "acp", "-m", "Qwen3-1.7B", "--allow", "go *")
+	if cmd != "acp" || c.ACP.Model != "Qwen3-1.7B" || c.ACP.Allow != "go *" || c.ACP.Yes || !c.ACP.Notes {
+		t.Errorf("acp: %s %+v", cmd, c.ACP)
 	}
 	// given, also as nothing (no shorter caches)
 	c, _ = parse(t, "chat", "--tier", "2048", "hello")

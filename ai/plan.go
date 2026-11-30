@@ -60,7 +60,16 @@ type Plan struct {
 	licenses []License
 	// logTo is where a Quiet Run writes the models' logs (RunTo: hwnpud's, to its client)
 	logTo io.Writer
+	// builder is whether the process that prepares converts what the sources lack
+	// (store.Builder: hwnpud's sources for a plan it made)
+	builder bool
 }
+
+// Builder reports whether the machine that prepares the plan (hwnpud, or this process) is a
+// builder: a source is written back to, so what the sources lack is converted and put there.
+// Elsewhere a model is taken from the sources alone, and a command does not prepare one at its
+// run ("models prepare" does).
+func (p *Plan) Builder() bool { return p.builder }
 
 // Item is a use of a plan.
 type Item struct {
@@ -86,7 +95,9 @@ type Item struct {
 	// Download is about how many bytes preparing it downloads: the model's size in the
 	// definitions, 0 when its checkpoint is here (or it is Ready). It is the most: a shared
 	// layer (Store.Models) may hold what was converted, and then the checkpoint is not
-	// downloaded.
+	// downloaded. On AMD's NPU it is the size of the model's export, which is taken from the
+	// sources whether or not the checkpoint is here (and made here, of the checkpoint, only
+	// when no source has it).
 	Download int64 `json:"download_bytes"`
 	// Disk is about how many bytes the model keeps on the disk to run (its conversion unpacked
 	// and its tables), from the definitions (0: not known). Preparing it needs about Download
@@ -178,7 +189,7 @@ func (a *App) plan(ctx context.Context, reqs []requirement) (*Plan, error) {
 	if err := a.Store.open(); err != nil {
 		return nil, err
 	}
-	p := &Plan{store: a.Store, npu: airole.Here(ctx), machine: cmp.Or(a.memory, aieng.Must().MachineMemory()), turns: a.turns}
+	p := &Plan{store: a.Store, npu: airole.Here(ctx), machine: cmp.Or(a.memory, aieng.Must().MachineMemory()), turns: a.turns, builder: shared.Builder()}
 	for _, r := range reqs {
 		m, why, err := resolve(r, a.memory)
 		if err != nil {
@@ -201,7 +212,11 @@ func (a *App) plan(ctx context.Context, reqs []requirement) (*Plan, error) {
 		case err != nil && !errors.Is(err, ErrNotPrepared) && !errors.Is(err, ErrBundleTarget):
 			return nil, err
 		}
-		if !it.Ready && !aieng.Must().Downloaded(m) && len(m.Programs) == 0 {
+		// what preparing it downloads: its checkpoint, unless that is here. On AMD's NPU a model
+		// runs from an export, which the sources are asked for first whether or not the
+		// checkpoint is here (chat.PrepareAMD): the export's size, the definitions' bytes for amd
+		export := p.npu.AMD() && !p.npu.CPU(m)
+		if !it.Ready && len(m.Programs) == 0 && (export || !aieng.Must().Downloaded(m)) {
 			it.Download = int64(m.BytesFor(p.npu.Vendor))
 		}
 		p.Items = append(p.Items, it)
@@ -276,21 +291,67 @@ func (p *Plan) Compiled() bool {
 }
 
 // DiskBytes is about how many bytes the plan's models keep on the disk to run (DownloadBytes
-// more for a while as they are prepared).
+// more for a while as they are prepared). A model two uses pick counts once.
 func (p *Plan) DiskBytes() int64 {
 	var n int64
-	for _, it := range p.Items {
+	for _, it := range p.models() {
 		n += it.Disk
 	}
 	return n
 }
 
-// DownloadBytes is about how many bytes Run downloads.
+// DownloadBytes is about how many bytes Run downloads. A model two uses pick counts once.
 func (p *Plan) DownloadBytes() int64 {
 	var n int64
-	for _, it := range p.Items {
+	for _, it := range p.models() {
 		n += it.Download
 	}
+	return n
+}
+
+// models is the plan's items, one for each model: the first use that picks it.
+func (p *Plan) models() []Item {
+	seen := map[string]bool{}
+	var items []Item
+	for _, it := range p.Items {
+		if !seen[it.Model] {
+			seen[it.Model] = true
+			items = append(items, it)
+		}
+	}
+	return items
+}
+
+// Need is what Run takes of the network and the disk for the plan's models that are not here
+// (Plan.Need): what an app shows, and asks about, before it starts a download of gigabytes.
+// The sizes are the definitions' and about: Download is the most (Item.Download), and a model
+// whose definitions do not say adds nothing.
+type Need struct {
+	// Models are the models that are not here (Item.Ready false), each once.
+	Models []string `json:"models"`
+	// DownloadBytes is about how many bytes Run downloads; 0 when the checkpoints are here and
+	// only their conversions are made.
+	DownloadBytes int64 `json:"download_bytes"`
+	// DiskBytes is about how many bytes the models keep on the disk once they are ready.
+	DiskBytes int64 `json:"disk_bytes"`
+	// FreeBytes is about how many bytes of the disk Run needs free at once: the downloads and
+	// what is made of them, until the downloads are let go.
+	FreeBytes int64 `json:"free_bytes"`
+}
+
+// Need is what Run takes for the models that are not here; its Models are empty when every
+// model is (Ready: Run downloads and converts nothing, it only compiles).
+func (p *Plan) Need() Need {
+	var n Need
+	for _, it := range p.models() {
+		if it.Ready {
+			continue
+		}
+		n.Models = append(n.Models, it.Model)
+		n.DownloadBytes += it.Download
+		n.DiskBytes += it.Disk
+	}
+	n.FreeBytes = n.DownloadBytes + n.DiskBytes
 	return n
 }
 
@@ -464,6 +525,10 @@ func (p *Plan) Run(ctx context.Context, fn func(Progress)) (err error) {
 		return p.runRemote(ctx, fn, log)
 	}
 	compile := !p.NoCompile && p.npu.Target != ""
+	// a machine that writes back to no source takes what the sources hold and converts nothing,
+	// nor downloads a checkpoint: what they lack is an error that names it (a builder, a source
+	// written back to, converts it and puts it there for the others: store.Builder)
+	pctx := prepareContext(ctx)
 	var todo []int
 	for i, it := range p.Items {
 		if !it.Ready || compile && !it.Compiled && !p.npu.CPU(it.model) {
@@ -500,9 +565,9 @@ func (p *Plan) Run(ctx context.Context, fn func(Progress)) (err error) {
 			}
 			report(StagePrepare, "")
 			dir := aieng.Must().ModelDir(it.model)
-			files, err := it.req.role.Prepare(airole.PrepareEnv{Ctx: aieng.Must().WithModel(ctx, it.model), Model: it.model, Base: p.store.base(it.model), Dir: dir, NPU: p.npu, Log: out})
+			files, err := it.req.role.Prepare(airole.PrepareEnv{Ctx: aieng.Must().WithModel(pctx, it.model), Model: it.model, Base: p.store.base(it.model), Dir: dir, NPU: p.npu, Log: out})
 			if err != nil {
-				return fmt.Errorf("ai: preparing %s (%s): %w", it.Use, it.Model, err)
+				return fmt.Errorf("ai: preparing %s (%s): %w", it.Use, it.Model, notInSources(err))
 			}
 			r = &record{Model: it.Model, Role: it.Role, Run: it.model.Run, Spec: spec(it.model), MemoryGB: it.MemoryGB, Files: files,
 				Prepared: time.Now().UTC().Truncate(time.Second), Revision: it.req.role.Revision}
@@ -520,12 +585,12 @@ func (p *Plan) Run(ctx context.Context, fn func(Progress)) (err error) {
 			log.fn = func(line string) { report(StageCompile, line) }
 			t0 := time.Now()
 			// the model in the context too: what a load converts (a size at its first picture) is made from its recipe
-			l, err := it.req.role.Load(aieng.Must().WithModel(ctx, it.model), r.Files, airole.LoadEnv{Model: it.Model, Def: it.model, NPU: p.npu, Cache: p.store.cacheDir(), Log: out, AllowOffNPU: p.AllowOffNPU})
+			l, err := it.req.role.Load(aieng.Must().WithModel(pctx, it.model), r.Files, airole.LoadEnv{Model: it.Model, Def: it.model, NPU: p.npu, Cache: p.store.cacheDir(), Log: out, AllowOffNPU: p.AllowOffNPU})
 			if err != nil {
 				return fmt.Errorf("ai: loading %s (%s) once: %w", it.Use, it.Model, err)
 			}
 			if w, ok := l.(Warmer); ok {
-				if err := w.Warm(ctx); err != nil {
+				if err := w.Warm(pctx); err != nil {
 					l.Close()
 					return fmt.Errorf("ai: compiling %s (%s): %w", it.Use, it.Model, err)
 				}

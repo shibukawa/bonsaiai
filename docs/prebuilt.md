@@ -139,7 +139,7 @@ SEL = [N:]MODEL[/TARGET]
 
 **どこから上げるか**: 読むときと同じ層の並び (`hwnpu-dev sources` の番号: 0 がこの機械のキャッシュ、1 から `HWNPU_MODEL_SOURCE`、`_1`、...) を前から順に見て、place の entry を最初に持つ層から取る。今の `store.FetchEntry` の chain of responsibility をそのまま使い、HF 用の別の置き場所は持たない。層を決めたいときは `N:` を付ける (`--source` のフラグは持たない)。今の環境では 1 番の NAS だけ。
 
-**対象の選び方**: `/TARGET` は `amd-xdna2`、`coreai` (汎用だけ)、`coreai-<チップ>`、`apple` (`coreai` と全部の `coreai-<チップ>`)。表 (`any`) はどの対象を選んでも付く (どちらの NPU も読むので)。`--target` のフラグは持たない。prebuilt は汎用の `coreai` がないと使えない (重みをそこから組み立てる) ので、`coreai-<チップ>` だけを選んで HF に汎用のものがなければエラーにする。
+**対象の選び方**: `/TARGET` は `amd-xdna2`、`coreai` (汎用だけ)、`coreai-<チップ>`、`apple` (`coreai` と全部の `coreai-<チップ>`)、`coreml` (CPU で動かす Core ML パッケージ。どの OS でも同じもの。版のあるモデルにだけ行がある: [cache-sharing-design.md](cache-sharing-design.md) 7.11 節)。表 (`any`) はどの対象を選んでも付く (どちらの NPU も読むので)。`--target` のフラグは持たない。prebuilt は汎用の `coreai` がないと使えない (重みをそこから組み立てる) ので、`coreai-<チップ>` だけを選んで HF に汎用のものがなければエラーにする。
 
 **名指さないとき**: 層の一覧と、候補を出す。行の頭の `N:MODEL/TARGET` を、そのまま `hwnpu-dev models hf push` に渡せる。
 
@@ -319,7 +319,7 @@ models:
 - **固定はリポジトリに付く**: コミットはそのリポジトリの中でしか意味がないので、リポジトリの名前の下に書く。別の名前空間に上げた人の固定 (4.6 節) は、別のリポジトリの行として並ぶ。混ざらない
 - **読む順**: モデルの `hub` に並んだリポジトリのうち、自分の対象の鍵のあるものを、後から読んだファイルのものから順に (利用者のファイル → 組み込み)。最初に当たったものを使う。自分のチームで変換したものを先に、なければ公式のもの、と重ねられる
 
-- **鍵は対象の名前**: `amd-xdna2`、`apple`、`coreai-<チップ>`。のちの `amd-xdna1` や `intel-npu4` も同じ形で足す。Mac は `coreai-<自分のチップ>` があればそれ、なければ `apple`。広い名前が既定で狭い名前が例外、という対象の決まり ([cache-sharing-design.md](cache-sharing-design.md) 3.1 節) と同じ
+- **鍵は対象の名前**: `amd-xdna2`、`apple`、`coreai-<チップ>`、`coreml` (CPU の Core ML パッケージ。どの機械でも同じ鍵を読む、2026-11-28)。のちの `amd-xdna1` や `intel-npu4` も同じ形で足す。Mac は `coreai-<自分のチップ>` があればそれ、なければ `apple`。広い名前が既定で狭い名前が例外、という対象の決まり ([cache-sharing-design.md](cache-sharing-design.md) 3.1 節) と同じ
 - **対象を別々に進められる**: Apple のチップの prebuilt を後から足したら `apple` だけを進める。AMD の機械が読むコミットは変わらないので、AMD の利用者は何も取り直さない (中身が同じなので取り直さないのは 1 本の固定でも同じだが、AMD の分を確かめ直す必要もなくなる)。チップを 1 つだけ試しに足すなら `coreai-<チップ>` に書く
 - **表 (`any`)**: その対象のコミットにあるものを読む。HF の履歴は 1 本なので、表を上げたあとのコミットにはどれも入っている。`hwnpu-dev models hf check` は、対象ごとのコミットにその対象と表の place が全部あることを見る
 - 利用者のファイルは名指したリポジトリの名指した鍵だけを変える (`targets` と同じ)。リポジトリを足すだけなら組み込みの固定は残る
@@ -351,7 +351,7 @@ hwnpu/flux-3-image-klein on Hugging Face asks you to agree to its terms before d
 - 既定は device flow (今の `signIn`: hwnpu の OAuth アプリ、`openid` と `gated-repos` だけ、ブラウザのない機械や SSH でも使える)。トークンは 15 分で、大きなダウンロードの途中で切れたら refresh token で黙って更新する (今のまま)
 - **`t` でトークンを貼る** (新): 画面に出さずに読む (`console` のエコーなし)。device flow が使えない環境 (組織の方針で OAuth アプリを許していない、など) のため。貼ったものもプロセスのメモリにだけ置き、書かない。残したい人には `hf auth login` を勧める (そのファイルは 1 番目に読む)
 - 貼ったトークンも 401 なら、もう 1 度だけ聞く。2 回目もだめならエラー
-- 端末がないとき (`hwnpu-chat serve`、スクリプト): 聞かずにエラー。同意のページ、`HF_TOKEN` か `hf auth login`、手元で変換するなら `HWNPU_MODEL_HUB=false` を並べて出す
+- 端末がないとき (`hwnpu-server`、スクリプト): 聞かずにエラー。同意のページ、`HF_TOKEN` か `hf auth login`、手元で変換するなら `HWNPU_MODEL_HUB=false` を並べて出す
 - アプリ (`modelstore`): `Options.Auth` にコールバック (device flow のコードを出す、トークンを聞く) を渡せるようにする。渡さなければ端末のないときと同じエラー
 
 **403 (アカウントがまだ同意していない)**: 今のとおり、ページを出して Enter を待ち、やり直す。
@@ -396,7 +396,7 @@ hwnpu/flux-3-image-klein on Hugging Face asks you to agree to its terms before d
 - カードは元のリポジトリとコミットを最初に示し、`base_model` で元のページの「量子化」に並べる (3 節)。性能や使い方の説明は元のカードに任せ、hwnpu で動かすことに関わること (対象、大きさ、確かめた機械) だけ書く
 - 元が取り下げたり、ライセンスを変えたりしたら合わせる (取り下げなら HF のリポジトリを非公開にし、`hub` を外したリリースを出す)
 
-公開して配るので、モデルごとに決める。**gated かどうかは元のリポジトリに合わせる**: 元が gated なら同じ条件で gated (承認は auto、同意の文と LICENSE へのリンクも元から写す)、元が gated でなければ gated にしない。元より厳しくしても法的な意味はなく、取る手間 (同意が 2 回、`hwnpu-chat serve` のように端末のないときはトークンが要る) が増えるだけ。
+公開して配るので、モデルごとに決める。**gated かどうかは元のリポジトリに合わせる**: 元が gated なら同じ条件で gated (承認は auto、同意の文と LICENSE へのリンクも元から写す)、元が gated でなければ gated にしない。元より厳しくしても法的な意味はなく、取る手間 (同意が 2 回、`hwnpu-server` のように端末のないときはトークンが要る) が増えるだけ。
 
 gated は「落とす前に同意させる」仕組みで、再配布してよいかの確認の代わりにはならない。確かめるのはライセンスごとに 1 回 (今は 4 つ): 量子化した派生物を再配布してよいか、LICENSE の写しや表示の義務、名前の付け方の決まり。結果はこの表に書き、カードの生成もこれを読む。
 

@@ -128,7 +128,7 @@ func fetch(ctx context.Context, repo, name string, log io.Writer) (string, error
 		return path, record(commit, want)
 	}
 	ss := shared.Sources()
-	if commit == "" && rev != "" && rev != "main" && shared.HuggingFace() {
+	if commit == "" && rev != "" && rev != "main" && shared.HuggingFaceAt(ctx) {
 		ss = nil // a branch or a tag whose commit is not known: what the sources hold may be another's
 	}
 	i, lk, err := shared.FetchOriginal(ctx, ss, base, commit, name, want, path, log)
@@ -150,7 +150,7 @@ func fetch(ctx context.Context, repo, name string, log io.Writer) (string, error
 	if !errors.Is(err, shared.ErrNotFound) && log != nil {
 		fmt.Fprintf(log, "%v\n", err)
 	}
-	if !shared.HuggingFace() {
+	if !shared.HuggingFaceAt(ctx) {
 		return "", fmt.Errorf("chat: %s of %s is in none of the sources (%s), and %s=false keeps hwnpu off Hugging Face: %w",
 			name, repo, sourceNames(ss), shared.HuggingFaceEnv, errNotFound)
 	}
@@ -247,7 +247,7 @@ func adopt(ctx context.Context, local shared.Source, repo, commit, name, want, p
 		}
 	}
 	c := commit
-	if sum == "" && shared.HuggingFace() {
+	if sum == "" && shared.HuggingFaceAt(ctx) {
 		from := repo
 		if commit != "" {
 			from = base + "@" + commit

@@ -11,9 +11,12 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
+	"text/tabwriter"
 
 	"github.com/shibukawa/hwnpu/ai"
+	"github.com/shibukawa/hwnpu/internal/cache"
 	"github.com/shibukawa/hwnpu/internal/console"
 )
 
@@ -28,11 +31,23 @@ type Options struct {
 	// acceptance is read from (nil: the standard input).
 	Log io.Writer
 	In  *os.File
+	// Prepare makes what is not here ready, as "models prepare" does: without it a model that
+	// is not ready is an error (NotPrepared), unless this machine is a builder (store.Builder),
+	// which prepares it as before.
+	Prepare bool
+	// Yes goes on without asking: without it, what the models that are not here take is shown
+	// and a terminal is asked whether to download them (Confirm).
+	Yes bool
+	// Before is called with the plan when a model is not here, before its licenses are asked
+	// and it is downloaded and converted, in place of Confirm: a command says there what that
+	// takes (the items' Download and Disk), or asks in its own way; its error ends Ensure.
+	Before func(*ai.Plan) error
 }
 
 // Ensure makes the app's models that are not here ready for a command that runs them next: it
-// downloads and converts what is missing and writes nothing when everything is here. It leaves
-// the compiling to the command's first load (ai.CompileOnLoad).
+// shows what they take and asks whether to go on (Confirm, or Before), then downloads and
+// converts what is missing; it writes nothing when everything is here. It leaves the compiling
+// to the command's first load (ai.CompileOnLoad).
 func Ensure(ctx context.Context, app *ai.App, o Options) error {
 	if o.Log == nil {
 		o.Log = os.Stderr
@@ -47,11 +62,114 @@ func Ensure(ctx context.Context, app *ai.App, o Options) error {
 	if p.Ready() {
 		return nil
 	}
+	if !p.Builder() && !o.Prepare {
+		// prepare, then run (ai/offline.go): a run downloads and converts nothing
+		return NotPrepared(app, p)
+	}
+	before := o.Before
+	if before == nil {
+		before = func(p *ai.Plan) error { return Confirm(p, o.Yes, o.In, o.Log) }
+	}
+	if err := before(p); err != nil {
+		return err
+	}
 	p.NoCompile, p.Log, p.Brief = true, o.Log, o.Quiet
 	if err := Licenses(p, o.AcceptLicenses, o.In, o.Log); err != nil {
 		return err
 	}
 	return p.Run(ctx, nil)
+}
+
+// NotPreparedError is a command's model that is not ready on a machine that is no builder: it is
+// prepared first (hwnpu models prepare, or the command's own models prepare), and runs without
+// the network after.
+type NotPreparedError struct {
+	App    string   // the command
+	Models []string // the models not ready
+}
+
+func (e *NotPreparedError) Error() string {
+	names := strings.Join(e.Models, " ")
+	return fmt.Sprintf("%s: %s %s not prepared on this machine: prepare %s first (hwnpu models prepare %s), then it runs without the network",
+		e.App, names, plural(len(e.Models), "is", "are"), plural(len(e.Models), "it", "them"), names)
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
+}
+
+// NotPrepared is the NotPreparedError of plan p's models that are not ready.
+func NotPrepared(app *ai.App, p *ai.Plan) error {
+	e := &NotPreparedError{App: app.Name}
+	for _, it := range p.Items {
+		if !it.Ready && !slices.Contains(e.Models, it.Model) {
+			e.Models = append(e.Models, it.Model)
+		}
+	}
+	return e
+}
+
+// ErrDeclined is Confirm's error when the user does not want the models downloaded.
+var ErrDeclined = errors.New("nothing was downloaded: declined")
+
+// Confirm shows what making the plan's models that are not here ready takes (Plan.Need): each
+// model's download and disk, what they come to, and the free disk that needs at once. Then it
+// asks whether to go on, when in is a terminal and yes is false: ErrDeclined unless the answer
+// is yes. Off a terminal (a script) it only shows them. It shows and asks nothing when every
+// model is here.
+func Confirm(p *ai.Plan, yes bool, in *os.File, out io.Writer) error {
+	n := p.Need()
+	if len(n.Models) == 0 {
+		return nil
+	}
+	fmt.Fprintln(out, "Not here yet:")
+	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	seen := map[string]bool{}
+	for _, it := range p.Items {
+		if it.Ready || seen[it.Model] {
+			continue
+		}
+		seen[it.Model] = true
+		fmt.Fprintf(tw, "  %s\t%s\t%s\n", it.Model, sizeOr(it.Download, "to download", "no download"), sizeOr(it.Disk, "on the disk", "disk not known"))
+	}
+	tw.Flush()
+	them := "them"
+	if len(n.Models) == 1 {
+		them = "it"
+	}
+	switch {
+	case n.DownloadBytes > 0 && n.DiskBytes > 0:
+		fmt.Fprintf(out, "About %s to download, %s kept on the disk; about %s of the disk free needed while %s made ready.\n",
+			cache.FormatSize(n.DownloadBytes), cache.FormatSize(n.DiskBytes), cache.FormatSize(n.FreeBytes), map[string]string{"it": "it is", "them": "they are"}[them])
+	case n.DownloadBytes > 0:
+		fmt.Fprintf(out, "About %s to download, and more of the disk free to make %s ready.\n", cache.FormatSize(n.DownloadBytes), them)
+	case n.DiskBytes > 0:
+		fmt.Fprintf(out, "Nothing to download; about %s of the disk free needed to make %s ready.\n", cache.FormatSize(n.FreeBytes), them)
+	}
+	if yes || !console.Terminal(in) {
+		return nil
+	}
+	what := "Download " + them + "?"
+	if n.DownloadBytes == 0 {
+		what = "Make " + them + " ready?"
+	}
+	fmt.Fprint(out, what+" [y/N] ")
+	line, _ := bufio.NewReader(in).ReadString('\n')
+	if a := strings.ToLower(strings.TrimSpace(line)); a != "y" && a != "yes" {
+		return ErrDeclined
+	}
+	return nil
+}
+
+// sizeOr is "about N what", or none when n is not known.
+func sizeOr(n int64, what, none string) string {
+	if n <= 0 {
+		return none
+	}
+	return "about " + cache.FormatSize(n) + " " + what
 }
 
 // Licenses shows the licenses of the models to download that ask to be accepted, and accepts
@@ -91,4 +209,52 @@ func Licenses(p *ai.Plan, accept bool, in *os.File, out io.Writer) error {
 	}
 	p.AcceptLicenses = true
 	return nil
+}
+
+// ResolveOptions configures how ResolveUse reports missing models or resolved family/use names.
+type ResolveOptions struct {
+	// ListCommand is the command shown in the final error when no model matches; if it contains
+	// "%s", the role's primary kind is formatted into it.
+	ListCommand string
+	// ErrOut receives the list header and models on NoModelError (nil defaults to os.Stderr).
+	ErrOut io.Writer
+	// List writes the available models of kind to w when no model matches.
+	List func(w io.Writer, kind string) error
+}
+
+// ResolveUse normalizes u against cat (ai.Normalize). On NoModelError it lists the available
+// models of u's primary kind and returns a formatted error mentioning o.ListCommand.
+func ResolveUse[T io.Closer](cat *ai.Catalog, u ai.Use[T], o ResolveOptions, onPicked func(resolved ai.Use[T]) error) (ai.Use[T], []ai.Definition, error) {
+	n, def, err := ai.Normalize(cat, u)
+	if e := (*ai.NoModelError)(nil); errors.As(err, &e) {
+		kind := u.Kinds()[0]
+		out := o.ErrOut
+		if out == nil {
+			out = os.Stderr
+		}
+		fmt.Fprintf(out, "no %s model %q; the %s models of the definitions:\n\n", kind, e.Name, kind)
+		if o.List != nil {
+			if lerr := o.List(out, kind); lerr != nil {
+				return u, nil, lerr
+			}
+		}
+		fmt.Fprintln(out)
+		hint := o.ListCommand
+		if strings.Contains(hint, "%s") {
+			hint = fmt.Sprintf(hint, kind)
+		}
+		return u, nil, fmt.Errorf("no %s model, family or use %q (%s shows them)", kind, e.Name, hint)
+	}
+	if err != nil {
+		return u, nil, err
+	}
+	if def != nil {
+		return n, []ai.Definition{*def}, nil
+	}
+	if onPicked != nil {
+		if err := onPicked(n); err != nil {
+			return u, nil, err
+		}
+	}
+	return n, nil, nil
 }

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/shibukawa/hwnpu/internal/chat"
+	"github.com/shibukawa/hwnpu/internal/llm"
 )
 
 // compileFlags say how package compiles Core AI's programs for coreai-ARCH (compile): ahead of
@@ -60,6 +61,18 @@ func coreAIPaths(paths map[string][]string) []string {
 			if (strings.HasSuffix(p, ".coreai") || strings.HasSuffix(p, ".aimodel")) && !seen[p] {
 				seen[p] = true
 				out = append(out, p)
+				continue
+			}
+			// a folder of programs (faces' and the other models converted from ONNX files name
+			// the model's directory): the whole exports of its recipe's version in it
+			if fi, err := os.Stat(p); err == nil && fi.IsDir() && !strings.HasSuffix(p, ".coreai") {
+				subs, _ := filepath.Glob(filepath.Join(p, "*.coreai"))
+				for _, e := range subs {
+					if !seen[e] && llm.ExportDone(e+".done") {
+						seen[e] = true
+						out = append(out, e)
+					}
+				}
 			}
 		}
 	}

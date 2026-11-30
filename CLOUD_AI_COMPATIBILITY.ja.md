@@ -36,10 +36,10 @@
 | 音声についての質問 | GPT の音声入力、Gemini | `hwnpu-chat -m audio` | LFM3-Audio / Omni、Gemma 4 E2B | ◎ | ○ | ◎ |
 | 翻訳 | Cloud Translation、Azure Translator、DeepL | `hwnpu-chat -m translate` | PLaMo 3 Translate 0.8B / 2B | ◎ | ○ | ◎ |
 | 文の埋め込み | OpenAI Embeddings、Vertex の text embeddings | `hwnpu-chat search`、`/v1/embeddings` | PLaMo-Embedding-1B | ◎ | ○ | — (書き出しがない) |
-| 書き起こし | Speech-to-Text、Transcribe、Azure Speech、OpenAI `/v1/audio/transcriptions` | `hwnpu-audio transcribe` (API の口はまだない) | Whisper large-v3-turbo | ◎ | — (Core ML のパッケージだけを書く) | — |
-| 読み上げ | Text-to-Speech、Polly、Azure TTS、OpenAI `/v1/audio/speech` | `hwnpu-audio tts` (API の口はまだない) | LFM3-Audio-2B | ◎ | — | — |
+| 書き起こし | Speech-to-Text、Transcribe、Azure Speech、OpenAI `/v1/audio/transcriptions` | `hwnpu-audio transcribe`、`hwnpu-server` (`/v1/audio/transcriptions`、`/v1/audio/translations`) | Whisper large-v3-turbo | ◎ | — (Core ML のパッケージだけを書く) | — |
+| 読み上げ | Text-to-Speech、Polly、Azure TTS、OpenAI `/v1/audio/speech` | `hwnpu-audio tts`、`hwnpu-server` (`/v1/audio/speech`) | LFM3-Audio-2B | ◎ | — | — |
 | 状態の判定 | (llama.cpp の System One API) | `hwnpu-chat systemone` | d1-2B、d1-Omni-2B | ◎ | — | — |
-| 画像生成 | OpenAI Images、Imagen | `hwnpu-image generate` (API の口はまだない) | Anima-Turbo | ◎ | ○ | ◎ |
+| 画像生成 | OpenAI Images、Imagen | `hwnpu-image generate`、`hwnpu-server` (`/v1/images/generations`、`/v1/images/edits`) | Anima-Turbo | ◎ | ○ | ◎ |
 | 深度、点群、法線 | (クラウドに定番の API はない) | `hwnpu-image depth` | Depth Anything 3、MoGe-2 | ○ (変換はする、測っていない) | — | ◎ |
 | 顔の検出 (枠と 5 点) | Cloud Vision の顔検出、Rekognition DetectFaces、Azure Face、Apple Vision | `hwnpu-image face-detect` | YuNet | ○ (測っていない) | — | CPU (NPU でも動くが、エネルギーが CPU の 16〜40 倍。docs/amd-npu-models.md 17) |
 | 人の姿勢 (17 点) | Apple Vision の体の姿勢、Video Intelligence の人物検出 | `hwnpu-image pose` | RTMO-s | ◎ | ○ | ◎ (初回に書き出す、docs/amd-npu-models.md 22) |
@@ -95,9 +95,8 @@ AMD の「CPU」の 5 つ (姿勢、検出、OCR、音高、音符) は、どれ
 
 ### 2.4 API の口
 
-`hwnpu-chat serve` の口は `/v1/models`、`/v1/chat/completions`、`/v1/embeddings` の 3 つです (`internal/chat/server.go`)。モデルはあるのに、口がない機能があります。
+`hwnpu-server` ([SERVER.ja.md](SERVER.ja.md)) の口は `/v1/models`、`/v1/chat/completions`、`/v1/responses`、`/v1/completions`、`/v1/embeddings`、`/v1/audio/transcriptions`、`/v1/audio/translations`、`/v1/audio/speech`、`/v1/images/generations`、`/v1/images/edits` です (`ai/server/openai`)。音声は WAV (と出力の PCM) だけです (mp3 や opus の符号器・復号器はない)。モデルはあるのに、口がない機能があります。
 
-- `/v1/audio/transcriptions` (Whisper)、`/v1/audio/speech` (LFM3-Audio)、`/v1/images/generations` (FLUX.2 klein、Anima)
 - 画像の解析の口 (Cloud Vision の `images:annotate` のように、1 回で検出、OCR、顔、姿勢、ラベルを返す)
 - `/v1/rerank` (2.3 のリランクを入れた後)
 

@@ -55,26 +55,19 @@ type NPUSpec struct {
 // EditsOn are the edits of the aspect ratios on generation gen: its own where it has them, the
 // default's otherwise ("" or an unknown generation: the default).
 func (s NPUSpec) EditsOn(gen string) map[string][]string {
-	out := make(map[string][]string, len(s.Edits))
-	for k, v := range s.Edits {
-		out[k] = v
-	}
-	for k, v := range s.EditsByGen[gen] {
-		out[k] = v
-	}
-	return out
+	return mergeByGen(s.Edits, s.EditsByGen, gen)
 }
 
 // SizesOn are the picture sizes of the aspect ratios on generation gen: its override where it has
 // one, the default otherwise ("" or an unknown generation: the default).
 func (s NPUSpec) SizesOn(gen string) map[string][2]int {
-	out := make(map[string][2]int, len(s.Sizes))
-	for k, v := range s.Sizes {
-		out[k] = v
-	}
-	for k, v := range s.ByGen[gen] {
-		out[k] = v
-	}
+	return mergeByGen(s.Sizes, s.ByGen, gen)
+}
+
+func mergeByGen[K comparable, V any](base map[K]V, byGen map[string]map[K]V, gen string) map[K]V {
+	out := make(map[K]V, len(base))
+	maps.Copy(out, base)
+	maps.Copy(out, byGen[gen])
 	return out
 }
 
@@ -120,8 +113,10 @@ type Model struct {
 	// the tag for the machine's memory: the one of the largest Machine that the machine has.
 	Family, Tag string
 	// Machine is the least memory of a machine, in GB, that the model is recommended for when its
-	// family is named without a tag (MODEL.md's columns: 8, 16, 24, 32, 48, 64).
-	Machine int
+	// family is named without a tag (MODEL.md's columns: 8, 16, 24, 32, 48, 64): the largest of
+	// MachineBy, which has it by the NPU's vendor where they differ (MachineFor).
+	Machine   int
+	MachineBy PerVendor
 	// Memory is what the model takes running, in GB: its NPU buffers and the process after a short
 	// conversation (MODEL.md, "at start"), for a vendor MemoryBy does not name. MemoryBy has it by
 	// the NPU's vendor (MemoryFor).
@@ -257,6 +252,17 @@ func (p PerVendor) Over(q PerVendor) PerVendor {
 	r := maps.Clone(p)
 	maps.Copy(r, q)
 	return r
+}
+
+// MachineFor is the least memory of a machine whose NPU is vendor's, in GB, that m is
+// recommended for (Machine where MachineBy does not differ by vendor): LFM2-8B-A1B is for 16 GB
+// on Apple's (its experts in the process's memory), for 8 GB on AMD's (16 of each layer's 32
+// experts on the NPU).
+func (m Model) MachineFor(vendor string) int {
+	if m.MachineBy == nil {
+		return m.Machine
+	}
+	return int(m.MachineBy.For(vendor))
 }
 
 // MemoryFor is what m takes running on a machine whose NPU is vendor's, in GB (0: unknown).

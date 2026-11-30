@@ -76,6 +76,10 @@
 | `_OUT` | テストが作ったものを書く場所 |
 | それ以外 | テストのパラメータ (`_FORMAT`、`_QUANT`、`_LAYERS`、`_PROMPT` など) |
 
+- **シェルの取得元は使わない**: テストのバイナリは、起動時の `HWNPU_MODEL_SOURCE` の変数を取り除き (`internal/store` の
+  init)、`.env` も読まない。テストは自分で取得元を設定しない限り開発者の NAS を読まず、書き戻しもしない。NAS の有無で結果は
+  変わらない。本物の取得元を読むテストは **`HWNPU_TEST_SOURCE`** (取得元の URL) を `store.TestSource` で取り、設定がなければ
+  スキップする
 - **`HWNPU_TEST_NPU`** (設定で入) は NPU を使うテストを走らせる。入力の変数だけではもう走らない。Neural Engine のロックを
   待ち、変換もするので、これなしの `go test ./...` は NPU に触れない
 - **`-short`** は CPU で遅いだけのテストを飛ばす (`TestPagedCheckpoint`)

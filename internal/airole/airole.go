@@ -207,6 +207,18 @@ func Lookup(name string) *Role {
 	return nil
 }
 
+// Every are the roles registered that run m (Accepts), in the order they were registered: what
+// a model is prepared for when it is named alone (ai.ModelsApp, hwnpu models prepare).
+func Every(m catalog.Model) []*Role {
+	var out []*Role
+	for _, r := range registered {
+		if r.Accepts(m) == nil {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
 // For is the first role registered that runs m; nil when none does (or its package is not
 // imported).
 func For(m catalog.Model) *Role {
@@ -227,6 +239,9 @@ func ForTarget(target string) (NPU, error) {
 		return NPU{Vendor: "amd", Target: cache.AMDTarget}, nil
 	case cache.CoreAITarget:
 		return NPU{Vendor: "apple", Target: cache.CoreAITarget, Device: coreAI, Format: coreAI}, nil
+	case cache.CoreMLTarget:
+		// the Core ML packages hwnpu's own executor runs on the CPU, of no NPU
+		return NPU{Target: cache.CoreMLTarget, Format: "coreml"}, nil
 	}
-	return NPU{}, fmt.Errorf("ai: no target %q to prepare models for (%s, %s)", target, cache.AMDTarget, cache.CoreAITarget)
+	return NPU{}, fmt.Errorf("ai: no target %q to prepare models for (%s, %s, %s)", target, cache.AMDTarget, cache.CoreAITarget, cache.CoreMLTarget)
 }

@@ -97,6 +97,7 @@
   hwnpu-dev prebuild -mark failedToSpecialize -arch h15g -programs 'dit_single_*' -function s1024x1024 EXPORT_DIR
   hwnpu-dev prebuild -mark ok -arch h15g EXPORT_DIR
   ```
+  `-put` を付けると、印を付けた束をそのまま取得元に置く (`-model NAME` で、`entry.json` のない書き出しのモデルを言う)。取得元は記録の変わった束 (`revision`) を置き換える。**レシピに `do: device` を足すだけでは取得元の束は直らない**: 全部の部品が端末に任された書き出しは置き直されず、一部だけのときも、取得元は持つ部品の多い前の束を残す (`PutEntry`)。端末で結果が悪かった prebuilt は、決まりを足す前に `-mark 失敗の名前 -put` で印を取得元に置く (2026-11-28、M2 の RTMDet や DA3 で)。決まりを足して作り直したあとで印を置くには、決まりを外して `--force --packed` で作り直し、`-mark -put` してから決まりを戻す
 - **動かしたときに自動で** (設定なし): `hwnpu-image` などで、パックした prebuilt (`NAME.coreai.prebuilt/ARCH` の中のもの) について、その束の `build.json` に書く (`coreai.DeviceMark`、`markPrebuilt`)
   - `ok`: Core AI が開け、**最初の呼び出しが返った**とき。開けただけでは書かない (2026-11-27 から)。開けて仕上がっても動かないプログラムがある: Qwen3.5-0.8B の h13g の prebuilt は M1 で仕上がるが、最初の呼び出しが Neural Engine の上で終わらず、100 秒で打ち切られた ([known-issues](known-issues.md) 16節)。それまでの `ok` は「仕上がった」の意味でしかない
   - `failedToSpecialize`: `the prebuilt program failed` のメッセージに `failedToSpecialize` があるとき (開けなかった)
@@ -110,6 +111,20 @@
 - チップが違う機械では確かめられないので、印のない部品は `unchecked` と同じに扱う (流用してよい)
 
 まだないもの: 作ったあとにそのチップの開発機で全関数を1回ずつ仕上げてみる「確かめ」の段。`.aimodelc` を `AIModel(contentsOf:)` で読む小さなローダーと、`dataflow.graph_v1` を1関数だけ残すやり方で作れる。入れれば `-mark` を自動で打つことになる。
+
+### 5.1 ほかのチップの prebuilt を、そのチップの Mac で確かめてから使わせる (2026-11-29)
+
+`coreai-build` はどのチップ向けにも 1 台の Mac で作れるが、正しく動くかはそのチップでしか分からない (M2 では RTMDet、PP-OCR、DA3 の ViT、MoGe の dense、magenta の temporal の h14g が、仕上がるのに違う答えを出した)。取得元に置いた束はそのチップの Mac が皆使うので、確かめる前に使われないようにする:
+
+1. 作る Mac で `hwnpu-dev models package --packed EXPORT/coreai-ARCH` (取得元に置かない)
+2. `hwnpu-dev prebuild -mark pending -arch ARCH -put -model MODEL EXPORT...` で、印 `pending` を付けて置く。`ok` と `unchecked` のほかの印は落ちた印なので、どの Mac もその部品を使わず端末でコンパイルする
+3. そのチップの Mac で `go run ./tools/coreai/prebuiltcheck` (画像生成とチャットのほかのモデル: 画像と音と音楽)。モデルごとに、名前と署名の識別子を新しくした hwnpud で端末のコンパイルと prebuilt から 1 回ずつ同じ入力で動かし、出力 (標準出力は行ごとに JSON か区切った欄として、構造と文字列は同じ、数は大きい方の 2 % か 0.01 まで。深度と音は cosine 0.999、マスクは IoU 0.98、ほかの絵は PSNR 40 dB。prebuilt と端末のコンパイルは fp16 の丸めが違うことがあり、M1 の EfficientSAM で標準出力がわずかに違った) と読み込みの時間を比べる。束は取得元から取ってこの Mac でだけ `ok` にして動かす
+端末のコンパイルが落ちたモデル (M1 の DA3-SMALL: 504 × 504 の ViT の 1 演算が GPU に置かれる) は `deviceFails` で、prebuilt からも動かして結果を言うが、印は書かない
+4. `-put` で結果を取得元に書く: `ok`、出力が違えば `wrongResults`、2 倍より遅ければ `slowerThanDevice` (モデル全体に)。結果は作業フォルダの `report.md`
+
+部品ごとの切り分け (M2 の DA3 の ViT だけ、MoGe の dense だけ) はしない: 落ちたモデルは全部の部品に印が付く。あとで切り分けて、レシピの決まりに直す
+
+2026-11-29、画像と音と音楽のモデルの h13g と h15g は M2 で作り、`pending` を付けずにそのまま取得元に置いた (利用者の決定: すぐ各チップの Mac で `prebuiltcheck -put` をかけ、落ちたものに印を付ける)。作るときに `coreai-build` が通らなかったものと、tasks がカーネルの外を読むもの (`llirtasks -check`) は、レシピの決まりで端末に任せた: RTMO-s、basic-pitch、magenta の decoder (3 チップとも)、magenta の encoder (h13g)、DA3 と MoGe の ViT、SigLIP2 の vision (h13g)、PP-OCR の 8 行 × 320 列の認識器 (h13g)
 
 ## 6. 決めたこと (2026-11-26)
 
@@ -152,3 +167,9 @@ M3 (h15g) の FLUX.2 klein v6 の DiT 13本は、全部を作り直して 1時�
 - 実際に写す: 写したもの、記録 (`reused`、`from`、端末の結果を引き継ぐ、`LeftToDevice` の項目)、その場所にあった古いものの待避と `ARCH.prev/build.json`、もう一度作るとその場所のものを使う
 - 写像が別のバイト列に合わなければ使わない (`checkPacked`)
 - `-mark`: パターン、`legacy` の項目、別の関数の `ok` では消えない、関数なしの `ok` で消える
+
+### 5.2 M1 での結果 (2026-11-29、`prebuiltcheck -put`)
+
+- 出力が違った: RTMDet tiny/s/m (M2 と同じ。レシピで h13g も端末に)、EfficientSAM Ti/S (標準出力のわずかな違い: 数の許容を入れた比較でかけ直す)
+- magenta の `temporal`: M2 と同じく prebuilt が読み込めず、同じプロセスでの端末のコンパイルが GPU に置かれた (レシピで h13g も端末に)
+- DA3-SMALL: 端末のコンパイルで 504 × 504 の ViT の 1 演算が GPU に置かれ、NPU だけの確かめで落ちる。h13g の ViT の prebuilt は tasks がカーネルの外を読む (`llirtasks -check`) ので作らない。M1 では今 DA3-SMALL が動かない (未調査)

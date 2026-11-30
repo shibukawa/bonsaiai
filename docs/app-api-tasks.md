@@ -37,7 +37,7 @@
 | **D3** | 読み上げを実時間より速くする (今は lut8 で実時間の約 0.5 倍) | Mac | — | 中 | 未着手 |
 | C1 | `internal/ws`: WebSocket (RFC 6455) の最小限の実装 | どこでも | — | 小 | 未着手 |
 | C2 | `ai/server`: 共通の部分 (互換の口をまとめる Handler、トークン、許すディレクトリ) と独自のストリーム | どこでも | B2、C1 | 中 | 未着手 (互換のパッケージは単独の `http.Handler` として先にできた: `ai/server/openai`、`ai/server/systemone`) |
-| C3 | `ai/server/openai`: 今の 3 つを移し、音声の 3 つを足す | どこでも | C2 | 中 | 一部 (3 つを `text.Chatter` と `text.Embedder` の上に移し、`response_format` を足した。`hwnpu-chat serve` が使う。音声の 3 つと `Mount` は残り) |
+| C3 | `ai/server/openai`: 今の 3 つを移し、音声の 3 つを足す | どこでも | C2 | 中 | ほぼ済み (3 つを `text.Chatter` と `text.Embedder` の上に移し、`response_format`、`/v1/responses`、`/v1/completions`、モデルの一覧 (使われたら読み込み、使われなくなったら手放す)、音声の 3 つ (`/v1/audio/transcriptions`、`/v1/audio/translations`、`/v1/audio/speech`。WAV と PCM のみ)、画像の 2 つ (`/v1/images/generations`、`/v1/images/edits`) を足した。`hwnpu-server` が出す。`Mount` は残り) |
 | C4 | `ai/server/googlecloud`: Speech-to-Text、Text-to-Speech、Translation v2、Vision の REST | どこでも | C2 | 中 | 未着手 |
 | **D1** | `samples/interpreter`: 同時通訳のサンプル | Mac | C2 | 中 | 一部 (マイク (hwcamera) か録音を読んで、訳した音声を書く形は済み、aix1 と Mac で確認。訳した音声のスピーカーでの再生 (oto) と速さの調整 (`--speed`) も済み。ブラウザのマイクと WebSocket は残り) |
 | D2 | 測定: 日本語の読み上げ、3 つのモデルの同居、1 発話の遅れ | Mac (M3、M1) | B2 | 小 | 未着手 |
@@ -220,7 +220,7 @@ I1 (決まった形で答える生成) は単独で進められる。I2 は C2 �
 
 ### C3. `ai/server/openai`
 
-- 今の `internal/chat/server.go` の 3 つ (`/v1/models`、`/v1/chat/completions`、`/v1/embeddings`) を移し、`hwnpu-chat serve` はこれを使う
+- 今の `internal/chat/server.go` の 3 つ (`/v1/models`、`/v1/chat/completions`、`/v1/embeddings`) を移し、`hwnpu-server` はこれを使う
 - 足すもの: `POST /v1/audio/transcriptions` (`response_format` の json、text、verbose_json、srt、vtt)、`/v1/audio/translations`、`/v1/audio/speech` (`response_format` の wav と pcm。mp3 などは符号器が要るので断る)
 - モデルの名前: `whisper-1` → `transcribe`、`tts-1` と `gpt-4o-mini-tts` → `speech`。それ以外は models.yaml の名前か用途
 - 合格の条件: OpenAI の公式の SDK (Python か JS) で `base_url` だけを変えて、文字起こしと読み上げが呼べる

@@ -4,12 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
-	"net/http"
 	"os"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/shibukawa/hwnpu/ai"
 	"github.com/shibukawa/hwnpu/ai/server/openai"
@@ -32,7 +29,7 @@ type serverFlags struct {
 }
 
 // server loads the models of --model into the OpenAI API's server (ai/server/openai), on the
-// Runtime returned, which the caller closes.
+// Runtime returned, which the caller closes (opencode; hwnpu-server serves the API on its own).
 func (f *serverFlags) server(ctx context.Context) (*openai.Server, *ai.Runtime, error) {
 	st, cat, err := f.loadFlags.prepare(ctx)
 	if err != nil {
@@ -94,62 +91,6 @@ func (f *serverFlags) server(ctx context.Context) (*openai.Server, *ai.Runtime, 
 	sm := f.sampling()
 	s.Sampling = &sm
 	return s, rt, nil
-}
-
-// ServeCmd is "hwnpu-chat serve": the OpenAI compatible API, chat completions for the chat models
-// and embeddings for the embedding models.
-type ServeCmd struct {
-	Listen string `default:"127.0.0.1:8080" placeholder:"ADDR" help:"The address to serve at."`
-	serverFlags
-}
-
-// Run loads the models and serves until Ctrl-C.
-func (c *ServeCmd) Run(ctx context.Context, stop context.CancelFunc) error {
-	s, rt, err := c.server(ctx)
-	if err != nil {
-		return err
-	}
-	defer rt.Close()
-	// The requests' contexts end with base: on Ctrl-C, active generations finish their current
-	// step and Shutdown waits for all handlers to return before defer rt.Close() releases models.
-	base, cancelReqs := context.WithCancel(context.Background())
-	defer cancelReqs()
-	srv := &http.Server{
-		Addr:        c.Listen,
-		Handler:     s.Handler(),
-		BaseContext: func(net.Listener) context.Context { return base },
-	}
-	listenDone := make(chan struct{})
-	shutdownDone := make(chan struct{})
-	go func() {
-		defer close(shutdownDone)
-		select {
-		case <-ctx.Done():
-			stop() // Ctrl-C is how serving ends: wait for active calls before closing models (console.Interrupt)
-			cancelReqs()
-			sctx, scancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer scancel()
-			if err := srv.Shutdown(sctx); err != nil {
-				srv.Close()
-			}
-		case <-listenDone:
-		}
-	}()
-	var what []string
-	for _, e := range s.Chats {
-		what = append(what, fmt.Sprintf("%s (chat, context %d tokens)", e.Name(), e.Context()))
-	}
-	for _, e := range s.Embedders {
-		what = append(what, fmt.Sprintf("%s (embeddings, up to %d tokens)", e.Name(), e.MaxTokens()))
-	}
-	fmt.Fprintf(os.Stderr, "serving %s at http://%s/v1\n", strings.Join(what, " and "), c.Listen)
-	err = srv.ListenAndServe()
-	close(listenDone)
-	<-shutdownDone
-	if !errors.Is(err, http.ErrServerClosed) {
-		return err
-	}
-	return nil
 }
 
 // OpenCodeCmd is "hwnpu-chat opencode": the server on a free port from 30000 (or --listen), an
@@ -227,30 +168,39 @@ func search(e *text.Embedder) error {
 		v    []float32
 	}
 	var docs []doc
-	console.Notef("%s: %d dimensions, up to %d tokens a text. Each input is a document to search; ?TEXT searches them, /list shows them, /reset clears them, /exit (or Ctrl-D) quits\n",
+	console.Notef("%s: %d dimensions, up to %d tokens a text. Each input is a document to search; ?TEXT searches them, /list shows them, /reset clears them, /exit (or Ctrl-D) quits, /help lists the commands\n",
 		e.Name(), e.Dim(), e.MaxTokens())
 	ed := console.NewEditor("search")
+	cs := commands{
+		{names: []string{"list"}, about: "show the documents", run: func(string) bool {
+			for i, d := range docs {
+				fmt.Printf("%3d  %s\n", i+1, oneLine(d.text))
+			}
+			return false
+		}},
+		{names: []string{"reset", "clear", "new"}, about: "clear the documents", run: func(string) bool {
+			docs = docs[:0]
+			console.Notef("[documents cleared]\n")
+			return false
+		}},
+		quitCommand(),
+	}
 	for {
 		line, ok := read(ed)
 		if !ok {
 			return nil
 		}
-		query := false
-		switch {
-		case line == "":
+		if line == "" {
 			continue
-		case line == "/exit" || line == "/quit":
-			return nil
-		case line == "/reset":
-			docs = docs[:0]
-			console.Notef("[documents cleared]\n")
-			continue
-		case line == "/list":
-			for i, d := range docs {
-				fmt.Printf("%3d  %s\n", i+1, oneLine(d.text))
+		}
+		if handled, quit := cs.do(line); handled {
+			if quit {
+				return nil
 			}
 			continue
-		case strings.HasPrefix(line, "?") || strings.HasPrefix(line, "？"):
+		}
+		query := false
+		if strings.HasPrefix(line, "?") || strings.HasPrefix(line, "？") {
 			query = true
 			line = strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(line, "?"), "？"))
 		}

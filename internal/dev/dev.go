@@ -41,6 +41,7 @@ var Keys = map[string]string{
 	"coreml.trace":   "traces Core ML's graph calls",
 	// decoding
 	"mtp.drafts":        "N: the multi-token prediction's drafts a step",
+	"mtp.draftscan":     "0: Core AI's qwen35-mtp scores a part of the vocabulary on the Neural Engine (dv2) in place of its hidden state scored on the CPU over all of it (DraftScan)",
 	"store.kvq":         "4, 5 or 6: the prompt store keeps its rows in that many bits a value (not exact; 0, the default, as they are)",
 	"iron.drafts":       "0 runs IRON's chat models without drafts",
 	"iron.lookup.cost":  "R: what a check of the prompt lookup's drafts costs on IRON, in decode steps (1.8): a check is made when the tokens it is expected to bring are more",
@@ -57,8 +58,11 @@ var Keys = map[string]string{
 	"moe.prefetch": "N of the next layer's guessed experts brought in (0: none)",
 	"moe.usage":    "PATH: writes the experts a run used (tools/moeusage)",
 	"moe.trace":    "PATH: writes the experts each token ran (tools/moeusage/place.py)",
-	"moe.prefault": "wait: a host's experts wired with every page in before the first run (for measuring)",
-	"mxfp4.bench":  "LAYERS: the layers TestTokenTime times; cache or wake: runs that benchmark (internal/mxfp4's tests)",
+	"moe.prefault":         "wait: a host's experts wired with every page in before the first run (for measuring)",
+	"moe.prefill":          "0 or cpu: keeps a host's multi-row prefill experts on the CPU instead of offloading hot ones to the Neural Engine",
+	"moe.prefill-min-rows": "N: minimum rows an expert takes in a prefill batch to run on the Neural Engine (24)",
+	"moe.min-ratio":        "R: skips trailing routed experts whose weight is below R times the top expert's",
+	"mxfp4.bench":          "LAYERS: the layers TestTokenTime times; cache or wake: runs that benchmark (internal/mxfp4's tests)",
 }
 
 var warned sync.Map

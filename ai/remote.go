@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -103,6 +102,8 @@ type PlanSpec struct {
 	Target   string
 	Machine  int
 	Licenses []License
+	// Builder is whether hwnpud converts what the sources lack (store.Builder: its sources)
+	Builder bool `json:",omitempty"`
 }
 
 // RunSpec is how hwnpud runs a Plan (its fields of the same names); Live says that the client's
@@ -131,9 +132,9 @@ func init() {
 	airpc.RegisterError("ai.ErrNotPrepared", ErrNotPrepared)
 	airpc.RegisterError("ai.ErrBundleTarget", ErrBundleTarget)
 	airpc.RegisterError("modelstore.ErrNoRoom", modelstore.ErrNoRoom)
-	airpc.RegisterErrorType("ai.LicenseError", (*LicenseError)(nil))
-	airpc.RegisterErrorType("catalog.PolicyError", (*catalog.PolicyError)(nil))
-	airpc.RegisterErrorType("ai.NoModelError", (*NoModelError)(nil))
+	airpc.RegisterErrorType[*LicenseError]("ai.LicenseError")
+	airpc.RegisterErrorType[*catalog.PolicyError]("catalog.PolicyError")
+	airpc.RegisterErrorType[*NoModelError]("ai.NoModelError")
 }
 
 // Spec is the app as it is sent to hwnpud. It is for hwnpud's sessions.
@@ -254,7 +255,7 @@ func hostSession(ctx context.Context, c *daemon.Client) (*airpc.Session, *airpc.
 	if err != nil {
 		return nil, nil, fmt.Errorf("ai: %w", err)
 	}
-	return s, s.Object(0).Bind(reflect.TypeFor[Host]()), nil
+	return s, airpc.Root[Host](s), nil
 }
 
 // planRemote is Plan made by hwnpud.
@@ -272,7 +273,7 @@ func (a *App) planRemote(ctx context.Context, c *daemon.Client) (*Plan, error) {
 		return nil, err
 	}
 	p := &Plan{Items: ps.Items, store: a.Store, npu: airole.NPU{Target: ps.Target}, machine: ps.Machine, turns: a.turns,
-		remote: a, client: c, licenses: ps.Licenses}
+		remote: a, client: c, licenses: ps.Licenses, builder: ps.Builder}
 	reqs := a.requirements()
 	for i := range p.Items {
 		it := &p.Items[i]
@@ -336,12 +337,12 @@ func (a *App) openRemote(ctx context.Context, c *daemon.Client, opts []Option) (
 		o.Live = console.Live(w)
 	}
 	// the log and the loading's are kept: hwnpud's models write their logs after their loads too
-	out, err := host.CallKeep(ctx, "Open", spec, o, logFn, rt.o.loading)
+	target, err := airpc.CallKeep1[string](host, ctx, "Open", spec, o, logFn, rt.o.loading)
 	if err != nil {
 		s.Close()
 		return nil, err
 	}
-	rt.npu.Target, _ = out[0].Interface().(string)
+	rt.npu.Target = target
 	rt.remote = &remoteRuntime{s: s, host: host}
 	return rt, nil
 }

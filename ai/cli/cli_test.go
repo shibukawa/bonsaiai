@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -70,9 +71,25 @@ func TestCommands(t *testing.T) {
 		!strings.Contains(s, "hwnpu counts on about 3 GB for models on a machine of 8 GB") {
 		t.Errorf("the list before anything:\n%s", s)
 	}
+	// an app's own question that says no: nothing is downloaded, and it saw the sizes
+	var need ai.Need
+	no := func(p *ai.Plan) error { need = p.Need(); return ErrDeclined }
+	if err := Download(ctx, app, PrepareOptions{Confirm: no, Out: io.Discard, Log: io.Discard}); !errors.Is(err, ErrDeclined) {
+		t.Fatalf("download declined: %v", err)
+	}
+	if len(need.Models) != 1 || need.Models[0] != "whisper-large-v3-turbo" || need.DownloadBytes <= 0 || need.FreeBytes != need.DownloadBytes+need.DiskBytes {
+		t.Errorf("the need asked about: %+v", need)
+	}
+	if p, err := app.Plan(ctx); err != nil || p.Ready() {
+		t.Fatalf("after a declined download: %v, ready %v", err, p != nil && p.Ready())
+	}
 	var out, log bytes.Buffer
 	if err := Download(ctx, app, PrepareOptions{Quiet: true, Out: &out, Log: &log}); err != nil {
 		t.Fatalf("download: %v", err)
+	}
+	// off a terminal the sizes are shown, not asked about
+	if !strings.Contains(log.String(), "Not here yet:\n  whisper-large-v3-turbo  about 1.6 GB to download") || strings.Contains(log.String(), "[y/N]") {
+		t.Errorf("the sizes before the download:\n%s", log.String())
 	}
 	if !strings.Contains(log.String(), "[1/1] transcribe (whisper-large-v3-turbo): downloading and converting") || !strings.Contains(out.String(), "ready, not compiled") {
 		t.Errorf("download wrote:\n%s\n%s", log.String(), out.String())

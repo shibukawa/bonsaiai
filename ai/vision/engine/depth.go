@@ -55,10 +55,15 @@ func prepareDepth(e airole.PrepareEnv) (f airole.Files, err error) {
 	default:
 		dir, err = depth.Prepare(e.Ctx, depth.Setup{Dir: chat.ModelsDir(), Repo: m.Repo, Name: e.Base.Name, Backend: e.NPU.Format, Log: e.Log})
 	}
-	if err == nil && m.Family != "moge" && !e.NPU.AMD() {
+	if err == nil && !e.NPU.AMD() {
 		// every aspect's programs now, not at the first picture of each: after "models
-		// prepare" a run needs no network nor conversion (Warm compiles them)
-		err = depth.ConvertSizes(e.Ctx, dir, e.Log)
+		// prepare" a run needs no network nor conversion (Warm compiles them); MoGe-2's too,
+		// whose run of a prepared model would else find its sizes in no source it may reach
+		if m.Family == "moge" {
+			err = moge.PrepareSizes(e.Ctx, dir, logf(e.Log))
+		} else {
+			err = depth.ConvertSizes(e.Ctx, dir, e.Log)
+		}
 	}
 	if err != nil {
 		return f, err

@@ -50,13 +50,13 @@ func TestFetch(t *testing.T) {
 		t.Errorf("404: %v", err)
 	}
 	c := Config{FetchChars: 60}
-	if got := c.fetch(context.Background(), map[string]any{"url": "wiki/x"}); !strings.HasPrefix(got, "url must begin") {
+	if got := c.fetch(context.Background(), map[string]any{"url": "wiki/x"}).Text; !strings.HasPrefix(got, "url must begin") {
 		t.Errorf("a relative url: %q", got)
 	}
-	if got := c.fetch(context.Background(), map[string]any{"url": srv.URL + "/none"}); !strings.HasPrefix(got, "The page could not be read: ") {
+	if got := c.fetch(context.Background(), map[string]any{"url": srv.URL + "/none"}).Text; !strings.HasPrefix(got, "The page could not be read: ") {
 		t.Errorf("a missing page: %q", got)
 	}
-	if got := c.fetch(context.Background(), map[string]any{"url": srv.URL + "/page"}); !strings.HasPrefix(got, "信濃川\n") {
+	if got := c.fetch(context.Background(), map[string]any{"url": srv.URL + "/page"}).Text; !strings.HasPrefix(got, "信濃川\n") {
 		t.Errorf("the tool: %q", got)
 	}
 	// with search and fetch only, the prompt is the assistant's

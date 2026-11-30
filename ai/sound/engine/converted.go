@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"strconv"
+	"strings"
 
 	"github.com/shibukawa/hwnpu"
 	"github.com/shibukawa/hwnpu/internal/airole"
@@ -38,8 +39,12 @@ func convertedPrepare(e airole.PrepareEnv, prepare func(backend string) (model, 
 	f.Set("onnx", model)
 	f.Set("program-"+llm.BackendCoreML, program)
 	if format, err := programFormat(e.NPU); err == nil && format != llm.BackendCoreML {
-		if _, program, err = prepare(format); err != nil {
+		model, program, err = prepare(format)
+		if err != nil {
 			return f, err
+		}
+		if model != "" {
+			f.Set("onnx", model)
 		}
 		f.Set("program-"+format, program)
 	}
@@ -83,7 +88,9 @@ func convertedRoute(m chat.Model, name string, n airole.NPU) (route, error) {
 		}
 		return route{device: "cpu", runtime: "hwnpu", threads: threads}, nil
 	}
-	device, why, err := chat.ConvertedDevice(m, n.Vendor, m.Device[n.Vendor])
+	// the app's device (for every NPU) as a command's --device; models.yaml's, of a vendor, after
+	// HWNPU_DEVICE, and said as models.yaml's
+	device, why, err := chat.ConvertedDevice(m, n.Vendor, chat.DefinedDevice(m))
 	if err != nil {
 		return route{device: "npu", runtime: "npu", line: fmt.Sprintf("%v; the NPU", err)}, nil
 	}
@@ -99,14 +106,21 @@ func convertedRoute(m chat.Model, name string, n airole.NPU) (route, error) {
 
 // convertedOpen loads a converted model on its route: open with the ONNX file on ONNX Runtime,
 // else with the program of the CPU interpreter (dev nil) or of the NPU (dev open).
-type convertedOpener struct {
-	cpu func(model string, threads int) (io.Closer, error)
-	npu func(ctx context.Context, dev *hwnpu.Device, model, program string) (io.Closer, error)
+type convertedOpener[T io.Closer] struct {
+	cpu func(model string, threads int) (T, error)
+	npu func(ctx context.Context, dev *hwnpu.Device, model, program string) (T, error)
 }
 
 // convertedLoad loads the model of the files f on r: the loaded model, and the device it holds
 // (nil on the CPU), which the caller closes after it.
-func convertedLoad(ctx context.Context, f airole.Files, e airole.LoadEnv, r route, o convertedOpener) (io.Closer, *hwnpu.Device, error) {
+func convertedLoad[T io.Closer](ctx context.Context, f airole.Files, e airole.LoadEnv, r route, o convertedOpener[T]) (T, *hwnpu.Device, error) {
+	var zero T
+	if r.runtime == "onnxruntime" && f.Path("onnx") == "" && f.Path("program-"+llm.BackendCoreML) != "" {
+		// prepared from a Core ML package of the shared layers with its part file, no ONNX file
+		// downloaded: run on hwnpu's own executor even where ONNX Runtime is
+		r.runtime, r.threads = "hwnpu", max(1, r.threads)
+		r.line = strings.Replace(r.line, "with ONNX Runtime", "with hwnpu's own executor on the prebuilt program", 1)
+	}
 	if r.line != "" {
 		logf(e.Log)("%s", r.line)
 	}
@@ -121,20 +135,20 @@ func convertedLoad(ctx context.Context, f airole.Files, e airole.LoadEnv, r rout
 	}
 	format, err := programFormat(e.NPU)
 	if err != nil {
-		return nil, nil, err
+		return zero, nil, err
 	}
 	program := f.Path("program-" + format)
 	if program == "" {
-		return nil, nil, fmt.Errorf("sound: %s has no program for %s prepared", e.Model, format)
+		return zero, nil, fmt.Errorf("sound: %s has no program for %s prepared", e.Model, format)
 	}
 	dev, err := openNPU(ctx, e.NPU, e.Cache)
 	if err != nil {
-		return nil, nil, err
+		return zero, nil, err
 	}
 	m, err := o.npu(ctx, dev, f.Path("onnx"), program)
 	if err != nil {
 		dev.Close()
-		return nil, nil, err
+		return zero, nil, err
 	}
 	return m, dev, nil
 }

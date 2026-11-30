@@ -96,7 +96,8 @@ How hwnpu runs mixture-of-experts (MoE) models: gpt-oss-20b, Qwen3.6-35B-A3B and
   - Marks (the prompt store's every 512 tokens) can be taken inside a wave. `ctx` is checked between steps and parts; an interrupted wave goes back to the mark before it.
   - Step masks written as fp16 bytes directly (`step.stepMasks`, 3 → 0.1 ms).
   - `TestPagedWave`: bit-identical to step-at-a-time on a synthetic model. Long prompts differ in rounding (the wave sizes the attention cache to its final chunk from the start).
-- **Several steps' rows per call** (`chain.moe.runMany`, `hostRows` 512): an expert is read once a call. Per row per layer: 128 rows 0.139 ms, 512 0.089, 1024 0.085. `Host.Run` works in groups of 1024 (expert × row) so memory stays one step's (12 MB).
+- **Several steps' rows per call** (`chain.moe.runMany`, `hostRows` 512; `prefillHostRows` 2048 when Core AI prefill offload is active): an expert is read once a call. Per row per layer: 128 rows 0.139 ms, 512 0.089, 1024 0.085. `Host.Run` works in groups of 1024 (expert × row) so memory stays one step's (12 MB).
+- **Neural Engine prefill offload on Core AI** (`experts.Host.EnablePrefillNPU`, off with `HWNPU_DEV=moe.prefill=0`): hot experts with at least 24 rows (`moe.prefill-min-rows`) run on the Neural Engine through one weightless 4D batched-matmul program (`G=8, M=64`, or `G=4, M=128` for large experts, compiled in 0.1–0.2 s), while colder experts run concurrently on the CPU. MXFP4 blocks unpack directly to fp16 in NEON registers (`mxfp4.DequantizeF16`, 40.3 GB/s on one M1 core) into alternating zero-copy input arrays (`AllocInput`), which are released as soon as 1-token decoding begins (zero extra RAM held during generation). Measured on M1 (one layer vs 8-core NEON, cosine 0.99994): `gpt-oss-20b` at 512 rows goes from 222.4 → **160.1 ms** wall (1.39×) and 1691.6 → **484–522 ms** CPU time (3.2–3.5× lower); `Qwen3.6` wave at 2048 rows goes from 275.2 → **222.4 ms** wall (1.24×) and 1940.5 → **618–706 ms** CPU time (2.8–3.1× lower); at 512 rows 65.6 → **61.7 ms** wall with 1.24× lower CPU time.
 - LFM2-8B-A1B and earlier: `experts.BuildRows`, `chain.moe.runRows` run each chosen expert once over all rows of a call.
 
 ### Qwen3.6 on Apple
@@ -196,7 +197,7 @@ The NPU reads only pinned buffers (banks). An expert's position in its table is 
 - **Decode, device routing** (gpt-oss-20b all/24-place variants, Qwen3.6): commands run one at a time. Before a fed command, the host reads the routed words back, copies chosen experts not in a place over the least recently used place (none chosen this token; core last), and rewrites the words to place positions (`route`, `placeChoices`). Kernels are unchanged. The wait costs about 1.2 ms a token (gpt-oss, 24 commands).
 - Scores: +1 a use, × 0.995 a token (half-life about 140 tokens), seeded with the counts' steady state.
 - **Decode, host routing** (`--host-route`, `internal/llm/iron/route.go`; gpt-oss 16 GB export and 120b): a layer's command ends after attention. The host reads the residual (`yo`), runs RMSNorm and the router on the CPU (`router.bin`, transposed float32), takes top 4 and softmax, and writes the next command's position words and routing weights (`moe_rw<l>`). Then it guesses layer l+1's top 4 and reads missing ones into l+1's places in the background (`guessNext`, `expertPool.inflight`). vs device routing (20b): median cosine 0.99998, KL 0.0095; 50.3 → 51.9 ms a step.
-- **Prompt** (`poolPasses` / Qwen3.6 `poolRowPasses`, `rowsPass`): experts already in a place go in the first pass; others are copied into places of experts not needed later, before their pass. `TestPoolRowPasses` checks it.
+- **Prompt** (`poolPasses` / Qwen3.6 `poolRowPasses`, `rowsPass`): experts already in a place go in the first pass; others are copied into places of experts not needed later, before their pass. `TestPoolRowPasses` checks it. LFM2-MoE's prompt runs a few experts a pass (the rows form's 8, the gathered form's 4: [amd-llm](amd-llm.md)), so each pass's experts get places as a decode step's do (`placePass`, counted as the prompt's loads); its dense layers have an empty entry in `experts_pool`.
 - **Copying**: 4 goroutines copy from the page cache mapping, then clflush (`SyncToDevice`). With `directReads` (the experts file is at least half of physical memory; `HWNPU_DEV=iron.moe.direct=0/1`), reads use O_DIRECT through per-goroutine staging buffers (the bank mapping rejects O_DIRECT with EFAULT), 8 pieces an expert. Measured costs: gpt-oss expert (14.3 MB) 1.1 ms from page cache, 2.6 ms O_DIRECT (vs 9.4 ms by faults); Qwen3.6 expert (1.97 MB) 0.4–0.7 ms O_DIRECT, 0.1–0.3 ms from cache.
 - `HWNPU_DEV=iron.moe.check` compares every place with `experts.bin` after filling and at close. Place exports give the same logits bit for bit as all-expert exports (same weights, other places).
 
@@ -211,6 +212,9 @@ The NPU reads only pinned buffers (banks). An expert's position in its table is 
 | Qwen3.6, P = 128 (24 GB) | 14.9–16.0 GiB | 7.5–7.6 | 6–7 % | 1173 tokens 19.1 s |
 | Qwen3.6, P = 32 (16 GB, O_DIRECT) | 7.2–7.6 GiB | 5.8–6.0 | 33–38 % | 1173 tokens 29.7–29.8 s |
 | gpt-oss-120b, P = 56, host route, O_DIRECT, prefetch (64 GB) | 32.05 GiB + 1.0 | 9.7–9.9 | 3.2 % | 74 tokens 6.1 s |
+| LFM2-8B-A1B, all | 5.31 GiB + 0.1 | 19.3 tok/s (51.7 ms) | — | 33 tokens 0.9 s; 1024 tokens 2.3 s |
+| LFM2-8B-A1B, P = 16 (AMD under 16 GB) | 3.06 GiB + 0.1 | 15.0–15.9 (62.8–66.9 ms) | 11–22 % | 33 tokens 1.1 s; 1024 tokens 2.5 s |
+| LFM2-8B-A1B, P = 16, O_DIRECT | 3.06 GiB + 0.1 | 12.3–14.5 (69–81 ms) | 11–22 % | 33 tokens 1.8 s; 1024 tokens 3.0 s |
 
 - gpt-oss-20b accuracy: vs HF float32 top 4/4, cosine 0.9968–0.9997; KL over 5 texts mean about 0.03. Energy: 0.92 J a token including the prompt (15.6 W while running).
 - Qwen3.6 accuracy (q4 rounded, as models.yaml exports): cosine 0.989–0.995 vs HF float32 (32-token prompt and 8 greedy steps), top 9/9; two calls stay below `ironlm`'s 0.99 threshold. With GPTQ codes (`qwen36_gptq.py`, `--q4-codes`): 0.989–0.997, CPU KL 0.0243 → 0.0185. Place exports are bit-identical to all-expert exports.
@@ -280,6 +284,9 @@ Apple:
 - SMMLA pad threshold (other than 6): no difference. 2 rows × 4 vectors SMMLA: slower than SDOT.
 - Other replacement policies for wired experts: all 72–74 % average hit.
 - gpt-oss attention: plain lut8 (KL 0.284), int8 (slow on the Neural Engine); GPTQ codes for `lut8r` attention or lut6 head are not the default (not better on every text; codes not shipped).
+- Keeping core experts resident as constant `lut4` programs on the Neural Engine during decoding while running cold misses on the CPU in parallel (M1): lowers CPU time 1.18–1.34× back to back, but with a 1.2 ms inter-part gap Core AI dispatch overhead raises wall time from 1.52 → 3.79–7.05 ms on `gpt-oss` and 0.33 → 2.66–3.39 ms on `Qwen3.6` (with worse CPU time too), drops cosine to 0.9916–0.9934, and consumes 1.4–1.9 GB of wired memory plus per-layer ANE program slots. Decoding stays on the CPU.
+- Running prompt experts via Accelerate `cblas_sgemm` on AMX (M1): single-thread AMX takes 596.7 ms wall (600.4 ms CPU) on 512 rows of `gpt-oss`, slower and higher CPU time than the Neural Engine prefill offload (160.1 ms wall, 484–522 ms CPU).
+- Adaptive ratio pruning of low-weight routed experts (`HWNPU_DEV=moe.min-ratio=R`): much lower KL than a fixed drop (`R=0.12` gives mean KL 0.00077 vs 0.034 / 0.0022, saving 6.6–7.3 % of expert calls), but changes outputs so off by default.
 
 ## Open
 

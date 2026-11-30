@@ -181,6 +181,8 @@ func (lfm3Format) Parse(text string, thinking bool, tools []Tool, final bool) An
 
 func (lfm3Format) Stops() []string { return []string{"<|im_end|>", "<|endoftext|>"} }
 
+func (lfm3Format) Begin() string { return "<|startoftext|>" }
+
 func (lfm3Format) Think() (open, close, end string) {
 	return "<think>", "</think>", thinkOver + "</think>"
 }

@@ -319,9 +319,15 @@ func TestConvertedRoute(t *testing.T) {
 	if r.device != "cpu" || r.runtime != "hwnpu" || r.threads != 3 || !strings.Contains(r.line, "no converted form") {
 		t.Errorf("on AMD's NPU: %+v", r)
 	}
-	r, _ = convertedRoute(chat.Model{Device: map[string]string{"amd": "cpu"}}, "swift-f0", n)
+	// the app's Definition.Device, which is for every NPU, is chosen as --device is
+	r, _ = convertedRoute(chat.Model{Device: map[string]string{"amd": "cpu", "apple": "cpu", "intel": "cpu"}}, "swift-f0", n)
 	if r.device != "cpu" || r.threads != 1 || !strings.Contains(r.line, "(--device;") {
 		t.Errorf("device cpu: %+v", r)
+	}
+	// models.yaml's device of a vendor (swift-f0 and basic-pitch on AMD's)
+	r, _ = convertedRoute(chat.Model{Device: map[string]string{"amd": "cpu"}}, "swift-f0", n)
+	if r.device != "cpu" || r.threads != 1 || !strings.Contains(r.line, "(models.yaml (amd);") {
+		t.Errorf("device {amd: cpu}: %+v", r)
 	}
 	r, _ = convertedRoute(chat.Model{Device: map[string]string{"apple": "npu"}}, "swift-f0", airole.NPU{Vendor: "apple"})
 	if r.device != "npu" || r.runtime != "npu" || r.Where() != "" {
@@ -329,5 +335,29 @@ func TestConvertedRoute(t *testing.T) {
 	}
 	if _, err := convertedRoute(chat.Model{Settings: map[string]string{"threads": "many"}}, "swift-f0", n); err == nil {
 		t.Error("threads many: no error")
+	}
+}
+
+func TestConvertedPrepareKeepsONNXFromNPU(t *testing.T) {
+	e := airole.PrepareEnv{NPU: airole.NPU{Vendor: "apple", Format: "coreai"}}
+	f, err := convertedPrepare(e, func(backend string) (string, string, error) {
+		if backend == "coreml" {
+			// Core ML package with front.onnxpart: no ONNX file downloaded.
+			return "", "/tmp/swift-f0.mlpackage", nil
+		}
+		// NPU backend needed the ONNX file.
+		return "/tmp/model.onnx", "/tmp/swift-f0.coreai", nil
+	})
+	if err != nil {
+		t.Fatalf("convertedPrepare: %v", err)
+	}
+	if got := f.Path("onnx"); got != "/tmp/model.onnx" {
+		t.Errorf("onnx = %q, want %q", got, "/tmp/model.onnx")
+	}
+	if got := f.Path("program-coreml"); got != "/tmp/swift-f0.mlpackage" {
+		t.Errorf("program-coreml = %q, want %q", got, "/tmp/swift-f0.mlpackage")
+	}
+	if got := f.Path("program-coreai"); got != "/tmp/swift-f0.coreai" {
+		t.Errorf("program-coreai = %q, want %q", got, "/tmp/swift-f0.coreai")
 	}
 }

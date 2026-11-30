@@ -5,9 +5,11 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"sync"
+	"strings"
 
 	"github.com/shibukawa/hwnpu/internal/cache"
+	shared "github.com/shibukawa/hwnpu/internal/store"
+	"github.com/shibukawa/hwnpu/internal/syncx"
 )
 
 // Where a model's converted programs go in its directory. Core AI's are an export: a directory
@@ -75,22 +77,30 @@ type Sharer interface {
 	Put(ctx context.Context, export string)
 }
 
-type fetchOnlyKey struct{}
-
-// WithFetchOnly is ctx in which nothing is converted: what is neither here nor in the shared
-// layers is not made (MayConvert), while the files a conversion would read are still fetched
-// (hwnpu-dev models fetch, which brings a model here and to the sources written back to, to
-// try conversions on it after).
-func WithFetchOnly(ctx context.Context) context.Context {
-	return context.WithValue(ctx, fetchOnlyKey{}, true)
-}
+// WithFetchOnly is ctx in which nothing is converted (store.WithFetchOnly): what is neither here
+// nor in the shared layers is not made (MayConvert), while the files a conversion would read are
+// still fetched unless NoCheckpoint (hwnpu-dev models fetch, which brings a model here and to the
+// sources written back to, to try conversions on it after).
+func WithFetchOnly(ctx context.Context) context.Context { return shared.WithFetchOnly(ctx) }
 
 // FetchOnly reports whether ctx converts nothing (WithFetchOnly).
-func FetchOnly(ctx context.Context) bool { b, _ := ctx.Value(fetchOnlyKey{}).(bool); return b }
+func FetchOnly(ctx context.Context) bool { return shared.FetchOnly(ctx) }
+
+// WithNoCheckpoint is ctx in which no checkpoint is downloaded (store.WithNoCheckpoint;
+// hwnpu-dev models fetch --no-checkpoint, a prepare): what would be converted from one is listed
+// as not in the sources instead (NotFetchedError).
+func WithNoCheckpoint(ctx context.Context) context.Context { return shared.WithNoCheckpoint(ctx) }
+
+// NoCheckpoint reports whether ctx downloads no checkpoint (WithNoCheckpoint).
+func NoCheckpoint(ctx context.Context) bool { return shared.NoCheckpoint(ctx) }
 
 // NotFetchedError is what MayConvert returns in a ctx that converts nothing: What (a path or a
 // name) is neither here nor in the shared layers.
 type NotFetchedError struct{ What string }
+
+// NotFetched is what is not here (the ai package matches the error by it, without linking the
+// engine).
+func (e *NotFetchedError) NotFetched() string { return e.What }
 
 func (e *NotFetchedError) Error() string {
 	return filepath.Base(e.What) + " is neither here nor in the sources, and nothing is converted now (hwnpu-dev models package makes it)"
@@ -111,7 +121,7 @@ func MayConvert(ctx context.Context, what string) error {
 
 // noRoom holds, by export, the error of the last fetch from the shared layers the cache had no
 // room for (cache.ErrNoRoom).
-var noRoom sync.Map
+var noRoom syncx.SyncMap[string, error]
 
 // NoteFetch is told of the end of a fetch of export from the shared layers (nil: it was made).
 // One the cache has no room for is kept for FetchFailed: converting it here would need the
@@ -138,7 +148,7 @@ func NoteFetch(export string, err error) {
 // returns it instead.
 func FetchFailed(export string) error {
 	if err, ok := noRoom.Load(filepath.Clean(export)); ok {
-		return err.(error)
+		return err
 	}
 	return nil
 }
@@ -187,9 +197,13 @@ func OldCoreAIProgram(dir, name string) []string {
 
 // ProgramReady reports whether a program of ProgramPath (NAME in dir) is whole: its Core AI
 // export here or from the shared layers (FetchExport; the old program NAME.aimodel then
-// removed), Core ML's and Intel's program with its .done.
+// removed), Core ML's package here or from the shared layers (the CPU's program, in place of the
+// ONNX file it is converted from), Intel's program with its .done.
 func ProgramReady(ctx context.Context, dir, name, done, export string) bool {
 	if export == "" {
+		if pkg := strings.TrimSuffix(done, ".done"); filepath.Ext(pkg) == ".mlpackage" {
+			return FetchExport(ctx, pkg, done)
+		}
 		return ExportDone(done)
 	}
 	if !FetchExport(ctx, export, done) {
@@ -213,9 +227,23 @@ func StartProgram(ctx context.Context, program, export string) error {
 	return os.RemoveAll(program)
 }
 
+// DropStaleCoreML removes the Core ML package program (and its mark done) when it is whole but
+// lacks the part file part (one of before its model wrote it beside the program): it is then
+// taken from the shared layers or converted again, with it.
+func DropStaleCoreML(program, done, part string) {
+	if filepath.Ext(program) != ".mlpackage" || !ExportDone(done) {
+		return
+	}
+	if _, err := os.Stat(part); err == nil {
+		return
+	}
+	os.RemoveAll(program)
+	os.Remove(done)
+}
+
 // FinishProgram marks a program of ProgramPath (NAME in dir) whole: its export with
 // FinishExport (and the old Core AI program NAME.aimodel removed), put in the shared layers
-// (ShareExport), or done written empty.
+// (ShareExport), or done written empty; a Core ML package is put in the shared layers too.
 func FinishProgram(ctx context.Context, dir, name, done, export string) error {
 	if export != "" {
 		if err := FinishExport(export, done, OldCoreAIProgram(dir, name)...); err != nil {
@@ -224,5 +252,11 @@ func FinishProgram(ctx context.Context, dir, name, done, export string) error {
 		ShareExport(ctx, export)
 		return nil
 	}
-	return os.WriteFile(done, nil, 0o644)
+	if err := os.WriteFile(done, nil, 0o644); err != nil {
+		return err
+	}
+	if pkg := strings.TrimSuffix(done, ".done"); filepath.Ext(pkg) == ".mlpackage" {
+		ShareExport(ctx, pkg)
+	}
+	return nil
 }

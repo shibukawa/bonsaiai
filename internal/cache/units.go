@@ -13,7 +13,7 @@ import (
 // What the cache holds is counted, and removed, by unit: what is used and made again whole.
 const (
 	KindOriginal  = "original"  // original/OWNER/NAME: a repository's files (downloaded again)
-	KindConverted = "converted" // models/NAME (programs), converted/MODEL/TARGET/EXPORT/vN (made or downloaded again)
+	KindConverted = "converted" // models/NAME (programs), converted/MODEL/TARGET/EXPORT/vN, derived/OWNER/NAME and experts/OWNER/NAME (what a run reads beside the programs of a model whose experts the CPU runs): made or downloaded again
 	KindPrebuilt  = "prebuilt"  // models/NAME/EXPORT.prebuilt: Core AI's prebuilt programs of an export (downloaded again)
 	KindExport    = "export"    // entries/TARGET/NAME: an export for AMD's NPU
 	KindKernels   = "kernels"   // iron/KEY: a kernel IRON compiled
@@ -106,6 +106,13 @@ func Scan() (Usage, error) {
 				add(Unit{Kind: KindOriginal, Path: d})
 			}
 			continue
+		case "derived", "experts":
+			// a checkpoint derived from a release (Qwen3.6's experts in MXFP4), the pack of a
+			// checkpoint's experts (gpt-oss's): of a repository, made or downloaded again
+			for _, d := range dirs(p, 2) {
+				add(Unit{Kind: KindConverted, Path: d})
+			}
+			continue
 		case "models", "iron":
 			kind := KindConverted
 			if name == "iron" {
@@ -190,7 +197,7 @@ func Scan() (Usage, error) {
 func ModelOf(rel string) string {
 	parts := strings.Split(rel, "/")
 	switch {
-	case parts[0] == "original" && len(parts) >= 3:
+	case (parts[0] == "original" || parts[0] == "derived" || parts[0] == "experts") && len(parts) >= 3:
 		return parts[1] + "/" + parts[2]
 	case (parts[0] == "models" || parts[0] == "converted") && len(parts) >= 2:
 		return parts[1]
@@ -328,7 +335,7 @@ func UnitOf(path string) (string, bool) {
 	parts := strings.Split(filepath.ToSlash(rel), "/")
 	n := 0
 	switch parts[0] {
-	case "original", "entries":
+	case "original", "entries", "derived", "experts":
 		n = 3
 	case "models", "iron":
 		n = 2

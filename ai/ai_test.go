@@ -111,6 +111,9 @@ func TestPlanRunOpen(t *testing.T) {
 	if p.DownloadBytes() <= 0 || p.MemoryGB() <= 0 {
 		t.Errorf("download %d bytes, %.1f GB running: the definitions have both", p.DownloadBytes(), p.MemoryGB())
 	}
+	if n := p.Need(); len(n.Models) != 2 || n.DownloadBytes != p.DownloadBytes() || n.FreeBytes != n.DownloadBytes+n.DiskBytes {
+		t.Errorf("need of an empty store: %+v", n)
+	}
 	if ls := p.Licenses(); len(ls) != 2 || !strings.HasPrefix(ls[0].URL, "https://huggingface.co/") || !ls[0].Accepted {
 		t.Errorf("licenses %+v", ls)
 	}
@@ -876,5 +879,66 @@ func TestCompiledByProgram(t *testing.T) {
 	defer rt.Close()
 	if _, err := stt.Get(ctx, rt); err != nil || f.warmed != warmed+1 || f.prepared != 1 {
 		t.Errorf("compiled by this program: %v, warmed %d more, prepared %d (once)", err, f.warmed-warmed, f.prepared)
+	}
+}
+
+// A checkpoint that is here is not downloaded again where the programs are converted from it.
+// On AMD's NPU a model runs from its export, which the sources are asked for first whether or
+// not the checkpoint is here: a plan counts the export's download (the definitions' bytes for
+// amd).
+func TestPlanDownloadWithCheckpoint(t *testing.T) {
+	ownDefinitions(t)
+	var f fakes
+	c := Define[*fakeModel](f.role("chat", "", chat.KindChat), "LFM3-1.7B")
+	app := NewApp("test", c)
+	app.Store = testStore(t)
+	ctx := context.Background()
+	plan := func() Item {
+		t.Helper()
+		p, err := app.Plan(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p.Items[0]
+	}
+	m, _ := chat.Lookup("LFM3-1.7B")
+	if it := plan(); it.Ready || it.Download != int64(m.BytesFor("intel")) {
+		t.Fatalf("an empty store: ready %v, download %d", it.Ready, it.Download)
+	}
+	dir := chat.RepoDir(m.Source())
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "model.safetensors"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if it := plan(); it.Ready || it.Download != 0 {
+		t.Errorf("the checkpoint here, Intel's NPU: ready %v, download %d, want 0", it.Ready, it.Download)
+	}
+	saved := airole.Here
+	airole.Here = func(context.Context) airole.NPU { return airole.NPU{Vendor: "amd", Target: cache.AMDTarget} }
+	defer func() { airole.Here = saved }()
+	if it := plan(); it.Ready || it.Download != int64(m.BytesFor("amd")) || it.Download <= 0 {
+		t.Errorf("the checkpoint here, AMD's NPU: ready %v, download %d, want the export's %d", it.Ready, it.Download, int64(m.BytesFor("amd")))
+	}
+}
+
+// TestNeed: Need counts the models that are not here, a model two uses pick once.
+func TestNeed(t *testing.T) {
+	p := &Plan{Items: []Item{
+		{Use: "a", Model: "m1", Download: 100, Disk: 50},
+		{Use: "b", Model: "m1", Download: 100, Disk: 50},
+		{Use: "c", Model: "m2", Ready: true, Disk: 7},
+		{Use: "d", Model: "m3", Disk: 30},
+	}}
+	n := p.Need()
+	if len(n.Models) != 2 || n.Models[0] != "m1" || n.Models[1] != "m3" || n.DownloadBytes != 100 || n.DiskBytes != 80 || n.FreeBytes != 180 {
+		t.Errorf("need %+v", n)
+	}
+	if p.DownloadBytes() != 100 || p.DiskBytes() != 87 {
+		t.Errorf("download %d, disk %d", p.DownloadBytes(), p.DiskBytes())
+	}
+	if n := (&Plan{Items: []Item{{Model: "m", Ready: true}}}).Need(); len(n.Models) != 0 || n.FreeBytes != 0 {
+		t.Errorf("need when all is here: %+v", n)
 	}
 }

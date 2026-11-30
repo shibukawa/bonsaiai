@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -111,6 +112,81 @@ func generate(ctx context.Context, e *chat.Engine, msgs []chat.Message, tools []
 		if dr, dc := sent.Next(a.Reasoning, a.Text); dr != "" || dc != "" {
 			fn(text.Delta{Reasoning: dr, Text: dc})
 		}
+	}
+	return a, nil
+}
+
+// rawPrompt is the prompt of a request with text.ChatOptions.Raw: its one message's text.
+func rawPrompt(msgs []text.Message, o text.ChatOptions) (string, error) {
+	switch {
+	case len(msgs) != 1:
+		return "", fmt.Errorf("text: a raw prompt is one message, not %d", len(msgs))
+	case len(o.Tools) > 0:
+		return "", errors.New("text: a raw prompt calls no tools")
+	}
+	if msgs[0].Parts == nil {
+		return msgs[0].Text, nil
+	}
+	var sb strings.Builder
+	for _, p := range msgs[0].Parts {
+		if p.Media != nil {
+			return "", fmt.Errorf("%w: a raw prompt is text alone", text.ErrMedia)
+		}
+		sb.WriteString(p.Text)
+	}
+	return sb.String(), nil
+}
+
+// generateRaw continues prompt as it is on e, after the model's beginning of sequence alone
+// (chat.Begin): the answer is the text generated, cut at the first of stops, which fn is told
+// as it comes (holding back what may become a stop text).
+func generateRaw(ctx context.Context, e *chat.Engine, prompt string, req chat.Request, stops []string, fn func(text.Delta) bool) (text.Answer, error) {
+	a := text.Answer{Prompt: chat.Begin(e.Template) + prompt}
+	ids, err := e.Tokens(ctx, a.Prompt, nil)
+	if err != nil {
+		return a, err
+	}
+	req.Prompt = ids
+	hold := 0
+	for _, st := range stops {
+		hold = max(hold, len(st)-1)
+	}
+	cut := func(c string) (string, bool) {
+		for _, st := range stops {
+			if i := strings.Index(c, st); st != "" && i >= 0 {
+				return c[:i], true
+			}
+		}
+		return c, false
+	}
+	var gen []int32
+	sent := 0 // bytes of the text told to fn
+	st, err := e.Generate(ctx, req, func(sofar []int32) (bool, error) {
+		gen = sofar
+		c, stopped := cut(e.Tok.Decode(sofar, false))
+		if fn == nil {
+			return stopped, nil
+		}
+		if !stopped {
+			c = validPrefix(c[:max(0, len(c)-hold)])
+		}
+		if len(c) > sent {
+			if !fn(text.Delta{Text: c[sent:]}) {
+				return true, nil
+			}
+			sent = len(c)
+		}
+		return stopped, nil
+	})
+	a.Stats = stats(st)
+	a.Raw = e.Tok.Decode(gen, false)
+	a.Text, _ = cut(a.Raw)
+	a.Finish = st.Finish
+	if err != nil {
+		return a, err
+	}
+	if fn != nil && len(a.Text) > sent {
+		fn(text.Delta{Text: a.Text[sent:]})
 	}
 	return a, nil
 }

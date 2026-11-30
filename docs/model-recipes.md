@@ -13,8 +13,9 @@
 hwnpu-dev models package FLUX.2-klein-4B
 ```
 
-- ターゲットを書かなくてよい。Core AI の書き出しを作り、取得元 (`HWNPU_MODEL_SOURCE …?writeback=true`) に置く。レシピに `prebuilt: true` のあるモデル (画像生成: FLUX.2 klein、FLUX.3 klein、Anima) は、続けてレシピのチップ (`archs`) 向けにプリビルドして置く。ほかのモデルはプリビルドしない (部品が小さく、Mac ではプリビルトから読むほうが端末のコンパイルより遅い: [known-issues](known-issues.md) 9 節)
+- ターゲットを書かなくてよい。Core AI の書き出し (`.aimodel`) を作り、取得元 (`HWNPU_MODEL_SOURCE …?writeback=true`) に置く。**チップごとのプリビルドは作らない** (オプトイン、2026-11-29)。端末のコンパイルに寄せる: coreai-build のプログラムは、オフラインのビルドでは分からない形で端末で誤ることがある (チャットの答えの文字化け、絵の縞) ので、Metal Toolchain が直るまでは各 Mac がコンパイルする。`--prebuilt` を付けると、レシピに `prebuilt: true` のあるモデルを、続けてレシピのチップ (`archs`) 向けにプリビルドして置く
 - 書き戻す取得元がないときは、作ったものは手元に残る (プリビルトは書き出しの隣の `EXPORT.prebuilt/ARCH`)。エラーにはしない
+- 書き出しのフォルダだけを書いたときは、`--prebuilt` (レシピのチップ向け) か `/coreai-ARCH` が要る。`hwnpu-dev models fetch` も同じく、プリビルドは `MODEL/coreai-ARCH` と書いたときだけ取る
 - `MODEL/coreai-h14g` のようにチップを書くと、そのチップだけを作る。並列数と、実機に回すプログラムは、そのときもレシピのとおり
 - チップによって書き出しが違うモデル (FLUX.2 klein は M1 だけ別: models.yaml の `npu.apple.generation_edits`) は、M1 として作った書き出しを h13 の種類 (h13g、h13s、…) だけに、M2 として作った書き出しをそのほかの種類だけにプリビルドする (`chat.TakesExportsOf`)。ほかのチップの書き出しのプリビルトは作らない。手元の書き出しを `hwnpu-dev prebuild EXPORT_DIR` で作るときは、この振り分けがないので `-arch` で種類を名指しする
 - 手元の書き出しだけをプリビルドするときは `hwnpu-dev prebuild -put EXPORT_DIR`。どのモデルのレシピかは、書き出しの `entry.json` の `model` から決める (`-model NAME` で指定もできる)。`-arch` を書かないと、`prebuilt: true` のモデルの書き出しだけをレシピのチップ向けに作り、ほかのモデルの書き出しは一言出して飛ばす。測り直すときは `-arch` (`models package` なら `MODEL/coreai-ARCH`) で名指しすれば、どのモデルでも作る
@@ -38,7 +39,7 @@ apple:                          # どのモデルにも効く既定
 models:
   FLUX.2-klein-4B:              # models.yaml のモデルの名前
     apple:                      # archs と jobs は既定より優先し、prebuild は既定のあとに足す
-      prebuilt: true            # チップを名指さないビルドでも archs 向けにプリビルドする (画像生成のモデルだけ)
+      prebuilt: true            # --prebuilt のビルドで archs 向けにプリビルドする。動かすときも、archs のチップのものだけを使う
       prebuild:
         - arch: h13g                                    # 1 つか並び。省くと全部
           export: "flux.2-klein-4b-8sizes-*"            # 書き出しの名前のパターン。省くと全部
@@ -206,6 +207,7 @@ models:
 
 ## 4. 実機に回る仕組み
 
+- 動かすときにプリビルドを使うのは、モデルのレシピに `prebuilt: true` があり、その Mac のチップがレシピの `archs` にあるときだけ (`coreai.PrebuiltTaken`、`chat.prebuiltTaken`)。取得元や書き出しの隣に、ほかのチップのものや、端末に任せると決めたモデルのものがあっても使わない (確かめるために作ったもの: M1 の Qwen3-0.6B は h13g のプリビルドで初回 5 分 16 秒、端末のコンパイルで 31 秒、2026-11-28)。レシピが端末に任せるプログラム (`do: device`) の prebuilt も使わない。`HWNPU_COREAI_PREBUILT=any` で、チップと `prebuilt: true` によらず使う (確かめるとき。端末に任せる規則はそのときも効く)
 - `do: device` のプログラムはプリビルドしない。端末がそのプログラムのプリビルドを探しても見つからないので、端末のコンパイラがコンパイルする (初回だけ。そのあとは Core AI のキャッシュから)
 - 文のエンコーダー (`text*`) と、名前が `_device` で終わるプログラムは、レシピとは別に、どのチップでもいつも端末に回る (`coreai.LeftToDevice`)。動かすときにも使う決まりなので、コードに残している。VAE (`vae_*`) はチップとモデルで違うので、レシピに書く (下の表)
 
@@ -243,4 +245,5 @@ FLUX.2 klein の VAE は、M3 で端末がコンパイルすると初回に 10 �
 - `tools/coreai/same-exports.sh BASE MODEL...`: 変える前の commit と今のコードで書き出しを作って比べる。同じなら版を上げずに `-update` してよい。作るのは M1 の書き出し。`CHIP=M2` を付けると、ほかのチップの書き出しで比べる (M1 だけ書き出しが違うモデル)
 - `go test ./internal/chat`: レシピの名前が models.yaml のモデルであること、`iron_export_lm.py` のレシピが `AMDExport` になること (`like` と variants も)
 - `go test ./internal/prep`: AMD の NPU で動かすモデルに、コードが読むスクリプトのレシピがあり、置き場所がコードの入れるものであること。コマンドが前のコードのものと同じこと
+- まだレシピの `archs` にないチップのプリビルドは、そのチップの Mac で `HWNPU_COREAI_PREBUILT=any` を付けて動かし、`HWNPU_COREAI_PREBUILT=off` (端末のコンパイル) と同じ seed で答えを比べる。署名の識別子と実行ファイルの名前は、回ごとに変える (Core AI のキャッシュは実行ファイルの名前ごと)。答えが同じで、初回が端末より大きく遅くなければ `archs` に足す。違えば、そのプログラムを端末に回す規則を書く
 - 作ったプリビルドが端末で仕上がるかは、オフラインではわからない。そのチップの Mac で Core AI のキャッシュを空にして描き、「the prebuilt program failed」が出ないこと、DiT の各部品が数十秒で開くことを見る ([known-issues](known-issues.md) 12 節)

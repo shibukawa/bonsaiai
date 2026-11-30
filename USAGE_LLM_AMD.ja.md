@@ -14,7 +14,7 @@ go run ./cmd/hwnpu-chat -m ~/models/gemma-4-E2B-it.amd-npu2
 go run ./cmd/hwnpu-chat agent -m ~/models/gemma-4-E2B-it.amd-npu2 "README.md を要約して"
 ```
 
-Apple と Intel の NPU がなく AMD の NPU があるとき、`hwnpu-chat` (`chat`、`agent`、`serve`) は `-m` に書き出しのディレクトリを渡さなくても、`-m` のモデル (既定 LFM3-1.7B) の書き出しを `~/models/NAME.amd-npu2-q4`、なければ `~/models/NAME.amd-npu2` から選びます (`go run ./cmd/hwnpu-chat -m gemma-4-E2B-it`)。用途やファミリーもほかの NPU と同じくメモリで選びます (`-m translate`、`-m chat`)。読み込みでは書き出しの部分 (`decode`、`prompt`) ごとに `all on the NPU` (緑) か、ホストで動くステップがあれば `NOT all on the NPU` (赤) と出します。
+Apple と Intel の NPU がなく AMD の NPU があるとき、`hwnpu-chat` (`chat`、`agent`、`acp`) と `hwnpu-server` は `-m` に書き出しのディレクトリを渡さなくても、`-m` のモデル (既定 LFM3-1.7B) の書き出しを `~/models/NAME.amd-npu2-q4`、なければ `~/models/NAME.amd-npu2` から選びます (`go run ./cmd/hwnpu-chat -m gemma-4-E2B-it`)。用途やファミリーもほかの NPU と同じくメモリで選びます (`-m translate`、`-m chat`)。読み込みでは書き出しの部分 (`decode`、`prompt`) ごとに `all on the NPU` (緑) か、ホストで動くステップがあれば `NOT all on the NPU` (赤) と出します。
 
 書き出しがなければ、ほかの NPU で初回にモデルを落として変換するのと同じく、初回にチェックポイントを `~/.cache/hwnpu/models/NAME` に落とし (書き出しが読むファイルだけ)、IRON で `~/models/NAME.amd-npu2-q4` (Qwen3.5 の 0.8B と 2B は `-q6`) に書き出してから動かします。書き出し方は model-recipes.yaml の `amd` に書いてあります (`lfm3 --max-seq-len 12288 --q4` など)。書き出しには IRON の環境 (mlir-aie、Peano、Python 3.12。[INSTALL_AMD.ja.md](INSTALL_AMD.ja.md) の 2) が要り、`HWNPU_IRON_ENV` にその仮想環境か、それを整えるスクリプト (bash で source するもの) を渡します (なければ PATH の python3)。環境がなければ、何を入れればよいかを言って止まります。書き出しの出力は `~/models/NAME.amd-npu2-q4.log` に残ります。AMD のレシピのないモデル (Qwen3-0.6B、埋め込みのモデル) は AMD の NPU では動きません (`hwnpu-chat list` の RUNS FROM の列)。
 
@@ -45,7 +45,7 @@ LFM3-VL-2B、LFM3-Audio-2B、LFM3-Omni-2B も同じく hwnpu の IRON アプリ�
 python tools/amd/iron_export_lm.py lfm3vl ~/models/LFM3-VL-2B ~/models/LFM3-VL-2B.amd-npu2-q4 --max-seq-len 12288 --prefill-chunk 2048 --q4
 python tools/amd/iron_export_lm.py lfm3audio ~/models/LFM3-Audio-2B ~/models/LFM3-Audio-2B.amd-npu2-q4 --max-seq-len 12288 --prefill-chunk 2048 --q4
 python tools/amd/iron_export_lm.py lfm3omni ~/models/LFM3-Omni-2B ~/models/LFM3-Omni-2B.amd-npu2-q4 --max-seq-len 12288 --prefill-chunk 2048 --q4
-go run ./cmd/hwnpu-chat serve -m ~/models/LFM3-VL-2B.amd-npu2-q4 --listen 127.0.0.1:8080
+go run ./cmd/hwnpu-server -m ~/models/LFM3-VL-2B.amd-npu2-q4 --listen 127.0.0.1:8080
 ```
 
 ## Gemma 4 E2B の画像と音声
@@ -54,12 +54,12 @@ Gemma 4 E2B に画像と音声も読ませるときは、塔 (視覚と音声の
 
 ```bash
 python tools/amd/iron_export_lm.py gemma4mm ~/models/gemma-4-E2B-it ~/models/gemma-4-E2B-it.mm.amd-npu2 --max-seq-len 4096 --prefill-chunk 1024
-go run ./cmd/hwnpu-chat serve -m ~/models/gemma-4-E2B-it.mm.amd-npu2 --listen 127.0.0.1:8080
+go run ./cmd/hwnpu-server -m ~/models/gemma-4-E2B-it.mm.amd-npu2 --listen 127.0.0.1:8080
 ```
 
 ## メモリとディスク
 
-NPU のバッファは固定されたメモリで、プロセスの RSS には出ません (Gemma 4 E2B の 4 ビットで 1.8 GB)。`hwnpu-chat` (`chat`、`agent`、`serve`) は、AMD の NPU の書き出しを要求が `--idle` (既定 5 分) 来ない間はデバイスから下ろしてメモリを返し、次の要求で読み直します (E2B で 1〜2 秒)。会話はホストに写しておいた続きから進みます。`--idle 0` で下ろしません。画像と音声つきの書き出しは、塔の重みを最初の画像か音声が来るまで載せないので (Gemma 4 E2B の 4 ビットで 2.82 → 1.83 GB、文だけの書き出しとの差は 51 MiB。最初の画像か音声で 0.7 秒。[docs/design/amd-llm.ja.md](docs/design/amd-llm.ja.md))、文だけで使うときも同じ書き出しで済みます。
+NPU のバッファは固定されたメモリで、プロセスの RSS には出ません (Gemma 4 E2B の 4 ビットで 1.8 GB)。`hwnpu-chat` (`chat`、`agent`、`acp`) と `hwnpu-server` は、AMD の NPU の書き出しを要求が `--idle` (既定 5 分) 来ない間はデバイスから下ろしてメモリを返し、次の要求で読み直します (E2B で 1〜2 秒)。会話はホストに写しておいた続きから進みます。`--idle 0` で下ろしません。画像と音声つきの書き出しは、塔の重みを最初の画像か音声が来るまで載せないので (Gemma 4 E2B の 4 ビットで 2.82 → 1.83 GB、文だけの書き出しとの差は 51 MiB。最初の画像か音声で 0.7 秒。[docs/design/amd-llm.ja.md](docs/design/amd-llm.ja.md))、文だけで使うときも同じ書き出しで済みます。
 
 同じモデルの書き出しを複数置くと (文だけと画像と音声つき、4 ビットと bf16 など)、同じファイルを持ちます (Gemma 4 E2B なら `ple.bin` の 2.2 GiB など。層ごとの埋め込みを int8 で持つもので、2026-11-17 より前の書き出しでは 4.4 GiB)。モデルを置くディスクが Btrfs や XFS (reflink)、Windows の ReFS や Dev Drive のように写しを共有できるファイルシステムなら、hwnpu は書き出しを最初に読むときに、隣の書き出しと同じバイトのファイルとファイルの先頭をその写し (reflink) に置き換え、ディスクを 1 つ分しか使いません (Gemma 4 E2B の 2 つで 15.2 → 8.2 GiB。普通のファイルのまま)。ext4 と NTFS では何もしません ([docs/design/distribution.ja.md](docs/design/distribution.ja.md)。Windows は実機では未確認)。
 
@@ -81,6 +81,20 @@ Qwen3.5 (0.8B、2B、4B) は hwnpu の `tools/amd/iron_qwen35.py` で書き出�
 python tools/amd/iron_export_lm.py qwen35 ~/models/Qwen3.5-0.8B ~/models/Qwen3.5-0.8B.amd-npu2-q6 --q4 --mlp q6 --head q6 --verify 3
 go run ./cmd/hwnpu-chat -m ~/models/Qwen3.5-0.8B.amd-npu2-q6
 ```
+
+## Qwen3 と Qwen2.5-Coder
+
+Qwen3-0.6B、Qwen3-1.7B、Qwen2.5-Coder-7B-Instruct は hwnpu の `tools/amd/iron_qwen3.py` で書き出します (`qwen3`、`qwen2`)。Qwen3 はすべて 8 ビットです (`--mlp q8 --head q8`)。この小さなモデルではデコードの 1 ステップが演算子の切り替えで決まり、q8 の GEMV は q6 より速く (0.6B で 50 ms 対 63 ms)、精度も上でした。4 ビットでは 1.7B が崩れました。`--verify 3` も付けます。Ryzen AI 9 365 で 0.6B は 1 秒 23 トークン・1.2 GB、1.7B は 14.5 トークン・2.5 GB、1024 トークンのプロンプトはそれぞれ 0.5 秒と 0.8 秒です。Qwen2.5-Coder-7B は MLP と出力が 4 ビット (丸めだけで fp32 との KL 0.028)、注意が 8 ビットで、1 秒 5.8 トークン (1 トークンごとに 4.7 GB の重みを読む)、5.1 GB、1024 トークンのプロンプトは 3.0 秒です。
+
+```bash
+python tools/amd/iron_export_lm.py qwen3 ~/models/Qwen3-1.7B ~/models/Qwen3-1.7B.amd-npu2-q8 --q4 --mlp q8 --head q8 --verify 3
+python tools/amd/iron_export_lm.py qwen2 ~/models/Qwen2.5-Coder-7B-Instruct ~/models/Qwen2.5-Coder-7B-Instruct.amd-npu2-q4 --q4
+go run ./cmd/hwnpu-chat -m Qwen3-1.7B
+```
+
+## LFM2-8B-A1B
+
+LFM2-8B-A1B (専門家の混合、1 トークンに 32 のうち 4) は `tools/amd/iron_lfm2moe.py` で書き出します (`lfm2moe --q4 --mlp q8 --head q8`)。専門家は 4 ビット、ほかは 8 ビットです。デコードは NPU の上で専門家を選び、その 4 つだけを読みます。1 秒 19.3 トークン、5.8 GB (Apple の形は 8 GB)。プロンプトは、トークンが選んだ専門家だけを計算します。80 トークンまでは 1 トークンずつ (33 トークンで 0.7 秒、会話の次の短い発言は約 0.5 秒)、それより長いプロンプトは専門家ごとにトークンを集めて行列積で計算します (110 トークンで 1.5 秒、507 で 1.8 秒、989 で 2.0 秒) ([docs/design/amd-llm.ja.md](docs/design/amd-llm.ja.md))。16 GB 未満の機械では、1 層の 32 の専門家のうち 16 個だけを NPU に置き (`--expert-places 16`)、ほかは選ばれたときに書き出しの `experts.bin` から読みます。5.8 GB が 3.2 GB になり、1 秒 15〜16 トークン (ファイルがページキャッシュに残らないときは 12〜14.5) です。16 GB からはすべての専門家を置きます。書き出しは約 11 分、メモリ 24 GB です。
 
 ## Phoenix と Hawk Point (NPU1)
 
