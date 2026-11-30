@@ -17,6 +17,7 @@ import (
 
 	"github.com/shibukawa/hwnpu/internal/chat"
 	"github.com/shibukawa/hwnpu/internal/console"
+	"github.com/shibukawa/hwnpu/internal/imagegen/aspect"
 	"github.com/shibukawa/hwnpu/internal/imagegen/flux3klein/mil"
 	"github.com/shibukawa/hwnpu/internal/llm"
 )
@@ -24,15 +25,18 @@ import (
 // ExportVersion is the layout of the programs Convert writes; an export of another is converted
 // again. 2: the text's norms scaled by their abs (milpart.ScaledRMSNorm), the weights a
 // program's functions share written once and the programs' locations compacted
-// (llm.WriteAIFunctions, mlirbc; PR #384); the VAE as 1's.
-const ExportVersion = 2
+// (llm.WriteAIFunctions, mlirbc; PR #384); the VAE as 1's. 3: the image's and the single blocks'
+// rotary tables inputs (cos, sin), the sizes of the same patches (mil.ImageKey, mil.JointKey) one
+// function: 8 sizes (models.yaml npu.apple) of 5 keys; the name of the sizes aspect.Tag's.
+const ExportVersion = 3
 
 // ConvertOptions select what Convert writes.
 type ConvertOptions struct {
-	// Sizes are the picture sizes (width, height) the export holds (default 512 x 512 and 1024 x
-	// 1024), and TextRows the text lengths (multiples of mil.TextPad: default 80 and 160, a
-	// prompt of up to 160 tokens in the chat template). The parts that depend on them are
-	// programs of a function each (llm.WriteAIFunctions: the weights once).
+	// Sizes are the picture sizes (width, height) the export holds (models.yaml npu.apple's eight,
+	// which Prepare's callers give; default 512 x 512 and 1024 x 1024), and TextRows the text lengths (multiples of
+	// mil.TextPad: default 80 and 160, a prompt of up to 160 tokens in the chat template). The
+	// parts that depend on them are programs of a function each (llm.WriteAIFunctions: the weights
+	// once); the DiT's sizes of the same patches share one (mil.ImageKey, mil.JointKey).
 	Sizes    [][2]int
 	TextRows []int
 	// TextFormat and DitFormat are the weight formats of Qwen3-VL and of the DiT, as
@@ -124,6 +128,11 @@ func Convert(root, out string, o ConvertOptions, log io.Writer) (err error) {
 	if err != nil {
 		return err
 	}
+	for _, sz := range o.Sizes { // a size's parts are as many as any other's
+		if len(mil.VaeStages(vc, sz[0], sz[1])) != len(mil.VaeStages(vc, o.Sizes[0][0], o.Sizes[0][1])) {
+			return fmt.Errorf("flux3klein: the VAE's stages at %dx%d are not as many as at %dx%d", sz[0], sz[1], o.Sizes[0][0], o.Sizes[0][1])
+		}
+	}
 	w, err := mil.OpenWeights(root, d0)
 	if err != nil {
 		return err
@@ -187,29 +196,57 @@ func Convert(root, out string, o ConvertOptions, log io.Writer) (err error) {
 		}
 		return program(fns, format, dit)
 	}
-	bySize := func(part func(c mil.Dit) *mil.Part, format string, dit bool) map[string]string {
+	// shared writes fns as program does, but a function whose key (keys[i]; nil: none) is that
+	// of one before it is not written: its name is that one's (the rows' positions are the
+	// inputs cos and sin)
+	shared := func(fns []fn, keys []string, format string, dit bool) map[string]string {
+		var own []fn
+		first, same := map[string]string{}, map[string]string{}
+		for i, f := range fns {
+			if keys != nil {
+				if g, ok := first[keys[i]]; ok {
+					same[f.name] = g
+					continue
+				}
+				first[keys[i]] = f.name
+			}
+			own = append(own, f)
+		}
+		names := program(own, format, dit)
+		for f, g := range same {
+			names[f] = names[g]
+		}
+		return names
+	}
+	bySize := func(part func(c mil.Dit) *mil.Part, key func(c mil.Dit) string, format string, dit bool) map[string]string {
 		var fns []fn
+		var keys []string
 		for _, sz := range o.Sizes {
 			c, _ := ditAt(sz, o.TextRows[0])
 			fns = append(fns, fn{fnName(sz[0], sz[1], 0), part(c)})
+			if key != nil {
+				keys = append(keys, key(c))
+			}
 		}
-		return program(fns, format, dit)
+		return shared(fns, keys, format, dit)
 	}
-	byBoth := func(part func(c mil.Dit) *mil.Part, format string, dit bool) map[string]string {
+	byBoth := func(part func(c mil.Dit) *mil.Part, key func(c mil.Dit) string, format string, dit bool) map[string]string {
 		var fns []fn
+		var keys []string
 		for _, sz := range o.Sizes {
 			for _, r := range o.TextRows {
 				c, _ := ditAt(sz, r)
 				fns = append(fns, fn{fnName(sz[0], sz[1], r), part(c)})
+				keys = append(keys, key(c))
 			}
 		}
-		return program(fns, format, dit)
+		return shared(fns, keys, format, dit)
 	}
 	m := &ProgramManifest{Backend: llm.BackendCoreAI, Version: ExportVersion,
 		Formats:    map[string]string{"text": o.TextFormat, "dit": o.DitFormat, "vae": "fp16", "ctx": "fp16"},
 		EmbedScale: 1.0 / mil.TextScale, FittedTables: codes != "",
 		Dit: Config{Hidden: d0.Hidden, HeadDim: d0.HeadDim, Latent: d0.Latent, Context: d0.Context, TimeIn: d0.TimeIn,
-			Modes: d0.Modes, Singles: d0.Singles, SingleGroup: o.SingleGroup},
+			Modes: d0.Modes, Singles: d0.Singles, SingleGroup: o.SingleGroup, Axes: d0.Axes, Theta: d0.Theta},
 		Text: TextConfig{Hidden: tc.Hidden, HeadDim: tc.HeadDim, Theta: tc.Theta, Vocab: tc.Vocab}}
 	type textProg struct {
 		names map[string]string
@@ -228,13 +265,13 @@ func Convert(root, out string, o ConvertOptions, log io.Writer) (err error) {
 	}
 	ctx := byRows(func(r int) *mil.Part { c := d0; c.TextRows = r; return mil.Ctx(c) }, "fp16", false)
 	textModes := byRows(func(r int) *mil.Part { c := d0; c.TextRows = r; return mil.TextModes(c, 0, c.Modes) }, o.DitFormat, true)
-	imageModes := bySize(func(c mil.Dit) *mil.Part { return mil.ImageModes(c, 0, c.Modes) }, o.DitFormat, true)
+	imageModes := bySize(func(c mil.Dit) *mil.Part { return mil.ImageModes(c, 0, c.Modes) }, mil.ImageKey, o.DitFormat, true)
 	var singles []struct {
 		names      map[string]string
 		first, cnt int
 	}
 	for _, gr := range mil.Groups(d0.Singles, o.SingleGroup) {
-		names := byBoth(func(c mil.Dit) *mil.Part { return mil.Singles(c, gr[0], gr[1]) }, o.DitFormat, true)
+		names := byBoth(func(c mil.Dit) *mil.Part { return mil.Singles(c, gr[0], gr[1]) }, mil.JointKey, o.DitFormat, true)
 		singles = append(singles, struct {
 			names      map[string]string
 			first, cnt int
@@ -242,7 +279,7 @@ func Convert(root, out string, o ConvertOptions, log io.Writer) (err error) {
 	}
 	var vaes []map[string]string
 	for s := range mil.VaeStages(vc, o.Sizes[0][0], o.Sizes[0][1]) {
-		vaes = append(vaes, bySize(func(c mil.Dit) *mil.Part { return mil.VaeProgram(vc, c.Width, c.Height, s) }, "fp16", false))
+		vaes = append(vaes, bySize(func(c mil.Dit) *mil.Part { return mil.VaeProgram(vc, c.Width, c.Height, s) }, nil, "fp16", false))
 	}
 	for _, sz := range o.Sizes {
 		for _, r := range o.TextRows {
@@ -354,14 +391,7 @@ func IsRepository(dir string) bool {
 func ExportName(name string, o ConvertOptions) string {
 	o.FromRecipe(name) // Prepare says what it lacks
 	o.defaults()
-	var sizes, rows []string
-	for _, s := range o.Sizes {
-		if s[0] == s[1] {
-			sizes = append(sizes, fmt.Sprint(s[0]))
-		} else {
-			sizes = append(sizes, fmt.Sprintf("%dx%d", s[0], s[1]))
-		}
-	}
+	var rows []string
 	for _, r := range o.TextRows {
 		rows = append(rows, fmt.Sprint(r))
 	}
@@ -369,6 +399,6 @@ func ExportName(name string, o ConvertOptions) string {
 	if o.Stats != "" && o.DitFormat == "lut8" {
 		dit += "x2" // the tables fitted to the activations
 	}
-	return fmt.Sprintf("%s-%s-t%s-%s-%s-v%d.%s", strings.ToLower(name), strings.Join(sizes, "+"), strings.Join(rows, "+"),
+	return fmt.Sprintf("%s-%s-t%s-%s-%s-v%d.%s", strings.ToLower(name), aspect.Tag(o.Sizes), strings.Join(rows, "+"),
 		o.TextFormat, dit, ExportVersion, llm.BackendCoreAI)
 }

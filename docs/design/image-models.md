@@ -83,7 +83,7 @@ With several prompts, `--batch N` (default 4) draws N together; `--batch 1` one 
 
 `--size` takes eight names (`internal/imagegen/aspect`): `1:1`, `1:1s` (the small square), `2:3`, `3:4`, `9:16`, `3:2`, `4:3`, `16:9`, or `N` / `WxH`.
 
-| Name | `aspect.All` (multiples of 16) | FLUX.2 / FLUX.3 klein, AMD | FLUX.2 klein, Apple |
+| Name | `aspect.All` (multiples of 16) | FLUX.2 / FLUX.3 klein, AMD | FLUX.2 / FLUX.3 klein, Apple |
 |---|---|---|---|
 | 1:1 | 1024 × 1024 | 1024 × 1024 | 1024 × 1024 |
 | 1:1s | 512 × 512 | 512 × 512 | 512 × 512 |
@@ -93,7 +93,7 @@ With several prompts, `--batch N` (default 4) draws N together; `--batch 1` one 
 
 - Every size but 1:1s is about 1.0 M pixels, so a VAE's middle attention stays at most 16384 pixels a side.
 - The sizes are models.yaml's `npu.<vendor>.sizes` (a generation may override them), not the exporter's defaults. The command reads them (`npuAspects`) both to parse `--size` and to make the export, so `--size 16:9` draws what the export holds. Models without `npu.*.sizes` use `aspect.All`. (`aspect.All32` remains for 32-pixel models; none is in models.yaml now.)
-- FLUX's 16:9 is 1344 × 768: ratio 1.750 (−1.6 %), 1.03 M pixels, sides multiples of 64. Apple's FLUX.2 sizes are the ones the Neural Engine compiles (1344 × 768 and 832 × 1248 fail there; the cause is on the Core AI side, see [image-apple.md](image-apple.md)).
+- FLUX's 16:9 is 1344 × 768: ratio 1.750 (−1.6 %), 1.03 M pixels, sides multiples of 64. Apple's FLUX.2 and FLUX.3 sizes are the ones the Neural Engine compiles (1344 × 768 and 832 × 1248 fail there; the cause is on the Core AI side, see [image-apple.md](image-apple.md)).
 - Check every size's picture once on the lowest machine (bands, seams, noise, blank): a broken function for one size shows only there.
 
 ## Exports: one for all aspect ratios

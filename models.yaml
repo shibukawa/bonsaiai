@@ -1115,8 +1115,21 @@ models:
     memory: {amd: 3.9, apple: 5.5, M3: 4.7}
     # AMD: the export of all eight (one export, tools/amd/iron_flux3klein.py; 2026-11-18): the
     # image's rows are padded to whole rounds of 512, so every size but 512 x 512 runs 1024 x
-    # 1024's graphs but the single blocks (docs/design/image-amd.md). FLUX.2 klein's sizes on AMD
+    # 1024's graphs but the single blocks (docs/design/image-amd.md). FLUX.2 klein's sizes on AMD.
+    # Apple: FLUX.2 klein's sizes there (the same VAE; 832 x 1248 and 1344 x 768 failed the Neural
+    # Engine's compile for FLUX.2 klein and Chroma1), all eight in one export (export v3), the
+    # sizes of the same patches one function of the DiT's programs (flux3klein/mil ImageKey, JointKey)
     npu:
+      apple:
+        sizes:
+          "1:1": 1024x1024
+          "1:1s": 512x512
+          "2:3": 768x1152
+          "3:4": 768x1024
+          "9:16": 704x1280
+          "3:2": 1152x768
+          "4:3": 1024x768
+          "16:9": 1280x704
       amd:
         sizes:
           "1:1": 1024x1024
@@ -1129,7 +1142,8 @@ models:
           "16:9": 1344x768
     # AMD: the export for the NPU as the sources hold it (packed, files.tar.zst). Apple: the
     # export of every chip (flux-3-image-klein-512+1024-t80+160-lut8-lut8x2-v2.coreai, 9.22 GB
-    # packed in the sources, 9.34 GB unpacked; 2026-11-30), no prebuilt programs
+    # packed in the sources, 9.34 GB unpacked; 2026-11-30; v3 of the eight sizes,
+    # flux-3-image-klein-8sizes-4d02f40a-t80+160-lut8-lut8x2-v3.coreai, not yet measured), no prebuilt programs
     # (model-recipes.yaml). Converting here fetches the repository's diffusers layout instead
     # (20.3 GB; not its single-file copy of the DiT nor its fp8 and nvfp4 variants)
     bytes: {amd: 13.76e9, apple: 9.22e9}

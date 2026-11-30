@@ -83,7 +83,7 @@ hwnpu が動かす画像生成のモデル (`hwnpu-image generate`) と、どの
 
 `--size` は 8 つの名前 (`internal/imagegen/aspect`) を受ける: `1:1`、`1:1s` (小さい正方形)、`2:3`、`3:4`、`9:16`、`3:2`、`4:3`、`16:9`。`N` や `WxH` も。
 
-| 名前 | `aspect.All` (16 の倍数) | FLUX.2 / FLUX.3 klein、AMD | FLUX.2 klein、Apple |
+| 名前 | `aspect.All` (16 の倍数) | FLUX.2 / FLUX.3 klein、AMD | FLUX.2 / FLUX.3 klein、Apple |
 |---|---|---|---|
 | 1:1 | 1024 × 1024 | 1024 × 1024 | 1024 × 1024 |
 | 1:1s | 512 × 512 | 512 × 512 | 512 × 512 |
@@ -93,7 +93,7 @@ hwnpu が動かす画像生成のモデル (`hwnpu-image generate`) と、どの
 
 - 1:1s 以外はどれも約 1.0 M 画素で、VAE の中ほどの注意は辺 16384 画素以下に収まる。
 - 大きさは models.yaml の `npu.<会社>.sizes` (世代ごとに上書きできる) で、書き出しの道具の既定ではない。コマンドはこれを読んで (`npuAspects`) `--size` を解し、書き出しも作るので、`--size 16:9` は書き出しが持つものを描く。`npu.*.sizes` のないモデルは `aspect.All`。(`aspect.All32` は 32 画素の倍数のモデル向けに残るが、今の models.yaml にはない。)
-- FLUX の 16:9 は 1344 × 768: 比 1.750 (−1.6 %)、1.03 M 画素、辺が 64 の倍数。Apple の FLUX.2 の大きさは Neural Engine がコンパイルできるもの (1344 × 768 と 832 × 1248 は失敗する。原因は Core AI の側: [image-apple.ja.md](image-apple.ja.md))。
+- FLUX の 16:9 は 1344 × 768: 比 1.750 (−1.6 %)、1.03 M 画素、辺が 64 の倍数。Apple の FLUX.2 と FLUX.3 の大きさは Neural Engine がコンパイルできるもの (1344 × 768 と 832 × 1248 は失敗する。原因は Core AI の側: [image-apple.ja.md](image-apple.ja.md))。
 - どの大きさも、いちばん低い機械で一度描いて絵を見る (縞、継ぎ目、ノイズ、真っ白)。1 つの大きさの関数の壊れはそこでしか出ない。
 
 ## 書き出し: 全部のアスペクト比で 1 つ

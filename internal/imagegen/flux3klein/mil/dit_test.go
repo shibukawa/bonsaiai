@@ -285,8 +285,28 @@ func relRMS(got []float32, want []float64) float64 {
 // diffusers' blocks give: the checkpoint's weights through Weights (the rotary rows permuted, the
 // feedforward's input in parts), the text's stream divided by TextStreamScale and the image's by
 // DitScale.
-func TestDit(t *testing.T) {
-	c := tiny()
+func TestDit(t *testing.T) { testDitAs(t, tiny(), tiny()) }
+
+// A program of one size runs another of the same ImageKey and JointKey given its rotary tables:
+// those of 48 x 32 draw 32 x 48 (the patches' rows and columns swapped).
+func TestDitKeyShared(t *testing.T) {
+	wide := tiny()
+	tall := wide
+	tall.Width, tall.Height = wide.Height, wide.Width
+	if ImageKey(wide) != ImageKey(tall) || JointKey(wide) != JointKey(tall) {
+		t.Errorf("keys %s %s and %s %s", ImageKey(wide), JointKey(wide), ImageKey(tall), JointKey(tall))
+	}
+	longer := wide
+	longer.TextRows++
+	if JointKey(longer) == JointKey(wide) {
+		t.Errorf("text of %d and %d rows have one key %s", wide.TextRows, longer.TextRows, JointKey(wide))
+	}
+	testDitAs(t, wide, tall)
+}
+
+// testDitAs runs the programs of c on the inputs of run (of the same keys) against diffusers'
+// blocks at run.
+func testDitAs(t *testing.T, c, run Dit) {
 	root := t.TempDir()
 	ws := tinyCheckpoint(t, c, root)
 	w, err := OpenWeights(root, c)
@@ -304,7 +324,14 @@ func TestDit(t *testing.T) {
 	}
 	E, N, T := c.Hidden, c.Tokens(), c.TextRows
 	x, ctx, mods := randn(N*c.Latent, 1), randn(T*E, 1), randn(ModRows*E, 0.3)
-	want := refDit(c, ws, x, ctx, mods)
+	want := refDit(run, ws, x, ctx, mods)
+	rope := func(ids []Position) (milcpu.Tensor, milcpu.Tensor) {
+		cos, sin := RopeValues(run, ids)
+		shape := []int{1, len(ids), 1, c.HeadDim}
+		return milcpu.Tensor{Shape: shape, Data: cos}, milcpu.Tensor{Shape: shape, Data: sin}
+	}
+	icos, isin := rope(run.ImageIDs())
+	jcos, jsin := rope(run.JointIDs())
 	cs := make([]float32, len(ctx))
 	for i, v := range ctx {
 		cs[i] = v / TextStreamScale
@@ -313,13 +340,13 @@ func TestDit(t *testing.T) {
 		return milcpu.Tensor{Shape: []int{1, hi - lo, E}, Data: mods[lo*E : hi*E]}
 	}
 	txt := writeRun(t, TextModes(c, 0, 1), w, map[string]milcpu.Tensor{"x": {Shape: []int{1, T, E}, Data: cs}, "mods": m(ModTextEarly, ModTextEarly+3)})
-	img := writeRun(t, ImageModes(c, 0, 1), w, map[string]milcpu.Tensor{"x": {Shape: []int{1, N, c.Latent}, Data: x}, "mods": m(ModImageEarly, ModImageEarly+3)})
+	img := writeRun(t, ImageModes(c, 0, 1), w, map[string]milcpu.Tensor{"x": {Shape: []int{1, N, c.Latent}, Data: x}, "mods": m(ModImageEarly, ModImageEarly+3), "cos": icos, "sin": isin})
 	if len(txt) != T*E || len(img) != N*E {
 		t.Fatalf("the mode blocks give %d and %d values, want %d and %d", len(txt), len(img), T*E, N*E)
 	}
 	all := append(append([]float32(nil), txt...), img...)
-	h := writeRun(t, Singles(c, 0, 1), w, map[string]milcpu.Tensor{"x": {Shape: []int{1, c.Rows(), E}, Data: all}, "mods": m(ModTextSingle, ModOut)})
-	got := writeRun(t, Singles(c, 1, 1), w, map[string]milcpu.Tensor{"x": {Shape: []int{1, c.Rows(), E}, Data: h}, "mods": m(ModTextSingle, ModRows)})
+	h := writeRun(t, Singles(c, 0, 1), w, map[string]milcpu.Tensor{"x": {Shape: []int{1, c.Rows(), E}, Data: all}, "mods": m(ModTextSingle, ModOut), "cos": jcos, "sin": jsin})
+	got := writeRun(t, Singles(c, 1, 1), w, map[string]milcpu.Tensor{"x": {Shape: []int{1, c.Rows(), E}, Data: h}, "mods": m(ModTextSingle, ModRows), "cos": jcos, "sin": jsin})
 	if len(got) != len(want) {
 		t.Fatalf("%d values of velocity, want %d", len(got), len(want))
 	}

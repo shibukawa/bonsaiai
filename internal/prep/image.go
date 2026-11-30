@@ -18,9 +18,7 @@ import (
 
 // image: the Core AI exports hwnpu-image generate draws with, of every size it takes (--size):
 // FLUX.2 klein one of every size and edit of models.yaml npu.apple and one beside it of the edits
-// of 1024, Anima one of
-// every aspect, FLUX.3 klein as hwnpu-image generate makes it now (its default sizes, until it
-// holds every aspect in one as docs/design/new-model-checklist.md 11.4 says).
+// of 1024, Anima one of every aspect, FLUX.3 klein one of every size of models.yaml npu.apple.
 func init() {
 	Register(&Preparer{Name: "image", Kinds: []chat.Kind{chat.KindImage}, Prepare: coreAIOnly(func(e airole.PrepareEnv, f *airole.Files) error {
 		m := e.Model
@@ -52,7 +50,12 @@ func init() {
 				f.Set("device", dd)
 			}
 		case strings.HasPrefix(m.Family, "flux3-klein"):
-			dir, err := flux3klein.Prepare(ctx, flux3klein.Setup{Dir: filepath.Join(chat.ModelsDir(), "FLUX.3-klein"), Repo: m.Repo, Name: m.Name, Log: e.Log})
+			as, err := flux2klein.NPUAspects(m, "apple", flux2klein.NPUGeneration("apple"))
+			if err != nil {
+				return err
+			}
+			dir, err := flux3klein.Prepare(ctx, flux3klein.Setup{Dir: filepath.Join(chat.ModelsDir(), "FLUX.3-klein"), Repo: m.Repo, Name: m.Name,
+				ConvertOptions: flux3klein.ConvertOptions{Sizes: aspect.SizesOf(as)}, Log: e.Log})
 			if err != nil {
 				return err
 			}

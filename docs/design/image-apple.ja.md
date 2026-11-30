@@ -33,11 +33,11 @@
 
 | モデル | 今の Apple の書き出し |
 |---|---|
-| Anima | 大きさごと (`anima-turbo-v1.1-WxH-int8-int8-g4-q512-v4.coreai`。パッチが 8 の倍数でない大きさは `-v5`) |
-| FLUX.2 klein | 512² + 1024² で 1 つ (7.5 GB。別々なら 7.3 + 7.5 GB)。`npu.apple.sizes` のほかの 6 つは別 |
-| FLUX.3 klein | 512² と 1024² × 文の 80 行と 160 行で 1 つ (`DefaultSizes`、`DefaultTextRows`) |
+| Anima | `aspect.All` の 8 つの大きさで 1 つ (`anima-turbo-v1.1-8sizes-ffe2f7fe-int8-int8-g4-q512-v7.coreai`) |
+| FLUX.2 klein | `npu.apple.sizes` の 8 つの大きさと 5 つの編集で 1 つ (v9: 下) |
+| FLUX.3 klein | `npu.apple.sizes` の 8 つ (FLUX.2 klein と同じ) × 文の 80 行と 160 行で 1 つ (v3、2026-11-30: 下) |
 
-移す順: Anima-Turbo → Anima-Aesthetic → FLUX.2 klein (`npu.apple.sizes` の 8 つ) → FLUX.3 klein (Chroma1 は外した: [not-adopted/chroma1.md](../not-adopted/chroma1.md))。チップは M1、M2、M3 (h13g、h14g、h15g) から。
+Anima-Turbo → Anima-Aesthetic → FLUX.2 klein → FLUX.3 klein の順に移した (Chroma1 は外した: [not-adopted/chroma1.md](../not-adopted/chroma1.md))。
 
 ## prebuilt にしないもの
 
@@ -178,6 +178,7 @@ Chroma1 (Flash、HD) は 2026-11-24 に外した。プログラム、形式、�
 - 変調はホスト (14 行): 画像は `silu(temb(t) + temb'(t'))`、文は `silu(temb(0) + temb'(t'))`。flow-map の目標時刻 t' が文にも入るので、文の mode ブロックも毎ステップ回す。`norm_out` は scale、shift の順。timestep は bf16 に丸めて 1000 倍し、もう 1 度丸める (パイプラインと同じ)。diffusers との差は相対 RMS 1e-7 (`TestModulation`)。
 - RoPE: 4 軸 × 32、θ 10000、画像の行と列は 0.5 倍 (`image_rope_scale`)、文は (0, 0, 0, i)。`RopePerm`。
 - 書き出し: 512² と 1024² × 文の 80 行と 160 行を 1 つに (文、`ctx`、文の mode ブロックは行数ごと、画像の mode ブロックと VAE は大きさごと、single ブロックは組ごと)。Qwen3-VL と DiT は lut8、`ctx` と VAE は fp16。変換 2 分 37 秒 (表の作成 1 分 23 秒)、9.4 GB。初回のコンパイルは約 50 分 (single ブロックの組 1 つ 6.5 分。512² の初回に 1024² もコンパイルする)。
+- **v3 (2026-11-30) から models.yaml の `npu.apple.sizes` の 8 つ**を 1 つの書き出しに入れる (`flux-3-image-klein-8sizes-4d02f40a-t80+160-lut8-lut8x2-v3.coreai`)。大きさは Apple の FLUX.2 klein と同じ (VAE が同じ。832 × 1248 と 1344 × 768 は FLUX.2 klein と Chroma1 で Neural Engine のコンパイルに落ちた)。FLUX.2 klein の v9 と同じく、画像の mode ブロックと single ブロックの RoPE の表は入力 (`cos`、`sin`。ホストが絵ごとに作る: `Pipeline.Generate`) で、パッチの数が同じ大きさは 1 つの関数にし、最初のものの名前で呼ぶ (`mil.ImageKey`、`mil.JointKey`)。768 × 1152 と 1152 × 768 (ほかの 2 組も) が 1 つを使う。画像の mode ブロックは 8 でなく 5 関数、single ブロックの組は 16 でなく 10 関数 (文の長さ 2 つ分)、VAE の段は 8 関数。文の mode ブロックの表は定数のまま (文の行数だけで決まる)。`TestDitKeyShared` が 48 × 32 のプログラムを 32 × 48 で動かす (相対 RMS 3.3e-4。48 × 32 の表のままなら 0.043)。チェックポイントからの変換と Neural Engine での実行はまだ: 書き出しの大きさ、初回のコンパイルの時間、いちばん下の機械での大きさごとの絵はこれから測る。
 - DiT の lut8 の表は活性に合わせる: 入力の列ごとの E[x²] を重みにした Lloyd を、一様 (最小と最大) の段から始める (`palette.QuantizeWeightedMinMax`。書き出しの名前に `lut8x2`)。統計は書き出しのフォルダの `flux3-klein.x2.safetensors`、なければ取得元の `original/hwnpu/flux-3-image-klein-calibration/` (Hugging Face にはない。SHA-256 はコードに固定、`StatsSHA256`)。どちらにもなければ一様で警告する。作るのは `ref_flux3klein.py --stats` (int8 の DiT、評価とは別の 4 プロンプト)。
 
 | DiT の形式 (MPS の bf16 の参照、512²、最後の潜在のコサイン) | ポートレート | 8 プロンプトの平均 / 中央値 |

@@ -67,6 +67,10 @@ type Config struct {
 	Modes       int `json:"modes"`
 	Singles     int `json:"singles"`
 	SingleGroup int `json:"single_group"`
+	// Axes and Theta are the rotary embedding's (axes_dims_rope, rope_theta): the host makes the
+	// image's and the single blocks' tables (their programs' inputs cos and sin)
+	Axes  []int   `json:"axes"`
+	Theta float64 `json:"theta"`
 }
 
 // TextConfig is Qwen3-VL's.
@@ -511,6 +515,11 @@ func (p *Pipeline) Generate(ctx context.Context, cond Cond, noise []float32, sig
 	}
 	ring := runner.NewRing(names, p.ahead, p.load)
 	defer ring.Close()
+	// the rotary tables of the image's rows and of the single blocks' (mil.RopeValues): a program
+	// may be another size's of the same patches (mil.ImageKey, mil.JointKey)
+	c := mil.Dit{Width: p.W, Height: p.H, HeadDim: p.m.Dit.HeadDim, Axes: p.m.Dit.Axes, Theta: p.m.Dit.Theta, TextRows: v.TextRows}
+	icos, isin := mil.RopeValues(c, c.ImageIDs())
+	jcos, jsin := mil.RopeValues(c, c.JointIDs())
 	x := append([]float32(nil), noise...)
 	L, N := v.TextRows, len(noise)/p.m.Dit.Latent
 	n := len(sigmas) - 1
@@ -533,7 +542,7 @@ func (p *Pipeline) Generate(ctx context.Context, cond Cond, noise []float32, sig
 		if err != nil {
 			return nil, fmt.Errorf("flux3klein: step %d: %w", i, err)
 		}
-		img, err := run(1, map[string][]float32{"x": x, "mods": m(mil.ModImageEarly, mil.ModImageEarly+3)})
+		img, err := run(1, map[string][]float32{"x": x, "mods": m(mil.ModImageEarly, mil.ModImageEarly+3), "cos": icos, "sin": isin})
 		if err != nil {
 			return nil, fmt.Errorf("flux3klein: step %d: %w", i, err)
 		}
@@ -546,7 +555,7 @@ func (p *Pipeline) Generate(ctx context.Context, cond Cond, noise []float32, sig
 			if k == len(v.Singles)-1 {
 				hi = mil.ModRows
 			}
-			if h, err = run(2+k, map[string][]float32{"x": h, "mods": m(mil.ModTextSingle, hi)}); err != nil {
+			if h, err = run(2+k, map[string][]float32{"x": h, "mods": m(mil.ModTextSingle, hi), "cos": jcos, "sin": jsin}); err != nil {
 				return nil, fmt.Errorf("flux3klein: step %d: %w", i, err)
 			}
 		}

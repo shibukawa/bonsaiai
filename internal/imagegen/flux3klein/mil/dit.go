@@ -70,6 +70,9 @@ func RopeValues(c Dit, ids []Position) (cos, sin []float32) {
 	return cos, sin
 }
 
+// JointIDs are the single blocks' rows' ids: the text's, then the image's.
+func (c Dit) JointIDs() []Position { return append(c.TextIDs(), c.ImageIDs()...) }
+
 // ditGraph holds what the blocks of a program share.
 type ditGraph struct {
 	*graph
@@ -78,12 +81,21 @@ type ditGraph struct {
 	m        *mlpackage.Var // (1, mods, hidden): the program's modulation rows
 }
 
-func newDitGraph(g *graph, c Dit, name string, ids []Position, mods int) *ditGraph {
+// newDitGraph is a program's blocks over rows rows. The text's rotary tables are constants (the
+// same for every picture of its rows); the image's and the single blocks' are the inputs cos and
+// sin (RopeValues of ImageIDs and JointIDs), so that the programs of two sizes of the same patches
+// (768 x 1152 and 1152 x 768) are one function (ImageKey, JointKey), which the device compiles
+// once: FLUX.2 klein's export v9 (PR #423; the same time a call and compile on an M1).
+func newDitGraph(g *graph, c Dit, rows int, text bool, mods int) *ditGraph {
 	d := &ditGraph{graph: g, c: c}
-	cs, sn := RopeValues(c, ids)
-	R := len(ids)
-	d.cos = g.F16s(fmt.Sprintf("rope_cos_%s_%d", name, R), []int{1, R, 1, c.HeadDim}, cs)
-	d.sin = g.F16s(fmt.Sprintf("rope_sin_%s_%d", name, R), []int{1, R, 1, c.HeadDim}, sn)
+	if text {
+		cs, sn := RopeValues(c, c.TextIDs())
+		d.cos = g.F16s(fmt.Sprintf("rope_cos_text_%d", rows), []int{1, rows, 1, c.HeadDim}, cs)
+		d.sin = g.F16s(fmt.Sprintf("rope_sin_text_%d", rows), []int{1, rows, 1, c.HeadDim}, sn)
+	} else {
+		d.cos = g.Input("cos", 1, rows, 1, c.HeadDim)
+		d.sin = g.Input("sin", 1, rows, 1, c.HeadDim)
+	}
 	d.m = g.Input("mods", 1, mods, c.Hidden)
 	return d
 }
@@ -175,7 +187,7 @@ func (d *ditGraph) single(i int, x *mlpackage.Var) *mlpackage.Var {
 func TextModes(c Dit, first, count int) *Part {
 	return part(fmt.Sprintf("dit_text_%d", first), func(g *graph) {
 		x := g.Input("x", 1, c.TextRows, c.Hidden)
-		d := newDitGraph(g, c, "text", c.TextIDs(), 3)
+		d := newDitGraph(g, c, c.TextRows, true, 3)
 		for j := first; j < first+count; j++ {
 			x = d.mode(fmt.Sprintf("dit.txt_mode_blocks.%d.", j), x, 0, TextStreamScale)
 		}
@@ -185,8 +197,9 @@ func TextModes(c Dit, first, count int) *Part {
 
 // ImageModes is the image's mode blocks first..first+count-1 (mode_blocks.image) over its rows:
 // input x (1, tokens, hidden) divided by DitScale, for the first group the latents' patches (1,
-// tokens, 128), which it embeds (x_embedders.image); mods (1, 3, hidden) the image's early
-// modulation rows. Output the image's stream.
+// tokens, 128), which it embeds (x_embedders.image); cos and sin (1, tokens, 1, head_dim) the
+// rows' rotary tables (RopeValues of ImageIDs); mods (1, 3, hidden) the image's early modulation
+// rows. Output the image's stream.
 func ImageModes(c Dit, first, count int) *Part {
 	return part(fmt.Sprintf("dit_image_%d", first), func(g *graph) {
 		N, E := c.Tokens(), c.Hidden
@@ -196,7 +209,7 @@ func ImageModes(c Dit, first, count int) *Part {
 		} else {
 			x = g.Input("x", 1, N, E)
 		}
-		d := newDitGraph(g, c, "image", c.ImageIDs(), 3)
+		d := newDitGraph(g, c, N, false, 3)
 		for j := first; j < first+count; j++ {
 			x = d.mode(fmt.Sprintf("dit.mode_blocks.image.%d.", j), x, 0, DitScale)
 		}
@@ -207,7 +220,8 @@ func ImageModes(c Dit, first, count int) *Part {
 // Singles is the single blocks first..first+count-1 over x (1, text rows + tokens, hidden): the
 // text's stream (TextModes' output, divided by TextStreamScale), then the image's (ImageModes',
 // divided by DitScale); mods
-// (1, 6, hidden) the single blocks' text modulation rows, then their image's. The last group ends
+// (1, 6, hidden) the single blocks' text modulation rows, then their image's; cos and sin (1, rows,
+// 1, head_dim) the rows' rotary tables (RopeValues of JointIDs). The last group ends
 // with norm_out and proj_out of the image's rows, its mods 2 rows more (norm_out's scale and shift):
 // output (1, tokens, 128), the velocity of the patches. Else the output is the streams.
 func Singles(c Dit, first, count int) *Part {
@@ -218,8 +232,7 @@ func Singles(c Dit, first, count int) *Part {
 			mods += 2
 		}
 		x := g.Input("x", 1, c.Rows(), c.Hidden)
-		ids := append(c.TextIDs(), c.ImageIDs()...)
-		d := newDitGraph(g, c, "joint", ids, mods)
+		d := newDitGraph(g, c, c.Rows(), false, mods)
 		for j := first; j < first+count; j++ {
 			x = d.single(j, x)
 		}
@@ -230,6 +243,14 @@ func Singles(c Dit, first, count int) *Part {
 		g.Output(x)
 	})
 }
+
+// ImageKey is what ImageModes' program depends on of c: the image's rows. Two sizes of one key
+// (768 x 1152 and 1152 x 768) have the same program, their positions told by cos and sin.
+func ImageKey(c Dit) string { return fmt.Sprintf("i%d", c.Tokens()) }
+
+// JointKey is what Singles' programs depend on of c: the image's rows and the text's (the last
+// group's output is the image's rows too).
+func JointKey(c Dit) string { return fmt.Sprintf("i%d_t%d", c.Tokens(), c.TextRows) }
 
 // Ctx is context_embedder of the text's rows: inputs x0 and x1 (1, text rows, 4 x Qwen3-VL's
 // width), the hidden states after TextTaps' first four layers and after their last four, side by
