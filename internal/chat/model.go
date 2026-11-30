@@ -1764,6 +1764,7 @@ func (p *progress) Write(b []byte) (int, error) {
 	if p.plan != nil {
 		planWrote(p.plan, p.done)
 	}
+	p.bar.SetBytes(p.done, p.total)
 	if time.Since(p.last) >= 200*time.Millisecond {
 		p.last = time.Now()
 		frac := -1.0

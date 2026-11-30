@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/shibukawa/hwnpu/internal/cache"
+	"github.com/shibukawa/hwnpu/internal/console"
 )
 
 // CoreMLKind is the kind of entry of a Core ML package (NAME.mlpackage) in the shared layers:
@@ -54,7 +55,7 @@ func fetchCoreML(ctx context.Context, pkg string) bool {
 	if r == nil {
 		return false
 	}
-	return fetchFrom(ctx, placeOf(CoreMLKind, m, r["target"], r["export"], r), pkg, labelLog{sharedLog, filepath.Base(pkg), r["export"]})
+	return fetchFrom(ctx, placeOf(CoreMLKind, m, r["target"], r["export"], r), pkg, newLabelLog(console.LogOf(ctx, sharedLog), filepath.Base(pkg), r["export"]))
 }
 
 // putCoreML puts the Core ML package made here in the layers that are written.

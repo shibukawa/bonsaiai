@@ -165,7 +165,7 @@ func FetchOriginal(ctx context.Context, ss []Source, repo, commit, name, sum, ds
 		if err := cache.Room(f.Size, dst, logf(log)); err != nil {
 			return -1, Lock{}, err
 		}
-		br, set := bar(log, fmt.Sprintf("downloading %s from %s", filepath.Base(name), s))
+		br, set := bar(log, fmt.Sprintf("downloading %s from %s", filepath.Base(name), s), true)
 		if err := getChecked(ctx, s.Store, OriginalKey(repo, name), f.SHA256, dst, func(n, _ int64) { set(n, f.Size) }); err != nil {
 			br.Done("failed")
 			errs = append(errs, fmt.Errorf("%s: %w", s, err))

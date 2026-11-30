@@ -126,7 +126,7 @@ func fetchShared(ctx context.Context, kind string, m Model, r map[string]string,
 	if r == nil {
 		return false
 	}
-	return fetchConverted(ctx, placeOf(kind, m, r["target"], export, r), dst, labelLog{sharedLog, filepath.Base(dst), export})
+	return fetchConverted(ctx, placeOf(kind, m, r["target"], export, r), dst, newLabelLog(console.LogOf(ctx, sharedLog), filepath.Base(dst), export))
 }
 
 // putShared describes dir, made here and whole, as the conversion of kind of model m that
@@ -262,7 +262,7 @@ func FetchPrebuilt(ctx context.Context, export, arch string) {
 	}
 	root := coreai.PackedRoot(export, arch)
 	dir := bundleDir(root)
-	log := labelLog{sharedLog, filepath.Base(dir), filepath.Base(export) + " (prebuilt for " + arch + ")"}
+	log := newLabelLog(console.LogOf(ctx, sharedLog), filepath.Base(dir), filepath.Base(export)+" (prebuilt for "+arch+")")
 	if e, err := shared.ReadEntry(dir); err == nil && p.takes(e) {
 		if _, err := os.Stat(root); err == nil {
 			held := prebuiltPrograms(root)
@@ -283,7 +283,7 @@ func FetchPrebuilt(ctx context.Context, export, arch string) {
 		return
 	}
 	if err := coreai.Unbundle(filepath.Join(dir, coreai.BundleFile), root); err != nil {
-		fmt.Fprintf(sharedLog, "%s (prebuilt for %s): %v; compiled on the device\n", filepath.Base(export), arch, err)
+		fmt.Fprintf(console.LogOf(ctx, sharedLog), "%s (prebuilt for %s): %v; compiled on the device\n", filepath.Base(export), arch, err)
 	}
 }
 
@@ -511,6 +511,29 @@ type labelLog struct {
 // Terminal says that l writes to a terminal when its writer does, so that a download through it
 // draws its bar (without it the shared exports' downloads showed nothing until done, 2026-11-21).
 func (l labelLog) Terminal() bool { return console.Live(l.w) }
+
+// newLabelLog is labelLog{w, from, to}, which takes the bars started on it to w's Tracker when w
+// is one (a model's row of ai.Plan.Run, console.WithLog), their labels changed as its lines.
+func newLabelLog(w io.Writer, from, to string) io.Writer {
+	l := labelLog{w, from, to}
+	if t, ok := w.(console.Tracker); ok {
+		return trackedLabelLog{l, t}
+	}
+	return l
+}
+
+// trackedLabelLog is a labelLog on a Tracker.
+type trackedLabelLog struct {
+	labelLog
+	t console.Tracker
+}
+
+func (l trackedLabelLog) Track(label string) console.Tracked {
+	if l.from != l.to {
+		label = strings.ReplaceAll(label, l.from, l.to)
+	}
+	return l.t.Track(label)
+}
 
 func (l labelLog) Write(p []byte) (int, error) {
 	if l.from != l.to {
