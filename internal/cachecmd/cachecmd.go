@@ -34,12 +34,14 @@ type Env struct {
 
 // Request is a command as it is sent to hwnpud: its name and its flags.
 type Request struct {
-	Command string // info, ls, prune, clear, clean, memory
-	Ls      LsCmd
-	Prune   PruneCmd
-	Clear   ClearCmd
-	Clean   CleanCmd
-	Memory  MemoryCmd
+	Command       string // info, ls, prune, clear, clean, memory, outdated, remove-exports
+	Ls            LsCmd
+	Prune         PruneCmd
+	Clear         ClearCmd
+	Clean         CleanCmd
+	Memory        MemoryCmd
+	Outdated      OutdatedCmd
+	RemoveExports RemoveExportsCmd
 }
 
 // Exec runs the command in this process.
@@ -57,6 +59,10 @@ func (r Request) Exec(e *Env) error {
 		return r.Clean.exec(e)
 	case "memory":
 		return r.Memory.exec(e)
+	case "outdated":
+		return r.Outdated.exec(e)
+	case "remove-exports":
+		return r.RemoveExports.exec(e)
 	}
 	return fmt.Errorf("hwnpu: no command %q of the cache", r.Command)
 }
@@ -85,17 +91,20 @@ type State struct {
 }
 
 // run runs r in hwnpud, or here with HWNPU_DAEMON=off.
-func run(ctx context.Context, r Request) error {
+func run(ctx context.Context, r Request) error { return runTo(ctx, r, os.Stdout, os.Stderr) }
+
+// runTo is run with its output and its errors' lines to out and errOut.
+func runTo(ctx context.Context, r Request, out, errOut io.Writer) error {
 	s, h, err := dial(ctx)
 	if err != nil {
 		return err
 	}
 	if s == nil {
-		return r.Exec(&Env{Ctx: ctx, Out: os.Stdout, Err: os.Stderr, Ask: terminalAsk()})
+		return r.Exec(&Env{Ctx: ctx, Out: out, Err: errOut, Ask: terminalAsk()})
 	}
 	defer s.Close()
 	write := func(w io.Writer) func([]byte) { return func(b []byte) { w.Write(b) } }
-	return airpc.Call0(h, ctx, "Machine", r, write(os.Stdout), write(os.Stderr), terminalAsk())
+	return airpc.Call0(h, ctx, "Machine", r, write(out), write(errOut), terminalAsk())
 }
 
 // dial opens a session with hwnpud (nil with HWNPU_DAEMON=off, or auto when it does not answer)
