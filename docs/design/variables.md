@@ -83,6 +83,11 @@ What were variables of their own:
 | `_OUT` | Where a test writes what it made |
 | anything else | A parameter of the test (`_FORMAT`, `_QUANT`, `_LAYERS`, `_PROMPT`, ...) |
 
+- **No source of the shell**: a test binary takes out the `HWNPU_MODEL_SOURCE` variables it was
+  started with (`internal/store`'s init), and reads no `.env` file, so no test reads a
+  developer's NAS, or writes back to it, unless it sets a source itself; the tests run alike
+  with or without one. A test that reads a real source takes it from **`HWNPU_TEST_SOURCE`**
+  (a source's URL) with `store.TestSource`, which skips the test when it is not set.
 - **`HWNPU_TEST_NPU`** (set: on) runs the tests that use the NPU, which the variables of their
   inputs no longer turn on alone. They wait for the Neural Engine's lock and may convert, so
   `go test ./...` without it never touches the NPU.
