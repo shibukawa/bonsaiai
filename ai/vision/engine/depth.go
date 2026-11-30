@@ -23,6 +23,19 @@ import (
 func init() {
 	r := bridge.Roles["depth"]
 	r.Prepare = prepareDepth
+	r.FetchInputs = func(e airole.PrepareEnv) error {
+		// the checkpoint the sizes are converted from (depth.ConvertSizes, moge.PrepareSizes)
+		files := []string{"config.json", "model.safetensors"}
+		if e.Model.Family == "moge" {
+			files = []string{"model.pt"}
+		}
+		for _, name := range files {
+			if _, err := chat.Fetch(e.Ctx, e.Model.Repo, name, e.Log); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 	r.Load = loadDepth
 }
 

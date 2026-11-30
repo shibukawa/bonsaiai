@@ -60,7 +60,7 @@ var detectCNN = cnn[*detect.Detector]{
 
 func init() {
 	r := bridge.Roles["detect"]
-	r.Prepare = detectCNN.prepare
+	r.Prepare, r.FetchInputs = detectCNN.prepare, detectCNN.fetchInputs
 	r.Load = func(ctx context.Context, f airole.Files, e airole.LoadEnv) (io.Closer, error) {
 		d, device, where, closeDev, err := detectCNN.load(ctx, f, e)
 		if err != nil {

@@ -27,13 +27,20 @@ import (
 	"github.com/shibukawa/hwnpu/internal/systemone"
 )
 
+// fetchWeights downloads the checkpoint a language model's programs are converted from
+// (airole.Role.FetchInputs).
+func fetchWeights(e airole.PrepareEnv) error {
+	_, err := chat.FetchWeights(e.Ctx, e.Model.Source(), e.Log)
+	return err
+}
+
 func init() {
 	for name, r := range bridge.Roles {
 		switch name {
 		case "chat", "translate":
-			r.Prepare = prepareEngine
+			r.Prepare, r.FetchInputs = prepareEngine, fetchWeights
 		case "embed":
-			r.Prepare = prepareEmbed
+			r.Prepare, r.FetchInputs = prepareEmbed, fetchWeights
 		case "decide":
 			r.Prepare = prepareDecide
 		}

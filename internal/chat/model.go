@@ -714,9 +714,8 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 		return Config{}, noRoom
 	}
 	if missing {
-		// nothing converted now (hwnpu-dev models fetch): neither the codes nor the checkpoint;
-		// the checkpoint ahead of a build (store.WithInputsAhead)
-		if err := llm.MayConvertFetching(ctx, first, func() error { _, err := checkpoint(); return err }); err != nil {
+		// nothing converted now (hwnpu-dev models fetch): neither the codes nor the checkpoint
+		if err := llm.MayConvert(ctx, first); err != nil {
 			return Config{}, err
 		}
 		if s.CodesHash != "" && codes == "" {
@@ -1746,65 +1745,6 @@ func servedCommit(repo string) (string, bool) {
 	defer commitsMu.Unlock()
 	c, ok := commits[base+"@"+cmp.Or(rev, "main")]
 	return c, ok
-}
-
-// progress writes through and shows how far a download is on its bar: the bytes, the speed and
-// the time left. For a file of the files Expect looked up, the bytes and the time left are also
-// those of all of them still to come.
-type progress struct {
-	w                 io.Writer
-	done, from, total int64 // total < 0: not known
-	plan              *plannedFile
-	bar               *console.Bar
-	last              time.Time
-}
-
-func (p *progress) Write(b []byte) (int, error) {
-	n, err := p.w.Write(b)
-	p.done += int64(n)
-	if p.plan != nil {
-		planWrote(p.plan, p.done)
-	}
-	p.bar.SetBytes(p.done, p.total)
-	if time.Since(p.last) >= 200*time.Millisecond {
-		p.last = time.Now()
-		frac := -1.0
-		detail := gb(p.done, p.total)
-		left := p.total - p.done
-		if p.plan != nil {
-			if done, total := planNow(); total > p.total {
-				detail += ", all " + gb(done, total)
-				left = total - done
-			}
-		}
-		if sec := p.bar.Elapsed().Seconds(); sec > 0.5 {
-			rate := float64(p.done-p.from) / sec
-			detail += fmt.Sprintf("  %.1f MB/s", rate/1e6)
-			if p.total > 0 && rate > 0 {
-				detail += ", " + console.Duration(time.Duration(float64(left)/rate*float64(time.Second))) + " left"
-			}
-		}
-		if p.total > 0 {
-			frac = float64(p.done) / float64(p.total)
-		}
-		p.bar.Set(frac, detail)
-	}
-	return n, err
-}
-
-// gb is bytes (of total, when known) for a person: "1.23 / 4.18 GB", "12.30 MB", "2.11 kB".
-func gb(n, total int64) string {
-	unit, div := "GB", 1e9
-	switch m := max(n, total); {
-	case m < 1e6:
-		unit, div = "kB", 1e3
-	case m < 1e9:
-		unit, div = "MB", 1e6
-	}
-	if total < 0 {
-		return fmt.Sprintf("%.2f %s", float64(n)/div, unit)
-	}
-	return fmt.Sprintf("%.2f / %.2f %s", float64(n)/div, float64(total)/div, unit)
 }
 
 // Fetch returns the path of a file of a model's repository (Model.Source) here (RepoDir), which

@@ -45,7 +45,7 @@ var poseCNN = cnn[*pose.Estimator]{
 
 func init() {
 	r := bridge.Roles["pose"]
-	r.Prepare = poseCNN.prepare
+	r.Prepare, r.FetchInputs = poseCNN.prepare, poseCNN.fetchInputs
 	r.Load = func(ctx context.Context, f airole.Files, e airole.LoadEnv) (io.Closer, error) {
 		p, device, where, closeDev, err := poseCNN.load(ctx, f, e)
 		if err != nil {
