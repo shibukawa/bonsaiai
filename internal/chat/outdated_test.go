@@ -15,8 +15,7 @@ import (
 // one of another version or lowering as outdated (which a run, judging by the version alone,
 // would still take); an export made here without an entry is not judged.
 func TestCheckExports(t *testing.T) {
-	cacheHere(t)
-	shared.SetSources(nil, false)
+	cacheHere(t) // YuNet's files are pinned (sha256): its recipe asks no source, and nothing else is asked
 	ctx := context.Background()
 	m, ok := Lookup("YuNet")
 	if !ok {
