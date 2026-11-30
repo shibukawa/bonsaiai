@@ -24,13 +24,13 @@ type Writer struct {
 	dialectIndex map[string]int
 	versions     map[string][]byte
 
-	opNames  []opName
-	opIndex  map[string]int
-	attrs    []entry
-	attrIdx  map[string]int
-	types    []entry
-	typeIdx  map[string]int
-	res      []resource
+	opNames   []opName
+	opIndex   map[string]int
+	attrs     []entry
+	attrIdx   map[string]int
+	types     []entry
+	typeIdx   map[string]int
+	res       []resource
 	props     [][]byte
 	locs      int // the locations made
 	sharedLoc int // cached shared location_v1 attr index + 1 (0 when unset)
@@ -129,50 +129,6 @@ func (w *Writer) Attr(d, text string) int {
 	w.attrIdx[text] = len(w.attrs) - 1
 	return len(w.attrs) - 1
 }
-
-// RawAttr appends an attribute as the bytes e holds (its dialect's encoding or its text),
-// without merging it with an equal one: for copying another file's tables entry by entry.
-func (w *Writer) RawAttr(e Entry) int {
-	w.attrs = append(w.attrs, entry{w.dialect(e.Dialect), string(e.Data), e.Custom})
-	return len(w.attrs) - 1
-}
-
-// RawType is RawAttr for a type.
-func (w *Writer) RawType(e Entry) int {
-	w.types = append(w.types, entry{w.dialect(e.Dialect), string(e.Data), e.Custom})
-	return len(w.types) - 1
-}
-
-// RawStrings interns strings in their order first (custom encodings refer to their indices).
-func (w *Writer) RawStrings(ss []string) {
-	for _, s := range ss {
-		w.str(s)
-	}
-}
-
-// RawProps adds properties as their encoded bytes; OpRaw uses the index.
-func (w *Writer) RawProps(b []byte) int {
-	w.props = append(w.props, b)
-	return len(w.props) - 1
-}
-
-// OpRaw is Op with the location attribute and the properties index given (-1 none).
-func (b *BlockW) OpRaw(name string, loc, props int, operands []Value, results []int, regions ...*BlockW) []Value {
-	o := opW{loc: loc, name: b.w.op(name), props: props, results: results, regions: regions}
-	for _, v := range operands {
-		o.operands = append(o.operands, v.id)
-	}
-	out := make([]Value, len(results))
-	for i, t := range results {
-		out[i] = Value{b.values, t}
-		b.values++
-	}
-	b.ops = append(b.ops, o)
-	return out
-}
-
-// ValueAt is the block's value of index id (for copying operands by their number).
-func (b *BlockW) ValueAt(id int) Value { return Value{id: id} }
 
 // TypeText is the textual form of type index i.
 func (w *Writer) TypeText(i int) string { return w.types[i].text }

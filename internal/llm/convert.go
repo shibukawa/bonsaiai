@@ -417,7 +417,7 @@ func writeMass(base, ext string, sh paged.Shape, form string, seq, chunk int, ti
 // for a manifest of Intel's NPU. It does nothing for a manifest that has it, or that is not split
 // at its attention.
 func AddMass(path, form string, scale float64) error {
-	man, err := ReadManifest(path)
+	man, err := readManifest(path)
 	if err != nil {
 		return err
 	}
@@ -455,7 +455,7 @@ func AddMass(path, form string, scale float64) error {
 // backend. A from of 0 removes them. It does nothing when the manifest has them already, or is
 // not split at its attention.
 func AddSmaller(path, form string, model paged.Shape, from int) error {
-	man, err := ReadManifest(path)
+	man, err := readManifest(path)
 	if err != nil {
 		return err
 	}
@@ -522,7 +522,7 @@ func attentionForm(backend, form string, sh paged.Shape) string {
 // shorter chunks are removed for AddSmaller to write again. It does nothing for a manifest in
 // that form already, or not split at its attention.
 func RefreshAttention(path, form string, model paged.Shape) error {
-	man, err := ReadManifest(path)
+	man, err := readManifest(path)
 	if err != nil {
 		return err
 	}

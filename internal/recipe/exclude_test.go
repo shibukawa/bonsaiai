@@ -1,6 +1,7 @@
 package recipe
 
 import (
+	"fmt"
 	"go/ast"
 	"go/build"
 	"go/importer"
@@ -93,9 +94,13 @@ func TestExcludedFilesUnused(t *testing.T) {
 			}
 		}}
 		conf.Check(module+"/"+d, fset, files, nil)
+		models := strings.Join(dirs[d].models, ", ")
+		if len(dirs[d].models) > 3 {
+			models = fmt.Sprintf("%d models", len(dirs[d].models))
+		}
 		for _, u := range undefined {
 			rel, _ := filepath.Rel(root, u)
-			t.Errorf("%s (%s) uses what a file left out defines: %s", d, strings.Join(dirs[d].models, ", "), rel)
+			t.Errorf("%s (%s) uses what a file left out defines: %s", d, models, rel)
 		}
 	}
 }
