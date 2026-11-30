@@ -6,13 +6,13 @@ Run LFM3-1.7B and PLaMo-Embedding-1B on the Apple Neural Engine alone, and use t
 
 The same commands run on Intel's NPU (Core Ultra), where the models are converted to OpenVINO IR and compiled by the NPU driver; this is not yet tried on the hardware. See [INSTALL_INTEL.md](INSTALL_INTEL.md) section 6.
 
-hwnpu-chat has subcommands: `chat` (the one run when none is named: `hwnpu-chat` talks in the terminal, `hwnpu-chat "..."` answers the prompt and exits), `agent` (section 7), `search` (section 4), `serve` (section 3), `opencode` (section 6) and `list`. `-m` (`--model`) picks the model by name, and `list` shows the names and what each model is for:
+hwnpu-chat has subcommands: `chat` (the one run when none is named: `hwnpu-chat` talks in the terminal, `hwnpu-chat "..."` answers the prompt and exits), `agent` (section 7), `search` (section 4), `opencode` (section 6), `acp` (section 8) and `list`. `-m` (`--model`) picks the model by name, and `list` shows the names and what each model is for:
 
 ```bash
 go run ./cmd/hwnpu-chat list
 ```
 
-| Name | Kind | Features | in the terminal | with `serve` (section 3) |
+| Name | Kind | Features | in the terminal | with `hwnpu-server` ([SERVER.md](SERVER.md)) |
 |---|---|---|---|---|
 | `LFM3-1.7B` (default) | chat | `tools`, `thinking` | talk with it (section 1) | `/v1/chat/completions` |
 | `LFM3-VL-2B` | chat | `tools`, `thinking`, `vision` | talk with it, with images (section 1) | `/v1/chat/completions` |
@@ -33,12 +33,12 @@ The features say what a model can do besides its kind (names as in Ollama's capa
 | `vision` | reads the images of user messages (`image_url`); `/image FILE` in the terminal |
 | `audio` | reads the audio of user messages (`input_audio`, WAV); `/audio FILE.wav` in the terminal |
 
-- The terminal runs one model, chosen by `-m`: a chat model with `chat` and `agent`, an embedding model with `search`. The server (`serve`) runs any number, `-m LFM3-1.7B,plamo-embedding-1b` for example
+- The terminal runs one model, chosen by `-m`: a chat model with `chat` and `agent`, an embedding model with `search`. `hwnpu-server` runs any number, `-m LFM3-1.7B,plamo-embedding-1b` for example, and lists the others ([SERVER.md](SERVER.md))
 - A use or a family picks the model for the machine's memory, as the table of [MODEL.md](MODEL.md) recommends: `-m translate` runs PLaMo 3 Translate 0.8B on a machine of 8 GB and 8B from 16 GB (2B on an M1, where the 8B is too slow); `-m chat` runs LFM3-1.7B on 8 GB, Gemma 4 E2B on 16 GB and E4B from 24 GB. A tag chooses one, like a Docker image's: a model's (`-m plamo3translate:2b`, `-m gemma4:e4b`, `-m chat:e4b`) or a machine's memory, a column of MODEL.md's table (`-m chat:24g` is what a machine of 24 GB runs, `-m plamo3translate:8g`). The uses are `chat` (`code`, `agent`), `vision`, `audio`, `translate` and `embedding` (`embed`, `search`); `hwnpu-chat list` shows the families and tags and what each name picks on this machine. Only the model picked is downloaded and converted. `HWNPU_MEMORY=24` picks as a machine of 24 GB would. API requests may name the model the same ways
 - The models, the uses and what they pick come from [models.yaml](models.yaml), embedded in hwnpu. A file of your own, `~/.config/hwnpu/models.yaml` (`%LOCALAPPDATA%\hwnpu\models.yaml` on Windows; also `HWNPU_MODELS` and `--models FILE`), adds to it and overrides it with differences only: a model of your own (`like:` takes another's fields, `from: hf:OWNER/NAME@REVISION`), a use's column (`categories: translate: picks: [{machine: 8, model: ...}]`) or an alias that runs another model wherever one is picked (`aliases: plamo-3-translate-0.8b: my-distill`). `hwnpu-chat list` shows the files read and the aliases (docs/model-table.md)
 - Sources: models are read from shared places before (or instead of) Hugging Face, set by URLs in the environment or a `.env` file (of the current directory, `~/.config/hwnpu/` or `/etc/hwnpu/`): `HWNPU_MODEL_SOURCE=file:///mnt/nas/hwnpu?writeback=true` (a mounted folder), `HWNPU_MODEL_SOURCE_1=https://USER:PASSWORD@nas:5006/hwnpu` (WebDAV, or any HTTP server read only), `HWNPU_MODEL_SOURCE_2=s3://models/hwnpu?endpoint=http://rustfs.lab:9000&profile=rustfs`, looked in in the order of their numbers. `?writeback=true` keeps there what is downloaded or converted here, so the next machine needs neither; `HWNPU_MODEL_HUGGING_FACE=false` never asks Hugging Face. A source holds `original/OWNER/NAME/` with its `hwnpu-lock.json` (the commit and the files' SHA-256) and `converted/`; `hwnpu-dev sources update` moves a repository to Hugging Face's newest commit (docs/cache-sharing-design.md 7). `sha256: {config.json: ...}` pins files whatever source they come from
 - Names are matched ignoring case, and the catalog's repository names work too. A Hugging Face repository outside the catalog, `-m OWNER/NAME`, works when its architecture is one hwnpu-chat runs (LFM3 for chat, PLaMo's encoder for embeddings): its `config.json` tells which
-- Gated repositories (the model's page on Hugging Face asks you to agree to its terms first, as FLUX.1 [schnell]'s does): agree on that page, then the first download, run at a terminal, signs in to Hugging Face: it shows a code to enter at https://hf.co/oauth/device, where Hugging Face asks you to let hwnpu read the gated repositories you agreed to (nothing else, no private repositories). The token stays in the process and is not saved; if your account has not agreed yet, it says so, and you agree and press Enter. A token you already have is used instead: `HF_TOKEN`, or the one `hf auth login` saved (`~/.cache/huggingface/token`). Without a terminal (`serve`, scripts), set `HF_TOKEN` to a read token
+- Gated repositories (the model's page on Hugging Face asks you to agree to its terms first, as FLUX.1 [schnell]'s does): agree on that page, then the first download, run at a terminal, signs in to Hugging Face: it shows a code to enter at https://hf.co/oauth/device, where Hugging Face asks you to let hwnpu read the gated repositories you agreed to (nothing else, no private repositories). The token stays in the process and is not saved; if your account has not agreed yet, it says so, and you agree and press Enter. A token you already have is used instead: `HF_TOKEN`, or the one `hf auth login` saved (`~/.cache/huggingface/token`). Without a terminal (`hwnpu-server`, scripts), set `HF_TOKEN` to a read token
 
 ## 1. Chat
 
@@ -137,8 +137,8 @@ curl -s localhost:8080/v1/chat/completions -H 'Content-Type: application/json' -
 
 | Flag | Default | |
 |---|---|---|
-| `-m`, `--model NAME` | `LFM3-1.7B` (`search`: `embedding`) | the model to run: a name from `hwnpu-chat list`, a use or a family (`translate`, `plamo3translate`, `plamo3translate:2b`), a repository `OWNER/NAME`, or an export's directory (a leading `/`, `.` or `~`; on AMD's NPU one of `tools/amd/iron_export_lm.py`). `serve` and `opencode` take several, comma separated |
-| `--listen ADDR` | `127.0.0.1:8080` | `serve`: the address of the OpenAI compatible API (section 3) |
+| `-m`, `--model NAME` | `LFM3-1.7B` (`search`: `embedding`) | the model to run: a name from `hwnpu-chat list`, a use or a family (`translate`, `plamo3translate`, `plamo3translate:2b`), a repository `OWNER/NAME`, or an export's directory (a leading `/`, `.` or `~`; on AMD's NPU one of `tools/amd/iron_export_lm.py`). `opencode` takes several, comma separated |
+| `--listen ADDR` | a free port from 30000 | `opencode`: the address of the server it runs |
 | `--image FILE`, `--audio FILE.wav` | none | `chat` with a prompt: an image or a clip sent with it |
 | `--think` | `true` | let the model think before it answers |
 | `--think-budget N` | `1024` | most tokens the model thinks before it is made to answer (0: no limit) |
@@ -199,32 +199,7 @@ The flags from `--think` to `--context`, `--package`, `--config`, `--weights` an
 
 ## 3. OpenAI compatible server
 
-```bash
-go run ./cmd/hwnpu-chat serve
-```
-
-```bash
-go run ./cmd/hwnpu-chat serve --listen 127.0.0.1:8080 -m LFM3-1.7B,plamo-embedding-1b
-```
-
-| Endpoint | |
-|---|---|
-| `GET /v1/models` | the names of the models loaded (`LFM3-1.7B`, `plamo-embedding-1b`), their `kind` (`chat` or `embedding`), `capabilities` (the features, for a model of `hwnpu-chat list`), `context_length`, and `dimensions` of an embedding model |
-| `POST /v1/chat/completions` | `stream` (SSE), `tools` and `tool_calls`, `reasoning_content`, `max_tokens`, `temperature`, `top_p`, `top_k`, `repetition_penalty`, `seed`, `stop`, `stream_options.include_usage` |
-| `POST /v1/embeddings` | `input` (a string or a list), `encoding_format` (`float` or `base64`), `dimensions` (only the model's 2048), and besides OpenAI's: `input_type` (`query` or `document`, section 4) and `truncate` |
-
-- `--think` (default true) decides whether the model thinks; a request changes it with `reasoning_effort` (none, minimal and low turn it off, medium and high on) or `chat_template_kwargs.enable_thinking`
-- `--think-budget` (default 1024) is the most tokens of thinking: past it, the thinking is closed with a sentence saying so and the model answers from what it has thought. A small model otherwise thinks for thousands of tokens (minutes at 64 ms a token), and an agent waits meanwhile; the log says `thinking cut` when it happened. `0` leaves the thinking unbounded
-- Requests run one at a time. The beginning a prompt shares with an earlier one is not read again, and `usage.prompt_tokens_details.cached_tokens` says how much. When another conversation comes in between, up to two long conversations are kept aside and come back
-- The prompts read are also kept on disk (`--prompt-cache`, `~/Library/Caches/hwnpu/prompts` by default). After a restart, a prompt that begins like one of them comes back from disk at the last mark inside the shared beginning (a mark every 512 tokens and at the end of each prompt) and only the rest is read; the log says `N tokens from the prompt store`. Up to 4 sequences of 1024 tokens or more are kept per model and conversion, about 19 KiB per token for LFM3-1.7B (12 KiB of keys and values of the full attention layers per token, and 3.5 MB of rings, windows and logits per mark; 145 MB for the 7.9K tokens of OpenCode's first request), the least recently used going first. On an M3, that request reads in 14.6 seconds cold and comes back from the store in 0.2 seconds. `--prompt-cache off` turns it off
-- Generation stops when the model starts going round in circles: one short pattern over and over, or the same lines (or runs of tokens) coming back a third time and more, which a small model asked what it does not know falls into ("- Gifu? Already." "- Mie? Already." ...). An answer that writes out its draft once more is not stopped. In the thinking, the thinking is closed as at `--think-budget` and the model answers; the log says `stopped repeating itself` or `thinking cut going round in circles`
-- `seed` left out (or 0) draws a new one per request. The response (each chunk of a stream too) says which in `seed`, as does the log, so that a request with that `seed` gives the same answer again
-- `--dump DIR` saves each request, its prompt and the generated text, for finding out what a client sends
-- A request goes to the model its `model` names (ignoring case) among the endpoint's kind. When only one model of that kind is loaded, it answers whatever the name; with several, an unknown name answers 404. A model of the other kind (`plamo-embedding-1b` on `/v1/chat/completions`) is an error, and so is an endpoint with no model of its kind loaded
-
-```bash
-curl -s localhost:8080/v1/chat/completions -H 'Content-Type: application/json' -d '{"model":"lfm3","messages":[{"role":"user","content":"What is the capital of Japan?"}]}'
-```
+The OpenAI compatible API (`/v1/chat/completions`, `/v1/responses`, `/v1/completions`, `/v1/embeddings`) is `hwnpu-server`'s: see [SERVER.md](SERVER.md). `hwnpu-chat opencode` (section 6) runs the same server for OpenCode by itself.
 
 ## 4. Embeddings (PLaMo-Embedding-1B)
 
@@ -242,7 +217,7 @@ In the terminal, each line typed is a document kept for searching, and a line st
 > ? 日本の首都はどこ？
 ```
 
-Over the API (`serve` with `plamo-embedding-1b` in `-m`):
+Over the API (`hwnpu-server` with `plamo-embedding-1b` in `-m`, [SERVER.md](SERVER.md)):
 
 ```bash
 curl -s localhost:8080/v1/embeddings -H 'Content-Type: application/json' -d '{"model":"plamo-embedding-1b","input":["東京は日本の首都です。","最近は随分と暖かくなりましたね。"]}'
@@ -380,7 +355,28 @@ go run ./cmd/hwnpu-chat agent
 - A 1.7B model needs guards more than rules, as little-coder's work on Pi shows. `edit` and `write` on a file it has not read in the conversation are refused with a hint to read it first. Its thinking is closed at `--think-budget` tokens (1024, as in hwnpu-chat) so that it answers from what it has thought. When it writes its final answer and adds a call anyway, round after round, the second such answer ends the task; a call made twice in a row is not run but answered with a hint to stop, and a third time, like the last round, is followed by one request without tools for the summary. Paths like `/main.go` that it writes for `main.go` are taken as relative, `cd` to a directory it has not seen is refused with the rest of the command to run, and the directory's long absolute path is `.` in what it sees
 - An example on an M3, "fix the bug in the add function of main.go" (`a - b` to `a + b`): 8 requests in 53 seconds, with the model compiled already (loading it takes about 15 seconds then, and about 3 minutes the first time, while Core ML compiled it then; hwnpu-chat now runs on Core AI it). The first request read 629 tokens in 1.3 seconds, the later ones only the new messages (0.1 to 0.4 seconds), and it generated at 15 to 16 tokens/s. It read the file, changed the line with edit, read it again, tried `cd /tmp` (refused), ran `go run main.go`, saw 5, and answered with a summary. Earlier forms of the prompt show how little a 1.7B model forgives: with the directory's absolute path in the system prompt it copied the path wrong for 30 rounds, refusing `/main.go` as outside the directory cost another 30, and it kept adding `echo done` after its final answer until repeated answers ended the task. Section [cli](docs/design/cli.md) of [docs/design/README.md](docs/design/README.md) has the details
 
-## 8. Limits
+## 8. `hwnpu-chat acp`: the agent in an editor (Agent Client Protocol)
+
+`hwnpu-chat acp` is the agent of section 7 for an editor that runs agents with the [Agent Client Protocol](https://agentclientprotocol.com) (Zed, and the others that speak it): the editor starts it and talks JSON-RPC on its standard input and output. In Zed's `settings.json`:
+
+```json
+{
+  "agent_servers": {
+    "hwnpu": { "command": "hwnpu-chat", "args": ["acp", "-m", "LFM3-1.7B"] }
+  }
+}
+```
+
+- It takes the flags of `agent` but the task, `-C` and `--session`: each session works in the directory the editor gives it, with that directory's `AGENTS.md` and notes. All sessions run on one chat model, loaded while the editor starts; the first session waits for it. A model that is not here is downloaded without asking (standard input is the editor's), and what it takes is logged
+- The model's thinking and answer stream into the editor's panel, each call shows as a tool call with its kind (read, edit, execute, search, fetch) and file, and ends completed or failed with what the model was told; an edit or a write shows its diff
+- Before a command or a change to a file the editor asks: allow, always allow (for the rest of the session: that command, or edit or write for any file) or reject. `--yes` runs them without asking, `--allow` as in `agent`. The confinement of section 7 holds as it is
+- Stopping in the editor (session/cancel) stops the task, and the conversation is left as it was before the prompt
+- A prompt's mentions of files become their paths (relative to the directory), and the files the editor embeds go after the prompt with their text. Images are not read
+- The MCP servers the editor passes (its context servers, over stdio) are started in the session's directory, and their tools are offered after the agent's own, named `SERVER_TOOL`. A tool the server does not mark read only is asked about as a command is. A server that does not start is logged and left out; they stop when the editor closes the connection. Each tool adds its declaration to every request, so a 1.7B model with many tools has less context and chooses worse: offer the servers a task needs
+- Not done yet: loading or listing earlier sessions, modes and config options (such as a model picker), and the editor's file system and terminals (the agent reads and writes the files and runs the commands itself)
+- Its log (loading, a line per session and prompt) goes to standard error, which the editor keeps (Zed: `dev: open acp logs`); anything else printed goes there too, so that standard output carries the protocol alone
+
+## 9. Limits
 
 - OpenCode first asks for a title of the conversation. This model thinks before answering even when told not to, and the main request waits meanwhile; `--think-budget` (default 1024 tokens, about a minute) bounds the wait
 - With 1.7B parameters and 4 bit weights, factual answers can be wrong. Letting it think helps

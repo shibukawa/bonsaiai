@@ -351,7 +351,7 @@ hwnpu/flux-3-image-klein on Hugging Face asks you to agree to its terms before d
 - 既定は device flow (今の `signIn`: hwnpu の OAuth アプリ、`openid` と `gated-repos` だけ、ブラウザのない機械や SSH でも使える)。トークンは 15 分で、大きなダウンロードの途中で切れたら refresh token で黙って更新する (今のまま)
 - **`t` でトークンを貼る** (新): 画面に出さずに読む (`console` のエコーなし)。device flow が使えない環境 (組織の方針で OAuth アプリを許していない、など) のため。貼ったものもプロセスのメモリにだけ置き、書かない。残したい人には `hf auth login` を勧める (そのファイルは 1 番目に読む)
 - 貼ったトークンも 401 なら、もう 1 度だけ聞く。2 回目もだめならエラー
-- 端末がないとき (`hwnpu-chat serve`、スクリプト): 聞かずにエラー。同意のページ、`HF_TOKEN` か `hf auth login`、手元で変換するなら `HWNPU_MODEL_HUB=false` を並べて出す
+- 端末がないとき (`hwnpu-server`、スクリプト): 聞かずにエラー。同意のページ、`HF_TOKEN` か `hf auth login`、手元で変換するなら `HWNPU_MODEL_HUB=false` を並べて出す
 - アプリ (`modelstore`): `Options.Auth` にコールバック (device flow のコードを出す、トークンを聞く) を渡せるようにする。渡さなければ端末のないときと同じエラー
 
 **403 (アカウントがまだ同意していない)**: 今のとおり、ページを出して Enter を待ち、やり直す。
@@ -396,7 +396,7 @@ hwnpu/flux-3-image-klein on Hugging Face asks you to agree to its terms before d
 - カードは元のリポジトリとコミットを最初に示し、`base_model` で元のページの「量子化」に並べる (3 節)。性能や使い方の説明は元のカードに任せ、hwnpu で動かすことに関わること (対象、大きさ、確かめた機械) だけ書く
 - 元が取り下げたり、ライセンスを変えたりしたら合わせる (取り下げなら HF のリポジトリを非公開にし、`hub` を外したリリースを出す)
 
-公開して配るので、モデルごとに決める。**gated かどうかは元のリポジトリに合わせる**: 元が gated なら同じ条件で gated (承認は auto、同意の文と LICENSE へのリンクも元から写す)、元が gated でなければ gated にしない。元より厳しくしても法的な意味はなく、取る手間 (同意が 2 回、`hwnpu-chat serve` のように端末のないときはトークンが要る) が増えるだけ。
+公開して配るので、モデルごとに決める。**gated かどうかは元のリポジトリに合わせる**: 元が gated なら同じ条件で gated (承認は auto、同意の文と LICENSE へのリンクも元から写す)、元が gated でなければ gated にしない。元より厳しくしても法的な意味はなく、取る手間 (同意が 2 回、`hwnpu-server` のように端末のないときはトークンが要る) が増えるだけ。
 
 gated は「落とす前に同意させる」仕組みで、再配布してよいかの確認の代わりにはならない。確かめるのはライセンスごとに 1 回 (今は 4 つ): 量子化した派生物を再配布してよいか、LICENSE の写しや表示の義務、名前の付け方の決まり。結果はこの表に書き、カードの生成もこれを読む。
 

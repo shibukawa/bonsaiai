@@ -95,7 +95,7 @@ AMD の「CPU」の 5 つ (姿勢、検出、OCR、音高、音符) は、どれ
 
 ### 2.4 API の口
 
-`hwnpu-chat serve` の口は `/v1/models`、`/v1/chat/completions`、`/v1/embeddings` の 3 つです (`internal/chat/server.go`)。モデルはあるのに、口がない機能があります。
+`hwnpu-server` ([SERVER.ja.md](SERVER.ja.md)) の口は `/v1/models`、`/v1/chat/completions`、`/v1/responses`、`/v1/completions`、`/v1/embeddings` です (`ai/server/openai`)。モデルはあるのに、口がない機能があります。
 
 - `/v1/audio/transcriptions` (Whisper)、`/v1/audio/speech` (LFM3-Audio)、`/v1/images/generations` (FLUX.2 klein、Anima)
 - 画像の解析の口 (Cloud Vision の `images:annotate` のように、1 回で検出、OCR、顔、姿勢、ラベルを返す)

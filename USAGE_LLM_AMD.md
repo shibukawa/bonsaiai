@@ -14,7 +14,7 @@ go run ./cmd/hwnpu-chat -m ~/models/gemma-4-E2B-it.amd-npu2
 go run ./cmd/hwnpu-chat agent -m ~/models/gemma-4-E2B-it.amd-npu2 "Summarize README.md"
 ```
 
-When there is no Apple or Intel NPU but there is an AMD NPU, `hwnpu-chat` (`chat`, `agent`, `serve`) does not need an export directory in `-m`. It picks the export of the `-m` model (LFM3-1.7B by default) from `~/models/NAME.amd-npu2-q4`, or else `~/models/NAME.amd-npu2` (`go run ./cmd/hwnpu-chat -m gemma-4-E2B-it`). Uses and families pick by memory, as on the other NPUs (`-m translate`, `-m chat`). On loading, it prints for each part of the export (`decode`, `prompt`) either `all on the NPU` (green) or, when a step runs on the host, `NOT all on the NPU` (red).
+When there is no Apple or Intel NPU but there is an AMD NPU, `hwnpu-chat` (`chat`, `agent`, `acp`) and `hwnpu-server` do not need an export directory in `-m`. It picks the export of the `-m` model (LFM3-1.7B by default) from `~/models/NAME.amd-npu2-q4`, or else `~/models/NAME.amd-npu2` (`go run ./cmd/hwnpu-chat -m gemma-4-E2B-it`). Uses and families pick by memory, as on the other NPUs (`-m translate`, `-m chat`). On loading, it prints for each part of the export (`decode`, `prompt`) either `all on the NPU` (green) or, when a step runs on the host, `NOT all on the NPU` (red).
 
 When there is no export, it works like the first run on the other NPUs, which downloads and converts the model. The first run downloads the checkpoint to `~/.cache/hwnpu/models/NAME` (only the files the export reads), exports it with IRON to `~/models/NAME.amd-npu2-q4` (`-q6` for Qwen3.5 0.8B and 2B), then runs it. How to export is written in the model's recipe, `amd` in model-recipes.yaml (`args: [lfm3, "{in}", "{out}", --max-seq-len, "12288", --q4]` and so on; [docs/model-recipes.md](docs/model-recipes.md)). Exporting needs the IRON environment (mlir-aie, Peano, Python 3.12; step 2 of [INSTALL_AMD.md](INSTALL_AMD.md)). Pass that virtual environment in `HWNPU_IRON_ENV`, or a script that sets it up (one that bash sources); without it, the python3 in PATH is used. Without the environment, it stops and says what to install. The export's output stays in `~/models/NAME.amd-npu2-q4.log`. Models without that recipe (Qwen3-0.6B, the embedding models) do not run on the AMD NPU (the RUNS FROM column of `hwnpu-chat list`).
 
@@ -45,7 +45,7 @@ LFM3-VL-2B, LFM3-Audio-2B and LFM3-Omni-2B are also exported with hwnpu's IRON a
 python tools/amd/iron_export_lm.py lfm3vl ~/models/LFM3-VL-2B ~/models/LFM3-VL-2B.amd-npu2-q4 --max-seq-len 12288 --prefill-chunk 2048 --q4
 python tools/amd/iron_export_lm.py lfm3audio ~/models/LFM3-Audio-2B ~/models/LFM3-Audio-2B.amd-npu2-q4 --max-seq-len 12288 --prefill-chunk 2048 --q4
 python tools/amd/iron_export_lm.py lfm3omni ~/models/LFM3-Omni-2B ~/models/LFM3-Omni-2B.amd-npu2-q4 --max-seq-len 12288 --prefill-chunk 2048 --q4
-go run ./cmd/hwnpu-chat serve -m ~/models/LFM3-VL-2B.amd-npu2-q4 --listen 127.0.0.1:8080
+go run ./cmd/hwnpu-server -m ~/models/LFM3-VL-2B.amd-npu2-q4 --listen 127.0.0.1:8080
 ```
 
 ## Images and audio with Gemma 4 E2B
@@ -54,12 +54,12 @@ To have Gemma 4 E2B read images and audio too, export it with its towers (the vi
 
 ```bash
 python tools/amd/iron_export_lm.py gemma4mm ~/models/gemma-4-E2B-it ~/models/gemma-4-E2B-it.mm.amd-npu2 --max-seq-len 4096 --prefill-chunk 1024
-go run ./cmd/hwnpu-chat serve -m ~/models/gemma-4-E2B-it.mm.amd-npu2 --listen 127.0.0.1:8080
+go run ./cmd/hwnpu-server -m ~/models/gemma-4-E2B-it.mm.amd-npu2 --listen 127.0.0.1:8080
 ```
 
 ## Memory and disk
 
-NPU buffers are pinned memory and do not show in the process's RSS (1.8 GB for Gemma 4 E2B in 4 bit). `hwnpu-chat` (`chat`, `agent`, `serve`) unloads an AMD NPU export from the device and gives its memory back while no request comes for `--idle` (5 minutes by default), and loads it again on the next request (1 to 2 seconds for E2B). The conversation goes on from where it was, copied to the host. `--idle 0` never unloads. Exports with images and audio do not load the towers' weights until the first image or audio comes (2.82 → 1.83 GB for Gemma 4 E2B in 4 bit, 51 MiB more than the text only export; 0.7 seconds at the first image or audio; [docs/design/amd-llm.md](docs/design/amd-llm.md)), so the same export also serves for text alone.
+NPU buffers are pinned memory and do not show in the process's RSS (1.8 GB for Gemma 4 E2B in 4 bit). `hwnpu-chat` (`chat`, `agent`, `acp`) and `hwnpu-server` unload an AMD NPU export from the device and gives its memory back while no request comes for `--idle` (5 minutes by default), and loads it again on the next request (1 to 2 seconds for E2B). The conversation goes on from where it was, copied to the host. `--idle 0` never unloads. Exports with images and audio do not load the towers' weights until the first image or audio comes (2.82 → 1.83 GB for Gemma 4 E2B in 4 bit, 51 MiB more than the text only export; 0.7 seconds at the first image or audio; [docs/design/amd-llm.md](docs/design/amd-llm.md)), so the same export also serves for text alone.
 
 Several exports of the same model (text only and with images and audio, 4 bit and bf16, and so on) hold the same files (2.2 GiB of `ple.bin` for Gemma 4 E2B, for example: its per-layer embeddings in int8, 4.4 GiB in exports made before 2026-11-17). When the disk holding the models has a file system that can share copies, such as Btrfs or XFS (reflink), or ReFS or Dev Drive on Windows, hwnpu replaces files, and the starts of files, that hold the same bytes as a neighboring export with such shared copies (reflinks) the first time it reads an export. The disk then holds only one of them (15.2 → 8.2 GiB for two exports of Gemma 4 E2B; they stay ordinary files). On ext4 and NTFS it does nothing ([docs/design/distribution.md](docs/design/distribution.md); not yet tried on Windows hardware).
 

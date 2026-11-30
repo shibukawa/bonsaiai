@@ -1,0 +1,58 @@
+# hwnpu-server: the APIs of the cloud's services
+
+[日本語](SERVER.ja.md)
+
+`hwnpu-server` serves the NPU's models with the APIs of the cloud's services, for the programs written for them. For now it is the OpenAI API, for the chat and embedding models of [CHAT.md](CHAT.md); the speech and image endpoints come later ([CLOUD_AI_COMPATIBILITY.md](CLOUD_AI_COMPATIBILITY.md)). The models run in hwnpud, as hwnpu-chat's do.
+
+## 1. Run it
+
+```bash
+go run ./cmd/hwnpu-server
+```
+
+```bash
+go run ./cmd/hwnpu-server --listen 127.0.0.1:8080 -m LFM3-1.7B,plamo-embedding-1b
+```
+
+| Endpoint | |
+|---|---|
+| `GET /v1/models` | the models (below): their names (`LFM3-1.7B`, `plamo-embedding-1b`), `kind` (`chat` or `embedding`), `capabilities` (the features, for a model of `hwnpu-chat list`), `available`, `loaded`, `status` (`loaded`, `loaded at its first request`, or `not available: ` and why), `default`, and for a model loaded `context_length`, and `dimensions` of an embedding model |
+| `POST /v1/chat/completions` | `stream` (SSE), `tools` and `tool_calls`, `reasoning_content`, `max_tokens`, `temperature`, `top_p`, `top_k`, `repetition_penalty`, `seed`, `stop`, `stream_options.include_usage` |
+| `POST /v1/responses` | the Responses API (Codex CLI, the OpenAI Agents SDK): `input` (a text, or items: messages with `input_text`, `input_image`, `input_audio` and `output_text`, `function_call`, `function_call_output`, `reasoning`), `instructions`, `tools` of type `function` (others such as `web_search` are left out, and logged), `tool_choice`, `stream` (the response's events), `max_output_tokens`, `reasoning.effort`, `text.format`, `previous_response_id` and `store`, and the fields above that say how tokens are drawn. The output is a `reasoning` item (its text as `reasoning_text`), a `message` and a `function_call` per call; `GET /v1/responses/{id}` returns a response kept |
+| `POST /v1/completions` | the legacy completions: the model continues `prompt` as it is, without its chat format (its beginning of sequence alone goes before it) and without thinking. `max_tokens` (16 when left out, as OpenAI's; `-1` until the cache is full), `stream`, `echo`, `stop` and the sampling fields; `suffix`, `n` and `best_of` above 1 and `logprobs` are refused |
+| `POST /v1/embeddings` | `input` (a string or a list), `encoding_format` (`float` or `base64`), `dimensions` (only the model's 2048), and besides OpenAI's: `input_type` (`query` or `document`, [CHAT.md](CHAT.md) section 4) and `truncate` |
+
+- `--think` (default: the model's definition) decides whether the model thinks; a request changes it with `reasoning_effort` (none, minimal and low turn it off, medium and high on) or `chat_template_kwargs.enable_thinking`
+- `--think-budget` (default 1024) is the most tokens of thinking: past it, the thinking is closed with a sentence saying so and the model answers from what it has thought. A small model otherwise thinks for thousands of tokens (minutes at 64 ms a token), and an agent waits meanwhile; the log says `thinking cut` when it happened. `0` leaves the thinking unbounded
+- Requests run one at a time. The beginning a prompt shares with an earlier one is not read again, and `usage.prompt_tokens_details.cached_tokens` says how much. When another conversation comes in between, up to two long conversations are kept aside and come back
+- The prompts read are also kept on disk (`--prompt-cache`, `~/Library/Caches/hwnpu/prompts` by default). After a restart, a prompt that begins like one of them comes back from disk at the last mark inside the shared beginning (a mark every 512 tokens and at the end of each prompt) and only the rest is read; the log says `N tokens from the prompt store`. Up to 4 sequences of 1024 tokens or more are kept per model and conversion, about 19 KiB per token for LFM3-1.7B (12 KiB of keys and values of the full attention layers per token, and 3.5 MB of rings, windows and logits per mark; 145 MB for the 7.9K tokens of OpenCode's first request), the least recently used going first. On an M3, that request reads in 14.6 seconds cold and comes back from the store in 0.2 seconds. `--prompt-cache off` turns it off
+- Generation stops when the model starts going round in circles: one short pattern over and over, or the same lines (or runs of tokens) coming back a third time and more, which a small model asked what it does not know falls into ("- Gifu? Already." "- Mie? Already." ...). An answer that writes out its draft once more is not stopped. In the thinking, the thinking is closed as at `--think-budget` and the model answers; the log says `stopped repeating itself` or `thinking cut going round in circles`
+- `seed` left out (or 0) draws a new one per request. The response (each chunk of a stream too) says which in `seed`, as does the log, so that a request with that `seed` gives the same answer again
+- `--dump DIR` saves each request, its prompt and the generated text, for finding out what a client sends
+- The models of `-m` are loaded at the start and kept. The other chat and embedding models of the definitions are listed too (`--no-others`: not): those ready here (downloaded and prepared) are loaded at the first request that names one and let go after `--unload-after` (10 minutes) without a request; the others are listed with `"available": false` and why (`not downloaded (about 1.2 GB; hwnpu-chat -m NAME downloads and prepares it)`), and a request that names one answers 404 with the code `model_not_available`. Nothing is downloaded for a request: `hwnpu-chat -m NAME` (or `serve -m NAME`) does that. Two models loaded at once take the memory of both
+- A request goes to the model its `model` names (ignoring case, or a use or a family that picks it) among the endpoint's kind; one that names none goes to the default of the kind, `--default NAME,...` (a chat model and an embedding model) or else the first of each kind in `-m`. When only one model of the kind is available, it answers whatever the name; with several, an unknown name answers 404. A model of the other kind (`plamo-embedding-1b` on `/v1/chat/completions`) is an error, and so is an endpoint with no model of its kind
+- The Responses API keeps the latest 64 responses in memory (not with `"store": false`) for `previous_response_id`, which continues one's conversation; its `instructions` are not carried over, as in OpenAI's. A restart forgets them
+
+```bash
+curl -s localhost:8080/v1/chat/completions -H 'Content-Type: application/json' -d '{"model":"lfm3","messages":[{"role":"user","content":"What is the capital of Japan?"}]}'
+```
+
+## 2. Options
+
+| Option | Default | |
+|---|---|---|
+| `--listen ADDR` | `127.0.0.1:8080` | the address to serve at |
+| `-m`, `--model NAME,...` | `LFM3-1.7B` | the models loaded at the start and kept: names of `hwnpu-chat list`, uses or families, or repositories `OWNER/NAME`. They are made ready first when they are not here (asked on a terminal; `--yes-download` does not ask). Empty (`-m ""`) for none |
+| `--default NAME,...` | the first of each kind of `-m` | the models a request that names none goes to: a chat model and an embedding model |
+| `--others`, `--no-others` | on | list the other chat and embedding models of the definitions |
+| `--unload-after DURATION` | `10m` | let a model loaded at a request go after this long without one (`0`: keep it) |
+| `--think`, `--no-think` | the model's definition | whether a chat model thinks when a request does not say |
+| `--think-budget TOKENS` | `1024` | the most tokens of thinking (`0`: no limit) |
+| `--dump DIR` | none | save each chat request, its prompt and the generated text |
+| `--backend NAME` | `HWNPU_BACKEND`, else the NPU found | `coreai`, `intel`, `levelzero`, `openvino` |
+| `--prompt-cache DIR` | prompts in the cache | keep the prompts read on disk (`off`: not) |
+| `--idle DURATION` | `5m` | AMD's NPU: give the NPU's memory back after this long without a request |
+| `--models FILES` | none | more definition files (models.yaml's form) |
+
+How a chat model is converted (`--context`, `--paged`, `--package`, ...) is hwnpu-chat's: convert it there first (`hwnpu-chat -m NAME --context ...`), or write a definition of your own in a `--models` file. `hwnpu-chat serve`, which served this API before, is gone; `hwnpu-chat opencode` still runs the server for OpenCode by itself.
+

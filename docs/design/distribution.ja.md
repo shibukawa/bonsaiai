@@ -154,7 +154,7 @@ converted/MODEL/TARGET/EXPORT/VERSION/   変換結果。entry.json を最後に�
 - 401 で、API (`/api/models/OWNER/NAME`、トークンなし) が `gated` と言い、端末に人がいれば、OAuth 2.0 のデバイスフロー (RFC 8628) でサインインする: hwnpu の公開 OAuth アプリ (`hfClientID`、秘密鍵なし、`HWNPU_HF_CLIENT_ID` で差し替え)、スコープは `openid` と `gated-repos` だけ (アカウントが同意した公開の同意制リポジトリを読めるだけ。非公開のリポジトリもプロフィールも読めない)。コードを https://hf.co/oauth/device に入れる。SSH 越しでもブラウザのない機械でも使える
 - トークンはプロセスのメモリだけ。アクセストークンの寿命は 15 分で、refresh token (これもメモリだけ) で 401 のときに黙って取り直す。取り直せなければもう一度サインイン
 - 403 (アカウントが未同意): リポジトリのページを示し、Enter で再試行
-- 端末がないとき (`hwnpu-chat serve`、スクリプト): 同意のページと `HF_TOKEN` の作り方を書いたエラー
+- 端末がないとき (`hwnpu-server`、スクリプト): 同意のページと `HF_TOKEN` の作り方を書いたエラー
 - API が gated と言わない 401 (存在しない名前、非公開) は普通のエラーで、サインインしない
 - `HF_TOKEN` は CI のときだけ勧める
 

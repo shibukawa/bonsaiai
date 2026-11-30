@@ -23,7 +23,7 @@ hwnpu は、NPU で AI のモデルを動かす Go のライブラリの集ま�
 | `hwnpu/ai/agent/memory` | 会話をまたぐメモ: 置き場所のインタフェース (`Store`、名前付きの組 `Sets`)、JSON lines のファイル (`File`)、その組のディレクトリ (`Dir`、`DefaultDir`)、順位付け (`Core`、`Search`: BM25) | v0 |
 | `hwnpu/ai/agent/coding` | コーディングのエージェント (`Session`: read、edit、write、bash と search、fetch の道具、Pi のループ、古い結果を畳んで文脈に収める)。`hwnpu-chat agent` が使う | v0 |
 | `hwnpu/ai/agent/voice` | 声のアシスタント: 名前で呼ばれた頼みを聞いて答える (`Listener`: 間で先に書き起こしてエージェントを始める、ショートカット)、読み上げ (`Voice`: 文ごと、決まった言葉のキャッシュ、合図の音)、呼び名 (`Wake`)、`Splitter` | v0 |
-| `hwnpu/ai/server/openai` | OpenAI 互換の口 (`/v1/models`、`/v1/chat/completions`、`/v1/embeddings`) の `http.Handler`。`hwnpu-chat serve` が使う | v0 |
+| `hwnpu/ai/server/openai` | OpenAI 互換の口 (`/v1/models`、`/v1/chat/completions`、`/v1/embeddings`) の `http.Handler`。`hwnpu-server` が出し、`hwnpu-chat opencode` も使う (`/v1/responses`、`/v1/completions` もある) | v0 |
 | `hwnpu/ai/server/systemone` | llama.cpp の System One API (`/v1/systemone`) の `http.Handler`。`hwnpu-chat systemone --listen` が使う | v0 |
 | `hwnpu/ai/cli` | アプリのコマンドラインに足すサブコマンド: `models` (一覧、ダウンロード、コンパイル)、`status`。コマンドラインのライブラリに依存しない | v0 |
 | `hwnpu/ai/cli/konghelper` | そのサブコマンドの kong 用のアダプタ | v0 |
@@ -333,9 +333,9 @@ hwnpu-dev bundle -target coreai -use transcribe,translate,speech,vad -memory 8,1
 
 ## 8. ローカルサーバー (`github.com/shibukawa/hwnpu/ai/server`)
 
-> この節は計画。できているのは `ai/server/openai` の文のための 3 つの口 (`openai.Server`、`openai.Load(ctx, rt, chats, embedders)`、`hwnpu-chat serve` と `opencode` が使う) と `ai/server/systemone` だけ。共通の `ai/server` (`server.New`、`Mount`、トークン、許すディレクトリ) と音声の口はまだない。
+> この節は計画。できているのは `ai/server/openai` の文のための 3 つの口 (`openai.Server`、`openai.Load(ctx, rt, chats, embedders)`、`hwnpu-server` と `hwnpu-chat opencode` が使う) と `ai/server/systemone` だけ。共通の `ai/server` (`server.New`、`Mount`、トークン、許すディレクトリ) と音声の口はまだない。
 
-`http.Handler` として作り、アプリが自分のサーバーに組み込める。`hwnpu-chat serve` もこれを使う。**既存のサービスの API との互換は、サービスごとに下のパッケージに分ける**。共通の部分 (仕事の置き場、認証、読み書きしてよいディレクトリ、ストリーム) は `ai/server` に置き、互換のパッケージはそれぞれの形の要求を `ai` の呼び出しに直す薄い層にする。
+`http.Handler` として作り、アプリが自分のサーバーに組み込める。`hwnpu-server` もこれを使う。**既存のサービスの API との互換は、サービスごとに下のパッケージに分ける**。共通の部分 (仕事の置き場、認証、読み書きしてよいディレクトリ、ストリーム) は `ai/server` に置き、互換のパッケージはそれぞれの形の要求を `ai` の呼び出しに直す薄い層にする。
 
 ```
 ai/server               共通: 仕事の置き場と待ち行列、トークン、許すディレクトリ、/v1/capabilities、

@@ -1,0 +1,58 @@
+# hwnpu-server: クラウドのサービスの API
+
+[English](SERVER.md)
+
+`hwnpu-server` は、NPU のモデルをクラウドのサービスの API で出し、それ向けに書かれたプログラムから使えるようにします。今は OpenAI の API で、[CHAT.ja.md](CHAT.ja.md) のチャットと埋め込みのモデルを出します。音声と画像の口はこのあと足します ([CLOUD_AI_COMPATIBILITY.ja.md](CLOUD_AI_COMPATIBILITY.ja.md))。モデルは hwnpu-chat と同じく hwnpud で動きます。
+
+## 1. 動かす
+
+```bash
+go run ./cmd/hwnpu-server
+```
+
+```bash
+go run ./cmd/hwnpu-server --listen 127.0.0.1:8080 -m LFM3-1.7B,plamo-embedding-1b
+```
+
+| エンドポイント | |
+|---|---|
+| `GET /v1/models` | モデル (下記) の名前 (`LFM3-1.7B`、`plamo-embedding-1b`)、用途 `kind` (`chat` か `embedding`)、機能 `capabilities` (`hwnpu-chat list` にあるモデルのみ)、`available`、`loaded`、`status` (`loaded`、`loaded at its first request`、`not available: ` と理由)、`default`、読み込み済みのモデルは `context_length`、埋め込みモデルは `dimensions` も |
+| `POST /v1/chat/completions` | `stream` (SSE)、`tools` と `tool_calls`、`reasoning_content`、`max_tokens`、`temperature`、`top_p`、`top_k`、`repetition_penalty`、`seed`、`stop`、`stream_options.include_usage` |
+| `POST /v1/responses` | Responses API (Codex CLI、OpenAI Agents SDK): `input` (文字列か、項目の配列。`input_text`、`input_image`、`input_audio`、`output_text` のメッセージ、`function_call`、`function_call_output`、`reasoning`)、`instructions`、種類 `function` の `tools` (`web_search` などほかの種類は外してログに書く)、`tool_choice`、`stream` (応答のイベント)、`max_output_tokens`、`reasoning.effort`、`text.format`、`previous_response_id` と `store`、上のサンプリングのフィールド。出力は `reasoning` (考えた文を `reasoning_text` に)、`message`、呼び出しごとの `function_call` です。`GET /v1/responses/{id}` で残した応答を返します |
+| `POST /v1/completions` | 旧来の completions: モデルが `prompt` をそのまま続けます。チャットの形式にはせず (前に付くのはモデルの文頭のトークンだけ)、考えません。`max_tokens` (省くと OpenAI と同じく 16、`-1` でキャッシュが埋まるまで)、`stream`、`echo`、`stop` とサンプリングのフィールド。`suffix`、1 を超える `n` と `best_of`、`logprobs` は断ります |
+| `POST /v1/embeddings` | `input` (文字列かその配列)、`encoding_format` (`float` か `base64`)、`dimensions` (モデルの 2048 のみ)、OpenAI にないものとして `input_type` (`query` か `document`、[CHAT.ja.md](CHAT.ja.md) 4 節) と `truncate` |
+
+- 考えるかどうかは `--think` (既定はモデルの定義) で決め、要求ごとに `reasoning_effort` (none、minimal、low で考えない、medium、high で考える) か `chat_template_kwargs.enable_thinking` で変えられます
+- `--think-budget` (既定 1024) は考えるトークン数の上限です。超えたら「もう時間がない」という一文で思考を閉じ、そこまでの考えで答えさせます。小さなモデルは放っておくと数千トークン考え (1 トークン 64 ms なら数分)、エージェントはその間待たされます。切ったときはログに `thinking cut` と出ます。`0` で無制限
+- 要求は 1 つずつ処理します。前の要求と共通の先頭は読み直さず、`usage.prompt_tokens_details.cached_tokens` にその数が入ります。別の会話が割り込んでも、長い会話は 2 本まで取っておいて戻ります
+- 読んだプロンプトはディスクにも残します (`--prompt-cache`、既定は `~/Library/Caches/hwnpu/prompts`)。起動し直した後、先頭が同じプロンプトは、共通の先頭の中の最後の印 (512 トークンごとと各プロンプトの終わりに取る) からディスクで戻り、残りだけを読みます。ログに `N tokens from the prompt store` と出ます。モデルと変換ごとに 1024 トークン以上の系列を 4 本まで残し、LFM3-1.7B で 1 トークンあたり約 19 KiB (全注意の層の K/V が 1 トークン 12 KiB、印ごとのリングと窓とロジットが 3.5 MB。OpenCode の最初の要求 7.9K トークンで 145 MB)、使われていないものから消します。M3 では、その要求を冷えた状態で読むと 14.6 秒、ストアから戻すと 0.2 秒です。`--prompt-cache off` で止まります
+- 堂々めぐりを始めたら止めます。短い同じ並びの繰り返しのほか、同じ行 (やトークンの並び) が 3 回目以降も戻ってくる繰り返しです。小さなモデルは知らないことを聞かれるとこれに落ちます (「- Gifu? Already.」「- Mie? Already.」…)。下書きをもう 1 回清書する答えは止めません。思考の中なら `--think-budget` に届いたときと同じく思考を閉じて答えさせます。ログに `stopped repeating itself` か `thinking cut going round in circles` と出ます
+- `seed` を省くか 0 にすると要求ごとに新しい seed を引きます。使った seed は応答 (ストリームなら各チャンクにも) の `seed` とログに出ます。その `seed` で送り直せば同じ答えになります
+- `--dump DIR` で、要求、プロンプト、生成した文を要求ごとに保存します。クライアントが何を送っているかを調べるときに使います
+- `-m` のモデルは起動時に読み込み、そのまま置いておきます。定義にあるほかのチャットと埋め込みのモデルも一覧に出します (`--no-others` で出さない)。手元で準備済み (ダウンロードと変換が済んだもの) なら、名前を指した最初の要求で読み込み、要求のないまま `--unload-after` (10 分) たつと手放します。それ以外は `"available": false` と理由 (`not downloaded (about 1.2 GB; hwnpu-chat -m NAME downloads and prepares it)`) を付けて出し、その名前の要求には 404 (コード `model_not_available`) を返します。要求のためにダウンロードはしません。それは `hwnpu-chat -m NAME` (か `serve -m NAME`) の役目です。2 つを同時に読み込むと両方の分のメモリを使います
+- 要求は、エンドポイントの用途のモデルのうち `model` の名前 (大文字小文字は区別しない。それを選ぶ用途やファミリーでもよい) のものに行きます。名前のない要求はその用途の既定のモデルに行きます。既定は `--default NAME,...` (チャットと埋め込みを 1 つずつ)、なければ `-m` の用途ごとの最初のものです。その用途で使えるモデルが 1 つだけなら、名前にかかわらずそれが答えます。複数あるときに知らない名前なら 404 です。用途の違うモデルの名前 (`/v1/chat/completions` に `plamo-embedding-1b`) や、その用途のモデルがないエンドポイントはエラーになります
+- Responses API は最新の 64 個の応答をメモリに残し (`"store": false` なら残さない)、`previous_response_id` でその会話を続けられます。OpenAI と同じく、前の `instructions` は引き継ぎません。起動し直すと忘れます
+
+```bash
+curl -s localhost:8080/v1/chat/completions -H 'Content-Type: application/json' -d '{"model":"lfm3","messages":[{"role":"user","content":"日本の首都は？"}]}'
+```
+
+## 2. オプション
+
+| オプション | 既定 | |
+|---|---|---|
+| `--listen ADDR` | `127.0.0.1:8080` | 待ち受けるアドレス |
+| `-m`、`--model NAME,...` | `LFM3-1.7B` | 起動時に読み込んで置いておくモデル: `hwnpu-chat list` の名前、用途やファミリー、リポジトリ `OWNER/NAME`。手元になければ先に準備します (端末なら確認し、`--yes-download` なら確認しない)。`-m ""` でなし |
+| `--default NAME,...` | `-m` の用途ごとの最初のもの | 名前のない要求が行くモデル: チャットと埋め込みを 1 つずつ |
+| `--others`、`--no-others` | 出す | 定義にあるほかのチャットと埋め込みのモデルも一覧に出す |
+| `--unload-after DURATION` | `10m` | 要求で読み込んだモデルを、要求のないままこの時間たったら手放す (`0` で手放さない) |
+| `--think`、`--no-think` | モデルの定義 | 要求が言わないとき、チャットのモデルに考えさせるか |
+| `--think-budget TOKENS` | `1024` | 考えるトークン数の上限 (`0` で無制限) |
+| `--dump DIR` | なし | チャットの要求、プロンプト、生成した文を保存する |
+| `--backend NAME` | `HWNPU_BACKEND`、なければ見つけた NPU | `coreai`、`intel`、`levelzero`、`openvino` |
+| `--prompt-cache DIR` | キャッシュの prompts | 読んだプロンプトをディスクに残す (`off` で残さない) |
+| `--idle DURATION` | `5m` | AMD の NPU: 要求のないままこの時間たったら NPU のメモリを返す |
+| `--models FILES` | なし | 追加の定義ファイル (models.yaml の形) |
+
+チャットのモデルの変換のしかた (`--context`、`--paged`、`--package` など) は hwnpu-chat の役目です。先にそちらで変換するか (`hwnpu-chat -m NAME --context ...`)、`--models` のファイルに自分の定義を書きます。以前この API を出していた `hwnpu-chat serve` はなくなりました。`hwnpu-chat opencode` は今も OpenCode のために自分でサーバーを立てます。
+
