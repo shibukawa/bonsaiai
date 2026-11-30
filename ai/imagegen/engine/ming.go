@@ -278,6 +278,13 @@ func loadMingNE(ctx context.Context, g *generator, f airole.Files, e airole.Load
 		return nil, err
 	}
 	m.Logf = logfOf(g.log)
+	switch v := setting(g.model, imagegen.SettingDitAhead, "on"); v {
+	case "on":
+	case "off": // one of the DiT's groups held at a time: less memory, slower steps
+		m.Image.DitAhead = false
+	default:
+		return nil, fmt.Errorf("ai/imagegen: %s's setting %s is on or off, not %q", g.name, imagegen.SettingDitAhead, v)
+	}
 	as, err := flux2klein.NPUAspects(g.model, "apple", flux2klein.NPUGeneration("apple"))
 	if err != nil {
 		return nil, err
