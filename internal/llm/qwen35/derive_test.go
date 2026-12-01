@@ -218,3 +218,16 @@ func (w bf16Weights) Rows(name string, begin, end int) ([]float32, error) { retu
 func (w bf16Weights) Names() []string                                     { return nil }
 func (w bf16Weights) Source() string                                      { return "bf16" }
 func (w bf16Weights) Close() error                                        { return nil }
+
+// A checkpoint derived under BonsaiAI's name before (hwnpu) is derived all the same.
+func TestIsDerivedLegacyKey(t *testing.T) {
+	for raw, want := range map[string]bool{
+		`{"model_type":"qwen3_5_moe","bonsaiai_mxfp4":{"from":"x"}}`: true,
+		`{"model_type":"qwen3_5_moe","hwnpu_mxfp4":{"from":"x"}}`:    true,
+		`{"model_type":"qwen3_5_moe"}`:                               false,
+	} {
+		if got := IsDerived([]byte(raw)); got != want {
+			t.Errorf("IsDerived(%s) = %v, want %v", raw, got, want)
+		}
+	}
+}

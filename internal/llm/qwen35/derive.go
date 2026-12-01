@@ -62,6 +62,10 @@ var DeriveFiles = []string{"tokenizer.json", "tokenizer_config.json", "chat_temp
 // DeriveKey is the key DeriveMXFP4 adds to config.json: what it did, and from what.
 const DeriveKey = "bonsaiai_mxfp4"
 
+// legacyDeriveKey is DeriveKey as hwnpu (BonsaiAI's name before) wrote it: the checkpoints it
+// derived are the same, and are not derived again.
+const legacyDeriveKey = "hwnpu_mxfp4"
+
 // DeriveMXFP4 writes into out a checkpoint of a Qwen3.5-MoE model (qwen3_5_moe) whose experts
 // are MXFP4, which the host runs as they are (MoE.HostExperts, llm.HostRouted): the release's
 // experts are bf16, 64 GB of Qwen3.6-35B-A3B's 72, more than a 16 GB machine can map, and as
@@ -224,7 +228,8 @@ func IsDerived(raw []byte) bool {
 		return false
 	}
 	_, ok := m[DeriveKey]
-	return ok
+	_, legacy := m[legacyDeriveKey]
+	return ok || legacy
 }
 
 type remoteHeader struct {

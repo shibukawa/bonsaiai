@@ -53,6 +53,10 @@ func (s subSource) ReadRange(name string, off, n int64) ([]byte, error) {
 // DeriveKey is the key DeriveMXFP4 adds to config.json: what it did, and from what.
 const DeriveKey = "bonsaiai_mxfp4"
 
+// legacyDeriveKey is DeriveKey as hwnpu (BonsaiAI's name before) wrote it: the checkpoints it
+// derived are the same, and are not derived again.
+const legacyDeriveKey = "hwnpu_mxfp4"
+
 // IsDerived reports whether dir holds a whole checkpoint DeriveMXFP4 wrote (config.json comes
 // last).
 func IsDerived(dir string) bool {
@@ -67,7 +71,11 @@ func IsDerived(dir string) bool {
 	var d struct {
 		Version int `json:"version"`
 	}
-	return json.Unmarshal(m[DeriveKey], &d) == nil && d.Version >= DeriveVersion
+	v, ok := m[DeriveKey]
+	if !ok {
+		v = m[legacyDeriveKey]
+	}
+	return json.Unmarshal(v, &d) == nil && d.Version >= DeriveVersion
 }
 
 // DeriveVersion is what DeriveMXFP4 writes: 2 keeps the image router (image_gate).
