@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -26,21 +27,13 @@ var (
 	rtAPI  *qnn.API
 	rtB    *qnn.Backend
 	rtErr  error
-
-	// linked binds QnnHtp.dll linked into the binary (internal/qnn/qnnhtp, build tag qnnbao); nil
-	// when it is not.
-	linked func() (*qnn.API, error)
 )
 
 // loadRuntime loads QnnHtp.dll (BONSAIAI_QNN_LIB, else the one linked in) once and creates the
 // HTP backend the devices share.
 func loadRuntime() (*qnn.API, *qnn.Backend, error) {
 	rtOnce.Do(func() {
-		if os.Getenv(qnn.LibEnv) == "" && linked != nil {
-			rtAPI, rtErr = linked()
-		} else {
-			rtAPI, rtErr = qnn.Load("")
-		}
+		rtAPI, rtErr = qnn.Load("")
 		if rtErr != nil {
 			if errors.Is(rtErr, dl.ErrNotFound) {
 				rtErr = fmt.Errorf("%w: QNN's HTP front end (%v); set %s to QnnHtp.dll (QAIRT's lib/aarch64-windows-msvc)", types.ErrLibrary, rtErr, qnn.LibEnv)
@@ -52,10 +45,12 @@ func loadRuntime() (*qnn.API, *qnn.Backend, error) {
 	return rtAPI, rtB, rtErr
 }
 
-// Enumerate reports the Hexagon NPU when QnnHtp.dll is named (BONSAIAI_QNN_LIB) or linked in and
-// the HTP backend opens on it; nothing when there is none.
+// Enumerate reports the Hexagon NPU when the HTP backend opens on QnnHtp.dll: the one named
+// (BONSAIAI_QNN_LIB), else the one linked in, when the Snapdragon's NPU driver brought the Hexagon
+// NPU Runtime Driver (hnrdInstalled). Nothing on other machines (an NVIDIA or Ampere Windows on
+// Arm), and nothing when neither DLL is there.
 func (Provider) Enumerate(context.Context) ([]types.DeviceInfo, error) {
-	if os.Getenv(qnn.LibEnv) == "" && linked == nil {
+	if os.Getenv(qnn.LibEnv) == "" && (!qnn.Linked() || !hnrdInstalled()) {
 		return nil, nil
 	}
 	api, b, err := loadRuntime()
@@ -310,4 +305,15 @@ func perfOf(p types.PowerPolicy) qnn.Perf {
 		return qnn.PerfBurst
 	}
 	return qnn.PerfDefault
+}
+
+// hnrdInstalled is whether a driver in the driver store carries the Hexagon NPU Runtime Driver
+// (the Snapdragon NPU driver's HTP\HtpUsrDrv.dll, qcnspmcdm*.inf_arm64_*).
+func hnrdInstalled() bool {
+	root := os.Getenv("SystemRoot")
+	if root == "" {
+		root = `C:\Windows`
+	}
+	found, _ := filepath.Glob(filepath.Join(root, "System32", "DriverStore", "FileRepository", "*", "HTP", "HtpUsrDrv.dll"))
+	return len(found) > 0
 }

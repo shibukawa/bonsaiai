@@ -117,18 +117,24 @@ Distribution and license:
   package that links the DLL's image into the binary and loads it from memory. Its README.md and
   `gen.sh` hold the recipe (QAIRT 2.52.0.261104, `bao build -target windows/arm64 -symbol
   QnnInterface_getProviders -package qnnhtp`), and it carries Qualcomm's `LICENSE.pdf` and notices.
-  Programs built with the tag `qnnbao` (windows/arm64) load it when `BONSAIAI_QNN_LIB` is not set
-  (`backend/qnn`'s `linked`, `qnn.LoadAddr(qnnhtp.SymbolAddr0())`); the planned `qnnembed` is this.
+  It is the default on windows/arm64 (2026-12-02): `internal/qnn` links it there
+  (`linked_windows_arm64.go`), and `qnn.Load("")` takes it when `BONSAIAI_QNN_LIB` is not set.
+  The build tag `noqnnbao` leaves it out. The planned `qnnembed` is this.
+- Of the commands, bonsaiaid and bonsaiai-dev link it; bonsaiai-chat and `ai` clients do not. It
+  is linked on every Windows on Arm, an NVIDIA or Ampere one too: 4.6 MB more, and Bao's init loads
+  the image and runs its DllMain at start (about 45 ms on the X2 Plus). The QNN backend reports a
+  device only when the driver store holds the Hexagon NPU Runtime Driver
+  (`FileRepository\*\HTP\HtpUsrDrv.dll`), so other machines see neither a device nor an error.
 - The package is committed (2026-12-02), so the DLL's object code is in the module. It is internal:
   only BonsaiAI's programs can import it, which keeps it incorporated in this application, not a
-  library others take. Default builds leave it out (no tag), and `go get` of the module downloads
-  it (4.5 MB) but does not link it.
+  library others take. `go get` of the module downloads it (4.5 MB); only windows/arm64 builds
+  link it.
 - On the X2 Plus it runs as the DLL does: the HNRD path, binaries saved and read back,
   bonsaiaid → bonsaiai-chat with LFM3-1.7B at 23.4 tokens/s with burst; the binary grows 4.6 MB. It
   has no module handle, so QnnHtp logs "Failed to get library path from the function pointer." and
   carries on. Bao patches the DLL's code (TLS loads, imports); `gen.sh` gives the same files on every
   run.
-- Builds from source without `qnnbao` (`go install`, `bonsaiai-dev`, `go test`, apps linking the engine) set
+- Builds from source with `noqnnbao` (`go install`, `bonsaiai-dev`, `go test`, apps linking the engine) set
   `BONSAIAI_QNN_LIB` to a `QnnHtp.dll` the developer took from the QAIRT zip
   (`softwarecenter.qualcomm.com/api/download/software/sdks/Qualcomm_AI_Runtime_Community/All/<v>/v<v>.zip`,
   no login; HEAD answers 403, a ranged GET 206). 2.52.0.261104's

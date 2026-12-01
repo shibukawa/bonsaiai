@@ -20,27 +20,29 @@ import (
 )
 
 // backend opens the HTP backend from $BONSAIAI_QNN_LIB copied alone into a temporary folder, so
-// that it runs on the Hexagon NPU Runtime Driver.
+// that it runs on the Hexagon NPU Runtime Driver, or from the QnnHtp.dll linked in when it is not
+// set.
 func backend(t *testing.T) *qnn.Backend {
 	t.Helper()
 	if os.Getenv("BONSAIAI_TEST_NPU") == "" {
 		t.Skip("BONSAIAI_TEST_NPU not set")
 	}
-	src := os.Getenv(qnn.LibEnv)
-	if src == "" {
-		t.Skipf("%s not set", qnn.LibEnv)
-	}
-	dir, err := os.MkdirTemp("", "bonsaiai-qnn-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw, err := os.ReadFile(src)
-	if err != nil {
-		t.Fatal(err)
-	}
-	dst := filepath.Join(dir, filepath.Base(src))
-	if err := os.WriteFile(dst, raw, 0o755); err != nil {
-		t.Fatal(err)
+	dst := ""
+	if src := os.Getenv(qnn.LibEnv); src != "" {
+		dir, err := os.MkdirTemp("", "bonsaiai-qnn-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := os.ReadFile(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dst = filepath.Join(dir, filepath.Base(src))
+		if err := os.WriteFile(dst, raw, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	} else if !qnn.Linked() {
+		t.Skipf("%s not set and QnnHtp.dll not linked", qnn.LibEnv)
 	}
 	api, err := qnn.Load(dst)
 	if err != nil {

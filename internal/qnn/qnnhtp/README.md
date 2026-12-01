@@ -8,14 +8,19 @@ binary and loaded from memory. A Snapdragon X2 then runs on the Hexagon NPU Runt
 that its NPU driver installs, with no DLL beside the program and no `BONSAIAI_QNN_LIB`
 (docs/design/architecture.md, "Qualcomm").
 
-Programs take it with the build tag `qnnbao` (windows/arm64):
+Every windows/arm64 build of `internal/qnn` links it (`linked_windows_arm64.go`). Of the commands,
+that is bonsaiaid, which alone opens the NPU, and bonsaiai-dev. `qnn.Load("")` takes it when
+`BONSAIAI_QNN_LIB` is not set; when that is set, the DLL it names is loaded instead.
 
-```sh
-go build -tags qnnbao ./cmd/bonsaiaid ./cmd/bonsaiai-chat
-go test -tags qnnbao ./internal/qnn/...
-```
+- Its image is loaded when the program starts (the package's init, Bao's: about 45 ms on the X2
+  Plus), on any Windows on Arm, Snapdragon or not.
+- The QNN backend reports a device only when a driver in the driver store carries the Hexagon NPU
+  Runtime Driver (`HTP\HtpUsrDrv.dll`), so other machines see no device and no error.
+- The build tag `noqnnbao` leaves it out:
 
-When `BONSAIAI_QNN_LIB` is set, that DLL is loaded instead.
+  ```sh
+  go build -tags noqnnbao ./cmd/bonsaiaid
+  ```
 
 ## Recipe
 
@@ -38,7 +43,7 @@ internal/qnn/qnnhtp/gen.sh QAIRT_ROOT
   output, and Qualcomm's license and notices, here.
 - Every run gives the same files.
 - For another QAIRT, change `DLL_SHA256` in `gen.sh` and the version here and in `doc.go`. Then run
-  `internal/qnn`'s tests with `-tags qnnbao` on the NPU (`TestLayout` holds the structures to the
+  `internal/qnn`'s tests on the NPU with `BONSAIAI_TEST_NPU` and no `BONSAIAI_QNN_LIB` (`TestLayout` holds the structures to the
   headers).
 
 ## Files

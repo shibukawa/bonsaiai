@@ -7,14 +7,19 @@ Go のパッケージにしたもの。DLL のイメージはバイナリに入�
 NPU ドライバが入れる Hexagon NPU Runtime Driver (HNRD) の上で動き、プログラムの横の DLL も
 `BONSAIAI_QNN_LIB` も要らない (docs/design/architecture.ja.md の Qualcomm)。
 
-プログラムはビルドタグ `qnnbao` で取り込む (windows/arm64):
+windows/arm64 の `internal/qnn` のビルドは全部これをリンクする (`linked_windows_arm64.go`)。コマンドでは、
+NPU を開く唯一の bonsaiaid と bonsaiai-dev。`qnn.Load("")` は `BONSAIAI_QNN_LIB` がなければこれを使い、
+あればその DLL を読む。
 
-```sh
-go build -tags qnnbao ./cmd/bonsaiaid ./cmd/bonsaiai-chat
-go test -tags qnnbao ./internal/qnn/...
-```
+- イメージはプログラムの起動時に読まれる (Bao のパッケージの init。X2 Plus で約 45 ms)。Snapdragon で
+  なくても、Windows on Arm なら読まれる。
+- QNN のバックエンドがデバイスを出すのは、ドライバストアのドライバに Hexagon NPU Runtime Driver
+  (`HTP\HtpUsrDrv.dll`) があるときだけ。ほかの機械ではデバイスもエラーも出ない。
+- ビルドタグ `noqnnbao` で外せる:
 
-`BONSAIAI_QNN_LIB` があれば、そちらの DLL を読む。
+  ```sh
+  go build -tags noqnnbao ./cmd/bonsaiaid
+  ```
 
 ## 作り方
 
@@ -35,7 +40,7 @@ internal/qnn/qnnhtp/gen.sh QAIRT_ROOT
   そのあと Bao の出力と、Qualcomm のライセンスと notice をここに写す。
 - 何度走らせても同じファイルができる。
 - 別の QAIRT にするときは、`gen.sh` の `DLL_SHA256` と、ここと `doc.go` の版を変える。そのあと
-  NPU の上で `internal/qnn` のテストを `-tags qnnbao` で走らせる (構造体がヘッダーに合うかは
+  NPU の上で `internal/qnn` のテストを `BONSAIAI_TEST_NPU` で、`BONSAIAI_QNN_LIB` なしで走らせる (構造体がヘッダーに合うかは
   `TestLayout`)。
 
 ## ファイル

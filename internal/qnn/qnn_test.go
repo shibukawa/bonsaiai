@@ -54,8 +54,8 @@ func TestLayout(t *testing.T) {
 }
 
 // npu loads $BONSAIAI_QNN_LIB, copied alone into a temporary folder so that QnnHtp.dll finds no
-// Stub beside it and takes the Hexagon NPU Runtime Driver path, or the one Bao linked in
-// (bao_test.go), and creates the HTP backend.
+// Stub beside it and takes the Hexagon NPU Runtime Driver path, or loads the one linked in when
+// it is not set, and creates the HTP backend.
 func npu(t *testing.T) *Backend {
 	t.Helper()
 	if os.Getenv("BONSAIAI_TEST_NPU") == "" {
@@ -63,13 +63,12 @@ func npu(t *testing.T) *Backend {
 	}
 	var api *API
 	var err error
-	if testLoad != nil {
-		api, err = testLoad()
-	} else {
-		src := os.Getenv(LibEnv)
-		if src == "" {
-			t.Skipf("%s not set", LibEnv)
+	if src := os.Getenv(LibEnv); src == "" {
+		if !Linked() {
+			t.Skipf("%s not set and QnnHtp.dll not linked", LibEnv)
 		}
+		api, err = Load("")
+	} else {
 		dst := src
 		if os.Getenv("BONSAIAI_TEST_QNN_TRADITIONAL") == "" {
 			// Not t.TempDir: the loaded DLL cannot be deleted while the test binary runs.
@@ -486,5 +485,3 @@ func TestQuantBandwidth(t *testing.T) {
 	}
 }
 
-// testLoad, when set (bao_test.go, -tags qnnbao), loads the front end instead of Load.
-var testLoad func() (*API, error)
