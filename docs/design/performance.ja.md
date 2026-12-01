@@ -163,8 +163,10 @@
 | | NPU の読みの見込み | M3 に対する生成 | BonsaiAI で動くか |
 |---|---|---|---|
 | Apple M6 (Neural Engine 2 つ、170 GB/s) | 1 つが 64 GB/s のままなら同じ。両方を同時に使えれば 2 倍まで | 1.1〜2 倍 | 動く |
-| Snapdragon X2 Elite (80 TOPS、152 GB/s) | 75〜100 GB/s | 1.3〜1.6 倍 | バックエンドなし |
-| Snapdragon X2 Elite Extreme (228 GB/s) | 115〜150 GB/s | 1.8〜2.2 倍 | バックエンドなし |
+| Snapdragon X2 Elite (80 TOPS、152 GB/s) | 75〜100 GB/s | 1.3〜1.6 倍 | バインディングだけ (`internal/qnn`) |
+| Snapdragon X2 Elite Extreme (228 GB/s) | 115〜150 GB/s | 1.8〜2.2 倍 | バインディングだけ (`internal/qnn`) |
+
+Snapdragon X2 Plus (X2P42100、32 GB。`internal/qnn` の `TestWeightBandwidth`: fp16 の重み、1 行、4096×4096 を 8 層) で測った値: 122〜127 GB/s で、X2 Elite の見積もりより上。生成はまだ測っていない。
 
 新しい機械で確かめる: `bonsaiai-dev probe` の 16 層の lut4 の "weights GB/s"。約 64 なら生成は M3 と同じ。
 

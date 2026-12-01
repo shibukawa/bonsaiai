@@ -163,8 +163,10 @@ Machines: Apple numbers are from the Neural Engine of an M1, M2 or M3 (16 GB, ma
 | | NPU read, expected | Generation vs M3 | Runs on BonsaiAI |
 |---|---|---|---|
 | Apple M6 (two Neural Engines, 170 GB/s) | The same if one engine still reads 64 GB/s; up to 2× if both run at once | 1.1–2× | Yes |
-| Snapdragon X2 Elite (80 TOPS, 152 GB/s) | 75–100 GB/s | 1.3–1.6× | No backend |
-| Snapdragon X2 Elite Extreme (228 GB/s) | 115–150 GB/s | 1.8–2.2× | No backend |
+| Snapdragon X2 Elite (80 TOPS, 152 GB/s) | 75–100 GB/s | 1.3–1.6× | Bindings only (`internal/qnn`) |
+| Snapdragon X2 Elite Extreme (228 GB/s) | 115–150 GB/s | 1.8–2.2× | Bindings only (`internal/qnn`) |
+
+Measured on the Snapdragon X2 Plus (X2P42100, 32 GB; `internal/qnn` `TestWeightBandwidth`: fp16 weights, one row, 8 layers of 4096×4096): 122–127 GB/s, above the X2 Elite estimate. Generation not measured yet.
 
 To check a new machine: `bonsaiai-dev probe`, "weights GB/s" for lut4 at 16 layers. About 64 means generation like the M3's.
 

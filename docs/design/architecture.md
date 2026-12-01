@@ -16,6 +16,7 @@ own file ([Neural Engine](apple-neural-engine.md), [Core AI](apple-coreai.md), [
 | AMD XDNA | Windows (Linux for tests) | XRT (`xrt_coreutil.dll`) through `native/xrtshim`, a small C library loaded at run time | `xrt` (on Linux only with `BONSAIAI_BACKEND=xrt`) |
 | Apple Neural Engine | macOS | Core ML through `purego/objc` | `coreml` (default) |
 | Apple Neural Engine | macOS 27 | Core AI through a Swift shim (`libcaishim.dylib`, embedded, loaded with purego) | `coreai` (`WithBackend("coreai")`, `BONSAIAI_BACKEND=coreai`) |
+| Qualcomm Hexagon NPU (Snapdragon X, X2) | Windows on Arm | QNN C API through purego: the `QnnHtp.dll` front end, which runs on the Hexagon NPU Runtime Driver the NPU driver installs | none yet (`internal/qnn` bindings) |
 
 ### Intel
 
@@ -67,10 +68,61 @@ official path, for reference: C++ app ─ libxrt_coreutil.so.2 + xrt_plugin.*-am
 - Core AI reports placement from its own compile cache (the MPSGraph delegate's manifest,
   `mps.fullyPlacedOnANE`). See [apple-coreai.md](apple-coreai.md).
 
-### Qualcomm (not started)
+### Qualcomm
 
-Snapdragon X's Hexagon NPU has a C API in the QNN SDK (`QnnHtp.dll` / `libQnnHtp.so`,
-`QnnInterface_getProviders`) that suits purego and would fit `GraphRunner`. Out of scope for now.
+```
+App (Go, purego)
+  └─ QnnHtp.dll                     QNN HTP front end (QAIRT, 4.5 MB): the one file BonsaiAI brings
+       └─ HtpUsrDrv.dll             Hexagon NPU Runtime Driver (HNRD), in the NPU driver's HTP folder
+            ├─ QnnHtpPrepareDrv.dll                          graph compiler (online prepare)
+            ├─ QnnHtpV81StubDrv.dll, libQnnHtpV81SkelDrv.so  CPU and DSP sides; the skel is signed
+            └─ libcdsprpc.dll (FastRPC), qcnspmcdm           KMD, an MCDM compute accelerator
+```
+
+- The OEM installs HNRD with the NPU driver (`qcnspmcdm*.inf`). With no `QnnHtpV*Stub.dll` beside it,
+  `QnnHtp.dll` switches to HNRD (QAIRT docs, "Hexagon NPU Runtime Driver (Windows Only)": QNN 2.22.2 or
+  later, forward and backward compatible), so a Snapdragon machine runs on its stock drivers.
+  `Backend.UserDriver()` returns the `HtpUsrDrv.dll` the process loaded.
+- Work is a graph: QNN ops (package `qti.aisw`, e.g. `MatMul`) added with `QnnGraph_addNode` and
+  compiled by HNRD in `QnnGraph_finalize`. A graph machine like Intel: HNRD rejects custom op
+  packages, so there are no kernels of our own.
+- A compiled context is saved with `QnnContext_getBinary` and read back with
+  `QnnContext_createFromBinary` after `QnnContext_validateBinary`. A binary is tied to the HTP arch (V73,
+  V81) and to what HNRD supports (HNRD 2.41 writes context blob 3.3.3); one that does not validate is
+  compiled again. `QnnSystem.dll` (`QnnSystemContext_getBinaryInfo`) lists a binary's graphs and
+  tensor ids.
+- Struct layouts follow the QAIRT 2.52 headers and are checked by `TestLayout`. arm64 only:
+  `QnnGraph_addNode` takes `Qnn_OpConfig_t` (80 bytes) by value, which AAPCS64 passes as a pointer to
+  a copy.
+- **No Go callback into QNN.** On windows/arm64, Go 1.27's `runtime·callbackasm1` saves R19–R28 but
+  not the callee-saved F8–F15 (darwin and freebsd do; golang/go#82503). With a Go log callback,
+  QNN lost its float state: `QnnContext_createFromBinary` threw "invalid hash bucket count" (an
+  MSVC `unordered_map` sizes its buckets in float) and finalize failed at the DEBUG log level. The
+  logger is created with no callback (the backend's default stream).
+- Snapdragon X2 Plus (X2P42100, V81, VTCM 8 MB, 32 GB; NPU driver 30.0.220.11010, HNRD 2.41, front
+  end 2.52): fp16 `MatMul` [1,256]×[256,128] within 8e-4 of the CPU, finalize 10 ms, a 110 KB binary
+  read back and run. One-row fp16 weights, 8 layers of 4096×4096, each different: 122–127 GB/s
+  (2.1–2.2 ms a run), about twice the Neural Engine.
+- Linux: HNRD is Windows only. Linux would need QAIRT's whole runtime (stub, skel, prepare) beside the
+  front end, FastRPC and the CDSP firmware. Not started.
+
+Distribution and license:
+
+- `QnnHtp.dll` is under Qualcomm's AI Stack License (the SDK's `LICENSE.pdf`, the same file as
+  `Qualcomm_LICENSE.pdf` in Microsoft's `Microsoft.ML.OnnxRuntime.QNN` NuGet): object code may be
+  distributed and sublicensed only as incorporated in an application, never standalone; no reverse
+  engineering; Qualcomm may end the license without cause; some uses are prohibited (section 2(d)).
+- The application is bonsaiaid: only it opens the NPU, and `ai` clients talk to it over a socket.
+  Release builds of bonsaiaid for windows/arm64 embed `QnnHtp.dll` and ship `LICENSE.pdf` (planned:
+  build tag `qnnembed`, CI puts the DLL in place from the QAIRT zip).
+- The DLL is never committed, as a file or as Go bytes: the module proxy would keep it for good, and
+  the repository would be a standalone distribution. `go get` stays clean.
+- Builds from source (`go install`, `bonsaiai-dev`, `go test`, apps linking the engine) set
+  `BONSAIAI_QNN_LIB` to a `QnnHtp.dll` the developer took from the QAIRT zip
+  (`softwarecenter.qualcomm.com/api/download/software/sdks/Qualcomm_AI_Runtime_Community/All/<v>/v<v>.zip`,
+  no login; HEAD answers 403, a ranged GET 206). 2.52.0.261104's
+  `lib/aarch64-windows-msvc/QnnHtp.dll`: SHA-256
+  `8fbcb76891dac08380bf70dda67ad5c2998e1fb6d9fdd96d850828e949a5a46d`.
 
 ## Design policy
 
@@ -100,6 +152,8 @@ images, speech) in `internal/`.
   public entry and is C++.
 - **Apple = Core ML (purego/objc), Core AI on macOS 27.** GPU excluded and placement checked first.
   The development machines are Macs, so the API is shaped there.
+- **Qualcomm = QNN C API (purego) on the Hexagon NPU Runtime Driver.** The lowest public layer, and
+  the one the stock driver carries; only the front end comes with BonsaiAI.
 
 ## Package layout
 
@@ -114,6 +168,7 @@ Module `github.com/shibukawa/bonsaiai`.
 | `internal/types` | Value types shared by the public API and the backends |
 | `internal/backend` | Backend interface and registry; `levelzero`, `openvino`, `amd` (amdxdna), `amdxrt` (XRT), `coreml`, `coreai` |
 | `internal/dl`, `internal/ze` | purego / LoadLibrary wrapper; Level Zero and NPU-extension bindings |
+| `internal/qnn` | QNN bindings (QnnHtp, QnnSystem), arm64 |
 | `internal/xdna`, `internal/xclbin`, `internal/aieelf`, `internal/ert`, `internal/accelfs` | amdxdna UAPI (`xdnasim`: fake driver), AXLF reader, full-ELF reader, ERT packets, `/dev/accel` listing |
 | `internal/mlpackage`, `internal/milspec`, `internal/mlspec` | `.mlpackage` writer (MIL protobuf, MILBlob `weight.bin`); protos generated from coremltools |
 | `internal/coreai/ailower`, `internal/coreai/mlirbc` | MIL → Core AI program; MLIR bytecode |
@@ -144,8 +199,12 @@ func BindAddr(fptr any, addr uintptr)                  // DDI table function poi
 
 - C never holds Go memory. Device-visible memory is allocated by the driver (`zeMemAllocHost`, BO mmap)
   or outside the Go heap (`internal/mem`).
-- No structs by value. Go structs reproduce the C layout by hand, padding written out.
-- No callbacks: Level Zero events are polled, amdxdna waits in an ioctl (or on the context's syncobj).
+- No structs by value. Go structs reproduce the C layout by hand, padding written out. The one
+  exception, QNN's `Qnn_OpConfig_t`, is larger than 16 bytes, which AAPCS64 passes as a pointer to a
+  copy (arm64 only).
+- No callbacks: Level Zero events are polled, amdxdna waits in an ioctl (or on the context's syncobj),
+  QNN logs to its default stream. On windows/arm64 a Go callback does not keep F8–F15 for its caller
+  ([Qualcomm](#qualcomm)).
 - Strings are passed as NUL-terminated `[]byte` kept alive with `runtime.KeepAlive` until the call
   returns; purego's automatic copy is not relied on.
 - No float arguments. Typed `RegisterFunc` only, never `purego.SyscallN`.
@@ -258,7 +317,7 @@ AMD on Linux (xclbin and full ELF), and small LLMs on every NPU are done. Left:
 | Windows, Intel | Supported; where the driver installs `ze_loader.dll` is not verified |
 | Windows, AMD | `xrt` backend tested on Linux against XRT 2.21; not yet run on Windows |
 | AMD user-mode queues (UMQ) | not started |
-| Qualcomm QNN | not started |
+| Qualcomm QNN | Bindings on Windows on Arm (`internal/qnn`: graph, finalize, run, binary saved and read back, all on HNRD). Left: a `GraphRunner` backend, quantized weights, bonsaiaid as a Windows service, embedding the front end in releases |
 | Virtualized devices (VM, cloud) | not started (see Open) |
 
 ## Open
@@ -272,6 +331,8 @@ AMD on Linux (xclbin and full ELF), and small LLMs on every NPU are done. Left:
 - **purego fakecgo off glibc.** Whether `dlopen` works with `CGO_ENABLED=0` on musl / Alpine is not
   checked; static links are known not to work.
 - **MLComputePlan is an estimate.** `Verified` on Core ML is not a guarantee of runtime placement.
+- **Go callbacks on windows/arm64.** `runtime·callbackasm1` does not save F8–F15 (Go 1.27.4). Not
+  reported to golang/go yet; until it is fixed, no backend hands a Go callback to native code there.
 
 ## References
 
@@ -283,6 +344,7 @@ AMD on Linux (xclbin and full ELF), and small LLMs on every NPU are done. Left:
 - XRT headers: `xrt/detail/ert.h`, `xrt/detail/xclbin.h`, `xrt/xrt_kernel.h`, `xrt/xrt_hw_context.h`, `xrt/experimental/xrt_module.h`
 - mlir-aie Windows host build: https://github.com/Xilinx/mlir-aie/blob/main/docs/buildHostWin.md
 - Ryzen AI docs (xrt-smi on Windows): https://ryzenai.docs.amd.com/en/latest/xrt_smi.html
+- QAIRT SDK (QNN): `include/QNN` (`QnnInterface.h`, `QnnTypes.h`, `HTP/`, `System/`); `docs/QAIRT-Docs/QNN/general/htp/htp_backend.html`, "Hexagon NPU Runtime Driver (Windows Only)"; https://www.qualcomm.com/developer/software/qualcomm-ai-runtime-sdk-qairt
 - purego: https://github.com/ebitengine/purego
 
 ## Not adopted
@@ -297,3 +359,10 @@ AMD on Linux (xclbin and full ELF), and small LLMs on every NPU are done. Left:
 | A separate `contrib/` module, `cmd/bonsaiaiinfo`, public `xdna/` and `levelzero/` helper packages | Not needed: the CPU runner lives in `internal/onnxrt`, diagnostics in `bonsaiai-dev info` and `bonsaiai status` |
 | Re-quantizing published quantized checkpoints | Each target is quantized from bf16; a quantized checkpoint is used only when its format can be rearranged without loss |
 | 32-bit platforms | All C structs are written for 64 bit |
+| Windows ML / ONNX Runtime's QNN EP on Snapdragon | ONNX in between, the Windows App SDK runtime and an EP download; QNN underneath all the same |
+| DirectML on the Qualcomm NPU | Needs a redistributed DirectML (the inbox one is old); preview only, weak for LLMs |
+| Calling `HtpUsrDrv_getInterface` directly | A private interface; the license forbids reverse engineering |
+| Bringing QNN's stub, skel and prepare (the traditional path) | Not the stock drivers any more, and about 190 MB; HNRD does the same work |
+| Another driver's `QnnHtp.dll` from the DriverStore (Studio Effects, voice) | Licensed to those components; whether and which version is there varies |
+| Committing `QnnHtp.dll`, as a file or as `[]byte` | A standalone distribution, which the module proxy keeps for good |
+| A Go log callback for QNN | Go on windows/arm64 loses F8–F15 across it ([Qualcomm](#qualcomm)) |
