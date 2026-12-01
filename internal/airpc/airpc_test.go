@@ -330,7 +330,9 @@ func TestHTTP(t *testing.T) {
 	svc := &service{}
 	closed := make(chan struct{})
 	mux := http.NewServeMux()
+	client := make(chan string, 1)
 	mux.Handle("GET /rpc", Handler("test/1", func(s *Session) any {
+		client <- s.Header().Get("Hwnpu-Client")
 		s.OnClose(func() { close(closed) })
 		return svc
 	}))
@@ -342,9 +344,12 @@ func TestHTTP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := Dial(ctx, conn, "/rpc", "test/1")
+	s, err := DialHeader(ctx, conn, "/rpc", "test/1", http.Header{"Hwnpu-Client": {"app (pid 1)"}})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if c := <-client; c != "app (pid 1)" {
+		t.Errorf("the session's header says %q", c)
 	}
 	if n, err := Call1[int](s.Object(0).Bind(svc), ctx, "Add", 20, 22); err != nil || n != 42 {
 		t.Errorf("over HTTP: %d %v", n, err)

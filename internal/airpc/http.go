@@ -31,7 +31,11 @@ func Handler(proto string, root func(s *Session) any) http.Handler {
 		if err := rw.Flush(); err != nil {
 			return
 		}
-		Serve(conn, rw.Reader, root)
+		header := r.Header.Clone()
+		Serve(conn, rw.Reader, func(s *Session) any {
+			s.header = header
+			return root(s)
+		})
 	})
 }
 
@@ -39,6 +43,12 @@ func Handler(proto string, root func(s *Session) any) http.Handler {
 // the client end of the session over it. A server that answers otherwise is an error with its
 // answer.
 func Dial(ctx context.Context, conn net.Conn, path, proto string) (*Session, error) {
+	return DialHeader(ctx, conn, path, proto, nil)
+}
+
+// DialHeader is Dial with header in the upgrade's request, which the server's session reads
+// (Session.Header): what the client says of itself.
+func DialHeader(ctx context.Context, conn net.Conn, path, proto string, header http.Header) (*Session, error) {
 	if d, ok := ctx.Deadline(); ok {
 		conn.SetDeadline(d)
 	}
@@ -48,6 +58,9 @@ func Dial(ctx context.Context, conn net.Conn, path, proto string) (*Session, err
 	if err != nil {
 		conn.Close()
 		return nil, err
+	}
+	for k, v := range header {
+		req.Header[k] = v
 	}
 	req.Header.Set("Connection", "Upgrade")
 	req.Header.Set("Upgrade", proto)

@@ -25,6 +25,7 @@ import (
 	"github.com/shibukawa/hwnpu/internal/llm"
 	"github.com/shibukawa/hwnpu/internal/llm/experts"
 	"github.com/shibukawa/hwnpu/internal/mem"
+	"github.com/shibukawa/hwnpu/internal/syncx"
 )
 
 // Engine loads the chat models and runs them, behind the supervisor. It is the only process of
@@ -45,8 +46,11 @@ type Engine struct {
 	AI http.Handler
 	// Held are the models AI's sessions hold, for the status; nil for none.
 	Held func() []daemon.HeldModel
+	// Busy is who holds AI's turn of the loads and what for ("" for no one), for the status;
+	// nil for none.
+	Busy func() string
 
-	load    sync.Mutex // one load at a time; the next waits
+	load    syncx.Turn // one load at a time; the next waits, told who holds it
 	mu      sync.Mutex
 	freed   *sync.Cond        // a held model's requests ended (held.refs fell), on mu
 	models  map[string]*held  // by the model's name
@@ -252,8 +256,20 @@ func (e *Engine) Handler() http.Handler {
 			e.last.Store(time.Now().UnixNano())
 			e.active.Add(-1)
 		}()
+		if c := daemon.ClientOf(r.Header); c != "" {
+			r = r.WithContext(context.WithValue(r.Context(), clientKey{}, c))
+		}
 		mux.ServeHTTP(w, r)
 	})
+}
+
+// clientKey keys the client a request says it is (daemon.ClientHeader) in its context.
+type clientKey struct{}
+
+// clientOf is the client of the request ctx is of, "" when it says none.
+func clientOf(ctx context.Context) string {
+	c, _ := ctx.Value(clientKey{}).(string)
+	return c
 }
 
 func (e *Engine) status(w http.ResponseWriter, r *http.Request) {
@@ -265,6 +281,14 @@ func (e *Engine) status(w http.ResponseWriter, r *http.Request) {
 	e.mu.Unlock()
 	if e.Held != nil {
 		st.Held = e.Held()
+	}
+	if b, ok := e.load.Holder(); ok {
+		st.Busy = append(st.Busy, b.String())
+	}
+	if e.Busy != nil {
+		if b := e.Busy(); b != "" {
+			st.Busy = append(st.Busy, b)
+		}
 	}
 	if b, ok := mem.NPUWired(); ok {
 		st.NPUBytes = b
@@ -316,8 +340,19 @@ func (e *Engine) loadAny(ctx context.Context, req daemon.LoadRequest, log io.Wri
 	if h := e.lookup(key); h != nil {
 		return h, nil
 	}
-	e.load.Lock()
-	defer e.load.Unlock()
+	who := cmp.Or(clientOf(ctx), "a client")
+	unlock, err := e.load.Lock(ctx, who, "loading "+req.Model, func(b syncx.Holder) {
+		if e.Log != nil {
+			fmt.Fprintf(e.Log, "hwnpud engine: %s waits: %s\n", who, b)
+		}
+		if log != nil {
+			syncx.Tell(log, "hwnpud")(b)
+		}
+	})
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	if h := e.lookup(key); h != nil {
 		return h, nil
 	}

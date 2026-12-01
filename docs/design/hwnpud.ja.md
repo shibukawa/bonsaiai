@@ -94,6 +94,7 @@ Mac で段取りの 3 (`internal/airpc`、`internal/aihost`、`internal/cachecmd
   `clear` と `prune` はそれを残し (「kept: hwnpud holds Qwen3-0.6B loaded, for 2 clients」)、場所を空けるための
   エンジン自身の刈り込みもそれを避ける (`cache.SetInUse`: エンジンは長く動くので、コマンドのプロセスのように一度
   触れたものをずっと残しはしない)。消すものは進んでいる読み込みと実行を待ち、終わるまで次を始めさせない。
+- すべてのクライアントの読み込み、実行、キャッシュのコマンドは 1 つの順番 (`syncx.Turn`。chat モデルの読み込みは別の順番) を取る。クライアントは要求とセッションの upgrade の `Hwnpu-Client` ヘッダーで自分 (`hwnpu-image (pid 92875)`) を名乗り、順番はそれと持ち主のしていることを覚える。待つクライアントには自分の出力に出す (`waiting for hwnpud: hwnpu-image (pid 92875) has been preparing anima-turbo (hwnpu-image) for 35m12s`)。待ちは Ctrl-C でやめられる。`hwnpu service status` は持ち主を出す (`busy:`)。以前は、他のクライアントの 1 時間の準備の後ろで何も言わずに待っていた。
   `HWNPU_DAEMON=off` なら今までどおりここで動く
 - ゼロの値へのポインタはそのまま渡る (gob は nil として送る): `ChatOptions.Think` が false なら考えない。モデルの
   選びにはならない (以前は `--no-think` でも考えていた)

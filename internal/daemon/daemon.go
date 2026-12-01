@@ -230,6 +230,10 @@ type Status struct {
 	// NPUBytes is what the NPU holds, 0 when it is not known: on the Mac the Neural Engine's wired
 	// memory (the whole machine's), on Linux the engine's NPU buffers (pinned).
 	NPUBytes int64 `json:"npu_bytes"`
+	// Busy are who holds each of the engine's turns of the loads (its chat models', the apps'
+	// sessions') and what for: "hwnpu-image (pid 92875) has been preparing anima-turbo for 35m"
+	// (daemon.ClientHeader); the next waits for it.
+	Busy []string `json:"busy,omitempty"`
 	// Idle is how long the engine has had no request.
 	Idle string `json:"idle,omitempty"`
 }
@@ -295,7 +299,44 @@ func NewClient(socket string) *Client {
 	if socket == "" {
 		socket = SocketPath()
 	}
-	return &Client{Socket: socket, HTTP: &http.Client{Transport: UnixTransport(socket)}}
+	return &Client{Socket: socket, HTTP: &http.Client{Transport: clientTransport{UnixTransport(socket)}}}
+}
+
+// ClientHeader is the header in which a client says who it is in every request to hwnpud and
+// the upgrade of its sessions: its program's name and its process, "hwnpu-image (pid 92875)"
+// (ClientName). hwnpud tells it to the clients that wait for it (aihost's turn of the loads)
+// and shows it in its status.
+const ClientHeader = "Hwnpu-Client"
+
+// ClientName is this process as ClientHeader says it.
+func ClientName() string {
+	return fmt.Sprintf("%s (pid %d)", filepath.Base(os.Args[0]), os.Getpid())
+}
+
+// ClientOf is who a request's header says the client is (ClientHeader), "" when it says none:
+// printable, at most 100 bytes, since any process on the socket writes it.
+func ClientOf(h http.Header) string {
+	v := strings.Map(func(r rune) rune {
+		if r < ' ' || r == 0x7f {
+			return -1
+		}
+		return r
+	}, strings.TrimSpace(h.Get(ClientHeader)))
+	if len(v) > 100 {
+		v = strings.ToValidUTF8(v[:100], "")
+	}
+	return v
+}
+
+// clientTransport puts ClientHeader in a client's requests.
+type clientTransport struct{ base http.RoundTripper }
+
+func (t clientTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.Header.Get(ClientHeader) == "" {
+		r = r.Clone(r.Context())
+		r.Header.Set(ClientHeader, ClientName())
+	}
+	return t.base.RoundTrip(r)
 }
 
 // UnixTransport is an HTTP transport whose connections all go to the socket.
@@ -432,7 +473,7 @@ func (c *Client) DialAI(ctx context.Context) (*airpc.Session, error) {
 	if err != nil {
 		return nil, c.notRunning(err)
 	}
-	s, err := airpc.Dial(ctx, conn, AIPath, AIProtocol)
+	s, err := airpc.DialHeader(ctx, conn, AIPath, AIProtocol, http.Header{ClientHeader: {ClientName()}})
 	if err != nil {
 		return nil, fmt.Errorf("hwnpud at %s: %w", c.Socket, err)
 	}

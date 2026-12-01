@@ -123,6 +123,13 @@ Step 3 on the Mac (`internal/airpc`, `internal/aihost`, `internal/cachecmd`, the
   (`cache.SetInUse`: the engine runs for long, so what it once touched is not kept for good, as
   a command's process keeps it). What removes waits for the loads and runs going on and keeps
   the next from starting until it is done. With `HWNPU_DAEMON=off` they run here, as before.
+- The loads, runs and cache commands of every client take one turn (`syncx.Turn`; the chat
+  models' loads another). Each client says who it is in the `Hwnpu-Client` header of its requests
+  and its session's upgrade (`hwnpu-image (pid 92875)`), and the turn keeps that and what the
+  holder does. A client that waits is told on its own output (`waiting for hwnpud: hwnpu-image
+  (pid 92875) has been preparing anima-turbo (hwnpu-image) for 35m12s`), and can cancel the wait
+  (Ctrl-C). `hwnpu service status` shows the holder (`busy:`). Before this, a client waited
+  without a word behind another's prepare of an hour.
 - A pointer to a zero value crosses as one (gob sends it as nil): `ChatOptions.Think` of false
   is no thinking, not the model's own choice (`--no-think` thought anyway before).
 - Not yet: the models bundled with an app (`Store.Models.Bundle`), and an app's own

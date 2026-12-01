@@ -14,6 +14,7 @@ import (
 	"io"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
@@ -23,6 +24,7 @@ import (
 	"github.com/shibukawa/hwnpu/internal/cachecmd"
 	"github.com/shibukawa/hwnpu/internal/daemon"
 	"github.com/shibukawa/hwnpu/internal/npustatus"
+	"github.com/shibukawa/hwnpu/internal/syncx"
 	"github.com/shibukawa/hwnpu/modelstore"
 
 	// the packages of models, for their roles
@@ -49,7 +51,11 @@ type Options struct {
 // Handler serves the sessions of the ai package (daemon.AIPath, upgraded to daemon.AIProtocol).
 func (o Options) Handler() http.Handler {
 	return airpc.Handler(daemon.AIProtocol, func(s *airpc.Session) any {
-		h := &Host{s: s, log: o.Log, held: o.Held, handles: map[string]uint64{}}
+		client := daemon.ClientOf(s.Header())
+		if client == "" {
+			client = "a client" // one from before it said who it is
+		}
+		h := &Host{s: s, log: o.Log, held: o.Held, client: client, handles: map[string]uint64{}}
 		s.OnClose(h.closed)
 		return h
 	})
@@ -65,8 +71,39 @@ func Held() []daemon.HeldModel {
 }
 
 // loading keeps the loads and the runs of every session one at a time, as the engine's chat
-// models load: the NPU's compiler and its memory take one model after another.
-var loading sync.Mutex
+// models load: the NPU's compiler and its memory take one model after another. It knows who
+// holds it (the client's program and process, daemon.ClientHeader, and what it does): a client
+// that waits is told so on its own output, and hwnpud's status shows it (Busy).
+var loading syncx.Turn
+
+// Busy is who holds the turn of the loads now and what for ("" when no one does), for the
+// engine's status.
+func Busy() string {
+	if b, ok := loading.Holder(); ok {
+		return b.String()
+	}
+	return ""
+}
+
+// lock takes the turn of the loads for the session's client doing what; w (nil: the client's log
+// of its Runtime, else none) is told who it waits for.
+func (h *Host) lock(ctx context.Context, what string, w io.Writer) (func(), error) {
+	if w == nil {
+		h.mu.Lock()
+		w = h.openLog
+		h.mu.Unlock()
+	}
+	unlock, err := loading.Lock(ctx, h.client, what, func(b syncx.Holder) {
+		h.logf("%s waits: %s", h.client, b)
+		if w != nil {
+			syncx.Tell(w, "hwnpud")(b)
+		}
+	})
+	if err != nil {
+		return nil, err
+	}
+	return unlock, nil
+}
 
 func init() {
 	// hwnpud tells its clients the settings its roles take (daemon.Hello.Roles)
@@ -75,13 +112,15 @@ func init() {
 
 // Host is a session's ai.Host: a client's app, planned and run, and one Runtime of it.
 type Host struct {
-	s    *airpc.Session
-	log  io.Writer
-	held func() []string
+	s      *airpc.Session
+	log    io.Writer
+	held   func() []string
+	client string // who the client is (daemon.ClientHeader): "hwnpu-image (pid 92875)"
 
 	mu      sync.Mutex
 	app     string
 	rt      *ai.Runtime
+	openLog io.Writer         // the client's log of its Runtime (Open)
 	handles map[string]uint64 // the models' objects of the session, by their uses' keys
 }
 
@@ -120,8 +159,15 @@ func (h *Host) Run(ctx context.Context, spec ai.AppSpec, o ai.RunSpec, log func(
 	if err != nil {
 		return nil, err
 	}
-	loading.Lock()
-	defer loading.Unlock()
+	what := "preparing " + spec.Name + "'s models"
+	if names := useNames(spec); names != "" {
+		what = "preparing " + names + " (" + spec.Name + ")"
+	}
+	unlock, err := h.lock(ctx, what, writer(log, false))
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	plan := app.Plan
 	if o.Local {
 		plan = app.PlanHere // from what is here: no source asked for its parts either
@@ -171,7 +217,7 @@ func (h *Host) Open(ctx context.Context, spec ai.AppSpec, o ai.OpenSpec, log fun
 		rt.Close()
 		return "", errors.New("aihost: a session opens one Runtime")
 	}
-	h.rt, h.app = rt, spec.Name
+	h.rt, h.app, h.openLog = rt, spec.Name, writer(log, false)
 	// every call of the session's models from now on is a run's: on a machine that is no
 	// builder it reaches no source (a size first used, a program first compiled included)
 	h.s.WithContext(ai.RunContext)
@@ -207,9 +253,14 @@ func (h *Host) Get(ctx context.Context, key string) (ai.GotSpec, error) {
 	// may keep the context it was loaded with
 	lctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	stop := context.AfterFunc(ctx, cancel)
-	loading.Lock()
+	unlock, err := h.lock(ctx, "loading "+key+" ("+h.appName()+")", nil)
+	if err != nil {
+		stop()
+		cancel()
+		return ai.GotSpec{}, err
+	}
 	m, info, err := rt.GetKey(lctx, key)
-	loading.Unlock()
+	unlock()
 	if !stop() && err != nil {
 		cancel()
 	}
@@ -314,9 +365,12 @@ func (c *clientLog) Terminal() bool { return c.live }
 func (h *Host) Machine(ctx context.Context, r cachecmd.Request, out, errOut func([]byte), ask func(string) bool) error {
 	e := &cachecmd.Env{Ctx: ctx, Out: writer(out, false), Err: writer(errOut, false), Ask: ask, InUse: h.inUse}
 	if r.Command != "info" && r.Command != "ls" {
-		loading.Lock()
-		defer loading.Unlock()
-		h.logf("hwnpu %s for a client", r.Command)
+		unlock, err := h.lock(ctx, "running hwnpu "+r.Command, e.Err)
+		if err != nil {
+			return err
+		}
+		defer unlock()
+		h.logf("hwnpu %s for %s", r.Command, h.client)
 	}
 	return r.Exec(e)
 }
@@ -376,4 +430,22 @@ func plural(n int, s string) string {
 		return s
 	}
 	return s + "s"
+}
+
+// useNames are the names of the app's uses, for what a turn of the loads is for.
+func useNames(spec ai.AppSpec) string {
+	var names []string
+	for _, u := range spec.Uses {
+		if u.Name != "" && !slices.Contains(names, u.Name) {
+			names = append(names, u.Name)
+		}
+	}
+	return strings.Join(names, " ")
+}
+
+// appName is the session's app's name.
+func (h *Host) appName() string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.app
 }

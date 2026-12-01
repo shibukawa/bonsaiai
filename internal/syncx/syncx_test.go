@@ -81,3 +81,48 @@ func TestForEach(t *testing.T) {
 		t.Fatalf("canceled ForEachAll: err=%v ran=%d", err, ran.Load())
 	}
 }
+
+func TestTurnTellsTheHolder(t *testing.T) {
+	var turn Turn
+	unlock, err := turn.Lock(context.Background(), "hwnpu-image (pid 1)", "preparing anima-turbo", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h, ok := turn.Holder(); !ok || h.Who != "hwnpu-image (pid 1)" || h.What != "preparing anima-turbo" {
+		t.Fatalf("Holder = %+v, %v", h, ok)
+	}
+	told := make(chan Holder, 4)
+	got := make(chan error, 1)
+	go func() {
+		u, err := turn.Lock(context.Background(), "hwnpu (pid 2)", "hwnpu outdated", func(h Holder) { told <- h })
+		if err == nil {
+			defer u()
+			if h, _ := turn.Holder(); h.Who != "hwnpu (pid 2)" {
+				err = errors.New("the waiter does not hold the turn after it")
+			}
+		}
+		got <- err
+	}()
+	if h := <-told; h.Who != "hwnpu-image (pid 1)" {
+		t.Fatalf("told %+v", h)
+	}
+	unlock()
+	unlock() // twice is once
+	if err := <-got; err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := turn.Holder(); ok {
+		t.Fatal("held after both let it go")
+	}
+}
+
+func TestTurnCancelled(t *testing.T) {
+	var turn Turn
+	unlock, _ := turn.Lock(context.Background(), "a", "x", nil)
+	defer unlock()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := turn.Lock(ctx, "b", "y", nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v", err)
+	}
+}

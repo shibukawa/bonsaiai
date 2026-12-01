@@ -34,6 +34,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"reflect"
 	"sync"
 	"sync/atomic"
@@ -101,6 +102,7 @@ type Session struct {
 
 	ctx    context.Context // the server's calls'
 	cancel context.CancelFunc
+	header http.Header // the server end's: the upgrade's request's (Handler), nil without one
 	done   chan struct{}
 	err    error
 }
@@ -142,6 +144,10 @@ func Serve(conn io.ReadWriteCloser, r io.Reader, root func(s *Session) any) erro
 	}
 	return s.err
 }
+
+// Header is the header of the request a server end's session was upgraded from (Handler): what
+// the client says of itself there (DialHeader); nil for a session without one.
+func (s *Session) Header() http.Header { return s.header }
 
 // WithContext makes the server's calls from now on run in fn of the context they ran in: values
 // every later call of the session carries (hwnpud's: a Runtime opened, its models' calls reach no
