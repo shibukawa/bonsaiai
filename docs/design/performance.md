@@ -70,12 +70,14 @@ Snapdragon X2 Plus (X2P42100, 32 GB, NPU driver 30.0.220.11010, HNRD 2.41, QnnHt
 | Change | What it bought | Cost | Details |
 |---|---|---|---|
 | Context binary in the compile cache (`.qnn`, `.qnn.json`) | LFM3-1.7B start 1m06s (compile) → 12 s | | [architecture.md](architecture.md) |
-| Burst vote with `PowerPerformance` (`qnn.PerfBurst`) | 8 × 4096² one row: fp16 −9 %, int8 −25 %, int4 −36 % | Power not measured; the default leaves DCVS to the driver | [quantization.md](quantization.md) |
+| Burst vote (`qnn.PerfBurst`: `PowerPerformance`, or `BONSAIAI_DEV=qnn.perf=burst`) | LFM3-1.7B through bonsaiai-chat 15.3 → 23–27 tokens/s; 8 × 4096² one row: fp16 −9 %, int8 −25 %, int4 −36 % | Power not measured; the default leaves DCVS to the driver | [quantization.md](quantization.md) |
+| Attention programs from chunks of 512 (`shortestChunk`) | LFM3-1.7B, a short answer: 11.1 tokens/s over 8192 alone → 14.5 from 1024, 15.3 from 512 (256 the same) | | [llm-engine.md](llm-engine.md) |
+| A compiled context read back from its binary before it runs | A model compiled in one process runs (its later graphs' weights failed to map: "Could not allocate persistent weights buffer", then `GRAPH_DOES_NOT_EXIST`) | | [architecture.md](architecture.md) |
 | int8 / int4 weights a scale a row (`AXIS_SCALE_OFFSET`, `BW_AXIS_SCALE_OFFSET`), compiled at optimization 3 | Layers alone: int4 1.5× fp16, 2.4× with burst. Qwen3-0.6B: the MLP in int8 −10 % a call with burst (11.8 against 13.1 ms) | int4 unusable on 0.6B (KL 1.5); slower than fp16 without optimization 3 | [quantization.md](quantization.md) |
 | `blocks.SiLU` lowered as x · `Sigmoid` | Qwen3-0.6B correct (the HTP's `exp` is 5 % off past e^7: NaN by layer 4) | | [architecture.md](architecture.md) |
 | MIL's RMSNorm lowered as `RmsNorm` | The head norms' mean of squares (6e-6, below fp16's normal range) 1 % → within fp16 | | [architecture.md](architecture.md) |
 
-Where it stands (one token a call unless noted): Qwen3-0.6B unsplit, fp16, a cache of 128 / 512 / 2048: 50.4 / 39–41 / 16.2 tokens/s; the cache is copied in and out of each call as client buffers (15 / 59 / 235 MB), which sets the time. LFM3-1.7B through bonsaiai-chat (split at its attention, chunks of 8192, drafts of 7): 15.5 tokens/s.
+Where it stands: LFM3-1.7B through bonsaiai-chat (fp16, split at its attention, chunks from 512, drafts of 7, burst): 23–27 tokens/s on a short answer, 23.6 after a prompt of 7758 tokens, which it read in 19.3 s (402 tokens/s, 128 a call); about the read floor of its 3.4 GB (36 ms a token at 95 GB/s). The compiler's optimization level (2, 3) and drafts on or off were within the run-to-run spread (±3 tokens/s). Qwen3-0.6B unsplit, fp16, a cache of 128 / 512 / 2048: 50.4 / 39–41 / 16.2 tokens/s without burst; the cache is copied in and out of each call as client buffers (15 / 59 / 235 MB).
 
 ### MoE on the Mac
 
@@ -247,8 +249,8 @@ Cross-cutting speed ideas measured and left out (model-bringing ones are in [new
 
 - One session read fp16 weights at 122–127 GB/s (no logger, no vote); every later one 82–97. The power votes other than burst (powersaver, balanced, high) changed nothing: HNRD 2.41 may take burst alone
 - The NPU's power and energy (no counter read yet); whether burst costs energy a token
-- The KV cache and the attention chunks copied each call (client buffers): `QnnMem_register` with the driver's rpcmem, chunks shorter than 8192 (`AddSmaller`)
-- Two programs' weights held twice (LFM3-1.7B 3.4 GB each); the log's `Failed to map buffer of size 757071872` at the first load
+- The attention chunks copied each call (client buffers): no cost seen to 7758 tokens with chunks from 512; 32K and longer not measured (`QnnMem_register` with the driver's rpcmem would remove the copies)
+- Two programs' weights held twice (LFM3-1.7B 3.4 GB each); the NPU's mappings still fail while a model compiles (`Failed to map buffer`), though it runs once read back
 - Snapdragon X (V73): nothing run
 
 ### AMD
