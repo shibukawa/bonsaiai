@@ -54,6 +54,13 @@ func testClean(t *testing.T, s Source) {
 		t.Fatal(err)
 	}
 	put(whole.Path+"/.put-0123456789abcdef", "half a bank")
+	// a whole entry in a subfolder of its export (depth's and MoGe-2's sizes): nothing of it goes
+	sized := filepath.Join(t.TempDir(), "s")
+	write(t, filepath.Join(sized, "model.aimodel", "w.bin"), "sized weights")
+	sizedE := describeAt(t, sized, "converted/s/t/s.x/504x336/v2", map[string]string{"s": "1"})
+	if err := PutEntry(ctx, s, sized); err != nil {
+		t.Fatal(err)
+	}
 	// a writeback cut off (no entry.json): an old marker, files and a temporary one
 	cut := "converted/m/t/m.x/v0-bbbbbbbb"
 	mark(cut+"/"+WritingPrefix+"1", old)
@@ -139,7 +146,7 @@ func testClean(t *testing.T, s Source) {
 		t.Errorf("removed %d", n)
 	}
 	keys := keysOf(must(listAll(ctx, s.Store, "")))
-	for _, k := range []string{cut + "/w.bin", busy + "/w.bin", "original/lab/w/d.bin", whole.Path + "/" + EntryFile, whole.Path + "/w.bin",
+	for _, k := range []string{sizedE.Path + "/" + EntryFile, sizedE.Path + "/model.aimodel/w.bin", cut + "/w.bin", busy + "/w.bin", "original/lab/w/d.bin", whole.Path + "/" + EntryFile, whole.Path + "/w.bin",
 		"original/lab/r/a.bin", "original/lab/r/" + LockName, ".DS_Store", "notes/readme.txt"} {
 		if !slices.Contains(keys, k) {
 			t.Errorf("%s was removed", k)
@@ -280,5 +287,25 @@ func TestCleanUploads(t *testing.T) {
 	}
 	if slices.Contains(left, cutOrig) || len(left) != 4 {
 		t.Errorf("left %v", left)
+	}
+}
+
+// TestFolderOf: an entry's folder ends at its VERSION, below the subfolders of its export.
+func TestFolderOf(t *testing.T) {
+	for key, want := range map[string]string{
+		"converted/m/coreai/m.coreai/v3/entry.json":                         "converted/m/coreai/m.coreai/v3",
+		"converted/m/coreai/m.coreai/v3/model.aimodel/main.mlirb":           "converted/m/coreai/m.coreai/v3",
+		"converted/m/coreai-h14g/m.coreai/v0-227ac7b0/x.bin":                "converted/m/coreai-h14g/m.coreai/v0-227ac7b0",
+		"converted/DA3-BASE/coreai/da3-base-v1.coreai/504x336/v2/f.bin":     "converted/DA3-BASE/coreai/da3-base-v1.coreai/504x336/v2",
+		"converted/moge/coreai/moge-2-vitb-v2.coreai/532x938/v0-801b5216/f": "converted/moge/coreai/moge-2-vitb-v2.coreai/532x938/v0-801b5216",
+		"converted/m/coreai/m.coreai/504x336/.DS_Store":                     "",
+		"converted/m/coreai/m.coreai/v3":                                    "",
+		"original/lab/r/a.bin":                                              "original/lab/r",
+		"original/lab/r":                                                    "",
+		"notes/readme.txt":                                                  "",
+	} {
+		if got := folderOf(key); got != want {
+			t.Errorf("folderOf(%q) = %q, want %q", key, got, want)
+		}
 	}
 }

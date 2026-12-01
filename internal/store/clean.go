@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -103,16 +104,29 @@ func busy(ctx context.Context, s Source, ls []listed, now time.Time) (bool, erro
 	return writing(ctx, s, markers, now)
 }
 
-// folderOf is the folder of key under top (converted/ is 5 parts deep, original/ 3), "" for a
-// key not in one.
+// folderOf is the folder of key under top, "" for a key not in one: original/OWNER/NAME, and
+// under converted/ the entry's folder, which ends at its VERSION (VersionDir: vN, vN-HASH) after
+// MODEL/TARGET/EXPORT, with the subfolders some exports have between (depth and MoGe-2's sizes:
+// converted/DA3-BASE/coreai/da3-base-v1.coreai/504x336/v2). A key under no VERSION is in none.
 func folderOf(key string) string {
 	parts := strings.Split(key, "/")
-	n := map[string]int{"converted": 5, "original": 3}[parts[0]]
-	if n == 0 || len(parts) <= n {
-		return ""
+	switch parts[0] {
+	case "original":
+		if len(parts) > 3 {
+			return strings.Join(parts[:3], "/")
+		}
+	case "converted":
+		for i := 4; i < len(parts)-1; i++ {
+			if versionDir.MatchString(parts[i]) {
+				return strings.Join(parts[:i+1], "/")
+			}
+		}
 	}
-	return strings.Join(parts[:n], "/")
+	return ""
 }
+
+// versionDir matches a VERSION folder's name (VersionDir).
+var versionDir = regexp.MustCompile(`^v\d+(-[0-9a-f]+)?$`)
 
 // PlanClean works out a Clean of s. Nothing is removed until Apply.
 func PlanClean(ctx context.Context, s Source) (Clean, error) {
