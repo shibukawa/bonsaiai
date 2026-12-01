@@ -77,6 +77,8 @@ func Ensure(ctx context.Context, app *ai.App, o Options) error {
 	before := o.Before
 	if before == nil {
 		before = func(p *ai.Plan) error { return Confirm(p, o.Yes, o.In, o.Log) }
+	} else if _, err := Room(p); err != nil {
+		return err
 	}
 	if err := before(p); err != nil {
 		return err
@@ -196,9 +198,10 @@ func NotPrepared(app *ai.App, p *ai.Plan) error {
 var ErrDeclined = errors.New("nothing was downloaded: declined")
 
 // Confirm shows what making the plan's models that are not here ready takes (Plan.Need): each
-// model's download and disk, what they come to, and the free disk that needs at once. Then it
-// asks whether to go on, when in is a terminal and yes is false: ErrDeclined unless the answer
-// is yes. Off a terminal (a script) it only shows them. It shows and asks nothing when every
+// model's download and disk, what they come to, and the free disk that needs at once, with the
+// disk's free space now and after; short of the free space to keep (Room) it stops there with
+// Room's error. Then it asks whether to go on, when in is a terminal and yes is false:
+// ErrDeclined unless the answer is yes. Off a terminal (a script) it only shows them. It shows and asks nothing when every
 // model is here.
 func Confirm(p *ai.Plan, yes bool, in *os.File, out io.Writer) error {
 	n := p.Need()
@@ -229,6 +232,13 @@ func Confirm(p *ai.Plan, yes bool, in *os.File, out io.Writer) error {
 	case n.DiskBytes > 0:
 		fmt.Fprintf(out, "Nothing to download; about %s of the disk free needed to make %s ready.\n", cache.FormatSize(n.FreeBytes), them)
 	}
+	d, err := Room(p)
+	if d.Root != "" {
+		fmt.Fprintf(out, "%s free on the disk of %s, about %s left after (%s kept free).\n", cache.FormatSize(d.Free), d.Root, cache.FormatSize(d.Left()), cache.FormatSize(d.Keep))
+	}
+	if err != nil {
+		return err
+	}
 	if yes || !console.Terminal(in) {
 		return nil
 	}
@@ -242,6 +252,47 @@ func Confirm(p *ai.Plan, yes bool, in *os.File, out io.Writer) error {
 		return ErrDeclined
 	}
 	return nil
+}
+
+// Disk is the disk the cache is on, as Room reads it before a prepare.
+type Disk struct {
+	Root string // the cache's root ("" when the disk did not say)
+	Free int64  // free to this user now
+	Need int64  // what the models not here take of it at once (ai.Need.FreeBytes)
+	Keep int64  // what is to be left free (cache.KeepFree)
+	Why  string // why Keep
+}
+
+// Left is what is left free once the models are ready.
+func (d Disk) Left() int64 { return d.Free - d.Need }
+
+// Room reads the disk the cache is on and checks that making the plan's models that are not here
+// ready leaves it cache.KeepFree: on macOS 25 GB (cache.PurgeFree), below which macOS purges the
+// Neural Engine's compiled programs and they compile again. Short of it, the error (wrapping
+// cache.ErrNoRoom) says how much and what frees room, and nothing is to be downloaded. A disk that
+// does not say is no error. Confirm calls it; a command that asks in its own way (Options.Before,
+// ai/cli's PrepareOptions.Confirm) gets it called before.
+func Room(p *ai.Plan) (Disk, error) {
+	n := p.Need()
+	if len(n.Models) == 0 {
+		return Disk{}, nil
+	}
+	root := cache.Root()
+	free, total, err := cache.DiskSpace(root)
+	if err != nil {
+		return Disk{}, nil
+	}
+	keep, why, err := cache.KeepFree(total)
+	if err != nil {
+		return Disk{}, err
+	}
+	d := Disk{Root: root, Free: free, Need: n.FreeBytes, Keep: keep, Why: why}
+	if keep <= 0 || d.Left() >= keep {
+		return d, nil
+	}
+	return d, fmt.Errorf("%w: %s free on the disk of %s, and making %s ready takes about %s, which would leave %s: less than %s (%s). Free %s first (hwnpu cache prune, or hwnpu cache ls for what is there), or move the cache (%s)",
+		cache.ErrNoRoom, cache.FormatSize(free), root, strings.Join(n.Models, " "), cache.FormatSize(d.Need), cache.FormatSize(d.Left()), cache.FormatSize(keep), why,
+		cache.FormatSize(keep-d.Left()), cache.RootEnv)
 }
 
 // sizeOr is "about N what", or none when n is not known.
