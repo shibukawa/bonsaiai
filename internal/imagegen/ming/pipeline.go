@@ -10,6 +10,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"time"
 
@@ -235,6 +236,9 @@ func (p *NEPipeline) GenerateEdit(ctx context.Context, cond NECond, w, h int, no
 	for i, g := range p.m.Dit {
 		names[i] = g.Name + "#" + fn
 	}
+	// what Ling's run left of the Go heap goes back to the system before the DiT's two groups
+	// take the Neural Engine: the peak of a picture is in the DiT's steps
+	debug.FreeOSMemory()
 	ring := runner.NewRing(names, p.DitAhead, p.open)
 	defer ring.Close()
 	lat := append([]float32(nil), noise...)
@@ -337,14 +341,12 @@ func (p *NEPipeline) Decode(ctx context.Context, lat []float32, w, h int) ([]flo
 	for i, s := range p.m.Vae {
 		names[i] = s + "#" + SizeFunction(w, h)
 	}
-	ys, err := runner.Stages(ctx, names, p.ahead, p.open, [][]float32{lat}, runner.StageBudget,
-		func(_ int, prog runner.Program, x []float32) ([]float32, error) {
-			return prog.Run(ctx, map[string][]float32{"x": x})
-		}, nil)
+	// one picture: the values between the stages stay fp16 in the programs' buffers (at 1024 x
+	// 1024 a wide stage's output is 1.2 GB in float32)
+	y, err := runner.Chain(ctx, names, p.ahead, p.open, lat)
 	if err != nil {
 		return nil, err
 	}
-	y := ys[0]
 	for i, v := range y {
 		y[i] = max(-1, min(1, v))
 	}
@@ -429,14 +431,7 @@ func (p *NEPipeline) EncodeRef(ctx context.Context, px []float32, w, h int) ([]f
 	for i, s := range p.m.VaeEnc {
 		names[i] = s + "#" + SizeFunction(w, h)
 	}
-	ys, err := runner.Stages(ctx, names, p.ahead, p.open, [][]float32{px}, runner.StageBudget,
-		func(_ int, prog runner.Program, x []float32) ([]float32, error) {
-			return prog.Run(ctx, map[string][]float32{"x": x})
-		}, nil)
-	if err != nil {
-		return nil, err
-	}
-	return ys[0], nil
+	return runner.Chain(ctx, names, p.ahead, p.open, px)
 }
 
 func writeF32(path string, v []float32) {

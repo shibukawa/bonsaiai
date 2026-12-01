@@ -244,10 +244,15 @@ func DitCap(c Dit) *Part {
 	})
 }
 
-// DitGroups splits the DiT's layers into programs of at most per each.
+// DitGroups splits the DiT's layers into programs of at most per blocks each, the first group's
+// noise refiners counted among its blocks (it holds per - Refiners layers, at least one): the
+// pipeline holds two groups that follow each other (the one running, the next loading), so the
+// largest two decide the Neural Engine's peak, and a first group of per layers and the refiners
+// besides would be the largest.
 func DitGroups(c Dit, per int) [][2]int {
-	var out [][2]int
-	for first := 0; first < c.Layers; first += per {
+	n := max(1, per-c.Refiners)
+	out := [][2]int{{0, min(n, c.Layers)}}
+	for first := n; first < c.Layers; first += per {
 		out = append(out, [2]int{first, min(per, c.Layers-first)})
 	}
 	return out

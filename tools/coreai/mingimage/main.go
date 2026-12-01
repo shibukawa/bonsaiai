@@ -46,7 +46,7 @@ func main() {
 		sizes := fs.String("sizes", "512x512", "picture sizes, comma separated")
 		caps := fs.String("caps", "512", "caption buckets, comma separated")
 		format := fs.String("format", "lut8", "the DiT's format")
-		group := fs.Int("group", 5, "the DiT's layers a program")
+		group := fs.Int("group", 0, "the DiT's blocks a program (mil.DitGroups; 0: ImageOptions' default)")
 		edits := fs.String("edits", "", "edit sizes, comma separated (WxH)")
 		only := fs.String("only", "", "write only the programs whose names hold this (a check of one part)")
 		stats := fs.String("stats", "", "the DiT's activation statistics (ref_ming_image.py dit --stats): lut8 tables fitted to them")
