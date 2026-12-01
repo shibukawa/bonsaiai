@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"runtime"
 	"os/signal"
 	"path/filepath"
 	"strings"
@@ -69,7 +70,11 @@ func fakeEngine(socket string) int {
 // shortDir is a directory whose sockets' paths fit in sun_path (104 bytes on a Mac; t.TempDir is
 // long there).
 func shortDir(t *testing.T) string {
-	d, err := os.MkdirTemp("/tmp", "bonsaiaid")
+	root := "/tmp"
+	if runtime.GOOS == "windows" {
+		root = "" // the user's temporary directory: Windows has no /tmp, and no sun_path this short
+	}
+	d, err := os.MkdirTemp(root, "bonsaiaid")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -242,7 +247,9 @@ func TestListenUnixReplacesStaleSocket(t *testing.T) {
 		t.Fatalf("over a stale socket: %v", err)
 	}
 	ln.Close()
-	if fi, err := os.Stat(path); err != nil || fi.Mode().Perm() != 0o600 {
+	// Windows has no modes (Chmod sets the read-only flag alone): the socket is the user's by the
+	// ACL of the profile's folder it is in
+	if fi, err := os.Stat(path); runtime.GOOS != "windows" && (err != nil || fi.Mode().Perm() != 0o600) {
 		t.Fatalf("socket mode: %v, %v", fi.Mode(), err)
 	}
 }

@@ -340,11 +340,15 @@ func exportsOf(f airole.Files) []string {
 	var out []string
 	for _, paths := range f.Paths {
 		for _, p := range paths {
-			for d := p; d != "." && d != "/" && d != ""; d = filepath.Dir(d) {
+			// up to the root: Dir of a Windows volume's root ("C:\") is the root again
+			for d := p; d != "." && d != ""; d = filepath.Dir(d) {
 				if filepath.Ext(d) == ".coreai" {
 					if !slices.Contains(out, d) {
 						out = append(out, d)
 					}
+					break
+				}
+				if filepath.Dir(d) == d {
 					break
 				}
 			}

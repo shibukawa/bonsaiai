@@ -52,9 +52,12 @@ func coreAIPaths(paths map[string][]string) []string {
 	for _, ps := range paths {
 		for _, p := range ps {
 			// a program of an export (NAME.coreai/model.aimodel) is compiled with its export
-			for d := p; d != "." && d != string(filepath.Separator) && d != ""; d = filepath.Dir(d) {
+			for d := p; d != "." && d != ""; d = filepath.Dir(d) {
 				if strings.HasSuffix(d, ".coreai") {
 					p = d
+					break
+				}
+				if filepath.Dir(d) == d { // the root ("/", or "C:\", whose Dir is itself)
 					break
 				}
 			}
