@@ -799,7 +799,10 @@ models:
       # (one running, the next loading) take less of the Neural Engine (export v3, 2026-12-01)
       # 5: compiles on an M2: each DiT layer its own kbias input, the text's buckets up to 1088
       # rows (export v4, 2026-12-01)
-      version: 5
+      # 6: Ling's tokenizer as its binary file (ling/tokenizer.tok), which the runtime maps
+      # (tokenizer.Load reads it in place of tokenizer.json); the programs as version 5's
+      version: 6
+      finish: [{tokenizer: [ling/tokenizer.json]}]
       # the text encoder's experts run on the CPU from the derived checkpoint in the export
       # (internal/llm/experts' host); the derive, the programs and the host's weights are
       # internal/imagegen/ming's (not its AMD runtime: amd.go, ming.go, vision.go)
