@@ -33,6 +33,46 @@ A format also changes how many programs fit the Neural Engine's compile cache (a
 
 `int4` (per row), `int4-g128`, `int8`, `fp16`. No lutN (`checkIntelFormats` refuses it). `llm.IntelFormat` maps the Neural Engine format: lut4 → int4, lut6 and lut8 → int8. An architecture can set its own (`Arch.IntelFormat`, `IntelFormatter`). int8 is the default for most models: next token as fp16 at 51 of 52 against int4's 22 (weights 1.6 GiB, twice int4). PLaMo 3 2B: int4 KL 0.72, int4-g128 0.32, int8 0.0025. See [Intel](intel.md).
 
+### Qualcomm Hexagon NPU (QNN, HTP)
+
+The programs are Core ML's MIL lowered to QNN graphs (`internal/qnn/qnnlower`), fp16 only for now (`checkQNNFormats`). With fp16 activations the HTP's `FullyConnected` takes these weights on a Snapdragon X2 Plus (HNRD 2.41, front end 2.52); all symmetric, in an int8 container a value:
+
+| Weights | QNN encoding | On HNRD 2.41 |
+|---|---|---|
+| `fp16` | | Yes |
+| int8, a scale a row | `AXIS_SCALE_OFFSET` | Yes |
+| int4 (or 2), a scale a row | `BW_AXIS_SCALE_OFFSET` | Yes. 8 bits refused by `addNode` |
+| int8 / int4, a scale a block of the input | `BLOCK`, `BW_FLOAT_BLOCK` | `NOT_SUPPORTED` at `QnnTensor_createGraphTensor`, though the HTP's op docs list them (`BLOCK`: V81; `BW_FLOAT_BLOCK`: V69) |
+
+8 `FullyConnected` of 4096 × 4096, one row (`internal/qnn` `TestQuantBandwidth`):
+
+| | fp16 | int8 (row) | int4 (row) |
+|---|---|---|---|
+| Driver's DCVS (no vote) | 3.09 ms (87 GB/s) | 3.16 ms | 1.97 ms |
+| Burst vote (`qnn.PerfBurst`) | 2.82 ms (95 GB/s) | 2.36 ms | 1.26 ms |
+
+- int8 is no faster than fp16 without the burst vote: half the bytes in the same time, so the dequantizing, not the read, sets the time. int4 is 1.5× fp16, 2.4× with burst.
+- The error of one layer against the dequantized weights in float64 is 2e-4 (fp16), 3.5e-4 (int8, int4): the HTP's arithmetic, not the codes'.
+- `qnnlower` lowers the `int8` and `int4` formats (`constexpr_blockwise_shift_scale` with a scale a row) read by a linear to these encodings; read elsewhere, or with scales over blocks of a row, a weight is dequantized to fp16.
+
+In a model, Qwen3-0.6B (`internal/qnn/qnnlower` `TestQuantKL`: one token a call with a cache, 256 positions, KL against the same program in fp16 on the HTP, `-quant mse`):
+
+| Format | README KL mean / median / p95, top-1 | GPL-3 KL mean / p95, top-1 |
+|---|---|---|
+| `int8` | 0.0056 / 0.0027 / 0.013, 95.3 % | 0.035 / 0.152, 91.8 % |
+| `int4` | 1.52 / 1.23 / 4.22, 43.8 % | 2.33 / 7.48, 44.1 % |
+
+int8 holds; int4 by rounding is unusable on a 0.6B model (the MLP, as Qwen3.5-0.8B on the other NPUs). A call (24 positions), ms:
+
+| | fp16 | `int8` | fp16, MLP `int8` |
+|---|---|---|---|
+| Default compile | 17.8 | 41.7 | 28.1 |
+| Burst vote | 13.0 | 32.0 | 22.6 |
+| Optimization 3 (`qnnlower.Optimization`) | 19.6 | 22.1 | 15.6 |
+| Burst and optimization 3 | 13.1 | 17.1 | 11.8 |
+
+Quantized weights pay only with the compiler's highest optimization (`QNN_HTP_GRAPH_OPTIMIZATION_TYPE_FINALIZE_OPTIMIZATION_FLAG` 3); by default they are slower than fp16. fp16 with burst (13.1 ms) is at about the read floor of its 1.2 GB, so fewer bytes can still win, but the HTP's dequantizing takes back most of it: the MLP in int8 is 10 % faster.
+
 ### AMD XDNA (IRON)
 
 | Format | Bits a weight | Layout | Use |
@@ -219,3 +259,4 @@ Codes:
 - Qwen2.5-Coder 14B (not converted or calibrated); AMD form of Qwen2.5-Coder
 - AMD q6 attention with GPTQ for gpt-oss (attention is 36 % of a layer's transfer)
 - ANE compile-cache capacity (seen between 3.2 and 4.8 GiB) is not confirmed on the aned side
+- Qualcomm: int4 on larger models (Qwen3-1.7B, LFM3-1.7B), with rotation (Qwen3 has no `Rotation` yet) and GPTQ; the block encodings on a newer HNRD than 2.41; whether optimization 3 should be the default (compile time)

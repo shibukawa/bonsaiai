@@ -16,6 +16,7 @@ BonsaiAI が乗るベンダーのスタック、コードの分け方、cgo を�
 | AMD XDNA | Windows (試験は Linux) | XRT (`xrt_coreutil.dll`) を、実行時に読む小さな C のライブラリ `native/xrtshim` 経由で | `xrt` (Linux では `BONSAIAI_BACKEND=xrt` のときだけ) |
 | Apple Neural Engine | macOS | Core ML を `purego/objc` で | `coreml` (既定) |
 | Apple Neural Engine | macOS 27 | Core AI を Swift の shim (`libcaishim.dylib`、埋め込み、purego で読む) で | `coreai` (`WithBackend("coreai")`、`BONSAIAI_BACKEND=coreai`) |
+| Qualcomm Hexagon NPU (Snapdragon X、X2) | Windows on Arm | QNN の C API を purego で: 窓口の `QnnHtp.dll` が、NPU ドライバの入れる Hexagon NPU Runtime Driver の上で動く | `qnn` (`internal/backend/qnn`: Core ML の MIL のプログラムを `internal/qnn/qnnlower` で下ろす。プログラムの形式は `qnn`、`BONSAIAI_BACKEND=qnn`) |
 
 ### Intel
 
@@ -67,10 +68,67 @@ BonsaiAI が乗るベンダーのスタック、コードの分け方、cgo を�
 - Core AI は配置を自分のコンパイルキャッシュから知らせる (MPSGraph の delegate のマニフェスト、
   `mps.fullyPlacedOnANE`)。[apple-coreai.ja.md](apple-coreai.ja.md) を参照。
 
-### Qualcomm (未着手)
+### Qualcomm
 
-Snapdragon X の Hexagon NPU は QNN SDK (`QnnHtp.dll` / `libQnnHtp.so`、`QnnInterface_getProviders`) の
-C API で purego 向きで、`GraphRunner` に収まる。今は範囲外。
+```
+アプリ (Go, purego)
+  └─ QnnHtp.dll                     QNN の HTP の窓口 (QAIRT、4.5 MB): BonsaiAI が持ち込むのはこの 1 つだけ
+       └─ HtpUsrDrv.dll             Hexagon NPU Runtime Driver (HNRD)、NPU ドライバの HTP フォルダ
+            ├─ QnnHtpPrepareDrv.dll                          グラフのコンパイラ (端末の上での準備)
+            ├─ QnnHtpV81StubDrv.dll、libQnnHtpV81SkelDrv.so  CPU 側と DSP 側。skel は署名つき
+            └─ libcdsprpc.dll (FastRPC)、qcnspmcdm           KMD、MCDM の計算アクセラレータ
+```
+
+- HNRD は OEM が NPU ドライバ (`qcnspmcdm*.inf`) と一緒に入れる。`QnnHtp.dll` は横に `QnnHtpV*Stub.dll`
+  がなければ HNRD に切り替わる (QAIRT の文書「Hexagon NPU Runtime Driver (Windows Only)」: QNN 2.22.2
+  以降、前方互換と後方互換)。だから Snapdragon の機械は標準のドライバだけで動く。
+  `Backend.UserDriver()` はプロセスが読んだ `HtpUsrDrv.dll` を返す。
+- 仕事はグラフ: QNN の演算 (パッケージ `qti.aisw`、`MatMul` など) を `QnnGraph_addNode` で足し、
+  `QnnGraph_finalize` で HNRD がコンパイルする。Intel と同じグラフ実行機: HNRD は独自の演算パッケージを
+  拒むので、自前のカーネルはない。
+- コンパイルした context は `QnnContext_getBinary` で保存し、`QnnContext_validateBinary` のあと
+  `QnnContext_createFromBinary` で読み戻す。binary は HTP の版 (V73、V81) と HNRD が扱える形に縛られる
+  (HNRD 2.41 は context blob 3.3.3 を書く)。確認を通らないものはコンパイルし直す。`QnnSystem.dll`
+  (`QnnSystemContext_getBinaryInfo`) で binary のグラフとテンソルの id を読む。
+- 構造体の配置は QAIRT 2.52 のヘッダーに合わせ、`TestLayout` で確かめる。arm64 だけ:
+  `QnnGraph_addNode` は `Qnn_OpConfig_t` (80 バイト) を値で取り、AAPCS64 ではそれがコピーへのポインタに
+  なる。
+- **QNN に Go のコールバックを渡さない。** windows/arm64 の Go 1.27 の `runtime·callbackasm1` は R19–R28 を
+  保存するが、呼ばれた側が守る F8–F15 は保存しない (darwin と freebsd は保存する。golang/go#82503)。
+  Go のログのコールバックで QNN の浮動小数点の状態が壊れ、`QnnContext_createFromBinary` が
+  "invalid hash bucket count" を投げ (MSVC の `unordered_map` はバケット数を float で決める)、ログが
+  DEBUG のときは finalize が失敗した。ロガーはコールバックなしで作る (バックエンドの既定の出力先)。
+- Snapdragon X2 Plus (X2P42100、V81、VTCM 8 MB、32 GB。NPU ドライバ 30.0.220.11010、HNRD 2.41、窓口
+  2.52): fp16 の `MatMul` [1,256]×[256,128] は CPU との差 8e-4 以内、finalize 10 ms、110 KB の binary を
+  読み戻して実行。1 行の fp16 の重み、4096×4096 を 8 層 (層ごとに別の重み): 122〜127 GB/s
+  (1 回 2.1〜2.2 ms)、Neural Engine の約 2 倍。
+- Linux: HNRD は Windows だけ。Linux では窓口の横に QAIRT のランタイム一式 (stub、skel、prepare)、FastRPC、
+  CDSP のファームウェアが要る。未着手。
+
+配布とライセンス:
+
+- `QnnHtp.dll` は Qualcomm の AI Stack License (SDK の `LICENSE.pdf`。Microsoft の NuGet
+  `Microsoft.ML.OnnxRuntime.QNN` の `Qualcomm_LICENSE.pdf` と同じファイル) に従う: オブジェクトコードの配布と
+  サブライセンスはアプリケーションに組み込んだ形だけで、単体では不可。リバースエンジニアリングの禁止。
+  Qualcomm は理由なしにライセンスを終わらせられる。禁止される用途がある (2(d))。
+- そのアプリケーションは bonsaiaid: NPU を開くのはそれだけで、`ai` のクライアントはソケットでつなぐ。
+  windows/arm64 の bonsaiaid のリリースのビルドは `QnnHtp.dll` を埋め込み、`LICENSE.pdf` を添える
+  (予定: build タグ `qnnembed`。CI が QAIRT の zip から DLL を置く)。
+- DLL はファイルでも Go のバイト列でもコミットしない: モジュールプロキシがずっと持ち続け、リポジトリが
+  単体での配布になる。`go get` はきれいなまま。
+- Bao (github.com/moriyoshi/bao、v0.0.9) は `QnnHtp.dll` を、DLL のイメージをメモリから読む Go の
+  パッケージに訳す: `bao build -target windows/arm64 -symbol QnnInterface_getProviders
+  -package qnnhtp -o internal/qnn/qnnhtp QnnHtp.dll` のあと `qnn.LoadAddr(qnnhtp.SymbolAddr0())`
+  (`internal/qnn` のテストを `-tags qnnbao` で)。X2 Plus で DLL と同じに動く (HNRD の経路、binary の
+  保存と読み戻し、同じ速さ。+4.6 MB)。モジュールハンドルがないので QnnHtp は "Failed to get library
+  path from the function pointer." とログに出し、そのまま進む。Bao は DLL のコード (TLS の読み、import)
+  を書き換えるので、生成したパッケージは今はリポジトリに入れない。
+- ソースからのビルド (`go install`、`bonsaiai-dev`、`go test`、エンジンをリンクするアプリ) は、開発者が
+  QAIRT の zip から取った `QnnHtp.dll` を `BONSAIAI_QNN_LIB` で指す
+  (`softwarecenter.qualcomm.com/api/download/software/sdks/Qualcomm_AI_Runtime_Community/All/<v>/v<v>.zip`、
+  ログイン不要。HEAD は 403、範囲指定の GET は 206)。2.52.0.261104 の
+  `lib/aarch64-windows-msvc/QnnHtp.dll`: SHA-256
+  `8fbcb76891dac08380bf70dda67ad5c2998e1fb6d9fdd96d850828e949a5a46d`。
 
 ## 設計方針
 
@@ -99,6 +157,8 @@ API はこの違いを隠さない。
   `xrt_coreutil.dll` だけ。
 - **Apple = Core ML (purego/objc)、macOS 27 では Core AI。** GPU を除き、配置を先に確かめる。開発機が
   Mac なので API の形はそこで決める。
+- **Qualcomm = Hexagon NPU Runtime Driver の上の QNN の C API (purego)。** 公開の層でいちばん下で、標準の
+  ドライバが持っている層。BonsaiAI が持ち込むのは窓口だけ。
 
 ## パッケージ構成
 
@@ -113,6 +173,7 @@ API はこの違いを隠さない。
 | `internal/types` | 公開 API とバックエンドが共有する値の型 |
 | `internal/backend` | バックエンドのインターフェースと登録。`levelzero`、`openvino`、`amd` (amdxdna)、`amdxrt` (XRT)、`coreml`、`coreai` |
 | `internal/dl`、`internal/ze` | purego / LoadLibrary の薄いラッパ。Level Zero と NPU 拡張のバインディング |
+| `internal/qnn` | QNN のバインディング (QnnHtp、QnnSystem)、arm64 |
 | `internal/xdna`、`internal/xclbin`、`internal/aieelf`、`internal/ert`、`internal/accelfs` | amdxdna の UAPI (`xdnasim`: 偽のドライバ)、AXLF の読み、full ELF の読み、ERT パケット、`/dev/accel` の走査 |
 | `internal/mlpackage`、`internal/milspec`、`internal/mlspec` | `.mlpackage` の書き出し (MIL の protobuf、MILBlob の `weight.bin`)。coremltools の .proto からの生成物 |
 | `internal/coreai/ailower`、`internal/coreai/mlirbc` | MIL → Core AI のプログラム。MLIR bytecode |
@@ -143,8 +204,11 @@ func BindAddr(fptr any, addr uintptr)                  // DDI テーブルの関
 
 - C 側に Go のメモリを持たせない。デバイスから見えるメモリはドライバが確保する (`zeMemAllocHost`、BO の
   mmap) か、Go のヒープの外 (`internal/mem`)。
-- 構造体は値渡ししない。Go の struct は C のレイアウトを手で再現し、パディングも書く。
+- 構造体は値渡ししない。Go の struct は C のレイアウトを手で再現し、パディングも書く。唯一の例外の QNN の
+  `Qnn_OpConfig_t` は 16 バイトより大きく、AAPCS64 ではコピーへのポインタで渡る (arm64 だけ)。
 - コールバックを使わない: Level Zero のイベントはポーリング、amdxdna は ioctl (かコンテキストの syncobj) で待つ。
+  QNN は既定の出力先にログを出す。windows/arm64 では Go のコールバックが呼び出し元の F8–F15 を守らない
+  ([Qualcomm](#qualcomm))。
 - 文字列は NUL を付けた `[]byte` で渡し、呼び出しが終わるまで `runtime.KeepAlive`。purego の自動コピーに頼らない。
 - 浮動小数点の引数は使わない。型付きの `RegisterFunc` だけで、`purego.SyscallN` は使わない。
 - 64 ビットだけ (`amd64 || arm64`)。
@@ -255,7 +319,7 @@ Linux の AMD (xclbin と full ELF)、全 NPU での小さな LLM は済んで�
 | Windows、Intel | 対応。ドライバが `ze_loader.dll` をどこに置くかは未確認 |
 | Windows、AMD | `xrt` バックエンドは Linux で XRT 2.21 に対して確認済み。Windows ではまだ動かしていない |
 | AMD のユーザーモードキュー (UMQ) | 未着手 |
-| Qualcomm QNN | 未着手 |
+| Qualcomm QNN | Windows on Arm のバックエンド `qnn`: bonsaiai-chat → bonsaiaid → エンジンで LFM3-1.7B が動く (fp16、注意で分ける)。行ごとの scale の int8 / int4 の重みを下ろす。残り: 写さない注意の塊と KV キャッシュ、2 つのプログラムの重みを一度だけ持つ、int4 の精度、Windows での bonsaiaid の起動と導入、リリースへの窓口の埋め込み |
 | 仮想化デバイス (VM、クラウド) | 未着手 (未解決を参照) |
 
 ## 未解決
@@ -268,6 +332,8 @@ Linux の AMD (xclbin と full ELF)、全 NPU での小さな LLM は済んで�
 - **glibc 以外での purego fakecgo。** musl / Alpine で `CGO_ENABLED=0` のまま `dlopen` できるかは未確認。
   静的リンクでは動かないことは分かっている。
 - **MLComputePlan は推定。** Core ML の `Verified` は実行時の配置の保証ではない。
+- **windows/arm64 の Go のコールバック。** `runtime·callbackasm1` が F8–F15 を保存しない (Go 1.27.4。
+  golang/go#82503、未解決)。直るまで、どのバックエンドもそこではネイティブのコードに Go のコールバックを渡さない。
 
 ## 参考資料
 
@@ -279,6 +345,7 @@ Linux の AMD (xclbin と full ELF)、全 NPU での小さな LLM は済んで�
 - XRT ヘッダ: `xrt/detail/ert.h`、`xrt/detail/xclbin.h`、`xrt/xrt_kernel.h`、`xrt/xrt_hw_context.h`、`xrt/experimental/xrt_module.h`
 - mlir-aie の Windows ホストビルド: https://github.com/Xilinx/mlir-aie/blob/main/docs/buildHostWin.md
 - Ryzen AI ドキュメント (Windows の xrt-smi): https://ryzenai.docs.amd.com/en/latest/xrt_smi.html
+- QAIRT SDK (QNN): `include/QNN` (`QnnInterface.h`、`QnnTypes.h`、`HTP/`、`System/`)。`docs/QAIRT-Docs/QNN/general/htp/htp_backend.html` の「Hexagon NPU Runtime Driver (Windows Only)」。https://www.qualcomm.com/developer/software/qualcomm-ai-runtime-sdk-qairt
 - purego: https://github.com/ebitengine/purego
 
 ## 採らなかったもの
@@ -293,3 +360,10 @@ Linux の AMD (xclbin と full ELF)、全 NPU での小さな LLM は済んで�
 | 別モジュールの `contrib/`、`cmd/bonsaiaiinfo`、公開の `xdna/` と `levelzero/` のヘルパ | 不要だった: CPU の実行系は `internal/onnxrt`、診断は `bonsaiai-dev info` と `bonsaiai status` |
 | 量子化済みの公開物の量子化し直し | 実行先ごとに bf16 から量子化する。量子化済みのものは劣化なしに並べ替えられる形式のときだけ使う |
 | 32 ビット | C の構造体は全て 64 ビット前提 |
+| Snapdragon での Windows ML / ONNX Runtime の QNN EP | 間に ONNX が入り、Windows App SDK のランタイムと EP のダウンロードが要る。下はどのみち QNN |
+| Qualcomm の NPU での DirectML | 再配布の DirectML が要る (OS のものは古い)。プレビューどまりで LLM に弱い |
+| `HtpUsrDrv_getInterface` を直接呼ぶ | 非公開のインターフェース。ライセンスがリバースエンジニアリングを禁じる |
+| QNN の stub、skel、prepare を持ち込む (従来の経路) | 標準のドライバだけでなくなり、約 190 MB。同じ仕事を HNRD がする |
+| DriverStore の別のドライバの `QnnHtp.dll` (Studio Effects、音声) | それらの部品への許諾。あるか、どの版かは機械による |
+| `QnnHtp.dll` をファイルや `[]byte` でコミットする | 単体での配布になり、モジュールプロキシがずっと持ち続ける |
+| QNN のログの Go のコールバック | windows/arm64 の Go はそれをまたいで F8–F15 を失う ([Qualcomm](#qualcomm)) |

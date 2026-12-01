@@ -19,6 +19,10 @@ const (
 	// from the checkpoint as the others. Only the models that convert for it take it (NativeFormat);
 	// the others run their Core ML export on Core AI (ProgramBackend("coreai") is coreml).
 	BackendCoreAI = "coreai"
+	// BackendQNN is Core ML's program (.mlpackage) for Qualcomm's Hexagon NPU through QNN: the
+	// qnn device backend builds its MIL as a QNN graph (internal/qnn/qnnlower). fp16 only, and
+	// without the Neural Engine's limits.
+	BackendQNN = "qnn"
 )
 
 // BackendEnv names the environment variable that picks the device to run on when a command is not
@@ -34,6 +38,8 @@ func ProgramBackend(device string) string {
 		return BackendCoreML
 	case "levelzero", "openvino", BackendIntel:
 		return BackendIntel
+	case BackendQNN:
+		return BackendQNN
 	}
 	return ""
 }
@@ -43,13 +49,13 @@ func ProgramBackend(device string) string {
 func deviceBackends(name string) ([]string, error) {
 	switch name {
 	case "":
-		return []string{"coreml", "levelzero", "openvino"}, nil
+		return []string{"coreml", "levelzero", BackendQNN, "openvino"}, nil
 	case BackendIntel:
 		return []string{"levelzero", "openvino"}, nil
-	case "coreml", "coreai", "levelzero", "openvino":
+	case "coreml", "coreai", "levelzero", "openvino", BackendQNN:
 		return []string{name}, nil
 	}
-	return nil, fmt.Errorf("llm: unknown backend %q (coreml, coreai, intel, levelzero or openvino)", name)
+	return nil, fmt.Errorf("llm: unknown backend %q (coreml, coreai, intel, levelzero, openvino or qnn)", name)
 }
 
 // FindDevice finds the device a converted model runs on: the one of the backend named (a device
@@ -74,7 +80,7 @@ func FindDevice(ctx context.Context, name string) (bonsaiai.DeviceInfo, string, 
 			}
 		}
 	}
-	err = fmt.Errorf("no NPU that runs the converted models (Apple's Neural Engine or Intel's NPU)")
+	err = fmt.Errorf("no NPU that runs the converted models (Apple's Neural Engine, Intel's NPU or Qualcomm's Hexagon NPU)")
 	if name != "" {
 		err = fmt.Errorf("no device of the backend %s", name)
 	}
@@ -92,7 +98,7 @@ func ProgramFormat(ctx context.Context, name string) (string, error) {
 		name = strings.TrimSpace(os.Getenv(BackendEnv))
 	}
 	switch name {
-	case BackendCoreML, BackendIntel:
+	case BackendCoreML, BackendIntel, BackendQNN:
 		return name, nil
 	case "levelzero", "openvino", "coreai":
 		return ProgramBackend(name), nil
@@ -134,7 +140,7 @@ func DeviceBackend(name string) string {
 		name = strings.TrimSpace(os.Getenv(BackendEnv))
 	}
 	switch name {
-	case "coreml", "coreai", "levelzero", "openvino":
+	case "coreml", "coreai", "levelzero", "openvino", BackendQNN:
 		return name
 	}
 	return ""
@@ -150,11 +156,11 @@ func NativeFormat(ctx context.Context, name string) (string, error) {
 }
 
 // ExportDevice is the device backend to open for an export of the program format: Core AI's for
-// a coreai export, else the device a command names (name, else BONSAIAI_BACKEND: coreai runs a Core ML
-// export on Core AI), else Core ML's.
+// a coreai export, QNN's for a qnn one, else the device a command names (name, else
+// BONSAIAI_BACKEND: coreai runs a Core ML export on Core AI), else Core ML's.
 func ExportDevice(format, name string) string {
-	if format == BackendCoreAI {
-		return BackendCoreAI
+	if format == BackendCoreAI || format == BackendQNN {
+		return format
 	}
 	if b := DeviceBackend(name); b != "" {
 		return b
@@ -185,6 +191,8 @@ func DeviceName(dev *bonsaiai.Device) string {
 		return "the Neural Engine"
 	case "coreai":
 		return "the Neural Engine (Core AI)"
+	case BackendQNN:
+		return "the Hexagon NPU"
 	}
 	return info.Name
 }

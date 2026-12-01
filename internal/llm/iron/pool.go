@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/shibukawa/bonsaiai"
@@ -125,7 +124,7 @@ func (m *Model) openPool() error {
 	for l := range p.inflight {
 		p.inflight[l] = make([]chan struct{}, P)
 	}
-	if p.data, err = syscall.Mmap(int(f.Fd()), 0, int(st.Size()), syscall.PROT_READ, syscall.MAP_SHARED); err != nil {
+	if p.data, err = mapRead(f, int(st.Size())); err != nil {
 		return fmt.Errorf("iron: experts_pool: %w", err)
 	}
 	if directReads(st.Size()) {
@@ -146,7 +145,7 @@ func (p *expertPool) close() {
 		p.direct = nil
 	}
 	if p.data != nil {
-		syscall.Munmap(p.data)
+		unmapRead(p.data)
 		p.data = nil
 	}
 }
@@ -801,7 +800,7 @@ func readStaged(f *os.File, dst []byte, off int64) bool {
 // or an offset off the disk's blocks, a buffer it cannot take): the caller copies instead.
 func readDirect(f *os.File, dst []byte, off int64) bool {
 	for len(dst) > 0 {
-		n, err := syscall.Pread(int(f.Fd()), dst, off)
+		n, err := f.ReadAt(dst, off)
 		if err != nil || n <= 0 {
 			directOnce.Do(func() {
 				fmt.Fprintf(os.Stderr, "experts: a direct read of %d bytes at %d: %v (copied instead)\n", len(dst), off, err)

@@ -17,7 +17,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 
 	"github.com/shibukawa/bonsaiai/internal/envfile"
@@ -333,7 +332,7 @@ func (s *Supervisor) ensureEngine(ctx context.Context, socket string) error {
 		os.Remove(socket)
 		cmd := exec.Command(s.exe, "engine", "--socket", socket, "--idle", s.Idle.String())
 		cmd.Stdout, cmd.Stderr, cmd.Env = s.Log, s.Log, withoutActivation(env)
-		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // a Ctrl-C at the terminal of a supervisor run by hand is the supervisor's to pass on
+		cmd.SysProcAttr = engineAttr()
 		if err := cmd.Start(); err != nil {
 			s.mu.Unlock()
 			return fmt.Errorf("bonsaiaid: starting the engine: %w", err)
@@ -376,7 +375,8 @@ func (s *Supervisor) ensureEngine(ctx context.Context, socket string) error {
 	}
 }
 
-// stopEngine asks the engine to end (SIGTERM: it closes its models) and kills it after a while.
+// stopEngine asks the engine to end (askToEnd: it closes its models) and kills it after a while,
+// or at once when it cannot be asked.
 func (s *Supervisor) stopEngine() {
 	s.mu.Lock()
 	c := s.child
@@ -384,7 +384,9 @@ func (s *Supervisor) stopEngine() {
 	if c == nil {
 		return
 	}
-	c.cmd.Process.Signal(syscall.SIGTERM)
+	if askToEnd(c.cmd.Process) != nil {
+		c.cmd.Process.Kill()
+	}
 	select {
 	case <-c.done:
 	case <-time.After(30 * time.Second):

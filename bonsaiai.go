@@ -36,7 +36,8 @@ const (
 	VendorUnknown = types.VendorUnknown
 	VendorIntel   = types.VendorIntel
 	VendorAMD     = types.VendorAMD
-	VendorApple   = types.VendorApple
+	VendorApple    = types.VendorApple
+	VendorQualcomm = types.VendorQualcomm
 
 	CapGraph        = types.CapGraph
 	CapCompile      = types.CapCompile

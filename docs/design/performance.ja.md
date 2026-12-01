@@ -63,6 +63,20 @@
 | 専門家を置き場に (`--expert-places`) | gpt-oss-20b P=16: 固定 6.90 GiB、17.2 tok/s (全部: 12.22 GiB、20.2)。Qwen3.6 置き場 32 で 7.5 GiB、5.8〜6.0 tok/s (全部: 8.8〜8.9) | 置いていない専門家が選ばれたら写す | [moe.md](moe.md) |
 | ホストのロジットと上位 k をベクトルのループで | gpt-oss の 201088 のロジット 1 トークン 1.33 → 0.23 ms | | [amd-llm.md](amd-llm.md) |
 
+### 言語モデル: Qualcomm
+
+Snapdragon X2 Plus (X2P42100、32 GB、NPU ドライバ 30.0.220.11010、HNRD 2.41、QnnHtp.dll 2.52)、MIL から下ろした fp16 のプログラム ([architecture.ja.md](architecture.ja.md) の Qualcomm)。
+
+| 変更 | 得たもの | 代償 | 詳しく |
+|---|---|---|---|
+| コンパイルのキャッシュの context binary (`.qnn`、`.qnn.json`) | LFM3-1.7B の起動 1m06s (コンパイル) → 12 s | | [architecture.ja.md](architecture.ja.md) |
+| `PowerPerformance` で burst の投票 (`qnn.PerfBurst`) | 8 × 4096² を 1 行: fp16 −9 %、int8 −25 %、int4 −36 % | 電力は測っていない。既定は DCVS をドライバに任せる | [quantization.ja.md](quantization.ja.md) |
+| 行ごとの scale の int8 / int4 の重み (`AXIS_SCALE_OFFSET`、`BW_AXIS_SCALE_OFFSET`)、最適化 3 でコンパイル | 層だけで: int4 は fp16 の 1.5 倍、burst で 2.4 倍。Qwen3-0.6B: burst で MLP を int8 にして 1 回 −10 % (13.1 に対して 11.8 ms) | 0.6B では int4 は使えない (KL 1.5)。最適化 3 でなければ fp16 より遅い | [quantization.ja.md](quantization.ja.md) |
+| `blocks.SiLU` を x · `Sigmoid` で下ろす | Qwen3-0.6B が正しくなる (HTP の `exp` は e^7 より上で 5 % ずれ、4 層で NaN) | | [architecture.ja.md](architecture.ja.md) |
+| MIL の RMSNorm を `RmsNorm` で下ろす | ヘッドの norm の二乗平均 (6e-6、fp16 の正規数より下) 1 % → fp16 の範囲 | | [architecture.ja.md](architecture.ja.md) |
+
+今の位置 (断りがなければ 1 回 1 トークン): Qwen3-0.6B を分けずに fp16、キャッシュ 128 / 512 / 2048: 50.4 / 39〜41 / 16.2 トークン/秒。キャッシュは呼び出しのたびに client buffer で出し入れされ (15 / 59 / 235 MB)、それが時間を決める。bonsaiai-chat の LFM3-1.7B (注意で分ける、8192 の塊、下書き 7): 15.5 トークン/秒。
+
 ### Mac の MoE
 
 | 変更 | 得られたもの | 詳しく |
@@ -163,8 +177,10 @@
 | | NPU の読みの見込み | M3 に対する生成 | BonsaiAI で動くか |
 |---|---|---|---|
 | Apple M6 (Neural Engine 2 つ、170 GB/s) | 1 つが 64 GB/s のままなら同じ。両方を同時に使えれば 2 倍まで | 1.1〜2 倍 | 動く |
-| Snapdragon X2 Elite (80 TOPS、152 GB/s) | 75〜100 GB/s | 1.3〜1.6 倍 | バックエンドなし |
-| Snapdragon X2 Elite Extreme (228 GB/s) | 115〜150 GB/s | 1.8〜2.2 倍 | バックエンドなし |
+| Snapdragon X2 Elite (80 TOPS、152 GB/s) | 75〜100 GB/s | 1.3〜1.6 倍 | バインディングだけ (`internal/qnn`) |
+| Snapdragon X2 Elite Extreme (228 GB/s) | 115〜150 GB/s | 1.8〜2.2 倍 | バインディングだけ (`internal/qnn`) |
+
+Snapdragon X2 Plus (X2P42100、32 GB、AC 電源。`internal/qnn` の `TestWeightBandwidth`: fp16 の重み、1 行、4096×4096 を 8 層) で測った値: 88 GB/s、burst の投票で 96 GB/s で、X2 Elite の見積もりぐらい (一度だけ 122〜127 を読んだが、その後は出ない: まだ確かめていないこと)。生成は上の「言語モデル: Qualcomm」。
 
 新しい機械で確かめる: `bonsaiai-dev probe` の 16 層の lut4 の "weights GB/s"。約 64 なら生成は M3 と同じ。
 
@@ -226,6 +242,14 @@ AMD の手法で Apple と Intel に持っていけそうなもの (試してい
 ### Intel
 
 **実機の NPU ではまだ何も動かしていない**。OpenVINO の CPU で精度だけ ([intel.md](intel.md))。残り: ドライバのコンパイラがモデルと分けた形を受けるか、引数の名前 (`argNames`)、int8 と int4-g128 の速さ、大きさの上限 (`-target intel` の 2 GiB は仮)、コマンドリストを記録し直す費用、段つきのメモリ、bonsaiai-chat での本物のチェックポイント、Linux での IR の共有、実機での PLaMo 3 と Anima。
+
+### Qualcomm
+
+- fp16 の重みを 122〜127 GB/s で読んだのは一度の作業だけ (ロガーなし、投票なし)。その後はどれも 82〜97。burst 以外の投票 (powersaver、balanced、high) は何も変えなかった: HNRD 2.41 は burst だけを取るのかもしれない
+- NPU の電力とエネルギー (カウンタはまだ読んでいない)。burst がトークンあたりのエネルギーを増やすか
+- 呼び出しごとに写す KV キャッシュと注意の塊 (client buffer): ドライバの rpcmem で `QnnMem_register`、8192 より短い塊 (`AddSmaller`)
+- 2 つのプログラムの重みを二重に持つ (LFM3-1.7B で 3.4 GB ずつ)。最初の読み込みのログの `Failed to map buffer of size 757071872`
+- Snapdragon X (V73): 何も動かしていない
 
 ### AMD
 

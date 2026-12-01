@@ -62,8 +62,12 @@ func ConvertTiers(a *Arch, model Model, w Weights, out, targetName string, nPart
 		if err := checkIntelFormats(opts); err != nil {
 			return "", err
 		}
+	case BackendQNN:
+		if err := checkQNNFormats(opts); err != nil {
+			return "", err
+		}
 	default:
-		return "", fmt.Errorf("llm: unknown backend %q (coreml or intel)", opts.Backend)
+		return "", fmt.Errorf("llm: unknown backend %q (coreml, intel or qnn)", opts.Backend)
 	}
 	for i, c := range caches {
 		if i > 0 && c <= caches[i-1] {
@@ -212,6 +216,23 @@ func checkIntelFormats(o Options) error {
 	return nil
 }
 
+// checkQNNFormats refuses weight formats internal/qnn/qnnlower does not lower: fp16, and int8
+// and int4 with a scale a row (the HTP's driver takes no scales over blocks of a row:
+// docs/design/quantization.md).
+func checkQNNFormats(o Options) error {
+	formats := []string{o.Format}
+	for _, r := range o.FormatFor {
+		_, f, _ := strings.Cut(r, "=")
+		formats = append(formats, f)
+	}
+	for _, f := range formats {
+		if f != "fp16" && f != "int8" && f != "int4" {
+			return fmt.Errorf("llm: weight format %q does not run on the Hexagon NPU; use fp16, int8 or int4", f)
+		}
+	}
+	return nil
+}
+
 // convertAIOne is ConvertTiers for Core AI: one program, a .aimodel when it is one part, else
 // ConvertAI's.
 func convertAIOne(a *Arch, model Model, w Weights, out, targetName string, nParts int, caches []int, opts Options, log io.Writer) (string, error) {
@@ -306,17 +327,19 @@ func convertPaged(a *Arch, model Model, w Weights, out, targetName string, opts 
 	if !ok {
 		return "", fmt.Errorf("llm: %s cannot be split at its attention (-paged)", a.Title)
 	}
-	intel := opts.Backend == BackendIntel
+	intel, qnn := opts.Backend == BackendIntel, opts.Backend == BackendQNN
 	switch {
-	case opts.Backend != "" && opts.Backend != "coreml" && !intel:
-		return "", fmt.Errorf("llm: unknown backend %q (coreml or intel)", opts.Backend)
+	case opts.Backend != "" && opts.Backend != "coreml" && !intel && !qnn:
+		return "", fmt.Errorf("llm: unknown backend %q (coreml, intel or qnn)", opts.Backend)
 	case intel && checkIntelFormats(opts) != nil:
 		return "", checkIntelFormats(opts)
+	case qnn && checkQNNFormats(opts) != nil:
+		return "", checkQNNFormats(opts)
 	case opts.Cache <= 0:
 		return "", fmt.Errorf("llm: -paged needs -cache, the longest sequence")
 	case opts.Seq < 1 || opts.Seq > opts.Paged:
 		return "", fmt.Errorf("llm: -paged %d takes 1 to %d tokens per call, not %d", opts.Paged, opts.Paged, opts.Seq)
-	case opts.Paged > NeuralEngineMaxDim && !intel:
+	case opts.Paged > NeuralEngineMaxDim && !intel && !qnn:
 		return "", fmt.Errorf("llm: chunks of %d are over the Neural Engine's %d per dimension", opts.Paged, NeuralEngineMaxDim)
 	case opts.Start != 0 || opts.Layers != 0:
 		return "", fmt.Errorf("llm: -paged converts the whole model")

@@ -83,6 +83,8 @@ func backendVendor(b string) string {
 		return "intel"
 	case "coreml", "coreai":
 		return "apple"
+	case "qnn":
+		return "qualcomm"
 	}
 	return ""
 }

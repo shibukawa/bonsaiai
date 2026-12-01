@@ -4,7 +4,7 @@
 
 BonsaiAI は、CPU に内蔵された NPU でモデルを動かす Go のライブラリとコマンドの集まりである。対象は
 Apple の Neural Engine (Core ML、Core AI)、Intel の NPU (Level Zero、OpenVINO IR)、AMD の XDNA
-(amdxdna の ioctl、IRON)。cgo なし、GPU なし。ここのファイルは今の設計と今の決定だけを書く。経緯は git に残る。
+(amdxdna の ioctl、IRON)。Qualcomm の Hexagon NPU (QNN) は進行中。cgo なし、GPU なし。ここのファイルは今の設計と今の決定だけを書く。経緯は git に残る。
 
 ## 目標
 
