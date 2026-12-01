@@ -3,8 +3,8 @@ package speech
 import (
 	"io"
 
-	"github.com/shibukawa/hwnpu/ai/flow"
-	"github.com/shibukawa/hwnpu/internal/speechwire"
+	"github.com/shibukawa/bonsaiai/ai/flow"
+	"github.com/shibukawa/bonsaiai/internal/speechwire"
 )
 
 // ReadWAV decodes a WAV file (PCM of 8, 16, 24 or 32 bits, or 32 bit float) into mono samples in

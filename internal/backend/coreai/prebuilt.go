@@ -163,7 +163,7 @@ func LeftToDevice(dir string) bool {
 // PrebuiltEnv set to off (or 0, false, no) makes Core AI compile a program on the device even when a prebuilt one
 // (coreai-build's .aimodelc, Prebuilt) lies beside it; any takes the prebuilt programs of every
 // model and chip there are, also those its recipe does not prebuild (PrebuiltTaken).
-const PrebuiltEnv = "HWNPU_COREAI_PREBUILT"
+const PrebuiltEnv = "BONSAIAI_COREAI_PREBUILT"
 
 // PrebuiltTaken, when set (internal/chat), reports whether a run takes the prebuilt program of
 // the export for arch (program: its name, as model.part1.aimodel; "" for the export's as a
@@ -203,7 +203,7 @@ func NothingToPrebuild(export string) bool {
 	return true
 }
 
-// isAsset reports whether dir is a Core AI program hwnpu lowered or converted: its bytecode and
+// isAsset reports whether dir is a Core AI program bonsaiai lowered or converted: its bytecode and
 // hash are there.
 func isAsset(dir string) bool {
 	if !strings.EqualFold(filepath.Ext(dir), ".aimodel") {

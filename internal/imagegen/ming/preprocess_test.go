@@ -7,7 +7,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/shibukawa/hwnpu/internal/imagegen/ming/mil"
+	"github.com/shibukawa/bonsaiai/internal/imagegen/ming/mil"
 )
 
 func readTestF32(t *testing.T, path string) []float32 {

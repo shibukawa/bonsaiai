@@ -1,5 +1,5 @@
 // Command mingimage draws a picture with Ming-Image's DiT and VAE exported by
-// tools/amd/iron_ming_dit.py, on an AMD NPU through hwnpu, from given conditions: for checking the
+// tools/amd/iron_ming_dit.py, on an AMD NPU through bonsaiai, from given conditions: for checking the
 // export against Ming's own pipeline (the same conditions and noise).
 //
 //	go run ./tools/amd/mingimage -dit DIR -conn conn.f32 -hidden PREFIX -tokens N -noise noise.f32 -out pic.png
@@ -22,9 +22,9 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/shibukawa/hwnpu"
-	"github.com/shibukawa/hwnpu/internal/imagegen/anima"
-	"github.com/shibukawa/hwnpu/internal/llm/iron"
+	"github.com/shibukawa/bonsaiai"
+	"github.com/shibukawa/bonsaiai/internal/imagegen/anima"
+	"github.com/shibukawa/bonsaiai/internal/llm/iron"
 )
 
 type config struct {
@@ -208,7 +208,7 @@ func main() {
 		return tf[o : o+E]
 	}
 
-	dev, err := hwnpu.Open(ctx, hwnpu.WithVendor(hwnpu.VendorAMD))
+	dev, err := bonsaiai.Open(ctx, bonsaiai.WithVendor(bonsaiai.VendorAMD))
 	if err != nil {
 		log.Fatal(err)
 	}

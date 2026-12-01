@@ -9,9 +9,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/shibukawa/hwnpu/internal/console"
-	"github.com/shibukawa/hwnpu/internal/imagegen/ming/mil"
-	"github.com/shibukawa/hwnpu/internal/llm"
+	"github.com/shibukawa/bonsaiai/internal/console"
+	"github.com/shibukawa/bonsaiai/internal/imagegen/ming/mil"
+	"github.com/shibukawa/bonsaiai/internal/llm"
 )
 
 // TextKind is the kind of text.json, the manifest of the text encoder's programs (ConvertText).
@@ -93,7 +93,7 @@ func ReadTextManifest(dir string) (*TextManifest, error) {
 		return nil, fmt.Errorf("ming: %s/text.json is a %q, not %q", dir, m.Kind, TextKind)
 	}
 	if m.Version != TextVersion {
-		return nil, fmt.Errorf("ming: %s is of layout %d, this hwnpu reads %d: convert it again", dir, m.Version, TextVersion)
+		return nil, fmt.Errorf("ming: %s is of layout %d, this bonsaiai reads %d: convert it again", dir, m.Version, TextVersion)
 	}
 	return &m, nil
 }

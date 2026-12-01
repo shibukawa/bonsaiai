@@ -26,12 +26,12 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/shibukawa/hwnpu"
-	"github.com/shibukawa/hwnpu/internal/imagegen/anima"
-	"github.com/shibukawa/hwnpu/internal/llm/iron"
-	"github.com/shibukawa/hwnpu/internal/pixels"
-	"github.com/shibukawa/hwnpu/internal/tokenizer"
-	"github.com/shibukawa/hwnpu/internal/vecops"
+	"github.com/shibukawa/bonsaiai"
+	"github.com/shibukawa/bonsaiai/internal/imagegen/anima"
+	"github.com/shibukawa/bonsaiai/internal/llm/iron"
+	"github.com/shibukawa/bonsaiai/internal/pixels"
+	"github.com/shibukawa/bonsaiai/internal/tokenizer"
+	"github.com/shibukawa/bonsaiai/internal/vecops"
 )
 
 // Template is Ming's chat template around a prompt (BailingMM2's apply_chat_template with
@@ -141,7 +141,7 @@ func EditSizes(dir string) [][2]int {
 
 // Pipeline draws pictures of one size with an export.
 type Pipeline struct {
-	dev        *hwnpu.Device
+	dev        *bonsaiai.Device
 	dir        string
 	W, H       int
 	c          Config
@@ -163,7 +163,7 @@ type Cond struct {
 }
 
 // Open reads the export dir for pictures of w x h; the graphs load as they run.
-func Open(ctx context.Context, dev *hwnpu.Device, dir string, w, h int, log io.Writer) (*Pipeline, error) {
+func Open(ctx context.Context, dev *bonsaiai.Device, dir string, w, h int, log io.Writer) (*Pipeline, error) {
 	m, err := ReadModel(dir)
 	if err != nil {
 		return nil, err
@@ -297,7 +297,7 @@ func (p *Pipeline) encode(ctx context.Context, ids []int32, first int, v *Vision
 	h := make([]float32, len(ids)*p.c.VlmDim)
 	m.ChunkDone = func(start, rows int) error {
 		for j, layer := range HiddenLayers {
-			b, _, err := m.Buffer("prompt", "hwnpu_hidden"+strconv.Itoa(layer))
+			b, _, err := m.Buffer("prompt", "bonsaiai_hidden"+strconv.Itoa(layer))
 			if err != nil {
 				return err
 			}
@@ -364,7 +364,7 @@ func (p *Pipeline) imageRows(m *iron.Model, ids []int32, first int, v *Vision) e
 
 // ropeRowsBuffer is the state of a prompt chunk's RoPE rows the host writes (iron_bailing.py's
 // ROPE_ROWS).
-const ropeRowsBuffer = "hwnpu_rope_rows"
+const ropeRowsBuffer = "bonsaiai_rope_rows"
 
 // Noise is Gaussian latents for seed (16 x H/8 x W/8, the VAE's latent channels first).
 func (p *Pipeline) Noise(seed uint64) []float32 {
@@ -383,7 +383,7 @@ func (p *Pipeline) open(ctx context.Context, name string, swap bool) (*iron.Grap
 	return iron.OpenGraphWith(ctx, p.dev, filepath.Join(p.dir, name), iron.GraphOptions{SwapVariants: swap, Barrier: true})
 }
 
-// runTimes (HWNPU_DEV-free profiling while measuring): the host's input copies, Run, and the
+// runTimes (BONSAIAI_DEV-free profiling while measuring): the host's input copies, Run, and the
 // output's sync and copy, summed over the calls.
 var runTimes [3]time.Duration
 
@@ -549,7 +549,7 @@ func (p *Pipeline) generate(ctx context.Context, cond Cond, x, ref []float32, si
 	}
 	defer shared.Close()
 	for i, n := range names {
-		o := iron.GraphOptions{SwapVariants: i == 1 || i == 2, Barrier: true, Buffers: map[string]*hwnpu.Buffer{bankKind: shared}}
+		o := iron.GraphOptions{SwapVariants: i == 1 || i == 2, Barrier: true, Buffers: map[string]*bonsaiai.Buffer{bankKind: shared}}
 		if gs[i], err = iron.OpenGraphWith(ctx, p.dev, filepath.Join(p.dir, n), o); err != nil {
 			return nil, fmt.Errorf("ming: %w", err)
 		}
@@ -673,7 +673,7 @@ func (p *Pipeline) configOf(part string) (Config, error) {
 const bankKind = "scratch"
 
 // sharedBank is a device buffer as large as the largest bank of the graphs names.
-func (p *Pipeline) sharedBank(names []string) (*hwnpu.Buffer, error) {
+func (p *Pipeline) sharedBank(names []string) (*bonsaiai.Buffer, error) {
 	need := 4096
 	for _, n := range names {
 		m, err := iron.ReadGraphManifest(filepath.Join(p.dir, n))

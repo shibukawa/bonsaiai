@@ -5,9 +5,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	isp "github.com/shibukawa/hwnpu/internal/speech"
-	"github.com/shibukawa/hwnpu/internal/speechwire"
-	"github.com/shibukawa/hwnpu/internal/transcribe"
+	isp "github.com/shibukawa/bonsaiai/internal/speech"
+	"github.com/shibukawa/bonsaiai/internal/speechwire"
+	"github.com/shibukawa/bonsaiai/internal/transcribe"
 )
 
 // TestSpeechwireExports checks that speechwire's copies tell the exports for AMD's NPU as the

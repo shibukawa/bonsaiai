@@ -10,12 +10,12 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/shibukawa/hwnpu/internal/aieng"
-	"github.com/shibukawa/hwnpu/internal/airole"
-	"github.com/shibukawa/hwnpu/internal/airpc"
-	"github.com/shibukawa/hwnpu/internal/cache"
-	"github.com/shibukawa/hwnpu/internal/catalog"
-	"github.com/shibukawa/hwnpu/internal/daemon"
+	"github.com/shibukawa/bonsaiai/internal/aieng"
+	"github.com/shibukawa/bonsaiai/internal/airole"
+	"github.com/shibukawa/bonsaiai/internal/airpc"
+	"github.com/shibukawa/bonsaiai/internal/cache"
+	"github.com/shibukawa/bonsaiai/internal/catalog"
+	"github.com/shibukawa/bonsaiai/internal/daemon"
 )
 
 // Catalog is what the definitions name (models.yaml, the machine's, the user's, the app's
@@ -32,7 +32,7 @@ type Catalog struct {
 
 	machine int
 	vendor  string
-	// remote is hwnpud, whose definitions these are (Find asks it); store the Store asked
+	// remote is bonsaiaid, whose definitions these are (Find asks it); store the Store asked
 	remote *daemon.Client
 	store  StoreSpec
 }
@@ -91,12 +91,12 @@ type Pick struct {
 }
 
 // Catalog reads the definitions as the Store says (its Models' files and its Definitions) and
-// lists them: hwnpud's, through it (HWNPU_DAEMON), else this process's, setting its layers and
+// lists them: bonsaiaid's, through it (BONSAIAI_DAEMON), else this process's, setting its layers and
 // definitions as Plan does.
 func (s Store) Catalog() (*Catalog, error) {
 	if !s.local {
 		ctx := context.Background()
-		dc, err := hwnpud(ctx)
+		dc, err := bonsaiaid(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -214,7 +214,7 @@ func (e *NoModelError) Error() string {
 	return fmt.Sprintf("ai: no %s model, family or use %q in the definitions", e.Role, e.Name)
 }
 
-// Find is the model name means for u's role on this machine, as hwnpu's commands find it: a
+// Find is the model name means for u's role on this machine, as bonsaiai's commands find it: a
 // model by its name or repository, or the one a family (with a tag, or for the machine's
 // memory) or a use picks; through the aliases. A name the definitions do not have is a
 // *NoModelError; a model the role does not run is an error that says so.
@@ -295,12 +295,12 @@ func (u Use[T]) Kinds() []string {
 	return out
 }
 
-// Spec is the catalog as hwnpud sends it.
+// Spec is the catalog as bonsaiaid sends it.
 func (c *Catalog) Spec() CatalogSpec {
 	return CatalogSpec{Models: c.Models, Uses: c.Uses, Aliases: c.Aliases, Files: c.Files, Machine: c.machine, Vendor: c.vendor}
 }
 
-// catalogRemote is Catalog of hwnpud's definitions.
+// catalogRemote is Catalog of bonsaiaid's definitions.
 func (s Store) catalogRemote(ctx context.Context, dc *daemon.Client) (*Catalog, error) {
 	st, err := s.spec()
 	if err != nil {
@@ -313,13 +313,13 @@ func (s Store) catalogRemote(ctx context.Context, dc *daemon.Client) (*Catalog, 
 	defer sess.Close()
 	cs, err := airpc.Call1[CatalogSpec](host, ctx, "Catalog", st)
 	if err != nil {
-		return nil, fmt.Errorf("ai: hwnpud's catalog: %w", olderHwnpud(dc, err))
+		return nil, fmt.Errorf("ai: bonsaiaid's catalog: %w", olderBonsaiaid(dc, err))
 	}
 	return &Catalog{Models: cs.Models, Uses: cs.Uses, Aliases: cs.Aliases, Files: cs.Files, machine: cs.Machine, vendor: cs.Vendor,
 		remote: dc, store: st}, nil
 }
 
-// findRemote is Find in hwnpud's definitions.
+// findRemote is Find in bonsaiaid's definitions.
 func (c *Catalog) findRemote(ctx context.Context, name string, role *airole.Role) (ModelInfo, error) {
 	sess, host, err := hostSession(ctx, c.remote)
 	if err != nil {
@@ -327,19 +327,19 @@ func (c *Catalog) findRemote(ctx context.Context, name string, role *airole.Role
 	}
 	defer sess.Close()
 	m, err := airpc.Call1[ModelInfo](host, ctx, "Find", c.store, name, role.Name)
-	return m, olderHwnpud(c.remote, err)
+	return m, olderBonsaiaid(c.remote, err)
 }
 
-// olderHwnpud is err, told as what to do when hwnpud is of a build before the method (its Host
+// olderBonsaiaid is err, told as what to do when bonsaiaid is of a build before the method (its Host
 // has no method of the call).
-func olderHwnpud(dc *daemon.Client, err error) error {
+func olderBonsaiaid(dc *daemon.Client, err error) error {
 	if err == nil || !strings.Contains(err.Error(), "has no method") {
 		return err
 	}
-	return fmt.Errorf("%w: hwnpud (build %s) is older than this client (go install ./cmd/hwnpud && hwnpu service restart)", err, dc.Server.Build)
+	return fmt.Errorf("%w: bonsaiaid (build %s) is older than this client (go install ./cmd/bonsaiaid && bonsaiai service restart)", err, dc.Server.Build)
 }
 
-// HostCatalog is Store.Catalog of the store a client sent, in hwnpud's definitions (Host.Catalog).
+// HostCatalog is Store.Catalog of the store a client sent, in bonsaiaid's definitions (Host.Catalog).
 func HostCatalog(st StoreSpec) (CatalogSpec, error) {
 	c, err := st.store().catalog()
 	if err != nil {
@@ -352,7 +352,7 @@ func HostCatalog(st StoreSpec) (CatalogSpec, error) {
 func HostFind(st StoreSpec, name, role string) (ModelInfo, error) {
 	r := airole.Lookup(role)
 	if r == nil {
-		return ModelInfo{}, fmt.Errorf("ai: hwnpud knows no role %q: hwnpud is of an older build than the app (go install ./cmd/hwnpud, then hwnpu service restart)", role)
+		return ModelInfo{}, fmt.Errorf("ai: bonsaiaid knows no role %q: bonsaiaid is of an older build than the app (go install ./cmd/bonsaiaid, then bonsaiai service restart)", role)
 	}
 	c, err := st.store().catalog()
 	if err != nil {

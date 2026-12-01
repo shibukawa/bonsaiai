@@ -10,18 +10,18 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/shibukawa/hwnpu/ai/vision"
-	"github.com/shibukawa/hwnpu/ai/vision/internal/bridge"
-	"github.com/shibukawa/hwnpu/internal/airole"
-	"github.com/shibukawa/hwnpu/internal/chat"
-	"github.com/shibukawa/hwnpu/internal/console"
-	"github.com/shibukawa/hwnpu/internal/imagedev"
-	"github.com/shibukawa/hwnpu/internal/llm"
-	"github.com/shibukawa/hwnpu/internal/llm/chain"
-	"github.com/shibukawa/hwnpu/internal/llm/iron"
-	"github.com/shibukawa/hwnpu/internal/milcpu"
-	"github.com/shibukawa/hwnpu/internal/onnxrt"
-	"github.com/shibukawa/hwnpu/internal/vision/face"
+	"github.com/shibukawa/bonsaiai/ai/vision"
+	"github.com/shibukawa/bonsaiai/ai/vision/internal/bridge"
+	"github.com/shibukawa/bonsaiai/internal/airole"
+	"github.com/shibukawa/bonsaiai/internal/chat"
+	"github.com/shibukawa/bonsaiai/internal/console"
+	"github.com/shibukawa/bonsaiai/internal/imagedev"
+	"github.com/shibukawa/bonsaiai/internal/llm"
+	"github.com/shibukawa/bonsaiai/internal/llm/chain"
+	"github.com/shibukawa/bonsaiai/internal/llm/iron"
+	"github.com/shibukawa/bonsaiai/internal/milcpu"
+	"github.com/shibukawa/bonsaiai/internal/onnxrt"
+	"github.com/shibukawa/bonsaiai/internal/vision/face"
 )
 
 func init() {
@@ -33,16 +33,16 @@ func init() {
 }
 
 // usableFaces: prepared for the CPU's runtime that was here, Prepare decides again once ONNX
-// Runtime (HWNPU_ONNXRUNTIME) is gone (hwnpu's own executor in its place) or has come.
+// Runtime (BONSAIAI_ONNXRUNTIME) is gone (bonsaiai's own executor in its place) or has come.
 func usableFaces(f airole.Files) error {
 	if f.Values["device"] != "cpu" {
 		return nil
 	}
 	switch ort := onnxrt.Available(); {
-	case f.Values["runtime"] != "hwnpu" && !ort:
-		return errors.New("it runs on the CPU with ONNX Runtime, whose library does not load (HWNPU_ONNXRUNTIME)")
-	case f.Values["runtime"] == "hwnpu" && ort && f.Values["prebuilt"] == "":
-		return errors.New("it runs on hwnpu's own executor, and ONNX Runtime is here now")
+	case f.Values["runtime"] != "bonsaiai" && !ort:
+		return errors.New("it runs on the CPU with ONNX Runtime, whose library does not load (BONSAIAI_ONNXRUNTIME)")
+	case f.Values["runtime"] == "bonsaiai" && ort && f.Values["prebuilt"] == "":
+		return errors.New("it runs on bonsaiai's own executor, and ONNX Runtime is here now")
 	}
 	return nil
 }
@@ -82,12 +82,12 @@ func prepareFaces(e airole.PrepareEnv) (f airole.Files, err error) {
 		device, why = "cpu", fmt.Sprintf("no %s graph for this NPU (%s)", shown(m.Name), orNone(e.NPU.Vendor))
 	}
 	// the CPU runs the ONNX file with ONNX Runtime where its library loads, else the program
-	// converted from it on hwnpu's own executor (internal/milcpu): slower than ONNX Runtime
+	// converted from it on bonsaiai's own executor (internal/milcpu): slower than ONNX Runtime
 	// and still far less time and energy than AMD's NPU (docs/amd-npu-models.md 17)
 	builtin := device == "cpu" && !onnxrt.Available()
 	if builtin {
-		f.SetValue("runtime", "hwnpu")
-		why = strings.TrimPrefix(why+"; hwnpu's own executor: ONNX Runtime, faster, is not here (HWNPU_ONNXRUNTIME)", "; ")
+		f.SetValue("runtime", "bonsaiai")
+		why = strings.TrimPrefix(why+"; bonsaiai's own executor: ONNX Runtime, faster, is not here (BONSAIAI_ONNXRUNTIME)", "; ")
 	}
 	f.SetValue("device", device)
 	f.SetValue("why", why)
@@ -106,14 +106,14 @@ func prepareFaces(e airole.PrepareEnv) (f airole.Files, err error) {
 	}
 	fetchONNX := func() (string, error) { return chat.Fetch(e.Ctx, m.Source(), imagedev.YuNetFile, e.Log) }
 	if device == "cpu" && path == "" {
-		// the Core ML programs of every size made before (hwnpu-dev models package
-		// YuNet/coreml), here or in the shared layers: run on hwnpu's own executor even where
+		// the Core ML programs of every size made before (bonsaiai-dev models package
+		// YuNet/coreml), here or in the shared layers: run on bonsaiai's own executor even where
 		// ONNX Runtime is, and the ONNX file is not downloaded
 		dir := chat.ModelDir(e.Base)
 		if _, err := face.PreparePrograms(llm.WithFetchOnly(e.Ctx), llm.BackendCoreML, fetchONNX, dir, face.CPUSizes); err == nil {
-			f.SetValue("runtime", "hwnpu")
+			f.SetValue("runtime", "bonsaiai")
 			f.SetValue("prebuilt", "1")
-			f.SetValue("why", strings.TrimPrefix(f.Values["why"]+"; hwnpu's own executor on the prebuilt programs", "; "))
+			f.SetValue("why", strings.TrimPrefix(f.Values["why"]+"; bonsaiai's own executor on the prebuilt programs", "; "))
 			f.Set("programs", dir)
 			return f, nil
 		}
@@ -168,7 +168,7 @@ func loadFaces(ctx context.Context, f airole.Files, e airole.LoadEnv) (io.Closer
 	}
 	n := threads(e.Def)
 	switch {
-	case f.Values["device"] == "cpu" && f.Values["runtime"] == "hwnpu":
+	case f.Values["device"] == "cpu" && f.Values["runtime"] == "bonsaiai":
 		milcpu.Threads = n
 		if d, err = face.OpenProgram(ctx, nil, llm.BackendCoreML, f.Path("onnx"), f.Path("programs")); err != nil {
 			return nil, err

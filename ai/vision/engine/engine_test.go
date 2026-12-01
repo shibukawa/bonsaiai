@@ -6,16 +6,16 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/shibukawa/hwnpu/ai/vision"
-	"github.com/shibukawa/hwnpu/internal/chat"
-	"github.com/shibukawa/hwnpu/internal/imagedev"
-	"github.com/shibukawa/hwnpu/internal/pose"
-	"github.com/shibukawa/hwnpu/internal/vision/depth"
-	"github.com/shibukawa/hwnpu/internal/vision/detect"
-	"github.com/shibukawa/hwnpu/internal/vision/moge"
-	"github.com/shibukawa/hwnpu/internal/vision/segment"
-	"github.com/shibukawa/hwnpu/internal/vision/siglip"
-	"github.com/shibukawa/hwnpu/internal/visionwire"
+	"github.com/shibukawa/bonsaiai/ai/vision"
+	"github.com/shibukawa/bonsaiai/internal/chat"
+	"github.com/shibukawa/bonsaiai/internal/imagedev"
+	"github.com/shibukawa/bonsaiai/internal/pose"
+	"github.com/shibukawa/bonsaiai/internal/vision/depth"
+	"github.com/shibukawa/bonsaiai/internal/vision/detect"
+	"github.com/shibukawa/bonsaiai/internal/vision/moge"
+	"github.com/shibukawa/bonsaiai/internal/vision/segment"
+	"github.com/shibukawa/bonsaiai/internal/vision/siglip"
+	"github.com/shibukawa/bonsaiai/internal/visionwire"
 )
 
 // TestSettings: what the definition of a model of pictures says (ai/vision's common.go).

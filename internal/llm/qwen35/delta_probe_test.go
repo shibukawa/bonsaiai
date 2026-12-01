@@ -8,21 +8,21 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/shibukawa/hwnpu/internal/llm"
-	"github.com/shibukawa/hwnpu/internal/llm/blocks"
-	"github.com/shibukawa/hwnpu/internal/milcpu"
-	"github.com/shibukawa/hwnpu/internal/mlpackage"
+	"github.com/shibukawa/bonsaiai/internal/llm"
+	"github.com/shibukawa/bonsaiai/internal/llm/blocks"
+	"github.com/shibukawa/bonsaiai/internal/milcpu"
+	"github.com/shibukawa/bonsaiai/internal/mlpackage"
 )
 
 // TestDeltaChunkRealWeights measures the chunked delta rule's error in fp16 with a real
-// checkpoint (HWNPU_TEST_QWEN35_DIR, its config.json and model.safetensors.index.json): the
-// hidden state after the first HWNPU_TEST_QWEN35_LAYERS layers (default 3, the first Gated
+// checkpoint (BONSAIAI_TEST_QWEN35_DIR, its config.json and model.safetensors.index.json): the
+// hidden state after the first BONSAIAI_TEST_QWEN35_LAYERS layers (default 3, the first Gated
 // DeltaNet layers) of 128 tokens, every operation rounded to fp16, against the float64
 // reference.
 func TestDeltaChunkRealWeights(t *testing.T) {
-	dir := os.Getenv("HWNPU_TEST_QWEN35_DIR")
+	dir := os.Getenv("BONSAIAI_TEST_QWEN35_DIR")
 	if dir == "" {
-		t.Skip("HWNPU_TEST_QWEN35_DIR is not set")
+		t.Skip("BONSAIAI_TEST_QWEN35_DIR is not set")
 	}
 	raw, err := os.ReadFile(filepath.Join(dir, "config.json"))
 	if err != nil {
@@ -38,12 +38,12 @@ func TestDeltaChunkRealWeights(t *testing.T) {
 	}
 	defer w.Close()
 	layers := 3
-	if n, err := strconv.Atoi(os.Getenv("HWNPU_TEST_QWEN35_LAYERS")); err == nil && n > 0 {
+	if n, err := strconv.Atoi(os.Getenv("BONSAIAI_TEST_QWEN35_LAYERS")); err == nil && n > 0 {
 		layers = n
 	}
 	const n = 128
-	seed := 0 // HWNPU_TEST_QWEN35_SEED: another sequence of tokens; a multiple of 100 repeats one token (the delta rule's worst)
-	if v, err := strconv.Atoi(os.Getenv("HWNPU_TEST_QWEN35_SEED")); err == nil {
+	seed := 0 // BONSAIAI_TEST_QWEN35_SEED: another sequence of tokens; a multiple of 100 repeats one token (the delta rule's worst)
+	if v, err := strconv.Atoi(os.Getenv("BONSAIAI_TEST_QWEN35_SEED")); err == nil {
 		seed = v
 	}
 	ids := make([]int32, n)
@@ -73,7 +73,7 @@ func TestDeltaChunkRealWeights(t *testing.T) {
 }
 
 // TestWriteMLPProbe writes an MLP's beginning alone over (1, 8, HIDDEN) values with random lut8
-// weights, for checking coreai-build's programs of it: HWNPU_TEST_QWEN35_MLP_PROBE=FILE.mlpackage
+// weights, for checking coreai-build's programs of it: BONSAIAI_TEST_QWEN35_MLP_PROBE=FILE.mlpackage
 // and _SPEC=INTERxHIDDEN:STAGE, STAGE one of gate (the gate projection), silu (and its silu),
 // mul (times the up projection), down (the whole MLP), the forms of the silu (silu4d, sigmoid,
 // silu-op, tanh), and share and share-flat: two activations that share kernels. share at
@@ -81,16 +81,16 @@ func TestDeltaChunkRealWeights(t *testing.T) {
 // they load (tools/coreai/llirtasks -check: 2 of 16 tasks; docs/known-issues.md 16), share-flat
 // the same without them.
 func TestWriteMLPProbe(t *testing.T) {
-	path := os.Getenv("HWNPU_TEST_QWEN35_MLP_PROBE")
+	path := os.Getenv("BONSAIAI_TEST_QWEN35_MLP_PROBE")
 	if path == "" {
-		t.Skip("HWNPU_TEST_QWEN35_MLP_PROBE is not set")
+		t.Skip("BONSAIAI_TEST_QWEN35_MLP_PROBE is not set")
 	}
-	dims, stage, _ := strings.Cut(os.Getenv("HWNPU_TEST_QWEN35_MLP_PROBE_SPEC"), ":")
+	dims, stage, _ := strings.Cut(os.Getenv("BONSAIAI_TEST_QWEN35_MLP_PROBE_SPEC"), ":")
 	is, hs, _ := strings.Cut(dims, "x")
 	inter, _ := strconv.Atoi(is)
 	hidden, _ := strconv.Atoi(hs)
 	if inter < 16 || hidden < 16 {
-		t.Fatal("HWNPU_TEST_QWEN35_MLP_PROBE_SPEC=INTERxHIDDEN:STAGE")
+		t.Fatal("BONSAIAI_TEST_QWEN35_MLP_PROBE_SPEC=INTERxHIDDEN:STAGE")
 	}
 	const rows = 8
 	pkg, err := mlpackage.Create(path)

@@ -8,8 +8,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/shibukawa/hwnpu/internal/cache"
-	"github.com/shibukawa/hwnpu/internal/console"
+	"github.com/shibukawa/bonsaiai/internal/cache"
+	"github.com/shibukawa/bonsaiai/internal/console"
 )
 
 // trackLog is a log that takes its bars as rows (console.Tracker), as ai.Plan.Run's does.
@@ -59,7 +59,7 @@ func TestPartBars(t *testing.T) {
 	ctx := context.Background()
 	exp := filepath.Join(t.TempDir(), "m.coreai")
 	write(t, filepath.Join(exp, "a.aimodel", "main.mlirb"), strings.Repeat("a", 3000))
-	write(t, filepath.Join(exp, "a.aimodel", "hwnpu-io-s512.json"), "{}")
+	write(t, filepath.Join(exp, "a.aimodel", "bonsaiai-io-s512.json"), "{}")
 	write(t, filepath.Join(exp, "b.aimodel", "main.mlirb"), strings.Repeat("b", 5000))
 	write(t, filepath.Join(exp, "b.aimodel", "weights", "w.bin"), strings.Repeat("w", 100))
 	write(t, filepath.Join(exp, "tokenizer.json"), strings.Repeat("t", 200))
@@ -110,16 +110,16 @@ func TestPartBars(t *testing.T) {
 func TestPartOrder(t *testing.T) {
 	e := Entry{Files: []File{
 		{Path: "a.aimodel/main.mlirb", Size: 30},
-		{Path: "a.aimodel/hwnpu-io-s.json", Size: 1},
+		{Path: "a.aimodel/bonsaiai-io-s.json", Size: 1},
 		{Path: "b.aimodel/main.mlirb", Size: 50},
 		{Path: "top.json", Size: 40},
-		{Path: "b.aimodel/hwnpu-io-s.json", Size: 2},
+		{Path: "b.aimodel/bonsaiai-io-s.json", Size: 2},
 	}}
 	var got []string
 	for _, i := range partOrder(e) {
 		got = append(got, e.Files[i].Path)
 	}
-	want := []string{"b.aimodel/main.mlirb", "b.aimodel/hwnpu-io-s.json", "top.json", "a.aimodel/main.mlirb", "a.aimodel/hwnpu-io-s.json"}
+	want := []string{"b.aimodel/main.mlirb", "b.aimodel/bonsaiai-io-s.json", "top.json", "a.aimodel/main.mlirb", "a.aimodel/bonsaiai-io-s.json"}
 	if !slices.Equal(got, want) {
 		t.Errorf("order %q, want %q", got, want)
 	}

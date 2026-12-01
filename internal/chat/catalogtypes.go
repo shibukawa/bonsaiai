@@ -1,8 +1,8 @@
 package chat
 
-import "github.com/shibukawa/hwnpu/internal/catalog"
+import "github.com/shibukawa/bonsaiai/internal/catalog"
 
-// The data of the definitions are internal/catalog's, which a client of hwnpud reads without the
+// The data of the definitions are internal/catalog's, which a client of bonsaiaid reads without the
 // engine; these are its names here.
 type (
 	Kind         = catalog.Kind

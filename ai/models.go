@@ -6,13 +6,13 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/shibukawa/hwnpu/internal/airole"
-	"github.com/shibukawa/hwnpu/internal/catalog"
+	"github.com/shibukawa/bonsaiai/internal/airole"
+	"github.com/shibukawa/bonsaiai/internal/catalog"
 )
 
 // ModelsApp is an app of the models named (by their names in the definitions, or OWNER/NAME,
 // or a use of the definitions: image, music, the model it picks for this machine's memory),
-// each a use for every role registered that runs it, on the store of app: what "hwnpu models
+// each a use for every role registered that runs it, on the store of app: what "bonsaiai models
 // prepare MODEL..." and a command's "models prepare MODEL..." make ready, the same way an app's
 // Plan and its Run do. The roles are those of the packages of models the program links (ai/text,
 // ai/vision, ai/speech, ai/sound, ai/imagegen); a model none of them runs is an error. A name
@@ -70,7 +70,7 @@ func (c *Catalog) use(name string) (string, bool) {
 func exportUses(out *App, cat *Catalog, name string) error {
 	mi, export, ok := cat.PinnedExport(name)
 	if !ok {
-		return fmt.Errorf("ai: the definitions have no model %q (hwnpu models shows them)", name)
+		return fmt.Errorf("ai: the definitions have no model %q (bonsaiai models shows them)", name)
 	}
 	var roles []*airole.Role
 	for _, r := range airole.Every(catalog.Model{Name: mi.Name, Kind: catalog.Kind(mi.Kind), Features: slices.Clone(mi.Features)}) {
@@ -79,7 +79,7 @@ func exportUses(out *App, cat *Catalog, name string) error {
 		}
 	}
 	if len(roles) == 0 {
-		return fmt.Errorf("ai: %s is an export of %s, which is not run by that name: its model is what is prepared (hwnpu models prepare %s)", export, mi.Name, mi.Name)
+		return fmt.Errorf("ai: %s is an export of %s, which is not run by that name: its model is what is prepared (bonsaiai models prepare %s)", export, mi.Name, mi.Name)
 	}
 	d := PinnedExport(mi.Name, export)
 	out.Define(d)

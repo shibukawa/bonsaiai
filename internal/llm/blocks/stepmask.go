@@ -6,7 +6,7 @@ package blocks
 import (
 	"fmt"
 
-	"github.com/shibukawa/hwnpu/internal/llm"
+	"github.com/shibukawa/bonsaiai/internal/llm"
 )
 
 // StepMask returns the additive causal mask (0 for visible keys, -1e4 otherwise) of shape

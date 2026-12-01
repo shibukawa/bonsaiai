@@ -9,14 +9,14 @@ import (
 	"fmt"
 	"path/filepath"
 
-	"github.com/shibukawa/hwnpu/internal/airole"
-	"github.com/shibukawa/hwnpu/internal/chat"
-	"github.com/shibukawa/hwnpu/internal/llm"
-	"github.com/shibukawa/hwnpu/internal/music"
-	"github.com/shibukawa/hwnpu/internal/notes"
-	"github.com/shibukawa/hwnpu/internal/pitch"
-	"github.com/shibukawa/hwnpu/internal/recipe"
-	"github.com/shibukawa/hwnpu/internal/sfx"
+	"github.com/shibukawa/bonsaiai/internal/airole"
+	"github.com/shibukawa/bonsaiai/internal/chat"
+	"github.com/shibukawa/bonsaiai/internal/llm"
+	"github.com/shibukawa/bonsaiai/internal/music"
+	"github.com/shibukawa/bonsaiai/internal/notes"
+	"github.com/shibukawa/bonsaiai/internal/pitch"
+	"github.com/shibukawa/bonsaiai/internal/recipe"
+	"github.com/shibukawa/bonsaiai/internal/sfx"
 )
 
 // pitchProgram is pitch.Prepare's program name (llm.ProgramPath's NAME) in format.
@@ -228,12 +228,12 @@ type effectExport struct {
 	from []string
 }
 
-// effectExports are sfx.Prepare's three Core AI exports: hwnpu-text-rREV-TEXT, hwnpu-dit-rREV-DIT
-// and hwnpu-dac-rDACREV-fp16 with the rewrites' suffix (recipe.Suffix).
+// effectExports are sfx.Prepare's three Core AI exports: bonsaiai-text-rREV-TEXT, bonsaiai-dit-rREV-DIT
+// and bonsaiai-dac-rDACREV-fp16 with the rewrites' suffix (recipe.Suffix).
 func effectExports(text, dit, dacSuffix string) []effectExport {
 	return []effectExport{
-		{fmt.Sprintf("hwnpu-text-r%d-%s", sfx.Revision, text), sfx.Files[6:8]},
-		{fmt.Sprintf("hwnpu-dit-r%d-%s", sfx.Revision, dit), sfx.Files[9:10]},
-		{fmt.Sprintf("hwnpu-dac-r%d-fp16%s", sfx.DACRevision, dacSuffix), sfx.Files[11:12]},
+		{fmt.Sprintf("bonsaiai-text-r%d-%s", sfx.Revision, text), sfx.Files[6:8]},
+		{fmt.Sprintf("bonsaiai-dit-r%d-%s", sfx.Revision, dit), sfx.Files[9:10]},
+		{fmt.Sprintf("bonsaiai-dac-r%d-fp16%s", sfx.DACRevision, dacSuffix), sfx.Files[11:12]},
 	}
 }

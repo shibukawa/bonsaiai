@@ -4,14 +4,14 @@ import (
 	"context"
 	"strings"
 
-	"github.com/shibukawa/hwnpu/ai"
-	"github.com/shibukawa/hwnpu/internal/aieng"
-	"github.com/shibukawa/hwnpu/internal/chatcmd"
+	"github.com/shibukawa/bonsaiai/ai"
+	"github.com/shibukawa/bonsaiai/internal/aieng"
+	"github.com/shibukawa/bonsaiai/internal/chatcmd"
 )
 
 var _ chatcmd.Host = (*Host)(nil)
 
-// chatEngine is the engine's commands of hwnpu-chat, after the definitions of the client's
+// chatEngine is the engine's commands of bonsaiai-chat, after the definitions of the client's
 // store are read (Store.Catalog's), when st is given.
 func chatEngine(st *ai.StoreSpec) (aieng.ChatCommands, error) {
 	if aieng.Chat == nil {
@@ -25,7 +25,7 @@ func chatEngine(st *ai.StoreSpec) (aieng.ChatCommands, error) {
 	return aieng.Chat, nil
 }
 
-// ChatList is hwnpu-chat's list of the models (hwnpu-chat models, and the models of a kind when
+// ChatList is bonsaiai-chat's list of the models (bonsaiai-chat models, and the models of a kind when
 // --model names none) in the engine's definitions.
 func (h *Host) ChatList(ctx context.Context, st ai.StoreSpec, r chatcmd.ListRequest) (string, error) {
 	e, err := chatEngine(&st)

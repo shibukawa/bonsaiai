@@ -2,7 +2,7 @@
 
 作成: 2026-11-19。対象: Apple の Core AI (macOS 27.2.1 26B131) と `coreai-build` (Metal Toolchain 27.2.47.0、coreai-build 3605.6.3)。
 
-hwnpu が今どう回避しているか、Apple の側で直ったときに hwnpu で何をするか、を問題ごとにまとめる。調べた経緯と数値は [docs/design/README.md](design/README.md) の各節にある。Apple への報告 (Feedback Assistant) の番号も書いた。未報告のものの下書きと再現の手順は [apple-feedback/](apple-feedback/README.md)。
+BonsaiAI が今どう回避しているか、Apple の側で直ったときに BonsaiAI で何をするか、を問題ごとにまとめる。調べた経緯と数値は [docs/design/README.md](design/README.md) の各節にある。Apple への報告 (Feedback Assistant) の番号も書いた。未報告のものの下書きと再現の手順は [apple-feedback/](apple-feedback/README.md)。
 
 OS や Metal Toolchain を上げたら、まず最後の「確かめ方」で各問題がまだあるかを見て、直ったものだけをこの文書の手順で外す。
 
@@ -25,7 +25,7 @@ OS や Metal Toolchain を上げたら、まず最後の「確かめ方」で各
 | 13 | h13g (M1) 向けの 8192 キー以上の attention の `.aimodelc` が、M1 で雑音を計算するか、仕上げのサービスを落とす (FLUX.2 klein の 1024 の参照 1 枚の編集) | 未報告 (下書き [h13g-attention-8192-keys.md](apple-feedback/h13g-attention-8192-keys.md)) | M1 の書き出しにはその関数を入れず、参照を 512 で読む (models.yaml の `generation_edits`) | M1 の上書きを消す |
 | 14 | ANE の `silu` の命令を使った VAE の段のコンパイルが 1 段最大 15 分、ディスクを最大約 50 GB 使い、`coreai-build` では落ちる (Anima) | FB25745042 ([報告の文面](apple-feedback/compile-disk-and-time.md)) | silu を exp の形で書く (Anima の書き出し v6、b3b022f6) | 何もしなくてよい。exp の形のままでよい |
 | 15 | 仕上げのサービスが落ちるたびに、launchd がその再起動を待たせる時間が伸びる (10 秒 → 80 秒 → … → 20 分)。再起動まで戻らない | 未報告 (下書き [finisher-crash-throttle.md](apple-feedback/finisher-crash-throttle.md)) | サービスを落とす prebuilt を置かない。測る前に今の待ちを読む | 1 節と 9 節を測り直す |
-| 16 | h13g (M1) 向けの `.aimodelc` で、活性化のタスクが、ほかの活性化と分け合うカーネルの外を読む。M1 では最初の呼び出しが終わらず (100 秒で打ち切り。その間ほかのプロセスの呼び出しも止まる)、関数が 2 つ以上だと仕上げのサービスが落ちる (Qwen3.5、LFM3、Gemma 4 のチャット。13 も同じと見られる) | 未報告 (下書き [h13g-kernel-overrun.md](apple-feedback/h13g-kernel-overrun.md)) | 活性化を同じ並びで書く (`blocks.WideAct` など。[design/apple-neural-engine.ja.md](design/apple-neural-engine.ja.md) の「活性」)。`hwnpu-dev prebuild` は、そのタスクのあるプログラムを置かない (`llirtasks -check`) | 何もしなくてよい (そろえた書き方に害はない) |
+| 16 | h13g (M1) 向けの `.aimodelc` で、活性化のタスクが、ほかの活性化と分け合うカーネルの外を読む。M1 では最初の呼び出しが終わらず (100 秒で打ち切り。その間ほかのプロセスの呼び出しも止まる)、関数が 2 つ以上だと仕上げのサービスが落ちる (Qwen3.5、LFM3、Gemma 4 のチャット。13 も同じと見られる) | 未報告 (下書き [h13g-kernel-overrun.md](apple-feedback/h13g-kernel-overrun.md)) | 活性化を同じ並びで書く (`blocks.WideAct` など。[design/apple-neural-engine.ja.md](design/apple-neural-engine.ja.md) の「活性」)。`bonsaiai-dev prebuild` は、そのタスクのあるプログラムを置かない (`llirtasks -check`) | 何もしなくてよい (そろえた書き方に害はない) |
 | 17 | 16 と同じ原因で、Gated DeltaNet の層を持つ関数が 2 つ以上のプログラムの prebuilt が、仕上げのサービスを落とす (M1) | 未報告 (16 の下書きに含む) | 16 と同じ | 何もしなくてよい |
 | 18 | 定数を左に置いた行列積が、prebuilt から仕上がらない ("Kernel evaluation failed"、M1) | 未報告 (16 の下書きに添える) | 定数を右に置く (`paged` の mass プログラム) | 何もしなくてよい |
 | 19 | h13g (M1) と h15g (M3) 向けの、kv ヘッドごとの attention のプログラム (`paged.Heads`) で、2 つめ以降の kv ヘッドの計算が誤る。チャットの答えが文字化けする、または変わる (Qwen3.5-0.8B) | 未報告 (16 の下書きに添える) | h13g と h15g では attention のプログラムを端末でコンパイルする (レシピの `apple.prebuild`) | 決まりを外す |
@@ -46,12 +46,12 @@ OS や Metal Toolchain を上げたら、まず最後の「確かめ方」で各
   1. `DistinctNeighbours` の呼び出しを除き、`ailower.FormatVersion` を 3 に上げる (書くものが変わるので、取得元の鍵も変わる)
   2. 6 節の「作り直し」をする (書き出し、prebuilt、チャットのモデルのすべて)
   3. 直った Metal Toolchain を、prebuilt を作る機械の最低限として docs に書く (古い `coreai-build` では同じ部品がまた GPU に回る)
-- 確かめ方: `tools/coreai/lutfake` (合成の 1 層) は `Builder.LUT` を通るので、今は再現しない。再現には `DistinctNeighbours` を外した hwnpu で書くか、Apple への追記に添えた再現 (lut8 の 256 × 256 の 1 層。リポジトリにはない) を使う。モデルにその並びがあるかは `tools/coreai/lutscan -tile 16` で見る
+- 確かめ方: `tools/coreai/lutfake` (合成の 1 層) は `Builder.LUT` を通るので、今は再現しない。再現には `DistinctNeighbours` を外した BonsaiAI で書くか、Apple への追記に添えた再現 (lut8 の 256 × 256 の 1 層。リポジトリにはない) を使う。モデルにその並びがあるかは `tools/coreai/lutscan -tile 16` で見る
 
 ## 3. 端末で仕上がらない `.aimodelc` (FB25624294)
 
 - **何が**: FLUX.2 klein の `vae_s0` の 1024² の関数は、`coreai-build` は通るのに、端末の仕上げで "Too many kernel bytes" から `failedToSpecialize` になる
-- **今**: hwnpu は失敗を見て、その部品だけ端末でコンパイルする ("the prebuilt program failed (failedToSpecialize), compiled on the device")。約 20 秒余計にかかる
+- **今**: BonsaiAI は失敗を見て、その部品だけ端末でコンパイルする ("the prebuilt program failed (failedToSpecialize), compiled on the device")。約 20 秒余計にかかる
 - **直ったら**: 何もしなくてよい。置いてある prebuilt のまま、その行が出なくなる
 
 ## 4. prebuilt から仕上げたプログラムの呼び出しが遅い (FB25624318)
@@ -62,7 +62,7 @@ OS や Metal Toolchain を上げたら、まず最後の「確かめ方」で各
 
 ## 5. コンパイルと仕上げが 1 本ずつ (FB25624259)
 
-- **何が**: aned は ANE のコンパイルも prebuilt の仕上げも、機械全体で 1 本ずつ回す。hwnpu が並べて頼んでも待つ
+- **何が**: aned は ANE のコンパイルも prebuilt の仕上げも、機械全体で 1 本ずつ回す。BonsaiAI が並べて頼んでも待つ
 - **今**: 回避はない (並べても速くならないので、読み込みは順に頼んでいる)
 - **直ったら**: 部品を並べて開く (Core AI の読み込みの先回り、#171) と初回が縮むか測る。縮むなら、並べる数を決めて既定にする
 
@@ -74,14 +74,14 @@ OS や Metal Toolchain を上げたら、まず最後の「確かめ方」で各
 
   ```sh
   # 1 種類ずつ作り、できたらすぐ取得元に置く (12 種類を一度に作ると、最後まで何も置かれない)
-  export HWNPU_MODEL_SOURCE='https://…/llm?writeback=true'
+  export BONSAIAI_MODEL_SOURCE='https://…/llm?writeback=true'
   for a in h13c h13d h13s h14d h14s h15d h15m h15s h17p; do
-    hwnpu-dev models package ~/Library/Caches/hwnpu/models/FLUX.2-klein/flux.2-klein-4b-8sizes-4d02f40a-5edits-fa7f0afe-lut8-lut8-v4.coreai/coreai-$a
+    bonsaiai-dev models package ~/Library/Caches/bonsaiai/models/FLUX.2-klein/flux.2-klein-4b-8sizes-4d02f40a-5edits-fa7f0afe-lut8-lut8-v4.coreai/coreai-$a
   done
   ```
 
   Anima も同じに (書き出しが取得元にあるもの)。全種類が通るようになれば `--arch all` でよい
-- **作り直し** (書き出しが変わったとき。2 節、FormatVersion を上げたとき): 書き出しを作って置き (`hwnpu-image` か `tools/coreai/kleinonly prepare` を取得元の書き戻しありで)、その書き出しに上の prebuild をする。チャットのモデルは `hwnpu-chat` を書き戻しありで 1 回ずつ動かす (9 節)。2026-11-19 の作り直しの記録は [docs/design/distribution.md](design/distribution.md)
+- **作り直し** (書き出しが変わったとき。2 節、FormatVersion を上げたとき): 書き出しを作って置き (`bonsaiai-image` か `tools/coreai/kleinonly prepare` を取得元の書き戻しありで)、その書き出しに上の prebuild をする。チャットのモデルは `bonsaiai-chat` を書き戻しありで 1 回ずつ動かす (9 節)。2026-11-19 の作り直しの記録は [docs/design/distribution.md](design/distribution.md)
 - 確かめ方: `xcrun coreai-build compile X.aimodel --platform macOS --architecture h13c --preferred-compute neural-engine --output out/` が落ちず、`out/…/manifest.plist` に `mps.fullyPlacedOnANE` があること。失敗の理由は stderr でなく os_log (プロセス `coreai-build`、ANEHostCompiler) に出る
 
 ## 7. h18g (M6) で ANE に乗らない (FB25625077、FB25624336)
@@ -93,7 +93,7 @@ OS や Metal Toolchain を上げたら、まず最後の「確かめ方」で各
 ## 8. ディスクが少ないと仕上げたプログラムが消える (FB25724246)
 
 - **何が**: 空きが少ないと macOS の `deleted` が消せるものを消す (CD_NEAR_LOW_DISK_EVENT)。Core AI のキャッシュと aned の仕上げたプログラムも消える。仕上げた直後に消えると aned が `Model load failed … isPreCompiledModel=1` を出し、Core AI が OS の中で端末のコンパイルに切り替える。M1 で初回の最初のステップが 5〜15 分かかった。22 GB 空いていても消し始めた。[docs/design/distribution.md](design/distribution.md)
-- **今**: hwnpu では直せない (失敗が見えない)。初回を測るとき、使うときは 25 GB 以上空ける
+- **今**: BonsaiAI では直せない (失敗が見えない)。初回を測るとき、使うときは 25 GB 以上空ける
 - **直ったら**: 何もしなくてよい。Core AI のキャッシュの方針を `.persistent` にすれば ([docs/design/apple-coreai.md](design/apple-coreai.md)) Core AI の分は消えなくなるが、aned の分は残るので、それだけでは足りない
 
 ## 9. 画像以外のモデルの prebuilt ([apple-coreai](design/apple-coreai.md))
@@ -135,7 +135,7 @@ OS や Metal Toolchain を上げたら、まず最後の「確かめ方」で各
   | d1-2B、d1-Omni-2B | 同じ | 3 分 25 秒、3 分 41 秒 (再起動の後) | **1 分 03 秒、1 分 19 秒** | 端末 |
   | plamo-embedding-1b | 同じ | 2 分 38 秒 (再起動の後) | **1 分 09 秒** | 端末 |
 
-  M2 (h14g) では、Qwen3.5-4B の版 4 の書き出しを prebuilt (`HWNPU_COREAI_PREBUILT=any`) で動かすと答えが文字化けし、端末のコンパイルでは正しかった (2026-11-29、ユーザー)。h14g には attention を端末に任せる規則がなく、attention も prebuilt だった。h13g・h15g と同じ 19 節の誤りと見て、h14g の `*.attn*` も端末に任せる。動かすときも、レシピで端末に任せるプログラムの prebuilt は使わない (`any` でも)。部品だけの prebuilt で正しいかは M2 で測り直す。ほかのモデルの M2・M3 の結果は待っている
+  M2 (h14g) では、Qwen3.5-4B の版 4 の書き出しを prebuilt (`BONSAIAI_COREAI_PREBUILT=any`) で動かすと答えが文字化けし、端末のコンパイルでは正しかった (2026-11-29、ユーザー)。h14g には attention を端末に任せる規則がなく、attention も prebuilt だった。h13g・h15g と同じ 19 節の誤りと見て、h14g の `*.attn*` も端末に任せる。動かすときも、レシピで端末に任せるプログラムの prebuilt は使わない (`any` でも)。部品だけの prebuilt で正しいかは M2 で測り直す。ほかのモデルの M2・M3 の結果は待っている
   plamo-3-translate-2b の prebuilt で仕上げのサービスが落ち (15 節)、その後の prebuilt は再起動してから測り直した。生成の速さは LFM3-1.7B で #384 の前と同じ (コードの答え 200 トークン、42.6 と 42.8 トークン/秒)。Gemma 4 E2B は全部を端末に任せる決まりのまま (1 分 15 秒)。どれも aned の `isPreCompiledModel=1 … failed` はなかった
   - 判断の決まり (ユーザー、2026-11-27): 端末のコンパイルより多少遅くても、メモリとディスクで有利なら prebuilt を採る。数倍遅いもの、仕上がらない部品があるものは端末のまま
   - Qwen3.5-4B は prebuilt でも端末でも生成が 2.4 トークン/秒。重み 4.67 GiB が M1 の Neural Engine の 2.8 GiB を超えるため (起動時に警告が出る)
@@ -150,7 +150,7 @@ OS や Metal Toolchain を上げたら、まず最後の「確かめ方」で各
     | LFM3-Audio-2B-TTS | 45 秒 | 測れず (ディスクが尽きて ANE のコンパイラが落ちた、8 節) |
 
   - `coreai-build` で作れないものもある: basic-pitch と RTMO-s は ANE に何も乗らない、magenta-realtime-2-small の復号器は `coreai-build` が落ちる。PP-OCR、EfficientSAM、MoGe-2 は書き出しが最初の読み込みでできるので、先に端末で一度読まないと作れない
-- **今** (2026-11-29): 端末のコンパイルに寄せる (ユーザーの方針)。ビルドは書き出しまでが既定で、プリビルドは `--prebuilt` のときだけ作る。取得元 (NAS の 232 件、8.18 GB) と M1 のプリビルドは消した (ほかのテストの Mac は、それぞれの `models/*.coreai.prebuilt` を消す)。それまでは: 画像生成のモデル (FLUX.2 klein、FLUX.3 klein、Anima) と、上の表で prebuilt にしたチャットのモデルにだけ prebuilt を置いた。動かすときも、レシピの `prebuilt: true` と `archs` にあるチップのものだけを使う (取得元に確かめるための h13g・h14g・h15g のプリビルドがあっても。`HWNPU_COREAI_PREBUILT=any` で使う、2026-11-28) (model-recipes.yaml の `apple.prebuilt: true`。チャットは `archs` を確かめたチップに限る: Qwen3.5-0.8B は h13g と h15g、ほかは h13g)。どのチャットのモデルも attention のプログラムは h13g と h15g で端末に任せる (19 節)。Gemma 4 は全部を端末に任せる決まりがある
+- **今** (2026-11-29): 端末のコンパイルに寄せる (ユーザーの方針)。ビルドは書き出しまでが既定で、プリビルドは `--prebuilt` のときだけ作る。取得元 (NAS の 232 件、8.18 GB) と M1 のプリビルドは消した (ほかのテストの Mac は、それぞれの `models/*.coreai.prebuilt` を消す)。それまでは: 画像生成のモデル (FLUX.2 klein、FLUX.3 klein、Anima) と、上の表で prebuilt にしたチャットのモデルにだけ prebuilt を置いた。動かすときも、レシピの `prebuilt: true` と `archs` にあるチップのものだけを使う (取得元に確かめるための h13g・h14g・h15g のプリビルドがあっても。`BONSAIAI_COREAI_PREBUILT=any` で使う、2026-11-28) (model-recipes.yaml の `apple.prebuilt: true`。チャットは `archs` を確かめたチップに限る: Qwen3.5-0.8B は h13g と h15g、ほかは h13g)。どのチャットのモデルも attention のプログラムは h13g と h15g で端末に任せる (19 節)。Gemma 4 は全部を端末に任せる決まりがある
 - **直ったら** (1 節): 上の表を同じ測り方で測り直す。M2 (h14g) は確かめていない
 
 ## 10. M1 の ANE のコンパイラが受け付けない演算 (FB25724316)
@@ -165,7 +165,7 @@ OS や Metal Toolchain を上げたら、まず最後の「確かめ方」で各
 - **何が**: 前の MOSS の DAC (r2、snake に `sin` と clip) の段 4 は、M3 の端末では全部 ANE に乗っていた ([docs/design/audio-models.md](design/audio-models.md))。しかし `coreai-build` では h15g、h16g、h17g のどれでも "Unsupported NE layer "NEFUSED_EW": EW: MAX" になり、GPU だけの `.aimodelc` を書いて 0 で終わる。先頭から 46 演算なら乗り、47 演算目 (畳み込み → reshape → チャンネルごとの mul の後の clip) を足すと落ちる。この 4 つだけのプログラムは乗り、`sin` を `mul(y, y)` にした段も乗る。前の `sin` と clip との組み合わせで起きる。[docs/design/audio-models.md](design/audio-models.md)
 - **今**: DAC は、どの機種でもオフラインで通る形 (r3) にした。prebuilt を作るなら、オフラインで乗る形で書く
 - **直ったら**: 何もしなくてよい
-- 確かめ方: 段 4 の先頭 47 演算 (`aicheck merge` を `HWNPU_DEV=ailower.cut=47` で) を h15g で作り、`mps.fullyPlacedOnANE` があるか
+- 確かめ方: 段 4 の先頭 47 演算 (`aicheck merge` を `BONSAIAI_DEV=ailower.cut=47` で) を h15g で作り、`mps.fullyPlacedOnANE` があるか
 
 ## 12. h15g の DMA のキャッシュの指定が端末の検査に落ちる (FB25744357)
 
@@ -203,7 +203,7 @@ OS や Metal Toolchain を上げたら、まず最後の「確かめ方」で各
 - **確かめた結果** (2026-11-25、M1): M1 用の書き出しの h13g のプリビルト 14 本は、M1 の上で全部仕上がった (`the prebuilt program failed` は 0 回、DiT の端末でのコンパイルも 0 回)。空の Core AI キャッシュからの初回は 18 分 15 秒。文からの生成 5 サイズ (512²、1024²、1280 × 704、704 × 1280、768 × 1024) と編集 5 通りの絵が正しく出た。本物の `dit_single_0` (13 関数) の 2 つの関数も、CPU との余弦が 0.999999 だった。時間は [design/image-apple.ja.md](design/image-apple.ja.md)
 - **16 節と同じ原因と見られる** (2026-11-27): その書き出しの h13g のプログラムの 8704 キーの関数には、カーネルの外を読むタスクが 1296 個ある (単ブロックのプログラムの 37224 タスク中、二重ブロックの 38060 タスク中)。`(1, 512, 1)` の並びで 16 組の係数を読む活性化が、1 組の活性化と 128 バイトのカーネルを分け合っている。M1 用の書き出し (動く) には 1 つもない。二重ブロックで仕上げのサービスが落ちる所 (37838 個目) も、そのタスクのあとである。attention の部分の活性化の並びをそろえれば、M1 用の書き出しが要らなくなるかもしれない (試していない)
 - **直ったら**: `generation_edits` の M1 を消せば、M1 もほかのチップと同じ書き出しを使う (M1 用の書き出しとプリビルトは使われなくなる)
-- 確かめ方: `flux2klein` の `TestWriteSingleProbe` で関数 1 つのプログラムと CPU 用のパッケージを作る (`HWNPU_TEST_KLEIN_PROBE_REFS=1`、`_GROUP=0,2`、`_REF=…mlpackage`)。`hwnpu-dev prebuild -arch h13g` で作り、M1 で `go run ./tools/coreai/aicheck run -cpu -ref REF OUT#s1024x1024_ref1` の余弦を見る。Core AI のキャッシュに端末でコンパイルした同じプログラムが残っていると、プリビルトは使われない (実行ファイルの名前を変えるか、その項目を消す)
+- 確かめ方: `flux2klein` の `TestWriteSingleProbe` で関数 1 つのプログラムと CPU 用のパッケージを作る (`BONSAIAI_TEST_KLEIN_PROBE_REFS=1`、`_GROUP=0,2`、`_REF=…mlpackage`)。`bonsaiai-dev prebuild -arch h13g` で作り、M1 で `go run ./tools/coreai/aicheck run -cpu -ref REF OUT#s1024x1024_ref1` の余弦を見る。Core AI のキャッシュに端末でコンパイルした同じプログラムが残っていると、プリビルトは使われない (実行ファイルの名前を変えるか、その項目を消す)
 
 ## 14. silu の命令を使った VAE の段のコンパイルが長く、ディスクを大きく使う (FB25745042)
 
@@ -257,17 +257,17 @@ OS や Metal Toolchain を上げたら、まず最後の「確かめ方」で各
   - 書き出しの側で活性化の並びをそろえた ([design/apple-neural-engine.ja.md](design/apple-neural-engine.ja.md) の「活性」)。チャットのモデルのレシピの版は 2。直した書き出しの h13g のプログラム 202 本 (Qwen3.5-0.8B 24、Qwen3.5-2B 24、Qwen3.5-4B 26、LFM3-1.7B 17、LFM3-VL-2B 18、Gemma 4 E2B 18、Gemma 4 E4B 18、plamo-3-translate-2b 18、Qwen3-1.7B 39) のどれにもこのタスクがない
   - M1 で確かめた (2026-11-27、直した書き出しの h13g の prebuilt。どれも関数 2 つで、全部 Neural Engine の上で動いた): Qwen3.5-0.8B の `model.part1` (Gated DeltaNet 3 層。直す前は仕上げのサービスが落ちた) は 8.2 秒で仕上がり、`sr-q8` が 5.45 ms、`q128-last` が 14.6 ms。`model.part2` (attention の層と Gated DeltaNet 3 層。直す前は止まった) は 9.4 秒で仕上がり、4.42 ms と 12.7 ms。直した LFM3-1.7B の `model.part2` (`q8` と `q128-last`) は 17.5 秒で仕上がり、4.56 ms と 11.3 ms。直した Gemma 4 E2B の `model.part2` (`q8` と `q128-kv`) は 14.1 秒で仕上がり、4.33 ms と 11.8 ms。Gated DeltaNet の層 1 つの検体は、CPU との余弦が出力で 0.999997、状態で 1.000000
   - 1 回の呼び出しの時間は、直す前と変わらない (端末でコンパイルして測った。[design/apple-neural-engine.ja.md](design/apple-neural-engine.ja.md) の「活性」の表)。prebuilt から仕上げた `model.part2` と端末でコンパイルしたものを続けて測ると、8 行は 3.96 ms どうし、128 行は 12.05 ms と 11.56 ms だった
-  - `hwnpu-dev prebuild` (`hwnpu-dev models package` も) は、作ったプログラムの LLIR を読み、このタスクがあれば失敗にする。そのプログラムは置かれず、端末に任せる決まり (レシピの `prebuild`) を書くよう言われる。前に作ってある prebuilt も同じに読み、あれば作り直す
+  - `bonsaiai-dev prebuild` (`bonsaiai-dev models package` も) は、作ったプログラムの LLIR を読み、このタスクがあれば失敗にする。そのプログラムは置かれず、端末に任せる決まり (レシピの `prebuild`) を書くよう言われる。前に作ってある prebuilt も同じに読み、あれば作り直す
   - 置いてしまった場合の備え: prebuilt から仕上げたプログラムの最初の呼び出しが失敗したら、その機械はその束を使うのをやめる (記録の `stopped`、[prebuilt-reuse](prebuilt-reuse.md) 5 節)。その実行はエラーで終わり、次の実行が端末でコンパイルする。端末の印 `ok` は、開けたときでなく最初の呼び出しが返ったときに書く
 - **prebuilt を確かめるとき**: まずオフラインで `llirtasks -check` を通す (数秒。Neural Engine は要らない)。実機では、署名の識別子を変えた写しで動かす (`codesign -f -s - -i NEW`。aned のコンパイル結果は識別子ごとで、Go の実行ファイルはどれも `a.out`)。1 回の試行は 1 つのプロセスで行い、失敗したら Neural Engine が戻るまで待つ (端末でコンパイルしたプログラムを新しいプロセスで動かして見る)。ほかのセッションが Neural Engine を使っていないことを `ps` でも見る
 - **直ったら**: 何もしなくてよい (そろえた書き方は値を変えない)
-- 確かめ方: `HWNPU_TEST_QWEN35_MLP_PROBE=share.mlpackage HWNPU_TEST_QWEN35_MLP_PROBE_SPEC=1024x256:share go test ./internal/llm/qwen35 -run TestWriteMLPProbe` で最小の再現を作り、`aicheck lower`、`coreai-build compile … --architecture h13g`、`llirtasks -check` の順にかける。2 個と出れば残っている。M1 で `aicheck run -scale 0.05 share.aimodel` (prebuilt を横に置いて) が 100 秒後に "the prebuilt program failed" で終われば、端末の側も直っていない
+- 確かめ方: `BONSAIAI_TEST_QWEN35_MLP_PROBE=share.mlpackage BONSAIAI_TEST_QWEN35_MLP_PROBE_SPEC=1024x256:share go test ./internal/llm/qwen35 -run TestWriteMLPProbe` で最小の再現を作り、`aicheck lower`、`coreai-build compile … --architecture h13g`、`llirtasks -check` の順にかける。2 個と出れば残っている。M1 で `aicheck run -scale 0.05 share.aimodel` (prebuilt を横に置いて) が 100 秒後に "the prebuilt program failed" で終われば、端末の側も直っていない
 
 ## 17. 関数が 2 つ以上の Gated DeltaNet のプログラムで仕上げのサービスが落ちる (未報告)
 
 - **何が**: Qwen3.5-0.8B の `model.part1` (層 0〜2 と層 3 の attention の前段。関数は `sr-q8` と `q128-last`) の h13g の prebuilt を M1 で開くと、`ANELargeModelCompilerService` が 2 つめの関数 (`sr-q8`) の変換の途中で落ちる (1155 タスク中 1013 個目、4 回とも同じ所)。プロンプトの関数を 64 行にしても、デルタ則のチャンクを 16 行にしても落ちる。層 3〜7 を 8 つの関数にした検体も落ちた。関数を `sr-q8` 1 つにした `model.part1` は落ちずに仕上がり、16 節のとおり呼び出しが終わらない
 - **原因は 16 節と同じ**: その関数で、カーネルの外を読むタスクは 103、294、295、448、639、640、793、984、985 個目の 9 つで、落ちるのは最後の 2 つのすぐあとである。落ち方はヒープの破壊 (`ZinKernelBuilder::BuildKernelFromLLIRData` の中の malloc の検査など) で、カーネルの外を読むことと合う。直した書き出しの `model.part1` は、同じ関数 2 つのまま 8.2 秒で仕上がった (2026-11-27)
-- Core AI は `failedToSpecialize` を返し、hwnpu はその部品を端末でコンパイルする (今までどおり)。困るのは 15 節: 落ちるたびに、その機械のすべての prebuilt の仕上げが遅くなる
+- Core AI は `failedToSpecialize` を返し、BonsaiAI はその部品を端末でコンパイルする (今までどおり)。困るのは 15 節: 落ちるたびに、その機械のすべての prebuilt の仕上げが遅くなる
 - **今**: 16 節と同じ
 - **直ったら**: 何もしなくてよい
 
@@ -281,7 +281,7 @@ OS や Metal Toolchain を上げたら、まず最後の「確かめ方」で各
 ## 19. h13g の attention のプログラムで、2 つめ以降の kv ヘッドが誤る (未報告)
 
 - **何が**: チャットのモデルの、attention で分けた部品のあいだの attention のプログラムは、Core AI では kv ヘッドごとに計算する形 (`paged.Heads`) で書く。その h13g の prebuilt を M1 で動かすと、1 つめの kv ヘッドは正しく、2 つめ以降が誤る。Qwen3.5-0.8B (kv ヘッド 2 つ) では、kv ヘッド 1 (ヘッド 4〜7) の exp の和 `l` が約 6 倍になり、会話の答えが文字化けした (端末でコンパイルすると「東京です。」)。16 節の直しのあと、2026-11-27 に見つけた
-- **切り分け** (M1。`HWNPU_DEV=coreai.dump` で会話の呼び出しの入出力を書き、prebuilt と端末のコンパイルで比べた):
+- **切り分け** (M1。`BONSAIAI_DEV=coreai.dump` で会話の呼び出しの入出力を書き、prebuilt と端末のコンパイルで比べた):
   - 層の部品 (7 本の 14 関数) と mass のプログラムは、prebuilt と端末のコンパイルでビットまで同じ。最初にずれるのは層 3 の attention で、prebuilt だけ inf と NaN が出る
   - 記録した入力で attention のプログラムだけを動かすと再現する (`aicheck` の `AICHECK_IN`)。行の最大値 `m` は合い、その後の exp と和が合わない
   - 途中で切った検体 (`ailower.cut`) は、kv ヘッド 1 の部分を含め、どこで切っても合う。3 つの出力 (o、m、l) をそろえた完全なプログラムだけがずれる
@@ -294,7 +294,7 @@ OS や Metal Toolchain を上げたら、まず最後の「確かめ方」で各
 - **h15g でも起きる** (2026-11-27、M3): Qwen3.5-0.8B の attention の 8 本と MTP 層の 4 本の全部で、kv ヘッド 1 の `l` が約 6 倍、`o` がほぼ 0 (prebuilt、端末のコンパイル、Core AI の CPU に同じ乱数の入力を入れて比べた。端末のコンパイルは CPU と余弦 0.99999)。会話の答えが変わり、MTP の下書きが 1 つも通らなかった (328 回中 0 回)。h15g にも同じ決まりを付けた
 - h14g (M2) で起きるかは確かめていない
 - **直ったら**: 決まりを外す
-- 確かめ方: `HWNPU_DEV=coreai.dump=DIR` を付けて、prebuilt と端末のコンパイル (`HWNPU_COREAI_PREBUILT=off`) で同じプロンプトを `--seed` を固定して流し、呼び出しごとの出力を比べる。attention のプログラムは、記録した入力で `AICHECK_IN=DIR/NNNNNN-…attn…` を付けて `aicheck run` し、`AICHECK_DUMP` と `AICHECK_CMP` で 2 つのコンパイルを比べる
+- 確かめ方: `BONSAIAI_DEV=coreai.dump=DIR` を付けて、prebuilt と端末のコンパイル (`BONSAIAI_COREAI_PREBUILT=off`) で同じプロンプトを `--seed` を固定して流し、呼び出しごとの出力を比べる。attention のプログラムは、記録した入力で `AICHECK_IN=DIR/NNNNNN-…attn…` を付けて `aicheck run` し、`AICHECK_DUMP` と `AICHECK_CMP` で 2 つのコンパイルを比べる
 
 ## 20. h15g の、層を 12 以上持つ全体のプログラムを M3 が読み込まない (未報告)
 

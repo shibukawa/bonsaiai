@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/shibukawa/hwnpu/internal/catalog"
+	"github.com/shibukawa/bonsaiai/internal/catalog"
 )
 
 // LicenseEnv accepts licenses without asking: their ids, comma separated, or "all" (for scripts

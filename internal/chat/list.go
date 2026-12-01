@@ -3,7 +3,7 @@ package chat
 import (
 	"cmp"
 	"fmt"
-	shared "github.com/shibukawa/hwnpu/internal/store"
+	shared "github.com/shibukawa/bonsaiai/internal/store"
 	"io"
 	"slices"
 	"strings"
@@ -25,7 +25,7 @@ func List(w io.Writer, ks ...Kind) {
 }
 
 // ListHave is List with the column of whether a model is here named column and filled by have
-// (hwnpu-image: its export on AMD's NPU).
+// (bonsaiai-image: its export on AMD's NPU).
 func ListHave(w io.Writer, column string, have func(Model) string, ks ...Kind) {
 	of := func(m Model) bool { return len(ks) == 0 || slices.Contains(ks, m.Kind) }
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
@@ -146,12 +146,12 @@ func ListHave(w io.Writer, column string, have func(Model) string, ks ...Kind) {
 			fmt.Fprintf(w, "  %s -> %s\n", from, Aliases[from])
 		}
 	}
-	// the sources are hwnpud's settings (hwnpu config: model-source, model-hugging-face), not the
+	// the sources are bonsaiaid's settings (bonsaiai config: model-source, model-hugging-face), not the
 	// shell's variables, so they are told by their keys
 	var srcs []string
 	for _, s := range shared.Sources() {
 		str := s.String()
-		if rest, ok := strings.CutPrefix(str, s.From+" ("); ok { // "HWNPU_MODEL_SOURCE (webdav URL)"
+		if rest, ok := strings.CutPrefix(str, s.From+" ("); ok { // "BONSAIAI_MODEL_SOURCE (webdav URL)"
 			str = strings.TrimSuffix(rest, ")")
 		}
 		srcs = append(srcs, str)
@@ -162,7 +162,7 @@ func ListHave(w io.Writer, column string, have func(Model) string, ks ...Kind) {
 	if len(srcs) == 0 {
 		srcs = []string{"nowhere (model-hugging-face is false and model-source has none)"}
 	}
-	fmt.Fprintf(w, "\nModels are looked for in: %s (hwnpu config add model-source URL adds a source)\n", strings.Join(srcs, ", "))
+	fmt.Fprintf(w, "\nModels are looked for in: %s (bonsaiai config add model-source URL adds a source)\n", strings.Join(srcs, ", "))
 	fmt.Fprintf(w, "Definitions: %s (yours: %s, %s, -models)\n", strings.Join(ModelFiles, ", "), UserModelsFile(), ModelsEnv)
 }
 

@@ -6,9 +6,9 @@ import (
 	"math"
 	"time"
 
-	"github.com/shibukawa/hwnpu/internal/imagegen/ming/mil"
-	"github.com/shibukawa/hwnpu/internal/palette"
-	"github.com/shibukawa/hwnpu/internal/safetensors"
+	"github.com/shibukawa/bonsaiai/internal/imagegen/ming/mil"
+	"github.com/shibukawa/bonsaiai/internal/palette"
+	"github.com/shibukawa/bonsaiai/internal/safetensors"
 )
 
 // CodeIters are the passes of weighted Lloyd a table takes (flux3klein's).

@@ -1,7 +1,7 @@
 // Package pixels resizes pictures as PIL and torchvision do, for the models' preprocessing
 // (lfm3vl, the vision models) and for the clients that draw on what the models give back
-// (hwnpu-image depth --ply). It reads nothing of hwnpu's, so that a client without the engine
-// links it (docs/design/hwnpud.md, "Clients without the engine").
+// (bonsaiai-image depth --ply). It reads nothing of bonsaiai's, so that a client without the engine
+// links it (docs/design/bonsaiaid.md, "Clients without the engine").
 package pixels
 
 import (

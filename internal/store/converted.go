@@ -14,9 +14,9 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/shibukawa/hwnpu/internal/cache"
-	"github.com/shibukawa/hwnpu/internal/console"
-	"github.com/shibukawa/hwnpu/internal/syncx"
+	"github.com/shibukawa/bonsaiai/internal/cache"
+	"github.com/shibukawa/bonsaiai/internal/console"
+	"github.com/shibukawa/bonsaiai/internal/syncx"
 )
 
 // What is converted goes in a source as a folder (docs/cache-sharing-design.md 7):
@@ -199,7 +199,7 @@ func partOf(file string) string {
 // partOrder is the order an entry's files are downloaded in: a part's files together, the
 // largest part first, and the largest file of each first (the files at the top as a part of
 // their own). A part's bar (partBars) is then open only while its own files come: by the largest
-// file of all first, each program's small files (its hwnpu-io-*.json) would come last, all its
+// file of all first, each program's small files (its bonsaiai-io-*.json) would come last, all its
 // rows open until the end (2026-12-01).
 func partOrder(e Entry) []int {
 	size := map[string]int64{}

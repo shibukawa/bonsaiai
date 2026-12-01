@@ -407,10 +407,10 @@ func Duration(d time.Duration) string {
 	return fmt.Sprintf("%dh%02dm", int(d.Hours()), int(d.Minutes())%60)
 }
 
-// Relay is w for the log of a process that draws its own bars (hwnpud's, sent here frame by
+// Relay is w for the log of a process that draws its own bars (bonsaiaid's, sent here frame by
 // frame): a write that redraws a line (a "\r" and no newline) takes the live line over as a bar
 // started here would, so that the bars drawn here wait instead of redrawing the same line in turn
-// with it (a download's bar from hwnpud and "[1/3] depth (DA3-BASE): downloading and converting"
+// with it (a download's bar from bonsaiaid and "[1/3] depth (DA3-BASE): downloading and converting"
 // flickered, 2026-11-30); the write that ends that line (its newline) gives the line back. Other
 // writes go to w as they are.
 func Relay(w io.Writer) io.Writer {

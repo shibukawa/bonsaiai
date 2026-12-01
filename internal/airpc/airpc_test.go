@@ -46,7 +46,7 @@ type result struct {
 	Took  time.Duration
 }
 
-// service is the object the tests call: what a model of ai/vision or ai/text is to hwnpud.
+// service is the object the tests call: what a model of ai/vision or ai/text is to bonsaiaid.
 type service struct {
 	stopped   atomic.Int64
 	cancelled atomic.Int64
@@ -332,7 +332,7 @@ func TestHTTP(t *testing.T) {
 	mux := http.NewServeMux()
 	client := make(chan string, 1)
 	mux.Handle("GET /rpc", Handler("test/1", func(s *Session) any {
-		client <- s.Header().Get("Hwnpu-Client")
+		client <- s.Header().Get("Bonsaiai-Client")
 		s.OnClose(func() { close(closed) })
 		return svc
 	}))
@@ -344,7 +344,7 @@ func TestHTTP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := DialHeader(ctx, conn, "/rpc", "test/1", http.Header{"Hwnpu-Client": {"app (pid 1)"}})
+	s, err := DialHeader(ctx, conn, "/rpc", "test/1", http.Header{"Bonsaiai-Client": {"app (pid 1)"}})
 	if err != nil {
 		t.Fatal(err)
 	}

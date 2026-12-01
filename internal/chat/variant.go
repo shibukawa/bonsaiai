@@ -85,7 +85,7 @@ func toVariants(m Model, es map[int]*variantEntry) (map[int]Variant, error) {
 			return nil, fmt.Errorf("variant of %d GB: %w", gb, err)
 		}
 		if !r.Zero() && m.Kind != KindChat {
-			return nil, fmt.Errorf("variant of %d GB: prefill, format, context, paged, tier and codes are for chat models (hwnpu-chat)", gb)
+			return nil, fmt.Errorf("variant of %d GB: prefill, format, context, paged, tier and codes are for chat models (bonsaiai-chat)", gb)
 		}
 		v := Variant{Run: r}
 		if e.Memory != nil {

@@ -12,9 +12,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/shibukawa/hwnpu/internal/console"
-	shared "github.com/shibukawa/hwnpu/internal/store"
-	"github.com/shibukawa/hwnpu/internal/syncx"
+	"github.com/shibukawa/bonsaiai/internal/console"
+	shared "github.com/shibukawa/bonsaiai/internal/store"
+	"github.com/shibukawa/bonsaiai/internal/syncx"
 )
 
 // File is a file of a model's repository and where fetch puts it.

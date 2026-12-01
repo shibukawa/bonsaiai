@@ -86,7 +86,7 @@ type ProgramRecord struct {
 	// From is the export it was copied from (ResultReused).
 	From string `json:"from,omitempty"`
 	// Backfilled is the day the entry was written after the build, from the program's files (by
-	// hwnpu-dev prebuild -record, 2026-11-26, since removed), "" when the build wrote it.
+	// bonsaiai-dev prebuild -record, 2026-11-26, since removed), "" when the build wrote it.
 	Backfilled string `json:"backfilled,omitempty"`
 	// Legacy: the prebuilt program was made before records, and how (the compiles at once, the
 	// recipe) is not known. Another export takes it only when a device finished it
@@ -107,7 +107,7 @@ type DeviceCheck struct {
 	Function string `json:"function,omitempty"`
 	// Message is the device's error.
 	Message string `json:"message,omitempty"`
-	// By is what checked it (hwnpu-image, hwnpu-dev prebuild -mark).
+	// By is what checked it (bonsaiai-image, bonsaiai-dev prebuild -mark).
 	By string `json:"by,omitempty"`
 }
 

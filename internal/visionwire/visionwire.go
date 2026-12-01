@@ -1,7 +1,7 @@
 // Package visionwire is what the models of pictures (internal/vision/..., internal/pose) and
 // their clients (ai/vision) share without the engine: the names of the models' classes and
 // keypoints, the default labels and the small rules over the models' results
-// (docs/design/hwnpud.md, "Clients without the engine"). The engine's packages keep their own
+// (docs/design/bonsaiaid.md, "Clients without the engine"). The engine's packages keep their own
 // copies (their code is hashed for the prebuilt programs: model-recipes.yaml's code); the tests of
 // ai/vision/engine check that they agree.
 package visionwire

@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/shibukawa/hwnpu/ai/agent/coding"
-	"github.com/shibukawa/hwnpu/ai/text"
+	"github.com/shibukawa/bonsaiai/ai/agent/coding"
+	"github.com/shibukawa/bonsaiai/ai/text"
 )
 
 // CodingTools are the server's tools as tools of the coding agent (coding.Config.Extra), named

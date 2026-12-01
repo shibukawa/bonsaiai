@@ -9,16 +9,16 @@ import (
 	"sync"
 	"time"
 
-	"github.com/shibukawa/hwnpu"
-	"github.com/shibukawa/hwnpu/ai/vision"
-	"github.com/shibukawa/hwnpu/ai/vision/internal/bridge"
-	"github.com/shibukawa/hwnpu/internal/airole"
-	"github.com/shibukawa/hwnpu/internal/cache"
-	"github.com/shibukawa/hwnpu/internal/chat"
-	"github.com/shibukawa/hwnpu/internal/imagedev"
-	"github.com/shibukawa/hwnpu/internal/llm"
-	"github.com/shibukawa/hwnpu/internal/llm/iron"
-	"github.com/shibukawa/hwnpu/internal/vision/siglip"
+	"github.com/shibukawa/bonsaiai"
+	"github.com/shibukawa/bonsaiai/ai/vision"
+	"github.com/shibukawa/bonsaiai/ai/vision/internal/bridge"
+	"github.com/shibukawa/bonsaiai/internal/airole"
+	"github.com/shibukawa/bonsaiai/internal/cache"
+	"github.com/shibukawa/bonsaiai/internal/chat"
+	"github.com/shibukawa/bonsaiai/internal/imagedev"
+	"github.com/shibukawa/bonsaiai/internal/llm"
+	"github.com/shibukawa/bonsaiai/internal/llm/iron"
+	"github.com/shibukawa/bonsaiai/internal/vision/siglip"
 )
 
 func init() {
@@ -67,15 +67,15 @@ func loadLabel(ctx context.Context, f airole.Files, e airole.LoadEnv) (io.Closer
 	if err != nil {
 		return nil, err
 	}
-	var dev *hwnpu.Device
+	var dev *bonsaiai.Device
 	switch {
 	case siglip.IsProgramFormat(x.Format) && interpreter(e.Def):
 	case siglip.IsProgramFormat(x.Format):
-		if dev, _, err = llm.OpenDevice(ctx, imagedev.ExportDevice(x.Format, e.NPU.Device), e.Cache, hwnpu.WithPlacement(hwnpu.PlacementStrict)); err != nil {
+		if dev, _, err = llm.OpenDevice(ctx, imagedev.ExportDevice(x.Format, e.NPU.Device), e.Cache, bonsaiai.WithPlacement(bonsaiai.PlacementStrict)); err != nil {
 			return nil, err
 		}
 	default:
-		if dev, err = hwnpu.Open(ctx, hwnpu.WithVendor(hwnpu.VendorAMD)); err != nil {
+		if dev, err = bonsaiai.Open(ctx, bonsaiai.WithVendor(bonsaiai.VendorAMD)); err != nil {
 			return nil, err
 		}
 	}
@@ -94,7 +94,7 @@ func loadLabel(ctx context.Context, f airole.Files, e airole.LoadEnv) (io.Closer
 type labeler struct {
 	mu   sync.Mutex
 	m    *siglip.Model
-	dev  *hwnpu.Device
+	dev  *bonsaiai.Device
 	name string
 	dir  string
 }

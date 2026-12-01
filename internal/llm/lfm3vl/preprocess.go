@@ -12,7 +12,7 @@ import (
 	_ "image/jpeg" //
 	_ "image/png"  //
 
-	"github.com/shibukawa/hwnpu/internal/pixels"
+	"github.com/shibukawa/bonsaiai/internal/pixels"
 )
 
 // Processor turns images into the vision encoder's input, as the checkpoint's image processor

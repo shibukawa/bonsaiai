@@ -13,8 +13,8 @@ import (
 	"sync"
 	"unsafe"
 
-	"github.com/shibukawa/hwnpu/internal/llm"
-	"github.com/shibukawa/hwnpu/internal/vecops"
+	"github.com/shibukawa/bonsaiai/internal/llm"
+	"github.com/shibukawa/bonsaiai/internal/vecops"
 )
 
 // DraftScan performs coarse-to-fine top-1 vocabulary argmax on CPU over the full vocabulary
@@ -493,7 +493,7 @@ func (ds *DraftScan) ScanTop(h []float32, B int) int32 {
 }
 
 const (
-	draftScanMagic   = "HWNPUDS1"
+	draftScanMagic   = "BONSAIDS"
 	draftScanVersion = uint32(1)
 	draftScanFile    = "draftscan.bin"
 )

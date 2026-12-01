@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/shibukawa/hwnpu/internal/tokenizer"
+	"github.com/shibukawa/bonsaiai/internal/tokenizer"
 )
 
 // SystemPrompt is Ming's (processing_bailingmm2.py SYSTEM_PROMPT_LINGV2_FLASH_NOTHINK).

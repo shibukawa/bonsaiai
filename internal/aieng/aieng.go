@@ -1,7 +1,7 @@
-// Package aieng is what the packages of hwnpu's clients (ai, modelstore) call of the engine that
-// runs the models in this process, without importing it: the engine (ai/engine, which hwnpud,
-// hwnpu-dev and the tests import) sets E. A process of a client alone has none, and its models
-// run through hwnpud (docs/design/hwnpud.md, "Clients without the engine").
+// Package aieng is what the packages of bonsaiai's clients (ai, modelstore) call of the engine that
+// runs the models in this process, without importing it: the engine (ai/engine, which bonsaiaid,
+// bonsaiai-dev and the tests import) sets E. A process of a client alone has none, and its models
+// run through bonsaiaid (docs/design/bonsaiaid.md, "Clients without the engine").
 package aieng
 
 import (
@@ -10,10 +10,10 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/shibukawa/bonsaiai/internal/airole"
+	"github.com/shibukawa/bonsaiai/internal/cache"
+	"github.com/shibukawa/bonsaiai/internal/catalog"
 	"github.com/shibukawa/configdir"
-	"github.com/shibukawa/hwnpu/internal/airole"
-	"github.com/shibukawa/hwnpu/internal/cache"
-	"github.com/shibukawa/hwnpu/internal/catalog"
 )
 
 // Engine is the engine of this process: the definitions it read, how it fetches and keeps the
@@ -54,8 +54,8 @@ type Engine interface {
 	Fetch(ctx context.Context, repo, name string, log io.Writer) (string, error)
 	FetchWeights(ctx context.Context, repo string, log io.Writer) (string, error)
 	RepoDir(repo string) string
-	// CheckExports says of every conversion of the cache whether this hwnpu takes it as it is
-	// (hwnpu models outdated); with sources, whether a source holds the one it takes instead.
+	// CheckExports says of every conversion of the cache whether this bonsaiai takes it as it is
+	// (bonsaiai models outdated); with sources, whether a source holds the one it takes instead.
 	CheckExports(ctx context.Context, sources bool) ([]cache.ExportState, error)
 	NotFound(err error) bool
 	// ExportParts are the parts of the Core AI export at export, here or in a source
@@ -67,7 +67,7 @@ type Engine interface {
 var E Engine
 
 // ErrNone is the error of a process without the engine asked to run the models itself.
-var ErrNone = errors.New("this process has no engine to run the models in: go through hwnpud (HWNPU_DAEMON; a checkout's own: hwnpu-dev daemon -- COMMAND), or import _ \"github.com/shibukawa/hwnpu/ai/engine\" to run them here")
+var ErrNone = errors.New("this process has no engine to run the models in: go through bonsaiaid (BONSAIAI_DAEMON; a checkout's own: bonsaiai-dev daemon -- COMMAND), or import _ \"github.com/shibukawa/bonsaiai/ai/engine\" to run them here")
 
 // Get is E, or an error that says how to have one.
 func Get() (Engine, error) {

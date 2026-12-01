@@ -9,9 +9,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/shibukawa/hwnpu/internal/console"
-	"github.com/shibukawa/hwnpu/internal/imagegen/ming/mil"
-	"github.com/shibukawa/hwnpu/internal/llm"
+	"github.com/shibukawa/bonsaiai/internal/console"
+	"github.com/shibukawa/bonsaiai/internal/imagegen/ming/mil"
+	"github.com/shibukawa/bonsaiai/internal/llm"
 )
 
 // ImageKind is the kind of image.json, the manifest of the image side's programs (ConvertImage).
@@ -116,7 +116,7 @@ func ReadImageManifest(dir string) (*ImageManifest, error) {
 		return nil, fmt.Errorf("ming: %s/image.json: %w", dir, err)
 	}
 	if m.Kind != ImageKind || m.Version != ImageVersion {
-		return nil, fmt.Errorf("ming: %s/image.json is %q layout %d, this hwnpu reads %q %d: convert it again", dir, m.Kind, m.Version, ImageKind, ImageVersion)
+		return nil, fmt.Errorf("ming: %s/image.json is %q layout %d, this bonsaiai reads %q %d: convert it again", dir, m.Kind, m.Version, ImageKind, ImageVersion)
 	}
 	return &m, nil
 }

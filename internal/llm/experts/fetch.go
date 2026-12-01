@@ -7,7 +7,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/shibukawa/hwnpu/internal/syncx"
+	"github.com/shibukawa/bonsaiai/internal/syncx"
 )
 
 // reader brings experts' pages into memory from the checkpoint's files, on readers goroutines.
@@ -27,7 +27,7 @@ type reader struct {
 	wg     sync.WaitGroup
 	bufs   syncx.Pool[[]byte]
 
-	// for HWNPU_DEV's moe.time: the runs that waited for a demand, its pieces read and the wait
+	// for BONSAIAI_DEV's moe.time: the runs that waited for a demand, its pieces read and the wait
 	demands, read atomic.Int64
 	waited        atomic.Int64
 	coldAt        atomic.Int64 // when a run last found experts out of memory (UnixNano)

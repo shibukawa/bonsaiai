@@ -11,10 +11,10 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/shibukawa/hwnpu/internal/cache"
-	"github.com/shibukawa/hwnpu/internal/llm/experts"
-	"github.com/shibukawa/hwnpu/internal/mlpackage"
-	"github.com/shibukawa/hwnpu/internal/ovir"
+	"github.com/shibukawa/bonsaiai/internal/cache"
+	"github.com/shibukawa/bonsaiai/internal/llm/experts"
+	"github.com/shibukawa/bonsaiai/internal/mlpackage"
+	"github.com/shibukawa/bonsaiai/internal/ovir"
 )
 
 // ReadManifest reads the parts of a model: a manifest (out.parts.json), or one package, which is
@@ -63,7 +63,7 @@ func ReadMeta(m *Manifest) (map[string]string, error) {
 		}
 		meta := map[string]string{}
 		for k, v := range rt {
-			if strings.HasPrefix(k, "com.github.shibukawa.hwnpu.") {
+			if strings.HasPrefix(k, "com.github.shibukawa.bonsaiai.") {
 				meta[k] = v
 			}
 		}

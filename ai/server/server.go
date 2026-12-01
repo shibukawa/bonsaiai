@@ -50,7 +50,7 @@ func New(o Options, apis ...API) http.Handler {
 		}
 		if !o.open(r.URL.Path) && !o.allowed(r) {
 			w.Header().Set("Content-Type", "application/json")
-			w.Header().Set("WWW-Authenticate", `Bearer realm="hwnpu"`)
+			w.Header().Set("WWW-Authenticate", `Bearer realm="bonsaiai"`)
 			w.WriteHeader(http.StatusUnauthorized)
 			json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{
 				"message": "an API key is wanted: Authorization: Bearer KEY (the server's --api-key)", "type": "invalid_request_error", "code": "invalid_api_key"}})

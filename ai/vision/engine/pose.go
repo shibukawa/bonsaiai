@@ -7,12 +7,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/shibukawa/hwnpu"
-	"github.com/shibukawa/hwnpu/ai/vision"
-	"github.com/shibukawa/hwnpu/ai/vision/internal/bridge"
-	"github.com/shibukawa/hwnpu/internal/airole"
-	"github.com/shibukawa/hwnpu/internal/chat"
-	"github.com/shibukawa/hwnpu/internal/pose"
+	"github.com/shibukawa/bonsaiai"
+	"github.com/shibukawa/bonsaiai/ai/vision"
+	"github.com/shibukawa/bonsaiai/ai/vision/internal/bridge"
+	"github.com/shibukawa/bonsaiai/internal/airole"
+	"github.com/shibukawa/bonsaiai/internal/chat"
+	"github.com/shibukawa/bonsaiai/internal/pose"
 )
 
 func poseSetup(m, base chat.Model, log io.Writer) pose.Setup {
@@ -35,7 +35,7 @@ var poseCNN = cnn[*pose.Estimator]{
 	},
 	openNPU: pose.OpenNPU,
 	openCPU: pose.OpenCPU,
-	open: func(ctx context.Context, dev *hwnpu.Device, model, program string) (*pose.Estimator, error) {
+	open: func(ctx context.Context, dev *bonsaiai.Device, model, program string) (*pose.Estimator, error) {
 		return pose.Open(ctx, dev, model, program)
 	},
 	onNPU: (*pose.Estimator).OnNPU,

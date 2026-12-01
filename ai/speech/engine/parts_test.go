@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/shibukawa/hwnpu/internal/supertonic"
+	"github.com/shibukawa/bonsaiai/internal/supertonic"
 )
 
 // TestSpeechProgramNames: the programs the parts look for are named as the Prepares name them.

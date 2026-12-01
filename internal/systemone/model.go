@@ -14,16 +14,16 @@ import (
 	"sync"
 	"time"
 
-	"github.com/shibukawa/hwnpu"
-	"github.com/shibukawa/hwnpu/internal/audio"
-	"github.com/shibukawa/hwnpu/internal/llm"
-	_ "github.com/shibukawa/hwnpu/internal/llm/archs"
-	"github.com/shibukawa/hwnpu/internal/llm/iron"
-	"github.com/shibukawa/hwnpu/internal/llm/lfm3"
-	"github.com/shibukawa/hwnpu/internal/llm/runner"
-	"github.com/shibukawa/hwnpu/internal/pyjson"
-	"github.com/shibukawa/hwnpu/internal/tokenizer"
-	"github.com/shibukawa/hwnpu/internal/vision"
+	"github.com/shibukawa/bonsaiai"
+	"github.com/shibukawa/bonsaiai/internal/audio"
+	"github.com/shibukawa/bonsaiai/internal/llm"
+	_ "github.com/shibukawa/bonsaiai/internal/llm/archs"
+	"github.com/shibukawa/bonsaiai/internal/llm/iron"
+	"github.com/shibukawa/bonsaiai/internal/llm/lfm3"
+	"github.com/shibukawa/bonsaiai/internal/llm/runner"
+	"github.com/shibukawa/bonsaiai/internal/pyjson"
+	"github.com/shibukawa/bonsaiai/internal/tokenizer"
+	"github.com/shibukawa/bonsaiai/internal/vision"
 )
 
 // Model answers System One requests with a d1 model, one question at a time.
@@ -33,7 +33,7 @@ type Model struct {
 	tok         encoder
 	cfg         *lfm3.Config
 	w           llm.Weights
-	dev         *hwnpu.Device
+	dev         *bonsaiai.Device
 	progs       []*program // by Seq
 	vision      *vision.Encoder
 	audio       *audio.Encoder
@@ -93,7 +93,7 @@ func Load(ctx context.Context, c Config) (*Model, error) {
 		return nil, err
 	}
 	if !c.CPU {
-		if m.dev, _, err = llm.OpenDevice(ctx, c.Backend, c.CacheDir); err != nil { // HWNPU_BACKEND, else the NPU found
+		if m.dev, _, err = llm.OpenDevice(ctx, c.Backend, c.CacheDir); err != nil { // BONSAIAI_BACKEND, else the NPU found
 			m.Close()
 			return nil, err
 		}
@@ -396,7 +396,7 @@ type program struct {
 	seq, d int
 }
 
-func openProgram(ctx context.Context, dev *hwnpu.Device, path string, d int) (*program, error) {
+func openProgram(ctx context.Context, dev *bonsaiai.Device, path string, d int) (*program, error) {
 	p, err := runner.Open(ctx, dev, path)
 	if err != nil {
 		return nil, err

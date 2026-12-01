@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/shibukawa/hwnpu/internal/mlpackage"
+	"github.com/shibukawa/bonsaiai/internal/mlpackage"
 )
 
 // VaeEncStage is a stage of the VAE's encoder: the down_blocks it runs (by index; a resample is

@@ -54,11 +54,11 @@ func TestDir(t *testing.T) {
 	if names, err := d.Names(ctx); err != nil || len(names) != 0 {
 		t.Fatalf("no directory: %v %v", names, err)
 	}
-	s := must(d.Open(ctx, "hwnpu"))
+	s := must(d.Open(ctx, "bonsaiai"))
 	must(s.Add(ctx, "a note"))
 	must(d.Open(ctx, "empty")) // not made until a note is added
 	must(must(d.Open(ctx, "日本語")).Add(ctx, "メモ"))
-	if names := must(d.Names(ctx)); !slices.Equal(names, []string{"hwnpu", "日本語"}) {
+	if names := must(d.Names(ctx)); !slices.Equal(names, []string{"bonsaiai", "日本語"}) {
 		t.Errorf("names %v", names)
 	}
 	for _, bad := range []string{"", "../x", "a/b", ".hidden", "a b", strings.Repeat("x", 65)} {
@@ -69,7 +69,7 @@ func TestDir(t *testing.T) {
 }
 
 func TestNameFor(t *testing.T) {
-	for dir, want := range map[string]string{"/home/u/src/hwnpu": "hwnpu", "/w/my app": "my-app", "/w/.dot": "dot", "/": "default", "/w/プロジェクト": "プロジェクト"} {
+	for dir, want := range map[string]string{"/home/u/src/bonsaiai": "bonsaiai", "/w/my app": "my-app", "/w/.dot": "dot", "/": "default", "/w/プロジェクト": "プロジェクト"} {
 		if got := NameFor(dir); got != want {
 			t.Errorf("NameFor(%q) = %q, want %q", dir, got, want)
 		}

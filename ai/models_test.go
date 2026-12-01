@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/shibukawa/hwnpu/internal/airole"
-	"github.com/shibukawa/hwnpu/internal/catalog"
+	"github.com/shibukawa/bonsaiai/internal/airole"
+	"github.com/shibukawa/bonsaiai/internal/catalog"
 )
 
 // TestPinnedExport: an export the definitions pin for a model by name beside its own is found
@@ -30,7 +30,7 @@ func TestPinnedExport(t *testing.T) {
 	}
 
 	d := PinnedExport("DA3-SMALL", "da3-small-mv3.amd-npu2")
-	// what a command's flags make of it (cmd/hwnpu-image: Like, Device, Settings, Programs)
+	// what a command's flags make of it (cmd/bonsaiai-image: Like, Device, Settings, Programs)
 	same := Definition{Like: "DA3-SMALL", Settings: map[string]string{ExportSetting: "da3-small-mv3.amd-npu2"}}
 	if d.ID() != same.ID() || !strings.HasPrefix(d.ID(), "DA3-SMALL+") {
 		t.Errorf("the model of the export: %s, a command's %s", d.ID(), same.ID())
@@ -56,7 +56,7 @@ func TestPinnedExport(t *testing.T) {
 	}
 	if len(want) == 0 {
 		// no package of depth models is linked: the export is of no role here
-		if err == nil || !strings.Contains(err.Error(), "hwnpu models prepare DA3-SMALL") {
+		if err == nil || !strings.Contains(err.Error(), "bonsaiai models prepare DA3-SMALL") {
 			t.Errorf("an export of no role: %v", err)
 		}
 	} else if err != nil || !slices.Equal(got, want) || len(out.Store.Definitions) != 1 || out.Store.Definitions[0].ID() != d.ID() {

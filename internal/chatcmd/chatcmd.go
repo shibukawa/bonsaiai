@@ -1,8 +1,8 @@
-// Package chatcmd is what hwnpu-chat asks of hwnpud besides running its models, without the
-// engine (docs/design/hwnpud.md, "Clients without the engine"): the list of the models, why a use
+// Package chatcmd is what bonsaiai-chat asks of bonsaiaid besides running its models, without the
+// engine (docs/design/bonsaiaid.md, "Clients without the engine"): the list of the models, why a use
 // or a family picks one, the memory a model is kept to run as, the check of the NPU, and the
-// profile of the steps run. hwnpud's engine serves Host on its sessions (internal/aihost); with
-// HWNPU_DAEMON=off they are this process's engine's (aieng.Chat), and without one they fail
+// profile of the steps run. bonsaiaid's engine serves Host on its sessions (internal/aihost); with
+// BONSAIAI_DAEMON=off they are this process's engine's (aieng.Chat), and without one they fail
 // with aieng.ErrNone.
 package chatcmd
 
@@ -13,13 +13,13 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/shibukawa/hwnpu/ai"
-	"github.com/shibukawa/hwnpu/internal/aieng"
-	"github.com/shibukawa/hwnpu/internal/airpc"
-	"github.com/shibukawa/hwnpu/internal/daemon"
+	"github.com/shibukawa/bonsaiai/ai"
+	"github.com/shibukawa/bonsaiai/internal/aieng"
+	"github.com/shibukawa/bonsaiai/internal/airpc"
+	"github.com/shibukawa/bonsaiai/internal/daemon"
 )
 
-// Host is what hwnpud's engine serves of hwnpu-chat on a session (internal/aihost). store is the
+// Host is what bonsaiaid's engine serves of bonsaiai-chat on a session (internal/aihost). store is the
 // client's (ai.App.Spec), whose definitions are read first.
 type Host interface {
 	// ChatList is aieng.ChatCommands.List as text.
@@ -28,14 +28,14 @@ type Host interface {
 	ChatPicked(ctx context.Context, store ai.StoreSpec, name string) (string, error)
 	// ChatKeepMemory is what aieng.ChatCommands.KeepMemory writes.
 	ChatKeepMemory(ctx context.Context, store ai.StoreSpec, model string, gb int) (string, error)
-	// ChatDevice is aieng.ChatCommands.Device in hwnpud.
+	// ChatDevice is aieng.ChatCommands.Device in bonsaiaid.
 	ChatDevice(ctx context.Context, backend string) error
-	// ChatProfile is the profile of the steps hwnpud ran (aieng.ChatCommands.Profile).
+	// ChatProfile is the profile of the steps bonsaiaid ran (aieng.ChatCommands.Profile).
 	ChatProfile(ctx context.Context) (string, error)
 }
 
-// ListRequest is a list asked for: the kinds of the models (all for none), full for hwnpu-chat
-// list's, and the client's HWNPU_BACKEND.
+// ListRequest is a list asked for: the kinds of the models (all for none), full for bonsaiai-chat
+// list's, and the client's BONSAIAI_BACKEND.
 type ListRequest struct {
 	Kinds   []string
 	Full    bool
@@ -94,23 +94,23 @@ func Profile(ctx context.Context, w io.Writer) error {
 	}, nil)
 }
 
-// call runs here in this process's engine (HWNPU_DAEMON=off, or auto when hwnpud does not
-// answer), else remote in hwnpud with st's spec (none for nil), writing what it gives to w.
+// call runs here in this process's engine (BONSAIAI_DAEMON=off, or auto when bonsaiaid does not
+// answer), else remote in bonsaiaid with st's spec (none for nil), writing what it gives to w.
 func call(ctx context.Context, w io.Writer, here func(aieng.ChatCommands, io.Writer) error,
 	remote func(*airpc.Handle, ai.StoreSpec) (string, error), st *ai.Store) error {
-	dc, err := hwnpud(ctx)
+	dc, err := bonsaiaid(ctx)
 	if err != nil {
 		return err
 	}
 	if dc == nil {
 		if aieng.Chat == nil {
-			return fmt.Errorf("hwnpu-chat: %w", aieng.ErrNone)
+			return fmt.Errorf("bonsaiai-chat: %w", aieng.ErrNone)
 		}
 		return here(aieng.Chat, w)
 	}
 	var spec ai.StoreSpec
 	if st != nil {
-		a := ai.NewApp("hwnpu-chat")
+		a := ai.NewApp("bonsaiai-chat")
 		a.Store = *st
 		as, err := a.Spec()
 		if err != nil {
@@ -125,22 +125,22 @@ func call(ctx context.Context, w io.Writer, here func(aieng.ChatCommands, io.Wri
 	defer sess.Close()
 	out, err := remote(airpc.Root[Host](sess), spec)
 	if err != nil {
-		return olderHwnpud(dc, err)
+		return olderBonsaiaid(dc, err)
 	}
 	_, err = io.WriteString(w, out)
 	return err
 }
 
-// client is this process's client of hwnpud, asked once for a mode and a socket (daemon.Use; the
-// ai package tells of hwnpud's version and settings, so this says nothing).
+// client is this process's client of bonsaiaid, asked once for a mode and a socket (daemon.Use; the
+// ai package tells of bonsaiaid's version and settings, so this says nothing).
 var client struct {
 	sync.Mutex
 	key string // the mode and the socket asked of ("": not asked)
 	c   *daemon.Client
 }
 
-// hwnpud is the client of hwnpud, nil when the models run in this process.
-func hwnpud(ctx context.Context) (*daemon.Client, error) {
+// bonsaiaid is the client of bonsaiaid, nil when the models run in this process.
+func bonsaiaid(ctx context.Context) (*daemon.Client, error) {
 	mode := daemon.Mode(daemon.DefaultMode())
 	if mode == "off" {
 		return nil, nil
@@ -157,10 +157,10 @@ func hwnpud(ctx context.Context) (*daemon.Client, error) {
 	return client.c, nil
 }
 
-// olderHwnpud is err, told as what to do when hwnpud is of a build before Host's methods.
-func olderHwnpud(dc *daemon.Client, err error) error {
+// olderBonsaiaid is err, told as what to do when bonsaiaid is of a build before Host's methods.
+func olderBonsaiaid(dc *daemon.Client, err error) error {
 	if !strings.Contains(err.Error(), "has no method") {
 		return err
 	}
-	return fmt.Errorf("%w: hwnpud (build %s) is older than this client (go install ./cmd/hwnpud && hwnpu service restart)", err, dc.Server.Build)
+	return fmt.Errorf("%w: bonsaiaid (build %s) is older than this client (go install ./cmd/bonsaiaid && bonsaiai service restart)", err, dc.Server.Build)
 }

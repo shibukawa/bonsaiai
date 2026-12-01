@@ -12,7 +12,7 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/shibukawa/hwnpu"
+	"github.com/shibukawa/bonsaiai"
 )
 
 func lockNPUForTest(t *testing.T) {
@@ -21,7 +21,7 @@ func lockNPUForTest(t *testing.T) {
 	if err != nil {
 		return
 	}
-	lockPath := filepath.Join(home, "Library", "Caches", "hwnpu", "neural-engine.lock")
+	lockPath := filepath.Join(home, "Library", "Caches", "bonsaiai", "neural-engine.lock")
 	lf, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o644)
 	if err != nil {
 		return
@@ -37,8 +37,8 @@ func TestHostPrefillNPU(t *testing.T) {
 	lockNPUForTest(t)
 	ctx := context.Background()
 	cacheDir := t.TempDir()
-	t.Setenv("HWNPU_CACHE", cacheDir)
-	dev, err := hwnpu.Open(ctx, hwnpu.WithBackend("coreai"), hwnpu.WithCacheDir(cacheDir))
+	t.Setenv("BONSAIAI_CACHE", cacheDir)
+	dev, err := bonsaiai.Open(ctx, bonsaiai.WithBackend("coreai"), bonsaiai.WithCacheDir(cacheDir))
 	if err != nil {
 		t.Skipf("Core AI unavailable: %v", err)
 	}
@@ -156,7 +156,7 @@ func TestHostMinRatio(t *testing.T) {
 	sh := Shape{Hidden: 128, Inter: 64, Experts: 8, TopK: 4}
 	rec := writeHost(t, sh, 1, Act{Kind: ActSiLU}, false)
 
-	t.Setenv("HWNPU_DEV", "moe.min-ratio=0.15")
+	t.Setenv("BONSAIAI_DEV", "moe.min-ratio=0.15")
 	h, err := OpenHost(rec, sh)
 	if err != nil {
 		t.Fatal(err)
@@ -173,7 +173,7 @@ func TestHostMinRatio(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	t.Setenv("HWNPU_DEV", "")
+	t.Setenv("BONSAIAI_DEV", "")
 	hRef, err := OpenHost(rec, sh)
 	if err != nil {
 		t.Fatal(err)

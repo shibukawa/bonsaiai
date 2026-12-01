@@ -1,12 +1,12 @@
 // Package bridge joins ai/sound, the client of the sound models, to ai/sound/engine, which runs
 // them in this process: the roles whose Prepare and Load the engine sets, and how a model of the
-// engine becomes the client's type (docs/design/hwnpud.md, "Clients without the engine").
+// engine becomes the client's type (docs/design/bonsaiaid.md, "Clients without the engine").
 package bridge
 
 import (
 	"io"
 
-	"github.com/shibukawa/hwnpu/internal/airole"
+	"github.com/shibukawa/bonsaiai/internal/airole"
 )
 
 // Roles are ai/sound's roles by name (music, sfx, pitch, notes), which the engine gives their

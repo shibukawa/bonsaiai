@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/shibukawa/hwnpu"
-	"github.com/shibukawa/hwnpu/internal/llm"
-	"github.com/shibukawa/hwnpu/internal/syncx"
+	"github.com/shibukawa/bonsaiai"
+	"github.com/shibukawa/bonsaiai/internal/llm"
+	"github.com/shibukawa/bonsaiai/internal/syncx"
 )
 
 type replayScratch struct {
@@ -68,9 +68,9 @@ func (c *Config) ReplayState(name string, before, rows []byte, rowShape []int, n
 			sc := getReplayScratch(dk*dv, n*w, dv)
 			defer replayScratchPool.Put(sc)
 			s, r, delta := sc.s, sc.r, sc.delta
-			hwnpu.DecodeF16(s, before[2*h*dk*dv:2*(h+1)*dk*dv])
+			bonsaiai.DecodeF16(s, before[2*h*dk*dv:2*(h+1)*dk*dv])
 			if n > 0 {
-				hwnpu.DecodeF16(r, rows[2*h*q*w:2*(h*q+n)*w])
+				bonsaiai.DecodeF16(r, rows[2*h*q*w:2*(h*q+n)*w])
 			}
 			for t := 0; t < n; t++ {
 				row := r[t*w : (t+1)*w]
@@ -98,7 +98,7 @@ func (c *Config) ReplayState(name string, before, rows []byte, rowShape []int, n
 					}
 				}
 			}
-			hwnpu.EncodeF16(after[2*h*dk*dv:2*(h+1)*dk*dv], s)
+			bonsaiai.EncodeF16(after[2*h*dk*dv:2*(h+1)*dk*dv], s)
 		}(h)
 	}
 	wg.Wait()

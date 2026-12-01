@@ -16,18 +16,18 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/shibukawa/hwnpu"
-	"github.com/shibukawa/hwnpu/internal/cache"
-	"github.com/shibukawa/hwnpu/internal/imagegen/ming"
-	"github.com/shibukawa/hwnpu/internal/imagegen/ming/mil"
-	"github.com/shibukawa/hwnpu/internal/llm"
-	"github.com/shibukawa/hwnpu/internal/llm/qwen35"
-	"github.com/shibukawa/hwnpu/internal/llm/runner"
+	"github.com/shibukawa/bonsaiai"
+	"github.com/shibukawa/bonsaiai/internal/cache"
+	"github.com/shibukawa/bonsaiai/internal/imagegen/ming"
+	"github.com/shibukawa/bonsaiai/internal/imagegen/ming/mil"
+	"github.com/shibukawa/bonsaiai/internal/llm"
+	"github.com/shibukawa/bonsaiai/internal/llm/qwen35"
+	"github.com/shibukawa/bonsaiai/internal/llm/runner"
 )
 
 // evicted times a load of path#r16 after the programs of others (another export's, held open
 // together) have pushed it out of the Neural Engine.
-func evicted(ctx context.Context, dev *hwnpu.Device, path string, others []string) {
+func evicted(ctx context.Context, dev *bonsaiai.Device, path string, others []string) {
 	var held []runner.Program
 	for _, o := range others {
 		p, err := runner.Open(ctx, dev, o)
@@ -99,7 +99,7 @@ func main() {
 		log.Printf("wrote %s in %.0f s (%.2f GB)", path, time.Since(t).Seconds(), float64(llm.PartBytes(path))/1e9)
 	}
 	ctx := context.Background()
-	dev, _, err := llm.OpenDevice(ctx, llm.BackendCoreAI, cache.Root(), hwnpu.WithPlacement(hwnpu.PlacementStrict))
+	dev, _, err := llm.OpenDevice(ctx, llm.BackendCoreAI, cache.Root(), bonsaiai.WithPlacement(bonsaiai.PlacementStrict))
 	if err != nil {
 		log.Fatal(err)
 	}

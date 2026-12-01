@@ -15,13 +15,13 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/shibukawa/bonsaiai/internal/speechwire"
 	"github.com/shibukawa/hwmediacodec/audiocodec"
 	"github.com/shibukawa/hwmediacodec/mediaformat"
 	"github.com/shibukawa/hwmediacodec/mediaformat/adts"
 	"github.com/shibukawa/hwmediacodec/mediaformat/mp4"
 	"github.com/shibukawa/hwmediacodec/mediaformat/ogg"
 	"github.com/shibukawa/hwmediacodec/mediaformat/webm"
-	"github.com/shibukawa/hwnpu/internal/speechwire"
 )
 
 // ErrNoCodec is the error of a format whose codec this machine does not have.

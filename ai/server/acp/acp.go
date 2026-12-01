@@ -1,6 +1,6 @@
 // Package acp serves the coding agent (ai/agent/coding) with the Agent Client Protocol
 // (agentclientprotocol.com), as an editor such as Zed runs an agent: the editor starts the
-// program and talks JSON-RPC on its standard input and output (hwnpu-chat acp uses it).
+// program and talks JSON-RPC on its standard input and output (bonsaiai-chat acp uses it).
 //
 // Each session/new is a coding.Session working in the session's cwd, all on one chat model.
 // A prompt is a task: the model's thinking and answer are streamed as agent_thought_chunk and
@@ -52,8 +52,8 @@ import (
 	"time"
 
 	sdk "github.com/coder/acp-go-sdk"
-	"github.com/shibukawa/hwnpu/ai/agent/coding"
-	"github.com/shibukawa/hwnpu/ai/agent/mcp"
+	"github.com/shibukawa/bonsaiai/ai/agent/coding"
+	"github.com/shibukawa/bonsaiai/ai/agent/mcp"
 )
 
 // Agent serves coding sessions with the protocol.
@@ -138,7 +138,7 @@ func (a *Agent) logf(format string, args ...any) {
 func (a *Agent) Initialize(ctx context.Context, p sdk.InitializeRequest) (sdk.InitializeResponse, error) {
 	info := &sdk.Implementation{Name: a.Name, Version: a.Version}
 	if info.Name == "" {
-		info.Name = "hwnpu"
+		info.Name = "bonsaiai"
 	}
 	a.mu.Lock()
 	a.fsRead, a.fsWrite = p.ClientCapabilities.Fs.ReadTextFile, p.ClientCapabilities.Fs.WriteTextFile

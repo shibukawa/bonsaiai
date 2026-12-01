@@ -11,17 +11,17 @@ import (
 	"sync"
 	"time"
 
-	"github.com/shibukawa/hwnpu"
-	"github.com/shibukawa/hwnpu/ai/flow"
-	"github.com/shibukawa/hwnpu/ai/speech"
-	"github.com/shibukawa/hwnpu/ai/speech/internal/bridge"
-	"github.com/shibukawa/hwnpu/internal/airole"
-	"github.com/shibukawa/hwnpu/internal/catalog"
-	"github.com/shibukawa/hwnpu/internal/llm"
-	"github.com/shibukawa/hwnpu/internal/llm/chain"
-	"github.com/shibukawa/hwnpu/internal/llm/iron"
-	isp "github.com/shibukawa/hwnpu/internal/speech"
-	"github.com/shibukawa/hwnpu/internal/supertonic"
+	"github.com/shibukawa/bonsaiai"
+	"github.com/shibukawa/bonsaiai/ai/flow"
+	"github.com/shibukawa/bonsaiai/ai/speech"
+	"github.com/shibukawa/bonsaiai/ai/speech/internal/bridge"
+	"github.com/shibukawa/bonsaiai/internal/airole"
+	"github.com/shibukawa/bonsaiai/internal/catalog"
+	"github.com/shibukawa/bonsaiai/internal/llm"
+	"github.com/shibukawa/bonsaiai/internal/llm/chain"
+	"github.com/shibukawa/bonsaiai/internal/llm/iron"
+	isp "github.com/shibukawa/bonsaiai/internal/speech"
+	"github.com/shibukawa/bonsaiai/internal/supertonic"
 )
 
 // prepareSpeak is the speech role's Prepare.
@@ -91,7 +91,7 @@ type speaker struct {
 	mu    sync.Mutex
 	s     *isp.Synth // LFM3-Audio's, or
 	st    *supertonic.Synth
-	dev   *hwnpu.Device // Supertonic's NPU (nil: the CPU)
+	dev   *bonsaiai.Device // Supertonic's NPU (nil: the CPU)
 	model string
 	// styles are Supertonic's voices read, by name
 	styles map[string]supertonic.Style
@@ -331,7 +331,7 @@ func prepareSupertonic(e airole.PrepareEnv) (f airole.Files, err error) {
 func loadSupertonic(ctx context.Context, f airole.Files, e airole.LoadEnv) (io.Closer, error) {
 	c := supertonic.Config{Dir: f.Path("supertonic"), Durations: f.Paths["durations"], Encoders: f.Paths["encoders"], Estimators: f.Paths["estimators"], Vocoders: f.Paths["vocoders"], AMD: f.Path("amd")}
 	if c.AMD != "" {
-		dev, err := hwnpu.Open(ctx, hwnpu.WithVendor(hwnpu.VendorAMD))
+		dev, err := bonsaiai.Open(ctx, bonsaiai.WithVendor(bonsaiai.VendorAMD))
 		if err != nil {
 			return nil, err
 		}

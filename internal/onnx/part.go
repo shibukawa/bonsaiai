@@ -12,8 +12,8 @@ import (
 	"runtime"
 	"slices"
 
-	"github.com/shibukawa/hwnpu/internal/mapped"
-	"github.com/shibukawa/hwnpu/internal/vecops"
+	"github.com/shibukawa/bonsaiai/internal/mapped"
+	"github.com/shibukawa/bonsaiai/internal/vecops"
 )
 
 // A part file (PartExt) holds what a model's run reads of its ONNX file beside the program
@@ -24,7 +24,7 @@ import (
 // (meta: JSON of the model's own). A machine that takes the program and its part file from the
 // sources needs neither the ONNX file nor its parsing.
 //
-//	"HWNPUONX"  u32 version  u32 n  n bytes of JSON: the graph (its nodes, inputs, outputs,
+//	"BONSAIOX"  u32 version  u32 n  n bytes of JSON: the graph (its nodes, inputs, outputs,
 //	            opset and initializers), the other tensors, meta; a tensor is its type, shape
 //	            and where its bytes are
 //	the tensors' bytes, each from a multiple of 8: little endian, as TensorProto.raw_data
@@ -36,7 +36,7 @@ const PartExt = ".onnxpart"
 // PartVersion is the version of the part file's layout.
 const PartVersion = 1
 
-const partMagic = "HWNPUONX"
+const partMagic = "BONSAIOX"
 
 // Part is what a part file holds.
 type Part struct {

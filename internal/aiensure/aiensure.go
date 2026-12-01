@@ -1,6 +1,6 @@
 // Package aiensure makes an app's models ready before a command runs them, as ai/cli's Ensure
 // does, without ai/cli's status of the NPU (internal/npustatus), which reads the NPU in this
-// process: hwnpu-chat goes through hwnpud alone (docs/design/hwnpud.md, "Clients without the
+// process: bonsaiai-chat goes through bonsaiaid alone (docs/design/bonsaiaid.md, "Clients without the
 // engine") and imports this. ai/cli's Ensure and its licenses are these.
 package aiensure
 
@@ -15,9 +15,9 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/shibukawa/hwnpu/ai"
-	"github.com/shibukawa/hwnpu/internal/cache"
-	"github.com/shibukawa/hwnpu/internal/console"
+	"github.com/shibukawa/bonsaiai/ai"
+	"github.com/shibukawa/bonsaiai/internal/cache"
+	"github.com/shibukawa/bonsaiai/internal/console"
 )
 
 // Options are ai/cli's PrepareOptions that Ensure reads.
@@ -145,7 +145,7 @@ func ensureOwn(ctx context.Context, app *ai.App, p *ai.Plan, o Options) error {
 }
 
 // NotPreparedError is a command's model that is not ready on a machine that is no builder: it is
-// prepared first (hwnpu models prepare, or the command's own models prepare), and runs without
+// prepared first (bonsaiai models prepare, or the command's own models prepare), and runs without
 // the network after.
 type NotPreparedError struct {
 	App    string   // the command
@@ -162,13 +162,13 @@ type NotPreparedError struct {
 func (e *NotPreparedError) Error() string {
 	names := strings.Join(e.Models, " ")
 	if e.Err == nil {
-		return fmt.Sprintf("%s: %s %s not prepared on this machine: prepare %s first (hwnpu models prepare %s), then it runs without the network",
+		return fmt.Sprintf("%s: %s %s not prepared on this machine: prepare %s first (bonsaiai models prepare %s), then it runs without the network",
 			e.App, names, plural(len(e.Models), "is", "are"), plural(len(e.Models), "it", "them"), strings.Join(e.Prepare, " "))
 	}
 	msg := fmt.Sprintf("%s: %s (%s) %s not prepared on this machine, and what is here does not make %s ready: %v",
 		e.App, names, plural(len(e.Models), "a model the flags make", "models the flags make"), plural(len(e.Models), "is", "are"), plural(len(e.Models), "it", "them"), e.Err)
 	if len(e.Prepare) > 0 {
-		msg += fmt.Sprintf(" (hwnpu models prepare %s prepares what %s made of)", strings.Join(e.Prepare, " "), plural(len(e.Models), "it is", "they are"))
+		msg += fmt.Sprintf(" (bonsaiai models prepare %s prepares what %s made of)", strings.Join(e.Prepare, " "), plural(len(e.Models), "it is", "they are"))
 	}
 	return msg
 }
@@ -290,7 +290,7 @@ func Room(p *ai.Plan) (Disk, error) {
 	if keep <= 0 || d.Left() >= keep {
 		return d, nil
 	}
-	return d, fmt.Errorf("%w: %s free on the disk of %s, and making %s ready takes about %s, which would leave %s: less than %s (%s). Free %s first (hwnpu cache prune, or hwnpu cache ls for what is there), or move the cache (%s)",
+	return d, fmt.Errorf("%w: %s free on the disk of %s, and making %s ready takes about %s, which would leave %s: less than %s (%s). Free %s first (bonsaiai cache prune, or bonsaiai cache ls for what is there), or move the cache (%s)",
 		cache.ErrNoRoom, cache.FormatSize(free), root, strings.Join(n.Models, " "), cache.FormatSize(d.Need), cache.FormatSize(d.Left()), cache.FormatSize(keep), why,
 		cache.FormatSize(keep-d.Left()), cache.RootEnv)
 }

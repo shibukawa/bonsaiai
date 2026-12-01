@@ -36,7 +36,7 @@ func TestBuildLeavesDeviceProgramsToDevice(t *testing.T) {
 		t.Errorf("log:\n%s", log.String())
 	}
 
-	// a prebuilt program of the same source beside it (from an earlier hwnpu) is not taken
+	// a prebuilt program of the same source beside it (from an earlier bonsaiai) is not taken
 	dev := filepath.Join(export, "dit_1_device.aimodel")
 	pb := PrebuiltPath(dev, "h13g")
 	os.MkdirAll(pb, 0o755)

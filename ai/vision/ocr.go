@@ -6,11 +6,11 @@ import (
 	"io"
 	"time"
 
-	"github.com/shibukawa/hwnpu/ai"
-	"github.com/shibukawa/hwnpu/ai/vision/internal/bridge"
-	"github.com/shibukawa/hwnpu/internal/airole"
-	"github.com/shibukawa/hwnpu/internal/airpc"
-	"github.com/shibukawa/hwnpu/internal/catalog"
+	"github.com/shibukawa/bonsaiai/ai"
+	"github.com/shibukawa/bonsaiai/ai/vision/internal/bridge"
+	"github.com/shibukawa/bonsaiai/internal/airole"
+	"github.com/shibukawa/bonsaiai/internal/airpc"
+	"github.com/shibukawa/bonsaiai/internal/catalog"
 )
 
 // OCR is the use of a model that reads the text in pictures (PP-OCR: a text detector and a
@@ -29,7 +29,7 @@ var ocrRole = &airole.Role{
 	Name:   "ocr",
 	Kinds:  []catalog.Kind{catalog.KindOCR},
 	// 1: every size's programs made at Prepare (a run of a prepared model reaches no source)
-	// 2: the CPU's packages of every size too (hwnpu's own executor, the CPU interpreter)
+	// 2: the CPU's packages of every size too (bonsaiai's own executor, the CPU interpreter)
 	Revision: 2,
 }
 

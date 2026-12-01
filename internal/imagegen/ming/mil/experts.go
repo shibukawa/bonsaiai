@@ -3,7 +3,7 @@ package mil
 import (
 	"fmt"
 
-	"github.com/shibukawa/hwnpu/internal/mlpackage"
+	"github.com/shibukawa/bonsaiai/internal/mlpackage"
 )
 
 // ExpertsPart is a probe of a MoE layer's routed experts on the Neural Engine (docs/design/moe.md):

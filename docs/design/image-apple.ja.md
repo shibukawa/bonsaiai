@@ -12,11 +12,11 @@
 | FLUX.2 klein 4B | あり (文からの生成。編集は編集のプログラムで、下) | なし | `internal/imagegen/flux2klein` |
 | FLUX.3 klein | あり (文からの生成) | なし | `internal/imagegen/flux3klein` |
 
-- Mac の `hwnpu-image` は Core AI だけで動く (macOS 27)。`--backend coreml` や `HWNPU_BACKEND=coreml` も Core AI を開く (`cmd/hwnpu-image/backend.go` の `imageDevice`)。Core AI のない Mac には `hwnpu-image` のデバイスがない。
-- Core ML の書き出しは `hwnpu-image convert --backend coreml` で今も書ける。`--cpu` が回すのはこれ: CPU のインタプリタ (`milcpu`) の float32 で、PyTorch のない機械の参照になる。`HWNPU_DEV=cpu.f16` は CPU で演算ごとに fp16 に丸める。
+- Mac の `bonsaiai-image` は Core AI だけで動く (macOS 27)。`--backend coreml` や `BONSAIAI_BACKEND=coreml` も Core AI を開く (`cmd/bonsaiai-image/backend.go` の `imageDevice`)。Core AI のない Mac には `bonsaiai-image` のデバイスがない。
+- Core ML の書き出しは `bonsaiai-image convert --backend coreml` で今も書ける。`--cpu` が回すのはこれ: CPU のインタプリタ (`milcpu`) の float32 で、PyTorch のない機械の参照になる。`BONSAIAI_DEV=cpu.f16` は CPU で演算ごとに fp16 に丸める。
 - モデルごとに MIL の記述が 1 つある (`internal/imagegen/<model>/mil`)。それを Core AI の `.aimodel`、Core ML のパッケージ、OpenVINO IR (`ovlower`、Anima だけ) に書く。パイプライン (トークナイザー、サンプラ、CFG、まとめ描き) は AMD と共通で、違うのはエンジン (`programs.go` の `progEngine`) だけ。
 - 初回: `Prepare` が足りないチェックポイントのファイルを落とし (`chat.Fetch`、sha256 は [../../models.yaml](../../models.yaml) に固定)、Go だけで変換し、最後に `NAME.done` を書く。書き出しの名前にはプログラムを変えるもの (`ExportVersion` を含む) が入る。形が変われば名前が変わり、変換し直す。古い書き出しは手で消すまで残る。
-- どのモデルも Apple の書き出しを開く前に Neural Engine のロックを取る (`llm.LockNPU`、「waiting for the Neural Engine: process N … is using it」)。取らないと、Neural Engine を使う別の hwnpu のプロセスがいるときに VAE の段が `Inference failed — request aborted (underlying=0x15)` で落ちた。[apple-coreml.md](apple-coreml.md) を参照。
+- どのモデルも Apple の書き出しを開く前に Neural Engine のロックを取る (`llm.LockNPU`、「waiting for the Neural Engine: process N … is using it」)。取らないと、Neural Engine を使う別の BonsaiAI のプロセスがいるときに VAE の段が `Inference failed — request aborted (underlying=0x15)` で落ちた。[apple-coreml.md](apple-coreml.md) を参照。
 
 ## 書き出し: 1 つのモデルに 1 つで全部の大きさ
 
@@ -41,7 +41,7 @@ Anima-Turbo → Anima-Aesthetic → FLUX.2 klein → FLUX.3 klein の順に移�
 
 ## prebuilt にしないもの
 
-`coreai.LeftToDevice` は、名前が `text` で始まるプログラム (と `_device` で終わるもの) を、どのチップでも端末でコンパイルさせる: `hwnpu-dev models package MODEL/coreai-ARCH` は外し (「left to the device」)、`coreai.Prebuilt` は取得元にすでにあるそれらの prebuilt を使わない。VAE はモデルとチップごとにレシピで決める (`model-recipes.yaml` の apple の `prebuild`、`do: device`):
+`coreai.LeftToDevice` は、名前が `text` で始まるプログラム (と `_device` で終わるもの) を、どのチップでも端末でコンパイルさせる: `bonsaiai-dev models package MODEL/coreai-ARCH` は外し (「left to the device」)、`coreai.Prebuilt` は取得元にすでにあるそれらの prebuilt を使わない。VAE はモデルとチップごとにレシピで決める (`model-recipes.yaml` の apple の `prebuild`、`do: device`):
 
 | 部品 | チップ | 理由 |
 |---|---|---|
@@ -50,7 +50,7 @@ Anima-Turbo → Anima-Aesthetic → FLUX.2 klein → FLUX.3 klein の順に移�
 | 文の符号器 (`text_*`) | M1 (`h13*`)、M2 (`h14*`) | 2026-11-26 から、メモリのため M3 以降は prebuilt。FLUX.2 klein の Qwen3 の 9 本を端末でコンパイルすると、コンパイラが 1.5 GB 増え、prebuilt の仕上げのサービスは 0.5 GB。キャッシュはどちらも 7.9 GB。初回の読み込みは prebuilt で 46〜190 秒、端末のコンパイルで 46〜52 秒 (回ごとにばらつく)。その機械で一度もコンパイルしていないプログラムで、prebuilt と端末のコンパイルの出力はバイトまで同じ。M1 と M2 は動かすまで端末 (外した Chroma1 の T5 は h13g の prebuilt で `Request cancelled` で落ちた) |
 
 - FLUX.2 と FLUX.3 klein の VAE は M3 以降で prebuilt にする。M3 では、初回に端末のコンパイラが復号器の 10 段に 2799 秒かかった (`vae_s6`〜`s8` が各約 600 秒。全部の大きさをまとめて)。prebuilt の仕上げは 0.9 秒で、1024² と 512² のどの段の出力もバイトまで同じだった (2026-11-25)。M3 で描画全体を比べると (2026-11-26)、FLUX.2 klein の 1024² の初回の復号は 10 分 32 秒 → 4.5 秒、512² の編集の符号器は 430 秒 → 20 秒。FLUX.3 klein の 1024² の初回は 19 分 27 秒 → 2 分 43 秒 (VAE は 640 秒 → 1 秒)。絵はどれも、VAE を端末でコンパイルしたときとバイトまで同じだった。FLUX.2 klein の 8 つの大きさのどれでも、本物の絵を VAE に通すと prebuilt と端末のコンパイルでバイトまで同じで、帯はなかった (2026-11-26)。FLUX.3 klein の VAE も FLUX.2 klein と同じく M1 では端末に任せる (M1 では試していない)。
-- M1 で prebuilt の VAE ですでに描いた機械では、仕上げた項目が Core AI のキャッシュに残り (`hasEntry` が prebuilt より先)、縞のままになる。`~/Library/Caches/coreai-cache/<OS のビルド>/hwnpu-image/` を消す (VAE の項目だけでもよい)。
+- M1 で prebuilt の VAE ですでに描いた機械では、仕上げた項目が Core AI のキャッシュに残り (`hasEntry` が prebuilt より先)、縞のままになる。`~/Library/Caches/coreai-cache/<OS のビルド>/bonsaiai-image/` を消す (VAE の項目だけでもよい)。
 - 未解決: `coreai-build` の何が h13g の VAE を誤らせるか (112 行の周期は段の中の行の区切りかもしれない)、何が T5 を cancel させるか。直ったらレシピの決まりを外す。Apple に報告する (FB)。
 
 ## モデルに共通の形
@@ -165,7 +165,7 @@ Chroma1 (Flash、HD) は 2026-11-24 に外した。プログラム、形式、�
 
 - 編集には、文からの生成にないプログラムが要る: 絵の行と参照の行を通す DiT の組 (`mil.Dit.Refs`。1024² で等倍の参照 1 枚なら 8704 行、文からは 4608 行) と、VAE の符号器。これを全部の大きさの**1 つの書き出しに入れる**: models.yaml の `npu.apple.edits` がアスペクト比ごとに編集を挙げ (`ConvertOptions.Edits`、`AppleOptions`)、DiT の各プログラムは大きさごとと編集のステップごとに関数を持つ (`EditFunction`、`s1024x1024_ref1h2`)。重みは 1 回。8 つの大きさ + 編集 5 つ = 13 関数 (2026-11-22)。ただしキーが 8192 以上の編集 (DiT の行。1024² で 1024 の参照があると 8704) はそこに入れない: `coreai-build` はそれだけのキーのアテンションをどのチップでも GPU に回し (Metal Toolchain 27.2、`NEFUSED_EW: KernelPreScales`。キーを別のテンソルに分けても、部分ごとに softmax を閉じて後で重みを掛けても同じ。8064 なら通る)、そういう関数が 1 つあるとプログラム全体の prebuilt がなくなる。そのステップは別のプログラム (関数 1 つずつ、`dit_double_0_device.aimodel`、`flux2klein.PrebuiltKeys`、`DeviceSuffix`) にし、`coreai.LeftToDevice` が端末のコンパイラ (こちらは通す) に任せる。最初のその編集でコンパイルする。組の重みをもう 1 度持つ (約 4 GB 増える)。主のプログラムは 10 関数 (8 つの大きさと 512² の編集 2 つ) で prebuilt があり、1024 の参照の 3 つの編集は端末でコンパイルする。書き出しの版は v2。編集は、1024² の絵に 1024 の参照 1 枚、1024 + 512、1024 + 512 × 2。512² の絵に 512 の参照 1 枚か 2 枚。符号器の段は別のプログラムで、1024² と 512² の関数を持つ (512 の参照はどちらの絵でも同じ関数)。マニフェストでは `edits` (`EditSize`)。名前に `-5edits-ハッシュ` が付く (`flux.2-klein-4b-8sizes-4d02f40a-5edits-fa7f0afe-lut8-lut8-v1.coreai`)。
 - v5 (2026-11-24) から、8192 キー以上の attention はキーの部分ごとの softmax を log-sum-exp で合わせる (`milpart.PieceKeys`)。この形は coreai-build が Neural Engine 向けにコンパイルできるので、1024² を 1024 の参照 1 枚で編集するステップ (8704 キー) も同じプログラムの関数になり、`-device` の書き出しはなくなった。8 サイズ + 5 編集 = 13 関数で、M2 と M3 では全部プリビルト (v6: 単ブロックは 1 プログラムに 2 個)。
-- **M1 は自分用の書き出しを持つ** (2026-11-25、models.yaml の `npu.apple.generation_edits`)。1024² の絵の参照が 1 枚のとき、参照を 512 で読む (`1@half`、5632 キー)。これで 13 関数のどれも 8192 キー未満になる。coreai-build が h13g 向けに作った 8704 キーの関数は、M1 で正しく動かない ([known-issues 13 節](../known-issues.md))。単ブロックのプログラムは仕上がるが雑音を計算し、二重ブロックのプログラムは仕上げのサービスが落ちる。Core AI はそのプログラムを丸ごと端末でコンパイルし直す (13 本のうち 1 本で 54 分)。同じ関数を M1 の上でコンパイルすれば正しく、coreai-build の 4608 キーと 6656 キーの関数も正しい。この編集だけを別のプログラム (v2 から v4 の `-device` の書き出し) に分ければ機能は残せるが、ダウンロードが 3.9 GB 増え、初めて使うときに 2 時間ほどコンパイルがかかる。M1 はメモリもストレージも一番少ない機械なので、分けずに参照を小さく読むことにした。`--image FILE` は、書き出しの表から参照の大きさを自分で選ぶ (`ai/imagegen`。ログに `reference 1 at 512x512` と出る)。出来上がる絵は 1024² のまま。ほかのチップの書き出しと AMD は変わらない。`hwnpu-dev models package` は、チップごとの書き出しを、それを使うチップの種類だけにプリビルドする (`chat.TakesExportsOf`)。
+- **M1 は自分用の書き出しを持つ** (2026-11-25、models.yaml の `npu.apple.generation_edits`)。1024² の絵の参照が 1 枚のとき、参照を 512 で読む (`1@half`、5632 キー)。これで 13 関数のどれも 8192 キー未満になる。coreai-build が h13g 向けに作った 8704 キーの関数は、M1 で正しく動かない ([known-issues 13 節](../known-issues.md))。単ブロックのプログラムは仕上がるが雑音を計算し、二重ブロックのプログラムは仕上げのサービスが落ちる。Core AI はそのプログラムを丸ごと端末でコンパイルし直す (13 本のうち 1 本で 54 分)。同じ関数を M1 の上でコンパイルすれば正しく、coreai-build の 4608 キーと 6656 キーの関数も正しい。この編集だけを別のプログラム (v2 から v4 の `-device` の書き出し) に分ければ機能は残せるが、ダウンロードが 3.9 GB 増え、初めて使うときに 2 時間ほどコンパイルがかかる。M1 はメモリもストレージも一番少ない機械なので、分けずに参照を小さく読むことにした。`--image FILE` は、書き出しの表から参照の大きさを自分で選ぶ (`ai/imagegen`。ログに `reference 1 at 512x512` と出る)。出来上がる絵は 1024² のまま。ほかのチップの書き出しと AMD は変わらない。`bonsaiai-dev models package` は、チップごとの書き出しを、それを使うチップの種類だけにプリビルドする (`chat.TakesExportsOf`)。
 - **v9 (2026-11-30) から RoPE の表は入力** (`cos`、`sin`。ホストがステップごとに作る: `progEngine.rope`)。組ごとに、同じプログラムになる大きさと編集 (`mil.DitKey`: 画像の行と文の行、最後の単ブロックの組は絵のパッチ数も) は 1 つの関数にし、最初のものの名前で呼ぶ。768 × 1152 と 1152 × 768 (ほかの 2 組も) が 1 つを使い、512² の 512 の参照 2 枚は最後の組を除いて 768 × 1024 のものを使う。1 本 13 関数が 9 (最後の組は 10) になり (M1 用の書き出しも同じ)、端末での DiT のコンパイルは除いた関数の分 (行で約 4 分の 1) 短くなる。M1 で同じ (単ブロック 2 つ、表を定数と入力で): 1 回 512² 154.4 ms、1024² 772 ms、コンパイルの時間も同じ、CPU との余弦 0.999999。`TestDitKeyShared` が 64 × 32 のプログラムを 32 × 64 で動かす。
 - それまでは編集を別の書き出しにしていた (`ConvertEdit`、`PrepareEdit`、`Pipeline.UseEdit`、`flux.2-klein-4b-edit-…`)。最初の編集で変換し、文からの生成ではどれもコンパイルしないため (Core AI は `.aimodel` の関数を全部まとめてコンパイルする)。取得元の prebuilt があれば初回もコンパイルしないので、2 つ目の書き出しは DiT の重みをもう 1 度 (4 GB 多く) と 2 つ目の prebuilt を持つだけになり、なくした。ほかの大きさの編集は断る (`References` が書き出しの動かせるものを挙げる)。
 - 参照のあるステップの DiT: 画像の流れは絵の行、続いて参照の行 (変調は同じ行)。参照の RoPE の最初の軸は 10、20、…。`HeadAttention` の分け目は画像の流れの終わり。`proj_out` は絵の行だけ。`TestDitReferences` が diffusers のブロックを float64 で書いたものと比べる (相対 RMS 3e-4、参照なしと同じ)。
@@ -179,7 +179,7 @@ Chroma1 (Flash、HD) は 2026-11-24 に外した。プログラム、形式、�
 - RoPE: 4 軸 × 32、θ 10000、画像の行と列は 0.5 倍 (`image_rope_scale`)、文は (0, 0, 0, i)。`RopePerm`。
 - 書き出し: 512² と 1024² × 文の 80 行と 160 行を 1 つに (文、`ctx`、文の mode ブロックは行数ごと、画像の mode ブロックと VAE は大きさごと、single ブロックは組ごと)。Qwen3-VL と DiT は lut8、`ctx` と VAE は fp16。変換 2 分 37 秒 (表の作成 1 分 23 秒)、9.4 GB。初回のコンパイルは約 50 分 (single ブロックの組 1 つ 6.5 分。512² の初回に 1024² もコンパイルする)。
 - **v3 (2026-11-30) から models.yaml の `npu.apple.sizes` の 8 つ**を 1 つの書き出しに入れる (`flux-3-image-klein-8sizes-4d02f40a-t80+160-lut8-lut8x2-v3.coreai`)。大きさは Apple の FLUX.2 klein と同じ (VAE が同じ。832 × 1248 と 1344 × 768 は FLUX.2 klein と Chroma1 で Neural Engine のコンパイルに落ちた)。FLUX.2 klein の v9 と同じく、画像の mode ブロックと single ブロックの RoPE の表は入力 (`cos`、`sin`。ホストが絵ごとに作る: `Pipeline.Generate`) で、パッチの数が同じ大きさは 1 つの関数にし、最初のものの名前で呼ぶ (`mil.ImageKey`、`mil.JointKey`)。768 × 1152 と 1152 × 768 (ほかの 2 組も) が 1 つを使う。画像の mode ブロックは 8 でなく 5 関数、single ブロックの組は 16 でなく 10 関数 (文の長さ 2 つ分)、VAE の段は 8 関数。文の mode ブロックの表は定数のまま (文の行数だけで決まる)。`TestDitKeyShared` が 48 × 32 のプログラムを 32 × 48 で動かす (相対 RMS 3.3e-4。48 × 32 の表のままなら 0.043)。チェックポイントからの変換と Neural Engine での実行はまだ: 書き出しの大きさ、初回のコンパイルの時間、いちばん下の機械での大きさごとの絵はこれから測る。
-- DiT の lut8 の表は活性に合わせる: 入力の列ごとの E[x²] を重みにした Lloyd を、一様 (最小と最大) の段から始める (`palette.QuantizeWeightedMinMax`。書き出しの名前に `lut8x2`)。統計は書き出しのフォルダの `flux3-klein.x2.safetensors`、なければ取得元の `original/hwnpu/flux-3-image-klein-calibration/` (Hugging Face にはない。SHA-256 はコードに固定、`StatsSHA256`)。どちらにもなければ一様で警告する。作るのは `ref_flux3klein.py --stats` (int8 の DiT、評価とは別の 4 プロンプト)。
+- DiT の lut8 の表は活性に合わせる: 入力の列ごとの E[x²] を重みにした Lloyd を、一様 (最小と最大) の段から始める (`palette.QuantizeWeightedMinMax`。書き出しの名前に `lut8x2`)。統計は書き出しのフォルダの `flux3-klein.x2.safetensors`、なければ取得元の `original/bonsaiai/flux-3-image-klein-calibration/` (Hugging Face にはない。SHA-256 はコードに固定、`StatsSHA256`)。どちらにもなければ一様で警告する。作るのは `ref_flux3klein.py --stats` (int8 の DiT、評価とは別の 4 プロンプト)。
 
 | DiT の形式 (MPS の bf16 の参照、512²、最後の潜在のコサイン) | ポートレート | 8 プロンプトの平均 / 中央値 |
 |---|---|---|
@@ -196,7 +196,7 @@ Chroma1 (Flash、HD) は 2026-11-24 に外した。プログラム、形式、�
 
 ## Ming-Image-0.2-Design (作業中)
 
-`internal/imagegen/ming`。`hwnpu-image generate -m Ming-Image-0.2-Design` (models.yaml、model-recipes.yaml。`ming.Prepare` が取得し、Ling を派生し、`npu.apple` の 8 つの大きさを 1 つの書き出しに変換する)。確認用に `tools/coreai/mingimage`、`tools/coreai/minghidden`。Apple だけ。部品:
+`internal/imagegen/ming`。`bonsaiai-image generate -m Ming-Image-0.2-Design` (models.yaml、model-recipes.yaml。`ming.Prepare` が取得し、Ling を派生し、`npu.apple` の 8 つの大きさを 1 つの書き出しに変換する)。確認用に `tools/coreai/mingimage`、`tools/coreai/minghidden`。Apple だけ。部品:
 
 | 部品 | 場所 | 形 |
 |---|---|---|
@@ -215,9 +215,9 @@ Chroma1 (Flash、HD) は 2026-11-24 に外した。プログラム、形式、�
 - **8 つの大きさのプログラムの 512²**: 1 段 4.6 s、512² だけのプログラムなら約 3.6 s (1024² は 15.6 s)。呼び出しそのものは同じ (`aicheck run`、`dit_05#s512x512_c512`: どちらも 2 回目からは 540 ms)。違うのは読み込みごとの固定の費用で、DiT の 6 組 (5 GB) を持てない M1 は段ごとに払う: 読み込み 0.18〜0.27 s と 0.05 s、その後の最初の呼び出し 745 ms と 595 ms、1 段あたり約 1 s。512² を別のプログラムにする (DiT の重みをもう一度、+5 GB) ほどではない。(前に書いた 1.9 倍は、パイプラインが段ごとの組を閉じず、Neural Engine が持てる量を超えて積み上がっていたため: 512² で 6.9 → 4.6 s、1024² で 18.6 → 15.6 s、潜在は同じ。)
 - M1 の初回 (デバイスでのコンパイル、プリビルトなし): 5 時間 25 分 (DiT の 6 組がそれぞれ 50〜66 分、全部の大きさを一度に。VAE の 10 段は数分)。
 - Neural Engine での lut4 の専門家 (`TextOptions.Experts`、選んだときだけ): M1 では CPU の MXFP4 より遅い (6.7 s と 3.5 s)、絵は同じ ([moe.md](moe.md))。
-- **編集** (`hwnpu-image generate -i FILE`、`Model.Edit`、`Pipeline.GenerateEdit`。models.yaml の `npu.apple.edits` の大きさ、1024² と 512²。絵と同じ大きさの参照 1 枚。同じ書き出しに入る、書き出し v2): 絵の中央の正方形を視覚塔 (Qwen2.5-VL のもの。672² → 48 × 48 パッチ、窓の注意、7/15/23/31 ブロックは全体、merger、`linear_proj`、正規化: `mil.VisionPart`、6 プログラム) に通し、その 576 行を Ling の文の `<image>` と `</image>` の間に置く (`EditPrompt`、3 次元の位置、画像のルータ)。同じ正方形を VAE の符号器 (`mil.VaeEnc`、5 段、平均 × 8.0064) に通して参照の潜在にし、その行を DiT で絵の行の後にフレーム 2 として並べる (`mil.Dit.Refs`、各組の関数 `…_r1`、キャプションの枠は 1024 = `EditCapRows`)。前処理は Ming と同じ (`VisionPixels`: bicubic の縮小 2 回と CLIP の正規化、Python と 0.14 %。`RefPixels`: bilinear の RGBA、一致)。
+- **編集** (`bonsaiai-image generate -i FILE`、`Model.Edit`、`Pipeline.GenerateEdit`。models.yaml の `npu.apple.edits` の大きさ、1024² と 512²。絵と同じ大きさの参照 1 枚。同じ書き出しに入る、書き出し v2): 絵の中央の正方形を視覚塔 (Qwen2.5-VL のもの。672² → 48 × 48 パッチ、窓の注意、7/15/23/31 ブロックは全体、merger、`linear_proj`、正規化: `mil.VisionPart`、6 プログラム) に通し、その 576 行を Ling の文の `<image>` と `</image>` の間に置く (`EditPrompt`、3 次元の位置、画像のルータ)。同じ正方形を VAE の符号器 (`mil.VaeEnc`、5 段、平均 × 8.0064) に通して参照の潜在にし、その行を DiT で絵の行の後にフレーム 2 として並べる (`mil.Dit.Refs`、各組の関数 `…_r1`、キャプションの枠は 1024 = `EditCapRows`)。前処理は Ming と同じ (`VisionPixels`: bicubic の縮小 2 回と CLIP の正規化、Python と 0.14 %。`RefPixels`: bilinear の RGBA、一致)。
   - fp16: ViT の残差はいくつかの巨大な活性の行のまわりで 92 k に達するので、`VitScale` 16 を down と proj の線形の重みとバイアスに畳み込む。塔はそこでカオス的: 同じグラフを CPU の float32 で回しても、画素の 0.14 % が出力の 29 % になり、Ming 自身の bf16 も float32 から 24 %。NE の fp16 は 20〜29 %。絵には響かない: 512² で NE の編集 (参照のノイズ) は Ming の float32 と同じ絵、24.7 dB、潜在の cos 0.883 (directvlm 30 %、scale_embeds 0.8 %、参照の潜在 0.34 %)。
-  - M1、hwnpu-image で書き出し v2 から、キャッシュあり (memwatch、2026-11-30。最大 = 同じ時点の footprint + Neural Engine。DiT の最初のステップで):
+  - M1、bonsaiai-image で書き出し v2 から、キャッシュあり (memwatch、2026-11-30。最大 = 同じ時点の footprint + Neural Engine。DiT の最初のステップで):
 
     | | 画像と文 | 1 ステップ | VAE | 1 枚 | 最大 |
     |---|---|---|---|---|---|
@@ -254,7 +254,7 @@ Chroma1 (Flash、HD) は 2026-11-24 に外した。プログラム、形式、�
   プリビルトの失敗は 1 つもなく、DiT は端末で 1 本もコンパイルしなかった。1024² の 1 ステップは 12.4 秒で、端末でコンパイルした v5 (単ブロック 5 個の組) の 9.1 秒より遅い。1 ステップに呼ぶプログラムが 7 本から 13 本に増えたため (単ブロック 2 個の組は 4608 行で 1.0 秒、二重ブロックの組は 1.0〜1.3 秒)。M1 用の書き出しで単ブロックの組を大きくすれば、いくらか戻せる (3 個の組は h13g 向けにオフラインでコンパイルできるが、512 の参照 3 枚の編集だけは通らない)。
 - FLUX.3 klein を M1 で、取得元の書き出しと h13g のプリビルトから (2026-11-25): 512² は 1 分 14 秒 (1 ステップ 4.0〜4.4 秒)、1024² は 4 分 45 秒 (1 ステップ 16.8〜17.2 秒、VAE 9.3 秒)。初回は 49 分 33 秒 (書き出しの取得 7 分 25 秒を含む。オフラインのコンパイル 3 本と同時に走らせた)。プリビルトの失敗はなかった。
 - 初回 (変換と NE のコンパイル): FLUX.2 klein 40 分 (両方の大きさ)、FLUX.3 klein 約 50 分、Anima-Turbo の 1024² 約 21 分。初回のメモリの最大は大きい (FLUX.2 klein の 1024²: 7.00 GB)。
-- 測る実行ファイルは `hwnpu-image` という名前にする: Core AI のキャッシュは実行ファイルの名前ごとで、別の名前では全部をコンパイルし直す ([apple-coreai.md](apple-coreai.md))。本番のキャッシュから部品 1 本の時間を測るには、`tools/coreai/aicheck` を `hwnpu-image` という名前でビルドし、`run -calls N 書き出し/部品.aimodel#関数`。
+- 測る実行ファイルは `bonsaiai-image` という名前にする: Core AI のキャッシュは実行ファイルの名前ごとで、別の名前では全部をコンパイルし直す ([apple-coreai.md](apple-coreai.md))。本番のキャッシュから部品 1 本の時間を測るには、`tools/coreai/aicheck` を `bonsaiai-image` という名前でビルドし、`run -calls N 書き出し/部品.aimodel#関数`。
 - メモリは `ri_phys_footprint + ri_neural_footprint` (`proc_pid_rusage`) の最大。`mem.NPUWired` は機械全体の値で、ほかのプロセスの分も入る。[memory-and-power.md](memory-and-power.md) を参照。
 - M3 では低電力モードで画像生成が半分の速さになった。M1 では差がなかった。
 
@@ -271,7 +271,7 @@ Sana と Qwen-Image はもう出していない ([image-models.md](image-models.
 
 - Core AI の NE のコンパイラは幅の広い畳み込みを通さないことがある: Qwen-Image の 1152 → 1152 チャンネルの VAE の段は 64 × 64 以上で (M1、`Allocation failure for L2-dep pair`) GPU に回った。同じパッケージは Core ML なら載った。畳み込みをチャンネルや行で分けても直らなかった。段の入力を重なりのある窓 (48 × 48 以下) に分けて貼り合わせると、窓の内側の端から段が届く距離より離れた画素だけを使えば厳密に一致する (重なりは 2 枚で 7、3 枚以上で 14)。FLUX の VAE (最大 512 チャンネル) には要らない。
 - まとめた `.aimodel` の関数が 1 つ失敗すると、ファイル全体が GPU に回る: バックエンドが組をほどき (`ungroup`、`record.Alone`)、単体で下ろし直す ([apple-coreai.md](apple-coreai.md))。
-- `coreai-build` の手当て (Sana): プログラムの末尾の `x × 1` で、定数に重みの名前がついた出力の融合を切る (`redefinition of symbol named 'hwnpu_N'`)。チャンネル方向の最大はチャンネルを最後の軸に移してから取る。VAE の段は 1 段に 1 ブロック。群の 1 × 1 の畳み込みはブロック対角の密な 1 × 1 に。チャンネルの繰り返し (`tile`) は 0 と 1 の重みの 1 × 1 の畳み込みに (`mil.repeatChannels`)。
+- `coreai-build` の手当て (Sana): プログラムの末尾の `x × 1` で、定数に重みの名前がついた出力の融合を切る (`redefinition of symbol named 'bonsaiai_N'`)。チャンネル方向の最大はチャンネルを最後の軸に移してから取る。VAE の段は 1 段に 1 ブロック。群の 1 × 1 の畳み込みはブロック対角の密な 1 × 1 に。チャンネルの繰り返し (`tile`) は 0 と 1 の重みの 1 × 1 の畳み込みに (`mil.repeatChannels`)。
 - 128 行の文の関数は、NE を 1〜2 分止めてから `Request cancelled` で失敗し、その後しばらくどのプロセスも同じ失敗になった (何も動かさずに置くと戻る)。同じ作りの 64 行と 320 行は動いた。原因は分からない。
 - 少ないステップに蒸留したモデル (Sana-Sprint、Anima-Turbo) は条件の小さな差を広げる: 形どうしは、1 枚の潜在のコサインでなく、float32 に対する行の誤差と数枚の絵の構図で比べる。
 - メモリの少ない機械での参照: `tools/ref/stream_weights.py` は繰り返しの層の重みを使う直前に読む (8B の float32 が数 GB で回る)。
@@ -280,7 +280,7 @@ Sana と Qwen-Image はもう出していない ([image-models.md](image-models.
 
 | もの | 理由 |
 |---|---|
-| `hwnpu-image` の Core ML | Mac では Core AI だけ。Core ML の書き出しは `--cpu` のために残す |
+| `bonsaiai-image` の Core ML | Mac では Core AI だけ。Core ML の書き出しは `--cpu` のために残す |
 | 文の符号器の prebuilt と、M1 の VAE の prebuilt | 絵が誤る / `Request cancelled`、時間も減らない (上) |
 | Anima: 7 ブロックの組 | 1 ステップ −1.2 % だけで、プログラムが大きく 8 GB の機械に載りにくい |
 | Anima: q、k、v を 1 本の線形に (2048 → 6144) | 遅くなる (組 928 → 946 ms) |

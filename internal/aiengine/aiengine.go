@@ -8,20 +8,20 @@ import (
 
 	"io"
 
+	"github.com/shibukawa/bonsaiai"
+	"github.com/shibukawa/bonsaiai/internal/aieng"
+	"github.com/shibukawa/bonsaiai/internal/airole"
+	"github.com/shibukawa/bonsaiai/internal/cache"
+	"github.com/shibukawa/bonsaiai/internal/catalog"
+	"github.com/shibukawa/bonsaiai/internal/chat"
+	"github.com/shibukawa/bonsaiai/internal/daemon"
 	"github.com/shibukawa/configdir"
-	"github.com/shibukawa/hwnpu"
-	"github.com/shibukawa/hwnpu/internal/aieng"
-	"github.com/shibukawa/hwnpu/internal/airole"
-	"github.com/shibukawa/hwnpu/internal/cache"
-	"github.com/shibukawa/hwnpu/internal/catalog"
-	"github.com/shibukawa/hwnpu/internal/chat"
-	"github.com/shibukawa/hwnpu/internal/daemon"
 )
 
 func init() {
 	aieng.E = local{}
-	// hwnpud and its clients compare the definitions they were built with (daemon.Hello)
-	daemon.Builtin = [][]byte{hwnpu.ModelsYAML, hwnpu.RecipesYAML}
+	// bonsaiaid and its clients compare the definitions they were built with (daemon.Hello)
+	daemon.Builtin = [][]byte{bonsaiai.ModelsYAML, bonsaiai.RecipesYAML}
 }
 
 // local is the engine of internal/chat.

@@ -4,7 +4,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/shibukawa/hwnpu/internal/imagegen/ming/mil"
+	"github.com/shibukawa/bonsaiai/internal/imagegen/ming/mil"
 )
 
 func testDit(w, h int) mil.Dit {

@@ -1,6 +1,6 @@
 // Package airole is what the ai package and its packages of models (ai/speech, ai/text,
 // ai/vision) agree on: how a kind of model is made ready and loaded. It is internal so that the
-// packages of models are hwnpu's own; an app gets its uses from them.
+// packages of models are bonsaiai's own; an app gets its uses from them.
 package airole
 
 import (
@@ -10,9 +10,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/shibukawa/hwnpu/internal/airpc"
-	"github.com/shibukawa/hwnpu/internal/cache"
-	"github.com/shibukawa/hwnpu/internal/catalog"
+	"github.com/shibukawa/bonsaiai/internal/airpc"
+	"github.com/shibukawa/bonsaiai/internal/cache"
+	"github.com/shibukawa/bonsaiai/internal/catalog"
 )
 
 // Role is a kind of use: what its models are, how one is made ready and how it is loaded.
@@ -57,14 +57,14 @@ type Role struct {
 	// library for a model it put on the CPU) counts as not prepared when that is gone, so that
 	// Prepare decides again instead of the load failing.
 	Usable func(Files) error
-	// Remote is the role's model of an app whose models run in hwnpud (HWNPU_DAEMON): a value
-	// of the type Load returns whose methods call h's, the model Load loaded in hwnpud's engine
+	// Remote is the role's model of an app whose models run in bonsaiaid (BONSAIAI_DAEMON): a value
+	// of the type Load returns whose methods call h's, the model Load loaded in bonsaiaid's engine
 	// (airpc.Call1(x.remote, ctx, "Estimate", img)). nil for a role that does not run through
-	// hwnpud yet: an app of it runs with HWNPU_DAEMON=off.
+	// bonsaiaid yet: an app of it runs with BONSAIAI_DAEMON=off.
 	Remote func(h *airpc.Handle) io.Closer
 	// LoadSettings are the names of LoadEnv.Settings that Load reads (ai.LoadSettings): Open
 	// refuses another (CheckSettings), so that a name this version does not know (a newer
-	// client's, through an older hwnpud) is not dropped without a word, and hwnpud tells its
+	// client's, through an older bonsaiaid) is not dropped without a word, and bonsaiaid tells its
 	// clients the names of its roles (daemon.Hello.Roles).
 	LoadSettings []string
 }
@@ -241,9 +241,9 @@ func (n NPU) CPU(m catalog.Model) bool { return m.DeviceFor(n.Vendor) == "cpu" }
 // AMD reports whether the NPU is AMD's, which runs IRON's exports instead of converted programs.
 func (n NPU) AMD() bool { return n.Target == cache.AMDTarget }
 
-// Here is this machine's NPU, picked as hwnpu-chat, hwnpu-audio and hwnpu-image pick it
-// (HWNPU_BACKEND, else the NPU found): the engine's (internal/chat sets it), which a client of
-// hwnpud does not have; NPU{} (no NPU) without it.
+// Here is this machine's NPU, picked as bonsaiai-chat, bonsaiai-audio and bonsaiai-image pick it
+// (BONSAIAI_BACKEND, else the NPU found): the engine's (internal/chat sets it), which a client of
+// bonsaiaid does not have; NPU{} (no NPU) without it.
 var Here = func(ctx context.Context) NPU { return NPU{} }
 
 // coreAI is the device backend and the program format of Core AI (llm.BackendCoreAI).
@@ -253,10 +253,10 @@ const coreAI = "coreai"
 var registered []*Role
 
 // Register adds r to the roles For finds: each package of models registers its roles, so that a
-// tool (hwnpu-dev models package) makes a model ready as the app would, by its kind alone.
+// tool (bonsaiai-dev models package) makes a model ready as the app would, by its kind alone.
 func Register(r *Role) { registered = append(registered, r) }
 
-// Capabilities are the registered roles' LoadSettings, by role: what hwnpud's engine takes
+// Capabilities are the registered roles' LoadSettings, by role: what bonsaiaid's engine takes
 // (daemon.Hello.Roles).
 func Capabilities() map[string][]string {
 	out := map[string][]string{}
@@ -266,7 +266,7 @@ func Capabilities() map[string][]string {
 	return out
 }
 
-// Lookup is the role registered as name (Role.Name), nil when none is: how hwnpud's engine finds
+// Lookup is the role registered as name (Role.Name), nil when none is: how bonsaiaid's engine finds
 // the roles of an app's uses (internal/aihost), whose packages it imports.
 func Lookup(name string) *Role {
 	for _, r := range registered {
@@ -278,7 +278,7 @@ func Lookup(name string) *Role {
 }
 
 // Every are the roles registered that run m (Accepts), in the order they were registered: what
-// a model is prepared for when it is named alone (ai.ModelsApp, hwnpu models prepare).
+// a model is prepared for when it is named alone (ai.ModelsApp, bonsaiai models prepare).
 func Every(m catalog.Model) []*Role {
 	var out []*Role
 	for _, r := range registered {
@@ -310,7 +310,7 @@ func ForTarget(target string) (NPU, error) {
 	case cache.CoreAITarget:
 		return NPU{Vendor: "apple", Target: cache.CoreAITarget, Device: coreAI, Format: coreAI}, nil
 	case cache.CoreMLTarget:
-		// the Core ML packages hwnpu's own executor runs on the CPU, of no NPU
+		// the Core ML packages bonsaiai's own executor runs on the CPU, of no NPU
 		return NPU{Target: cache.CoreMLTarget, Format: "coreml"}, nil
 	}
 	return NPU{}, fmt.Errorf("ai: no target %q to prepare models for (%s, %s, %s)", target, cache.AMDTarget, cache.CoreAITarget, cache.CoreMLTarget)

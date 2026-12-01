@@ -19,10 +19,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shibukawa/hwnpu/ai/imagegen"
-	"github.com/shibukawa/hwnpu/ai/speech"
-	"github.com/shibukawa/hwnpu/internal/audiofile"
-	"github.com/shibukawa/hwnpu/internal/catalog"
+	"github.com/shibukawa/bonsaiai/ai/imagegen"
+	"github.com/shibukawa/bonsaiai/ai/speech"
+	"github.com/shibukawa/bonsaiai/internal/audiofile"
+	"github.com/shibukawa/bonsaiai/internal/catalog"
 )
 
 type fakeTranscriber struct {

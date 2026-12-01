@@ -1,5 +1,5 @@
 // Package openai serves an app's text models with the OpenAI API, as an http.Handler for the
-// app to serve or to mount in a server of its own (hwnpu-server serves it, hwnpu-chat opencode runs it):
+// app to serve or to mount in a server of its own (bonsaiai-server serves it, bonsaiai-chat opencode runs it):
 //
 //	GET  /v1/models            the models: those loaded, those loaded at their first request,
 //	                           and those not available here (not downloaded, not prepared)
@@ -53,10 +53,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/shibukawa/hwnpu/ai"
-	"github.com/shibukawa/hwnpu/ai/text"
-	"github.com/shibukawa/hwnpu/internal/catalog"
-	"github.com/shibukawa/hwnpu/internal/chatwire"
+	"github.com/shibukawa/bonsaiai/ai"
+	"github.com/shibukawa/bonsaiai/ai/text"
+	"github.com/shibukawa/bonsaiai/internal/catalog"
+	"github.com/shibukawa/bonsaiai/internal/chatwire"
 )
 
 // Server serves chat and embedding models with the OpenAI API. Each model runs one request at a
@@ -170,7 +170,7 @@ func (s *Server) models(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, en := range s.entries() {
 		v := en.loaded()
-		m := map[string]any{"id": en.name, "object": "model", "created": 0, "owned_by": "hwnpu", "kind": en.kind,
+		m := map[string]any{"id": en.name, "object": "model", "created": 0, "owned_by": "bonsaiai", "kind": en.kind,
 			"capabilities": append([]string{}, en.features...), "available": en.available(), "loaded": v != nil}
 		switch {
 		case !en.available():

@@ -18,8 +18,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/shibukawa/hwnpu/internal/llm"
-	_ "github.com/shibukawa/hwnpu/internal/llm/archs"
+	"github.com/shibukawa/bonsaiai/internal/llm"
+	_ "github.com/shibukawa/bonsaiai/internal/llm/archs"
 )
 
 func main() {

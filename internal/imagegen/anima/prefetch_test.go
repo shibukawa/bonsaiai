@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/shibukawa/hwnpu/internal/llm/iron"
+	"github.com/shibukawa/bonsaiai/internal/llm/iron"
 )
 
 // TestVAEPeak checks the VAE's peak follows run's rule: the stages share a buffer a bank kind, as

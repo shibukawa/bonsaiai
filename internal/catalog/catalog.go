@@ -1,6 +1,6 @@
-// Package catalog is the data of hwnpu's model definitions (models.yaml): the models, their
+// Package catalog is the data of bonsaiai's model definitions (models.yaml): the models, their
 // kinds, licenses, memory and variants, and the machine's chip they are read for. It holds no
-// engine: a client of hwnpud reads it (docs/design/hwnpud.md, "Clients without the engine"), and
+// engine: a client of bonsaiaid reads it (docs/design/bonsaiaid.md, "Clients without the engine"), and
 // internal/chat, which reads the files and runs the models, names its types.
 package catalog
 
@@ -19,21 +19,21 @@ type Kind string
 const (
 	KindChat       Kind = "chat"        // generates text: the chat completions API
 	KindEmbed      Kind = "embedding"   // turns a text into a vector: the embeddings API
-	KindTranscribe Kind = "transcribe"  // speech to text: hwnpu-audio transcribe
-	KindSpeech     Kind = "speech"      // text to speech: hwnpu-audio tts
-	KindDecision   Kind = "decision"    // answers about a state: hwnpu-chat systemone
-	KindImage      Kind = "image"       // draws a picture from a prompt: hwnpu-image generate
-	KindDepth      Kind = "depth"       // the depth of a picture: hwnpu-image depth
-	KindFace       Kind = "face-detect" // the faces in a picture: hwnpu-image face-detect
-	KindPitch      Kind = "pitch"       // the pitch of a voice or an instrument: hwnpu-audio pitch
-	KindPose       Kind = "pose"        // people's keypoints in an image: hwnpu-image pose
-	KindDetect     Kind = "detect"      // the objects in an image, boxes and labels: hwnpu-image detect
-	KindOCR        Kind = "ocr"         // the text in an image, lines and boxes: hwnpu-image ocr
-	KindLabel      Kind = "label"       // labels of an image and embeddings of images and texts: hwnpu-image label, embed
-	KindSegment    Kind = "segment"     // the mask of a thing a point or a box picks: hwnpu-image segment
-	KindNotes      Kind = "notes"       // the notes of audio, as MIDI: hwnpu-audio notes
-	KindMusic      Kind = "music"       // music from a style: hwnpu-audio generate
-	KindSFX        Kind = "sfx"         // sound effects from a text: hwnpu-audio generate -m sfx
+	KindTranscribe Kind = "transcribe"  // speech to text: bonsaiai-audio transcribe
+	KindSpeech     Kind = "speech"      // text to speech: bonsaiai-audio tts
+	KindDecision   Kind = "decision"    // answers about a state: bonsaiai-chat systemone
+	KindImage      Kind = "image"       // draws a picture from a prompt: bonsaiai-image generate
+	KindDepth      Kind = "depth"       // the depth of a picture: bonsaiai-image depth
+	KindFace       Kind = "face-detect" // the faces in a picture: bonsaiai-image face-detect
+	KindPitch      Kind = "pitch"       // the pitch of a voice or an instrument: bonsaiai-audio pitch
+	KindPose       Kind = "pose"        // people's keypoints in an image: bonsaiai-image pose
+	KindDetect     Kind = "detect"      // the objects in an image, boxes and labels: bonsaiai-image detect
+	KindOCR        Kind = "ocr"         // the text in an image, lines and boxes: bonsaiai-image ocr
+	KindLabel      Kind = "label"       // labels of an image and embeddings of images and texts: bonsaiai-image label, embed
+	KindSegment    Kind = "segment"     // the mask of a thing a point or a box picks: bonsaiai-image segment
+	KindNotes      Kind = "notes"       // the notes of audio, as MIDI: bonsaiai-audio notes
+	KindMusic      Kind = "music"       // music from a style: bonsaiai-audio generate
+	KindSFX        Kind = "sfx"         // sound effects from a text: bonsaiai-audio generate -m sfx
 )
 
 // NPUSpec is a model's export for one NPU vendor (models.yaml's npu): the weight formats it is
@@ -41,7 +41,7 @@ const (
 // that are the default on every generation of the vendor's NPU (Sizes: the aspect ratio's name,
 // then width and height), the sizes a generation overrides (ByGen: by generation, a chip on
 // Apple, xdna1 or xdna2 on AMD), and the edits the export holds programs for (Edits: by aspect
-// ratio, the references of each as hwnpu-image names them: "1", "2@half", "1+2@half", ...).
+// ratio, the references of each as bonsaiai-image names them: "1", "2@half", "1+2@half", ...).
 type NPUSpec struct {
 	Text, Dit string
 	Sizes     map[string][2]int
@@ -122,7 +122,7 @@ type Model struct {
 	// the NPU's vendor (MemoryFor).
 	Memory   float64
 	MemoryBy PerVendor
-	// Run is how hwnpu-chat runs a chat model when its flags do not say (models.yaml's prefill,
+	// Run is how bonsaiai-chat runs a chat model when its flags do not say (models.yaml's prefill,
 	// format, context and paged), on a machine of Machine GB.
 	Run Run
 	// Variants change Memory and Run on machines of more memory, by the least memory (GB) of each
@@ -323,7 +323,7 @@ type License struct {
 	Accept bool `yaml:"accept"`
 }
 
-// Pin is a conversion models.yaml's exports pin (hwnpu-dev models pin writes them): the folder
+// Pin is a conversion models.yaml's exports pin (bonsaiai-dev models pin writes them): the folder
 // of its entry in a source, converted/MODEL/TARGET/EXPORT/At (vN, vN-HASH or v0-HASH), and the
 // digest of what it holds (store.Entry.Digest). It is taken from that folder in any source, in
 // the model's repository on Hugging Face at the commit its hub pins, or here, when its entry has
@@ -357,9 +357,9 @@ func (p Pin) OfVersion(v int) bool {
 	return p.Version() == v || p.Version() == 0 && v <= 1
 }
 
-// Run is how hwnpu-chat runs a chat model when its flags do not say: models.yaml's prefill,
+// Run is how bonsaiai-chat runs a chat model when its flags do not say: models.yaml's prefill,
 // format, context, paged and tier, the defaults of --prefill, --format, --context, --paged and
-// --tier ("" and 0: hwnpu-chat's own).
+// --tier ("" and 0: bonsaiai-chat's own).
 type Run struct {
 	Prefill string // PrefillAuto, PrefillOn or PrefillOff
 	Format  string // the weight format of its programs (lut8, int8, ...)

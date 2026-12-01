@@ -9,13 +9,13 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/shibukawa/hwnpu"
-	"github.com/shibukawa/hwnpu/internal/chat"
-	"github.com/shibukawa/hwnpu/internal/console"
-	"github.com/shibukawa/hwnpu/internal/llm"
-	"github.com/shibukawa/hwnpu/internal/llm/runner"
-	"github.com/shibukawa/hwnpu/internal/mlpackage"
-	"github.com/shibukawa/hwnpu/internal/onnx"
+	"github.com/shibukawa/bonsaiai"
+	"github.com/shibukawa/bonsaiai/internal/chat"
+	"github.com/shibukawa/bonsaiai/internal/console"
+	"github.com/shibukawa/bonsaiai/internal/llm"
+	"github.com/shibukawa/bonsaiai/internal/llm/runner"
+	"github.com/shibukawa/bonsaiai/internal/mlpackage"
+	"github.com/shibukawa/bonsaiai/internal/onnx"
 )
 
 // ProgramRevision counts the changes to the encoder's program that call for converting it again.
@@ -37,7 +37,7 @@ func EncoderProgram(g *onnx.Graph) *onnx.Program {
 // ML packages, or OpenVINO IR for Intel's NPU) on dev, converted into dir unless it is there
 // (NAME.done), and loads the decoder's ONNX file for the host. The conversion's progress goes to
 // log (nil for none).
-func OpenProgram(ctx context.Context, dev *hwnpu.Device, backend, encoder, decoder, dir string, log io.Writer) (*Model, error) {
+func OpenProgram(ctx context.Context, dev *bonsaiai.Device, backend, encoder, decoder, dir string, log io.Writer) (*Model, error) {
 	dec, err := onnx.Load(decoder)
 	if err != nil {
 		return nil, err
@@ -55,7 +55,7 @@ func OpenProgram(ctx context.Context, dev *hwnpu.Device, backend, encoder, decod
 
 // ConvertEncoder converts the encoder (its ONNX file) into a program of backend in dir unless it
 // is there (or a shared layer has it), and returns its path: what OpenProgram loads, made with no
-// device (hwnpu-dev models package). A Core ML package gets the decoder's part file too
+// device (bonsaiai-dev models package). A Core ML package gets the decoder's part file too
 // (DecoderPart, from the ONNX file decoder; none when decoder is ""), with which the CPU runs it
 // without the ONNX files (OpenCPUProgram).
 func ConvertEncoder(ctx context.Context, backend, encoder, decoder, dir string, log io.Writer) (string, error) {
@@ -81,7 +81,7 @@ func ConvertEncoder(ctx context.Context, backend, encoder, decoder, dir string, 
 			return "", fmt.Errorf("segment: %w", err)
 		}
 		if _, err := llm.WritePart(path, EncoderProgram(g), nil, llm.Options{Format: format, Backend: backend}, func(pkg *mlpackage.Package) {
-			pkg.Description = fmt.Sprintf("EfficientSAM's image encoder (%s), %dx%d, %s (hwnpu)", filepath.Base(encoder), Size, Size, format)
+			pkg.Description = fmt.Sprintf("EfficientSAM's image encoder (%s), %dx%d, %s (bonsaiai)", filepath.Base(encoder), Size, Size, format)
 		}); err != nil {
 			bar.Done("failed")
 			return "", fmt.Errorf("segment: %w", err)
@@ -139,7 +139,7 @@ func writeDecoderPart(program, decoder string) error {
 }
 
 // PrepareCPU makes the encoder's Core ML package with the decoder's part file ready in dir (what
-// the CPU runs on hwnpu's own executor, OpenCPUProgram): here or from the shared layers, else
+// the CPU runs on bonsaiai's own executor, OpenCPUProgram): here or from the shared layers, else
 // converted, the ONNX files downloaded for it then. It returns the package's path.
 func PrepareCPU(ctx context.Context, s Setup, dir string) (string, error) {
 	name, _, err := encoderName(ctx, llm.BackendCoreML, s.Encoder, dir)
@@ -167,7 +167,7 @@ func PrepareCPU(ctx context.Context, s Setup, dir string) (string, error) {
 	return ConvertEncoder(ctx, llm.BackendCoreML, enc, dec, dir, s.Log)
 }
 
-// OpenCPUProgram runs the encoder's Core ML package of PrepareCPU on hwnpu's own executor (the
+// OpenCPUProgram runs the encoder's Core ML package of PrepareCPU on bonsaiai's own executor (the
 // CPU) and the decoder from its part file, mapped: no ONNX file.
 func OpenCPUProgram(ctx context.Context, program string) (*Model, error) {
 	part, err := onnx.ReadPart(DecoderPart(program))

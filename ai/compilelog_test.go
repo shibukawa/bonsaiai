@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shibukawa/hwnpu/internal/console"
+	"github.com/shibukawa/bonsaiai/internal/console"
 )
 
 // lines of log show --style compact --predicate 'process == "ANECompilerService"' on the M1

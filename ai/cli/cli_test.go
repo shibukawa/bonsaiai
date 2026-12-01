@@ -11,15 +11,15 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/shibukawa/hwnpu/ai"
-	"github.com/shibukawa/hwnpu/ai/flow"
-	"github.com/shibukawa/hwnpu/internal/aiensure"
-	"github.com/shibukawa/hwnpu/internal/airole"
-	"github.com/shibukawa/hwnpu/internal/cache"
-	"github.com/shibukawa/hwnpu/internal/chat"
-	"github.com/shibukawa/hwnpu/internal/llm"
-	shared "github.com/shibukawa/hwnpu/internal/store"
-	"github.com/shibukawa/hwnpu/modelstore"
+	"github.com/shibukawa/bonsaiai/ai"
+	"github.com/shibukawa/bonsaiai/ai/flow"
+	"github.com/shibukawa/bonsaiai/internal/aiensure"
+	"github.com/shibukawa/bonsaiai/internal/airole"
+	"github.com/shibukawa/bonsaiai/internal/cache"
+	"github.com/shibukawa/bonsaiai/internal/chat"
+	"github.com/shibukawa/bonsaiai/internal/llm"
+	shared "github.com/shibukawa/bonsaiai/internal/store"
+	"github.com/shibukawa/bonsaiai/modelstore"
 )
 
 type fakeModel struct{}
@@ -71,7 +71,7 @@ func TestCommands(t *testing.T) {
 		return b.String()
 	}
 	if s := list(); !strings.Contains(s, "demo's models, for this machine's NPU (intel)") || !strings.Contains(s, "missing") || !strings.Contains(s, "1.6 GB to download") ||
-		!strings.Contains(s, "hwnpu counts on about 3 GB for models on a machine of 8 GB") ||
+		!strings.Contains(s, "bonsaiai counts on about 3 GB for models on a machine of 8 GB") ||
 		!strings.Contains(s, "Next:\n  demo models download   download and convert the models") || strings.Contains(s, "model-name") || strings.Contains(s, "models list") {
 		t.Errorf("the list before anything:\n%s", s)
 	}
@@ -166,7 +166,7 @@ func TestEnsureOwn(t *testing.T) {
 	if !errors.As(err, &np) || !errors.As(err, &nh) || !slices.Equal(np.Models, []string{d.ID()}) || !slices.Equal(np.Prepare, []string{"whisper-large-v3-turbo"}) {
 		t.Fatalf("a model of the flags that what is here does not make: %v (%+v)", err, np)
 	}
-	if want := "program.xml is not here (hwnpu models prepare whisper-large-v3-turbo prepares what it is made of)"; !strings.HasSuffix(err.Error(), want) || !local {
+	if want := "program.xml is not here (bonsaiai models prepare whisper-large-v3-turbo prepares what it is made of)"; !strings.HasSuffix(err.Error(), want) || !local {
 		t.Errorf("its error: %v (prepared with no source: %v), want it to end %q", err, local, want)
 	}
 
@@ -196,7 +196,7 @@ func TestEnsureOwn(t *testing.T) {
 	named.Store.Definitions = []ai.Definition{x}
 	missing, np = true, nil
 	if err := Ensure(ctx, named, PrepareOptions{Log: io.Discard}); !errors.As(err, &np) || !slices.Equal(np.Prepare, []string{"whisper-x.amd-npu2"}) ||
-		!strings.HasSuffix(err.Error(), "(hwnpu models prepare whisper-x.amd-npu2 prepares what it is made of)") {
+		!strings.HasSuffix(err.Error(), "(bonsaiai models prepare whisper-x.amd-npu2 prepares what it is made of)") {
 		t.Errorf("a model of a pinned export that is not here: %v (%+v)", err, np)
 	}
 	missing = false

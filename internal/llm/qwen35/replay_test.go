@@ -5,7 +5,7 @@ import (
 	"math/rand/v2"
 	"testing"
 
-	"github.com/shibukawa/hwnpu"
+	"github.com/shibukawa/bonsaiai"
 )
 
 func refReplayState(c *Config, before, rows []byte, rowShape []int, n int, after []byte) {
@@ -14,9 +14,9 @@ func refReplayState(c *Config, before, rows []byte, rowShape []int, n int, after
 	q := rowShape[2]
 	for h := 0; h < hv; h++ {
 		s := make([]float32, dk*dv)
-		hwnpu.DecodeF16(s, before[2*h*dk*dv:2*(h+1)*dk*dv])
+		bonsaiai.DecodeF16(s, before[2*h*dk*dv:2*(h+1)*dk*dv])
 		r := make([]float32, q*w)
-		hwnpu.DecodeF16(r, rows[2*h*q*w:2*(h+1)*q*w])
+		bonsaiai.DecodeF16(r, rows[2*h*q*w:2*(h+1)*q*w])
 		delta := make([]float32, dv)
 		for t := 0; t < n; t++ {
 			row := r[t*w : (t+1)*w]
@@ -43,7 +43,7 @@ func refReplayState(c *Config, before, rows []byte, rowShape []int, n int, after
 				}
 			}
 		}
-		hwnpu.EncodeF16(after[2*h*dk*dv:2*(h+1)*dk*dv], s)
+		bonsaiai.EncodeF16(after[2*h*dk*dv:2*(h+1)*dk*dv], s)
 	}
 }
 
@@ -80,8 +80,8 @@ func TestReplayStateMatchesReference(t *testing.T) {
 	}
 	before := make([]byte, 2*len(bf))
 	rows := make([]byte, 2*len(rf))
-	hwnpu.EncodeF16(before, bf)
-	hwnpu.EncodeF16(rows, rf)
+	bonsaiai.EncodeF16(before, bf)
+	bonsaiai.EncodeF16(rows, rf)
 	shape := []int{1, hv, q, w}
 
 	for _, n := range []int{0, 1, 3, 7, 8} {

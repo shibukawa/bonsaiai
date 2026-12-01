@@ -3,8 +3,8 @@ package store
 import "context"
 
 // How a context reaches the sources, set by the ai package (Plan.Run, Runtime): a model is
-// prepared from the sources (hwnpu models prepare), then runs from this machine alone. These
-// live here, not in internal/llm, so that the clients of hwnpud, which link the store but not the
+// prepared from the sources (bonsaiai models prepare), then runs from this machine alone. These
+// live here, not in internal/llm, so that the clients of bonsaiaid, which link the store but not the
 // engine, set them for the engine they ask.
 
 type (
@@ -58,7 +58,7 @@ func Offline(ctx context.Context) bool { b, _ := ctx.Value(offlineKey{}).(bool);
 
 // WithFetchOnly is ctx in which nothing is converted: what is neither here nor in the sources is
 // not made (llm.MayConvert says so), while the files a conversion would read are still fetched
-// unless NoCheckpoint (hwnpu-dev models fetch; a prepare on a machine that writes back to no
+// unless NoCheckpoint (bonsaiai-dev models fetch; a prepare on a machine that writes back to no
 // source).
 func WithFetchOnly(ctx context.Context) context.Context {
 	return context.WithValue(ctx, fetchOnlyKey{}, true)
@@ -69,7 +69,7 @@ func FetchOnly(ctx context.Context) bool { b, _ := ctx.Value(fetchOnlyKey{}).(bo
 
 // WithNoCheckpoint is ctx in which no checkpoint is downloaded: what would be converted from one
 // is listed as not in the sources instead, and a checkpoint a run would read beside its
-// conversions is not taken in its place (hwnpu-dev models fetch --no-checkpoint, a prepare).
+// conversions is not taken in its place (bonsaiai-dev models fetch --no-checkpoint, a prepare).
 func WithNoCheckpoint(ctx context.Context) context.Context {
 	return context.WithValue(ctx, noCheckpointKey{}, true)
 }

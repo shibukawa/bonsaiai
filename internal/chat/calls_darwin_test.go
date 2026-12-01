@@ -9,33 +9,33 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shibukawa/hwnpu"
-	"github.com/shibukawa/hwnpu/internal/backend/coreml"
-	"github.com/shibukawa/hwnpu/internal/llm/chain"
-	"github.com/shibukawa/hwnpu/internal/llm/decode"
+	"github.com/shibukawa/bonsaiai"
+	"github.com/shibukawa/bonsaiai/internal/backend/coreml"
+	"github.com/shibukawa/bonsaiai/internal/llm/chain"
+	"github.com/shibukawa/bonsaiai/internal/llm/decode"
 )
 
 // Times one call of each of a model's programs on the Neural Engine, alone and alternating with
 // the others: the cost of a call hardly depends on the tokens it takes (speculative decoding
-// relies on that), and switching programs costs. Needs HWNPU_TEST_LFM3_DIR (the model's directory of
-// hwnpu-chat); HWNPU_TEST_CHAT_CALL_PKGS names the programs, groups that share one cache separated by ";"
+// relies on that), and switching programs costs. Needs BONSAIAI_TEST_LFM3_DIR (the model's directory of
+// bonsaiai-chat); BONSAIAI_TEST_CHAT_CALL_PKGS names the programs, groups that share one cache separated by ";"
 // and programs by "," (default: what Prepare writes for Core ML, the programs of 8 and 128 tokens
 // split at the attention in chunks of 8192, with the cache of LFM3-1.7B's context of 262144).
 func TestCallTimes(t *testing.T) {
-	dir := os.Getenv("HWNPU_TEST_LFM3_DIR")
+	dir := os.Getenv("BONSAIAI_TEST_LFM3_DIR")
 	if dir == "" {
-		t.Skip("HWNPU_TEST_LFM3_DIR not set")
+		t.Skip("BONSAIAI_TEST_LFM3_DIR not set")
 	}
 	ctx := context.Background()
 	if infos, err := (coreml.Provider{}).Enumerate(ctx); err != nil || len(infos) == 0 {
 		t.Skip("no Neural Engine")
 	}
-	groups := os.Getenv("HWNPU_TEST_CHAT_CALL_PKGS")
+	groups := os.Getenv("BONSAIAI_TEST_CHAT_CALL_PKGS")
 	if groups == "" {
 		groups = "lfm3-r1-lut6-grouped-p8192-c262144-q8.mlpackage,lfm3-r1-lut6-grouped-p8192-c262144-q128-last.mlpackage"
 	}
 	cache, _ := os.UserCacheDir()
-	dev, err := hwnpu.Open(ctx, hwnpu.WithBackend("coreml"), hwnpu.WithPlacement(hwnpu.PlacementPrefer), hwnpu.WithCacheDir(filepath.Join(cache, "hwnpu")))
+	dev, err := bonsaiai.Open(ctx, bonsaiai.WithBackend("coreml"), bonsaiai.WithPlacement(bonsaiai.PlacementPrefer), bonsaiai.WithCacheDir(filepath.Join(cache, "bonsaiai")))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -20,8 +20,8 @@ import (
 	"os"
 	"strings"
 
-	"github.com/shibukawa/hwnpu/internal/coreai/llir"
-	"github.com/shibukawa/hwnpu/internal/coreai/mlirbc"
+	"github.com/shibukawa/bonsaiai/internal/coreai/llir"
+	"github.com/shibukawa/bonsaiai/internal/coreai/mlirbc"
 )
 
 var (

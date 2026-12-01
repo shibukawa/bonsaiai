@@ -8,14 +8,14 @@ import (
 	"sync"
 	"time"
 
-	"github.com/shibukawa/hwnpu"
-	"github.com/shibukawa/hwnpu/ai/speech"
-	"github.com/shibukawa/hwnpu/ai/speech/internal/bridge"
-	"github.com/shibukawa/hwnpu/internal/airole"
-	"github.com/shibukawa/hwnpu/internal/llm"
-	"github.com/shibukawa/hwnpu/internal/llm/chain"
-	"github.com/shibukawa/hwnpu/internal/llm/iron"
-	"github.com/shibukawa/hwnpu/internal/transcribe"
+	"github.com/shibukawa/bonsaiai"
+	"github.com/shibukawa/bonsaiai/ai/speech"
+	"github.com/shibukawa/bonsaiai/ai/speech/internal/bridge"
+	"github.com/shibukawa/bonsaiai/internal/airole"
+	"github.com/shibukawa/bonsaiai/internal/llm"
+	"github.com/shibukawa/bonsaiai/internal/llm/chain"
+	"github.com/shibukawa/bonsaiai/internal/llm/iron"
+	"github.com/shibukawa/bonsaiai/internal/transcribe"
 )
 
 // prepareTranscribe is the transcription role's Prepare.
@@ -58,7 +58,7 @@ func prepareTranscribe(e airole.PrepareEnv) (f airole.Files, err error) {
 // loadTranscribe is the transcription role's Load.
 func loadTranscribe(ctx context.Context, f airole.Files, e airole.LoadEnv) (io.Closer, error) {
 	var (
-		dev *hwnpu.Device
+		dev *bonsaiai.Device
 		t   *transcribe.Transcriber
 		err error
 	)
@@ -66,7 +66,7 @@ func loadTranscribe(ctx context.Context, f airole.Files, e airole.LoadEnv) (io.C
 	// a load bar for each program (its first load compiles it), by which ai.Plan shows its parts
 	ctx = chain.WithLoadBars(ctx, e.Log)
 	if dir := f.Path("iron"); dir != "" {
-		if dev, err = hwnpu.Open(ctx, hwnpu.WithVendor(hwnpu.VendorAMD)); err != nil {
+		if dev, err = bonsaiai.Open(ctx, bonsaiai.WithVendor(bonsaiai.VendorAMD)); err != nil {
 			return nil, err
 		}
 		t, err = transcribe.LoadIron(ctx, dev, dir)
@@ -93,7 +93,7 @@ func loadTranscribe(ctx context.Context, f airole.Files, e airole.LoadEnv) (io.C
 type transcriber struct {
 	mu    sync.Mutex
 	t     *transcribe.Transcriber
-	dev   *hwnpu.Device
+	dev   *bonsaiai.Device
 	model string
 	cpu   bool
 }

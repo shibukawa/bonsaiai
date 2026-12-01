@@ -5,13 +5,13 @@ import (
 	"io"
 	"time"
 
-	"github.com/shibukawa/hwnpu/ai"
-	"github.com/shibukawa/hwnpu/ai/flow"
-	"github.com/shibukawa/hwnpu/ai/sound/internal/bridge"
-	"github.com/shibukawa/hwnpu/internal/airole"
-	"github.com/shibukawa/hwnpu/internal/airpc"
-	"github.com/shibukawa/hwnpu/internal/catalog"
-	"github.com/shibukawa/hwnpu/internal/soundwire"
+	"github.com/shibukawa/bonsaiai/ai"
+	"github.com/shibukawa/bonsaiai/ai/flow"
+	"github.com/shibukawa/bonsaiai/ai/sound/internal/bridge"
+	"github.com/shibukawa/bonsaiai/internal/airole"
+	"github.com/shibukawa/bonsaiai/internal/airpc"
+	"github.com/shibukawa/bonsaiai/internal/catalog"
+	"github.com/shibukawa/bonsaiai/internal/soundwire"
 )
 
 // The music's audio: 48 kHz stereo, its samples interleaved (left, right), 25 frames of the
@@ -20,7 +20,7 @@ const (
 	MusicRate      = soundwire.MusicRate
 	MusicFrameRate = soundwire.MusicFrameRate
 	// MusicGain is what magenta-rt multiplies the samples by when it writes them as 16 bit
-	// integers: hwnpu-audio writes and plays the music at it.
+	// integers: bonsaiai-audio writes and plays the music at it.
 	MusicGain = 0.5
 	// StyleCodes are the codes of a style (MusicCoCa's 12).
 	StyleCodes = soundwire.StyleCodes
@@ -36,7 +36,7 @@ func Music(name string) ai.Use[*MusicGenerator] {
 //
 //	settings: format   the language model's weight format: lut8 (the default), lut6 or fp16
 //
-// A model of device cpu runs on hwnpu's CPU interpreter (slow). On AMD's NPU SpectroStream's
+// A model of device cpu runs on bonsaiai's CPU interpreter (slow). On AMD's NPU SpectroStream's
 // decoder runs as the graph of tools/amd/iron_magenta.py (exported on the first preparation),
 // the language model and MusicCoCa on the CPU interpreter.
 //
@@ -70,7 +70,7 @@ func (m *MusicGenerator) Model() string {
 	return airpc.ProxyValue(m.p, "Model", musicGeneratorImpl.Model)
 }
 
-// OnCPU reports whether the model runs on hwnpu's CPU interpreter (its definition's device cpu).
+// OnCPU reports whether the model runs on bonsaiai's CPU interpreter (its definition's device cpu).
 func (m *MusicGenerator) OnCPU() bool {
 	return airpc.ProxyValue(m.p, "OnCPU", musicGeneratorImpl.OnCPU)
 }

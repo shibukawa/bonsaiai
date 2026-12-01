@@ -3,8 +3,8 @@ package engine
 import (
 	"context"
 	"fmt"
-	"github.com/shibukawa/hwnpu/internal/llm"
-	"github.com/shibukawa/hwnpu/internal/milcpu"
+	"github.com/shibukawa/bonsaiai/internal/llm"
+	"github.com/shibukawa/bonsaiai/internal/milcpu"
 	"image"
 	"io"
 	"os"
@@ -13,14 +13,14 @@ import (
 	"sync"
 	"time"
 
-	"github.com/shibukawa/hwnpu"
-	"github.com/shibukawa/hwnpu/ai/vision"
-	"github.com/shibukawa/hwnpu/ai/vision/internal/bridge"
-	"github.com/shibukawa/hwnpu/internal/airole"
-	"github.com/shibukawa/hwnpu/internal/chat"
-	"github.com/shibukawa/hwnpu/internal/imagedev"
-	"github.com/shibukawa/hwnpu/internal/llm/chain"
-	"github.com/shibukawa/hwnpu/internal/vision/segment"
+	"github.com/shibukawa/bonsaiai"
+	"github.com/shibukawa/bonsaiai/ai/vision"
+	"github.com/shibukawa/bonsaiai/ai/vision/internal/bridge"
+	"github.com/shibukawa/bonsaiai/internal/airole"
+	"github.com/shibukawa/bonsaiai/internal/chat"
+	"github.com/shibukawa/bonsaiai/internal/imagedev"
+	"github.com/shibukawa/bonsaiai/internal/llm/chain"
+	"github.com/shibukawa/bonsaiai/internal/vision/segment"
 )
 
 func init() {
@@ -69,7 +69,7 @@ func prepareSegment(e airole.PrepareEnv) (f airole.Files, err error) {
 		})
 	if export == "" && !imagedev.ProgramDevice(m, e.NPU.Vendor, flag) {
 		// the CPU: the encoder's Core ML package with the decoder's part file made before
-		// (hwnpu-dev models package MODEL/coreml), here or in the shared layers, on hwnpu's own
+		// (bonsaiai-dev models package MODEL/coreml), here or in the shared layers, on bonsaiai's own
 		// executor even where ONNX Runtime is, and no ONNX file downloaded
 		if program, err := segment.PrepareCPU(llm.WithFetchOnly(e.Ctx), s, chat.ModelDir(e.Base)); err == nil {
 			f.Set("cpu-program", program)
@@ -87,7 +87,7 @@ func prepareSegment(e airole.PrepareEnv) (f airole.Files, err error) {
 		f.Set("export", export)
 	case imagedev.ProgramDevice(m, e.NPU.Vendor, flag):
 		// Intel's NPU runs the encoder converted from its ONNX file to OpenVINO IR, Apple's
-		// Neural Engine the same as Core AI's program (M3: 0.4 s where hwnpu's evaluator
+		// Neural Engine the same as Core AI's program (M3: 0.4 s where bonsaiai's evaluator
 		// takes 33 s, the mask's IoU with the CPU's 0.9994; docs/design/vision-models.md),
 		// converted into the model's directory at its first load
 		dir := chat.ModelDir(e.Base)
@@ -103,7 +103,7 @@ func loadSegment(ctx context.Context, f airole.Files, e airole.LoadEnv) (io.Clos
 	ctx = chain.WithLoadBars(ctx, e.Log) // a bar for the encoder's load (its first compiles it)
 	var (
 		sm  *segment.Model
-		dev *hwnpu.Device
+		dev *bonsaiai.Device
 		err error
 	)
 	device := "npu"
@@ -113,15 +113,15 @@ func loadSegment(ctx context.Context, f airole.Files, e airole.LoadEnv) (io.Clos
 		milcpu.Threads = threads(e.Def)
 		sm, err = segment.OpenCPUProgram(ctx, f.Path("cpu-program"))
 	case f.Path("export") != "":
-		if dev, err = hwnpu.Open(ctx, hwnpu.WithVendor(hwnpu.VendorAMD)); err != nil {
+		if dev, err = bonsaiai.Open(ctx, bonsaiai.WithVendor(bonsaiai.VendorAMD)); err != nil {
 			return nil, err
 		}
 		sm, err = segment.OpenNPU(ctx, dev, f.Path("export"), f.Path("decoder"))
 	case f.Path("programs") != "":
 		var backend string
-		var opts []hwnpu.Option
+		var opts []bonsaiai.Option
 		if e.NPU.Vendor == "apple" {
-			opts = append(opts, hwnpu.WithPlacement(hwnpu.PlacementStrict))
+			opts = append(opts, bonsaiai.WithPlacement(bonsaiai.PlacementStrict))
 		}
 		if dev, backend, err = imagedev.Open(ctx, e.NPU.Device, e.Cache, opts...); err != nil {
 			return nil, err
@@ -160,7 +160,7 @@ func points(p vision.Prompt) []segment.Point {
 type segmenter struct {
 	mu     sync.Mutex
 	m      *segment.Model
-	dev    *hwnpu.Device
+	dev    *bonsaiai.Device
 	name   string
 	device string
 }

@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shibukawa/hwnpu/internal/safetensors"
-	"github.com/shibukawa/hwnpu/internal/vecops"
+	"github.com/shibukawa/bonsaiai/internal/safetensors"
+	"github.com/shibukawa/bonsaiai/internal/vecops"
 )
 
 func TestDraftScanSynthetic(t *testing.T) {
@@ -98,13 +98,13 @@ func TestDraftScanSynthetic(t *testing.T) {
 }
 
 // TestDraftScanRealQwen35 benchmarks DraftScan on real Qwen3.5-0.8B 248,320 x 1024 embeddings
-// when present in the local hwnpu cache.
+// when present in the local bonsaiai cache.
 func TestDraftScanRealQwen35(t *testing.T) {
 	cacheDir, err := os.UserCacheDir()
 	if err != nil {
 		t.Skip(err)
 	}
-	path := filepath.Join(cacheDir, "hwnpu", "models", "Qwen3.5-0.8B", "tables.safetensors")
+	path := filepath.Join(cacheDir, "bonsaiai", "models", "Qwen3.5-0.8B", "tables.safetensors")
 	sf, err := safetensors.Open(path)
 	if err != nil {
 		t.Skip("no local Qwen3.5-0.8B tables.safetensors:", err)

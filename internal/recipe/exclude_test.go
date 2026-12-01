@@ -27,7 +27,7 @@ func TestExcludedFilesUnused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const module = "github.com/shibukawa/hwnpu"
+	const module = "github.com/shibukawa/bonsaiai"
 	root, err := filepath.Abs("../..")
 	if err != nil {
 		t.Fatal(err)

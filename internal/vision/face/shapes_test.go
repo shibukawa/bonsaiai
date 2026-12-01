@@ -5,7 +5,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/shibukawa/hwnpu/internal/mlpackage"
+	"github.com/shibukawa/bonsaiai/internal/mlpackage"
 )
 
 // The outputs' shapes a Core ML package keeps in its metadata (a run without the ONNX file) read

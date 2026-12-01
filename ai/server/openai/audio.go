@@ -29,10 +29,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/shibukawa/hwnpu/ai/speech"
-	"github.com/shibukawa/hwnpu/internal/audiofile"
-	"github.com/shibukawa/hwnpu/internal/catalog"
-	"github.com/shibukawa/hwnpu/internal/speechwire"
+	"github.com/shibukawa/bonsaiai/ai/speech"
+	"github.com/shibukawa/bonsaiai/internal/audiofile"
+	"github.com/shibukawa/bonsaiai/internal/catalog"
+	"github.com/shibukawa/bonsaiai/internal/speechwire"
 )
 
 // maxUpload is the most bytes of a request with a file (an audio clip, pictures).

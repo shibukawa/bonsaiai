@@ -1,6 +1,6 @@
 // Command minghidden runs Ming-Image's language model exported by tools/amd/iron_export_lm.py
-// bailing (iron_bailing.py) on an AMD NPU through hwnpu, and writes the hidden states each prompt's
-// chunks wrote (hwnpu_hidden<i>) for comparing with Ming's own code.
+// bailing (iron_bailing.py) on an AMD NPU through bonsaiai, and writes the hidden states each prompt's
+// chunks wrote (bonsaiai_hidden<i>) for comparing with Ming's own code.
 //
 //	go run ./tools/amd/minghidden DIR IDS.json OUT
 //
@@ -22,8 +22,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/shibukawa/hwnpu"
-	"github.com/shibukawa/hwnpu/internal/llm/iron"
+	"github.com/shibukawa/bonsaiai"
+	"github.com/shibukawa/bonsaiai/internal/llm/iron"
 )
 
 func main() {
@@ -44,7 +44,7 @@ func main() {
 	}
 	ctx := context.Background()
 	t0 := time.Now()
-	dev, err := hwnpu.Open(ctx, hwnpu.WithVendor(hwnpu.VendorAMD))
+	dev, err := bonsaiai.Open(ctx, bonsaiai.WithVendor(bonsaiai.VendorAMD))
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -58,14 +58,14 @@ func main() {
 	var names []string
 	layer := map[string]int{}
 	for name := range m.Buffers("prompt") {
-		if i, err := strconv.Atoi(strings.TrimPrefix(name, "hwnpu_hidden")); err == nil && strings.HasPrefix(name, "hwnpu_hidden") {
+		if i, err := strconv.Atoi(strings.TrimPrefix(name, "bonsaiai_hidden")); err == nil && strings.HasPrefix(name, "bonsaiai_hidden") {
 			names = append(names, name)
 			layer[name] = i
 		}
 	}
 	sort.Slice(names, func(a, b int) bool { return layer[names[a]] < layer[names[b]] })
 	if len(names) == 0 {
-		log.Fatalf("%s writes no hidden states (hwnpu_hidden<i>): export it with iron_export_lm.py bailing", dir)
+		log.Fatalf("%s writes no hidden states (bonsaiai_hidden<i>): export it with iron_export_lm.py bailing", dir)
 	}
 	hidden := m.Manifest.Config.HiddenSize
 	for k, ids := range prompts {

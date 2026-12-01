@@ -6,11 +6,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/shibukawa/hwnpu"
-	"github.com/shibukawa/hwnpu/ai/sound"
-	"github.com/shibukawa/hwnpu/ai/sound/internal/bridge"
-	"github.com/shibukawa/hwnpu/internal/airole"
-	"github.com/shibukawa/hwnpu/internal/pitch"
+	"github.com/shibukawa/bonsaiai"
+	"github.com/shibukawa/bonsaiai/ai/sound"
+	"github.com/shibukawa/bonsaiai/ai/sound/internal/bridge"
+	"github.com/shibukawa/bonsaiai/internal/airole"
+	"github.com/shibukawa/bonsaiai/internal/pitch"
 )
 
 // The pitch's models run as the converted models do (converted.go): the front end (the three
@@ -41,7 +41,7 @@ func loadPitch(ctx context.Context, f airole.Files, e airole.LoadEnv) (io.Closer
 type pitchDetector struct {
 	mu    sync.Mutex
 	d     *pitch.Detector
-	dev   *hwnpu.Device
+	dev   *bonsaiai.Device
 	r     route
 	model string
 }

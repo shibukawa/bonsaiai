@@ -6,15 +6,15 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/shibukawa/hwnpu/internal/airole"
-	"github.com/shibukawa/hwnpu/internal/cache"
-	"github.com/shibukawa/hwnpu/internal/llm"
+	"github.com/shibukawa/bonsaiai/internal/airole"
+	"github.com/shibukawa/bonsaiai/internal/cache"
+	"github.com/shibukawa/bonsaiai/internal/llm"
 )
 
 func init() { airole.Here = hereNPU }
 
-// hereNPU is this machine's NPU (airole.Here), picked as hwnpu-chat, hwnpu-audio and hwnpu-image
-// pick it: HWNPU_BACKEND, else the NPU found; on a Mac Core AI's (macOS 27), which runs the Neural
+// hereNPU is this machine's NPU (airole.Here), picked as bonsaiai-chat, bonsaiai-audio and bonsaiai-image
+// pick it: BONSAIAI_BACKEND, else the NPU found; on a Mac Core AI's (macOS 27), which runs the Neural
 // Engine for them (Core ML is not used).
 func hereNPU(ctx context.Context) airole.NPU {
 	device := strings.TrimSpace(os.Getenv(llm.BackendEnv))

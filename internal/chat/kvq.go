@@ -7,7 +7,7 @@ import (
 	"runtime"
 	"sync"
 
-	"github.com/shibukawa/hwnpu"
+	"github.com/shibukawa/bonsaiai"
 )
 
 // Hadamard-rotated Lloyd-Max low-bit KV compression (modeled after openset-llm's kvq.h).
@@ -58,7 +58,7 @@ func decodeKVQElems(dst []float32, src []byte, dtype string) {
 		}
 		return
 	}
-	hwnpu.DecodeF16(dst, src)
+	bonsaiai.DecodeF16(dst, src)
 }
 
 func encodeKVQElems(dst []byte, src []float32, dtype string) {
@@ -75,7 +75,7 @@ func encodeKVQElems(dst []byte, src []float32, dtype string) {
 		}
 		return
 	}
-	hwnpu.EncodeF16(dst, src)
+	bonsaiai.EncodeF16(dst, src)
 }
 
 // fwhtInPlace applies the normalized Walsh-Hadamard transform in place to x (len must be a power of 2).

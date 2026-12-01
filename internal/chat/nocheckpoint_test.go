@@ -7,14 +7,14 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/shibukawa/hwnpu/internal/llm"
+	"github.com/shibukawa/bonsaiai/internal/llm"
 )
 
-// hwnpu-dev models fetch --no-checkpoint: FetchWeights downloads nothing, it says what is not
+// bonsaiai-dev models fetch --no-checkpoint: FetchWeights downloads nothing, it says what is not
 // here (llm.NotFetchedError), and gives a checkpoint already here as before.
 func TestFetchWeightsNoCheckpoint(t *testing.T) {
-	t.Setenv("HWNPU_CACHE", t.TempDir())
-	t.Setenv("HWNPU_MODEL_SOURCE", "")
+	t.Setenv("BONSAIAI_CACHE", t.TempDir())
+	t.Setenv("BONSAIAI_MODEL_SOURCE", "")
 	ctx := llm.WithNoCheckpoint(context.Background())
 	const repo = "example/no-such-model"
 

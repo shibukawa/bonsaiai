@@ -31,8 +31,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/shibukawa/hwnpu/ai/text"
-	"github.com/shibukawa/hwnpu/internal/catalog"
+	"github.com/shibukawa/bonsaiai/ai/text"
+	"github.com/shibukawa/bonsaiai/internal/catalog"
 )
 
 type responsesRequest struct {

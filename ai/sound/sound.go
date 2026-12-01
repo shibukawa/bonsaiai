@@ -5,7 +5,7 @@ import (
 	"io"
 	"math"
 
-	"github.com/shibukawa/hwnpu/internal/soundwire"
+	"github.com/shibukawa/bonsaiai/internal/soundwire"
 )
 
 // OffNPUError is the error of a model part of whose programs the NPU's compiler placed off the
@@ -17,7 +17,7 @@ type OffNPUError struct {
 }
 
 func (e *OffNPUError) Error() string {
-	return fmt.Sprintf("sound: %d programs are not all on the NPU, which has made a Mac sluggish and failed; ai.AllowOffNPU (hwnpu-audio --allow-off-npu) goes on anyway", len(e.Programs))
+	return fmt.Sprintf("sound: %d programs are not all on the NPU, which has made a Mac sluggish and failed; ai.AllowOffNPU (bonsaiai-audio --allow-off-npu) goes on anyway", len(e.Programs))
 }
 
 // MIDINote is a note of a MIDI file: its start and end in seconds, its pitch, its velocity (1

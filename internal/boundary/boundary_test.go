@@ -1,5 +1,5 @@
-// Package boundary checks that the packages of hwnpu's clients stay without the engine
-// (docs/design/hwnpud.md, "Clients without the engine"): what they import must not reach the
+// Package boundary checks that the packages of bonsaiai's clients stay without the engine
+// (docs/design/bonsaiaid.md, "Clients without the engine"): what they import must not reach the
 // packages that convert and run the models.
 package boundary
 
@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-const module = "github.com/shibukawa/hwnpu"
+const module = "github.com/shibukawa/bonsaiai"
 
 // light are the packages a client links, which must not reach engine; the list grows as the
 // clients are taken apart from the engine.
@@ -42,10 +42,10 @@ var light = []string{
 	"internal/aiensure",
 	"internal/imagewire",
 	"internal/pixels",
-	"cmd/hwnpu",
-	"cmd/hwnpu-chat",
-	"cmd/hwnpu-image",
-	"cmd/hwnpu-audio",
+	"cmd/bonsaiai",
+	"cmd/bonsaiai-chat",
+	"cmd/bonsaiai-image",
+	"cmd/bonsaiai-audio",
 }
 
 // engine are the packages of the engine: the conversions, the runtimes and the backends.

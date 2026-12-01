@@ -12,16 +12,16 @@ import (
 	"sync"
 	"time"
 
-	"github.com/shibukawa/hwnpu"
-	"github.com/shibukawa/hwnpu/ai/flow"
-	"github.com/shibukawa/hwnpu/ai/sound"
-	"github.com/shibukawa/hwnpu/ai/sound/internal/bridge"
-	"github.com/shibukawa/hwnpu/internal/airole"
-	"github.com/shibukawa/hwnpu/internal/chat"
-	"github.com/shibukawa/hwnpu/internal/llm"
-	"github.com/shibukawa/hwnpu/internal/llm/chain"
-	"github.com/shibukawa/hwnpu/internal/music"
-	"github.com/shibukawa/hwnpu/internal/notes"
+	"github.com/shibukawa/bonsaiai"
+	"github.com/shibukawa/bonsaiai/ai/flow"
+	"github.com/shibukawa/bonsaiai/ai/sound"
+	"github.com/shibukawa/bonsaiai/ai/sound/internal/bridge"
+	"github.com/shibukawa/bonsaiai/internal/airole"
+	"github.com/shibukawa/bonsaiai/internal/chat"
+	"github.com/shibukawa/bonsaiai/internal/llm"
+	"github.com/shibukawa/bonsaiai/internal/llm/chain"
+	"github.com/shibukawa/bonsaiai/internal/music"
+	"github.com/shibukawa/bonsaiai/internal/notes"
 )
 
 // musicGenerator is a music model of the engine (sound.MusicGenerator's). It runs one request
@@ -30,9 +30,9 @@ type musicGenerator struct {
 	mu   sync.Mutex
 	g    *music.Generator
 	p    music.Paths
-	dev  *hwnpu.Device // the generator's (AMD's NPU: its decoder's)
-	side *hwnpu.Device // MusicCoCa's and SpectroStream's encoder's: dev, nil on AMD's NPU (the CPU)
-	st   *music.Styler // loaded at the first style
+	dev  *bonsaiai.Device // the generator's (AMD's NPU: its decoder's)
+	side *bonsaiai.Device // MusicCoCa's and SpectroStream's encoder's: dev, nil on AMD's NPU (the CPU)
+	st   *music.Styler    // loaded at the first style
 	// model is the name of the model in the definitions
 	model string
 	// cpu: the model's device is cpu; amd: the decoder runs on AMD's NPU, the rest on the CPU;
@@ -85,7 +85,7 @@ func loadMusic(ctx context.Context, f airole.Files, e airole.LoadEnv) (io.Closer
 	var err error
 	switch {
 	case m.amd:
-		if m.dev, err = hwnpu.Open(ctx, hwnpu.WithVendor(hwnpu.VendorAMD)); err != nil {
+		if m.dev, err = bonsaiai.Open(ctx, bonsaiai.WithVendor(bonsaiai.VendorAMD)); err != nil {
 			return nil, err
 		}
 	case !m.cpu:

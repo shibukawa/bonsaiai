@@ -5,12 +5,12 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/shibukawa/hwnpu/internal/cache"
-	"github.com/shibukawa/hwnpu/internal/console"
+	"github.com/shibukawa/bonsaiai/internal/cache"
+	"github.com/shibukawa/bonsaiai/internal/console"
 )
 
 // CoreMLKind is the kind of entry of a Core ML package (NAME.mlpackage) in the shared layers:
-// the program of a model the CPU runs converted from its ONNX file (hwnpu's own executor,
+// the program of a model the CPU runs converted from its ONNX file (bonsaiai's own executor,
 // internal/milcpu), made on any OS. A machine that takes it from a source needs neither the
 // ONNX file nor its conversion: what the run reads besides the program is in the package too
 // (part files, onnx.PartExt).
@@ -21,8 +21,8 @@ const CoreMLKind = "coreml"
 const CoreMLTarget = cache.CoreMLTarget
 
 // CoreMLKinds are the kinds of the models converted from ONNX files whose CPU runs their Core ML
-// packages (hwnpu's own executor) with what the run reads beside them in part files: their
-// packages go in the sources as their target (hwnpu-dev models package MODEL/coreml).
+// packages (bonsaiai's own executor) with what the run reads beside them in part files: their
+// packages go in the sources as their target (bonsaiai-dev models package MODEL/coreml).
 var CoreMLKinds = []Kind{KindFace, KindDetect, KindPose, KindSegment, KindOCR, KindPitch, KindNotes}
 
 // isCoreML reports whether path is a Core ML package (NAME.mlpackage) the shared layers take.
@@ -36,7 +36,7 @@ func coreMLRecipe(ctx context.Context, pkg string) (Model, map[string]string) {
 	if r == nil {
 		return Model{}, nil
 	}
-	// a model an app made of a model of the definitions (NAME+HASH: hwnpu-image --device cpu)
+	// a model an app made of a model of the definitions (NAME+HASH: bonsaiai-image --device cpu)
 	// converts the same files: its packages are the definitions' model's
 	if base, _, ok := strings.Cut(m.Name, "+"); ok {
 		if b, found := Lookup(base); found {

@@ -9,8 +9,8 @@ import (
 	"testing"
 
 	sdk "github.com/coder/acp-go-sdk"
-	"github.com/shibukawa/hwnpu/ai/agent/coding"
-	"github.com/shibukawa/hwnpu/ai/text"
+	"github.com/shibukawa/bonsaiai/ai/agent/coding"
+	"github.com/shibukawa/bonsaiai/ai/text"
 )
 
 // dial serves the agent to a client on pipes and initializes it with the client's capabilities.

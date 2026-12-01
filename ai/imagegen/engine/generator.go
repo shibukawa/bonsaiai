@@ -1,6 +1,6 @@
 // Package engine runs ai/imagegen's models in this process: FLUX.2 klein, FLUX.3 klein and Anima
-// of internal/imagegen. ai/engine imports it; ai/imagegen alone is their client through hwnpud
-// (docs/design/hwnpud.md, "Clients without the engine").
+// of internal/imagegen. ai/engine imports it; ai/imagegen alone is their client through bonsaiaid
+// (docs/design/bonsaiaid.md, "Clients without the engine").
 package engine
 
 import (
@@ -18,11 +18,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/shibukawa/hwnpu"
-	"github.com/shibukawa/hwnpu/ai/imagegen"
-	"github.com/shibukawa/hwnpu/ai/imagegen/internal/bridge"
-	"github.com/shibukawa/hwnpu/internal/airole"
-	"github.com/shibukawa/hwnpu/internal/chat"
+	"github.com/shibukawa/bonsaiai"
+	"github.com/shibukawa/bonsaiai/ai/imagegen"
+	"github.com/shibukawa/bonsaiai/ai/imagegen/internal/bridge"
+	"github.com/shibukawa/bonsaiai/internal/airole"
+	"github.com/shibukawa/bonsaiai/internal/chat"
 )
 
 // The families of the models the generator draws with (chat.Model's Family's prefix).
@@ -140,7 +140,7 @@ type family interface {
 // wait.
 type generator struct {
 	mu     sync.Mutex
-	dev    *hwnpu.Device // nil on the CPU interpreter
+	dev    *bonsaiai.Device // nil on the CPU interpreter
 	name   string
 	model  chat.Model // the model of the definitions it was made from
 	family string

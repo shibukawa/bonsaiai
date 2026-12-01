@@ -14,29 +14,29 @@ import (
 	"sort"
 	"testing"
 
-	"github.com/shibukawa/hwnpu/internal/backend"
-	"github.com/shibukawa/hwnpu/internal/backend/coreai"
-	"github.com/shibukawa/hwnpu/internal/imagegen/flux2klein/mil"
-	"github.com/shibukawa/hwnpu/internal/imagegen/fluxvae"
-	"github.com/shibukawa/hwnpu/internal/imagegen/milpart"
-	"github.com/shibukawa/hwnpu/internal/llm"
-	"github.com/shibukawa/hwnpu/internal/mlpackage"
-	"github.com/shibukawa/hwnpu/internal/types"
+	"github.com/shibukawa/bonsaiai/internal/backend"
+	"github.com/shibukawa/bonsaiai/internal/backend/coreai"
+	"github.com/shibukawa/bonsaiai/internal/imagegen/flux2klein/mil"
+	"github.com/shibukawa/bonsaiai/internal/imagegen/fluxvae"
+	"github.com/shibukawa/bonsaiai/internal/imagegen/milpart"
+	"github.com/shibukawa/bonsaiai/internal/llm"
+	"github.com/shibukawa/bonsaiai/internal/mlpackage"
+	"github.com/shibukawa/bonsaiai/internal/types"
 )
 
 // TestVaeProbe runs pieces of FLUX.2 klein's decoder at 512 x 512 (the last residual block, s8,
 // and the head, s9, where an M3's Neural Engine drew bands every 112 rows) as programs of their
-// own, the same input each, and writes the outputs to HWNPU_TEST_VAEPROBE_OUT. Run it once with
-// HWNPU_COREAI_UNITS=cpu (the reference) and once without, then with HWNPU_TEST_VAEPROBE_REF set
+// own, the same input each, and writes the outputs to BONSAIAI_TEST_VAEPROBE_OUT. Run it once with
+// BONSAIAI_COREAI_UNITS=cpu (the reference) and once without, then with BONSAIAI_TEST_VAEPROBE_REF set
 // to the CPU's folder it compares: PSNR and the rows whose error stands out.
-// HWNPU_TEST_VAEPROBE_ROOT is the checkpoint (vae/ of black-forest-labs/FLUX.2-klein-4B).
+// BONSAIAI_TEST_VAEPROBE_ROOT is the checkpoint (vae/ of black-forest-labs/FLUX.2-klein-4B).
 func TestVaeProbe(t *testing.T) {
-	root, out := os.Getenv("HWNPU_TEST_VAEPROBE_ROOT"), os.Getenv("HWNPU_TEST_VAEPROBE_OUT")
+	root, out := os.Getenv("BONSAIAI_TEST_VAEPROBE_ROOT"), os.Getenv("BONSAIAI_TEST_VAEPROBE_OUT")
 	if root == "" || out == "" {
-		t.Skip("HWNPU_TEST_VAEPROBE_ROOT and HWNPU_TEST_VAEPROBE_OUT run it")
+		t.Skip("BONSAIAI_TEST_VAEPROBE_ROOT and BONSAIAI_TEST_VAEPROBE_OUT run it")
 	}
-	ref := os.Getenv("HWNPU_TEST_VAEPROBE_REF")
-	only := os.Getenv("HWNPU_TEST_VAEPROBE_ONLY")
+	ref := os.Getenv("BONSAIAI_TEST_VAEPROBE_REF")
+	only := os.Getenv("BONSAIAI_TEST_VAEPROBE_ONLY")
 	vc, err := mil.ReadVae(root)
 	if err != nil {
 		t.Fatal(err)
@@ -246,17 +246,17 @@ func bytesf32(b []byte) []float32 {
 	return v
 }
 
-// TestVaeChain runs a real picture (HWNPU_TEST_VAEPROBE_IMAGE, a PNG, scaled to 512 x 512) through
+// TestVaeChain runs a real picture (BONSAIAI_TEST_VAEPROBE_IMAGE, a PNG, scaled to 512 x 512) through
 // FLUX.2 klein's encoder and decoder at 512 x 512, each stage a program of the export's form (a
-// function per size). With HWNPU_DEV=coreai.units=cpu it writes every decoder stage's input and
-// output to HWNPU_TEST_VAEPROBE_OUT (the reference); without, it runs each decoder stage from the
-// reference's input (HWNPU_TEST_VAEPROBE_REF) and compares its output with the reference's.
+// function per size). With BONSAIAI_DEV=coreai.units=cpu it writes every decoder stage's input and
+// output to BONSAIAI_TEST_VAEPROBE_OUT (the reference); without, it runs each decoder stage from the
+// reference's input (BONSAIAI_TEST_VAEPROBE_REF) and compares its output with the reference's.
 func TestVaeChain(t *testing.T) {
-	root, out, img := os.Getenv("HWNPU_TEST_VAEPROBE_ROOT"), os.Getenv("HWNPU_TEST_VAEPROBE_OUT"), os.Getenv("HWNPU_TEST_VAEPROBE_IMAGE")
+	root, out, img := os.Getenv("BONSAIAI_TEST_VAEPROBE_ROOT"), os.Getenv("BONSAIAI_TEST_VAEPROBE_OUT"), os.Getenv("BONSAIAI_TEST_VAEPROBE_IMAGE")
 	if root == "" || out == "" {
-		t.Skip("HWNPU_TEST_VAEPROBE_ROOT and HWNPU_TEST_VAEPROBE_OUT run it")
+		t.Skip("BONSAIAI_TEST_VAEPROBE_ROOT and BONSAIAI_TEST_VAEPROBE_OUT run it")
 	}
-	ref := os.Getenv("HWNPU_TEST_VAEPROBE_REF")
+	ref := os.Getenv("BONSAIAI_TEST_VAEPROBE_REF")
 	vc, err := mil.ReadVae(root)
 	if err != nil {
 		t.Fatal(err)
@@ -294,7 +294,7 @@ func TestVaeChain(t *testing.T) {
 	if ref == "" {
 		// the reference: the picture through the encoder, then each decoder stage
 		if img == "" {
-			t.Fatal("HWNPU_TEST_VAEPROBE_IMAGE: the picture to encode")
+			t.Fatal("BONSAIAI_TEST_VAEPROBE_IMAGE: the picture to encode")
 		}
 		x, err := picture512(img)
 		if err != nil {

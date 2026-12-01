@@ -10,11 +10,11 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/shibukawa/hwnpu/ai/text/internal/bridge"
-	"github.com/shibukawa/hwnpu/internal/airole"
-	"github.com/shibukawa/hwnpu/internal/chat"
-	"github.com/shibukawa/hwnpu/internal/llm"
-	"github.com/shibukawa/hwnpu/internal/systemone"
+	"github.com/shibukawa/bonsaiai/ai/text/internal/bridge"
+	"github.com/shibukawa/bonsaiai/internal/airole"
+	"github.com/shibukawa/bonsaiai/internal/chat"
+	"github.com/shibukawa/bonsaiai/internal/llm"
+	"github.com/shibukawa/bonsaiai/internal/systemone"
 )
 
 func prepareEmbed(e airole.PrepareEnv) (f airole.Files, err error) {

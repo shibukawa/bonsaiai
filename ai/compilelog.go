@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/shibukawa/hwnpu/internal/console"
+	"github.com/shibukawa/bonsaiai/internal/console"
 )
 
 // How far the Neural Engine's compiler is in a program of several functions, from its log

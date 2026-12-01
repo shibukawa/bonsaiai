@@ -7,10 +7,10 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/shibukawa/hwnpu/internal/airole"
-	"github.com/shibukawa/hwnpu/internal/llm"
-	"github.com/shibukawa/hwnpu/internal/music"
-	"github.com/shibukawa/hwnpu/internal/pitch"
+	"github.com/shibukawa/bonsaiai/internal/airole"
+	"github.com/shibukawa/bonsaiai/internal/llm"
+	"github.com/shibukawa/bonsaiai/internal/music"
+	"github.com/shibukawa/bonsaiai/internal/pitch"
 )
 
 // TestPartNames: the programs' names as pitch.Prepare, notes.Prepare and sfx.Prepare give them.
@@ -22,7 +22,7 @@ func TestPartNames(t *testing.T) {
 		t.Errorf("notes %q", got)
 	}
 	xs := effectExports("fp16", "lut8", "-sin-native")
-	if len(xs) != 3 || xs[0].name != "hwnpu-text-r1-fp16" || xs[1].name != "hwnpu-dit-r1-lut8" || xs[2].name != "hwnpu-dac-r3-fp16-sin-native" ||
+	if len(xs) != 3 || xs[0].name != "bonsaiai-text-r1-fp16" || xs[1].name != "bonsaiai-dit-r1-lut8" || xs[2].name != "bonsaiai-dac-r3-fp16-sin-native" ||
 		xs[0].from[0] != "text_encoder/model-00001-of-00002.safetensors" || xs[2].from[0] != "vae/vae_128d_48k.pth" {
 		t.Errorf("sfx exports %+v", xs)
 	}

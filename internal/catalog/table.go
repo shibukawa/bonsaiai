@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/shibukawa/hwnpu/internal/envfile"
+	"github.com/shibukawa/bonsaiai/internal/envfile"
 )
 
 // PolicyError is the error of a model the policy refuses.
@@ -58,11 +58,11 @@ func MemoryTag(tag string) (int, bool) {
 // tagOf is a tag as tags are compared: lower case, dots kept (0.8b and 08b are not the same).
 func tagOf(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
 
-// TableVersion is the version of the definition files this hwnpu reads (models.yaml's version).
+// TableVersion is the version of the definition files this bonsaiai reads (models.yaml's version).
 const TableVersion = 1
 
 // ModelsUsage is the usage of the -models flag of the commands that pick models.
-const ModelsUsage = "definition files read over the built-in models.yaml, the machine's (/etc/hwnpu/models.yaml) and yours (~/.config/hwnpu/models.yaml, %LOCALAPPDATA%\\hwnpu\\models.yaml on Windows, HWNPU_MODELS), comma separated: models, uses and aliases of your own (docs/model-table.md)"
+const ModelsUsage = "definition files read over the built-in models.yaml, the machine's (/etc/bonsaiai/models.yaml) and yours (~/.config/bonsaiai/models.yaml, %LOCALAPPDATA%\\bonsaiai\\models.yaml on Windows, BONSAIAI_MODELS), comma separated: models, uses and aliases of your own (docs/model-table.md)"
 
 // LicenseEnv is the variable of the licenses accepted without asking: their ids, or all.
-const LicenseEnv = "HWNPU_ACCEPT_LICENSE"
+const LicenseEnv = "BONSAIAI_ACCEPT_LICENSE"

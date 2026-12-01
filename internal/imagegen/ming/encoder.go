@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/shibukawa/hwnpu/internal/f32"
+	"github.com/shibukawa/bonsaiai/internal/f32"
 	"io"
 	"math"
 	"os"
@@ -12,12 +12,12 @@ import (
 	"slices"
 	"time"
 
-	"github.com/shibukawa/hwnpu"
-	"github.com/shibukawa/hwnpu/internal/console"
-	"github.com/shibukawa/hwnpu/internal/imagegen/ming/mil"
-	"github.com/shibukawa/hwnpu/internal/llm"
-	"github.com/shibukawa/hwnpu/internal/llm/experts"
-	"github.com/shibukawa/hwnpu/internal/llm/runner"
+	"github.com/shibukawa/bonsaiai"
+	"github.com/shibukawa/bonsaiai/internal/console"
+	"github.com/shibukawa/bonsaiai/internal/imagegen/ming/mil"
+	"github.com/shibukawa/bonsaiai/internal/llm"
+	"github.com/shibukawa/bonsaiai/internal/llm/experts"
+	"github.com/shibukawa/bonsaiai/internal/llm/runner"
 )
 
 // TextEncoder runs Ling over a prompt's rows and gives the hidden states the image model reads
@@ -29,7 +29,7 @@ type TextEncoder struct {
 	l    Ling
 	m    *TextManifest
 	dir  string
-	dev  *hwnpu.Device
+	dev  *bonsaiai.Device
 	w    llm.Weights
 	host *experts.Host
 	bias map[int][]float32
@@ -52,7 +52,7 @@ type TextEncoder struct {
 // OpenText opens the text encoder of the export dir (ConvertText) over the derived checkpoint
 // (DeriveMXFP4), on dev, or with the CPU interpreter when dev is nil. log, when not nil, shows
 // the programs' loads.
-func OpenText(dev *hwnpu.Device, dir, derived string, log io.Writer) (*TextEncoder, error) {
+func OpenText(dev *bonsaiai.Device, dir, derived string, log io.Writer) (*TextEncoder, error) {
 	m, err := ReadTextManifest(dir)
 	if err != nil {
 		return nil, err

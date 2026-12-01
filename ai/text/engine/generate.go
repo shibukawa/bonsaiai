@@ -11,8 +11,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/shibukawa/hwnpu/ai/text"
-	"github.com/shibukawa/hwnpu/internal/chat"
+	"github.com/shibukawa/bonsaiai/ai/text"
+	"github.com/shibukawa/bonsaiai/internal/chat"
 )
 
 // request is the generation of the options given: sampling s (nil: def), maxTokens (0: 1024,
@@ -40,7 +40,7 @@ func thinkBudget(b int) int {
 	return b
 }
 
-// generate answers msgs on e as hwnpu-chat and its server do: it renders the prompt, reads it,
+// generate answers msgs on e as bonsaiai-chat and its server do: it renders the prompt, reads it,
 // generates, tells fn what each token adds (holding back what may become a stop text) and takes
 // the answer apart.
 func generate(ctx context.Context, e *chat.Engine, msgs []chat.Message, tools []chat.Tool, opts chat.Options, req chat.Request, budget int, stops []string, fn func(text.Delta) bool) (text.Answer, error) {

@@ -9,13 +9,13 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/shibukawa/hwnpu"
-	"github.com/shibukawa/hwnpu/internal/chat"
-	"github.com/shibukawa/hwnpu/internal/console"
-	"github.com/shibukawa/hwnpu/internal/llm"
-	llmrunner "github.com/shibukawa/hwnpu/internal/llm/runner"
-	"github.com/shibukawa/hwnpu/internal/mlpackage"
-	"github.com/shibukawa/hwnpu/internal/onnx"
+	"github.com/shibukawa/bonsaiai"
+	"github.com/shibukawa/bonsaiai/internal/chat"
+	"github.com/shibukawa/bonsaiai/internal/console"
+	"github.com/shibukawa/bonsaiai/internal/llm"
+	llmrunner "github.com/shibukawa/bonsaiai/internal/llm/runner"
+	"github.com/shibukawa/bonsaiai/internal/mlpackage"
+	"github.com/shibukawa/bonsaiai/internal/onnx"
 )
 
 // ProgramRevision counts the changes to the programs OpenProgram writes that call for
@@ -29,7 +29,7 @@ const ProgramRevision = 1
 // takes the size. The sizes are CPUSizes'. path "" (the ONNX file not downloaded: the Core ML
 // packages taken from the shared layers, PreparePrograms) runs the programs in dir alone, their
 // outputs' shapes from their metadata; a size with no program there is then an error.
-func OpenProgram(ctx context.Context, dev *hwnpu.Device, backend, path, dir string) (*Detector, error) {
+func OpenProgram(ctx context.Context, dev *bonsaiai.Device, backend, path, dir string) (*Detector, error) {
 	r := &programRunner{dev: dev, backend: backend, dir: dir, strides: []int{8, 16, 32}}
 	if r.backend == "" {
 		r.backend = llm.BackendCoreML
@@ -59,7 +59,7 @@ func (r *programRunner) load(path string) error {
 // programRunner runs a size's program, loaded for the first picture that takes it.
 type programRunner struct {
 	g       *onnx.Graph
-	dev     *hwnpu.Device
+	dev     *bonsaiai.Device
 	backend string
 	dir     string
 	strides []int
@@ -68,7 +68,7 @@ type programRunner struct {
 	shapes [][]int
 	prog   llmrunner.Program
 	// x is the input of the last picture, kept for the next (a picture of 320 x 256 is 1 MB of
-	// floats: on hwnpu's CPU executor, made anew each time, the garbage collector ran every
+	// floats: on bonsaiai's CPU executor, made anew each time, the garbage collector ran every
 	// few pictures); xw and xh its picture's size, outside which it is zeros
 	x      []float32
 	xw, xh int
@@ -169,7 +169,7 @@ func (r *programRunner) convert(ctx context.Context, W, H int) (string, error) {
 		return "", err
 	}
 	_, err = llm.WritePart(path, r.program(W, H), nil, llm.Options{Format: format, Backend: r.backend}, func(pkg *mlpackage.Package) {
-		pkg.Description = fmt.Sprintf("YuNet (face_detection_yunet_2023mar), %dx%d, %s (hwnpu)", W, H, format)
+		pkg.Description = fmt.Sprintf("YuNet (face_detection_yunet_2023mar), %dx%d, %s (bonsaiai)", W, H, format)
 		if r.backend == llm.BackendCoreML {
 			// the CPU's package, which a machine may run without the ONNX file (the Core AI
 			// export and Intel's IR stay as they were)
@@ -249,7 +249,7 @@ func (r *programRunner) use(ctx context.Context, W, H int) error {
 
 // metaOutShapes is the program's metadata that holds its outputs' shapes (formatShapes), which a
 // run without the ONNX file splits the program's output by.
-const metaOutShapes = "hwnpu.outshapes"
+const metaOutShapes = "bonsaiai.outshapes"
 
 // outShapes are the outputs' shapes of the program of W x H, built again without writing it.
 func (r *programRunner) outShapes(W, H int) ([][]int, error) {

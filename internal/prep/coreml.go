@@ -1,20 +1,20 @@
 package prep
 
 import (
-	"github.com/shibukawa/hwnpu/internal/airole"
-	"github.com/shibukawa/hwnpu/internal/cache"
-	"github.com/shibukawa/hwnpu/internal/chat"
-	"github.com/shibukawa/hwnpu/internal/imagedev"
-	"github.com/shibukawa/hwnpu/internal/llm"
-	"github.com/shibukawa/hwnpu/internal/notes"
-	"github.com/shibukawa/hwnpu/internal/pitch"
-	"github.com/shibukawa/hwnpu/internal/pose"
-	"github.com/shibukawa/hwnpu/internal/vision/detect"
-	"github.com/shibukawa/hwnpu/internal/vision/face"
-	"github.com/shibukawa/hwnpu/internal/vision/segment"
+	"github.com/shibukawa/bonsaiai/internal/airole"
+	"github.com/shibukawa/bonsaiai/internal/cache"
+	"github.com/shibukawa/bonsaiai/internal/chat"
+	"github.com/shibukawa/bonsaiai/internal/imagedev"
+	"github.com/shibukawa/bonsaiai/internal/llm"
+	"github.com/shibukawa/bonsaiai/internal/notes"
+	"github.com/shibukawa/bonsaiai/internal/pitch"
+	"github.com/shibukawa/bonsaiai/internal/pose"
+	"github.com/shibukawa/bonsaiai/internal/vision/detect"
+	"github.com/shibukawa/bonsaiai/internal/vision/face"
+	"github.com/shibukawa/bonsaiai/internal/vision/segment"
 )
 
-// The Core ML packages of the models the CPU runs converted (cache.CoreMLTarget): what hwnpu's
+// The Core ML packages of the models the CPU runs converted (cache.CoreMLTarget): what bonsaiai's
 // own executor runs where the definitions put the model on the CPU (models.yaml's device: cpu),
 // made from the ONNX file once here and put in the sources, so that such a machine takes them in
 // place of the ONNX file and its conversion. What a run reads besides a program goes in its package

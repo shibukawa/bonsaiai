@@ -12,30 +12,30 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shibukawa/hwnpu/internal/cache"
-	"github.com/shibukawa/hwnpu/internal/mem"
+	"github.com/shibukawa/bonsaiai/internal/cache"
+	"github.com/shibukawa/bonsaiai/internal/mem"
 )
 
-// The Neural Engine is used by one hwnpu process at a time: two at once have frozen a Mac (M1:
+// The Neural Engine is used by one bonsaiai process at a time: two at once have frozen a Mac (M1:
 // predictions that never return, processes that neither Ctrl+C nor kill -9 ends, the next
 // commands stuck behind them). OpenDevice takes an exclusive lock on a file for the Core ML
 // backend and keeps it while the process lives (the kernel drops it when the process ends); a
-// second process waits for it, saying which process holds it. It is not skipped: hwnpud
-// (docs/design/hwnpud.md) is how several apps share the Neural Engine. A process started by one
+// second process waits for it, saying which process holds it. It is not skipped: bonsaiaid
+// (docs/design/bonsaiaid.md) is how several apps share the Neural Engine. A process started by one
 // that holds the lock runs under it (NPULockEnv: tools/coreai/aicheck locked, for a series of
 // commands no other process is to come between).
 //
 // AMD's NPU takes the same lock for a chat model's IRON export (chat's loadIRON): one chat model
 // uses all of its hardware contexts, a second process's CREATE_HWCTX right after another's
-// contexts ended fails now and then, and hwnpud's engine holds the NPU for every client.
+// contexts ended fails now and then, and bonsaiaid's engine holds the NPU for every client.
 
 var npuLock struct {
 	sync.Mutex
 	f *os.File
 }
 
-// npuLockPath is the lock's file: hwnpu/neural-engine.lock in the user's cache, whatever cache the
-// process runs on (HWNPU_CACHE, cache.SetRoot). The NPU is the machine's: a session with a cache
+// npuLockPath is the lock's file: bonsaiai/neural-engine.lock in the user's cache, whatever cache the
+// process runs on (BONSAIAI_CACHE, cache.SetRoot). The NPU is the machine's: a session with a cache
 // of its own took a lock of its own, and ran on the Neural Engine beside a session with the usual
 // cache (2026-11-26). go test's is in the test's cache.
 func npuLockPath() string { return npuLockFile(testing.Testing()) }
@@ -49,7 +49,7 @@ func npuLockFile(test bool) string {
 	if err != nil {
 		d = os.TempDir()
 	}
-	return filepath.Join(d, "hwnpu", name)
+	return filepath.Join(d, "bonsaiai", name)
 }
 
 // lockNPU takes the lock unless this process has it, waiting until ctx ends.
@@ -120,7 +120,7 @@ func lockNPU(ctx context.Context) error {
 //
 // What is on the Neural Engine is known for the whole machine alone (mem.NPUWired), other
 // programs' share included. To tell the two apart, a process writes into the lock file what was
-// on it when its own wait ended (base: nothing of hwnpu's): the next process waits for what is
+// on it when its own wait ended (base: nothing of bonsaiai's): the next process waits for what is
 // over that.
 const (
 	lockBaseKey = "base "                // the lock file's second line: lockBaseKey and the bytes
@@ -133,7 +133,7 @@ const (
 )
 
 // lockBase is the base a lock file's content names, 0 when it names none (a file of an older
-// hwnpu, or of a process that could not read the memory).
+// bonsaiai, or of a process that could not read the memory).
 func lockBase(content []byte) int64 {
 	for _, line := range strings.Split(string(content), "\n") {
 		if v, ok := strings.CutPrefix(line, lockBaseKey); ok {
@@ -193,7 +193,7 @@ func npuName() string {
 
 // NPULockEnv names the descriptor of the lock a process was started under (RunLocked): the
 // process that started it holds the lock, and keeps it until it ends itself.
-const NPULockEnv = "HWNPU_NPU_LOCK_FD"
+const NPULockEnv = "BONSAIAI_NPU_LOCK_FD"
 
 // inheritedNPULock is the lock's file passed on by the process that started this one holding it
 // (NPULockEnv), nil without one: a descriptor of the lock's own file (path) that the lock is
@@ -228,6 +228,6 @@ func NPULockFile() *os.File {
 }
 
 // LockNPU takes the NPU's lock as OpenDevice does, for what opens the device by other means:
-// hwnpu-dev probe cache, whose measurements another process compiling for the Neural Engine
+// bonsaiai-dev probe cache, whose measurements another process compiling for the Neural Engine
 // would spoil, and the chat models' IRON exports on AMD. It is held until the process ends.
 func LockNPU(ctx context.Context) error { return lockNPU(ctx) }

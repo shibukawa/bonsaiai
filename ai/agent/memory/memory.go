@@ -1,7 +1,7 @@
 // Package memory is the notes an agent keeps between conversations: what the user asked it to
 // remember (a preference, a command of the project, a fact). Where they are kept is a Store,
 // an interface an app implements for its own place (a file, a database, a server); File is a
-// file of JSON lines and Dir a directory of named sets of them, which hwnpu-chat agent keeps
+// file of JSON lines and Dir a directory of named sets of them, which bonsaiai-chat agent keeps
 // in the user's settings (DefaultDir), out of the cache.
 //
 // The notes reach a model in two ways, both without asking it anything (docs/design/agent-memory.md).
@@ -39,7 +39,7 @@ type Store interface {
 	Forget(ctx context.Context, id int) error
 }
 
-// Sets are named sets of notes, such as one for each project: hwnpu-chat agent's /session.
+// Sets are named sets of notes, such as one for each project: bonsaiai-chat agent's /session.
 type Sets interface {
 	// Names are the sets there are, in order.
 	Names(ctx context.Context) ([]string, error)

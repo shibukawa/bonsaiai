@@ -1,12 +1,12 @@
 // Package bridge joins ai/speech, the client of the speech models, to ai/speech/engine, which
 // runs them in this process: the roles whose Prepare and Load the engine sets, and how a model of
-// the engine becomes the client's type (docs/design/hwnpud.md, "Clients without the engine").
+// the engine becomes the client's type (docs/design/bonsaiaid.md, "Clients without the engine").
 package bridge
 
 import (
 	"io"
 
-	"github.com/shibukawa/hwnpu/internal/airole"
+	"github.com/shibukawa/bonsaiai/internal/airole"
 )
 
 // Roles are ai/speech's roles by name (transcribe, speak), which the engine gives their Prepare

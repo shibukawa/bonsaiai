@@ -5,7 +5,7 @@ import (
 	"io"
 )
 
-// Proxy dispatches calls on a client model either to a remote Handle in hwnpud or to a local
+// Proxy dispatches calls on a client model either to a remote Handle in bonsaiaid or to a local
 // engine implementation L in this process.
 type Proxy[L io.Closer] struct {
 	remote *Handle

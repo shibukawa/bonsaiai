@@ -376,7 +376,7 @@ func TestStopDevice(t *testing.T) {
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	d, ok := DeviceMark("q128-last", "Request cancelled", "2026-11-26", "hwnpu-chat", true)
+	d, ok := DeviceMark("q128-last", "Request cancelled", "2026-11-26", "bonsaiai-chat", true)
 	if !ok {
 		t.Fatal("no mark of a failed first call")
 	}
