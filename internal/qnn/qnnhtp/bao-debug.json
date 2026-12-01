@@ -1,0 +1,9 @@
+{
+  "bitcode_stripped": true,
+  "original_sha256": "8fbcb76891dac08380bf70dda67ad5c2998e1fb6d9fdd96d850828e949a5a46d",
+  "removed_bitcode_bytes": 0,
+  "removed_bitcode_sections": 0,
+  "removed_sections": 1,
+  "runtime_unwind_preserved": true,
+  "stripped": true
+}

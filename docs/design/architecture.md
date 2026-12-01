@@ -113,18 +113,22 @@ Distribution and license:
   distributed and sublicensed only as incorporated in an application, never standalone; no reverse
   engineering; Qualcomm may end the license without cause; some uses are prohibited (section 2(d)).
 - The application is bonsaiaid: only it opens the NPU, and `ai` clients talk to it over a socket.
-  Release builds of bonsaiaid for windows/arm64 embed `QnnHtp.dll` and ship `LICENSE.pdf` (planned:
-  build tag `qnnembed`, CI puts the DLL in place from the QAIRT zip).
-- The DLL is never committed, as a file or as Go bytes: the module proxy would keep it for good, and
-  the repository would be a standalone distribution. `go get` stays clean.
-- Bao (github.com/moriyoshi/bao, v0.0.9) translates `QnnHtp.dll` into a Go package that loads the
-  DLL's image from memory: `bao build -target windows/arm64 -symbol QnnInterface_getProviders
-  -package qnnhtp -o internal/qnn/qnnhtp QnnHtp.dll`, then `qnn.LoadAddr(qnnhtp.SymbolAddr0())`
-  (`internal/qnn` tests with `-tags qnnbao`). On the X2 Plus it runs as the DLL does (HNRD path,
-  binaries saved and read back, the same speed; +4.6 MB). It has no module handle, so QnnHtp logs
-  "Failed to get library path from the function pointer." and carries on. Bao patches the DLL's
-  code (TLS loads, imports), so the generated package is kept out of the repository for now.
-- Builds from source (`go install`, `bonsaiai-dev`, `go test`, apps linking the engine) set
+- Bao (github.com/moriyoshi/bao, v0.0.9) translates `QnnHtp.dll` into `internal/qnn/qnnhtp`, a Go
+  package that links the DLL's image into the binary and loads it from memory. Its README.md and
+  `gen.sh` hold the recipe (QAIRT 2.52.0.261104, `bao build -target windows/arm64 -symbol
+  QnnInterface_getProviders -package qnnhtp`), and it carries Qualcomm's `LICENSE.pdf` and notices.
+  Programs built with the tag `qnnbao` (windows/arm64) load it when `BONSAIAI_QNN_LIB` is not set
+  (`backend/qnn`'s `linked`, `qnn.LoadAddr(qnnhtp.SymbolAddr0())`); the planned `qnnembed` is this.
+- The package is committed (2026-12-02), so the DLL's object code is in the module. It is internal:
+  only BonsaiAI's programs can import it, which keeps it incorporated in this application, not a
+  library others take. Default builds leave it out (no tag), and `go get` of the module downloads
+  it (4.5 MB) but does not link it.
+- On the X2 Plus it runs as the DLL does: the HNRD path, binaries saved and read back,
+  bonsaiaid → bonsaiai-chat with LFM3-1.7B at 23.4 tokens/s with burst; the binary grows 4.6 MB. It
+  has no module handle, so QnnHtp logs "Failed to get library path from the function pointer." and
+  carries on. Bao patches the DLL's code (TLS loads, imports); `gen.sh` gives the same files on every
+  run.
+- Builds from source without `qnnbao` (`go install`, `bonsaiai-dev`, `go test`, apps linking the engine) set
   `BONSAIAI_QNN_LIB` to a `QnnHtp.dll` the developer took from the QAIRT zip
   (`softwarecenter.qualcomm.com/api/download/software/sdks/Qualcomm_AI_Runtime_Community/All/<v>/v<v>.zip`,
   no login; HEAD answers 403, a ranged GET 206). 2.52.0.261104's

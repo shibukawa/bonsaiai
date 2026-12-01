@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "bao_version": "v0.0.9",
+  "target": {
+    "target": "windows/arm64",
+    "rust_target": "aarch64-pc-windows-gnullvm",
+    "native_object": "COFF"
+  },
+  "source": "QnnHtp.dll",
+  "source_sha256": "8fbcb76891dac08380bf70dda67ad5c2998e1fb6d9fdd96d850828e949a5a46d",
+  "combined_sha256": "8fbcb76891dac08380bf70dda67ad5c2998e1fb6d9fdd96d850828e949a5a46d",
+  "symbols": [
+    "QnnInterface_getProviders"
+  ],
+  "producer_commands": null
+}

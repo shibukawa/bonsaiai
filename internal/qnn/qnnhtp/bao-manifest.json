@@ -1,0 +1,1640 @@
+{
+  "artifacts": {
+    "dll_windows_arm64.bin": "6a894a413b83ccf57620148ac3335b773e9d1bf5f3e0cc119aa969ca0fd52821",
+    "native_0_windows_arm64.syso": "5b395446a25844679d72a36a797d9956333c0543c88ae22e5eddae903656c147",
+    "native_1_windows_arm64.syso": "906b8fcf1baef92483dea2d1a0ba4933e6e4643966faf7370498e0415267ca75"
+  },
+  "boundaries": "explicit quiescent Shutdown; exceptions remain in native code; declared system/runtime DLLs must be installed; GNU Rust std uses bundled matching unwind/CRT wrapper archives; managed FLS keys stay inside this image",
+  "constructors": null,
+  "crt_lifecycle": true,
+  "data_imports": null,
+  "imports": [
+    {
+      "Local": "bao_win_a1d39e4e3c7fb568_imp_FlsAlloc",
+      "Name": "FlsAlloc",
+      "DLL": "kernel32.dll"
+    },
+    {
+      "Local": "bao_win_a1d39e4e3c7fb568_imp_FlsFree",
+      "Name": "FlsFree",
+      "DLL": "kernel32.dll"
+    },
+    {
+      "Local": "bao_win_a1d39e4e3c7fb568_imp_FlsGetValue",
+      "Name": "FlsGetValue",
+      "DLL": "kernel32.dll"
+    },
+    {
+      "Local": "bao_win_a1d39e4e3c7fb568_imp_FlsSetValue",
+      "Name": "FlsSetValue",
+      "DLL": "kernel32.dll"
+    },
+    {
+      "Local": "bao_win_a1d39e4e3c7fb568_imp_GetProcessHeap",
+      "Name": "GetProcessHeap",
+      "DLL": "kernel32.dll"
+    },
+    {
+      "Local": "bao_win_a1d39e4e3c7fb568_imp_HeapAlloc",
+      "Name": "HeapAlloc",
+      "DLL": "kernel32.dll"
+    },
+    {
+      "Local": "bao_win_a1d39e4e3c7fb568_imp_HeapFree",
+      "Name": "HeapFree",
+      "DLL": "kernel32.dll"
+    },
+    {
+      "Local": "bao_win_a1d39e4e3c7fb568_imp_RaiseException",
+      "Name": "RaiseException",
+      "DLL": "kernel32.dll"
+    },
+    {
+      "Local": "bao_win_a1d39e4e3c7fb568_imp_RaiseFailFastException",
+      "Name": "RaiseFailFastException",
+      "DLL": "kernel32.dll"
+    },
+    {
+      "Local": "bao_win_a1d39e4e3c7fb568_imp_Sleep",
+      "Name": "Sleep",
+      "DLL": "kernel32.dll"
+    },
+    {
+      "Local": "bao_win_a1d39e4e3c7fb568_imp_free",
+      "Name": "free",
+      "DLL": "ucrtbase.dll"
+    }
+  ],
+  "namespace": "bao_win_a1d39e4e3c7fb568_",
+  "profile": "Windows COFF; C ABI exports, CRT/TLS and native unwinding",
+  "target": "windows/arm64",
+  "tls": {
+    "Symbol": "bao_win_a1d39e4e3c7fb568_tls_template",
+    "Size": 4517,
+    "Alignment": 16,
+    "Accesses": 2
+  },
+  "unwind_tables": [
+    {
+      "Symbol": "bao_win_a1d39e4e3c7fb568_pdata_1_6",
+      "Count": 23,
+      "Order": "RtlAddFunctionTable"
+    }
+  ],
+  "windows_dll": {
+    "base_relocations": 3376,
+    "entry_point": 3042624,
+    "exports": [
+      {
+        "Name": "??0BFloat16@@QEAA@$$QEAU0@@Z",
+        "RVA": 529472,
+        "Function": true
+      },
+      {
+        "Name": "??0BFloat16@@QEAA@AEBU0@@Z",
+        "RVA": 529472,
+        "Function": true
+      },
+      {
+        "Name": "??0BFloat16@@QEAA@M@Z",
+        "RVA": 529488,
+        "Function": true
+      },
+      {
+        "Name": "??0BFloat16@@QEAA@XZ",
+        "RVA": 529552,
+        "Function": true
+      },
+      {
+        "Name": "??0Float16@@QEAA@$$QEAU0@@Z",
+        "RVA": 529472,
+        "Function": true
+      },
+      {
+        "Name": "??0Float16@@QEAA@AEBU0@@Z",
+        "RVA": 529472,
+        "Function": true
+      },
+      {
+        "Name": "??0Float16@@QEAA@M@Z",
+        "RVA": 529872,
+        "Function": true
+      },
+      {
+        "Name": "??0Float16@@QEAA@N@Z",
+        "RVA": 530064,
+        "Function": true
+      },
+      {
+        "Name": "??0Float16@@QEAA@XZ",
+        "RVA": 529552,
+        "Function": true
+      },
+      {
+        "Name": "??4?$numeric_limits@UBFloat16@@@std@@QEAAAEAV01@$$QEAV01@@Z",
+        "RVA": 80256,
+        "Function": true
+      },
+      {
+        "Name": "??4?$numeric_limits@UBFloat16@@@std@@QEAAAEAV01@AEBV01@@Z",
+        "RVA": 80256,
+        "Function": true
+      },
+      {
+        "Name": "??4?$numeric_limits@UFloat16@@@std@@QEAAAEAV01@$$QEAV01@@Z",
+        "RVA": 80256,
+        "Function": true
+      },
+      {
+        "Name": "??4?$numeric_limits@UFloat16@@@std@@QEAAAEAV01@AEBV01@@Z",
+        "RVA": 80256,
+        "Function": true
+      },
+      {
+        "Name": "??4BFloat16@@QEAAAEAU0@$$QEAU0@@Z",
+        "RVA": 529472,
+        "Function": true
+      },
+      {
+        "Name": "??4BFloat16@@QEAAAEAU0@AEBU0@@Z",
+        "RVA": 529472,
+        "Function": true
+      },
+      {
+        "Name": "??4Float16@@QEAAAEAU0@$$QEAU0@@Z",
+        "RVA": 529472,
+        "Function": true
+      },
+      {
+        "Name": "??4Float16@@QEAAAEAU0@AEBU0@@Z",
+        "RVA": 529472,
+        "Function": true
+      },
+      {
+        "Name": "??BBFloat16@@QEBAMXZ",
+        "RVA": 539616,
+        "Function": true
+      },
+      {
+        "Name": "??BFloat16@@QEBAMXZ",
+        "RVA": 539632,
+        "Function": true
+      },
+      {
+        "Name": "?combine_pkg_op_name@hnnx@@3P6A?AV?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@PEBD0@ZEA",
+        "RVA": 4371560,
+        "Function": false
+      },
+      {
+        "Name": "?denorm_min@?$numeric_limits@UBFloat16@@@std@@SA?AUBFloat16@@XZ",
+        "RVA": 613168,
+        "Function": true
+      },
+      {
+        "Name": "?denorm_min@?$numeric_limits@UFloat16@@@std@@SA?AUFloat16@@XZ",
+        "RVA": 613168,
+        "Function": true
+      },
+      {
+        "Name": "?digits10@?$numeric_limits@UBFloat16@@@std@@2HB",
+        "RVA": 3342508,
+        "Function": false
+      },
+      {
+        "Name": "?digits10@?$numeric_limits@UFloat16@@@std@@2HB",
+        "RVA": 3342424,
+        "Function": false
+      },
+      {
+        "Name": "?digits@?$numeric_limits@UBFloat16@@@std@@2HB",
+        "RVA": 3342504,
+        "Function": false
+      },
+      {
+        "Name": "?digits@?$numeric_limits@UFloat16@@@std@@2HB",
+        "RVA": 3342420,
+        "Function": false
+      },
+      {
+        "Name": "?epsilon@?$numeric_limits@UBFloat16@@@std@@SA?AUBFloat16@@XZ",
+        "RVA": 620240,
+        "Function": true
+      },
+      {
+        "Name": "?epsilon@?$numeric_limits@UFloat16@@@std@@SA?AUFloat16@@XZ",
+        "RVA": 620256,
+        "Function": true
+      },
+      {
+        "Name": "?from_double@Float16@@CA?AU1@N@Z",
+        "RVA": 624112,
+        "Function": true
+      },
+      {
+        "Name": "?from_float_alt@Float16@@SA?AU1@M@Z",
+        "RVA": 624336,
+        "Function": true
+      },
+      {
+        "Name": "?from_raw@BFloat16@@SA?AU1@G@Z",
+        "RVA": 624512,
+        "Function": true
+      },
+      {
+        "Name": "?from_raw@Float16@@SA?AU1@G@Z",
+        "RVA": 624512,
+        "Function": true
+      },
+      {
+        "Name": "?getPkgParamAxesTmpMap@@YAAEAV?$unordered_map@V?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@PEAV?$set@V?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@U?$less@V?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@@2@V?$allocator@V?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@@2@@2@U?$hash@V?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@@2@U?$equal_to@V?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@@2@V?$allocator@U?$pair@$$CBV?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@PEAV?$set@V?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@U?$less@V?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@@2@V?$allocator@V?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@@2@@2@@std@@@2@@std@@XZ",
+        "RVA": 1471232,
+        "Function": true
+      },
+      {
+        "Name": "?getPkgParamTmpMap@@YAAEAV?$unordered_map@V?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@PEAV?$unordered_map@V?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@V?$vector@UParamConfig_t@hnnx@@V?$allocator@UParamConfig_t@hnnx@@@std@@@2@U?$hash@V?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@@2@U?$equal_to@V?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@@2@V?$allocator@U?$pair@$$CBV?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@V?$vector@UParamConfig_t@hnnx@@V?$allocator@UParamConfig_t@hnnx@@@std@@@2@@std@@@2@@2@U?$hash@V?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@@2@U?$equal_to@V?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@@2@V?$allocator@U?$pair@$$CBV?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@PEAV?$unordered_map@V?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@V?$vector@UParamConfig_t@hnnx@@V?$allocator@UParamConfig_t@hnnx@@@std@@@2@U?$hash@V?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@@2@U?$equal_to@V?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@@2@V?$allocator@U?$pair@$$CBV?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@V?$vector@UParamConfig_t@hnnx@@V?$allocator@UParamConfig_t@hnnx@@@std@@@2@@std@@@2@@2@@std@@@2@@std@@XZ",
+        "RVA": 1471520,
+        "Function": true
+      },
+      {
+        "Name": "?getPkgPerChannelOpsTmpMap@@YAAEAV?$unordered_map@V?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@PEAV?$set@V?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@U?$less@V?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@@2@V?$allocator@V?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@@2@@2@U?$hash@V?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@@2@U?$equal_to@V?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@@2@V?$allocator@U?$pair@$$CBV?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@PEAV?$set@V?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@U?$less@V?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@@2@V?$allocator@V?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@@2@@2@@std@@@2@@std@@XZ",
+        "RVA": 1471808,
+        "Function": true
+      },
+      {
+        "Name": "?has_denorm@?$numeric_limits@UBFloat16@@@std@@2W4float_denorm_style@2@B",
+        "RVA": 3342488,
+        "Function": false
+      },
+      {
+        "Name": "?has_denorm@?$numeric_limits@UFloat16@@@std@@2W4float_denorm_style@2@B",
+        "RVA": 3342404,
+        "Function": false
+      },
+      {
+        "Name": "?has_denorm_loss@?$numeric_limits@UBFloat16@@@std@@2_NB",
+        "RVA": 3342492,
+        "Function": false
+      },
+      {
+        "Name": "?has_denorm_loss@?$numeric_limits@UFloat16@@@std@@2_NB",
+        "RVA": 3342408,
+        "Function": false
+      },
+      {
+        "Name": "?has_infinity@?$numeric_limits@UBFloat16@@@std@@2_NB",
+        "RVA": 3342484,
+        "Function": false
+      },
+      {
+        "Name": "?has_infinity@?$numeric_limits@UFloat16@@@std@@2_NB",
+        "RVA": 3342400,
+        "Function": false
+      },
+      {
+        "Name": "?has_quiet_NaN@?$numeric_limits@UBFloat16@@@std@@2_NB",
+        "RVA": 3342485,
+        "Function": false
+      },
+      {
+        "Name": "?has_quiet_NaN@?$numeric_limits@UFloat16@@@std@@2_NB",
+        "RVA": 3342401,
+        "Function": false
+      },
+      {
+        "Name": "?has_signaling_NaN@?$numeric_limits@UBFloat16@@@std@@2_NB",
+        "RVA": 3342486,
+        "Function": false
+      },
+      {
+        "Name": "?has_signaling_NaN@?$numeric_limits@UFloat16@@@std@@2_NB",
+        "RVA": 3342402,
+        "Function": false
+      },
+      {
+        "Name": "?inf@Float16@@SA?AU1@XZ",
+        "RVA": 665072,
+        "Function": true
+      },
+      {
+        "Name": "?infinity@?$numeric_limits@UBFloat16@@@std@@SA?AUBFloat16@@XZ",
+        "RVA": 665088,
+        "Function": true
+      },
+      {
+        "Name": "?infinity@?$numeric_limits@UFloat16@@@std@@SA?AUFloat16@@XZ",
+        "RVA": 665072,
+        "Function": true
+      },
+      {
+        "Name": "?is_bounded@?$numeric_limits@UBFloat16@@@std@@2_NB",
+        "RVA": 3342501,
+        "Function": false
+      },
+      {
+        "Name": "?is_bounded@?$numeric_limits@UFloat16@@@std@@2_NB",
+        "RVA": 3342417,
+        "Function": false
+      },
+      {
+        "Name": "?is_exact@?$numeric_limits@UBFloat16@@@std@@2_NB",
+        "RVA": 3342483,
+        "Function": false
+      },
+      {
+        "Name": "?is_exact@?$numeric_limits@UFloat16@@@std@@2_NB",
+        "RVA": 3342399,
+        "Function": false
+      },
+      {
+        "Name": "?is_finite@Float16@@QEBA_NXZ",
+        "RVA": 671136,
+        "Function": true
+      },
+      {
+        "Name": "?is_iec559@?$numeric_limits@UBFloat16@@@std@@2_NB",
+        "RVA": 3342500,
+        "Function": false
+      },
+      {
+        "Name": "?is_iec559@?$numeric_limits@UFloat16@@@std@@2_NB",
+        "RVA": 3342416,
+        "Function": false
+      },
+      {
+        "Name": "?is_inf@Float16@@QEBA_NXZ",
+        "RVA": 671168,
+        "Function": true
+      },
+      {
+        "Name": "?is_integer@?$numeric_limits@UBFloat16@@@std@@2_NB",
+        "RVA": 3342482,
+        "Function": false
+      },
+      {
+        "Name": "?is_integer@?$numeric_limits@UFloat16@@@std@@2_NB",
+        "RVA": 3342398,
+        "Function": false
+      },
+      {
+        "Name": "?is_modulo@?$numeric_limits@UBFloat16@@@std@@2_NB",
+        "RVA": 3342502,
+        "Function": false
+      },
+      {
+        "Name": "?is_modulo@?$numeric_limits@UFloat16@@@std@@2_NB",
+        "RVA": 3342418,
+        "Function": false
+      },
+      {
+        "Name": "?is_nan@BFloat16@@QEBA_NXZ",
+        "RVA": 671200,
+        "Function": true
+      },
+      {
+        "Name": "?is_nan@Float16@@QEBA_NXZ",
+        "RVA": 671232,
+        "Function": true
+      },
+      {
+        "Name": "?is_signed@?$numeric_limits@UBFloat16@@@std@@2_NB",
+        "RVA": 3342481,
+        "Function": false
+      },
+      {
+        "Name": "?is_signed@?$numeric_limits@UFloat16@@@std@@2_NB",
+        "RVA": 3342397,
+        "Function": false
+      },
+      {
+        "Name": "?is_specialized@?$numeric_limits@UBFloat16@@@std@@2_NB",
+        "RVA": 3342480,
+        "Function": false
+      },
+      {
+        "Name": "?is_specialized@?$numeric_limits@UFloat16@@@std@@2_NB",
+        "RVA": 3342396,
+        "Function": false
+      },
+      {
+        "Name": "?is_zero@Float16@@QEBA_NXZ",
+        "RVA": 671264,
+        "Function": true
+      },
+      {
+        "Name": "?k_inf_code@BFloat16@@1IB",
+        "RVA": 3342464,
+        "Function": false
+      },
+      {
+        "Name": "?k_inf_code@Float16@@0IB",
+        "RVA": 3345924,
+        "Function": false
+      },
+      {
+        "Name": "?k_mantissa_mask@BFloat16@@1IB",
+        "RVA": 3342468,
+        "Function": false
+      },
+      {
+        "Name": "?k_mantissa_mask@Float16@@0IB",
+        "RVA": 3345928,
+        "Function": false
+      },
+      {
+        "Name": "?k_no_sign_mask@BFloat16@@1IB",
+        "RVA": 3342456,
+        "Function": false
+      },
+      {
+        "Name": "?k_no_sign_mask@Float16@@0IB",
+        "RVA": 3345916,
+        "Function": false
+      },
+      {
+        "Name": "?k_quiet_bit@BFloat16@@1IB",
+        "RVA": 3342472,
+        "Function": false
+      },
+      {
+        "Name": "?k_quiet_bit@Float16@@0IB",
+        "RVA": 3345932,
+        "Function": false
+      },
+      {
+        "Name": "?k_sign_mask@BFloat16@@1IB",
+        "RVA": 3342460,
+        "Function": false
+      },
+      {
+        "Name": "?k_sign_mask@Float16@@0IB",
+        "RVA": 3345920,
+        "Function": false
+      },
+      {
+        "Name": "?k_smallest_norm_code@BFloat16@@1IB",
+        "RVA": 3342476,
+        "Function": false
+      },
+      {
+        "Name": "?k_smallest_norm_code@Float16@@0IB",
+        "RVA": 3345936,
+        "Function": false
+      },
+      {
+        "Name": "?lowest@?$numeric_limits@UBFloat16@@@std@@SA?AUBFloat16@@XZ",
+        "RVA": 675248,
+        "Function": true
+      },
+      {
+        "Name": "?lowest@?$numeric_limits@UFloat16@@@std@@SA?AUFloat16@@XZ",
+        "RVA": 675264,
+        "Function": true
+      },
+      {
+        "Name": "?max@?$numeric_limits@UBFloat16@@@std@@SA?AUBFloat16@@XZ",
+        "RVA": 675408,
+        "Function": true
+      },
+      {
+        "Name": "?max@?$numeric_limits@UFloat16@@@std@@SA?AUFloat16@@XZ",
+        "RVA": 675424,
+        "Function": true
+      },
+      {
+        "Name": "?max_digits10@?$numeric_limits@UBFloat16@@@std@@2HB",
+        "RVA": 3342512,
+        "Function": false
+      },
+      {
+        "Name": "?max_digits10@?$numeric_limits@UFloat16@@@std@@2HB",
+        "RVA": 3342428,
+        "Function": false
+      },
+      {
+        "Name": "?max_exponent10@?$numeric_limits@UBFloat16@@@std@@2HB",
+        "RVA": 3342532,
+        "Function": false
+      },
+      {
+        "Name": "?max_exponent10@?$numeric_limits@UFloat16@@@std@@2HB",
+        "RVA": 3342448,
+        "Function": false
+      },
+      {
+        "Name": "?max_exponent@?$numeric_limits@UBFloat16@@@std@@2HB",
+        "RVA": 3342528,
+        "Function": false
+      },
+      {
+        "Name": "?max_exponent@?$numeric_limits@UFloat16@@@std@@2HB",
+        "RVA": 3342444,
+        "Function": false
+      },
+      {
+        "Name": "?min@?$numeric_limits@UBFloat16@@@std@@SA?AUBFloat16@@XZ",
+        "RVA": 675472,
+        "Function": true
+      },
+      {
+        "Name": "?min@?$numeric_limits@UFloat16@@@std@@SA?AUFloat16@@XZ",
+        "RVA": 675488,
+        "Function": true
+      },
+      {
+        "Name": "?min_exponent10@?$numeric_limits@UBFloat16@@@std@@2HB",
+        "RVA": 3342524,
+        "Function": false
+      },
+      {
+        "Name": "?min_exponent10@?$numeric_limits@UFloat16@@@std@@2HB",
+        "RVA": 3342440,
+        "Function": false
+      },
+      {
+        "Name": "?min_exponent@?$numeric_limits@UBFloat16@@@std@@2HB",
+        "RVA": 3342520,
+        "Function": false
+      },
+      {
+        "Name": "?min_exponent@?$numeric_limits@UFloat16@@@std@@2HB",
+        "RVA": 3342436,
+        "Function": false
+      },
+      {
+        "Name": "?qnan@Float16@@SA?AU1@XZ",
+        "RVA": 684288,
+        "Function": true
+      },
+      {
+        "Name": "?quiet_NaN@?$numeric_limits@UBFloat16@@@std@@SA?AUBFloat16@@XZ",
+        "RVA": 684496,
+        "Function": true
+      },
+      {
+        "Name": "?quiet_NaN@?$numeric_limits@UFloat16@@@std@@SA?AUFloat16@@XZ",
+        "RVA": 684288,
+        "Function": true
+      },
+      {
+        "Name": "?radix@?$numeric_limits@UBFloat16@@@std@@2HB",
+        "RVA": 3342516,
+        "Function": false
+      },
+      {
+        "Name": "?radix@?$numeric_limits@UFloat16@@@std@@2HB",
+        "RVA": 3342432,
+        "Function": false
+      },
+      {
+        "Name": "?raw@BFloat16@@QEBAGXZ",
+        "RVA": 684512,
+        "Function": true
+      },
+      {
+        "Name": "?raw@Float16@@QEBAGXZ",
+        "RVA": 684512,
+        "Function": true
+      },
+      {
+        "Name": "?round_error@?$numeric_limits@UBFloat16@@@std@@SA?AUBFloat16@@XZ",
+        "RVA": 693744,
+        "Function": true
+      },
+      {
+        "Name": "?round_error@?$numeric_limits@UFloat16@@@std@@SA?AUFloat16@@XZ",
+        "RVA": 693760,
+        "Function": true
+      },
+      {
+        "Name": "?round_style@?$numeric_limits@UBFloat16@@@std@@2W4float_round_style@2@B",
+        "RVA": 3342496,
+        "Function": false
+      },
+      {
+        "Name": "?round_style@?$numeric_limits@UFloat16@@@std@@2W4float_round_style@2@B",
+        "RVA": 3342412,
+        "Function": false
+      },
+      {
+        "Name": "?signaling_NaN@?$numeric_limits@UBFloat16@@@std@@SA?AUBFloat16@@XZ",
+        "RVA": 698592,
+        "Function": true
+      },
+      {
+        "Name": "?signaling_NaN@?$numeric_limits@UFloat16@@@std@@SA?AUFloat16@@XZ",
+        "RVA": 698608,
+        "Function": true
+      },
+      {
+        "Name": "?snan@Float16@@SA?AU1@XZ",
+        "RVA": 698608,
+        "Function": true
+      },
+      {
+        "Name": "?tinyness_before@?$numeric_limits@UBFloat16@@@std@@2_NB",
+        "RVA": 3342537,
+        "Function": false
+      },
+      {
+        "Name": "?tinyness_before@?$numeric_limits@UFloat16@@@std@@2_NB",
+        "RVA": 3342453,
+        "Function": false
+      },
+      {
+        "Name": "?to_float_alt@Float16@@QEBAMXZ",
+        "RVA": 700336,
+        "Function": true
+      },
+      {
+        "Name": "?traps@?$numeric_limits@UBFloat16@@@std@@2_NB",
+        "RVA": 3342536,
+        "Function": false
+      },
+      {
+        "Name": "?traps@?$numeric_limits@UFloat16@@@std@@2_NB",
+        "RVA": 3342452,
+        "Function": false
+      },
+      {
+        "Name": "QnnInterface_getProviders",
+        "RVA": 2691696,
+        "Function": true
+      },
+      {
+        "Name": "addLibraryToBeUnloaded",
+        "RVA": 4365768,
+        "Function": false
+      },
+      {
+        "Name": "getBuildId",
+        "RVA": 1185440,
+        "Function": true
+      },
+      {
+        "Name": "notifyCleanUpThread",
+        "RVA": 4365760,
+        "Function": false
+      },
+      {
+        "Name": "setRemoteRpcControl",
+        "RVA": 4365576,
+        "Function": false
+      },
+      {
+        "Name": "verifySharedObjectLoadStatus",
+        "RVA": 1185456,
+        "Function": true
+      }
+    ],
+    "function_table": {
+      "Start": 4386816,
+      "End": 4464568
+    },
+    "image_base": 6442450944,
+    "image_size": 4476928,
+    "imports": [
+      {
+        "Slot": 3236160,
+        "DLL": "shlwapi.dll",
+        "Name": "PathIsRelativeA"
+      },
+      {
+        "Slot": 3236144,
+        "DLL": "shell32.dll",
+        "Name": "SHFileOperationA"
+      },
+      {
+        "Slot": 3235840,
+        "DLL": "advapi32.dll",
+        "Name": "EventWriteTransfer"
+      },
+      {
+        "Slot": 3235848,
+        "DLL": "advapi32.dll",
+        "Name": "RegQueryValueExA"
+      },
+      {
+        "Slot": 3235856,
+        "DLL": "advapi32.dll",
+        "Name": "GetTokenInformation"
+      },
+      {
+        "Slot": 3235864,
+        "DLL": "advapi32.dll",
+        "Name": "RegGetValueW"
+      },
+      {
+        "Slot": 3235872,
+        "DLL": "advapi32.dll",
+        "Name": "RegOpenKeyExA"
+      },
+      {
+        "Slot": 3235880,
+        "DLL": "advapi32.dll",
+        "Name": "RegCloseKey"
+      },
+      {
+        "Slot": 3235888,
+        "DLL": "advapi32.dll",
+        "Name": "RegGetValueA"
+      },
+      {
+        "Slot": 3236176,
+        "DLL": "version.dll",
+        "Name": "GetFileVersionInfoA"
+      },
+      {
+        "Slot": 3236184,
+        "DLL": "version.dll",
+        "Name": "GetFileVersionInfoSizeA"
+      },
+      {
+        "Slot": 3236192,
+        "DLL": "version.dll",
+        "Name": "VerQueryValueA"
+      },
+      {
+        "Slot": 3236608,
+        "DLL": "api-ms-win-core-processthreads-l1-1-3.dll",
+        "Name": "SetThreadDescription"
+      },
+      {
+        "Slot": 3236544,
+        "DLL": "api-ms-win-core-processenvironment-l1-1-0.dll",
+        "Name": "GetCurrentDirectoryA"
+      },
+      {
+        "Slot": 3236552,
+        "DLL": "api-ms-win-core-processenvironment-l1-1-0.dll",
+        "Name": "GetEnvironmentVariableW"
+      },
+      {
+        "Slot": 3236656,
+        "DLL": "api-ms-win-core-string-l1-1-0.dll",
+        "Name": "WideCharToMultiByte"
+      },
+      {
+        "Slot": 3237504,
+        "DLL": "api-ms-win-devices-config-l1-1-1.dll",
+        "Name": "CM_Get_DevNode_PropertyW"
+      },
+      {
+        "Slot": 3237512,
+        "DLL": "api-ms-win-devices-config-l1-1-1.dll",
+        "Name": "CM_Get_Device_Interface_ListW"
+      },
+      {
+        "Slot": 3237520,
+        "DLL": "api-ms-win-devices-config-l1-1-1.dll",
+        "Name": "CM_Get_Device_Interface_PropertyW"
+      },
+      {
+        "Slot": 3237528,
+        "DLL": "api-ms-win-devices-config-l1-1-1.dll",
+        "Name": "CM_Locate_DevNodeW"
+      },
+      {
+        "Slot": 3237536,
+        "DLL": "api-ms-win-devices-config-l1-1-1.dll",
+        "Name": "CM_Get_Device_Interface_List_SizeW"
+      },
+      {
+        "Slot": 3236208,
+        "DLL": "api-ms-win-core-errorhandling-l1-1-0.dll",
+        "Name": "GetLastError"
+      },
+      {
+        "Slot": 3236216,
+        "DLL": "api-ms-win-core-errorhandling-l1-1-0.dll",
+        "Name": "SetLastError"
+      },
+      {
+        "Slot": 3236224,
+        "DLL": "api-ms-win-core-errorhandling-l1-1-0.dll",
+        "Name": "RaiseException"
+      },
+      {
+        "Slot": 3236568,
+        "DLL": "api-ms-win-core-processthreads-l1-1-0.dll",
+        "Name": "GetCurrentProcess"
+      },
+      {
+        "Slot": 3236576,
+        "DLL": "api-ms-win-core-processthreads-l1-1-0.dll",
+        "Name": "GetCurrentProcessId"
+      },
+      {
+        "Slot": 3236440,
+        "DLL": "api-ms-win-core-libraryloader-l1-2-0.dll",
+        "Name": "FreeLibrary"
+      },
+      {
+        "Slot": 3236448,
+        "DLL": "api-ms-win-core-libraryloader-l1-2-0.dll",
+        "Name": "GetModuleHandleA"
+      },
+      {
+        "Slot": 3236456,
+        "DLL": "api-ms-win-core-libraryloader-l1-2-0.dll",
+        "Name": "GetModuleFileNameA"
+      },
+      {
+        "Slot": 3236464,
+        "DLL": "api-ms-win-core-libraryloader-l1-2-0.dll",
+        "Name": "LoadLibraryExA"
+      },
+      {
+        "Slot": 3236472,
+        "DLL": "api-ms-win-core-libraryloader-l1-2-0.dll",
+        "Name": "GetModuleHandleExA"
+      },
+      {
+        "Slot": 3236480,
+        "DLL": "api-ms-win-core-libraryloader-l1-2-0.dll",
+        "Name": "GetProcAddress"
+      },
+      {
+        "Slot": 3236496,
+        "DLL": "api-ms-win-core-memory-l1-1-0.dll",
+        "Name": "VirtualQuery"
+      },
+      {
+        "Slot": 3236504,
+        "DLL": "api-ms-win-core-memory-l1-1-0.dll",
+        "Name": "UnmapViewOfFile"
+      },
+      {
+        "Slot": 3236512,
+        "DLL": "api-ms-win-core-memory-l1-1-0.dll",
+        "Name": "MapViewOfFile"
+      },
+      {
+        "Slot": 3236528,
+        "DLL": "api-ms-win-core-memory-l1-1-1.dll",
+        "Name": "VirtualUnlock"
+      },
+      {
+        "Slot": 3236672,
+        "DLL": "api-ms-win-core-synch-l1-2-0.dll",
+        "Name": "Sleep"
+      },
+      {
+        "Slot": 3236688,
+        "DLL": "api-ms-win-core-sysinfo-l1-1-0.dll",
+        "Name": "GetSystemTime"
+      },
+      {
+        "Slot": 3236696,
+        "DLL": "api-ms-win-core-sysinfo-l1-1-0.dll",
+        "Name": "GetSystemInfo"
+      },
+      {
+        "Slot": 3236728,
+        "DLL": "api-ms-win-core-timezone-l1-1-0.dll",
+        "Name": "SystemTimeToFileTime"
+      },
+      {
+        "Slot": 3236280,
+        "DLL": "api-ms-win-core-file-l1-1-0.dll",
+        "Name": "GetFileSizeEx"
+      },
+      {
+        "Slot": 3236288,
+        "DLL": "api-ms-win-core-file-l1-1-0.dll",
+        "Name": "DeleteFileA"
+      },
+      {
+        "Slot": 3236296,
+        "DLL": "api-ms-win-core-file-l1-1-0.dll",
+        "Name": "GetFileAttributesA"
+      },
+      {
+        "Slot": 3236304,
+        "DLL": "api-ms-win-core-file-l1-1-0.dll",
+        "Name": "CreateFileW"
+      },
+      {
+        "Slot": 3236312,
+        "DLL": "api-ms-win-core-file-l1-1-0.dll",
+        "Name": "CreateFileA"
+      },
+      {
+        "Slot": 3236328,
+        "DLL": "api-ms-win-core-handle-l1-1-0.dll",
+        "Name": "CloseHandle"
+      },
+      {
+        "Slot": 3236416,
+        "DLL": "api-ms-win-core-kernel32-legacy-l1-1-0.dll",
+        "Name": "CreateFileMappingA"
+      },
+      {
+        "Slot": 3236424,
+        "DLL": "api-ms-win-core-kernel32-legacy-l1-1-0.dll",
+        "Name": "CopyFileA"
+      },
+      {
+        "Slot": 3236712,
+        "DLL": "api-ms-win-core-sysinfo-l1-2-0.dll",
+        "Name": "GetSystemFirmwareTable"
+      },
+      {
+        "Slot": 3236592,
+        "DLL": "api-ms-win-core-processthreads-l1-1-1.dll",
+        "Name": "IsProcessorFeaturePresent"
+      },
+      {
+        "Slot": 3236344,
+        "DLL": "api-ms-win-core-heap-l1-1-0.dll",
+        "Name": "HeapAlloc"
+      },
+      {
+        "Slot": 3236352,
+        "DLL": "api-ms-win-core-heap-l1-1-0.dll",
+        "Name": "HeapFree"
+      },
+      {
+        "Slot": 3236360,
+        "DLL": "api-ms-win-core-heap-l1-1-0.dll",
+        "Name": "GetProcessHeap"
+      },
+      {
+        "Slot": 3236400,
+        "DLL": "api-ms-win-core-io-l1-1-0.dll",
+        "Name": "DeviceIoControl"
+      },
+      {
+        "Slot": 3237360,
+        "DLL": "api-ms-win-crt-string-l1-1-0.dll",
+        "Name": "strcpy_s"
+      },
+      {
+        "Slot": 3237368,
+        "DLL": "api-ms-win-crt-string-l1-1-0.dll",
+        "Name": "_strdup"
+      },
+      {
+        "Slot": 3237376,
+        "DLL": "api-ms-win-crt-string-l1-1-0.dll",
+        "Name": "strnlen"
+      },
+      {
+        "Slot": 3237384,
+        "DLL": "api-ms-win-crt-string-l1-1-0.dll",
+        "Name": "strcmp"
+      },
+      {
+        "Slot": 3237392,
+        "DLL": "api-ms-win-crt-string-l1-1-0.dll",
+        "Name": "isupper"
+      },
+      {
+        "Slot": 3237400,
+        "DLL": "api-ms-win-crt-string-l1-1-0.dll",
+        "Name": "strcspn"
+      },
+      {
+        "Slot": 3237408,
+        "DLL": "api-ms-win-crt-string-l1-1-0.dll",
+        "Name": "_wcsdup"
+      },
+      {
+        "Slot": 3237416,
+        "DLL": "api-ms-win-crt-string-l1-1-0.dll",
+        "Name": "islower"
+      },
+      {
+        "Slot": 3237424,
+        "DLL": "api-ms-win-crt-string-l1-1-0.dll",
+        "Name": "strncmp"
+      },
+      {
+        "Slot": 3237432,
+        "DLL": "api-ms-win-crt-string-l1-1-0.dll",
+        "Name": "isalpha"
+      },
+      {
+        "Slot": 3237440,
+        "DLL": "api-ms-win-crt-string-l1-1-0.dll",
+        "Name": "isalnum"
+      },
+      {
+        "Slot": 3237448,
+        "DLL": "api-ms-win-crt-string-l1-1-0.dll",
+        "Name": "__strncnt"
+      },
+      {
+        "Slot": 3236848,
+        "DLL": "api-ms-win-crt-heap-l1-1-0.dll",
+        "Name": "free"
+      },
+      {
+        "Slot": 3236856,
+        "DLL": "api-ms-win-crt-heap-l1-1-0.dll",
+        "Name": "realloc"
+      },
+      {
+        "Slot": 3236864,
+        "DLL": "api-ms-win-crt-heap-l1-1-0.dll",
+        "Name": "calloc"
+      },
+      {
+        "Slot": 3236872,
+        "DLL": "api-ms-win-crt-heap-l1-1-0.dll",
+        "Name": "malloc"
+      },
+      {
+        "Slot": 3236880,
+        "DLL": "api-ms-win-crt-heap-l1-1-0.dll",
+        "Name": "_callnewh"
+      },
+      {
+        "Slot": 3237144,
+        "DLL": "api-ms-win-crt-stdio-l1-1-0.dll",
+        "Name": "fwrite"
+      },
+      {
+        "Slot": 3237152,
+        "DLL": "api-ms-win-crt-stdio-l1-1-0.dll",
+        "Name": "fflush"
+      },
+      {
+        "Slot": 3237160,
+        "DLL": "api-ms-win-crt-stdio-l1-1-0.dll",
+        "Name": "fgetc"
+      },
+      {
+        "Slot": 3237168,
+        "DLL": "api-ms-win-crt-stdio-l1-1-0.dll",
+        "Name": "__stdio_common_vsprintf_s"
+      },
+      {
+        "Slot": 3237176,
+        "DLL": "api-ms-win-crt-stdio-l1-1-0.dll",
+        "Name": "fgetpos"
+      },
+      {
+        "Slot": 3237184,
+        "DLL": "api-ms-win-crt-stdio-l1-1-0.dll",
+        "Name": "fputc"
+      },
+      {
+        "Slot": 3237192,
+        "DLL": "api-ms-win-crt-stdio-l1-1-0.dll",
+        "Name": "fsetpos"
+      },
+      {
+        "Slot": 3237200,
+        "DLL": "api-ms-win-crt-stdio-l1-1-0.dll",
+        "Name": "_fseeki64"
+      },
+      {
+        "Slot": 3237208,
+        "DLL": "api-ms-win-crt-stdio-l1-1-0.dll",
+        "Name": "setvbuf"
+      },
+      {
+        "Slot": 3237216,
+        "DLL": "api-ms-win-crt-stdio-l1-1-0.dll",
+        "Name": "_close"
+      },
+      {
+        "Slot": 3237224,
+        "DLL": "api-ms-win-crt-stdio-l1-1-0.dll",
+        "Name": "_write"
+      },
+      {
+        "Slot": 3237232,
+        "DLL": "api-ms-win-crt-stdio-l1-1-0.dll",
+        "Name": "_read"
+      },
+      {
+        "Slot": 3237240,
+        "DLL": "api-ms-win-crt-stdio-l1-1-0.dll",
+        "Name": "_lseek"
+      },
+      {
+        "Slot": 3237248,
+        "DLL": "api-ms-win-crt-stdio-l1-1-0.dll",
+        "Name": "fopen"
+      },
+      {
+        "Slot": 3237256,
+        "DLL": "api-ms-win-crt-stdio-l1-1-0.dll",
+        "Name": "ftell"
+      },
+      {
+        "Slot": 3237264,
+        "DLL": "api-ms-win-crt-stdio-l1-1-0.dll",
+        "Name": "fseek"
+      },
+      {
+        "Slot": 3237272,
+        "DLL": "api-ms-win-crt-stdio-l1-1-0.dll",
+        "Name": "fread"
+      },
+      {
+        "Slot": 3237280,
+        "DLL": "api-ms-win-crt-stdio-l1-1-0.dll",
+        "Name": "fclose"
+      },
+      {
+        "Slot": 3237288,
+        "DLL": "api-ms-win-crt-stdio-l1-1-0.dll",
+        "Name": "__stdio_common_vsprintf"
+      },
+      {
+        "Slot": 3237296,
+        "DLL": "api-ms-win-crt-stdio-l1-1-0.dll",
+        "Name": "__stdio_common_vfprintf"
+      },
+      {
+        "Slot": 3237304,
+        "DLL": "api-ms-win-crt-stdio-l1-1-0.dll",
+        "Name": "__acrt_iob_func"
+      },
+      {
+        "Slot": 3237312,
+        "DLL": "api-ms-win-crt-stdio-l1-1-0.dll",
+        "Name": "_open_osfhandle"
+      },
+      {
+        "Slot": 3237320,
+        "DLL": "api-ms-win-crt-stdio-l1-1-0.dll",
+        "Name": "_fsopen"
+      },
+      {
+        "Slot": 3237328,
+        "DLL": "api-ms-win-crt-stdio-l1-1-0.dll",
+        "Name": "_get_stream_buffer_pointers"
+      },
+      {
+        "Slot": 3237336,
+        "DLL": "api-ms-win-crt-stdio-l1-1-0.dll",
+        "Name": "_mktemp_s"
+      },
+      {
+        "Slot": 3237344,
+        "DLL": "api-ms-win-crt-stdio-l1-1-0.dll",
+        "Name": "ungetc"
+      },
+      {
+        "Slot": 3236776,
+        "DLL": "api-ms-win-crt-filesystem-l1-1-0.dll",
+        "Name": "_fullpath"
+      },
+      {
+        "Slot": 3236784,
+        "DLL": "api-ms-win-crt-filesystem-l1-1-0.dll",
+        "Name": "_stat64i32"
+      },
+      {
+        "Slot": 3236792,
+        "DLL": "api-ms-win-crt-filesystem-l1-1-0.dll",
+        "Name": "_access"
+      },
+      {
+        "Slot": 3236800,
+        "DLL": "api-ms-win-crt-filesystem-l1-1-0.dll",
+        "Name": "rename"
+      },
+      {
+        "Slot": 3236808,
+        "DLL": "api-ms-win-crt-filesystem-l1-1-0.dll",
+        "Name": "_lock_file"
+      },
+      {
+        "Slot": 3236816,
+        "DLL": "api-ms-win-crt-filesystem-l1-1-0.dll",
+        "Name": "_unlock_file"
+      },
+      {
+        "Slot": 3236824,
+        "DLL": "api-ms-win-crt-filesystem-l1-1-0.dll",
+        "Name": "_fstat64i32"
+      },
+      {
+        "Slot": 3236832,
+        "DLL": "api-ms-win-crt-filesystem-l1-1-0.dll",
+        "Name": "_stat64"
+      },
+      {
+        "Slot": 3237008,
+        "DLL": "api-ms-win-crt-runtime-l1-1-0.dll",
+        "Name": "_initialize_narrow_environment"
+      },
+      {
+        "Slot": 3237016,
+        "DLL": "api-ms-win-crt-runtime-l1-1-0.dll",
+        "Name": "_initialize_onexit_table"
+      },
+      {
+        "Slot": 3237024,
+        "DLL": "api-ms-win-crt-runtime-l1-1-0.dll",
+        "Name": "_register_onexit_function"
+      },
+      {
+        "Slot": 3237032,
+        "DLL": "api-ms-win-crt-runtime-l1-1-0.dll",
+        "Name": "_invalid_parameter_noinfo"
+      },
+      {
+        "Slot": 3237040,
+        "DLL": "api-ms-win-crt-runtime-l1-1-0.dll",
+        "Name": "_seh_filter_dll"
+      },
+      {
+        "Slot": 3237048,
+        "DLL": "api-ms-win-crt-runtime-l1-1-0.dll",
+        "Name": "_crt_atexit"
+      },
+      {
+        "Slot": 3237056,
+        "DLL": "api-ms-win-crt-runtime-l1-1-0.dll",
+        "Name": "_errno"
+      },
+      {
+        "Slot": 3237064,
+        "DLL": "api-ms-win-crt-runtime-l1-1-0.dll",
+        "Name": "terminate"
+      },
+      {
+        "Slot": 3237072,
+        "DLL": "api-ms-win-crt-runtime-l1-1-0.dll",
+        "Name": "_beginthreadex"
+      },
+      {
+        "Slot": 3237080,
+        "DLL": "api-ms-win-crt-runtime-l1-1-0.dll",
+        "Name": "_cexit"
+      },
+      {
+        "Slot": 3237088,
+        "DLL": "api-ms-win-crt-runtime-l1-1-0.dll",
+        "Name": "_configure_narrow_argv"
+      },
+      {
+        "Slot": 3237096,
+        "DLL": "api-ms-win-crt-runtime-l1-1-0.dll",
+        "Name": "abort"
+      },
+      {
+        "Slot": 3237104,
+        "DLL": "api-ms-win-crt-runtime-l1-1-0.dll",
+        "Name": "_execute_onexit_table"
+      },
+      {
+        "Slot": 3237112,
+        "DLL": "api-ms-win-crt-runtime-l1-1-0.dll",
+        "Name": "_initterm"
+      },
+      {
+        "Slot": 3237120,
+        "DLL": "api-ms-win-crt-runtime-l1-1-0.dll",
+        "Name": "_initterm_e"
+      },
+      {
+        "Slot": 3237128,
+        "DLL": "api-ms-win-crt-runtime-l1-1-0.dll",
+        "Name": "_set_invalid_parameter_handler"
+      },
+      {
+        "Slot": 3236744,
+        "DLL": "api-ms-win-crt-convert-l1-1-0.dll",
+        "Name": "atol"
+      },
+      {
+        "Slot": 3236752,
+        "DLL": "api-ms-win-crt-convert-l1-1-0.dll",
+        "Name": "strtoull"
+      },
+      {
+        "Slot": 3236760,
+        "DLL": "api-ms-win-crt-convert-l1-1-0.dll",
+        "Name": "strtoul"
+      },
+      {
+        "Slot": 3236968,
+        "DLL": "api-ms-win-crt-math-l1-1-0.dll",
+        "Name": "pow"
+      },
+      {
+        "Slot": 3236976,
+        "DLL": "api-ms-win-crt-math-l1-1-0.dll",
+        "Name": "lroundf"
+      },
+      {
+        "Slot": 3236984,
+        "DLL": "api-ms-win-crt-math-l1-1-0.dll",
+        "Name": "log2"
+      },
+      {
+        "Slot": 3236992,
+        "DLL": "api-ms-win-crt-math-l1-1-0.dll",
+        "Name": "frexp"
+      },
+      {
+        "Slot": 3236896,
+        "DLL": "api-ms-win-crt-locale-l1-1-0.dll",
+        "Name": "___mb_cur_max_func"
+      },
+      {
+        "Slot": 3236904,
+        "DLL": "api-ms-win-crt-locale-l1-1-0.dll",
+        "Name": "_unlock_locales"
+      },
+      {
+        "Slot": 3236912,
+        "DLL": "api-ms-win-crt-locale-l1-1-0.dll",
+        "Name": "___lc_codepage_func"
+      },
+      {
+        "Slot": 3236920,
+        "DLL": "api-ms-win-crt-locale-l1-1-0.dll",
+        "Name": "__pctype_func"
+      },
+      {
+        "Slot": 3236928,
+        "DLL": "api-ms-win-crt-locale-l1-1-0.dll",
+        "Name": "_lock_locales"
+      },
+      {
+        "Slot": 3236936,
+        "DLL": "api-ms-win-crt-locale-l1-1-0.dll",
+        "Name": "setlocale"
+      },
+      {
+        "Slot": 3236944,
+        "DLL": "api-ms-win-crt-locale-l1-1-0.dll",
+        "Name": "___lc_locale_name_func"
+      },
+      {
+        "Slot": 3236952,
+        "DLL": "api-ms-win-crt-locale-l1-1-0.dll",
+        "Name": "localeconv"
+      },
+      {
+        "Slot": 3237464,
+        "DLL": "api-ms-win-crt-time-l1-1-0.dll",
+        "Name": "_localtime64_s"
+      },
+      {
+        "Slot": 3237472,
+        "DLL": "api-ms-win-crt-time-l1-1-0.dll",
+        "Name": "_time64"
+      },
+      {
+        "Slot": 3237488,
+        "DLL": "api-ms-win-crt-utility-l1-1-0.dll",
+        "Name": "bsearch"
+      },
+      {
+        "Slot": 3235904,
+        "DLL": "kernel32.dll",
+        "Name": "GetSystemTimeAsFileTime"
+      },
+      {
+        "Slot": 3235912,
+        "DLL": "kernel32.dll",
+        "Name": "K32EnumProcessModules"
+      },
+      {
+        "Slot": 3235920,
+        "DLL": "kernel32.dll",
+        "Name": "QueryPerformanceCounter"
+      },
+      {
+        "Slot": 3235928,
+        "DLL": "kernel32.dll",
+        "Name": "QueryPerformanceFrequency"
+      },
+      {
+        "Slot": 3235936,
+        "DLL": "kernel32.dll",
+        "Name": "GetSystemTimePreciseAsFileTime"
+      },
+      {
+        "Slot": 3235944,
+        "DLL": "kernel32.dll",
+        "Name": "InitializeSRWLock"
+      },
+      {
+        "Slot": 3235952,
+        "DLL": "kernel32.dll",
+        "Name": "ReleaseSRWLockExclusive"
+      },
+      {
+        "Slot": 3235960,
+        "DLL": "kernel32.dll",
+        "Name": "AcquireSRWLockExclusive"
+      },
+      {
+        "Slot": 3235968,
+        "DLL": "kernel32.dll",
+        "Name": "TryAcquireSRWLockExclusive"
+      },
+      {
+        "Slot": 3235976,
+        "DLL": "kernel32.dll",
+        "Name": "GetCurrentThreadId"
+      },
+      {
+        "Slot": 3235984,
+        "DLL": "kernel32.dll",
+        "Name": "ReleaseSRWLockShared"
+      },
+      {
+        "Slot": 3235992,
+        "DLL": "kernel32.dll",
+        "Name": "AcquireSRWLockShared"
+      },
+      {
+        "Slot": 3236000,
+        "DLL": "kernel32.dll",
+        "Name": "WaitForSingleObjectEx"
+      },
+      {
+        "Slot": 3236008,
+        "DLL": "kernel32.dll",
+        "Name": "GetExitCodeThread"
+      },
+      {
+        "Slot": 3236016,
+        "DLL": "kernel32.dll",
+        "Name": "InitializeConditionVariable"
+      },
+      {
+        "Slot": 3236024,
+        "DLL": "kernel32.dll",
+        "Name": "WakeConditionVariable"
+      },
+      {
+        "Slot": 3236032,
+        "DLL": "kernel32.dll",
+        "Name": "WakeAllConditionVariable"
+      },
+      {
+        "Slot": 3236040,
+        "DLL": "kernel32.dll",
+        "Name": "SleepConditionVariableSRW"
+      },
+      {
+        "Slot": 3236048,
+        "DLL": "kernel32.dll",
+        "Name": "InitOnceBeginInitialize"
+      },
+      {
+        "Slot": 3236056,
+        "DLL": "kernel32.dll",
+        "Name": "InitOnceComplete"
+      },
+      {
+        "Slot": 3236064,
+        "DLL": "kernel32.dll",
+        "Name": "EnterCriticalSection"
+      },
+      {
+        "Slot": 3236072,
+        "DLL": "kernel32.dll",
+        "Name": "LeaveCriticalSection"
+      },
+      {
+        "Slot": 3236080,
+        "DLL": "kernel32.dll",
+        "Name": "InitializeCriticalSectionEx"
+      },
+      {
+        "Slot": 3236088,
+        "DLL": "kernel32.dll",
+        "Name": "DeleteCriticalSection"
+      },
+      {
+        "Slot": 3236096,
+        "DLL": "kernel32.dll",
+        "Name": "EncodePointer"
+      },
+      {
+        "Slot": 3236104,
+        "DLL": "kernel32.dll",
+        "Name": "DecodePointer"
+      },
+      {
+        "Slot": 3236112,
+        "DLL": "kernel32.dll",
+        "Name": "MultiByteToWideChar"
+      },
+      {
+        "Slot": 3236120,
+        "DLL": "kernel32.dll",
+        "Name": "LCMapStringEx"
+      },
+      {
+        "Slot": 3236128,
+        "DLL": "kernel32.dll",
+        "Name": "InitializeSListHead"
+      },
+      {
+        "Slot": 3236376,
+        "DLL": "api-ms-win-core-interlocked-l1-1-0.dll",
+        "Name": "InterlockedPushEntrySList"
+      },
+      {
+        "Slot": 3236384,
+        "DLL": "api-ms-win-core-interlocked-l1-1-0.dll",
+        "Name": "InterlockedFlushSList"
+      },
+      {
+        "Slot": 3236624,
+        "DLL": "api-ms-win-core-rtlsupport-l1-1-0.dll",
+        "Name": "RtlUnwindEx"
+      },
+      {
+        "Slot": 3236632,
+        "DLL": "api-ms-win-core-rtlsupport-l1-1-0.dll",
+        "Name": "RtlLookupFunctionEntry"
+      },
+      {
+        "Slot": 3236640,
+        "DLL": "api-ms-win-core-rtlsupport-l1-1-0.dll",
+        "Name": "RtlPcToFileHeader"
+      },
+      {
+        "Slot": 3236240,
+        "DLL": "api-ms-win-core-fibers-l1-1-0.dll",
+        "Name": "FlsGetValue"
+      },
+      {
+        "Slot": 3236248,
+        "DLL": "api-ms-win-core-fibers-l1-1-0.dll",
+        "Name": "FlsAlloc"
+      },
+      {
+        "Slot": 3236256,
+        "DLL": "api-ms-win-core-fibers-l1-1-0.dll",
+        "Name": "FlsSetValue"
+      },
+      {
+        "Slot": 3236264,
+        "DLL": "api-ms-win-core-fibers-l1-1-0.dll",
+        "Name": "FlsFree"
+      }
+    ],
+    "loaded_size": 4505600,
+    "protections": [
+      {
+        "Start": 0,
+        "End": 4096,
+        "Protect": 2
+      },
+      {
+        "Start": 4096,
+        "End": 3235840,
+        "Protect": 32
+      },
+      {
+        "Start": 3235840,
+        "End": 4308992,
+        "Protect": 2
+      },
+      {
+        "Start": 4308992,
+        "End": 4386816,
+        "Protect": 4
+      },
+      {
+        "Start": 4386816,
+        "End": 4464640,
+        "Protect": 2
+      },
+      {
+        "Start": 4464640,
+        "End": 4468736,
+        "Protect": 2
+      },
+      {
+        "Start": 4468736,
+        "End": 4476928,
+        "Protect": 2
+      },
+      {
+        "Start": 4476928,
+        "End": 4505600,
+        "Protect": 32
+      }
+    ],
+    "sha256": "8fbcb76891dac08380bf70dda67ad5c2998e1fb6d9fdd96d850828e949a5a46d",
+    "tls": {
+      "Index": 4382704,
+      "Start": 3933952,
+      "End": 3938464,
+      "ZeroFill": 0,
+      "Alignment": 16,
+      "Callbacks": [
+        3042848,
+        3043024
+      ],
+      "Relocated": false
+    },
+    "tls_array_loads_patched": 111
+  }
+}

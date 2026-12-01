@@ -26,13 +26,21 @@ var (
 	rtAPI  *qnn.API
 	rtB    *qnn.Backend
 	rtErr  error
+
+	// linked binds QnnHtp.dll linked into the binary (internal/qnn/qnnhtp, build tag qnnbao); nil
+	// when it is not.
+	linked func() (*qnn.API, error)
 )
 
-// loadRuntime loads QnnHtp.dll (BONSAIAI_QNN_LIB) once and creates the HTP backend the devices
-// share.
+// loadRuntime loads QnnHtp.dll (BONSAIAI_QNN_LIB, else the one linked in) once and creates the
+// HTP backend the devices share.
 func loadRuntime() (*qnn.API, *qnn.Backend, error) {
 	rtOnce.Do(func() {
-		rtAPI, rtErr = qnn.Load("")
+		if os.Getenv(qnn.LibEnv) == "" && linked != nil {
+			rtAPI, rtErr = linked()
+		} else {
+			rtAPI, rtErr = qnn.Load("")
+		}
 		if rtErr != nil {
 			if errors.Is(rtErr, dl.ErrNotFound) {
 				rtErr = fmt.Errorf("%w: QNN's HTP front end (%v); set %s to QnnHtp.dll (QAIRT's lib/aarch64-windows-msvc)", types.ErrLibrary, rtErr, qnn.LibEnv)
@@ -44,10 +52,10 @@ func loadRuntime() (*qnn.API, *qnn.Backend, error) {
 	return rtAPI, rtB, rtErr
 }
 
-// Enumerate reports the Hexagon NPU when QnnHtp.dll is named (BONSAIAI_QNN_LIB) and the HTP
-// backend opens on it; nothing when it is not named.
+// Enumerate reports the Hexagon NPU when QnnHtp.dll is named (BONSAIAI_QNN_LIB) or linked in and
+// the HTP backend opens on it; nothing when there is none.
 func (Provider) Enumerate(context.Context) ([]types.DeviceInfo, error) {
-	if os.Getenv(qnn.LibEnv) == "" {
+	if os.Getenv(qnn.LibEnv) == "" && linked == nil {
 		return nil, nil
 	}
 	api, b, err := loadRuntime()

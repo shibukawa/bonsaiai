@@ -54,31 +54,32 @@ func TestLayout(t *testing.T) {
 }
 
 // npu loads $BONSAIAI_QNN_LIB, copied alone into a temporary folder so that QnnHtp.dll finds no
-// Stub beside it and takes the Hexagon NPU Runtime Driver path, and creates the HTP backend.
+// Stub beside it and takes the Hexagon NPU Runtime Driver path, or the one Bao linked in
+// (bao_test.go), and creates the HTP backend.
 func npu(t *testing.T) *Backend {
 	t.Helper()
 	if os.Getenv("BONSAIAI_TEST_NPU") == "" {
 		t.Skip("BONSAIAI_TEST_NPU not set")
 	}
-	src := os.Getenv(LibEnv)
-	if src == "" {
-		t.Skipf("%s not set", LibEnv)
-	}
-	dst := src
-	if os.Getenv("BONSAIAI_TEST_QNN_TRADITIONAL") == "" {
-		// Not t.TempDir: the loaded DLL cannot be deleted while the test binary runs.
-		dir, err := os.MkdirTemp("", "bonsaiai-qnn-")
-		if err != nil {
-			t.Fatal(err)
-		}
-		dst = filepath.Join(dir, filepath.Base(src))
-		copyFile(t, src, dst)
-	}
 	var api *API
 	var err error
 	if testLoad != nil {
-		api, err = testLoad() // Bao's (bao_test.go)
+		api, err = testLoad()
 	} else {
+		src := os.Getenv(LibEnv)
+		if src == "" {
+			t.Skipf("%s not set", LibEnv)
+		}
+		dst := src
+		if os.Getenv("BONSAIAI_TEST_QNN_TRADITIONAL") == "" {
+			// Not t.TempDir: the loaded DLL cannot be deleted while the test binary runs.
+			dir, err := os.MkdirTemp("", "bonsaiai-qnn-")
+			if err != nil {
+				t.Fatal(err)
+			}
+			dst = filepath.Join(dir, filepath.Base(src))
+			copyFile(t, src, dst)
+		}
 		api, err = Load(dst)
 	}
 	if err != nil {

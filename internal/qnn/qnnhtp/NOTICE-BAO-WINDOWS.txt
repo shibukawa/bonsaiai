@@ -1,0 +1,5 @@
+This package includes Bao's authored Windows lifecycle/TLS helper and call adapters.
+SPDX-License-Identifier: Apache-2.0
+Source and provenance: https://github.com/moriyoshi/bao/tree/main/pecoff/native
+The helper was compiled at producer build time and is linked directly into this package's COFF .syso objects.
+Third-party runtimes may be linked from producer-supplied archives or imported from installed DLLs. Retain the matching third-party notices for bundled code.
