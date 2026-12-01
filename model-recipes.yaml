@@ -797,7 +797,9 @@ models:
       # (version 3: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
       # 4: the DiT in 11 groups of 3 blocks (mil.DitGroups), so that the two the pipeline holds
       # (one running, the next loading) take less of the Neural Engine (export v3, 2026-12-01)
-      version: 4
+      # 5: compiles on an M2: each DiT layer its own kbias input, the text's buckets up to 1088
+      # rows (export v4, 2026-12-01)
+      version: 5
       # the text encoder's experts run on the CPU from the derived checkpoint in the export
       # (internal/llm/experts' host); the derive, the programs and the host's weights are
       # internal/imagegen/ming's (not its AMD runtime: amd.go, ming.go, vision.go)

@@ -254,9 +254,14 @@ func (p *NEPipeline) GenerateEdit(ctx context.Context, cond NECond, w, h int, no
 			if err != nil {
 				return nil, err
 			}
-			in := map[string][]float32{"x": x, "cos": cos, "sin": sin, "kbias": kb, "mods": groupMods(c, mods[i], g)}
+			in := map[string][]float32{"x": x, "cos": cos, "sin": sin, "mods": groupMods(c, mods[i], g)}
 			if g.First == 0 {
 				in["cap"] = capOut
+			}
+			for name := range prog.Inputs() {
+				if mil.KeyBiasInput(name) { // kbias, and the later layers' own (export v4)
+					in[name] = kb
+				}
 			}
 			x, err = prog.Run(ctx, in)
 			prog.Close() // Ring.Take's: the caller closes it (held, each step's would pile up past what the Neural Engine holds)
