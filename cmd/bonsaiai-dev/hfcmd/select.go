@@ -16,6 +16,7 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/chat"
 	"github.com/shibukawa/bonsaiai/internal/speech"
 	shared "github.com/shibukawa/bonsaiai/internal/store"
+	"github.com/shibukawa/bonsaiai/internal/supertonic"
 	"github.com/shibukawa/bonsaiai/internal/transcribe"
 	"github.com/shibukawa/bonsaiai/internal/vision/ironcnn"
 )
@@ -196,6 +197,8 @@ func amdWants(ctx context.Context, m chat.Model) ([]shared.Entry, error) {
 		return out, nil
 	case m.Kind == chat.KindTranscribe:
 		return out, pinned(transcribe.AMDRecipe(m), transcribe.AMDTool, transcribe.AMDExportName(m.Name))
+	case m.Kind == chat.KindSpeech && supertonic.IsModel(m):
+		return out, pinned(chat.PinnedRecipe(m, supertonic.AMDTool, supertonic.AMDExportVersion), supertonic.AMDTool, supertonic.AMDExportName(m.Name))
 	case m.Kind == chat.KindSpeech:
 		return out, pinned(speech.AMDRecipe(m), speech.AMDTool, speech.AMDExportName(m.Name))
 	}
@@ -203,6 +206,18 @@ func amdWants(ctx context.Context, m chat.Model) ([]shared.Entry, error) {
 		return out, pinned(chat.PinnedRecipe(m, tool, version), tool, filepath.Base(ironcnn.Dir(m.Name)))
 	}
 	return nil, errors.New("bonsaiai-dev models hf does not know its export for AMD's NPU yet")
+}
+
+// amdImported is the entry the commands take in place of want, of model m, when no layer has
+// want: the export made by hand under the same name (chat.ImportKind), as the speech and
+// transcription models' PrepareAMD look for it (chat.SharedExportOr's others). false for the
+// models whose commands look for none.
+func amdImported(m chat.Model, want shared.Entry) (shared.Entry, bool) {
+	if m.Kind != chat.KindTranscribe && m.Kind != chat.KindSpeech {
+		return shared.Entry{}, false
+	}
+	name := path.Base(path.Dir(want.Path))
+	return chat.PlaceEntry(chat.ImportKind, m, cache.AMDTarget, name, chat.ImportedRecipe(m, cache.AMDTarget, name)), true
 }
 
 // listed are the entries the layers hold of model m, by target: each entry's folder
@@ -294,7 +309,11 @@ func rows(ctx context.Context, ls []shared.Source, only int, m chat.Model, loose
 		amd.why = append(amd.why, err.Error())
 	default:
 		for _, w := range wants {
-			if f, ok := lookup(ctx, ls, only, w, held[cache.AMDTarget], loose); ok {
+			f, ok := lookup(ctx, ls, only, w, held[cache.AMDTarget], loose)
+			if imp, can := amdImported(m, w); !ok && can {
+				f, ok = lookup(ctx, ls, only, imp, held[cache.AMDTarget], loose)
+			}
+			if ok {
 				amd.entries = append(amd.entries, f)
 			} else {
 				amd.why = append(amd.why, fmt.Sprintf("make %s (bonsaiai-dev models package %s, or its command on AMD's NPU)", path.Base(path.Dir(w.Path)), m.Name))

@@ -1,0 +1,53 @@
+package hfcmd
+
+import (
+	"context"
+	"testing"
+
+	"github.com/shibukawa/bonsaiai/internal/chat"
+	"github.com/shibukawa/bonsaiai/internal/supertonic"
+)
+
+// TestAMDWantsSpeech: Supertonic's export is its own tool's (not LFM3's speech), and the speech
+// and transcription models take an export made by hand under the same name when the layers have
+// none of the tool's, as their PrepareAMD do.
+func TestAMDWantsSpeech(t *testing.T) {
+	ctx := context.Background()
+	for _, c := range []struct {
+		model, kind, export string
+		imported            bool
+	}{
+		{"supertonic-3", chat.ExportKind(supertonic.AMDTool), "supertonic-3.amd-npu2", true},
+		{"LFM3-Audio-2B-TTS", "iron-lfm3speech", "lfm3-audio-2b-tts.amd-npu2", true},
+		{"whisper-large-v3-turbo", "iron-whisper", "whisper-large-v3-turbo.amd-npu2", true},
+		{"Qwen3-0.6B", "iron-lm", "Qwen3-0.6B.amd-npu2-q8", false},
+	} {
+		m, ok := chat.Lookup(c.model)
+		if !ok {
+			t.Fatalf("%s is not in the definitions", c.model)
+		}
+		wants, err := amdWants(ctx, m)
+		if err != nil {
+			if c.kind == "iron-lm" {
+				continue // its commit is not known offline
+			}
+			t.Fatalf("%s: %v", c.model, err)
+		}
+		if len(wants) == 0 || wants[0].Kind != c.kind {
+			t.Fatalf("%s: wants %+v, not one of kind %s", c.model, wants, c.kind)
+		}
+		imp, can := amdImported(m, wants[0])
+		if can != c.imported {
+			t.Fatalf("%s: imported %v, not %v", c.model, can, c.imported)
+		}
+		if !can {
+			continue
+		}
+		if imp.Kind != chat.ImportKind || imp.Recipe["export"] != c.export || imp.Version != wants[0].Version {
+			t.Errorf("%s: imported %s %v v%d, not %s of %s v%d", c.model, imp.Kind, imp.Recipe, imp.Version, chat.ImportKind, c.export, wants[0].Version)
+		}
+		if want := chat.PlaceEntry(chat.ImportKind, m, "amd-xdna2", c.export, chat.ImportedRecipe(m, "amd-xdna2", c.export)); imp.Key != want.Key || imp.Path != want.Path {
+			t.Errorf("%s: imported at %s (%s), not %s (%s)", c.model, imp.Path, imp.Key, want.Path, want.Key)
+		}
+	}
+}
