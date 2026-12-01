@@ -30,6 +30,9 @@ type OutdatedCmd struct {
 	All     bool `help:"List the conversions that are current too."`
 	JSON    bool `help:"Write what was found as JSON."`
 	Offline bool `help:"Do not ask the sources whether they hold the current conversions."`
+	// Program is the command whose models update the table names (hwnpu when empty): hwnpu-chat's
+	// models outdated says hwnpu-chat models update.
+	Program string `kong:"-"`
 }
 
 func (c OutdatedCmd) Run(ctx context.Context) error {
@@ -54,12 +57,16 @@ func (c OutdatedCmd) exec(e *Env) error {
 		enc.SetIndent("", "  ")
 		return enc.Encode(o)
 	}
-	writeOutdated(e, o, c.All, !c.Offline)
+	writeOutdated(e, o, c.All, !c.Offline, c.Program)
 	return nil
 }
 
-// writeOutdated writes the table of hwnpu models outdated.
-func writeOutdated(e *Env, o Outdated, all, asked bool) {
+// writeOutdated writes the table of hwnpu models outdated; program is the command that says it
+// (hwnpu when empty).
+func writeOutdated(e *Env, o Outdated, all, asked bool, program string) {
+	if program == "" {
+		program = "hwnpu"
+	}
 	n := map[string]int{}
 	var bytes int64
 	tw := tabwriter.NewWriter(e.Out, 0, 0, 2, ' ', 0)
@@ -94,9 +101,9 @@ func writeOutdated(e *Env, o Outdated, all, asked bool) {
 		return
 	}
 	if o.Builder {
-		fmt.Fprintln(e.Out, "hwnpu models update makes the outdated ones again (this machine is a builder: what the sources lack is converted here and put there).")
+		fmt.Fprintf(e.Out, "%s models update makes the outdated ones again (this machine is a builder: what the sources lack is converted here and put there).\n", program)
 	} else {
-		fmt.Fprintln(e.Out, "hwnpu models update takes the current ones from the sources; those the sources do not have stay until a builder (a source with ?writeback=true) puts them there.")
+		fmt.Fprintf(e.Out, "%s models update takes the current ones from the sources; those the sources do not have stay until a builder (a source with ?writeback=true) puts them there.\n", program)
 	}
 }
 
@@ -179,7 +186,7 @@ func RemoveExports(ctx context.Context, paths []string) error {
 	return run(ctx, Request{Command: "remove-exports", RemoveExports: RemoveExportsCmd{Paths: paths}})
 }
 
-// WriteOutdated writes the table of hwnpu models outdated of o (all: the current ones too).
-func WriteOutdated(o Outdated, all bool) {
-	writeOutdated(&Env{Out: os.Stdout, Err: os.Stderr}, o, all, true)
+// WriteOutdated writes the table of program's models outdated of o (all: the current ones too).
+func WriteOutdated(o Outdated, all bool, program string) {
+	writeOutdated(&Env{Out: os.Stdout, Err: os.Stderr}, o, all, true, program)
 }

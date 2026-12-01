@@ -88,10 +88,12 @@ var required = []string{"image"}
 // (models list), made ready ahead of their runs (prepare, download), with the licenses accepted
 // by hwnpu-image's own --accept-license and --yes (flags of every command).
 type ModelsCmd struct {
-	Brief    ModelsBriefCmd    `cmd:"" default:"withargs" hidden:"" help:"A line a model: the required one and the optional ones, their tags, kinds, downloads and the uses that pick them here; then the commands that follow (the command when none is named)."`
-	List     ModelsListCmd     `cmd:"" help:"The required model (what generate runs when none is named: here or not, what it takes to download and compile) and the optional ones: the image, depth, face-detect, pose, detect, ocr, label and segment models of the definitions, their exports and what each use and family picks for a machine's memory."`
-	Prepare  ModelsPrepareCmd  `cmd:"" aliases:"compile" help:"Make the models named ready, the required one when none is: take them from the sources, then load each once on this machine's NPU, which compiles its programs; they run without the network after."`
-	Download ModelsDownloadCmd `cmd:"" help:"Take the models named from the sources, the required one when none is, without loading them (no NPU needed); their first run compiles them."`
+	Brief    ModelsBriefCmd      `cmd:"" default:"withargs" hidden:"" help:"A line a model: the required one and the optional ones, their tags, kinds, downloads and the uses that pick them here; then the commands that follow (the command when none is named)."`
+	List     ModelsListCmd       `cmd:"" help:"The required model (what generate runs when none is named: here or not, what it takes to download and compile) and the optional ones: the image, depth, face-detect, pose, detect, ocr, label and segment models of the definitions, their exports and what each use and family picks for a machine's memory."`
+	Prepare  ModelsPrepareCmd    `cmd:"" aliases:"compile" help:"Make the models named ready, the required one when none is: take them from the sources, then load each once on this machine's NPU, which compiles its programs; they run without the network after."`
+	Download ModelsDownloadCmd   `cmd:"" help:"Take the models named from the sources, the required one when none is, without loading them (no NPU needed); their first run compiles them."`
+	Outdated konghelper.Outdated `cmd:"" help:"Which conversions of the cache this hwnpu would not take as they are (an earlier version, lowering or commit of what they are made from), of every command's models, and whether the sources hold the current ones. Changes nothing."`
+	Update   ModelsUpdateCmd     `cmd:"" help:"Make the outdated conversions current (only those of the models named, when some are): remove them and prepare their models again (from the sources; on a builder, converted where the sources lack them). One the sources do not hold is kept on a machine that is no builder. --yes goes on without asking."`
 }
 
 // kinds are the kinds of the models of hwnpu-image's commands.
@@ -174,4 +176,16 @@ type ModelsDownloadCmd struct{ modelsNamed }
 
 func (c ModelsDownloadCmd) Run(ctx context.Context, app *ai.App) error {
 	return aicli.Download(ctx, app, c.options())
+}
+
+// ModelsUpdateCmd is models update [MODEL...] (konghelper.RunUpdate), with hwnpu-image's own
+// --yes and --accept-license.
+type ModelsUpdateCmd struct {
+	Models []string `arg:"" optional:"" name:"model" help:"Only these models' conversions (their names in the definitions); every outdated one when none is named."`
+	DryRun bool     `short:"n" help:"Show what would be removed and prepared again, and do nothing."`
+	Quiet  bool     `short:"q" help:"Only the stages, not the lines of the downloads."`
+}
+
+func (c ModelsUpdateCmd) Run(ctx context.Context, app *ai.App) error {
+	return konghelper.RunUpdate(ctx, app, konghelper.UpdateOptions{Models: c.Models, DryRun: c.DryRun, Yes: yes, AcceptLicenses: acceptLicenses, Quiet: c.Quiet})
 }

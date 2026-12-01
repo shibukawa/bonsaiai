@@ -393,6 +393,9 @@ func confirm(p *ai.Plan, o PrepareOptions, out io.Writer) error {
 	if p.Ready() {
 		return nil
 	}
+	if _, err := aiensure.Room(p); err != nil {
+		return err
+	}
 	return o.Confirm(p)
 }
 

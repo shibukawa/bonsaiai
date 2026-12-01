@@ -169,6 +169,9 @@ func (c *StatusCmd) Run(ctx context.Context) error {
 		}
 	}
 	fmt.Println()
+	for _, b := range st.Busy {
+		fmt.Printf("  busy: %s (the next load waits for it)\n", b)
+	}
 	for _, m := range st.Held {
 		fmt.Printf("  %s (%s): loaded once, for %d %s\n", m.Model, m.Role, m.Uses, map[bool]string{true: "client", false: "clients"}[m.Uses == 1])
 	}

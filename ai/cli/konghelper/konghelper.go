@@ -24,7 +24,9 @@
 package konghelper
 
 import (
+	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -37,6 +39,8 @@ import (
 	"github.com/shibukawa/hwnpu/ai"
 	"github.com/shibukawa/hwnpu/ai/cli"
 	"github.com/shibukawa/hwnpu/internal/cache"
+	"github.com/shibukawa/hwnpu/internal/cachecmd"
+	"github.com/shibukawa/hwnpu/internal/console"
 )
 
 // Bind is the kong option that gives the commands of this package, and the app's own, the
@@ -307,4 +311,99 @@ func ListBrief(w io.Writer, app *ai.App, cat *ai.Catalog, required []string, kin
 		line(m)
 	}
 	Next(w, app, true, required...)
+}
+
+// Outdated is models outdated (cachecmd.OutdatedCmd, as hwnpu models outdated): which
+// conversions of the cache this hwnpu would not take as they are (an earlier version, lowering
+// or commit of what they are made from), whichever command's models they are, and whether the
+// sources hold the current ones. It changes nothing; Update makes them current.
+type Outdated struct {
+	All     bool `help:"List the conversions that are current too."`
+	JSON    bool `help:"Write what was found as JSON."`
+	Offline bool `help:"Do not ask the sources whether they hold the current conversions."`
+}
+
+func (c Outdated) Run(ctx context.Context, app *ai.App) error {
+	return cachecmd.OutdatedCmd{All: c.All, JSON: c.JSON, Offline: c.Offline, Program: app.Name}.Run(ctx)
+}
+
+// Update is models update [MODEL...] (RunUpdate), as hwnpu models update.
+type Update struct {
+	Models        []string `arg:"" optional:"" name:"model" help:"Only these models' conversions (their names in the definitions); every outdated one when none is named."`
+	DryRun        bool     `short:"n" help:"Show what would be removed and prepared again, and do nothing."`
+	Yes           bool     `short:"y" help:"Go on without asking."`
+	AcceptLicense bool     `name:"accept-license" help:"Accept the licenses that ask to be accepted (they are shown; without this, a terminal is asked)."`
+	Quiet         bool     `short:"q" help:"Only the stages, not the lines of the downloads."`
+}
+
+func (c Update) Run(ctx context.Context, app *ai.App) error {
+	return RunUpdate(ctx, app, UpdateOptions{Models: c.Models, DryRun: c.DryRun, Yes: c.Yes, AcceptLicenses: c.AcceptLicense, Quiet: c.Quiet})
+}
+
+// UpdateOptions are how RunUpdate runs: Update's flags, for a program whose own flags give some
+// of them (hwnpu-image's --yes and --accept-license).
+type UpdateOptions struct {
+	Models         []string // only these models' conversions; every outdated one when empty
+	DryRun         bool     // show what would be done, and do nothing
+	Yes            bool     // go on without asking
+	AcceptLicenses bool
+	Quiet          bool
+}
+
+// RunUpdate makes the outdated conversions of the cache current (cachecmd.CheckOutdated): it
+// removes them and prepares their models again (cli.Prepare of ai.ModelsApp: from the sources,
+// and on a builder converted where they lack them). A conversion the sources do not hold yet is
+// kept on a machine that is no builder, which could not prepare its model else.
+func RunUpdate(ctx context.Context, app *ai.App, o UpdateOptions) error {
+	out, err := cachecmd.CheckOutdated(ctx, true)
+	if err != nil {
+		return err
+	}
+	var take []cache.ExportState
+	var models []string
+	for _, s := range out.Exports {
+		if s.State != cache.ExportOutdated || len(o.Models) > 0 && !slices.ContainsFunc(o.Models, func(m string) bool { return strings.EqualFold(m, s.Model) }) {
+			continue
+		}
+		if !out.Builder && !s.InSources {
+			fmt.Fprintf(os.Stderr, "%s: kept %s: the sources do not hold the current one yet (a builder, a source with ?writeback=true, puts it there)\n", s.Model, s.Path)
+			continue
+		}
+		take = append(take, s)
+		if !slices.Contains(models, s.Model) {
+			models = append(models, s.Model)
+		}
+	}
+	if len(take) == 0 {
+		fmt.Println("nothing to update")
+		return nil
+	}
+	cachecmd.WriteOutdated(cachecmd.Outdated{Builder: out.Builder, Exports: take}, false, app.Name)
+	these := "these models are"
+	if len(models) == 1 {
+		these = "this model is"
+	}
+	fmt.Printf("\nThese go, and %s prepared again: %s\n", these, strings.Join(models, " "))
+	if o.DryRun {
+		fmt.Println("(--dry-run: nothing done)")
+		return nil
+	}
+	if !o.Yes {
+		if !console.Terminal(os.Stdin) {
+			return errors.New("-y updates them (standard input is not a terminal to ask on)")
+		}
+		fmt.Print("update them? [y/N] ")
+		line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+		if a := strings.ToLower(strings.TrimSpace(line)); a != "y" && a != "yes" {
+			return errors.New("nothing was updated")
+		}
+	}
+	paths := make([]string, len(take))
+	for i, s := range take {
+		paths[i] = s.Path
+	}
+	if err := cachecmd.RemoveExports(ctx, paths); err != nil {
+		return err
+	}
+	return cli.Prepare(ctx, app, cli.PrepareOptions{Models: models, Yes: true, AcceptLicenses: o.AcceptLicenses, Quiet: o.Quiet})
 }

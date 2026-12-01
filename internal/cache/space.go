@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -414,4 +415,32 @@ func Use(path string) {
 	usedMu.Lock()
 	usedHere[path] = true
 	usedMu.Unlock()
+}
+
+// PurgeFree is the free disk below which macOS's deleted starts purging what is purgeable, among
+// it aned's compiled Neural Engine programs, while Core AI's entries of them stay: the next load
+// compiles again on the device, minutes a part (seen at 11–22 GB free; docs/known-issues.md 8,
+// docs/apple-feedback/purged-programs-silent-recompile.md). A prepare leaves this much on macOS.
+const PurgeFree int64 = 25e9
+
+// KeepFree is the free disk (of total bytes) a prepare leaves after what it downloads and
+// converts, and why: the limits' MinFree (CurrentLimits), and on macOS PurgeFree when it is
+// larger, unless the limits are set (HWNPU_CACHE_MIN_FREE, SetLimits), which then decide alone.
+func KeepFree(total int64) (int64, string, error) {
+	l, err := CurrentLimits()
+	if err != nil {
+		return 0, "", err
+	}
+	set := setLimits.Load() != nil || strings.TrimSpace(os.Getenv(MinFreeEnv)) != "" || testing.Testing()
+	keep, why := keepFree(l, total, runtime.GOOS, set)
+	return keep, why, nil
+}
+
+// keepFree is KeepFree of the limits l on goos, set when the user set them.
+func keepFree(l Limits, total int64, goos string, set bool) (int64, string) {
+	keep := l.MinFreeOf(total)
+	if goos == "darwin" && !set && keep < PurgeFree {
+		return PurgeFree, "below it macOS purges the compiled Neural Engine programs, which then compile again; " + MinFreeEnv + " sets another"
+	}
+	return keep, MinFreeEnv
 }
