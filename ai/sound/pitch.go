@@ -5,12 +5,12 @@ import (
 	"io"
 	"time"
 
-	"github.com/shibukawa/hwnpu/ai"
-	"github.com/shibukawa/hwnpu/ai/sound/internal/bridge"
-	"github.com/shibukawa/hwnpu/internal/airole"
-	"github.com/shibukawa/hwnpu/internal/airpc"
-	"github.com/shibukawa/hwnpu/internal/catalog"
-	"github.com/shibukawa/hwnpu/internal/soundwire"
+	"github.com/shibukawa/bonsaiai/ai"
+	"github.com/shibukawa/bonsaiai/ai/sound/internal/bridge"
+	"github.com/shibukawa/bonsaiai/internal/airole"
+	"github.com/shibukawa/bonsaiai/internal/airpc"
+	"github.com/shibukawa/bonsaiai/internal/catalog"
+	"github.com/shibukawa/bonsaiai/internal/soundwire"
 )
 
 // The pitch's audio and frames: 16 kHz mono in, a frame every 16 ms out.

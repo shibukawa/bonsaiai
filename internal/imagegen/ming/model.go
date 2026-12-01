@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/shibukawa/hwnpu"
+	"github.com/shibukawa/bonsaiai"
 )
 
 // Steps is Ming's generation default (inference_profile.py GENERATION_PROFILE: 12 steps, cfg 1).
@@ -20,7 +20,7 @@ const Steps = 12
 // the image side.
 type NEModel struct {
 	Dir   string
-	dev   *hwnpu.Device
+	dev   *bonsaiai.Device
 	tok   *Tokenizer
 	Image *NEPipeline
 	log   io.Writer
@@ -28,7 +28,7 @@ type NEModel struct {
 }
 
 // Open opens the export dir on dev.
-func OpenNE(dev *hwnpu.Device, dir string, log io.Writer) (*NEModel, error) {
+func OpenNE(dev *bonsaiai.Device, dir string, log io.Writer) (*NEModel, error) {
 	tok, err := OpenTokenizer(filepath.Join(dir, LingDir))
 	if err != nil {
 		return nil, err

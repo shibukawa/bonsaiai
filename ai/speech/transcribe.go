@@ -5,13 +5,13 @@ import (
 	"io"
 	"time"
 
-	"github.com/shibukawa/hwnpu/ai"
-	"github.com/shibukawa/hwnpu/ai/flow"
-	"github.com/shibukawa/hwnpu/ai/speech/internal/bridge"
-	"github.com/shibukawa/hwnpu/internal/airole"
-	"github.com/shibukawa/hwnpu/internal/airpc"
-	"github.com/shibukawa/hwnpu/internal/catalog"
-	"github.com/shibukawa/hwnpu/internal/speechwire"
+	"github.com/shibukawa/bonsaiai/ai"
+	"github.com/shibukawa/bonsaiai/ai/flow"
+	"github.com/shibukawa/bonsaiai/ai/speech/internal/bridge"
+	"github.com/shibukawa/bonsaiai/internal/airole"
+	"github.com/shibukawa/bonsaiai/internal/airpc"
+	"github.com/shibukawa/bonsaiai/internal/catalog"
+	"github.com/shibukawa/bonsaiai/internal/speechwire"
 )
 
 // TranscribeRate is the samples a second Transcriber reads.
@@ -28,7 +28,7 @@ func Transcribe(name string) ai.Use[*Transcriber] {
 //	settings: format    the programs' weight format: lut8 (the default), lut6, lut4 or fp16
 //	programs: iron      on AMD's NPU, an export of tools/amd/iron_whisper.py (its directory)
 //
-// A model of device cpu runs on hwnpu's CPU interpreter (slow).
+// A model of device cpu runs on bonsaiai's CPU interpreter (slow).
 // transcribeRole's Prepare and Load are the engine's (ai/speech/engine).
 var transcribeRole = &airole.Role{
 	Name:   "transcribe",
@@ -95,7 +95,7 @@ type transcriberImpl interface {
 	Close() error
 }
 
-// OnCPU reports whether the model runs on hwnpu's CPU interpreter (its definition's device cpu).
+// OnCPU reports whether the model runs on bonsaiai's CPU interpreter (its definition's device cpu).
 func (t *Transcriber) OnCPU() bool { return airpc.ProxyValue(t.p, "OnCPU", transcriberImpl.OnCPU) }
 
 // Model is the name of the model in the definitions.

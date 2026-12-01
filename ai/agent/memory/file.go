@@ -15,7 +15,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/shibukawa/hwnpu/internal/envfile"
+	"github.com/shibukawa/bonsaiai/internal/envfile"
 )
 
 // File is a Store in a file of JSON lines that is only appended to: a note per line, and a line
@@ -129,8 +129,8 @@ func (f *File) append(l line) error {
 // Dir is Sets in a directory: the set NAME is the File NAME.jsonl.
 type Dir string
 
-// DefaultDir is where hwnpu-chat agent keeps its sets: memory in the user's settings
-// (~/.config/hwnpu/memory, %LOCALAPPDATA%\hwnpu\memory on Windows), which clearing the cache
+// DefaultDir is where bonsaiai-chat agent keeps its sets: memory in the user's settings
+// (~/.config/bonsaiai/memory, %LOCALAPPDATA%\bonsaiai\memory on Windows), which clearing the cache
 // does not touch.
 func DefaultDir() Dir {
 	if d := envfile.UserDir(); d != "" {

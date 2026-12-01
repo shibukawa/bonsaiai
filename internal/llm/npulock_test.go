@@ -7,10 +7,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/shibukawa/hwnpu/internal/cache"
+	"github.com/shibukawa/bonsaiai/internal/cache"
 )
 
-// The lock's file is the user's, not the cache's: a process with a cache of its own (HWNPU_CACHE)
+// The lock's file is the user's, not the cache's: a process with a cache of its own (BONSAIAI_CACHE)
 // waits for the same lock as every other.
 func TestLockFileIsNotTheCaches(t *testing.T) {
 	own := t.TempDir()
@@ -19,7 +19,7 @@ func TestLockFileIsNotTheCaches(t *testing.T) {
 	if strings.HasPrefix(got, own) {
 		t.Errorf("the lock %s is in the process's own cache %s", got, own)
 	}
-	if d, err := os.UserCacheDir(); err == nil && got != filepath.Join(d, "hwnpu", "neural-engine.lock") {
+	if d, err := os.UserCacheDir(); err == nil && got != filepath.Join(d, "bonsaiai", "neural-engine.lock") {
 		t.Errorf("the lock is %s", got)
 	}
 	if got := npuLockFile(true); !strings.HasPrefix(got, own) {
@@ -102,14 +102,14 @@ func repeat(v int64, n int) []int64 {
 
 func TestLockBase(t *testing.T) {
 	for content, want := range map[string]int64{
-		"":                                  0,
-		"process 12 (hwnpu-chat)\n":         0,
-		"process 12 (hwnpu-chat)\nbase 0\n": 0,
-		"process 12 (hwnpu-image)\nbase 629145600\n": 629145600,
-		"process 12 (hwnpu-image)\nbase -5\n":        0,
-		"process 12 (hwnpu-image)\nbase x\n":         0,
+		"":                                     0,
+		"process 12 (bonsaiai-chat)\n":         0,
+		"process 12 (bonsaiai-chat)\nbase 0\n": 0,
+		"process 12 (bonsaiai-image)\nbase 629145600\n": 629145600,
+		"process 12 (bonsaiai-image)\nbase -5\n":        0,
+		"process 12 (bonsaiai-image)\nbase x\n":         0,
 		// what a shorter content leaves of a longer one before it
-		"process 7 (hwnpu-chat)\nbase 12\n145600\n": 12,
+		"process 7 (bonsaiai-chat)\nbase 12\n145600\n": 12,
 	} {
 		if got := lockBase([]byte(content)); got != want {
 			t.Errorf("%q: base %d, want %d", content, got, want)

@@ -3,14 +3,14 @@ package ai
 import (
 	"context"
 	"errors"
-	"github.com/shibukawa/hwnpu/internal/catalog"
+	"github.com/shibukawa/bonsaiai/internal/catalog"
 	"os"
 	"path/filepath"
 	"slices"
 	"testing"
 
-	"github.com/shibukawa/hwnpu/internal/airole"
-	"github.com/shibukawa/hwnpu/internal/chat"
+	"github.com/shibukawa/bonsaiai/internal/airole"
+	"github.com/shibukawa/bonsaiai/internal/chat"
 )
 
 func TestCatalogAndNormalize(t *testing.T) {

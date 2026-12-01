@@ -1,6 +1,6 @@
 // Package engine runs ai/text's models in this process: the chat, translation, embedding and
 // decision models of internal/chat and internal/systemone. ai/engine imports it; ai/text alone is
-// their client through hwnpud (docs/design/hwnpud.md, "Clients without the engine").
+// their client through bonsaiaid (docs/design/bonsaiaid.md, "Clients without the engine").
 package engine
 
 import (
@@ -18,13 +18,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/shibukawa/hwnpu/ai/text"
-	"github.com/shibukawa/hwnpu/ai/text/internal/bridge"
-	"github.com/shibukawa/hwnpu/internal/airole"
-	"github.com/shibukawa/hwnpu/internal/chat"
-	"github.com/shibukawa/hwnpu/internal/llm/experts"
-	"github.com/shibukawa/hwnpu/internal/mem"
-	"github.com/shibukawa/hwnpu/internal/systemone"
+	"github.com/shibukawa/bonsaiai/ai/text"
+	"github.com/shibukawa/bonsaiai/ai/text/internal/bridge"
+	"github.com/shibukawa/bonsaiai/internal/airole"
+	"github.com/shibukawa/bonsaiai/internal/chat"
+	"github.com/shibukawa/bonsaiai/internal/llm/experts"
+	"github.com/shibukawa/bonsaiai/internal/mem"
+	"github.com/shibukawa/bonsaiai/internal/systemone"
 )
 
 // fetchWeights downloads the checkpoint a language model's programs are converted from
@@ -282,7 +282,7 @@ func (e kindError) Unwrap() []error { return []error{e.kind, e.err} }
 //	          codes       a directory of lookup tables chosen against the activations, for lutN weights
 //	          format_for  SUBSTRING=FORMAT,...: another weight format for the tensors so named
 //	programs: iron        on AMD's NPU, an export of tools/amd/iron_export_lm.py (its directory)
-//	          packages    the programs converted by hwnpu-dev convert, with the same -cache and
+//	          packages    the programs converted by bonsaiai-dev convert, with the same -cache and
 //	                      different -seq; with config and weights (default: the checkpoint's)
 //	          tokenizer   tokenizer.json (default: the checkpoint's, or the export's)
 //	          vision      the vision encoder, a package per image size (default: the one converted)
@@ -298,7 +298,7 @@ func (e kindError) Unwrap() []error { return []error{e.kind, e.err} }
 //	             the role's name; off: none)
 //	sparse       off reads the whole cache on every call of a model split at its attention
 
-// prepareEngine makes a chat model ready as hwnpu-chat does on its first run, with the same
+// prepareEngine makes a chat model ready as bonsaiai-chat does on its first run, with the same
 // programs for the same NPU, so that what one prepared the other uses.
 func prepareEngine(e airole.PrepareEnv) (f airole.Files, err error) {
 	m, ps, set := e.Model, e.Model.Programs, e.Model.Settings
@@ -331,7 +331,7 @@ func prepareEngine(e airole.PrepareEnv) (f airole.Files, err error) {
 		f.Set("iron", iron)
 		return f, nil
 	}
-	// hwnpu-chat's defaults with the model's definition for the memory it runs as (models.yaml's
+	// bonsaiai-chat's defaults with the model's definition for the memory it runs as (models.yaml's
 	// context, paged, prefill, format and tier, Model.On), so that the programs are the ones it
 	// converts
 	tiers, err := chat.Tiers(cmp.Or(m.Run.Tier, chat.DefaultTiers))
@@ -463,7 +463,7 @@ func first(ps []string) string {
 }
 
 // noAMDForm is why a decision model without an export for AMD's NPU (its recipe, model-recipes.yaml)
-// does not run there: hwnpu has no form of it, said at once instead of looking for a device that
+// does not run there: bonsaiai has no form of it, said at once instead of looking for a device that
 // runs the converted programs ("no NPU device found" on a machine that has one). Programs given
 // (packages) and the CPU interpreter still run.
 func noAMDForm(e airole.PrepareEnv) error {

@@ -74,7 +74,7 @@ func TestKVQRoundTripF16AndBF16(t *testing.T) {
 
 func TestStoreKVQPutAppendReload(t *testing.T) {
 	defer func(b int) { storeKVQBits = b }(storeKVQBits)
-	storeKVQBits = 6 // HWNPU_DEV=store.kvq=6
+	storeKVQBits = 6 // BONSAIAI_DEV=store.kvq=6
 	rng := rand.New(rand.NewPCG(7, 9))
 	for _, tc := range []struct {
 		name    string

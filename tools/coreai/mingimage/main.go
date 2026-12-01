@@ -28,10 +28,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/shibukawa/hwnpu"
-	"github.com/shibukawa/hwnpu/internal/cache"
-	"github.com/shibukawa/hwnpu/internal/imagegen/ming"
-	"github.com/shibukawa/hwnpu/internal/llm"
+	"github.com/shibukawa/bonsaiai"
+	"github.com/shibukawa/bonsaiai/internal/cache"
+	"github.com/shibukawa/bonsaiai/internal/imagegen/ming"
+	"github.com/shibukawa/bonsaiai/internal/llm"
 )
 
 func main() {
@@ -280,8 +280,8 @@ func usage() {
 	os.Exit(2)
 }
 
-func device(ctx context.Context) *hwnpu.Device {
-	dev, _, err := llm.OpenDevice(ctx, llm.BackendCoreAI, cache.Root(), hwnpu.WithPlacement(hwnpu.PlacementStrict))
+func device(ctx context.Context) *bonsaiai.Device {
+	dev, _, err := llm.OpenDevice(ctx, llm.BackendCoreAI, cache.Root(), bonsaiai.WithPlacement(bonsaiai.PlacementStrict))
 	if err != nil {
 		log.Fatal(err)
 	}

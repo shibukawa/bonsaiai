@@ -12,16 +12,16 @@ import (
 	"sync"
 	"time"
 
-	"github.com/shibukawa/hwnpu"
-	"github.com/shibukawa/hwnpu/ai/sound"
-	"github.com/shibukawa/hwnpu/ai/sound/internal/bridge"
-	"github.com/shibukawa/hwnpu/internal/airole"
-	"github.com/shibukawa/hwnpu/internal/chat"
-	"github.com/shibukawa/hwnpu/internal/console"
-	"github.com/shibukawa/hwnpu/internal/llm"
-	"github.com/shibukawa/hwnpu/internal/llm/chain"
-	"github.com/shibukawa/hwnpu/internal/llm/runner"
-	"github.com/shibukawa/hwnpu/internal/sfx"
+	"github.com/shibukawa/bonsaiai"
+	"github.com/shibukawa/bonsaiai/ai/sound"
+	"github.com/shibukawa/bonsaiai/ai/sound/internal/bridge"
+	"github.com/shibukawa/bonsaiai/internal/airole"
+	"github.com/shibukawa/bonsaiai/internal/chat"
+	"github.com/shibukawa/bonsaiai/internal/console"
+	"github.com/shibukawa/bonsaiai/internal/llm"
+	"github.com/shibukawa/bonsaiai/internal/llm/chain"
+	"github.com/shibukawa/bonsaiai/internal/llm/runner"
+	"github.com/shibukawa/bonsaiai/internal/sfx"
 )
 
 // prepareEffect prepares a sound effects model (sound.Effect's settings).
@@ -77,7 +77,7 @@ func loadEffect(ctx context.Context, f airole.Files, e airole.LoadEnv) (io.Close
 	switch {
 	case g.cpu:
 	case p.AMD:
-		g.dev, err = hwnpu.Open(ctx, hwnpu.WithVendor(hwnpu.VendorAMD))
+		g.dev, err = bonsaiai.Open(ctx, bonsaiai.WithVendor(bonsaiai.VendorAMD))
 	default:
 		g.dev, err = openNPU(ctx, e.NPU, e.Cache)
 	}
@@ -97,7 +97,7 @@ type effectGenerator struct {
 	mu     sync.Mutex
 	g      *sfx.Generator
 	p      sfx.Paths
-	dev    *hwnpu.Device
+	dev    *bonsaiai.Device
 	loaded bool // the DiT's and the decoder's programs
 	model  string
 	// cpu: the model's device is cpu; allow: programs placed off the NPU are run
@@ -112,7 +112,7 @@ func (g *effectGenerator) Programs() string { return g.p.String() }
 // placement is what loading programs says of where they run.
 type placement struct {
 	cpu          bool
-	dev          *hwnpu.Device
+	dev          *bonsaiai.Device
 	off, unknown []string
 }
 

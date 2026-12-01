@@ -4,16 +4,16 @@ import (
 	"context"
 	"io"
 
-	"github.com/shibukawa/hwnpu/internal/types"
+	"github.com/shibukawa/bonsaiai/internal/types"
 )
 
-// Machine is what the engine of this process tells of this machine beyond Engine, for hwnpu's
-// commands that run in it (internal/cachecmd's, internal/npustatus' devices): hwnpud's engine, or
-// a process that imports the engine with HWNPU_DAEMON=off.
+// Machine is what the engine of this process tells of this machine beyond Engine, for bonsaiai's
+// commands that run in it (internal/cachecmd's, internal/npustatus' devices): bonsaiaid's engine, or
+// a process that imports the engine with BONSAIAI_DAEMON=off.
 type Machine interface {
 	// RunFile is the file that keeps the memory chosen for each model ("" for none).
 	RunFile() string
-	// Enumerate opens the NPUs the engine finds (hwnpu.Enumerate): it wakes a sleeping one.
+	// Enumerate opens the NPUs the engine finds (bonsaiai.Enumerate): it wakes a sleeping one.
 	Enumerate(ctx context.Context) ([]types.DeviceInfo, error)
 	// List writes the commands' list of the models of kinds (all for none) of the definitions
 	// read last: whether each is here, what the uses pick by memory, the policy, the sources.

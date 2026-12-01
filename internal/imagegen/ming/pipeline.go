@@ -13,11 +13,11 @@ import (
 	"slices"
 	"time"
 
-	"github.com/shibukawa/hwnpu"
-	"github.com/shibukawa/hwnpu/internal/console"
-	"github.com/shibukawa/hwnpu/internal/imagegen/ming/mil"
-	"github.com/shibukawa/hwnpu/internal/llm"
-	"github.com/shibukawa/hwnpu/internal/llm/runner"
+	"github.com/shibukawa/bonsaiai"
+	"github.com/shibukawa/bonsaiai/internal/console"
+	"github.com/shibukawa/bonsaiai/internal/imagegen/ming/mil"
+	"github.com/shibukawa/bonsaiai/internal/llm"
+	"github.com/shibukawa/bonsaiai/internal/llm/runner"
 )
 
 // Pipeline draws pictures with ConvertImage's programs: the caption's program once, the DiT's
@@ -28,7 +28,7 @@ type NEPipeline struct {
 	m     *ImageManifest
 	dir   string
 	root  string
-	dev   *hwnpu.Device
+	dev   *bonsaiai.Device
 	ahead bool
 	log   io.Writer
 	logf  func(string, ...any)
@@ -41,7 +41,7 @@ type NEPipeline struct {
 
 // OpenImage opens the export dir of ConvertImage for Ming-Image's folder root, on dev (nil: the
 // CPU interpreter, which needs a Core ML export).
-func OpenImage(dev *hwnpu.Device, dir, root string, log io.Writer) (*NEPipeline, error) {
+func OpenImage(dev *bonsaiai.Device, dir, root string, log io.Writer) (*NEPipeline, error) {
 	m, err := ReadImageManifest(dir)
 	if err != nil {
 		return nil, err
@@ -378,7 +378,7 @@ func (p *NEPipeline) Vision(ctx context.Context, img image.Image) (*InputImage, 
 		return nil, fmt.Errorf("ming: the export holds no vision tower (no edits)")
 	}
 	px := VisionPixels(img, *v)
-	if f := os.Getenv("HWNPU_MING_VIT_PIXELS"); f != "" { // a check: the processor's own pixels
+	if f := os.Getenv("BONSAIAI_MING_VIT_PIXELS"); f != "" { // a check: the processor's own pixels
 		if b, err := os.ReadFile(f); err == nil && len(b) == 4*len(px) {
 			for i := range px {
 				px[i] = math.Float32frombits(binary.LittleEndian.Uint32(b[4*i:]))
@@ -399,7 +399,7 @@ func (p *NEPipeline) Vision(ctx context.Context, img image.Image) (*InputImage, 
 	for i, n := range p.m.VisionPart {
 		names[i] = n + "#main"
 	}
-	dump := os.Getenv("HWNPU_MING_DUMP") // each program's output, for checking against the reference
+	dump := os.Getenv("BONSAIAI_MING_DUMP") // each program's output, for checking against the reference
 	err := runner.InTurn(ctx, names, p.ahead, p.open, func(i int, prog runner.Program) error {
 		var err error
 		x, err = prog.Run(ctx, map[string][]float32{"x": x, "cos": cos, "sin": sin})
@@ -463,7 +463,7 @@ func VisionCPU(ctx context.Context, root, dir string, img image.Image, n int) er
 	}
 	defer w.Close()
 	px := VisionPixels(img, v)
-	if f := os.Getenv("HWNPU_MING_VIT_PIXELS"); f != "" { // the processor's own (ref_ming_image.py's pixel_values.f32)
+	if f := os.Getenv("BONSAIAI_MING_VIT_PIXELS"); f != "" { // the processor's own (ref_ming_image.py's pixel_values.f32)
 		b, err := os.ReadFile(f)
 		if err != nil {
 			return err
@@ -483,7 +483,7 @@ func VisionCPU(ctx context.Context, root, dir string, img image.Image, n int) er
 		copy(sin[i*D:(i+1)*D], sn[src*D:(src+1)*D])
 	}
 	per := 8
-	if s := os.Getenv("HWNPU_MING_VIT_PER"); s != "" {
+	if s := os.Getenv("BONSAIAI_MING_VIT_PER"); s != "" {
 		fmt.Sscan(s, &per)
 	}
 	for i, gr := range mil.VisionGroups(v, per)[:n] {

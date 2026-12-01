@@ -6,12 +6,12 @@ import (
 	"io"
 	"time"
 
-	"github.com/shibukawa/hwnpu/ai"
-	"github.com/shibukawa/hwnpu/ai/vision/internal/bridge"
-	"github.com/shibukawa/hwnpu/internal/airole"
-	"github.com/shibukawa/hwnpu/internal/airpc"
-	"github.com/shibukawa/hwnpu/internal/catalog"
-	"github.com/shibukawa/hwnpu/internal/visionwire"
+	"github.com/shibukawa/bonsaiai/ai"
+	"github.com/shibukawa/bonsaiai/ai/vision/internal/bridge"
+	"github.com/shibukawa/bonsaiai/internal/airole"
+	"github.com/shibukawa/bonsaiai/internal/airpc"
+	"github.com/shibukawa/bonsaiai/internal/catalog"
+	"github.com/shibukawa/bonsaiai/internal/visionwire"
 )
 
 // Label is the use of a model that labels pictures and embeds pictures and texts in one space
@@ -76,7 +76,7 @@ type CandidateOptions struct {
 	// "{}" the label alone).
 	Template string
 	// NoCache embeds the labels again instead of taking the embeddings kept in the user cache
-	// directory (hwnpu/siglip) from before.
+	// directory (bonsaiai/siglip) from before.
 	NoCache bool
 }
 

@@ -12,21 +12,21 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/shibukawa/hwnpu/internal/backend"
-	"github.com/shibukawa/hwnpu/internal/backend/coreai"
-	"github.com/shibukawa/hwnpu/internal/imagegen/milpart"
-	"github.com/shibukawa/hwnpu/internal/llm"
-	"github.com/shibukawa/hwnpu/internal/mlpackage"
-	"github.com/shibukawa/hwnpu/internal/types"
+	"github.com/shibukawa/bonsaiai/internal/backend"
+	"github.com/shibukawa/bonsaiai/internal/backend/coreai"
+	"github.com/shibukawa/bonsaiai/internal/imagegen/milpart"
+	"github.com/shibukawa/bonsaiai/internal/llm"
+	"github.com/shibukawa/bonsaiai/internal/mlpackage"
+	"github.com/shibukawa/bonsaiai/internal/types"
 )
 
 // TestUpsampleConvMultiFunction writes nearest 2x + 3 x 3 conv and its fused transposed
 // convolution (milpart.UpsampleConv2D) as programs of a function per size (llm.WriteAIFunctions,
 // as the image exports are: the weights once) and compares them on the Neural Engine, function by
-// function. HWNPU_TEST_UPSAMPLE_VARIANTS=1 runs it.
+// function. BONSAIAI_TEST_UPSAMPLE_VARIANTS=1 runs it.
 func TestUpsampleConvMultiFunction(t *testing.T) {
-	if os.Getenv("HWNPU_TEST_UPSAMPLE_VARIANTS") == "" {
-		t.Skip("HWNPU_TEST_UPSAMPLE_VARIANTS=1 runs it")
+	if os.Getenv("BONSAIAI_TEST_UPSAMPLE_VARIANTS") == "" {
+		t.Skip("BONSAIAI_TEST_UPSAMPLE_VARIANTS=1 runs it")
 	}
 	infos, err := coreai.Provider{}.Enumerate(context.Background())
 	if err != nil || len(infos) == 0 {

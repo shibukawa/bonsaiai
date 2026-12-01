@@ -2,7 +2,7 @@
 
 [English](agent-memory.md)
 
-`hwnpu-chat agent` (`ai/agent/coding`) が会話をまたいでメモを持ち、長い作業を小さいコンテキストに収める仕組み。
+`bonsaiai-chat agent` (`ai/agent/coding`) が会話をまたいでメモを持ち、長い作業を小さいコンテキストに収める仕組み。
 エージェントの長期記憶の設計の調査 (Codex、Claude Code、OpenClaw、Hermes Agent、Zep/Graphiti、Sleep-time
 Compute を下敷きにした 9 部構成の提案) から始め、各部分をこのツールの制約に照らして選び、採用したものを LFM3-1.7B
 で測った。使い方は [CHAT.ja.md](../../CHAT.ja.md) の 7 節、ループそのものは [cli.ja.md](cli.ja.md) にある。
@@ -23,7 +23,7 @@ Compute を下敷きにした 9 部構成の提案) から始め、各部分を�
 | 部分 | 仕組み |
 |---|---|
 | メモの置き場所 (`ai/agent/memory`) | インタフェース `Store` (`Notes`、`Add`、`Forget`。どれもコンテキストを取るので、データベースやサーバーでも実装できる) と、その名前付きの組 `Sets` (`Names`、`Open`)。パッケージの `File` は追記だけする JSON lines で、1 行に 1 つのメモ (`id`、`text`、`time`)。メモを忘れるときは `{"id": N, "forgotten": true}` の行を足す。2 つのプロセスが同時に書いても何も失わず、クラッシュで切れた行は読み飛ばす。`Dir` はそのファイルを組ごとに 1 つ置くディレクトリ。メモは 300 文字までの 1 文で、生きているメモと同じ内容は重ねて足さない。 |
-| `hwnpu-chat agent`: 既定で有効、ディレクトリごとに 1 組 | 組はユーザーの設定の `~/.config/hwnpu/memory/NAME.jsonl` (Windows は `%LOCALAPPDATA%\hwnpu\memory`) に置くので、キャッシュを消しても消えない。作業ディレクトリの組の名前はディレクトリの名前。`/session NAME` で別の組に切り替え (新しければ作る)、新しい会話を始める。そのディレクトリでの選択は同じ場所の `sessions.json` に残る。`/session` だけなら組の一覧。`--session NAME` は 1 回の実行だけ組を選び、`--no-notes` はメモなしで動かす。 |
+| `bonsaiai-chat agent`: 既定で有効、ディレクトリごとに 1 組 | 組はユーザーの設定の `~/.config/bonsaiai/memory/NAME.jsonl` (Windows は `%LOCALAPPDATA%\bonsaiai\memory`) に置くので、キャッシュを消しても消えない。作業ディレクトリの組の名前はディレクトリの名前。`/session NAME` で別の組に切り替え (新しければ作る)、新しい会話を始める。そのディレクトリでの選択は同じ場所の `sessions.json` に残る。`/session` だけなら組の一覧。`--session NAME` は 1 回の実行だけ組を選び、`--no-notes` はメモなしで動かす。 |
 | `/memory` | `/memory` は組のメモを見せ、この会話のシステムプロンプトにあるものに `*` を付ける。`/memory add TEXT` はモデルを通さずにメモを足し、`/memory forget N` は 1 つ落とす。Gemini CLI の `/memory show`、`add` にならった。Claude Code もメモリを同じようにプロジェクトごとに持つ。 |
 | 明示的な書き込み (`remember`、`forget`) | 2 つのツール。メモがあればいつも提示する。呼び出しが返った時点でメモは置き場所にあり、ほかのモデルには何も聞かない。 |
 | `ai/agent`: オプトイン | `Config.Memory` にアプリの `Store` を渡すので、メモの置き場所はアプリが決める (自前のファイル、`Dir` の組、サーバー)。渡すと、remember と forget を提示し、その規則と中核のメモをシステムプロンプトに置き、見つけたメモを要求ごとに添える (下と同じ)。渡さなければ何も変わらない。 |
@@ -45,7 +45,7 @@ Compute を下敷きにした 9 部構成の提案) から始め、各部分を�
 ## 測定
 
 すべて aix1 (Ryzen AI 9 365)、NPU 上の q4 の LFM3-1.7B、`--no-think` で測った。実行ごとにプロジェクトを
-作り直し、スクリプトはセッションの作業領域に置いた。表の各行が 1 条件。タスクごとに `hwnpu-chat agent` の
+作り直し、スクリプトはセッションの作業領域に置いた。表の各行が 1 条件。タスクごとに `bonsaiai-chat agent` の
 プロセスを 1 つ起こすので、次のタスクは新しいセッションで始まる。ユーザーの次の会話と同じ形になる。
 
 ### 頼めばメモを残すか
@@ -175,7 +175,7 @@ largest?」に替え、閉じ込めたまま `~/.cache` でやり直した。
   まだ観測していない。
 - 言語の違うメモとタスクは BM25 では出会わない (上の外れ)。案は、メモをプロジェクトの言語で書かせるか、メモごとに
   キーワードの訳も索引に入れるか。
-- メモが既定で有効なので、`hwnpu-chat agent` の要求はいつも remember と forget の宣言 (+177 トークン) と中核の
+- メモが既定で有効なので、`bonsaiai-chat agent` の要求はいつも remember と forget の宣言 (+177 トークン) と中核の
   メモ (最大で約 400 トークン) を運ぶ。
 - 組の名前はディレクトリの最後の名前なので、同じ名前の 2 つのディレクトリは、`/session` で片方に別の組を与えるまで
   同じ組を共有する。

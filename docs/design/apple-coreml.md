@@ -11,13 +11,13 @@ Facts about the Neural Engine itself are in [Neural Engine](apple-neural-engine.
 
 | Where | How |
 |---|---|
-| Public library (`hwnpu.Open`) | Registered first in `backends_darwin.go`: the default Apple device. Core AI by name (`WithBackend("coreai")`, `HWNPU_BACKEND=coreai`) |
-| CPU runs | `GraphSource.Units` / `HWNPU_DEV=coreml.units=cpu` run a package on Core ML's CPU (references, models the ANE runs worse) |
-| `llm.OpenDevice` with no backend named | Prefers `coreml`; used by `hwnpu-dev generate` and `formats` |
-| `hwnpu-dev info`, `powerbench`, `probe`, `report` | Core ML device, placement report (`MLComputePlan` shows each op's device) |
+| Public library (`bonsaiai.Open`) | Registered first in `backends_darwin.go`: the default Apple device. Core AI by name (`WithBackend("coreai")`, `BONSAIAI_BACKEND=coreai`) |
+| CPU runs | `GraphSource.Units` / `BONSAIAI_DEV=coreml.units=cpu` run a package on Core ML's CPU (references, models the ANE runs worse) |
+| `llm.OpenDevice` with no backend named | Prefers `coreml`; used by `bonsaiai-dev generate` and `formats` |
+| `bonsaiai-dev info`, `powerbench`, `probe`, `report` | Core ML device, placement report (`MLComputePlan` shows each op's device) |
 | `aicheck run -coreml` | Core ML as a comparison when Core AI's result looks wrong |
 
-`hwnpu-chat`, `hwnpu-image` and `hwnpu-audio` read `coreml` as Core AI. The program format
+`bonsaiai-chat`, `bonsaiai-image` and `bonsaiai-audio` read `coreml` as Core AI. The program format
 `.mlpackage` (MIL) is still what most models convert to; Core AI lowers it, `milcpu` runs it.
 
 ## How it works
@@ -32,19 +32,19 @@ Facts about the Neural Engine itself are in [Neural Engine](apple-neural-engine.
 
 ## Limits
 
-| Limit | Value | What hwnpu does |
+| Limit | Value | What BonsaiAI does |
 |---|---|---|
 | Weights per package | 0.99 GiB runs on the ANE, 1.02 GiB falls to the CPU (M1–M3, every format); M4 2 GB | Split by layers at conversion (below) |
 | Too little work | Small models stay on the CPU even in fp16 ((32, 256)→256 on CPU, (64, 512)→512 on ANE; one-row parts) | 8 rows; merge small parts; batch padding (`tools/coreml/ane_pad.py`) |
 | ANE compile cache | About 4 GiB (see [Neural Engine](apple-neural-engine.md)); measurements below | Fewer, smaller programs |
-| hwnpu's cache | `.mlmodelc` and placement results in `WithCacheDir` (commands: `~/Library/Caches/hwnpu`), keyed by the package's tree digest | `cache.Prune`; converting again leaves old entries |
+| BonsaiAI's cache | `.mlmodelc` and placement results in `WithCacheDir` (commands: `~/Library/Caches/bonsaiai`), keyed by the package's tree digest | `cache.Prune`; converting again leaves old entries |
 | e5 bundle cache | `~/Library/Caches/<process>/com.apple.e5rt.e5bundlecache`, no cap seen (49 GB) | Build test binaries with the command's name |
 
-Ops Core ML puts on the CPU and their stand-ins are in [Neural Engine](apple-neural-engine.md). Check a part with `hwnpu-dev info -model PART.mlpackage` (`all on the NPU`).
+Ops Core ML puts on the CPU and their stand-ins are in [Neural Engine](apple-neural-engine.md). Check a part with `bonsaiai-dev info -model PART.mlpackage` (`all on the NPU`).
 
 ### The ANE's compile cache
 
-hwnpu's cache (`.mlmodelc` and placement) hits. A slow load from it is the system's cache missing:
+BonsaiAI's cache (`.mlmodelc` and placement) hits. A slow load from it is the system's cache missing:
 `MLModel` runs `ANECompilerService` again. Core AI's cache is another one
 (`~/Library/Caches/coreai-cache/<OS>/<executable>/`) and keeps 17 GB exports ([Core AI](apple-coreai.md)).
 
@@ -57,7 +57,7 @@ M1 16 GB, three programs of the Sana-Sprint 0.6B export, each load (`runner.Open
 | 3rd | 0.1 s | 0.1 s | 0.1 s |
 
 Misses inside the capacity: Gemma 4 E2B (M3) misses at every start (98 s; each part's `MLModel` load
-22–25 s) while hwnpu's cache hits (0.7–0.8 s). Neither ops on the CPU nor smaller parts (three of
+22–25 s) while BonsaiAI's cache hits (0.7–0.8 s). Neither ops on the CPU nor smaller parts (three of
 0.51–0.55 GiB) change it. The format does (Q=8 loaded 3 times, `TestCallTimes`):
 
 | | Parts | 1st | 2nd | 3rd |
@@ -69,7 +69,7 @@ Misses inside the capacity: Gemma 4 E2B (M3) misses at every start (98 s; each p
 LFM3 of the same size hits (lut6 from the 2nd load, lut8 VL from the 3rd), and Sana's Gemma 2 in int8
 hits on the M1. Something in Gemma 4's lut6 and lut8 graphs is not kept; the cause is not known.
 
-`hwnpu-dev probe cache` on an M2 (16 GB, macOS 27.2, 2026-11-10):
+`bonsaiai-dev probe cache` on an M2 (16 GB, macOS 27.2, 2026-11-10):
 
 - fp16 programs of 0.45 GiB hit up to 16 (7.25 GiB) and miss at 20 (9.06 GiB).
 - 1.02 GiB: 1 hits, 2–3 hit from the 3rd round, 4 or more miss.
@@ -83,7 +83,7 @@ miss), and make sure no other process compiles for the ANE. How to run the probe
 
 ### Splitting by layers
 
-- `hwnpu-dev convert -target m1|m2|m3|m4|any|none` (default `any`) and `-parts N`; `llm.PlanSplit`
+- `bonsaiai-dev convert -target m1|m2|m3|m4|any|none` (default `any`) and `-parts N`; `llm.PlanSplit`
   balances by estimated bytes. Output `out.partN.mlpackage` and `out.parts.json`; `internal/llm/chain`
   binds part i's output as part i+1's input, no copies.
 - What crosses a cut must be the residual stream at the reference's scale (the port-architecture
@@ -115,7 +115,7 @@ miss), and make sure no other process compiles for the ANE. How to run the probe
 - Whether `MLState` KV caches count toward the 1 GiB limit.
 
 ANE compile cache, low priority (the commands use Core ML only for `--cpu`), with
-`hwnpu-dev probe cache`:
+`bonsaiai-dev probe cache`:
 
 - Capacity on the M1, M3 and M4: the largest total that stays warm, and whether bytes or programs
   decide.

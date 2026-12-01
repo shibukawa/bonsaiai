@@ -14,12 +14,12 @@
 // run takes an .aimodel too (compared with X.mlpackage beside X.aimodel when -ref gives none),
 // and PROGRAM.aimodel#NAME for its function NAME. AICHECK_SENTINEL=PROGRAM runs a program known
 // to run first and after each one that fails, until it runs again. locked CMD... runs CMD under
-// the Neural Engine's lock, and the hwnpu processes it starts under the same hold. With
-// HWNPU_DEV=ailower.cut=N, -cpu compares the cut program's output with milcpu's value of that
+// the Neural Engine's lock, and the bonsaiai processes it starts under the same hold. With
+// BONSAIAI_DEV=ailower.cut=N, -cpu compares the cut program's output with milcpu's value of that
 // operation; AICHECK_WORST=1 also prints the elements that differ most; AICHECK_CONST=NAME=V,...
-// gives inputs a value instead of random ones (masks, a constant passed as an input). HWNPU_DEV=coreai.units=cpu
+// gives inputs a value instead of random ones (masks, a constant passed as an input). BONSAIAI_DEV=coreai.units=cpu
 // runs on Core AI's CPU (a lowering's errors apart from the Neural Engine's, and without its
-// lock); HWNPU_DEV=ailower.divide=1 keeps a division by a constant as divide_v1.
+// lock); BONSAIAI_DEV=ailower.divide=1 keeps a division by a constant as divide_v1.
 package main
 
 import (

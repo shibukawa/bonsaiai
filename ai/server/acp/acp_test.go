@@ -14,8 +14,8 @@ import (
 	"time"
 
 	sdk "github.com/coder/acp-go-sdk"
-	"github.com/shibukawa/hwnpu/ai/agent/coding"
-	"github.com/shibukawa/hwnpu/ai/text"
+	"github.com/shibukawa/bonsaiai/ai/agent/coding"
+	"github.com/shibukawa/bonsaiai/ai/text"
 )
 
 // script is a model that gives its answers in turn, streaming each; block makes it wait for
@@ -130,7 +130,7 @@ func connect(t *testing.T, a *Agent, c *client, dir string) (*sdk.ClientSideConn
 	if err != nil {
 		t.Fatal(err)
 	}
-	if init.AgentInfo == nil || init.AgentInfo.Name != "hwnpu" || !init.AgentCapabilities.PromptCapabilities.EmbeddedContext {
+	if init.AgentInfo == nil || init.AgentInfo.Name != "bonsaiai" || !init.AgentCapabilities.PromptCapabilities.EmbeddedContext {
 		t.Errorf("initialize: %+v", init)
 	}
 	s, err := conn.NewSession(ctx, sdk.NewSessionRequest{Cwd: dir, McpServers: []sdk.McpServer{}})

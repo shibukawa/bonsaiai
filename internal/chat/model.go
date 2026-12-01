@@ -19,15 +19,15 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/shibukawa/hwnpu/internal/cache"
-	devenv "github.com/shibukawa/hwnpu/internal/dev"
-	"github.com/shibukawa/hwnpu/internal/llm"
-	"github.com/shibukawa/hwnpu/internal/llm/blocks"
-	"github.com/shibukawa/hwnpu/internal/llm/experts"
-	"github.com/shibukawa/hwnpu/internal/llm/paged"
-	"github.com/shibukawa/hwnpu/internal/palette"
-	"github.com/shibukawa/hwnpu/internal/recipe"
-	"github.com/shibukawa/hwnpu/internal/tokenizer"
+	"github.com/shibukawa/bonsaiai/internal/cache"
+	devenv "github.com/shibukawa/bonsaiai/internal/dev"
+	"github.com/shibukawa/bonsaiai/internal/llm"
+	"github.com/shibukawa/bonsaiai/internal/llm/blocks"
+	"github.com/shibukawa/bonsaiai/internal/llm/experts"
+	"github.com/shibukawa/bonsaiai/internal/llm/paged"
+	"github.com/shibukawa/bonsaiai/internal/palette"
+	"github.com/shibukawa/bonsaiai/internal/recipe"
+	"github.com/shibukawa/bonsaiai/internal/tokenizer"
 )
 
 // DefaultContext is the longest cache the Neural Engine takes with 64 tokens per call in one
@@ -102,7 +102,7 @@ func mtpArch(config string, a *llm.Arch, pdir string, index func() string, check
 	weights, err := checkpoint()
 	var nf *llm.NotFetchedError
 	if errors.As(err, &nf) {
-		// no checkpoint to look in (hwnpu-dev models fetch --no-checkpoint): the layer the
+		// no checkpoint to look in (bonsaiai-dev models fetch --no-checkpoint): the layer the
 		// config gives is taken as there, and its export looked for in the sources
 		return name, nil
 	}
@@ -170,7 +170,7 @@ func chipRecipe() recipe.Chip {
 // prompts too (onePrograms).
 var neuralEngineHold = func() int64 { return chipRecipe().Hold() }
 
-// DefaultTiers is the --tier of hwnpu-chat (chat, agent, serve): auto, a cache of 4096 to run on
+// DefaultTiers is the --tier of bonsaiai-chat (chat, agent, serve): auto, a cache of 4096 to run on
 // while a conversation is short when the model is in 4 bit tables, none otherwise (TierAuto).
 const DefaultTiers = "auto"
 
@@ -258,7 +258,7 @@ type Setup struct {
 	Tiers []int
 	// Backend picks the device the programs are converted for and run on (llm.FindDevice): a
 	// device backend (coreml, coreai, levelzero, openvino) or a program format (coreml, intel);
-	// empty for HWNPU_BACKEND or the NPU found. coreai converts Core AI's programs (.aimodel, in
+	// empty for BONSAIAI_BACKEND or the NPU found. coreai converts Core AI's programs (.aimodel, in
 	// an export NAME.coreai beside the checkpoint) from the checkpoint, the parts of the same
 	// layers of the programs of one cache as the functions of one (llm.ConvertAI).
 	Backend string
@@ -624,7 +624,7 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 	hybrid := chunk > 0 && len(caches) > 0
 	var tps []tierProgs
 	missing := false
-	var first string // the first export missing, which hwnpu-dev models fetch lists
+	var first string // the first export missing, which bonsaiai-dev models fetch lists
 	var noRoom error // of fetching a missing export (llm.FetchFailed)
 	for _, cache := range append(caches, context) {
 		var outs, names []string
@@ -708,7 +708,7 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 		return Config{}, noRoom
 	}
 	if missing {
-		// nothing converted now (hwnpu-dev models fetch): neither the codes nor the checkpoint
+		// nothing converted now (bonsaiai-dev models fetch): neither the codes nor the checkpoint
 		if err := llm.MayConvert(ctx, first); err != nil {
 			return Config{}, err
 		}
@@ -799,7 +799,7 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 		}
 		// Core AI's qwen35-mtp omits lm_head from the NPU (Options.Hidden) and scores the full
 		// vocabulary on CPU via DraftScan (0% OOV, 0.26-0.68 GiB less ANE memory). Set
-		// HWNPU_DEV=mtp.draftscan=0 to fall back to the partial-vocabulary draftVocab (dv2) head.
+		// BONSAIAI_DEV=mtp.draftscan=0 to fall back to the partial-vocabulary draftVocab (dv2) head.
 		var rows []int32
 		var hidden bool
 		if backend == llm.BackendCoreAI {
@@ -1116,7 +1116,7 @@ func pagedChunk(model llm.Model, want int, backend string) int {
 // encoders are the programs of the multimodal checkpoints besides the text model, converted when
 // config.json has them: LFM3-VL's and LFM3-Omni's vision encoder for one image size (an image is
 // stretched to it), LFM3-Audio's and LFM3-Omni's audio encoder for clips of up to 30 seconds. They
-// stay in fp16 as hwnpu-dev convert's examples convert them (docs/design/llm-models.md); files are
+// stay in fp16 as bonsaiai-dev convert's examples convert them (docs/design/llm-models.md); files are
 // what else of the repository they read.
 var encoders = []struct {
 	arch, param, value string

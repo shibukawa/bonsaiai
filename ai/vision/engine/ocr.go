@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/shibukawa/hwnpu/internal/llm"
-	"github.com/shibukawa/hwnpu/internal/milcpu"
+	"github.com/shibukawa/bonsaiai/internal/llm"
+	"github.com/shibukawa/bonsaiai/internal/milcpu"
 	"image"
 	"io"
 	"os"
@@ -13,13 +13,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/shibukawa/hwnpu"
-	"github.com/shibukawa/hwnpu/ai/vision"
-	"github.com/shibukawa/hwnpu/ai/vision/internal/bridge"
-	"github.com/shibukawa/hwnpu/internal/airole"
-	"github.com/shibukawa/hwnpu/internal/chat"
-	"github.com/shibukawa/hwnpu/internal/imagedev"
-	"github.com/shibukawa/hwnpu/internal/vision/ocr"
+	"github.com/shibukawa/bonsaiai"
+	"github.com/shibukawa/bonsaiai/ai/vision"
+	"github.com/shibukawa/bonsaiai/ai/vision/internal/bridge"
+	"github.com/shibukawa/bonsaiai/internal/airole"
+	"github.com/shibukawa/bonsaiai/internal/chat"
+	"github.com/shibukawa/bonsaiai/internal/imagedev"
+	"github.com/shibukawa/bonsaiai/internal/vision/ocr"
 )
 
 func init() {
@@ -74,8 +74,8 @@ func prepareOCR(e airole.PrepareEnv) (f airole.Files, err error) {
 		return f, nil
 	}
 	if ort || builtin || interpreter(m) {
-		// the CPU: the Core ML packages with their settings' part files made before (hwnpu-dev
-		// models package MODEL/coreml), here or in the shared layers, on hwnpu's own executor
+		// the CPU: the Core ML packages with their settings' part files made before (bonsaiai-dev
+		// models package MODEL/coreml), here or in the shared layers, on bonsaiai's own executor
 		// even where ONNX Runtime is, and no ONNX file downloaded
 		p := s
 		p.Backend, p.Parts = llm.BackendCoreML, true
@@ -102,7 +102,7 @@ func prepareOCR(e airole.PrepareEnv) (f airole.Files, err error) {
 		return f, err
 	}
 	if !ort {
-		// the Core ML packages the load opens on the CPU (hwnpu's own executor, the CPU
+		// the Core ML packages the load opens on the CPU (bonsaiai's own executor, the CPU
 		// interpreter), which no source had made before: converted here, of every size
 		p := s
 		p.CPU, p.Backend = false, llm.BackendCoreML
@@ -137,13 +137,13 @@ func loadOCR(ctx context.Context, f airole.Files, e airole.LoadEnv) (io.Closer, 
 	n, interp := threads(m), interpreter(m)
 	ort, builtin := imagedev.CPURoute(ctx, named(m), imagedev.DeviceFlag(m), interp, n, logf(e.Log))
 	if f.Values["prebuilt"] == "1" && ort {
-		// prepared from the prebuilt Core ML packages, no ONNX file: hwnpu's own executor
+		// prepared from the prebuilt Core ML packages, no ONNX file: bonsaiai's own executor
 		ort, builtin = false, true
 		milcpu.Threads = max(1, n)
 	}
 	cpu := interp || builtin
 	var (
-		dev      *hwnpu.Device
+		dev      *bonsaiai.Device
 		closeDev = func() {}
 	)
 	if !ort {
@@ -166,7 +166,7 @@ func loadOCR(ctx context.Context, f airole.Files, e airole.LoadEnv) (io.Closer, 
 	case interp:
 		t.where = imagedev.Placement(true, false)
 	case builtin:
-		t.where = "on the CPU (hwnpu's own executor)"
+		t.where = "on the CPU (bonsaiai's own executor)"
 	default:
 		t.device, t.where = "npu", "on the NPU"
 	}

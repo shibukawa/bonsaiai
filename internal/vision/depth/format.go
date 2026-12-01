@@ -1,6 +1,6 @@
 package depth
 
-import "github.com/shibukawa/hwnpu/internal/llm"
+import "github.com/shibukawa/bonsaiai/internal/llm"
 
 // The export's format and its programs' files, which MoGe's conversion takes too: its recipe
 // lists this file alone of the package (model-recipes.yaml moge-2-*), not the depth models' runs.

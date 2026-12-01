@@ -1,6 +1,6 @@
 """LFM2-MoE (Liquid AI's Lfm2MoeForCausalLM, LiquidAI/LFM2-8B-A1B) on IRON's shared decoder (``iron.lm``).
 
-An application of amd/IRON kept in hwnpu (IRON has none for LFM2-MoE), exported by
+An application of amd/IRON kept in bonsaiai (IRON has none for LFM2-MoE), exported by
 ``iron_export_lm.py lfm2moe``. Its shape is read from the checkpoint's ``config.json``; the
 structure follows transformers' modeling_lfm2_moe.py:
 
@@ -25,7 +25,7 @@ one table each, iron_moeprobe.gu_table; down one each).
   silu(G x) (U x) w) and MoE4Down (the 4 experts' down side by side and the residual), reading
   the tables in place.
 - A prompt chunk has two forms of a MoE layer, and the host takes one by the chunk's rows
-  (hwnpu's internal/llm/iron/moe.go):
+  (bonsaiai's internal/llm/iron/moe.go):
 
   - Up to ROW_MAX rows, the rows' own experts alone (SparseMoe.rows_body): the host routes the
     rows from the router's logits (``moe_rows_plan``) and runs one command once for every
@@ -42,7 +42,7 @@ one table each, iron_moeprobe.gu_table; down one each).
   The first form's command comes first, then the second's; the host leaves out the command of
   the form it does not take.
 - With ``install(places=P)`` (``iron_export_lm.py --expert-places P``) a MoE layer's tables hold P
-  places of an expert's tables and the experts are in the export's experts.bin: hwnpu copies
+  places of an expert's tables and the experts are in the export's experts.bin: bonsaiai copies
   those a decode step, a pass of rows or a pass of slots chose into places (pool.go) and gives
   the operators the places' offsets.
 
@@ -122,7 +122,7 @@ EXPERT_VALUES = [[f"me{j}_{i}" for i in range(TOP)] for j in range(ROW_TOKENS)]
 # LFM2-MoE with fewer places than experts (install(places=P), iron_export_lm.py --expert-places):
 # a MoE layer's tables hold P places of an expert's tables, zeros in the image; every expert's
 # tables go to the export's experts.bin (by MoE layer in order, the gate-up tables of every
-# expert then the down tables), and hwnpu copies an expert into a place when it is chosen
+# expert then the down tables), and bonsaiai copies an expert into a place when it is chosen
 # (internal/llm/iron/pool.go, as Qwen3.6's iron_qwen35.POOL): a decode step's 4, a pass of the
 # rows form's rows' and a pass of the gathered form's slots'.
 POOL = dict(out=None, places=0, layers={})
@@ -784,7 +784,7 @@ class SparseMoe(iron.Graph):
         self.down_bytes = dn_t.nbytes // N
         self.gu_rows, self.down_rows = gu_t.shape[0] // N, dn_t.shape[0] // N
         P = self.places = POOL["places"] or N
-        if P < N:  # the places zeros (hwnpu fills them); every expert's in experts.bin
+        if P < N:  # the places zeros (bonsaiai fills them); every expert's in experts.bin
             self.write_pool(gu_t.reshape(-1).view(np.uint8), dn_t.reshape(-1).view(np.uint8))
             gu_t = np.zeros((P * self.gu_rows,) + gu_t.shape[1:], gu_t.dtype)
             dn_t = np.zeros((P * self.down_rows,) + dn_t.shape[1:], dn_t.dtype)
@@ -846,7 +846,7 @@ class SparseMoe(iron.Graph):
         ``moe.x`` (the normed rows), ``moe.w`` (its routing weights, the host's), ``moe.h`` (the
         residual) and ``moe.rout`` (written in place: the host copies the rows into ``moe.out``,
         which a step may not write as the host does), the experts ``me<j>_<i>``). The host runs
-        the command once for every ROW_TOKENS rows (hwnpu's moe_rows_plan); the same operators
+        the command once for every ROW_TOKENS rows (bonsaiai's moe_rows_plan); the same operators
         are in a row, so a pass configures the array twice."""
         moe, E, I = call.moe, self.hidden, self.inter
         C = moe.h.shape[0]
@@ -862,7 +862,7 @@ class SparseMoe(iron.Graph):
 
     def gather_body(self, call):
         """A longer prompt chunk's experts, GATHER_SLOTS slots a pass: slot j is SLOT_ROWS rows of
-        ``moe.gx`` that the host filled with the rows of one expert, ``mg<j>`` (hwnpu's
+        ``moe.gx`` that the host filled with the rows of one expert, ``mg<j>`` (bonsaiai's
         moe_gather), and its output the same rows of ``moe.gy``: the expert's tables dequantized
         (dequant_at), the gate's and the up's GEMMs, SiLU, their product and the down's GEMM.
         The host runs the command once for every GATHER_SLOTS slots.
@@ -895,10 +895,10 @@ class SparseMoe(iron.Graph):
             Copy.step(v, moe.gy[j * R : (j + 1) * R])
 
     def prompt_body(self, hn, h, call):
-        """A prompt chunk's experts, in two forms of which the host runs one (hwnpu's
+        """A prompt chunk's experts, in two forms of which the host runs one (bonsaiai's
         moe_rows_plan): up to ROW_MAX rows a row at a time (rows_body); more, each expert's rows
         gathered into slots (gather_body), the host routing the rows, filling the slots and
-        adding each row's experts' rows, weighted, to the residual (hwnpu's moe_gather and
+        adding each row's experts' rows, weighted, to the residual (bonsaiai's moe_gather and
         moe_gather_combine). The router's logits go to ``call.moe.logits`` for both.
 
         IRON's arena does not count a host step's reads as uses: what the host reads is copied
@@ -944,7 +944,7 @@ def _bias16(bias) -> list:
 
 
 class MoERowsHost:
-    """The host step ahead of a prompt chunk's experts (hwnpu's moe_rows_plan): for a chunk of up
+    """The host step ahead of a prompt chunk's experts (bonsaiai's moe_rows_plan): for a chunk of up
     to ``row_max`` rows it routes each row from the logits, writes the rows' weights (the first
     ``top`` of a row of ``stride`` elements) and runs the next command once for every ``row_tokens``
     rows, their indices in ``row_values`` and their experts in ``expert_values``; for a longer
@@ -953,7 +953,7 @@ class MoERowsHost:
 
     def __init__(self, layer: int, experts: int, C: int, E: int, bias, scale: float, places: int):
         row_max = ROW_MAX if places >= experts else min(ROW_MAX, ROW_MAX_PLACES)
-        self.hwnpu = dict(kind="moe_rows_plan", layer=layer, experts=experts, top=TOP, tokens=C, score="sigmoid",
+        self.bonsaiai = dict(kind="moe_rows_plan", layer=layer, experts=experts, top=TOP, tokens=C, score="sigmoid",
                           bias=_bias16(bias), scale=float(scale), row_max=row_max, row_tokens=ROW_TOKENS, stride=E,
                           row_values=ROW_VALUES, expert_values=EXPERT_VALUES)
 
@@ -962,7 +962,7 @@ class MoERowsHost:
 
 
 class MoEGatherHost:
-    """The host step ahead of the gathered form's command (hwnpu's moe_gather), left out with the
+    """The host step ahead of the gathered form's command (bonsaiai's moe_gather), left out with the
     command where the rows form ran: the host routes each row from the logits, gives each expert
     the rows that chose it in slots of ``slot_rows`` rows (an expert of more rows further slots),
     and runs the command once for every ``slots`` slots: the slots' rows of the normed rows
@@ -971,7 +971,7 @@ class MoEGatherHost:
     reference), it does nothing."""
 
     def __init__(self, layer: int, experts: int, C: int, bias, scale: float):
-        self.hwnpu = dict(kind="moe_gather", layer=layer, experts=experts, top=TOP, tokens=C, score="sigmoid",
+        self.bonsaiai = dict(kind="moe_gather", layer=layer, experts=experts, top=TOP, tokens=C, score="sigmoid",
                           bias=_bias16(bias), scale=float(scale), slots=GATHER_SLOTS, slot_rows=SLOT_ROWS,
                           slot_values=GATHER_VALUES)
 
@@ -980,7 +980,7 @@ class MoEGatherHost:
 
 
 class MoECombineHost:
-    """The host step after a prompt chunk's experts (hwnpu's moe_gather_combine): out = h + the
+    """The host step after a prompt chunk's experts (bonsaiai's moe_gather_combine): out = h + the
     sum over each row's chosen experts of weight x the expert's row of the gathered form's
     output, summed in float32 in the order chosen; where the rows form ran, its rows (``rout``)
     copied into out.
@@ -990,7 +990,7 @@ class MoECombineHost:
 
     def __init__(self, moe: "SparseMoe", C: int):
         self.moe, self.C = moe, C
-        self.hwnpu = dict(kind="moe_gather_combine", layer=moe.index, experts=moe.n, top=TOP, tokens=C,
+        self.bonsaiai = dict(kind="moe_gather_combine", layer=moe.index, experts=moe.n, top=TOP, tokens=C,
                           score="sigmoid", bias=_bias16(moe._bias), scale=float(moe.scale))
 
     def __call__(self, logits, h, x, gy, rout, out):
@@ -1002,7 +1002,7 @@ class MoECombineHost:
         E, I = m.hidden, m.inter
         lg, xv = np.asarray(logits, np.float32), np.asarray(x, np.float32)
         res = np.asarray(h, np.float32).copy()
-        bias = np.asarray(self.hwnpu["bias"], np.float32)
+        bias = np.asarray(self.bonsaiai["bias"], np.float32)
         routes = [route_reference(lg[t], bias, m.n, TOP, m.scale) for t in range(C)]
         rows: dict[int, list] = {}
         for t, (ids, _) in enumerate(routes):
@@ -1076,7 +1076,7 @@ class Lfm2Moe(CausalLM):
 
     config = Lfm2MoeConfig
     layer_class = Lfm2MoeLayer
-    hwnpu_name = "Lfm2Moe"
+    bonsaiai_name = "Lfm2Moe"
     renames = {
         "operator_norm": "input_layernorm",
         "ffn_norm": "post_attention_layernorm",
@@ -1112,7 +1112,7 @@ class Lfm2Moe(CausalLM):
 
     def draw(self, logits, call):
         # No draw on the device: its commands end at host steps, so no Emit carries a drawn
-        # token, and hwnpu draws from the logits anyway (as Qwen3.6's).
+        # token, and bonsaiai draws from the logits anyway (as Qwen3.6's).
         return logits, iron.carry(token=call.token + 0, position=call.position + 1)
 
     def record(self, **shapes):
@@ -1157,7 +1157,7 @@ class Lfm2Moe(CausalLM):
             self._moe = MoEStates(c.prefill_chunk, c.hidden_size, c.num_experts)
         return self._moe
 
-    def hwnpu_experts_pool(self):
+    def bonsaiai_experts_pool(self):
         """The manifest's experts_pool where the MoE layers' tables have fewer places than experts
         (install(places=...)): experts.bin and, by layer, its tables' buffers and place there (a
         layer without experts, the first dense ones, names none)."""

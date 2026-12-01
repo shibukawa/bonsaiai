@@ -1,7 +1,7 @@
 // Package soundwire is what the sound models' engine (ai/sound/engine, internal/music,
 // internal/notes, internal/pitch, internal/sfx) and their client (ai/sound) share without the
 // engine: the models' rates and defaults, and the reading and writing of MIDI and WAV files
-// (docs/design/hwnpud.md, "Clients without the engine").
+// (docs/design/bonsaiaid.md, "Clients without the engine").
 //
 // The constants are the engine packages' (ai/sound/engine's tests check that they agree), and
 // ReadMIDI, WriteMIDI and DecodeWAV are copies of internal/notes's and internal/llm/lfm3audio's,

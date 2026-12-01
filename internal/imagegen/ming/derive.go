@@ -24,13 +24,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/shibukawa/hwnpu/internal/imagegen/ming/mil"
-	"github.com/shibukawa/hwnpu/internal/llm/qwen35"
-	"github.com/shibukawa/hwnpu/internal/mxfp4"
-	"github.com/shibukawa/hwnpu/internal/palette"
-	"github.com/shibukawa/hwnpu/internal/safetensors"
-	"github.com/shibukawa/hwnpu/internal/syncx"
-	"github.com/shibukawa/hwnpu/internal/vecops"
+	"github.com/shibukawa/bonsaiai/internal/imagegen/ming/mil"
+	"github.com/shibukawa/bonsaiai/internal/llm/qwen35"
+	"github.com/shibukawa/bonsaiai/internal/mxfp4"
+	"github.com/shibukawa/bonsaiai/internal/palette"
+	"github.com/shibukawa/bonsaiai/internal/safetensors"
+	"github.com/shibukawa/bonsaiai/internal/syncx"
+	"github.com/shibukawa/bonsaiai/internal/vecops"
 )
 
 // Source reads a checkpoint's files whole and in ranges (qwen35.Source: a directory, or Hugging
@@ -51,7 +51,7 @@ func (s subSource) ReadRange(name string, off, n int64) ([]byte, error) {
 }
 
 // DeriveKey is the key DeriveMXFP4 adds to config.json: what it did, and from what.
-const DeriveKey = "hwnpu_mxfp4"
+const DeriveKey = "bonsaiai_mxfp4"
 
 // IsDerived reports whether dir holds a whole checkpoint DeriveMXFP4 wrote (config.json comes
 // last).

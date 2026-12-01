@@ -11,9 +11,9 @@ import (
 // The prompt's ids in Ming's chat template as Ming's own tokenizer gives them
 // (tools/ref/ref_ming_image.py cond writes ids.json), from mllm/tokenizer.json.
 func TestTokenize(t *testing.T) {
-	root := os.Getenv("HWNPU_TEST_MING")
+	root := os.Getenv("BONSAIAI_TEST_MING")
 	if root == "" {
-		t.Skip("HWNPU_TEST_MING names Ming-Image-0.2-Design's folder")
+		t.Skip("BONSAIAI_TEST_MING names Ming-Image-0.2-Design's folder")
 	}
 	tok, err := OpenTokenizer(filepath.Join(root, "mllm"))
 	if err != nil {
@@ -37,10 +37,10 @@ func TestTokenize(t *testing.T) {
 
 // An edit's ids (ref_ming_image.py cond --image writes them from Ming's processor).
 func TestEditPrompt(t *testing.T) {
-	root := os.Getenv("HWNPU_TEST_MING")
+	root := os.Getenv("BONSAIAI_TEST_MING")
 	b, err := os.ReadFile("/tmp/ming-edit512/ids.json")
 	if root == "" || err != nil {
-		t.Skip("HWNPU_TEST_MING and an edit's ids.json")
+		t.Skip("BONSAIAI_TEST_MING and an edit's ids.json")
 	}
 	var want []int32
 	json.Unmarshal(b, &want)

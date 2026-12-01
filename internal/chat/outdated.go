@@ -10,13 +10,13 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/shibukawa/hwnpu/internal/cache"
-	shared "github.com/shibukawa/hwnpu/internal/store"
+	"github.com/shibukawa/bonsaiai/internal/cache"
+	shared "github.com/shibukawa/bonsaiai/internal/store"
 )
 
 // CheckExports looks at every conversion of this machine's cache that has an entry.json (the
 // Core AI exports and their sizes, the Core ML packages, the packs of experts, the derived
-// checkpoints) and says whether this hwnpu takes it as it is: the place its recipe gives now and
+// checkpoints) and says whether this bonsaiai takes it as it is: the place its recipe gives now and
 // that place's test (place.takes), as a fetch from the sources judges an entry, so the version,
 // the lowering and the commit of the files it is made from all count. A run takes an export
 // found here by its version alone (staleExport): one of an earlier lowering or commit is used
@@ -151,7 +151,7 @@ func unknown(s cache.ExportState, why string) cache.ExportState {
 	return s
 }
 
-// entryDiff says how the entry e here differs from the one this hwnpu wants: the version, then
+// entryDiff says how the entry e here differs from the one this bonsaiai wants: the version, then
 // the recipe's values (the tools' hash left out, as place.takes leaves it).
 func entryDiff(e, want shared.Entry) string {
 	var diffs []string

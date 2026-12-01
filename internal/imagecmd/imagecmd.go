@@ -1,7 +1,7 @@
-// Package imagecmd is the engine's side of what hwnpu-image asks hwnpud that is not a model
+// Package imagecmd is the engine's side of what bonsaiai-image asks bonsaiaid that is not a model
 // (internal/imagewire.Host, served by internal/aihost): the list of the image models and what
 // each runs from, why a name picks its model, an export's family, an export the definitions pin,
-// and Anima's conversion. It runs in hwnpud's engine, with hwnpud's definitions and cache.
+// and Anima's conversion. It runs in bonsaiaid's engine, with bonsaiaid's definitions and cache.
 package imagecmd
 
 import (
@@ -12,17 +12,17 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/shibukawa/hwnpu"
-	"github.com/shibukawa/hwnpu/ai"
-	"github.com/shibukawa/hwnpu/ai/imagegen"
-	"github.com/shibukawa/hwnpu/internal/chat"
-	"github.com/shibukawa/hwnpu/internal/imagedev"
-	"github.com/shibukawa/hwnpu/internal/imagegen/anima"
-	"github.com/shibukawa/hwnpu/internal/imagewire"
-	"github.com/shibukawa/hwnpu/internal/llm"
+	"github.com/shibukawa/bonsaiai"
+	"github.com/shibukawa/bonsaiai/ai"
+	"github.com/shibukawa/bonsaiai/ai/imagegen"
+	"github.com/shibukawa/bonsaiai/internal/chat"
+	"github.com/shibukawa/bonsaiai/internal/imagedev"
+	"github.com/shibukawa/bonsaiai/internal/imagegen/anima"
+	"github.com/shibukawa/bonsaiai/internal/imagewire"
+	"github.com/shibukawa/bonsaiai/internal/llm"
 
 	// imagegen.Export reads the export with the picture models' engine
-	_ "github.com/shibukawa/hwnpu/ai/imagegen/engine"
+	_ "github.com/shibukawa/bonsaiai/ai/imagegen/engine"
 )
 
 // definitions reads the definitions as a client's zero ai.Store does (the built-in, the
@@ -33,7 +33,7 @@ func definitions() error {
 }
 
 // List writes chat's list of the models of kinds with, in place of the download, what each runs
-// from on a machine whose NPU is vendor's: the CPU where models.yaml's device (or HWNPU_DEVICE)
+// from on a machine whose NPU is vendor's: the CPU where models.yaml's device (or BONSAIAI_DEVICE)
 // puts it for this machine's NPU, else the AMD export (~/models/NAME.amd-npu2) or "-".
 func List(w io.Writer, vendor string, kinds ...string) error {
 	if err := definitions(); err != nil {
@@ -72,7 +72,7 @@ func List(w io.Writer, vendor string, kinds ...string) error {
 			strings.HasPrefix(m.Family, "ming-image")) && vendor == "amd" { // flux2klein, flux3klein and ming's PrepareAMD
 			return "exported on first run (IRON)"
 		}
-		if m.Kind == chat.KindLabel && strings.EqualFold(vendor, hwnpu.VendorApple.String()) { // siglip.Prepare
+		if m.Kind == chat.KindLabel && strings.EqualFold(vendor, bonsaiai.VendorApple.String()) { // siglip.Prepare
 			return "converted on first run"
 		}
 		if m.Kind == chat.KindImage && convertedImage(m.Family, vendor) {
@@ -84,14 +84,14 @@ func List(w io.Writer, vendor string, kinds ...string) error {
 }
 
 // convertedImage reports whether the image family converts for this machine's NPU (vendor, as
-// hwnpu.Vendor's String) on its first run: Anima on Apple's (Core AI) and Intel's, FLUX.2 and
+// bonsaiai.Vendor's String) on its first run: Anima on Apple's (Core AI) and Intel's, FLUX.2 and
 // FLUX.3 klein on Apple's.
 func convertedImage(family, vendor string) bool {
 	switch v := strings.ToLower(vendor); {
 	case strings.HasPrefix(family, "anima"):
-		return v == strings.ToLower(hwnpu.VendorApple.String()) || v == strings.ToLower(hwnpu.VendorIntel.String())
+		return v == strings.ToLower(bonsaiai.VendorApple.String()) || v == strings.ToLower(bonsaiai.VendorIntel.String())
 	case strings.HasPrefix(family, "flux2-klein"), strings.HasPrefix(family, "flux3-klein"):
-		return v == strings.ToLower(hwnpu.VendorApple.String())
+		return v == strings.ToLower(bonsaiai.VendorApple.String())
 	}
 	return false
 }
@@ -119,7 +119,7 @@ func Picked(name string, log io.Writer) error {
 // Export is the model an export's directory runs as (imagegen.Export).
 func Export(dir string) (ai.Definition, error) { return imagegen.Export(dir) }
 
-// Convert converts an Anima checkpoint into an export, as hwnpu-image convert does.
+// Convert converts an Anima checkpoint into an export, as bonsaiai-image convert does.
 func Convert(c imagewire.Convert, log io.Writer) error {
 	w, h, err := anima.ParseAspect(c.Size)
 	if err != nil {

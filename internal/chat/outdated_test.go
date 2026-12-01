@@ -7,11 +7,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/shibukawa/hwnpu/internal/cache"
-	shared "github.com/shibukawa/hwnpu/internal/store"
+	"github.com/shibukawa/bonsaiai/internal/cache"
+	shared "github.com/shibukawa/bonsaiai/internal/store"
 )
 
-// CheckExports takes an export whose entry is the one this hwnpu's recipe gives as current, and
+// CheckExports takes an export whose entry is the one this bonsaiai's recipe gives as current, and
 // one of another version or lowering as outdated (which a run, judging by the version alone,
 // would still take); an export made here without an entry is not judged.
 func TestCheckExports(t *testing.T) {

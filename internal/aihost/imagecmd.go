@@ -3,17 +3,17 @@ package aihost
 import (
 	"context"
 
-	"github.com/shibukawa/hwnpu/ai"
-	"github.com/shibukawa/hwnpu/internal/imagecmd"
-	"github.com/shibukawa/hwnpu/internal/imagewire"
+	"github.com/shibukawa/bonsaiai/ai"
+	"github.com/shibukawa/bonsaiai/internal/imagecmd"
+	"github.com/shibukawa/bonsaiai/internal/imagewire"
 )
 
-// hwnpu-image's questions that are not a model (internal/imagewire.Host), answered in the
+// bonsaiai-image's questions that are not a model (internal/imagewire.Host), answered in the
 // engine with its definitions and cache (internal/imagecmd).
 
 var _ imagewire.Host = (*Host)(nil)
 
-// ImageList writes hwnpu-image's list of the models of kinds.
+// ImageList writes bonsaiai-image's list of the models of kinds.
 func (h *Host) ImageList(ctx context.Context, kinds []string, vendor string, out func([]byte)) error {
 	return imagecmd.List(writer(out, false), vendor, kinds...)
 }
@@ -28,9 +28,9 @@ func (h *Host) ImageExport(ctx context.Context, dir string) (ai.Definition, erro
 	return imagecmd.Export(dir)
 }
 
-// ImageConvert converts an Anima checkpoint into an export (hwnpu-image convert), its log at
+// ImageConvert converts an Anima checkpoint into an export (bonsaiai-image convert), its log at
 // the client.
 func (h *Host) ImageConvert(ctx context.Context, c imagewire.Convert, live bool, log func([]byte)) error {
-	h.logf("hwnpu-image convert %s for a client", c.Out)
+	h.logf("bonsaiai-image convert %s for a client", c.Out)
 	return imagecmd.Convert(c, writer(log, live))
 }

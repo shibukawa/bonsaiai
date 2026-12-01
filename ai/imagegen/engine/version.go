@@ -6,11 +6,11 @@ import (
 	"regexp"
 	"strconv"
 
-	"github.com/shibukawa/hwnpu/internal/airole"
-	"github.com/shibukawa/hwnpu/internal/imagegen/anima"
-	"github.com/shibukawa/hwnpu/internal/imagegen/flux2klein"
-	"github.com/shibukawa/hwnpu/internal/imagegen/flux3klein"
-	"github.com/shibukawa/hwnpu/internal/imagegen/ming"
+	"github.com/shibukawa/bonsaiai/internal/airole"
+	"github.com/shibukawa/bonsaiai/internal/imagegen/anima"
+	"github.com/shibukawa/bonsaiai/internal/imagegen/flux2klein"
+	"github.com/shibukawa/bonsaiai/internal/imagegen/flux3klein"
+	"github.com/shibukawa/bonsaiai/internal/imagegen/ming"
 )
 
 // coreAIVersion is the version in the name of a Core AI export Prepare makes (NAME-vN.coreai,
@@ -32,7 +32,7 @@ var exportVersions = map[string]int{
 // currentExport is the role's Usable: a store's record of a Core AI export of another version
 // than its family's Prepare makes now counts as not prepared, so that Prepare takes the export of
 // this version (from the sources, or converted) instead of the load failing on the old layout
-// (FLUX.2 klein's v6 after v7, 2026-11-27: "is of layout 6, this hwnpu reads 7") or running the
+// (FLUX.2 klein's v6 after v7, 2026-11-27: "is of layout 6, this bonsaiai reads 7") or running the
 // old programs (Anima's). ai.Store.find does not look at an export's version itself. Exports by
 // path (models.yaml programs: export) and AMD's and Intel's are left as they are.
 func currentExport(f airole.Files) error {
@@ -50,7 +50,7 @@ func currentExport(f airole.Files) error {
 			continue
 		}
 		if v, _ := strconv.Atoi(m[1]); v != want {
-			return fmt.Errorf("its export %s is of version %d, and this hwnpu makes %d", filepath.Base(dir), v, want)
+			return fmt.Errorf("its export %s is of version %d, and this bonsaiai makes %d", filepath.Base(dir), v, want)
 		}
 	}
 	return nil

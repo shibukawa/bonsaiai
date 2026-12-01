@@ -4,7 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
-	"github.com/shibukawa/hwnpu/internal/cache"
+	"github.com/shibukawa/bonsaiai/internal/cache"
 	"io"
 	"os"
 	"path"
@@ -12,7 +12,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/shibukawa/hwnpu/internal/llm"
+	"github.com/shibukawa/bonsaiai/internal/llm"
 )
 
 // Features explains the features a model of the catalog can have. The names are those of
@@ -23,11 +23,11 @@ var Features = []struct{ Name, About string }{
 	{"query", "embeds search queries and the documents searched differently (input_type)"},
 	{"vision", "reads the images of user messages (image_url; /image in the terminal)"},
 	{"audio", "reads the audio of user messages (input_audio, WAV; /audio in the terminal)"},
-	{"edit", "edits or composes from reference images (hwnpu-image generate --image)"},
+	{"edit", "edits or composes from reference images (bonsaiai-image generate --image)"},
 	{"translation", "translates the text of each user message (chat_template_kwargs target_lang, source_lang, form, context, glossary; -to in the terminal)"},
 }
 
-// Catalog lists the models hwnpu knows, by name, in the order of the definition files
+// Catalog lists the models bonsaiai knows, by name, in the order of the definition files
 // (models.yaml, LoadModels).
 var Catalog []Model
 
@@ -72,13 +72,13 @@ func ModelsDir() string {
 // Resolve returns the model a name of -use means: one of the catalog by its name; a family or a
 // category of the catalog, with a tag or picked for the machine's memory (Pick: plamo3translate,
 // plamo3translate:2b, translate); or a Hugging Face repository (OWNER/NAME) of an architecture
-// hwnpu-chat runs, whose config.json it downloads (RepoDir) to find out what the model is for.
+// bonsaiai-chat runs, whose config.json it downloads (RepoDir) to find out what the model is for.
 // What else such a model can do is not known. Only the model picked is downloaded.
 func Resolve(ctx context.Context, name string, log io.Writer) (Model, error) {
 	return ResolveOn(ctx, name, 0, log)
 }
 
-// ResolveOn is Resolve on a machine of machine GB (hwnpu-chat --memory): the model picked and
+// ResolveOn is Resolve on a machine of machine GB (bonsaiai-chat --memory): the model picked and
 // run as such a machine would, whatever memory is chosen for the model (ChosenMemory); 0 for this
 // machine's memory (MachineMemory) and the memory chosen.
 func ResolveOn(ctx context.Context, name string, machine int, log io.Writer) (Model, error) {
@@ -110,7 +110,7 @@ func ResolveOn(ctx context.Context, name string, machine int, log io.Writer) (Mo
 	case cached:
 		m.Kind = KindChat
 	default:
-		return m, fmt.Errorf("chat: %s is a %s, which hwnpu-chat does not run", name, a.Title)
+		return m, fmt.Errorf("chat: %s is a %s, which bonsaiai-chat does not run", name, a.Title)
 	}
 	return m, nil
 }
@@ -127,7 +127,7 @@ func LookupFor(name string) (Model, bool) {
 	return m, ok && err == nil
 }
 
-// LookupOn finds the model of the definitions a name means, as hwnpu's commands do (lookupOn),
+// LookupOn finds the model of the definitions a name means, as bonsaiai's commands do (lookupOn),
 // for a package that runs models of several kinds (ai): by its name, or as a family or a use
 // picked for a machine of machine GB (0: this one, with the memory chosen for the model). Why
 // it was picked goes to log. ok is false for none; a repository is not looked up.
@@ -180,7 +180,7 @@ func ResolveFor(name string, kind Kind, log io.Writer) (Model, error) {
 	return ResolveForKinds(name, log, kind)
 }
 
-// ResolveForKinds is ResolveFor for a command that runs models of several kinds (hwnpu-audio:
+// ResolveForKinds is ResolveFor for a command that runs models of several kinds (bonsaiai-audio:
 // music and sound effects); a repository is taken to be of the first.
 func ResolveForKinds(name string, log io.Writer, kinds ...Kind) (Model, error) {
 	kind := kinds[0]
@@ -204,7 +204,7 @@ func ResolveForKinds(name string, log io.Writer, kinds ...Kind) (Model, error) {
 type NoModelError struct{ Name string }
 
 func (e *NoModelError) Error() string {
-	return fmt.Sprintf("chat: no model %q (hwnpu-chat models shows the models, their families and the uses that pick one; a repository is written OWNER/NAME)", e.Name)
+	return fmt.Sprintf("chat: no model %q (bonsaiai-chat models shows the models, their families and the uses that pick one; a repository is written OWNER/NAME)", e.Name)
 }
 
 func errNoModel(name string) error { return &NoModelError{Name: name} }

@@ -8,11 +8,11 @@ import (
 	"io"
 	"time"
 
-	"github.com/shibukawa/hwnpu/ai"
-	"github.com/shibukawa/hwnpu/ai/vision/internal/bridge"
-	"github.com/shibukawa/hwnpu/internal/airole"
-	"github.com/shibukawa/hwnpu/internal/airpc"
-	"github.com/shibukawa/hwnpu/internal/catalog"
+	"github.com/shibukawa/bonsaiai/ai"
+	"github.com/shibukawa/bonsaiai/ai/vision/internal/bridge"
+	"github.com/shibukawa/bonsaiai/internal/airole"
+	"github.com/shibukawa/bonsaiai/internal/airpc"
+	"github.com/shibukawa/bonsaiai/internal/catalog"
 )
 
 // Segment is the use of a model that cuts out the thing a prompt picks in a picture
@@ -26,7 +26,7 @@ func Segment(name string) ai.Use[*Segmenter] {
 // (common.go). The image encoder runs on AMD's NPU from an export of
 // tools/amd/iron_efficientsam.py (made with IRON on the first run), on Apple's and Intel's NPU
 // converted from its ONNX file (at its first load), elsewhere on the CPU (ONNX Runtime where its
-// library is here, else hwnpu's evaluator: slow); the mask decoder on the host. segmentRole's
+// library is here, else bonsaiai's evaluator: slow); the mask decoder on the host. segmentRole's
 // Prepare and Load are the engine's (ai/vision/engine).
 var segmentRole = &airole.Role{
 	Remote: func(h *airpc.Handle) io.Closer { return &Segmenter{p: airpc.RemoteProxy[segmenterImpl](h)} },
@@ -49,7 +49,7 @@ func (p Prompt) empty() bool { return len(p.Points) == 0 && len(p.Negative) == 0
 type PictureEncoding struct {
 	// local is the engine's encoding (ai/vision/engine), of a Segmenter in this process
 	local any
-	// remote is the encoding hwnpud holds, of a Segmenter in hwnpud (airpc.RegisterRef): it
+	// remote is the encoding bonsaiaid holds, of a Segmenter in bonsaiaid (airpc.RegisterRef): it
 	// stays there, and is let go when this one is garbage collected
 	remote *airpc.Handle
 	// Took is how long encoding it took: Resize the picture's resizing, Encode the encoder's.
@@ -201,6 +201,6 @@ func init() {
 	airole.Register(segmentRole)
 	bridge.Roles[segmentRole.Name] = segmentRole
 	bridge.Wrap[segmentRole.Name] = func(l any) io.Closer { return &Segmenter{p: airpc.LocalProxy(l.(segmenterImpl))} }
-	// a picture's encoding stays in hwnpud, where its masks are decoded
+	// a picture's encoding stays in bonsaiaid, where its masks are decoded
 	airpc.RegisterRef(func(e *PictureEncoding, h *airpc.Handle) { e.remote = h }, func(e *PictureEncoding) *airpc.Handle { return e.remote })
 }

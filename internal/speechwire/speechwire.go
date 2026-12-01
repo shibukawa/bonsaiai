@@ -1,6 +1,6 @@
 // Package speechwire is what the speech engines (internal/speech, internal/llm/lfm3audio,
 // internal/llm/whisper) and their client (ai/speech) share without the engine: the rate a
-// transcriber reads, and WAV files read and written as those packages do (docs/design/hwnpud.md,
+// transcriber reads, and WAV files read and written as those packages do (docs/design/bonsaiaid.md,
 // "Clients without the engine").
 //
 // ReadWAVAt and WriteWAV are copies of lfm3audio.ReadWAVAt and speech.WriteWAV, whose packages

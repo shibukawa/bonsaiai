@@ -37,7 +37,7 @@ func resident(t *testing.T, path string) (in, all int) {
 // The store's files leave no pages in the file cache once written and once read. On a disk: a
 // tmpfs keeps its files in those pages.
 func TestStoreFilesUncached(t *testing.T) {
-	dir, err := os.MkdirTemp(filepath.Join(os.Getenv("HOME"), ".cache"), "hwnpu-nocache-")
+	dir, err := os.MkdirTemp(filepath.Join(os.Getenv("HOME"), ".cache"), "bonsaiai-nocache-")
 	if err != nil {
 		t.Skip(err)
 	}

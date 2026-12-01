@@ -1,12 +1,12 @@
 # 引き継ぎ: Neural Engine の gather と実行時の重み (残り)
 
-作成: 2026-11-18、整理: 2026-11-27。M1、M3、M2 の調査は済み、LFM2-8B-A1B は hwnpu-chat で動く。分かったことは [docs/design/apple-neural-engine.md](design/apple-neural-engine.md) の「Gather and run-time weights」、専門家の動かし方は [docs/design/moe.md](design/moe.md)。gpt-oss-20b の専門家は CPU の MXFP4 ([docs/design/apple-coreai.md](design/apple-coreai.md))。
+作成: 2026-11-18、整理: 2026-11-27。M1、M3、M2 の調査は済み、LFM2-8B-A1B は bonsaiai-chat で動く。分かったことは [docs/design/apple-neural-engine.md](design/apple-neural-engine.md) の「Gather and run-time weights」、専門家の動かし方は [docs/design/moe.md](design/moe.md)。gpt-oss-20b の専門家は CPU の MXFP4 ([docs/design/apple-coreai.md](design/apple-coreai.md))。
 
 **残り**: M4 での probe、ANE のコンパイラが外す理由 (非公開のログのプロファイル)、`mx_dequant` と `floor_div` の NaN、24 GB 以上の機械での結び付けの費用。
 
 ## 3. 確かめること
 
-M2 と M3 は済んだ。残りは M4 と、ANE のコンパイラの返事を読むこと。測る前に、ほかの hwnpu のプロセスが Neural Engine を使っていないことを確かめる (`ps -ax | grep -E "hwnpu|aicheck"`)。aicheck は NPU のロックを取るので順番待ちになるが、時間はずれる。
+M2 と M3 は済んだ。残りは M4 と、ANE のコンパイラの返事を読むこと。測る前に、ほかの BonsaiAI のプロセスが Neural Engine を使っていないことを確かめる (`ps -ax | grep -E "bonsaiai|aicheck"`)。aicheck は NPU のロックを取るので順番待ちになるが、時間はずれる。
 
 ### 3.1 M4 での配置
 
@@ -25,7 +25,7 @@ COREML=1 /tmp/aicheck probe linear gnd_const gnd_input gnd_mm gaa_input gaa_cons
 
 ### 3.2 M4 での MoE の 1 層 (あれば)
 
-M2 と M3 は済み ([apple-neural-engine](design/apple-neural-engine.md))。M4 では `aicheck moe -model gptoss -layers 4 -calls 200 -copy`、`aicheck moe -model qwen3moe -layers 1 -calls 100 -topk 6` (段差が無いか) と、LFM2-8B-A1B の hwnpu-chat (`-m LiquidAI/LFM2-8B-A1B`) の生成とプロンプトの速さ。
+M2 と M3 は済み ([apple-neural-engine](design/apple-neural-engine.md))。M4 では `aicheck moe -model gptoss -layers 4 -calls 200 -copy`、`aicheck moe -model qwen3moe -layers 1 -calls 100 -topk 6` (段差が無いか) と、LFM2-8B-A1B の bonsaiai-chat (`-m LiquidAI/LFM2-8B-A1B`) の生成とプロンプトの速さ。
 
 ### 3.3 ANE のコンパイラが gather を外す理由 (sudo)
 
@@ -34,7 +34,7 @@ M2 と M3 は済み ([apple-neural-engine](design/apple-neural-engine.md))。M4 
 ```sh
 open tools/coreai/logging/private-data.mobileconfig
 # システム設定 → 一般 → デバイス管理 (または プライバシーとセキュリティ → プロファイル) で
-# 「Unified log private data (hwnpu)」をインストール (管理者のパスワード)
+# 「Unified log private data (bonsaiai)」をインストール (管理者のパスワード)
 /usr/bin/log show --last 1m --info | grep -c "<private>"    # 減ったか確かめる
 ```
 
@@ -57,7 +57,7 @@ grep errorMsg /tmp/anec_stream.log | grep -v '""' | sort | uniq -c
 ### 3.4 残っている小さなこと
 
 - `anec.mx_dequant` (MXFP4) が新しい世代で使えれば、gpt-oss の専門家を 4 bit のまま入力にできるかもしれない (M3 は MX の定数も入力も Neural Engine に載らなかった。[apple-neural-engine](design/apple-neural-engine.md))
-- 4 ビットを int8 に 2 つ詰めて `floor_div` で取り出す形が Neural Engine で NaN になる所 (`HWNPU_DEV=ailower.cut` で切り分ける。速さで負けるので急がない)
+- 4 ビットを int8 に 2 つ詰めて `floor_div` で取り出す形が Neural Engine で NaN になる所 (`BONSAIAI_DEV=ailower.cut` で切り分ける。速さで負けるので急がない)
 - 結び付けの費用が層の数で増える理由 (Core AI の覚えている配列の上限か、16 GB の機械のメモリ圧か)。24 GB 以上の機械で比べたい
 
 ## 4. 注意

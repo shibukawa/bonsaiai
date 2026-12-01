@@ -8,12 +8,12 @@ import (
 	"io"
 	"path/filepath"
 
-	"github.com/shibukawa/hwnpu/ai"
-	"github.com/shibukawa/hwnpu/ai/flow"
-	"github.com/shibukawa/hwnpu/ai/imagegen/internal/bridge"
-	"github.com/shibukawa/hwnpu/internal/airole"
-	"github.com/shibukawa/hwnpu/internal/airpc"
-	"github.com/shibukawa/hwnpu/internal/catalog"
+	"github.com/shibukawa/bonsaiai/ai"
+	"github.com/shibukawa/bonsaiai/ai/flow"
+	"github.com/shibukawa/bonsaiai/ai/imagegen/internal/bridge"
+	"github.com/shibukawa/bonsaiai/internal/airole"
+	"github.com/shibukawa/bonsaiai/internal/airpc"
+	"github.com/shibukawa/bonsaiai/internal/catalog"
 )
 
 // Generate is the use of a model that draws pictures for an app: a model, a family or a use of
@@ -48,9 +48,9 @@ func Edit(name string) ai.Use[*Generator] {
 //	                       at a time in place of two (the next loading while one runs): about
 //	                       1.4 GB less at the peak, 2.6 s more a step on an M1
 //	programs: export       an export's directory (Export): of tools/amd/iron_*.py for AMD's NPU,
-//	                       or of hwnpu-image convert; run as it is
+//	                       or of bonsaiai-image convert; run as it is
 //
-// A model of device cpu (Anima) runs a Core ML export with hwnpu's CPU interpreter
+// A model of device cpu (Anima) runs a Core ML export with bonsaiai's CPU interpreter
 // (slow; for checking without the NPU).
 const (
 	SettingTextFormat = "text-format"
@@ -81,7 +81,7 @@ func newRole(name string) *airole.Role {
 		// 2: Anima, Chroma (since removed) and FLUX.3 klein; FLUX.2 klein's export on Apple's of the eight sizes
 		// 3: FLUX.2 klein's export on Apple's of every size and edit in one, and one beside it
 		// 4: FLUX.2 klein's export v6 (two single blocks a program): the store's record of v4 is of a
-		// layout this hwnpu no longer reads (ai.Store.find does not look at the export's version)
+		// layout this bonsaiai no longer reads (ai.Store.find does not look at the export's version)
 		// 5: an M1 takes a FLUX.2 klein export of its own (models.yaml npu.apple generation_edits:
 		// its one reference of a picture of 1024 x 1024 at 512), where the store's record names the
 		// other chips', whose prebuilt programs draw noise on it
@@ -91,18 +91,18 @@ func newRole(name string) *airole.Role {
 
 // Export is the model an export's directory runs as (an ai.Definition the app defines and uses
 // by its ID): an export of tools/amd/iron_flux2klein.py, iron_flux3klein.py, iron_anima.py or iron_ming_dit.py
-// for AMD's NPU, or of hwnpu-image convert (Anima) and the library's conversions for Apple's
+// for AMD's NPU, or of bonsaiai-image convert (Anima) and the library's conversions for Apple's
 // Neural Engine or Intel's NPU. It is like the family's model of the definitions
 // (FLUX.2-klein-4B, flux-3-image-klein, Anima-Turbo), which names
 // it and its license; the export's own files say how it draws. It reads the export with the
-// engine (import _ "github.com/shibukawa/hwnpu/ai/engine").
+// engine (import _ "github.com/shibukawa/bonsaiai/ai/engine").
 func Export(dir string) (ai.Definition, error) {
 	abs, err := filepath.Abs(dir)
 	if err != nil {
 		return ai.Definition{}, err
 	}
 	if bridge.ExportFamily == nil {
-		return ai.Definition{}, fmt.Errorf("ai/imagegen: reading the export %s takes the engine (import _ \"github.com/shibukawa/hwnpu/ai/engine\")", dir)
+		return ai.Definition{}, fmt.Errorf("ai/imagegen: reading the export %s takes the engine (import _ \"github.com/shibukawa/bonsaiai/ai/engine\")", dir)
 	}
 	like := map[string]string{bridge.FamKlein: "FLUX.2-klein-4B", bridge.FamFlux3: "flux-3-image-klein", bridge.FamAnima: "Anima-Turbo",
 		bridge.FamMing: "Ming-Image-0.2-Design"}[bridge.ExportFamily(abs)]
@@ -159,7 +159,7 @@ func (g *Generator) SizeFor(w, h int) image.Point {
 	return airpc.ProxyValue(g.p, "SizeFor", func(l generatorImpl) image.Point { return l.SizeFor(w, h) }, w, h)
 }
 
-// SizeOf is the size a name of one means for the model, as hwnpu-image's --size takes it: an
+// SizeOf is the size a name of one means for the model, as bonsaiai-image's --size takes it: an
 // aspect ratio (1:1 for 1024 x 1024, 1:1s for 512 x 512, 2:3, 3:4, 9:16, 3:2, 4:3, 16:9: the
 // model's own sizes of them), or a side in pixels for a square. It need not be one of Sizes
 // (Generate draws the nearest); an error says what the model takes.
@@ -196,7 +196,7 @@ func (g *Generator) GenerateAll(ctx context.Context, prompts []string, o Options
 	if len(prompts) == 0 {
 		return nil, errors.New("ai/imagegen: no prompt")
 	}
-	// the callbacks of o (Progress, Drawn, ...) are called here as hwnpud draws
+	// the callbacks of o (Progress, Drawn, ...) are called here as bonsaiaid draws
 	return airpc.ProxyCall1(g.p, ctx, "GenerateAll", func(l generatorImpl) (*Pictures, error) {
 		return l.GenerateAll(ctx, prompts, o)
 	}, prompts, o)

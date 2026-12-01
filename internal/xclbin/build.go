@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/shibukawa/hwnpu/internal/binview"
+	"github.com/shibukawa/bonsaiai/internal/binview"
 )
 
 // Spec describes an xclbin: a synthetic one for tests, or an aiecc design (SpecFromAiecc). Build lays it out exactly like xclbinutil:

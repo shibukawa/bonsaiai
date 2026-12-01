@@ -11,7 +11,7 @@ package pitch
 
 import (
 	"fmt"
-	"github.com/shibukawa/hwnpu/internal/onnx"
+	"github.com/shibukawa/bonsaiai/internal/onnx"
 	"math"
 	"math/cmplx"
 	"os"

@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/shibukawa/hwnpu/internal/chatwire"
+	"github.com/shibukawa/bonsaiai/internal/chatwire"
 )
 
 // Plamo3 is the format of PLaMo 3's translation models (pfnet/plamo-3-translate-*): the PFML3

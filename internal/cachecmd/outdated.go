@@ -11,27 +11,27 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/shibukawa/hwnpu/internal/aieng"
-	"github.com/shibukawa/hwnpu/internal/cache"
-	shared "github.com/shibukawa/hwnpu/internal/store"
+	"github.com/shibukawa/bonsaiai/internal/aieng"
+	"github.com/shibukawa/bonsaiai/internal/cache"
+	shared "github.com/shibukawa/bonsaiai/internal/store"
 )
 
-// Outdated is what hwnpud says of its cache's conversions (aieng's CheckExports), and whether
+// Outdated is what bonsaiaid says of its cache's conversions (aieng's CheckExports), and whether
 // it is a builder: a source written back to, so that it makes what the sources lack.
 type Outdated struct {
 	Builder bool                `json:"builder"`
 	Exports []cache.ExportState `json:"exports"`
 }
 
-// OutdatedCmd is hwnpu models outdated: which conversions of the cache this hwnpu would not take
+// OutdatedCmd is bonsaiai models outdated: which conversions of the cache this bonsaiai would not take
 // as they are (an earlier version, lowering or commit of their files), and whether the sources
-// hold the ones it takes. It changes nothing; hwnpu models update makes them again.
+// hold the ones it takes. It changes nothing; bonsaiai models update makes them again.
 type OutdatedCmd struct {
 	All     bool `help:"List the conversions that are current too."`
 	JSON    bool `help:"Write what was found as JSON."`
 	Offline bool `help:"Do not ask the sources whether they hold the current conversions."`
-	// Program is the command whose models update the table names (hwnpu when empty): hwnpu-chat's
-	// models outdated says hwnpu-chat models update.
+	// Program is the command whose models update the table names (bonsaiai when empty): bonsaiai-chat's
+	// models outdated says bonsaiai-chat models update.
 	Program string `kong:"-"`
 }
 
@@ -61,11 +61,11 @@ func (c OutdatedCmd) exec(e *Env) error {
 	return nil
 }
 
-// writeOutdated writes the table of hwnpu models outdated; program is the command that says it
-// (hwnpu when empty).
+// writeOutdated writes the table of bonsaiai models outdated; program is the command that says it
+// (bonsaiai when empty).
 func writeOutdated(e *Env, o Outdated, all, asked bool, program string) {
 	if program == "" {
-		program = "hwnpu"
+		program = "bonsaiai"
 	}
 	n := map[string]int{}
 	var bytes int64
@@ -115,7 +115,7 @@ func shortPath(p string) string {
 	return p
 }
 
-// RemoveExportsCmd removes conversions of the cache by their folders (hwnpu models update):
+// RemoveExportsCmd removes conversions of the cache by their folders (bonsaiai models update):
 // each must be a conversion under the cache's root (with an entry.json, or a Core AI export made
 // here), and goes with its mark (.done) and Core AI's compiled programs of it.
 type RemoveExportsCmd struct {
@@ -166,7 +166,7 @@ func (e *Env) inUse(x cache.Unit) string {
 	return e.InUse(x)
 }
 
-// CheckOutdated asks hwnpud (here with HWNPU_DAEMON=off) for hwnpu models outdated's findings,
+// CheckOutdated asks bonsaiaid (here with BONSAIAI_DAEMON=off) for bonsaiai models outdated's findings,
 // all of them; sources asks the sources too.
 func CheckOutdated(ctx context.Context, sources bool) (Outdated, error) {
 	var out, errOut bytes.Buffer
@@ -176,12 +176,12 @@ func CheckOutdated(ctx context.Context, sources bool) (Outdated, error) {
 	}
 	var o Outdated
 	if err := json.Unmarshal(out.Bytes(), &o); err != nil {
-		return Outdated{}, fmt.Errorf("hwnpu: what hwnpud said of the cache: %w", err)
+		return Outdated{}, fmt.Errorf("bonsaiai: what bonsaiaid said of the cache: %w", err)
 	}
 	return o, nil
 }
 
-// RemoveExports asks hwnpud to remove the conversions at paths (RemoveExportsCmd).
+// RemoveExports asks bonsaiaid to remove the conversions at paths (RemoveExportsCmd).
 func RemoveExports(ctx context.Context, paths []string) error {
 	return run(ctx, Request{Command: "remove-exports", RemoveExports: RemoveExportsCmd{Paths: paths}})
 }

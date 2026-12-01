@@ -112,7 +112,7 @@ func Start(ctx context.Context, s Server, log io.Writer) (*Client, error) {
 	err = c.call(ictx, "initialize", map[string]any{
 		"protocolVersion": ProtocolVersion,
 		"capabilities":    map[string]any{},
-		"clientInfo":      map[string]any{"name": "hwnpu", "version": "1"},
+		"clientInfo":      map[string]any{"name": "bonsaiai", "version": "1"},
 	}, &init)
 	if err == nil {
 		err = c.notify("notifications/initialized", nil)

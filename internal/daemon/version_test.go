@@ -5,8 +5,8 @@ import (
 	"testing"
 )
 
-// A client says when hwnpud's definitions are not its own, and stops before sending a setting
-// hwnpud's engine does not take.
+// A client says when bonsaiaid's definitions are not its own, and stops before sending a setting
+// bonsaiaid's engine does not take.
 func TestVersionNote(t *testing.T) {
 	defer func(b [][]byte) { Builtin = b }(Builtin)
 	Builtin = [][]byte{[]byte("models"), []byte("recipes")}
@@ -32,9 +32,9 @@ func TestHelloCheckSettings(t *testing.T) {
 	Builtin = [][]byte{[]byte("models"), []byte("recipes")}
 	h := Hello{Build: "b", Definitions: Definitions(), Roles: map[string][]string{"chat": {"idle", "sparse"}}}
 	if err := h.CheckSettings(map[string]map[string]string{"chat": {"idle": "5m"}, "speak": {"x": "1"}}); err != nil {
-		t.Fatal(err) // speak: a role hwnpud does not tell
+		t.Fatal(err) // speak: a role bonsaiaid does not tell
 	}
-	// the same version: a name of no setting, not hwnpud's age
+	// the same version: a name of no setting, not bonsaiaid's age
 	err := h.CheckSettings(map[string]map[string]string{"chat": {"reserve_moe_memroy": "8GB"}})
 	if err == nil || !strings.Contains(err.Error(), "reserve_moe_memroy of chat (it takes idle, sparse)") || strings.Contains(err.Error(), "version") {
 		t.Fatalf("a typo: %v", err)

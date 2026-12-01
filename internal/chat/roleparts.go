@@ -9,10 +9,10 @@ import (
 	"io/fs"
 	"path/filepath"
 
-	"github.com/shibukawa/hwnpu/internal/airole"
-	"github.com/shibukawa/hwnpu/internal/cache"
-	"github.com/shibukawa/hwnpu/internal/llm"
-	shared "github.com/shibukawa/hwnpu/internal/store"
+	"github.com/shibukawa/bonsaiai/internal/airole"
+	"github.com/shibukawa/bonsaiai/internal/cache"
+	"github.com/shibukawa/bonsaiai/internal/llm"
+	shared "github.com/shibukawa/bonsaiai/internal/store"
 )
 
 // planAt is the entry at place p in the first source that has it (its pin first), as fetchFrom
@@ -55,7 +55,7 @@ func hereEntry(dir string) (shared.Entry, error) {
 
 // CoreMLParts are the parts of the Core ML package at pkg (NAME.mlpackage, CoreMLKind), here (its
 // .done) or in a source: the package, compiled at its first load on the Neural Engine unless cpu
-// (hwnpu's own executor runs it as it is). nil when neither has it.
+// (bonsaiai's own executor runs it as it is). nil when neither has it.
 func CoreMLParts(ctx context.Context, pkg string, cpu bool) []airole.Part {
 	name := filepath.Base(pkg)
 	pt := airole.Part{Name: name, Of: name, Compile: !cpu}

@@ -30,8 +30,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/shibukawa/hwnpu/ai/imagegen"
-	"github.com/shibukawa/hwnpu/internal/catalog"
+	"github.com/shibukawa/bonsaiai/ai/imagegen"
+	"github.com/shibukawa/bonsaiai/internal/catalog"
 )
 
 type imageRequest struct {

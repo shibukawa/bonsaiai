@@ -4,14 +4,14 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/shibukawa/hwnpu/internal/airole"
-	"github.com/shibukawa/hwnpu/internal/imagegen/anima"
-	"github.com/shibukawa/hwnpu/internal/imagegen/flux2klein"
-	"github.com/shibukawa/hwnpu/internal/imagegen/flux3klein"
+	"github.com/shibukawa/bonsaiai/internal/airole"
+	"github.com/shibukawa/bonsaiai/internal/imagegen/anima"
+	"github.com/shibukawa/bonsaiai/internal/imagegen/flux2klein"
+	"github.com/shibukawa/bonsaiai/internal/imagegen/flux3klein"
 )
 
 // TestCurrentExport: a store's record of a Core AI export of an earlier version is not usable
-// (FLUX.2 klein's v6 under a hwnpu of v7 failed to load), one of this version, AMD's and a
+// (FLUX.2 klein's v6 under a bonsaiai of v7 failed to load), one of this version, AMD's and a
 // definition's export by path are.
 func TestCurrentExport(t *testing.T) {
 	files := func(fam string, given bool, paths map[string]string) airole.Files {

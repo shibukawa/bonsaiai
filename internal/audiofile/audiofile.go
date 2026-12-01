@@ -24,8 +24,8 @@ import (
 	"github.com/mewkiz/flac"
 	"github.com/mewkiz/flac/frame"
 	"github.com/mewkiz/flac/meta"
-	"github.com/shibukawa/hwnpu/internal/soundwire"
-	"github.com/shibukawa/hwnpu/internal/speechwire"
+	"github.com/shibukawa/bonsaiai/internal/soundwire"
+	"github.com/shibukawa/bonsaiai/internal/speechwire"
 )
 
 // The formats Format names.

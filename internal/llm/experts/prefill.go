@@ -9,12 +9,12 @@ import (
 	"strconv"
 	"sync"
 
-	"github.com/shibukawa/hwnpu"
-	devenv "github.com/shibukawa/hwnpu/internal/dev"
-	"github.com/shibukawa/hwnpu/internal/f32"
-	"github.com/shibukawa/hwnpu/internal/mlpackage"
-	"github.com/shibukawa/hwnpu/internal/mxfp4"
-	"github.com/shibukawa/hwnpu/internal/vecops"
+	"github.com/shibukawa/bonsaiai"
+	devenv "github.com/shibukawa/bonsaiai/internal/dev"
+	"github.com/shibukawa/bonsaiai/internal/f32"
+	"github.com/shibukawa/bonsaiai/internal/mlpackage"
+	"github.com/shibukawa/bonsaiai/internal/mxfp4"
+	"github.com/shibukawa/bonsaiai/internal/vecops"
 )
 
 // hostPrefill runs hot experts of a multi-row prefill batch on the Neural Engine via a single
@@ -25,22 +25,22 @@ import (
 // is held during generation.
 type hostPrefill struct {
 	mu       sync.Mutex
-	gr       hwnpu.GraphRunner
+	gr       bonsaiai.GraphRunner
 	units    string
 	G, M     int
 	minRows  int
 	hasBias  bool
 	disabled bool
 
-	g     *hwnpu.Graph
+	g     *bonsaiai.Graph
 	slots [2]*prefillSlot
 }
 
 type prefillSlot struct {
-	req                    *hwnpu.Request
-	x, gu, dn, rw, gb, db *hwnpu.Buffer
-	y                      *hwnpu.Buffer
-	all                    []*hwnpu.Buffer
+	req                    *bonsaiai.Request
+	x, gu, dn, rw, gb, db *bonsaiai.Buffer
+	y                      *bonsaiai.Buffer
+	all                    []*bonsaiai.Buffer
 }
 
 func (s *prefillSlot) close() {
@@ -60,9 +60,9 @@ func (s *prefillSlot) close() {
 }
 
 // EnablePrefillNPU configures h to offload hot multi-row prefill experts to gr (Core AI's Neural
-// Engine) while keeping cold experts and 1-token decoding on the CPU. Set HWNPU_DEV=moe.prefill=0
+// Engine) while keeping cold experts and 1-token decoding on the CPU. Set BONSAIAI_DEV=moe.prefill=0
 // (or cpu) to keep all prefill experts on the CPU.
-func (h *Host) EnablePrefillNPU(gr hwnpu.GraphRunner, units string) {
+func (h *Host) EnablePrefillNPU(gr bonsaiai.GraphRunner, units string) {
 	if h == nil || gr == nil || units != "" {
 		return
 	}
@@ -144,7 +144,7 @@ func (p *hostPrefill) ensureReady(ctx context.Context, sh Shape, act Act) (bool,
 		return false, nil
 	}
 	if p.g == nil {
-		tmpDir, err := os.MkdirTemp("", "hwnpu-moe-prefill-*")
+		tmpDir, err := os.MkdirTemp("", "bonsaiai-moe-prefill-*")
 		if err != nil {
 			return false, err
 		}
@@ -157,7 +157,7 @@ func (p *hostPrefill) ensureReady(ctx context.Context, sh Shape, act Act) (bool,
 			}
 			return false, nil
 		}
-		g, err := p.gr.Compile(ctx, hwnpu.GraphSource{Path: pkgPath, Units: p.units})
+		g, err := p.gr.Compile(ctx, bonsaiai.GraphSource{Path: pkgPath, Units: p.units})
 		if err != nil || !g.Placement().OnNPU() {
 			if g != nil {
 				_ = g.Close()
@@ -188,13 +188,13 @@ func (p *hostPrefill) ensureReady(ctx context.Context, sh Shape, act Act) (bool,
 	return true, nil
 }
 
-func newPrefillSlot(g *hwnpu.Graph, hasBias bool) (*prefillSlot, error) {
+func newPrefillSlot(g *bonsaiai.Graph, hasBias bool) (*prefillSlot, error) {
 	req, err := g.NewRequest()
 	if err != nil {
 		return nil, err
 	}
 	sl := &prefillSlot{req: req}
-	bindIn := func(name string) (*hwnpu.Buffer, error) {
+	bindIn := func(name string) (*bonsaiai.Buffer, error) {
 		a, ok := g.Arg(name)
 		if !ok {
 			return nil, fmt.Errorf("experts: prefill program missing %s", name)
@@ -419,7 +419,7 @@ func (h *Host) tryRunPrefillNPU(hl *hostLayer, rows [][]float32, byExpert, byK [
 		}
 		wg.Wait()
 		vecops.F32ToF16(rwBuf, rws)
-		for _, bf := range []*hwnpu.Buffer{s.x, s.gu, s.dn, s.rw, s.gb, s.db} {
+		for _, bf := range []*bonsaiai.Buffer{s.x, s.gu, s.dn, s.rw, s.gb, s.db} {
 			if bf != nil {
 				_ = bf.SyncToDevice(0, bf.Size())
 			}

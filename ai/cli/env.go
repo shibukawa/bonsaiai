@@ -12,9 +12,9 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/shibukawa/hwnpu/ai"
-	"github.com/shibukawa/hwnpu/internal/daemon"
-	"github.com/shibukawa/hwnpu/internal/envfile"
+	"github.com/shibukawa/bonsaiai/ai"
+	"github.com/shibukawa/bonsaiai/internal/daemon"
+	"github.com/shibukawa/bonsaiai/internal/envfile"
 )
 
 // EnvOptions are the options of Env.
@@ -28,32 +28,32 @@ type EnvOptions struct {
 // envJSON is Env's JSON.
 type envJSON struct {
 	App string `json:"app"`
-	// Through is who prepares and runs the models: "hwnpud", or "here" (HWNPU_DAEMON=off, or
-	// auto with hwnpud not answering or of other settings).
+	// Through is who prepares and runs the models: "bonsaiaid", or "here" (BONSAIAI_DAEMON=off, or
+	// auto with bonsaiaid not answering or of other settings).
 	Through string `json:"through"`
-	// Error is why hwnpud did not answer, "" when it did or was not asked.
+	// Error is why bonsaiaid did not answer, "" when it did or was not asked.
 	Error string `json:"error,omitempty"`
-	// PID and Service are hwnpud's, when it prepares and runs them.
+	// PID and Service are bonsaiaid's, when it prepares and runs them.
 	PID     int    `json:"pid,omitempty"`
 	Service string `json:"service,omitempty"`
-	// Settings are the settings in effect: hwnpud's when it prepares and runs the models, this
+	// Settings are the settings in effect: bonsaiaid's when it prepares and runs the models, this
 	// process's otherwise. Passwords in URLs are taken out, credentials shown only as set.
 	Settings map[string]string `json:"settings"`
-	// Files are the .env files hwnpud reads.
+	// Files are the .env files bonsaiaid reads.
 	Files []string `json:"files,omitempty"`
 	// Builder is whether what the sources lack is converted (a source written back to), and
 	// Writebacks those sources.
 	Builder    bool     `json:"builder"`
 	Writebacks []string `json:"writebacks,omitempty"`
-	// Unused are the variables this process has that hwnpud does not take (set in the shell
+	// Unused are the variables this process has that bonsaiaid does not take (set in the shell
 	// alone, or otherwise there): only their names.
 	Unused []string `json:"unused,omitempty"`
 }
 
 // Env writes the settings the app's models are prepared and run with, as go env does Go's.
-// Through hwnpud they are hwnpud's (from the .env files it reads, docs/design/hwnpud.md,
-// Settings), not the shell's: the variables the shell sets that hwnpud does not take are named,
-// with the key that gives hwnpud them, but their values are not shown. Passwords in URLs are taken
+// Through bonsaiaid they are bonsaiaid's (from the .env files it reads, docs/design/bonsaiaid.md,
+// Settings), not the shell's: the variables the shell sets that bonsaiaid does not take are named,
+// with the key that gives bonsaiaid them, but their values are not shown. Passwords in URLs are taken
 // out, and credentials shown only as set.
 func Env(ctx context.Context, app *ai.App, o EnvOptions) error {
 	out := cmp.Or[io.Writer](o.Out, os.Stdout)
@@ -65,7 +65,7 @@ func Env(ctx context.Context, app *ai.App, o EnvOptions) error {
 		h, err := daemon.NewClient("").Hello(hctx)
 		cancel()
 		if err == nil && h.Protocol != daemon.Protocol {
-			err = fmt.Errorf("hwnpud speaks protocol %d, this client %d", h.Protocol, daemon.Protocol)
+			err = fmt.Errorf("bonsaiaid speaks protocol %d, this client %d", h.Protocol, daemon.Protocol)
 		}
 		var unused []string
 		for _, m := range daemon.Compare(here, h.Settings) {
@@ -78,7 +78,7 @@ func Env(ctx context.Context, app *ai.App, o EnvOptions) error {
 			j.Error = err.Error()
 		// with auto, a client of other settings runs here with its own (daemon.Use)
 		case mode == "on" || len(daemon.Compare(here, h.Settings)) == 0:
-			j.Through, j.PID, j.Service, j.Files, j.Unused = "hwnpud", h.PID, h.Service, h.Files, unused
+			j.Through, j.PID, j.Service, j.Files, j.Unused = "bonsaiaid", h.PID, h.Service, h.Files, unused
 			j.Settings = h.Settings
 			if j.Settings == nil {
 				j.Settings = map[string]string{}
@@ -99,10 +99,10 @@ func Env(ctx context.Context, app *ai.App, o EnvOptions) error {
 
 func writeEnv(out io.Writer, j envJSON, mode string) {
 	switch {
-	case j.Through == "hwnpud":
-		who := "hwnpud"
+	case j.Through == "bonsaiaid":
+		who := "bonsaiaid"
 		if j.PID != 0 {
-			who = fmt.Sprintf("hwnpud (pid %d", j.PID)
+			who = fmt.Sprintf("bonsaiaid (pid %d", j.PID)
 			if j.Service != "" {
 				who += ", " + j.Service
 			}
@@ -116,9 +116,9 @@ func writeEnv(out io.Writer, j envJSON, mode string) {
 	case mode == "off":
 		fmt.Fprintf(out, "%s prepares and runs the models in its own process (%s=off), with these settings:\n", j.App, daemon.ModeEnv)
 	case j.Error != "":
-		fmt.Fprintf(out, "hwnpud does not answer (%s); %s prepares and runs the models in its own process, with these settings:\n", j.Error, j.App)
+		fmt.Fprintf(out, "bonsaiaid does not answer (%s); %s prepares and runs the models in its own process, with these settings:\n", j.Error, j.App)
 	default:
-		fmt.Fprintf(out, "%s prepares and runs the models in its own process (%s=auto: hwnpud's settings differ), with these settings:\n", j.App, daemon.ModeEnv)
+		fmt.Fprintf(out, "%s prepares and runs the models in its own process (%s=auto: bonsaiaid's settings differ), with these settings:\n", j.App, daemon.ModeEnv)
 	}
 	writeSettings(out, j.Settings)
 	if j.Builder {
@@ -127,16 +127,16 @@ func writeEnv(out io.Writer, j envJSON, mode string) {
 		fmt.Fprintf(out, "\nnothing is converted: only what the sources hold is taken (no source with ?writeback=true)\n")
 	}
 	if len(j.Unused) > 0 {
-		fmt.Fprintf(out, "\nset in this shell, not used (hwnpud does not read the shell):\n")
+		fmt.Fprintf(out, "\nset in this shell, not used (bonsaiaid does not read the shell):\n")
 		tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 		for _, n := range j.Unused {
-			fix := "hwnpud does not take it"
+			fix := "bonsaiaid does not take it"
 			if k, ok := envfile.KeyOf(n); ok {
 				verb := "set"
 				if k.List() {
 					verb = "add"
 				}
-				fix = fmt.Sprintf("hwnpu config %s %s VALUE gives it to hwnpud", verb, k.Name)
+				fix = fmt.Sprintf("bonsaiai config %s %s VALUE gives it to bonsaiaid", verb, k.Name)
 			}
 			fmt.Fprintf(tw, "  %s\t%s\n", n, fix)
 		}

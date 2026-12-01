@@ -8,8 +8,8 @@ import (
 
 // TestSourceEnv names, in a test binary, a real source a test may read (a NAS's URL, as
 // SourceEnv takes it): the tests that need one take it from here and skip without it, as the S3
-// test takes HWNPU_TEST_S3_ENDPOINT.
-const TestSourceEnv = "HWNPU_TEST_SOURCE"
+// test takes BONSAIAI_TEST_S3_ENDPOINT.
+const TestSourceEnv = "BONSAIAI_TEST_SOURCE"
 
 // A test binary reaches no source of the shell it runs in: the variables of SourceEnv it was
 // started with (a developer's NAS, written back to: ?writeback=true) are taken out before any

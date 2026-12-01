@@ -5,15 +5,15 @@ package vision
 //
 //	settings: threads   the CPU's threads where it runs on the CPU (1, the default: the least
 //	                    CPU time and energy)
-//	settings: cpu       interpreter: the converted programs on hwnpu's CPU interpreter instead
+//	settings: cpu       interpreter: the converted programs on bonsaiai's CPU interpreter instead
 //	                    of the NPU (slow; for checking a conversion), of a model of device cpu
 //	programs: export    an export's directory (tools/amd/iron_*.py, or one Prepare made): depth,
 //	                    faces and labels
 //	programs: onnx      faces: an ONNX file of YuNet
 //
 // A model of device cpu runs on the CPU: its ONNX files with ONNX Runtime where its library is
-// here, else on hwnpu's own executor. A device the definition gives for every NPU (an app's
-// Definition.Device) is chosen as a command's --device is: over HWNPU_DEVICE, and an NPU without
+// here, else on bonsaiai's own executor. A device the definition gives for every NPU (an app's
+// Definition.Device) is chosen as a command's --device is: over BONSAIAI_DEVICE, and an NPU without
 // a form of the model is then an error rather than the CPU. The engine (ai/vision/engine) reads
 // them.
 

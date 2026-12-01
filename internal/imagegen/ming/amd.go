@@ -8,12 +8,12 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/shibukawa/hwnpu/internal/cache"
-	"github.com/shibukawa/hwnpu/internal/chat"
-	"github.com/shibukawa/hwnpu/internal/recipe"
+	"github.com/shibukawa/bonsaiai/internal/cache"
+	"github.com/shibukawa/bonsaiai/internal/chat"
+	"github.com/shibukawa/bonsaiai/internal/recipe"
 )
 
-// AMDTool is the IRON exporter of Ming-Image (tools/amd, built into hwnpu): the DiT, the VAE and,
+// AMDTool is the IRON exporter of Ming-Image (tools/amd, built into bonsaiai): the DiT, the VAE and,
 // through iron_export_lm.py bailing, the text encoder (text/).
 const AMDTool = "iron_ming_dit.py"
 
@@ -113,7 +113,7 @@ func PrepareAMD(ctx context.Context, m chat.Model, sizes [][2]int, w, h int, log
 	err := chat.SharedExportOr(ctx, chat.ExportKind(AMDTool), AMDRecipe(m, sizes), imported, out, log, func() error {
 		python, err := chat.IRONPython(ctx)
 		if err != nil {
-			return fmt.Errorf("%s has no export for AMD's NPU here (%s) or in the sources, and making one needs IRON: %w. Install it as INSTALL_AMD.md says and set %s, or put an export made elsewhere in a source (hwnpu-dev sources import)",
+			return fmt.Errorf("%s has no export for AMD's NPU here (%s) or in the sources, and making one needs IRON: %w. Install it as INSTALL_AMD.md says and set %s, or put an export made elsewhere in a source (bonsaiai-dev sources import)",
 				m.Name, out, err, chat.IRONEnv)
 		}
 		fmt.Fprintf(log, "%s: no export for AMD's NPU here or in the sources; downloading the checkpoint and exporting it with IRON (%s in one; %s on a Ryzen AI 9 365)\n",

@@ -21,9 +21,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/shibukawa/hwnpu/internal/cache"
-	"github.com/shibukawa/hwnpu/internal/console"
-	"github.com/shibukawa/hwnpu/internal/llm"
+	"github.com/shibukawa/bonsaiai/internal/cache"
+	"github.com/shibukawa/bonsaiai/internal/console"
+	"github.com/shibukawa/bonsaiai/internal/llm"
 )
 
 var hubURL = "https://huggingface.co/"
@@ -103,7 +103,7 @@ func FetchWeights(ctx context.Context, repo string, log io.Writer) (string, erro
 	single := filepath.Join(RepoDir(repo), "model.safetensors")
 	index := single + ".index.json"
 	if llm.NoCheckpoint(ctx) {
-		// hwnpu-dev models fetch --no-checkpoint: one here is taken as it is, else what needs it
+		// bonsaiai-dev models fetch --no-checkpoint: one here is taken as it is, else what needs it
 		// is listed, not downloaded
 		if weightsHere(single, index) {
 			return single, nil
@@ -192,7 +192,7 @@ func fetchHFTee(ctx context.Context, repo, name, path string, log io.Writer, tee
 		have = fi.Size()
 	}
 	// the version of the file the part is of (its ETag): the rest is asked for only if the file
-	// is still that one (If-Range), else the whole file comes again. A part of an earlier hwnpu,
+	// is still that one (If-Range), else the whole file comes again. A part of an earlier bonsaiai,
 	// with no ETag kept, goes on as before
 	etag, _ := os.ReadFile(part + ".etag")
 	var resp *http.Response

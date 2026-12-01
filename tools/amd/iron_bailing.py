@@ -3,7 +3,7 @@ inclusionAI's Ming-Image-0.2-Design, Ling-mini-2.0's shape) on IRON's shared dec
 as the text encoder of an image model: a prompt chunk writes the hidden states the image model
 reads, and the memory it takes is kept small.
 
-An application of amd/IRON kept in hwnpu (IRON has none for Ling), exported by
+An application of amd/IRON kept in bonsaiai (IRON has none for Ling), exported by
 ``iron_export_lm.py bailing``. Its shape is read from the checkpoint's ``config.json`` (Ming's
 ``mllm/config.json`` holds it as ``llm_config``: tools/amd/ming_ling_checkpoint.py writes a
 checkpoint folder of it); the structure follows Ming's modeling_bailing_moe_v2.py:
@@ -33,7 +33,7 @@ the tables' last (as Qwen3.6's, iron_qwen35.SparseMoe, whose experts have Ling's
   iron_moeprobe's MoEExperts (the 8 experts and the shared one, read in place).
 - A prompt chunk's MoE layer gathers each expert's rows into slots of SLOT_ROWS rows, an expert a
   slot, as LFM2-MoE's gathered form (iron_lfm2moe.SparseMoe.gather_body, dequant_at): the host
-  routes the chunk (hwnpu's moe_gather), writes the slots' rows and runs one command of
+  routes the chunk (bonsaiai's moe_gather), writes the slots' rows and runs one command of
   GATHER_SLOTS slots once for every such slots, the slots' experts per-call offsets in the
   tables; the shared expert is one more expert whose slots take every row, so its weights are
   held once (the tables' copy, which the decode step reads too). The host then adds each row's
@@ -42,19 +42,19 @@ the tables' last (as Qwen3.6's, iron_qwen35.SparseMoe, whose experts have Ling's
   258 rows).
 - With ``install(places=P)`` (``iron_export_lm.py --expert-places P``) a MoE layer's tables hold P
   places of an expert's tables, then the shared expert; every expert is in the export's
-  experts.bin and hwnpu copies those a decode step or a pass of slots chose into places
+  experts.bin and bonsaiai copies those a decode step or a pass of slots chose into places
   (internal/llm/iron/pool.go).
 
 For the image model a prompt chunk writes the rows of the hidden states of HIDDEN (Ming's
 ``selected_hidden_states_layers``: hidden state i is layer i's input, the last the final norm's
-output) into the states ``hwnpu_hidden<i>`` (prefill_chunk, hidden), which hwnpu reads after each
+output) into the states ``bonsaiai_hidden<i>`` (prefill_chunk, hidden), which bonsaiai reads after each
 chunk (iron.Model's ChunkDone). With ``headless`` the head is a block of zero rows: its logits are
 not read, and the vocabulary's 157184 rows would be the largest part of the device's memory.
 
 With ``images`` (``--images``, Ming's edits: a reference image's rows in the prompt) the router's
 logits are the text router's (``gate``) then, from column ROUTER_ROWS, the image router's
 (``image_gate``, its own bias: the host step's ``image_bias``), and the host routes a row of the
-image's by the second (hwnpu's ImageRows); the host writes the image's rows into the embeddings'
+image's by the second (bonsaiai's ImageRows); the host writes the image's rows into the embeddings'
 state (in place of its patch tokens'), and a prompt chunk's RoPE rows come from the state
 ROPE_ROWS, which the host fills for every chunk: Ming's video_rope gives an image row three
 positions (time, height, width), frequency f < 24 of the height where even, else of the width, the
@@ -109,7 +109,7 @@ GATHER_VALUES = iron_lfm2moe.GATHER_VALUES
 # state i is layer i's input (0 the embeddings), the last (num_hidden_layers) the final norm's
 # output, as transformers' output_hidden_states.
 HIDDEN = (5, 12, 20)
-HIDDEN_NAME = "hwnpu_hidden{}"
+HIDDEN_NAME = "bonsaiai_hidden{}"
 
 # The head's rows where headless: zeros, a whole block of the GEMV's columns.
 HEADLESS_ROWS = 512
@@ -117,7 +117,7 @@ HEADLESS_ROWS = 512
 # With fewer places than experts (install(places=P)): a MoE layer's tables hold P places of an
 # expert's tables, zeros in the image, then the shared expert; every expert's tables go to the
 # export's experts.bin (by MoE layer in order, the gate-up tables of every expert then the down
-# tables) and hwnpu copies an expert into a place when it is chosen (pool.go).
+# tables) and bonsaiai copies an expert into a place when it is chosen (pool.go).
 POOL = dict(out=None, places=0, layers={})
 
 # With shared places (install's shared_places): the one set of tables every MoE layer reads, P
@@ -135,7 +135,7 @@ HEAD = dict(headless=True)
 # RoPE rows the host writes.
 IMAGES = dict(on=False)
 ROUTER_ROWS = 256
-ROPE_ROWS = "hwnpu_rope_rows"
+ROPE_ROWS = "bonsaiai_rope_rows"
 
 
 def install(attn: str = "q4", mlp: str = "q4", head: str = "q4", places: int = 0, out=None,
@@ -432,7 +432,7 @@ class SparseMoe(iron.Graph):
                 t.down = iron.param(np.zeros((P * self.down_rows,) + dn_t.shape[1:], dn_t.dtype))
                 SHARED_TABLES.update(tables=t, layer=self.index)
             self.tables = SHARED_TABLES["tables"]
-        elif P < N:  # the places zeros (hwnpu fills them), then the shared expert; every expert's in experts.bin
+        elif P < N:  # the places zeros (bonsaiai fills them), then the shared expert; every expert's in experts.bin
             gb, db = gu_t.reshape(-1).view(np.uint8), dn_t.reshape(-1).view(np.uint8)
             self.write_pool(gb[: N * self.gu_bytes], db[: N * self.down_bytes])
             g = np.zeros(((P + 1) * self.gu_bytes,), np.uint8)
@@ -506,7 +506,7 @@ class SparseMoe(iron.Graph):
 
     def gather_body(self, call):
         """A prompt chunk's experts, GATHER_SLOTS slots a pass: slot j is SLOT_ROWS rows of
-        ``moe.gx`` that the host filled with the rows of one expert, ``mg<j>`` (hwnpu's
+        ``moe.gx`` that the host filled with the rows of one expert, ``mg<j>`` (bonsaiai's
         moe_gather; the shared expert's place for a slot of the shared expert), and its output
         the same rows of ``moe.gy`` (iron_lfm2moe.SparseMoe.gather_body)."""
         import iron_q4
@@ -534,7 +534,7 @@ class SparseMoe(iron.Graph):
     def prompt_body(self, hn, h, call):
         """A prompt chunk's experts gathered into slots (gather_body), the host routing the rows,
         filling the slots and adding each row's experts' rows, weighted, and the shared
-        expert's to the residual (hwnpu's moe_gather and moe_gather_combine). What the host reads
+        expert's to the residual (bonsaiai's moe_gather and moe_gather_combine). What the host reads
         is copied into states first (IRON's arena does not count a host step's reads as uses)."""
         moe, (C, E) = call.moe, hn.shape
         Copy.step(h, moe.h)
@@ -561,8 +561,8 @@ class MoEStates:
         self.gy = iron.state((GATHER_SLOTS * SLOT_ROWS, E), bfloat16, name="moe_gy")
 
 
-def _hwnpu_route(moe: SparseMoe, C: int) -> dict:
-    """The routing a host step of moe's layer takes (hwnpu's sigmoid router with groups)."""
+def _bonsaiai_route(moe: SparseMoe, C: int) -> dict:
+    """The routing a host step of moe's layer takes (bonsaiai's sigmoid router with groups)."""
     return dict(layer=moe.index, experts=moe.n, top=TOP, tokens=C, score="sigmoid",
                 bias=iron_lfm2moe._bias16(moe._bias), scale=float(moe.scale), groups=int(moe.groups),
                 group_top=int(moe.group_top), eps=EPS,
@@ -571,22 +571,22 @@ def _hwnpu_route(moe: SparseMoe, C: int) -> dict:
 
 
 class MoEGatherHost:
-    """The host step ahead of the gathered command (hwnpu's moe_gather): the host routes each row
+    """The host step ahead of the gathered command (bonsaiai's moe_gather): the host routes each row
     from the logits, gives each expert the rows that chose it in slots of ``slot_rows`` rows (an
     expert of more rows further slots) and the shared expert (its place ``shared``) every row,
     and runs the command once for every ``slots`` slots. Called (IRON's reference), it does
     nothing."""
 
     def __init__(self, moe: SparseMoe, C: int):
-        self.hwnpu = dict(kind="moe_gather", slots=GATHER_SLOTS, slot_rows=SLOT_ROWS, slot_values=GATHER_VALUES,
-                          **_hwnpu_route(moe, C))
+        self.bonsaiai = dict(kind="moe_gather", slots=GATHER_SLOTS, slot_rows=SLOT_ROWS, slot_values=GATHER_VALUES,
+                          **_bonsaiai_route(moe, C))
 
     def __call__(self, *args):
         pass
 
 
 class MoECombineHost:
-    """The host step after the gathered command (hwnpu's moe_gather_combine): out = h + the shared
+    """The host step after the gathered command (bonsaiai's moe_gather_combine): out = h + the shared
     expert's row + the sum over each row's chosen experts of weight x the expert's row, summed
     in float32 (the shared expert first, then in the order chosen).
 
@@ -594,7 +594,7 @@ class MoECombineHost:
 
     def __init__(self, moe: SparseMoe, C: int):
         self.moe, self.C = moe, C
-        self.hwnpu = dict(kind="moe_gather_combine", **_hwnpu_route(moe, C))
+        self.bonsaiai = dict(kind="moe_gather_combine", **_bonsaiai_route(moe, C))
 
     def __call__(self, logits, h, x, gy, out):
         import iron_q4
@@ -605,7 +605,7 @@ class MoECombineHost:
         E, I = m.hidden, m.inter
         lg, xv = np.asarray(logits, np.float32), np.asarray(x, np.float32)
         res = np.asarray(h, np.float32).copy()
-        routes = [route_reference(lg[t], self.hwnpu["bias"], m.n, m.groups, m.group_top, TOP, m.scale)
+        routes = [route_reference(lg[t], self.bonsaiai["bias"], m.n, m.groups, m.group_top, TOP, m.scale)
                   for t in range(C)]
         gu, down = np.asarray(m.gu, np.uint8).reshape(-1), np.asarray(m.down, np.uint8).reshape(-1)
 
@@ -656,7 +656,7 @@ class Bailing(CausalLM):
 
     config = BailingConfig
     layer_class = BailingLayer
-    hwnpu_name = "Bailing"
+    bonsaiai_name = "Bailing"
     # applied in turn (a name moves once a mapping: IRON's renamed), the first taking Ming's
     # BailingMM2's own prefix off
     renames_in_turn = (
@@ -727,7 +727,7 @@ class Bailing(CausalLM):
         return self.draw(self.head(x), call)
 
     def draw(self, logits, call):
-        # No draw on the device: its commands end at host steps, and hwnpu draws from the
+        # No draw on the device: its commands end at host steps, and bonsaiai draws from the
         # logits anyway (as LFM2-MoE's).
         return logits, iron.carry(token=call.token + 0, position=call.position + 1)
 
@@ -771,7 +771,7 @@ class Bailing(CausalLM):
             self._moe = MoEStates(c.prefill_chunk, c.hidden_size, c.num_experts)
         return self._moe
 
-    def hwnpu_experts_pool(self):
+    def bonsaiai_experts_pool(self):
         """The manifest's experts_pool where the MoE layers' tables have fewer places than experts
         (install(places=...)): experts.bin and, by layer, its tables' buffers and place there (the
         dense first layers name none)."""

@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/shibukawa/hwnpu/ai/agent/memory"
-	"github.com/shibukawa/hwnpu/ai/text"
+	"github.com/shibukawa/bonsaiai/ai/agent/memory"
+	"github.com/shibukawa/bonsaiai/ai/text"
 )
 
 func TestMemory(t *testing.T) {

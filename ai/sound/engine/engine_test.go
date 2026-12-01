@@ -12,16 +12,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shibukawa/hwnpu/ai/flow"
-	"github.com/shibukawa/hwnpu/ai/sound"
-	"github.com/shibukawa/hwnpu/internal/airole"
-	"github.com/shibukawa/hwnpu/internal/chat"
-	"github.com/shibukawa/hwnpu/internal/llm/lfm3audio"
-	"github.com/shibukawa/hwnpu/internal/music"
-	"github.com/shibukawa/hwnpu/internal/notes"
-	"github.com/shibukawa/hwnpu/internal/pitch"
-	"github.com/shibukawa/hwnpu/internal/sfx"
-	"github.com/shibukawa/hwnpu/internal/soundwire"
+	"github.com/shibukawa/bonsaiai/ai/flow"
+	"github.com/shibukawa/bonsaiai/ai/sound"
+	"github.com/shibukawa/bonsaiai/internal/airole"
+	"github.com/shibukawa/bonsaiai/internal/chat"
+	"github.com/shibukawa/bonsaiai/internal/llm/lfm3audio"
+	"github.com/shibukawa/bonsaiai/internal/music"
+	"github.com/shibukawa/bonsaiai/internal/notes"
+	"github.com/shibukawa/bonsaiai/internal/pitch"
+	"github.com/shibukawa/bonsaiai/internal/sfx"
+	"github.com/shibukawa/bonsaiai/internal/soundwire"
 )
 
 // TestRoles checks that the engine gives every role of ai/sound its Prepare and Load.
@@ -143,7 +143,7 @@ func wav(format, bits, channels, rate, frames int) []byte {
 }
 
 // TestFadeOut checks the raised cosine over the last frames of interleaved audio, all of it
-// when it is shorter, as hwnpu-audio faded the music it wrote.
+// when it is shorter, as bonsaiai-audio faded the music it wrote.
 func TestFadeOut(t *testing.T) {
 	x := []float32{1, 1, 1, 1, 1, 1, 1, 1} // 4 stereo frames
 	fadeOut(x, 2, 2)
@@ -305,18 +305,18 @@ func TestNotesOptions(t *testing.T) {
 	}
 }
 
-// TestConvertedRoute checks where a converted model runs by its definition: hwnpu's executor
-// for settings.cpu hwnpu (all the cores unless threads), the CPU for device cpu, and threads.
+// TestConvertedRoute checks where a converted model runs by its definition: bonsaiai's executor
+// for settings.cpu bonsaiai (all the cores unless threads), the CPU for device cpu, and threads.
 func TestConvertedRoute(t *testing.T) {
-	t.Setenv("HWNPU_DEVICE", "")
-	t.Setenv("HWNPU_ONNXRUNTIME", "none")
+	t.Setenv("BONSAIAI_DEVICE", "")
+	t.Setenv("BONSAIAI_ONNXRUNTIME", "none")
 	n := airole.NPU{Vendor: "amd"}
-	r, err := convertedRoute(chat.Model{Settings: map[string]string{"cpu": "hwnpu"}}, "swift-f0", n)
-	if err != nil || r.runtime != "hwnpu" || r.threads != 0 || r.Where() != "on the CPU interpreter" || r.line != "" {
-		t.Errorf("cpu hwnpu: %+v, %v", r, err)
+	r, err := convertedRoute(chat.Model{Settings: map[string]string{"cpu": "bonsaiai"}}, "swift-f0", n)
+	if err != nil || r.runtime != "bonsaiai" || r.threads != 0 || r.Where() != "on the CPU interpreter" || r.line != "" {
+		t.Errorf("cpu bonsaiai: %+v, %v", r, err)
 	}
 	r, _ = convertedRoute(chat.Model{Settings: map[string]string{"threads": "3"}}, "swift-f0", n)
-	if r.device != "cpu" || r.runtime != "hwnpu" || r.threads != 3 || !strings.Contains(r.line, "no converted form") {
+	if r.device != "cpu" || r.runtime != "bonsaiai" || r.threads != 3 || !strings.Contains(r.line, "no converted form") {
 		t.Errorf("on AMD's NPU: %+v", r)
 	}
 	// the app's Definition.Device, which is for every NPU, is chosen as --device is

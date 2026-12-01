@@ -1,6 +1,6 @@
 """LFM3 (Liquid AI's LFM3-1.7B) on IRON's shared decoder (``iron.lm``), its shape read from its checkpoint's ``config.json``.
 
-An application of amd/IRON kept in hwnpu (IRON has none for LFM3), exported by
+An application of amd/IRON kept in bonsaiai (IRON has none for LFM3), exported by
 ``iron_export_lm.py lfm3`` like IRON's own Gemma 4.
 
 LFM3's layers are of three kinds (``layer_types``):
@@ -23,7 +23,7 @@ norm is ``embedding_norm``; the head is the embedding.
 With ``install_q4`` (``iron_export_lm.py lfm3 --q4``) the projections are in iron_q4's
 formats, by part: the feed-forward's in q4nx, the attention's and the convolution's in q8,
 the head in q4nx. The head is tied to the token embeddings, whose rows then go to the host
-(``embed.bin``, iron_hostple's ``hwnpu_embed_rows``, as Gemma 4's with ``--q4``).
+(``embed.bin``, iron_hostple's ``bonsaiai_embed_rows``, as Gemma 4's with ``--q4``).
 """
 
 import dataclasses

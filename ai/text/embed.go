@@ -5,12 +5,12 @@ import (
 	"io"
 	"time"
 
-	"github.com/shibukawa/hwnpu/ai"
-	"github.com/shibukawa/hwnpu/ai/text/internal/bridge"
-	"github.com/shibukawa/hwnpu/internal/airole"
-	"github.com/shibukawa/hwnpu/internal/airpc"
-	"github.com/shibukawa/hwnpu/internal/catalog"
-	"github.com/shibukawa/hwnpu/internal/chatwire"
+	"github.com/shibukawa/bonsaiai/ai"
+	"github.com/shibukawa/bonsaiai/ai/text/internal/bridge"
+	"github.com/shibukawa/bonsaiai/internal/airole"
+	"github.com/shibukawa/bonsaiai/internal/airpc"
+	"github.com/shibukawa/bonsaiai/internal/catalog"
+	"github.com/shibukawa/bonsaiai/internal/chatwire"
 )
 
 // Embed is the use of an embedding model (PLaMo-Embedding) for an app: a model, a family or a
@@ -23,7 +23,7 @@ func Embed(name string) ai.Use[*Embedder] {
 //
 //	settings: seqs      the sequence lengths the programs are converted for, comma separated
 //	                    (128,1024): a text runs on the shortest that holds it
-//	programs: packages  the programs converted by hwnpu-dev convert, with different -seq; with
+//	programs: packages  the programs converted by bonsaiai-dev convert, with different -seq; with
 //	                    config and weights (default: the checkpoint's)
 //
 // On AMD's NPU a model runs from its export of tools/amd/iron_plamo_embed.py.

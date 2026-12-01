@@ -10,11 +10,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/shibukawa/hwnpu/ai"
-	"github.com/shibukawa/hwnpu/ai/imagegen"
-	"github.com/shibukawa/hwnpu/ai/speech"
-	"github.com/shibukawa/hwnpu/ai/text"
-	"github.com/shibukawa/hwnpu/internal/catalog"
+	"github.com/shibukawa/bonsaiai/ai"
+	"github.com/shibukawa/bonsaiai/ai/imagegen"
+	"github.com/shibukawa/bonsaiai/ai/speech"
+	"github.com/shibukawa/bonsaiai/ai/text"
+	"github.com/shibukawa/bonsaiai/internal/catalog"
 )
 
 // The kinds of models the server serves, and the endpoint of each.
@@ -391,7 +391,7 @@ func (s *Server) find(model string, kind catalog.Kind) (*entry, int, string, str
 	}
 	switch len(names) {
 	case 0:
-		return nil, http.StatusNotFound, "model_not_found", fmt.Sprintf("no %s model is ready here: add one to --model (hwnpu-chat models, hwnpu-audio and hwnpu-image show them)", kind)
+		return nil, http.StatusNotFound, "model_not_found", fmt.Sprintf("no %s model is ready here: add one to --model (bonsaiai-chat models, bonsaiai-audio and bonsaiai-image show them)", kind)
 	case 1:
 		return only, 0, "", ""
 	}
@@ -440,7 +440,7 @@ func (s *Server) SetDefault(name string) error {
 		s.Defaults[kind] = en.name
 		return nil
 	}
-	return fmt.Errorf("no model %q to make the default (hwnpu-chat models shows them)", name)
+	return fmt.Errorf("no model %q to make the default (bonsaiai-chat models shows them)", name)
 }
 
 // pick is the model of the kind that a family or a use named model picks here (Catalog.Find),

@@ -1,6 +1,6 @@
 // Package chatwire is what the chat engine (internal/chat) and its clients (ai/text) share
 // without the engine: the errors a model's call returns and the small rules of its answers
-// (docs/design/hwnpud.md, "Clients without the engine").
+// (docs/design/bonsaiaid.md, "Clients without the engine").
 package chatwire
 
 import (

@@ -7,7 +7,7 @@ import (
 	"slices"
 	"testing"
 
-	shared "github.com/shibukawa/hwnpu/internal/store"
+	shared "github.com/shibukawa/bonsaiai/internal/store"
 )
 
 // TestExportPrograms groups an entry's files by their programs, with their functions, and the
@@ -15,8 +15,8 @@ import (
 func TestExportPrograms(t *testing.T) {
 	p := ExportPlan{Found: true, Entry: shared.Entry{Files: []shared.File{
 		{Path: "dit_double_2.aimodel/main.mlirb", Size: 500},
-		{Path: "dit_double_2.aimodel/hwnpu-io-s1024x1024.json", Size: 1},
-		{Path: "dit_double_2.aimodel/hwnpu-io-s512x512_ref1.json", Size: 1},
+		{Path: "dit_double_2.aimodel/bonsaiai-io-s1024x1024.json", Size: 1},
+		{Path: "dit_double_2.aimodel/bonsaiai-io-s512x512_ref1.json", Size: 1},
 		{Path: "manifest.json", Size: 3},
 		{Path: "text_0.aimodel/main.mlirb", Size: 300},
 		{Path: "text/tokenizer.json", Size: 7},

@@ -13,21 +13,21 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shibukawa/hwnpu/internal/backend"
-	"github.com/shibukawa/hwnpu/internal/backend/coreai"
-	"github.com/shibukawa/hwnpu/internal/imagegen/milpart"
-	"github.com/shibukawa/hwnpu/internal/mlpackage"
-	"github.com/shibukawa/hwnpu/internal/types"
+	"github.com/shibukawa/bonsaiai/internal/backend"
+	"github.com/shibukawa/bonsaiai/internal/backend/coreai"
+	"github.com/shibukawa/bonsaiai/internal/imagegen/milpart"
+	"github.com/shibukawa/bonsaiai/internal/mlpackage"
+	"github.com/shibukawa/bonsaiai/internal/types"
 )
 
 // TestUpsampleConvVariants compares, at FLUX.2 klein VAE sizes on the Neural Engine, nearest 2x +
 // 3 x 3 conv against forms of it that skip the 4x tensor: the transposed convolution with its pad
 // given to conv_transpose2d_v1 (A), the same with pad 0 then a slice (D), four 2 x 2 phase
 // convolutions joined by reshapes (B), and one 3 x 3 convolution of 4 x cout channels then
-// pixel_shuffle (C). HWNPU_TEST_UPSAMPLE_VARIANTS=1 runs it (minutes of compiles).
+// pixel_shuffle (C). BONSAIAI_TEST_UPSAMPLE_VARIANTS=1 runs it (minutes of compiles).
 func TestUpsampleConvVariants(t *testing.T) {
-	if os.Getenv("HWNPU_TEST_UPSAMPLE_VARIANTS") == "" {
-		t.Skip("HWNPU_TEST_UPSAMPLE_VARIANTS=1 runs it")
+	if os.Getenv("BONSAIAI_TEST_UPSAMPLE_VARIANTS") == "" {
+		t.Skip("BONSAIAI_TEST_UPSAMPLE_VARIANTS=1 runs it")
 	}
 	infos, err := coreai.Provider{}.Enumerate(context.Background())
 	if err != nil || len(infos) == 0 {
@@ -59,7 +59,7 @@ func TestUpsampleConvVariants(t *testing.T) {
 			bias[i] = float32(rng.NormFloat64()) * 0.1
 		}
 		scale := 1.0
-		if v, err := strconv.ParseFloat(os.Getenv("HWNPU_TEST_UPSAMPLE_SCALE"), 64); err == nil {
+		if v, err := strconv.ParseFloat(os.Getenv("BONSAIAI_TEST_UPSAMPLE_SCALE"), 64); err == nil {
 			scale = v
 		}
 		in := make([]uint16, cin*H*W)
@@ -67,7 +67,7 @@ func TestUpsampleConvVariants(t *testing.T) {
 			in[i] = mlpackage.Float16Bits(float32(rng.NormFloat64() * scale))
 		}
 		var pre []float32
-		if os.Getenv("HWNPU_TEST_UPSAMPLE_PRE") != "" {
+		if os.Getenv("BONSAIAI_TEST_UPSAMPLE_PRE") != "" {
 			pre = make([]float32, cin*cin*9)
 			for i := range pre {
 				pre[i] = float32(rng.NormFloat64()) * float32(1/math.Sqrt(float64(cin*9)))

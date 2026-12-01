@@ -1,13 +1,13 @@
 // Package bridge joins ai/imagegen, the client of the picture models, to ai/imagegen/engine, which
 // runs them in this process: the roles whose Prepare, Load and Usable the engine sets, how a model
 // of the engine becomes the client's type, and what of the exports the client asks of the engine
-// (docs/design/hwnpud.md, "Clients without the engine").
+// (docs/design/bonsaiaid.md, "Clients without the engine").
 package bridge
 
 import (
 	"io"
 
-	"github.com/shibukawa/hwnpu/internal/airole"
+	"github.com/shibukawa/bonsaiai/internal/airole"
 )
 
 // Roles are ai/imagegen's roles by name (image, image-edit), which the engine gives their

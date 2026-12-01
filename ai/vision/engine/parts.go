@@ -12,21 +12,21 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/shibukawa/hwnpu/ai"
-	"github.com/shibukawa/hwnpu/internal/airole"
-	"github.com/shibukawa/hwnpu/internal/chat"
-	"github.com/shibukawa/hwnpu/internal/imagedev"
-	"github.com/shibukawa/hwnpu/internal/llm"
-	"github.com/shibukawa/hwnpu/internal/onnxrt"
-	"github.com/shibukawa/hwnpu/internal/pose"
-	"github.com/shibukawa/hwnpu/internal/vision/depth"
-	"github.com/shibukawa/hwnpu/internal/vision/detect"
-	"github.com/shibukawa/hwnpu/internal/vision/face"
-	"github.com/shibukawa/hwnpu/internal/vision/ironcnn"
-	"github.com/shibukawa/hwnpu/internal/vision/moge"
-	"github.com/shibukawa/hwnpu/internal/vision/ocr"
-	"github.com/shibukawa/hwnpu/internal/vision/segment"
-	"github.com/shibukawa/hwnpu/internal/vision/siglip"
+	"github.com/shibukawa/bonsaiai/ai"
+	"github.com/shibukawa/bonsaiai/internal/airole"
+	"github.com/shibukawa/bonsaiai/internal/chat"
+	"github.com/shibukawa/bonsaiai/internal/imagedev"
+	"github.com/shibukawa/bonsaiai/internal/llm"
+	"github.com/shibukawa/bonsaiai/internal/onnxrt"
+	"github.com/shibukawa/bonsaiai/internal/pose"
+	"github.com/shibukawa/bonsaiai/internal/vision/depth"
+	"github.com/shibukawa/bonsaiai/internal/vision/detect"
+	"github.com/shibukawa/bonsaiai/internal/vision/face"
+	"github.com/shibukawa/bonsaiai/internal/vision/ironcnn"
+	"github.com/shibukawa/bonsaiai/internal/vision/moge"
+	"github.com/shibukawa/bonsaiai/internal/vision/ocr"
+	"github.com/shibukawa/bonsaiai/internal/vision/segment"
+	"github.com/shibukawa/bonsaiai/internal/vision/siglip"
 )
 
 // programParts are the parts of the program at path (llm.ProgramPath's), here or in a source;
@@ -56,7 +56,7 @@ func amdBuilt(dir string) airole.Part {
 }
 
 // cpuRoute is imagedev.CPURoute without its log and its setting of the executor's threads: ort,
-// ONNX Runtime on the CPU; builtin, hwnpu's own executor (or interp's interpreter); neither, the NPU.
+// ONNX Runtime on the CPU; builtin, bonsaiai's own executor (or interp's interpreter); neither, the NPU.
 func cpuRoute(m chat.Model, flag string, interp bool) (ort, builtin bool) {
 	if interp {
 		return false, true
@@ -427,7 +427,7 @@ func partsSegment(e airole.PrepareEnv) ([]airole.Part, error) {
 
 // partsFaces are YuNet's parts: on AMD's NPU the export of IRON; on Apple's and Intel's NPU each
 // size's program (face.ConvertPrograms) and the ONNX file; on the CPU the Core ML packages made
-// before, else the ONNX file (and the packages converted from it for hwnpu's own executor).
+// before, else the ONNX file (and the packages converted from it for bonsaiai's own executor).
 func partsFaces(e airole.PrepareEnv) ([]airole.Part, error) {
 	m := e.Model
 	if program(m, "export") != "" || program(m, "onnx") != "" {

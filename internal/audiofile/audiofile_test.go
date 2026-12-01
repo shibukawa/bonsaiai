@@ -7,7 +7,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/shibukawa/hwnpu/internal/speechwire"
+	"github.com/shibukawa/bonsaiai/internal/speechwire"
 )
 
 // sine is a second of a tone at rate.

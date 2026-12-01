@@ -2,7 +2,7 @@
 
 [日本語](moe.ja.md)
 
-How hwnpu runs mixture-of-experts (MoE) models: gpt-oss-20b, Qwen3.6-35B-A3B and LFM2-8B-A1B on Apple, and gpt-oss-20b and Qwen3.6-35B-A3B on AMD's NPU. It covers where the routing and the experts run, how the experts are kept in memory, the current numbers and what limits them.
+How BonsaiAI runs mixture-of-experts (MoE) models: gpt-oss-20b, Qwen3.6-35B-A3B and LFM2-8B-A1B on Apple, and gpt-oss-20b and Qwen3.6-35B-A3B on AMD's NPU. It covers where the routing and the experts run, how the experts are kept in memory, the current numbers and what limits them.
 
 ## Models and where they run
 
@@ -25,11 +25,11 @@ How hwnpu runs mixture-of-experts (MoE) models: gpt-oss-20b, Qwen3.6-35B-A3B and
 | Qwen3.6-35B-A3B, Apple | none wired (2.7 GB + page cache) | same | same |
 
 - A 32 GB AMD machine stays on 128 places: all experts (26 GB) leave too little room.
-- hwnpu-chat (`internal/chat`) turns off drafts and cache tiers for a MoE model (see Not adopted).
+- bonsaiai-chat (`internal/chat`) turns off drafts and cache tiers for a MoE model (see Not adopted).
 
 ## Expert usage, the core, and prefetch (both vendors)
 
-- **Counts.** `experts.Usage` records each layer's choices. hwnpu-chat keeps a file a model and application key: `~/Library/Caches/hwnpu/models/<model>/experts-usage/<key>.bin` on a Mac, `~/.cache/hwnpu/models/<model>/experts-usage/<key>.bin` on Linux (`--experts-key`; `off` for measurements). `HWNPU_DEV=moe.usage=FILE` writes the same form. On AMD, `iron.Model.CountExperts` counts the prompt's host routing and reads the decode's routed words back from the next command's scratchpad (no measurable cost).
+- **Counts.** `experts.Usage` records each layer's choices. bonsaiai-chat keeps a file a model and application key: `~/Library/Caches/bonsaiai/models/<model>/experts-usage/<key>.bin` on a Mac, `~/.cache/bonsaiai/models/<model>/experts-usage/<key>.bin` on Linux (`--experts-key`; `off` for measurements). `BONSAIAI_DEV=moe.usage=FILE` writes the same form. On AMD, `iron.Model.CountExperts` counts the prompt's host routing and reads the decode's routed words back from the next command's scratchpad (no measurable cost).
 - **`tools/moeusage`**: `prompts.tsv` (110 prompts, 19 fields, about 25 languages), `collect.sh`, `analyze.py`, `place.py`. Results:
 
 | | gpt-oss-20b (4 of 32) | Qwen3.6 Mac (8 of 256) | Qwen3.6 AMD | gpt-oss-120b (4 of 128) |
@@ -65,7 +65,7 @@ How hwnpu runs mixture-of-experts (MoE) models: gpt-oss-20b, Qwen3.6-35B-A3B and
 - `Host.runRow`: an expert is split into pieces (128 × 2048 weights) that any core takes. The core that ends an expert's gate/up runs its activation and opens its down. Workers are woken once a layer. The caller waits only for workers inside the work; late workers see the closed run and sleep again. Before this, an expert a core made a layer wait for efficiency cores or late wakers (the last 4 of 8 workers take 85 µs to 3 ms to wake, `TestWake`).
 - The activation is `f32.GLU` (NEON on arm64: LD2 splits the gates and ups, Cephes' expf), not `math.Exp` in float64 a value: a gpt-oss expert's 2880 took 22 µs on an M2 while its down products waited. The biases are added into the products and the experts' outputs added with `f32.Axpy`. `runRow`'s arrays are kept for the next token (`Host.rowBufs`): 217 KB a layer had made the collector's clearing and returning 16 % of the experts' CPU. Synthetic gpt-oss-20b layer, M2, 1.5 ms between layers (`TestHostRunGap`): mean 1.51 → 1.39 ms, median 1.11 → 1.07, p99 6.7 → 5.9. Back to back (`BenchmarkHostRun`) about 2 %, within noise: the products read 425 MB of weights.
 - `mem.Probe`: ask `mincore` for 2 pages of a range only (a range is read and used whole), and not again within a second (`hostLayer.fresh`). `mincore` on a mapped file is 0.25 µs a page and had been 47 % of the experts' CPU time.
-- A layer of 8 experts, all in memory (`TestHostTokenTimeQwen36`): back to back 0.28 ms on 8 cores (0.64 on 1); after a 1.2 ms gap 0.79–0.90 ms. The gap slowdown comes from the calling thread sleeping (`HWNPU_TEST_QWEN36_SPIN` removes it), see Open.
+- A layer of 8 experts, all in memory (`TestHostTokenTimeQwen36`): back to back 0.28 ms on 8 cores (0.64 on 1); after a 1.2 ms gap 0.79–0.90 ms. The gap slowdown comes from the calling thread sleeping (`BONSAIAI_TEST_QWEN36_SPIN` removes it), see Open.
 
 ### Memory: wiring (`experts.Host.wiring`, `experts.Placement`)
 
@@ -75,7 +75,7 @@ How hwnpu runs mixture-of-experts (MoE) models: gpt-oss-20b, Qwen3.6-35B-A3B and
 | > 1/2 and ≤ 3/4 (gpt-oss-20b on 16 GB) | a budget of 1/4 of memory (4.3 GB on 16 GiB), wired an expert at a time: core first, then the application's counts. Rebalanced every 30 s (first after 5 s); after `--idle` (5 min) all but the core are unwired |
 | > 3/4 (Qwen3.6, 17.1 GB on 16 GiB) | none wired; the page cache keeps what fits (6–7 GB), the system counts it as free |
 
-- Nothing overrides this: `HWNPU_MOE_WIRE` was removed on 2026-11-27 (`HWNPU_DEV=moe.prefault=wait` still has every page wired in before the first run, for measuring).
+- Nothing overrides this: `BONSAIAI_MOE_WIRE` was removed on 2026-11-27 (`BONSAIAI_DEV=moe.prefault=wait` still has every page wired in before the first run, for measuring).
 - Wiring Qwen3.6 only moves the page cache's share: none 10.6, 2 GB 9.1, 4.3 GB 8.6–8.8 tok/s, and even fully resident layers got slower (system 19 % free vs 51 %).
 - **Budget that follows free memory** (`placer.effective`, `mem.PressureNow`, every 5 s). Budget = free memory + what this process wired − 25 % (35 % for 5 min after a system warning); core only at critical (level 4). Changes within 2 % of free memory are ignored. Counting own wiring as free gives a fixed point. Using free percent alone made it oscillate.
 - **After a warning** with more than the core wired (`placer.warned`): ceiling one step (1/4 of the budget above the core) below what was wired, held 10 min, then rises a step at a time. A warning soon after a step up doubles the hold (max 80 min). Kept across starts in `experts-usage/ceiling` (`Placement.Ceiling`).
@@ -85,8 +85,8 @@ How hwnpu runs mixture-of-experts (MoE) models: gpt-oss-20b, Qwen3.6-35B-A3B and
 ### Reading experts not in memory
 
 - A mapped file faulted by each core reads 16 KB at a time: 0.4–0.6 GB/s. The same SSD gives 2.6 GB/s for one 1 MiB `pread`, 4.7 GB/s for 4.
-- `Host.readIn` / `readChosen` / `experts.reader` (`reader.need`): before a row's (or chunk's) experts run, ranges not in memory are read whole with `pread` (1 MiB pieces, several readers) into the page cache, then used through the mapping. Where `mem.Resident` is missing it falls back to `madvise(WILLNEED)` (0.5 GB/s). `HWNPU_DEV=moe.need=0` leaves it to faults.
-- **Prefetch** (`experts.prefetcher`, on by default): the guess runs in its own goroutine during the Neural Engine part; guessed experts not wired get `madvise(WILLNEED)` and are read by the readers. Count `prefetchN` = experts a token picks, at least 4 (gpt-oss 4, Qwen3.6 8). For 10 s after a run had to read experts from disk, only the top 2 (`prefetcher.auto`, `reader.short`). `HWNPU_DEV=moe.prefetch=N` fixes it, `0` off.
+- `Host.readIn` / `readChosen` / `experts.reader` (`reader.need`): before a row's (or chunk's) experts run, ranges not in memory are read whole with `pread` (1 MiB pieces, several readers) into the page cache, then used through the mapping. Where `mem.Resident` is missing it falls back to `madvise(WILLNEED)` (0.5 GB/s). `BONSAIAI_DEV=moe.need=0` leaves it to faults.
+- **Prefetch** (`experts.prefetcher`, on by default): the guess runs in its own goroutine during the Neural Engine part; guessed experts not wired get `madvise(WILLNEED)` and are read by the readers. Count `prefetchN` = experts a token picks, at least 4 (gpt-oss 4, Qwen3.6 8). For 10 s after a run had to read experts from disk, only the top 2 (`prefetcher.auto`, `reader.short`). `BONSAIAI_DEV=moe.prefetch=N` fixes it, `0` off.
 - Cold-read benchmark (`tools/moeusage/read_bench.py`, page cache dropped): one gpt-oss-20b expert (13.2 MB) took 13.9 ms by mapping/page faults, 3.0 ms with O_DIRECT, or 2.6 ms with four 2 MiB reads; a Qwen3.6 expert (6.3 MB) took 6.9 vs 1.4 ms. A warm page-cache read took 0.04 ms. Mac direct reads have not been measured.
 - M2 (`TestColdRead`, experts picked by `mincore` as not in memory, 13.3 MB each): faults 0.5–0.6 GB/s (20–27 ms an expert); `madvise(WILLNEED)` then touch 1.7–1.8 GB/s (7.1–8.1 ms); `pread` in 1 MB pieces on 4–8 threads 2.7–2.8 GB/s (4.7–4.8 ms). Even 4.8 ms is longer than the gap between Neural Engine parts (about 1.5 ms), so prefetch cannot hide every miss read from the SSD.
 
@@ -98,15 +98,15 @@ How hwnpu runs mixture-of-experts (MoE) models: gpt-oss-20b, Qwen3.6-35B-A3B and
   - Step masks written as fp16 bytes directly (`step.stepMasks`, 3 → 0.1 ms).
   - `TestPagedWave`: bit-identical to step-at-a-time on a synthetic model. Long prompts differ in rounding (the wave sizes the attention cache to its final chunk from the start).
 - **Several steps' rows per call** (`chain.moe.runMany`, `hostRows` 512; `prefillHostRows` 2048 when Core AI prefill offload is active): an expert is read once a call. Per row per layer: 128 rows 0.139 ms, 512 0.089, 1024 0.085. `Host.Run` works in groups of 1024 (expert × row) so memory stays one step's (12 MB).
-- **Neural Engine prefill offload on Core AI** (`experts.Host.EnablePrefillNPU`, off with `HWNPU_DEV=moe.prefill=0`): hot experts with at least 24 rows (`moe.prefill-min-rows`) run on the Neural Engine through one weightless 4D batched-matmul program (`G=8, M=64`, or `G=4, M=128` for large experts, compiled in 0.1–0.2 s), while colder experts run concurrently on the CPU. MXFP4 blocks unpack directly to fp16 in NEON registers (`mxfp4.DequantizeF16`, 40.3 GB/s on one M1 core) into alternating zero-copy input arrays (`AllocInput`), which are released as soon as 1-token decoding begins (zero extra RAM held during generation). Measured on M1 (one layer vs 8-core NEON, cosine 0.99994): `gpt-oss-20b` at 512 rows goes from 222.4 → **160.1 ms** wall (1.39×) and 1691.6 → **484–522 ms** CPU time (3.2–3.5× lower); `Qwen3.6` wave at 2048 rows goes from 275.2 → **222.4 ms** wall (1.24×) and 1940.5 → **618–706 ms** CPU time (2.8–3.1× lower); at 512 rows 65.6 → **61.7 ms** wall with 1.24× lower CPU time.
+- **Neural Engine prefill offload on Core AI** (`experts.Host.EnablePrefillNPU`, off with `BONSAIAI_DEV=moe.prefill=0`): hot experts with at least 24 rows (`moe.prefill-min-rows`) run on the Neural Engine through one weightless 4D batched-matmul program (`G=8, M=64`, or `G=4, M=128` for large experts, compiled in 0.1–0.2 s), while colder experts run concurrently on the CPU. MXFP4 blocks unpack directly to fp16 in NEON registers (`mxfp4.DequantizeF16`, 40.3 GB/s on one M1 core) into alternating zero-copy input arrays (`AllocInput`), which are released as soon as 1-token decoding begins (zero extra RAM held during generation). Measured on M1 (one layer vs 8-core NEON, cosine 0.99994): `gpt-oss-20b` at 512 rows goes from 222.4 → **160.1 ms** wall (1.39×) and 1691.6 → **484–522 ms** CPU time (3.2–3.5× lower); `Qwen3.6` wave at 2048 rows goes from 275.2 → **222.4 ms** wall (1.24×) and 1940.5 → **618–706 ms** CPU time (2.8–3.1× lower); at 512 rows 65.6 → **61.7 ms** wall with 1.24× lower CPU time.
 - LFM2-8B-A1B and earlier: `experts.BuildRows`, `chain.moe.runRows` run each chosen expert once over all rows of a call.
 
 ### Qwen3.6 on Apple
 
-- **Derived checkpoint** (`hwnpu-dev mxfp4`, `qwen35.DeriveMXFP4`): the bf16 experts (64 of 72 GB) neither fit 16 GB nor the disk. Each layer's `gate_up_proj` (256, 1024, 2048) and `down_proj` (256, 2048, 512) are written as gpt-oss-style MXFP4 (`*_blocks`, `*_scales`, gate and up rows interleaved, gate even). 17.1 GB of experts, 22.0 GB in all (vision tower and MTP dropped).
-  - Read from Hugging Face with Range requests a layer at a time (`HTTPSource`, 4 streams): 45–70 s a layer, 39 min on an M3. Per-layer files, so it resumes. `hwnpu_mxfp4` is added to config.json last.
-  - hwnpu-chat (`llm.HostDerived`) writes it to the cache's `derived/Qwen/Qwen3.6-35B-A3B` (`chat.DerivedDir`) without downloading the release. `hwnpu-dev convert` refuses a checkpoint without MXFP4 experts and points to `hwnpu-dev mxfp4`.
-  - It is an entry of the sources (`chat.DerivedKind`, `converted/Qwen3.6-35B-A3B/any/Qwen3.6-35B-A3B/`, keyed by the release's commit and `derivedVersion`): a machine takes it from there in place of deriving it, and one that derived it puts it in the sources written back to (`hwnpu-dev models package Qwen3.6-35B-A3B/coreai`; 2026-11-22). AMD does not use it: its experts run on the NPU from the IRON export.
+- **Derived checkpoint** (`bonsaiai-dev mxfp4`, `qwen35.DeriveMXFP4`): the bf16 experts (64 of 72 GB) neither fit 16 GB nor the disk. Each layer's `gate_up_proj` (256, 1024, 2048) and `down_proj` (256, 2048, 512) are written as gpt-oss-style MXFP4 (`*_blocks`, `*_scales`, gate and up rows interleaved, gate even). 17.1 GB of experts, 22.0 GB in all (vision tower and MTP dropped).
+  - Read from Hugging Face with Range requests a layer at a time (`HTTPSource`, 4 streams): 45–70 s a layer, 39 min on an M3. Per-layer files, so it resumes. `bonsaiai_mxfp4` is added to config.json last.
+  - bonsaiai-chat (`llm.HostDerived`) writes it to the cache's `derived/Qwen/Qwen3.6-35B-A3B` (`chat.DerivedDir`) without downloading the release. `bonsaiai-dev convert` refuses a checkpoint without MXFP4 experts and points to `bonsaiai-dev mxfp4`.
+  - It is an entry of the sources (`chat.DerivedKind`, `converted/Qwen3.6-35B-A3B/any/Qwen3.6-35B-A3B/`, keyed by the release's commit and `derivedVersion`): a machine takes it from there in place of deriving it, and one that derived it puts it in the sources written back to (`bonsaiai-dev models package Qwen3.6-35B-A3B/coreai`; 2026-11-22). AMD does not use it: its experts run on the NPU from the IRON export.
 - **Unsupported configs** are refused by `ParseMoE`: `mlp_only_layers`, `decoder_sparse_step` > 1, `norm_topk_prob` false, sizes not a multiple of 32.
 - **Neural Engine inner-dim-1 matmul bug**: in the Gated DeltaNet output o = (QKᵀ ⊙ E) U + Γ Q S0, a chunk of one row gives `matmul (1×1)·(1×128)`, which the Neural Engine computes wrong (off by about 8 on values of 40–70). One-token decoding repeated tokens. A one-row chunk now uses a broadcast mul (`deltaRuleChunks`). The dense Qwen3.5 one-token program got the same change (Revision 2).
 - **Conv window output** (Revision 2): the GDN conv window `win_conv_N_new` outputs only the 3 rows the host keeps (one-token program: a slice; 128-token program: a matmul with input `step_window` (1, 3, 131), built from the step's valid tokens by `PagedStepInputs`). Saves 64 MB. This form cannot keep part of a step (partial acceptance of drafts), so such a step runs again (`wholeWindow`). Dense Qwen3.5 is unchanged.
@@ -124,7 +124,7 @@ How hwnpu runs mixture-of-experts (MoE) models: gpt-oss-20b, Qwen3.6-35B-A3B and
 - A part ends at each MoE layer with fp16 router logits and the experts' input (`moe_x_N`, `moe_logits_N`). The host takes the top 4 and runs a program without weights on the chosen experts. Their int8 weights live in arrays of that program that hold every layer's experts (7.22 GiB, read once, shared by chains that `Share`).
 - The experts' scales are picked by `gather_nd` with int16 indices: the M2 and M3 run it, the M1 does not (`not_on: [M1]`, `chat` refuses on an M1).
 - `PlanRouted` with `Paged` also splits at attention (a part of no layers, `NoLayers`) for a 128000 context.
-- Short of memory, macOS compresses the expert arrays and prompts take up to 3× as long. An app's `reserve_moe_memory` (`ai.LoadSettings`, hwnpu-chat `--reserve-moe-memory=8GB` or `50%`) wires them up to that much; none by default, as the wired arrays stay so while the model is loaded, idle too. LFM2-8B-A1B on a 16 GB M2 (2026-11-27, 2352 tokens of prompt, 300 generated, 3 runs each in turn): none 17.0–17.1 s and 11.9–12.8 tok/s, 4GB 16.5–16.9 s and 12.8–13.4, all (7.23 GiB) 16.1–16.3 s and 12.9–13.6; with another process holding 6 GB, none 19.1–19.3 s and 5.9–6.3 tok/s, all 17.8–18.0 s and 11.6–11.7. Unwired, the Neural Engine wires 4–5 GB of the arrays while it runs them anyway (wired memory 6.7–7.1 GB against 10.1 GB at most).
+- Short of memory, macOS compresses the expert arrays and prompts take up to 3× as long. An app's `reserve_moe_memory` (`ai.LoadSettings`, bonsaiai-chat `--reserve-moe-memory=8GB` or `50%`) wires them up to that much; none by default, as the wired arrays stay so while the model is loaded, idle too. LFM2-8B-A1B on a 16 GB M2 (2026-11-27, 2352 tokens of prompt, 300 generated, 3 runs each in turn): none 17.0–17.1 s and 11.9–12.8 tok/s, 4GB 16.5–16.9 s and 12.8–13.4, all (7.23 GiB) 16.1–16.3 s and 12.9–13.6; with another process holding 6 GB, none 19.1–19.3 s and 5.9–6.3 tok/s, all 17.8–18.0 s and 11.6–11.7. Unwired, the Neural Engine wires 4–5 GB of the arrays while it runs them anyway (wired memory 6.7–7.1 GB against 10.1 GB at most).
 
 ### Ming-Image's Ling as a text encoder (Apple)
 
@@ -186,18 +186,18 @@ The NPU reads only pinned buffers (banks). An expert's position in its table is 
 - Rows per expert per pass `MOE_CAP` = 256 (= the chunk), so a chunk is always one pass. gate/up and down are spread over a column's 4 cores, each core holding half a block (16 outputs, one q4nx strip). 256 rows then fit in 32 KB of accumulators.
 - Go reads the manifest's `cap`, so old exports still run.
 - When a chunk needs several passes, the host writes hn back before each later B (`moeRoute.hn`). IRON's allocator had put B's output over hn.
-- Conv in prompts: IRON `CausalConv1d` with its own state. The GDN operator skips the pair slots (`pairs=True`). hwnpu copies history between the conv state and the GDN pairs around each chunk (`internal/llm/iron/convpairs.go`, manifest `conv_pairs`).
+- Conv in prompts: IRON `CausalConv1d` with its own state. The GDN operator skips the pair slots (`pairs=True`). BonsaiAI copies history between the conv state and the GDN pairs around each chunk (`internal/llm/iron/convpairs.go`, manifest `conv_pairs`).
 - Host steps are described in the manifest (`host`) and run by Go between commands (`internal/llm/iron/moe.go`).
 
 ### gpt-oss-20b on AMD
 
 - **mx4 experts** (`tools/amd/iron_gptoss_moe.py`, `kernels/moe_mx4.cc`): q8's block shape (32 outputs × 320 inputs), e2m1 nibbles, the MXFP4 exponent byte kept as the scale (put into bf16's exponent field in the kernel), the block's bias. 4.3 bits a weight. Decoded as sign × max(m, 2m − 4, 4m − 16). 2880 = 9 × 320, so no input padding; gate/up outputs padded to 3072.
 - **Sinks** (`tools/amd/iron_sinks.py`, `kernels/mha_sinks.cc`): the P×V core adds 2^(sink·log2e − m·scale·log2e) to the row sum l before the final divide. Starting the softmax state at the sink was wrong: the device's exp2 is up to 2× high far below 0. Only the P×V worker program of IRON's MHA is replaced. `sink_form` was added to the operator args because IRON's compile cache keys on them.
-- Residual padded to 3072 (norm weight × sqrt(2880/3072), eps × 2880/3072). Head rows padded to 201216; hwnpu reads the first 201088. Attention projections q8, head q4 (GPTQ codes optional via `--q4-codes`), router bf16, embedding on the host. Window layers read only the window.
-- **Decode as one resident array** (`GptOssStep`, `tools/amd/iron_gptoss_layer.py`, `kernels/gptoss_layer.cc`): every layer op is a phase of one array. A command = previous layer's experts (E) → q/k/v with RMSNorm, bias and RoPE (Q) → attention (A) → o_proj with bias and residual (O) → router (R) → routing (T: writes the next command's scratchpad words). The last command is [E, head (H)]. 25 commands a token, the PDI loaded once (`unexpanded_loads`), no step barrier (`no_step_barrier`; `HWNPU_DEV=iron.barrier=1/0` overrides).
+- Residual padded to 3072 (norm weight × sqrt(2880/3072), eps × 2880/3072). Head rows padded to 201216; BonsaiAI reads the first 201088. Attention projections q8, head q4 (GPTQ codes optional via `--q4-codes`), router bf16, embedding on the host. Window layers read only the window.
+- **Decode as one resident array** (`GptOssStep`, `tools/amd/iron_gptoss_layer.py`, `kernels/gptoss_layer.cc`): every layer op is a phase of one array. A command = previous layer's experts (E) → q/k/v with RMSNorm, bias and RoPE (Q) → attention (A) → o_proj with bias and residual (O) → router (R) → routing (T: writes the next command's scratchpad words). The last command is [E, head (H)]. 25 commands a token, the PDI loaded once (`unexpanded_loads`), no step barrier (`no_step_barrier`; `BONSAIAI_DEV=iron.barrier=1/0` overrides).
   - Projections in q8x blocks of 5504 bytes, the size of an mx4 block. The prompt dequantizes the same q8x tables (`Q8XDequant`), so there is one copy.
-  - Head read in place from the q4 table as 5504-byte windows stepping 5120 bytes. A row's two partial sums are added by hwnpu (`logit_parts`).
-  - KV in one array for decode (`cache.kv`); hwnpu joins and splits it with the prompt's key and value arrays (`joinKV`, `splitKV`). Window layers keep a 128-row ring (position % 128); `ringsTo` rebuilds it after rewinds. `TestKVRingRewindOnDevice` checks it.
+  - Head read in place from the q4 table as 5504-byte windows stepping 5120 bytes. A row's two partial sums are added by BonsaiAI (`logit_parts`).
+  - KV in one array for decode (`cache.kv`); BonsaiAI joins and splits it with the prompt's key and value arrays (`joinKV`, `splitKV`). Window layers keep a 128-row ring (position % 128); `ringsTo` rebuilds it after rewinds. `TestKVRingRewindOnDevice` checks it.
   - One exponential `gl_exp32` (32 lanes, 2^k·p(f), bf16 two-limb) for softmax, glu and routing weights.
 - **Prompt experts** (`MX4GroupGateUp`, `MX4GroupDown`): host routing (`moeHostRouteMX4`). Each block is decoded straight into bfp16ebs8 (mantissa = 2·e2m1, exponent = E + 5, exact for weights; activations rounded to 8-bit mantissas) for the bfp16 matrix instruction `mac_8x8_8x8T`. The bf16 `mmul<4,8,8>` on AIE2P is emulated with broadcast macs.
   - Slots: `SLOTS = 40`, `CAP = 56`. Slot e < 32 holds expert e's first rows; 8 overflow slots take busy experts' further rows (positions as per-call words, `slot<i>`). A weight block is decoded once into the core and shared by the slot's rows. A chunk that does not fit runs in 2 passes.
@@ -206,13 +206,13 @@ The NPU reads only pinned buffers (banks). An expert's position in its table is 
 ### Expert places (`--expert-places P`)
 
 - The export holds P places a layer in the bank plus, for Qwen3.6, the shared expert as the last entry. The places are zero in the bank and holes in the image file (sparse). The full tables are in `experts.bin` (per layer: all gate-up, then all down). Manifest `experts_pool`. Every Qwen3.6 operator reads the shared expert as "the last in the table", not index 256.
-- Load (`PlaceExperts`, `experts.Placement` from hwnpu-chat): fills places by core, then app counts, then index. hwnpu-chat passes `experts_core` and the app's counts only when the model is called by name (`chat.LookupFor`); an export directory has no definition.
+- Load (`PlaceExperts`, `experts.Placement` from bonsaiai-chat): fills places by core, then app counts, then index. bonsaiai-chat passes `experts_core` and the app's counts only when the model is called by name (`chat.LookupFor`); an export directory has no definition.
 - **Decode, device routing** (gpt-oss-20b all/24-place variants, Qwen3.6): commands run one at a time. Before a fed command, the host reads the routed words back, copies chosen experts not in a place over the least recently used place (none chosen this token; core last), and rewrites the words to place positions (`route`, `placeChoices`). Kernels are unchanged. The wait costs about 1.2 ms a token (gpt-oss, 24 commands).
 - Scores: +1 a use, × 0.995 a token (half-life about 140 tokens), seeded with the counts' steady state.
 - **Decode, host routing** (`--host-route`, `internal/llm/iron/route.go`; gpt-oss 16 GB export and 120b): a layer's command ends after attention. The host reads the residual (`yo`), runs RMSNorm and the router on the CPU (`router.bin`, transposed float32), takes top 4 and softmax, and writes the next command's position words and routing weights (`moe_rw<l>`). Then it guesses layer l+1's top 4 and reads missing ones into l+1's places in the background (`guessNext`, `expertPool.inflight`). vs device routing (20b): median cosine 0.99998, KL 0.0095; 50.3 → 51.9 ms a step.
 - **Prompt** (`poolPasses` / Qwen3.6 `poolRowPasses`, `rowsPass`): experts already in a place go in the first pass; others are copied into places of experts not needed later, before their pass. `TestPoolRowPasses` checks it. LFM2-MoE's prompt runs a few experts a pass (the rows form's 8, the gathered form's 4: [amd-llm](amd-llm.md)), so each pass's experts get places as a decode step's do (`placePass`, counted as the prompt's loads); its dense layers have an empty entry in `experts_pool`.
-- **Copying**: 4 goroutines copy from the page cache mapping, then clflush (`SyncToDevice`). With `directReads` (the experts file is at least half of physical memory; `HWNPU_DEV=iron.moe.direct=0/1`), reads use O_DIRECT through per-goroutine staging buffers (the bank mapping rejects O_DIRECT with EFAULT), 8 pieces an expert. Measured costs: gpt-oss expert (14.3 MB) 1.1 ms from page cache, 2.6 ms O_DIRECT (vs 9.4 ms by faults); Qwen3.6 expert (1.97 MB) 0.4–0.7 ms O_DIRECT, 0.1–0.3 ms from cache.
-- `HWNPU_DEV=iron.moe.check` compares every place with `experts.bin` after filling and at close. Place exports give the same logits bit for bit as all-expert exports (same weights, other places).
+- **Copying**: 4 goroutines copy from the page cache mapping, then clflush (`SyncToDevice`). With `directReads` (the experts file is at least half of physical memory; `BONSAIAI_DEV=iron.moe.direct=0/1`), reads use O_DIRECT through per-goroutine staging buffers (the bank mapping rejects O_DIRECT with EFAULT), 8 pieces an expert. Measured costs: gpt-oss expert (14.3 MB) 1.1 ms from page cache, 2.6 ms O_DIRECT (vs 9.4 ms by faults); Qwen3.6 expert (1.97 MB) 0.4–0.7 ms O_DIRECT, 0.1–0.3 ms from cache.
+- `BONSAIAI_DEV=iron.moe.check` compares every place with `experts.bin` after filling and at close. Place exports give the same logits bit for bit as all-expert exports (same weights, other places).
 
 ### Ling as a text encoder (Ming-Image)
 
@@ -239,7 +239,7 @@ The NPU reads only pinned buffers (banks). An expert's position in its table is 
 - Qwen3.6 accuracy (q4 rounded, as models.yaml exports): cosine 0.989–0.995 vs HF float32 (32-token prompt and 8 greedy steps), top 9/9; two calls stay below `ironlm`'s 0.99 threshold. With GPTQ codes (`qwen36_gptq.py`, `--q4-codes`): 0.989–0.997, CPU KL 0.0243 → 0.0185. Place exports are bit-identical to all-expert exports.
 - Qwen3.6 export: 29–37 min, peak RSS 36–50 GiB depending on P. A 16 GB machine cannot export it and takes it from the source. 20.1 GB `experts.bin`, 1.97 MB an expert.
 - gpt-oss-20b export: 3 min 16 s, peak RSS 38 GB.
-- gpt-oss-120b (64 GB machine, 59 GiB to the OS): vs HF, 32 tokens and 3 steps, cosine 0.9978–0.9992, top 3/4 (the miss: the reference's first and second were p 0.052 and 0.036, and it chose the second). Next-layer prefetch (top 4): misses 9.8 → 3.1 %, 9.2 → 9.7–9.9 tok/s. Counts from 110 prompts (`~/.cache/hwnpu/moeusage/gpt-oss-120b-amd`): the top 56 take about 84 % of choices (20b's 16 of 32: 81 %); passing the core (515, 14.3 a layer) as `experts_core`: copies 3.1 → 2.8 %, 10.0 tok/s.
+- gpt-oss-120b (64 GB machine, 59 GiB to the OS): vs HF, 32 tokens and 3 steps, cosine 0.9978–0.9992, top 3/4 (the miss: the reference's first and second were p 0.052 and 0.036, and it chose the second). Next-layer prefetch (top 4): misses 9.8 → 3.1 %, 9.2 → 9.7–9.9 tok/s. Counts from 110 prompts (`~/.cache/bonsaiai/moeusage/gpt-oss-120b-amd`): the top 56 take about 84 % of choices (20b's 16 of 32: 81 %); passing the core (515, 14.3 a layer) as `experts_core`: copies 3.1 → 2.8 %, 10.0 tok/s.
 
 ## What limits speed
 
@@ -264,14 +264,14 @@ The NPU reads only pinned buffers (banks). An expert's position in its table is 
 - Core program memory 16 KB, data memory overflows; vector loads must be 64-byte aligned; `vector.extract<8>` with a runtime index returns wrong values; llvm-aie crashes on some loops and alignments.
 - `--command-per-step` exports give unreliable Qwen3.6 prompt logits (cosine 0.32). A 2-layer truncated checkpoint routes most tokens of layer 0 to the same 8 experts, unlike the full model.
 - `--check` at export fails for `qwen35moe --q4` (host reference GEMM gets q4 tables); check with `ironlm -record` and `iron_qwen35_check.py ref --stream` instead.
-- Polling `hwnpu status` every 0.5 s while a model loads was followed once by a firmware mailbox timeout and a dead SMU (cause not confirmed). While measuring, another process on the NPU makes one-command-at-a-time decoding much slower.
+- Polling `bonsaiai status` every 0.5 s while a model loads was followed once by a firmware mailbox timeout and a dead SMU (cause not confirmed). While measuring, another process on the NPU makes one-command-at-a-time decoding much slower.
 - **Measuring on the M2 MacBook Air** (otherwise the settings' differences are lost in noise):
-  - The fanless Air reaches `thermal pressure` heavy (`hwnpu status`) after 1–2 runs in a row, and the same setting drops 12.8 → 8.7 tok/s. Wait for nominal (about 60 s), then 45–60 s more, before each run.
+  - The fanless Air reaches `thermal pressure` heavy (`bonsaiai status`) after 1–2 runs in a row, and the same setting drops 12.8 → 8.7 tok/s. Wait for nominal (about 60 s), then 45–60 s more, before each run.
   - Compare `vm_stat` Pageins before and after a run. Safari and other open apps read 100–450 MB/s system-wide during generation, 7–36 GB a run.
   - Alternate the settings run by run (3 runs each), not one setting after another.
   - After Core AI's compiled cache is lost, the first run recompiles (about 40 s): compare from the second run.
-- On AMD, the pinned amount is the size of the `/dev/accel/accel0` mapping in smaps. `hwnpu status` shows resident memory on Linux.
-- **Mac**: hwnpu-chat writes thinking to stderr: compare text from stderr's "ready" line to "[prompt". Core AI's cache is per process name: renamed test binaries add 1.8 GB each. Measure with `--experts-key off` or the app counts bias hit rates.
+- On AMD, the pinned amount is the size of the `/dev/accel/accel0` mapping in smaps. `bonsaiai status` shows resident memory on Linux.
+- **Mac**: bonsaiai-chat writes thinking to stderr: compare text from stderr's "ready" line to "[prompt". Core AI's cache is per process name: renamed test binaries add 1.8 GB each. Measure with `--experts-key off` or the app counts bias hit rates.
 
 ## Not adopted
 
@@ -305,7 +305,7 @@ Apple:
 - gpt-oss attention: plain lut8 (KL 0.284), int8 (slow on the Neural Engine); GPTQ codes for `lut8r` attention or lut6 head are not the default (not better on every text; codes not shipped).
 - Keeping core experts resident as constant `lut4` programs on the Neural Engine during decoding while running cold misses on the CPU in parallel (M1): lowers CPU time 1.18–1.34× back to back, but with a 1.2 ms inter-part gap Core AI dispatch overhead raises wall time from 1.52 → 3.79–7.05 ms on `gpt-oss` and 0.33 → 2.66–3.39 ms on `Qwen3.6` (with worse CPU time too), drops cosine to 0.9916–0.9934, and consumes 1.4–1.9 GB of wired memory plus per-layer ANE program slots. Decoding stays on the CPU.
 - Running prompt experts via Accelerate `cblas_sgemm` on AMX (M1): single-thread AMX takes 596.7 ms wall (600.4 ms CPU) on 512 rows of `gpt-oss`, slower and higher CPU time than the Neural Engine prefill offload (160.1 ms wall, 484–522 ms CPU).
-- Adaptive ratio pruning of low-weight routed experts (`HWNPU_DEV=moe.min-ratio=R`): much lower KL than a fixed drop (`R=0.12` gives mean KL 0.00077 vs 0.034 / 0.0022, saving 6.6–7.3 % of expert calls), but changes outputs so off by default.
+- Adaptive ratio pruning of low-weight routed experts (`BONSAIAI_DEV=moe.min-ratio=R`): much lower KL than a fixed drop (`R=0.12` gives mean KL 0.00077 vs 0.034 / 0.0022, saving 6.6–7.3 % of expert calls), but changes outputs so off by default.
 
 ## Open
 
@@ -314,7 +314,7 @@ Apple:
 - Qwen3.6 AMD: prompt with places (P = 32 is 2.2× all; ideas: compute misses on the CPU, widen places during prompts); decode prefetch (needs host routing); GPTQ codes (`qwen36_gptq.py`, 4.3 h, 18 GB) not in the models.yaml export; one resident array for the decode step; prompt experts on the matrix unit (q4nx group scales are not powers of two and must be applied to partial sums).
 - gpt-oss AMD: more than 56 places (prompt slots `COUNT_WORDS` 64); per-layer place counts (the array key needs equal sizes); attention below q8 with GPTQ (36 % of a layer's transfer); KV laid out [group][position][key, value] for long contexts; draft verification for MoE.
 - Computing missed experts on the AMD host CPU instead of copying them: not tried. `internal/mxfp4` has NEON only (amd64 takes the slow Go path, `mxfp4_other.go`); it needs an AVX-512 VNNI (VPDPBUSD) kernel and a round trip between the NPU array and the CPU each layer.
-- gpt-oss-120b: push the export (70 GB) to the model source (NAS, `hwnpu-dev models push`).
+- gpt-oss-120b: push the export (70 GB) to the model source (NAS, `bonsaiai-dev models push`).
 - AMD's ONNX Runtime GenAI gpt-oss-20b figures (Related work) on the same machine: no environment, not measured.
 
 ## Related work
@@ -324,8 +324,8 @@ Apple:
 | NPUMoE (arXiv 2604.18788, Core ML, prompts only) | Agrees: no gather on the Neural Engine |
 | EStream (2609.06551, Hexagon) | Per-call slot offsets as AMD's scratchpad words; O_DIRECT reads like `directReads` |
 | MoE-CORE (2610.01950), Fate (2502.12224), Mixtral offloading (2312.17238) | The next-layer router guess used on both vendors |
-| 2505.16056, 2609.04895 | A cache of about 2× the active experts suffices; hwnpu's decayed counts are LRFU-like |
+| 2505.16056, 2609.04895 | A cache of about 2× the active experts suffices; BonsaiAI's decayed counts are LRFU-like |
 | 2412.00099 (cache-conditional routing), HOBBIT (2411.01433) | Change outputs: only behind a KL check; not done |
-| AMD ONNX Runtime GenAI gpt-oss-20b (INT4, CPU routing) | 13.4 tok/s in 13.7 GB all resident, 2.4 in 2.7 GB with 24 dynamic layers; hwnpu 20.2 in 12.2 GiB, 17.2 with 16 places in 6.9 GiB (not on the same machine) |
+| AMD ONNX Runtime GenAI gpt-oss-20b (INT4, CPU routing) | 13.4 tok/s in 13.7 GB all resident, 2.4 in 2.7 GB with 24 dynamic layers; BonsaiAI 20.2 in 12.2 GiB, 17.2 with 16 places in 6.9 GiB (not on the same machine) |
 | FastFlowLM gpt-oss-20b (Q4_1, closed kernels) | 18.2–19 tok/s on XDNA2 |
 | llama.cpp Hexagon | MXFP4 experts decoded in an NPU kernel, 18.4 tok/s |

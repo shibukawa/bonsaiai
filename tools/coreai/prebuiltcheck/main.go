@@ -3,14 +3,14 @@
 // Command prebuiltcheck checks, on a Mac of a Neural Engine architecture, the prebuilt programs
 // the sources hold for it of the models that are not image generators nor chat models (pictures,
 // sounds and music): each model is run once compiled on the device and once from the prebuilt
-// programs, each in a new hwnpud of a name and a signing identity of its own (an empty Core AI
+// programs, each in a new bonsaiaid of a name and a signing identity of its own (an empty Core AI
 // cache, and aned's cache of no earlier run), on the same inputs, and the outputs and the load
 // times are compared (compare: numbers a prebuilt program and the device's compile round apart
 // are close; noise changes what is found). A model the device fails to compile is deviceFails:
 // its prebuilt programs are run all the same, and no mark is written.
 //
-// The prebuilt programs made on another Mac (hwnpu-dev models package --packed MODEL... /coreai-ARCH)
-// go in the sources marked pending (hwnpu-dev prebuild -mark pending -put): a Mac takes no
+// The prebuilt programs made on another Mac (bonsaiai-dev models package --packed MODEL... /coreai-ARCH)
+// go in the sources marked pending (bonsaiai-dev prebuild -mark pending -put): a Mac takes no
 // program of a failed mark, so none runs them before they are checked here. This marks them ok
 // here alone for the run from them, and with -put writes the result in the sources: ok, else
 // wrongResults (outputs not those of the device's compile) or slowerThanDevice (loaded more than
@@ -18,7 +18,7 @@
 //
 //	go run ./tools/coreai/prebuiltcheck [-arch h13g] [-models YuNet,RTMDet-tiny] [-put]
 //
-// It needs the sources of the environment (HWNPU_MODEL_SOURCE, written back to for -put) and
+// It needs the sources of the environment (BONSAIAI_MODEL_SOURCE, written back to for -put) and
 // writes a report in its work folder (report.md).
 package main
 
@@ -40,41 +40,41 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/shibukawa/hwnpu/internal/backend/coreai"
+	"github.com/shibukawa/bonsaiai/internal/backend/coreai"
 )
 
 // test is a model's run: its command (an app and its arguments: {in} the inputs' folder, {out}
 // the run's output folder) and how its outputs are compared.
 type test struct {
 	model string
-	app   string // hwnpu-image or hwnpu-audio
+	app   string // bonsaiai-image or bonsaiai-audio
 	args  []string
 }
 
 var tests = []test{
-	{"YuNet", "hwnpu-image", []string{"face-detect", "-m", "YuNet", "--score", "0.5", "{in}/person.png", "{in}/dog.png"}},
-	{"RTMDet-tiny", "hwnpu-image", []string{"detect", "-m", "RTMDet-tiny", "{in}/dog.png", "{in}/person.png"}},
-	{"RTMDet-s", "hwnpu-image", []string{"detect", "-m", "RTMDet-s", "{in}/dog.png", "{in}/person.png"}},
-	{"RTMDet-m", "hwnpu-image", []string{"detect", "-m", "RTMDet-m", "{in}/dog.png", "{in}/person.png"}},
-	{"RTMO-s", "hwnpu-image", []string{"pose", "-m", "RTMO-s", "{in}/person.png"}},
-	{"EfficientSAM-Ti", "hwnpu-image", []string{"segment", "-m", "EfficientSAM-Ti", "-p", "250,300", "-o", "{out}", "{in}/dog.png"}},
-	{"EfficientSAM-S", "hwnpu-image", []string{"segment", "-m", "EfficientSAM-S", "-p", "250,300", "-o", "{out}", "{in}/dog.png"}},
-	{"PP-OCRv6-small", "hwnpu-image", []string{"ocr", "-m", "PP-OCRv6-small", "{in}/text.png"}},
-	{"DA3-SMALL", "hwnpu-image", []string{"depth", "-m", "DA3-SMALL", "--raw", "-o", "{out}", "{in}/dog.png"}},
-	{"DA3-BASE", "hwnpu-image", []string{"depth", "-m", "DA3-BASE", "--raw", "-o", "{out}", "{in}/dog.png"}},
-	{"DA3METRIC-LARGE", "hwnpu-image", []string{"depth", "-m", "DA3METRIC-LARGE", "--raw", "-o", "{out}", "{in}/dog.png"}},
-	{"DA3MONO-LARGE", "hwnpu-image", []string{"depth", "-m", "DA3MONO-LARGE", "--raw", "-o", "{out}", "{in}/dog.png"}},
-	{"moge-2-vits", "hwnpu-image", []string{"depth", "-m", "moge-2-vits", "--raw", "-o", "{out}", "{in}/dog.png"}},
-	{"moge-2-vitb", "hwnpu-image", []string{"depth", "-m", "moge-2-vitb", "--raw", "-o", "{out}", "{in}/dog.png"}},
-	{"moge-2-vitl", "hwnpu-image", []string{"depth", "-m", "moge-2-vitl", "--raw", "-o", "{out}", "{in}/dog.png"}},
-	{"siglip2-base-patch16-224", "hwnpu-image", []string{"label", "-m", "siglip2-base-patch16-224", "--no-cache", "--top", "0", "-l", "dog,cat,bird,person,bench,tree,car", "{in}/dog.png", "{in}/person.png"}},
-	{"siglip2-large-patch16-256", "hwnpu-image", []string{"label", "-m", "siglip2-large-patch16-256", "--no-cache", "--top", "0", "-l", "dog,cat,bird,person,bench,tree,car", "{in}/dog.png", "{in}/person.png"}},
-	{"whisper-large-v3-turbo", "hwnpu-audio", []string{"transcribe", "-m", "whisper-large-v3-turbo", "{in}/fox.wav", "{in}/ja.wav"}},
-	{"swift-f0", "hwnpu-audio", []string{"pitch", "-m", "swift-f0", "{in}/fox.wav"}},
-	{"basic-pitch", "hwnpu-audio", []string{"notes", "-m", "basic-pitch", "{in}/fox.wav"}},
-	{"magenta-realtime-2-small", "hwnpu-audio", []string{"generate", "-m", "magenta-realtime-2-small", "--seed", "1", "--duration", "6s", "-o", "{out}/out.wav", "jazz piano"}},
-	{"MOSS-SoundEffect-v2.0", "hwnpu-audio", []string{"generate", "-m", "MOSS-SoundEffect-v2.0", "--seed", "1", "--duration", "3s", "-o", "{out}/out.wav", "a dog barking twice"}},
-	{"MOSS-SoundEffect-v2.0-lut8", "hwnpu-audio", []string{"generate", "-m", "MOSS-SoundEffect-v2.0-lut8", "--seed", "1", "--duration", "3s", "-o", "{out}/out.wav", "a dog barking twice"}},
+	{"YuNet", "bonsaiai-image", []string{"face-detect", "-m", "YuNet", "--score", "0.5", "{in}/person.png", "{in}/dog.png"}},
+	{"RTMDet-tiny", "bonsaiai-image", []string{"detect", "-m", "RTMDet-tiny", "{in}/dog.png", "{in}/person.png"}},
+	{"RTMDet-s", "bonsaiai-image", []string{"detect", "-m", "RTMDet-s", "{in}/dog.png", "{in}/person.png"}},
+	{"RTMDet-m", "bonsaiai-image", []string{"detect", "-m", "RTMDet-m", "{in}/dog.png", "{in}/person.png"}},
+	{"RTMO-s", "bonsaiai-image", []string{"pose", "-m", "RTMO-s", "{in}/person.png"}},
+	{"EfficientSAM-Ti", "bonsaiai-image", []string{"segment", "-m", "EfficientSAM-Ti", "-p", "250,300", "-o", "{out}", "{in}/dog.png"}},
+	{"EfficientSAM-S", "bonsaiai-image", []string{"segment", "-m", "EfficientSAM-S", "-p", "250,300", "-o", "{out}", "{in}/dog.png"}},
+	{"PP-OCRv6-small", "bonsaiai-image", []string{"ocr", "-m", "PP-OCRv6-small", "{in}/text.png"}},
+	{"DA3-SMALL", "bonsaiai-image", []string{"depth", "-m", "DA3-SMALL", "--raw", "-o", "{out}", "{in}/dog.png"}},
+	{"DA3-BASE", "bonsaiai-image", []string{"depth", "-m", "DA3-BASE", "--raw", "-o", "{out}", "{in}/dog.png"}},
+	{"DA3METRIC-LARGE", "bonsaiai-image", []string{"depth", "-m", "DA3METRIC-LARGE", "--raw", "-o", "{out}", "{in}/dog.png"}},
+	{"DA3MONO-LARGE", "bonsaiai-image", []string{"depth", "-m", "DA3MONO-LARGE", "--raw", "-o", "{out}", "{in}/dog.png"}},
+	{"moge-2-vits", "bonsaiai-image", []string{"depth", "-m", "moge-2-vits", "--raw", "-o", "{out}", "{in}/dog.png"}},
+	{"moge-2-vitb", "bonsaiai-image", []string{"depth", "-m", "moge-2-vitb", "--raw", "-o", "{out}", "{in}/dog.png"}},
+	{"moge-2-vitl", "bonsaiai-image", []string{"depth", "-m", "moge-2-vitl", "--raw", "-o", "{out}", "{in}/dog.png"}},
+	{"siglip2-base-patch16-224", "bonsaiai-image", []string{"label", "-m", "siglip2-base-patch16-224", "--no-cache", "--top", "0", "-l", "dog,cat,bird,person,bench,tree,car", "{in}/dog.png", "{in}/person.png"}},
+	{"siglip2-large-patch16-256", "bonsaiai-image", []string{"label", "-m", "siglip2-large-patch16-256", "--no-cache", "--top", "0", "-l", "dog,cat,bird,person,bench,tree,car", "{in}/dog.png", "{in}/person.png"}},
+	{"whisper-large-v3-turbo", "bonsaiai-audio", []string{"transcribe", "-m", "whisper-large-v3-turbo", "{in}/fox.wav", "{in}/ja.wav"}},
+	{"swift-f0", "bonsaiai-audio", []string{"pitch", "-m", "swift-f0", "{in}/fox.wav"}},
+	{"basic-pitch", "bonsaiai-audio", []string{"notes", "-m", "basic-pitch", "{in}/fox.wav"}},
+	{"magenta-realtime-2-small", "bonsaiai-audio", []string{"generate", "-m", "magenta-realtime-2-small", "--seed", "1", "--duration", "6s", "-o", "{out}/out.wav", "jazz piano"}},
+	{"MOSS-SoundEffect-v2.0", "bonsaiai-audio", []string{"generate", "-m", "MOSS-SoundEffect-v2.0", "--seed", "1", "--duration", "3s", "-o", "{out}/out.wav", "a dog barking twice"}},
+	{"MOSS-SoundEffect-v2.0-lut8", "bonsaiai-audio", []string{"generate", "-m", "MOSS-SoundEffect-v2.0-lut8", "--seed", "1", "--duration", "3s", "-o", "{out}/out.wav", "a dog barking twice"}},
 }
 
 // result is a model's check.
@@ -89,9 +89,9 @@ type result struct {
 func main() {
 	arch := flag.String("arch", "", "the Neural Engine's architecture (default: this Mac's)")
 	models := flag.String("models", "", "the models to check, comma separated (default: all of them)")
-	put := flag.Bool("put", false, "write the results in the sources written back to (hwnpu-dev prebuild -mark STATUS -put)")
+	put := flag.Bool("put", false, "write the results in the sources written back to (bonsaiai-dev prebuild -mark STATUS -put)")
 	work := flag.String("work", "", "the work folder (default: prebuiltcheck-ARCH in the user's cache)")
-	keep := flag.Bool("keep-caches", false, "keep the Core AI caches of the runs' hwnpud (each run's own name)")
+	keep := flag.Bool("keep-caches", false, "keep the Core AI caches of the runs' bonsaiaid (each run's own name)")
 	slower := flag.Float64("slower", 2, "a prebuilt load this many times the device's compile is slowerThanDevice")
 	flag.Parse()
 	if *arch == "" {
@@ -157,7 +157,7 @@ func (w *checker) setup() error {
 			return err
 		}
 	}
-	for _, c := range []string{"hwnpud", "hwnpu-image", "hwnpu-audio", "hwnpu-dev"} {
+	for _, c := range []string{"bonsaiaid", "bonsaiai-image", "bonsaiai-audio", "bonsaiai-dev"} {
 		cmd := exec.Command("go", "build", "-o", filepath.Join(w.bin, c), "./cmd/"+c)
 		cmd.Dir, cmd.Stdout, cmd.Stderr = w.root, os.Stderr, os.Stderr
 		if err := cmd.Run(); err != nil {
@@ -223,7 +223,7 @@ func (w *checker) check(t test) result {
 		return r
 	}
 	if !strings.Contains(pb.daemon, "prebuilt programs ("+w.arch+")") {
-		r.status, r.detail = "error", "the run did not take the prebuilt programs (see its hwnpud log)"
+		r.status, r.detail = "error", "the run did not take the prebuilt programs (see its bonsaiaid log)"
 		return r
 	}
 	if bad := w.failedMarks(r.exports); bad != "" {
@@ -247,17 +247,17 @@ func (w *checker) check(t test) result {
 	return r
 }
 
-// outcome is a run's: its standard output, its output folder, its seconds and its hwnpud's log.
+// outcome is a run's: its standard output, its output folder, its seconds and its bonsaiaid's log.
 type outcome struct {
 	stdout, out, daemon string
 	seconds             float64
 }
 
-// run runs t in a new hwnpud (mode pb: from the prebuilt programs; dev: compiled on the device,
-// HWNPU_COREAI_PREBUILT=off), named and signed anew.
+// run runs t in a new bonsaiaid (mode pb: from the prebuilt programs; dev: compiled on the device,
+// BONSAIAI_COREAI_PREBUILT=off), named and signed anew.
 func (w *checker) run(t test, mode string) (o outcome, err error) {
 	w.runs++
-	name := fmt.Sprintf("hwnpud-pbc%d%s%d", time.Now().Unix()%100000, mode, w.runs)
+	name := fmt.Sprintf("bonsaiaid-pbc%d%s%d", time.Now().Unix()%100000, mode, w.runs)
 	exe := filepath.Join(w.work, "d", name)
 	o = outcome{out: filepath.Join(w.work, "out", t.model, mode)}
 	os.RemoveAll(o.out)
@@ -266,7 +266,7 @@ func (w *checker) run(t test, mode string) (o outcome, err error) {
 			return o, err
 		}
 	}
-	b, err := os.ReadFile(filepath.Join(w.bin, "hwnpud"))
+	b, err := os.ReadFile(filepath.Join(w.bin, "bonsaiaid"))
 	if err != nil {
 		return o, err
 	}
@@ -282,12 +282,12 @@ func (w *checker) run(t test, mode string) (o outcome, err error) {
 	env := os.Environ()
 	// the runs read the sources without writing back (the marks go with -put alone)
 	for i, e := range env {
-		if v, ok := strings.CutPrefix(e, "HWNPU_MODEL_SOURCE="); ok {
-			env[i] = "HWNPU_MODEL_SOURCE=" + strings.Replace(strings.Replace(v, "writeback=true&", "", 1), "?writeback=true", "", 1)
+		if v, ok := strings.CutPrefix(e, "BONSAIAI_MODEL_SOURCE="); ok {
+			env[i] = "BONSAIAI_MODEL_SOURCE=" + strings.Replace(strings.Replace(v, "writeback=true&", "", 1), "?writeback=true", "", 1)
 		}
 	}
 	if mode == "dev" {
-		env = append(env, "HWNPU_COREAI_PREBUILT=off")
+		env = append(env, "BONSAIAI_COREAI_PREBUILT=off")
 	}
 	sock := filepath.Join(w.work, "s-"+name+".sock")
 	os.Remove(sock)
@@ -313,7 +313,7 @@ func (w *checker) run(t test, mode string) (o outcome, err error) {
 		args = append(args, strings.NewReplacer("{in}", w.in, "{out}", o.out).Replace(a))
 	}
 	c := exec.Command(filepath.Join(w.bin, t.app), args...)
-	c.Env = append(env, "HWNPU_DAEMON_SOCKET="+sock, "HWNPU_DAEMON=on")
+	c.Env = append(env, "BONSAIAI_DAEMON_SOCKET="+sock, "BONSAIAI_DAEMON=on")
 	var stdout strings.Builder
 	c.Stdout = &stdout
 	stderr, _ := c.StderrPipe()
@@ -351,7 +351,7 @@ func (w *checker) run(t test, mode string) (o outcome, err error) {
 	return o, nil
 }
 
-// removeCaches removes the Core AI caches of the hwnpud named name (every OS build's).
+// removeCaches removes the Core AI caches of the bonsaiaid named name (every OS build's).
 func removeCaches(name string) {
 	c, err := os.UserCacheDir()
 	if err != nil {
@@ -363,9 +363,9 @@ func removeCaches(name string) {
 	}
 }
 
-// dev runs hwnpu-dev of this checkout in its folder (the definitions and recipes it embeds).
+// dev runs bonsaiai-dev of this checkout in its folder (the definitions and recipes it embeds).
 func (w *checker) dev(args ...string) error {
-	c := exec.Command(filepath.Join(w.bin, "hwnpu-dev"), args...)
+	c := exec.Command(filepath.Join(w.bin, "bonsaiai-dev"), args...)
 	c.Dir = w.root
 	var out strings.Builder
 	c.Stdout, c.Stderr = &out, &out
@@ -380,7 +380,7 @@ func (w *checker) dev(args ...string) error {
 // (their build.json names the model).
 func (w *checker) exportsOf(model string) []string {
 	c, _ := os.UserCacheDir()
-	recs, _ := filepath.Glob(filepath.Join(c, "hwnpu", "models", "*", "*.coreai.prebuilt", w.arch, coreai.RecordFile))
+	recs, _ := filepath.Glob(filepath.Join(c, "bonsaiai", "models", "*", "*.coreai.prebuilt", w.arch, coreai.RecordFile))
 	var out []string
 	for _, r := range recs {
 		b, err := os.ReadFile(r)
@@ -403,7 +403,7 @@ func (w *checker) exportsOf(model string) []string {
 	return out
 }
 
-// mark writes status of the exports' prebuilt programs for the architecture (hwnpu-dev prebuild
+// mark writes status of the exports' prebuilt programs for the architecture (bonsaiai-dev prebuild
 // -mark), and with put puts them in the sources.
 func (w *checker) mark(status, model string, exports []string, put bool) error {
 	args := []string{"prebuild", "-mark", status, "-arch", w.arch, "-model", model}
@@ -708,7 +708,7 @@ func moduleRoot() (string, error) {
 	out, err := exec.Command("go", "env", "GOMOD").Output()
 	mod := strings.TrimSpace(string(out))
 	if err != nil || mod == "" || mod == os.DevNull {
-		return "", errors.New("run it in a checkout of hwnpu (go env GOMOD names none)")
+		return "", errors.New("run it in a checkout of bonsaiai (go env GOMOD names none)")
 	}
 	return filepath.Dir(mod), nil
 }

@@ -8,12 +8,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/shibukawa/hwnpu/ai"
-	"github.com/shibukawa/hwnpu/ai/flow"
-	"github.com/shibukawa/hwnpu/ai/speech/internal/bridge"
-	"github.com/shibukawa/hwnpu/internal/airole"
-	"github.com/shibukawa/hwnpu/internal/airpc"
-	"github.com/shibukawa/hwnpu/internal/catalog"
+	"github.com/shibukawa/bonsaiai/ai"
+	"github.com/shibukawa/bonsaiai/ai/flow"
+	"github.com/shibukawa/bonsaiai/ai/speech/internal/bridge"
+	"github.com/shibukawa/bonsaiai/internal/airole"
+	"github.com/shibukawa/bonsaiai/internal/airpc"
+	"github.com/shibukawa/bonsaiai/internal/catalog"
 )
 
 // Speak is the use of a model of text to speech (LFM3-Audio, Supertonic 3) for an app: a model,
@@ -34,7 +34,7 @@ func Speak(name string) ai.Use[*Speaker] {
 //	          checkpoint the checkpoint's directory of those (config.json, model.safetensors,
 //	                     tokenizer.json, audio_tokenizer/config.json)
 //
-// A model of device cpu runs on hwnpu's CPU interpreter (slow).
+// A model of device cpu runs on bonsaiai's CPU interpreter (slow).
 // speakRole's Prepare and Load are the engine's (ai/speech/engine).
 var speakRole = &airole.Role{
 	Name:   "speak",

@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shibukawa/hwnpu/ai/text"
-	"github.com/shibukawa/hwnpu/internal/catalog"
+	"github.com/shibukawa/bonsaiai/ai/text"
+	"github.com/shibukawa/bonsaiai/internal/catalog"
 )
 
 // fake is a chat model that gives its answers in turn, streaming the thinking and the text, and

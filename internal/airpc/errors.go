@@ -44,7 +44,7 @@ func RegisterErrorType[T error](name string) {
 	typed[name] = reflect.TypeFor[T]()
 }
 
-// ErrClosed is the error of a call on a session that has ended (hwnpud's engine exited).
+// ErrClosed is the error of a call on a session that has ended (bonsaiaid's engine exited).
 var ErrClosed = errors.New("airpc: the session has ended")
 
 // wireError is an error as it crosses.

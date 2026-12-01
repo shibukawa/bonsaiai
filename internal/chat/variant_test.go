@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/shibukawa/hwnpu/internal/catalog"
+	"github.com/shibukawa/bonsaiai/internal/catalog"
 )
 
 // Qwen3-1.7B: one program below 16 GB, a program of its own to read prompts from there, by its

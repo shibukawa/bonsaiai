@@ -3,7 +3,7 @@ package chat
 import (
 	"testing"
 
-	"github.com/shibukawa/hwnpu/internal/cache"
+	"github.com/shibukawa/bonsaiai/internal/cache"
 )
 
 // The models the definitions put on the CPU somewhere (device: cpu) have their Core ML packages

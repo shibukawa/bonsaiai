@@ -4,9 +4,9 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/shibukawa/hwnpu/internal/chat"
-	"github.com/shibukawa/hwnpu/internal/imagewire"
-	"github.com/shibukawa/hwnpu/internal/llm"
+	"github.com/shibukawa/bonsaiai/internal/chat"
+	"github.com/shibukawa/bonsaiai/internal/imagewire"
+	"github.com/shibukawa/bonsaiai/internal/llm"
 )
 
 // TestAMDNames: the names of an export for AMD's NPU, as tools/amd writes them and the sources
@@ -25,7 +25,7 @@ func TestAMDNames(t *testing.T) {
 }
 
 // TestVendor: imagewire.Vendor reads a backend's name as internal/chat's HereVendor reads
-// HWNPU_BACKEND.
+// BONSAIAI_BACKEND.
 func TestVendor(t *testing.T) {
 	for _, b := range []string{"", "coreml", "coreai", "intel", "levelzero", "openvino", "amd", "cpu"} {
 		want := ""
@@ -41,7 +41,7 @@ func TestVendor(t *testing.T) {
 	}
 }
 
-// TestConvertPaths: a conversion takes absolute paths alone (hwnpud's working directory is not
+// TestConvertPaths: a conversion takes absolute paths alone (bonsaiaid's working directory is not
 // the client's).
 func TestConvertPaths(t *testing.T) {
 	if err := Convert(imagewire.Convert{Dir: "Anima", Out: "x.coreai", Size: "1:1"}, nil); err == nil {

@@ -4,8 +4,8 @@ import (
 	"image"
 	"image/color"
 
-	"github.com/shibukawa/hwnpu/internal/imagegen/ming/mil"
-	"github.com/shibukawa/hwnpu/internal/pixels"
+	"github.com/shibukawa/bonsaiai/internal/imagegen/ming/mil"
+	"github.com/shibukawa/bonsaiai/internal/pixels"
 )
 
 // VisionPixels is img as the vision tower's patches (VisionGrid's, each of PatchDim values: two

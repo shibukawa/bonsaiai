@@ -7,16 +7,16 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/shibukawa/hwnpu/internal/tokenizer"
+	"github.com/shibukawa/bonsaiai/internal/tokenizer"
 )
 
 // TestTemplateTokens checks a prompt in Ming's chat template against the ids Ming's processor
-// gives (BailingMM2's apply_chat_template, transformers 4.57.1): HWNPU_TEST_MING_DIR is
+// gives (BailingMM2's apply_chat_template, transformers 4.57.1): BONSAIAI_TEST_MING_DIR is
 // Ming-Image's mllm/ (or a checkpoint folder of ming_ling_checkpoint.py).
 func TestTemplateTokens(t *testing.T) {
-	dir := os.Getenv("HWNPU_TEST_MING_DIR")
+	dir := os.Getenv("BONSAIAI_TEST_MING_DIR")
 	if dir == "" {
-		t.Skip("HWNPU_TEST_MING_DIR not set")
+		t.Skip("BONSAIAI_TEST_MING_DIR not set")
 	}
 	tok, err := tokenizer.Load(filepath.Join(dir, "tokenizer.json"))
 	if err != nil {

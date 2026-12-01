@@ -6,9 +6,9 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/shibukawa/hwnpu/internal/llm/lfm3audio"
-	isp "github.com/shibukawa/hwnpu/internal/speech"
-	"github.com/shibukawa/hwnpu/internal/speechwire"
+	"github.com/shibukawa/bonsaiai/internal/llm/lfm3audio"
+	isp "github.com/shibukawa/bonsaiai/internal/speech"
+	"github.com/shibukawa/bonsaiai/internal/speechwire"
 )
 
 // TestSpeechwireWAV checks that speechwire's copies read and write WAV files as the engine's

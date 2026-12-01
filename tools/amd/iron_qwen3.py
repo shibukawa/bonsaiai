@@ -1,7 +1,7 @@
 """Qwen3 and Qwen2 dense models (``qwen3``: Qwen3-0.6B, 1.7B; ``qwen2``: Qwen2.5-Coder-7B-Instruct)
 on IRON's shared decoder (``iron.lm``).
 
-An application of amd/IRON kept in hwnpu (IRON has none for Qwen3 or Qwen2), exported by
+An application of amd/IRON kept in bonsaiai (IRON has none for Qwen3 or Qwen2), exported by
 ``iron_export_lm.py qwen3`` (``qwen2``). Its shape is read from the checkpoint's ``config.json``;
 the structure follows transformers' modeling_qwen3.py and modeling_qwen2.py:
 
@@ -54,8 +54,8 @@ SCRATCHPAD_WORDS = 24
 # layers ask few scratchpad words, so IRON's own cuts left Qwen3-0.6B's 1024-row chunk two
 # commands of 66 MB of control code, which the 64 MiB device heap cannot take (CREATE_BO:
 # resource temporarily unavailable), as Ouro's (iron_ouro.install_cuts).
-# HWNPU_QWEN3_LAYERS_PER_COMMAND=0 leaves the cuts to IRON's packaging alone.
-LAYERS_PER_COMMAND = int(os.environ.get("HWNPU_QWEN3_LAYERS_PER_COMMAND", "7"))
+# BONSAIAI_QWEN3_LAYERS_PER_COMMAND=0 leaves the cuts to IRON's packaging alone.
+LAYERS_PER_COMMAND = int(os.environ.get("BONSAIAI_QWEN3_LAYERS_PER_COMMAND", "7"))
 
 # The head's rows are padded to a multiple of this (64-row blocks over 8 columns).
 HEAD_ALIGN = 512
@@ -87,7 +87,7 @@ def install_cuts() -> None:
     from iron.common.image import packaging
 
     packaging.SCRATCHPAD_WORDS = min(packaging.SCRATCHPAD_WORDS, SCRATCHPAD_WORDS)
-    if LAYERS_PER_COMMAND <= 0 or getattr(compiled.plan, "_hwnpu_qwen3", False):
+    if LAYERS_PER_COMMAND <= 0 or getattr(compiled.plan, "_bonsaiai_qwen3", False):
         return
     plan = compiled.plan
 
@@ -102,7 +102,7 @@ def install_cuts() -> None:
         reasons = [*chosen.reasons, f"Qwen3: a command starts every {LAYERS_PER_COMMAND} layers: {sorted(cuts)}"]
         return dataclasses.replace(chosen, reasons=reasons, commands=commands)
 
-    cut_plan._hwnpu_qwen3 = True
+    cut_plan._bonsaiai_qwen3 = True
     compiled.plan = cut_plan
 
 
@@ -339,10 +339,10 @@ class Qwen3(CausalLM):
 
     config = Qwen3Config
     layer_class = Qwen3Layer
-    hwnpu_name = "Qwen3"
+    bonsaiai_name = "Qwen3"
 
     def __init__(self, config: Qwen3Config, weights):
-        if config.head_norms != (self.hwnpu_name == "Qwen3"):
+        if config.head_norms != (self.bonsaiai_name == "Qwen3"):
             kind = "qwen3" if config.head_norms else "qwen2"
             raise ValueError(f"{type(self).__name__}: a {kind} checkpoint (iron_export_lm.py {kind})")
         super().__init__(config, weights)
@@ -383,7 +383,7 @@ class Qwen3(CausalLM):
 
     def draw(self, logits, call):
         """CausalLM.draw on the head's rows padded to whole blocks of the 8 columns (quantize): the
-        output holds them all (hwnpu reads the vocabulary's alone), Sample draws from the
+        output holds them all (bonsaiai reads the vocabulary's alone), Sample draws from the
         vocabulary's."""
         from aie.iron.kernels.sample import ROW_WORDS
         from iron.operators.sample import Sample
@@ -467,7 +467,7 @@ class Qwen3(CausalLM):
 class Qwen2(Qwen3):
     """Qwen2 (Qwen2.5-Coder): Qwen3's layers with biases on q, k and v and no norms over the heads."""
 
-    hwnpu_name = "Qwen2"  # the manifest's model: hwnpu's chat format for Qwen2.5
+    bonsaiai_name = "Qwen2"  # the manifest's model: bonsaiai's chat format for Qwen2.5
 
 
 if __name__ == "__main__":

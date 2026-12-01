@@ -14,8 +14,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/shibukawa/hwnpu/ai/agent/memory"
-	"github.com/shibukawa/hwnpu/ai/text"
+	"github.com/shibukawa/bonsaiai/ai/agent/memory"
+	"github.com/shibukawa/bonsaiai/ai/text"
 )
 
 // Names are the tools, in the order they are offered: read, edit, write, bash, search, fetch.
@@ -629,7 +629,7 @@ func (c *Config) runConfined(cmd *exec.Cmd) error {
 	if err != nil {
 		return err
 	}
-	base = filepath.Join(base, "hwnpu-agent")
+	base = filepath.Join(base, "bonsaiai-agent")
 	if err := os.MkdirAll(base, 0o700); err != nil {
 		return err
 	}

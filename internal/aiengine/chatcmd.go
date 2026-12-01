@@ -9,16 +9,16 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/shibukawa/hwnpu/internal/aieng"
-	"github.com/shibukawa/hwnpu/internal/cache"
-	"github.com/shibukawa/hwnpu/internal/chat"
-	"github.com/shibukawa/hwnpu/internal/llm"
-	"github.com/shibukawa/hwnpu/internal/llm/decode"
+	"github.com/shibukawa/bonsaiai/internal/aieng"
+	"github.com/shibukawa/bonsaiai/internal/cache"
+	"github.com/shibukawa/bonsaiai/internal/chat"
+	"github.com/shibukawa/bonsaiai/internal/llm"
+	"github.com/shibukawa/bonsaiai/internal/llm/decode"
 )
 
 func init() { aieng.Chat = chatCommands{} }
 
-// chatCommands is hwnpu-chat's aieng.ChatCommands, of internal/chat.
+// chatCommands is bonsaiai-chat's aieng.ChatCommands, of internal/chat.
 type chatCommands struct{}
 
 func (chatCommands) List(ctx context.Context, w io.Writer, kinds []string, full bool, backend string) {
@@ -44,7 +44,7 @@ func (chatCommands) KeepMemory(model string, gb int, log io.Writer) {
 func (chatCommands) Device(ctx context.Context, backend string) error {
 	if backend == llm.BackendCoreAI {
 		if _, _, err := llm.FindDevice(ctx, backend); err != nil {
-			return fmt.Errorf("hwnpu-chat runs on Apple's Neural Engine through Core AI, which needs macOS 27: %w", err)
+			return fmt.Errorf("bonsaiai-chat runs on Apple's Neural Engine through Core AI, which needs macOS 27: %w", err)
 		}
 	}
 	return nil
@@ -62,11 +62,11 @@ func keepMemory(m chat.Model, gb int, log io.Writer) {
 		fmt.Fprintf(log, "%s: %d GB not kept for the next runs: %v\n", m.Name, gb, err)
 		return
 	}
-	fmt.Fprintf(log, "%s: runs as on a machine of %d GB from now on, in every hwnpu command (%s; hwnpu memory %s --forget forgets it)\n", m.Name, gb, chat.RunFile(), m.Name)
+	fmt.Fprintf(log, "%s: runs as on a machine of %d GB from now on, in every bonsaiai command (%s; bonsaiai memory %s --forget forgets it)\n", m.Name, gb, chat.RunFile(), m.Name)
 }
 
-// showModels writes the models of the definitions hwnpu-chat runs (chat.List) and what the
-// features mean (hwnpu-chat models); amd: the export each runs from on AMD's NPU.
+// showModels writes the models of the definitions bonsaiai-chat runs (chat.List) and what the
+// features mean (bonsaiai-chat models); amd: the export each runs from on AMD's NPU.
 func showModels(w io.Writer, amd bool) {
 	if amd { // what runs: the export here, or the one the first run makes
 		chat.ListHave(w, "RUNS FROM", func(m chat.Model) string {
@@ -98,9 +98,9 @@ func showModels(w io.Writer, amd bool) {
 		"architecture; serve takes several, comma separated. The default is LFM3-1.7B (search: embedding).\n"+
 		"Requests may name a model the same ways. Only the model picked is downloaded.\n"+
 		"On AMD's NPU a name runs its export, NAME.amd-npu2-q4 (-q6, or none for bf16) in %s or ~/models;\n"+
-		"the first run takes it from the sources (hwnpu-dev sources), else downloads the checkpoint\n"+
+		"the first run takes it from the sources (bonsaiai-dev sources), else downloads the checkpoint\n"+
 		"and makes it with IRON (tools/amd/iron_export_lm.py, %s, INSTALL_AMD.md).\n"+
-		"Models are kept in %s (HWNPU_CACHE moves it).\n", shortPath(chat.AMDRoot()), chat.IRONEnv, shortPath(cache.Root()))
+		"Models are kept in %s (BONSAIAI_CACHE moves it).\n", shortPath(chat.AMDRoot()), chat.IRONEnv, shortPath(cache.Root()))
 }
 
 // shortPath is path with the home directory written ~.

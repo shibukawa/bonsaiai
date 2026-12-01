@@ -10,7 +10,7 @@ import (
 	"io"
 	"time"
 
-	"github.com/shibukawa/hwnpu/internal/console"
+	"github.com/shibukawa/bonsaiai/internal/console"
 )
 
 // progress writes through and shows how far a download is on its bar: the bytes, the speed and

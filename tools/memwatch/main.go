@@ -3,10 +3,10 @@
 // wired memory (mlock: the experts a host wires), the Neural Engine's kernel memory
 // (mem.NPUWired) and the system's free percent and pressure. It prints the peak of each and of
 // footprint + wired + Neural Engine together, models.yaml's memory, and with -csv FILE writes
-// the samples. The command's descendants count too: hwnpud's engine, which holds the models
-// (memwatch hwnpud serve --socket S, the clients pointed at S).
+// the samples. The command's descendants count too: bonsaiaid's engine, which holds the models
+// (memwatch bonsaiaid serve --socket S, the clients pointed at S).
 //
-//	go run ./tools/memwatch [-csv FILE] hwnpu-chat chat -m MODEL "question"
+//	go run ./tools/memwatch [-csv FILE] bonsaiai-chat chat -m MODEL "question"
 package main
 
 import (
@@ -18,8 +18,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/shibukawa/hwnpu/internal/mem"
-	"github.com/shibukawa/hwnpu/internal/sysload"
+	"github.com/shibukawa/bonsaiai/internal/mem"
+	"github.com/shibukawa/bonsaiai/internal/sysload"
 )
 
 func main() {

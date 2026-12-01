@@ -6,7 +6,7 @@
 
 ## 上限
 
-| 上限 | 値 | hwnpu のすること |
+| 上限 | 値 | BonsaiAI のすること |
 |---|---|---|
 | 1 本のプログラムの重み | Core ML: 0.99 GiB は ANE で動き、1.02 GiB は CPU に落ちる (M1〜M3。M4 は 2 GB)。Core AI 自身の上限は [Core AI](apple-coreai.ja.md) | 層ごとに分ける ([Core ML](apple-coreml.ja.md))、または注意で分ける ([LLM のエンジン](llm-engine.ja.md)) |
 | テンソルのどの次元も | 16384 は収まる。16385 では演算が CPU に置かれる (M3)。出力に名前をつけるだけの恒等でも | `llm.NeuralEngineMaxDim`。KV キャッシュは 16384 ずつの塊 (`CacheChunks`)。幅の広い出力、入力、連結は分ける |
@@ -53,7 +53,7 @@ Core ML の計算の計画で見たもの (Core AI 自身の落とし穴は [Cor
 
 ## gather と実行時の重み
 
-MoE のために調べた (2026-11-18〜20、M1、M3、M2、Core AI、`tools/coreai/aicheck`)。hwnpu が専門家をどう動かすかは [MoE](moe.ja.md)。
+MoE のために調べた (2026-11-18〜20、M1、M3、M2、Core AI、`tools/coreai/aicheck`)。BonsaiAI が専門家をどう動かすかは [MoE](moe.ja.md)。
 
 - ANE のコンパイラには gather の部品がある: `anec` の演算 `gather_nd`、`dynamic_input_view`、`top_k`、`sort`、`param_linear`、`mx_dequant` ほか (dyld の共有キャッシュの文字列)。Core AI の基本演算にも `gather_nd_v1`、`gather_along_axis_v1`、`slice_v1` (begin は実行時でもよい) がある。
 - 流れ: Core AI の基本演算 → MPS 方言 → MPSGraph が ANE の領域を切り出し、`ANEValidateNetworkCreate` に尋ねる。演算ごとの返事 (`support`、`errorMsg`) は `log stream --level debug` にだけ出る。M3 では `<private>` で読めない。
@@ -92,10 +92,10 @@ M1 の検証の返事 (形ごと):
 
 ### ハードウェアの決まり (M2、Core AI、`aicheck rules`。Core AI の CPU にはどれもない)
 
-| 決まり | 詳細 | hwnpu のすること |
+| 決まり | 詳細 | BonsaiAI のすること |
 |---|---|---|
 | 線形や畳み込みの和は 2^15 未満に | 32768 で Inf (32256 は正しい)。**途中の和も** (1024 入力の +1/−1 の半分ずつ: 和は 0 でも Inf)。`reduce_sum` は 51200 まで正しい | 値の範囲を抑える (MaxScaled、残差の倍率)。下の行ごとの int8 のあふれはこの決まりだろう |
-| 最後の軸の切り出しの始まりが 32 で割って 1〜14 | 4094 を超える値が Inf になる。始まり 0 と 15〜31 は正しい。ほかの軸は影響なし | `aicheck lint`、`HWNPU_DEV=ailower.notes=1`。27 の書き出しで当たるのは LFM2-8B-A1B の上位 4 つの経路の重み (≤ 1) だけで、害はない |
+| 最後の軸の切り出しの始まりが 32 で割って 1〜14 | 4094 を超える値が Inf になる。始まり 0 と 15〜31 は正しい。ほかの軸は影響なし | `aicheck lint`、`BONSAIAI_DEV=ailower.notes=1`。27 の書き出しで当たるのは LFM2-8B-A1B の上位 4 つの経路の重み (≤ 1) だけで、害はない |
 | log(1 + exp(x)) にまとめた softplus | x > 10.4 で 0 | `relu(x) + log(1 + exp(−|x|))` |
 | 行列積の中の小さな積 | 約 2^-16 より小さいと捨てる (注意のデータで当てはめた。1e-6 の積を 512 足すと 0)。要素ごとの積は保つ。値の小さい注意の `matmul(e, v)` で、重みの小さい多くの鍵が消えた (o が最大 79 % ずれる、[LLM のエンジン](llm-engine.ja.md)) | 大きくしてから後で割る: 注意で分けた形の注意は積の前に e に 1024/l を掛ける |
 | 内側の次元が 1 の行列積 | (1,8,M,1)·(1,8,1,128): M = 1 で相対誤差 0.28、M = 64 は正しい | 積 (外積) で書く |
@@ -107,7 +107,7 @@ M1 の検証の返事 (形ごと):
 - ANE の `silu` は 1.4 % ずれ、小さい裾の値ほど悪い。`x · sigmoid(x)` も同じ値。どこでも `blocks.SiLU` (`x / (1 + exp(−x))`) と `builder.softplus` を使う。PyTorch fp32 との KL (英語 / 日本語、M3): LFM3-1.7B lut8 0.058 / 0.012 → **0.022 / 0.0048**、PLaMo 3 Translate 2B lut8 0.0067 / 0.0069 → **0.0053 / 0.0042**、Qwen3.5 (silu と softplus) 0.33〜0.76 → 0.005〜0.007。費用: 3790 トークンのプロンプトで +9 %、生成の 1 回で +3 %。
 - 深い CNN を通る `sigmoid` はずれる (RTMDet-s、SiLU 80 個: 箱が 98 px ずれる、CPU では 7.5)。exp で書く (`onnx.Program.ExpSigmoid`)。
 - tanh の `gelu` は問題ない (Gemma 4: 書き直しても変わらない)。
-- **1 つのプログラムの活性化は、同じ並びで置く** (M1、`coreai-build` の h13g 向けのプログラム。known-issues 16)。h13g のコンパイラは、同じ定数の活性化 (sigmoid と silu の exp と逆数、gelu の tanh) のカーネルを 1 つにまとめ、その大きさを最後の 1 つに合わせる。行をチャネルとして置いたテンソルの活性化は係数をチャネルごとに 1 組 (8 組か 16 組 × 128 バイト) 読み、`Linear` の出力の活性化は 1 組だけ読む。最後が後者だと、前者がカーネルの外を読み、M1 では最初の呼び出しが終わらない (または仕上げのサービスが落ちる)。`llirtasks -check` がコンパイルしたプログラムからそのタスクを探し、`hwnpu-dev prebuild` はそういうプログラムを作らない。書き出しの側でしていること (2026-11-27。これで Qwen3.5-0.8B、LFM3-1.7B、Gemma 4 E2B のどの部品にもなくなった):
+- **1 つのプログラムの活性化は、同じ並びで置く** (M1、`coreai-build` の h13g 向けのプログラム。known-issues 16)。h13g のコンパイラは、同じ定数の活性化 (sigmoid と silu の exp と逆数、gelu の tanh) のカーネルを 1 つにまとめ、その大きさを最後の 1 つに合わせる。行をチャネルとして置いたテンソルの活性化は係数をチャネルごとに 1 組 (8 組か 16 組 × 128 バイト) 読み、`Linear` の出力の活性化は 1 組だけ読む。最後が後者だと、前者がカーネルの外を読み、M1 では最初の呼び出しが終わらない (または仕上げのサービスが落ちる)。`llirtasks -check` がコンパイルしたプログラムからそのタスクを探し、`bonsaiai-dev prebuild` はそういうプログラムを作らない。書き出しの側でしていること (2026-11-27。これで Qwen3.5-0.8B、LFM3-1.7B、Gemma 4 E2B のどの部品にもなくなった):
   - ヘッドごと `(1, 行, ヘッド, 次元)` の活性化は、ヘッドに分ける前の `(1, 行, ヘッド·次元)` に掛ける (Qwen3.5 の `silu(z)` と、attention のゲートの sigmoid)
   - 1 行に数個しか値のないゲート (16 ヘッド) は、64 個に繰り返してから活性化を掛け、元の幅に切る (`blocks.WideAct`: Qwen3.5 の `beta` と減衰、LFM3 の attention のゲート)。`(行, 1, 1, n)` への reshape だけでは並びが変わらない
   - Gemma 4 の層ごとの入力のゲートは、gelu と入力との積を、転置した `(1, n, 行)` で計算する。ゲートの値が MLP と同じくチャネルに並ぶ (`gemma4` の `builder.gate`)。2 つの gelu をどちらも `(行, 1, 1, n)` に掛ける形でもこのタスクはなくなるが、MLP の 6144 個の値がチャネルから外れ、1 回の呼び出しが 20〜27 % 遅くなった
@@ -126,12 +126,12 @@ M1 の検証の返事 (形ごと):
 
 ### 確かめ方
 
-1. 同じプログラムを ANE と CPU (`HWNPU_DEV=coreai.units=cpu`、`HWNPU_DEV=coreml.units=cpu`) で動かし、位置ごとに比べる (ロジットの KL かコサイン)。詰め物は別に数える。
+1. 同じプログラムを ANE と CPU (`BONSAIAI_DEV=coreai.units=cpu`、`BONSAIAI_DEV=coreml.units=cpu`) で動かし、位置ごとに比べる (ロジットの KL かコサイン)。詰め物は別に数える。
 2. 原因を探す前に、参照の fp16 と比べる。HF の fp16 も同じだけずれるなら移植の誤りではない (Whisper の符号器: 無音の位置の注意の sink で、ANE の誤りではない)。
-3. 最初の N 層だけ変換し (`hwnpu-dev convert -layers N`)、ずれの始まりを探す。
+3. 最初の N 層だけ変換し (`bonsaiai-dev convert -layers N`)、ずれの始まりを探す。
 4. ANE と CPU のインタプリタの間で演算ごとに二分する (`internal/vision/detect` の `TestBisect`)。または部品を 1 つずつ CPU に移す。
 
-CPU の `hwnpu-dev check` にはどれも出ない。
+CPU の `bonsaiai-dev check` にはどれも出ない。
 
 ## プロンプトのプログラム
 
@@ -146,18 +146,18 @@ CPU の `hwnpu-dev check` にはどれも出ない。
 
 2 つのプロセスが同時に ANE を使うと M1 が固まった (予測が返らず、プロセスを殺せず、約 20 分で戻った)。そこで:
 
-- `llm.OpenDevice` は Core AI か Core ML のデバイスのとき、ユーザーのキャッシュの `hwnpu/neural-engine.lock` に排他の flock を取り、プロセスの終わりまで持つ。ファイルはいつもユーザーのキャッシュ (`~/Library/Caches/hwnpu`) にあり、`HWNPU_CACHE` で別のキャッシュを使うプロセスも同じロックを待つ (2026-11-26 まではキャッシュの下にあり、別のキャッシュのセッションが並んで ANE を使った)。2 つ目のプロセスは `waiting for the Neural Engine: process N (NAME) is using it …` と出す。プロバイダを直接開く道具は `llm.LockNPU` を取る。
-- ロックを取ったあと `settle` は、前のプロセスのプログラムが ANE から消えるまで待つ (`mem.NPUWired` を 0.1 秒ごとに、最大 30 秒)。持ち主は見つけた hwnpu 以外の分 (`base N`) をファイルの 2 行目に書く。
+- `llm.OpenDevice` は Core AI か Core ML のデバイスのとき、ユーザーのキャッシュの `bonsaiai/neural-engine.lock` に排他の flock を取り、プロセスの終わりまで持つ。ファイルはいつもユーザーのキャッシュ (`~/Library/Caches/bonsaiai`) にあり、`BONSAIAI_CACHE` で別のキャッシュを使うプロセスも同じロックを待つ (2026-11-26 まではキャッシュの下にあり、別のキャッシュのセッションが並んで ANE を使った)。2 つ目のプロセスは `waiting for the Neural Engine: process N (NAME) is using it …` と出す。プロバイダを直接開く道具は `llm.LockNPU` を取る。
+- ロックを取ったあと `settle` は、前のプロセスのプログラムが ANE から消えるまで待つ (`mem.NPUWired` を 0.1 秒ごとに、最大 30 秒)。持ち主は見つけた BonsaiAI 以外の分 (`base N`) をファイルの 2 行目に書く。
 - 理由: プロセスのプログラムは終わったあとも ANE に残り (忙しい機械で最大 7 秒)、その間に読み込むプロセスは失敗しうる (`Request cancelled`)。別のプロセスのコンパイルが動いているプログラムを失敗させることもある。
-- ロックを飛ばす道はない (`HWNPU_NPU_LOCK` は 2026-11-22 になくした)。ほかのセッションが何時間もロックを持つことがある: ANE の仕事は順番を待つ。
-- ロックを持つプロセスが起動したプロセスは、同じロックの下で動く (`HWNPU_NPU_LOCK_FD`: ロックのファイルの記述子を渡す。`tools/coreai/aicheck locked CMD`)。飛ばすのではなく、親が持ち続ける: 試行の列の途中でほかのセッションに ANE を取られないために使う。
+- ロックを飛ばす道はない (`BONSAIAI_NPU_LOCK` は 2026-11-22 になくした)。ほかのセッションが何時間もロックを持つことがある: ANE の仕事は順番を待つ。
+- ロックを持つプロセスが起動したプロセスは、同じロックの下で動く (`BONSAIAI_NPU_LOCK_FD`: ロックのファイルの記述子を渡す。`tools/coreai/aicheck locked CMD`)。飛ばすのではなく、親が持ち続ける: 試行の列の途中でほかのセッションに ANE を取られないために使う。
 
 ## Neural Engine のメモリ
 
 - ANE の重みは、プロセスの RSS にも footprint にも `aned` にも出ない。`com.apple.driver.AppleH11ANEInterface` の下のカーネルの wired メモリで、`mem.NPUWired` が purego 経由の `mach_memory_info` で読む (root 不要、ゾーンは名前で探す)。何もしないとき 144〜192 KiB。
 - 機械全体の値なので、ロックを持って測る。
 - 同じ重みの 2 本のプログラム (Q=8 と Q=128) は 2 回分持つ: LFM3-1.7B lut6 で 2.43 GiB (1.21 GiB × 2)。
-- コンパイルしたばかりのプログラムは読み込んだ直後は ANE になく、最初の呼び出しで載る。`hwnpu-chat` は「the Neural Engine holds N GiB」と出し、重みの半分に満たないときは「so far」を添える。
+- コンパイルしたばかりのプログラムは読み込んだ直後は ANE になく、最初の呼び出しで載る。`bonsaiai-chat` は「the Neural Engine holds N GiB」と出し、重みの半分に満たないときは「so far」を添える。
 
 ## 採らなかったもの
 
@@ -170,7 +170,7 @@ CPU の `hwnpu-dev check` にはどれも出ない。
 ## 未解決
 
 - 2 つのプロセスで ANE が固まる理由。Intel と AMD は試しておらず、ロックは Apple だけ。
-- システムの ANE のコンパイルのキャッシュの大きさと場所 (sudo が要る)。`hwnpu-dev probe cache` の結果: M2 は [Core ML](apple-coreml.ja.md) にある。M1、M3、M4 は測っていない。
+- システムの ANE のコンパイルのキャッシュの大きさと場所 (sudo が要る)。`bonsaiai-dev probe cache` の結果: M2 は [Core ML](apple-coreml.ja.md) にある。M1、M3、M4 は測っていない。
 - 16384 の上限で、どの形が CPU に落ちどれが残るか。
 - 重み以外の ANE のメモリ (KV、途中の値) を分けて見られない。
 - M1 Pro / Max / Ultra の上限 (M1 と同じとみなしている)。

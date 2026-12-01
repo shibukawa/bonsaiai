@@ -26,12 +26,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/shibukawa/hwnpu"
-	"github.com/shibukawa/hwnpu/internal/cache"
-	"github.com/shibukawa/hwnpu/internal/imagegen/ming"
-	"github.com/shibukawa/hwnpu/internal/llm"
-	"github.com/shibukawa/hwnpu/internal/llm/qwen35"
-	"github.com/shibukawa/hwnpu/internal/palette"
+	"github.com/shibukawa/bonsaiai"
+	"github.com/shibukawa/bonsaiai/internal/cache"
+	"github.com/shibukawa/bonsaiai/internal/imagegen/ming"
+	"github.com/shibukawa/bonsaiai/internal/llm"
+	"github.com/shibukawa/bonsaiai/internal/llm/qwen35"
+	"github.com/shibukawa/bonsaiai/internal/palette"
 )
 
 func main() {
@@ -135,9 +135,9 @@ func run(ctx context.Context, derived, export, idsPath, out string, cpu bool) {
 	if err := os.MkdirAll(out, 0o755); err != nil {
 		log.Fatal(err)
 	}
-	var dev *hwnpu.Device
+	var dev *bonsaiai.Device
 	if !cpu {
-		if dev, _, err = llm.OpenDevice(ctx, llm.BackendCoreAI, cache.Root(), hwnpu.WithPlacement(hwnpu.PlacementStrict)); err != nil {
+		if dev, _, err = llm.OpenDevice(ctx, llm.BackendCoreAI, cache.Root(), bonsaiai.WithPlacement(bonsaiai.PlacementStrict)); err != nil {
 			log.Fatal(err)
 		}
 		defer dev.Close()

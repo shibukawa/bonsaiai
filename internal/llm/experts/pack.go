@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 
-	"github.com/shibukawa/hwnpu/internal/safetensors"
+	"github.com/shibukawa/bonsaiai/internal/safetensors"
 )
 
 // An experts pack is what a run of a model whose experts the host runs (llm.HostRouted: gpt-oss)
@@ -70,6 +70,6 @@ func WritePack(rec *HostRecord, dir string) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	meta := map[string]string{"format": "hwnpu-experts", "version": fmt.Sprint(PackVersion), "act": rec.Act.Kind}
+	meta := map[string]string{"format": "bonsaiai-experts", "version": fmt.Sprint(PackVersion), "act": rec.Act.Kind}
 	return safetensors.WriteAligned(filepath.Join(dir, PackFile), out, meta, PackAlign)
 }

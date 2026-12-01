@@ -1,5 +1,5 @@
 // Command bcdump prints an MLIR bytecode file's tables and IR (mlirbc.Read): for comparing what
-// hwnpu writes with what coreai-core writes, and for reading what the Neural Engine's compiler
+// bonsaiai writes with what coreai-core writes, and for reading what the Neural Engine's compiler
 // made of a program (an .aimodelc's LLIR; tools/coreai/llirtasks lists its tasks).
 //
 //	go run ./tools/coreai/bcdump model.aimodel/main.mlirb
@@ -12,7 +12,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/shibukawa/hwnpu/internal/coreai/mlirbc"
+	"github.com/shibukawa/bonsaiai/internal/coreai/mlirbc"
 )
 
 func main() {

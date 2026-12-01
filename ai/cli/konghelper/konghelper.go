@@ -36,11 +36,11 @@ import (
 
 	"github.com/alecthomas/kong"
 
-	"github.com/shibukawa/hwnpu/ai"
-	"github.com/shibukawa/hwnpu/ai/cli"
-	"github.com/shibukawa/hwnpu/internal/cache"
-	"github.com/shibukawa/hwnpu/internal/cachecmd"
-	"github.com/shibukawa/hwnpu/internal/console"
+	"github.com/shibukawa/bonsaiai/ai"
+	"github.com/shibukawa/bonsaiai/ai/cli"
+	"github.com/shibukawa/bonsaiai/internal/cache"
+	"github.com/shibukawa/bonsaiai/internal/cachecmd"
+	"github.com/shibukawa/bonsaiai/internal/console"
 )
 
 // Bind is the kong option that gives the commands of this package, and the app's own, the
@@ -73,7 +73,7 @@ type Models struct {
 	List     ModelsList     `cmd:"" default:"1" help:"The models the app uses and its network: which are here, what the others take to download, what they take running beside what this machine has for models, their licenses (the command when none is named)."`
 	Download ModelsDownload `cmd:"" help:"Download the models that are not here and convert their programs, without loading them: no NPU is needed, and the app then starts without the network."`
 	Prepare  ModelsPrepare  `cmd:"" aliases:"compile" help:"Download and convert as download does, then load each model once on this machine's NPU, which compiles its programs for it, so that the app's first run does not wait for that."`
-	Env      ModelsEnv      `cmd:"" help:"The settings the models are prepared and run with, as go env shows Go's: hwnpud's, from the .env files it reads, and the names of what the shell sets that it does not use."`
+	Env      ModelsEnv      `cmd:"" help:"The settings the models are prepared and run with, as go env shows Go's: bonsaiaid's, from the .env files it reads, and the names of what the shell sets that it does not use."`
 }
 
 // ModelsEnv is models env (cli.Env).
@@ -152,7 +152,7 @@ func Open(ctx context.Context, app *ai.App, opts ...ai.Option) (*ai.Runtime, err
 	return app.Open(ctx, opts...)
 }
 
-// Status is the command of the NPU's status (cli.Status), as hwnpu status.
+// Status is the command of the NPU's status (cli.Status), as bonsaiai status.
 type Status struct {
 	JSON  bool          `help:"Write all that was read as JSON."`
 	Watch time.Duration `short:"w" help:"Show it again every this long (2s) until Ctrl-C: on a terminal, as top does." placeholder:"EVERY"`
@@ -164,13 +164,13 @@ func (c Status) Run(ctx context.Context, app *ai.App) error {
 }
 
 // PrepareByName and DownloadByName are the commands of the models a program names on its
-// command line rather than in its app (hwnpu, hwnpu-chat, hwnpu-image, hwnpu-audio): models
+// command line rather than in its app (bonsaiai, bonsaiai-chat, bonsaiai-image, bonsaiai-audio): models
 // prepare [MODEL...] and models download [MODEL...], which make those models of the definitions
 // ready as an app's models prepare does (ai.ModelsApp): taken from the sources, and on a builder
 // (a source written back to) converted where they lack them. A prepared model runs without the
 // network. Bind gives them an app for its name and store (ai.NewApp(PROGRAM)).
 //
-// A program whose commands run a model when none is named (hwnpu-chat's LFM3-1.7B, hwnpu-image's
+// A program whose commands run a model when none is named (bonsaiai-chat's LFM3-1.7B, bonsaiai-image's
 // image) calls RunFor with those from its own command's Run, so that a bare "models prepare"
 // makes them ready; ListRequired shows them for its "models".
 
@@ -313,8 +313,8 @@ func ListBrief(w io.Writer, app *ai.App, cat *ai.Catalog, required []string, kin
 	Next(w, app, true, required...)
 }
 
-// Outdated is models outdated (cachecmd.OutdatedCmd, as hwnpu models outdated): which
-// conversions of the cache this hwnpu would not take as they are (an earlier version, lowering
+// Outdated is models outdated (cachecmd.OutdatedCmd, as bonsaiai models outdated): which
+// conversions of the cache this bonsaiai would not take as they are (an earlier version, lowering
 // or commit of what they are made from), whichever command's models they are, and whether the
 // sources hold the current ones. It changes nothing; Update makes them current.
 type Outdated struct {
@@ -327,7 +327,7 @@ func (c Outdated) Run(ctx context.Context, app *ai.App) error {
 	return cachecmd.OutdatedCmd{All: c.All, JSON: c.JSON, Offline: c.Offline, Program: app.Name}.Run(ctx)
 }
 
-// Update is models update [MODEL...] (RunUpdate), as hwnpu models update.
+// Update is models update [MODEL...] (RunUpdate), as bonsaiai models update.
 type Update struct {
 	Models        []string `arg:"" optional:"" name:"model" help:"Only these models' conversions (their names in the definitions); every outdated one when none is named."`
 	DryRun        bool     `short:"n" help:"Show what would be removed and prepared again, and do nothing."`
@@ -341,7 +341,7 @@ func (c Update) Run(ctx context.Context, app *ai.App) error {
 }
 
 // UpdateOptions are how RunUpdate runs: Update's flags, for a program whose own flags give some
-// of them (hwnpu-image's --yes and --accept-license).
+// of them (bonsaiai-image's --yes and --accept-license).
 type UpdateOptions struct {
 	Models         []string // only these models' conversions; every outdated one when empty
 	DryRun         bool     // show what would be done, and do nothing

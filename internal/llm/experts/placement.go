@@ -15,8 +15,8 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/shibukawa/hwnpu/internal/cache"
-	"github.com/shibukawa/hwnpu/internal/mem"
+	"github.com/shibukawa/bonsaiai/internal/cache"
+	"github.com/shibukawa/bonsaiai/internal/mem"
 )
 
 // Placement says which of the host's experts stay wired in memory when they do not all fit
@@ -274,7 +274,7 @@ func (h *Host) wiring() (all bool, budget int64) {
 var physical = mem.Physical
 
 // ParseReserve reads Placement.Reserve as an app gives it (the setting reserve_moe_memory,
-// hwnpu-chat --reserve-moe-memory): a size (6GB, 6.5GiB, 0) or a percentage of the machine's
+// bonsaiai-chat --reserve-moe-memory): a size (6GB, 6.5GiB, 0) or a percentage of the machine's
 // memory phys (40%). "" is 0.
 func ParseReserve(s string, phys int64) (int64, error) {
 	v := strings.TrimSpace(s)

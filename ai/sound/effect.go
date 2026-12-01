@@ -5,12 +5,12 @@ import (
 	"io"
 	"time"
 
-	"github.com/shibukawa/hwnpu/ai"
-	"github.com/shibukawa/hwnpu/ai/sound/internal/bridge"
-	"github.com/shibukawa/hwnpu/internal/airole"
-	"github.com/shibukawa/hwnpu/internal/airpc"
-	"github.com/shibukawa/hwnpu/internal/catalog"
-	"github.com/shibukawa/hwnpu/internal/soundwire"
+	"github.com/shibukawa/bonsaiai/ai"
+	"github.com/shibukawa/bonsaiai/ai/sound/internal/bridge"
+	"github.com/shibukawa/bonsaiai/internal/airole"
+	"github.com/shibukawa/bonsaiai/internal/airpc"
+	"github.com/shibukawa/bonsaiai/internal/catalog"
+	"github.com/shibukawa/bonsaiai/internal/soundwire"
 )
 
 // The sound effects' audio: 48 kHz mono, up to EffectMaxSeconds.
@@ -34,7 +34,7 @@ func Effect(name string) ai.Use[*EffectGenerator] {
 //	                       model's machine, fp16 from 16 GB)
 //	          dit-format   the DiT's weight format, lut8 (the default) or fp16
 //
-// A model of device cpu runs on hwnpu's CPU interpreter (slow). On AMD's NPU the model runs as
+// A model of device cpu runs on bonsaiai's CPU interpreter (slow). On AMD's NPU the model runs as
 // the graphs of tools/amd/iron_moss_sfx.py (exported on the first preparation; dit-format does
 // not change them). The role's Prepare and Load are the engine's (ai/sound/engine).
 var effectRole = &airole.Role{
@@ -73,7 +73,7 @@ func (g *EffectGenerator) Model() string {
 	return airpc.ProxyValue(g.p, "Model", effectGeneratorImpl.Model)
 }
 
-// OnCPU reports whether the model runs on hwnpu's CPU interpreter (its definition's device cpu).
+// OnCPU reports whether the model runs on bonsaiai's CPU interpreter (its definition's device cpu).
 func (g *EffectGenerator) OnCPU() bool {
 	return airpc.ProxyValue(g.p, "OnCPU", effectGeneratorImpl.OnCPU)
 }

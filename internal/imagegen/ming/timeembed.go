@@ -6,7 +6,7 @@ import (
 	"runtime"
 	"sync"
 
-	"github.com/shibukawa/hwnpu/internal/imagegen/ming/mil"
+	"github.com/shibukawa/bonsaiai/internal/imagegen/ming/mil"
 )
 
 // timeEmbed is the DiT's weights the host runs a step's timestep through: t_embedder and every

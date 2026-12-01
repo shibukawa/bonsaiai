@@ -5,7 +5,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/shibukawa/hwnpu/internal/llm"
+	"github.com/shibukawa/bonsaiai/internal/llm"
 )
 
 // TestPlannedPrograms: Core AI's programs in their exports as prepare names them, Core ML's

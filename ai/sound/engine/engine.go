@@ -1,6 +1,6 @@
 // Package engine runs ai/sound's models in this process: the music, the sound effects, the
 // pitch and the notes of internal/music, internal/sfx, internal/pitch and internal/notes.
-// ai/engine imports it; ai/sound alone is their client through hwnpud (docs/design/hwnpud.md,
+// ai/engine imports it; ai/sound alone is their client through bonsaiaid (docs/design/bonsaiaid.md,
 // "Clients without the engine").
 package engine
 
@@ -11,13 +11,13 @@ import (
 	"math"
 	"strings"
 
-	"github.com/shibukawa/hwnpu"
-	"github.com/shibukawa/hwnpu/ai/sound"
-	"github.com/shibukawa/hwnpu/ai/sound/internal/bridge"
-	"github.com/shibukawa/hwnpu/internal/airole"
-	"github.com/shibukawa/hwnpu/internal/llm"
-	"github.com/shibukawa/hwnpu/internal/notes"
-	"github.com/shibukawa/hwnpu/internal/pitch"
+	"github.com/shibukawa/bonsaiai"
+	"github.com/shibukawa/bonsaiai/ai/sound"
+	"github.com/shibukawa/bonsaiai/ai/sound/internal/bridge"
+	"github.com/shibukawa/bonsaiai/internal/airole"
+	"github.com/shibukawa/bonsaiai/internal/llm"
+	"github.com/shibukawa/bonsaiai/internal/notes"
+	"github.com/shibukawa/bonsaiai/internal/pitch"
 )
 
 func init() {
@@ -63,7 +63,7 @@ func programFormat(n airole.NPU) (string, error) {
 
 // openNPU opens the NPU n as the music and the sound effects run on it (not AMD's), with the
 // compile cache in cacheDir.
-func openNPU(ctx context.Context, n airole.NPU, cacheDir string) (*hwnpu.Device, error) {
+func openNPU(ctx context.Context, n airole.NPU, cacheDir string) (*bonsaiai.Device, error) {
 	if _, err := programFormat(n); err != nil {
 		return nil, err
 	}

@@ -22,7 +22,7 @@ func TestStartCompileLog(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("log stream still runs after its context ended")
 	}
-	t.Setenv("HWNPU_DEV", "prepare.compilelog=off")
+	t.Setenv("BONSAIAI_DEV", "prepare.compilelog=off")
 	if l := startCompileLog(context.Background()); l != nil {
 		t.Error("started with the switch off")
 	}

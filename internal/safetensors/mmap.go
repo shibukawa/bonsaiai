@@ -7,7 +7,7 @@ import (
 	"syscall"
 	"unsafe"
 
-	"github.com/shibukawa/hwnpu/internal/binview"
+	"github.com/shibukawa/bonsaiai/internal/binview"
 	"golang.org/x/sys/unix"
 )
 

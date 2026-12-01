@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// Turn is a lock that knows who holds it: what one request at a time does (hwnpud's loads and
+// Turn is a lock that knows who holds it: what one request at a time does (bonsaiaid's loads and
 // runs of every client), with the next told who it waits for rather than waiting without a word.
 // The zero Turn is unlocked.
 type Turn struct {
@@ -21,12 +21,12 @@ type Turn struct {
 
 // Holder is who holds a Turn and what for.
 type Holder struct {
-	Who   string    // the client: "hwnpu-image (pid 92875)"
+	Who   string    // the client: "bonsaiai-image (pid 92875)"
 	What  string    // what it does: "preparing anima-turbo"
 	Since time.Time // when it took the turn
 }
 
-// String says h as a waiter is told it: "hwnpu-image (pid 92875) has been preparing anima-turbo
+// String says h as a waiter is told it: "bonsaiai-image (pid 92875) has been preparing anima-turbo
 // for 35m12s".
 func (h Holder) String() string {
 	who := h.Who

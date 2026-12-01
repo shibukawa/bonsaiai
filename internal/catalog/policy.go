@@ -53,7 +53,7 @@ func ParsePolicy(items []string, from string) ([]Rule, error) {
 		takes, ok := policyKeys[key]
 		switch {
 		case !ok:
-			return nil, bad("has no key hwnpu knows")
+			return nil, bad("has no key bonsaiai knows")
 		case !takes && valued:
 			return nil, bad("takes no value")
 		case takes && value == "":

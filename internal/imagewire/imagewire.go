@@ -1,8 +1,8 @@
-// Package imagewire is what hwnpu-image asks hwnpud's engine of that is not a model: its list
+// Package imagewire is what bonsaiai-image asks bonsaiaid's engine of that is not a model: its list
 // of the image models, why a name picks the model it picks, an export's family, an export a
-// definition pins by its name, and an Anima conversion (hwnpu-image convert). The engine serves
+// definition pins by its name, and an Anima conversion (bonsaiai-image convert). The engine serves
 // Host on an ai session (internal/aihost, internal/imagecmd), as it serves cachecmd's; the
-// client links no engine (docs/design/hwnpud.md, "Clients without the engine").
+// client links no engine (docs/design/bonsaiaid.md, "Clients without the engine").
 package imagewire
 
 import (
@@ -11,31 +11,31 @@ import (
 	"io"
 	"strings"
 
-	"github.com/shibukawa/hwnpu/ai"
-	"github.com/shibukawa/hwnpu/internal/aieng"
-	"github.com/shibukawa/hwnpu/internal/airpc"
-	"github.com/shibukawa/hwnpu/internal/console"
-	"github.com/shibukawa/hwnpu/internal/daemon"
+	"github.com/shibukawa/bonsaiai/ai"
+	"github.com/shibukawa/bonsaiai/internal/aieng"
+	"github.com/shibukawa/bonsaiai/internal/airpc"
+	"github.com/shibukawa/bonsaiai/internal/console"
+	"github.com/shibukawa/bonsaiai/internal/daemon"
 )
 
-// Host is what hwnpud's engine serves of hwnpu-image on a session (internal/aihost). The logs
+// Host is what bonsaiaid's engine serves of bonsaiai-image on a session (internal/aihost). The logs
 // and the outputs come back to the client by the functions; live says that the client's log
 // redraws its bars (console.Live).
 type Host interface {
-	// ImageList writes the models of kinds (all of hwnpu-image's when none) with what each runs
-	// from on a machine whose NPU is vendor's, as hwnpu-image models shows them.
+	// ImageList writes the models of kinds (all of bonsaiai-image's when none) with what each runs
+	// from on a machine whose NPU is vendor's, as bonsaiai-image models shows them.
 	ImageList(ctx context.Context, kinds []string, vendor string, out func([]byte)) error
 	// ImagePicked writes why name, a family or a use, picks the model it picks on this machine
 	// (nothing for a model's name).
 	ImagePicked(ctx context.Context, name string, log func([]byte)) error
 	// ImageExport is the model an export's directory runs as (ai/imagegen.Export).
 	ImageExport(ctx context.Context, dir string) (ai.Definition, error)
-	// ImageConvert converts an Anima checkpoint into an export (hwnpu-image convert).
+	// ImageConvert converts an Anima checkpoint into an export (bonsaiai-image convert).
 	ImageConvert(ctx context.Context, c Convert, live bool, log func([]byte)) error
 }
 
 // Convert is an Anima conversion: the checkpoint's directory Dir into the export Out (absolute
-// paths), with hwnpu-image's flags.
+// paths), with bonsaiai-image's flags.
 type Convert struct {
 	Dir, Out   string
 	Backend    string // "": coreai
@@ -47,14 +47,14 @@ type Convert struct {
 	QChunk     int
 }
 
-// Session is a session with hwnpud and its Host.
+// Session is a session with bonsaiaid and its Host.
 type Session struct {
 	s *airpc.Session
 	h *airpc.Handle
 }
 
-// Dial opens a session with hwnpud, writing its notes (an older build, other settings) to log.
-// Without hwnpud (HWNPU_DAEMON=off, or auto when it does not answer) it is aieng.ErrNone: what
+// Dial opens a session with bonsaiaid, writing its notes (an older build, other settings) to log.
+// Without bonsaiaid (BONSAIAI_DAEMON=off, or auto when it does not answer) it is aieng.ErrNone: what
 // Host does takes the engine.
 func Dial(ctx context.Context, log io.Writer) (*Session, error) {
 	c, err := daemon.Use(ctx, daemon.DefaultMode(), log)
@@ -98,17 +98,17 @@ func (s *Session) Convert(ctx context.Context, c Convert, log io.Writer) error {
 // write is w as the function a log comes back by.
 func write(w io.Writer) func([]byte) { return func(b []byte) { w.Write(b) } }
 
-// older is err, told as what to do when hwnpud is of a build without the method.
+// older is err, told as what to do when bonsaiaid is of a build without the method.
 func older(err error) error {
 	if err == nil || !strings.Contains(err.Error(), "has no method") {
 		return err
 	}
-	return fmt.Errorf("%w: hwnpud is older than hwnpu-image (go install ./cmd/hwnpud && hwnpu service restart)", err)
+	return fmt.Errorf("%w: bonsaiaid is older than bonsaiai-image (go install ./cmd/bonsaiaid && bonsaiai service restart)", err)
 }
 
-// Vendor is the vendor of the NPU a device backend's name stands for (HWNPU_BACKEND, --backend):
+// Vendor is the vendor of the NPU a device backend's name stands for (BONSAIAI_BACKEND, --backend):
 // "intel" for intel, levelzero and openvino, "apple" for coreml and coreai, "" for none (the NPU
-// found, hwnpud's catalog's). It is internal/chat's reading of HWNPU_BACKEND (HereVendor).
+// found, bonsaiaid's catalog's). It is internal/chat's reading of BONSAIAI_BACKEND (HereVendor).
 func Vendor(backend string) string {
 	switch strings.TrimSpace(backend) {
 	case "intel", "levelzero", "openvino":
@@ -120,4 +120,4 @@ func Vendor(backend string) string {
 }
 
 // BackendEnv names the device backend the models are opened on (internal/llm.BackendEnv).
-const BackendEnv = "HWNPU_BACKEND"
+const BackendEnv = "BONSAIAI_BACKEND"

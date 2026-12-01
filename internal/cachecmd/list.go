@@ -5,14 +5,14 @@ import (
 	"io"
 	"os"
 
-	"github.com/shibukawa/hwnpu/internal/aieng"
-	"github.com/shibukawa/hwnpu/internal/airpc"
-	"github.com/shibukawa/hwnpu/internal/console"
-	"github.com/shibukawa/hwnpu/internal/daemon"
-	"github.com/shibukawa/hwnpu/modelstore"
+	"github.com/shibukawa/bonsaiai/internal/aieng"
+	"github.com/shibukawa/bonsaiai/internal/airpc"
+	"github.com/shibukawa/bonsaiai/internal/console"
+	"github.com/shibukawa/bonsaiai/internal/daemon"
+	"github.com/shibukawa/bonsaiai/modelstore"
 )
 
-// ListHost is what hwnpud's engine serves of the commands' list of models (hwnpu-audio models,
+// ListHost is what bonsaiaid's engine serves of the commands' list of models (bonsaiai-audio models,
 // and the list a command shows when --model names none) on a session (internal/aihost): the
 // definitions, whether each model is here, and what the uses pick are the engine's.
 type ListHost interface {
@@ -20,7 +20,7 @@ type ListHost interface {
 	ListModels(ctx context.Context, r ListRequest, out, errOut func([]byte)) error
 }
 
-// ListRequest is a list of the models as it is sent to hwnpud.
+// ListRequest is a list of the models as it is sent to bonsaiaid.
 type ListRequest struct {
 	// Kinds are the kinds of models listed (catalog.Kind's values), all for none.
 	Kinds []string
@@ -28,8 +28,8 @@ type ListRequest struct {
 	Files []string
 }
 
-// Exec writes the list in this process (hwnpud's engine, or a process of the engine with
-// HWNPU_DAEMON=off), the log of reading the definitions to log.
+// Exec writes the list in this process (bonsaiaid's engine, or a process of the engine with
+// BONSAIAI_DAEMON=off), the log of reading the definitions to log.
 func (r ListRequest) Exec(w, log io.Writer) error {
 	if log == nil {
 		log = io.Discard
@@ -46,7 +46,7 @@ func (r ListRequest) Exec(w, log io.Writer) error {
 }
 
 // List writes the models of kinds (all for none) that the definitions name, files read over
-// the built-in ones, to w: hwnpud's list, or with HWNPU_DAEMON=off this process's.
+// the built-in ones, to w: bonsaiaid's list, or with BONSAIAI_DAEMON=off this process's.
 func List(ctx context.Context, w io.Writer, files []string, kinds ...string) error {
 	r := ListRequest{Kinds: kinds, Files: files}
 	c, err := daemon.Use(ctx, daemon.DefaultMode(), console.Log(os.Stderr))

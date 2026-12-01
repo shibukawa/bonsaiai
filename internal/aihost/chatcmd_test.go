@@ -7,15 +7,15 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/shibukawa/hwnpu/internal/aieng"
-	"github.com/shibukawa/hwnpu/internal/chat"
-	"github.com/shibukawa/hwnpu/internal/chatcmd"
-	"github.com/shibukawa/hwnpu/internal/daemon"
+	"github.com/shibukawa/bonsaiai/internal/aieng"
+	"github.com/shibukawa/bonsaiai/internal/chat"
+	"github.com/shibukawa/bonsaiai/internal/chatcmd"
+	"github.com/shibukawa/bonsaiai/internal/daemon"
 )
 
-// What hwnpu-chat asks of hwnpud besides its models comes from hwnpud's engine (chatcmd.Host):
+// What bonsaiai-chat asks of bonsaiaid besides its models comes from bonsaiaid's engine (chatcmd.Host):
 // the list, why a use picks a model, the memory kept, the check of the NPU and the profile.
-func TestChatThroughHwnpud(t *testing.T) {
+func TestChatThroughBonsaiaid(t *testing.T) {
 	serve(t)
 	ctx := context.Background()
 	st := testStore(t)
@@ -24,7 +24,7 @@ func TestChatThroughHwnpud(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !strings.Contains(list.String(), "LFM3-1.7B") || !strings.Contains(list.String(), "\nFeatures:") {
-		t.Errorf("hwnpu-chat models:\n%s", list.String())
+		t.Errorf("bonsaiai-chat models:\n%s", list.String())
 	}
 	var picked bytes.Buffer
 	if err := chatcmd.Picked(ctx, st, "translate", &picked); err != nil || !strings.HasPrefix(picked.String(), "translate: ") {
@@ -42,7 +42,7 @@ func TestChatThroughHwnpud(t *testing.T) {
 	if err := chatcmd.Profile(ctx, &bytes.Buffer{}); err != nil {
 		t.Errorf("profile: %v", err)
 	}
-	// with HWNPU_DAEMON=off they are this process's engine's, and without one there is none
+	// with BONSAIAI_DAEMON=off they are this process's engine's, and without one there is none
 	t.Setenv(daemon.ModeEnv, "off")
 	picked.Reset()
 	if err := chatcmd.Picked(ctx, st, "translate", &picked); err != nil || !strings.HasPrefix(picked.String(), "translate: ") {

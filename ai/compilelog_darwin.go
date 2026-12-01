@@ -7,7 +7,7 @@ import (
 	"os/exec"
 	"time"
 
-	devenv "github.com/shibukawa/hwnpu/internal/dev"
+	devenv "github.com/shibukawa/bonsaiai/internal/dev"
 )
 
 // logTool is macOS's log command.
@@ -15,7 +15,7 @@ const logTool = "/usr/bin/log"
 
 // startCompileLog reads the Neural Engine compiler's log (log stream, its lines of procedures)
 // until ctx ends, which kills the command; nil when it cannot (no log command, it would not
-// start) or HWNPU_DEV=prepare.compilelog=off. The lines are read on a goroutine of their own:
+// start) or BONSAIAI_DEV=prepare.compilelog=off. The lines are read on a goroutine of their own:
 // a compile never waits for them (log stream waits, when they are not read). The predicate
 // leaves the service's other lines in logd, and a prepare's whole compile is a few hundred.
 func startCompileLog(ctx context.Context) *compileLog {

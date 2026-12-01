@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shibukawa/hwnpu/internal/backend"
-	"github.com/shibukawa/hwnpu/internal/mlpackage"
-	"github.com/shibukawa/hwnpu/internal/palette"
-	"github.com/shibukawa/hwnpu/internal/types"
+	"github.com/shibukawa/bonsaiai/internal/backend"
+	"github.com/shibukawa/bonsaiai/internal/mlpackage"
+	"github.com/shibukawa/bonsaiai/internal/palette"
+	"github.com/shibukawa/bonsaiai/internal/types"
 )
 
 // TestANEFP16ArithmeticTraps verifies how the Apple Neural Engine behaves on fp16 subnormal
@@ -25,7 +25,7 @@ func TestANEFP16ArithmeticTraps(t *testing.T) {
 	if err != nil || len(infos) == 0 {
 		t.Skip("no Core AI:", err)
 	}
-	t.Setenv("HWNPU_CACHE", t.TempDir())
+	t.Setenv("BONSAIAI_CACHE", t.TempDir())
 	ctx := context.Background()
 	dev, err := Provider{}.Open(ctx, types.DeviceInfo{}, backend.Options{CacheDir: t.TempDir()})
 	if err != nil {
@@ -154,7 +154,7 @@ func TestANELayoutBC1S(t *testing.T) {
 	if err != nil || len(infos) == 0 {
 		t.Skip("no Core AI:", err)
 	}
-	t.Setenv("HWNPU_CACHE", t.TempDir())
+	t.Setenv("BONSAIAI_CACHE", t.TempDir())
 	ctx := context.Background()
 	dev, err := Provider{}.Open(ctx, types.DeviceInfo{}, backend.Options{CacheDir: t.TempDir()})
 	if err != nil {
@@ -278,7 +278,7 @@ func TestANEMinValQuantization(t *testing.T) {
 	if err != nil || len(infos) == 0 {
 		t.Skip("no Core AI:", err)
 	}
-	t.Setenv("HWNPU_CACHE", t.TempDir())
+	t.Setenv("BONSAIAI_CACHE", t.TempDir())
 	ctx := context.Background()
 	dev, err := Provider{}.Open(ctx, types.DeviceInfo{}, backend.Options{CacheDir: t.TempDir()})
 	if err != nil {

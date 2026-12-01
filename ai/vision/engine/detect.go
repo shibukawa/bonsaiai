@@ -9,13 +9,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/shibukawa/hwnpu"
-	"github.com/shibukawa/hwnpu/ai/vision"
-	"github.com/shibukawa/hwnpu/ai/vision/internal/bridge"
-	"github.com/shibukawa/hwnpu/internal/airole"
-	"github.com/shibukawa/hwnpu/internal/chat"
-	"github.com/shibukawa/hwnpu/internal/imagedev"
-	"github.com/shibukawa/hwnpu/internal/vision/detect"
+	"github.com/shibukawa/bonsaiai"
+	"github.com/shibukawa/bonsaiai/ai/vision"
+	"github.com/shibukawa/bonsaiai/ai/vision/internal/bridge"
+	"github.com/shibukawa/bonsaiai/internal/airole"
+	"github.com/shibukawa/bonsaiai/internal/chat"
+	"github.com/shibukawa/bonsaiai/internal/imagedev"
+	"github.com/shibukawa/bonsaiai/internal/vision/detect"
 )
 
 // detectSetup is what detect downloads and converts for model m, in the directory of base.
@@ -52,7 +52,7 @@ var detectCNN = cnn[*detect.Detector]{
 	openCPU: detect.OpenCPU,
 	// Open reads the program alone: a Core ML package of the shared layers spares the ONNX file
 	programOnly: true,
-	open: func(ctx context.Context, dev *hwnpu.Device, _, program string) (*detect.Detector, error) {
+	open: func(ctx context.Context, dev *bonsaiai.Device, _, program string) (*detect.Detector, error) {
 		return detect.Open(ctx, dev, program)
 	},
 	onNPU:   (*detect.Detector).OnNPU,

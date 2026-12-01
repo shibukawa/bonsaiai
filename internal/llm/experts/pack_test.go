@@ -9,7 +9,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/shibukawa/hwnpu/internal/safetensors"
+	"github.com/shibukawa/bonsaiai/internal/safetensors"
 )
 
 // The pack of a checkpoint's experts runs bit for bit as the checkpoint does, with every
@@ -78,12 +78,12 @@ func TestWritePack(t *testing.T) {
 }
 
 // gpt-oss-20b's pack runs its layers bit for bit as its checkpoint does, and holds the routers
-// the prefetcher reads (HWNPU_TEST_GPTOSS_CKPT_DIR: the checkpoint; HWNPU_TEST_GPTOSS_PACK: the
-// pack's file, hwnpu's cache's experts/openai/gpt-oss-20b/experts.safetensors).
+// the prefetcher reads (BONSAIAI_TEST_GPTOSS_CKPT_DIR: the checkpoint; BONSAIAI_TEST_GPTOSS_PACK: the
+// pack's file, bonsaiai's cache's experts/openai/gpt-oss-20b/experts.safetensors).
 func TestPackGptOss(t *testing.T) {
-	dir, pack := os.Getenv("HWNPU_TEST_GPTOSS_CKPT_DIR"), os.Getenv("HWNPU_TEST_GPTOSS_PACK")
+	dir, pack := os.Getenv("BONSAIAI_TEST_GPTOSS_CKPT_DIR"), os.Getenv("BONSAIAI_TEST_GPTOSS_PACK")
 	if dir == "" || pack == "" {
-		t.Skip("HWNPU_TEST_GPTOSS_CKPT_DIR and HWNPU_TEST_GPTOSS_PACK: gpt-oss-20b's checkpoint and its pack")
+		t.Skip("BONSAIAI_TEST_GPTOSS_CKPT_DIR and BONSAIAI_TEST_GPTOSS_PACK: gpt-oss-20b's checkpoint and its pack")
 	}
 	sh := Shape{Hidden: 2880, Inter: 2880, Experts: 32, TopK: 4}
 	rec := &HostRecord{Checkpoint: filepath.Join(dir, "model.safetensors.index.json"), Act: Act{Kind: ActGptOss, Alpha: 1.702, Limit: 7}, Layers: map[int]MXFP4{}}

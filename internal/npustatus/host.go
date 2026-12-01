@@ -7,24 +7,24 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/shibukawa/hwnpu/internal/aieng"
-	"github.com/shibukawa/hwnpu/internal/airpc"
-	"github.com/shibukawa/hwnpu/internal/cachecmd"
-	"github.com/shibukawa/hwnpu/internal/catalog"
-	"github.com/shibukawa/hwnpu/internal/console"
-	"github.com/shibukawa/hwnpu/internal/daemon"
-	"github.com/shibukawa/hwnpu/internal/types"
-	"github.com/shibukawa/hwnpu/modelstore"
+	"github.com/shibukawa/bonsaiai/internal/aieng"
+	"github.com/shibukawa/bonsaiai/internal/airpc"
+	"github.com/shibukawa/bonsaiai/internal/cachecmd"
+	"github.com/shibukawa/bonsaiai/internal/catalog"
+	"github.com/shibukawa/bonsaiai/internal/console"
+	"github.com/shibukawa/bonsaiai/internal/daemon"
+	"github.com/shibukawa/bonsaiai/internal/types"
+	"github.com/shibukawa/bonsaiai/modelstore"
 )
 
 // BackendEnv names the environment variable that picks the device the commands run on
 // (internal/llm's BackendEnv).
-const BackendEnv = "HWNPU_BACKEND"
+const BackendEnv = "BONSAIAI_BACKEND"
 
-// Host is what hwnpud's engine serves of hwnpu status on a session (internal/aihost), beside
+// Host is what bonsaiaid's engine serves of bonsaiai status on a session (internal/aihost), beside
 // cachecmd.Host's CacheState: what needs the NPU opened.
 type Host interface {
-	// NPUDevices opens the NPUs hwnpud's engine finds (hwnpu status --wake).
+	// NPUDevices opens the NPUs bonsaiaid's engine finds (bonsaiai status --wake).
 	NPUDevices(ctx context.Context) (Devices, error)
 }
 
@@ -34,7 +34,7 @@ type Devices struct {
 	Err  string
 }
 
-// LocalDevices are the NPUs the engine of this process finds (hwnpud's: Host.NPUDevices).
+// LocalDevices are the NPUs the engine of this process finds (bonsaiaid's: Host.NPUDevices).
 func LocalDevices(ctx context.Context) Devices {
 	m, err := aieng.GetMachine()
 	if err != nil {
@@ -48,7 +48,7 @@ func LocalDevices(ctx context.Context) Devices {
 	return out
 }
 
-// enumerate asks hwnpud for the NPUs, or with HWNPU_DAEMON=off this process's engine.
+// enumerate asks bonsaiaid for the NPUs, or with BONSAIAI_DAEMON=off this process's engine.
 func enumerate(ctx context.Context) ([]types.DeviceInfo, error) {
 	c, err := daemon.Use(ctx, daemon.DefaultMode(), console.Log(os.Stderr))
 	if err != nil {
@@ -74,7 +74,7 @@ func enumerate(ctx context.Context) ([]types.DeviceInfo, error) {
 	return d.List, nil
 }
 
-// backendVendor is the vendor HWNPU_BACKEND's value b names (as internal/chat's HereVendor reads
+// backendVendor is the vendor BONSAIAI_BACKEND's value b names (as internal/chat's HereVendor reads
 // it): a backend of Intel's programs (intel, levelzero, openvino) intel, coreml or coreai apple;
 // "" for another or none.
 func backendVendor(b string) string {
@@ -88,7 +88,7 @@ func backendVendor(b string) string {
 }
 
 // vendorFound is the NPU the commands run on once the devices are opened (internal/chat's
-// HereVendor): HWNPU_BACKEND's, else the first vendor of devs hwnpu runs on.
+// HereVendor): BONSAIAI_BACKEND's, else the first vendor of devs bonsaiai runs on.
 func vendorFound(devs []types.DeviceInfo) string {
 	if v := backendVendor(os.Getenv(BackendEnv)); v != "" {
 		return v
@@ -101,8 +101,8 @@ func vendorFound(devs []types.DeviceInfo) string {
 	return ""
 }
 
-// OpenView is the cache that status shows: hwnpud's, or with HWNPU_DAEMON=off the store o opens
-// in this process (its own settings, not this shell's). close ends hwnpud's session.
+// OpenView is the cache that status shows: bonsaiaid's, or with BONSAIAI_DAEMON=off the store o opens
+// in this process (its own settings, not this shell's). close ends bonsaiaid's session.
 func OpenView(ctx context.Context, o modelstore.Options) (v StoreView, close func(), err error) {
 	rv, closeRemote, err := cachecmd.RemoteStore(ctx)
 	if err != nil {

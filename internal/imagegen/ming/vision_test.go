@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shibukawa/hwnpu"
-	"github.com/shibukawa/hwnpu/internal/tokenizer"
+	"github.com/shibukawa/bonsaiai"
+	"github.com/shibukawa/bonsaiai/internal/tokenizer"
 )
 
 func readI32(t *testing.T, path string) []int32 {
@@ -30,12 +30,12 @@ func readI32(t *testing.T, path string) []int32 {
 
 // TestEditInputs checks an edit's text encoder inputs against Ming's own (its processor and
 // get_t_scale_rope_index on a 1024 x 1024 reference and "Change the background color to light
-// blue."): HWNPU_TEST_MING_VIT holds them (pixel_values.f32, ids.i32, pos.i32: 3 x tokens) and
-// ref.png, HWNPU_TEST_MING_DIR Ming's mllm/.
+// blue."): BONSAIAI_TEST_MING_VIT holds them (pixel_values.f32, ids.i32, pos.i32: 3 x tokens) and
+// ref.png, BONSAIAI_TEST_MING_DIR Ming's mllm/.
 func TestEditInputs(t *testing.T) {
-	vd, md := os.Getenv("HWNPU_TEST_MING_VIT"), os.Getenv("HWNPU_TEST_MING_DIR")
+	vd, md := os.Getenv("BONSAIAI_TEST_MING_VIT"), os.Getenv("BONSAIAI_TEST_MING_DIR")
 	if vd == "" || md == "" {
-		t.Skip("HWNPU_TEST_MING_VIT or HWNPU_TEST_MING_DIR not set")
+		t.Skip("BONSAIAI_TEST_MING_VIT or BONSAIAI_TEST_MING_DIR not set")
 	}
 	c := vitConfig{GH: 48, GW: 48, Hidden: 1280, Heads: 16, HeadDim: 80, Depth: 32, Group: 8, PatchIn: 1176, Text: 2048, Theta: 10000}
 	f, err := os.Open(filepath.Join(vd, "ref.png"))
@@ -117,16 +117,16 @@ func TestVitWindows(t *testing.T) {
 	}
 }
 
-// TestSeeImageNPU runs the vision tower of an export (HWNPU_TEST_MING_EXPORT, on AMD's NPU) over
-// HWNPU_TEST_MING_VIT's ref.png against Ming's image tokens (embeds.f32: its own code in float32,
+// TestSeeImageNPU runs the vision tower of an export (BONSAIAI_TEST_MING_EXPORT, on AMD's NPU) over
+// BONSAIAI_TEST_MING_VIT's ref.png against Ming's image tokens (embeds.f32: its own code in float32,
 // whose bf16 run is itself 0.987 on average).
 func TestSeeImageNPU(t *testing.T) {
-	ed, vd := os.Getenv("HWNPU_TEST_MING_EXPORT"), os.Getenv("HWNPU_TEST_MING_VIT")
+	ed, vd := os.Getenv("BONSAIAI_TEST_MING_EXPORT"), os.Getenv("BONSAIAI_TEST_MING_VIT")
 	if ed == "" || vd == "" {
-		t.Skip("HWNPU_TEST_MING_EXPORT or HWNPU_TEST_MING_VIT not set")
+		t.Skip("BONSAIAI_TEST_MING_EXPORT or BONSAIAI_TEST_MING_VIT not set")
 	}
 	ctx := context.Background()
-	dev, err := hwnpu.Open(ctx, hwnpu.WithVendor(hwnpu.VendorAMD))
+	dev, err := bonsaiai.Open(ctx, bonsaiai.WithVendor(bonsaiai.VendorAMD))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,17 +175,17 @@ func TestSeeImageNPU(t *testing.T) {
 	}
 }
 
-// TestEncodeEditNPU runs an edit's text encoding on AMD's NPU (HWNPU_TEST_MING_EXPORT: its
-// vision/ and text/) of HWNPU_TEST_MING_VIT's ref.png and "Change the background color to light
-// blue." against Ming's hidden states 5, 12 and 20 (HWNPU_TEST_MING_HID: hid_edit's hid.f32 and
+// TestEncodeEditNPU runs an edit's text encoding on AMD's NPU (BONSAIAI_TEST_MING_EXPORT: its
+// vision/ and text/) of BONSAIAI_TEST_MING_VIT's ref.png and "Change the background color to light
+// blue." against Ming's hidden states 5, 12 and 20 (BONSAIAI_TEST_MING_HID: hid_edit's hid.f32 and
 // ids.i32), the image's rows and the text's apart.
 func TestEncodeEditNPU(t *testing.T) {
-	ed, vd, hd := os.Getenv("HWNPU_TEST_MING_EXPORT"), os.Getenv("HWNPU_TEST_MING_VIT"), os.Getenv("HWNPU_TEST_MING_HID")
+	ed, vd, hd := os.Getenv("BONSAIAI_TEST_MING_EXPORT"), os.Getenv("BONSAIAI_TEST_MING_VIT"), os.Getenv("BONSAIAI_TEST_MING_HID")
 	if ed == "" || vd == "" || hd == "" {
-		t.Skip("HWNPU_TEST_MING_EXPORT, HWNPU_TEST_MING_VIT or HWNPU_TEST_MING_HID not set")
+		t.Skip("BONSAIAI_TEST_MING_EXPORT, BONSAIAI_TEST_MING_VIT or BONSAIAI_TEST_MING_HID not set")
 	}
 	ctx := context.Background()
-	dev, err := hwnpu.Open(ctx, hwnpu.WithVendor(hwnpu.VendorAMD))
+	dev, err := bonsaiai.Open(ctx, bonsaiai.WithVendor(bonsaiai.VendorAMD))
 	if err != nil {
 		t.Fatal(err)
 	}

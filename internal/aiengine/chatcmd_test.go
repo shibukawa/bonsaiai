@@ -4,11 +4,11 @@ import (
 	"bytes"
 	"testing"
 
-	"github.com/shibukawa/hwnpu/internal/aieng"
-	"github.com/shibukawa/hwnpu/internal/chat"
+	"github.com/shibukawa/bonsaiai/internal/aieng"
+	"github.com/shibukawa/bonsaiai/internal/chat"
 )
 
-// The memory given to run a model as is kept once it is ready (hwnpu-chat --memory, a tag of
+// The memory given to run a model as is kept once it is ready (bonsaiai-chat --memory, a tag of
 // memory), and said so once; none (0) keeps nothing.
 func TestKeepMemory(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
@@ -31,14 +31,14 @@ func TestKeepMemory(t *testing.T) {
 	}
 }
 
-// The list of hwnpu-chat models has the models and what the features mean; that of a kind its
+// The list of bonsaiai-chat models has the models and what the features mean; that of a kind its
 // models alone.
 func TestChatList(t *testing.T) {
 	var full, kind bytes.Buffer
 	aieng.Chat.List(t.Context(), &full, nil, true, "coreai")
 	aieng.Chat.List(t.Context(), &kind, []string{"embedding"}, false, "")
 	if !bytes.Contains(full.Bytes(), []byte("LFM3-1.7B")) || !bytes.Contains(full.Bytes(), []byte("\nFeatures:")) {
-		t.Errorf("hwnpu-chat models:\n%s", full.String())
+		t.Errorf("bonsaiai-chat models:\n%s", full.String())
 	}
 	if bytes.Contains(kind.Bytes(), []byte("\nFeatures:")) || bytes.Contains(kind.Bytes(), []byte("LFM3-1.7B  ")) {
 		t.Errorf("the embedding models:\n%s", kind.String())

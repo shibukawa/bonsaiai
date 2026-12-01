@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/shibukawa/hwnpu/internal/catalog"
+	"github.com/shibukawa/bonsaiai/internal/catalog"
 )
 
 // A mixture of experts (llm.Routed) is refused on an M1 before anything past config.json

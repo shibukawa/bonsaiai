@@ -4,11 +4,11 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/shibukawa/hwnpu/internal/llm"
+	"github.com/shibukawa/bonsaiai/internal/llm"
 )
 
 // TestDevice checks that on a Mac whatever names Apple's Neural Engine (nothing, coreml,
-// coreai, from --backend or HWNPU_BACKEND) opens Core AI's device, and that Intel's names pass.
+// coreai, from --backend or BONSAIAI_BACKEND) opens Core AI's device, and that Intel's names pass.
 func TestDevice(t *testing.T) {
 	apple := ""
 	if runtime.GOOS == "darwin" {
@@ -23,7 +23,7 @@ func TestDevice(t *testing.T) {
 	} {
 		t.Setenv(llm.BackendEnv, c.env)
 		if got := Device(c.flag); got != c.want {
-			t.Errorf("--backend %q, HWNPU_BACKEND %q: %q, want %q", c.flag, c.env, got, c.want)
+			t.Errorf("--backend %q, BONSAIAI_BACKEND %q: %q, want %q", c.flag, c.env, got, c.want)
 		}
 	}
 	if got := ExportDevice(llm.BackendCoreML, ""); got != llm.BackendCoreAI {

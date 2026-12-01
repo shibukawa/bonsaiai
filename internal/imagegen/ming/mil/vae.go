@@ -3,8 +3,8 @@ package mil
 import (
 	"fmt"
 
-	animamil "github.com/shibukawa/hwnpu/internal/imagegen/anima/mil"
-	"github.com/shibukawa/hwnpu/internal/mlpackage"
+	animamil "github.com/shibukawa/bonsaiai/internal/imagegen/anima/mil"
+	"github.com/shibukawa/bonsaiai/internal/mlpackage"
 )
 
 // VaeScale is the latents' scaling_factor (vae/config.json; shift_factor 0): the DiT's latents

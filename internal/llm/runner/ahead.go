@@ -4,12 +4,12 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/shibukawa/hwnpu"
+	"github.com/shibukawa/bonsaiai"
 )
 
 // Ahead reports whether the programs that run in turn on dev load one ahead (InTurn, Ring): on
 // Core AI, where a load is not a compile once its cache holds the program.
-func Ahead(dev *hwnpu.Device) bool {
+func Ahead(dev *bonsaiai.Device) bool {
 	return dev != nil && dev.Info().Backend == "coreai"
 }
 
@@ -18,7 +18,7 @@ func Ahead(dev *hwnpu.Device) bool {
 // holds where Core ML evicts (Qwen-Image's 8 groups on an M1, docs/design/image-apple.md), and loads a group
 // from its cache in 20 ms. Where they can all be held that is no faster: a group pays for
 // following another group either way (docs/design/image-apple.md).
-func Swap(dev *hwnpu.Device) bool {
+func Swap(dev *bonsaiai.Device) bool {
 	return dev != nil && dev.Info().Backend == "coreai"
 }
 
