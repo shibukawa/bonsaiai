@@ -112,18 +112,26 @@ BonsaiAI が乗るベンダーのスタック、コードの分け方、cgo を�
   サブライセンスはアプリケーションに組み込んだ形だけで、単体では不可。リバースエンジニアリングの禁止。
   Qualcomm は理由なしにライセンスを終わらせられる。禁止される用途がある (2(d))。
 - そのアプリケーションは bonsaiaid: NPU を開くのはそれだけで、`ai` のクライアントはソケットでつなぐ。
-  windows/arm64 の bonsaiaid のリリースのビルドは `QnnHtp.dll` を埋め込み、`LICENSE.pdf` を添える
-  (予定: build タグ `qnnembed`。CI が QAIRT の zip から DLL を置く)。
-- DLL はファイルでも Go のバイト列でもコミットしない: モジュールプロキシがずっと持ち続け、リポジトリが
-  単体での配布になる。`go get` はきれいなまま。
-- Bao (github.com/moriyoshi/bao、v0.0.9) は `QnnHtp.dll` を、DLL のイメージをメモリから読む Go の
-  パッケージに訳す: `bao build -target windows/arm64 -symbol QnnInterface_getProviders
-  -package qnnhtp -o internal/qnn/qnnhtp QnnHtp.dll` のあと `qnn.LoadAddr(qnnhtp.SymbolAddr0())`
-  (`internal/qnn` のテストを `-tags qnnbao` で)。X2 Plus で DLL と同じに動く (HNRD の経路、binary の
-  保存と読み戻し、同じ速さ。+4.6 MB)。モジュールハンドルがないので QnnHtp は "Failed to get library
-  path from the function pointer." とログに出し、そのまま進む。Bao は DLL のコード (TLS の読み、import)
-  を書き換えるので、生成したパッケージは今はリポジトリに入れない。
-- ソースからのビルド (`go install`、`bonsaiai-dev`、`go test`、エンジンをリンクするアプリ) は、開発者が
+- Bao (github.com/moriyoshi/bao、v0.0.9) は `QnnHtp.dll` を `internal/qnn/qnnhtp` に訳す。DLL のイメージを
+  バイナリに入れ、メモリから読む Go のパッケージ。作り方は README.md と `gen.sh` (QAIRT 2.52.0.261104、
+  `bao build -target windows/arm64 -symbol QnnInterface_getProviders -package qnnhtp`) にあり、
+  Qualcomm の `LICENSE.pdf` と notice を添える。windows/arm64 では既定 (2026-12-02): `internal/qnn` が
+  リンクし (`linked_windows_arm64.go`)、`qnn.Load("")` は `BONSAIAI_QNN_LIB` がなければそれを使う。
+  ビルドタグ `noqnnbao` で外せる。予定していた `qnnembed` はこれ。
+- コマンドでリンクするのは bonsaiaid と bonsaiai-dev。bonsaiai-chat と `ai` のクライアントはしない。
+  NVIDIA や Ampere の Windows on Arm でもリンクされる: 4.6 MB 増え、Bao の init が起動時にイメージを読んで
+  DllMain を走らせる (X2 Plus で約 45 ms)。QNN のバックエンドは、ドライバストアに Hexagon NPU Runtime
+  Driver (`FileRepository\*\HTP\HtpUsrDrv.dll`) があるときだけデバイスを出すので、ほかの機械では
+  デバイスもエラーも出ない。
+- パッケージはコミットする (2026-12-02)。DLL のオブジェクトコードはモジュールに入る。internal なので
+  BonsaiAI のプログラムしか import できず、ほかが取るライブラリではなく、このアプリケーションに
+  組み込んだ形にとどまる。モジュールの `go get` はそれをダウンロードする (4.5 MB)。リンクするのは
+  windows/arm64 のビルドだけ。
+- X2 Plus で DLL と同じに動く: HNRD の経路、binary の保存と読み戻し、bonsaiaid → bonsaiai-chat で
+  LFM3-1.7B が burst で 23.4 トークン/秒。バイナリは 4.6 MB 増える。モジュールハンドルがないので
+  QnnHtp は "Failed to get library path from the function pointer." とログに出し、そのまま進む。Bao は
+  DLL のコード (TLS の読み、import) を書き換える。`gen.sh` は何度走らせても同じファイルを作る。
+- `noqnnbao` を付けたソースからのビルド (`go install`、`bonsaiai-dev`、`go test`、エンジンをリンクするアプリ) は、開発者が
   QAIRT の zip から取った `QnnHtp.dll` を `BONSAIAI_QNN_LIB` で指す
   (`softwarecenter.qualcomm.com/api/download/software/sdks/Qualcomm_AI_Runtime_Community/All/<v>/v<v>.zip`、
   ログイン不要。HEAD は 403、範囲指定の GET は 206)。2.52.0.261104 の

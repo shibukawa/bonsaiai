@@ -102,11 +102,14 @@ type API struct {
 	errorGetMessage         func(h uint64, msg **byte) uint64
 }
 
-// Load opens the QnnHtp front end (path, or $BONSAIAI_QNN_LIB when path is empty) and binds the
-// HTP provider's interface.
+// Load opens the QnnHtp front end (path, or $BONSAIAI_QNN_LIB when path is empty, or the one
+// linked into the binary when neither is: Linked) and binds the HTP provider's interface.
 func Load(path string) (*API, error) {
 	if path == "" {
 		path = os.Getenv(LibEnv)
+	}
+	if path == "" && linked != nil {
+		return LoadAddr(linked())
 	}
 	if path == "" {
 		return nil, fmt.Errorf("%w: set %s to QnnHtp.dll", dl.ErrNotFound, LibEnv)
@@ -595,3 +598,10 @@ func u32Bytes(v []uint32) []byte {
 	}
 	return b
 }
+
+// linked is the address of QnnInterface_getProviders in the QnnHtp.dll linked into the binary
+// (internal/qnn/qnnhtp: windows/arm64, unless built with the tag noqnnbao); nil when there is none.
+var linked func() uintptr
+
+// Linked is whether QnnHtp.dll is linked into the binary, for Load to take when no path is named.
+func Linked() bool { return linked != nil }

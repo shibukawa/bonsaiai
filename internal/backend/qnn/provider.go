@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -28,8 +29,8 @@ var (
 	rtErr  error
 )
 
-// loadRuntime loads QnnHtp.dll (BONSAIAI_QNN_LIB) once and creates the HTP backend the devices
-// share.
+// loadRuntime loads QnnHtp.dll (BONSAIAI_QNN_LIB, else the one linked in) once and creates the
+// HTP backend the devices share.
 func loadRuntime() (*qnn.API, *qnn.Backend, error) {
 	rtOnce.Do(func() {
 		rtAPI, rtErr = qnn.Load("")
@@ -44,10 +45,12 @@ func loadRuntime() (*qnn.API, *qnn.Backend, error) {
 	return rtAPI, rtB, rtErr
 }
 
-// Enumerate reports the Hexagon NPU when QnnHtp.dll is named (BONSAIAI_QNN_LIB) and the HTP
-// backend opens on it; nothing when it is not named.
+// Enumerate reports the Hexagon NPU when the HTP backend opens on QnnHtp.dll: the one named
+// (BONSAIAI_QNN_LIB), else the one linked in, when the Snapdragon's NPU driver brought the Hexagon
+// NPU Runtime Driver (hnrdInstalled). Nothing on other machines (an NVIDIA or Ampere Windows on
+// Arm), and nothing when neither DLL is there.
 func (Provider) Enumerate(context.Context) ([]types.DeviceInfo, error) {
-	if os.Getenv(qnn.LibEnv) == "" {
+	if os.Getenv(qnn.LibEnv) == "" && (!qnn.Linked() || !hnrdInstalled()) {
 		return nil, nil
 	}
 	api, b, err := loadRuntime()
@@ -302,4 +305,15 @@ func perfOf(p types.PowerPolicy) qnn.Perf {
 		return qnn.PerfBurst
 	}
 	return qnn.PerfDefault
+}
+
+// hnrdInstalled is whether a driver in the driver store carries the Hexagon NPU Runtime Driver
+// (the Snapdragon NPU driver's HTP\HtpUsrDrv.dll, qcnspmcdm*.inf_arm64_*).
+func hnrdInstalled() bool {
+	root := os.Getenv("SystemRoot")
+	if root == "" {
+		root = `C:\Windows`
+	}
+	found, _ := filepath.Glob(filepath.Join(root, "System32", "DriverStore", "FileRepository", "*", "HTP", "HtpUsrDrv.dll"))
+	return len(found) > 0
 }
