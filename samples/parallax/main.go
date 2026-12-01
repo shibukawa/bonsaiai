@@ -108,9 +108,11 @@ type picture struct {
 	Picture    string  `arg:"" type:"path" name:"PICTURE" help:"The picture (PNG or JPEG), or a directory of a picture in layers, each with its own nearness (layer-N.png and near-N.png, 1 the farthest: what \"layers PICTURE --png DIR\" of samples/layers writes). In layers, what a near layer hid is seen where it moves aside, instead of its edge stretched; no depth is estimated then."`
 	Near       string  `type:"existingfile" placeholder:"FILE" help:"The picture's nearness as a gray picture of its size (white the nearest), instead of estimating it: --save-near's file."`
 	SaveNear   string  `name:"save-near" type:"path" placeholder:"FILE" help:"Write the nearness estimated as a gray PNG."`
-	Strength   float64 `default:"0.03" help:"How far the nearest point moves when the head is at the edge of the view, as a share of the picture's width."`
-	Focus      float64 `default:"0" help:"The nearness that stays where it is: 0 moves the far points least and the near ones most, 0.5 turns the picture about its middle."`
-	Far        float64 `default:"30" help:"How far the far end of the depth is pulled apart: 0 moves each point as its depth says (a thing twice as far moves half as much, so that behind something right before the eye all the rest moves as one); larger gives the far things more of the move, so that a bridge, the houses behind it and the mountains move apart."`
+	Strength   float64 `default:"0.06" help:"How far the nearest point moves against the farthest when the head is at the edge of the view, as a share of the picture's width."`
+	Focus      float64 `default:"0.4" help:"The nearness that stays where it is: 0 moves the far points least and the near ones most (the most of the picture's edge cut off), 0.5 turns the picture about its middle."`
+	Even       float64 `default:"0.75" help:"How much the move is shared by how much of the picture is at each nearness (the picture's own curve): laid over --far's curve, things close by move apart from each other as much as the far layers of a landscape do. 0: --far's curve alone."`
+	Far        float64 `default:"30" help:"How far the far end of the depth is pulled apart: 0 moves each point as its depth says (a thing twice as far moves half as much, so that behind something right before the eye all the rest moves as one); larger gives the far things more of the move, so that a bridge, the houses behind it and the mountains move apart. It also says where the depth is cut into layers."`
+	Bulge      float64 `default:"0.6" help:"How much rounder the things are made in a picture moved by its depth alone (not in layers): a thing nearer than what is around it rises to its middle, a mascot sunk in cushions as a body instead of a flat patch. 0: as the depth says."`
 	Relief     float64 `default:"1" help:"How deep a near layer is inside itself (a thing cut out of the picture, in layers): 1 as the depth model says, against --far's curve, which would flatten it; 0 flat, like a card."`
 	Detail     float64 `default:"2" help:"How much more the small reliefs inside a thing are brought out: the rim of glasses before the eyes, a nose, a strand of hair, which the depth model sees only a little nearer than what is about them (2 makes them 3 times as deep). 0: as the depth says."`
 	Round      float64 `default:"0.15" help:"How much rounder a near layer is made, from its outline in (a share of the nearness): an animal or a figure stands out as a body instead of a card. 0: as the depth says."`
@@ -223,13 +225,14 @@ func (c *picture) near(ctx context.Context, rt *ai.Runtime, p *parts, img *image
 // edge is --edge for a picture of width w.
 // look is how the layers' nearness is made from their depth, for a picture of width w.
 func (c *picture) look(w int) look {
-	return look{edge: c.edge(w), far: c.Far, relief: c.Relief, round: c.Round, detail: c.Detail}
+	return look{edge: c.edge(w), far: c.Far, even: c.Even, relief: c.Relief, round: c.Round, detail: c.Detail}
 }
 
 // depthScene is the scene of a picture by its depth alone, not in layers.
 func (c *picture) depthScene(img *image.RGBA, near []float32) *Scene {
 	w, h := img.Rect.Dx(), img.Rect.Dy()
-	return NewScene(img, Detail(near, w, h, c.Detail), c.edge(w), c.Far)
+	detailed := Bulge(Detail(near, w, h, c.Detail), w, h, c.Bulge)
+	return NewScene(img, c.look(w).curve(near).Apply(detailed), c.edge(w), 0)
 }
 
 func (c *picture) edge(w int) int {

@@ -305,12 +305,13 @@ func minShow(st stage) time.Duration {
 // roundness added from its outline in.
 func stack(layers []layering.Layer, k look) *Scene {
 	var top *Scene
+	curve := k.curve(layers[0].Near) // the farthest layer's nearness covers the whole picture
 	for i, l := range layers {
 		w, h := l.Img.Rect.Dx(), l.Img.Rect.Dy()
 		detailed := Detail(l.Near, w, h, k.detail)
-		near := Layers(detailed, k.far)
+		near := curve.Apply(detailed)
 		if i > 0 {
-			near = Relief(detailed, alphaMask(l.Img), w, h, k.far, k.relief, k.round)
+			near = Relief(detailed, alphaMask(l.Img), w, h, curve, k.relief, k.round)
 		}
 		s := NewScene(l.Img, near, k.edge, 0)
 		s.Behind, top = top, s
