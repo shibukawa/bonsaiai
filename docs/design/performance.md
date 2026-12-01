@@ -63,6 +63,20 @@ Machines: Apple numbers are from the Neural Engine of an M1, M2 or M3 (16 GB, ma
 | Experts in places (`--expert-places`) | gpt-oss-20b P=16: 6.90 GiB pinned, 17.2 tok/s (all: 12.22 GiB, 20.2); Qwen3.6 32 places 7.5 GiB, 5.8–6.0 tok/s (all: 8.8–8.9) | Copies chosen experts not placed | [moe.md](moe.md) |
 | Host logits and top k in vector loops | gpt-oss 201088 logits 1.33 → 0.23 ms a token | | [amd-llm.md](amd-llm.md) |
 
+### Language models: Qualcomm
+
+Snapdragon X2 Plus (X2P42100, 32 GB, NPU driver 30.0.220.11010, HNRD 2.41, QnnHtp.dll 2.52), fp16 programs lowered from MIL ([architecture.md](architecture.md), Qualcomm).
+
+| Change | What it bought | Cost | Details |
+|---|---|---|---|
+| Context binary in the compile cache (`.qnn`, `.qnn.json`) | LFM3-1.7B start 1m06s (compile) → 12 s | | [architecture.md](architecture.md) |
+| Burst vote with `PowerPerformance` (`qnn.PerfBurst`) | 8 × 4096² one row: fp16 −9 %, int8 −25 %, int4 −36 % | Power not measured; the default leaves DCVS to the driver | [quantization.md](quantization.md) |
+| int8 / int4 weights a scale a row (`AXIS_SCALE_OFFSET`, `BW_AXIS_SCALE_OFFSET`), compiled at optimization 3 | Layers alone: int4 1.5× fp16, 2.4× with burst. Qwen3-0.6B: the MLP in int8 −10 % a call with burst (11.8 against 13.1 ms) | int4 unusable on 0.6B (KL 1.5); slower than fp16 without optimization 3 | [quantization.md](quantization.md) |
+| `blocks.SiLU` lowered as x · `Sigmoid` | Qwen3-0.6B correct (the HTP's `exp` is 5 % off past e^7: NaN by layer 4) | | [architecture.md](architecture.md) |
+| MIL's RMSNorm lowered as `RmsNorm` | The head norms' mean of squares (6e-6, below fp16's normal range) 1 % → within fp16 | | [architecture.md](architecture.md) |
+
+Where it stands (one token a call unless noted): Qwen3-0.6B unsplit, fp16, a cache of 128 / 512 / 2048: 50.4 / 39–41 / 16.2 tokens/s; the cache is copied in and out of each call as client buffers (15 / 59 / 235 MB), which sets the time. LFM3-1.7B through bonsaiai-chat (split at its attention, chunks of 8192, drafts of 7): 15.5 tokens/s.
+
 ### MoE on the Mac
 
 | Change | What it bought | Details |
@@ -166,7 +180,7 @@ Machines: Apple numbers are from the Neural Engine of an M1, M2 or M3 (16 GB, ma
 | Snapdragon X2 Elite (80 TOPS, 152 GB/s) | 75–100 GB/s | 1.3–1.6× | Bindings only (`internal/qnn`) |
 | Snapdragon X2 Elite Extreme (228 GB/s) | 115–150 GB/s | 1.8–2.2× | Bindings only (`internal/qnn`) |
 
-Measured on the Snapdragon X2 Plus (X2P42100, 32 GB; `internal/qnn` `TestWeightBandwidth`: fp16 weights, one row, 8 layers of 4096×4096): 122–127 GB/s, above the X2 Elite estimate. Generation not measured yet.
+Measured on the Snapdragon X2 Plus (X2P42100, 32 GB, on AC; `internal/qnn` `TestWeightBandwidth`: fp16 weights, one row, 8 layers of 4096×4096): 88 GB/s, 96 with the burst vote, about the X2 Elite estimate (one session read 122–127, not seen again: Not yet verified). Generation: Language models, Qualcomm above.
 
 To check a new machine: `bonsaiai-dev probe`, "weights GB/s" for lut4 at 16 layers. About 64 means generation like the M3's.
 
@@ -228,6 +242,14 @@ Cross-cutting speed ideas measured and left out (model-bringing ones are in [new
 ### Intel
 
 **Nothing has run on a real NPU**; only accuracy on OpenVINO's CPU ([intel.md](intel.md)). Open: whether the driver's compiler accepts the models and the split form, argument names (`argNames`), int8 against int4-g128 speed, size limits (the 2 GiB of `-target intel` is a placeholder), the cost of re-recording command lists, memory with tiers, real checkpoints in bonsaiai-chat, IR sharing on Linux, PLaMo 3 and Anima on hardware.
+
+### Qualcomm
+
+- One session read fp16 weights at 122–127 GB/s (no logger, no vote); every later one 82–97. The power votes other than burst (powersaver, balanced, high) changed nothing: HNRD 2.41 may take burst alone
+- The NPU's power and energy (no counter read yet); whether burst costs energy a token
+- The KV cache and the attention chunks copied each call (client buffers): `QnnMem_register` with the driver's rpcmem, chunks shorter than 8192 (`AddSmaller`)
+- Two programs' weights held twice (LFM3-1.7B 3.4 GB each); the log's `Failed to map buffer of size 757071872` at the first load
+- Snapdragon X (V73): nothing run
 
 ### AMD
 

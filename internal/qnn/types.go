@@ -37,11 +37,13 @@ const (
 )
 
 const (
-	tensorVersion2   = 2
-	opConfigVersion1 = 1
-	definitionUndef  = 0x7FFFFFFF // QNN_DEFINITION_UNDEFINED
-	sparseUndef      = 0x7FFFFFFF // QNN_SPARSE_LAYOUT_UNDEFINED
-	encodingUndef    = 0x7FFFFFFF // QNN_QUANTIZATION_ENCODING_UNDEFINED
+	tensorVersion2       = 2
+	opConfigVersion1     = 1
+	definitionDefined    = 1          // QNN_DEFINITION_DEFINED
+	definitionUndef      = 0x7FFFFFFF // QNN_DEFINITION_UNDEFINED
+	encodingBwFloatBlock = 11         // QNN_QUANTIZATION_ENCODING_BW_FLOAT_BLOCK
+	sparseUndef          = 0x7FFFFFFF // QNN_SPARSE_LAYOUT_UNDEFINED
+	encodingUndef        = 0x7FFFFFFF // QNN_QUANTIZATION_ENCODING_UNDEFINED
 )
 
 // Version is Qnn_Version_t.
@@ -152,7 +154,30 @@ type TensorSpec struct {
 	Dims     []uint32
 	// Data is the content of a static tensor. It must stay alive until the graph is finalized.
 	Data []byte
+	// Block, when not nil, quantizes a static weight of rank 2 [out, in] by blocks along in
+	// (QNN_QUANTIZATION_ENCODING_BW_FLOAT_BLOCK: fp16 activations, minimum arch V69); the data is
+	// then one signed value a byte (DataTypeSFixed8).
+	Block *BlockQuant
 }
+
+// BlockQuant is a weight's quantization, symmetric (no offset): Bits (2, 4 or 8) a value and a
+// scale for every Size values along the input axis (Scales: out × in/Size, row by row), or with
+// Size 0 one a row (an output channel: Scales has out). Encoding is QNN's: EncodingFloatBlock
+// (the default), EncodingBlock, EncodingAxis (8 bits) or EncodingBwAxis.
+type BlockQuant struct {
+	Encoding uint32
+	Bits     uint32
+	Size     uint32
+	Scales   []float32
+}
+
+// Quantization encodings (Qnn_QuantizationEncoding_t).
+const (
+	EncodingAxis       = 1
+	EncodingBwAxis     = 3
+	EncodingBlock      = 4
+	EncodingFloatBlock = 11
+)
 
 // newTensor fills a Qnn_Tensor_t for s. The returned keep slice holds the C strings and
 // dimension arrays the tensor points to.
@@ -164,6 +189,10 @@ func newTensor(s TensorSpec) (*Tensor, []any) {
 	t.V2.Type = s.Type
 	t.V2.DataType = s.DataType
 	t.V2.Quant = QuantizeParams{Definition: definitionUndef, Encoding: encodingUndef}
+	var keepQ []any
+	if q := s.Block; q != nil {
+		t.V2.Quant, keepQ = quantParams(q)
+	}
 	t.V2.Rank = uint32(len(dims))
 	if len(dims) > 0 {
 		t.V2.Dimensions = &dims[0]
@@ -174,18 +203,7 @@ func newTensor(s TensorSpec) (*Tensor, []any) {
 		t.V2.Data = unsafe.Pointer(&s.Data[0])
 		t.V2.DataSize = uint32(len(s.Data))
 	}
-	return t, []any{name, dims, s.Data}
-}
-
-// ScalarBool sets p to a bool8 scalar parameter.
-func ScalarBool(name string, v bool) (Param, []byte) {
-	n := cstr(name)
-	p := Param{Type: ParamScalar, Name: &n[0]}
-	p.U[0] = DataTypeBool8
-	if v {
-		p.U[1] = 1
-	}
-	return p, n
+	return t, append([]any{name, dims, s.Data}, keepQ...)
 }
 
 func cstr(s string) []byte {
@@ -203,4 +221,56 @@ func gostr(p *byte) string {
 		n++
 	}
 	return string(unsafe.Slice(p, n))
+}
+
+// TensorRef is a graph's application tensor as QnnGraph_execute needs it: the id and name the
+// graph gave it, its type, data type and shape (from a context binary's description).
+func TensorRef(id uint32, name string, typ, dataType uint32, dims []uint32) *Tensor {
+	t, _ := newTensor(TensorSpec{Name: name, Type: typ, DataType: dataType, Dims: dims})
+	t.V2.ID = id
+	return t
+}
+
+// quantParams fills Qnn_QuantizeParams_t for q, and returns the arrays it points to.
+func quantParams(q *BlockQuant) (QuantizeParams, []any) {
+	p := QuantizeParams{Definition: definitionDefined, Encoding: int32(cmpOr(q.Encoding, EncodingFloatBlock))}
+	ptr := func(v unsafe.Pointer) uint64 { return uint64(uintptr(v)) }
+	switch p.Encoding {
+	case EncodingFloatBlock: // Qnn_BwFloatBlockEncoding_t: bitwidth, blockSize, floatScaleOffset
+		block := []uint32{1, q.Size}
+		so := make([]float32, 2*len(q.Scales)) // Qnn_FloatScaleOffset_t: scale, offset
+		for i, sc := range q.Scales {
+			so[2*i] = sc
+		}
+		p.U[0], p.U[1], p.U[2] = uint64(q.Bits), ptr(unsafe.Pointer(&block[0])), ptr(unsafe.Pointer(&so[0]))
+		return p, []any{block, so}
+	case EncodingBlock: // Qnn_BlockEncoding_t: blockSize, scaleOffset
+		block := []uint32{1, q.Size}
+		so := make([]float32, 2*len(q.Scales)) // Qnn_ScaleOffset_t: scale, offset (int32 0)
+		for i, sc := range q.Scales {
+			so[2*i] = sc
+		}
+		p.U[0], p.U[1] = ptr(unsafe.Pointer(&block[0])), ptr(unsafe.Pointer(&so[0]))
+		return p, []any{block, so}
+	case EncodingAxis: // Qnn_AxisScaleOffset_t: axis, numScaleOffsets, scaleOffset
+		so := make([]float32, 2*len(q.Scales))
+		for i, sc := range q.Scales {
+			so[2*i] = sc
+		}
+		p.U[0], p.U[1] = uint64(len(q.Scales))<<32, ptr(unsafe.Pointer(&so[0]))
+		return p, []any{so}
+	case EncodingBwAxis: // Qnn_BwAxisScaleOffset_t: bitwidth, axis, numElements, scales, offsets
+		sc := append([]float32(nil), q.Scales...)
+		off := make([]int32, len(q.Scales))
+		p.U[0], p.U[1], p.U[2], p.U[3] = uint64(q.Bits), uint64(len(sc)), ptr(unsafe.Pointer(&sc[0])), ptr(unsafe.Pointer(&off[0]))
+		return p, []any{sc, off}
+	}
+	return QuantizeParams{Definition: definitionUndef, Encoding: encodingUndef}, nil
+}
+
+func cmpOr(v, def uint32) uint32 {
+	if v == 0 {
+		return def
+	}
+	return v
 }

@@ -74,7 +74,13 @@ func npu(t *testing.T) *Backend {
 		dst = filepath.Join(dir, filepath.Base(src))
 		copyFile(t, src, dst)
 	}
-	api, err := Load(dst)
+	var api *API
+	var err error
+	if testLoad != nil {
+		api, err = testLoad() // Bao's (bao_test.go)
+	} else {
+		api, err = Load(dst)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,6 +92,11 @@ func npu(t *testing.T) *Backend {
 	b, err := api.NewBackend(level)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if p := os.Getenv("BONSAIAI_TEST_QNN_PERF"); p != "" {
+		if err := b.SetPerf(Perf(p)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	t.Logf("devices %+v, user driver %q", b.Info, b.UserDriver())
 	t.Cleanup(func() { b.Close() })
@@ -337,3 +348,141 @@ func fileExists(p string) bool {
 	_, err := os.Stat(p)
 	return err == nil
 }
+
+// TestQuantBandwidth chains L FullyConnected layers of [K, K] weights in each weight format the
+// HTP takes with fp16 activations (fp16, and int8 containers of 8, 4 and 2 bits with a scale a
+// block of the input axis: QNN_QUANTIZATION_ENCODING_BW_FLOAT_BLOCK) and reports how fast one row
+// runs through them (the weights' bytes ÷ the time of a run), and the first layer's relative
+// error against the CPU (the dequantized weights in float64).
+func TestQuantBandwidth(t *testing.T) {
+	b := npu(t)
+	const K, L, runs = 4096, 8, 20
+	formats := []struct {
+		name            string
+		enc, bits, size uint32 // 0 bits: fp16; size 0: a scale an output channel
+	}{
+		{"fp16", 0, 0, 0},
+		{"q8 axis", EncodingAxis, 8, 0},
+		{"q8 bw-axis", EncodingBwAxis, 8, 0},
+		{"q4 bw-axis", EncodingBwAxis, 4, 0},
+		{"q8 block 32", EncodingBlock, 8, 32},
+		{"q4 block 32", EncodingBlock, 4, 32},
+		{"q4 block 128", EncodingBlock, 4, 128},
+		{"q4 fblock 64", EncodingFloatBlock, 4, 64},
+	}
+	rng := rand.New(rand.NewPCG(7, 8))
+	x := make([]float32, K)
+	for i := range x {
+		x[i] = float32(rng.NormFloat64())
+	}
+	x = fromF16(f16(x))
+	for _, f := range formats {
+		t.Run(f.name, func(t *testing.T) {
+			ctx, err := b.NewContext()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer ctx.Close()
+			g, err := ctx.NewGraph("chain", fp16Config())
+			if err != nil {
+				t.Fatal(err)
+			}
+			in, err := g.Tensor(TensorSpec{Name: "x", Type: TensorAppWrite, DataType: DataTypeFloat16, Dims: []uint32{1, K}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			prev, first := in, []float64(nil)
+			var out, y0 *Tensor
+			bytes := 0
+			for l := 0; l < L; l++ {
+				spec := TensorSpec{Name: fmt.Sprintf("w%d", l), Type: TensorStatic, Dims: []uint32{K, K}}
+				w := make([]float64, K*K) // the weights as the HTP should see them
+				if f.bits == 0 {
+					spec.DataType, spec.Data = DataTypeFloat16, make([]byte, 2*K*K)
+					for i := range w {
+						v := vecops.F16Value(vecops.F16Bits(float32(rng.NormFloat64()) / 64))
+						binary.LittleEndian.PutUint16(spec.Data[2*i:], vecops.F16Bits(v))
+						w[i] = float64(v)
+					}
+					bytes += 2 * K * K
+				} else {
+					qmax := int(1)<<(f.bits-1) - 1
+					per := K // weights a scale
+					if f.size > 0 {
+						per = int(f.size)
+					}
+					q := &BlockQuant{Encoding: f.enc, Bits: f.bits, Size: f.size, Scales: make([]float32, K*K/per)}
+					spec.DataType, spec.Data, spec.Block = DataTypeSFixed8, make([]byte, K*K), q
+					for i := range q.Scales {
+						q.Scales[i] = float32(0.5+rng.Float64()) / 64 / float32(qmax)
+					}
+					for i := range w {
+						v := rng.IntN(2*qmax+1) - qmax
+						spec.Data[i] = byte(int8(v))
+						w[i] = float64(v) * float64(q.Scales[i/per])
+					}
+					bytes += K * K * int(f.bits) / 8
+				}
+				if l == 0 {
+					first = make([]float64, K)
+					for n := 0; n < K; n++ {
+						var s float64
+						for k := 0; k < K; k++ {
+							s += float64(x[k]) * w[n*K+k]
+						}
+						first[n] = s
+					}
+				}
+				wt, err := g.Tensor(spec)
+				if err != nil {
+					t.Skipf("not taken by this driver: %v", err) // docs/design/quantization.md: the block encodings on HNRD 2.41
+				}
+				typ := uint32(TensorNative)
+				if l == 0 || l == L-1 {
+					typ = TensorAppRead
+				}
+				y, err := g.Tensor(TensorSpec{Name: fmt.Sprintf("y%d", l), Type: typ, DataType: DataTypeFloat16, Dims: []uint32{1, K}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := g.Node(fmt.Sprintf("fc%d", l), "FullyConnected", nil, []*Tensor{prev, wt}, []*Tensor{y}); err != nil {
+					t.Skipf("not taken by this driver: %v", err)
+				}
+				if l == 0 {
+					y0 = y
+				}
+				prev, out = y, y
+			}
+			start := time.Now()
+			if err := g.Finalize(); err != nil {
+				t.Fatal(err)
+			}
+			fin := time.Since(start)
+			xb, yb, y0b := f16(x), make([]byte, 2*K), make([]byte, 2*K)
+			ins, outs := []Tensor{*in}, []Tensor{*out, *y0}
+			ins[0].SetBuffer(xb)
+			outs[0].SetBuffer(yb)
+			outs[1].SetBuffer(y0b)
+			if err := g.Execute(ins, outs); err != nil {
+				t.Fatal(err)
+			}
+			start = time.Now()
+			for i := 0; i < runs; i++ {
+				if err := g.Execute(ins, outs); err != nil {
+					t.Fatal(err)
+				}
+			}
+			per := time.Since(start) / runs
+			got := fromF16(y0b)
+			var num, den float64
+			for i := range first {
+				d := float64(got[i]) - first[i]
+				num, den = num+d*d, den+first[i]*first[i]
+			}
+			t.Logf("%-12s weights %4.0f MB: %v a run, %6.1f GB/s, layer 0 relative error %.2g (finalize %v)", f.name, float64(bytes)/1e6, per, float64(bytes)/per.Seconds()/1e9, math.Sqrt(num/den), fin)
+		})
+	}
+}
+
+// testLoad, when set (bao_test.go, -tags qnnbao), loads the front end instead of Load.
+var testLoad func() (*API, error)

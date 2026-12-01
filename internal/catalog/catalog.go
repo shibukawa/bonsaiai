@@ -423,7 +423,7 @@ func (m Model) On(machine int) Model {
 }
 
 // Vendors are the NPU vendors a model's Device names (types.Vendor's names).
-var Vendors = []string{"amd", "apple", "intel"}
+var Vendors = []string{"amd", "apple", "intel", "qualcomm"}
 
 // Devices are where a model runs: the NPU, or the CPU beside it (a small model can cost less
 // there: YuNet on AMD's NPU took 16 times the energy of the CPU, docs/amd-npu-models.md 17).

@@ -12,6 +12,7 @@ const (
 	VendorIntel          // Level Zero
 	VendorAMD            // amdxdna
 	VendorApple          // Core ML
+	VendorQualcomm       // QNN (Hexagon NPU)
 )
 
 func (v Vendor) String() string {
@@ -22,6 +23,8 @@ func (v Vendor) String() string {
 		return "amd"
 	case VendorApple:
 		return "apple"
+	case VendorQualcomm:
+		return "qualcomm"
 	}
 	return "unknown"
 }

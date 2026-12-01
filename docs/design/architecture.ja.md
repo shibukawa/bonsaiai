@@ -16,7 +16,7 @@ BonsaiAI が乗るベンダーのスタック、コードの分け方、cgo を�
 | AMD XDNA | Windows (試験は Linux) | XRT (`xrt_coreutil.dll`) を、実行時に読む小さな C のライブラリ `native/xrtshim` 経由で | `xrt` (Linux では `BONSAIAI_BACKEND=xrt` のときだけ) |
 | Apple Neural Engine | macOS | Core ML を `purego/objc` で | `coreml` (既定) |
 | Apple Neural Engine | macOS 27 | Core AI を Swift の shim (`libcaishim.dylib`、埋め込み、purego で読む) で | `coreai` (`WithBackend("coreai")`、`BONSAIAI_BACKEND=coreai`) |
-| Qualcomm Hexagon NPU (Snapdragon X、X2) | Windows on Arm | QNN の C API を purego で: 窓口の `QnnHtp.dll` が、NPU ドライバの入れる Hexagon NPU Runtime Driver の上で動く | まだなし (`internal/qnn` のバインディング) |
+| Qualcomm Hexagon NPU (Snapdragon X、X2) | Windows on Arm | QNN の C API を purego で: 窓口の `QnnHtp.dll` が、NPU ドライバの入れる Hexagon NPU Runtime Driver の上で動く | `qnn` (`internal/backend/qnn`: Core ML の MIL のプログラムを `internal/qnn/qnnlower` で下ろす。プログラムの形式は `qnn`、`BONSAIAI_BACKEND=qnn`) |
 
 ### Intel
 
@@ -116,6 +116,13 @@ BonsaiAI が乗るベンダーのスタック、コードの分け方、cgo を�
   (予定: build タグ `qnnembed`。CI が QAIRT の zip から DLL を置く)。
 - DLL はファイルでも Go のバイト列でもコミットしない: モジュールプロキシがずっと持ち続け、リポジトリが
   単体での配布になる。`go get` はきれいなまま。
+- Bao (github.com/moriyoshi/bao、v0.0.9) は `QnnHtp.dll` を、DLL のイメージをメモリから読む Go の
+  パッケージに訳す: `bao build -target windows/arm64 -symbol QnnInterface_getProviders
+  -package qnnhtp -o internal/qnn/qnnhtp QnnHtp.dll` のあと `qnn.LoadAddr(qnnhtp.SymbolAddr0())`
+  (`internal/qnn` のテストを `-tags qnnbao` で)。X2 Plus で DLL と同じに動く (HNRD の経路、binary の
+  保存と読み戻し、同じ速さ。+4.6 MB)。モジュールハンドルがないので QnnHtp は "Failed to get library
+  path from the function pointer." とログに出し、そのまま進む。Bao は DLL のコード (TLS の読み、import)
+  を書き換えるので、生成したパッケージは今はリポジトリに入れない。
 - ソースからのビルド (`go install`、`bonsaiai-dev`、`go test`、エンジンをリンクするアプリ) は、開発者が
   QAIRT の zip から取った `QnnHtp.dll` を `BONSAIAI_QNN_LIB` で指す
   (`softwarecenter.qualcomm.com/api/download/software/sdks/Qualcomm_AI_Runtime_Community/All/<v>/v<v>.zip`、
@@ -312,7 +319,7 @@ Linux の AMD (xclbin と full ELF)、全 NPU での小さな LLM は済んで�
 | Windows、Intel | 対応。ドライバが `ze_loader.dll` をどこに置くかは未確認 |
 | Windows、AMD | `xrt` バックエンドは Linux で XRT 2.21 に対して確認済み。Windows ではまだ動かしていない |
 | AMD のユーザーモードキュー (UMQ) | 未着手 |
-| Qualcomm QNN | Windows on Arm のバインディング (`internal/qnn`: グラフ、finalize、実行、binary の保存と読み戻し、すべて HNRD で)。残り: `GraphRunner` のバックエンド、量子化した重み、Windows のサービスとしての bonsaiaid、リリースへの窓口の埋め込み |
+| Qualcomm QNN | Windows on Arm のバックエンド `qnn`: bonsaiai-chat → bonsaiaid → エンジンで LFM3-1.7B が動く (fp16、注意で分ける)。行ごとの scale の int8 / int4 の重みを下ろす。残り: 写さない注意の塊と KV キャッシュ、2 つのプログラムの重みを一度だけ持つ、int4 の精度、Windows での bonsaiaid の起動と導入、リリースへの窓口の埋め込み |
 | 仮想化デバイス (VM、クラウド) | 未着手 (未解決を参照) |
 
 ## 未解決

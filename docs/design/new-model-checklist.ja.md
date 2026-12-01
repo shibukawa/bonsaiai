@@ -241,6 +241,18 @@ Mac がないと何も決まらない。ないときは引き継ぎ (`docs/hando
 
 `ovlower` で IR に。既定は int8 (int4 は次のトークンが fp16 と 52 中 22 しか合わない)。今は OpenVINO の CPU で精度だけを確かめられる ([intel.md](intel.md))。
 
+### 4.3 Qualcomm
+
+Core ML のプログラム (MIL) を `qnnlower` で QNN のグラフに下ろす。今は fp16 ([architecture.ja.md](architecture.ja.md) の Qualcomm)。Snapdragon (Windows on Arm、`BONSAIAI_TEST_NPU`、`BONSAIAI_QNN_LIB`) で、`internal/qnn/qnnlower` の:
+
+1. **どのプログラムも下ろせる。** `qnnlower` は知らない演算で止まる。`TestPagedLowers` (`BONSAIAI_TEST_QNN_DIR`) は注意で分けるモデルを bonsaiai-chat と同じに変換し (パート、注意、mass のプログラム)、どれもコンパイルせずに下ろす: 数秒なので最初に。足りない演算は、HTP の対応表 (QAIRT の文書の `SupportedOps.html` の HTP の FP16 の列) を先に見てから `qnnlower` に足す。
+2. **CPU のインタプリタとの logits。** `TestModel` (1 回 1 トークン、`BONSAIAI_TEST_QNN_LAYERS` で先頭の層だけ) は同じ MIL の milcpu と位置ごとに比べる。合格: 相対誤差がおよそ 1e-2 以下で、次のトークンが同じ。層を増やして (1、2、4、全部) 壊れるところを探す。
+3. **どこで壊れるか。** `TestQwen3Intermediates` はキャッシュなしのプログラムの値をすべて出し、fp16 に丸める milcpu と比べる (`BONSAIAI_TEST_QNN_THRESHOLD`): 最初にずれた値の演算を見る。ここまでに見つけた HTP の fp16 の罠。どれも MIL の下ろし方を変えて直した:
+   - e^7 より上の `exp` は 5 % ずれる (blocks.SiLU の x / (1 + exp(−x)) → x · Sigmoid)
+   - fp16 の正規数より下の二乗平均 (ヘッドの norm で 6e-6) は 1 % ずれる (RMSNorm の並び → `RmsNorm`。beta の入力が要る)
+   - あふれは最大値でなく inf になる (Neural Engine は飽和する)。`FP16_CLAMP_OVERFLOW` は HNRD 2.41 が拒む
+4. **速さと最初の起動。** ドライバのコンパイルは fp16 の 1.7B のモデルで約 1 分 (1 GiB までの 7 パート、`Targets` の "qnn"、仮定)。2 回目からはキャッシュのコンパイル済みの context を読む (12 s)。トークン/秒は `BONSAIAI_BACKEND=qnn` で bonsaiai-chat から測る。
+
 ## 5. 量子化: 形式と校正
 
 **いちばん手間がかかり、いちばん効く段。** 4 ビットで失うものはモデルで 10 倍違う (AMD の q4 の KL: PLaMo 3 の訳 0.009、LFM3 0.036、E4B 0.049、E2B 0.097)。詳しさとモデルごとの選択は [quantization.md](quantization.md)。

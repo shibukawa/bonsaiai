@@ -16,7 +16,7 @@ own file ([Neural Engine](apple-neural-engine.md), [Core AI](apple-coreai.md), [
 | AMD XDNA | Windows (Linux for tests) | XRT (`xrt_coreutil.dll`) through `native/xrtshim`, a small C library loaded at run time | `xrt` (on Linux only with `BONSAIAI_BACKEND=xrt`) |
 | Apple Neural Engine | macOS | Core ML through `purego/objc` | `coreml` (default) |
 | Apple Neural Engine | macOS 27 | Core AI through a Swift shim (`libcaishim.dylib`, embedded, loaded with purego) | `coreai` (`WithBackend("coreai")`, `BONSAIAI_BACKEND=coreai`) |
-| Qualcomm Hexagon NPU (Snapdragon X, X2) | Windows on Arm | QNN C API through purego: the `QnnHtp.dll` front end, which runs on the Hexagon NPU Runtime Driver the NPU driver installs | none yet (`internal/qnn` bindings) |
+| Qualcomm Hexagon NPU (Snapdragon X, X2) | Windows on Arm | QNN C API through purego: the `QnnHtp.dll` front end, which runs on the Hexagon NPU Runtime Driver the NPU driver installs | `qnn` (`internal/backend/qnn`: Core ML's MIL programs lowered by `internal/qnn/qnnlower`; program format `qnn`, `BONSAIAI_BACKEND=qnn`) |
 
 ### Intel
 
@@ -117,6 +117,13 @@ Distribution and license:
   build tag `qnnembed`, CI puts the DLL in place from the QAIRT zip).
 - The DLL is never committed, as a file or as Go bytes: the module proxy would keep it for good, and
   the repository would be a standalone distribution. `go get` stays clean.
+- Bao (github.com/moriyoshi/bao, v0.0.9) translates `QnnHtp.dll` into a Go package that loads the
+  DLL's image from memory: `bao build -target windows/arm64 -symbol QnnInterface_getProviders
+  -package qnnhtp -o internal/qnn/qnnhtp QnnHtp.dll`, then `qnn.LoadAddr(qnnhtp.SymbolAddr0())`
+  (`internal/qnn` tests with `-tags qnnbao`). On the X2 Plus it runs as the DLL does (HNRD path,
+  binaries saved and read back, the same speed; +4.6 MB). It has no module handle, so QnnHtp logs
+  "Failed to get library path from the function pointer." and carries on. Bao patches the DLL's
+  code (TLS loads, imports), so the generated package is kept out of the repository for now.
 - Builds from source (`go install`, `bonsaiai-dev`, `go test`, apps linking the engine) set
   `BONSAIAI_QNN_LIB` to a `QnnHtp.dll` the developer took from the QAIRT zip
   (`softwarecenter.qualcomm.com/api/download/software/sdks/Qualcomm_AI_Runtime_Community/All/<v>/v<v>.zip`,
@@ -317,7 +324,7 @@ AMD on Linux (xclbin and full ELF), and small LLMs on every NPU are done. Left:
 | Windows, Intel | Supported; where the driver installs `ze_loader.dll` is not verified |
 | Windows, AMD | `xrt` backend tested on Linux against XRT 2.21; not yet run on Windows |
 | AMD user-mode queues (UMQ) | not started |
-| Qualcomm QNN | Bindings on Windows on Arm (`internal/qnn`: graph, finalize, run, binary saved and read back, all on HNRD). Left: a `GraphRunner` backend, quantized weights, bonsaiaid as a Windows service, embedding the front end in releases |
+| Qualcomm QNN | Backend `qnn` on Windows on Arm: bonsaiai-chat → bonsaiaid → engine runs LFM3-1.7B (fp16, split at its attention); int8 / int4 weights a scale a row lowered. Left: attention chunks and the KV cache without copies, the weights of two programs held once, int4 quality, bonsaiaid started and installed on Windows, embedding the front end in releases |
 | Virtualized devices (VM, cloud) | not started (see Open) |
 
 ## Open

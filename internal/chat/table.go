@@ -279,7 +279,7 @@ type npuEntry struct {
 }
 
 // NPUVendors are the NPU vendors a model's npu names.
-var NPUVendors = []string{"apple", "amd", "intel"}
+var NPUVendors = []string{"apple", "amd", "intel", "qualcomm"}
 
 // targetEntry is a target of a model's targets.
 type targetEntry struct {

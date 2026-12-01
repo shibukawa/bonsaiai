@@ -218,6 +218,8 @@ func vendorOf(info *npuinfo.Info) string {
 				return "amd"
 			case 0x8086:
 				return "intel"
+			case 0x4D4F4351: // "QCOM": the Snapdragon's Hexagon NPU
+				return "qualcomm"
 			}
 		}
 	}

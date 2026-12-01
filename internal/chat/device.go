@@ -62,6 +62,8 @@ func hereVendor() string {
 		return "intel"
 	case llm.ProgramBackend(b) == llm.BackendCoreML: // coreml, coreai
 		return "apple"
+	case b == llm.BackendQNN:
+		return "qualcomm"
 	}
 	infos, _ := bonsaiai.Enumerate(context.Background())
 	for _, info := range infos {

@@ -184,7 +184,7 @@ const TierAuto = -1
 // autoTiers is the choice TierAuto stands for, by the weight format and the backend: the cache
 // that overflows is the Neural Engine's, so another NPU gets the tier whatever the format.
 func autoTiers(format, backend string) []int {
-	if backend != llm.BackendIntel && format != "lut4" {
+	if backend != llm.BackendIntel && backend != llm.BackendQNN && format != "lut4" {
 		return nil
 	}
 	return []int{4096}
@@ -295,13 +295,13 @@ func TokenizerFiles(arch string) []string {
 }
 
 // programDir is where the programs for a backend go in a model's directory: Core ML's and Core
-// AI's exports next to the checkpoint (as the image models' exports), Intel's in intel/, so that
-// one directory serves all.
+// AI's exports next to the checkpoint (as the image models' exports), Intel's in intel/ and the
+// Hexagon NPU's in qnn/, so that one directory serves all.
 func programDir(dir, backend string) (string, error) {
-	if backend != llm.BackendIntel {
+	if backend != llm.BackendIntel && backend != llm.BackendQNN {
 		return dir, nil
 	}
-	d := filepath.Join(dir, "intel")
+	d := filepath.Join(dir, backend)
 	return d, os.MkdirAll(d, 0o755)
 }
 
@@ -330,8 +330,11 @@ func doneFile(out string) string {
 
 // targetName is what logs call the NPU the programs are for.
 func targetName(backend string) string {
-	if backend == llm.BackendIntel {
+	switch backend {
+	case llm.BackendIntel:
 		return "Intel's NPU"
+	case llm.BackendQNN:
+		return "the Hexagon NPU"
 	}
 	return "the Neural Engine"
 }
@@ -543,8 +546,8 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 		}
 	}
 	progs := []prog{{seq: 1, parts: 2}, pre}
-	if backend == llm.BackendIntel {
-		progs[0].parts = 0
+	if backend == llm.BackendIntel || backend == llm.BackendQNN {
+		progs[0].parts = 0 // as many parts as the target's size takes
 	}
 	if s.Draft > 1 {
 		progs[0] = prog{seq: s.Draft}
@@ -911,7 +914,7 @@ func onePrograms(model llm.Model, format, backend, prefill string, draft, tiers 
 	switch {
 	case prefill == PrefillOff:
 		return true, "prefill off (--prefill, or the model's definition for this machine's memory)"
-	case prefill == PrefillOn || draft <= 1 || backend == llm.BackendIntel || shared:
+	case prefill == PrefillOn || draft <= 1 || backend == llm.BackendIntel || backend == llm.BackendQNN || shared:
 		return false, "" // reading prompts one token per call would be far slower; the cache is the Neural Engine's
 	}
 	gen, read := programBytes(model, format, kvOnly)
@@ -1262,7 +1265,7 @@ func programOptions(a *llm.Arch, model llm.Model, p program) (llm.Options, error
 	set()
 	opts.Backend = p.backend
 	opts.Format = cmp.Or(p.format, a.DefaultFormatFor(model, p.backend))
-	if p.backend != llm.BackendIntel && !strings.HasPrefix(opts.Format, "int") {
+	if p.backend != llm.BackendIntel && p.backend != llm.BackendQNN && !strings.HasPrefix(opts.Format, "int") {
 		opts.Quant = "kmeans-minmax"
 	}
 	opts.Seq, opts.Cache, opts.Paged, opts.LastRow, opts.Hidden, opts.KVOnly = p.seq, p.cache, p.paged, p.lastRow, p.hidden, p.kvOnly

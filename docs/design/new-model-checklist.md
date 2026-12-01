@@ -241,6 +241,18 @@ The export's name: `~/models/NAME.amd-npu2-q4` (or `NAME.amd-npu2`); on a machin
 
 To IR with `ovlower`, int8 by default (int4 matched fp16's next token only 22/52). Only accuracy on OpenVINO's CPU can be checked so far ([intel.md](intel.md)).
 
+### 4.3 Qualcomm
+
+The Core ML program (MIL) lowered to a QNN graph with `qnnlower`, fp16 for now ([architecture.md](architecture.md), Qualcomm). On a Snapdragon (Windows on Arm, `BONSAIAI_TEST_NPU`, `BONSAIAI_QNN_LIB`), in `internal/qnn/qnnlower`:
+
+1. **Every program lowers.** `qnnlower` stops at an operation it does not know. `TestPagedLowers` (`BONSAIAI_TEST_QNN_DIR`) converts a model split at its attention as bonsaiai-chat does (the parts, the attention, mass programs) and lowers each without compiling: seconds, so run it first. Add a missing operation to `qnnlower` with the HTP's support table (the QAIRT docs' `SupportedOps.html`: the HTP's FP16 column) checked first.
+2. **The logits against the CPU interpreter.** `TestModel` (one token a call, `BONSAIAI_TEST_QNN_LAYERS` for the first layers) compares each position with milcpu on the same MIL. Pass: relative error about 1e-2 or less and the same next token. Going up in layers (1, 2, 4, all) finds where it breaks.
+3. **Where it breaks.** `TestQwen3Intermediates` outputs every value of a program without a cache and compares it with milcpu rounding to fp16 (`BONSAIAI_TEST_QNN_THRESHOLD`): the first value off is the operation to look at. The HTP's fp16 traps found so far, each fixed by lowering the MIL otherwise:
+   - `exp` past about e^7 is 5 % off (blocks.SiLU's x / (1 + exp(−x)) → x · Sigmoid)
+   - A mean of squares below fp16's normal range (6e-6 in a head norm) is 1 % off (the RMSNorm sequence → `RmsNorm`, which needs its beta input)
+   - Overflow gives inf, not the largest value (the Neural Engine saturates); `FP16_CLAMP_OVERFLOW` is refused by HNRD 2.41
+4. **Speed and the first start.** The driver compiles about a minute for a 1.7B model in fp16 (7 parts of up to 1 GiB, `Targets` "qnn", assumed); later starts read the compiled context from the cache (12 s). Measure tokens/s through bonsaiai-chat with `BONSAIAI_BACKEND=qnn`.
+
 ## 5. Quantization: format and calibration
 
 **The stage that takes the most work and pays the most.** 4-bit loss differs tenfold between models (AMD q4 KL: PLaMo 3 translations 0.009, LFM3 0.036, E4B 0.049, E2B 0.097). Details and per-model choices in [quantization.md](quantization.md).

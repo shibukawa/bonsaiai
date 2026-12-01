@@ -1,0 +1,188 @@
+//go:build arm64
+
+package qnnlower
+
+import (
+	"errors"
+	"fmt"
+	"math"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/shibukawa/bonsaiai/internal/mlpackage"
+	"github.com/shibukawa/bonsaiai/internal/qnn"
+)
+
+// Model is a .mlpackage built and finalized on the HTP, run as a decode.Program.
+type Model struct {
+	Program  *Program
+	Finalize time.Duration // QnnGraph_finalize: HNRD's compile
+	ctx      *qnn.Context
+	g        *qnn.Graph
+	in, out  map[string][]byte
+}
+
+// OpenPackage builds the main function of the .mlpackage at path in a new context of b and
+// finalizes it. extra are MIL values to output as well (Lower).
+func OpenPackage(b *qnn.Backend, path string, extra ...string) (*Model, error) {
+	m, err := mlpackage.ReadModel(path)
+	if err != nil {
+		return nil, err
+	}
+	fn := m.GetMlProgram().GetFunctions()["main"]
+	if fn == nil {
+		return nil, errors.New("qnnlower: no main function")
+	}
+	f, err := os.Open(filepath.Join(path, "Data", "com.apple.CoreML", "weights", "weight.bin"))
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	ctx, err := b.NewContext()
+	if err != nil {
+		return nil, err
+	}
+	g, err := ctx.NewGraph("main", graphConfigs()...)
+	if err != nil {
+		ctx.Close()
+		return nil, err
+	}
+	p, err := Lower(g, fn, f, extra...)
+	if err != nil {
+		ctx.Close()
+		return nil, err
+	}
+	start := time.Now()
+	if err := g.Finalize(); err != nil {
+		ctx.Close()
+		return nil, fmt.Errorf("qnnlower: %s: %w", path, err)
+	}
+	md := &Model{Program: p, Finalize: time.Since(start), ctx: ctx, g: g, in: map[string][]byte{}, out: map[string][]byte{}}
+	for name, sh := range p.InShape {
+		md.in[name] = make([]byte, 2*numel(sh))
+	}
+	for name, sh := range p.OutShape {
+		md.out[name] = make([]byte, 2*numel(sh))
+	}
+	return md, nil
+}
+
+func fp16Graph() qnn.HTPGraphConfig {
+	c := qnn.HTPGraphConfig{Option: qnn.HTPGraphPrecision}
+	c.U[0] = qnn.PrecisionFloat16
+	return c
+}
+
+func (m *Model) run() error { return m.Execute(m.in, m.out) }
+
+// Close frees the context.
+func (m *Model) Close() error { return m.ctx.Close() }
+
+// ioBytes is the size of the inputs and outputs a run copies.
+func (m *Model) ioBytes() int {
+	n := 0
+	for _, b := range m.in {
+		n += len(b)
+	}
+	for _, b := range m.out {
+		n += len(b)
+	}
+	return n
+}
+
+// Meta describes a built model's inputs and outputs, saved with its context binary so that the
+// binary runs without the MIL program.
+type Meta struct {
+	Inputs, Outputs []TensorMeta
+	Ops             map[string]int
+}
+
+// TensorMeta is one application tensor of the graph.
+type TensorMeta struct {
+	Name string
+	ID   uint32
+	Dims []int
+}
+
+// Meta returns the description of the model's inputs and outputs.
+func (m *Model) Meta() Meta {
+	md := Meta{Ops: m.Program.Ops}
+	for name, t := range m.Program.Inputs {
+		md.Inputs = append(md.Inputs, TensorMeta{Name: name, ID: t.V2.ID, Dims: m.Program.InShape[name]})
+	}
+	for name, t := range m.Program.Outputs {
+		md.Outputs = append(md.Outputs, TensorMeta{Name: name, ID: t.V2.ID, Dims: m.Program.OutShape[name]})
+	}
+	return md
+}
+
+// Binary serializes the model's finalized context.
+func (m *Model) Binary() ([]byte, error) { return m.ctx.Binary() }
+
+// LoadBinary reads back a context binary of a model with its Meta.
+func LoadBinary(b *qnn.Backend, bin []byte, meta Meta) (*Model, error) {
+	ctx, err := b.LoadContext(bin)
+	if err != nil {
+		return nil, err
+	}
+	g, err := ctx.Retrieve("main")
+	if err != nil {
+		ctx.Close()
+		return nil, err
+	}
+	p := &Program{Inputs: map[string]*qnn.Tensor{}, Outputs: map[string]*qnn.Tensor{},
+		InShape: map[string][]int{}, OutShape: map[string][]int{}, Ops: meta.Ops}
+	m := &Model{Program: p, ctx: ctx, g: g, in: map[string][]byte{}, out: map[string][]byte{}}
+	for _, t := range meta.Inputs {
+		p.Inputs[t.Name] = qnn.TensorRef(t.ID, t.Name, qnn.TensorAppWrite, qnn.DataTypeFloat16, dims(t.Dims))
+		p.InShape[t.Name] = t.Dims
+		m.in[t.Name] = make([]byte, 2*numel(t.Dims))
+	}
+	for _, t := range meta.Outputs {
+		p.Outputs[t.Name] = qnn.TensorRef(t.ID, t.Name, qnn.TensorAppRead, qnn.DataTypeFloat16, dims(t.Dims))
+		p.OutShape[t.Name] = t.Dims
+		m.out[t.Name] = make([]byte, 2*numel(t.Dims))
+	}
+	return m, nil
+}
+
+// Execute runs the graph with the named buffers (fp16 bytes) as its inputs and outputs.
+func (m *Model) Execute(in, out map[string][]byte) error {
+	ins := make([]qnn.Tensor, 0, len(in))
+	for name, buf := range in {
+		t, ok := m.Program.Inputs[name]
+		if !ok {
+			return fmt.Errorf("qnnlower: no input %s", name)
+		}
+		c := *t
+		c.SetBuffer(buf)
+		ins = append(ins, c)
+	}
+	outs := make([]qnn.Tensor, 0, len(out))
+	for name, buf := range out {
+		t, ok := m.Program.Outputs[name]
+		if !ok {
+			return fmt.Errorf("qnnlower: no output %s", name)
+		}
+		c := *t
+		c.SetBuffer(buf)
+		outs = append(outs, c)
+	}
+	return m.g.Execute(ins, outs)
+}
+
+// Optimization, when not 0, is the HTP compiler's optimization level for the graphs built
+// (QNN_HTP_GRAPH_OPTIMIZATION_TYPE_FINALIZE_OPTIMIZATION_FLAG: 1 a fast compile, 3 the most).
+var Optimization int
+
+func graphConfigs() []qnn.HTPGraphConfig {
+	cfgs := []qnn.HTPGraphConfig{fp16Graph()}
+	if Optimization != 0 {
+		// QnnHtpGraph_OptimizationOption_t: the type, then its value as a float
+		c := qnn.HTPGraphConfig{Option: qnn.HTPGraphOptimization}
+		c.U[0] = 3 | uint64(math.Float32bits(float32(Optimization)))<<32
+		cfgs = append(cfgs, c)
+	}
+	return cfgs
+}

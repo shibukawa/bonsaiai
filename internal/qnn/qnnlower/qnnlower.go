@@ -1,0 +1,861 @@
+//go:build arm64
+
+// Package qnnlower builds a MIL program made by internal/mlpackage as a QNN graph for the HTP
+// (Qualcomm's Hexagon NPU), as internal/ovlower writes one as OpenVINO IR: the architectures of
+// internal/llm describe their models once, as MIL, and each MIL operation becomes one or a few
+// QNN operations of the qti.aisw package.
+//
+// The translation is strict: an operation, an input or a setting it does not know stops it with
+// an error. Every value is fp16; weights must be fp16 (a quantized form is not lowered yet).
+package qnnlower
+
+import (
+	"encoding/binary"
+	"fmt"
+	"io"
+	"math"
+
+	"github.com/shibukawa/bonsaiai/internal/binview"
+	"github.com/shibukawa/bonsaiai/internal/milspec"
+	"github.com/shibukawa/bonsaiai/internal/mlpackage"
+	"github.com/shibukawa/bonsaiai/internal/qnn"
+	"github.com/shibukawa/bonsaiai/internal/vecops"
+)
+
+// Program is a MIL function built in a QNN graph: its inputs and outputs by MIL name.
+type Program struct {
+	Inputs, Outputs   map[string]*qnn.Tensor
+	InShape, OutShape map[string][]int
+	// Ops counts the QNN operations added, by type.
+	Ops map[string]int
+}
+
+// Lower adds the MIL function fn to the graph g (not finalized). weights is the MIL weight
+// file (weight.bin) that fn's blob values point into. extra names MIL values computed inside
+// the function to output as well (under their names), to compare them.
+func Lower(g *qnn.Graph, fn *milspec.Function, weights io.ReaderAt, extra ...string) (p *Program, err error) {
+	block := fn.GetBlockSpecializations()[fn.GetOpset()]
+	if block == nil {
+		return nil, fmt.Errorf("qnnlower: the function has no block for opset %q", fn.GetOpset())
+	}
+	l := &lowerer{
+		g: g, weights: weights,
+		vals: map[string]*value{}, consts: map[string]*milspec.Value{}, alias: map[string]string{},
+		outName: map[string]string{},
+		skip:    map[string]bool{}, silu: map[string]string{}, rms: map[string]rmsNorm{}, quant: map[string]*milspec.Operation{}, qw: map[string]*value{},
+		p: &Program{Inputs: map[string]*qnn.Tensor{}, Outputs: map[string]*qnn.Tensor{},
+			InShape: map[string][]int{}, OutShape: map[string][]int{}, Ops: map[string]int{}},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			if e, ok := r.(lowerError); ok {
+				p, err = nil, e.err
+				return
+			}
+			panic(r)
+		}
+	}()
+	l.lower(fn, block, extra)
+	return l.p, nil
+}
+
+type value struct {
+	t     *qnn.Tensor
+	shape []int
+}
+
+type lowerer struct {
+	g       *qnn.Graph
+	weights io.ReaderAt
+	vals    map[string]*value             // MIL values built so far
+	consts  map[string]*milspec.Value     // MIL const operations, built when used as a tensor
+	alias   map[string]string             // identity outputs: the value they pass on
+	outName map[string]string             // MIL values that are the function's outputs: the output's name
+	skip    map[string]bool               // operations folded into another (silu)
+	silu    map[string]string             // real_div outputs that are x / (1 + exp(-x)): their x
+	quant   map[string]*milspec.Operation // constexpr_blockwise_shift_scale outputs: weights in int8 or int4
+	qw      map[string]*value             // quantized weights built
+	rms     map[string]rmsNorm            // mul outputs that are a * rsqrt(mean(a * a) + eps) over the last axis
+	p       *Program
+	n       int // helper tensors made so far, for unique names
+}
+
+type lowerError struct{ err error }
+
+func (l *lowerer) fail(format string, args ...any) {
+	panic(lowerError{fmt.Errorf("qnnlower: "+format, args...)})
+}
+
+func (l *lowerer) check(err error) {
+	if err != nil {
+		panic(lowerError{fmt.Errorf("qnnlower: %w", err)})
+	}
+}
+
+func (l *lowerer) lower(fn *milspec.Function, block *milspec.Block, extra []string) {
+	producer := map[string]*milspec.Operation{}
+	for _, op := range block.GetOperations() {
+		for _, o := range op.GetOutputs() {
+			producer[o.GetName()] = op
+		}
+		if op.GetType() == "const" {
+			l.consts[op.GetOutputs()[0].GetName()] = op.GetAttributes()["val"]
+		}
+		if op.GetType() == "identity" {
+			if n := op.GetInputs()["x"].GetArguments()[0].GetName(); n != "" {
+				l.alias[op.GetOutputs()[0].GetName()] = n
+			}
+		}
+	}
+	// An output is the tensor of the operation that computes it, unless that is an input, a
+	// constant or another output's: then a copy is made under its name.
+	copies := map[string]bool{}
+	for _, o := range block.GetOutputs() {
+		src := l.resolve(o)
+		op := producer[src]
+		if op == nil || op.GetType() == "const" || l.outName[src] != "" {
+			copies[o] = true
+			continue
+		}
+		l.outName[src] = o
+	}
+	l.findSiLU(block, producer)
+	l.findRMSNorm(block, producer)
+	var extras []string
+	for _, e := range extra {
+		if op := producer[e]; op != nil && op.GetType() != "const" && op.GetType() != "identity" && l.outName[e] == "" && !l.skip[e] {
+			l.outName[e] = e
+			extras = append(extras, e)
+		}
+	}
+	for _, in := range fn.GetInputs() {
+		tt := in.GetType().GetTensorType()
+		if tt == nil || tt.GetDataType() != milspec.DataType_FLOAT16 {
+			l.fail("input %s is not an fp16 tensor", in.GetName())
+		}
+		shape := shapeOf(in.GetType())
+		t := l.tensor(in.GetName(), qnn.TensorAppWrite, shape, nil)
+		l.vals[in.GetName()] = &value{t: t, shape: shape}
+		l.p.Inputs[in.GetName()], l.p.InShape[in.GetName()] = t, shape
+	}
+	for _, op := range block.GetOperations() {
+		l.op(op)
+	}
+	for _, o := range block.GetOutputs() {
+		v := l.value(o)
+		if copies[o] {
+			t := l.tensor(o, qnn.TensorAppRead, v.shape, nil)
+			l.node("Reshape", nil, []*qnn.Tensor{v.t}, t)
+			v = &value{t: t, shape: v.shape}
+		}
+		l.p.Outputs[o], l.p.OutShape[o] = v.t, v.shape
+	}
+	for _, e := range extras {
+		v := l.vals[e]
+		l.p.Outputs[e], l.p.OutShape[e] = v.t, v.shape
+	}
+}
+
+func (l *lowerer) resolve(name string) string {
+	for {
+		a, ok := l.alias[name]
+		if !ok {
+			return name
+		}
+		name = a
+	}
+}
+
+// tensor creates a graph tensor of fp16 values (data for a static one).
+func (l *lowerer) tensor(name string, typ uint32, shape []int, data []byte) *qnn.Tensor {
+	t, err := l.g.Tensor(qnn.TensorSpec{Name: name, Type: typ, DataType: qnn.DataTypeFloat16, Dims: dims(shape), Data: data})
+	l.check(err)
+	return t
+}
+
+// out creates the tensor for an operation's MIL output: the function's output when it is one.
+func (l *lowerer) out(name string, shape []int) *qnn.Tensor {
+	if o := l.outName[name]; o != "" {
+		return l.tensor(o, qnn.TensorAppRead, shape, nil)
+	}
+	return l.tensor(name, qnn.TensorNative, shape, nil)
+}
+
+// tmp creates a native tensor for a step inside one MIL operation.
+func (l *lowerer) tmp(base string, shape []int) *qnn.Tensor {
+	l.n++
+	return l.tensor(fmt.Sprintf("%s__%d", base, l.n), qnn.TensorNative, shape, nil)
+}
+
+func (l *lowerer) node(typ string, params []qnn.Param, in []*qnn.Tensor, out *qnn.Tensor) {
+	l.n++
+	l.check(l.g.Node(fmt.Sprintf("%s_%d", typ, l.n), typ, params, in, []*qnn.Tensor{out}))
+	l.p.Ops[typ]++
+}
+
+// value returns the built value of a MIL name, building a constant on first use.
+func (l *lowerer) value(name string) *value {
+	name = l.resolve(name)
+	if v, ok := l.vals[name]; ok {
+		return v
+	}
+	if q, ok := l.quant[name]; ok {
+		v := l.dequantized(name, q)
+		l.vals[name] = v
+		return v
+	}
+	c, ok := l.consts[name]
+	if !ok {
+		l.fail("value %s is not defined", name)
+	}
+	v := l.constant(name, c)
+	l.vals[name] = v
+	return v
+}
+
+func (l *lowerer) binding(b *milspec.Argument_Binding) *value {
+	if n := b.GetName(); n != "" {
+		return l.value(n)
+	}
+	l.n++
+	return l.constant(fmt.Sprintf("imm__%d", l.n), b.GetValue())
+}
+
+func (l *lowerer) in(op *milspec.Operation, key string) *value {
+	a := op.GetInputs()[key]
+	if a == nil || len(a.GetArguments()) != 1 {
+		l.fail("%s %s: input %s missing", op.GetType(), opName(op), key)
+	}
+	return l.binding(a.GetArguments()[0])
+}
+
+func (l *lowerer) has(op *milspec.Operation, key string) bool {
+	a := op.GetInputs()[key]
+	return a != nil && len(a.GetArguments()) > 0
+}
+
+// constOf returns the input key of op as a constant, or nil when absent.
+func (l *lowerer) constOf(op *milspec.Operation, key string) *milspec.Value {
+	a := op.GetInputs()[key]
+	if a == nil || len(a.GetArguments()) == 0 {
+		return nil
+	}
+	b := a.GetArguments()[0]
+	if n := b.GetName(); n != "" {
+		c, ok := l.consts[l.resolve(n)]
+		if !ok {
+			l.fail("%s %s: input %s must be a constant", op.GetType(), opName(op), key)
+		}
+		return c
+	}
+	return b.GetValue()
+}
+
+func (l *lowerer) ints(op *milspec.Operation, key string, def ...int64) []int64 {
+	c := l.constOf(op, key)
+	if c == nil {
+		if def == nil {
+			l.fail("%s %s: input %s missing", op.GetType(), opName(op), key)
+		}
+		return def
+	}
+	tv := c.GetImmediateValue().GetTensor()
+	if tv == nil || tv.GetInts() == nil {
+		l.fail("%s %s: input %s is not an immediate int32 constant", op.GetType(), opName(op), key)
+	}
+	return binview.Convert[int64](tv.GetInts().GetValues())
+}
+
+func (l *lowerer) bools(op *milspec.Operation, key string, n int) []bool {
+	c := l.constOf(op, key)
+	if c == nil {
+		return make([]bool, n)
+	}
+	v := c.GetImmediateValue().GetTensor().GetBools().GetValues()
+	if len(v) != n {
+		l.fail("%s %s: %s has %d values for rank %d", op.GetType(), opName(op), key, len(v), n)
+	}
+	return v
+}
+
+func (l *lowerer) boolean(op *milspec.Operation, key string) bool {
+	c := l.constOf(op, key)
+	if c == nil {
+		return false
+	}
+	v := c.GetImmediateValue().GetTensor().GetBools().GetValues()
+	return len(v) == 1 && v[0]
+}
+
+func (l *lowerer) float(op *milspec.Operation, key string, def float32) float32 {
+	c := l.constOf(op, key)
+	if c == nil {
+		return def
+	}
+	raw, shape := l.decode(c)
+	if len(raw) != 2 || numel(shape) != 1 {
+		l.fail("%s %s: input %s is not a float scalar", op.GetType(), opName(op), key)
+	}
+	return vecops.F16Value(binary.LittleEndian.Uint16(raw))
+}
+
+// decode returns a float constant as fp16 bytes with its shape.
+func (l *lowerer) decode(c *milspec.Value) (raw []byte, shape []int) {
+	shape = shapeOf(c.GetType())
+	if bf := c.GetBlobFileValue(); bf != nil {
+		bt, data, err := mlpackage.ReadBlob(l.weights, bf.GetOffset())
+		l.check(err)
+		switch bt {
+		case mlpackage.BlobFloat16:
+			return data, shape
+		case mlpackage.BlobFloat32:
+			return f32ToF16(data), shape
+		}
+		l.fail("weight blobs of type %d are not lowered (fp16 only)", bt)
+	}
+	tv := c.GetImmediateValue().GetTensor()
+	if tv == nil {
+		l.fail("unsupported constant %v", c)
+	}
+	switch c.GetType().GetTensorType().GetDataType() {
+	case milspec.DataType_FLOAT16:
+		return tv.GetBytes().GetValues(), shape
+	case milspec.DataType_FLOAT32:
+		return f32ToF16(binview.EncodeLE(tv.GetFloats().GetValues())), shape
+	}
+	l.fail("constants of type %v are not lowered as tensors", c.GetType().GetTensorType().GetDataType())
+	return nil, nil
+}
+
+func (l *lowerer) constant(name string, c *milspec.Value) *value {
+	raw, shape := l.decode(c)
+	if len(shape) == 0 {
+		shape = []int{1}
+	}
+	return &value{t: l.tensor(name, qnn.TensorStatic, shape, raw), shape: shape}
+}
+
+// ranked returns v with leading 1s up to rank n, as numpy broadcasting sees it.
+func (l *lowerer) ranked(v *value, n int) *value {
+	if len(v.shape) >= n {
+		return v
+	}
+	shape := append(make([]int, n-len(v.shape)), v.shape...)
+	for i := 0; i < n-len(v.shape); i++ {
+		shape[i] = 1
+	}
+	t := l.tmp("rank", shape)
+	l.node("Reshape", nil, []*qnn.Tensor{v.t}, t)
+	return &value{t: t, shape: shape}
+}
+
+var binaryOps = map[string]string{"add": "ElementWiseAdd", "sub": "ElementWiseSubtract", "mul": "ElementWiseMultiply",
+	"real_div": "ElementWiseDivide", "maximum": "ElementWiseMaximum", "minimum": "ElementWiseMinimum"}
+
+var unaryOps = map[string]string{"exp": "ElementWiseExp", "sigmoid": "Sigmoid", "sin": "ElementWiseSin", "cos": "ElementWiseCos",
+	"tanh": "Tanh", "relu": "Relu", "sqrt": "ElementWiseSquareRoot", "abs": "ElementWiseAbs"}
+
+var reduceOps = map[string]string{"reduce_mean": "ReduceMean", "reduce_max": "ReduceMax", "reduce_sum": "ReduceSum"}
+
+func (l *lowerer) op(op *milspec.Operation) {
+	typ := op.GetType()
+	if len(op.GetOutputs()) != 1 {
+		l.fail("%s: %d outputs", typ, len(op.GetOutputs()))
+	}
+	name := op.GetOutputs()[0].GetName()
+	if typ == "const" {
+		l.consts[name] = op.GetAttributes()["val"]
+		return
+	}
+	if typ == "constexpr_blockwise_shift_scale" {
+		l.quant[name] = op // built where it is read: quantized for a linear, else in fp16
+		return
+	}
+	if l.skip[name] {
+		return
+	}
+	if dt := op.GetOutputs()[0].GetType().GetTensorType().GetDataType(); dt != milspec.DataType_FLOAT16 {
+		l.fail("%s %s: output of type %v (fp16 only)", typ, name, dt)
+	}
+	shape := shapeOf(op.GetOutputs()[0].GetType())
+	if len(shape) == 0 {
+		shape = []int{1}
+	}
+	set := func(t *qnn.Tensor) { l.vals[name] = &value{t: t, shape: shape} }
+	emit := func(qtyp string, params []qnn.Param, in ...*qnn.Tensor) {
+		t := l.out(name, shape)
+		l.node(qtyp, params, in, t)
+		set(t)
+	}
+	if r, ok := l.rms[name]; ok {
+		// RmsNorm: the HTP's fp16 mean of squares and rsqrt lose about 1% when the mean is under
+		// fp16's normal range (a head norm's 6e-6)
+		x := l.value(r.x)
+		n := x.shape[len(x.shape)-1]
+		gamma := make([]byte, 2*n)
+		for i := 0; i < n; i++ {
+			binary.LittleEndian.PutUint16(gamma[2*i:], vecops.F16Bits(1))
+		}
+		g := l.tensor(name+"__gamma", qnn.TensorStatic, []int{n}, gamma)
+		beta := l.tensor(name+"__beta", qnn.TensorStatic, []int{n}, make([]byte, 2*n)) // the HTP's fp16 RmsNorm takes it
+		p, err := l.g.ParamU32s("axes", name+"__axes", []uint32{uint32(len(x.shape) - 1)})
+		l.check(err)
+		emit("RmsNorm", []qnn.Param{l.g.ParamF32("epsilon", r.eps), p}, x.t, g, beta)
+		return
+	}
+	if a, ok := l.silu[name]; ok {
+		// x / (1 + exp(-x)) as x times sigmoid(x): the HTP's exp is about 5% off past e^7
+		x := l.value(a)
+		s := l.tmp(name+"__sigmoid", x.shape)
+		l.node("Sigmoid", nil, []*qnn.Tensor{x.t}, s)
+		emit("ElementWiseMultiply", nil, x.t, s)
+		return
+	}
+	switch typ {
+	case "identity":
+		if _, ok := l.alias[name]; !ok {
+			emit("Reshape", nil, l.in(op, "x").t)
+		}
+	case "add", "sub", "mul", "real_div", "maximum", "minimum":
+		x, y := l.ranked(l.in(op, "x"), len(shape)), l.ranked(l.in(op, "y"), len(shape))
+		emit(binaryOps[typ], nil, x.t, y.t)
+	case "exp", "sigmoid", "sin", "cos", "tanh", "relu", "sqrt", "abs":
+		emit(unaryOps[typ], nil, l.in(op, "x").t)
+	case "rsqrt":
+		// 1 / sqrt(x + epsilon)
+		x := l.in(op, "x")
+		eps := l.float(op, "epsilon", 1e-12)
+		e := l.tensor(fmt.Sprintf("%s__eps", name), qnn.TensorStatic, ones(len(shape)), f16Bytes(eps))
+		s := l.tmp(name, shape)
+		l.node("ElementWiseAdd", nil, []*qnn.Tensor{x.t, e}, s)
+		emit("ElementWiseRsqrt", nil, s)
+	case "softmax":
+		ax := axis(l.ints(op, "axis", -1)[0], len(shape))
+		emit("Softmax", []qnn.Param{l.g.ParamU32("axis", ax), l.g.ParamF32("beta", 1)}, l.in(op, "x").t)
+	case "reduce_mean", "reduce_max", "reduce_sum":
+		x := l.in(op, "x")
+		var axes []uint32
+		for _, a := range l.ints(op, "axes") {
+			axes = append(axes, axis(a, len(x.shape)))
+		}
+		p, err := l.g.ParamU32s("axes", name+"__axes", axes)
+		l.check(err)
+		emit(reduceOps[typ], []qnn.Param{p, l.g.ParamBool("keep_dims", l.boolean(op, "keep_dims"))}, x.t)
+	case "matmul":
+		params := []qnn.Param{l.g.ParamBool("transpose_in0", l.boolean(op, "transpose_x")), l.g.ParamBool("transpose_in1", l.boolean(op, "transpose_y"))}
+		emit("MatMul", params, l.in(op, "x").t, l.in(op, "y").t)
+	case "linear":
+		l.linear(op, name, shape, set)
+	case "reshape":
+		emit("Reshape", nil, l.in(op, "x").t)
+	case "transpose":
+		var perm []uint32
+		for _, a := range l.ints(op, "perm") {
+			perm = append(perm, axis(a, len(shape)))
+		}
+		p, err := l.g.ParamU32s("perm", name+"__perm", perm)
+		l.check(err)
+		emit("Transpose", []qnn.Param{p}, l.in(op, "x").t)
+	case "slice_by_index":
+		l.slice(op, name, shape, set)
+	case "concat":
+		if l.boolean(op, "interleave") {
+			l.fail("concat %s: interleave is not supported", name)
+		}
+		var xs []*qnn.Tensor
+		for _, a := range op.GetInputs()["values"].GetArguments() {
+			xs = append(xs, l.binding(a).t)
+		}
+		emit("Concat", []qnn.Param{l.g.ParamU32("axis", axis(l.ints(op, "axis")[0], len(shape)))}, xs...)
+	default:
+		l.fail("operation %s (%s) is not supported", typ, name)
+	}
+}
+
+// linear is x · weightᵀ (+ bias) with x of any rank: FullyConnected over the rows of x seen as
+// a matrix, then the MIL shape again.
+func (l *lowerer) linear(op *milspec.Operation, name string, shape []int, set func(*qnn.Tensor)) {
+	x := l.in(op, "x")
+	var w *value
+	if a := op.GetInputs()["weight"].GetArguments(); len(a) == 1 && a[0].GetName() != "" {
+		if q, ok := l.quant[l.resolve(a[0].GetName())]; ok {
+			w = l.quantizedWeight(l.resolve(a[0].GetName()), q)
+		}
+	}
+	if w == nil {
+		w = l.in(op, "weight")
+	}
+	if len(w.shape) != 2 {
+		l.fail("linear %s: weight of rank %d", name, len(w.shape))
+	}
+	k, n := w.shape[1], w.shape[0]
+	rows := numel(x.shape) / k
+	in := []*qnn.Tensor{x.t, w.t}
+	x2 := x.t
+	if len(x.shape) != 2 {
+		x2 = l.tmp(name+"__x", []int{rows, k})
+		l.node("Reshape", nil, []*qnn.Tensor{x.t}, x2)
+		in[0] = x2
+	}
+	if l.has(op, "bias") {
+		in = append(in, l.in(op, "bias").t)
+	}
+	if len(shape) == 2 {
+		t := l.out(name, shape)
+		l.node("FullyConnected", nil, in, t)
+		set(t)
+		return
+	}
+	y := l.tmp(name+"__y", []int{rows, n})
+	l.node("FullyConnected", nil, in, y)
+	t := l.out(name, shape)
+	l.node("Reshape", nil, []*qnn.Tensor{y}, t)
+	set(t)
+}
+
+// slice is MIL's slice_by_index with the masks resolved against the input's shape into
+// StridedSlice's ranges; a squeezed axis is reshaped away after.
+func (l *lowerer) slice(op *milspec.Operation, name string, shape []int, set func(*qnn.Tensor)) {
+	x := l.in(op, "x")
+	n := len(x.shape)
+	one := make([]int64, n)
+	for i := range one {
+		one[i] = 1
+	}
+	begin, end, stride := l.ints(op, "begin"), l.ints(op, "end"), l.ints(op, "stride", one...)
+	bm, em, sq := l.bools(op, "begin_mask", n), l.bools(op, "end_mask", n), l.bools(op, "squeeze_mask", n)
+	ranges := make([]int32, 0, 3*n)
+	sliced := make([]int, n)
+	squeeze := false
+	for i := 0; i < n; i++ {
+		d := int64(x.shape[i])
+		b, e, s := begin[i], end[i], stride[i]
+		if s <= 0 {
+			l.fail("slice_by_index %s: stride %d", name, s)
+		}
+		if bm[i] {
+			b = 0
+		}
+		if em[i] {
+			e = d
+		}
+		if b < 0 {
+			b += d
+		}
+		if e < 0 {
+			e += d
+		}
+		b, e = min(max(b, 0), d), min(max(e, 0), d)
+		if sq[i] {
+			e, squeeze = b+1, true
+		}
+		ranges = append(ranges, int32(b), int32(e), int32(s))
+		sliced[i] = int((e - b + s - 1) / s)
+	}
+	p, err := l.g.ParamI32s("ranges", name+"__ranges", []uint32{uint32(n), 3}, ranges)
+	l.check(err)
+	if !squeeze && equal(sliced, shape) {
+		t := l.out(name, shape)
+		l.node("StridedSlice", []qnn.Param{p}, []*qnn.Tensor{x.t}, t)
+		set(t)
+		return
+	}
+	s := l.tmp(name+"__s", sliced)
+	l.node("StridedSlice", []qnn.Param{p}, []*qnn.Tensor{x.t}, s)
+	t := l.out(name, shape)
+	l.node("Reshape", nil, []*qnn.Tensor{s}, t)
+	set(t)
+}
+
+func axis(a int64, rank int) uint32 {
+	if a < 0 {
+		a += int64(rank)
+	}
+	return uint32(a)
+}
+
+func shapeOf(t *milspec.ValueType) []int {
+	tt := t.GetTensorType()
+	shape := make([]int, len(tt.GetDimensions()))
+	for i, d := range tt.GetDimensions() {
+		shape[i] = int(d.GetConstant().GetSize())
+	}
+	return shape
+}
+
+func dims(shape []int) []uint32 {
+	d := make([]uint32, len(shape))
+	for i, x := range shape {
+		d[i] = uint32(x)
+	}
+	return d
+}
+
+func ones(n int) []int {
+	s := make([]int, n)
+	for i := range s {
+		s[i] = 1
+	}
+	return s
+}
+
+func numel(shape []int) int {
+	n := 1
+	for _, d := range shape {
+		n *= d
+	}
+	return n
+}
+
+func equal(a, b []int) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func f16Bytes(v float32) []byte {
+	b := make([]byte, 2)
+	binary.LittleEndian.PutUint16(b, vecops.F16Bits(v))
+	return b
+}
+
+func f32ToF16(raw []byte) []byte {
+	out := make([]byte, len(raw)/2)
+	for i := 0; i < len(raw)/4; i++ {
+		binary.LittleEndian.PutUint16(out[2*i:], vecops.F16Bits(math.Float32frombits(binary.LittleEndian.Uint32(raw[4*i:]))))
+	}
+	return out
+}
+
+func opName(op *milspec.Operation) string {
+	if len(op.GetOutputs()) > 0 {
+		return op.GetOutputs()[0].GetName()
+	}
+	return "?"
+}
+
+// findSiLU finds blocks.SiLU's x / (1 + exp(-x)) (mul by -1, exp, add 1, real_div) whose steps
+// nothing else reads, to build it as x times sigmoid(x).
+func (l *lowerer) findSiLU(block *milspec.Block, producer map[string]*milspec.Operation) {
+	uses := map[string]int{}
+	for _, op := range block.GetOperations() {
+		for _, a := range op.GetInputs() {
+			for _, b := range a.GetArguments() {
+				if n := b.GetName(); n != "" {
+					uses[n]++
+				}
+			}
+		}
+	}
+	for _, o := range block.GetOutputs() {
+		uses[o]++
+	}
+	arg := func(op *milspec.Operation, key string) string {
+		a := op.GetInputs()[key]
+		if a == nil || len(a.GetArguments()) != 1 {
+			return ""
+		}
+		return a.GetArguments()[0].GetName()
+	}
+	isConst := func(op *milspec.Operation, key string, want float32) bool {
+		c := l.constOf(op, key)
+		if c == nil {
+			return false
+		}
+		raw, shape := l.decode(c)
+		return numel(shape) == 1 && len(raw) == 2 && vecops.F16Value(binary.LittleEndian.Uint16(raw)) == want
+	}
+	for _, div := range block.GetOperations() {
+		if div.GetType() != "real_div" {
+			continue
+		}
+		x, den := arg(div, "x"), arg(div, "y")
+		add := producer[den]
+		if x == "" || add == nil || add.GetType() != "add" || uses[den] != 1 {
+			continue
+		}
+		var e string
+		switch {
+		case isConst(add, "y", 1):
+			e = arg(add, "x")
+		case isConst(add, "x", 1):
+			e = arg(add, "y")
+		}
+		exp := producer[e]
+		if exp == nil || exp.GetType() != "exp" || uses[e] != 1 {
+			continue
+		}
+		neg := producer[arg(exp, "x")]
+		if neg == nil || neg.GetType() != "mul" || uses[arg(exp, "x")] != 1 {
+			continue
+		}
+		switch {
+		case arg(neg, "x") == x && isConst(neg, "y", -1):
+		case arg(neg, "y") == x && isConst(neg, "x", -1):
+		default:
+			continue
+		}
+		l.silu[div.GetOutputs()[0].GetName()] = x
+		for _, op := range []*milspec.Operation{neg, exp, add} {
+			l.skip[op.GetOutputs()[0].GetName()] = true
+		}
+	}
+}
+
+type rmsNorm struct {
+	x   string
+	eps float32
+}
+
+// findRMSNorm finds a * rsqrt(reduce_mean(a * a, last axis, keep_dims) + eps) whose steps
+// nothing else reads, to build it as one RmsNorm (with unit gamma; the weight's mul stays).
+func (l *lowerer) findRMSNorm(block *milspec.Block, producer map[string]*milspec.Operation) {
+	uses := map[string]int{}
+	for _, op := range block.GetOperations() {
+		for _, a := range op.GetInputs() {
+			for _, b := range a.GetArguments() {
+				if n := b.GetName(); n != "" {
+					uses[n]++
+				}
+			}
+		}
+	}
+	for _, o := range block.GetOutputs() {
+		uses[o]++
+	}
+	arg := func(op *milspec.Operation, key string) string {
+		a := op.GetInputs()[key]
+		if a == nil || len(a.GetArguments()) != 1 {
+			return ""
+		}
+		return a.GetArguments()[0].GetName()
+	}
+	for _, mul := range block.GetOperations() {
+		if mul.GetType() != "mul" {
+			continue
+		}
+		for _, k := range [][2]string{{"x", "y"}, {"y", "x"}} {
+			a, r := arg(mul, k[0]), arg(mul, k[1])
+			rs := producer[r]
+			if a == "" || rs == nil || rs.GetType() != "rsqrt" || uses[r] != 1 {
+				continue
+			}
+			ms := producer[arg(rs, "x")]
+			if ms == nil || ms.GetType() != "reduce_mean" || uses[arg(rs, "x")] != 1 || !l.boolean(ms, "keep_dims") {
+				continue
+			}
+			axes := l.ints(ms, "axes")
+			shape := shapeOf(mul.GetOutputs()[0].GetType())
+			if len(axes) != 1 || (axes[0] != -1 && int(axes[0]) != len(shape)-1) {
+				continue
+			}
+			sq := producer[arg(ms, "x")]
+			if sq == nil || sq.GetType() != "mul" || uses[arg(ms, "x")] != 1 || arg(sq, "x") != a || arg(sq, "y") != a {
+				continue
+			}
+			l.rms[mul.GetOutputs()[0].GetName()] = rmsNorm{x: a, eps: l.float(rs, "epsilon", 1e-12)}
+			for _, op := range []*milspec.Operation{sq, ms, rs} {
+				l.skip[op.GetOutputs()[0].GetName()] = true
+			}
+			break
+		}
+	}
+}
+
+// qparts reads a constexpr_blockwise_shift_scale (the symmetric intN formats): its codes, one a
+// byte, their bits and shape, and the fp16 scales with their shape (one a block along the last axis).
+func (l *lowerer) qparts(op *milspec.Operation) (codes []int8, bits uint32, shape []int, scales []float32, sshape []int) {
+	if l.has(op, "offset") {
+		l.fail("%s: quantized weights with an offset are not lowered (the intN formats are symmetric)", opName(op))
+	}
+	data, scale := l.constOf(op, "data"), l.constOf(op, "scale")
+	if data == nil || scale == nil || data.GetBlobFileValue() == nil {
+		l.fail("%s: data and scale must be constants in the weight file", opName(op))
+	}
+	shape, sshape = shapeOf(data.GetType()), shapeOf(scale.GetType())
+	bt, raw, err := mlpackage.ReadBlob(l.weights, data.GetBlobFileValue().GetOffset())
+	l.check(err)
+	n := numel(shape)
+	codes = make([]int8, n)
+	switch bt {
+	case mlpackage.BlobInt8:
+		bits = 8
+		for i := range codes {
+			codes[i] = int8(raw[i])
+		}
+	case mlpackage.BlobInt4:
+		bits = 4
+		for i := range codes {
+			nib := raw[i/2] >> (4 * (i % 2)) & 15 // the low nibble first
+			codes[i] = int8(nib<<4) >> 4
+		}
+	default:
+		l.fail("%s: codes of blob type %d are not lowered", opName(op), bt)
+	}
+	sraw, _ := l.decode(scale)
+	scales = make([]float32, len(sraw)/2)
+	for i := range scales {
+		scales[i] = vecops.F16Value(binary.LittleEndian.Uint16(sraw[2*i:]))
+	}
+	if len(sshape) != len(shape) {
+		l.fail("%s: data %v and scale %v", opName(op), shape, sshape)
+	}
+	for i := 0; i < len(shape)-1; i++ {
+		if sshape[i] != shape[i] {
+			l.fail("%s: scales over blocks of %d rows; only blocks along the last axis are lowered", opName(op), shape[i]/sshape[i])
+		}
+	}
+	return codes, bits, shape, scales, sshape
+}
+
+// quantizedWeight is a linear's weight [out, in] in int8 or int4 with a scale a row, as the HTP's
+// FullyConnected takes it with fp16 activations (AXIS_SCALE_OFFSET for 8 bits,
+// BW_AXIS_SCALE_OFFSET for 4); scales over blocks of a row the HTP's driver does not take
+// (docs/design/quantization.md), so such a weight is dequantized to fp16.
+func (l *lowerer) quantizedWeight(name string, op *milspec.Operation) *value {
+	if v, ok := l.qw[name]; ok {
+		return v
+	}
+	codes, bits, shape, scales, sshape := l.qparts(op)
+	if len(shape) != 2 || sshape[1] != 1 {
+		v := l.value(name)
+		l.qw[name] = v
+		return v
+	}
+	enc := uint32(qnn.EncodingAxis)
+	if bits != 8 {
+		enc = qnn.EncodingBwAxis
+	}
+	data := make([]byte, len(codes))
+	for i, c := range codes {
+		data[i] = byte(c)
+	}
+	t, err := l.g.Tensor(qnn.TensorSpec{Name: name, Type: qnn.TensorStatic, DataType: qnn.DataTypeSFixed8, Dims: dims(shape), Data: data,
+		Block: &qnn.BlockQuant{Encoding: enc, Bits: bits, Scales: scales}})
+	l.check(err)
+	v := &value{t: t, shape: shape}
+	l.qw[name] = v
+	l.p.Ops["weights int"+fmt.Sprint(bits)]++
+	return v
+}
+
+// dequantized is a constexpr_blockwise_shift_scale's value in fp16, for a reader other than a
+// linear's weight.
+func (l *lowerer) dequantized(name string, op *milspec.Operation) *value {
+	codes, _, shape, scales, sshape := l.qparts(op)
+	last, blocks := shape[len(shape)-1], sshape[len(sshape)-1]
+	per := last / blocks
+	raw := make([]byte, 2*len(codes))
+	for i, c := range codes {
+		row, col := i/last, i%last
+		s := scales[row*blocks+col/per]
+		binary.LittleEndian.PutUint16(raw[2*i:], vecops.F16Bits(float32(c)*s))
+	}
+	return &value{t: l.tensor(name, qnn.TensorStatic, shape, raw), shape: shape}
+}

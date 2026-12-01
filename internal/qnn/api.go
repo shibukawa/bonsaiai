@@ -5,6 +5,7 @@ package qnn
 import (
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"runtime"
 	"unsafe"
@@ -91,6 +92,9 @@ type API struct {
 	tensorCreateGraphTensor func(graph uintptr, t *Tensor) uint64
 	deviceGetPlatformInfo   func(logger uintptr, info *unsafe.Pointer) uint64
 	deviceFreePlatformInfo  func(logger uintptr, info unsafe.Pointer) uint64
+	deviceGetInfrastructure func(infra *unsafe.Pointer) uint64
+	perfCreate              func(deviceID, coreID uint32, id *uint32) uint64
+	perfSet                 func(id uint32, cfg **powerConfig) uint64
 	deviceCreate            func(logger uintptr, config **deviceConfig, device *uintptr) uint64
 	deviceFree              func(device uintptr) uint64
 	logCreate               func(cb uintptr, level uint32, logger *uintptr) uint64
@@ -111,8 +115,23 @@ func Load(path string) (*API, error) {
 	if err != nil {
 		return nil, err
 	}
+	addr, err := lib.Sym("QnnInterface_getProviders")
+	if err != nil {
+		return nil, err
+	}
+	a, err := LoadAddr(addr)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	a.Lib = lib
+	return a, nil
+}
+
+// LoadAddr binds the HTP provider of a QnnHtp front end already in the process, by the address
+// of its QnnInterface_getProviders (a front end Load did not load: one linked in by Bao).
+func LoadAddr(getProvidersAddr uintptr) (*API, error) {
 	var getProviders func(list *unsafe.Pointer, n *uint32) uint64
-	if err := lib.Bind(&getProviders, "QnnInterface_getProviders"); err != nil {
+	if err := dl.BindAddr(&getProviders, getProvidersAddr); err != nil {
 		return nil, err
 	}
 	var list unsafe.Pointer
@@ -128,13 +147,13 @@ func Load(path string) (*API, error) {
 		if hdr.BackendID != BackendIDHTP {
 			continue
 		}
-		a := &API{Lib: lib, ProviderName: gostr(hdr.ProviderName), Version: hdr.APIVersion}
+		a := &API{ProviderName: gostr(hdr.ProviderName), Version: hdr.APIVersion}
 		if err := a.bind(unsafe.Add(p, 40)); err != nil {
 			return nil, err
 		}
 		return a, nil
 	}
-	return nil, fmt.Errorf("qnn: %s has no HTP provider", path)
+	return nil, errors.New("qnn: no HTP provider")
 }
 
 func (a *API) bind(table unsafe.Pointer) error {
@@ -159,6 +178,7 @@ func (a *API) bind(table unsafe.Pointer) error {
 		{fnTensorCreateGraphTensor, &a.tensorCreateGraphTensor},
 		{fnDeviceGetPlatformInfo, &a.deviceGetPlatformInfo},
 		{fnDeviceFreePlatformInfo, &a.deviceFreePlatformInfo},
+		{fnDeviceInfrastructure, &a.deviceGetInfrastructure},
 		{fnDeviceCreate, &a.deviceCreate},
 		{fnDeviceFree, &a.deviceFree},
 		{fnLogCreate, &a.logCreate},
@@ -208,10 +228,11 @@ type Backend struct {
 	// Info is the platform info the device was created from.
 	Info []DeviceInfo
 
-	api    *API
-	h      uintptr
-	device uintptr
-	logger uintptr
+	api     *API
+	h       uintptr
+	device  uintptr
+	logger  uintptr
+	powerID uint32 // the HTP power config id of SetPerf, 0 before
 }
 
 // NewBackend creates the HTP backend. When level is not 0, the backend logs messages up to level
@@ -506,4 +527,71 @@ func parsePlatformInfo(p unsafe.Pointer) []DeviceInfo {
 		out = append(out, di)
 	}
 	return out
+}
+
+func (g *Graph) param(name string, typ uint32) Param {
+	n := cstr(name)
+	g.keep = append(g.keep, n)
+	return Param{Type: typ, Name: &n[0]}
+}
+
+// ParamBool is a bool8 scalar parameter.
+func (g *Graph) ParamBool(name string, v bool) Param {
+	p := g.param(name, ParamScalar)
+	p.U[0] = DataTypeBool8
+	if v {
+		p.U[1] = 1
+	}
+	return p
+}
+
+// ParamU32 is a uint32 scalar parameter.
+func (g *Graph) ParamU32(name string, v uint32) Param {
+	p := g.param(name, ParamScalar)
+	p.U[0], p.U[1] = DataTypeUint32, uint64(v)
+	return p
+}
+
+// ParamF32 is a float32 scalar parameter.
+func (g *Graph) ParamF32(name string, v float32) Param {
+	p := g.param(name, ParamScalar)
+	p.U[0], p.U[1] = DataTypeFloat32, uint64(math.Float32bits(v))
+	return p
+}
+
+// ParamTensor is a tensor parameter: a static tensor of the graph (from Tensor) given by value.
+func (g *Graph) ParamTensor(name string, t *Tensor) Param {
+	p := g.param(name, ParamTensor)
+	*(*Tensor)(unsafe.Pointer(&p.U[0])) = *t
+	return p
+}
+
+// ParamU32s is a tensor parameter of uint32 values, made a static tensor named tensorName.
+func (g *Graph) ParamU32s(name, tensorName string, v []uint32) (Param, error) {
+	return g.paramInts(name, tensorName, DataTypeUint32, []uint32{uint32(len(v))}, u32Bytes(v))
+}
+
+// ParamI32s is a tensor parameter of int32 values of the given shape, made a static tensor.
+func (g *Graph) ParamI32s(name, tensorName string, dims []uint32, v []int32) (Param, error) {
+	u := make([]uint32, len(v))
+	for i, x := range v {
+		u[i] = uint32(x)
+	}
+	return g.paramInts(name, tensorName, DataTypeInt32, dims, u32Bytes(u))
+}
+
+func (g *Graph) paramInts(name, tensorName string, dt uint32, dims []uint32, data []byte) (Param, error) {
+	t, err := g.Tensor(TensorSpec{Name: tensorName, Type: TensorStatic, DataType: dt, Dims: dims, Data: data})
+	if err != nil {
+		return Param{}, err
+	}
+	return g.ParamTensor(name, t), nil
+}
+
+func u32Bytes(v []uint32) []byte {
+	b := make([]byte, 4*len(v))
+	for i, x := range v {
+		b[4*i], b[4*i+1], b[4*i+2], b[4*i+3] = byte(x), byte(x>>8), byte(x>>16), byte(x>>24)
+	}
+	return b
 }

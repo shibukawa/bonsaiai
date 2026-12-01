@@ -33,6 +33,46 @@ NPU ごとの重みの形式、形式と校正の方法の選び方、モデル�
 
 `int4` (行ごと)、`int4-g128`、`int8`、`fp16`。lutN はない (`checkIntelFormats` が断る)。`llm.IntelFormat` が Neural Engine の形式を読み替える: lut4 → int4、lut6 と lut8 → int8。アーキテクチャが自分で決めることもできる (`Arch.IntelFormat`、`IntelFormatter`)。多くのモデルの既定は int8: 次のトークンが fp16 と 52 中 51 一致、int4 は 22 (重み 1.6 GiB、int4 の 2 倍)。PLaMo 3 2B: int4 KL 0.72、int4-g128 0.32、int8 0.0025。[Intel](intel.md) を参照。
 
+### Qualcomm の Hexagon NPU (QNN、HTP)
+
+プログラムは Core ML の MIL を QNN のグラフに下ろしたもの (`internal/qnn/qnnlower`)。今は fp16 だけ (`checkQNNFormats`)。fp16 の活性化で HTP の `FullyConnected` が取る重みは Snapdragon X2 Plus (HNRD 2.41、窓口 2.52) で次のとおり。どれも対称で、値ひとつに int8 の器ひとつ:
+
+| 重み | QNN の符号化 | HNRD 2.41 で |
+|---|---|---|
+| `fp16` | | 取る |
+| int8、行ごとの scale | `AXIS_SCALE_OFFSET` | 取る |
+| int4 (か 2)、行ごとの scale | `BW_AXIS_SCALE_OFFSET` | 取る。8 ビットは `addNode` が拒む |
+| int8 / int4、入力のブロックごとの scale | `BLOCK`、`BW_FLOAT_BLOCK` | `QnnTensor_createGraphTensor` で `NOT_SUPPORTED`。HTP の演算の文書には載っている (`BLOCK`: V81、`BW_FLOAT_BLOCK`: V69) |
+
+4096 × 4096 の `FullyConnected` を 8 つ、1 行 (`internal/qnn` の `TestQuantBandwidth`):
+
+| | fp16 | int8 (行) | int4 (行) |
+|---|---|---|---|
+| ドライバの DCVS (投票なし) | 3.09 ms (87 GB/s) | 3.16 ms | 1.97 ms |
+| burst の投票 (`qnn.PerfBurst`) | 2.82 ms (95 GB/s) | 2.36 ms | 1.26 ms |
+
+- burst の投票がないと int8 は fp16 より速くない: 半分のバイトを同じ時間で読むので、時間を決めるのは読みではなく展開。int4 は fp16 の 1.5 倍、burst で 2.4 倍。
+- 1 層の誤差は、展開した重みの float64 に対して 2e-4 (fp16)、3.5e-4 (int8、int4): 符号ではなく HTP の演算の誤差。
+- `qnnlower` は linear が読む `int8` と `int4` の形式 (行ごとの scale の `constexpr_blockwise_shift_scale`) をこれらの符号化に下ろす。ほかで読む重みや、行のブロックごとの scale の重みは fp16 に展開する。
+
+モデルでは、Qwen3-0.6B (`internal/qnn/qnnlower` の `TestQuantKL`: キャッシュつきで 1 回 1 トークン、256 位置、HTP 上の同じプログラムの fp16 に対する KL、`-quant mse`):
+
+| 形式 | README の KL 平均 / 中央値 / p95、top-1 | GPL-3 の KL 平均 / p95、top-1 |
+|---|---|---|
+| `int8` | 0.0056 / 0.0027 / 0.013、95.3 % | 0.035 / 0.152、91.8 % |
+| `int4` | 1.52 / 1.23 / 4.22、43.8 % | 2.33 / 7.48、44.1 % |
+
+int8 は保つ。丸めの int4 は 0.6B のモデルでは使えない (ほかの NPU の Qwen3.5-0.8B と同じく MLP)。1 回の呼び出し (24 位置)、ms:
+
+| | fp16 | `int8` | fp16、MLP を `int8` |
+|---|---|---|---|
+| 既定のコンパイル | 17.8 | 41.7 | 28.1 |
+| burst の投票 | 13.0 | 32.0 | 22.6 |
+| 最適化 3 (`qnnlower.Optimization`) | 19.6 | 22.1 | 15.6 |
+| burst と最適化 3 | 13.1 | 17.1 | 11.8 |
+
+量子化した重みが得になるのはコンパイラの最高の最適化 (`QNN_HTP_GRAPH_OPTIMIZATION_TYPE_FINALIZE_OPTIMIZATION_FLAG` 3) のときだけで、既定では fp16 より遅い。burst の fp16 (13.1 ms) は 1.2 GB の読みの下限ぐらいなので、バイトを減らせばまだ得はあるが、HTP の展開がその大半を取り返す: MLP を int8 にして 10 % 速い。
+
 ### AMD の XDNA (IRON)
 
 | 形式 | 1 重みのビット | 並び | 使う所 |
@@ -219,3 +259,4 @@ codes:
 - Qwen2.5-Coder 14B (変換も校正もしていない)。Qwen2.5-Coder の AMD の形
 - gpt-oss の AMD の注意を GPTQ と合わせて q6 に (注意は層の転送の 36 %)
 - ANE のコンパイルのキャッシュの容量 (3.2〜4.8 GiB の間に見えた) は aned の側で確かめていない
+- Qualcomm: 大きいモデル (Qwen3-1.7B、LFM3-1.7B) の int4、回転 (Qwen3 にはまだ `Rotation` がない) と GPTQ と合わせて。2.41 より新しい HNRD でのブロックの符号化。最適化 3 を既定にするか (コンパイルの時間)
