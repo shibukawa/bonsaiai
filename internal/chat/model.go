@@ -994,7 +994,7 @@ func besideBytes(config, mtp, format, backend string) int64 {
 // layer, 2048 0.63, 4096 0.93 and 8192 1.49: a conversation of 150 tokens went from 44.1 to 53.7
 // tokens a second. Core ML puts the attention of 8 tokens a call over chunks under 4096 on the
 // CPU (the chain leaves such a program out), so it starts at 4096: 42.4 to 47.9. Intel's NPU is
-// not measured (docs/design/llm-engine.md).
+// not measured; the Hexagon NPU from 512 (docs/design/llm-engine.md).
 func shortestChunk(backend string, want int) int {
 	switch {
 	case want == PagedOff:
@@ -1005,6 +1005,11 @@ func shortestChunk(backend string, want int) int {
 		return 1024
 	case backend == "" || backend == llm.BackendCoreML:
 		return 4096
+	case backend == llm.BackendQNN:
+		// each call copies its chunk's keys and values in (client buffers): on a Snapdragon X2
+		// Plus, LFM3-1.7B answering 120 tokens took 11.1 tokens a second over 8192 alone, 14.5
+		// from 1024, 15.3 from 512 and from 256
+		return 512
 	}
 	return 0
 }

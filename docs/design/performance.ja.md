@@ -70,12 +70,14 @@ Snapdragon X2 Plus (X2P42100、32 GB、NPU ドライバ 30.0.220.11010、HNRD 2.
 | 変更 | 得たもの | 代償 | 詳しく |
 |---|---|---|---|
 | コンパイルのキャッシュの context binary (`.qnn`、`.qnn.json`) | LFM3-1.7B の起動 1m06s (コンパイル) → 12 s | | [architecture.ja.md](architecture.ja.md) |
-| `PowerPerformance` で burst の投票 (`qnn.PerfBurst`) | 8 × 4096² を 1 行: fp16 −9 %、int8 −25 %、int4 −36 % | 電力は測っていない。既定は DCVS をドライバに任せる | [quantization.ja.md](quantization.ja.md) |
+| burst の投票 (`qnn.PerfBurst`: `PowerPerformance`、または `BONSAIAI_DEV=qnn.perf=burst`) | bonsaiai-chat の LFM3-1.7B 15.3 → 23〜27 トークン/秒。8 × 4096² を 1 行: fp16 −9 %、int8 −25 %、int4 −36 % | 電力は測っていない。既定は DCVS をドライバに任せる | [quantization.ja.md](quantization.ja.md) |
+| 512 の塊からの注意のプログラム (`shortestChunk`) | LFM3-1.7B、短い答え: 8192 だけで 11.1 トークン/秒 → 1024 から 14.5、512 から 15.3 (256 も同じ) | | [llm-engine.ja.md](llm-engine.ja.md) |
+| コンパイルした context を走らせる前に binary から読み戻す | 1 つのプロセスでコンパイルしたモデルが動く (後のグラフの重みが割り当てられず "Could not allocate persistent weights buffer"、そのあと `GRAPH_DOES_NOT_EXIST` だった) | | [architecture.ja.md](architecture.ja.md) |
 | 行ごとの scale の int8 / int4 の重み (`AXIS_SCALE_OFFSET`、`BW_AXIS_SCALE_OFFSET`)、最適化 3 でコンパイル | 層だけで: int4 は fp16 の 1.5 倍、burst で 2.4 倍。Qwen3-0.6B: burst で MLP を int8 にして 1 回 −10 % (13.1 に対して 11.8 ms) | 0.6B では int4 は使えない (KL 1.5)。最適化 3 でなければ fp16 より遅い | [quantization.ja.md](quantization.ja.md) |
 | `blocks.SiLU` を x · `Sigmoid` で下ろす | Qwen3-0.6B が正しくなる (HTP の `exp` は e^7 より上で 5 % ずれ、4 層で NaN) | | [architecture.ja.md](architecture.ja.md) |
 | MIL の RMSNorm を `RmsNorm` で下ろす | ヘッドの norm の二乗平均 (6e-6、fp16 の正規数より下) 1 % → fp16 の範囲 | | [architecture.ja.md](architecture.ja.md) |
 
-今の位置 (断りがなければ 1 回 1 トークン): Qwen3-0.6B を分けずに fp16、キャッシュ 128 / 512 / 2048: 50.4 / 39〜41 / 16.2 トークン/秒。キャッシュは呼び出しのたびに client buffer で出し入れされ (15 / 59 / 235 MB)、それが時間を決める。bonsaiai-chat の LFM3-1.7B (注意で分ける、8192 の塊、下書き 7): 15.5 トークン/秒。
+今の位置: bonsaiai-chat の LFM3-1.7B (fp16、注意で分ける、512 からの塊、下書き 7、burst): 短い答えで 23〜27 トークン/秒、7758 トークンのプロンプトのあとで 23.6。プロンプトは 19.3 s で読んだ (402 トークン/秒、1 回 128)。3.4 GB の読みの下限ぐらい (95 GB/s で 1 トークン 36 ms)。コンパイラの最適化の段階 (2、3) と下書きの有無は、実行ごとのばらつき (±3 トークン/秒) の中だった。Qwen3-0.6B を分けずに fp16、キャッシュ 128 / 512 / 2048: burst なしで 50.4 / 39〜41 / 16.2 トークン/秒。キャッシュは呼び出しのたびに client buffer で出し入れされる (15 / 59 / 235 MB)。
 
 ### Mac の MoE
 
@@ -247,8 +249,8 @@ AMD の手法で Apple と Intel に持っていけそうなもの (試してい
 
 - fp16 の重みを 122〜127 GB/s で読んだのは一度の作業だけ (ロガーなし、投票なし)。その後はどれも 82〜97。burst 以外の投票 (powersaver、balanced、high) は何も変えなかった: HNRD 2.41 は burst だけを取るのかもしれない
 - NPU の電力とエネルギー (カウンタはまだ読んでいない)。burst がトークンあたりのエネルギーを増やすか
-- 呼び出しごとに写す KV キャッシュと注意の塊 (client buffer): ドライバの rpcmem で `QnnMem_register`、8192 より短い塊 (`AddSmaller`)
-- 2 つのプログラムの重みを二重に持つ (LFM3-1.7B で 3.4 GB ずつ)。最初の読み込みのログの `Failed to map buffer of size 757071872`
+- 呼び出しごとに写す注意の塊 (client buffer): 512 からの塊で 7758 トークンまで費用は見えない。32K より長いのは測っていない (ドライバの rpcmem で `QnnMem_register` すれば写さなくて済む)
+- 2 つのプログラムの重みを二重に持つ (LFM3-1.7B で 3.4 GB ずつ)。モデルをコンパイルする間は NPU への割り当てがまだ失敗する (`Failed to map buffer`)。読み戻せば動く
 - Snapdragon X (V73): 何も動かしていない
 
 ### AMD
