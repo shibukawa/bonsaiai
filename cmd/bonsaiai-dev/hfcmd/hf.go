@@ -730,6 +730,12 @@ func checkPin(ctx context.Context, w io.Writer, m chat.Model, repo, target, pin 
 		for _, want := range wants {
 			rel := hubRel(want.Path)
 			e, err := read(rel)
+			if imp, can := amdImported(m, want); err != nil && can {
+				// the export made by hand, which the commands take in its place
+				if ie, ierr := read(hubRel(imp.Path)); ierr == nil {
+					want, rel, e, err = imp, hubRel(imp.Path), ie, nil
+				}
+			}
 			switch {
 			case err != nil:
 				report(rel, "missing (bonsaiai-dev models hf push)", true)

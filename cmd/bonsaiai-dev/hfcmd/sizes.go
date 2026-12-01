@@ -69,7 +69,8 @@ func (s SizesCmd) Run(d *devopt.Defs) error {
 			ents := r.entries
 			if r.group == groupAMD {
 				if ws, err := amdWants(ctx, m); err == nil && len(ws) > 0 {
-					ents = slices.DeleteFunc(slices.Clone(ents), func(f found) bool { return f.want.Path != ws[0].Path })
+					imp, _ := amdImported(m, ws[0])
+					ents = slices.DeleteFunc(slices.Clone(ents), func(f found) bool { return f.want.Path != ws[0].Path && f.want.Path != imp.Path })
 				}
 			}
 			var d, dl int64

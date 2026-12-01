@@ -37,6 +37,15 @@ var AMDFiles = []string{"onnx/" + Graphs.Estimator, "onnx/" + Graphs.Vocoder, "o
 // AMDExportName is the name of the export for AMD's NPU: NAME.amd-npu2 in lower case.
 func AMDExportName(name string) string { return strings.ToLower(name) + ".amd-npu2" }
 
+// Family is the family of Supertonic's models in the definitions.
+const Family = "supertonic"
+
+// IsModel reports whether a model is Supertonic's: of its family, or of its repository (a model
+// an app derived from the definitions keeps the repository, not the family).
+func IsModel(m chat.Model) bool {
+	return m.Family == Family || strings.HasPrefix(strings.TrimPrefix(m.Source(), "hf:"), "Supertone/")
+}
+
 // amdModel is model.json of an export of AMDTool.
 type amdModel struct {
 	Kind  string `json:"kind"`

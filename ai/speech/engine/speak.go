@@ -285,14 +285,8 @@ func supertonicLang(lang string) string {
 	return "na"
 }
 
-// supertonicFamily is the family of Supertonic's models in the definitions.
-const supertonicFamily = "supertonic"
-
-// isSupertonic reports whether a model is Supertonic's: of its family, or of its repository
-// (a model an app derived from the definitions keeps the repository, not the family).
-func isSupertonic(m catalog.Model) bool {
-	return m.Family == supertonicFamily || strings.HasPrefix(strings.TrimPrefix(m.Source(), "hf:"), "Supertone/")
-}
+// isSupertonic reports whether a model is Supertonic's (supertonic.IsModel).
+func isSupertonic(m catalog.Model) bool { return supertonic.IsModel(m) }
 
 // prepareSupertonic downloads Supertonic 3 and, for the NPU, converts the programs of its flow
 // and its vocoder (a model of device cpu runs on ONNX Runtime alone). On AMD's NPU the graphs
