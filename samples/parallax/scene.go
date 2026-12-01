@@ -36,8 +36,13 @@ const (
 
 // uniforms are what the shader is given for a view: where the eye is on the screen (y down),
 // the nearest point's move in pixels, and how much of the picture is shown.
+//
+// The farthest move is that of the nearest point or of the farthest, whichever is farther from
+// Focus: with Focus in the middle the near and the far points share the move, and less of the
+// picture's edge is cut off for the same move between them.
 func (p Params) uniforms(v View, width int) (viewX, viewY, shift, focus, zoom float64) {
-	return v.X, -v.Y, p.Strength * float64(width), p.Focus, 1 - 2*p.Strength
+	most := max(p.Focus, 1-p.Focus)
+	return v.X, -v.Y, p.Strength * float64(width), p.Focus, 1 - 2*p.Strength*most
 }
 
 // Scene is a picture with how near each of its points is.
@@ -99,26 +104,189 @@ func Layers(near []float32, k float64) []float32 {
 	return out
 }
 
+// Curve is how a nearness is mapped before it moves the picture, 0 to 0 and 1 to 1, rising.
+type Curve func(n float64) float64
+
+// LogCurve is the curve of Layers: log(1 + k n) / log(1 + k); k of 0 leaves the nearness as it is.
+func LogCurve(k float64) Curve {
+	if k <= 0 {
+		return func(n float64) float64 { return n }
+	}
+	scale := 1 / math.Log1p(k)
+	return func(n float64) float64 { return math.Log1p(k*max(n, 0)) * scale }
+}
+
+// evenBins are the bins of EvenCurve's count, and evenSteepest how much steeper than a straight
+// line it may rise at its steepest.
+const (
+	evenBins     = 256
+	evenSteepest = 4.0
+)
+
+// EvenCurve is a curve made from the picture's own nearness: the nearness that many of its
+// points have is spread over more of the move, and the nearness few have (the gap between a thing
+// and what is far behind it) over less, so that each part of the picture has a share of the move
+// by how much of the picture it is. A fixed curve suits one kind of picture: Layers' log curve
+// pulls the far layers of a landscape apart, but in a picture of things close by (a cat lying on
+// a sofa) it pushes them all to the near end, where they move as one. This one spreads the far
+// layers of a landscape about as much, and the things close by over the whole move.
+//
+// It is laid over Layers' log curve by far, which first pulls the far layers apart (a lake, the
+// forest behind it and the mountains are few bins of the nearness, and would otherwise move as
+// one): the count of the points at each curved nearness, summed (an even spread of the picture
+// over the move), with each bin's count cut at evenSteepest times an even share so that no step
+// of the depth is made too steep (the depth model's small errors would tear the picture there),
+// mixed with the log curve itself by 1 - even so that no part of the move goes flat. even of 0
+// is the log curve.
+func EvenCurve(near []float32, even, far float64) Curve {
+	under := LogCurve(far)
+	if even <= 0 || len(near) == 0 {
+		return under
+	}
+	var count [evenBins]float64
+	for _, n := range near {
+		count[min(max(int(under(float64(n))*evenBins), 0), evenBins-1)]++
+	}
+	cap := evenSteepest * float64(len(near)) / evenBins
+	var cut float64
+	for i, c := range count {
+		if c > cap {
+			cut += c - cap
+			count[i] = cap
+		}
+	}
+	var lut [evenBins + 1]float64
+	var sum float64
+	for i, c := range count {
+		sum += c + cut/evenBins
+		lut[i+1] = sum
+	}
+	for i := range lut {
+		x := float64(i) / evenBins
+		lut[i] = (1-even)*x + even*lut[i]/sum
+	}
+	return func(n float64) float64 {
+		x := min(max(under(n), 0), 1) * evenBins
+		i := min(int(x), evenBins-1)
+		return lut[i] + (lut[i+1]-lut[i])*(x-float64(i))
+	}
+}
+
+// Apply is the nearness mapped by the curve.
+func (c Curve) Apply(near []float32) []float32 {
+	out := make([]float32, len(near))
+	for i, n := range near {
+		out[i] = float32(c(float64(n)))
+	}
+	return out
+}
+
+// Bulge is a nearness of w x h with its things made rounder. The ground about a thing is the
+// farthest nearness within a sixth of the picture's larger side (the thing taken away), smoothed;
+// a thing's rise is how much nearer it is than that ground. The rise smoothed over a 16th of the
+// side is highest in the thing's middle and lower at its outline, and is added, k times, over the
+// thing (where it rises), not over the ground about it, and less as the nearness nears 1 so that
+// the nearest things do not go flat against it. A mascot sunk in cushions, which the depth model
+// sees as nearly flat, then swells to its middle as a body. k of 0 leaves the nearness as it is.
+func Bulge(near []float32, w, h int, k float64) []float32 {
+	if k <= 0 {
+		return near
+	}
+	blur := func(v []float32, r int) []float32 {
+		r = max(r, 1)
+		v = boxBlur(boxBlur(v, w, h, r, 1, 0), w, h, r, 0, 1)
+		return boxBlur(boxBlur(v, w, h, r, 1, 0), w, h, r, 0, 1) // a box twice is less square
+	}
+	side := max(w, h)
+	r := max(side/6, 1)
+	ground := blur(least(near, w, h, r, 1, 0), r/2) // along the rows: a ground going away up the picture is no rise
+	rise := make([]float32, len(near))
+	for i, n := range near {
+		rise[i] = max(n-ground[i], 0)
+	}
+	dome := blur(rise, side/32)
+	const soft = 0.02 // the rise over which a thing's edge takes the whole of the dome
+	out := make([]float32, len(near))
+	for i, n := range near {
+		lift := k * min(float64(rise[i])/soft, 1) * float64(dome[i])
+		room := 1 - float64(n)
+		if lift > 0 && room > 0 {
+			lift = room * lift / (lift + room) // about lift while it is small, never past 1
+		}
+		out[i] = float32(min(max(float64(n)+lift, 0), 1))
+	}
+	return out
+}
+
+// least is the least of each pixel's run of 2r + 1 pixels along (dx, dy) (across or down) of a
+// nearness of w x h, the run cut at the border: van Herk's, the least of a block's prefix and of
+// the next block's suffix, so that it takes the same time for any r.
+func least(v []float32, w, h, r, dx, dy int) []float32 {
+	out := make([]float32, len(v))
+	lines, n := h, w
+	if dy == 1 {
+		lines, n = w, h
+	}
+	at := func(line, i int) int {
+		if dy == 1 {
+			return i*w + line
+		}
+		return line*w + i
+	}
+	size := 2*r + 1
+	pre, suf := make([]float32, n), make([]float32, n)
+	for line := range lines {
+		for i := range n {
+			x := v[at(line, i)]
+			if i%size == 0 {
+				pre[i] = x
+			} else {
+				pre[i] = min(pre[i-1], x)
+			}
+		}
+		for i := n - 1; i >= 0; i-- {
+			x := v[at(line, i)]
+			if i == n-1 || (i+1)%size == 0 {
+				suf[i] = x
+			} else {
+				suf[i] = min(suf[i+1], x)
+			}
+		}
+		for i := range n {
+			lo, hi := max(i-r, 0), min(i+r, n-1)
+			if lo%size == 0 { // the run is in one block, from its start
+				out[at(line, i)] = pre[hi]
+			} else {
+				out[at(line, i)] = min(suf[lo], pre[hi])
+			}
+		}
+	}
+	return out
+}
+
 // look is how a picture in layers is made deep from its depth: the near things made edge
 // pixels larger (Spread), the far layers pulled apart (Layers, by far), and the near layers'
 // relief and roundness (Relief).
 type look struct {
-	edge                       int
-	far, relief, round, detail float64
+	edge                             int
+	far, even, relief, round, detail float64
 }
+
+// curve is the curve of the look for a picture of nearness near (EvenCurve).
+func (k look) curve(near []float32) Curve { return EvenCurve(near, k.even, k.far) }
 
 // Relief is the nearness of a near layer of w x h, a thing cut out of the picture (in, where the
 // layer has its colour), from its depth.
 //
-// The layer as a whole sits where the far curve (Layers, by far) puts the middle of its depth.
-// Inside it the curve would flatten it (with far of 30, a nearness of 0.6 to 0.7 becomes 0.86
+// The layer as a whole sits where the curve (EvenCurve, or Layers' by far) puts the middle of
+// its depth. Inside it the curve could flatten it (Layers' with far of 30, a nearness of 0.6 to 0.7 becomes 0.86
 // to 0.89, a pixel or two of move), and the layer would move as a card: its nearness goes on
 // from there as the depth says, times relief. A depth model sees an animal or a figure as
 // nearly flat too, so the layer is also made round, round higher in its middle than at its
 // outline: as much as a tenth of the picture's width from it, a parabola. The picture's own
 // border is no outline (the ground goes on past it). The layer is then brought down until its
 // nearest points (a hundredth of it) are at most 1, the nearest the window can draw.
-func Relief(near []float32, in []bool, w, h int, far, relief, round float64) []float32 {
+func Relief(near []float32, in []bool, w, h int, curve Curve, relief, round float64) []float32 {
 	var inside []float32
 	for i, ok := range in {
 		if ok {
@@ -126,14 +294,11 @@ func Relief(near []float32, in []bool, w, h int, far, relief, round float64) []f
 		}
 	}
 	if len(inside) == 0 {
-		return Layers(near, far)
+		return curve.Apply(near)
 	}
 	slices.Sort(inside)
 	mid := float64(inside[len(inside)/2])
-	base := mid
-	if far > 0 {
-		base = math.Log1p(far*mid) / math.Log1p(far)
-	}
+	base := curve(mid)
 	d := outline(in, w, h)
 	r := float64(max(w, h)) / 10
 	out := make([]float32, len(near))

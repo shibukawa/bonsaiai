@@ -151,7 +151,10 @@ look is from grey maps side by side.
 
 - The `depth` use stays: SMALL from 8 GB, BASE from 16 GB, MONO-LARGE from 24 GB.
 - Nearness (the inverse of depth) leaves everything behind a close object near 0; `samples/parallax`
-  spreads it with log(1 + k·n) / log(1 + k), k = 30 by default.
+  spreads it with log(1 + k·n) / log(1 + k), k = 30 by default, and lays over it a curve made
+  from each picture's own depth (histogram equalization, at most 4 times as steep, mixed 3:1 with
+  the log curve). The log curve alone pushes the near half of a close-up (a cat on a sofa) into
+  0.8 to 1, where it all moves as one.
 
 ### MoGe-2 (`hwnpu-image depth -m moge`)
 

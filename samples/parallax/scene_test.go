@@ -276,7 +276,7 @@ func TestRelief(t *testing.T) {
 	}
 	at := func(n []float32, x, y int) float64 { return float64(n[y*w+x]) }
 	curved := Layers(near, 30)
-	flat := Relief(near, in, w, h, 30, 1, 0)
+	flat := Relief(near, in, w, h, LogCurve(30), 1, 0)
 	// it sits where the curve puts it, and inside it the depth is as it was, not flattened
 	if math.Abs(at(flat, 30, 30)-at(curved, 30, 30)) > 1e-5 {
 		t.Errorf("the layer sits at %v, the curve at %v", at(flat, 30, 30), at(curved, 30, 30))
@@ -285,7 +285,7 @@ func TestRelief(t *testing.T) {
 		t.Errorf("the middle is %v nearer; the depth says 0.1 (the curve %v)", d, at(curved, 50, 50)-at(curved, 30, 30))
 	}
 	// round: higher in the middle than at the outline, and never past 1
-	round := Relief(near, in, w, h, 30, 1, 0.5)
+	round := Relief(near, in, w, h, LogCurve(30), 1, 0.5)
 	if at(round, 40, 40) <= at(round, 21, 40)+0.1 {
 		t.Errorf("not round: %v inside, %v at the outline", at(round, 40, 40), at(round, 21, 40))
 	}
@@ -330,5 +330,99 @@ func TestDetail(t *testing.T) {
 	step := out[50*w+50] - out[50*w+20]
 	if step < 0.08 || step > 0.1 {
 		t.Errorf("a rim 0.03 nearer: %.3f nearer after, want about 0.09", step)
+	}
+}
+
+func TestEvenCurve(t *testing.T) {
+	// a picture of things close by: most of it between 0.5 and 1, a little far behind
+	var near []float32
+	for i := range 1000 {
+		near = append(near, 0.5+0.5*float32(i)/999)
+	}
+	for i := range 100 {
+		near = append(near, 0.05*float32(i)/99)
+	}
+	even, fixed := EvenCurve(near, 0.75, 30), LogCurve(30)
+	if v := even(0); math.Abs(v) > 1e-9 {
+		t.Errorf("0 became %v", v)
+	}
+	if v := even(1); math.Abs(v-1) > 1e-9 {
+		t.Errorf("1 became %v", v)
+	}
+	for n := 0.0; n < 1; n += 0.01 {
+		if even(n+0.01) < even(n) {
+			t.Fatalf("the curve falls at %.2f", n)
+		}
+	}
+	// the things close by get much more of the move than on the fixed curve
+	if e, f := even(1)-even(0.5), fixed(1)-fixed(0.5); e < 2*f {
+		t.Errorf("0.5 to 1 spans %.2f, the log curve %.2f: want at least twice", e, f)
+	}
+	// and nowhere steeper than evenSteepest over the log curve's own slope, nor flat
+	for n := 0.0; n < 1; n += 0.01 {
+		e, f := even(n+0.01)-even(n), fixed(n+0.01)-fixed(n)
+		if e > (evenSteepest+1)*f+1e-3 || e < 0.25*f-1e-3 {
+			t.Errorf("at %.2f the curve rises %.4f against the log curve's %.4f", n, e, f)
+		}
+	}
+	if c := EvenCurve(near, 0, 30); math.Abs(c(0.1)-fixed(0.1)) > 1e-9 {
+		t.Errorf("even of 0 is not the log curve: %v", c(0.1))
+	}
+}
+
+func TestBulge(t *testing.T) {
+	// a flat disc nearer than the flat ground around it rises to its middle
+	const w, h = 300, 300
+	near := make([]float32, w*h)
+	in := func(x, y int) bool { return (x-150)*(x-150)+(y-150)*(y-150) < 60*60 }
+	for y := range h {
+		for x := range w {
+			near[y*w+x] = 0.3
+			if in(x, y) {
+				near[y*w+x] = 0.6
+			}
+		}
+	}
+	got := Bulge(near, w, h, 1)
+	middle, rim := got[150*w+150], got[150*w+150+55]
+	if middle <= rim+0.01 {
+		t.Errorf("the disc's middle %.3f is not above its rim %.3f", middle, rim)
+	}
+	if out := got[150*w+150+70]; out > 0.3 {
+		t.Errorf("the ground just outside came nearer: %.3f", out)
+	}
+	if same := Bulge(near, w, h, 0); &same[0] != &near[0] {
+		t.Error("bulge of 0 made a copy")
+	}
+}
+
+func TestZoomByFocus(t *testing.T) {
+	// the edge cut off is for the farther of the nearest and the farthest point's moves
+	_, _, _, _, z0 := Params{Strength: 0.06}.uniforms(View{}, 100)
+	_, _, _, _, z4 := Params{Strength: 0.06, Focus: 0.4}.uniforms(View{}, 100)
+	if math.Abs(z0-0.88) > 1e-9 || math.Abs(z4-0.928) > 1e-9 {
+		t.Errorf("zoom %v with focus 0, %v with 0.4: want 0.88 and 0.928", z0, z4)
+	}
+}
+
+func TestLeast(t *testing.T) {
+	const w, h = 37, 5
+	v := make([]float32, w*h)
+	for i := range v {
+		v[i] = float32((i*7919)%101) / 100
+	}
+	for _, r := range []int{1, 3, 8, 40} {
+		got := least(v, w, h, r, 1, 0)
+		for y := range h {
+			for x := range w {
+				want := float32(1)
+				for k := max(x-r, 0); k <= min(x+r, w-1); k++ {
+					want = min(want, v[y*w+k])
+				}
+				if got[y*w+x] != want {
+					t.Fatalf("r %d at (%d, %d): %v, want %v", r, x, y, got[y*w+x], want)
+				}
+			}
+		}
 	}
 }
