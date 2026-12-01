@@ -40,6 +40,8 @@ var Keys = map[string]string{
 	"coreml.units":       "cpu or gpu: loads Core ML's models there instead of the Neural Engine (bonsaiai-dev powerbench's baselines)",
 	"coreai.dump":        "DIR: writes every call's outputs to DIR (a folder a call), to compare two runs",
 	"coreml.trace":       "traces Core ML's graph calls",
+	"qnn.perf":           "burst, high, balanced or powersaver: the Hexagon NPU's performance vote, over the power policy's (internal/qnn.Perf)",
+	"qnn.opt":            "N: the HTP compiler's optimization level for the graphs QNN builds (3 the most; the compile cache keeps each level's)",
 	// decoding
 	"mtp.drafts":        "N: the multi-token prediction's drafts a step",
 	"mtp.draftscan":     "0: Core AI's qwen35-mtp scores a part of the vocabulary on the Neural Engine (dv2) in place of its hidden state scored on the CPU over all of it (DraftScan)",

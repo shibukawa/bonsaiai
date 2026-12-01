@@ -14,6 +14,7 @@ import (
 
 	"github.com/shibukawa/bonsaiai/internal/backend"
 	"github.com/shibukawa/bonsaiai/internal/cache"
+	devenv "github.com/shibukawa/bonsaiai/internal/dev"
 	"github.com/shibukawa/bonsaiai/internal/dl"
 	"github.com/shibukawa/bonsaiai/internal/qnn"
 	"github.com/shibukawa/bonsaiai/internal/qnn/qnnlower"
@@ -74,7 +75,12 @@ func (Provider) Open(_ context.Context, info types.DeviceInfo, opts backend.Opti
 	if err != nil {
 		return nil, err
 	}
-	if err := b.SetPerf(perfOf(opts.Power)); err != nil {
+	perf := perfOf(opts.Power)
+	if v := devenv.Value("qnn.perf"); v != "" { // BONSAIAI_DEV=qnn.perf=burst
+		perf = qnn.Perf(v)
+	}
+	qnnlower.Optimization = devenv.Int("qnn.opt", 0) // BONSAIAI_DEV=qnn.opt=3
+	if err := b.SetPerf(perf); err != nil {
 		return nil, err
 	}
 	return &device{api: api, b: b, info: info, opts: opts}, nil
@@ -118,7 +124,7 @@ func (d *device) Compile(ctx context.Context, src types.GraphSource) (backend.Gr
 		if len(d.b.Info) > 0 {
 			arch = fmt.Sprint(d.b.Info[0].Arch, "-", d.b.Info[0].VTCMMB)
 		}
-		key = cache.Key([]byte("bonsaiai-qnn-v1"), digest, []byte(d.api.BuildID()), []byte(d.b.UserDriver()), []byte(arch))
+		key = cache.Key([]byte("bonsaiai-qnn-v1"), digest, []byte(d.api.BuildID()), []byte(d.b.UserDriver()), []byte(arch), []byte(fmt.Sprint("opt", qnnlower.Optimization)))
 		if m, ok := d.cached(dir, key); ok {
 			return newGraph(m, true), nil
 		}
@@ -127,8 +133,22 @@ func (d *device) Compile(ctx context.Context, src types.GraphSource) (backend.Gr
 	if err != nil {
 		return nil, &types.BuildError{Err: err}
 	}
+	// The context the driver compiled keeps the compiler's memory mapped to the NPU: with a
+	// model's programs compiled in one process (LFM3-1.7B's 30 graphs) the later ones' weights
+	// failed to map ("Could not allocate persistent weights buffer") and ran as graphs that do
+	// not exist. Read back from its binary, as from the cache, it does not.
+	bin, err := m.Binary()
+	if err != nil {
+		m.Close()
+		return nil, err
+	}
+	meta := m.Meta()
+	m.Close()
 	if dir != "" {
-		d.store(dir, key, src.Path, m)
+		d.store(dir, key, src.Path, bin, meta)
+	}
+	if m, err = qnnlower.LoadBinary(d.b, bin, meta); err != nil {
+		return nil, err
 	}
 	return newGraph(m, false), nil
 }
@@ -164,12 +184,8 @@ func (d *device) cached(dir, key string) (*qnnlower.Model, bool) {
 }
 
 // store writes a compiled context to the cache; a failure only costs the next compile.
-func (d *device) store(dir, key, source string, m *qnnlower.Model) {
-	bin, err := m.Binary()
-	if err != nil {
-		return
-	}
-	raw, err := json.Marshal(m.Meta())
+func (d *device) store(dir, key, source string, bin []byte, meta qnnlower.Meta) {
+	raw, err := json.Marshal(meta)
 	if err != nil {
 		return
 	}

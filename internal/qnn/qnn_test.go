@@ -233,6 +233,7 @@ func TestMatMulHNRD(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("context binary %d bytes, head % x", len(bin), bin[:min(64, len(bin))])
+	compare("after getBinary, the same graph", run(g))
 	if sysLib := filepath.Join(filepath.Dir(os.Getenv(LibEnv)), "QnnSystem.dll"); fileExists(sysLib) {
 		sys, err := LoadSystem(sysLib)
 		if err != nil {
