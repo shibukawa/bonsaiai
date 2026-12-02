@@ -182,8 +182,8 @@ func TestPlanRunOpen(t *testing.T) {
 	if p3, err := app.Plan(ctx); err != nil || !p3.Compiled() {
 		t.Errorf("third plan: %v, %+v", err, p3)
 	}
-	// a plan for 16 GB picks a larger translation model: to prepare
-	if p, err := NewApp("big", tr).Memory(16).withStore(app.Store).Plan(ctx); err != nil || p.Ready() || p.Items[0].Model == "plamo-3-translate-0.8b" {
+	// a plan for 24 GB picks a larger translation model: to prepare
+	if p, err := NewApp("big", tr).Memory(24).withStore(app.Store).Plan(ctx); err != nil || p.Ready() || p.Items[0].Model == "plamo-3-translate-0.8b" {
 		t.Errorf("plan for 16 GB: %v, %+v", err, p)
 	}
 	// a role whose Prepare now makes more (its Revision) prepares again what an earlier one made
@@ -553,8 +553,8 @@ func TestLineUpByMemory(t *testing.T) {
 			t.Errorf("on %d GB: %s as %s, want %s as translate", machine, it.Model, it.Use, want)
 		}
 	}
-	if it := model(Define[*fakeModel](role, "translate"), 16); it.Model != "plamo-3-translate-8b" {
-		t.Errorf("the use alone on 16 GB: %s, want the definitions' pick (the 8B)", it.Model)
+	if it := model(Define[*fakeModel](role, "translate"), 24); it.Model != "plamo-3-translate-8b" {
+		t.Errorf("the use alone on 24 GB: %s, want the definitions' pick (the 8B)", it.Model)
 	}
 	if why := model(tr, 16).Why; !strings.Contains(why, "plamo3translate:2b on machines of 16 GB and up, by the app") {
 		t.Errorf("why on 16 GB: %q", why)
@@ -619,13 +619,13 @@ func TestUsableMemory(t *testing.T) {
 	tr := Define[*fakeModel](f.role("translate", "translation", chat.KindChat), "translate")
 	tts := Define[*fakeModel](f.role("speak", "", chat.KindSpeech), "speech")
 	store := testStore(t)
-	// on 16 GB the translator alone is the 8B: with the other two, over the 9 GB there is
-	alone, err := NewApp("alone", stt, tr, tts).Memory(16).withStore(store).Plan(context.Background())
+	// on 16 GB the 8B translator with the other two is over the 9 GB there is
+	alone, err := NewApp("alone", stt, tr.At(16, "plamo3translate:8b"), tts).Memory(16).withStore(store).Plan(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if alone.UsableGB() != 9 || alone.Fits() {
-		t.Errorf("the uses' own picks on 16 GB: %.1f GB of %.0f, fits %v; want over", alone.MemoryGB(), alone.UsableGB(), alone.Fits())
+		t.Errorf("the 8B with the others on 16 GB: %.1f GB of %.0f, fits %v; want over", alone.MemoryGB(), alone.UsableGB(), alone.Fits())
 	}
 	lined, err := NewApp("lined", stt, tr.At(16, "plamo3translate:2b"), tts).Memory(16).withStore(store).Plan(context.Background())
 	if err != nil {

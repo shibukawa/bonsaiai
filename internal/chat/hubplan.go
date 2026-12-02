@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"path"
+	"path/filepath"
 	"strings"
 
 	"github.com/shibukawa/bonsaiai/internal/coreai/ailower"
@@ -76,6 +77,40 @@ func TablesWant(ctx context.Context, m Model, got shared.Entry) (shared.Entry, b
 		}
 	}
 	return placeOf(TablesKind, m, "", path.Base(path.Dir(got.Path)), r).entry, true
+}
+
+// HostWant is the entry of model m that got (an entry found under its any/ in a source) would be
+// if made now, of what a Mac takes beside the Core AI export to run the model from the sources
+// alone: the pack of the experts the CPU runs (ExpertsKind: gpt-oss's, Qwen3.6's of its derived
+// checkpoint), so that the checkpoint (Qwen3.6's derived one, its release 72 GB) is not read,
+// and the tokenizer's binary file (TokbinKind). false for another kind, a tokenizer of another
+// model's repository, or when the commit of the model's files is not known.
+func HostWant(ctx context.Context, m Model, got shared.Entry) (shared.Entry, bool) {
+	repo := m.Source()
+	var r map[string]string
+	var p place
+	switch got.Kind {
+	case ExpertsKind:
+		if r = expertsRecipe(ctx, m, repo, got.Recipe["derived"] != ""); r == nil {
+			return shared.Entry{}, false
+		}
+		r["kind"] = ExpertsKind
+		p = placeOf(ExpertsKind, m, "", filepath.Base(ExpertsDir(repo)), r)
+	case TokbinKind:
+		tm := tokbinModel(repo)
+		file := got.Recipe["file"]
+		if tm.Name != m.Name || file == "" {
+			return shared.Entry{}, false
+		}
+		if r = tokbinRecipe(ctx, tm, repo, file); r == nil {
+			return shared.Entry{}, false
+		}
+		r["kind"] = TokbinKind
+		p = placeOf(TokbinKind, tm, "", filepath.Base(TokenizerOut(repo, file)), r)
+	default:
+		return shared.Entry{}, false
+	}
+	return p.entry, true
 }
 
 // PrebuiltWant is the entry of the prebuilt programs for the architecture arch (h14g) of the

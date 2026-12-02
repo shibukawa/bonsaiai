@@ -20,7 +20,8 @@ func TestPick(t *testing.T) {
 		{"PLaMo-3-Translate", 4, "plamo-3-translate-0.8b"}, // folded: case, '-'
 		{"plamo3translate:2B", 4, "plamo-3-translate-2b"},  // a tag wins over the memory
 		{"plamo3translate:0.8b", 64, "plamo-3-translate-0.8b"},
-		{"translate", 16, "plamo-3-translate-8b"},
+		{"translate", 16, "plamo-3-translate-0.8b"},
+		{"translate", 24, "plamo-3-translate-8b"},
 		{"translate:0.8b", 16, "plamo-3-translate-0.8b"},
 		{"translation", 4, "plamo-3-translate-0.8b"},
 		{"chat", 8, "LFM3-1.7B"},
@@ -101,7 +102,7 @@ func TestMachineMemory(t *testing.T) {
 }
 
 func TestRouteByFamily(t *testing.T) {
-	t.Setenv(MemoryEnv, "16")
+	t.Setenv(MemoryEnv, "24") // translate picks the 8B from 24 GB
 	names := []string{"LFM3-1.7B", "plamo-3-translate-8b"}
 	if i, _, msg := route("translate", names, nil, KindChat, ""); i != 1 {
 		t.Errorf("translate: %d %s", i, msg)

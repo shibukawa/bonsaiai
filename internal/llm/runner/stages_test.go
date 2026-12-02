@@ -9,6 +9,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/shibukawa/bonsaiai"
 )
 
 // stageLog loads fake programs for Stages and writes down what happens: "+name" a load, "-name" a
@@ -129,5 +131,92 @@ func TestStagesErrors(t *testing.T) {
 	}
 	if ys, err := Stages(ctx, []string{"a"}, false, nil, nil, 0, nil, nil); err != nil || len(ys) != 0 {
 		t.Errorf("no pictures: %v, %v", ys, err)
+	}
+}
+
+// chainProgram is a stage for Chain: its output is its input x plus 1, values each, fp16
+// buffers unless f32 (the CPU interpreter's float32). It counts the programs held at once.
+type chainProgram struct {
+	Program
+	c       *chainLog
+	name    string
+	f32     bool
+	in, out []byte
+}
+
+type chainLog struct {
+	stageLog
+	held, max int
+}
+
+func (l *chainLog) open(_ context.Context, name string) (Program, error) {
+	l.add("+" + name)
+	l.mu.Lock()
+	l.held++
+	l.max = max(l.max, l.held)
+	l.mu.Unlock()
+	return &chainProgram{c: l, name: name, f32: strings.HasPrefix(name, "f"), in: make([]byte, 6), out: make([]byte, 6)}, nil
+}
+
+func (p *chainProgram) Close() error {
+	p.c.mu.Lock()
+	p.c.held--
+	p.c.mu.Unlock()
+	p.c.add("-" + p.name)
+	return nil
+}
+
+func (p *chainProgram) step(x []float32) []float32 {
+	p.c.add(fmt.Sprintf("%s(%g)", p.name, x[0]))
+	y := make([]float32, len(x))
+	for i, v := range x {
+		y[i] = v + 1
+	}
+	return y
+}
+
+func (p *chainProgram) Run(_ context.Context, in map[string][]float32) ([]float32, error) {
+	return p.step(in["x"]), nil
+}
+
+// fp16 programs: the fakes' f16Program, unless f32
+type chainF16 struct{ *chainProgram }
+
+func (p chainF16) f16In(string) []byte { return p.in }
+func (p chainF16) f16Out() []byte      { return p.out }
+func (p chainF16) runF16(context.Context) error {
+	x := make([]float32, len(p.in)/2)
+	bonsaiai.DecodeF16(x, p.in)
+	bonsaiai.EncodeF16(p.out, p.step(x))
+	return nil
+}
+
+// Chain runs each stage once on the output of the one before, fp16 stages handing their output
+// on as it is and float32 ones between them, with no more than two programs held (one with ahead
+// off), every one closed at the end.
+func TestChain(t *testing.T) {
+	for _, names := range [][]string{{"a", "b", "c"}, {"a", "fb", "c"}, {"fa", "b"}, {"a"}, {"a", "b", "fc"}} {
+		for _, ahead := range []bool{false, true} {
+			l := &chainLog{}
+			open := func(ctx context.Context, name string) (Program, error) {
+				p, err := l.open(ctx, name)
+				if cp := p.(*chainProgram); !cp.f32 {
+					return chainF16{cp}, err
+				}
+				return p, err
+			}
+			y, err := Chain(context.Background(), names, ahead, open, []float32{1, 2, 3})
+			want := float32(1 + len(names))
+			if err != nil || !slices.Equal(y, []float32{want, want + 1, want + 2}) {
+				t.Fatalf("%v ahead %v: %v %v", names, ahead, y, err)
+			}
+			limit := 1
+			if ahead {
+				limit = 2
+			}
+			if l.held != 0 || l.max > limit {
+				t.Fatalf("%v ahead %v: %d left open, %d held at once: %s", names, ahead, l.held, l.max, strings.Join(l.log, " "))
+			}
+		}
 	}
 }
