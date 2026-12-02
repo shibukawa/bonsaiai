@@ -44,7 +44,7 @@ var Keys = map[string]string{
 	"qnn.whole":          "N: a chat model split at its attention on the Hexagon NPU has a whole program (its caches inside) for conversations shorter than N (0 or none: none, the default)",
 	"qnn.shared":         "0: the QNN backend copies every input and output in and out of each call (client buffers) instead of sharing their memory with the HTP (rpcmem)",
 	"qnn.poll":           "US: the longest the host polls the Hexagon NPU's RPC for a call's end with qnn.perf=poll, the default vote, in µs (4000)",
-	"qnn.opt":            "N: the HTP compiler's optimization level for the graphs QNN builds (3 the most; the compile cache keeps each level's)",
+	"qnn.opt":            "N: the HTP compiler's optimization level for the graphs QNN builds (3, the default, the most; 0 the driver's own; the compile cache keeps each level's)",
 	"timing":             "writes each graph's run time (submit and wait), its arguments' bytes and the time between runs, every 5 seconds, on any backend",
 	// decoding
 	"mtp.drafts":        "N: the multi-token prediction's drafts a step",

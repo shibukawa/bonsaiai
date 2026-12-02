@@ -82,7 +82,10 @@ func (Provider) Open(_ context.Context, info types.DeviceInfo, opts backend.Opti
 	if v := devenv.Value("qnn.perf"); v != "" { // BONSAIAI_DEV=qnn.perf=burst
 		perf = qnn.Perf(v)
 	}
-	qnnlower.Optimization = devenv.Int("qnn.opt", 0) // BONSAIAI_DEV=qnn.opt=3
+	// the HTP compiler's highest optimization by default: LFM3-1.7B's integer path (int8 weights,
+	// 16 bit activations) 36.4 → 42.9 tokens/s a short answer, 36.5 → 49.5 after 5.5K tokens, its
+	// 5508 tokens of prompt 7.4 → 5.1 s, at a longer first compile (BONSAIAI_DEV=qnn.opt=N)
+	qnnlower.Optimization = devenv.Int("qnn.opt", 3)
 	if us := devenv.Int("qnn.poll", 0); us > 0 {     // BONSAIAI_DEV=qnn.poll=US (with qnn.perf=poll)
 		qnn.PollMicros = uint32(us)
 	}
@@ -205,11 +208,12 @@ func (d *device) store(dir, key, source string, bin []byte, meta qnnlower.Meta) 
 }
 
 type graph struct {
-	shared []*sharedBuffer // the memory of AllocInput and AllocOutput, closed with the graph
-	m      *qnnlower.Model
-	args   []types.ArgInfo
-	cached bool
-	mu     sync.Mutex
+	shared   []*sharedBuffer // the memory of AllocInput and AllocOutput, closed with the graph
+	borrowed []*sharedBuffer // other graphs' shared memory registered with this one
+	m        *qnnlower.Model
+	args     []types.ArgInfo
+	cached   bool
+	mu       sync.Mutex
 }
 
 func newGraph(m *qnnlower.Model, cached bool) *graph {
@@ -252,10 +256,18 @@ func (g *graph) NewRequest() (backend.Request, error) {
 }
 
 func (g *graph) Close() error {
+	regsMu.Lock()
 	for _, b := range g.shared {
-		b.s.Close()
+		b.closeLocked()
 	}
-	g.shared = nil
+	for _, b := range g.borrowed { // other graphs' memory registered with this one
+		if s := b.regs[g]; s != nil {
+			s.Close()
+			delete(b.regs, g)
+		}
+	}
+	regsMu.Unlock()
+	g.shared, g.borrowed = nil, nil
 	return g.m.Close()
 }
 
@@ -263,14 +275,57 @@ func (g *graph) Close() error {
 // graph's context: qnn.Shared), which a run of the graph reads or writes in place. Bound to
 // another graph it is copied in or out as any buffer.
 type sharedBuffer struct {
-	s *qnn.Shared
-	g *graph
+	s    *qnn.Shared
+	g    *graph
+	regs map[*graph]*qnn.Shared // registered with other graphs' contexts (the caches' chunks: the
+	// attention programs of the step's and the prompt's), under regsMu
+}
+
+// regsMu guards the registrations of the shared buffers with other graphs.
+var regsMu sync.Mutex
+
+// closeLocked deregisters the buffer from every graph and frees it (regsMu held).
+func (b *sharedBuffer) closeLocked() error {
+	for g, s := range b.regs {
+		s.Close()
+		delete(b.regs, g)
+	}
+	return b.s.Close()
+}
+
+// in is the buffer's registration with g's context: its own, or one made for g on the first
+// run that binds it (the same rpcmem); nil where g's argument takes another shape.
+func (b *sharedBuffer) in(g *graph, name string) *qnn.Shared {
+	if g == b.g {
+		return b.s
+	}
+	regsMu.Lock()
+	defer regsMu.Unlock()
+	if s, ok := b.regs[g]; ok {
+		return s
+	}
+	s, err := g.m.RegisterShared(name, b.s)
+	if err != nil {
+		s = nil // copied, as a buffer of the device's
+	}
+	if b.regs == nil {
+		b.regs = map[*graph]*qnn.Shared{}
+	}
+	b.regs[g] = s
+	if s != nil {
+		g.borrowed = append(g.borrowed, b)
+	}
+	return s
 }
 
 func (b *sharedBuffer) Bytes() []byte                 { return b.s.Bytes() }
 func (b *sharedBuffer) SyncToDevice(int, int) error   { return nil }
 func (b *sharedBuffer) SyncFromDevice(int, int) error { return nil }
-func (b *sharedBuffer) Close() error                  { return b.s.Close() }
+func (b *sharedBuffer) Close() error {
+	regsMu.Lock()
+	defer regsMu.Unlock()
+	return b.closeLocked()
+}
 
 // AllocInput is the input's memory shared with the HTP (the caches among them: LFM3-1.7B's whole
 // program of 512 copied 9 MB in each call as client buffers); nil (a buffer of the device's)
@@ -317,12 +372,14 @@ func (r *request) Submit() (backend.Fence, error) {
 		if b == nil {
 			return nil, fmt.Errorf("qnn: argument %s not bound", a.Name)
 		}
-		if sb, ok := b.(*sharedBuffer); ok && sb.g == r.g {
-			if shared == nil {
-				shared = map[string]*qnn.Shared{}
+		if sb, ok := b.(*sharedBuffer); ok {
+			if s := sb.in(r.g, a.Name); s != nil {
+				if shared == nil {
+					shared = map[string]*qnn.Shared{}
+				}
+				shared[a.Name] = s
+				continue
 			}
-			shared[a.Name] = sb.s
-			continue
 		}
 		if a.Kind == types.ArgInput {
 			in[a.Name] = b.Bytes()[:a.Bytes]

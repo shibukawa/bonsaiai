@@ -168,6 +168,18 @@ func (m *Model) NewShared(name string) (*qnn.Shared, error) {
 	return m.ctx.NewShared(qnn.DataTypeFloat16, dims(sh))
 }
 
+// RegisterShared registers the shared memory s (another model's) for the input or output name
+// of the model, so that a run reads or writes it in place too.
+func (m *Model) RegisterShared(name string, s *qnn.Shared) (*qnn.Shared, error) {
+	sh, ok := m.Program.InShape[name]
+	if !ok {
+		if sh, ok = m.Program.OutShape[name]; !ok {
+			return nil, fmt.Errorf("qnnlower: no input or output %s", name)
+		}
+	}
+	return s.Register(m.ctx, qnn.DataTypeFloat16, dims(sh))
+}
+
 // ExecuteShared is Execute with some inputs and outputs in shared memory of the model's
 // (NewShared) in place of buffers.
 func (m *Model) ExecuteShared(in, out map[string][]byte, shared map[string]*qnn.Shared) error {

@@ -101,6 +101,25 @@ func TestAttentionParts(t *testing.T) {
 					node("ElementWiseAdd", nil, []*Tensor{s, mask}, s2)
 					node("Softmax", []Param{g.ParamU32("axis", 3), g.ParamF32("beta", 1)}, []*Tensor{s2}, p)
 				}
+			case "logsoftmax":
+				// mask, LogSoftmax, exp for the weights; lse from the first key: s0 - logp0
+				mask := ten(TensorAppWrite, 1, 1, S, cc)
+				s2 := ten(TensorNative, 1, kv, S, cc)
+				node("ElementWiseAdd", nil, []*Tensor{s, mask}, s2)
+				lp := ten(TensorNative, 1, kv, S, cc)
+				node("LogSoftmax", []Param{g.ParamU32("axis", 3), g.ParamF32("beta", 1)}, []*Tensor{s2}, lp)
+				p = ten(TensorNative, 1, kv, S, cc)
+				node("ElementWiseExp", nil, []*Tensor{lp}, p)
+				n++
+				rg, _ := g.ParamI32s("ranges", fmt.Sprintf("r%d", n), []uint32{4, 3}, []int32{0, 1, 1, 0, kv, 1, 0, int32(S), 1, 0, 1, 1})
+				s0 := ten(TensorNative, 1, kv, S, 1)
+				node("StridedSlice", []Param{rg}, []*Tensor{s2}, s0)
+				n++
+				rg2, _ := g.ParamI32s("ranges", fmt.Sprintf("r%d", n), []uint32{4, 3}, []int32{0, 1, 1, 0, kv, 1, 0, int32(S), 1, 0, 1, 1})
+				l0 := ten(TensorNative, 1, kv, S, 1)
+				node("StridedSlice", []Param{rg2}, []*Tensor{lp}, l0)
+				lse := ten(TensorAppRead, 1, kv, S, 1)
+				node("ElementWiseSubtract", nil, []*Tensor{s0, l0}, lse)
 			case "softmax-max":
 				// softmax and the max of the scores, l from the largest weight (1/l)
 				p = ten(TensorNative, 1, kv, S, cc)

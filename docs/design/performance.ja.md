@@ -87,6 +87,8 @@ M1 との比較 (同じプロンプトと seed。`BONSAIAI_PROFILE=1` の 1 歩�
 | 列の全部を持つ 1 つの塊の注意を Softmax 1 つで (`paged.Single`: q にスケール、キーとの積、マスク、Softmax、値との積。m は 0、l は 1)、モデルの塊 (8192) まで全部の塊の大きさに。複数の塊にまたがる歩はモデルのプログラム (`decode` が `Program.Attn` を取る) | 128 行 × 8192 キー 47.7 → 10.4 ms、8 行 2.7 → 2.4。LFM3-1.7B の 5508 トークンのプロンプト 18.2 → 13.4 s | m と l は塊のものでない: 1 つの塊だけのプログラム | [performance.ja.md](performance.ja.md) |
 | 64 行以上の呼び出しのゲートつき MLP を 16 ビット整数のまま通す (`qnnlower.findGatedMLP`: w1 と w3 を整数で出し、Sigmoid と積も整数、そのまま w2 に、Dequantize は最後の 1 つ) | LFM3-1.7B の 128 行: 1 層の MLP 4.67 → 1.38 ms。プロンプト用のパート 1 回 161 → 103 ms。5508 トークン 13.6 → 10.0 s | 8 行ではこの形のほうが遅い (パート 4.0 → 4.6 ms): fp16 のゲートのまま | [performance.ja.md](performance.ja.md) |
 | 1 つの塊の注意の出力をそのままパートの入力に写す (統合しない、`decode.Session.attend`) | 128 行の 1 歩のホストの時間が約 30 ms 減る: 5508 トークン 10.0 → 7.5 s (734 トークン/秒、M1 は 1340) | | |
+| HTP のコンパイラの最適化の段階 3 を既定に (`qnnlower.Optimization`。`BONSAIAI_DEV=qnn.opt=0` でドライバ任せ) | LFM3-1.7B: 短い答え 36.4 → 42.9〜44.1 トークン/秒、5.5K トークンの後 36.5 → 49.5〜50.4、5508 トークンのプロンプト 7.4 → 5.1 s (1080 トークン/秒)。1 トークンの NPU のエネルギー 短い 57 → 54.5 mJ、長い 70 → 46.4。KL は同じ (0.015)。fp16 のプログラムでは差がなかった | 初回のコンパイルが長い (2 つのプログラムで 1 分 37 秒) | [performance.ja.md](performance.ja.md) |
+| 共有の領域を、それを使うグラフのコンテキストすべてに登録 (`qnn.Shared.Register`): キャッシュの塊を生成用とプロンプト用の注意のプログラムの両方が写さずに読む | 128 行の 1 歩の注意 60 → 52 ms。5.5K トークンの後 35.4 → 36.5 トークン/秒 | | |
 | `blocks.SiLU` を x · `Sigmoid` で下ろす | Qwen3-0.6B が正しくなる (HTP の `exp` は e^7 より上で 5 % ずれ、4 層で NaN) | | [architecture.ja.md](architecture.ja.md) |
 | MIL の RMSNorm を `RmsNorm` で下ろす | ヘッドの norm の二乗平均 (6e-6、fp16 の正規数より下) 1 % → fp16 の範囲 | | [architecture.ja.md](architecture.ja.md) |
 
@@ -278,6 +280,7 @@ AMD の手法で Apple と Intel に持っていけそうなもの (試してい
 
 - fp16 の重みを 122〜127 GB/s で読んだのは一度の作業だけ (ロガーなし、投票なし)。その後はどれも 82〜97。burst 以外の投票 (powersaver、balanced、high) は何も変えなかった: HNRD 2.41 は burst だけを取るのかもしれない
 - 1 歩の呼び出しを積む (`QnnGraph_executeAsync`。通知は kernel32 の SetEvent にして、QNN のスレッドで Go のコールバックを走らせない): HNRD 2.41 は `NOT_SUPPORTED`。コンテキストの非同期の待ち行列の深さ (`QNN_CONTEXT_CONFIG_ASYNC_EXECUTION_QUEUE_DEPTH`) も受けない ("Unsupported Qnn Context config option type: 3")
+- 8192 キーの注意を 4096 の 2 つの塊で (128 行 × 4096 キー 2.4 ms、8192 で 8.1): 統合に各塊の log-sum-exp が要るが、HTP にそれを安く出す手がない (`ReduceMax` 約 22 ms、4096 キーの `LogSoftmax` 27.8 ms)。64 行を 2 回でも 128 行 1 回と同じ (Softmax の行の長さで決まる)。`MaskedSoftmax` は finalize で `MEM_ALLOC`
 - 1 つの入力の線形層 (q、k、v。w1、w3: 範囲が同じ) の Quantize を 1 つに: 1 歩のパート 21.6 → 23.3 ms、36.7 → 37.2 トークン/秒でばらつきの中。HTP のコンパイラが既にまとめているらしい
 - 出力層 (128000 × 2048、重みの 15 %) を整数の経路で int4 に: KL 0.015 → 0.034〜0.037 (README、GPL-3)、1 回 21.7 ms (fp16 35.8) とばらつきを超えて速くならない。ほかの重みは 4 ビットをさらに保たない (上)
 - ロジットの top-k を HTP で: ホストのサンプリングはプロファイルで CPU の 1 % 未満、1 歩のパートの間の時間 (約 2 ms) は大半が呼び出しの待ち。試していない

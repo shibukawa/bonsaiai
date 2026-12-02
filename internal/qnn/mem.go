@@ -84,7 +84,9 @@ type Shared struct {
 	c      *Context
 	p      unsafe.Pointer
 	size   int
+	fd     int32
 	handle unsafe.Pointer
+	owner  bool // frees the memory when closed (NewShared's; Register's only deregister)
 }
 
 // NewShared allocates size bytes of shared memory and registers them with c for tensors of the
@@ -107,28 +109,52 @@ func (c *Context) NewShared(dataType uint32, dims []uint32) (*Shared, error) {
 		r.free(p)
 		return nil, fmt.Errorf("qnn: rpcmem_to_fd failed")
 	}
-	ds := append([]uint32(nil), dims...)
-	desc := &memDescriptor{NumDim: uint32(len(ds)), DimSize: &ds[0], DataType: dataType, MemType: memTypeION, FD: fd}
-	s := &Shared{c: c, p: p, size: size}
-	err = c.b.api.check("QnnMem_register", c.b.api.memRegister(c.h, desc, 1, &s.handle))
-	runtime.KeepAlive(ds)
-	if err != nil {
+	s := &Shared{c: c, p: p, size: size, fd: fd, owner: true}
+	if err := s.register(dataType, dims); err != nil {
 		r.free(p)
 		return nil, err
 	}
 	return s, nil
 }
 
+func (s *Shared) register(dataType uint32, dims []uint32) error {
+	ds := append([]uint32(nil), dims...)
+	desc := &memDescriptor{NumDim: uint32(len(ds)), DimSize: &ds[0], DataType: dataType, MemType: memTypeION, FD: s.fd}
+	err := s.c.b.api.check("QnnMem_register", s.c.b.api.memRegister(s.c.h, desc, 1, &s.handle))
+	runtime.KeepAlive(ds)
+	return err
+}
+
+// Register registers s's memory with the context c too, for tensors of the data type and
+// dimensions given (of s's size): a graph of c then reads or writes it in place as well. Closing
+// the result deregisters it alone; the memory stays s's.
+func (s *Shared) Register(c *Context, dataType uint32, dims []uint32) (*Shared, error) {
+	size := dataSize(dataType)
+	for _, d := range dims {
+		size *= int(d)
+	}
+	if size != s.size {
+		return nil, fmt.Errorf("qnn: %d bytes of shared memory for a tensor of %d", s.size, size)
+	}
+	r := &Shared{c: c, p: s.p, size: s.size, fd: s.fd}
+	if err := r.register(dataType, dims); err != nil {
+		return nil, err
+	}
+	return r, nil
+}
+
 // Bytes is the memory, which the host reads and writes between the calls.
 func (s *Shared) Bytes() []byte { return unsafe.Slice((*byte)(s.p), s.size) }
 
-// Close deregisters and frees the memory.
+// Close deregisters the memory, and frees it when it is s's own (NewShared).
 func (s *Shared) Close() error {
 	if s.p == nil {
 		return nil
 	}
 	err := s.c.b.api.check("QnnMem_deRegister", s.c.b.api.memDeRegister(&s.handle, 1))
-	rpc.free(s.p)
+	if s.owner {
+		rpc.free(s.p)
+	}
 	s.p = nil
 	return err
 }
