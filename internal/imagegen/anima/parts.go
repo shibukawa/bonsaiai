@@ -9,9 +9,6 @@ import "path/filepath"
 func ExportPath(s Setup) (export string, o ConvertOptions) {
 	o = s.ConvertOptions
 	o.Only = nil
-	if o.Dit == "" {
-		o.Dit = "anima-turbo-v1.1.safetensors"
-	}
 	text, dit := Formats(o.Backend)
 	if o.TextFormat == "" {
 		o.TextFormat = text

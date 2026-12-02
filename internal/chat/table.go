@@ -154,11 +154,7 @@ func LoadModelsWith(files []string, texts []Definitions, user bool, log io.Write
 	digests, pinned = map[string]map[string]string{}, map[string][]pinnedFile{}
 	for _, m := range catalog {
 		for f, d := range m.SHA256 {
-			// ROLE/FILE is a file of the repository the model reads as ROLE (with)
-			repo := m.Source()
-			if role, rest, ok := strings.Cut(f, "/"); ok && m.With[role] != "" {
-				repo, f = m.With[role], rest
-			}
+			repo, f := pinnedIn(m, f)
 			if digests[repo] == nil {
 				digests[repo] = map[string]string{}
 			}
@@ -198,7 +194,7 @@ type modelEntry struct {
 	// tools/moeusage finds them).
 	ExpertsCore *[][]int `yaml:"experts_core"`
 	// File is the model's checkpoint file in a repository that holds several models (Anima's
-	// split_files/diffusion_models/anima-turbo-v1.1.safetensors: the file's name).
+	// split_files/diffusion_models/anima-turbo-v1.2.safetensors: the file's name).
 	File *string `yaml:"file"`
 	// With are the other repositories the model reads, by role (detector:
 	// hf:PaddlePaddle/PP-OCRv6_small_det_onnx@REV): each an hf:OWNER/NAME, pinned or not. Their

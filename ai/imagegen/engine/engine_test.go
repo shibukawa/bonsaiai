@@ -87,7 +87,7 @@ func TestReferenceNames(t *testing.T) {
 
 // The settings of a definition: Anima's conversion.
 func TestSettings(t *testing.T) {
-	m := chat.Model{Name: "Anima-Turbo", File: "anima-turbo-v1.1.safetensors", Settings: map[string]string{imagegen.SettingDitGroup: "2", imagegen.SettingSize: "16:9", imagegen.SettingDitFormat: "fp16"}}
+	m := chat.Model{Name: "Anima-Turbo", File: "anima-turbo-v1.2.safetensors", Settings: map[string]string{imagegen.SettingDitGroup: "2", imagegen.SettingSize: "16:9", imagegen.SettingDitFormat: "fp16"}}
 	o, err := animaOptions(m, "intel")
 	if err != nil {
 		t.Fatal(err)

@@ -18,7 +18,7 @@ A picture is three parts, all on the NPU: a text encoder reads the prompt, a DiT
 |---|---|---|---|---|---|---|
 | **FLUX.2-klein-4B** (`flux2-klein:4b`) | 3.9B DiT of FLUX's shape (5 double, 20 single blocks), Qwen3-4B, FLUX.2 VAE | Euler 4, none | Apache-2.0, safe | 8 | 3.9 / 4.9 | AMD 1024² ~29 s, 512² ~10 s; edits: AMD 1 min, 37 s with a half-size reference; Apple M3 89 s at 1024², 39 s at 512² (the edit's programs). Apple M1 1024² ~41 s, 512² 11 s |
 | flux-3-image-klein (`flux3-klein`) | 5.5B DiT (each stream's mode blocks, then single blocks), Qwen3-VL-4B, FLUX.2 VAE | 16 flow-map steps, none | FLUX Kommunity (non-commercial, gated; asked once) | 16 | 3.9 / 5.5 (Apple an estimate) | AMD 1024² ~1 min 45 s, 512² 32 s; Apple M3 1024² ~2 min (lut8). Text to image only |
-| Anima-Turbo (`anima-turbo:v1.1`) | Cosmos-Predict2 2B DiT, Qwen3-0.6B + LLM adapter, Qwen-Image VAE | Euler 8, none (distilled) | non-commercial weights (pictures may be used commercially; asked once), nsfw | 8 | 3.5 / 4.8 | AMD 1024² ~32 s; Apple M1 48 s. Intel: the only image model with an Intel form |
+| Anima-Turbo (`anima-turbo:v1.2`) | Cosmos-Predict2 2B DiT, Qwen3-0.6B + LLM adapter, Qwen-Image VAE | Euler 8, none (distilled) | non-commercial weights (pictures may be used commercially; asked once), nsfw | 8 | 3.5 / 4.8 | AMD 1024² ~32 s; Apple M1 48 s. Intel: the only image model with an Intel form |
 | Anima-Aesthetic (`anima:aesthetic`, the family's default) | Anima-Turbo's programs, other weights | DPM-Solver++ 2M 25, CFG 4 at σ ≥ 0.6 | as Anima-Turbo, nsfw | 8 | 3.5 / 4.8 | about 4.5× Anima-Turbo; AMD 1024² 2 min 22 s, 2.71 kJ |
 
 - Anima's VAE, tokenizers and configs come from `circlestone-labs/Anima-Base-v1.0-Diffusers` (`with: diffusers`); the field `file` picks which checkpoint of the repository a model is (`--dit`'s default). Anima-Base's checkpoints start with `net.` (not `model.diffusion_model.`); `iron_anima.py`, `ref_anima.py` and `mil.OpenWeights` still tell them apart.
@@ -42,6 +42,8 @@ A picture is three parts, all on the NPU: a text encoder reads the prompt, a DiT
 | Anima-Aesthetic | DPM-Solver++ 2M 25, CFG 4 at σ ≥ 0.6 (17 of 25 steps guided) | the model card's: `--sampler euler --steps 30 --cfg-sigmas 0,1` |
 | FLUX.2 klein | Euler 4 | — |
 | FLUX.3 klein | 16 flow-map steps (`flux3klein.Steps`) | — |
+
+Anima's defaults (the steps, the guidance, the solver, the guided sigmas, the guidance with a `--negative`) are the model's `settings` in models.yaml (`steps`, `guidance`, `sampler`, `cfg-sigmas`, `negative-guidance`), never guessed from the checkpoint's name. Those left out are undistilled Anima's (`anima.BaseDefaults`: the Aesthetic row above). An export run by its directory (`-m`) draws with the settings of the model whose `file` is the export's checkpoint (the manifest's `dit`). A distilled model added says its own in `settings`.
 
 **DPM-Solver++ 2M** (`--sampler dpm2m`, `anima.Sampling`): diffusers' DPMSolverMultistep on the flow's σ. Data prediction D = x − σv, λ = log((1 − σ)/σ), h = λ_t − λ_s; x_t = (σ_t/σ_s) x_s + (1 − σ_t)(1 − e^−h) D; second order with the previous D and r = h_prev/h: (1 + 1/2r) D_0 − (1/2r) D_1. The first step (from σ = 1) and the last (to 0) are first order, the same as Euler. One DiT call a step, as Euler. `TestDPM2M` checks it on Gaussian data's exact field.
 
@@ -134,7 +136,7 @@ What it costs (accepted: the repeated download is worse):
 
 | What | Why |
 |---|---|
-| Sana 600M, SANA 1.5 1.6B (removed) | dropped with Qwen-Image; FLUX.2 klein took the 8 GB slot. `internal/imagegen/sana`, `iron_sana.py`, `iron_dwconv.py` removed; the parts Anima and FLUX (and Chroma1, since removed) used moved to `tools/amd/iron_dit.py`. Kernels such as `kernels/dwconv3.cc` stay: the chat exports' key hashes every kernel (`amdtools.LMHash`) ([notes](../not-adopted/sana.md)) |
+| Sana 600M, SANA 1.5 1.6B (removed) | dropped with Qwen-Image; FLUX.2 klein took the 8 GB slot. `internal/imagegen/sana`, `iron_sana.py`, `iron_dwconv.py` removed; the parts Anima and FLUX (and Chroma1, since removed) used moved to `tools/amd/iron_dit.py`. Kernels such as `kernels/dwconv3.cc` stayed: the chat exports' key hashed every kernel (`amdtools.LMHash`); now it hashes only the kernels the modules name, and the unused `dwconv3.cc` is removed (2026-12-02) ([notes](../not-adopted/sana.md)) |
 | Chroma1-Flash, Chroma1-HD (removed) | M1's compiler crashes on the DiT's 8-size prebuilts (each part then compiles on the device for about 2 h); FLUX.2 klein covers the use, smaller and faster. `internal/imagegen/chroma`, `iron_chroma.py` removed; FLUX.1's VAE moved to `internal/imagegen/fluxvae`, `iron_chroma_parts.py` stays for FLUX's AMD VAE ([notes](../not-adopted/chroma1.md)) |
 | Qwen-Image-2.1, -Turbo (removed) | 7B DiT and Qwen3-VL-8B: too many parameters to use on an NPU (17 GB of programs past the Neural Engine's compile cache; 1024² ~1.5 min on AMD at best) ([notes](../not-adopted/qwen-image.md)) |
 | Sana-Sprint 0.6B / 1.6B (removed) | 2 steps and fast (12–32 s at 1024²) but much worse pictures than Sana. Exporters refuse `guidance_embeds` checkpoints ([notes](../not-adopted/sana.md)) |

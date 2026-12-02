@@ -33,8 +33,10 @@ type ProgramManifest struct {
 	Height  int    `json:"height"`
 	// Formats are the weight formats of the parts (text, dit), as bonsaiai-dev convert's -format.
 	Formats map[string]string `json:"formats"`
-	Text    string            `json:"text"`
-	Time    string            `json:"time"`
+	// FormatFor are the rules that gave some tensors another format (ConvertOptions.FormatFor).
+	FormatFor []string `json:"format_for,omitempty"`
+	Text      string   `json:"text"`
+	Time      string   `json:"time"`
 	// TimeRows is the rows the time part takes (mil.TimeRows); 0 in earlier exports, which
 	// took 1.
 	TimeRows int `json:"time_rows,omitempty"`

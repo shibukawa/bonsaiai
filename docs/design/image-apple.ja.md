@@ -33,7 +33,7 @@
 
 | モデル | 今の Apple の書き出し |
 |---|---|
-| Anima | `aspect.All` の 8 つの大きさで 1 つ (`anima-turbo-v1.1-8sizes-ffe2f7fe-int8-int8-g4-q512-v7.coreai`) |
+| Anima | `aspect.All` の 8 つの大きさで 1 つ (`anima-turbo-v1.2-8sizes-ffe2f7fe-int8-int8-g4-q512-v7.coreai`) |
 | FLUX.2 klein | `npu.apple.sizes` の 8 つの大きさと 5 つの編集で 1 つ (v9: 下) |
 | FLUX.3 klein | `npu.apple.sizes` の 8 つ (FLUX.2 klein と同じ) × 文の 80 行と 160 行で 1 つ (v3、2026-11-30: 下) |
 

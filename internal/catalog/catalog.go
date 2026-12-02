@@ -141,7 +141,7 @@ type Model struct {
 	// experts_core), wired from the first run when the experts do not all fit (Config.Experts).
 	ExpertsCore [][]int
 	// File is the model's checkpoint file in a repository that holds several models (Anima's
-	// diffusion models: anima-turbo-v1.1.safetensors), "" when the repository is the one model.
+	// diffusion models: anima-turbo-v1.2.safetensors), "" when the repository is the one model.
 	File string
 	// With are the other repositories the model reads, by role (an OCR's detector): OWNER/NAME
 	// or OWNER/NAME@REVISION as fetch takes them. Their files' sha256 are SHA256's ROLE/FILE.

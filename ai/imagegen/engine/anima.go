@@ -7,6 +7,7 @@ import (
 	"image"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/shibukawa/bonsaiai"
@@ -29,10 +30,71 @@ import (
 // animaTool is the script that exports Anima for AMD's NPU.
 const animaTool = "tools/amd/iron_anima.py"
 
-// turboNegativeGuidance is the guidance scale a Negative without Guidance gets on a model that
-// runs none by default (Anima-Turbo): weak, as a model distilled to run without guidance burns
-// at the 4 the others take.
-const turboNegativeGuidance = 1.5
+// animaDefaults are what model m draws with when a draw gives none: its settings (steps,
+// guidance, sampler, cfg-sigmas, negative-guidance), anima.BaseDefaults for those it leaves out.
+func animaDefaults(m chat.Model) (anima.Defaults, error) {
+	d := anima.BaseDefaults
+	bad := func(name, v string, err error) error {
+		return fmt.Errorf("ai/imagegen: %s's setting %s %q: %v", m.Name, name, v, err)
+	}
+	if v := m.Settings[imagegen.SettingSteps]; v != "" {
+		n, err := strconv.Atoi(v)
+		if err == nil && n <= 0 {
+			err = fmt.Errorf("not over 0")
+		}
+		if err != nil {
+			return d, bad(imagegen.SettingSteps, v, err)
+		}
+		d.Steps = n
+	}
+	for name, p := range map[string]*float64{imagegen.SettingGuidance: &d.Guidance, imagegen.SettingNegativeGuidance: &d.NegativeGuidance} {
+		if v := m.Settings[name]; v != "" {
+			f, err := strconv.ParseFloat(v, 64)
+			if err == nil && f < 1 {
+				err = fmt.Errorf("under 1")
+			}
+			if err != nil {
+				return d, bad(name, v, err)
+			}
+			*p = f
+		}
+	}
+	if v := m.Settings[imagegen.SettingSampler]; v != "" {
+		if v != "euler" && v != "dpm2m" {
+			return d, bad(imagegen.SettingSampler, v, fmt.Errorf("euler or dpm2m"))
+		}
+		d.Sampling.Solver = v
+	}
+	if v, ok := m.Settings[imagegen.SettingCFGSigmas]; ok {
+		d.Sampling.CFGMin, d.Sampling.CFGMax = 0, 0 // none: every step
+		if v != "" && v != "none" {
+			lo, hi, ok := strings.Cut(v, ",")
+			a, err1 := strconv.ParseFloat(strings.TrimSpace(lo), 64)
+			b, err2 := strconv.ParseFloat(strings.TrimSpace(hi), 64)
+			if !ok || err1 != nil || err2 != nil || a > b || b <= 0 {
+				return d, bad(imagegen.SettingCFGSigmas, v, fmt.Errorf("LO,HI with LO at most HI, or none"))
+			}
+			d.Sampling.CFGMin, d.Sampling.CFGMax = a, b
+		}
+	}
+	return d, nil
+}
+
+// checkpointModel is the model of the definitions whose diffusion model is the file checkpoint
+// (an Anima export's, ProgramManifest.Dit; AMD's checkpoint.json), when it is not m's: an export
+// run by its directory is like Anima-Turbo (imagegen.Export) whatever it was made from, and draws
+// as the model of its checkpoint, found by the file, not guessed from its name. m when none is.
+func checkpointModel(m chat.Model, checkpoint string) chat.Model {
+	if checkpoint == "" || checkpoint == m.File {
+		return m
+	}
+	for _, c := range chat.Catalog {
+		if c.Kind == chat.KindImage && strings.HasPrefix(c.Family, "anima") && c.File == checkpoint {
+			return c
+		}
+	}
+	return m
+}
 
 // animaOptions are the conversion's options the model's settings give, for backend.
 func animaOptions(m chat.Model, backend string) (anima.ConvertOptions, error) {
@@ -61,6 +123,17 @@ func animaOptions(m chat.Model, backend string) (anima.ConvertOptions, error) {
 	return o, nil
 }
 
+// ironSizesOf is anima.IronSizes of the IRON exports of model m's diffusion model (models.yaml
+// file) alone: one made by hand from a release before, by the same name, draws none.
+func ironSizesOf(m chat.Model) func(dir string) [][2]int {
+	return func(dir string) [][2]int {
+		if !chat.OfModelFile(m, filepath.Join(dir, "dit_blocks")) {
+			return nil
+		}
+		return anima.IronSizes(dir)
+	}
+}
+
 func prepareAnima(e airole.PrepareEnv) (f airole.Files, err error) {
 	m := e.Model
 	if dir := first(m.Programs[imagegen.ProgramExport]); dir != "" {
@@ -70,7 +143,7 @@ func prepareAnima(e airole.PrepareEnv) (f airole.Files, err error) {
 	cpu := e.NPU.CPU(m)
 	if e.NPU.AMD() && !cpu {
 		// the export of every aspect ratio, by the name of the model of the definitions
-		dir, err := aspectsAMD(e.Ctx, e.Base, 1024, 1024, animaTool, anima.IronSizes, e.Log)
+		dir, err := aspectsAMD(e.Ctx, e.Base, 1024, 1024, animaTool, ironSizesOf(e.Base), e.Log)
 		if err != nil {
 			return f, err
 		}
@@ -98,15 +171,19 @@ func prepareAnima(e airole.PrepareEnv) (f airole.Files, err error) {
 
 // animaGen draws with Anima.
 type animaGen struct {
-	g     *generator
-	dir   string
-	sized bool // an export of several sizes, opened at a size each
-	p     *anima.Pipeline
-	at    image.Point
+	g    *generator
+	name string // the model's (of the definitions), for the log
+	dir  string
+	// defaults are what a draw that gives none takes: the settings of the model of the export's
+	// checkpoint (checkpointModel)
+	defaults anima.Defaults
+	sized    bool // an export of several sizes, opened at a size each
+	p        *anima.Pipeline
+	at       image.Point
 }
 
 func loadAnima(ctx context.Context, g *generator, f airole.Files, e airole.LoadEnv) (family, error) {
-	a := &animaGen{g: g, dir: f.Path("export")}
+	a := &animaGen{g: g, dir: f.Path("export"), name: e.Model}
 	g.parse = func(spec string) (int, int, error) { return anima.ParseAspect(spec) }
 	programs := anima.IsProgramExport(a.dir)
 	var sizes [][2]int
@@ -159,6 +236,14 @@ func loadAnima(ctx context.Context, g *generator, f airole.Files, e airole.LoadE
 	if err != nil {
 		return nil, err
 	}
+	m := checkpointModel(g.model, p.Checkpoint)
+	if a.defaults, err = animaDefaults(m); err != nil {
+		p.Close()
+		return nil, err
+	}
+	if m.Name != g.model.Name {
+		g.logf("the export is of %s (%s): drawing with its settings", m.Name, p.Checkpoint)
+	}
 	if !a.sized {
 		g.sizes = []image.Point{{p.Dit.Width, p.Dit.Height}}
 		a.at = g.sizes[0]
@@ -205,18 +290,19 @@ func (a *animaGen) draw(ctx context.Context, r *run) error {
 	if p.Dump, err = r.dumpDir(); err != nil {
 		return err
 	}
-	steps, guidance := cmp.Or(o.Steps, p.DefaultSteps()), cmp.Or(o.Guidance, p.DefaultGuidance())
+	d := a.defaults
+	steps, guidance := cmp.Or(o.Steps, d.Steps), cmp.Or(o.Guidance, d.Guidance)
 	if o.Negative != "" && guidance == 1 {
-		if o.Guidance != 0 {
+		if o.Guidance != 0 || d.NegativeGuidance <= 1 {
 			return fmt.Errorf("a negative prompt: guidance 1 runs no classifier-free guidance; give a guidance over 1 to use it")
 		}
-		// Anima-Turbo runs no guidance by default: a negative prompt asks for some, and a weak
-		// scale, as a distilled model burns at a strong one
-		guidance = turboNegativeGuidance
-		a.g.logf("--negative: %s runs no guidance by default, so --guidance %g (give --guidance to change it)", cmp.Or(p.Checkpoint, "Anima-Turbo"), guidance)
+		// a model that runs no guidance by default (a distilled one): a negative prompt asks for
+		// some, at the weak scale its settings give, as a distilled model burns at a strong one
+		guidance = d.NegativeGuidance
+		a.g.logf("--negative: %s runs no guidance by default, so --guidance %g (give --guidance to change it)", cmp.Or(p.Checkpoint, a.g.name), guidance)
 	}
 	sig := anima.Sigmas(steps, cmp.Or(o.Shift, 3))
-	smp := p.DefaultSampling()
+	smp := d.Sampling
 	if o.Sampler != "" {
 		smp.Solver = o.Sampler
 	}

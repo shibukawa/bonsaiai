@@ -97,3 +97,43 @@ func TestParseRejectsAMD(t *testing.T) {
 		t.Error("generation xdna0")
 	}
 }
+
+// A recipe keyed by its model's files (key: source) has its args in its exports' key, not in its
+// Fingerprint: another format asks for no new version. Another recipe's args are in it, as before.
+func TestKeySourceArgs(t *testing.T) {
+	parse := func(key, mlp string) *File {
+		t.Helper()
+		f, err := Parse("t", []byte(`version: 1
+amd: {generations: [xdna2], extra: {xdna1: [--device, npu1]}}
+models:
+  m:
+    amd:
+      version: 1
+      script: iron_anima.py
+      args: ["{in}", "{out}", --dit, "{dit}", --dit-mlp, ` + mlp + `]
+` + key))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return f
+	}
+	keyed := "      key: source\n"
+	a, b := parse(keyed, "bfp16"), parse(keyed, "q8")
+	ma, _ := a.AMDOf("m")
+	mb, _ := b.AMDOf("m")
+	if ma.Fingerprint() != mb.Fingerprint() {
+		t.Error("key: source: the args changed the Fingerprint")
+	}
+	if ka, kb := a.AMDKeyArgs("m", "xdna2"), b.AMDKeyArgs("m", "xdna2"); slices.Equal(ka, kb) || !slices.Contains(kb, "q8") || !slices.Contains(ka, "{dit}") {
+		t.Errorf("key args %v, %v", ka, kb)
+	}
+	if k := a.AMDKeyArgs("m", "xdna1"); !slices.Contains(k, "npu1") {
+		t.Errorf("xdna1's key args %v: no extra", k)
+	}
+	c, d := parse("", "bfp16"), parse("", "q8")
+	mc, _ := c.AMDOf("m")
+	md, _ := d.AMDOf("m")
+	if mc.Fingerprint() == md.Fingerprint() || c.AMDKeyArgs("m", "xdna2") != nil {
+		t.Error("no key: the args not in the Fingerprint, or key args")
+	}
+}

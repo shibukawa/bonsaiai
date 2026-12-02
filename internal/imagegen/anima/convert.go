@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/shibukawa/bonsaiai/internal/console"
 	"github.com/shibukawa/bonsaiai/internal/imagegen/anima/mil"
@@ -22,11 +23,19 @@ type ConvertOptions struct {
 	Backend string
 	// Width and Height are the image's size in pixels, multiples of 16.
 	Width, Height int
-	// Dit is the diffusion model's file in diffusion_models/ (anima-turbo-v1.1.safetensors).
+	// Dit is the diffusion model's file in diffusion_models/: models.yaml's file of the model
+	// (Anima-Turbo's anima-turbo-v1.2.safetensors). Asked for: the code names no checkpoint.
 	Dit string
 	// TextFormat and DitFormat are the weight formats of the text encoder and the DiT, as
 	// bonsaiai-dev convert's -format: fp16, lut4/6/8 (Core ML), int8, int4... (Intel). The VAE's are fp16.
 	TextFormat, DitFormat string
+	// FormatFor gives some of the text encoder's and the DiT's tensors another format than
+	// TextFormat and DitFormat (llm.Options.FormatFor): "SUBSTRING=FORMAT", the substring of the
+	// names Weights reads them by (qwen.layers.3., dit.llm_adapter.blocks.0., dit.blocks.27.mlp.,
+	// dit.final_layer.; the dot after a number, or dit.blocks.1 is blocks 1 and 10 to 19 too), the
+	// last that matches winning. The recipe's apple.convert.format_for (FromRecipe). The VAE
+	// stays fp16; every rule must name a tensor of the text encoder or the DiT (CheckFormatFor).
+	FormatFor []string
 	// Group is the DiT's blocks a program holds.
 	Group int
 	// QChunk is the queries the attention of the DiT and the VAE scores at a time.
@@ -96,13 +105,16 @@ func Convert(ck Checkpoint, out string, o ConvertOptions, log io.Writer) error {
 		return fmt.Errorf("anima: %d blocks are no whole groups of %d", mil.DitLayers, o.Group)
 	}
 	if o.Dit == "" {
-		o.Dit = "anima-turbo-v1.1.safetensors"
+		return fmt.Errorf("anima: no diffusion model (ConvertOptions.Dit): models.yaml's file of the model names it")
 	}
 	w, err := mil.OpenWeights(ck.Models, ck.Diffusers, o.Dit)
 	if err != nil {
 		return err
 	}
 	defer w.Close()
+	if err := CheckFormatFor(o.FormatFor, w.Names()); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(filepath.Join(out, "text"), 0o755); err != nil {
 		return err
 	}
@@ -121,14 +133,21 @@ func Convert(ck Checkpoint, out string, o ConvertOptions, log io.Writer) error {
 	// the programs are written side by side once all are listed (jobs.Run)
 	jobs := console.NewJobs(log)
 	m := &ProgramManifest{Backend: o.Backend, Width: o.Width, Height: o.Height, Dit: o.Dit,
-		Formats: map[string]string{"text": o.TextFormat, "dit": o.DitFormat, "vae": "fp16"}}
+		Formats: map[string]string{"text": o.TextFormat, "dit": o.DitFormat, "vae": "fp16"}, FormatFor: o.FormatFor}
+	// formatFor is o.FormatFor for a part of kind: none for the VAE, which stays fp16
+	formatFor := func(kind string) []string {
+		if kind == "vae" {
+			return nil
+		}
+		return o.FormatFor
+	}
 	write := func(kind string, p *mil.Part, format string) (string, error) {
 		name := p.Name + ext
 		if len(o.Only) > 0 && !o.Only[kind] {
 			return name, nil
 		}
 		jobs.Add(name, func() (string, error) {
-			opts := llm.Options{Backend: o.Backend, Format: format}
+			opts := llm.Options{Backend: o.Backend, Format: format, FormatFor: formatFor(kind)}
 			if _, err := llm.WritePart(filepath.Join(out, name), p, w, opts, nil); err != nil {
 				return "", fmt.Errorf("anima: %s: %w", p.Name, err)
 			}
@@ -156,7 +175,7 @@ func Convert(ck Checkpoint, out string, o ConvertOptions, log io.Writer) error {
 		for _, sz := range sizes {
 			f := SizeFunction(sz[0], sz[1])
 			names = append(names, name+"#"+f)
-			fns = append(fns, llm.AIFunction{Name: f, Model: part(sz[0], sz[1]), Options: llm.Options{Backend: o.Backend, Format: format}})
+			fns = append(fns, llm.AIFunction{Name: f, Model: part(sz[0], sz[1]), Options: llm.Options{Backend: o.Backend, Format: format, FormatFor: formatFor(kind)}})
 		}
 		if len(o.Only) > 0 && !o.Only[kind] {
 			return names, nil
@@ -259,4 +278,37 @@ func writeTextFiles(ck Checkpoint, out string, w *mil.Weights) error {
 		return err
 	}
 	return WriteEmptyCond(filepath.Join(out, "text"), row)
+}
+
+// CheckFormatFor checks rules (ConvertOptions.FormatFor) against the names of the tensors the
+// weights hold (mil.Weights.Names): each is SUBSTRING=FORMAT, of a format the Neural Engine's
+// programs are written in, and its substring is of a tensor of the text encoder or the DiT (not
+// the VAE's, which stays fp16), so that a mistyped rule stops the conversion rather than leaving
+// the tensors it meant in the part's format.
+func CheckFormatFor(rules, names []string) error {
+	for _, r := range rules {
+		sub, f, ok := strings.Cut(r, "=")
+		if !ok || sub == "" || f == "" {
+			return fmt.Errorf("anima: format_for %q is not SUBSTRING=FORMAT", r)
+		}
+		if !weightFormat(f) {
+			return fmt.Errorf("anima: format_for %q: %s is no weight format (fp16, int8, int4, intN-gN, lut4, lut6, lut8, lutNr)", r, f)
+		}
+		if !slices.ContainsFunc(names, func(n string) bool { return !strings.HasPrefix(n, "vae.") && strings.Contains(n, sub) }) {
+			return fmt.Errorf("anima: format_for %q names no tensor of the text encoder or the DiT (qwen.layers.N., dit.llm_adapter.blocks.N., dit.blocks.N., dit.final_layer., ...)", r)
+		}
+	}
+	return nil
+}
+
+// weightFormat reports whether f is a format a linear weight is written in (llm.Options.Format).
+func weightFormat(f string) bool {
+	if _, _, ok := llm.LinearFormat(f); ok {
+		return true
+	}
+	switch f {
+	case "fp16", "lut4", "lut6", "lut8", "lut4r", "lut6r", "lut8r":
+		return true
+	}
+	return false
 }

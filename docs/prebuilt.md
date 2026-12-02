@@ -14,7 +14,7 @@
 | 部分 | どこ | 状態 |
 |---|---|---|
 | models.yaml の `hub.push` と、モデルの `hub` (リポジトリ × 対象のコミット) | `internal/chat/table.go`、`hubpins.go` | 済み。後から読んだファイルのリポジトリが先、同じリポジトリは対象ごとに上書き、`like` は引き継がない |
-| 読む層 (取得元と同梱の後、元の HF の前) | `internal/store/hub.go`、`store.Sources` | 済み。`BONSAIAI_MODEL_HUB=false` で止まる。`hub` のないモデルと `original/` にはネットに出ない |
+| 読む層 (取得元と同梱の後、元の HF の前) | `internal/store/hub.go`、`store.Sources` | 済み。`BONSAIAI_MODEL_HUB=false` で止まる。`hub` のないモデルにはネットに出ない。`original/` は、`hub` のあるモデルの元のリポジトリの小さいファイルだけ (下の 5.4 節、2026-12-02) |
 | 断られたときの取り方 (gated は元の HF と同じ `gate`、非公開は `HF_TOKEN` か `hf auth login`) | `internal/chat/hubpins.go` (`hubAuth`) | 済み。gated でないリポジトリにはトークンを送らない。**断られたら手元の変換に進む** (エラーで止めるのはまだ) |
 | `vN` がなければ同じ鍵の `v0-HASH` を読み、`vN` として書き戻す | `internal/chat/sharedexport.go` (`fetchFrom`) | 済み。版を書いても取得元の今の書き出しが無駄にならない |
 | `bonsaiai-dev models package MODEL[/TARGET]` (どの OS でも、その対象向けに用意して書き戻す) | `cmd/bonsaiai-dev/modelscmd`、`airole.For` / `ForTarget`、`chat.ActAsChip` | 済み (2026-11-21)。アプリの初回と同じ `airole.Role.Prepare` を、対象の NPU として呼ぶ (読み込まない)。AMD のチャットのモデルは今までの IRON の書き出し (変種ごと)。Core AI は M1 と M2 (それ以降の代表) の 2 通り: M1 だけ書き出しが違う (`wholeSlower`、`neuralEngineHold`)。Linux で M1 として作った Qwen3-0.6B の鍵は、NAS にある Mac の書き出しと同じだった |
@@ -45,7 +45,7 @@
 - **AMD は OS で分けない。** Windows は XRT (xrtshim) を通るが、読むファイルは Linux と同じバイト ([design/amd.md](design/amd.md))。`linux-xdna2` のような名前にはせず、Windows はモデルカードに「未確認」と書く。世代を分ける日 (XDNA1) が来ても、対象の名前 (`amd-xdna1`) で分かれる
 - **Apple の汎用版は `coreai`。** `coreai-build` が落ちるチップ (M1 Pro / Max / Ultra、M2 Pro / Ultra、M3 Pro / Ultra、h15m、A18) と M6 は、`coreai-<チップ>` がないので `coreai` だけを落としてその Mac でコンパイルする。今の仕組みが既にそう動く (`coreai.FetchPrebuilt` がなければ端末でコンパイル)。汎用版を別に作る必要はない
 - フォルダの名前は**コードの対象の名前のまま**にする (`ane-h14g` ではなく `coreai-h14g`)。取得元の並びと 1 対 1 にしておけば、読む層は前に `converted/MODEL/` を足すだけで済む。人向けの対応表 (h14g = M2 など、[design/apple-coreai.md](design/apple-coreai.md) の表) はモデルカードに書く
-- 配らないもの: 元のチェックポイント (トークナイザーや config などの小さいファイルは、今どおり元のリポジトリから取る。元のライセンスへの同意もそこで済む)、GPTQ の符号 (変換し直すときにしか要らない)、Core ML と OpenVINO のプログラム (今も取得元で共有していない)、機械に縛られるコンパイルの結果
+- 配らないもの: 元のチェックポイントの重み (トークナイザーや config などの小さいファイルは、変換物の横に `original/` として置く: 5.4 節。2026-12-01 までは元のリポジトリから取っていた)、GPTQ の符号 (変換し直すときにしか要らない)、Core ML と OpenVINO のプログラム (今も取得元で共有していない)、機械に縛られるコンパイルの結果
 
 ## 2. リポジトリの形
 
@@ -290,7 +290,7 @@ bonsaiai-dev models hf check [MODEL...] [--remake]
 1. BONSAIAI_MODEL_SOURCE, _1, ...      チームの NAS など
 2. 同梱のモデル
 3. bonsaiai の Hugging Face (新)        hub のあるモデルだけ。読むだけ
-4. 元の Hugging Face                 チェックポイントと小さいファイル
+4. 元の Hugging Face                 チェックポイント (3 番にない小さいファイルも)
    どこにもなければ手元で作る
 ```
 
@@ -387,6 +387,15 @@ bonsaiai/flux-3-image-klein on Hugging Face asks you to agree to its terms befor
 - `bonsaiai-dev models hf plan / push / check`: 固定のある AMD の行は、その固定だけを見る (`targets.amd-xdna2.version` も元のコミットの固定も要らない)。上げるのは固定したフォルダを entry.json ごとそのまま
 - `bonsaiai-dev sources gc` は固定したフォルダを消さない (`--pinned` で消す)
 - 署名 (GPG など) はしない。models.yaml はバイナリに埋め込まれるので、信頼の起点はバイナリ。利用者の models.yaml の固定はその人のもの
+
+### 5.4 元のリポジトリの小さいファイル (`original/`、2026-12-02)
+
+変換物だけで動かすとき、実行時には変換物のほかに、元のリポジトリの小さいファイルを読む (`config.json`、`chat_template.jinja` など。Mac のどのモデルでも `config.json` を読む)。前は、HF を読む層が `converted/` のキーしか扱わず、これらを元のリポジトリから取っていた。今は変換物のリポジトリにも置く。
+
+- **置くもの** (`bonsaiai-dev models hf push`、`hfcmd/originals.go`): モデルの元のリポジトリ (自分のものと `with` のもの: `chat.OriginalRepos`) のうち、層 (手元と取得元) の `bonsaiai-lock.json` にあるファイルで、重みでないもの (`.safetensors`、`.bin`、`.gguf` などの拡張子でない) かつ 48 MiB 以下のもの。それらだけを挙げた `bonsaiai-lock.json` (元のコミットと sha256) と一緒に、`original/OWNER/NAME/` に置く。取得元と同じ形。自分のリポジトリの分は、models.yaml が固定したコミットのものだけを取る。取得元にないファイルは置かない (その分は今どおり元のリポジトリから取る)
+- **読み方** (`store.Hub`): `original/OWNER/NAME/...` のキーは、`OWNER/NAME` から変換するモデル (`hub` のあるもの) のリポジトリを、そのモデルの順に読む (`store.SetHubOriginals`)。読むコミットは、その機械が変換物に読むもの (`any`: Mac は `coreai-ARCH`、なければ `apple`。AMD は `amd-xdna2`)。ファイルの確かめは取得元と同じで、ロックのコミット (models.yaml の固定) と sha256 が合うものだけを取る
+- 取得元 (NAS) にあれば、今までどおりそちらが先。HF のこの層は、取得元のない機械のためのもの
+- まだ: `bonsaiai-dev models hf check` は `original/` を見ない
 
 ## 6. ライセンス
 
