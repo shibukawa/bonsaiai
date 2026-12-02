@@ -91,8 +91,8 @@ func (a *Arch) DefaultFormat(m Model) string {
 
 // DefaultFormatFor is DefaultFormat for a backend (Options.Backend).
 func (a *Arch) DefaultFormatFor(m Model, backend string) string {
-	if backend == BackendQNN {
-		return "fp16" // the one format internal/qnn/qnnlower lowers
+	if g, ok := GraphNPUOf(backend); ok && g.Format != "" {
+		return g.Format
 	}
 	if backend != "intel" {
 		return a.DefaultFormat(m)

@@ -4,6 +4,7 @@
 package amdtools
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
@@ -15,6 +16,10 @@ import (
 //go:embed *.py kernels data
 var files embed.FS
 
+// hashed is a file's bytes as the hashes read them: with LF line ends, so that a checkout with
+// CRLF (Git's core.autocrlf on Windows) makes the same keys as one with LF.
+func hashed(b []byte) []byte { return bytes.ReplaceAll(b, []byte("\r\n"), []byte("\n")) }
+
 // Hash is the SHA-256 of the exporters (their paths and contents), in hex: what an export made
 // with them is made with (a key of the shared layers, internal/store).
 func Hash() (string, error) {
@@ -25,7 +30,7 @@ func Hash() (string, error) {
 		}
 		b, err := files.ReadFile(p)
 		h.Write([]byte(p + "\x00"))
-		h.Write(b)
+		h.Write(hashed(b))
 		return err
 	})
 	return hex.EncodeToString(h.Sum(nil)), err

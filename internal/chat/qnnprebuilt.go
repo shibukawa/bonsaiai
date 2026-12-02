@@ -58,6 +58,18 @@ type qnnPackage struct {
 	Host string `json:"host,omitempty"`
 }
 
+func init() {
+	backendHooks[llm.BackendQNN] = backendHook{ready: qnnPrebuilt, made: qnnMade}
+}
+
+// qnnMade packs what Prepare made when it was asked to (WithQNNPackage).
+func qnnMade(ctx context.Context, s Setup, c Config) error {
+	if !packingQNN(ctx) {
+		return nil
+	}
+	return packQNN(ctx, s, c)
+}
+
 // qnnArch is this machine's HTP's architecture (qnnbackend.HTPArch), "" with none.
 var qnnArch = qnnbackend.HTPArch
 
