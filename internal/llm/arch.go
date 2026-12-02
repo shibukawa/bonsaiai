@@ -79,8 +79,13 @@ func (a *Arch) DefaultFormat(m Model) string {
 
 // DefaultFormatFor is DefaultFormat for a backend (Options.Backend).
 func (a *Arch) DefaultFormatFor(m Model, backend string) string {
-	if g, ok := GraphNPUOf(backend); ok && g.Format != "" {
-		return g.Format
+	if g, ok := GraphNPUOf(backend); ok {
+		if f := g.ArchFormats[a.Name]; f != "" {
+			return f
+		}
+		if g.Format != "" {
+			return g.Format
+		}
 	}
 	if backend != "intel" {
 		return a.DefaultFormat(m)

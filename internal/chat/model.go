@@ -677,7 +677,7 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 				}
 			}
 			outs, names, base = append(outs, out), append(names, name), base+"-"+name
-			ps = append(ps, program{backend: backend, arch: s.Arch, format: format, quant: quant, recipeFor: recipeFor, codes: codes, formatFor: s.FormatFor, params: pp, seq: p.seq, parts: p.parts, maxLayers: p.maxLayers, cache: cache, paged: tchunk, lastRow: p.lastRow, kvOnly: p.kvOnly})
+			ps = append(ps, program{backend: backend, arch: s.Arch, format: format, quant: quant, recipeFor: recipeFor, codes: codes, tokenizer: c.Tokenizer, formatFor: s.FormatFor, params: pp, seq: p.seq, parts: p.parts, maxLayers: p.maxLayers, cache: cache, paged: tchunk, lastRow: p.lastRow, kvOnly: p.kvOnly})
 		}
 		tps = append(tps, tierProgs{outs, names, ps, base})
 	}
@@ -779,8 +779,9 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 				if err := llm.RefreshAttention(path, form, sh); err != nil {
 					return Config{}, err
 				}
-				// the attention over shorter chunks, also without weights
-				if err := llm.AddSmaller(path, form, sh, shortestChunk(backend, s.Shortest)); err != nil {
+				// the attention over shorter chunks, also without weights, in the backend's form
+				// (smallerForm)
+				if err := llm.AddSmaller(path, smallerForm(form, backend), sh, shortestChunk(backend, s.Shortest)); err != nil {
 					return Config{}, err
 				}
 			}
@@ -839,7 +840,7 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 			if err := llm.RefreshAttention(path, mform, pm.PagedShape()); err != nil {
 				return Config{}, err
 			}
-			if err := llm.AddSmaller(path, mform, pm.PagedShape(), shortestChunk(backend, s.Shortest)); err != nil {
+			if err := llm.AddSmaller(path, smallerForm(mform, backend), pm.PagedShape(), shortestChunk(backend, s.Shortest)); err != nil {
 				return Config{}, err
 			}
 		}
@@ -1151,6 +1152,7 @@ type program struct {
 	hidden            bool     // llm.Options.Hidden (omit lm_head; CPU DraftScan scores h)
 	kvOnly            bool     // llm.Options.KVOnly
 	codes             string   // llm.Options.Codes
+	tokenizer         string   // the tokenizer, for a backend's hook (backendHook.converted)
 	quant             string   // llm.Options.Quant of a lookup table format on the Neural Engine ("": kmeans-minmax)
 	recipeFor         []string // the recipe's rules of llm.Options.FormatFor, ahead of formatFor's
 	formatFor         []string // llm.Options.FormatFor
@@ -1242,6 +1244,11 @@ func convert(ctx context.Context, config, weights, out string, p program, log io
 	}
 	if codes != nil && log != nil {
 		fmt.Fprintf(log, "-codes: %d weights took the chosen tables (%d in %s)\n", codes.Hits()-hits, codes.Len(), p.codes)
+	}
+	if h := backendHooks[p.backend]; h.converted != nil && p.tokenizer != "" { // a chat model's programs
+		if err := h.converted(ctx, p.tokenizer, out, model, w, opts, log); err != nil {
+			return "", err
+		}
 	}
 	if len(p.headRows) > 0 {
 		if p.backend != llm.BackendCoreAI {

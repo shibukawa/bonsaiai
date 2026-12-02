@@ -1,0 +1,48 @@
+// Package decode runs a causal model built with a KV cache (llm.Cached, Options.Cache) one step
+// at a time. The cache lives in the program's own input buffers: after each step the new keys,
+// values and convolution windows the program outputs are written into the inputs they belong to,
+// so the next step reads them where they are. The buffers are plain fp16 bytes, so the same code
+// drives Core ML buffers (internal/llm/chain) and the CPU interpreter in tests.
+//
+// A session may drive several programs of the same model that take different numbers of tokens
+// per step and share the cache buffers (Add): a long step to read a prompt, a short one to
+// generate. It can go back to an earlier point of the sequence (Mark, Rewind), so that a prompt
+// sharing a beginning with the last one only reads the rest.
+package decode
+
+import (
+	"fmt"
+	"maps"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+	"unsafe"
+
+	"github.com/shibukawa/bonsaiai"
+	"github.com/shibukawa/bonsaiai/internal/llm"
+	"github.com/shibukawa/bonsaiai/internal/llm/paged"
+)
+
+// Program is the loaded program: its fp16 input and output buffers by name and their shapes.
+type Program struct {
+	In, Out           map[string][]byte
+	InShape, OutShape map[string][]int
+	// Run computes the outputs from the inputs. Before it, the inputs have been written; after
+	// it, the outputs are read. Sync hooks for device buffers belong in Run.
+	Run func() error
+
+	// A program split at its attention (llm.Paged) has RunPart instead of Run: RunPart(i) runs
+	// part i, its inputs written and its outputs read as Run's. Between part i and i+1 the session
+	// attends for layer Attend[i]: it writes the step's keys and values (kv_k_N_new, kv_v_N_new)
+	// into its own cache, attends attn_q_N over it with Attn and writes the result to the input
+	// attn_o_N. A layer that reuses an earlier layer's keys and values (llm.Paged.PagedKV) attends
+	// over that layer's cache. Context is the longest sequence that cache holds.
+	RunPart func(i int) error
+	Attend  []int
+	Attn    *Attention
+	// Smaller are attention programs over shorter chunks than Attn's, shortest first, each
+	// chunk dividing the next's and Attn's. The session holds its cache in the shortest chunk
+	// that covers the sequence and moves the rows into the next as the sequence passes it: a call
+	// costs a fixed part and a part in proportion to its chunk (on an M3's Neural Engine, with
+	// LFM3-1.7B, 0.50 ms a layer over 1024 posi

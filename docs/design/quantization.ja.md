@@ -35,7 +35,7 @@ NPU ごとの重みの形式、形式と校正の方法の選び方、モデル�
 
 ### Qualcomm の Hexagon NPU (QNN、HTP)
 
-プログラムは Core ML の MIL を QNN のグラフに下ろしたもの (`internal/qnn/qnnlower`)。今は fp16 だけ (`checkQNNFormats`)。fp16 の活性化で HTP の `FullyConnected` が取る重みは Snapdragon X2 Plus (HNRD 2.41、窓口 2.52) で次のとおり。どれも対称で、値ひとつに int8 の器ひとつ:
+プログラムは Core ML の MIL を QNN のグラフに下ろしたもの (`internal/qnn/qnnlower`)。fp16、int8、int4 (`checkQNNFormats`)。int8 と 16 ビットの活性化は下の節。fp16 の活性化で HTP の `FullyConnected` が取る重みは Snapdragon X2 Plus (HNRD 2.41、窓口 2.52) で次のとおり。どれも対称で、値ひとつに int8 の器ひとつ:
 
 | 重み | QNN の符号化 | HNRD 2.41 で |
 |---|---|---|
@@ -72,6 +72,33 @@ int8 は保つ。丸めの int4 は 0.6B のモデルでは使えない (ほか�
 | burst と最適化 3 | 13.1 | 17.1 | 11.8 |
 
 量子化した重みが得になるのはコンパイラの最高の最適化 (`QNN_HTP_GRAPH_OPTIMIZATION_TYPE_FINALIZE_OPTIMIZATION_FLAG` 3) のときだけで、既定では fp16 より遅い。burst の fp16 (13.1 ms) は 1.2 GB の読みの下限ぐらいなので、バイトを減らせばまだ得はあるが、HTP の展開がその大半を取り返す: MLP を int8 にして 10 % 速い。
+
+#### int8 の重みと 16 ビットの活性化 (A16W8、LFM3 の既定)
+
+HTP の速い経路は整数: 入力と出力が `UFIXED_POINT_16` (テンソルに scale と offset 1 つ) で重みが int8 (行ごとの scale) の `FullyConnected`。線形層ごとに `Quantize` → `FullyConnected` → `Dequantize` で組み、ほかは fp16 のまま。2048 → 7680 → 2048 の 8 層 (`internal/qnn` の `TestA16Weights`、`TestQuantVariants`、burst)、ms:
+
+| | 1 行 | 8 行 |
+|---|---|---|
+| fp16 | 2.62 | 2.92 |
+| int8、fp16 の活性化、最適化 3 | 2.13 | 2.32 |
+| int8、fp16 の活性化、既定のコンパイル | (8 × 4096²: 2.00) | (8 × 4096²: 7.29、fp16 より遅い) |
+| **int8、16 ビットの活性化** | **1.32** (95 GB/s: 読みの下限) | **1.33** |
+| int4、16 ビットの活性化 | 0.69 | 0.70 |
+
+- 整数の経路は既定のコンパイルでも速く、コンパイルも速い。入力が 16 ビットで出力が fp16 の `FullyConnected` は通らない (`QnnGraph_finalize` が `MEM_ALLOC`) ので、出力にも範囲が要る。
+- 範囲はプログラムを変換するとき (prebuild のとき、`internal/llm/calib`) に測る: プログラムと同じ重みの形式で 1 本のプログラムに変換し、CPU (`internal/milcpu` の `Trace`) でプロジェクト自身の 3 つの文 (英語、日本語、Go。256 トークンずつ) を読み、線形層ごとの入力と出力の大きさの最大を 2 倍して m·2^e (m は 1、1.25、1.5、1.75: どの機械でも同じ値) に切り上げ、重みの MIL の名前ごとに各プログラムの中の `qnn-ranges.json` に置く (`chat.calibrateQNN`。モデルのほかのプログラム用に横に `qnn/calib-HASH.json`)。`qnnlower` は範囲のある int8 の重みの線形層を整数の経路で組む。ファイルはプログラムの digest に入るので、コンパイルのキャッシュも追従する。LFM3-1.7B: 154 個中 154 個、Snapdragon X2 Plus の CPU で 1 分 42 秒。
+- LFM3-1.7B は scale をどう取っても int4 を保たない: fp16 に対する KL (64 位置、README) は MLP を行ごとの int4 で 1.99、`int4-g128` (fp16 に展開するので HTP の演算ではない) で 0.68、1 層の MLP だけでも 0.08。入力側の Hadamard 回転も効かない: 重みが既にガウスに近い (行ごとの int4 の誤差 0.12〜0.135、回転して 0.113 = 15 段のガウスの下限)。
+- `BLOCKWISE_EXPANSION` (LPBQ) も HNRD 2.41 では `NOT_SUPPORTED`。
+
+LFM3-1.7B、1 回 1 トークン、HTP 上の fp16 のプログラムに対する KL (`internal/qnn/qnnlower` の `TestA16KL`、範囲は `calib`):
+
+| | README の KL 平均 / 中央値 / p95、top-1 | GPL-3 の KL 平均 / p95、top-1 | 1 回 |
+|---|---|---|---|
+| fp16 | | | 36.2 ms |
+| int8、fp16 の活性化 | 0.0079 (MLP だけ) | | 73 ms (既定のコンパイル) |
+| int8、16 ビットの活性化 | 0.017 / 0.013 / 0.040、92 % | 0.016 / 0.045、98 % | 20.3 ms |
+
+Qwen3-0.6B は活性化に 6388 があり整数の経路で落ちる (KL 0.12 / 0.61、fp16 の活性化では 0.010 / 0.033) ので fp16 のまま (`llm.Arch.QNNFormat` は LFM3 だけ)。
 
 ### AMD の XDNA (IRON)
 

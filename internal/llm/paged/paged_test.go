@@ -184,3 +184,55 @@ func TestMergeSink(t *testing.T) {
 		}
 	}
 }
+
+// The form for one chunk holding the sequence (Single) gives the grouped form's o, on the CPU
+// interpreter, for a causal mask over part of the chunk.
+func TestSingleForm(t *testing.T) {
+	sh := Shape{Heads: 8, KVHeads: 2, HeadDim: 16}
+	const s, c = 4, 32
+	rng := rand.New(rand.NewPCG(3, 3))
+	gen := func(n int) []float32 {
+		x := make([]float32, n)
+		for i := range x {
+			x[i] = float32(rng.NormFloat64())
+		}
+		return x
+	}
+	q, k, v := gen(sh.Heads*s*sh.HeadDim), gen(sh.KVHeads*c*sh.HeadDim), gen(sh.KVHeads*c*sh.HeadDim)
+	mask := make([]float32, s*c)
+	for r := range s {
+		for j := range c {
+			if j > 20+r {
+				mask[r*c+j] = -1e4
+			}
+		}
+	}
+	o := map[string][]float32{}
+	for _, form := range []string{"grouped", Single} {
+		dir := filepath.Join(t.TempDir(), form+".mlpackage")
+		if _, _, err := Write(dir, sh, form, s, c, ""); err != nil {
+			t.Fatal(err)
+		}
+		p, f, err := milcpu.OpenPackage(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := p.Run(map[string]milcpu.Tensor{
+			"q": {Shape: []int{1, sh.Heads, s, sh.HeadDim}, Data: q}, "k": {Shape: []int{1, sh.KVHeads, c, sh.HeadDim}, Data: k},
+			"v": {Shape: []int{1, sh.KVHeads, c, sh.HeadDim}, Data: v}, "mask": {Shape: []int{1, 1, s, c}, Data: mask},
+		}, milcpu.Options{})
+		f.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		o[form] = res["o"].Data
+	}
+	var num, den float64
+	for i, a := range o["grouped"] {
+		d := float64(a - o[Single][i])
+		num, den = num+d*d, den+float64(a)*float64(a)
+	}
+	if r := math.Sqrt(num / den); r > 1e-3 {
+		t.Errorf("o of %s off the grouped form's by %.2g", Single, r)
+	}
+}

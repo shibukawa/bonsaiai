@@ -59,7 +59,7 @@ type qnnPackage struct {
 }
 
 func init() {
-	backendHooks[llm.BackendQNN] = backendHook{ready: qnnPrebuilt, made: qnnMade}
+	backendHooks[llm.BackendQNN] = backendHook{ready: qnnPrebuilt, made: qnnMade, converted: qnnConverted}
 }
 
 // qnnMade packs what Prepare made when it was asked to (WithQNNPackage).
@@ -156,7 +156,7 @@ func qnnPlace(ctx context.Context, s Setup, arch string) (place, string, bool) {
 	}
 	target := cache.QNNTarget + "-" + arch
 	r["kind"], r["target"], r["export"] = QNNPrebuiltKind, target, name
-	r["package"], r["lowering"], r["opt"] = fmt.Sprint(qnnPrebuiltVersion), fmt.Sprint(qnnlower.FormatVersion), fmt.Sprint(devenv.Int("qnn.opt", 0))
+	r["package"], r["lowering"], r["opt"] = fmt.Sprint(qnnPrebuiltVersion), fmt.Sprint(qnnlower.FormatVersion), fmt.Sprint(devenv.Int("qnn.opt", 3))
 	// the version of every HTP's package is the model's (targets.qnn, from its recipe)
 	if v, ok := m.Targets[cache.QNNTarget]; ok {
 		m.Targets = maps.Clone(m.Targets)
