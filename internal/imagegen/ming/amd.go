@@ -14,7 +14,7 @@ import (
 )
 
 // AMDTool is the IRON exporter of Ming-Image (tools/amd, built into bonsaiai): the DiT, the VAE and,
-// through iron_export_lm.py bailing, the text encoder (text/).
+// through iron_export_lm.py iron_bailing:Bailing, the text encoder (text/).
 const AMDTool = "iron_ming_dit.py"
 
 // AMDExportVersion is the version of PrepareAMD's exports (a key of the shared layers:

@@ -11,7 +11,7 @@ pad_tree and SinkAttention: padded to the residual's 3072, q, k and v stacked, t
 
     PY=~/.cache/bonsaiai/dev/ref-venv/bin/python
     $PY tools/amd/gptoss_gptq.py ~/models/gpt-oss-20b OUT [--seqs 64 --length 512]
-    python tools/amd/iron_export_lm.py gptoss CKPT EXPORT --q4-codes OUT/codes ...
+    python tools/amd/iron_export_lm.py iron_gptoss_lm:GptOss CKPT EXPORT --q4-codes OUT/codes ...
 
 OUT/codes is iron_q4.load_codes' layout (index.json and KEY.npy).
 """

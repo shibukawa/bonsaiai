@@ -47,20 +47,33 @@ class Lfm3Tts(Lfm3):
         return self.lm_head(h)
 
 
+def bonsaiai_arguments(ap, name: str) -> None:
+    import iron_lfm3
+
+    iron_lfm3.q4_arguments(ap)
+
+
+def bonsaiai_model(a, name: str):
+    """iron_export_lm.py's hook: LFM3's installs with its MLP and head in q8 (8.5 bits a weight:
+    Apple's speech is spoiled by 4 bits)."""
+    import iron_lfm3
+
+    if name != "Lfm3Tts":
+        raise SystemExit(f"{__name__} makes Lfm3Tts, not {name}")
+    if a.q4:
+        iron_lfm3.install_q4(attn=a.attn, conv=a.conv, mlp="q8", head="q8")
+    return Lfm3Tts
+
+
 def main(argv=None) -> int:
-    """iron_export_lm.py lfm3tts CHECKPOINT OUT --q4 ... with this module's model and LFM3's MLP
-    and head in q8 (8.5 bits a weight: Apple's speech is spoiled by 4 bits). iron_export_lm.py is
-    not changed for it: the chat models' exports are keyed by its bytes (amdtools.LMHash)."""
-    import functools
+    """iron_export_lm.py iron_lfm3tts:Lfm3Tts CHECKPOINT OUT --q4 ...: this module's model (its
+    hooks above)."""
     import sys
 
     import iron_export_lm
-    import iron_lfm3
 
-    iron_export_lm.MODELS["lfm3tts"] = ("iron_lfm3tts", "Lfm3Tts")
-    iron_lfm3.install_q4 = functools.partial(iron_lfm3.install_q4, mlp="q8", head="q8")
     args = list(sys.argv[1:] if argv is None else argv)
-    return iron_export_lm.main(["lfm3tts", *args])
+    return iron_export_lm.main(["iron_lfm3tts:Lfm3Tts", *args])
 
 
 if __name__ == "__main__":

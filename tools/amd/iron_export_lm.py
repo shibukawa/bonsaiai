@@ -20,7 +20,30 @@ Writes, into a directory:
 bonsaiai writes a call's values and reads its logits; it never uses the token the device
 draws. Run in IRON's virtual environment; no NPU is needed.
 
-  python tools/amd/iron_export_lm.py gemma4 ~/models/gemma-4-E2B-it OUT --max-seq-len 4096
+  python tools/amd/iron_export_lm.py iron_gemma4:Gemma4Tail ~/models/gemma-4-E2B-it OUT --max-seq-len 4096 --q4
+
+MODEL is MODULE:NAME, a module of tools/amd and a model it makes (model-recipes.yaml writes it).
+This script names no model: what a model's export needs beyond a CausalLM's is its module's, so
+that a change for one model changes the keys of no other's exports (amdtools.LMHash). The module
+gives:
+
+  bonsaiai_arguments(ap, name)  the arguments of its models (its formats: --q4, --attn, ...);
+                                optional
+  bonsaiai_model(a, name)       installs what the arguments ask for (its operators in their
+                                formats) and returns the model's class (an iron.lm.CausalLM);
+                                without it, the class NAME of the module, and no arguments
+
+and its model, optionally:
+
+  bonsaiai_multimodal()         (the manifest's multimodal, the text model, the manifest's model
+                                name) of a model with towers
+  bonsaiai_grids()              by tower input, a function of a compiled version that gives its
+                                grid (iron_manifest.GRIDS)
+  bonsaiai_*                    the other attributes export() reads (bonsaiai_conv_pairs,
+                                bonsaiai_experts_pool, ...)
+
+The prompt chunk's rows (--prefill-chunk) and its attention's pipelines (--mha-pipelines) are
+the recipe's: a model takes no default of its own here.
 
 See docs/amd-npu-models.md.
 """
@@ -29,320 +52,28 @@ import argparse
 import json
 import os
 import shutil
-import os
 import sys
 from pathlib import Path
 
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from iron_export import _carried, _form, _place, bind_device  # noqa: E402
+from iron_export import _place, bind_device  # noqa: E402
+from iron_manifest import (  # noqa: E402
+    _CONFIG,
+    GRIDS,
+    _derived,
+    _io,
+    _place_steps,
+    _version_kind,
+    _word_entry,
+    version_manifest,
+    write_banks,
+)
 
 MANIFEST_VERSION = 1
 
-MODELS = {
-    # Gemma 4 whose prompt chunks run the KV-shared layers on their last row alone
-    # (iron_gemma4.py); gemma4full is IRON's own, every row through every layer.
-    "gemma4": ("iron_gemma4", "Gemma4Tail"),
-    "gemma4full": ("iron.applications.gemma4.model", "Gemma4"),
-    # Gemma 4 with its vision and audio towers (one image and one clip a prompt).
-    "gemma4mm": ("iron_gemma4", "Gemma4TailMultimodal"),
-    "gemma4mmfull": ("iron.applications.gemma4.model", "Gemma4Multimodal"),
-    # LFM3 (LFM3-1.7B): an application kept in bonsaiai (iron_lfm3.py), IRON has none.
-    "lfm3": ("iron_lfm3", "Lfm3"),
-    # LFM3-VL (LFM3-VL-2B): LFM3 with its vision tower, for one image size (iron_lfm3vl.py).
-    "lfm3vl": ("iron_lfm3vl", "Lfm3Vl"),
-    # LFM3-Audio (LFM3-Audio-2B): LFM3 with its audio encoder, audio in (iron_lfm3audio.py).
-    "lfm3audio": ("iron_lfm3audio", "Lfm3Audio"),
-    # LFM3-Omni (LFM3-Omni-2B): LFM3 with both towers, images and audio in (iron_lfm3omni.py).
-    "lfm3omni": ("iron_lfm3omni", "Lfm3Omni"),
-    # d1 (LiquidAI/d1-2B, d1-Omni-2B): LFM3-VL and LFM3-Omni read as the System One decision
-    # models read them, the whole prompt in one chunk, its full attention both ways, the final
-    # hidden state out (iron_d1.py).
-    "d1": ("iron_d1", "D1Vl"),
-    "d1omni": ("iron_d1", "D1Omni"),
-    # PLaMo 3 (pfnet/plamo-3-translate-2b): an application kept in bonsaiai (iron_plamo3.py).
-    "plamo3": ("iron_plamo3", "Plamo3"),
-    # Ouro (ByteDance/Ouro-1.4B-Thinking): a looped decoder, its layers run total_ut_steps times
-    # a token, a cache a pass (iron_ouro.py).
-    "ouro": ("iron_ouro", "Ouro"),
-    # Qwen3 (qwen3: Qwen3-0.6B, 1.7B) and Qwen2 (qwen2: Qwen2.5-Coder-7B-Instruct), dense attention
-    # models (iron_qwen3.py).
-    "qwen3": ("iron_qwen3", "Qwen3"),
-    "qwen2": ("iron_qwen3", "Qwen2"),
-    # LFM2-MoE (lfm2_moe: LFM2-8B-A1B): short convolutions and attention, 4 of 32 experts routed on
-    # the device in a decode step, every expert run and the host combining in a prompt chunk
-    # (iron_lfm2moe.py).
-    "lfm2moe": ("iron_lfm2moe", "Lfm2Moe"),
-    # Ling (bailing_moe_v2: Ming-Image-0.2-Design's language model) as an image model's text encoder:
-    # 8 of 256 experts and a shared one, each expert's rows gathered into slots in a prompt chunk,
-    # the chosen hidden states out, no head (iron_bailing.py).
-    "bailing": ("iron_bailing", "Bailing"),
-    # Qwen3.5 (qwen3_5): Gated DeltaNet (iron_gdn.py) and gated attention (iron_qwen35.py).
-    "qwen35": ("iron_qwen35", "Qwen35"),
-    # Qwen3.6-35B-A3B (qwen3_5_moe): Qwen3.5 with experts routed on the device (iron_moe.py).
-    "qwen35moe": ("iron_qwen35", "Qwen35Moe"),
-    # gpt-oss (openai/gpt-oss-20b): sink attention and MXFP4 experts kept exact (iron_gptoss.py).
-    "gptoss": ("iron_gptoss", "GptOss"),
-}
 
-
-def _params_by_command(path) -> dict:
-    """The parameters each command reads, from the lowering's params.txt: by command
-    name, the parameter names (each command has a scratchpad of its own)."""
-    if path is None:
-        return {}
-    lines = [ln.split() for ln in Path(path).read_text().splitlines() if ln.strip()]
-    i = 0
-    nparams = int(lines[i][0])
-    i += 1 + nparams
-    njoint = int(lines[i][0])
-    i += 1 + njoint
-    ncommands = int(lines[i][0])
-    i += 1
-    out = {}
-    for _ in range(ncommands):
-        name, count, *names = lines[i]
-        assert int(count) == len(names), lines[i]
-        out[name] = names
-        i += 1
-    return out
-
-
-def _encoders(compiled, place=None) -> list:
-    """The host-side encoders of the version's inputs: the embedding gathers of the prompt's
-    token ids (IRON's GatherRows.control_words)."""
-    seq = compiled.sequence
-    out = []
-    for name, held in compiled.recording.encoders.items():
-        start = 0
-        for e in held:
-            op = getattr(e.encode, "__self__", None)
-            if op is None or type(op).__name__ not in ("Gather", "GatherRows") or not hasattr(op, "template"):
-                raise SystemExit(f"input {name}: encoder {e.encode} is not a row gather")
-            template, slots = op.template
-            from iron.common.image.step import BufferRef
-
-            kind, offset, length = (place or _place)(seq, BufferRef(e.buffer))
-            out.append(dict(
-                input=name, start_word=start, words=int(e.words), table=e.buffer,
-                table_argument=kind, table_offset=offset,
-                rows=int(op.rows), table_rows=int(op.table_rows),
-                stride=int(op.row * np.dtype(op.dtype).itemsize), pad_bytes=int(op.pad_bytes),
-                template=np.asarray(template, np.uint32), slots=[int(s) for s in slots],
-                bound=None if e.bound is None else _form(e.bound),
-            ))
-            start += int(e.words)
-    return out
-
-
-def _derived(compiled) -> dict:
-    """By symbol, the operator and the derived value a word without a closed form is, with
-    the Affine forms of the extents the operator's derivation reads (IRON's _words)."""
-    rec = compiled.recording
-    out, seen = {}, set()
-    for b in rec.bindings:
-        if id(b.op) in seen or b.member.bounds is None:
-            continue
-        seen.add(id(b.op))
-        op = b.op.resolved()
-        counts = {e.member.name: e.expression for e in rec.bindings if e.op is b.op and e.member.bounds is not None}
-        for name in sorted(op._per_call_derived() - op.bound_values.keys()):
-            out.setdefault(op.value(name).symbol, (op, name, counts))
-    return out
-
-
-MHA_CONSTANTS = ("B_q", "B_kv", "num_pipelines", "packed", "causal", "window", "seq_len", "kv_len", "seq_pad", "num_heads", "num_KV_heads")
-
-
-def _derived_entry(w, derived: dict, version: str) -> dict:
-    """A word with no closed form: an MHA derivation by its constants and extents, or else a
-    table over a prompt chunk's rows (the words of the row counts)."""
-    op, name, counts = derived[w.symbol]
-    # IRON's MHA or a subclass that keeps its per-call words (iron_mha.ImageMHA)
-    if type(op).__name__ in ("MHA", "ImageMHA"):
-        const = {}
-        for k in MHA_CONSTANTS:
-            v = getattr(op, k)
-            const[k] = None if v is None else (bool(v) if isinstance(v, (bool, np.bool_)) else int(v))
-        return dict(derived=dict(op="MHA", name=name, const=const, extents={k: _form(e) for k, e in counts.items()}))
-    if version != "prompt":
-        raise SystemExit(f"word {w.symbol} ({type(op).__name__}.{name}) has no form")
-    C, L = _CONFIG["prefill_chunk"], _CONFIG["max_seq_len"]
-
-    def at(start, rows):
-        return int(w(dict(token=0, position=start + rows - 1, start=start, rows=rows, rope_start=start)))
-
-    for s in (1, 100, L - C):
-        for r in (1, 7, C):
-            if at(s, r) != at(0, r):
-                raise SystemExit(f"word {w.symbol} ({type(op).__name__}.{name}) follows more than a chunk's rows")
-    return dict(table=dict(value="rows", lo=1, values=[at(0, r) for r in range(1, C + 1)]))
-
-
-_CONFIG = {}
-
-
-_TOWER = {}
-
-
-def _vision_grid(compiled) -> dict:
-    """Every scratchpad word of the vision tower for each image size it can run at, as bonsaiai
-    feeds it: the image resized on the host to the processor's size (out_height by
-    out_width, hk by wk blocks of pool * patch pixels, hk * wk soft tokens at most the
-    budget), so the tower's own resampling is 1:1. Keyed by (hk, wk)."""
-    tower, c = _TOWER["vision"], _TOWER["vision"].config
-    side = c.pooling_kernel_size * c.patch_size
-    addr = set(compiled.recording.addresses)
-    # Words of a buffer's address are computed at run time from their forms.
-    gridded = [w for w in compiled.words if not (w.form is not None and w.form.value.name in addr)]
-    pairs, values = [], {w.symbol: [] for w in gridded}
-    zero = {x.name: 0 for x in compiled.recording.values}
-    name = _TOWER["vision_input"]
-    for hk in range(1, c.image_tokens + 1):
-        for wk in range(1, c.image_tokens // hk + 1):
-            oh, ow = hk * side, wk * side
-            v = dict(zero)
-            own = dict(n=oh // c.patch_size * (ow // c.patch_size), hk=hk, wk=wk, walked=tower.walked(hk, wk),
-                       height=oh, width=ow, out_height=oh, out_width=ow)
-            v.update({f"{name}_{k}": x for k, x in own.items()})
-            pairs.append([hk, wk])
-            for w in gridded:
-                values[w.symbol].append(int(w(v)))
-    return dict(side=side, pairs=pairs, values=values)
-
-
-def _audio_grid(compiled) -> dict:
-    """Every scratchpad word of the audio tower for each count of valid feature frames, which
-    the clip's length decides and n and tokens follow from. Keyed by frames."""
-    tower, c = _TOWER["audio"], _TOWER["audio"].config
-    addr = set(compiled.recording.addresses)
-    gridded = [w for w in compiled.words if not (w.form is not None and w.form.value.name in addr)]
-    keys, values = [], {w.symbol: [] for w in gridded}
-    zero = {x.name: 0 for x in compiled.recording.values}
-    name = _TOWER["audio_input"]
-    if _TOWER.get("audio_kind") == "lfm3audio":
-        # LFM3-Audio's encoder: the valid rows of its three stride-2 stages
-        for frames in range(1, c.max_frames + 1):
-            n1 = -(-frames // 2)
-            n2 = -(-n1 // 2)
-            v = dict(zero)
-            v.update({f"{name}_n1": n1, f"{name}_n2": n2, f"{name}_tokens": -(-n2 // 2)})
-            keys.append(frames)
-            for w in gridded:
-                values[w.symbol].append(int(w(v)))
-        return dict(frames=keys, values=values)
-    for frames in range(1, 4 * c.max_tokens + 1):
-        tokens = c.tokens(frames)
-        if tokens > c.max_tokens:
-            break
-        v = dict(zero)
-        v.update({f"{name}_n": -(-frames // 2), f"{name}_frames": frames, f"{name}_tokens": tokens})
-        keys.append(frames)
-        for w in gridded:
-            values[w.symbol].append(int(w(v)))
-    return dict(frames=keys, values=values)
-
-
-def _word_entry(w, derived: dict, version: str) -> dict:
-    """How a word follows from the call's values: an Affine form, a linear one, or a
-    derivation (_derived_entry)."""
-    if w.form is not None:
-        return dict(form=_form(w.form))
-    if w.linear is not None:
-        # ceil(v * ratio + offset), both fractions
-        lin = w.linear
-        return dict(linear=dict(value=lin.value, num=lin.ratio.numerator, den=lin.ratio.denominator,
-                                off_num=lin.offset.numerator, off_den=lin.offset.denominator))
-    return _derived_entry(w, derived, version)
-
-
-def _version_kind(compiled) -> str:
-    names = {h.name for h in compiled.recording.inputs}
-    return "prompt" if names & {"ids", "placed"} else "tower" if names else "decode"
-
-
-def _addresses(compiled, place=None) -> list:
-    """Per-call values computed from a buffer's device address (a gather of rows the graph
-    computed, not an input): base_lo and base_hi of the table's address."""
-    from iron.common.image.step import BufferRef
-
-    rec, seq = compiled.recording, compiled.sequence
-    addresses = []
-    for name, (buffer, address_words, member) in rec.addresses.items():
-        op = getattr(address_words, "__self__", None)
-        if op is None or not hasattr(op, "low_bits") or member not in ("base_lo", "base_hi"):
-            raise SystemExit(f"address value {name}: {address_words} {member} is not known")
-        kind, offset, length = (place or _place)(seq, BufferRef(buffer))
-        addresses.append(dict(name=name, buffer=buffer, argument=kind, offset=offset, low_bits=int(op.low_bits), member=member))
-    return addresses
-
-
-def _place_steps(seq, ref):
-    """_place for an xclbin per step (IRON's PerStepCallable): a resident (a weight, a cache)
-    is in the arena's banks as in a full ELF, but a transient is in a pool of the version's
-    own, whose offsets start again from zero: its banks are the arguments pool, pool_1..."""
-    from iron.common.image.allocator import BANK
-
-    kind, offset, length = ref.place(seq.layout)
-    if kind != "scratch":
-        return kind, int(offset), int(length)
-    if ref.root in seq.residents:
-        return _place(seq, ref)
-    k = offset // BANK
-    if length and (offset + length - 1) // BANK != k:
-        raise SystemExit(f"transient {ref.root} crosses a bank of the pool")
-    return ("pool" if k == 0 else f"pool_{k}"), int(offset - k * BANK), int(length)
-
-
-def _pool_arguments(seq) -> list:
-    """The pool's banks an xclbin per step keeps its transients in, as (kind, bytes)."""
-    from iron.common.image.allocator import BANK
-    from iron.common.image.step import BufferRef
-
-    size = 0
-    for root, (kind, offset, length) in seq.layout.items():
-        if kind == "scratch" and root not in seq.residents:
-            size = max(size, offset + length)
-    return [("pool" if k == 0 else f"pool_{k}", min(BANK, size - k * BANK)) for k in range((size + BANK - 1) // BANK)]
-
-
-def _io(compiled, place=None) -> dict:
-    """The version's buffers, arguments, values, carried values, outputs, inputs and encoders,
-    which a full ELF and an xclbin per step describe alike (place: _place_steps for the
-    latter)."""
-    from iron.common.image.step import BufferRef
-
-    place = place or _place
-    rec, seq = compiled.recording, compiled.sequence
-    outputs = []
-    for h in rec.returned:
-        kind, offset, length = place(seq, h.ref())
-        outputs.append(dict(name=h.name, shape=[int(d) for d in h.shape], dtype=str(np.dtype(seq.buffer_dtype(h.ref()))),
-                            argument=kind, offset=offset, bytes=length))
-    inputs = []
-    for h in rec.inputs:
-        kind, offset, length = place(seq, h.ref())
-        inputs.append(dict(name=h.name, shape=[int(d) for d in h.shape], dtype=str(np.dtype(h.dtype)),
-                           argument=kind, offset=offset, bytes=length))
-    buffers = {}
-    for root in seq.layout:
-        kind, offset, length = place(seq, BufferRef(root))
-        buffers[root] = dict(argument=kind, offset=offset, bytes=length, dtype=str(np.dtype(seq.buffer_dtype(BufferRef(root)))))
-    return dict(
-        buffers=buffers,
-        arguments=[dict(index=i, kind=k, bytes=int(n)) for i, (k, n) in enumerate(
-            list(seq.buffer_sizes.arguments().items()) + (_pool_arguments(seq) if place is _place_steps else []))],
-        values=[v.name for v in rec.values],
-        # An xclbin per step carries nothing on the device: every value is a dispatch-time
-        # scalar the host gives each call.
-        carried=_carried(compiled) if compiled.artifacts.full_elf else None,
-        outputs=outputs,
-        inputs=inputs,
-        encoders=_encoders(compiled, place),
-        addresses=_addresses(compiled, place),
-        plan=compiled.plan.report(rec.name),
-    )
 
 
 def steps_manifest(compiled, files: dict) -> dict:
@@ -393,52 +124,6 @@ def steps_manifest(compiled, files: dict) -> dict:
     return m
 
 
-def version_manifest(compiled, elf_name: str) -> dict:
-    """The manifest of a version packaged as one full ELF (NPU2)."""
-    from iron.common.image.callable import FullELFCallable
-    from iron.common.image.compose import Composition
-
-    art = compiled.artifacts
-    seq = compiled.sequence
-    commands = [
-        f"{FullELFCallable.device_name}:{Composition.sequence_name(k)}"
-        for k in range(len(seq.packaging.commands) + 1)
-    ]
-    words = {w.symbol: w for w in compiled.words}
-    derived = _derived(compiled)
-    missing = []
-    inputs = {h.name for h in compiled.recording.inputs}
-    grid = (_vision_grid(compiled) if _TOWER.get("vision_input") in inputs
-            else _audio_grid(compiled) if _TOWER.get("audio_input") in inputs else None)
-    version = _version_kind(compiled)
-    table = {}
-    for p in art.parameter_table:
-        w = words.get(p.name)
-        if w is None:
-            raise SystemExit(f"parameter {p.name} is no word of the version")
-        entry = dict(name=p.name, index=int(p.index), dtype=p.dtype, kind=p.kind)
-        if grid is not None and p.name in grid["values"]:
-            entry["grid"] = True  # looked up in the version's grid
-        else:
-            try:
-                entry.update(_word_entry(w, derived, version))
-            except SystemExit as e:
-                op, dname, counts = derived[w.symbol]
-                missing.append(f"{type(op).__name__}.{dname} from {sorted(counts)}: {e}")
-                continue
-        table[p.name] = entry
-    if missing:
-        raise SystemExit("words without a form:\n  " + "\n  ".join(sorted(set(missing))))
-    members = _params_by_command(art.params)
-    kernels = []
-    for name in commands:
-        names = members.get(name, list(table) if len(commands) == 1 else [])
-        kernels.append(dict(name=name, parameters=[table[n] for n in names]))
-    m = _io(compiled)
-    m.update(elf=elf_name, kernels=kernels, grid=grid)
-    return m
-
-
 def host_steps(compiled) -> list:
     """The version's host steps bonsaiai runs itself (a step's fn with a ``bonsaiai`` dict: Qwen3.6's
     prompt experts, iron_qwen35.MoEHost): before which command, what it is, and the placement,
@@ -486,46 +171,6 @@ def compile_versions(model, full_elf=None):
             raise SystemExit(f"a version on {sorted(shapes)} is not known")
         versions[name] = v
     return versions
-
-
-def write_banks(versions, banks: dict, out: Path) -> dict:
-    """Write each arena bank holding weights, the weights at their offsets."""
-    images = {}
-    seen = set()
-    for v in versions.values():
-        seq = v.sequence
-        for key, (tensor, handle) in v.recording.weights.items():
-            # Every version's weights: a version may hold its own copy of one, at a place of
-            # its own, under a name another version gives a different weight.
-            kind, offset, length = _place(seq, handle.ref())
-            if kind not in banks:
-                raise SystemExit(f"weight {handle.name} is in {kind}, not an arena bank")
-            if kind not in images:
-                images[kind] = np.lib.format.open_memmap(out / f"bank_{kind}.npy.tmp", mode="w+", dtype=np.uint8, shape=(banks[kind],))
-            b = np.ascontiguousarray(np.asarray(tensor).astype(np.dtype(seq.buffer_dtype(handle.ref())))).view(np.uint8).reshape(-1)
-            if b.size > length:
-                raise SystemExit(f"weight {handle.name}: {b.size} bytes in a buffer of {length}")
-            if b.size > (64 << 20) and not b.any():
-                continue  # zeros (the image starts as zeros): gpt-oss's places, which bonsaiai fills
-            images[kind][offset : offset + b.size] = b
-    names = {}
-    for kind, img in images.items():
-        img.flush()
-        name = f"bank_{kind}.bin"
-        # The raw bytes, without the .npy header; runs of zeros left as holes (gpt-oss's places
-        # for experts that bonsaiai fills, GPTOSS_EXPERT_PLACES: gigabytes)
-        with open(out / name, "wb") as f:
-            step = 16 << 20
-            for at in range(0, img.size, step):
-                chunk = img[at : at + step]
-                if chunk.any():
-                    f.seek(at)
-                    f.write(memoryview(chunk))
-            f.truncate(img.size)
-        del img
-        (out / f"bank_{kind}.npy.tmp").unlink()
-        names[kind] = name
-    return names
 
 
 SHIFT = {"core": 2, "repeat": 16, "addr": 0}
@@ -665,84 +310,13 @@ def export(model, versions, out: Path) -> dict:
         if (model.text if hasattr(model, "towers") else model).rope_row(n, 0) != 0:
             raise SystemExit("rope_row is not the chunk's start: not supported yet")
     mm = None
-    kind = getattr(model, "bonsaiai_kind", None)
-    if kind == "lfm3omni":
-        # LFM3-Omni: LFM3-VL's vision tower and LFM3-Audio's encoder, each run between the
-        # vision markers
-        mc = model.config
-        v, au = mc.vision, mc.audio
-        it, at = int(mc.image_token_id), int(mc.audio_token_id)
-        start, end = int(mc.vision_start_token_id), int(mc.vision_end_token_id)
-        mm = dict(
-            kind="lfm3omni",
-            image_token_id=it, audio_token_id=at,
-            boi_token_id=start, eoi_token_id=end, boa_token_id=start, eoa_token_id=end,
-            placeholders=[int(t) for t in model.at],
-            vision=dict(width=int(v.width), height=int(v.height), patch_size=int(v.patch_size),
-                        image_tokens=int(v.tokens), patches=int(v.patches), patch_dim=int(v.patch_dim)),
-            audio=dict(sample_rate=16000, hop=160, frame=400, max_frames=int(au.max_frames), mels=int(au.mels),
-                       max_tokens=int(au.max_tokens), max_samples=int(au.max_frames) * 160),
-            tower_values={str(t): [f"{model.tower_inputs[t]}_{x}" for x in model.tower_values[t]] for t in model.towers},
-        )
-        c = model.text.config
-        model_name, rope_model, recurrent = type(model.text).__name__ + "Omni", model.text, model.text.recurrent
-    elif kind == "lfm3audio":
-        # LFM3-Audio: the audio encoder, its input the clip's log-mel features; a clip's run of
-        # placeholders has no markers around it
-        mc = model.config
-        au = mc.audio
-        (token,) = model.towers
-        mm = dict(
-            kind="lfm3audio",
-            image_token_id=-1, audio_token_id=int(mc.audio_token_id),
-            boi_token_id=-1, eoi_token_id=-1, boa_token_id=-1, eoa_token_id=-1,
-            placeholders=[int(t) for t in model.at],
-            audio=dict(sample_rate=16000, hop=160, frame=400, max_frames=int(au.max_frames), mels=int(au.mels),
-                       max_tokens=int(au.max_tokens), max_samples=int(au.max_frames) * 160),
-            tower_values={str(token): [f"{model.tower_inputs[token]}_{x}" for x in model.tower_values[token]]},
-        )
-        c = model.text.config
-        model_name, rope_model, recurrent = type(model.text).__name__ + "Audio", model.text, model.text.recurrent
-    elif kind == "lfm3vl":
-        # LFM3-VL: one vision tower for one image size, its input the image's patches
-        mc = model.config
-        v = mc.vision
-        mm = dict(
-            kind="lfm3vl",
-            image_token_id=int(mc.image_token_id), audio_token_id=-1,
-            boi_token_id=int(mc.vision_start_token_id), eoi_token_id=int(mc.vision_end_token_id),
-            boa_token_id=-1, eoa_token_id=-1,
-            placeholders=[int(t) for t in model.at],
-            vision=dict(width=int(v.width), height=int(v.height), patch_size=int(v.patch_size),
-                        image_tokens=int(v.tokens), patches=int(v.patches), patch_dim=int(v.patch_dim)),
-            tower_values={str(t): [] for t in model.towers},
-        )
-        c = model.text.config
-        model_name, rope_model, recurrent = type(model.text).__name__ + "Vl", model.text, model.text.recurrent
-    elif hasattr(model, "towers"):
-        mc = model.config
-        v, au = mc.vision, mc.audio
-        text = model.text
-        mm = dict(
-            image_token_id=int(mc.image_token_id), audio_token_id=int(mc.audio_token_id),
-            boi_token_id=int(mc.boi_token_id), eoi_token_id=int(mc.eoi_token_id),
-            boa_token_id=int(mc.boa_token_id), eoa_token_id=int(mc.eoa_token_id),
-            placeholders=[int(t) for t in model.at],  # the order of the placed version's before
-            vision=dict(
-                pooling_kernel_size=int(v.pooling_kernel_size), patch_size=int(v.patch_size),
-                image_tokens=int(v.image_tokens), patches=int(v.patches), largest=[int(x) for x in v.largest],
-                chunk=int(v.chunk),
-                image_chunks=int(model.towers[mc.image_token_id].processor.resample.image_chunks),
-                groups=[[int(g[0]), int(g[1])] for g in model.towers[mc.image_token_id].groups],
-            ),
-            audio=dict(sample_rate=int(au.sample_rate), frame=int(au.frame), hop=int(au.hop),
-                       max_samples=int(au.max_samples), max_tokens=int(au.max_tokens)),
-            tower_values={str(t): [f"{model.tower_inputs[t]}_{x}" for x in model.tower_values[t]] for t in model.towers},
-        )
-        c = text.config
-        model_name, rope_model, recurrent = _name(text), text, text.recurrent
+    if hasattr(model, "bonsaiai_multimodal"):
+        # a model with towers: what its module says of them (their tokens, their inputs, their
+        # values), and the text model the rest of the manifest is of
+        mm, text, model_name = model.bonsaiai_multimodal()
+        c, recurrent = text.config, text.recurrent
     else:
-        model_name, rope_model, recurrent = _name(model), model, model.recurrent
+        model_name, recurrent = _name(model), model.recurrent
     m = dict(
         version=MANIFEST_VERSION,
         model=model_name,
@@ -923,14 +497,18 @@ def install_command_per_step(out: Path) -> None:
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("model", choices=sorted(MODELS))
+    # no abbreviations: the arguments are read before the model's module adds its own (--q4 would
+    # be taken for --q4-codes)
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
+                                 allow_abbrev=False)
+    ap.add_argument("model", metavar="MODULE:NAME",
+                    help="a module of tools/amd and a model it makes (model-recipes.yaml writes it)")
     ap.add_argument("checkpoint", help="the Hugging Face directory (config.json, weights, tokenizer)")
     ap.add_argument("out", type=Path)
     ap.add_argument("--max-seq-len", type=int, default=4096)
-    ap.add_argument("--prefill-chunk", type=int, default=None,
-                    help="tokens of a prompt chunk (default 512 for qwen35, IRON's own for qwen35moe, 1024 for the "
-                         "others: docs/design/amd-llm.md)")
+    ap.add_argument("--prefill-chunk", type=int, default=1024,
+                    help="tokens of a prompt chunk, 0 for the model's own (1024: short prompts as fast as 256, "
+                         "long ones as 2048; a recipe gives its model's own: docs/design/amd-llm.md)")
     ap.add_argument("--random-weights", type=int, default=None, help="weights drawn at this seed")
     ap.add_argument("--device", default="npu2")
     ap.add_argument("--cols", type=int, default=8)
@@ -938,147 +516,46 @@ def main(argv=None) -> int:
     ap.add_argument("--check", type=int, default=0, metavar="TOKENS", help="write a check of a prompt of TOKENS tokens")
     ap.add_argument("--steps", type=int, default=3, help="greedy steps of the check")
     ap.add_argument("--check-only", action="store_true", help="write the check alone, into an export made before")
-    ap.add_argument("--q4", action="store_true",
-                    help="Gemma 4, PLaMo 3 and LFM3: the MLP's projections and the head in 4 bits (q4nx, iron_q4), "
-                         "the token embeddings on the host; the attention's in --attn, LFM3's convolutions' in --conv")
-    ap.add_argument("--attn", choices=("q8", "q4", "bf16"), default="q8",
-                    help="with --q4, the attention's projections: q8 (8.5 bits a weight), q4 or bf16")
-    ap.add_argument("--conv", choices=("q8", "q4", "bf16"), default="q8",
-                    help="with --q4, LFM3's short convolutions' projections (in_proj, out_proj)")
-    ap.add_argument("--mlp", choices=("q4", "q6", "q8"), default="q4",
-                    help="with --q4, Qwen3.5's and Ouro's MLP: q4nx, or q6 (6.5 bits a weight) for the small "
-                         "models (Qwen3.5 0.8B, 2B), whose 4-bit MLP is most of the error")
-    ap.add_argument("--head", choices=("q4", "q6", "q8", "bf16"), default="q4",
-                    help="with --q4, Qwen3.5's head (tied to the embeddings) and Ouro's")
     ap.add_argument("--q4-codes", type=Path, default=None,
                     help="with --q4, the codes q4_gptq.py chose against the activations (GPTQ): its weights take "
                          "them instead of rounding to the nearest level, the others are rounded")
-    ap.add_argument("--device-ple", action="store_true",
-                    help="Gemma 4: keep the per-layer token table on the device (IRON's own gathers) instead of "
-                         "on the host (iron_hostple: 4.4 GiB less pinned memory for E2B)")
-    ap.add_argument("--ple", choices=("int8", "bf16"), default="int8",
-                    help="Gemma 4: how ple.bin stores the per-layer token table on the host: int8 with an fp16 scale "
-                         "a layer's slice of a row (half the file: E2B 4.4 -> 2.2 GiB, KL 0.00005 from bf16; "
-                         "docs/design/performance.md), or bf16 as the checkpoint has it")
     ap.add_argument("--verify", type=int, default=0, metavar="ROWS",
                     help="add the version checking drafts: ROWS tokens (the next and the drafts) a call, "
                          "every row's logits out (iron_verify.py)")
-    ap.add_argument("--mha-pipelines", type=int, default=None,
-                    help="the pipelines of a prompt chunk's attention (MHA's num_pipelines; default 8, 1 for "
-                         "qwen35moe, not measured with more; 1 is IRON's default without a profile, which left a "
-                         "chunk's attention on one pipeline)")
+    ap.add_argument("--mha-pipelines", type=int, default=8,
+                    help="the pipelines of a prompt chunk's attention (MHA's num_pipelines; a recipe gives its "
+                         "model's own; 1 is IRON's default without a profile, which left a chunk's attention on one "
+                         "pipeline)")
     ap.add_argument("--command-per-step", action="store_true",
                     help="for measuring: the prompt chunk a command per step (BONSAIAI_DEV=iron.timing times each), "
                          "the steps' operators by command in OUT/steps.json")
-    ap.add_argument("--expert-places", type=int, default=None, metavar="N",
-                    help="gpt-oss, qwen35moe, lfm2moe and bailing: N places of an expert's tables a layer (gpt-oss: a multiple of "
-                         "4, at most 56; Qwen3.6: at most its 256; LFM2-MoE: 8 to its 32; Ling: 8 to its 256), the experts in "
-                         "experts.bin and copied into a place when chosen (bonsaiai's pool.go): GPTOSS_EXPERT_PLACES, "
-                         "iron_qwen35.POOL, iron_lfm2moe.POOL, iron_bailing.POOL")
-    ap.add_argument("--images", action="store_true",
-                    help="bailing with --shared-places: the prompt takes an image's rows (Ming's edits: the image router, "
-                         "RoPE rows from the host): iron_bailing.IMAGES")
-    ap.add_argument("--shared-places", action="store_true",
-                    help="bailing: every MoE layer's places one set of tables (a prompt-only text encoder: no decode "
-                         "step; --expert-places from 4): iron_bailing.SHARED_TABLES")
-    ap.add_argument("--attn-o", choices=("q8", "q4", "bf16"), default=None,
-                    help="bailing with --q4: o_proj's format where not --attn's")
-    ap.add_argument("--host-route", action="store_true",
-                    help="gpt-oss: the decode step's routing on the host (always for 128 experts): GPTOSS_HOST_ROUTE")
     ap.add_argument("--scan-window", action="store_true",
                     help="IRON's sliding-window attention, which reads the keys from position 0 and masks "
                          "those out of the window (by default it reads only the window's: iron_window)")
-    a = ap.parse_args(argv)
-    bind_device(a.device, a.cols)
+    # the device and IRON's own installs first, then the model's module (as it imports IRON's
+    # operators), its arguments and its installs
+    first, _ = ap.parse_known_args(argv)
+    module_name, _, name = first.model.partition(":")
+    if not module_name or not name:
+        raise SystemExit(f"{first.model}: no MODULE:NAME (a module of tools/amd and a model it makes)")
+    bind_device(first.device, first.cols)
     import importlib
 
-    if not a.scan_window:
+    if not first.scan_window:
         import iron_window
 
         iron_window.install()
-
-    if a.expert_places is not None and not (a.model == "gptoss" or (a.model in ("qwen35moe", "lfm2moe", "bailing") and a.q4)):
-        raise SystemExit("--expert-places: gptoss, or qwen35moe, lfm2moe or bailing with --q4")
-    if (a.shared_places or a.attn_o) and not (a.model == "bailing" and a.q4):
-        raise SystemExit("--shared-places, --attn-o: bailing with --q4")
-    if a.images and not (a.model == "bailing" and a.shared_places):
-        raise SystemExit("--images: bailing with --shared-places")
-    if a.host_route and a.model != "gptoss":
-        raise SystemExit("--host-route: gptoss")
-    if a.model.startswith("gemma4") and not a.device_ple:
-        import iron_hostple
-
-        if a.model.endswith("full"):
-            iron_hostple.install(q4=a.q4, attn=a.attn, ple=a.ple)
-        else:
-            import iron_gemma4
-
-            iron_hostple.install(q4=a.q4, attn=a.attn, words=iron_gemma4.SCRATCHPAD_WORDS, ple=a.ple)
-            iron_gemma4.install_tail_boundary()
-    elif a.model == "plamo3" and a.q4:
-        import iron_plamo3
-
-        iron_plamo3.install(attn=a.attn)
-    elif a.model == "ouro" and a.q4:
-        import iron_ouro
-
-        iron_ouro.install(attn=a.attn, mlp=a.mlp, head=a.head)
-    elif a.model == "lfm2moe" and a.q4:
-        import iron_lfm2moe
-
-        iron_lfm2moe.install(attn=a.attn, conv=a.conv, mlp=a.mlp, head=a.head, places=a.expert_places or 0, out=a.out)
-    elif a.model in ("qwen3", "qwen2") and a.q4:
-        import iron_qwen3
-
-        iron_qwen3.install(attn=a.attn, mlp=a.mlp, head=a.head)
-    elif a.model == "bailing" and a.q4:
-        import iron_bailing
-
-        iron_bailing.install(attn=a.attn, mlp=a.mlp, head=a.head, places=a.expert_places or 0, out=a.out,
-                             shared_places=a.shared_places, attn_o=a.attn_o, images=a.images)
-    elif (a.model.startswith("lfm3") or a.model.startswith("d1")) and a.q4:
-        import iron_lfm3
-
-        iron_lfm3.install_q4(attn=a.attn, conv=a.conv)
-    elif a.model.startswith("qwen35") and a.q4:
-        import iron_qwen35
-
-        iron_qwen35.install(attn=a.attn, mlp=a.mlp, head=a.head, places=a.expert_places or 0, out=a.out)
-    elif a.model == "gptoss":
-        if a.expert_places is not None:  # read when iron_gptoss_moe is first imported
-            if "iron_gptoss_moe" in sys.modules:
-                raise SystemExit("--expert-places: iron_gptoss_moe is imported already")
-            os.environ["GPTOSS_EXPERT_PLACES"] = str(a.expert_places)
-        if a.host_route:
-            os.environ["GPTOSS_HOST_ROUTE"] = "1"
-        import iron_gptoss
-
-        # the experts are mx4 (the checkpoint's MXFP4) whatever --q4 says
-        iron_gptoss.install(attn=a.attn, head=a.head, out=a.out)
-    elif a.q4:
-        raise SystemExit(f"--q4: not built for {a.model}")
-    if a.model == "qwen35":
-        import iron_qwen35
-
-        iron_qwen35.install_dense()
-    if a.model in ("qwen3", "qwen2"):
-        import iron_qwen3
-
-        iron_qwen3.install_cuts()
+    module = importlib.import_module(module_name)
+    if hasattr(module, "bonsaiai_arguments"):
+        module.bonsaiai_arguments(ap, name)
+    a = ap.parse_args(argv)
+    Model = module.bonsaiai_model(a, name) if hasattr(module, "bonsaiai_model") else getattr(module, name)
     if a.q4_codes:
-        if not a.q4 and a.model != "gptoss":  # gpt-oss's parts are quantized without --q4
+        if getattr(a, "q4", None) is False:  # a model of no --q4 (gpt-oss) quantizes its parts without it
             raise SystemExit("--q4-codes: with --q4")
         import iron_q4
 
         print(f"{a.q4_codes}: codes of {iron_q4.load_codes(a.q4_codes)} weights")
-
-    module, cls = MODELS[a.model]
-    Model = getattr(importlib.import_module(module), cls)
-    if a.prefill_chunk is None and a.model != "qwen35moe":
-        # A chunk of 1024: short prompts as fast as 256, long ones as 2048 (LFM3: 30 tokens 536 ->
-        # 409 ms against 2048). Gated DeltaNet's operator and projections run the chunk's rows
-        # whatever the call's, so Qwen3.5 takes 512 (300 tokens 911 ms at 256, 664 at 512).
-        a.prefill_chunk = 512 if a.model == "qwen35" else 1024
     if a.prefill_chunk:
         import dataclasses
 
@@ -1098,7 +575,7 @@ def main(argv=None) -> int:
     if a.command_per_step:  # last: it overrides the cuts the installs above make
         install_command_per_step(a.out)
     model = Model.from_checkpoint(a.checkpoint, random_weights=a.random_weights, max_seq_len=a.max_seq_len)
-    pipelines = a.mha_pipelines if a.mha_pipelines is not None else (1 if a.model == "qwen35moe" else 8)
+    pipelines = a.mha_pipelines
     if pipelines > 1:
         prompt_attention_profile(model, pipelines)
     if a.q4_codes:
@@ -1106,14 +583,10 @@ def main(argv=None) -> int:
 
         used = iron_q4.CODES_USED
         print(f"--q4-codes: {used['hit']} weights took the chosen codes, {used['miss']} were rounded")
-    if getattr(model, "bonsaiai_kind", None) in ("lfm3audio", "lfm3omni"):  # its words by grid of frames, as Gemma 4's audio
-        at = model.config.audio_token_id
-        _TOWER.update(audio=model.towers[at], audio_input=model.tower_inputs[at], audio_kind="lfm3audio")
-    if hasattr(model, "towers") and not getattr(model, "bonsaiai_kind", None):  # Gemma 4's towers take words by grid
-        it = model.config.image_token_id
-        at = model.config.audio_token_id
-        _TOWER.update(vision=model.towers[it], vision_input=model.tower_inputs[it],
-                      audio=model.towers[at], audio_input=model.tower_inputs[at])
+    # the towers' grids, the model's (bonsaiai_grids)
+    GRIDS.clear()
+    if hasattr(model, "bonsaiai_grids"):
+        GRIDS.update(model.bonsaiai_grids())
     c = model.text.config if hasattr(model, "towers") else model.config
     _CONFIG.update(max_seq_len=int(c.max_seq_len), prefill_chunk=int(c.prefill_chunk), vocab_size=int(c.vocab_size))
     versions = compile_versions(model, full_elf=False if a.per_step else None)

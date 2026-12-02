@@ -41,9 +41,10 @@ func placeOf(kind string, m Model, target, export string, r map[string]string) p
 	key := shared.Fingerprint(r)
 	v := m.Targets[target]
 	pin, pinned := PinOf(m, target, export)
-	if pinned && !pin.OfVersion(v) {
-		// a pin of another version (made before the recipe's version was raised): not taken,
-		// the version's export is made or fetched (bonsaiai-dev models pin pins it then)
+	if pinned && !pinApplies(pin, v, r["data"]) {
+		// a pin of another version (made before the recipe's version was raised), or of another
+		// release of the model's files: not taken, the export is made or fetched (bonsaiai-dev
+		// models pin pins it then)
 		pinned = false
 	}
 	if pinned {
@@ -60,6 +61,17 @@ func placeOf(kind string, m Model, target, export string, r map[string]string) p
 		p.pin, p.pinned = &pin, PinnedPath(m.Name, target, export, pin)
 	}
 	return p
+}
+
+// pinApplies reports whether pin is of version v of its export (Pin.OfVersion) and, for a recipe
+// keyed by the model's files (data: ImportedRecipe's), of those files: its folder vN-DATA ends in
+// data's first 8 digits (placeOf). A pin of an earlier release of the model is then passed by when
+// models.yaml names a new one, as a pin of an earlier version is.
+func pinApplies(pin Pin, v int, data string) bool {
+	if !pin.OfVersion(v) {
+		return false
+	}
+	return data == "" || strings.HasSuffix(pin.At, "-"+data[:min(8, len(data))])
 }
 
 // takesPinned reports whether e is the pinned export (any place with a pin: its digest).

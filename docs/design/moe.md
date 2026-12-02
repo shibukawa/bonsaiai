@@ -291,7 +291,7 @@ AMD:
 - One command a token for gpt-oss: device-written scratchpad words are not reread inside a command (cosine 0.877). `ERT_CMD_CHAIN`: same or slower (19.3–19.6 vs 19.6–19.7 tok/s).
 - gpt-oss: smaller expert core programs (IRON unrolls by ObjectFifo depth), KV writes straight from GEMV/RoPE/`QGEMVQKV` (one more switch), norm weights folded into the table (q8 error changes the top token), glu by tanh (6 KB less PDI, bf16 precision), router GEMV inside `MoERoute` (costs a switch), 2 cores a column for `MX4Experts` (compute 2.39 ms), x placed in memtile once (`repeat_count`) or 8-row output objects (no gain), bfp16 attention scores (3.6 % error), bf16-only exp (routing weights 1.3 % off), contiguous KV read (hung).
 - Core experts on Qwen3.6 with 32 places: copies rose 34.4 → 36.7 %. A core over half the places is left out, and models.yaml's core for Qwen3.6 serves the Mac.
-- **gpt-oss-120b in models.yaml**: 32 GiB pinned and about 10 tok/s bound by the SSD; suits a GPU. Revisit with NPUs over 80 TOPS and cheaper memory. Export: `iron_export_lm.py gptoss CKPT OUT --max-seq-len 8192 --prefill-chunk 256 --expert-places 56`.
+- **gpt-oss-120b in models.yaml**: 32 GiB pinned and about 10 tok/s bound by the SSD; suits a GPU. Revisit with NPUs over 80 TOPS and cheaper memory. Export: `iron_export_lm.py iron_gptoss_lm:GptOss CKPT OUT --max-seq-len 8192 --prefill-chunk 256 --expert-places 56`.
 - `not_on` naming an NPU vendor: not merged (catalog conflict); no longer needed since Qwen3.6 runs on Apple.
 
 Apple:

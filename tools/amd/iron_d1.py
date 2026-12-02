@@ -1,6 +1,6 @@
 """d1 (Liquid AI's d1-2B and d1-Omni-2B, the System One decision models) on IRON.
 
-An application of amd/IRON kept in bonsaiai, exported by ``iron_export_lm.py d1`` (d1-2B: LFM3-VL's
+An application of amd/IRON kept in bonsaiai, exported by ``iron_export_lm.py iron_d1:D1Vl`` (d1-2B: LFM3-VL's
 checkpoint layout, ``model_type`` lfm3_vl) and ``d1omni`` (d1-Omni-2B: LFM3-Omni's). The models
 are LFM3-VL and LFM3-Omni (``iron_lfm3vl``, ``iron_lfm3omni``) read as d1 reads them
 (``architectures`` D1Model, ``d1_attention`` "set"), as llama.cpp and bonsaiai's Core ML programs do:
@@ -27,6 +27,8 @@ from iron.operators.mha import MHA
 
 import iron_lfm3
 from iron_lfm3 import Lfm3, Lfm3Layer
+import iron_lfm3omni
+import iron_lfm3vl
 from iron_lfm3omni import Lfm3OmniConfig, OmniAudioTower
 from iron_lfm3vl import Lfm3VlConfig, VisionTower
 
@@ -131,3 +133,28 @@ class D1Omni(Multimodal):
 
 # the exporter's q4 install (iron_lfm3.install_q4) is the LFM3 family's: kept for d1 too
 install_q4 = iron_lfm3.install_q4
+
+
+# the towers and the placed chunk as LFM3-VL's and LFM3-Omni's
+D1Vl.bonsaiai_multimodal = iron_lfm3vl.multimodal
+D1Omni.bonsaiai_multimodal = iron_lfm3omni.multimodal
+D1Omni.bonsaiai_grids = iron_lfm3omni.grids
+
+
+# --- iron_export_lm.py's hooks (its module protocol: docs in iron_export_lm.py) --------------
+# What its models' exports take beyond a CausalLM's is here, not in iron_export_lm.py, which
+# every language model's export reads: a change to them changes the keys of this module's exports
+# alone (amdtools.LMHash).
+
+
+def bonsaiai_arguments(ap, name: str) -> None:
+    iron_lfm3.q4_arguments(ap)
+
+
+def bonsaiai_model(a, name: str):
+    if a.q4:
+        iron_lfm3.install_q4(attn=a.attn, conv=a.conv)
+    models = {"D1Vl": D1Vl, "D1Omni": D1Omni}
+    if name not in models:
+        raise SystemExit(f"{__name__} makes D1Vl, D1Omni, not {name}")
+    return models[name]
