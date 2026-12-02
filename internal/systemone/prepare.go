@@ -57,10 +57,14 @@ type Setup struct {
 	// Dir is where the checkpoint and the programs are kept; Repo is the Hugging Face repository
 	// it is downloaded from when it is not there (OWNER/NAME, or OWNER/NAME@REVISION).
 	Dir, Repo string
+	// Name is the model of the definitions whose recipe (model-recipes.yaml apple.convert,
+	// intel.convert, qualcomm.convert: format, quant) the d1 model's programs are converted by.
+	Name string
 	// Seqs are the prompt lengths of the programs (none: DefaultSeqs).
 	Seqs []int
-	// Format is the weight format of the d1 model's programs (empty: lut8; the d1 models answer
-	// worse in 4 bit tables; int8 on Intel's NPU). The encoders stay in fp16.
+	// Format is the weight format of the d1 model's programs (empty: the recipe's, else lut8 for
+	// a d1 model of no recipe, as the d1 models answer worse in 4 bit tables; int8 on Intel's NPU,
+	// the graph NPU's own on the Hexagon NPU). The encoders stay in fp16.
 	Format string
 	// Backend is the program format (llm.Options.Backend): Core ML packages (the default, also
 	// what the CPU interpreter runs), OpenVINO IR for Intel's NPU, kept in Dir/intel, or Core AI's
@@ -116,7 +120,14 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 	if c.Tokenizer, err = chat.PrepareTokenizer(ctx, s.Repo, "tokenizer.json", log); err != nil {
 		return Config{}, err
 	}
-	format := cmp.Or(s.Format, "lut8")
+	// the format: the definitions', else the recipe's, else lut8 on the Neural Engine and
+	// Intel's NPU (int8 there), the graph NPU's own on another
+	fallback := "lut8"
+	if g, ok := llm.GraphNPUOf(s.Backend); ok && s.Backend != llm.BackendIntel {
+		fallback = g.Format
+	}
+	format := cmp.Or(s.Format, chat.RecipeValue(s.Name, s.Repo, s.Backend, "format"), fallback)
+	quant := chat.RecipeValue(s.Name, s.Repo, s.Backend, "quant")
 	if s.Backend == llm.BackendIntel {
 		format = llm.IntelFormat(format)
 	}
@@ -126,7 +137,7 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 	}
 	slices.Sort(seqs)
 	for _, seq := range slices.Compact(seqs) {
-		path, err := convert(fmt.Sprintf("d1-%s%s-%s-s%d", a.Name, a.Rev(), format, seq), chat.Program{Format: format, Seq: seq})
+		path, err := convert(fmt.Sprintf("d1-%s%s-%s-s%d", a.Name, a.Rev(), format, seq), chat.Program{Format: format, Quant: quant, Seq: seq})
 		if err != nil {
 			return Config{}, err
 		}

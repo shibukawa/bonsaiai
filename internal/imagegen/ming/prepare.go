@@ -195,7 +195,8 @@ type Setup struct {
 	Dir string
 	// Repo is the Hugging Face repository (inclusionAI/Ming-Image-0.2-Design).
 	Repo string
-	// Name names the export.
+	// Name names the export, and is the model of the definitions whose recipe the export is
+	// converted by (FromRecipe).
 	Name string
 	ConvertOptions
 	Log io.Writer
@@ -206,6 +207,10 @@ type Setup struct {
 // directory. NAME.done, written last, says an export is whole.
 func Prepare(ctx context.Context, s Setup) (string, error) {
 	o := s.ConvertOptions
+	// the formats and the programs' sizes the definitions leave out: the recipe's
+	if err := FromRecipe(s.Name, &o); err != nil {
+		return "", err
+	}
 	if p := filepath.Join(s.Dir, StatsFile); o.Image.Stats == "" {
 		if _, err := os.Stat(p); err == nil {
 			o.Image.Stats = p

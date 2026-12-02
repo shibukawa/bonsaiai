@@ -896,7 +896,7 @@ models:
     from: hf:OpenMOSS-Team/MOSS-SoundEffect-v2.0@e35df4d82fbe87fcd5d14e5d100e349c0c3c076d
     exports:
       amd-xdna2:
-        moss-soundeffect-v2.0.amd-npu2: v4 sha256:3dbe46b7ea67cda2e8fd69760485bad4a6d2b32b59943cef72a2b13e2f86cd07
+        moss-soundeffect-v2.0.amd-npu2: v5 sha256:3dbe46b7ea67cda2e8fd69760485bad4a6d2b32b59943cef72a2b13e2f86cd07
     # the VAE is DAC's code (Descript, MIT); who trained its weights is not known
     license: {id: apache-2.0, url: "https://huggingface.co/OpenMOSS-Team/MOSS-SoundEffect-v2.0", class: open}
     # the text encoder is Qwen3-1.7B's checkpoint: linked from its download when it is here
@@ -916,7 +916,7 @@ models:
   MOSS-SoundEffect-v2.0-lut8:
     exports:
       amd-xdna2:
-        moss-soundeffect-v2.0-lut8.amd-npu2: v4 sha256:11917e71375d999d2751b7ba263e26a7aa4c35e0e2b671ad89b1af40716254ed
+        moss-soundeffect-v2.0-lut8.amd-npu2: v5 sha256:11917e71375d999d2751b7ba263e26a7aa4c35e0e2b671ad89b1af40716254ed
     extends: MOSS-SoundEffect-v2.0
     bytes: {amd: 5.34e9, apple: 4.07e9}
     disk: {apple: 2.37e9}

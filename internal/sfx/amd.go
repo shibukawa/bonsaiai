@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/shibukawa/bonsaiai/internal/cache"
@@ -28,8 +29,9 @@ const AMDExportVersion = 2
 // AMDExportName is the name of the export for AMD's NPU: NAME.amd-npu2 in lower case.
 func AMDExportName(name string) string { return strings.ToLower(name) + ".amd-npu2" }
 
-// AMDTextFormat is the text encoder's format in the export for a text format of Formats: bf16
-// for fp16, q8 (iron_q4's 8.5 bits, TextFP16's layers in bf16) for lut8.
+// AMDTextFormat is the text encoder's format in the export for a text format of the Core AI
+// conversion's names (a model's settings text-format): bf16 for fp16, q8 (iron_q4's 8.5 bits,
+// TextFP16's layers in bf16) for lut8 and int8.
 func AMDTextFormat(text string) string {
 	if text == "lut8" || text == "int8" {
 		return "q8"
@@ -37,20 +39,34 @@ func AMDTextFormat(text string) string {
 	return "bf16"
 }
 
-// AMDRecipe is what PrepareAMD's export of m is made from (a key of the shared layers); nil when
-// the definitions pin none of m's files.
+// AMDRecipe is what PrepareAMD's export of m is made from (a key of the shared layers), its text
+// encoder in text's format (Formats' names: the definitions' settings) or, when text is "", in
+// the recipe's (model-recipes.yaml models.NAME.amd.args --text); nil when the definitions pin
+// none of m's files.
 func AMDRecipe(m chat.Model, text string) map[string]string {
 	r := chat.PinnedRecipe(m, AMDTool, AMDExportVersion)
 	if r != nil {
-		r["args"] = strings.Join(chat.AMDOptions(m, amdVars(m, text), AMDTool), " ")
+		r["args"] = strings.Join(withText(chat.AMDOptions(m, amdVars(m), AMDTool), text), " ")
 	}
 	return r
 }
 
-// amdVars are the values of the recipe's placeholders for m's export with the text encoder in
-// text's format.
-func amdVars(m chat.Model, text string) map[string][]string {
-	return map[string][]string{recipe.In: {chat.RepoDir(m.Repo)}, recipe.Text: {text}}
+// amdVars are the values of the recipe's placeholders for m's export.
+func amdVars(m chat.Model) map[string][]string {
+	return map[string][]string{recipe.In: {chat.RepoDir(m.Repo)}}
+}
+
+// withText is args with the value of --text the AMDTextFormat of text, when text is not "".
+func withText(args []string, text string) []string {
+	if text == "" {
+		return args
+	}
+	out := slices.Clone(args)
+	if i := slices.Index(out, "--text"); i >= 0 && i+1 < len(out) {
+		out[i+1] = AMDTextFormat(text)
+		return out
+	}
+	return append(out, "--text", AMDTextFormat(text))
 }
 
 // dacStage is the decoder's stage i in an export for AMD's NPU (a graph).
@@ -110,7 +126,8 @@ func AMDPaths(dir string) (Paths, error) {
 }
 
 // PrepareAMD makes the export of MOSS-SoundEffect (m) for AMD's NPU ready, its text encoder in
-// AMDTextFormat(text), and returns its Paths: the export (AMDExportName) here (cache.ExportRoots;
+// the recipe's format, or in AMDTextFormat(text) when text is not "" (the definitions' settings),
+// and returns its Paths: the export (AMDExportName) here (cache.ExportRoots;
 // one made by hand goes in the sources written back to), else from the shared layers, else it
 // downloads the checkpoint and exports the graphs with IRON in IRON's environment (chat.IRONEnv)
 // into the cache's entries/amd-xdna2, and puts it in the sources written back to.
@@ -124,9 +141,8 @@ func PrepareAMD(ctx context.Context, m chat.Model, text string, log io.Writer) (
 		return AMDPaths(d)
 	}
 	out := filepath.Join(chat.AMDRoot(), name)
-	fmtText := AMDTextFormat(text)
 	imported := []chat.SharedRecipe{{Kind: chat.ImportKind, Recipe: chat.ImportedRecipe(m, cache.AMDTarget, name)}}
-	err := chat.SharedExportOr(ctx, chat.ExportKind(AMDTool), AMDRecipe(m, fmtText), imported, out, log, func() error {
+	err := chat.SharedExportOr(ctx, chat.ExportKind(AMDTool), AMDRecipe(m, text), imported, out, log, func() error {
 		python, err := chat.IRONPython(ctx)
 		if err != nil {
 			return fmt.Errorf("%s has no export for AMD's NPU here (%s) or in the sources, and making one needs IRON (amd/IRON with mlir-aie and Peano, Python 3.12): %w. Install it as INSTALL_AMD.md says and set %s to its virtual environment or to a script that sets it up, or put an export made elsewhere in a source (bonsaiai-dev sources import)",
@@ -143,7 +159,15 @@ func PrepareAMD(ctx context.Context, m chat.Model, text string, log io.Writer) (
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		return chat.RunAMDRecipe(ctx, python, m, amdVars(m, fmtText), out, log, AMDTool)
+		c, err := chat.AMDCommand(m, amdVars(m), AMDTool)
+		if err != nil {
+			return err
+		}
+		f, err := recipe.Get()
+		if err != nil {
+			return err
+		}
+		return chat.RunIRON(ctx, python, m.Name, c.Script, withText(c.Args, text), out, log, f.AMDFinish(m.Recipe))
 	})
 	if err != nil {
 		return Paths{}, err
