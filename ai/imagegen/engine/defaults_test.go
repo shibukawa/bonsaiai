@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"github.com/shibukawa/bonsaiai/internal/llm"
 	"testing"
 
 	"github.com/shibukawa/bonsaiai/internal/chat"
@@ -66,5 +67,22 @@ func TestCheckpointModel(t *testing.T) {
 		if got := checkpointModel(turbo, ck).Name; got != want {
 			t.Errorf("%q: %s, want %s", ck, got, want)
 		}
+	}
+}
+
+// TestAnimaOptionsIntel: an export for Intel's NPU takes the recipe's intel.convert (fp16 both,
+// 512 queries) and leaves the group to DefaultGroup; the settings still say over it.
+func TestAnimaOptionsIntel(t *testing.T) {
+	m, ok := chat.Lookup("Anima-Turbo")
+	if !ok {
+		t.Fatal("no Anima-Turbo")
+	}
+	o, err := animaOptions(m, llm.BackendIntel)
+	if err != nil || o.TextFormat != "fp16" || o.DitFormat != "fp16" || o.QChunk != 512 || o.Group != 0 || o.Dit != m.File {
+		t.Errorf("%+v, %v", o, err)
+	}
+	m.Settings = map[string]string{"dit-format": "int8", "dit-group": "2"}
+	if o, err := animaOptions(m, llm.BackendIntel); err != nil || o.DitFormat != "int8" || o.Group != 2 || o.TextFormat != "fp16" {
+		t.Errorf("with settings: %+v, %v", o, err)
 	}
 }

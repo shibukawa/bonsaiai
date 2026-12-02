@@ -219,7 +219,7 @@ models:
 - **ほかの NPU のコードは、hash するファイルに書かない**。Intel や Qualcomm (グラフをまるごとコンパイルする NPU) が Neural Engine と違うところは `internal/llm/backends.go` (`GraphNPU`: 名前、既定の形式、いちばん短い塊、形式の確かめ、パートの大きさ) と `internal/chat/backends.go` (`Prepare` の前後のフック)、またはそれぞれのファイルに置く。hash するファイル (`internal/chat/model.go`、`internal/llm/convert.go` など) は `llm.NeuralEngine(backend)` と `llm.GraphNPUOf(backend)` で聞くだけにする。こうすると、ほかの NPU のための変更で Core AI の版を上げずに済む (Qualcomm の最初の変更で、チャットのモデル 24 個の test が落ちた。2026-12-02)。`TestAppleCodeNamesNoOtherNPU` が、hash するファイルが `BackendQNN` や `internal/qnn` を名指ししていないことを確かめる。Intel の前からの分岐 (`llm.BackendIntel`) は、まだ一部に残っている
 - `CodeHash` は改行を LF にそろえて読む (Windows の CRLF の checkout でも同じ hash)
 - 版を上げると、手元の書き出しも作り直す。書き出しの `entry.json` の版がレシピの版と違えば、なかったものとして取り直すか作り直す (`llm.StaleExport`)。名前は変わらなくてよい
-- `convert` の値を読むのは Core AI の書き出しを作るときだけ。Core ML や Intel の書き出し、`bonsaiai-image convert` で手で作るときは、コードの既定のまま。動かすときにも要る値 (models.yaml の `npu.apple` の大きさと形式、`settings`) は models.yaml に残す。`settings` で変えたものはレシピより先に使う
+- `apple.convert` の値を読むのは Core AI の書き出しを作るときだけ。Intel の書き出しは `intel.convert` (下の Intel の節) を読む。Core ML の書き出しと、`bonsaiai-image convert` で手で作るときは、コードの既定のまま。動かすときにも要る値 (models.yaml の `npu.apple` の大きさと形式、`settings`) は models.yaml に残す。`settings` で変えたものはレシピより先に使う
 - 今 `convert` があるのは、画像のモデル (FLUX.2 klein、FLUX.3 klein、Anima: 形式とプログラムの段の数。Anima は層ごとの形式 `format_for` も)、視覚と音声のモデル (検出、姿勢、分割、SigLIP 2、DA3、MoGe、YuNet、PP-OCR、SwiftF0、Basic Pitch: 重みの形式 `format`; Magenta: `format` と量子化 `quant`; Whisper: `quant`)
 - **層ごとの形式 (`format_for`、Anima)**: 部品の形式 (`text_format`、`dit_format`) と違う形式にするテンソルを、`"名前の一部=形式"` のリストで書く。チャットのモデルの `-format-for` と同じ規則 (`llm.Options.FormatFor`) で、当たるもののうち最後のものが勝つ。名前は変換が重みを読む名前 (`qwen.layers.N.`、`dit.llm_adapter.blocks.N.`、`dit.blocks.N.`、`dit.final_layer.`、`dit.t_embedder.` など)。番号の後ろには `.` を付ける (`dit.blocks.1` は 10〜19 にも当たる)。VAE は fp16 のまま
   ```yaml
@@ -234,6 +234,29 @@ models:
   - レシピに書く前に試すには `bonsaiai-image convert DIR -m OUT --format-for dit.blocks.0.=fp16,...` で書き出しを作り、`bonsaiai-image generate -m OUT` で描く
 - 視覚と音声の `format` は書き出しの名前にも入る (`rtmdet-…-r1-fp16-640`)。動かすときも名前を作るのでレシピを読む (組み込みのレシピ)。書き出しの場所からモデルを引くので、動かしながら作る大きさ (DA3、MoGe、YuNet、PP-OCR) も同じ値になる
 - MOSS の文のエンコーダーと DiT の形式、プログラムの分け方、fp16 に残す層は、AMD の書き出しと動かすときも読むので、コードに残す (`code` の hash が見る)。TTS (LFM3-Audio-2B-TTS) と Supertonic (Core ML で書く) もまだコード
+
+### Intel (`intel`)
+
+Intel の NPU のプログラム (OpenVINO IR) を書くときの値を、`apple.convert` と同じ名前で `intel.convert` に書く。
+
+```yaml
+models:
+  YuNet:
+    intel:
+      convert: {format: fp16}          # 重みの形式 (chat.ConvertFormat)
+  Anima-Aesthetic:
+    intel:
+      convert:                         # anima.FromRecipe
+        text_format: fp16
+        dit_format: fp16
+        qchunk: 512                    # group は書かない: 大きさごとに DefaultGroup (Windows の 2 秒に収める)
+```
+
+- IR は各マシンで初回に変換し、取得元に置かないので、版も指紋もない。プログラムを変える値は書き出しの名前に入る (形式、Anima の形式と group) ので、値を変えれば別の書き出しになる
+- 書いていないモデルや値は、コードの既定のまま (今の値は、移したときのコードの既定と同じ: 2026-12-02)
+- 読むところは `chat.ConvertFormat` (視覚と音声のモデルの `format`) と `chat.IntelConvert` (Anima の `anima.FromRecipe`)。models.yaml の `settings` (`text-format`、`dit-format`、`dit-group`、`qchunk`) はレシピより先に使う
+- チャットのモデルの形式は、Apple と同じく、まだアーキテクチャのコードにある (`llm.Arch.IntelFormat`、`DefaultFormatFor`)
+- Anima のレシピを読むコード (`internal/imagegen/anima/recipe.go`) は、`apple.code` から外した (プログラムを書かないので)
 
 ### Qualcomm (`qualcomm`)
 
