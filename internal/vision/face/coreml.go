@@ -251,6 +251,10 @@ func (r *programRunner) use(ctx context.Context, W, H int) error {
 // run without the ONNX file splits the program's output by.
 const metaOutShapes = "bonsaiai.outshapes"
 
+// legacyMetaOutShapes is metaOutShapes in the packages made while bonsaiai was hwnpu: they are
+// pinned in the sources and on Hugging Face as they are, and read the same.
+const legacyMetaOutShapes = "hwnpu.outshapes"
+
 // outShapes are the outputs' shapes of the program of W x H, built again without writing it.
 func (r *programRunner) outShapes(W, H int) ([][]int, error) {
 	p := r.program(W, H)
@@ -281,7 +285,11 @@ func readOutShapes(path string) ([][]int, error) {
 	if err != nil {
 		return nil, fmt.Errorf("face: %w (the outputs' shapes of a program without its ONNX file)", err)
 	}
-	v := m.GetDescription().GetMetadata().GetUserDefined()[metaOutShapes]
+	user := m.GetDescription().GetMetadata().GetUserDefined()
+	v := user[metaOutShapes]
+	if v == "" {
+		v = user[legacyMetaOutShapes] // a package made before the rename (the sources' YuNet/coreml v3)
+	}
 	if v == "" {
 		return nil, fmt.Errorf("face: %s has no %s: converted before it was written, its ONNX file is needed", filepath.Base(path), metaOutShapes)
 	}

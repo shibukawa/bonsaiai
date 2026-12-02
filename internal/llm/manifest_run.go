@@ -45,7 +45,7 @@ func SplitFunction(path string) (string, string) {
 // else the first part's own, a package's user defined metadata or an IR's rt_info.
 func ReadMeta(m *Manifest) (map[string]string, error) {
 	if len(m.Meta) > 0 {
-		return m.Meta, nil
+		return UpgradeMeta(m.Meta), nil
 	}
 	parts := m.Tiered()[0].Parts
 	if len(parts) == 0 {
@@ -63,11 +63,11 @@ func ReadMeta(m *Manifest) (map[string]string, error) {
 		}
 		meta := map[string]string{}
 		for k, v := range rt {
-			if strings.HasPrefix(k, "com.github.shibukawa.bonsaiai.") {
+			if strings.HasPrefix(k, metaPrefix) || strings.HasPrefix(k, legacyMetaPrefix) {
 				meta[k] = v
 			}
 		}
-		return meta, nil
+		return UpgradeMeta(meta), nil
 	}
 	if strings.EqualFold(filepath.Ext(path), ".aimodel") {
 		meta := map[string]string{}
@@ -78,13 +78,46 @@ func ReadMeta(m *Manifest) (map[string]string, error) {
 		if err == nil {
 			err = json.Unmarshal(raw, &meta)
 		}
-		return meta, err
+		return UpgradeMeta(meta), err
 	}
 	pkg, err := mlpackage.ReadModel(path)
 	if err != nil {
 		return nil, err
 	}
-	return pkg.GetDescription().GetMetadata().GetUserDefined(), nil
+	return UpgradeMeta(pkg.GetDescription().GetMetadata().GetUserDefined()), nil
+}
+
+// The prefix of the metadata keys (MetaArch...), and the one of the programs made while bonsaiai
+// was hwnpu: the sources and Hugging Face keep those as they were made (pinned by their bytes).
+const (
+	metaPrefix       = "com.github.shibukawa.bonsaiai."
+	legacyMetaPrefix = "com.github.shibukawa.hwnpu."
+)
+
+// UpgradeMeta returns meta with each key of legacyMetaPrefix also under metaPrefix (a key of
+// metaPrefix wins), so that a program made before the rename reads the same. meta itself is not
+// changed.
+func UpgradeMeta(meta map[string]string) map[string]string {
+	var out map[string]string
+	for k, v := range meta {
+		rest, ok := strings.CutPrefix(k, legacyMetaPrefix)
+		if !ok {
+			continue
+		}
+		if out == nil {
+			out = make(map[string]string, len(meta))
+			for k2, v2 := range meta {
+				out[k2] = v2
+			}
+		}
+		if _, has := meta[metaPrefix+rest]; !has {
+			out[metaPrefix+rest] = v
+		}
+	}
+	if out == nil {
+		return meta
+	}
+	return out
 }
 
 // ProgramBytes is the size on disk of the programs that loading the model at path loads (a

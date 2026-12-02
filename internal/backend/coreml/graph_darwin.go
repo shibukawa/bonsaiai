@@ -318,6 +318,10 @@ func creatorMetadata(desc objc.ID) map[string]string {
 func applyBatchPadding(args []types.ArgInfo, meta map[string]string) ([]types.ArgInfo, error) {
 	ls, ps := meta[metaLogicalBatch], meta[metaPaddedBatch]
 	if ls == "" && ps == "" {
+		// a package made while bonsaiai was hwnpu
+		ls, ps = meta["hwnpu.logical_batch"], meta["hwnpu.padded_batch"]
+	}
+	if ls == "" && ps == "" {
 		return args, nil
 	}
 	logical, err1 := strconv.Atoi(ls)
