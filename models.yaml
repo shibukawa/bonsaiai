@@ -940,9 +940,6 @@ models:
     tag: v1.2
     kind: image
     from: hf:circlestone-labs/Anima
-    exports:
-      amd-xdna2:
-        anima-turbo.amd-npu2: v3 sha256:deec2b5b962e5bd71b2d8395f8ce82b846e17cfd3bad361acaea12fa1446a000
     # the weights for non-commercial use only (the pictures may be used commercially): asked once
     # before the first run (bonsaiai-image --accept-license)
     license: {id: circlestone-labs-non-commercial, url: "https://huggingface.co/circlestone-labs/Anima/blob/main/LICENSE.md", terms: "the weights for non-commercial use only; the pictures may be used commercially", class: non-commercial, accept: true}
@@ -977,9 +974,6 @@ models:
     tag: aesthetic
     kind: image
     from: hf:circlestone-labs/Anima
-    exports:
-      amd-xdna2:
-        anima-aesthetic.amd-npu2: v3 sha256:5ef3affd55b536b2e53454e57e5b6bc186f42a754c6deffee0558f9193312766
     # the weights for non-commercial use only (the pictures may be used commercially): asked once
     # before the first run (bonsaiai-image --accept-license)
     license: {id: circlestone-labs-non-commercial, url: "https://huggingface.co/circlestone-labs/Anima/blob/main/LICENSE.md", terms: "the weights for non-commercial use only; the pictures may be used commercially", class: non-commercial, accept: true}
