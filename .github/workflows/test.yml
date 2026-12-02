@@ -42,8 +42,11 @@ jobs:
         with:
           go-version-file: go.mod
       - name: vet ${{ matrix.target }}
+        # internal/qnn/qnnhtp reads QnnHtp.dll's image by its addresses (memory Go does not
+        # manage): unsafeptr's uintptr -> unsafe.Pointer is what it means there
         run: |
           export GOOS=${TARGET%/*} GOARCH=${TARGET#*/}
-          go vet ./...
+          go vet $(go list ./... | grep -v '/internal/qnn/qnnhtp$')
+          go vet -unsafeptr=false ./internal/qnn/qnnhtp
         env:
           TARGET: ${{ matrix.target }}

@@ -211,8 +211,13 @@ func TestMarkWriting(t *testing.T) {
 	}
 	var first, later writingMark
 	json.Unmarshal(must(os.ReadFile(markers[0])), &first)
-	time.Sleep(100 * time.Millisecond)
-	json.Unmarshal(must(os.ReadFile(markers[0])), &later)
+	// refreshed every 20 ms: waited for, up to 5 s on a loaded machine (a CI runner)
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		json.Unmarshal(must(os.ReadFile(markers[0])), &later)
+		if later.Seen.After(first.Seen) {
+			break
+		}
+	}
 	if !later.Seen.After(first.Seen) || later.Started != first.Started {
 		t.Errorf("not refreshed: %+v then %+v", first, later)
 	}
