@@ -272,7 +272,7 @@ func (f *File) Check(name string) error {
 		}
 		if i := f.Models[m].Intel; i != nil {
 			if err := i.Convert.check("models." + m + ".intel.convert"); err != nil {
-				return nil, fmt.Errorf("recipe: %s: %w", name, err)
+				return fmt.Errorf("recipe: %s: %w", name, err)
 			}
 		}
 		if a := f.Models[m].AMD; a != nil {
