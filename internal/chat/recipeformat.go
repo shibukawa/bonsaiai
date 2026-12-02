@@ -12,7 +12,7 @@ import (
 // coreml, ""), intel.convert for Intel's NPU; empty for another backend (the Hexagon NPU's, whose
 // one format is its GraphNPU's) and for a model of no recipe.
 func recipeConvert(name, repo, backend string) (recipe.Convert, string) {
-	f, err := recipe.Builtin()
+	f, err := recipe.Get()
 	if err != nil {
 		return recipe.Convert{}, ""
 	}

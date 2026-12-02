@@ -140,7 +140,7 @@ func ConvertFormat(ctx context.Context, path, backend, code string) (string, err
 // like) and the recipe's model, which errors of its values name: what its conversion for Intel's
 // NPU is made with. Empty (no error) when the recipe gives none: the code's values then.
 func IntelConvert(name string) (recipe.Convert, string, error) {
-	f, err := recipe.Builtin()
+	f, err := recipe.Get()
 	if err != nil {
 		return nil, "", err
 	}
