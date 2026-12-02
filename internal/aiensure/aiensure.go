@@ -94,7 +94,7 @@ func Ensure(ctx context.Context, app *ai.App, o Options) error {
 // the command's flags made (the app's own definitions: an export's directory, --threads, --cpu,
 // --context, ...) are made ready from what is here, with no source reached and nothing
 // converted (ai.Plan.Local): no "models prepare" names them, and what they are made of is here
-// once the model they are like is prepared. A model of the definitions that is not ready, or
+// once the model they extend is prepared. A model of the definitions that is not ready, or
 // one of the command's own that what is here does not make, is a NotPreparedError.
 func ensureOwn(ctx context.Context, app *ai.App, p *ai.Plan, o Options) error {
 	own := map[string]ai.Definition{}
@@ -118,9 +118,9 @@ func ensureOwn(ctx context.Context, app *ai.App, p *ai.Plan, o Options) error {
 			if x := d.Settings[ai.ExportSetting]; !slices.Contains(e.Prepare, x) {
 				e.Prepare = append(e.Prepare, x)
 			}
-		case d.Like != "" && len(d.Programs) == 0 && !slices.Contains(e.Prepare, d.Like):
-			// made of the model it is like: that one is what "models prepare" takes
-			e.Prepare = append(e.Prepare, d.Like)
+		case d.Base() != "" && len(d.Programs) == 0 && !slices.Contains(e.Prepare, d.Base()):
+			// made of the model it extends: that one is what "models prepare" takes
+			e.Prepare = append(e.Prepare, d.Base())
 		}
 	}
 	if !all {
@@ -151,7 +151,7 @@ type NotPreparedError struct {
 	App    string   // the command
 	Models []string // the models not ready
 	// Prepare are the models of the definitions that "models prepare" takes for them: Models,
-	// but for a model the command's flags made the one it is like (none for one made of files
+	// but for a model the command's flags made the one it extends (none for one made of files
 	// of the user's own)
 	Prepare []string
 	// Err is why what is here does not make a model of the command's flags ready (nil for a

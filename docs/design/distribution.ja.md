@@ -14,8 +14,8 @@ BonsaiAI がモデルを探し、落とし、変換し、共有し、消す仕�
 ### ファイルと上書き
 
 - 組み込みの [models.yaml](../../models.yaml) は BonsaiAI に埋め込む。その上に読むファイルは順に: 機械の定義 (`/etc/bonsaiai/models.yaml`、macOS は `/Library/Application Support/bonsaiai/models.yaml`、Windows は `%ProgramData%\bonsaiai\models.yaml`)、利用者の定義 (`~/.config/bonsaiai/models.yaml`、Windows は `%LOCALAPPDATA%\bonsaiai\models.yaml`)、`BONSAIAI_MODELS` (カンマ区切り)、`--models FILE` (bonsaiai-chat 以外は `-models`)。読むのは `chat.LoadModels` (`internal/chat/table.go`)
-- 後のファイルは書いたフィールドだけを変える。ベンダーの表 (`device`、`memory`、`bytes`) は挙げたベンダーだけを変える。挙げた `variants` は置き換える。`remove: true` はモデルや用途の欄を消す。`from` も `like` もなく、知らない名前を上書きするものは警告して飛ばす
-- `like: OTHER` は別のモデルのフィールドを `tag` と `sha256` を除いて引き継ぐ (ファイルが別のリポジトリのものかもしれないため)。だから `like` のモデルは自分の `sha256` を固定しないと、レシピの鍵がなく共有されない (MOSS-SoundEffect-v2.0-lut8 で起きた)
+- 後のファイルは書いたフィールドだけを変える。ベンダーの表 (`device`、`memory`、`bytes`) は挙げたベンダーだけを変える。挙げた `variants` は置き換える。`remove: true` はモデルや用途の欄を消す。`from` も `extends` もなく、知らない名前を上書きするものは警告して飛ばす
+- `extends: OTHER` は別のモデルのフィールドを `tag` と `sha256` を除いて引き継ぐ (ファイルが別のリポジトリのものかもしれないため)。だから `extends` のモデルは自分の `sha256` を固定しないと、レシピの鍵がなく共有されない (MOSS-SoundEffect-v2.0-lut8 で起きた)
 
 ### 選び方
 

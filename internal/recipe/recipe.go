@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"maps"
 	"path"
+	"reflect"
 	"regexp"
 	"slices"
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/goccy/go-yaml"
 
@@ -201,6 +203,19 @@ var day = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
 
 // Parse reads a recipes file named name and checks it.
 func Parse(name string, raw []byte) (*File, error) {
+	f, err := Decode(name, raw)
+	if err != nil {
+		return nil, err
+	}
+	if err := f.Check(name); err != nil {
+		return nil, err
+	}
+	return f, nil
+}
+
+// Decode reads a recipes file named name without checking its models: a layer over the built-in
+// one (DecodeLayer) writes some fields of a model, which are checked once merged (Check).
+func Decode(name string, raw []byte) (*File, error) {
 	var f File
 	if err := yaml.UnmarshalWithOptions(raw, &f, yaml.DisallowUnknownField()); err != nil {
 		return nil, fmt.Errorf("recipe: %s: %s", name, yaml.FormatError(err, false, true))
@@ -208,33 +223,51 @@ func Parse(name string, raw []byte) (*File, error) {
 	if f.Version != 1 {
 		return nil, fmt.Errorf("recipe: %s: version %d (1 is read)", name, f.Version)
 	}
+	return &f, nil
+}
+
+// DecodeLayer reads a recipes file of the machine's or the user's (Layers), which writes models
+// alone: the tools, apple and amd of every model are the built-in file's.
+func DecodeLayer(name string, raw []byte) (*File, error) {
+	f, err := Decode(name, raw)
+	if err != nil {
+		return nil, err
+	}
+	if f.Tools.CoreAIBuild != "" || !reflect.ValueOf(f.Apple).IsZero() || !reflect.ValueOf(f.AMD).IsZero() {
+		return nil, fmt.Errorf("recipe: %s: tools, apple and amd are the built-in recipes' (write a model's under models.NAME)", name)
+	}
+	return f, nil
+}
+
+// Check checks the recipes of f, a file named name or the files merged.
+func (f *File) Check(name string) error {
 	if err := f.Apple.check("apple"); err != nil {
-		return nil, fmt.Errorf("recipe: %s: %w", name, err)
+		return fmt.Errorf("recipe: %s: %w", name, err)
 	}
 	for _, m := range f.sortedModels() {
 		if a := f.Models[m].Apple; a != nil && a.Chips != nil {
-			return nil, fmt.Errorf("recipe: %s: models.%s.apple.chips: the chips are the file's (apple.chips)", name, m)
+			return fmt.Errorf("recipe: %s: models.%s.apple.chips: the chips are the file's (apple.chips)", name, m)
 		}
 	}
 	if f.Apple.Version != 0 || f.Apple.Convert != nil || f.Apple.Finish != nil || f.Apple.Prebuilt {
-		return nil, fmt.Errorf("recipe: %s: apple: version, convert, finish and prebuilt are a model's (models.NAME.apple)", name)
+		return fmt.Errorf("recipe: %s: apple: version, convert, finish and prebuilt are a model's (models.NAME.apple)", name)
 	}
 	if err := f.AMD.check("amd"); err != nil {
-		return nil, fmt.Errorf("recipe: %s: %w", name, err)
+		return fmt.Errorf("recipe: %s: %w", name, err)
 	}
 	for _, m := range f.sortedModels() {
 		if a := f.Models[m].Apple; a != nil {
 			if err := a.check("models." + m + ".apple"); err != nil {
-				return nil, fmt.Errorf("recipe: %s: %w", name, err)
+				return fmt.Errorf("recipe: %s: %w", name, err)
 			}
 			if a.Version < 1 {
-				return nil, fmt.Errorf("recipe: %s: models.%s.apple.version: %d (the version of what it makes, from 1)", name, m, a.Version)
+				return fmt.Errorf("recipe: %s: models.%s.apple.version: %d (the version of what it makes, from 1)", name, m, a.Version)
 			}
 			if err := a.Convert.check("models." + m + ".apple.convert"); err != nil {
-				return nil, fmt.Errorf("recipe: %s: %w", name, err)
+				return fmt.Errorf("recipe: %s: %w", name, err)
 			}
 			if err := checkFinish("models."+m+".apple.finish", a.Finish); err != nil {
-				return nil, fmt.Errorf("recipe: %s: %w", name, err)
+				return fmt.Errorf("recipe: %s: %w", name, err)
 			}
 		}
 		if i := f.Models[m].Intel; i != nil {
@@ -244,14 +277,14 @@ func Parse(name string, raw []byte) (*File, error) {
 		}
 		if a := f.Models[m].AMD; a != nil {
 			if err := a.check("models." + m + ".amd"); err != nil {
-				return nil, fmt.Errorf("recipe: %s: %w", name, err)
+				return fmt.Errorf("recipe: %s: %w", name, err)
 			}
 			if err := checkFinish("models."+m+".amd.finish", a.Finish); err != nil {
-				return nil, fmt.Errorf("recipe: %s: %w", name, err)
+				return fmt.Errorf("recipe: %s: %w", name, err)
 			}
 		}
 	}
-	return &f, nil
+	return nil
 }
 
 func (a Apple) check(at string) error {
@@ -331,6 +364,36 @@ var (
 func Builtin() (*File, error) {
 	builtinOnce.Do(func() { builtin, builtinErr = Parse("model-recipes.yaml", bonsaiai.RecipesYAML) })
 	return builtin, builtinErr
+}
+
+// current is the recipes the definitions were read with (Set), nil for the built-in ones.
+var current atomic.Pointer[File]
+
+// Get is the recipes bonsaiai builds and runs the models with: those the definitions were read
+// with (the built-in file, the machine's and the user's, and models.yaml's recipe: of each
+// model, internal/chat.LoadModels sets them), else the built-in file.
+func Get() (*File, error) {
+	if f := current.Load(); f != nil {
+		return f, nil
+	}
+	return Builtin()
+}
+
+// Set makes f the recipes Get gives; nil for the built-in ones.
+func Set(f *File) { current.Store(f) }
+
+// Over is a copy of f with the models of layer merged over its own (MergeModel); f is left as it
+// is. It is not checked (Check, once every layer is merged).
+func (f *File) Over(layer *File) *File {
+	out := *f
+	out.Models = maps.Clone(f.Models)
+	if out.Models == nil {
+		out.Models = map[string]Model{}
+	}
+	for _, name := range layer.sortedModels() {
+		out.Models[name] = MergeModel(out.Models[name], layer.Models[name])
+	}
+	return &out
 }
 
 // AppleOf is how model's Core AI exports are built: the file's apple, with the model's archs and
@@ -438,11 +501,11 @@ func Suggest(model, program, arch, why, today string) string {
 	return fmt.Sprintf("models:\n  %s:\n    apple:\n      prebuild:\n        - arch: %s\n          programs: [%s]\n          do: device\n          why: \"%s\"\n          checked: %s\n", model, arch, program, why, today)
 }
 
-// RewritesFor are the rewrites of model's programs for arch (Apple.Rewrites of the built-in
-// recipes); for this Mac's (here), with the developers' rewrite items over them (BONSAIAI_DEV=rewrite=sin:series),
+// RewritesFor are the rewrites of model's programs for arch (Apple.Rewrites of the recipes,
+// Get); for this Mac's (here), with the developers' rewrite items over them (BONSAIAI_DEV=rewrite=sin:series),
 // to compare the ways on one chip.
 func RewritesFor(model, arch string, here bool) (map[string]string, error) {
-	f, err := Builtin()
+	f, err := Get()
 	if err != nil {
 		return nil, err
 	}

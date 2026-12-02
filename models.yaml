@@ -71,7 +71,11 @@
 #   not_on        chips (M1, M2, M3, M4, M5; an M1 Pro is an M1) a family or a use does not pick
 #                 the model on: the family's next is picked there (the 2B for PLaMo 3 Translate
 #                 8B on an M1); its name and FAMILY:TAG still run it
-#   like          another model whose fields this one takes, except its tag
+#   extends       another model whose fields this one takes, its own written over them: not its
+#                 tag, hub and exports (nor its sha256 when from is written). Its recipe too,
+#                 merged under this one's recipe when it has one (docs/model-recipes.md)
+#   recipe        how its conversions are made, as model-recipes.yaml's models.NAME writes it,
+#                 merged over that file's (a file of your own: docs/model-recipes.md)
 #   remove        true: drop the model
 # categories: NAME: a use (-m translate). picks are MODEL.md's columns: the model a machine of
 #   that much memory (GB) or more runs. A file of your own replaces a column's model, or drops it
@@ -785,7 +789,7 @@ models:
     disk: {apple: 0.01e9}
     about: "RTMDet-tiny: the objects in an image, boxes and COCO's 80 labels (41.1 box AP); 4.8M parameters, images fit into 640x640"
   RTMDet-s:
-    like: RTMDet-tiny
+    extends: RTMDet-tiny
     tag: s
     sha256: {rtmdet-s-coco.onnx: 22de7e20d483e69b1ed202beafe1d237b0e1d99d7ddb7c3d4895fb1036c3384d}
     machine: 8
@@ -800,7 +804,7 @@ models:
     exports:
       amd-xdna2:
         rtmdet-m.amd-npu2: v2 sha256:b8d05f61a992eae5d4c520b4ac626035aef3706e7e0f0313bda2fd2fb68e37ff
-    like: RTMDet-tiny
+    extends: RTMDet-tiny
     tag: m
     sha256: {rtmdet-m-coco.onnx: 07921f4ee8c477b00abfce3c3bfff53bbc528c41abfa0193f981afbafcff95d4}
     # AMD's NPU: exported with IRON on the first run (~/models/rtmdet-m.amd-npu2), 0.33 s and 1.9 J
@@ -913,11 +917,11 @@ models:
     exports:
       amd-xdna2:
         moss-soundeffect-v2.0-lut8.amd-npu2: v4 sha256:11917e71375d999d2751b7ba263e26a7aa4c35e0e2b671ad89b1af40716254ed
-    like: MOSS-SoundEffect-v2.0
+    extends: MOSS-SoundEffect-v2.0
     bytes: {amd: 5.34e9, apple: 4.07e9}
     disk: {apple: 2.37e9}
     tag: v2.0-lut8
-    # the same files as MOSS-SoundEffect-v2.0's (like does not take sha256): the key of its export
+    # the same files as MOSS-SoundEffect-v2.0's (extends does not take sha256): the key of its export
     # for AMD's NPU
     sha256:
       text_encoder/model-00001-of-00002.safetensors: 169ad53ec313c3a34b06c0809216e4fc072cce444a5d4ff2b59690d064130ed5
@@ -1439,7 +1443,7 @@ models:
     exports:
       amd-xdna2:
         efficientsam-s.amd-npu2: v2 sha256:4183513f65acfe022aad726b159a9824107b67f5181824d5977101e80f7c90ae
-    like: EfficientSAM-Ti
+    extends: EfficientSAM-Ti
     tag: s
     sha256: {efficientsam_s_encoder.onnx: 3eea4544db4647570ca5bea8ab6bbe057f2fc767ad089c14b8f67f482a2493ed, efficientsam_s_decoder.onnx: d40a537f617c8ced3b2034b6971bc16cc291c49d3d80f740a394cdb78f0e1d06}
     machine: 16

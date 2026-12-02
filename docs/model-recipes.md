@@ -120,7 +120,7 @@ models:
 - スクリプトの名前は、動かすコードが読む書き出しのもの (`iron_whisper.py` の書き出しを読むのは Whisper のコード)。違うスクリプトを書くと、作るときに止まる
 - `iron_export_lm.py` の args のうち `{in}` と `{out}` を除いたものが、そのまま models.yaml の `amd_export` だったもの。書き出しの名前 (`-q4`、`-q6`、`-p16`) と取得元のキーになる。動かす側もこれを読む (`chat.Model.AMDExport`)
 - ほかのスクリプトの書き出しのキーは、前と同じで、コードの版 (`ExportVersion`) と、FLUX.2 klein、FLUX.3 klein、MOSS は args (`{in}` `{out}` を除く) も入る。手で作った書き出し (DA3、MoGe、SigLIP2、YuNet) は名前だけ。キーの中身は前と同じにしたので、取得元の書き出しとピンはそのまま使える。Anima は元のデータもキーに入れる (下の `key`)
-- `like` のモデル (自分の定義ファイルのものも) は、自分のレシピがなければ、似せたモデルのレシピで作る
+- `extends` のモデル (自分の定義ファイルのものも) は、自分のレシピがなければ、継承元のモデルのレシピで作る。自分のレシピがあれば、継承元のレシピの上に重ねたもので作る (8 節)
 - 世代ごとに別のターゲット (`amd-xdna1`、`amd-xdna2`) に置く。BonsaiAI が動かすのは今は `amd-xdna2` だけ (`recipe.Built`) なので、xdna1 のレシピは読んで確かめるが、作らない
 
 #### 版 (`version`)
@@ -322,7 +322,39 @@ FLUX.2 klein の VAE は、M3 で端末がコンパイルすると初回に 10 �
 - `go test ./internal/recipe`: 組み込みのレシピが読めること、M1 / M2 / M3 で規則が分かれること、AMD のコマンドの組み立て (置き場所、variants、世代の extra、skip)、AMD のレシピが変わったら版も上がっていること (`testdata/amd-versions.txt`)、Apple の `convert` か `code` が変わったら版も上がっていること (`testdata/apple-versions.txt`)
 - `go test ./cmd/bonsaiai-dev/modelscmd`: Core AI の書き出しのあるモデルに、どれも `apple.version` があること
 - `tools/coreai/same-exports.sh BASE MODEL...`: 変える前の commit と今のコードで書き出しを作って比べる。同じなら版を上げずに `-update` してよい。作るのは M1 の書き出し。`CHIP=M2` を付けると、ほかのチップの書き出しで比べる (M1 だけ書き出しが違うモデル)
-- `go test ./internal/chat`: レシピの名前が models.yaml のモデルであること、`iron_export_lm.py` のレシピが `AMDExport` になること (`like` と variants も)
+- `go test ./internal/chat`: レシピの名前が models.yaml のモデルであること、`iron_export_lm.py` のレシピが `AMDExport` になること (`extends` と variants も)。`recipes_test.go`: 組み込みのレシピが合成しても変わらないこと、利用者の層と `recipe:` の重ね方
 - `go test ./internal/prep`: AMD の NPU で動かすモデルに、コードが読むスクリプトのレシピがあり、置き場所がコードの入れるものであること。コマンドが前のコードのものと同じこと
 - まだレシピの `archs` にないチップのプリビルドは、そのチップの Mac で `BONSAIAI_COREAI_PREBUILT=any` を付けて動かし、`BONSAIAI_COREAI_PREBUILT=off` (端末のコンパイル) と同じ seed で答えを比べる。署名の識別子と実行ファイルの名前は、回ごとに変える (Core AI のキャッシュは実行ファイルの名前ごと)。答えが同じで、初回が端末より大きく遅くなければ `archs` に足す。違えば、そのプログラムを端末に回す規則を書く
 - 作ったプリビルドが端末で仕上がるかは、オフラインではわからない。そのチップの Mac で Core AI のキャッシュを空にして描き、「the prebuilt program failed」が出ないこと、DiT の各部品が数十秒で開くことを見る ([known-issues](known-issues.md) 12 節)
+
+## 8. 利用者の層と継承 (2026-12-02)
+
+新しいトークナイザやアーキテクチャのようなコードの要らないモデルは、プログラムを変えずに利用者が足せるようにする。そのため、レシピも models.yaml と同じ層で重ねて読む。組み込みの `models.yaml` と `model-recipes.yaml` は 2 つのファイルのまま。
+
+読む順 (あとのものが前のものを上書き):
+
+1. 組み込みの `model-recipes.yaml`
+2. 機械の `model-recipes.yaml` (`/etc/bonsaiai/`、`/Library/Application Support/bonsaiai/`、`%ProgramData%\bonsaiai\`: 機械の models.yaml の隣)
+3. 利用者の `model-recipes.yaml` (`~/.config/bonsaiai/`、`%LOCALAPPDATA%\bonsaiai\`: 利用者の models.yaml の隣)
+4. 環境変数 `BONSAIAI_RECIPES` のファイル (`:` 区切り、Windows では `;`)
+5. 定義ファイル (どの層の models.yaml、`BONSAIAI_MODELS`、`--models`、アプリの定義も) のモデルの `recipe:`。モデルの定義とレシピを 1 つのファイルに書ける
+
+```yaml
+# ~/.config/bonsaiai/models.yaml
+version: 1
+models:
+  my-gptoss:
+    extends: gpt-oss-20b          # 欄もレシピも引き継ぐ
+    tag: mine
+    recipe:                       # model-recipes.yaml の models.NAME と同じ形
+      amd:
+        args: [gptoss, "{in}", "{out}", --max-seq-len, "4096", --prefill-chunk, "256", --expert-places, "16", --host-route]
+```
+
+- 2〜4 のファイルに書けるのは `version` と `models` だけ。`tools`、`apple`、`amd` (どのモデルにも効くもの) は組み込みのファイルのもの
+- 重ね方は compose の `extends` と同じ: 表 (`apple`、`amd`、`convert`、`variants`、`extra`、`chips`) はキーごとに合成、リスト (`args`、`prebuild`、`finish`、`skip`、`code`) は丸ごと置き換え、値は書いたときだけ置き換え (0 や false には戻せない)
+- `extends` のモデルが自分のレシピを持てば、継承元のレシピ (継承元も同じように合成したもの) の上に重ねる。持たなければ継承元のレシピで作る (`Model.Recipe` は継承元の名前で、書き出しも継承元のもの)
+- 合成したあとに 2 節の検査をする (版がない、知らないスクリプトなど)。新しいモデルのレシピは、組み込みのものと同じだけ書く
+- 組み込みのモデルのレシピを層で変えると警告する。models.yaml で固定した書き出し (`exports`、`hub`) は組み込みのレシピで作ったもの。AMD の書き出しの名前と鍵は `args` から作るので別のものになるが、Apple の書き出しは `version` で決まるので、`convert` だけを変えたときは版も上げる (固定との食い違いを鍵で防ぐのは次の PR)
+- コードが要るもの (`internal/llm/archs` にないアーキテクチャ、知らないトークナイザ、tools/amd にないスクリプト) は、読むか作るときにエラーになる
+- `bonsaiai-dev models check MODEL...` は、どの層を読んだかと、モデルの定義とレシピを合成したものを、models.yaml の形で出す (`docker compose config` に当たる)。名前を書かなければ、読んだファイルだけを出す

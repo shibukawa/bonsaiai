@@ -45,7 +45,7 @@ func TestExport(t *testing.T) {
 	os.MkdirAll(dir, 0o755)
 	os.WriteFile(filepath.Join(dir, "manifest.json"), []byte("{}"), 0o644)
 	d, err := export(&ai.Catalog{}, dir)
-	if err != nil || d.Name != "my_export" || d.Like != "LFM3-1.7B" || d.Programs["iron"][0] != dir {
+	if err != nil || d.Name != "my_export" || d.Extends != "LFM3-1.7B" || d.Programs["iron"][0] != dir {
 		t.Errorf("export %+v, %v", d, err)
 	}
 }

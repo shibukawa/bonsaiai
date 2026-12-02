@@ -80,7 +80,7 @@ func FinishCoreAI(ctx context.Context, export string) error {
 	}
 	var steps []recipe.Step
 	if ok {
-		f, err := recipe.Builtin()
+		f, err := recipe.Get()
 		if err != nil {
 			return err
 		}
@@ -221,7 +221,7 @@ func prebuiltTaken(export, program, arch string, any bool) bool {
 // prebuiltTakenOf is prebuiltTaken for the export of model m (true when the recipes cannot be
 // read).
 func prebuiltTakenOf(m Model, export, program, arch string, any bool) bool {
-	f, err := recipe.Builtin()
+	f, err := recipe.Get()
 	if err != nil {
 		return true
 	}

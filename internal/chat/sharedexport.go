@@ -359,7 +359,7 @@ func sourceKey(m Model) map[string]string {
 	if m.Recipe == "" {
 		return nil
 	}
-	rf, err := recipe.Builtin()
+	rf, err := recipe.Get()
 	if err != nil || !rf.AMDKeysSource(m.Recipe) {
 		return nil
 	}

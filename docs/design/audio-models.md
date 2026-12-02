@@ -33,7 +33,7 @@ All audio models run through one command, `bonsaiai-audio` (`generate`, `tts`, `
 ### AMD: IRON graphs per model
 
 - The converter does not write AMD programs; each model has an IRON export in `tools/amd` (`iron_whisper.py`, `iron_lfm3speech.py`, `iron_moss_sfx.py` + `iron_moss_dac.py`, `iron_magenta.py`, `iron_supertonic.py`). Details in `../amd-npu-models.md`; shared IRON pieces in [amd.md](amd.md).
-- `bonsaiai-audio` uses AMD when an AMD NPU is present and `BONSAIAI_BACKEND` is empty or `amd`/`xdna`/`iron` (`onAMD`). `PrepareAMD` (per package) takes the export from here, else from the sources, else exports with IRON and writes back. The key needs pinned sha256 in models.yaml (`chat.PinnedRecipe`); `like` does not inherit sha256, so `MOSS-SoundEffect-v2.0-lut8` lists them again.
+- `bonsaiai-audio` uses AMD when an AMD NPU is present and `BONSAIAI_BACKEND` is empty or `amd`/`xdna`/`iron` (`onAMD`). `PrepareAMD` (per package) takes the export from here, else from the sources, else exports with IRON and writes back. The key needs pinned sha256 in models.yaml (`chat.PinnedRecipe`); `extends` does not inherit sha256, so `MOSS-SoundEffect-v2.0-lut8` lists them again.
 - `iron.GraphProgram` turns a graph export into a `runner.Program`: meta `program` gives the program's shape; padded rows/columns are filled with 0 on input and cut on output. So the host code (sampling, MaskGIT, CFG, chunking) is shared with Apple/Intel.
 - Models without an AMD export (pitch, notes) fall to the CPU (`chat.ConvertedDevice`).
 - Exports in the sources: whisper 1.81 GB, LFM3-Audio TTS 3.13 GB, MOSS 6.3 GB (fp16) / 5.3 GB (lut8), Magenta decoder 0.09 GB, Supertonic 3 0.27 GB. See [distribution.md](distribution.md).

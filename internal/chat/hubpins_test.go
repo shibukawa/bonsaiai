@@ -38,7 +38,7 @@ models:
       bonsaiai/whisper-large-v3-turbo: {apple: `+commitC+`}
       myorg/whisper-large-v3-turbo: {amd-xdna2: `+commitC+`, coreai-h14g: main}
   whisper-like:
-    like: whisper-large-v3-turbo
+    extends: whisper-large-v3-turbo
     from: hf:openai/whisper-large-v3-turbo@41f01f3fe87f28c78e2fbf8b568835947dd65ed9
 `)
 	if err != nil {

@@ -42,7 +42,7 @@ type Options struct {
 // its export has for that architecture is not put (a device would compile the program, and
 // another build put it), and the rule that would leave it to the device is written.
 func Run(ctx context.Context, paths []string, o Options) error {
-	recipes, err := recipe.Builtin()
+	recipes, err := recipe.Get()
 	if err != nil {
 		return err
 	}

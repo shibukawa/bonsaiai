@@ -153,7 +153,7 @@ func (p Part) Download() int64 {
 type PrepareEnv struct {
 	Ctx   context.Context
 	Model catalog.Model
-	// Base is the model of the definitions Model was made from by the app (ai.Definition's Like):
+	// Base is the model of the definitions Model was made from by the app (ai.Definition's Extends):
 	// what it shares where its settings do not change it (the export of AMD's NPU, found by the
 	// model's name). It is Model itself for a model of the definitions.
 	Base catalog.Model

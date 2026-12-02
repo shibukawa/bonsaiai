@@ -71,7 +71,7 @@ func (c *DepthCmd) Run(ctx context.Context) error {
 		}
 		if m, export, ok := cat.PinnedExport(c.Model); ok {
 			d := ai.PinnedExport(m.Name, export)
-			how.settings, name = d.Settings, d.Like
+			how.settings, name = d.Settings, d.Base()
 		}
 	}
 	if isPath(c.Model) {

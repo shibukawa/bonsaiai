@@ -65,6 +65,9 @@ func hfToken() string {
 	return oauthTok
 }
 
+// HFToken is the token bonsaiai sends to Hugging Face (HF_TOKEN, hf auth login's), "" for none.
+func HFToken() string { return hfToken() }
+
 // hfTokenPath is where huggingface_hub keeps its token.
 func hfTokenPath() string {
 	if p := os.Getenv("HF_TOKEN_PATH"); p != "" {
