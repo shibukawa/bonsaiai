@@ -1,7 +1,7 @@
 """Ouro (ByteDance's OuroForCausalLM, e.g. ByteDance/Ouro-1.4B-Thinking) on IRON's shared decoder (``iron.lm``).
 
 An application of amd/IRON kept in bonsaiai (IRON has none for Ouro), exported by
-``iron_export_lm.py ouro`` like PLaMo 3's (iron_plamo3.py). Its shape is read
+``iron_export_lm.py iron_ouro:Ouro`` like PLaMo 3's (iron_plamo3.py). Its shape is read
 from the checkpoint's ``config.json``; the structure follows its remote code
 ``modeling_ouro.py``:
 
@@ -23,7 +23,7 @@ from the checkpoint's ``config.json``; the structure follows its remote code
 - ``model.early_exit_gate`` is not read: with ``early_exit_threshold`` 1.0 (the
   checkpoints') transformers takes the last pass.
 
-With install() (``iron_export_lm.py ouro --q4``) the attention's projections are in ``attn`` (q8 by
+With install() (``iron_export_lm.py iron_ouro:Ouro --q4``) the attention's projections are in ``attn`` (q8 by
 default), the MLP's in ``mlp`` and the head in ``head`` (q4nx by default; iron_q4's formats; q6 is the
 catalog's: a weight read four times a token compounds its rounding, docs/design/llm-models.md), a
 q6 or q8 MLP's gate and up as one table (FUSE_GLU), and the token embeddings go to the host as PLaMo
@@ -266,3 +266,30 @@ class Ouro(CausalLM):
 
 if __name__ == "__main__":
     lm.main(Ouro)
+
+
+# --- iron_export_lm.py's hooks (its module protocol: docs in iron_export_lm.py) --------------
+# What its models' exports take beyond a CausalLM's is here, not in iron_export_lm.py, which
+# every language model's export reads: a change to them changes the keys of this module's exports
+# alone (amdtools.LMHash).
+
+
+def bonsaiai_arguments(ap, name: str) -> None:
+    ap.add_argument("--q4", action="store_true",
+                    help="the MLP's projections and the head in 4 bits (q4nx, iron_q4), the token embeddings on "
+                         "the host; the attention's in --attn")
+    ap.add_argument("--attn", choices=("q8", "q4", "bf16"), default="q8",
+                    help="with --q4, the attention's projections: q8 (8.5 bits a weight), q4 or bf16")
+    ap.add_argument("--mlp", choices=("q4", "q6", "q8"), default="q4",
+                    help="with --q4, the MLP: q4nx, or q6 (6.5 bits a weight), q8")
+    ap.add_argument("--head", choices=("q4", "q6", "q8", "bf16"), default="q4",
+                    help="with --q4, the head")
+
+
+def bonsaiai_model(a, name: str):
+    if a.q4:
+        install(attn=a.attn, mlp=a.mlp, head=a.head)
+    models = {"Ouro": Ouro}
+    if name not in models:
+        raise SystemExit(f"{__name__} makes Ouro, not {name}")
+    return models[name]

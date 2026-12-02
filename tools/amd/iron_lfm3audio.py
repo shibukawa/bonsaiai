@@ -1,6 +1,6 @@
 """LFM3-Audio (Liquid AI's LFM3-Audio-2B) on IRON: LFM3 (iron_lfm3.py) with its audio encoder, audio in and text out.
 
-An application of amd/IRON kept in bonsaiai, exported by ``iron_export_lm.py lfm3audio``. The
+An application of amd/IRON kept in bonsaiai, exported by ``iron_export_lm.py iron_lfm3audio:Lfm3Audio``. The
 text model is ``iron_lfm3.Lfm3`` under the checkpoint's ``lfm``; the audio tower writes a clip's
 soft tokens where the placed prompt chunk puts them in place of its ``<|audio|>`` placeholders
 (IRON's ``Multimodal``). The speech output (the depth decoder and the codec) is not built.
@@ -413,3 +413,74 @@ class Lfm3Audio(Multimodal):
         towers = {config.audio_token_id: AudioTower(config.audio, weights)}
         text = Lfm3(config, weights.lfm)
         super().__init__(text, towers)
+
+
+def multimodal(model):
+    """iron_export_lm.py's bonsaiai_multimodal of LFM3-Audio: the audio encoder, its input the
+    clip's log-mel features; a clip's run of placeholders has no markers around it."""
+    mc = model.config
+    au = mc.audio
+    (token,) = model.towers
+    mm = dict(
+        kind="lfm3audio",
+        image_token_id=-1, audio_token_id=int(mc.audio_token_id),
+        boi_token_id=-1, eoi_token_id=-1, boa_token_id=-1, eoa_token_id=-1,
+        placeholders=[int(t) for t in model.at],
+        audio=dict(sample_rate=16000, hop=160, frame=400, max_frames=int(au.max_frames), mels=int(au.mels),
+                   max_tokens=int(au.max_tokens), max_samples=int(au.max_frames) * 160),
+        tower_values={str(token): [f"{model.tower_inputs[token]}_{x}" for x in model.tower_values[token]]},
+    )
+    return mm, model.text, type(model.text).__name__ + "Audio"
+
+
+def grids(model) -> dict:
+    """iron_export_lm.py's bonsaiai_grids of a model with LFM3-Audio's encoder (LFM3-Audio,
+    LFM3-Omni, d1-Omni): every scratchpad word of the encoder for each count of valid feature
+    frames (the valid rows of its three stride-2 stages follow from it), keyed by frames."""
+    at = model.config.audio_token_id
+    tower, name = model.towers[at], model.tower_inputs[at]
+    c = tower.config
+
+    def grid(compiled) -> dict:
+        addr = set(compiled.recording.addresses)
+        gridded = [w for w in compiled.words if not (w.form is not None and w.form.value.name in addr)]
+        keys, values = [], {w.symbol: [] for w in gridded}
+        zero = {x.name: 0 for x in compiled.recording.values}
+        for frames in range(1, c.max_frames + 1):
+            n1 = -(-frames // 2)
+            n2 = -(-n1 // 2)
+            v = dict(zero)
+            v.update({f"{name}_n1": n1, f"{name}_n2": n2, f"{name}_tokens": -(-n2 // 2)})
+            keys.append(frames)
+            for w in gridded:
+                values[w.symbol].append(int(w(v)))
+        return dict(frames=keys, values=values)
+
+    return {name: grid}
+
+
+Lfm3Audio.bonsaiai_multimodal = multimodal
+Lfm3Audio.bonsaiai_grids = grids
+
+
+# --- iron_export_lm.py's hooks (its module protocol: docs in iron_export_lm.py) --------------
+# What its models' exports take beyond a CausalLM's is here, not in iron_export_lm.py, which
+# every language model's export reads: a change to them changes the keys of this module's exports
+# alone (amdtools.LMHash).
+
+
+def bonsaiai_arguments(ap, name: str) -> None:
+    import iron_lfm3
+
+    iron_lfm3.q4_arguments(ap)
+
+
+def bonsaiai_model(a, name: str):
+    import iron_lfm3
+
+    if a.q4:
+        iron_lfm3.install_q4(attn=a.attn, conv=a.conv)
+    models = {"Lfm3Audio": Lfm3Audio}
+    if name not in models:
+        raise SystemExit(f"{__name__} makes Lfm3Audio, not {name}")
+    return models[name]

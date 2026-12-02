@@ -86,3 +86,6 @@ func Has(name string) bool {
 	_, err := fs.Stat(files, name)
 	return err == nil
 }
+
+// Read is a file of the exporters (a script or a module: iron_qwen3.py), as built into bonsaiai.
+func Read(name string) ([]byte, error) { return files.ReadFile(name) }

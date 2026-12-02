@@ -1,6 +1,6 @@
 """LFM3-VL (Liquid AI's LFM3-VL-2B) on IRON: LFM3 (iron_lfm3.py) with its vision tower, for one image size.
 
-An application of amd/IRON kept in bonsaiai, exported by ``iron_export_lm.py lfm3vl``. The
+An application of amd/IRON kept in bonsaiai, exported by ``iron_export_lm.py iron_lfm3vl:Lfm3Vl``. The
 text model is ``iron_lfm3.Lfm3`` under ``text_config``; the vision tower writes an image's
 soft tokens where the placed prompt chunk puts them in place of its ``<|image|>``
 placeholders (IRON's ``Multimodal``, as Gemma 4's).
@@ -332,3 +332,47 @@ class Lfm3Vl(Multimodal):
         towers = {config.image_token_id: VisionTower(config.vision, weights.model)}
         text = Lfm3(config, subtree(weights, model=weights.model.language_model))
         super().__init__(text, towers)
+
+
+def multimodal(model):
+    """iron_export_lm.py's bonsaiai_multimodal of LFM3-VL (and d1's, iron_d1.D1Vl): one vision
+    tower for one image size, its input the image's patches."""
+    mc = model.config
+    v = mc.vision
+    mm = dict(
+        kind="lfm3vl",
+        image_token_id=int(mc.image_token_id), audio_token_id=-1,
+        boi_token_id=int(mc.vision_start_token_id), eoi_token_id=int(mc.vision_end_token_id),
+        boa_token_id=-1, eoa_token_id=-1,
+        placeholders=[int(t) for t in model.at],
+        vision=dict(width=int(v.width), height=int(v.height), patch_size=int(v.patch_size),
+                    image_tokens=int(v.tokens), patches=int(v.patches), patch_dim=int(v.patch_dim)),
+        tower_values={str(t): [] for t in model.towers},
+    )
+    return mm, model.text, type(model.text).__name__ + "Vl"
+
+
+Lfm3Vl.bonsaiai_multimodal = multimodal
+
+
+# --- iron_export_lm.py's hooks (its module protocol: docs in iron_export_lm.py) --------------
+# What its models' exports take beyond a CausalLM's is here, not in iron_export_lm.py, which
+# every language model's export reads: a change to them changes the keys of this module's exports
+# alone (amdtools.LMHash).
+
+
+def bonsaiai_arguments(ap, name: str) -> None:
+    import iron_lfm3
+
+    iron_lfm3.q4_arguments(ap)
+
+
+def bonsaiai_model(a, name: str):
+    import iron_lfm3
+
+    if a.q4:
+        iron_lfm3.install_q4(attn=a.attn, conv=a.conv)
+    models = {"Lfm3Vl": Lfm3Vl}
+    if name not in models:
+        raise SystemExit(f"{__name__} makes Lfm3Vl, not {name}")
+    return models[name]

@@ -100,7 +100,7 @@ func load[T io.Closer](ctx context.Context, name string, mk func(string) ai.Use[
 		return none, nil, "", err
 	}
 	if how.device != "" || how.settings != nil || how.programs != nil {
-		d := ai.Definition{Like: use.Name(), Device: how.device, Settings: how.settings, Programs: how.programs}
+		d := ai.Definition{Extends: use.Name(), Device: how.device, Settings: how.settings, Programs: how.programs}
 		use, defs = mk(d.ID()), append(defs, d)
 	}
 	st.Definitions = defs

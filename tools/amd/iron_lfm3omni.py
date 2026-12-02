@@ -1,6 +1,6 @@
 """LFM3-Omni (Liquid AI's LFM3-Omni-2B) on IRON: LFM3 with LFM3-VL's vision tower and LFM3-Audio's audio encoder.
 
-An application of amd/IRON kept in bonsaiai, exported by ``iron_export_lm.py lfm3omni``: images
+An application of amd/IRON kept in bonsaiai, exported by ``iron_export_lm.py iron_lfm3omni:Lfm3Omni``: images
 and audio in, text out (the speech output is not built). The text model is ``iron_lfm3.Lfm3``
 under ``text_config``, the vision tower ``iron_lfm3vl.VisionTower`` under ``vision_config`` and
 the audio encoder ``iron_lfm3audio.AudioTower`` under ``audio_encoder_config`` (its LFM2 stack
@@ -98,3 +98,57 @@ class Lfm3Omni(Multimodal):
         }
         text = Lfm3(config, subtree(weights, model=weights.model.language_model))
         super().__init__(text, towers)
+
+
+def multimodal(model):
+    """iron_export_lm.py's bonsaiai_multimodal of LFM3-Omni (and d1-Omni's, iron_d1.D1Omni):
+    LFM3-VL's vision tower and LFM3-Audio's encoder, each run between the vision markers."""
+    mc = model.config
+    v, au = mc.vision, mc.audio
+    it, at = int(mc.image_token_id), int(mc.audio_token_id)
+    start, end = int(mc.vision_start_token_id), int(mc.vision_end_token_id)
+    mm = dict(
+        kind="lfm3omni",
+        image_token_id=it, audio_token_id=at,
+        boi_token_id=start, eoi_token_id=end, boa_token_id=start, eoa_token_id=end,
+        placeholders=[int(t) for t in model.at],
+        vision=dict(width=int(v.width), height=int(v.height), patch_size=int(v.patch_size),
+                    image_tokens=int(v.tokens), patches=int(v.patches), patch_dim=int(v.patch_dim)),
+        audio=dict(sample_rate=16000, hop=160, frame=400, max_frames=int(au.max_frames), mels=int(au.mels),
+                   max_tokens=int(au.max_tokens), max_samples=int(au.max_frames) * 160),
+        tower_values={str(t): [f"{model.tower_inputs[t]}_{x}" for x in model.tower_values[t]] for t in model.towers},
+    )
+    return mm, model.text, type(model.text).__name__ + "Omni"
+
+
+def grids(model) -> dict:
+    import iron_lfm3audio
+
+    return iron_lfm3audio.grids(model)
+
+
+Lfm3Omni.bonsaiai_multimodal = multimodal
+Lfm3Omni.bonsaiai_grids = grids
+
+
+# --- iron_export_lm.py's hooks (its module protocol: docs in iron_export_lm.py) --------------
+# What its models' exports take beyond a CausalLM's is here, not in iron_export_lm.py, which
+# every language model's export reads: a change to them changes the keys of this module's exports
+# alone (amdtools.LMHash).
+
+
+def bonsaiai_arguments(ap, name: str) -> None:
+    import iron_lfm3
+
+    iron_lfm3.q4_arguments(ap)
+
+
+def bonsaiai_model(a, name: str):
+    import iron_lfm3
+
+    if a.q4:
+        iron_lfm3.install_q4(attn=a.attn, conv=a.conv)
+    models = {"Lfm3Omni": Lfm3Omni}
+    if name not in models:
+        raise SystemExit(f"{__name__} makes Lfm3Omni, not {name}")
+    return models[name]

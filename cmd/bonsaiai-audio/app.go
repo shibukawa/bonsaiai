@@ -73,7 +73,7 @@ func defined[T io.Closer](u ai.Use[T], defs []ai.Definition, d ai.Definition, as
 	if d.Programs == nil && d.Settings == nil && d.Device == "" {
 		return u, defs
 	}
-	d.Like = u.Name()
+	d.Extends = u.Name()
 	return as(d.ID()), append(defs, d)
 }
 

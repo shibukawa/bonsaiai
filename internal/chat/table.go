@@ -19,6 +19,7 @@ import (
 
 	"github.com/shibukawa/bonsaiai"
 	"github.com/shibukawa/bonsaiai/internal/catalog"
+	"github.com/shibukawa/bonsaiai/internal/recipe"
 	shared "github.com/shibukawa/bonsaiai/internal/store"
 )
 
@@ -95,6 +96,15 @@ func LoadModelsWith(files []string, texts []Definitions, user bool, log io.Write
 		return err
 	}
 	if user {
+		for _, p := range RecipesFiles() {
+			raw, err := os.ReadFile(p)
+			if err != nil {
+				return fmt.Errorf("chat: recipes: %w", err)
+			}
+			if err := t.addRecipes(p, raw); err != nil {
+				return err
+			}
+		}
 		var paths []string
 		if p := SystemModelsFile(); p != "" && exists(p) {
 			paths = append(paths, p)
@@ -145,6 +155,8 @@ func LoadModelsWith(files []string, texts []Definitions, user bool, log io.Write
 		rules = append(rules, env...)
 	}
 	Catalog, Categories, Aliases, ModelFiles, Policy = catalog, categories, aliases, t.files, rules
+	recipe.Set(t.recipeFile)
+	resolved.Store(t)
 	HubPush, HubPushFile = t.hubPush, t.hubFile
 	setHub(catalog)
 	shared.SetSources(sources, hf)
@@ -244,8 +256,14 @@ type modelEntry struct {
 	// IRON), by the name the model's role reads them as: the role uses them as they are and
 	// converts nothing of them.
 	Programs *map[string][]string `yaml:"programs"`
-	Like     string               `yaml:"like"`
-	Remove   bool                 `yaml:"remove"`
+	// Recipe is how the model's conversions are made (model-recipes.yaml's models.NAME), written
+	// with the model: merged over the recipes files' (recipes).
+	Recipe *recipe.Model `yaml:"recipe"`
+	// Extends is the model whose fields this one takes, its own written over them (resolve).
+	Extends string `yaml:"extends"`
+	// Like is Extends' name before it, still read in a file of the user's (warned).
+	Like   string `yaml:"like"`
+	Remove bool   `yaml:"remove"`
 
 	// hubFiles are the files that wrote each repository of Hub, by its order (the last: read first).
 	hubFiles map[string]hubOrigin
@@ -350,9 +368,13 @@ type table struct {
 	aliases    map[string]string
 	aliasFile  map[string]string
 	removed    map[string]string // models a file removed, by the file
-	policy     []Rule            // the files' policy
-	hubPush    string            // hub.push of the last file that gives it
-	hubFile    string            // that file
+	// recipeLayers are the recipes files of the machine and the user's (RecipesFiles), recipeFile
+	// the recipes merged (build)
+	recipeLayers []*recipe.File
+	recipeFile   *recipe.File
+	policy       []Rule // the files' policy
+	hubPush      string // hub.push of the last file that gives it
+	hubFile      string // that file
 }
 
 func newTable(log io.Writer) *table {
@@ -453,6 +475,16 @@ func (t *table) add(name string, raw []byte, builtin bool) error {
 }
 
 func (t *table) addModel(file, name string, e *modelEntry, builtin bool) error {
+	if e.Like != "" {
+		switch {
+		case builtin:
+			return fmt.Errorf("chat: %s: model %s: like is extends now", file, name)
+		case e.Extends != "":
+			return fmt.Errorf("chat: %s: model %s: both extends and like (like is extends' old name)", file, name)
+		}
+		t.warn(file, "model %s: like is extends now (write extends: %s)", name, e.Like)
+		e.Extends, e.Like = e.Like, ""
+	}
 	old, ok := t.models[name]
 	switch {
 	case e.Remove:
@@ -464,12 +496,12 @@ func (t *table) addModel(file, name string, e *modelEntry, builtin bool) error {
 		t.modelOrder = slices.DeleteFunc(t.modelOrder, func(n string) bool { return n == name })
 		t.removed[name] = file
 		return nil
-	case !ok && e.From == nil && e.Like == "":
+	case !ok && e.From == nil && e.Extends == "":
 		// an override of a model none defines: the built-in file may have dropped it
 		if builtin {
 			return fmt.Errorf("chat: %s: model %s has no from", file, name)
 		}
-		t.warn(file, "no model %s to override (it has no from or like); skipped", name)
+		t.warn(file, "no model %s to override (it has no from or extends); skipped", name)
 		return nil
 	case !ok:
 		t.models[name] = &modelEntry{}
@@ -538,6 +570,10 @@ func merge(dst, src *modelEntry) {
 			maps.Copy(m[target], pins)
 		}
 		defer func() { dst.Exports = &m }()
+	}
+	if src.Recipe != nil && dst.Recipe != nil {
+		r := recipe.MergeModel(*dst.Recipe, *src.Recipe)
+		defer func() { dst.Recipe = &r }()
 	}
 	if src.Variants != nil && dst.Variants != nil {
 		m := maps.Clone(*dst.Variants)
@@ -628,15 +664,20 @@ func (t *table) build() ([]Model, []Category, map[string]string, error) {
 	var errs []error
 	var catalog []Model
 	byName := map[string]bool{}
+	recipes, err := t.recipes()
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	t.recipeFile = recipes
 	for _, name := range t.modelOrder {
-		e, err := t.resolveLike(name, nil)
+		e, err := t.resolve(name, nil)
 		if err != nil {
 			errs = append(errs, err)
 			continue
 		}
 		m, err := toModel(name, e)
 		if err == nil {
-			err = applyRecipe(&m, t.recipeOf(name))
+			err = applyRecipe(recipes, &m, t.recipeOf(recipes, name))
 		}
 		if err != nil {
 			errs = append(errs, fmt.Errorf("chat: %s: %w", strings.Join(t.origin[name], ", "), err))
@@ -689,25 +730,25 @@ func (t *table) build() ([]Model, []Category, map[string]string, error) {
 	return catalog, categories, aliases, errors.Join(errs...)
 }
 
-// resolveLike is a model's entry with the fields of the model it is like that it leaves (all but
-// the tag).
-func (t *table) resolveLike(name string, seen []string) (*modelEntry, error) {
+// resolve is a model's entry with the fields of the model it extends that it leaves (all but
+// the tag, and the pins of its files and conversions). Its recipe is merged apart (recipes).
+func (t *table) resolve(name string, seen []string) (*modelEntry, error) {
 	e, ok := t.models[name]
 	if !ok {
-		return nil, fmt.Errorf("chat: %s: like %s: no such model", strings.Join(t.origin[seen[len(seen)-1]], ", "), name)
+		return nil, fmt.Errorf("chat: %s: extends %s: no such model", strings.Join(t.origin[seen[len(seen)-1]], ", "), name)
 	}
-	if e.Like == "" {
+	if e.Extends == "" {
 		return e, nil
 	}
 	if slices.Contains(seen, name) {
-		return nil, fmt.Errorf("chat: models %s are each like the next", strings.Join(append(seen, name), ", "))
+		return nil, fmt.Errorf("chat: models %s each extend the next", strings.Join(append(seen, name), ", "))
 	}
-	base, err := t.resolveLike(e.Like, append(seen, name))
+	base, err := t.resolve(e.Extends, append(seen, name))
 	if err != nil {
 		return nil, err
 	}
 	out := *base
-	out.Tag, out.Like = nil, ""
+	out.Tag, out.Extends, out.Recipe = nil, "", e.Recipe
 	if e.From != nil {
 		out.SHA256 = nil // the files of another repository are not the base's
 	}

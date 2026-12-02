@@ -159,7 +159,7 @@ func TestEnsureOwn(t *testing.T) {
 			return f, os.WriteFile(p, nil, 0o644)
 		},
 		Load: func(context.Context, airole.Files, airole.LoadEnv) (io.Closer, error) { return fakeModel{}, nil }}
-	d := ai.Definition{Like: "whisper-large-v3-turbo", Settings: map[string]string{"threads": "2"}}
+	d := ai.Definition{Extends: "whisper-large-v3-turbo", Settings: map[string]string{"threads": "2"}}
 	own := ai.NewApp("demo", ai.Define[fakeModel](role, d.ID()))
 	own.Store = app.Store
 	own.Store.Definitions = []ai.Definition{d}

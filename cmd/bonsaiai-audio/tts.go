@@ -132,7 +132,7 @@ func (c *TTSCmd) use(st ai.Store) (ai.Use[*speech.Speaker], []ai.Definition, err
 	if d.Programs == nil && d.Settings == nil && d.Device == "" {
 		return use, defs, nil
 	}
-	d.Like = use.Name()
+	d.Extends = use.Name()
 	return speech.Speak(d.ID()), append(defs, d), nil
 }
 

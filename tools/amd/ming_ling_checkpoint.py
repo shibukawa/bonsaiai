@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Make a checkpoint folder of Ming-Image's language model (Ling, ``bailing_moe_v2``) that
-``iron_export_lm.py bailing`` reads: Ming's ``mllm/config.json`` holds the model's shape as
+``iron_export_lm.py iron_bailing:Bailing`` reads: Ming's ``mllm/config.json`` holds the model's shape as
 ``llm_config`` beside its vision tower's, and IRON's checkpoint reader wants it as config.json.
 
     python tools/amd/ming_ling_checkpoint.py ~/models/Ming-Image-0.2-Design ~/models/Ming-Ling

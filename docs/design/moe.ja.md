@@ -291,7 +291,7 @@ AMD:
 - gpt-oss を 1 トークン 1 コマンドに: デバイスが書いたスクラッチパッドの語はコマンドの中で読み直されない (コサイン 0.877)。`ERT_CMD_CHAIN`: 同じかやや遅い (19.3〜19.6 対 19.6〜19.7 トークン/秒)。
 - gpt-oss: 専門家のコアのプログラムを小さく (IRON が ObjectFifo の深さで展開する)、KV への書き込みを GEMV / RoPE / `QGEMVQKV` から直接 (切り替えが 1 回増える)、norm の重みを表に畳む (q8 の誤差で最上位が変わる)、glu を tanh で (PDI が 6 KB 減るだけで bf16 の精度)、router の GEMV を `MoERoute` に (切り替えと同じくらいかかる)、`MX4Experts` を列 2 コアに (計算で 2.39 ms)、x を memtile に 1 回置く (`repeat_count`) や出力を 8 行の物に (効かない)、注意のスコアを bfp16 に (誤差 3.6 %)、bf16 だけの指数関数 (経路の重みが 1.3 % ずれる)、キャッシュを続けて読む形 (止まった)。
 - 置き場 32 の Qwen3.6 に芯を置く: コピーが 34.4 → 36.7 % に増えた。置き場の半分を超える芯は外し、models.yaml の Qwen3.6 の芯は Mac 用。
-- **gpt-oss-120b を models.yaml に**: NPU に 32 GiB を固定し、SSD の帯域で約 10 トークン/秒に留まる。このサイズは GPU 向き。80 TOPS を超える NPU とメモリが安くなってから考える。書き出しは `iron_export_lm.py gptoss CKPT OUT --max-seq-len 8192 --prefill-chunk 256 --expert-places 56`。
+- **gpt-oss-120b を models.yaml に**: NPU に 32 GiB を固定し、SSD の帯域で約 10 トークン/秒に留まる。このサイズは GPU 向き。80 TOPS を超える NPU とメモリが安くなってから考える。書き出しは `iron_export_lm.py iron_gptoss_lm:GptOss CKPT OUT --max-seq-len 8192 --prefill-chunk 256 --expert-places 56`。
 - `not_on` に NPU の会社を書く仕組み: 取り込んでいない (catalog とぶつかる)。Qwen3.6 が Apple でも動くので要らなくなった。
 
 Apple:

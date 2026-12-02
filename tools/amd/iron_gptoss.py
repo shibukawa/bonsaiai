@@ -1,7 +1,7 @@
 """gpt-oss (``gpt_oss``: openai/gpt-oss-20b) on IRON's shared decoder (``iron.lm``).
 
 An application of amd/IRON kept in bonsaiai (IRON has none for gpt-oss), exported by
-``iron_export_lm.py gptoss``. The structure follows transformers' modeling_gpt_oss.py (checked
+``iron_export_lm.py iron_gptoss_lm:GptOss``. The structure follows transformers' modeling_gpt_oss.py (checked
 against it in tools/ref/ref_gptoss.py):
 
 - 24 layers, ``sliding_attention`` (a window of 128 positions, its own included) and

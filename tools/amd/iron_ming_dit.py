@@ -484,7 +484,7 @@ def export_vae(root: Path, out: Path, width: int, height: int, check: bool, only
                                                      latents_std=cfg["latents_std"]), indent=1) + "\n")
 
 
-# The text encoder (iron_bailing.py through iron_export_lm.py bailing, in text/): q4nx experts in 4
+# The text encoder (iron_bailing.py through iron_export_lm.py iron_bailing:Bailing, in text/): q4nx experts in 4
 # places every layer shares (a prompt runs a layer at a time), q, k and v in q8, o_proj and layer 0's
 # MLP in q4, no head, hidden states 5, 12 and 20 out; a context of 1024 (the caption slot takes up
 # to 768 tokens of the prompt). On Ming's prompts its NPU buffers peak at 472 MiB.
@@ -493,7 +493,7 @@ TEXT_ARGS = ["--q4", "--attn", "q8", "--attn-o", "q4", "--mlp", "q4", "--expert-
 
 
 def export_text(root: Path, out: Path, c: MingConfig) -> None:
-    """text/: Ming's language model exported by iron_export_lm.py bailing (TEXT_ARGS) from a
+    """text/: Ming's language model exported by iron_export_lm.py iron_bailing:Bailing (TEXT_ARGS) from a
     checkpoint folder of mllm/ (ming_ling_checkpoint.py), in a process of its own (IRON's installs
     are global)."""
     import subprocess
@@ -504,7 +504,7 @@ def export_text(root: Path, out: Path, c: MingConfig) -> None:
     if c.max_text > 1024:
         raise SystemExit(f"the caption slot's {c.max_text} tokens pass the text encoder's context of 1024")
     t0 = time.time()
-    subprocess.run([sys.executable, str(here / "iron_export_lm.py"), "bailing", str(ckpt), str(out / "text"), *TEXT_ARGS,
+    subprocess.run([sys.executable, str(here / "iron_export_lm.py"), "iron_bailing:Bailing", str(ckpt), str(out / "text"), *TEXT_ARGS,
                     "--device", ARGS.device, "--cols", str(ARGS.cols)], check=True)
     import shutil
 

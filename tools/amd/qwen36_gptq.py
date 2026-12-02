@@ -25,7 +25,7 @@ export's rounding, with GPTQ's codes. At the end the head gives each its logits 
 prints the KL from the checkpoint's (mean over the positions past --eval-skip).
 
     ~/.cache/bonsaiai/dev/ref-venv/bin/python tools/amd/qwen36_gptq.py   # 40 layers about 4.3 hours ~/models/Qwen3.6-35B-A3B OUT
-    python tools/amd/iron_export_lm.py qwen35moe CKPT EXPORT --q4 --q4-codes OUT/codes
+    python tools/amd/iron_export_lm.py iron_qwen35:Qwen35Moe CKPT EXPORT --q4 --q4-codes OUT/codes
 
 OUT/codes is iron_q4.load_codes' layout (index.json and KEY.npy, keyed by iron_q4.weight_key).
 OUT/result.json holds the measurements. About 60 GB of memory is too little for anything else
