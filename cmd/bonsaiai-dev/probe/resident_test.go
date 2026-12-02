@@ -131,10 +131,12 @@ func (p evictingProgram) run() error {
 	if len(n.recent) > n.onChip {
 		n.recent = n.recent[:n.onChip]
 	}
+	// times far apart against the scheduler's jitter (a loaded CI runner turned 1 ms sleeps into
+	// 2 or 3, slow by slowFactor): a held program 20 ms, an evicted one 120 ms
 	if slow {
-		time.Sleep(6 * time.Millisecond)
+		time.Sleep(120 * time.Millisecond)
 	} else {
-		time.Sleep(time.Millisecond)
+		time.Sleep(20 * time.Millisecond)
 	}
 	return nil
 }
