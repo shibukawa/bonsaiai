@@ -44,16 +44,16 @@ func Edit(name string) ai.Use[*Generator] {
 //	          dit          Anima: the diffusion model, a file of split_files/diffusion_models/
 //	          dit-group    Anima: the DiT's blocks a program holds
 //	          qchunk       Anima: the queries an attention scores at a time (default 512)
-//	          steps        Anima: the steps a picture runs when the request gives none (the model
-//	                       card's: Anima-Turbo 8, Anima-Aesthetic 25)
-//	          guidance     Anima: the guidance scale when the request gives none (1: none, a
-//	                       distilled model's)
-//	          sampler      Anima: the solver when the request gives none (euler, dpm2m)
-//	          cfg-sigmas   Anima: LO,HI, the sigmas at which the steps run the guidance when the
-//	                       request gives none (none: every step)
-//	          negative-guidance  Anima: the guidance a negative prompt gets on a model of guidance
-//	                       1 when the request gives none (default 1.5: weak, as a distilled
-//	                       model burns at a strong one)
+//	          steps        Anima: the steps a draw that gives none takes (default 25)
+//	          guidance     Anima: the classifier-free guidance's scale (default 4; 1 runs none,
+//	                       a distilled model's)
+//	          sampler      Anima: the solver, euler or dpm2m (default dpm2m)
+//	          cfg-sigmas   Anima: LO,HI, the sigmas at which the guidance runs (default 0.6,1;
+//	                       none: every step)
+//	          negative-guidance  Anima: the scale a negative prompt runs the guidance at on a
+//	                       model of guidance 1 (none: the draw gives --guidance)
+//	                       These five are the model's, as its model card says: a model's
+//	                       checkpoint name says nothing (anima.Defaults)
 //	          dit-ahead    Ming-Image on Apple's Neural Engine: off holds one of the DiT's groups
 //	                       at a time in place of two (the next loading while one runs): about
 //	                       1.4 GB less at the peak, 2.6 s more a step on an M1
@@ -63,19 +63,21 @@ func Edit(name string) ai.Use[*Generator] {
 // A model of device cpu (Anima) runs a Core ML export with bonsaiai's CPU interpreter
 // (slow; for checking without the NPU).
 const (
-	SettingTextFormat       = "text-format"
-	SettingDitFormat        = "dit-format"
-	SettingSize             = "size"
-	SettingDit              = "dit"
-	SettingDitGroup         = "dit-group"
-	SettingQChunk           = "qchunk"
-	SettingDitAhead         = "dit-ahead"
+	SettingTextFormat = "text-format"
+	SettingDitFormat  = "dit-format"
+	SettingSize       = "size"
+	SettingDit        = "dit"
+	SettingDitGroup   = "dit-group"
+	SettingQChunk     = "qchunk"
+	SettingDitAhead   = "dit-ahead"
+
 	SettingSteps            = "steps"
 	SettingGuidance         = "guidance"
 	SettingSampler          = "sampler"
 	SettingCFGSigmas        = "cfg-sigmas"
 	SettingNegativeGuidance = "negative-guidance"
-	ProgramExport           = "export"
+
+	ProgramExport = "export"
 )
 
 var (

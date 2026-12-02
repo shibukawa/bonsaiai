@@ -43,7 +43,8 @@ func (p *rangeProgram) Run(ctx context.Context, in map[string][]float32) ([]floa
 // BONSAIAI_TEST_ANIMA_EXPORT is the export (a .coreai directory), BONSAIAI_TEST_ANIMA_DIR the Anima directory
 // its checkpoint is in, BONSAIAI_TEST_ANIMA_RANGES_OUT where the range programs are kept (compiled the first
 // time: minutes each at 1024 x 1024), BONSAIAI_TEST_ANIMA_PROMPTS the prompts, | between them, drawn
-// with seeds 1, 2... BONSAIAI_TEST_ANIMA_STEPS the steps (default: the model's).
+// with seeds 1, 2... BONSAIAI_TEST_ANIMA_STEPS the steps, BONSAIAI_TEST_ANIMA_DISTILLED (any value)
+// draws as Anima-Turbo's settings do (8 Euler steps, no guidance; else BaseDefaults).
 func TestBlockRanges(t *testing.T) {
 	export, root := os.Getenv("BONSAIAI_TEST_ANIMA_EXPORT"), os.Getenv("BONSAIAI_TEST_ANIMA_DIR")
 	if export == "" || root == "" {
@@ -177,21 +178,25 @@ func TestBlockRanges(t *testing.T) {
 	}
 
 	prompts := strings.Split(cmp.Or(os.Getenv("BONSAIAI_TEST_ANIMA_PROMPTS"), "1girl, solo, silver hair, red eyes, school uniform, cherry blossoms, outdoors, smile"), "|")
-	steps := 8 // Anima-Turbo's (models.yaml settings)
+	d := BaseDefaults
+	if os.Getenv("BONSAIAI_TEST_ANIMA_DISTILLED") != "" { // Anima-Turbo's settings in models.yaml
+		d = Defaults{Steps: 8, Guidance: 1, Sampling: Sampling{Solver: "euler"}}
+	}
+	steps := d.Steps
 	fmt.Sscan(os.Getenv("BONSAIAI_TEST_ANIMA_STEPS"), &steps)
 	for i, prompt := range prompts {
 		cond, err := p.Encode(ctx, prompt)
 		if err != nil {
 			t.Fatal(err)
 		}
-		guidance := 1.0
+		guidance := d.Guidance
 		var uncond []float32
 		if guidance != 1 {
 			if uncond, err = p.EncodeNegative(ctx, ""); err != nil {
 				t.Fatal(err)
 			}
 		}
-		if _, err := p.Denoise(ctx, cond, uncond, guidance, p.Noise(uint64(i+1)), Sigmas(steps, 3), Sampling{Solver: "euler"}, nil); err != nil {
+		if _, err := p.Denoise(ctx, cond, uncond, guidance, p.Noise(uint64(i+1)), Sigmas(steps, 3), d.Sampling, nil); err != nil {
 			t.Fatal(err)
 		}
 		t.Logf("drew %q", prompt)
