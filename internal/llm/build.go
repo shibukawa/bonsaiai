@@ -1,0 +1,276 @@
+package llm
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+
+	"github.com/shibukawa/bonsaiai/internal/cache"
+)
+
+// Build is what an export was made with (docs/design/self-contained-exports.md): the values of
+// its conversion, its parts' formats, the chips its prebuilt programs are for and the programs
+// left to the device, the rewrites built into it. A run reads it from the export (BuildFile) in
+// place of the recipes (model-recipes.yaml), which only what makes an export reads: whichever
+// binary runs the export, and whatever its recipes say now, the export says what it is.
+type Build struct {
+	// Version is the format of this record (BuildVersion); a run refuses one it does not know.
+	Version int `json:"version"`
+	// Convert are the values the conversion was made with, by their names in the code's terms
+	// (format, quant, format_for, group, qchunk, seqs, ...): the recipe's (apple.convert, merged
+	// with the user's) and those the code chose where it gave none (SetConvert).
+	Convert map[string]any `json:"convert,omitempty"`
+	// Parts are the formats of the export's parts where they differ (dit, vae, text); a part it
+	// does not name is of Convert's format, else fp16.
+	Parts map[string]BuildPart `json:"parts,omitempty"`
+	// Prebuilt says which chips' prebuilt programs of the export are taken, and its programs
+	// each chip compiles on the device instead (nil: none taken but with
+	// BONSAIAI_COREAI_PREBUILT=any).
+	Prebuilt *BuildPrebuilt `json:"prebuilt,omitempty"`
+	// Rewrites are the ways operations are written that some Neural Engines do not run
+	// (apple.rewrite: sin: series), as the export was converted.
+	Rewrites map[string]string `json:"rewrites,omitempty"`
+}
+
+// BuildPart is a part's record in a Build.
+type BuildPart struct {
+	Format string `json:"format,omitempty"`
+}
+
+// BuildPrebuilt is a Build's prebuilt programs: the architectures of the Neural Engine
+// (coreai-build's names, h13g ...) they are taken for, and by architecture the programs (their
+// names without .aimodel, relative to the export) compiled on the device instead.
+type BuildPrebuilt struct {
+	Archs  []string            `json:"archs,omitempty"`
+	Device map[string][]string `json:"device,omitempty"`
+}
+
+// Taken reports whether the prebuilt program (its path relative to the export, without
+// .aimodel; "" for the export as a whole) for arch is taken.
+func (p *BuildPrebuilt) Taken(program, arch string) bool {
+	if p == nil || !slices.Contains(p.Archs, arch) {
+		return false
+	}
+	return program == "" || !slices.Contains(p.Device[arch], program)
+}
+
+// BuildVersion is the version of Build this bonsaiai writes and reads.
+const BuildVersion = 1
+
+// BuildFile is the file of an export (a Core AI export's folder, NAME.coreai) that holds its
+// Build.
+const BuildFile = "build.json"
+
+// ErrNoBuild is ReadBuild's error for an export made before it held a Build: read as before,
+// by its name and the code's defaults.
+var ErrNoBuild = errors.New("llm: the export holds no build record")
+
+// ReadBuild reads the Build of export (a folder).
+func ReadBuild(export string) (*Build, error) {
+	raw, err := os.ReadFile(filepath.Join(export, BuildFile))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, ErrNoBuild
+	}
+	if err != nil {
+		return nil, err
+	}
+	var b Build
+	if err := json.Unmarshal(raw, &b); err != nil {
+		return nil, fmt.Errorf("llm: %s: %w", filepath.Join(export, BuildFile), err)
+	}
+	if b.Version != BuildVersion {
+		return nil, fmt.Errorf("llm: %s is of build version %d, which this bonsaiai does not read (%d): fetch or make the export again", filepath.Join(export, BuildFile), b.Version, BuildVersion)
+	}
+	return &b, nil
+}
+
+// WriteBuild writes b as the Build of export, its version set.
+func WriteBuild(export string, b *Build) error {
+	b.Version = BuildVersion
+	raw, err := json.MarshalIndent(b, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(export, BuildFile), append(raw, '\n'), 0o644)
+}
+
+// SetConvert records a value a conversion took (the recipe's, or the code's where the recipe
+// gave none) in b, made when nil.
+func (b *Build) SetConvert(key string, v any) {
+	if b.Convert == nil {
+		b.Convert = map[string]any{}
+	}
+	b.Convert[key] = v
+}
+
+// String is the convert value of key as a string ("" when it has none).
+func (b *Build) String(key string) string {
+	if b == nil {
+		return ""
+	}
+	switch v := b.Convert[key].(type) {
+	case string:
+		return v
+	case float64:
+		return strconv.FormatFloat(v, 'f', -1, 64)
+	case nil:
+		return ""
+	default:
+		return fmt.Sprint(v)
+	}
+}
+
+// Int is the convert value of key as a whole number (ok false when it has none).
+func (b *Build) Int(key string) (int, bool) {
+	if b == nil {
+		return 0, false
+	}
+	switch v := b.Convert[key].(type) {
+	case float64:
+		return int(v), true
+	case int:
+		return v, true
+	case string:
+		n, err := strconv.Atoi(v)
+		return n, err == nil
+	}
+	return 0, false
+}
+
+// Ints is the convert value of key as whole numbers (nil when it has none).
+func (b *Build) Ints(key string) []int {
+	if b == nil {
+		return nil
+	}
+	var out []int
+	switch v := b.Convert[key].(type) {
+	case []any:
+		for _, x := range v {
+			switch n := x.(type) {
+			case float64:
+				out = append(out, int(n))
+			case int:
+				out = append(out, n)
+			}
+		}
+	case []int:
+		out = slices.Clone(v)
+	case float64:
+		out = []int{int(v)}
+	}
+	return out
+}
+
+// Strings is the convert value of key as strings (nil when it has none).
+func (b *Build) Strings(key string) []string {
+	if b == nil {
+		return nil
+	}
+	switch v := b.Convert[key].(type) {
+	case []any:
+		var out []string
+		for _, x := range v {
+			out = append(out, fmt.Sprint(x))
+		}
+		return out
+	case []string:
+		return slices.Clone(v)
+	case string:
+		return []string{v}
+	}
+	return nil
+}
+
+// PartFormat is the format of part: its own, else the conversion's (format), else fp16.
+func (b *Build) PartFormat(part string) string {
+	if b != nil {
+		if p, ok := b.Parts[part]; ok && p.Format != "" {
+			return p.Format
+		}
+		if f := b.String("format"); f != "" {
+			return f
+		}
+	}
+	return "fp16"
+}
+
+// BuildOf, when not nil, is the Build of the Core AI export at dir as what makes it knows it
+// (internal/chat: its model's recipe, as merged with the user's). An export made here gets it
+// when it is marked whole (cache.WriteDone), unless its conversion wrote its own (WriteBuild);
+// nil, or a nil Build, writes none.
+var BuildOf func(export string) *Build
+
+func init() { cache.Finishing = writeBuild }
+
+// writeBuild writes BuildOf's Build of what path marks whole in a Core AI export: the folder
+// it is (an export, NAME.coreai, or a folder of one put in the sources on its own: DA3's sizes),
+// else the export a program or a file of it is in. Only when it holds none and was made here:
+// one taken from a source (its entry.json) is as it came.
+func writeBuild(path string) error {
+	if BuildOf == nil {
+		return nil
+	}
+	export := buildUnit(path)
+	if export == "" {
+		return nil
+	}
+	for _, f := range []string{BuildFile, "entry.json"} {
+		if _, err := os.Stat(filepath.Join(export, f)); err == nil {
+			return nil
+		}
+	}
+	b := BuildOf(export)
+	if b == nil {
+		return nil
+	}
+	return WriteBuild(export, b)
+}
+
+// buildUnit is the folder of path's Build (writeBuild), "" when path is in no Core AI export.
+func buildUnit(path string) string {
+	root := coreAIExportOf(path)
+	if root == "" {
+		return ""
+	}
+	if fi, err := os.Stat(path); err == nil && fi.IsDir() && filepath.Ext(path) != ".aimodel" {
+		return filepath.Clean(path)
+	}
+	return root
+}
+
+// ReadBuildOf reads the Build nearest to path in its Core AI export: path's own folder's, else
+// the folders' above it up to the export (NAME.coreai). ErrNoBuild when none holds one.
+func ReadBuildOf(path string) (*Build, error) {
+	root := coreAIExportOf(path)
+	if root == "" {
+		return nil, ErrNoBuild
+	}
+	for p := filepath.Clean(path); ; p = filepath.Dir(p) {
+		if b, err := ReadBuild(p); !errors.Is(err, ErrNoBuild) {
+			return b, err
+		}
+		if p == root || filepath.Dir(p) == p {
+			return nil, ErrNoBuild
+		}
+	}
+}
+
+// coreAIExportOf is the Core AI export (NAME.coreai) path is or is in, "" for none.
+func coreAIExportOf(path string) string {
+	for p := filepath.Clean(path); ; p = filepath.Dir(p) {
+		if filepath.Ext(p) == ".coreai" {
+			if fi, err := os.Stat(p); err == nil && fi.IsDir() {
+				return p
+			}
+			return ""
+		}
+		if parent := filepath.Dir(p); parent == p {
+			return ""
+		}
+	}
+}

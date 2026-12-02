@@ -203,6 +203,13 @@ func prebuiltTaken(export, program, arch string, any bool) bool {
 		return v
 	}
 	taken := true
+	if b, err := buildOfProgram(export, program); err == nil {
+		// what the export says of itself (docs/design/self-contained-exports.md)
+		taken = any || b.Prebuilt.Taken(strings.TrimSuffix(program, ".aimodel"), arch)
+		takenPrebuilt.Store(key, taken)
+		return taken
+	}
+	// an export of before its build record: its model's recipe, as it was read before
 	var m Model
 	ok := false
 	if e, err := shared.ReadEntry(export); err == nil && e.Model != "" {
@@ -216,6 +223,22 @@ func prebuiltTaken(export, program, arch string, any bool) bool {
 	}
 	takenPrebuilt.Store(key, taken)
 	return taken
+}
+
+// buildOfProgram is the Build of program (its folder's name) of export: the export's, else the
+// one of a folder of it put in the sources on its own that holds the program (DA3's sizes).
+func buildOfProgram(export, program string) (*llm.Build, error) {
+	b, err := llm.ReadBuild(export)
+	if !errors.Is(err, llm.ErrNoBuild) {
+		return b, err
+	}
+	matches, _ := filepath.Glob(filepath.Join(export, "*", strings.TrimSuffix(program, ".aimodel")+".aimodel"))
+	for _, m := range matches {
+		if b, err := llm.ReadBuild(filepath.Dir(m)); !errors.Is(err, llm.ErrNoBuild) {
+			return b, err
+		}
+	}
+	return nil, llm.ErrNoBuild
 }
 
 // prebuiltTakenOf is prebuiltTaken for the export of model m (true when the recipes cannot be
