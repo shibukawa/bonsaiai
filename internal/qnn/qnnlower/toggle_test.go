@@ -24,13 +24,17 @@ func TestGatedMLPSame(t *testing.T) {
 		t.Skip("BONSAIAI_TEST_QNN_PROGRAMS not set")
 	}
 	b := backend(t)
-	defer func() { qnnlower.GatedMLP = true }()
+	toggle := &qnnlower.GatedMLP // BONSAIAI_TEST_QNN_TOGGLE=convtaps: qnnlower.ConvTaps
+	if os.Getenv("BONSAIAI_TEST_QNN_TOGGLE") == "convtaps" {
+		toggle = &qnnlower.ConvTaps
+	}
+	defer func() { *toggle = true }()
 	for _, path := range strings.Split(list, ",") {
 		outs := map[bool]map[string][]float32{}
 		times := map[bool]time.Duration{}
 		ops := map[bool]map[string]int{}
 		for _, on := range []bool{false, true} {
-			qnnlower.GatedMLP = on
+			*toggle = on
 			m, err := qnnlower.OpenPackage(b, path)
 			if err != nil {
 				t.Fatal(err)
@@ -83,6 +87,6 @@ func TestGatedMLPSame(t *testing.T) {
 				worst, at = math.Sqrt(num/den), name
 			}
 		}
-		t.Logf("%s: %v → %v a call (%d MLPs on integers), outputs' worst relative difference %.3g (%s)", path[strings.LastIndex(path, "/")+1:], times[false], times[true], ops[true]["mlps a16w8"], worst, at)
+		t.Logf("%s: %v → %v a call (%d MLPs on integers, %d convolutions of taps), outputs' worst relative difference %.3g (%s)", path[strings.LastIndex(path, "/")+1:], times[false], times[true], ops[true]["mlps a16w8"], ops[true]["conv taps"], worst, at)
 	}
 }

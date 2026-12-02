@@ -89,6 +89,7 @@ M1 との比較 (同じプロンプトと seed。`BONSAIAI_PROFILE=1` の 1 歩�
 | 1 つの塊の注意の出力をそのままパートの入力に写す (統合しない、`decode.Session.attend`) | 128 行の 1 歩のホストの時間が約 30 ms 減る: 5508 トークン 10.0 → 7.5 s (734 トークン/秒、M1 は 1340) | | |
 | HTP のコンパイラの最適化の段階 3 を既定に (`qnnlower.Optimization`。`BONSAIAI_DEV=qnn.opt=0` でドライバ任せ) | LFM3-1.7B: 短い答え 36.4 → 42.9〜44.1 トークン/秒、5.5K トークンの後 36.5 → 49.5〜50.4、5508 トークンのプロンプト 7.4 → 5.1 s (1080 トークン/秒)。1 トークンの NPU のエネルギー 短い 57 → 54.5 mJ、長い 70 → 46.4。KL は同じ (0.015)。fp16 のプログラムでは差がなかった | 初回のコンパイルが長い (2 つのプログラムで 1 分 37 秒) | [performance.ja.md](performance.ja.md) |
 | 共有の領域を、それを使うグラフのコンテキストすべてに登録 (`qnn.Shared.Register`): キャッシュの塊を生成用とプロンプト用の注意のプログラムの両方が写さずに読む | 128 行の 1 歩の注意 60 → 52 ms。5.5K トークンの後 35.4 → 36.5 トークン/秒 | | |
+| ずらしたタップの和 (LFM3 の短い畳み込み: 切り出し 7、積 7、和 6) を DepthWiseConv2d 1 つに (`qnnlower.findConvTaps`) | 128 行のパート 9.54 → 9.10 ms。全体で短い答え 46.1〜46.7 トークン/秒、5.5K トークンの後 51.5、5508 トークンのプロンプト 5.0〜5.2 s | | |
 | `blocks.SiLU` を x · `Sigmoid` で下ろす | Qwen3-0.6B が正しくなる (HTP の `exp` は e^7 より上で 5 % ずれ、4 層で NaN) | | [architecture.ja.md](architecture.ja.md) |
 | MIL の RMSNorm を `RmsNorm` で下ろす | ヘッドの norm の二乗平均 (6e-6、fp16 の正規数より下) 1 % → fp16 の範囲 | | [architecture.ja.md](architecture.ja.md) |
 

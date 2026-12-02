@@ -595,6 +595,11 @@ func (g *Graph) ParamU32s(name, tensorName string, v []uint32) (Param, error) {
 	return g.paramInts(name, tensorName, DataTypeUint32, []uint32{uint32(len(v))}, u32Bytes(v))
 }
 
+// ParamU32sShaped is ParamU32s of a tensor of the dimensions given (pad_amount's [2, 2]).
+func (g *Graph) ParamU32sShaped(name, tensorName string, dims, v []uint32) (Param, error) {
+	return g.paramInts(name, tensorName, DataTypeUint32, dims, u32Bytes(v))
+}
+
 // ParamI32s is a tensor parameter of int32 values of the given shape, made a static tensor.
 func (g *Graph) ParamI32s(name, tensorName string, dims []uint32, v []int32) (Param, error) {
 	u := make([]uint32, len(v))

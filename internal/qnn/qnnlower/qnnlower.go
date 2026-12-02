@@ -56,7 +56,7 @@ func lower(g *qnn.Graph, fn *milspec.Function, weights io.ReaderAt, ranges map[s
 		return nil, fmt.Errorf("qnnlower: the function has no block for opset %q", fn.GetOpset())
 	}
 	l := &lowerer{
-		g: g, weights: weights, ranges: ranges, mlp: map[string]gatedMLP{}, made: map[string]*value{},
+		g: g, weights: weights, ranges: ranges, mlp: map[string]gatedMLP{}, taps: map[string]convTaps{}, made: map[string]*value{},
 		vals: map[string]*value{}, consts: map[string]*milspec.Value{}, alias: map[string]string{},
 		outName: map[string]string{},
 		skip:    map[string]bool{}, silu: map[string]string{}, rms: map[string]rmsNorm{}, quant: map[string]*milspec.Operation{}, qw: map[string]*value{},
@@ -95,6 +95,7 @@ type lowerer struct {
 	qw      map[string]*value             // quantized weights built
 	ranges  map[string]Range              // the linears' ranges by their weight (RangesFile)
 	mlp     map[string]gatedMLP           // w2's outputs of the MLPs built on integers (findGatedMLP)
+	taps    map[string]convTaps           // the sums of shifted taps built as one DepthWiseConv2d
 	made    map[string]*value             // the function's outputs made so far (CutOps)
 	rms     map[string]rmsNorm            // mul outputs that are a * rsqrt(mean(a * a) + eps) over the last axis
 	p       *Program
@@ -143,6 +144,7 @@ func (l *lowerer) lower(fn *milspec.Function, block *milspec.Block, extra []stri
 	l.findSiLU(block, producer)
 	l.findRMSNorm(block, producer)
 	l.findGatedMLP(block, producer)
+	l.findConvTaps(block, producer)
 	var extras []string
 	for _, e := range extra {
 		if op := producer[e]; op != nil && op.GetType() != "const" && op.GetType() != "identity" && l.outName[e] == "" && !l.skip[e] {
@@ -446,6 +448,10 @@ func (l *lowerer) op(op *milspec.Operation) {
 		p, err := l.g.ParamU32s("axes", name+"__axes", []uint32{uint32(len(x.shape) - 1)})
 		l.check(err)
 		emit("RmsNorm", []qnn.Param{l.g.ParamF32("epsilon", r.eps), p}, x.t, g, beta)
+		return
+	}
+	if c, ok := l.taps[name]; ok {
+		l.convTaps(name, shape, c, set)
 		return
 	}
 	if a, ok := l.silu[name]; ok {
@@ -984,6 +990,212 @@ func (l *lowerer) gatedMLP(name string, shape []int, m gatedMLP, set func(*qnn.T
 		y = t
 	}
 	set(y)
+}
+
+// ConvTaps, when true, builds a sum of shifted taps (findConvTaps) as one DepthWiseConv2d.
+var ConvTaps = true
+
+// convTaps is a short convolution written as taps: sum over i of x[:, i:i+L, :] * w_i, as
+// LFM3's (llm "conv": "taps"); filter holds w_i for i = 0 to k-1, fp16, [k, 1, 1, channels].
+type convTaps struct {
+	x      string
+	k, c   int
+	filter []byte
+}
+
+// findConvTaps finds the sums of shifted taps of one value, each tap a slice of it along the
+// sequence times a constant of a channel, and the sum's steps nothing else reads, to build each
+// as one DepthWiseConv2d: on the HTP, LFM3-1.7B's 7 taps over 128 rows were 7 slices, 7
+// products and 6 sums, about 1 ms a layer.
+func (l *lowerer) findConvTaps(block *milspec.Block, producer map[string]*milspec.Operation) {
+	if !ConvTaps {
+		return
+	}
+	uses := map[string]int{}
+	for _, op := range block.GetOperations() {
+		for _, a := range op.GetInputs() {
+			for _, b := range a.GetArguments() {
+				if n := b.GetName(); n != "" {
+					uses[l.resolve(n)]++
+				}
+			}
+		}
+	}
+	for _, o := range block.GetOutputs() {
+		uses[l.resolve(o)]++
+	}
+	arg := func(op *milspec.Operation, key string) string {
+		a := op.GetInputs()[key]
+		if a == nil || len(a.GetArguments()) != 1 {
+			return ""
+		}
+		return l.resolve(a.GetArguments()[0].GetName())
+	}
+	type tap struct {
+		x     string
+		off   int
+		w     []byte
+		steps []string
+	}
+	// term reads a tap: mul(slice(x) along axis 1, a constant of the channels)
+	term := func(name string) (tap, bool) {
+		mul := producer[name]
+		if mul == nil || mul.GetType() != "mul" || uses[name] != 1 {
+			return tap{}, false
+		}
+		for _, pair := range [][2]string{{"x", "y"}, {"y", "x"}} {
+			sn := arg(mul, pair[0])
+			sl := producer[sn]
+			if sl == nil || sl.GetType() != "slice_by_index" || uses[sn] != 1 {
+				continue
+			}
+			c := l.constOf(mul, pair[1])
+			if c == nil {
+				continue
+			}
+			raw, wshape := l.decode(c)
+			x := arg(sl, "x")
+			xshape := l.shapeOf(producer, x)
+			if len(xshape) != 3 || xshape[0] != 1 || numel(wshape) != xshape[2] {
+				continue
+			}
+			out := shapeOf(sl.GetOutputs()[0].GetType())
+			b, ok := l.sliceBegin(sl, xshape, out)
+			if !ok {
+				continue
+			}
+			return tap{x: x, off: b, w: raw, steps: []string{name, sn}}, true
+		}
+		return tap{}, false
+	}
+	var collect func(name string, top bool) ([]tap, []string, bool)
+	collect = func(name string, top bool) ([]tap, []string, bool) {
+		op := producer[name]
+		if op != nil && op.GetType() == "add" && (top || uses[name] == 1) {
+			a, sa, ok1 := collect(arg(op, "x"), false)
+			b, sb, ok2 := collect(arg(op, "y"), false)
+			if !ok1 || !ok2 {
+				return nil, nil, false
+			}
+			steps := append(append(sa, sb...), name)
+			return append(a, b...), steps, true
+		}
+		t, ok := term(name)
+		if !ok {
+			return nil, nil, false
+		}
+		return []tap{t}, t.steps, true
+	}
+	for _, op := range block.GetOperations() {
+		if op.GetType() != "add" {
+			continue
+		}
+		name := op.GetOutputs()[0].GetName()
+		taps, steps, ok := collect(name, true)
+		if !ok || len(taps) < 2 {
+			continue
+		}
+		x, k := taps[0].x, len(taps)
+		xshape := l.shapeOf(producer, x)
+		out := shapeOf(op.GetOutputs()[0].GetType())
+		if len(out) != 3 || out[1]+k-1 != xshape[1] {
+			continue
+		}
+		c := xshape[2]
+		filter := make([]byte, 2*k*c)
+		seen := make([]bool, k)
+		good := true
+		for _, t := range taps {
+			if t.x != x || t.off < 0 || t.off >= k || seen[t.off] {
+				good = false
+				break
+			}
+			seen[t.off] = true
+			copy(filter[2*t.off*c:2*(t.off+1)*c], t.w)
+		}
+		if !good {
+			continue
+		}
+		l.taps[name] = convTaps{x: x, k: k, c: c, filter: filter}
+		for _, n := range steps {
+			if n != name {
+				l.skip[n] = true
+			}
+		}
+	}
+}
+
+// shapeOf is the MIL shape of the value name: an operation's output.
+func (l *lowerer) shapeOf(producer map[string]*milspec.Operation, name string) []int {
+	if op := producer[name]; op != nil {
+		return shapeOf(op.GetOutputs()[0].GetType())
+	}
+	if v, ok := l.vals[name]; ok {
+		return v.shape
+	}
+	return nil // a function input: not looked for
+}
+
+// sliceBegin is where along axis 1 a slice_by_index of x (shape xshape) to out begins when it
+// takes a run of rows whole (all of the other axes, stride 1, no squeeze).
+func (l *lowerer) sliceBegin(op *milspec.Operation, xshape, out []int) (int, bool) {
+	n := len(xshape)
+	if len(out) != n {
+		return 0, false
+	}
+	one := make([]int64, n)
+	for i := range one {
+		one[i] = 1
+	}
+	begin, end, stride := l.ints(op, "begin"), l.ints(op, "end"), l.ints(op, "stride", one...)
+	bm, em, sq := l.bools(op, "begin_mask", n), l.bools(op, "end_mask", n), l.bools(op, "squeeze_mask", n)
+	at := 0
+	for i := 0; i < n; i++ {
+		d := int64(xshape[i])
+		b, e := begin[i], end[i]
+		if bm[i] {
+			b = 0
+		}
+		if em[i] {
+			e = d
+		}
+		if b < 0 {
+			b += d
+		}
+		if e < 0 {
+			e += d
+		}
+		b, e = min(max(b, 0), d), min(max(e, 0), d)
+		if stride[i] != 1 || sq[i] || int(e-b) != out[i] {
+			return 0, false
+		}
+		if i == 1 {
+			at = int(b)
+		} else if b != 0 || e != d {
+			return 0, false
+		}
+	}
+	return at, true
+}
+
+// convTaps builds a sum of shifted taps (findConvTaps) as the value name: x [1, L+k-1, c] as
+// NHWC [1, L+k-1, 1, c] through a DepthWiseConv2d of [k, 1, 1, c], no padding.
+func (l *lowerer) convTaps(name string, shape []int, c convTaps, set func(*qnn.Tensor)) {
+	x := l.value(c.x)
+	h := x.shape[1]
+	x4 := l.tmp(name+"__x", []int{1, h, 1, c.c})
+	l.node("Reshape", nil, []*qnn.Tensor{x.t}, x4)
+	f := l.tensor(name+"__filter", qnn.TensorStatic, []int{c.k, 1, 1, c.c}, c.filter)
+	stride, err := l.g.ParamU32s("stride", name+"__stride", []uint32{1, 1})
+	l.check(err)
+	pad, err := l.g.ParamU32sShaped("pad_amount", name+"__pad", []uint32{2, 2}, []uint32{0, 0, 0, 0})
+	l.check(err)
+	y4 := l.tmp(name+"__y", []int{1, h - c.k + 1, 1, c.c})
+	l.node("DepthWiseConv2d", []qnn.Param{stride, pad}, []*qnn.Tensor{x4, f}, y4)
+	l.p.Ops["conv taps"]++
+	t := l.out(name, shape)
+	l.node("Reshape", nil, []*qnn.Tensor{y4}, t)
+	set(t)
 }
 
 type rmsNorm struct {

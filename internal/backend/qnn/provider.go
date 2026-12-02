@@ -133,7 +133,7 @@ func (d *device) Compile(ctx context.Context, src types.GraphSource) (backend.Gr
 		if len(d.b.Info) > 0 {
 			arch = fmt.Sprint(d.b.Info[0].Arch, "-", d.b.Info[0].VTCMMB)
 		}
-		key = cache.Key([]byte("bonsaiai-qnn-v3"), digest, []byte(d.api.BuildID()), []byte(d.b.UserDriver()), []byte(arch), []byte(fmt.Sprint("opt", qnnlower.Optimization)))
+		key = cache.Key([]byte("bonsaiai-qnn-v4"), digest, []byte(d.api.BuildID()), []byte(d.b.UserDriver()), []byte(arch), []byte(fmt.Sprint("opt", qnnlower.Optimization)))
 		if m, ok := d.cached(dir, key); ok {
 			return newGraph(m, true), nil
 		}
