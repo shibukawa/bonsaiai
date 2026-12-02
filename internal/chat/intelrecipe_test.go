@@ -14,16 +14,16 @@ func TestConvertFormatIntel(t *testing.T) {
 	if !ok {
 		t.Fatal("no YuNet")
 	}
-	lfm, ok := Lookup("LFM3-1.7B")
+	klein, ok := Lookup("FLUX.2-klein-4B") // no form for Intel's NPU: no intel.convert
 	if !ok {
-		t.Fatal("no LFM3-1.7B")
+		t.Fatal("no FLUX.2-klein-4B")
 	}
 	for _, c := range []struct {
 		ctx           context.Context
 		backend, want string
 	}{
 		{WithModel(context.Background(), yunet), llm.BackendIntel, "fp16"},
-		{WithModel(context.Background(), lfm), llm.BackendIntel, "code"},
+		{WithModel(context.Background(), klein), llm.BackendIntel, "code"},
 		{context.Background(), llm.BackendIntel, "code"},
 		{WithModel(context.Background(), yunet), llm.BackendCoreML, "code"},
 	} {

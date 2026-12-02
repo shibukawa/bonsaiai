@@ -31,8 +31,8 @@ func TestIntelConvert(t *testing.T) {
 			t.Errorf("%s: a group in intel.convert (DefaultGroup's at each size)", m)
 		}
 	}
-	if c := f.IntelConvertOf("LFM3-1.7B"); len(c) != 0 {
-		t.Errorf("LFM3-1.7B: intel.convert %v, want none", c)
+	if c := f.IntelConvertOf("FLUX.2-klein-4B"); len(c) != 0 { // no form for Intel's NPU
+		t.Errorf("FLUX.2-klein-4B: intel.convert %v, want none", c)
 	}
 	if _, err := Parse("bad.yaml", []byte("version: 1\nmodels:\n  m:\n    intel:\n      convert: {format: [fp16, {x: 1}]}\n")); err == nil || !strings.Contains(err.Error(), "intel.convert") {
 		t.Errorf("a convert of no values: %v", err)

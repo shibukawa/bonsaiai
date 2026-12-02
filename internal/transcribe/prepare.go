@@ -37,6 +37,9 @@ const DefaultRepo = "openai/whisper-large-v3-turbo"
 
 // Setup says what Prepare downloads and converts.
 type Setup struct {
+	// Name is the model's (of the definitions), whose recipe gives its formats (chat.RecipeValue);
+	// "" for the model of Repo
+	Name string
 	// Dir is where the checkpoint and the programs are kept; Repo is the Hugging Face repository
 	// it is downloaded from when it is not there.
 	Dir, Repo string
@@ -100,7 +103,10 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 	}
 	if s.Backend == llm.BackendCoreAI {
 		// one export of the three, written side by side (as every model's Core AI programs)
-		format := cmp.Or(s.Format, whisper.Arch.Format)
+		// the format: the definitions', else the recipe's (apple.convert format), else the
+		// architecture's for a model of no recipe
+		recipeFormat := chat.RecipeValue(s.Name, s.Repo, s.Backend, "format")
+		format := cmp.Or(s.Format, recipeFormat, whisper.Arch.Format)
 		export, done := llm.CoreAIExport(s.Dir, fmt.Sprintf("whisper-r%d.%d.%d-%s-c%d", whisper.EncoderArch.Revision,
 			whisper.CrossArch.Revision, whisper.Arch.Revision, format, wc.TargetPositions))
 		if !llm.FetchExport(ctx, export, done) {
@@ -119,7 +125,7 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 			fmt.Fprintf(log, "converting %s for the Neural Engine (Core AI, %s); this takes a minute\n", filepath.Base(export), format)
 			jobs := console.NewJobs(log)
 			for _, p := range progs {
-				f := cmp.Or(s.Format, p.arch.Format)
+				f := cmp.Or(s.Format, recipeFormat, p.arch.Format)
 				p.opts.Backend, p.opts.Quant = s.Backend, quant
 				jobs.Add(p.role, func() (string, error) {
 					_, err := convert(config, weights, filepath.Join(export, p.role+".aimodel"), p.arch, f, p.opts, io.Discard)
@@ -143,7 +149,7 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 		if s.Backend == llm.BackendCoreAI {
 			break
 		}
-		format := cmp.Or(s.Format, p.arch.Format)
+		format := cmp.Or(s.Format, chat.RecipeValue(s.Name, s.Repo, s.Backend, "format"), p.arch.Format)
 		dir, ext := s.Dir, llm.ProgramExt(s.Backend)
 		if intel {
 			format = llm.IntelFormat(format)

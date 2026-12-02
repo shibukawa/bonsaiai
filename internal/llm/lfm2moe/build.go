@@ -26,7 +26,7 @@ type builder struct {
 // llm.Cached describes.
 func build(b *mlpackage.Builder, cfg *Config, w llm.Weights, opts llm.Options) (ins, outs []mlpackage.Feature, err error) {
 	paged := func(i int) bool { return opts.Paged > 0 && cfg.IsAttention(i) }
-	first, afterAttn, err := blocks.NormalizeRoutedOptions("lfm2moe", &opts, cfg.NumLayers, cfg.Format(), nil, cfg.IsRouted, paged)
+	first, afterAttn, err := blocks.NormalizeRoutedOptions("lfm2moe", &opts, cfg.NumLayers, Arch.Format, nil, cfg.IsRouted, paged)
 	if err != nil {
 		return nil, nil, err
 	}

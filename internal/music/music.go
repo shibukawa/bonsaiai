@@ -92,6 +92,9 @@ const (
 
 // Setup says what Prepare downloads and converts.
 type Setup struct {
+	// Name is the model's (of the definitions), whose recipe gives its format and the tables'
+	// fitting (chat.RecipeValue); "" for the model of Repo
+	Name      string
 	Dir, Repo string
 	// Format is the depthformer's weight format (lut8 by default); the other programs are fp16.
 	Format string
@@ -162,19 +165,10 @@ func Prepare(ctx context.Context, s Setup) (Paths, error) {
 func prepare(ctx context.Context, s Setup) (Paths, error) {
 	log := cmp.Or[io.Writer](s.Log, io.Discard)
 	// the depth and temporal transformers' format, and the quantizer of a lut format: the
-	// recipe's on Core AI (apple.convert format, quant), else lut8 by k-means of the weights' range
-	format, quant := cmp.Or(s.Format, "lut8"), "kmeans-minmax"
-	if s.Backend == llm.BackendCoreAI {
-		var err error
-		if s.Format == "" {
-			if format, err = chat.ConvertString(ctx, filepath.Join(s.Dir, "mrt2"), "format"); err != nil {
-				return Paths{}, err
-			}
-		}
-		if quant, err = chat.ConvertString(ctx, filepath.Join(s.Dir, "mrt2"), "quant"); err != nil {
-			return Paths{}, err
-		}
-	}
+	// definitions' format, else the recipe's (apple.convert or intel.convert format, quant), else
+	// lut8 by k-means of the weights' range for a model of no recipe
+	format := cmp.Or(s.Format, chat.RecipeValue(s.Name, s.Repo, s.Backend, "format"), "lut8")
+	quant := cmp.Or(chat.RecipeValue(s.Name, s.Repo, s.Backend, "quant"), "kmeans-minmax")
 	src := chat.RepoDir(s.Repo)
 	at := func(f string) string { return filepath.Join(src, filepath.FromSlash(f)) }
 	p := Paths{Dir: s.Dir, Checkpoint: at(Files[0])}

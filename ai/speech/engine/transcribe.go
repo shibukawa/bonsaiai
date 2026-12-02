@@ -42,7 +42,7 @@ func prepareTranscribe(e airole.PrepareEnv) (f airole.Files, err error) {
 	if cpu {
 		backend = llm.BackendCoreML // what the CPU interpreter runs
 	}
-	c, err := transcribe.Prepare(e.Ctx, transcribe.Setup{Dir: e.Dir, Repo: e.Model.Source(), Format: e.Model.Settings["format"], Backend: backend, Log: e.Log})
+	c, err := transcribe.Prepare(e.Ctx, transcribe.Setup{Name: e.Model.Name, Dir: e.Dir, Repo: e.Model.Source(), Format: e.Model.Settings["format"], Backend: backend, Log: e.Log})
 	if err != nil {
 		return f, err
 	}
