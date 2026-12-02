@@ -124,7 +124,7 @@ func LMHash(args []string) (string, error) {
 			return "", err
 		}
 		h.Write([]byte(p + "\x00"))
-		h.Write(b)
+		h.Write(hashed(b))
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
@@ -146,7 +146,7 @@ func ScriptHash(script string, args []string) (string, error) {
 			return "", err
 		}
 		h.Write([]byte(p + "\x00"))
-		h.Write(b)
+		h.Write(hashed(b))
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
 }

@@ -121,6 +121,9 @@ func CodeHash(root string, dirs []string) (string, error) {
 			if err != nil {
 				return "", err
 			}
+			// the same code checked out with CRLF line ends (Git's core.autocrlf on Windows): a
+			// raw string keeps its line ends as they are, which changed every hash there
+			src = bytes.ReplaceAll(src, []byte("\r\n"), []byte("\n"))
 			fset := token.NewFileSet()
 			file, err := parser.ParseFile(fset, name, src, parser.SkipObjectResolution)
 			if err != nil {
