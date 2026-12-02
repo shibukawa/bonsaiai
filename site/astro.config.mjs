@@ -22,15 +22,22 @@ export default defineConfig({
       editLink: { baseUrl: "https://github.com/shibukawa/bonsaiai/edit/main/site/" },
       customCss: ["./src/styles/custom.css"],
       components: { Hero: "./src/components/Hero.astro" },
-      // Three audiences. Tools, Library, Samples and ai-dev are folders: a page added there shows up in
+      // For all users first, then three audiences. Tools, Library, Samples and ai-dev are folders: a page added there shows up in
       // its group by itself (its place by frontmatter sidebar.order; the folder's index is order 0).
       sidebar: [
+        {
+          label: "For all users",
+          translations: { ja: "すべての人へ" },
+          items: [
+            { autogenerate: { directory: "architecture" } },
+            { label: "Models", translations: { ja: "モデル" }, slug: "models" },
+          ],
+        },
         {
           label: "For users",
           translations: { ja: "使う人へ" },
           items: [
             { label: "Install", translations: { ja: "インストール" }, slug: "install" },
-            { label: "Models", translations: { ja: "モデル" }, slug: "models" },
             { label: "Tools", translations: { ja: "ツール" }, items: [{ autogenerate: { directory: "tools" } }] },
             { label: "NPUs and limits", translations: { ja: "NPU ごとの注意" }, slug: "npus" },
           ],

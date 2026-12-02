@@ -1,0 +1,39 @@
+---
+title: チェックポイントから NPU まで
+description: モデルのデータがどこから来て、いつ、NPU ごとに何に変換され、読み込みで何が起きるか。
+sidebar:
+  order: 1
+---
+
+import DataFlow from "../../../../components/DataFlow.astro";
+
+モデルは Hugging Face の元のチェックポイントから始まります。BonsaiAI がそれを NPU ごとに一度だけ変換して調整し、Hugging Face の自分のリポジトリ (`bonsaiai/<モデル>`) に置きます。使う機械はその変換済みのものを落として読み込むだけで、変換はしません。
+
+<DataFlow lang="ja" />
+
+## 3 つのタイミング
+
+| いつ | 何が起きるか | どこに残るか |
+|---|---|---|
+| **BonsaiAI が一度だけ作る** | 元のものを NPU ごとに、その NPU が一番速く読める重みの形式に変換し、元のモデルと照らし合わせて確かめ、公開する (`bonsaiai/<モデル>`) | Hugging Face |
+| **ダウンロード** (モデルと NPU ごとに 1 回): `bonsaiai models prepare`、アプリの `models prepare`、コマンドの初回 | この機械の NPU 向けの変換済みのものを、ダイジェストで確かめて | この機械のキャッシュ。すべてのプログラムで 1 つを共有 |
+| **読み込み** (毎回) | 変換済みのものを開く。Apple、Intel、Qualcomm では初回にチップ向けのコンパイルも | ベンダーのコンパイルのキャッシュ。Mac では Core AI のもの (`bonsaiaid` の名前で) |
+
+変換済みのものが公開されていないとき (自分で足したモデル、新しい版) は、元のチェックポイントを落としてこの機械で変換します (図の点線)。変換は BonsaiAI 自身の Go のもので、AMD のカーネルだけは AMD の IRON の道具が要ります。
+
+## NPU ごと
+
+| NPU | 変換するもの | 何に | 読み込みのとき |
+|---|---|---|---|
+| Apple | Go (BonsaiAI 自身の変換) | Core AI のプログラム。重みは 4・6・8 ビットの表 | Core AI が Neural Engine 向けにコンパイル: 画像のモデルは初回に数分 |
+| AMD | IRON (Python、AMD のオープンな道具) | カーネルと重みのバンク (q4、q8、BFP16) | コンパイルなし: そのまま読み込む |
+| Intel | Go | OpenVINO IR (int4、int8) | ドライバーがコンパイルし、結果を残す |
+| Qualcomm | Go (同じプログラムを QNN に下ろす) | QNN のグラフ (fp16、int8) | コンパイルし、context binary として残す (起動が 1 分から 12 秒に) |
+
+## ネットワーク内のキャッシュ (任意)
+
+同じネットワークの機械どうしは、自分たちのキャッシュで落としたものを分け合えます: S3、NFS (マウントしたフォルダー)、WebDAV (NAS) を `BONSAIAI_MODEL_SOURCE` で指定します。機械は Hugging Face より先にそこを探し、`writeback` を付ければ、落としたものや変換したものをそこに置くので、次の機械はすぐ隣のネットワークから取れます。
+
+探す順番: この機械、自分のキャッシュ (番号の順)、アプリに同梱したモデル、Hugging Face の BonsaiAI の変換済みのもの、元のもの。変換済みのものは、ダウンロードの前に計算できる鍵 (モデル、チェックポイントのコミット、レシピ、道具の版) で探すので、何も落とさずにキャッシュにあるかがわかります。キャッシュのフォルダーは、全部そろっているかないかのどちらかで、書きかけを読むことはありません。
+
+詳しくは [cache-sharing.ja.md](https://github.com/shibukawa/bonsaiai/blob/main/docs/cache-sharing.ja.md)、[distribution.ja.md](https://github.com/shibukawa/bonsaiai/blob/main/docs/design/distribution.ja.md)、[prebuilt.md](https://github.com/shibukawa/bonsaiai/blob/main/docs/prebuilt.md)

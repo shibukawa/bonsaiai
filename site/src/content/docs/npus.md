@@ -48,7 +48,7 @@ The issues reported to Apple and their workarounds: [docs/known-issues.md](https
 - Switching between operations is costly on this NPU, so tiny models are faster on the CPU: face detection, small object detection, OCR, pitch and notes run there. ONNX Runtime, if installed (`BONSAIAI_ONNXRUNTIME`), makes them faster.
 
 **Not good yet**
-- Converting a model for the NPU needs AMD's IRON (Python, mlir-aie) on the first run. Converted models are not on Hugging Face yet; until then, share them between machines with `BONSAIAI_MODEL_SOURCE`.
+- Models come converted from BonsaiAI's repositories on Hugging Face. A model with no published conversion is converted on the machine, which needs AMD's IRON (Python, mlir-aie) once; share the result with a cache in your network (`BONSAIAI_MODEL_SOURCE`).
 - Checked on Strix Point (XDNA2) only. Phoenix and Hawk Point (XDNA1) and Windows are written but untested.
 - Some chat models have a context of 4096 on AMD (Qwen3, Qwen3.6-35B-A3B).
 - Linux's in-tree driver has no NPU power sensor: energy is read for the whole package.
@@ -76,5 +76,5 @@ The issues reported to Apple and their workarounds: [docs/known-issues.md](https
 ## Everywhere
 
 - **WSL2 sees no NPU.** Run on Windows itself or on native Linux.
-- **The first run of a model is heavy**: it downloads the original checkpoint (16 GB for FLUX.2 klein) and converts it. Distributing converted models is in progress.
+- **The first run of a model downloads it**: its conversion for this NPU from BonsaiAI's repositories on Hugging Face (12.5 GB for FLUX.2 klein on AMD). A cache in your network makes it once for all your machines.
 - **The Go library API is not settled** ([Library](/bonsaiai/library/)).

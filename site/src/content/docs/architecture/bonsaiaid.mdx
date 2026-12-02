@@ -1,0 +1,39 @@
+---
+title: bonsaiaid
+description: The resident process that owns the NPU and the models for every BonsaiAI program — how it starts, what it shares, and how programs take turns on the NPU.
+sidebar:
+  order: 2
+---
+
+import DaemonDiagram from "../../../components/DaemonDiagram.astro";
+
+Every BonsaiAI command and every app built on `ai` runs its models in **bonsaiaid**, one process per user on macOS and Linux. The programs are its clients: they send what they need over a local socket and draw what comes back.
+
+<DaemonDiagram lang="en" />
+
+## Why one process
+
+- **One copy on the disk.** The models and, on a Mac, the compiled programs are kept once. Before, each program name had its own Core AI cache: about 50 GB on a development Mac for the same few models.
+- **One copy in memory.** A model two apps use is loaded, and its NPU memory pinned, once.
+- **Taking turns, not blocking.** Apps wait for one program call, not for another whole process to exit.
+- **No two processes on the NPU.** Several processes on one NPU are fragile (on AMD, contexts failing to start; on a Mac, two processes on the Neural Engine have frozen an M1).
+
+## How it runs
+
+| | |
+|---|---|
+| **Started when needed** | `bonsaiai service install` registers it with launchd (Mac) or systemd (Linux). The first connection starts it; nothing runs before. |
+| **Supervisor and engine** | The supervisor holds the socket, the queue and the models' management (download, prepare, remove) and never touches the NPU. The engine, the same program started again, loads and runs the models. If the engine dies, the supervisor starts a new one and fails only the requests that were running. |
+| **Idle exit** | When nothing uses it for a while, the engine exits and the NPU's memory goes back to the system. |
+| **Shared preparation** | Two programs preparing the same model share one download. Removing old models (`bonsaiai cache prune`) skips what is loaded. |
+| **Settings** | Where models come from, the license policy and the memory are bonsaiaid's: `bonsaiai config` changes them for every program at once. |
+
+## Sharing the NPU
+
+The engine holds the models of every client side by side (two chat models, a chat model and Whisper, a picture model and depth) and passes the NPU from one program call to the next. Measured on a Ryzen AI 9 365: while LFM3-1.7B generated, three transcriptions of 2.6 s of speech took 2.2 s each instead of 1.0 s, and the chat kept its 16.6 tokens/s.
+
+Planned next: a budget of programs and memory for the whole machine (unloading the least recently used model before it is reached) and a priority at each call, so that speech and chat get in between the steps of a long picture.
+
+## Turning it off
+
+`BONSAIAI_DAEMON=off` runs a program's models in its own process, as before. `bonsaiai service status` shows the engine, its models and the NPU memory they hold. Design record: [docs/design/bonsaiaid.md](https://github.com/shibukawa/bonsaiai/blob/main/docs/design/bonsaiaid.md).

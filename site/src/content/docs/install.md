@@ -39,7 +39,7 @@ Details: [INSTALL_APPLE.md](https://github.com/shibukawa/bonsaiai/blob/main/INST
    sudo usermod -aG render $USER
    printf '* soft memlock unlimited\n* hard memlock unlimited\n' | sudo tee /etc/security/limits.d/99-amdxdna.conf
    ```
-4. To make a model's export on its first run, BonsaiAI needs AMD's IRON (Python, mlir-aie) once. Point to its environment with `BONSAIAI_IRON_ENV`. An export made on one machine runs on any other with the same NPU.
+4. Models come converted from Hugging Face. Only a model with no published conversion is exported on the machine, which needs AMD's IRON (Python, mlir-aie) once: point to its environment with `BONSAIAI_IRON_ENV`. An export made on one machine runs on any other with the same NPU.
 
 Details, Windows (untested) and troubleshooting: [INSTALL_AMD.md](https://github.com/shibukawa/bonsaiai/blob/main/INSTALL_AMD.md)
 
@@ -65,4 +65,4 @@ If a command fails, `bonsaiai issue` drafts a GitHub issue with the error and th
 
 ## Where the models go
 
-The first run of a model downloads it from Hugging Face, converts it for your NPU and keeps it in the user cache (`BONSAIAI_CACHE` moves it). `bonsaiai cache` shows what it holds, and `bonsaiai cache prune` removes what is not used. Machines on one network can share converted models through a folder, WebDAV or S3 (`BONSAIAI_MODEL_SOURCE`).
+The first run of a model downloads its conversion for your NPU from BonsaiAI's repositories on Hugging Face and keeps it in the user cache (`BONSAIAI_CACHE` moves it). `bonsaiai cache` shows what it holds, and `bonsaiai cache prune` removes what is not used. Machines on one network can share what they download through a cache of their own: S3, a mounted folder (NFS) or WebDAV (`BONSAIAI_MODEL_SOURCE`). [How the data flows](/bonsaiai/architecture/model-data/)

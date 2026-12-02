@@ -39,7 +39,7 @@ macOS と Linux では、コマンドは `bonsaiaid` の中でモデルを動か
    sudo usermod -aG render $USER
    printf '* soft memlock unlimited\n* hard memlock unlimited\n' | sudo tee /etc/security/limits.d/99-amdxdna.conf
    ```
-4. モデルの初回の変換には AMD の IRON (Python、mlir-aie) が一度だけ要ります。その環境を `BONSAIAI_IRON_ENV` で教えます。ある機械で変換したものは、同じ NPU のほかの機械でそのまま動きます。
+4. モデルは Hugging Face から変換済みで来ます。変換済みが公開されていないモデルだけはその機械で変換し、AMD の IRON (Python、mlir-aie) が一度要ります: その環境を `BONSAIAI_IRON_ENV` で教えます。ある機械で変換したものは、同じ NPU のほかの機械でそのまま動きます。
 
 詳しい手順、Windows (未確認)、困ったときは [INSTALL_AMD.ja.md](https://github.com/shibukawa/bonsaiai/blob/main/INSTALL_AMD.ja.md)
 
@@ -65,4 +65,4 @@ bonsaiai status                     # NPU と、それを使っているもの
 
 ## モデルの置き場所
 
-モデルは初回に Hugging Face から落とし、NPU 向けに変換して、ユーザーのキャッシュに置きます (`BONSAIAI_CACHE` で場所を変えられます)。`bonsaiai cache` で中身を、`bonsaiai cache prune` で使っていないものを消せます。同じネットワークの機械どうしは、フォルダー・WebDAV・S3 で変換済みのモデルを分け合えます (`BONSAIAI_MODEL_SOURCE`)。
+モデルは初回に、Hugging Face の BonsaiAI のリポジトリから NPU 向けの変換済みのものを落とし、ユーザーのキャッシュに置きます (`BONSAIAI_CACHE` で場所を変えられます)。`bonsaiai cache` で中身を、`bonsaiai cache prune` で使っていないものを消せます。同じネットワークの機械どうしは、自分たちのキャッシュ (S3、マウントしたフォルダー (NFS)、WebDAV) で落としたものを分け合えます (`BONSAIAI_MODEL_SOURCE`)。[データの流れ](/bonsaiai/ja/architecture/model-data/)

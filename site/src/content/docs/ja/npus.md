@@ -48,7 +48,7 @@ Apple に報告した問題と回避策: [docs/known-issues.md](https://github.c
 - この NPU は演算の切り替えが重いので、ごく小さなモデルは CPU の方が速く、顔検出、小さな物体検出、OCR、音高、音符は CPU で動かします。ONNX Runtime があれば (`BONSAIAI_ONNXRUNTIME`) さらに速くなります。
 
 **まだうまくいかないこと**
-- NPU 向けの変換は、初回に AMD の IRON (Python、mlir-aie) が要ります。変換済みのモデルはまだ Hugging Face に置いていません。それまでは `BONSAIAI_MODEL_SOURCE` で機械どうし分け合ってください。
+- モデルは Hugging Face の BonsaiAI のリポジトリから変換済みで来ます。変換済みが公開されていないモデルはその機械で変換し、AMD の IRON (Python、mlir-aie) が一度要ります。結果はネットワーク内のキャッシュ (`BONSAIAI_MODEL_SOURCE`) で分け合ってください。
 - 確認したのは Strix Point (XDNA2) だけです。Phoenix と Hawk Point (XDNA1)、Windows は実装済みですが未確認です。
 - AMD では文脈が 4096 のチャットのモデルがあります (Qwen3、Qwen3.6-35B-A3B)。
 - Linux 本体のドライバーには NPU の電力のセンサーがなく、電力はパッケージ全体で測ります。
@@ -76,5 +76,5 @@ Apple に報告した問題と回避策: [docs/known-issues.md](https://github.c
 ## どこでも
 
 - **WSL2 からは NPU が見えません。** Windows そのものか、Linux を直接使ってください。
-- **モデルの初回は重い。** 元のチェックポイント (FLUX.2 klein なら 16 GB) を落として変換します。変換済みのモデルの配布は準備中です。
+- **モデルの初回はダウンロード。** この NPU 向けの変換済みのものを Hugging Face の BonsaiAI のリポジトリから落とします (AMD の FLUX.2 klein で 12.5 GB)。ネットワーク内のキャッシュがあれば、全部の機械で 1 回で済みます。
 - **Go のライブラリの API はまだ固まっていません** ([ライブラリ](/bonsaiai/ja/library/))。
