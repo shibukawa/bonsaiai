@@ -1,7 +1,10 @@
 // Command irongraph runs a graph exported by tools/amd/iron_graph.py on an AMD NPU through
 // bonsaiai and compares its outputs with graph.reference()'s (check/).
 //
-//	go run ./tools/amd/irongraph [-runs N] DIR
+//	go run ./tools/amd/irongraph [-runs N] [-check=false] DIR
+//
+// With -check=false it only times the runs: check/ needs the inputs (in_NAME.bin) and the values
+// (values.json, optional), no outputs (tools/amd/anima_blockcuts.py's graphs of random weights).
 package main
 
 import (
@@ -55,6 +58,7 @@ func main() {
 	barrier := flag.Bool("barrier", false, "an empty command in a context of its own before each run (iron.GraphOptions.Barrier)")
 	cpuprofile := flag.String("cpuprofile", "", "write the runs' CPU profile (go tool pprof) to this file")
 	swap := flag.Bool("swap", false, "one set of banks, the variant read into them (iron.GraphOptions.SwapVariants); with -variant N > 0, variant 0 runs once first")
+	check := flag.Bool("check", true, "compare the outputs with check/out_NAME.bin (false: only time the runs)")
 	pin := flag.Float64("pin", 0, "GiB of device buffers to allocate, fill and keep before loading the graph (a test of large pinned memory)")
 	flag.Parse()
 	dir := flag.Arg(0)
@@ -143,6 +147,9 @@ func main() {
 	n := float64(max(1, *runs))
 	fmt.Printf("mean %.2f ms a run, the host's CPU %.3f ms a run (user and system)\n",
 		time.Since(wall0).Seconds()*1000/n, (cpuTime()-cpu0).Seconds()*1000/n)
+	if !*check {
+		return
+	}
 	bad := false
 	for _, h := range g.Outputs() {
 		got, err := g.Output(h.Name)
