@@ -116,7 +116,7 @@ func (c *SystemOneCmd) use(st ai.Store, cat *ai.Catalog) (ai.Use[*text.Decider],
 	if _, err := parseInts(c.Seq); err != nil {
 		return u, nil, fmt.Errorf("--seq: %w", err)
 	}
-	d := ai.Definition{Like: u.Name()}
+	d := ai.Definition{Extends: u.Name()}
 	set, ps := map[string]string{}, map[string][]string{}
 	if c.Seq != ints(defaultSystemSeqs) {
 		set["seqs"] = c.Seq

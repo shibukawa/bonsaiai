@@ -15,10 +15,10 @@ import (
 )
 
 // AppleConvert is the apple.convert of model name's recipe (model-recipes.yaml: its own, or
-// that of the model it is like) and the recipe's model, which errors of its values name: what
+// that of the model it extends) and the recipe's model, which errors of its values name: what
 // its Core AI conversion is made with. It fails when the model has no recipe.
 func AppleConvert(name string) (recipe.Convert, string, error) {
-	f, err := recipe.Builtin()
+	f, err := recipe.Get()
 	if err != nil {
 		return nil, "", err
 	}

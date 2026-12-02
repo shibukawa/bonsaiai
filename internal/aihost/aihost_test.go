@@ -280,7 +280,7 @@ func TestThroughBonsaiaid(t *testing.T) {
 	}
 
 	// a use not prepared is ErrNotPrepared as it is here; the app's definitions go to bonsaiaid
-	d := ai.Definition{Like: "whisper-large-v3-turbo", Settings: map[string]string{"format": "lut4"}}
+	d := ai.Definition{Extends: "whisper-large-v3-turbo", Settings: map[string]string{"format": "lut4"}}
 	other := ai.Define[*fakeModel](fakeRole, d.ID())
 	app2 := ai.NewApp("other", other)
 	app2.Store = app.Store

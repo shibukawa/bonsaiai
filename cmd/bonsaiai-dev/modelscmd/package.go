@@ -222,7 +222,7 @@ func parseJobs(sel []string, prebuilt bool) ([]job, error) {
 					ts = append(ts, t)
 				}
 			}
-			recipes, err := recipe.Builtin()
+			recipes, err := recipe.Get()
 			if err != nil {
 				return nil, err
 			}
@@ -389,7 +389,7 @@ func prepare(ctx context.Context, jobs []job, memory []int, chips []string, miss
 // skips gen (model-recipes.yaml skip), or bonsaiai does not run that generation's exports yet
 // (recipe.Built); nil when it is made.
 func amdGeneration(m chat.Model, gen string) error {
-	recipes, err := recipe.Builtin()
+	recipes, err := recipe.Get()
 	if err != nil {
 		return err
 	}

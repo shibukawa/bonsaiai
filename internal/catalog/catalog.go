@@ -243,6 +243,14 @@ func (p *PerVendor) UnmarshalYAML(unmarshal func(any) error) error {
 	return nil
 }
 
+// MarshalYAML writes p as UnmarshalYAML reads it: a number for every vendor, else the table.
+func (p PerVendor) MarshalYAML() (any, error) {
+	if v, ok := p[""]; ok && len(p) == 1 {
+		return v, nil
+	}
+	return map[string]float64(p), nil
+}
+
 // over is p with q written over it: q's number replaces p, q's table changes the vendors it
 // names.
 func (p PerVendor) Over(q PerVendor) PerVendor {

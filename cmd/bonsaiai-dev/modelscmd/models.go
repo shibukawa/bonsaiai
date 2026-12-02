@@ -24,6 +24,7 @@ import (
 type Cmd struct {
 	devopt.Defs `embed:""`
 
+	Check   CheckCmd           `cmd:"" help:"Read the definitions and the recipes as every command does, and show how they make the models named (the files, the models they extend, their definitions and recipes merged)."`
 	Fetch   FetchCmd           `cmd:"" help:"Bring models here without converting anything, to try conversions on them: the checkpoint and the conversions for each target the sources have (what none has is listed); what comes from Hugging Face goes in the sources written back to too."`
 	Package PackageCmd         `cmd:"" help:"Make the conversions of models for targets (amd-xdna2, coreai, coreai-ARCH, coreml) on this machine, whatever its NPU, unless a source has them, and put them in the sources written back to."`
 	Push    sourcescmd.PushCmd `cmd:"" help:"Push exports for AMD's NPU that are here, made by hand, in the sources written back to (with entry.json, made for them when missing); what package makes goes there itself."`
