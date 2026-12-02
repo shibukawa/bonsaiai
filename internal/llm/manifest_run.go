@@ -148,13 +148,21 @@ func PartBytes(path string) int64 {
 // from the pack names the pack); else it is kept, for the error.
 //
 // The pack of the checkpoint's experts (experts.WritePack, in the cache's experts/OWNER/NAME:
-// what a machine that prepares the model takes from the sources in place of the checkpoint) is
-// taken first when it is here: the same tensors, in one file mapped whole.
+// what a machine that prepares the model takes from the sources in place of the checkpoint, of a
+// derived checkpoint too: Qwen3.6's) is taken first when it is here: the same tensors, in one
+// file mapped whole.
 func localCheckpoint(p string) string {
 	slash := filepath.ToSlash(p)
-	if at := strings.LastIndex(slash, "/original/"); at >= 0 {
-		if parts := strings.SplitN(slash[at+len("/original/"):], "/", 3); len(parts) == 3 {
-			pack := filepath.Join(cache.Root(), "experts", parts[0], parts[1], experts.PackFile)
+	for _, dir := range []string{"/original/", "/derived/"} {
+		at := strings.LastIndex(slash, dir)
+		if at < 0 {
+			continue
+		}
+		if parts := strings.SplitN(slash[at+len(dir):], "/", 3); len(parts) == 3 {
+			// a derived checkpoint's folder has the release's revision (NAME@REVISION), the
+			// pack's not (chat.DerivedDir, chat.ExpertsDir)
+			name, _, _ := strings.Cut(parts[1], "@")
+			pack := filepath.Join(cache.Root(), "experts", parts[0], name, experts.PackFile)
 			if _, err := os.Stat(pack); err == nil {
 				return pack
 			}
