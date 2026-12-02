@@ -220,7 +220,15 @@ models:
 - `CodeHash` は改行を LF にそろえて読む (Windows の CRLF の checkout でも同じ hash)
 - 版を上げると、手元の書き出しも作り直す。書き出しの `entry.json` の版がレシピの版と違えば、なかったものとして取り直すか作り直す (`llm.StaleExport`)。名前は変わらなくてよい
 - `apple.convert` の値を読むのは Core AI の書き出しを作るときだけ。Intel の書き出しは `intel.convert` (下の Intel の節) を読む。Core ML の書き出しと、`bonsaiai-image convert` で手で作るときは、コードの既定のまま。動かすときにも要る値 (models.yaml の `npu.apple` の大きさと形式、`settings`) は models.yaml に残す。`settings` で変えたものはレシピより先に使う
-- 今 `convert` があるのは、画像のモデル (FLUX.2 klein、FLUX.3 klein、Anima: 形式とプログラムの段の数。Anima は層ごとの形式 `format_for` も)、視覚と音声のモデル (検出、姿勢、分割、SigLIP 2、DA3、MoGe、YuNet、PP-OCR、SwiftF0、Basic Pitch: 重みの形式 `format`; Magenta: `format` と量子化 `quant`; Whisper: `quant`)
+- 今 `convert` があるのは、画像のモデル (FLUX.2 klein、FLUX.3 klein、Anima: 形式とプログラムの段の数。Anima は層ごとの形式 `format_for` も)、視覚と音声のモデル (検出、姿勢、分割、SigLIP 2、DA3、MoGe、YuNet、PP-OCR、SwiftF0、Basic Pitch: 重みの形式 `format`; Magenta: `format` と量子化 `quant`)、チャットのアーキテクチャで変換するモデル (チャット、翻訳、埋め込み、Whisper、LFM3-Audio の TTS、d1: 下の「チャットのモデルの形式」)
+- **チャットのモデルの形式** (2026-12-02 にコードから移した): `apple.convert` と `intel.convert` に
+  - `format`: 重みの形式 (Apple は lut4 / lut6 / lut8、Intel は int4 / int8)。models.yaml の `settings` の `format` が先
+  - `quant`: Neural Engine の表の当て方 (`kmeans-minmax`)
+  - `mtp_format`: 多トークン予測の層の形式 (Qwen3.5)
+  - `format_for`: 一部のテンソルの形式の規則 (gpt-oss の `self_attn=lut8r`、`lm_head=lut6r`、Qwen3.6 の `lm_head=lut6r`)。頼まれた規則 (`-format-for`) の前に入り、プログラムの名前には入らない
+  - 読むところは `chat.RecipeValue` / `RecipeList`。レシピのない変換 (手で変換するもの、定義にないチェックポイント) だけが、アーキテクチャの既定 (`llm.Arch.Format`、`IntelFormat`) を使う。モデルごとに config.json から形式を決めていたコード (`Format()`、`IntelFormat()`) はなくした
+  - `chat.TestRecipeFormats` が、これらのモデルがみなレシピに形式を持つことを確かめる
+  - 移したときに、どのモデルも移す前のコードと同じ形式になることを確かめ、Core AI の版は上げずに `-update` だけした
 - **層ごとの形式 (`format_for`、Anima)**: 部品の形式 (`text_format`、`dit_format`) と違う形式にするテンソルを、`"名前の一部=形式"` のリストで書く。チャットのモデルの `-format-for` と同じ規則 (`llm.Options.FormatFor`) で、当たるもののうち最後のものが勝つ。名前は変換が重みを読む名前 (`qwen.layers.N.`、`dit.llm_adapter.blocks.N.`、`dit.blocks.N.`、`dit.final_layer.`、`dit.t_embedder.` など)。番号の後ろには `.` を付ける (`dit.blocks.1` は 10〜19 にも当たる)。VAE は fp16 のまま
   ```yaml
   convert:
@@ -255,7 +263,7 @@ models:
 - IR は各マシンで初回に変換し、取得元に置かないので、版も指紋もない。プログラムを変える値は書き出しの名前に入る (形式、Anima の形式と group) ので、値を変えれば別の書き出しになる
 - 書いていないモデルや値は、コードの既定のまま (今の値は、移したときのコードの既定と同じ: 2026-12-02)
 - 読むところは `chat.ConvertFormat` (視覚と音声のモデルの `format`) と `chat.IntelConvert` (Anima の `anima.FromRecipe`)。models.yaml の `settings` (`text-format`、`dit-format`、`dit-group`、`qchunk`) はレシピより先に使う
-- チャットのモデルの形式は、Apple と同じく、まだアーキテクチャのコードにある (`llm.Arch.IntelFormat`、`DefaultFormatFor`)
+- チャットのモデルの Intel の形式も `intel.convert.format` に書く (上の「チャットのモデルの形式」)
 - Anima のレシピを読むコード (`internal/imagegen/anima/recipe.go`) は、`apple.code` から外した (プログラムを書かないので)
 
 ### Qualcomm (`qualcomm`)

@@ -159,8 +159,12 @@ func Converted(ctx context.Context, out string) bool { return converted(ctx, out
 // call and a KV cache of Cache tokens (0: none).
 type Program struct {
 	Arch, Format string
-	Params       map[string]string
-	Seq, Cache   int
+	// Quant and FormatFor are the recipe's for the model's conversion (RecipeValue quant,
+	// RecipeList format_for), "" and nil for the code's
+	Quant      string
+	FormatFor  []string
+	Params     map[string]string
+	Seq, Cache int
 	// Backend is the program format (llm.Options.Backend): Core ML (empty), Core AI (coreai) or
 	// OpenVINO IR for Intel's NPU, which takes a lookup table format as its integer one
 	// (llm.IntelFormat).
@@ -175,7 +179,7 @@ func ConvertProgram(ctx context.Context, config, weights, out string, p Program,
 	if p.Backend == llm.BackendIntel && format != "" {
 		format = llm.IntelFormat(format)
 	}
-	return convert(ctx, config, weights, out, program{backend: p.Backend, arch: p.Arch, format: format, params: p.Params, seq: p.Seq, cache: p.Cache}, log)
+	return convert(ctx, config, weights, out, program{backend: p.Backend, arch: p.Arch, format: format, quant: p.Quant, recipeFor: p.FormatFor, params: p.Params, seq: p.Seq, cache: p.Cache}, log)
 }
 
 // ConvertShared converts programs of one model for Core AI together (ps differ only in their

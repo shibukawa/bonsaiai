@@ -15,14 +15,15 @@ var Arch = &llm.Arch{
 	Architectures: []string{"Lfm2MoeForCausalLM"},
 	LoadConfig:    llm.LoadModel(ParseConfig),
 	LastRow:       true,
+	// for a conversion of no recipe; the models' formats are their recipes' (model-recipes.yaml)
+	Format: "lut8",
 }
 
 func init() { llm.Register(Arch) }
 
 var (
-	_ llm.Routed    = (*Config)(nil)
-	_ llm.Paged     = (*Config)(nil)
-	_ llm.Formatter = (*Config)(nil)
+	_ llm.Routed = (*Config)(nil)
+	_ llm.Paged  = (*Config)(nil)
 )
 
 // Hidden is the hidden size.

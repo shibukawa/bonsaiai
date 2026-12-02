@@ -212,9 +212,6 @@ func (c *Config) MaxContext() int { return c.MaxPositions }
 // RingWindow is the sliding layers' window, the length of their rings (llm.Windowed).
 func (c *Config) RingWindow() int { return c.SlidingWindow }
 
-// Format is lut8: the attention, the router and the head; the experts are the checkpoint's.
-func (c *Config) Format() string { return "lut8" }
-
 // cacheLen is a layer's cache in a program of Options.Cache: the window for a sliding layer.
 func (c *Config) cacheLen(i, cache int) int {
 	if c.IsSliding(i) && c.SlidingWindow < cache {

@@ -283,6 +283,8 @@ models:
       # docs/design/distribution.md, Qualcomm packages)
       version: 1
     apple:
+      # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
+      convert: {format: lut6, quant: kmeans-minmax}
       # 2: the mass program and the activations' layout (the chat models' Core AI version 2, above)
       # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
       version: 4
@@ -306,8 +308,12 @@ models:
       extra: &lm-extra
         # on xdna1: its 4 columns, an xclbin a step (it has no full ELF)
         xdna1: [--cols, "4"]
+    intel:
+      convert: {format: int8}
   LFM3-VL-2B:
     apple:
+      # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
+      convert: {format: lut8, quant: kmeans-minmax}
       # 2: the mass program and the activations' layout (the chat models' Core AI version 2, above)
       # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
       version: 4
@@ -328,8 +334,12 @@ models:
       script: iron_export_lm.py
       args: [lfm3vl, "{in}", "{out}", --max-seq-len, "12288", --q4]
       extra: *lm-extra
+    intel:
+      convert: {format: int8}
   LFM3-Audio-2B:
     apple:
+      # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
+      convert: {format: lut8, quant: kmeans-minmax}
       # 2: the mass program and the activations' layout (the chat models' Core AI version 2, above)
       # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
       version: 4
@@ -362,8 +372,12 @@ models:
       script: iron_export_lm.py
       args: [lfm3audio, "{in}", "{out}", --max-seq-len, "12288", --q4]
       extra: *lm-extra
+    intel:
+      convert: {format: int8}
   LFM3-Omni-2B:
     apple:
+      # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
+      convert: {format: lut8, quant: kmeans-minmax}
       # 2: the mass program and the activations' layout (the chat models' Core AI version 2, above)
       # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
       version: 4
@@ -396,8 +410,12 @@ models:
       script: iron_export_lm.py
       args: [lfm3omni, "{in}", "{out}", --max-seq-len, "12288", --q4]
       extra: *lm-extra
+    intel:
+      convert: {format: int8}
   gemma-4-E2B-it:
     apple:
+      # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
+      convert: {format: lut6, quant: kmeans-minmax}
       # 2: the mass program and the activations' layout (the chat models' Core AI version 2, above)
       # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
       version: 4
@@ -422,8 +440,12 @@ models:
       script: iron_export_lm.py
       args: [gemma4, "{in}", "{out}", --max-seq-len, "4096", --q4]
       extra: *lm-extra
+    intel:
+      convert: {format: int8}
   gemma-4-E4B-it:
     apple:
+      # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
+      convert: {format: lut6, quant: kmeans-minmax}
       # 2: the mass program and the activations' layout (the chat models' Core AI version 2, above)
       # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
       version: 4
@@ -448,8 +470,12 @@ models:
       script: iron_export_lm.py
       args: [gemma4, "{in}", "{out}", --max-seq-len, "4096", --q4]
       extra: *lm-extra
+    intel:
+      convert: {format: int8}
   Qwen3.5-4B:
     apple:
+      # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
+      convert: {format: lut8, quant: kmeans-minmax, mtp_format: lut8}
       # 2: the mass program and the activations' layout (the chat models' Core AI version 2, above)
       # 3: the Gated DeltaNet's state after a chunk through diag(decay) in the programs of several
       # chunks (q128), which the M3 finishes from h15g programs (docs/known-issues.md 12)
@@ -472,9 +498,14 @@ models:
       script: iron_export_lm.py
       args: [qwen35, "{in}", "{out}", --max-seq-len, "4096", --q4]
       extra: *lm-extra
+    intel:
+      convert: {format: int8, mtp_format: int8}
   Qwen3.5-0.8B:
     apple:
       convert:
+        format: lut8
+        quant: kmeans-minmax
+        mtp_format: lut8
         # the most layers a part of the whole program of short conversations (c2048-sr-q8 and
         # c2048-q64-last, its caches inside) holds: from h15g the M3 refused it of 24 layers
         # (finished in 17 min 52 s, then "ANEProgramCreate() failed ret=0x13", aned: "Unable to
@@ -506,8 +537,12 @@ models:
       script: iron_export_lm.py
       args: [qwen35, "{in}", "{out}", --max-seq-len, "4096", --q4, --mlp, q6, --head, q6, --verify, "3"]
       extra: *lm-extra
+    intel:
+      convert: {format: int8, mtp_format: int8}
   Qwen3.5-2B:
     apple:
+      # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
+      convert: {format: lut6, quant: kmeans-minmax, mtp_format: lut6}
       # 2: the mass program and the activations' layout (the chat models' Core AI version 2, above)
       # 3: the Gated DeltaNet's state after a chunk through diag(decay) in the programs of several
       # chunks (q128), which the M3 finishes from h15g programs (docs/known-issues.md 12)
@@ -530,8 +565,12 @@ models:
       script: iron_export_lm.py
       args: [qwen35, "{in}", "{out}", --max-seq-len, "4096", --q4, --mlp, q6, --head, q6, --verify, "3"]
       extra: *lm-extra
+    intel:
+      convert: {format: int8, mtp_format: int8}
   gpt-oss-20b:
     apple:
+      # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
+      convert: {format: lut8, quant: kmeans-minmax, format_for: ["self_attn=lut8r", "lm_head=lut6r"]}
       # 2: the mass program and the activations' layout (the chat models' Core AI version 2, above)
       # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
       # 4: the norms scale each row by its largest value first (MaxAbsRMSNorm): the residual's rows
@@ -551,8 +590,12 @@ models:
       variants:
         24: [gptoss, "{in}", "{out}", --max-seq-len, "8192", --prefill-chunk, "256"]
       extra: *lm-extra
+    intel:
+      convert: {format: int8}
   Qwen3.6-35B-A3B:
     apple:
+      # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
+      convert: {format: lut8, quant: kmeans-minmax, format_for: ["lm_head=lut6r"]}
       # 2: the mass program and the activations' layout (the chat models' Core AI version 2, above)
       # 3: the Gated DeltaNet's state after a chunk through diag(decay) in the programs of several
       # chunks (q128), which the M3 finishes from h15g programs (docs/known-issues.md 12)
@@ -573,8 +616,12 @@ models:
         24: [qwen35moe, "{in}", "{out}", --max-seq-len, "4096", --prefill-chunk, "256", --q4, --expert-places, "128"]
         48: [qwen35moe, "{in}", "{out}", --max-seq-len, "4096", --prefill-chunk, "256", --q4]
       extra: *lm-extra
+    intel:
+      convert: {format: int8}
   plamo-3-translate-8b:
     apple:
+      # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
+      convert: {format: lut4, quant: kmeans-minmax}
       # 2: the mass program and the activations' layout (the chat models' Core AI version 2, above)
       # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
       version: 4
@@ -589,8 +636,12 @@ models:
       script: iron_export_lm.py
       args: [plamo3, "{in}", "{out}", --max-seq-len, "8192", --q4]
       extra: *lm-extra
+    intel:
+      convert: {format: int4}
   plamo-3-translate-2b:
     apple:
+      # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
+      convert: {format: lut8, quant: kmeans-minmax}
       # 2: the mass program and the activations' layout (the chat models' Core AI version 2, above)
       # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
       version: 4
@@ -605,8 +656,12 @@ models:
       script: iron_export_lm.py
       args: [plamo3, "{in}", "{out}", --max-seq-len, "8192", --q4]
       extra: *lm-extra
+    intel:
+      convert: {format: int8}
   plamo-3-translate-0.8b:
     apple:
+      # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
+      convert: {format: lut8, quant: kmeans-minmax}
       # 2: the mass program and the activations' layout (the chat models' Core AI version 2, above)
       # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
       version: 4
@@ -621,8 +676,12 @@ models:
       script: iron_export_lm.py
       args: [plamo3, "{in}", "{out}", --max-seq-len, "8192", --q4]
       extra: *lm-extra
+    intel:
+      convert: {format: int8}
   d1-2B:
     apple:
+      # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
+      convert: {format: lut8, quant: kmeans-minmax}
       # 2: the mass program and the activations' layout (the chat models' Core AI version 2, above)
       # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
       version: 4
@@ -637,8 +696,12 @@ models:
       script: iron_export_lm.py
       args: [d1, "{in}", "{out}", --max-seq-len, "1024", --prefill-chunk, "1024", --q4]
       extra: *lm-extra
+    intel:
+      convert: {format: int8}
   d1-Omni-2B:
     apple:
+      # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
+      convert: {format: lut8, quant: kmeans-minmax}
       # 2: the mass program and the activations' layout (the chat models' Core AI version 2, above)
       # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
       version: 4
@@ -653,6 +716,8 @@ models:
       script: iron_export_lm.py
       args: [d1omni, "{in}", "{out}", --max-seq-len, "1024", --prefill-chunk, "1024", --q4]
       extra: *lm-extra
+    intel:
+      convert: {format: int8}
 
   whisper-large-v3-turbo:
     apple:
@@ -670,7 +735,7 @@ models:
           why: "the h14g prebuilts load 4 to 5 times slower on the M2 than the device compiles them (372 s against 78 s), the same answers and memory"
           checked: 2026-11-28
       # a lut's values by k-means over the weights' range (the format is the architecture's, lut8)
-      convert: {quant: kmeans-minmax}
+      convert: {format: lut8, quant: kmeans-minmax}
     amd:
       version: 3
       # (version 3: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
@@ -678,8 +743,12 @@ models:
       finish: [{tokenizer: [tokenizer.json]}]
       script: iron_whisper.py
       args: ["{in}", "{out}"]
+    intel:
+      convert: {format: int8}
   LFM3-Audio-2B-TTS:
     apple:
+      # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
+      convert: {format: lut8, quant: kmeans-minmax}
       # 2: the mass program and the activations' layout (the chat models' Core AI version 2, above)
       # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
       version: 4
@@ -693,6 +762,8 @@ models:
       finish: [{tokenizer: [tokenizer.json]}]
       script: iron_lfm3speech.py
       args: ["{in}", "{out}"]
+    intel:
+      convert: {format: int8}
   supertonic-3:
     apple:
       # 2: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
@@ -1100,6 +1171,8 @@ models:
   EfficientSAM-S: *efficientsam-amd
   plamo-embedding-1b:
     apple:
+      # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
+      convert: {format: lut8, quant: kmeans-minmax}
       # (no part split at its attention, so no mass program: the bytes of version 1)
       # 2: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
       version: 3
@@ -1110,9 +1183,13 @@ models:
       # (version 2: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
       script: iron_plamo_embed.py
       args: ["{in}", "{out}"]
+    intel:
+      convert: {format: int8}
 
   LFM2-8B-A1B:
     apple:
+      # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
+      convert: {format: lut8, quant: kmeans-minmax}
       # 2: the mass program and the activations' layout (the chat models' Core AI version 2, above)
       # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
       version: 4
@@ -1133,8 +1210,12 @@ models:
       variants:
         16: [lfm2moe, "{in}", "{out}", --max-seq-len, "4096", --q4, --mlp, q8, --head, q8]
       extra: *lm-extra
+    intel:
+      convert: {format: int8}
   Qwen2.5-Coder-7B-Instruct:
     apple:
+      # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
+      convert: {format: lut8, quant: kmeans-minmax}
       # 2: the mass program and the activations' layout (the chat models' Core AI version 2, above)
       # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
       version: 4
@@ -1151,8 +1232,12 @@ models:
       script: iron_export_lm.py
       args: [qwen2, "{in}", "{out}", --max-seq-len, "4096", --q4, --mlp, q4, --head, q4]
       extra: *lm-extra
+    intel:
+      convert: {format: int8}
   Qwen3-0.6B:
     apple:
+      # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
+      convert: {format: lut8, quant: kmeans-minmax}
       # 2: the mass program and the activations' layout (the chat models' Core AI version 2, above)
       # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
       version: 4
@@ -1168,8 +1253,12 @@ models:
       script: iron_export_lm.py
       args: [qwen3, "{in}", "{out}", --max-seq-len, "4096", --q4, --mlp, q8, --head, q8, --verify, "3"]
       extra: *lm-extra
+    intel:
+      convert: {format: int8}
   Qwen3-1.7B:
     apple:
+      # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
+      convert: {format: lut8, quant: kmeans-minmax}
       # 2: the mass program and the activations' layout (the chat models' Core AI version 2, above)
       # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
       version: 4
@@ -1185,6 +1274,8 @@ models:
       script: iron_export_lm.py
       args: [qwen3, "{in}", "{out}", --max-seq-len, "4096", --q4, --mlp, q8, --head, q8, --verify, "3"]
       extra: *lm-extra
+    intel:
+      convert: {format: int8}
   swift-f0:
     apple:
       # 2: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)

@@ -432,15 +432,9 @@ func TestMultimodalConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, c := range []struct {
-		name string
-		cfg  *Config
-		want string
-	}{{"LFM3-VL", cfg, "lut8"}, {"d1", d1, "lut8"}, {"LFM3", text, "lut6"}} {
-		if f := Arch.DefaultFormat(c.cfg); f != c.want {
-			t.Errorf("%s: default format %s, want %s", c.name, f, c.want)
-		}
-	}
+	// the formats (LFM3-VL's and d1's lut8, LFM3's lut6) are the models' recipes', checked by
+	// internal/chat's TestRecipeFormats
+	_, _ = d1, text
 	if g := ggufName("model.language_model.layers.2.feed_forward.w1.weight"); g != "blk.2.ffn_gate.weight" {
 		t.Errorf("gguf name %q", g)
 	}

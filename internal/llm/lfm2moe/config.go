@@ -159,6 +159,3 @@ func (c *Config) PagedKV(layer int) int { return layer }
 // MaxContext is max_position_embeddings: 128000 for LFM2-8B-A1B.
 func (c *Config) MaxContext() int { return c.MaxPositions }
 
-// Format is lut8: LFM3's family loses its answers in lut4 on the Neural Engine
-// (docs/design/llm-models.md). The experts are int8 whatever it is.
-func (c *Config) Format() string { return "lut8" }
