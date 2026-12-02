@@ -8,7 +8,7 @@ for can be told from its name.
 
 | Kind | Names | Read by |
 |---|---|---|
-| Settings | `BONSAIAI_CACHE*`, `BONSAIAI_MODEL_SOURCE*`, `BONSAIAI_MODEL_HUGGING_FACE`, `BONSAIAI_MODELS`, `BONSAIAI_MODEL_ALLOWLIST`, `BONSAIAI_ACCEPT_LICENSE`, `BONSAIAI_MEMORY`, `BONSAIAI_BACKEND`, `BONSAIAI_DEVICE`, `BONSAIAI_COREAI_PREBUILT`, `BONSAIAI_WEBDAV_*`, `BONSAIAI_HF_CLIENT_ID`, `BONSAIAI_DAEMON*`, `BONSAIAI_JOBS`, `BONSAIAI_PROFILE`, `BONSAIAI_ENERGY`, `BONSAIAI_NO_RUN_LOG` | The programs, from the environment and the `.env` files (`internal/envfile`); with bonsaiaid, whose each one is:  [bonsaiaid](bonsaiaid.md#settings) |
+| Settings | `BONSAIAI_CACHE*`, `BONSAIAI_MODEL_SOURCE*`, `BONSAIAI_MODEL_HUGGING_FACE`, `BONSAIAI_MODELS`, `BONSAIAI_MODEL_ALLOWLIST`, `BONSAIAI_ACCEPT_LICENSE`, `BONSAIAI_MEMORY`, `BONSAIAI_BACKEND`, `BONSAIAI_DEVICE`, `BONSAIAI_COREAI_PREBUILT`, `BONSAIAI_QNN_PREBUILT`, `BONSAIAI_WEBDAV_*`, `BONSAIAI_HF_CLIENT_ID`, `BONSAIAI_DAEMON*`, `BONSAIAI_JOBS`, `BONSAIAI_PROFILE`, `BONSAIAI_ENERGY`, `BONSAIAI_NO_RUN_LOG` | The programs, from the environment and the `.env` files (`internal/envfile`); with bonsaiaid, whose each one is:  [bonsaiaid](bonsaiaid.md#settings) |
 | The machine's libraries | `BONSAIAI_ONNXRUNTIME`, `BONSAIAI_OV_PYTHON`, `BONSAIAI_XRTSHIM`, `BONSAIAI_XRT_CORE`, `BONSAIAI_ZE_LOADER`, `BONSAIAI_QNN_LIB`, `BONSAIAI_IRON_ENV` | The backends; bonsaiaid's |
 | The developers' switches | `BONSAIAI_DEV=KEY[=VALUE],...` | `internal/dev`; a process's own, never sent to bonsaiaid |
 | The tests' | `BONSAIAI_TEST_<GROUP>_<ROLE>`, `BONSAIAI_TEST_NPU` | `go test` only |

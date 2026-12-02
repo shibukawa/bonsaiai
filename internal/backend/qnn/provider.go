@@ -111,49 +111,76 @@ func (d *device) AllocBuffer(size int, _ types.BufferKind) (backend.Buffer, erro
 func (d *device) Close() error { return nil }
 
 // Compile builds a Core ML program (.mlpackage) as a QNN graph, or reads its compiled context
-// from the compile cache.
+// from the compile cache. A prebuilt context (NAME.qnn with its description NAME.qnn.json beside
+// it: internal/chat's qnn-ARCH packages, Prebuild) is read as it is.
 func (d *device) Compile(ctx context.Context, src types.GraphSource) (backend.Graph, error) {
+	if src.Format == types.GraphFormatNative && strings.HasSuffix(src.Path, ContextExt) && src.Function == "" {
+		m, err := loadContext(d.b, src.Path)
+		if err != nil {
+			return nil, err
+		}
+		return newGraph(m, true), nil
+	}
 	if src.Format != types.GraphFormatNative || !strings.HasSuffix(src.Path, ".mlpackage") || src.Function != "" {
-		return nil, fmt.Errorf("qnn: %w: only a Core ML program (.mlpackage, its main function)", types.ErrUnsupported)
+		return nil, fmt.Errorf("qnn: %w: only a Core ML program (.mlpackage, its main function) or a compiled context (%s)", types.ErrUnsupported, ContextExt)
 	}
 	dir := d.opts.CacheDir
 	var key string
 	if dir != "" {
-		digest, err := cache.CachedTreeDigest(dir, src.Path)
-		if err != nil {
+		var err error
+		if key, err = d.cacheKey(src.Path); err != nil {
 			return nil, err
 		}
-		arch := ""
-		if len(d.b.Info) > 0 {
-			arch = fmt.Sprint(d.b.Info[0].Arch, "-", d.b.Info[0].VTCMMB)
-		}
-		key = cache.Key([]byte("bonsaiai-qnn-v1"), digest, []byte(d.api.BuildID()), []byte(d.b.UserDriver()), []byte(arch), []byte(fmt.Sprint("opt", qnnlower.Optimization)))
 		if m, ok := d.cached(dir, key); ok {
 			return newGraph(m, true), nil
 		}
 	}
-	m, err := qnnlower.OpenPackage(d.b, src.Path)
+	bin, meta, err := d.build(src.Path)
 	if err != nil {
-		return nil, &types.BuildError{Err: err}
+		return nil, err
+	}
+	if dir != "" {
+		d.store(dir, key, src.Path, bin, meta)
+	}
+	m, err := qnnlower.LoadBinary(d.b, bin, meta)
+	if err != nil {
+		return nil, err
+	}
+	return newGraph(m, false), nil
+}
+
+// cacheKey is the key of the compile cache of the program at path: the program, QnnHtp.dll's
+// build, the driver, the HTP's architecture and VTCM, and the compiler's optimization level.
+func (d *device) cacheKey(path string) (string, error) {
+	digest, err := cache.CachedTreeDigest(d.opts.CacheDir, path)
+	if err != nil {
+		return "", err
+	}
+	arch := ""
+	if len(d.b.Info) > 0 {
+		arch = fmt.Sprint(d.b.Info[0].Arch, "-", d.b.Info[0].VTCMMB)
+	}
+	return cache.Key([]byte("bonsaiai-qnn-v1"), digest, []byte(d.api.BuildID()), []byte(d.b.UserDriver()), []byte(arch), []byte(fmt.Sprint("opt", qnnlower.Optimization))), nil
+}
+
+// build lowers the Core ML program at path to a QNN graph and returns the context the driver
+// compiled as a binary, with its description.
+func (d *device) build(path string) ([]byte, qnnlower.Meta, error) {
+	m, err := qnnlower.OpenPackage(d.b, path)
+	if err != nil {
+		return nil, qnnlower.Meta{}, &types.BuildError{Err: err}
 	}
 	// The context the driver compiled keeps the compiler's memory mapped to the NPU: with a
 	// model's programs compiled in one process (LFM3-1.7B's 30 graphs) the later ones' weights
 	// failed to map ("Could not allocate persistent weights buffer") and ran as graphs that do
 	// not exist. Read back from its binary, as from the cache, it does not.
 	bin, err := m.Binary()
-	if err != nil {
-		m.Close()
-		return nil, err
-	}
 	meta := m.Meta()
 	m.Close()
-	if dir != "" {
-		d.store(dir, key, src.Path, bin, meta)
+	if err != nil {
+		return nil, qnnlower.Meta{}, err
 	}
-	if m, err = qnnlower.LoadBinary(d.b, bin, meta); err != nil {
-		return nil, err
-	}
-	return newGraph(m, false), nil
+	return bin, meta, nil
 }
 
 // cached reads a compiled context and its description from the cache; a binary the driver

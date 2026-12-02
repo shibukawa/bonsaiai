@@ -81,6 +81,12 @@ const CoreAITarget = "coreai"
 // every OS, so that a machine takes them in place of the ONNX file and its conversion.
 const CoreMLTarget = "coreml"
 
+// QNNTarget is the target of the models compiled for Qualcomm's Hexagon NPU, each for an
+// architecture of its HTP as its own target, QNNTarget-ARCH (qnn-v81: a Snapdragon X2): a
+// package that runs the model alone, the compiled contexts (their weights inside) with the
+// tables, the configuration and the tokenizer.
+const QNNTarget = "qnn"
+
 // Entries is where the exports for a target are kept: entries/TARGET under Root.
 func Entries(target string) string { return Sub("entries", target) }
 

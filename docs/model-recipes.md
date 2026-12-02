@@ -194,6 +194,21 @@ models:
 - 視覚と音声の `format` は書き出しの名前にも入る (`rtmdet-…-r1-fp16-640`)。動かすときも名前を作るのでレシピを読む (組み込みのレシピ)。書き出しの場所からモデルを引くので、動かしながら作る大きさ (DA3、MoGe、YuNet、PP-OCR) も同じ値になる
 - MOSS の文のエンコーダーと DiT の形式、プログラムの分け方、fp16 に残す層は、AMD の書き出しと動かすときも読むので、コードに残す (`code` の hash が見る)。TTS (LFM3-Audio-2B-TTS) と Supertonic (Core ML で書く) もまだコード
 
+### Qualcomm (`qualcomm`)
+
+Hexagon NPU の HTP 向けにコンパイルしたチャットのモデルのパッケージ (`qnn-ARCH`) の版だけを書く。
+
+```yaml
+models:
+  LFM3-1.7B:
+    qualcomm:
+      version: 1    # パッケージの版。取得元では converted/LFM3-1.7B/qnn-v81/chat/v1
+```
+
+- 作るのは `bonsaiai-dev models package MODEL/qnn-ARCH` (その HTP の Snapdragon で)。どの HTP のパッケージにも同じ版が効く (`targets.qnn`)
+- 鍵にはファイルのコミットを入れない (パッケージはネットなしで動く)。元のファイル、パッケージの中身、変換やコンパイルの仕方が変わったら版を上げる。版がなければ `v0-HASH`
+- いまは dense のモデルだけ。中身と取り方は [design/distribution.md](design/distribution.md) の Qualcomm packages
+
 ## 3. 通らないプログラムがあったとき
 
 `bonsaiai-dev models package` と `bonsaiai-dev prebuild` は、レシピにないプログラムが落ちると止まる。

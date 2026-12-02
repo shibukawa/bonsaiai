@@ -278,6 +278,10 @@ models:
   # shares a kernel with one of another layout (the M1 never ended the first call of such a
   # program, or its finishing service crashed: docs/known-issues.md 16)
   LFM3-1.7B:
+    qualcomm:
+      # the package compiled for an HTP (qnn-ARCH: contexts, tables, config, tokenizer;
+      # docs/design/distribution.md, Qualcomm packages)
+      version: 1
     apple:
       # 2: the mass program and the activations' layout (the chat models' Core AI version 2, above)
       # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)

@@ -107,10 +107,27 @@ var Ways = map[string][]string{
 	"sin": {"series", "native"},
 }
 
-// Model is a model's recipe: its Core AI exports' (Apple) and its exports' for AMD's NPU (AMD).
+// Model is a model's recipe: its Core AI exports' (Apple), its exports' for AMD's NPU (AMD) and
+// its packages' for the Hexagon NPU (Qualcomm).
 type Model struct {
-	Apple *Apple    `yaml:"apple"`
-	AMD   *AMDModel `yaml:"amd"`
+	Apple    *Apple    `yaml:"apple"`
+	AMD      *AMDModel `yaml:"amd"`
+	Qualcomm *Qualcomm `yaml:"qualcomm"`
+}
+
+// Qualcomm is how a chat model is made for Qualcomm's Hexagon NPU: Version, the version of its
+// packages compiled for an HTP (the sources keep them as vN: converted/MODEL/qnn-v81/chat/v1),
+// raised by hand when what they hold changes. A model without one has its packages as v0-HASH.
+type Qualcomm struct {
+	Version int `yaml:"version"`
+}
+
+// QualcommVersion is model's qualcomm.version, 0 when it has none.
+func (f *File) QualcommVersion(model string) int {
+	if m, ok := f.Models[model]; ok && m.Qualcomm != nil {
+		return m.Qualcomm.Version
+	}
+	return 0
 }
 
 // Rule is what becomes of some programs of some exports for some architectures.

@@ -363,6 +363,13 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	if backend == llm.BackendQNN {
+		// the model compiled for this machine's HTP, a package that runs alone (qnnprebuilt.go):
+		// neither the checkpoint nor its other files are downloaded
+		if c, ok := qnnPrebuilt(ctx, s, cmp.Or(s.Backend, llm.DeviceBackend(""), backend)); ok {
+			return c, nil
+		}
+	}
 	pdir, err := programDir(s.Dir, backend)
 	if err != nil {
 		return Config{}, err
@@ -878,6 +885,11 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 	// A conversion reads the checkpoint into memory (2.4 GiB of PLaMo 3 Translate 2B left after
 	// it): give it back now rather than as Go's scavenger does, a little at a time.
 	debug.FreeOSMemory()
+	if backend == llm.BackendQNN && packingQNN(ctx) {
+		if err := packQNN(ctx, s, c); err != nil {
+			return Config{}, err
+		}
+	}
 	return c, nil
 }
 
