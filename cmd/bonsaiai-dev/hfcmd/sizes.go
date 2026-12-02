@@ -9,13 +9,15 @@ import (
 
 	"github.com/shibukawa/bonsaiai/cmd/bonsaiai-dev/devopt"
 	"github.com/shibukawa/bonsaiai/internal/chat"
+	shared "github.com/shibukawa/bonsaiai/internal/store"
 )
 
 // SizesCmd is bonsaiai-dev models hf sizes: what each model downloads and keeps on the disk, by the NPU's
 // vendor, from the conversions the layers hold (models.yaml's bytes and disk).
 type SizesCmd struct {
-	Sel   []string `arg:"" optional:"" name:"N:MODEL" help:"Models (every model when left out), the layer they come from before :."`
-	Write string   `placeholder:"FILE" help:"Set models.yaml's disk in FILE (the source tree's: models.yaml) to the sizes found, by vendor."`
+	Sel     []string `arg:"" optional:"" name:"N:MODEL" help:"Models (every model when left out), the layer they come from before :."`
+	Write   string   `placeholder:"FILE" help:"Set models.yaml's disk in FILE (the source tree's: models.yaml) to the sizes found, by vendor."`
+	Verbose bool     `short:"v" help:"List the entries each size adds up."`
 }
 
 // vendorOf is the vendor of the NPU a group runs on (models.yaml's tables of bytes and disk).
@@ -76,19 +78,22 @@ func (s SizesCmd) Run(d *devopt.Defs) error {
 			var d, dl int64
 			for _, f := range ents {
 				d += f.got.Bytes()
-				if f.got.Pack != nil {
-					dl += f.got.Pack.Size
-				} else {
-					dl += f.got.Bytes()
-				}
+				dl += packed(f.got)
 			}
 			disk[v] = float64(d)
 			note := ""
-			if r.group == groupApple {
-				note = "bytes: the checkpoint, converted here"
+			if r.group == groupApple && len(ents) > 1 {
+				// every form the sources hold (the M1's export beside the others', each size's):
+				// models.yaml's bytes is one Mac's, which -v's list shows
+				note = "all the forms held; a Mac takes its chip's"
 			}
 			fmt.Fprintf(tw, "%s\t%s\t%.2f\t%.2f\t%s, %s\t%s\n", m.Name, v, float64(dl)/1e9, float64(d)/1e9,
 				gb(m.BytesFor(v)), gb(m.DiskFor(v)), note)
+			if s.Verbose {
+				for _, f := range ents {
+					fmt.Fprintf(tw, "\t\t%.2f\t%.2f\t%s (%d bytes)\t\n", float64(packed(f.got))/1e9, float64(f.got.Bytes())/1e9, f.from, packed(f.got))
+				}
+			}
 		}
 		if len(disk) == 0 {
 			continue
@@ -127,4 +132,12 @@ func gb(n float64) string {
 		return "-"
 	}
 	return fmt.Sprintf("%.2f", n/1e9)
+}
+
+// packed is the size of entry e as a source holds it (its pack, or its files).
+func packed(e shared.Entry) int64 {
+	if e.Pack != nil {
+		return e.Pack.Size
+	}
+	return e.Bytes()
 }
