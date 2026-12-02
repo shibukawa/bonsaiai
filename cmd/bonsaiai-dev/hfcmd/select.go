@@ -281,7 +281,11 @@ func rows(ctx context.Context, ls []shared.Source, only int, m chat.Model, loose
 	}
 	amd := &row{model: m, group: groupAMD, why: slices.Clone(common)}
 	apple := &row{model: m, group: groupApple, why: slices.Clone(common)}
-	out := []*row{amd, apple}
+	out := []*row{amd}
+	if m.Targets[chat.CoreAITarget] > 0 || m.Targets[chat.CoreMLTarget] == 0 {
+		// (none for a model whose Macs run its Core ML packages: apple.target coreml)
+		out = append(out, apple)
+	}
 	var coreml *row
 	if m.Targets[chat.CoreMLTarget] > 0 {
 		coreml = &row{model: m, group: groupCoreML, why: slices.Clone(common)}

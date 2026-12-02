@@ -133,6 +133,23 @@ func prepareFaces(e airole.PrepareEnv) (f airole.Files, err error) {
 		f.Set("programs", dir)
 		return f, nil
 	}
+	if device == "npu" && path == "" && llm.HoldsParts(e.NPU.Format) {
+		// the Neural Engine: every size's Core AI program with its outputs' shapes, here or in the
+		// shared layers, runs without the ONNX file (downloaded only for a program converted here)
+		dir := chat.ModelDir(e.Base)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return f, err
+		}
+		if path, err = face.PreparePrograms(e.Ctx, e.NPU.Format, fetchONNX, dir, face.CPUSizes); err != nil {
+			return f, err
+		}
+		if path != "" {
+			f.Set("onnx", path)
+		}
+		f.Set("programs", dir)
+		f.SetValue("format", e.NPU.Format)
+		return f, nil
+	}
 	if path == "" {
 		if path, err = fetchONNX(); err != nil {
 			return f, err

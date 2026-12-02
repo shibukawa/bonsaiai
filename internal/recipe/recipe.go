@@ -56,9 +56,14 @@ type Apple struct {
 	Prebuild []Rule    `yaml:"prebuild"`
 	Rewrite  []Rewrite `yaml:"rewrite"`
 	Version  int       `yaml:"version"`
-	Code     Strings   `yaml:"code"`
-	Convert  Convert   `yaml:"convert"`
-	Finish   []Step    `yaml:"finish"`
+	// Target is the target its conversion for the Macs goes in the sources as (a model's alone):
+	// "" or coreai, Core AI's exports; coreml, Core ML packages, which the Neural Engine runs
+	// through Core ML where Core AI's lowering lacks an operation the model needs (Supertonic's
+	// 1-D convolutions). Its version is the version.
+	Target  string  `yaml:"target"`
+	Code    Strings `yaml:"code"`
+	Convert Convert `yaml:"convert"`
+	Finish  []Step  `yaml:"finish"`
 	// Chips are what some chips' Neural Engines take less of (the file's alone).
 	Chips map[string]Chip `yaml:"chips"`
 }
@@ -235,8 +240,8 @@ func (f *File) Check(name string) error {
 			return fmt.Errorf("recipe: %s: models.%s.apple.chips: the chips are the file's (apple.chips)", name, m)
 		}
 	}
-	if f.Apple.Version != 0 || f.Apple.Convert != nil || f.Apple.Finish != nil || f.Apple.Prebuilt {
-		return fmt.Errorf("recipe: %s: apple: version, convert, finish and prebuilt are a model's (models.NAME.apple)", name)
+	if f.Apple.Version != 0 || f.Apple.Convert != nil || f.Apple.Finish != nil || f.Apple.Prebuilt || f.Apple.Target != "" {
+		return fmt.Errorf("recipe: %s: apple: version, target, convert, finish and prebuilt are a model's (models.NAME.apple)", name)
 	}
 	if err := f.AMD.check("amd"); err != nil {
 		return fmt.Errorf("recipe: %s: %w", name, err)
@@ -251,6 +256,9 @@ func (f *File) Check(name string) error {
 			}
 			if a.Version < 1 {
 				return fmt.Errorf("recipe: %s: models.%s.apple.version: %d (the version of what it makes, from 1)", name, m, a.Version)
+			}
+			if a.Target != "" && a.Target != TargetCoreAI && a.Target != TargetCoreML {
+				return fmt.Errorf("recipe: %s: models.%s.apple.target: %q (%s or %s)", name, m, a.Target, TargetCoreAI, TargetCoreML)
 			}
 			if err := a.Convert.check("models." + m + ".apple.convert"); err != nil {
 				return fmt.Errorf("recipe: %s: %w", name, err)

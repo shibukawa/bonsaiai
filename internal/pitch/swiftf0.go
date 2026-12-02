@@ -406,9 +406,9 @@ func (r Result) Voiced(threshold float64) []bool {
 	})
 }
 
-// FrontPart is the part file (onnx.PartExt) in a Core ML package of Prepare (program): the front
-// end's windows and filter banks and the pitch bins (the host's part: the CNN is the program),
-// which Open reads in place of the ONNX file.
+// FrontPart is the part file (onnx.PartExt) in a program of Prepare (a Core ML package, a Core AI
+// program): the front end's windows and filter banks and the pitch bins (the host's part: the
+// CNN is the program), which Open reads in place of the ONNX file.
 func FrontPart(program string) string { return filepath.Join(program, "front"+onnx.PartExt) }
 
 // frontTensors are the initializers the host reads (FrontPart).

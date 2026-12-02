@@ -48,7 +48,7 @@ func Prepare(ctx context.Context, s Setup) (model, program string, err error) {
 	llm.DropStaleCoreML(program, done, FrontPart(program))
 	ready := llm.ProgramReady(ctx, s.Dir, name, done, export)
 	if _, err := os.Stat(FrontPart(program)); ready && err == nil {
-		return "", program, nil // a Core ML package with its front end's part: no ONNX file
+		return "", program, nil // a program with its front end's part: no ONNX file
 	}
 	if !ready {
 		if err := llm.MayConvert(ctx, program); err != nil {
@@ -78,9 +78,9 @@ func Prepare(ctx context.Context, s Setup) (model, program string, err error) {
 		bar.Done("failed")
 		return "", "", err
 	}
-	if s.Backend == llm.BackendCoreML {
-		// the front end's tables beside the program in its package: a machine that takes it
-		// from the sources needs no ONNX file
+	if llm.HoldsParts(s.Backend) {
+		// the front end's tables beside the program in its package (Core ML's) or its folder (Core
+		// AI's): a machine that takes it from the sources needs no ONNX file
 		if err := m.writeFrontPart(program); err != nil {
 			bar.Done("failed")
 			return "", "", err

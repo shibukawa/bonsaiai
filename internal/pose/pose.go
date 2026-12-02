@@ -71,8 +71,8 @@ type Setup struct {
 
 // Prepare converts the program unless it is here or in the shared layers, downloading the ONNX
 // export into s.Dir for it unless it is there. It returns the model's and the program's paths:
-// the model's is "" when a Core ML package with its host's part (HostPart) was here or fetched,
-// which Open runs without the ONNX file.
+// the model's is "" when a program with its host's part (HostPart: a Core ML package, a Core AI
+// program) was here or fetched, which Open runs without the ONNX file.
 func Prepare(ctx context.Context, s Setup) (model, program string, err error) {
 	log := cmp.Or[io.Writer](s.Log, io.Discard)
 	// Core AI: NAME.coreai/model.aimodel; Core ML and Intel: NAME.mlpackage, NAME.xml
@@ -116,9 +116,10 @@ func Prepare(ctx context.Context, s Setup) (model, program string, err error) {
 		bar.Done("failed")
 		return "", "", err
 	}
-	if s.Backend == llm.BackendCoreML {
-		// what the host's part reads, beside the program in its package: the CPU's program goes
-		// in the sources with it, and a machine that takes it needs no ONNX file
+	if llm.HoldsParts(s.Backend) {
+		// what the host's part reads, beside the program in its package (Core ML's) or its folder
+		// (Core AI's): the program goes in the sources with it, and a machine that takes it needs
+		// no ONNX file
 		part, err := p.ProgramPart(append(slices.Clone(p.Outputs), slices.Sorted(maps.Keys(p.Folded()))...), outputs, nil)
 		if err == nil {
 			err = onnx.WritePart(HostPart(program), part)
@@ -132,9 +133,9 @@ func Prepare(ctx context.Context, s Setup) (model, program string, err error) {
 	return model, program, llm.FinishProgram(ctx, s.Dir, name, done, export)
 }
 
-// HostPart is the part file (onnx.PartExt) in a Core ML package of Prepare (program): the graph
-// from the program's outputs to the people, the values the program folds and its layout of the
-// outputs, which Open runs the host's part from in place of the ONNX file.
+// HostPart is the part file (onnx.PartExt) in a program of Prepare (a Core ML package, a Core AI
+// program): the graph from the program's outputs to the people, the values the program folds and
+// its layout of the outputs, which Open runs the host's part from in place of the ONNX file.
 func HostPart(program string) string { return filepath.Join(program, "host"+onnx.PartExt) }
 
 func hasHostPart(program string) bool {

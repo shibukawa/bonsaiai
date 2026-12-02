@@ -41,8 +41,10 @@ func applyRecipe(f *recipe.File, m *Model, by string) error {
 		return nil
 	}
 	var err error
-	// the version of what it makes for Core AI: the recipe's apple.version, as amd's below
-	if v := f.AppleVersion(by); v > 0 {
+	// the version of what it makes for Core AI: the recipe's apple.version, as amd's below (of
+	// its Core ML packages instead, for a model whose Macs run those: apple.target coreml)
+	coreml := f.AppleTarget(by) == recipe.TargetCoreML
+	if v := f.AppleVersion(by); v > 0 && !coreml {
 		if _, ok := m.Targets[cache.CoreAITarget]; !ok {
 			if m.Targets == nil {
 				m.Targets = map[string]int{}
@@ -53,7 +55,7 @@ func applyRecipe(f *recipe.File, m *Model, by string) error {
 	// and of its Core ML packages, which a machine that runs it on the CPU takes in place of its
 	// ONNX file (models.yaml's device: cpu for some vendor, or a kind converted from ONNX files
 	// whose CPU runs them: CoreMLKinds): the same code writes both, so the same version
-	if v := f.AppleVersion(by); v > 0 && (slices.Contains(slices.Collect(maps.Values(m.Device)), "cpu") || slices.Contains(CoreMLKinds, m.Kind)) {
+	if v := f.AppleVersion(by); v > 0 && (coreml || slices.Contains(slices.Collect(maps.Values(m.Device)), "cpu") || slices.Contains(CoreMLKinds, m.Kind)) {
 		if _, ok := m.Targets[cache.CoreMLTarget]; !ok {
 			if m.Targets == nil {
 				m.Targets = map[string]int{}

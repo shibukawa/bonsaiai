@@ -69,6 +69,10 @@
 #               makes: internal/recipe/testdata/apple-versions.txt holds what each version is,
 #               and its test fails on a change under the same version. 1: the exports of
 #               before (2026-11-24), the same bytes, their names kept
+#     target    coreml: its Macs run Core ML packages in place of Core AI's exports (Supertonic:
+#               Core AI's lowering has no 1-D convolution), which go in the sources as its
+#               target coreml at the version (bonsaiai-dev models package MODEL/coreml); none:
+#               Core AI's (coreai)
 #     code      the Go packages that write its programs, after apple's code (a change of them
 #               is a change of the version, as amd's tools); !FILE leaves out a file of them
 #               only a run reads (experts' host.go, prefill.go, placement.go and debug.go, qwen35's replay.go, lfm3vl's preprocess.go):
@@ -773,8 +777,13 @@ models:
       # the programs' weights in fp16 (Core ML's packages; moved from internal/supertonic, 2026-12-03)
       convert: {format: fp16}
       # 2: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
-      version: 3
+      version: 4
       # (version 3: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
+      # (version 4: its Macs' programs go in the sources as Core ML packages, target coreml: made once by bonsaiai-dev
+      # models package supertonic-3/coreml, not on each Mac from the graphs, which a run no longer downloads)
+      # Core AI's lowering has no 1-D convolution (the flow's and the vocoder's): the Neural Engine runs
+      # Core ML's packages (80 times real time on an M2)
+      target: coreml
       # parts.go names the export for the parts a prepare plans, not converted: left out
       # (2026-12-01)
       code: [internal/supertonic, "!internal/supertonic/parts.go", internal/onnx]
@@ -787,8 +796,10 @@ models:
   magenta-realtime-2-small:
     apple:
       # 2: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
-      version: 3
+      version: 4
       # (version 3: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
+      # (version 4: MusicCoCa's text and music exports hold the TensorFlow Lite models the host runs,
+      # its mapper, quantizer and audio preprocessor, which Hugging Face's original/ does not hold)
       # parts.go names the export for the parts a prepare plans, not converted: left out
       # (2026-12-01)
       code: [internal/music, "!internal/music/parts.go", "!internal/music/amd.go", "!internal/music/conditioning.go", "!internal/music/session.go", "!internal/music/resample.go", internal/onnx]
@@ -1111,8 +1122,10 @@ models:
   YuNet:
     apple:
       # 2: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
-      version: 3
+      version: 4
       # (version 3: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
+      # (version 4: the Core AI program holds its outputs' shapes in its metadata (bonsaiai.outshapes) as the Core ML package does, so that the
+      # Neural Engine's run reads no ONNX file, which Hugging Face's original/ does not hold)
       # prebuilt for the M2 (2026-11-28, version 2): the same faces as compiled on the device,
       # loaded in 0.3 s against 2.3 s. The other chips' are not checked yet
       prebuilt: true
@@ -1159,8 +1172,10 @@ models:
   RTMO-s:
     apple:
       # 2: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
-      version: 3
+      version: 4
       # (version 3: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
+      # (version 4: the Core AI program holds the host's part file (host.onnxpart) as the Core ML package does, so that the
+      # Neural Engine's run reads no ONNX file, which Hugging Face's original/ does not hold)
       code: [internal/pose, internal/onnx]
       convert: {format: fp16}
       prebuild:
@@ -1185,8 +1200,10 @@ models:
   EfficientSAM-Ti: &efficientsam-amd
     apple:
       # 2: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
-      version: 3
+      version: 4
       # (version 3: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
+      # (version 4: the Core AI program holds the decoder's part file (decoder.onnxpart) as the Core ML package does, so that the
+      # Neural Engine's run reads no ONNX file, which Hugging Face's original/ does not hold)
       # prebuilt for the M2 (2026-11-28, version 2): the same masks as compiled on the device; S
       # loaded in 7 s against 33 s, 0.28 against 0.71 GB at its peak; Ti 2 s against 19 s
       prebuilt: true
@@ -1223,8 +1240,10 @@ models:
   swift-f0:
     apple:
       # 2: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
-      version: 3
+      version: 4
       # (version 3: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
+      # (version 4: the Core AI program holds the front end's part file (front.onnxpart) as the Core ML package does, so that the
+      # Neural Engine's run reads no ONNX file, which Hugging Face's original/ does not hold)
       # prebuilt for the M2 (2026-11-28, version 2): the same pitches as compiled on the device,
       # loaded in 0.5 s against 10 s
       prebuilt: true
@@ -1237,8 +1256,10 @@ models:
   basic-pitch:
     apple:
       # 2: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
-      version: 3
+      version: 4
       # (version 3: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
+      # (version 4: the Core AI program holds the front end's part file (front.onnxpart) as the Core ML package does, so that the
+      # Neural Engine's run reads no ONNX file, which Hugging Face's original/ does not hold)
       code: [internal/notes, "!internal/notes/create.go", "!internal/notes/midi.go", "!internal/notes/midiread.go", internal/onnx]
       convert: {format: fp16}
       prebuild:
@@ -1253,8 +1274,10 @@ models:
   PP-OCRv6-small:
     apple:
       # 2: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
-      version: 3
+      version: 4
       # (version 3: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
+      # (version 4: the Core AI program holds the settings' part file (config.onnxpart) as the Core ML package does, so that the
+      # Neural Engine's run reads no ONNX file, which Hugging Face's original/ does not hold)
       code: [internal/vision/ocr, internal/onnx]
       convert: {format: fp16}
       prebuild:

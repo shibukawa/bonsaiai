@@ -142,9 +142,10 @@ func Open(ctx context.Context, dev *bonsaiai.Device, s Setup) (*Reader, error) {
 	s.Log = log
 	r := &Reader{Thresh: 0.2, BoxThresh: 0.45, Unclip: 1.4, Sizes: Sizes, Widths: Widths, Batch: Batch, Columns: Columns,
 		s: s, dev: dev, det: map[[2]int]runner.Program{}, rec: map[int]runner.Program{}, onNPU: dev != nil}
-	if !s.CPU && s.Backend == llm.BackendCoreML {
-		// the CPU's Core ML packages with their settings' part files (ConfigPart), here or in the
-		// shared layers: no ONNX file nor inference.yml downloaded
+	if !s.CPU && llm.HoldsParts(s.Backend) {
+		// the programs with their settings' part files (ConfigPart: the CPU's Core ML packages,
+		// the Neural Engine's Core AI programs), here or in the shared layers: no ONNX file nor
+		// inference.yml downloaded
 		if ok, err := r.fromParts(ctx); err != nil {
 			return nil, err
 		} else if ok {
@@ -249,9 +250,9 @@ func (r *Reader) Close() error {
 	return err
 }
 
-// ConfigPart is the part file (onnx.PartExt) in a Core ML package of the reader's programs: the
-// detector's thresholds (in a detector's) or the recognizer's dictionary (in a recognizer's),
-// what Open reads from inference.yml otherwise.
+// ConfigPart is the part file (onnx.PartExt) in a program of the reader's (a Core ML package, a
+// Core AI program): the detector's thresholds (in a detector's) or the recognizer's dictionary
+// (in a recognizer's), what Open reads from inference.yml otherwise.
 func ConfigPart(program string) string { return filepath.Join(program, "config"+onnx.PartExt) }
 
 // detConfig and recConfig are what ConfigPart holds.
@@ -782,9 +783,9 @@ func (r *Reader) convertProgram(ctx context.Context, src Source, model, name str
 			bar.Done("failed")
 			return "", err
 		}
-		if r.s.Backend == llm.BackendCoreML {
-			// the reader's settings beside the CPU's program, which Open takes in place of
-			// inference.yml (fromParts)
+		if llm.HoldsParts(r.s.Backend) {
+			// the reader's settings beside the program (Core ML's, Core AI's), which Open takes
+			// in place of inference.yml (fromParts)
 			if err := r.writeConfigPart(path, name); err != nil {
 				bar.Done("failed")
 				return "", err
