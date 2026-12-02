@@ -60,7 +60,8 @@ Today's run-time reads of the recipe, and what replaces each:
 
 | Today | Replacement |
 |---|---|
-| `chat.RecipeValue(…, "format")` to name the export (`chat/model.go`, `embed.go`, `speech`, `transcribe`, `systemone`, `sfx`, `music`, `ai/speech/engine`, `ai/sound/engine`) | The pin finds the export, and the manifest gives the format. Only the build computes the name |
+| `chat.RecipeValue(…, "format")` to name the export (`chat/model.go`, `embed.go`, `speech`, `transcribe`, `systemone`, `sfx`, `music`, `supertonic`, `ai/speech/engine`, `ai/sound/engine`) | The pin finds the export, and the manifest gives the format. Only the build computes the name |
+| `chat.RecipeInt` / `RecipeInts` for the shape of the programs: the TTS's `cache`, `seqs` and `codec_frames`, d1's `seqs`, MOSS's `dit_group` | The manifest's `build` (the programs it holds and their lengths). AMD already reads MOSS's `group` from the export's `model.json` |
 | `quant`, `format_for`, `mtp_format` in the same functions | Only on the build path (convert when missing) |
 | `FromRecipe` for images (`flux2klein`, `flux3klein`, `anima`, `ming`, `ai/imagegen/engine/anima.go`): `group`, `qchunk`, per-part formats | The image manifest's `build`. `FromRecipe` is called only when converting |
 | `prebuiltTaken` (`apple.prebuilt`, `archs`, `Left`) | The export's `build.prebuilt` |

@@ -60,7 +60,8 @@ manifest に `build` の節を足し、変換したものが書く。manifest �
 
 | 今 | 代わり |
 |---|---|
-| 書き出しの名前を作るための `chat.RecipeValue(…, "format")` (`chat/model.go`、`embed.go`、`speech`、`transcribe`、`systemone`、`sfx`、`music`、`ai/speech/engine`、`ai/sound/engine`) | 書き出しは固定で見つけ、形式は manifest から読む。名前を作るのは作るときだけ |
+| 書き出しの名前を作るための `chat.RecipeValue(…, "format")` (`chat/model.go`、`embed.go`、`speech`、`transcribe`、`systemone`、`sfx`、`music`、`supertonic`、`ai/speech/engine`、`ai/sound/engine`) | 書き出しは固定で見つけ、形式は manifest から読む。名前を作るのは作るときだけ |
+| プログラムの形のための `chat.RecipeInt` / `RecipeInts`: TTS の `cache`、`seqs`、`codec_frames`、d1 の `seqs`、MOSS の `dit_group` | manifest の `build` (持っているプログラムとその長さ)。AMD は MOSS の `group` を、もう書き出しの `model.json` から読んでいる |
 | 同じ関数の中の `quant`、`format_for`、`mtp_format` | 作るときの道 (ないときの変換) だけで読む |
 | 画像の `FromRecipe` (`flux2klein`、`flux3klein`、`anima`、`ming`、`ai/imagegen/engine/anima.go`): `group`、`qchunk`、部品ごとの形式 | 画像の manifest の `build`。`FromRecipe` は変換するときだけ呼ぶ |
 | `prebuiltTaken` (`apple.prebuilt`、`archs`、`Left`) | 書き出しの `build.prebuilt` |

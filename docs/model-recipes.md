@@ -7,7 +7,7 @@
 
 どちらもリポジトリの直下にあって、バイナリに組み込まれる (`bonsaiai.ModelsYAML`、`bonsaiai.RecipesYAML`)。読むのは `internal/recipe`。
 
-目指す形は、動かすときにレシピを読まず、作った値を書き出しの manifest に残すこと ([design/self-contained-exports.ja.md](design/self-contained-exports.ja.md))。今はまだ、動かすときも形式などをレシピから読んでいる (`chat.RecipeValue`、`FromRecipe`、`prebuiltTaken`)。
+目指す形は、動かすときにレシピを読まず、作った値を書き出しの manifest に残すこと ([design/self-contained-exports.ja.md](design/self-contained-exports.ja.md))。今はまだ、動かすときも形式などをレシピから読んでいる (`chat.RecipeValue`、`RecipeInt`、`FromRecipe`、`prebuiltTaken`)。
 
 ## 1. 作るコマンド
 
