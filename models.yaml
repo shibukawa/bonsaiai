@@ -866,6 +866,10 @@ models:
     bytes: {amd: 4.24e9, apple: 5.9e9}
     # the export unpacked (AMD: anima-*.amd-npu2; Apple: ...-v7.coreai), bonsaiai-dev models hf sizes
     disk: {amd: 6.13e9, apple: 3.07e9}
+    # how a picture is drawn when the request does not say: the model card's 8 Euler steps
+    # without guidance (8 to 12 at CFG 1, a distilled model), and a weak 1.5 for a negative
+    # prompt (it burns at a strong one)
+    settings: {steps: "8", guidance: "1", sampler: euler, negative-guidance: "1.5"}
     about: "Anima-Turbo (Cosmos-Predict2 2B, Qwen3-0.6B): 1024x1024 in 8 steps, Danbooru tags and natural language"
   Anima-Aesthetic:
     family: anima
@@ -892,6 +896,11 @@ models:
     bytes: {amd: 4.24e9, apple: 5.9e9}
     # the export unpacked (AMD: anima-*.amd-npu2; Apple: ...-v7.coreai), bonsaiai-dev models hf sizes
     disk: {amd: 6.13e9, apple: 3.07e9}
+    # CFG 4 (the card's 4 to 5) with DPM-Solver++ 2M in 25 steps and the guidance only at sigmas
+    # from 0.6: on 512 x 512 nearer 100 Euler steps than the card's 30 Euler steps with the
+    # guidance at every step (latent cosine 0.984 against 0.982 over 6 pictures) in 72 % of the
+    # time (docs/design/image-models.md)
+    settings: {steps: "25", guidance: "4", sampler: dpm2m, cfg-sigmas: "0.6,1"}
     about: "Anima-Aesthetic v1.1: Anima tuned on high-quality pictures, 25 DPM-Solver++ steps with classifier-free guidance (--guidance, --negative), about 4.5 times Anima-Turbo's time"
   FLUX.2-klein-4B:
     family: flux2-klein

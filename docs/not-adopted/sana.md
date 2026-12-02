@@ -76,7 +76,7 @@
 - **Sana-Sprint が最後にあったコミット: `326f46a615f9e84f5ae34109540e1705c0464146`** (`011e94fb` の親)。SCM の刻み (`SCMTimesteps`) と guidance の埋め込みが入っています。
 - **今も main に残っているもの:**
   - IRON の部品は `tools/amd/iron_dit.py` に移しました (`Checkpoint`、`qparam`、`VaeStage` など。Anima、FLUX.2 klein が使っています)。
-  - AMD のカーネル (`tools/amd/kernels/dwconv3.cc` など) も残しています。チャットの書き出しの鍵 (`amdtools.LMHash`) が全部のカーネルを含むので、消すとチャットの書き出しが全部作り直しになるからです。
+  - AMD のカーネル (`tools/amd/kernels/dwconv3.cc` など) も残しています。チャットの書き出しの鍵 (`amdtools.LMHash`) が全部のカーネルを含むので、消すとチャットの書き出しが全部作り直しになるからです (2026-12-02: 鍵が名指しされたカーネルだけを見るようになったので、`dwconv3.cc` は消しました)。
   - `mil.repeatChannels` (チャンネルの繰り返しを 0/1 の 1 × 1 の畳み込みで書く) は MIL の共通部分に残っています。
 
 ## 問題と外した理由

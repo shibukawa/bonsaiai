@@ -58,7 +58,7 @@ from iron.operators.mha import MHA
 from iron.operators.relu import ReLU
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from iron_anima import bf, command_boundary, tap  # noqa: E402
+from iron_shared import bf, command_boundary, tap  # noqa: E402
 from iron_dwconv1d import dwconv  # noqa: E402
 from iron_biasgelu import bias_gelu  # noqa: E402
 from iron_graph import bind_device, export_graph, write_check  # noqa: E402

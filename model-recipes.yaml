@@ -861,12 +861,20 @@ models:
       finish: [{tokenizer: [text/qwen_tokenizer.json, text/t5_tokenizer.json]}]
       # {in} the folder of both repositories' files (diffusion_models/, text_encoders/, vae/,
       # diffusers/), {dit} the model's file (models.yaml file); the text encoder's file of
-      # text_encoders/ (models.yaml pins it: sha256)
+      # text_encoders/ (models.yaml pins it: sha256). Then every choice of the export, written
+      # here and not left to iron_anima.py's defaults (which every script shares through
+      # iron_shared.py): the DiT's blocks a graph holds, each part's matmul precision, the DiT
+      # blocks' weight formats (bfp16: 9 bits, packed for the host's GEMM; q8, q6, q4, bf16), its
+      # attention's bfp16 (qk), exponentials, GELU and cross-attention, the VAE's convolutions
       script: iron_anima.py
-      args: ["{in}", "{out}", --size, "{sizes}", --dit, "{dit}", --text-encoder, qwen_3_06b_base.safetensors]
+      args: ["{in}", "{out}", --size, "{sizes}", --dit, "{dit}", --text-encoder, qwen_3_06b_base.safetensors,
+             --group, "4", --text-precision, highest, --dit-precision, medium, --vae-precision, medium,
+             --dit-attn, bfp16, --dit-mlp, bfp16, --dit-mha, qk, --dit-exp, exact, --dit-gelu, even,
+             --dit-cross, trim, --vae-conv, grid]
       # the export's key holds the model's files (models.yaml's repository, file, with and
-      # sha256), as Core AI's: a new release of the model in models.yaml (its file and sha256
-      # alone) is another export, made or fetched anew, with no new version here
+      # sha256), as Core AI's, and the args above: a new release of the model in models.yaml (its
+      # file and sha256) or another format here is another export, made or fetched anew, with no
+      # new version (the args are not in the recipe's Fingerprint then)
       key: source
   Anima-Turbo:
     # the Core AI and Intel exports' names have the checkpoint's file (anima-turbo-v1.2-...), and

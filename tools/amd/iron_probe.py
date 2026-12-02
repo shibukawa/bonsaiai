@@ -15,7 +15,7 @@ the production paths (not of IRON's samples, docs/amd-xdna2-bench.md).
             bf16        IRON's own F.linear
   stream  the same weights in GEMVs of one shape (8192 by 2048) of one x, back to back: no
           operator loaded again between them (the ceiling of a step as one resident array)
-  attn    the image DiTs' attention (iron_anima.dit_attention: iron_mha.ImageMHA, QK^T and P V
+  attn    the image DiTs' attention (iron_shared.dit_attention: iron_mha.ImageMHA, QK^T and P V
           through bfp16, the softmax's exponential on one bf16 limb, as FLUX.2 klein's export)
           of ``--rows`` queries over as many keys, ``--heads`` heads of ``--dim``
 
@@ -38,9 +38,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import iron  # noqa: E402
 import iron.functional as F  # noqa: E402
 from iron import Precision, Scratchpad  # noqa: E402
-import iron_anima  # noqa: E402
+import iron_shared  # noqa: E402
 import iron_q4  # noqa: E402
-from iron_anima import bf  # noqa: E402
+from iron_shared import bf  # noqa: E402
 from iron_graph import _raw, bind_device, export_graph  # noqa: E402
 
 # PROBE.md's layer (internal/probe/model.go): Llama 3.2 1B's sizes.
@@ -116,7 +116,7 @@ class Attn(iron.Graph):
         n, H, D = self.n, self.h, self.d
         self.ks[0:n] = kk.reshape(n, H, D)
         self.vs[0:n] = v.reshape(n, H, D)
-        return iron_anima.dit_attention(q.reshape(n, H, D), self.ks[:nk], self.vs[:nk]).reshape(n, H * D)
+        return iron_shared.dit_attention(q.reshape(n, H, D), self.ks[:nk], self.vs[:nk]).reshape(n, H * D)
 
 
 def write_inputs(m: dict, out: Path, inputs: dict, values: dict) -> None:
@@ -141,7 +141,7 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
     import iron_mha
 
-    iron_anima.DIT_FMT.mha = "qkpv"
+    iron_shared.DIT_FMT.mha = "qkpv"
     iron_mha.EXP[0] = "mid"
     iron_q4.install_linear()
     bind_device(a.device, a.cols)

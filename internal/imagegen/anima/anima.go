@@ -275,41 +275,6 @@ func (p *Pipeline) EncodeNegative(ctx context.Context, prompt string) ([]float32
 	return cond, nil
 }
 
-// Distilled reports whether the export's diffusion model is Anima-Turbo, distilled to run
-// without classifier-free guidance in few steps.
-func (p *Pipeline) Distilled() bool {
-	return p.Checkpoint == "" || strings.Contains(strings.ToLower(p.Checkpoint), "turbo")
-}
-
-// DefaultSteps, DefaultGuidance and DefaultSampling are the export's model's: for Anima-Turbo the
-// model card's 8 Euler steps without guidance (8 to 12 at CFG 1); for the others CFG 4 (the card's
-// 4 to 5) with DPM-Solver++ 2M in 25 steps and the guidance only at sigmas from 0.6, which on
-// 512 x 512 lands nearer 100 Euler steps than the card's 30 Euler steps with the guidance at
-// every step (latent cosine 0.984 against 0.982 over 6 pictures, the same pictures) in 72 % of
-// the time (docs/design/image-models.md).
-func (p *Pipeline) DefaultSteps() int {
-	if p.Distilled() {
-		return 8
-	}
-	return 25
-}
-
-// DefaultSampling is the solver and the steps that run the guidance; see DefaultSteps.
-func (p *Pipeline) DefaultSampling() Sampling {
-	if p.Distilled() {
-		return Sampling{Solver: "euler"}
-	}
-	return Sampling{Solver: "dpm2m", CFGMin: 0.6, CFGMax: 1}
-}
-
-// DefaultGuidance is the guidance scale (1: none); see DefaultSteps.
-func (p *Pipeline) DefaultGuidance() float64 {
-	if p.Distilled() {
-		return 1
-	}
-	return 4
-}
-
 // Sigmas are the flow-matching sigmas of steps Euler steps: linspace(1, 1/steps) shifted by
 // shift (FlowMatchEulerDiscreteScheduler's shift, 3 for Anima), then 0.
 func Sigmas(steps int, shift float64) []float64 {

@@ -7,6 +7,7 @@ import (
 	"image"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/shibukawa/bonsaiai"
@@ -30,9 +31,61 @@ import (
 const animaTool = "tools/amd/iron_anima.py"
 
 // turboNegativeGuidance is the guidance scale a Negative without Guidance gets on a model that
-// runs none by default (Anima-Turbo): weak, as a model distilled to run without guidance burns
-// at the 4 the others take.
+// runs none by default (guidance 1: a distilled one, Anima-Turbo), unless its settings say
+// (negative-guidance): weak, as a model distilled to run without guidance burns at the 4 the
+// others take.
 const turboNegativeGuidance = 1.5
+
+// animaDefaults is how a picture of Anima's model m is drawn when the request does not say: its
+// definition's settings (models.yaml: steps, guidance, sampler, cfg-sigmas, negative-guidance;
+// the model card's), none of it from the model's name. A model with none of them (an export run
+// by its folder, of no model of the definitions) runs as a model with guidance does: CFG 4 with
+// DPM-Solver++ 2M in 25 steps and the guidance at sigmas from 0.6.
+type animaDefaults struct {
+	steps            int
+	guidance         float64
+	sampling         anima.Sampling
+	negativeGuidance float64
+}
+
+func animaDefaultsOf(m chat.Model) (animaDefaults, error) {
+	d := animaDefaults{steps: 25, guidance: 4, sampling: anima.Sampling{Solver: "dpm2m", CFGMin: 0.6, CFGMax: 1}, negativeGuidance: turboNegativeGuidance}
+	fail := func(name string, err error) (animaDefaults, error) {
+		return d, fmt.Errorf("ai/imagegen: %s's setting %s: %w", m.Name, name, err)
+	}
+	var err error
+	if v := m.Settings[imagegen.SettingSteps]; v != "" {
+		if d.steps, err = strconv.Atoi(v); err != nil || d.steps < 1 {
+			return fail(imagegen.SettingSteps, cmp.Or(err, fmt.Errorf("%q", v)))
+		}
+	}
+	for name, p := range map[string]*float64{imagegen.SettingGuidance: &d.guidance, imagegen.SettingNegativeGuidance: &d.negativeGuidance} {
+		if v := m.Settings[name]; v != "" {
+			if *p, err = strconv.ParseFloat(v, 64); err != nil {
+				return fail(name, err)
+			}
+		}
+	}
+	if v := m.Settings[imagegen.SettingSampler]; v != "" {
+		// another solver's guidance interval is its own (cfg-sigmas), none by default
+		d.sampling = anima.Sampling{Solver: v}
+	}
+	if v := m.Settings[imagegen.SettingCFGSigmas]; v != "" {
+		lo, hi, ok := strings.Cut(v, ",")
+		var a, b float64
+		if ok {
+			a, err = strconv.ParseFloat(strings.TrimSpace(lo), 64)
+			if err == nil {
+				b, err = strconv.ParseFloat(strings.TrimSpace(hi), 64)
+			}
+		}
+		if !ok || err != nil {
+			return fail(imagegen.SettingCFGSigmas, cmp.Or(err, fmt.Errorf("%q is not LO,HI", v)))
+		}
+		d.sampling.CFGMin, d.sampling.CFGMax = a, b
+	}
+	return d, nil
+}
 
 // animaOptions are the conversion's options the model's settings give, for backend.
 func animaOptions(m chat.Model, backend string) (anima.ConvertOptions, error) {
@@ -110,6 +163,8 @@ func prepareAnima(e airole.PrepareEnv) (f airole.Files, err error) {
 // animaGen draws with Anima.
 type animaGen struct {
 	g     *generator
+	name  string        // the model's (of the definitions), for the log
+	def   animaDefaults // how it draws when the request does not say
 	dir   string
 	sized bool // an export of several sizes, opened at a size each
 	p     *anima.Pipeline
@@ -117,7 +172,11 @@ type animaGen struct {
 }
 
 func loadAnima(ctx context.Context, g *generator, f airole.Files, e airole.LoadEnv) (family, error) {
-	a := &animaGen{g: g, dir: f.Path("export")}
+	def, err := animaDefaultsOf(e.Def)
+	if err != nil {
+		return nil, err
+	}
+	a := &animaGen{g: g, dir: f.Path("export"), name: e.Model, def: def}
 	g.parse = func(spec string) (int, int, error) { return anima.ParseAspect(spec) }
 	programs := anima.IsProgramExport(a.dir)
 	var sizes [][2]int
@@ -216,18 +275,18 @@ func (a *animaGen) draw(ctx context.Context, r *run) error {
 	if p.Dump, err = r.dumpDir(); err != nil {
 		return err
 	}
-	steps, guidance := cmp.Or(o.Steps, p.DefaultSteps()), cmp.Or(o.Guidance, p.DefaultGuidance())
+	steps, guidance := cmp.Or(o.Steps, a.def.steps), cmp.Or(o.Guidance, a.def.guidance)
 	if o.Negative != "" && guidance == 1 {
 		if o.Guidance != 0 {
 			return fmt.Errorf("a negative prompt: guidance 1 runs no classifier-free guidance; give a guidance over 1 to use it")
 		}
-		// Anima-Turbo runs no guidance by default: a negative prompt asks for some, and a weak
-		// scale, as a distilled model burns at a strong one
-		guidance = turboNegativeGuidance
-		a.g.logf("--negative: %s runs no guidance by default, so --guidance %g (give --guidance to change it)", cmp.Or(p.Checkpoint, "Anima-Turbo"), guidance)
+		// a model of no guidance by default (a distilled one): a negative prompt asks for some,
+		// and a weak scale, as a distilled model burns at a strong one
+		guidance = a.def.negativeGuidance
+		a.g.logf("--negative: %s runs no guidance by default, so --guidance %g (give --guidance to change it)", cmp.Or(a.name, p.Checkpoint), guidance)
 	}
 	sig := anima.Sigmas(steps, cmp.Or(o.Shift, 3))
-	smp := p.DefaultSampling()
+	smp := a.def.sampling
 	if o.Sampler != "" {
 		smp.Solver = o.Sampler
 	}

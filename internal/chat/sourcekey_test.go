@@ -71,7 +71,7 @@ func TestImportedRecipeKeyedBySource(t *testing.T) {
 	}
 	name := "anima-turbo.amd-npu2"
 	r := ImportedRecipe(m, cache.AMDTarget, name)
-	if r["data"] == "" || r["file"] != m.File || r["source"] == "" {
+	if r["data"] == "" || r["file"] != m.File || r["source"] == "" || !strings.Contains(r["args"], "--dit-mlp bfp16") {
 		t.Fatalf("not keyed by the files: %v", r)
 	}
 	for f, d := range m.SHA256 {

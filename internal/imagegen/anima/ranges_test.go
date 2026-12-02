@@ -177,21 +177,21 @@ func TestBlockRanges(t *testing.T) {
 	}
 
 	prompts := strings.Split(cmp.Or(os.Getenv("BONSAIAI_TEST_ANIMA_PROMPTS"), "1girl, solo, silver hair, red eyes, school uniform, cherry blossoms, outdoors, smile"), "|")
-	steps := p.DefaultSteps()
+	steps := 8 // Anima-Turbo's (models.yaml settings)
 	fmt.Sscan(os.Getenv("BONSAIAI_TEST_ANIMA_STEPS"), &steps)
 	for i, prompt := range prompts {
 		cond, err := p.Encode(ctx, prompt)
 		if err != nil {
 			t.Fatal(err)
 		}
-		guidance := p.DefaultGuidance()
+		guidance := 1.0
 		var uncond []float32
 		if guidance != 1 {
 			if uncond, err = p.EncodeNegative(ctx, ""); err != nil {
 				t.Fatal(err)
 			}
 		}
-		if _, err := p.Denoise(ctx, cond, uncond, guidance, p.Noise(uint64(i+1)), Sigmas(steps, 3), p.DefaultSampling(), nil); err != nil {
+		if _, err := p.Denoise(ctx, cond, uncond, guidance, p.Noise(uint64(i+1)), Sigmas(steps, 3), Sampling{Solver: "euler"}, nil); err != nil {
 			t.Fatal(err)
 		}
 		t.Logf("drew %q", prompt)

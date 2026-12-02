@@ -74,7 +74,7 @@ func TestAMDRecipesAsBefore(t *testing.T) {
 		"RTMDet-m":                   {map[string][]string{recipe.In: {"m.onnx"}, recipe.Size: {"640x640"}, recipe.Outputs: {"a", "b"}}, "m.onnx {out} --size 640x640 --outputs a b"},
 		"RTMO-s":                     {map[string][]string{recipe.In: {"m.onnx"}, recipe.Size: {"640x640"}, recipe.Outputs: {"a"}}, "m.onnx {out} --size 640x640 --mean 0 0 0 --std 1 1 1 --silu op --precision HIGH --dw-precision HIGH --outputs a"},
 		"MOSS-SoundEffect-v2.0-lut8": {map[string][]string{recipe.In: {"/r"}, recipe.Text: {"lut8"}}, "/r {out} --text lut8"},
-		"Anima-Turbo":                {map[string][]string{recipe.In: {"/root"}, recipe.Sizes: {"1024", "832x1248"}, recipe.DiT: {"d.safetensors"}}, "/root {out} --size 1024 832x1248 --dit d.safetensors --text-encoder qwen_3_06b_base.safetensors"}, // the file iron_anima.py read by itself before (version 4)
+		"Anima-Turbo":                {map[string][]string{recipe.In: {"/root"}, recipe.Sizes: {"1024", "832x1248"}, recipe.DiT: {"d.safetensors"}}, "/root {out} --size 1024 832x1248 --dit d.safetensors --text-encoder qwen_3_06b_base.safetensors --group 4 --text-precision highest --dit-precision medium --vae-precision medium --dit-attn bfp16 --dit-mlp bfp16 --dit-mha qk --dit-exp exact --dit-gelu even --dit-cross trim --vae-conv grid"}, // the file iron_anima.py read by itself and its defaults, written out (version 4)
 		"supertonic-3":               {map[string][]string{recipe.In: {"/r/onnx"}, recipe.Sizes: {"64x32"}}, "/r/onnx {out} --sizes 64x32"},
 		"DA3-SMALL":                  {chat.InVar("/r"), "/r {out}"},
 		"moge-2-vitl":                {chat.InVar("/r"), "/r {out}"},

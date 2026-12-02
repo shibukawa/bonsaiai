@@ -9,6 +9,7 @@ import (
 
 	"github.com/shibukawa/bonsaiai/ai/imagegen"
 	"github.com/shibukawa/bonsaiai/internal/chat"
+	"github.com/shibukawa/bonsaiai/internal/imagegen/anima"
 	"github.com/shibukawa/bonsaiai/internal/imagegen/aspect"
 )
 
@@ -189,5 +190,35 @@ func TestAMDEdits(t *testing.T) {
 	}
 	if got, err := amdEdits(chat.Model{}, as, nil); got != nil || err != nil {
 		t.Errorf("no edits: %v %v", got, err)
+	}
+}
+
+// How Anima draws when the request does not say is its definition's settings (models.yaml), not
+// its name: Anima-Turbo's 8 Euler steps without guidance, Anima-Aesthetic's CFG 4 with DPM-Solver++
+// 2M in 25 steps guided from sigma 0.6; an export of no model of the definitions runs as a model
+// with guidance does, whatever its file is called.
+func TestAnimaDefaults(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		want animaDefaults
+	}{
+		{"Anima-Turbo", animaDefaults{steps: 8, guidance: 1, sampling: anima.Sampling{Solver: "euler"}, negativeGuidance: 1.5}},
+		{"Anima-Aesthetic", animaDefaults{steps: 25, guidance: 4, sampling: anima.Sampling{Solver: "dpm2m", CFGMin: 0.6, CFGMax: 1}, negativeGuidance: 1.5}},
+	} {
+		m, ok := chat.Lookup(c.name)
+		if !ok {
+			t.Fatalf("no %s", c.name)
+		}
+		if got, err := animaDefaultsOf(m); err != nil || got != c.want {
+			t.Errorf("%s: %+v %v, want %+v", c.name, got, err, c.want)
+		}
+	}
+	if got, _ := animaDefaultsOf(chat.Model{Name: "x", File: "anima-turbo-v9.safetensors"}); got.steps != 25 || got.guidance != 4 {
+		t.Errorf("no settings (a turbo file): %+v, want a guided model's", got)
+	}
+	for _, bad := range []map[string]string{{imagegen.SettingSteps: "0"}, {imagegen.SettingGuidance: "x"}, {imagegen.SettingCFGSigmas: "0.6"}} {
+		if _, err := animaDefaultsOf(chat.Model{Name: "x", Settings: bad}); err == nil {
+			t.Errorf("%v: no error", bad)
+		}
 	}
 }

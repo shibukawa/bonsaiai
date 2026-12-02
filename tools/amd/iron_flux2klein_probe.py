@@ -29,10 +29,10 @@ import iron_flux2klein as k  # noqa: E402
 import iron  # noqa: E402
 import iron.functional as F  # noqa: E402
 from iron import Scratchpad  # noqa: E402
-import iron_anima  # noqa: E402
+import iron_shared  # noqa: E402
 import iron_dit  # noqa: E402
 import iron_headnorm  # noqa: E402
-from iron_anima import bf  # noqa: E402
+from iron_shared import bf  # noqa: E402
 from iron_graph import _raw, bind_device, export_graph  # noqa: E402
 
 
@@ -70,7 +70,7 @@ class Attn(iron.Graph):
         n, H, D = c.rows, c.heads, c.head_dim
         self.ks[0:n] = kk.reshape(n, H, D)
         self.vs[0:n] = v.reshape(n, H, D)
-        return iron_anima.dit_attention(q.reshape(n, H, D), self.ks[:nk], self.vs[:nk]).reshape(n, c.hidden)
+        return iron_shared.dit_attention(q.reshape(n, H, D), self.ks[:nk], self.vs[:nk]).reshape(n, c.hidden)
 
 
 class Elem(iron.Graph):
@@ -108,7 +108,7 @@ def main(argv=None) -> int:
     ap.add_argument("--cols", type=int, default=8)
     a = ap.parse_args(argv)
     k.FMT.proj = a.proj
-    iron_anima.DIT_FMT.mha = a.mha
+    iron_shared.DIT_FMT.mha = a.mha
     import iron_mha
 
     iron_mha.EXP[0] = a.exp

@@ -47,7 +47,7 @@ from iron.operators.relu import ReLU
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import iron_da3 as D  # noqa: E402
-from iron_anima import bf, command_boundary, variant_bank  # noqa: E402
+from iron_shared import bf, command_boundary, variant_bank  # noqa: E402
 from iron_da3 import PATCH, PE_IN, ConvOps, Grid, f32, pad64, padded  # noqa: E402
 from iron_graph import bind_device, export_graph, write_check  # noqa: E402
 

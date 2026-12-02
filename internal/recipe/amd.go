@@ -198,6 +198,18 @@ func (f *File) AMDKeysSource(model string) bool {
 	return ok && m.Key == KeySource
 }
 
+// AMDKeyArgs are the arguments that key model's exports for generation gen when its recipe is
+// keyed by its files (KeySource): its args as the recipe writes them (the placeholders not put
+// in: the code's values, {sizes}, are not of the recipe), then the generation's extra ones; nil
+// for another recipe.
+func (f *File) AMDKeyArgs(model, gen string) []string {
+	m, ok := f.AMDOf(model)
+	if !ok || m.Key != KeySource {
+		return nil
+	}
+	return append(slices.Clone([]string(m.Args)), f.AMDExtra(model, gen)...)
+}
+
 // AMDGenerations are the generations model's export is made for: its own, else the file's,
 // less those it skips; and the skips.
 func (f *File) AMDGenerations(model string) ([]string, []Skip) {
@@ -321,9 +333,15 @@ func (m AMDModel) ToolsHash() (string, error) {
 }
 
 // Fingerprint is what the version of a model's recipe stands for: the SHA-256 of all of it but
-// the version, in hex (testdata/amd-versions.txt).
+// the version, in hex (testdata/amd-versions.txt). A recipe keyed by its model's files
+// (KeySource) leaves its args out: they key its exports too (AMDKeyArgs), so that changing them
+// asks for no new version.
 func (m AMDModel) Fingerprint() string {
 	m.Version = 0
+	if m.Key == KeySource {
+		// the args are in the exports' key (AMDKeyArgs): another format is another export
+		m.Args, m.Variants, m.Extra = nil, nil, nil
+	}
 	b, _ := json.Marshal(m) // a map's keys in order
 	if v := finishVersions(m.Finish); v != nil {
 		b, _ = json.Marshal(struct {

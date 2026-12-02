@@ -353,7 +353,8 @@ func ImportedRecipe(m Model, target, export string) map[string]string {
 
 // sourceKey is the part of model m's files in the key of its exports for AMD's NPU when its recipe
 // is keyed by them (recipe.KeySource), nil otherwise: its repository, file, the repositories it
-// reads with it and the SHA-256 models.yaml pins (checked to be there: TestSourceKeyedPinned).
+// reads with it and the SHA-256 models.yaml pins (checked to be there: TestSourceKeyedPinned),
+// and the recipe's args (recipe.File.AMDKeyArgs).
 func sourceKey(m Model) map[string]string {
 	if m.Recipe == "" {
 		return nil
@@ -373,6 +374,8 @@ func sourceKey(m Model) map[string]string {
 	for role, repo := range m.With {
 		r["with:"+role] = repo
 	}
+	// and how it is made: the recipe's args (the formats), which change the export as the files do
+	r["args"] = strings.Join(rf.AMDKeyArgs(m.Recipe, AMDGeneration), " ")
 	return r
 }
 

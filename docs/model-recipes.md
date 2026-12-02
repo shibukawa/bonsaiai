@@ -134,11 +134,16 @@ models:
 ```
 
 - `version` は、そのレシピが作るものの版。取得元には `vN` のフォルダで置く (`converted/MODEL/amd-xdna2/EXPORT/v1`)。前は models.yaml の `targets: {amd-xdna2: {version: N}}` だった。組み込みの models.yaml には書かない (自分の定義ファイルに書けば、そちらが優先)
-- **レシピか道具を変えたら版を上げる**。版の中身は `internal/recipe/testdata/amd-versions.txt` に残してある: レシピの指紋 (`Fingerprint`) と、そのスクリプトが読む `tools/amd` のファイルの hash (`ToolsHash`: スクリプトと、それが import するモジュール、全部のカーネル。`iron_export_lm.py` はそのアーキの分、`LMHash`)。同じ版のままどちらかが変わると `go test ./internal/recipe` が落ちる。版を上げたら `go test ./internal/recipe -run TestAMDVersions -update` で書き直す
+- **レシピか道具を変えたら版を上げる**。版の中身は `internal/recipe/testdata/amd-versions.txt` に残してある: レシピの指紋 (`Fingerprint`) と、そのスクリプトが読む `tools/amd` のファイルの hash (`ToolsHash`: スクリプトと、それが import するモジュール、それらが名指しするカーネル。`iron_export_lm.py` はそのアーキの分、`LMHash`)。同じ版のままどちらかが変わると `go test ./internal/recipe` が落ちる。版を上げたら `go test ./internal/recipe -run TestAMDVersions -update` で書き直す
 - **ピンはその版のもの**。ピンのフォルダの版 (`vN`) がモデルの版と違うと、そのピンは取らない (`chat.Pin.OfVersion`)。版を上げると、前のピンの書き出しではなく、その版のものを作るか取る。組み込みのピンがどれもその版のものであることは `go test ./internal/chat` (TestPinsOfVersion) が見る。レシピより前にピンした `v0-HASH` は版 1 のものとみなす
 - 版を上げたら、作り直して置き、ピンし直す (`bonsaiai-dev models package MODEL/amd-xdna2`、`bonsaiai-dev models pin MODEL`)。手元で確かめるときは、手元の前の書き出し (`~/.cache/bonsaiai/entries/amd-xdna2/EXPORT`) を消してから作り直す
 - `vN` は道具の hash によらず取られる (キーの比べから道具を除く)。道具が変わったことは、上の `ToolsHash` で版を上げさせて知らせる
-- **作るものが変わらないとわかるなら、版を上げずに `-update` だけでよい** (Apple の `CodeHash` と同じ)。`iron_anima.py` は、ほかの 23 本のスクリプトが部品として import するので、どこを変えても AMD のほぼ全部のモデルの `ToolsHash` が変わる。2026-12-02 に `iron_anima.py` から `--dit` の既定とテキストエンコーダーのファイルの名前を外したときは、変えたのが `main()` の引数と、`main()` からだけ呼ぶ `export_text` だけだった (import しても `main()` は走らない) ので、Anima のほかの 26 モデルは `-update` だけにした。PR にそう書く
+- **作るものが変わらないとわかるなら、版を上げずに `-update` だけでよい** (Apple の `CodeHash` と同じ)。PR にそう書く
+- **ハッシュは、そのモデルが読むものだけを見る** (2026-12-02)。一つのモデルのための変更が、ほかのモデルの版を動かさないように:
+  - **カーネル**: `ToolsHash` に入るのは、スクリプトとそれが import するモジュールが名指しするカーネル (`kernels/NAME.cc`) と、それらが `#include` する `kernels/` のヘッダーだけ (`amdtools.kernelsOf`)。部品から組み立てる名前 (`f"{fmt}_mv.cc"`) は、合うもの全部 (`q4_mv.cc`、`q6_mv.cc`、`q8_mv.cc`)。どのモジュールも名指ししないカーネルがあると `go test ./tools/amd` (TestKernelsNamed) が落ちる。前は全部のカーネルが全部のモデルに入っていて、どこからも使わない `dwconv3.cc` も消せなかった (消した)
+  - **共通の部品**: 画像などのスクリプトが共通に使う部品 (重みの読み込み、bf16、DiT の注意、Qwen-Image の VAE の段、`PREC`、`DIT_FMT`) は `iron_shared.py` にある。前は `iron_anima.py` にあり、23 本のスクリプトがそれを import していたので、Anima の書き出しの引数を一つ変えても AMD のほぼ全部のモデルの `ToolsHash` が変わった。`iron_anima.py` には Anima の書き出しだけが残る
+  - **チャットのモデルのアーキテクチャ**: `LMHash` が読むモジュールは、`iron_export_lm.py` の `MODELS` のエントリのモジュールから import をたどる (`amdtools.lmRoot`)。Go の表 (`lmArch`) はなくした。新しいアーキテクチャは Python だけで足せる。ただし `iron_export_lm.py` 自体はどのチャットのモデルも読むので、そこを直せばチャットのモデル全部の `LMHash` が変わる
+  - このとき (カーネルの選び方、`iron_shared.py` への移動、`lmArch` をなくす) は作るものが変わらないので、AMD の全部のモデルを `-update` だけにした
 - まだ見ないもの: コードや models.yaml から入る値 (`{sizes}` の大きさ、`{size}`、`{outputs}`)。これを変えたときは、手で版を上げる
 - 版 1 は、models.yaml の `amd_export` と Go のコードからレシピに移したときのもの (2026-11-23)。作るものは同じ (作り直してバイトまで同じことを見た) なので、作り直さず、取得元のピンした書き出しを `v1` にコピーして版だけ書き換え、ピンを `v1` に移す。2026-11-23 は 12 個 (LFM3 の 4 つ、Gemma 4 の 2 つ、Qwen3.5 の 3 つ、gpt-oss-20b の 2 つ、Qwen3.6-35B-A3B の q4) を移したところで NAS が書き込みを受けなくなった。残りの 34 個のピンは前の `v0-…` のまま (ピンはフォルダの名前によらず中身の digest で取るので、そのままで動く)
 
@@ -150,13 +155,14 @@ models:
       version: 4
       script: iron_anima.py
       args: ["{in}", "{out}", --size, "{sizes}", --dit, "{dit}", --text-encoder, qwen_3_06b_base.safetensors]
-      key: source       # 書き出しのキーに、モデルのファイル (models.yaml) を入れる
+      key: source       # 書き出しのキーに、モデルのファイル (models.yaml) と args を入れる
 ```
 
 - 手で作った書き出し (`iron-import`、名前で探すもの) のキーに、Core AI の書き出しと同じく、モデルの元のデータを入れる: models.yaml の取得元 (`from`)、`file`、`with`、`sha256` (`chat.ImportedRecipe`)。それらの digest (`data`) の頭 8 桁を、取得元のフォルダの名前に付ける (`converted/Anima-Turbo/amd-xdna2/anima-turbo.amd-npu2/v4-1a2b3c4d`)
 - **モデルの新しいリリースへの差し替えは models.yaml だけ** (Anima-Turbo v1.1 → v1.2、2026-12-02)。`file` と `sha256` を書き換えると、キーとフォルダが変わるので、前のリリースの書き出しは取らずに、新しいものを取ってくるか作る。レシピも `tools/amd` も変わらないので、版 (`version`) は上げない (`TestAMDVersions` は落ちない)。前のリリースの書き出しは取得元の隣のフォルダに残るので、前の BonsaiAI はそれを使い続ける
 - 手元の書き出し (`entries/amd-xdna2/NAME.amd-npu2`) のうち、`entry.json` の元のデータが models.yaml と違うもの (前のリリース、`key` の前に作ったもの) は古いとして飛ばし、取り直すか作り直す (`chat.staleSource`)。`entry.json` のない手作りのもの (`~/models` など) は、`dit_blocks` の manifest の `checkpoint` (書き出したファイルの名前) が models.yaml の `file` と違えば使わない (`chat.OfModelFile`)。違うリリースのものを、新しいリリースとして取得元に置かないように
 - `key: source` のモデルは、models.yaml の `sha256` で `file` を固定する (`TestSourceKeyedPinned`)。ファイルの名前が同じまま中身が変わっても、キーが変わるように
+- **作り方の選択 (量子化、精度、プログラムの分け方) もレシピの args に書き、スクリプトの既定に任せない**。`key: source` のレシピの args は書き出しのキー (`args`、フォルダの digest) に入り、指紋 (`Fingerprint`) には入らない: args を変えると別の書き出しになり、版は上げない。スクリプトの既定を変えると、そのスクリプトを読む全部のモデルの `ToolsHash` が変わる (`DIT_FMT` は `iron_shared.py` にあり、FLUX なども読む)
 - **モデルのファイルの名前を、スクリプトにも Go にも書かない**。リリースが変わるたびに、ハッシュ (`ToolsHash`、`CodeHash`) が変わってしまう。`iron_anima.py` (と `anima_gptq.py`、`tools/ref/ref_anima.py`) の `--dit` と `--text-encoder` には既定がなく、レシピが渡す: `{dit}` は models.yaml の `file`、テキストエンコーダーはレシピの引数
 - 落とすファイルは models.yaml の `sha256` が決める (`chat.PinnedFiles`): `ROLE/FILE` は `with` の ROLE のリポジトリのファイル、ほかはモデルのリポジトリのもの。リポジトリの名前も models.yaml (`from`、`with`) から取る (`prep.animaRoot`、`bonsaiai-dev sources import` の Anima のフォルダ)。書き出しがないときのエラーは、レシピから手で作るコマンドを組み立てる
 - 新しいリリースのファイルが、取得元やこのマシンの lock のコミットにないとき (リポジトリにあとから足されたとき) は、HF の今のコミットにあって sha256 が models.yaml と同じなら、そこから取る。このマシンの lock はそのコミットに移る。取得元の lock は動かないので、`bonsaiai-dev sources update OWNER/NAME` で動かす (動かすまでは、取得元のある機械は実行のたびに手元のファイルの SHA-256 を確かめ直す)
@@ -284,7 +290,7 @@ FLUX.2 klein の VAE は、M3 で端末がコンパイルすると初回に 10 �
 - **変換の設定 (Apple)**: 画像のモデルのほかは、値がまだコードにある。次に視覚と音声 (検出、姿勢、深度、OCR、MOSS、Magenta、Whisper、TTS)、そのあと言語モデル (prefill の長さ、区切りの段) を `convert` に移す。MOSS の DiT の段の数や形式は、動かすときと AMD の書き出しも読むので、manifest に書いてから移す
 - **動かすときにも読む値**: 量子化の形式 (`npu.apple.formats`)、FLUX.2 klein の編集の組み合わせなど。models.yaml に残す
 - **AMD の xdna1**: レシピは書けるが、BonsaiAI が `amd-xdna1` の書き出しを読んで動かすところ (`.amd-npu1` の名前、`cache.AMDTarget` の世代ごとの切り替え、`iron_export_lm.py` の xclbin を段ごとにした書き出しの読み込み) がまだない。xdna1 の機械で確かめてから `recipe.Built` に足す
-- **AMD の書き出しのキー**: 手で作った書き出し (DA3、SigLIP2 など。Anima は `key: source`) のキーはいまも名前だけで、ほかの多くもコードの版だけ。レシピの args を変えても、ピンのないものは前の書き出しを取ってしまう。args をキーに入れる (取得元の書き出しを作り直してピンし直すことになる)
+- **AMD の書き出しのキー**: 手で作った書き出し (DA3、SigLIP2 など。Anima は `key: source` で元のデータと args も入る) のキーはいまも名前だけで、ほかの多くもコードの版だけ。レシピの args を変えても、ピンのないものは前の書き出しを取ってしまう。args をキーに入れる (取得元の書き出しを作り直してピンし直すことになる)
 - **道具の版 (AMD)**: mlir-aie と Python の版 (`tools.iron`)
 - **Core AI の書き出しの固定**: `bonsaiai-dev models pin` は AMD だけ
 
