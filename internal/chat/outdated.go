@@ -115,7 +115,7 @@ func checkExport(ctx context.Context, dir string, sources bool) (cache.ExportSta
 		m := modelNamed(e.Model)
 		var r map[string]string
 		if e.Kind == ExpertsKind {
-			r = expertsRecipe(ctx, m, repo)
+			r = expertsRecipe(ctx, m, repo, e.Recipe["derived"] != "")
 		} else {
 			r = derivedRecipe(ctx, m, repo)
 		}

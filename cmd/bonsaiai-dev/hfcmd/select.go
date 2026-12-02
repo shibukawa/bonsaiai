@@ -401,6 +401,30 @@ func rows(ctx context.Context, ls []shared.Source, only int, m chat.Model, loose
 			tables = append(tables, f)
 		}
 	}
+	// what the host reads beside them: the pack of the experts the CPU runs (gpt-oss's, Qwen3.6's
+	// of its derived checkpoint) and the tokenizer's binary file, so that a Mac runs the model
+	// from these entries without its checkpoint (Qwen3.6's release: 72 GB)
+	derived, packed := false, false
+	for _, dir := range slices.Sorted(mapKeys(held["any"])) {
+		_, e, err := readEntry(ctx, ls[held["any"][dir]], dir)
+		if err != nil {
+			continue
+		}
+		derived = derived || e.Kind == chat.DerivedKind
+		want, ok := chat.HostWant(ctx, m, e)
+		if !ok || seen[want.Path] {
+			continue
+		}
+		if f, ok := lookup(ctx, ls, only, want, held["any"], loose); ok {
+			seen[want.Path] = true
+			tables = append(tables, f)
+			packed = packed || want.Kind == chat.ExpertsKind
+		}
+	}
+	if derived && !packed && len(apple.entries) > 0 {
+		// without it a Mac derives the checkpoint from the release (Qwen3.6: 72 GB read)
+		apple.why = append(apple.why, fmt.Sprintf("bonsaiai-dev models package %s/coreai: the pack of its experts (from its derived checkpoint) goes in the sources", m.Name))
+	}
 	if len(apple.entries) > 0 {
 		apple.entries = append(apple.entries, tables...)
 	}

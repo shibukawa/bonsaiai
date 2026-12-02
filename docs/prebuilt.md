@@ -71,6 +71,8 @@ amd-xdna2/Qwen3.5-0.8B.amd-npu2-q6/v1/
 coreai/Qwen3.5-0.8B.coreai/v1/{entry.json,files.tar.zst}
 coreai-h14g/flux.2-klein-4b-...-v1.coreai/v0-1a2b3c4d/{entry.json,prebuilt.tar.zst}
 any/tables.safetensors/v0-5e6f7a8b/{entry.json,tables.safetensors}
+any/tokenizer/v0-b841e97e/{entry.json,files.tar.zst}             tokenizer の binary (Mac が tokenizer.json を元から取らない)
+any/Qwen3.6-35B-A3B/v0-207ccf5b/{entry.json,files.tar.zst}       CPU が回す専門家の pack (gpt-oss、Qwen3.6。Mac が checkpoint を読まない)
 ```
 
 - 中は取得元の `converted/MODEL/` の下と同じ並び。HF のパス `TARGET/EXPORT/VERSION/FILE` = 取得元の `converted/MODEL/TARGET/EXPORT/VERSION/FILE`
