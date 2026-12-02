@@ -1,19 +1,22 @@
 ---
 title: BonsaiAI のしくみ
-description: BonsaiAI の部品とそのつながり — コマンドとアプリ、bonsaiaid、モデルのキャッシュ、NPU ごとのバックエンド。
+description: BonsaiAI の 5 つの層 — アプリ、Go のライブラリ ai、bonsaiaid、モデルの置き場、NPU ごとのバックエンド。
 sidebar:
   label: しくみ
   order: 0
 ---
 
-BonsaiAI は 4 つの層でできています。下の 3 つは、そのユーザーのプログラムすべてで共有します。
+BonsaiAI は 5 つの層でできています。コマンドもほかと同じアプリで、自分のアプリが使うのと同じ Go のライブラリの上に作られています。
 
 | 層 | 何か |
 |---|---|
-| **コマンドとアプリ** | `bonsaiai-chat`、`bonsaiai-image`、`bonsaiai-audio`、`bonsaiai-server` と、Go のパッケージ `ai` で作ったアプリ。用途 (`chat`、`translate`、`image`) でモデルを頼み、返ってきたものを表示します。 |
-| **bonsaiaid** | ユーザーごとに 1 つの、NPU とモデルを受け持つプロセス。モデルを落として準備し、すべてのプログラムのために 1 度だけ読み込み、NPU を呼び出しごとに順に渡します。[詳しく](/bonsaiai/ja/architecture/bonsaiaid/) |
+| **アプリ** | `bonsaiai-chat`、`bonsaiai-image`、`bonsaiai-audio`、`bonsaiai-server`、[サンプル](/bonsaiai/ja/samples/)、そして自分のアプリ。 |
+| **Go のライブラリ `ai`** | どのアプリもこの上に作られています。用途 (`chat`、`translate`、`image`) でモデルを指し、この機械のメモリに合わせて計画・準備し、つないで流します ([ライブラリ](/bonsaiai/ja/library/))。実際の仕事は bonsaiaid に渡します。 |
+| **bonsaiaid** | ユーザーごとに 1 つの、NPU とモデルを受け持つプロセス。モデルを落として準備し、すべてのアプリのために 1 度だけ読み込み、NPU を呼び出しごとに順に渡します。[詳しく](/bonsaiai/ja/architecture/bonsaiaid/) |
 | **モデルの置き場** | ディスクの 1 つのキャッシュ。モデルは Hugging Face の BonsaiAI のリポジトリか、ネットワーク内のキャッシュ (S3、NFS、WebDAV) から、この機械の NPU 向けに変換済みで来ます。[詳しく](/bonsaiai/ja/architecture/model-data/) |
 | **NPU ごとのバックエンド** | Apple の Neural Engine は Core AI、AMD の XDNA は `amdxdna` ドライバー、Intel の NPU は Level Zero、Qualcomm の Hexagon は QNN。Go で書かれ cgo を使わず、ベンダーのライブラリは実行時に読み込みます。 |
+
+上の 2 つは各アプリのプロセスの中に、下の 3 つはそのユーザーのすべてのアプリで共有します。
 
 ## 守っていること
 
