@@ -1,6 +1,7 @@
 package xdna
 
 import (
+	"runtime"
 	"sync"
 	"syscall"
 	"unsafe"
@@ -8,11 +9,62 @@ import (
 
 // OpenNode opens an amdxdna device node such as /dev/accel/accel0.
 func OpenNode(path string) (Driver, error) {
-	fd, err := syscall.Open(path, syscall.O_RDWR|syscall.O_CLOEXEC, 0)
+	fd, err := openRetrying(func() (int, error) {
+		return openUnpreempted(path)
+	})
 	if err != nil {
 		return nil, err
 	}
 	return &node{fd: fd}, nil
+}
+
+// openUnpreempted opens path for reading and writing with SIGURG, the Go runtime's preemption
+// signal, blocked on the thread that opens it. amdxdna's open binds the process to the NPU's
+// IOMMU (SVA), and a signal interrupts that: the kernel logs "SVA bind device failed, ret -4"
+// and "PASID unavailable and carveout not configured", and open fails with EINVAL, not EINTR.
+// "bonsaiai models prepare" failed so with "loading ... once: invalid argument". Opening the node
+// in a loop for 60 s while other goroutines ran failed 5 to 1182 times in about 25000 without
+// the mask (Ryzen AI 9 365, 2026-12-02), never with it. A SIGURG that comes meanwhile waits
+// until the mask is put back (a preemption is only a request).
+func openUnpreempted(path string) (int, error) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	set := uint64(1) << (uint(syscall.SIGURG) - 1)
+	var old uint64
+	if _, _, e := syscall.RawSyscall6(syscall.SYS_RT_SIGPROCMASK, sigBlock,
+		uintptr(unsafe.Pointer(&set)), uintptr(unsafe.Pointer(&old)), 8, 0, 0); e != 0 {
+		return syscall.Open(path, syscall.O_RDWR|syscall.O_CLOEXEC, 0)
+	}
+	defer syscall.RawSyscall6(syscall.SYS_RT_SIGPROCMASK, sigSetmask,
+		uintptr(unsafe.Pointer(&old)), 0, 8, 0, 0)
+	return syscall.Open(path, syscall.O_RDWR|syscall.O_CLOEXEC, 0)
+}
+
+// rt_sigprocmask's how (linux/signal.h): the same on every architecture Linux runs amdxdna on
+const (
+	sigBlock   = 0
+	sigSetmask = 2
+)
+
+// openTries is how many times openRetrying opens the node before it gives up.
+const openTries = 8
+
+// openRetrying calls open until it succeeds, fails otherwise than by a signal, or has been tried
+// openTries times: for a signal other than SIGURG (openUnpreempted), whose interrupted SVA bind
+// fails the open with EINVAL. An EINVAL that stays (no PASID at all) still comes back after the
+// tries.
+func openRetrying(open func() (int, error)) (int, error) {
+	var err error
+	for range openTries {
+		var fd int
+		if fd, err = open(); err == nil {
+			return fd, nil
+		}
+		if err != syscall.EINTR && err != syscall.EINVAL {
+			return -1, err
+		}
+	}
+	return -1, err
 }
 
 type node struct {
