@@ -113,6 +113,25 @@ type Model struct {
 	Apple    *Apple    `yaml:"apple"`
 	AMD      *AMDModel `yaml:"amd"`
 	Qualcomm *Qualcomm `yaml:"qualcomm"`
+	Intel    *Intel    `yaml:"intel"`
+}
+
+// Intel is how a model's programs for Intel's NPU (OpenVINO IR) are written: Convert, the values
+// its conversion is made with, by the same names as apple.convert (format; Anima's text_format,
+// dit_format, qchunk, format_for). The IR is converted on each machine at its first run and not
+// put in the sources, so it has no version: the values that change the programs are in the
+// exports' names (a format, Anima's formats and group), and another value makes another export.
+// A model without one is converted as its code says.
+type Intel struct {
+	Convert Convert `yaml:"convert"`
+}
+
+// IntelConvertOf is model's intel.convert (empty when it has none).
+func (f *File) IntelConvertOf(model string) Convert {
+	if m, ok := f.Models[model]; ok && m.Intel != nil && m.Intel.Convert != nil {
+		return m.Intel.Convert
+	}
+	return Convert{}
 }
 
 // Qualcomm is how a chat model is made for Qualcomm's Hexagon NPU: Version, the version of its
@@ -215,6 +234,11 @@ func Parse(name string, raw []byte) (*File, error) {
 				return nil, fmt.Errorf("recipe: %s: %w", name, err)
 			}
 			if err := checkFinish("models."+m+".apple.finish", a.Finish); err != nil {
+				return nil, fmt.Errorf("recipe: %s: %w", name, err)
+			}
+		}
+		if i := f.Models[m].Intel; i != nil {
+			if err := i.Convert.check("models." + m + ".intel.convert"); err != nil {
 				return nil, fmt.Errorf("recipe: %s: %w", name, err)
 			}
 		}
