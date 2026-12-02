@@ -12,7 +12,8 @@ import (
 // embedding, transcribe, and the speech of LFM3-Audio's TTS) has its formats in its recipe, for
 // the Neural Engine and for Intel's NPU, so that none takes the architecture's fallback; the
 // rules of formats some take ride along (gpt-oss's attention and head, Qwen3.6's head). The Hexagon
-// NPU's is its GraphNPU's (fp16), none in a recipe.
+// NPU's is the recipe's qualcomm.convert for the models of LFM3 (int8: the HTP's integer path),
+// else its GraphNPU's (fp16), none in a recipe.
 func TestRecipeFormats(t *testing.T) {
 	kinds := []Kind{KindChat, KindDecision, KindEmbed, KindTranscribe, KindSpeech}
 	n := 0
@@ -30,8 +31,12 @@ func TestRecipeFormats(t *testing.T) {
 				t.Errorf("%s: %s for Intel's NPU, which reads no lookup tables", m.Name, f)
 			}
 		}
-		if RecipeValue(m.Name, m.Repo, "qnn", "format") != "" {
-			t.Errorf("%s: a format for the Hexagon NPU", m.Name)
+		want := ""
+		if strings.HasPrefix(m.Name, "LFM3-") || strings.HasPrefix(m.Name, "d1-") {
+			want = "int8"
+		}
+		if got := RecipeValue(m.Name, m.Repo, llm.BackendQNN, "format"); got != want {
+			t.Errorf("%s: %q for the Hexagon NPU, want %q", m.Name, got, want)
 		}
 	}
 	if n < 20 {

@@ -85,7 +85,7 @@ func (Provider) Open(_ context.Context, info types.DeviceInfo, opts backend.Opti
 	// the HTP compiler's highest optimization by default: LFM3-1.7B's integer path (int8 weights,
 	// 16 bit activations) 36.4 → 42.9 tokens/s a short answer, 36.5 → 49.5 after 5.5K tokens, its
 	// 5508 tokens of prompt 7.4 → 5.1 s, at a longer first compile (BONSAIAI_DEV=qnn.opt=N)
-	qnnlower.Optimization = devenv.Int("qnn.opt", 3)
+	qnnlower.Optimization = OptLevel()
 	if us := devenv.Int("qnn.poll", 0); us > 0 { // BONSAIAI_DEV=qnn.poll=US (with qnn.perf=poll)
 		qnn.PollMicros = uint32(us)
 	}

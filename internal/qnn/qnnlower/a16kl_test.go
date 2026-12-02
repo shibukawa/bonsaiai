@@ -125,11 +125,11 @@ func TestA16KL(t *testing.T) {
 	}
 	fp16 := convert("fp16")
 	int8p := convert("int8")
-	cseqs, err := calib.Seqs(tok)
+	cseqs, err := calib.Seqs(tok, 256)
 	if err != nil {
 		t.Fatal(err)
 	}
-	ranges, err := calib.Measure(context.Background(), mdl, w, llm.Options{Format: "int8", FormatFor: formatFor, Params: map[string]string{}}, cseqs, os.Stderr)
+	ranges, err := calib.Measure(context.Background(), mdl, w, llm.Options{Format: "int8", FormatFor: formatFor, Params: map[string]string{}}, cseqs, 2, os.Stderr)
 	if err != nil {
 		t.Fatal(err)
 	}

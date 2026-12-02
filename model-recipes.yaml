@@ -106,6 +106,25 @@
 #   For iron_export_lm.py the args but {in} and {out} name the export (-q4, -p16) and key it in
 #   the sources; for the others the code's version (ExportVersion) keys it, and for
 #   iron_flux2klein.py, iron_flux3klein.py and iron_moss_sfx.py the args too
+#   qualcomm    what every chat model's packages for Qualcomm's Hexagon NPU are made with (the
+#               programs converted, calibrated and compiled for an HTP: qnn-ARCH):
+#     code      the Go packages (or files) beside a model's apple.code that write its packages:
+#               the lowering to QNN's graphs, the calibration, the attention of one chunk, the
+#               compiler's settings
+#     calibration  how the ranges of the activations of the integer path (int8 weights, 16 bit
+#               activations) are measured on the CPU at the conversion (internal/llm/calib):
+#               tokens of each text, the ranges times margin (for texts unlike them)
+#   models.NAME.qualcomm:
+#     version   the version of its packages (the sources keep them as vN:
+#               converted/MODEL/qnn-v81/chat/vN). Raise it whenever its convert, the
+#               calibration or its code (its apple.code, qualcomm's code and its own) changes what
+#               they hold: internal/recipe/testdata/qualcomm-versions.txt holds what each version
+#               is, and its test fails on a change under the same version. A model of none has
+#               its packages as v0-HASH
+#     convert   the values its programs for the Hexagon NPU are converted with, by apple.convert's
+#               names: format (int8: the HTP's integer path with the calibration's ranges; else
+#               the Hexagon NPU's graph format, fp16)
+#     code      the Go packages that write them, after its apple.code and qualcomm's code
 version: 1
 
 tools:
@@ -174,6 +193,15 @@ amd:
   extra:
     # every script takes --device (npu2 by default)
     xdna1: [--device, npu1]
+
+qualcomm:
+  # the conversion's MIL and weights, the lowering to QNN's graphs (int8 linears on 16 bit
+  # activations, gated MLPs on integers, DepthWiseConv2d), the calibration, the attention of one
+  # chunk (paged.Single) and the compiler's optimization level (internal/backend/qnn/opt.go)
+  code: [internal/mlpackage, internal/llm/manifest.go, internal/llm/weights.go, internal/qnn/qnnlower, internal/llm/calib, internal/chat/qnncalib.go, internal/backend/qnn/opt.go]
+  # 256 tokens of each text (English, Japanese and Go), the ranges times 2: KL 0.015 against the
+  # CPU's fp32 on LFM3-1.7B (docs/design/quantization.md)
+  calibration: {tokens: 256, margin: 2}
 
 models:
   FLUX.2-klein-4B:
@@ -312,7 +340,11 @@ models:
     qualcomm:
       # the package compiled for an HTP (qnn-ARCH: contexts, tables, config, tokenizer;
       # docs/design/distribution.md, Qualcomm packages)
-      version: 1
+      # 2: int8 weights on 16 bit activations with the calibration's ranges, the attention of one
+      # chunk (paged.Single), the HTP's optimization level 3 (PR #484)
+      version: 2
+      # the HTP's integer path (moved from the code, llm.GraphNPU's formats of architectures)
+      convert: {format: int8}
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
       convert: {format: lut6, quant: kmeans-minmax}
@@ -343,6 +375,10 @@ models:
     intel:
       convert: {format: int8}
   LFM3-VL-2B:
+    qualcomm:
+      # the HTP's integer path, as LFM3-1.7B (moved from the code, llm.GraphNPU's formats of
+      # architectures); no version: its packages are not shared yet (v0-HASH)
+      convert: {format: int8}
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
       convert: {format: lut8, quant: kmeans-minmax}
@@ -370,6 +406,10 @@ models:
     intel:
       convert: {format: int8}
   LFM3-Audio-2B:
+    qualcomm:
+      # the HTP's integer path, as LFM3-1.7B (moved from the code, llm.GraphNPU's formats of
+      # architectures); no version: its packages are not shared yet (v0-HASH)
+      convert: {format: int8}
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
       convert: {format: lut8, quant: kmeans-minmax}
@@ -409,6 +449,10 @@ models:
     intel:
       convert: {format: int8}
   LFM3-Omni-2B:
+    qualcomm:
+      # the HTP's integer path, as LFM3-1.7B (moved from the code, llm.GraphNPU's formats of
+      # architectures); no version: its packages are not shared yet (v0-HASH)
+      convert: {format: int8}
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
       convert: {format: lut8, quant: kmeans-minmax}
@@ -724,6 +768,10 @@ models:
     intel:
       convert: {format: int8}
   d1-2B:
+    qualcomm:
+      # the HTP's integer path, as LFM3-1.7B (moved from the code, llm.GraphNPU's formats of
+      # architectures); no version: its packages are not shared yet (v0-HASH)
+      convert: {format: int8}
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
       convert: {format: lut8, quant: kmeans-minmax}
@@ -745,6 +793,10 @@ models:
     intel:
       convert: {format: int8}
   d1-Omni-2B:
+    qualcomm:
+      # the HTP's integer path, as LFM3-1.7B (moved from the code, llm.GraphNPU's formats of
+      # architectures); no version: its packages are not shared yet (v0-HASH)
+      convert: {format: int8}
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
       convert: {format: lut8, quant: kmeans-minmax}
@@ -793,6 +845,10 @@ models:
     intel:
       convert: {format: int8}
   LFM3-Audio-2B-TTS:
+    qualcomm:
+      # the HTP's integer path, as LFM3-1.7B (moved from the code, llm.GraphNPU's formats of
+      # architectures); no version: its packages are not shared yet (v0-HASH)
+      convert: {format: int8}
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
       convert: {format: lut8, quant: kmeans-minmax}

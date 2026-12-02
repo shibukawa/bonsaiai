@@ -10,7 +10,6 @@ import (
 
 	"github.com/shibukawa/bonsaiai/internal/backend"
 	"github.com/shibukawa/bonsaiai/internal/cache"
-	devenv "github.com/shibukawa/bonsaiai/internal/dev"
 	"github.com/shibukawa/bonsaiai/internal/qnn"
 	"github.com/shibukawa/bonsaiai/internal/qnn/qnnlower"
 )
@@ -71,7 +70,7 @@ func Prebuild(ctx context.Context, cacheDir, pkg, out string) error {
 	if err != nil {
 		return err
 	}
-	qnnlower.Optimization = devenv.Int("qnn.opt", 0) // as Open
+	qnnlower.Optimization = OptLevel() // as Open
 	d := &device{api: api, b: b, opts: backend.Options{CacheDir: cacheDir}}
 	var bin, raw []byte
 	var key string

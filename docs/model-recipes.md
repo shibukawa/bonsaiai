@@ -281,17 +281,30 @@ models:
 
 ### Qualcomm (`qualcomm`)
 
-Hexagon NPU の HTP 向けにコンパイルしたチャットのモデルのパッケージ (`qnn-ARCH`) の版だけを書く。
+Hexagon NPU の HTP 向けにコンパイルしたチャットのモデルのパッケージ (`qnn-ARCH`) の作り方を書く。Apple の節と同じように、モデルを足したり直したりするときにコードを変えずに済むよう、モデルごとの値はここに置く (2026-12-02 にコードから移した)。
 
 ```yaml
+qualcomm:
+  # パッケージを書くコード (モデルの apple.code に足す): MIL と重み、QNN のグラフへの下ろし方、
+  # 較正、1 つの塊の attention、コンパイラの最適化のレベル
+  code: [internal/mlpackage, internal/llm/manifest.go, internal/llm/weights.go, internal/qnn/qnnlower, internal/llm/calib, internal/chat/qnncalib.go, internal/backend/qnn/opt.go]
+  calibration: {tokens: 256, margin: 2}   # 整数の経路の活性の範囲の測り方
+
 models:
   LFM3-1.7B:
     qualcomm:
-      version: 1    # パッケージの版。取得元では converted/LFM3-1.7B/qnn-v81/chat/v1
+      version: 2                 # パッケージの版。取得元では converted/LFM3-1.7B/qnn-v81/chat/v2
+      convert: {format: int8}    # 重みの形式 (int8: HTP の整数の経路)。書かなければ GraphNPU の fp16
+      # code: [...]              # このモデルだけのコード (apple.code と qualcomm.code の後に)
 ```
 
-- 作るのは `bonsaiai-dev models package MODEL/qnn-ARCH` (その HTP の Snapdragon で)。どの HTP のパッケージにも同じ版が効く (`targets.qnn`)
-- 鍵にはファイルのコミットを入れない (パッケージはネットなしで動く)。元のファイル、パッケージの中身、変換やコンパイルの仕方が変わったら版を上げる。版がなければ `v0-HASH`
+- **`convert`**: `apple.convert` と同じ名前で、Hexagon NPU 向けの変換の値を書く。いまは `format` だけ (`chat.RecipeValue` が読む)。LFM3 の系統 (LFM3-1.7B、VL、Audio、Audio の TTS、Omni、d1) が `int8`。前はコード (`llm.GraphNPU` のアーキテクチャごとの形式) にあった。models.yaml の `settings` の `format` が先。レシピのない変換 (`bonsaiai-dev convert` で手で作るとき) は GraphNPU の `fp16`
+- **`calibration`** (ファイル全体だけ。利用者の層には書けない): int8 の重みに 16 ビットの活性を掛ける経路の、活性の範囲の測り方。変換のときに CPU で測り (`internal/llm/calib`)、プログラムの `qnn-ranges.json` に書く。各テキストの `tokens` 個のトークンを読み、範囲を `margin` 倍する。書かなければ 256 と 2
+- **`version`**: パッケージの版。上げるのは、`convert`、`calibration`、またはパッケージを書くコードが変わって中身が変わったとき。パッケージを書くコードは、モデルの `apple.code` (アーキテクチャの変換。Core AI と共有)、`qualcomm.code`、モデルの `qualcomm.code` の順。`internal/recipe/testdata/qualcomm-versions.txt` に版ごとの指紋 (`QualcommFingerprint`: `convert` と `calibration`) とコードの hash (`CodeHash`) があり、同じ版のまま変わると `TestQualcommVersions` が落ちる。版を上げてから `go test ./internal/recipe -run TestQualcommVersions -update`。版がないモデルのパッケージは `v0-HASH`
+- パッケージの鍵には、モデルの元のファイル、動かすときの設定、`qnnPrebuiltVersion`、`qnnlower.FormatVersion`、コンパイラの最適化のレベル (`qnnbackend.OptLevel`)、レシピの指紋が入る。利用者の層で `convert` を変えると、別のパッケージになる
+- コンパイラの最適化のレベルは、端末のコンパイルとパッケージ作り (`Prebuild`) で同じものを使う (`internal/backend/qnn/opt.go` の `DefaultOpt` = 3。`BONSAIAI_DEV=qnn.opt=N` で変える)。レシピには書かない。端末で動かすときにも読む値で、`internal/recipe` は QNN のバックエンドを読み込むので、逆向きには読めないため
+- バックエンド全体の決まり (いちばん短い塊 512、1 つの塊の attention の形 `paged.Single`、形式の確かめ) は `internal/llm/backends.go` の `GraphNPU` に残す。モデルによらないので、モデルを足しても変わらない
+- 作るのは `bonsaiai-dev models package MODEL/qnn-ARCH` (その HTP の Snapdragon で)。どの HTP のパッケージにも同じ版が効く (`targets.qnn`)。鍵にはファイルのコミットを入れない (パッケージはネットなしで動く)
 - いまは dense のモデルだけ。中身と取り方は [design/distribution.md](design/distribution.md) の Qualcomm packages
 
 ## 3. 通らないプログラムがあったとき

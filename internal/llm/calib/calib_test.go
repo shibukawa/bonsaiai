@@ -39,7 +39,7 @@ func TestMeasure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	seqs, err := Seqs(tok)
+	seqs, err := Seqs(tok, 256)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +47,7 @@ func TestMeasure(t *testing.T) {
 	if format == "" {
 		format = "int8"
 	}
-	r, err := Measure(context.Background(), mdl, w, llm.Options{Format: format, Params: map[string]string{}}, seqs, os.Stderr)
+	r, err := Measure(context.Background(), mdl, w, llm.Options{Format: format, Params: map[string]string{}}, seqs, 2, os.Stderr)
 	if err != nil {
 		t.Fatal(err)
 	}

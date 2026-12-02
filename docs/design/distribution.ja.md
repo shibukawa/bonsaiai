@@ -109,7 +109,7 @@ converted/MODEL/TARGET/EXPORT/VERSION/   変換結果。entry.json を最後に�
 | 表 (`kind: tables`、`chat.Tables`) | モデルの部分、アーキテクチャ、表の名前、`tablesVersion` |
 | GPTQ の codes (`kind: codes`、`converted/MODEL/any/codes-HASH`) | モデルの部分と index.json のハッシュ |
 | Core AI の prebuilt (`coreai.ProgramsDigest`) | 各 `.aimodel` の場所と `main.hash` の sha256、アーキテクチャ、書き出しの名前 |
-| Qualcomm のパッケージ (`chat.qnnPlace`、`kind: qnn-prebuilt`) | モデル、models.yaml が書くリポジトリ (固定した revision 込み)、固定した sha256、一緒に読むリポジトリ、実行の設定 (形式、文脈、paged、いちばん短い塊、下書き、MTP、prefill、tier、codes、format-for)、HTP のアーキテクチャ、`qnnPrebuiltVersion`、`qnnlower.FormatVersion`、最適化の段階 (`BONSAIAI_DEV=qnn.opt`)。ファイルのコミットは入れない (lock にも Hugging Face にも聞かず、パッケージはネットなしで動く)。ドライバも入れない (読むときに context を確かめる)。パッケージの中身が変わったら版 (model-recipes.yaml の `models.NAME.qualcomm.version`) を上げる |
+| Qualcomm のパッケージ (`chat.qnnPlace`、`kind: qnn-prebuilt`) | モデル、models.yaml が書くリポジトリ (固定した revision 込み)、固定した sha256、一緒に読むリポジトリ、実行の設定 (形式、文脈、paged、いちばん短い塊、下書き、MTP、prefill、tier、codes、format-for)、HTP のアーキテクチャ、`qnnPrebuiltVersion`、`qnnlower.FormatVersion`、最適化の段階 (`qnnbackend.OptLevel`: 既定 3、`BONSAIAI_DEV=qnn.opt`)、レシピの指紋 (`QualcommFingerprint`: `qualcomm.convert` と較正)。ファイルのコミットは入れない (lock にも Hugging Face にも聞かず、パッケージはネットなしで動く)。ドライバも入れない (読むときに context を確かめる)。パッケージの中身が変わったら版 (model-recipes.yaml の `models.NAME.qualcomm.version`) を上げる。同じ版のまま変わると `TestQualcommVersions` が落ちる |
 
 - sha256 もコミットも分からないモデルは共有しない。作るものが変わったら版を手で上げる (`ailower.FormatVersion` を 2 にして Core AI の鍵が全部変わり、全書き出しを作り直した)
 - GPTQ の codes は変換にだけ要るが、取得元にも置く (`chat.putCodes`、`fetchCodes`)。なければ鍵が変わったとき誰も書き出しを作り直せない

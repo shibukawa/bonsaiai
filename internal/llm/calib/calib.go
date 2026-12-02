@@ -32,7 +32,7 @@ const File = "qnn-ranges.json"
 const Version = 1
 
 // Ranges are the largest magnitudes of the linears' inputs and outputs over the calibration
-// texts, by the MIL name of the linear's weight, times Margin and rounded up (Round). InRMS is
+// texts, by the MIL name of the linear's weight, times a margin and rounded up (Round). InRMS is
 // the input's root mean square (the largest of a call's), to tell a range of outliers.
 type Ranges struct {
 	Version int               `json:"version"`
@@ -47,14 +47,8 @@ type Linear struct {
 	InRMS float32 `json:"in_rms"`
 }
 
-// Margin multiplies the measured ranges, for texts unlike the calibration's.
-const Margin = 2
-
 //go:embed texts
 var texts embed.FS
-
-// Tokens is how many tokens of each text are read.
-const Tokens = 256
 
 // Texts are the calibration texts (English, Japanese and Go: the project's own README and code).
 func Texts() []string {
@@ -67,10 +61,13 @@ func Texts() []string {
 	return out
 }
 
-// Measure reads the texts (token ids, each at most Tokens) through the model converted with
-// opts' weight formats as one program on the CPU, 64 tokens a call, and returns its linears'
-// ranges.
-func Measure(ctx context.Context, model llm.Model, w llm.Weights, opts llm.Options, seqs [][]int32, log io.Writer) (*Ranges, error) {
+// Measure reads the texts (token ids, Seqs) through the model converted with opts' weight
+// formats as one program on the CPU, 64 tokens a call, and returns its linears' ranges times
+// margin (for texts unlike the calibration's: model-recipes.yaml qualcomm.calibration).
+func Measure(ctx context.Context, model llm.Model, w llm.Weights, opts llm.Options, seqs [][]int32, margin float64, log io.Writer) (*Ranges, error) {
+	if margin < 1 {
+		return nil, fmt.Errorf("calib: a margin of %v (1 or more)", margin)
+	}
 	cached, ok := model.(llm.Cached)
 	if !ok {
 		return nil, fmt.Errorf("calib: the model has no cache")
@@ -135,7 +132,7 @@ func Measure(ctx context.Context, model llm.Model, w llm.Weights, opts llm.Optio
 			}
 		}
 	}
-	r := &Ranges{Version: Version, Margin: Margin, Linears: map[string]Linear{}}
+	r := &Ranges{Version: Version, Margin: margin, Linears: map[string]Linear{}}
 	for _, l := range lins {
 		in, ok1 := amax[l.x]
 		out, ok2 := amax[l.y]
@@ -145,7 +142,8 @@ func Measure(ctx context.Context, model llm.Model, w llm.Weights, opts llm.Optio
 		if in == 0 || out == 0 || isBad(in) || isBad(out) {
 			return nil, fmt.Errorf("calib: %s: ranges %v and %v", l.weight, in, out)
 		}
-		r.Linears[l.weight] = Linear{In: Round(in * Margin), Out: Round(out * Margin), InRMS: Round(rms[l.x])}
+		m := float32(margin)
+		r.Linears[l.weight] = Linear{In: Round(in * m), Out: Round(out * m), InRMS: Round(rms[l.x])}
 	}
 	if log != nil {
 		fmt.Fprintf(log, "calibrated %d of %d linears' ranges on the CPU over %d texts in %v\n", len(r.Linears), len(lins), len(seqs), time.Since(start).Round(time.Second))
@@ -316,15 +314,18 @@ func (r *Ranges) Names() []string {
 // Encoder is a tokenizer.
 type Encoder interface{ Encode(string) []int32 }
 
-// Seqs are the calibration texts' tokens, Tokens of each at most.
-func Seqs(tok Encoder) ([][]int32, error) {
+// Seqs are the calibration texts' tokens, tokens of each at most.
+func Seqs(tok Encoder, tokens int) ([][]int32, error) {
+	if tokens < 1 {
+		return nil, fmt.Errorf("calib: %d tokens of each text", tokens)
+	}
 	var out [][]int32
 	for _, s := range Texts() {
 		ids := tok.Encode(s)
 		if len(ids) == 0 {
 			return nil, fmt.Errorf("calib: a text without tokens")
 		}
-		out = append(out, ids[:min(Tokens, len(ids))])
+		out = append(out, ids[:min(tokens, len(ids))])
 	}
 	return out, nil
 }

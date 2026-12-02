@@ -23,11 +23,12 @@ import (
 
 // File is a recipes file.
 type File struct {
-	Version int              `yaml:"version"`
-	Tools   Tools            `yaml:"tools"`
-	Apple   Apple            `yaml:"apple"`
-	AMD     AMD              `yaml:"amd"`
-	Models  map[string]Model `yaml:"models"`
+	Version  int              `yaml:"version"`
+	Tools    Tools            `yaml:"tools"`
+	Apple    Apple            `yaml:"apple"`
+	AMD      AMD              `yaml:"amd"`
+	Qualcomm QualcommFile     `yaml:"qualcomm"`
+	Models   map[string]Model `yaml:"models"`
 }
 
 // Tools are the versions of the tools the conversions were checked with.
@@ -136,21 +137,6 @@ func (f *File) IntelConvertOf(model string) Convert {
 	return Convert{}
 }
 
-// Qualcomm is how a chat model is made for Qualcomm's Hexagon NPU: Version, the version of its
-// packages compiled for an HTP (the sources keep them as vN: converted/MODEL/qnn-v81/chat/v1),
-// raised by hand when what they hold changes. A model without one has its packages as v0-HASH.
-type Qualcomm struct {
-	Version int `yaml:"version"`
-}
-
-// QualcommVersion is model's qualcomm.version, 0 when it has none.
-func (f *File) QualcommVersion(model string) int {
-	if m, ok := f.Models[model]; ok && m.Qualcomm != nil {
-		return m.Qualcomm.Version
-	}
-	return 0
-}
-
 // Rule is what becomes of some programs of some exports for some architectures.
 type Rule struct {
 	// Arch are the architectures (every one when empty).
@@ -233,8 +219,8 @@ func DecodeLayer(name string, raw []byte) (*File, error) {
 	if err != nil {
 		return nil, err
 	}
-	if f.Tools.CoreAIBuild != "" || !reflect.ValueOf(f.Apple).IsZero() || !reflect.ValueOf(f.AMD).IsZero() {
-		return nil, fmt.Errorf("recipe: %s: tools, apple and amd are the built-in recipes' (write a model's under models.NAME)", name)
+	if f.Tools.CoreAIBuild != "" || !reflect.ValueOf(f.Apple).IsZero() || !reflect.ValueOf(f.AMD).IsZero() || !reflect.ValueOf(f.Qualcomm).IsZero() {
+		return nil, fmt.Errorf("recipe: %s: tools, apple, amd and qualcomm are the built-in recipes' (write a model's under models.NAME)", name)
 	}
 	return f, nil
 }
@@ -255,6 +241,9 @@ func (f *File) Check(name string) error {
 	if err := f.AMD.check("amd"); err != nil {
 		return fmt.Errorf("recipe: %s: %w", name, err)
 	}
+	if err := f.Qualcomm.check("qualcomm"); err != nil {
+		return fmt.Errorf("recipe: %s: %w", name, err)
+	}
 	for _, m := range f.sortedModels() {
 		if a := f.Models[m].Apple; a != nil {
 			if err := a.check("models." + m + ".apple"); err != nil {
@@ -267,6 +256,11 @@ func (f *File) Check(name string) error {
 				return fmt.Errorf("recipe: %s: %w", name, err)
 			}
 			if err := checkFinish("models."+m+".apple.finish", a.Finish); err != nil {
+				return fmt.Errorf("recipe: %s: %w", name, err)
+			}
+		}
+		if q := f.Models[m].Qualcomm; q != nil {
+			if err := q.check("models." + m + ".qualcomm"); err != nil {
 				return fmt.Errorf("recipe: %s: %w", name, err)
 			}
 		}
