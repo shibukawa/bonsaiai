@@ -1,0 +1,139 @@
+# Qualcomm の Hexagon NPU (QNN、HTP)
+
+[English](qualcomm.md)
+
+Snapdragon の NPU で動かすために調べて分かったことの入口。仕様と制限、HTP の速い演算と遅い演算、数値の落とし穴、下ろし方の決まり、実行時の設定、電力、測り方の道具を 1 か所にまとめる。表と経緯の詳しいものは、それぞれの文書に置いたまま、ここからリンクする。
+
+- ソフトウェアの層と配布のライセンス: [architecture.ja.md](architecture.ja.md) の Qualcomm
+- 効いた変更ごとの速さと電力の表: [performance.ja.md](performance.ja.md) の「言語モデル: Qualcomm」
+- 重みの形式と A16W8 の精度: [quantization.ja.md](quantization.ja.md) の「Qualcomm の Hexagon NPU」
+- パッケージ (`qnn-ARCH`) の中身と鍵: [distribution.ja.md](distribution.ja.md)
+- モデルごとの値と版 (`qualcomm:`): [../model-recipes.md](../model-recipes.md) の Qualcomm
+
+## 1. 機械とソフトウェア
+
+| | |
+|---|---|
+| 開発機 | Snapdragon X2 Plus (X2P42100、Hexagon V81、VTCM 8 MB、32 GB、省電力コアなし) |
+| NPU ドライバ | qcnspmcdm 30.0.220.11010。HTP は Hexagon NPU Runtime Driver (HNRD) 2.41 |
+| 窓口 | `QnnHtp.dll` 2.52 (QAIRT 2.52.0.261104)。Bao で `internal/qnn/qnnhtp` に訳して windows/arm64 にリンク (`noqnnbao` で外し `BONSAIAI_QNN_LIB` で指す) |
+| 呼び方 | QNN の C API を purego で (`internal/qnn`)。cgo なし |
+| 試していない | Snapdragon X (V73)、Linux (HNRD は Windows だけ。Linux は QAIRT のランタイム一式と FastRPC と CDSP のファームウェアが要る) |
+
+- `QnnHtp.dll` の横に `QnnHtpV*Stub.dll` がなければ、HNRD (ドライバの `HTP\HtpUsrDrv.dll`) に切り替わる。だから標準のドライバだけで動く。デバイスを出すのは、ドライバストアに `HtpUsrDrv.dll` があるときだけ
+- **QNN に Go のコールバックを渡さない**: windows/arm64 の Go の `callbackasm1` は F8–F15 を保存しない (golang/go#82503)。ログのコールバックで QNN の浮動小数点の状態が壊れ、context の読み戻しが "invalid hash bucket count" で落ちた。ロガーはコールバックなし。非同期の実行の通知も Go のコールバックにしない
+- 仕事はグラフ: QNN の演算 (`qti.aisw`) を足して `QnnGraph_finalize` で HNRD がコンパイルする。HNRD は独自の演算パッケージを拒むので、自前のカーネルは書けない。Intel と同じグラフ実行機で、プログラムは Core ML の MIL (`.mlpackage`) から下ろす (`internal/qnn/qnnlower`)
+
+## 2. HNRD 2.41 で通るもの、通らないもの
+
+| もの | 結果 |
+|---|---|
+| `FullyConnected` の重み: fp16、int8 の行ごとの scale (`AXIS_SCALE_OFFSET`)、int4 の行ごとの scale (`BW_AXIS_SCALE_OFFSET`) | 通る |
+| ブロックごとの scale (`BLOCK`、`BW_FLOAT_BLOCK`)、LPBQ (`BLOCKWISE_EXPANSION`) | `NOT_SUPPORTED` (HTP の演算の文書には載っている) |
+| 入力が 16 ビット整数で出力が fp16 の `FullyConnected` | finalize で `MEM_ALLOC`。出力にも範囲が要る |
+| `MaskedSoftmax` | finalize で `MEM_ALLOC` |
+| fp16 の `RmsNorm` | beta の入力が必ず要る (0 を渡す) |
+| `FP16_CLAMP_OVERFLOW` の設定 | 受けない |
+| `QnnGraph_executeAsync`、context の非同期の待ち行列の深さ | `NOT_SUPPORTED`、"Unsupported Qnn Context config option type: 3" |
+| 演算ごとのプロファイル (詳細の段階) | `QNN_GRAPH_ERROR_SET_PROFILE`。グラフ全体の時間だけ取れる |
+| 性能の投票: burst と RPC のポーリング | 効く。powersaver、balanced、high は何も変えない |
+| `MatMul` の重みを [in, out] で | 一度だけ 129 GB/s を見たが再現せず、既定にしない |
+| context の保存と読み戻し | 通る (context blob 3.3.3)。読むときに `QnnContext_validateBinary` で確かめ、通らなければコンパイルし直す |
+
+- コンパイルしたばかりの context をそのまま走らせると、あとのグラフの重みが割り当てられないことがある ("Could not allocate persistent weights buffer"、そのあと `GRAPH_DOES_NOT_EXIST`)。コンパイルしたら binary から読み戻してから走らせる。それでもモデルをコンパイルする間は `Failed to map buffer` がログに出る (読み戻すと動く)
+
+## 3. 数値の落とし穴
+
+- HTP の `exp` は e^7 より上で 5 % ずれ、Qwen3-0.6B は 4 層で NaN になった。`blocks.SiLU` を x · `Sigmoid(x)` で下ろす
+- MIL の RMSNorm (二乗の平均の列) は、ヘッドの norm の平均 (6e-6) が fp16 の正規数より下で 1 % ずれた。QNN の `RmsNorm` で下ろす
+- 整数の経路 (16 ビットの活性化) は、範囲の大きい活性化に弱い。Qwen3-0.6B には 6388 があり KL 0.12 / 0.61 で落ちるので fp16 のまま。LFM3 の系統だけ int8 (model-recipes.yaml の `qualcomm.convert`)
+- LFM3-1.7B は 4 ビットの重みを保たない。MLP を行ごとの int4 で KL 1.99、g128 でも 0.68、1 層でも 0.08。重みが既にガウスに近く、Hadamard 回転も効かない。出力層だけ int4 でも KL 0.015 → 0.035 で速くならない
+- 1 層の誤差は fp16 で 2e-4、int8 と int4 で 3.5e-4 (符号ではなく HTP の演算の誤差)
+
+## 4. 速い演算、遅い演算
+
+演算ごとの時間は HNRD が返さないので、グラフを N 個の演算で切った時間 (`qnnlower.CutOps`) と `internal/qnn` のテストで測った。burst か RPC のポーリングのあるとき。
+
+| 演算、形 | 時間 | 分かったこと |
+|---|---|---|
+| fp16 の重みの読み (`FullyConnected`、1 行、8 × 4096²) | 87〜95 GB/s (一度だけ 122〜127) | 1 トークンの下限は重みの読み |
+| int8 の重み、fp16 の活性化 | 最適化 3 でも fp16 の 1.2 倍 | 展開が律速。既定のコンパイルでは fp16 より遅い |
+| **int8 の重み、16 ビットの活性化 (A16W8)** | 2048→7680→2048 の 8 層が 1.32 ms (fp16 2.62) | 半分のバイトを読みの下限の速さで: fp16 の 2 倍。既定のコンパイルでも速い |
+| 128 行のゲートつき MLP を 16 ビット整数のまま (Sigmoid と積も) | 1 層 4.67 → 1.38 ms | 8 行では遅い (4.0 → 4.6 ms) ので 64 行以上だけ |
+| `ReduceMax` (128 行 × 16 ヘッド × 8192 キー、キーにわたって) | 約 22 ms | 行の最大を取らせない。2 つの塊の統合に要る log-sum-exp が高い |
+| `LogSoftmax` (4096 キー) | 27.8 ms | 同上 |
+| `Softmax` とキー、値との 2 つの積 (128 行 × 8192 キー) | 4.8 ms | 1 つの塊の注意は Softmax 1 つで (`paged.Single`: 47.7 → 10.4 ms) |
+| スコアへの要素ごとの演算 1 回 (同じ形) | 4〜5 ms | パスの数を減らす |
+| スコアの reshape | 1 回のパス | kv ヘッドごとの形のまま通す (10.4 → 7 ms) |
+| 128 × 7680 の fp16 の要素ごとの演算 | [128, 7680] 330 µs、[1, 128, 1, 7680] 70、[1, 16, 8, 7680] 30 | 形で 10 倍違うが、プログラム全体をその形にしても速くならなかった |
+| 活性化どうしの積 (注意の、8 行 × 8192 キー) | 2 つで 1.4〜1.8 ms (読むのは 0.2) | 呼び出しごとに詰め直す |
+| ずらしたタップの和 (切り出し 7、積 7、和 6) | → `DepthWiseConv2d` 1 つで 128 行のパート 9.54 → 9.10 ms | |
+| 同じ入力の線形層の `Quantize` を 1 つに | 変わらない | コンパイラが既にまとめている |
+| 呼び出しの終わりの通知 (ポーリングなし) | 約 1.5 ms 遅れる (attn512 がポーリングで 0.35 ms、なしで 2.26) | 1 歩の呼び出しの数を減らすか、ポーリングする |
+| 入出力の写し | 8 MB で約 0.27 ms | 元々安い。共有メモリで 0.57 → 0.30 ms |
+
+- 量子化の重みが得になるのは、コンパイラの最適化の段階 3 のときだけ (fp16 の活性化のとき)。整数の経路は段階 3 でさらに速くなる (LFM3-1.7B の短い答え 36.4 → 42.9〜44.1 トークン/秒)
+- 1 つのプログラムが大きな塊の注意を 1 回で読むより、短い塊のプログラムを並べるほうが速い。いちばん短い塊は 512 (`GraphNPU.ShortestChunk`: 8192 だけで 11.1、512 から 15.3 トークン/秒。256 も同じ)
+
+## 5. 下ろし方の決まり (`internal/qnn/qnnlower`)
+
+| 決まり | どこ | なぜ |
+|---|---|---|
+| 範囲のある int8 の線形層は `Quantize` → `FullyConnected` (uint16 × int8) → `Dequantize` | `RangesFile` (`qnn-ranges.json`) | 整数の経路が fp16 の 2 倍 |
+| 範囲は変換のときに CPU で測る (3 つの文 × 256 トークン、最大の 2 倍、m·2^e に切り上げ) | `internal/llm/calib`、`chat.calibrateQNN`、`qualcomm.calibration` | どの機械でも同じ値。HTP で測らない |
+| 64 行以上の呼び出しのゲートつき MLP は 16 ビット整数のまま | `findGatedMLP` (`GatedMLP`) | 128 行で 3.4 倍 |
+| ずらしたタップの和は `DepthWiseConv2d` | `findConvTaps` (`ConvTaps`) | 20 の演算を 1 つに |
+| 列の全部を持つ 1 つの塊の注意は Softmax 1 つ (m 0、l 1)、スコアは kv ヘッドごと | `paged.Single`、`GraphNPU.SmallerForm` | `ReduceMax` を避ける |
+| 複数の塊にまたがる歩はモデルのプログラム (grouped) | `decode` の `Program.Attn` | Single は 1 つの塊だけのもの |
+| SiLU は x · Sigmoid、RMSNorm は `RmsNorm` | `blocks.SiLU`、qnnlower | 3 節の精度 |
+
+- lowering を変えたら `qnnlower.FormatVersion` を上げる (コンパイルのキャッシュとパッケージの鍵に入る)。パッケージの中身が変わったら `models.NAME.qualcomm.version` も (`TestQualcommVersions` が見る)
+
+## 6. 実行時の設定
+
+| 設定 | 既定 | 変える | 分かったこと |
+|---|---|---|---|
+| 性能の投票 | RPC を最長 4 ms ポーリング、クロックはドライバ任せ (`qnn.PerfPoll`、`PollMicros`)。`PowerPerformance` は burst | `BONSAIAI_DEV=qnn.perf=burst\|poll\|burst-nopoll`、`qnn.poll=US` | burst の効き目の大半はポーリング (クロックだけでは 21.3 → 23.4)。ポーリングは CPU のコアを 1 つ回す (3〜4 W) が、1 トークンのエネルギーはばらつきの中 |
+| コンパイラの最適化の段階 | 3 (`qnnbackend.OptLevel`、`DefaultOpt`)。端末のコンパイルと `Prebuild` で同じ | `BONSAIAI_DEV=qnn.opt=N` (0 はドライバ任せ) | 初回のコンパイルが長い (2 つのプログラムで 1 分 37 秒) |
+| 共有メモリ | 入出力を HTP と共有 (`qnn.Shared`: ドライバの `libcdsprpc.dll` の `rpcmem_alloc` (heap 25、flags 1) と `rpcmem_to_fd` を `QnnMem_register` で ION として)。使うグラフのコンテキストすべてに登録 (`Shared.Register`) | `BONSAIAI_DEV=qnn.shared=0` で写す | 写しは元々安い。注意の塊を生成用とプロンプト用の両方が写さずに読む: 128 行の注意 60 → 52 ms |
+| コンパイルのキャッシュ | context binary (`.qnn`、`.qnn.json`)。鍵は `bonsaiai-qnn-v1`、`FormatVersion`、プログラムの digest (`qnn-ranges.json` を含む)、窓口の build id、HNRD、HTP のアーキテクチャ、最適化の段階 | | LFM3-1.7B の起動 1 分 06 秒 → 12 秒 |
+
+- 2 つのプログラム (生成とプロンプト) は重みを二重に持つ (LFM3-1.7B で 3.4 GB ずつ)。まだ共有していない
+- 短い会話を 1 本のプログラム (cache を中に持つ 1 パート) にすると投票なしでは速い (21.3 → 31.9) が、ポーリングありでは分けたプログラムのほうが速い (37.4)。採らず、切り替えのコードも消した
+
+## 7. 電力
+
+- 測るのは Windows の Energy Meter のカウンタ (`\Energy Meter(*)`: NPU、MEMORY、SOC、CPU_CLUSTER_1、SYSTEM のレール。Energy はピコワット時、Time はミリ秒)。400 トークン答えた分から 1 トークン答えた分を引き、読み込みとプロンプトを除く
+- SYSTEM のレールは機械全体で待機を含み、実行ごとに 10〜20 % 動く。NPU のレールは安定
+- LFM3-1.7B (今の既定、ポーリング): NPU で 1 トークン 54.5 mJ (短い答え)、46.4 mJ (5.5K トークンの後)。設定ごとの表は [performance.ja.md](performance.ja.md)
+
+## 8. 測り方の道具
+
+| 道具 | 何を |
+|---|---|
+| `BONSAIAI_DEV=timing` | 1 歩のパート、注意の呼び出し、呼び出しの間のホストの時間 (バックエンド共通) |
+| `BONSAIAI_PROFILE=1` | decode の 1 歩の内訳 (Mac と同じ物差し) |
+| `qnnlower.CutOps`、`TestCutTimes` | プログラムを N 個の演算で切った時間 (演算ごとのプロファイルの代わり) |
+| `internal/qnn` のテスト (`BONSAIAI_TEST_NPU=1`) | `TestWeightBandwidth`、`TestQuantBandwidth`、`TestQuantVariants` (`QV_ROWS`、`QV_OPT`、`QV_PERF`、`QV_ONLY`)、`TestA16Weights`、`TestMLPPaths`、`TestAttentionParts`、`TestElementwiseShapes`、`TestShared`、`TestMatMulHNRD` |
+| `internal/qnn/qnnlower` のテスト | `TestA16KL`、`TestQuantKL` (HTP の fp16 に対する KL)、`TestGatedMLPSame`、`TestAttentionSpeed`、`TestOpList` |
+
+## 9. 今の数字 (LFM3-1.7B、2026-12-02)
+
+| | Snapdragon X2 Plus | M1 (Core AI) |
+|---|---|---|
+| 短い答え | 46.1〜46.7 トークン/秒 | 36.7 |
+| 5.5K トークンの後 | 51.5 トークン/秒 | 41.6 |
+| 5508 トークンのプロンプト | 5.0〜5.2 秒 | 4.2 秒 |
+| fp16 に対する KL | 0.015 | |
+
+int8 の重みと 16 ビットの活性化、`paged.Single`、最適化 3、ポーリング。
+
+## 10. 採らなかったもの、まだのもの
+
+詳しくは [performance.ja.md](performance.ja.md) の「まだ確かめていないこと」の Qualcomm。
+
+- 8192 キーを 4096 の 2 つの塊で: 統合の log-sum-exp が高い (4 節)
+- 出力層の int4、ロジットの top-k を HTP で、同じ入力の `Quantize` の共有: 速くならないか、ホストの時間が小さい
+- 短い塊の注意を CPU で: bonsaiaid の中では NPU が動く間 CPU のクロックが下がり、1 回 1.5〜3.6 ms
+- 要素ごとの演算を全部 `[1, 行, 1, n]` に: パートが速くならない
+- まだ: 32K より長い文脈、2 つのプログラムの重みの共有、Snapdragon X (V73)、Linux、Snapdragon X2 Elite の省電力コア
