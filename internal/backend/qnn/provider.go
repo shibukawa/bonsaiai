@@ -166,7 +166,7 @@ func (d *device) cacheKey(path string) (string, error) {
 	if len(d.b.Info) > 0 {
 		arch = fmt.Sprint(d.b.Info[0].Arch, "-", d.b.Info[0].VTCMMB)
 	}
-	return cache.Key([]byte("bonsaiai-qnn-v4"), digest, []byte(d.api.BuildID()), []byte(d.b.UserDriver()), []byte(arch), []byte(fmt.Sprint("opt", qnnlower.Optimization))), nil
+	return cache.Key([]byte("bonsaiai-qnn-v1"), []byte(fmt.Sprint("lowering", qnnlower.FormatVersion)), digest, []byte(d.api.BuildID()), []byte(d.b.UserDriver()), []byte(arch), []byte(fmt.Sprint("opt", qnnlower.Optimization))), nil
 }
 
 // build lowers the Core ML program at path to a QNN graph and returns the context the driver

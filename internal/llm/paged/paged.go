@@ -64,9 +64,9 @@ const Heads = "heads"
 // A session over several chunks attends on the program of the grouped form (decode.Program.Attn).
 const Single = "single"
 
-// SingleVersion is the version of the programs of form Single, recorded in a manifest
-// (llm.Manifest.SmallerVersion) so that ones written before it are written again. 2: the scores
-// kept by kv head through the mask and the softmax.
+// SingleVersion is the version of the programs of form Single, in their files' names
+// (llm.AddSmaller) so that ones written before it are written again. 2: the scores kept by kv
+// head through the mask and the softmax.
 const SingleVersion = 2
 
 // Version is the form of o the programs compute, recorded in a manifest (llm.Manifest.AttnVersion)

@@ -57,9 +57,6 @@ type Manifest struct {
 	// chunk (PartRecord.Chunk) dividing the next's and Paged (AddSmaller): the host holds its
 	// cache in the shortest that covers the sequence (decode.Program.Smaller).
 	Smaller []PartRecord `json:"smaller,omitempty"`
-	// SmallerVersion is paged.SingleVersion when Smaller are of the form paged.Single (0 else):
-	// AddSmaller writes older ones again.
-	SmallerVersion int `json:"smaller_version,omitempty"`
 	// KVOnly marks a model split at its attention converted with Options.KVOnly: its parts end
 	// with the last layer that writes a cache, and the program outputs no logits.
 	KVOnly bool `json:"kv_only,omitempty"`

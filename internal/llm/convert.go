@@ -7,7 +7,6 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -472,36 +471,43 @@ func AddSmaller(path, form string, model paged.Shape, from int) error {
 	if form == paged.Single {
 		last = man.Paged
 	}
-	var want, have []int
+	var want []int
 	for c := from; from > 0 && c <= last; c *= 2 {
 		if c >= q[2] && man.Paged%c == 0 {
 			want = append(want, c)
 		}
 	}
-	for _, r := range man.Smaller {
-		have = append(have, r.Chunk())
+	// a program's file names its form's version when it has one (paged.SingleVersion): one
+	// written in an older form is written again
+	base := strings.TrimSuffix(path, ".parts.json")
+	stem := func(c int) string {
+		s := fmt.Sprintf("%s.attn%d", base, c)
+		if form == paged.Single {
+			s += fmt.Sprintf("-%s%d", paged.Single, paged.SingleVersion)
+		}
+		return s
 	}
-	version := 0
-	if form == paged.Single {
-		version = paged.SingleVersion
+	same := len(man.Smaller) == len(want)
+	for i, r := range man.Smaller {
+		if !same || r.Chunk() != want[i] || strings.TrimSuffix(filepath.Base(r.Path), filepath.Ext(r.Path)) != filepath.Base(stem(want[i])) {
+			same = false
+		}
 	}
-	if slices.Equal(want, have) && man.SmallerVersion == version {
+	if same {
 		return nil
 	}
 	for _, r := range man.Smaller {
 		os.RemoveAll(r.Path)
 	}
 	man.Smaller = nil
-	base := strings.TrimSuffix(path, ".parts.json")
 	sh := paged.Shape{Heads: q[1], KVHeads: k[1], HeadDim: q[3], Scale: model.Scale, OutScale: man.AttnOutScale}
 	for _, c := range want {
-		rec, err := writeAttention(fmt.Sprintf("%s.attn%d", base, c), man.Backend, sh, form, q[2], c, man.Model)
+		rec, err := writeAttention(stem(c), man.Backend, sh, form, q[2], c, man.Model)
 		if err != nil {
 			return err
 		}
 		man.Smaller = append(man.Smaller, *rec)
 	}
-	man.SmallerVersion = version
 	return WriteManifest(path, man)
 }
 

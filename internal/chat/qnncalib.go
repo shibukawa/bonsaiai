@@ -18,6 +18,15 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/tokenizer"
 )
 
+// qnnConverted calibrates a chat model's program converted for the Hexagon NPU when it has int8
+// weights (backendHook.converted).
+func qnnConverted(ctx context.Context, tokenizer, out string, model llm.Model, w llm.Weights, opts llm.Options, log io.Writer) error {
+	if !qnnIntegers(opts) {
+		return nil
+	}
+	return calibrateQNN(ctx, tokenizer, out, model, w, opts, log)
+}
+
 // qnnIntegers is whether a Hexagon NPU program of opts has int8 weights, whose linears run on
 // the HTP's integer path with the ranges calibrateQNN measures.
 func qnnIntegers(opts llm.Options) bool {
