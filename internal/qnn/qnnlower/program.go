@@ -172,11 +172,6 @@ func (m *Model) Execute(in, out map[string][]byte) error {
 	return m.g.Execute(ins, outs)
 }
 
-// FormatVersion counts the changes to how a Core ML program is lowered to a QNN graph that make
-// another context binary of the same program: part of the key of the prebuilt contexts in the
-// sources (internal/chat's qnn-ARCH), raised by hand.
-const FormatVersion = 1
-
 // Optimization, when not 0, is the HTP compiler's optimization level for the graphs built
 // (QNN_HTP_GRAPH_OPTIMIZATION_TYPE_FINALIZE_OPTIMIZATION_FLAG: 1 a fast compile, 3 the most).
 var Optimization int
