@@ -4,7 +4,7 @@ description: BonsaiAI は、Apple Silicon、AMD Ryzen AI、Intel Core Ultra の 
 template: splash
 hero:
   title: 手元の NPU で動く、小さな AI
-  tagline: BonsaiAI は、Apple Silicon、AMD Ryzen AI、Intel Core Ultra に内蔵された NPU で、チャット・画像・音声・画像認識のモデルを動かします。電力もメモリも少なく、使える速さで。Go で書かれ cgo を使いません。使う人の機械に Python は要りません。
+  tagline: BonsaiAI は、Apple Silicon、AMD Ryzen AI、Intel Core Ultra、Qualcomm Snapdragon X に内蔵された NPU で、チャット・画像・音声・画像認識のモデルを動かします。電力もメモリも少なく、使える速さで。Go で書かれ cgo を使いません。使う人の機械に Python は要りません。
   image:
     file: ../../../assets/bonsai-hero.png
     alt: 葉の部分がチップの並んだ緑の回路基板になった、曜変天目の釉の鉢の松の盆栽
@@ -23,7 +23,7 @@ heroCredit:
   note: "白い背景を透明にしたほかは手を加えていません。"
 ---
 
-import { Card, CardGrid, LinkCard } from "@astrojs/starlight/components";
+import { Card, CardGrid, LinkCard, Tabs, TabItem } from "@astrojs/starlight/components";
 import MemoryFigure from "../../../components/MemoryFigure.astro";
 
 <CardGrid>
@@ -34,70 +34,57 @@ import MemoryFigure from "../../../components/MemoryFigure.astro";
     用途ごとに、その機械のメモリに合うモデルを選びます。8 GB のノートから。大きなモデルは少しずつ動かすので、本来は入らないところに入ります。
   </Card>
   <Card title="そこそこ速い" icon="rocket">
-    1024 × 1024 の絵が 29 秒 (Ryzen AI 9 365)、41 秒 (M1)。30 秒の音声の書き起こしが 0.6 秒。gpt-oss-20b が毎秒 19〜20 トークン。
+    512 × 512 の絵が 11 秒 (Ryzen AI 9 365、M1)。LFM3-1.7B のチャットは M1 で毎秒約 40 トークン、Snapdragon X2 で 23〜27、Ryzen AI で 17。30 秒の音声の書き起こしが 0.6 秒。
   </Card>
   <Card title="NPU だけで動かす" icon="approve-check">
     NPU で動かないモデルは、動かす前にエラーになります。知らないうちに CPU や GPU に回ることはありません。
   </Card>
 </CardGrid>
 
-## 16 GB のモデルが 4 GB 未満で絵を描くしくみ
+## 16 GB のモデルが 2 GB 未満で絵を描くしくみ
 
-FLUX.2 klein 4B の重みは bf16 で 16 GB あります。文の符号器 (Qwen3-4B)、拡散のトランスフォーマー (DiT)、VAE の 3 つです。ふつうは全部を一度に GPU のメモリに載せます。BonsaiAI は全部を同時には持ちません。
+FLUX.2 klein 4B の重みは bf16 で 16 GB あります。文の符号器 (Qwen3-4B)、拡散のトランスフォーマー (DiT)、VAE の 3 つです。ふつうは全部を一度に GPU のメモリに載せます。BonsaiAI は全部を同時には持たず、いま動いている部分の間に次の部分を読むので、入れ替えで待つ時間もほとんどありません。
 
-<MemoryFigure
-  title="FLUX.2 klein 4B で 1024 × 1024 の絵を 1 枚描くあいだのメモリ"
-  desc="全部を一度に載せると、最初から最後まで 16 GB。BonsaiAI は文の符号器、次に 4 ステップのそれぞれで DiT を数ブロックずつ、最後に VAE を 1 段ずつ読み込み、メモリの山は VAE での 3.9 GB。"
-  allAtOnce="全部を一度に (bf16): 16 GB"
-  peak="BonsaiAI: 最大 3.9 GB"
-  bands={["文の符号器", "DiT × 4 ステップ (数ブロックずつ)", "VAE (1 段ずつ)"]}
-  legendRef="全部を一度に載せる (bf16 の重み)"
-  legendBonsai="BonsaiAI (模式図。最大値は Ryzen AI 9 365 での実測)"
-  tipRef="bf16 で全部を一度に: 最初から最後まで 16 GB"
-  tipBonsai="BonsaiAI: 文の符号器、DiT を数ブロックずつ、VAE を 1 段ずつ。最大 3.9 GB"
-/>
+<MemoryFigure lang="ja" />
 
-<div class="bz-steps">
-  <div class="bz-step">
-    <h3>縮める</h3>
-    <p>重みを 8 ビット、または 4・6 ビットの表にします。NPU ごとに一番速く読める形で、バイト数は半分以下に。</p>
-  </div>
-  <div class="bz-step">
-    <h3>分ける</h3>
-    <p>モデルを数ブロックずつの組に分け、それぞれを別のプログラムにします。文の符号器はプロンプトを読んだら手放します。</p>
-  </div>
-  <div class="bz-step">
-    <h3>入れ替える</h3>
-    <p>組を読み込んで動かし、手放します。その間に次の組を読むので、メモリにあるのは多くて 2 つ。VAE は 1 段ずつ。</p>
-  </div>
-</div>
+| | ふつうの GPU | BonsaiAI |
+|---|:---:|:---:|
+| **縮める**: 重みを 8 ビット、または 4・6 ビットの表に | <span class="bz-check">✓</span> | <span class="bz-check">✓</span> |
+| **分ける**: モデルを数ブロックずつの組に分け、それぞれを別のプログラムに | <span class="bz-dash">–</span> | <span class="bz-check">✓</span> |
+| **手放す**: 文の符号器はプロンプトを読んだら手放す。VAE は 1 段ずつ | <span class="bz-dash">–</span> | <span class="bz-check">✓</span> |
+| **先に読む**: 組が動いている間に次の組を読むので、メモリにあるのは多くて 2 つ、ステップは待たない | <span class="bz-dash">–</span> | <span class="bz-check">✓</span> |
 
-専門家を多く持つ言語モデル (MoE) も同じ考え方です。トークンが選んだ専門家だけをディスクから読み、ほかはディスクに置いたままにします。
+GPU でも一部を CPU のメモリに逃がせます (diffusers の offload) が、ステップごとに戻す分だけ遅くなり、ふつうは全部を GPU に置きます。専門家を多く持つ言語モデル (MoE) も BonsaiAI では同じ考え方で、トークンが選んだ専門家だけをディスクから読みます。
 
 <div class="bz-stats">
   <div class="bz-stat">
-    <div class="label">FLUX.2 klein 4B、1024 × 1024</div>
-    <div class="value">3.9 GB <small>/ 16 GB</small></div>
-    <div class="sub">AMD で 1 枚 29 秒。M1 では 4.9 GB、41 秒</div>
+    <div class="label">FLUX.2 klein 4B、512 × 512</div>
+    <div class="value">1.9 GB <small>/ 16 GB</small></div>
+    <div class="sub">AMD で 1 枚 11 秒。M1 では 3.1 GB、11 秒</div>
   </div>
   <div class="bz-stat">
-    <div class="label">FLUX.3 klein (5.5B の DiT + Qwen3-VL-4B)</div>
-    <div class="value">3.9 GB <small>/ 20 GB</small></div>
-    <div class="sub">「24 GB の GPU」級のモデル。AMD で 1 分 45 秒</div>
+    <div class="label">FLUX.3 klein (5.5B の DiT + Qwen3-VL-4B)、512 × 512</div>
+    <div class="value">2.7 GB <small>/ 20 GB</small></div>
+    <div class="sub">「24 GB の GPU」級のモデル。AMD で 32 秒</div>
+  </div>
+  <div class="bz-stat">
+    <div class="label">LFM3-1.7B のチャット</div>
+    <div class="value">1.7 GB</div>
+    <div class="sub">Apple で (AMD では 2.2 GB)。M1 で毎秒約 40 トークン</div>
   </div>
   <div class="bz-stat">
     <div class="label">Qwen3.6-35B-A3B を 16 GB の機械で</div>
     <div class="value">7.6 GiB <small>最大</small></div>
     <div class="sub">配布は 72 GB。16 GB の M3 で毎秒 11 トークン</div>
   </div>
-  <div class="bz-stat">
-    <div class="label">Gemma 4 E2B のチャット</div>
-    <div class="value">2.4 GB</div>
-    <div class="sub">8 GB のノートで動く</div>
-  </div>
 </div>
 
-## 試す
+## さまざまな使い方に
+
+<Tabs syncKey="use">
+<TabItem label="CLI ツール">
+
+チャット、コーディングエージェント、翻訳、画像、音声などのすぐ使えるコマンド。どれも用途と機械のメモリでモデルを選びます。
 
 ```sh
 git clone https://github.com/shibukawa/bonsaiai && cd bonsaiai
@@ -107,7 +94,47 @@ bonsaiai-chat "日本の首都はどこですか？"     # 初回はモデルを
 bonsaiai-image generate "A red fox in a snowy forest at dawn"
 ```
 
-先に NPU の準備を: [インストール](/bonsaiai/ja/install/)
+[ツール](/bonsaiai/ja/tools/) · 先に NPU の準備を: [インストール](/bonsaiai/ja/install/)
+
+</TabItem>
+<TabItem label="OpenAI 互換 API サーバー">
+
+`bonsaiai-server` は OpenAI の API でモデルを出します: chat completions (ストリーム、ツール、JSON)、responses、埋め込み、書き起こし、音声合成、画像。今あるクライアントや SDK は base URL を向けるだけで使え、モデルは最初に頼まれたときに読み込みます。
+
+```sh
+bonsaiai-server                      # 127.0.0.1:8080
+curl -s localhost:8080/v1/chat/completions -H 'Content-Type: application/json' \
+  -d '{"model":"chat","messages":[{"role":"user","content":"こんにちは"}]}'
+```
+
+```python
+from openai import OpenAI
+client = OpenAI(base_url="http://localhost:8080/v1", api_key="none")
+```
+
+[bonsaiai-server](/bonsaiai/ja/tools/server/)
+
+</TabItem>
+<TabItem label="Go ライブラリ">
+
+`ai` パッケージで、モデルを自分の Go のプログラムに組み込めます。使うモデルを宣言し、先に準備し、つないで流します。cgo も Python も要りません。
+
+```go
+var (
+	stt = speech.Transcribe("transcribe")
+	tr  = text.Translate("translate")
+	app = ai.NewApp("subtitles", stt, tr)
+)
+
+rt, _ := app.Open(ctx) // app.Plan(ctx) と plan.Run(ctx, ...) で準備したあと
+t, _ := stt.Get(ctx, rt)
+res, _ := t.Transcribe(ctx, pcm16k, speech.TranscribeOptions{Language: "ja"})
+```
+
+[ライブラリ](/bonsaiai/ja/library/) · [サンプル](/bonsaiai/ja/samples/)
+
+</TabItem>
+</Tabs>
 
 ## 動く機械
 
@@ -116,8 +143,9 @@ bonsaiai-image generate "A red fox in a snowy forest at dawn"
 | Apple Silicon (M1 以降) | macOS 27 (Core AI) | <span class="bz-yes">動く</span>: M1、M2、M3 で確認 |
 | AMD Ryzen AI (XDNA2: Strix Point 以降) | Linux | <span class="bz-yes">動く</span>: Ryzen AI 9 365 で確認 |
 | AMD Ryzen AI | Windows | <span class="bz-part">実装済み、未確認</span> |
-| Intel Core Ultra | Linux、Windows | 実機で動いたのは<span class="bz-part">一部のモデル</span> |
-| Qualcomm Snapdragon X | Windows on Arm | <span class="bz-part">試験的</span> (チャット) |
+| Intel Core Ultra | Linux、Windows | 実機で動いたのは<span class="bz-part">一部のモデル</span>。試す機械があると進みます: [スポンサー](https://github.com/sponsors/shibukawa) |
+| Qualcomm Snapdragon X | Windows on Arm | <span class="bz-part">対応中</span>: チャットが動く (LFM3-1.7B、X2 Plus で毎秒 23〜27 トークン) |
+| NVIDIA | Linux、Windows | <span class="bz-no">未着手</span>: 開発する機械が要ります。[スポンサー](https://github.com/sponsors/shibukawa) |
 | WSL2 | | <span class="bz-no">不可</span> (NPU が見えない) |
 
 NPU ごとの得意なことと、まだできないこと: [NPU ごとの注意](/bonsaiai/ja/npus/)

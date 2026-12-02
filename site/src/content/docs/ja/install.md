@@ -52,7 +52,7 @@ macOS と Linux では、コマンドは `bonsaiaid` の中でモデルを動か
 
 ## Snapdragon X (Windows on Arm)
 
-試験的です。標準の NPU ドライバーだけで動きます (必要な QNN のファイル 1 つは BonsaiAI が持っています)。動くのはチャットのモデル (Snapdragon X2 Plus で LFM3-1.7B が毎秒 23〜27 トークン)。
+対応を進めています。標準の NPU ドライバーだけで動きます (必要な QNN のファイル 1 つは BonsaiAI が持っています)。動くのはチャットのモデル (Snapdragon X2 Plus で LFM3-1.7B が毎秒 23〜27 トークン)。
 
 ## 確かめる
 

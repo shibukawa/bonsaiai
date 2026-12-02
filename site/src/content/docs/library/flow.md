@@ -49,4 +49,30 @@ Nodes of the program are `flow.Each` (a function per chunk), `flow.Func` (a func
 
 What runs once for a request (not a stream) is a call: `ai.NewCall[In, Out](app, name).Then(node).Then(node)`. Details: sections 6.6 and 6.7 of the [developer guide](https://github.com/shibukawa/bonsaiai/blob/main/docs/developer-guide.md).
 
+## Examples from the samples
+
+### A picture's depth, then what each layer hid ([layers](/bonsaiai/samples/layers/), [parallax](/bonsaiai/samples/parallax/))
+
+The depth of a picture is estimated once; the picture is cut into layers by depth, and the picture model draws what each layer hid, so that a near thing can move aside with a picture behind it. Each step needs the previous one finished, so they are calls joined **when the one before has finished**, and the two large models **take turns**: `app.InTurns` makes the plan count only the larger, and each is released before the other runs.
+
+```go
+app.InTurns(depth, artist)
+depthOf := ai.NewCall[image.Image, *vision.DepthMap](app, "depth of the picture").Then(vision.DepthNode(depth))
+behind := ai.NewCall[imagegen.Request, image.Image](app, "what a layer hid").Then(imagegen.GenerateNode(artist, imagegen.Options{}))
+```
+
+parallax adds a second, running part beside these calls: camera frames → faces → the head's position → the view, where `flow.Newest()` drops stale frames so the face detector always reads the latest one.
+
+### Speech to text, translated, spoken ([interpreter](/bonsaiai/samples/interpreter/))
+
+Speech from the microphone is cut into utterances, transcribed, translated and spoken in another language. The stages are joined **as the chunks come**: each starts on the first sentence while the speaker is still busy with the one before, and `flow.Keep(4)` lets the speaker fall up to 4 sentences behind instead of holding up the translator.
+
+```go
+app := ai.NewApp("interpreter")
+app.From(mic).To(speech.VADNode(speech.VADOptions{})).To(hear).To(heard).To(commands).
+	To(trans).To(said).To(say, flow.Keep(4)).To(out)
+```
+
+`heard`, `commands` and `said` are nodes of the program (print what passes, catch spoken commands); the rest are models. The [voice-agent](/bonsaiai/samples/voice-agent/) sample is the same shape with a chat model and tools in place of the translator.
+
 Reference: [pkg.go.dev ai/flow](https://pkg.go.dev/github.com/shibukawa/bonsaiai/ai/flow)

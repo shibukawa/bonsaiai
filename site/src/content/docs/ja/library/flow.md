@@ -49,4 +49,30 @@ err := app.Run(ctx)
 
 ストリームでなく 1 回のリクエストで動くものは呼び出し (`ai.NewCall[In, Out](app, name).Then(node).Then(node)`) で書きます。詳しくは [開発者ガイド](https://github.com/shibukawa/bonsaiai/blob/main/docs/developer-guide.ja.md) の 6.6 と 6.7 節。
 
+## サンプルでの使い方
+
+### 画像の深度を求め、レイヤーごとに隠れていた部分を描く ([layers](/bonsaiai/ja/samples/layers/)、[parallax](/bonsaiai/ja/samples/parallax/))
+
+絵の深度を一度求め、深度で絵をレイヤーに切り分け、各レイヤーが隠していた部分 (裏側の見えないところ) を画像のモデルが描き足します。近いものがずれても、その後ろに絵があるようにするためです。どの段も前の段の結果が要るので、**前の段が終わってから**つなぐ呼び出しにし、大きな 2 つのモデルは**交代で**動かします。`app.InTurns` で計画は大きい方だけを数え、片方を動かす前にもう片方を手放します。
+
+```go
+app.InTurns(depth, artist)
+depthOf := ai.NewCall[image.Image, *vision.DepthMap](app, "depth of the picture").Then(vision.DepthNode(depth))
+behind := ai.NewCall[imagegen.Request, image.Image](app, "what a layer hid").Then(imagegen.GenerateNode(artist, imagegen.Options{}))
+```
+
+parallax は、この呼び出しの横で動き続けるもう 1 つの流れを足します: カメラのフレーム → 顔 → 頭の位置 → 見え方。`flow.Newest()` で古いフレームを捨て、顔の検出がいつも最新のフレームを読むようにしています。
+
+### 音声を書き起こし、翻訳し、音声合成する ([interpreter](/bonsaiai/ja/samples/interpreter/))
+
+マイクの音声を発話に切り、書き起こし、翻訳し、別の言語で話します。段は**かたまりが届くたびに**つながっていて、話す処理が前の文を話している間に、次の文の書き起こしと翻訳が進みます。`flow.Keep(4)` で、話す処理は 4 文まで遅れてよく、翻訳を止めません。
+
+```go
+app := ai.NewApp("interpreter")
+app.From(mic).To(speech.VADNode(speech.VADOptions{})).To(hear).To(heard).To(commands).
+	To(trans).To(said).To(say, flow.Keep(4)).To(out)
+```
+
+`heard`、`commands`、`said` はプログラムのノード (通ったものを表示する、話したコマンドを拾う) で、ほかはモデルです。[voice-agent](/bonsaiai/ja/samples/voice-agent/) のサンプルは、翻訳の代わりにツールつきのチャットのモデルを置いた同じ形です。
+
 リファレンス: [pkg.go.dev ai/flow](https://pkg.go.dev/github.com/shibukawa/bonsaiai/ai/flow)

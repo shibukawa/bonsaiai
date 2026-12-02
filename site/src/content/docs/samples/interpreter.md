@@ -42,7 +42,7 @@ go run ./interpreter run talk.wav -o english.wav # into a WAV file instead of th
 
 ## In the code
 
-The models are uses picked by memory. The translator would be the 8B on 16 GB alone; beside the other two, the app keeps the 2B there:
+The models are uses picked by memory. Beside the other two, the app sets its own line-up for the translator: the 2B from 16 GB and the 8B from 32 GB:
 
 ```go
 var (

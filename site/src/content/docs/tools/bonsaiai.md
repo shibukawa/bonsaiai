@@ -47,16 +47,38 @@ bonsaiai config list                  # the settings in effect, and where each c
 bonsaiai config keys                  # every key
 bonsaiai config add model-source file:///mnt/nas/bonsaiai
 bonsaiai config set cache-max-size 200GB
-bonsaiai config add model-allowlist nsfw
 ```
 
 | Key | |
 |---|---|
 | `model-source` | Places to look for models before Hugging Face: folders, WebDAV, HTTP, S3 |
-| `model-allowlist`, `model-denylist` | Allow NSFW models; refuse licenses (`license:non-commercial`) |
+| `model-allowlist`, `model-denylist` | The models allowed and refused, by license (below) |
 | `cache`, `cache-max-size`, `cache-min-free` | Where the models go and how much they may take |
 | `memory` | The memory models are picked by |
 | `hf-token` | Hugging Face's token, for gated models |
+
+### Narrowing the models
+
+By license, with `model-denylist` (a refusal wins over an allowance):
+
+```sh
+bonsaiai config add model-denylist license:non-commercial   # no model whose weights are for non-commercial use
+bonsaiai config add model-denylist license:conditional      # nor those with conditions (a revenue cap, a registration)
+bonsaiai config add model-denylist license:lfm-open-1.0     # one license by its id
+```
+
+`model-allowlist` turns it around: with `license:open` there, only models of an open license run. The license of each model is in its row on [Models](/bonsaiai/models/).
+
+A model by name, for example a model too large for the machine, is removed in your own `models.yaml` (`~/.config/bonsaiai/models.yaml`; only what changes is written):
+
+```yaml
+version: 1
+models:
+  Qwen3.6-35B-A3B:
+    remove: true   # takes too much memory here: no use, family or name picks it
+```
+
+A use picks its next model when its own is refused or removed; a model named with `-m` is an error that says why. [docs/model-table.md](https://github.com/shibukawa/bonsaiai/blob/main/docs/model-table.md) has the rest of what that file can do.
 
 ## The service (bonsaiaid)
 

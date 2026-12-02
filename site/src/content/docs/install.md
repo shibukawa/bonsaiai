@@ -52,7 +52,7 @@ Details: [INSTALL_INTEL.md](https://github.com/shibukawa/bonsaiai/blob/main/INST
 
 ## Snapdragon X (Windows on Arm)
 
-Experimental. The stock NPU driver is enough: BonsaiAI brings the one QNN file it needs. Chat models run (LFM3-1.7B at 23–27 tokens/s on a Snapdragon X2 Plus).
+In progress. The stock NPU driver is enough: BonsaiAI brings the one QNN file it needs. Chat models run (LFM3-1.7B at 23–27 tokens/s on a Snapdragon X2 Plus).
 
 ## Check it
 

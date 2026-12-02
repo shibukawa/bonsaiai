@@ -1,5 +1,8 @@
 /* Starlight's accent as a bonsai green; the page's own parts (bz-*) below. Dark is Starlight's default. */
 :root {
+  --bz-run: #0aac23;
+  --bz-ahead: #338ced;
+  --bz-wait: #e76624;
   --sl-color-accent-low: #12301d;
   --sl-color-accent: #2f9e55;
   --sl-color-accent-high: #b8e6c6;
@@ -9,6 +12,9 @@
   --bz-card: #1b2021;
 }
 :root[data-theme="light"] {
+  --bz-run: #008a17;
+  --bz-ahead: #257de0;
+  --bz-wait: #f47230;
   --sl-color-accent-low: #d9f0df;
   --sl-color-accent: #0b7a32;
   --sl-color-accent-high: #0b3d1d;
@@ -30,6 +36,14 @@
 .bz-fig .peak { fill: var(--bz-series-bonsai); }
 .bz-fig .band { fill: var(--bz-band); }
 .bz-fig .band-text { fill: var(--sl-color-gray-2); font-size: 11.5px; }
+.bz-fig .run { fill: var(--bz-run); }
+.bz-fig .read { fill: var(--bz-wait); }
+.bz-fig .read.ahead { fill: var(--bz-ahead); }
+.bz-fig .lane-label { fill: var(--sl-color-gray-3); font-size: 11px; }
+.bz-legend i.lane { border-top-width: 8px; width: 14px; border-radius: 2px; }
+.bz-legend i.lane.run { border-color: var(--bz-run); }
+.bz-legend i.lane.ahead { border-color: var(--bz-ahead); }
+.bz-legend i.lane.read { border-color: var(--bz-wait); }
 .bz-legend { display: flex; gap: 18px; flex-wrap: wrap; font-size: .85rem; color: var(--sl-color-gray-3); margin-top: .3rem; }
 .bz-legend span { display: inline-flex; align-items: center; gap: 6px; }
 .bz-legend i { display: inline-block; width: 22px; height: 0; border-top: 2px solid; }
@@ -69,3 +83,7 @@
 :root[data-theme="light"] .site-title img {
   box-shadow: 0 0 0 1px var(--sl-color-gray-5);
 }
+
+/* the check marks of the GPU / BonsaiAI table */
+.bz-check { color: var(--sl-color-accent); font-weight: 700; font-size: 1.15em; }
+.bz-dash { color: var(--sl-color-gray-4); }

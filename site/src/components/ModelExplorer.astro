@@ -109,8 +109,25 @@ const gb = (n: number | undefined) => (n === undefined ? "–" : `${n >= 10 ? Ma
 const bytesGB = (n: number | undefined) => (n === undefined ? "–" : gb(n / 1e9));
 
 const order = new Map(uses.map((u, i) => [u, i]));
+
+// the uses a model is for: those whose picks name it or a model of its family (PLaMo 3 Translate is
+// a chat model run by bonsaiai-chat, but the translate use's); else its kind
+function usesOf(name: string, m: Model): string[] {
+  const out: string[] = [];
+  for (const [use, c] of Object.entries(doc.categories)) {
+    for (const p of c.picks || []) {
+      const other = models[p.model];
+      if (p.model === name || (m.family && other?.family === m.family)) {
+        out.push(use);
+        break;
+      }
+    }
+  }
+  return out.length ? out : [m.kind];
+}
 const rows = Object.entries(models)
-  .filter(([, m]) => m.kind && !m.remove)
+  // models that may draw NSFW pictures run only when allowed (BONSAIAI_MODEL_ALLOWLIST=+nsfw): not listed
+  .filter(([, m]) => m.kind && !m.remove && !(m.content || []).includes("nsfw"))
   .map(([name, m]) => {
     const data: Record<string, string> = {};
     for (const v of vendors) {
@@ -118,11 +135,12 @@ const rows = Object.entries(models)
       data[`data-bytes-${v}`] = bytesGB(forVendor(m.bytes, v));
       for (const g of memories) data[`data-mem-${v}-${g}`] = gb(memoryAt(m, v, g));
     }
-    const pickedAt = memories.filter((g) => picks[m.kind]?.[g] === name);
+    const mine = usesOf(name, m);
+    const pickedAt = memories.filter((g) => mine.some((u) => picks[u]?.[g] === name));
     return {
-      name, m, data, pickedAt,
+      name, m, data, pickedAt, mine,
       license: m.license?.class ?? "open",
-      sortKey: [order.get(m.kind) ?? 99, Math.min(...[forVendor(m.machine, "apple") ?? 99, forVendor(m.machine, "amd") ?? 99]), name],
+      sortKey: [order.get(mine[0]) ?? 99, Math.min(...[forVendor(m.machine, "apple") ?? 99, forVendor(m.machine, "amd") ?? 99]), name],
     };
   })
   .sort((a, b) => {
@@ -179,7 +197,7 @@ const rows = Object.entries(models)
       </thead>
       <tbody>
         {rows.map((r, i) => (
-          <tr data-index={i} data-order={order.get(r.m.kind) ?? 99} data-use={r.m.kind} data-license={r.license} data-picked={r.pickedAt.join(" ")} {...r.data}>
+          <tr data-index={i} data-order={order.get(r.mine[0]) ?? 99} data-use={r.mine.join(" ")} data-license={r.license} data-picked={r.pickedAt.join(" ")} {...r.data}>
             <td class="model">
               <div class="name">
                 <code>{r.name}</code>
@@ -188,7 +206,7 @@ const rows = Object.entries(models)
               {r.m.family && <div class="tag">-m {r.m.family}:{r.m.tag}</div>}
               <div class="about">{r.m.about}</div>
             </td>
-            <td class="use">{ul(r.m.kind)}</td>
+            <td class="use">{r.mine.map((u, j) => <>{j > 0 && <br />}{ul(u)}</>)}</td>
             <td class="num mem">{r.data["data-mem-apple-8"]}</td>
             <td class="num bytes">{r.data["data-bytes-apple"]}</td>
             <td class="num machine">{r.data["data-machine-apple"]} GB</td>
@@ -230,7 +248,7 @@ const rows = Object.entries(models)
       for (const r of rows) {
         const d = r.dataset;
         const machine = Number(d[`machine${vendor[0].toUpperCase()}${vendor.slice(1)}`] || 0);
-        const show = (!u || d.use === u) && (!mem || machine <= mem) && lic.has(d.license || "open");
+        const show = (!u || (d.use || "").split(" ").includes(u)) && (!mem || machine <= mem) && lic.has(d.license || "open");
         r.hidden = !show;
         if (!show) continue;
         n++;

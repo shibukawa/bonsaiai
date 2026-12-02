@@ -47,16 +47,38 @@ bonsaiai config list                  # いま効いている設定と、それ�
 bonsaiai config keys                  # キーの一覧
 bonsaiai config add model-source file:///mnt/nas/bonsaiai
 bonsaiai config set cache-max-size 200GB
-bonsaiai config add model-allowlist nsfw
 ```
 
 | キー | |
 |---|---|
 | `model-source` | Hugging Face より先にモデルを探す場所: フォルダー、WebDAV、HTTP、S3 |
-| `model-allowlist`、`model-denylist` | NSFW のモデルを許す、ライセンスで断る (`license:non-commercial`) |
+| `model-allowlist`、`model-denylist` | 使ってよいモデルと断るモデルを、ライセンスで (下) |
 | `cache`、`cache-max-size`、`cache-min-free` | モデルの置き場所と、使ってよい量 |
 | `memory` | モデルを選ぶときのメモリ |
 | `hf-token` | Hugging Face のトークン (同意が要るモデル用) |
+
+### モデルを絞る
+
+ライセンスで断るなら `model-denylist` (断る方が許すより強い):
+
+```sh
+bonsaiai config add model-denylist license:non-commercial   # 重みが非商用のモデルは使わない
+bonsaiai config add model-denylist license:conditional      # 条件つき (年商の上限、登録) も使わない
+bonsaiai config add model-denylist license:lfm-open-1.0     # ライセンスを id で 1 つ
+```
+
+`model-allowlist` は逆で、`license:open` を入れると open のライセンスのモデルだけが動きます。各モデルのライセンスは [モデル](/bonsaiai/ja/models/) の表にあります。
+
+モデルを名前で外すなら (その機械には大きすぎるモデルなど)、自分の `models.yaml` (`~/.config/bonsaiai/models.yaml`、変えるところだけ書く) で:
+
+```yaml
+version: 1
+models:
+  Qwen3.6-35B-A3B:
+    remove: true   # この機械ではメモリが足りない: 用途、系統、名前のどれでも選ばれない
+```
+
+用途は、自分のモデルが断られたり外されたりすると次の候補を選びます。`-m` で名前を指したときは、理由つきのエラーになります。このファイルでできるほかのことは [docs/model-table.md](https://github.com/shibukawa/bonsaiai/blob/main/docs/model-table.md) に。
 
 ## サービス (bonsaiaid)
 

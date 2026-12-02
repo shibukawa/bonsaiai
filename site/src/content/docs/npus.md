@@ -30,7 +30,7 @@ Every NPU is different: what it computes in, which compressed weights it reads a
 - Above that, it is 2–3 times faster than the CPU at a quarter of its energy (M3).
 
 **Not good yet**
-- **The first run compiles on the Mac, and it is long.** FLUX.2 klein takes about 40 minutes the first time, FLUX.3 klein about 50; an M1 takes longer. Programs built ahead (prebuilt) are made only for some chips: Apple's offline compiler crashes for M1 Pro/Max/Ultra, M2 Pro/Ultra, M3 Pro/Max/Ultra and fails for M6, which compile on the device.
+- **The first run compiles on the Mac, and it is long.** FLUX.2 klein takes about 40 minutes the first time, FLUX.3 klein about 50; an M1 takes longer. BonsaiAI has a way to ship programs compiled ahead (prebuilt), but it is paused for now: Apple's offline compiler crashes for some chips (M1 Pro/Max/Ultra, M2 Pro/Ultra, M3 Pro/Max/Ultra) and fails for M6, and some prebuilt programs are slower or do not finish on the device. Once Apple fixes these, the first run will wait for nothing but the download.
 - macOS compiles one program at a time for the whole machine, and its finishing service waits 10 s or more between programs: many small programs add up.
 - With less than about 25 GB free on the disk, macOS deletes the compiled programs, and the next start compiles again.
 - Chat, image and audio need macOS 27 (Core AI). There is no iOS build.
@@ -71,7 +71,7 @@ The issues reported to Apple and their workarounds: [docs/known-issues.md](https
 - The compiled context is kept, so a start takes 12 s instead of a minute.
 
 **Not good yet**
-- Experimental: chat only, Windows on Arm only (Linux would need Qualcomm's whole runtime).
+- In progress: chat runs so far, on Windows on Arm only (Linux would need Qualcomm's whole runtime).
 
 ## Everywhere
 

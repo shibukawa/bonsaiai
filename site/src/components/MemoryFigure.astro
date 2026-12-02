@@ -1,93 +1,116 @@
 ---
-// Memory over time while FLUX.2 klein 4B draws one 1024 x 1024 picture: everything loaded at once (bf16)
-// against BonsaiAI loading the parts in turn. The BonsaiAI curve is a schematic; its peak (3.9 GB) is
-// measured on a Ryzen AI 9 365 (MODEL.md). Plot: x 60..740, y = 250 - GB * 220/18.
-interface Props {
-  title?: string;
-  desc?: string;
-  allAtOnce?: string;
-  peak?: string;
-  bands?: [string, string, string];
-  legendRef?: string;
-  legendBonsai?: string;
-  tipRef?: string;
-  tipBonsai?: string;
-}
-const {
-  title = "Memory while drawing one 1024 × 1024 picture with FLUX.2 klein 4B",
-  desc = "Loading every part at once takes 16 GB for the whole run. BonsaiAI loads the text encoder, then the DiT a few blocks at a time for each of the 4 steps, then the VAE a stage at a time; its memory peaks at 3.9 GB in the VAE.",
-  allAtOnce = "All at once (bf16): 16 GB",
-  peak = "BonsaiAI: 3.9 GB peak",
-  bands = ["Text encoder", "DiT × 4 steps, a group of blocks at a time", "VAE, a stage at a time"],
-  legendRef = "Everything loaded at once (bf16 weights)",
-  legendBonsai = "BonsaiAI (schematic; the peak is measured on a Ryzen AI 9 365)",
-  tipRef = "All at once in bf16: 16 GB from start to end",
-  tipBonsai = "BonsaiAI: the text encoder, the DiT a group at a time, the VAE a stage at a time; peak 3.9 GB",
-} = Astro.props;
+// Memory over time while FLUX.2 klein 4B draws one 512 x 512 picture on AMD's NPU, against loading
+// everything at once in bf16 (src/data/flux2-512-amd.json). With "schematic": true the curve and the
+// lanes are drawn from the documented figures (MODEL.md: the peak and the time); a measurement (the
+// engine's NPU buffers and RssAnon + RssShmem every 50 ms, each group's reads and runs) replaces it.
+// Under the curve, two lanes: what runs on the NPU, and what is read, the reads ahead marked.
+import data from "../data/flux2-512-amd.json";
 
-const y = (gb: number) => 250 - (gb * 220) / 18;
-const pts: [number, number][] = [[60, y(0)], [60, y(0.4)]];
-let x = 62;
-for (let i = 0; i < 3; i++) {
-  // the text encoder, three groups of layers
-  pts.push([x, y(0.4)], [x, y(1.5)], [x + 24, y(1.5)], [x + 24, y(1.2)]);
-  x += 28;
+interface Props {
+  lang?: "en" | "ja";
 }
-pts.push([x, y(0.6)]);
-x = 150;
-for (let s = 0; s < 4; s++) {
-  // the DiT, four steps of four groups: the running group and the next one loading
-  for (let g = 0; g < 4; g++) {
-    const w = 102.5 / 4;
-    pts.push([x, y(2.0)], [x + 2, y(2.7)], [x + w - 3, y(2.7)], [x + w - 1, y(2.0)]);
-    x += w;
-  }
-}
-x = 560;
-for (const v of [2.2, 2.9, 3.4, 3.9, 2.6]) {
-  // the VAE's stages; the peak is the fourth
-  pts.push([x, y(v)], [x + 34, y(v)]);
-  x += 36;
-}
-pts.push([740, y(0.4)]);
-const line = pts.map((p, i) => `${i ? "L" : "M"}${p[0].toFixed(1)} ${p[1].toFixed(1)}`).join(" ");
-const area = `${line} L740 250 Z`;
+const { lang = "en" } = Astro.props;
+const schematic = Boolean((data as { schematic?: boolean }).schematic);
+
+const t = {
+  en: {
+    title: "Memory while drawing one 512 × 512 picture with FLUX.2 klein 4B",
+    desc: `Loading every part at once takes 16 GB for the whole run. BonsaiAI reads the text encoder, then the DiT a group of blocks at a time for each of the 4 steps, then the VAE a stage at a time; its memory peaks at ${data.peakGB} GB (measured on a Ryzen AI 9 365). While a group runs, the next one is read.`,
+    allAtOnce: "All at once (bf16): 16 GB",
+    peak: `BonsaiAI: ${data.peakGB} GB at most`,
+    running: "Running",
+    reading: "Reading",
+    ahead: "read ahead, while the group before runs",
+    waited: "read while the NPU waits",
+    phases: { text: "Text encoder", dit: "DiT × 4 steps", vae: "VAE" } as Record<string, string>,
+    legendRef: "Everything loaded at once (bf16 weights)",
+    legendBonsai: schematic
+      ? `BonsaiAI (schematic timing; the ${data.peakGB} GB peak and the ${data.seconds} s are measured on a Ryzen AI 9 365)`
+      : `BonsaiAI, measured on a Ryzen AI 9 365 (NPU buffers and the process; ${data.seconds} s)`,
+    seconds: "s",
+  },
+  ja: {
+    title: "FLUX.2 klein 4B で 512 × 512 の絵を 1 枚描くあいだのメモリ",
+    desc: `全部を一度に載せると、最初から最後まで 16 GB。BonsaiAI は文の符号器、次に 4 ステップのそれぞれで DiT を数ブロックずつ、最後に VAE を 1 段ずつ読み込みます。Ryzen AI 9 365 での実測で、メモリは最大 ${data.peakGB} GB。組が動いている間に次の組を読みます。`,
+    allAtOnce: "全部を一度に (bf16): 16 GB",
+    peak: `BonsaiAI: 最大 ${data.peakGB} GB`,
+    running: "実行",
+    reading: "読み込み",
+    ahead: "先読み (前の組の実行中に読む)",
+    waited: "NPU を待たせて読む",
+    phases: { text: "文の符号器", dit: "DiT × 4 ステップ", vae: "VAE" } as Record<string, string>,
+    legendRef: "全部を一度に載せる (bf16 の重み)",
+    legendBonsai: schematic
+      ? `BonsaiAI (時間の配分は模式図。最大 ${data.peakGB} GB と ${data.seconds} 秒は Ryzen AI 9 365 での実測)`
+      : `BonsaiAI、Ryzen AI 9 365 での実測 (NPU のバッファーとプロセス、${data.seconds} 秒)`,
+    seconds: "秒",
+  },
+}[lang];
+
+// plot area
+const X0 = 60, X1 = 740, Y0 = 26, Y1 = 196; // memory plot
+const LANE_RUN = 210, LANE_READ = 232, LANE_H = 14; // lanes
+const BAND = 258; // phases
+const T = data.seconds;
+const x = (s: number) => X0 + (s / T) * (X1 - X0);
+const yMax = 17;
+const y = (gb: number) => Y1 - (gb / yMax) * (Y1 - Y0);
+const f = (n: number) => n.toFixed(1);
+
+const pts = data.samples as [number, number][];
+const line = pts.map(([s, gb], i) => `${i ? "L" : "M"}${f(x(s))} ${f(y(gb))}`).join(" ");
+const area = `M${f(x(pts[0][0]))} ${f(y(0))} ` + pts.map(([s, gb]) => `L${f(x(s))} ${f(y(gb))}`).join(" ") + ` L${f(x(pts[pts.length - 1][0]))} ${f(y(0))} Z`;
+const peakAt = pts.reduce((a, b) => (b[1] > a[1] ? b : a));
 const ticks = [0, 4, 8, 12, 16];
+const secTicks: number[] = [];
+for (let s = 0; s <= T; s += T > 20 ? 5 : 2) secTicks.push(s);
 ---
 
 <figure class="bz-fig not-content">
-  <svg viewBox="0 0 760 290" role="img" aria-labelledby="bz-fig-title bz-fig-desc">
-    <title id="bz-fig-title">{title}</title>
-    <desc id="bz-fig-desc">{desc}</desc>
-    {ticks.map((t) => (
+  <svg viewBox="0 0 760 296" role="img" aria-labelledby="bz-fig-title bz-fig-desc">
+    <title id="bz-fig-title">{t.title}</title>
+    <desc id="bz-fig-desc">{t.desc}</desc>
+    {ticks.map((g) => (
       <g>
-        <line class="grid" x1="60" x2="740" y1={y(t)} y2={y(t)} />
-        <text class="t-axis" x="50" y={y(t) + 4} text-anchor="end">{t === 16 ? "16 GB" : t}</text>
+        <line class="grid" x1={X0} x2={X1} y1={y(g)} y2={y(g)} />
+        <text class="t-axis" x={X0 - 8} y={y(g) + 4} text-anchor="end">{g === 16 ? "16 GB" : g}</text>
       </g>
     ))}
     <g>
-      <title>{tipRef}</title>
-      <line class="ref" x1="60" x2="740" y1={y(16)} y2={y(16)} />
-      <text class="t-label" x="740" y={y(16) - 10} text-anchor="end">{allAtOnce}</text>
+      <title>{t.allAtOnce}</title>
+      <line class="ref" x1={X0} x2={X1} y1={y(16)} y2={y(16)} />
+      <text class="t-label" x={X1} y={y(16) - 8} text-anchor="end">{t.allAtOnce}</text>
     </g>
     <g>
-      <title>{tipBonsai}</title>
+      <title>{t.legendBonsai}</title>
       <path class="area" d={area} />
       <path class="edge" d={line} />
-      <circle class="peak" cx="685" cy={y(3.9)} r="4.5" />
-      <text class="t-label" x="740" y={y(3.9) - 14} text-anchor="end">{peak}</text>
+      <circle class="peak" cx={x(peakAt[0])} cy={y(peakAt[1])} r="4" />
+      <text class="t-label" x={x(peakAt[0]) < (X0 + X1) / 2 ? x(peakAt[0]) + 8 : x(peakAt[0]) - 8} y={y(peakAt[1]) - 10} text-anchor={x(peakAt[0]) < (X0 + X1) / 2 ? "start" : "end"}>{t.peak}</text>
     </g>
-    <g>
-      <rect class="band" x="60" y="258" width="88" height="22" rx="4" />
-      <rect class="band" x="152" y="258" width="406" height="22" rx="4" />
-      <rect class="band" x="562" y="258" width="178" height="22" rx="4" />
-      <text class="band-text" x="104" y="273" text-anchor="middle">{bands[0]}</text>
-      <text class="band-text" x="355" y="273" text-anchor="middle">{bands[1]}</text>
-      <text class="band-text" x="651" y="273" text-anchor="middle">{bands[2]}</text>
-    </g>
+
+    <text class="lane-label" x={X0 - 8} y={LANE_RUN + 11} text-anchor="end">{t.running}</text>
+    <text class="lane-label" x={X0 - 8} y={LANE_READ + 11} text-anchor="end">{t.reading}</text>
+    {data.runs.map(([a, b, name]) => (
+      <rect class="run" x={x(a)} y={LANE_RUN} width={Math.max(1, x(b) - x(a))} height={LANE_H} rx="2"><title>{name}: {f(b - a)} {t.seconds}</title></rect>
+    ))}
+    {data.reads.map(([a, b, name, ahead]) => (
+      <rect class:list={["read", { ahead }]} x={x(a)} y={LANE_READ} width={Math.max(1, x(b) - x(a))} height={LANE_H} rx="2"><title>{name}: {f(b - a)} {t.seconds} {ahead ? `(${t.ahead})` : `(${t.waited})`}</title></rect>
+    ))}
+
+    {data.phases.map(([a, b, key]) => (
+      <g>
+        <rect class="band" x={x(a) + 1} y={BAND} width={Math.max(2, x(b) - x(a) - 2)} height="20" rx="4" />
+        {x(b) - x(a) > 40 && <text class="band-text" x={(x(a) + x(b)) / 2} y={BAND + 14} text-anchor="middle">{t.phases[key] ?? key}</text>}
+      </g>
+    ))}
+    {secTicks.map((s) => <text class="t-axis" x={x(s)} y={BAND + 31} text-anchor="middle">{s}{s === secTicks[secTicks.length - 1] ? ` ${t.seconds}` : ""}</text>)}
   </svg>
   <figcaption class="bz-legend">
-    <span><i class="ref"></i>{legendRef}</span>
-    <span><i class="bonsai"></i>{legendBonsai}</span>
+    <span><i class="ref"></i>{t.legendRef}</span>
+    <span><i class="bonsai"></i>{t.legendBonsai}</span>
+    <span><i class="lane run"></i>{t.running}</span>
+    <span><i class="lane ahead"></i>{t.ahead}</span>
+    <span><i class="lane read"></i>{t.waited}</span>
   </figcaption>
 </figure>

@@ -4,7 +4,7 @@ description: BonsaiAI runs chat, image, audio and vision models on the NPU of Ap
 template: splash
 hero:
   title: Small AI on the NPU you already have
-  tagline: BonsaiAI runs chat, image, audio and vision models on the NPU built into Apple Silicon, AMD Ryzen AI and Intel Core Ultra. Little power, little memory, fast enough to use. Written in Go without cgo; no Python on the user's machine.
+  tagline: BonsaiAI runs chat, image, audio and vision models on the NPU built into Apple Silicon, AMD Ryzen AI, Intel Core Ultra and Qualcomm Snapdragon X. Little power, little memory, fast enough to use. Written in Go without cgo; no Python on the user's machine.
   image:
     file: ../../assets/bonsai-hero.png
     alt: A pine bonsai in a pot glazed like yohen tenmoku, its foliage pads green circuit boards covered with chips
@@ -23,7 +23,7 @@ heroCredit:
   note: "The white backdrop was made transparent afterwards; nothing else was edited."
 ---
 
-import { Card, CardGrid, LinkCard } from "@astrojs/starlight/components";
+import { Card, CardGrid, LinkCard, Tabs, TabItem } from "@astrojs/starlight/components";
 import MemoryFigure from "../../components/MemoryFigure.astro";
 
 <CardGrid>
@@ -34,60 +34,57 @@ import MemoryFigure from "../../components/MemoryFigure.astro";
     Each use picks the model that fits the machine, from 8 GB laptops up. Large models run a piece at a time, so they fit where they "should not".
   </Card>
   <Card title="Fast enough" icon="rocket">
-    A 1024 × 1024 picture in 29 s (Ryzen AI 9 365) or 41 s (M1). 30 s of speech transcribed in 0.6 s. gpt-oss-20b at 19–20 tokens/s.
+    A 512 × 512 picture in 11 s (Ryzen AI 9 365, M1). LFM3-1.7B chats at about 40 tokens/s on an M1, 23–27 on a Snapdragon X2, 17 on a Ryzen AI. 30 s of speech transcribed in 0.6 s.
   </Card>
   <Card title="NPU or nothing" icon="approve-check">
     A model that does not run on the NPU is an error before it runs. Nothing falls back to the CPU or the GPU behind your back.
   </Card>
 </CardGrid>
 
-## How a 16 GB model draws in under 4 GB
+## How a 16 GB model draws in under 2 GB
 
-FLUX.2 klein 4B is 16 GB of weights in bf16: a text encoder (Qwen3-4B), the diffusion transformer (DiT) and a VAE. The usual way loads all of it into GPU memory at once. BonsaiAI never holds it all.
+FLUX.2 klein 4B is 16 GB of weights in bf16: a text encoder (Qwen3-4B), the diffusion transformer (DiT) and a VAE. The usual way loads all of it into GPU memory at once. BonsaiAI never holds it all, and reads the next part while the current one runs, so the swapping costs little time.
 
 <MemoryFigure />
 
-<div class="bz-steps">
-  <div class="bz-step">
-    <h3>Shrink</h3>
-    <p>Weights go to 8 bits, or 4 and 6 bit lookup tables, in the format each NPU reads fastest: half the bytes or less.</p>
-  </div>
-  <div class="bz-step">
-    <h3>Split</h3>
-    <p>The model is cut into groups of a few blocks, each a program of its own. The text encoder is let go once the prompt is read.</p>
-  </div>
-  <div class="bz-step">
-    <h3>Swap</h3>
-    <p>A group is loaded, run and released while the next one loads, so at most two are in memory. The VAE runs stage by stage.</p>
-  </div>
-</div>
+| | Usual GPU setup | BonsaiAI |
+|---|:---:|:---:|
+| **Shrink**: weights in 8 bits, or 4 and 6 bit lookup tables | <span class="bz-check">✓</span> | <span class="bz-check">✓</span> |
+| **Split**: the model cut into groups of a few blocks, each a program of its own | <span class="bz-dash">–</span> | <span class="bz-check">✓</span> |
+| **Let go**: the text encoder released once the prompt is read; the VAE run a stage at a time | <span class="bz-dash">–</span> | <span class="bz-check">✓</span> |
+| **Read ahead**: the next group loads while this one runs, so at most two are in memory and the steps do not wait | <span class="bz-dash">–</span> | <span class="bz-check">✓</span> |
 
-Language models with many experts (mixture of experts) work the same way: the experts a token picks are read from the disk, the rest stay there.
+A GPU can also move parts out to the CPU's memory (diffusers' offloading), at the cost of copying them back every step; the usual setup keeps it all on the GPU. Language models with many experts (mixture of experts) work the same way on BonsaiAI: the experts a token picks are read from the disk, the rest stay there.
 
 <div class="bz-stats">
   <div class="bz-stat">
-    <div class="label">FLUX.2 klein 4B, 1024 × 1024</div>
-    <div class="value">3.9 GB <small>of 16 GB</small></div>
-    <div class="sub">29 s a picture on AMD; 4.9 GB, 41 s on an M1</div>
+    <div class="label">FLUX.2 klein 4B, 512 × 512</div>
+    <div class="value">1.9 GB <small>of 16 GB</small></div>
+    <div class="sub">11 s a picture on AMD; 3.1 GB, 11 s on an M1</div>
   </div>
   <div class="bz-stat">
-    <div class="label">FLUX.3 klein (5.5B DiT + Qwen3-VL-4B)</div>
-    <div class="value">3.9 GB <small>of 20 GB</small></div>
-    <div class="sub">a "24 GB GPU" model; 1 min 45 s on AMD</div>
+    <div class="label">FLUX.3 klein (5.5B DiT + Qwen3-VL-4B), 512 × 512</div>
+    <div class="value">2.7 GB <small>of 20 GB</small></div>
+    <div class="sub">a "24 GB GPU" model; 32 s on AMD</div>
+  </div>
+  <div class="bz-stat">
+    <div class="label">LFM3-1.7B chat</div>
+    <div class="value">1.7 GB</div>
+    <div class="sub">on Apple (2.2 GB on AMD); about 40 tokens/s on an M1</div>
   </div>
   <div class="bz-stat">
     <div class="label">Qwen3.6-35B-A3B on a 16 GB machine</div>
     <div class="value">7.6 GiB <small>peak</small></div>
     <div class="sub">72 GB release; 11 tokens/s on a 16 GB M3</div>
   </div>
-  <div class="bz-stat">
-    <div class="label">Gemma 4 E2B chat</div>
-    <div class="value">2.4 GB</div>
-    <div class="sub">runs on an 8 GB laptop</div>
-  </div>
 </div>
 
-## Try it
+## Many ways to use it
+
+<Tabs syncKey="use">
+<TabItem label="CLI tools">
+
+Ready-made commands for chat, coding agents, translation, pictures, speech and more. Each picks its model by use and the machine's memory.
 
 ```sh
 git clone https://github.com/shibukawa/bonsaiai && cd bonsaiai
@@ -97,7 +94,47 @@ bonsaiai-chat "What is the capital of Japan?"   # the first run downloads and co
 bonsaiai-image generate "A red fox in a snowy forest at dawn"
 ```
 
-Set up the NPU first: [Install](/bonsaiai/install/).
+[Tools](/bonsaiai/tools/) · set up the NPU first: [Install](/bonsaiai/install/)
+
+</TabItem>
+<TabItem label="OpenAI compatible API server">
+
+`bonsaiai-server` serves the models with the OpenAI API: chat completions (streamed, tools, JSON), responses, embeddings, transcription, speech and images. Existing clients and SDKs work by pointing their base URL at it; models load when first asked for.
+
+```sh
+bonsaiai-server                      # 127.0.0.1:8080
+curl -s localhost:8080/v1/chat/completions -H 'Content-Type: application/json' \
+  -d '{"model":"chat","messages":[{"role":"user","content":"Hello!"}]}'
+```
+
+```python
+from openai import OpenAI
+client = OpenAI(base_url="http://localhost:8080/v1", api_key="none")
+```
+
+[bonsaiai-server](/bonsaiai/tools/server/)
+
+</TabItem>
+<TabItem label="Go library">
+
+The `ai` package puts the models into your own Go program: declare the models it uses, prepare them ahead, and join them into a pipeline. No cgo, no Python.
+
+```go
+var (
+	stt = speech.Transcribe("transcribe")
+	tr  = text.Translate("translate")
+	app = ai.NewApp("subtitles", stt, tr)
+)
+
+rt, _ := app.Open(ctx) // after app.Plan(ctx) and plan.Run(ctx, ...) prepared them
+t, _ := stt.Get(ctx, rt)
+res, _ := t.Transcribe(ctx, pcm16k, speech.TranscribeOptions{Language: "ja"})
+```
+
+[Library](/bonsaiai/library/) · [Samples](/bonsaiai/samples/)
+
+</TabItem>
+</Tabs>
 
 ## Where it runs
 
@@ -106,8 +143,9 @@ Set up the NPU first: [Install](/bonsaiai/install/).
 | Apple Silicon (M1 and later) | macOS 27 (Core AI) | <span class="bz-yes">Works</span>: checked on M1, M2, M3 |
 | AMD Ryzen AI (XDNA2: Strix Point and later) | Linux | <span class="bz-yes">Works</span>: checked on a Ryzen AI 9 365 |
 | AMD Ryzen AI | Windows | <span class="bz-part">Written, untested</span> |
-| Intel Core Ultra | Linux, Windows | <span class="bz-part">Some models</span> run on the hardware so far |
-| Qualcomm Snapdragon X | Windows on Arm | <span class="bz-part">Experimental</span> (chat) |
+| Intel Core Ultra | Linux, Windows | <span class="bz-part">Some models</span> run on the hardware so far; a test machine would help: [sponsor](https://github.com/sponsors/shibukawa) |
+| Qualcomm Snapdragon X | Windows on Arm | <span class="bz-part">In progress</span>: chat runs (LFM3-1.7B, 23–27 tokens/s on an X2 Plus) |
+| NVIDIA | Linux, Windows | <span class="bz-no">Not started</span>: hardware to develop on is needed, [sponsor](https://github.com/sponsors/shibukawa) |
 | WSL2 | | <span class="bz-no">No</span> (the NPU is not visible) |
 
 What each NPU is good at, and what does not work yet: [NPUs](/bonsaiai/npus/).
