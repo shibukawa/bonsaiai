@@ -18,12 +18,16 @@ import (
 const TextKind = "ming-text"
 
 // TextVersion is the layout of ConvertText's export: raised when its programs change (2: the
-// rotary embedding an input, the image router's logits an output).
-const TextVersion = 2
+// rotary embedding an input, the image router's logits an output; 3: DefaultRows' longest 1088).
+const TextVersion = 3
 
 // DefaultRows are the prompt lengths a part has a function for: a prompt runs at the shortest
-// that holds it (Ming's prompts of text are 38 rows and longer, its system prompt included).
-var DefaultRows = []int{128, 512, 2048}
+// that holds it (Ming's prompts of text are 38 rows and longer, its system prompt included). Ling
+// reads the prompt, the image's start token, the learned queries and the end token: at most 256
+// text rows of a picture's caption (DefaultCapRows) + 258, an edit's 768 (EditCapRows) + 258 =
+// 1026. Not 2048: on an M2 the Neural Engine's compiler fails a MoE layer's function of 2048 rows
+// (ANECCompile() FAILED), and with it the program's other functions.
+var DefaultRows = []int{128, 512, 1088}
 
 // TextOptions select what ConvertText writes.
 type TextOptions struct {
