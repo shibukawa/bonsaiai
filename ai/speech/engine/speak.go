@@ -55,7 +55,7 @@ func prepareSpeak(e airole.PrepareEnv) (f airole.Files, err error) {
 		if cpu {
 			backend = "" // Core ML packages, what the CPU interpreter runs
 		}
-		if c, err = isp.Prepare(e.Ctx, isp.Setup{Dir: e.Dir, Repo: e.Model.Source(), Format: e.Model.Settings["format"], Backend: backend, Log: e.Log}); err != nil {
+		if c, err = isp.Prepare(e.Ctx, isp.Setup{Name: e.Model.Name, Dir: e.Dir, Repo: e.Model.Source(), Format: e.Model.Settings["format"], Backend: backend, Log: e.Log}); err != nil {
 			return f, err
 		}
 	}

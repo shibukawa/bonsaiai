@@ -30,7 +30,7 @@ func build(b *mlpackage.Builder, cfg *Config, w llm.Weights, opts llm.Options) (
 	}
 	paged := func(i int) bool { return opts.Paged > 0 && !cfg.IsSliding(i) }
 	routed := func(int) bool { return true }
-	first, afterAttn, err := blocks.NormalizeRoutedOptions("gptoss", &opts, cfg.NumLayers, cfg.Format(), defaultFormats(), routed, paged)
+	first, afterAttn, err := blocks.NormalizeRoutedOptions("gptoss", &opts, cfg.NumLayers, Arch.Format, nil, routed, paged)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -214,6 +214,3 @@ func (c *Config) PagedStepInputs(pos, valid, q, cache int) map[string][]float32 
 	return c.StepInputs(pos, valid, q, cache)
 }
 
-// defaultFormats are the formats ahead of the caller's FormatFor rules (a later rule wins), each
-// lutN with a scale a row (lutNr, blocks.LinearBias and Linear).
-func defaultFormats() []string { return []string{"self_attn=lut8r", "lm_head=lut6r"} }

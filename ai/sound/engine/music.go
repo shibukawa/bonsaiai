@@ -55,7 +55,7 @@ func prepareMusic(e airole.PrepareEnv) (f airole.Files, err error) {
 			return f, err
 		}
 	}
-	p, err := music.Prepare(e.Ctx, music.Setup{Dir: e.Dir, Repo: e.Model.Source(), Format: e.Model.Settings["format"],
+	p, err := music.Prepare(e.Ctx, music.Setup{Name: e.Model.Name, Dir: e.Dir, Repo: e.Model.Source(), Format: e.Model.Settings["format"],
 		Backend: backend, Log: e.Log, Text: true, AudioStyle: true, Encoder: true})
 	if err != nil {
 		return f, err

@@ -140,7 +140,7 @@ func partsSpeak(e airole.PrepareEnv) ([]airole.Part, error) {
 	if err != nil {
 		return nil, nil // the programs' names wait for config.json: the definitions' estimate
 	}
-	format := cmp.Or(m.Settings["format"], a.DefaultFormatFor(tm, backend))
+	format := cmp.Or(m.Settings["format"], chat.RecipeValue(m.Name, m.Repo, backend, "format"), a.DefaultFormatFor(tm, backend))
 	text, depth, codec := speakPrograms(e.Dir, format, a.Rev(), isp.DefaultCache, backend)
 	var parts []airole.Part
 	var checkpoint, codecFiles bool
