@@ -222,6 +222,28 @@ func TestPagedSparse(t *testing.T) {
 	if man.Mass == nil {
 		t.Fatal("the conversion wrote no mass program")
 	}
+	// in a test of its own, whose end closes the programs' files: Windows removes none held open
+	// (AddMass below)
+	t.Run("decode", func(t *testing.T) { pagedSparse(t, man, cfg, n, row) })
+
+	// a manifest without the mass program gets it back
+	path := strings.TrimSuffix(man.Attention.Path, ".attn.mlpackage") + ".parts.json"
+	old := *man
+	old.Mass = nil
+	if err := llm.WriteManifest(path, &old); err != nil {
+		t.Fatal(err)
+	}
+	if err := llm.AddMass(path, "grouped", 0); err != nil {
+		t.Fatal(err)
+	}
+	back, err := llm.ReadManifest(path)
+	if err != nil || back.Mass == nil || back.Mass.Path != man.Mass.Path {
+		t.Fatalf("AddMass: %v, %+v", err, back.Mass)
+	}
+}
+
+// pagedSparse decodes n rows with the whole cache and with the two-level attention.
+func pagedSparse(t *testing.T, man *llm.Manifest, cfg *Config, n int, row func(int) []float32) {
 	allocated := 0
 	dense, err := decode.New(cpuPaged(t, man, &allocated), cfg)
 	if err != nil {
@@ -257,21 +279,6 @@ func TestPagedSparse(t *testing.T) {
 		t.Errorf("relative error %g against the whole cache", worst)
 	}
 	t.Logf("worst relative error %.2g, %d calls of the two-level attention", worst, sparse.AttentionCalls())
-
-	// a manifest without the mass program gets it back
-	path := strings.TrimSuffix(man.Attention.Path, ".attn.mlpackage") + ".parts.json"
-	old := *man
-	old.Mass = nil
-	if err := llm.WriteManifest(path, &old); err != nil {
-		t.Fatal(err)
-	}
-	if err := llm.AddMass(path, "grouped", 0); err != nil {
-		t.Fatal(err)
-	}
-	back, err := llm.ReadManifest(path)
-	if err != nil || back.Mass == nil || back.Mass.Path != man.Mass.Path {
-		t.Fatalf("AddMass: %v, %+v", err, back.Mass)
-	}
 }
 
 // The model split at its attention, stepped through a sequence with the host attending over its

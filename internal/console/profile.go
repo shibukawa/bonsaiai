@@ -66,7 +66,12 @@ func WriteProfile(w io.Writer) {
 	prof.mu.Lock()
 	records, writers := slices.Clone(prof.records), prof.writers
 	prof.mu.Unlock()
-	slices.SortStableFunc(records, func(a, b profRecord) int { return a.start.Compare(b.start) })
+	slices.SortStableFunc(records, func(a, b profRecord) int {
+		if c := a.start.Compare(b.start); c != 0 {
+			return c
+		}
+		return a.depth - b.depth // started at the same tick of the clock (Windows'): the outer first
+	})
 	var dl, load time.Duration
 	var bytes int64
 	for _, r := range records {

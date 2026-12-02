@@ -2,6 +2,7 @@ package aiengine
 
 import (
 	"bytes"
+	"os"
 	"testing"
 
 	"github.com/shibukawa/bonsaiai/internal/aieng"
@@ -12,6 +13,7 @@ import (
 // memory), and said so once; none (0) keeps nothing.
 func TestKeepMemory(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("LOCALAPPDATA", os.Getenv("XDG_CONFIG_HOME")) // the folder of settings on Windows
 	m, ok := chat.Lookup("LFM3-1.7B")
 	if !ok {
 		t.Fatal("no LFM3-1.7B")

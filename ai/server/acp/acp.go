@@ -46,6 +46,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -578,14 +579,22 @@ func (s *session) task(blocks []sdk.ContentBlock) string {
 	return sb.String() + after.String()
 }
 
-// path is a file:// URI as a path relative to the session's directory (inside it), any other
-// URI as it is.
+// path is a file:// URI as a path relative to the session's directory (inside it, with / as the
+// coding agent's tools take on every system), any other URI as it is.
 func (s *session) path(uri string) string {
 	u, err := url.Parse(uri)
 	if err != nil || u.Scheme != "file" {
 		return uri
 	}
-	return s.rel(filepath.FromSlash(u.Path))
+	p := u.Path
+	if runtime.GOOS == "windows" && len(p) > 2 && p[0] == '/' && p[2] == ':' {
+		p = p[1:] // file:///C:/x
+	}
+	r := s.rel(filepath.FromSlash(p))
+	if !filepath.IsAbs(r) {
+		r = filepath.ToSlash(r)
+	}
+	return r
 }
 
 // oneLine is s on one line of at most n characters, for the log.

@@ -57,11 +57,12 @@ func TestDone(t *testing.T) {
 	}
 	// an earlier bonsaiai's absolute path, of a directory since moved
 	old := filepath.Join(moved, "old.done")
-	os.WriteFile(old, []byte("/elsewhere/lfm3-lut8.mlpackage"), 0o644)
+	elsewhere := filepath.Join(t.TempDir(), "elsewhere") // absolute on this system (C:\... on Windows)
+	os.WriteFile(old, []byte(filepath.Join(elsewhere, "lfm3-lut8.mlpackage")), 0o644)
 	if p, ok := ReadDone(old); !ok || p != filepath.Join(moved, "lfm3-lut8.mlpackage") {
 		t.Errorf("absolute: %q %v", p, ok)
 	}
-	os.WriteFile(old, []byte("/elsewhere/none.mlpackage"), 0o644)
+	os.WriteFile(old, []byte(filepath.Join(elsewhere, "none.mlpackage")), 0o644)
 	if _, ok := ReadDone(old); ok {
 		t.Error("a mark of nothing here was read")
 	}

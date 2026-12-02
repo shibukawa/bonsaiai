@@ -278,10 +278,10 @@ func intArg(args map[string]any, key string, def int) int {
 // small model writes /main.go for main.go; such a path outside the directory is taken as
 // relative when that file exists there (or, for a file to create, its directory).
 func (c *Config) resolve(path string, create bool) string {
-	if !filepath.IsAbs(path) {
+	if !rooted(path) {
 		return filepath.Join(c.Dir, path)
 	}
-	abs := filepath.Clean(path)
+	abs := c.absolute(path)
 	if c.inside(abs) {
 		return abs
 	}

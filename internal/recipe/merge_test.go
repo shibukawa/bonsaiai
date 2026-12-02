@@ -57,7 +57,7 @@ func TestDecodeLayer(t *testing.T) {
 	if err := f.Check("merged"); err != nil {
 		t.Fatal(err)
 	}
-	if a, _ := f.AMDOf("gpt-oss-20b"); a.Version != 4 || a.Args[4] != "4096" || len(a.Variants) != 1 {
+	if a, _ := f.AMDOf("gpt-oss-20b"); a.Version != 5 || a.Args[4] != "4096" || len(a.Variants) != 1 {
 		t.Errorf("merged: %+v", a)
 	}
 	if a, _ := b.AMDOf("gpt-oss-20b"); a.Args[4] != "8192" {

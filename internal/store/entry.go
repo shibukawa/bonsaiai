@@ -203,7 +203,7 @@ func WriteEntry(dir string, e Entry) error {
 	if err := os.WriteFile(tmp, append(b, '\n'), 0o644); err != nil {
 		return err
 	}
-	return os.Rename(tmp, filepath.Join(dir, EntryFile))
+	return replace(tmp, filepath.Join(dir, EntryFile))
 }
 
 // ReadEntry reads dir's EntryFile.

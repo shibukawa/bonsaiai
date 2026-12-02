@@ -17,6 +17,7 @@ func TestRemoveCoreAIEntries(t *testing.T) {
 	}
 	home, root := t.TempDir(), t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home) // the home on Windows
 	t.Setenv(RootEnv, root)
 	save := coreAICache
 	t.Cleanup(func() { coreAICache = save })

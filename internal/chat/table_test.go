@@ -333,6 +333,7 @@ func TestResolveForKind(t *testing.T) {
 func TestUserModelsFileEnv(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", dir)
+	t.Setenv("LOCALAPPDATA", os.Getenv("XDG_CONFIG_HOME")) // the folder of settings on Windows
 	if got, want := UserModelsFile(), filepath.Join(dir, "bonsaiai", "models.yaml"); got != want && os.Getenv("LOCALAPPDATA") == "" {
 		t.Errorf("%s, want %s", got, want)
 	}

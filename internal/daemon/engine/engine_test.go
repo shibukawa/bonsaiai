@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -117,9 +118,14 @@ func TestCloseAllWaitsForRequests(t *testing.T) {
 	}
 }
 
-// shortDir is a folder of a short path, for a socket's (macOS: 104 bytes at most).
+// shortDir is a folder of a short path, for a socket's (macOS: 104 bytes at most; the temporary
+// folder on Windows).
 func shortDir(t *testing.T) string {
-	d, err := os.MkdirTemp("/tmp", "bonsaiaid")
+	tmp := "/tmp"
+	if runtime.GOOS == "windows" {
+		tmp = ""
+	}
+	d, err := os.MkdirTemp(tmp, "bonsaiaid")
 	if err != nil {
 		t.Fatal(err)
 	}

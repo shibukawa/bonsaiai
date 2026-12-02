@@ -114,6 +114,7 @@ func TestPush(t *testing.T) {
 	t.Setenv("HF_TOKEN", "tok")
 	t.Setenv("HF_HOME", filepath.Join(work, "hfhome"))
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(work, "config"))
+	t.Setenv("LOCALAPPDATA", os.Getenv("XDG_CONFIG_HOME")) // the folder of settings on Windows
 	t.Setenv("BONSAIAI_CACHE", filepath.Join(work, "cache"))
 	t.Setenv(shared.SourceEnv, "file://"+filepath.ToSlash(filepath.Join(work, "share"))+"?writeback=true")
 	t.Setenv(chat.ModelsEnv, "")
