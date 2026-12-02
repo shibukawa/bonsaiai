@@ -56,6 +56,14 @@ func (sh Shape) Out() float64 {
 // grouped form is theirs (docs/design/apple-coreai.md).
 const Heads = "heads"
 
+// Single is a form for a chunk that holds the whole sequence, whose outputs are not merged with
+// another chunk's: the softmax of the scores as one operation and o its product with the
+// values, m 0 and l 1 (a merge of the one chunk gives o). On the Hexagon NPU, 128 rows over
+// 8192 keys take 4.8 ms against the grouped form's 47.7: its reduce_max over the keys alone
+// took about 22 ms, each elementwise pass over the scores 4–5 (internal/qnn TestAttentionParts).
+// A session over several chunks attends on the program of the grouped form (decode.Program.Attn).
+const Single = "single"
+
 // Version is the form of o the programs compute, recorded in a manifest (llm.Manifest.AttnVersion)
 // so that programs written before it are written again (llm.RefreshAttention). 1: the weights of
 // the values are e·(OutScale/l), the product scaled back by 1/OutScale after. The Neural Engine
@@ -82,8 +90,8 @@ const DefaultChunk = 8192
 // of 64 rows per call change from one compile to the next (Core ML).
 func Build(b *mlpackage.Builder, sh Shape, form string, tokens, chunk int) (ins, outs []mlpackage.Feature, err error) {
 	nh, nkv, d := sh.Heads, sh.KVHeads, sh.HeadDim
-	if form != "grouped" && form != Heads {
-		return nil, nil, fmt.Errorf("paged: attention form %q is not grouped or %s", form, Heads)
+	if form != "grouped" && form != Heads && form != Single {
+		return nil, nil, fmt.Errorf("paged: attention form %q is not grouped, %s or %s", form, Heads, Single)
 	}
 	if tokens < 1 || chunk < 1 || nh < 1 || nkv < 1 || d < 1 || nh%nkv != 0 {
 		return nil, nil, fmt.Errorf("paged: %d tokens over a chunk of %d with %d heads on %d kv heads of %d", tokens, chunk, nh, nkv, d)
@@ -126,7 +134,25 @@ func Build(b *mlpackage.Builder, sh Shape, form string, tokens, chunk int) (ins,
 	rows := []int{1, nh, s, 1}
 	grouped := form == "grouped" && rep > 1
 	var o, m, l *mlpackage.Var
-	if form == Heads {
+	if form == Single {
+		// the scale on the queries; the query heads of a kv head stacked along the rows of one
+		// product, as the grouped form
+		qs := reshape(op("mul", map[string]any{"x": q, "y": scale}, 1, nh, s, d), 1, nkv, rep*s, d)
+		sc := reshape(matmul(qs, k, true, 1, nkv, rep*s, c), 1, nh, s, c)
+		sc = op("add", map[string]any{"x": sc, "y": mask}, 1, nh, s, c)
+		p := reshape(op("softmax", map[string]any{"x": sc, "axis": b.ScalarI32(-1)}, 1, nh, s, c), 1, nkv, rep*s, c)
+		o = reshape(matmul(p, v, false, 1, nkv, rep*s, d), 1, nh, s, d)
+		zeros, ones := make([]float32, nh*s), make([]float32, nh*s)
+		for i := range ones {
+			ones[i] = 1
+		}
+		if m, err = b.F16s("m0", rows, zeros); err != nil {
+			return nil, nil, err
+		}
+		if l, err = b.F16s("l1", rows, ones); err != nil {
+			return nil, nil, err
+		}
+	} else if form == Heads {
 		// a kv head at a time: the rows of its query heads (1, 1, n, d) over its keys, the scores
 		// (1, n, 1, c). The scale is on the queries, a pass over them instead of one over the
 		// scores

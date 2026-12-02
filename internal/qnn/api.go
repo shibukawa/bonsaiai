@@ -37,6 +37,13 @@ const (
 	fnTensorCreateGraphTensor = 24
 	fnLogCreate               = 25
 	fnLogFree                 = 27
+	fnProfileCreate           = 28
+	fnProfileGetEvents        = 30
+	fnProfileGetSubEvents     = 31
+	fnProfileGetEventData     = 32
+	fnProfileFree             = 34
+	fnMemRegister             = 35
+	fnMemDeRegister           = 36
 	fnDeviceGetPlatformInfo   = 37
 	fnDeviceFreePlatformInfo  = 38
 	fnDeviceCreate            = 40
@@ -100,6 +107,13 @@ type API struct {
 	logCreate               func(cb uintptr, level uint32, logger *uintptr) uint64
 	logFree                 func(logger uintptr) uint64
 	errorGetMessage         func(h uint64, msg **byte) uint64
+	profileCreate           func(backend uintptr, level uint32, profile *uintptr) uint64
+	profileGetEvents        func(profile uintptr, events **uint64, n *uint32) uint64
+	profileGetSubEvents     func(event uint64, events **uint64, n *uint32) uint64
+	profileGetEventData     func(event uint64, data *profileEventData) uint64
+	profileFree             func(profile uintptr) uint64
+	memRegister             func(ctx uintptr, desc *memDescriptor, n uint32, handles *unsafe.Pointer) uint64
+	memDeRegister           func(handles *unsafe.Pointer, n uint32) uint64
 }
 
 // Load opens the QnnHtp front end (path, or $BONSAIAI_QNN_LIB when path is empty, or the one
@@ -187,6 +201,13 @@ func (a *API) bind(table unsafe.Pointer) error {
 		{fnLogCreate, &a.logCreate},
 		{fnLogFree, &a.logFree},
 		{fnErrorGetMessage, &a.errorGetMessage},
+		{fnProfileCreate, &a.profileCreate},
+		{fnProfileGetEvents, &a.profileGetEvents},
+		{fnProfileGetSubEvents, &a.profileGetSubEvents},
+		{fnProfileGetEventData, &a.profileGetEventData},
+		{fnProfileFree, &a.profileFree},
+		{fnMemRegister, &a.memRegister},
+		{fnMemDeRegister, &a.memDeRegister},
 	}
 	entries := unsafe.Slice((*uintptr)(table), numEntries)
 	for _, f := range fns {

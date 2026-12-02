@@ -37,6 +37,10 @@ type Arch struct {
 	// IntelFormat is the weight format for Intel's NPU when not told (when empty, IntelFormat of
 	// the Neural Engine's format: int4 for lut4, int8 for lut6 and lut8).
 	IntelFormat string
+	// QNNFormat is the weight format for the Hexagon NPU when not told (fp16 when empty): int8
+	// runs on the HTP's integer path with the activations' ranges measured when it is
+	// converted (internal/llm/calib), fp16 on its float path.
+	QNNFormat string
 	// LoadConfig parses config.json and rejects settings the conversion does not handle.
 	LoadConfig func(raw []byte) (Model, error)
 	// GGUFName maps a Hugging Face tensor name to llama.cpp's ("" when there is none).
@@ -92,7 +96,10 @@ func (a *Arch) DefaultFormat(m Model) string {
 // DefaultFormatFor is DefaultFormat for a backend (Options.Backend).
 func (a *Arch) DefaultFormatFor(m Model, backend string) string {
 	if backend == BackendQNN {
-		return "fp16" // the one format internal/qnn/qnnlower lowers
+		if a.QNNFormat != "" {
+			return a.QNNFormat
+		}
+		return "fp16"
 	}
 	if backend != "intel" {
 		return a.DefaultFormat(m)

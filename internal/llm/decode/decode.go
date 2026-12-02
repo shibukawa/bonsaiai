@@ -233,7 +233,9 @@ func (st *step) checkPaged(s *Session) error {
 		switch {
 		case a == nil || a.Run == nil:
 			return fmt.Errorf("decode: attention program %d of the shorter chunks is missing", i)
-		case a.Chunk < st.q || a.Chunk >= next.Chunk || next.Chunk%a.Chunk != 0:
+		// the last may be of Attn's chunk: the program for the sequence in one chunk
+		// (paged.Single), Attn the one over several
+		case a.Chunk < st.q || a.Chunk > next.Chunk || a.Chunk == next.Chunk && next != p.Attn || next.Chunk%a.Chunk != 0:
 			return fmt.Errorf("decode: a shorter chunk of %d before %d, for %d tokens per step: each must divide the next and hold a step", a.Chunk, next.Chunk, st.q)
 		case len(a.Q) != len(p.Attn.Q) || len(a.O) != len(p.Attn.O) || len(a.M) != len(p.Attn.M) || len(a.L) != len(p.Attn.L):
 			return fmt.Errorf("decode: the attention program over chunks of %d does not take the queries of the one over %d", a.Chunk, p.Attn.Chunk)
@@ -1474,6 +1476,9 @@ func (s *Session) runPaged(st *step, valid int) error {
 	}
 	att := p.attention(s.chunk)
 	used := (s.pos + rows + att.Chunk - 1) / att.Chunk
+	if used > 1 {
+		att = p.Attn // a shorter chunk's program, of the model's chunk too, holds one (paged.Single)
+	}
 	if err := st.stepMasks(s.pos, rows, q, used); err != nil {
 		return err
 	}
@@ -1536,6 +1541,23 @@ func (s *Session) attend(st *step, att *Attention, i, rows, valid, used int, one
 			putAttnOut(p, layer, st.res)
 			return nil
 		}
+	}
+	if used == 1 && s.sinks[layer] == nil {
+		// one chunk: its output is the attention, which the merge would give back as it is
+		mask := st.zero
+		if m, ok := st.masks[0]; ok {
+			mask = m
+		}
+		if err := att.Run(s.chunks[kc.out][0], s.chunks[vc.out][0], mask); err != nil {
+			return fmt.Errorf("decode: attention of layer %d: %w", layer, err)
+		}
+		if b, ok := p.In[fmt.Sprintf("attn_o_%d", layer)]; ok && len(b) == len(att.O) {
+			copy(b, att.O)
+			return nil
+		}
+		bonsaiai.DecodeF16(st.res, att.O)
+		putAttnOut(p, layer, st.res)
+		return nil
 	}
 	st.merge.Reset()
 	for j := 0; j < used; j++ {
@@ -1635,6 +1657,9 @@ func (s *Session) attendOne(st *step, layer int, kc, vc *kvCache, valid int, mas
 	a := sm.p.attention(s.chunk)
 	pos := s.pos + valid - 1
 	used := pos/a.Chunk + 1 // the chunks the token sees
+	if used > 1 {
+		a = sm.p.Attn
+	}
 	if !*masks {
 		if err := sm.stepMasks(pos, 1, sm.q, used); err != nil {
 			return err

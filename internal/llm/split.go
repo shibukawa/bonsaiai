@@ -34,7 +34,7 @@ var Targets = []Target{
 	{Name: "m3", MaxBytes: 1 << 30, Measured: true, Note: "bonsaiai-dev probe limit: 0.99 GiB on the Neural Engine and 1.02 GiB not, in every format"},
 	{Name: "m4", MaxBytes: 2e9, Measured: true, Note: "2 GB (a 4 B model in lut4) on the Neural Engine"},
 	{Name: "intel", Backend: "intel", MaxBytes: 2 << 30, Note: "assumed; the NPU shares the system memory, so the driver compiler's time and memory are the likelier limit. To be measured with bonsaiai-dev probe limit"},
-	{Name: "qnn", Backend: BackendQNN, MaxBytes: 1 << 30, Note: "assumed: the Hexagon NPU Runtime Driver compiles a graph of 1 GiB of fp16 weights in about half a minute (LFM3-1.7B whole: 1m38s on a Snapdragon X2 Plus)"},
+	{Name: "qnn", Backend: BackendQNN, MaxBytes: 2 << 30, Note: "assumed: the Hexagon NPU Runtime Driver compiles and runs one graph of LFM3-1.7B's 3.4 GB of fp16 weights (1m38s on a Snapdragon X2 Plus) and of its 1.8 GB in int8; a part a call costs a call's fixed time (0.3 to 2 ms by the power vote)"},
 }
 
 // backendOf is a target's or Options' backend with the default filled in: Core AI's programs run

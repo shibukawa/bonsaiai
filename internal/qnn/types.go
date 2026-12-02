@@ -2,7 +2,10 @@
 
 package qnn
 
-import "unsafe"
+import (
+	"math"
+	"unsafe"
+)
 
 // Data types (Qnn_DataType_t).
 const (
@@ -10,6 +13,7 @@ const (
 	DataTypeUint32  = 0x0132
 	DataTypeFloat16 = 0x0216
 	DataTypeFloat32 = 0x0232
+	DataTypeSFixed4 = 0x0304
 	DataTypeSFixed8 = 0x0308
 	DataTypeUFixed8 = 0x0408
 	DataTypeUFix16  = 0x0416
@@ -169,14 +173,37 @@ type BlockQuant struct {
 	Bits     uint32
 	Size     uint32
 	Scales   []float32
+	// Offset is every scale's offset (real = scale · (q + Offset)): −128 for unsigned 8 bit
+	// values (DataTypeUFixed8) centred on 128.
+	Offset int32
+	// BlockScales, for EncodingExpansion, are the unsigned integer scales of Size values of a
+	// row (out × in/Size, BlockBits each) that multiply the row's scale (Scales, out).
+	BlockScales []uint8
+	BlockBits   uint32
+	// Axis is the axis of the scales (0: the rows of [out, in]; 1 for MatMul's [in, out]).
+	Axis int32
+}
+
+// blockwiseExpansion is Qnn_BlockwiseExpansion_t.
+type blockwiseExpansion struct {
+	Axis         int32
+	_            int32
+	ScaleOffsets unsafe.Pointer
+	NumBlocks    uint32
+	Bitwidth     uint32
+	Storage      uint32 // QNN_BLOCKWISE_EXPANSION_BITWIDTH_SCALE_STORAGE_8 = 0
+	_            uint32
+	BlockScales  unsafe.Pointer
 }
 
 // Quantization encodings (Qnn_QuantizationEncoding_t).
 const (
-	EncodingAxis       = 1
-	EncodingBwAxis     = 3
-	EncodingBlock      = 4
-	EncodingFloatBlock = 11
+	EncodingScaleOffset = 0
+	EncodingAxis        = 1
+	EncodingBwAxis      = 3
+	EncodingBlock       = 4
+	EncodingExpansion   = 5
+	EncodingFloatBlock  = 11
 )
 
 // newTensor fills a Qnn_Tensor_t for s. The returned keep slice holds the C strings and
@@ -233,7 +260,11 @@ func TensorRef(id uint32, name string, typ, dataType uint32, dims []uint32) *Ten
 
 // quantParams fills Qnn_QuantizeParams_t for q, and returns the arrays it points to.
 func quantParams(q *BlockQuant) (QuantizeParams, []any) {
-	p := QuantizeParams{Definition: definitionDefined, Encoding: int32(cmpOr(q.Encoding, EncodingFloatBlock))}
+	enc := cmpOr(q.Encoding, EncodingFloatBlock)
+	if q.Encoding == EncodingScaleOffset && len(q.Scales) == 1 {
+		enc = EncodingScaleOffset
+	}
+	p := QuantizeParams{Definition: definitionDefined, Encoding: int32(enc)}
 	ptr := func(v unsafe.Pointer) uint64 { return uint64(uintptr(v)) }
 	switch p.Encoding {
 	case EncodingFloatBlock: // Qnn_BwFloatBlockEncoding_t: bitwidth, blockSize, floatScaleOffset
@@ -252,17 +283,35 @@ func quantParams(q *BlockQuant) (QuantizeParams, []any) {
 		}
 		p.U[0], p.U[1] = ptr(unsafe.Pointer(&block[0])), ptr(unsafe.Pointer(&so[0]))
 		return p, []any{block, so}
+	case EncodingScaleOffset: // Qnn_ScaleOffset_t: scale, offset
+		p.U[0] = uint64(math.Float32bits(q.Scales[0])) | uint64(uint32(q.Offset))<<32
+		return p, nil
+	case EncodingExpansion: // a pointer to Qnn_BlockwiseExpansion_t
+		so := make([]float32, 2*len(q.Scales))
+		for i, sc := range q.Scales {
+			so[2*i] = sc
+			so[2*i+1] = math.Float32frombits(uint32(q.Offset))
+		}
+		bs := append([]uint8(nil), q.BlockScales...)
+		e := &blockwiseExpansion{Axis: q.Axis, ScaleOffsets: unsafe.Pointer(&so[0]), NumBlocks: uint32(len(bs) / len(q.Scales)),
+			Bitwidth: q.BlockBits, BlockScales: unsafe.Pointer(&bs[0])}
+		p.U[0] = ptr(unsafe.Pointer(e))
+		return p, []any{so, bs, e}
 	case EncodingAxis: // Qnn_AxisScaleOffset_t: axis, numScaleOffsets, scaleOffset
 		so := make([]float32, 2*len(q.Scales))
 		for i, sc := range q.Scales {
 			so[2*i] = sc
+			so[2*i+1] = math.Float32frombits(uint32(q.Offset))
 		}
-		p.U[0], p.U[1] = uint64(len(q.Scales))<<32, ptr(unsafe.Pointer(&so[0]))
+		p.U[0], p.U[1] = uint64(uint32(q.Axis))|uint64(len(q.Scales))<<32, ptr(unsafe.Pointer(&so[0]))
 		return p, []any{so}
 	case EncodingBwAxis: // Qnn_BwAxisScaleOffset_t: bitwidth, axis, numElements, scales, offsets
 		sc := append([]float32(nil), q.Scales...)
 		off := make([]int32, len(q.Scales))
-		p.U[0], p.U[1], p.U[2], p.U[3] = uint64(q.Bits), uint64(len(sc)), ptr(unsafe.Pointer(&sc[0])), ptr(unsafe.Pointer(&off[0]))
+		for i := range off {
+			off[i] = q.Offset
+		}
+		p.U[0], p.U[1], p.U[2], p.U[3] = uint64(q.Bits)|uint64(uint32(q.Axis))<<32, uint64(len(sc)), ptr(unsafe.Pointer(&sc[0])), ptr(unsafe.Pointer(&off[0]))
 		return p, []any{sc, off}
 	}
 	return QuantizeParams{Definition: definitionUndef, Encoding: encodingUndef}, nil

@@ -497,8 +497,14 @@ func AddSmaller(path, form string, model paged.Shape, from int) error {
 	if len(q) != 4 || len(k) != 4 {
 		return fmt.Errorf("llm: %s: the attention program has no q and k of 4 dimensions", path)
 	}
+	// in the form for a chunk holding the whole sequence (paged.Single: the Hexagon NPU's) each
+	// chunk's program, the model's chunk's too; the model's program attends over several
+	last := man.Paged - 1
+	if form == paged.Single {
+		last = man.Paged
+	}
 	var want, have []int
-	for c := from; from > 0 && c < man.Paged; c *= 2 {
+	for c := from; from > 0 && c <= last; c *= 2 {
 		if c >= q[2] && man.Paged%c == 0 {
 			want = append(want, c)
 		}

@@ -40,8 +40,12 @@ var Keys = map[string]string{
 	"coreml.units":       "cpu or gpu: loads Core ML's models there instead of the Neural Engine (bonsaiai-dev powerbench's baselines)",
 	"coreai.dump":        "DIR: writes every call's outputs to DIR (a folder a call), to compare two runs",
 	"coreml.trace":       "traces Core ML's graph calls",
-	"qnn.perf":           "burst, high, balanced or powersaver: the Hexagon NPU's performance vote, over the power policy's (internal/qnn.Perf)",
+	"qnn.perf":           "burst, poll, burst-nopoll, high, balanced or powersaver: the Hexagon NPU's performance vote, over the power policy's (internal/qnn.Perf)",
+	"qnn.whole":          "N: a chat model split at its attention on the Hexagon NPU has a whole program (its caches inside) for conversations shorter than N (0 or none: none, the default)",
+	"qnn.shared":         "0: the QNN backend copies every input and output in and out of each call (client buffers) instead of sharing their memory with the HTP (rpcmem)",
+	"qnn.poll":           "US: the longest the host polls the Hexagon NPU's RPC for a call's end with qnn.perf=poll, the default vote, in µs (4000)",
 	"qnn.opt":            "N: the HTP compiler's optimization level for the graphs QNN builds (3 the most; the compile cache keeps each level's)",
+	"timing":             "writes each graph's run time (submit and wait), its arguments' bytes and the time between runs, every 5 seconds, on any backend",
 	// decoding
 	"mtp.drafts":        "N: the multi-token prediction's drafts a step",
 	"mtp.draftscan":     "0: Core AI's qwen35-mtp scores a part of the vocabulary on the Neural Engine (dv2) in place of its hidden state scored on the CPU over all of it (DraftScan)",

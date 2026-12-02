@@ -570,6 +570,18 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 				tiers = wholeTiers(model, gen)
 			}
 		}
+	case chunk > 0 && backend == llm.BackendQNN && devenv.Value("qnn.whole") != "":
+		// BONSAIAI_DEV=qnn.whole=N: a whole program (its caches inside, in memory shared with the
+		// HTP) while the conversation is shorter than N, a step in one call instead of the split
+		// programs' 13 (LFM3-1.7B: 7 parts, 6 attentions). Without the RPC polled, each call
+		// waits about 1.5 ms for the HTP's results to reach the host: LFM3-1.7B 21.8 tokens a
+		// second split, 33.8 / 32.4 / 27.9 whole with caches of 512 / 1024 / 2048. With the
+		// polling the HTP's power vote now does (qnn.PerfPoll) the split programs are faster
+		// (37.3), and one call of 24 ms outlasts it: none by default (docs/design/performance.md)
+		tiers = nil
+		if c, err := strconv.Atoi(devenv.Value("qnn.whole")); err == nil && c > 0 {
+			tiers = []int{c}
+		}
 	case chunk > 0:
 		// the cost follows the tokens used, not the cache: no shorter caches to run on
 		if len(tiers) > 0 && !slices.Contains(tiers, TierAuto) && s.Log != nil {
@@ -678,7 +690,7 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 				}
 			}
 			outs, names, base = append(outs, out), append(names, name), base+"-"+name
-			ps = append(ps, program{backend: backend, arch: s.Arch, format: s.Format, codes: codes, formatFor: s.FormatFor, params: pp, seq: p.seq, parts: p.parts, maxLayers: p.maxLayers, cache: cache, paged: tchunk, lastRow: p.lastRow, kvOnly: p.kvOnly})
+			ps = append(ps, program{backend: backend, arch: s.Arch, format: s.Format, codes: codes, tokenizer: c.Tokenizer, formatFor: s.FormatFor, params: pp, seq: p.seq, parts: p.parts, maxLayers: p.maxLayers, cache: cache, paged: tchunk, lastRow: p.lastRow, kvOnly: p.kvOnly})
 		}
 		tps = append(tps, tierProgs{outs, names, ps, base})
 	}
@@ -780,8 +792,9 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 				if err := llm.RefreshAttention(path, form, sh); err != nil {
 					return Config{}, err
 				}
-				// the attention over shorter chunks, also without weights
-				if err := llm.AddSmaller(path, form, sh, shortestChunk(backend, s.Shortest)); err != nil {
+				// the attention over shorter chunks, also without weights; on the Hexagon NPU
+				// in the form for a chunk holding the whole sequence, the model's chunk's too
+				if err := llm.AddSmaller(path, smallerForm(form, backend), sh, shortestChunk(backend, s.Shortest)); err != nil {
 					return Config{}, err
 				}
 			}
@@ -839,7 +852,7 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 			if err := llm.RefreshAttention(path, mform, pm.PagedShape()); err != nil {
 				return Config{}, err
 			}
-			if err := llm.AddSmaller(path, mform, pm.PagedShape(), shortestChunk(backend, s.Shortest)); err != nil {
+			if err := llm.AddSmaller(path, smallerForm(mform, backend), pm.PagedShape(), shortestChunk(backend, s.Shortest)); err != nil {
 				return Config{}, err
 			}
 		}
@@ -986,6 +999,16 @@ func besideBytes(config, mtp, format, backend string) int64 {
 		}
 	}
 	return n
+}
+
+// smallerForm is the form of the attention programs over the chunks that hold a whole sequence
+// (llm.AddSmaller): paged.Single on the Hexagon NPU, whose reduce_max and elementwise passes over
+// the scores the grouped form spends most of its time in (128 rows over 8192 keys: 47.7 → 10.4 ms).
+func smallerForm(form, backend string) string {
+	if backend == llm.BackendQNN {
+		return paged.Single
+	}
+	return form
 }
 
 // shortestChunk is the shortest chunk of the attention programs of a model split at its attention
@@ -1150,6 +1173,7 @@ type program struct {
 	hidden            bool     // llm.Options.Hidden (omit lm_head; CPU DraftScan scores h)
 	kvOnly            bool     // llm.Options.KVOnly
 	codes             string   // llm.Options.Codes
+	tokenizer         string   // the tokenizer, for a calibration (calibrateQNN)
 	formatFor         []string // llm.Options.FormatFor
 	headRows          []int32  // llm.Options.HeadRows, listed in a Core AI export (draftVocabFile)
 }
@@ -1239,6 +1263,11 @@ func convert(ctx context.Context, config, weights, out string, p program, log io
 	}
 	if codes != nil && log != nil {
 		fmt.Fprintf(log, "-codes: %d weights took the chosen tables (%d in %s)\n", codes.Hits()-hits, codes.Len(), p.codes)
+	}
+	if p.backend == llm.BackendQNN && p.tokenizer != "" && qnnIntegers(opts) { // a chat model's programs
+		if err := calibrateQNN(ctx, p.tokenizer, out, model, w, opts, log); err != nil {
+			return "", err
+		}
 	}
 	if len(p.headRows) > 0 {
 		if p.backend != llm.BackendCoreAI {
