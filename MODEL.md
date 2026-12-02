@@ -84,8 +84,8 @@ bonsaiai-chat and bonsaiai-chat agent pick from this table themselves: the name 
 </tr>
 <tr>
 <th>Translation<br><sub>bonsaiai-chat <code>-m translate</code></sub></th>
-<td><b>PLaMo 3 Translate 0.8B</b> (1.0 GB)<br>3 times as fast as the 2B, translations differing from it by rewordings</td>
-<td colspan="5"><b>PLaMo 3 Translate 8B</b> (8.2 GB on Apple, about 6.5 GB on AMD)<br>more apt wording than the 2B; 10 to 11 tokens/s on an M3 (loading in 4 s), 9 to 10 on an M2 (35 to 41 s every start)<br>on an M1 <b>PLaMo 3 Translate 2B</b> (3.2 GB) instead: the 8B is 0.8 tokens/s there (<code>-m plamo3translate:8b</code> still runs it)</td>
+<td colspan="2"><b>PLaMo 3 Translate 0.8B</b> (1.0 GB)<br>3 times as fast as the 2B, translations differing from it by rewordings</td>
+<td colspan="4"><b>PLaMo 3 Translate 8B</b> (8.2 GB on Apple, about 6.5 GB on AMD)<br>more apt wording than the 2B; 10 to 11 tokens/s on an M3 (loading in 4 s), 9 to 10 on an M2 (35 to 41 s every start)<br>on an M1 <b>PLaMo 3 Translate 2B</b> (3.2 GB) instead: the 8B is 0.8 tokens/s there (<code>-m plamo3translate:8b</code> still runs it)</td>
 </tr>
 <tr>
 <th>Image generation<br><sub>bonsaiai-image</sub></th>

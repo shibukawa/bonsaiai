@@ -1320,8 +1320,10 @@ categories:
     aliases: [translation]
     about: translation
     picks:
+      # the 0.8B up to 16 GB: the 8B (6.5 to 8.2 GB) would take most of what a machine of 16 GB has
+      # for models; 0.8B is 3 times as fast as the 2B (MODEL.md)
       - {machine: 8, model: plamo-3-translate-0.8b}
-      - {machine: 16, model: plamo-3-translate-8b}
+      - {machine: 24, model: plamo-3-translate-8b}
   embedding:
     aliases: [embed, search]
     about: sentence embeddings, search
