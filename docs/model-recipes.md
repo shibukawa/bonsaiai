@@ -1,9 +1,9 @@
 # モデルのレシピ (`model-recipes.yaml`)
 
-モデルの変換を、誰がどの機械で作っても同じものにするための定義。作るときにしか要らないことを、ここに書く。動かすときに要ることは models.yaml に置く。
+モデルの変換を、誰がどの機械で作っても同じものにするための定義。どう作るかを、ここに書く。どのモデルを選び、どこから取るかは models.yaml に置く。
 
-- **models.yaml**: 動かすときに要るもの。モデルの取得元、メモリ、サイズ (`npu.*.sizes`)、固定した書き出し (`exports`)
-- **model-recipes.yaml**: 作るときにだけ要るもの。どのチップ・世代向けに作るか、何本同時に作るか、通らないプログラムをどうするか、AMD の書き出しのスクリプトと引数、道具の版
+- **models.yaml**: 選ぶものと取るもの。モデルの取得元、メモリ、サイズ (`npu.*.sizes`)、固定した書き出し (`exports`)
+- **model-recipes.yaml**: 作り方。形式と量子化とプログラムの分け方 (`convert`)、どのチップ・世代向けに作るか、何本同時に作るか、通らないプログラムをどうするか、AMD の書き出しのスクリプトと引数、道具の版
 
 どちらもリポジトリの直下にあって、バイナリに組み込まれる (`bonsaiai.ModelsYAML`、`bonsaiai.RecipesYAML`)。読むのは `internal/recipe`。
 
@@ -359,8 +359,8 @@ FLUX.2 klein の VAE は、M3 で端末がコンパイルすると初回に 10 �
 ## 6. まだレシピにないもの (次の PR)
 
 - **ほかの置き換え**: 2 節の `rewrite` は、いまは MOSS の DAC の sin だけ。ほかはコードに直接書いてある (softmax を exp と逆数で、x / c を 1 / c 倍で、sigmoid と tanh を exp で、conv_transpose を polyphase で、など)。M1 と M2 以降で違うものから、書き方を `Ways` に足して移す。sin の表引きも、そのときに書き方として足す
-- **変換の設定 (Apple)**: 画像のモデルのほかは、値がまだコードにある。次に視覚と音声 (検出、姿勢、深度、OCR、MOSS、Magenta、Whisper、TTS)、そのあと言語モデル (prefill の長さ、区切りの段) を `convert` に移す。MOSS の DiT の段の数や形式は、動かすときと AMD の書き出しも読むので、manifest に書いてから移す
-- **動かすときにも読む値**: 量子化の形式 (`npu.apple.formats`)、FLUX.2 klein の編集の組み合わせなど。models.yaml に残す
+- **変換の設定 (Apple)**: 形式とプログラムの形は `convert` に移した (4 節)。言語モデルの prefill の長さと区切りの段は、まだコードにある
+- **動かすときにも読む値**: 今は形式やプログラムの形 (`group`、`seqs` など) を、動かすときもレシピから読んでいる。書き出しの manifest の `build` に移し、動かすときはレシピを読まないようにする ([design/self-contained-exports.ja.md](design/self-contained-exports.ja.md))。FLUX.2 klein の編集の組み合わせ (`npu.apple.generation_edits`) は選ぶための値なので models.yaml に残す。FLUX.2 klein の `npu.apple.formats` は、形式がレシピに移ってから誰も読んでいないので消してよい
 - **AMD の xdna1**: レシピは書けるが、BonsaiAI が `amd-xdna1` の書き出しを読んで動かすところ (`.amd-npu1` の名前、`cache.AMDTarget` の世代ごとの切り替え、`iron_export_lm.py` の xclbin を段ごとにした書き出しの読み込み) がまだない。xdna1 の機械で確かめてから `recipe.Built` に足す
 - **AMD の書き出しのキー**: 手で作った書き出し (DA3、SigLIP2 など。Anima は `key: source` で元のデータと args も入る) のキーはいまも名前だけで、ほかの多くもコードの版だけ。レシピの args を変えても、ピンのないものは前の書き出しを取ってしまう。args をキーに入れる (取得元の書き出しを作り直してピンし直すことになる)
 - **道具の版 (AMD)**: mlir-aie と Python の版 (`tools.iron`)
