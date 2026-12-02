@@ -66,23 +66,11 @@ type Param struct {
 	Name, Default, Usage string
 }
 
-// Formatter is a Model whose weight format, when none is given, depends on the checkpoint rather
-// than the architecture alone; an empty Format takes the architecture's.
-type Formatter interface {
-	Format() string
-}
-
-// IntelFormatter is a Model whose weight format for Intel's NPU, when none is given, depends on
-// the checkpoint; an empty IntelFormat takes the architecture's.
-type IntelFormatter interface {
-	IntelFormat() string
-}
-
-// DefaultFormat is the weight format to use for m when none is given.
+// DefaultFormat is the weight format to use for m when none is given: the architecture's. A
+// model of the definitions takes its recipe's (model-recipes.yaml apple.convert format,
+// chat.RecipeValue), which say what each model's weights take; this is for a conversion of no
+// recipe (by hand, or a checkpoint of no model of the definitions).
 func (a *Arch) DefaultFormat(m Model) string {
-	if f, ok := m.(Formatter); ok && f.Format() != "" {
-		return f.Format()
-	}
 	if a.Format == "" {
 		return "lut4"
 	}
@@ -91,14 +79,16 @@ func (a *Arch) DefaultFormat(m Model) string {
 
 // DefaultFormatFor is DefaultFormat for a backend (Options.Backend).
 func (a *Arch) DefaultFormatFor(m Model, backend string) string {
-	if g, ok := GraphNPUOf(backend); ok && g.Format != "" {
-		return g.Format
+	if g, ok := GraphNPUOf(backend); ok {
+		if f := g.ArchFormats[a.Name]; f != "" {
+			return f
+		}
+		if g.Format != "" {
+			return g.Format
+		}
 	}
 	if backend != "intel" {
 		return a.DefaultFormat(m)
-	}
-	if f, ok := m.(IntelFormatter); ok && f.IntelFormat() != "" {
-		return f.IntelFormat()
 	}
 	if a.IntelFormat != "" {
 		return a.IntelFormat

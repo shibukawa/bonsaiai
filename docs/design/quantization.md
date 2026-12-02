@@ -35,7 +35,7 @@ A format also changes how many programs fit the Neural Engine's compile cache (a
 
 ### Qualcomm Hexagon NPU (QNN, HTP)
 
-The programs are Core ML's MIL lowered to QNN graphs (`internal/qnn/qnnlower`), fp16 only for now (`checkQNNFormats`). With fp16 activations the HTP's `FullyConnected` takes these weights on a Snapdragon X2 Plus (HNRD 2.41, front end 2.52); all symmetric, in an int8 container a value:
+The programs are Core ML's MIL lowered to QNN graphs (`internal/qnn/qnnlower`): fp16, int8 and int4 (`checkQNNFormats`); int8 with 16 bit activations below. With fp16 activations the HTP's `FullyConnected` takes these weights on a Snapdragon X2 Plus (HNRD 2.41, front end 2.52); all symmetric, in an int8 container a value:
 
 | Weights | QNN encoding | On HNRD 2.41 |
 |---|---|---|
@@ -72,6 +72,33 @@ int8 holds; int4 by rounding is unusable on a 0.6B model (the MLP, as Qwen3.5-0.
 | Burst and optimization 3 | 13.1 | 17.1 | 11.8 |
 
 Quantized weights pay only with the compiler's highest optimization (`QNN_HTP_GRAPH_OPTIMIZATION_TYPE_FINALIZE_OPTIMIZATION_FLAG` 3); by default they are slower than fp16. fp16 with burst (13.1 ms) is at about the read floor of its 1.2 GB, so fewer bytes can still win, but the HTP's dequantizing takes back most of it: the MLP in int8 is 10 % faster.
+
+#### int8 weights with 16 bit activations (A16W8, the default for LFM3)
+
+The HTP's fast path is integer: a `FullyConnected` whose input and output are `UFIXED_POINT_16` (a scale and an offset a tensor) over int8 weights (a scale a row). Built as `Quantize` → `FullyConnected` → `Dequantize` around each linear, the rest of the graph stays fp16. 8 layers 2048 → 7680 → 2048 (`internal/qnn` `TestA16Weights`, `TestQuantVariants`, burst), ms:
+
+| | 1 row | 8 rows |
+|---|---|---|
+| fp16 | 2.62 | 2.92 |
+| int8, fp16 activations, optimization 3 | 2.13 | 2.32 |
+| int8, fp16 activations, default compile | (8 × 4096²: 2.00) | (8 × 4096²: 7.29, slower than fp16) |
+| **int8, 16 bit activations** | **1.32** (95 GB/s: the read) | **1.33** |
+| int4, 16 bit activations | 0.69 | 0.70 |
+
+- The integer path is as fast with the default compile and compiles faster. A `FullyConnected` of 16 bit input and fp16 output is refused (`QnnGraph_finalize`: `MEM_ALLOC`), so the output needs a range too.
+- The ranges are measured when the programs are converted (a prebuild's, `internal/llm/calib`): the model is converted in the programs' weight formats as one program and read on the CPU (`internal/milcpu`, its `Trace`) over three texts of the project's own (English, Japanese, Go; 256 tokens each), and each linear's largest input and output magnitude, times 2 and rounded up to m·2^e (m 1, 1.25, 1.5, 1.75: the same on any machine), is kept by its weight's MIL name in `qnn-ranges.json` inside each program (`chat.calibrateQNN`; `qnn/calib-HASH.json` beside them for the model's other programs). `qnnlower` builds a linear of an int8 weight it has a range of on the integer path; the file is in the program's digest, so the compile cache follows it. LFM3-1.7B: 154 of 154 linears, 1m42s on a Snapdragon X2 Plus's CPU.
+- int4 does not hold on LFM3-1.7B whatever the scales: KL against fp16 (64 positions, README) 1.99 with the MLP int4 a row, 0.68 with `int4-g128` (dequantized to fp16, so not the HTP's arithmetic), 0.08 with the MLP of one layer alone. A Hadamard rotation of the input side does not help: the weights are close to Gaussian already (the int4 error a row 0.12–0.135, rotated 0.113, the Gaussian floor of 15 levels).
+- `BLOCKWISE_EXPANSION` (LPBQ) is `NOT_SUPPORTED` on HNRD 2.41 like the other block encodings.
+
+LFM3-1.7B, one token a call, KL against the fp16 program on the HTP (`internal/qnn/qnnlower` `TestA16KL`, ranges from `calib`):
+
+| | README KL mean / median / p95, top-1 | GPL-3 KL mean / p95, top-1 | A call |
+|---|---|---|---|
+| fp16 | | | 36.2 ms |
+| int8, fp16 activations | 0.0079 (MLP alone) | | 73 ms (default compile) |
+| int8, 16 bit activations | 0.017 / 0.013 / 0.040, 92 % | 0.016 / 0.045, 98 % | 20.3 ms |
+
+Qwen3-0.6B has activations of 6388 and loses more on the integer path (KL 0.12 / 0.61 against 0.010 / 0.033), so it stays fp16 (`llm.Arch.QNNFormat` is LFM3's alone).
 
 ### AMD XDNA (IRON)
 

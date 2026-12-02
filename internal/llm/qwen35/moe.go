@@ -43,7 +43,6 @@ type MoE struct{ *Config }
 var (
 	_ llm.HostDerived = (*MoE)(nil)
 	_ llm.Paged       = (*MoE)(nil)
-	_ llm.Formatter   = (*MoE)(nil)
 )
 
 // ParseMoE parses the config.json of a qwen3_5_moe model.
@@ -54,14 +53,6 @@ func ParseMoE(raw []byte) (*MoE, error) {
 	}
 	return &MoE{c}, nil
 }
-
-// Format is lut8 for the mixers and the shared experts (the head lut6r, moeFormats); the experts
-// are MXFP4 on the host.
-func (c *MoE) Format() string { return "lut8" }
-
-// moeFormats are the formats ahead of the caller's FormatFor rules (a later rule wins): the head
-// in lut6 with a scale a row, as gpt-oss's (its size is the 248320 rows of the vocabulary).
-func moeFormats() []string { return []string{"lm_head=lut6r"} }
 
 // Tensors lists the tensors the programs read: not the experts', which the host runs from the
 // checkpoint (HostExperts). The checkpoint also holds the vision encoder (model.visual.) and the
@@ -130,7 +121,7 @@ func (c *MoE) BuildCached(b *mlpackage.Builder, w llm.Weights, opts llm.Options)
 	}
 	routed := func(int) bool { return true }
 	paged := func(i int) bool { return opts.Paged > 0 && opts.Cache > 0 && !cfg.IsLinear(i) }
-	first, afterAttn, err := blocks.NormalizeRoutedOptions("qwen35moe", &opts, cfg.NumLayers, c.Format(), moeFormats(), routed, paged)
+	first, afterAttn, err := blocks.NormalizeRoutedOptions("qwen35moe", &opts, cfg.NumLayers, MoEArch.Format, nil, routed, paged)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -140,12 +131,12 @@ func (c *MoE) BuildCached(b *mlpackage.Builder, w llm.Weights, opts llm.Options)
 
 type moeBuilder struct{ *builder }
 
-func (m moeBuilder) IsRouted(int) bool                        { return true }
-func (m moeBuilder) IsPaged(i int) bool                       { return m.paged(i) }
-func (m moeBuilder) Mixer(i int, h *mlpackage.Var) *mlpackage.Var { return m.mixer(i, h) }
+func (m moeBuilder) IsRouted(int) bool                               { return true }
+func (m moeBuilder) IsPaged(i int) bool                              { return m.paged(i) }
+func (m moeBuilder) Mixer(i int, h *mlpackage.Var) *mlpackage.Var    { return m.mixer(i, h) }
 func (m moeBuilder) DenseFFN(_ int, h *mlpackage.Var) *mlpackage.Var { return h }
-func (m moeBuilder) BeforeAttention(i int, h *mlpackage.Var)  { m.beforeAttention(i, h) }
-func (m moeBuilder) MoEHead(i int, h *mlpackage.Var) *mlpackage.Var { return m.moeHead(i, h) }
+func (m moeBuilder) BeforeAttention(i int, h *mlpackage.Var)         { m.beforeAttention(i, h) }
+func (m moeBuilder) MoEHead(i int, h *mlpackage.Var) *mlpackage.Var  { return m.moeHead(i, h) }
 
 func (m moeBuilder) FinalNorm(h *mlpackage.Var) *mlpackage.Var {
 	return m.norm(h, m.cfg.prefix()+"norm.weight")

@@ -61,6 +61,9 @@ const TablesFile = "speech-tables.safetensors"
 
 // Setup says what Prepare downloads and converts.
 type Setup struct {
+	// Name is the model's (of the definitions), whose recipe gives its formats (chat.RecipeValue);
+	// "" for the model of Repo
+	Name string
 	// Dir is where the checkpoint and the programs are kept; Repo is the Hugging Face repository
 	// it is downloaded from when it is not there (OWNER/NAME, or OWNER/NAME@REVISION).
 	Dir, Repo string
@@ -118,7 +121,10 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 		return chat.Fetch(ctx, s.Repo, "audio_tokenizer/model.safetensors", log)
 	})
 	cache := cmp.Or(s.Cache, DefaultCache)
-	format := cmp.Or(s.Format, a.DefaultFormatFor(tm, s.Backend))
+	// the text model's format: the definitions', else the recipe's (apple.convert or intel.convert
+	// format), else the architecture's for a model of no recipe
+	format := cmp.Or(s.Format, chat.RecipeValue(s.Name, s.Repo, s.Backend, "format"), a.DefaultFormatFor(tm, s.Backend))
+	quant := chat.RecipeValue(s.Name, s.Repo, s.Backend, "quant")
 	if s.Backend == llm.BackendIntel {
 		format = llm.IntelFormat(format)
 	}
@@ -135,7 +141,7 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 	}
 	text := func(seq int) prog {
 		return prog{config, checkpoint, fmt.Sprintf("tts-%s%s-%s-c%d-q%d", a.Name, a.Rev(), format, cache, seq),
-			chat.Program{Arch: lfm3.Arch.Name, Format: format, Seq: seq, Cache: cache, Params: map[string]string{"hidden-out": "1"}, Backend: s.Backend}}
+			chat.Program{Arch: lfm3.Arch.Name, Format: format, Quant: quant, Seq: seq, Cache: cache, Params: map[string]string{"hidden-out": "1"}, Backend: s.Backend}}
 	}
 	depth, codec := lfm3gen.DepthArch, lfm3gen.CodecArch
 	progs := []prog{

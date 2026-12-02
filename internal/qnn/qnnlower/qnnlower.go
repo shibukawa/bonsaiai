@@ -11,9 +11,14 @@ package qnnlower
 
 import (
 	"encoding/binary"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"math"
+	"os"
+	"path/filepath"
 
 	"github.com/shibukawa/bonsaiai/internal/binview"
 	"github.com/shibukawa/bonsaiai/internal/milspec"
@@ -28,18 +33,30 @@ type Program struct {
 	InShape, OutShape map[string][]int
 	// Ops counts the QNN operations added, by type.
 	Ops map[string]int
+	// Cut is the MIL operation a program cut short (CutOps) ends at, "" for a whole one.
+	Cut string
 }
+
+// CutOps, when more than 0, lowers only that many of a function's operations (those that make a
+// value), the last one's value the program's one output: the time of a program up to an
+// operation, where the HTP reports no operation's own (for measuring).
+var CutOps int
 
 // Lower adds the MIL function fn to the graph g (not finalized). weights is the MIL weight
 // file (weight.bin) that fn's blob values point into. extra names MIL values computed inside
 // the function to output as well (under their names), to compare them.
 func Lower(g *qnn.Graph, fn *milspec.Function, weights io.ReaderAt, extra ...string) (p *Program, err error) {
+	return lower(g, fn, weights, nil, extra...)
+}
+
+// lower is Lower with the ranges of the linears (RangesFile).
+func lower(g *qnn.Graph, fn *milspec.Function, weights io.ReaderAt, ranges map[string]Range, extra ...string) (p *Program, err error) {
 	block := fn.GetBlockSpecializations()[fn.GetOpset()]
 	if block == nil {
 		return nil, fmt.Errorf("qnnlower: the function has no block for opset %q", fn.GetOpset())
 	}
 	l := &lowerer{
-		g: g, weights: weights,
+		g: g, weights: weights, ranges: ranges, mlp: map[string]gatedMLP{}, taps: map[string]convTaps{}, made: map[string]*value{},
 		vals: map[string]*value{}, consts: map[string]*milspec.Value{}, alias: map[string]string{},
 		outName: map[string]string{},
 		skip:    map[string]bool{}, silu: map[string]string{}, rms: map[string]rmsNorm{}, quant: map[string]*milspec.Operation{}, qw: map[string]*value{},
@@ -62,6 +79,7 @@ func Lower(g *qnn.Graph, fn *milspec.Function, weights io.ReaderAt, extra ...str
 type value struct {
 	t     *qnn.Tensor
 	shape []int
+	bits  int // a quantized weight's
 }
 
 type lowerer struct {
@@ -75,6 +93,10 @@ type lowerer struct {
 	silu    map[string]string             // real_div outputs that are x / (1 + exp(-x)): their x
 	quant   map[string]*milspec.Operation // constexpr_blockwise_shift_scale outputs: weights in int8 or int4
 	qw      map[string]*value             // quantized weights built
+	ranges  map[string]Range              // the linears' ranges by their weight (RangesFile)
+	mlp     map[string]gatedMLP           // w2's outputs of the MLPs built on integers (findGatedMLP)
+	taps    map[string]convTaps           // the sums of shifted taps built as one DepthWiseConv2d
+	made    map[string]*value             // the function's outputs made so far (CutOps)
 	rms     map[string]rmsNorm            // mul outputs that are a * rsqrt(mean(a * a) + eps) over the last axis
 	p       *Program
 	n       int // helper tensors made so far, for unique names
@@ -121,6 +143,8 @@ func (l *lowerer) lower(fn *milspec.Function, block *milspec.Block, extra []stri
 	}
 	l.findSiLU(block, producer)
 	l.findRMSNorm(block, producer)
+	l.findGatedMLP(block, producer)
+	l.findConvTaps(block, producer)
 	var extras []string
 	for _, e := range extra {
 		if op := producer[e]; op != nil && op.GetType() != "const" && op.GetType() != "identity" && l.outName[e] == "" && !l.skip[e] {
@@ -138,8 +162,29 @@ func (l *lowerer) lower(fn *milspec.Function, block *milspec.Block, extra []stri
 		l.vals[in.GetName()] = &value{t: t, shape: shape}
 		l.p.Inputs[in.GetName()], l.p.InShape[in.GetName()] = t, shape
 	}
+	done := 0
 	for _, op := range block.GetOperations() {
 		l.op(op)
+		if CutOps <= 0 || op.GetType() == "const" || op.GetType() == "constexpr_blockwise_shift_scale" {
+			continue
+		}
+		name := op.GetOutputs()[0].GetName()
+		v, ok := l.vals[name]
+		if !ok {
+			continue
+		}
+		if done++; done < CutOps {
+			continue
+		}
+		// the program up to here, its last value its one output
+		t := l.tensor("cut__out", qnn.TensorAppRead, v.shape, nil)
+		l.node("Reshape", nil, []*qnn.Tensor{v.t}, t)
+		l.p.Outputs, l.p.OutShape = map[string]*qnn.Tensor{"cut__out": t}, map[string][]int{"cut__out": v.shape}
+		for o, c := range l.made { // the function's outputs made before the cut, which the graph has
+			l.p.Outputs[o], l.p.OutShape[o] = c.t, c.shape
+		}
+		l.p.Cut = op.GetType() + " " + name
+		return
 	}
 	for _, o := range block.GetOutputs() {
 		v := l.value(o)
@@ -176,7 +221,9 @@ func (l *lowerer) tensor(name string, typ uint32, shape []int, data []byte) *qnn
 // out creates the tensor for an operation's MIL output: the function's output when it is one.
 func (l *lowerer) out(name string, shape []int) *qnn.Tensor {
 	if o := l.outName[name]; o != "" {
-		return l.tensor(o, qnn.TensorAppRead, shape, nil)
+		t := l.tensor(o, qnn.TensorAppRead, shape, nil)
+		l.made[o] = &value{t: t, shape: shape}
+		return t
 	}
 	return l.tensor(name, qnn.TensorNative, shape, nil)
 }
@@ -403,6 +450,10 @@ func (l *lowerer) op(op *milspec.Operation) {
 		emit("RmsNorm", []qnn.Param{l.g.ParamF32("epsilon", r.eps), p}, x.t, g, beta)
 		return
 	}
+	if c, ok := l.taps[name]; ok {
+		l.convTaps(name, shape, c, set)
+		return
+	}
 	if a, ok := l.silu[name]; ok {
 		// x / (1 + exp(-x)) as x times sigmoid(x): the HTP's exp is about 5% off past e^7
 		x := l.value(a)
@@ -475,11 +526,23 @@ func (l *lowerer) op(op *milspec.Operation) {
 // linear is x · weightᵀ (+ bias) with x of any rank: FullyConnected over the rows of x seen as
 // a matrix, then the MIL shape again.
 func (l *lowerer) linear(op *milspec.Operation, name string, shape []int, set func(*qnn.Tensor)) {
+	if m, ok := l.mlp[name]; ok {
+		l.gatedMLP(name, shape, m, set)
+		return
+	}
 	x := l.in(op, "x")
 	var w *value
+	var wname string
 	if a := op.GetInputs()["weight"].GetArguments(); len(a) == 1 && a[0].GetName() != "" {
-		if q, ok := l.quant[l.resolve(a[0].GetName())]; ok {
-			w = l.quantizedWeight(l.resolve(a[0].GetName()), q)
+		wname = l.resolve(a[0].GetName())
+		if q, ok := l.quant[wname]; ok {
+			w = l.quantizedWeight(wname, q)
+		}
+	}
+	if w != nil && (w.bits == 8 || w.bits == 4) && !l.has(op, "bias") {
+		if r, ok := l.ranges[wname]; ok && r.In > 0 && r.Out > 0 {
+			l.a16Linear(name, shape, x, w, r, set)
+			return
 		}
 	}
 	if w == nil {
@@ -511,6 +574,78 @@ func (l *lowerer) linear(op *milspec.Operation, name string, shape []int, set fu
 	t := l.out(name, shape)
 	l.node("Reshape", nil, []*qnn.Tensor{y}, t)
 	set(t)
+}
+
+// RangesFile is the name of the ranges of a program's linears inside it (.mlpackage), written
+// by internal/llm/calib when the program is converted: a linear of an int8 weight it has is
+// built on the HTP's integer path, its activations 16 bit integers in ±those (Quantize,
+// FullyConnected, Dequantize). On a Snapdragon X2 Plus 8 layers of 2048 × 7680 int8 weights
+// read at 95 GB/s that way, 1.32 ms against fp16 activations' 2.13 and fp16 weights' 2.62
+// (internal/qnn TestA16Weights, TestQuantVariants).
+const RangesFile = "qnn-ranges.json"
+
+// Range is a linear's largest input and output magnitudes (calib.Linear).
+type Range struct {
+	In    float32 `json:"in"`
+	Out   float32 `json:"out"`
+	InRMS float32 `json:"in_rms"`
+}
+
+// readRanges reads the ranges inside the program at path, by the MIL name of each linear's
+// weight; nil when it has none.
+func readRanges(path string) (map[string]Range, error) {
+	b, err := os.ReadFile(filepath.Join(path, RangesFile))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var r struct {
+		Linears map[string]Range `json:"linears"`
+	}
+	if err := json.Unmarshal(b, &r); err != nil {
+		return nil, fmt.Errorf("qnnlower: %s: %w", RangesFile, err)
+	}
+	return r.Linears, nil
+}
+
+// u16 is a 16 bit activation tensor over ±r.
+func (l *lowerer) u16(name string, shape []int, r float32) *qnn.Tensor {
+	t, err := l.g.Tensor(qnn.TensorSpec{Name: name, Type: qnn.TensorNative, DataType: qnn.DataTypeUFix16, Dims: dims(shape),
+		Block: &qnn.BlockQuant{Encoding: qnn.EncodingScaleOffset, Scales: []float32{2 * r / 65536}, Offset: -32768}})
+	l.check(err)
+	return t
+}
+
+// a16Linear is x · wᵀ with w int8 a scale a row, x and the result 16 bit integers over the
+// ranges r (Ranges): Quantize, FullyConnected, Dequantize.
+func (l *lowerer) a16Linear(name string, shape []int, x, w *value, r Range, set func(*qnn.Tensor)) {
+	k, n := w.shape[1], w.shape[0]
+	rows := numel(x.shape) / k
+	x2 := x.t
+	if len(x.shape) != 2 {
+		x2 = l.tmp(name+"__x", []int{rows, k})
+		l.node("Reshape", nil, []*qnn.Tensor{x.t}, x2)
+	}
+	xq := l.u16(name+"__xq", []int{rows, k}, r.In)
+	l.node("Quantize", nil, []*qnn.Tensor{x2}, xq)
+	yq := l.u16(name+"__yq", []int{rows, n}, r.Out)
+	l.node("FullyConnected", nil, []*qnn.Tensor{xq, w.t}, yq)
+	var y *qnn.Tensor
+	if len(shape) == 2 {
+		y = l.out(name, shape)
+	} else {
+		y = l.tmp(name+"__y", []int{rows, n})
+	}
+	l.node("Dequantize", nil, []*qnn.Tensor{yq}, y)
+	l.p.Ops["linears a16w8"]++
+	if len(shape) != 2 {
+		t := l.out(name, shape)
+		l.node("Reshape", nil, []*qnn.Tensor{y}, t)
+		y = t
+	}
+	set(y)
 }
 
 // slice is MIL's slice_by_index with the masks resolved against the input's shape into
@@ -708,6 +843,361 @@ func (l *lowerer) findSiLU(block *milspec.Block, producer map[string]*milspec.Op
 	}
 }
 
+// gatedMLP is w2 · (silu(w1 · x) · (w3 · x)) of int8 weights with ranges: its MIL values'
+// names (x, the weights).
+// GatedMLP, when true, builds the gated MLPs on integers through (findGatedMLP).
+var GatedMLP = true
+
+// gatedMLPRows is the fewest rows of a call whose gated MLPs are built on integers through: a
+// part of LFM3-1.7B of 128 rows took 29.3 → 20.4 ms so, of 8 rows 4.0 → 4.6.
+const gatedMLPRows = 64
+
+type gatedMLP struct {
+	x, w1, w3, w2 string
+}
+
+// findGatedMLP finds the gated MLPs (LFM3's, Qwen3's) whose three linears have int8 weights and
+// ranges, and whose steps nothing else reads, to build them on 16 bit integers through: w1 and
+// w3 out as integers, the gate's Sigmoid and products on them, into w2, one Dequantize after. On
+// the HTP, 128 rows of LFM3-1.7B's MLP took 4.67 ms a layer with the gate in fp16 between
+// Dequantize and Quantize, 1.38 so (internal/qnn TestMLPPaths); fewer rows than gatedMLPRows
+// keep the fp16 gate.
+func (l *lowerer) findGatedMLP(block *milspec.Block, producer map[string]*milspec.Operation) {
+	if len(l.ranges) == 0 || !GatedMLP {
+		return
+	}
+	uses := map[string]int{}
+	for _, op := range block.GetOperations() {
+		for _, a := range op.GetInputs() {
+			for _, b := range a.GetArguments() {
+				if n := b.GetName(); n != "" {
+					uses[l.resolve(n)]++
+				}
+			}
+		}
+	}
+	for _, o := range block.GetOutputs() {
+		uses[l.resolve(o)]++
+	}
+	arg := func(op *milspec.Operation, key string) string {
+		a := op.GetInputs()[key]
+		if a == nil || len(a.GetArguments()) != 1 {
+			return ""
+		}
+		return l.resolve(a.GetArguments()[0].GetName())
+	}
+	linear := func(name string) *milspec.Operation {
+		op := producer[name]
+		if op == nil || op.GetType() != "linear" || l.has(op, "bias") {
+			return nil
+		}
+		return op
+	}
+	// int8 rows of a weight with ranges
+	weight := func(op *milspec.Operation) (string, bool) {
+		w := arg(op, "weight")
+		q := producer[w]
+		if _, ok := l.ranges[w]; !ok || q == nil || q.GetType() != "constexpr_blockwise_shift_scale" {
+			return "", false
+		}
+		v := l.quantizedWeight(w, q)
+		return w, v.bits == 8 && v.t.V2.DataType == qnn.DataTypeSFixed8
+	}
+	for _, l2 := range block.GetOperations() {
+		if l2.GetType() != "linear" || l.has(l2, "bias") {
+			continue
+		}
+		mn := arg(l2, "x")
+		mul := producer[mn]
+		if mul == nil || mul.GetType() != "mul" || uses[mn] != 1 {
+			continue
+		}
+		s, c := arg(mul, "x"), arg(mul, "y")
+		if _, ok := l.silu[s]; !ok {
+			s, c = c, s
+		}
+		x1, ok := l.silu[s]
+		if !ok || uses[s] != 1 || uses[c] != 1 || uses[x1] != 2 { // x1: the silu's sigmoid and its product
+			continue
+		}
+		l1, l3 := linear(x1), linear(c)
+		if l1 == nil || l3 == nil || arg(l1, "x") != arg(l3, "x") {
+			continue
+		}
+		if sh := shapeOf(l1.GetOutputs()[0].GetType()); numel(sh)/sh[len(sh)-1] < gatedMLPRows {
+			continue // a step's few rows: as fast or faster with the gate in fp16
+		}
+		w1, ok1 := weight(l1)
+		w3, ok3 := weight(l3)
+		w2, ok2 := weight(l2)
+		if !ok1 || !ok2 || !ok3 {
+			continue
+		}
+		l.mlp[l2.GetOutputs()[0].GetName()] = gatedMLP{x: arg(l1, "x"), w1: w1, w3: w3, w2: w2}
+		for _, n := range []string{x1, c, s, mn} {
+			l.skip[n] = true
+		}
+	}
+}
+
+// gatedMLP builds an MLP findGatedMLP found as the value name (w2's output).
+func (l *lowerer) gatedMLP(name string, shape []int, m gatedMLP, set func(*qnn.Tensor)) {
+	x := l.value(m.x)
+	w1, w3, w2 := l.qw[m.w1], l.qw[m.w3], l.qw[m.w2]
+	r1, r3, r2 := l.ranges[m.w1], l.ranges[m.w3], l.ranges[m.w2]
+	k, n := w1.shape[1], w1.shape[0]
+	rows := numel(x.shape) / k
+	x2 := x.t
+	if len(x.shape) != 2 {
+		x2 = l.tmp(name+"__x", []int{rows, k})
+		l.node("Reshape", nil, []*qnn.Tensor{x.t}, x2)
+	}
+	quantize := func(w string, r float32) *qnn.Tensor {
+		xq := l.u16(name+"__xq_"+w, []int{rows, k}, r)
+		l.node("Quantize", nil, []*qnn.Tensor{x2}, xq)
+		return xq
+	}
+	xq1 := quantize("w1", r1.In)
+	xq3 := xq1
+	if r3.In != r1.In {
+		xq3 = quantize("w3", r3.In)
+	}
+	a := l.u16(name+"__w1", []int{rows, n}, r1.Out)
+	l.node("FullyConnected", nil, []*qnn.Tensor{xq1, w1.t}, a)
+	c := l.u16(name+"__w3", []int{rows, n}, r3.Out)
+	l.node("FullyConnected", nil, []*qnn.Tensor{xq3, w3.t}, c)
+	sg, err := l.g.Tensor(qnn.TensorSpec{Name: fmt.Sprintf("%s__sigmoid_%d", name, l.n), Type: qnn.TensorNative, DataType: qnn.DataTypeUFix16, Dims: dims([]int{rows, n}),
+		Block: &qnn.BlockQuant{Encoding: qnn.EncodingScaleOffset, Scales: []float32{1.0 / 65536}}})
+	l.check(err)
+	l.node("Sigmoid", nil, []*qnn.Tensor{a}, sg)
+	si := l.u16(name+"__silu", []int{rows, n}, r1.Out) // silu(a) lies in [-0.28, a]
+	l.node("ElementWiseMultiply", nil, []*qnn.Tensor{a, sg}, si)
+	h := l.u16(name+"__gate", []int{rows, n}, r2.In)
+	l.node("ElementWiseMultiply", nil, []*qnn.Tensor{si, c}, h)
+	yq := l.u16(name+"__yq", []int{rows, w2.shape[0]}, r2.Out)
+	l.node("FullyConnected", nil, []*qnn.Tensor{h, w2.t}, yq)
+	var y *qnn.Tensor
+	if len(shape) == 2 {
+		y = l.out(name, shape)
+	} else {
+		y = l.tmp(name+"__y", []int{rows, w2.shape[0]})
+	}
+	l.node("Dequantize", nil, []*qnn.Tensor{yq}, y)
+	l.p.Ops["mlps a16w8"]++
+	if len(shape) != 2 {
+		t := l.out(name, shape)
+		l.node("Reshape", nil, []*qnn.Tensor{y}, t)
+		y = t
+	}
+	set(y)
+}
+
+// ConvTaps, when true, builds a sum of shifted taps (findConvTaps) as one DepthWiseConv2d.
+var ConvTaps = true
+
+// convTaps is a short convolution written as taps: sum over i of x[:, i:i+L, :] * w_i, as
+// LFM3's (llm "conv": "taps"); filter holds w_i for i = 0 to k-1, fp16, [k, 1, 1, channels].
+type convTaps struct {
+	x      string
+	k, c   int
+	filter []byte
+}
+
+// findConvTaps finds the sums of shifted taps of one value, each tap a slice of it along the
+// sequence times a constant of a channel, and the sum's steps nothing else reads, to build each
+// as one DepthWiseConv2d: on the HTP, LFM3-1.7B's 7 taps over 128 rows were 7 slices, 7
+// products and 6 sums, about 1 ms a layer.
+func (l *lowerer) findConvTaps(block *milspec.Block, producer map[string]*milspec.Operation) {
+	if !ConvTaps {
+		return
+	}
+	uses := map[string]int{}
+	for _, op := range block.GetOperations() {
+		for _, a := range op.GetInputs() {
+			for _, b := range a.GetArguments() {
+				if n := b.GetName(); n != "" {
+					uses[l.resolve(n)]++
+				}
+			}
+		}
+	}
+	for _, o := range block.GetOutputs() {
+		uses[l.resolve(o)]++
+	}
+	arg := func(op *milspec.Operation, key string) string {
+		a := op.GetInputs()[key]
+		if a == nil || len(a.GetArguments()) != 1 {
+			return ""
+		}
+		return l.resolve(a.GetArguments()[0].GetName())
+	}
+	type tap struct {
+		x     string
+		off   int
+		w     []byte
+		steps []string
+	}
+	// term reads a tap: mul(slice(x) along axis 1, a constant of the channels)
+	term := func(name string) (tap, bool) {
+		mul := producer[name]
+		if mul == nil || mul.GetType() != "mul" || uses[name] != 1 {
+			return tap{}, false
+		}
+		for _, pair := range [][2]string{{"x", "y"}, {"y", "x"}} {
+			sn := arg(mul, pair[0])
+			sl := producer[sn]
+			if sl == nil || sl.GetType() != "slice_by_index" || uses[sn] != 1 {
+				continue
+			}
+			c := l.constOf(mul, pair[1])
+			if c == nil {
+				continue
+			}
+			raw, wshape := l.decode(c)
+			x := arg(sl, "x")
+			xshape := l.shapeOf(producer, x)
+			if len(xshape) != 3 || xshape[0] != 1 || numel(wshape) != xshape[2] {
+				continue
+			}
+			out := shapeOf(sl.GetOutputs()[0].GetType())
+			b, ok := l.sliceBegin(sl, xshape, out)
+			if !ok {
+				continue
+			}
+			return tap{x: x, off: b, w: raw, steps: []string{name, sn}}, true
+		}
+		return tap{}, false
+	}
+	var collect func(name string, top bool) ([]tap, []string, bool)
+	collect = func(name string, top bool) ([]tap, []string, bool) {
+		op := producer[name]
+		if op != nil && op.GetType() == "add" && (top || uses[name] == 1) {
+			a, sa, ok1 := collect(arg(op, "x"), false)
+			b, sb, ok2 := collect(arg(op, "y"), false)
+			if !ok1 || !ok2 {
+				return nil, nil, false
+			}
+			steps := append(append(sa, sb...), name)
+			return append(a, b...), steps, true
+		}
+		t, ok := term(name)
+		if !ok {
+			return nil, nil, false
+		}
+		return []tap{t}, t.steps, true
+	}
+	for _, op := range block.GetOperations() {
+		if op.GetType() != "add" {
+			continue
+		}
+		name := op.GetOutputs()[0].GetName()
+		taps, steps, ok := collect(name, true)
+		if !ok || len(taps) < 2 {
+			continue
+		}
+		x, k := taps[0].x, len(taps)
+		xshape := l.shapeOf(producer, x)
+		out := shapeOf(op.GetOutputs()[0].GetType())
+		if len(out) != 3 || out[1]+k-1 != xshape[1] {
+			continue
+		}
+		c := xshape[2]
+		filter := make([]byte, 2*k*c)
+		seen := make([]bool, k)
+		good := true
+		for _, t := range taps {
+			if t.x != x || t.off < 0 || t.off >= k || seen[t.off] {
+				good = false
+				break
+			}
+			seen[t.off] = true
+			copy(filter[2*t.off*c:2*(t.off+1)*c], t.w)
+		}
+		if !good {
+			continue
+		}
+		l.taps[name] = convTaps{x: x, k: k, c: c, filter: filter}
+		for _, n := range steps {
+			if n != name {
+				l.skip[n] = true
+			}
+		}
+	}
+}
+
+// shapeOf is the MIL shape of the value name: an operation's output.
+func (l *lowerer) shapeOf(producer map[string]*milspec.Operation, name string) []int {
+	if op := producer[name]; op != nil {
+		return shapeOf(op.GetOutputs()[0].GetType())
+	}
+	if v, ok := l.vals[name]; ok {
+		return v.shape
+	}
+	return nil // a function input: not looked for
+}
+
+// sliceBegin is where along axis 1 a slice_by_index of x (shape xshape) to out begins when it
+// takes a run of rows whole (all of the other axes, stride 1, no squeeze).
+func (l *lowerer) sliceBegin(op *milspec.Operation, xshape, out []int) (int, bool) {
+	n := len(xshape)
+	if len(out) != n {
+		return 0, false
+	}
+	one := make([]int64, n)
+	for i := range one {
+		one[i] = 1
+	}
+	begin, end, stride := l.ints(op, "begin"), l.ints(op, "end"), l.ints(op, "stride", one...)
+	bm, em, sq := l.bools(op, "begin_mask", n), l.bools(op, "end_mask", n), l.bools(op, "squeeze_mask", n)
+	at := 0
+	for i := 0; i < n; i++ {
+		d := int64(xshape[i])
+		b, e := begin[i], end[i]
+		if bm[i] {
+			b = 0
+		}
+		if em[i] {
+			e = d
+		}
+		if b < 0 {
+			b += d
+		}
+		if e < 0 {
+			e += d
+		}
+		b, e = min(max(b, 0), d), min(max(e, 0), d)
+		if stride[i] != 1 || sq[i] || int(e-b) != out[i] {
+			return 0, false
+		}
+		if i == 1 {
+			at = int(b)
+		} else if b != 0 || e != d {
+			return 0, false
+		}
+	}
+	return at, true
+}
+
+// convTaps builds a sum of shifted taps (findConvTaps) as the value name: x [1, L+k-1, c] as
+// NHWC [1, L+k-1, 1, c] through a DepthWiseConv2d of [k, 1, 1, c], no padding.
+func (l *lowerer) convTaps(name string, shape []int, c convTaps, set func(*qnn.Tensor)) {
+	x := l.value(c.x)
+	h := x.shape[1]
+	x4 := l.tmp(name+"__x", []int{1, h, 1, c.c})
+	l.node("Reshape", nil, []*qnn.Tensor{x.t}, x4)
+	f := l.tensor(name+"__filter", qnn.TensorStatic, []int{c.k, 1, 1, c.c}, c.filter)
+	stride, err := l.g.ParamU32s("stride", name+"__stride", []uint32{1, 1})
+	l.check(err)
+	pad, err := l.g.ParamU32sShaped("pad_amount", name+"__pad", []uint32{2, 2}, []uint32{0, 0, 0, 0})
+	l.check(err)
+	y4 := l.tmp(name+"__y", []int{1, h - c.k + 1, 1, c.c})
+	l.node("DepthWiseConv2d", []qnn.Param{stride, pad}, []*qnn.Tensor{x4, f}, y4)
+	l.p.Ops["conv taps"]++
+	t := l.out(name, shape)
+	l.node("Reshape", nil, []*qnn.Tensor{y4}, t)
+	set(t)
+}
+
 type rmsNorm struct {
 	x   string
 	eps float32
@@ -839,7 +1329,7 @@ func (l *lowerer) quantizedWeight(name string, op *milspec.Operation) *value {
 	t, err := l.g.Tensor(qnn.TensorSpec{Name: name, Type: qnn.TensorStatic, DataType: qnn.DataTypeSFixed8, Dims: dims(shape), Data: data,
 		Block: &qnn.BlockQuant{Encoding: enc, Bits: bits, Scales: scales}})
 	l.check(err)
-	v := &value{t: t, shape: shape}
+	v := &value{t: t, shape: shape, bits: int(bits)}
 	l.qw[name] = v
 	l.p.Ops["weights int"+fmt.Sprint(bits)]++
 	return v

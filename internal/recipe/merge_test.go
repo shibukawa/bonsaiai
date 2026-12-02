@@ -57,7 +57,10 @@ func TestDecodeLayer(t *testing.T) {
 	if err := f.Check("merged"); err != nil {
 		t.Fatal(err)
 	}
-	if a, _ := f.AMDOf("gpt-oss-20b"); a.Version != 5 || a.Args[4] != "4096" || len(a.Variants) != 1 {
+	// the layer's args over the built-in recipe's, its version and variants kept (the built-in
+	// version, not a number here: it is raised as the recipe changes)
+	builtin, _ := b.AMDOf("gpt-oss-20b")
+	if a, _ := f.AMDOf("gpt-oss-20b"); a.Version != builtin.Version || a.Args[4] != "4096" || len(a.Variants) != len(builtin.Variants) {
 		t.Errorf("merged: %+v", a)
 	}
 	if a, _ := b.AMDOf("gpt-oss-20b"); a.Args[4] != "8192" {

@@ -86,7 +86,9 @@ models:
 		t.Errorf("the variant of 24 GB: %v, not the base's %v", m.On(24).AMDExport, base.On(24).AMDExport)
 	}
 	f, _ := recipe.Get()
-	if a, _ := f.AMDOf("my-gptoss"); a.Version != 5 || len(a.Finish) != 2 {
+	// the base's version and finish, not numbers here (raised as the base's recipe changes)
+	baseRecipe, _ := f.AMDOf("gpt-oss-20b")
+	if a, _ := f.AMDOf("my-gptoss"); a.Version != baseRecipe.Version || len(a.Finish) != len(baseRecipe.Finish) {
 		t.Errorf("its recipe: %+v", a)
 	}
 	if a, _ := f.AMDOf("gpt-oss-20b"); slices.Contains(a.Args, "4096") {

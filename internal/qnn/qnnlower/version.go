@@ -4,4 +4,6 @@ package qnnlower
 // another context binary of the same program: part of the key of the prebuilt contexts in the
 // sources (internal/chat's qnn-ARCH), raised by hand. It is built on every architecture (the rest
 // of the package is arm64's): internal/chat keys the prebuilt contexts with it on every machine.
-const FormatVersion = 1
+// 2: int8 linears on 16 bit activations (RangesFile), gated MLPs on integers through, sums of
+// shifted taps as DepthWiseConv2d.
+const FormatVersion = 2

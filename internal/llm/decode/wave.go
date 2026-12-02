@@ -234,7 +234,11 @@ func (s *Session) runWave(st *step, steps [][][]float32, at []int, check func() 
 				return err
 			}
 			oneMasks := false
-			if err := s.attend(st, att, i, rows, v, used, &oneMasks); err != nil {
+			a := att
+			if used > 1 {
+				a = p.Attn // a shorter chunk's program holds one (paged.Single)
+			}
+			if err := s.attend(st, a, i, rows, v, used, &oneMasks); err != nil {
 				return err
 			}
 			old := held[c][:cap(held[c])] // their memory again, where it is as large

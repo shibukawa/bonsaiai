@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"unicode/utf8"
 
 	"github.com/shibukawa/bonsaiai/ai/text"
@@ -74,6 +75,7 @@ func generate(ctx context.Context, e *chat.Engine, msgs []chat.Message, tools []
 	var sent chat.Stream
 	var gen []int32
 	called := false // fn said to stop
+	ds := newDeltas(fn)
 	st, err := e.Generate(ctx, req, func(sofar []int32) (bool, error) {
 		gen = sofar
 		p := e.Template.Parse(e.Tok.Decode(sofar, false), thinking, tools, false)
@@ -85,13 +87,16 @@ func generate(ctx context.Context, e *chat.Engine, msgs []chat.Message, tools []
 			c = validPrefix(c[:max(0, len(c)-hold)])
 		}
 		if dr, dc := sent.Next(p.Reasoning, c); dr != "" || dc != "" {
-			if !fn(text.Delta{Reasoning: dr, Text: dc}) {
-				called = true
+			if !ds.send(text.Delta{Reasoning: dr, Text: dc}, len(sofar)) {
 				return true, nil
 			}
 		}
 		return stopped, nil
 	})
+	if n := ds.wait(); n >= 0 {
+		called = true
+		gen = gen[:min(n, len(gen))]
+	}
 	a.Stats = stats(st)
 	a.Raw = e.Tok.Decode(gen, false)
 	p := e.Template.Parse(a.Raw, thinking, tools, true)
@@ -161,6 +166,7 @@ func generateRaw(ctx context.Context, e *chat.Engine, prompt string, req chat.Re
 	}
 	var gen []int32
 	sent := 0 // bytes of the text told to fn
+	ds := newDeltas(fn)
 	st, err := e.Generate(ctx, req, func(sofar []int32) (bool, error) {
 		gen = sofar
 		c, stopped := cut(e.Tok.Decode(sofar, false))
@@ -171,13 +177,18 @@ func generateRaw(ctx context.Context, e *chat.Engine, prompt string, req chat.Re
 			c = validPrefix(c[:max(0, len(c)-hold)])
 		}
 		if len(c) > sent {
-			if !fn(text.Delta{Text: c[sent:]}) {
+			if !ds.send(text.Delta{Text: c[sent:]}, len(sofar)) {
 				return true, nil
 			}
 			sent = len(c)
 		}
 		return stopped, nil
 	})
+	refused := false
+	if n := ds.wait(); n >= 0 {
+		refused = true
+		gen = gen[:min(n, len(gen))]
+	}
 	a.Stats = stats(st)
 	a.Raw = e.Tok.Decode(gen, false)
 	a.Text, _ = cut(a.Raw)
@@ -185,10 +196,60 @@ func generateRaw(ctx context.Context, e *chat.Engine, prompt string, req chat.Re
 	if err != nil {
 		return a, err
 	}
-	if fn != nil && len(a.Text) > sent {
+	if fn != nil && !refused && len(a.Text) > sent {
 		fn(text.Delta{Text: a.Text[sent:]})
 	}
 	return a, nil
+}
+
+// deltas tells fn the deltas of a generation in order on a goroutine of its own, so that the
+// generation does not wait for each: fn is often the client's callback over the daemon's socket,
+// a round trip a step (on Windows, the processes woken in turn, several milliseconds: LFM3-1.7B's
+// step on the Hexagon NPU waited 8 ms for it after a call of 28). A delta fn refuses stops the
+// generation at the next step; the answer is cut back to the tokens it was made of.
+type deltas struct {
+	ch   chan delta
+	done chan struct{}
+	stop atomic.Int64 // the tokens of the delta fn refused, -1 for none
+}
+
+type delta struct {
+	d text.Delta
+	n int // tokens generated
+}
+
+func newDeltas(fn func(text.Delta) bool) *deltas {
+	t := &deltas{ch: make(chan delta, 1024), done: make(chan struct{})}
+	t.stop.Store(-1)
+	go func() {
+		defer close(t.done)
+		for x := range t.ch {
+			if fn == nil || t.stop.Load() >= 0 {
+				continue
+			}
+			if !fn(x.d) {
+				t.stop.Store(int64(x.n))
+			}
+		}
+	}()
+	return t
+}
+
+// send queues d, made of the first n tokens generated; false once fn has refused one.
+func (t *deltas) send(d text.Delta, n int) bool {
+	if t.stop.Load() >= 0 {
+		return false
+	}
+	t.ch <- delta{d, n}
+	return true
+}
+
+// wait waits for fn to have been told every delta and returns the tokens of the one it refused,
+// -1 when it took all.
+func (t *deltas) wait() int {
+	close(t.ch)
+	<-t.done
+	return int(t.stop.Load())
 }
 
 func stats(s chat.Stats) text.Stats {

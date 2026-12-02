@@ -151,8 +151,12 @@ func (p Paths) at(f string) string { return filepath.Join(p.Dir, filepath.FromSl
 // Prepare downloads the files unless they are there and converts the programs unless they are.
 func Prepare(ctx context.Context, s Setup) (Paths, error) {
 	log := cmp.Or[io.Writer](s.Log, io.Discard)
+	// the formats: the definitions' settings, else the recipe's (apple.convert or intel.convert
+	// text_format, dit_format), else Formats' by the machine's memory for a model of no recipe
+	// (AMD's export takes these too)
 	text, dit := Formats(cmp.Or(s.Machine, chat.MachineMemory()))
-	text, dit = cmp.Or(s.TextFormat, text), cmp.Or(s.DitFormat, dit)
+	text = cmp.Or(s.TextFormat, chat.RecipeValue(s.Model, s.Repo, s.Backend, "text_format"), text)
+	dit = cmp.Or(s.DitFormat, chat.RecipeValue(s.Model, s.Repo, s.Backend, "dit_format"), dit)
 	intel := s.Backend == llm.BackendIntel
 	if intel {
 		text, dit = llm.IntelFormat(text), llm.IntelFormat(dit)
