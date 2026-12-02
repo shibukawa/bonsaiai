@@ -58,13 +58,13 @@
 .bz-part { color: var(--sl-color-orange); font-weight: 600; }
 .bz-no { color: var(--sl-color-gray-3); }
 
-/* the logo in the header: the bonsai on a grey disc */
+/* the logo in the header: the bonsai on a grey disc, light on the dark header, darker on the light one */
 .site-title img {
-  background: var(--sl-color-gray-5);
+  background: #d3d7d4;
   border-radius: 50%;
   padding: 3px;
   box-sizing: border-box;
 }
 :root[data-theme="light"] .site-title img {
-  background: var(--sl-color-gray-6);
+  background: #a8aea9;
 }
