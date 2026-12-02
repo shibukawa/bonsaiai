@@ -180,7 +180,8 @@ func TestParse(t *testing.T) {
 
 // Every model that has Core AI exports (a preparer or a role makes them) has a version of them in
 // model-recipes.yaml (apple.version), so that a change of what makes them is seen
-// (testdata/apple-versions.txt); its Targets carry it to the sources (vN).
+// (testdata/apple-versions.txt); its Targets carry it to the sources (vN): as coreai, or as coreml
+// alone for a model whose Macs run Core ML packages (apple.target coreml).
 func TestAppleVersionsOfEveryModel(t *testing.T) {
 	recipes, err := recipe.Builtin()
 	if err != nil {
@@ -193,10 +194,17 @@ func TestAppleVersionsOfEveryModel(t *testing.T) {
 		}
 		n++
 		v := recipes.AppleVersion(m.Recipe)
+		target := cache.CoreAITarget
+		if recipes.AppleTarget(m.Recipe) == recipe.TargetCoreML {
+			target = cache.CoreMLTarget
+			if _, ok := m.Targets[cache.CoreAITarget]; ok {
+				t.Errorf("%s: a target coreai beside apple.target coreml", m.Name)
+			}
+		}
 		if v == 0 {
 			t.Errorf("%s: no apple.version in model-recipes.yaml (models.%s.apple)", m.Name, m.Name)
-		} else if m.Targets[cache.CoreAITarget] != v {
-			t.Errorf("%s: Targets[coreai] %d, its recipe's version %d", m.Name, m.Targets[cache.CoreAITarget], v)
+		} else if m.Targets[target] != v {
+			t.Errorf("%s: Targets[%s] %d, its recipe's version %d", m.Name, target, m.Targets[target], v)
 		}
 	}
 	if n < 40 {

@@ -1,6 +1,7 @@
 package face
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"math"
@@ -170,9 +171,9 @@ func (r *programRunner) convert(ctx context.Context, W, H int) (string, error) {
 	}
 	_, err = llm.WritePart(path, r.program(W, H), nil, llm.Options{Format: format, Backend: r.backend}, func(pkg *mlpackage.Package) {
 		pkg.Description = fmt.Sprintf("YuNet (face_detection_yunet_2023mar), %dx%d, %s (bonsaiai)", W, H, format)
-		if r.backend == llm.BackendCoreML {
-			// the CPU's package, which a machine may run without the ONNX file (the Core AI
-			// export and Intel's IR stay as they were)
+		if llm.HoldsParts(r.backend) {
+			// the CPU's package and the Neural Engine's program, which a machine may run
+			// without the ONNX file (Intel's IR stays as it was)
 			pkg.Metadata[metaOutShapes] = formatShapes(shapes)
 		}
 	})
@@ -197,16 +198,16 @@ func (r *programRunner) ready(ctx context.Context, W, H int) bool {
 	name := fmt.Sprintf("yunet-r%d-%s-%dx%d", ProgramRevision, format, W, H)
 	path, done, export := llm.ProgramPath(r.dir, name, r.backend)
 	stale := func() bool {
-		if r.backend != llm.BackendCoreML {
+		if !llm.HoldsParts(r.backend) {
 			return false
 		}
 		_, err := readOutShapes(path)
 		return err != nil
 	}
 	if llm.ExportDone(done) && stale() {
-		// a Core ML package of before its outputs' shapes were written: made again (or taken
-		// from the shared layers), as a run without the ONNX file needs them
-		os.RemoveAll(path)
+		// a program of before its outputs' shapes were written: made again (or taken from the
+		// shared layers), as a run without the ONNX file needs them
+		os.RemoveAll(cmp.Or(export, path))
 		os.Remove(done)
 	}
 	return llm.ProgramReady(ctx, r.dir, name, done, export) && !stale()
@@ -275,13 +276,14 @@ func formatShapes(shapes [][]int) string {
 	return strings.Join(parts, ";")
 }
 
-// readOutShapes reads the outputs' shapes from the metadata of the Core ML package at path.
+// readOutShapes reads the outputs' shapes from the metadata of the program at path (a Core ML
+// package's, a Core AI program's llm.MetaFile).
 func readOutShapes(path string) ([][]int, error) {
-	m, err := mlpackage.ReadModel(path)
+	meta, err := llm.ReadMeta(&llm.Manifest{Parts: []llm.PartRecord{{Path: path}}})
 	if err != nil {
 		return nil, fmt.Errorf("face: %w (the outputs' shapes of a program without its ONNX file)", err)
 	}
-	v := m.GetDescription().GetMetadata().GetUserDefined()[metaOutShapes]
+	v := meta[metaOutShapes]
 	if v == "" {
 		return nil, fmt.Errorf("face: %s has no %s: converted before it was written, its ONNX file is needed", filepath.Base(path), metaOutShapes)
 	}

@@ -213,9 +213,11 @@ func parseJobs(sel []string, prebuilt bool) ([]job, error) {
 		default:
 			for _, t := range targets {
 				// (AMD's from its recipe, below, which gives its version too)
-				// (the Core ML packages only of a model the definitions put on the CPU: the others'
-				// CPU runs them only when asked, MODEL/coreml makes them)
-				if t == cache.CoreMLTarget && !slices.Contains(slices.Collect(maps.Values(m.Device)), "cpu") {
+				// (the Core ML packages only of a model the definitions put on the CPU, or whose Macs
+				// run them in place of Core AI's exports (apple.target coreml: no coreai target): the
+				// others' CPU runs them only when asked, MODEL/coreml makes them)
+				_, coreai := m.Targets[cache.CoreAITarget]
+				if t == cache.CoreMLTarget && coreai && !slices.Contains(slices.Collect(maps.Values(m.Device)), "cpu") {
 					continue
 				}
 				if _, ok := m.Targets[t]; ok && recipe.GenerationOf(t) == "" {

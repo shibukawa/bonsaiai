@@ -421,7 +421,10 @@ func partsSegment(e airole.PrepareEnv) ([]airole.Part, error) {
 	if err != nil {
 		return nil, err
 	}
-	parts, _ := programParts(ctx, p, false)
+	parts, built := programParts(ctx, p, false)
+	if !built && llm.HoldsParts(e.NPU.Format) {
+		return parts, nil // the program holds the decoder (segment.PrepareProgram): no ONNX file
+	}
 	return append(parts, files...), nil
 }
 
@@ -475,9 +478,12 @@ func partsFaces(e airole.PrepareEnv) ([]airole.Part, error) {
 	if e.NPU.Format == "" {
 		return nil, nil
 	}
-	parts, _, err := programs(e.NPU.Format, false)
+	parts, built, err := programs(e.NPU.Format, false)
 	if err != nil {
 		return nil, err
+	}
+	if !built && llm.HoldsParts(e.NPU.Format) {
+		return parts, nil // the programs hold their outputs' shapes: no ONNX file
 	}
 	return append(parts, files...), nil
 }

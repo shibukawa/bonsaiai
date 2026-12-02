@@ -265,6 +265,8 @@ models:
   - **supertonic-3**: `format` (fp16。apple の `convert`)。`supertonic.Format` が読み、`ProgramNames` も同じ形式で名前を作る
   - **Anima** (レシピではなく models.yaml): 取りに行くリポジトリを `from` と `with.diffusers` から (`anima.ConvertOptions` の `Repo`、`Diffusers`)。前はコードの定数 (`RepoSplit`、`RepoDiffusers`) で models.yaml と二重だった
 - MOSS の fp16 に残す層は、AMD の書き出し (`iron_moss_sfx.py` の作る形) と動かすときも読むので、コードに残す (`code` の hash が見る)
+- **`target: coreml`** (2026-12-03): Mac で Core AI の書き出しでなく Core ML のパッケージを Neural Engine で動かすモデル (Supertonic: Core AI の lowering に 1 次元の畳み込みがない)。そのパッケージを `coreml` の対象として `version` の版で取得元と Hugging Face に置く (`bonsaiai-dev models package MODEL/coreml`)。`coreai` の対象は持たない (`hf plan` にも Apple の行は出ず、`coreml` の行だけ)。書かなければ `coreai`
+- **動かすときに読むものは書き出しの中に** (2026-12-03): Hugging Face の `original/` は重みの拡張子 (`.onnx`、`.tflite` など) と 48 MiB を超えるファイルを置かない (`hfcmd/originals.go`)。それを動かすときに読むモデルは、書き出しにその分を入れて版を上げた: RTMO (`host.onnxpart`)、SwiftF0 と Basic Pitch (`front.onnxpart`)、PP-OCR (`config.onnxpart`)、EfficientSAM (`decoder.onnxpart`)、YuNet (出力の形をメタデータ `bonsaiai.outshapes` に)、Supertonic (文字の埋め込みの表、`table.onnxpart`)、Magenta (MusicCoCa の mapper、quantizer、audio preprocessor の `.tflite` を MusicCoCa の書き出しに)。Core ML のパッケージで前からしていたことを Core AI の書き出しにも (`llm.HoldsParts`)。前の版の書き出ししかないときは、前のとおり元のリポジトリのファイルを読む
 
 ### Intel (`intel`)
 

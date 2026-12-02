@@ -3,9 +3,13 @@ package music
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
+	"github.com/shibukawa/bonsaiai/internal/onnx"
+	"github.com/shibukawa/bonsaiai/internal/tflite"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -40,6 +44,14 @@ var (
 	// reads are in the language model's Core AI export, HostFile), MusicCoCa's encoders and
 	// SpectroStream's encoder, which their programs hold
 	convertOnly = []string{Files[0], TextFiles[0], AudioStyleFiles[1], EncoderFiles[0]}
+	// textExportFiles and musicExportFiles are the files a run reads that MusicCoCa's Core AI
+	// exports hold beside their programs, converted (hostPart): the TensorFlow Lite models the
+	// host runs (the text side's mapper and quantizer, the music side's audio preprocessor and
+	// quantizer), which the sources' copy of the repository on Hugging Face (its small files,
+	// original/) leaves out with the weights. On Core AI only a conversion downloads them, and an
+	// export of before them reads them from the repository
+	textExportFiles  = []string{TextFiles[1], TextFiles[2]}
+	musicExportFiles = []string{AudioStyleFiles[0], AudioStyleFiles[2]}
 )
 
 // HostFile is the file of the checkpoint's tensors the host reads (hostTensors: the
@@ -147,9 +159,10 @@ func (s Setup) files() []string {
 }
 
 // Prepare downloads the files unless they are there and converts the programs unless they are.
-// On Core AI the files only a conversion reads (convertOnly) are downloaded when one is to be
-// made: exports from the shared layers need none of them, and the paths of those not here are
-// left out of what it returns.
+// On Core AI the files only a conversion reads (convertOnly) and those MusicCoCa's exports hold
+// (textExportFiles, musicExportFiles) are downloaded when one is to be made: exports from the
+// shared layers need none of them, and the paths of those not here are left out of what it
+// returns.
 func Prepare(ctx context.Context, s Setup) (Paths, error) {
 	p, err := prepare(ctx, s)
 	if s.Backend == llm.BackendCoreAI {
@@ -177,7 +190,7 @@ func prepare(ctx context.Context, s Setup) (Paths, error) {
 	fetch := func(all bool) error {
 		var want []chat.File
 		for _, f := range s.files() {
-			if all || !coreai || !slices.Contains(convertOnly, f) {
+			if all || !coreai || !slices.Contains(convertOnly, f) && !exportHeld(f) {
 				want = append(want, chat.File{Repo: s.Repo, Name: f})
 			}
 		}
@@ -302,6 +315,42 @@ func prepare(ctx context.Context, s Setup) (Paths, error) {
 		}
 		todo = append(todo, c)
 	}
+	// MusicCoCa's exports' files the host reads: in the export (one made now, or one that holds
+	// them), else the repository's (an export of before them)
+	held := map[string][]string{} // an export's files, by its folder
+	if coreai {
+		take := func(to *string, program string, files []string, i int) error {
+			export, _ := llm.CoreAIExport(s.Dir, exports[program])
+			held[export] = files
+			in := hostPart(export, files[i])
+			if _, ok := pending[export]; ok {
+				*to = in
+				return nil
+			}
+			if _, err := os.Stat(in); err == nil {
+				*to = in
+				return nil
+			}
+			_, err := chat.Fetch(ctx, s.Repo, files[i], log)
+			return err
+		}
+		if s.AudioStyle {
+			if err := take(&p.AudioPreprocessor, p.MusicProgram, musicExportFiles, 0); err != nil {
+				return p, err
+			}
+			if err := take(&p.Quantizer, p.MusicProgram, musicExportFiles, 1); err != nil {
+				return p, err
+			}
+		}
+		if s.Text {
+			if err := take(&p.Mapper, p.TextProgram, textExportFiles, 0); err != nil {
+				return p, err
+			}
+			if err := take(&p.Quantizer, p.TextProgram, textExportFiles, 1); err != nil {
+				return p, err
+			}
+		}
+	}
 	if len(todo) == 0 {
 		return p, nil
 	}
@@ -312,6 +361,16 @@ func prepare(ctx context.Context, s Setup) (Paths, error) {
 	}
 	if err := fetch(true); err != nil {
 		return p, err
+	}
+	for export, files := range held {
+		if _, ok := pending[export]; !ok {
+			continue
+		}
+		for _, f := range files {
+			if err := writeHostPart(at(f), hostPart(export, f)); err != nil {
+				return p, err
+			}
+		}
 	}
 	if _, ok := pending[lmExport]; ok {
 		if err := writeHost(p.Checkpoint, p.Host); err != nil {
@@ -361,6 +420,56 @@ func prepare(ctx context.Context, s Setup) (Paths, error) {
 		llm.ShareExport(ctx, export)
 	}
 	return p, nil
+}
+
+// exportHeld reports whether f is a file of the repository MusicCoCa's Core AI exports hold
+// (textExportFiles, musicExportFiles).
+func exportHeld(f string) bool {
+	return slices.Contains(textExportFiles, f) || slices.Contains(musicExportFiles, f)
+}
+
+// hostPart is where an export holds the repository's TensorFlow Lite model file (of
+// textExportFiles, musicExportFiles) converted: NAME.onnxpart (onnx.PartExt) in it, the graph
+// the host runs and its inputs' and outputs' names, which a run maps (loadHost) in place of
+// converting the file again at each load.
+func hostPart(export, file string) string {
+	base := path.Base(file)
+	return filepath.Join(export, strings.TrimSuffix(base, path.Ext(base))+onnx.PartExt)
+}
+
+// hostMeta is what a hostPart's metadata holds: a tflite.Model's names.
+type hostMeta struct {
+	Inputs, Outputs, InputValues, OutputValues []string
+}
+
+// writeHostPart converts the TensorFlow Lite model at from into the part file to.
+func writeHostPart(from, to string) error {
+	m, err := tflite.LoadLazy(from)
+	if err != nil {
+		return err
+	}
+	meta, err := json.Marshal(map[string]hostMeta{"tflite": {m.Inputs, m.Outputs, m.InputValues, m.OutputValues}})
+	if err != nil {
+		return err
+	}
+	return onnx.WritePart(to, onnx.Part{Graph: m.Graph.Subgraph(m.InputValues, m.OutputValues), Meta: meta})
+}
+
+// loadHost is the model the host runs of path: a part file of writeHostPart (mapped), else a
+// TensorFlow Lite model, converted now.
+func loadHost(path string) (*tflite.Model, error) {
+	if filepath.Ext(path) != onnx.PartExt {
+		return tflite.LoadLazy(path)
+	}
+	p, err := onnx.ReadPart(path)
+	if err != nil {
+		return nil, err
+	}
+	var h hostMeta
+	if err := p.MetaOf("tflite", &h); err != nil || p.Graph == nil {
+		return nil, fmt.Errorf("music: %s holds no TensorFlow Lite model (%v)", path, err)
+	}
+	return &tflite.Model{Graph: p.Graph, Inputs: h.Inputs, Outputs: h.Outputs, InputValues: h.InputValues, OutputValues: h.OutputValues}, nil
 }
 
 // decoderProgram is the decoder as a Program of one output.

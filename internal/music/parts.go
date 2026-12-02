@@ -63,12 +63,12 @@ func PlannedPrograms(s Setup, format string) []PlannedProgram {
 }
 
 // PlannedFiles are the files of s.Repo Prepare downloads: all of them when it converts a
-// program (converting), else on Core AI only those a run reads (convertOnly left out: the exports
-// hold what they had).
+// program (converting), else on Core AI only those a run reads outside the exports (convertOnly
+// and the files MusicCoCa's exports hold left out: the exports hold what they had).
 func PlannedFiles(s Setup, converting bool) []string {
 	var out []string
 	for _, f := range s.files() {
-		if converting || s.Backend != llm.BackendCoreAI || !slices.Contains(convertOnly, f) {
+		if converting || s.Backend != llm.BackendCoreAI || !slices.Contains(convertOnly, f) && !exportHeld(f) {
 			out = append(out, f)
 		}
 	}

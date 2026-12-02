@@ -55,9 +55,9 @@ func OpenProgram(ctx context.Context, dev *bonsaiai.Device, backend, encoder, de
 
 // ConvertEncoder converts the encoder (its ONNX file) into a program of backend in dir unless it
 // is there (or a shared layer has it), and returns its path: what OpenProgram loads, made with no
-// device (bonsaiai-dev models package). A Core ML package gets the decoder's part file too
-// (DecoderPart, from the ONNX file decoder; none when decoder is ""), with which the CPU runs it
-// without the ONNX files (OpenCPUProgram).
+// device (bonsaiai-dev models package). A Core ML package and a Core AI program get the decoder's
+// part file too (DecoderPart, from the ONNX file decoder; none when decoder is ""), with which the
+// CPU or the Neural Engine runs it without the ONNX files (OpenProgramPart).
 func ConvertEncoder(ctx context.Context, backend, encoder, decoder, dir string, log io.Writer) (string, error) {
 	name, format, err := encoderName(ctx, backend, filepath.Base(encoder), dir)
 	if err != nil {
@@ -86,7 +86,7 @@ func ConvertEncoder(ctx context.Context, backend, encoder, decoder, dir string, 
 			bar.Done("failed")
 			return "", fmt.Errorf("segment: %w", err)
 		}
-		if backend == llm.BackendCoreML && decoder != "" {
+		if llm.HoldsParts(backend) && decoder != "" {
 			if err := writeDecoderPart(path, decoder); err != nil {
 				bar.Done("failed")
 				return "", err
@@ -111,8 +111,9 @@ func encoderName(ctx context.Context, backend, encoderFile, dir string) (name, f
 	return fmt.Sprintf("%s-r%d-%s-%d", stem, ProgramRevision, format, Size), format, nil
 }
 
-// DecoderPart is the part file (onnx.PartExt) in the encoder's Core ML package: the decoder's
-// whole graph, which the host runs on the encoder's embedding and the prompt.
+// DecoderPart is the part file (onnx.PartExt) in the encoder's program (a Core ML package, a Core
+// AI program): the decoder's whole graph, which the host runs on the encoder's embedding and the
+// prompt.
 func DecoderPart(program string) string { return filepath.Join(program, "decoder"+onnx.PartExt) }
 
 func hasDecoderPart(program string) bool {
@@ -139,23 +140,35 @@ func writeDecoderPart(program, decoder string) error {
 }
 
 // PrepareCPU makes the encoder's Core ML package with the decoder's part file ready in dir (what
-// the CPU runs on bonsaiai's own executor, OpenCPUProgram): here or from the shared layers, else
-// converted, the ONNX files downloaded for it then. It returns the package's path.
+// the CPU runs on bonsaiai's own executor, OpenCPUProgram): PrepareProgram's of Core ML.
 func PrepareCPU(ctx context.Context, s Setup, dir string) (string, error) {
-	name, _, err := encoderName(ctx, llm.BackendCoreML, s.Encoder, dir)
+	return PrepareProgram(ctx, s, dir, llm.BackendCoreML)
+}
+
+// PrepareProgram makes the encoder's program of backend (a Core ML package, a Core AI program)
+// with the decoder's part file ready in dir: here or from the shared layers, else converted, the
+// ONNX files downloaded for it then. It returns the program's path. A Core ML package of before
+// its part file is made again; a Core AI program of before it is an error (OpenProgram runs it
+// with the ONNX files).
+func PrepareProgram(ctx context.Context, s Setup, dir, backend string) (string, error) {
+	if !llm.HoldsParts(backend) {
+		return "", fmt.Errorf("segment: a program of %s holds no decoder", backend)
+	}
+	name, _, err := encoderName(ctx, backend, s.Encoder, dir)
 	if err != nil {
 		return "", err
 	}
-	path, done, export := llm.ProgramPath(dir, name, llm.BackendCoreML)
+	path, done, export := llm.ProgramPath(dir, name, backend)
 	llm.DropStaleCoreML(path, done, DecoderPart(path))
 	ready := llm.ProgramReady(ctx, dir, name, done, export)
-	if ready && hasDecoderPart(path) {
+	if ready {
+		if !hasDecoderPart(path) {
+			return "", fmt.Errorf("segment: %s holds no decoder (made before it did)", filepath.Base(cmp.Or(export, path)))
+		}
 		return path, nil
 	}
-	if !ready {
-		if err := llm.MayConvert(ctx, path); err != nil {
-			return "", err // nothing converted now: the ONNX files are not downloaded either
-		}
+	if err := llm.MayConvert(ctx, path); err != nil {
+		return "", err // nothing converted now: the ONNX files are not downloaded either
 	}
 	enc, dec, err := Fetch(ctx, s)
 	if err != nil {
@@ -164,12 +177,23 @@ func PrepareCPU(ctx context.Context, s Setup, dir string) (string, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
-	return ConvertEncoder(ctx, llm.BackendCoreML, enc, dec, dir, s.Log)
+	return ConvertEncoder(ctx, backend, enc, dec, dir, s.Log)
 }
 
 // OpenCPUProgram runs the encoder's Core ML package of PrepareCPU on bonsaiai's own executor (the
 // CPU) and the decoder from its part file, mapped: no ONNX file.
 func OpenCPUProgram(ctx context.Context, program string) (*Model, error) {
+	m, err := OpenProgramPart(ctx, nil, program)
+	if m != nil {
+		m.cpu = true
+	}
+	return m, err
+}
+
+// OpenProgramPart runs the encoder's program of PrepareProgram on dev (nil: bonsaiai's own
+// executor on the CPU) and the decoder on the host from the program's part file, mapped: no ONNX
+// file.
+func OpenProgramPart(ctx context.Context, dev *bonsaiai.Device, program string) (*Model, error) {
 	part, err := onnx.ReadPart(DecoderPart(program))
 	if err != nil {
 		return nil, fmt.Errorf("segment: %w", err)
@@ -177,9 +201,9 @@ func OpenCPUProgram(ctx context.Context, program string) (*Model, error) {
 	if part.Graph == nil {
 		return nil, fmt.Errorf("segment: %s holds no decoder", DecoderPart(program))
 	}
-	p, err := runner.Open(ctx, nil, program)
+	p, err := runner.Open(ctx, dev, program)
 	if err != nil {
 		return nil, fmt.Errorf("segment: %w", err)
 	}
-	return &Model{dec: part.Graph, prog: p, progName: filepath.Base(program), cpu: true}, nil
+	return &Model{dec: part.Graph, prog: p, progName: filepath.Base(program)}, nil
 }

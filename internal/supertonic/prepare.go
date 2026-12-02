@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/shibukawa/bonsaiai"
@@ -100,43 +101,62 @@ type stage struct {
 	paths      func(c *Config) *[]string
 	// text says the program is of the text alone (its name has no L): one of each T
 	text bool
+	// table is the embedding table of the characters the host reads (none: ""), of width
+	// columns: in each of the stage's programs (TablePart) when its backend holds parts
+	table string
+	width int
 }
 
 var stages = []stage{
-	{"duration", Graphs.Duration, func(g *onnx.Graph, s Size) *onnx.Program { return DurationProgram(g, s.T) }, func(c *Config) *[]string { return &c.Durations }, true},
-	{"encoder", Graphs.Encoder, func(g *onnx.Graph, s Size) *onnx.Program { return EncoderProgram(g, s.T) }, func(c *Config) *[]string { return &c.Encoders }, true},
-	{"estimator", Graphs.Estimator, func(g *onnx.Graph, s Size) *onnx.Program { return EstimatorProgram(g, s.T, s.L) }, func(c *Config) *[]string { return &c.Estimators }, false},
-	{"vocoder", Graphs.Vocoder, func(g *onnx.Graph, s Size) *onnx.Program { return VocoderProgram(g, s.L) }, func(c *Config) *[]string { return &c.Vocoders }, false},
+	{"duration", Graphs.Duration, func(g *onnx.Graph, s Size) *onnx.Program { return DurationProgram(g, s.T) }, func(c *Config) *[]string { return &c.Durations }, true, dpTable, dpWidth},
+	{"encoder", Graphs.Encoder, func(g *onnx.Graph, s Size) *onnx.Program { return EncoderProgram(g, s.T) }, func(c *Config) *[]string { return &c.Encoders }, true, encTable, TextDim},
+	{"estimator", Graphs.Estimator, func(g *onnx.Graph, s Size) *onnx.Program { return EstimatorProgram(g, s.T, s.L) }, func(c *Config) *[]string { return &c.Estimators }, false, "", 0},
+	{"vocoder", Graphs.Vocoder, func(g *onnx.Graph, s Size) *onnx.Program { return VocoderProgram(g, s.L) }, func(c *Config) *[]string { return &c.Vocoders }, false, "", 0},
 }
 
-// Prepare downloads the model's files unless they are there and checks them, and converts the
-// programs of Sizes for the backend unless they are.
+// Prepare downloads the model's files a run reads unless they are there and checks them (its
+// text's tables and voices; the graphs too for the CPU and AMD's NPU, which read them), and
+// makes the programs of Sizes for the backend ready unless they are: from the shared layers
+// (Core ML's packages, apple.target coreml), else converted from the graphs, downloaded then.
 func Prepare(ctx context.Context, s Setup) (Config, error) {
 	log := cmp.Or[io.Writer](s.Log, io.Discard)
 	var c Config
-	names := []string{}
-	for f := range files {
-		names = append(names, f)
-	}
-	for _, v := range Voices {
-		names = append(names, "voice_styles/"+v+".json")
-	}
-	for _, f := range names {
-		p, err := chat.Fetch(ctx, s.Repo, f, log)
-		if err != nil {
-			return c, err
-		}
-		if want, ok := files[f]; ok {
-			if err := checkSHA(p, want); err != nil {
-				return c, err
+	fetch := func(graphs bool) error {
+		names := []string{}
+		for f := range files {
+			if graphs == (filepath.Ext(f) == ".onnx") {
+				names = append(names, f)
 			}
 		}
-		c.Dir = strings.TrimSuffix(p, filepath.FromSlash(f))
+		if !graphs {
+			for _, v := range Voices {
+				names = append(names, "voice_styles/"+v+".json")
+			}
+		}
+		slices.Sort(names)
+		for _, f := range names {
+			p, err := chat.Fetch(ctx, s.Repo, f, log)
+			if err != nil {
+				return err
+			}
+			if want, ok := files[f]; ok {
+				if err := checkSHA(p, want); err != nil {
+					return err
+				}
+			}
+			c.Dir = strings.TrimSuffix(p, filepath.FromSlash(f))
+		}
+		return nil
+	}
+	if err := fetch(false); err != nil {
+		return c, err
 	}
 	if s.Backend == "" {
-		return c, nil
+		return c, fetch(true)
 	}
 	format := Format(s.Name, s.Repo, s.Backend)
+	graphs := false // downloaded, for a program converted here
+	stale := false  // a program without its table's part file: the graphs' tables are read
 	for _, st := range stages {
 		var g *onnx.Graph
 		for _, size := range Sizes {
@@ -151,8 +171,30 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 			program, done, export := llm.ProgramPath(s.Dir, name, s.Backend)
 			paths := st.paths(&c)
 			*paths = append(*paths, program)
-			if llm.ProgramReady(ctx, s.Dir, name, done, export) {
+			parted := st.table == "" || !llm.HoldsParts(s.Backend)
+			ready := llm.ProgramReady(ctx, s.Dir, name, done, export)
+			if ready && !parted && !hasTablePart(program) {
+				// a program of before its table's part file: made again with it where that
+				// may be, else run with the graph's table (downloaded below)
+				if llm.MayConvert(ctx, program) == nil {
+					os.RemoveAll(cmp.Or(export, program))
+					os.Remove(done)
+					ready = false
+				} else {
+					stale = true
+				}
+			}
+			if ready {
 				continue
+			}
+			if err := llm.MayConvert(ctx, program); err != nil {
+				return c, err // nothing converted now: the graphs are not downloaded either
+			}
+			if !graphs {
+				if err := fetch(true); err != nil {
+					return c, err
+				}
+				graphs = true
 			}
 			if g == nil {
 				var err error
@@ -184,11 +226,21 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 				bar.Done("failed")
 				return c, err
 			}
+			if !parted {
+				// the characters' table the host reads, beside the program: a run reads no graph
+				if err := writeTablePart(program, g, st.table, st.width); err != nil {
+					bar.Done("failed")
+					return c, err
+				}
+			}
 			bar.Done(console.Duration(bar.Elapsed()))
 			if err := llm.FinishProgram(ctx, s.Dir, name, done, export); err != nil {
 				return c, err
 			}
 		}
+	}
+	if stale && !graphs {
+		return c, fetch(true)
 	}
 	return c, nil
 }

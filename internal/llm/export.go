@@ -228,6 +228,14 @@ func StartProgram(ctx context.Context, program, export string) error {
 	return os.RemoveAll(program)
 }
 
+// HoldsParts reports whether the programs of backend are folders that hold the part files
+// (onnx.PartExt) of what a run reads besides the program: a Core ML package (NAME.mlpackage) and
+// a Core AI program (NAME.coreai/model.aimodel), which go in the sources with them, so that a
+// machine that takes them needs no ONNX file. Intel's IR (NAME.xml) is a file, and holds none.
+func HoldsParts(backend string) bool {
+	return backend == BackendCoreML || backend == BackendCoreAI
+}
+
 // DropStaleCoreML removes the Core ML package program (and its mark done) when it is whole but
 // lacks the part file part (one of before its model wrote it beside the program): it is then
 // taken from the shared layers or converted again, with it.

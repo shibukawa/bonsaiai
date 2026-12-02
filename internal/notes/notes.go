@@ -95,8 +95,8 @@ type Setup struct {
 
 // Prepare converts the program unless it is here or in the shared layers, downloading nmp.onnx
 // for it unless it is there. It returns the model's and the program's paths: the model's is ""
-// when a Core ML package with its front end's part (FrontPart) was here or fetched, which Open
-// runs without the ONNX file.
+// when a program with its front end's part (FrontPart: a Core ML package, a Core AI program) was
+// here or fetched, which Open runs without the ONNX file.
 func Prepare(ctx context.Context, s Setup) (model, program string, err error) {
 	log := cmp.Or[io.Writer](s.Log, io.Discard)
 	// Core AI: NAME.coreai/model.aimodel; Core ML and Intel: NAME.mlpackage, NAME.xml
@@ -143,9 +143,10 @@ func Prepare(ctx context.Context, s Setup) (model, program string, err error) {
 		bar.Done("failed")
 		return "", "", err
 	}
-	if s.Backend == llm.BackendCoreML {
+	if llm.HoldsParts(s.Backend) {
 		// the front end the host runs (the window to the normalized log CQT) and the program's
-		// layout, beside the program in its package: a machine that takes it needs no ONNX file
+		// layout, beside the program in its package (Core ML's) or its folder (Core AI's): a
+		// machine that takes it needs no ONNX file
 		input := g.Inputs[0].Name
 		part, err := p.ProgramPart([]string{input}, []string{c}, map[string]any{"cut": c})
 		if err == nil {
@@ -160,9 +161,9 @@ func Prepare(ctx context.Context, s Setup) (model, program string, err error) {
 	return model, program, llm.FinishProgram(ctx, s.Dir, name, done, export)
 }
 
-// FrontPart is the part file (onnx.PartExt) in a Core ML package of Prepare (program): the graph
-// from the window to the normalized log CQT and the program's layout of its outputs, which Open
-// runs the front end from in place of the ONNX file.
+// FrontPart is the part file (onnx.PartExt) in a program of Prepare (a Core ML package, a Core AI
+// program): the graph from the window to the normalized log CQT and the program's layout of its
+// outputs, which Open runs the front end from in place of the ONNX file.
 func FrontPart(program string) string { return filepath.Join(program, "front"+onnx.PartExt) }
 
 func hasFrontPart(program string) bool {

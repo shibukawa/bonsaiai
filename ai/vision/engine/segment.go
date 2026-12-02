@@ -76,6 +76,15 @@ func prepareSegment(e airole.PrepareEnv) (f airole.Files, err error) {
 			return f, nil
 		}
 	}
+	if export == "" && imagedev.ProgramDevice(m, e.NPU.Vendor, flag) && llm.HoldsParts(e.NPU.Format) {
+		// the Neural Engine: the encoder's Core AI program with the decoder's part file, here or
+		// in the shared layers (or converted on a builder): no ONNX file downloaded. One of
+		// before the part file runs with the ONNX files, as below
+		if program, err := segment.PrepareProgram(e.Ctx, s, chat.ModelDir(e.Base), e.NPU.Format); err == nil {
+			f.Set("npu-program", program)
+			return f, nil
+		}
+	}
 	enc, dec, err := segment.Fetch(e.Ctx, s)
 	if err != nil {
 		return f, err
@@ -112,6 +121,11 @@ func loadSegment(ctx context.Context, f airole.Files, e airole.LoadEnv) (io.Clos
 		device = "cpu"
 		milcpu.Threads = threads(e.Def)
 		sm, err = segment.OpenCPUProgram(ctx, f.Path("cpu-program"))
+	case f.Path("npu-program") != "":
+		if dev, _, err = imagedev.Open(ctx, e.NPU.Device, e.Cache, bonsaiai.WithPlacement(bonsaiai.PlacementStrict)); err != nil {
+			return nil, err
+		}
+		sm, err = segment.OpenProgramPart(ctx, dev, f.Path("npu-program"))
 	case f.Path("export") != "":
 		if dev, err = bonsaiai.Open(ctx, bonsaiai.WithVendor(bonsaiai.VendorAMD)); err != nil {
 			return nil, err

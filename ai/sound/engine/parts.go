@@ -43,12 +43,11 @@ func partsNotes(e airole.PrepareEnv) ([]airole.Part, error) {
 // CPU interpreter runs (nothing compiled for the NPU), and the program of this machine's NPU
 // (Core AI's: compiled at its first load), as pitch.Prepare and notes.Prepare name them
 // (llm.ProgramPath of name(format) in the model's directory, the format the recipe's on Core
-// AI, by arch's folder). The ONNX file comes too unless a Core ML package of the sources runs
-// alone: a program missing is converted from it, and Core AI's programs read the front end from
-// it.
+// AI, by arch's folder). The ONNX file comes too when a program is missing from the sources: it
+// is converted from it (each program holds the front end's part file, so the run reads none).
 func convertedParts(e airole.PrepareEnv, arch string, name func(format string) string, onnxFile string) ([]airole.Part, error) {
 	var parts []airole.Part
-	missing, onnx := false, false
+	missing := false
 	add := func(backend string, cpu bool) error {
 		format, err := chat.ConvertFormat(e.Ctx, filepath.Join(e.Dir, arch), backend, "fp16")
 		if err != nil {
@@ -67,14 +66,9 @@ func convertedParts(e airole.PrepareEnv, arch string, name func(format string) s
 		if err := add(format, false); err != nil {
 			return nil, err
 		}
-		onnx = true // the front end's tables are read from the ONNX file (only a Core ML package holds them)
 	}
-	if missing || onnx {
-		in := chat.InputParts(e.Ctx, []chat.File{{Repo: e.Model.Source(), Name: onnxFile}})
-		for i := range in {
-			in[i].Input = !onnx // read by the run too, not only by the conversion
-		}
-		parts = append(parts, in...)
+	if missing {
+		parts = append(parts, chat.InputParts(e.Ctx, []chat.File{{Repo: e.Model.Source(), Name: onnxFile}})...)
 	}
 	return parts, nil
 }

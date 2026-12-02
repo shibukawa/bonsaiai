@@ -46,18 +46,14 @@ func init() {
 	Register(&Preparer{Name: "ocr", Kinds: []chat.Kind{chat.KindOCR}, Prepare: coreAIOnly(func(e airole.PrepareEnv, f *airole.Files) error {
 		return prepareOCR(e, llm.BackendCoreAI)
 	})})
-	// segment: EfficientSAM's encoder (the decoder runs on the host from its ONNX file)
+	// segment: EfficientSAM's encoder, with the decoder's part file (the host runs it) in its program
 	Register(&Preparer{Name: "segment", Kinds: []chat.Kind{chat.KindSegment}, Prepare: coreAIOnly(func(e airole.PrepareEnv, f *airole.Files) error {
 		m := e.Model
 		setup, err := segmentSetup(e)
 		if err != nil {
 			return err
 		}
-		enc, _, err := segment.Fetch(e.Ctx, setup)
-		if err != nil {
-			return err
-		}
-		program, err := segment.ConvertEncoder(chat.WithModel(e.Ctx, m), llm.BackendCoreAI, enc, "", setup.Dir, e.Log)
+		program, err := segment.PrepareProgram(chat.WithModel(e.Ctx, m), setup, setup.Dir, llm.BackendCoreAI)
 		f.Set("program", program)
 		return err
 	})})
