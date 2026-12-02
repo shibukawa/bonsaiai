@@ -70,6 +70,8 @@ official path, for reference: C++ app ─ libxrt_coreutil.so.2 + xrt_plugin.*-am
 
 ### Qualcomm
 
+The HTP's specifications and what we learned of it (operations taken, speeds, numerics, settings, power, tools) are gathered in [qualcomm.md](qualcomm.md).
+
 ```
 App (Go, purego)
   └─ QnnHtp.dll                     QNN HTP front end (QAIRT, 4.5 MB): the one file BonsaiAI brings

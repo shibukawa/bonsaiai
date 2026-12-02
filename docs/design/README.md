@@ -52,6 +52,7 @@ decisions. History stays in git.
 | [apple-coreml.md](apple-coreml.md) | The Core ML backend (best effort): where it is used, the size and cache limits, splitting by layers, a few numbers |
 | [apple-coreai.md](apple-coreai.md) | The Core AI backend (macOS 27): MIL to `.aimodel`, two-function `.aimodel`, cache, prebuilt programs on Apple, NE compile, Core AI pitfalls |
 | [intel.md](intel.md) | Intel's NPU: Level Zero, OpenVINO IR, limits, residency |
+| [qualcomm.md](qualcomm.md) | Qualcomm's Hexagon NPU (QNN, HTP): what HNRD takes and refuses, the HTP's fast and slow operations, numerical traps, the lowering's rules, runtime settings, power, measuring tools |
 | [amd.md](amd.md) | AMD XDNA: the amdxdna driver, ioctl, ERT, xrtshim and Windows, NPU1, the IRON infrastructure and kernels all models share, power |
 | [amd-llm.md](amd-llm.md) | Language models on AMD's NPU through IRON: dense models, multimodal towers, prompt and decode programs, AMD weight formats |
 | [llm-engine.md](llm-engine.md) | KV cache and tiers, attention split (paged), sparse attention, prefill, last-row logits, prompt store, long context |
