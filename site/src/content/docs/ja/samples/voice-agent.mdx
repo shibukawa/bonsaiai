@@ -5,12 +5,11 @@ sidebar:
   order: 2
 ---
 
+import SampleFlow from "../../../../components/SampleFlow.astro";
+
 名前「コダマ」で呼ぶと声で答える、小さな音声アシスタントです (「コダマ、今何時？」「ねえコダマ、明日の天気は？」)。時刻を答え、タイマーをかけ、天気 ([Open-Meteo](https://open-meteo.com))、NHK のニュースの見出し、Wikipedia を読みます。ほかの質問はチャットのモデルが自分で答えます。日本語で話します。
 
-```
-mic → vad → transcribe → name? → shortcut (time, timers) ──────────→ speech → speaker
-                                └→ chat model ⇄ tools → sentences ─┘
-```
+<SampleFlow name="voice-agent" lang="ja" />
 
 ## モデル
 

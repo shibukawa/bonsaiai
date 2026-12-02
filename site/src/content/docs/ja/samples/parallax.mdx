@@ -5,13 +5,11 @@ sidebar:
   order: 3
 ---
 
+import SampleFlow from "../../../../components/SampleFlow.astro";
+
 絵を奥行きがあるように見せます。深度を一度推定し、カメラで頭を追い、頭の位置から見た絵を描きます。窓の向こうを見るように、遠いところは少し、近いところは大きく動きます。並行して絵をレイヤーに分け、各レイヤーが隠していた部分を画像のモデルが描くので、近いものがずれたところには引き伸ばした縁ではなく絵があります。
 
-```
-calls, in turns:          the picture → depth;  a painted picture → what is behind   (Depth Anything 3, FLUX.2 klein)
-a network, kept running:  camera → faces → head → steady → view                      (YuNet, and steps of the program)
-the window:               60 times a second, with the view the network last gave
-```
+<SampleFlow name="parallax" lang="ja" />
 
 ## モデル
 

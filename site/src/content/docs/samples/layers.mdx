@@ -5,13 +5,11 @@ sidebar:
   order: 4
 ---
 
+import SampleFlow from "../../../components/SampleFlow.astro";
+
 Parts a picture into layers by depth and writes them as a Photoshop document (PSD), with what each layer hid drawn in. In the document a layer can be moved, scaled or hidden, and there is a picture behind it.
 
-```
-the picture → depth → cut the nearest layer out → paint it over → draw what is behind
-    ↑                                                                     |
-    └───────────────────── the picture without that layer ←───────────────┘
-```
+<SampleFlow name="layers" lang="en" />
 
 The nearest layer is cut out, its place is painted one plain colour, and FLUX.2 klein is asked to draw the background there (an edit). The depth of that picture gives the next layer, and so on to the farthest.
 

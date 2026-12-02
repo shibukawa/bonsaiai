@@ -5,13 +5,11 @@ sidebar:
   order: 3
 ---
 
+import SampleFlow from "../../../components/SampleFlow.astro";
+
 Shows a picture as if it were deep. Its depth is estimated once, your head is followed with the camera, and the picture is drawn from where your head is: far points move a little, near ones more, like a view through a window. Beside it, the picture is parted into layers and the picture model draws what each layer hid, so a near thing moving aside uncovers a picture, not a stretched edge.
 
-```
-calls, in turns:          the picture → depth;  a painted picture → what is behind   (Depth Anything 3, FLUX.2 klein)
-a network, kept running:  camera → faces → head → steady → view                      (YuNet, and steps of the program)
-the window:               60 times a second, with the view the network last gave
-```
+<SampleFlow name="parallax" lang="en" />
 
 ## Models
 

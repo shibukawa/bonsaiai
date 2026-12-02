@@ -5,12 +5,11 @@ sidebar:
   order: 2
 ---
 
+import SampleFlow from "../../../components/SampleFlow.astro";
+
 A small voice assistant that answers aloud when called by its name, 「コダマ」 (「コダマ、今何時？」, 「ねえコダマ、明日の天気は？」). It tells the time, sets timers, reads the weather ([Open-Meteo](https://open-meteo.com)), NHK's news headlines and Wikipedia; other questions the chat model answers itself. It speaks Japanese.
 
-```
-mic → vad → transcribe → name? → shortcut (time, timers) ──────────→ speech → speaker
-                                └→ chat model ⇄ tools → sentences ─┘
-```
+<SampleFlow name="voice-agent" lang="en" />
 
 ## Models
 

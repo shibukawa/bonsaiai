@@ -5,11 +5,11 @@ sidebar:
   order: 1
 ---
 
+import SampleFlow from "../../../../components/SampleFlow.astro";
+
 マイクか録音の音声を、別の言語の音声に通訳します。日本語は英語に、ほかの言語は日本語に (指定した言語にも)。1 文を話しているあいだに、次の文の書き起こしと翻訳が進みます。
 
-```
-mic → vad → transcribe → heard → commands → translate → said → speech → out
-```
+<SampleFlow name="interpreter" lang="ja" />
 
 `transcribe`、`translate`、`speech` が NPU のモデルで、ほかは数行の Go です。`vad` は音の大きさで発話を切り分け、`heard` と `said` は通ったものを表示し、`commands` は話しかけたコマンドを拾います。
 
