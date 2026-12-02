@@ -527,3 +527,113 @@ func TestImageRulesLeaveOthers(t *testing.T) {
 		}
 	}
 }
+
+// TestLoadBinaryParallel reads back the contexts BONSAIAI_TEST_QNN_BIN all at once, each in a
+// goroutine, against one after another.
+func TestLoadBinaryParallel(t *testing.T) {
+	paths := os.Getenv("BONSAIAI_TEST_QNN_BIN")
+	if paths == "" {
+		t.Skip("BONSAIAI_TEST_QNN_BIN not set")
+	}
+	b := backend(t)
+	type ctxFile struct {
+		bin  []byte
+		meta qnnlower.Meta
+	}
+	var fs []ctxFile
+	for _, p := range strings.Split(paths, ",") {
+		bin, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := os.ReadFile(p + ".json")
+		var meta qnnlower.Meta
+		json.Unmarshal(raw, &meta)
+		fs = append(fs, ctxFile{bin, meta})
+	}
+	for _, parallel := range []bool{false, true} {
+		t0 := time.Now()
+		ms := make([]*qnnlower.Model, len(fs))
+		errs := make([]error, len(fs))
+		done := make(chan int, len(fs))
+		for i, f := range fs {
+			load := func(i int, f ctxFile) {
+				ms[i], errs[i] = qnnlower.LoadBinary(b, f.bin, f.meta)
+				done <- i
+			}
+			if parallel {
+				go load(i, f)
+			} else {
+				load(i, f)
+			}
+		}
+		for range fs {
+			<-done
+		}
+		el := time.Since(t0)
+		for i, m := range ms {
+			if errs[i] != nil {
+				t.Fatal(errs[i])
+			}
+			m.Close()
+		}
+		t.Logf("parallel %v: %d contexts in %v", parallel, len(fs), el.Round(time.Millisecond))
+	}
+}
+
+// TestModulation times a DiT block's modulated LayerNorm over (1, 4096, 2048) as qnnlower builds
+// it, its scale and shift taken as the DiT takes them (slices of a linear of the time row),
+// given as inputs, or constants.
+func TestModulation(t *testing.T) {
+	b := backend(t)
+	const R, C = 4096, 2048
+	rng := rand.New(rand.NewPCG(6, 6))
+	vals := func(n int, s float64) []float32 {
+		v := make([]float32, n)
+		for i := range v {
+			v[i] = float32(rng.NormFloat64() * s)
+		}
+		return v
+	}
+	w := vals(3*C*C/8, 0.02)
+	for _, form := range []string{"linear", "inputs", "consts", "ln-only"} {
+		part := &milpart.Part{Name: "mod", Model: "test", Body: func(g *milpart.Graph) {
+			x := g.Input("x", 1, R, C)
+			tr := g.Input("t", 1, 1, C/8)
+			var shift, scale *mlpackage.Var
+			switch form {
+			case "linear":
+				m := g.LinearConst(tr, "m", w, 3*C, nil)
+				shift, scale = g.Slice(m, -1, 0, C), g.AddScalar(g.Slice(m, -1, C, 2*C), 1)
+			case "inputs":
+				shift, scale = g.Input("shift", 1, 1, C), g.Input("scale", 1, 1, C)
+			case "consts":
+				shift, scale = g.F16s("shift", []int{1, 1, C}, vals(C, 0.1)), g.F16s("scale", []int{1, 1, C}, vals(C, 0.1))
+			}
+			h := g.AbsScaledLayerNorm(x, 1e-6)
+			if form != "ln-only" {
+				h = g.Add(g.Mul(h, scale), shift)
+			}
+			g.Output(h)
+		}}
+		path := filepath.Join(t.TempDir(), form+".mlpackage")
+		if _, err := llm.WritePart(path, part, llm.Synthetic{}, llm.Options{Backend: llm.BackendQNN, Format: "fp16"}, nil); err != nil {
+			t.Fatal(err)
+		}
+		m, err := qnnlower.OpenPackage(b, path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		in := map[string][]float32{}
+		for n, sh := range m.Program.InShape {
+			in[n] = vals(numel(sh), 1)
+		}
+		runHTP(t, m, in)
+		t0 := time.Now()
+		for range 10 {
+			m.Run()
+		}
+		t.Logf("%-8s %v a run, ops %v", form, (time.Since(t0) / 10).Round(10*time.Microsecond), m.Program.Ops)
+		m.Close()
+	}
+}

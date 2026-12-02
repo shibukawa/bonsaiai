@@ -169,6 +169,34 @@ type progEngine struct {
 // (progEngine.stagesAhead), which their files add (backends.go).
 var aheadStages = map[string]bool{}
 
+// behind are the program formats whose DiT groups load in the background (loadBehind), which
+// their files add (backends.go).
+var behind = map[string]bool{}
+
+// behindLoads is the most loads loadBehind runs at once: two of Anima's groups at 1024 x 1024
+// read back together in 0.6 of the time of one after the other on the Hexagon NPU, and a first
+// run compiles them, which takes the memory of each.
+const behindLoads = 2
+
+// loadBehind starts loading the slots in the background, in order, behindLoads at a time; get
+// waits for each.
+func (e *progEngine) loadBehind(ctx context.Context, slots []*slot) {
+	sem := make(chan struct{}, behindLoads)
+	for _, s := range slots {
+		s.ready = make(chan struct{})
+	}
+	go func() {
+		for _, s := range slots {
+			sem <- struct{}{}
+			go func(s *slot) {
+				defer func() { <-sem }()
+				s.p, s.err = e.open(ctx, s.name, true)
+				close(s.ready)
+			}(s)
+		}
+	}()
+}
+
 // closedLater is a program whose Close frees it in the background (progEngine.stagesAhead).
 type closedLater struct {
 	runner.Program
@@ -191,6 +219,10 @@ type slot struct {
 	p     runner.Program
 	used  int64 // e.tick at its last use
 	shown bool  // its loading was shown
+	// ready, when not nil, is closed when the load started in the background (loadBehind) ends:
+	// p, or err
+	ready chan struct{}
+	err   error
 }
 
 type slotKind int
@@ -207,6 +239,13 @@ const (
 func (e *progEngine) get(ctx context.Context, s *slot) (runner.Program, error) {
 	e.tick++
 	s.used = e.tick
+	if s.ready != nil { // loading in the background
+		<-s.ready
+		s.ready = nil
+		if s.err != nil {
+			return nil, s.err
+		}
+	}
 	if s.p != nil {
 		return s.p, nil
 	}
@@ -314,10 +353,13 @@ func openPrograms(ctx context.Context, dev *bonsaiai.Device, dir string, w, h in
 		fmt.Fprintln(log)
 	}
 	loaded := 0
+	var loadedMu sync.Mutex
 	open := func(ctx context.Context, name string, show bool) (runner.Program, error) {
 		var bar *console.Bar
 		if show && log != nil {
+			loadedMu.Lock()
 			loaded++
+			loadedMu.Unlock()
 			bar = console.NewLoadBar(log, fmt.Sprintf("  [%2d/%d] %s", loaded, total, name), llm.PartBytes(filepath.Join(dir, name)))
 		}
 		p, err := openProgram(ctx, dev, dir, m.Backend, name)
@@ -349,6 +391,19 @@ func openPrograms(ctx context.Context, dev *bonsaiai.Device, dir string, w, h in
 	e.timeRows = max(1, m.TimeRows)
 	for _, name := range m.Blocks {
 		e.blocks = append(e.blocks, &slot{name: name, kind: slotBlock})
+	}
+	if behind[llm.ProgramBackend(m.Backend)] && dev != nil && !swap {
+		// the text encoder, the time and the final layer now; the DiT's groups in the background
+		// while the prompt is read, each step waiting for its group (get); the VAE's stages as
+		// they run
+		for _, s := range []*slot{e.textP, e.time, e.fin} {
+			if _, err := e.get(ctx, s); err != nil {
+				return fail(err)
+			}
+		}
+		e.loadBehind(context.WithoutCancel(ctx), e.blocks)
+		e.vae = m.Vae
+		return e, dc, tc, nil
 	}
 	// everything is loaded now (and compiled into the cache the first time), so that a program
 	// that does not run on the NPU fails here and not after the denoising; one that does not fit
@@ -421,17 +476,48 @@ func (e *progEngine) swapGroups(ahead bool) {
 }
 
 func (e *progEngine) close() error {
+	if e.stagesAhead {
+		// freed in the background, all at once: the Hexagon NPU took about 0.6 s to free each of
+		// the DiT's groups, 4 s after the picture before bonsaiai-image's request ended
+		go e.closeNow()
+		return nil
+	}
+	return e.closeNow()
+}
+
+func (e *progEngine) closeNow() error {
 	defer e.closing.Wait() // the stages closed in the background
 	var errs []error
+	for _, s := range e.slots() { // loads under way end first
+		if s != nil && s.ready != nil {
+			<-s.ready
+			s.ready = nil
+		}
+	}
 	if e.ring != nil { // the group loading for a step that did not come
 		errs = append(errs, e.ring.Close())
 	}
+	var mu sync.Mutex
+	var wg sync.WaitGroup
 	for _, s := range e.slots() {
 		if s != nil && s.p != nil {
-			errs = append(errs, s.p.Close())
+			p := s.p
 			s.p = nil
+			if !e.stagesAhead {
+				errs = append(errs, p.Close())
+				continue
+			}
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				err := p.Close()
+				mu.Lock()
+				errs = append(errs, err)
+				mu.Unlock()
+			}()
 		}
 	}
+	wg.Wait()
 	return errors.Join(errs...)
 }
 

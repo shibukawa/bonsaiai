@@ -3,6 +3,8 @@
 package qnnlower
 
 import (
+	"fmt"
+
 	"github.com/shibukawa/bonsaiai/internal/milspec"
 	"github.com/shibukawa/bonsaiai/internal/qnn"
 )
@@ -16,7 +18,10 @@ var RowsForm = true
 const rowsFormRows = 256
 
 // rowsForm is how an operation over values of (1, R, C) runs on the HTP: over (1, a, b, C), a x
-// b = R, the values reshaped before and after. The HTP's elementwise operations over three
+// b = R, the values reshaped before and after; a value an operation in the form made is read by
+// the next one in the form as it is (formed), not reshaped to (1, R, C) and back: the HTP lays a
+// four dimensional tensor out in tiles, and each reshape between the two was a pass of its own
+// (a DiT block's norms, modulations and residuals 52 ms, sixteen passes over (1, 4096, 2048)). The HTP's elementwise operations over three
 // dimensions with many rows run far slower than over four: a GELU over (1, 4096, 8192) took 366
 // ms, over (1, 64, 64, 8192) it fused into the linear before it (27 ms the two); 6 elementwise
 // operations of the tanh form 222 ms against 90 (TestGeluSpeed). Anima's DiT runs its norms,
@@ -264,4 +269,125 @@ func (l *lowerer) rmsOf(name string) string {
 		return r.x
 	}
 	return ""
+}
+
+// copyInput is the input t (of the MIL name and shape) multiplied by 1 into a tensor of the
+// graph's own (copyInputBytes): over its rows' form when it has one, which the operations in
+// the form then read as it is. Over (1, 4096, 2048) as it is, the product took about 9 ms of a
+// DiT block (the HTP's elementwise operations over three dimensions; rowsForm).
+func (l *lowerer) copyInput(name string, t *qnn.Tensor, shape []int) *qnn.Tensor {
+	var f *rowsForm
+	if RowsForm && len(shape) == 3 && shape[0] == 1 && shape[1] >= rowsFormRows {
+		f = newRowsForm(shape[1], shape[2])
+	}
+	if f == nil {
+		c := l.tmp(name+"__in", shape)
+		one := l.tensor(name+"__one", qnn.TensorStatic, ones(len(shape)), f16Bytes(1))
+		l.node("ElementWiseMultiply", nil, []*qnn.Tensor{t, one}, c)
+		return c
+	}
+	d := f.dims(shape)
+	r := l.tmp(name+"__rows", d)
+	l.node("Reshape", nil, []*qnn.Tensor{t}, r)
+	c4 := l.tmp(name+"__in", d)
+	one := l.tensor(name+"__one", qnn.TensorStatic, ones(4), f16Bytes(1))
+	l.node("ElementWiseMultiply", nil, []*qnn.Tensor{r, one}, c4)
+	c := l.tmp(name+"__in3", shape)
+	l.node("Reshape", nil, []*qnn.Tensor{c4}, c)
+	l.formed[c] = &value{t: c4, shape: d}
+	return c
+}
+
+// LinearConv, when true, builds a linear of an fp16 weight over (1, R, K) of many rows as a 1 x 1
+// Conv2d over the rows' form (convLinear).
+var LinearConv = true
+
+// convLinear builds the linear op (x of the MIL shape (1, R, K), its weight an fp16 constant
+// (N, K), its bias optional) as a 1 x 1 Conv2d over (1, a, b, K) and reports whether it did: on
+// the HTP 4096 rows from 2048 to 8192 took 16 ms so, 26 as FullyConnected over (R, K) and 39 as
+// MatMul (internal/qnn TestLinearForms), and the activations stay in the form the elementwise
+// operations around it take (rowsForm).
+func (l *lowerer) convLinear(op *milspec.Operation, name string, shape []int, x *value, set func(*qnn.Tensor)) bool {
+	if !LinearConv || !RowsForm || len(x.shape) != 3 || x.shape[0] != 1 || x.shape[1] < rowsFormRows {
+		return false
+	}
+	a := op.GetInputs()["weight"].GetArguments()
+	if len(a) != 1 || a[0].GetName() == "" {
+		return false
+	}
+	f := newRowsForm(x.shape[1], x.shape[2])
+	if f == nil {
+		return false
+	}
+	wname := l.resolve(a[0].GetName())
+	var ft *qnn.Tensor
+	var n, k int
+	if q, ok := l.quant[wname]; ok {
+		// int8 with a scale an output channel (the intN formats' scale a row): as the filter's
+		// codes with a scale along its last axis
+		codes, bits, ws, scales, sshape := l.qparts(q)
+		if bits != 8 || len(ws) != 2 || sshape[1] != 1 || ws[1] != x.shape[2] {
+			return false
+		}
+		n, k = ws[0], ws[1]
+		data := make([]byte, n*k)
+		for o := 0; o < n; o++ {
+			for i := 0; i < k; i++ {
+				data[i*n+o] = byte(codes[o*k+i])
+			}
+		}
+		t, err := l.g.Tensor(qnn.TensorSpec{Name: fmt.Sprintf("%s__filter%d", name, l.n), Type: qnn.TensorStatic, DataType: qnn.DataTypeSFixed8,
+			Dims: dims([]int{1, 1, k, n}), Data: data, Block: &qnn.BlockQuant{Encoding: qnn.EncodingAxis, Bits: 8, Scales: scales, Axis: 3}})
+		l.check(err)
+		ft = t
+		l.p.Ops["weights int8"]++
+	} else {
+		wc, ok := l.consts[wname]
+		if !ok {
+			return false
+		}
+		raw, ws := l.decode(wc)
+		if len(ws) != 2 || ws[1] != x.shape[2] {
+			return false
+		}
+		n, k = ws[0], ws[1]
+		// (N, K) -> (1, 1, K, N)
+		filter := make([]byte, len(raw))
+		for o := 0; o < n; o++ {
+			for i := 0; i < k; i++ {
+				copy(filter[2*(i*n+o):2*(i*n+o)+2], raw[2*(o*k+i):2*(o*k+i)+2])
+			}
+		}
+		ft = l.tensor(fmt.Sprintf("%s__filter%d", name, l.n), qnn.TensorStatic, []int{1, 1, k, n}, filter)
+	}
+	l.n++
+	l.form = f
+	xv := l.inForm(x)
+	l.form = nil
+	in := []*qnn.Tensor{xv.t, ft}
+	if l.has(op, "bias") {
+		b := l.in(op, "bias")
+		if numel(b.shape) != n {
+			return false
+		}
+		bt := b.t
+		if len(b.shape) != 1 {
+			bt = l.tmp(name+"__bias", []int{n})
+			l.node("Reshape", nil, []*qnn.Tensor{b.t}, bt)
+		}
+		in = append(in, bt)
+	}
+	st, err := l.g.ParamU32s("stride", name+"__stride", []uint32{1, 1})
+	l.check(err)
+	pd, err := l.g.ParamU32sShaped("pad_amount", name+"__pad", []uint32{2, 2}, []uint32{0, 0, 0, 0})
+	l.check(err)
+	d := []int{1, f.a, f.b, n}
+	y := l.tmp(name+"__conv", d)
+	l.node("Conv2d", []qnn.Param{st, pd}, in, y)
+	l.p.Ops["linears as conv"]++
+	t := l.out(name, shape)
+	l.node("Reshape", nil, []*qnn.Tensor{y}, t)
+	set(t)
+	l.formed[t] = &value{t: y, shape: d}
+	return true
 }

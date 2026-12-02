@@ -19,6 +19,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"unsafe"
 
 	"github.com/shibukawa/bonsaiai/internal/binview"
 	"github.com/shibukawa/bonsaiai/internal/milspec"
@@ -177,10 +178,7 @@ func (l *lowerer) lower(fn *milspec.Function, block *milspec.Block, extra []stri
 		t := l.tensor(in.GetName(), qnn.TensorAppWrite, shape, nil)
 		l.p.Inputs[in.GetName()], l.p.InShape[in.GetName()] = t, shape
 		if CopyInputs && summed[in.GetName()] && 2*numel(shape) >= copyInputBytes {
-			c := l.tmp(in.GetName()+"__in", shape)
-			one := l.tensor(in.GetName()+"__one", qnn.TensorStatic, ones(len(shape)), f16Bytes(1))
-			l.node("ElementWiseMultiply", nil, []*qnn.Tensor{t, one}, c)
-			t = c
+			t = l.copyInput(in.GetName(), t, shape)
 		}
 		l.vals[in.GetName()] = &value{t: t, shape: shape}
 	}
@@ -273,6 +271,16 @@ func (l *lowerer) tmp(base string, shape []int) *qnn.Tensor {
 }
 
 func (l *lowerer) node(typ string, params []qnn.Param, in []*qnn.Tensor, out *qnn.Tensor) {
+	if os.Getenv("QNN_SHAPES") != "" { // TEMP: the operations over large tensors and their shapes
+		dims := unsafe.Slice(out.V2.Dimensions, out.V2.Rank)
+		n := 1
+		for _, d := range dims {
+			n *= int(d)
+		}
+		if n >= 1<<20 && typ != "Reshape" {
+			fmt.Fprintln(os.Stderr, "SHAPE", typ, dims)
+		}
+	}
 	l.n++
 	l.check(l.g.Node(fmt.Sprintf("%s_%d", typ, l.n), typ, params, in, []*qnn.Tensor{out}))
 	l.p.Ops[typ]++
@@ -480,6 +488,8 @@ func (l *lowerer) op(op *milspec.Operation) {
 			t := l.out(name, mshape)
 			l.node("Reshape", nil, []*qnn.Tensor{t4}, t)
 			set(t)
+			// the next operation in the same form reads t4 itself, not t reshaped back (rowsForm)
+			l.formed[t] = &value{t: t4, shape: shape}
 			return
 		}
 		t := l.out(name, shape)
@@ -615,6 +625,9 @@ func (l *lowerer) linear(op *milspec.Operation, name string, shape []int, set fu
 	var wname string
 	if a := op.GetInputs()["weight"].GetArguments(); len(a) == 1 && a[0].GetName() != "" {
 		wname = l.resolve(a[0].GetName())
+		if _, ranged := l.ranges[wname]; !ranged && l.convLinear(op, name, shape, x, set) {
+			return
+		}
 		if q, ok := l.quant[wname]; ok {
 			w = l.quantizedWeight(wname, q)
 		}

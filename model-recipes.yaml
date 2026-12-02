@@ -1067,12 +1067,22 @@ models:
         text_format: fp16
         dit_format: fp16
         qchunk: 512
+    # Qualcomm's Hexagon NPU (Core ML packages lowered to QNN, converted and compiled on the
+    # machine at its first run): int8 weights for both (the linears as 1 x 1 Conv2d: as fast as
+    # fp16 within 6 %, half the memory and the load), 512 queries an attention scores at a time;
+    # no version: no packages yet (docs/design/qualcomm.md section 11)
+    qualcomm: &anima-qualcomm
+      convert:
+        text_format: int8
+        dit_format: int8
+        qchunk: 512
   Anima-Turbo:
     # the Core AI and Intel exports' names have the checkpoint's file (anima-turbo-v1.2-...), and
     # the AMD export's key its files (key: source): a new release wants no new version
     apple: *anima-apple
     amd: *anima-amd
     intel: *anima-intel
+    qualcomm: *anima-qualcomm
   DA3-BASE: &da3-amd
     apple:
       # 2: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)

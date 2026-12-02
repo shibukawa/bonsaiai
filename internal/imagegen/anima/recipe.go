@@ -5,6 +5,7 @@ import (
 
 	"github.com/shibukawa/bonsaiai/internal/chat"
 	"github.com/shibukawa/bonsaiai/internal/llm"
+	"github.com/shibukawa/bonsaiai/internal/recipe"
 )
 
 // This file reads the model's recipe into the options a conversion is made with; it writes no
@@ -15,12 +16,16 @@ import (
 // (model-recipes.yaml apple.convert): the formats of the text and the DiT (text_format,
 // dit_format), the DiT's blocks a program holds (group) and the queries an attention scores at a
 // time (qchunk), and the formats of some tensors (format_for, optional: ConvertOptions.FormatFor).
-// An export for Intel's NPU takes the same values from intel.convert, each where it gives one
+// An export for Intel's NPU takes the same values from intel.convert, and one for Qualcomm's
+// Hexagon NPU from qualcomm.convert, each where it gives one
 // (none given: Formats; a group by DefaultGroup, which keeps a program within Windows' 2 s on the
 // NPU at each size; the code's qchunk). Other backends take those of the code.
 func FromRecipe(name string, o *ConvertOptions) error {
 	if o.Backend == llm.BackendIntel {
 		return fromIntelRecipe(name, o)
+	}
+	if o.Backend == llm.BackendQNN {
+		return fromConvert(name, o, chat.QualcommConvert)
 	}
 	if o.Backend != llm.BackendCoreAI {
 		return nil
@@ -47,7 +52,13 @@ func FromRecipe(name string, o *ConvertOptions) error {
 // fromIntelRecipe is FromRecipe for Intel's NPU: what o leaves out, from intel.convert where it
 // gives it.
 func fromIntelRecipe(name string, o *ConvertOptions) error {
-	c, by, err := chat.IntelConvert(name)
+	return fromConvert(name, o, chat.IntelConvert)
+}
+
+// fromConvert fills what o leaves out from the convert of model name's recipe that of gives
+// (intel.convert, qualcomm.convert), where it gives it.
+func fromConvert(name string, o *ConvertOptions, of func(string) (recipe.Convert, string, error)) error {
+	c, by, err := of(name)
 	if err != nil {
 		return fmt.Errorf("anima: %w", err)
 	}

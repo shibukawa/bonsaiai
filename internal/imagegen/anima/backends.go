@@ -20,4 +20,9 @@ func init() {
 	otherFormats[llm.BackendQNN] = true
 	mil.HeadsTogether[llm.BackendQNN] = true
 	aheadStages[llm.BackendQNN] = true
+	// its programs, compiled when the model is prepared, are not all loaded to be checked first:
+	// the DiT's groups load in the background, two at a time, while the prompt is read (a group of
+	// 1024 x 1024 takes about 1.5 s to read back, two at once 0.6 of that), the VAE's stages as
+	// they run. Loading all at once took 23 s
+	behind[llm.BackendQNN] = true
 }
