@@ -8,6 +8,8 @@ sidebar:
 
 モデルを BonsaiAI に足す人、動かし方を詰める人のための部分です。構造の移植、NPU ごとの重みの形式の選び方、測り方、変換したものの公開を扱います。使う人やアプリの開発者には要りません。
 
+**BonsaiAI がすでに動かせる構造のモデル** (ファインチューン、蒸留、新しい版) はコードが要りません。[モデルを足す](/bonsaiai/ja/ai-dev/add-a-model/) の手順で、Hugging Face から定義だけで取り込めます。下の段階は、それ以上が要るモデルのためのものです。
+
 ## モデルが入るまで
 
 | 段階 | すること | 読むもの |
@@ -17,7 +19,7 @@ sidebar:
 | 3. NPU ごと | Apple: Go で書く Core AI のプログラム。AMD: IRON で作るカーネル (`tools/amd`)。Intel: Go で書く OpenVINO IR | [amd-npu-models.md](https://github.com/shibukawa/bonsaiai/blob/main/docs/amd-npu-models.md)、[intel-npu-models.md](https://github.com/shibukawa/bonsaiai/blob/main/docs/intel-npu-models.md) |
 | 4. 量子化 | NPU ごとに一番速く読める形式を、重みの誤差ではなく答えの崩れ方で選ぶ | [NPU ごとの注意](/bonsaiai/ja/npus/)、`bonsaiai-dev formats` |
 | 5. 測る | メモリ (固定と常駐)、速さ、エネルギー | `bonsaiai-dev probe`、`powerbench`、`BONSAIAI_ENERGY` |
-| 6. カタログ | `models.yaml` の項目 (用途、機械、メモリ、ライセンス)、`model-recipes.yaml` のレシピ、変換したものを取得元に置いて固定 | [model-table.md](https://github.com/shibukawa/bonsaiai/blob/main/docs/model-table.md)、[model-recipes.md](https://github.com/shibukawa/bonsaiai/blob/main/docs/model-recipes.md) |
+| 6. カタログ | `models.yaml` の項目 (用途、機械、メモリ、ライセンス)、`model-recipes.yaml` のレシピ、変換したものを取得元に置いて固定 | [モデルの定義](/bonsaiai/ja/ai-dev/definitions/) |
 
 順番に意味があります。[新しいモデルのチェックリスト](https://github.com/shibukawa/bonsaiai/blob/main/docs/design/new-model-checklist.ja.md) に、これまでのモデルで遅れて見つかったことを、確かめる順に並べています。
 

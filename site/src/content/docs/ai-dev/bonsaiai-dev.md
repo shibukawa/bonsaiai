@@ -47,6 +47,7 @@ bonsaiai-dev formats                 # compare weight formats: agreement, perple
 | `convert`, `check`, `generate`, `formats` | Convert a checkpoint, check it, write text with it, compare formats |
 | `prebuild` | Mac: compile Core AI programs ahead of time |
 | `mxfp4` | Write Qwen3.6-35B-A3B's experts in MXFP4, a layer at a time |
+| `models inspect`, `models new`, `models verify`, `models check` | Add a model from Hugging Face by a definition alone ([Add a model](/bonsaiai/ai-dev/add-a-model/)); see the definitions merged ([Model definitions](/bonsaiai/ai-dev/definitions/)) |
 | `models fetch`, `models package` | Bring or make models' conversions for an NPU, on any machine |
 | `sources list`, `sources ls`, `sources import` | The shared places models are read from and written to |
 

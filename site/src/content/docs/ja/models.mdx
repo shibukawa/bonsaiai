@@ -29,6 +29,6 @@ bonsaiai-chat -m gemma-4-E2B-it    # モデルの名前でも
 - NPU のメモリは固定され、スワップできません。タスクマネージャーのプロセスの数字にも出ません。
 - 長い会話では KV キャッシュが増えます (Gemma 4 E2B なら 1 トークン 6 KiB)。`--context` で上限を決められます。
 - Anima は頼まなくても NSFW の絵を描くことがあるため、`BONSAIAI_MODEL_ALLOWLIST=+nsfw` で選んだときだけ動きます。同じ変数でライセンスによる絞り込みもできます。
-- 自分の `models.yaml` で、モデルを足したり用途が選ぶものを変えたりできます (差分だけ書きます)。
+- 自分の `models.yaml` で、モデルを足したり用途が選ぶものを変えたりできます (差分だけ書きます。[モデルの定義](/bonsaiai/ja/ai-dev/definitions/)、[モデルを足す](/bonsaiai/ja/ai-dev/add-a-model/))。
 
 数値と測り方の全部: [MODEL.ja.md](https://github.com/shibukawa/bonsaiai/blob/main/MODEL.ja.md)

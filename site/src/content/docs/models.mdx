@@ -29,6 +29,6 @@ A machine with more memory runs several side by side: on 16 GB, Gemma 4 E2B, PLa
 - The NPU's memory is pinned: it cannot be swapped out, and a task manager does not count it in the process.
 - Long conversations add the KV cache (6 KiB a token for Gemma 4 E2B, for example). `--context` caps it.
 - Anima, which may draw NSFW pictures unasked, runs only when you opt in with `BONSAIAI_MODEL_ALLOWLIST=+nsfw`. The same variable narrows the models by license.
-- A `models.yaml` of your own adds models or changes what a use picks, written as differences only.
+- A `models.yaml` of your own adds models or changes what a use picks, written as differences only ([Model definitions](/bonsaiai/ai-dev/definitions/), [Add a model](/bonsaiai/ai-dev/add-a-model/)).
 
 Every number and how it was measured: [MODEL.md](https://github.com/shibukawa/bonsaiai/blob/main/MODEL.md).
