@@ -512,7 +512,11 @@ func AddSmaller(path, form string, model paged.Shape, from int) error {
 	for _, r := range man.Smaller {
 		have = append(have, r.Chunk())
 	}
-	if slices.Equal(want, have) {
+	version := 0
+	if form == paged.Single {
+		version = paged.SingleVersion
+	}
+	if slices.Equal(want, have) && man.SmallerVersion == version {
 		return nil
 	}
 	for _, r := range man.Smaller {
@@ -528,6 +532,7 @@ func AddSmaller(path, form string, model paged.Shape, from int) error {
 		}
 		man.Smaller = append(man.Smaller, *rec)
 	}
+	man.SmallerVersion = version
 	return WriteManifest(path, man)
 }
 

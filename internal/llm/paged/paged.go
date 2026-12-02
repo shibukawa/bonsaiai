@@ -64,6 +64,11 @@ const Heads = "heads"
 // A session over several chunks attends on the program of the grouped form (decode.Program.Attn).
 const Single = "single"
 
+// SingleVersion is the version of the programs of form Single, recorded in a manifest
+// (llm.Manifest.SmallerVersion) so that ones written before it are written again. 2: the scores
+// kept by kv head through the mask and the softmax.
+const SingleVersion = 2
+
 // Version is the form of o the programs compute, recorded in a manifest (llm.Manifest.AttnVersion)
 // so that programs written before it are written again (llm.RefreshAttention). 1: the weights of
 // the values are e·(OutScale/l), the product scaled back by 1/OutScale after. The Neural Engine
@@ -137,10 +142,21 @@ func Build(b *mlpackage.Builder, sh Shape, form string, tokens, chunk int) (ins,
 	if form == Single {
 		// the scale on the queries; the query heads of a kv head stacked along the rows of one
 		// product, as the grouped form
+		// the scores stay (1, kv_heads, rows of a kv head's query heads, chunk) through the mask
+		// and the softmax, the mask repeated for each query head of a kv head: a reshape of the
+		// scores is a pass over them on the HTP (128 rows over 8192 keys: 10.4 → 7 ms)
 		qs := reshape(op("mul", map[string]any{"x": q, "y": scale}, 1, nh, s, d), 1, nkv, rep*s, d)
-		sc := reshape(matmul(qs, k, true, 1, nkv, rep*s, c), 1, nh, s, c)
-		sc = op("add", map[string]any{"x": sc, "y": mask}, 1, nh, s, c)
-		p := reshape(op("softmax", map[string]any{"x": sc, "axis": b.ScalarI32(-1)}, 1, nh, s, c), 1, nkv, rep*s, c)
+		sc := matmul(qs, k, true, 1, nkv, rep*s, c)
+		mk := mask
+		if rep > 1 {
+			ms := make([]*mlpackage.Var, rep)
+			for i := range ms {
+				ms[i] = mask
+			}
+			mk = op("concat", map[string]any{"values": ms, "axis": b.ScalarI32(2), "interleave": b.ScalarBool(false)}, 1, 1, rep*s, c)
+		}
+		sc = op("add", map[string]any{"x": sc, "y": mk}, 1, nkv, rep*s, c)
+		p := op("softmax", map[string]any{"x": sc, "axis": b.ScalarI32(-1)}, 1, nkv, rep*s, c)
 		o = reshape(matmul(p, v, false, 1, nkv, rep*s, d), 1, nh, s, d)
 		zeros, ones := make([]float32, nh*s), make([]float32, nh*s)
 		for i := range ones {

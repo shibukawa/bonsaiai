@@ -90,6 +90,17 @@ func TestAttentionParts(t *testing.T) {
 			case "softmax":
 				p = ten(TensorNative, 1, kv, S, cc)
 				node("Softmax", []Param{g.ParamU32("axis", 3), g.ParamF32("beta", 1)}, []*Tensor{s}, p)
+			case "masksoftmax", "masksoftmax-add":
+				// the mask with the softmax: QNN's MaskedSoftmax (LLMs'), or the add then Softmax
+				mask := ten(TensorAppWrite, 1, 1, S, cc)
+				p = ten(TensorNative, 1, kv, S, cc)
+				if variant == "masksoftmax" {
+					node("MaskedSoftmax", nil, []*Tensor{s, mask}, p)
+				} else {
+					s2 := ten(TensorNative, 1, kv, S, cc)
+					node("ElementWiseAdd", nil, []*Tensor{s, mask}, s2)
+					node("Softmax", []Param{g.ParamU32("axis", 3), g.ParamF32("beta", 1)}, []*Tensor{s2}, p)
+				}
 			case "softmax-max":
 				// softmax and the max of the scores, l from the largest weight (1/l)
 				p = ten(TensorNative, 1, kv, S, cc)
