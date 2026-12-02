@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -42,6 +43,9 @@ func (c *Cmd) Run() error {
 	}
 	defer os.RemoveAll(dir)
 	bin := filepath.Join(dir, "bonsaiaid")
+	if runtime.GOOS == "windows" {
+		bin += ".exe" // exec runs no file without its extension there
+	}
 	build := exec.CommandContext(ctx, "go", "build", "-o", bin, "./cmd/bonsaiaid")
 	build.Dir, build.Stdout, build.Stderr = root, os.Stderr, os.Stderr
 	if err := build.Run(); err != nil {
@@ -63,12 +67,26 @@ func (c *Cmd) Run() error {
 	srv := exec.Command(bin, "serve", "--socket", sock, "--idle", c.Idle.String())
 	srv.Env = append(env, daemon.SocketEnv+"="+sock)
 	srv.Stdout, srv.Stderr = os.Stderr, os.Stderr
+	if runtime.GOOS == "windows" {
+		// a group of its own, which CTRL_BREAK reaches (Windows has no SIGTERM: a signal sent
+		// there does nothing, and the wait below never ended)
+		srv.SysProcAttr = daemon.ChildAttr()
+	}
 	if err := srv.Start(); err != nil {
 		return err
 	}
 	defer func() {
-		srv.Process.Signal(syscall.SIGTERM)
-		srv.Wait()
+		ended := make(chan struct{})
+		go func() { srv.Wait(); close(ended) }()
+		if err := daemon.AskToEnd(srv.Process); err != nil {
+			srv.Process.Kill()
+		}
+		select {
+		case <-ended:
+		case <-time.After(30 * time.Second): // its models not closed by then
+			srv.Process.Kill()
+			<-ended
+		}
 	}()
 	if err := waitFor(ctx, sock); err != nil {
 		return err
