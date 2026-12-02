@@ -97,7 +97,7 @@ models:
     family: lfm3
     tag: 1.7b
     kind: chat
-    from: hf:LiquidAI/LFM3-1.7B
+    from: hf:LiquidAI/LFM3-1.7B@1da06bec6a819da10b54c67e5c90972b46d81871
     exports:
       amd-xdna2:
         LFM3-1.7B.amd-npu2-q4: v5 sha256:e916829729c0bcd5eeafbf8fc5ca831e92a099018ee643a4f2e1ab04d47848d0
@@ -155,7 +155,7 @@ models:
     family: lfm3-vl
     tag: 2b
     kind: chat
-    from: hf:LiquidAI/LFM3-VL-2B
+    from: hf:LiquidAI/LFM3-VL-2B@23387beda43c60310348e83e25f78f33c3140d3a
     exports:
       amd-xdna2:
         LFM3-VL-2B.amd-npu2-q4: v5 sha256:121baf833e3f220b0df8739e2b9c973ce7c488673e8ac82db626bae750ab168f
@@ -173,7 +173,7 @@ models:
     family: lfm3-audio
     tag: 2b
     kind: chat
-    from: hf:LiquidAI/LFM3-Audio-2B
+    from: hf:LiquidAI/LFM3-Audio-2B@2d6c1f99c129b3ef07a8d168bc0ff08e2bdb93f1
     exports:
       amd-xdna2:
         LFM3-Audio-2B.amd-npu2-q4: v5 sha256:30a6d62196b52977811caefaa9ccaee4474f7b78d0ca5f5ec1ccba2637ee0131
@@ -190,7 +190,7 @@ models:
     family: lfm3-omni
     tag: 2b
     kind: chat
-    from: hf:LiquidAI/LFM3-Omni-2B
+    from: hf:LiquidAI/LFM3-Omni-2B@21d75123f86c1f7ffb4bef1ea202710c4e7ebe67
     exports:
       amd-xdna2:
         LFM3-Omni-2B.amd-npu2-q4: v5 sha256:4c97741b072f4bd4a08280790088532368df7309f800f04a32d71ebd9a13617c
@@ -208,7 +208,7 @@ models:
     family: gemma4
     tag: e2b
     kind: chat
-    from: hf:google/gemma-4-E2B-it
+    from: hf:google/gemma-4-E2B-it@4adf15748de9e1a0097b6274cee9c15836c41c37
     exports:
       amd-xdna2:
         gemma-4-E2B-it.amd-npu2-q4: v5 sha256:48dcb74d4509b885f83bb150b946ff1a5bed04bf79a71f7f64a2d3ed13c983ee
@@ -227,7 +227,7 @@ models:
     family: gemma4
     tag: e4b
     kind: chat
-    from: hf:google/gemma-4-E4B-it
+    from: hf:google/gemma-4-E4B-it@4ecc2ba63bcac23ba4a767fc87025b1450f84c9c
     exports:
       amd-xdna2:
         gemma-4-E4B-it.amd-npu2-q4: v5 sha256:42fc52495113e0d9220323aa67f34fe5a36a5913fc277db3a84890918713776e
@@ -246,7 +246,7 @@ models:
     family: qwen3.5
     tag: 4b
     kind: chat
-    from: hf:Qwen/Qwen3.5-4B
+    from: hf:Qwen/Qwen3.5-4B@851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a
     exports:
       amd-xdna2:
         Qwen3.5-4B.amd-npu2-q4: v5 sha256:9b483444c981fbabf2279d04462576444f7303e688aa680dd60fe06ef324b9a3
@@ -261,7 +261,7 @@ models:
     family: qwen3.5
     tag: 0.8b
     kind: chat
-    from: hf:Qwen/Qwen3.5-0.8B
+    from: hf:Qwen/Qwen3.5-0.8B@2fc06364715b967f1860aea9cf38778875588b17
     exports:
       amd-xdna2:
         Qwen3.5-0.8B.amd-npu2-q6: v5 sha256:225083da8398220268de56581972e3d571ab6a713ff9639515b80c434111fdbb
@@ -284,7 +284,7 @@ models:
     family: qwen3.5
     tag: 2b
     kind: chat
-    from: hf:Qwen/Qwen3.5-2B
+    from: hf:Qwen/Qwen3.5-2B@15852e8c16360a2fea060d615a32b45270f8a8fc
     exports:
       amd-xdna2:
         Qwen3.5-2B.amd-npu2-q6: v5 sha256:7cd954aaf2ad6bdd40468fd6acb4f72120273c94140277b17e8d2eb3c1eb8dd7
@@ -333,7 +333,7 @@ models:
     family: gpt-oss
     tag: 20b
     kind: chat
-    from: hf:openai/gpt-oss-20b
+    from: hf:openai/gpt-oss-20b@6cee5e81ee83917806bbde320786a8fb61efebee
     exports:
       amd-xdna2:
         gpt-oss-20b.amd-npu2: v5 sha256:250161057a6d54a68b1895df366cffee23698cdc48b494a31ee3b5adcdd4992e
@@ -401,7 +401,7 @@ models:
     family: qwen3.6
     tag: 35b-a3b
     kind: chat
-    from: hf:Qwen/Qwen3.6-35B-A3B
+    from: hf:Qwen/Qwen3.6-35B-A3B@345d467b117d1fd5eda9b879a5988de9ae5f47a7
     exports:
       amd-xdna2:
         Qwen3.6-35B-A3B.amd-npu2-q4: v5 sha256:7fff5152a94607e5f16744c60325b108fefa869fbc21fd7a2ef7af972d754bf3
@@ -486,7 +486,7 @@ models:
     family: qwen3
     tag: 0.6b
     kind: chat
-    from: hf:Qwen/Qwen3-0.6B
+    from: hf:Qwen/Qwen3-0.6B@c1899de289a04d12100db370d81485cdf75e47ca
     exports:
       amd-xdna2:
         Qwen3-0.6B.amd-npu2-q8: v3 sha256:6cc59432879e1cbededb56487b1b438a499bf5a5d09e0bf80f611223fb00aaab
@@ -571,7 +571,7 @@ models:
     family: plamo3translate
     tag: 2b
     kind: chat
-    from: hf:pfnet/plamo-3-translate-2b
+    from: hf:pfnet/plamo-3-translate-2b@cf66d22fbe6202c56b8e5d283691aa1da53d05af
     exports:
       amd-xdna2:
         plamo-3-translate-2b.amd-npu2-q4: v5 sha256:c37b05ed3fbb2c5893e24d20a70875ca5708c75bd5b8f211af3c9b62bcd4a5ed
@@ -589,7 +589,7 @@ models:
     family: plamo3translate
     tag: 0.8b
     kind: chat
-    from: hf:pfnet/plamo-3-translate-0.8b
+    from: hf:pfnet/plamo-3-translate-0.8b@8b4d42855622093e610ba9b90c2d2b59f8d5c15d
     exports:
       amd-xdna2:
         plamo-3-translate-0.8b.amd-npu2-q4: v5 sha256:266a40817c2ef164ba1993a2c72ae23392277e85015e545286a53f6a0c15064f
@@ -606,7 +606,7 @@ models:
     family: plamo-embedding
     tag: 1b
     kind: embedding
-    from: hf:pfnet/plamo-embedding-1b
+    from: hf:pfnet/plamo-embedding-1b@51507f82e5884f7a9f2306038cfd4104b56748de
     exports:
       amd-xdna2:
         plamo-embedding-1b.amd-npu2: v2 sha256:bf1b0ea10b3d3aed6150cf09e25909665bf7262923bda8d5e991a3e7452cab1c
@@ -693,14 +693,15 @@ models:
     # run from the h14g prebuilt programs and one compiled on the device (2026-11-28, PR #384)
     memory: {amd: 0.8, apple: 0.5}
     bytes: 4.0e8
-    # apple: the Core ML programs converted here (no Core AI export, so nothing in the sources)
+    # apple: its Core ML packages (model-recipes.yaml apple.target coreml), in the sources and on
+    # Hugging Face as its coreml target
     disk: {amd: 0.73e9, apple: 0.55e9}
     about: "Supertone's Supertonic 3 speaking a text (44.1 kHz WAV) in 31 languages from their characters, no phonemizer: 10 voices; on the NPU in fp16 (Apple) or bf16 (AMD), no ONNX Runtime"
   d1-2B:
     family: d1
     tag: 2b
     kind: decision
-    from: hf:LiquidAI/d1-2B
+    from: hf:LiquidAI/d1-2B@a6bce774e6dde338dcc3036ceb5d91f78bf4c19e
     exports:
       amd-xdna2:
         d1-2B.amd-npu2-q4: v5 sha256:d9b96cfa3ec6ad33b0548f956ce9acf7cda46265b0e575b84d253f4595100e91
@@ -716,7 +717,7 @@ models:
     family: d1-omni
     tag: 2b
     kind: decision
-    from: hf:LiquidAI/d1-Omni-2B
+    from: hf:LiquidAI/d1-Omni-2B@51918b53052eacfd24062f99f13556c3c56fcf63
     exports:
       amd-xdna2:
         d1-Omni-2B.amd-npu2-q4: v5 sha256:fef324a5e52fb4617aab03041fe13b6ba44ec996939ab470304fb4d4188c3bd9
@@ -1247,7 +1248,7 @@ models:
     family: da3
     tag: mono-large
     kind: depth
-    from: hf:depth-anything/DA3MONO-LARGE
+    from: hf:depth-anything/DA3MONO-LARGE@f465978e618db8cc79c83b8bbf24964857db1875
     exports:
       amd-xdna2:
         da3mono-large.amd-npu2: v2 sha256:2db0b574b9a04314b4fceabf4ea69412bf554fcf46eae6a8f7023d4af3217ce4
@@ -1265,7 +1266,7 @@ models:
     family: da3
     tag: base
     kind: depth
-    from: hf:depth-anything/DA3-BASE
+    from: hf:depth-anything/DA3-BASE@f4a6c9b3c95e41c82048423d3493a81ec3fa810e
     exports:
       amd-xdna2:
         da3-base.amd-npu2: v2 sha256:f6828def85885f562a9d17b334e5a29b37e9183ffd9432f1e55355eb2e532d4a
@@ -1281,7 +1282,7 @@ models:
     family: da3
     tag: small
     kind: depth
-    from: hf:depth-anything/DA3-SMALL
+    from: hf:depth-anything/DA3-SMALL@e08cab65ca0ec38e7826075418411ab90cab4da3
     exports:
       amd-xdna2:
         da3-small-mv3.amd-npu2: v2 sha256:5ca2a9ab513577ece04c82e4b5ac9a9bbbf28f45305e65a40820a91ae88a6f78
@@ -1298,7 +1299,7 @@ models:
     family: da3metric
     tag: large
     kind: depth
-    from: hf:depth-anything/DA3METRIC-LARGE
+    from: hf:depth-anything/DA3METRIC-LARGE@4010e39f3634a45bc60553321fb49fb760bd594e
     exports:
       amd-xdna2:
         da3metric-large.amd-npu2: v2 sha256:cf62176aaf6d0d85f4150b4ca78de63071cba6b3de4cd64dc6a75aa5ff347e1c
@@ -1314,7 +1315,7 @@ models:
     family: moge
     tag: vitl
     kind: depth
-    from: hf:Ruicheng/moge-2-vitl-normal
+    from: hf:Ruicheng/moge-2-vitl-normal@cb0e8bbd6b1e243589717c78e750b1ba4c093acf
     exports:
       amd-xdna2:
         moge-2-vitl.amd-npu2: v2 sha256:30aea38f6f875a976d231a91e03bf6d5618a13db78797c057e20e1fe6dcf6936
@@ -1330,7 +1331,7 @@ models:
     family: moge
     tag: vitb
     kind: depth
-    from: hf:Ruicheng/moge-2-vitb-normal
+    from: hf:Ruicheng/moge-2-vitb-normal@ca5f0e07ff01d3e5a364c1d954ed12ee1814b368
     exports:
       amd-xdna2:
         moge-2-vitb.amd-npu2: v2 sha256:aa02e7395122ae16bb610791a4c8afc1f843fa4efe6f8bf8de7752a050425582
@@ -1346,7 +1347,7 @@ models:
     family: moge
     tag: vits
     kind: depth
-    from: hf:Ruicheng/moge-2-vits-normal
+    from: hf:Ruicheng/moge-2-vits-normal@26b477f41595707c5db6770294c0d1721e8ed4ed
     exports:
       amd-xdna2:
         moge-2-vits.amd-npu2: v2 sha256:50bca72460bcf4684aa5c32709237f349aa48fda53eb3d80815b154ac62ee4ef
@@ -1387,7 +1388,7 @@ models:
     family: siglip2
     tag: base
     kind: label
-    from: hf:google/siglip2-base-patch16-224
+    from: hf:google/siglip2-base-patch16-224@75de2d55ec2d0b4efc50b3e9ad70dba96a7b2fa2
     exports:
       amd-xdna2:
         siglip2-base-patch16-224.amd-npu2: v3 sha256:286b26b78b6299e73ef9382cb9b382334762dad57e3f5dd27509212fefcfee42
@@ -1406,7 +1407,7 @@ models:
     family: siglip2
     tag: large
     kind: label
-    from: hf:google/siglip2-large-patch16-256
+    from: hf:google/siglip2-large-patch16-256@787800c8990e6f058423089178e718139608408c
     exports:
       amd-xdna2:
         siglip2-large-patch16-256.amd-npu2: v3 sha256:3afb238d10678c545f6e4707988f1a1579264c1a7cbbc2a8cd664036524c094b
