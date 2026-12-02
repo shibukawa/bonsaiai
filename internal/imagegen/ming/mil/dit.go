@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/shibukawa/bonsaiai/internal/imagegen/milpart"
 	"github.com/shibukawa/bonsaiai/internal/mlpackage"
@@ -142,6 +143,25 @@ type ditGraph struct {
 	cos, sin *mlpackage.Var // (1, rows, 1, head_dim): the rows' rotary embedding, RopePerm's order
 	kbias    *mlpackage.Var // (1, 1, 1, caption rows): 0 for a key, -10000 for a pad
 	m        *mlpackage.Var // (1, mods, hidden)
+	// layerBias gives each block after the first a kbias input of its own (KeyBiasInput): on
+	// an M2 the Neural Engine's compiler fails a program at 1024 x 1024 whose blocks after the
+	// first add one input to their scores ("Compiler internal error: Spiller: symbol not
+	// freed"; a copy of it made in each block fails the same, inputs of their own compile)
+	layerBias bool
+	biases    int // the blocks that took a kbias
+}
+
+// KeyBiasInput reports whether a DiT program's input name is a kbias (KeyBias's values): kbias,
+// and kbias1, kbias2... of DitGroup's blocks after the first.
+func KeyBiasInput(name string) bool { return strings.HasPrefix(name, "kbias") }
+
+// keyBias is the kbias of the next block that masks the caption's pads.
+func (d *ditGraph) keyBias() *mlpackage.Var {
+	d.biases++
+	if !d.layerBias || d.biases == 1 {
+		return d.kbias
+	}
+	return d.Input(fmt.Sprintf("kbias%d", d.biases-1), 1, 1, 1, d.c.CapRows)
 }
 
 // mod is modulation row r (1, 1, hidden).
@@ -182,7 +202,7 @@ func (d *ditGraph) attention(p string, h *mlpackage.Var, lo, capAt int) *mlpacka
 	v := head("to_v", "", 1)
 	o := milpart.HeadOptions{Chunk: headChunk(n), DivideParts: true}
 	if capAt >= 0 {
-		o.Split, o.Bias = capAt, d.kbias
+		o.Split, o.Bias = capAt, d.keyBias()
 	}
 	return d.LinearS(d.Merge(d.HeadAttention(q, k, v, o)), p+"attention.to_out.0.weight", "", E, 1)
 }
@@ -275,7 +295,8 @@ func DitMods(c Dit, first, count int) int {
 // (1, Rows, hidden) divided by DitScale; for the first group x is the latents' patches (1,
 // ImageRows, Latent: (row, column) of 2 x 2 patches, each (dy, dx, channel)), which x_embedder
 // embeds and the noise refiner's blocks run on alone, and cap (1, CapRows, hidden) DitCap's
-// output. cos, sin (1, Rows, 1, head_dim) (Rope), kbias as DitCap's, mods (1, DitMods, hidden):
+// output. cos, sin (1, Rows, 1, head_dim) (Rope), kbias as DitCap's and kbias1, kbias2... the
+// same for the layers after the first (KeyBiasInput), mods (1, DitMods, hidden):
 // the noise refiner's blocks' rows (first group), the layers', then the final layer's 1 + scale
 // (last group). The last group ends with the final layer of the image's rows: output (1,
 // ImageRows, Latent), the DiT's output for the patches; else the residual stream.
@@ -287,6 +308,7 @@ func DitGroup(c Dit, first, count int) *Part {
 	return part(name, func(g *graph) {
 		N, F, R, E := c.ImageRows(), c.FrameRows(), c.Rows(), c.Hidden
 		d := newDitGraph(g, c, R, DitMods(c, first, count))
+		d.layerBias = true
 		r := 0
 		var x *mlpackage.Var
 		if first == 0 {

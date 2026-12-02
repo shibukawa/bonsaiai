@@ -230,7 +230,19 @@ Chroma1 (Flash, HD) was removed on 2026-11-24: its programs, formats and numbers
   - The DiT in 11 groups of 3 blocks (`mil.DitGroups`, the first group's 2 noise refiners counted as blocks): the largest two groups that follow each other hold 1.08 GB of programs against 2.15 GB in v2 (whose first group, 5 layers and the refiners, was 1.25 GB). Not measured on the M1 yet; from v2's 3.82 GB of the Neural Engine with two groups, about 1.1 GB less is expected. More loads a step (11 against 6): whether the loads ahead still hide them is to be measured.
   - The VAE's stages hand their outputs on as fp16 (`runner.Chain`: a stage's output buffer is copied into the next stage's input, no float32 copies between stages; a stage is closed once its output is handed on, so two are still held with the load ahead). M2, 1024², the same latents, cache warm: footprint 3.21 / 3.53 GB → 2.10 / 2.09 GB, decode 1.6 / 1.4 s → 1.1 / 1.1 s, the PNG byte for byte the same. The VAE's encoder of an edit goes the same way.
   - The Go heap Ling's run leaves is returned (`debug.FreeOSMemory`) before the DiT's steps.
-  - On the M2 (h14g) the Neural Engine's compiler fails Ming's programs whatever the group size: Ling's text programs from layer 2 on (`ANECCompile() FAILED`, every bucket), and every DiT group of more than one layer ("Compiler internal error: Spiller: symbol not freed", the 512² function alone too; 5-layer v2 groups as well as 3-block ones; the first group of the refiners and one layer compiles in 10 min). Ming-Image runs on the M1 only for now.
+- **M2 (h14g), export v4.** Up to v3 the Neural Engine's compiler failed Ming's programs on an M2 whatever the group size:
+  - Ling's text programs from layer 2 on: `ANECCompile() FAILED`. Only the 2048-row function fails (128, 512 and 1088 compile), but a program's failed function fails its others. Ling never needs 2048: at most 256 text rows of a picture's caption or 768 of an edit's, + 258 (the image's tokens and the queries) = 1026, so the buckets are 128, 512, 1088 (`DefaultRows`, text layout 3).
+  - Every DiT group but the first: "Compiler internal error: Spiller: symbol not freed", from the 1024² functions (512² compiles up to 3 layers, 1024² one layer). Cutting the program (`ailower.cut`) finds the first failing operation: the second layer's scores plus `kbias`. Without the bias it compiles; a copy of `kbias` made in each layer, the bias added before the reshape or multiplied fail the same; an input of each layer's own compiles. So a DiT group's layers after the first take `kbias1`, `kbias2`... (`mil.KeyBiasInput`), the pipeline giving them all the same values. M2: 3 layers at 1024² 122 s to compile, an edit's at 1024² 580 s.
+  - M2 16 GB, export v4 of 512² and 1024² with their edits (not the 8 sizes; lut8 without the fitted tables), a tool drawing as bonsaiai-image's engine does, cache warm (memwatch; peak = footprint + Neural Engine at the same sample): the right pictures (the fox; the edit's red knitted scarf, the scene kept).
+
+    | | the image and the prompt | a step | VAE | a picture | peak |
+    |---|---|---|---|---|---|
+    | edit 1024² | 7.9 s | 35.1 s | 1.3 s | 6 min 37 s | 2.48 GB (NE 1.44) |
+    | edit 512² | 7.3 s | 7.3 s | 0.4 s | 1 min 29 s | 1.67 GB (NE 1.32) |
+    | text to image 1024² | 3.6 s | 12.6 s | 1.3 s | 2 min 25 s | 2.26 GB (NE 1.50) |
+    | text to image 512² | 3.7 s | 3.55 s | 0.4 s | 45 s | 1.69 GB (NE 1.42) |
+
+    First run: 2 h 22 min, the DiT's 11 groups 8–14 min each. A run stopped while compiling leaves no Core AI cache entries: the next one compiled everything again.
 
 ## Current numbers (Core AI, from the second start, cache warm)
 
