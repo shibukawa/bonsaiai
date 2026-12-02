@@ -48,10 +48,10 @@ from iron.operators.mha import MHA
 from iron.operators.rope import RoPE
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import iron_anima  # noqa: E402
+import iron_shared  # noqa: E402
 import iron_dit  # noqa: E402
 import iron_silu  # noqa: E402
-from iron_anima import bf, command_boundary  # noqa: E402
+from iron_shared import bf, command_boundary  # noqa: E402
 from iron_graph import bind_device, export_graph, write_check  # noqa: E402
 
 DIT_PREC = Precision.MEDIUM
@@ -213,7 +213,7 @@ class Block(iron.Graph):
         q = RoPE.step(q.reshape(R * H, D), angles, two_halves=False).reshape(R, H, D)
         k = RoPE.step(k.reshape(R * H, D), angles, two_halves=False).reshape(R, H, D)
         v = lin(h, self.attn1_v, self.attn1_vb).reshape(R, H, D)
-        o = iron_anima.dit_attention(q, k[:nk], v[:nk]).reshape(R, DIM)
+        o = iron_shared.dit_attention(q, k[:nk], v[:nk]).reshape(R, DIM)
         x = x + lin(o, self.attn1_o, self.attn1_ob) * m(2)
         # cross-attention over the text
         h = F.layer_norm(x, (DIM,), self.n2, self.n2b, eps=EPS)
@@ -223,7 +223,7 @@ class Block(iron.Graph):
         ks, vs = kv
         ks[0:TEXT_ROWS] = F.rms_norm(lin(ctx, self.attn2_k, self.attn2_kb), (DIM,), self.attn2_nk, EPS).reshape(TEXT_ROWS, H, D)
         vs[0:TEXT_ROWS] = lin(ctx, self.attn2_v, self.attn2_vb).reshape(TEXT_ROWS, H, D)
-        o = iron_anima.dit_attention(q, ks[:nt], vs[:nt]).reshape(R, DIM)
+        o = iron_shared.dit_attention(q, ks[:nt], vs[:nt]).reshape(R, DIM)
         x = x + lin(o, self.attn2_o, self.attn2_ob)
         # feed-forward
         h = F.layer_norm(x, (DIM,), weight=m(4), eps=EPS) + m(3)

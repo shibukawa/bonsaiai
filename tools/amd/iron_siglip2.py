@@ -45,7 +45,7 @@ from iron.operators.copy import Copy
 from iron.operators.mha import MHA
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from iron_anima import RandomWeights, Safetensors, bf, command_boundary  # noqa: E402
+from iron_shared import RandomWeights, Safetensors, bf, command_boundary  # noqa: E402
 from iron_graph import bind_device, export_graph, write_check  # noqa: E402
 
 # The GEMMs' precision: HIGHEST (bf16 activations) holds the embeddings at a cosine of 0.9998

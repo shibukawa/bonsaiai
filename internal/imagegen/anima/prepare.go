@@ -3,6 +3,8 @@ package anima
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"github.com/shibukawa/bonsaiai/internal/cache"
 	"io"
@@ -121,28 +123,32 @@ func DefaultGroup(backend string, width, height int) int {
 	return g
 }
 
-// FromRecipe fills what a Core AI export's o leaves out from model name's recipe
-// (model-recipes.yaml apple.convert): the formats of the text and the DiT (text_format,
-// dit_format), the DiT's blocks a program holds (group) and the queries an attention scores at a
-// time (qchunk). Other backends take Formats, DefaultGroup and the code's qchunk.
-func FromRecipe(name string, o *ConvertOptions) error {
-	if o.Backend != llm.BackendCoreAI {
-		return nil
-	}
-	if err := chat.FillConvert(name, map[string]*int{"group": &o.Group, "qchunk": &o.QChunk},
-		map[string]*string{"text_format": &o.TextFormat, "dit_format": &o.DitFormat}); err != nil {
-		return fmt.Errorf("anima: %w", err)
-	}
-	return nil
-}
-
 // ExportName is the directory Prepare writes the export of o into, in Setup.Dir: what changes
 // the programs is in its name.
 // An export of several sizes (Core AI) names them with aspect.Tag ("8sizes-HASH"); it is one
 // export whatever size is drawn (new-model-checklist.md 11.4).
 func ExportName(o ConvertOptions) string {
-	return fmt.Sprintf("%s-%s-%s-%s-g%d-q%d-v%d.%s", strings.TrimSuffix(o.Dit, ".safetensors"), aspect.Tag(o.sizes()),
-		o.TextFormat, o.DitFormat, o.Group, o.QChunk, exportVersion(o), cmp.Or(o.Backend, "coreml"))
+	return fmt.Sprintf("%s-%s-%s-%s%s-g%d-q%d-v%d.%s", strings.TrimSuffix(o.Dit, ".safetensors"), aspect.Tag(o.sizes()),
+		o.TextFormat, o.DitFormat, formatForTag(o.FormatFor), o.Group, o.QChunk, exportVersion(o), cmp.Or(o.Backend, "coreml"))
+}
+
+// formatForNote is the log's note of the rules of FormatFor: "" for none.
+func formatForNote(rules []string) string {
+	if len(rules) == 0 {
+		return ""
+	}
+	return ", " + strings.Join(rules, " ")
+}
+
+// formatForTag is the part of ExportName of the rules of FormatFor: "" for none (the names of
+// the exports before them), else "-f" and 8 hex digits of their SHA-256, in their order (the
+// last that matches wins, so the order is what they mean).
+func formatForTag(rules []string) string {
+	if len(rules) == 0 {
+		return ""
+	}
+	h := sha256.Sum256([]byte(strings.Join(rules, "\n")))
+	return "-f" + hex.EncodeToString(h[:4])
 }
 
 // Prepare makes Anima ready in s.Dir (its checkpoint: RepoCheckpoint), as bonsaiai-chat makes its models ready: it downloads the
@@ -152,7 +158,7 @@ func Prepare(ctx context.Context, s Setup) (string, error) {
 	o := s.ConvertOptions
 	o.Only = nil
 	if o.Dit == "" {
-		o.Dit = "anima-turbo-v1.1.safetensors"
+		return "", fmt.Errorf("anima: no diffusion model (ConvertOptions.Dit): models.yaml's file of the model names it")
 	}
 	text, dit := Formats(o.Backend)
 	if o.TextFormat == "" {
@@ -193,7 +199,7 @@ func Prepare(ctx context.Context, s Setup) (string, error) {
 	if err := os.RemoveAll(out); err != nil {
 		return "", err
 	}
-	fmt.Fprintf(log, "converting %s (%s, text %s, DiT %s); this takes a minute or two\n", filepath.Base(out), aspect.Tag(o.sizes()), o.TextFormat, o.DitFormat)
+	fmt.Fprintf(log, "converting %s (%s, text %s, DiT %s%s); this takes a minute or two\n", filepath.Base(out), aspect.Tag(o.sizes()), o.TextFormat, o.DitFormat, formatForNote(o.FormatFor))
 	t0 := time.Now()
 	if err := Convert(RepoCheckpoint(), out, o, log); err != nil {
 		return "", err

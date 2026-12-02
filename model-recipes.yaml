@@ -278,6 +278,10 @@ models:
   # shares a kernel with one of another layout (the M1 never ended the first call of such a
   # program, or its finishing service crashed: docs/known-issues.md 16)
   LFM3-1.7B:
+    qualcomm:
+      # the package compiled for an HTP (qnn-ARCH: contexts, tables, config, tokenizer;
+      # docs/design/distribution.md, Qualcomm packages)
+      version: 1
     apple:
       # 2: the mass program and the activations' layout (the chat models' Core AI version 2, above)
       # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
@@ -794,14 +798,21 @@ models:
     apple:
       # 2: the edits of models.yaml npu.apple (the vision tower, the VAE's encoder, the DiT's
       # edit functions; export v2, 2026-11-30)
-      version: 3
       # (version 3: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
+      # 4: the DiT in 11 groups of 3 blocks (mil.DitGroups), so that the two the pipeline holds
+      # (one running, the next loading) take less of the Neural Engine (export v3, 2026-12-01)
+      # 5: compiles on an M2: each DiT layer its own kbias input, the text's buckets up to 1088
+      # rows (export v4, 2026-12-01)
+      # 6: Ling's tokenizer as its binary file (ling/tokenizer.tok), which the runtime maps
+      # (tokenizer.Load reads it in place of tokenizer.json); the programs as version 5's
+      version: 6
+      finish: [{tokenizer: [ling/tokenizer.json]}]
       # the text encoder's experts run on the CPU from the derived checkpoint in the export
       # (internal/llm/experts' host); the derive, the programs and the host's weights are
       # internal/imagegen/ming's (not its AMD runtime: amd.go, ming.go, vision.go)
       code: [internal/imagegen/ming, "!internal/imagegen/ming/tokenize.go", internal/imagegen/ming/mil, internal/imagegen/anima/mil, internal/imagegen/flux2klein/mil, internal/imagegen/milpart, internal/mxfp4, "!internal/mxfp4/matvec.go", "!internal/imagegen/ming/pipeline.go", "!internal/imagegen/ming/encoder.go", "!internal/imagegen/ming/model.go", "!internal/imagegen/ming/timeembed.go", "!internal/imagegen/ming/preprocess.go", "!internal/imagegen/ming/amd.go", "!internal/imagegen/ming/ming.go", "!internal/imagegen/ming/vision.go"]
-  Anima-Aesthetic: &anima-amd
-    apple:
+  Anima-Aesthetic:
+    apple: &anima-apple
       # 3: the VAE's residual blocks' silu in the exp form (export v6): coreai-build places
       # every stage on the Neural Engine, so that they can be prebuilt (below); 4: the text's
       # norms scaled by their abs and the weights the programs' functions share written once
@@ -819,7 +830,10 @@ models:
       finish: [{tokenizer: [text/qwen_tokenizer.json, text/t5_tokenizer.json]}]
       # parts.go names the export for the parts a prepare plans, not converted: left out
       # (2026-12-01)
-      code: [internal/imagegen/anima, "!internal/imagegen/anima/parts.go", "!internal/imagegen/anima/aspect.go", internal/imagegen/anima/mil, internal/imagegen/milpart]
+      code: [internal/imagegen/anima, "!internal/imagegen/anima/parts.go", "!internal/imagegen/anima/aspect.go", "!internal/imagegen/anima/recipe.go", internal/imagegen/anima/mil, internal/imagegen/milpart]
+      # format_for (optional): ["SUBSTRING=FORMAT", ...], another format for the tensors whose names
+      # contain SUBSTRING (qwen.layers.N., dit.llm_adapter.blocks.N., dit.blocks.N.,
+      # dit.final_layer.), the last match winning; in the export's name (docs/model-recipes.md)
       # int8 both: the text's 1.0 GB at fp16 is over a program's limit, and the DiT is as fast at
       # int8 as at fp16 and nearer it than lut8; 4 DiT blocks a program; 512 queries an
       # attention scores at a time (M3: 25 % faster than 1024 at 1024 x 1024)
@@ -845,16 +859,44 @@ models:
           do: device
           why: "tasks read past the kernel they load (llirtasks -check, docs/known-issues.md 16): the h13g vae_s0's functions at 1168 x 880, 880 x 1168, 1360 x 752 and 752 x 1360 (task 48: an activation's kernel sized by the last task that uses it); the other stages have none"
           checked: 2026-11-27
-    amd:
-      version: 3
+    amd: &anima-amd
       # (version 3: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
+      # 4: keyed by the model's files (key, below; Anima-Turbo's v1.2 the first export of it,
+      # 2026-12-02), and the text encoder's file a recipe's argument (--text-encoder)
+      version: 4
       # the tokenizer as its binary file (tokenizer.tok), which the runtime maps
       finish: [{tokenizer: [text/qwen_tokenizer.json, text/t5_tokenizer.json]}]
       # {in} the folder of both repositories' files (diffusion_models/, text_encoders/, vae/,
-      # diffusers/), {dit} the model's file
+      # diffusers/), {dit} the model's file (models.yaml file); the text encoder's file of
+      # text_encoders/ (models.yaml pins it: sha256). Then every choice of the export, written
+      # here and not left to iron_anima.py's defaults (which every script shares through
+      # iron_shared.py): the DiT's blocks a graph holds, each part's matmul precision, the DiT
+      # blocks' weight formats (bfp16: 9 bits, packed for the host's GEMM; q8, q6, q4, bf16), its
+      # attention's bfp16 (qk), exponentials, GELU and cross-attention, the VAE's convolutions
       script: iron_anima.py
-      args: ["{in}", "{out}", --size, "{sizes}", --dit, "{dit}"]
-  Anima-Turbo: *anima-amd
+      args: ["{in}", "{out}", --size, "{sizes}", --dit, "{dit}", --text-encoder, qwen_3_06b_base.safetensors,
+             --group, "4", --text-precision, highest, --dit-precision, medium, --vae-precision, medium,
+             --dit-attn, bfp16, --dit-mlp, bfp16, --dit-mha, qk, --dit-exp, exact, --dit-gelu, even,
+             --dit-cross, trim, --vae-conv, grid]
+      # the export's key holds the model's files (models.yaml's repository, file, with and
+      # sha256), as Core AI's, and the args above: a new release of the model in models.yaml (its
+      # file and sha256) or another format here is another export, made or fetched anew, with no
+      # new version (the args are not in the recipe's Fingerprint then)
+      key: source
+    # Intel's NPU (OpenVINO IR, converted on the machine at its first run): fp16 both, the NPU
+    # runs them as it takes them; 512 queries an attention scores at a time. No group: it is
+    # DefaultGroup's at each size (a program within Windows' 2 s on the NPU, 1 at 1024 x 1024)
+    intel: &anima-intel
+      convert:
+        text_format: fp16
+        dit_format: fp16
+        qchunk: 512
+  Anima-Turbo:
+    # the Core AI and Intel exports' names have the checkpoint's file (anima-turbo-v1.2-...), and
+    # the AMD export's key its files (key: source): a new release wants no new version
+    apple: *anima-apple
+    amd: *anima-amd
+    intel: *anima-intel
   DA3-BASE: &da3-amd
     apple:
       # 2: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
@@ -885,6 +927,9 @@ models:
       # (version 2: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
       script: iron_da3.py
       args: ["{in}", "{out}"]
+    # Intel's NPU (OpenVINO IR, converted on the machine): the weights in fp16
+    intel:
+      convert: {format: fp16}
   DA3-SMALL: *da3-amd
   DA3MONO-LARGE: *da3-amd
   DA3METRIC-LARGE: *da3-amd
@@ -918,6 +963,9 @@ models:
       # (version 2: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
       script: iron_moge.py
       args: ["{in}", "{out}"]
+    # Intel's NPU (OpenVINO IR, converted on the machine): the weights in fp16
+    intel:
+      convert: {format: fp16}
   moge-2-vitb: *moge-amd
   moge-2-vitl: *moge-amd
   siglip2-base-patch16-224: &siglip-amd
@@ -951,6 +999,9 @@ models:
       finish: [{tokenizer: [text/tokenizer.json]}]
       script: iron_siglip2.py
       args: ["{in}", "{out}"]
+    # Intel's NPU (OpenVINO IR, converted on the machine): the weights in fp16
+    intel:
+      convert: {format: fp16}
   siglip2-large-patch16-256: *siglip-amd
   YuNet:
     apple:
@@ -968,6 +1019,9 @@ models:
       # (version 2: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
       script: iron_yunet.py
       args: ["{in}", "{out}"]
+    # Intel's NPU (OpenVINO IR, converted on the machine): the weights in fp16
+    intel:
+      convert: {format: fp16}
   RTMDet-tiny: &rtmdet-amd
     apple:
       # 2: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
@@ -992,6 +1046,9 @@ models:
       # {in} the ONNX file, {size} the detector's (detect.Size), {outputs} its heads
       script: iron_onnxcnn.py
       args: ["{in}", "{out}", --size, "{size}", --outputs, "{outputs}"]
+    # Intel's NPU (OpenVINO IR, converted on the machine): the weights in fp16
+    intel:
+      convert: {format: fp16}
   RTMDet-s: *rtmdet-amd
   RTMDet-m: *rtmdet-amd
   RTMO-s:
@@ -1017,6 +1074,9 @@ models:
       script: iron_onnxcnn.py
       args: ["{in}", "{out}", --size, "{size}", --mean, "0", "0", "0", --std, "1", "1", "1", --silu, op,
         --precision, HIGH, --dw-precision, HIGH, --outputs, "{outputs}"]
+    # Intel's NPU (OpenVINO IR, converted on the machine): the weights in fp16
+    intel:
+      convert: {format: fp16}
   EfficientSAM-Ti: &efficientsam-amd
     apple:
       # 2: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
@@ -1034,6 +1094,9 @@ models:
       # {in} the encoder's ONNX file
       script: iron_efficientsam.py
       args: ["{in}", "{out}"]
+    # Intel's NPU (OpenVINO IR, converted on the machine): the weights in fp16
+    intel:
+      convert: {format: fp16}
   EfficientSAM-S: *efficientsam-amd
   plamo-embedding-1b:
     apple:
@@ -1133,6 +1196,9 @@ models:
       archs: [h14g]
       code: [internal/pitch, internal/onnx]
       convert: {format: fp16}
+    # Intel's NPU (OpenVINO IR, converted on the machine): the weights in fp16
+    intel:
+      convert: {format: fp16}
   basic-pitch:
     apple:
       # 2: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
@@ -1146,6 +1212,9 @@ models:
           do: device
           why: "coreai-build left the program off the Neural Engine (no compiled region) for h13g, h14g and h15g: (ANEHostCompiler) Error: kernel width and height should be multiple of 8 for large kernel but are 39 and 3"
           checked: 2026-11-28
+    # Intel's NPU (OpenVINO IR, converted on the machine): the weights in fp16
+    intel:
+      convert: {format: fp16}
   PP-OCRv6-small:
     apple:
       # 2: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
@@ -1168,3 +1237,6 @@ models:
           do: device
           why: "the h14g prebuilts' detector missed a line of two on the M2 (the device's compile found both)"
           checked: 2026-11-28
+    # Intel's NPU (OpenVINO IR, converted on the machine): the weights in fp16
+    intel:
+      convert: {format: fp16}

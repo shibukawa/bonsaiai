@@ -10,9 +10,9 @@ import (
 func TestModelOfDirByFile(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "Anima")
 	for export, want := range map[string]string{
-		"anima-turbo-v1.1-1024x1024-int8-int8-g4-q512-v4.coreai":     "Anima-Turbo",
+		"anima-turbo-v1.2-1024x1024-int8-int8-g4-q512-v4.coreai":     "Anima-Turbo",
 		"anima-aesthetic-v1.1-1024x1024-int8-int8-g4-q512-v4.coreai": "Anima-Aesthetic",
-		"anima-turbo-v1.1-1024x1024-int8-int8-g4-q512-v4.coreai/dit": "Anima-Turbo",
+		"anima-turbo-v1.2-1024x1024-int8-int8-g4-q512-v4.coreai/dit": "Anima-Turbo",
 	} {
 		m, d, ok := modelOfDir(filepath.Join(dir, filepath.FromSlash(export)))
 		if !ok || m.Name != want || d != dir {

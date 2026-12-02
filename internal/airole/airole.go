@@ -313,5 +313,10 @@ func ForTarget(target string) (NPU, error) {
 		// the Core ML packages bonsaiai's own executor runs on the CPU, of no NPU
 		return NPU{Target: cache.CoreMLTarget, Format: "coreml"}, nil
 	}
-	return NPU{}, fmt.Errorf("ai: no target %q to prepare models for (%s, %s, %s)", target, cache.AMDTarget, cache.CoreAITarget, cache.CoreMLTarget)
+	if strings.HasPrefix(target, cache.QNNTarget+"-") {
+		// the Hexagon NPU's programs (Core ML's), which the chat models' packages compile for an
+		// architecture of its HTP (internal/chat, qnnprebuilt.go)
+		return NPU{Vendor: "qualcomm", Target: cache.QNNTarget, Device: cache.QNNTarget, Format: cache.QNNTarget}, nil
+	}
+	return NPU{}, fmt.Errorf("ai: no target %q to prepare models for (%s, %s, %s, %s-ARCH)", target, cache.AMDTarget, cache.CoreAITarget, cache.CoreMLTarget, cache.QNNTarget)
 }

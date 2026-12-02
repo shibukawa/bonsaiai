@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/shibukawa/bonsaiai/internal/cache"
@@ -195,46 +196,50 @@ func must[T any](v T, err error) T {
 // TestMarkWriting marks the folder of a writeback while it goes on, refreshes the marker and
 // removes it at the end; PutEntry leaves none.
 func TestMarkWriting(t *testing.T) {
-	t.Setenv(cache.RootEnv, t.TempDir())
-	ctx := context.Background()
-	root := t.TempDir()
-	s := Source{Store: Dir{Name: "share", Root: root}, Writeback: true}
-	defer func(r time.Duration) { WritingRefresh = r }(WritingRefresh)
-	WritingRefresh = 20 * time.Millisecond
-	done, err := MarkWriting(ctx, s, "converted/m/t/m.x/v1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	markers, _ := filepath.Glob(filepath.Join(root, "converted", "m", "t", "m.x", "v1", WritingPrefix+"*"))
-	if len(markers) != 1 {
-		t.Fatalf("markers %v", markers)
-	}
-	var first, later writingMark
-	json.Unmarshal(must(os.ReadFile(markers[0])), &first)
-	time.Sleep(100 * time.Millisecond)
-	json.Unmarshal(must(os.ReadFile(markers[0])), &later)
-	if !later.Seen.After(first.Seen) || later.Started != first.Started {
-		t.Errorf("not refreshed: %+v then %+v", first, later)
-	}
-	if busy, _ := writing(ctx, s, []string{strings.TrimPrefix(filepath.ToSlash(markers[0]), filepath.ToSlash(root)+"/")}, time.Now()); !busy {
-		t.Error("a fresh marker is not taken as a writeback going on")
-	}
-	done()
-	done()
-	if _, err := os.Stat(markers[0]); err == nil {
-		t.Error("the marker is left")
-	}
-	exp := filepath.Join(t.TempDir(), "e")
-	write(t, filepath.Join(exp, "w.bin"), "weights")
-	describeAt(t, exp, "converted/m/t/m.x/v2", nil)
-	if err := PutEntry(ctx, s, exp); err != nil {
-		t.Fatal(err)
-	}
-	for _, k := range keysOf(must(listAll(ctx, s.Store, ""))) {
-		if isMarker(k) || isTemp(k) {
-			t.Errorf("%s is left after PutEntry", k)
+	// in a bubble of synctest: the refresh's ticker and the wait are the bubble's clock, so the
+	// marker is refreshed in the 100 ms however loaded the machine is
+	synctest.Test(t, func(t *testing.T) {
+		t.Setenv(cache.RootEnv, t.TempDir())
+		ctx := context.Background()
+		root := t.TempDir()
+		s := Source{Store: Dir{Name: "share", Root: root}, Writeback: true}
+		defer func(r time.Duration) { WritingRefresh = r }(WritingRefresh)
+		WritingRefresh = 20 * time.Millisecond
+		done, err := MarkWriting(ctx, s, "converted/m/t/m.x/v1")
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
+		markers, _ := filepath.Glob(filepath.Join(root, "converted", "m", "t", "m.x", "v1", WritingPrefix+"*"))
+		if len(markers) != 1 {
+			t.Fatalf("markers %v", markers)
+		}
+		var first, later writingMark
+		json.Unmarshal(must(os.ReadFile(markers[0])), &first)
+		time.Sleep(100 * time.Millisecond)
+		json.Unmarshal(must(os.ReadFile(markers[0])), &later)
+		if !later.Seen.After(first.Seen) || later.Started != first.Started {
+			t.Errorf("not refreshed: %+v then %+v", first, later)
+		}
+		if busy, _ := writing(ctx, s, []string{strings.TrimPrefix(filepath.ToSlash(markers[0]), filepath.ToSlash(root)+"/")}, time.Now()); !busy {
+			t.Error("a fresh marker is not taken as a writeback going on")
+		}
+		done()
+		done()
+		if _, err := os.Stat(markers[0]); err == nil {
+			t.Error("the marker is left")
+		}
+		exp := filepath.Join(t.TempDir(), "e")
+		write(t, filepath.Join(exp, "w.bin"), "weights")
+		describeAt(t, exp, "converted/m/t/m.x/v2", nil)
+		if err := PutEntry(ctx, s, exp); err != nil {
+			t.Fatal(err)
+		}
+		for _, k := range keysOf(must(listAll(ctx, s.Store, ""))) {
+			if isMarker(k) || isTemp(k) {
+				t.Errorf("%s is left after PutEntry", k)
+			}
+		}
+	})
 }
 
 // TestCleanUploads aborts in S3 the multipart uploads a Put cut off left under converted/ and

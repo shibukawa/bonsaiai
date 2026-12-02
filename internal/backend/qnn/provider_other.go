@@ -16,3 +16,12 @@ func (Provider) Enumerate(context.Context) ([]types.DeviceInfo, error) { return 
 func (Provider) Open(context.Context, types.DeviceInfo, backend.Options) (backend.Device, error) {
 	return nil, types.ErrUnsupported
 }
+
+// HTPArch is "": there is no HTP.
+func HTPArch() string { return "" }
+
+// ValidateContext fails: there is no HTP.
+func ValidateContext(string) error { return types.ErrUnsupported }
+
+// Prebuild fails: contexts are compiled on a Snapdragon with Windows.
+func Prebuild(context.Context, string, string, string) error { return types.ErrUnsupported }

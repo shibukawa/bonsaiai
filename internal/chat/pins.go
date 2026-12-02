@@ -10,22 +10,39 @@ import (
 	shared "github.com/shibukawa/bonsaiai/internal/store"
 )
 
-func init() { cache.ExportStale = stalePinned }
+func init() { cache.ExportStale = staleDefined }
 
-// stalePinned reports whether the export at dir has an entry.json (it was fetched or made by
-// bonsaiai) whose bytes are not those models.yaml pins for it (by its entry's model and target, and
-// its folder's name): an export of before a pin moved. An export made by hand (no entry.json),
-// or one nothing pins, is not.
-func stalePinned(dir string) bool {
+// staleDefined reports whether the export at dir has an entry.json (it was fetched or made by
+// bonsaiai) and is not the one the definitions want: stalePinned, or staleSource.
+func staleDefined(dir string) bool {
 	e, err := shared.ReadEntry(dir)
 	if err != nil || e.Model == "" {
 		return false
 	}
+	return stalePinned(e, dir) || staleSource(e, dir)
+}
+
+// stalePinned reports whether entry e of the export at dir is not of the bytes models.yaml pins
+// for it (by its entry's model and target, and its folder's name): an export of before a pin
+// moved. An export made by hand (no entry.json), or one nothing pins, is not.
+func stalePinned(e shared.Entry, dir string) bool {
 	pin, ok := PinOf(modelNamed(e.Model), e.Target, filepath.Base(dir))
 	if !ok {
 		return false
 	}
 	return e.Digest() != pin.Digest || !FormatTaken(e)
+}
+
+// staleSource reports whether entry e of the export at dir, made by hand for AMD's NPU
+// (ImportKind) of a model whose recipe keys its exports by its files (model-recipes.yaml
+// amd.key: source), is of other files than those models.yaml gives the model now: the export of
+// a release before (or of before the key held the files), fetched or made again for this one.
+func staleSource(e shared.Entry, dir string) bool {
+	if e.Kind != ImportKind {
+		return false
+	}
+	want := ImportedRecipe(modelNamed(e.Model), e.Target, filepath.Base(dir))
+	return want["data"] != "" && e.Recipe["data"] != want["data"]
 }
 
 var (

@@ -33,6 +33,21 @@ type GraphManifest struct {
 	Variants []map[string]string `json:"variants"`
 }
 
+// GraphCheckpoint is the checkpoint the meta of the graph export at dir names (its "checkpoint":
+// the file a script exported it from, as tools/amd/iron_anima.py's dit_blocks does), "" when it
+// names none or is no graph export.
+func GraphCheckpoint(dir string) string {
+	m, err := ReadGraphManifest(dir)
+	if err != nil {
+		return ""
+	}
+	var x struct {
+		Checkpoint string `json:"checkpoint"`
+	}
+	json.Unmarshal(m.Meta, &x)
+	return x.Checkpoint
+}
+
 // ReadGraphManifest reads dir/manifest.json of a graph export.
 func ReadGraphManifest(dir string) (*GraphManifest, error) {
 	b, err := os.ReadFile(filepath.Join(dir, "manifest.json"))

@@ -1,0 +1,52 @@
+# The tests that need no NPU: go vet and go test on Linux, and the builds of the other platforms
+# (Windows on Arm's Qualcomm files, macOS). The tests of an NPU, of a model's real weights and of
+# Core AI skip here (no Neural Engine, no BONSAIAI_TEST_* given); no model is downloaded.
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: vet
+        run: go vet ./...
+      - name: test
+        run: go test ./... -timeout 20m
+
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [windows/arm64, windows/amd64, darwin/arm64]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: vet ${{ matrix.target }}
+        # internal/qnn/qnnhtp reads QnnHtp.dll's image by its addresses (memory Go does not
+        # manage): unsafeptr's uintptr -> unsafe.Pointer is what it means there
+        run: |
+          export GOOS=${TARGET%/*} GOARCH=${TARGET#*/}
+          go vet $(go list ./... | grep -v '/internal/qnn/qnnhtp$')
+          go vet -unsafeptr=false ./internal/qnn/qnnhtp
+        env:
+          TARGET: ${{ matrix.target }}

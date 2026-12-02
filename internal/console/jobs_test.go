@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -79,27 +80,33 @@ func TestJobsError(t *testing.T) {
 
 // TestJobsLive draws the bar and the jobs running, and erases them all at the end.
 func TestJobsLive(t *testing.T) {
-	var b liveBuffer
-	j := NewJobs(&b)
-	for i := range 4 {
-		j.Add(fmt.Sprintf("dit_blocks_%d.aimodel", 4*i), func() (string, error) {
-			time.Sleep(250 * time.Millisecond)
-			return "int8", nil
-		})
-	}
-	if err := j.run(2); err != nil {
-		t.Fatal(err)
-	}
-	s := b.String()
-	for _, want := range []string{"▕░░░░░░░░░░░░░░░░░░░░░░░░▏ 0/4", "2 at a time", "    dit_blocks_0.aimodel", "    dit_blocks_4.aimodel", "\x1b[2A"} {
-		if !strings.Contains(s, want) {
-			t.Errorf("no %q in %q", want, s)
+	// in a bubble of synctest: the redraw's ticker and the jobs' sleeps are the bubble's clock, so
+	// the lines drawn last (and erased) are the same on every run
+	synctest.Test(t, func(t *testing.T) {
+		var b liveBuffer
+		j := NewJobs(&b)
+		for i := range 4 {
+			j.Add(fmt.Sprintf("dit_blocks_%d.aimodel", 4*i), func() (string, error) {
+				time.Sleep(250 * time.Millisecond)
+				return "int8", nil
+			})
 		}
-	}
-	if !strings.HasSuffix(s, "\r\x1b[2A\x1b[J") && !strings.HasSuffix(s, "\r\x1b[J") {
-		t.Errorf("the lines are not erased at the end: %q", s[max(0, len(s)-40):])
-	}
-	if strings.Contains(s, "int8") {
-		t.Errorf("a job's line was left: %q", s)
-	}
+		if err := j.run(2); err != nil {
+			t.Fatal(err)
+		}
+		s := b.String()
+		for _, want := range []string{"▕░░░░░░░░░░░░░░░░░░░░░░░░▏ 0/4", "2 at a time", "    dit_blocks_0.aimodel", "    dit_blocks_4.aimodel", "\x1b[2A"} {
+			if !strings.Contains(s, want) {
+				t.Errorf("no %q in %q", want, s)
+			}
+		}
+		// erased from the first of the lines drawn last: the bar and the jobs running then (two, one
+		// or none, as the last redraw found them), so up 2, 1 or 0 lines
+		if !strings.HasSuffix(s, "\r\x1b[2A\x1b[J") && !strings.HasSuffix(s, "\r\x1b[1A\x1b[J") && !strings.HasSuffix(s, "\r\x1b[J") {
+			t.Errorf("the lines are not erased at the end: %q", s[max(0, len(s)-40):])
+		}
+		if strings.Contains(s, "int8") {
+			t.Errorf("a job's line was left: %q", s)
+		}
+	})
 }

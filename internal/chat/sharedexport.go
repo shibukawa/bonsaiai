@@ -12,6 +12,7 @@ import (
 
 	"github.com/shibukawa/bonsaiai/internal/cache"
 	"github.com/shibukawa/bonsaiai/internal/llm"
+	"github.com/shibukawa/bonsaiai/internal/recipe"
 	shared "github.com/shibukawa/bonsaiai/internal/store"
 	amdtools "github.com/shibukawa/bonsaiai/tools/amd"
 )
@@ -30,7 +31,9 @@ type place struct {
 
 // placeOf is the place of the conversion of kind of model m for target that recipe r describes,
 // named export here. VERSION is vN for the version the definitions give the target (targets),
-// vN-HASH for a model in development, v0-HASH for one with no version.
+// vN-HASH for a model in development, v0-HASH for one with no version; vN-DATA for a version
+// whose recipe is keyed by the model's files (r's data: ImportedRecipe), so that the exports of
+// two releases of the model (models.yaml's file and sha256) are each in a folder of its own.
 func placeOf(kind string, m Model, target, export string, r map[string]string) place {
 	if target == "" {
 		target = "any"
@@ -46,7 +49,11 @@ func placeOf(kind string, m Model, target, export string, r map[string]string) p
 	if pinned {
 		v = 0 // what is made here goes beside the pinned one, as v0-HASH of its recipe
 	}
-	rel := shared.EntryPath(m.Name, target, export, shared.VersionDir(v, m.Develop, key))
+	dir := shared.VersionDir(v, m.Develop, key)
+	if d := r["data"]; d != "" && v > 0 && !m.Develop {
+		dir += "-" + d[:min(8, len(d))]
+	}
+	rel := shared.EntryPath(m.Name, target, export, dir)
 	p := place{entry: shared.Entry{Key: key, Kind: kind, Scope: shared.ScopePortable, Model: m.Name, Target: target,
 		Version: v, Develop: m.Develop, Path: rel, Recipe: r}}
 	if pinned {
@@ -326,11 +333,50 @@ func sharedPlace(kind string, recipe map[string]string, out string) place {
 const ImportKind = "iron-import"
 
 // ImportedRecipe is the recipe bonsaiai-dev sources import describes an export made by hand with
-// (ImportKind): its model, target and name alone, so that a command finds one under the name it
+// (ImportKind): its model, target and name, so that a command finds one under the name it
 // would make the export with. Its "made" names the command as it was called when the first
 // entries were put (bonsaiai-dev cache import): it is in the key, so it stays.
+//
+// For a model whose recipe for AMD's NPU is keyed by its files (model-recipes.yaml amd.key:
+// source), the model's files too, as Core AI's exports are keyed (modelRecipe): its repository,
+// file, the repositories it reads with it and the SHA-256 models.yaml pins, and data, the digest
+// of them all (in the folder's name: placeOf). A new release of the model in models.yaml is then
+// another export, fetched or made anew, and the one of before here is stale (staleDefined).
 func ImportedRecipe(m Model, target, export string) map[string]string {
-	return map[string]string{"model": m.Name, "target": target, "export": export, "made": "by hand (bonsaiai-dev cache import)"}
+	r := map[string]string{"model": m.Name, "target": target, "export": export, "made": "by hand (bonsaiai-dev cache import)"}
+	if src := sourceKey(m); src != nil {
+		maps.Copy(r, src)
+		r["data"] = shared.Fingerprint(src)
+	}
+	return r
+}
+
+// sourceKey is the part of model m's files in the key of its exports for AMD's NPU when its recipe
+// is keyed by them (recipe.KeySource), nil otherwise: its repository, file, the repositories it
+// reads with it and the SHA-256 models.yaml pins (checked to be there: TestSourceKeyedPinned),
+// and the recipe's args (recipe.File.AMDKeyArgs).
+func sourceKey(m Model) map[string]string {
+	if m.Recipe == "" {
+		return nil
+	}
+	rf, err := recipe.Builtin()
+	if err != nil || !rf.AMDKeysSource(m.Recipe) {
+		return nil
+	}
+	base, _, _ := strings.Cut(m.Repo, "@")
+	r := map[string]string{"source": base}
+	if m.File != "" {
+		r["file"] = m.File
+	}
+	for f, d := range m.SHA256 {
+		r["sha256:"+f] = strings.ToLower(d)
+	}
+	for role, repo := range m.With {
+		r["with:"+role] = repo
+	}
+	// and how it is made: the recipe's args (the formats), which change the export as the files do
+	r["args"] = strings.Join(rf.AMDKeyArgs(m.Recipe, AMDGeneration), " ")
+	return r
 }
 
 func hostName() string { h, _ := os.Hostname(); return h }

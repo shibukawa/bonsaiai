@@ -107,10 +107,46 @@ var Ways = map[string][]string{
 	"sin": {"series", "native"},
 }
 
-// Model is a model's recipe: its Core AI exports' (Apple) and its exports' for AMD's NPU (AMD).
+// Model is a model's recipe: its Core AI exports' (Apple), its exports' for AMD's NPU (AMD) and
+// its packages' for the Hexagon NPU (Qualcomm).
 type Model struct {
-	Apple *Apple    `yaml:"apple"`
-	AMD   *AMDModel `yaml:"amd"`
+	Apple    *Apple    `yaml:"apple"`
+	AMD      *AMDModel `yaml:"amd"`
+	Qualcomm *Qualcomm `yaml:"qualcomm"`
+	Intel    *Intel    `yaml:"intel"`
+}
+
+// Intel is how a model's programs for Intel's NPU (OpenVINO IR) are written: Convert, the values
+// its conversion is made with, by the same names as apple.convert (format; Anima's text_format,
+// dit_format, qchunk, format_for). The IR is converted on each machine at its first run and not
+// put in the sources, so it has no version: the values that change the programs are in the
+// exports' names (a format, Anima's formats and group), and another value makes another export.
+// A model without one is converted as its code says.
+type Intel struct {
+	Convert Convert `yaml:"convert"`
+}
+
+// IntelConvertOf is model's intel.convert (empty when it has none).
+func (f *File) IntelConvertOf(model string) Convert {
+	if m, ok := f.Models[model]; ok && m.Intel != nil && m.Intel.Convert != nil {
+		return m.Intel.Convert
+	}
+	return Convert{}
+}
+
+// Qualcomm is how a chat model is made for Qualcomm's Hexagon NPU: Version, the version of its
+// packages compiled for an HTP (the sources keep them as vN: converted/MODEL/qnn-v81/chat/v1),
+// raised by hand when what they hold changes. A model without one has its packages as v0-HASH.
+type Qualcomm struct {
+	Version int `yaml:"version"`
+}
+
+// QualcommVersion is model's qualcomm.version, 0 when it has none.
+func (f *File) QualcommVersion(model string) int {
+	if m, ok := f.Models[model]; ok && m.Qualcomm != nil {
+		return m.Qualcomm.Version
+	}
+	return 0
 }
 
 // Rule is what becomes of some programs of some exports for some architectures.
@@ -198,6 +234,11 @@ func Parse(name string, raw []byte) (*File, error) {
 				return nil, fmt.Errorf("recipe: %s: %w", name, err)
 			}
 			if err := checkFinish("models."+m+".apple.finish", a.Finish); err != nil {
+				return nil, fmt.Errorf("recipe: %s: %w", name, err)
+			}
+		}
+		if i := f.Models[m].Intel; i != nil {
+			if err := i.Convert.check("models." + m + ".intel.convert"); err != nil {
 				return nil, fmt.Errorf("recipe: %s: %w", name, err)
 			}
 		}

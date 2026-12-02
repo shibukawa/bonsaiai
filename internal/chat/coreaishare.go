@@ -401,7 +401,7 @@ func commitOf(ctx context.Context, m Model) string {
 // modelOfDir is the model of the catalog whose directory (Model.DirName) holds path, among its
 // parents up to three levels (an export, or a directory in one), and that directory. Of several
 // models of one directory, the one whose file (Model.File, its extension left out) the name of
-// path, or of a directory it is in, starts with (Anima-Turbo's anima-turbo-v1.1-...coreai, not
+// path, or of a directory it is in, starts with (Anima-Turbo's anima-turbo-v1.2-...coreai, not
 // Anima-Aesthetic's), else the first by name: the key is the same from every one.
 func modelOfDir(path string) (Model, string, bool) {
 	d := filepath.Dir(path)

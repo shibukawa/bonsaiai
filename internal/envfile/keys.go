@@ -206,6 +206,7 @@ var Keys = []Key{
 	{Name: "backend", Env: "BONSAIAI_BACKEND", Help: "the backend to run on"},
 	{Name: "device", Env: "BONSAIAI_DEVICE", Help: "the device to run on"},
 	{Name: "coreai-prebuilt", Env: "BONSAIAI_COREAI_PREBUILT", Help: "off (or 0, false, no): compile Core AI's programs on the device even when prebuilt ones are there; any: take the prebuilt programs of a model or chip its recipe does not prebuild too (to check them)"},
+	{Name: "qnn-prebuilt", Env: "BONSAIAI_QNN_PREBUILT", Help: "off (or 0, false, no): convert and compile a chat model for the Hexagon NPU here even when a source has it compiled for this HTP (qnn-ARCH)"},
 	{Name: "daemon-idle", Env: "BONSAIAI_DAEMON_IDLE", Help: "how long bonsaiaid keeps the models without a request (5m; 0 always)"},
 	{Name: "webdav-user", Env: "BONSAIAI_WEBDAV_USER", Help: "the WebDAV source's user"},
 	{Name: "webdav-password", Env: "BONSAIAI_WEBDAV_PASSWORD", Help: "the WebDAV source's password"},

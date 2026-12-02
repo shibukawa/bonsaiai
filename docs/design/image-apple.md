@@ -33,7 +33,7 @@ Current state (migration is open):
 
 | model | Apple export now |
 |---|---|
-| Anima | the eight sizes of `aspect.All` in one (`anima-turbo-v1.1-8sizes-ffe2f7fe-int8-int8-g4-q512-v7.coreai`) |
+| Anima | the eight sizes of `aspect.All` in one (`anima-turbo-v1.2-8sizes-ffe2f7fe-int8-int8-g4-q512-v7.coreai`) |
 | FLUX.2 klein | the eight sizes of `npu.apple.sizes` and five edits in one (v9: below) |
 | FLUX.3 klein | the eight sizes of `npu.apple.sizes` (FLUX.2 klein's) × text rows 80 and 160 in one (v3, 2026-11-30: below) |
 
@@ -202,7 +202,7 @@ Chroma1 (Flash, HD) was removed on 2026-11-24: its programs, formats and numbers
 | Ling (`bailing_moe_v2`, 16B MoE) over the prompt, then the image's start token, 256 learned queries (3 D positions, the image router), the end token | text programs on the NE (lut8), experts on the CPU in MXFP4 | [moe.md](moe.md) |
 | `proj_directvlm` of hidden states 5, 12, 20 (the text rows) | NE, `directvlm` (a function a text bucket) | the DiT's second caption (3840) |
 | connector: Qwen2 1.5B, bidirectional over the 256 queries' last hidden state, with `proj_in` / `proj_out` | NE, 4 programs of 7 layers (`ConScale` 16) | the DiT's first caption (2560). It depends on the prompt: between two prompts the rows differ 1.3 % in all but 56 % around their mean, so it is not a constant |
-| DiT: Z-Image's single-stream DiT (6.15B, dim 3840, 30 layers + 2 noise and 2 context refiners, sandwich RMS norms, tanh gates, 3 D RoPE 32/48/48 θ 256 interleaved → `RopePerm`) | NE, 6 groups of 5 layers (lut8, `DitScale` 8), a function a size × caption bucket; the context refiner (`dit_cap`) once a picture | timestep embedding and every block's modulation on the host (float32); caption rows padded to the bucket with their keys masked (`zero_masked`) and their positions as Ming's (multiple of 32) |
+| DiT: Z-Image's single-stream DiT (6.15B, dim 3840, 30 layers + 2 noise and 2 context refiners, sandwich RMS norms, tanh gates, 3 D RoPE 32/48/48 θ 256 interleaved → `RopePerm`) | NE, 11 groups of 3 blocks (`mil.DitGroups`: the first the 2 noise refiners and layer 0; lut8, `DitScale` 8; export v2 had 6 groups of 5 layers), a function a size × caption bucket; the context refiner (`dit_cap`) once a picture | timestep embedding and every block's modulation on the host (float32); caption rows padded to the bucket with their keys masked (`zero_masked`) and their positions as Ming's (multiple of 32) |
 | VAE: AutoencoderKLQwenImage (Wan 2.1, z 16, RGBA out) | NE, Anima's stages, the head with 4 channels; latents / 8.0064 | the fourth channel is the picture's alpha (`Picture`: RGBA, transparent backgrounds) |
 
 - Sampler: Ming's generation default, 12 steps, no CFG, FlowMatchEuler with dynamic shift (`calculate_shift`) and sigma_min 0; the last step (0 → 0) is skipped. `TestSigmas` holds diffusers' values.
@@ -226,6 +226,23 @@ Chroma1 (Flash, HD) was removed on 2026-11-24: its programs, formats and numbers
     | text to image 512² | 4.0 s | 5.4 s | 0.7 s | 1 min 02 s | 4.94 GB (NE 3.81) |
 
     An edit's DiT has the reference's rows besides the picture's (1024²: 9216 rows against 5120). The footprint alone is largest at the end (3.1–3.3 GB at 1024², the VAE and the PNG, the NE released). Text to image is slower than in v1 (512² 4.7 → 5.4 s a step, 1024² 15.8 → 16.6 s) with the edit functions in the same programs; why is not measured (the buffers sized for the largest function is a guess). With the definition's setting `dit-ahead: off` (`NEPipeline.DitAhead`) one DiT group is held at a time, not two: text to image peaks at 3.60 GB at 512² and 3.62 GB at 1024² (NE 2.45 GB) against 4.94 and 5.03 GB, at 8.0 and 19.2 s a step against 5.4 and 16.6 s (the group's load no longer hidden; the same pictures). The default keeps the speed. The first run compiled the whole export on the M1 in 7 h 41 min (the DiT's 6 groups about 1 h 28 min each, every size and edit at once); a scratch export of 512² alone and its edit drew the 512² edit at 8.3 s a step.
+- **Memory, export v3** (the loads ahead kept: they are what makes a step fast). The peak is in the DiT's steps, where the pipeline holds two groups (the one running, the next loading), and at 1024² next in the VAE:
+  - The DiT in 11 groups of 3 blocks (`mil.DitGroups`, the first group's 2 noise refiners counted as blocks): the largest two groups that follow each other hold 1.08 GB of programs against 2.15 GB in v2 (whose first group, 5 layers and the refiners, was 1.25 GB). Not measured on the M1 yet; from v2's 3.82 GB of the Neural Engine with two groups, about 1.1 GB less is expected. More loads a step (11 against 6): whether the loads ahead still hide them is to be measured.
+  - The VAE's stages hand their outputs on as fp16 (`runner.Chain`: a stage's output buffer is copied into the next stage's input, no float32 copies between stages; a stage is closed once its output is handed on, so two are still held with the load ahead). M2, 1024², the same latents, cache warm: footprint 3.21 / 3.53 GB → 2.10 / 2.09 GB, decode 1.6 / 1.4 s → 1.1 / 1.1 s, the PNG byte for byte the same. The VAE's encoder of an edit goes the same way.
+  - The Go heap Ling's run leaves is returned (`debug.FreeOSMemory`) before the DiT's steps.
+- **M2 (h14g), export v4.** Up to v3 the Neural Engine's compiler failed Ming's programs on an M2 whatever the group size:
+  - Ling's text programs from layer 2 on: `ANECCompile() FAILED`. Only the 2048-row function fails (128, 512 and 1088 compile), but a program's failed function fails its others. Ling never needs 2048: at most 256 text rows of a picture's caption or 768 of an edit's, + 258 (the image's tokens and the queries) = 1026, so the buckets are 128, 512, 1088 (`DefaultRows`, text layout 3).
+  - Every DiT group but the first: "Compiler internal error: Spiller: symbol not freed", from the 1024² functions (512² compiles up to 3 layers, 1024² one layer). Cutting the program (`ailower.cut`) finds the first failing operation: the second layer's scores plus `kbias`. Without the bias it compiles; a copy of `kbias` made in each layer, the bias added before the reshape or multiplied fail the same; an input of each layer's own compiles. So a DiT group's layers after the first take `kbias1`, `kbias2`... (`mil.KeyBiasInput`), the pipeline giving them all the same values. M2: 3 layers at 1024² 122 s to compile, an edit's at 1024² 580 s.
+  - M2 16 GB, export v4 of 512² and 1024² with their edits (not the 8 sizes; lut8 without the fitted tables), a tool drawing as bonsaiai-image's engine does, cache warm (memwatch; peak = footprint + Neural Engine at the same sample): the right pictures (the fox; the edit's red knitted scarf, the scene kept).
+
+    | | the image and the prompt | a step | VAE | a picture | peak |
+    |---|---|---|---|---|---|
+    | edit 1024² | 7.9 s | 35.1 s | 1.3 s | 6 min 37 s | 2.48 GB (NE 1.44) |
+    | edit 512² | 7.3 s | 7.3 s | 0.4 s | 1 min 29 s | 1.67 GB (NE 1.32) |
+    | text to image 1024² | 3.6 s | 12.6 s | 1.3 s | 2 min 25 s | 2.26 GB (NE 1.50) |
+    | text to image 512² | 3.7 s | 3.55 s | 0.4 s | 45 s | 1.69 GB (NE 1.42) |
+
+    First run: 2 h 22 min, the DiT's 11 groups 8–14 min each. A run stopped while compiling leaves no Core AI cache entries: the next one compiled everything again.
 
 ## Current numbers (Core AI, from the second start, cache warm)
 

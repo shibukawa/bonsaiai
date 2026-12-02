@@ -11,14 +11,14 @@
 `go run ./cmd/bonsaiai-image` draws a picture from a prompt with Anima (circlestone-labs/Anima: the DiT of Cosmos-Predict2 2B, Qwen3-0.6B and the VAE of Qwen-Image). Encoding the text, the DiT steps and decoding with the VAE are all IRON graphs on the NPU. The host does the tokenization, picking the embedding rows, reordering the patches, the Euler steps and the PNG. An export is made per diffusion model, by BonsaiAI's `tools/amd/iron_anima.py`: one export of the eight aspect ratios of `--size` (5.8 GB, the weights stored once, the DiT blocks' in 8 bits).
 
 ```bash
-python tools/amd/iron_anima.py ~/models/Anima ~/models/anima-turbo.amd-npu2 --size 1024 512 832x1248 880x1168 752x1360 1248x832 1168x880 1360x752
+python tools/amd/iron_anima.py ~/models/Anima ~/models/anima-turbo.amd-npu2 --size 1024 512 832x1248 880x1168 752x1360 1248x832 1168x880 1360x752 --dit anima-turbo-v1.2.safetensors --text-encoder qwen_3_06b_base.safetensors
 go run ./cmd/bonsaiai-image generate -m anima-turbo "masterpiece, best quality, score_7, safe, 1girl, cherry blossoms"
 ```
 
 Anima has two diffusion models. `-m anima-turbo` is Anima-Turbo, which draws in 8 steps without CFG. `-m anima` is Anima-Aesthetic (tuned on high quality pictures), with CFG 4 (`--guidance`; the model card recommends 4 to 5). By default it runs 25 steps of DPM-Solver++ 2M, with CFG on the 17 noisiest steps only (`--sampler euler --steps 30 --cfg-sigmas 0,1` puts CFG on all 30 steps, as the model card does). It runs the DiT 42 times a picture, so it takes about 4.5 times as long as Turbo. The negative prompt is `--negative` (empty by default; the model card recommends `"worst quality, low quality, score_1, score_2, score_3, artist name, blurry, jpeg artifacts, chromatic aberration"`, with no score tags for Aesthetic). `--negative` on Turbo without `--guidance` runs a weak CFG of 1.5 (the DiT twice a step). The export picks the diffusion model with `--dit`.
 
 ```bash
-python tools/amd/iron_anima.py ~/models/Anima ~/models/anima-aesthetic.amd-npu2 --size 1024 512 832x1248 880x1168 752x1360 1248x832 1168x880 1360x752 --dit anima-aesthetic-v1.1.safetensors
+python tools/amd/iron_anima.py ~/models/Anima ~/models/anima-aesthetic.amd-npu2 --size 1024 512 832x1248 880x1168 752x1360 1248x832 1168x880 1360x752 --dit anima-aesthetic-v1.1.safetensors --text-encoder qwen_3_06b_base.safetensors
 go run ./cmd/bonsaiai-image generate -m anima "masterpiece, best quality, safe, 1girl, cherry blossoms" --negative "worst quality, low quality"
 ```
 

@@ -125,8 +125,18 @@ func Convert(c imagewire.Convert, log io.Writer) error {
 	if err != nil {
 		return err
 	}
+	if c.Dit == "" { // Anima-Turbo's, as models.yaml's file of it names it
+		if err := definitions(); err != nil {
+			return err
+		}
+		m, ok := chat.Lookup("Anima-Turbo")
+		if !ok || m.File == "" {
+			return fmt.Errorf("imagecmd: the definitions have no Anima-Turbo with a file: give --dit")
+		}
+		c.Dit = m.File
+	}
 	o := anima.ConvertOptions{Backend: cmp.Or(c.Backend, llm.BackendCoreAI), Width: w, Height: h, Dit: c.Dit,
-		TextFormat: c.TextFormat, DitFormat: c.DitFormat, Group: c.Group, QChunk: c.QChunk}
+		TextFormat: c.TextFormat, DitFormat: c.DitFormat, FormatFor: c.FormatFor, Group: c.Group, QChunk: c.QChunk}
 	text, dit := anima.Formats(o.Backend)
 	o.TextFormat, o.DitFormat = cmp.Or(o.TextFormat, text), cmp.Or(o.DitFormat, dit)
 	if !filepath.IsAbs(c.Dir) || !filepath.IsAbs(c.Out) {

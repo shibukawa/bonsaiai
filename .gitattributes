@@ -1,0 +1,5 @@
+# Text files are LF in the repository and in every checkout, Windows' too, whatever Git's
+# core.autocrlf: the hashes of the code and the tools (internal/recipe CodeHash, tools/amd's
+# for the AMD exports' keys) and go:embed read the files' bytes. Binary files are told apart
+# by Git (text=auto).
+* text=auto eol=lf

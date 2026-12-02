@@ -91,6 +91,10 @@ App (Go, purego)
   V81) and to what HNRD supports (HNRD 2.41 writes context blob 3.3.3); one that does not validate is
   compiled again. `QnnSystem.dll` (`QnnSystemContext_getBinaryInfo`) lists a binary's graphs and
   tensor ids.
+- A chat model's contexts go in the sources per HTP architecture as one package that runs it alone
+  (`qnn-v81`: contexts, tables, config, tokenizer; `bonsaiai-dev models package MODEL/qnn-ARCH`),
+  which a machine of that HTP takes instead of the checkpoint and the compile
+  ([distribution.md](distribution.md#qualcomm-packages-per-htp)).
 - Struct layouts follow the QAIRT 2.52 headers and are checked by `TestLayout`. arm64 only:
   `QnnGraph_addNode` takes `Qnn_OpConfig_t` (80 bytes) by value, which AAPCS64 passes as a pointer to
   a copy.

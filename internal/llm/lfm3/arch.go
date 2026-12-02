@@ -27,13 +27,10 @@ var Arch = &llm.Arch{
 	// positions (int4-g128 29, int4-g32 33, the Neural Engine's lut4 26), int8 at 51
 	// (TestIntelIRCheckpoint, docs/intel-npu-models.md 11)
 	IntelFormat: "int8",
-	// int8 on the Hexagon NPU, its activations 16 bit integers (internal/llm/calib): LFM3-1.7B on
-	// a Snapdragon X2 Plus 38.9 → 22.0 ms a token, KL 0.014 against fp16 (docs/design/quantization.md)
-	QNNFormat:  "int8",
-	LoadConfig: func(raw []byte) (llm.Model, error) { return ParseConfig(raw) },
-	GGUFName:   ggufName,
-	GGUFShape:  ggufShape,
-	LastRow:    true,
+	LoadConfig:  func(raw []byte) (llm.Model, error) { return ParseConfig(raw) },
+	GGUFName:    ggufName,
+	GGUFShape:   ggufShape,
+	LastRow:     true,
 }
 
 func init() { llm.Register(Arch) }

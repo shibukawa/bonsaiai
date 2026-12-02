@@ -23,7 +23,6 @@ import (
 	devenv "github.com/shibukawa/bonsaiai/internal/dev"
 	"github.com/shibukawa/bonsaiai/internal/llm"
 	"github.com/shibukawa/bonsaiai/internal/llm/blocks"
-	"github.com/shibukawa/bonsaiai/internal/llm/experts"
 	"github.com/shibukawa/bonsaiai/internal/llm/paged"
 	"github.com/shibukawa/bonsaiai/internal/palette"
 	"github.com/shibukawa/bonsaiai/internal/recipe"
@@ -184,7 +183,7 @@ const TierAuto = -1
 // autoTiers is the choice TierAuto stands for, by the weight format and the backend: the cache
 // that overflows is the Neural Engine's, so another NPU gets the tier whatever the format.
 func autoTiers(format, backend string) []int {
-	if backend != llm.BackendIntel && backend != llm.BackendQNN && format != "lut4" {
+	if llm.NeuralEngine(backend) && format != "lut4" {
 		return nil
 	}
 	return []int{4096}
@@ -298,7 +297,7 @@ func TokenizerFiles(arch string) []string {
 // AI's exports next to the checkpoint (as the image models' exports), Intel's in intel/ and the
 // Hexagon NPU's in qnn/, so that one directory serves all.
 func programDir(dir, backend string) (string, error) {
-	if backend != llm.BackendIntel && backend != llm.BackendQNN {
+	if llm.NeuralEngine(backend) {
 		return dir, nil
 	}
 	d := filepath.Join(dir, backend)
@@ -330,11 +329,8 @@ func doneFile(out string) string {
 
 // targetName is what logs call the NPU the programs are for.
 func targetName(backend string) string {
-	switch backend {
-	case llm.BackendIntel:
-		return "Intel's NPU"
-	case llm.BackendQNN:
-		return "the Hexagon NPU"
+	if g, ok := llm.GraphNPUOf(backend); ok {
+		return g.Name
 	}
 	return "the Neural Engine"
 }
@@ -362,6 +358,12 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 	backend, err := llm.NativeFormat(ctx, s.Backend)
 	if err != nil {
 		return Config{}, err
+	}
+	if h := backendHooks[backend]; h.ready != nil {
+		// the model ready another way for this backend, without its files (backends.go)
+		if c, ok := h.ready(ctx, s, cmp.Or(s.Backend, llm.DeviceBackend(""), backend)); ok {
+			return c, nil
+		}
 	}
 	pdir, err := programDir(s.Dir, backend)
 	if err != nil {
@@ -419,16 +421,7 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 		})
 	}
 	if hostExperts {
-		// the experts run on the CPU (llm.HostRouted), from what a run then reads whatever was
-		// converted: the derived checkpoint (from the sources, else derived here), or the pack of
-		// the checkpoint's experts (ExpertsKind: from the sources, else packed here from it)
-		var err error
-		if _, derived := model.(llm.HostDerived); derived {
-			_, err = checkpoint()
-		} else {
-			err = expertsPack(ctx, modelNamed(c.Name), s.Repo, model.(llm.HostRouted), checkpoint, s.Log)
-		}
-		if err != nil {
+		if err := prepareHostExperts(ctx, modelNamed(c.Name), s.Repo, model, checkpoint, s.Log); err != nil {
 			return Config{}, err
 		}
 	}
@@ -546,7 +539,7 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 		}
 	}
 	progs := []prog{{seq: 1, parts: 2}, pre}
-	if backend == llm.BackendIntel || backend == llm.BackendQNN {
+	if !llm.NeuralEngine(backend) {
 		progs[0].parts = 0 // as many parts as the target's size takes
 	}
 	if s.Draft > 1 {
@@ -891,6 +884,11 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 	// A conversion reads the checkpoint into memory (2.4 GiB of PLaMo 3 Translate 2B left after
 	// it): give it back now rather than as Go's scavenger does, a little at a time.
 	debug.FreeOSMemory()
+	if h := backendHooks[backend]; h.made != nil {
+		if err := h.made(ctx, s, c); err != nil {
+			return Config{}, err
+		}
+	}
 	return c, nil
 }
 
@@ -927,7 +925,7 @@ func onePrograms(model llm.Model, format, backend, prefill string, draft, tiers 
 	switch {
 	case prefill == PrefillOff:
 		return true, "prefill off (--prefill, or the model's definition for this machine's memory)"
-	case prefill == PrefillOn || draft <= 1 || backend == llm.BackendIntel || backend == llm.BackendQNN || shared:
+	case prefill == PrefillOn || draft <= 1 || !llm.NeuralEngine(backend) || shared:
 		return false, "" // reading prompts one token per call would be far slower; the cache is the Neural Engine's
 	}
 	gen, read := programBytes(model, format, kvOnly)
@@ -1028,13 +1026,9 @@ func shortestChunk(backend string, want int) int {
 		return 1024
 	case backend == "" || backend == llm.BackendCoreML:
 		return 4096
-	case backend == llm.BackendQNN:
-		// each call copies its chunk's keys and values in (client buffers): on a Snapdragon X2
-		// Plus, LFM3-1.7B answering 120 tokens took 11.1 tokens a second over 8192 alone, 14.5
-		// from 1024, 15.3 from 512 and from 256
-		return 512
 	}
-	return 0
+	g, _ := llm.GraphNPUOf(backend) // (llm/backends.go)
+	return g.ShortestChunk
 }
 
 // wholeLayerBytes is the most bytes of keys and values a layer of a whole program's caches holds
@@ -1299,7 +1293,7 @@ func programOptions(a *llm.Arch, model llm.Model, p program) (llm.Options, error
 	set()
 	opts.Backend = p.backend
 	opts.Format = cmp.Or(p.format, a.DefaultFormatFor(model, p.backend))
-	if p.backend != llm.BackendIntel && p.backend != llm.BackendQNN && !strings.HasPrefix(opts.Format, "int") {
+	if llm.NeuralEngine(p.backend) && !strings.HasPrefix(opts.Format, "int") {
 		opts.Quant = "kmeans-minmax"
 	}
 	opts.Seq, opts.Cache, opts.Paged, opts.LastRow, opts.Hidden, opts.KVOnly = p.seq, p.cache, p.paged, p.lastRow, p.hidden, p.kvOnly
@@ -1423,57 +1417,6 @@ func derivedRecipe(ctx context.Context, m Model, repo string) map[string]string 
 		r["sha256:"+f] = strings.ToLower(d)
 	}
 	return r
-}
-
-// ExpertsKind is the kind of entry of the pack of a checkpoint's experts (experts.WritePack) for
-// a model whose experts the host runs from its checkpoint as it is (llm.HostRouted: gpt-oss): a
-// machine that prepares the model takes it from the sources in place of the checkpoint, and the
-// host maps it whole (llm's localCheckpoint takes it for the checkpoint the export names).
-const ExpertsKind = "experts"
-
-// ExpertsDir is where the pack of repo's experts goes: the cache's experts/OWNER/NAME.
-func ExpertsDir(repo string) string {
-	base, _, _ := strings.Cut(repo, "@")
-	return cache.Sub("experts", filepath.FromSlash(base))
-}
-
-// expertsRecipe is what the pack of model m's experts is made from (a key of the sources): the
-// model, its checkpoint's commit and the pins of its files, the pack's version. nil when the
-// commit is not known.
-func expertsRecipe(ctx context.Context, m Model, repo string) map[string]string {
-	r := derivedRecipe(ctx, m, repo)
-	if r == nil {
-		return nil
-	}
-	delete(r, "derived")
-	r["experts"] = fmt.Sprint(experts.PackVersion)
-	return r
-}
-
-// expertsPack makes the pack of the experts of hm (ExpertsDir) unless it is here: from the
-// sources, else written here from the checkpoint (checkpoint downloads it) and put in those
-// written back to. A machine that converts nothing (a prepare that is not a builder's) takes it
-// from the sources or fails: it does not download the checkpoint in its place.
-func expertsPack(ctx context.Context, m Model, repo string, hm llm.HostRouted, checkpoint func() (string, error), log io.Writer) error {
-	dir := ExpertsDir(repo)
-	pack := func() error {
-		path, err := checkpoint()
-		if err != nil {
-			return err
-		}
-		if index := path + ".index.json"; exists(index) && !exists(path) {
-			path = index
-		}
-		rec := &experts.HostRecord{Checkpoint: path, Layers: map[int]experts.MXFP4{}, Act: hm.ExpertAct()}
-		for _, l := range hm.RoutedLayers() {
-			rec.Layers[l] = hm.HostExperts(l)
-		}
-		if log != nil {
-			fmt.Fprintf(log, "packing the experts of %d layers for the CPU into %s\n", len(rec.Layers), filepath.Join(dir, experts.PackFile))
-		}
-		return experts.WritePack(rec, dir)
-	}
-	return SharedExport(ctx, ExpertsKind, expertsRecipe(ctx, m, repo), dir, log, pack)
 }
 
 // DerivedDir is where the checkpoint derived from repo's release goes (llm.HostDerived): the

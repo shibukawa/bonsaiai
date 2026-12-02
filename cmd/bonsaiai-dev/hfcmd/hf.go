@@ -489,6 +489,11 @@ func (p PushCmd) pushModel(ctx context.Context, tok string, who whoami, ns, hfCL
 		}
 	}
 	commit := chat.SourceCommit(ctx, m)
+	// the small files of the model's own repositories, which a run reads beside the conversions
+	originals, err := stageOriginals(ctx, ls, m, commit, dir, log)
+	if err != nil {
+		return err
+	}
 	var old *manifest
 	if b, err := shared.HubRead(ctx, repo, "main", "config.json"); err == nil {
 		var o manifest
@@ -522,6 +527,12 @@ func (p PushCmd) pushModel(ctx context.Context, tok string, who whoami, ns, hfCL
 	after, _, err := modelInfo(ctx, tok, repo, "main")
 	if err != nil || len(after.SHA) != 40 {
 		return fmt.Errorf("the commit of %s after the upload: %v", repo, err)
+	}
+	// the small files' locks are there at that commit
+	for orig := range originals {
+		if _, err := shared.HubRead(ctx, repo, after.SHA, shared.OriginalKey(orig, shared.LockName)); err != nil {
+			return fmt.Errorf("%s is not at %s of %s after the upload (%v): not pinned", shared.OriginalKey(orig, shared.LockName), short(after.SHA), repo, err)
+		}
 	}
 	// each row's entries are there at that commit: then it is pinned
 	for _, r := range rs {

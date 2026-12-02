@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"regexp"
 	"slices"
@@ -54,15 +55,42 @@ func toHub(h map[string]map[string]string, files map[string]hubOrigin) ([]HubRep
 	return out, nil
 }
 
-// setHub gives the store the repositories of the catalog's conversions on Hugging Face.
+// setHub gives the store the repositories of the catalog's conversions on Hugging Face, and,
+// by the repository each model is converted from (its own and those of with), the models whose
+// repositories hold that one's small files (original/: hf push puts them beside the
+// conversions).
 func setHub(catalog []Model) {
 	models := map[string][]shared.HubRepo{}
+	originals := map[string][]string{}
 	for _, m := range catalog {
 		for _, r := range m.Hub {
 			models[m.Name] = append(models[m.Name], shared.HubRepo{Repo: r.Repo, Pins: r.Pins})
 		}
+		if len(m.Hub) == 0 {
+			continue
+		}
+		for _, repo := range OriginalRepos(m) {
+			originals[repo] = append(originals[repo], m.Name)
+		}
 	}
 	shared.SetHub(models, hubArch, hubAuth)
+	shared.SetHubOriginals(originals)
+}
+
+// OriginalRepos are the repositories model m is converted from, OWNER/NAME without a revision:
+// its own, then those it reads with it (with), in the order of their roles.
+func OriginalRepos(m Model) []string {
+	var out []string
+	if m.Repo != "" {
+		out = append(out, m.Repo)
+	}
+	for _, role := range slices.Sorted(maps.Keys(m.With)) {
+		r, _, _ := strings.Cut(m.With[role], "@")
+		if !slices.Contains(out, r) {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 // hubAuth is what a repository of conversions that refuses a request does: a gated one signs in

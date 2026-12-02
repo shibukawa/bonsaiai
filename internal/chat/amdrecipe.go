@@ -67,6 +67,15 @@ func applyRecipe(m *Model, by string) error {
 			m.Targets[cache.CoreMLTarget] = v
 		}
 	}
+	// and of its packages for the Hexagon NPU, whatever HTP they are compiled for (qnnPlace)
+	if v := f.QualcommVersion(by); v > 0 {
+		if _, ok := m.Targets[cache.QNNTarget]; !ok {
+			if m.Targets == nil {
+				m.Targets = map[string]int{}
+			}
+			m.Targets[cache.QNNTarget] = v
+		}
+	}
 	r, ok := f.AMDOf(by)
 	if !ok {
 		return nil

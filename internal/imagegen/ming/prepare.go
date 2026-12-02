@@ -20,7 +20,10 @@ import (
 )
 
 // ExportVersion is the layout of Convert's export, in its name: raised when its programs change.
-const ExportVersion = 2 // 2: the edits (ImageOptions.Edits)
+// 2: the edits (ImageOptions.Edits); 3: the DiT in groups of 3 blocks (mil.DitGroups); 4: on an M2
+// too (the DiT's layers each a kbias input of its own, mil.KeyBiasInput; the text's longest bucket
+// 1088 rows, not 2048)
+const ExportVersion = 4
 
 // Files are the files of the repository Convert reads (models.yaml pins the large ones' sha256).
 var Files = func() []string {
