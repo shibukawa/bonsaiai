@@ -36,12 +36,16 @@
 .bz-fig .peak { fill: var(--bz-series-bonsai); }
 .bz-fig .band { fill: var(--bz-band); }
 .bz-fig .band-text { fill: var(--sl-color-gray-2); font-size: 11.5px; }
-.bz-fig .run { fill: var(--bz-run); }
+.bz-fig .run { fill: var(--bz-series-bonsai); }
+.bz-fig .host { fill: var(--sl-color-gray-4); fill-opacity: .8; }
 .bz-fig .read { fill: var(--bz-wait); }
 .bz-fig .read.ahead { fill: var(--bz-ahead); }
+.bz-fig .zoom-label { fill: var(--sl-color-gray-3); font-size: 11px; }
 .bz-fig .lane-label { fill: var(--sl-color-gray-3); font-size: 11px; }
 .bz-legend i.lane { border-top-width: 8px; width: 14px; border-radius: 2px; }
-.bz-legend i.lane.run { border-color: var(--bz-run); }
+.bz-legend i.lane.run { border-color: var(--bz-series-bonsai); }
+.bz-legend i.host { border-color: var(--sl-color-gray-4); border-top-width: 8px; }
+.bz-measured { font-size: var(--sl-text-xs); color: var(--sl-color-gray-3); margin: 0.2rem 0 0; }
 .bz-legend i.lane.ahead { border-color: var(--bz-ahead); }
 .bz-legend i.lane.read { border-color: var(--bz-wait); }
 .bz-legend { display: flex; gap: 18px; flex-wrap: wrap; font-size: .85rem; color: var(--sl-color-gray-3); margin-top: .3rem; }
