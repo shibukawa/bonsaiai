@@ -17,6 +17,7 @@ import (
 	"github.com/shibukawa/bonsaiai/cmd/bonsaiai-dev/sourcescmd"
 	"github.com/shibukawa/bonsaiai/internal/airole"
 	"github.com/shibukawa/bonsaiai/internal/backend/coreai"
+	qnnbackend "github.com/shibukawa/bonsaiai/internal/backend/qnn"
 	"github.com/shibukawa/bonsaiai/internal/cache"
 	"github.com/shibukawa/bonsaiai/internal/chat"
 	"github.com/shibukawa/bonsaiai/internal/console"
@@ -32,7 +33,7 @@ import (
 // then compiled for that architecture of the Neural Engine with coreai-build (compile, macOS).
 // What is made goes in the sources written back to, as the first run's does.
 type PackageCmd struct {
-	Sel    []string `arg:"" name:"MODEL[/TARGET]" help:"Models of the definitions, each for a target (amd-xdna2; coreai, the generic exports; coreai-ARCH, those compiled for an architecture of the Neural Engine, h14g..., coreai-all for every one; coreml, the Core ML packages bonsaiai's own executor runs on the CPU in place of the ONNX file, of the models the definitions put on the CPU) or for the targets its definition gives versions for (targets), else what its recipe makes (model-recipes.yaml: the Core AI exports prebuilt for its architectures). A Core AI export folder or program (DIR[/coreai-ARCH]) is compiled alone, for the architectures of its model's recipe when none is named."`
+	Sel    []string `arg:"" name:"MODEL[/TARGET]" help:"Models of the definitions, each for a target (amd-xdna2; coreai, the generic exports; coreai-ARCH, those compiled for an architecture of the Neural Engine, h14g..., coreai-all for every one; coreml, the Core ML packages bonsaiai's own executor runs on the CPU in place of the ONNX file, of the models the definitions put on the CPU; qnn-ARCH, a chat model compiled for this Snapdragon's HTP, v81..., as one package that runs it alone) or for the targets its definition gives versions for (targets), else what its recipe makes (model-recipes.yaml: the Core AI exports prebuilt for its architectures). A Core AI export folder or program (DIR[/coreai-ARCH]) is compiled alone, for the architectures of its model's recipe when none is named."`
 	Memory []int    `help:"Only the forms of machines of these GB (bonsaiai-chat --memory); every form the definitions give when left out." placeholder:"GB"`
 	Chip   []string `help:"For coreai, only the exports of Macs of these chips (M1, M2, ...); one of each kind of chip whose exports differ when left out (chat.ExportChips: M1, M2 for the later ones)." placeholder:"CHIP"`
 	// Prebuilt is opt-in (the user, 2026-11-29): the devices' compiles are preferred while
@@ -186,6 +187,18 @@ func parseJobs(sel []string, prebuilt bool) ([]job, error) {
 				return nil, fmt.Errorf("%s: %w", s, err)
 			}
 			ts = []string{cache.CoreAITarget}
+		case strings.HasPrefix(target, cache.QNNTarget+"-"):
+			// a chat model compiled for an architecture of the Hexagon NPU's HTP: on a Snapdragon
+			// of it, whose driver compiles (internal/chat, qnnprebuilt.go)
+			if m.Kind != chat.KindChat {
+				return nil, fmt.Errorf("%s: only chat models are compiled for the Hexagon NPU (%s)", s, target)
+			}
+			if here := qnnbackend.HTPArch(); here == "" {
+				return nil, fmt.Errorf("%s: no Hexagon NPU here to compile on (BONSAIAI_QNN_LIB names QnnHtp.dll on a Snapdragon with Windows)", s)
+			} else if target != cache.QNNTarget+"-"+here {
+				return nil, fmt.Errorf("%s: this machine's HTP is %s: %s/%s-%s", s, here, m.Name, cache.QNNTarget, here)
+			}
+			ts = []string{target}
 		case recipe.GenerationOf(target) != "":
 			// an export for AMD's NPU of a generation: one its recipe makes, and bonsaiai runs
 			if err := amdGeneration(m, recipe.GenerationOf(target)); err != nil {
@@ -194,7 +207,7 @@ func parseJobs(sel []string, prebuilt bool) ([]job, error) {
 			ts = []string{target}
 		case target != "":
 			if !slices.Contains(targets, target) {
-				return nil, fmt.Errorf("%s: no target %q (%s, %s-ARCH)", s, target, strings.Join(targets, ", "), cache.CoreAITarget)
+				return nil, fmt.Errorf("%s: no target %q (%s, %s-ARCH, %s-ARCH)", s, target, strings.Join(targets, ", "), cache.CoreAITarget, cache.QNNTarget)
 			}
 			ts = []string{target}
 		default:
@@ -348,7 +361,11 @@ func prepare(ctx context.Context, jobs []job, memory []int, chips []string, miss
 				start := time.Now()
 				fmt.Fprintf(os.Stderr, "%s: %s for %s%s\n", m.Name, name, what, formNote(m, j.model))
 				undo := chat.ActAsChip(chip)
-				f, err := makeReady(airole.PrepareEnv{Ctx: chat.WithModel(ctx, m), Model: m, Base: m, Dir: chat.ModelDir(m), NPU: npu, Log: log})
+				mctx := chat.WithModel(ctx, m)
+				if strings.HasPrefix(j.target, cache.QNNTarget+"-") {
+					mctx = chat.WithQNNPackage(mctx) // converted, compiled here and put as one package
+				}
+				f, err := makeReady(airole.PrepareEnv{Ctx: mctx, Model: m, Base: m, Dir: chat.ModelDir(m), NPU: npu, Log: log})
 				undo()
 				if err != nil {
 					if skip(m.Name+" ("+what+")", err) {

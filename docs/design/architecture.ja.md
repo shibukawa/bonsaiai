@@ -90,6 +90,9 @@ BonsaiAI が乗るベンダーのスタック、コードの分け方、cgo を�
   `QnnContext_createFromBinary` で読み戻す。binary は HTP の版 (V73、V81) と HNRD が扱える形に縛られる
   (HNRD 2.41 は context blob 3.3.3 を書く)。確認を通らないものはコンパイルし直す。`QnnSystem.dll`
   (`QnnSystemContext_getBinaryInfo`) で binary のグラフとテンソルの id を読む。
+- チャットのモデルの context は、HTP のアーキテクチャごとに、それだけで動く 1 つのパッケージとして取得元に置く
+  (`qnn-v81`: context、表、config、トークナイザー。`bonsaiai-dev models package MODEL/qnn-ARCH`)。その HTP の機械は
+  チェックポイントとコンパイルの代わりにそれを取る ([distribution.ja.md](distribution.ja.md#qualcomm-のパッケージ-htp-ごと))。
 - 構造体の配置は QAIRT 2.52 のヘッダーに合わせ、`TestLayout` で確かめる。arm64 だけ:
   `QnnGraph_addNode` は `Qnn_OpConfig_t` (80 バイト) を値で取り、AAPCS64 ではそれがコピーへのポインタに
   なる。

@@ -94,7 +94,7 @@ converted/MODEL/TARGET/EXPORT/VERSION/   変換結果。entry.json を最後に�
 - コミットはリポジトリごとに 1 回決める: models.yaml の固定 (`from: hf:OWNER/NAME@REV`)、なければ最初の取得元の lock、手元の lock、Hugging Face の `main` の順。どの層から取っても全ファイルがそのコミットのもの。lock を移すのは `bonsaiai-dev sources update` だけ (変わったファイルだけ落とし直す)。取得元の lock が移れば手元も移り、sha256 が同じファイルは残す (`store.Record`)
 - 速い道: 手元の lock がファイルを名指し、大きさが合い、コミットが決まったものと同じなら、ネットにも取得元にも聞かない
 - 元のファイルはどの層から来ても手元の `original/OWNER/NAME/FILE` (`chat.RepoDir`) に置く。`chat.Fetch(ctx, repo, name, log)` と `chat.FetchWeights` がパスを返す。モデルの間で共有する部品 (外した Chroma1 の T5-XXL と VAE がそうだった) は各リポジトリのフォルダにあり、sha256 でハードリンクする
-- `TARGET`: `amd-xdna2`、`coreai`、`coreai-ARCH` (prebuilt)、`any` (表、GPTQ の codes)。`VERSION`: models.yaml に `targets.<対象>.version: N` があれば `vN` (道具の hash を除いたレシピが同じなら当たる)、`develop: true` なら `vN-<8 桁>`、版がなければ `v0-<8 桁>`
+- `TARGET`: `amd-xdna2`、`coreai`、`coreai-ARCH` (prebuilt)、`qnn-ARCH` (Hexagon の HTP 向けにコンパイルしたチャットのモデル、1 つのパッケージ)、`any` (表、GPTQ の codes)。`VERSION`: models.yaml に `targets.<対象>.version: N` があれば `vN` (道具の hash を除いたレシピが同じなら当たる)、`develop: true` なら `vN-<8 桁>`、版がなければ `v0-<8 桁>`
 - どの層にもない版 (`vN`) は、同じ鍵の `v0-HASH` (版を書く前に作った同じバイト) から取り、`vN` として書き戻す (`chat.fetchFrom`)
 - フォルダは揃っているか、揃っていないかの 2 つ: 変換結果は `entry.json` があれば揃っている。リポジトリは lock が名指すものだけを持つ。読む側に書きかけは見えない
 
@@ -109,6 +109,7 @@ converted/MODEL/TARGET/EXPORT/VERSION/   変換結果。entry.json を最後に�
 | 表 (`kind: tables`、`chat.Tables`) | モデルの部分、アーキテクチャ、表の名前、`tablesVersion` |
 | GPTQ の codes (`kind: codes`、`converted/MODEL/any/codes-HASH`) | モデルの部分と index.json のハッシュ |
 | Core AI の prebuilt (`coreai.ProgramsDigest`) | 各 `.aimodel` の場所と `main.hash` の sha256、アーキテクチャ、書き出しの名前 |
+| Qualcomm のパッケージ (`chat.qnnPlace`、`kind: qnn-prebuilt`) | モデル、models.yaml が書くリポジトリ (固定した revision 込み)、固定した sha256、一緒に読むリポジトリ、実行の設定 (形式、文脈、paged、いちばん短い塊、下書き、MTP、prefill、tier、codes、format-for)、HTP のアーキテクチャ、`qnnPrebuiltVersion`、`qnnlower.FormatVersion`、最適化の段階 (`BONSAIAI_DEV=qnn.opt`)。ファイルのコミットは入れない (lock にも Hugging Face にも聞かず、パッケージはネットなしで動く)。ドライバも入れない (読むときに context を確かめる)。パッケージの中身が変わったら版 (model-recipes.yaml の `models.NAME.qualcomm.version`) を上げる |
 
 - sha256 もコミットも分からないモデルは共有しない。作るものが変わったら版を手で上げる (`ailower.FormatVersion` を 2 にして Core AI の鍵が全部変わり、全書き出しを作り直した)
 - GPTQ の codes は変換にだけ要るが、取得元にも置く (`chat.putCodes`、`fetchCodes`)。なければ鍵が変わったとき誰も書き出しを作り直せない
@@ -185,6 +186,16 @@ converted/MODEL/TARGET/EXPORT/VERSION/   変換結果。entry.json を最後に�
   - 端末でコンパイルしたもの (aned の `/Library/Caches/com.apple.aned`、SIP の中) は持ち出せないので、配れるのは `coreai-build` の出力だけ
   - ディスクが少ないと初回が崩れる: 空きが 12〜22 GB のとき、macOS の `deleted` が仕上げたばかりのプログラムを消し、aned が `Model load failed … isPreCompiledModel=1` を出し、Core AI が黙って端末でコンパイルした (最初のステップが 5〜15 分)。初回を測るときは 25 GB 以上空ける
   - 画像の書き出しは全部のアスペクト比を 1 つに持つので、prebuilt も全部の大きさを一度に覆い、`0 failed` で終わらなければならない ([new-model-checklist.md](new-model-checklist.md))
+
+## Qualcomm のパッケージ (HTP ごと)
+
+- 何: Hexagon NPU の HTP のアーキテクチャ (`qnn-v81`: Snapdragon X2) 向けにコンパイルしたチャットのモデルを、それだけで動く 1 つのパッケージにしたもの。各プログラムの QNN の context binary (`NAME.qnn`) とその説明 (`NAME.qnn.json`、`qnnlower.Meta`)、それを指す目次 (`*.parts.json`)、表、`config.json`、トークナイザーの binary (と横で読むファイル)、`package.json` (`chat.Prepare` が返すもの、中からの相対)。取得元では `converted/MODEL/qnn-ARCH/EXPORT/VERSION/files.tar.zst` (`store.Packs`)、手元では `MODELDIR/qnn-ARCH/EXPORT/`。EXPORT は `chat` に、実行の既定と違う設定を続けたもの (`chat-format-int8-draft-1`)。VERSION は model-recipes.yaml の `models.NAME.qualcomm.version` (そのモデルのどの HTP のパッケージにも効く。`targets.qnn`) の `vN`、なければ `v0-HASH`
+- 丸ごとの理由: QNN は重みを HTP 向けに並べ替えて context の中に持つ (`weight.bin` の 64 バイトの並びが見つからない。LFM3-1.7B の part 7 はパッケージで 755 MB、context で 758 MB)。Core AI の prebuilt のように重みを抜いてプログラムから写すことはできない。context はプログラムと同じ大きさなので、プログラムの横に置くのではなく置き換える
+- 鍵: プログラムの名前ではなく実行の設定 (名前には `config.json` が要り、それはパッケージの中)。展開した後、プログラムの名前が今のアーキテクチャの名前と改訂 (`a.Name + a.Rev()`) で始まらなければ古いパッケージとして使わず、手元で変換する
+- 取る: `qnn` バックエンドの `chat.Prepare` が `config.json` より前に最初に聞く (`qnnPrebuilt`): 手元 (`entry.json` が当たる) か、最初に持っている取得元。いちばん小さい context を `QnnContext_validateBinary` で確かめ (`qnnbackend.ValidateContext`)、ドライバが断れば、または `BONSAIAI_QNN_PREBUILT=off` なら、今までどおり手元で変換してコンパイルする。バックエンドの `Compile` は `.qnn` をそのまま読む (確かめて、コンパイルのキャッシュは通さない)
+- 置く: その HTP の Snapdragon で (`BONSAIAI_QNN_LIB`) `bonsaiai-dev models package MODEL/qnn-ARCH`。アプリと同じにモデルを用意し (`chat.WithQNNPackage`)、各プログラムをコンパイルして (`qnnbackend.Prebuild`、コンパイルのキャッシュを通す)、パッケージを作り、書き戻す取得元に置く。なければ手元に説明付きで残り、この機械はそれを使う
+- まだ: dense のモデルだけ。専門家の混合 (MoE)、MTP の層のあるモデル、マルチモーダルのモデルの画像や音声のエンコーダーは、作るときに断る。この機械以外の HTP のアーキテクチャ (V73 は x86 の QAIRT の道具でコンパイルできるはず)、プランのダウンロードの大きさ (models.yaml の `bytes` はチェックポイントのもの)
+- LFM3-1.7B (fp16、p8192、32 GB の形。X2 Plus、HNRD 2.41): パッケージは 7.1 GB (7 パートのプログラム 2 つがそれぞれ重みを持つ、表 0.5 GB)。パッケージだけの空のキャッシュから `bonsaiai models prepare` が 25 秒で準備完了 (`original/` なし、トークナイザーも落とさない)、`bonsaiai-chat` が 21.6 トークン/秒で答える。取得元もなく `BONSAIAI_MODEL_HUGGING_FACE=false` でも 28 秒で準備完了、28.1 トークン/秒。WebDAV の NAS (Wi-Fi) 越し: 7.53 GB を 7.43 GB に詰めて 20 分 38 秒で置いた (6.1 MB/秒)。NAS だけで `BONSAIAI_MODEL_HUGGING_FACE=false` の空のキャッシュが 10 分 49 秒で準備完了 (ダウンロード 約 11 MB/秒、読み込み 19 秒)、33.2 トークン/秒で答えた
 
 ## 同じファイルをディスクの上で共有する
 
