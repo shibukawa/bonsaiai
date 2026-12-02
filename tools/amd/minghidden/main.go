@@ -65,7 +65,7 @@ func main() {
 	}
 	sort.Slice(names, func(a, b int) bool { return layer[names[a]] < layer[names[b]] })
 	if len(names) == 0 {
-		log.Fatalf("%s writes no hidden states (bonsaiai_hidden<i>): export it with iron_export_lm.py bailing", dir)
+		log.Fatalf("%s writes no hidden states (bonsaiai_hidden<i>): export it with iron_export_lm.py iron_bailing:Bailing", dir)
 	}
 	hidden := m.Manifest.Config.HiddenSize
 	for k, ids := range prompts {

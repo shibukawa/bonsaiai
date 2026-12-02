@@ -10,38 +10,30 @@ import (
 	"strings"
 )
 
-// An export of a chat model (iron_export_lm.py MODEL ...) is keyed by the files of tools/amd it
-// reads, not all of them (LMHash): a change to Gemma 4's per-layer table, or to an image model's
+// An export of a chat model (iron_export_lm.py MODULE:NAME ...) is keyed by the files of tools/amd
+// it reads, not all of them (LMHash): a change to Gemma 4's per-layer table, or to an image model's
 // exporter, makes the exports that read it again and leaves the others found. The files are
-// lmCommon, the module of the model's entry in iron_export_lm.py's MODELS (lmRoot: read from the
-// script, so that a new architecture needs no change here), and those of the flags in lmFlags,
-// each with the modules it imports, followed in tools/amd, and the kernels they name (lmClosure).
+// lmCommon (what iron_export_lm.py itself imports, which names no model), the model's MODULE
+// (lmRoot: its hooks, its installs and its classes), those of the flags in lmFlags, each with the
+// modules it imports, followed in tools/amd, and the kernels they name (lmClosure). A new model
+// is a module and a recipe: no change here or in iron_export_lm.py.
 
-// lmCommon is what every export of iron_export_lm.py reads: iron_hostple.py too, which export()
-// imports for every model (the host's tables).
-var lmCommon = []string{"iron_export_lm.py", "iron_export.py", "iron_stream.py", "iron_window.py", "iron_hostple.py"}
+// lmCommon is what every export of iron_export_lm.py reads: the script and the modules it imports
+// (TestLMArchCoversModels checks it imports no other).
+var lmCommon = []string{"iron_export_lm.py", "iron_manifest.py", "iron_export.py", "iron_stream.py", "iron_window.py", "iron_hostple.py"}
 
-// modelsRe is an entry of iron_export_lm.py's MODELS: "MODEL": ("MODULE", "CLASS").
-var modelsRe = regexp.MustCompile(`(?m)^\s+"(\w+)": \("([\w.]+)", "\w+"\),`)
-
-// lmRoot is the module of tools/amd of model's entry in iron_export_lm.py's MODELS (none for one
-// of IRON's own applications: iron.applications...), and whether MODELS has the model. What the
-// model's branch of main installs is the same module (iron_bailing.install, ...) or one it
-// imports (TestLMRootsAsBefore).
+// lmRoot is the module of tools/amd of model, iron_export_lm.py's first argument MODULE:NAME
+// (none for a module that is not tools/amd's: IRON's own iron.applications...), and whether
+// model is of that form.
 func lmRoot(model string) (string, bool) {
-	b, err := files.ReadFile("iron_export_lm.py")
-	if err != nil {
+	module, name, ok := strings.Cut(model, ":")
+	if !ok || module == "" || name == "" {
 		return "", false
 	}
-	for _, m := range modelsRe.FindAllStringSubmatch(string(b), -1) {
-		if m[1] == model {
-			if _, err := files.ReadFile(m[2] + ".py"); err == nil {
-				return m[2] + ".py", true
-			}
-			return "", true
-		}
+	if _, err := files.ReadFile(module + ".py"); err == nil {
+		return module + ".py", true
 	}
-	return "", false
+	return "", true
 }
 
 // lmFlags is the modules iron_export_lm.py imports for a flag.
@@ -53,7 +45,7 @@ var lmFlags = map[string][]string{
 var importRe = regexp.MustCompile(`(?m)^\s*(?:from\s+(\w+)\s+import|import\s+(\w+))`)
 
 // LMFiles is the files of tools/amd an export of iron_export_lm.py with args reads, sorted; nil
-// for a model iron_export_lm.py's MODELS does not have (then all of them are its key: Hash).
+// for a first argument that is no MODULE:NAME (then all of them are its key: Hash).
 func LMFiles(args []string) []string {
 	if len(args) == 0 {
 		return nil
@@ -179,7 +171,7 @@ func kernelsOf(fsys fs.FS, sources []string) []string {
 }
 
 // LMHash is the SHA-256 (hex) of the files an export of iron_export_lm.py with args reads
-// (LMFiles: their paths and contents), or Hash for a model iron_export_lm.py does not have.
+// (LMFiles: their paths and contents), or Hash for a first argument that is no MODULE:NAME.
 func LMHash(args []string) (string, error) {
 	names := LMFiles(args)
 	if names == nil {

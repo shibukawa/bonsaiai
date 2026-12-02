@@ -160,7 +160,7 @@ func export(cat *ai.Catalog, name string) (ai.Definition, error) {
 			return '_'
 		}
 		return r
-	}, filepath.Base(dir)), Like: like, About: "the export " + dir, Programs: map[string][]string{"iron": {dir}}}, nil
+	}, filepath.Base(dir)), Extends: like, About: "the export " + dir, Programs: map[string][]string{"iron": {dir}}}, nil
 }
 
 // use is the use of the model name means for u's role, and the definitions it needs (a Hugging
@@ -224,7 +224,7 @@ func (c *cli) run(ctx context.Context) error {
 				return err
 			}
 			u := text.Chat(d.ID())
-			chats, defs, served[strings.ToLower(d.Like)] = append(chats, u), append(defs, d), true
+			chats, defs, served[strings.ToLower(d.Base())] = append(chats, u), append(defs, d), true
 			continue
 		}
 		kind := kindOf(cat, name)

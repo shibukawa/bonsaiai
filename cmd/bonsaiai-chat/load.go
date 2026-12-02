@@ -182,7 +182,7 @@ func chatModelOf(st ai.Store, cat *ai.Catalog, name string, cf *convertFlags, ef
 				return '_'
 			}
 			return r
-		}, filepath.Base(dir)), Like: like, About: "the export " + dir, Programs: map[string][]string{"iron": {dir}}}
+		}, filepath.Base(dir)), Extends: like, About: "the export " + dir, Programs: map[string][]string{"iron": {dir}}}
 		if cf.Tokenizer != "" {
 			d.Programs["tokenizer"] = []string{absolute(cf.Tokenizer)}
 		}
@@ -201,7 +201,7 @@ func chatModelOf(st ai.Store, cat *ai.Catalog, name string, cf *convertFlags, ef
 	cm.chat, cm.defs, cm.base = u, defs, u.Name()
 	d := cf.definition(ef)
 	if d.Settings != nil || d.Programs != nil || d.Format != "" || d.Context != 0 || d.Paged != 0 || d.Prefill != "" || d.Tier != "" {
-		d.Like = u.Name()
+		d.Extends = u.Name()
 		cm.chat = text.Chat(d.ID())
 		if cm.memory > 0 {
 			cm.chat = cm.chat.As(cm.memory)
@@ -336,7 +336,7 @@ func embedUse(st ai.Store, cat *ai.Catalog, name string, ef *embedFlags) (ai.Use
 	if _, err := parseInts(ef.EmbedSeq); err != nil {
 		return u, nil, fmt.Errorf("--embed-seq: %w", err)
 	}
-	d := ai.Definition{Like: u.Name()}
+	d := ai.Definition{Extends: u.Name()}
 	if ef.EmbedSeq != ints(defaultEmbedSeqs) {
 		d.Settings = map[string]string{"seqs": ef.EmbedSeq}
 	}

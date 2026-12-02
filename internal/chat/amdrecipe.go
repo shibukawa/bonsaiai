@@ -15,13 +15,9 @@ import (
 // models) for AMD's NPU: a recipe of it gives the model its AMDExport.
 const LMTool = "iron_export_lm.py"
 
-// recipeOf is the model whose recipe model name is made by: name when model-recipes.yaml has
-// one for it, else that of the model it is like (and so on); "" for none.
-func (t *table) recipeOf(name string) string {
-	f, err := recipe.Builtin()
-	if err != nil {
-		return ""
-	}
+// recipeOf is the model whose recipe model name is made by: name when the recipes f have one
+// for it, else that of the model it extends (and so on); "" for none.
+func (t *table) recipeOf(f *recipe.File, name string) string {
 	for seen := []string{}; name != "" && !slices.Contains(seen, name); {
 		if _, ok := f.Models[name]; ok {
 			return name
@@ -31,22 +27,20 @@ func (t *table) recipeOf(name string) string {
 		if !ok {
 			return ""
 		}
-		name = e.Like
+		name = e.Extends
 	}
 	return ""
 }
 
-// applyRecipe gives model m what its recipe (of the model named by, recipeOf) says a run needs:
-// the arguments of tools/amd/iron_export_lm.py (AMDExport), the model's and each variant's.
-func applyRecipe(m *Model, by string) error {
+// applyRecipe gives model m what its recipe (of the model named by, recipeOf, in the recipes f)
+// says a run needs: the arguments of tools/amd/iron_export_lm.py (AMDExport), the model's and
+// each variant's.
+func applyRecipe(f *recipe.File, m *Model, by string) error {
 	m.Recipe = by
 	if by == "" {
 		return nil
 	}
-	f, err := recipe.Builtin()
-	if err != nil {
-		return err
-	}
+	var err error
 	// the version of what it makes for Core AI: the recipe's apple.version, as amd's below
 	if v := f.AppleVersion(by); v > 0 {
 		if _, ok := m.Targets[cache.CoreAITarget]; !ok {
@@ -135,7 +129,7 @@ func AMDCommand(m Model, vars map[string][]string, want ...string) (recipe.Comma
 	if m.Recipe == "" {
 		return recipe.Command{}, fmt.Errorf("%s has no recipe for AMD's NPU (model-recipes.yaml models.%s.amd)", m.Name, m.Name)
 	}
-	f, err := recipe.Builtin()
+	f, err := recipe.Get()
 	if err != nil {
 		return recipe.Command{}, err
 	}
@@ -156,7 +150,7 @@ func RunAMDRecipe(ctx context.Context, python []string, m Model, vars map[string
 	if err != nil {
 		return err
 	}
-	f, err := recipe.Builtin()
+	f, err := recipe.Get()
 	if err != nil {
 		return err
 	}

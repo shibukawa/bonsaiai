@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Rewrite the bf16 ple.bin of a Gemma 4 export made before --ple int8 into the int8 format
-(iron_hostple.ple_int8) and mark it in the manifest, without exporting again. The programs are
+(iron_gemma4ple.ple_int8) and mark it in the manifest, without exporting again. The programs are
 unchanged, so the two exports differ only in the table (an A/B of what the table costs on the
 NPU, docs/design/performance.md).
 
@@ -18,7 +18,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import iron_hostple  # noqa: E402
+import iron_gemma4ple  # noqa: E402
 
 
 def main(argv=None) -> int:
@@ -40,7 +40,7 @@ def main(argv=None) -> int:
         from ml_dtypes import bfloat16
 
         tmp = d / (t["file"] + ".int8")
-        iron_hostple.ple_int8(table.view(bfloat16), layers, tmp)
+        iron_gemma4ple.ple_int8(table.view(bfloat16), layers, tmp)
         del table
         os.replace(tmp, src)
         t["format"] = "int8"

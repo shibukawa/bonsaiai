@@ -40,17 +40,17 @@ func TestRecipesNameModels(t *testing.T) {
 	}
 }
 
-// A model like another is made by its recipe: the same arguments of iron_export_lm.py, of its
+// A model that extends another without a recipe of its own is made by the other's recipe: the same arguments of iron_export_lm.py, of its
 // variants too.
-func TestRecipeOfLike(t *testing.T) {
-	if _, err := userFiles(t, "version: 1\nmodels:\n  my-gptoss:\n    like: gpt-oss-20b\n    tag: mine\n"); err != nil {
+func TestRecipeOfExtends(t *testing.T) {
+	if _, err := userFiles(t, "version: 1\nmodels:\n  my-gptoss:\n    extends: gpt-oss-20b\n    tag: mine\n"); err != nil {
 		t.Fatal(err)
 	}
 	base, _ := Lookup("gpt-oss-20b")
 	m, ok := Lookup("my-gptoss")
 	if !ok || m.Recipe != "gpt-oss-20b" || !slices.Equal(m.AMDExport, base.AMDExport) ||
 		!slices.Equal(m.On(24).AMDExport, base.On(24).AMDExport) || slices.Equal(m.On(24).AMDExport, m.AMDExport) {
-		t.Errorf("like gpt-oss-20b: recipe %q, %v, on 24 GB %v", m.Recipe, m.AMDExport, m.On(24).AMDExport)
+		t.Errorf("extends gpt-oss-20b: recipe %q, %v, on 24 GB %v", m.Recipe, m.AMDExport, m.On(24).AMDExport)
 	}
 }
 

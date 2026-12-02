@@ -24,10 +24,14 @@ func staleDefined(dir string) bool {
 
 // stalePinned reports whether entry e of the export at dir is not of the bytes models.yaml pins
 // for it (by its entry's model and target, and its folder's name): an export of before a pin
-// moved. An export made by hand (no entry.json), or one nothing pins, is not.
+// moved. An export made by hand (no entry.json), or one nothing pins, is not; nor is one whose pin
+// is not taken (pinApplies: a pin of an earlier version, or of an earlier release of a model whose
+// exports are keyed by its files), which would make every export of the new one stale.
 func stalePinned(e shared.Entry, dir string) bool {
-	pin, ok := PinOf(modelNamed(e.Model), e.Target, filepath.Base(dir))
-	if !ok {
+	m := modelNamed(e.Model)
+	name := filepath.Base(dir)
+	pin, ok := PinOf(m, e.Target, name)
+	if !ok || !pinApplies(pin, m.Targets[e.Target], ImportedRecipe(m, e.Target, name)["data"]) {
 		return false
 	}
 	return e.Digest() != pin.Digest || !FormatTaken(e)

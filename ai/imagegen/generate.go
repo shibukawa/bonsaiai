@@ -126,7 +126,7 @@ func Export(dir string) (ai.Definition, error) {
 	if like == "" {
 		return ai.Definition{}, fmt.Errorf("ai/imagegen: %s is no export of a picture model (FLUX.2 klein, FLUX.3 klein, Anima, Ming-Image)", dir)
 	}
-	return ai.Definition{Like: like, Programs: map[string][]string{ProgramExport: {abs}}}, nil
+	return ai.Definition{Extends: like, Programs: map[string][]string{ProgramExport: {abs}}}, nil
 }
 
 // Generator draws pictures. It draws one at a time; others wait.

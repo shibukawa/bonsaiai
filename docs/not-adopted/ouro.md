@@ -63,7 +63,7 @@ main にそのまま残っています。
 - Go: `internal/llm/ouro/` (`arch.go`、`build.go`、`config.go`、テスト)。`internal/llm/archs` に登録されています。
 - チャットの書式: `chat.Ouro` (`ouro_template.json`)。
 - トークナイザー: `internal/tokenizer` の `gpt2Digits`。
-- AMD: `tools/amd/iron_ouro.py` (`iron_export_lm.py ouro`)。
+- AMD: `tools/amd/iron_ouro.py` (`iron_export_lm.py iron_ouro:Ouro`)。
 - 記録:
   - [model-estimation.md](../model-estimation.md) の「Ouro」の節 (評価と判断)
   - [llm-models.md](../design/llm-models.md) の「Ouro」の節 (構造と照合)

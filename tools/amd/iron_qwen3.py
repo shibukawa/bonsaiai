@@ -2,7 +2,7 @@
 on IRON's shared decoder (``iron.lm``).
 
 An application of amd/IRON kept in bonsaiai (IRON has none for Qwen3 or Qwen2), exported by
-``iron_export_lm.py qwen3`` (``qwen2``). Its shape is read from the checkpoint's ``config.json``;
+``iron_export_lm.py iron_qwen3:Qwen3`` (``qwen2``). Its shape is read from the checkpoint's ``config.json``;
 the structure follows transformers' modeling_qwen3.py and modeling_qwen2.py:
 
 - Every layer is pre-normed attention then a SwiGLU MLP (IRON's ``DecoderLayer``), RMSNorm by
@@ -19,7 +19,7 @@ residual adds and the norms are made in the GEMVs that read the norms (iron_q4.s
 without a post norm: the qkv projection, the MLP's gate and up, the head), as LFM3's sandwiches
 (iron_lfm3.py); Qwen2's biased qkv takes its norm alone and down_proj adds its residual.
 
-With install() (``iron_export_lm.py qwen3 --q4``) the attention's projections are in ``attn`` (q8 by
+With install() (``iron_export_lm.py iron_qwen3:Qwen3 --q4``) the attention's projections are in ``attn`` (q8 by
 default), the MLP's in ``mlp`` and the head in ``head`` (iron_q4's formats); the MLP's gate and up
 are one table (QGEMVGlu), the head's rows padded to whole blocks of the 8 columns, and the token
 embeddings go to the host (iron_hostple's embed.bin, as Qwen3.5's).
@@ -472,3 +472,31 @@ class Qwen2(Qwen3):
 
 if __name__ == "__main__":
     lm.main(Qwen3)
+
+
+# --- iron_export_lm.py's hooks (its module protocol: docs in iron_export_lm.py) --------------
+# What its models' exports take beyond a CausalLM's is here, not in iron_export_lm.py, which
+# every language model's export reads: a change to them changes the keys of this module's exports
+# alone (amdtools.LMHash).
+
+
+def bonsaiai_arguments(ap, name: str) -> None:
+    ap.add_argument("--q4", action="store_true",
+                    help="the MLP's projections and the head in 4 bits (q4nx, iron_q4), the token embeddings on "
+                         "the host; the attention's in --attn")
+    ap.add_argument("--attn", choices=("q8", "q4", "bf16"), default="q8",
+                    help="with --q4, the attention's projections: q8 (8.5 bits a weight), q4 or bf16")
+    ap.add_argument("--mlp", choices=("q4", "q6", "q8"), default="q4",
+                    help="with --q4, the MLP: q4nx, or q6 (6.5 bits a weight), q8")
+    ap.add_argument("--head", choices=("q4", "q6", "q8", "bf16"), default="q4",
+                    help="with --q4, the head")
+
+
+def bonsaiai_model(a, name: str):
+    if a.q4:
+        install(attn=a.attn, mlp=a.mlp, head=a.head)
+    install_cuts()
+    models = {"Qwen3": Qwen3, "Qwen2": Qwen2}
+    if name not in models:
+        raise SystemExit(f"{__name__} makes Qwen3, Qwen2, not {name}")
+    return models[name]

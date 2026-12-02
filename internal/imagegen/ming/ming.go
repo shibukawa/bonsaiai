@@ -1,5 +1,5 @@
 // Package ming draws pictures with inclusionAI's Ming-Image-0.2-Design on AMD's NPU: its language
-// model (Ling, the export of tools/amd/iron_export_lm.py bailing in text/) as the text encoder, its
+// model (Ling, the export of tools/amd/iron_export_lm.py iron_bailing:Bailing in text/) as the text encoder, its
 // DiT and VAE (tools/amd/iron_ming_dit.py) in the same export.
 //
 // A picture: the prompt in Ming's chat template through Ling, hidden states 5, 12 and 20 of its

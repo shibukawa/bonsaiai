@@ -1,7 +1,7 @@
 """Qwen3.5 / Qwen3.6 text models (``qwen3_5``, ``qwen3_5_moe``) on IRON's shared decoder (``iron.lm``).
 
 An application of amd/IRON kept in bonsaiai (IRON has none for Qwen3.5), exported by
-``iron_export_lm.py qwen35``. Its shape is read from the checkpoint's ``config.json`` (the
+``iron_export_lm.py iron_qwen35:Qwen35``. Its shape is read from the checkpoint's ``config.json`` (the
 root, or its ``text_config``); the structure follows transformers' modeling_qwen3_5.py:
 
 - ``layer_types``: ``linear_attention`` layers are Gated DeltaNet (``GatedDeltaNet``),
@@ -890,3 +890,36 @@ def moe_class(base, layers: int):
 if __name__ == "__main__":
     lm.main(Qwen35)
 
+
+# --- iron_export_lm.py's hooks (its module protocol: docs in iron_export_lm.py) --------------
+# What its models' exports take beyond a CausalLM's is here, not in iron_export_lm.py, which
+# every language model's export reads: a change to them changes the keys of this module's exports
+# alone (amdtools.LMHash).
+
+
+def bonsaiai_arguments(ap, name: str) -> None:
+    ap.add_argument("--q4", action="store_true",
+                    help="the MLP's projections and the head in 4 bits (q4nx, iron_q4), the token embeddings on "
+                         "the host; the attention's in --attn")
+    ap.add_argument("--attn", choices=("q8", "q4", "bf16"), default="q8",
+                    help="with --q4, the attention's projections: q8 (8.5 bits a weight), q4 or bf16")
+    ap.add_argument("--mlp", choices=("q4", "q6", "q8"), default="q4",
+                    help="with --q4, the MLP: q4nx, or q6 (6.5 bits a weight), q8")
+    ap.add_argument("--head", choices=("q4", "q6", "q8", "bf16"), default="q4",
+                    help="with --q4, the head")
+    ap.add_argument("--expert-places", type=int, default=None, metavar="N",
+                    help="with --q4, N places of an expert's tables a layer (Qwen3.6: at most its 256; iron_qwen35.POOL), the experts in experts.bin "
+                         "and copied into a place when chosen (bonsaiai's pool.go)")
+
+
+def bonsaiai_model(a, name: str):
+    if a.expert_places is not None and not (name == "Qwen35Moe" and a.q4):
+        raise SystemExit("--expert-places: Qwen35Moe with --q4")
+    if a.q4:
+        install(attn=a.attn, mlp=a.mlp, head=a.head, places=a.expert_places or 0, out=a.out)
+    if name == "Qwen35":
+        install_dense()
+    models = {"Qwen35": Qwen35, "Qwen35Moe": Qwen35Moe}
+    if name not in models:
+        raise SystemExit(f"{__name__} makes Qwen35, Qwen35Moe, not {name}")
+    return models[name]

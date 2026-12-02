@@ -42,6 +42,7 @@ func withSources(t *testing.T, urls []string, contents ...string) (string, error
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("LOCALAPPDATA", t.TempDir())
 	t.Setenv(ModelsEnv, "")
+	t.Setenv(RecipesEnv, "")
 	t.Setenv(PolicyEnv, "")
 	if os.Getenv("BONSAIAI_CACHE") == "" {
 		t.Setenv("BONSAIAI_CACHE", t.TempDir())
@@ -159,7 +160,7 @@ func TestLikeAndAlias(t *testing.T) {
 	warn, err := userFiles(t, `version: 1
 models:
   plamo-distill-0.8b:
-    like: plamo-3-translate-0.8b
+    extends: plamo-3-translate-0.8b
     from: hf:example/plamo-distill-0.8b@abc123
     arch: plamo3
 aliases:
@@ -234,7 +235,7 @@ func TestUserErrors(t *testing.T) {
 		{"target version", "version: 1\nmodels:\n  LFM3-1.7B:\n    targets: {coreai: {version: 0}}\n", "version of 1 or more"},
 		{"bad digest", "version: 1\nmodels:\n  LFM3-1.7B:\n    sha256: {config.json: abc}\n", "64 hex"},
 		{"bad feature", "version: 1\nmodels:\n  x:\n    from: hf:a/b\n    kind: chat\n    features: [flying]\n", "flying"},
-		{"like nothing", "version: 1\nmodels:\n  x:\n    like: nothing\n", "no such model"},
+		{"like nothing", "version: 1\nmodels:\n  x:\n    extends: nothing\n", "no such model"},
 		{"with not hf", "version: 1\nmodels:\n  x:\n    from: hf:a/b\n    kind: ocr\n    with: {detector: \"s3:a/b\"}\n", "not hf:OWNER/NAME"},
 		{"with escapes", "version: 1\nmodels:\n  x:\n    from: hf:a/b\n    kind: ocr\n    with: {detector: \"hf:../b\"}\n", "not hf:OWNER/NAME"},
 		{"generation_edits chip", "version: 1\nmodels:\n  x:\n    from: hf:a/b\n    kind: image\n    npu: {apple: {sizes: {\"1:1\": 1024x1024}, edits: {\"1:1\": [\"1\"]}, generation_edits: {M9: {\"1:1\": [\"1@half\"]}}}}\n", "M9"},
@@ -293,7 +294,7 @@ func TestWith(t *testing.T) {
 	if len(m.SHA256["detector/inference.onnx"]) != 64 || len(m.SHA256["inference.onnx"]) != 64 {
 		t.Errorf("sha256 %v", m.SHA256)
 	}
-	if _, err := userFiles(t, "version: 1\nmodels:\n  my-ocr:\n    like: PP-OCRv6-small\n    tag: mine\n"); err != nil {
+	if _, err := userFiles(t, "version: 1\nmodels:\n  my-ocr:\n    extends: PP-OCRv6-small\n    tag: mine\n"); err != nil {
 		t.Fatal(err)
 	}
 	if m, _ := Lookup("my-ocr"); m.With["detector"] == "" {
@@ -343,7 +344,7 @@ func TestUserModelsFileEnv(t *testing.T) {
 func TestExportsPins(t *testing.T) {
 	d1, d2 := "sha256:"+strings.Repeat("1", 64), "sha256:"+strings.Repeat("2", 64)
 	base := "version: 1\nmodels:\n  LFM3-1.7B:\n    machine: 8\n    exports:\n      amd-xdna2:\n        a.amd-npu2: v0-11111111 " + d1 + "\n        b.amd-npu2: v1 " + d1 + "\n"
-	over := "version: 1\nmodels:\n  LFM3-1.7B:\n    exports:\n      amd-xdna2:\n        b.amd-npu2: v2 " + d2 + "\n  mine:\n    like: LFM3-1.7B\n"
+	over := "version: 1\nmodels:\n  LFM3-1.7B:\n    exports:\n      amd-xdna2:\n        b.amd-npu2: v2 " + d2 + "\n  mine:\n    extends: LFM3-1.7B\n"
 	if _, err := withSources(t, nil, base, over); err != nil {
 		t.Fatal(err)
 	}

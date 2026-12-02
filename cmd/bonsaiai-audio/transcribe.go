@@ -122,7 +122,7 @@ func (c *TranscribeCmd) use(st ai.Store) (ai.Use[*speech.Transcriber], []ai.Defi
 	if d.Programs == nil && d.Settings == nil && d.Device == "" {
 		return use, defs, nil
 	}
-	d.Like = use.Name()
+	d.Extends = use.Name()
 	return speech.Transcribe(d.ID()), append(defs, d), nil
 }
 

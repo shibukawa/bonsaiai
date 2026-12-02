@@ -281,7 +281,7 @@ func exportAMD(ctx context.Context, python []string, m Model, out string, logf f
 	// arguments of this generation
 	args := append([]string{m.AMDExport[0], ck, ExportOut}, m.AMDExport[1:]...)
 	var steps []recipe.Step
-	if f, err := recipe.Builtin(); err == nil {
+	if f, err := recipe.Get(); err == nil {
 		args = append(args, f.AMDExtra(m.Recipe, AMDGeneration)...)
 		steps = f.AMDFinish(m.Recipe)
 	}

@@ -277,7 +277,7 @@ Core AI だけで動く ([apple-coreai.md](apple-coreai.md))。Go の変換器�
 - 形式 (CPU、`-f16`、モデル全体を HF の fp32 と比べる、30 トークン): lut8 KL 0.023 (argmax 25/30)、lut6 0.18 (23/30)、lut4 5.1 (3/30、
   使えない)、int8 0.006 (29/30)。既定は lut8 (Intel は int8)。1 トークンに 4 回読む重みは、丸めの誤差が積み重なる。48 層で 192 回になる 2.6B はさらに失う: lut8 で KL 0.13
   (argmax 27/30)、int8 で 0.067 (26/30)。models.yaml には入れていない。
-- AMD (`iron_export_lm.py ouro`): IRON の `SandwichLayer` に Ouro の norm の名前を付け替えて使う。`Ouro.layer` が `model.layers` を
+- AMD (`iron_export_lm.py iron_ouro:Ouro`): IRON の `SandwichLayer` に Ouro の norm の名前を付け替えて使う。`Ouro.layer` が `model.layers` を
   回ごとに 1 度ずつ動かし (`self.layers` はそれを 4 回並べたもの)、2 回目以降には回ごとの `KVCache` を call 経由で渡し
   (`passes.P.layers.L.cache.*`。ランタイムは名前の `.cache.` でキャッシュと見なす)、回の間に `model.norm` を入れる。MLP と head は q6 (ホストで丸めたときの KL は q4 0.130、q6 0.013)。NPU では
   (`ironlm -forced` と `forced_logits.py`、64 行) q6 で KL 0.026 (1 位の一致 98.4 %)、bf16 で 0.0022 (98.4 %)。詳しくは [amd-llm.ja.md](amd-llm.ja.md)。

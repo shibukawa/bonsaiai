@@ -1,7 +1,7 @@
 """PLaMo 3 (Preferred Networks' Plamo3ForCausalLM, e.g. pfnet/plamo-3-translate-2b) on IRON's shared decoder (``iron.lm``).
 
 An application of amd/IRON kept in bonsaiai (IRON has none for PLaMo 3), exported by
-``iron_export_lm.py plamo3`` like LFM3's (iron_lfm3.py). Its shape is read from
+``iron_export_lm.py iron_plamo3:Plamo3`` like LFM3's (iron_lfm3.py). Its shape is read from
 the checkpoint's ``config.json``; the structure follows its ``modeling_plamo.py``:
 
 - Each layer is sandwich-normed: ``pre_mixer_norm``, the attention (``mixer``),
@@ -27,7 +27,7 @@ the checkpoint's ``config.json``; the structure follows its ``modeling_plamo.py`
 Checkpoints without a tokenizer.json (PLaMo's is tokenizer.jsonl) load with no
 tokenizer: IRON's command line then takes token ids only, and bonsaiai tokenizes.
 
-With install() (``iron_export_lm.py plamo3 --q4``) the MLP's projections and the head are
+With install() (``iron_export_lm.py iron_plamo3:Plamo3 --q4``) the MLP's projections and the head are
 q4nx, the attention's in ``attn`` (q8 by default; iron_q4's formats), the fused ``qkv_proj`` and
 ``gate_up_proj`` each one weight cut into its runs of rows by column block (iron_q4.q_rows). The
 token embeddings, a weight of their own (0.55 GB of 2B's bf16), go to the host as Gemma 4's do
@@ -284,3 +284,26 @@ class Plamo3(CausalLM):
 
 if __name__ == "__main__":
     lm.main(Plamo3)
+
+
+# --- iron_export_lm.py's hooks (its module protocol: docs in iron_export_lm.py) --------------
+# What its models' exports take beyond a CausalLM's is here, not in iron_export_lm.py, which
+# every language model's export reads: a change to them changes the keys of this module's exports
+# alone (amdtools.LMHash).
+
+
+def bonsaiai_arguments(ap, name: str) -> None:
+    ap.add_argument("--q4", action="store_true",
+                    help="the MLP's projections and the head in 4 bits (q4nx, iron_q4), the token embeddings on "
+                         "the host; the attention's in --attn")
+    ap.add_argument("--attn", choices=("q8", "q4", "bf16"), default="q8",
+                    help="with --q4, the attention's projections: q8 (8.5 bits a weight), q4 or bf16")
+
+
+def bonsaiai_model(a, name: str):
+    if a.q4:
+        install(attn=a.attn)
+    models = {"Plamo3": Plamo3}
+    if name not in models:
+        raise SystemExit(f"{__name__} makes Plamo3, not {name}")
+    return models[name]

@@ -15,7 +15,7 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/tokenizer"
 )
 
-// A d1 model on AMD's NPU is an export of tools/amd/iron_export_lm.py d1 (d1omni for d1-Omni,
+// A d1 model on AMD's NPU is an export of tools/amd/iron_export_lm.py iron_d1:D1Vl (d1omni for d1-Omni,
 // tools/amd/iron_d1.py): LFM3-VL's (LFM3-Omni's) export whose prompt chunk reads the whole
 // prompt from position 0, the full attention layers both ways, and gives the final hidden state
 // of its last row; its towers and placed chunk are LFM3-VL's (LFM3-Omni's). A question is one
@@ -201,7 +201,7 @@ func (m *Model) answerAMD(ctx context.Context, q Question, ids []int32, groups [
 		return Answer{}, err
 	}
 	if len(h) != m.cfg.HiddenSize {
-		return Answer{}, fmt.Errorf("systemone: the export gave %d values, not the hidden state of %d (an export of tools/amd/iron_export_lm.py d1)", len(h), m.cfg.HiddenSize)
+		return Answer{}, fmt.Errorf("systemone: the export gave %d values, not the hidden state of %d (an export of tools/amd/iron_export_lm.py iron_d1:D1Vl)", len(h), m.cfg.HiddenSize)
 	}
 	logits := make([]float64, len(groups))
 	for gi, g := range groups {

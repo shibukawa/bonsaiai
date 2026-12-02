@@ -83,7 +83,7 @@ func init() {
 		}
 		// and the decoder's export of each of the recipe's rewrites (model-recipes.yaml), for
 		// the chips of each
-		recipes, err := recipe.Builtin()
+		recipes, err := recipe.Get()
 		if err != nil {
 			return err
 		}

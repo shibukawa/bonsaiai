@@ -14,8 +14,8 @@ How BonsaiAI finds, downloads, converts, shares and removes models. This file is
 ### Files and overrides
 
 - The built-in [models.yaml](../../models.yaml) is embedded in BonsaiAI. Files read over it, in order: the machine's (`/etc/bonsaiai/models.yaml`; macOS `/Library/Application Support/bonsaiai/models.yaml`; Windows `%ProgramData%\bonsaiai\models.yaml`), the user's (`~/.config/bonsaiai/models.yaml`; Windows `%LOCALAPPDATA%\bonsaiai\models.yaml`), `BONSAIAI_MODELS` (comma separated), `--models FILE` (`-models` outside bonsaiai-chat). Loaded by `chat.LoadModels` (`internal/chat/table.go`).
-- A later file changes only the fields it writes. A vendor table (`device`, `memory`, `bytes`) changes only the vendors it names. `variants` it names are replaced. `remove: true` drops a model or a use's column. A model override with no `from` or `like` for an unknown name is skipped with a warning.
-- `like: OTHER` copies another model's fields except `tag` and `sha256` (the files may be of another repository). So a `like` model must pin its own `sha256`, or it has no recipe key and is never shared (MOSS-SoundEffect-v2.0-lut8 had this).
+- A later file changes only the fields it writes. A vendor table (`device`, `memory`, `bytes`) changes only the vendors it names. `variants` it names are replaced. `remove: true` drops a model or a use's column. A model override with no `from` or `extends` for an unknown name is skipped with a warning.
+- `extends: OTHER` copies another model's fields except `tag` and `sha256` (the files may be of another repository). So an `extends` model must pin its own `sha256`, or it has no recipe key and is never shared (MOSS-SoundEffect-v2.0-lut8 had this).
 
 ### Selection
 

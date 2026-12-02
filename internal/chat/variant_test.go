@@ -160,7 +160,7 @@ models:
     variants:
       32: {context: 8192}
   my-qwen:
-    like: Qwen3-1.7B
+    extends: Qwen3-1.7B
     tag: mine
     paged: 1024
 `)

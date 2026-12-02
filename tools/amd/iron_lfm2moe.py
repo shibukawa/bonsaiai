@@ -1,7 +1,7 @@
 """LFM2-MoE (Liquid AI's Lfm2MoeForCausalLM, LiquidAI/LFM2-8B-A1B) on IRON's shared decoder (``iron.lm``).
 
 An application of amd/IRON kept in bonsaiai (IRON has none for LFM2-MoE), exported by
-``iron_export_lm.py lfm2moe``. Its shape is read from the checkpoint's ``config.json``; the
+``iron_export_lm.py iron_lfm2moe:Lfm2Moe``. Its shape is read from the checkpoint's ``config.json``; the
 structure follows transformers' modeling_lfm2_moe.py:
 
 - ``layer_types``: ``conv`` layers are LFM2's gated short convolution (iron_lfm3.ShortConv),
@@ -46,7 +46,7 @@ one table each, iron_moeprobe.gu_table; down one each).
   those a decode step, a pass of rows or a pass of slots chose into places (pool.go) and gives
   the operators the places' offsets.
 
-With install() (``iron_export_lm.py lfm2moe --q4``) the attention's and the convolutions'
+With install() (``iron_export_lm.py iron_lfm2moe:Lfm2Moe --q4``) the attention's and the convolutions'
 projections are in ``attn`` and ``conv`` (q8 by default), the dense MLPs' in ``mlp`` (q8) and the
 head in ``head`` (q8); the experts are q4nx whatever install says; the token embeddings go to the
 host (iron_hostple's embed.bin).
@@ -1279,3 +1279,37 @@ def moe_class(base, layers: list):
 
 if __name__ == "__main__":
     lm.main(Lfm2Moe)
+
+
+# --- iron_export_lm.py's hooks (its module protocol: docs in iron_export_lm.py) --------------
+# What its models' exports take beyond a CausalLM's is here, not in iron_export_lm.py, which
+# every language model's export reads: a change to them changes the keys of this module's exports
+# alone (amdtools.LMHash).
+
+
+def bonsaiai_arguments(ap, name: str) -> None:
+    ap.add_argument("--q4", action="store_true",
+                    help="the MLP's projections and the head in 4 bits (q4nx, iron_q4), the token embeddings on "
+                         "the host; the attention's in --attn")
+    ap.add_argument("--attn", choices=("q8", "q4", "bf16"), default="q8",
+                    help="with --q4, the attention's projections: q8 (8.5 bits a weight), q4 or bf16")
+    ap.add_argument("--conv", choices=("q8", "q4", "bf16"), default="q8",
+                    help="with --q4, the short convolutions' projections (in_proj, out_proj)")
+    ap.add_argument("--mlp", choices=("q4", "q6", "q8"), default="q4",
+                    help="with --q4, the MLP: q4nx, or q6 (6.5 bits a weight), q8")
+    ap.add_argument("--head", choices=("q4", "q6", "q8", "bf16"), default="q4",
+                    help="with --q4, the head")
+    ap.add_argument("--expert-places", type=int, default=None, metavar="N",
+                    help="with --q4, N places of an expert's tables a layer (8 to its 32; iron_lfm2moe.POOL), the experts in experts.bin "
+                         "and copied into a place when chosen (bonsaiai's pool.go)")
+
+
+def bonsaiai_model(a, name: str):
+    if a.expert_places is not None and not a.q4:
+        raise SystemExit("--expert-places: with --q4")
+    if a.q4:
+        install(attn=a.attn, conv=a.conv, mlp=a.mlp, head=a.head, places=a.expert_places or 0, out=a.out)
+    models = {"Lfm2Moe": Lfm2Moe}
+    if name not in models:
+        raise SystemExit(f"{__name__} makes Lfm2Moe, not {name}")
+    return models[name]

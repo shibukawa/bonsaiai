@@ -156,7 +156,7 @@ BonsaiAI のエンジンは、ロジットを受け取ってホストで標本�
 
 - デコード: 1 トークンを入れて **ロジット** を返す
 - 投機的デコードの確認: k トークンを入れて k 行のロジットを返す (プロンプトの塊を全行のロジットを返す形にしたもの)。**測った結果、プロンプトの版の流用では行数によらずデコード 4.5〜8 ステップ分かかり得にならない (design.md 16.54)。デコードと同じ演算で k 行を処理する版が IRON 側に要る**
-- プロンプト: 塊を入れて最後の行のロジットを返す。Gemma 4 は KV を共有する層 (E2B の後ろ 20 層、E4B の 18 層) を最後の行だけに通す (`tools/amd/iron_gemma4.py`、design.md 16.80)。キャッシュは IRON のままと同じで、4K のプロンプトは E2B (bf16、q4 とも) で 2.3 倍速く電力量 −56 %、E4B で 1.7 倍、−40 %。IRON のままの版は `iron_export_lm.py gemma4full` (`gemma4mmfull`)
+- プロンプト: 塊を入れて最後の行のロジットを返す。Gemma 4 は KV を共有する層 (E2B の後ろ 20 層、E4B の 18 層) を最後の行だけに通す (`tools/amd/iron_gemma4.py`、design.md 16.80)。キャッシュは IRON のままと同じで、4K のプロンプトは E2B (bf16、q4 とも) で 2.3 倍速く電力量 −56 %、E4B で 1.7 倍、−40 %。IRON のままの版は `iron_export_lm.py iron_gemma4:Gemma4Full` (`gemma4mmfull`)
 
 デバイスでのサンプリング (ロジットをホストに読まない分速い) は、まず測ってから。ロジットは Gemma 4 なら 262144 × bf16 = 512 KiB で、50 GB/s の DRAM では読み出しは問題にならない。
 
@@ -329,7 +329,7 @@ IRON の arena (bank) とグラフのバッファは amdxdna の BO_SHARE (shmem
 したこと:
 
 - **Anima: 段ごとに読み込む** (`internal/imagegen/anima`): テキスト、DiT、VAE の 10 段は同時には走らないので、走るときに読み込み、終わったら放す。最大は DiT の 5.0 GiB (DiT の重みを q8 にして 3.4 GiB、13 節)。絵はビット単位で同じ。読み込みはページキャッシュから 1 枚あたり数秒 (VAE の段は特徴マップが大半で、像のファイルは 0.16 GB)
-- **Gemma 4: PLE をホストに** (`tools/amd/iron_hostple.py`、`iron.HostTable`): PLE は 1 トークンに 1 行 (E2B で 35 層 × 256 × bf16 = 17.5 KiB) しか読まないのに、表全体が固定されていた。表はファイル `ple.bin` (語彙 × 層 × 256、スケールと目印の行の置き換えは IRON の `load_state_dict` と同じ) のまま置き、デバイスには `bonsaiai_ple_rows` (層 × 塊の行 × 256、E2B で 18 MB) だけを持つ。ホストは呼び出しの前にトークンの行を読み (`ReadAt`、ページキャッシュ) その順に書き、層はその行を順に読む。gather がなくなるだけで計算は同じ: E2B の生成は 19 トークンの質問と 2483 トークン (塊 3 つ) の要約で古い書き出しと一字一句同じ、速さも同じ (6.1 トークン/秒、塊は 3072 から 6.29 秒 / 古いもの 6.34 秒)
+- **Gemma 4: PLE をホストに** (`tools/amd/iron_gemma4ple.py`、表の書き出しは `iron_hostple.py`、`iron.HostTable`): PLE は 1 トークンに 1 行 (E2B で 35 層 × 256 × bf16 = 17.5 KiB) しか読まないのに、表全体が固定されていた。表はファイル `ple.bin` (語彙 × 層 × 256、スケールと目印の行の置き換えは IRON の `load_state_dict` と同じ) のまま置き、デバイスには `bonsaiai_ple_rows` (層 × 塊の行 × 256、E2B で 18 MB) だけを持つ。ホストは呼び出しの前にトークンの行を読み (`ReadAt`、ページキャッシュ) その順に書き、層はその行を順に読む。gather がなくなるだけで計算は同じ: E2B の生成は 19 トークンの質問と 2483 トークン (塊 3 つ) の要約で古い書き出しと一字一句同じ、速さも同じ (6.1 トークン/秒、塊は 3072 から 6.29 秒 / 古いもの 6.34 秒)
   - コマンドの分け方: IRON は 1 コマンドのスクラッチパッドの語が 32 を超えるところでコマンドを切る。PLE の gather は語を多く使っていたのでプロンプトは 15 コマンドだったが、なくすと 7 コマンドになり、1 つが 3072 から 3.7 秒 (amdxdna の打ち切りに近い) で、制御コードもデコードのものと並んでヒープに入らなかった (`ENOSPC`)。書き出しのときだけ上限を 24 語にして 50 コマンドにした (最長 381 ms)。ホストステップでは切れない (デコードが送り込むプロンプトの版はホストステップを持てない)
   - Go 側はヒープが足りないとき (`ENOSPC`) デコードのランを放してやり直す (IRON と同じ)
   - E4B: 863 トークンの要約で古い書き出しと一字一句同じ、デコード 3.7 トークン/秒も同じ。2483 トークン (塊 3 つ) は古い書き出しでは 2 つめの塊の最初のコマンドが 61 秒止まって `ERT_CMD_STATE_TIMEOUT` になる (2 回とも。原因は調べていない) が、新しい書き出し (62 コマンド) は通る。画像と音声の E2B (`gemma4mm`) は、画像 1 枚の説明と次の質問の答えが古い書き出しと同じ
@@ -353,7 +353,7 @@ IRON の arena (bank) とグラフのバッファは amdxdna の BO_SHARE (shmem
 
 ## 13. 4 ビットと 8 ビットの重み (q4nx、q8) (2026-11-05)
 
-`iron_export_lm.py gemma4 ... --q4` で、Gemma 4 の MLP (gate、up、down) と出力の行列を 4 ビット (q4nx)、注意の射影 (q、k、v、o) を 8 ビット (q8) にする。`--attn q4|bf16` で注意を 4 ビットか bf16 にもできる。
+`iron_export_lm.py iron_gemma4:Gemma4Tail ... --q4` で、Gemma 4 の MLP (gate、up、down) と出力の行列を 4 ビット (q4nx)、注意の射影 (q、k、v、o) を 8 ビット (q8) にする。`--attn q4|bf16` で注意を 4 ビットか bf16 にもできる。
 
 形式 (どちらもブロックは出力 32 × 入力 256、並びは `flm.DequantBFP` が読む順で、出力 64 ずつの列ブロックが連続。デコードとプロンプトは同じバイト列を読む):
 
@@ -396,7 +396,7 @@ KL は、英語 (README) と日本語 (この文書) の 656 トークンの文�
 
 デコードの残り約 125 ms のうち、重みを読む GEMV は 30 ms 余り。残りは注意 (IRON は 4096 の文脈全体を読む) と小さな演算の積み重ねで、ここからの速さは GEMV の外にある。
 
-### PLaMo 3 Translate 2B (`iron_export_lm.py plamo3 --q4`、2026-11-06)
+### PLaMo 3 Translate 2B (`iron_export_lm.py iron_plamo3:Plamo3 --q4`、2026-11-06)
 
 Gemma 4 と同じ形式で、MLP (`gate_up_proj`、`down_proj`) と出力の行列 (`lm_head`) を q4nx、注意の射影 (`qkv_proj`、`o_proj`) を q8 (`--attn q4|bf16` も同じ) にする。埋め込み (`embed_tokens`、0.55 GB) は出力の行列と別の重みで、PLE と同じくホストの表 (`embed.bin`、12 節) にする (埋め込みの尺度はない)。形はどれも出力 64 × 入力 512 で割り切れる (隠れ層 2560、中間 10240、q 3072、k と v 512、語彙 107520)。
 
@@ -424,7 +424,7 @@ Ryzen AI 9 365、文脈 8192、塊 1024 (別のセッションの PyTorch が 8 
 
 訳文 44 文 (英 → 日 20、日 → 英 20、中国語と韓国語 4、貪欲) のうち 36 文が bf16 と一字一句同じ。違う 8 文はどれも正しい訳の言い換え (「数千人もの人々が」→「数千人が」、「I'm already booked」→「I already have plans」など)。訳文の側の KL は Gemma 4 E2B の README での 0.097 の 10 分の 1 で、翻訳は 4 ビットに強い。PLaMo 3 は重みを読む時間がデコードの大半 (bf16 で 5.8 GB/トークン) なので、Gemma 4 E2B (6.1 → 7.9) より速さが伸びた。
 
-### LFM3 とその多モーダル (`iron_export_lm.py lfm3 / lfm3vl / lfm3audio / lfm3omni --q4`、2026-11-06)
+### LFM3 とその多モーダル (`iron_export_lm.py iron_lfm3:Lfm3 / lfm3vl / lfm3audio / lfm3omni --q4`、2026-11-06)
 
 MLP (`w1`、`w3`、`w2`) と出力の行列を q4nx、全注意とスライディング窓の層の射影 (`q`、`k`、`v`、`o` と、ヘッドごとのゲートを列に繰り返した重み) と短い畳み込みの射影 (`in_proj`、`out_proj`) を q8 にする (`--attn`、`--conv` で q4 か bf16 にもできる)。出力の行列は埋め込みと共有なので、Gemma 4 と同じく埋め込みはホストの表 (`embed.bin`、0.49 GiB) にする (尺度はない)。`in_proj` は B、C、x の 3 つの行の範囲を 1 つの重みのまま量子化し、PLaMo 3 と同じ `Linear.split` の差し替えで切る。形はどれも出力 64 × 入力 512 で割り切れる (隠れ層 2048、中間 7680、k と v 512、語彙 128000)。LFM3-VL、Audio、Omni は本体 (`iron_lfm3.Lfm3`) が同じなので同じ設定がそのまま効き、塔は bf16 のまま。プロンプトは 18 コマンド (bf16 は 12。`SCRATCHPAD_WORDS` 24)。書き出しは約 3 分。
 
@@ -516,7 +516,7 @@ AIE のコアは丸めのモードが切り捨て (負の無限大へ) のまま
 
 ```
 ~/.cache/bonsaiai/dev/ref-venv/bin/python tools/amd/q4_gptq.py gemma4 ~/models/gemma-4-E2B-it OUT   # E2B 約 40 分、LFM3 約 25 分 (CPU 20 スレッド)
-python tools/amd/iron_export_lm.py gemma4 ~/models/gemma-4-E2B-it EXPORT --q4 --q4-codes OUT/codes
+python tools/amd/iron_export_lm.py iron_gemma4:Gemma4Tail ~/models/gemma-4-E2B-it EXPORT --q4 --q4-codes OUT/codes
 ```
 
 - `q4_gptq.py` (ref-venv の PyTorch と Hugging Face、CPU の fp32): 書き出しの既定と同じ部分 (MLP と出力の行列を q4nx、注意と LFM3 の畳み込みを q8) を量子化し、bf16 の重みとの KL を評価の文で測る。q8 の部分は先に丸めておき、層を 8〜9 個ずつ順に校正する (後の層は前の層が量子化された入力を見る)。出力の行列は最後に 1 パス。`--method rtn` で丸めだけ、`--method codes --codes DIR` で書いた符号を測る
@@ -604,7 +604,7 @@ GPTQ で q4 の誤差は約半分になり、潜在の cosine は q8 との差�
 
 q8 と同じブロックと並びで符号を 6 ビット (−31〜31) にした形式 (`iron_q4.quantize6`、`kernels/q6_mv.cc`)。符号の下位 4 ビットを q4nx と同じニブルに、上位 2 ビットを 128 個ごとに 32 バイトに置く。6.5 ビット/重み。GEMV は q8 とほぼ同じ時間 (8192 × 2048 で 0.42〜0.47 ms、q8 0.43〜0.50 ms、q4 0.30〜0.35 ms: 上位ビットの取り出しで律速) なので、得るのはメモリと精度 (重みの相対 RMS 誤差 q4 0.071、q6 0.022、q8 0.005)。
 
-- 小さい Qwen3.5 (0.8B、2B) の MLP と出力の行列: q4 では GPL の KL が 0.34 / 0.16 に崩れる (GPTQ でも 0.30) が、q6 で 0.044 / 0.019 (`iron_export_lm.py qwen35 --q4 --mlp q6 --head q6`、design.md の 16.104)。`--verify 3` も足すと下書きを確かめる版がつく (下の節)
+- 小さい Qwen3.5 (0.8B、2B) の MLP と出力の行列: q4 では GPL の KL が 0.34 / 0.16 に崩れる (GPTQ でも 0.30) が、q6 で 0.044 / 0.019 (`iron_export_lm.py iron_qwen35:Qwen35 --q4 --mlp q6 --head q6`、design.md の 16.104)。`--verify 3` も足すと下書きを確かめる版がつく (下の節)
 - Anima の DiT: `iron_anima.py --dit-attn q6 --dit-mlp q6` (上)
 - GPTQ と CPU の見積もり: `q4_gptq.py --fmt-q4 q6 --head q6`
 
@@ -1475,7 +1475,7 @@ go run ./cmd/bonsaiai-dev models package supertonic-3/amd-xdna2
 
 d1-2B と d1-Omni-2B (Liquid AI、System One API) は、それまで AMD の書き出しがなく、AMD では CPU のインタプリタ (Core ML のパッケージ、1 問 9 秒) でしか動かなかった。
 
-- **書き出し** (`tools/amd/iron_d1.py`、`iron_export_lm.py d1` / `d1omni`): 中身は LFM3-VL / LFM3-Omni と同じ構造 (`model_type` も同じ、重みの名前も同じ)。d1 の読み方 (`d1_attention: set`) に合わせて、LFM3 の書き出しを 2 か所だけ変える
+- **書き出し** (`tools/amd/iron_d1.py`、`iron_export_lm.py iron_d1:D1Vl` / `d1omni`): 中身は LFM3-VL / LFM3-Omni と同じ構造 (`model_type` も同じ、重みの名前も同じ)。d1 の読み方 (`d1_attention: set`) に合わせて、LFM3 の書き出しを 2 か所だけ変える
   - full attention の層 (`SetCache`) はプロンプトの塊の中で前後両方を見る (MHA の `causal` を切る。鍵は呼び出しの行まで)。sliding attention と短い畳み込みは因果のまま
   - 出力は最後の行の最終 norm の隠れ状態 (2048)。頭 (埋め込みと共有) は装置に置かず、ホストが答えのラベルの行と内積を取る (`iron.Model.EmbedRow`: 書き出しの `embed.bin`)。装置で語を引かない (`draw` を飛ばす)
 - **実行** (`internal/systemone/amd.go`): 1 問がプロンプトの塊 1 回、位置 0 から。だから 1 問は塊 (`--prefill-chunk 1024`、`--max-seq-len 1024`) 以内。画像と音声は LFM3-VL / Omni の塔と placed の塊をそのまま使う。塔は結果を 1 つしか持たないので、1 つの要求で画像 1 枚と音声 1 本 (話した質問を含む) まで。塔は要求ごとに 1 回

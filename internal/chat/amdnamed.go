@@ -129,7 +129,7 @@ func AMDPictureExportOf(ctx context.Context, m Model, tool string, size int, hav
 		return d, nil
 	}
 	how := ""
-	if f, err := recipe.Builtin(); err == nil {
+	if f, err := recipe.Get(); err == nil {
 		if r, ok := f.AMDOf(m.Recipe); ok {
 			how = fmt.Sprintf(" (model-recipes.yaml: %s %s)", r.Script, strings.Join(r.Args, " "))
 		}
