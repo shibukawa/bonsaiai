@@ -5,24 +5,20 @@ sidebar:
   order: 2
 ---
 
+import ImportFlow from "../../../components/ImportFlow.astro";
+
 A model whose structure BonsaiAI already runs (a fine-tune, a distillation, a new release of a known architecture) needs no code: a definition is enough. The `bonsaiai-dev models` commands take it from a Hugging Face repository to a model every command and app can name, each step telling the next.
 
-```
-inspect ─▶ new ─▶ verify ─▶ package ─▶ run it
-no weights  the     the files   the NPU's   bonsaiai-chat -m NAME
-downloaded  entry   as they are conversion
-   │
-   └─ code needed: port the architecture first
-```
+<ImportFlow lang="en" />
 
 ## A walk through
 
 ```sh
 # 1. Does it run by a definition alone, and which model is it like? (reads no weights)
-bonsaiai-dev models inspect hf:acme/lfm3-1.7b-ja-distill
+bonsaiai-dev models inspect https://huggingface.co/acme/lfm3-1.7b-ja-distill
 
 # 2. Write its entry into your definitions, as differences over the model it is like
-bonsaiai-dev models new hf:acme/lfm3-1.7b-ja-distill --extends auto
+bonsaiai-dev models new https://huggingface.co/acme/lfm3-1.7b-ja-distill --extends auto
 
 # 3. See the definition and recipe as every command will read them
 bonsaiai-dev models check lfm3-1.7b-ja-distill
@@ -37,7 +33,7 @@ bonsaiai-dev models package lfm3-1.7b-ja-distill
 bonsaiai-chat -m lfm3-1.7b-ja-distill "こんにちは"
 ```
 
-The repository may be written `hf:OWNER/NAME[@REVISION]` or as the address of its page (`https://huggingface.co/OWNER/NAME`, with `/tree/REV` and the like).
+Give the repository as the address of its page on Hugging Face, as a browser shows it (`/tree/REVISION` and the like work too). `hf:OWNER/NAME[@REVISION]` is the short form.
 
 ## What each step checks
 

@@ -5,24 +5,20 @@ sidebar:
   order: 2
 ---
 
+import ImportFlow from "../../../../components/ImportFlow.astro";
+
 BonsaiAI がすでに動かせる構造のモデル (ファインチューン、蒸留、知っているアーキテクチャの新しい版) は、コードを書かずに定義だけで足せます。`bonsaiai-dev models` のコマンドが、Hugging Face のリポジトリから、どのコマンドやアプリからも名前で使えるモデルまでを、1 段ずつ次に渡しながら進めます。
 
-```
-inspect ─▶ new ─▶ verify ─▶ package ─▶ 動かす
-重みは      定義の   ファイルを   NPU 向けの   bonsaiai-chat -m NAME
-落とさない  項目     そのまま確認  変換
-   │
-   └─ コードが要る: 先にアーキテクチャを移植
-```
+<ImportFlow lang="ja" />
 
 ## 通しての例
 
 ```sh
 # 1. 定義だけで動くか、どのモデルに近いか (重みは読まない)
-bonsaiai-dev models inspect hf:acme/lfm3-1.7b-ja-distill
+bonsaiai-dev models inspect https://huggingface.co/acme/lfm3-1.7b-ja-distill
 
 # 2. 近いモデルとの差分として、自分の定義に項目を書く
-bonsaiai-dev models new hf:acme/lfm3-1.7b-ja-distill --extends auto
+bonsaiai-dev models new https://huggingface.co/acme/lfm3-1.7b-ja-distill --extends auto
 
 # 3. どのコマンドも読むとおりの、定義とレシピを見る
 bonsaiai-dev models check lfm3-1.7b-ja-distill
@@ -37,7 +33,7 @@ bonsaiai-dev models package lfm3-1.7b-ja-distill
 bonsaiai-chat -m lfm3-1.7b-ja-distill "こんにちは"
 ```
 
-リポジトリは `hf:OWNER/NAME[@REVISION]` か、ページのアドレス (`https://huggingface.co/OWNER/NAME`、`/tree/REV` なども) で書けます。
+リポジトリは、ブラウザーに出る Hugging Face のページのアドレスで渡します (`/tree/REVISION` なども使えます)。短く `hf:OWNER/NAME[@REVISION]` とも書けます。
 
 ## 各段で確かめること
 
