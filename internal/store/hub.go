@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -18,6 +19,11 @@ import (
 // (models.yaml's hub): a Mac reads the commit of coreai-<its architecture>, else of apple; a
 // machine with AMD's NPU the commit of amd-xdna2. They are read after the sources and the
 // bundled models, and before the models' own repositories, read only.
+//
+// A repository also holds, as a source does under original/, the small files of the
+// repositories its model is converted from (config.json, the chat template; not the weights:
+// bonsaiai-dev models hf push), with their bonsaiai-lock.json: what a run reads beside the
+// conversions, so that one runs from Hugging Face's conversions alone.
 
 // HubEnv=false keeps bonsaiai from reading the converted models on Hugging Face (they are made
 // here, or come from the sources, instead). HuggingFaceEnv=false keeps it off them too.
@@ -41,10 +47,13 @@ type HubAuth func(ctx context.Context, repo string, status int, sent string) (st
 var (
 	hubMu     sync.RWMutex
 	hubModels map[string][]HubRepo // by model, the repositories in the order they are read
-	hubArch   func() string        // this Mac's architecture of the Neural Engine (h14g)
-	hubAuth   HubAuth
-	hubTokens = map[string]string{}  // by repository, the token it took
-	hubStores = map[string]*WebDAV{} // by REPO@COMMIT
+	// hubOriginals are, by a repository models are converted from (OWNER/NAME), the models
+	// converted from it, in the order their repositories are read for its files
+	hubOriginals map[string][]string
+	hubArch      func() string // this Mac's architecture of the Neural Engine (h14g)
+	hubAuth      HubAuth
+	hubTokens    = map[string]string{}  // by repository, the token it took
+	hubStores    = map[string]*WebDAV{} // by REPO@COMMIT
 )
 
 // SetHub sets the repositories of the models' conversions on Hugging Face (by model, in the
@@ -55,6 +64,32 @@ func SetHub(models map[string][]HubRepo, arch func() string, auth HubAuth) {
 	hubMu.Lock()
 	hubModels, hubArch, hubAuth = models, arch, auth
 	hubMu.Unlock()
+	clearLocks()
+}
+
+// SetHubOriginals sets the models converted from each repository (OWNER/NAME: a model's own,
+// and those it reads with it): the files of original/OWNER/NAME are read from those models'
+// repositories on Hugging Face, in their order.
+func SetHubOriginals(models map[string][]string) {
+	hubMu.Lock()
+	hubOriginals = models
+	hubMu.Unlock()
+	clearLocks() // a layer's locks are by its rank, whose repositories changed
+}
+
+// originalRepos are the repositories on Hugging Face that may hold the files of repo, in the
+// order they are read: each model's of hubOriginals[repo] in turn, a repository once.
+// hubMu is held.
+func originalRepos(repo string) []HubRepo {
+	var out []HubRepo
+	for _, m := range hubOriginals[repo] {
+		for _, r := range hubModels[m] {
+			if !slices.ContainsFunc(out, func(o HubRepo) bool { return o.Repo == r.Repo }) {
+				out = append(out, r)
+			}
+		}
+	}
+	return out
 }
 
 // hubOn reports whether the converted models on Hugging Face are read.
@@ -77,6 +112,9 @@ func hubSources() []Source {
 	for _, rs := range hubModels {
 		n = max(n, len(rs))
 	}
+	for repo := range hubOriginals {
+		n = max(n, len(originalRepos(repo)))
+	}
 	hubMu.RUnlock()
 	var out []Source
 	for i := range n {
@@ -87,7 +125,10 @@ func hubSources() []Source {
 
 // Hub is a Store of the converted models on Hugging Face (docs/prebuilt.md 5): the object of
 // converted/MODEL/TARGET/REST is REST's file in TARGET of the Rank-th repository of MODEL, at
-// the commit this machine reads there. Everything else is not there. It is read only.
+// the commit this machine reads there; that of original/OWNER/NAME/REST is the file of the same
+// path in the Rank-th repository of the models converted from OWNER/NAME (originalRepos), at the
+// commit this machine reads of their conversions (any's: the files are of no target). Everything
+// else is not there. It is read only.
 type Hub struct{ Rank int }
 
 func (h Hub) String() string {
@@ -129,7 +170,13 @@ func HubPin(pins map[string]string, target, arch string) string {
 // ok false when this layer does not have it.
 func (h Hub) at(key string) (st *WebDAV, repo, rest string, ok bool, err error) {
 	parts := strings.SplitN(key, "/", 4)
-	if len(parts) < 4 || parts[0] != "converted" || !SafeKey(key) {
+	if len(parts) < 4 || !SafeKey(key) {
+		return nil, "", "", false, nil
+	}
+	if parts[0] == "original" {
+		return h.atOriginal(parts[1]+"/"+parts[2], parts[3])
+	}
+	if parts[0] != "converted" {
 		return nil, "", "", false, nil
 	}
 	hubMu.RLock()
@@ -149,6 +196,27 @@ func (h Hub) at(key string) (st *WebDAV, repo, rest string, ok bool, err error) 
 	}
 	st, err = hubStore(r.Repo, commit)
 	return st, r.Repo, parts[2] + "/" + parts[3], err == nil, err
+}
+
+// atOriginal is at of original/REPO/REST: REST of repo, the repository a model is converted from.
+func (h Hub) atOriginal(repo, rest string) (st *WebDAV, hub, key string, ok bool, err error) {
+	hubMu.RLock()
+	rs, archOf := originalRepos(repo), hubArch
+	hubMu.RUnlock()
+	if h.Rank >= len(rs) {
+		return nil, "", "", false, nil
+	}
+	r := rs[h.Rank]
+	arch := ""
+	if archOf != nil && runtime.GOOS == "darwin" {
+		arch = archOf()
+	}
+	commit := HubPin(r.Pins, "any", arch)
+	if commit == "" {
+		return nil, "", "", false, nil
+	}
+	st, err = hubStore(r.Repo, commit)
+	return st, r.Repo, OriginalKey(repo, rest), err == nil, err
 }
 
 // hubStore is the read-only store of repo at commit (its files' resolve URLs).

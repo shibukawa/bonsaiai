@@ -141,6 +141,16 @@ func TestPush(t *testing.T) {
 	if err := shared.PutEntry(ctx, shared.Sources()[0], dir); err != nil {
 		t.Fatal(err)
 	}
+	// the model's own repository's files in the source: a small one goes beside the export, the
+	// weights do not
+	const whisperRepo, whisperCommit = "openai/whisper-large-v3-turbo", "41f01f3fe87f28c78e2fbf8b568835947dd65ed9"
+	for name, body := range map[string]string{"config.json": `{"model_type":"whisper"}`, "model.safetensors": "weights"} {
+		p := filepath.Join(work, name)
+		os.WriteFile(p, []byte(body), 0o644)
+		if err := shared.PutOriginal(ctx, shared.Sources()[0], whisperRepo, whisperCommit, name, p, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	// the version written (the recipe's, models.whisper-large-v3-turbo.amd.version): it goes as vN
 	rf, err := recipe.Builtin()
@@ -167,6 +177,17 @@ func TestPush(t *testing.T) {
 			t.Error(err)
 		}
 	}
+	orig := filepath.Join(hub.dir, "me/whisper-large-v3-turbo/original", whisperRepo)
+	if b, err := os.ReadFile(filepath.Join(orig, "config.json")); err != nil || string(b) != `{"model_type":"whisper"}` {
+		t.Errorf("original config.json on the hub: %q %v", b, err)
+	}
+	if _, err := os.Stat(filepath.Join(orig, "model.safetensors")); err == nil {
+		t.Error("the weights went to the hub")
+	}
+	var lk shared.Lock
+	if b, err := os.ReadFile(filepath.Join(orig, shared.LockName)); err != nil || json.Unmarshal(b, &lk) != nil || lk.Commit != whisperCommit || len(lk.Files) != 1 {
+		t.Errorf("the lock of the original files on the hub: %+v %v", lk, err)
+	}
 	card, _ := os.ReadFile(filepath.Join(hub.dir, "me/whisper-large-v3-turbo/README.md"))
 	if !strings.Contains(string(card), "base_model: openai/whisper-large-v3-turbo") || !strings.Contains(string(card), "base_model_relation: quantized") {
 		t.Errorf("card:\n%s", card)
@@ -186,7 +207,10 @@ func TestPush(t *testing.T) {
 		t.Error("put again")
 	}
 
-	// another machine, no source: the export comes from the hub
+	// another machine, no source: the export comes from the hub. The commit pinned for Macs too,
+	// so that the small files of the model's own repository come from the hub on either
+	pinned, _ = os.ReadFile(defs)
+	os.WriteFile(defs, []byte(strings.Replace(string(pinned), "amd-xdna2: "+commit, "amd-xdna2: "+commit+"\n        apple: "+commit, 1)), 0o644)
 	t.Setenv(shared.SourceEnv, "")
 	t.Setenv("BONSAIAI_CACHE", filepath.Join(work, "cache2"))
 	if err := chat.LoadModels([]string{defs}, true, nil); err != nil {
@@ -201,8 +225,44 @@ func TestPush(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(out, "manifest.json")); string(b) != `{"kind":"whisper"}` {
 		t.Errorf("fetched %q", b)
 	}
+	// and the small file of the model's own repository, from the hub too
+	ss := shared.Sources()
+	cfg := filepath.Join(work, "fetched-config.json")
+	i, _, err := shared.FetchOriginal(ctx, ss, whisperRepo, whisperCommit, "config.json", "", cfg, nil)
+	if err != nil || !shared.IsHub(ss[i]) {
+		t.Fatalf("config.json: from layer %d, %v; want the hub", i, err)
+	}
+	if b, _ := os.ReadFile(cfg); string(b) != `{"model_type":"whisper"}` {
+		t.Errorf("config.json from the hub: %q", b)
+	}
 }
 
 // noPin drops the built-in pin of whisper's export for AMD's NPU (models.yaml's exports): the
 // tests of versions put an export of their own.
 const noPin = "    exports:\n      amd-xdna2:\n        whisper-large-v3-turbo.amd-npu2: none\n"
+
+// smallOriginal takes the configurations, templates and tokenizers of a model's own repository,
+// not its weights, nor what is too large.
+func TestSmallOriginal(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		size int64
+		want bool
+	}{
+		{"config.json", 1 << 10, true},
+		{"chat_template.jinja", 4 << 10, true},
+		{"tokenizer.json", 32 << 20, true},
+		{"vae/config.json", 1 << 10, true},
+		{"model.safetensors", 1 << 10, false},
+		{"split_files/diffusion_models/anima-turbo-v1.2.safetensors", 4 << 30, false},
+		{"pytorch_model.bin", 1 << 10, false},
+		{"model.gguf", 1 << 10, false},
+		{"big.json", 64 << 20, false},
+		{shared.LockName, 1 << 10, false},
+		{".gitattributes", 1 << 10, false},
+	} {
+		if got := smallOriginal(c.name, c.size); got != c.want {
+			t.Errorf("%s (%d bytes): %v, want %v", c.name, c.size, got, c.want)
+		}
+	}
+}
