@@ -43,6 +43,7 @@ type Convert struct {
 	Dit        string
 	TextFormat string // "": the backend's
 	DitFormat  string
+	FormatFor  []string // SUBSTRING=FORMAT (anima.ConvertOptions.FormatFor)
 	Group      int
 	QChunk     int
 }

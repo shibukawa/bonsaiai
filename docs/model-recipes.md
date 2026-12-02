@@ -192,7 +192,18 @@ models:
 - `CodeHash` は改行を LF にそろえて読む (Windows の CRLF の checkout でも同じ hash)
 - 版を上げると、手元の書き出しも作り直す。書き出しの `entry.json` の版がレシピの版と違えば、なかったものとして取り直すか作り直す (`llm.StaleExport`)。名前は変わらなくてよい
 - `convert` の値を読むのは Core AI の書き出しを作るときだけ。Core ML や Intel の書き出し、`bonsaiai-image convert` で手で作るときは、コードの既定のまま。動かすときにも要る値 (models.yaml の `npu.apple` の大きさと形式、`settings`) は models.yaml に残す。`settings` で変えたものはレシピより先に使う
-- 今 `convert` があるのは、画像のモデル (FLUX.2 klein、FLUX.3 klein、Anima: 形式とプログラムの段の数)、視覚と音声のモデル (検出、姿勢、分割、SigLIP 2、DA3、MoGe、YuNet、PP-OCR、SwiftF0、Basic Pitch: 重みの形式 `format`; Magenta: `format` と量子化 `quant`; Whisper: `quant`)
+- 今 `convert` があるのは、画像のモデル (FLUX.2 klein、FLUX.3 klein、Anima: 形式とプログラムの段の数。Anima は層ごとの形式 `format_for` も)、視覚と音声のモデル (検出、姿勢、分割、SigLIP 2、DA3、MoGe、YuNet、PP-OCR、SwiftF0、Basic Pitch: 重みの形式 `format`; Magenta: `format` と量子化 `quant`; Whisper: `quant`)
+- **層ごとの形式 (`format_for`、Anima)**: 部品の形式 (`text_format`、`dit_format`) と違う形式にするテンソルを、`"名前の一部=形式"` のリストで書く。チャットのモデルの `-format-for` と同じ規則 (`llm.Options.FormatFor`) で、当たるもののうち最後のものが勝つ。名前は変換が重みを読む名前 (`qwen.layers.N.`、`dit.llm_adapter.blocks.N.`、`dit.blocks.N.`、`dit.final_layer.`、`dit.t_embedder.` など)。番号の後ろには `.` を付ける (`dit.blocks.1` は 10〜19 にも当たる)。VAE は fp16 のまま
+  ```yaml
+  convert:
+    text_format: int8
+    dit_format: int8
+    format_for: ["dit.blocks.0.=fp16", "dit.blocks.27.=fp16", "qwen.layers.27.mlp.=lut8"]
+  ```
+  - どのテンソルにも当たらない規則 (打ち間違い、VAE だけに当たるもの) や、知らない形式があると、変換は止まる (`anima.CheckFormatFor`)
+  - 規則は書き出しの名前に入る (`…-int8-int8-f028d13a7-g4-q512-…`: 規則を並べた順の SHA-256 の頭 8 桁)。規則のない書き出しの名前は前と同じ
+  - ほかの `convert` の値と同じく、変えたら版を上げる (`go test ./internal/recipe` が止める)。`memory`、`bytes`、`disk` (models.yaml) も測り直す
+  - レシピに書く前に試すには `bonsaiai-image convert DIR -m OUT --format-for dit.blocks.0.=fp16,...` で書き出しを作り、`bonsaiai-image generate -m OUT` で描く
 - 視覚と音声の `format` は書き出しの名前にも入る (`rtmdet-…-r1-fp16-640`)。動かすときも名前を作るのでレシピを読む (組み込みのレシピ)。書き出しの場所からモデルを引くので、動かしながら作る大きさ (DA3、MoGe、YuNet、PP-OCR) も同じ値になる
 - MOSS の文のエンコーダーと DiT の形式、プログラムの分け方、fp16 に残す層は、AMD の書き出しと動かすときも読むので、コードに残す (`code` の hash が見る)。TTS (LFM3-Audio-2B-TTS) と Supertonic (Core ML で書く) もまだコード
 

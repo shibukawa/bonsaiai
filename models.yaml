@@ -838,7 +838,7 @@ models:
   # Apple's and Intel's NPU Anima is downloaded and converted on its first run
   Anima-Turbo:
     family: anima-turbo
-    tag: v1.1
+    tag: v1.2
     kind: image
     from: hf:circlestone-labs/Anima
     # the weights for non-commercial use only (the pictures may be used commercially): asked once
@@ -846,7 +846,7 @@ models:
     license: {id: circlestone-labs-non-commercial, url: "https://huggingface.co/circlestone-labs/Anima/blob/main/LICENSE.md", terms: "the weights for non-commercial use only; the pictures may be used commercially", class: non-commercial, accept: true}
     # makes NSFW pictures even with safe in the prompt: +nsfw in BONSAIAI_MODEL_ALLOWLIST picks it
     content: [nsfw]
-    file: anima-turbo-v1.1.safetensors
+    file: anima-turbo-v1.2.safetensors
     with: {diffusers: "hf:circlestone-labs/Anima-Base-v1.0-Diffusers"}
     sha256:
       split_files/text_encoders/qwen_3_06b_base.safetensors: cd2a512003e2f9f3cd3c32a9c3573f820bb28c940f73c57b1ddaa983d9223eba
@@ -854,7 +854,7 @@ models:
       diffusers/vae/diffusion_pytorch_model.safetensors: 0c8bc8b758c649abef9ea407b95408389a3b2f610d0d10fcb054fe171d0a8344
       diffusers/tokenizer/tokenizer.json: 476870a1f2fb6f6a2759a6ede2383bf9d5d738f17844563b65c91965b722ae09
       diffusers/t5_tokenizer/tokenizer.json: 2432e8aa83414a69884a5cbd54a68f528c042d1f30780affbefcbb85091f022e
-      split_files/diffusion_models/anima-turbo-v1.1.safetensors: fba11953276b57edf59d1dc4f1857ac05aa079c56f982b4d7c20298d57d3f7eb
+      split_files/diffusion_models/anima-turbo-v1.2.safetensors: 61399914175858db09b03f329a93193277a8e682077695b5ee006c12fb22be21
     machine: 8
     # AMD: the NPU's 2.4 GiB peak (the VAE's stages) and the process's 0.9 GiB, measured. Apple:
     # the peak of the footprint and the Neural Engine footprint together, 4.8 GB at 1024 x 1024 on

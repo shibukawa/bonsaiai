@@ -33,7 +33,7 @@ Current state (migration is open):
 
 | model | Apple export now |
 |---|---|
-| Anima | the eight sizes of `aspect.All` in one (`anima-turbo-v1.1-8sizes-ffe2f7fe-int8-int8-g4-q512-v7.coreai`) |
+| Anima | the eight sizes of `aspect.All` in one (`anima-turbo-v1.2-8sizes-ffe2f7fe-int8-int8-g4-q512-v7.coreai`) |
 | FLUX.2 klein | the eight sizes of `npu.apple.sizes` and five edits in one (v9: below) |
 | FLUX.3 klein | the eight sizes of `npu.apple.sizes` (FLUX.2 klein's) × text rows 80 and 160 in one (v3, 2026-11-30: below) |
 

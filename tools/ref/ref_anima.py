@@ -6,7 +6,7 @@ Reads ComfyUI's split files as the official repository ships them (the diffusion
 its LLM adapter, Qwen3-0.6B, the Qwen-Image VAE) and the configs and tokenizers of
 circlestone-labs/Anima-Base-v1.0-Diffusers, all under one directory:
 
-  ANIMA/diffusion_models/anima-turbo-v1.1.safetensors
+  ANIMA/diffusion_models/anima-turbo-v1.2.safetensors
   ANIMA/text_encoders/qwen_3_06b_base.safetensors
   ANIMA/diffusers/{tokenizer,t5_tokenizer,text_encoder,transformer,vae,text_conditioner,scheduler}/...
   ANIMA/diffusers/vae/diffusion_pytorch_model.safetensors   (the same VAE in diffusers' names)
@@ -90,7 +90,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("root", type=Path)
     ap.add_argument("out", type=Path)
-    ap.add_argument("--dit", default="anima-turbo-v1.1.safetensors")
+    ap.add_argument("--dit", default="anima-turbo-v1.2.safetensors")
     ap.add_argument("--prompt", default="masterpiece, best quality, score_7, safe, 1girl, solo, smile, long hair, blue eyes, cherry blossoms, outdoors")
     ap.add_argument("--size", type=int, default=1024, help="the image's width and height")
     ap.add_argument("--width", type=int, default=0)

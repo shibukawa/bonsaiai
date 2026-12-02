@@ -198,7 +198,7 @@ type modelEntry struct {
 	// tools/moeusage finds them).
 	ExpertsCore *[][]int `yaml:"experts_core"`
 	// File is the model's checkpoint file in a repository that holds several models (Anima's
-	// split_files/diffusion_models/anima-turbo-v1.1.safetensors: the file's name).
+	// split_files/diffusion_models/anima-turbo-v1.2.safetensors: the file's name).
 	File *string `yaml:"file"`
 	// With are the other repositories the model reads, by role (detector:
 	// hf:PaddlePaddle/PP-OCRv6_small_det_onnx@REV): each an hf:OWNER/NAME, pinned or not. Their

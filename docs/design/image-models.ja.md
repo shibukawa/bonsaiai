@@ -18,7 +18,7 @@ BonsaiAI が動かす画像生成のモデル (`bonsaiai-image generate`) と、
 |---|---|---|---|---|---|---|
 | **FLUX.2-klein-4B** (`flux2-klein:4b`) | FLUX の形の 3.9B の DiT (double 5、single 20)、Qwen3-4B、FLUX.2 の VAE | オイラー法 4、なし | Apache-2.0、安全 | 8 | 3.9 / 4.9 | AMD 1024² 約 29 秒、512² 約 10 秒。編集は AMD 1 分、参照を半分で 37 秒、Apple M3 1024² 89 秒、512² 39 秒 (編集のプログラム)。Apple M1 1024² 約 41 秒、512² 11 秒 |
 | flux-3-image-klein (`flux3-klein`) | 5.5B の DiT (流れごとの mode ブロックのあと single ブロック)、Qwen3-VL-4B、FLUX.2 の VAE | flow-map 16 ステップ、なし | FLUX Kommunity (非商用、gated。初回に聞く) | 16 | 3.9 / 5.5 (Apple は見積もり) | AMD 1024² 約 1 分 45 秒、512² 32 秒。Apple M3 1024² 約 2 分 (lut8)。文からの生成だけ |
-| Anima-Turbo (`anima-turbo:v1.1`) | Cosmos-Predict2 2B の DiT、Qwen3-0.6B と LLM アダプタ、Qwen-Image の VAE | オイラー法 8、なし (蒸留) | 重みは非商用 (絵は商用可。初回に聞く)、nsfw | 8 | 3.5 / 4.8 | AMD 1024² 約 32 秒。Apple M1 48 秒。Intel の形があるのはこれだけ |
+| Anima-Turbo (`anima-turbo:v1.2`) | Cosmos-Predict2 2B の DiT、Qwen3-0.6B と LLM アダプタ、Qwen-Image の VAE | オイラー法 8、なし (蒸留) | 重みは非商用 (絵は商用可。初回に聞く)、nsfw | 8 | 3.5 / 4.8 | AMD 1024² 約 32 秒。Apple M1 48 秒。Intel の形があるのはこれだけ |
 | Anima-Aesthetic (`anima:aesthetic`、ファミリーの既定) | Anima-Turbo のプログラムに別の重み | DPM-Solver++ 2M 25、CFG 4 は σ ≥ 0.6 | Anima-Turbo と同じ、nsfw | 8 | 3.5 / 4.8 | Anima-Turbo の約 4.5 倍。AMD 1024² 2 分 22 秒、2.71 kJ |
 
 - Anima の VAE、トークナイザー、設定は `circlestone-labs/Anima-Base-v1.0-Diffusers` から (`with: diffusers`)。欄 `file` はリポジトリのどのチェックポイントがそのモデルかを選ぶ (`--dit` の既定)。Anima-Base のチェックポイントは名前の頭が `net.` (`model.diffusion_model.` でない) で、`iron_anima.py`、`ref_anima.py`、`mil.OpenWeights` は今も見分ける。

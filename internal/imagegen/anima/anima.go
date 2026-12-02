@@ -99,7 +99,7 @@ type engine interface {
 type Pipeline struct {
 	Dit  DitConfig
 	Text TextConfig
-	// Checkpoint is the diffusion model the export was made from (anima-turbo-v1.1.safetensors),
+	// Checkpoint is the diffusion model the export was made from (anima-turbo-v1.2.safetensors),
 	// "" for exports made before it was written down, which are all Anima-Turbo's.
 	Checkpoint string
 
