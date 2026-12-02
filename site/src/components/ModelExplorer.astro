@@ -1,0 +1,299 @@
+---
+// The models of the repository's models.yaml (the file BonsaiAI embeds), filtered in the page by use,
+// the machine's memory, the NPU and the license. Every row is rendered here; the script only hides
+// rows and switches the figures, so the table is whole without JavaScript.
+import YAML from "yaml";
+import raw from "../../../models.yaml?raw";
+
+interface Props {
+  lang?: "en" | "ja";
+}
+const { lang = "en" } = Astro.props;
+
+type ByVendor = number | Record<string, number>;
+type Model = Record<string, any>;
+
+const doc = YAML.parse(raw) as { models: Record<string, Model>; categories: Record<string, any> };
+
+// like: the other model's fields, except its tag
+const models: Record<string, Model> = {};
+for (const [name, m] of Object.entries(doc.models)) {
+  let base: Model = {};
+  if (m.like && doc.models[m.like]) {
+    const { tag: _t, ...rest } = doc.models[m.like];
+    base = rest;
+  }
+  models[name] = { ...base, ...m };
+}
+
+const vendors = ["apple", "amd"] as const;
+type Vendor = (typeof vendors)[number];
+
+// A number, or a table by vendor (and Apple's chips): a vendor left out takes the largest.
+function forVendor(v: ByVendor | undefined, vendor: Vendor): number | undefined {
+  if (v === undefined || v === null) return undefined;
+  if (typeof v === "number") return v;
+  if (typeof v[vendor] === "number") return v[vendor];
+  const nums = Object.values(v).filter((x): x is number => typeof x === "number");
+  return nums.length ? Math.max(...nums) : undefined;
+}
+
+const memories = [8, 16, 24, 32, 48, 64];
+
+// the memory a model runs in on a machine of gb, by its variants
+function memoryAt(m: Model, vendor: Vendor, gb: number): number | undefined {
+  let mem = forVendor(m.memory, vendor);
+  if (m.variants) {
+    for (const k of Object.keys(m.variants).map(Number).sort((a, b) => a - b)) {
+      if (k <= gb && m.variants[k].memory !== undefined) mem = forVendor(m.variants[k].memory, vendor);
+    }
+  }
+  return mem;
+}
+
+// each use's pick for a machine of each memory
+const picks: Record<string, Record<number, string>> = {};
+for (const [use, c] of Object.entries(doc.categories)) {
+  picks[use] = {};
+  const list = [...(c.picks || [])].sort((a: any, b: any) => a.machine - b.machine);
+  for (const gb of memories) {
+    let p: string | undefined;
+    for (const e of list) if (e.machine <= gb) p = e.model;
+    if (p) picks[use][gb] = p;
+  }
+}
+
+const uses = Object.keys(doc.categories);
+const useLabel: Record<string, { en: string; ja: string }> = {
+  chat: { en: "Chat, coding", ja: "チャット、コーディング" },
+  vision: { en: "Reading images", ja: "画像を読む" },
+  audio: { en: "Reading audio", ja: "音声を読む" },
+  translate: { en: "Translation", ja: "翻訳" },
+  embedding: { en: "Embeddings, search", ja: "埋め込み、検索" },
+  transcribe: { en: "Transcription", ja: "書き起こし" },
+  speech: { en: "Speech", ja: "音声合成" },
+  decision: { en: "Decisions", ja: "判断" },
+  image: { en: "Image generation", ja: "画像生成" },
+  depth: { en: "Depth", ja: "深度" },
+  "face-detect": { en: "Faces", ja: "顔" },
+  pitch: { en: "Pitch", ja: "音高" },
+  pose: { en: "Poses", ja: "姿勢" },
+  detect: { en: "Objects", ja: "物体" },
+  ocr: { en: "Text (OCR)", ja: "文字 (OCR)" },
+  label: { en: "Labels", ja: "ラベル" },
+  segment: { en: "Cutouts", ja: "切り抜き" },
+  notes: { en: "Notes (MIDI)", ja: "音符 (MIDI)" },
+  music: { en: "Music", ja: "音楽" },
+  sfx: { en: "Sound effects", ja: "効果音" },
+};
+const ul = (u: string) => useLabel[u]?.[lang] ?? u;
+
+const t = {
+  en: {
+    use: "Use", all: "All", memory: "Machine memory", any: "Any", npu: "NPU", license: "License",
+    open: "open", conditional: "conditional", "non-commercial": "non-commercial",
+    model: "Model", running: "Memory", download: "Download", from: "From", lic: "License",
+    pick: "default", count: "models", none: "No model matches.",
+    note: "Memory is what the model takes running (the NPU's buffers and the process). A machine of 8 GB has about 3 GB for models, 16 GB about 9 GB. “default” marks what the use picks on a machine of that memory (-m USE).",
+  },
+  ja: {
+    use: "用途", all: "すべて", memory: "機械のメモリ", any: "指定なし", npu: "NPU", license: "ライセンス",
+    open: "open", conditional: "conditional", "non-commercial": "non-commercial",
+    model: "モデル", running: "メモリ", download: "ダウンロード", from: "最小の機械", lic: "ライセンス",
+    pick: "既定", count: "モデル", none: "条件に合うモデルはありません。",
+    note: "メモリは動いているあいだにモデルが使う量 (NPU のバッファーとプロセス)。8 GB の機械でモデルに回せるのは約 3 GB、16 GB なら約 9 GB。「既定」は、そのメモリの機械でその用途 (-m 用途) が選ぶモデルです。",
+  },
+}[lang];
+
+const gb = (n: number | undefined) => (n === undefined ? "–" : `${n >= 10 ? Math.round(n) : Math.round(n * 10) / 10} GB`);
+const bytesGB = (n: number | undefined) => (n === undefined ? "–" : gb(n / 1e9));
+
+const order = new Map(uses.map((u, i) => [u, i]));
+const rows = Object.entries(models)
+  .filter(([, m]) => m.kind && !m.remove)
+  .map(([name, m]) => {
+    const data: Record<string, string> = {};
+    for (const v of vendors) {
+      data[`data-machine-${v}`] = String(forVendor(m.machine, v) ?? 0);
+      data[`data-bytes-${v}`] = bytesGB(forVendor(m.bytes, v));
+      for (const g of memories) data[`data-mem-${v}-${g}`] = gb(memoryAt(m, v, g));
+    }
+    const pickedAt = memories.filter((g) => picks[m.kind]?.[g] === name);
+    return {
+      name, m, data, pickedAt,
+      license: m.license?.class ?? "open",
+      sortKey: [order.get(m.kind) ?? 99, Math.min(...[forVendor(m.machine, "apple") ?? 99, forVendor(m.machine, "amd") ?? 99]), name],
+    };
+  })
+  .sort((a, b) => {
+    for (let i = 0; i < 3; i++) {
+      const x = a.sortKey[i], y = b.sortKey[i];
+      if (x !== y) return x < y ? -1 : 1;
+    }
+    return 0;
+  });
+---
+
+<div class="bz-models not-content" data-lang={lang}>
+  <form class="filters" onsubmit="return false">
+    <label>
+      <span>{t.use}</span>
+      <select name="use">
+        <option value="">{t.all}</option>
+        {uses.map((u) => <option value={u}>{ul(u)}</option>)}
+      </select>
+    </label>
+    <fieldset>
+      <legend>{t.memory}</legend>
+      <div class="seg">
+        <label><input type="radio" name="mem" value="" checked /><span>{t.any}</span></label>
+        {memories.map((g) => <label><input type="radio" name="mem" value={g} /><span>{g === 64 ? "64+" : g} GB</span></label>)}
+      </div>
+    </fieldset>
+    <fieldset>
+      <legend>{t.npu}</legend>
+      <div class="seg">
+        <label><input type="radio" name="vendor" value="apple" checked /><span>Apple</span></label>
+        <label><input type="radio" name="vendor" value="amd" /><span>AMD</span></label>
+      </div>
+    </fieldset>
+    <fieldset>
+      <legend>{t.license}</legend>
+      <div class="seg">
+        {["open", "conditional", "non-commercial"].map((c) => <label><input type="checkbox" name="license" value={c} checked /><span>{t[c as "open"]}</span></label>)}
+      </div>
+    </fieldset>
+  </form>
+  <p class="count" aria-live="polite"><span class="n">{rows.length}</span> {t.count}</p>
+  <div class="scroll">
+    <table>
+      <thead>
+        <tr>
+          <th>{t.model}</th>
+          <th>{t.use}</th>
+          <th class="num">{t.running}</th>
+          <th class="num">{t.download}</th>
+          <th class="num">{t.from}</th>
+          <th>{t.lic}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((r, i) => (
+          <tr data-index={i} data-order={order.get(r.m.kind) ?? 99} data-use={r.m.kind} data-license={r.license} data-picked={r.pickedAt.join(" ")} {...r.data}>
+            <td class="model">
+              <div class="name">
+                <code>{r.name}</code>
+                <span class="pick" hidden>{t.pick}</span>
+              </div>
+              {r.m.family && <div class="tag">-m {r.m.family}:{r.m.tag}</div>}
+              <div class="about">{r.m.about}</div>
+            </td>
+            <td class="use">{ul(r.m.kind)}</td>
+            <td class="num mem">{r.data["data-mem-apple-8"]}</td>
+            <td class="num bytes">{r.data["data-bytes-apple"]}</td>
+            <td class="num machine">{r.data["data-machine-apple"]} GB</td>
+            <td>
+              {r.m.license?.url ? <a href={r.m.license.url}>{r.m.license.id}</a> : r.m.license?.id}
+              <div class={`cls cls-${r.license}`}>{t[r.license as "open"] ?? r.license}</div>
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  </div>
+  <p class="none" hidden>{t.none}</p>
+  <p class="note">{t.note}</p>
+</div>
+
+<script>
+  for (const root of document.querySelectorAll<HTMLElement>(".bz-models")) {
+    const form = root.querySelector("form")!;
+    const rows = [...root.querySelectorAll<HTMLTableRowElement>("tbody tr")];
+    const count = root.querySelector(".count .n")!;
+    const tbody = root.querySelector("tbody")!;
+    const none = root.querySelector<HTMLElement>(".none")!;
+    const params = new URLSearchParams(location.search);
+    // filters from the address (?use=chat&mem=16&npu=amd), so a filtered table can be linked
+    const use = form.elements.namedItem("use") as HTMLSelectElement;
+    if (params.get("use")) use.value = params.get("use")!;
+    for (const [name, key] of [["mem", "mem"], ["vendor", "npu"]]) {
+      const v = params.get(key);
+      if (v) form.querySelector<HTMLInputElement>(`input[name="${name}"][value="${v}"]`)?.click();
+    }
+    const apply = () => {
+      const fd = new FormData(form);
+      const u = String(fd.get("use") || "");
+      const mem = Number(fd.get("mem") || 0);
+      const vendor = String(fd.get("vendor") || "apple");
+      const lic = new Set(fd.getAll("license").map(String));
+      let n = 0;
+      for (const r of rows) {
+        const d = r.dataset;
+        const machine = Number(d[`machine${vendor[0].toUpperCase()}${vendor.slice(1)}`] || 0);
+        const show = (!u || d.use === u) && (!mem || machine <= mem) && lic.has(d.license || "open");
+        r.hidden = !show;
+        if (!show) continue;
+        n++;
+        const at = mem || 8;
+        r.querySelector(".mem")!.textContent = r.getAttribute(`data-mem-${vendor}-${at}`);
+        r.querySelector(".bytes")!.textContent = r.getAttribute(`data-bytes-${vendor}`);
+        r.querySelector(".machine")!.textContent = `${machine} GB`;
+        const pick = r.querySelector<HTMLElement>(".pick")!;
+        pick.hidden = !(mem && (d.picked || "").split(" ").includes(String(mem)));
+      }
+      // a use's default for the memory chosen goes first in that use's rows
+      const sorted = [...rows].sort((a, b) => {
+        const ua = Number(a.dataset.order), ub = Number(b.dataset.order);
+        if (ua !== ub) return ua - ub;
+        const pa = mem && (a.dataset.picked || "").split(" ").includes(String(mem)) ? 0 : 1;
+        const pb = mem && (b.dataset.picked || "").split(" ").includes(String(mem)) ? 0 : 1;
+        return pa - pb || Number(a.dataset.index) - Number(b.dataset.index);
+      });
+      tbody.append(...sorted);
+      count.textContent = String(n);
+      none.hidden = n > 0;
+      const q = new URLSearchParams();
+      if (u) q.set("use", u);
+      if (mem) q.set("mem", String(mem));
+      if (vendor !== "apple") q.set("npu", vendor);
+      history.replaceState(null, "", q.size ? `?${q}` : location.pathname);
+    };
+    form.addEventListener("input", apply);
+    form.addEventListener("change", apply);
+    apply();
+  }
+</script>
+
+<style>
+  .bz-models { margin: 1rem 0 1.5rem; }
+  .filters { display: flex; flex-wrap: wrap; gap: 0.9rem 1.4rem; align-items: flex-end; margin-bottom: 0.6rem; }
+  .filters > label > span, legend { display: block; font-size: var(--sl-text-xs); color: var(--sl-color-gray-3); margin-bottom: 0.25rem; padding: 0; }
+  fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+  select { font: inherit; font-size: var(--sl-text-sm); padding: 0.35rem 0.5rem; border-radius: 6px; border: 1px solid var(--sl-color-gray-5); background: var(--sl-color-bg); color: var(--sl-color-white); }
+  .seg { display: flex; flex-wrap: wrap; border: 1px solid var(--sl-color-gray-5); border-radius: 6px; overflow: hidden; }
+  .seg label { position: relative; }
+  .seg input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+  .seg span { display: block; padding: 0.3rem 0.6rem; font-size: var(--sl-text-sm); color: var(--sl-color-gray-2); border-inline-end: 1px solid var(--sl-color-gray-5); }
+  .seg label:last-child span { border-inline-end: 0; }
+  .seg input:checked + span { background: var(--sl-color-accent-low); color: var(--sl-color-accent-high); font-weight: 600; }
+  .seg input:focus-visible + span { outline: 2px solid var(--sl-color-accent); outline-offset: -2px; }
+  .count { font-size: var(--sl-text-sm); color: var(--sl-color-gray-3); margin: 0.2rem 0 0.4rem; }
+  .scroll { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: var(--sl-text-sm); }
+  th, td { text-align: start; vertical-align: top; padding: 0.55rem 0.6rem; border-bottom: 1px solid var(--sl-color-hairline); }
+  th { font-size: var(--sl-text-xs); color: var(--sl-color-gray-3); font-weight: 600; white-space: nowrap; }
+  .use { white-space: nowrap; }
+  .num { text-align: end; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .model { min-width: 16rem; }
+  .name { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
+  .name code { font-size: 0.85rem; color: var(--sl-color-white); }
+  .pick { font-size: 0.7rem; font-weight: 700; padding: 0.05rem 0.45rem; border-radius: 999px; background: var(--sl-color-accent); color: var(--sl-color-black); }
+  .tag { font-family: var(--__sl-font-mono); font-size: 0.75rem; color: var(--sl-color-gray-3); }
+  .about { font-size: 0.78rem; color: var(--sl-color-gray-3); margin-top: 0.2rem; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  tr:hover .about, tr:focus-within .about { -webkit-line-clamp: unset; }
+  .cls { font-size: 0.72rem; }
+  .cls-open { color: var(--sl-color-accent); }
+  .cls-conditional { color: var(--sl-color-orange); }
+  .cls-non-commercial { color: var(--sl-color-red); }
+  .note { font-size: var(--sl-text-xs); color: var(--sl-color-gray-3); }
+</style>

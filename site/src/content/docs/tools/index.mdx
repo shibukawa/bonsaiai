@@ -1,0 +1,66 @@
+---
+title: Tools
+description: BonsaiAI's commands — chat and agents, an OpenAI compatible server, image and audio tools, and the NPU's status.
+sidebar:
+  label: Overview
+  order: 0
+---
+
+import { Card, CardGrid } from "@astrojs/starlight/components";
+
+Ready-made commands. Each picks its model by use and memory, and before its first download shows what it takes.
+
+<CardGrid>
+<Card title="bonsaiai-chat" icon="comment">
+Chat, translation, a coding agent, an agent for editors (ACP), embedding search, typed decisions. [More](/bonsaiai/tools/chat/)
+
+```sh
+bonsaiai-chat "Write a haiku about Go"
+bonsaiai-chat agent "Make go test pass"
+bonsaiai-chat -m vision --image cat.jpg "What is this?"
+```
+</Card>
+<Card title="bonsaiai-server" icon="laptop">
+An OpenAI compatible API: chat completions, responses, embeddings, transcription, speech, images. Models load when asked for. [More](/bonsaiai/tools/server/)
+
+```sh
+bonsaiai-server            # 127.0.0.1:8080
+curl localhost:8080/v1/models
+```
+</Card>
+<Card title="bonsaiai-image" icon="seti:image">
+Pictures from a prompt, edits from reference pictures, depth, faces, objects, poses, OCR, labels, cutouts. [More](/bonsaiai/tools/image/)
+
+```sh
+bonsaiai-image generate "A red fox at dawn"
+bonsaiai-image generate -i fox.png "Change the season to autumn"
+bonsaiai-image ocr --text scan.png
+```
+</Card>
+<Card title="bonsaiai-audio" icon="seti:audio">
+Transcription, speech, music and sound effects from text, pitch and notes (MIDI). [More](/bonsaiai/tools/audio/)
+
+```sh
+bonsaiai-audio transcribe talk.wav
+bonsaiai-audio tts -o hello.wav "Hello"
+bonsaiai-audio generate "calm piano, rain"
+```
+</Card>
+<Card title="bonsaiai" icon="setting">
+The NPU's status and who uses it, the model cache and the disk, the memory a model runs as, and a draft issue for a failed command. [More](/bonsaiai/tools/bonsaiai/)
+
+```sh
+bonsaiai status
+bonsaiai cache
+bonsaiai issue
+```
+</Card>
+</CardGrid>
+
+Developers' tool `bonsaiai-dev` (conversion, measurements) is under [For AI developers](/bonsaiai/ai-dev/bonsaiai-dev/); its `report` checks an installation.
+
+## Shared habits
+
+- `-m` takes a use (`chat`), a family (`gemma4`), a model's name, or a tag like a Docker image's (`chat:e4b`, `chat:24g`).
+- `COMMAND models` lists the models and what each name picks on this machine.
+- Before a download the command shows its size and asks; `-y` (`--yes-download` in bonsaiai-chat) goes on without asking.

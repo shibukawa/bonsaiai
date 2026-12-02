@@ -1,0 +1,93 @@
+---
+// Memory over time while FLUX.2 klein 4B draws one 1024 x 1024 picture: everything loaded at once (bf16)
+// against BonsaiAI loading the parts in turn. The BonsaiAI curve is a schematic; its peak (3.9 GB) is
+// measured on a Ryzen AI 9 365 (MODEL.md). Plot: x 60..740, y = 250 - GB * 220/18.
+interface Props {
+  title?: string;
+  desc?: string;
+  allAtOnce?: string;
+  peak?: string;
+  bands?: [string, string, string];
+  legendRef?: string;
+  legendBonsai?: string;
+  tipRef?: string;
+  tipBonsai?: string;
+}
+const {
+  title = "Memory while drawing one 1024 × 1024 picture with FLUX.2 klein 4B",
+  desc = "Loading every part at once takes 16 GB for the whole run. BonsaiAI loads the text encoder, then the DiT a few blocks at a time for each of the 4 steps, then the VAE a stage at a time; its memory peaks at 3.9 GB in the VAE.",
+  allAtOnce = "All at once (bf16): 16 GB",
+  peak = "BonsaiAI: 3.9 GB peak",
+  bands = ["Text encoder", "DiT × 4 steps, a group of blocks at a time", "VAE, a stage at a time"],
+  legendRef = "Everything loaded at once (bf16 weights)",
+  legendBonsai = "BonsaiAI (schematic; the peak is measured on a Ryzen AI 9 365)",
+  tipRef = "All at once in bf16: 16 GB from start to end",
+  tipBonsai = "BonsaiAI: the text encoder, the DiT a group at a time, the VAE a stage at a time; peak 3.9 GB",
+} = Astro.props;
+
+const y = (gb: number) => 250 - (gb * 220) / 18;
+const pts: [number, number][] = [[60, y(0)], [60, y(0.4)]];
+let x = 62;
+for (let i = 0; i < 3; i++) {
+  // the text encoder, three groups of layers
+  pts.push([x, y(0.4)], [x, y(1.5)], [x + 24, y(1.5)], [x + 24, y(1.2)]);
+  x += 28;
+}
+pts.push([x, y(0.6)]);
+x = 150;
+for (let s = 0; s < 4; s++) {
+  // the DiT, four steps of four groups: the running group and the next one loading
+  for (let g = 0; g < 4; g++) {
+    const w = 102.5 / 4;
+    pts.push([x, y(2.0)], [x + 2, y(2.7)], [x + w - 3, y(2.7)], [x + w - 1, y(2.0)]);
+    x += w;
+  }
+}
+x = 560;
+for (const v of [2.2, 2.9, 3.4, 3.9, 2.6]) {
+  // the VAE's stages; the peak is the fourth
+  pts.push([x, y(v)], [x + 34, y(v)]);
+  x += 36;
+}
+pts.push([740, y(0.4)]);
+const line = pts.map((p, i) => `${i ? "L" : "M"}${p[0].toFixed(1)} ${p[1].toFixed(1)}`).join(" ");
+const area = `${line} L740 250 Z`;
+const ticks = [0, 4, 8, 12, 16];
+---
+
+<figure class="bz-fig not-content">
+  <svg viewBox="0 0 760 290" role="img" aria-labelledby="bz-fig-title bz-fig-desc">
+    <title id="bz-fig-title">{title}</title>
+    <desc id="bz-fig-desc">{desc}</desc>
+    {ticks.map((t) => (
+      <g>
+        <line class="grid" x1="60" x2="740" y1={y(t)} y2={y(t)} />
+        <text class="t-axis" x="50" y={y(t) + 4} text-anchor="end">{t === 16 ? "16 GB" : t}</text>
+      </g>
+    ))}
+    <g>
+      <title>{tipRef}</title>
+      <line class="ref" x1="60" x2="740" y1={y(16)} y2={y(16)} />
+      <text class="t-label" x="740" y={y(16) - 10} text-anchor="end">{allAtOnce}</text>
+    </g>
+    <g>
+      <title>{tipBonsai}</title>
+      <path class="area" d={area} />
+      <path class="edge" d={line} />
+      <circle class="peak" cx="685" cy={y(3.9)} r="4.5" />
+      <text class="t-label" x="740" y={y(3.9) - 14} text-anchor="end">{peak}</text>
+    </g>
+    <g>
+      <rect class="band" x="60" y="258" width="88" height="22" rx="4" />
+      <rect class="band" x="152" y="258" width="406" height="22" rx="4" />
+      <rect class="band" x="562" y="258" width="178" height="22" rx="4" />
+      <text class="band-text" x="104" y="273" text-anchor="middle">{bands[0]}</text>
+      <text class="band-text" x="355" y="273" text-anchor="middle">{bands[1]}</text>
+      <text class="band-text" x="651" y="273" text-anchor="middle">{bands[2]}</text>
+    </g>
+  </svg>
+  <figcaption class="bz-legend">
+    <span><i class="ref"></i>{legendRef}</span>
+    <span><i class="bonsai"></i>{legendBonsai}</span>
+  </figcaption>
+</figure>

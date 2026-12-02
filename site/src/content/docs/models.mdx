@@ -1,0 +1,34 @@
+---
+title: Models
+description: The models BonsaiAI runs on the NPU, by use and by the machine's memory.
+---
+
+import ModelExplorer from "../../components/ModelExplorer.astro";
+
+You name a use, not a file: `-m chat`, `-m translate`. BonsaiAI picks the model that fits this machine's memory and downloads only that one.
+
+```sh
+bonsaiai-chat models               # what each name picks on this machine
+bonsaiai-chat -m translate "桜が満開です。"
+bonsaiai-chat -m chat:24g          # what a 24 GB machine would pick
+bonsaiai-chat -m gemma-4-E2B-it    # or a model by name
+```
+
+## By use
+
+Pick a use, your machine's memory and its NPU. The list comes from [models.yaml](https://github.com/shibukawa/bonsaiai/blob/main/models.yaml), the table BonsaiAI itself picks from; the address keeps the filter, so a filtered list can be linked.
+
+<ModelExplorer lang="en" />
+
+## Several at once
+
+A machine with more memory runs several side by side: on 16 GB, Gemma 4 E2B, PLaMo-Embedding-1B and PLaMo 3 Translate 2B together take 6.3–6.7 GB. Past 32 GB there is no bigger model yet; the room goes to combinations and long contexts.
+
+## Good to know
+
+- The NPU's memory is pinned: it cannot be swapped out, and a task manager does not count it in the process.
+- Long conversations add the KV cache (6 KiB a token for Gemma 4 E2B, for example). `--context` caps it.
+- Anima, which may draw NSFW pictures unasked, runs only when you opt in with `BONSAIAI_MODEL_ALLOWLIST=+nsfw`. The same variable narrows the models by license.
+- A `models.yaml` of your own adds models or changes what a use picks, written as differences only.
+
+Every number and how it was measured: [MODEL.md](https://github.com/shibukawa/bonsaiai/blob/main/MODEL.md).

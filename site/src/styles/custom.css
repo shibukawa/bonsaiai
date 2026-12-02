@@ -1,0 +1,59 @@
+/* Starlight's accent as a bonsai green; the page's own parts (bz-*) below. Dark is Starlight's default. */
+:root {
+  --sl-color-accent-low: #12301d;
+  --sl-color-accent: #2f9e55;
+  --sl-color-accent-high: #b8e6c6;
+  --bz-series-bonsai: #0aac23;
+  --bz-series-ref: #8a908b;
+  --bz-band: #23292a;
+  --bz-card: #1b2021;
+}
+:root[data-theme="light"] {
+  --sl-color-accent-low: #d9f0df;
+  --sl-color-accent: #0b7a32;
+  --sl-color-accent-high: #0b3d1d;
+  --bz-series-bonsai: #008a17;
+  --bz-series-ref: #8a8f8b;
+  --bz-band: #eef1ee;
+  --bz-card: #f5f7f4;
+}
+
+/* the memory figure */
+.bz-fig { border: 1px solid var(--sl-color-hairline); border-radius: 10px; padding: 16px 16px 10px; margin: 1rem 0 .6rem; }
+.bz-fig svg { width: 100%; height: auto; display: block; }
+.bz-fig .t-axis { fill: var(--sl-color-gray-3); font-size: 12px; }
+.bz-fig .t-label { fill: var(--sl-color-white); font-size: 13px; font-weight: 600; }
+.bz-fig .grid { stroke: var(--sl-color-hairline); stroke-width: 1; }
+.bz-fig .ref { stroke: var(--bz-series-ref); stroke-width: 2; stroke-dasharray: 6 5; fill: none; }
+.bz-fig .area { fill: var(--bz-series-bonsai); fill-opacity: .22; }
+.bz-fig .edge { stroke: var(--bz-series-bonsai); stroke-width: 2; fill: none; }
+.bz-fig .peak { fill: var(--bz-series-bonsai); }
+.bz-fig .band { fill: var(--bz-band); }
+.bz-fig .band-text { fill: var(--sl-color-gray-2); font-size: 11.5px; }
+.bz-legend { display: flex; gap: 18px; flex-wrap: wrap; font-size: .85rem; color: var(--sl-color-gray-3); margin-top: .3rem; }
+.bz-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.bz-legend i { display: inline-block; width: 22px; height: 0; border-top: 2px solid; }
+.bz-legend i.ref { border-color: var(--bz-series-ref); border-top-style: dashed; }
+.bz-legend i.bonsai { border-color: var(--bz-series-bonsai); border-top-width: 8px; opacity: .8; }
+
+/* numbered steps */
+.bz-steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; margin: 1rem 0; counter-reset: bz-step; }
+.bz-step { padding: 12px 14px 12px 50px; position: relative; border-radius: 10px; background: var(--bz-card); }
+.bz-step::before { counter-increment: bz-step; content: counter(bz-step); position: absolute; left: 14px; top: 13px; width: 26px; height: 26px; border-radius: 50%; background: var(--sl-color-accent); color: var(--sl-color-black); font-weight: 700; display: grid; place-items: center; font-size: .9rem; }
+.bz-step h3 { margin: 0 0 .2rem; font-size: 1rem; }
+.bz-step p { margin: 0; font-size: .9rem; color: var(--sl-color-gray-2); }
+
+/* stat tiles */
+.bz-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; margin: 1rem 0 1.4rem; }
+.bz-stat { border: 1px solid var(--sl-color-hairline); border-radius: 10px; padding: 14px 16px; }
+.bz-stat .label { font-size: .85rem; color: var(--sl-color-gray-3); }
+.bz-stat .value { font-size: 1.6rem; font-weight: 650; line-height: 1.25; margin: .2rem 0; font-variant-numeric: tabular-nums; color: var(--sl-color-white); }
+.bz-stat .value small { font-size: .95rem; font-weight: 500; color: var(--sl-color-gray-3); }
+.bz-stat .sub { font-size: .85rem; color: var(--sl-color-gray-3); }
+
+.sl-markdown-content :is(.bz-steps, .bz-stats) * { margin-top: 0; }
+
+/* status words in tables */
+.bz-yes { color: var(--sl-color-accent); font-weight: 600; }
+.bz-part { color: var(--sl-color-orange); font-weight: 600; }
+.bz-no { color: var(--sl-color-gray-3); }

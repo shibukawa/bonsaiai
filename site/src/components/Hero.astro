@@ -1,0 +1,199 @@
+---
+// Starlight's Hero, with the picture in a figure whose caption (the frontmatter's heroCredit: how
+// the picture was made, the model and the prompt) shows on hover and on keyboard focus.
+import { Image } from "astro:assets";
+import DraftContentNotice from "virtual:starlight/components/DraftContentNotice";
+import { LinkButton } from "@astrojs/starlight/components";
+
+const { data } = Astro.locals.starlightRoute.entry;
+const { title = data.title, tagline, image, actions = [] } = data.hero || {};
+const credit = (data as { heroCredit?: { label: string; model: string; prompt: string; note?: string } }).heroCredit;
+
+const imageAttrs = {
+  loading: "eager" as const,
+  decoding: "async" as const,
+  width: 560,
+  height: 560,
+  alt: image?.alt || "",
+};
+
+let darkImage: ImageMetadata | undefined;
+let lightImage: ImageMetadata | undefined;
+let rawHtml: string | undefined;
+if (image) {
+  if ("file" in image) {
+    darkImage = image.file;
+  } else if ("dark" in image) {
+    darkImage = image.dark;
+    lightImage = image.light;
+  } else {
+    rawHtml = image.html;
+  }
+}
+---
+
+<div class="hero">
+  {(darkImage || lightImage || rawHtml) && (
+    <figure class="art" tabindex={credit ? 0 : undefined} aria-describedby={credit ? "hero-credit" : undefined}>
+      {darkImage && (
+        <Image
+          src={darkImage}
+          fetchpriority={lightImage ? undefined : "high"}
+          {...imageAttrs}
+          class:list={{ "light:sl-hidden": Boolean(lightImage) }}
+        />
+      )}
+      {lightImage && <Image src={lightImage} {...imageAttrs} class="dark:sl-hidden" />}
+      {rawHtml && <div class="hero-html sl-flex" set:html={rawHtml} />}
+      {credit && (
+        <figcaption id="hero-credit">
+          <span class="label">{credit.label}</span>
+          <span class="model">{credit.model}</span>
+          <span class="prompt">{credit.prompt}</span>
+          {credit.note && <span class="note">{credit.note}</span>}
+        </figcaption>
+      )}
+    </figure>
+  )}
+  <div class="sl-flex stack">
+    <div class="sl-flex copy">
+      <h1 id="_top" data-page-title set:html={title} />
+      {data.draft && <DraftContentNotice />}
+      {tagline && <div class="tagline" set:html={tagline} />}
+    </div>
+    {actions.length > 0 && (
+      <div class="sl-flex actions">
+        {actions.map(({ attrs: { class: className, ...attrs } = {}, icon, link: href, text, variant }) => (
+          <LinkButton {href} {variant} icon={icon?.name} class:list={[className]} {...attrs}>
+            {text}
+            {icon?.html && <Fragment set:html={icon.html} />}
+          </LinkButton>
+        ))}
+      </div>
+    )}
+  </div>
+</div>
+
+<style>
+  .hero {
+    display: grid;
+    grid-template-columns: 100%;
+    align-items: center;
+    gap: 1rem;
+    padding-bottom: 1rem;
+  }
+  .art {
+    position: relative;
+    margin: 0 auto;
+    width: min(80%, 22rem);
+    outline: none;
+  }
+  .art img,
+  .art .hero-html {
+    display: block;
+    width: 100%;
+    height: auto;
+    object-fit: contain;
+  }
+  figcaption {
+    position: absolute;
+    inset: auto 0 0 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    padding: 0.75rem 0.9rem;
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--sl-color-black) 88%, transparent);
+    border: 1px solid var(--sl-color-hairline);
+    color: var(--sl-color-gray-2);
+    font-size: var(--sl-text-xs);
+    line-height: 1.5;
+    opacity: 0;
+    transform: translateY(6px);
+    transition: opacity 0.18s ease, transform 0.18s ease;
+    pointer-events: none;
+  }
+  .art:hover figcaption,
+  .art:focus-visible figcaption {
+    opacity: 1;
+    transform: none;
+  }
+  .art:focus-visible {
+    outline: 2px solid var(--sl-color-accent);
+    outline-offset: 4px;
+    border-radius: 10px;
+  }
+  .label {
+    color: var(--sl-color-accent-high);
+    font-weight: 600;
+    letter-spacing: 0.02em;
+  }
+  .model {
+    color: var(--sl-color-white);
+    font-weight: 600;
+  }
+  .prompt {
+    font-family: var(--__sl-font-mono);
+    font-size: 0.7rem;
+  }
+  .note {
+    color: var(--sl-color-gray-3);
+  }
+  .stack {
+    flex-direction: column;
+    gap: clamp(1.5rem, calc(1.5rem + 1vw), 2rem);
+    text-align: center;
+  }
+  .copy {
+    flex-direction: column;
+    gap: 1rem;
+    align-items: center;
+  }
+  .copy > * {
+    max-width: 50ch;
+  }
+  h1 {
+    font-size: clamp(var(--sl-text-3xl), calc(0.25rem + 5vw), var(--sl-text-6xl));
+    line-height: var(--sl-line-height-headings);
+    font-weight: 600;
+    color: var(--sl-color-white);
+  }
+  .tagline {
+    font-size: clamp(var(--sl-text-base), calc(0.0625rem + 2vw), var(--sl-text-xl));
+    color: var(--sl-color-gray-2);
+  }
+  .actions {
+    gap: 1rem 2rem;
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+  /* on a touch screen there is no hover: the caption stays under the picture */
+  @media (hover: none) {
+    figcaption {
+      position: static;
+      opacity: 1;
+      transform: none;
+      margin-top: 0.5rem;
+    }
+  }
+  @media (min-width: 50rem) {
+    .hero {
+      grid-template-columns: 7fr 5fr;
+      gap: 3%;
+      padding-block: clamp(2rem, calc(1rem + 7vmin), 7rem);
+    }
+    .art {
+      order: 2;
+      width: min(100%, 28rem);
+    }
+    .stack {
+      text-align: start;
+    }
+    .copy {
+      align-items: flex-start;
+    }
+    .actions {
+      justify-content: flex-start;
+    }
+  }
+</style>
