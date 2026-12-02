@@ -84,8 +84,8 @@ bonsaiai-chat と bonsaiai-chat agent は、この表から自分でモデルを
 </tr>
 <tr>
 <th>翻訳<br><sub>bonsaiai-chat <code>-m translate</code></sub></th>
-<td><b>PLaMo 3 Translate 0.8B</b> (1.0 GB)<br>2B の 3 倍速、訳は 2B の言い換え程度の違い</td>
-<td colspan="5"><b>PLaMo 3 Translate 8B</b> (Apple で 8.2 GB、AMD で約 6.5 GB)<br>訳語が 2B より的確。M3 で 10〜11 トークン/秒 (読み込み 4 秒)、M2 で 9〜10 (起動のたびに 35〜41 秒)<br>M1 では <b>PLaMo 3 Translate 2B</b> (3.2 GB) を選ぶ: 8B は 0.8 トークン/秒 (<code>-m plamo3translate:8b</code> なら 8B)</td>
+<td colspan="2"><b>PLaMo 3 Translate 0.8B</b> (1.0 GB)<br>2B の 3 倍速、訳は 2B の言い換え程度の違い</td>
+<td colspan="4"><b>PLaMo 3 Translate 8B</b> (Apple で 8.2 GB、AMD で約 6.5 GB)<br>訳語が 2B より的確。M3 で 10〜11 トークン/秒 (読み込み 4 秒)、M2 で 9〜10 (起動のたびに 35〜41 秒)<br>M1 では <b>PLaMo 3 Translate 2B</b> (3.2 GB) を選ぶ: 8B は 0.8 トークン/秒 (<code>-m plamo3translate:8b</code> なら 8B)</td>
 </tr>
 <tr>
 <th>画像生成<br><sub>bonsaiai-image</sub></th>

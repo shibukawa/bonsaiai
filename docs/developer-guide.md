@@ -137,7 +137,7 @@ var (
 
 ### 3.2 A line-up by the machine's memory
 
-A use's name picks the largest model the machine runs **when it runs alone** (`translate` is PLaMo 3 Translate 8B, 8.2 GB, from 16 GB machines). An app that runs several at once wants its main model large and the others small and fast, so it writes its line-up when it registers.
+A use's name picks the largest model the machine runs **when it runs alone** (`translate` is PLaMo 3 Translate 8B, 8.2 GB, from 24 GB machines). An app that runs several at once wants its main model large and the others small and fast, so it writes its line-up when it registers.
 
 ```go
 tr := text.Translate("translate").      //  8 GB: the pick of the definitions (the 0.8B)
