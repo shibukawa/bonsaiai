@@ -1,8 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="BonsaiAI">
-  <ellipse cx="11" cy="10" rx="7" ry="4.2" fill="#2f9e55"/>
-  <ellipse cx="22" cy="8" rx="6.5" ry="4" fill="#0b7a32"/>
-  <ellipse cx="19" cy="15" rx="5" ry="3.2" fill="#2f9e55"/>
-  <path d="M16 25 C16 20 13 17 11 13 M16 21 C17 18 20 16 22 11 M16.5 19 C17.5 17.5 18.5 16 19 15" stroke="#6b4a2b" stroke-width="2" fill="none" stroke-linecap="round"/>
-  <path d="M7 24 H25 L23 29 H9 Z" fill="#8a5a3a"/>
-  <rect x="6" y="23" width="20" height="2.2" rx="1" fill="#6b4a2b"/>
-</svg>

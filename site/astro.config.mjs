@@ -11,8 +11,8 @@ export default defineConfig({
     starlight({
       title: "BonsaiAI",
       description: "Small AI on the NPU you already have.",
-      logo: { src: "./src/logo.svg" },
-      favicon: "/favicon.svg",
+      logo: { src: "./src/logo.png" },
+      favicon: "/favicon.png",
       defaultLocale: "root",
       locales: {
         root: { label: "English", lang: "en" },
