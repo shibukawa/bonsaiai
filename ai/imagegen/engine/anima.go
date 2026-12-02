@@ -117,6 +117,10 @@ func animaOptions(m chat.Model, backend string) (anima.ConvertOptions, error) {
 		o.Sizes = aspect.SizesOf(aspect.All)
 		return o, anima.FromRecipe(m.Name, &o)
 	}
+	// Intel's NPU: what the recipe's intel.convert gives, the code's for the rest
+	if err := anima.FromRecipe(m.Name, &o); err != nil {
+		return o, err
+	}
 	if o.QChunk == 0 {
 		o.QChunk = 512 // M3: 25 % faster than 1024 at 1024 x 1024
 	}
