@@ -38,6 +38,8 @@ The entry point for what running on Snapdragon's NPU has taught us: its specific
 | Profiling by operation (the detailed level) | `QNN_GRAPH_ERROR_SET_PROFILE`; only a graph's whole time |
 | Performance votes: burst and RPC polling | Work; powersaver, balanced and high change nothing |
 | `MatMul` weights as [in, out] | 129 GB/s seen once, never again: not the default |
+| An input of the graph (4 MiB and more) that an add reads late, Anima's residual stream (1, 4096, 2048) added to at a block's end | `MEM_ALLOC` at finalize. A Reshape or Cast of the input is folded away and fails too; a product by 1 first does not (`qnnlower`'s `copyInputBytes`) |
+| Three contexts of Anima's VAE stages at 1024 x 1024 at once (about 0.94 GB each) | "Failed to find available PD", err 14001 at reading back; two are fine |
 | Saving and reading back contexts | Work (context blob 3.3.3); checked with `QnnContext_validateBinary` as read, compiled again when refused |
 
 - A context run right after its compile may fail to allocate a later graph's weights ("Could not allocate persistent weights buffer", then `GRAPH_DOES_NOT_EXIST`): a compiled context is read back from its binary before it runs. `Failed to map buffer` still shows in the log while a model compiles (it runs once read back)
@@ -49,6 +51,7 @@ The entry point for what running on Snapdragon's NPU has taught us: its specific
 - The integer path (16 bit activations) is weak against wide activations: Qwen3-0.6B has a 6388 and falls (KL 0.12 / 0.61), so it stays fp16. Only LFM3's family is int8 (model-recipes.yaml `qualcomm.convert`)
 - LFM3-1.7B does not hold 4 bit weights: its MLP in int4 by row KL 1.99, g128 0.68, one layer alone 0.08. Its weights are already near Gaussian and a Hadamard rotation does not help. The output layer alone in int4: KL 0.015 → 0.035 and no faster
 - One layer's error is 2e-4 in fp16 and 3.5e-4 in int8 and int4: the HTP's arithmetic, not the encoding
+- The HTP's `LayerNorm` and `RmsNorm` keep rows of values to 8500 at the same error (2e-4 against float64; `TestLayerNormRange`): unlike the Neural Engine's fp16 squares they need no division by the row's largest magnitude first
 
 ## 4. Fast and slow operations
 
@@ -71,6 +74,10 @@ HNRD gives no time by operation, so these are the times of graphs cut after N op
 | One `Quantize` for the linears of one input | No change | The compiler already shares it |
 | A call's end without polling | About 1.5 ms late (attn512 0.35 ms polled, 2.26 not) | Fewer calls a step, or poll |
 | Copying inputs and outputs | About 0.27 ms for 8 MB | Cheap already; shared memory 0.57 → 0.30 ms |
+| GELU over (1, 4096, 8192) after a linear | 366 ms over three dimensions; over (1, 64, 64, 8192) fused into the linear (23 ms the two) | Elementwise operations over many rows in four dimensions (section 5) |
+| fp16 linear 4096 × 2048 → 2048 (8 layers) | 37 ms `FullyConnected`, 29 `MatMul` (7.4–9.5 TFLOP/s); A16W8 31 ms | Many rows are bound by the arithmetic: integers do not pay there |
+| `LayerNorm` over (1, 4096, 2048) | 1.7 ms; 5.4 with the division by the row's largest magnitude before it | Section 3 |
+| Self-attention of 16 heads × 4096 patches of 128 | 37 ms in chunks of 512 queries; 256 to 4096 alike | |
 
 - Quantized weights with fp16 activations pay only at the compiler's optimization level 3. The integer path gains from it too (LFM3-1.7B's short answer 36.4 → 42.9–44.1 tokens/s)
 - Programs over short chunks beat one program reading a large chunk: the shortest is 512 (`GraphNPU.ShortestChunk`: 8192 alone 11.1, from 512 15.3 tokens/s; 256 the same)
@@ -86,6 +93,10 @@ HNRD gives no time by operation, so these are the times of graphs cut after N op
 | A chunk holding the whole sequence attends with one Softmax (m 0, l 1), the scores by kv head | `paged.Single`, `GraphNPU.SmallerForm` | No `ReduceMax` |
 | A step over several chunks takes the model's program (grouped) | `decode`'s `Program.Attn` | Single is for one chunk alone |
 | SiLU as x · Sigmoid, RMSNorm as `RmsNorm` | `blocks.SiLU`, qnnlower | Section 3 |
+| Elementwise operations, norms, reductions and softmaxes over the last axis of (1, R, C) with R from 256 run over (1, a, b, C), a × b = R | `rowsForm` (`RowsForm`) | Section 4: Anima's DiT block 527 → 215 ms (no vote). A language model's rows (8, 128) keep their programs (`TestImageRulesLeaveOthers`) |
+| A norm of x divided by its rows' largest magnitude (`milpart.AbsScaled`) is built over x | `findAbsScaled` (`NormUnscaled`) | Section 3: four passes fewer a norm (a DiT block 158 → 156 ms) |
+| An input of 4 MiB or more that an add or a sub reads is first multiplied by 1 | `copyInputBytes` | Section 2's `MEM_ALLOC` |
+| MIL's conv and upsample_nearest_neighbor as `Conv2d` and `ResizeNearestNeighbor` over NHWC, transposed in and out; `layer_norm` as `LayerNorm`, gelu as `Gelu` | `image.go` | The image models' programs |
 
 - A change of the lowering raises `qnnlower.FormatVersion` (in the compile cache's and the packages' keys); a change of what a package holds raises `models.NAME.qualcomm.version` too (`TestQualcommVersions` checks)
 
@@ -96,7 +107,7 @@ HNRD gives no time by operation, so these are the times of graphs cut after N op
 | Performance vote | Poll the RPC up to 4 ms, clocks left to the driver (`qnn.PerfPoll`, `PollMicros`); `PowerPerformance` takes burst | `BONSAIAI_DEV=qnn.perf=burst\|poll\|burst-nopoll`, `qnn.poll=US` | Most of burst's gain is the polling (the clocks alone: 21.3 → 23.4). Polling spins a CPU core (3–4 W) but a token's energy stays within the noise |
 | Compiler optimization level | 3 (`qnnbackend.OptLevel`, `DefaultOpt`), the same for compiles on the machine and `Prebuild` | `BONSAIAI_DEV=qnn.opt=N` (0: the driver's own) | The first compile is longer (1m37s for two programs) |
 | Shared memory | Inputs and outputs shared with the HTP (`qnn.Shared`: the driver's `libcdsprpc.dll` `rpcmem_alloc` (heap 25, flags 1) and `rpcmem_to_fd`, registered as ION by `QnnMem_register`), in every context of a graph that uses them (`Shared.Register`) | `BONSAIAI_DEV=qnn.shared=0` copies | Copies were cheap; the attention's chunks read uncopied by both the generating and the prompt programs: a 128 row attention 60 → 52 ms |
-| Compile cache | Context binaries (`.qnn`, `.qnn.json`), keyed by `bonsaiai-qnn-v1`, `FormatVersion`, the program's digest (with `qnn-ranges.json`), the front end's build id, HNRD, the HTP's architecture and the optimization level | | LFM3-1.7B starts in 12 s instead of 1m06s |
+| Compile cache | Context binaries (`.qnn`, `.qnn.json`; `.qnn.valid` once the driver took it, written when it is compiled or first checked, so that `QnnContext_validateBinary` runs once: it took about 1 s of each load of an image model's VAE stage), keyed by `bonsaiai-qnn-v1`, `FormatVersion`, the program's digest (with `qnn-ranges.json`), the front end's build id, HNRD, the HTP's architecture and the optimization level | | LFM3-1.7B starts in 12 s instead of 1m06s |
 
 - The two programs (generating and prompt) hold the weights twice (3.4 GB each for LFM3-1.7B); not shared yet
 - One program for short conversations (one part holding the cache) is faster without a vote (21.3 → 31.9) but the split programs win with polling (37.4): not taken, its switch removed
@@ -116,6 +127,7 @@ HNRD gives no time by operation, so these are the times of graphs cut after N op
 | `qnnlower.CutOps`, `TestCutTimes` | The time of a program cut after N operations (instead of profiling by operation) |
 | `internal/qnn`'s tests (`BONSAIAI_TEST_NPU=1`) | `TestWeightBandwidth`, `TestQuantBandwidth`, `TestQuantVariants` (`QV_ROWS`, `QV_OPT`, `QV_PERF`, `QV_ONLY`), `TestA16Weights`, `TestMLPPaths`, `TestAttentionParts`, `TestElementwiseShapes`, `TestShared`, `TestMatMulHNRD` |
 | `internal/qnn/qnnlower`'s tests | `TestA16KL`, `TestQuantKL` (KL against the HTP's fp16), `TestGatedMLPSame`, `TestAttentionSpeed`, `TestOpList` |
+| `internal/qnn/qnnlower`'s tests of the image models | `TestImageOps`, `TestProgramParts` (`BONSAIAI_TEST_QNN_PARTS`: any program on the HTP against the CPU interpreter, timed), `TestGeluSpeed`, `TestImageAttention`, `TestImageHeads`, `TestLayerNormRange`, `TestLoadBinaryTime`, `TestImageRulesLeaveOthers` |
 
 ## 9. Where it stands (LFM3-1.7B, 2026-12-02)
 
@@ -137,3 +149,21 @@ Details in [performance.md](performance.md), "Not yet verified", Qualcomm.
 - Short chunks' attention on the CPU: inside bonsaiaid the CPU's clocks drop while the NPU runs, 1.5–3.6 ms a call
 - Every elementwise value as `[1, rows, 1, n]`: the parts were no faster
 - Not done: contexts past 32K, sharing the two programs' weights, Snapdragon X (V73), Linux, Snapdragon X2 Elite's efficiency cores
+
+## 11. Image models (Anima-Turbo, 2026-12-03)
+
+Anima converts on the machine's first run as on Intel's NPU: Core ML packages in fp16 (`anima.Convert`'s backend `qnn`; what differs is in `internal/imagegen/anima/backends.go`, which the Core AI versions do not hash), the DiT's attention with the heads together (`QChunkAttention`, 512 queries at a time), 4 blocks a program, the VAE in 10 stages, one size (1024 × 1024 by default).
+
+| 1024 × 1024, 8 steps, optimization 0 (Snapdragon X2 Plus) | |
+|---|---|
+| A picture | 42 s (8 steps 36–37 s, 4.6 s a step; VAE 5.6 s; the text 0.12 s) |
+| Loading (compiled contexts in the cache) | 18 s |
+| First run (convert and compile at optimization 0) | 18 min 34 s; at 3 about 2.5 min a block group of the DiT |
+| Memory | the engine's working set at most 8.9 GB (3.7 GB private) |
+| Against the CPU interpreter | a DiT group 1.4e-3 → 8.2e-4 (relative), the text 1.2e-2, the VAE's stages 3e-4 to 6e-4 |
+
+- M1 (Core AI) for comparison: 5.6 s a step, 48–49 s a picture
+- A DiT block (1024 × 1024, optimization 0, no vote): 527 ms as written, 215 with the rows' four dimensions (section 5). With a vote (polling or burst) 158 ms, 156 with the norms without the division before them (alone a `LayerNorm` is three times as fast, but a block holds few). Optimization 3: 219 → 198 ms without a vote, the compile 25 s → 2.5 min a block. A block's parts, each left out in turn: self-attention 115 ms, cross-attention 79, MLP 86, the norms, modulations and residuals 41 (they overlap: the block is less than their sum)
+- What made the VAE 15 → 5.6 s: the stages' loads and frees, not their runs (0.2–0.5 s each). The compile cache's check once (`.qnn.valid`) and the next stage loaded while one runs, the one before freed in the background, two held at most (`anima/backends.go`). Holding the ten stages took 6.9 GB
+- Not taken: linears as 1 × 1 `Conv2d` over the rows' form (no faster), the cross-attention's 512 keys in one call (no faster), GELU in the tanh form (slower than the fused `Gelu`)
+- Not done: Anima-Aesthetic on the HTP (the same programs, other weights: not run), other sizes, the compile at optimization 3 by default (the first run would be about an hour), a prebuilt package (`qnn-ARCH`) for images, the remaining 80 ms or so of a block outside its linears and attention, the VAE's convolutions without their transposes (NHWC throughout)

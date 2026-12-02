@@ -54,7 +54,7 @@ func exportVersion(o ConvertOptions) int {
 	}
 	for _, sz := range o.sizes() {
 		gh, gw := mil.Grid(sz[0], sz[1])
-		if o.Backend != "intel" && (gh*gw)%milpart.DeferredRows != 0 {
+		if llm.AppleFormat(o.Backend) && (gh*gw)%milpart.DeferredRows != 0 {
 			return PaddedExportVersion
 		}
 	}

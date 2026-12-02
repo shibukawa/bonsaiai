@@ -248,10 +248,10 @@ func ditBlock(g *graph, i int, x, act, temb, ctx, cos, sin *mlpackage.Var, qchun
 	// cross-attention divides the softmax's sum after the product with the values (deferred):
 	// over 512 text rows the product is 8.7 at most. The self-attention does not: over 4096
 	// patches the product reached fp16's largest in the last block (TestBlockRanges). Intel's
-	// NPU keeps the heads together (not measured there).
+	// NPU keeps the heads together (not measured there), as do those of HeadsTogether.
 	attend := func(q, k, vin *mlpackage.Var, name string, cross bool) *mlpackage.Var {
 		v := head(g.Linear(vin, name, "", E), "", false, 1)
-		if g.Opts.Backend == llm.BackendIntel {
+		if g.Opts.Backend == llm.BackendIntel || HeadsTogether[g.Opts.Backend] {
 			return g.QChunkAttention(q, k, v, 1, nil, qchunk)
 		}
 		if !cross {
@@ -287,6 +287,11 @@ func ditBlock(g *graph, i int, x, act, temb, ctx, cos, sin *mlpackage.Var, qchun
 	f = g.Linear(f, p+"mlp.layer2.weight", "", E)
 	return g.Add(x, g.Mul(f, gate))
 }
+
+// HeadsTogether are the program formats of other NPUs whose DiT keeps the heads together, the
+// queries in chunks of qchunk, as Intel's: their files add them (backends.go), which the Core AI
+// versions do not hash.
+var HeadsTogether = map[string]bool{}
 
 // ropeTables is CosmosRotaryPosEmbed's cos and sin (1, patches, 1, 128) as blocks.ApplyRope
 // takes them: pair j (x[j] with x[j+64]) turns by the frame (22 pairs, all at frame 0), the row

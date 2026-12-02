@@ -23,9 +23,10 @@ import (
 // Anima (circlestone-labs/Anima): Qwen3-0.6B and Anima's LLM adapter read the prompt, the
 // Cosmos-Predict2 2B DiT denoises the latents in flow-matching steps and the Qwen-Image VAE
 // decodes them. AMD's NPU runs the export of tools/amd/iron_anima.py (NAME.amd-npu2 of the eight
-// aspect ratios, here or in the sources); Apple's Neural Engine and Intel's NPU an export
-// converted from the checkpoint (Core AI's of the eight aspect ratios; OpenVINO IR of the size of
-// the setting size); a model of device cpu a Core ML export on the CPU interpreter.
+// aspect ratios, here or in the sources); Apple's Neural Engine, Intel's NPU and Qualcomm's Hexagon
+// NPU an export converted from the checkpoint (Core AI's of the eight aspect ratios; OpenVINO IR,
+// or Core ML packages lowered to QNN as they load, of the size of the setting size); a model of
+// device cpu a Core ML export on the CPU interpreter.
 
 // animaTool is the script that exports Anima for AMD's NPU.
 const animaTool = "tools/amd/iron_anima.py"
@@ -117,7 +118,8 @@ func animaOptions(m chat.Model, backend string) (anima.ConvertOptions, error) {
 		o.Sizes = aspect.SizesOf(aspect.All)
 		return o, anima.FromRecipe(m.Name, &o)
 	}
-	// Intel's NPU: what the recipe's intel.convert gives, the code's for the rest
+	// Intel's NPU: what the recipe's intel.convert gives, the code's for the rest; Qualcomm's
+	// Hexagon NPU: the code's (Formats, DefaultGroup)
 	if err := anima.FromRecipe(m.Name, &o); err != nil {
 		return o, err
 	}
@@ -159,7 +161,7 @@ func prepareAnima(e airole.PrepareEnv) (f airole.Files, err error) {
 		backend = llm.BackendCoreML // the CPU interpreter runs Core ML exports
 	}
 	if backend == "" {
-		return f, fmt.Errorf("ai/imagegen: no NPU here converts %s (Apple's Neural Engine, Intel's NPU)", m.Name)
+		return f, fmt.Errorf("ai/imagegen: no NPU here converts %s (Apple's Neural Engine, Intel's NPU, Qualcomm's Hexagon NPU)", m.Name)
 	}
 	o, err := animaOptions(m, backend)
 	if err != nil {

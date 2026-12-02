@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/shibukawa/bonsaiai"
@@ -157,6 +158,30 @@ type progEngine struct {
 	// step takes 5.7 s in place of 5.6 and a picture as long (docs/design/image-apple.md).
 	swap bool
 	ring *runner.Ring
+
+	// stagesAhead loads the VAE's next stage while one runs and closes each in the background,
+	// at most two held (aheadStages).
+	stagesAhead bool
+	closing     sync.WaitGroup
+}
+
+// aheadStages are the device backends whose VAE stages load ahead and close in the background
+// (progEngine.stagesAhead), which their files add (backends.go).
+var aheadStages = map[string]bool{}
+
+// closedLater is a program whose Close frees it in the background (progEngine.stagesAhead).
+type closedLater struct {
+	runner.Program
+	wg *sync.WaitGroup
+}
+
+func (p closedLater) Close() error {
+	p.wg.Add(1)
+	go func() {
+		defer p.wg.Done()
+		p.Program.Close()
+	}()
+	return nil
 }
 
 // slot is a program that may be closed for memory and loaded again.
@@ -269,7 +294,8 @@ func openPrograms(ctx context.Context, dev *bonsaiai.Device, dir string, w, h in
 	}
 	dc = DitConfig{Width: m.Width, Height: m.Height, Hidden: 2048, Layers: 28, TextDim: progHidden, TextTokens: progRows,
 		LatentChannels: 16, Patch: 2, VAEScale: 8, Group: 28 / max(1, len(m.Blocks))}
-	e := &progEngine{dit: dc, textRows: progRows, log: log, checkpoint: m.Dit}
+	e := &progEngine{dit: dc, textRows: progRows, log: log, checkpoint: m.Dit,
+		stagesAhead: dev != nil && aheadStages[dev.Info().Backend]}
 	swap := runner.Swap(dev)
 	// the programs in the order they load, for "[3/19]"
 	total := 3 + len(m.Blocks) + len(m.Vae)
@@ -395,6 +421,7 @@ func (e *progEngine) swapGroups(ahead bool) {
 }
 
 func (e *progEngine) close() error {
+	defer e.closing.Wait() // the stages closed in the background
 	var errs []error
 	if e.ring != nil { // the group loading for a step that did not come
 		errs = append(errs, e.ring.Close())
@@ -487,20 +514,31 @@ func (e *progEngine) decode(ctx context.Context, latents []float32, stage StageF
 		}
 	}
 	x := latents
-	for i, name := range e.vae {
-		t0 := time.Now()
-		s, err := e.get(ctx, &slot{name: name, kind: slotStage, shown: true})
-		if err != nil {
-			return nil, fmt.Errorf("anima: vae stage %d: %w", i, err)
+	open := func(ctx context.Context, name string) (runner.Program, error) {
+		// the stage before the one running is freed first: the HTP held the one running and the
+		// one loading, not a third (with it the load failed, "Failed to find available PD", and
+		// the stage was compiled again, 18 s)
+		e.closing.Wait()
+		p, err := e.get(ctx, &slot{name: name, kind: slotStage, shown: true})
+		if err != nil || !e.stagesAhead {
+			return p, err
 		}
-		x, err = s.Run(ctx, map[string][]float32{"x": x})
-		s.Close()
-		if err != nil {
-			return nil, fmt.Errorf("anima: vae stage %d: %w", i, err)
+		return closedLater{p, &e.closing}, nil
+	}
+	t0 := time.Now()
+	err := runner.InTurn(ctx, e.vae, e.stagesAhead, open, func(i int, p runner.Program) error {
+		var err error
+		if x, err = p.Run(ctx, map[string][]float32{"x": x}); err != nil {
+			return fmt.Errorf("anima: vae stage %d: %w", i, err)
 		}
 		if stage != nil {
 			stage(i, len(e.vae), time.Since(t0))
 		}
+		t0 = time.Now()
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	W, H := e.dit.Width, e.dit.Height
 	if len(x) != 3*W*H {

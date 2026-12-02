@@ -1005,8 +1005,8 @@ models:
       # the tokenizer as its binary file (tokenizer.tok), which the runtime maps
       finish: [{tokenizer: [text/qwen_tokenizer.json, text/t5_tokenizer.json]}]
       # parts.go names the export for the parts a prepare plans, not converted: left out
-      # (2026-12-01)
-      code: [internal/imagegen/anima, "!internal/imagegen/anima/parts.go", "!internal/imagegen/anima/aspect.go", "!internal/imagegen/anima/recipe.go", internal/imagegen/anima/mil, internal/imagegen/milpart]
+      # (2026-12-01); backends.go, what other NPUs do differently (Qualcomm's: 2026-12-03)
+      code: [internal/imagegen/anima, "!internal/imagegen/anima/parts.go", "!internal/imagegen/anima/aspect.go", "!internal/imagegen/anima/recipe.go", "!internal/imagegen/anima/backends.go", internal/imagegen/anima/mil, internal/imagegen/milpart]
       # format_for (optional): ["SUBSTRING=FORMAT", ...], another format for the tensors whose names
       # contain SUBSTRING (qwen.layers.N., dit.llm_adapter.blocks.N., dit.blocks.N.,
       # dit.final_layer.), the last match winning; in the export's name (docs/model-recipes.md)

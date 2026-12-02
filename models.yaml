@@ -938,7 +938,7 @@ models:
   # bonsaiai-image generate: on AMD's NPU the export NAME.amd-npu2 (in lower case: here, else from the
   # sources) of tools/amd/iron_anima.py, of the eight aspect ratios of --size
   # in one (FLUX.2 klein's exported with IRON on its first run when the sources have none); on
-  # Apple's and Intel's NPU Anima is downloaded and converted on its first run
+  # Apple's, Intel's and Qualcomm's NPU Anima is downloaded and converted on its first run
   Anima-Turbo:
     family: anima-turbo
     tag: v1.2
@@ -964,17 +964,20 @@ models:
       diffusers/tokenizer/tokenizer.json: 476870a1f2fb6f6a2759a6ede2383bf9d5d738f17844563b65c91965b722ae09
       diffusers/t5_tokenizer/tokenizer.json: 2432e8aa83414a69884a5cbd54a68f528c042d1f30780affbefcbb85091f022e
       split_files/diffusion_models/anima-turbo-v1.2.safetensors: 61399914175858db09b03f329a93193277a8e682077695b5ee006c12fb22be21
-    machine: 8
+    # Qualcomm: the engine's working set peaks at 8.9 GB (fp16 programs; 3.7 GB of it private)
+    machine: {amd: 8, apple: 8, intel: 8, qualcomm: 16}
     # AMD: the NPU's 2.4 GiB peak (the VAE's stages) and the process's 0.9 GiB, measured. Apple:
     # the peak of the footprint and the Neural Engine footprint together, 4.8 GB at 1024 x 1024 on
     # an M1 (3.1 GiB of the process and 1.4 GiB on the Neural Engine, docs/design/image-models.md)
-    # M3: 2.84 GB over all eight sizes, the programs compiled on the device (2026-11-30)
-    memory: {amd: 3.5, apple: 4.8, M3: 2.9}
+    # M3: 2.84 GB over all eight sizes, the programs compiled on the device (2026-11-30).
+    # Qualcomm: the engine's peak working set at 1024 x 1024 on a Snapdragon X2 Plus (2026-12-03)
+    memory: {amd: 3.5, apple: 4.8, M3: 2.9, qualcomm: 8.9}
     # AMD: the export of the eight aspect ratios (anima-turbo.amd-npu2, 6.13 GB) packed in the
-    # sources (files.tar.zst)
-    bytes: {amd: 4.24e9, apple: 2.90e9}
-    # the export unpacked (AMD: anima-*.amd-npu2; Apple: ...-v7.coreai), bonsaiai-dev models hf sizes
-    disk: {amd: 6.13e9, apple: 3.07e9}
+    # sources (files.tar.zst). Qualcomm: the checkpoint, converted and compiled on the device
+    bytes: {amd: 4.24e9, apple: 2.90e9, qualcomm: 5.64e9}
+    # the export unpacked (AMD: anima-*.amd-npu2; Apple: ...-v7.coreai), bonsaiai-dev models hf sizes;
+    # Qualcomm: the programs (5.45 GB) and their compiled contexts (5.47 GB)
+    disk: {amd: 6.13e9, apple: 3.07e9, qualcomm: 10.9e9}
     about: "Anima-Turbo (Cosmos-Predict2 2B, Qwen3-0.6B): 1024x1024 in 8 steps, Danbooru tags and natural language"
   Anima-Aesthetic:
     family: anima
@@ -999,12 +1002,12 @@ models:
       diffusers/tokenizer/tokenizer.json: 476870a1f2fb6f6a2759a6ede2383bf9d5d738f17844563b65c91965b722ae09
       diffusers/t5_tokenizer/tokenizer.json: 2432e8aa83414a69884a5cbd54a68f528c042d1f30780affbefcbb85091f022e
       split_files/diffusion_models/anima-aesthetic-v1.1.safetensors: 3c1868387a3a1ff504bbb87c33678321965ead381fcf87afbd0264daa600c082
-    machine: 8
+    machine: {amd: 8, apple: 8, intel: 8, qualcomm: 16}
     # Anima-Turbo's programs with other weights: its memory and download (M3: 2.71 GB, 2026-11-30)
-    memory: {amd: 3.5, apple: 4.8, M3: 2.9}
-    bytes: {amd: 4.24e9, apple: 2.90e9}
+    memory: {amd: 3.5, apple: 4.8, M3: 2.9, qualcomm: 8.9}
+    bytes: {amd: 4.24e9, apple: 2.90e9, qualcomm: 5.64e9}
     # the export unpacked (AMD: anima-*.amd-npu2; Apple: ...-v7.coreai), bonsaiai-dev models hf sizes
-    disk: {amd: 6.13e9, apple: 3.07e9}
+    disk: {amd: 6.13e9, apple: 3.07e9, qualcomm: 10.9e9}
     about: "Anima-Aesthetic v1.1: Anima tuned on high-quality pictures, 25 DPM-Solver++ steps with classifier-free guidance (--guidance, --negative), about 4.5 times Anima-Turbo's time"
   FLUX.2-klein-4B:
     family: flux2-klein

@@ -84,12 +84,13 @@ func List(w io.Writer, vendor string, kinds ...string) error {
 }
 
 // convertedImage reports whether the image family converts for this machine's NPU (vendor, as
-// bonsaiai.Vendor's String) on its first run: Anima on Apple's (Core AI) and Intel's, FLUX.2 and
-// FLUX.3 klein on Apple's.
+// bonsaiai.Vendor's String) on its first run: Anima on Apple's (Core AI), Intel's and Qualcomm's,
+// FLUX.2 and FLUX.3 klein on Apple's.
 func convertedImage(family, vendor string) bool {
 	switch v := strings.ToLower(vendor); {
 	case strings.HasPrefix(family, "anima"):
-		return v == strings.ToLower(bonsaiai.VendorApple.String()) || v == strings.ToLower(bonsaiai.VendorIntel.String())
+		return v == strings.ToLower(bonsaiai.VendorApple.String()) || v == strings.ToLower(bonsaiai.VendorIntel.String()) ||
+			v == strings.ToLower(bonsaiai.VendorQualcomm.String())
 	case strings.HasPrefix(family, "flux2-klein"), strings.HasPrefix(family, "flux3-klein"):
 		return v == strings.ToLower(bonsaiai.VendorApple.String())
 	}

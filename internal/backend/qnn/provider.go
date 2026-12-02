@@ -209,14 +209,32 @@ func (d *device) cached(dir, key string) (*qnnlower.Model, bool) {
 		return nil, false
 	}
 	var meta qnnlower.Meta
-	if json.Unmarshal(raw, &meta) != nil || d.b.ValidateBinary(bin) != nil {
+	if json.Unmarshal(raw, &meta) != nil {
 		return nil, false
+	}
+	if _, ok := cache.Lookup(dir, key, validSuffix); !ok {
+		if d.b.ValidateBinary(bin) != nil {
+			return nil, false
+		}
+		markValid(dir, key)
 	}
 	m, err := qnnlower.LoadBinary(d.b, bin, meta)
 	if err != nil {
 		return nil, false
 	}
 	return m, true
+}
+
+// validSuffix marks a context of the compile cache the driver takes (QnnContext_validateBinary),
+// written when it is compiled (bonsaiai models prepare) or first checked, so that it is checked
+// once: the key names the driver, HNRD and the HTP, and the check took about 1 s of each load of
+// an image model's stage of 1024 x 1024 (Anima's VAE, loaded for each picture), as long as
+// reading the context back. A context the marker vouches for that does not load is compiled again.
+const validSuffix = ".qnn.valid"
+
+// markValid writes key's validSuffix; a failure only costs a check.
+func markValid(dir, key string) {
+	cache.Store(dir, key, validSuffix, func(tmp string) error { return os.WriteFile(tmp, nil, 0o644) })
 }
 
 // store writes a compiled context to the cache; a failure only costs the next compile.
@@ -231,6 +249,7 @@ func (d *device) store(dir, key, source string, bin []byte, meta qnnlower.Meta) 
 	if _, err := cache.Store(dir, key, ".qnn", func(tmp string) error { return os.WriteFile(tmp, bin, 0o644) }); err != nil {
 		return
 	}
+	markValid(dir, key) // this driver compiled it
 	cache.SetSource(dir, key, source)
 }
 
