@@ -257,7 +257,14 @@ models:
 - **Ming-Image** (2026-12-03 にコードから移した): `text_format` (Ling の射影)、`experts_format` / `experts_group` / `experts_quant` (Neural Engine で動かすときの専門家)、`dit_format`、`vae_format`、`group` (DiT のプログラムあたりのブロック)、`qchunk` (VAE の注意の一度のクエリ)。読むのは `ming.FromRecipe` (`ming.Prepare` が呼ぶ)。コードの既定はレシピを読まない `tools/coreai/mingimage` のためだけに残した
 - 移したとき (d1、MOSS、Ming-Image) は、`tools/coreai/same-exports.sh` で前と後の書き出しがバイトまで同じことを見て、Core AI の版は上げずに `-update` だけした。Ming-Image は `image/transformer/diffusion_pytorch_model.safetensors` (ホストが読む重み) だけが違ったが、テンソルの名前、形、値は同じで、ファイルの中の並びだけが違う (`hostWeights` が読むシャードの順がマップの順で、前から毎回変わる)。MOSS の AMD はレシピの指紋が変わるので版を 5 に上げ、取得元の v4 を中身はそのまま v5 に置き直した
 - 視覚と音声の `format` は書き出しの名前にも入る (`rtmdet-…-r1-fp16-640`)。動かすときも名前を作るのでレシピを読む (組み込みのレシピ)。書き出しの場所からモデルを引くので、動かしながら作る大きさ (DA3、MoGe、YuNet、PP-OCR) も同じ値になる
-- MOSS のプログラムの分け方 (`sfx.DitGroup`) と fp16 に残す層は、AMD の書き出し (`iron_moss_sfx.py` の作る形) と動かすときも読むので、コードに残す (`code` の hash が見る)。形式はレシピ (上)。TTS (LFM3-Audio-2B-TTS) と Supertonic (Core ML で書く) もまだコード
+- 2026-12-03 にコードから移した残り (Hugging Face に上げる前の点検で見つかったもの)。どれも値は前のコードと同じで、Core AI の版は上げずに `-update` だけした (Mac の `tools/coreai/same-exports.sh` でバイトまで同じことをまだ確かめていない)。AMD のレシピ (args) は変えていないので AMD の版と取得元の書き出しはそのまま
+  - **FLUX.2-klein-4B**: `text_format`、`dit_format` (lut8。`flux2klein` の `defaults` にあった)。flux-3-image-klein と同じく `FromRecipe` が読む
+  - **MOSS**: `dit_group` (DiT のプログラムあたりのブロック、5。apple と intel の `convert`)。`sfx.Prepare` が読み、レシピのないモデルは `sfx.DefaultDitGroup`。AMD の書き出しは `iron_moss_sfx.py` が `model.json` に書く `group` を動かすときに読む (`sfx.AMDPaths`)。形式は `sfx.ExportFormats` に一つにし、準備の計画 (`partsEffect`) も同じものから書き出しの名前を作る (前は機械のメモリだけで選んでいて、レシピを変えると作られない書き出しを探した)
+  - **LFM3-Audio-2B-TTS**: `cache` (2048)、`seqs` ([1, 64])、`depth_format`、`codec_format` (fp16)、`codec_frames` (64)。`speech.ProgramsOf` が読み、`speech.Prepare` と準備の計画 (`speakPrograms`) がそこから名前を作る。AMD の書き出し (`iron_lfm3speech.py`) の `--cache` はスクリプトの既定のまま (ToolsHash が見る)
+  - **d1-2B、d1-Omni-2B**: `seqs` ([512])、`vision_format`、`image` (fp16、512x512)、d1-Omni の `audio_format`、`frames` (fp16、3000)
+  - **supertonic-3**: `format` (fp16。apple の `convert`)。`supertonic.Format` が読み、`ProgramNames` も同じ形式で名前を作る
+  - **Anima** (レシピではなく models.yaml): 取りに行くリポジトリを `from` と `with.diffusers` から (`anima.ConvertOptions` の `Repo`、`Diffusers`)。前はコードの定数 (`RepoSplit`、`RepoDiffusers`) で models.yaml と二重だった
+- MOSS の fp16 に残す層は、AMD の書き出し (`iron_moss_sfx.py` の作る形) と動かすときも読むので、コードに残す (`code` の hash が見る)
 
 ### Intel (`intel`)
 

@@ -1,6 +1,7 @@
 package anima
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/shibukawa/bonsaiai/internal/chat"
@@ -14,20 +15,20 @@ func TestFilesPinned(t *testing.T) {
 	}
 	n := 0
 	for _, m := range chat.Catalog {
-		if m.Kind != chat.KindImage || m.Repo != RepoSplit {
+		if m.Kind != chat.KindImage || !strings.HasPrefix(m.Family, "anima") {
 			continue
 		}
 		n++
 		if m.File == "" {
 			t.Errorf("%s: no file", m.Name)
 		}
-		for _, f := range Files(m.File) {
+		if m.With["diffusers"] == "" {
+			t.Errorf("%s: no with diffusers", m.Name)
+		}
+		for _, f := range Files(ConvertOptions{Dit: m.File, Repo: m.Source(), Diffusers: m.With["diffusers"]}) {
 			if _, ok := chat.Pinned(f.Repo, f.Name); !ok {
 				t.Errorf("%s: %s of %s is not pinned", m.Name, f.Name, f.Repo)
 			}
-		}
-		if d := m.With["diffusers"]; d != RepoDiffusers {
-			t.Errorf("%s: with diffusers %q, Prepare reads %s", m.Name, d, RepoDiffusers)
 		}
 	}
 	if n == 0 {

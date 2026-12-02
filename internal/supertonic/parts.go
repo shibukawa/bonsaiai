@@ -6,7 +6,6 @@ package supertonic
 // what is planned changes no program (2026-12-01).
 
 import (
-	"fmt"
 	"slices"
 )
 
@@ -25,19 +24,12 @@ func Files() []string {
 }
 
 // ProgramNames are the names of the programs Prepare converts for the NPU (llm.ProgramPath's
-// NAME), stage by stage and size by size, as Prepare names them.
-func ProgramNames() []string {
+// NAME) in format (Format), stage by stage and size by size, as Prepare names them.
+func ProgramNames(format string) []string {
 	var names []string
 	for _, st := range stages {
 		for _, size := range Sizes {
-			name := fmt.Sprintf("%s-r%d-%s-t%d-l%d-fp16", Arch, Revision, st.name, size.T, size.L)
-			switch {
-			case st.text:
-				name = fmt.Sprintf("%s-r%d-%s-t%d-fp16", Arch, Revision, st.name, size.T)
-			case st.name == "vocoder":
-				name = fmt.Sprintf("%s-r%d-%s-l%d-fp16", Arch, Revision, st.name, size.L)
-			}
-			names = append(names, name)
+			names = append(names, programName(st, size, format))
 		}
 	}
 	return names

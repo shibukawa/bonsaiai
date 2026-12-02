@@ -232,8 +232,12 @@ models:
       # parts.go names the export for the parts a prepare plans, not converted: left out
       # (2026-12-01)
       code: [internal/imagegen/flux2klein, "!internal/imagegen/flux2klein/parts.go", "!internal/imagegen/flux2klein/amd.go", internal/imagegen/flux2klein/mil, internal/imagegen/fluxvae, internal/imagegen/milpart]
+      # lut8 both (moved from flux2klein's defaults, 2026-12-03): Qwen3-VL-8B's attention sink
+      # came out NaN at int8 on the Neural Engine (qwenimage's), and Chroma's (FLUX.1's) DiT put
+      # infinities in its later blocks at per-row int8 (docs/design/image-apple.md); models.yaml's
+      # npu.apple formats or the settings (text-format, dit-format) give others.
       # a program: 3 of Qwen3's layers (0.3 GB at 8 bits), 2 double blocks (0.5 GB), 2 single
-      # blocks (0.26 GB); the formats are models.yaml's npu.apple (a run reads them).
+      # blocks (0.26 GB).
       # single_group 2: with 5 a program, coreai-build left the edit at 1024 x 1024 from three
       # references of 512 (7680 rows) off the Neural Engine on h13g and h14g ("RegAlloc: failed to
       # allocate tensors with fixed L2 hint"), and h13g every size of 1152 x 768 and up (the M1
@@ -241,6 +245,8 @@ models:
       # passed with 2 a program on h13g (3 failed) and 3 on h14g (4 failed); 1152 x 768 and the edit
       # from one reference of 1024 passed with 3 on h13g (2026-11-24)
       convert:
+        text_format: lut8
+        dit_format: lut8
         text_group: 3
         double_group: 2
         single_group: 2
@@ -275,7 +281,8 @@ models:
       args: ["{in}", "{out}", --text, bf16]
     apple:
       # the text encoder's and the DiT's formats (moved from sfx.Formats, by the machine's memory: 2026-12-02)
-      convert: {text_format: fp16, dit_format: lut8}
+      # dit_group: the DiT's blocks a program (sfx.Prepare; an export for AMD's NPU says its own in model.json)
+      convert: {text_format: fp16, dit_format: lut8, dit_group: 5}
       # 2: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
       version: 3
       # (version 3: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
@@ -297,7 +304,7 @@ models:
           checked: 2026-11-19
 
     intel:
-      convert: {text_format: fp16, dit_format: int8}
+      convert: {text_format: fp16, dit_format: int8, dit_group: 5}
   MOSS-SoundEffect-v2.0-lut8:
     amd:
       # 3: no tokenizer/tokenizer_config.json (iron_moss_sfx.py: internal/sfx reads none)
@@ -312,7 +319,7 @@ models:
       args: ["{in}", "{out}", --text, q8]
     apple:
       # the text encoder's and the DiT's formats (moved from sfx.Formats, by the machine's memory: 2026-12-02)
-      convert: {text_format: lut8, dit_format: lut8}
+      convert: {text_format: lut8, dit_format: lut8, dit_group: 5}
       # 2: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
       version: 3
       # (version 3: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
@@ -334,7 +341,7 @@ models:
           checked: 2026-11-19
 
     intel:
-      convert: {text_format: int8, dit_format: int8}
+      convert: {text_format: int8, dit_format: int8, dit_group: 5}
 
   # the exports for AMD's NPU alone
 
@@ -782,10 +789,12 @@ models:
     qualcomm:
       # the HTP's integer path, as LFM3-1.7B (moved from the code, llm.GraphNPU's formats of
       # architectures); no version: its packages are not shared yet (v0-HASH)
-      convert: {format: int8}
+      convert: &d1-parts {format: int8, seqs: [512], vision_format: fp16, image: 512x512}
     apple:
-      # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
-      convert: {format: lut8, quant: kmeans-minmax}
+      # the weights' formats and the tables' fitting (moved from the code, 2026-12-02); the
+      # programs' prompt lengths, the vision encoder's format and picture size (moved from
+      # internal/systemone, 2026-12-03; the encoders in fp16 as before)
+      convert: {<<: *d1-parts, format: lut8, quant: kmeans-minmax}
       # 2: the mass program and the activations' layout (the chat models' Core AI version 2, above)
       # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
       version: 4
@@ -802,15 +811,16 @@ models:
       args: [iron_d1:D1Vl, "{in}", "{out}", --max-seq-len, "1024", --prefill-chunk, "1024", --q4]
       extra: *lm-extra
     intel:
-      convert: {format: int8}
+      convert: {<<: *d1-parts, format: int8}
   d1-Omni-2B:
     qualcomm:
       # the HTP's integer path, as LFM3-1.7B (moved from the code, llm.GraphNPU's formats of
       # architectures); no version: its packages are not shared yet (v0-HASH)
-      convert: {format: int8}
+      convert: &d1omni-parts {format: int8, seqs: [512], vision_format: fp16, image: 512x512, audio_format: fp16, frames: 3000}
     apple:
-      # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
-      convert: {format: lut8, quant: kmeans-minmax}
+      # the weights' formats and the tables' fitting (moved from the code, 2026-12-02); as d1-2B's,
+      # and the audio encoder's format and frames
+      convert: {<<: *d1omni-parts, format: lut8, quant: kmeans-minmax}
       # 2: the mass program and the activations' layout (the chat models' Core AI version 2, above)
       # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
       version: 4
@@ -827,7 +837,7 @@ models:
       args: [iron_d1:D1Omni, "{in}", "{out}", --max-seq-len, "1024", --prefill-chunk, "1024", --q4]
       extra: *lm-extra
     intel:
-      convert: {format: int8}
+      convert: {<<: *d1omni-parts, format: int8}
 
   whisper-large-v3-turbo:
     apple:
@@ -859,10 +869,13 @@ models:
     qualcomm:
       # the HTP's integer path, as LFM3-1.7B (moved from the code, llm.GraphNPU's formats of
       # architectures); no version: its packages are not shared yet (v0-HASH)
-      convert: {format: int8}
+      convert: &lfm3tts-parts {format: int8, cache: 2048, seqs: [1, 64], depth_format: fp16, codec_format: fp16, codec_frames: 64}
     apple:
-      # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
-      convert: {format: lut8, quant: kmeans-minmax}
+      # the weights' formats and the tables' fitting (moved from the code, 2026-12-02); the text
+      # model's KV cache (the TTS prompt and about two minutes of 80 ms frames), its programs'
+      # tokens per call, the depthformer's and the codec decoder's formats and the decoder's frames
+      # per call (moved from internal/speech, 2026-12-03)
+      convert: {<<: *lfm3tts-parts, format: lut8, quant: kmeans-minmax}
       # 2: the mass program and the activations' layout (the chat models' Core AI version 2, above)
       # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
       version: 4
@@ -877,9 +890,11 @@ models:
       script: iron_lfm3speech.py
       args: ["{in}", "{out}"]
     intel:
-      convert: {format: int8}
+      convert: {<<: *lfm3tts-parts, format: int8}
   supertonic-3:
     apple:
+      # the programs' weights in fp16 (Core ML's packages; moved from internal/supertonic, 2026-12-03)
+      convert: {format: fp16}
       # 2: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
       version: 3
       # (version 3: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)

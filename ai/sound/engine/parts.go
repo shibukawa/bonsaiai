@@ -172,8 +172,10 @@ func musicProgramParts(e airole.PrepareEnv, ps []music.PlannedProgram, coreai bo
 // programs tell none (the definitions' size stands).
 func partsEffect(e airole.PrepareEnv) ([]airole.Part, error) {
 	cpu := e.NPU.CPU(e.Model)
-	text, dit := sfx.Formats(cmp.Or(e.Base.Machine, chat.MachineMemory()))
 	repo := e.Model.Source()
+	// the formats sfx.Prepare converts with (the settings, else the recipe's), which name the exports
+	text, dit := sfx.ExportFormats(sfx.Setup{Repo: repo, Machine: e.Base.Machine, Backend: llm.BackendCoreAI, Model: e.Base.Name,
+		TextFormat: e.Model.Settings["text-format"], DitFormat: e.Model.Settings["dit-format"]})
 	if e.NPU.AMD() && !cpu {
 		name := sfx.AMDExportName(e.Base.Name)
 		parts := chat.AMDParts(e.Ctx, chat.ExportKind(sfx.AMDTool), sfx.AMDRecipe(e.Base, e.Model.Settings["text-format"]), filepath.Join(chat.AMDRoot(), name))
@@ -193,7 +195,6 @@ func partsEffect(e airole.PrepareEnv) ([]airole.Part, error) {
 	if cpu || e.NPU.Format != llm.BackendCoreAI {
 		return nil, nil
 	}
-	text, dit = cmp.Or(e.Model.Settings["text-format"], text), cmp.Or(e.Model.Settings["dit-format"], dit)
 	rewrites, err := recipe.RewritesFor(e.Base.Name, chat.NPUArch(), true)
 	if err != nil {
 		return nil, err

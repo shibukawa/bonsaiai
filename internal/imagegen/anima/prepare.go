@@ -61,33 +61,29 @@ func exportVersion(o ConvertOptions) int {
 	return ExportVersion
 }
 
-// The Hugging Face repositories Prepare downloads from: the official split files (the diffusion
-// model and Qwen3-0.6B) and, of the Diffusers version, what Convert reads besides (the VAE and
-// its config, the two tokenizers).
-const (
-	RepoSplit     = "circlestone-labs/Anima"
-	RepoDiffusers = "circlestone-labs/Anima-Base-v1.0-Diffusers"
-)
-
 // File is a file Prepare downloads: Name of the Hugging Face repository Repo.
 type File struct{ Repo, Name string }
 
-// Files are the files Prepare downloads for the diffusion model dit (models.yaml pins their
-// sha256: the split files under the model's repository, the Diffusers ones under diffusers/).
-func Files(dit string) []File {
+// Files are the files Prepare downloads for o's diffusion model (Dit): of the official split
+// files (o.Repo, models.yaml's from) the diffusion model and Qwen3-0.6B, and of the Diffusers
+// version (o.Diffusers, models.yaml's with.diffusers) what Convert reads besides (the VAE and its
+// config, the two tokenizers). models.yaml pins their sha256 (the split files under the model's
+// repository, the Diffusers ones under diffusers/).
+func Files(o ConvertOptions) []File {
 	return []File{
-		{RepoSplit, "split_files/diffusion_models/" + dit},
-		{RepoSplit, "split_files/text_encoders/qwen_3_06b_base.safetensors"},
-		{RepoDiffusers, "vae/config.json"},
-		{RepoDiffusers, "vae/diffusion_pytorch_model.safetensors"},
-		{RepoDiffusers, "tokenizer/tokenizer.json"},
-		{RepoDiffusers, "t5_tokenizer/tokenizer.json"},
+		{o.Repo, "split_files/diffusion_models/" + o.Dit},
+		{o.Repo, "split_files/text_encoders/qwen_3_06b_base.safetensors"},
+		{o.Diffusers, "vae/config.json"},
+		{o.Diffusers, "vae/diffusion_pytorch_model.safetensors"},
+		{o.Diffusers, "tokenizer/tokenizer.json"},
+		{o.Diffusers, "t5_tokenizer/tokenizer.json"},
 	}
 }
 
 // Setup is what Prepare makes ready.
 type Setup struct {
-	// Dir holds the exports; the checkpoint is the repositories' files (RepoCheckpoint).
+	// Dir holds the exports; the checkpoint is the repositories' files (RepoCheckpoint of
+	// ConvertOptions' Repo and Diffusers).
 	Dir string
 	// ConvertOptions are the export's: Backend, the size, the diffusion model's file and the
 	// formats (empty: Formats), Group and QChunk. Only is not used.
@@ -182,8 +178,11 @@ func Prepare(ctx context.Context, s Setup) (string, error) {
 	if err := os.MkdirAll(s.Dir, 0o755); err != nil {
 		return "", err
 	}
+	if o.Repo == "" || o.Diffusers == "" {
+		return "", fmt.Errorf("anima: no repositories (ConvertOptions.Repo, Diffusers): models.yaml's from and with.diffusers of the model name them")
+	}
 	var want []chat.File
-	for _, f := range Files(o.Dit) {
+	for _, f := range Files(o) {
 		want = append(want, chat.File{Repo: f.Repo, Name: f.Name})
 	}
 	if err := chat.FetchFiles(ctx, want, log); err != nil {
@@ -201,7 +200,7 @@ func Prepare(ctx context.Context, s Setup) (string, error) {
 	}
 	fmt.Fprintf(log, "converting %s (%s, text %s, DiT %s%s); this takes a minute or two\n", filepath.Base(out), aspect.Tag(o.sizes()), o.TextFormat, o.DitFormat, formatForNote(o.FormatFor))
 	t0 := time.Now()
-	if err := Convert(RepoCheckpoint(), out, o, log); err != nil {
+	if err := Convert(RepoCheckpoint(o.Repo, o.Diffusers), out, o, log); err != nil {
 		return "", err
 	}
 	fmt.Fprintf(log, "converted in %.0f s\n", time.Since(t0).Seconds())

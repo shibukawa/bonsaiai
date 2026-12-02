@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime/debug"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -49,9 +50,67 @@ type Config struct {
 	Log      io.Writer
 }
 
-// DefaultCache is the KV cache of the text model's programs Prepare converts: the TTS prompt and
-// about two minutes of audio frames (80 ms each, one position per frame).
-const DefaultCache = 2048
+// What Prepare converts for a model whose recipe (model-recipes.yaml apple.convert,
+// intel.convert, qualcomm.convert) does not say: the text model's KV cache (cache: the TTS prompt
+// and about two minutes of audio frames, 80 ms each, one position per frame), its programs'
+// tokens per call (seqs: 1 and a chunk of the prompt), the depthformer's and the codec decoder's
+// formats (depth_format, codec_format) and the codec decoder's frames per call (codec_frames).
+// The run takes them from the programs.
+const (
+	DefaultCache       = 2048
+	DefaultCodecFrames = 64
+	DefaultPartFormat  = "fp16"
+)
+
+// DefaultSeqs are the text model's programs' tokens per call when the recipe gives no seqs.
+var DefaultSeqs = []int{1, 64}
+
+// Programs are what Prepare converts besides the text model's format: its KV cache and tokens
+// per call ([1, N]), the depthformer's and the codec decoder's formats and the decoder's frames
+// per call.
+type Programs struct {
+	Cache                    int
+	Seqs                     []int
+	DepthFormat, CodecFormat string
+	CodecFrames              int
+}
+
+// ProgramsOf are the Programs of the model named name (else of repository repo) for backend:
+// cache when it is not 0, else its recipe's (cache, seqs, depth_format, codec_format,
+// codec_frames), else the defaults.
+func ProgramsOf(name, repo, backend string, cache int) (Programs, error) {
+	p := Programs{
+		Cache:       cmp.Or(cache, chat.RecipeInt(name, repo, backend, "cache"), DefaultCache),
+		Seqs:        chat.RecipeInts(name, repo, backend, "seqs"),
+		DepthFormat: cmp.Or(chat.RecipeValue(name, repo, backend, "depth_format"), DefaultPartFormat),
+		CodecFormat: cmp.Or(chat.RecipeValue(name, repo, backend, "codec_format"), DefaultPartFormat),
+		CodecFrames: cmp.Or(chat.RecipeInt(name, repo, backend, "codec_frames"), DefaultCodecFrames),
+	}
+	if p.Seqs == nil {
+		p.Seqs = DefaultSeqs
+	}
+	if len(p.Seqs) != 2 || p.Seqs[0] != 1 {
+		return p, fmt.Errorf("speech: the recipe's seqs %v: the text model's programs are of 1 token and of a chunk ([1, N])", p.Seqs)
+	}
+	return p, nil
+}
+
+// TextName is the name of the text model's program of seq tokens a call in format, of the
+// architecture's revision rev; Core AI's export of both is TextName's without -qN, then -q1-qN.
+func (p Programs) TextName(rev, format string, seq int) string {
+	return fmt.Sprintf("tts-%s%s-%s-c%d-q%d", lfm3.Arch.Name, rev, format, p.Cache, seq)
+}
+
+// DepthName and CodecName are the depthformer's and the codec decoder's programs' names.
+func (p Programs) DepthName() string {
+	d := lfm3gen.DepthArch
+	return "tts-" + d.Name + d.Rev() + "-" + p.DepthFormat
+}
+
+func (p Programs) CodecName() string {
+	c := lfm3gen.CodecArch
+	return fmt.Sprintf("tts-%s%s-%s-f%d", c.Name, c.Rev(), p.CodecFormat, p.CodecFrames)
+}
 
 // TablesFile holds the tables the host reads while it speaks (the text model's token embedding,
 // the depthformer's code tables, the feedback table and the mask embedding), so that it runs
@@ -120,7 +179,11 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 	codecWeights := sync.OnceValues(func() (string, error) {
 		return chat.Fetch(ctx, s.Repo, "audio_tokenizer/model.safetensors", log)
 	})
-	cache := cmp.Or(s.Cache, DefaultCache)
+	pp, err := ProgramsOf(s.Name, s.Repo, s.Backend, s.Cache)
+	if err != nil {
+		return Config{}, err
+	}
+	cache, seqs := pp.Cache, pp.Seqs
 	// the text model's format: the definitions', else the recipe's (apple.convert or intel.convert
 	// format), else the architecture's for a model of no recipe
 	format := cmp.Or(s.Format, chat.RecipeValue(s.Name, s.Repo, s.Backend, "format"), a.DefaultFormatFor(tm, s.Backend))
@@ -140,14 +203,15 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 		p       chat.Program
 	}
 	text := func(seq int) prog {
-		return prog{config, checkpoint, fmt.Sprintf("tts-%s%s-%s-c%d-q%d", a.Name, a.Rev(), format, cache, seq),
+		return prog{config, checkpoint, pp.TextName(a.Rev(), format, seq),
 			chat.Program{Arch: lfm3.Arch.Name, Format: format, Quant: quant, Seq: seq, Cache: cache, Params: map[string]string{"hidden-out": "1"}, Backend: s.Backend}}
 	}
 	depth, codec := lfm3gen.DepthArch, lfm3gen.CodecArch
 	progs := []prog{
-		text(1), text(64),
-		{config, checkpoint, "tts-" + depth.Name + depth.Rev() + "-fp16", chat.Program{Arch: depth.Name, Format: "fp16", Backend: s.Backend}},
-		{codecConfig, codecWeights, "tts-" + codec.Name + codec.Rev() + "-fp16-f64", chat.Program{Arch: codec.Name, Format: "fp16", Params: map[string]string{"codec-frames": "64"}, Backend: s.Backend}},
+		text(seqs[0]), text(seqs[1]),
+		{config, checkpoint, pp.DepthName(), chat.Program{Arch: depth.Name, Format: pp.DepthFormat, Backend: s.Backend}},
+		{codecConfig, codecWeights, pp.CodecName(),
+			chat.Program{Arch: codec.Name, Format: pp.CodecFormat, Params: map[string]string{"codec-frames": strconv.Itoa(pp.CodecFrames)}, Backend: s.Backend}},
 	}
 	var paths []string
 	if s.Backend == llm.BackendCoreAI {

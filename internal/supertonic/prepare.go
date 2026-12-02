@@ -51,12 +51,35 @@ var files = map[string]string{
 
 // Setup says what Prepare downloads and converts.
 type Setup struct {
+	// Name is the model of the definitions whose recipe (model-recipes.yaml apple.convert
+	// format) gives the programs' weight format (Format); "" for the model of Repo.
+	Name string
 	// Repo is where the model is downloaded from (chat.Fetch's OWNER/NAME@REVISION); Dir is
 	// where its programs are kept.
 	Repo, Dir string
 	// Backend is the programs' format (llm.Options.Backend); "" for none: the CPU alone.
 	Backend string
 	Log     io.Writer
+}
+
+// DefaultFormat is the programs' weight format for a model whose recipe gives none.
+const DefaultFormat = "fp16"
+
+// Format is the weight format of the programs of the model named name (else of repository
+// repo) for backend: its recipe's (apple.convert format), else DefaultFormat.
+func Format(name, repo, backend string) string {
+	return cmp.Or(chat.RecipeValue(name, repo, backend, "format"), DefaultFormat)
+}
+
+// programName is the name of stage st's program of size (llm.ProgramPath's NAME) in format.
+func programName(st stage, size Size, format string) string {
+	switch {
+	case st.text:
+		return fmt.Sprintf("%s-r%d-%s-t%d-%s", Arch, Revision, st.name, size.T, format)
+	case st.name == "vocoder":
+		return fmt.Sprintf("%s-r%d-%s-l%d-%s", Arch, Revision, st.name, size.L, format)
+	}
+	return fmt.Sprintf("%s-r%d-%s-t%d-l%d-%s", Arch, Revision, st.name, size.T, size.L, format)
 }
 
 // Config is what Load reads: the model's directory (onnx/, voice_styles/) and the programs
@@ -113,16 +136,17 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 	if s.Backend == "" {
 		return c, nil
 	}
+	format := Format(s.Name, s.Repo, s.Backend)
 	for _, st := range stages {
 		var g *onnx.Graph
 		for _, size := range Sizes {
-			name := fmt.Sprintf("%s-r%d-%s-t%d-l%d-fp16", Arch, Revision, st.name, size.T, size.L)
+			name := programName(st, size, format)
 			about := fmt.Sprintf("a text of %d characters and %d frames", size.T, size.L)
 			switch {
 			case st.text:
-				name, about = fmt.Sprintf("%s-r%d-%s-t%d-fp16", Arch, Revision, st.name, size.T), fmt.Sprintf("a text of %d characters", size.T)
+				about = fmt.Sprintf("a text of %d characters", size.T)
 			case st.name == "vocoder":
-				name, about = fmt.Sprintf("%s-r%d-%s-l%d-fp16", Arch, Revision, st.name, size.L), fmt.Sprintf("%d frames", size.L)
+				about = fmt.Sprintf("%d frames", size.L)
 			}
 			program, done, export := llm.ProgramPath(s.Dir, name, s.Backend)
 			paths := st.paths(&c)
@@ -150,8 +174,8 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 				bar.Done("failed")
 				return c, err
 			}
-			if _, err := llm.WritePart(program, p, nil, llm.Options{Format: "fp16", Backend: s.Backend}, func(pkg *mlpackage.Package) {
-				pkg.Description = fmt.Sprintf("Supertonic 3's %s, %s, fp16 (bonsaiai)", st.name, about)
+			if _, err := llm.WritePart(program, p, nil, llm.Options{Format: format, Backend: s.Backend}, func(pkg *mlpackage.Package) {
+				pkg.Description = fmt.Sprintf("Supertonic 3's %s, %s, %s (bonsaiai)", st.name, about, format)
 				pkg.Metadata[llm.MetaArch] = Arch
 				if sin != nil {
 					pkg.Metadata[metaSin] = string(sin)

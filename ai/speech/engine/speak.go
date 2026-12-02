@@ -302,7 +302,7 @@ func prepareSupertonic(e airole.PrepareEnv) (f airole.Files, err error) {
 		// programs run all on the Neural Engine (measured on M2: 80 times real time)
 		backend = llm.BackendCoreML
 	}
-	c, err := supertonic.Prepare(e.Ctx, supertonic.Setup{Repo: e.Model.Source(), Dir: e.Dir, Backend: backend, Log: e.Log})
+	c, err := supertonic.Prepare(e.Ctx, supertonic.Setup{Name: e.Base.Name, Repo: e.Model.Source(), Dir: e.Dir, Backend: backend, Log: e.Log})
 	if err != nil {
 		return f, err
 	}

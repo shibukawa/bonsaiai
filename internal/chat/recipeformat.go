@@ -51,6 +51,34 @@ func RecipeValue(name, repo, backend, key string) string {
 	return v
 }
 
+// RecipeInt is the whole number key of the recipe of a model's conversion into backend's
+// programs (recipeConvert): dit_group. 0 when the recipe gives none.
+func RecipeInt(name, repo, backend, key string) int {
+	c, by := recipeConvert(name, repo, backend)
+	if _, ok := c[key]; !ok {
+		return 0
+	}
+	v, err := c.Int(by, key)
+	if err != nil {
+		return 0
+	}
+	return v
+}
+
+// RecipeInts is the list of whole numbers key of the recipe of a model's conversion into
+// backend's programs (recipeConvert): seqs. nil when the recipe gives none.
+func RecipeInts(name, repo, backend, key string) []int {
+	c, by := recipeConvert(name, repo, backend)
+	if _, ok := c[key]; !ok {
+		return nil
+	}
+	v, err := c.Ints(by, key)
+	if err != nil {
+		return nil
+	}
+	return v
+}
+
 // RecipeList is the list of strings key of the recipe of a model's conversion into backend's
 // programs (format_for: the rules the conversion takes before those it is asked for), nil when it
 // gives none.
