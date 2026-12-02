@@ -683,6 +683,7 @@ doti8reduce:
 	VPADDD       X1, X0, X0
 	VPSHUFD      $0xb1, X0, X1
 	VPADDD       X1, X0, X0
-	MOVD         X0, ret+24(FP)
+	MOVL         X0, AX
+	MOVL         AX, ret+24(FP) // the int32 alone: a MOVD of X0 here stored 8 bytes, past the frame ($0-28)
 	VZEROUPPER
 	RET

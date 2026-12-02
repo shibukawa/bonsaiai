@@ -42,8 +42,9 @@ func TestGetLinux(t *testing.T) {
 			t.Fatal(e)
 		}
 	}
-	if _, err := os.Stat(accelClass); err == nil && len(info.Linux.Devices) == 0 {
-		t.Fatalf("%s exists but no devices: %v", accelClass, info.Errors)
+	// a machine whose kernel has the accel class but no device in it (a CI runner) has none
+	if entries, err := os.ReadDir(accelClass); err == nil && len(entries) > 0 && len(info.Linux.Devices) == 0 {
+		t.Fatalf("%s has %d entries but no devices: %v", accelClass, len(entries), info.Errors)
 	}
 	for _, d := range info.Linux.Devices {
 		if d.Driver == "amdxdna" && d.RuntimeStatus != "active" && d.XDNA.Skipped == "" {
