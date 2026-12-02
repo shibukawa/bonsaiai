@@ -386,6 +386,7 @@ bonsaiai/flux-3-image-klein on Hugging Face asks you to agree to its terms befor
 - `bonsaiai-dev models pin [MODEL[/amd-xdna2]...] [--layer N] [--write FILE] [--dry-run]`: 取得元にある各書き出しの一番新しいエントリ (読める形式のもの) を固定して models.yaml に書く。今は `amd-xdna2` だけ (Core AI は取得元に今のコードが作らない名前が残っているので、名前の選び方を決めてから)
 - `bonsaiai-dev models hf plan / push / check`: 固定のある AMD の行は、その固定だけを見る (`targets.amd-xdna2.version` も元のコミットの固定も要らない)。上げるのは固定したフォルダを entry.json ごとそのまま
 - `bonsaiai-dev sources gc` は固定したフォルダを消さない (`--pinned` で消す)
+- **作るものが変わらないまま版を上げたとき** (レシピを書き直しただけで、書き出しはバイトまで同じ): 固定は版の違うフォルダを取らないので (`TestPinsOfVersion`)、取得元の `vN` を中身はそのまま `vN+1` に置き直し、models.yaml の固定のフォルダだけを書き換える。digest はパスと中身だけなので変わらない。パックは取得元の中でコピーし (WebDAV の `COPY`)、`entry.json` を新しい版で書く (2026-12-02、レシピを抜き出したときの AMD の 24 個と MOSS の 2 個)。大きいパック (6 GB から) の `COPY` は NAS が 5 分を超えて返し、`PutEntry` の `copyPack` は待ちきれず一時ファイル (`.put-*`) が残るので、時間の限りのない `curl -X COPY` でした
 - 署名 (GPG など) はしない。models.yaml はバイナリに埋め込まれるので、信頼の起点はバイナリ。利用者の models.yaml の固定はその人のもの
 
 ### 5.4 元のリポジトリの小さいファイル (`original/`、2026-12-02)

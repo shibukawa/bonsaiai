@@ -84,8 +84,7 @@
 #     args      its arguments; placeholders, each a whole argument, are put in by the code that
 #               runs it: {in} what it prepared (the checkpoint's folder, the ONNX file), {out}
 #               the export's folder, {sizes} the sizes (models.yaml npu.amd, or the code's),
-#               {size}, {outputs} (the ONNX outputs the code chose), {text} (the text
-#               encoder's format), {dit} (the DiT's file)
+#               {size}, {outputs} (the ONNX outputs the code chose), {dit} (the DiT's file)
 #     variants  GB: args on a machine of that much memory or more (a variant of models.yaml)
 #     version   the version of what it makes (the sources keep it as vN; models.yaml's targets
 #               do not give amd-xdna2's then). Raise it whenever the recipe changes:
@@ -263,22 +262,24 @@ models:
           why: "tasks read past the kernel they load (llirtasks -check, docs/known-issues.md 16): the mid block's attention softmax exp reads 8 coefficient sets of a kernel sized for the residual blocks' SiLU exp (1 set), at 1024 x 1024 and 512 x 512"
           checked: 2026-11-27
   MOSS-SoundEffect-v2.0:
-    amd: &moss-amd
+    amd:
       # 3: no tokenizer/tokenizer_config.json (iron_moss_sfx.py: internal/sfx reads none)
-      version: 4
+      version: 5
+      # (version 5: the text encoder's format written here, not chosen in the code by the
+      # machine's memory (sfx.Formats), 2026-12-03; the same export as version 4's)
       # (version 4: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
       # the tokenizer as its binary file (tokenizer.tok), which the runtime maps
       finish: [{tokenizer: [tokenizer/tokenizer.json]}]
-      # an export of each text encoder's format (sfx.Formats: fp16 on 16 GB, lut8 on 8 GB)
+      # the text encoder in bf16 (its Core AI fp16) (a model's settings text-format makes one of its own)
       script: iron_moss_sfx.py
-      args: ["{in}", "{out}", --text, "{text}"]
+      args: ["{in}", "{out}", --text, bf16]
     apple:
       # the text encoder's and the DiT's formats (moved from sfx.Formats, by the machine's memory: 2026-12-02)
       convert: {text_format: fp16, dit_format: lut8}
       # 2: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
       version: 3
       # (version 3: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
-      code: [internal/sfx]
+      code: [internal/sfx, "!internal/sfx/amd.go"]
       rewrite:
         # coreai-build, each of the five decoder stages: with sin itself, h13g, h14g and h14c
         # split the stage in 8 or 9 regions of the Neural Engine (sin off it between them),
@@ -298,14 +299,24 @@ models:
     intel:
       convert: {text_format: fp16, dit_format: int8}
   MOSS-SoundEffect-v2.0-lut8:
-    amd: *moss-amd
+    amd:
+      # 3: no tokenizer/tokenizer_config.json (iron_moss_sfx.py: internal/sfx reads none)
+      version: 5
+      # (version 5: the text encoder's format written here, not chosen in the code by the
+      # machine's memory (sfx.Formats), 2026-12-03; the same export as version 4's)
+      # (version 4: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
+      # the tokenizer as its binary file (tokenizer.tok), which the runtime maps
+      finish: [{tokenizer: [tokenizer/tokenizer.json]}]
+      # the text encoder in q8 (its Core AI lut8, for 8 GB) (a model's settings text-format makes one of its own)
+      script: iron_moss_sfx.py
+      args: ["{in}", "{out}", --text, q8]
     apple:
       # the text encoder's and the DiT's formats (moved from sfx.Formats, by the machine's memory: 2026-12-02)
       convert: {text_format: lut8, dit_format: lut8}
       # 2: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
       version: 3
       # (version 3: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
-      code: [internal/sfx]
+      code: [internal/sfx, "!internal/sfx/amd.go"]
       rewrite:
         # coreai-build, each of the five decoder stages: with sin itself, h13g, h14g and h14c
         # split the stage in 8 or 9 regions of the Neural Engine (sin off it between them),
@@ -982,6 +993,10 @@ models:
       # 6: Ling's tokenizer as its binary file (ling/tokenizer.tok), which the runtime maps
       # (tokenizer.Load reads it in place of tokenizer.json); the programs as version 5's
       version: 6
+      # the text encoder's projections and experts (the experts on the Neural Engine, when they
+      # run there), the DiT's projections, the VAE; the DiT's blocks a program (11 programs, two
+      # held at a time) and the VAE attention's queries at a time (moved from the code, 2026-12-03)
+      convert: {text_format: lut8, experts_format: lut4, experts_group: 16, experts_quant: kmeans-minmax, dit_format: lut8, vae_format: fp16, group: 3, qchunk: 512}
       finish: [{tokenizer: [ling/tokenizer.json]}]
       # the text encoder's experts run on the CPU from the derived checkpoint in the export
       # (internal/llm/experts' host); the derive, the programs and the host's weights are
