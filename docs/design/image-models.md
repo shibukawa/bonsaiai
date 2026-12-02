@@ -43,6 +43,8 @@ A picture is three parts, all on the NPU: a text encoder reads the prompt, a DiT
 | FLUX.2 klein | Euler 4 | — |
 | FLUX.3 klein | 16 flow-map steps (`flux3klein.Steps`) | — |
 
+Anima's defaults (the steps, the guidance, the solver, the guided sigmas, the guidance with a `--negative`) are the model's `settings` in models.yaml (`steps`, `guidance`, `sampler`, `cfg-sigmas`, `negative-guidance`), never guessed from the checkpoint's name. Those left out are undistilled Anima's (`anima.BaseDefaults`: the Aesthetic row above). An export run by its directory (`-m`) draws with the settings of the model whose `file` is the export's checkpoint (the manifest's `dit`). A distilled model added says its own in `settings`.
+
 **DPM-Solver++ 2M** (`--sampler dpm2m`, `anima.Sampling`): diffusers' DPMSolverMultistep on the flow's σ. Data prediction D = x − σv, λ = log((1 − σ)/σ), h = λ_t − λ_s; x_t = (σ_t/σ_s) x_s + (1 − σ_t)(1 − e^−h) D; second order with the previous D and r = h_prev/h: (1 + 1/2r) D_0 − (1/2r) D_1. The first step (from σ = 1) and the last (to 0) are first order, the same as Euler. One DiT call a step, as Euler. `TestDPM2M` checks it on Gaussian data's exact field.
 
 Measured (Anima-Aesthetic, 512², AMD, 6 pictures against 100 Euler steps): Euler 30 0.982 / 25.2 dB in 74 s; DPM 25 0.984 / 24.3 dB; DPM 20 0.970; DPM 15 0.920 (details break). DPM 25 with CFG at σ ≥ 0.6: 0.984 in 53 s. At 1024² against Euler 30 with every step guided: −29 % time and −29 % energy (balanced power profile). Judge a step count against many Euler steps, not only the model card's count.

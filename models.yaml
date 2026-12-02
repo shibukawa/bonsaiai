@@ -848,6 +848,9 @@ models:
     content: [nsfw]
     file: anima-turbo-v1.2.safetensors
     with: {diffusers: "hf:circlestone-labs/Anima-Base-v1.0-Diffusers"}
+    # distilled to run without classifier-free guidance: the model card's 8 to 12 Euler steps at
+    # CFG 1; a negative prompt runs the guidance at a weak 1.5 (it burns at the others' 4)
+    settings: {steps: "8", guidance: "1", sampler: euler, cfg-sigmas: none, negative-guidance: "1.5"}
     sha256:
       split_files/text_encoders/qwen_3_06b_base.safetensors: cd2a512003e2f9f3cd3c32a9c3573f820bb28c940f73c57b1ddaa983d9223eba
       diffusers/vae/config.json: f9917414da358ab86f0f5b53975015d74fa4fc2973a7dc6a5b1bea5cf2592798
@@ -879,6 +882,10 @@ models:
     content: [nsfw]
     file: anima-aesthetic-v1.1.safetensors
     with: {diffusers: "hf:circlestone-labs/Anima-Base-v1.0-Diffusers"}
+    # CFG 4 (the model card's 4 to 5) with DPM-Solver++ 2M in 25 steps and the guidance at sigmas
+    # 0.6 to 1 only: nearer 100 Euler steps than the card's 30 in 72 % of the time
+    # (docs/design/image-models.md)
+    settings: {steps: "25", guidance: "4", sampler: dpm2m, cfg-sigmas: "0.6,1"}
     sha256:
       split_files/text_encoders/qwen_3_06b_base.safetensors: cd2a512003e2f9f3cd3c32a9c3573f820bb28c940f73c57b1ddaa983d9223eba
       diffusers/vae/config.json: f9917414da358ab86f0f5b53975015d74fa4fc2973a7dc6a5b1bea5cf2592798

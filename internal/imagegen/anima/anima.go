@@ -19,7 +19,7 @@
 // The export is for one image size and one diffusion model: Anima-Turbo wants about 8 steps and
 // no classifier-free guidance (CFG 1); Anima-Aesthetic 30 to 50 Euler steps at CFG
 // 4 to 5 (circlestone-labs/Anima's model card), each step the DiT twice, or as many in fewer with
-// DPM-Solver++ 2M and the guidance at the noisier steps only (DefaultSampling).
+// DPM-Solver++ 2M and the guidance at the noisier steps only (Defaults, from the settings of models.yaml).
 package anima
 
 import (
@@ -275,40 +275,28 @@ func (p *Pipeline) EncodeNegative(ctx context.Context, prompt string) ([]float32
 	return cond, nil
 }
 
-// Distilled reports whether the export's diffusion model is Anima-Turbo, distilled to run
-// without classifier-free guidance in few steps.
-func (p *Pipeline) Distilled() bool {
-	return p.Checkpoint == "" || strings.Contains(strings.ToLower(p.Checkpoint), "turbo")
+// Defaults are what a picture is drawn with when the draw gives none: its model's, which
+// models.yaml's settings of the model give (ai/imagegen: steps, guidance, sampler, cfg-sigmas,
+// negative-guidance), not the checkpoint's name.
+type Defaults struct {
+	// Steps are the denoising steps.
+	Steps int
+	// Guidance is the classifier-free guidance's scale; 1 runs none (a distilled model).
+	Guidance float64
+	// Sampling is the solver and the sigmas at which the guidance runs.
+	Sampling Sampling
+	// NegativeGuidance is the scale a negative prompt runs the guidance at when Guidance is 1
+	// (weak on a distilled model, which burns at the others' 4); 0 asks the draw for one.
+	NegativeGuidance float64
 }
 
-// DefaultSteps, DefaultGuidance and DefaultSampling are the export's model's: for Anima-Turbo the
-// model card's 8 Euler steps without guidance (8 to 12 at CFG 1); for the others CFG 4 (the card's
-// 4 to 5) with DPM-Solver++ 2M in 25 steps and the guidance only at sigmas from 0.6, which on
-// 512 x 512 lands nearer 100 Euler steps than the card's 30 Euler steps with the guidance at
-// every step (latent cosine 0.984 against 0.982 over 6 pictures, the same pictures) in 72 % of
-// the time (docs/design/image-models.md).
-func (p *Pipeline) DefaultSteps() int {
-	if p.Distilled() {
-		return 8
-	}
-	return 25
-}
-
-// DefaultSampling is the solver and the steps that run the guidance; see DefaultSteps.
-func (p *Pipeline) DefaultSampling() Sampling {
-	if p.Distilled() {
-		return Sampling{Solver: "euler"}
-	}
-	return Sampling{Solver: "dpm2m", CFGMin: 0.6, CFGMax: 1}
-}
-
-// DefaultGuidance is the guidance scale (1: none); see DefaultSteps.
-func (p *Pipeline) DefaultGuidance() float64 {
-	if p.Distilled() {
-		return 1
-	}
-	return 4
-}
+// BaseDefaults are Defaults of a model whose settings give none: Anima's own (not distilled),
+// CFG 4 (the model card's 4 to 5) with DPM-Solver++ 2M in 25 steps and the guidance only at
+// sigmas from 0.6, which on 512 x 512 lands nearer 100 Euler steps than the card's 30 Euler steps
+// with the guidance at every step (latent cosine 0.984 against 0.982 over 6 pictures, the same
+// pictures) in 72 % of the time (docs/design/image-models.md). A distilled model's settings say
+// its own (Anima-Turbo: the model card's 8 Euler steps without guidance).
+var BaseDefaults = Defaults{Steps: 25, Guidance: 4, Sampling: Sampling{Solver: "dpm2m", CFGMin: 0.6, CFGMax: 1}}
 
 // Sigmas are the flow-matching sigmas of steps Euler steps: linspace(1, 1/steps) shifted by
 // shift (FlowMatchEulerDiscreteScheduler's shift, 3 for Anima), then 0.

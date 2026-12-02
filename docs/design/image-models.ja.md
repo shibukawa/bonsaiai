@@ -43,6 +43,8 @@ BonsaiAI が動かす画像生成のモデル (`bonsaiai-image generate`) と、
 | FLUX.2 klein | オイラー法 4 | — |
 | FLUX.3 klein | flow-map 16 ステップ (`flux3klein.Steps`) | — |
 
+Anima の既定 (ステップ数、ガイダンス、解き方、CFG の σ、`--negative` のときのガイダンス) は、models.yaml のモデルの `settings` が決める (`steps`、`guidance`、`sampler`、`cfg-sigmas`、`negative-guidance`)。チェックポイントの名前からは推し量らない。書かないものは蒸留していない Anima の既定 (`anima.BaseDefaults`: 上の Aesthetic の行)。`-m` で書き出しのディレクトリを渡したときは、書き出しのチェックポイント (manifest の `dit`) を `file` に持つモデルの settings で描く。蒸留モデルを足すときは、その `settings` を書く。
+
 **DPM-Solver++ 2M** (`--sampler dpm2m`、`anima.Sampling`): diffusers の DPMSolverMultistep をフローの σ で。データの予測 D = x − σv、λ = log((1 − σ)/σ)、h = λ_t − λ_s として x_t = (σ_t/σ_s) x_s + (1 − σ_t)(1 − e^−h) D。2 次は前のステップの D と r = h_前/h で (1 + 1/2r) D_0 − (1/2r) D_1。最初のステップ (σ = 1 から) と最後 (0 へ) は 1 次で、オイラー法と同じ。DiT の呼び出しはオイラー法と同じ 1 ステップ 1 回。`TestDPM2M` が正規分布のデータの厳密な速度場で確かめる。
 
 測ったこと (Anima-Aesthetic、512²、AMD、6 枚を 100 ステップのオイラー法と): オイラー法 30 で 0.982 / 25.2 dB、74 秒。DPM 25 で 0.984 / 24.3 dB。DPM 20 で 0.970。DPM 15 で 0.920 (細部が崩れる)。DPM 25 に CFG を σ ≥ 0.6 だけで 0.984、53 秒。1024² で全ステップ CFG のオイラー法 30 と比べて時間 −29 %、電力量 −29 % (電源のプロファイル balanced)。ステップ数はモデルカードの数だけでなく、多いステップのオイラー法と比べて決める。
