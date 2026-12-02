@@ -234,8 +234,8 @@ models:
           do: device
           why: "tasks read past the kernel they load (llirtasks -check, docs/known-issues.md 16): the mid block's attention softmax exp reads 8 coefficient sets of a kernel sized for the residual blocks' SiLU exp (1 set), at 1024 x 1024 and 512 x 512"
           checked: 2026-11-27
-  MOSS-SoundEffect-v2.0: &moss
-    amd:
+  MOSS-SoundEffect-v2.0:
+    amd: &moss-amd
       # 3: no tokenizer/tokenizer_config.json (iron_moss_sfx.py: internal/sfx reads none)
       version: 4
       # (version 4: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
@@ -245,6 +245,8 @@ models:
       script: iron_moss_sfx.py
       args: ["{in}", "{out}", --text, "{text}"]
     apple:
+      # the text encoder's and the DiT's formats (moved from sfx.Formats, by the machine's memory: 2026-12-02)
+      convert: {text_format: fp16, dit_format: lut8}
       # 2: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
       version: 3
       # (version 3: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
@@ -264,7 +266,36 @@ models:
           do: device
           why: "audio prebuilts were slower or failed on the M1 (Whisper 2:48 to 4:08 first load, Magenta 'bad program image', MOSS 'Request cancelled'), and a bad one does not fall back"
           checked: 2026-11-19
-  MOSS-SoundEffect-v2.0-lut8: *moss
+
+    intel:
+      convert: {text_format: fp16, dit_format: int8}
+  MOSS-SoundEffect-v2.0-lut8:
+    amd: *moss-amd
+    apple:
+      # the text encoder's and the DiT's formats (moved from sfx.Formats, by the machine's memory: 2026-12-02)
+      convert: {text_format: lut8, dit_format: lut8}
+      # 2: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
+      version: 3
+      # (version 3: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
+      code: [internal/sfx]
+      rewrite:
+        # coreai-build, each of the five decoder stages: with sin itself, h13g, h14g and h14c
+        # split the stage in 8 or 9 regions of the Neural Engine (sin off it between them),
+        # h15g/c, h16g/s/c and h17g/s/c/d keep it in one; the series is one region on all.
+        # h15s/m/d and h17p: coreai-build crashes on them, not checked
+        - arch: [h15g, h15c, h16g, h16s, h16c, h17g, h17s, h17c, h17d]
+          op: sin
+          as: native
+          why: "one Neural Engine region a stage offline with sin (h13g, h14g, h14c: 8 to 9, sin off it); the M3 took this export and made its sound"
+          checked: 2026-11-23
+      prebuild:
+        - programs: ["*"]
+          do: device
+          why: "audio prebuilts were slower or failed on the M1 (Whisper 2:48 to 4:08 first load, Magenta 'bad program image', MOSS 'Request cancelled'), and a bad one does not fall back"
+          checked: 2026-11-19
+
+    intel:
+      convert: {text_format: int8, dit_format: int8}
 
   # the exports for AMD's NPU alone
 
@@ -814,6 +845,8 @@ models:
       # SpectroStream's decoder; the language model and MusicCoCa run on the CPU
       script: iron_magenta.py
       args: ["{in}", "{out}"]
+    intel:
+      convert: {format: int8, quant: kmeans-minmax}
   flux-3-image-klein:
     apple:
       # 3: the text's norms scaled by their abs and the weights the programs' functions share

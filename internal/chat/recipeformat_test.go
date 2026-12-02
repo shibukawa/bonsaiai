@@ -42,6 +42,21 @@ func TestRecipeFormats(t *testing.T) {
 			t.Errorf("%s: format_for %q, want %q", name, got, want)
 		}
 	}
+	// the models of sound: MOSS's text encoder and DiT (16 GB's in fp16 and lut8, 8 GB's lut8
+	// both, as sfx.Formats chose by the machine's memory), Magenta's transformers
+	for _, c := range []struct{ model, backend, key, want string }{
+		{"MOSS-SoundEffect-v2.0", llm.BackendCoreAI, "text_format", "fp16"},
+		{"MOSS-SoundEffect-v2.0", llm.BackendCoreAI, "dit_format", "lut8"},
+		{"MOSS-SoundEffect-v2.0", llm.BackendIntel, "dit_format", "int8"},
+		{"MOSS-SoundEffect-v2.0-lut8", llm.BackendCoreAI, "text_format", "lut8"},
+		{"MOSS-SoundEffect-v2.0-lut8", llm.BackendIntel, "text_format", "int8"},
+		{"magenta-realtime-2-small", llm.BackendCoreML, "format", "lut8"},
+		{"magenta-realtime-2-small", llm.BackendIntel, "format", "int8"},
+	} {
+		if got := RecipeValue(c.model, "", c.backend, c.key); got != c.want {
+			t.Errorf("%s %s %s: %q, want %q", c.model, c.backend, c.key, got, c.want)
+		}
+	}
 	if got := RecipeValue("Qwen3.5-2B", "", llm.BackendCoreAI, "mtp_format"); got != "lut6" {
 		t.Errorf("Qwen3.5-2B: mtp_format %q", got)
 	}

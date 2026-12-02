@@ -227,6 +227,8 @@ models:
   - `mtp_format`: 多トークン予測の層の形式 (Qwen3.5)
   - `format_for`: 一部のテンソルの形式の規則 (gpt-oss の `self_attn=lut8r`、`lm_head=lut6r`、Qwen3.6 の `lm_head=lut6r`)。頼まれた規則 (`-format-for`) の前に入り、プログラムの名前には入らない
   - 読むところは `chat.RecipeValue` / `RecipeList`。レシピのない変換 (手で変換するもの、定義にないチェックポイント) だけが、アーキテクチャの既定 (`llm.Arch.Format`、`IntelFormat`) を使う。モデルごとに config.json から形式を決めていたコード (`Format()`、`IntelFormat()`) はなくした
+  - 音のモデルも同じに: MOSS-SoundEffect の文のエンコーダーと DiT (`text_format`、`dit_format`: 16 GB の v2.0 は fp16 と lut8、8 GB の -lut8 は lut8 と lut8。前は `sfx.Formats` が機械のメモリで選んでいた。AMD の書き出しは今もそれを使う)、Magenta の transformer (`format`、`quant`: Core ML と Intel もレシピから)
+  - fp16 でしか書かないプログラム (多モーダルのエンコーダー、TTS の depthformer と codec、MOSS の DAC と文脈、Magenta のエンコーダーとデコーダー、Supertonic) の fp16 は、選べる形式がないので、コードに残した
   - `chat.TestRecipeFormats` が、これらのモデルがみなレシピに形式を持つことを確かめる
   - 移したときに、どのモデルも移す前のコードと同じ形式になることを確かめ、Core AI の版は上げずに `-update` だけした
 - **層ごとの形式 (`format_for`、Anima)**: 部品の形式 (`text_format`、`dit_format`) と違う形式にするテンソルを、`"名前の一部=形式"` のリストで書く。チャットのモデルの `-format-for` と同じ規則 (`llm.Options.FormatFor`) で、当たるもののうち最後のものが勝つ。名前は変換が重みを読む名前 (`qwen.layers.N.`、`dit.llm_adapter.blocks.N.`、`dit.blocks.N.`、`dit.final_layer.`、`dit.t_embedder.` など)。番号の後ろには `.` を付ける (`dit.blocks.1` は 10〜19 にも当たる)。VAE は fp16 のまま
