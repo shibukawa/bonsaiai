@@ -103,7 +103,7 @@ func animaOptions(m chat.Model, backend string) (anima.ConvertOptions, error) {
 	if err != nil {
 		return anima.ConvertOptions{}, err
 	}
-	o := anima.ConvertOptions{Backend: backend, Width: w, Height: h, Dit: setting(m, imagegen.SettingDit, m.File),
+	o := anima.ConvertOptions{Backend: backend, Width: w, Height: h, Dit: setting(m, imagegen.SettingDit, m.File), Repo: m.Source(), Diffusers: m.With["diffusers"],
 		TextFormat: m.Settings[imagegen.SettingTextFormat], DitFormat: m.Settings[imagegen.SettingDitFormat]}
 	for name, p := range map[string]*int{imagegen.SettingDitGroup: &o.Group, imagegen.SettingQChunk: &o.QChunk} {
 		if v := m.Settings[name]; v != "" {

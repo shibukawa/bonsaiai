@@ -80,15 +80,13 @@ func IsIronExport(dir string) bool {
 	if err != nil {
 		return false
 	}
-	var m struct {
-		Kind string `json:"kind"`
-	}
-	if json.Unmarshal(raw, &m) != nil || m.Kind != "moss-sfx" {
+	var m ironModel
+	if json.Unmarshal(raw, &m) != nil || m.Kind != "moss-sfx" || m.Group <= 0 || DitLayers%m.Group != 0 {
 		return false
 	}
 	need := []string{"text/manifest.json", "dit-context/manifest.json", "host/text.safetensors", "host/timing.safetensors",
 		"tokenizer/tokenizer.json", "text_encoder/config.json"}
-	for first := 0; first < DitLayers; first += DitGroup {
+	for first := 0; first < DitLayers; first += m.Group {
 		need = append(need, fmt.Sprintf("dit-blocks-%d/manifest.json", first))
 	}
 	for _, f := range need {
@@ -107,11 +105,29 @@ func IsIronExport(dir string) bool {
 	return true
 }
 
+// ironModel is an export's model.json (tools/amd/iron_moss_sfx.py): its kind and the DiT's
+// blocks a graph holds (group, the script's).
+type ironModel struct {
+	Kind  string `json:"kind"`
+	Group int    `json:"group"`
+}
+
 // AMDPaths are the Paths of an export for AMD's NPU.
 func AMDPaths(dir string) (Paths, error) {
-	p := Paths{Dir: dir, Text: []string{filepath.Join(dir, "text")}, Context: filepath.Join(dir, "dit-context"), AMD: true,
+	var m ironModel
+	raw, err := os.ReadFile(filepath.Join(dir, "model.json"))
+	if err == nil {
+		err = json.Unmarshal(raw, &m)
+	}
+	if err != nil {
+		return Paths{}, fmt.Errorf("sfx: %s: %w", dir, err)
+	}
+	if m.Group <= 0 || DitLayers%m.Group != 0 {
+		return Paths{}, fmt.Errorf("sfx: %s/model.json: group %d does not divide the DiT's %d blocks", dir, m.Group, DitLayers)
+	}
+	p := Paths{Dir: dir, Text: []string{filepath.Join(dir, "text")}, Context: filepath.Join(dir, "dit-context"), AMD: true, Group: m.Group,
 		Host: map[string][]string{"": {filepath.Join(dir, "host", "text.safetensors")}, "dit.": {filepath.Join(dir, "host", "timing.safetensors")}}}
-	for first := 0; first < DitLayers; first += DitGroup {
+	for first := 0; first < DitLayers; first += m.Group {
 		p.Blocks = append(p.Blocks, filepath.Join(dir, fmt.Sprintf("dit-blocks-%d", first)))
 	}
 	for _, st := range DACStages() {

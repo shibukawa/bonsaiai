@@ -94,7 +94,7 @@ func partsAnima(e airole.PrepareEnv) ([]airole.Part, error) {
 		return parts, nil
 	}
 	var files []chat.File
-	for _, f := range anima.Files(o.Dit) {
+	for _, f := range anima.Files(o) {
 		files = append(files, chat.File{Repo: f.Repo, Name: f.Name})
 	}
 	return chat.InputParts(e.Ctx, files), nil

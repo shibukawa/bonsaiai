@@ -78,7 +78,7 @@ func init() {
 			if err != nil {
 				return err
 			}
-			o := anima.ConvertOptions{Backend: llm.BackendCoreAI, Width: w, Height: h, Dit: m.File, Sizes: aspect.SizesOf(aspect.All)}
+			o := anima.ConvertOptions{Backend: llm.BackendCoreAI, Width: w, Height: h, Dit: m.File, Repo: m.Source(), Diffusers: m.With["diffusers"], Sizes: aspect.SizesOf(aspect.All)}
 			if err := anima.FromRecipe(m.Name, &o); err != nil {
 				return err
 			}

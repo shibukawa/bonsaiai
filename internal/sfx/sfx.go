@@ -87,9 +87,39 @@ const (
 	DefaultShift = 5.0
 	// MaxSeconds is the longest sound (max_inference_seconds).
 	MaxSeconds = 30
-	// DitGroup is the DiT's blocks a program holds.
-	DitGroup = 5
+	// DefaultDitGroup is the DiT's blocks a program holds for a model of no recipe
+	// (model-recipes.yaml apple.convert or intel.convert dit_group); an export for AMD's NPU
+	// says its own (model.json group: AMDPaths).
+	DefaultDitGroup = 5
 )
+
+// ExportFormats are the text encoder's and the DiT's weight formats of s's programs: the
+// definitions' settings (TextFormat, DitFormat), else the recipe's (apple.convert or
+// intel.convert text_format, dit_format), else Formats' by the machine's memory for a model of
+// no recipe; Intel's as llm.IntelFormat takes them. Prepare converts with them, and a plan of
+// the parts names its exports by them.
+func ExportFormats(s Setup) (text, dit string) {
+	text, dit = Formats(cmp.Or(s.Machine, chat.MachineMemory()))
+	text = cmp.Or(s.TextFormat, chat.RecipeValue(s.Model, s.Repo, s.Backend, "text_format"), text)
+	dit = cmp.Or(s.DitFormat, chat.RecipeValue(s.Model, s.Repo, s.Backend, "dit_format"), dit)
+	if s.Backend == llm.BackendIntel {
+		text, dit = llm.IntelFormat(text), llm.IntelFormat(dit)
+	}
+	return text, dit
+}
+
+// ditGroup is the DiT's blocks a program of s's holds: the recipe's dit_group, else
+// DefaultDitGroup.
+func ditGroup(s Setup) (int, error) {
+	n := chat.RecipeInt(s.Model, s.Repo, s.Backend, "dit_group")
+	if n <= 0 {
+		return DefaultDitGroup, nil
+	}
+	if DitLayers%n != 0 {
+		return 0, fmt.Errorf("sfx: the recipe's dit_group %d does not divide the DiT's %d blocks", n, DitLayers)
+	}
+	return n, nil
+}
 
 // Formats are the text encoder's and the DiT's weight formats for a machine of memory GB: the
 // DiT in lut8 (2.7 % off the reference's velocity against fp16's 2.1 %, 1.3 s a call against
@@ -130,7 +160,8 @@ type Paths struct {
 	Dir     string   // the repository's files (chat.RepoDir)
 	Text    []string // the text encoder's parts
 	Context string
-	Blocks  []string // the DiT's groups, DitGroup blocks each
+	Blocks  []string // the DiT's groups, Group blocks each
+	Group   int      // the DiT's blocks a program holds
 	Stages  []string // the decoder's stages
 	TextCfg *qwen3.Config
 	Tables  string // TablesFile
@@ -151,17 +182,13 @@ func (p Paths) at(f string) string { return filepath.Join(p.Dir, filepath.FromSl
 // Prepare downloads the files unless they are there and converts the programs unless they are.
 func Prepare(ctx context.Context, s Setup) (Paths, error) {
 	log := cmp.Or[io.Writer](s.Log, io.Discard)
-	// the formats: the definitions' settings, else the recipe's (apple.convert or intel.convert
-	// text_format, dit_format), else Formats' by the machine's memory for a model of no recipe
-	// (AMD's export takes these too)
-	text, dit := Formats(cmp.Or(s.Machine, chat.MachineMemory()))
-	text = cmp.Or(s.TextFormat, chat.RecipeValue(s.Model, s.Repo, s.Backend, "text_format"), text)
-	dit = cmp.Or(s.DitFormat, chat.RecipeValue(s.Model, s.Repo, s.Backend, "dit_format"), dit)
+	text, dit := ExportFormats(s)
 	intel := s.Backend == llm.BackendIntel
-	if intel {
-		text, dit = llm.IntelFormat(text), llm.IntelFormat(dit)
+	group, err := ditGroup(s)
+	if err != nil {
+		return Paths{}, err
 	}
-	p := Paths{Dir: chat.RepoDir(s.Repo)}
+	p := Paths{Dir: chat.RepoDir(s.Repo), Group: group}
 	fetch := func(names ...string) error {
 		var want []chat.File
 		for _, f := range names {
@@ -179,7 +206,6 @@ func Prepare(ctx context.Context, s Setup) (Paths, error) {
 		return p, err
 	}
 	// the tokenizer as its binary file (chat.PrepareTokenizer), not the repository's text
-	var err error
 	if p.Tokenizer, err = chat.PrepareTokenizer(ctx, s.Repo, tokenizerFile, log); err != nil {
 		return p, err
 	}
@@ -235,7 +261,7 @@ func Prepare(ctx context.Context, s Setup) (Paths, error) {
 		p.Text = append(p.Text, name(fmt.Sprintf("text-%d", i), text))
 	}
 	p.Context = name("dit-context", "fp16")
-	for first := 0; first < DitLayers; first += DitGroup {
+	for first := 0; first < DitLayers; first += p.Group {
 		p.Blocks = append(p.Blocks, name(fmt.Sprintf("dit-blocks-%d", first), dit))
 	}
 	for _, st := range DACStages() {
@@ -301,8 +327,8 @@ func Prepare(ctx context.Context, s Setup) (Paths, error) {
 		start += n
 	}
 	jobs = append(jobs, job{p.Context, "fp16", Context(), ditW, llm.Options{}, "dit-context"})
-	for i, first := 0, 0; first < DitLayers; i, first = i+1, first+DitGroup {
-		jobs = append(jobs, job{p.Blocks[i], dit, Blocks(first, DitGroup), ditW, llm.Options{}, fmt.Sprintf("dit-blocks-%d", first)})
+	for i, first := 0, 0; first < DitLayers; i, first = i+1, first+p.Group {
+		jobs = append(jobs, job{p.Blocks[i], dit, Blocks(first, p.Group), ditW, llm.Options{}, fmt.Sprintf("dit-blocks-%d", first)})
 	}
 	for i, st := range DACStages() {
 		jobs = append(jobs, job{p.Stages[i], "fp16", st.Part(), vaeW, llm.Options{Rewrites: rewrites}, fmt.Sprintf("dac-%d", st.Index)})
@@ -441,7 +467,7 @@ func (g *Generator) Load(ctx context.Context, loaded func(name string, p runner.
 			return err
 		}
 		g.dit.Groups = append(g.dit.Groups, pr)
-		g.dit.Sizes = append(g.dit.Sizes, DitGroup)
+		g.dit.Sizes = append(g.dit.Sizes, g.p.Group)
 	}
 	if g.p.AMD && len(g.p.Stages) > 0 && iron.IsGraph(g.p.Stages[0]) {
 		g.amd, err = openAMDDAC(ctx, g.dev, g.p.Stages)

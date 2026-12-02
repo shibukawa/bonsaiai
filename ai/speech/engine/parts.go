@@ -18,7 +18,6 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/chat"
 	"github.com/shibukawa/bonsaiai/internal/llm"
 	"github.com/shibukawa/bonsaiai/internal/llm/lfm3"
-	"github.com/shibukawa/bonsaiai/internal/llm/lfm3gen"
 	"github.com/shibukawa/bonsaiai/internal/llm/whisper"
 	isp "github.com/shibukawa/bonsaiai/internal/speech"
 	"github.com/shibukawa/bonsaiai/internal/supertonic"
@@ -141,7 +140,11 @@ func partsSpeak(e airole.PrepareEnv) ([]airole.Part, error) {
 		return nil, nil // the programs' names wait for config.json: the definitions' estimate
 	}
 	format := cmp.Or(m.Settings["format"], chat.RecipeValue(m.Name, m.Repo, backend, "format"), a.DefaultFormatFor(tm, backend))
-	text, depth, codec := speakPrograms(e.Dir, format, a.Rev(), isp.DefaultCache, backend)
+	pp, err := isp.ProgramsOf(m.Name, m.Repo, backend, 0)
+	if err != nil {
+		return nil, err
+	}
+	text, depth, codec := speakPrograms(e.Dir, format, a.Rev(), pp, backend)
 	var parts []airole.Part
 	var checkpoint, codecFiles bool
 	for i, out := range append(text, depth, codec) {
@@ -179,20 +182,24 @@ func partsSpeak(e airole.PrepareEnv) ([]airole.Part, error) {
 // speakPrograms are the programs speech.Prepare makes in dir for backend (Core AI or Core ML),
 // the text model's of weight format format, revision rev (lfm3's Arch.Rev) and a KV cache of
 // cache: Core AI's text model is one export of its two programs, Core ML's two packages.
-func speakPrograms(dir, format, rev string, cache int, backend string) (text []string, depth, codec string) {
+func speakPrograms(dir, format, rev string, pp isp.Programs, backend string) (text []string, depth, codec string) {
 	ext := llm.ProgramExt(llm.BackendCoreML)
 	if backend == llm.BackendCoreAI {
 		ext = ".coreai"
 	}
-	base := fmt.Sprintf("tts-%s%s-%s-c%d", lfm3.Arch.Name, rev, format, cache)
 	if backend == llm.BackendCoreAI {
-		text = []string{filepath.Join(dir, base+"-q1-q64"+ext)}
+		base := strings.TrimSuffix(pp.TextName(rev, format, pp.Seqs[0]), fmt.Sprintf("-q%d", pp.Seqs[0]))
+		for _, seq := range pp.Seqs {
+			base += fmt.Sprintf("-q%d", seq)
+		}
+		text = []string{filepath.Join(dir, base+ext)}
 	} else {
-		text = []string{filepath.Join(dir, base+"-q1"+ext), filepath.Join(dir, base+"-q64"+ext)}
+		for _, seq := range pp.Seqs {
+			text = append(text, filepath.Join(dir, pp.TextName(rev, format, seq)+ext))
+		}
 	}
-	d, c := lfm3gen.DepthArch, lfm3gen.CodecArch
-	depth = filepath.Join(dir, "tts-"+d.Name+d.Rev()+"-fp16"+ext)
-	codec = filepath.Join(dir, "tts-"+c.Name+c.Rev()+"-fp16-f64"+ext)
+	depth = filepath.Join(dir, pp.DepthName()+ext)
+	codec = filepath.Join(dir, pp.CodecName()+ext)
 	return text, depth, codec
 }
 
@@ -219,7 +226,7 @@ func partsSupertonic(e airole.PrepareEnv) ([]airole.Part, error) {
 	}
 	// Core ML's packages on Core AI too (prepareSupertonic: Core AI's lowering has no 1-D
 	// convolution)
-	for _, name := range supertonic.ProgramNames() {
+	for _, name := range supertonic.ProgramNames(supertonic.Format(e.Base.Name, m.Source(), llm.BackendCoreML)) {
 		pkg := filepath.Join(e.Dir, name+llm.ProgramExt(llm.BackendCoreML))
 		if got := chat.CoreMLParts(e.Ctx, pkg, false); got != nil {
 			parts = append(parts, got...)

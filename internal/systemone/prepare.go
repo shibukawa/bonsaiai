@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime/debug"
 	"slices"
+	"strconv"
 	"sync"
 
 	"github.com/shibukawa/bonsaiai/internal/chat"
@@ -48,9 +49,17 @@ type Config struct {
 	Name string
 }
 
-// DefaultSeqs are the prompt lengths of the programs Prepare converts: one call reads a whole
-// prompt, on the shortest program that holds it.
-var DefaultSeqs = []int{512}
+// What Prepare converts for a model whose recipe (model-recipes.yaml apple.convert,
+// intel.convert, qualcomm.convert: seqs, vision_format, image, audio_format, frames) does not
+// say: the prompt lengths of the programs (one call reads a whole prompt, on the shortest program
+// that holds it), the vision encoder's format and picture size, the audio encoder's format and
+// frames.
+var (
+	DefaultSeqs       = []int{512}
+	DefaultImage      = "512x512"
+	DefaultFrames     = 3000
+	DefaultPartFormat = "fp16"
+)
 
 // Setup says what Prepare downloads and converts.
 type Setup struct {
@@ -60,11 +69,12 @@ type Setup struct {
 	// Name is the model of the definitions whose recipe (model-recipes.yaml apple.convert,
 	// intel.convert, qualcomm.convert: format, quant) the d1 model's programs are converted by.
 	Name string
-	// Seqs are the prompt lengths of the programs (none: DefaultSeqs).
+	// Seqs are the prompt lengths of the programs (none: the recipe's seqs, else DefaultSeqs).
 	Seqs []int
 	// Format is the weight format of the d1 model's programs (empty: the recipe's, else lut8 for
 	// a d1 model of no recipe, as the d1 models answer worse in 4 bit tables; int8 on Intel's NPU,
-	// the graph NPU's own on the Hexagon NPU). The encoders stay in fp16.
+	// the graph NPU's own on the Hexagon NPU). The encoders' are the recipe's vision_format and
+	// audio_format (fp16).
 	Format string
 	// Backend is the program format (llm.Options.Backend): Core ML packages (the default, also
 	// what the CPU interpreter runs), OpenVINO IR for Intel's NPU, kept in Dir/intel, or Core AI's
@@ -133,6 +143,9 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 	}
 	seqs := slices.Clone(s.Seqs)
 	if len(seqs) == 0 {
+		seqs = chat.RecipeInts(s.Name, s.Repo, s.Backend, "seqs")
+	}
+	if len(seqs) == 0 {
 		seqs = slices.Clone(DefaultSeqs)
 	}
 	slices.Sort(seqs)
@@ -147,14 +160,18 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 		if _, err := chat.Fetch(ctx, s.Repo, "processor_config.json", log); err != nil && !chat.NotFound(err) {
 			return Config{}, err
 		}
-		path, err := convert(lfm3vl.Arch.Name+lfm3vl.Arch.Rev()+"-512x512", chat.Program{Arch: lfm3vl.Arch.Name, Format: "fp16", Params: map[string]string{"image": "512x512"}})
+		image := cmp.Or(chat.RecipeValue(s.Name, s.Repo, s.Backend, "image"), DefaultImage)
+		vf := cmp.Or(chat.RecipeValue(s.Name, s.Repo, s.Backend, "vision_format"), DefaultPartFormat)
+		path, err := convert(lfm3vl.Arch.Name+lfm3vl.Arch.Rev()+"-"+image, chat.Program{Arch: lfm3vl.Arch.Name, Format: vf, Params: map[string]string{"image": image}})
 		if err != nil {
 			return Config{}, err
 		}
 		c.Vision = []string{path}
 	}
 	if _, _, err := llm.LoadConfig(config, lfm3audio.Arch.Name); err == nil {
-		path, err := convert(lfm3audio.Arch.Name+lfm3audio.Arch.Rev()+"-3000", chat.Program{Arch: lfm3audio.Arch.Name, Format: "fp16", Params: map[string]string{"frames": "3000"}})
+		frames := strconv.Itoa(cmp.Or(chat.RecipeInt(s.Name, s.Repo, s.Backend, "frames"), DefaultFrames))
+		af := cmp.Or(chat.RecipeValue(s.Name, s.Repo, s.Backend, "audio_format"), DefaultPartFormat)
+		path, err := convert(lfm3audio.Arch.Name+lfm3audio.Arch.Rev()+"-"+frames, chat.Program{Arch: lfm3audio.Arch.Name, Format: af, Params: map[string]string{"frames": frames}})
 		if err != nil {
 			return Config{}, err
 		}
