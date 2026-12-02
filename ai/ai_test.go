@@ -15,6 +15,7 @@ import (
 	"github.com/shibukawa/bonsaiai/ai/flow"
 	"github.com/shibukawa/bonsaiai/internal/airole"
 	"github.com/shibukawa/bonsaiai/internal/cache"
+	"github.com/shibukawa/bonsaiai/internal/catalog"
 	"github.com/shibukawa/bonsaiai/internal/chat"
 	"github.com/shibukawa/bonsaiai/internal/llm"
 	"github.com/shibukawa/bonsaiai/modelstore"
@@ -67,7 +68,9 @@ func (f *fakes) role(name, feature string, kinds ...chat.Kind) *airole.Role {
 
 // ownDefinitions keeps the machine's and the user's definition files, memory choices, model
 // policy and accepted licenses out of a test, and makes the NPU Intel's whatever the machine
-// has: its programs need no device to be planned for.
+// has: its programs need no device to be planned for. The machine is no Mac of Apple's chips
+// either, so that no model is left out for this Mac's chip (models.yaml not_on: an M1 picks no
+// plamo-3-translate-8b).
 func ownDefinitions(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", dir)
@@ -77,10 +80,11 @@ func ownDefinitions(t *testing.T) {
 	t.Setenv(chat.MemoryEnv, "")
 	t.Setenv(chat.LicenseEnv, "")
 	t.Setenv(llm.BackendEnv, llm.BackendIntel)
-	saved := chat.SystemModelsFile
+	saved, chip := chat.SystemModelsFile, catalog.ChipName
 	chat.SystemModelsFile = func() string { return "" }
+	catalog.ChipName = func() string { return "" }
 	t.Cleanup(func() {
-		chat.SystemModelsFile = saved
+		chat.SystemModelsFile, catalog.ChipName = saved, chip
 		cache.SetRoot("")
 		chat.LoadModels(nil, false, nil)
 	})
