@@ -9,8 +9,8 @@ import (
 
 // recipeConvert is the convert of the recipe of the model named name (else the one of repository
 // repo) for a conversion into backend's programs: apple.convert for the Neural Engine's (coreai,
-// coreml, ""), intel.convert for Intel's NPU; empty for another backend (the Hexagon NPU's, whose
-// one format is its GraphNPU's) and for a model of no recipe.
+// coreml, ""), intel.convert for Intel's NPU, qualcomm.convert for the Hexagon NPU's; empty for
+// another backend and for a model of no recipe.
 func recipeConvert(name, repo, backend string) (recipe.Convert, string) {
 	f, err := recipe.Get()
 	if err != nil {
@@ -27,6 +27,8 @@ func recipeConvert(name, repo, backend string) (recipe.Convert, string) {
 	switch {
 	case backend == llm.BackendIntel:
 		return f.IntelConvertOf(by), by
+	case backend == llm.BackendQNN:
+		return f.QualcommConvertOf(by), by
 	case llm.NeuralEngine(backend):
 		return f.ConvertOf(by), by
 	}

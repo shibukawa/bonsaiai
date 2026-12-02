@@ -15,6 +15,7 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/cache"
 	"github.com/shibukawa/bonsaiai/internal/llm"
 	"github.com/shibukawa/bonsaiai/internal/llm/calib"
+	"github.com/shibukawa/bonsaiai/internal/recipe"
 	"github.com/shibukawa/bonsaiai/internal/tokenizer"
 )
 
@@ -43,16 +44,23 @@ func qnnIntegers(opts llm.Options) bool {
 
 // calibrateQNN writes the activations' ranges (internal/llm/calib) into each program (.mlpackage)
 // of the conversion out, measured on the CPU when the programs are converted (a prebuild's, then
-// shared with them) and kept beside them for the model's other programs of the same weights:
-// qnn/calib-HASH.json, HASH of the version and the converter's weight options.
+// shared with them) as model-recipes.yaml's qualcomm.calibration says, and kept beside them for
+// the model's other programs of the same weights: qnn/calib-HASH.json, HASH of the version, the
+// calibration and the converter's weight options.
 func calibrateQNN(ctx context.Context, tokPath, out string, model llm.Model, w llm.Weights, opts llm.Options, log io.Writer) error {
+	rf, err := recipe.Get()
+	if err != nil {
+		return err
+	}
+	cal := rf.QualcommCalibration()
 	key, _ := json.Marshal(struct {
-		V         int
-		Format    string
-		FormatFor []string
-		Params    map[string]string
-		Quant     string
-	}{calib.Version, opts.Format, opts.FormatFor, opts.Params, opts.Quant})
+		V           int
+		Format      string
+		FormatFor   []string
+		Params      map[string]string
+		Quant       string
+		Calibration recipe.Calibration
+	}{calib.Version, opts.Format, opts.FormatFor, opts.Params, opts.Quant, cal})
 	h := sha256.Sum256(key)
 	file := filepath.Join(filepath.Dir(out), "calib-"+hex.EncodeToString(h[:4])+".json")
 	r, err := readCalib(file)
@@ -74,14 +82,14 @@ func calibrateQNN(ctx context.Context, tokPath, out string, model llm.Model, w l
 		if err != nil {
 			return fmt.Errorf("chat: the calibration's tokenizer: %w", err)
 		}
-		seqs, err := calib.Seqs(tok)
+		seqs, err := calib.Seqs(tok, cal.Tokens)
 		if err != nil {
 			return err
 		}
 		if log != nil {
 			fmt.Fprintf(log, "measuring the activations' ranges for the Hexagon NPU's integer path on the CPU; this takes a few minutes\n")
 		}
-		if r, err = calib.Measure(ctx, model, w, opts, seqs, log); err != nil {
+		if r, err = calib.Measure(ctx, model, w, opts, seqs, cal.Margin, log); err != nil {
 			return err
 		}
 		b, err := json.MarshalIndent(r, "", "\t")

@@ -25,8 +25,6 @@ type GraphNPU struct {
 	// Format is the weight format a model is converted in when none is asked for, "" for the
 	// architecture's (Arch.DefaultFormatFor).
 	Format string
-	// ArchFormats are the formats of some architectures (Arch.Name) over Format.
-	ArchFormats map[string]string
 	// SmallerForm is the form of the attention programs over the chunks that hold a whole
 	// sequence (AddSmaller), "" for the model's.
 	SmallerForm string
@@ -54,7 +52,7 @@ var graphNPUs = []struct {
 	// The attention from chunks of 512 (each call copied its chunk's keys and values in, as client
 	// buffers, at first: LFM3-1.7B answering 120 tokens took 11.1 tokens a second over 8192 alone,
 	// 14.5 from 1024, 15.3 from 512 and from 256)
-	{BackendQNN, GraphNPU{Name: "the Hexagon NPU", Format: "fp16", ArchFormats: map[string]string{"lfm3": "int8"}, ShortestChunk: 512, SmallerForm: paged.Single, CheckFormats: checkQNNFormats,
+	{BackendQNN, GraphNPU{Name: "the Hexagon NPU", Format: "fp16", ShortestChunk: 512, SmallerForm: paged.Single, CheckFormats: checkQNNFormats,
 		Target: Target{Name: "qnn", Backend: BackendQNN, MaxBytes: 2 << 30, Note: "assumed: the Hexagon NPU Runtime Driver compiles and runs one graph of LFM3-1.7B's 3.4 GB of fp16 weights (1m38s on a Snapdragon X2 Plus) and of its 1.8 GB in int8; a part a call costs a call's fixed time (0.3 to 2 ms by the power vote)"}}},
 }
 
