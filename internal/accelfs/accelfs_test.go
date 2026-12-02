@@ -3,6 +3,7 @@ package accelfs
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -16,6 +17,9 @@ func TestListAt(t *testing.T) {
 		drv := filepath.Join(root, "drivers", driver)
 		os.MkdirAll(drv, 0o755)
 		if err := os.Symlink(drv, filepath.Join(dev, "driver")); err != nil {
+			if runtime.GOOS == "windows" {
+				t.Skipf("symlinks need Developer Mode or the right on Windows: %v", err)
+			}
 			t.Fatal(err)
 		}
 		os.WriteFile(filepath.Join(dev, "vendor"), []byte(vendor+"\n"), 0o644)

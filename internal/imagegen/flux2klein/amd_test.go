@@ -57,7 +57,8 @@ func fakeIronExport(t *testing.T, dir, mark string, sizes ...[2]int) {
 func noSources(t *testing.T) {
 	t.Helper()
 	t.Setenv(cache.RootEnv, t.TempDir())
-	t.Setenv("HOME", t.TempDir()) // no ~/models
+	t.Setenv("HOME", t.TempDir())              // no ~/models
+	t.Setenv("USERPROFILE", os.Getenv("HOME")) // the home on Windows
 	t.Setenv(chat.IRONEnv, filepath.Join(t.TempDir(), "no-iron"))
 	ss, hf := shared.Sources(), shared.HuggingFace()
 	shared.SetSources(nil, false)

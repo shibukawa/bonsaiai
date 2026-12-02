@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -10,11 +11,15 @@ func TestDefinitionsSettingsAndPrograms(t *testing.T) {
 	def := func(programs string) []Definitions {
 		return []Definitions{{Name: "app", YAML: []byte("version: 1\nmodels:\n  mine:\n    extends: whisper-large-v3-turbo\n    family: \"\"\n    settings: {format: lut4}\n    programs: {iron: [" + programs + "]}\n")}}
 	}
-	if err := LoadModelsWith(nil, def("/abs/dir"), false, nil); err != nil {
+	abs := "/abs/dir"
+	if runtime.GOOS == "windows" {
+		abs = "C:/abs/dir"
+	}
+	if err := LoadModelsWith(nil, def(abs), false, nil); err != nil {
 		t.Fatal(err)
 	}
 	m, ok := Lookup("mine")
-	if !ok || m.Settings["format"] != "lut4" || m.Programs["iron"][0] != "/abs/dir" || m.Family != "" || m.Kind != KindTranscribe {
+	if !ok || m.Settings["format"] != "lut4" || m.Programs["iron"][0] != abs || m.Family != "" || m.Kind != KindTranscribe {
 		t.Fatalf("mine: %+v", m)
 	}
 	if b, _ := Lookup("whisper-large-v3-turbo"); b.Settings != nil || b.Programs != nil {

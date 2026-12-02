@@ -122,6 +122,7 @@ func TestRecipesFiles(t *testing.T) {
 	}
 	userFiles(t) // the environment of the tests, then over it:
 	t.Setenv("XDG_CONFIG_HOME", cfg)
+	t.Setenv("LOCALAPPDATA", os.Getenv("XDG_CONFIG_HOME")) // the folder of settings on Windows
 	t.Setenv(RecipesEnv, env)
 	var log strings.Builder
 	if err := LoadModels(nil, true, &log); err != nil {

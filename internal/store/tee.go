@@ -234,7 +234,7 @@ func (s *dirStream) commit() error {
 		os.Remove(s.f.Name())
 		return err
 	}
-	return os.Rename(s.f.Name(), s.dst)
+	return replace(s.f.Name(), s.dst)
 }
 
 func (s *dirStream) abort() {

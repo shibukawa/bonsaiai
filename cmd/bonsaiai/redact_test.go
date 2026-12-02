@@ -33,7 +33,7 @@ func TestRedact(t *testing.T) {
 			t.Errorf("%q left in:\n%s", bad, out)
 		}
 	}
-	for _, good := range []string{"~/.cache/bonsaiai", "https://huggingface.co/LiquidAI/LFM3-1.7B", "firmware 1.1.2.64", "source-host-"} {
+	for _, good := range []string{filepath.Join("~", ".cache", "bonsaiai"), "https://huggingface.co/LiquidAI/LFM3-1.7B", "firmware 1.1.2.64", "source-host-"} {
 		if !strings.Contains(out, good) {
 			t.Errorf("%q not in:\n%s", good, out)
 		}

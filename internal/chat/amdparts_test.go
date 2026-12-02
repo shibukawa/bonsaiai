@@ -22,7 +22,8 @@ func TestAMDExportParts(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := modelNamed("LFM3-1.7B")
-	t.Setenv("HOME", t.TempDir()) // ~/models
+	t.Setenv("HOME", t.TempDir())              // ~/models
+	t.Setenv("USERPROFILE", os.Getenv("HOME")) // the home on Windows
 	t.Setenv(cache.RootEnv, t.TempDir())
 	name := "lfm3-1.7b.amd-npu2"
 	out := filepath.Join(AMDRoot(), name)

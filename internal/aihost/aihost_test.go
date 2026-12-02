@@ -138,6 +138,7 @@ func serve(t *testing.T) *strings.Builder {
 	t.Helper()
 	dir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", dir)
+	t.Setenv("LOCALAPPDATA", os.Getenv("XDG_CONFIG_HOME")) // the folder of settings on Windows
 	t.Setenv(chat.ModelsEnv, "")
 	t.Setenv(chat.PolicyEnv, "")
 	t.Setenv(chat.MemoryEnv, "")

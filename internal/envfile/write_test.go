@@ -3,15 +3,20 @@ package envfile
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
+
+// modes is whether files have Unix's modes (Windows has only read only; a user's folder of
+// settings is its own by its ACL).
+var modes = runtime.GOOS != "windows"
 
 func TestSetUnset(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "bonsaiai", ".env")
 	if err := Set(p, "BONSAIAI_CACHE", "/a"); err != nil {
 		t.Fatal(err)
 	}
-	if fi, err := os.Stat(p); err != nil || fi.Mode().Perm() != 0o600 {
+	if fi, err := os.Stat(p); err != nil || modes && fi.Mode().Perm() != 0o600 {
 		t.Fatalf("a new file: %v, %v", fi, err)
 	}
 	os.WriteFile(p, []byte("# mine\nBONSAIAI_CACHE=/a\nexport BONSAIAI_CACHE=/old\nOTHER=1\n"), 0o640)
@@ -26,7 +31,7 @@ func TestSetUnset(t *testing.T) {
 	if string(b) != want {
 		t.Fatalf("file:\n%s\nwant:\n%s", b, want)
 	}
-	if fi, _ := os.Stat(p); fi.Mode().Perm() != 0o640 {
+	if fi, _ := os.Stat(p); modes && fi.Mode().Perm() != 0o640 {
 		t.Errorf("mode %v, want the file's 0640", fi.Mode().Perm())
 	}
 	if v, set, err := Lookup(p, "HF_X"); !set || err != nil || v != "a \"b\" #c\nd" {

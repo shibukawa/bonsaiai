@@ -125,6 +125,7 @@ func TestSourceKeyedNewRelease(t *testing.T) {
 	ctx := context.Background()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home) // the home on Windows
 	share := t.TempDir()
 	if _, err := withSources(t, []string{"file://" + filepath.ToSlash(share) + "?writeback=true"}); err != nil {
 		t.Fatal(err)

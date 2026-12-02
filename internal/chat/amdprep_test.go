@@ -5,6 +5,7 @@ import (
 	amdtools "github.com/shibukawa/bonsaiai/tools/amd"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -69,6 +70,7 @@ func TestAMDExportRecipes(t *testing.T) {
 func TestFindAMDExport(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home) // the home on Windows
 	m := Model{Name: "X", AMDExport: []string{"lfm3", "--q4", "--mlp", "q6"}}
 	if d := FindAMDExport(m); d != "" {
 		t.Fatalf("none: %s", d)
@@ -122,7 +124,11 @@ func TestRunIRONStaleDone(t *testing.T) {
 	os.WriteFile(filepath.Join(out, "f"), []byte("old"), 0o644)
 	os.WriteFile(out+".done", nil, 0o644)
 	// "python" writes the export: $1 is the script, $2 the directory it writes
-	python := []string{"/bin/sh", "-c", `mkdir -p "$2" && printf new > "$2/f"`, "sh"}
+	sh, err := exec.LookPath("sh") // /bin/sh; Git's on Windows
+	if err != nil {
+		t.Skip("no sh")
+	}
+	python := []string{sh, "-c", `mkdir -p "$2" && printf new > "$2/f"`, "sh"}
 	if err := RunIRON(context.Background(), python, "m", "iron_export_lm.py", []string{ExportOut}, out, io.Discard, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -142,6 +148,7 @@ func TestAMDExportOfSourcesFirst(t *testing.T) {
 	ctx := context.Background()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home) // the home on Windows
 	t.Setenv(IRONEnv, filepath.Join(t.TempDir(), "no-iron"))
 	share := t.TempDir()
 	if _, err := withSources(t, []string{"file://" + filepath.ToSlash(share) + "?writeback=true"}); err != nil {
