@@ -351,7 +351,7 @@ Model-level parts; the pipeline, sampling and command are in [audio-models.md](a
   lut6 0.18 (23/30), lut4 5.1 (3/30, unusable), int8 0.006 (29/30). The default is lut8 (Intel's int8).
   A weight read four times a token compounds its rounding. The 2.6B, whose 48 layers make 192 runs, loses more: lut8 KL 0.13
   (argmax 27/30), int8 0.067 (26/30); it is not in models.yaml.
-- AMD (`iron_export_lm.py ouro`): IRON's `SandwichLayer` with Ouro's norms renamed; `Ouro.layer`
+- AMD (`iron_export_lm.py iron_ouro:Ouro`): IRON's `SandwichLayer` with Ouro's norms renamed; `Ouro.layer`
   runs `model.layers` once a pass (`self.layers` is them four times), gives a pass after the first its
   own `KVCache` through the call (`passes.P.layers.L.cache.*`, which the runtime reads as caches by
   `.cache.`), and puts `model.norm` between passes. q6 MLP and head (host rounding KL q4 0.130, q6 0.013). On the NPU

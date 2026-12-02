@@ -19,7 +19,7 @@ the KL of the quantized model's logits from the bf16 weights' on the evaluation 
 --method rtn measures plain rounding, --method codes an OUT/codes written before. The export
 reads the codes, and rounds the weights they do not name:
 
-  python tools/amd/iron_export_lm.py lfm3 CKPT EXPORT --q4 --q4-codes OUT/codes
+  python tools/amd/iron_export_lm.py iron_lfm3:Lfm3 CKPT EXPORT --q4 --q4-codes OUT/codes
 
 Calibration is sequential: a pass runs the calibration texts through the model, collects H for
 --layers-a-pass layers' quantized projections, quantizes them, and the next pass sees those

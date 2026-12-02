@@ -5,7 +5,7 @@ at a time (qwen36_gptq.py's way: Ling's experts are Qwen3.6's shape).
 The calibration texts run through the model a layer at a time: a layer's weights are read from the
 shards, the texts' hidden states before it are kept, its 4-bit weights are chosen by GPTQ
 (qwen36_gptq.gptq_q4) and the texts go through it, quantized, to the next layer. The 4-bit weights
-are the ones the export (iron_export_lm.py bailing --q4) quantizes to q4nx:
+are the ones the export (iron_export_lm.py iron_bailing:Bailing --q4) quantizes to q4nx:
 
 - each routed expert's gate and up as one table (gu_table), against H of the tokens the router
   sends it; its down against H of its activations (silu(g) u of the quantized gate and up)
@@ -22,7 +22,7 @@ state.
 
     PYTHONPATH=<transformers 4.57> ref-venv/bin/python tools/amd/ming_ling_gptq.py \\
         ~/models/Ming-Ling ~/models/Ming-Image-0.2-Design-src OUT
-    python tools/amd/iron_export_lm.py bailing ~/models/Ming-Ling EXPORT --q4 --q4-codes OUT/codes ...
+    python tools/amd/iron_export_lm.py iron_bailing:Bailing ~/models/Ming-Ling EXPORT --q4 --q4-codes OUT/codes ...
 
 CKPT is ming_ling_checkpoint.py's folder; OUT/codes is iron_q4.load_codes' layout.
 """

@@ -147,6 +147,17 @@ models:
 - まだ見ないもの: コードや models.yaml から入る値 (`{sizes}` の大きさ、`{size}`、`{outputs}`)。これを変えたときは、手で版を上げる
 - 版 1 は、models.yaml の `amd_export` と Go のコードからレシピに移したときのもの (2026-11-23)。作るものは同じ (作り直してバイトまで同じことを見た) なので、作り直さず、取得元のピンした書き出しを `v1` にコピーして版だけ書き換え、ピンを `v1` に移す。2026-11-23 は 12 個 (LFM3 の 4 つ、Gemma 4 の 2 つ、Qwen3.5 の 3 つ、gpt-oss-20b の 2 つ、Qwen3.6-35B-A3B の q4) を移したところで NAS が書き込みを受けなくなった。残りの 34 個のピンは前の `v0-…` のまま (ピンはフォルダの名前によらず中身の digest で取るので、そのままで動く)
 
+#### チャットのモデル (`iron_export_lm.py`) のモデルごとのもの
+
+`iron_export_lm.py` は、どのチャットのモデルの書き出しも読む (`LMHash` の `lmCommon`)。ここにモデルごとのことを書くと、一つのモデルのための変更で全部のチャットのモデルの版が動く。なので、モデルの名前を一つも持たない (2026-12-02、`TestLMArchCoversModels`)。モデルごとのものは次のように置く:
+
+- **値はレシピに**: どのモデルか (`args` の最初の語 `MODULE:NAME`: `iron_qwen3:Qwen2`)、形式 (`--q4`、`--attn`、`--mlp`、`--head`、`--expert-places` など)、プロンプトの塊の行 (`--prefill-chunk`: 既定 1024、Qwen3.5 は 512)、その注意のパイプライン (`--mha-pipelines`: 既定 8、Qwen3.6 は 1)。前は `iron_export_lm.py` の `MODELS` の表とモデルごとの既定だった
+- **コードはそのモデルのモジュールに**: `MODULE` の `bonsaiai_arguments(ap, name)` (そのモデルの引数) と `bonsaiai_model(a, name)` (形式の install をしてクラスを返す)。塔のあるモデルは `bonsaiai_multimodal()` (manifest の `multimodal`) と `bonsaiai_grids()` (塔の語の表)。gpt-oss は、読み込むときに場所の数を読むので、入口のモジュール `iron_gptoss_lm.py` が環境を決めてから `iron_gptoss` を読む
+- **共通の部品**: `iron_manifest.py` (版の manifest と bank。画像などのグラフの書き出し `iron_graph.py` もこれだけを読む)、`iron_hostple.py` (ホストの表を書く。Gemma 4 の PLE は `iron_gemma4ple.py`)。モデルの名前を持たない
+- 新しいモデルは、モジュールとレシピを足すだけ。`iron_export_lm.py` も Go (`amdtools`) も変えない。`LMHash` はモジュールのファイルから import を辿る (`amdtools.lmRoot`)
+- 版: 2026-12-02 に全部のチャットのモデルの版を一つ上げた (最初の語が変わり、書き出しのキーが変わったので、作り直して置き、ピンし直す)
+- 確かめ方: 前と後の `tools/amd` で、全部のレシピ (variants、Ming の text、LFM3 の TTS も、26 ケース) を乱数の重み (`--random-weights 1`) で書き出し、どのファイルもバイトまで同じだった。チェックポイントは `config.json` と safetensors のヘッダーだけ (中身は疎なファイル)。Qwen3.6-35B は乱数の重みで 60 GB を超えるので 8 層にした。画像などのモデル (`iron_graph.py` の import 先だけが変わった) は ToolsHash を `-update` だけにし、YuNet と Anima-Turbo を作り直してバイトまで同じことを見た
+
 #### 元のデータのキー (`key: source`)
 
 ```yaml

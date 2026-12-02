@@ -297,12 +297,13 @@ models:
       code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", internal/chat/model.go, internal/llm/lfm3]
     amd:
       # 3: tokenizer_config.json removed (the binary tokenizer holds what bonsaiai reads of it)
-      version: 4
+      version: 5
+      # (version 5: iron_export_lm.py names no model: the model is MODULE:NAME, its own defaults written in the args, 2026-12-02)
       # (version 4: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
       # the tokenizer as its binary file (tokenizer.tok), which the runtime maps
       finish: [{tokenizer: [tokenizer.json]}, {remove: [tokenizer_config.json]}]
       script: iron_export_lm.py
-      args: [lfm3, "{in}", "{out}", --max-seq-len, "12288", --q4]
+      args: [iron_lfm3:Lfm3, "{in}", "{out}", --max-seq-len, "12288", --q4]
       extra: &lm-extra
         # on xdna1: its 4 columns, an xclbin a step (it has no full ELF)
         xdna1: [--cols, "4"]
@@ -321,12 +322,13 @@ models:
       code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", internal/chat/model.go, internal/llm/lfm3, internal/llm/lfm3vl, "!internal/llm/lfm3vl/preprocess.go"]
     amd:
       # 3: tokenizer_config.json removed (the binary tokenizer holds what bonsaiai reads of it)
-      version: 4
+      version: 5
+      # (version 5: iron_export_lm.py names no model: the model is MODULE:NAME, its own defaults written in the args, 2026-12-02)
       # (version 4: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
       # the tokenizer as its binary file (tokenizer.tok), which the runtime maps
       finish: [{tokenizer: [tokenizer.json]}, {remove: [tokenizer_config.json]}]
       script: iron_export_lm.py
-      args: [lfm3vl, "{in}", "{out}", --max-seq-len, "12288", --q4]
+      args: [iron_lfm3vl:Lfm3Vl, "{in}", "{out}", --max-seq-len, "12288", --q4]
       extra: *lm-extra
   LFM3-Audio-2B:
     apple:
@@ -355,12 +357,13 @@ models:
       code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", internal/chat/model.go, internal/llm/lfm3, internal/llm/lfm3audio, "!internal/llm/lfm3audio/features.go"]
     amd:
       # 3: tokenizer_config.json removed (the binary tokenizer holds what bonsaiai reads of it)
-      version: 4
+      version: 5
+      # (version 5: iron_export_lm.py names no model: the model is MODULE:NAME, its own defaults written in the args, 2026-12-02)
       # (version 4: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
       # the tokenizer as its binary file (tokenizer.tok), which the runtime maps
       finish: [{tokenizer: [tokenizer.json]}, {remove: [tokenizer_config.json]}]
       script: iron_export_lm.py
-      args: [lfm3audio, "{in}", "{out}", --max-seq-len, "12288", --q4]
+      args: [iron_lfm3audio:Lfm3Audio, "{in}", "{out}", --max-seq-len, "12288", --q4]
       extra: *lm-extra
   LFM3-Omni-2B:
     apple:
@@ -389,12 +392,13 @@ models:
       code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", internal/chat/model.go, internal/llm/lfm3, internal/llm/lfm3vl, "!internal/llm/lfm3vl/preprocess.go", internal/llm/lfm3audio, "!internal/llm/lfm3audio/features.go"]
     amd:
       # 3: tokenizer_config.json removed (the binary tokenizer holds what bonsaiai reads of it)
-      version: 4
+      version: 5
+      # (version 5: iron_export_lm.py names no model: the model is MODULE:NAME, its own defaults written in the args, 2026-12-02)
       # (version 4: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
       # the tokenizer as its binary file (tokenizer.tok), which the runtime maps
       finish: [{tokenizer: [tokenizer.json]}, {remove: [tokenizer_config.json]}]
       script: iron_export_lm.py
-      args: [lfm3omni, "{in}", "{out}", --max-seq-len, "12288", --q4]
+      args: [iron_lfm3omni:Lfm3Omni, "{in}", "{out}", --max-seq-len, "12288", --q4]
       extra: *lm-extra
   gemma-4-E2B-it:
     apple:
@@ -415,12 +419,13 @@ models:
           checked: 2026-11-27
     amd:
       # 3: tokenizer_config.json removed (the binary tokenizer holds what bonsaiai reads of it)
-      version: 4
+      version: 5
+      # (version 5: iron_export_lm.py names no model: the model is MODULE:NAME, its own defaults written in the args, 2026-12-02)
       # (version 4: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
       # the tokenizer as its binary file (tokenizer.tok), which the runtime maps
       finish: [{tokenizer: [tokenizer.json]}, {remove: [tokenizer_config.json]}]
       script: iron_export_lm.py
-      args: [gemma4, "{in}", "{out}", --max-seq-len, "4096", --q4]
+      args: [iron_gemma4:Gemma4Tail, "{in}", "{out}", --max-seq-len, "4096", --q4]
       extra: *lm-extra
   gemma-4-E4B-it:
     apple:
@@ -441,12 +446,13 @@ models:
           checked: 2026-11-27
     amd:
       # 3: tokenizer_config.json removed (the binary tokenizer holds what bonsaiai reads of it)
-      version: 4
+      version: 5
+      # (version 5: iron_export_lm.py names no model: the model is MODULE:NAME, its own defaults written in the args, 2026-12-02)
       # (version 4: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
       # the tokenizer as its binary file (tokenizer.tok), which the runtime maps
       finish: [{tokenizer: [tokenizer.json]}, {remove: [tokenizer_config.json]}]
       script: iron_export_lm.py
-      args: [gemma4, "{in}", "{out}", --max-seq-len, "4096", --q4]
+      args: [iron_gemma4:Gemma4Tail, "{in}", "{out}", --max-seq-len, "4096", --q4]
       extra: *lm-extra
   Qwen3.5-4B:
     apple:
@@ -465,12 +471,13 @@ models:
       code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", internal/chat/model.go, internal/llm/qwen35, "!internal/llm/qwen35/replay.go"]
     amd:
       # 3: tokenizer_config.json removed (the binary tokenizer holds what bonsaiai reads of it)
-      version: 4
+      version: 5
+      # (version 5: iron_export_lm.py names no model: the model is MODULE:NAME, its own defaults written in the args, 2026-12-02)
       # (version 4: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
       # the tokenizer as its binary file (tokenizer.tok), which the runtime maps
       finish: [{tokenizer: [tokenizer.json]}, {remove: [tokenizer_config.json]}]
       script: iron_export_lm.py
-      args: [qwen35, "{in}", "{out}", --max-seq-len, "4096", --q4]
+      args: [iron_qwen35:Qwen35, "{in}", "{out}", --max-seq-len, "4096", --q4, --prefill-chunk, "512"]
       extra: *lm-extra
   Qwen3.5-0.8B:
     apple:
@@ -499,12 +506,13 @@ models:
       code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", internal/chat/model.go, internal/llm/qwen35, "!internal/llm/qwen35/replay.go"]
     amd:
       # 3: tokenizer_config.json removed (the binary tokenizer holds what bonsaiai reads of it)
-      version: 4
+      version: 5
+      # (version 5: iron_export_lm.py names no model: the model is MODULE:NAME, its own defaults written in the args, 2026-12-02)
       # (version 4: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
       # the tokenizer as its binary file (tokenizer.tok), which the runtime maps
       finish: [{tokenizer: [tokenizer.json]}, {remove: [tokenizer_config.json]}]
       script: iron_export_lm.py
-      args: [qwen35, "{in}", "{out}", --max-seq-len, "4096", --q4, --mlp, q6, --head, q6, --verify, "3"]
+      args: [iron_qwen35:Qwen35, "{in}", "{out}", --max-seq-len, "4096", --q4, --mlp, q6, --head, q6, --verify, "3", --prefill-chunk, "512"]
       extra: *lm-extra
   Qwen3.5-2B:
     apple:
@@ -523,12 +531,13 @@ models:
       code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", internal/chat/model.go, internal/llm/qwen35, "!internal/llm/qwen35/replay.go"]
     amd:
       # 3: tokenizer_config.json removed (the binary tokenizer holds what bonsaiai reads of it)
-      version: 4
+      version: 5
+      # (version 5: iron_export_lm.py names no model: the model is MODULE:NAME, its own defaults written in the args, 2026-12-02)
       # (version 4: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
       # the tokenizer as its binary file (tokenizer.tok), which the runtime maps
       finish: [{tokenizer: [tokenizer.json]}, {remove: [tokenizer_config.json]}]
       script: iron_export_lm.py
-      args: [qwen35, "{in}", "{out}", --max-seq-len, "4096", --q4, --mlp, q6, --head, q6, --verify, "3"]
+      args: [iron_qwen35:Qwen35, "{in}", "{out}", --max-seq-len, "4096", --q4, --mlp, q6, --head, q6, --verify, "3", --prefill-chunk, "512"]
       extra: *lm-extra
   gpt-oss-20b:
     apple:
@@ -541,15 +550,16 @@ models:
       code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", internal/chat/model.go, internal/llm/gptoss, internal/llm/experts, "!internal/llm/experts/host.go", "!internal/llm/experts/prefill.go", "!internal/llm/experts/placement.go", "!internal/llm/experts/debug.go", "!internal/llm/experts/pack.go", "!internal/llm/experts/prefetch.go", "!internal/llm/experts/fetch.go", "!internal/llm/experts/runtimes.go", "!internal/llm/experts/usage.go", "!internal/llm/experts/wire_unix.go", "!internal/llm/experts/wire_other.go"]
     amd:
       # 3: tokenizer_config.json removed (the binary tokenizer holds what bonsaiai reads of it)
-      version: 4
+      version: 5
+      # (version 5: iron_export_lm.py names no model: the model is MODULE:NAME, its own defaults written in the args, 2026-12-02)
       # (version 4: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
       # the tokenizer as its binary file (tokenizer.tok), which the runtime maps
       finish: [{tokenizer: [tokenizer.json]}, {remove: [tokenizer_config.json]}]
       # 16 GB: 16 of each layer's 32 experts in places, the decode step routed on the host; every expert from 24 GB
       script: iron_export_lm.py
-      args: [gptoss, "{in}", "{out}", --max-seq-len, "8192", --prefill-chunk, "256", --expert-places, "16", --host-route]
+      args: [iron_gptoss_lm:GptOss, "{in}", "{out}", --max-seq-len, "8192", --prefill-chunk, "256", --expert-places, "16", --host-route]
       variants:
-        24: [gptoss, "{in}", "{out}", --max-seq-len, "8192", --prefill-chunk, "256"]
+        24: [iron_gptoss_lm:GptOss, "{in}", "{out}", --max-seq-len, "8192", --prefill-chunk, "256"]
       extra: *lm-extra
   Qwen3.6-35B-A3B:
     apple:
@@ -562,16 +572,17 @@ models:
       code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", internal/chat/model.go, internal/llm/qwen35, internal/mxfp4/encode.go, internal/llm/experts, "!internal/llm/experts/host.go", "!internal/llm/experts/prefill.go", "!internal/llm/experts/placement.go", "!internal/llm/experts/debug.go", "!internal/llm/experts/pack.go", "!internal/llm/experts/prefetch.go", "!internal/llm/experts/fetch.go", "!internal/llm/experts/runtimes.go", "!internal/llm/experts/usage.go", "!internal/llm/experts/wire_unix.go", "!internal/llm/experts/wire_other.go", "!internal/llm/qwen35/replay.go"]
     amd:
       # 3: tokenizer_config.json removed (the binary tokenizer holds what bonsaiai reads of it)
-      version: 4
+      version: 5
+      # (version 5: iron_export_lm.py names no model: the model is MODULE:NAME, its own defaults written in the args, 2026-12-02)
       # (version 4: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
       # the tokenizer as its binary file (tokenizer.tok), which the runtime maps
       finish: [{tokenizer: [tokenizer.json]}, {remove: [tokenizer_config.json]}]
       # 32 places a layer on 16 GB, 128 on 24 GB, every expert from 48 GB
       script: iron_export_lm.py
-      args: [qwen35moe, "{in}", "{out}", --max-seq-len, "4096", --prefill-chunk, "256", --q4, --expert-places, "32"]
+      args: [iron_qwen35:Qwen35Moe, "{in}", "{out}", --max-seq-len, "4096", --prefill-chunk, "256", --q4, --expert-places, "32", --mha-pipelines, "1"]
       variants:
-        24: [qwen35moe, "{in}", "{out}", --max-seq-len, "4096", --prefill-chunk, "256", --q4, --expert-places, "128"]
-        48: [qwen35moe, "{in}", "{out}", --max-seq-len, "4096", --prefill-chunk, "256", --q4]
+        24: [iron_qwen35:Qwen35Moe, "{in}", "{out}", --max-seq-len, "4096", --prefill-chunk, "256", --q4, --expert-places, "128", --mha-pipelines, "1"]
+        48: [iron_qwen35:Qwen35Moe, "{in}", "{out}", --max-seq-len, "4096", --prefill-chunk, "256", --q4, --mha-pipelines, "1"]
       extra: *lm-extra
   plamo-3-translate-8b:
     apple:
@@ -582,12 +593,13 @@ models:
       code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", internal/chat/model.go, internal/llm/plamo3]
     amd:
       # 3: tokenizer_config.json removed (the binary tokenizer holds what bonsaiai reads of it)
-      version: 4
+      version: 5
+      # (version 5: iron_export_lm.py names no model: the model is MODULE:NAME, its own defaults written in the args, 2026-12-02)
       # (version 4: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
       # the tokenizer as its binary file (tokenizer.tok), which the runtime maps
       finish: [{tokenizer: [tokenizer.jsonl]}, {remove: [tokenizer_config.json]}]
       script: iron_export_lm.py
-      args: [plamo3, "{in}", "{out}", --max-seq-len, "8192", --q4]
+      args: [iron_plamo3:Plamo3, "{in}", "{out}", --max-seq-len, "8192", --q4]
       extra: *lm-extra
   plamo-3-translate-2b:
     apple:
@@ -598,12 +610,13 @@ models:
       code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", internal/chat/model.go, internal/llm/plamo3]
     amd:
       # 3: tokenizer_config.json removed (the binary tokenizer holds what bonsaiai reads of it)
-      version: 4
+      version: 5
+      # (version 5: iron_export_lm.py names no model: the model is MODULE:NAME, its own defaults written in the args, 2026-12-02)
       # (version 4: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
       # the tokenizer as its binary file (tokenizer.tok), which the runtime maps
       finish: [{tokenizer: [tokenizer.jsonl]}, {remove: [tokenizer_config.json]}]
       script: iron_export_lm.py
-      args: [plamo3, "{in}", "{out}", --max-seq-len, "8192", --q4]
+      args: [iron_plamo3:Plamo3, "{in}", "{out}", --max-seq-len, "8192", --q4]
       extra: *lm-extra
   plamo-3-translate-0.8b:
     apple:
@@ -614,12 +627,13 @@ models:
       code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", internal/chat/model.go, internal/llm/plamo3]
     amd:
       # 3: tokenizer_config.json removed (the binary tokenizer holds what bonsaiai reads of it)
-      version: 4
+      version: 5
+      # (version 5: iron_export_lm.py names no model: the model is MODULE:NAME, its own defaults written in the args, 2026-12-02)
       # (version 4: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
       # the tokenizer as its binary file (tokenizer.tok), which the runtime maps
       finish: [{tokenizer: [tokenizer.jsonl]}, {remove: [tokenizer_config.json]}]
       script: iron_export_lm.py
-      args: [plamo3, "{in}", "{out}", --max-seq-len, "8192", --q4]
+      args: [iron_plamo3:Plamo3, "{in}", "{out}", --max-seq-len, "8192", --q4]
       extra: *lm-extra
   d1-2B:
     apple:
@@ -630,12 +644,13 @@ models:
       code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", internal/chat/model.go, internal/llm/lfm3, internal/llm/lfm3vl, "!internal/llm/lfm3vl/preprocess.go", internal/llm/lfm3audio, "!internal/llm/lfm3audio/features.go", internal/systemone, "!internal/systemone/amd.go", "!internal/systemone/answer.go", "!internal/systemone/labels.go", "!internal/systemone/model.go", "!internal/systemone/prompt.go", "!internal/systemone/request.go", "!internal/systemone/server.go"]
     amd:
       # 3: tokenizer_config.json removed (the binary tokenizer holds what bonsaiai reads of it)
-      version: 4
+      version: 5
+      # (version 5: iron_export_lm.py names no model: the model is MODULE:NAME, its own defaults written in the args, 2026-12-02)
       # (version 4: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
       # the tokenizer as its binary file (tokenizer.tok), which the runtime maps
       finish: [{tokenizer: [tokenizer.json]}, {remove: [tokenizer_config.json]}]
       script: iron_export_lm.py
-      args: [d1, "{in}", "{out}", --max-seq-len, "1024", --prefill-chunk, "1024", --q4]
+      args: [iron_d1:D1Vl, "{in}", "{out}", --max-seq-len, "1024", --prefill-chunk, "1024", --q4]
       extra: *lm-extra
   d1-Omni-2B:
     apple:
@@ -646,12 +661,13 @@ models:
       code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", internal/chat/model.go, internal/llm/lfm3, internal/llm/lfm3vl, "!internal/llm/lfm3vl/preprocess.go", internal/llm/lfm3audio, "!internal/llm/lfm3audio/features.go", internal/systemone, "!internal/systemone/amd.go", "!internal/systemone/answer.go", "!internal/systemone/labels.go", "!internal/systemone/model.go", "!internal/systemone/prompt.go", "!internal/systemone/request.go", "!internal/systemone/server.go"]
     amd:
       # 3: tokenizer_config.json removed (the binary tokenizer holds what bonsaiai reads of it)
-      version: 4
+      version: 5
+      # (version 5: iron_export_lm.py names no model: the model is MODULE:NAME, its own defaults written in the args, 2026-12-02)
       # (version 4: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
       # the tokenizer as its binary file (tokenizer.tok), which the runtime maps
       finish: [{tokenizer: [tokenizer.json]}, {remove: [tokenizer_config.json]}]
       script: iron_export_lm.py
-      args: [d1omni, "{in}", "{out}", --max-seq-len, "1024", --prefill-chunk, "1024", --q4]
+      args: [iron_d1:D1Omni, "{in}", "{out}", --max-seq-len, "1024", --prefill-chunk, "1024", --q4]
       extra: *lm-extra
 
   whisper-large-v3-turbo:
@@ -1090,7 +1106,8 @@ models:
       code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", internal/chat/model.go, internal/llm/lfm2moe, internal/llm/experts, "!internal/llm/experts/host.go", "!internal/llm/experts/prefill.go", "!internal/llm/experts/placement.go", "!internal/llm/experts/debug.go", "!internal/llm/experts/pack.go", "!internal/llm/experts/prefetch.go", "!internal/llm/experts/fetch.go", "!internal/llm/experts/runtimes.go", "!internal/llm/experts/usage.go", "!internal/llm/experts/wire_unix.go", "!internal/llm/experts/wire_other.go"]
     amd:
       # 2: 16 of each layer's 32 experts in places under 16 GB (the variant of 16 is version 1's export)
-      version: 3
+      version: 4
+      # (version 4: iron_export_lm.py names no model: the model is MODULE:NAME, its own defaults written in the args, 2026-12-02)
       # (version 3: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
       # the tokenizer as its binary file (tokenizer.tok), which the runtime maps
       finish: [{tokenizer: [tokenizer.json]}, {remove: [tokenizer_config.json]}]
@@ -1099,9 +1116,9 @@ models:
       # (iron_lfm2moe.py). Under 16 GB: 16 of each layer's 32 experts in places, the others copied
       # in from experts.bin when chosen (3.2 GB); every expert from 16 GB (5.8 GB)
       script: iron_export_lm.py
-      args: [lfm2moe, "{in}", "{out}", --max-seq-len, "4096", --q4, --mlp, q8, --head, q8, --expert-places, "16"]
+      args: [iron_lfm2moe:Lfm2Moe, "{in}", "{out}", --max-seq-len, "4096", --q4, --mlp, q8, --head, q8, --expert-places, "16"]
       variants:
-        16: [lfm2moe, "{in}", "{out}", --max-seq-len, "4096", --q4, --mlp, q8, --head, q8]
+        16: [iron_lfm2moe:Lfm2Moe, "{in}", "{out}", --max-seq-len, "4096", --q4, --mlp, q8, --head, q8]
       extra: *lm-extra
   Qwen2.5-Coder-7B-Instruct:
     apple:
@@ -1111,7 +1128,8 @@ models:
       # (version 4: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
       code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", internal/chat/model.go, internal/llm/qwen3]
     amd:
-      version: 2
+      version: 3
+      # (version 3: iron_export_lm.py names no model: the model is MODULE:NAME, its own defaults written in the args, 2026-12-02)
       # (version 2: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
       # the tokenizer as its binary file (tokenizer.tok), which the runtime maps
       finish: [{tokenizer: [tokenizer.json]}, {remove: [tokenizer_config.json]}]
@@ -1119,7 +1137,7 @@ models:
       # transformers' float32, where Apple's rounded lut4 gave 0.90; the decode step reads its
       # weights (169 ms), so no check of drafts (q4 has no rows GEMV)
       script: iron_export_lm.py
-      args: [qwen2, "{in}", "{out}", --max-seq-len, "4096", --q4, --mlp, q4, --head, q4]
+      args: [iron_qwen3:Qwen2, "{in}", "{out}", --max-seq-len, "4096", --q4, --mlp, q4, --head, q4]
       extra: *lm-extra
   Qwen3-0.6B:
     apple:
@@ -1129,14 +1147,15 @@ models:
       # (version 4: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
       code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", internal/chat/model.go, internal/llm/qwen3]
     amd:
-      version: 2
+      version: 3
+      # (version 3: iron_export_lm.py names no model: the model is MODULE:NAME, its own defaults written in the args, 2026-12-02)
       # (version 2: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
       # the tokenizer as its binary file (tokenizer.tok), which the runtime maps
       finish: [{tokenizer: [tokenizer.json]}, {remove: [tokenizer_config.json]}]
       # q8 throughout: q6's MLP and head made the GPL's KL 0.099 against q8's 0.023 and its decode step
       # 63 against 50 ms (q6's GEMV is the slower); 1.0 GB
       script: iron_export_lm.py
-      args: [qwen3, "{in}", "{out}", --max-seq-len, "4096", --q4, --mlp, q8, --head, q8, --verify, "3"]
+      args: [iron_qwen3:Qwen3, "{in}", "{out}", --max-seq-len, "4096", --q4, --mlp, q8, --head, q8, --verify, "3"]
       extra: *lm-extra
   Qwen3-1.7B:
     apple:
@@ -1146,14 +1165,15 @@ models:
       # (version 4: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
       code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", internal/chat/model.go, internal/llm/qwen3]
     amd:
-      version: 2
+      version: 3
+      # (version 3: iron_export_lm.py names no model: the model is MODULE:NAME, its own defaults written in the args, 2026-12-02)
       # (version 2: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
       # the tokenizer as its binary file (tokenizer.tok), which the runtime maps
       finish: [{tokenizer: [tokenizer.json]}, {remove: [tokenizer_config.json]}]
       # q8 throughout: q6's MLP and head made the GPL's KL 0.081 against q8's 0.019 and its decode step
       # 92 against 68 ms; q4's MLP 1.31 (unusable)
       script: iron_export_lm.py
-      args: [qwen3, "{in}", "{out}", --max-seq-len, "4096", --q4, --mlp, q8, --head, q8, --verify, "3"]
+      args: [iron_qwen3:Qwen3, "{in}", "{out}", --max-seq-len, "4096", --q4, --mlp, q8, --head, q8, --verify, "3"]
       extra: *lm-extra
   swift-f0:
     apple:

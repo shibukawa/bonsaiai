@@ -1,7 +1,7 @@
 """LFM3 (Liquid AI's LFM3-1.7B) on IRON's shared decoder (``iron.lm``), its shape read from its checkpoint's ``config.json``.
 
 An application of amd/IRON kept in bonsaiai (IRON has none for LFM3), exported by
-``iron_export_lm.py lfm3`` like IRON's own Gemma 4.
+``iron_export_lm.py iron_lfm3:Lfm3`` like IRON's own Gemma 4.
 
 LFM3's layers are of three kinds (``layer_types``):
 
@@ -20,7 +20,7 @@ Every layer is sandwich-normed (``use_sandwich_norm``): its block's input and
 output, and the feed-forward's (``w1``, ``w3``, ``w2``: SwiGLU). The final
 norm is ``embedding_norm``; the head is the embedding.
 
-With ``install_q4`` (``iron_export_lm.py lfm3 --q4``) the projections are in iron_q4's
+With ``install_q4`` (``iron_export_lm.py iron_lfm3:Lfm3 --q4``) the projections are in iron_q4's
 formats, by part: the feed-forward's in q4nx, the attention's and the convolution's in q8,
 the head in q4nx. The head is tied to the token embeddings, whose rows then go to the host
 (``embed.bin``, iron_hostple's ``bonsaiai_embed_rows``, as Gemma 4's with ``--q4``).
@@ -397,3 +397,34 @@ class Lfm3(CausalLM):
 
 if __name__ == "__main__":
     lm.main(Lfm3)
+
+
+# --- iron_export_lm.py's hooks (its module protocol: docs in iron_export_lm.py) --------------
+# What its models' exports take beyond a CausalLM's is here, not in iron_export_lm.py, which
+# every language model's export reads: a change to them changes the keys of this module's exports
+# alone (amdtools.LMHash).
+
+
+def q4_arguments(ap) -> None:
+    """The arguments of LFM3's formats, and of the models on it (LFM3-VL, LFM3-Audio, LFM3-Omni,
+    d1, the TTS's text model)."""
+    ap.add_argument("--q4", action="store_true",
+                    help="the MLP's projections and the head in 4 bits (q4nx, iron_q4), the token embeddings on "
+                         "the host; the attention's in --attn")
+    ap.add_argument("--attn", choices=("q8", "q4", "bf16"), default="q8",
+                    help="with --q4, the attention's projections: q8 (8.5 bits a weight), q4 or bf16")
+    ap.add_argument("--conv", choices=("q8", "q4", "bf16"), default="q8",
+                    help="with --q4, the short convolutions' projections (in_proj, out_proj)")
+
+
+def bonsaiai_arguments(ap, name: str) -> None:
+    q4_arguments(ap)
+
+
+def bonsaiai_model(a, name: str):
+    if a.q4:
+        install_q4(attn=a.attn, conv=a.conv)
+    models = {"Lfm3": Lfm3}
+    if name not in models:
+        raise SystemExit(f"{__name__} makes Lfm3, not {name}")
+    return models[name]

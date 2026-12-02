@@ -940,6 +940,9 @@ models:
     tag: v1.2
     kind: image
     from: hf:circlestone-labs/Anima
+    exports:
+      amd-xdna2:
+        anima-turbo.amd-npu2: v4-11308638 sha256:3e05bd34fb8f54d5b8f627d2accba7c2cf229a8970cc8e71e2928940bfc78bc3
     # the weights for non-commercial use only (the pictures may be used commercially): asked once
     # before the first run (bonsaiai-image --accept-license)
     license: {id: circlestone-labs-non-commercial, url: "https://huggingface.co/circlestone-labs/Anima/blob/main/LICENSE.md", terms: "the weights for non-commercial use only; the pictures may be used commercially", class: non-commercial, accept: true}

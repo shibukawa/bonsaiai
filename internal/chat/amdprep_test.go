@@ -2,6 +2,7 @@ package chat
 
 import (
 	"context"
+	amdtools "github.com/shibukawa/bonsaiai/tools/amd"
 	"io"
 	"os"
 	"path/filepath"
@@ -30,8 +31,6 @@ func TestAMDSuffix(t *testing.T) {
 // The built-in definitions' amd_export: an exporter's model first, and the export names the
 // exports made by hand have (Qwen3.5's small models in q6, the others in q4).
 func TestAMDExportRecipes(t *testing.T) {
-	models := map[string]bool{"lfm3": true, "lfm3vl": true, "lfm3audio": true, "lfm3omni": true, "gemma4": true,
-		"plamo3": true, "qwen35": true, "qwen35moe": true, "gptoss": true, "ouro": true, "d1": true, "d1omni": true, "qwen3": true, "qwen2": true, "lfm2moe": true}
 	want := map[string]string{"LFM3-1.7B": "-q4", "Qwen3.5-0.8B": "-q6", "Qwen3.5-2B": "-q6", "Qwen3.5-4B": "-q4",
 		"plamo-3-translate-2b": "-q4", "gemma-4-E2B-it": "-q4", "gpt-oss-20b": "-p16",
 		"Qwen3.6-35B-A3B": "-q4-p32"}
@@ -39,8 +38,11 @@ func TestAMDExportRecipes(t *testing.T) {
 		if len(m.AMDExport) == 0 {
 			continue
 		}
-		if !models[m.AMDExport[0]] {
-			t.Errorf("%s: amd_export starts with %q, not a model of iron_export_lm.py", m.Name, m.AMDExport[0])
+		// MODULE:NAME, a module of tools/amd whose hooks make NAME (iron_export_lm.py's protocol)
+		module, name, _ := strings.Cut(m.AMDExport[0], ":")
+		src, err := amdtools.Read(module + ".py")
+		if err != nil || name == "" || !strings.Contains(string(src), "def bonsaiai_model(") || !strings.Contains(string(src), `"`+name+`"`) {
+			t.Errorf("%s: amd_export starts with %q, no MODULE:NAME of tools/amd whose bonsaiai_model makes NAME", m.Name, m.AMDExport[0])
 		}
 		if w, ok := want[m.Name]; ok && !strings.HasSuffix(AMDExportDir(m), m.Name+".amd-npu2"+w) {
 			t.Errorf("%s: export %s, want the suffix %s", m.Name, AMDExportDir(m), w)

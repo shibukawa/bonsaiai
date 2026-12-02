@@ -31,7 +31,7 @@ func Decide(name string) ai.Use[*Decider] {
 //	          audio        the audio encoder, a package per clip length (d1-Omni)
 //
 // A model of device cpu runs on bonsaiai's CPU interpreter (slow; for checking). On AMD's NPU a
-// model runs from its export of tools/amd/iron_export_lm.py d1 (its recipe, model-recipes.yaml).
+// model runs from its export of tools/amd/iron_export_lm.py iron_d1:D1Vl (its recipe, model-recipes.yaml).
 // decideRole's Prepare and Load are the engine's (ai/text/engine).
 var decideRole = &airole.Role{
 	Remote: func(h *airpc.Handle) io.Closer { return &Decider{p: airpc.RemoteProxy[deciderImpl](h)} },

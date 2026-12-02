@@ -4,7 +4,7 @@ as the text encoder of an image model: a prompt chunk writes the hidden states t
 reads, and the memory it takes is kept small.
 
 An application of amd/IRON kept in bonsaiai (IRON has none for Ling), exported by
-``iron_export_lm.py bailing``. Its shape is read from the checkpoint's ``config.json`` (Ming's
+``iron_export_lm.py iron_bailing:Bailing``. Its shape is read from the checkpoint's ``config.json`` (Ming's
 ``mllm/config.json`` holds it as ``llm_config``: tools/amd/ming_ling_checkpoint.py writes a
 checkpoint folder of it); the structure follows Ming's modeling_bailing_moe_v2.py:
 
@@ -60,7 +60,7 @@ ROPE_ROWS, which the host fills for every chunk: Ming's video_rope gives an imag
 positions (time, height, width), frequency f < 24 of the height where even, else of the width, the
 others of the time (BailingMoeV2's apply_rotary_pos_emb), so no table holds them.
 
-With install() (``iron_export_lm.py bailing --q4``) the attention's projections are in ``attn``,
+With install() (``iron_export_lm.py iron_bailing:Bailing --q4``) the attention's projections are in ``attn``,
 the dense MLP's in ``mlp`` (q4 by default); the experts are q4nx whatever install says; the
 token embeddings go to the host (iron_hostple's embed.bin).
 """
@@ -890,3 +890,48 @@ def moe_class(base, layers: list):
 
 if __name__ == "__main__":
     lm.main(Bailing)
+
+
+# --- iron_export_lm.py's hooks (its module protocol: docs in iron_export_lm.py) --------------
+# What its models' exports take beyond a CausalLM's is here, not in iron_export_lm.py, which
+# every language model's export reads: a change to them changes the keys of this module's exports
+# alone (amdtools.LMHash).
+
+
+def bonsaiai_arguments(ap, name: str) -> None:
+    ap.add_argument("--q4", action="store_true",
+                    help="the MLP's projections and the head in 4 bits (q4nx, iron_q4), the token embeddings on "
+                         "the host; the attention's in --attn")
+    ap.add_argument("--attn", choices=("q8", "q4", "bf16"), default="q8",
+                    help="with --q4, the attention's projections: q8 (8.5 bits a weight), q4 or bf16")
+    ap.add_argument("--mlp", choices=("q4", "q6", "q8"), default="q4",
+                    help="with --q4, the MLP: q4nx, or q6 (6.5 bits a weight), q8")
+    ap.add_argument("--head", choices=("q4", "q6", "q8", "bf16"), default="q4",
+                    help="with --q4, the head")
+    ap.add_argument("--expert-places", type=int, default=None, metavar="N",
+                    help="with --q4, N places of an expert's tables a layer (8 to its 256; iron_bailing.POOL), the experts in experts.bin "
+                         "and copied into a place when chosen (bonsaiai's pool.go)")
+    ap.add_argument("--images", action="store_true",
+                    help="with --shared-places: the prompt takes an image's rows (Ming's edits: the image router, "
+                         "RoPE rows from the host): iron_bailing.IMAGES")
+    ap.add_argument("--shared-places", action="store_true",
+                    help="every MoE layer's places one set of tables (a prompt-only text encoder: no decode "
+                         "step; --expert-places from 4): iron_bailing.SHARED_TABLES")
+    ap.add_argument("--attn-o", choices=("q8", "q4", "bf16"), default=None,
+                    help="with --q4: o_proj's format where not --attn's")
+
+
+def bonsaiai_model(a, name: str):
+    if a.expert_places is not None and not a.q4:
+        raise SystemExit("--expert-places: with --q4")
+    if (a.shared_places or a.attn_o) and not a.q4:
+        raise SystemExit("--shared-places, --attn-o: with --q4")
+    if a.images and not a.shared_places:
+        raise SystemExit("--images: with --shared-places")
+    if a.q4:
+        install(attn=a.attn, mlp=a.mlp, head=a.head, places=a.expert_places or 0, out=a.out,
+                shared_places=a.shared_places, attn_o=a.attn_o, images=a.images)
+    models = {"Bailing": Bailing}
+    if name not in models:
+        raise SystemExit(f"{__name__} makes Bailing, not {name}")
+    return models[name]

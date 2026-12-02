@@ -49,6 +49,19 @@ func pinsFile(m Model, file string) bool {
 	return false
 }
 
+// unpinned drops model name's pins of the definitions while the test runs: what is fetched or
+// stale without a pin (with one of the files, pinApplies, the pinned export is taken).
+func unpinned(t *testing.T, name string) {
+	t.Helper()
+	for i := range Catalog {
+		if Catalog[i].Name == name {
+			was := Catalog[i].Pins
+			Catalog[i].Pins = nil
+			t.Cleanup(func() { Catalog[i].Pins = was })
+		}
+	}
+}
+
 // release is m as models.yaml would give an earlier release of it: another file and digest.
 func release(m Model, file, digest string) Model {
 	m.SHA256 = maps.Clone(m.SHA256)
@@ -65,6 +78,7 @@ func release(m Model, file, digest string) Model {
 // An export of a recipe keyed by the model's files: its key and folder change with the files
 // models.yaml gives, those of the other exports made by hand do not.
 func TestImportedRecipeKeyedBySource(t *testing.T) {
+	unpinned(t, "Anima-Turbo")
 	m, ok := Lookup("Anima-Turbo")
 	if !ok {
 		t.Fatal("no Anima-Turbo")
@@ -115,6 +129,7 @@ func TestSourceKeyedNewRelease(t *testing.T) {
 	if _, err := withSources(t, []string{"file://" + filepath.ToSlash(share) + "?writeback=true"}); err != nil {
 		t.Fatal(err)
 	}
+	unpinned(t, "Anima-Turbo")
 	m, ok := Lookup("Anima-Turbo")
 	if !ok {
 		t.Fatal("no Anima-Turbo")
@@ -228,6 +243,44 @@ func TestPinnedFilesAnima(t *testing.T) {
 		}
 		if len(got) != 6 {
 			t.Errorf("%s: %d files: %v", name, len(got), PinnedFiles(m))
+		}
+	}
+}
+
+// A pin of a model whose exports are keyed by its files is taken only for those files: its folder
+// vN-DATA ends in their digest (pinApplies), as a pin of another version is not taken.
+func TestPinApplies(t *testing.T) {
+	data := "11308638aabbccdd"
+	for _, c := range []struct {
+		at   string
+		v    int
+		data string
+		want bool
+	}{
+		{"v4-11308638", 4, data, true},
+		{"v4-e0d762e0", 4, data, false}, // an earlier release's
+		{"v3", 4, data, false},          // an earlier version's
+		{"v3", 3, "", true},             // a recipe not keyed by the files
+		{"v4", 5, "", false},
+	} {
+		if got := pinApplies(Pin{At: c.at}, c.v, c.data); got != c.want {
+			t.Errorf("%s at version %d (data %q): %v", c.at, c.v, c.data, got)
+		}
+	}
+}
+
+// Every pin of a model whose exports are keyed by its files is of them (bonsaiai-dev models pin
+// after a new release in models.yaml): one of an earlier release is never taken.
+func TestSourceKeyedPinsOfData(t *testing.T) {
+	for _, m := range Catalog {
+		for target, pins := range m.Pins {
+			for export, p := range pins {
+				data := ImportedRecipe(m, target, export)["data"]
+				if data != "" && !pinApplies(p, m.Targets[target], data) {
+					t.Errorf("%s: %s %s is pinned at %s, not of its files of models.yaml (v%d-%s): bonsaiai-dev models pin %s",
+						m.Name, target, export, p.At, m.Targets[target], data[:8], m.Name)
+				}
+			}
 		}
 	}
 }
