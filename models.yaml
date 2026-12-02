@@ -404,7 +404,7 @@ models:
     machine: 8
     memory: {amd: 2.1, apple: 1.4}
     bytes: {amd: 2.1e9, apple: 1.16e9}
-    disk: {apple: 1.17e9}
+    disk: {amd: 2.14e9, apple: 1.17e9}
     features: [query]
     about: "Preferred Networks' Japanese sentence embeddings (2048 dimensions): search, clustering, classification"
   bekko-static-embedding-v1:
@@ -502,7 +502,7 @@ models:
     memory: {amd: 0.8, apple: 0.5}
     bytes: 4.0e8
     # apple: the Core ML programs converted here (no Core AI export, so nothing in the sources)
-    disk: {apple: 0.55e9}
+    disk: {amd: 0.73e9, apple: 0.55e9}
     about: "Supertone's Supertonic 3 speaking a text (44.1 kHz WAV) in 31 languages from their characters, no phonemizer: 10 voices; on the NPU in fp16 (Apple) or bf16 (AMD), no ONNX Runtime"
   d1-2B:
     family: d1
@@ -685,7 +685,7 @@ models:
     # run from the h14g prebuilt programs and one compiled on the device (2026-11-28, PR #384)
     memory: {amd: 2.7, apple: 1.2}
     bytes: {amd: 1.7e9, apple: 0.83e9}
-    disk: {apple: 0.86e9}
+    disk: {amd: 2.91e9, apple: 0.86e9}
     about: "Magenta RealTime 2 small (230M): 48 kHz stereo music from a text of its style (MusicCoCa), 25 frames a second; weights CC-BY 4.0"
   MOSS-SoundEffect-v2.0:
     family: moss-soundeffect
@@ -713,7 +713,7 @@ models:
     memory: {amd: 5.0, apple: 3.0}
     # AMD: the export for the NPU as the sources hold it (packed, files.tar.zst)
     bytes: {amd: 6.42e9, apple: 5.23e9}
-    disk: {apple: 5.25e9}
+    disk: {amd: 6.69e9, apple: 5.25e9}
     about: "MOSS-SoundEffect v2.0 (1.3B DiT, Qwen3-1.7B text encoder in fp16, DAC VAE): up to 30 s of 48 kHz mono sound effects from a text; Apache-2.0"
   MOSS-SoundEffect-v2.0-lut8:
     exports:
@@ -721,7 +721,7 @@ models:
         moss-soundeffect-v2.0-lut8.amd-npu2: v5 sha256:11917e71375d999d2751b7ba263e26a7aa4c35e0e2b671ad89b1af40716254ed
     extends: MOSS-SoundEffect-v2.0
     bytes: {amd: 5.34e9, apple: 4.07e9}
-    disk: {apple: 2.37e9}
+    disk: {amd: 5.61e9, apple: 2.37e9}
     tag: v2.0-lut8
     # the same files as MOSS-SoundEffect-v2.0's (extends does not take sha256): the key of its export
     # for AMD's NPU
@@ -788,6 +788,9 @@ models:
     tag: aesthetic
     kind: image
     from: hf:circlestone-labs/Anima
+    exports:
+      amd-xdna2:
+        anima-aesthetic.amd-npu2: v4-13ec4745 sha256:5ef3affd55b536b2e53454e57e5b6bc186f42a754c6deffee0558f9193312766
     # the weights for non-commercial use only (the pictures may be used commercially): asked once
     # before the first run (bonsaiai-image --accept-license)
     license: {id: circlestone-labs-non-commercial, url: "https://huggingface.co/circlestone-labs/Anima/blob/main/LICENSE.md", terms: "the weights for non-commercial use only; the pictures may be used commercially", class: non-commercial, accept: true}
@@ -1044,8 +1047,8 @@ models:
     # AMD: the export for the NPU as the sources hold it (packed, files.tar.zst), unpacked here;
     # Apple: the repository's files Convert reads (mllm/, transformer/, connector/, vae/, mlp/:
     # 52 GB), the export (the derived Ling and the programs) about 17 GB
-    bytes: {amd: 15.65e9, apple: 52.5e9}
-    disk: {amd: 17.82e9}
+    bytes: {amd: 17.30e9, apple: 52.5e9}
+    disk: {amd: 21.31e9}
     about: "Ming-Image-0.2-Design (inclusionAI: a 6.15B DiT of Z-Image's shape, its 16B mixture-of-experts language model Ling reads the prompt, a Qwen-Image VAE with alpha): 11 steps without guidance, on AMD's NPU text to image (about 2 min at 1024 x 1024, 54 s at 512 x 512), its text encoder's experts in 4 bits read from disk as chosen; on Apple's Neural Engine text to image and edits of a picture (Ling's experts on the CPU; on an M1 about 1 min at 512 x 512 and 3 min at 1024 x 1024, an edit 2 and 8 min); MIT"
   DA3MONO-LARGE:
     family: da3
@@ -1062,8 +1065,8 @@ models:
     memory: {amd: 1.4, apple: 0.9}
     # AMD: the export for the NPU as the sources hold it (its files as they are: a program of each
     # picture size, each with the weights); Apple and Intel: the checkpoint, converted here
-    bytes: {amd: 6.59e9, intel: 1.4e9, apple: 5.96e9}
-    disk: {apple: 6.01e9}
+    bytes: {amd: 6.01e9, intel: 1.4e9, apple: 5.96e9}
+    disk: {amd: 6.59e9, apple: 6.01e9}
     about: "Depth Anything 3 Mono Large: relative depth and the sky"
   DA3-BASE:
     family: da3
@@ -1078,8 +1081,8 @@ models:
     # apple: memwatch on an M2 (bonsaiaid and its engine, plus the Neural Engine), the larger of a
     # run from the h14g prebuilt programs and one compiled on the device (2026-11-28, PR #384)
     memory: {amd: 0.75, apple: 0.6}
-    bytes: {amd: 2.38e9, intel: 0.5e9, apple: 1.76e9}
-    disk: {apple: 2.00e9}
+    bytes: {amd: 1.76e9, intel: 0.5e9, apple: 1.76e9}
+    disk: {amd: 2.38e9, apple: 2.00e9}
     about: "Depth Anything 3 Base, as one view: relative depth and its confidence (iron_da3.py --views N: N pictures of a scene and their cameras)"
   DA3-SMALL:
     family: da3
@@ -1095,8 +1098,8 @@ models:
     # apple: memwatch on an M2 (bonsaiaid and its engine, plus the Neural Engine), the larger of a
     # run from the h14g prebuilt programs and one compiled on the device (2026-11-28, PR #384)
     memory: {amd: 0.5, apple: 0.6}
-    bytes: {amd: 1.03e9, intel: 0.14e9, apple: 0.45e9}
-    disk: {apple: 0.57e9}
+    bytes: {amd: 0.45e9, intel: 0.14e9, apple: 0.45e9}
+    disk: {amd: 1.03e9, apple: 0.57e9}
     about: "Depth Anything 3 Small, as one view: relative depth and its confidence"
   DA3METRIC-LARGE:
     family: da3metric
@@ -1111,8 +1114,8 @@ models:
     # apple: memwatch on an M2 (bonsaiaid and its engine, plus the Neural Engine), the larger of a
     # run from the h14g prebuilt programs and one compiled on the device (2026-11-28, PR #384)
     memory: {amd: 1.4, apple: 0.9}
-    bytes: {amd: 6.59e9, intel: 1.4e9, apple: 5.96e9}
-    disk: {apple: 6.01e9}
+    bytes: {amd: 6.01e9, intel: 1.4e9, apple: 5.96e9}
+    disk: {amd: 6.59e9, apple: 6.01e9}
     about: "Depth Anything 3 Metric Large: meters given the focal length (--focal or --fov), and the sky"
   moge-2-vitl:
     family: moge
@@ -1127,8 +1130,8 @@ models:
     # apple: memwatch on an M2 (bonsaiaid and its engine, plus the Neural Engine), the larger of a
     # run from the h14g prebuilt programs and one compiled on the device (2026-11-28, PR #384)
     memory: {amd: 2.6, apple: 1.4}
-    bytes: {amd: 8.21e9, intel: 1.3e9, apple: 6.06e9}
-    disk: {apple: 6.73e9}
+    bytes: {amd: 6.37e9, intel: 1.3e9, apple: 6.06e9}
+    disk: {amd: 8.21e9, apple: 6.73e9}
     about: "MoGe-2 ViT-L: metric depth without the focal length (solved), points, normals and a mask"
   moge-2-vitb:
     family: moge
@@ -1143,8 +1146,8 @@ models:
     # apple: memwatch on an M2 (bonsaiaid and its engine, plus the Neural Engine), the larger of a
     # run from the h14g prebuilt programs and one compiled on the device (2026-11-28, PR #384)
     memory: {amd: 2.1, apple: 1.0}
-    bytes: {amd: 3.80e9, intel: 0.4e9, apple: 2.02e9}
-    disk: {apple: 2.65e9}
+    bytes: {amd: 2.30e9, intel: 0.4e9, apple: 2.02e9}
+    disk: {amd: 3.80e9, apple: 2.65e9}
     about: "MoGe-2 ViT-B: metric depth, points, normals and a mask"
   moge-2-vits:
     family: moge
@@ -1159,8 +1162,8 @@ models:
     # apple: memwatch on an M2 (bonsaiaid and its engine, plus the Neural Engine), the larger of a
     # run from the h14g prebuilt programs and one compiled on the device (2026-11-28, PR #384)
     memory: {amd: 1.9, apple: 0.8}
-    bytes: {amd: 2.52e9, intel: 0.14e9, apple: 0.75e9}
-    disk: {apple: 1.37e9}
+    bytes: {amd: 1.01e9, intel: 0.14e9, apple: 0.75e9}
+    disk: {amd: 2.52e9, apple: 1.37e9}
     about: "MoGe-2 ViT-S: metric depth, points, normals and a mask"
   YuNet:
     family: yunet
@@ -1180,7 +1183,7 @@ models:
     # apple: memwatch on an M2 (bonsaiaid and its engine, plus the Neural Engine), the larger of a
     # run from the h14g prebuilt programs and one compiled on the device (2026-11-28, PR #384)
     memory: {amd: 0.03, apple: 0.09}
-    bytes: {amd: 0.23e6, apple: 2.3e5}
+    bytes: {amd: 0.78e6, apple: 2.3e5}
     disk: {apple: 0.3e6}
     about: "YuNet (OpenCV Zoo, MIT): faces' boxes and five landmarks (eyes, nose, mouth corners)"
   # bonsaiai-image label and embed: on AMD's NPU the export ~/models/NAME.amd-npu2 of
@@ -1203,8 +1206,8 @@ models:
     # run from the h14g prebuilt programs and one compiled on the device (2026-11-28, PR #384)
     memory: {amd: 0.8, apple: 0.5}
     # AMD: the export for the NPU as the sources hold it (its files as they are)
-    bytes: {amd: 0.82e9, apple: 0.76e9}
-    disk: {apple: 0.77e9}
+    bytes: {amd: 0.76e9, apple: 0.76e9}
+    disk: {amd: 0.80e9, apple: 0.77e9}
     about: "SigLIP 2 Base (Google, Apache-2.0): zero-shot labels in any language and embeddings of pictures (224 x 224) and texts in one space"
   siglip2-large-patch16-256:
     family: siglip2
@@ -1221,8 +1224,8 @@ models:
     # run from the h14g prebuilt programs and one compiled on the device (2026-11-28, PR #384)
     memory: {amd: 1.7, apple: 1.1}
     # AMD: the export for the NPU as the sources hold it (its files as they are)
-    bytes: {amd: 1.87e9, apple: 1.77e9}
-    disk: {apple: 1.78e9}
+    bytes: {amd: 1.77e9, apple: 1.77e9}
+    disk: {amd: 1.85e9, apple: 1.78e9}
     about: "SigLIP 2 Large: the same at 256 x 256, closer labels and embeddings, about 3 times the work"
   # bonsaiai-image segment: EfficientSAM (Meta's, Apache-2.0), the authors' ONNX exports of its
   # image encoder and its prompt's mask decoder; sha256 names each file. The encoder runs on
