@@ -20,7 +20,10 @@ shape follow it). The host (internal/image/anima) does what is not a tensor comp
 tokenizers, the embedding rows, the timestep's sinusoid, patching and unpatching, the
 flow-matching Euler step and the PNG.
 
-  python tools/amd/iron_anima.py ~/models/Anima OUT --size 1024
+  python tools/amd/iron_anima.py ~/models/Anima OUT --size 1024 --dit FILE --text-encoder FILE
+
+(--dit and --text-encoder: the files models.yaml and model-recipes.yaml name; none here, so that a
+release of the model changes no file of tools/amd.)
 
 See docs/amd-npu-models.md.
 """
@@ -685,7 +688,7 @@ class Text(iron.Graph):
 
 def export_text(root: Path, out: Path, check: bool) -> None:
     c = TextConfig()
-    qwen = weights(root / "text_encoders" / "qwen_3_06b_base.safetensors", "model.")
+    qwen = weights(root / "text_encoders" / ARGS.text_encoder, "model.")
     dit = dit_weights(root)
     t0 = time.time()
     g = Text(c, qwen, dit)
@@ -1333,7 +1336,9 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("root", type=Path, help="the Anima directory (diffusion_models/, text_encoders/, vae/, diffusers/)")
     ap.add_argument("out", type=Path)
-    ap.add_argument("--dit", default="anima-turbo-v1.1.safetensors")
+    ap.add_argument("--dit", required=True, help="the diffusion model's file in diffusion_models/ (models.yaml's file)")
+    ap.add_argument("--text-encoder", required=True,
+                    help="Qwen3-0.6B's file in text_encoders/ (the recipe's, model-recipes.yaml)")
     ap.add_argument("--size", nargs="+", default=["1024"],
                     help="the pictures' sizes: N (N x N) or WxH. Several (1024 512 832x1248 ...) make one export of them "
                          "all: the first (a square of 512 or 1024) laid out as an export of its own, the DiT's graphs of "

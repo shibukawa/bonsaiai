@@ -154,11 +154,7 @@ func LoadModelsWith(files []string, texts []Definitions, user bool, log io.Write
 	digests, pinned = map[string]map[string]string{}, map[string][]pinnedFile{}
 	for _, m := range catalog {
 		for f, d := range m.SHA256 {
-			// ROLE/FILE is a file of the repository the model reads as ROLE (with)
-			repo := m.Source()
-			if role, rest, ok := strings.Cut(f, "/"); ok && m.With[role] != "" {
-				repo, f = m.With[role], rest
-			}
+			repo, f := pinnedIn(m, f)
 			if digests[repo] == nil {
 				digests[repo] = map[string]string{}
 			}

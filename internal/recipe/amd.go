@@ -36,7 +36,16 @@ type AMDModel struct {
 	Skip        []Skip              `yaml:"skip"`
 	// Finish is what the build does to the export once the script has made it, in order.
 	Finish []Step `yaml:"finish" json:",omitempty"`
+	// Key is what keys the export in the sources besides its model, target and name: "" for
+	// nothing more (the exports made by hand, by their name alone), KeySource for the model's
+	// files too (models.yaml's repository, file, with and sha256), as Core AI's exports are keyed.
+	Key string `yaml:"key" json:",omitempty"`
 }
+
+// KeySource is the Key of a recipe whose exports are keyed by the model's files: another file or
+// digest in models.yaml (a model's new release swapped in) is another export, made or fetched
+// anew, with no change of the recipe or of tools/amd (so no new version).
+const KeySource = "source"
 
 // Skip is a generation a model's export is not made for: Why it is not (what was seen), Checked
 // the day (YYYY-MM-DD).
@@ -135,6 +144,9 @@ func (m AMDModel) check(at string) error {
 	if m.Version < 0 {
 		return fmt.Errorf("%s.version: %d", at, m.Version)
 	}
+	if m.Key != "" && m.Key != KeySource {
+		return fmt.Errorf("%s.key: %q (none, or %s: the model's files)", at, m.Key, KeySource)
+	}
 	if err := checkGenerations(at+".generations", m.Generations); err != nil {
 		return err
 	}
@@ -178,6 +190,12 @@ func (f *File) AMDOf(model string) (AMDModel, bool) {
 		return AMDModel{}, false
 	}
 	return *m.AMD, true
+}
+
+// AMDKeysSource reports whether model's exports for AMD's NPU are keyed by its files (KeySource).
+func (f *File) AMDKeysSource(model string) bool {
+	m, ok := f.AMDOf(model)
+	return ok && m.Key == KeySource
 }
 
 // AMDGenerations are the generations model's export is made for: its own, else the file's,

@@ -361,3 +361,55 @@ models:
 		t.Errorf("%d requests, %q, %q", n.Load(), read(t, sfxFile), read(t, chatFile))
 	}
 }
+
+// TestPinnedNewRelease: a file models.yaml pins that the lock's commit does not have (a release
+// added to the repository after it: Anima-Turbo v1.2 beside v1.1) comes from the commit main
+// has now, when its SHA-256 there is the pinned one, and the machine's lock follows that commit.
+// One of another SHA-256 there is not taken.
+func TestPinnedNewRelease(t *testing.T) {
+	cacheHere(t)
+	clearCommits()
+	t.Cleanup(clearCommits)
+	const newCommit = "fedcba9876543210fedcba9876543210fedcba98"
+	const v2 = "the second release"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch p := strings.TrimPrefix(r.URL.Path, "/"); {
+		case r.Method == http.MethodHead && p == "lab/m/resolve/main/m-v2.bin":
+			w.Header().Set("X-Linked-Etag", `"`+digest(v2)+`"`)
+			w.Header().Set("X-Repo-Commit", newCommit)
+		case r.Method == http.MethodHead && p == "lab/m/resolve/main/m-v3.bin":
+			w.Header().Set("X-Linked-Etag", `"`+digest("other")+`"`)
+			w.Header().Set("X-Repo-Commit", newCommit)
+		case p == "lab/m/resolve/"+newCommit+"/m-v2.bin":
+			fmt.Fprint(w, v2)
+		case p == "lab/m/resolve/"+testCommit+"/m-v1.bin":
+			fmt.Fprint(w, "the first release")
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	old := hubURL
+	hubURL = srv.URL + "/"
+	t.Cleanup(func() { hubURL = old })
+	// a source's lock of the first release's commit, which has no m-v2.bin
+	share := t.TempDir()
+	lockIn(t, share, "lab/m", testCommit, map[string]string{"m-v1.bin": "the first release"})
+	if _, err := withSources(t, []string{"file://" + filepath.ToSlash(share)}, fmt.Sprintf("version: 1\nmodels:\n  M:\n    kind: chat\n    from: hf:lab/m\n    sha256: {m-v1.bin: %s, m-v2.bin: %s, m-v3.bin: %s}\n",
+		digest("the first release"), digest(v2), digest("v3"))); err != nil {
+		t.Fatal(err)
+	}
+	if got := fetched(t, "lab/m", "m-v1.bin"); got != "the first release" {
+		t.Fatalf("m-v1.bin %q", got)
+	}
+	if got := fetched(t, "lab/m", "m-v2.bin"); got != v2 {
+		t.Errorf("m-v2.bin %q", got)
+	}
+	l, _ := shared.ReadLock(context.Background(), shared.Local(), "lab/m")
+	if l.Commit != newCommit || l.Files["m-v2.bin"].SHA256 != digest(v2) {
+		t.Errorf("lock %+v, want of %s naming m-v2.bin", l, newCommit)
+	}
+	if _, err := fetch(context.Background(), "lab/m", "m-v3.bin", nil); err == nil {
+		t.Error("m-v3.bin of another SHA-256 at main taken")
+	}
+}

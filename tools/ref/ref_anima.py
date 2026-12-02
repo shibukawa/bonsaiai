@@ -6,8 +6,8 @@ Reads ComfyUI's split files as the official repository ships them (the diffusion
 its LLM adapter, Qwen3-0.6B, the Qwen-Image VAE) and the configs and tokenizers of
 circlestone-labs/Anima-Base-v1.0-Diffusers, all under one directory:
 
-  ANIMA/diffusion_models/anima-turbo-v1.2.safetensors
-  ANIMA/text_encoders/qwen_3_06b_base.safetensors
+  ANIMA/diffusion_models/DIT          (--dit: models.yaml's file, anima-turbo-v1.2.safetensors)
+  ANIMA/text_encoders/TEXT_ENCODER    (--text-encoder: qwen_3_06b_base.safetensors)
   ANIMA/diffusers/{tokenizer,t5_tokenizer,text_encoder,transformer,vae,text_conditioner,scheduler}/...
   ANIMA/diffusers/vae/diffusion_pytorch_model.safetensors   (the same VAE in diffusers' names)
 
@@ -15,7 +15,7 @@ Writes OUT.npz with every intermediate (token ids, Qwen3's last hidden state, th
 conditioning, the noise, each step's sigma and velocity, the final latents, the image) and
 OUT.png. Run in the reference virtual environment (torch, transformers, diffusers 0.42+):
 
-  python tools/ref/ref_anima.py ~/models/Anima OUT --prompt "..." --size 1024 --steps 8
+  python tools/ref/ref_anima.py ~/models/Anima OUT --dit FILE --text-encoder FILE --prompt "..." --size 1024 --steps 8
 """
 
 import argparse
@@ -42,7 +42,7 @@ def _no_torchvision() -> None:
                                         InterpolationMode=SimpleNamespace(NEAREST=None))
 
 
-def load(root: Path, dit_file: str, dtype):
+def load(root: Path, dit_file: str, text_file: str, dtype):
     _no_torchvision()
     from diffusers import AutoencoderKLQwenImage, CosmosTransformer3DModel
     from diffusers.loaders.single_file_utils import convert_cosmos_transformer_checkpoint_to_diffusers
@@ -66,7 +66,7 @@ def load(root: Path, dit_file: str, dtype):
 
     qc = Qwen3Config.from_pretrained(d / "text_encoder")
     qwen = Qwen3Model(qc)
-    qsd = {k.removeprefix("model."): v for k, v in load_file(root / "text_encoders" / "qwen_3_06b_base.safetensors").items()}
+    qsd = {k.removeprefix("model."): v for k, v in load_file(root / "text_encoders" / text_file).items()}
     missing, unexpected = qwen.load_state_dict(qsd, strict=False)
     assert not [m for m in missing if "rotary" not in m] and not unexpected, (missing, unexpected)
 
@@ -90,7 +90,8 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("root", type=Path)
     ap.add_argument("out", type=Path)
-    ap.add_argument("--dit", default="anima-turbo-v1.2.safetensors")
+    ap.add_argument("--dit", required=True, help="the diffusion model's file in diffusion_models/ (models.yaml's file)")
+    ap.add_argument("--text-encoder", required=True, help="Qwen3-0.6B's file in text_encoders/ (model-recipes.yaml's)")
     ap.add_argument("--prompt", default="masterpiece, best quality, score_7, safe, 1girl, solo, smile, long hair, blue eyes, cherry blossoms, outdoors")
     ap.add_argument("--size", type=int, default=1024, help="the image's width and height")
     ap.add_argument("--width", type=int, default=0)
@@ -107,7 +108,7 @@ def main() -> int:
     a = ap.parse_args()
     dtype = getattr(torch, a.dtype)
     W, H = a.width or a.size, a.height or a.size
-    tok, t5, qwen, tc, tr, vae = load(a.root, a.dit, dtype)
+    tok, t5, qwen, tc, tr, vae = load(a.root, a.dit, a.text_encoder, dtype)
     rec = {}
 
     def encode(prompt: str):

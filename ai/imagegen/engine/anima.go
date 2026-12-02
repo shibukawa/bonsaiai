@@ -61,6 +61,17 @@ func animaOptions(m chat.Model, backend string) (anima.ConvertOptions, error) {
 	return o, nil
 }
 
+// ironSizesOf is anima.IronSizes of the IRON exports of model m's diffusion model (models.yaml
+// file) alone: one made by hand from a release before, by the same name, draws none.
+func ironSizesOf(m chat.Model) func(dir string) [][2]int {
+	return func(dir string) [][2]int {
+		if !chat.OfModelFile(m, filepath.Join(dir, "dit_blocks")) {
+			return nil
+		}
+		return anima.IronSizes(dir)
+	}
+}
+
 func prepareAnima(e airole.PrepareEnv) (f airole.Files, err error) {
 	m := e.Model
 	if dir := first(m.Programs[imagegen.ProgramExport]); dir != "" {
@@ -70,7 +81,7 @@ func prepareAnima(e airole.PrepareEnv) (f airole.Files, err error) {
 	cpu := e.NPU.CPU(m)
 	if e.NPU.AMD() && !cpu {
 		// the export of every aspect ratio, by the name of the model of the definitions
-		dir, err := aspectsAMD(e.Ctx, e.Base, 1024, 1024, animaTool, anima.IronSizes, e.Log)
+		dir, err := aspectsAMD(e.Ctx, e.Base, 1024, 1024, animaTool, ironSizesOf(e.Base), e.Log)
 		if err != nil {
 			return f, err
 		}

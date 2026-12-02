@@ -26,6 +26,7 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/console"
 	"github.com/shibukawa/bonsaiai/internal/envfile"
 	"github.com/shibukawa/bonsaiai/internal/finish"
+	"github.com/shibukawa/bonsaiai/internal/llm/iron"
 	"github.com/shibukawa/bonsaiai/internal/pose"
 	rcp "github.com/shibukawa/bonsaiai/internal/recipe"
 	shared "github.com/shibukawa/bonsaiai/internal/store"
@@ -552,13 +553,29 @@ var importRepos = map[string]string{
 }
 
 // animaPaths map the folder of tools/amd/iron_anima.py (diffusion_models/, text_encoders/,
-// diffusers/) to its two repositories.
-var animaPaths = []struct{ repo, local, remote string }{
-	{"circlestone-labs/Anima", "diffusion_models/", "split_files/diffusion_models/"},
-	{"circlestone-labs/Anima", "text_encoders/", "split_files/text_encoders/"},
-	{"circlestone-labs/Anima", "vae/", "split_files/vae/"},
-	{"circlestone-labs/Anima-Base-v1.0-Diffusers", "diffusers/", ""},
+// vae/, diffusers/) to its two repositories: the model's own (models.yaml from) and the one it
+// reads as diffusers (with), of the definitions' model whose folder it is (m).
+func animaPaths(m chat.Model) []struct{ repo, local, remote string } {
+	return []struct{ repo, local, remote string }{
+		{m.Source(), "diffusion_models/", "split_files/diffusion_models/"},
+		{m.Source(), "text_encoders/", "split_files/text_encoders/"},
+		{m.Source(), "vae/", "split_files/vae/"},
+		{m.With["diffusers"], "diffusers/", ""},
+	}
 }
+
+// layoutModel is the model of the definitions whose checkpoint's folder (its repository's name,
+// Model.DirName) is name and that reads its diffusers with it in iron_anima.py's layout (Anima).
+func layoutModel(name string) (chat.Model, bool) {
+	for _, m := range chat.Catalog {
+		if m.Repo != "" && m.DirName() == name && m.With["diffusers"] != "" {
+			return m, true
+		}
+	}
+	return chat.Model{}, false
+}
+
+func isLayout(name string) bool { _, ok := layoutModel(name); return ok }
 
 func (ic ImportCmd) Run(d *devopt.Defs) error {
 	if err := load(d); err != nil {
@@ -601,8 +618,9 @@ func (ic ImportCmd) one(ctx context.Context, writes []shared.Source, dir, repo s
 	switch {
 	case repo != "":
 		parts = []part{{repo, nil}}
-	case name == "Anima":
-		for _, a := range animaPaths {
+	case isLayout(name):
+		m, _ := layoutModel(name)
+		for _, a := range animaPaths(m) {
 			parts = append(parts, part{a.repo, func(p string) string {
 				if rest, ok := strings.CutPrefix(p, a.local); ok {
 					return a.remote + rest
@@ -693,6 +711,11 @@ func (ic ImportCmd) export(ctx context.Context, writes []shared.Source, dir stri
 	}
 	if recipe == nil {
 		recipe = chat.ImportedRecipe(m, cache.AMDTarget, name)
+	}
+	// an export of a release of the model before (Anima's dit_blocks names the file it was made
+	// from) would go in the sources as the one of models.yaml's file
+	if !chat.OfModelFile(m, filepath.Join(dir, "dit_blocks")) {
+		return fmt.Errorf("made from %s, not %s (models.yaml's file of %s)", iron.GraphCheckpoint(filepath.Join(dir, "dit_blocks")), m.File, m.Name)
 	}
 	e := chat.PlaceEntry(kind, m, cache.AMDTarget, name, recipe)
 	if ic.DryRun {
