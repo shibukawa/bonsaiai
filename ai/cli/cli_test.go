@@ -70,7 +70,13 @@ func TestCommands(t *testing.T) {
 		}
 		return b.String()
 	}
-	if s := list(); !strings.Contains(s, "demo's models, for this machine's NPU (intel)") || !strings.Contains(s, "missing") || !strings.Contains(s, "1.6 GB to download") ||
+	// the download's size as the plan has it (models.yaml's bytes), not a number written here
+	before, err := app.Plan(ctx)
+	if err != nil || before.DownloadBytes() <= 0 {
+		t.Fatalf("the plan before anything: %v", err)
+	}
+	down := size(before.DownloadBytes())
+	if s := list(); !strings.Contains(s, "demo's models, for this machine's NPU (intel)") || !strings.Contains(s, "missing") || !strings.Contains(s, down+" to download") ||
 		!strings.Contains(s, "bonsaiai counts on about 3 GB for models on a machine of 8 GB") ||
 		!strings.Contains(s, "Next:\n  demo models download   download and convert the models") || strings.Contains(s, "model-name") || strings.Contains(s, "models list") {
 		t.Errorf("the list before anything:\n%s", s)
@@ -92,7 +98,7 @@ func TestCommands(t *testing.T) {
 		t.Fatalf("download: %v", err)
 	}
 	// off a terminal the sizes are shown, not asked about
-	if !strings.Contains(log.String(), "Not here yet:\n  whisper-large-v3-turbo  about 1.6 GB to download") || strings.Contains(log.String(), "[y/N]") {
+	if !strings.Contains(log.String(), "Not here yet:\n  whisper-large-v3-turbo  about "+down+" to download") || strings.Contains(log.String(), "[y/N]") {
 		t.Errorf("the sizes before the download:\n%s", log.String())
 	}
 	if !strings.Contains(log.String(), "transcribe (whisper-large-v3-turbo): downloading\n") || !strings.Contains(out.String(), "prepared, not compiled") {

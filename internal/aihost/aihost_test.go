@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -115,6 +116,22 @@ func init() {
 	airole.Register(localRole)
 }
 
+// shortDir is a directory whose sockets' paths fit in sun_path (104 bytes on a Mac, where
+// t.TempDir under a long test's name is longer), as internal/daemon's tests make them.
+func shortDir(t *testing.T) string {
+	t.Helper()
+	root := "/tmp"
+	if runtime.GOOS == "windows" {
+		root = "" // the user's temporary directory: Windows has no /tmp
+	}
+	d, err := os.MkdirTemp(root, "bonsaiaid")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(d) })
+	return d
+}
+
 // serve runs an engine's routes of bonsaiaid for the ai package (hello and the sessions) on a socket
 // of the test's, and points the app's end at it (BONSAIAI_DAEMON=on).
 func serve(t *testing.T) *strings.Builder {
@@ -133,7 +150,7 @@ func serve(t *testing.T) *strings.Builder {
 		cache.SetRoot("")
 		chat.LoadModels(nil, false, nil)
 	})
-	sock := filepath.Join(dir, "bonsaiaid.sock")
+	sock := filepath.Join(shortDir(t), "bonsaiaid.sock")
 	ln, err := net.Listen("unix", sock)
 	if err != nil {
 		t.Fatal(err)
