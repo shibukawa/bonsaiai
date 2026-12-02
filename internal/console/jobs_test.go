@@ -96,7 +96,9 @@ func TestJobsLive(t *testing.T) {
 			t.Errorf("no %q in %q", want, s)
 		}
 	}
-	if !strings.HasSuffix(s, "\r\x1b[2A\x1b[J") && !strings.HasSuffix(s, "\r\x1b[J") {
+	// erased from the first of the lines drawn last: the bar and the jobs running then (two, one
+	// or none, as the last redraw found them), so up 2, 1 or 0 lines
+	if !strings.HasSuffix(s, "\r\x1b[2A\x1b[J") && !strings.HasSuffix(s, "\r\x1b[1A\x1b[J") && !strings.HasSuffix(s, "\r\x1b[J") {
 		t.Errorf("the lines are not erased at the end: %q", s[max(0, len(s)-40):])
 	}
 	if strings.Contains(s, "int8") {
