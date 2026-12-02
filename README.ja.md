@@ -57,6 +57,10 @@ Go のライブラリとしての API は予定の段階で、まだ固まって
 CGO_ENABLED=0 go test ./...
 ```
 
+## 貢献
+
+プルリクエストはコラボレーターからだけ受けています。不具合や要望は Issue でお願いします ([CONTRIBUTING.ja.md](CONTRIBUTING.ja.md))。
+
 ## ライセンス
 
 [Apache-2.0](LICENSE)。モデルの重みはそれぞれのライセンスに従います。

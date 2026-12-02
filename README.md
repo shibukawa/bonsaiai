@@ -57,6 +57,10 @@ The Go library API is planned and not settled yet. Its current shape is in [USAG
 CGO_ENABLED=0 go test ./...
 ```
 
+## Contributing
+
+Pull requests are taken from the collaborators only; bugs and requests are welcome as issues ([CONTRIBUTING.md](CONTRIBUTING.md)).
+
 ## License
 
 [Apache-2.0](LICENSE). Model weights follow their own licenses.
