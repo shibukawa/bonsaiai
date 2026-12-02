@@ -76,7 +76,8 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("root", type=Path, help="the Anima directory (ref_anima.py's layout)")
     ap.add_argument("out", type=Path, help="writes OUT/codes (with --method gptq) and OUT/result.json")
-    ap.add_argument("--dit", default="anima-turbo-v1.1.safetensors")
+    ap.add_argument("--dit", required=True, help="the diffusion model's file in diffusion_models/ (models.yaml's file)")
+    ap.add_argument("--text-encoder", required=True, help="Qwen3-0.6B's file in text_encoders/ (model-recipes.yaml's)")
     ap.add_argument("--method", choices=("gptq", "rtn", "codes"), default="gptq",
                     help="codes: evaluate the codes in --codes (an earlier run's OUT/codes)")
     ap.add_argument("--codes", type=Path)
@@ -94,7 +95,7 @@ def main(argv=None) -> int:
         torch.set_num_threads(a.threads)
     torch.set_grad_enabled(False)
     t0 = time.time()
-    tok, t5, qwen, tc, tr, _vae = ref_anima.load(a.root, a.dit, torch.float32)
+    tok, t5, qwen, tc, tr, _vae = ref_anima.load(a.root, a.dit, a.text_encoder, torch.float32)
     del _vae
     W = H = a.size
     sig = ref_anima.sigmas(a.steps, a.shift)

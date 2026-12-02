@@ -50,7 +50,7 @@ from iron.operators.mha import MHA
 from iron.operators.relu import ReLU
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from iron_anima import RandomWeights, Safetensors, bf, command_boundary, tap  # noqa: E402
+from iron_shared import RandomWeights, Safetensors, bf, command_boundary, tap  # noqa: E402
 from iron_graph import bind_device, export_graph, write_check  # noqa: E402
 
 PATCH = 14

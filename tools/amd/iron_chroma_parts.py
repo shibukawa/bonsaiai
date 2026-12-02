@@ -87,7 +87,7 @@ Precision.MEDIUM does (``--vae-precision``; Anima's VAE runs it), nor does it mo
 rounding of bf16 results: neither is measured here (nothing ran on the NPU).
 
 The grids, the 3 x 3 convolutions (GridGEMM), the 2x upsampling as four phase convolutions at the
-low resolution, the stages' export, are iron_anima.VaeStage's; the attention's GEMMs (one head of
+low resolution, the stages' export, are iron_shared.VaeStage's; the attention's GEMMs (one head of
 512 channels) iron_dit.VaeStage's.
 
   python tools/amd/iron_chroma_parts.py ~/models/Chroma1-Flash OUT --only t5 vae --size 512 \\
@@ -115,9 +115,9 @@ from iron.operators.gemm import GEMM
 from iron.operators.softmax import Softmax
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import iron_anima  # noqa: E402
+import iron_shared  # noqa: E402
 import iron_dit  # noqa: E402
-from iron_anima import GridShape, bf, command_boundary, tap, variant_bank  # noqa: E402
+from iron_shared import GridShape, bf, command_boundary, tap, variant_bank  # noqa: E402
 from iron_graph import bind_device, export_graph, write_check  # noqa: E402
 
 HIGHEST = Precision.HIGHEST
@@ -568,7 +568,7 @@ class NormShape:
 
 
 class FluxVaeStage(iron_dit.VaeStage):
-    """iron_anima.VaeStage for FLUX's decoder (2-D convolutions, 16 latent channels, GroupNorm).
+    """iron_shared.VaeStage for FLUX's decoder (2-D convolutions, 16 latent channels, GroupNorm).
 
     Ops: ("in",) the latents' unscaling (a 1 x 1 affine of the 16 channels, in a grid of 64) and
     conv_in; ("res", path, cin, cout); ("attn", path); ("up", path, cin, cout) nearest 2x and the
@@ -839,7 +839,7 @@ class FluxVaeStage(iron_dit.VaeStage):
             if r0 and r0 % 128 == 0:
                 command_boundary()
             s0 = g.band + r0 * g.Wp
-            y = F.linear(x[s0 : s0 + R * g.Wp], self.w(f"{wname}.w"), self.w(f"{wname}.b"), precision=iron_anima.PREC.vae)
+            y = F.linear(x[s0 : s0 + R * g.Wp], self.w(f"{wname}.w"), self.w(f"{wname}.b"), precision=iron_shared.PREC.vae)
             self.interior_from(y, gout, out, r0, valid)
         command_boundary()
         return self.view(out), gout
@@ -879,7 +879,7 @@ class FluxVaeStage(iron_dit.VaeStage):
                 s = mask(F.linear(qh[r0 : r0 + Qc], kh, precision=HIGHEST))  # (Qc, p)
                 ob[r0 : r0 + Qc] = F.linear(Softmax.step(s), vt, precision=HIGHEST)
             o = self.view(ob)
-        o = d + F.linear(o, self.w(f"{path}.proj.w"), self.w(f"{path}.proj.b"), precision=iron_anima.PREC.vae)
+        o = d + F.linear(o, self.w(f"{path}.proj.w"), self.w(f"{path}.proj.b"), precision=iron_shared.PREC.vae)
         if p == n:
             return self.to_grid(o, g), g
         out = self.new_grid(g)
@@ -959,7 +959,7 @@ def dense_of(grid: np.ndarray, g: GridShape) -> np.ndarray:
 
 def export_vae(root: Path, out: Path, width: int, height: int, check: bool, ref: Path | None,
                only: list | None = None) -> None:
-    cls = iron_anima.RandomWeights if ARGS.random else iron_anima.Safetensors
+    cls = iron_shared.RandomWeights if ARGS.random else iron_shared.Safetensors
     w = cls(root / "vae" / "diffusion_pytorch_model.safetensors")
     cfg = vae_config(root)
     stages = vae_stages(cfg, width, height)
@@ -979,7 +979,7 @@ def export_vae(root: Path, out: Path, width: int, height: int, check: bool, ref:
         cg = st.compile(x=(g.rows, g.C))
         go = st.g_out if ops[-1][0] != "head" else None
         meta = dict(stage=i, ops=json.loads(json.dumps(ops)), grid_in=dataclasses.asdict(g),
-                    grid_out=None if go is None else dataclasses.asdict(go), pad=iron_anima.VAE_PAD,
+                    grid_out=None if go is None else dataclasses.asdict(go), pad=iron_shared.VAE_PAD,
                     width=width, height=height, scaling_factor=cfg["scaling_factor"], shift_factor=cfg["shift_factor"],
                     norms=getattr(st, "norms", []))
         m = export_graph(cg, d / f"s{i}", f"vae_s{i}", meta)
@@ -1010,7 +1010,7 @@ def export_vae(root: Path, out: Path, width: int, height: int, check: bool, ref:
                 write_check(st, m, d / f"s{i}", dict(x=bf(x_in)))
         elif check:
             write_check(st, m, d / f"s{i}", dict(x=bf(_check_input(st, g, rng))))
-    (d / "manifest.json").write_text(json.dumps(dict(stages=len(stages), width=width, height=height, pad=iron_anima.VAE_PAD,
+    (d / "manifest.json").write_text(json.dumps(dict(stages=len(stages), width=width, height=height, pad=iron_shared.VAE_PAD,
                                                      channels=3, latent=16, scaling_factor=cfg["scaling_factor"],
                                                      shift_factor=cfg["shift_factor"]), indent=1) + "\n")
 
@@ -1058,7 +1058,7 @@ def main(argv=None) -> int:
     ap.add_argument("--host-norm", action=argparse.BooleanOptionalAction, default=True,
                     help="the VAE's GroupNorms as two operators and a host step (iron_groupnorm, HOST_NORM); "
                          "--no-host-norm for the device-only norm, which --ref-vae and --check can run")
-    ap.add_argument("--vae-precision", default=iron_anima.PREC.vae.value, choices=[p.value for p in Precision],
+    ap.add_argument("--vae-precision", default=iron_shared.PREC.vae.value, choices=[p.value for p in Precision],
                     help="the VAE's convolutions (medium: bfp16 operands, as Anima's; IRON's CPU reference does not round to bfp16)")
     ap.add_argument("--t5-format", default="q8", choices=("bf16", "q8", "q6", "q4"))
     ap.add_argument("--t5-layers", type=int, default=0, help="the encoder's first N layers only (a test)")
@@ -1077,7 +1077,7 @@ def main(argv=None) -> int:
     import iron_q4
 
     iron_q4.install_linear()
-    iron_anima.PREC.vae = Precision(a.vae_precision)
+    iron_shared.PREC.vae = Precision(a.vae_precision)
     HOST_NORM[0] = a.host_norm
     bind_device(a.device, a.cols)
     a.out.mkdir(parents=True, exist_ok=True)

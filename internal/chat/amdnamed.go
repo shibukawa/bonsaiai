@@ -10,6 +10,7 @@ import (
 
 	"github.com/shibukawa/bonsaiai/internal/cache"
 	"github.com/shibukawa/bonsaiai/internal/finish"
+	"github.com/shibukawa/bonsaiai/internal/llm/iron"
 	"github.com/shibukawa/bonsaiai/internal/recipe"
 	shared "github.com/shibukawa/bonsaiai/internal/store"
 )
@@ -117,8 +118,14 @@ func ShareMadeHere(m Model, dir, kind string, recipe map[string]string, log io.W
 // the machine that made it). tool is the script that writes it, for the error when there is
 // none.
 func AMDPictureExport(ctx context.Context, m Model, tool string, size int, log io.Writer) (string, error) {
+	return AMDPictureExportOf(ctx, m, tool, size, isDirectory, log)
+}
+
+// AMDPictureExportOf is AMDPictureExport of an export have takes (an export that holds what the
+// caller needs; one have refuses is neither run nor put in the sources).
+func AMDPictureExportOf(ctx context.Context, m Model, tool string, size int, have func(dir string) bool, log io.Writer) (string, error) {
 	names := AMDPictureNames(m, size)
-	if d := AMDNamed(ctx, m, names, isDirectory, log); d != "" {
+	if d := AMDNamed(ctx, m, names, have, log); d != "" {
 		return d, nil
 	}
 	how := ""
@@ -152,6 +159,15 @@ func AMDPictureExportHere(m Model) string {
 		}
 	}
 	return ""
+}
+
+// OfModelFile reports whether the IRON graph at graph (an export's dit_blocks) was exported from
+// model m's file (models.yaml file), by the checkpoint its meta names (iron.GraphCheckpoint): an
+// export made by hand from a release of the model before is not, though it has its name. True
+// when either names none.
+func OfModelFile(m Model, graph string) bool {
+	ck := iron.GraphCheckpoint(graph)
+	return m.File == "" || ck == "" || ck == m.File
 }
 
 func isDirectory(path string) bool {

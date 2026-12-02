@@ -66,11 +66,11 @@ from iron import Precision, Scratchpad
 from iron.operators.copy import Copy
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import iron_anima  # noqa: E402
+import iron_shared  # noqa: E402
 import iron_dit  # noqa: E402
 import iron_headnorm  # noqa: E402
 import iron_silu  # noqa: E402
-from iron_anima import bf, command_boundary, variant_bank  # noqa: E402
+from iron_shared import bf, command_boundary, variant_bank  # noqa: E402
 from iron_graph import bind_device, export_graph, write_check  # noqa: E402
 
 
@@ -283,7 +283,7 @@ class Doubles(_Blocks):
                 self.qs[a * H : b * H] = q
                 self.ks[a:b] = k.reshape(b - a, H, D)
                 self.vs[a:b] = v.reshape(b - a, H, D)
-            o = iron_anima.dit_attention(self.qs.reshape(n, H, D), self.ks[:nk], self.vs[:nk]).reshape(n, E)
+            o = iron_shared.dit_attention(self.qs.reshape(n, H, D), self.ks[:nk], self.vs[:nk]).reshape(n, E)
             for tag, (a, b) in parts.items():
                 s = self.s(j, tag)
                 _, _, g1, shift2, scale2, g2 = m[tag]
@@ -318,7 +318,7 @@ class Singles(_Blocks):
             q, k, v = qkv(s, h, c, angles)
             self.ks[0:n] = k.reshape(n, H, D)
             self.vs[0:n] = v.reshape(n, H, D)
-            o = iron_anima.dit_attention(q.reshape(n, H, D), self.ks[:nk], self.vs[:nk]).reshape(n, E)
+            o = iron_shared.dit_attention(q.reshape(n, H, D), self.ks[:nk], self.vs[:nk]).reshape(n, E)
             y = F.linear(o, s.oa, precision=PREC) + F.linear(swiglu(s, h), s.om, precision=PREC)
             x = x + y * gate
             command_boundary()
@@ -508,7 +508,7 @@ def export_text(root: Path, out: Path, check: bool) -> None:
         ids = np.concatenate([rng.integers(0, 150000, real), np.full(c.rows - real, 151643)])
         sel = np.zeros((c.rows, c.heads * c.head_dim), np.float32)
         sel[:real] = 1
-        write_check(g, m, d, dict(x=bf(iron_dit.f32(e[ids])), angles=bf(iron_anima.half_rope_table(c.rows, c.head_dim, c.theta)),
+        write_check(g, m, d, dict(x=bf(iron_dit.f32(e[ids])), angles=bf(iron_shared.half_rope_table(c.rows, c.head_dim, c.theta)),
                                   sel=bf(sel)), dict(nk=real))
 
 
@@ -522,7 +522,7 @@ def export_text(root: Path, out: Path, check: bool) -> None:
 
 
 def vae_weights(root: Path):
-    cls = iron_anima.RandomWeights if ARGS.random else iron_anima.Safetensors
+    cls = iron_shared.RandomWeights if ARGS.random else iron_shared.Safetensors
     return cls(root / "vae" / "diffusion_pytorch_model.safetensors")
 
 
@@ -553,7 +553,7 @@ def make_enc_stage():
     Ops: ("enc_in",); ("res", path, cin, cout); ("attn", path); ("down", path, c); ("enc_head",).
     """
     import iron_chroma_parts as cp
-    from iron_anima import GridShape, tap
+    from iron_shared import GridShape, tap
 
     class Flux2EncStage(cp.FluxVaeStage):
         def __init__(self, ops: list, g, w, vae_cfg: dict):
@@ -653,7 +653,7 @@ def make_enc_stage():
 def enc_stages(cfg: dict, width: int, height: int) -> list:
     """The encoder in stages (each command under amdxdna's 2 s), with each one's input grid: at
     the two largest sizes a residual block a stage, as the decoder's."""
-    from iron_anima import GridShape
+    from iron_shared import GridShape
 
     ch = cfg["block_out_channels"]  # 128 256 512 512
     n = cfg["layers_per_block"]
@@ -712,7 +712,7 @@ def export_encoder(root: Path, out: Path, width: int, height: int, check: bool, 
         cg = st.compile(x=(g.rows, g.C))
         go = st.g_out if ops[-1][0] != "enc_head" else None
         meta = dict(stage=i, ops=json.loads(json.dumps(ops)), grid_in=dataclasses.asdict(g),
-                    grid_out=None if go is None else dataclasses.asdict(go), pad=iron_anima.VAE_PAD,
+                    grid_out=None if go is None else dataclasses.asdict(go), pad=iron_shared.VAE_PAD,
                     width=width, height=height, norms=getattr(st, "norms", []))
         m = export_graph(cg, d / f"s{i}", f"{name}_s{i}", meta)
         print(f"{name} s{i}: compiled in {time.time() - t0:.0f} s; {m['graph']['plan']}", flush=True)
@@ -737,7 +737,7 @@ def export_encoder(root: Path, out: Path, width: int, height: int, check: bool, 
                 x[g.pixel(yy, 0) : g.pixel(yy, 0) + g.W, :C] = rng.standard_normal((g.W, C))
             write_check(st, m, d / f"s{i}", dict(x=bf(x)))
     (d / "manifest.json").write_text(json.dumps(dict(
-        stages=len(stages), width=width, height=height, pad=iron_anima.VAE_PAD, channels=3, latent=32), indent=1) + "\n")
+        stages=len(stages), width=width, height=height, pad=iron_shared.VAE_PAD, channels=3, latent=32), indent=1) + "\n")
 
 
 def export_vae(root: Path, out: Path, width: int, height: int, check: bool, ref: Path | None, only: list | None,
@@ -759,7 +759,7 @@ def export_vae(root: Path, out: Path, width: int, height: int, check: bool, ref:
         cg = st.compile(x=(g.rows, g.C))
         go = st.g_out if ops[-1][0] != "head" else None
         meta = dict(stage=i, ops=json.loads(json.dumps(ops)), grid_in=dataclasses.asdict(g),
-                    grid_out=None if go is None else dataclasses.asdict(go), pad=iron_anima.VAE_PAD,
+                    grid_out=None if go is None else dataclasses.asdict(go), pad=iron_shared.VAE_PAD,
                     width=width, height=height, norms=getattr(st, "norms", []))
         m = export_graph(cg, d / f"s{i}", f"vae_s{i}", meta)
         print(f"vae s{i}: compiled in {time.time() - t0:.0f} s; {m['graph']['plan']}", flush=True)
@@ -782,7 +782,7 @@ def export_vae(root: Path, out: Path, width: int, height: int, check: bool, ref:
     mean = iron_dit.f32(w["bn.running_mean"])
     std = np.sqrt(iron_dit.f32(w["bn.running_var"]) + float(cfg["batch_norm_eps"]))
     (d / "manifest.json").write_text(json.dumps(dict(
-        stages=len(stages), width=width, height=height, pad=iron_anima.VAE_PAD, channels=3, latent=32, patch=2,
+        stages=len(stages), width=width, height=height, pad=iron_shared.VAE_PAD, channels=3, latent=32, patch=2,
         bn_mean=[float(v) for v in mean], bn_std=[float(v) for v in std]), indent=1) + "\n")
 
 
@@ -973,7 +973,7 @@ def main(argv=None) -> int:
     ap.add_argument("--text", default="bf16", choices=("bf16", "q8", "q6", "q4"),
                     help="the text encoder's projections (bf16: the pads' rows, which the DiT attends to, drift with fewer bits)")
     ap.add_argument("--mha", default=FMT.mha, choices=("qk", "qkpv", "bf16"),
-                    help="the blocks' attention products through bfp16: QK^T (qk), P V too (qkpv), or neither (iron_anima.dit_attention)")
+                    help="the blocks' attention products through bfp16: QK^T (qk), P V too (qkpv), or neither (iron_shared.dit_attention)")
     ap.add_argument("--exp", default="mid", choices=("exact", "mid", "instruction"),
                     help="the attention's softmax exponentials (iron_mha.ImageMHA.exp; mid: one bf16 limb a product, "
                          "the attention -20 %% at the exact one's error)")
@@ -984,7 +984,7 @@ def main(argv=None) -> int:
     ap.add_argument("--cols", type=int, default=8)
     ARGS = a = ap.parse_args(argv)
     FMT.proj, FMT.mha = a.proj, a.mha
-    iron_anima.DIT_FMT.mha = a.mha
+    iron_shared.DIT_FMT.mha = a.mha
     import iron_mha
 
     iron_mha.EXP[0] = a.exp
@@ -1034,7 +1034,7 @@ def main(argv=None) -> int:
             continue
         seen.update(v for k, v in names.items() if k != "dit_out_rows")
         export_dit(a.root, a.out, c, a.check, names)
-    iron_anima.VAE_TILE_N[0] = True  # the convolutions' out-feature tiles over all 8 columns
+    iron_shared.VAE_TILE_N[0] = True  # the convolutions' out-feature tiles over all 8 columns
     if a.host_norm:
         import iron_chroma_parts
 

@@ -32,6 +32,10 @@ func TestAnimaDefaults(t *testing.T) {
 	if err != nil || d != anima.BaseDefaults {
 		t.Errorf("no settings: %+v, %v; want BaseDefaults", d, err)
 	}
+	// a file named turbo says nothing: no settings draw as a guided model
+	if d, err := animaDefaults(chat.Model{Name: "x", File: "anima-turbo-v9.safetensors"}); err != nil || d != anima.BaseDefaults {
+		t.Errorf("no settings (a turbo file): %+v, %v; want BaseDefaults", d, err)
+	}
 	d, err = animaDefaults(chat.Model{Name: "x", Settings: map[string]string{"steps": "12", "cfg-sigmas": "none"}})
 	if err != nil || d.Steps != 12 || d.Guidance != 4 || d.Sampling.CFGMax != 0 || d.Sampling.Solver != "dpm2m" {
 		t.Errorf("steps 12, cfg-sigmas none: %+v, %v", d, err)

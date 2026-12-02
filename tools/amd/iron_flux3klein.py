@@ -69,10 +69,10 @@ from iron import Precision, Scratchpad
 from iron.operators.copy import Copy
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import iron_anima  # noqa: E402
+import iron_shared  # noqa: E402
 import iron_dit  # noqa: E402
 import iron_flux2klein as k2  # noqa: E402
-from iron_anima import bf, command_boundary, variant_bank  # noqa: E402
+from iron_shared import bf, command_boundary, variant_bank  # noqa: E402
 from iron_graph import bind_device, export_graph, write_check  # noqa: E402
 
 ROUND = 512  # the attention's rows in whole rounds (its 8 pipelines' 64)
@@ -195,7 +195,7 @@ class SingleFileDit:
     to (scale, shift) (BFL's adaLN gives shift, scale)."""
 
     def __init__(self, path: Path, random: bool = False):
-        cls = iron_anima.RandomWeights if random else iron_anima.Safetensors
+        cls = iron_shared.RandomWeights if random else iron_shared.Safetensors
         self.f = cls(path)
         self.names = {diffusers_name(k): k for k in self.f.header if not k.startswith("repa_projectors.")}
 
@@ -254,7 +254,7 @@ def parallel(s, h, c: Flux3Config, ang, ks, vs, nk, n: int, keys=None):
     for to, at, rows in keys or ((0, 0, n),):
         ks[to : to + rows] = k[at : at + rows]
         vs[to : to + rows] = v[at : at + rows]
-    o = iron_anima.dit_attention(q.reshape(n, H, D), ks[:nk], vs[:nk]).reshape(n, E)
+    o = iron_shared.dit_attention(q.reshape(n, H, D), ks[:nk], vs[:nk]).reshape(n, E)
     return F.linear(o, s.o, precision=PREC) + F.linear(k2.swiglu(s, h), s.down, precision=PREC)
 
 
@@ -557,7 +557,7 @@ def main(argv=None) -> int:
     FMT.proj, FMT.mha = a.proj, a.mha
     k2.FMT.proj, k2.FMT.mha = a.proj, a.mha
     k2.ARGS = argparse.Namespace(random=a.random, one_group=a.one_group, parts=a.parts)
-    iron_anima.DIT_FMT.mha = a.mha
+    iron_shared.DIT_FMT.mha = a.mha
     import iron_mha
 
     iron_mha.EXP[0] = a.exp
@@ -573,7 +573,7 @@ def main(argv=None) -> int:
     for i, s in enumerate(sizes):
         c = Flux3Config(width=s[0], height=s[1])
         export_dit(a.root, a.out, c, a.check, None if i == 0 else Flux3Config(width=sizes[0][0], height=sizes[0][1]), size_dir(*s))
-    iron_anima.VAE_TILE_N[0] = True
+    iron_shared.VAE_TILE_N[0] = True
     import iron_chroma_parts
 
     iron_chroma_parts.HOST_NORM[0] = True

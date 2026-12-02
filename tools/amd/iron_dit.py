@@ -19,8 +19,8 @@ from iron import Precision
 from iron.operators.copy import Copy
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import iron_anima  # noqa: E402
-from iron_anima import RandomWeights, Safetensors, bf, command_boundary, tap  # noqa: E402
+import iron_shared  # noqa: E402
+from iron_shared import RandomWeights, Safetensors, bf, command_boundary, tap  # noqa: E402
 
 
 @dataclasses.dataclass
@@ -161,8 +161,8 @@ def dup_source(cin: int, cout: int, ft: int) -> np.ndarray:
     return src
 
 
-class VaeStage(iron_anima.VaeStage):
-    """iron_anima.VaeStage for Qwen-Image-2.1's decoder: 2-D convolution weights, 64 latent
+class VaeStage(iron_shared.VaeStage):
+    """iron_shared.VaeStage for Qwen-Image-2.1's decoder: 2-D convolution weights, 64 latent
     channels, the attention of one 1152-channel head as GEMMs, and up blocks with DupUp3D's
     shortcut. Ops: ("in",); ("res", path, cin, cout); ("attn", path); ("up", path, cin, cout,
     shortcut) where shortcut is ("same",) (the input's channel, nearest), ("sel", ft, patterns,
@@ -262,11 +262,11 @@ class VaeStage(iron_anima.VaeStage):
         from iron.operators.flm.gemm.design import Epilogue
         from iron_gridgemm import GridGEMM
 
-        gout = iron_anima.GridShape(2 * g.H, 2 * g.W, cout)
+        gout = iron_shared.GridShape(2 * g.H, 2 * g.W, cout)
         out = self.new_grid(gout)
         Wp, C = g.Wp, g.C
         kw = dict(b_col_maj=True, epilogue_modes=(Epilogue.NONE,), precision=PREC.vae)
-        R = max(r for r in range(16, min(iron_anima.VAE_TAP_ROWS, g.H) + 1, 16) if g.H % r == 0)
+        R = max(r for r in range(16, min(iron_shared.VAE_TAP_ROWS, g.H) + 1, 16) if g.H % r == 0)
         for r0 in range(0, g.H, R):
             n = R * Wp
             s_in = gin.band + r0 * Wp  # the shortcut's rows: logical row i is pixel band + r0 Wp + i

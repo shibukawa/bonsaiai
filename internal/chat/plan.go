@@ -4,9 +4,11 @@ import (
 	"cmp"
 	"context"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,6 +23,28 @@ import (
 type File struct {
 	Repo string // as fetch takes it: OWNER/NAME or OWNER/NAME@REVISION
 	Name string // in the repository
+}
+
+// pinnedIn is the repository and the name in it of file f that models.yaml pins for model m
+// (sha256): ROLE/FILE is a file of the repository the model reads as ROLE (with), any other one
+// of the model's own.
+func pinnedIn(m Model, f string) (repo, name string) {
+	if role, rest, ok := strings.Cut(f, "/"); ok && m.With[role] != "" {
+		return m.With[role], rest
+	}
+	return m.Source(), f
+}
+
+// PinnedFiles are the files models.yaml pins for model m (sha256), each in its repository
+// (pinnedIn), in order: what a model whose files are all pinned (Anima) downloads, its release
+// named by models.yaml alone.
+func PinnedFiles(m Model) []File {
+	var out []File
+	for _, f := range slices.Sorted(maps.Keys(m.SHA256)) {
+		repo, name := pinnedIn(m, f)
+		out = append(out, File{Repo: repo, Name: name})
+	}
+	return out
 }
 
 // Path is where the file is kept (RepoDir).

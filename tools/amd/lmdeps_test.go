@@ -1,62 +1,94 @@
 package amdtools
 
 import (
-	"regexp"
+	"io/fs"
 	"slices"
+	"strings"
 	"testing"
 	"testing/fstest"
 )
 
-// TestLMArchCoversModels checks lmArch has every model of iron_export_lm.py's MODELS, with the
-// module of its entry when that is one of tools/amd, and that every module of tools/amd
-// iron_export_lm.py imports is a root of some model, flag or of all.
+// TestLMArchCoversModels checks every model of iron_export_lm.py's MODELS has its root (lmRoot),
+// and that every module of tools/amd iron_export_lm.py imports (the installs of a model's branch
+// of main) is read by some model's export, a flag's or all of them: a branch that starts to import
+// a module no model's files reach is caught.
 func TestLMArchCoversModels(t *testing.T) {
 	b, err := files.ReadFile("iron_export_lm.py")
 	if err != nil {
 		t.Fatal(err)
 	}
-	entries := regexp.MustCompile(`(?m)^\s+"(\w+)": \("([\w.]+)", "\w+"\),`).FindAllStringSubmatch(string(b), -1)
+	entries := modelsRe.FindAllStringSubmatch(string(b), -1)
 	if len(entries) < 10 {
 		t.Fatalf("MODELS: %d entries read", len(entries))
 	}
+	read := map[string]bool{}
 	for _, e := range entries {
-		roots, ok := lmArch[e[1]]
-		if !ok {
-			t.Errorf("lmArch has no %s", e[1])
-			continue
+		if _, ok := lmRoot(e[1]); !ok {
+			t.Errorf("no root of %s", e[1])
 		}
-		if _, err := files.ReadFile(e[2] + ".py"); err == nil && !slices.Contains(roots, e[2]+".py") {
-			t.Errorf("lmArch[%s] lacks %s.py, its MODELS module", e[1], e[2])
+		for _, p := range LMFiles([]string{e[1]}) {
+			read[p] = true
 		}
-	}
-	known := slices.Clone(lmCommon)
-	for _, r := range lmArch {
-		known = append(known, r...)
 	}
 	for _, r := range lmFlags {
-		known = append(known, r...)
+		for _, p := range r {
+			read[p] = true
+		}
 	}
 	for _, m := range importRe.FindAllStringSubmatch(string(b), -1) {
 		p := m[1] + m[2] + ".py"
-		if _, err := files.ReadFile(p); err == nil && !slices.Contains(known, p) {
-			t.Errorf("iron_export_lm.py imports %s, which no model, flag or lmCommon names", p)
+		if _, err := files.ReadFile(p); err == nil && !read[p] {
+			t.Errorf("iron_export_lm.py imports %s, which no model's, flag's or lmCommon's files reach", p)
 		}
 	}
 }
 
-// TestLMClosure follows the imports of the roots (not those of iron_export_lm.py), and takes every
-// kernel.
+// TestLMClosure follows the imports of the roots (not those of iron_export_lm.py), and takes the
+// kernels they name: by name, by a name built from parts, and the headers those include.
 func TestLMClosure(t *testing.T) {
 	fsys := fstest.MapFS{
 		"iron_export_lm.py": {Data: []byte("import iron_a\nimport iron_b\n")},
 		"iron_a.py":         {Data: []byte("def f():\n    from iron_c import x\n    import iron_export_lm\n")},
-		"iron_b.py":         {Data: []byte("import numpy\n")},
-		"iron_c.py":         {Data: []byte("")},
+		"iron_b.py":         {Data: []byte("import numpy\nK = 'b.cc'\n")},
+		"iron_c.py":         {Data: []byte("src = here / f\"{fmt}_mv.cc\"\n")},
+		"kernels/q4_mv.cc":  {Data: []byte("#include \"mv_add.h\"\n#include <aie_api/aie.hpp>\n")},
+		"kernels/q8_mv.cc":  {Data: []byte("")},
+		"kernels/mv_add.h":  {Data: []byte("")},
+		"kernels/b.cc":      {Data: []byte("")},
 		"kernels/k.cc":      {Data: []byte("")},
 	}
 	got := lmClosure(fsys, []string{"iron_export_lm.py", "iron_a.py"})
-	if want := []string{"iron_a.py", "iron_c.py", "iron_export_lm.py", "kernels/k.cc"}; !slices.Equal(got, want) {
+	if want := []string{"iron_a.py", "iron_c.py", "iron_export_lm.py", "kernels/mv_add.h", "kernels/q4_mv.cc", "kernels/q8_mv.cc"}; !slices.Equal(got, want) {
 		t.Errorf("%v, want %v", got, want)
+	}
+}
+
+// TestKernelsNamed: every kernel of tools/amd is named by some module (kernelsOf), so that none
+// changes without changing the keys of the exports that read it.
+func TestKernelsNamed(t *testing.T) {
+	var sources []string
+	var all []string
+	fs.WalkDir(files, ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		if strings.HasSuffix(p, ".py") {
+			b, _ := files.ReadFile(p)
+			sources = append(sources, string(b))
+		}
+		if strings.HasPrefix(p, "kernels/") {
+			all = append(all, p)
+		}
+		return nil
+	})
+	named := kernelsOf(files, sources)
+	for _, k := range all {
+		if !slices.Contains(named, k) {
+			t.Errorf("%s: no module names it (by its name, or f\"{...}\" parts that match it)", k)
+		}
+	}
+	if !slices.Contains(named, "kernels/q8_mv.cc") || !slices.Contains(named, "kernels/mv_rows.h") {
+		t.Errorf("q8_mv.cc (iron_q4's f\"{fmt}_mv.cc\") or its header not found: %v", named)
 	}
 }
 
