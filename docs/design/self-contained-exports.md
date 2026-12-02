@@ -44,6 +44,7 @@ The manifest (`llm.Manifest` for programs converted from the architectures, the 
 ```
 
 - `convert` is the recipe values that were used, as written (merged with the user's), together with the values the code chose when the recipe gave none. It is a record of what was done. A run reads only what it needs to build the graph: each part's format (some host code depends on it, such as the tables and the experts' rows), the split (`group`, the program list), chunk sizes (`qchunk`) and the rewrites. `quant` and the `format_for` rules are not read at run time. They are kept so that the export can be inspected, compared and rebuilt.
+- A part whose `build` gives no format is fp16. Parts that have no choice of format (multimodal encoders, VAEs, the TTS's depthformer and codec, MOSS's DAC) do not write one, and a run reads them as fp16.
 - `prebuilt` is decided when the export or its prebuilt entry is made. A chip for which the recipe says not to trust prebuilt programs either has none made, or is left out of `archs`. `BONSAIAI_COREAI_PREBUILT=any` still overrides this.
 - `entry.json` keeps recording where the export came from (its source, the files' SHA-256, version, lowering) and does not copy the manifest. The digest of the files covers the manifest, so a pin fixes the `build` section too.
 - An export made before the `build` section exists is read as it is read today: its name and the code's defaults. The fallback is only for exports already pinned. Once they are re-pinned, it is removed.
