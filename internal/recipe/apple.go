@@ -84,13 +84,47 @@ func (f *File) AppleFingerprint(model string) string {
 // name ending in .go is that file alone (of a package that does more than convert), and !FILE
 // leaves a file out (one of a package's that only a run reads, not the conversion).
 func CodeHash(root string, dirs []string) (string, error) {
+	files, err := CodeFiles(root, dirs)
+	if err != nil {
+		return "", err
+	}
 	h := sha256.New()
+	for _, f := range files {
+		src, err := os.ReadFile(f.Path)
+		if err != nil {
+			return "", err
+		}
+		// the same code checked out with CRLF line ends (Git's core.autocrlf on Windows): a
+		// raw string keeps its line ends as they are, which changed every hash there
+		src = bytes.ReplaceAll(src, []byte("\r\n"), []byte("\n"))
+		fset := token.NewFileSet()
+		file, err := parser.ParseFile(fset, f.Path, src, parser.SkipObjectResolution)
+		if err != nil {
+			return "", err
+		}
+		file.Comments = nil
+		var buf bytes.Buffer
+		if err := (&printer.Config{Mode: printer.UseSpaces | printer.TabIndent, Tabwidth: 8}).Fprint(&buf, fset, file); err != nil {
+			return "", err
+		}
+		fmt.Fprintf(h, "%s %d\n", f.Name, buf.Len())
+		h.Write(buf.Bytes())
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// CodeFile is a Go file CodeHash reads: its path and its name in the module (PACKAGE/FILE.go).
+type CodeFile struct{ Path, Name string }
+
+// CodeFiles are the Go files CodeHash reads for dirs, in its order.
+func CodeFiles(root string, dirs []string) ([]CodeFile, error) {
 	skip := map[string]bool{}
 	for _, d := range dirs {
 		if f, ok := strings.CutPrefix(d, "!"); ok {
 			skip[filepath.Join(root, filepath.FromSlash(f))] = true
 		}
 	}
+	var out []CodeFile
 	for _, d := range dirs {
 		if strings.HasPrefix(d, "!") {
 			continue
@@ -100,45 +134,27 @@ func CodeHash(root string, dirs []string) (string, error) {
 			// one file of a package
 			names = []string{filepath.Join(root, filepath.FromSlash(d))}
 			if _, err := os.Stat(names[0]); err != nil {
-				return "", fmt.Errorf("recipe: %s: %w", d, err)
+				return nil, fmt.Errorf("recipe: %s: %w", d, err)
 			}
 			d = path.Dir(d)
 		} else {
 			var err error
 			if names, err = filepath.Glob(filepath.Join(root, filepath.FromSlash(d), "*.go")); err != nil {
-				return "", err
+				return nil, err
 			}
 		}
 		if len(names) == 0 {
-			return "", fmt.Errorf("recipe: %s has no Go files", d)
+			return nil, fmt.Errorf("recipe: %s has no Go files", d)
 		}
 		slices.Sort(names)
 		for _, name := range names {
 			if strings.HasSuffix(name, "_test.go") || skip[name] {
 				continue
 			}
-			src, err := os.ReadFile(name)
-			if err != nil {
-				return "", err
-			}
-			// the same code checked out with CRLF line ends (Git's core.autocrlf on Windows): a
-			// raw string keeps its line ends as they are, which changed every hash there
-			src = bytes.ReplaceAll(src, []byte("\r\n"), []byte("\n"))
-			fset := token.NewFileSet()
-			file, err := parser.ParseFile(fset, name, src, parser.SkipObjectResolution)
-			if err != nil {
-				return "", err
-			}
-			file.Comments = nil
-			var buf bytes.Buffer
-			if err := (&printer.Config{Mode: printer.UseSpaces | printer.TabIndent, Tabwidth: 8}).Fprint(&buf, fset, file); err != nil {
-				return "", err
-			}
-			fmt.Fprintf(h, "%s %d\n", path.Join(d, filepath.Base(name)), buf.Len())
-			h.Write(buf.Bytes())
+			out = append(out, CodeFile{Path: name, Name: path.Join(d, filepath.Base(name))})
 		}
 	}
-	return hex.EncodeToString(h.Sum(nil)), nil
+	return out, nil
 }
 
 func (c Convert) check(at string) error {

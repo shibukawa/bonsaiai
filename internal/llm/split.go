@@ -24,7 +24,8 @@ type Target struct {
 	Backend string
 }
 
-// Targets are the known devices. The limit is per model, not on the total loaded; but on the M1
+// Targets are the known devices (the NPUs that compile whole graphs are added after the Neural
+// Engine's, backends.go). The limit is per model, not on the total loaded; but on the M1
 // parts run one after another slow down about 12 times once they hold over about 2.9 GiB on the
 // Neural Engine together (bonsaiai-dev probe split, PROBE.md), which a split does not avoid. The M2 runs
 // 3.62 GiB so, the M4 too.
@@ -33,8 +34,6 @@ var Targets = []Target{
 	{Name: "m2", MaxBytes: 1 << 30, Measured: true, Note: "bonsaiai-dev probe limit: 0.99 GiB on the Neural Engine and 1.02 GiB not, in every format"},
 	{Name: "m3", MaxBytes: 1 << 30, Measured: true, Note: "bonsaiai-dev probe limit: 0.99 GiB on the Neural Engine and 1.02 GiB not, in every format"},
 	{Name: "m4", MaxBytes: 2e9, Measured: true, Note: "2 GB (a 4 B model in lut4) on the Neural Engine"},
-	{Name: "intel", Backend: "intel", MaxBytes: 2 << 30, Note: "assumed; the NPU shares the system memory, so the driver compiler's time and memory are the likelier limit. To be measured with bonsaiai-dev probe limit"},
-	{Name: "qnn", Backend: BackendQNN, MaxBytes: 1 << 30, Note: "assumed: the Hexagon NPU Runtime Driver compiles a graph of 1 GiB of fp16 weights in about half a minute (LFM3-1.7B whole: 1m38s on a Snapdragon X2 Plus)"},
 }
 
 // backendOf is a target's or Options' backend with the default filled in: Core AI's programs run

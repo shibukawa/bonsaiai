@@ -184,7 +184,7 @@ const TierAuto = -1
 // autoTiers is the choice TierAuto stands for, by the weight format and the backend: the cache
 // that overflows is the Neural Engine's, so another NPU gets the tier whatever the format.
 func autoTiers(format, backend string) []int {
-	if backend != llm.BackendIntel && backend != llm.BackendQNN && format != "lut4" {
+	if llm.NeuralEngine(backend) && format != "lut4" {
 		return nil
 	}
 	return []int{4096}
@@ -298,7 +298,7 @@ func TokenizerFiles(arch string) []string {
 // AI's exports next to the checkpoint (as the image models' exports), Intel's in intel/ and the
 // Hexagon NPU's in qnn/, so that one directory serves all.
 func programDir(dir, backend string) (string, error) {
-	if backend != llm.BackendIntel && backend != llm.BackendQNN {
+	if llm.NeuralEngine(backend) {
 		return dir, nil
 	}
 	d := filepath.Join(dir, backend)
@@ -330,11 +330,8 @@ func doneFile(out string) string {
 
 // targetName is what logs call the NPU the programs are for.
 func targetName(backend string) string {
-	switch backend {
-	case llm.BackendIntel:
-		return "Intel's NPU"
-	case llm.BackendQNN:
-		return "the Hexagon NPU"
+	if g, ok := llm.GraphNPUOf(backend); ok {
+		return g.Name
 	}
 	return "the Neural Engine"
 }
@@ -363,10 +360,9 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	if backend == llm.BackendQNN {
-		// the model compiled for this machine's HTP, a package that runs alone (qnnprebuilt.go):
-		// neither the checkpoint nor its other files are downloaded
-		if c, ok := qnnPrebuilt(ctx, s, cmp.Or(s.Backend, llm.DeviceBackend(""), backend)); ok {
+	if h := backendHooks[backend]; h.ready != nil {
+		// the model ready another way for this backend, without its files (backends.go)
+		if c, ok := h.ready(ctx, s, cmp.Or(s.Backend, llm.DeviceBackend(""), backend)); ok {
 			return c, nil
 		}
 	}
@@ -553,7 +549,7 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 		}
 	}
 	progs := []prog{{seq: 1, parts: 2}, pre}
-	if backend == llm.BackendIntel || backend == llm.BackendQNN {
+	if !llm.NeuralEngine(backend) {
 		progs[0].parts = 0 // as many parts as the target's size takes
 	}
 	if s.Draft > 1 {
@@ -885,8 +881,8 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 	// A conversion reads the checkpoint into memory (2.4 GiB of PLaMo 3 Translate 2B left after
 	// it): give it back now rather than as Go's scavenger does, a little at a time.
 	debug.FreeOSMemory()
-	if backend == llm.BackendQNN && packingQNN(ctx) {
-		if err := packQNN(ctx, s, c); err != nil {
+	if h := backendHooks[backend]; h.made != nil {
+		if err := h.made(ctx, s, c); err != nil {
 			return Config{}, err
 		}
 	}
@@ -926,7 +922,7 @@ func onePrograms(model llm.Model, format, backend, prefill string, draft, tiers 
 	switch {
 	case prefill == PrefillOff:
 		return true, "prefill off (--prefill, or the model's definition for this machine's memory)"
-	case prefill == PrefillOn || draft <= 1 || backend == llm.BackendIntel || backend == llm.BackendQNN || shared:
+	case prefill == PrefillOn || draft <= 1 || !llm.NeuralEngine(backend) || shared:
 		return false, "" // reading prompts one token per call would be far slower; the cache is the Neural Engine's
 	}
 	gen, read := programBytes(model, format, kvOnly)
@@ -1017,13 +1013,9 @@ func shortestChunk(backend string, want int) int {
 		return 1024
 	case backend == "" || backend == llm.BackendCoreML:
 		return 4096
-	case backend == llm.BackendQNN:
-		// each call copies its chunk's keys and values in (client buffers): on a Snapdragon X2
-		// Plus, LFM3-1.7B answering 120 tokens took 11.1 tokens a second over 8192 alone, 14.5
-		// from 1024, 15.3 from 512 and from 256
-		return 512
 	}
-	return 0
+	g, _ := llm.GraphNPUOf(backend) // (llm/backends.go)
+	return g.ShortestChunk
 }
 
 // wholeLayerBytes is the most bytes of keys and values a layer of a whole program's caches holds
@@ -1282,7 +1274,7 @@ func programOptions(a *llm.Arch, model llm.Model, p program) (llm.Options, error
 	set()
 	opts.Backend = p.backend
 	opts.Format = cmp.Or(p.format, a.DefaultFormatFor(model, p.backend))
-	if p.backend != llm.BackendIntel && p.backend != llm.BackendQNN && !strings.HasPrefix(opts.Format, "int") {
+	if llm.NeuralEngine(p.backend) && !strings.HasPrefix(opts.Format, "int") {
 		opts.Quant = "kmeans-minmax"
 	}
 	opts.Seq, opts.Cache, opts.Paged, opts.LastRow, opts.Hidden, opts.KVOnly = p.seq, p.cache, p.paged, p.lastRow, p.hidden, p.kvOnly
