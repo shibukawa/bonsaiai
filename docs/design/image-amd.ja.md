@@ -37,6 +37,8 @@
 
 Anima の 4 ブロックのグラフ (1024²、下の変更の前) の内訳: 注意 48 %、GEMM 29 %、要素ごとの演算 30 % (ほぼ帯域、約 58 GB/s)、adaLN 1 %。要素ごとの演算は 4096 × 2048 で 1 つ 0.6〜0.8 ms で、IRON の厳密な GELU の 5.2 ms が目立った。
 
+今 (2026-12-03、段ごとに切ったブロック、`tools/amd/anima_blockcuts.py`。1024²、1 ブロック 113 ms、623 GFLOP、5.5 TFLOPS): 自己注意 58.5 ms (52 %、2.35 TFLOPS)、射影と MLP (その gate と残差を含む) 35.3 (31 %。GEMM は 12〜18 TFLOPS: q、k、v で 5.6、MLP 7.5 と 11.2)、正規化と要素ごとの演算 15.6 (14 %。4096 × 8192 の GELU が 6.2)、交差注意 3.9 (3 %)。段の和はブロック全体と 0.6 ms 以内で合う。
+
 - **重みを bfp16 でホストで詰める** (`iron_q4.bfp16_pack`、`bfp16_linear`、形式 `bfp16`。どの DiT のブロックも既定): MEDIUM の GEMM は bf16 の重みを毎回 bfp16 に丸め、q8 はさらに毎ステップ展開する。書き出しのときに `flm.ProjectionGEMM` が読む `bfp16ebs8` の並びにしておけば、どちらもなくなる。MLP 1 つで q8 25.9、bf16 23.0、bfp16 18.5 ms、誤差は bf16 と同じ。1 重み 9 ビット (q8 は 8.5)。詰める側と GEMM に同じ `pack_b` の tile_n 64、k のタイル 512 (K が倍数でなければ 384、256、128)、ct_k 128 を渡す。違うと黙って並びが狂う。block 型の重みとして登録する (`bfp16_operand`)。払うもの: 書き出しの時間 (Anima の DiT 45 秒 → 3 分 18 秒、`bfp.encode` が直列)、`graph.reference()` は詰めた B を読めないので `--check` は `--proj bf16` の書き出しで。埋め込み、adaLN、最後の層は bf16。
 - **GELU** (`iron_gelu.GELUEven`、`kernels/gelu_even.cc`、`--dit-gelu even`): IRON の tanh の表で、引数を float32 で作り (x² は正確、係数は bf16 の limb 2 本)、最近接偶数で丸める。厳密なカーネルの 5.2 ms に対して 1.76 ms。Chroma1 (tanh 近似の GELU で学習。外した) も使っていた。
 - **LayerNorm に変調の掛け算を** (`F.layer_norm(x, weight=scale + 1)`、IRON の WeightedRowwise が 2 つ目のコアで): 1.23 → 0.61 ms、ビット単位で同じ。adaLN の全部に。
@@ -97,7 +99,8 @@ Anima の 4 ブロックのグラフ (1024²、下の変更の前) の内訳: �
 | Turbo 長方形 | 31〜32 秒 | 2.04〜2.11 GiB |
 | Aesthetic 1024²、25 ステップ、CFG | 2 分 22〜23 秒、2.71 kJ | 2.14 GiB |
 
-- 電力量: Turbo 1024² 572〜615 J (パッケージ全体、`BONSAIAI_ENERGY`)。精度 (Turbo 1024²、diffusers の fp32): 潜在のコサイン約 0.975〜0.98。
+- 1 ステップ (1024²、2026-12-03、`BONSAIAI_DEV=timing`): 3.27 秒。うち `dit_blocks` の 7 コマンドが 3.19 秒 (1 回 455 ms、97 %)、`dit_in` 2.4 ms、`dit_out` 3.0 ms、ホストが約 80 ms (写しは 1 回 2 ms)。組の重み (333.5 MB) は毎回読み直す (ページキャッシュから 18 ms、同期 4 ms) が、前の組の裏で済む (先読み): `Use` の待ちは 0.01 ms。律速は NPU の計算で、メモリ帯域ではない (重みは 0.7 GB/s)。文 0.91 秒 (読み込み 0.35、5 コマンド 0.44)、VAE 4.17 秒 (コマンド 2.41、段の読み込みと解放 1.0)。
+- 電力量: Turbo 1024² 572〜615 J (パッケージ全体、`BONSAIAI_ENERGY`)。2026-12-03 は PPT を 20 ms ごとに読んで 565 J、うち DiT が 18.7 W で 500 J (待機 4.6 W)。同じ日のメモリ: NPU は 1126 MiB (文)、1138 (DiT: 組のバンク 485 MB を先読みのために 2 つ)、1237 (VAE)、プロセスは最大 183 MiB、和の最大 1.31 GiB。精度 (Turbo 1024²、diffusers の fp32): 潜在のコサイン約 0.975〜0.98。
 - models.yaml の AMD のメモリは 3.5 GB (NPU の最大 2.4 GiB は VAE の段、プロセス 0.9 GiB)。
 
 ### Chroma1-Flash、Chroma1-HD (外した)
@@ -178,13 +181,15 @@ Anima の 4 ブロックのグラフ (1024²、下の変更の前) の内訳: �
 
 - 最大メモリ: 0.1 秒ごとに `/proc/PID/fdinfo` の accel の fd の `drm-total-memory` (amdxdna のバッファ) と `RssAnon + RssShmem` を読み、和の最大。
 - 電力量: `BONSAIAI_ENERGY=10 bonsaiai-image …` (段ごとのパッケージの J、待機を引いたものも)。[memory-and-power.ja.md](memory-and-power.ja.md)。
+- 時間: `BONSAIAI_DEV=timing` は 5 秒ごとに、IRON のコマンドごとの時間 (`グラフ:N`) と、その外のこと (aside) を足して書く。aside はグラフの読み込み、重みの読み (ページキャッシュからの `bank read`、`bank sync`)、`Use` の待ち、写し (`sync in`、`sync out`) で、GB/s も出す。between runs はホストの時間。bonsaiaid はクライアントの `BONSAIAI_DEV` を受けないので、それを付けた自分の bonsaiaid を動かす (`BONSAIAI_DAEMON_SOCKET=/tmp/x.sock BONSAIAI_DEV=timing bonsaiaid serve`、bonsaiai-image も同じソケットで)。和はその標準エラーに出る。
+- ブロックの中の演算: `tools/amd/anima_blockcuts.py OUT` (IRON の環境で) が、DiT のブロックを段ごとに切ったグラフを書き出す (乱数の重み、形式は書き出しと同じ)。`irongraph -runs 10 -check=false OUT/cutK` でそれぞれを測り、差が段の時間。
 - `/dev/accel` を使うほかのものがないこと (別のセッションで 1 層 52 → 500 ms になった)。冷えた起動を測るのでなければ、ページキャッシュに載った状態で。
 
 ## 未解決
 
 - Anima の mid の指数を float32 と比べる (どちらが近いかわかっていない)。
 - Anima: 交差注意の K/V をステップの外へ (演算の 0.7 %)、同じ形の VAE の段を 1 つのグラフに (`up_blocks.3` の ResBlock 3 つ。VAE は Turbo の約 12 %)。
-- 自己注意: P·V (bf16) と softmax の釣り合い。その後に max の固定の上限。
+- 自己注意 (ブロックの 52 %、2.35 TFLOPS): P·V (bf16) と softmax の釣り合い。その後に max の固定の上限。
 - 射影と MLP の GEMM と正規化 (ブロックの約 6 割): カーネルの作業。
 - `bfp.encode` を並列に (書き出しの時間)。
 - FLUX.2 の参照: 形を変えずに切り出す読み方、`@quarter` (実行は長さで判定する。符号器と指定がまだ)。

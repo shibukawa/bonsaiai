@@ -78,19 +78,18 @@ func GenerationOf(target string) string {
 // The placeholders of a recipe's args, each a whole argument, put in by the code that runs the
 // script: In what it prepared for it (the checkpoint's folder, the ONNX file), Out the export's
 // folder (left as it is: chat.ExportOut), and values of the model's kind (Sizes, the sizes of
-// models.yaml's npu.amd or of the code; Size; Outputs, the ONNX outputs the code chose; Text,
-// the text encoder's format; DiT, the DiT's file). Sizes and Outputs are lists.
+// models.yaml's npu.amd or of the code; Size; Outputs, the ONNX outputs the code chose; DiT,
+// the DiT's file). Sizes and Outputs are lists.
 const (
 	In      = "{in}"
 	Out     = "{out}"
 	Sizes   = "{sizes}"
 	Size    = "{size}"
 	Outputs = "{outputs}"
-	Text    = "{text}"
 	DiT     = "{dit}"
 )
 
-var placeholders = []string{In, Out, Sizes, Size, Outputs, Text, DiT}
+var placeholders = []string{In, Out, Sizes, Size, Outputs, DiT}
 
 // isPlaceholder reports whether arg is written as one ({...}).
 func isPlaceholder(arg string) bool {

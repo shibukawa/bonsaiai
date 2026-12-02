@@ -37,6 +37,8 @@ How the DiTs, VAEs and text encoders of the image models run on AMD XDNA 2 throu
 
 Measured on Anima's 4-block graph (1024², before the changes below): attention 48 %, GEMMs 29 %, elementwise 30 % (mostly bandwidth, ~58 GB/s), adaLN 1 %. Elementwise ops cost 0.6–0.8 ms each at 4096 × 2048; IRON's exact GELU 5.2 ms stood out.
 
+Now (2026-12-03, a block cut after each stage, `tools/amd/anima_blockcuts.py`; 1024², one block 113 ms, 623 GFLOP, 5.5 TFLOPS): the self-attention 58.5 ms (52 %, 2.35 TFLOPS), the projections and MLP with their gates and residuals 35.3 (31 %; the GEMMs 12–18 TFLOPS: q, k, v 5.6, MLP 7.5 and 11.2), norms and elementwise 15.6 (14 %; GELU over 4096 × 8192 6.2), the cross-attention 3.9 (3 %). The sum of the stages is the whole block's within 0.6 ms.
+
 - **Weights packed as bfp16 on the host** (`iron_q4.bfp16_pack`, `bfp16_linear`, format `bfp16`; default for every DiT's blocks): MEDIUM GEMMs round bf16 weights to bfp16 on every call, and q8 also dequantizes each step; packing at export into the `bfp16ebs8` layout `flm.ProjectionGEMM` reads removes both. One MLP: q8 25.9, bf16 23.0, bfp16 18.5 ms; error as bf16's. 9 bits a weight (q8 8.5). The packer and the GEMM must get the same `pack_b` tile_n 64, k tile 512 (384/256/128 when K is not a multiple), ct_k 128, or the order silently breaks. Registered as block-typed weights (`bfp16_operand`). Costs: export time (Anima DiT 45 s → 3 min 18 s; `bfp.encode` serial); `graph.reference()` cannot read packed B, so `--check` needs an export with `--proj bf16`. Embeddings, adaLN and the final layer stay bf16.
 - **GELU** (`iron_gelu.GELUEven`, `kernels/gelu_even.cc`, `--dit-gelu even`): IRON's tanh table with the argument in float32 (x² exact, the coefficient as two bf16 limbs), rounded to nearest even: 1.76 ms vs the exact kernel's 5.2. Chroma1 (trained on tanh GELU, removed) used it too.
 - **LayerNorm with the modulation multiply** (`F.layer_norm(x, weight=scale + 1)`, IRON's WeightedRowwise on a second core): 1.23 → 0.61 ms, bit-identical. Every adaLN.
@@ -97,7 +99,8 @@ Padding changes nothing: a 2:3 FLUX.2 picture at 4608 and 5120 rows is byte-iden
 | Turbo rectangles | 31–32 s | 2.04–2.11 GiB |
 | Aesthetic 1024², 25 steps, CFG | 2 min 22–23 s, 2.71 kJ | 2.14 GiB |
 
-- Energy: Turbo 1024² 572–615 J (package, `BONSAIAI_ENERGY`). Accuracy (Turbo 1024², diffusers fp32): latent cosine about 0.975–0.98.
+- A step (1024², 2026-12-03, `BONSAIAI_DEV=timing`): 3.27 s, of which the seven `dit_blocks` commands 3.19 s (455 ms each, 97 %), `dit_in` 2.4 ms, `dit_out` 3.0 ms, the host about 80 ms (copies 2 ms a call). A group's weights (333.5 MB) are read again each call, 18 ms from the page cache and 4 ms of sync, behind the group before (prefetch): `Use` waits 0.01 ms. The NPU's computation bounds it, not memory bandwidth (the weights 0.7 GB/s). Text 0.91 s (load 0.35, five commands 0.44), VAE 4.17 s (commands 2.41, the stages' loads and closes 1.0).
+- Energy: Turbo 1024² 572–615 J (package, `BONSAIAI_ENERGY`); 2026-12-03 565 J by PPT sampled every 20 ms, the DiT 500 J at 18.7 W (idle 4.6 W). Memory the same day: NPU 1126 MiB (text), 1138 (DiT: the group bank 485 MB twice for the prefetch), 1237 (VAE), the process 183 MiB at most, the sum 1.31 GiB. Accuracy (Turbo 1024², diffusers fp32): latent cosine about 0.975–0.98.
 - models.yaml's AMD memory 3.5 GB (NPU peak 2.4 GiB in the VAE + process 0.9 GiB).
 
 ### Chroma1-Flash, Chroma1-HD (removed)
@@ -182,13 +185,15 @@ Removed on 2026-11-24: the DiT, the text mask, the export and its numbers are in
 
 - Peak memory: every 0.1 s, `drm-total-memory` of the accel fd in `/proc/PID/fdinfo` (amdxdna's buffers) plus `RssAnon + RssShmem`; the max of the sum.
 - Energy: `BONSAIAI_ENERGY=10 bonsaiai-image …` (package joules by phase, idle subtracted). See [memory-and-power.md](memory-and-power.md).
+- Times: `BONSAIAI_DEV=timing` sums every 5 s each IRON command's run (`GRAPH:N`) and, as asides, the graphs' loads, weight reads (`bank read` from the page cache, `bank sync`), `Use`'s wait and the copies (`sync in`, `sync out`) with their GB/s; between runs is the host's time. bonsaiaid takes no client's `BONSAIAI_DEV`: run a bonsaiaid of your own with it (`BONSAIAI_DAEMON_SOCKET=/tmp/x.sock BONSAIAI_DEV=timing bonsaiaid serve`, and the same socket for bonsaiai-image); its standard error has the sums.
+- A block's operations: `tools/amd/anima_blockcuts.py OUT` (in IRON's environment) exports a DiT block cut after each stage, random weights in the export's formats; `irongraph -runs 10 -check=false OUT/cutK` times each, the differences are the stages'.
 - No other user of `/dev/accel` (another session made a layer 52 → 500 ms). Measure with the page cache warm unless testing cold starts.
 
 ## Open
 
 - Anima's mid exponent against float32 (which is closer is unknown).
 - Anima: the cross-attention's K/V out of the step loop (0.7 % of the work), same-shaped VAE stages in one graph (`up_blocks.3`'s three ResBlocks; the VAE is ~12 % of Turbo).
-- The self-attention: P·V (bf16) and softmax balance; then a fixed max bound.
+- The self-attention (52 % of a block, 2.35 TFLOPS): P·V (bf16) and softmax balance; then a fixed max bound.
 - The projections' and MLP's GEMMs and norms (about 60 % of a block): kernel work.
 - `bfp.encode` in parallel (export time).
 - FLUX.2 references: cropping without reshaping, `@quarter` (the run handles it by length; encoder and flag missing).

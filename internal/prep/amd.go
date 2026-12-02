@@ -73,20 +73,10 @@ func init() {
 		return err
 	})})
 	Register(&Preparer{Name: "sfx", Kinds: []chat.Kind{chat.KindSFX}, Targets: amd, Prepare: amdOnly(func(e airole.PrepareEnv, f *airole.Files) error {
-		// the text encoder's format of a machine of each memory (sfx.Formats)
-		machines := []int{e.Model.Machine}
-		if e.Model.Machine == 0 {
-			machines = []int{8, 16}
-		}
-		for _, gb := range machines {
-			text, _ := sfx.Formats(gb)
-			p, err := sfx.PrepareAMD(chat.WithModel(e.Ctx, e.Model), e.Model, text, e.Log)
-			if err != nil {
-				return err
-			}
-			f.Set(fmt.Sprintf("dir-%dg", gb), p.Dir)
-		}
-		return nil
+		// the text encoder in its recipe's format (model-recipes.yaml models.NAME.amd.args)
+		p, err := sfx.PrepareAMD(chat.WithModel(e.Ctx, e.Model), e.Model, "", e.Log)
+		f.Set("dir", p.Dir)
+		return err
 	})})
 	Register(&Preparer{Name: "music", Kinds: []chat.Kind{chat.KindMusic}, Targets: amd, Prepare: amdOnly(func(e airole.PrepareEnv, f *airole.Files) error {
 		// SpectroStream's decoder; the language model and MusicCoCa run on the CPU interpreter

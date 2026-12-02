@@ -1,6 +1,7 @@
 package ming
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -43,6 +44,11 @@ type TextOptions struct {
 	// layer's into a program of the Neural Engine in lut4 (mil.ExpertsPart, a function each of
 	// ExpertRows): the text encoder then runs them there in place of the CPU's MXFP4.
 	Experts Source
+	// ExpertsFormat, ExpertsGroup and ExpertsQuant are the experts' programs' weight format, its
+	// group and the tables' fitting (lut4, 16, kmeans-minmax when empty; the recipe's: FromRecipe).
+	ExpertsFormat string
+	ExpertsGroup  int
+	ExpertsQuant  string
 }
 
 // ExpertRows are the slot sizes of the experts' programs: an expert's rows a call.
@@ -125,10 +131,8 @@ func ConvertText(derived, out string, o TextOptions, log io.Writer) error {
 		rows = slices.Clone(DefaultRows)
 	}
 	slices.Sort(rows)
-	format := o.Format
-	if format == "" {
-		format = "lut8"
-	}
+	format := cmp.Or(o.Format, "lut8")
+	expertsFormat, expertsGroup, expertsQuant := cmp.Or(o.ExpertsFormat, "lut4"), cmp.Or(o.ExpertsGroup, 16), cmp.Or(o.ExpertsQuant, "kmeans-minmax")
 	raw, err := os.ReadFile(filepath.Join(derived, "config.json"))
 	if err != nil {
 		return err
@@ -180,12 +184,12 @@ func ConvertText(derived, out string, o TextOptions, log io.Writer) error {
 				var fns []llm.AIFunction
 				for _, r := range ExpertRows {
 					fns = append(fns, llm.AIFunction{Name: RowsFunction(r), Model: mil.ExpertsPart(l, layer, r, gu, dn),
-						Options: llm.Options{Backend: llm.BackendCoreAI, Format: "lut4", Group: 16, Quant: "kmeans-minmax"}})
+						Options: llm.Options{Backend: llm.BackendCoreAI, Format: expertsFormat, Group: expertsGroup, Quant: expertsQuant}})
 				}
 				if _, err := llm.WriteAIFunctions(filepath.Join(out, ename), w, fns); err != nil {
 					return "", fmt.Errorf("ming: %s: %w", ename, err)
 				}
-				return fmt.Sprintf("lut4, %d functions", len(fns)), nil
+				return fmt.Sprintf("%s, %d functions", expertsFormat, len(fns)), nil
 			})
 		}
 		var fns []llm.AIFunction

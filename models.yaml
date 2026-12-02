@@ -100,7 +100,7 @@ models:
     from: hf:LiquidAI/LFM3-1.7B
     exports:
       amd-xdna2:
-        LFM3-1.7B.amd-npu2-q4: v4 sha256:e916829729c0bcd5eeafbf8fc5ca831e92a099018ee643a4f2e1ab04d47848d0
+        LFM3-1.7B.amd-npu2-q4: v5 sha256:e916829729c0bcd5eeafbf8fc5ca831e92a099018ee643a4f2e1ab04d47848d0
     license: {id: lfm-open-1.0, url: "https://huggingface.co/LiquidAI/LFM3-1.7B/blob/main/LICENSE", class: conditional, terms: "commercial use only below 10 million US dollars of annual revenue (the whole group)"}
     # Apple (Core AI, measured on an M1, 2026-11-15, docs/design/memory-and-power.md): the programs split
     # at the attention hold the weights once, 1.36 GiB on the Neural Engine and the process's
@@ -138,8 +138,8 @@ models:
     from: hf:LiquidAI/LFM2-8B-A1B@7ed1404fdf502a5446c1b67d4fe1533158d6f2ad
     exports:
       amd-xdna2:
-        LFM2-8B-A1B.amd-npu2-q8: v3 sha256:3bc74637b527d38158378e144d123464072446ee1b6373a317ceddd9e2e1d826
-        LFM2-8B-A1B.amd-npu2-q8-p16: v3 sha256:98e3ddc9f7b27f528a9d9c264630a6fb80a7cf66526d7b222c59e77b0ffded6e
+        LFM2-8B-A1B.amd-npu2-q8: v4 sha256:3bc74637b527d38158378e144d123464072446ee1b6373a317ceddd9e2e1d826
+        LFM2-8B-A1B.amd-npu2-q8-p16: v4 sha256:98e3ddc9f7b27f528a9d9c264630a6fb80a7cf66526d7b222c59e77b0ffded6e
     license: {id: lfm-open-1.0, url: "https://huggingface.co/LiquidAI/LFM2-8B-A1B/blob/main/LICENSE", class: conditional, terms: "commercial use only below 10 million US dollars of annual revenue (the whole group)"}
     # Apple from 16 GB; AMD from 8 GB with 16 of each layer's 32 experts on the NPU, every one from 16
     machine: {apple: 16, amd: 8}
@@ -158,7 +158,7 @@ models:
     from: hf:LiquidAI/LFM3-VL-2B
     exports:
       amd-xdna2:
-        LFM3-VL-2B.amd-npu2-q4: v4 sha256:121baf833e3f220b0df8739e2b9c973ce7c488673e8ac82db626bae750ab168f
+        LFM3-VL-2B.amd-npu2-q4: v5 sha256:121baf833e3f220b0df8739e2b9c973ce7c488673e8ac82db626bae750ab168f
     license: {id: lfm-open-1.0, url: "https://huggingface.co/LiquidAI/LFM3-VL-2B/blob/main/LICENSE", class: conditional, terms: "commercial use only below 10 million US dollars of annual revenue (the whole group)"}
     # Apple (Core AI, an M1, 2026-11-15, docs/design/memory-and-power.md): 2.24 GiB on the Neural Engine and the process's
     # 0.25 GiB describing a picture; 2.14 + 0.23 GiB (2.6 GB) with text alone, the vision
@@ -176,7 +176,7 @@ models:
     from: hf:LiquidAI/LFM3-Audio-2B
     exports:
       amd-xdna2:
-        LFM3-Audio-2B.amd-npu2-q4: v4 sha256:30a6d62196b52977811caefaa9ccaee4474f7b78d0ca5f5ec1ccba2637ee0131
+        LFM3-Audio-2B.amd-npu2-q4: v5 sha256:30a6d62196b52977811caefaa9ccaee4474f7b78d0ca5f5ec1ccba2637ee0131
     license: {id: lfm-open-1.0, url: "https://huggingface.co/LiquidAI/LFM3-Audio-2B/blob/main/LICENSE", class: conditional, terms: "commercial use only below 10 million US dollars of annual revenue (the whole group)"}
     # Apple (Core AI, an M1, 2026-11-15, docs/design/memory-and-power.md): 2.18 GiB on the Neural Engine and the process's
     # 0.21 GiB answering about a clip (2.6 GB); 2.05 + 0.23 GiB (2.4 GB) with text alone
@@ -193,7 +193,7 @@ models:
     from: hf:LiquidAI/LFM3-Omni-2B
     exports:
       amd-xdna2:
-        LFM3-Omni-2B.amd-npu2-q4: v4 sha256:4c97741b072f4bd4a08280790088532368df7309f800f04a32d71ebd9a13617c
+        LFM3-Omni-2B.amd-npu2-q4: v5 sha256:4c97741b072f4bd4a08280790088532368df7309f800f04a32d71ebd9a13617c
     license: {id: lfm-open-1.0, url: "https://huggingface.co/LiquidAI/LFM3-Omni-2B/blob/main/LICENSE", class: conditional, terms: "commercial use only below 10 million US dollars of annual revenue (the whole group)"}
     # Apple (Core AI, an M1, 2026-11-15, docs/design/memory-and-power.md): 2.63 GiB on the Neural Engine and the process's
     # 0.25 GiB with a picture and a clip; 2.40 + 0.23 GiB (2.8 GB) with text alone, both
@@ -211,7 +211,7 @@ models:
     from: hf:google/gemma-4-E2B-it
     exports:
       amd-xdna2:
-        gemma-4-E2B-it.amd-npu2-q4: v4 sha256:48dcb74d4509b885f83bb150b946ff1a5bed04bf79a71f7f64a2d3ed13c983ee
+        gemma-4-E2B-it.amd-npu2-q4: v5 sha256:48dcb74d4509b885f83bb150b946ff1a5bed04bf79a71f7f64a2d3ed13c983ee
     license: {id: apache-2.0, url: "https://ai.google.dev/gemma/docs/gemma_4_license", class: open}
     machine: 8
     # AMD (2026-11-17, docs/design/performance.md): the peak of a chat, 1.76 GiB on the NPU and
@@ -230,7 +230,7 @@ models:
     from: hf:google/gemma-4-E4B-it
     exports:
       amd-xdna2:
-        gemma-4-E4B-it.amd-npu2-q4: v4 sha256:42fc52495113e0d9220323aa67f34fe5a36a5913fc277db3a84890918713776e
+        gemma-4-E4B-it.amd-npu2-q4: v5 sha256:42fc52495113e0d9220323aa67f34fe5a36a5913fc277db3a84890918713776e
     license: {id: apache-2.0, url: "https://ai.google.dev/gemma/docs/gemma_4_license", class: open}
     machine: 24
     # AMD (2026-11-17, docs/design/performance.md): the peak of a chat, 3.55 GiB on the NPU and
@@ -249,7 +249,7 @@ models:
     from: hf:Qwen/Qwen3.5-4B
     exports:
       amd-xdna2:
-        Qwen3.5-4B.amd-npu2-q4: v4 sha256:9b483444c981fbabf2279d04462576444f7303e688aa680dd60fe06ef324b9a3
+        Qwen3.5-4B.amd-npu2-q4: v5 sha256:9b483444c981fbabf2279d04462576444f7303e688aa680dd60fe06ef324b9a3
     license: {id: apache-2.0, url: "https://huggingface.co/Qwen/Qwen3.5-4B/blob/main/LICENSE", class: open}
     machine: 24
     memory: {amd: 4.2, apple: 5.9}
@@ -264,7 +264,7 @@ models:
     from: hf:Qwen/Qwen3.5-0.8B
     exports:
       amd-xdna2:
-        Qwen3.5-0.8B.amd-npu2-q6: v4 sha256:225083da8398220268de56581972e3d571ab6a713ff9639515b80c434111fdbb
+        Qwen3.5-0.8B.amd-npu2-q6: v5 sha256:225083da8398220268de56581972e3d571ab6a713ff9639515b80c434111fdbb
     license: {id: apache-2.0, url: "https://huggingface.co/Qwen/Qwen3.5-0.8B/blob/main/LICENSE", class: open}
     # Apple (Core AI, an M1, 2026-11-15, docs/design/memory-and-power.md): 0.99 GiB on the Neural Engine
     # (the multi-token prediction layer's programs among it) and the process's 0.39 GiB, 1.5 GB;
@@ -287,7 +287,7 @@ models:
     from: hf:Qwen/Qwen3.5-2B
     exports:
       amd-xdna2:
-        Qwen3.5-2B.amd-npu2-q6: v4 sha256:7cd954aaf2ad6bdd40468fd6acb4f72120273c94140277b17e8d2eb3c1eb8dd7
+        Qwen3.5-2B.amd-npu2-q6: v5 sha256:7cd954aaf2ad6bdd40468fd6acb4f72120273c94140277b17e8d2eb3c1eb8dd7
     license: {id: apache-2.0, url: "https://huggingface.co/Qwen/Qwen3.5-2B/blob/main/LICENSE", class: open}
     # Apple (Core AI, an M1, 2026-11-15, docs/design/memory-and-power.md): 1.67 GiB on the Neural Engine and the process's
     # 0.39 GiB (no whole program: its weights twice are over what the two may hold): for 8 GB
@@ -318,7 +318,7 @@ models:
     from: hf:Qwen/Qwen2.5-Coder-7B-Instruct@c03e6d358207e414f1eca0bb1891e29f1db0e242
     exports:
       amd-xdna2:
-        Qwen2.5-Coder-7B-Instruct.amd-npu2-q4: v2 sha256:6437191239252feb7517b1ac1cf806402f72aa652319012f7e7b0e95742d5db1
+        Qwen2.5-Coder-7B-Instruct.amd-npu2-q4: v3 sha256:6437191239252feb7517b1ac1cf806402f72aa652319012f7e7b0e95742d5db1
     license: {id: apache-2.0, url: "https://huggingface.co/Qwen/Qwen2.5-Coder-7B-Instruct/blob/main/LICENSE", class: open}
     machine: 16
     memory: {amd: 5.4, apple: 4.4}
@@ -336,8 +336,8 @@ models:
     from: hf:openai/gpt-oss-20b
     exports:
       amd-xdna2:
-        gpt-oss-20b.amd-npu2: v4 sha256:250161057a6d54a68b1895df366cffee23698cdc48b494a31ee3b5adcdd4992e
-        gpt-oss-20b.amd-npu2-p16: v4 sha256:05432997c79416e782db2f36caf79d5be86a71d4b771e2ce6a2d1f4064d90e1a
+        gpt-oss-20b.amd-npu2: v5 sha256:250161057a6d54a68b1895df366cffee23698cdc48b494a31ee3b5adcdd4992e
+        gpt-oss-20b.amd-npu2-p16: v5 sha256:05432997c79416e782db2f36caf79d5be86a71d4b771e2ce6a2d1f4064d90e1a
     license: {id: apache-2.0, url: "https://huggingface.co/openai/gpt-oss-20b/blob/main/LICENSE", class: open}
     # 16 GB: on AMD's NPU 16 of each layer's 32 experts in places (6.90 GiB pinned), the others
     # read from experts.bin with O_DIRECT when chosen, the decode step routed on the host so that
@@ -404,9 +404,9 @@ models:
     from: hf:Qwen/Qwen3.6-35B-A3B
     exports:
       amd-xdna2:
-        Qwen3.6-35B-A3B.amd-npu2-q4: v4 sha256:7fff5152a94607e5f16744c60325b108fefa869fbc21fd7a2ef7af972d754bf3
-        Qwen3.6-35B-A3B.amd-npu2-q4-p128: v4 sha256:ba93ec0158e1ab81dd2784c4e454892b15ebf325c4b8cb8726a27332f76cf9c8
-        Qwen3.6-35B-A3B.amd-npu2-q4-p32: v4 sha256:83e614243f4161d1fd959892841de4e08f8a7a580d9115f3acef600c41a459e2
+        Qwen3.6-35B-A3B.amd-npu2-q4: v5 sha256:7fff5152a94607e5f16744c60325b108fefa869fbc21fd7a2ef7af972d754bf3
+        Qwen3.6-35B-A3B.amd-npu2-q4-p128: v5 sha256:ba93ec0158e1ab81dd2784c4e454892b15ebf325c4b8cb8726a27332f76cf9c8
+        Qwen3.6-35B-A3B.amd-npu2-q4-p32: v5 sha256:83e614243f4161d1fd959892841de4e08f8a7a580d9115f3acef600c41a459e2
     license: {id: apache-2.0, url: "https://huggingface.co/Qwen/Qwen3.6-35B-A3B/blob/main/LICENSE", class: open}
     # AMD (a Ryzen AI 9 365, 2026-11-17, docs/design/moe.md): 24,188 MiB of the NPU's (the
     # experts and head at 4 bits, the mixers at 8) and the process's 880 MiB at its peak while
@@ -489,7 +489,7 @@ models:
     from: hf:Qwen/Qwen3-0.6B
     exports:
       amd-xdna2:
-        Qwen3-0.6B.amd-npu2-q8: v2 sha256:6cc59432879e1cbededb56487b1b438a499bf5a5d09e0bf80f611223fb00aaab
+        Qwen3-0.6B.amd-npu2-q8: v3 sha256:6cc59432879e1cbededb56487b1b438a499bf5a5d09e0bf80f611223fb00aaab
     license: {id: apache-2.0, url: "https://huggingface.co/Qwen/Qwen3-0.6B/blob/main/LICENSE", class: open}
     # AMD (iron_qwen3.py, q8 throughout, a Ryzen AI 9 365, 2026-11-28): 23 tokens/s, 1.2 GB at its peak
     # (1166 MiB on the device), 1024 tokens of prompt in 0.5 s (docs/design/amd-llm.md).
@@ -513,7 +513,7 @@ models:
     from: hf:Qwen/Qwen3-1.7B@70d244cc86ccca08cf5af4e1e306ecf908b1ad5e
     exports:
       amd-xdna2:
-        Qwen3-1.7B.amd-npu2-q8: v2 sha256:d3b9cd2bef43507ec32b67b8f66afa2b09a54eb6fc6fce0f50a7b1dfd02ac356
+        Qwen3-1.7B.amd-npu2-q8: v3 sha256:d3b9cd2bef43507ec32b67b8f66afa2b09a54eb6fc6fce0f50a7b1dfd02ac356
     license: {id: apache-2.0, url: "https://huggingface.co/Qwen/Qwen3-1.7B/blob/main/LICENSE", class: open}
     sha256:
       model-00001-of-00002.safetensors: 169ad53ec313c3a34b06c0809216e4fc072cce444a5d4ff2b59690d064130ed5
@@ -551,7 +551,7 @@ models:
     from: hf:pfnet/plamo-3-translate-8b@cc265d585980c39436db5b9c136cd6644f446807
     exports:
       amd-xdna2:
-        plamo-3-translate-8b.amd-npu2-q4: v4 sha256:d139884eac2ee47b880f9a98f95b85c159105d537888bc8566a80720d9f75c08
+        plamo-3-translate-8b.amd-npu2-q4: v5 sha256:d139884eac2ee47b880f9a98f95b85c159105d537888bc8566a80720d9f75c08
     license: {id: plamo-community-license, url: "https://huggingface.co/pfnet/plamo-3-translate-8b/blob/main/LICENSE/en", class: conditional, terms: "commercial use after registering, by groups of up to 1 billion yen of annual revenue; Built with PLaMo shown"}
     # the shards' sha256 as Hugging Face's API gives them, checked against the download (M1)
     sha256:
@@ -574,7 +574,7 @@ models:
     from: hf:pfnet/plamo-3-translate-2b
     exports:
       amd-xdna2:
-        plamo-3-translate-2b.amd-npu2-q4: v4 sha256:c37b05ed3fbb2c5893e24d20a70875ca5708c75bd5b8f211af3c9b62bcd4a5ed
+        plamo-3-translate-2b.amd-npu2-q4: v5 sha256:c37b05ed3fbb2c5893e24d20a70875ca5708c75bd5b8f211af3c9b62bcd4a5ed
     license: {id: plamo-community-license, url: "https://huggingface.co/pfnet/plamo-3-translate-2b/blob/main/LICENSE/en", class: conditional, terms: "commercial use after registering, by groups of up to 1 billion yen of annual revenue; Built with PLaMo shown"}
     # Apple (Core AI, an M1, 2026-11-15, docs/design/memory-and-power.md): 2.74 GiB on the Neural Engine (2.64 to 2.68
     # wired: the programs of the short context are functions of the same .aimodel, 0.1 GiB
@@ -592,7 +592,7 @@ models:
     from: hf:pfnet/plamo-3-translate-0.8b
     exports:
       amd-xdna2:
-        plamo-3-translate-0.8b.amd-npu2-q4: v4 sha256:266a40817c2ef164ba1993a2c72ae23392277e85015e545286a53f6a0c15064f
+        plamo-3-translate-0.8b.amd-npu2-q4: v5 sha256:266a40817c2ef164ba1993a2c72ae23392277e85015e545286a53f6a0c15064f
     license: {id: plamo-community-license, url: "https://huggingface.co/pfnet/plamo-3-translate-0.8b/blob/main/LICENSE/en", class: conditional, terms: "commercial use after registering, by groups of up to 1 billion yen of annual revenue; Built with PLaMo shown"}
     # Apple (Core AI, an M1, 2026-11-15, docs/design/memory-and-power.md): 0.82 GiB on the Neural Engine and the process's
     # 0.12 GiB; as AMD's
@@ -703,7 +703,7 @@ models:
     from: hf:LiquidAI/d1-2B
     exports:
       amd-xdna2:
-        d1-2B.amd-npu2-q4: v4 sha256:d9b96cfa3ec6ad33b0548f956ce9acf7cda46265b0e575b84d253f4595100e91
+        d1-2B.amd-npu2-q4: v5 sha256:d9b96cfa3ec6ad33b0548f956ce9acf7cda46265b0e575b84d253f4595100e91
     license: {id: lfm-open-1.0, url: "https://huggingface.co/LiquidAI/d1-2B/blob/main/LICENSE", class: conditional, terms: "commercial use only below 10 million US dollars of annual revenue (the whole group)"}
     machine: 8
     # AMD's NPU: LFM3-VL's export read as d1 reads it (tools/amd/iron_d1.py): a question is one
@@ -719,7 +719,7 @@ models:
     from: hf:LiquidAI/d1-Omni-2B
     exports:
       amd-xdna2:
-        d1-Omni-2B.amd-npu2-q4: v4 sha256:fef324a5e52fb4617aab03041fe13b6ba44ec996939ab470304fb4d4188c3bd9
+        d1-Omni-2B.amd-npu2-q4: v5 sha256:fef324a5e52fb4617aab03041fe13b6ba44ec996939ab470304fb4d4188c3bd9
     license: {id: lfm-open-1.0, url: "https://huggingface.co/LiquidAI/d1-Omni-2B/blob/main/LICENSE", class: conditional, terms: "commercial use only below 10 million US dollars of annual revenue (the whole group)"}
     machine: 8
     memory: 2.8
@@ -896,7 +896,7 @@ models:
     from: hf:OpenMOSS-Team/MOSS-SoundEffect-v2.0@e35df4d82fbe87fcd5d14e5d100e349c0c3c076d
     exports:
       amd-xdna2:
-        moss-soundeffect-v2.0.amd-npu2: v4 sha256:3dbe46b7ea67cda2e8fd69760485bad4a6d2b32b59943cef72a2b13e2f86cd07
+        moss-soundeffect-v2.0.amd-npu2: v5 sha256:3dbe46b7ea67cda2e8fd69760485bad4a6d2b32b59943cef72a2b13e2f86cd07
     # the VAE is DAC's code (Descript, MIT); who trained its weights is not known
     license: {id: apache-2.0, url: "https://huggingface.co/OpenMOSS-Team/MOSS-SoundEffect-v2.0", class: open}
     # the text encoder is Qwen3-1.7B's checkpoint: linked from its download when it is here
@@ -916,7 +916,7 @@ models:
   MOSS-SoundEffect-v2.0-lut8:
     exports:
       amd-xdna2:
-        moss-soundeffect-v2.0-lut8.amd-npu2: v4 sha256:11917e71375d999d2751b7ba263e26a7aa4c35e0e2b671ad89b1af40716254ed
+        moss-soundeffect-v2.0-lut8.amd-npu2: v5 sha256:11917e71375d999d2751b7ba263e26a7aa4c35e0e2b671ad89b1af40716254ed
     extends: MOSS-SoundEffect-v2.0
     bytes: {amd: 5.34e9, apple: 4.07e9}
     disk: {apple: 2.37e9}
