@@ -211,10 +211,11 @@ var BuildOf func(export string) *Build
 
 func init() { cache.Finishing = writeBuild }
 
-// writeBuild writes BuildOf's Build of what path marks whole in a Core AI export: the folder
-// it is (an export, NAME.coreai, or a folder of one put in the sources on its own: DA3's sizes),
-// else the export a program or a file of it is in. Only when it holds none and was made here:
-// one taken from a source (its entry.json) is as it came.
+// writeBuild writes the Build of what path marks whole in a Core AI export: the folder it is (an
+// export, NAME.coreai, or a folder of one put in the sources on its own: DA3's sizes), else the
+// export a program or a file of it is in. What the conversion recorded itself (AddBuild) stays,
+// and BuildOf's fills what it left out (the slot, the prebuilt programs, the recipe's values).
+// Only for an export made here: one taken from a source (its entry.json) is as it came.
 func writeBuild(path string) error {
 	if BuildOf == nil {
 		return nil
@@ -223,16 +224,63 @@ func writeBuild(path string) error {
 	if export == "" {
 		return nil
 	}
-	for _, f := range []string{BuildFile, "entry.json"} {
-		if _, err := os.Stat(filepath.Join(export, f)); err == nil {
-			return nil
-		}
-	}
-	b := BuildOf(export)
-	if b == nil {
+	if _, err := os.Stat(filepath.Join(export, "entry.json")); err == nil {
 		return nil
 	}
-	return WriteBuild(export, b)
+	have, err := ReadBuild(export)
+	if err != nil && !errors.Is(err, ErrNoBuild) {
+		return err
+	}
+	b := BuildOf(export)
+	if b == nil && have == nil {
+		return nil
+	}
+	return WriteBuild(export, mergeBuild(have, b))
+}
+
+// mergeBuild is have (what a conversion recorded) with what it leaves out taken from base.
+func mergeBuild(have, base *Build) *Build {
+	if have == nil {
+		return base
+	}
+	if base == nil {
+		return have
+	}
+	out := *have
+	if out.Slot == "" {
+		out.Slot = base.Slot
+	}
+	if out.Prebuilt == nil {
+		out.Prebuilt = base.Prebuilt
+	}
+	for k, v := range base.Convert {
+		if _, ok := out.Convert[k]; !ok {
+			out.SetConvert(k, v)
+		}
+	}
+	if out.Parts == nil {
+		out.Parts = base.Parts
+	}
+	if out.Rewrites == nil {
+		out.Rewrites = base.Rewrites
+	}
+	return &out
+}
+
+// AddBuild records in the Build of the Core AI export unit (made here, before its mark) what its
+// conversion took beyond the recipe's values, or what only it knows (its parts' formats, the
+// rewrites, the values the code chose): set changes the record, made empty when it has none. The
+// record is completed when the export is marked whole (cache.WriteDone).
+func AddBuild(unit string, set func(*Build)) error {
+	b, err := ReadBuild(unit)
+	if errors.Is(err, ErrNoBuild) {
+		b, err = &Build{}, nil
+	}
+	if err != nil {
+		return err
+	}
+	set(b)
+	return WriteBuild(unit, b)
 }
 
 // buildUnit is the folder of path's Build (writeBuild), "" when path is in no Core AI export.
