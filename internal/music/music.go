@@ -337,6 +337,21 @@ func prepare(ctx context.Context, s Setup) (Paths, error) {
 				continue
 			}
 			pending[export] = done
+		} else if s.Backend == llm.BackendCoreML {
+			// a Core ML package (an AMD machine's CPU): here, or from the shared layers by its
+			// name (its slot's pin first: chat's fetch), so that a run of pinned packages
+			// converts nothing and reads no recipe
+			stem := strings.TrimSuffix(filepath.Base(c.path), filepath.Ext(c.path))
+			if llm.ProgramReady(ctx, s.Dir, stem, c.path+".done", "") {
+				// MusicCoCa's packages taken from a source come without the file the host reads
+				// beside them (the text side's table, the music side's patches), which their
+				// conversion writes: written from the TensorFlow Lite model (downloaded above),
+				// the package not converted again
+				if err := writeSide(c.path, p); err != nil {
+					return p, err
+				}
+				continue
+			}
 		} else if _, err := os.Stat(c.path + ".done"); err == nil {
 			continue
 		}
@@ -441,7 +456,22 @@ func prepare(ctx context.Context, s Setup) (Paths, error) {
 				return "", err
 			}
 			if !coreai {
-				return c.format, os.WriteFile(c.path+".done", nil, 0o644)
+				if s.Backend != llm.BackendCoreML {
+					return c.format, os.WriteFile(c.path+".done", nil, 0o644)
+				}
+				// its build record (build.json: the format it was written in, its slot) and its
+				// mark, then put in the sources written back to (llm.FinishProgram), as the
+				// other Core ML packages of the CPU are
+				if err := llm.AddBuild(c.path, func(b *llm.Build) {
+					b.SetConvert("format", c.format)
+					if opts.Quant != "" {
+						b.SetConvert("quant", opts.Quant)
+					}
+				}); err != nil {
+					return "", err
+				}
+				stem := strings.TrimSuffix(filepath.Base(c.path), filepath.Ext(c.path))
+				return c.format, llm.FinishProgram(ctx, s.Dir, stem, c.path+".done", "")
 			}
 			return c.format, nil
 		})
@@ -773,4 +803,27 @@ func (g *Generator) EncodeAudio(samples []float32) ([][]int, error) {
 		}
 	}
 	return codes, nil
+}
+
+// writeSide writes the file the host reads beside MusicCoCa's Core ML package at path when it is
+// not there (a package taken from a source): the text side's table (textProgram), the music
+// side's patches (musicProgram). Nothing for the other packages.
+func writeSide(path string, p Paths) error {
+	var side string
+	var write func() error
+	switch path {
+	case p.TextProgram:
+		side, write = p.TextTable, func() error { _, err := textProgram(p.TextEncoder, p.TextTable); return err }
+	case p.MusicProgram:
+		side, write = p.MusicPatches, func() error { _, err := musicProgram(p.MusicEncoder, p.MusicPatches); return err }
+	default:
+		return nil
+	}
+	if _, err := os.Stat(side); err == nil {
+		return nil
+	}
+	if err := write(); err != nil {
+		return fmt.Errorf("music: %s: %w", filepath.Base(side), err)
+	}
+	return nil
 }

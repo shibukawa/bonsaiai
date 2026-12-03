@@ -94,7 +94,7 @@ AMD の NPU は、固定した書き出しを名前と固定 (フォルダと di
 - 古さ (`cache.ExportStale`): AMD の書き出しは、固定があれば digest が違うものだけが古い。レシピの版や鍵 (`sourceKey`) は見ない。固定と版が合っていることは `TestPinsOfVersion` が作るときに見る
 - チャットのモデルの書き出しの名前は、レシピの引数 (`AMDExport` の `-q4`、`-p16`) からではなく固定から取る (`chat.AMDRunName`)。一つの対象に固定がいくつもあるモデルは、models.yaml の `export` (モデルと variant) がどれを動かすかを言う (LFM2-8B-A1B、gpt-oss-20b、Qwen3.6-35B-A3B)。それがレシピの作る名前と同じことは `TestAMDRunNames` が見る
 - 確かめ: 組み込みのレシピを空にした AMD の機械で、NAS だけから準備して動かした (チャット、VL、Audio、Omni、翻訳、埋め込み、Whisper、TTS、Supertonic、d1、視覚、DA3、MoGe、MOSS、magenta、Anima、FLUX.2、FLUX.3。LFM2-8B-A1B はメモリに応じて -q8 と -q8-p16)。`TestAMDPinnedWithoutRecipe` も空のレシピで固定を取る
-- 残り: AMD の機械で CPU で動くモデル (swift-f0、basic-pitch、PP-OCR、YuNet) の Core ML パッケージと、magenta が CPU の部分を変換するところは、`coreml` の対象の版をまだレシピから取る。Apple の固定 (`coreml` / `coreai` の `bonsaiai-dev models pin`) が入れば同じ形でなくなる。models.yaml を読むときにレシピを重ねること (`applyRecipe`) もまだ残る (Apple が使う)
+- AMD の機械で CPU で動くモデル (swift-f0、basic-pitch、PP-OCR、YuNet) と magenta の CPU の部分の Core ML パッケージも、`coreml` の slot で固定した (2026-12-03、NAS の v5 は前の版を `bonsaiai-dev sources rebrand` で、magenta は `bonsaiai-dev models package magenta-realtime-2-small/coreml` で作り、前の版は消した)。magenta の MusicCoCa のパッケージを取得元から取ったときは、ホストが読む横のファイル (`.table`、`.patches`) を TensorFlow Lite のモデルから書く。どれも NAS だけでレシピを 0 回読んで動く。models.yaml を読むときにレシピを重ねること (`applyRecipe`) はまだ残る (Apple が使う)
 
 テスト: `TestRunDoesNotReadRecipes` は、組み込みのレシピを空にして動かす側のパッケージを組み、種類ごとに `testdata` の固定した書き出しを読み込む。動かす側のファイルが `recipe.Get`、`RecipeValue`、`FromRecipe` を呼ばないことは、静的に確かめる (`TestAppleCodeNamesNoOtherNPU` と同じやり方で)。
 

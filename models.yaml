@@ -765,6 +765,9 @@ models:
     # lars76/swift-f0 0.3.0's swift_f0/model.onnx (MIT), byte for byte (sha256), from a mirror on
     # Hugging Face: the project publishes it on GitHub and PyPI only
     from: hf:aaatmy/swift-f0-onnx@7877fbaad8ea5dbe0fac0edc4b2703cbea381c14
+    exports:
+      coreml:
+        model: swiftf0-r3-fp16-t1896.mlpackage/v5 sha256:4f1fd945f02c5fe51338b6738585cab4da19d5da9417bec487a69a82dc32583c
     license: {id: mit, url: "https://github.com/lars76/swift-f0/blob/main/LICENSE", class: open}
     sha256: {model.onnx: 6385e8c2ebc3872e82c9ff5946228de44cd3be77a750ea53698b7dbfe94b0a22}
     # AMD's NPU has no form of it (bonsaiai converts it for Core AI and OpenVINO only): the CPU
@@ -859,6 +862,18 @@ models:
     tag: small
     kind: ocr
     from: hf:PaddlePaddle/PP-OCRv6_small_rec_onnx@b8f84f0b80c529de40b4fbb3544b84fa7233a513
+    exports:
+      coreml:
+        det/1280x736: det-r1-fp16-1280x736.mlpackage/v5 sha256:88b46b27c53f15de296e9abadb2fda57721e23052b75267fef148ec7cacb7ae8
+        det/736x1280: det-r1-fp16-736x1280.mlpackage/v5 sha256:5540621d9a9f56ff0894ba9d7aea0bb76eef5f036be643b8cd2e51dfcd1c370f
+        det/960x960: det-r1-fp16-960x960.mlpackage/v5 sha256:f698885ab5b92e6d4588c3e2cf8ba5c933623bd2868adfd5190cb1ed0b6906c5
+        rec/2x1920x48: rec-r1-fp16-2x1920x48.mlpackage/v5 sha256:2ca881daad53864d5d4bc3d2802a3ab96b00bef463ef30f6fbfc37866dcf9888
+        rec/2x2560x48: rec-r1-fp16-2x2560x48.mlpackage/v5 sha256:b6fb8f6aec7399595ed537594199164588b66f1ae77815990f620587544ecfd2
+        rec/4x1280x48: rec-r1-fp16-4x1280x48.mlpackage/v5 sha256:2b95d52d40382462d9592e7b7a6b4d28ccbc7462501c06c07a5fccc5d444847e
+        rec/5x960x48: rec-r1-fp16-5x960x48.mlpackage/v5 sha256:221fdf42405cf0f596cab45fb67382033e647257c20096f14da9038a4c253913
+        rec/8x320x48: rec-r1-fp16-8x320x48.mlpackage/v5 sha256:266aa752dd4cc4fb7f9bf90404cec9f63da0cbee25d23f32d7caa390d97a04a1
+        rec/8x480x48: rec-r1-fp16-8x480x48.mlpackage/v5 sha256:43eb89e1b4d580579bc8537fc9eac640b448414bc951f81e01b2b983e49baf96
+        rec/8x640x48: rec-r1-fp16-8x640x48.mlpackage/v5 sha256:d0df5e5b711b6e719612124cbe45003ca8f451d3e1a40a4e1c7c4b14623225da
     license: {id: apache-2.0, url: "https://github.com/PaddlePaddle/PaddleOCR/blob/main/LICENSE", class: open}
     with: {detector: "hf:PaddlePaddle/PP-OCRv6_small_det_onnx@28fe5895c24fd108c19eb3e8479f4ab385fbfc62"}
     sha256:
@@ -883,6 +898,9 @@ models:
     # spotify/basic-pitch's basic_pitch/saved_models/icassp_2022/nmp.onnx (Apache-2.0), byte for
     # byte (sha256), from a mirror on Hugging Face: Spotify's repository there holds no weights
     from: hf:AEmotionStudio/basic-pitch-onnx-models@327fd8ccd2f0bb84cbe56b4a0e9d318398ddf763
+    exports:
+      coreml:
+        model: basic-pitch-r2-fp16.mlpackage/v5 sha256:0be2d5de072699868008ea91bf1da9344c9de189951e53dd78de5a2e9fc9e4b1
     # Apache-2.0 with a NOTICE to keep
     license: {id: apache-2.0, url: "https://github.com/spotify/basic-pitch/blob/main/LICENSE", class: open}
     sha256: {nmp.onnx: 2c3c1d144bfa61ad236e92e169c13535c880469a12a047d4e73451f2c059a0ec}
@@ -906,6 +924,13 @@ models:
     exports:
       amd-xdna2:
         magenta-realtime-2-small.amd-npu2: v2 sha256:d8cb14695922f3ca870a2801d8f83b0d1e29e1a4cff3278b8bf4da666542219b
+      coreml:
+        cpu/decoder: mrt2-small-decoder-t41-r4-fp16.mlpackage/v5 sha256:8b043dac1b06e27d9d23c2a1f9845bfa6aa470cf4816df486494fdf269b72a6e
+        cpu/depth: mrt2-small-depth-r2-lut8.mlpackage/v5 sha256:5875224e3871888f77fe1e1c05ddf843cc25ef90c30883f77c3b6fe58152f538
+        cpu/encoder: mrt2-small-encoder-t41-r4-fp16.mlpackage/v5 sha256:3221fa7dbab900e7ee9300fcda21b8924d024122a081f7ce2f56265cd0078c7a
+        cpu/music: mrt2-musiccoca-music-r1-fp16.mlpackage/v5 sha256:b8a811f90454f808f6921549295592a85c9c466f242e98ae5111951e9c4fbe9f
+        cpu/temporal: mrt2-small-temporal-r2-lut8.mlpackage/v5 sha256:874f7ab9d77248718071c2979bfa27ce950bdc02df9b7221d5d73ac0823614e0
+        cpu/text: mrt2-musiccoca-text-r1-fp16.mlpackage/v5 sha256:77f1513ef32f8f95c572fbd33ad865ee49a87eb0d9ce8e26877a3de6ee72349b
     license: {id: cc-by-4.0, url: "https://huggingface.co/google/magenta-realtime-2", class: open, terms: "credit Magenta RealTime 2 by Google DeepMind where the music is used"}
     # pinned for the export for AMD's NPU (tools/amd/iron_magenta.py, a key of the sources)
     sha256:
@@ -1403,6 +1428,9 @@ models:
     exports:
       amd-xdna2:
         yunet.amd-npu2: v2 sha256:9b248bde9dc8bba520f77ac36082eb6818ca1b1fad5cc926599494432df393b2
+      coreml:
+        320x256: yunet-r1-fp16-320x256.mlpackage/v5 sha256:beb6aded0115d55df5214b9010c4ba83198dbabe9c16abacd4a6330ac5fcba70
+        640x480: yunet-r1-fp16-640x480.mlpackage/v5 sha256:c124565ca71ee4e8b9da12d340be64355e8b079bef9a46a574a1a4528efa296e
     license: {id: mit, url: "https://github.com/opencv/opencv_zoo/blob/main/models/face_detection_yunet/LICENSE", class: open}
     # AMD's NPU (IRON) switches its array for each operator: 29 ms and 127 mJ a picture at
     # 320 x 256, the CPU (onnxruntime, 1 thread) 2.7 ms and 7.7 mJ (docs/amd-npu-models.md 17).
