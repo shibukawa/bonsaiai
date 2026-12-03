@@ -79,6 +79,12 @@ func init() {
 		for _, role := range []string{"temporal", "depth"} {
 			out[CPUSlot(role)] = fmt.Sprintf("mrt2-small-%s-r%d-%s.mlpackage", role, Revision, cpu)
 		}
+		// and the others', fp16 (no format of the recipe's in their names)
+		for _, slot := range []string{SlotDecoder, SlotEncoder} {
+			out[CPUSlot(slot)] = fmt.Sprintf("mrt2-small-%s-t%d-r%d-fp16.mlpackage", slot, DecodeFrames+decodeContext, ssRevision)
+		}
+		out[CPUSlot(SlotText)] = fmt.Sprintf("mrt2-musiccoca-text-r%d-fp16.mlpackage", musicCoCaRevision)
+		out[CPUSlot(SlotMusic)] = fmt.Sprintf("mrt2-musiccoca-music-r%d-fp16.mlpackage", musicCoCaRevision)
 		return out, nil
 	})
 }

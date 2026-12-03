@@ -73,7 +73,7 @@ func TestPinnedExports(t *testing.T) {
 
 	m := chat.Model{Name: name, Kind: chat.KindMusic}
 	slots, err := chat.SlotsOf(context.Background(), m, "")
-	if err != nil || slots[SlotLM] != "mrt2-small-r2-lut6.coreai" || slots[CPUSlot("temporal")] != "mrt2-small-temporal-r2-lut6.mlpackage" || len(slots) != 7 {
+	if err != nil || slots[SlotLM] != "mrt2-small-r2-lut6.coreai" || slots[CPUSlot("temporal")] != "mrt2-small-temporal-r2-lut6.mlpackage" || len(slots) != 11 {
 		t.Fatalf("slots %v, %v", slots, err)
 	}
 	free := chat.WithModel(context.Background(), m)

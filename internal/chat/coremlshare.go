@@ -21,9 +21,10 @@ const CoreMLKind = "coreml"
 const CoreMLTarget = cache.CoreMLTarget
 
 // CoreMLKinds are the kinds of the models converted from ONNX files whose CPU runs their Core ML
-// packages (bonsaiai's own executor) with what the run reads beside them in part files: their
-// packages go in the sources as their target (bonsaiai-dev models package MODEL/coreml).
-var CoreMLKinds = []Kind{KindFace, KindDetect, KindPose, KindSegment, KindOCR, KindPitch, KindNotes}
+// packages (bonsaiai's own executor) with what the run reads beside them in part files, and the
+// music's (magenta's language model and MusicCoCa on an AMD machine's CPU): their packages go in
+// the sources as their target (bonsaiai-dev models package MODEL/coreml).
+var CoreMLKinds = []Kind{KindFace, KindDetect, KindPose, KindSegment, KindOCR, KindPitch, KindNotes, KindMusic}
 
 // isCoreML reports whether path is a Core ML package (NAME.mlpackage) the shared layers take.
 func isCoreML(path string) bool { return filepath.Ext(path) == ".mlpackage" }
