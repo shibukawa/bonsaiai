@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -8,14 +9,15 @@ import (
 
 	isp "github.com/shibukawa/bonsaiai/internal/speech"
 	"github.com/shibukawa/bonsaiai/internal/supertonic"
+	"github.com/shibukawa/bonsaiai/internal/transcribe"
 )
 
 // TestSpeechProgramNames: the programs the parts look for are named as the Prepares name them.
 func TestSpeechProgramNames(t *testing.T) {
-	if got := filepath.Base(whisperExport("/m", "", 448)); got != "whisper-r0.0.0-lut8-c448.coreai" {
+	if got := filepath.Base(whisperExport(context.Background(), transcribe.Setup{Dir: "/m"}, 448)); got != "whisper-r0.0.0-lut8-c448.coreai" {
 		t.Errorf("whisper export %s", got)
 	}
-	if got := filepath.Base(whisperExport("/m", "fp16", 448)); !strings.HasPrefix(got, "whisper-r") || !strings.HasSuffix(got, "-fp16-c448.coreai") {
+	if got := filepath.Base(whisperExport(context.Background(), transcribe.Setup{Dir: "/m", Format: "fp16"}, 448)); !strings.HasPrefix(got, "whisper-r") || !strings.HasSuffix(got, "-fp16-c448.coreai") {
 		t.Errorf("whisper export %s", got)
 	}
 	pk := whisperPackages("/m", "", 448)

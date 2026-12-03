@@ -1,11 +1,14 @@
 package music
 
 import (
+	"context"
 	"path/filepath"
 	"slices"
 	"testing"
 
+	"github.com/shibukawa/bonsaiai/internal/chat"
 	"github.com/shibukawa/bonsaiai/internal/llm"
+	"github.com/shibukawa/bonsaiai/internal/recipe"
 )
 
 // TestPlannedPrograms: Core AI's programs in their exports as prepare names them, Core ML's
@@ -13,7 +16,7 @@ import (
 func TestPlannedPrograms(t *testing.T) {
 	s := Setup{Dir: "/m", Backend: llm.BackendCoreAI, Text: true, AudioStyle: true, Encoder: true}
 	var got []string
-	for _, p := range PlannedPrograms(s, "lut8") {
+	for _, p := range PlannedPrograms(context.Background(), s, "lut8") {
 		got = append(got, filepath.ToSlash(p.Path))
 		if p.Opened != (len(got) <= 3) {
 			t.Errorf("%s opened %v", p.Path, p.Opened)
@@ -32,7 +35,7 @@ func TestPlannedPrograms(t *testing.T) {
 	}
 	s.Backend, s.Text, s.AudioStyle, s.Encoder = llm.BackendCoreML, false, false, false
 	got = nil
-	for _, p := range PlannedPrograms(s, "") {
+	for _, p := range PlannedPrograms(context.Background(), s, "") {
 		got = append(got, filepath.ToSlash(p.Path))
 	}
 	want = []string{"/m/mrt2-small-temporal-r2-lut8.mlpackage", "/m/mrt2-small-depth-r2-lut8.mlpackage", "/m/mrt2-small-decoder-t41-r4-fp16.mlpackage"}
@@ -45,5 +48,51 @@ func TestPlannedPrograms(t *testing.T) {
 	}
 	if f := PlannedFiles(Setup{Backend: llm.BackendCoreAI}, true); !slices.Contains(f, Files[0]) {
 		t.Errorf("conversion files %q lack the checkpoint", f)
+	}
+}
+
+// TestPinnedExports: on Core AI the programs are in the exports models.yaml pins for their
+// slots, whatever format the recipe now gives; without a pin, in the exports a build names in the
+// recipe's format; a format of the definitions' settings takes the language model's of it.
+func TestPinnedExports(t *testing.T) {
+	const name = "magenta-realtime-2-small"
+	base, err := recipe.Builtin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	layer, err := recipe.DecodeLayer("test", []byte("version: 1\nmodels:\n  "+name+":\n    apple:\n      convert: {format: lut6}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	was, _ := recipe.Get()
+	recipe.Set(base.Over(layer))
+	t.Cleanup(func() { recipe.Set(was) })
+
+	m := chat.Model{Name: name, Kind: chat.KindMusic}
+	slots, err := chat.SlotsOf(context.Background(), m, "")
+	if err != nil || slots[SlotLM] != "mrt2-small-r2-lut6.coreai" || len(slots) != 5 {
+		t.Fatalf("slots %v, %v", slots, err)
+	}
+	free := chat.WithModel(context.Background(), m)
+	m.Slots = map[string]map[string]chat.Pin{chat.CoreAITarget: {
+		SlotLM:   {Export: "mrt2-small-r2-lut8.coreai", At: "v4", Digest: "sha256:00"},
+		SlotText: {Export: "mrt2-musiccoca-text-r1-fp16.coreai", At: "v4", Digest: "sha256:00"},
+	}}
+	ctx := chat.WithModel(context.Background(), m)
+	s := Setup{Name: name, Dir: "/m", Backend: llm.BackendCoreAI, Text: true}
+	lut6 := chat.RecipeValue(name, "", llm.BackendCoreAI, "format")
+	if got := PlannedPrograms(ctx, s, lut6)[0].Path; filepath.ToSlash(got) != "/m/mrt2-small-r2-lut8.coreai/temporal.aimodel" {
+		t.Errorf("pinned: %s", got)
+	}
+	if got := PlannedPrograms(free, s, lut6)[0].Path; filepath.ToSlash(got) != "/m/mrt2-small-r2-lut6.coreai/temporal.aimodel" {
+		t.Errorf("no pin: %s", got)
+	}
+	// a pin of an export neither here nor in a source: made as a build names it
+	if got := ExportNames(ctx, s, lut6, func(string) bool { return false })[SlotLM]; got != "mrt2-small-r2-lut6" {
+		t.Errorf("pinned, not here: %s", got)
+	}
+	s.Format = "fp16"
+	if got := ExportNames(ctx, s, "fp16", nil); got[SlotLM] != "mrt2-small-r2-fp16" || got[SlotText] != "mrt2-musiccoca-text-r1-fp16" {
+		t.Errorf("the settings' format: %v", got)
 	}
 }

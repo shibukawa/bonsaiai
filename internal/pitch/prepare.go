@@ -39,14 +39,22 @@ type Setup struct {
 func Prepare(ctx context.Context, s Setup) (model, program string, err error) {
 	log := cmp.Or[io.Writer](s.Log, io.Discard)
 	// Core AI: NAME.coreai/model.aimodel; Core ML and Intel: NAME.mlpackage, NAME.xml
-	format, err := chat.ConvertFormat(ctx, filepath.Join(s.Dir, Arch), s.Backend, "fp16")
+	name, format, err := programStem(ctx, s)
 	if err != nil {
 		return "", "", err
 	}
-	name := fmt.Sprintf("%s-r%d-%s-t%d", Arch, Revision, format, ProgramFrames)
 	program, done, export := llm.ProgramPath(s.Dir, name, s.Backend)
 	llm.DropStaleCoreML(program, done, FrontPart(program))
 	ready := llm.ProgramReady(ctx, s.Dir, name, done, export)
+	if !ready && format == "" {
+		// the pinned export is neither here nor in a source: converted here, as a build names it
+		if format, err = chat.ConvertFormat(ctx, filepath.Join(s.Dir, Arch), s.Backend, "fp16"); err != nil {
+			return "", "", err
+		}
+		name = ProgramName(format)
+		program, done, export = llm.ProgramPath(s.Dir, name, s.Backend)
+		ready = llm.ProgramReady(ctx, s.Dir, name, done, export)
+	}
 	if _, err := os.Stat(FrontPart(program)); ready && err == nil {
 		return "", program, nil // a program with its front end's part: no ONNX file
 	}
@@ -88,6 +96,50 @@ func Prepare(ctx context.Context, s Setup) (model, program string, err error) {
 	}
 	bar.Done(console.Duration(bar.Elapsed()))
 	return model, program, llm.FinishProgram(ctx, s.Dir, name, done, export)
+}
+
+// Slot is the slot of SwiftF0's Core AI export (chat.RegisterSlots): its one program.
+const Slot = "model"
+
+// ProgramName is the program (llm.ProgramPath's NAME) in format, as a build names it.
+func ProgramName(format string) string {
+	return fmt.Sprintf("%s-r%d-%s-t%d", Arch, Revision, format, ProgramFrames)
+}
+
+// programStem is the name of s's program (llm.ProgramPath's NAME) and its format: on Core AI the export
+// models.yaml pins for Slot (chat.CoreAIStem; format "", the export's own), else as a build names
+// it, in the recipe's format.
+func programStem(ctx context.Context, s Setup) (name, format string, err error) {
+	build := func() (string, error) {
+		if format, err = chat.ConvertFormat(ctx, filepath.Join(s.Dir, Arch), s.Backend, "fp16"); err != nil {
+			return "", err
+		}
+		return ProgramName(format), nil
+	}
+	if s.Backend != llm.BackendCoreAI {
+		name, err = build()
+		return name, format, err
+	}
+	name, err = chat.CoreAIStem(ctx, filepath.Join(s.Dir, Arch), Slot, build)
+	return name, format, err
+}
+
+// ProgramStem is the name of s's program (llm.ProgramPath's NAME) Prepare looks for first: on
+// Core AI the export models.yaml pins for Slot, else as a build names it.
+func ProgramStem(ctx context.Context, s Setup) (string, error) {
+	name, _, err := programStem(ctx, s)
+	return name, err
+}
+
+func init() {
+	// SwiftF0's Core AI export by slot: its one program, as a build names it
+	chat.RegisterSlots(chat.KindPitch, func(ctx context.Context, m chat.Model, chip string) (map[string]string, error) {
+		format, err := chat.ConvertFormat(chat.WithModel(ctx, m), "", llm.BackendCoreAI, "fp16")
+		if err != nil {
+			return nil, err
+		}
+		return map[string]string{Slot: ProgramName(format) + ".coreai"}, nil
+	})
 }
 
 // Fetch downloads model.onnx (chat.RepoDir) unless it is there, checks that it is swift-f0 0.3.0's

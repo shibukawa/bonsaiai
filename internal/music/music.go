@@ -211,50 +211,55 @@ func prepare(ctx context.Context, s Setup) (Paths, error) {
 			return p, err
 		}
 	}
-	// a program's path, from the name of what holds it: Core AI's in an export of that name
-	// (llm.CoreAIExport, what is converted again apart: the language models, SpectroStream's
-	// decoder, its encoder, MusicCoCa's text side and its music side), as ROLE.aimodel; Core
-	// ML's and Intel's a program each with its .done
+	// Core AI's exports by slot: those models.yaml pins that are here or in a source, else as a
+	// build names them (ExportNames)
+	var names map[string]string
+	if coreai {
+		names = ExportNames(ctx, s, format, func(export string) bool {
+			e, done := llm.CoreAIExport(s.Dir, export)
+			return llm.FetchExport(ctx, e, done)
+		})
+	}
+	// a program's path, from the slot of what holds it: Core AI's in its export (llm.CoreAIExport,
+	// what is converted again apart: the language models, SpectroStream's decoder, its encoder,
+	// MusicCoCa's text side and its music side), as ROLE.aimodel; Core ML's and Intel's a program
+	// each with its .done
 	exports := map[string]string{} // a program's export
-	name := func(export, role, legacy string) string {
+	name := func(slot, role, legacy string) string {
 		if coreai {
-			e, _ := llm.CoreAIExport(s.Dir, export)
+			e, _ := llm.CoreAIExport(s.Dir, names[slot])
 			path := filepath.Join(e, role+ext)
-			exports[path] = export
+			exports[path] = names[slot]
 			return path
 		}
 		return filepath.Join(dir, legacy+ext)
 	}
-	lm := fmt.Sprintf("mrt2-small-r%d-%s", Revision, format)
-	p.Temporal = name(lm, "temporal", fmt.Sprintf("mrt2-small-temporal-r%d-%s", Revision, format))
-	p.Depth = name(lm, "depth", fmt.Sprintf("mrt2-small-depth-r%d-%s", Revision, format))
-	lmExport, _ := llm.CoreAIExport(s.Dir, lm)
+	p.Temporal = name(SlotLM, "temporal", fmt.Sprintf("mrt2-small-temporal-r%d-%s", Revision, format))
+	p.Depth = name(SlotLM, "depth", fmt.Sprintf("mrt2-small-depth-r%d-%s", Revision, format))
+	lmExport, _ := llm.CoreAIExport(s.Dir, names[SlotLM])
 	if coreai {
 		p.Host = filepath.Join(lmExport, HostFile)
 	}
-	ssName := func(kind string) string {
-		return name(fmt.Sprintf("mrt2-spectrostream-%s-t%d-r%d-fp16", kind, DecodeFrames+decodeContext, ssRevision), kind,
-			fmt.Sprintf("mrt2-small-%s-t%d-r%d-fp16", kind, DecodeFrames+decodeContext, ssRevision))
+	ssName := func(slot string) string {
+		return name(slot, slot, fmt.Sprintf("mrt2-small-%s-t%d-r%d-fp16", slot, DecodeFrames+decodeContext, ssRevision))
 	}
-	p.Decoder = ssName("decoder")
+	p.Decoder = ssName(SlotDecoder)
 	if s.Text || s.AudioStyle {
 		p.Quantizer = at(TextFiles[2])
 	}
 	if s.Text {
 		p.TextEncoder, p.Mapper, p.SPM = at(TextFiles[0]), at(TextFiles[1]), at(TextFiles[3])
-		p.TextProgram = name(fmt.Sprintf("mrt2-musiccoca-text-r%d-fp16", musicCoCaRevision), "text",
-			fmt.Sprintf("mrt2-musiccoca-text-r%d-fp16", musicCoCaRevision))
+		p.TextProgram = name(SlotText, "text", fmt.Sprintf("mrt2-musiccoca-text-r%d-fp16", musicCoCaRevision))
 		p.TextTable = strings.TrimSuffix(p.TextProgram, ext) + ".table"
 	}
 	if s.AudioStyle {
 		p.AudioPreprocessor, p.MusicEncoder = at(AudioStyleFiles[0]), at(AudioStyleFiles[1])
-		p.MusicProgram = name(fmt.Sprintf("mrt2-musiccoca-music-r%d-fp16", musicCoCaRevision), "music",
-			fmt.Sprintf("mrt2-musiccoca-music-r%d-fp16", musicCoCaRevision))
+		p.MusicProgram = name(SlotMusic, "music", fmt.Sprintf("mrt2-musiccoca-music-r%d-fp16", musicCoCaRevision))
 		p.MusicPatches = strings.TrimSuffix(p.MusicProgram, ext) + ".patches"
 	}
 	if s.Encoder {
 		p.EncoderWeights = at(EncoderFiles[0])
-		p.Encoder = ssName("encoder")
+		p.Encoder = ssName(SlotEncoder)
 	}
 	var lw, sw, ew *Weights
 	defer func() {
@@ -414,6 +419,21 @@ func prepare(ctx context.Context, s Setup) (Paths, error) {
 		return p, err
 	}
 	for export, done := range pending {
+		// its format (build.json): the language model's of the settings or the recipe, the
+		// others' fp16 whatever the recipe's format
+		err := llm.AddBuild(export, func(b *llm.Build) {
+			if export == lmExport {
+				b.SetConvert("format", format)
+				if strings.HasPrefix(format, "lut") {
+					b.SetConvert("quant", quant)
+				}
+				return
+			}
+			b.SetConvert("format", "fp16")
+		})
+		if err != nil {
+			return p, err
+		}
 		if err := llm.FinishExport(export, done, filepath.Join(s.Dir, llm.BackendCoreAI)); err != nil {
 			return p, err
 		}

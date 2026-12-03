@@ -10,21 +10,21 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/airole"
 	"github.com/shibukawa/bonsaiai/internal/llm"
 	"github.com/shibukawa/bonsaiai/internal/music"
+	"github.com/shibukawa/bonsaiai/internal/notes"
 	"github.com/shibukawa/bonsaiai/internal/pitch"
+	"github.com/shibukawa/bonsaiai/internal/sfx"
 )
 
 // TestPartNames: the programs' names as pitch.Prepare, notes.Prepare and sfx.Prepare give them.
 func TestPartNames(t *testing.T) {
-	if got := pitchProgram("fp16"); got != fmt.Sprintf("swiftf0-r3-fp16-t%d", pitch.ProgramFrames) {
+	if got := pitch.ProgramName("fp16"); got != fmt.Sprintf("swiftf0-r3-fp16-t%d", pitch.ProgramFrames) {
 		t.Errorf("pitch %q", got)
 	}
-	if got := notesProgram("fp16"); got != "basic-pitch-r2-fp16" {
+	if got := notes.ProgramName("fp16"); got != "basic-pitch-r2-fp16" {
 		t.Errorf("notes %q", got)
 	}
-	xs := effectExports("fp16", "lut8", "-sin-native")
-	if len(xs) != 3 || xs[0].name != "bonsaiai-text-r1-fp16" || xs[1].name != "bonsaiai-dit-r1-lut8" || xs[2].name != "bonsaiai-dac-r3-fp16-sin-native" ||
-		xs[0].from[0] != "text_encoder/model-00001-of-00002.safetensors" || xs[2].from[0] != "vae/vae_128d_48k.pth" {
-		t.Errorf("sfx exports %+v", xs)
+	if len(effectFiles) != 3 || effectFiles[sfx.PartText][0] != "text_encoder/model-00001-of-00002.safetensors" || effectFiles[sfx.PartDAC][0] != "vae/vae_128d_48k.pth" {
+		t.Errorf("sfx exports' files %+v", effectFiles)
 	}
 }
 
@@ -32,7 +32,7 @@ func TestPartNames(t *testing.T) {
 // their first use (the encoder) not at the load; an export missing is converted.
 func TestMusicProgramParts(t *testing.T) {
 	dir := t.TempDir()
-	ps := music.PlannedPrograms(music.Setup{Dir: dir, Backend: llm.BackendCoreAI, Encoder: true}, "lut8")
+	ps := music.PlannedPrograms(context.Background(), music.Setup{Dir: dir, Backend: llm.BackendCoreAI, Encoder: true}, "lut8")
 	for _, p := range ps[:3] {
 		write(t, filepath.Join(p.Path, "main.mlirb"))
 		write(t, filepath.Dir(p.Path)+".done")

@@ -219,12 +219,26 @@ func Prepare(ctx context.Context, s Setup) (Paths, error) {
 	p.TextCfg = cfg
 	coreai := s.Backend == llm.BackendCoreAI
 	var rewrites map[string]string
+	// Core AI: the exports by part, those models.yaml pins (here or in a source), else as a
+	// build names them (Exports), and what they were made with (built)
+	var exports map[string]string
 	if coreai {
 		var err error
 		if rewrites, err = recipe.RewritesFor(s.Model, cmp.Or(s.Arch, chat.NPUArch()), s.Arch == ""); err != nil {
 			return p, err
 		}
+		exports, err = Exports(ctx, s, func(name string) bool {
+			export, done := llm.CoreAIExport(s.Dir, name)
+			return llm.FetchExport(ctx, export, done)
+		})
+		if err != nil {
+			return p, err
+		}
+		if text, p.Group, err = built(s.Dir, exports, text, p.Group); err != nil {
+			return p, err
+		}
 	}
+	slots := map[string]string{PartText: PartText, PartDit: PartDit, PartDAC: DACSlot(rewrites)}
 	dir, ext := s.Dir, llm.ProgramExt(s.Backend)
 	if intel {
 		dir = filepath.Join(s.Dir, s.Backend)
@@ -236,15 +250,20 @@ func Prepare(ctx context.Context, s Setup) (Paths, error) {
 	// encoder's parts (bonsaiai-text-rREV-FORMAT.coreai), the DiT's (bonsaiai-dit-…) and the
 	// decoder's stages (bonsaiai-dac-rDACREV-fp16.coreai), each program KIND.aimodel in its export.
 	// Core ML and Intel: a program each, bonsaiai-KIND-rREV-FORMAT.EXT with its .done
-	exportOf := func(kind string) (string, string) {
-		part, rev, format := "text", Revision, text
+	partOf := func(kind string) string {
 		switch {
 		case strings.HasPrefix(kind, "dac-"):
-			part, rev, format = "dac", DACRevision, "fp16"+recipe.Suffix(rewrites, DACOps...)
+			return PartDAC
 		case strings.HasPrefix(kind, "dit-"):
-			part, format = "dit", dit
+			return PartDit
 		}
-		return llm.CoreAIExport(s.Dir, fmt.Sprintf("bonsaiai-%s-r%d-%s", part, rev, format))
+		return PartText
+	}
+	exportPart := map[string]string{} // a Core AI export's part
+	exportOf := func(kind string) (string, string) {
+		export, done := llm.CoreAIExport(s.Dir, exports[partOf(kind)])
+		exportPart[export] = partOf(kind)
+		return export, done
 	}
 	name := func(kind, format string) string {
 		if coreai {
@@ -389,6 +408,10 @@ func Prepare(ctx context.Context, s Setup) (Paths, error) {
 		return p, err
 	}
 	for export, done := range pending {
+		part := exportPart[export]
+		if err := recordBuild(export, part, slots[part], text, dit, p.Group, rewrites); err != nil {
+			return p, err
+		}
 		if err := llm.FinishExport(export, done, filepath.Join(s.Dir, llm.BackendCoreAI)); err != nil {
 			return p, err
 		}

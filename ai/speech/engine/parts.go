@@ -55,7 +55,7 @@ func partsTranscribe(e airole.PrepareEnv) ([]airole.Part, error) {
 	format := m.Settings["format"]
 	switch backend {
 	case llm.BackendCoreAI:
-		if parts := chat.ExportParts(e.Ctx, whisperExport(e.Dir, format, wc.TargetPositions)); parts != nil {
+		if parts := chat.ExportParts(e.Ctx, whisperExport(e.Ctx, transcribe.Setup{Name: m.Name, Dir: e.Dir, Repo: m.Source(), Format: format}, wc.TargetPositions)); parts != nil {
 			return parts, nil
 		}
 		return inputs(), nil
@@ -75,11 +75,11 @@ func partsTranscribe(e airole.PrepareEnv) ([]airole.Part, error) {
 	return nil, nil
 }
 
-// whisperExport is the Core AI export of transcribe.Prepare in dir, of weight format (""
-// the architectures') and a decoder of positions positions.
-func whisperExport(dir, format string, positions int) string {
-	export, _ := llm.CoreAIExport(dir, fmt.Sprintf("whisper-r%d.%d.%d-%s-c%d", whisper.EncoderArch.Revision,
-		whisper.CrossArch.Revision, whisper.Arch.Revision, cmp.Or(format, whisper.Arch.Format), positions))
+// whisperExport is the Core AI export transcribe.Prepare looks for in s.Dir with a decoder of
+// positions positions (transcribe.ExportStem): the one models.yaml pins, else as a build names it
+// (in the definitions' format, else the recipe's, else the architecture's).
+func whisperExport(ctx context.Context, s transcribe.Setup, positions int) string {
+	export, _ := llm.CoreAIExport(s.Dir, transcribe.ExportStem(ctx, s, positions))
 	return export
 }
 
