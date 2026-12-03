@@ -532,19 +532,22 @@ func TestImageRulesLeaveOthers(t *testing.T) {
 	}
 	b := backend(t)
 	set := func(on bool) {
-		qnnlower.RowsForm, qnnlower.NormUnscaled, qnnlower.CopyInputs, qnnlower.LinearConv = on, on, on, on
+		qnnlower.RowsForm, qnnlower.NormUnscaled, qnnlower.CopyInputs, qnnlower.LinearConv, qnnlower.HeadRules = on, on, on, on, on
 	}
 	defer set(true)
 	for _, p := range strings.Split(paths, ",") {
 		set(true)
-		with, err := qnnlower.LowerOps(b, p)
+		with, rules, err := qnnlower.LowerOps(b, p)
 		if err != nil {
 			t.Fatal(err)
 		}
 		set(false)
-		without, err := qnnlower.LowerOps(b, p)
+		without, _, err := qnnlower.LowerOps(b, p)
 		if err != nil {
 			t.Fatal(err)
+		}
+		if rules {
+			t.Errorf("%s took an image model's rules: its compiled contexts would carry ImageRulesVersion", filepath.Base(p))
 		}
 		if fmt.Sprint(with) != fmt.Sprint(without) {
 			t.Errorf("%s: %v with the rules, %v without", filepath.Base(p), with, without)

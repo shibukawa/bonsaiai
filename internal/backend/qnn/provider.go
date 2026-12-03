@@ -275,6 +275,9 @@ func (d *device) cached(dir, key string) (*qnnlower.Model, bool) {
 	if json.Unmarshal(raw, &meta) != nil {
 		return nil, false
 	}
+	if meta.ImageRules != 0 && meta.ImageRules != qnnlower.ImageRulesVersion {
+		return nil, false // built with an image model's rules of another version
+	}
 	if _, ok := cache.Lookup(dir, key, validSuffix); !ok {
 		if d.b.ValidateBinary(bin) != nil {
 			return nil, false

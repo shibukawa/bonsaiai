@@ -35,6 +35,8 @@ type Program struct {
 	Ops map[string]int
 	// Cut is the MIL operation a program cut short (CutOps) ends at, "" for a whole one.
 	Cut string
+	// ImageRules: some of its operations took an image model's rules (ImageRulesVersion).
+	ImageRules bool
 }
 
 // copyInputBytes is the size from which an input that an add or a sub reads is first multiplied
@@ -71,7 +73,7 @@ func lower(g *qnn.Graph, fn *milspec.Function, weights io.ReaderAt, ranges map[s
 		g: g, weights: weights, ranges: ranges, mlp: map[string]gatedMLP{}, taps: map[string]convTaps{}, made: map[string]*value{},
 		vals: map[string]*value{}, consts: map[string]*milspec.Value{}, alias: map[string]string{}, formed: map[*qnn.Tensor]*value{},
 		outName: map[string]string{},
-		skip:    map[string]bool{}, silu: map[string]string{}, rms: map[string]rmsNorm{}, quant: map[string]*milspec.Operation{}, qw: map[string]*value{},
+		skip:    map[string]bool{}, silu: map[string]string{}, rms: map[string]rmsNorm{}, rmsGamma: map[string]rmsGamma{}, rotate: map[string]string{}, quant: map[string]*milspec.Operation{}, qw: map[string]*value{},
 		p: &Program{Inputs: map[string]*qnn.Tensor{}, Outputs: map[string]*qnn.Tensor{},
 			InShape: map[string][]int{}, OutShape: map[string][]int{}, Ops: map[string]int{}},
 	}
@@ -95,25 +97,27 @@ type value struct {
 }
 
 type lowerer struct {
-	g       *qnn.Graph
-	weights io.ReaderAt
-	vals    map[string]*value             // MIL values built so far
-	consts  map[string]*milspec.Value     // MIL const operations, built when used as a tensor
-	alias   map[string]string             // identity outputs: the value they pass on
-	outName map[string]string             // MIL values that are the function's outputs: the output's name
-	skip    map[string]bool               // operations folded into another (silu)
-	silu    map[string]string             // real_div outputs that are x / (1 + exp(-x)): their x
-	quant   map[string]*milspec.Operation // constexpr_blockwise_shift_scale outputs: weights in int8 or int4
-	qw      map[string]*value             // quantized weights built
-	ranges  map[string]Range              // the linears' ranges by their weight (RangesFile)
-	mlp     map[string]gatedMLP           // w2's outputs of the MLPs built on integers (findGatedMLP)
-	taps    map[string]convTaps           // the sums of shifted taps built as one DepthWiseConv2d
-	made    map[string]*value             // the function's outputs made so far (CutOps)
-	rms     map[string]rmsNorm            // mul outputs that are a * rsqrt(mean(a * a) + eps) over the last axis
-	form    *rowsForm                     // the operation being built runs over its rows as (1, a, b, C)
-	formed  map[*qnn.Tensor]*value        // values reshaped for a rowsForm, by their tensor
-	p       *Program
-	n       int // helper tensors made so far, for unique names
+	g        *qnn.Graph
+	weights  io.ReaderAt
+	vals     map[string]*value             // MIL values built so far
+	consts   map[string]*milspec.Value     // MIL const operations, built when used as a tensor
+	alias    map[string]string             // identity outputs: the value they pass on
+	outName  map[string]string             // MIL values that are the function's outputs: the output's name
+	skip     map[string]bool               // operations folded into another (silu)
+	silu     map[string]string             // real_div outputs that are x / (1 + exp(-x)): their x
+	quant    map[string]*milspec.Operation // constexpr_blockwise_shift_scale outputs: weights in int8 or int4
+	qw       map[string]*value             // quantized weights built
+	ranges   map[string]Range              // the linears' ranges by their weight (RangesFile)
+	mlp      map[string]gatedMLP           // w2's outputs of the MLPs built on integers (findGatedMLP)
+	taps     map[string]convTaps           // the sums of shifted taps built as one DepthWiseConv2d
+	made     map[string]*value             // the function's outputs made so far (CutOps)
+	rms      map[string]rmsNorm            // mul outputs that are a * rsqrt(mean(a * a) + eps) over the last axis
+	rmsGamma map[string]rmsGamma           // mul outputs that are an RMS norm times a constant of its last axis
+	rotate   map[string]string             // concat outputs that are x's halves turned: their x
+	form     *rowsForm                     // the operation being built runs over its rows as (1, a, b, C)
+	formed   map[*qnn.Tensor]*value        // values reshaped for a rowsForm, by their tensor
+	p        *Program
+	n        int // helper tensors made so far, for unique names
 }
 
 type lowerError struct{ err error }
@@ -160,6 +164,7 @@ func (l *lowerer) lower(fn *milspec.Function, block *milspec.Block, extra []stri
 	l.findGatedMLP(block, producer)
 	l.findConvTaps(block, producer)
 	l.findAbsScaled(block, producer)
+	l.findHeadRules(block, producer)
 	var extras []string
 	for _, e := range extra {
 		if op := producer[e]; op != nil && op.GetType() != "const" && op.GetType() != "identity" && l.outName[e] == "" && !l.skip[e] {
@@ -465,7 +470,11 @@ func (l *lowerer) op(op *milspec.Operation) {
 	}
 	// an elementwise operation over many rows runs over them as (1, a, b, C) (rowsForm)
 	mshape := shape
+	if imageOps[typ] {
+		l.p.ImageRules = true
+	}
 	if f := l.rowsForm(op, typ, name, shape); f != nil {
+		l.p.ImageRules = true
 		l.form, shape = f, f.dims(shape)
 		defer func() { l.form = nil }()
 	}
@@ -485,14 +494,22 @@ func (l *lowerer) op(op *milspec.Operation) {
 		l.node(qtyp, params, in, t)
 		set(t)
 	}
-	if r, ok := l.rms[name]; ok {
+	r, isRMS := l.rms[name]
+	var weighted []byte // an RMS norm's weight built into its gamma (findHeadRules)
+	if g, ok := l.rmsGamma[name]; ok {
+		r, isRMS, weighted = l.rms[g.rms], true, g.gamma
+	}
+	if isRMS {
 		// RmsNorm: the HTP's fp16 mean of squares and rsqrt lose about 1% when the mean is under
 		// fp16's normal range (a head norm's 6e-6)
 		x := l.inForm(l.value(r.x))
 		n := x.shape[len(x.shape)-1]
-		gamma := make([]byte, 2*n)
-		for i := 0; i < n; i++ {
-			binary.LittleEndian.PutUint16(gamma[2*i:], vecops.F16Bits(1))
+		gamma := weighted
+		if gamma == nil {
+			gamma = make([]byte, 2*n)
+			for i := 0; i < n; i++ {
+				binary.LittleEndian.PutUint16(gamma[2*i:], vecops.F16Bits(1))
+			}
 		}
 		g := l.tensor(name+"__gamma", qnn.TensorStatic, []int{n}, gamma)
 		beta := l.tensor(name+"__beta", qnn.TensorStatic, []int{n}, make([]byte, 2*n)) // the HTP's fp16 RmsNorm takes it
@@ -503,6 +520,10 @@ func (l *lowerer) op(op *milspec.Operation) {
 	}
 	if c, ok := l.taps[name]; ok {
 		l.convTaps(name, shape, c, set)
+		return
+	}
+	if x, ok := l.rotate[name]; ok {
+		l.rotateHalf(name, shape, x, set)
 		return
 	}
 	if a, ok := l.silu[name]; ok {

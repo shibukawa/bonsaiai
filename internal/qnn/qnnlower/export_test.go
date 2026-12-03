@@ -19,33 +19,33 @@ func (m *Model) Run() error             { return m.run() }
 func (m *Model) IOBytes() int           { return m.ioBytes() }
 
 // LowerOps lowers the main function of the .mlpackage at path into a graph of b, not finalized,
-// and returns the operations it added by type.
-func LowerOps(b *qnn.Backend, path string) (map[string]int, error) {
+// and returns the operations it added by type and whether it took an image model's rules.
+func LowerOps(b *qnn.Backend, path string) (map[string]int, bool, error) {
 	m, err := mlpackage.ReadModel(path)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	f, err := os.Open(filepath.Join(path, "Data", "com.apple.CoreML", "weights", "weight.bin"))
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer f.Close()
 	ctx, err := b.NewContext()
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer ctx.Close()
 	g, err := ctx.NewGraph("main", graphConfigs()...)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	ranges, err := readRanges(path)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	p, err := lower(g, m.GetMlProgram().GetFunctions()["main"], f, ranges)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	return p.Ops, nil
+	return p.Ops, p.ImageRules, nil
 }

@@ -3,10 +3,12 @@
 package qnnlower
 
 import (
+	"encoding/binary"
 	"fmt"
 
 	"github.com/shibukawa/bonsaiai/internal/milspec"
 	"github.com/shibukawa/bonsaiai/internal/qnn"
+	"github.com/shibukawa/bonsaiai/internal/vecops"
 )
 
 // RowsForm, when true, builds the elementwise operations over many rows in four dimensions
@@ -260,6 +262,7 @@ func (l *lowerer) findAbsScaled(block *milspec.Block, producer map[string]*milsp
 			l.skip[n] = true
 		}
 		l.p.Ops["norms unscaled"]++
+		l.p.ImageRules = true
 	}
 }
 
@@ -286,6 +289,7 @@ func (l *lowerer) copyInput(name string, t *qnn.Tensor, shape []int) *qnn.Tensor
 		l.node("ElementWiseMultiply", nil, []*qnn.Tensor{t, one}, c)
 		return c
 	}
+	l.p.ImageRules = true
 	d := f.dims(shape)
 	r := l.tmp(name+"__rows", d)
 	l.node("Reshape", nil, []*qnn.Tensor{t}, r)
@@ -385,9 +389,201 @@ func (l *lowerer) convLinear(op *milspec.Operation, name string, shape []int, x 
 	y := l.tmp(name+"__conv", d)
 	l.node("Conv2d", []qnn.Param{st, pd}, in, y)
 	l.p.Ops["linears as conv"]++
+	l.p.ImageRules = true
 	t := l.out(name, shape)
 	l.node("Reshape", nil, []*qnn.Tensor{y}, t)
 	set(t)
 	l.formed[t] = &value{t: y, shape: d}
 	return true
+}
+
+// HeadRules, when true, builds a head norm's weight into its RmsNorm and the RoPE's turned halves
+// as one Conv2d (findHeadRules).
+var HeadRules = true
+
+// rmsGamma is an RMS norm (rms, the value findRMSNorm found) times a constant of its last axis,
+// gamma in fp16.
+type rmsGamma struct {
+	rms   string
+	gamma []byte
+}
+
+// findHeadRules finds, over (1, rows, heads, d) of many rows (an image model's attention heads):
+// an RMS norm that only a product with a constant of d reads (RMSNormWith's weight), to build the
+// constant into the RmsNorm's gamma, one pass over the heads fewer; and concat(-x2, x1) of x's
+// halves along d (blocks.ApplyRope's turn) whose steps nothing else reads, to build it as one 1 x 1
+// Conv2d of a constant d x d, where it was two slices, a product and a concat.
+func (l *lowerer) findHeadRules(block *milspec.Block, producer map[string]*milspec.Operation) {
+	if !HeadRules {
+		return
+	}
+	users := map[string][]*milspec.Operation{}
+	for _, op := range block.GetOperations() {
+		for _, a := range op.GetInputs() {
+			for _, b := range a.GetArguments() {
+				if n := b.GetName(); n != "" {
+					users[l.resolve(n)] = append(users[l.resolve(n)], op)
+				}
+			}
+		}
+	}
+	outputs := map[string]bool{}
+	for _, o := range block.GetOutputs() {
+		outputs[l.resolve(o)] = true
+	}
+	arg := func(op *milspec.Operation, key string) string {
+		a := op.GetInputs()[key]
+		if a == nil || len(a.GetArguments()) != 1 {
+			return ""
+		}
+		return l.resolve(a.GetArguments()[0].GetName())
+	}
+	heads := func(shape []int) bool {
+		return len(shape) == 4 && shape[0] == 1 && shape[1] >= rowsFormRows
+	}
+	for _, mul := range block.GetOperations() {
+		if mul.GetType() != "mul" {
+			continue
+		}
+		name := mul.GetOutputs()[0].GetName()
+		shape := shapeOf(mul.GetOutputs()[0].GetType())
+		if !heads(shape) {
+			continue
+		}
+		for _, k := range [][2]string{{"x", "y"}, {"y", "x"}} {
+			rn := arg(mul, k[0])
+			if _, ok := l.rms[rn]; !ok || len(users[rn]) != 1 || outputs[rn] {
+				continue
+			}
+			c, ok := l.consts[arg(mul, k[1])]
+			if !ok {
+				continue
+			}
+			raw, cs := l.decode(c)
+			if numel(cs) != shape[3] {
+				continue
+			}
+			l.rmsGamma[name] = rmsGamma{rms: rn, gamma: raw}
+			l.skip[rn] = true
+			l.p.ImageRules = true
+			break
+		}
+	}
+	for _, cat := range block.GetOperations() {
+		if cat.GetType() != "concat" || l.boolean(cat, "interleave") {
+			continue
+		}
+		name := cat.GetOutputs()[0].GetName()
+		shape := shapeOf(cat.GetOutputs()[0].GetType())
+		if !heads(shape) || axis(l.ints(cat, "axis")[0], 4) != 3 || shape[3]%2 != 0 {
+			continue
+		}
+		vs := cat.GetInputs()["values"].GetArguments()
+		if len(vs) != 2 {
+			continue
+		}
+		neg, s1 := l.resolve(vs[0].GetName()), l.resolve(vs[1].GetName())
+		m := producer[neg]
+		if m == nil || m.GetType() != "mul" || len(users[neg]) != 1 {
+			continue
+		}
+		s2 := arg(m, "x")
+		if c := l.constOf(m, "y"); c == nil || !l.isScalar(c, -1) {
+			continue
+		}
+		p1, p2 := producer[s1], producer[s2]
+		if p1 == nil || p2 == nil || p1.GetType() != "slice_by_index" || p2.GetType() != "slice_by_index" ||
+			len(users[s1]) != 1 || len(users[s2]) != 1 || arg(p1, "x") != arg(p2, "x") {
+			continue
+		}
+		x := arg(p1, "x")
+		xs := shapeOf(p1.GetOutputs()[0].GetType())
+		h := shape[3] / 2
+		b1, ok1 := l.lastBegin(p1, shape, h)
+		b2, ok2 := l.lastBegin(p2, shape, h)
+		if !ok1 || !ok2 || b1 != 0 || b2 != h || xs[3] != h {
+			continue
+		}
+		l.rotate[name] = x
+		for _, n := range []string{neg, s1, s2} {
+			l.skip[n] = true
+		}
+		l.p.ImageRules = true
+	}
+}
+
+// isScalar reports whether the constant c is the one value v.
+func (l *lowerer) isScalar(c *milspec.Value, v float32) bool {
+	raw, shape := l.decode(c)
+	return numel(shape) == 1 && len(raw) == 2 && vecops.F16Value(binary.LittleEndian.Uint16(raw)) == v
+}
+
+// lastBegin is where along the last axis a slice_by_index of x (shape xshape) begins when it takes
+// n of it whole and all of the other axes (stride 1, no squeeze).
+func (l *lowerer) lastBegin(op *milspec.Operation, xshape []int, n int) (int, bool) {
+	r := len(xshape)
+	one := make([]int64, r)
+	for i := range one {
+		one[i] = 1
+	}
+	begin, end, stride := l.ints(op, "begin"), l.ints(op, "end"), l.ints(op, "stride", one...)
+	bm, em, sq := l.bools(op, "begin_mask", r), l.bools(op, "end_mask", r), l.bools(op, "squeeze_mask", r)
+	at := 0
+	for i := 0; i < r; i++ {
+		d := int64(xshape[i])
+		b, e := begin[i], end[i]
+		if bm[i] {
+			b = 0
+		}
+		if em[i] {
+			e = d
+		}
+		if b < 0 {
+			b += d
+		}
+		if e < 0 {
+			e += d
+		}
+		b, e = min(max(b, 0), d), min(max(e, 0), d)
+		if stride[i] != 1 || sq[i] {
+			return 0, false
+		}
+		if i == r-1 {
+			if int(e-b) != n {
+				return 0, false
+			}
+			at = int(b)
+		} else if b != 0 || e != d {
+			return 0, false
+		}
+	}
+	return at, true
+}
+
+// rotateHalf builds concat(-x2, x1) of x's halves along its last axis d (findHeadRules) as the
+// value name: x (1, rows, heads, d) as NHWC through a 1 x 1 Conv2d of the d x d constant that turns
+// the halves.
+func (l *lowerer) rotateHalf(name string, shape []int, xn string, set func(*qnn.Tensor)) {
+	x := l.value(xn)
+	d := shape[3]
+	h := d / 2
+	filter := make([]byte, 2*d*d) // (1, 1, d in, d out)
+	one, neg := vecops.F16Bits(1), vecops.F16Bits(-1)
+	for o := 0; o < d; o++ {
+		if o < h {
+			binary.LittleEndian.PutUint16(filter[2*((o+h)*d+o):], neg)
+		} else {
+			binary.LittleEndian.PutUint16(filter[2*((o-h)*d+o):], one)
+		}
+	}
+	l.n++
+	f := l.tensor(fmt.Sprintf("%s__turn%d", name, l.n), qnn.TensorStatic, []int{1, 1, d, d}, filter)
+	st, err := l.g.ParamU32s("stride", name+"__stride", []uint32{1, 1})
+	l.check(err)
+	pd, err := l.g.ParamU32sShaped("pad_amount", name+"__pad", []uint32{2, 2}, []uint32{0, 0, 0, 0})
+	l.check(err)
+	t := l.out(name, shape)
+	l.node("Conv2d", []qnn.Param{st, pd}, []*qnn.Tensor{x.t, f}, t)
+	l.p.Ops["rope turns as conv"]++
+	set(t)
 }

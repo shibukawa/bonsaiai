@@ -16,6 +16,9 @@ import (
 // layer_norm, conv and upsample_nearest_neighbor. MIL's images are NCHW and the HTP's
 // convolutions NHWC; a conv or an upsampling takes its input to NHWC and its output back.
 
+// imageOps are the operations only the image models' programs have (ImageRulesVersion).
+var imageOps = map[string]bool{"conv": true, "upsample_nearest_neighbor": true, "layer_norm": true, "gelu": true, "silu": true, "tile": true}
+
 func (l *lowerer) str(op *milspec.Operation, key, def string) string {
 	c := l.constOf(op, key)
 	if c == nil {
