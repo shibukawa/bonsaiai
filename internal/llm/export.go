@@ -49,6 +49,9 @@ func StartExport(ctx context.Context, export string) error {
 	if err := MayConvert(ctx, export); err != nil {
 		return err
 	}
+	if Starting != nil {
+		Starting(ctx, export)
+	}
 	if err := os.RemoveAll(export); err != nil {
 		return err
 	}
@@ -225,8 +228,16 @@ func StartProgram(ctx context.Context, program, export string) error {
 	if err := MayConvert(ctx, program); err != nil {
 		return err
 	}
+	if Starting != nil {
+		Starting(ctx, program)
+	}
 	return os.RemoveAll(program)
 }
+
+// Starting, when not nil, is told of an export or program a conversion starts (StartExport,
+// StartProgram) in ctx (internal/chat: the model ctx is for, which its build record is of when
+// models share a folder).
+var Starting func(ctx context.Context, path string)
 
 // HoldsParts reports whether the programs of backend are folders that hold the part files
 // (onnx.PartExt) of what a run reads besides the program: a Core ML package (NAME.mlpackage) and
