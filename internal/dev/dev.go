@@ -68,6 +68,8 @@ var Keys = map[string]string{
 	"moe.prefill":          "0 or cpu: keeps a host's multi-row prefill experts on the CPU instead of offloading hot ones to the Neural Engine",
 	"moe.prefill-min-rows": "N: minimum rows an expert takes in a prefill batch to run on the Neural Engine (24)",
 	"moe.min-ratio":        "R: skips trailing routed experts whose weight is below R times the top expert's",
+	"moe.nocache":          "N (default 2, 0 disables): reads cold experts with layer usage <= N via F_NOCACHE (darwin)",
+	"moe.parallel-shared":  "1: splits Qwen3.5/3.6 shared experts into standalone NPU parts overlapping CPU routed experts",
 	"mxfp4.bench":          "LAYERS: the layers TestTokenTime times; cache or wake: runs that benchmark (internal/mxfp4's tests)",
 }
 

@@ -65,3 +65,11 @@ func dequantF16NEON(dst, w, e, lut *byte, nb int) int
 func dequantF16Kernel(dst, w, e []byte) int {
 	return dequantF16NEON(&dst[0], &w[0], &e[0], &f16Hi[0], len(e))
 }
+
+//go:noescape
+func dequantInt8NEON(dst, w, e, lut *byte, nb int, eMax byte)
+
+func dequantInt8Kernel(dst, w, e []byte, eMax byte) bool {
+	dequantInt8NEON(&dst[0], &w[0], &e[0], &int8ShiftLUT[0][0], len(e), eMax)
+	return true
+}

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/shibukawa/bonsaiai/internal/dev"
 	"github.com/shibukawa/bonsaiai/internal/llm"
 	"github.com/shibukawa/bonsaiai/internal/llm/blocks"
 	"github.com/shibukawa/bonsaiai/internal/llm/experts"
@@ -77,6 +78,9 @@ func (c *MoE) Tensors() map[string][]int {
 // RoutedLayers are every layer (llm.Routed).
 func (c *MoE) RoutedLayers() []int { return llm.LayerRange(0, c.NumLayers) }
 
+// HasSharedExpert reports that Qwen3.5/3.6 MoE layers have a shared expert (llm.SharedRouted).
+func (c *MoE) HasSharedExpert() bool { return true }
+
 // ExpertShape is the experts' sizes.
 func (c *MoE) ExpertShape() experts.Shape {
 	return experts.Shape{Hidden: c.HiddenSize, Inter: c.MoEIntermediate, Experts: c.NumExperts, TopK: c.TopK}
@@ -137,6 +141,9 @@ func (m moeBuilder) Mixer(i int, h *mlpackage.Var) *mlpackage.Var    { return m.
 func (m moeBuilder) DenseFFN(_ int, h *mlpackage.Var) *mlpackage.Var { return h }
 func (m moeBuilder) BeforeAttention(i int, h *mlpackage.Var)         { m.beforeAttention(i, h) }
 func (m moeBuilder) MoEHead(i int, h *mlpackage.Var) *mlpackage.Var  { return m.moeHead(i, h) }
+func (m moeBuilder) SharedExpert(i int, f *mlpackage.Var) *mlpackage.Var {
+	return m.sharedExpert(i, f)
+}
 
 func (m moeBuilder) FinalNorm(h *mlpackage.Var) *mlpackage.Var {
 	return m.norm(h, m.cfg.prefix()+"norm.weight")
@@ -167,16 +174,25 @@ func (m *builder) mixer(i int, h *mlpackage.Var) *mlpackage.Var {
 // router Qwen3_5MoeTopKRouter's weight in fp16: the choice of the experts turns on small
 // differences of the logits), and returns h plus the shared expert's output times the sigmoid of
 // its gate, to which the host adds the routed experts' output (moe_o_N).
+func (m *builder) sharedExpert(i int, f *mlpackage.Var) *mlpackage.Var {
+	p := m.layer(i) + "mlp."
+	c := m.cfg
+	sh := m.SiLU(m.Linear(f, p+"shared_expert.gate_proj.weight", "", c.SharedIntermediate))
+	sh = m.Op("mul", map[string]any{"x": sh, "y": m.Linear(f, p+"shared_expert.up_proj.weight", "", c.SharedIntermediate)}, sh.Shape...)
+	sh = m.Linear(sh, p+"shared_expert.down_proj.weight", "", m.d)
+	g := m.Op("sigmoid", map[string]any{"x": m.F16Linear(f, p+"shared_expert_gate.weight", "", 1)}, 1, m.seq, 1)
+	return m.Op("mul", map[string]any{"x": sh, "y": g}, sh.Shape...)
+}
+
 func (m *builder) moeHead(i int, h *mlpackage.Var) *mlpackage.Var {
 	p := m.layer(i) + "mlp."
 	c := m.cfg
 	f := m.norm(h, m.layer(i)+"post_attention_layernorm.weight")
 	m.EmitMoERouter(i, f, p+"gate.weight", "", c.NumExperts)
-	sh := m.SiLU(m.Linear(f, p+"shared_expert.gate_proj.weight", "", c.SharedIntermediate))
-	sh = m.Op("mul", map[string]any{"x": sh, "y": m.Linear(f, p+"shared_expert.up_proj.weight", "", c.SharedIntermediate)}, sh.Shape...)
-	sh = m.Linear(sh, p+"shared_expert.down_proj.weight", "", m.d)
-	g := m.Op("sigmoid", map[string]any{"x": m.F16Linear(f, p+"shared_expert_gate.weight", "", 1)}, 1, m.seq, 1)
-	sh = m.Op("mul", map[string]any{"x": sh, "y": g}, sh.Shape...)
+	if dev.On("moe.parallel-shared") {
+		return h
+	}
+	sh := m.sharedExpert(i, f)
 	return m.Op("add", map[string]any{"x": h, "y": sh}, h.Shape...)
 }
 

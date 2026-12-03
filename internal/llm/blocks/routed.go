@@ -29,6 +29,12 @@ type RoutedBuilder interface {
 	FinalNorm(h *mlpackage.Var) *mlpackage.Var
 }
 
+// SharedRoutedBuilder is an optional interface implemented by a RoutedBuilder whose shared expert
+// can be built as a standalone NPU part (llm.SharedExpert).
+type SharedRoutedBuilder interface {
+	SharedExpert(layer int, f *mlpackage.Var) *mlpackage.Var
+}
+
 // NormalizeRoutedOptions fills default quantization options, resolves opts.Layers, validates common
 // Paged/LastRow/NoLayers invariants for a llm.Routed model, and reports whether the part is layer 0
 // up to its router (first) or the post-attention half of a host-paged routed layer (afterAttn).
@@ -43,9 +49,10 @@ func NormalizeRoutedOptions(name string, opts *llm.Options, numLayers int, defau
 		opts.FormatFor = append(append([]string(nil), defaultFormats...), opts.FormatFor...)
 	}
 	noLayers := opts.Layers == llm.NoLayers
+	sharedExpert := opts.Layers == llm.SharedExpert
 	first = noLayers && opts.Start == 0 && isRouted(0)
 	afterAttn = noLayers && !first
-	if !noLayers && (opts.Layers <= 0 || opts.Start+opts.Layers > numLayers) {
+	if !noLayers && !sharedExpert && (opts.Layers <= 0 || opts.Start+opts.Layers > numLayers) {
 		opts.Layers = numLayers - opts.Start
 	}
 	if opts.Paged > 0 && opts.Cache <= 0 {
@@ -70,6 +77,13 @@ func BuildRouted[B RoutedBuilder](m B, first, afterAttn bool, seq, hidden, numLa
 		h := x
 		var y *mlpackage.Var
 		switch {
+		case opts.Layers == llm.SharedExpert:
+			sb, ok := any(m).(SharedRoutedBuilder)
+			if !ok {
+				g.Fail("shared expert part requested for a builder without SharedExpert")
+			}
+			f := g.Input(fmt.Sprintf("moe_x_%d", start), 1, seq, hidden)
+			y = g.IdentityY(g.Op("add", map[string]any{"x": h, "y": sb.SharedExpert(start, f)}, h.Shape...))
 		case first:
 			y = g.IdentityY(m.MoEHead(0, m.Mixer(0, h)))
 		case afterAttn:

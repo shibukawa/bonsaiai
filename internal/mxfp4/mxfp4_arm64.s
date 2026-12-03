@@ -532,3 +532,43 @@ df16loop:
 df16done:
 	MOVD R7, ret+40(FP)
 	RET
+
+// func dequantInt8NEON(dst, w, e, lut *byte, nb int, eMax byte)
+// Unpacks MXFP4 blocks directly to per-row signed int8 using 7x16-byte shift LUTs.
+TEXT ·dequantInt8NEON(SB), NOSPLIT, $0-41
+	MOVD dst+0(FP), R0
+	MOVD w+8(FP), R1
+	MOVD e+16(FP), R2
+	MOVD lut+24(FP), R3
+	MOVD nb+32(FP), R4
+	MOVBU eMax+40(FP), R5
+	CBZ R4, di8done
+	VMOVI $15, V31.B16
+	VMOVI $0, V28.B16
+	VMOVI $0, V29.B16
+di8loop:
+	MOVBU.P 1(R2), R6
+	SUB R6, R5, R6
+	CMP $7, R6
+	BHS di8zero
+	LSL $4, R6, R6
+	ADD R6, R3, R8
+	VLD1 (R8), [V30.B16]
+	VLD1.P 16(R1), [V0.B16]
+	VAND V31.B16, V0.B16, V1.B16
+	VUSHR $4, V0.B16, V2.B16
+	VTBL V1.B16, [V30.B16], V1.B16
+	VTBL V2.B16, [V30.B16], V2.B16
+	ZIP1B(2, 1, 3)
+	ZIP2B(2, 1, 4)
+	VST1.P [V3.B16, V4.B16], 32(R0)
+	SUB $1, R4, R4
+	CBNZ R4, di8loop
+	RET
+di8zero:
+	ADD $16, R1, R1
+	VST1.P [V28.B16, V29.B16], 32(R0)
+	SUB $1, R4, R4
+	CBNZ R4, di8loop
+di8done:
+	RET
