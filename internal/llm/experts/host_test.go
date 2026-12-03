@@ -104,7 +104,7 @@ func TestHostGptOss(t *testing.T) {
 
 // writeHost writes a small checkpoint of MXFP4 experts (random blocks, scales around 2^-6) of L
 // layers, with biases or without, and returns its record.
-func writeHost(t *testing.T, sh Shape, L int, act Act, bias bool) *HostRecord {
+func writeHost(t testing.TB, sh Shape, L int, act Act, bias bool) *HostRecord {
 	t.Helper()
 	r := rand.New(rand.NewPCG(7, 8))
 	E, H, I := sh.Experts, sh.Hidden, sh.Inter
