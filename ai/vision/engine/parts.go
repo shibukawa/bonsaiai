@@ -85,6 +85,9 @@ func (c cnn[T]) parts(e airole.PrepareEnv) ([]airole.Part, error) {
 			tool := "iron_onnxcnn.py"
 			dir := ironcnn.Dir(e.Base.Name)
 			parts := chat.AMDPinnedParts(e.Ctx, e.Base, filepath.Base(dir), isDir) // models.yaml's pin: no recipe read
+			if parts != nil && c.npuWhole != nil {
+				return parts, nil // a pinned export holds what the run reads: no ONNX file
+			}
 			if parts == nil {
 				parts = chat.AMDParts(e.Ctx, chat.ExportKind(tool), chat.PinnedRecipe(e.Base, tool, c.version), dir)
 			}
@@ -362,6 +365,9 @@ func partsSegment(e airole.PrepareEnv) ([]airole.Part, error) {
 			tool := "iron_efficientsam.py"
 			dir := ironcnn.Dir(e.Base.Name)
 			parts := chat.AMDPinnedParts(ctx, e.Base, filepath.Base(dir), isDir) // models.yaml's pin: no recipe read
+			if parts != nil {
+				return parts, nil // a pinned export holds the decoder: no ONNX file
+			}
 			if parts == nil {
 				parts = chat.AMDParts(ctx, chat.ExportKind(tool), chat.PinnedRecipe(e.Base, tool, segment.ExportVersion), dir)
 			}

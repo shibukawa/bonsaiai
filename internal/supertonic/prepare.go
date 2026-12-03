@@ -330,7 +330,14 @@ func checkSHA(path, want string) error {
 // they hold is ErrTooLong), or on AMD's NPU the export c.AMD, or its graphs on the CPU with ONNX
 // Runtime without them.
 func Load(ctx context.Context, c Config) (*Synth, error) {
-	ix, err := LoadIndexer(filepath.Join(c.Dir, "onnx", "unicode_indexer.json"))
+	if c.AMD != "" && AMDWhole(c.AMD) {
+		c.Dir = c.AMD // the indexer and the voices are in the export (writeAMDBundle)
+	}
+	indexer := filepath.Join(c.Dir, "onnx", amdIndexerFile)
+	if c.Dir == c.AMD {
+		indexer = filepath.Join(c.Dir, amdIndexerFile)
+	}
+	ix, err := LoadIndexer(indexer)
 	if err != nil {
 		return nil, err
 	}

@@ -255,8 +255,22 @@ type Estimator struct {
 }
 
 // ExportVersion is the version of ExportNPU's exports (a key of the shared layers: chat.PinnedRecipe),
-// bumped by hand when what it passes iron_onnxcnn.py (its recipe's options, the outputs) changes.
-const ExportVersion = 1
+// bumped by hand when what it passes iron_onnxcnn.py (its recipe's options, the outputs) or writes
+// beside its export changes. 2: the host's part of the graph in the export (NPUHostPart), so that a
+// run reads no ONNX file (2026-12-04).
+const ExportVersion = 2
+
+// NPUHostPart is the part file (onnx.PartExt) in an export of ExportNPU (dir): the part of the
+// graph the host evaluates from the head's convolutions the NPU gives to the people, mapped by
+// OpenNPU in place of the ONNX file.
+func NPUHostPart(dir string) string { return filepath.Join(dir, "host"+onnx.PartExt) }
+
+// NPUWhole reports whether the export at dir holds the host's part of the graph (NPUHostPart): it
+// runs without the ONNX file.
+func NPUWhole(dir string) bool {
+	_, err := os.Stat(NPUHostPart(dir))
+	return err == nil
+}
 
 // ExportNPU makes the export of tools/amd/iron_onnxcnn.py of the ONNX file model in out with
 // IRON's python (chat.IRONPython): the network from the image to the head's convolutions
@@ -267,16 +281,20 @@ func ExportNPU(ctx context.Context, python []string, name, model, out string, lo
 	if err != nil {
 		return err
 	}
-	return ironcnn.Make(ctx, python, name, model, out, Size, ironcnn.LastConvs(g), log)
+	convs := ironcnn.LastConvs(g)
+	if err := ironcnn.Make(ctx, python, name, model, out, Size, convs, log); err != nil {
+		return err
+	}
+	// what the host evaluates after the NPU, from the head's convolutions to the people
+	if err := onnx.WritePart(NPUHostPart(out), onnx.Part{Graph: g.Subgraph(convs, outputs)}); err != nil {
+		return fmt.Errorf("pose: %w", err)
+	}
+	return nil
 }
 
 // OpenNPU loads an export of ExportNPU (dir) onto dev, and the ONNX file model for the host's
 // part: from the head's convolutions to the people.
 func OpenNPU(ctx context.Context, dev *bonsaiai.Device, dir, model string) (*Estimator, error) {
-	g, err := onnx.LoadLazy(model)
-	if err != nil {
-		return nil, err
-	}
 	x, err := ironcnn.Read(dir)
 	if err != nil {
 		return nil, err
@@ -284,7 +302,23 @@ func OpenNPU(ctx context.Context, dev *bonsaiai.Device, dir, model string) (*Est
 	if x.Width != Size || x.Height != Size {
 		return nil, fmt.Errorf("pose: %s is for %dx%d, not %dx%d", dir, x.Width, x.Height, Size, Size)
 	}
-	want := ironcnn.LastConvs(g)
+	// the host's part from the export (mapped), else from the ONNX file (an export of before it)
+	var g *onnx.Graph
+	var want []string
+	if part, perr := onnx.ReadPart(NPUHostPart(dir)); perr == nil && part.Graph != nil {
+		g = part.Graph
+		for _, in := range g.Inputs {
+			want = append(want, in.Name)
+		}
+	} else {
+		if model == "" {
+			return nil, fmt.Errorf("pose: %s has no host's part (%v), and no ONNX file is given", dir, perr)
+		}
+		if g, err = onnx.LoadLazy(model); err != nil {
+			return nil, err
+		}
+		want = ironcnn.LastConvs(g)
+	}
 	if len(want) != len(x.Outputs) {
 		return nil, fmt.Errorf("pose: %s gives %d values, not the %d of RTMO's head", dir, len(x.Outputs), len(want))
 	}

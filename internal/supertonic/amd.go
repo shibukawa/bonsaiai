@@ -8,12 +8,14 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/shibukawa/bonsaiai"
 	"github.com/shibukawa/bonsaiai/internal/cache"
 	"github.com/shibukawa/bonsaiai/internal/chat"
 	"github.com/shibukawa/bonsaiai/internal/llm/iron"
+	"github.com/shibukawa/bonsaiai/internal/onnx"
 	"github.com/shibukawa/bonsaiai/internal/recipe"
 	"github.com/shibukawa/bonsaiai/internal/safetensors"
 	"github.com/shibukawa/bonsaiai/internal/vecops"
@@ -28,8 +30,105 @@ const AMDTool = "iron_supertonic.py"
 
 // AMDExportVersion is the version of PrepareAMD's exports (a key of the shared layers:
 // chat.PinnedRecipe), raised by hand when what PrepareAMD passes AMDTool changes.
-// 2: the text encoder and the duration predictor too
-const AMDExportVersion = 2
+// 2: the text encoder and the duration predictor too; 3: what the run reads of the repository
+// beside the graphs in the export (writeAMDBundle), so that it reads no ONNX file (2026-12-04)
+const AMDExportVersion = 3
+
+// The files of the repository a run on AMD's NPU reads beside the graphs, in the export
+// (writeAMDBundle): the text's tables of the duration predictor's and the text encoder's ONNX
+// files (a part file, mapped), the character indexer and the voices, as they are.
+const (
+	amdTablesFile  = "tables" + onnx.PartExt
+	amdIndexerFile = "unicode_indexer.json"
+	amdVoicesDir   = "voice_styles"
+)
+
+// AMDWhole reports whether the export at dir holds what a run reads of the repository besides its
+// graphs (writeAMDBundle): it runs without the repository's files.
+func AMDWhole(dir string) bool {
+	for _, f := range []string{amdTablesFile, amdIndexerFile, filepath.Join(amdVoicesDir, Voices[0]+".json")} {
+		if _, err := os.Stat(filepath.Join(dir, f)); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
+// amdInputs are the repository's files PrepareAMD reads to make its export: the graphs, the
+// constants, the indexer and the voices (files, Voices).
+func amdInputs() []string {
+	var out []string
+	for f := range files {
+		out = append(out, f)
+	}
+	slices.Sort(out)
+	for _, v := range Voices {
+		out = append(out, "voice_styles/"+v+".json")
+	}
+	return out
+}
+
+// writeAMDBundle writes in the export out what a run reads of the repository at repo (its
+// directory) beside the graphs: the duration predictor's and the text encoder's tables in one
+// part file, the character indexer and the voices.
+func writeAMDBundle(repo, out string) error {
+	tensors := map[string]*onnx.Tensor{}
+	for _, t := range []struct {
+		graph, name string
+		width       int
+	}{{Graphs.Duration, dpTable, dpWidth}, {Graphs.Encoder, encTable, TextDim}} {
+		g, err := onnx.Load(filepath.Join(repo, "onnx", t.graph))
+		if err != nil {
+			return err
+		}
+		x := g.Init[t.name]
+		if x == nil || len(x.Shape) != 2 || x.Shape[1] != t.width {
+			return fmt.Errorf("supertonic: no table %s of %d columns in %s: not the graph of models.yaml's revision", t.name, t.width, t.graph)
+		}
+		tensors[t.name] = x
+	}
+	if err := onnx.WritePart(filepath.Join(out, amdTablesFile), onnx.Part{Tensors: tensors}); err != nil {
+		return err
+	}
+	copyFile := func(from, to string) error {
+		b, err := os.ReadFile(from)
+		if err != nil {
+			return err
+		}
+		if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
+			return err
+		}
+		return os.WriteFile(to, b, 0o644)
+	}
+	if err := copyFile(filepath.Join(repo, "onnx", amdIndexerFile), filepath.Join(out, amdIndexerFile)); err != nil {
+		return err
+	}
+	for _, v := range Voices {
+		if err := copyFile(filepath.Join(repo, "voice_styles", v+".json"), filepath.Join(out, amdVoicesDir, v+".json")); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// amdTable is the table name of width columns of the export dir's part file (writeAMDBundle),
+// else of the repository's graph at path (an export of before it).
+func amdTable(dir, path, name string, width int) ([]float32, error) {
+	p, err := onnx.ReadPart(filepath.Join(dir, amdTablesFile))
+	if err != nil {
+		return table(path, name, width)
+	}
+	t := p.Tensors[name]
+	if t == nil || len(t.Shape) != 2 || t.Shape[1] != width {
+		return nil, fmt.Errorf("supertonic: %s has no table %s of %d columns", filepath.Join(dir, amdTablesFile), name, width)
+	}
+	v := t.Values()
+	out := make([]float32, len(v))
+	for i, x := range v {
+		out[i] = float32(x)
+	}
+	return out, nil
+}
 
 // AMDFiles are the repository's files AMDTool reads.
 var AMDFiles = []string{"onnx/" + Graphs.Estimator, "onnx/" + Graphs.Vocoder, "onnx/" + Graphs.Encoder, "onnx/" + Graphs.Duration}
@@ -127,9 +226,10 @@ func PrepareAMD(ctx context.Context, m chat.Model, log io.Writer) (string, error
 				m.Name, out, err, chat.IRONEnv)
 		}
 		fmt.Fprintf(log, "%s: no export for AMD's NPU here or in the sources; exporting its graphs with IRON\n", m.Name)
-		want := make([]chat.File, len(AMDFiles))
-		for i, f := range AMDFiles {
-			want[i] = chat.File{Repo: m.Repo, Name: f}
+		// the graphs AMDTool reads, and what the run reads beside them (writeAMDBundle)
+		var want []chat.File
+		for _, f := range amdInputs() {
+			want = append(want, chat.File{Repo: m.Repo, Name: f})
 		}
 		if err := chat.FetchFiles(ctx, want, log); err != nil {
 			return err
@@ -139,7 +239,10 @@ func PrepareAMD(ctx context.Context, m chat.Model, log io.Writer) (string, error
 			sizes = append(sizes, fmt.Sprintf("%dx%d", s.T, s.L))
 		}
 		vars := map[string][]string{recipe.In: {filepath.Join(chat.RepoDir(m.Repo), "onnx")}, recipe.Sizes: sizes}
-		return chat.RunAMDRecipe(ctx, python, m, vars, out, log, AMDTool)
+		if err := chat.RunAMDRecipe(ctx, python, m, vars, out, log, AMDTool); err != nil {
+			return err
+		}
+		return writeAMDBundle(chat.RepoDir(m.Repo), out)
 	})
 	if err != nil {
 		return "", err

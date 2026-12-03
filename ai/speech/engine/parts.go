@@ -240,6 +240,10 @@ func partsSupertonic(e airole.PrepareEnv) ([]airole.Part, error) {
 	case cpu:
 		return parts, nil
 	case e.NPU.AMD():
+		// a pinned export holds what the run reads of the repository: no file of it downloaded
+		if pinned := chat.AMDPinnedParts(e.Ctx, e.Base, supertonic.AMDExportName(e.Base.Name), supertonic.IsIronExport); pinned != nil {
+			return pinned, nil
+		}
 		return append(parts, amdParts(e.Ctx, e.Base, supertonic.AMDExportName(e.Base.Name), supertonic.AMDTool,
 			chat.PinnedRecipe(e.Base, supertonic.AMDTool, supertonic.AMDExportVersion), supertonic.IsIronExport, nil)...), nil
 	case !llm.AppleFormat(e.NPU.Format):

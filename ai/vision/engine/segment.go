@@ -65,8 +65,17 @@ func prepareSegment(e airole.PrepareEnv) (f airole.Files, err error) {
 	have := func(dir string) error { _, err := os.Stat(filepath.Join(dir, "model.json")); return err }
 	export := imagedev.AMDFirstRunExport(e.Ctx, e.Base, flag, false, logf(e.Log), e.Log, have, "iron_efficientsam.py", segment.ExportVersion, fetchEnc,
 		func(python []string, model, dir string) error {
-			return segment.ExportNPU(e.Ctx, python, e.Base.Name, model, dir, e.Log)
+			_, dec, err := segment.Fetch(e.Ctx, s)
+			if err != nil {
+				return err
+			}
+			return segment.ExportNPU(e.Ctx, python, e.Base.Name, model, dec, dir, e.Log)
 		})
+	if export != "" && segment.NPUWhole(export) {
+		// the export holds the decoder: no ONNX file (the original's) downloaded
+		f.Set("export", export)
+		return f, nil
+	}
 	if export == "" && !imagedev.ProgramDevice(m, e.NPU.Vendor, flag) {
 		// the CPU: the encoder's Core ML package with the decoder's part file made before
 		// (bonsaiai-dev models package MODEL/coreml), here or in the shared layers, on bonsaiai's own

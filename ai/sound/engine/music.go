@@ -56,18 +56,24 @@ func prepareMusic(e airole.PrepareEnv) (f airole.Files, err error) {
 			return f, err
 		}
 	}
+	var iron, bundle string
+	if amd {
+		// the export is the model's of the definitions: a weight format of the language
+		// model does not change the decoder. It holds what the host reads of the repository
+		// (music.AMDWhole): none of its files downloaded then
+		if iron, err = music.PrepareAMD(chat.WithModel(e.Ctx, e.Base), e.Base, e.Log); err != nil {
+			return f, err
+		}
+		if music.AMDWhole(iron) {
+			bundle = iron
+		}
+	}
 	p, err := music.Prepare(e.Ctx, music.Setup{Name: e.Model.Name, Dir: e.Dir, Repo: e.Model.Source(), Format: e.Model.Settings["format"],
-		Backend: backend, Log: e.Log, Text: true, AudioStyle: true, Encoder: true})
+		Backend: backend, Log: e.Log, Text: true, AudioStyle: true, Encoder: true, Bundle: bundle})
 	if err != nil {
 		return f, err
 	}
-	if amd {
-		// the export is the model's of the definitions: a weight format of the language
-		// model does not change the decoder
-		if p.IronDecoder, err = music.PrepareAMD(chat.WithModel(e.Ctx, e.Base), e.Base, e.Log); err != nil {
-			return f, err
-		}
-	}
+	p.IronDecoder = iron
 	for name, path := range musicPaths(&p) {
 		f.Set(name, *path)
 	}

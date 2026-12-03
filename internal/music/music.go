@@ -119,6 +119,10 @@ type Setup struct {
 	// Text prepares MusicCoCa's text side (styles from texts), AudioStyle its audio side
 	// (styles from audio), Encoder SpectroStream's encoder (continuing a clip).
 	Text, AudioStyle, Encoder bool
+	// Bundle is, on AMD's NPU, the export of PrepareAMD that holds what the host reads of the
+	// repository (AMDWhole): the Core ML packages are taken (pinned, or converted from the
+	// repository's files, downloaded then) and the host's files are the export's.
+	Bundle string
 }
 
 // Paths are the files and programs of a prepared model ("" for the parts not prepared).
@@ -166,6 +170,9 @@ func (s Setup) files() []string {
 // returns.
 func Prepare(ctx context.Context, s Setup) (Paths, error) {
 	p, err := prepare(ctx, s)
+	if s.Bundle != "" {
+		UseAMDBundle(s.Bundle, &p)
+	}
 	if s.Backend == llm.BackendCoreAI {
 		for _, path := range []*string{&p.Checkpoint, &p.TextEncoder, &p.MusicEncoder, &p.EncoderWeights} {
 			if _, serr := os.Stat(*path); serr != nil {
@@ -205,8 +212,10 @@ func prepare(ctx context.Context, s Setup) (Paths, error) {
 		}
 		return chat.FetchFiles(ctx, want, log)
 	}
-	if err := fetch(false); err != nil {
-		return p, err
+	if s.Bundle == "" { // the export holds what the host reads (UseAMDBundle)
+		if err := fetch(false); err != nil {
+			return p, err
+		}
 	}
 	if err := os.MkdirAll(s.Dir, 0o755); err != nil {
 		return p, err
@@ -347,8 +356,10 @@ func prepare(ctx context.Context, s Setup) (Paths, error) {
 				// beside them (the text side's table, the music side's patches), which their
 				// conversion writes: written from the TensorFlow Lite model (downloaded above),
 				// the package not converted again
-				if err := writeSide(c.path, p); err != nil {
-					return p, err
+				if s.Bundle == "" { // else the export's (UseAMDBundle)
+					if err := writeSide(c.path, p); err != nil {
+						return p, err
+					}
 				}
 				continue
 			}
@@ -826,4 +837,36 @@ func writeSide(path string, p Paths) error {
 		return fmt.Errorf("music: %s: %w", filepath.Base(side), err)
 	}
 	return nil
+}
+
+// The files of an export of PrepareAMD the host reads beside the Core ML packages
+// (writeAMDBundle): the checkpoint's tensors it reads (HostFile), MusicCoCa's TensorFlow Lite models
+// it runs converted (hostPart: the mapper, the quantizer, the audio preprocessor), the text's
+// SentencePiece model as it is, the text encoder's table and the music encoder's patches.
+const (
+	amdTableFile   = "musiccoca-text.table"
+	amdPatchesFile = "musiccoca-music.patches"
+)
+
+// amdBundle are the files of an export of PrepareAMD that writeAMDBundle writes, by the path of
+// Paths they stand for.
+func amdBundle(dir string) map[string]string {
+	return map[string]string{
+		"host":               filepath.Join(dir, HostFile),
+		"mapper":             hostPart(dir, TextFiles[1]),
+		"quantizer":          hostPart(dir, TextFiles[2]),
+		"audio-preprocessor": hostPart(dir, AudioStyleFiles[0]),
+		"spm":                filepath.Join(dir, path.Base(TextFiles[3])),
+		"text-table":         filepath.Join(dir, amdTableFile),
+		"music-patches":      filepath.Join(dir, amdPatchesFile),
+	}
+}
+
+// UseAMDBundle points p's files the host reads at the export dir's (AMDWhole), and leaves out the
+// repository's files only a conversion reads.
+func UseAMDBundle(dir string, p *Paths) {
+	b := amdBundle(dir)
+	p.Host, p.Mapper, p.Quantizer, p.AudioPreprocessor = b["host"], b["mapper"], b["quantizer"], b["audio-preprocessor"]
+	p.SPM, p.TextTable, p.MusicPatches = b["spm"], b["text-table"], b["music-patches"]
+	p.Checkpoint, p.TextEncoder, p.MusicEncoder, p.EncoderWeights = "", "", "", ""
 }

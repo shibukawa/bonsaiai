@@ -67,7 +67,11 @@ func init() {
 		dir, err := ironcnn.FirstRunExport(e.Ctx, m, "iron_efficientsam.py", segment.ExportVersion, have,
 			func() (string, error) { enc, _, err := segment.Fetch(e.Ctx, setup); return enc, err },
 			func(python []string, model, dir string) error {
-				return segment.ExportNPU(e.Ctx, python, m.Name, model, dir, e.Log)
+				_, dec, err := segment.Fetch(e.Ctx, setup)
+				if err != nil {
+					return err
+				}
+				return segment.ExportNPU(e.Ctx, python, m.Name, model, dec, dir, e.Log)
 			}, e.Log)
 		f.Set("export", dir)
 		return err

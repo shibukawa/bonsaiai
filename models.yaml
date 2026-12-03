@@ -790,7 +790,7 @@ models:
     from: hf:Supertone/supertonic-3@3cadd1ee6394adea1bd021217a0e650ede09a323
     exports:
       amd-xdna2:
-        supertonic-3.amd-npu2: v2 sha256:8e8829ddebd0a5ffe990549d9f7b23d1794cb843f93c4412c7a60e817f2edf9c
+        supertonic-3.amd-npu2: v3 sha256:ddce17c1ce3d894b1e0d8566c9b065cd527641387c09080ef3bf39715bb1d029
       coreml:
         duration/t128: supertonic3-r4-duration-t128-fp16.mlpackage/v5 sha256:c4092e11638957c146ab42912348606807a7857c501e9056f039f8aa3dd7d524
         duration/t256: supertonic3-r4-duration-t256-fp16.mlpackage/v5 sha256:95e7ca4d3cd46cc74ad4952b333870157bea2a977bd03fbf7da8e2cc5294c029
@@ -887,7 +887,7 @@ models:
     from: hf:Xenova/RTMO-s@d8c526187f341d287753831c9c8b1ecc4855bba1
     exports:
       amd-xdna2:
-        rtmo-s.amd-npu2: v2 sha256:ce0935c443e48213fa3f2f86a93eb046b2c36f043fc015c9e470e1561375b389
+        rtmo-s.amd-npu2: v3 sha256:4c891ed44c2d922dc4532b5f105b0d324451b5f8c9f0ed2d1f8817c0d6afa390
       coreai:
         640x640: rtmo-r2-fp16-640.coreai/v5 sha256:21c7265cf7d133388b9e4fa93a628f9661ba08b54ce8eec6d3bfafa5a135f3f6
       coreml:
@@ -1052,7 +1052,7 @@ models:
     from: hf:google/magenta-realtime-2@010aa0dcb0dfd27b24f0ad07b4dad63e8f9521cc
     exports:
       amd-xdna2:
-        magenta-realtime-2-small.amd-npu2: v2 sha256:d8cb14695922f3ca870a2801d8f83b0d1e29e1a4cff3278b8bf4da666542219b
+        magenta-realtime-2-small.amd-npu2: v3 sha256:0e97be6f90e5dc434a78b39105ee3eedd1bce1dff3b11be20d8c0012a4891b89
       coreai:
         decoder: mrt2-spectrostream-decoder-t41-r4-fp16.coreai/v5 sha256:25aea42e1fbbe780026c25fd7f56658e5d6341afbb563f556a6103f686ef290a
         encoder: mrt2-spectrostream-encoder-t41-r4-fp16.coreai/v5 sha256:bfd08ff5d35cb37b108c3a7f13e0f3897a3df67ef75306792d2eec9e53351bb6
@@ -1762,7 +1762,7 @@ models:
     from: hf:yunyangx/EfficientSAM@1cf49585c39567bfc49e991ab8eb31f491ad4877
     exports:
       amd-xdna2:
-        efficientsam-ti.amd-npu2: v2 sha256:5ec385fb8b2c18f1782d5001c66a21d4a2f062e669c8db458d63250d30d7485d
+        efficientsam-ti.amd-npu2: v3 sha256:4b03a73907a458cb9935840adc20ed7b37ae36b860eb63c72b9588f234e4277a
       coreai:
         encoder: efficientsam_ti_encoder-r1-fp16-1024.coreai/v5 sha256:f1353529f063bed857c7a95aabae108f5680f64edabf052b4640411cd566ac28
       coreml:
@@ -1781,7 +1781,7 @@ models:
   EfficientSAM-S:
     exports:
       amd-xdna2:
-        efficientsam-s.amd-npu2: v2 sha256:4183513f65acfe022aad726b159a9824107b67f5181824d5977101e80f7c90ae
+        efficientsam-s.amd-npu2: v3 sha256:f6d7158b9da9cd6b528a83fdbb2f0c5d736c41b61bc8d3a247574f5a62b59dcf
       coreai:
         encoder: efficientsam_s_encoder-r1-fp16-1024.coreai/v5 sha256:80687380d3c5b97c3cc1c8c8fff6c18d419abd6af4b5f923fd86bf96c9b4e630
       coreml:

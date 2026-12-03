@@ -34,7 +34,7 @@ func pinTakes(pin Pin, e shared.Entry) bool {
 // it as its recipe says.
 func AMDPinned(ctx context.Context, m Model, name string, have func(dir string) bool, log io.Writer) (string, error) {
 	pin, ok := PinOf(m, cache.AMDTarget, name)
-	if !ok {
+	if !ok || !pinOfVersion(m, pin) {
 		return "", nil
 	}
 	if log == nil {
@@ -87,7 +87,7 @@ func AMDPinned(ctx context.Context, m Model, name string, have func(dir string) 
 // when m pins no export of that name or no source has it.
 func AMDPinnedParts(ctx context.Context, m Model, name string, have func(dir string) bool) []airole.Part {
 	pin, ok := PinOf(m, cache.AMDTarget, name)
-	if !ok {
+	if !ok || !pinOfVersion(m, pin) {
 		return nil
 	}
 	for _, r := range cache.ExportRoots() {
@@ -107,6 +107,15 @@ func AMDPinnedParts(ctx context.Context, m Model, name string, have func(dir str
 		}
 	}
 	return nil
+}
+
+// pinOfVersion reports whether pin is of the version of AMD's exports m's definitions give
+// (Targets, the recipe's on a machine that builds), or m's definitions give none (a run that reads
+// no recipe takes the pin whatever its folder). A pin of another version is passed by: the export
+// of the version is made (a builder raising it) or fetched as the recipe says.
+func pinOfVersion(m Model, pin Pin) bool {
+	v := m.Targets[cache.AMDTarget]
+	return v == 0 || pin.OfVersion(v)
 }
 
 // AMDRunName is the name of the export for AMD's NPU that model m (as its machine runs it:

@@ -302,10 +302,6 @@ func prepareSupertonic(e airole.PrepareEnv) (f airole.Files, err error) {
 		// programs run all on the Neural Engine (measured on M2: 80 times real time)
 		backend = llm.BackendCoreML
 	}
-	c, err := supertonic.Prepare(e.Ctx, supertonic.Setup{Name: e.Base.Name, Repo: e.Model.Source(), Dir: e.Dir, Backend: backend, Log: e.Log})
-	if err != nil {
-		return f, err
-	}
 	if amd {
 		dir, err := supertonic.PrepareAMD(e.Ctx, e.Base, e.Log)
 		if err != nil {
@@ -313,6 +309,15 @@ func prepareSupertonic(e airole.PrepareEnv) (f airole.Files, err error) {
 		}
 		iron.ShareExport(dir, logf(e.Log))
 		f.Set("amd", dir)
+		if supertonic.AMDWhole(dir) {
+			// the export holds what the run reads of the repository: none of its files downloaded
+			f.Set("supertonic", dir)
+			return f, nil
+		}
+	}
+	c, err := supertonic.Prepare(e.Ctx, supertonic.Setup{Name: e.Base.Name, Repo: e.Model.Source(), Dir: e.Dir, Backend: backend, Log: e.Log})
+	if err != nil {
+		return f, err
 	}
 	f.Set("supertonic", c.Dir)
 	f.Set("durations", c.Durations...)

@@ -940,7 +940,8 @@ models:
       # (2026-12-01)
       code: [internal/supertonic, "!internal/supertonic/parts.go", internal/onnx]
     amd:
-      version: 2
+      # (3: the text's tables, the indexer and the voices in the export (writeAMDBundle): a run reads no file of the repository, 2026-12-04)
+      version: 3
       # (version 2: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
       # {in} the repository's onnx/; the sizes of supertonic.Sizes (T x L)
       script: iron_supertonic.py
@@ -979,7 +980,8 @@ models:
           why: "coreai-build left the program off the Neural Engine (no compiled region): (ANEHostCompiler) Procedure compilation phase failed; MPSGraphANEUtils.mm: ANE compilation failed, full compile on GPU"
           checked: 2026-11-28
     amd:
-      version: 2
+      # (3: what the host reads of the repository in the export (writeAMDBundle): a run reads none of its files, 2026-12-04)
+      version: 3
       # (version 2: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
       # SpectroStream's decoder; the language model and MusicCoCa run on the CPU
       script: iron_magenta.py
@@ -1346,7 +1348,8 @@ models:
           why: "coreai-build left the program off the Neural Engine (no compiled region) for h13g, h14g and h15g: (ANEHostCompiler) Procedure compilation phase failed; MPSGraphANEUtils.mm:403: ANE compilation failed, full compile on GPU"
           checked: 2026-11-28
     amd:
-      version: 2
+      # (3: the host's part of the graph in the export (pose.NPUHostPart): a run reads no ONNX file, 2026-12-04)
+      version: 3
       # (version 2: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
       # its pixels as they are (0 to 255), SiLU as an operator of its own (the GEMM epilogue's
       # vtanh is a few ulps off near 0) and bf16's products (HIGH) in place of bfp16's: at MEDIUM
@@ -1373,7 +1376,8 @@ models:
       code: [internal/vision/segment, internal/onnx]
       convert: {format: fp16}
     amd:
-      version: 2
+      # (3: the decoder's part file in the export (segment.DecoderPart): a run reads no ONNX file, 2026-12-04)
+      version: 3
       # (version 2: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
       # {in} the encoder's ONNX file
       script: iron_efficientsam.py

@@ -94,9 +94,17 @@ func partsMusic(e airole.PrepareEnv) ([]airole.Part, error) {
 	s := music.Setup{Name: e.Model.Name, Dir: e.Dir, Repo: e.Model.Source(), Format: e.Model.Settings["format"], Backend: backend, Text: true, AudioStyle: true, Encoder: true}
 	format := func() string { return cmp.Or(s.Format, chat.RecipeValue(s.Name, s.Repo, backend, "format")) }
 	parts, missing := musicProgramParts(e, music.PlannedPrograms(e.Ctx, s, format), backend == llm.BackendCoreAI)
+	// on AMD's NPU a pinned export (of AMDExportVersion 2 on) holds what the host reads of the
+	// repository: its files only when a package is converted here
+	var amdPinned []airole.Part
+	if amd {
+		amdPinned = chat.AMDPinnedParts(e.Ctx, e.Base, music.AMDExportName(e.Base.Name), music.IsIronExport)
+	}
 	var files []chat.File
-	for _, f := range music.PlannedFiles(s, missing) {
-		files = append(files, chat.File{Repo: s.Repo, Name: f})
+	if amdPinned == nil || missing {
+		for _, f := range music.PlannedFiles(s, missing) {
+			files = append(files, chat.File{Repo: s.Repo, Name: f})
+		}
 	}
 	in := chat.InputParts(e.Ctx, files)
 	for i := range in {
@@ -106,7 +114,7 @@ func partsMusic(e airole.PrepareEnv) ([]airole.Part, error) {
 	if amd {
 		name := music.AMDExportName(e.Base.Name)
 		out := filepath.Join(chat.AMDRoot(), name)
-		got := chat.AMDPinnedParts(e.Ctx, e.Base, name, music.IsIronExport) // models.yaml's pin: no recipe read
+		got := amdPinned // models.yaml's pin: no recipe read
 		if got == nil {
 			got = chat.AMDParts(e.Ctx, chat.ExportKind(music.AMDTool), chat.PinnedRecipe(e.Base, music.AMDTool, music.AMDExportVersion), out)
 		}
