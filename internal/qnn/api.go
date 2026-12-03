@@ -347,6 +347,18 @@ func (b *Backend) LoadContext(bin []byte) (*Context, error) {
 	return c, nil
 }
 
+// LoadContextProfiled is LoadContext reporting to the profile p what the read back took.
+func (b *Backend) LoadContextProfiled(bin []byte, p *Profile) (*Context, error) {
+	c := &Context{b: b}
+	err := b.api.check("QnnContext_createFromBinary",
+		b.api.contextCreateFromBinary(b.h, b.device, 0, unsafe.Pointer(&bin[0]), uint64(len(bin)), &c.h, p.h))
+	runtime.KeepAlive(bin)
+	if err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
 // Binary serializes the context with its finalized graphs.
 func (c *Context) Binary() ([]byte, error) {
 	api := c.b.api

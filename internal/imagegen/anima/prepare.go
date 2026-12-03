@@ -128,8 +128,21 @@ func DefaultGroup(backend string, width, height int) int {
 // An export of several sizes (Core AI) names them with aspect.Tag ("8sizes-HASH"); it is one
 // export whatever size is drawn (new-model-checklist.md 11.4).
 func ExportName(o ConvertOptions) string {
-	return fmt.Sprintf("%s-%s-%s-%s%s-g%d-q%d-v%d.%s", strings.TrimSuffix(o.Dit, ".safetensors"), aspect.Tag(o.sizes()),
-		o.TextFormat, o.DitFormat, formatForTag(o.FormatFor), o.Group, o.QChunk, exportVersion(o), cmp.Or(o.Backend, "coreml"))
+	return fmt.Sprintf("%s-%s-%s-%s%s-g%d-q%d%s-v%d.%s", strings.TrimSuffix(o.Dit, ".safetensors"), aspect.Tag(o.sizes()),
+		o.TextFormat, o.DitFormat, formatForTag(o.FormatFor), o.Group, o.QChunk, vaeSplitTag(o.VaeSplit), exportVersion(o), cmp.Or(o.Backend, "coreml"))
+}
+
+// vaeSplitTag is the part of ExportName of VaeSplit: "" for none (a program a stage), else "-s"
+// and the stages, joined by "_" ("-s5": stages 0 to 4, then 5 to 9).
+func vaeSplitTag(split []int) string {
+	if len(split) == 0 {
+		return ""
+	}
+	parts := make([]string, len(split))
+	for i, s := range split {
+		parts[i] = fmt.Sprint(s)
+	}
+	return "-s" + strings.Join(parts, "_")
 }
 
 // formatForNote is the log's note of the rules of FormatFor: "" for none.

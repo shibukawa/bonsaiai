@@ -76,6 +76,11 @@ func fromConvert(name string, o *ConvertOptions, of func(string) (recipe.Convert
 			}
 		}
 	}
+	if _, ok := c["vae_split"]; ok && o.VaeSplit == nil {
+		if o.VaeSplit, err = c.Ints(by, "vae_split"); err != nil {
+			return fmt.Errorf("anima: %w", err)
+		}
+	}
 	if _, ok := c["format_for"]; ok && o.FormatFor == nil {
 		if o.FormatFor, err = c.Strings(by, "format_for"); err != nil {
 			return fmt.Errorf("anima: %w", err)

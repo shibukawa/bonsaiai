@@ -19,7 +19,6 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"unsafe"
 
 	"github.com/shibukawa/bonsaiai/internal/binview"
 	"github.com/shibukawa/bonsaiai/internal/milspec"
@@ -271,16 +270,6 @@ func (l *lowerer) tmp(base string, shape []int) *qnn.Tensor {
 }
 
 func (l *lowerer) node(typ string, params []qnn.Param, in []*qnn.Tensor, out *qnn.Tensor) {
-	if os.Getenv("QNN_SHAPES") != "" { // TEMP: the operations over large tensors and their shapes
-		dims := unsafe.Slice(out.V2.Dimensions, out.V2.Rank)
-		n := 1
-		for _, d := range dims {
-			n *= int(d)
-		}
-		if n >= 1<<20 && typ != "Reshape" {
-			fmt.Fprintln(os.Stderr, "SHAPE", typ, dims)
-		}
-	}
 	l.n++
 	l.check(l.g.Node(fmt.Sprintf("%s_%d", typ, l.n), typ, params, in, []*qnn.Tensor{out}))
 	l.p.Ops[typ]++

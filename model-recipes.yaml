@@ -1084,13 +1084,18 @@ models:
         qchunk: 512
     # Qualcomm's Hexagon NPU (Core ML packages lowered to QNN, converted and compiled on the
     # machine at its first run): int8 weights for both (the linears as 1 x 1 Conv2d: as fast as
-    # fp16 within 6 %, half the memory and the load), 512 queries an attention scores at a time;
-    # no version: no packages yet (docs/design/qualcomm.md section 11)
+    # fp16 within 6 %, half the memory and the load), 4 blocks a program, 512 queries an attention
+    # scores at a time; no version: no packages yet (docs/design/qualcomm.md section 11)
     qualcomm: &anima-qualcomm
       convert:
         text_format: int8
         dit_format: int8
+        group: 4
         qchunk: 512
+        # the VAE's 10 stages as 2 programs, 0 to 4 and 5 to 9: a program took 0.2 to 1.4 s to load
+        # and up to 1.1 s to free, against 0.1 to 0.5 s to run (1024 x 1024: 7.3 s the ten, the two
+        # 0.95 s to run, 0.8 and 1.2 s to load)
+        vae_split: [5]
   Anima-Turbo:
     # the Core AI and Intel exports' names have the checkpoint's file (anima-turbo-v1.2-...), and
     # the AMD export's key its files (key: source): a new release wants no new version

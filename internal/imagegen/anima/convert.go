@@ -39,6 +39,10 @@ type ConvertOptions struct {
 	FormatFor []string
 	// Group is the DiT's blocks a program holds.
 	Group int
+	// VaeSplit, when not empty, are the stages (mil.VaeStages) at which the VAE's programs begin
+	// past the first: each program the stages up to the next (mil.VaeRange), where an empty one
+	// writes a program a stage.
+	VaeSplit []int
 	// QChunk is the queries the attention of the DiT and the VAE scores at a time.
 	QChunk int
 	// Only, when not empty, writes these parts alone (text, time, blocks, final, vae).
@@ -219,7 +223,26 @@ func Convert(ck Checkpoint, out string, o ConvertOptions, log io.Writer) error {
 	for i := range sized {
 		sized[i].Final = names[i]
 	}
+	if len(o.VaeSplit) > 0 {
+		cuts := append(append([]int{0}, o.VaeSplit...), len(mil.VaeStages(o.Width, o.Height)))
+		for j := 0; j+1 < len(cuts); j++ {
+			from, to := cuts[j], cuts[j+1]
+			if from >= to {
+				return fmt.Errorf("anima: vae_split %v is not increasing stages under %d", o.VaeSplit, cuts[len(cuts)-1])
+			}
+			names, err := writeSized("vae", func(w, h int) *mil.Part { return mil.VaeRange(w, h, from, to, vcfg.Mean, vcfg.Std, o.QChunk) }, "fp16")
+			if err != nil {
+				return err
+			}
+			for i := range sized {
+				sized[i].Vae = append(sized[i].Vae, names[i])
+			}
+		}
+	}
 	for st := range mil.VaeStages(o.Width, o.Height) {
+		if len(o.VaeSplit) > 0 {
+			break
+		}
 		names, err := writeSized("vae", func(w, h int) *mil.Part { return mil.Vae(w, h, st, vcfg.Mean, vcfg.Std, o.QChunk) }, "fp16")
 		if err != nil {
 			return err

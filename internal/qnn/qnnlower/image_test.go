@@ -119,6 +119,21 @@ func TestProgramParts(t *testing.T) {
 			want := runCPU(t, path, in)
 			msg = " relative error " + strconv.FormatFloat(relErr(got, want), 'g', 3, 64)
 		}
+		if os.Getenv("BONSAIAI_TEST_QNN_RELOAD") != "" { // the binary read back, as from the compile cache
+			bin, err := m.Binary()
+			if err != nil {
+				t.Fatal(err)
+			}
+			meta := m.Meta()
+			m.Close()
+			t0 := time.Now()
+			r, err := qnnlower.LoadBinary(b, bin, meta)
+			if err != nil {
+				t.Fatal(err)
+			}
+			msg += fmt.Sprintf(" binary %d MB read back in %v,", len(bin)>>20, time.Since(t0).Round(time.Millisecond))
+			m = r
+		}
 		t.Logf("%s: build %v (finalize %v), a run %v,%s ops %v", filepath.Base(path), build.Round(time.Millisecond),
 			m.Finalize.Round(time.Millisecond), per.Round(10*time.Microsecond), msg, m.Program.Ops)
 		m.Close()
@@ -499,7 +514,7 @@ func TestLoadBinaryTime(t *testing.T) {
 
 // TestImageRulesLeaveOthers lowers the programs BONSAIAI_TEST_QNN_PARTS (comma separated: a
 // language model's, as internal/chat converts them) with the image models' rules (RowsForm,
-// NormUnscaled, CopyInputs) and without, and fails where they differ: a program they change
+// NormUnscaled, CopyInputs, LinearConv) and without, and fails where they differ: a program they change
 // needs qnnlower.FormatVersion raised (its compile cache and qnn-ARCH packages).
 func TestImageRulesLeaveOthers(t *testing.T) {
 	paths := os.Getenv("BONSAIAI_TEST_QNN_PARTS")
@@ -507,7 +522,9 @@ func TestImageRulesLeaveOthers(t *testing.T) {
 		t.Skip("BONSAIAI_TEST_QNN_PARTS not set")
 	}
 	b := backend(t)
-	set := func(on bool) { qnnlower.RowsForm, qnnlower.NormUnscaled, qnnlower.CopyInputs = on, on, on }
+	set := func(on bool) {
+		qnnlower.RowsForm, qnnlower.NormUnscaled, qnnlower.CopyInputs, qnnlower.LinearConv = on, on, on, on
+	}
 	defer set(true)
 	for _, p := range strings.Split(paths, ",") {
 		set(true)

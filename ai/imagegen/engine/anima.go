@@ -216,6 +216,12 @@ func loadAnima(ctx context.Context, g *generator, f airole.Files, e airole.LoadE
 				opts = append(opts, bonsaiai.WithBackend(exportDevice(man.Backend, e.NPU)))
 			} else if e.NPU.Device != "" {
 				opts = append(opts, bonsaiai.WithBackend(e.NPU.Device))
+				if e.NPU.Device == llm.BackendQNN {
+					// the Hexagon NPU at its highest clocks while the model is open (a chat's
+					// default polls the RPC and leaves the clocks to the driver): a DiT block of
+					// 1024 x 1024 took 133 ms so, 159 with the chat's vote
+					opts = append(opts, bonsaiai.WithPowerPolicy(bonsaiai.PowerPerformance))
+				}
 			}
 			if g.dev, err = bonsaiai.Open(ctx, opts...); err != nil {
 				return nil, err

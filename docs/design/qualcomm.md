@@ -40,6 +40,8 @@ The entry point for what running on Snapdragon's NPU has taught us: its specific
 | `MatMul` weights as [in, out] | 129 GB/s seen once, never again: not the default |
 | An input of the graph (4 MiB and more) that an add reads late, Anima's residual stream (1, 4096, 2048) added to at a block's end | `MEM_ALLOC` at finalize. A Reshape or Cast of the input is folded away and fails too; a product by 1 first does not (`qnnlower`'s `copyInputBytes`) |
 | Three contexts of Anima's VAE stages at 1024 x 1024 at once (about 0.94 GB each) | "Failed to find available PD", err 14001 at reading back; two are fine |
+| Context tensors (`QnnTensor_createContextTensor`: a weight graphs of one context share) | `NOT_SUPPORTED`. Two graphs of one context over the same weights hold them twice (64 MB of weights, a 128 MB binary): sizes of an image model cannot share their weights so (`TestShareWeights`) |
+| Reading a context back | About 1.1 s for Anima's DiT group of 305 MB (int8), 1.5 for 567 MB (fp16): the accelerator's part 0.63 s, the host's 0.45 (`TestLoadProfile`). Four at once 0.6 to 0.85 of one after another |
 | Saving and reading back contexts | Work (context blob 3.3.3); checked with `QnnContext_validateBinary` as read, compiled again when refused |
 
 - A context run right after its compile may fail to allocate a later graph's weights ("Could not allocate persistent weights buffer", then `GRAPH_DOES_NOT_EXIST`): a compiled context is read back from its binary before it runs. `Failed to map buffer` still shows in the log while a model compiles (it runs once read back)
@@ -95,7 +97,8 @@ HNRD gives no time by operation, so these are the times of graphs cut after N op
 | SiLU as x · Sigmoid, RMSNorm as `RmsNorm` | `blocks.SiLU`, qnnlower | Section 3 |
 | Elementwise operations, norms, reductions and softmaxes over the last axis of (1, R, C) with R from 256 run over (1, a, b, C), a × b = R | `rowsForm` (`RowsForm`) | Section 4: Anima's DiT block 527 → 215 ms (no vote). A language model's rows (8, 128) keep their programs (`TestImageRulesLeaveOthers`) |
 | A norm of x divided by its rows' largest magnitude (`milpart.AbsScaled`) is built over x | `findAbsScaled` (`NormUnscaled`) | Section 3: four passes fewer a norm (a DiT block 158 → 156 ms) |
-| An input of 4 MiB or more that an add or a sub reads is first multiplied by 1 | `copyInputBytes` | Section 2's `MEM_ALLOC` |
+| An input of 4 MiB or more that an add or a sub reads is first multiplied by 1, over its rows' form | `copyInputBytes`, `copyInput` | Section 2's `MEM_ALLOC`. Over (1, 4096, 2048) as it was, the product was most of a DiT block's 52 ms of norms, modulations and residuals (5 ms so) |
+| A linear of an fp16 or int8 weight over (1, R, K) with R from 256 is a 1 × 1 `Conv2d` over (1, a, b, K) | `convLinear` (`LinearConv`) | 4096 × 2048 → 8192: 16 ms, `FullyConnected` 26, `MatMul` 39; int8 weights as fast as fp16 within 6 % (`TestLinearForms`) |
 | MIL's conv and upsample_nearest_neighbor as `Conv2d` and `ResizeNearestNeighbor` over NHWC, transposed in and out; `layer_norm` as `LayerNorm`, gelu as `Gelu` | `image.go` | The image models' programs |
 
 - A change of the lowering raises `qnnlower.FormatVersion` (in the compile cache's and the packages' keys); a change of what a package holds raises `models.NAME.qualcomm.version` too (`TestQualcommVersions` checks)
@@ -104,7 +107,7 @@ HNRD gives no time by operation, so these are the times of graphs cut after N op
 
 | Setting | Default | To change | Lesson |
 |---|---|---|---|
-| Performance vote | Poll the RPC up to 4 ms, clocks left to the driver (`qnn.PerfPoll`, `PollMicros`); `PowerPerformance` takes burst | `BONSAIAI_DEV=qnn.perf=burst\|poll\|burst-nopoll`, `qnn.poll=US` | Most of burst's gain is the polling (the clocks alone: 21.3 → 23.4). Polling spins a CPU core (3–4 W) but a token's energy stays within the noise |
+| Performance vote | Poll the RPC up to 4 ms, clocks left to the driver (`qnn.PerfPoll`, `PollMicros`); `PowerPerformance` takes burst | `BONSAIAI_DEV=qnn.perf=burst\|poll\|burst-nopoll`, `qnn.poll=US` | Most of burst's gain is the polling (the clocks alone: 21.3 → 23.4). Polling spins a CPU core (3–4 W) but a token's energy stays within the noise. The backend takes the strongest vote of the devices open, again when one closes (`votes`): Anima opens its device with `PowerPerformance` (burst; a DiT block 159 → 133 ms) and a chat beside it keeps its polling once Anima closes |
 | Compiler optimization level | 3 (`qnnbackend.OptLevel`, `DefaultOpt`), the same for compiles on the machine and `Prebuild` | `BONSAIAI_DEV=qnn.opt=N` (0: the driver's own) | The first compile is longer (1m37s for two programs) |
 | Shared memory | Inputs and outputs shared with the HTP (`qnn.Shared`: the driver's `libcdsprpc.dll` `rpcmem_alloc` (heap 25, flags 1) and `rpcmem_to_fd`, registered as ION by `QnnMem_register`), in every context of a graph that uses them (`Shared.Register`) | `BONSAIAI_DEV=qnn.shared=0` copies | Copies were cheap; the attention's chunks read uncopied by both the generating and the prompt programs: a 128 row attention 60 → 52 ms |
 | Compile cache | Context binaries (`.qnn`, `.qnn.json`; `.qnn.valid` once the driver took it, written when it is compiled or first checked, so that `QnnContext_validateBinary` runs once: it took about 1 s of each load of an image model's VAE stage), keyed by `bonsaiai-qnn-v1`, `FormatVersion`, the program's digest (with `qnn-ranges.json`), the front end's build id, HNRD, the HTP's architecture and the optimization level | | LFM3-1.7B starts in 12 s instead of 1m06s |
@@ -125,7 +128,7 @@ HNRD gives no time by operation, so these are the times of graphs cut after N op
 | `BONSAIAI_DEV=timing` | A step's parts, attention calls and the host's time between calls (any backend) |
 | `BONSAIAI_PROFILE=1` | A decode step's breakdown (the Mac's yardstick) |
 | `qnnlower.CutOps`, `TestCutTimes` | The time of a program cut after N operations (instead of profiling by operation) |
-| `internal/qnn`'s tests (`BONSAIAI_TEST_NPU=1`) | `TestWeightBandwidth`, `TestQuantBandwidth`, `TestQuantVariants` (`QV_ROWS`, `QV_OPT`, `QV_PERF`, `QV_ONLY`), `TestA16Weights`, `TestMLPPaths`, `TestAttentionParts`, `TestElementwiseShapes`, `TestShared`, `TestMatMulHNRD` |
+| `internal/qnn`'s tests (`BONSAIAI_TEST_NPU=1`) | `TestWeightBandwidth`, `TestQuantBandwidth`, `TestQuantVariants` (`QV_ROWS`, `QV_OPT`, `QV_PERF`, `QV_ONLY`), `TestA16Weights`, `TestMLPPaths`, `TestAttentionParts`, `TestElementwiseShapes`, `TestShared`, `TestMatMulHNRD`, `TestLinearForms` (`QV_FORMS`: fp16, int8 and A8W8 linears of many rows), `TestBroadcastMul`, `TestShareWeights`, `TestLoadProfile` (`BONSAIAI_TEST_QNN_BIN`) |
 | `internal/qnn/qnnlower`'s tests | `TestA16KL`, `TestQuantKL` (KL against the HTP's fp16), `TestGatedMLPSame`, `TestAttentionSpeed`, `TestOpList` |
 | `internal/qnn/qnnlower`'s tests of the image models | `TestImageOps`, `TestProgramParts` (`BONSAIAI_TEST_QNN_PARTS`: any program on the HTP against the CPU interpreter, timed), `TestGeluSpeed`, `TestImageAttention`, `TestImageHeads`, `TestLayerNormRange`, `TestLoadBinaryTime`, `TestImageRulesLeaveOthers` |
 

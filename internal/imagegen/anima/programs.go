@@ -173,10 +173,10 @@ var aheadStages = map[string]bool{}
 // their files add (backends.go).
 var behind = map[string]bool{}
 
-// behindLoads is the most loads loadBehind runs at once: two of Anima's groups at 1024 x 1024
+// behindLoads is the most loads loadBehind runs at once: four of Anima's groups at 1024 x 1024
 // read back together in 0.6 of the time of one after the other on the Hexagon NPU, and a first
 // run compiles them, which takes the memory of each.
-const behindLoads = 2
+const behindLoads = 3
 
 // loadBehind starts loading the slots in the background, in order, behindLoads at a time; get
 // waits for each.
@@ -393,15 +393,17 @@ func openPrograms(ctx context.Context, dev *bonsaiai.Device, dir string, w, h in
 		e.blocks = append(e.blocks, &slot{name: name, kind: slotBlock})
 	}
 	if behind[llm.ProgramBackend(m.Backend)] && dev != nil && !swap {
-		// the text encoder, the time and the final layer now; the DiT's groups in the background
-		// while the prompt is read, each step waiting for its group (get); the VAE's stages as
-		// they run
+		// the DiT's groups in the background from now, each step waiting for its group (get); the
+		// text encoder, the time and the final layer beside them; the VAE's stages as they run.
+		// The loads are bound by the driver's making of the contexts (all of them in about 9 s
+		// at 1024 x 1024 in int8, whatever their order: the text encoder first and the DiT's
+		// groups behind it took as long)
+		e.loadBehind(context.WithoutCancel(ctx), e.blocks)
 		for _, s := range []*slot{e.textP, e.time, e.fin} {
 			if _, err := e.get(ctx, s); err != nil {
 				return fail(err)
 			}
 		}
-		e.loadBehind(context.WithoutCancel(ctx), e.blocks)
 		e.vae = m.Vae
 		return e, dc, tc, nil
 	}
@@ -532,9 +534,13 @@ func bias(n, rows int) []float32 {
 
 func (e *progEngine) text(ctx context.Context, qx, tx []float32, nq, nt int) ([]float32, error) {
 	y, err := e.run(ctx, e.textP, map[string][]float32{"qx": qx, "tx": tx, "qbias": bias(nq, e.textRows), "tbias": bias(nt, e.textRows)})
-	if e.swap && e.textP.p != nil { // it runs once a prompt: not held beside the DiT
-		e.textP.p.Close()
+	if (e.swap || e.stagesAhead) && e.textP.p != nil { // it runs once a prompt: not held beside the DiT
+		p := e.textP.p
 		e.textP.p = nil
+		if e.stagesAhead {
+			p = closedLater{p, &e.closing} // freed while the DiT runs
+		}
+		p.Close()
 	}
 	return y, err
 }

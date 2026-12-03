@@ -40,6 +40,8 @@ Snapdragon の NPU で動かすために調べて分かったことの入口。�
 | `MatMul` の重みを [in, out] で | 一度だけ 129 GB/s を見たが再現せず、既定にしない |
 | グラフの入力 (4 MiB 以上) を後ろの方で足す。Anima の残差 (1, 4096, 2048) をブロックの終わりで足す | finalize で `MEM_ALLOC`。入力の Reshape や Cast は畳まれて同じく落ちる。先に 1 を掛けると通る (`qnnlower` の `copyInputBytes`) |
 | Anima の 1024² の VAE の段の context を 3 つ同時に (1 つ約 0.94 GB) | 読み戻しで "Failed to find available PD"、err 14001。2 つなら通る |
+| context のテンソル (`QnnTensor_createContextTensor`: 1 つの context のグラフが共有する重み) | `NOT_SUPPORTED`。1 つの context の 2 つのグラフが同じ重みを読むと 2 重に持つ (重み 64 MB で binary 128 MB)。画像のモデルの大きさごとのグラフで重みを共有できない (`TestShareWeights`) |
+| context の読み戻し | Anima の DiT の組 305 MB (int8) で約 1.1 秒、567 MB (fp16) で 1.5 秒。うち NPU 側 0.63 秒、ホスト側 0.45 秒 (`TestLoadProfile`)。4 つ同時で順に読む時間の 0.6〜0.85 |
 | context の保存と読み戻し | 通る (context blob 3.3.3)。読むときに `QnnContext_validateBinary` で確かめ、通らなければコンパイルし直す |
 
 - コンパイルしたばかりの context をそのまま走らせると、あとのグラフの重みが割り当てられないことがある ("Could not allocate persistent weights buffer"、そのあと `GRAPH_DOES_NOT_EXIST`)。コンパイルしたら binary から読み戻してから走らせる。それでもモデルをコンパイルする間は `Failed to map buffer` がログに出る (読み戻すと動く)
@@ -95,7 +97,8 @@ Snapdragon の NPU で動かすために調べて分かったことの入口。�
 | SiLU は x · Sigmoid、RMSNorm は `RmsNorm` | `blocks.SiLU`、qnnlower | 3 節の精度 |
 | (1, R, C) で R が 256 以上の要素ごとの演算、最後の軸の norm、reduce、softmax は (1, a, b, C) (a × b = R) で回す | `rowsForm` (`RowsForm`) | 4 節: Anima の DiT の 1 ブロック 527 → 215 ms (投票なし)。言語モデルの行 (8、128) のプログラムは変わらない (`TestImageRulesLeaveOthers`) |
 | 行の最大の絶対値で割った x の norm (`milpart.AbsScaled`) は x の norm で | `findAbsScaled` (`NormUnscaled`) | 3 節: norm 1 つで 4 パス少ない (DiT の 1 ブロック 158 → 156 ms) |
-| add か sub が読む 4 MiB 以上の入力は、先に 1 を掛ける | `copyInputBytes` | 2 節の `MEM_ALLOC` |
+| add か sub が読む 4 MiB 以上の入力は、行の形で先に 1 を掛ける | `copyInputBytes`、`copyInput` | 2 節の `MEM_ALLOC`。(1, 4096, 2048) のままの掛け算が、DiT の 1 ブロックの norm と変調と残差の 52 ms のほとんどだった (行の形で 5 ms) |
+| R が 256 以上の (1, R, K) の fp16 か int8 の重みの線形層は、(1, a, b, K) の 1 × 1 `Conv2d` で | `convLinear` (`LinearConv`) | 4096 × 2048 → 8192: 16 ms、`FullyConnected` 26、`MatMul` 39。int8 の重みでも fp16 と 6 % 以内 (`TestLinearForms`) |
 | MIL の conv と upsample_nearest_neighbor は NHWC の `Conv2d` と `ResizeNearestNeighbor` で、前後に転置。`layer_norm` は `LayerNorm`、gelu は `Gelu` | `image.go` | 画像のモデルのプログラム |
 
 - lowering を変えたら `qnnlower.FormatVersion` を上げる (コンパイルのキャッシュとパッケージの鍵に入る)。パッケージの中身が変わったら `models.NAME.qualcomm.version` も (`TestQualcommVersions` が見る)
@@ -104,7 +107,7 @@ Snapdragon の NPU で動かすために調べて分かったことの入口。�
 
 | 設定 | 既定 | 変える | 分かったこと |
 |---|---|---|---|
-| 性能の投票 | RPC を最長 4 ms ポーリング、クロックはドライバ任せ (`qnn.PerfPoll`、`PollMicros`)。`PowerPerformance` は burst | `BONSAIAI_DEV=qnn.perf=burst\|poll\|burst-nopoll`、`qnn.poll=US` | burst の効き目の大半はポーリング (クロックだけでは 21.3 → 23.4)。ポーリングは CPU のコアを 1 つ回す (3〜4 W) が、1 トークンのエネルギーはばらつきの中 |
+| 性能の投票 | RPC を最長 4 ms ポーリング、クロックはドライバ任せ (`qnn.PerfPoll`、`PollMicros`)。`PowerPerformance` は burst | `BONSAIAI_DEV=qnn.perf=burst\|poll\|burst-nopoll`、`qnn.poll=US` | burst の効き目の大半はポーリング (クロックだけでは 21.3 → 23.4)。ポーリングは CPU のコアを 1 つ回す (3〜4 W) が、1 トークンのエネルギーはばらつきの中。バックエンドは開いているデバイスの投票の一番強いものを掛け、閉じたら掛け直す (`votes`): Anima はデバイスを `PowerPerformance` (burst) で開き (DiT の 1 ブロック 159 → 133 ms)、横のチャットは Anima が閉じればポーリングに戻る |
 | コンパイラの最適化の段階 | 3 (`qnnbackend.OptLevel`、`DefaultOpt`)。端末のコンパイルと `Prebuild` で同じ | `BONSAIAI_DEV=qnn.opt=N` (0 はドライバ任せ) | 初回のコンパイルが長い (2 つのプログラムで 1 分 37 秒) |
 | 共有メモリ | 入出力を HTP と共有 (`qnn.Shared`: ドライバの `libcdsprpc.dll` の `rpcmem_alloc` (heap 25、flags 1) と `rpcmem_to_fd` を `QnnMem_register` で ION として)。使うグラフのコンテキストすべてに登録 (`Shared.Register`) | `BONSAIAI_DEV=qnn.shared=0` で写す | 写しは元々安い。注意の塊を生成用とプロンプト用の両方が写さずに読む: 128 行の注意 60 → 52 ms |
 | コンパイルのキャッシュ | context binary (`.qnn`、`.qnn.json`。ドライバが受けたものには `.qnn.valid` を、コンパイルしたときか最初に確かめたときに書き、`QnnContext_validateBinary` は 1 度だけ: 画像のモデルの VAE の段の読み込みで毎回約 1 秒かかっていた)。鍵は `bonsaiai-qnn-v1`、`FormatVersion`、プログラムの digest (`qnn-ranges.json` を含む)、窓口の build id、HNRD、HTP のアーキテクチャ、最適化の段階 | | LFM3-1.7B の起動 1 分 06 秒 → 12 秒 |
@@ -125,7 +128,7 @@ Snapdragon の NPU で動かすために調べて分かったことの入口。�
 | `BONSAIAI_DEV=timing` | 1 歩のパート、注意の呼び出し、呼び出しの間のホストの時間 (バックエンド共通) |
 | `BONSAIAI_PROFILE=1` | decode の 1 歩の内訳 (Mac と同じ物差し) |
 | `qnnlower.CutOps`、`TestCutTimes` | プログラムを N 個の演算で切った時間 (演算ごとのプロファイルの代わり) |
-| `internal/qnn` のテスト (`BONSAIAI_TEST_NPU=1`) | `TestWeightBandwidth`、`TestQuantBandwidth`、`TestQuantVariants` (`QV_ROWS`、`QV_OPT`、`QV_PERF`、`QV_ONLY`)、`TestA16Weights`、`TestMLPPaths`、`TestAttentionParts`、`TestElementwiseShapes`、`TestShared`、`TestMatMulHNRD` |
+| `internal/qnn` のテスト (`BONSAIAI_TEST_NPU=1`) | `TestWeightBandwidth`、`TestQuantBandwidth`、`TestQuantVariants` (`QV_ROWS`、`QV_OPT`、`QV_PERF`、`QV_ONLY`)、`TestA16Weights`、`TestMLPPaths`、`TestAttentionParts`、`TestElementwiseShapes`、`TestShared`、`TestMatMulHNRD`、`TestLinearForms` (`QV_FORMS`: 行の多い線形層の fp16、int8、A8W8)、`TestBroadcastMul`、`TestShareWeights`、`TestLoadProfile` (`BONSAIAI_TEST_QNN_BIN`) |
 | `internal/qnn/qnnlower` のテスト | `TestA16KL`、`TestQuantKL` (HTP の fp16 に対する KL)、`TestGatedMLPSame`、`TestAttentionSpeed`、`TestOpList` |
 | `internal/qnn/qnnlower` の画像のモデルのテスト | `TestImageOps`、`TestProgramParts` (`BONSAIAI_TEST_QNN_PARTS`: 任意のプログラムを HTP で回し CPU のインタプリタと比べ、時間も)、`TestGeluSpeed`、`TestImageAttention`、`TestImageHeads`、`TestLayerNormRange`、`TestLoadBinaryTime`、`TestImageRulesLeaveOthers` |
 
