@@ -13,10 +13,12 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/shibukawa/bonsaiai/internal/cache"
 	"github.com/shibukawa/bonsaiai/internal/chat"
 	"github.com/shibukawa/bonsaiai/internal/llm"
 	"github.com/shibukawa/bonsaiai/internal/llm/lfm3"
 	"github.com/shibukawa/bonsaiai/internal/llm/lfm3gen"
+	"github.com/shibukawa/bonsaiai/internal/supertonic"
 )
 
 // Config says where the model is.
@@ -179,80 +181,23 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 	codecWeights := sync.OnceValues(func() (string, error) {
 		return chat.Fetch(ctx, s.Repo, "audio_tokenizer/model.safetensors", log)
 	})
-	pp, err := ProgramsOf(s.Name, s.Repo, s.Backend, s.Cache)
-	if err != nil {
-		return Config{}, err
-	}
-	cache, seqs := pp.Cache, pp.Seqs
-	// the text model's format: the definitions', else the recipe's (apple.convert or intel.convert
-	// format), else the architecture's for a model of no recipe
-	format := cmp.Or(s.Format, chat.RecipeValue(s.Name, s.Repo, s.Backend, "format"), a.DefaultFormatFor(tm, s.Backend))
-	quant := chat.RecipeValue(s.Name, s.Repo, s.Backend, "quant")
-	if s.Backend == llm.BackendIntel {
-		format = llm.IntelFormat(format)
-	}
 	c := Config{Dir: src}
 	// the tokenizer as its binary file (chat.PrepareTokenizer), not the checkpoint's text
 	if c.Tokenizer, err = chat.PrepareTokenizer(ctx, s.Repo, "tokenizer.json", log); err != nil {
 		return Config{}, err
 	}
-	type prog struct {
-		config  string
-		weights func() (string, error)
-		name    string
-		p       chat.Program
+	// on Core AI, the exports models.yaml pins for the parts' slots, here or from a source: their
+	// programs as they hold them, not as the recipe names them now (pinnedSpeech)
+	pins, err := pinnedSpeech(ctx, s)
+	if err != nil {
+		return Config{}, err
 	}
-	text := func(seq int) prog {
-		return prog{config, checkpoint, pp.TextName(a.Rev(), format, seq),
-			chat.Program{Arch: lfm3.Arch.Name, Format: format, Quant: quant, Seq: seq, Cache: cache, Params: map[string]string{"hidden-out": "1"}, Backend: s.Backend}}
-	}
-	depth, codec := lfm3gen.DepthArch, lfm3gen.CodecArch
-	progs := []prog{
-		text(seqs[0]), text(seqs[1]),
-		{config, checkpoint, pp.DepthName(), chat.Program{Arch: depth.Name, Format: pp.DepthFormat, Backend: s.Backend}},
-		{codecConfig, codecWeights, pp.CodecName(),
-			chat.Program{Arch: codec.Name, Format: pp.CodecFormat, Params: map[string]string{"codec-frames": strconv.Itoa(pp.CodecFrames)}, Backend: s.Backend}},
-	}
-	var paths []string
-	if s.Backend == llm.BackendCoreAI {
-		// the text model's two programs together, their parts of the same layers the functions
-		// of one Core AI program: the weights once on the disk and on the Neural Engine
-		var names []string
-		var ps []chat.Program
-		base := filepath.Join(s.Dir, strings.TrimSuffix(progs[0].name, fmt.Sprintf("-q%d", progs[0].p.Seq)))
-		for _, p := range progs[:2] {
-			name := fmt.Sprintf("q%d", p.p.Seq)
-			names, ps, base = append(names, name), append(ps, p.p), base+"-"+name
-		}
-		weights := ""
-		if !chat.Converted(ctx, base+".coreai") {
-			if weights, err = checkpoint(); err != nil {
-				return Config{}, err
-			}
-		}
-		if paths, err = chat.ConvertShared(ctx, config, weights, base, names, ps, log); err != nil {
+	c.Text, c.Depth, c.Codec = pins.text, pins.depth, pins.codec
+	if c.Text == nil || c.Depth == "" || c.Codec == "" {
+		if err := buildSpeech(ctx, &c, s, a, tm, config, codecConfig, checkpoint, codecWeights, log); err != nil {
 			return Config{}, err
 		}
-		progs = progs[2:]
 	}
-	for _, p := range progs {
-		out, err := chat.ProgramFile(s.Dir, p.name, s.Backend)
-		if err != nil {
-			return Config{}, err
-		}
-		weights := ""
-		if !chat.Converted(ctx, out) {
-			if weights, err = p.weights(); err != nil {
-				return Config{}, err
-			}
-		}
-		path, err := chat.ConvertProgram(ctx, p.config, weights, out, p.p, log)
-		if err != nil {
-			return Config{}, err
-		}
-		paths = append(paths, path)
-	}
-	c.Text, c.Depth, c.Codec = paths[:2], paths[2], paths[3]
 	d := dm.(*lfm3gen.Depth)
 	names := append(llm.HostTables(tm), d.Feedback(), d.MaskEmbedding())
 	for cb := range d.Codebooks {
@@ -266,4 +211,190 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 	// a conversion reads the checkpoint into memory: give it back now
 	debug.FreeOSMemory()
 	return c, nil
+}
+
+// The slots of LFM3-Audio's Core AI exports (chat.Slots): the text model's two programs in one
+// export, the depthformer's and the codec decoder's. The text model's pin applies to a run of
+// no format nor cache of its own (Setup.Format, Setup.Cache): their programs, cache and tokens
+// per call are the export's. The others' apply to every run.
+const (
+	TextSlot  = "text"
+	DepthSlot = "depth"
+	CodecSlot = "codec"
+)
+
+// speechPins are the programs of the exports models.yaml pins for a run of LFM3-Audio: the text
+// model's manifests (by tokens per call, fewest first), the depthformer's and the codec
+// decoder's programs; nil and "" for a part of no pin, or whose export no source has.
+type speechPins struct {
+	text         []string
+	depth, codec string
+}
+
+// pinnedSpeech are the programs of the exports models.yaml pins for the slots of the run s
+// (speechPins), each here or taken from a source. Nothing on another backend than Core AI.
+func pinnedSpeech(ctx context.Context, s Setup) (speechPins, error) {
+	var out speechPins
+	m, _ := chat.Lookup(s.Name)
+	if s.Backend != llm.BackendCoreAI || m.Kind != chat.KindSpeech {
+		return out, nil
+	}
+	export := func(slot string) string {
+		name, ok := chat.PinnedExport(m, slot)
+		if !ok || strings.Contains(name, "/") {
+			return ""
+		}
+		if p := filepath.Join(s.Dir, name); chat.Converted(ctx, p) {
+			return p
+		}
+		return ""
+	}
+	if p := export(TextSlot); p != "" && s.Format == "" && s.Cache == 0 {
+		paths, err := filepath.Glob(filepath.Join(p, "q*.parts.json"))
+		if err != nil {
+			return out, err
+		}
+		seq := func(p string) int {
+			n, _ := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(filepath.Base(p), "q"), ".parts.json"))
+			return n
+		}
+		slices.SortFunc(paths, func(a, b string) int { return seq(a) - seq(b) })
+		if len(paths) != 2 || seq(paths[0]) != 1 {
+			return out, fmt.Errorf("speech: %s holds %d programs of the text model, not those of 1 token and of a chunk", p, len(paths))
+		}
+		out.text = paths
+	}
+	for _, part := range []struct {
+		slot string
+		path *string
+	}{{DepthSlot, &out.depth}, {CodecSlot, &out.codec}} {
+		if p := export(part.slot); p != "" {
+			done, ok := cache.ReadDone(p + ".done")
+			if !ok {
+				return out, fmt.Errorf("speech: %s is not whole", p)
+			}
+			*part.path = done
+		}
+	}
+	return out, nil
+}
+
+// buildSpeech converts the parts of LFM3-Audio c does not have yet (from pinned exports,
+// pinnedSpeech) into s.Dir as the recipe says (ProgramsOf, its format and quant), or takes them
+// from the shared layers, and sets them in c. The Core AI exports it converts record their slots
+// and the values the recipe does not hold.
+func buildSpeech(ctx context.Context, c *Config, s Setup, a *llm.Arch, tm llm.Model, config, codecConfig string, checkpoint, codecWeights func() (string, error), log io.Writer) error {
+	pp, err := ProgramsOf(s.Name, s.Repo, s.Backend, s.Cache)
+	if err != nil {
+		return err
+	}
+	cache, seqs := pp.Cache, pp.Seqs
+	// the text model's format: the definitions', else the recipe's (apple.convert or intel.convert
+	// format), else the architecture's for a model of no recipe
+	format := cmp.Or(s.Format, chat.RecipeValue(s.Name, s.Repo, s.Backend, "format"), a.DefaultFormatFor(tm, s.Backend))
+	quant := chat.RecipeValue(s.Name, s.Repo, s.Backend, "quant")
+	if s.Backend == llm.BackendIntel {
+		format = llm.IntelFormat(format)
+	}
+	type prog struct {
+		config  string
+		weights func() (string, error)
+		name    string
+		p       chat.Program
+		path    *string // where the part goes in c
+	}
+	text := func(seq int) prog {
+		return prog{config, checkpoint, pp.TextName(a.Rev(), format, seq),
+			chat.Program{Arch: lfm3.Arch.Name, Format: format, Quant: quant, Seq: seq, Cache: cache, Params: map[string]string{"hidden-out": "1"}, Backend: s.Backend}, nil}
+	}
+	depth, codec := lfm3gen.DepthArch, lfm3gen.CodecArch
+	var progs []prog
+	if c.Text == nil {
+		progs = append(progs, text(seqs[0]), text(seqs[1]))
+	}
+	if c.Depth == "" {
+		progs = append(progs, prog{config, checkpoint, pp.DepthName(), chat.Program{Arch: depth.Name, Format: pp.DepthFormat, Backend: s.Backend,
+			Record: map[string]any{"format": pp.DepthFormat}, Slot: DepthSlot}, &c.Depth})
+	}
+	if c.Codec == "" {
+		progs = append(progs, prog{codecConfig, codecWeights, pp.CodecName(),
+			chat.Program{Arch: codec.Name, Format: pp.CodecFormat, Params: map[string]string{"codec-frames": strconv.Itoa(pp.CodecFrames)}, Backend: s.Backend,
+				Record: map[string]any{"format": pp.CodecFormat, "codec_frames": pp.CodecFrames}, Slot: CodecSlot}, &c.Codec})
+	}
+	if c.Text == nil && s.Backend == llm.BackendCoreAI {
+		// the text model's two programs together, their parts of the same layers the functions
+		// of one Core AI program: the weights once on the disk and on the Neural Engine
+		var names []string
+		var ps []chat.Program
+		base := filepath.Join(s.Dir, strings.TrimSuffix(progs[0].name, fmt.Sprintf("-q%d", progs[0].p.Seq)))
+		for _, p := range progs[:2] {
+			name := fmt.Sprintf("q%d", p.p.Seq)
+			names, ps, base = append(names, name), append(ps, p.p), base+"-"+name
+		}
+		ps[0].Record, ps[0].Slot = map[string]any{"format": format, "cache": cache, "seqs": slices.Clone(seqs)}, TextSlot
+		weights := ""
+		if !chat.Converted(ctx, base+".coreai") {
+			if weights, err = checkpoint(); err != nil {
+				return err
+			}
+		}
+		if c.Text, err = chat.ConvertShared(ctx, config, weights, base, names, ps, log); err != nil {
+			return err
+		}
+		progs = progs[2:]
+	}
+	for _, p := range progs {
+		out, err := chat.ProgramFile(s.Dir, p.name, s.Backend)
+		if err != nil {
+			return err
+		}
+		weights := ""
+		if !chat.Converted(ctx, out) {
+			if weights, err = p.weights(); err != nil {
+				return err
+			}
+		}
+		path, err := chat.ConvertProgram(ctx, p.config, weights, out, p.p, log)
+		if err != nil {
+			return err
+		}
+		if p.path != nil {
+			*p.path = path
+		} else {
+			c.Text = append(c.Text, path)
+		}
+	}
+	return nil
+}
+
+func init() {
+	// the Core AI exports of LFM3-Audio's TTS by slot, as a build names them (buildSpeech); none
+	// for Supertonic, whose package registers its own
+	chat.RegisterSlots(chat.KindSpeech, func(ctx context.Context, m chat.Model, chip string) (map[string]string, error) {
+		if supertonic.IsModel(m) {
+			return nil, nil
+		}
+		config, err := chat.Fetch(ctx, m.Source(), "config.json", nil)
+		if err != nil {
+			return nil, nil
+		}
+		a, tm, err := llm.LoadConfig(config, lfm3.Arch.Name)
+		if err != nil {
+			return nil, nil
+		}
+		if _, _, err := llm.LoadConfig(config, lfm3gen.DepthArch.Name); err != nil {
+			return nil, nil // not LFM3-Audio
+		}
+		backend := llm.BackendCoreAI
+		pp, err := ProgramsOf(m.Name, m.Source(), backend, 0)
+		if err != nil {
+			return nil, err
+		}
+		format := cmp.Or(chat.RecipeValue(m.Name, m.Source(), backend, "format"), a.DefaultFormatFor(tm, backend))
+		text := strings.TrimSuffix(pp.TextName(a.Rev(), format, pp.Seqs[0]), fmt.Sprintf("-q%d", pp.Seqs[0]))
+		for _, seq := range pp.Seqs {
+			text += fmt.Sprintf("-q%d", seq)
+		}
+		return map[string]string{TextSlot: text + ".coreai", DepthSlot: pp.DepthName() + ".coreai", CodecSlot: pp.CodecName() + ".coreai"}, nil
+	})
 }

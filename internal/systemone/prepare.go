@@ -10,6 +10,7 @@ import (
 	"runtime/debug"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/shibukawa/bonsaiai/internal/chat"
@@ -130,6 +131,23 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 	if c.Tokenizer, err = chat.PrepareTokenizer(ctx, s.Repo, "tokenizer.json", log); err != nil {
 		return Config{}, err
 	}
+	// on Core AI, the exports models.yaml pins for the slots of the run (Slots) when a source has
+	// them, their names the pins' and not computed from the recipe; else as a build names them
+	m, _ := chat.Lookup(s.Name)
+	pinned := func(slot string, build func() string) string {
+		if s.Backend != llm.BackendCoreAI || m.Kind != chat.KindDecision {
+			return build()
+		}
+		name, ok := chat.PinnedExport(m, slot)
+		stem := strings.TrimSuffix(name, ".coreai")
+		if !ok || strings.Contains(name, "/") {
+			return build()
+		}
+		if out, err := chat.ProgramFile(s.Dir, stem, s.Backend); err == nil && chat.Converted(ctx, out) {
+			return stem
+		}
+		return build()
+	}
 	// the format: the definitions', else the recipe's, else lut8 on the Neural Engine and
 	// Intel's NPU (int8 there), the graph NPU's own on another
 	fallback := "lut8"
@@ -150,7 +168,14 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 	}
 	slices.Sort(seqs)
 	for _, seq := range slices.Compact(seqs) {
-		path, err := convert(fmt.Sprintf("d1-%s%s-%s-s%d", a.Name, a.Rev(), format, seq), chat.Program{Format: format, Quant: quant, Seq: seq})
+		build := func() string { return programName(a, format, seq) }
+		name := build()
+		if s.Format == "" {
+			// the pin holds the format: one the user sets converts it so (the build's)
+			name = pinned(Slot(seq), build)
+		}
+		path, err := convert(name, chat.Program{Format: format, Quant: quant, Seq: seq,
+			Record: map[string]any{"format": format, "seq": seq}, Slot: Slot(seq)})
 		if err != nil {
 			return Config{}, err
 		}
@@ -162,7 +187,9 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 		}
 		image := cmp.Or(chat.RecipeValue(s.Name, s.Repo, s.Backend, "image"), DefaultImage)
 		vf := cmp.Or(chat.RecipeValue(s.Name, s.Repo, s.Backend, "vision_format"), DefaultPartFormat)
-		path, err := convert(lfm3vl.Arch.Name+lfm3vl.Arch.Rev()+"-"+image, chat.Program{Arch: lfm3vl.Arch.Name, Format: vf, Params: map[string]string{"image": image}})
+		name := pinned(VisionSlot, func() string { return visionName(image) })
+		path, err := convert(name, chat.Program{Arch: lfm3vl.Arch.Name, Format: vf, Params: map[string]string{"image": image},
+			Record: map[string]any{"format": vf, "image": image}, Slot: VisionSlot})
 		if err != nil {
 			return Config{}, err
 		}
@@ -171,7 +198,9 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 	if _, _, err := llm.LoadConfig(config, lfm3audio.Arch.Name); err == nil {
 		frames := strconv.Itoa(cmp.Or(chat.RecipeInt(s.Name, s.Repo, s.Backend, "frames"), DefaultFrames))
 		af := cmp.Or(chat.RecipeValue(s.Name, s.Repo, s.Backend, "audio_format"), DefaultPartFormat)
-		path, err := convert(lfm3audio.Arch.Name+lfm3audio.Arch.Rev()+"-"+frames, chat.Program{Arch: lfm3audio.Arch.Name, Format: af, Params: map[string]string{"frames": frames}})
+		name := pinned(AudioSlot, func() string { return audioName(frames) })
+		path, err := convert(name, chat.Program{Arch: lfm3audio.Arch.Name, Format: af, Params: map[string]string{"frames": frames},
+			Record: map[string]any{"format": af, "frames": frames}, Slot: AudioSlot})
 		if err != nil {
 			return Config{}, err
 		}
@@ -185,4 +214,59 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 	// a conversion reads the checkpoint into memory: give it back now
 	debug.FreeOSMemory()
 	return c, nil
+}
+
+// The slots of a d1 model's Core AI exports (chat.Slots): d1/sSEQ of its program of each prompt
+// length, VisionSlot and AudioSlot of its encoders. A pinned export is taken as it is: the
+// encoders' picture size and frames, and the programs' format, are the export's (the programs
+// record them), not the recipe's. The d1 programs' pins apply to a run of no format of its own
+// (Setup.Format); the prompt lengths are the run's (Setup.Seqs), each its slot.
+const (
+	VisionSlot = "vision"
+	AudioSlot  = "audio"
+)
+
+// Slot is the slot of the d1 program of seq tokens.
+func Slot(seq int) string { return fmt.Sprintf("d1/s%d", seq) }
+
+// programName is the name of the d1 program of arch a in format of seq tokens, as a build names
+// it.
+func programName(a *llm.Arch, format string, seq int) string {
+	return fmt.Sprintf("d1-%s%s-%s-s%d", a.Name, a.Rev(), format, seq)
+}
+
+// visionName and audioName are the encoders' programs' names, as a build names them, for
+// pictures of image and clips of frames.
+func visionName(image string) string { return lfm3vl.Arch.Name + lfm3vl.Arch.Rev() + "-" + image }
+
+func audioName(frames string) string {
+	return lfm3audio.Arch.Name + lfm3audio.Arch.Rev() + "-" + frames
+}
+
+func init() {
+	// the Core AI exports of a d1 model by slot, as a build names them: its programs of
+	// DefaultSeqs and of its recipe's seqs, and its encoders
+	chat.RegisterSlots(chat.KindDecision, func(ctx context.Context, m chat.Model, chip string) (map[string]string, error) {
+		config, err := chat.Fetch(ctx, m.Source(), "config.json", nil)
+		if err != nil {
+			return nil, nil
+		}
+		a, _, err := llm.LoadConfig(config, "")
+		if err != nil {
+			return nil, nil
+		}
+		backend := llm.BackendCoreAI
+		format := cmp.Or(chat.RecipeValue(m.Name, m.Source(), backend, "format"), "lut8")
+		out := map[string]string{}
+		for _, seq := range append(slices.Clone(DefaultSeqs), chat.RecipeInts(m.Name, m.Source(), backend, "seqs")...) {
+			out[Slot(seq)] = programName(a, format, seq) + ".coreai"
+		}
+		if _, _, err := llm.LoadConfig(config, lfm3vl.Arch.Name); err == nil {
+			out[VisionSlot] = visionName(cmp.Or(chat.RecipeValue(m.Name, m.Source(), backend, "image"), DefaultImage)) + ".coreai"
+		}
+		if _, _, err := llm.LoadConfig(config, lfm3audio.Arch.Name); err == nil {
+			out[AudioSlot] = audioName(strconv.Itoa(cmp.Or(chat.RecipeInt(m.Name, m.Source(), backend, "frames"), DefaultFrames))) + ".coreai"
+		}
+		return out, nil
+	})
 }

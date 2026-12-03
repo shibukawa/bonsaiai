@@ -135,16 +135,37 @@ func partsSpeak(e airole.PrepareEnv) ([]airole.Part, error) {
 	if backend != llm.BackendCoreAI && backend != "" && backend != llm.BackendCoreML {
 		return nil, nil // Intel's: not planned yet
 	}
-	a, tm, err := llm.LoadConfig(filepath.Join(chat.RepoDir(m.Source()), "config.json"), lfm3.Arch.Name)
-	if err != nil {
-		return nil, nil // the programs' names wait for config.json: the definitions' estimate
+	// the exports models.yaml pins for the parts' slots (speech.Prepare's), else as a build names
+	// them from the recipe
+	pinned := func(slot string) string {
+		if backend != llm.BackendCoreAI {
+			return ""
+		}
+		if n, ok := chat.PinnedExport(e.Base, slot); ok && !strings.Contains(n, "/") {
+			return filepath.Join(e.Dir, n)
+		}
+		return ""
 	}
-	format := cmp.Or(m.Settings["format"], chat.RecipeValue(m.Name, m.Repo, backend, "format"), a.DefaultFormatFor(tm, backend))
-	pp, err := isp.ProgramsOf(m.Name, m.Repo, backend, 0)
-	if err != nil {
-		return nil, err
+	text, depth, codec := []string{pinned(isp.TextSlot)}, pinned(isp.DepthSlot), pinned(isp.CodecSlot)
+	if m.Settings["format"] != "" {
+		text = []string{""} // a format of the user's: the text model's export as a build names it
 	}
-	text, depth, codec := speakPrograms(e.Dir, format, a.Rev(), pp, backend)
+	if text[0] == "" || depth == "" || codec == "" {
+		a, tm, err := llm.LoadConfig(filepath.Join(chat.RepoDir(m.Source()), "config.json"), lfm3.Arch.Name)
+		if err != nil {
+			return nil, nil // the programs' names wait for config.json: the definitions' estimate
+		}
+		format := cmp.Or(m.Settings["format"], chat.RecipeValue(m.Name, m.Repo, backend, "format"), a.DefaultFormatFor(tm, backend))
+		pp, err := isp.ProgramsOf(m.Name, m.Repo, backend, 0)
+		if err != nil {
+			return nil, err
+		}
+		bt, bd, bc := speakPrograms(e.Dir, format, a.Rev(), pp, backend)
+		if text[0] == "" {
+			text = bt
+		}
+		depth, codec = cmp.Or(depth, bd), cmp.Or(codec, bc)
+	}
 	var parts []airole.Part
 	var checkpoint, codecFiles bool
 	for i, out := range append(text, depth, codec) {
