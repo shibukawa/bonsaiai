@@ -312,10 +312,11 @@ func ReadBuildOf(path string) (*Build, error) {
 	}
 }
 
-// coreAIExportOf is the Core AI export (NAME.coreai) path is or is in, "" for none.
+// coreAIExportOf is the Core AI export (NAME.coreai) or the Core ML package (NAME.mlpackage, a
+// Mac's programs of apple.target coreml: Supertonic's) path is or is in, "" for none.
 func coreAIExportOf(path string) string {
 	for p := filepath.Clean(path); ; p = filepath.Dir(p) {
-		if filepath.Ext(p) == ".coreai" {
+		if ext := filepath.Ext(p); ext == ".coreai" || ext == ".mlpackage" {
 			if fi, err := os.Stat(p); err == nil && fi.IsDir() {
 				return p
 			}

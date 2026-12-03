@@ -7,11 +7,13 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/shibukawa/bonsaiai/internal/cache"
 	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/shibukawa/bonsaiai"
 	"github.com/shibukawa/bonsaiai/internal/chat"
@@ -70,6 +72,50 @@ const DefaultFormat = "fp16"
 // repo) for backend: its recipe's (apple.convert format), else DefaultFormat.
 func Format(name, repo, backend string) string {
 	return cmp.Or(chat.RecipeValue(name, repo, backend, "format"), DefaultFormat)
+}
+
+// slot is the slot of stage st's program of size (chat.Slots): its stage and its lengths, no
+// format.
+func slot(st stage, size Size) string {
+	switch {
+	case st.text:
+		return fmt.Sprintf("%s/t%d", st.name, size.T)
+	case st.name == "vocoder":
+		return fmt.Sprintf("%s/l%d", st.name, size.L)
+	}
+	return fmt.Sprintf("%s/t%d-l%d", st.name, size.T, size.L)
+}
+
+func init() {
+	// the Mac's Core ML packages of Supertonic by slot (target coreml, apple.target coreml): each
+	// stage's of each size, as a build names them; nothing of the other speech models
+	chat.RegisterSlots(chat.KindSpeech, func(ctx context.Context, m chat.Model, chip string) (map[string]string, error) {
+		if !IsModel(m) {
+			return nil, nil
+		}
+		format := Format(m.Name, m.Source(), llm.BackendCoreML)
+		out := map[string]string{}
+		for _, st := range stages {
+			for _, size := range Sizes {
+				out[slot(st, size)] = programName(st, size, format) + ".mlpackage"
+			}
+		}
+		return out, nil
+	})
+}
+
+// pinnedName is the name (llm.ProgramPath's NAME) of the Core ML package models.yaml pins for
+// stage st's program of size of model name (target coreml), ok false when it pins none.
+func pinnedName(name string, st stage, size Size) (string, bool) {
+	m, ok := chat.Lookup(name)
+	if !ok {
+		return "", false
+	}
+	export, ok := chat.PinnedExportFor(m, cache.CoreMLTarget, slot(st, size))
+	if !ok || strings.Contains(export, "/") {
+		return "", false
+	}
+	return strings.TrimSuffix(export, ".mlpackage"), true
 }
 
 // programName is the name of stage st's program of size (llm.ProgramPath's NAME) in format.
@@ -154,12 +200,25 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 	if s.Backend == "" {
 		return c, fetch(true)
 	}
-	format := Format(s.Name, s.Repo, s.Backend)
+	// the recipe's format: what a build names and converts the programs with, read only when
+	// one is not the package models.yaml pins
+	recipeFormat := sync.OnceValue(func() string { return Format(s.Name, s.Repo, s.Backend) })
 	graphs := false // downloaded, for a program converted here
 	stale := false  // a program without its table's part file: the graphs' tables are read
 	for _, st := range stages {
 		var g *onnx.Graph
 		for _, size := range Sizes {
+			if s.Backend == llm.BackendCoreML {
+				// the package models.yaml pins for its slot, when it is here or in a source: the
+				// run does not name it from the recipe's format
+				if pinned, ok := pinnedName(s.Name, st, size); ok {
+					if program, done, _ := llm.ProgramPath(s.Dir, pinned, s.Backend); llm.ProgramReady(ctx, s.Dir, pinned, done, "") {
+						*st.paths(&c) = append(*st.paths(&c), program)
+						continue
+					}
+				}
+			}
+			format := recipeFormat()
 			name := programName(st, size, format)
 			about := fmt.Sprintf("a text of %d characters and %d frames", size.T, size.L)
 			switch {

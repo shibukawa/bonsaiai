@@ -261,10 +261,17 @@ func FinishProgram(ctx context.Context, dir, name, done, export string) error {
 		ShareExport(ctx, export)
 		return nil
 	}
+	pkg := strings.TrimSuffix(done, ".done")
+	if filepath.Ext(pkg) == ".mlpackage" {
+		// what it was made with (BuildFile), as an export's
+		if err := writeBuild(pkg); err != nil {
+			return err
+		}
+	}
 	if err := os.WriteFile(done, nil, 0o644); err != nil {
 		return err
 	}
-	if pkg := strings.TrimSuffix(done, ".done"); filepath.Ext(pkg) == ".mlpackage" {
+	if filepath.Ext(pkg) == ".mlpackage" {
 		ShareExport(ctx, pkg)
 	}
 	return nil

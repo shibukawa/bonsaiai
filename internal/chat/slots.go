@@ -69,7 +69,13 @@ func SlotsOf(ctx context.Context, m Model, chip string) (map[string]string, erro
 // PinnedExport is the name of the Core AI export models.yaml pins for model m's slot (SlotPin),
 // ok false when it pins none: the run then builds (computes the name from the recipe).
 func PinnedExport(m Model, slot string) (string, bool) {
-	p, ok := SlotPin(m, cache.CoreAITarget, slot)
+	return PinnedExportFor(m, cache.CoreAITarget, slot)
+}
+
+// PinnedExportFor is PinnedExport for target: coreml for a model whose Macs run Core ML
+// packages (apple.target coreml).
+func PinnedExportFor(m Model, target, slot string) (string, bool) {
+	p, ok := SlotPin(m, target, slot)
 	if !ok {
 		return "", false
 	}
@@ -114,7 +120,7 @@ func exportName(unit string) string {
 	clean := filepath.Clean(unit)
 	parts := strings.Split(filepath.ToSlash(clean), "/")
 	for i, p := range parts {
-		if strings.EqualFold(filepath.Ext(p), ".coreai") {
+		if ext := filepath.Ext(p); strings.EqualFold(ext, ".coreai") || strings.EqualFold(ext, ".mlpackage") {
 			return strings.Join(parts[i:], "/")
 		}
 	}
