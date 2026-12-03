@@ -232,7 +232,13 @@ func buildOfProgram(export, program string) (*llm.Build, error) {
 	if !errors.Is(err, llm.ErrNoBuild) {
 		return b, err
 	}
-	matches, _ := filepath.Glob(filepath.Join(export, "*", strings.TrimSuffix(program, ".aimodel")+".aimodel"))
+	pattern := filepath.Join(export, "*", strings.TrimSuffix(program, ".aimodel")+".aimodel")
+	if program == "" {
+		// the export as a whole: one of its folders' (its sizes are made alike)
+		pattern = filepath.Join(export, "*", llm.BuildFile)
+	}
+	matches, _ := filepath.Glob(pattern)
+	slices.Sort(matches)
 	for _, m := range matches {
 		if b, err := llm.ReadBuild(filepath.Dir(m)); !errors.Is(err, llm.ErrNoBuild) {
 			return b, err

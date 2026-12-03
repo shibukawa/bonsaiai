@@ -32,7 +32,7 @@ func TestPartNames(t *testing.T) {
 // their first use (the encoder) not at the load; an export missing is converted.
 func TestMusicProgramParts(t *testing.T) {
 	dir := t.TempDir()
-	ps := music.PlannedPrograms(context.Background(), music.Setup{Dir: dir, Backend: llm.BackendCoreAI, Encoder: true}, "lut8")
+	ps := music.PlannedPrograms(context.Background(), music.Setup{Dir: dir, Backend: llm.BackendCoreAI, Encoder: true}, func() string { return "lut8" })
 	for _, p := range ps[:3] {
 		write(t, filepath.Join(p.Path, "main.mlirb"))
 		write(t, filepath.Dir(p.Path)+".done")

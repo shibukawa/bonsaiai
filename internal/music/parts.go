@@ -25,17 +25,23 @@ type PlannedProgram struct {
 }
 
 // PlannedPrograms are the programs Prepare makes of s for its backend (Core AI or Core ML; not
-// Intel's), the language model's first, format the depth and temporal transformers' (Prepare's:
-// s.Format, else the recipe's on Core AI, else lut8), as prepare names them: on Core AI in the
-// exports models.yaml pins (ExportNames), here or not.
-func PlannedPrograms(ctx context.Context, s Setup, format string) []PlannedProgram {
-	format = cmp.Or(format, "lut8")
+// Intel's), the language model's first, format() the depth and temporal transformers' (Prepare's:
+// s.Format, else the recipe's on Core AI, else lut8: called only for what is not pinned), as
+// prepare names them: on Core AI in the exports models.yaml pins (ExportNames), here or not.
+func PlannedPrograms(ctx context.Context, s Setup, format func() string) []PlannedProgram {
+	formatOf := func() string { return cmp.Or(format(), "lut8") }
 	ext := ".mlpackage"
 	coreai := s.Backend == llm.BackendCoreAI
 	var exports map[string]string
 	if coreai {
 		ext = ".aimodel"
-		exports = ExportNames(ctx, s, format, nil)
+		exports = ExportNames(ctx, s, formatOf, nil)
+	}
+	legacyFormat := func() string {
+		if coreai {
+			return "" // not named so (the exports')
+		}
+		return formatOf()
 	}
 	name := func(slot, role, legacy string) string {
 		if coreai {
@@ -47,8 +53,8 @@ func PlannedPrograms(ctx context.Context, s Setup, format string) []PlannedProgr
 		return name(slot, slot, fmt.Sprintf("mrt2-small-%s-t%d-r%d-fp16", slot, DecodeFrames+decodeContext, ssRevision))
 	}
 	out := []PlannedProgram{
-		{name(SlotLM, "temporal", fmt.Sprintf("mrt2-small-temporal-r%d-%s", Revision, format)), true},
-		{name(SlotLM, "depth", fmt.Sprintf("mrt2-small-depth-r%d-%s", Revision, format)), true},
+		{name(SlotLM, "temporal", fmt.Sprintf("mrt2-small-temporal-r%d-%s", Revision, legacyFormat())), true},
+		{name(SlotLM, "depth", fmt.Sprintf("mrt2-small-depth-r%d-%s", Revision, legacyFormat())), true},
 		{ss(SlotDecoder), true},
 	}
 	if s.Encoder {

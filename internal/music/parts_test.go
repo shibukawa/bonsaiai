@@ -2,6 +2,7 @@ package music
 
 import (
 	"context"
+	"github.com/shibukawa/bonsaiai/internal/recipe/recipetest"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -16,7 +17,7 @@ import (
 func TestPlannedPrograms(t *testing.T) {
 	s := Setup{Dir: "/m", Backend: llm.BackendCoreAI, Text: true, AudioStyle: true, Encoder: true}
 	var got []string
-	for _, p := range PlannedPrograms(context.Background(), s, "lut8") {
+	for _, p := range PlannedPrograms(context.Background(), s, func() string { return "lut8" }) {
 		got = append(got, filepath.ToSlash(p.Path))
 		if p.Opened != (len(got) <= 3) {
 			t.Errorf("%s opened %v", p.Path, p.Opened)
@@ -35,7 +36,7 @@ func TestPlannedPrograms(t *testing.T) {
 	}
 	s.Backend, s.Text, s.AudioStyle, s.Encoder = llm.BackendCoreML, false, false, false
 	got = nil
-	for _, p := range PlannedPrograms(context.Background(), s, "") {
+	for _, p := range PlannedPrograms(context.Background(), s, func() string { return "" }) {
 		got = append(got, filepath.ToSlash(p.Path))
 	}
 	want = []string{"/m/mrt2-small-temporal-r2-lut8.mlpackage", "/m/mrt2-small-depth-r2-lut8.mlpackage", "/m/mrt2-small-decoder-t41-r4-fp16.mlpackage"}
@@ -81,18 +82,20 @@ func TestPinnedExports(t *testing.T) {
 	ctx := chat.WithModel(context.Background(), m)
 	s := Setup{Name: name, Dir: "/m", Backend: llm.BackendCoreAI, Text: true}
 	lut6 := chat.RecipeValue(name, "", llm.BackendCoreAI, "format")
-	if got := PlannedPrograms(ctx, s, lut6)[0].Path; filepath.ToSlash(got) != "/m/mrt2-small-r2-lut8.coreai/temporal.aimodel" {
-		t.Errorf("pinned: %s", got)
-	}
-	if got := PlannedPrograms(free, s, lut6)[0].Path; filepath.ToSlash(got) != "/m/mrt2-small-r2-lut6.coreai/temporal.aimodel" {
+	recipetest.NoReads(t, "the pinned programs", func() {
+		if got := PlannedPrograms(ctx, s, func() string { return lut6 })[0].Path; filepath.ToSlash(got) != "/m/mrt2-small-r2-lut8.coreai/temporal.aimodel" {
+			t.Errorf("pinned: %s", got)
+		}
+	})
+	if got := PlannedPrograms(free, s, func() string { return lut6 })[0].Path; filepath.ToSlash(got) != "/m/mrt2-small-r2-lut6.coreai/temporal.aimodel" {
 		t.Errorf("no pin: %s", got)
 	}
 	// a pin of an export neither here nor in a source: made as a build names it
-	if got := ExportNames(ctx, s, lut6, func(string) bool { return false })[SlotLM]; got != "mrt2-small-r2-lut6" {
+	if got := ExportNames(ctx, s, func() string { return lut6 }, func(string) bool { return false })[SlotLM]; got != "mrt2-small-r2-lut6" {
 		t.Errorf("pinned, not here: %s", got)
 	}
 	s.Format = "fp16"
-	if got := ExportNames(ctx, s, "fp16", nil); got[SlotLM] != "mrt2-small-r2-fp16" || got[SlotText] != "mrt2-musiccoca-text-r1-fp16" {
+	if got := ExportNames(ctx, s, func() string { return "fp16" }, nil); got[SlotLM] != "mrt2-small-r2-fp16" || got[SlotText] != "mrt2-musiccoca-text-r1-fp16" {
 		t.Errorf("the settings' format: %v", got)
 	}
 }

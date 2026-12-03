@@ -92,7 +92,7 @@ func partsMusic(e airole.PrepareEnv) ([]airole.Part, error) {
 		return nil, nil
 	}
 	s := music.Setup{Name: e.Model.Name, Dir: e.Dir, Repo: e.Model.Source(), Format: e.Model.Settings["format"], Backend: backend, Text: true, AudioStyle: true, Encoder: true}
-	format := cmp.Or(s.Format, chat.RecipeValue(s.Name, s.Repo, backend, "format"))
+	format := func() string { return cmp.Or(s.Format, chat.RecipeValue(s.Name, s.Repo, backend, "format")) }
 	parts, missing := musicProgramParts(e, music.PlannedPrograms(e.Ctx, s, format), backend == llm.BackendCoreAI)
 	var files []chat.File
 	for _, f := range music.PlannedFiles(s, missing) {

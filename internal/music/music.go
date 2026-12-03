@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/shibukawa/bonsaiai"
@@ -180,8 +181,16 @@ func prepare(ctx context.Context, s Setup) (Paths, error) {
 	// the depth and temporal transformers' format, and the quantizer of a lut format: the
 	// definitions' format, else the recipe's (apple.convert or intel.convert format, quant), else
 	// lut8 by k-means of the weights' range for a model of no recipe
-	format := cmp.Or(s.Format, chat.RecipeValue(s.Name, s.Repo, s.Backend, "format"), "lut8")
-	quant := cmp.Or(chat.RecipeValue(s.Name, s.Repo, s.Backend, "quant"), "kmeans-minmax")
+	// lut8 by k-means of the weights' range for a model of no recipe. On Core AI read only for
+	// what is converted: a pinned export holds its own (build.json)
+	recipeFormat := sync.OnceValues(func() (string, string) {
+		return cmp.Or(s.Format, chat.RecipeValue(s.Name, s.Repo, s.Backend, "format"), "lut8"),
+			cmp.Or(chat.RecipeValue(s.Name, s.Repo, s.Backend, "quant"), "kmeans-minmax")
+	})
+	format, quant := s.Format, ""
+	if s.Backend != llm.BackendCoreAI {
+		format, quant = recipeFormat()
+	}
 	src := chat.RepoDir(s.Repo)
 	at := func(f string) string { return filepath.Join(src, filepath.FromSlash(f)) }
 	p := Paths{Dir: s.Dir, Checkpoint: at(Files[0])}
@@ -215,7 +224,7 @@ func prepare(ctx context.Context, s Setup) (Paths, error) {
 	// build names them (ExportNames)
 	var names map[string]string
 	if coreai {
-		names = ExportNames(ctx, s, format, func(export string) bool {
+		names = ExportNames(ctx, s, func() string { f, _ := recipeFormat(); return f }, func(export string) bool {
 			e, done := llm.CoreAIExport(s.Dir, export)
 			return llm.FetchExport(ctx, e, done)
 		})
@@ -358,6 +367,16 @@ func prepare(ctx context.Context, s Setup) (Paths, error) {
 	}
 	if len(todo) == 0 {
 		return p, nil
+	}
+	if coreai && quant == "" {
+		// a build: the language model's format and quantizer of the recipe, for what is
+		// converted (its programs' jobs named by the settings' format, "" else)
+		format, quant = recipeFormat()
+		for i := range todo {
+			if todo[i].path == p.Temporal || todo[i].path == p.Depth {
+				todo[i].format = format
+			}
+		}
 	}
 	for export := range pending {
 		if err := llm.StartExport(ctx, export); err != nil {

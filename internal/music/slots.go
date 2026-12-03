@@ -42,20 +42,24 @@ func buildExports(format string) map[string]string {
 // ExportNames are the Core AI exports (llm.CoreAIExport's NAME) Prepare takes of s by slot: those
 // models.yaml pins for the model ctx is for (else the one whose directory is s.Dir) where have
 // reports the export here or in a source (nil: every one pinned), else as a build names them,
-// the language model's in format (Prepare's: s.Format, else the recipe's). A format of the
-// definitions' settings (s.Format) asks for the language model's export of that format, not the
-// pinned one.
-func ExportNames(ctx context.Context, s Setup, format string, have func(export string) bool) map[string]string {
-	names := buildExports(cmp.Or(format, "lut8"))
-	used := map[string]bool{SlotLM: s.Format == "", SlotDecoder: true, SlotEncoder: s.Encoder, SlotText: s.Text, SlotMusic: s.AudioStyle}
-	for slot := range names {
-		if !used[slot] {
-			continue
+// the language model's in format() (Prepare's: s.Format, else the recipe's; called only for an
+// export not pinned). A format of the definitions' settings (s.Format) asks for the language
+// model's export of that format, not the pinned one.
+func ExportNames(ctx context.Context, s Setup, format func() string, have func(export string) bool) map[string]string {
+	names := map[string]string{}
+	var built map[string]string
+	for _, slot := range []string{SlotLM, SlotDecoder, SlotEncoder, SlotText, SlotMusic} {
+		if slot != SlotLM || s.Format == "" {
+			pinned, _ := chat.CoreAIStem(ctx, filepath.Join(s.Dir, "music"), slot, func() (string, error) { return "", nil })
+			if pinned != "" && (have == nil || have(pinned)) {
+				names[slot] = pinned
+				continue
+			}
 		}
-		pinned, _ := chat.CoreAIStem(ctx, filepath.Join(s.Dir, "music"), slot, func() (string, error) { return "", nil })
-		if pinned != "" && (have == nil || have(pinned)) {
-			names[slot] = pinned
+		if built == nil {
+			built = buildExports(cmp.Or(format(), "lut8"))
 		}
+		names[slot] = built[slot]
 	}
 	return names
 }
