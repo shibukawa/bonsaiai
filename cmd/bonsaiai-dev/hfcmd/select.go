@@ -281,7 +281,13 @@ func rows(ctx context.Context, ls []shared.Source, only int, m chat.Model, loose
 	}
 	amd := &row{model: m, group: groupAMD, why: slices.Clone(common)}
 	apple := &row{model: m, group: groupApple, why: slices.Clone(common)}
-	out := []*row{amd}
+	var out []*row
+	// AMD's: none for a model that runs on the CPU beside AMD's NPU (models.yaml device: {amd:
+	// cpu}: swift-f0, PP-OCR, RTMDet-tiny and -s, its Core ML packages, the coreml row) and pins
+	// no export for it; a recipe of the NPU's (RTMDet's, shared with RTMDet-m) is for --device npu
+	if len(m.Pins[cache.AMDTarget]) > 0 || m.DeviceFor("amd") != "cpu" {
+		out = append(out, amd)
+	}
 	if m.Targets[chat.CoreAITarget] > 0 || m.Targets[chat.CoreMLTarget] == 0 {
 		// (none for a model whose Macs run its Core ML packages: apple.target coreml)
 		out = append(out, apple)

@@ -51,3 +51,26 @@ func TestAMDWantsSpeech(t *testing.T) {
 		}
 	}
 }
+
+// TestNoAMDRowOnCPU: a model that runs on the CPU beside AMD's NPU (device: {amd: cpu}) and pins
+// no export for it has no row of AMD's to make or push, though a recipe of the NPU's names it
+// (RTMDet-tiny's, shared with RTMDet-m for --device npu); RTMDet-m, on the NPU, has one.
+func TestNoAMDRowOnCPU(t *testing.T) {
+	ctx := context.Background()
+	for _, c := range []struct {
+		model string
+		amd   bool
+	}{{"RTMDet-tiny", false}, {"RTMDet-s", false}, {"swift-f0", false}, {"RTMDet-m", true}, {"Qwen3-0.6B", true}} {
+		m, ok := chat.Lookup(c.model)
+		if !ok {
+			t.Fatalf("%s is not in the definitions", c.model)
+		}
+		got := false
+		for _, r := range rows(ctx, nil, -1, m, false) {
+			got = got || r.group == groupAMD
+		}
+		if got != c.amd {
+			t.Errorf("%s: a row of AMD's %v, want %v", c.model, got, c.amd)
+		}
+	}
+}
