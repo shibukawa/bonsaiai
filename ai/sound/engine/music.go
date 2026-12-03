@@ -50,7 +50,8 @@ func prepareMusic(e airole.PrepareEnv) (f airole.Files, err error) {
 	cpu := e.NPU.CPU(e.Model)
 	amd := e.NPU.AMD() && !cpu
 	backend := llm.BackendCoreML // what the CPU interpreter runs, the language model's on AMD's NPU
-	if !cpu && !amd {
+	// (and the Core ML packages bonsaiai-dev models package makes for those: NPU.Format coreml)
+	if !cpu && !amd && e.NPU.Format != llm.BackendCoreML {
 		if backend, err = programFormat(e.NPU); err != nil {
 			return f, err
 		}

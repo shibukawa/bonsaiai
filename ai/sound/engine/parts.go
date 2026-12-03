@@ -82,7 +82,7 @@ func partsMusic(e airole.PrepareEnv) ([]airole.Part, error) {
 	cpu := e.NPU.CPU(e.Model)
 	amd := e.NPU.AMD() && !cpu
 	backend := llm.BackendCoreML
-	if !cpu && !amd {
+	if !cpu && !amd && e.NPU.Format != llm.BackendCoreML {
 		var err error
 		if backend, err = programFormat(e.NPU); err != nil {
 			return nil, err
