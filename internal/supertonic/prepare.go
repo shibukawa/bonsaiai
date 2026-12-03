@@ -214,6 +214,9 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 				if pinned, ok := pinnedName(s.Name, st, size); ok {
 					if program, done, _ := llm.ProgramPath(s.Dir, pinned, s.Backend); llm.ProgramReady(ctx, s.Dir, pinned, done, "") {
 						*st.paths(&c) = append(*st.paths(&c), program)
+						if st.table != "" && !hasTablePart(program) {
+							stale = true // a package of before its table's part: the graph's table
+						}
 						continue
 					}
 				}
@@ -232,6 +235,9 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 			*paths = append(*paths, program)
 			parted := st.table == "" || !llm.HoldsParts(s.Backend)
 			ready := llm.ProgramReady(ctx, s.Dir, name, done, export)
+			if ready && st.table != "" && !llm.HoldsParts(s.Backend) {
+				stale = true // Intel's IR holds no part file: its table is the graph's
+			}
 			if ready && !parted && !hasTablePart(program) {
 				// a program of before its table's part file: made again with it where that
 				// may be, else run with the graph's table (downloaded below)

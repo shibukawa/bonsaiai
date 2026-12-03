@@ -155,6 +155,15 @@ func (r *programRunner) convert(ctx context.Context, W, H int) (string, error) {
 	if llm.ProgramReady(ctx, r.dir, name, done, export) {
 		return path, nil
 	}
+	if format == "" {
+		// a slot pinned to an export no source has: as a build names it, here or converted
+		if name, format, err = r.built(ctx, W, H); err != nil {
+			return "", err
+		}
+		if path, done, export = llm.ProgramPath(r.dir, name, r.backend); llm.ProgramReady(ctx, r.dir, name, done, export) {
+			return path, nil
+		}
+	}
 	if r.g == nil {
 		return "", fmt.Errorf("face: no program of %dx%d here nor in the shared layers, and no ONNX file to convert it from", W, H)
 	}
@@ -164,17 +173,6 @@ func (r *programRunner) convert(ctx context.Context, W, H int) (string, error) {
 	}
 	if err := os.MkdirAll(r.dir, 0o755); err != nil {
 		return "", err
-	}
-	if format == "" {
-		// a slot pinned to an export not here (fetched above when a source has it): converted
-		// here, as a build names it
-		if format, err = chat.ConvertFormat(ctx, filepath.Join(r.dir, "yunet"), r.backend, "fp16"); err != nil {
-			return "", err
-		}
-		name = programName(format, W, H)
-		if path, done, export = llm.ProgramPath(r.dir, name, r.backend); llm.ProgramReady(ctx, r.dir, name, done, export) {
-			return path, nil
-		}
 	}
 	if err := llm.StartProgram(ctx, path, export); err != nil {
 		return "", err
@@ -253,10 +251,30 @@ func init() {
 
 // ready reports whether the program of W x H is here or in the shared layers (fetched then).
 func (r *programRunner) ready(ctx context.Context, W, H int) bool {
-	name, _, err := r.stem(ctx, W, H)
+	name, format, err := r.stem(ctx, W, H)
 	if err != nil {
 		return false
 	}
+	if format == "" && !r.readyAs(ctx, name) {
+		// a slot pinned to an export no source has: the one a build names, here
+		if name, _, err = r.built(ctx, W, H); err != nil {
+			return false
+		}
+	}
+	return r.readyAs(ctx, name)
+}
+
+// built is the program of W x H as a build names it (the recipe's format) and its format.
+func (r *programRunner) built(ctx context.Context, W, H int) (name, format string, err error) {
+	if format, err = chat.ConvertFormat(ctx, filepath.Join(r.dir, "yunet"), r.backend, "fp16"); err != nil {
+		return "", "", err
+	}
+	return programName(format, W, H), format, nil
+}
+
+// readyAs reports whether the program named name is here or in the shared layers (fetched
+// then), with its outputs' shapes.
+func (r *programRunner) readyAs(ctx context.Context, name string) bool {
 	path, done, export := llm.ProgramPath(r.dir, name, r.backend)
 	stale := func() bool {
 		if !llm.HoldsParts(r.backend) {
@@ -307,6 +325,13 @@ func (r *programRunner) use(ctx context.Context, W, H int) error {
 	}
 	r.shapes, r.prog, r.w, r.h = shapes, prog, W, H
 	return nil
+}
+
+// HoldsShapes reports whether the program at path holds its outputs' shapes (its metadata): a
+// run takes it without the ONNX file. One made before it did needs the file.
+func HoldsShapes(path string) bool {
+	_, err := readOutShapes(path)
+	return err == nil
 }
 
 // metaOutShapes is the program's metadata that holds its outputs' shapes (formatShapes), which a

@@ -222,13 +222,23 @@ func PrepareProgram(ctx context.Context, s Setup, dir, backend string) (string, 
 	if !llm.HoldsParts(backend) {
 		return "", fmt.Errorf("segment: a program of %s holds no decoder", backend)
 	}
-	name, _, err := EncoderName(ctx, backend, s.Encoder, dir)
+	name, format, err := EncoderName(ctx, backend, s.Encoder, dir)
 	if err != nil {
 		return "", err
 	}
 	path, done, export := llm.ProgramPath(dir, name, backend)
 	llm.DropStaleCoreML(path, done, DecoderPart(path))
 	ready := llm.ProgramReady(ctx, dir, name, done, export)
+	if !ready && format == "" {
+		// a slot pinned to an export no source has: the one a build names, here
+		stem := encoderStem(s.Encoder)
+		if format, err = buildFormat(ctx, backend, stem, dir); err != nil {
+			return "", err
+		}
+		name = programName(stem, format)
+		path, done, export = llm.ProgramPath(dir, name, backend)
+		ready = llm.ProgramReady(ctx, dir, name, done, export)
+	}
 	if ready {
 		if !hasDecoderPart(path) {
 			return "", fmt.Errorf("segment: %s holds no decoder (made before it did)", filepath.Base(cmp.Or(export, path)))

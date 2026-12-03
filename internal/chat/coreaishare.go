@@ -205,7 +205,7 @@ func prebuiltTaken(export, program, arch string, any bool) bool {
 	taken := true
 	if b, err := buildOfProgram(export, program); err == nil {
 		// what the export says of itself (docs/design/self-contained-exports.md)
-		taken = any || b.Prebuilt.Taken(strings.TrimSuffix(program, ".aimodel"), arch)
+		taken = b.Prebuilt.Taken(strings.TrimSuffix(program, ".aimodel"), arch, any)
 		takenPrebuilt.Store(key, taken)
 		return taken
 	}

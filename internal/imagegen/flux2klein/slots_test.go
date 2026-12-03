@@ -144,7 +144,7 @@ func TestRecordBuild(t *testing.T) {
 	if err := recordBuild(dout, o, true); err != nil {
 		t.Fatal(err)
 	}
-	if b, err := llm.ReadBuild(dout); err != nil || b.Prebuilt == nil || b.Prebuilt.Taken("", "h15g") {
+	if b, err := llm.ReadBuild(dout); err != nil || b.Prebuilt == nil || b.Prebuilt.Taken("", "h15g", false) {
 		t.Errorf("DeviceExport's build %+v, %v", b, err)
 	}
 }

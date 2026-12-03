@@ -281,6 +281,9 @@ type hubOrigin struct {
 // every generation: aspect ratio to WIDTHxHEIGHT), generations (overrides of sizes by generation)
 // and edits (by aspect ratio, the references of each edit the export holds programs for).
 type npuEntry struct {
+	// Formats is no more (2026-12-03): the weights' formats are the recipe's, recorded in the
+	// export. Read only to say so, as a user's file of before may still give them.
+	Formats     any                          `yaml:"formats"`
 	Sizes       map[string]string            `yaml:"sizes"`
 	Generations map[string]map[string]string `yaml:"generations"`
 	Edits       map[string][]string          `yaml:"edits"`
@@ -908,6 +911,9 @@ func toModel(name string, e *modelEntry) (Model, error) {
 			}
 			if ne == nil {
 				return m, fmt.Errorf("model %s: npu %s has no sizes", name, vendor)
+			}
+			if ne.Formats != nil {
+				return m, fmt.Errorf("model %s: npu %s formats is no more: the weights' formats are the recipe's (recipe: {apple: {convert: {text_format: ..., dit_format: ...}}}), or the settings' text-format and dit-format", name, vendor)
 			}
 			spec := NPUSpec{ByGen: map[string]map[string][2]int{}}
 			parse := func(where string, sizes map[string]string) (map[string][2]int, error) {

@@ -196,7 +196,7 @@ func ConvertProgram(ctx context.Context, config, weights, out string, p Program,
 func ConvertShared(ctx context.Context, config, weights, base string, names []string, ps []Program, log io.Writer) ([]string, error) {
 	var progs []program
 	for _, p := range ps {
-		progs = append(progs, program{backend: llm.BackendCoreAI, arch: p.Arch, format: p.Format, params: p.Params, seq: p.Seq, cache: p.Cache, record: p.Record, slot: p.Slot})
+		progs = append(progs, program{backend: llm.BackendCoreAI, arch: p.Arch, format: p.Format, quant: p.Quant, recipeFor: p.FormatFor, params: p.Params, seq: p.Seq, cache: p.Cache, record: p.Record, slot: p.Slot})
 	}
 	return convertShared(ctx, config, weights, base, names, progs, log)
 }

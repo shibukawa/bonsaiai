@@ -9,6 +9,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -392,6 +393,11 @@ func partsSegment(e airole.PrepareEnv) ([]airole.Part, error) {
 		return nil, err
 	}
 	parts, built := programParts(ctx, p, false)
+	if _, err := os.Stat(p); err == nil {
+		if _, err := os.Stat(segment.DecoderPart(p)); err != nil {
+			built = true // here, of before the decoder's part file: run with the ONNX files
+		}
+	}
 	if !built && llm.HoldsParts(e.NPU.Format) {
 		return parts, nil // the program holds the decoder (segment.PrepareProgram): no ONNX file
 	}
@@ -428,6 +434,9 @@ func partsFaces(e airole.PrepareEnv) ([]airole.Part, error) {
 			}
 			path, _, _ := llm.ProgramPath(dir, name, backend)
 			p, b := programParts(ctx, path, cpu)
+			if _, err := os.Stat(path); err == nil && !face.HoldsShapes(path) {
+				b = true // here, of before its outputs' shapes: run with the ONNX file
+			}
 			parts, built = append(parts, p...), built || b
 		}
 		return parts, built, nil

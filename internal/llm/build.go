@@ -54,13 +54,20 @@ type BuildPrebuilt struct {
 	Device map[string][]string `json:"device,omitempty"`
 }
 
-// Taken reports whether the prebuilt program (its path relative to the export, without
-// .aimodel; "" for the export as a whole) for arch is taken.
-func (p *BuildPrebuilt) Taken(program, arch string) bool {
-	if p == nil || !slices.Contains(p.Archs, arch) {
+// Taken reports whether the prebuilt program (its name without .aimodel; "" for the export as
+// a whole) for arch is taken: arch is one of Archs, or any (BONSAIAI_COREAI_PREBUILT=any), and
+// the program is not left to the device on arch (Left), which any does not override.
+func (p *BuildPrebuilt) Taken(program, arch string, any bool) bool {
+	if p.Left(program, arch) {
 		return false
 	}
-	return program == "" || !slices.Contains(p.Device[arch], program)
+	return any || p != nil && slices.Contains(p.Archs, arch)
+}
+
+// Left reports whether the program (its name without .aimodel) is compiled on the device on
+// arch whatever prebuilt programs there are.
+func (p *BuildPrebuilt) Left(program, arch string) bool {
+	return p != nil && program != "" && slices.Contains(p.Device[arch], program)
 }
 
 // BuildVersion is the version of Build this bonsaiai writes and reads.

@@ -81,8 +81,9 @@
 #     finish    what the build does to its Core AI exports once converted, as amd's finish
 #               (their tokenizer files made binary); a model without one leaves them as they are
 #     convert   the values its conversion is made with, by their names in its code
-#               (text_group, qchunk): what the code took as constants before. What a run reads
-#               too stays in models.yaml (npu.apple's sizes and formats)
+#               (text_group, qchunk): what the code took as constants before. A run reads them
+#               from the export (build.json), not from here; the picture sizes it chooses stay in
+#               models.yaml (npu.apple's sizes)
 #   amd:
 #     script    the script of tools/amd that makes the export
 #     args      its arguments; placeholders, each a whole argument, are put in by the code that
@@ -239,8 +240,8 @@ models:
       code: [internal/imagegen/flux2klein, "!internal/imagegen/flux2klein/parts.go", "!internal/imagegen/flux2klein/amd.go", internal/imagegen/flux2klein/mil, internal/imagegen/fluxvae, internal/imagegen/milpart]
       # lut8 both (moved from flux2klein's defaults, 2026-12-03): Qwen3-VL-8B's attention sink
       # came out NaN at int8 on the Neural Engine (qwenimage's), and Chroma's (FLUX.1's) DiT put
-      # infinities in its later blocks at per-row int8 (docs/design/image-apple.md); models.yaml's
-      # npu.apple formats or the settings (text-format, dit-format) give others.
+      # infinities in its later blocks at per-row int8 (docs/design/image-apple.md); the settings
+      # (text-format, dit-format) give others.
       # a program: 3 of Qwen3's layers (0.3 GB at 8 bits), 2 double blocks (0.5 GB), 2 single
       # blocks (0.26 GB).
       # single_group 2: with 5 a program, coreai-build left the edit at 1024 x 1024 from three

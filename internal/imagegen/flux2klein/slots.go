@@ -82,8 +82,8 @@ func exportOptions(s Setup, out string) (ConvertOptions, error) {
 }
 
 // recordBuild records in the build record of the export out (llm.AddBuild, before its mark) what
-// it was converted with beyond the recipe: its parts' formats (a setting or models.yaml npu.apple
-// may name others) and its programs' groups. device marks a DeviceExport, whose programs are all
+// it was converted with beyond the recipe: its parts' formats (a setting may name others) and its
+// programs' groups. device marks a DeviceExport, whose programs are all
 // compiled on the device (coreai.LeftToDevice): no prebuilt is taken of it.
 func recordBuild(out string, o ConvertOptions, device bool) error {
 	return llm.AddBuild(out, func(b *llm.Build) {

@@ -106,9 +106,7 @@ func toPins(raw map[string]map[string]string) (map[string]map[string]Pin, map[st
 				slots[target] = map[string]Pin{}
 			}
 			slots[target][export] = p
-			byName := p
-			byName.Export = ""
-			out[target][p.Export] = byName
+			out[target][p.Export] = p // Export kept: a slot's pin (pinApplies)
 		}
 	}
 	return out, slots, nil

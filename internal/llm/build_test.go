@@ -24,7 +24,10 @@ func TestBuildRecord(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(part, "vit.aimodel"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := AddBuild(part, func(b *Build) { b.SetConvert("format", "lut8"); b.Parts = map[string]BuildPart{"head": {Format: "fp16"}} }); err != nil {
+	if err := AddBuild(part, func(b *Build) {
+		b.SetConvert("format", "lut8")
+		b.Parts = map[string]BuildPart{"head": {Format: "fp16"}}
+	}); err != nil {
 		t.Fatal(err)
 	}
 	if err := cache.WriteDone(part+".done", part); err != nil {
@@ -37,8 +40,13 @@ func TestBuildRecord(t *testing.T) {
 	if b.Slot != "640x480" || b.String("format") != "lut8" || b.PartFormat("head") != "fp16" || b.PartFormat("vit") != "lut8" {
 		t.Errorf("build %+v", b)
 	}
-	if n, ok := b.Int("group"); !ok || n != 5 || !b.Prebuilt.Taken("vit", "h14g") || b.Prebuilt.Taken("vit", "h13g") {
+	if n, ok := b.Int("group"); !ok || n != 5 || !b.Prebuilt.Taken("vit", "h14g", false) || b.Prebuilt.Taken("vit", "h13g", false) {
 		t.Errorf("group %d %v, prebuilt %+v", n, ok, b.Prebuilt)
+	}
+	// any takes every arch's, but not a program left to the device there
+	p := &BuildPrebuilt{Archs: []string{"h14g"}, Device: map[string][]string{"h13g": {"attn"}}}
+	if !p.Taken("vit", "h13g", true) || p.Taken("attn", "h13g", true) || !p.Taken("attn", "h14g", false) {
+		t.Errorf("any: %+v", p)
 	}
 	fetched := filepath.Join(dir, "f.coreai")
 	os.MkdirAll(fetched, 0o755)

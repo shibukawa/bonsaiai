@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/shibukawa/bonsaiai/internal/llm"
@@ -34,5 +35,26 @@ func TestBuiltModel(t *testing.T) {
 	}
 	if m, ok := builtModel(export); !ok || m.Name != "RTMDet-tiny" {
 		t.Errorf("the export: %q %v, want RTMDet-tiny", m.Name, ok)
+	}
+}
+
+// TestNPUFormatsGone checks that a file of the user's that still gives npu formats (taken from the
+// recipe since 2026-12-03) is told so, not read as if it changed nothing.
+func TestNPUFormatsGone(t *testing.T) {
+	_, err := withSources(t, nil, "version: 1\nmodels:\n  FLUX.2-klein-4B:\n    npu:\n      apple:\n        formats: {dit: lut6}\n        sizes: {\"1:1\": 1024x1024}\n")
+	if err == nil || !strings.Contains(err.Error(), "formats is no more") {
+		t.Errorf("npu formats: %v", err)
+	}
+}
+
+// TestSlotPinWhateverVersion checks that a slot's pin applies whatever version the recipe gives
+// the target now (a run reads neither), while a pin by the export's name still follows it.
+func TestSlotPinWhateverVersion(t *testing.T) {
+	slot := Pin{Export: "yunet-r1-fp16-640x480.coreai", At: "v4", Digest: "sha256:00"}
+	if !pinApplies(slot, 5, "") {
+		t.Error("a slot's pin of v4 not taken for v5")
+	}
+	if pinApplies(Pin{At: "v4", Digest: "sha256:00"}, 5, "") {
+		t.Error("a pin by name of v4 taken for v5")
 	}
 }

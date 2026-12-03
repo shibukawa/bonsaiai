@@ -76,8 +76,12 @@ func buildOf(export string) *llm.Build {
 		return nil
 	}
 	b := &llm.Build{}
-	for k, v := range f.ConvertOf(by) {
-		b.SetConvert(k, v)
+	// a Core ML package is converted in the code's format, not apple.convert's (ConvertFormat),
+	// but for a model whose Macs run them (apple.target coreml): its conversion records its own
+	if filepath.Ext(export) != ".mlpackage" || f.AppleTarget(by) == recipe.TargetCoreML {
+		for k, v := range f.ConvertOf(by) {
+			b.SetConvert(k, v)
+		}
 	}
 	b.Prebuilt = prebuiltOf(f.AppleOf(by), export)
 	b.Slot = slotOf(m, export)
@@ -85,16 +89,17 @@ func buildOf(export string) *llm.Build {
 }
 
 // prebuiltOf is the prebuilt programs of export a's recipe takes: its archs when it has
-// apple.prebuilt (none taken else), and by arch the programs of the export its rules leave to
-// the device (Apple.Left).
+// apple.prebuilt (none taken else), and by arch (every architecture, for
+// BONSAIAI_COREAI_PREBUILT=any too) the programs of the export its rules leave to the device
+// (Apple.Left). nil when it takes none and leaves none.
 func prebuiltOf(a recipe.Apple, export string) *llm.BuildPrebuilt {
-	if !a.Prebuilt || len(a.Archs) == 0 {
-		return nil
+	p := &llm.BuildPrebuilt{}
+	if a.Prebuilt {
+		p.Archs = slices.Clone(a.Archs)
 	}
-	p := &llm.BuildPrebuilt{Archs: slices.Clone(a.Archs)}
 	assets, _ := coreai.Assets([]string{export})
 	name := filepath.Base(export)
-	for _, arch := range a.Archs {
+	for _, arch := range recipe.Archs {
 		for _, dir := range assets {
 			program := strings.TrimSuffix(filepath.Base(dir), ".aimodel")
 			if _, left := a.Left(name, program, arch); left {
@@ -108,6 +113,9 @@ func prebuiltOf(a recipe.Apple, export string) *llm.BuildPrebuilt {
 	for arch := range maps.Keys(p.Device) {
 		slices.Sort(p.Device[arch])
 		p.Device[arch] = slices.Compact(p.Device[arch])
+	}
+	if len(p.Archs) == 0 && len(p.Device) == 0 {
+		return nil
 	}
 	return p
 }

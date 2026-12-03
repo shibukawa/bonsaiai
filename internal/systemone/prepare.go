@@ -218,10 +218,11 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 		if stem, ok := pinned(AudioSlot); ok {
 			path, err = convert(stem, chat.Program{Arch: lfm3audio.Arch.Name, Slot: AudioSlot})
 		} else {
-			frames := strconv.Itoa(cmp.Or(chat.RecipeInt(s.Name, s.Repo, s.Backend, "frames"), DefaultFrames))
+			n := cmp.Or(chat.RecipeInt(s.Name, s.Repo, s.Backend, "frames"), DefaultFrames)
+			frames := strconv.Itoa(n)
 			af := cmp.Or(chat.RecipeValue(s.Name, s.Repo, s.Backend, "audio_format"), DefaultPartFormat)
 			path, err = convert(audioName(frames), chat.Program{Arch: lfm3audio.Arch.Name, Format: af, Params: map[string]string{"frames": frames},
-				Record: map[string]any{"format": af, "frames": frames}, Slot: AudioSlot})
+				Record: map[string]any{"format": af, "frames": n}, Slot: AudioSlot})
 		}
 		if err != nil {
 			return Config{}, err

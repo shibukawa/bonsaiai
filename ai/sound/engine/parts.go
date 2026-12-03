@@ -6,6 +6,7 @@ package engine
 
 import (
 	"cmp"
+	"os"
 	"path/filepath"
 
 	"github.com/shibukawa/bonsaiai/internal/airole"
@@ -21,14 +22,14 @@ import (
 func partsPitch(e airole.PrepareEnv) ([]airole.Part, error) {
 	return convertedParts(e, func(backend string) (string, error) {
 		return pitch.ProgramStem(e.Ctx, pitch.Setup{Dir: e.Dir, Backend: backend})
-	}, pitch.ModelFile)
+	}, pitch.ModelFile, pitch.FrontPart)
 }
 
 // partsNotes are the notes' parts (convertedParts).
 func partsNotes(e airole.PrepareEnv) ([]airole.Part, error) {
 	return convertedParts(e, func(backend string) (string, error) {
 		return notes.ProgramStem(e.Ctx, notes.Setup{Dir: e.Dir, Backend: backend})
-	}, notes.ModelFile)
+	}, notes.ModelFile, notes.FrontPart)
 }
 
 // convertedParts are the parts of a converted model (convertedPrepare): the Core ML package the
@@ -36,9 +37,9 @@ func partsNotes(e airole.PrepareEnv) ([]airole.Part, error) {
 // (Core AI's: compiled at its first load), as pitch.Prepare and notes.Prepare name them
 // (llm.ProgramPath of stem(backend) in the model's directory: on Core AI the export models.yaml
 // pins, else the name in the recipe's format). The ONNX file comes too when a program is missing
-// from the sources: it is converted from it (each program holds the front end's part file, so
-// the run reads none).
-func convertedParts(e airole.PrepareEnv, stem func(backend string) (string, error), onnxFile string) ([]airole.Part, error) {
+// from the sources (it is converted from it), or one here lacks the front end's part file (part:
+// made before it held one, it runs with the ONNX file, as Prepare takes it).
+func convertedParts(e airole.PrepareEnv, stem func(backend string) (string, error), onnxFile string, part func(program string) string) ([]airole.Part, error) {
 	var parts []airole.Part
 	missing := false
 	add := func(backend string, cpu bool) error {
@@ -49,6 +50,11 @@ func convertedParts(e airole.PrepareEnv, stem func(backend string) (string, erro
 		program, _, _ := llm.ProgramPath(e.Dir, name, backend)
 		got := chat.ProgramParts(e.Ctx, program, cpu)
 		missing = missing || got == nil
+		if _, err := os.Stat(program); err == nil && llm.HoldsParts(backend) {
+			if _, err := os.Stat(part(program)); err != nil {
+				missing = true
+			}
+		}
 		parts = append(parts, got...)
 		return nil
 	}
