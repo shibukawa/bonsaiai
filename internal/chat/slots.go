@@ -35,26 +35,35 @@ type SlotsFunc func(ctx context.Context, m Model, chip string) (map[string]strin
 
 var (
 	slotsMu    sync.Mutex
-	slotsByKey = map[Kind]SlotsFunc{}
+	slotsByKey = map[Kind][]SlotsFunc{}
 )
 
-// RegisterSlots sets kind's SlotsFunc.
+// RegisterSlots adds a SlotsFunc of kind: a kind of several packages' models (speech: LFM3's TTS
+// and Supertonic) has one of each, which gives nothing for a model not its package's.
 func RegisterSlots(kind Kind, f SlotsFunc) {
 	slotsMu.Lock()
 	defer slotsMu.Unlock()
-	slotsByKey[kind] = f
+	slotsByKey[kind] = append(slotsByKey[kind], f)
 }
 
-// SlotsOf is model m's slots on a Mac of chip (its kind's SlotsFunc); nil when its kind has
-// none registered.
+// SlotsOf is model m's slots on a Mac of chip (its kind's SlotsFuncs together); nil when they
+// give none.
 func SlotsOf(ctx context.Context, m Model, chip string) (map[string]string, error) {
 	slotsMu.Lock()
-	f := slotsByKey[m.Kind]
+	fs := slices.Clone(slotsByKey[m.Kind])
 	slotsMu.Unlock()
-	if f == nil {
-		return nil, nil
+	var out map[string]string
+	for _, f := range fs {
+		slots, err := f(ctx, m, chip)
+		if err != nil {
+			return nil, err
+		}
+		if len(slots) > 0 && out == nil {
+			out = map[string]string{}
+		}
+		maps.Copy(out, slots)
 	}
-	return f(ctx, m, chip)
+	return out, nil
 }
 
 // PinnedExport is the name of the Core AI export models.yaml pins for model m's slot (SlotPin),
