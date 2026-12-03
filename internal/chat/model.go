@@ -10,7 +10,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"maps"
 	"os"
 	"path/filepath"
 	"runtime/debug"
@@ -20,13 +19,11 @@ import (
 	"sync"
 
 	"github.com/shibukawa/bonsaiai/internal/cache"
-	devenv "github.com/shibukawa/bonsaiai/internal/dev"
 	"github.com/shibukawa/bonsaiai/internal/llm"
 	"github.com/shibukawa/bonsaiai/internal/llm/blocks"
 	"github.com/shibukawa/bonsaiai/internal/llm/paged"
 	"github.com/shibukawa/bonsaiai/internal/palette"
 	"github.com/shibukawa/bonsaiai/internal/recipe"
-	"github.com/shibukawa/bonsaiai/internal/tokenizer"
 )
 
 // DefaultContext is the longest cache the Neural Engine takes with 64 tokens per call in one
@@ -341,6 +338,11 @@ func targetName(backend string) string {
 // with the logits after the last token alone where the architecture can: -last), both with a
 // cache of Context tokens, for the NPU found (Setup.Backend), named by the architecture, the
 // weight format and the attention (lfm3-lut6-grouped-p8192-c262144-q8.mlpackage). It returns the Config that loads them.
+//
+// On Core AI, a run of the definitions' settings takes the exports models.yaml pins for its slots
+// (chatslots.go) and reads its programs from them, not from the recipe: their names and what they
+// hold are the export's. The recipe is read only when no pin applies or a pinned export is in no
+// source, to convert as a build (buildChat).
 func Prepare(ctx context.Context, s Setup) (Config, error) {
 	switch s.Prefill {
 	case "", PrefillAuto, PrefillOn, PrefillOff:
@@ -385,11 +387,6 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 		// before the checkpoint downloads
 		return Config{}, fmt.Errorf("chat: %s is a mixture of experts, which runs on an M2 or later, not on an %s's Neural Engine", c.Name, Chip())
 	}
-	if _, routed := model.(llm.Routed); routed && s.Draft > 1 {
-		// a call's experts run row by row (llm.Routed): checking 7 drafts costs 8 rows of them,
-		// for the few a model accepts (LFM2-8B-A1B: 13 of 95, 2.3 tokens/s against 15)
-		s.Draft = 1
-	}
 	// the tokenizer as its binary file (PrepareTokenizer: from the sources, or made here from
 	// the checkpoint's), the files beside it as they are (Qwen3.6's chat template)
 	files := TokenizerFiles(a.Name)
@@ -425,429 +422,20 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 			return Config{}, err
 		}
 	}
-	// The name says what the program is: the format always, since a change of the defaults
-	// (LFM3 to lut6 and the grouped attention, 2026-11) must convert anew instead of loading
-	// what an earlier version wrote, and the attention where the architecture has the setting.
-	// the format: the definitions' (settings), else the recipe's (apple.convert or intel.convert:
-	// RecipeValue), else the architecture's, for a model of no recipe
-	format := cmp.Or(s.Format, RecipeValue(s.Name, s.Repo, backend, "format"), a.DefaultFormatFor(model, backend))
-	// what the recipe's conversion takes beside the format, not in the programs' names (the
-	// values are the ones the code took before them): the tables' fitting, and rules of formats
-	// for some tensors ahead of those asked for (Setup.FormatFor, in the names)
-	quant, recipeFor := RecipeValue(s.Name, s.Repo, backend, "quant"), RecipeList(s.Name, s.Repo, backend, "format_for")
-	kind := a.Name + a.Rev() + "-" + format
-	if devenv.On("moe.parallel-shared") && a.Name == "qwen35moe" {
-		kind += "-ps"
-	}
-	if attn := a.Param(llm.Options{}, "attn"); attn != "" {
-		kind += "-" + attn
-	}
-	// the codes: a directory given, or the definitions' hash of them (CodesHash), whose directory
-	// is needed only to convert (CodesDir): a conversion with them is taken from the sources
-	codes := s.Codes
-	if s.Codes != "" || s.CodesHash != "" {
-		if !strings.HasPrefix(format, "lut") {
-			return Config{}, fmt.Errorf("chat: -codes are lookup tables, for the lutN formats, not %s", format)
-		}
-		h := s.CodesHash
-		if s.Codes != "" {
-			var err error
-			if h, err = codesHash(s.Codes); err != nil {
-				return Config{}, err
-			}
-		} else if d := CodesDir(s.Dir, h); exists(filepath.Join(d, "index.json")) {
-			if dh, err := codesHash(d); err == nil && dh == h {
-				codes = d
-			}
-		}
-		kind += "-gptq-" + h
-		if codes != "" && h == s.CodesHash {
-			// the definitions' codes, which this machine has: in the shared layers once (their
-			// entry.json says they were put or came from there), so that another machine, or
-			// this one after a change of what is written, converts again without them
-			shareCodes(ctx, s.Dir, h, codes)
-		}
-	}
-	for _, r := range s.FormatFor {
-		sub, f, ok := strings.Cut(r, "=")
-		if !ok || sub == "" || f == "" || strings.ContainsAny(r, "/\\ ") {
-			return Config{}, fmt.Errorf("chat: -format-for %q is not SUBSTRING=FORMAT", r)
-		}
-		kind += "-" + sub + "." + f
-	}
-	// with drafts from the multi-token prediction layer, the programs also output their final
-	// hidden states, which the layer reads: other programs, named -h
-	var mtp string
-	params := map[string]string{}
-	if s.Draft > 1 && s.MTP != MTPOff && backend != llm.BackendIntel {
-		index := func() string {
-			p, err := fetch(ctx, s.Repo, "model.safetensors.index.json", s.Log)
-			if err != nil {
-				return ""
-			}
-			return p
-		}
-		if mtp, err = mtpArch(c.ModelConfig, a, pdir, index, checkpoint); err != nil {
-			return Config{}, err
-		}
-		if mtp != "" {
-			kind += "-h"
-			params["hidden-out"] = "1"
-		}
-	}
-	// with drafts, the program that checks them, of a model whose state a step replaces as a
-	// whole (Qwen3.5's Gated DeltaNet), also outputs what each row adds to it, so that keeping a
-	// beginning of the drafts does not run them again (llm.StateReplayer): another program,
-	// named -sr
-	stateRows := s.Draft > 1 && a.Param(llm.Options{}, "state-rows") != ""
-	// on the Neural Engine, a model that can be rotated is (llm.Rotate) when its tables have 6
-	// bits or fewer: lut6's error about halves (Qwen3.5-2B, docs/design/moe.md), while lut8's was
-	// within the Neural Engine's own (0.8B and 4B: the same answers, 0 to 3.5 % faster), which
-	// is not worth converting again. Other programs, named -rot, and their own tables.
-	if rotatable(a, model) && (backend == llm.BackendCoreAI || backend == llm.BackendCoreML) &&
-		(format == "lut6" || format == "lut4") {
-		kind += "-rot"
-		params[llm.RotateParam] = "1"
-		c.Rotated = true
-	}
-	chunk, context := pagedChunk(model, s.Paged, backend), s.Context
-	if context <= 0 {
-		context = DefaultContext
-		if pm, ok := model.(llm.Paged); ok && chunk > 0 && pm.MaxContext() > 0 {
-			context = pm.MaxContext()
-		} else if u, ok := model.(llm.Unpaged); ok && chunk == 0 {
-			context = u.UnpagedContext()
-		}
-	}
-	if chunk > 0 {
-		chunk = min(chunk, context)
-		kind += fmt.Sprintf("-p%d", chunk)
-	}
-	// the Neural Engine's program of one token per call is in two parts; Intel's is whole, since
-	// each part is a graph its driver compiles, slowly for a large one, and no limit is known to
-	// call for parts
-	// the program that reads prompts computes the logits after the last token alone where the
-	// architecture can (llm.Options.LastRow): the output layer is the model's widest. Split at
-	// its attention, a model whose later layers write no cache (Gemma 4's shared layers) has one
-	// that only writes the caches (llm.Options.KVOnly), without those layers and the output layer,
-	// and the program that generates reads the last tokens of a prompt
-	type prog struct {
-		seq, parts, maxLayers int
-		lastRow, kvOnly       bool
-	}
-	pre := prog{seq: prefillSeq, lastRow: a.LastRow && backend != llm.BackendIntel}
-	if _, routed := model.(llm.Routed); routed {
-		// a prompt's call reads each expert its rows chose once (experts.BuildRows), whatever
-		// the rows: more rows a call, fewer reads a token
-		pre.seq = pagedPrefillSeq
-	}
-	if chunk > 0 && backend != llm.BackendIntel {
-		pre.seq = min(pagedPrefillSeq, chunk) // a call's tokens fit in a chunk
-		if cw, ok := model.(llm.CacheWriters); ok && cw.CacheLayers() < model.Layers() {
-			pre.lastRow, pre.kvOnly = false, true
-		}
-	}
-	progs := []prog{{seq: 1, parts: 2}, pre}
-	if !llm.NeuralEngine(backend) {
-		progs[0].parts = 0 // as many parts as the target's size takes
-	}
-	if s.Draft > 1 {
-		progs[0] = prog{seq: s.Draft}
-	}
-	tiers := s.Tiers
-	// rings: the shorter caches are of programs split at their attention too, for a short
-	// context (ringTiers), not of whole programs
-	rings := false
-	switch {
-	case chunk > 0 && backend == llm.BackendCoreAI:
-		// programs with shorter caches before the ones split at the attention with the model's
-		// context: of a model whose other layers see a window, the same programs for a short
-		// context, their caches shorter than the window's rings (ringTiers); of another, whole
-		// programs (their caches inside), a step in fewer calls (wholeTiers)
-		if slices.Contains(tiers, TierAuto) {
-			if tiers = ringTiers(model); len(tiers) > 0 {
-				rings = true
-			} else {
-				gen, _ := programBytes(model, format, false)
-				tiers = wholeTiers(model, gen)
-			}
-		}
-	case chunk > 0:
-		// the cost follows the tokens used, not the cache: no shorter caches to run on
-		if len(tiers) > 0 && !slices.Contains(tiers, TierAuto) && s.Log != nil {
-			fmt.Fprintf(s.Log, "no cache tiers for %s: split at its attention, a step costs in proportion to the conversation, not to the context of %d\n", c.Name, context)
-		}
-		tiers = nil
-	}
-	if _, routed := model.(llm.Routed); routed {
-		// the experts are a file of the export, several GiB: one export, of one cache
-		tiers = nil
-	}
-	if slices.Contains(tiers, TierAuto) {
-		tiers = autoTiers(format, backend)
-		if len(tiers) == 0 && s.Log != nil {
-			fmt.Fprintf(s.Log, "no shorter cache tier for %s: its programs are %s, and four of them would not stay in the Neural Engine's compile cache (-tier 4096 to have one anyway)\n", c.Name, format)
-		}
-	}
-	var caches []int
-	for _, t := range tiers {
-		if t > 0 && t < context {
-			caches = append(caches, t)
-		}
-	}
-	slices.Sort(caches)
-	caches = slices.Compact(caches)
-	// the programs loaded beside the model's, which the Neural Engine holds too where it holds
-	// only so much (neuralEngineHold): the multi-token prediction layer's and the encoders'
-	var others int64
-	hold := neuralEngineHold()
-	if hold > 0 && backend != llm.BackendIntel {
-		others = besideBytes(c.ModelConfig, mtp, cmp.Or(s.Format, RecipeValue(s.Name, s.Repo, backend, "mtp_format")), backend)
-	}
-	shared := sharesWeights(c.Backend)
-	one, why := onePrograms(model, format, backend, s.Prefill, s.Draft, len(caches)+1, pre.kvOnly, shared, others)
-	if one {
-		progs = progs[:1]
-		if s.Log != nil {
-			fmt.Fprintf(s.Log, "one program for %s, which reads the prompts %d tokens per call too: %s (-prefill on for one of %d to read long prompts faster)\n", c.Name, s.Draft, why, pre.seq)
-		}
-	}
-	if gen, read := programBytes(model, format, pre.kvOnly); hold > 0 && backend != llm.BackendIntel && s.Log != nil {
-		if held := heldBytes(gen, read, len(caches)+1, one, shared) + others; held > hold {
-			fmt.Fprintf(s.Log, "%s's programs hold %.2f GiB on the Neural Engine, over the %.1f GiB an M1 holds before every call slows down about 12 times: expect it to be slow on this machine (a smaller -format holds less)\n", c.Name, float64(held)/(1<<30), float64(hold)/(1<<30))
-		}
-	}
-	// the programs of each cache: each one's file without its extension, function name (Core AI)
-	// and settings. A model split at its attention with tiers has whole programs (their caches
-	// inside) for the shorter caches: on Core AI all of them are written together, so that the
-	// whole programs' parts share the weights of the split ones' in one Core AI program
-	type tierProgs struct {
-		outs, names []string
-		ps          []program
-		base        string
-	}
-	hybrid := chunk > 0 && len(caches) > 0
-	var tps []tierProgs
-	missing := false
-	var first string // the first export missing, which bonsaiai-dev models fetch lists
-	var noRoom error // of fetching a missing export (llm.FetchFailed)
-	for _, cache := range append(caches, context) {
-		var outs, names []string
-		var ps []program
-		tkind, tchunk, tprogs := kind, chunk, progs
-		switch {
-		case hybrid && cache < context && rings:
-			// the same programs for the short context, in chunks of it at most
-			tchunk = min(chunk, cache)
-			tprogs = slices.Clone(progs)
-			for i := range tprogs {
-				tprogs[i].seq = min(tprogs[i].seq, tchunk)
-			}
-		case hybrid && cache < context:
-			tkind, tchunk = strings.Replace(kind, fmt.Sprintf("-p%d", chunk), "", 1), 0
-			tprogs = []prog{progs[0]}
-			if len(progs) > 1 {
-				tprogs = append(tprogs, prog{seq: min(prefillSeq, cache), lastRow: a.LastRow})
-			}
-			if backend == llm.BackendCoreAI {
-				tprogs = slices.Clone(tprogs)
-				for i := range tprogs {
-					tprogs[i].maxLayers = wholeLayers(c.Name)
-				}
-			}
-		}
-		base := filepath.Join(pdir, fmt.Sprintf("%s-c%d", tkind, cache))
-		for i, p := range tprogs {
-			last := ""
-			switch {
-			case p.lastRow:
-				last = "-last"
-			case p.kvOnly:
-				last = "-kv"
-			}
-			pk, pp, name := tkind, params, fmt.Sprintf("q%d%s", p.seq, last)
-			if i == 0 && stateRows {
-				pk, pp, name = tkind+"-sr", maps.Clone(params), "sr-"+name
-				pp["state-rows"] = "1"
-			}
-			if hybrid {
-				name = fmt.Sprintf("c%d-%s", cache, name) // the functions of all the caches together
-			}
-			out := filepath.Join(pdir, fmt.Sprintf("%s-c%d-q%d%s", pk, cache, p.seq, last))
-			if backend != llm.BackendCoreAI { // Core AI's are checked by their export below
-				if !converted(ctx, out+programExt(backend)) && !missing {
-					missing, first = true, out+programExt(backend)
-				}
-			}
-			outs, names, base = append(outs, out), append(names, name), base+"-"+name
-			ps = append(ps, program{backend: backend, arch: s.Arch, format: format, quant: quant, recipeFor: recipeFor, codes: codes, tokenizer: c.Tokenizer, formatFor: s.FormatFor, params: pp, seq: p.seq, parts: p.parts, maxLayers: p.maxLayers, cache: cache, paged: tchunk, lastRow: p.lastRow, kvOnly: p.kvOnly})
-		}
-		tps = append(tps, tierProgs{outs, names, ps, base})
-	}
-	var all tierProgs // a model split at its attention with tiers on Core AI: every tier's programs
-	if hybrid && backend == llm.BackendCoreAI {
-		all.base = filepath.Join(pdir, kind)
-		for _, tp := range tps {
-			all.outs, all.ps = append(all.outs, tp.outs...), append(all.ps, tp.ps...)
-			for _, n := range tp.names {
-				all.names, all.base = append(all.names, n), all.base+"-"+n
-			}
-		}
-		missing, first = !converted(ctx, all.base+programExt(backend)), all.base+programExt(backend)
-		if missing {
-			noRoom = llm.FetchFailed(all.base + programExt(backend))
-		}
-	} else if backend == llm.BackendCoreAI {
-		for _, tp := range tps {
-			if !converted(ctx, tp.base+programExt(backend)) {
-				missing, first = true, tp.base+programExt(backend)
-				if noRoom = llm.FetchFailed(tp.base + programExt(backend)); noRoom != nil {
-					break
-				}
-			}
-		}
-	}
-	if noRoom != nil {
-		// a source has the export, which the cache has no room for: the checkpoint to convert it
-		// here would need more
-		return Config{}, noRoom
-	}
-	if missing {
-		// nothing converted now (bonsaiai-dev models fetch): neither the codes nor the checkpoint
-		if err := llm.MayConvert(ctx, first); err != nil {
-			return Config{}, err
-		}
-		if s.CodesHash != "" && codes == "" {
-			// the codes are needed only now, to convert: from the shared layers when one has them
-			if d := CodesDir(s.Dir, s.CodesHash); fetchCodes(ctx, s.Dir, s.CodesHash, d) {
-				codes = d
-				for ti := range tps {
-					for i := range tps[ti].ps {
-						tps[ti].ps[i].codes = d
-					}
-				}
-				for i := range all.ps {
-					all.ps[i].codes = d
-				}
-			}
-		}
-		if s.CodesHash != "" && codes == "" {
-			return Config{}, fmt.Errorf("chat: %s's programs are converted with the lookup tables %s (models.yaml's codes), which neither the sources nor %s have: --codes DIR, or a models.yaml of your own without codes", c.Name, s.CodesHash, CodesDir(s.Dir, s.CodesHash))
-		}
-		if _, err := checkpoint(); err != nil {
+	// the exports models.yaml pins for what this run is (its slots: the definitions' settings,
+	// this machine's kind of chip), taken as they are, their programs read from them and not
+	// computed from the recipe (takePinned); else built as the recipe says (buildChat)
+	slots := slotsOfRun(s, backend)
+	pinned := false
+	if slots != nil {
+		if pinned, err = takePinned(ctx, &c, s, a, model, pdir, slots); err != nil {
 			return Config{}, err
 		}
 	}
-	if hybrid && backend == llm.BackendCoreAI {
-		pkgs, err := convertShared(ctx, c.ModelConfig, c.Weights, all.base, all.names, all.ps, s.Log)
-		if err != nil {
+	if !pinned {
+		if err := buildChat(ctx, &c, s, a, model, backend, pdir, slots, checkpoint); err != nil {
 			return Config{}, err
 		}
-		for i := range tps {
-			n := len(tps[i].outs)
-			tps[i].outs, pkgs = pkgs[:n], pkgs[n:] // the manifests in place of the files
-		}
-	}
-	for ti, tp := range tps {
-		outs, names, ps, base := tp.outs, tp.names, tp.ps, tp.base
-		var pkgs []string
-		switch {
-		case hybrid && backend == llm.BackendCoreAI:
-			pkgs = outs
-		case backend == llm.BackendCoreAI:
-			// the programs of one cache together, their parts of the same layers the functions
-			// of one Core AI program: the weights once on the disk and on the Neural Engine
-			if pkgs, err = convertShared(ctx, c.ModelConfig, c.Weights, base, names, ps, s.Log); err != nil {
-				return Config{}, err
-			}
-		default:
-			for i, p := range ps {
-				path, err := convert(ctx, c.ModelConfig, c.Weights, outs[i]+programExt(backend), p, s.Log)
-				if err != nil {
-					return Config{}, err
-				}
-				pkgs = append(pkgs, path)
-			}
-		}
-		if chunk > 0 && (!hybrid || ti == len(tps)-1) {
-			for _, path := range pkgs {
-				// a conversion from before the two-level attention gets its mass program, which
-				// has no weights, instead of being converted again
-				form, sh := cmp.Or(a.Param(llm.Options{}, "attn"), "grouped"), model.(llm.Paged).PagedShape()
-				if err := llm.AddMass(path, form, sh.Scale); err != nil {
-					return Config{}, err
-				}
-				// the attention in the form the backend runs fastest, of a conversion from
-				// before it (Core AI: a kv head at a time), also without weights
-				if err := llm.RefreshAttention(path, form, sh); err != nil {
-					return Config{}, err
-				}
-				// the attention over shorter chunks, also without weights, in the backend's form
-				// (smallerForm)
-				if err := llm.AddSmaller(path, smallerForm(form, backend), sh, shortestChunk(backend, s.Shortest)); err != nil {
-					return Config{}, err
-				}
-			}
-		}
-		c.Tiers = append(c.Tiers, pkgs)
-	}
-	c.Packages = c.Tiers[len(c.Tiers)-1]
-	if mtp != "" {
-		// the multi-token prediction layer, with a cache of the context: it reads the model's
-		// hidden states from where it starts, and only the last row's logits are drafts
-		ma, mm, err := llm.LoadConfig(c.ModelConfig, mtp)
-		if err != nil {
-			return Config{}, err
-		}
-		mformat := cmp.Or(s.Format, RecipeValue(s.Name, s.Repo, backend, "mtp_format"), ma.DefaultFormatFor(mm, backend))
-		mkind := ma.Name + ma.Rev() + "-" + mformat
-		if chunk > 0 {
-			mkind += fmt.Sprintf("-p%d", chunk)
-		}
-		// Core AI's qwen35-mtp omits lm_head from the NPU (Options.Hidden) and scores the full
-		// vocabulary on CPU via DraftScan (0% OOV, 0.26-0.68 GiB less ANE memory). Set
-		// BONSAIAI_DEV=mtp.draftscan=0 to fall back to the partial-vocabulary draftVocab (dv2) head.
-		var rows []int32
-		var hidden bool
-		if backend == llm.BackendCoreAI {
-			if mtp == "qwen35-mtp" && devenv.Value("mtp.draftscan") != "0" {
-				hidden = true
-				mkind += "-ds1"
-			} else {
-				tok, err := tokenizer.Load(c.Tokenizer)
-				if err != nil {
-					return Config{}, err
-				}
-				if rows = draftVocab(tok); rows != nil {
-					mkind += "-" + draftVocabRule
-				}
-			}
-		}
-		out := filepath.Join(pdir, fmt.Sprintf("%s-c%d-q%d-last%s", mkind, context, mtpSeq, programExt(backend)))
-		if !converted(ctx, out) {
-			if err := llm.MayConvert(ctx, out); err != nil {
-				return Config{}, err
-			}
-			if _, err := checkpoint(); err != nil {
-				return Config{}, err
-			}
-		}
-		path, err := convert(ctx, c.ModelConfig, c.Weights, out, program{backend: backend, arch: mtp, format: mformat, quant: quant, recipeFor: recipeFor, seq: mtpSeq, cache: context, paged: chunk, lastRow: true, hidden: hidden, headRows: rows}, s.Log)
-		if err != nil {
-			return Config{}, err
-		}
-		if pm, ok := mm.(llm.Paged); ok && chunk > 0 {
-			// the layer's attention over shorter chunks too, as the model's (without weights):
-			// over the whole chunk it took 3 of its 9 ms a call (Qwen3.5-4B, docs/design/llm-decoding.md)
-			mform := cmp.Or(ma.Param(llm.Options{}, "attn"), "grouped")
-			if err := llm.RefreshAttention(path, mform, pm.PagedShape()); err != nil {
-				return Config{}, err
-			}
-			if err := llm.AddSmaller(path, smallerForm(mform, backend), pm.PagedShape(), shortestChunk(backend, s.Shortest)); err != nil {
-				return Config{}, err
-			}
-		}
-		c.MTP = []string{path}
 	}
 	shareOnce(pdir, s.Log)
 	shareMade(ctx) // the exports split at their attention, their programs all added
@@ -861,7 +449,11 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 				return Config{}, err
 			}
 		}
-		out := filepath.Join(pdir, fmt.Sprintf("%s%s-%s%s", e.arch, ea.Rev(), e.value, programExt(backend)))
+		out := filepath.Join(pdir, encoderName(e.arch, ea.Rev(), e.value)+programExt(backend))
+		if backend == llm.BackendCoreAI {
+			// the export models.yaml pins for its slot, when a source has it (pinnedEncoder)
+			out = pinnedEncoder(ctx, modelNamed(c.Name), e.slot, pdir, out)
+		}
 		if !converted(ctx, out) {
 			if err := llm.MayConvert(ctx, out); err != nil {
 				return Config{}, err
@@ -870,7 +462,8 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 				return Config{}, err
 			}
 		}
-		path, err := convert(ctx, c.ModelConfig, c.Weights, out, program{backend: backend, arch: e.arch, format: "fp16", params: map[string]string{e.param: e.value}}, s.Log)
+		path, err := convert(ctx, c.ModelConfig, c.Weights, out, program{backend: backend, arch: e.arch, format: "fp16", params: map[string]string{e.param: e.value},
+			record: map[string]any{"format": "fp16", e.param: e.value}, slot: e.slot}, s.Log)
 		if err != nil {
 			return Config{}, err
 		}
@@ -920,6 +513,12 @@ func heldBytes(gen, read int64, tiers int, one, shared bool) int64 {
 // hold no more for the one that reads prompts, and Core AI keeps what it compiles in a cache of
 // its own on the disk: they are never too many.
 func onePrograms(model llm.Model, format, backend, prefill string, draft, tiers int, kvOnly, shared bool, others int64) (bool, string) {
+	return oneProgramsHold(model, format, backend, prefill, draft, tiers, kvOnly, shared, others, neuralEngineHold())
+}
+
+// oneProgramsHold is onePrograms on a chip whose Neural Engine holds hold bytes before it slows
+// down (0: no limit), as a build for another chip than this machine's computes it (Slots).
+func oneProgramsHold(model llm.Model, format, backend, prefill string, draft, tiers int, kvOnly, shared bool, others, hold int64) (bool, string) {
 	switch {
 	case prefill == PrefillOff:
 		return true, "prefill off (--prefill, or the model's definition for this machine's memory)"
@@ -928,7 +527,7 @@ func onePrograms(model llm.Model, format, backend, prefill string, draft, tiers 
 	}
 	gen, read := programBytes(model, format, kvOnly)
 	total := heldBytes(gen, read, tiers, false, false)
-	if hold := neuralEngineHold(); hold > 0 && total+others > hold {
+	if hold > 0 && total+others > hold {
 		why := fmt.Sprintf("%d programs would hold %.2f GiB on the Neural Engine", 2*tiers, float64(total)/(1<<30))
 		if others > 0 {
 			why += fmt.Sprintf(" with the %.2f GiB of the programs beside them", float64(others)/(1<<30))
@@ -1072,9 +671,13 @@ var wholeSlower = func() bool { return !chipRecipe().WholePrograms() }
 // before it moves to the one split at its attention (decode.Session.Migrate): the longest of 512,
 // 1024, 2048 and 4096 whose keys and values a layer are at most wholeLayerBytes. None for a model
 // whose weights (gen bytes) twice are over wholeHold, and none on an M1 (wholeSlower).
-func wholeTiers(model llm.Model, gen int64) []int {
+func wholeTiers(model llm.Model, gen int64) []int { return wholeTiersOn(model, gen, wholeSlower()) }
+
+// wholeTiersOn is wholeTiers on a chip that runs whole programs slower (slow) or not, as a build
+// for another chip than this machine's computes it (Slots).
+func wholeTiersOn(model llm.Model, gen int64, slow bool) []int {
 	pm, ok := model.(llm.Paged)
-	if !ok || 2*gen > wholeHold || len(pm.PagedLayers()) == 0 || wholeSlower() {
+	if !ok || 2*gen > wholeHold || len(pm.PagedLayers()) == 0 || slow {
 		return nil
 	}
 	sh := pm.PagedShape()
@@ -1132,12 +735,13 @@ func pagedChunk(model llm.Model, want int, backend string) int {
 // stay in fp16 as bonsaiai-dev convert's examples convert them (docs/design/llm-models.md); files are
 // what else of the repository they read.
 var encoders = []struct {
-	arch, param, value string
-	files              []string
-	packages           func(*Config) *[]string
+	// slot is the encoder's Core AI export's slot (Slots): the same on every chip and form
+	arch, param, value, slot string
+	files                    []string
+	packages                 func(*Config) *[]string
 }{
-	{"lfm3-vision", "image", "512x512", []string{"processor_config.json"}, func(c *Config) *[]string { return &c.Vision }},
-	{"lfm3-audio-encoder", "frames", "3000", nil, func(c *Config) *[]string { return &c.Audio }},
+	{"lfm3-vision", "image", "512x512", "vision", []string{"processor_config.json"}, func(c *Config) *[]string { return &c.Vision }},
+	{"lfm3-audio-encoder", "frames", "3000", "audio", nil, func(c *Config) *[]string { return &c.Audio }},
 }
 
 // program is what convert writes: the program of arch (empty: the one config.json names) for
@@ -1160,6 +764,31 @@ type program struct {
 	recipeFor         []string // the recipe's rules of llm.Options.FormatFor, ahead of formatFor's
 	formatFor         []string // llm.Options.FormatFor
 	headRows          []int32  // llm.Options.HeadRows, listed in a Core AI export (draftVocabFile)
+	// record are the values a Core AI export of the program records in its build (llm.AddBuild)
+	// beyond the recipe's, and slot its slot ("" for the one slotOf finds): written before its
+	// mark when it is converted here, not when it is taken from a source
+	record map[string]any
+	slot   string
+}
+
+// encoderName is the name of an encoder's program (its export's on Core AI, without .coreai) of
+// architecture arch of revision rev for value of its setting (512x512, 3000).
+func encoderName(arch, rev, value string) string { return fmt.Sprintf("%s%s-%s", arch, rev, value) }
+
+// recordBuild records in the Core AI export out what its program p took beyond the recipe's
+// values (p.record) and its slot (p.slot), before its mark completes the record (llm.AddBuild).
+func recordBuild(out string, p program) error {
+	if len(p.record) == 0 && p.slot == "" {
+		return nil
+	}
+	return llm.AddBuild(out, func(b *llm.Build) {
+		for k, v := range p.record {
+			b.SetConvert(k, v)
+		}
+		if p.slot != "" {
+			b.Slot = p.slot
+		}
+	})
 }
 
 // CodesDir is where Prepare looks for the codes of a hash (Setup.CodesHash) in a model's
@@ -1261,6 +890,11 @@ func convert(ctx context.Context, config, weights, out string, p program, log io
 			return "", err
 		}
 	}
+	if p.backend == llm.BackendCoreAI {
+		if err := recordBuild(out, p); err != nil {
+			return "", err
+		}
+	}
 	if err := cache.WriteDone(done, path); err != nil {
 		return "", err
 	}
@@ -1352,6 +986,9 @@ func convertShared(ctx context.Context, config, weights, base string, names []st
 	}
 	paths, err := llm.ConvertAI(a, model, w, filepath.Join(export, "model"), "any", progs, log)
 	if err != nil {
+		return nil, err
+	}
+	if err := recordBuild(export, ps[0]); err != nil {
 		return nil, err
 	}
 	if err := cache.WriteDone(done, paths[0]); err != nil {
