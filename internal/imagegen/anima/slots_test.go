@@ -27,9 +27,16 @@ func TestPinnedExport(t *testing.T) {
 	dir := t.TempDir()
 	s := AppleSetup(m, dir, ConvertOptions{})
 	ctx := chat.WithModel(context.Background(), m)
-	out, o, err := ExportPath(ctx, s)
-	if err != nil || out != filepath.Join(dir, pinned) {
-		t.Fatalf("ExportPath = %s, %v; want the pinned %s", out, err, pinned)
+	var out string
+	recipetest.NoReads(t, "ExportPath of the pinned export (a prepare's plan)", func() {
+		var err error
+		if out, err = ExportPath(ctx, s); err != nil || out != filepath.Join(dir, pinned) {
+			t.Fatalf("ExportPath = %s, %v; want the pinned %s", out, err, pinned)
+		}
+	})
+	o, err := BuildOptions(s)
+	if err != nil {
+		t.Fatal(err)
 	}
 	if built := ExportName(o); built == pinned || !strings.HasPrefix(built, "anima-turbo-v1.2-8sizes-") {
 		t.Fatalf("a build names it %s", built)
@@ -46,11 +53,11 @@ func TestPinnedExport(t *testing.T) {
 		}
 	})
 	s = AppleSetup(m, dir, ConvertOptions{Group: 7})
-	if out, _, err := ExportPath(ctx, s); err != nil || s.Slot != "" || !strings.Contains(filepath.Base(out), "-g7-") {
+	if out, err := ExportPath(ctx, s); err != nil || s.Slot != "" || !strings.Contains(filepath.Base(out), "-g7-") {
 		t.Fatalf("with group 7: slot %q, %s, %v", s.Slot, out, err)
 	}
 	coreml := Setup{Dir: dir, Slot: imageslot.Image, ConvertOptions: ConvertOptions{Backend: "coreml", Width: 1024, Height: 1024, Dit: m.File}}
-	if out, _, err := ExportPath(ctx, coreml); err != nil || !strings.HasSuffix(out, ".coreml") {
+	if out, err := ExportPath(ctx, coreml); err != nil || !strings.HasSuffix(out, ".coreml") {
 		t.Fatalf("Core ML: %s, %v", out, err)
 	}
 	if err := chat.CheckSlots(ctx, m); err != nil {

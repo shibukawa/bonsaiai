@@ -160,13 +160,26 @@ func FetchFailed(export string) error {
 var SharedExports Sharer
 
 // FetchExport reports whether the export whose mark is done is whole: here, or made from the
-// shared layers (SharedExports), its mark then written.
+// shared layers (SharedExports), its mark then written. One fetch of an export at a time (the
+// roles of a model prepare it at once: FLUX.2's generator and editor): two into the same
+// NAME.part left the export of the later one's files alone, its mark written (2026-12-03).
 func FetchExport(ctx context.Context, export, done string) bool {
 	shared.ExportSeen(ctx, export)
 	if ExportDone(done) {
 		return true
 	}
-	if SharedExports == nil || !SharedExports.Fetch(ctx, export) {
+	if SharedExports == nil {
+		return false
+	}
+	unlock, err := cache.Lock(ctx, export+":fetch", "the export "+filepath.Base(export), nil)
+	if err != nil {
+		return false
+	}
+	defer unlock()
+	if ExportDone(done) {
+		return true // fetched by the one waited for
+	}
+	if !SharedExports.Fetch(ctx, export) {
 		return false
 	}
 	return cache.WriteDone(done, export) == nil

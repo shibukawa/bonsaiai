@@ -98,12 +98,17 @@ func partsAnima(e airole.PrepareEnv) ([]airole.Part, error) {
 	if err != nil {
 		return nil, err
 	}
-	out, o, err := anima.ExportPath(chat.WithModel(e.Ctx, e.Base), s)
+	out, err := anima.ExportPath(chat.WithModel(e.Ctx, e.Base), s)
 	if err != nil {
 		return nil, err
 	}
 	if parts := chat.ExportParts(e.Ctx, out); parts != nil {
 		return parts, nil
+	}
+	// converted here: the files of the options a build converts with (the recipe's)
+	o, err := anima.BuildOptions(s)
+	if err != nil {
+		return nil, err
 	}
 	var files []chat.File
 	for _, f := range anima.Files(o) {
