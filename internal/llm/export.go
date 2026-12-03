@@ -171,7 +171,7 @@ func FetchExport(ctx context.Context, export, done string) bool {
 	if SharedExports == nil {
 		return false
 	}
-	unlock, err := cache.Lock(ctx, export+":fetch", "the export "+filepath.Base(export), nil)
+	unlock, err := LockFetch(ctx, export)
 	if err != nil {
 		return false
 	}
@@ -183,6 +183,13 @@ func FetchExport(ctx context.Context, export, done string) bool {
 		return false
 	}
 	return cache.WriteDone(done, export) == nil
+}
+
+// LockFetch takes the lock of fetching export from the shared layers, the one every fetch of it
+// holds (FetchExport, chat's converted): the caller looks at its mark again once it has it, as
+// the one it waited for may have fetched it.
+func LockFetch(ctx context.Context, export string) (func(), error) {
+	return cache.Lock(ctx, filepath.Clean(export)+":fetch", "the export "+filepath.Base(export), nil)
 }
 
 // ShareExport puts the export made here (FinishExport) in the shared layers that are written.

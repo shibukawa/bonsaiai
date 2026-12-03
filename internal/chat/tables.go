@@ -229,7 +229,23 @@ func converted(ctx context.Context, out string) bool {
 			return true
 		}
 	}
-	if filepath.Ext(out) != ".coreai" || llm.SharedExports == nil || !llm.SharedExports.Fetch(ctx, out) {
+	if filepath.Ext(out) != ".coreai" || llm.SharedExports == nil {
+		if stale {
+			os.Remove(done)
+		}
+		return false
+	}
+	// one fetch of it at a time (llm.LockFetch): two into the same NAME.part left an export of
+	// part of its files with its mark (plamo-3-translate-0.8b, 2026-12-04)
+	unlock, err := llm.LockFetch(ctx, out)
+	if err != nil {
+		return false
+	}
+	defer unlock()
+	if exists(done) && !staleExport(out) {
+		return true // fetched by the one waited for
+	}
+	if !llm.SharedExports.Fetch(ctx, out) {
 		if stale {
 			os.Remove(done)
 		}
