@@ -171,6 +171,11 @@ type progEngine struct {
 	cos, sin, mask []float32
 	// behindLoads: the programs load in the background (behind), and a Reopen takes them over
 	behindLoads bool
+	// vaeSlots are the VAE's programs held, with behindLoads; none: each loaded as it runs.
+	// vaeLater are those that load once the first step is through (velocity): loaded beside
+	// it, a load's work on the NPU took the first step 3.4 -> 4.4 s
+	vaeSlots, vaeLater []*slot
+	bg                 context.Context // the context the loads in the background take
 
 	// stagesAhead loads the VAE's next stage while one runs and closes each in the background,
 	// at most two held (aheadStages).
@@ -235,14 +240,17 @@ var behind = map[string]bool{}
 // run compiles them, which takes the memory of each.
 const behindLoads = 3
 
-// loadBehind starts loading the slots in the background, in order, behindLoads at a time; get
-// waits for each.
-func (e *progEngine) loadBehind(ctx context.Context, slots []*slot) {
+// loadBehind starts loading the slots in the background, in order, behindLoads at a time, once
+// the loads after end; get waits for each.
+func (e *progEngine) loadBehind(ctx context.Context, slots []*slot, after []chan struct{}) {
 	sem := make(chan struct{}, behindLoads)
 	for _, s := range slots {
 		s.ready = make(chan struct{})
 	}
 	go func() {
+		for _, c := range after {
+			<-c
+		}
 		for _, s := range slots {
 			sem <- struct{}{}
 			go func(s *slot) {
@@ -361,7 +369,7 @@ func (e *progEngine) slots() []*slot {
 	if e.patch != nil {
 		out = append(out, e.patch)
 	}
-	return append(out, e.blocks...)
+	return append(append(out, e.blocks...), e.vaeSlots...)
 }
 
 // run gets s's program and runs it.
@@ -465,6 +473,13 @@ func openPrograms(ctx context.Context, dev *bonsaiai.Device, dir string, w, h in
 		// The loads are bound by the driver's making of the contexts (all of them in about 9 s
 		// at 1024 x 1024 in int8, whatever their order: the text encoder first and the DiT's
 		// groups behind it took as long)
+		// the VAE's programs held too, loaded once the first step is through (vaeLater), while
+		// the steps run: the VAE of 1024 x 1024 then took 0.9 s, not 2.9 with their loads and
+		// frees; the step the loads run beside takes about 0.6 s more, a picture 35-36 -> 34 s,
+		// the memory at its most 5.0 -> 5.6 GB
+		for _, name := range m.Vae {
+			e.vaeSlots = append(e.vaeSlots, &slot{name: name, kind: slotStage})
+		}
 		for _, s := range e.slots() { // the programs of the export open already (Reopen)
 			if p, ok := reuse[s.name]; ok {
 				s.p, s.shown = p, true
@@ -478,7 +493,13 @@ func openPrograms(ctx context.Context, dev *bonsaiai.Device, dir string, w, h in
 			}
 		}
 		e.behindLoads = true
-		e.loadBehind(context.WithoutCancel(ctx), behindSlots)
+		e.bg = context.WithoutCancel(ctx)
+		e.loadBehind(e.bg, behindSlots, nil)
+		for _, s := range e.vaeSlots {
+			if s.p == nil {
+				e.vaeLater = append(e.vaeLater, s)
+			}
+		}
 		for _, s := range []*slot{e.textP, e.time, e.fin} {
 			if _, err := e.get(ctx, s); err != nil {
 				return fail(err)
@@ -676,6 +697,16 @@ func (e *progEngine) velocity(ctx context.Context, patches, tproj []float32, con
 			return nil, fmt.Errorf("blocks group %d: %w", i, err)
 		}
 	}
+	if len(e.vaeLater) > 0 { // the first step is through: the VAE's programs load behind the others
+		var after []chan struct{}
+		for _, b := range e.blocks {
+			if b.ready != nil {
+				after = append(after, b.ready)
+			}
+		}
+		e.loadBehind(e.bg, e.vaeLater, after)
+		e.vaeLater = nil
+	}
 	for k := range xs {
 		if xs[k], err = e.run(ctx, e.fin, map[string][]float32{"x": xs[k], "t": t}); err != nil {
 			return nil, err
@@ -697,6 +728,23 @@ func (e *progEngine) decode(ctx context.Context, latents []float32, stage StageF
 		}
 	}
 	x := latents
+	if len(e.vaeSlots) > 0 { // held (loaded behind the DiT)
+		t0 := time.Now()
+		for i, s := range e.vaeSlots {
+			p, err := e.get(ctx, s)
+			if err != nil {
+				return nil, fmt.Errorf("anima: vae stage %d: %w", i, err)
+			}
+			if x, err = p.Run(ctx, map[string][]float32{"x": x}); err != nil {
+				return nil, fmt.Errorf("anima: vae stage %d: %w", i, err)
+			}
+			if stage != nil {
+				stage(i, len(e.vaeSlots), time.Since(t0))
+			}
+			t0 = time.Now()
+		}
+		return e.pixels(x)
+	}
 	open := func(ctx context.Context, name string) (runner.Program, error) {
 		// the stage before the one running is freed first: the HTP held the one running and the
 		// one loading, not a third (with it the load failed, "Failed to find available PD", and
@@ -723,6 +771,11 @@ func (e *progEngine) decode(ctx context.Context, latents []float32, stage StageF
 	if err != nil {
 		return nil, err
 	}
+	return e.pixels(x)
+}
+
+// pixels is the picture of the VAE's last output x (1, 3, h, w).
+func (e *progEngine) pixels(x []float32) (*image.RGBA, error) {
 	W, H := e.dit.Width, e.dit.Height
 	if len(x) != 3*W*H {
 		return nil, fmt.Errorf("anima: vae: %d values for a %dx%d image", len(x), W, H)

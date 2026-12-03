@@ -970,9 +970,9 @@ models:
     # the peak of the footprint and the Neural Engine footprint together, 4.8 GB at 1024 x 1024 on
     # an M1 (3.1 GiB of the process and 1.4 GiB on the Neural Engine, docs/design/image-models.md)
     # M3: 2.84 GB over all eight sizes, the programs compiled on the device (2026-11-30).
-    # Qualcomm: the engine's peak working set at 1024 x 1024 on a Snapdragon X2 Plus, int8 (3.2 GB
-    # of it private; 2026-12-03)
-    memory: {amd: 3.5, apple: 4.8, M3: 2.9, qualcomm: 5.0}
+    # Qualcomm: the engine's peak working set at 1024 x 1024 on a Snapdragon X2 Plus, int8, the
+    # VAE's programs held beside the DiT's (3.0 GB of it private; 2026-12-03)
+    memory: {amd: 3.5, apple: 4.8, M3: 2.9, qualcomm: 5.6}
     # AMD: the export of the eight aspect ratios (anima-turbo.amd-npu2, 6.13 GB) packed in the
     # sources (files.tar.zst). Qualcomm: the checkpoint, converted and compiled on the device
     bytes: {amd: 4.24e9, apple: 2.90e9, qualcomm: 5.64e9}
@@ -1006,7 +1006,7 @@ models:
       split_files/diffusion_models/anima-aesthetic-v1.1.safetensors: 3c1868387a3a1ff504bbb87c33678321965ead381fcf87afbd0264daa600c082
     machine: {amd: 8, apple: 8, intel: 8, qualcomm: 16}
     # Anima-Turbo's programs with other weights: its memory and download (M3: 2.71 GB, 2026-11-30)
-    memory: {amd: 3.5, apple: 4.8, M3: 2.9, qualcomm: 5.0}
+    memory: {amd: 3.5, apple: 4.8, M3: 2.9, qualcomm: 5.6}
     bytes: {amd: 4.24e9, apple: 2.90e9, qualcomm: 5.64e9}
     # the export unpacked (AMD: anima-*.amd-npu2; Apple: ...-v7.coreai), bonsaiai-dev models hf sizes
     disk: {amd: 6.13e9, apple: 3.07e9, qualcomm: 11.3e9}
