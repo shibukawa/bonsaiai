@@ -155,18 +155,25 @@ Details in [performance.md](performance.md), "Not yet verified", Qualcomm.
 
 ## 11. Image models (Anima-Turbo, 2026-12-03)
 
-Anima converts on the machine's first run as on Intel's NPU: Core ML packages in fp16 (`anima.Convert`'s backend `qnn`; what differs is in `internal/imagegen/anima/backends.go`, which the Core AI versions do not hash), the DiT's attention with the heads together (`QChunkAttention`, 512 queries at a time), 4 blocks a program, the VAE in 10 stages, one size (1024 × 1024 by default).
+Anima converts on the machine's first run as on Intel's NPU: Core ML packages (`anima.Convert`'s backend `qnn`) of the values of model-recipes.yaml's `qualcomm.convert` (int8 weights for the text and the DiT, 4 blocks a program, 512 queries an attention scores at a time, the VAE's ten stages as two programs: `vae_split: [5]`), the DiT's attention with the heads together (`QChunkAttention`), one size. What differs on this NPU is in `internal/imagegen/anima/backends.go`, which the Core AI versions do not hash.
 
-| 1024 × 1024, 8 steps, optimization 0 (Snapdragon X2 Plus) | |
-|---|---|
-| A picture | 42 s (8 steps 36–37 s, 4.6 s a step; VAE 5.6 s; the text 0.12 s) |
-| Loading (compiled contexts in the cache) | 18 s |
-| First run (convert and compile at optimization 0) | 18 min 34 s; at 3 about 2.5 min a block group of the DiT |
-| Memory | the engine's working set at most 8.9 GB (3.7 GB private) |
-| Against the CPU interpreter | a DiT group 1.4e-3 → 8.2e-4 (relative), the text 1.2e-2, the VAE's stages 3e-4 to 6e-4 |
+Against the Ryzen AI 9 365's baseline (seed 1, the same prompt, 1024 × 1024, 8 steps, a daemon started for each picture):
 
-- M1 (Core AI) for comparison: 5.6 s a step, 48–49 s a picture
-- A DiT block (1024 × 1024, optimization 0, no vote): 527 ms as written, 215 with the rows' four dimensions (section 5). With a vote (polling or burst) 158 ms, 156 with the norms without the division before them (alone a `LayerNorm` is three times as fast, but a block holds few). Optimization 3: 219 → 198 ms without a vote, the compile 25 s → 2.5 min a block. A block's parts, each left out in turn: self-attention 115 ms, cross-attention 79, MLP 86, the norms, modulations and residuals 41 (they overlap: the block is less than their sum)
-- What made the VAE 15 → 5.6 s: the stages' loads and frees, not their runs (0.2–0.5 s each). The compile cache's check once (`.qnn.valid`) and the next stage loaded while one runs, the one before freed in the background, two held at most (`anima/backends.go`). Holding the ten stages took 6.9 GB
-- Not taken: linears as 1 × 1 `Conv2d` over the rows' form (no faster), the cross-attention's 512 keys in one call (no faster), GELU in the tanh form (slower than the fused `Gelu`)
-- Not done: Anima-Aesthetic on the HTP (the same programs, other weights: not run), other sizes, the compile at optimization 3 by default (the first run would be about an hour), a prebuilt package (`qnn-ARCH`) for images, the remaining 80 ms or so of a block outside its linears and attention, the VAE's convolutions without their transposes (NHWC throughout)
+| | Ryzen AI 9 365 | Snapdragon X2 Plus, optimization 3 | optimization 0 |
+|---|---|---|---|
+| A picture | 32.2 s | 36.0 s | 38.9 s |
+| Loading | 0.5 s | 5.9 s | 6.1 s |
+| A DiT step (from the 2nd) | 3.27 s | 3.2 s | 3.6–3.7 s |
+| A DiT block | 113 ms | 112 ms | 133 ms |
+| VAE | 4.17 s | 2.8 s | 2.5 s |
+| Peak memory | 1.31 GiB | 5.0 GB (the engine's working set; 3.2 private) | |
+| First run (convert and compile) | | 49 min 46 s | 19 min |
+
+- The gap left is the loading: the driver makes a context in about 1.1 s whatever is done (section 2), all twelve programs in about 6 s however they are ordered; Ryzen's runtime reads its weights as they are used
+- A DiT block (no vote, optimization 0) as written was 527 ms. What took it down: elementwise operations over many rows in four dimensions (527 → 215), the copy of the residual input in that form too (174 → 131 with a vote), burst while Anima is open (159 → 133), optimization 3 (133 → 112). The GELU fused into the linear, the norms without their division (158 → 156), linears as 1 × 1 Conv2d (no change in the block; int8 weights at fp16's speed)
+- A block's parts at 131 ms (optimization 0, burst), each left out: self-attention 62 ms (its attention 18: Ryzen's 58.5), cross-attention 21, MLP 32, norms, modulations and residuals 5. The linears are at the HTP's fp16 limit (about 8.6 TFLOP/s; Ryzen's bfp16 12–18)
+- The loading: 23 s when every program loaded and was checked first. The check of the compile cache once (`.qnn.valid`), the DiT's groups in the background three at a time, the VAE's stages not opened at the start, the programs freed in the background
+- The VAE: its runs are 0.1–0.5 s a stage, its loads and frees 1–2.5 s. Each stage loaded ahead and freed behind (two held at most: three ran out of the HTP's memory) 15 → 5.6 s; two programs of five stages each 2.5 s
+- Memory: fp16 8.9 GB (the text 1.1 GB, a DiT group 0.66 GB × 7, a VAE stage of 1024 × 1024 1.2 GB × 2); int8 and the text freed after the prompt 5.0 GB
+- Not taken: DiT groups of 7 or 14 blocks (the loads 8.1 → 6.7 / 6.3 s, the compile 2 → 3.5 / 8 min a group), the cross-attention's 512 keys in one call, GELU in the tanh form, the queries in chunks other than 512, holding the VAE's ten stages (6.9 GB)
+- Not done: activations in 8 bits as well (A8W8: a linear 1.6 times as fast, needs ranges measured for each linear and the pictures checked), Anima-Aesthetic on the HTP, sizes other than 1024 × 1024 (the HTP holds a weight once a graph: section 2), a prebuilt package (`qnn-ARCH`) for the first run
