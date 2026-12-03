@@ -74,7 +74,8 @@ for m in $models; do
 	swift-f0) run $m bonsaiai-audio pitch -m $m "$work/run/supertonic-3.wav" ;;
 	basic-pitch) run $m bonsaiai-audio notes -m $m "$work/run/supertonic-3.wav" ;;
 	magenta-*|MOSS-*) run $m bonsaiai-audio generate -m $m -o "$work/run/$m.wav" "calm piano" ;;
-	Anima-*|FLUX.*|flux-*|Ming-*) run $m bonsaiai-image generate --accept-license -m $m --seed 1 -o "$work/run/$m.png" "a cat sitting on a wooden table, photo" ;;
+	# a person with glasses: the image passes only if they are drawn (the prompt followed)
+	Anima-*|FLUX.*|flux-*|Ming-*) run $m bonsaiai-image generate --accept-license -m $m --seed 1 -o "$work/run/$m.png" "a woman wearing glasses sitting at a wooden table in a cafe, photo" ;;
 	LFM3-VL-*) run $m bonsaiai-chat chat -m $m --image "$T/dog.png" "What animal? One word." ;;
 	LFM3-Audio-2B) run $m bonsaiai-chat chat -m $m --audio "$work/run/supertonic-3.wav" "What is said?" ;;
 	d1-*) run $m sh -c "echo '{\"state\":{\"rain\":true},\"questions\":{\"w\":{\"type\":\"noul\",\"instructions\":\"Close the window?\"}}}' | bonsaiai-chat systemone -m $m -" ;;
