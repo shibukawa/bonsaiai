@@ -97,9 +97,8 @@ func prepareKlein(e airole.PrepareEnv, edit bool) (f airole.Files, err error) {
 // npu.apple in one (the weights once), as bonsaiai-image's, of the aspects as.
 func kleinAppleSetup(e airole.PrepareEnv, as []aspect.Aspect) (flux2klein.Setup, error) {
 	m := e.Model
-	spec := m.NPU["apple"]
 	o, err := flux2klein.AppleOptions(m, flux2klein.NPUGeneration("apple"), as[0].Width, as[0].Height,
-		setting(m, imagegen.SettingTextFormat, spec.Text), setting(m, imagegen.SettingDitFormat, spec.Dit))
+		setting(m, imagegen.SettingTextFormat, ""), setting(m, imagegen.SettingDitFormat, ""))
 	if err != nil {
 		return flux2klein.Setup{}, err
 	}

@@ -277,14 +277,10 @@ type hubOrigin struct {
 	at   int
 }
 
-// npuEntry is a model's export for one NPU vendor (npu): formats (text, dit), sizes (the default on
+// npuEntry is a model's export for one NPU vendor (npu): sizes (the default on
 // every generation: aspect ratio to WIDTHxHEIGHT), generations (overrides of sizes by generation)
 // and edits (by aspect ratio, the references of each edit the export holds programs for).
 type npuEntry struct {
-	Formats *struct {
-		Text string `yaml:"text"`
-		Dit  string `yaml:"dit"`
-	} `yaml:"formats"`
 	Sizes       map[string]string            `yaml:"sizes"`
 	Generations map[string]map[string]string `yaml:"generations"`
 	Edits       map[string][]string          `yaml:"edits"`
@@ -914,9 +910,6 @@ func toModel(name string, e *modelEntry) (Model, error) {
 				return m, fmt.Errorf("model %s: npu %s has no sizes", name, vendor)
 			}
 			spec := NPUSpec{ByGen: map[string]map[string][2]int{}}
-			if ne.Formats != nil {
-				spec.Text, spec.Dit = ne.Formats.Text, ne.Formats.Dit
-			}
 			parse := func(where string, sizes map[string]string) (map[string][2]int, error) {
 				out := map[string][2]int{}
 				for aspect, wh := range sizes {

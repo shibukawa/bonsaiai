@@ -98,7 +98,7 @@ func NPUEdits(m chat.Model, vendor, gen string) ([]Edit, error) {
 
 // AppleOptions are the ConvertOptions of m's export for Apple's Neural Engine on chip gen, drawing
 // w x h first: every size and edit of models.yaml npu.apple in one export (the weights once),
-// its weight formats unless text or dit name others.
+// its weight formats text and dit ("": the recipe's, FromRecipe).
 func AppleOptions(m chat.Model, gen string, w, h int, text, dit string) (ConvertOptions, error) {
 	as, err := NPUAspects(m, "apple", gen)
 	if err != nil {
@@ -107,13 +107,6 @@ func AppleOptions(m chat.Model, gen string, w, h int, text, dit string) (Convert
 	edits, err := NPUEdits(m, "apple", gen)
 	if err != nil {
 		return ConvertOptions{}, err
-	}
-	spec := m.NPU["apple"]
-	if text == "" {
-		text = spec.Text
-	}
-	if dit == "" {
-		dit = spec.Dit
 	}
 	return ConvertOptions{Width: w, Height: h, Sizes: aspect.SizesOf(as), Edits: edits, TextFormat: text, DitFormat: dit}, nil
 }

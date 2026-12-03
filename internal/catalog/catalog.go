@@ -37,17 +37,14 @@ const (
 	KindSFX        Kind = "sfx"         // sound effects from a text: bonsaiai-audio generate -m sfx
 )
 
-// NPUSpec is a model's export for one NPU vendor (models.yaml's npu): the weight formats it is
-// made in (Text for the text encoder, Dit for the DiT; "" for the defaults), the picture sizes
-// that are the default on every generation of the vendor's NPU (Sizes: the aspect ratio's name,
+// NPUSpec is a model's export for one NPU vendor (models.yaml's npu): the picture sizes that are the default on every generation of the vendor's NPU (Sizes: the aspect ratio's name,
 // then width and height), the sizes a generation overrides (ByGen: by generation, a chip on
 // Apple, xdna1 or xdna2 on AMD), and the edits the export holds programs for (Edits: by aspect
 // ratio, the references of each as bonsaiai-image names them: "1", "2@half", "1+2@half", ...).
 type NPUSpec struct {
-	Text, Dit string
-	Sizes     map[string][2]int
-	ByGen     map[string]map[string][2]int
-	Edits     map[string][]string
+	Sizes map[string][2]int
+	ByGen map[string]map[string][2]int
+	Edits map[string][]string
 	// EditsByGen are a generation's edits where they are not Edits' (npu's generation_edits), by
 	// aspect ratio: an export of its own for that generation, as its other sizes make one.
 	EditsByGen map[string]map[string][]string
