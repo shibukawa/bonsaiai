@@ -59,7 +59,7 @@ func OpenProgram(ctx context.Context, dev *bonsaiai.Device, backend, encoder, de
 // part file too (DecoderPart, from the ONNX file decoder; none when decoder is ""), with which the
 // CPU or the Neural Engine runs it without the ONNX files (OpenProgramPart).
 func ConvertEncoder(ctx context.Context, backend, encoder, decoder, dir string, log io.Writer) (string, error) {
-	name, format, err := encoderName(ctx, backend, filepath.Base(encoder), dir)
+	name, format, err := EncoderName(ctx, backend, filepath.Base(encoder), dir)
 	if err != nil {
 		return "", err
 	}
@@ -67,7 +67,19 @@ func ConvertEncoder(ctx context.Context, backend, encoder, decoder, dir string, 
 	if decoder != "" {
 		llm.DropStaleCoreML(path, done, DecoderPart(path))
 	}
-	if !llm.ProgramReady(ctx, dir, name, done, export) {
+	ready := llm.ProgramReady(ctx, dir, name, done, export)
+	if !ready && format == "" {
+		// a slot pinned to an export not here (fetched above when a source has it): converted
+		// here, as a build names it
+		stem := encoderStem(encoder)
+		if format, err = buildFormat(ctx, backend, stem, dir); err != nil {
+			return "", err
+		}
+		name = programName(stem, format)
+		path, done, export = llm.ProgramPath(dir, name, backend)
+		ready = llm.ProgramReady(ctx, dir, name, done, export)
+	}
+	if !ready {
 		g, err := onnx.Load(encoder)
 		if err != nil {
 			return "", err
@@ -92,6 +104,12 @@ func ConvertEncoder(ctx context.Context, backend, encoder, decoder, dir string, 
 				return "", err
 			}
 		}
+		if backend == llm.BackendCoreAI {
+			if err := llm.AddBuild(export, func(b *llm.Build) { b.Slot = Slot; b.SetConvert("format", format) }); err != nil {
+				bar.Done("failed")
+				return "", err
+			}
+		}
 		bar.Done(console.Duration(bar.Elapsed()))
 		if err := llm.FinishProgram(ctx, dir, name, done, export); err != nil {
 			return "", err
@@ -100,15 +118,65 @@ func ConvertEncoder(ctx context.Context, backend, encoder, decoder, dir string, 
 	return path, nil
 }
 
-// encoderName is the name of the encoder's program for backend in dir (ProgramPath's NAME), of the
-// encoder's file name in the repository, and its weights' format.
-func encoderName(ctx context.Context, backend, encoderFile, dir string) (name, format string, err error) {
-	stem := strings.TrimSuffix(filepath.Base(encoderFile), filepath.Ext(encoderFile))
+// Slot is the slot of the Core AI export of the encoder's program (chat.Slots).
+const Slot = "encoder"
+
+// EncoderName is the name of the encoder's program for backend in dir (ProgramPath's NAME), of the
+// encoder's file name in the repository, and its weights' format: on Core AI the export
+// models.yaml pins for Slot (chat.CoreAIStem; format "", the export's own), else as a build names
+// it, of the recipe's format.
+func EncoderName(ctx context.Context, backend, encoderFile, dir string) (name, format string, err error) {
+	stem := encoderStem(encoderFile)
 	// Core AI: NAME.coreai/model.aimodel; Core ML and Intel: NAME.mlpackage, NAME.xml
-	if format, err = chat.ConvertFormat(ctx, filepath.Join(dir, stem), backend, "fp16"); err != nil {
-		return "", "", err
+	build := func() (string, error) {
+		if format, err = buildFormat(ctx, backend, stem, dir); err != nil {
+			return "", err
+		}
+		return programName(stem, format), nil
 	}
-	return fmt.Sprintf("%s-r%d-%s-%d", stem, ProgramRevision, format, Size), format, nil
+	if backend != llm.BackendCoreAI {
+		name, err = build()
+		return name, format, err
+	}
+	name, err = chat.CoreAIStem(ctx, filepath.Join(dir, stem), Slot, build)
+	return name, format, err
+}
+
+// encoderStem is the encoder's file name without its extension (efficientsam_ti_encoder).
+func encoderStem(encoderFile string) string {
+	return strings.TrimSuffix(filepath.Base(encoderFile), filepath.Ext(encoderFile))
+}
+
+// programName is the encoder's program of the file of stem in format (ProgramPath's NAME), as a
+// build names it.
+func programName(stem, format string) string {
+	return fmt.Sprintf("%s-r%d-%s-%d", stem, ProgramRevision, format, Size)
+}
+
+// buildFormat is the format a build converts the encoder of the file of stem in dir to for
+// backend: the recipe's.
+func buildFormat(ctx context.Context, backend, stem, dir string) (string, error) {
+	return chat.ConvertFormat(ctx, filepath.Join(dir, stem), backend, "fp16")
+}
+
+func init() {
+	// the Core AI export of EfficientSAM by slot: its encoder's program, as a build names it
+	chat.RegisterSlots(chat.KindSegment, func(ctx context.Context, m chat.Model, chip string) (map[string]string, error) {
+		var encoder string
+		for file := range m.SHA256 {
+			if strings.HasSuffix(file, "_encoder.onnx") {
+				encoder = file
+			}
+		}
+		if encoder == "" {
+			return nil, fmt.Errorf("%s: models.yaml names no *_encoder.onnx in its sha256", m.Name)
+		}
+		format, err := chat.ConvertFormat(chat.WithModel(ctx, m), "", llm.BackendCoreAI, "fp16")
+		if err != nil {
+			return nil, err
+		}
+		return map[string]string{Slot: programName(encoderStem(encoder), format) + ".coreai"}, nil
+	})
 }
 
 // DecoderPart is the part file (onnx.PartExt) in the encoder's program (a Core ML package, a Core
@@ -154,7 +222,7 @@ func PrepareProgram(ctx context.Context, s Setup, dir, backend string) (string, 
 	if !llm.HoldsParts(backend) {
 		return "", fmt.Errorf("segment: a program of %s holds no decoder", backend)
 	}
-	name, _, err := encoderName(ctx, backend, s.Encoder, dir)
+	name, _, err := EncoderName(ctx, backend, s.Encoder, dir)
 	if err != nil {
 		return "", err
 	}

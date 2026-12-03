@@ -303,7 +303,7 @@ func (r *Reader) fromParts(ctx context.Context) (bool, error) {
 // the shared layers (fetched then), with its settings' part file.
 func (r *Reader) readyProgram(ctx context.Context, src Source, name string, shape []int) (string, bool) {
 	dir := repoDir(r.s.Dir, src)
-	stem, err := r.stem(ctx, dir, name, shape)
+	stem, _, err := ProgramStem(ctx, dir, name, r.s.Backend, shape)
 	if err != nil {
 		return "", false
 	}
@@ -318,18 +318,79 @@ func (r *Reader) readyProgram(ctx context.Context, src Source, name string, shap
 	return path, true
 }
 
-// stem is the program's name (ProgramPath's NAME) of NAME at the input shape, in dir.
-func (r *Reader) stem(ctx context.Context, dir, name string, shape []int) (string, error) {
-	tag := fmt.Sprintf("%dx%d", shape[3], shape[2])
+// shapeTag is the input shape (batch, 3, height, width) in a program's name and slot: WxH, or
+// BxWxH for a batch of more than one.
+func shapeTag(shape []int) string {
 	if shape[0] != 1 {
-		tag = fmt.Sprintf("%dx%dx%d", shape[0], shape[3], shape[2])
+		return fmt.Sprintf("%dx%dx%d", shape[0], shape[3], shape[2])
 	}
+	return fmt.Sprintf("%dx%d", shape[3], shape[2])
+}
+
+// Slot is the slot of the Core AI export of the program of NAME (det, rec) at the input shape
+// (chat.Slots): det/1280x736, rec/8x320x48.
+func Slot(name string, shape []int) string { return name + "/" + shapeTag(shape) }
+
+// ProgramName is the program of NAME at the input shape in format (ProgramPath's NAME), as a
+// build names it.
+func ProgramName(name, format string, shape []int) string {
+	return fmt.Sprintf("%s-r%d-%s-%s", name, Revision, format, shapeTag(shape))
+}
+
+// buildFormat is the format a build converts the program of NAME in dir to for backend: the
+// recipe's.
+func buildFormat(ctx context.Context, dir, name, backend string) (string, error) {
+	return chat.ConvertFormat(ctx, filepath.Join(dir, name), backend, "fp16")
+}
+
+// ProgramStem is the name (ProgramPath's NAME) of the program of NAME at the input shape for
+// backend in dir (the repository's), and its format: on Core AI the export models.yaml pins for
+// its Slot (chat.CoreAIStem; format "", the export's own), else as a build names it, of the
+// recipe's format.
+func ProgramStem(ctx context.Context, dir, name, backend string, shape []int) (stem, format string, err error) {
 	// Core AI: NAME.coreai/model.aimodel; Core ML and Intel: NAME.mlpackage, NAME.xml
-	format, err := chat.ConvertFormat(ctx, filepath.Join(dir, name), r.s.Backend, "fp16")
-	if err != nil {
-		return "", err
+	build := func() (string, error) {
+		if format, err = buildFormat(ctx, dir, name, backend); err != nil {
+			return "", err
+		}
+		return ProgramName(name, format, shape), nil
 	}
-	return fmt.Sprintf("%s-r%d-%s-%s", name, Revision, format, tag), nil
+	if backend != llm.BackendCoreAI {
+		stem, err = build()
+		return stem, format, err
+	}
+	stem, err = chat.CoreAIStem(ctx, filepath.Join(dir, name), Slot(name, shape), build)
+	return stem, format, err
+}
+
+// Shapes are the input shapes of the programs PreparePrograms makes by default, by NAME: the
+// detector's at each of Sizes, then the recognizer's at each of Widths, each at its batch.
+func Shapes() (names []string, shapes [][]int) {
+	for _, sz := range Sizes {
+		names, shapes = append(names, "det"), append(shapes, []int{1, 3, sz[1], sz[0]})
+	}
+	for _, w := range Widths {
+		b := max(1, min(Batch, Columns/w))
+		names, shapes = append(names, "rec"), append(shapes, []int{b, 3, Height, w})
+	}
+	return names, shapes
+}
+
+func init() {
+	// the Core AI exports of PP-OCR by slot: its detector's of each size and its recognizer's of
+	// each width (Shapes), as a build names them
+	chat.RegisterSlots(chat.KindOCR, func(ctx context.Context, m chat.Model, chip string) (map[string]string, error) {
+		format, err := chat.ConvertFormat(chat.WithModel(ctx, m), "", llm.BackendCoreAI, "fp16")
+		if err != nil {
+			return nil, err
+		}
+		out := map[string]string{}
+		names, shapes := Shapes()
+		for i, n := range names {
+			out[Slot(n, shapes[i])] = ProgramName(n, format, shapes[i]) + ".coreai"
+		}
+		return out, nil
+	})
 }
 
 // modelOf is the ONNX file of src's repository (the detector's or the recognizer's), downloaded
@@ -736,22 +797,26 @@ func parallel(n int, f func(i int)) {
 // shared layer has it), in the repository's directory as NAME-rREV-fp16-SHAPE, and returns its
 // path.
 func (r *Reader) convertProgram(ctx context.Context, src Source, model, name string, shape []int, describe string) (string, error) {
-	tag := fmt.Sprintf("%dx%d", shape[3], shape[2])
-	if shape[0] != 1 {
-		tag = fmt.Sprintf("%dx%dx%d", shape[0], shape[3], shape[2])
-	}
+	tag := shapeTag(shape)
 	dir := repoDir(r.s.Dir, src)
-	format, err := chat.ConvertFormat(ctx, filepath.Join(dir, name), r.s.Backend, "fp16")
-	if err != nil {
-		return "", err
-	}
-	stem, err := r.stem(ctx, dir, name, shape)
+	stem, format, err := ProgramStem(ctx, dir, name, r.s.Backend, shape)
 	if err != nil {
 		return "", err
 	}
 	path, done, export := llm.ProgramPath(dir, stem, r.s.Backend)
 	llm.DropStaleCoreML(path, done, ConfigPart(path))
-	if !llm.ProgramReady(ctx, dir, stem, done, export) {
+	ready := llm.ProgramReady(ctx, dir, stem, done, export)
+	if !ready && format == "" {
+		// a slot pinned to an export not here (fetched above when a source has it): converted
+		// here, as a build names it
+		if format, err = buildFormat(ctx, dir, name, r.s.Backend); err != nil {
+			return "", err
+		}
+		stem = ProgramName(name, format, shape)
+		path, done, export = llm.ProgramPath(dir, stem, r.s.Backend)
+		ready = llm.ProgramReady(ctx, dir, stem, done, export)
+	}
+	if !ready {
 		if err := llm.MayConvert(ctx, path); err != nil {
 			return "", err
 		}
@@ -787,6 +852,15 @@ func (r *Reader) convertProgram(ctx context.Context, src Source, model, name str
 			// the reader's settings beside the program (Core ML's, Core AI's), which Open takes
 			// in place of inference.yml (fromParts)
 			if err := r.writeConfigPart(path, name); err != nil {
+				bar.Done("failed")
+				return "", err
+			}
+		}
+		if r.s.Backend == llm.BackendCoreAI {
+			// its slot and format in its record: the record of an export made here is completed
+			// from the recipe of the model whose directory holds it, which the detector's (its
+			// own repository's, not the model's) is not
+			if err := llm.AddBuild(export, func(b *llm.Build) { b.Slot = Slot(name, shape); b.SetConvert("format", format) }); err != nil {
 				bar.Done("failed")
 				return "", err
 			}

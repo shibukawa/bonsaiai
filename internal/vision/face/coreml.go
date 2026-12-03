@@ -211,17 +211,28 @@ func Slot(W, H int) string { return fmt.Sprintf("%dx%d", W, H) }
 // the export models.yaml pins for its slot (chat.CoreAIStem; format "", the export's own), else
 // as a build names it, of the recipe's format.
 func (r *programRunner) stem(ctx context.Context, W, H int) (name, format string, err error) {
+	return programStem(ctx, r.dir, r.backend, W, H)
+}
+
+// ProgramStem is the name (llm.ProgramPath's NAME) of the program of W x H for backend in dir, as
+// a run takes it (programRunner.stem).
+func ProgramStem(ctx context.Context, dir, backend string, W, H int) (string, error) {
+	name, _, err := programStem(ctx, dir, backend, W, H)
+	return name, err
+}
+
+func programStem(ctx context.Context, dir, backend string, W, H int) (name, format string, err error) {
 	build := func() (string, error) {
-		if format, err = chat.ConvertFormat(ctx, filepath.Join(r.dir, "yunet"), r.backend, "fp16"); err != nil {
+		if format, err = chat.ConvertFormat(ctx, filepath.Join(dir, "yunet"), backend, "fp16"); err != nil {
 			return "", err
 		}
 		return programName(format, W, H), nil
 	}
-	if r.backend != llm.BackendCoreAI {
+	if backend != llm.BackendCoreAI {
 		name, err = build()
 		return name, format, err
 	}
-	name, err = chat.CoreAIStem(ctx, filepath.Join(r.dir, "yunet"), Slot(W, H), build)
+	name, err = chat.CoreAIStem(ctx, filepath.Join(dir, "yunet"), Slot(W, H), build)
 	return name, format, err
 }
 

@@ -76,16 +76,27 @@ type Setup struct {
 func Prepare(ctx context.Context, s Setup) (model, program string, err error) {
 	log := cmp.Or[io.Writer](s.Log, io.Discard)
 	// Core AI: NAME.coreai/model.aimodel; Core ML and Intel: NAME.mlpackage, NAME.xml
-	format, err := chat.ConvertFormat(ctx, filepath.Join(s.Dir, Arch), s.Backend, "fp16")
+	name, format, err := ProgramStem(ctx, s.Dir, s.Backend)
 	if err != nil {
 		return "", "", err
 	}
-	name := fmt.Sprintf("%s-r%d-%s-%d", Arch, Revision, format, Size)
 	program, done, export := llm.ProgramPath(s.Dir, name, s.Backend)
 	llm.DropStaleCoreML(program, done, HostPart(program))
 	ready := llm.ProgramReady(ctx, s.Dir, name, done, export)
 	if ready && hasHostPart(program) {
 		return "", program, nil
+	}
+	if !ready && format == "" {
+		// a slot pinned to an export not here (fetched above when a source has it): converted
+		// here, as a build names it
+		if format, err = buildFormat(ctx, s.Dir, s.Backend); err != nil {
+			return "", "", err
+		}
+		name = programName(format)
+		program, done, export = llm.ProgramPath(s.Dir, name, s.Backend)
+		if ready = llm.ProgramReady(ctx, s.Dir, name, done, export); ready && hasHostPart(program) {
+			return "", program, nil
+		}
 	}
 	if !ready {
 		if err := llm.MayConvert(ctx, program); err != nil {
@@ -129,8 +140,56 @@ func Prepare(ctx context.Context, s Setup) (model, program string, err error) {
 			return "", "", fmt.Errorf("pose: %w", err)
 		}
 	}
+	if s.Backend == llm.BackendCoreAI {
+		if err := llm.AddBuild(export, func(b *llm.Build) { b.Slot = Slot(); b.SetConvert("format", format) }); err != nil {
+			bar.Done("failed")
+			return "", "", err
+		}
+	}
 	bar.Done(console.Duration(bar.Elapsed()))
 	return model, program, llm.FinishProgram(ctx, s.Dir, name, done, export)
+}
+
+// Slot is the slot of the Core AI export of the program (chat.Slots): its image's size.
+func Slot() string { return fmt.Sprintf("%dx%d", Size, Size) }
+
+// programName is the program in format (llm.ProgramPath's NAME), as a build names it.
+func programName(format string) string {
+	return fmt.Sprintf("%s-r%d-%s-%d", Arch, Revision, format, Size)
+}
+
+// buildFormat is the format a build converts the program in dir to for backend: the recipe's.
+func buildFormat(ctx context.Context, dir, backend string) (string, error) {
+	return chat.ConvertFormat(ctx, filepath.Join(dir, Arch), backend, "fp16")
+}
+
+// ProgramStem is the name (llm.ProgramPath's NAME) of the program for backend in dir, and its
+// format: on Core AI the export models.yaml pins for its Slot (chat.CoreAIStem; format "", the
+// export's own), else as a build names it, of the recipe's format.
+func ProgramStem(ctx context.Context, dir, backend string) (name, format string, err error) {
+	build := func() (string, error) {
+		if format, err = buildFormat(ctx, dir, backend); err != nil {
+			return "", err
+		}
+		return programName(format), nil
+	}
+	if backend != llm.BackendCoreAI {
+		name, err = build()
+		return name, format, err
+	}
+	name, err = chat.CoreAIStem(ctx, filepath.Join(dir, Arch), Slot(), build)
+	return name, format, err
+}
+
+func init() {
+	// the Core AI export of RTMO by slot: its one program, as a build names it
+	chat.RegisterSlots(chat.KindPose, func(ctx context.Context, m chat.Model, chip string) (map[string]string, error) {
+		format, err := chat.ConvertFormat(chat.WithModel(ctx, m), "", llm.BackendCoreAI, "fp16")
+		if err != nil {
+			return nil, err
+		}
+		return map[string]string{Slot(): programName(format) + ".coreai"}, nil
+	})
 }
 
 // HostPart is the part file (onnx.PartExt) in a program of Prepare (a Core ML package, a Core AI
