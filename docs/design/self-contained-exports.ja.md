@@ -98,6 +98,8 @@ AMD の NPU は、固定した書き出しを名前と固定 (フォルダと di
 
 テスト: `TestRunDoesNotReadRecipes` は、組み込みのレシピを空にして動かす側のパッケージを組み、種類ごとに `testdata` の固定した書き出しを読み込む。動かす側のファイルが `recipe.Get`、`RecipeValue`、`FromRecipe` を呼ばないことは、静的に確かめる (`TestAppleCodeNamesNoOtherNPU` と同じやり方で)。
 
+Apple で今あるもの (2026-12-03): `recipe.Reads` がレシピを読んだ回数を数え、種類ごとの固定の経路のテストを `recipetest.NoReads` で包んでいる (音、視覚、画像生成は `Prepare` 全体、チャットは `takePinned`)。`BONSAIAI_DEV=norecipe` は読むたびに呼んだ所を出す。`tools/coreai/norecipe-check.sh` は、画像生成のほかの用途ごとに一番軽いモデルを自分の取得元に作り直し、slot で固定して、重みのない空のキャッシュから準備して動かす。M1 で読み 0 回。動かす側のファイルは、作る経路 (固定がない、利用者の形式) で今もレシピを読むので、静的な確かめはまだ入れていない。
+
 ## 未決
 
 - Core AI の `CodeHash` は、動かすときだけ読むファイルを除いている。動かす側がレシピの値を読まなくなれば、それらのファイルは書き出しを変えられなくなるので、除く一覧を簡単にできる。

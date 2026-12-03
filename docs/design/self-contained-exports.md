@@ -98,6 +98,8 @@ AMD's NPU finds and fetches a pinned export by its name and pin (folder and dige
 
 Test: `TestRunDoesNotReadRecipes` builds the run-time packages with an empty embedded recipe file and loads a pinned export of each kind from `testdata`. A static check (as `TestAppleCodeNamesNoOtherNPU` does) keeps `recipe.Get`, `RecipeValue` and `FromRecipe` out of the run-time files.
 
+What is in place on Apple (2026-12-03), until then: `recipe.Reads` counts the reads of the recipes, and each kind's test of its pinned path wraps it in `recipetest.NoReads` (sound, vision, image generation's whole `Prepare`, chat's `takePinned`). `BONSAIAI_DEV=norecipe` tells every read with its call stack, and `tools/coreai/norecipe-check.sh` makes the lightest model of each use but image generation anew into a source of its own, pins them by their slots, and prepares and runs them from an empty cache with no weights: none read on an M1. The run-time files still call the recipe readers on their build paths (no pin, a user's format), so the static check is not in place yet.
+
 ## Open questions
 
 - The Core AI `CodeHash` excludes run-time-only files. Once runs stop reading recipe values, those files can no longer change an export, and the exclusion list can be simplified.

@@ -513,13 +513,22 @@ func (g *Generator) Load(ctx context.Context, loaded func(name string, p runner.
 	if g.dit.Ctx, err = open(g.p.Context); err != nil {
 		return err
 	}
+	// the blocks a program holds: Paths.Group, else of the programs' count (their groups are
+	// alike: a load's Paths, of the files a prepare gave, has no group)
+	group := g.p.Group
+	if group <= 0 && len(g.p.Blocks) > 0 {
+		group = DitLayers / len(g.p.Blocks)
+	}
+	if group <= 0 || group*len(g.p.Blocks) != DitLayers {
+		return fmt.Errorf("sfx: %d programs of the DiT's %d blocks, of %d each", len(g.p.Blocks), DitLayers, group)
+	}
 	for _, b := range g.p.Blocks {
 		pr, err := open(b)
 		if err != nil {
 			return err
 		}
 		g.dit.Groups = append(g.dit.Groups, pr)
-		g.dit.Sizes = append(g.dit.Sizes, g.p.Group)
+		g.dit.Sizes = append(g.dit.Sizes, group)
 	}
 	if g.p.AMD && len(g.p.Stages) > 0 && iron.IsGraph(g.p.Stages[0]) {
 		g.amd, err = openAMDDAC(ctx, g.dev, g.p.Stages)
