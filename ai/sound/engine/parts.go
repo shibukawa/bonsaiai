@@ -106,7 +106,10 @@ func partsMusic(e airole.PrepareEnv) ([]airole.Part, error) {
 	if amd {
 		name := music.AMDExportName(e.Base.Name)
 		out := filepath.Join(chat.AMDRoot(), name)
-		got := chat.AMDParts(e.Ctx, chat.ExportKind(music.AMDTool), chat.PinnedRecipe(e.Base, music.AMDTool, music.AMDExportVersion), out)
+		got := chat.AMDPinnedParts(e.Ctx, e.Base, name, music.IsIronExport) // models.yaml's pin: no recipe read
+		if got == nil {
+			got = chat.AMDParts(e.Ctx, chat.ExportKind(music.AMDTool), chat.PinnedRecipe(e.Base, music.AMDTool, music.AMDExportVersion), out)
+		}
 		if got == nil {
 			got = chat.AMDNamedParts(e.Ctx, e.Base, []string{name})
 		}
@@ -169,7 +172,10 @@ func partsEffect(e airole.PrepareEnv) ([]airole.Part, error) {
 	repo := e.Model.Source()
 	if e.NPU.AMD() && !cpu {
 		name := sfx.AMDExportName(e.Base.Name)
-		parts := chat.AMDParts(e.Ctx, chat.ExportKind(sfx.AMDTool), sfx.AMDRecipe(e.Base, e.Model.Settings["text-format"]), filepath.Join(chat.AMDRoot(), name))
+		parts := chat.AMDPinnedParts(e.Ctx, e.Base, name, sfx.IsIronExport) // models.yaml's pin: no recipe read
+		if parts == nil {
+			parts = chat.AMDParts(e.Ctx, chat.ExportKind(sfx.AMDTool), sfx.AMDRecipe(e.Base, e.Model.Settings["text-format"]), filepath.Join(chat.AMDRoot(), name))
+		}
 		if parts == nil {
 			parts = chat.AMDNamedParts(e.Ctx, e.Base, []string{name})
 		}

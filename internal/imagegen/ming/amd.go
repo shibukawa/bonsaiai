@@ -108,6 +108,13 @@ func PrepareAMD(ctx context.Context, m chat.Model, sizes [][2]int, w, h int, log
 		chat.ShareMadeByHand(m, d, log)
 		return d, nil
 	}
+	// the export models.yaml pins, by its name and pin: no recipe read (the recipe's below only
+	// when no source has it, docs/design/self-contained-exports.md)
+	if d, err := chat.AMDPinned(ctx, m, name, draws, log); err != nil {
+		return "", err
+	} else if d != "" {
+		return d, nil
+	}
 	out := filepath.Join(chat.AMDRoot(), name)
 	imported := []chat.SharedRecipe{{Kind: chat.ImportKind, Recipe: chat.ImportedRecipe(m, cache.AMDTarget, name)}}
 	err := chat.SharedExportOr(ctx, chat.ExportKind(AMDTool), AMDRecipe(m, sizes), imported, out, log, func() error {

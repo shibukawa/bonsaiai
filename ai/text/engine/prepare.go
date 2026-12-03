@@ -115,7 +115,7 @@ func prepareDecide(e airole.PrepareEnv) (f airole.Files, err error) {
 	if e.NPU.AMD() && len(ps["packages"]) == 0 && !e.NPU.CPU(m) {
 		// AMD's NPU: an export of tools/amd/iron_export_lm.py iron_d1:D1Vl (its recipe, model-recipes.yaml),
 		// from the sources or made with IRON, as a chat model's
-		if len(m.AMDExport) == 0 {
+		if !chat.HasAMDForm(m) {
 			return f, noAMDForm(e)
 		}
 		dir, err := chat.AMDExportOf(e.Ctx, m, e.Log)

@@ -126,6 +126,9 @@ func partsKleinAMD(e airole.PrepareEnv) ([]airole.Part, error) {
 	sizes := aspect.SizesOf(as)
 	name := flux2klein.AMDExportName(e.Base.Name)
 	draws := func(d string) bool { return slices.Contains(flux2klein.IronSizes(d), sizes[0]) }
+	if parts := chat.AMDPinnedParts(e.Ctx, e.Base, name, draws); parts != nil { // models.yaml's pin: no recipe read
+		return parts, nil
+	}
 	return chat.AMDExportParts(chat.WithModel(e.Ctx, e.Base), filepath.Join(chat.AMDRoot(), name), draws,
 		chat.ExportKind(flux2klein.AMDTool), flux2klein.AMDRecipe(e.Base, sizes...), importedAMD(e.Base, name)), nil
 }
@@ -141,6 +144,9 @@ func partsFlux3AMD(e airole.PrepareEnv) ([]airole.Part, error) {
 	draws := func(d string) bool {
 		return flux3klein.IsIronExport(d) && slices.Contains(flux3klein.IronSizes(d), sizes[0])
 	}
+	if parts := chat.AMDPinnedParts(e.Ctx, e.Base, name, draws); parts != nil { // models.yaml's pin: no recipe read
+		return parts, nil
+	}
 	return chat.AMDExportParts(chat.WithModel(e.Ctx, e.Base), filepath.Join(chat.AMDRoot(), name), draws,
 		chat.ExportKind(flux3klein.AMDTool), flux3klein.AMDRecipe(e.Base, sizes), importedAMD(e.Base, name)), nil
 }
@@ -150,6 +156,9 @@ func partsFlux3AMD(e airole.PrepareEnv) ([]airole.Part, error) {
 func partsAnimaAMD(e airole.PrepareEnv) []airole.Part {
 	name := strings.ToLower(e.Base.Name) + ".amd-npu2"
 	draws := func(d string) bool { return isDir(d) && slices.Contains(anima.IronSizes(d), [2]int{1024, 1024}) }
+	if parts := chat.AMDPinnedParts(e.Ctx, e.Base, name, draws); parts != nil { // models.yaml's pin: no recipe read
+		return parts
+	}
 	return chat.AMDExportParts(e.Ctx, filepath.Join(chat.AMDRoot(), name), draws, "", nil, importedAMD(e.Base, name))
 }
 

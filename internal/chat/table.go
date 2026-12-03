@@ -247,7 +247,12 @@ type modelEntry struct {
 	// there whatever tools made it, and only with that digest; bonsaiai-dev models pin writes them.
 	// A file over another changes the targets and exports it names and keeps the others.
 	Exports *map[string]map[string]string `yaml:"exports"`
-	About   *string                       `yaml:"about"`
+	// Export is the export of those pinned that the model runs, by target (amd-xdna2:
+	// LFM2-8B-A1B.amd-npu2-q8-p16), where the target pins several of a chat model (a variant
+	// names its own): a run takes it by this name and the pin, reading no recipe
+	// (docs/design/self-contained-exports.md). A file over another changes the targets it names.
+	Export *map[string]string `yaml:"export"`
+	About  *string            `yaml:"about"`
 	// Settings are how the model's role prepares and runs it, by name, beyond the fields above
 	// (a speech model's format, a chat model's draft): what a command's flags give, written as a
 	// model of its own (ai.Definition). Each role reads the names it knows.
@@ -557,6 +562,11 @@ func merge(dst, src *modelEntry) {
 		}
 		defer func() { dst.Hub = &m }()
 	}
+	if src.Export != nil && dst.Export != nil {
+		m := maps.Clone(*dst.Export)
+		maps.Copy(m, *src.Export)
+		defer func() { dst.Export = &m }()
+	}
 	if src.Exports != nil && dst.Exports != nil {
 		m := map[string]map[string]string{}
 		for target, pins := range *dst.Exports {
@@ -753,6 +763,19 @@ func (t *table) resolve(name string, seen []string) (*modelEntry, error) {
 	}
 	out.Hub, out.hubFiles = e.Hub, e.hubFiles // nor are its conversions
 	out.Exports = e.Exports                   // nor the pins of the base's (their folders are the base's)
+	out.Export = e.Export                     // nor the one of them it runs
+	if out.Variants != nil {                  // nor the variants' (their own exports)
+		vs := map[int]*variantEntry{}
+		for gb, v := range *out.Variants {
+			if v != nil && v.Export != nil {
+				c := *v
+				c.Export = nil
+				v = &c
+			}
+			vs[gb] = v
+		}
+		out.Variants = &vs
+	}
 	merge(&out, &modelEntry{Family: e.Family, Tag: e.Tag, Kind: e.Kind, From: e.From, Arch: e.Arch, Machine: e.Machine,
 		Memory: e.Memory, Bytes: e.Bytes, Disk: e.Disk, Features: e.Features, NoThink: e.NoThink, About: e.About, SHA256: e.SHA256, Device: e.Device, ExpertsCore: e.ExpertsCore, File: e.File, With: e.With,
 		License: e.License, Content: e.Content, RunEntry: e.RunEntry, Variants: e.Variants, NotOn: e.NotOn,
@@ -825,6 +848,12 @@ func toModel(name string, e *modelEntry) (Model, error) {
 		var err error
 		if m.Pins, m.Slots, err = toPins(*e.Exports); err != nil {
 			return m, fmt.Errorf("model %s: exports: %w", name, err)
+		}
+	}
+	if e.Export != nil {
+		var err error
+		if m.RunExports, err = toRunExports(m.Pins, *e.Export); err != nil {
+			return m, fmt.Errorf("model %s: export: %w", name, err)
 		}
 	}
 	if e.Hub != nil {

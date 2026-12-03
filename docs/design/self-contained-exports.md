@@ -86,6 +86,16 @@ The run-time reads of the recipe, and what replaces each:
 
 Order: the rest of the Core AI kinds one at a time (a `RegisterSlots` each, then their pins in `models.yaml`), then AMD, and last the test below.
 
+### AMD (implemented 2026-12-03)
+
+AMD's NPU finds and fetches a pinned export by its name and pin (folder and digest) alone, and reads no recipe. Its exports already describe themselves in `manifest.json` and `model.json` (the graphs, the formats, MOSS's `group`, the embedding's `seqs`), so no `build` section is added yet (adding one changes the `tools/amd` hash, and every version and pin would be raised again).
+
+- `chat.AMDPinned` / `AMDPinnedParts`: the model's pin of that name, here (of the pinned digest), else from the pinned folder of a source. Every kind's `PrepareAMD` and its prepare plan (parts) call it before they build a key or a version from the recipe. The recipe is read only when no source has it (built on this machine)
+- Staleness (`cache.ExportStale`): an AMD export with a pin is stale only when its digest differs. The recipe's version and key (`sourceKey`) are not consulted. `TestPinsOfVersion` keeps pins and versions together at build time
+- A chat model's export name comes from its pins, not from the recipe's arguments (`-q4`, `-p16` of `AMDExport`): `chat.AMDRunName`. A model that pins several for a target says which one runs in models.yaml's `export` (the model's and each variant's: LFM2-8B-A1B, gpt-oss-20b, Qwen3.6-35B-A3B). `TestAMDRunNames` checks it is the name the recipe makes
+- Checked: on an AMD machine with the built-in recipes emptied, prepared and run from the NAS alone (chat, VL, Audio, Omni, translation, embedding, Whisper, TTS, Supertonic, d1, vision, DA3, MoGe, MOSS, magenta, Anima, FLUX.2, FLUX.3; LFM2-8B-A1B took -q8 or -q8-p16 by the memory). `TestAMDPinnedWithoutRecipe` fetches a pin with an empty recipe too
+- Left: the Core ML packages of the models that run on the CPU on an AMD machine (swift-f0, basic-pitch, PP-OCR, YuNet), and magenta's CPU parts converted there, still take the `coreml` target's version from the recipe; Apple's pins (`bonsaiai-dev models pin` for `coreml` / `coreai`) remove that the same way. Merging the recipes into the definitions when models.yaml is read (`applyRecipe`) stays too (Apple uses it)
+
 Test: `TestRunDoesNotReadRecipes` builds the run-time packages with an empty embedded recipe file and loads a pinned export of each kind from `testdata`. A static check (as `TestAppleCodeNamesNoOtherNPU` does) keeps `recipe.Get`, `RecipeValue` and `FromRecipe` out of the run-time files.
 
 ## Open questions

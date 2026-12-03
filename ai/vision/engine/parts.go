@@ -84,7 +84,10 @@ func (c cnn[T]) parts(e airole.PrepareEnv) ([]airole.Part, error) {
 			// imagedev.AMDCNNExport's: from a source, else made with IRON from the ONNX file
 			tool := "iron_onnxcnn.py"
 			dir := ironcnn.Dir(e.Base.Name)
-			parts := chat.AMDParts(e.Ctx, chat.ExportKind(tool), chat.PinnedRecipe(e.Base, tool, c.version), dir)
+			parts := chat.AMDPinnedParts(e.Ctx, e.Base, filepath.Base(dir), isDir) // models.yaml's pin: no recipe read
+			if parts == nil {
+				parts = chat.AMDParts(e.Ctx, chat.ExportKind(tool), chat.PinnedRecipe(e.Base, tool, c.version), dir)
+			}
 			if parts == nil {
 				parts = []airole.Part{amdBuilt(dir)}
 			}
@@ -358,7 +361,10 @@ func partsSegment(e airole.PrepareEnv) ([]airole.Part, error) {
 		if device, _, err := chat.ChooseDevice(e.Base, "amd", flag); err == nil && device == "npu" {
 			tool := "iron_efficientsam.py"
 			dir := ironcnn.Dir(e.Base.Name)
-			parts := chat.AMDParts(ctx, chat.ExportKind(tool), chat.PinnedRecipe(e.Base, tool, segment.ExportVersion), dir)
+			parts := chat.AMDPinnedParts(ctx, e.Base, filepath.Base(dir), isDir) // models.yaml's pin: no recipe read
+			if parts == nil {
+				parts = chat.AMDParts(ctx, chat.ExportKind(tool), chat.PinnedRecipe(e.Base, tool, segment.ExportVersion), dir)
+			}
 			if parts == nil {
 				parts = []airole.Part{amdBuilt(dir)}
 			}
@@ -465,4 +471,10 @@ func partsFaces(e airole.PrepareEnv) ([]airole.Part, error) {
 		return parts, nil // the programs hold their outputs' shapes: no ONNX file
 	}
 	return append(parts, files...), nil
+}
+
+// isDir reports whether path is a directory (an export of ironcnn's, which holds its graphs).
+func isDir(path string) bool {
+	fi, err := os.Stat(path)
+	return err == nil && fi.IsDir()
 }

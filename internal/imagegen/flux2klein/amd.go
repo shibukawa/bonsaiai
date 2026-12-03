@@ -85,6 +85,13 @@ func PrepareAMD(ctx context.Context, m chat.Model, sizes [][2]int, w, h int, log
 		chat.ShareMadeByHand(m, d, log) // one made by hand here goes in the sources written back to
 		return d, nil
 	}
+	// the export models.yaml pins, by its name and pin: no recipe read (the recipe's below only
+	// when no source has it, docs/design/self-contained-exports.md)
+	if d, err := chat.AMDPinned(ctx, m, name, draws, log); err != nil {
+		return "", err
+	} else if d != "" {
+		return d, nil
+	}
 	out := filepath.Join(chat.AMDRoot(), name)
 	// one of this name here that does not draw w x h is of other sizes (16:9 at 1360 x 752 before):
 	// set aside for the one of sizes from the sources (or IRON), and put back when there is none

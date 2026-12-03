@@ -86,6 +86,16 @@
 
 進める順は次のとおり。残りの Core AI の種類を一つずつ (それぞれ `RegisterSlots` を書き、`models.yaml` で固定する)、次に AMD、最後に下のテストを足す。
 
+### AMD (2026-12-03 に実装)
+
+AMD の NPU は、固定した書き出しを名前と固定 (フォルダと digest) だけで探して取り、レシピを読まない。書き出しは今も自分の形を `manifest.json` と `model.json` に持っているので (グラフ、形式、MOSS の `group`、埋め込みの `seqs`)、`build` の節はまだ足していない (足すと `tools/amd` の hash が変わり、全部の版と固定を上げ直すことになる)。
+
+- `chat.AMDPinned` / `AMDPinnedParts`: モデルのその名前の固定を、ここ (固定の digest のもの) から、なければ取得元の固定のフォルダから取る。どの種類の `PrepareAMD` と準備の計画 (parts) も、レシピから鍵や版を作る前にこれを呼ぶ。レシピを読むのは、どの取得元にもないとき (この機械で作るとき) だけ
+- 古さ (`cache.ExportStale`): AMD の書き出しは、固定があれば digest が違うものだけが古い。レシピの版や鍵 (`sourceKey`) は見ない。固定と版が合っていることは `TestPinsOfVersion` が作るときに見る
+- チャットのモデルの書き出しの名前は、レシピの引数 (`AMDExport` の `-q4`、`-p16`) からではなく固定から取る (`chat.AMDRunName`)。一つの対象に固定がいくつもあるモデルは、models.yaml の `export` (モデルと variant) がどれを動かすかを言う (LFM2-8B-A1B、gpt-oss-20b、Qwen3.6-35B-A3B)。それがレシピの作る名前と同じことは `TestAMDRunNames` が見る
+- 確かめ: 組み込みのレシピを空にした AMD の機械で、NAS だけから準備して動かした (チャット、VL、Audio、Omni、翻訳、埋め込み、Whisper、TTS、Supertonic、d1、視覚、DA3、MoGe、MOSS、magenta、Anima、FLUX.2、FLUX.3。LFM2-8B-A1B はメモリに応じて -q8 と -q8-p16)。`TestAMDPinnedWithoutRecipe` も空のレシピで固定を取る
+- 残り: AMD の機械で CPU で動くモデル (swift-f0、basic-pitch、PP-OCR、YuNet) の Core ML パッケージと、magenta が CPU の部分を変換するところは、`coreml` の対象の版をまだレシピから取る。Apple の固定 (`coreml` / `coreai` の `bonsaiai-dev models pin`) が入れば同じ形でなくなる。models.yaml を読むときにレシピを重ねること (`applyRecipe`) もまだ残る (Apple が使う)
+
 テスト: `TestRunDoesNotReadRecipes` は、組み込みのレシピを空にして動かす側のパッケージを組み、種類ごとに `testdata` の固定した書き出しを読み込む。動かす側のファイルが `recipe.Get`、`RecipeValue`、`FromRecipe` を呼ばないことは、静的に確かめる (`TestAppleCodeNamesNoOtherNPU` と同じやり方で)。
 
 ## 未決

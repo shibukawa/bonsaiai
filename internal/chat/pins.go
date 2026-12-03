@@ -19,6 +19,14 @@ func staleDefined(dir string) bool {
 	if err != nil || e.Model == "" {
 		return false
 	}
+	if e.Target == cache.AMDTarget {
+		// AMD's NPU: an export models.yaml pins is the pinned bytes or stale, whatever the
+		// recipe's version and key (a run reads no recipe, docs/design/self-contained-exports.md);
+		// one it does not pin is stale only as staleSource says
+		if pin, ok := PinOf(modelNamed(e.Model), e.Target, filepath.Base(dir)); ok {
+			return !pinTakes(pin, e)
+		}
+	}
 	return stalePinned(e, dir) || staleSource(e, dir)
 }
 

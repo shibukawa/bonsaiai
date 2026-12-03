@@ -87,6 +87,10 @@ type Model struct {
 	// name (a Core AI export's slot: llm.Build.Slot): by target, then slot. A run finds its export
 	// by the slot it computes without the recipes (docs/design/self-contained-exports.md).
 	Slots map[string]map[string]Pin
+	// RunExports are the exports of Pins the model runs, by target, where a target pins several
+	// (models.yaml's export; a variant's over it: On): a run takes the export by its name and pin,
+	// reading no recipe.
+	RunExports map[string]string
 	// Hub are the repositories of the model's conversions on Hugging Face (models.yaml's hub),
 	// in the order they are read: those of the files read last first.
 	Hub []HubRepo
@@ -422,6 +426,8 @@ type Variant struct {
 	// AMDExport replaces the model's (nil: the model's), from its recipe's variant of the same
 	// GB: gpt-oss-20b keeps 16 of its 32 experts a layer on AMD's NPU on 16 GB, all of them from 24 GB
 	AMDExport []string
+	// RunExports replace the model's of the targets they name (models.yaml's variant export).
+	RunExports map[string]string
 }
 
 // On is the model as a machine of machine GB runs it: with the variant of the largest memory the
@@ -444,6 +450,14 @@ func (m Model) On(machine int) Model {
 	m.Run = m.Run.Over(v.Run)
 	if v.AMDExport != nil {
 		m.AMDExport = v.AMDExport
+	}
+	if v.RunExports != nil {
+		run := maps.Clone(m.RunExports)
+		if run == nil {
+			run = map[string]string{}
+		}
+		maps.Copy(run, v.RunExports)
+		m.RunExports = run
 	}
 	return m
 }

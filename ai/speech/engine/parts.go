@@ -268,6 +268,10 @@ func amdParts(ctx context.Context, m chat.Model, name, tool string, recipe map[s
 			return []airole.Part{{Name: name, Of: name, Bytes: llm.PartBytes(d), Here: true}}
 		}
 	}
+	// the one models.yaml pins, by its name and pin: no recipe read
+	if parts := chat.AMDPinnedParts(ctx, m, name, have); parts != nil {
+		return parts
+	}
 	if parts := chat.AMDParts(ctx, chat.ExportKind(tool), recipe, filepath.Join(chat.AMDRoot(), name)); parts != nil {
 		return parts
 	}

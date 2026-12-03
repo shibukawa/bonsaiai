@@ -214,6 +214,10 @@ func AMDFirstRunExport(ctx context.Context, m chat.Model, flag string, interp bo
 		chat.ShareMadeHere(m, dir, chat.ExportKind(tool), chat.PinnedRecipe(m, tool, version), log)
 		return dir
 	}
+	// the export models.yaml pins, by its name and pin: no recipe read
+	if d, err := chat.AMDPinned(ctx, m, filepath.Base(dir), func(d string) bool { return have(d) == nil }, log); err == nil && d != "" {
+		return d
+	}
 	// none here: from the shared layers, else made as bonsaiai-chat makes its models'
 	// (chat.PrepareAMD), with IRON
 	errNoIRON := errors.New("no IRON")
