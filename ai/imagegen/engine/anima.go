@@ -113,10 +113,11 @@ func animaOptions(m chat.Model, backend string) (anima.ConvertOptions, error) {
 		}
 	}
 	if backend == llm.BackendCoreAI {
-		// every aspect ratio in one export, the weights once (new-model-checklist.md 11.4), what
-		// the settings leave out from the model's recipe
+		// every aspect ratio in one export, the weights once (new-model-checklist.md 11.4): the
+		// pinned one (animaSetup), else what the settings leave out is the recipe's when it is
+		// converted (anima.Prepare)
 		o.Sizes = aspect.SizesOf(aspect.All)
-		return o, anima.FromRecipe(m.Name, &o)
+		return o, nil
 	}
 	// Intel's NPU: what the recipe's intel.convert gives, the code's for the rest; Qualcomm's
 	// Hexagon NPU: its qualcomm.convert, where the DiT over fixed rows (dit_rows) draws every
@@ -132,6 +133,23 @@ func animaOptions(m chat.Model, backend string) (anima.ConvertOptions, error) {
 		o.QChunk = 512 // M3: 25 % faster than 1024 at 1024 x 1024
 	}
 	return o, nil
+}
+
+// animaSetup is the Setup of Anima's export for backend, in the models' Anima: on Core AI the one
+// models.yaml pins for its slot unless the settings name options of their own (anima.AppleSetup),
+// converted with the recipe's values for what they leave out.
+func animaSetup(e airole.PrepareEnv, backend string) (anima.Setup, error) {
+	dir := filepath.Join(chat.ModelsDir(), "Anima")
+	o, err := animaOptions(e.Model, backend)
+	if err != nil {
+		return anima.Setup{}, err
+	}
+	s := anima.Setup{Dir: dir, ConvertOptions: o}
+	if backend == llm.BackendCoreAI {
+		s = anima.AppleSetup(e.Model, dir, o)
+	}
+	s.Log = e.Log
+	return s, nil
 }
 
 // ironSizesOf is anima.IronSizes of the IRON exports of model m's diffusion model (models.yaml
@@ -168,11 +186,11 @@ func prepareAnima(e airole.PrepareEnv) (f airole.Files, err error) {
 	if backend == "" {
 		return f, fmt.Errorf("ai/imagegen: no NPU here converts %s (Apple's Neural Engine, Intel's NPU, Qualcomm's Hexagon NPU)", m.Name)
 	}
-	o, err := animaOptions(m, backend)
+	s, err := animaSetup(e, backend)
 	if err != nil {
 		return f, err
 	}
-	dir, err := anima.Prepare(e.Ctx, anima.Setup{Dir: filepath.Join(chat.ModelsDir(), "Anima"), ConvertOptions: o, Log: e.Log})
+	dir, err := anima.Prepare(chat.WithModel(e.Ctx, e.Base), s)
 	if err != nil {
 		return f, err
 	}

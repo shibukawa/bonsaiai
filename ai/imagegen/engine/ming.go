@@ -226,39 +226,19 @@ func prepareMingNE(e airole.PrepareEnv) (f airole.Files, err error) {
 		return f, fmt.Errorf("ai/imagegen: %s runs on Apple's Neural Engine alone; not yet on %s", m.Name, e.NPU.Format)
 	}
 	ctx := chat.WithModel(e.Ctx, base)
-	as, err := flux2klein.NPUAspects(m, "apple", flux2klein.NPUGeneration("apple"))
+	// every size and edit of models.yaml npu.apple: the export pinned for its slot unless a setting
+	// names the DiT's format, which a build makes
+	s, err := ming.AppleSlotSetup(m, flux2klein.NPUGeneration("apple"), filepath.Join(chat.ModelsDir(), "Ming-Image"), m.Settings[imagegen.SettingDitFormat])
 	if err != nil {
-		return f, err
+		return f, fmt.Errorf("ai/imagegen: %w", err)
 	}
-	sizes := aspect.SizesOf(as)
-	edits, err := mingEdits(m)
-	if err != nil {
-		return f, err
-	}
-	dir, err := ming.Prepare(ctx, ming.Setup{Dir: filepath.Join(chat.ModelsDir(), "Ming-Image"), Repo: base.Repo, Name: base.Name,
-		ConvertOptions: ming.ConvertOptions{Image: ming.ImageOptions{DitFormat: m.Settings[imagegen.SettingDitFormat], Sizes: sizes, Edits: edits}}, Log: e.Log})
+	s.Repo, s.Name, s.Log = base.Repo, base.Name, e.Log
+	dir, err := ming.Prepare(ctx, s)
 	if err != nil {
 		return f, err
 	}
 	f.Set("export", dir)
 	return f, nil
-}
-
-// mingEdits are the sizes of m's edits on Apple's (models.yaml npu.apple edits): Ming edits from
-// one reference of the picture's size ("1") alone.
-func mingEdits(m chat.Model) ([][2]int, error) {
-	es, err := flux2klein.NPUEdits(m, "apple", flux2klein.NPUGeneration("apple"))
-	if err != nil {
-		return nil, err
-	}
-	var out [][2]int
-	for _, e := range es {
-		if len(e.Refs) != 1 || len(e.Refs[0]) != 1 || e.Refs[0][0] != 1 {
-			return nil, fmt.Errorf("ai/imagegen: %s edits from one reference of the picture's size (\"1\"); models.yaml npu.apple edits names %v at %d x %d", m.Name, e.Refs, e.Width, e.Height)
-		}
-		out = append(out, [2]int{e.Width, e.Height})
-	}
-	return out, nil
 }
 
 // mingNEFam draws with Ming-Image.

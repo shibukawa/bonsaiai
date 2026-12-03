@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"image"
-	"io"
 	"math"
 	"os"
 	"path/filepath"
@@ -73,7 +72,7 @@ func prepareKlein(e airole.PrepareEnv, edit bool) (f airole.Files, err error) {
 		f.Set("export", dir)
 		return f, nil
 	}
-	setup, err := kleinAppleSetup(e, as)
+	setup, err := kleinAppleSetup(e)
 	if err != nil {
 		return f, err
 	}
@@ -94,15 +93,17 @@ func prepareKlein(e airole.PrepareEnv, edit bool) (f airole.Files, err error) {
 }
 
 // kleinAppleSetup is the Setup of the Core AI export of every size and edit of models.yaml
-// npu.apple in one (the weights once), as bonsaiai-image's, of the aspects as.
-func kleinAppleSetup(e airole.PrepareEnv, as []aspect.Aspect) (flux2klein.Setup, error) {
+// npu.apple in one (the weights once), as bonsaiai-image's: the one models.yaml pins for its slot
+// unless the settings name formats (text-format, dit-format), which a build makes.
+func kleinAppleSetup(e airole.PrepareEnv) (flux2klein.Setup, error) {
 	m := e.Model
-	o, err := flux2klein.AppleOptions(m, flux2klein.NPUGeneration("apple"), as[0].Width, as[0].Height,
-		setting(m, imagegen.SettingTextFormat, ""), setting(m, imagegen.SettingDitFormat, ""))
+	s, err := flux2klein.AppleSlotSetup(m, flux2klein.NPUGeneration("apple"), filepath.Join(chat.ModelsDir(), "FLUX.2-klein"),
+		m.Settings[imagegen.SettingTextFormat], m.Settings[imagegen.SettingDitFormat])
 	if err != nil {
 		return flux2klein.Setup{}, err
 	}
-	return kleinSetup(e.Base, o, e.Log), nil
+	s.Repo, s.Name, s.Log = e.Base.Repo, e.Base.Name, e.Log
+	return s, nil
 }
 
 // partsKlein are the parts of FLUX.2 klein's Core AI export (airole.Role.Parts): its programs,
@@ -118,15 +119,11 @@ func partsKlein(e airole.PrepareEnv, edit bool) ([]airole.Part, error) {
 	ctx := chat.WithModel(e.Ctx, e.Base)
 	out := first(e.Model.Programs[imagegen.ProgramExport])
 	if out == "" {
-		as, err := flux2klein.NPUAspects(e.Model, "apple", flux2klein.NPUGeneration("apple"))
+		setup, err := kleinAppleSetup(e)
 		if err != nil {
 			return nil, err
 		}
-		setup, err := kleinAppleSetup(e, as)
-		if err != nil {
-			return nil, err
-		}
-		if out, err = flux2klein.ExportPath(setup); err != nil {
+		if out, err = flux2klein.ExportPath(ctx, setup); err != nil {
 			return nil, err
 		}
 	}
@@ -141,15 +138,10 @@ func partsKlein(e airole.PrepareEnv, edit bool) ([]airole.Part, error) {
 	}
 	if edit {
 		if man, err := flux2klein.ReadProgramManifest(out); err == nil && man.Device != "" {
-			parts = append(parts, chat.ExportParts(ctx, flux2klein.DeviceExport(out))...)
+			parts = append(parts, chat.ExportParts(ctx, filepath.Join(filepath.Dir(out), man.Device))...)
 		}
 	}
 	return parts, nil
-}
-
-// kleinSetup is the Setup of FLUX.2 klein's Core AI export of base, in the models' FLUX.2-klein.
-func kleinSetup(base chat.Model, o flux2klein.ConvertOptions, log io.Writer) flux2klein.Setup {
-	return flux2klein.Setup{Dir: filepath.Join(chat.ModelsDir(), "FLUX.2-klein"), Repo: base.Repo, Name: base.Name, ConvertOptions: o, Log: log}
 }
 
 // klein draws with FLUX.2 klein.

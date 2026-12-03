@@ -85,8 +85,16 @@ type Setup struct {
 	// Dir holds the exports; the checkpoint is the repositories' files (RepoCheckpoint of
 	// ConvertOptions' Repo and Diffusers).
 	Dir string
+	// Name, when set, is the model of the definitions whose recipe a build of a Core AI export
+	// fills what ConvertOptions leave out from (FromRecipe).
+	Name string
+	// Slot is a Core AI export's slot (imageslot.Image: AppleSetup): the export models.yaml pins
+	// for it is taken, of whatever formats and groups it was made with. "" (options of one's own)
+	// names the export as a build does.
+	Slot string
 	// ConvertOptions are the export's: Backend, the size, the diffusion model's file and the
-	// formats (empty: Formats), Group and QChunk. Only is not used.
+	// formats (empty: the recipe's for Core AI with Name, else Formats), Group and QChunk. Only is
+	// not used.
 	ConvertOptions
 	Log io.Writer
 }
@@ -163,30 +171,37 @@ func formatForTag(rules []string) string {
 // Prepare makes Anima ready in s.Dir (its checkpoint: RepoCheckpoint), as bonsaiai-chat makes its models ready: it downloads the
 // checkpoint files that are missing, converts the export that is missing and returns its
 // directory. NAME.done, written last, says an export is whole; one cut off is converted again.
+// A Core AI export is the one models.yaml pins for s.Slot; the recipe is read only to convert one
+// (none pinned, or the pinned one in no source), which records what it was made with in its
+// build.json.
 func Prepare(ctx context.Context, s Setup) (string, error) {
-	o := s.ConvertOptions
-	o.Only = nil
-	if o.Dit == "" {
+	if s.Dit == "" {
 		return "", fmt.Errorf("anima: no diffusion model (ConvertOptions.Dit): models.yaml's file of the model names it")
-	}
-	text, dit := Formats(o.Backend)
-	if o.TextFormat == "" {
-		o.TextFormat = text
-	}
-	if o.DitFormat == "" {
-		o.DitFormat = dit
-	}
-	if o.Group <= 0 {
-		o.Group = DefaultGroup(o.Backend, o.Width, o.Height)
 	}
 	log := s.Log
 	if log == nil {
 		log = io.Discard
 	}
-	out := filepath.Join(s.Dir, ExportName(o))
+	name, pinned, err := exportName(ctx, s)
+	if err != nil {
+		return "", err
+	}
+	out := filepath.Join(s.Dir, name)
 	done := out + ".done"
 	if llm.FetchExport(ctx, out, done) { // here, or from the shared layers
 		return out, nil
+	}
+	// converted here: the options a build takes (the recipe's)
+	o, err := buildOptions(s)
+	if err != nil {
+		return "", err
+	}
+	if pinned {
+		// the pinned export is in no source: the one this build makes, when it is here
+		out = filepath.Join(s.Dir, ExportName(o))
+		if done = out + ".done"; llm.FetchExport(ctx, out, done) {
+			return out, nil
+		}
 	}
 	if err := os.MkdirAll(s.Dir, 0o755); err != nil {
 		return "", err
@@ -219,6 +234,9 @@ func Prepare(ctx context.Context, s Setup) (string, error) {
 	fmt.Fprintf(log, "converted in %.0f s\n", time.Since(t0).Seconds())
 	// what is left of the checkpoints read goes back to the OS before the programs load
 	debug.FreeOSMemory()
+	if err := recordBuild(out, o); err != nil {
+		return "", err
+	}
 	if err := cache.WriteDone(done, out); err != nil {
 		return "", err
 	}

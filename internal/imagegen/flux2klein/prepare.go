@@ -20,8 +20,13 @@ type Setup struct {
 	Dir string
 	// Repo is the Hugging Face repository (black-forest-labs/FLUX.2-klein-4B).
 	Repo string
-	// Name names the export (FLUX.2-klein-4B).
+	// Name names the export (FLUX.2-klein-4B), and is the model of the definitions whose recipe a
+	// build converts it by (FromRecipe).
 	Name string
+	// Slot is the export's slot (imageslot.Apple of imageslot.Image: AppleSlotSetup): the export
+	// models.yaml pins for it is taken, of whatever formats and groups it was made with. ""
+	// (options of one's own) names the export as a build does.
+	Slot string
 	ConvertOptions
 	Log io.Writer
 }
@@ -44,21 +49,33 @@ var Files = []string{
 // Prepare makes FLUX.2 klein ready in s.Dir for Apple's Neural Engine, as bonsaiai-chat makes its
 // models ready: it downloads the checkpoint files that are missing, converts the export that is
 // missing and returns its directory. NAME.done, written last, says an export is whole; one cut
-// off is converted again.
+// off is converted again. The export is the one models.yaml pins for s.Slot; the recipe is read
+// only to convert one (none pinned, or the pinned one in no source), which records what it was
+// made with in its build.json.
 func Prepare(ctx context.Context, s Setup) (string, error) {
-	o := s.ConvertOptions
-	o.Only = nil
-	if err := o.FromRecipe(s.Name); err != nil {
-		return "", err
-	}
-	o.defaults()
 	log := s.Log
 	if log == nil {
 		log = io.Discard
 	}
-	out := filepath.Join(s.Dir, ExportName(s.Name, o))
+	name, pinned, err := exportName(ctx, s)
+	if err != nil {
+		return "", err
+	}
+	out := filepath.Join(s.Dir, name)
 	if llm.FetchExport(ctx, out, out+".done") { // here, or from the shared layers
 		return out, nil
+	}
+	// converted here: the options and the name a build gives them (the recipe's)
+	o, err := buildOptions(s)
+	if err != nil {
+		return "", err
+	}
+	if pinned {
+		// the pinned export is in no source: the one this build makes, when it is here
+		out = filepath.Join(s.Dir, ExportName(s.Name, o))
+		if llm.FetchExport(ctx, out, out+".done") {
+			return out, nil
+		}
 	}
 	if err := fetchCheckpoint(ctx, s.Repo, out, log); err != nil {
 		return "", err
@@ -82,10 +99,16 @@ func Prepare(ctx context.Context, s Setup) (string, error) {
 	debug.FreeOSMemory()
 	// the DeviceExport, when the export has one, is whole too (converted with it)
 	if _, err := os.Stat(filepath.Join(dout, "manifest.json")); err == nil {
+		if err := recordBuild(dout, o, true); err != nil {
+			return "", err
+		}
 		if err := cache.WriteDone(dout+".done", dout); err != nil {
 			return "", err
 		}
 		llm.ShareExport(ctx, dout)
+	}
+	if err := recordBuild(out, o, false); err != nil {
+		return "", err
 	}
 	if err := cache.WriteDone(out+".done", out); err != nil {
 		return "", err

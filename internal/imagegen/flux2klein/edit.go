@@ -114,14 +114,10 @@ func AppleOptions(m chat.Model, gen string, w, h int, text, dit string) (Convert
 // PrepareDevice makes the DeviceExport of s's export ready beside it (Prepare's): the programs of
 // the edits of PrebuiltKeys keys or more, which only such an edit needs. From the shared layers,
 // else converted from the checkpoint (downloaded when missing). It returns its directory, "" when
-// the export has none. The device compiles its programs at their first load.
+// the export has none. The device compiles its programs at their first load. It is the one the
+// export names (ProgramManifest.Device), converted with the export's own options (its build.json:
+// exportOptions), not the recipe's of now.
 func PrepareDevice(ctx context.Context, s Setup) (string, error) {
-	o := s.ConvertOptions
-	o.Only = nil
-	if err := o.FromRecipe(s.Name); err != nil {
-		return "", err
-	}
-	o.defaults()
 	log := s.Log
 	if log == nil {
 		log = io.Discard
@@ -137,9 +133,13 @@ func PrepareDevice(ctx context.Context, s Setup) (string, error) {
 	if m.Device == "" {
 		return "", nil
 	}
-	dout := DeviceExport(out)
+	dout := filepath.Join(filepath.Dir(out), m.Device)
 	if llm.FetchExport(ctx, dout, dout+".done") {
 		return dout, nil
+	}
+	o, err := exportOptions(s, out)
+	if err != nil {
+		return "", err
 	}
 	if err := fetchCheckpoint(ctx, s.Repo, dout, log); err != nil {
 		return "", err
@@ -152,6 +152,9 @@ func PrepareDevice(ctx context.Context, s Setup) (string, error) {
 	}
 	fmt.Fprintf(log, "converted in %s\n", time.Since(t0).Round(time.Second))
 	debug.FreeOSMemory()
+	if err := recordBuild(dout, o, true); err != nil {
+		return "", err
+	}
 	if err := cache.WriteDone(dout+".done", dout); err != nil {
 		return "", err
 	}

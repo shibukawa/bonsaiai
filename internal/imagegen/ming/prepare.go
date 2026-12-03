@@ -198,32 +198,43 @@ type Setup struct {
 	// Name names the export, and is the model of the definitions whose recipe the export is
 	// converted by (FromRecipe).
 	Name string
+	// Slot is the export's slot (imageslot.Apple of imageslot.Image: AppleSlotSetup): the export
+	// models.yaml pins for it is taken, of whatever formats and statistics it was made with. ""
+	// (options of one's own) names the export as a build does.
+	Slot string
 	ConvertOptions
 	Log io.Writer
 }
 
 // Prepare makes Ming-Image ready in s.Dir for Apple's Neural Engine: it downloads the
 // checkpoint's files that are missing, converts the export that is missing and returns its
-// directory. NAME.done, written last, says an export is whole.
+// directory. NAME.done, written last, says an export is whole. The export is the one models.yaml
+// pins for s.Slot; the recipe is read only to convert one (none pinned, or the pinned one in no
+// source), which records what it was made with in its build.json.
 func Prepare(ctx context.Context, s Setup) (string, error) {
-	o := s.ConvertOptions
-	// the formats and the programs' sizes the definitions leave out: the recipe's
-	if err := FromRecipe(s.Name, &o); err != nil {
-		return "", err
-	}
-	if p := filepath.Join(s.Dir, StatsFile); o.Image.Stats == "" {
-		if _, err := os.Stat(p); err == nil {
-			o.Image.Stats = p
-		}
-	}
-	o.defaults()
 	log := s.Log
 	if log == nil {
 		log = io.Discard
 	}
-	out := filepath.Join(s.Dir, ExportName(s.Name, o))
+	name, pinned, err := exportName(ctx, s)
+	if err != nil {
+		return "", err
+	}
+	out := filepath.Join(s.Dir, name)
 	if llm.FetchExport(ctx, out, out+".done") {
 		return out, nil
+	}
+	// converted here: the formats and the programs' sizes the definitions leave out, the recipe's
+	o, err := buildOptions(s)
+	if err != nil {
+		return "", err
+	}
+	if pinned {
+		// the pinned export is in no source: the one this build makes, when it is here
+		out = filepath.Join(s.Dir, ExportName(s.Name, o))
+		if llm.FetchExport(ctx, out, out+".done") {
+			return out, nil
+		}
 	}
 	var want []chat.File
 	for _, f := range Files {
@@ -248,6 +259,9 @@ func Prepare(ctx context.Context, s Setup) (string, error) {
 	}
 	fmt.Fprintf(log, "converted in %s\n", time.Since(t0).Round(time.Second))
 	debug.FreeOSMemory()
+	if err := recordBuild(out, o); err != nil {
+		return "", err
+	}
 	if err := cache.WriteDone(out+".done", out); err != nil {
 		return "", err
 	}

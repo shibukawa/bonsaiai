@@ -9,11 +9,9 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/airole"
 	"github.com/shibukawa/bonsaiai/internal/chat"
 	"github.com/shibukawa/bonsaiai/internal/imagegen/anima"
-	"github.com/shibukawa/bonsaiai/internal/imagegen/aspect"
 	"github.com/shibukawa/bonsaiai/internal/imagegen/flux2klein"
 	"github.com/shibukawa/bonsaiai/internal/imagegen/flux3klein"
 	"github.com/shibukawa/bonsaiai/internal/imagegen/ming"
-	"github.com/shibukawa/bonsaiai/internal/llm"
 )
 
 // image: the Core AI exports bonsaiai-image generate draws with, of every size it takes (--size):
@@ -25,18 +23,14 @@ func init() {
 		ctx := chat.WithModel(e.Ctx, m)
 		switch {
 		case strings.HasPrefix(m.Family, "flux2-klein"):
-			as, err := flux2klein.NPUAspects(m, "apple", flux2klein.NPUGeneration("apple"))
-			if err != nil {
-				return err
-			}
 			// every size and edit of models.yaml npu.apple in one export (the weights once), as
-			// bonsaiai-image generate makes it, and the export beside it of the edits of a reference of
-			// 1024 (flux2klein.DeviceExport)
-			o, err := flux2klein.AppleOptions(m, flux2klein.NPUGeneration("apple"), as[0].Width, as[0].Height, "", "")
+			// bonsaiai-image generate makes it (the one pinned for its slot), and the export beside it
+			// of the edits of a reference of 1024 (flux2klein.DeviceExport)
+			setup, err := flux2klein.AppleSlotSetup(m, flux2klein.NPUGeneration("apple"), filepath.Join(chat.ModelsDir(), "FLUX.2-klein"), "", "")
 			if err != nil {
 				return err
 			}
-			setup := flux2klein.Setup{Dir: filepath.Join(chat.ModelsDir(), "FLUX.2-klein"), Repo: m.Repo, Name: m.Name, ConvertOptions: o, Log: e.Log}
+			setup.Log = e.Log
 			dir, err := flux2klein.Prepare(ctx, setup)
 			if err != nil {
 				return err
@@ -50,39 +44,35 @@ func init() {
 				f.Set("device", dd)
 			}
 		case strings.HasPrefix(m.Family, "flux3-klein"):
-			as, err := flux2klein.NPUAspects(m, "apple", flux2klein.NPUGeneration("apple"))
+			s, err := flux3klein.AppleSlotSetup(m, flux2klein.NPUGeneration("apple"), filepath.Join(chat.ModelsDir(), "FLUX.3-klein"), "", "")
 			if err != nil {
 				return err
 			}
-			dir, err := flux3klein.Prepare(ctx, flux3klein.Setup{Dir: filepath.Join(chat.ModelsDir(), "FLUX.3-klein"), Repo: m.Repo, Name: m.Name,
-				ConvertOptions: flux3klein.ConvertOptions{Sizes: aspect.SizesOf(as)}, Log: e.Log})
+			s.Log = e.Log
+			dir, err := flux3klein.Prepare(ctx, s)
 			if err != nil {
 				return err
 			}
 			f.Set("export", dir)
 		case strings.HasPrefix(m.Family, "ming-image"):
-			as, err := flux2klein.NPUAspects(m, "apple", flux2klein.NPUGeneration("apple"))
+			// every size and edit of models.yaml npu.apple in one export, as bonsaiai-image generate
+			// makes it (the one pinned for its slot)
+			s, err := ming.AppleSlotSetup(m, flux2klein.NPUGeneration("apple"), filepath.Join(chat.ModelsDir(), "Ming-Image"), "")
 			if err != nil {
 				return err
 			}
-			dir, err := ming.Prepare(ctx, ming.Setup{Dir: filepath.Join(chat.ModelsDir(), "Ming-Image"), Repo: m.Repo, Name: m.Name,
-				ConvertOptions: ming.ConvertOptions{Image: ming.ImageOptions{Sizes: aspect.SizesOf(as)}}, Log: e.Log})
+			s.Log = e.Log
+			dir, err := ming.Prepare(ctx, s)
 			if err != nil {
 				return err
 			}
 			f.Set("export", dir)
 		case strings.HasPrefix(m.Family, "anima"):
-			// every aspect ratio in one export, as bonsaiai-image generate makes it (its --size 1:1, the
-			// rest from the recipe)
-			w, h, err := anima.ParseAspect("1:1")
-			if err != nil {
-				return err
-			}
-			o := anima.ConvertOptions{Backend: llm.BackendCoreAI, Width: w, Height: h, Dit: m.File, Repo: m.Source(), Diffusers: m.With["diffusers"], Sizes: aspect.SizesOf(aspect.All)}
-			if err := anima.FromRecipe(m.Name, &o); err != nil {
-				return err
-			}
-			dir, err := anima.Prepare(ctx, anima.Setup{Dir: filepath.Join(chat.ModelsDir(), "Anima"), ConvertOptions: o, Log: e.Log})
+			// every aspect ratio in one export, as bonsaiai-image generate makes it (the one pinned
+			// for its slot; converted, its --size 1:1 and the rest from the recipe)
+			s := anima.AppleSetup(m, filepath.Join(chat.ModelsDir(), "Anima"), anima.ConvertOptions{})
+			s.Log = e.Log
+			dir, err := anima.Prepare(ctx, s)
 			if err != nil {
 				return err
 			}

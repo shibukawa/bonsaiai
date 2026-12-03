@@ -37,9 +37,10 @@ func parts(edit bool) func(e airole.PrepareEnv) ([]airole.Part, error) {
 	}
 }
 
-// partsFlux3 are the parts of FLUX.3 klein's Core AI export: its name has "x2" when the DiT's
-// tables are fitted to the activations' statistics, which Prepare fetches when a source has
-// them; both names are looked for, the one with them first.
+// partsFlux3 are the parts of FLUX.3 klein's Core AI export: the one models.yaml pins for its
+// slot, else as a build names it, with "x2" when the DiT's tables are fitted to the activations'
+// statistics, which Prepare fetches when a source has them; both names are looked for, the one
+// with them first.
 func partsFlux3(e airole.PrepareEnv) ([]airole.Part, error) {
 	m := e.Model
 	if dir := first(m.Programs[imagegen.ProgramExport]); dir != "" {
@@ -52,12 +53,20 @@ func partsFlux3(e airole.PrepareEnv) ([]airole.Part, error) {
 		return nil, nil
 	}
 	ctx := chat.WithModel(e.Ctx, e.Base)
-	dir := filepath.Join(chat.ModelsDir(), "FLUX.3-klein")
-	o := flux3klein.ConvertOptions{TextFormat: m.Settings[imagegen.SettingTextFormat], DitFormat: m.Settings[imagegen.SettingDitFormat]}
+	s, err := flux3Setup(e)
+	if err != nil {
+		return nil, err
+	}
 	for _, stats := range []string{flux3klein.StatsFile, ""} {
-		o.Stats = stats
-		if parts := chat.ExportParts(ctx, filepath.Join(dir, flux3klein.ExportName(e.Base.Name, o))); parts != nil {
+		out, pinned, err := flux3klein.ExportPath(ctx, s, stats)
+		if err != nil {
+			return nil, err
+		}
+		if parts := chat.ExportParts(ctx, out); parts != nil {
 			return parts, nil
+		}
+		if pinned {
+			break // the pinned export in no source: converted here
 		}
 	}
 	var files []chat.File
@@ -85,11 +94,14 @@ func partsAnima(e airole.PrepareEnv) ([]airole.Part, error) {
 	if backend == "" {
 		return nil, nil
 	}
-	o, err := animaOptions(m, backend)
+	s, err := animaSetup(e, backend)
 	if err != nil {
 		return nil, err
 	}
-	out, o := anima.ExportPath(anima.Setup{Dir: filepath.Join(chat.ModelsDir(), "Anima"), ConvertOptions: o})
+	out, o, err := anima.ExportPath(chat.WithModel(e.Ctx, e.Base), s)
+	if err != nil {
+		return nil, err
+	}
 	if parts := chat.ExportParts(e.Ctx, out); parts != nil {
 		return parts, nil
 	}

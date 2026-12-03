@@ -11,6 +11,7 @@ import (
 
 	"github.com/shibukawa/bonsaiai/internal/cache"
 	"github.com/shibukawa/bonsaiai/internal/chat"
+	"github.com/shibukawa/bonsaiai/internal/imagegen/imageslot"
 	"github.com/shibukawa/bonsaiai/internal/llm"
 	"github.com/shibukawa/bonsaiai/internal/store"
 )
@@ -21,8 +22,13 @@ type Setup struct {
 	Dir string
 	// Repo is the Hugging Face repository (black-forest-labs/flux-3-image-klein).
 	Repo string
-	// Name names the export.
+	// Name names the export, and is the model of the definitions whose recipe a build converts it
+	// by (FromRecipe).
 	Name string
+	// Slot is the export's slot (imageslot.Apple of imageslot.Image: AppleSlotSetup): the export
+	// models.yaml pins for it is taken, of whatever formats and statistics it was made with. ""
+	// (options of one's own) names the export as a build does.
+	Slot string
 	ConvertOptions
 	Log io.Writer
 }
@@ -59,23 +65,38 @@ var Files = []string{
 
 // Prepare makes FLUX.3 klein ready in s.Dir for Apple's Neural Engine: it downloads the checkpoint
 // files that are missing, converts the export that is missing and returns its directory.
-// NAME.done, written last, says an export is whole; one cut off is converted again.
+// NAME.done, written last, says an export is whole; one cut off is converted again. The export
+// is the one models.yaml pins for s.Slot; the recipe and the statistics are read only to convert
+// one (none pinned, or the pinned one in no source), which records what it was made with in its
+// build.json.
 func Prepare(ctx context.Context, s Setup) (string, error) {
-	o := s.ConvertOptions
 	log := s.Log
 	if log == nil {
 		log = io.Discard
 	}
-	if o.Stats == "" {
-		o.Stats = stats(ctx, s.Dir, log)
-	}
-	if err := o.FromRecipe(s.Name); err != nil {
+	var o ConvertOptions
+	name, pinned, err := imageslot.ExportName(ctx, s.Dir, s.Slot, func() (string, error) {
+		var err error
+		o, err = buildSetup(ctx, s, log)
+		return ExportName(s.Name, o), err
+	})
+	if err != nil {
 		return "", err
 	}
-	o.defaults()
-	out := filepath.Join(s.Dir, ExportName(s.Name, o))
+	out := filepath.Join(s.Dir, name)
 	if llm.FetchExport(ctx, out, out+".done") { // here, or from the shared layers
 		return out, nil
+	}
+	if pinned {
+		// the pinned export is in no source: converted here, as a build names it (the recipe's,
+		// the statistics')
+		if o, err = buildSetup(ctx, s, log); err != nil {
+			return "", err
+		}
+		out = filepath.Join(s.Dir, ExportName(s.Name, o))
+		if llm.FetchExport(ctx, out, out+".done") {
+			return out, nil
+		}
 	}
 	var want []chat.File
 	for _, f := range Files {
@@ -108,6 +129,9 @@ func Prepare(ctx context.Context, s Setup) (string, error) {
 	}
 	fmt.Fprintf(log, "converted in %s\n", time.Since(t0).Round(time.Second))
 	debug.FreeOSMemory()
+	if err := recordBuild(out, o); err != nil {
+		return "", err
+	}
 	if err := cache.WriteDone(out+".done", out); err != nil {
 		return "", err
 	}
