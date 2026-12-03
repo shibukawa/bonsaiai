@@ -1092,6 +1092,11 @@ models:
         dit_format: int8
         group: 4
         qchunk: 512
+        # every aspect ratio from one export: the DiT over 4096 rows for the sizes of about a
+        # megapixel (3995 to 4096 patches, the rows past them masked out of the self-attention at
+        # no cost), over 1024 for 512 x 512; the VAE a size (the Hexagon NPU's graphs cannot share
+        # a weight: QnnTensor_createContextTensor is NOT_SUPPORTED)
+        dit_rows: [1024, 4096]
         # the VAE's 10 stages as 2 programs, 0 to 4 and 5 to 9: a program took 0.2 to 1.4 s to load
         # and up to 1.1 s to free, against 0.1 to 0.5 s to run (1024 x 1024: 7.3 s the ten, the two
         # 0.95 s to run, 0.8 and 1.2 s to load)

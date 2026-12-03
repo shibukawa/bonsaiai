@@ -16,6 +16,7 @@ import (
 	"github.com/shibukawa/bonsaiai"
 	"github.com/shibukawa/bonsaiai/internal/console"
 	devenv "github.com/shibukawa/bonsaiai/internal/dev"
+	"github.com/shibukawa/bonsaiai/internal/imagegen/anima/mil"
 	"github.com/shibukawa/bonsaiai/internal/llm"
 	"github.com/shibukawa/bonsaiai/internal/llm/runner"
 	"github.com/shibukawa/bonsaiai/internal/ovcpu"
@@ -54,6 +55,10 @@ type ProgramManifest struct {
 	// function each, SizeFunction); empty in an export of one size, Width x Height. Blocks, Final
 	// and Vae are Width x Height's, one of them.
 	Sizes []SizeParts `json:"sizes,omitempty"`
+	// Rows, when not 0, is the rows the DiT's programs of Width x Height take (mil.BlocksRows:
+	// the patches, then rows the host fills with zeros, the RoPE's tables and the attention's
+	// mask inputs); 0: the patches, the tables inside the programs.
+	Rows int `json:"rows,omitempty"`
 }
 
 // SizeParts are the parts of one size of an export of several: each NAME.aimodel#FUNCTION.
@@ -63,6 +68,7 @@ type SizeParts struct {
 	Blocks []string `json:"blocks"`
 	Final  string   `json:"final"`
 	Vae    []string `json:"vae"`
+	Rows   int      `json:"rows,omitempty"` // as ProgramManifest.Rows
 }
 
 // SizeList is what the export draws: Sizes, else Width x Height.
@@ -84,7 +90,7 @@ func (m *ProgramManifest) At(w, h int) error {
 	}
 	for _, s := range m.Sizes {
 		if s.Width == w && s.Height == h {
-			m.Blocks, m.Final, m.Vae = s.Blocks, s.Final, s.Vae
+			m.Blocks, m.Final, m.Vae, m.Rows = s.Blocks, s.Final, s.Vae, s.Rows
 			m.Width, m.Height = w, h
 			return nil
 		}
@@ -159,6 +165,13 @@ type progEngine struct {
 	swap bool
 	ring *runner.Ring
 
+	// rows, when not 0, is the rows the DiT's programs take (ProgramManifest.Rows): npatch of
+	// the picture's patches, then zeros; cos, sin and mask are their inputs (mil.BlocksRows)
+	rows, npatch   int
+	cos, sin, mask []float32
+	// behindLoads: the programs load in the background (behind), and a Reopen takes them over
+	behindLoads bool
+
 	// stagesAhead loads the VAE's next stage while one runs and closes each in the background,
 	// at most two held (aheadStages).
 	stagesAhead bool
@@ -168,6 +181,50 @@ type progEngine struct {
 // aheadStages are the device backends whose VAE stages load ahead and close in the background
 // (progEngine.stagesAhead), which their files add (backends.go).
 var aheadStages = map[string]bool{}
+
+// handOver gives the programs e holds, by name, for a Reopen of a size that runs some of them,
+// and holds none after (its loads under way end first); nil unless its DiT's groups load in the
+// background (behind), where a load is a second or more.
+func (e *progEngine) handOver() map[string]runner.Program {
+	if !e.behindLoads {
+		return nil
+	}
+	out := map[string]runner.Program{}
+	for _, s := range e.slots() {
+		if s == nil {
+			continue
+		}
+		if s.ready != nil {
+			<-s.ready
+			s.ready = nil
+		}
+		if s.p != nil {
+			out[s.name] = s.p
+			s.p = nil
+		}
+	}
+	return out
+}
+
+// rowsInputs makes the inputs of the DiT over rows rows for a picture of w x h: its patches'
+// RoPE tables, zeros past them, and the mask that takes the keys past them out.
+func (e *progEngine) rowsInputs(w, h, rows int) error {
+	gh, gw := mil.Grid(w, h)
+	n := gh * gw
+	if n > rows {
+		return fmt.Errorf("anima: %dx%d has %d patches, more than the DiT's %d rows", w, h, n, rows)
+	}
+	cos, sin := mil.RopeValues(gh, gw)
+	d := len(cos) / n
+	e.rows, e.npatch = rows, n
+	e.cos = append(cos, make([]float32, (rows-n)*d)...)
+	e.sin = append(sin, make([]float32, (rows-n)*d)...)
+	e.mask = make([]float32, rows)
+	for i := n; i < rows; i++ {
+		e.mask[i] = -1e4
+	}
+	return nil
+}
 
 // behind are the program formats whose DiT groups load in the background (loadBehind), which
 // their files add (backends.go).
@@ -321,7 +378,12 @@ const (
 	progHidden = 1024
 )
 
-func openPrograms(ctx context.Context, dev *bonsaiai.Device, dir string, w, h int, log io.Writer) (*progEngine, DitConfig, TextConfig, error) {
+func openPrograms(ctx context.Context, dev *bonsaiai.Device, dir string, w, h int, log io.Writer, reuse map[string]runner.Program) (*progEngine, DitConfig, TextConfig, error) {
+	defer func() { // what was not taken (Reopen) is freed in the background
+		for _, p := range reuse {
+			go p.Close()
+		}
+	}()
 	m, err := ReadProgramManifest(dir)
 	var dc DitConfig
 	tc := TextConfig{Rows: progRows, Hidden: progHidden, T5Vocab: 32128, QwenVocab: 151936}
@@ -335,6 +397,11 @@ func openPrograms(ctx context.Context, dev *bonsaiai.Device, dir string, w, h in
 		LatentChannels: 16, Patch: 2, VAEScale: 8, Group: 28 / max(1, len(m.Blocks))}
 	e := &progEngine{dit: dc, textRows: progRows, log: log, checkpoint: m.Dit,
 		stagesAhead: dev != nil && aheadStages[dev.Info().Backend]}
+	if m.Rows > 0 {
+		if err := e.rowsInputs(m.Width, m.Height, m.Rows); err != nil {
+			return nil, dc, tc, err
+		}
+	}
 	swap := runner.Swap(dev)
 	// the programs in the order they load, for "[3/19]"
 	total := 3 + len(m.Blocks) + len(m.Vae)
@@ -398,7 +465,20 @@ func openPrograms(ctx context.Context, dev *bonsaiai.Device, dir string, w, h in
 		// The loads are bound by the driver's making of the contexts (all of them in about 9 s
 		// at 1024 x 1024 in int8, whatever their order: the text encoder first and the DiT's
 		// groups behind it took as long)
-		e.loadBehind(context.WithoutCancel(ctx), e.blocks)
+		for _, s := range e.slots() { // the programs of the export open already (Reopen)
+			if p, ok := reuse[s.name]; ok {
+				s.p, s.shown = p, true
+				delete(reuse, s.name)
+			}
+		}
+		var behindSlots []*slot
+		for _, s := range e.blocks {
+			if s.p == nil {
+				behindSlots = append(behindSlots, s)
+			}
+		}
+		e.behindLoads = true
+		e.loadBehind(context.WithoutCancel(ctx), behindSlots)
 		for _, s := range []*slot{e.textP, e.time, e.fin} {
 			if _, err := e.get(ctx, s); err != nil {
 				return fail(err)
@@ -554,7 +634,11 @@ func (e *progEngine) velocity(ctx context.Context, patches, tproj []float32, con
 		return nil, fmt.Errorf("time: %w", err)
 	}
 	t = t[:len(t)/e.timeRows]
-	x := patches // the first group embeds them
+	x := patches    // the first group embeds them
+	if e.rows > 0 { // the DiT over fixed rows: the patches, then zeros
+		x = make([]float32, e.rows*len(patches)/e.npatch)
+		copy(x, patches)
+	}
 	if e.patch != nil {
 		if x, err = e.run(ctx, e.patch, map[string][]float32{"x": patches}); err != nil {
 			return nil, fmt.Errorf("patch: %w", err)
@@ -577,7 +661,11 @@ func (e *progEngine) velocity(ctx context.Context, patches, tproj []float32, con
 			return nil, fmt.Errorf("blocks group %d: %w", i, err)
 		}
 		for k, cond := range conds {
-			if xs[k], err = p.Run(ctx, map[string][]float32{"x": xs[k], "t": t, "ctx": cond}); err != nil {
+			in := map[string][]float32{"x": xs[k], "t": t, "ctx": cond}
+			if e.rows > 0 {
+				in["cos"], in["sin"], in["mask"] = e.cos, e.sin, e.mask
+			}
+			if xs[k], err = p.Run(ctx, in); err != nil {
 				break
 			}
 		}
@@ -591,6 +679,9 @@ func (e *progEngine) velocity(ctx context.Context, patches, tproj []float32, con
 	for k := range xs {
 		if xs[k], err = e.run(ctx, e.fin, map[string][]float32{"x": xs[k], "t": t}); err != nil {
 			return nil, err
+		}
+		if e.rows > 0 {
+			xs[k] = xs[k][:len(xs[k])*e.npatch/e.rows]
 		}
 	}
 	return xs, nil

@@ -39,6 +39,10 @@ type ConvertOptions struct {
 	FormatFor []string
 	// Group is the DiT's blocks a program holds.
 	Group int
+	// DitRows, when not empty, are the rows the DiT's programs are written over (ascending,
+	// mil.BlocksRows): each of Sizes runs the fewest that hold its patches, so that the sizes of
+	// about a megapixel share one set of them (convertRows). Empty: the DiT's programs a size.
+	DitRows []int
 	// VaeSplit, when not empty, are the stages (mil.VaeStages) at which the VAE's programs begin
 	// past the first: each program the stages up to the next (mil.VaeRange), where an empty one
 	// writes a program a stage.
@@ -90,6 +94,9 @@ func RepoCheckpoint() Checkpoint {
 // Convert writes an export of Anima from ck into out: the programs, the tokenizers, the
 // embedding tables (text/, as the IRON export's) and manifest.json.
 func Convert(ck Checkpoint, out string, o ConvertOptions, log io.Writer) error {
+	if len(o.DitRows) > 0 {
+		return convertRows(ck, out, o, log)
+	}
 	if o.Backend != llm.BackendCoreML && o.Backend != llm.BackendCoreAI && o.Backend != llm.BackendIntel && !otherFormats[o.Backend] {
 		return fmt.Errorf("anima: backend %q is not coreml, coreai, intel or one of %v", o.Backend, slices.Sorted(maps.Keys(otherFormats)))
 	}

@@ -977,8 +977,9 @@ models:
     # sources (files.tar.zst). Qualcomm: the checkpoint, converted and compiled on the device
     bytes: {amd: 4.24e9, apple: 2.90e9, qualcomm: 5.64e9}
     # the export unpacked (AMD: anima-*.amd-npu2; Apple: ...-v7.coreai), bonsaiai-dev models hf sizes;
-    # Qualcomm: the programs (int8, 2.96 GB) and their compiled contexts (3.02 GB)
-    disk: {amd: 6.13e9, apple: 3.07e9, qualcomm: 5.98e9}
+    # Qualcomm: the export of every aspect ratio (int8: the DiT of 4096 and of 1024 rows, a VAE a
+    # size; 5.25 GB) and their compiled contexts (6.0 GB once every size was drawn)
+    disk: {amd: 6.13e9, apple: 3.07e9, qualcomm: 11.3e9}
     about: "Anima-Turbo (Cosmos-Predict2 2B, Qwen3-0.6B): 1024x1024 in 8 steps, Danbooru tags and natural language"
   Anima-Aesthetic:
     family: anima
@@ -1008,7 +1009,7 @@ models:
     memory: {amd: 3.5, apple: 4.8, M3: 2.9, qualcomm: 5.0}
     bytes: {amd: 4.24e9, apple: 2.90e9, qualcomm: 5.64e9}
     # the export unpacked (AMD: anima-*.amd-npu2; Apple: ...-v7.coreai), bonsaiai-dev models hf sizes
-    disk: {amd: 6.13e9, apple: 3.07e9, qualcomm: 5.98e9}
+    disk: {amd: 6.13e9, apple: 3.07e9, qualcomm: 11.3e9}
     about: "Anima-Aesthetic v1.1: Anima tuned on high-quality pictures, 25 DPM-Solver++ steps with classifier-free guidance (--guidance, --negative), about 4.5 times Anima-Turbo's time"
   FLUX.2-klein-4B:
     family: flux2-klein

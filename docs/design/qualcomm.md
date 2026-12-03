@@ -155,7 +155,24 @@ Details in [performance.md](performance.md), "Not yet verified", Qualcomm.
 
 ## 11. Image models (Anima-Turbo, 2026-12-03)
 
-Anima converts on the machine's first run as on Intel's NPU: Core ML packages (`anima.Convert`'s backend `qnn`) of the values of model-recipes.yaml's `qualcomm.convert` (int8 weights for the text and the DiT, 4 blocks a program, 512 queries an attention scores at a time, the VAE's ten stages as two programs: `vae_split: [5]`), the DiT's attention with the heads together (`QChunkAttention`), one size. What differs on this NPU is in `internal/imagegen/anima/backends.go`, which the Core AI versions do not hash.
+Anima converts on the machine's first run as on Intel's NPU: Core ML packages (`anima.Convert`'s backend `qnn`) of the values of model-recipes.yaml's `qualcomm.convert` (int8 weights for the text and the DiT, 4 blocks a program, 512 queries an attention scores at a time, the VAE's ten stages as two programs: `vae_split: [5]`, the DiT over fixed rows: `dit_rows: [1024, 4096]`), the DiT's attention with the heads together (`QChunkAttention`), every aspect ratio of `aspect.All` in one export.
+
+### Every aspect ratio (`dit_rows`)
+
+The HTP cannot share a weight between graphs (section 2), so a DiT a size would hold its 2.3 GB and compile for 45 minutes eight times. The DiT's blocks, its time and its final layer work row by row but for the self-attention, and the positions are only in the RoPE's tables: written over fixed rows with the tables and a mask of the keys as inputs (`mil.BlocksRows`, `FinalRows`), one set of programs runs every size whose patches it holds. The host fills the rows past the patches with zeros, gives the size's tables (`RopeValues`, zeros past them) and -10000 for their keys, and takes the patches' rows of the output (`progEngine.rowsInputs`).
+
+| Size | Patches | DiT rows |
+|---|---|---|
+| 1:1 (1024²) | 4096 | 4096 |
+| 2:3, 3:2 (832 × 1248) | 4056 | 4096 |
+| 3:4, 4:3 (880 × 1168) | 4015 | 4096 |
+| 9:16, 16:9 (752 × 1360) | 3995 | 4096 |
+| 1:1s (512²) | 1024 | 1024 |
+
+- The mask costs nothing: the attention of 16 heads over 4096 keys took 17.18 ms without it, 17.19 with it (optimization 3; it fuses into the Softmax). Of 880 × 1168's 4015 patches in 4096 rows a group of blocks differs from the size's own program by 1.5e-4 to 2.1e-4 (fp16's rounding)
+- The VAE (its convolutions and its middle attention over every pixel) is a size's own: two programs each (`vae_split`), about 0.25 GB of fp16 a size. The manifest's `Sizes` give each size its rows (`Rows`), the DiT's programs of those rows and its VAE
+- A size's VAE and the DiT of 1024 rows compile when that size is first drawn (each stage about 3 min at optimization 0), not when the model is prepared
+- A new size of the same rows takes the programs open over (`anima.Reopen`: the text, the time, the DiT's groups, the final layer): 1024² → 832 × 1248 loaded in 1.1 s, not 6. A model whose export holds the rows opens at the size of its first picture (512² loaded the DiT of 4096 rows for nothing before: 18.3 → 11.0 s a picture) What differs on this NPU is in `internal/imagegen/anima/backends.go`, which the Core AI versions do not hash.
 
 Against the Ryzen AI 9 365's baseline (seed 1, the same prompt, 1024 × 1024, 8 steps, a daemon started for each picture):
 
@@ -176,4 +193,4 @@ Against the Ryzen AI 9 365's baseline (seed 1, the same prompt, 1024 × 1024, 8 
 - The VAE: its runs are 0.1–0.5 s a stage, its loads and frees 1–2.5 s. Each stage loaded ahead and freed behind (two held at most: three ran out of the HTP's memory) 15 → 5.6 s; two programs of five stages each 2.5 s
 - Memory: fp16 8.9 GB (the text 1.1 GB, a DiT group 0.66 GB × 7, a VAE stage of 1024 × 1024 1.2 GB × 2); int8 and the text freed after the prompt 5.0 GB
 - Not taken: DiT groups of 7 or 14 blocks (the loads 8.1 → 6.7 / 6.3 s, the compile 2 → 3.5 / 8 min a group), the cross-attention's 512 keys in one call, GELU in the tanh form, the queries in chunks other than 512, holding the VAE's ten stages (6.9 GB)
-- Not done: activations in 8 bits as well (A8W8: a linear 1.6 times as fast, needs ranges measured for each linear and the pictures checked), Anima-Aesthetic on the HTP, sizes other than 1024 × 1024 (the HTP holds a weight once a graph: section 2), a prebuilt package (`qnn-ARCH`) for the first run
+- Not done: activations in 8 bits as well (A8W8: a linear 1.6 times as fast, needs ranges measured for each linear and the pictures checked), Anima-Aesthetic on the HTP, a prebuilt package (`qnn-ARCH`) for the first run

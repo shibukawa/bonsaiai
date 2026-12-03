@@ -309,7 +309,7 @@ models:
 - バックエンド全体の決まり (いちばん短い塊 512、1 つの塊の attention の形 `paged.Single`、形式の確かめ) は `internal/llm/backends.go` の `GraphNPU` に残す。モデルによらないので、モデルを足しても変わらない
 - 作るのは `bonsaiai-dev models package MODEL/qnn-ARCH` (その HTP の Snapdragon で)。どの HTP のパッケージにも同じ版が効く (`targets.qnn`)。鍵にはファイルのコミットを入れない (パッケージはネットなしで動く)
 - いまは dense のモデルだけ。中身と取り方は [design/distribution.md](design/distribution.md) の Qualcomm packages
-- **画像のモデル (Anima、2026-12-03)**: パッケージはまだなく (`version` なし)、端末で初回に変換とコンパイルをする (Intel と同じ)。`convert` に Intel の `intel.convert` と同じ名前で `text_format`、`dit_format` (どちらも `int8`。線形層は 1 × 1 の `Conv2d` で fp16 と 6 % 以内の速さ、重みと読み込みは半分)、`group` (4)、`qchunk` (512) と、Qualcomm だけの `vae_split` (VAE の 10 段をプログラムに分ける切れ目。`[5]` で 0〜4 と 5〜9 の 2 本。Hexagon NPU はプログラムの読み込みと解放が 1 本 1〜2.5 秒かかり、段ごとでは VAE が 7.3 秒、2 本で 2.5 秒) を書く。読むのは `anima.FromRecipe` (`recipe.go`)。どれも書き出しの名前に入り (`-s5`)、書き出しの `manifest.json` に残るので、動かすときはそこから読む
+- **画像のモデル (Anima、2026-12-03)**: パッケージはまだなく (`version` なし)、端末で初回に変換とコンパイルをする (Intel と同じ)。`convert` に Intel の `intel.convert` と同じ名前で `text_format`、`dit_format` (どちらも `int8`。線形層は 1 × 1 の `Conv2d` で fp16 と 6 % 以内の速さ、重みと読み込みは半分)、`group` (4)、`qchunk` (512) と、Qualcomm だけの `dit_rows` (DiT のプログラムの行の段。`[1024, 4096]` で 512² は 1024 行、1MP 級の 7 つの大きさは 4096 行の 1 組を共有する: HTP はグラフの間で重みを共有できないので、大きさごとの DiT を持たない。design/qualcomm.md 11 節) と `vae_split` (VAE の 10 段をプログラムに分ける切れ目。`[5]` で 0〜4 と 5〜9 の 2 本。Hexagon NPU はプログラムの読み込みと解放が 1 本 1〜2.5 秒かかり、段ごとでは VAE が 7.3 秒、2 本で 2.5 秒) を書く。読むのは `anima.FromRecipe` (`recipe.go`)。どれも書き出しの名前に入り (`-r1024_4096-s5`)、書き出しの `manifest.json` に残るので、動かすときはそこから読む
 
 ## 3. 通らないプログラムがあったとき
 

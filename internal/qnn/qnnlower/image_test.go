@@ -297,6 +297,8 @@ func TestImageAttention(t *testing.T) {
 			switch form {
 			case "chunks":
 				g.Output(g.QChunkAttention(q, k, v, 1, nil, qc))
+			case "chunks-mask": // the keys past the patches of a smaller picture masked (an input)
+				g.Output(g.QChunkAttention(q, k, v, 1, g.Input("mask", 1, 1, 1, N), qc))
 			case "scores": // the scores and the softmax alone
 				s := g.MatMul(g.Slice(q, 2, 0, qc), k, false, true)
 				g.Output(g.Op("softmax", map[string]any{"x": s, "axis": g.B.ScalarI32(-1)}, s.Shape...))
@@ -312,6 +314,13 @@ func TestImageAttention(t *testing.T) {
 		if err != nil {
 			t.Errorf("%s: %v", form, err)
 			continue
+		}
+		if _, ok := m.Program.InShape["mask"]; ok {
+			mk := make([]float32, N)
+			for i := 3995; i < N; i++ {
+				mk[i] = -1e4
+			}
+			in["mask"] = mk
 		}
 		runHTP(t, m, in)
 		start := time.Now()
