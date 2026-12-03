@@ -962,6 +962,8 @@ models:
         rtmdet-m.amd-npu2: v2 sha256:b8d05f61a992eae5d4c520b4ac626035aef3706e7e0f0313bda2fd2fb68e37ff
       coreai:
         640x640: rtmdet-rtmdet-m-coco-r1-fp16-640.coreai/v4 sha256:1dd77249eec334e0cc6f3439b9e106c451d574558a553cf2ee37f2df11ee9533
+      coreml:
+        640x640: rtmdet-rtmdet-m-coco-r1-fp16-640.mlpackage/v4 sha256:212d2c9d91f6eb4c22f09d484a9eb053db78eb7d8fcf9ef304a84ceec4991269
     extends: RTMDet-tiny
     tag: m
     sha256: {rtmdet-m-coco.onnx: 07921f4ee8c477b00abfce3c3bfff53bbc528c41abfa0193f981afbafcff95d4}
