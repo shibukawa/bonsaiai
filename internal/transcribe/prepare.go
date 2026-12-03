@@ -260,7 +260,13 @@ func init() {
 	// Whisper's Core AI export by slot, as a build names it: its decoder's positions are the
 	// checkpoint's (config.json, here once a build has fetched it; no slot before)
 	chat.RegisterSlots(chat.KindTranscribe, func(ctx context.Context, m chat.Model, chip string) (map[string]string, error) {
-		raw, err := os.ReadFile(filepath.Join(chat.RepoDir(m.Source()), "config.json"))
+		// its decoder's positions, of config.json (a small file, fetched when not here: a build
+		// may read the network)
+		path, err := chat.Fetch(chat.WithModel(ctx, m), m.Source(), "config.json", nil)
+		if err != nil {
+			return nil, nil
+		}
+		raw, err := os.ReadFile(path)
 		if err != nil {
 			return nil, nil
 		}

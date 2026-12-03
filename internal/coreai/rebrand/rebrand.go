@@ -10,8 +10,10 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/shibukawa/bonsaiai/internal/coreai/ailower"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -20,6 +22,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/shibukawa/bonsaiai/internal/coreai/mlirbc"
 	"github.com/shibukawa/bonsaiai/internal/mlspec"
 )
 
@@ -327,7 +330,48 @@ func AIModel(dir string) (changed bool, before, after int64, err error) {
 		}
 		changed = changed || c
 	}
-	return changed, before, after, nil
+	c, err := splitIO(dir)
+	if err != nil {
+		return false, 0, 0, err
+	}
+	return changed || c, before, after, nil
+}
+
+// splitIO writes the inputs and outputs of each function of a program of several, which an
+// earlier bonsaiai kept together in its IOFile ({"Functions": {NAME: {...}}}), in a file of each
+// as bonsaiai writes them now (bonsaiai-io-NAME.json: ailower.ReadFunctionIO), and removes the
+// one of before.
+func splitIO(dir string) (bool, error) {
+	path := filepath.Join(dir, ailower.IOFile)
+	b, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	var old struct{ Functions map[string]ailower.IO }
+	if err := json.Unmarshal(b, &old); err != nil || len(old.Functions) == 0 {
+		return false, nil // of one function, main: as it is
+	}
+	keep := false
+	for name, io := range old.Functions {
+		nb, err := json.MarshalIndent(io, "", "  ")
+		if err != nil {
+			return false, err
+		}
+		file := "bonsaiai-io-" + name + ".json"
+		if name == "" || name == "main" {
+			file, keep = ailower.IOFile, true // the function main's is IOFile itself
+		}
+		if err := write(filepath.Join(dir, file), nb); err != nil {
+			return false, err
+		}
+	}
+	if keep {
+		return true, nil
+	}
+	return true, os.Remove(path)
 }
 
 // weightBytes sets, in the manifest at path (a chat model's NAME.parts.json, pretty JSON), the
@@ -477,4 +521,49 @@ func write(path string, b []byte) error {
 		return err
 	}
 	return os.Rename(tmp, path)
+}
+
+// Check reports a file under dir that still holds the old name where a name is: a program's
+// producer, strings and attributes of textual form (its weights' bytes may hold the letters by
+// chance), and the other files bonsaiai writes (JSON, a Core ML model's description) whole. The
+// weights' files are not read.
+func Check(dir string) error {
+	return filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || d.Name() == "entry.json" {
+			return err
+		}
+		switch ext := strings.ToLower(filepath.Ext(p)); {
+		case ext == ".bin" || ext == ".safetensors" || ext == ".tables" || ext == ".zst" || ext == ".onnxpart" || ext == ".hash":
+			return nil
+		case d.Name() == "main.mlirb":
+			b, err := os.ReadFile(p)
+			if err != nil {
+				return err
+			}
+			f, err := mlirbc.Read(b)
+			if err != nil {
+				return fmt.Errorf("%s: %w", p, err)
+			}
+			names := append([]string{f.Producer}, f.Strings...)
+			for _, e := range append(slices.Clone(f.Attrs), f.Types...) {
+				if !e.Custom {
+					names = append(names, string(e.Data))
+				}
+			}
+			for _, n := range names {
+				if strings.Contains(n, oldName) {
+					return fmt.Errorf("%s still holds %q", p, n)
+				}
+			}
+			return nil
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		if Old(b) {
+			return fmt.Errorf("%s still holds the name of before the rename", p)
+		}
+		return nil
+	})
 }

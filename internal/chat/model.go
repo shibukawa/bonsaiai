@@ -823,6 +823,9 @@ func convert(ctx context.Context, config, weights, out string, p program, log io
 	if err := llm.MayConvert(ctx, out); err != nil {
 		return "", err
 	}
+	if llm.Starting != nil {
+		llm.Starting(ctx, out) // the model its build record is of (folders some models share)
+	}
 	unlock, err := cache.Lock(ctx, out, filepath.Base(out), log)
 	if err != nil {
 		return "", err
@@ -949,6 +952,9 @@ func convertShared(ctx context.Context, config, weights, base string, names []st
 	}
 	if err := llm.MayConvert(ctx, export); err != nil {
 		return nil, err
+	}
+	if llm.Starting != nil {
+		llm.Starting(ctx, export) // the model its build record is of (folders some models share)
 	}
 	unlock, err := cache.Lock(ctx, export, filepath.Base(export), log)
 	if err != nil {

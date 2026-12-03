@@ -207,6 +207,9 @@ func putConverted(p place, dir string, log io.Writer) {
 	}
 	e := p.entry
 	e.MadeBy = map[string]string{"host": hostName()}
+	if err := llm.RefreshBuild(dir); err != nil && log != nil {
+		fmt.Fprintf(log, "%s: %s: %v\n", filepath.Base(dir), llm.BuildFile, err)
+	}
 	if b, err := llm.ReadBuild(dir); err == nil {
 		e.Slot = b.Slot // models pin keys the pin by it
 	}

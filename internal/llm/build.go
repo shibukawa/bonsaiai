@@ -245,6 +245,24 @@ func writeBuild(path string) error {
 	return WriteBuild(export, mergeBuild(have, b))
 }
 
+// RefreshBuild writes the Build of the export unit again from what it holds now (BuildOf over what
+// its conversion recorded): when it is whole and put in the sources, its programs all written (a
+// chat model's attention programs come after its marks).
+func RefreshBuild(unit string) error {
+	if BuildOf == nil {
+		return nil
+	}
+	have, err := ReadBuild(unit)
+	if err != nil && !errors.Is(err, ErrNoBuild) {
+		return err
+	}
+	b := BuildOf(unit)
+	if b == nil && have == nil {
+		return nil
+	}
+	return WriteBuild(unit, mergeBuild(have, b))
+}
+
 // mergeBuild is have (what a conversion recorded) with what it leaves out taken from base.
 func mergeBuild(have, base *Build) *Build {
 	if have == nil {
@@ -257,7 +275,10 @@ func mergeBuild(have, base *Build) *Build {
 	if out.Slot == "" {
 		out.Slot = base.Slot
 	}
-	if out.Prebuilt == nil {
+	// the prebuilt programs of what the export holds now: made again at each mark, as an export
+	// of several programs (a chat model's) is marked as each is written. But for one its
+	// conversion said takes none (an empty record: FLUX.2's programs all left to the device)
+	if p := out.Prebuilt; p == nil || len(p.Archs) > 0 || len(p.Device) > 0 {
 		out.Prebuilt = base.Prebuilt
 	}
 	for k, v := range base.Convert {
