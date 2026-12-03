@@ -29,6 +29,7 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/llm"
 	"github.com/shibukawa/bonsaiai/internal/llm/decode"
 	"github.com/shibukawa/bonsaiai/internal/llm/experts"
+	"github.com/shibukawa/bonsaiai/internal/mxfp4"
 )
 
 // Part is one loaded part.
@@ -37,8 +38,9 @@ type Part struct {
 	Placement bonsaiai.PlacementReport
 	Cached    bool // compiled from the device's cache
 
-	g   *bonsaiai.Graph
-	req *bonsaiai.Request
+	g     *bonsaiai.Graph
+	req   *bonsaiai.Request
+	emaNs int64 // smoothed NPU execution duration (ns) for pre-waking CPU MoE workers
 	// the part's buffers that a stage of a model split at its attention syncs around it
 	ins, outs []*bonsaiai.Buffer
 }
@@ -664,13 +666,44 @@ func (t *tier) canOverlapNext(next *Part, layer int) bool {
 	return !slices.Contains(next.ins, ob)
 }
 
+// runPartNPU runs p.req on the NPU; when hasMoE and BONSAIAI_DEV=mxfp4.prewake=US is set,
+// schedules a one-shot timer to wake CPU mxfp4 workers US microseconds before the part's
+// smoothed duration elapses.
+func (t *tier) runPartNPU(ctx context.Context, p *Part, hasMoE bool) error {
+	if !hasMoE || t.moe == nil || t.moe.host == nil {
+		return p.req.Run(ctx)
+	}
+	us := mxfp4.PrewakeUS()
+	if us <= 0 {
+		return p.req.Run(ctx)
+	}
+	leadNs := int64(us) * 1000
+	var timer *time.Timer
+	if p.emaNs > leadNs+100_000 {
+		timer = time.AfterFunc(time.Duration(p.emaNs-leadNs), mxfp4.Wake)
+	}
+	start := time.Now()
+	runErr := p.req.Run(ctx)
+	if timer != nil {
+		timer.Stop()
+	}
+	dur := time.Since(start).Nanoseconds()
+	if p.emaNs == 0 {
+		p.emaNs = dur
+	} else {
+		p.emaNs = (p.emaNs*7 + dur) / 8
+	}
+	return runErr
+}
+
 func (t *tier) run(ctx context.Context) error {
 	for i := 0; i < len(t.parts); i++ {
 		p := t.parts[i]
-		if err := p.req.Run(ctx); err != nil {
+		layer, hasMoE := t.moeAt[p]
+		if err := t.runPartNPU(ctx, p, hasMoE); err != nil {
 			return fmt.Errorf("chain: part %d: %w", i, err)
 		}
-		if layer, ok := t.moeAt[p]; ok {
+		if hasMoE {
 			if i+1 < len(t.parts) && t.canOverlapNext(t.parts[i+1], layer) {
 				next := t.parts[i+1]
 				i++
@@ -720,13 +753,14 @@ func (t *tier) program(ctx context.Context) decode.Program {
 				for _, b := range part.ins {
 					b.SyncToDevice(0, b.Size())
 				}
-				if err := part.req.Run(ctx); err != nil {
+				layer, hasMoE := t.moeAt[part]
+				if err := t.runPartNPU(ctx, part, hasMoE); err != nil {
 					return fmt.Errorf("chain: %s: %w", part.Path, err)
 				}
 				for _, b := range part.outs {
 					b.SyncFromDevice(0, b.Size())
 				}
-				if layer, ok := t.moeAt[part]; ok {
+				if hasMoE {
 					if j+1 < len(stage) && t.canOverlapNext(stage[j+1], layer) {
 						next := stage[j+1]
 						j++

@@ -2,6 +2,7 @@ package mxfp4
 
 import (
 	"runtime"
+	"strconv"
 	"sync"
 	"sync/atomic"
 
@@ -134,7 +135,7 @@ func Run(jobs ...Job) {
 			}
 		}
 	}
-	workers := min(runtime.GOMAXPROCS(0), len(spans))
+	workers := min(maxWorkers(), len(spans))
 	if workers > 1 && pool.TryLock() {
 		pool.run(work, workers-1)
 		pool.Unlock()
@@ -167,6 +168,47 @@ func Run(jobs ...Job) {
 // layers TestTokenTime times.
 func Opt(name string) (string, bool) {
 	return devenv.Get("mxfp4." + name)
+}
+
+func maxWorkers() int {
+	n := runtime.GOMAXPROCS(0)
+	if v, ok := Opt("workers"); ok {
+		if k, err := strconv.Atoi(v); err == nil && k >= 1 && k < n {
+			return k
+		}
+	}
+	return n
+}
+
+// PrewakeUS returns the configured BONSAIAI_DEV=mxfp4.prewake lead time in microseconds (0 if unset).
+func PrewakeUS() int {
+	if v, ok := Opt("prewake"); ok {
+		if us, err := strconv.Atoi(v); err == nil && us > 0 {
+			return us
+		}
+	}
+	return 0
+}
+
+// Wake nudges sleeping pool workers awake shortly before an ANE part finishes so they are
+// scheduled on P-cores when Run/Parallel begins, without spinning during the ANE call.
+func Wake() {
+	if !pool.TryLock() {
+		return
+	}
+	defer pool.Unlock()
+	if pool.cond == nil || pool.started == 0 {
+		return
+	}
+	r := &poolRun{work: func() {}}
+	r.want.Store(int64(min(pool.started, maxWorkers()-1)))
+	pool.cur.Store(r)
+	pool.mu.Lock()
+	if pool.sleeping > 0 {
+		pool.cond.Broadcast()
+	}
+	pool.mu.Unlock()
+	r.closed.Store(true)
 }
 
 // workers are goroutines kept for Run, started on first use.
@@ -256,7 +298,7 @@ func Parallel(n int, f func(i int)) {
 			f(i)
 		}
 	}
-	workers := min(runtime.GOMAXPROCS(0), n)
+	workers := min(maxWorkers(), n)
 	if workers > 1 && pool.TryLock() {
 		pool.run(work, workers-1)
 		pool.Unlock()
