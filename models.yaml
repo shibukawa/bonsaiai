@@ -1456,6 +1456,8 @@ models:
     exports:
       amd-xdna2:
         ming-image-0.2-design.amd-npu2: v4 sha256:334cf6bae73d1c4c58e791b5b0c32cf7beeb2854deea0817b02c3c300220f669
+      coreai:
+        image: ming-image-0.2-design-8sizes-4d02f40a-lut8-v4.coreai/v7 sha256:b11e57671a01c7f7b1392bc9008a4755f682f18f9d38b84c8c81d5637d3cd879
     license: {id: mit, url: "https://huggingface.co/inclusionAI/Ming-Image-0.2-Design", class: open}
     sha256:
       mllm/model-00001-of-00007.safetensors: 7cf3d5e41fb13a949e86608409ca1189750aa707c1d15629be96230d676547fb
