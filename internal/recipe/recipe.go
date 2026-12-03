@@ -6,9 +6,12 @@ package recipe
 import (
 	"fmt"
 	"maps"
+	"os"
 	"path"
+	"path/filepath"
 	"reflect"
 	"regexp"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -375,6 +378,11 @@ var current atomic.Pointer[File]
 // with (the built-in file, the machine's and the user's, and models.yaml's recipe: of each
 // model, internal/chat.LoadModels sets them), else the built-in file.
 func Get() (*File, error) {
+	if devenv.On("norecipe") {
+		// a run of pinned exports reads no recipe (docs/design/self-contained-exports.md): each
+		// read is told with where it is, to find the run's paths that still do
+		fmt.Fprintf(os.Stderr, "%s norecipe: the recipes read at\n%s", devenv.Env, callers())
+	}
 	if f := current.Load(); f != nil {
 		return f, nil
 	}
@@ -529,4 +537,21 @@ func RewritesFor(model, arch string, here bool) (map[string]string, error) {
 		}
 	}
 	return rw, nil
+}
+
+// callers is the call stack of Get's caller, the frames of bonsaiai's packages, one a line.
+func callers() string {
+	pcs := make([]uintptr, 32)
+	n := runtime.Callers(3, pcs)
+	frames := runtime.CallersFrames(pcs[:n])
+	var b strings.Builder
+	for {
+		f, more := frames.Next()
+		if strings.Contains(f.Function, "shibukawa/bonsaiai") && !strings.Contains(f.Function, "/internal/recipe.") {
+			fmt.Fprintf(&b, "  %s (%s:%d)\n", strings.TrimPrefix(f.Function, "github.com/shibukawa/bonsaiai/"), filepath.Base(f.File), f.Line)
+		}
+		if !more {
+			return b.String()
+		}
+	}
 }

@@ -10,31 +10,28 @@ import (
 	"strings"
 
 	"github.com/shibukawa/bonsaiai/internal/chat"
+	devenv "github.com/shibukawa/bonsaiai/internal/dev"
 	"github.com/shibukawa/bonsaiai/internal/llm"
 	"github.com/shibukawa/bonsaiai/internal/recipe"
 )
 
 // The parts of the Core AI exports (Prepare's three) and their slots (chat.RegisterSlots): the
 // text encoder's ("text") and the DiT's ("dit"), and the decoder's stages', of a slot of each
-// way the recipe writes their operations (DACSlot: "dac", "dac/sin-native"). MOSS-SoundEffect
-// v2.0 and its -lut8 are two models, each with its own pins, so the formats are in no slot.
+// architecture of the Neural Engine (DACSlot: "dac/h13g"), whose export is the one of the way the
+// recipe writes their operations there: a run takes its architecture's pin, and never reads
+// the recipe's rules. MOSS-SoundEffect v2.0 and its -lut8 are two models, each with its own pins,
+// so the formats are in no slot.
 const (
 	PartText = "text"
 	PartDit  = "dit"
 	PartDAC  = "dac"
 )
 
-// DACSlot is the slot of the decoder's export whose programs write the operations as rewrites
-// says (llm.Options.Rewrites, of DACOps): "dac" for none, else "dac/" and the rewrites as the
-// export's name has them (recipe.Suffix): "dac/sin-native". The Neural Engine's architecture
-// decides which a Mac takes (the recipe's rewrite rules), so its pins are by the way, not the
-// chip: one export serves the M1, the M2 and the M3's h15s alike.
-func DACSlot(rewrites map[string]string) string {
-	if suffix := recipe.Suffix(rewrites, DACOps...); suffix != "" {
-		return PartDAC + "/" + strings.TrimPrefix(suffix, "-")
-	}
-	return PartDAC
-}
+// DACSlot is the slot of the decoder's export a Mac of the Neural Engine's architecture arch
+// (coreai-build's names: h13g, h15g, ...) takes: "dac/" and arch. The architectures whose
+// programs write the operations the same way (the recipe's rewrites) take one export, which
+// models pin pins for each of their slots.
+func DACSlot(arch string) string { return PartDAC + "/" + arch }
 
 // buildExport is the Core AI export (llm.CoreAIExport's NAME) of part as a build names it: the
 // text encoder's and the DiT's of their formats, the decoder's of the rewrites.
@@ -48,26 +45,49 @@ func buildExport(part, text, dit string, rewrites map[string]string) string {
 	return fmt.Sprintf("bonsaiai-%s-r%d-fp16%s", PartDAC, DACRevision, recipe.Suffix(rewrites, DACOps...))
 }
 
+// Slots are the slots of Prepare's Core AI exports of s, by part: the decoder's of s.Arch (this
+// Mac's when "").
+func Slots(s Setup) map[string]string {
+	return map[string]string{PartText: PartText, PartDit: PartDit, PartDAC: DACSlot(cmp.Or(s.Arch, chat.NPUArch()))}
+}
+
+// buildValues are what a build of s's Core AI exports takes of the recipe (and the definitions'
+// settings): the text encoder's and the DiT's formats (ExportFormats) and the rewrites of s.Arch
+// (this Mac's when "", with the developers' rewrite items over them).
+func buildValues(s Setup) (text, dit string, rewrites map[string]string, err error) {
+	text, dit = ExportFormats(s)
+	rewrites, err = recipe.RewritesFor(s.Model, cmp.Or(s.Arch, chat.NPUArch()), s.Arch == "")
+	return text, dit, rewrites, err
+}
+
 // Exports are the Core AI exports (llm.CoreAIExport's NAME) Prepare takes of s, by part (PartText,
-// PartDit, PartDAC): those models.yaml pins for their slots where have reports the export here or
-// in a source (nil: every one pinned), else as a build names them, of ExportFormats and the
-// recipe's rewrites for s.Arch (this Mac's when ""). A format of the definitions' settings
-// (s.TextFormat, s.DitFormat) asks for its part's export of that format, not the pinned one.
+// PartDit, PartDAC): those models.yaml pins for their slots (Slots) where have reports the export
+// here or in a source (nil: every one pinned), else as a build names them (buildValues: the
+// recipe, read only then). A format of the definitions' settings (s.TextFormat, s.DitFormat)
+// asks for its part's export of that format, not the pinned one; so do the developers' rewrite
+// items (BONSAIAI_DEV=rewrite) the decoder's.
 func Exports(ctx context.Context, s Setup, have func(export string) bool) (map[string]string, error) {
-	rewrites, err := recipe.RewritesFor(s.Model, cmp.Or(s.Arch, chat.NPUArch()), s.Arch == "")
-	if err != nil {
-		return nil, err
-	}
-	text, dit := ExportFormats(s)
 	out := map[string]string{}
-	for part, slot := range map[string]string{PartText: PartText, PartDit: PartDit, PartDAC: DACSlot(rewrites)} {
+	var built bool
+	var text, dit string
+	var rewrites map[string]string
+	for part, slot := range Slots(s) {
+		own := part == PartText && s.TextFormat != "" || part == PartDit && s.DitFormat != "" ||
+			part == PartDAC && s.Arch == "" && devenv.Value("rewrite") != ""
+		if !own {
+			if name, ok := pinnedExport(ctx, s, slot); ok && (have == nil || have(name)) {
+				out[part] = name
+				continue
+			}
+		}
+		if !built {
+			var err error
+			if text, dit, rewrites, err = buildValues(s); err != nil {
+				return nil, err
+			}
+			built = true
+		}
 		out[part] = buildExport(part, text, dit, rewrites)
-		if part == PartText && s.TextFormat != "" || part == PartDit && s.DitFormat != "" {
-			continue
-		}
-		if name, ok := pinnedExport(ctx, s, slot); ok && (have == nil || have(name)) {
-			out[part] = name
-		}
 	}
 	return out, nil
 }
@@ -91,8 +111,9 @@ func pinnedExport(ctx context.Context, s Setup, slot string) (string, bool) {
 // built is what Prepare reads of its Core AI exports to run them: the text encoder's format (the
 // parts it is in and their options, TextSplit and TextOptions) and the DiT's blocks a program
 // holds. Of an export's build record (llm.Build, recorded by Prepare); of an export made before it
-// held one, the text encoder's format in its name and the recipe's group (text, group).
-func built(dir string, exports map[string]string, text string, group int) (string, int, error) {
+// held one, the text encoder's format in its name, and the group of fallback (the recipe's: read
+// only then).
+func built(dir string, exports map[string]string, fallback func() (int, error)) (text string, group int, err error) {
 	at := func(part string) string { e, _ := llm.CoreAIExport(dir, exports[part]); return e }
 	b, err := llm.ReadBuild(at(PartText))
 	switch {
@@ -105,6 +126,9 @@ func built(dir string, exports map[string]string, text string, group int) (strin
 	default:
 		return "", 0, err
 	}
+	if text == "" {
+		return "", 0, fmt.Errorf("sfx: %s says no text encoder's format", exports[PartText])
+	}
 	b, err = llm.ReadBuild(at(PartDit))
 	if err != nil && !errors.Is(err, llm.ErrNoBuild) {
 		return "", 0, err
@@ -113,9 +137,10 @@ func built(dir string, exports map[string]string, text string, group int) (strin
 		if DitLayers%n != 0 {
 			return "", 0, fmt.Errorf("sfx: %s: dit_group %d does not divide the DiT's %d blocks", exports[PartDit], n, DitLayers)
 		}
-		group = n
+		return text, n, nil
 	}
-	return text, group, nil
+	group, err = fallback()
+	return text, group, err
 }
 
 func init() {
@@ -134,9 +159,9 @@ func init() {
 			PartText: buildExport(PartText, text, dit, nil) + ".coreai",
 			PartDit:  buildExport(PartDit, text, dit, nil) + ".coreai",
 		}
-		for _, arch := range a.RewriteArchs() {
-			rw := a.Rewrites(arch)
-			out[DACSlot(rw)] = buildExport(PartDAC, text, dit, rw) + ".coreai"
+		// each architecture's slot, of the export of its rewrites (one export for several)
+		for _, arch := range recipe.Archs {
+			out[DACSlot(arch)] = buildExport(PartDAC, text, dit, a.Rewrites(arch)) + ".coreai"
 		}
 		return out, nil
 	})

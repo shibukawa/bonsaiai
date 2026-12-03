@@ -247,7 +247,7 @@ func partsSupertonic(e airole.PrepareEnv) ([]airole.Part, error) {
 	}
 	// Core ML's packages on Core AI too (prepareSupertonic: Core AI's lowering has no 1-D
 	// convolution)
-	for _, name := range supertonic.ProgramNames(supertonic.Format(e.Base.Name, m.Source(), llm.BackendCoreML)) {
+	for _, name := range supertonic.PackageNames(e.Base) {
 		pkg := filepath.Join(e.Dir, name+llm.ProgramExt(llm.BackendCoreML))
 		if got := chat.CoreMLParts(e.Ctx, pkg, false); got != nil {
 			parts = append(parts, got...)

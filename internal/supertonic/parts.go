@@ -6,6 +6,8 @@ package supertonic
 // what is planned changes no program (2026-12-01).
 
 import (
+	"github.com/shibukawa/bonsaiai/internal/chat"
+	"github.com/shibukawa/bonsaiai/internal/llm"
 	"slices"
 )
 
@@ -29,6 +31,27 @@ func ProgramNames(format string) []string {
 	var names []string
 	for _, st := range stages {
 		for _, size := range Sizes {
+			names = append(names, programName(st, size, format))
+		}
+	}
+	return names
+}
+
+// PackageNames are the names of the Core ML packages a Mac's Prepare of model m takes (the NPU's,
+// llm.ProgramPath's NAME), stage by stage and size by size: those models.yaml pins for their
+// slots, else as a build names them of the recipe's format (read only then).
+func PackageNames(m chat.Model) []string {
+	var names []string
+	var format string
+	for _, st := range stages {
+		for _, size := range Sizes {
+			if name, ok := pinnedName(m.Name, st, size); ok {
+				names = append(names, name)
+				continue
+			}
+			if format == "" {
+				format = Format(m.Name, m.Source(), llm.BackendCoreML)
+			}
 			names = append(names, programName(st, size, format))
 		}
 	}

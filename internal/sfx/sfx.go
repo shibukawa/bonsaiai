@@ -30,7 +30,6 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/llm/iron"
 	"github.com/shibukawa/bonsaiai/internal/llm/qwen3"
 	"github.com/shibukawa/bonsaiai/internal/llm/runner"
-	"github.com/shibukawa/bonsaiai/internal/recipe"
 	"github.com/shibukawa/bonsaiai/internal/tokenizer"
 )
 
@@ -182,11 +181,28 @@ func (p Paths) at(f string) string { return filepath.Join(p.Dir, filepath.FromSl
 // Prepare downloads the files unless they are there and converts the programs unless they are.
 func Prepare(ctx context.Context, s Setup) (Paths, error) {
 	log := cmp.Or[io.Writer](s.Log, io.Discard)
-	text, dit := ExportFormats(s)
 	intel := s.Backend == llm.BackendIntel
-	group, err := ditGroup(s)
-	if err != nil {
-		return Paths{}, err
+	coreai := s.Backend == llm.BackendCoreAI
+	// what a build takes of the recipe: read for the programs of Core ML and Intel, and on Core
+	// AI only when a part is converted (its exports, pinned, say what they were made with)
+	var text, dit string
+	var rewrites map[string]string
+	group := 0
+	fromRecipe := func() error {
+		var err error
+		if text, dit, rewrites, err = buildValues(s); err != nil {
+			return err
+		}
+		if !coreai {
+			rewrites = nil
+		}
+		group, err = ditGroup(s)
+		return err
+	}
+	if !coreai {
+		if err := fromRecipe(); err != nil {
+			return Paths{}, err
+		}
 	}
 	p := Paths{Dir: chat.RepoDir(s.Repo), Group: group}
 	fetch := func(names ...string) error {
@@ -206,6 +222,7 @@ func Prepare(ctx context.Context, s Setup) (Paths, error) {
 		return p, err
 	}
 	// the tokenizer as its binary file (chat.PrepareTokenizer), not the repository's text
+	var err error
 	if p.Tokenizer, err = chat.PrepareTokenizer(ctx, s.Repo, tokenizerFile, log); err != nil {
 		return p, err
 	}
@@ -217,16 +234,11 @@ func Prepare(ctx context.Context, s Setup) (Paths, error) {
 		return p, err
 	}
 	p.TextCfg = cfg
-	coreai := s.Backend == llm.BackendCoreAI
-	var rewrites map[string]string
 	// Core AI: the exports by part, those models.yaml pins (here or in a source), else as a
 	// build names them (Exports), and what they were made with (built)
 	var exports map[string]string
 	if coreai {
 		var err error
-		if rewrites, err = recipe.RewritesFor(s.Model, cmp.Or(s.Arch, chat.NPUArch()), s.Arch == ""); err != nil {
-			return p, err
-		}
 		exports, err = Exports(ctx, s, func(name string) bool {
 			export, done := llm.CoreAIExport(s.Dir, name)
 			return llm.FetchExport(ctx, export, done)
@@ -234,11 +246,11 @@ func Prepare(ctx context.Context, s Setup) (Paths, error) {
 		if err != nil {
 			return p, err
 		}
-		if text, p.Group, err = built(s.Dir, exports, text, p.Group); err != nil {
+		if text, p.Group, err = built(s.Dir, exports, func() (int, error) { return ditGroup(s) }); err != nil {
 			return p, err
 		}
 	}
-	slots := map[string]string{PartText: PartText, PartDit: PartDit, PartDAC: DACSlot(rewrites)}
+	slots := Slots(s)
 	dir, ext := s.Dir, llm.ProgramExt(s.Backend)
 	if intel {
 		dir = filepath.Join(s.Dir, s.Backend)
@@ -374,6 +386,23 @@ func Prepare(ctx context.Context, s Setup) (Paths, error) {
 	}
 	if len(todo) == 0 {
 		return p, tables()
+	}
+	if coreai {
+		// a build: the recipe's formats and rewrites for what is converted (the text encoder's
+		// format and the group stay those the parts here were made with)
+		t, g := text, p.Group
+		if err := fromRecipe(); err != nil {
+			return p, err
+		}
+		text, group = t, g
+		for i := range todo {
+			switch {
+			case strings.HasPrefix(todo[i].kind, "dit-blocks-"):
+				todo[i].format = dit
+			case strings.HasPrefix(todo[i].kind, "dac-"):
+				todo[i].opts.Rewrites = rewrites
+			}
+		}
 	}
 	for export := range pending {
 		if err := llm.StartExport(ctx, export); err != nil {

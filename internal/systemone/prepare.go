@@ -134,32 +134,42 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 	// on Core AI, the exports models.yaml pins for the slots of the run (Slots) when a source has
 	// them, their names the pins' and not computed from the recipe; else as a build names them
 	m, _ := chat.Lookup(s.Name)
-	pinned := func(slot string, build func() string) string {
+	// pinned is the stem of the export models.yaml pins for slot when it is here or in a source
+	// (converted: taken as it is, no recipe read), ok false else
+	pinned := func(slot string) (string, bool) {
 		if s.Backend != llm.BackendCoreAI || m.Kind != chat.KindDecision {
-			return build()
+			return "", false
 		}
 		name, ok := chat.PinnedExport(m, slot)
 		stem := strings.TrimSuffix(name, ".coreai")
 		if !ok || strings.Contains(name, "/") {
-			return build()
+			return "", false
 		}
 		if out, err := chat.ProgramFile(s.Dir, stem, s.Backend); err == nil && chat.Converted(ctx, out) {
-			return stem
+			return stem, true
 		}
-		return build()
+		return "", false
 	}
-	// the format: the definitions', else the recipe's, else lut8 on the Neural Engine and
-	// Intel's NPU (int8 there), the graph NPU's own on another
-	fallback := "lut8"
-	if g, ok := llm.GraphNPUOf(s.Backend); ok && s.Backend != llm.BackendIntel {
-		fallback = g.Format
-	}
-	format := cmp.Or(s.Format, chat.RecipeValue(s.Name, s.Repo, s.Backend, "format"), fallback)
-	quant := chat.RecipeValue(s.Name, s.Repo, s.Backend, "quant")
-	if s.Backend == llm.BackendIntel {
-		format = llm.IntelFormat(format)
-	}
+	// the format of a build: the definitions', else the recipe's, else lut8 on the Neural Engine
+	// and Intel's NPU (int8 there), the graph NPU's own on another; read only for a program
+	// converted (a pinned export holds its own)
+	recipeFormat := sync.OnceValues(func() (string, string) {
+		fallback := "lut8"
+		if g, ok := llm.GraphNPUOf(s.Backend); ok && s.Backend != llm.BackendIntel {
+			fallback = g.Format
+		}
+		format := cmp.Or(s.Format, chat.RecipeValue(s.Name, s.Repo, s.Backend, "format"), fallback)
+		if s.Backend == llm.BackendIntel {
+			format = llm.IntelFormat(format)
+		}
+		return format, chat.RecipeValue(s.Name, s.Repo, s.Backend, "quant")
+	})
+	// the prompts' lengths: the run's, else those models.yaml pins (Slot), else the recipe's,
+	// else DefaultSeqs
 	seqs := slices.Clone(s.Seqs)
+	if len(seqs) == 0 && s.Format == "" && s.Backend == llm.BackendCoreAI {
+		seqs = pinnedSeqs(m)
+	}
 	if len(seqs) == 0 {
 		seqs = chat.RecipeInts(s.Name, s.Repo, s.Backend, "seqs")
 	}
@@ -168,14 +178,16 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 	}
 	slices.Sort(seqs)
 	for _, seq := range slices.Compact(seqs) {
-		build := func() string { return programName(a, format, seq) }
-		name := build()
-		if s.Format == "" {
+		var path string
+		var err error
+		if stem, ok := pinned(Slot(seq)); ok && s.Format == "" {
 			// the pin holds the format: one the user sets converts it so (the build's)
-			name = pinned(Slot(seq), build)
+			path, err = convert(stem, chat.Program{Seq: seq, Slot: Slot(seq)})
+		} else {
+			format, quant := recipeFormat()
+			path, err = convert(programName(a, format, seq), chat.Program{Format: format, Quant: quant, Seq: seq,
+				Record: map[string]any{"format": format, "seq": seq}, Slot: Slot(seq)})
 		}
-		path, err := convert(name, chat.Program{Format: format, Quant: quant, Seq: seq,
-			Record: map[string]any{"format": format, "seq": seq}, Slot: Slot(seq)})
 		if err != nil {
 			return Config{}, err
 		}
@@ -185,22 +197,32 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 		if _, err := chat.Fetch(ctx, s.Repo, "processor_config.json", log); err != nil && !chat.NotFound(err) {
 			return Config{}, err
 		}
-		image := cmp.Or(chat.RecipeValue(s.Name, s.Repo, s.Backend, "image"), DefaultImage)
-		vf := cmp.Or(chat.RecipeValue(s.Name, s.Repo, s.Backend, "vision_format"), DefaultPartFormat)
-		name := pinned(VisionSlot, func() string { return visionName(image) })
-		path, err := convert(name, chat.Program{Arch: lfm3vl.Arch.Name, Format: vf, Params: map[string]string{"image": image},
-			Record: map[string]any{"format": vf, "image": image}, Slot: VisionSlot})
+		var path string
+		var err error
+		if stem, ok := pinned(VisionSlot); ok {
+			path, err = convert(stem, chat.Program{Arch: lfm3vl.Arch.Name, Slot: VisionSlot})
+		} else {
+			image := cmp.Or(chat.RecipeValue(s.Name, s.Repo, s.Backend, "image"), DefaultImage)
+			vf := cmp.Or(chat.RecipeValue(s.Name, s.Repo, s.Backend, "vision_format"), DefaultPartFormat)
+			path, err = convert(visionName(image), chat.Program{Arch: lfm3vl.Arch.Name, Format: vf, Params: map[string]string{"image": image},
+				Record: map[string]any{"format": vf, "image": image}, Slot: VisionSlot})
+		}
 		if err != nil {
 			return Config{}, err
 		}
 		c.Vision = []string{path}
 	}
 	if _, _, err := llm.LoadConfig(config, lfm3audio.Arch.Name); err == nil {
-		frames := strconv.Itoa(cmp.Or(chat.RecipeInt(s.Name, s.Repo, s.Backend, "frames"), DefaultFrames))
-		af := cmp.Or(chat.RecipeValue(s.Name, s.Repo, s.Backend, "audio_format"), DefaultPartFormat)
-		name := pinned(AudioSlot, func() string { return audioName(frames) })
-		path, err := convert(name, chat.Program{Arch: lfm3audio.Arch.Name, Format: af, Params: map[string]string{"frames": frames},
-			Record: map[string]any{"format": af, "frames": frames}, Slot: AudioSlot})
+		var path string
+		var err error
+		if stem, ok := pinned(AudioSlot); ok {
+			path, err = convert(stem, chat.Program{Arch: lfm3audio.Arch.Name, Slot: AudioSlot})
+		} else {
+			frames := strconv.Itoa(cmp.Or(chat.RecipeInt(s.Name, s.Repo, s.Backend, "frames"), DefaultFrames))
+			af := cmp.Or(chat.RecipeValue(s.Name, s.Repo, s.Backend, "audio_format"), DefaultPartFormat)
+			path, err = convert(audioName(frames), chat.Program{Arch: lfm3audio.Arch.Name, Format: af, Params: map[string]string{"frames": frames},
+				Record: map[string]any{"format": af, "frames": frames}, Slot: AudioSlot})
+		}
 		if err != nil {
 			return Config{}, err
 		}
@@ -228,6 +250,20 @@ const (
 
 // Slot is the slot of the d1 program of seq tokens.
 func Slot(seq int) string { return fmt.Sprintf("d1/s%d", seq) }
+
+// pinnedSeqs are the prompts' lengths of the programs models.yaml pins for model m (its slots
+// d1/sSEQ), fewest first; nil for none.
+func pinnedSeqs(m chat.Model) []int {
+	var out []int
+	for slot := range m.Slots[chat.CoreAITarget] {
+		var seq int
+		if n, err := fmt.Sscanf(slot, "d1/s%d", &seq); err == nil && n == 1 && Slot(seq) == slot {
+			out = append(out, seq)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
 
 // programName is the name of the d1 program of arch a in format of seq tokens, as a build names
 // it.
