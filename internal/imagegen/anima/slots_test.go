@@ -2,6 +2,7 @@ package anima
 
 import (
 	"context"
+	"github.com/shibukawa/bonsaiai/internal/recipe/recipetest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -39,9 +40,11 @@ func TestPinnedExport(t *testing.T) {
 	if err := cache.WriteDone(out+".done", out); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := Prepare(ctx, s); err != nil || got != out {
-		t.Fatalf("Prepare = %s, %v; want %s", got, err, out)
-	}
+	recipetest.NoReads(t, "Prepare of the pinned export", func() {
+		if got, err := Prepare(ctx, s); err != nil || got != out {
+			t.Fatalf("Prepare = %s, %v; want %s", got, err, out)
+		}
+	})
 	s = AppleSetup(m, dir, ConvertOptions{Group: 7})
 	if out, _, err := ExportPath(ctx, s); err != nil || s.Slot != "" || !strings.Contains(filepath.Base(out), "-g7-") {
 		t.Fatalf("with group 7: slot %q, %s, %v", s.Slot, out, err)

@@ -2,6 +2,7 @@ package notes
 
 import (
 	"context"
+	"github.com/shibukawa/bonsaiai/internal/recipe/recipetest"
 	"testing"
 
 	"github.com/shibukawa/bonsaiai/internal/chat"
@@ -19,9 +20,11 @@ func TestPinnedProgram(t *testing.T) {
 	m.Slots = map[string]map[string]chat.Pin{chat.CoreAITarget: {Slot: {Export: pinned + ".coreai", At: "v4", Digest: "sha256:00"}}}
 	ctx := chat.WithModel(context.Background(), m)
 	s := Setup{Dir: t.TempDir(), Backend: llm.BackendCoreAI}
-	if got, err := ProgramStem(ctx, s); err != nil || got != pinned {
-		t.Errorf("pinned: %q, %v (want %q)", got, err, pinned)
-	}
+	recipetest.NoReads(t, "the pinned program", func() {
+		if got, err := ProgramStem(ctx, s); err != nil || got != pinned {
+			t.Errorf("pinned: %q, %v (want %q)", got, err, pinned)
+		}
+	})
 	if got, err := ProgramStem(free, s); err != nil || got != ProgramName("lut8") {
 		t.Errorf("no pin: %q, %v (want the recipe's lut8)", got, err)
 	}

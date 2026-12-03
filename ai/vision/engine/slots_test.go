@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"github.com/shibukawa/bonsaiai/internal/recipe/recipetest"
 	"maps"
 	"path/filepath"
 	"slices"
@@ -99,9 +100,11 @@ func TestVisionSlotPins(t *testing.T) {
 			}
 			m.Slots = map[string]map[string]chat.Pin{cache.CoreAITarget: {c.slot: {Export: c.pinned, At: "v4", Digest: "sha256:" + strings.Repeat("0", 64)}}}
 			use(t, m)
-			if got, err := c.name(chat.WithModel(context.Background(), m), m); err != nil || got != c.pinned {
-				t.Errorf("pinned: %s, %v; want %s", got, err, c.pinned)
-			}
+			recipetest.NoReads(t, c.slot+"'s pinned name", func() {
+				if got, err := c.name(chat.WithModel(context.Background(), m), m); err != nil || got != c.pinned {
+					t.Errorf("pinned: %s, %v; want %s", got, err, c.pinned)
+				}
+			})
 		})
 	}
 }

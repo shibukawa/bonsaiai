@@ -378,6 +378,7 @@ var current atomic.Pointer[File]
 // with (the built-in file, the machine's and the user's, and models.yaml's recipe: of each
 // model, internal/chat.LoadModels sets them), else the built-in file.
 func Get() (*File, error) {
+	reads.Add(1)
 	if devenv.On("norecipe") {
 		// a run of pinned exports reads no recipe (docs/design/self-contained-exports.md): each
 		// read is told with where it is, to find the run's paths that still do
@@ -555,3 +556,10 @@ func callers() string {
 		}
 	}
 }
+
+// reads counts Get's calls (Reads).
+var reads atomic.Int64
+
+// Reads is how many times the recipes were read (Get) in this process: a test of a run's path
+// takes it before and after (recipetest.NoReads).
+func Reads() int64 { return reads.Load() }

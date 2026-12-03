@@ -2,6 +2,7 @@ package ming
 
 import (
 	"context"
+	"github.com/shibukawa/bonsaiai/internal/recipe/recipetest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -43,9 +44,11 @@ func TestPinnedExport(t *testing.T) {
 	if err := cache.WriteDone(out+".done", out); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := Prepare(ctx, s); err != nil || got != out {
-		t.Fatalf("Prepare = %s, %v; want %s", got, err, out)
-	}
+	recipetest.NoReads(t, "Prepare of the pinned export", func() {
+		if got, err := Prepare(ctx, s); err != nil || got != out {
+			t.Fatalf("Prepare = %s, %v; want %s", got, err, out)
+		}
+	})
 	if s, err = AppleSlotSetup(m, "M3", dir, "fp16"); err != nil {
 		t.Fatal(err)
 	}

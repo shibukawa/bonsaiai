@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"encoding/json"
+	"github.com/shibukawa/bonsaiai/internal/recipe/recipetest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -116,7 +117,11 @@ func TestTakePinned(t *testing.T) {
 	defer ActAsChip("M2")()
 	r := &runSlots{m: m, chip: "M2", form: "16g"}
 	c := Config{Name: m.Name}
-	ok, err := takePinned(context.Background(), &c, Setup{Format: "lut6"}, nil, nil, pdir, r)
+	var ok bool
+	var err error
+	recipetest.NoReads(t, "takePinned", func() {
+		ok, err = takePinned(context.Background(), &c, Setup{Format: "lut6"}, nil, nil, pdir, r)
+	})
 	if err != nil || !ok {
 		t.Fatalf("takePinned: %v, %v", ok, err)
 	}

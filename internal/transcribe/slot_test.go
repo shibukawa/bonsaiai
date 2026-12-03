@@ -2,6 +2,7 @@ package transcribe
 
 import (
 	"context"
+	"github.com/shibukawa/bonsaiai/internal/recipe/recipetest"
 	"testing"
 
 	"github.com/shibukawa/bonsaiai/internal/chat"
@@ -20,9 +21,11 @@ func TestPinnedExport(t *testing.T) {
 	m.Slots = map[string]map[string]chat.Pin{chat.CoreAITarget: {Slot: {Export: pinned + ".coreai", At: "v3", Digest: "sha256:00"}}}
 	ctx := chat.WithModel(context.Background(), m)
 	s := Setup{Name: name, Dir: t.TempDir()}
-	if got := ExportStem(ctx, s, 448); got != pinned {
-		t.Errorf("pinned: %q (want %q)", got, pinned)
-	}
+	recipetest.NoReads(t, "the pinned export", func() {
+		if got := ExportStem(ctx, s, 448); got != pinned {
+			t.Errorf("pinned: %q (want %q)", got, pinned)
+		}
+	})
 	if got := ExportStem(free, s, 448); got != ExportName("lut6", 448) {
 		t.Errorf("no pin: %q (want the recipe's lut6)", got)
 	}

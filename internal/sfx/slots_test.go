@@ -2,6 +2,7 @@ package sfx
 
 import (
 	"context"
+	"github.com/shibukawa/bonsaiai/internal/recipe/recipetest"
 	"os"
 	"testing"
 
@@ -36,10 +37,10 @@ func TestPinnedExports(t *testing.T) {
 	}
 	free := chat.WithModel(context.Background(), m)
 	m.Slots = map[string]map[string]chat.Pin{chat.CoreAITarget: {
-		PartText:         {Export: "bonsaiai-text-r1-fp16.coreai", At: "v3", Digest: "sha256:00"},
-		PartDit:          {Export: "bonsaiai-dit-r1-lut8.coreai", At: "v3", Digest: "sha256:00"},
-		"dac/h13g":       {Export: "bonsaiai-dac-r3-fp16.coreai", At: "v3", Digest: "sha256:00"},
-		"dac/h15g":       {Export: "bonsaiai-dac-r3-fp16-sin-native.coreai", At: "v3", Digest: "sha256:00"},
+		PartText:   {Export: "bonsaiai-text-r1-fp16.coreai", At: "v3", Digest: "sha256:00"},
+		PartDit:    {Export: "bonsaiai-dit-r1-lut8.coreai", At: "v3", Digest: "sha256:00"},
+		"dac/h13g": {Export: "bonsaiai-dac-r3-fp16.coreai", At: "v3", Digest: "sha256:00"},
+		"dac/h15g": {Export: "bonsaiai-dac-r3-fp16-sin-native.coreai", At: "v3", Digest: "sha256:00"},
 	}}
 	ctx := chat.WithModel(context.Background(), m)
 	s := Setup{Machine: 16, Backend: llm.BackendCoreAI, Model: name, Arch: "h13g"}
@@ -50,7 +51,9 @@ func TestPinnedExports(t *testing.T) {
 			t.Errorf("%s: %v, %v (want %s, %s, %s)", what, got, err, text, dit, dac)
 		}
 	}
-	check("pinned", ctx, s, "bonsaiai-text-r1-fp16", "bonsaiai-dit-r1-lut8", "bonsaiai-dac-r3-fp16")
+	recipetest.NoReads(t, "the pinned exports", func() {
+		check("pinned", ctx, s, "bonsaiai-text-r1-fp16", "bonsaiai-dit-r1-lut8", "bonsaiai-dac-r3-fp16")
+	})
 	check("no pin", free, s, "bonsaiai-text-r1-lut8", "bonsaiai-dit-r1-fp16", "bonsaiai-dac-r3-fp16")
 	s.Arch = "h15g"
 	check("pinned on h15g", ctx, s, "bonsaiai-text-r1-fp16", "bonsaiai-dit-r1-lut8", "bonsaiai-dac-r3-fp16-sin-native")
