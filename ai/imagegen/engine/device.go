@@ -15,7 +15,6 @@ import (
 	hcache "github.com/shibukawa/bonsaiai/internal/cache"
 	"github.com/shibukawa/bonsaiai/internal/chat"
 	"github.com/shibukawa/bonsaiai/internal/imagegen/anima"
-	"github.com/shibukawa/bonsaiai/internal/imagegen/aspect"
 	"github.com/shibukawa/bonsaiai/internal/imagegen/flux2klein"
 	"github.com/shibukawa/bonsaiai/internal/imagegen/flux3klein"
 	"github.com/shibukawa/bonsaiai/internal/imagegen/ming"
@@ -95,7 +94,7 @@ func aspectsAMD(ctx context.Context, m chat.Model, w, h int, tool string, sizes 
 func noAMDExport(m chat.Model, w, h int, tool string) error {
 	name := strings.ToLower(m.Name) + ".amd-npu2"
 	var sizes []string
-	for _, a := range aspect.All {
+	for _, a := range anima.AspectsOf(m, "amd") {
 		if a.Width == a.Height {
 			sizes = append(sizes, fmt.Sprint(a.Width))
 		} else {

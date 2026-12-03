@@ -58,3 +58,18 @@ func TestSlotPinWhateverVersion(t *testing.T) {
 		t.Error("a pin by name of v4 taken for v5")
 	}
 }
+
+// A file of one's own adds an aspect ratio to an image model's sizes (1:2) by a line of
+// models.yaml; a name that is no aspect ratio is refused.
+func TestNPUSizeOfOwnRatio(t *testing.T) {
+	if _, err := withSources(t, nil, "version: 1\nmodels:\n  Anima-Turbo:\n    npu:\n      amd:\n        sizes: {\"1:2\": 704x1408}\n"); err != nil {
+		t.Fatal(err)
+	}
+	m, _ := Lookup("Anima-Turbo")
+	if wh := m.NPU["amd"].Sizes["1:2"]; wh != [2]int{704, 1408} {
+		t.Errorf("1:2: %v", wh)
+	}
+	if _, err := withSources(t, nil, "version: 1\nmodels:\n  Anima-Turbo:\n    npu:\n      amd:\n        sizes: {\"tall\": 704x1408}\n"); err == nil || !strings.Contains(err.Error(), "aspect ratio") {
+		t.Errorf("a size named tall: %v", err)
+	}
+}

@@ -102,7 +102,7 @@ func AppleSetup(m chat.Model, dir string, o ConvertOptions) Setup {
 	if o.Diffusers == "" {
 		o.Diffusers = m.With["diffusers"]
 	}
-	o.Sizes = aspect.SizesOf(aspect.All)
+	o.Sizes = aspect.SizesOf(AspectsOf(m, "apple"))
 	s := Setup{Dir: dir, Name: m.Name, ConvertOptions: o}
 	if !own {
 		s.Slot = imageslot.Apple(m, imageslot.Image, "")
@@ -124,4 +124,19 @@ func init() {
 		}
 		return map[string]string{s.Slot: ExportName(o)}, nil
 	})
+}
+
+// AspectsOf are the sizes the exports of model m are made for on vendor's NPU (amd, apple, intel):
+// models.yaml npu.VENDOR.sizes, else those of any vendor it gives, else Aspects, in the exports'
+// order (aspect.Sorted). A size of another aspect ratio (1:2) is a line of models.yaml.
+func AspectsOf(m chat.Model, vendor string) []aspect.Aspect {
+	if spec, ok := m.NPU[vendor]; ok && len(spec.Sizes) > 0 {
+		return aspect.Sorted(spec.Sizes)
+	}
+	for _, v := range chat.NPUVendors {
+		if spec, ok := m.NPU[v]; ok && len(spec.Sizes) > 0 {
+			return aspect.Sorted(spec.Sizes)
+		}
+	}
+	return aspect.All
 }

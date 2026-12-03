@@ -97,9 +97,20 @@ func checkpointModel(m chat.Model, checkpoint string) chat.Model {
 	return m
 }
 
+// animaVendor is the NPU's vendor whose sizes (models.yaml npu) a conversion for backend takes.
+func animaVendor(backend string) string {
+	switch backend {
+	case llm.BackendCoreAI, llm.BackendCoreML:
+		return "apple"
+	case llm.BackendIntel:
+		return "intel"
+	}
+	return "amd"
+}
+
 // animaOptions are the conversion's options the model's settings give, for backend.
 func animaOptions(m chat.Model, backend string) (anima.ConvertOptions, error) {
-	w, h, err := anima.ParseAspect(setting(m, imagegen.SettingSize, "1:1"))
+	w, h, err := anima.ParseAspectOf(m, animaVendor(backend), setting(m, imagegen.SettingSize, "1:1"))
 	if err != nil {
 		return anima.ConvertOptions{}, err
 	}
@@ -116,7 +127,7 @@ func animaOptions(m chat.Model, backend string) (anima.ConvertOptions, error) {
 		// every aspect ratio in one export, the weights once (new-model-checklist.md 11.4): the
 		// pinned one (animaSetup), else what the settings leave out is the recipe's when it is
 		// converted (anima.Prepare)
-		o.Sizes = aspect.SizesOf(aspect.All)
+		o.Sizes = aspect.SizesOf(anima.AspectsOf(m, "apple"))
 		return o, nil
 	}
 	// Intel's NPU: what the recipe's intel.convert gives, the code's for the rest; Qualcomm's
@@ -213,8 +224,12 @@ type animaGen struct {
 
 func loadAnima(ctx context.Context, g *generator, f airole.Files, e airole.LoadEnv) (family, error) {
 	a := &animaGen{g: g, dir: f.Path("export"), name: e.Model}
-	g.parse = func(spec string) (int, int, error) { return anima.ParseAspect(spec) }
 	programs := anima.IsProgramExport(a.dir)
+	vendor := "amd" // the sizes' names of the model's definition (models.yaml npu): the export's vendor's
+	if programs {
+		vendor = "apple"
+	}
+	g.parse = func(spec string) (int, int, error) { return anima.ParseAspectOf(e.Def, vendor, spec) }
 	var sizes [][2]int
 	g.amd = !programs
 	if programs {

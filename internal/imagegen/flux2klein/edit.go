@@ -69,7 +69,7 @@ func (p *Pipeline) NeedsDevice(divs []int) (needs, here bool) {
 }
 
 // NPUEdits are the edits of m's export for vendor's NPU on generation gen: models.yaml npu's
-// edits, at the sizes NPUAspects gives their aspect ratios, in the order of aspect.All.
+// edits, at the sizes NPUAspects gives their aspect ratios, in its order (aspect.Sorted).
 func NPUEdits(m chat.Model, vendor, gen string) ([]Edit, error) {
 	spec := m.NPU[vendor]
 	if len(spec.Edits) == 0 {
@@ -77,13 +77,12 @@ func NPUEdits(m chat.Model, vendor, gen string) ([]Edit, error) {
 	}
 	sizes, edits := spec.SizesOn(gen), spec.EditsOn(gen)
 	var out []Edit
-	for _, a := range aspect.All {
+	for _, a := range aspect.Sorted(sizes) {
 		names, ok := edits[a.Name]
 		if !ok {
 			continue
 		}
-		wh := sizes[a.Name]
-		e := Edit{Width: wh[0], Height: wh[1]}
+		e := Edit{Width: a.Width, Height: a.Height}
 		for _, n := range names {
 			divs, err := ParseReferences(n)
 			if err != nil {

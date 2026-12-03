@@ -64,7 +64,12 @@ func loadMing(ctx context.Context, g *generator, f airole.Files, e airole.LoadEn
 		return nil, fmt.Errorf("ai/imagegen: %s is no export of tools/amd/%s with its text encoder", x.dir, ming.AMDTool)
 	}
 	g.amd = true
-	g.parse = func(spec string) (int, int, error) { return aspect.ParseOrSide(spec, 16) }
+	// the aspect ratios' names of models.yaml npu.amd.sizes (any of the export's sizes as WxH too)
+	as, aerr := flux2klein.NPUAspects(e.Def, "amd", flux2klein.NPUGeneration("amd"))
+	if aerr != nil {
+		as = aspect.All
+	}
+	g.parse = func(spec string) (int, int, error) { return aspect.ParseOrSideIn(spec, as, 16) }
 	g.sizes = points(ming.Sizes(x.dir))
 	if es := ming.EditSizes(x.dir); len(es) > 0 { // the ~1 MP sizes: an edit of one reference
 		g.edits, g.editSizes = true, points(es)

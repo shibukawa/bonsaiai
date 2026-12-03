@@ -10,6 +10,12 @@
 #                 speech (bonsaiai-audio tts), decision (bonsaiai-chat systemone), image, depth, face-detect (bonsaiai-image),
 #                 pitch (bonsaiai-audio pitch), pose (bonsaiai-image pose), notes (bonsaiai-audio notes), music, sfx (bonsaiai-audio generate),
 #                 label (bonsaiai-image label, embed)
+#   npu           an image model's sizes by the NPU's vendor: sizes, the picture's WIDTHxHEIGHT by the
+#                 aspect ratio's name --size takes (W:H, a letter after for another size of it: 1:1s;
+#                 the eight of 1:1 to 16:9 first in its exports, then others such as 1:2 or 21:9 by
+#                 name), generations (a chip's or an NPU generation's sizes over them), edits (FLUX.2
+#                 klein: the references of each size's edit). The exports hold these sizes: another
+#                 one is made into them anew
 #   device        where it runs by the NPU's vendor (amd, apple, intel): npu (the default) or cpu;
 #                 a command's --device and BONSAIAI_DEVICE override it
 #   from          hf:OWNER/NAME (a Hugging Face repository), hf:OWNER/NAME@REVISION to pin one.
@@ -1225,6 +1231,22 @@ models:
     # size; 5.25 GB) and their compiled contexts (6.0 GB once every size was drawn)
     disk: {amd: 6.13e9, apple: 3.07e9, qualcomm: 11.3e9}
     about: "Anima-Turbo (Cosmos-Predict2 2B, Qwen3-0.6B): 1024x1024 in 8 steps, Danbooru tags and natural language"
+    # the sizes its exports draw, by the aspect ratio's name --size takes (another ratio, 1:2, is a
+    # line here; the exports are made again with it): AMD's export of every one, Apple's Core AI
+    # export of every one (the weights once)
+    npu: &anima-sizes
+      amd:
+        sizes: &anima-eight
+          "1:1": 1024x1024
+          "1:1s": 512x512
+          "2:3": 832x1248
+          "3:4": 880x1168
+          "9:16": 752x1360
+          "3:2": 1248x832
+          "4:3": 1168x880
+          "16:9": 1360x752
+      apple:
+        sizes: *anima-eight
   Anima-Aesthetic:
     family: anima
     tag: aesthetic
@@ -1258,6 +1280,7 @@ models:
     # the export unpacked (AMD: anima-*.amd-npu2; Apple: ...-v7.coreai), bonsaiai-dev models hf sizes
     disk: {amd: 6.13e9, apple: 3.07e9, qualcomm: 11.3e9}
     about: "Anima-Aesthetic v1.1: Anima tuned on high-quality pictures, 25 DPM-Solver++ steps with classifier-free guidance (--guidance, --negative), about 4.5 times Anima-Turbo's time"
+    npu: *anima-sizes
   FLUX.2-klein-4B:
     family: flux2-klein
     tag: 4b

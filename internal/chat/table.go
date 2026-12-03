@@ -3,6 +3,7 @@ package chat
 import (
 	"errors"
 	"fmt"
+	imgaspect "github.com/shibukawa/bonsaiai/internal/imagegen/aspect"
 	"io"
 	"maps"
 	"os"
@@ -948,6 +949,9 @@ func toModel(name string, e *modelEntry) (Model, error) {
 			parse := func(where string, sizes map[string]string) (map[string][2]int, error) {
 				out := map[string][2]int{}
 				for aspect, wh := range sizes {
+					if !imgaspect.ValidName(aspect) {
+						return nil, fmt.Errorf("model %s: npu %s %s: %q is not an aspect ratio's name (W:H, 1:2, 21:9; a letter after for another size of it, 1:1s)", name, vendor, where, aspect)
+					}
 					var w, h int
 					if _, err := fmt.Sscanf(wh, "%dx%d", &w, &h); err != nil || w <= 0 || h <= 0 || fmt.Sprintf("%dx%d", w, h) != wh {
 						return nil, fmt.Errorf("model %s: npu %s %s %s: %q is not WIDTHxHEIGHT", name, vendor, where, aspect, wh)
