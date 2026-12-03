@@ -127,21 +127,15 @@ func exportName(unit string) string {
 	return ""
 }
 
-// CheckSlots reports the slots of model m that map two of its exports to one name, or one
-// export to two names (on a chip): what a kind's SlotsFunc must not give.
+// CheckSlots reports a slot of model m that is not a slot's name. Several slots may be one
+// export's (chips and forms whose runs take the same one): models pin pins each.
 func CheckSlots(ctx context.Context, m Model) error {
 	for _, chip := range append([]string{""}, ExportChips...) {
 		slots, err := SlotsOf(ctx, m, chip)
 		if err != nil {
 			return err
 		}
-		seen := map[string]string{}
 		for _, slot := range slices.Sorted(maps.Keys(slots)) {
-			name := slots[slot]
-			if other, ok := seen[name]; ok {
-				return fmt.Errorf("%s: slots %s and %s are both %s", m.Name, other, slot, name)
-			}
-			seen[name] = slot
 			if !safeName(slot) {
 				return fmt.Errorf("%s: %q is not a slot", m.Name, slot)
 			}

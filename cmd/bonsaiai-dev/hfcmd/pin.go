@@ -209,12 +209,16 @@ func slotRows(ctx context.Context, ls []shared.Source, only int, m chat.Model, t
 		if err != nil || !chat.FormatTaken(e) || e.Model != m.Name || e.Slot == "" {
 			continue
 		}
-		count[e.Slot]++
-		if b, ok := best[e.Slot]; ok && !e.Made.After(b.entry.Made) {
-			continue
+		// every slot the export is for: its own, and those of other chips and forms whose runs
+		// take the same export (an LFM3-1.7B's for 8 and 16 GB on an M1)
+		for _, slot := range slotsOfExport(ctx, m, export, e.Slot) {
+			count[slot]++
+			if b, ok := best[slot]; ok && !e.Made.After(b.entry.Made) {
+				continue
+			}
+			best[slot] = pinRow{model: m, target: target, export: slot, entry: e, layer: i,
+				pin: chat.Pin{Export: export, At: path.Base(dir), Digest: e.Digest()}}
 		}
-		best[e.Slot] = pinRow{model: m, target: target, export: e.Slot, entry: e, layer: i,
-			pin: chat.Pin{Export: export, At: path.Base(dir), Digest: e.Digest()}}
 	}
 	var out []pinRow
 	for _, slot := range slices.Sorted(mapKeys(best)) {
@@ -231,4 +235,24 @@ func slotRows(ctx context.Context, ls []shared.Source, only int, m chat.Model, t
 		out = append(out, r)
 	}
 	return out, nil
+}
+
+// slotsOfExport are the slots of model m whose export is export (chat.SlotsOf on each chip of
+// chat.ExportChips and the others), with own (the entry's) first: several when chips or forms
+// take the same export.
+func slotsOfExport(ctx context.Context, m chat.Model, export, own string) []string {
+	out := []string{own}
+	for _, chip := range append([]string{""}, chat.ExportChips...) {
+		slots, err := chat.SlotsOf(chat.WithModel(ctx, m), m, chip)
+		if err != nil {
+			continue
+		}
+		for slot, name := range slots {
+			if name == export && !slices.Contains(out, slot) {
+				out = append(out, slot)
+			}
+		}
+	}
+	slices.Sort(out[1:])
+	return out
 }
