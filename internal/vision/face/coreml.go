@@ -147,11 +147,10 @@ func (d *Detector) Warm(ctx context.Context) error {
 // convert writes the program of W x H into r.dir when it is missing (or takes it from the
 // shared layers) and returns its path.
 func (r *programRunner) convert(ctx context.Context, W, H int) (string, error) {
-	format, err := chat.ConvertFormat(ctx, filepath.Join(r.dir, "yunet"), r.backend, "fp16")
+	name, format, err := r.stem(ctx, W, H)
 	if err != nil {
 		return "", err
 	}
-	name := fmt.Sprintf("yunet-r%d-%s-%dx%d", ProgramRevision, format, W, H)
 	path, done, export := llm.ProgramPath(r.dir, name, r.backend)
 	if llm.ProgramReady(ctx, r.dir, name, done, export) {
 		return path, nil
@@ -165,6 +164,17 @@ func (r *programRunner) convert(ctx context.Context, W, H int) (string, error) {
 	}
 	if err := os.MkdirAll(r.dir, 0o755); err != nil {
 		return "", err
+	}
+	if format == "" {
+		// a slot pinned to an export not here (fetched above when a source has it): converted
+		// here, as a build names it
+		if format, err = chat.ConvertFormat(ctx, filepath.Join(r.dir, "yunet"), r.backend, "fp16"); err != nil {
+			return "", err
+		}
+		name = programName(format, W, H)
+		if path, done, export = llm.ProgramPath(r.dir, name, r.backend); llm.ProgramReady(ctx, r.dir, name, done, export) {
+			return path, nil
+		}
 	}
 	if err := llm.StartProgram(ctx, path, export); err != nil {
 		return "", err
@@ -189,13 +199,53 @@ func (r *programRunner) name(W, H int) string {
 	return fmt.Sprintf("yunet-r%d-%dx%d", ProgramRevision, W, H)
 }
 
+// programName is the program of W x H in format (llm.ProgramPath's NAME), as a build names it.
+func programName(format string, W, H int) string {
+	return fmt.Sprintf("yunet-r%d-%s-%dx%d", ProgramRevision, format, W, H)
+}
+
+// Slot is the slot of the Core AI export of the program of W x H (chat.Slots).
+func Slot(W, H int) string { return fmt.Sprintf("%dx%d", W, H) }
+
+// stem is the name of the program of W x H (llm.ProgramPath's NAME) and its format: on Core AI
+// the export models.yaml pins for its slot (chat.CoreAIStem; format "", the export's own), else
+// as a build names it, of the recipe's format.
+func (r *programRunner) stem(ctx context.Context, W, H int) (name, format string, err error) {
+	build := func() (string, error) {
+		if format, err = chat.ConvertFormat(ctx, filepath.Join(r.dir, "yunet"), r.backend, "fp16"); err != nil {
+			return "", err
+		}
+		return programName(format, W, H), nil
+	}
+	if r.backend != llm.BackendCoreAI {
+		name, err = build()
+		return name, format, err
+	}
+	name, err = chat.CoreAIStem(ctx, filepath.Join(r.dir, "yunet"), Slot(W, H), build)
+	return name, format, err
+}
+
+func init() {
+	// the Core AI exports of YuNet by slot: one of each size (CPUSizes), as a build names it
+	chat.RegisterSlots(chat.KindFace, func(ctx context.Context, m chat.Model, chip string) (map[string]string, error) {
+		format, err := chat.ConvertFormat(chat.WithModel(ctx, m), "", llm.BackendCoreAI, "fp16")
+		if err != nil {
+			return nil, err
+		}
+		out := map[string]string{}
+		for _, sz := range CPUSizes {
+			out[Slot(sz[0], sz[1])] = programName(format, sz[0], sz[1]) + ".coreai"
+		}
+		return out, nil
+	})
+}
+
 // ready reports whether the program of W x H is here or in the shared layers (fetched then).
 func (r *programRunner) ready(ctx context.Context, W, H int) bool {
-	format, err := chat.ConvertFormat(ctx, filepath.Join(r.dir, "yunet"), r.backend, "fp16")
+	name, _, err := r.stem(ctx, W, H)
 	if err != nil {
 		return false
 	}
-	name := fmt.Sprintf("yunet-r%d-%s-%dx%d", ProgramRevision, format, W, H)
 	path, done, export := llm.ProgramPath(r.dir, name, r.backend)
 	stale := func() bool {
 		if !llm.HoldsParts(r.backend) {

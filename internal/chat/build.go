@@ -38,6 +38,7 @@ func buildOf(export string) *llm.Build {
 		b.SetConvert(k, v)
 	}
 	b.Prebuilt = prebuiltOf(f.AppleOf(by), export)
+	b.Slot = slotOf(m, export)
 	return b
 }
 

@@ -83,8 +83,13 @@ type Model struct {
 	Targets map[string]int
 	// Develop marks a model in development (models.yaml's develop).
 	Develop bool
-	// Pins are the conversions models.yaml's exports pin: by target, then export.
+	// Pins are the conversions models.yaml's exports pin: by target, then export (a slot's pin
+	// by its export's name too).
 	Pins map[string]map[string]Pin
+	// Slots are the pins of models.yaml's exports keyed by what the export is for, not by its
+	// name (a Core AI export's slot: llm.Build.Slot): by target, then slot. A run finds its export
+	// by the slot it computes without the recipes (docs/design/self-contained-exports.md).
+	Slots map[string]map[string]Pin
 	// Hub are the repositories of the model's conversions on Hugging Face (models.yaml's hub),
 	// in the order they are read: those of the files read last first.
 	Hub []HubRepo
@@ -346,11 +351,19 @@ type License struct {
 // that digest, whatever its recipe (the tools that made it): what changes the pinned exports'
 // bytes changes the pin.
 type Pin struct {
+	// Export is the export's name of a pin of a slot (Slots): its folder in a source is
+	// converted/MODEL/TARGET/EXPORT/At. "" for a pin keyed by the export's name.
+	Export string
 	At     string
 	Digest string
 }
 
-func (p Pin) String() string { return p.At + " " + p.Digest }
+func (p Pin) String() string {
+	if p.Export != "" {
+		return p.Export + "/" + p.At + " " + p.Digest
+	}
+	return p.At + " " + p.Digest
+}
 
 // Version is the version of the pin's folder (N of vN or vN-HASH; 0 of v0-HASH).
 func (p Pin) Version() int {

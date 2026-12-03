@@ -23,7 +23,7 @@ import (
 // hold, by their folder and digest, so that every bonsaiai of that models.yaml takes those bytes
 // whatever tools made them (docs/prebuilt.md 5.3).
 type PinCmd struct {
-	Models []string `arg:"" optional:"" help:"MODEL or MODEL/TARGET (amd-xdna2, the only target pinned yet); all the models the layers hold exports of when none is named."`
+	Models []string `arg:"" optional:"" help:"MODEL or MODEL/TARGET (amd-xdna2; coreai, its exports at its version keyed by their slots); all the models the layers hold exports of when none is named, for both."`
 	Layer  int      `default:"-1" help:"Take the entries of this layer only (bonsaiai-dev models hf plan's numbers; 0, this machine's cache, only when named)."`
 	Write  string   `help:"The definition file to write (default: models.yaml of bonsaiai's source tree the current folder is in)."`
 	DryRun bool     `name:"dry-run" help:"Show the pins, and write nothing."`
@@ -47,25 +47,41 @@ func (c PinCmd) Run(d *devopt.Defs) error {
 	ctx, stop := signalContext()
 	defer stop()
 	ls := layers()
-	var models []chat.Model
+	type job struct {
+		m      chat.Model
+		target string
+	}
+	var jobs []job
 	if len(c.Models) == 0 {
-		models = chat.Catalog
+		for _, m := range chat.Catalog {
+			jobs = append(jobs, job{m, cache.AMDTarget}, job{m, cache.CoreAITarget})
+		}
 	} else {
 		for _, s := range c.Models {
 			name, target, _ := strings.Cut(s, "/")
-			if target != "" && target != cache.AMDTarget {
-				return fmt.Errorf("%s: only %s is pinned yet (the Core AI exports: their names in the sources are not all the current ones)", s, cache.AMDTarget)
+			if target != "" && target != cache.AMDTarget && target != cache.CoreAITarget {
+				return fmt.Errorf("%s: no target %q to pin (%s, %s)", s, target, cache.AMDTarget, cache.CoreAITarget)
 			}
 			m, ok := chat.Lookup(name)
 			if !ok {
 				return fmt.Errorf("%s: no such model", name)
 			}
-			models = append(models, m)
+			if target == "" {
+				jobs = append(jobs, job{m, cache.AMDTarget}, job{m, cache.CoreAITarget})
+			} else {
+				jobs = append(jobs, job{m, target})
+			}
 		}
 	}
 	var rows []pinRow
-	for _, m := range models {
-		rs, err := pinRows(ctx, ls, c.Layer, m, cache.AMDTarget)
+	for _, j := range jobs {
+		var rs []pinRow
+		var err error
+		if j.target == cache.CoreAITarget {
+			rs, err = slotRows(ctx, ls, c.Layer, j.m)
+		} else {
+			rs, err = pinRows(ctx, ls, c.Layer, j.m, j.target)
+		}
 		if err != nil {
 			return err
 		}
@@ -164,6 +180,55 @@ func pinRows(ctx context.Context, ls []shared.Source, only int, m chat.Model, ta
 			best.note = strings.TrimSpace(best.note + fmt.Sprintf(" (newest of %d)", n))
 		}
 		out = append(out, best)
+	}
+	return out, nil
+}
+
+// slotRows are the Core AI exports of model m the layers hold at its version (targets'
+// coreai), each the entry to pin by its slot (its entry's, from its build record): of each slot,
+// the newest entry in a form this bonsaiai reads. An entry of no slot (made before exports
+// recorded one) is left out: made again, or rebranded, it has one.
+func slotRows(ctx context.Context, ls []shared.Source, only int, m chat.Model) ([]pinRow, error) {
+	v := m.Targets[cache.CoreAITarget]
+	if v == 0 || m.Develop {
+		return nil, nil
+	}
+	held := listed(ctx, ls, only, m)[cache.CoreAITarget]
+	best := map[string]pinRow{}
+	count := map[string]int{}
+	for _, dir := range slices.Sorted(mapKeys(held)) {
+		i := held[dir]
+		if i == 0 && only != 0 {
+			continue // this machine's cache: what no other machine reads
+		}
+		export := exportOf(dir)
+		if export == "" || path.Base(dir) != fmt.Sprintf("v%d", v) {
+			continue
+		}
+		_, e, err := readEntry(ctx, ls[i], dir)
+		if err != nil || !chat.FormatTaken(e) || e.Model != m.Name || e.Slot == "" {
+			continue
+		}
+		count[e.Slot]++
+		if b, ok := best[e.Slot]; ok && !e.Made.After(b.entry.Made) {
+			continue
+		}
+		best[e.Slot] = pinRow{model: m, target: cache.CoreAITarget, export: e.Slot, entry: e, layer: i,
+			pin: chat.Pin{Export: export, At: path.Base(dir), Digest: e.Digest()}}
+	}
+	var out []pinRow
+	for _, slot := range slices.Sorted(mapKeys(best)) {
+		r := best[slot]
+		r.note = r.pin.Export
+		if old, had := chat.SlotPin(m, cache.CoreAITarget, slot); had && old == r.pin {
+			r.note += " (pinned already)"
+		} else if had {
+			r.note += " (was " + old.Export + "/" + old.At + ")"
+		}
+		if n := count[slot]; n > 1 {
+			r.note += fmt.Sprintf(" (newest of %d)", n)
+		}
+		out = append(out, r)
 	}
 	return out, nil
 }

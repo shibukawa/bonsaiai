@@ -824,7 +824,7 @@ func toModel(name string, e *modelEntry) (Model, error) {
 	}
 	if e.Exports != nil {
 		var err error
-		if m.Pins, err = toPins(*e.Exports); err != nil {
+		if m.Pins, m.Slots, err = toPins(*e.Exports); err != nil {
 			return m, fmt.Errorf("model %s: exports: %w", name, err)
 		}
 	}

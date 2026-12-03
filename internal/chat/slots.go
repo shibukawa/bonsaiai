@@ -1,0 +1,154 @@
+package chat
+
+import (
+	"context"
+	"fmt"
+	"maps"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+
+	"github.com/shibukawa/bonsaiai/internal/cache"
+)
+
+// Slots: what a Core AI export is for among its model's exports (docs/design/self-contained-exports.md).
+//
+// A model has several Core AI exports (its parts, the forms of chips and machines of more memory,
+// the sizes of pictures), which a run told apart by their names, computed from the recipe (the
+// format in the name). Instead each export has a slot, in terms a run computes from the
+// definitions and the machine alone: "PART[/CHIP][/FORM][/SIZE]", e.g. "chat/M1/16g", "vit/504x504",
+// "640x480", "text". models.yaml's exports.coreai pins each slot to its export (SLOT: EXPORT/vN
+// sha256:...; bonsaiai-dev models pin), and a run takes the export's name from the pin
+// (PinnedExport): the name, and the recipe values in it, are a build's alone. With no pin (a model
+// in development, a format the definitions do not pin) the run builds: it computes the name from
+// the recipe as before, and the export it makes records its slot (llm.Build.Slot).
+//
+// Each kind registers how its slots map to the names a build gives them (RegisterSlots): a run
+// computes the slot keys as the same function does, without the recipe.
+
+// SlotsFunc is the Core AI exports a run of model m takes on a Mac of chip (a chip of
+// ExportChips, or "" for the others), by slot: the export's name relative to the folder that
+// holds it (as converted/MODEL/coreai/EXPORT names it: yunet-r1-fp16-640x480.coreai,
+// da3-small-v1.coreai/504x504). As a build computes them: it may read the recipes.
+type SlotsFunc func(ctx context.Context, m Model, chip string) (map[string]string, error)
+
+var (
+	slotsMu    sync.Mutex
+	slotsByKey = map[Kind]SlotsFunc{}
+)
+
+// RegisterSlots sets kind's SlotsFunc.
+func RegisterSlots(kind Kind, f SlotsFunc) {
+	slotsMu.Lock()
+	defer slotsMu.Unlock()
+	slotsByKey[kind] = f
+}
+
+// SlotsOf is model m's slots on a Mac of chip (its kind's SlotsFunc); nil when its kind has
+// none registered.
+func SlotsOf(ctx context.Context, m Model, chip string) (map[string]string, error) {
+	slotsMu.Lock()
+	f := slotsByKey[m.Kind]
+	slotsMu.Unlock()
+	if f == nil {
+		return nil, nil
+	}
+	return f(ctx, m, chip)
+}
+
+// PinnedExport is the name of the Core AI export models.yaml pins for model m's slot (SlotPin),
+// ok false when it pins none: the run then builds (computes the name from the recipe).
+func PinnedExport(m Model, slot string) (string, bool) {
+	p, ok := SlotPin(m, cache.CoreAITarget, slot)
+	if !ok {
+		return "", false
+	}
+	return p.Export, true
+}
+
+// ExportName is the Core AI export a run of model m takes for slot: the pinned one
+// (PinnedExport), else build(), the name a build computes from the recipe.
+func ExportName(m Model, slot string, build func() (string, error)) (string, error) {
+	if name, ok := PinnedExport(m, slot); ok {
+		return name, nil
+	}
+	return build()
+}
+
+// slotOf is the slot of the Core AI export unit (a folder an export's mark marks: the export
+// NAME.coreai, or a folder of it the sources hold on its own) of model m: the one its kind's
+// slots give its name for any chip of ExportChips or the others. "" when none does.
+func slotOf(m Model, unit string) string {
+	name := exportName(unit)
+	if name == "" {
+		return ""
+	}
+	ctx := WithModel(context.Background(), m)
+	for _, chip := range append([]string{""}, ExportChips...) {
+		slots, err := SlotsOf(ctx, m, chip)
+		if err != nil {
+			continue
+		}
+		for _, slot := range slices.Sorted(maps.Keys(slots)) {
+			if slots[slot] == name {
+				return slot
+			}
+		}
+	}
+	return ""
+}
+
+// exportName is a Core AI export unit's name as the sources hold it: from its top folder
+// NAME.coreai down (da3-small-v1.coreai/504x504).
+func exportName(unit string) string {
+	clean := filepath.Clean(unit)
+	parts := strings.Split(filepath.ToSlash(clean), "/")
+	for i, p := range parts {
+		if strings.EqualFold(filepath.Ext(p), ".coreai") {
+			return strings.Join(parts[i:], "/")
+		}
+	}
+	return ""
+}
+
+// CheckSlots reports the slots of model m that map two of its exports to one name, or one
+// export to two names (on a chip): what a kind's SlotsFunc must not give.
+func CheckSlots(ctx context.Context, m Model) error {
+	for _, chip := range append([]string{""}, ExportChips...) {
+		slots, err := SlotsOf(ctx, m, chip)
+		if err != nil {
+			return err
+		}
+		seen := map[string]string{}
+		for _, slot := range slices.Sorted(maps.Keys(slots)) {
+			name := slots[slot]
+			if other, ok := seen[name]; ok {
+				return fmt.Errorf("%s: slots %s and %s are both %s", m.Name, other, slot, name)
+			}
+			seen[name] = slot
+			if !safeName(slot) {
+				return fmt.Errorf("%s: %q is not a slot", m.Name, slot)
+			}
+		}
+	}
+	return nil
+}
+
+// CoreAIStem is the stem (llm.ProgramPath's NAME: the export's name without .coreai) of the Core
+// AI export for slot of the model ctx is for (WithModel, else the one whose directory holds
+// path, as ConvertOf finds it): the pinned export's (PinnedExport), else build's, the name a
+// build computes from the recipe. For an export of one folder (NAME.coreai); a kind whose
+// exports are folders of one (DA3's sizes) takes PinnedExport itself.
+func CoreAIStem(ctx context.Context, path, slot string, build func() (string, error)) (string, error) {
+	m, ok := ctx.Value(modelKey{}).(Model)
+	if !ok && path != "" {
+		m, _, ok = modelOfDir(path)
+	}
+	if ok {
+		if name, pinned := PinnedExport(m, slot); pinned && !strings.Contains(name, "/") {
+			return strings.TrimSuffix(name, ".coreai"), nil
+		}
+	}
+	return build()
+}

@@ -21,6 +21,10 @@ import (
 type Build struct {
 	// Version is the format of this record (BuildVersion); a run refuses one it does not know.
 	Version int `json:"version"`
+	// Slot is what the export is for among its model's exports for its target, in terms a run
+	// computes without the recipes (the part, the chip, the form, the size: text/M1, 640x480):
+	// models.yaml's exports pin it by this (bonsaiai-dev models pin), and a run finds it so.
+	Slot string `json:"slot,omitempty"`
 	// Convert are the values the conversion was made with, by their names in the code's terms
 	// (format, quant, format_for, group, qchunk, seqs, ...): the recipe's (apple.convert, merged
 	// with the user's) and those the code chose where it gave none (SetConvert).
