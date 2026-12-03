@@ -7,7 +7,9 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"github.com/shibukawa/bonsaiai/internal/cache"
 	"path/filepath"
+	"strings"
 
 	"github.com/shibukawa/bonsaiai/internal/chat"
 	"github.com/shibukawa/bonsaiai/internal/llm"
@@ -71,6 +73,39 @@ func init() {
 		for slot, name := range buildExports(cmp.Or(chat.RecipeValue(m.Name, m.Source(), llm.BackendCoreAI, "format"), "lut8")) {
 			out[slot] = name + ".coreai"
 		}
+		// the language model's Core ML packages (the CPU's: an AMD machine's), of their format in
+		// their names
+		cpu := cmp.Or(chat.RecipeValue(m.Name, m.Source(), llm.BackendCoreML, "format"), "lut8")
+		for _, role := range []string{"temporal", "depth"} {
+			out[CPUSlot(role)] = fmt.Sprintf("mrt2-small-%s-r%d-%s.mlpackage", role, Revision, cpu)
+		}
 		return out, nil
 	})
+}
+
+// CPUSlot is the slot of the language model's Core ML package of role (temporal, depth: the
+// CPU's, under models.yaml's exports.coreml), whose name has its format.
+func CPUSlot(role string) string { return "cpu/" + role }
+
+// pinnedPackage is the name (llm.ProgramPath's NAME) of the language model's Core ML package of
+// role models.yaml pins for s's model (ctx's, else the definitions' of s.Name: CPUSlot), when it
+// is here or in a source; ok false else.
+func pinnedPackage(ctx context.Context, s Setup, role string) (string, bool) {
+	m, ok := chat.ModelIn(ctx)
+	if !ok {
+		m, ok = chat.Lookup(s.Name)
+	}
+	if !ok {
+		return "", false
+	}
+	export, ok := chat.PinnedExportFor(m, cache.CoreMLTarget, CPUSlot(role))
+	if !ok || strings.Contains(export, "/") {
+		return "", false
+	}
+	stem := strings.TrimSuffix(export, ".mlpackage")
+	_, done, _ := llm.ProgramPath(s.Dir, stem, llm.BackendCoreML)
+	if !llm.ProgramReady(ctx, s.Dir, stem, done, "") {
+		return "", false
+	}
+	return stem, true
 }

@@ -2,7 +2,9 @@ package music
 
 import (
 	"context"
+	"github.com/shibukawa/bonsaiai/internal/cache"
 	"github.com/shibukawa/bonsaiai/internal/recipe/recipetest"
+	"os"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -71,7 +73,7 @@ func TestPinnedExports(t *testing.T) {
 
 	m := chat.Model{Name: name, Kind: chat.KindMusic}
 	slots, err := chat.SlotsOf(context.Background(), m, "")
-	if err != nil || slots[SlotLM] != "mrt2-small-r2-lut6.coreai" || len(slots) != 5 {
+	if err != nil || slots[SlotLM] != "mrt2-small-r2-lut6.coreai" || slots[CPUSlot("temporal")] != "mrt2-small-temporal-r2-lut6.mlpackage" || len(slots) != 7 {
 		t.Fatalf("slots %v, %v", slots, err)
 	}
 	free := chat.WithModel(context.Background(), m)
@@ -98,4 +100,32 @@ func TestPinnedExports(t *testing.T) {
 	if got := ExportNames(ctx, s, func() string { return "fp16" }, nil); got[SlotLM] != "mrt2-small-r2-fp16" || got[SlotText] != "mrt2-musiccoca-text-r1-fp16" {
 		t.Errorf("the settings' format: %v", got)
 	}
+}
+
+// TestPinnedPackages: for Core ML (the CPU of an AMD machine) the language model's packages are
+// those models.yaml pins (CPUSlot) when they are here, named with no recipe read.
+func TestPinnedPackages(t *testing.T) {
+	const name = "magenta-realtime-2-small"
+	m, ok := chat.Lookup(name)
+	if !ok {
+		t.Skip("no " + name)
+	}
+	dir := t.TempDir()
+	m.Slots = map[string]map[string]chat.Pin{cache.CoreMLTarget: {}}
+	for _, role := range []string{"temporal", "depth"} {
+		stem := "mrt2-small-" + role + "-r2-pinned"
+		m.Slots[cache.CoreMLTarget][CPUSlot(role)] = chat.Pin{Export: stem + ".mlpackage", At: "v5", Digest: "sha256:00"}
+		pkg := filepath.Join(dir, stem+".mlpackage")
+		if err := os.MkdirAll(pkg, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		os.WriteFile(pkg+".done", nil, 0o644)
+	}
+	s := Setup{Name: name, Dir: dir, Backend: llm.BackendCoreML}
+	recipetest.NoReads(t, "the pinned packages", func() {
+		ps := PlannedPrograms(chat.WithModel(context.Background(), m), s, func() string { t.Error("format read"); return "lut8" })
+		if filepath.Base(ps[0].Path) != "mrt2-small-temporal-r2-pinned.mlpackage" || filepath.Base(ps[1].Path) != "mrt2-small-depth-r2-pinned.mlpackage" {
+			t.Errorf("planned %s, %s", ps[0].Path, ps[1].Path)
+		}
+	})
 }

@@ -37,11 +37,16 @@ func PlannedPrograms(ctx context.Context, s Setup, format func() string) []Plann
 		ext = ".aimodel"
 		exports = ExportNames(ctx, s, formatOf, nil)
 	}
-	legacyFormat := func() string {
+	// the language model's Core ML packages (Core AI's: in its export, not named so): pinned
+	// (pinnedPackage), else as a build names them
+	lmPackage := func(role string) string {
 		if coreai {
-			return "" // not named so (the exports')
+			return ""
 		}
-		return formatOf()
+		if stem, ok := pinnedPackage(ctx, s, role); ok {
+			return stem
+		}
+		return fmt.Sprintf("mrt2-small-%s-r%d-%s", role, Revision, formatOf())
 	}
 	name := func(slot, role, legacy string) string {
 		if coreai {
@@ -53,8 +58,8 @@ func PlannedPrograms(ctx context.Context, s Setup, format func() string) []Plann
 		return name(slot, slot, fmt.Sprintf("mrt2-small-%s-t%d-r%d-fp16", slot, DecodeFrames+decodeContext, ssRevision))
 	}
 	out := []PlannedProgram{
-		{name(SlotLM, "temporal", fmt.Sprintf("mrt2-small-temporal-r%d-%s", Revision, legacyFormat())), true},
-		{name(SlotLM, "depth", fmt.Sprintf("mrt2-small-depth-r%d-%s", Revision, legacyFormat())), true},
+		{name(SlotLM, "temporal", lmPackage("temporal")), true},
+		{name(SlotLM, "depth", lmPackage("depth")), true},
 		{ss(SlotDecoder), true},
 	}
 	if s.Encoder {

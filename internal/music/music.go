@@ -180,15 +180,15 @@ func prepare(ctx context.Context, s Setup) (Paths, error) {
 	log := cmp.Or[io.Writer](s.Log, io.Discard)
 	// the depth and temporal transformers' format, and the quantizer of a lut format: the
 	// definitions' format, else the recipe's (apple.convert or intel.convert format, quant), else
-	// lut8 by k-means of the weights' range for a model of no recipe
-	// lut8 by k-means of the weights' range for a model of no recipe. On Core AI read only for
-	// what is converted: a pinned export holds its own (build.json)
+	// lut8 by k-means of the weights' range for a model of no recipe. On Core AI and for Core ML's
+	// packages read only for what is named as a build names it or converted: a pinned export or
+	// package holds its own (build.json)
 	recipeFormat := sync.OnceValues(func() (string, string) {
 		return cmp.Or(s.Format, chat.RecipeValue(s.Name, s.Repo, s.Backend, "format"), "lut8"),
 			cmp.Or(chat.RecipeValue(s.Name, s.Repo, s.Backend, "quant"), "kmeans-minmax")
 	})
 	format, quant := s.Format, ""
-	if s.Backend != llm.BackendCoreAI {
+	if s.Backend != llm.BackendCoreAI && s.Backend != llm.BackendCoreML {
 		format, quant = recipeFormat()
 	}
 	src := chat.RepoDir(s.Repo)
@@ -243,8 +243,21 @@ func prepare(ctx context.Context, s Setup) (Paths, error) {
 		}
 		return filepath.Join(dir, legacy+ext)
 	}
-	p.Temporal = name(SlotLM, "temporal", fmt.Sprintf("mrt2-small-temporal-r%d-%s", Revision, format))
-	p.Depth = name(SlotLM, "depth", fmt.Sprintf("mrt2-small-depth-r%d-%s", Revision, format))
+	// the language model's Core ML packages: those models.yaml pins (CPUSlot) that are here or in a
+	// source, else as a build names them in the recipe's format
+	lm := func(role string) string {
+		if s.Backend == llm.BackendCoreML {
+			if stem, ok := pinnedPackage(ctx, s, role); ok {
+				return stem
+			}
+			if format == "" {
+				format, quant = recipeFormat()
+			}
+		}
+		return fmt.Sprintf("mrt2-small-%s-r%d-%s", role, Revision, format)
+	}
+	p.Temporal = name(SlotLM, "temporal", lm("temporal"))
+	p.Depth = name(SlotLM, "depth", lm("depth"))
 	lmExport, _ := llm.CoreAIExport(s.Dir, names[SlotLM])
 	if coreai {
 		p.Host = filepath.Join(lmExport, HostFile)
@@ -368,7 +381,7 @@ func prepare(ctx context.Context, s Setup) (Paths, error) {
 	if len(todo) == 0 {
 		return p, nil
 	}
-	if coreai && quant == "" {
+	if (coreai || s.Backend == llm.BackendCoreML) && quant == "" {
 		// a build: the language model's format and quantizer of the recipe, for what is
 		// converted (its programs' jobs named by the settings' format, "" else)
 		format, quant = recipeFormat()

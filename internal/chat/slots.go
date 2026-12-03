@@ -99,15 +99,26 @@ func slotOf(m Model, unit string) string {
 	if name == "" {
 		return ""
 	}
+	// a Core ML package the CPU runs in place of a Core AI export (YuNet's, SwiftF0's: the same
+	// name but its extension) takes that export's slot, under its own target (exports.coreml)
+	twin := ""
+	if stem, ok := strings.CutSuffix(name, ".mlpackage"); ok {
+		twin = stem + ".coreai"
+	}
 	ctx := WithModel(context.Background(), m)
-	for _, chip := range append([]string{""}, ExportChips...) {
-		slots, err := SlotsOf(ctx, m, chip)
-		if err != nil {
+	for _, want := range []string{name, twin} {
+		if want == "" {
 			continue
 		}
-		for _, slot := range slices.Sorted(maps.Keys(slots)) {
-			if slots[slot] == name {
-				return slot
+		for _, chip := range append([]string{""}, ExportChips...) {
+			slots, err := SlotsOf(ctx, m, chip)
+			if err != nil {
+				continue
+			}
+			for _, slot := range slices.Sorted(maps.Keys(slots)) {
+				if slots[slot] == want {
+					return slot
+				}
 			}
 		}
 	}
@@ -160,4 +171,10 @@ func CoreAIStem(ctx context.Context, path, slot string, build func() (string, er
 		}
 	}
 	return build()
+}
+
+// ModelIn is the model ctx is for (WithModel), ok false when it is for none.
+func ModelIn(ctx context.Context) (Model, bool) {
+	m, ok := ctx.Value(modelKey{}).(Model)
+	return m, ok
 }
