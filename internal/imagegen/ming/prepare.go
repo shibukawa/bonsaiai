@@ -254,6 +254,10 @@ func Prepare(ctx context.Context, s Setup) (string, error) {
 	}
 	fmt.Fprintf(log, "converting %s (Ling's experts to MXFP4, the programs): several minutes; the first load then compiles the programs for the NPU\n", filepath.Base(out))
 	t0 := time.Now()
+	// the model the build record is of (its slot): the family's folder names none (llm.Starting)
+	if llm.Starting != nil {
+		llm.Starting(ctx, out)
+	}
 	if err := Convert(chat.RepoDir(s.Repo), out, o, log); err != nil {
 		return "", err
 	}

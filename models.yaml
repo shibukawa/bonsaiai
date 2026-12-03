@@ -1197,6 +1197,8 @@ models:
     exports:
       amd-xdna2:
         anima-turbo.amd-npu2: v4-11308638 sha256:3e05bd34fb8f54d5b8f627d2accba7c2cf229a8970cc8e71e2928940bfc78bc3
+      coreai:
+        image: anima-turbo-v1.2-8sizes-ffe2f7fe-int8-int8-g4-q512-v7.coreai/v5 sha256:f633771f6858439b8f2218af3fc1b6a389c255d2afc3d02716c8681deebdc582
     # the weights for non-commercial use only (the pictures may be used commercially): asked once
     # before the first run (bonsaiai-image --accept-license)
     license: {id: circlestone-labs-non-commercial, url: "https://huggingface.co/circlestone-labs/Anima/blob/main/LICENSE.md", terms: "the weights for non-commercial use only; the pictures may be used commercially", class: non-commercial, accept: true}
@@ -1255,6 +1257,8 @@ models:
     exports:
       amd-xdna2:
         anima-aesthetic.amd-npu2: v4-13ec4745 sha256:5ef3affd55b536b2e53454e57e5b6bc186f42a754c6deffee0558f9193312766
+      coreai:
+        image: anima-aesthetic-v1.1-8sizes-ffe2f7fe-int8-int8-g4-q512-v7.coreai/v5 sha256:4553aa84c0618b8f43febb53e9f20d23e48b31166fe0b50839804ebe3cff10a9
     # the weights for non-commercial use only (the pictures may be used commercially): asked once
     # before the first run (bonsaiai-image --accept-license)
     license: {id: circlestone-labs-non-commercial, url: "https://huggingface.co/circlestone-labs/Anima/blob/main/LICENSE.md", terms: "the weights for non-commercial use only; the pictures may be used commercially", class: non-commercial, accept: true}
@@ -1385,6 +1389,9 @@ models:
     exports:
       amd-xdna2:
         flux-3-image-klein.amd-npu2: v3 sha256:1056ef429137901b7c54d9cae30a5797054c174c521388f3890a68edffffefb8
+      coreai:
+        # by hand: the export (2026-12-04) recorded no slot in its build.json (made before Prepare's llm.Starting)
+        image: flux-3-image-klein-8sizes-4d02f40a-t80+160-lut8-lut8x2-v3.coreai/v6 sha256:28e242f80ed6c787232b893b31f4047637e497969014c4601c92e56b09f41d4d
     # FLUX Kommunity License: non-commercial and non-production use (commercial use only as a
     # Qualifying User); a gated repository. Asked once before the first run
     license: {id: flux-kommunity, url: "https://huggingface.co/black-forest-labs/flux-3-image-klein/blob/main/LICENSE.md", class: non-commercial, terms: "non-commercial and non-production use; commercial use only as a Qualifying User", accept: true}
@@ -1709,11 +1716,11 @@ models:
       amd-xdna2:
         yunet.amd-npu2: v2 sha256:9b248bde9dc8bba520f77ac36082eb6818ca1b1fad5cc926599494432df393b2
       coreai:
-        320x256: yunet-r1-fp16-320x256.coreai/v5 sha256:9ba4fad283fc64d6351b5db6e1c610df2d22b70fa60a5bdd6bd201dea7c3f1a6
-        640x480: yunet-r1-fp16-640x480.coreai/v5 sha256:f3db6576bce9ccca54042511d98d2cb0f0bc76a7905b0e3a988702180deb206c
+        320x256: yunet-r1-fp16-320x256.coreai/v6 sha256:f0d4b432dd4343722baf93274dd22964775f6b318160f17b79f6c29ec742906b
+        640x480: yunet-r1-fp16-640x480.coreai/v6 sha256:332c9551470c701b151c853f3296adf9de06f80ec8b19a8239e01898982dde32
       coreml:
-        320x256: yunet-r1-fp16-320x256.mlpackage/v5 sha256:beb6aded0115d55df5214b9010c4ba83198dbabe9c16abacd4a6330ac5fcba70
-        640x480: yunet-r1-fp16-640x480.mlpackage/v5 sha256:c124565ca71ee4e8b9da12d340be64355e8b079bef9a46a574a1a4528efa296e
+        320x256: yunet-r1-fp16-320x256.mlpackage/v6 sha256:178819bbd4376c2f4e5e4edbf61fa273f2d8606bb088917c11895e0e628b90f1
+        640x480: yunet-r1-fp16-640x480.mlpackage/v6 sha256:1adea60a90d43f68fe367154a239f5c8f7bc3056aabe6b1ab9ab1ab90054ce48
     license: {id: mit, url: "https://github.com/opencv/opencv_zoo/blob/main/models/face_detection_yunet/LICENSE", class: open}
     # AMD's NPU (IRON) switches its array for each operator: 29 ms and 127 mJ a picture at
     # 320 x 256, the CPU (onnxruntime, 1 thread) 2.7 ms and 7.7 mJ (docs/amd-npu-models.md 17).

@@ -1282,7 +1282,8 @@ models:
   YuNet:
     apple:
       # 2: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
-      version: 5
+      version: 6
+      # (version 6: the sources' v5 was rewritten from v3 (bonsaiai-dev sources rebrand), which lacks version 4's outputs' shapes: made again, 2026-12-04)
       # (version 5: the export records what it is made with and what it is for, build.json and its slot: docs/design/self-contained-exports.md)
       # (version 3: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
       # (version 4: the Core AI program holds its outputs' shapes in its metadata (bonsaiai.outshapes) as the Core ML package does, so that the

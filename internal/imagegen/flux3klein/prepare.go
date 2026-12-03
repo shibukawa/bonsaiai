@@ -124,6 +124,10 @@ func Prepare(ctx context.Context, s Setup) (string, error) {
 	fmt.Fprintf(log, "converting %s (Qwen3-VL %s, DiT %s): several minutes; the first load then compiles the programs for the NPU\n",
 		filepath.Base(out), o.TextFormat, o.DitFormat)
 	t0 := time.Now()
+	// the model the build record is of (its slot): the family's folder names none (llm.Starting)
+	if llm.Starting != nil {
+		llm.Starting(ctx, out)
+	}
 	if err := Convert(chat.RepoDir(s.Repo), out, o, log); err != nil {
 		return "", err
 	}
