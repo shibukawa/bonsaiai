@@ -66,7 +66,7 @@ decisions. History stays in git.
 | [vision-models.md](vision-models.md) | Detection, pose, OCR, segmentation, depth, face, SigLIP 2, ONNX-only models |
 | [audio-models.md](audio-models.md) | Whisper, TTS, Magenta RT2, MOSS-SoundEffect, SwiftF0, Basic Pitch |
 | [distribution.md](distribution.md) | `models.yaml`, the cache root, sources (folder, WebDAV, S3), downloads, gated repositories, licenses, prebuilt distribution, disk sharing (clone / reflink), cleanup |
-| [self-contained-exports.md](self-contained-exports.md) | Self-contained exports (design, not implemented): a run reads `models.yaml` and the export's manifest, never the recipes; what the export records (`build`), version tolerance, moving there |
+| [self-contained-exports.md](self-contained-exports.md) | Self-contained exports (design, partly built): a run reads `models.yaml` and the export's `build.json`, never the recipes; slots and pins, what the export records, version tolerance, moving there |
 | [bonsaiaid.md](bonsaiaid.md) | bonsaiaid (design, not built): one per-user process on the Mac and Linux owns the NPU and the models; model and cache management, socket, supervisor and engine, scheduling across apps, installing and distributing, signing |
 | [variables.md](variables.md) | BonsaiAI's environment variables: the settings, the machine's libraries, the developers' switches (`BONSAIAI_DEV`) and the tests' (`BONSAIAI_TEST_<GROUP>_<ROLE>`, `BONSAIAI_TEST_NPU`), with the names before |
 | [agent-memory.md](agent-memory.md) | `bonsaiai-chat agent`'s notes between conversations (remember, frozen core, BM25) and folding, with measurements and what was not adopted |

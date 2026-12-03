@@ -7,7 +7,7 @@
 
 どちらもリポジトリの直下にあって、バイナリに組み込まれる (`bonsaiai.ModelsYAML`、`bonsaiai.RecipesYAML`)。読むのは `internal/recipe`。
 
-目指す形は、動かすときにレシピを読まず、作った値を書き出しの manifest に残すこと ([design/self-contained-exports.ja.md](design/self-contained-exports.ja.md))。今はまだ、動かすときも形式などをレシピから読んでいる (`chat.RecipeValue`、`RecipeInt`、`FromRecipe`、`prebuiltTaken`)。
+目指す形は、動かすときにレシピを読まず、作った値を書き出しの `build.json` に残し、書き出しを用途 (slot) で固定すること ([design/self-contained-exports.ja.md](design/self-contained-exports.ja.md))。Core AI の書き出しは `build.json` を書き、プリビルドを取るかはそれで決める。slot での固定は YuNet と Supertonic から。ほかはまだ、動かすときも形式などをレシピから読んでいる (`chat.RecipeValue`、`RecipeInt`、`FromRecipe`)。
 
 ## 1. 作るコマンド
 
@@ -360,11 +360,11 @@ FLUX.2 klein の VAE は、M3 で端末がコンパイルすると初回に 10 �
 
 - **ほかの置き換え**: 2 節の `rewrite` は、いまは MOSS の DAC の sin だけ。ほかはコードに直接書いてある (softmax を exp と逆数で、x / c を 1 / c 倍で、sigmoid と tanh を exp で、conv_transpose を polyphase で、など)。M1 と M2 以降で違うものから、書き方を `Ways` に足して移す。sin の表引きも、そのときに書き方として足す
 - **変換の設定 (Apple)**: 形式とプログラムの形は `convert` に移した (4 節)。言語モデルの prefill の長さと区切りの段は、まだコードにある
-- **動かすときにも読む値**: 今は形式やプログラムの形 (`group`、`seqs` など) を、動かすときもレシピから読んでいる。書き出しの manifest の `build` に移し、動かすときはレシピを読まないようにする ([design/self-contained-exports.ja.md](design/self-contained-exports.ja.md))。FLUX.2 klein の編集の組み合わせ (`npu.apple.generation_edits`) は選ぶための値なので models.yaml に残す。FLUX.2 klein の `npu.apple.formats` は、形式がレシピに移ってから誰も読んでいないので消してよい
+- **動かすときにも読む値**: 今は形式やプログラムの形 (`group`、`seqs` など) を、動かすときもレシピから読んでいる。書き出しの `build.json` に移し、動かすときはレシピを読まないようにする ([design/self-contained-exports.ja.md](design/self-contained-exports.ja.md))。FLUX.2 klein の編集の組み合わせ (`npu.apple.generation_edits`) は選ぶための値なので models.yaml に残す。FLUX.2 klein の `npu.apple.formats` は、形式がレシピに移ってから誰も読んでいないので消してよい
 - **AMD の xdna1**: レシピは書けるが、BonsaiAI が `amd-xdna1` の書き出しを読んで動かすところ (`.amd-npu1` の名前、`cache.AMDTarget` の世代ごとの切り替え、`iron_export_lm.py` の xclbin を段ごとにした書き出しの読み込み) がまだない。xdna1 の機械で確かめてから `recipe.Built` に足す
 - **AMD の書き出しのキー**: 手で作った書き出し (DA3、SigLIP2 など。Anima は `key: source` で元のデータと args も入る) のキーはいまも名前だけで、ほかの多くもコードの版だけ。レシピの args を変えても、ピンのないものは前の書き出しを取ってしまう。args をキーに入れる (取得元の書き出しを作り直してピンし直すことになる)
 - **道具の版 (AMD)**: mlir-aie と Python の版 (`tools.iron`)
-- **Core AI の書き出しの固定**: `bonsaiai-dev models pin` は AMD だけ
+- **Core AI の書き出しの固定**: `bonsaiai-dev models pin MODEL/coreai` は slot で固定する。slot を持つ種類 (`chat.RegisterSlots`) は、まだ YuNet と Supertonic だけ ([design/self-contained-exports.ja.md](design/self-contained-exports.ja.md))
 
 ## 7. 確かめ方
 

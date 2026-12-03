@@ -7,7 +7,7 @@ BonsaiAI がモデルを探し、落とし、変換し、共有し、消す仕�
 - [../cache-sharing.md](../cache-sharing.md): 利用者の手引きと参照 (変数、URL、コマンド、並び、NPU ごとの共有、中の作り)
 - [../cache-sharing-design.md](../cache-sharing-design.md): 設計の記録
 - [../model-table.md](../model-table.md): models.yaml の設計。各フィールドは [../../models.yaml](../../models.yaml) の頭の注釈に書いてある
-- [self-contained-exports.ja.md](self-contained-exports.ja.md): 動かすときは `models.yaml` と書き出しだけを読み、レシピを読まない設計 (未実装)
+- [self-contained-exports.ja.md](self-contained-exports.ja.md): 動かすときは `models.yaml` と書き出しだけを読み、レシピを読まない設計 (一部実装)
 - [../prebuilt.md](../prebuilt.md): 取得元にある変換済みのモデルを Hugging Face (`bonsaiai/<モデル>`) に上げ、読み戻す設計 (未実装)
 
 ## models.yaml

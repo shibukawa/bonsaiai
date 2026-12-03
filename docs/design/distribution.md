@@ -7,7 +7,7 @@ How BonsaiAI finds, downloads, converts, shares and removes models. This file is
 - [../cache-sharing.md](../cache-sharing.md): the user guide and reference (variables, URLs, commands, layouts, per-NPU sharing, internals)
 - [../cache-sharing-design.md](../cache-sharing-design.md): the design record (Japanese)
 - [../model-table.md](../model-table.md): the models.yaml design; [../../models.yaml](../../models.yaml)'s header documents every field
-- [self-contained-exports.md](self-contained-exports.md): the design (not built) for runs that read `models.yaml` and the export only, never the recipes
+- [self-contained-exports.md](self-contained-exports.md): the design (partly built) for runs that read `models.yaml` and the export only, never the recipes
 - [../prebuilt.md](../prebuilt.md): the design for uploading converted models from a source to Hugging Face (`bonsaiai/<model>`) and reading them back (not built)
 
 ## models.yaml

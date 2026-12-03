@@ -24,7 +24,9 @@
 #                 repository on Hugging Face) and the digest of its files (their paths, sizes and SHA-256).
 #                 Taken from that folder whatever tools made it, and only with that digest; what is
 #                 made here instead goes beside it as v0-HASH; none (a file of your own) drops the
-#                 pin. bonsaiai-dev models pin writes them (docs/prebuilt.md 5.3)
+#                 pin. coreai and coreml pin by slot, what the export is for as a run computes it
+#                 without the recipes: "SLOT: EXPORT/FOLDER sha256:DIGEST" (640x480, chat/M1/16g;
+#                 docs/design/self-contained-exports.md). bonsaiai-dev models pin writes them (docs/prebuilt.md 5.3)
 #   develop       true: in development; what is converted goes in the sources as vN-HASH
 #   hub           the model's conversions on Hugging Face, by repository: the commit each target
 #                 reads there ({bonsaiai/NAME: {amd-xdna2: COMMIT, apple: COMMIT}}; coreai-ARCH before
