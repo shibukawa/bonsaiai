@@ -514,7 +514,7 @@ func (m *moe) runMany(ctx context.Context, layer int, xs, logits, out [][]byte, 
 	for c := range xs {
 		clear(out[c])
 		for r := range rows[c] {
-			xr, yr, ir, wr := m.decodeHostRow(xs[c], logits[c], r, lg)
+			xr, yr, ir, wr := m.decodeHostRow(xs[c], logits[c], r, lg, m.host.ChoiceBias(layer))
 			from, x, y, idx, w = append(from, at{c, r}), append(x, xr), append(y, yr), append(idx, ir), append(w, wr)
 			if len(from) == maxBatch {
 				if err := flush(); err != nil {
@@ -589,13 +589,13 @@ func (m *moe) runRows(ctx context.Context, mr *moeRows, ml *moeLayer, xs, logits
 }
 
 // decodeHostRow unpacks row r's hidden input and router logits from fp16 and selects its top-k experts.
-func (m *moe) decodeHostRow(xs, logits []byte, r int, lg []float32) (xr, yr []float32, ir []int, wr []float32) {
+func (m *moe) decodeHostRow(xs, logits []byte, r int, lg, bias []float32) (xr, yr []float32, ir []int, wr []float32) {
 	H, E, K := m.shape.Hidden, m.shape.Experts, m.shape.TopK
 	xr, yr = make([]float32, H), make([]float32, H)
 	vecops.F16ToF32(xr, xs[2*r*H:2*(r+1)*H])
 	vecops.F16ToF32(lg, logits[2*r*E:2*(r+1)*E])
 	ir, wr = make([]int, K), make([]float32, K)
-	m.routing.Choose(lg, nil, ir, wr)
+	m.routing.Choose(lg, bias, ir, wr)
 	return xr, yr, ir, wr
 }
 
@@ -611,7 +611,7 @@ func (m *moe) runHost(layer int, xs, logits, out []byte, rows int) error {
 	y := make([][]float32, rows)
 	lg := make([]float32, E)
 	for r := range rows {
-		x[r], y[r], idx[r], w[r] = m.decodeHostRow(xs, logits, r, lg)
+		x[r], y[r], idx[r], w[r] = m.decodeHostRow(xs, logits, r, lg, m.host.ChoiceBias(layer))
 	}
 	if err := m.host.Run(layer, x, idx, w, y); err != nil {
 		return fmt.Errorf("chain: layer %d's experts: %w", layer, err)

@@ -1,0 +1,246 @@
+package calib
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"math"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/shibukawa/bonsaiai/internal/llm"
+	"github.com/shibukawa/bonsaiai/internal/llm/decode"
+	"github.com/shibukawa/bonsaiai/internal/llm/experts"
+	"github.com/shibukawa/bonsaiai/internal/milcpu"
+	"github.com/shibukawa/bonsaiai/internal/vecops"
+)
+
+// MeasureRouted is Measure for a mixture of experts model (llm.Routed) whose experts the host
+// runs on its CPU from host (experts.HostRecord, the conversion's MXFP4 file: llm.ConvertRoutedGraph):
+// a program of the whole model cannot be built (its parts end where the experts begin), so the
+// parts PlanRouted cuts at the experts, their caches inside (not split at the attention), run on
+// the CPU in turn with the experts between them, as one program to the session.
+func MeasureRouted(ctx context.Context, model llm.Model, w llm.Weights, opts llm.Options, host *experts.HostRecord, seqs [][]int32, margin float64, log io.Writer) (*Ranges, error) {
+	if margin < 1 {
+		return nil, fmt.Errorf("calib: a margin of %v (1 or more)", margin)
+	}
+	rm, ok := model.(llm.Routed)
+	if !ok {
+		return nil, fmt.Errorf("calib: the model has no mixture of experts layers")
+	}
+	const q = 64
+	longest := 0
+	for _, s := range seqs {
+		longest = max(longest, len(s))
+	}
+	amax := map[string]float32{}
+	rms := map[string]float32{}
+	trace := func(_, name string, m, r float32) {
+		amax[name] = max(amax[name], m)
+		rms[name] = max(rms[name], r)
+	}
+	whole, lins, done, err := routedCPU(model, w, opts, host, q, (longest+q-1)/q*q+q, trace)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	start := time.Now()
+	for _, ids := range seqs {
+		s, err := decode.New(whole, rm)
+		if err != nil {
+			return nil, err
+		}
+		for i := 0; i < len(ids); i += q {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			var rows [][]float32
+			for _, id := range ids[i:min(i+q, len(ids))] {
+				r, err := llm.TokenRow(w, model, id)
+				if err != nil {
+					return nil, err
+				}
+				rows = append(rows, r)
+			}
+			if _, err := s.Step(rows); err != nil {
+				return nil, err
+			}
+		}
+	}
+	r := &Ranges{Version: Version, Margin: margin, Linears: map[string]Linear{}}
+	for _, l := range lins {
+		in, ok1 := amax[l.x]
+		out, ok2 := amax[l.y]
+		if !ok1 || !ok2 {
+			continue // an input of a part: not traced
+		}
+		if in == 0 || out == 0 || isBad(in) || isBad(out) {
+			return nil, fmt.Errorf("calib: %s: ranges %v and %v", l.weight, in, out)
+		}
+		m := float32(margin)
+		r.Linears[l.weight] = Linear{In: Round(in * m), Out: Round(out * m), InRMS: Round(rms[l.x])}
+	}
+	if log != nil {
+		fmt.Fprintf(log, "calibrated %d of %d linears' ranges on the CPU over %d texts (its parts, the experts between them) in %v\n", len(r.Linears), len(lins), len(seqs), time.Since(start).Round(time.Second))
+	}
+	return r, nil
+}
+
+// routedCPU is the program over the parts of a mixture of experts model on the CPU (opts' formats
+// and q tokens a call, a cache of cache tokens), with its experts from host between them (trace
+// each part's operations' magnitudes, nil for none), as MeasureRouted runs it; with its parts'
+// linears (their activations' names prefixed by the part's index), and what closes it.
+func routedCPU(model llm.Model, w llm.Weights, opts llm.Options, host *experts.HostRecord, q, cache int, trace func(op, name string, m, r float32)) (decode.Program, []linear, func(), error) {
+	rm, ok := model.(llm.Routed)
+	if !ok {
+		return decode.Program{}, nil, nil, fmt.Errorf("calib: the model has no mixture of experts layers")
+	}
+	o := opts
+	o.Seq, o.Cache, o.Paged, o.LastRow, o.KVOnly, o.Hidden, o.HeadRows = q, cache, 0, false, false, false, nil
+	o.Backend = ""
+	plan, err := llm.PlanRouted(model, o, math.MaxInt64)
+	if err != nil {
+		return decode.Program{}, nil, nil, err
+	}
+	h, err := experts.OpenHostWith(host, rm.ExpertShape(), experts.Placement{Unwired: true})
+	if err != nil {
+		return decode.Program{}, nil, nil, err
+	}
+	dir, err := os.MkdirTemp("", "bonsaiai-calib")
+	if err != nil {
+		h.Close()
+		return decode.Program{}, nil, nil, err
+	}
+	// the parts, and the session's program over them: x the first part's, y the last's, the
+	// other inputs and outputs (the caches, the positions) shared by name
+	type part struct {
+		p      *program
+		layer  int // the layer whose experts follow it, -1 for none
+		moeIn  int // the layer whose experts' output it takes, -1 for none
+		closer io.Closer
+	}
+	var parts []part
+	closeAll := func() {
+		for _, pt := range parts {
+			pt.closer.Close()
+		}
+		h.Close()
+		os.RemoveAll(dir)
+	}
+	fail := func(err error) (decode.Program, []linear, func(), error) {
+		closeAll()
+		return decode.Program{}, nil, nil, err
+	}
+	var lins []linear
+	whole := decode.Program{In: map[string][]byte{}, Out: map[string][]byte{}, InShape: map[string][]int{}, OutShape: map[string][]int{}}
+	for i, pp := range plan {
+		path := filepath.Join(dir, fmt.Sprintf("p%d.mlpackage", i))
+		po := o
+		po.Start, po.Layers = pp.Start, pp.Layers
+		if _, err := llm.WritePart(path, model, w, po, nil); err != nil {
+			return fail(err)
+		}
+		prog, f, err := milcpu.OpenPackage(path)
+		if err != nil {
+			return fail(err)
+		}
+		p, err := cpuProgram(path, prog)
+		if err != nil {
+			f.Close()
+			return fail(err)
+		}
+		l, err := linears(path)
+		if err != nil {
+			f.Close()
+			return fail(err)
+		}
+		for k := range l { // each part's MIL names are its own: the part's index keeps them apart
+			l[k].x, l[k].y = fmt.Sprintf("%d/%s", i, l[k].x), fmt.Sprintf("%d/%s", i, l[k].y)
+		}
+		lins = append(lins, l...)
+		pt := part{p: p, layer: -1, moeIn: -1, closer: f}
+		for name := range p.OutShape {
+			if n, ok := strings.CutPrefix(name, "moe_logits_"); ok {
+				fmt.Sscan(n, &pt.layer)
+			}
+		}
+		for name := range p.InShape {
+			if n, ok := strings.CutPrefix(name, "moe_o_"); ok {
+				fmt.Sscan(n, &pt.moeIn)
+			}
+		}
+		for name, sh := range p.InShape {
+			if name == "x" && i > 0 || strings.HasPrefix(name, "moe_o_") {
+				continue
+			}
+			if b, ok := whole.In[name]; ok && len(b) == len(p.In[name]) {
+				p.In[name] = b // one buffer for the inputs every part takes
+				continue
+			}
+			whole.In[name], whole.InShape[name] = p.In[name], sh
+		}
+		parts = append(parts, pt)
+	}
+	for i, pt := range parts {
+		for name, sh := range pt.p.OutShape {
+			if name == "y" && i < len(parts)-1 || strings.HasPrefix(name, "moe_") {
+				continue
+			}
+			whole.Out[name], whole.OutShape[name] = pt.p.Out[name], sh
+		}
+	}
+	sh := rm.ExpertShape()
+	H, E, K := sh.Hidden, sh.Experts, sh.TopK
+	routing := rm.Routing()
+	runExperts := func(layer int, xs, logits, out []byte) error {
+		rows := len(xs) / (2 * H)
+		x, y, idx, wt := make([][]float32, rows), make([][]float32, rows), make([][]int, rows), make([][]float32, rows)
+		lg := make([]float32, E)
+		for r := range rows {
+			x[r], y[r], idx[r], wt[r] = make([]float32, H), make([]float32, H), make([]int, K), make([]float32, K)
+			vecops.F16ToF32(x[r], xs[2*r*H:2*(r+1)*H])
+			vecops.F16ToF32(lg, logits[2*r*E:2*(r+1)*E])
+			routing.Choose(lg, h.ChoiceBias(layer), idx[r], wt[r])
+		}
+		if err := h.Run(layer, x, idx, wt, y); err != nil {
+			return err
+		}
+		for r := range rows {
+			vecops.F32ToF16(out[2*r*H:2*(r+1)*H], y[r])
+		}
+		return nil
+	}
+	whole.Run = func() error {
+		for i, pt := range parts {
+			if i > 0 {
+				copy(pt.p.In["x"], parts[i-1].p.Out["y"])
+			}
+			if pt.moeIn >= 0 {
+				prev := parts[i-1].p
+				n := fmt.Sprint(pt.moeIn)
+				if err := runExperts(pt.moeIn, prev.Out["moe_x_"+n], prev.Out["moe_logits_"+n], pt.p.In["moe_o_"+n]); err != nil {
+					return err
+				}
+			}
+			var mo milcpu.Options
+			if trace != nil {
+				prefix := fmt.Sprintf("%d/", i)
+				mo.Trace = func(op, name string, m, r float32) { trace(op, prefix+name, m, r) }
+			}
+			if err := pt.p.Run(mo); err != nil {
+				return fmt.Errorf("calib: part %d: %w", i, err)
+			}
+		}
+		return nil
+	}
+	return whole, lins, closeAll, nil
+}
+
+// RoutedCPU is a mixture of experts model on the CPU's float32 (routedCPU, a token a call over a
+// cache of cache tokens): a reference for its programs on an NPU with the same experts.
+func RoutedCPU(model llm.Model, w llm.Weights, opts llm.Options, host *experts.HostRecord, cache int) (decode.Program, func(), error) {
+	p, _, done, err := routedCPU(model, w, opts, host, 1, cache, nil)
+	return p, done, err
+}

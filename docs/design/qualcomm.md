@@ -50,6 +50,12 @@ The entry point for what running on Snapdragon's NPU has taught us: its specific
 - LFM3-1.7B does not hold 4 bit weights: its MLP in int4 by row KL 1.99, g128 0.68, one layer alone 0.08. Its weights are already near Gaussian and a Hadamard rotation does not help. The output layer alone in int4: KL 0.015 → 0.035 and no faster
 - One layer's error is 2e-4 in fp16 and 3.5e-4 in int8 and int4: the HTP's arithmetic, not the encoding
 
+- gpt-oss-20b's residual reaches 41540 (layer 6's experts' output on a prompt's first token). Two of the HTP's fp16 operations then fail, found by comparing each part with the CPU interpreter (`TestPartsAgainstCPU`: `BONSAIAI_TEST_QNN_PARTS_OUTLIER`, `_QK`, `_CAUSAL`, `_EXTRA` for values inside):
+  - The norms' guard x / (max|x| + c): the HTP divides 128 rows by a reciprocal, 1/41536 is under fp16's normal range, and the row became NaN (from about 20000; one row of a program of 1 token held). Lowered as x · rsqrt(d) · rsqrt(d)
+  - The attention's exp of scores masked by -1e4: Inf once q and k were large (spreads of 4 and 20), so l and o NaN. Lowered as exp(max(x, -64)), the same in fp16
+  - Both for gpt-oss alone (`qnnlower.RootDivide`, by the programs' metadata or, for the attention and mass programs, which have none, their description's title), so that no other model's compiled programs change; its compile cache key takes it (`rootdivide`)
+  - Before them, a prompt read in one call wrote NaN into the caches and the answer was tokens repeated; a program of 1 token a call was right ("The capital of Japan is" → " Tokyo.")
+
 ## 4. Fast and slow operations
 
 HNRD gives no time by operation, so these are the times of graphs cut after N operations (`qnnlower.CutOps`) and `internal/qnn`'s tests, with burst or RPC polling.
@@ -74,6 +80,49 @@ HNRD gives no time by operation, so these are the times of graphs cut after N op
 
 - Quantized weights with fp16 activations pay only at the compiler's optimization level 3. The integer path gains from it too (LFM3-1.7B's short answer 36.4 → 42.9–44.1 tokens/s)
 - Programs over short chunks beat one program reading a large chunk: the shortest is 512 (`GraphNPU.ShortestChunk`: 8192 alone 11.1, from 512 15.3 tokens/s; 256 the same)
+
+### A mixture of experts: the chosen expert's weights (2026-12-03)
+
+The host picks a token's experts (llm.Routed), so the HTP must read weights it learns of at run time. With the stock HTP of HNRD 2.41 (no DSP code of our own) none of the ways reads them at the speed of weights held in a graph. LFM2-8B-A1B's shape: an expert is a SwiGLU of 2048 × 1792 (11 MB in int8), 4 of 32 a token; one row (a generated token), optimization 3, RPC polling (`internal/qnn` `TestDynamicExperts`, `TestSwitchedExperts`).
+
+| A layer's 4 experts (44 MB of int8) | 1 row | 16 rows | Note |
+|---|---|---|---|
+| Held in the graph (int8 a scale a row, fp16 activations) | 0.92 ms | 1.22 ms | Every expert a graph of its own, or graphs of every choice: not a way |
+| Held in the graph, fp16 | 1.00 ms | 1.11 ms | |
+| Inputs in shared memory, int8, 16 bit activations | 2.45 ms | 2.68 ms | Repacked every call, it seems (16–18 GB/s) |
+| Inputs in shared memory, fp16 | 5.22 ms | 5.37 ms | |
+| Inputs, int8 `Dequantize`d to fp16 first | 10.9 ms | 12.2 ms | |
+| Inputs, int8, fp16 activations | — | — | Finalize took 13 min at 16 rows |
+| Every expert in the graph, the chosen one by `Gather` (16 bit activations) | 4.63 ms | 5.94 ms | Slower than inputs |
+| The same, fp16 activations | 3.96 s | 63 s | A path off the HTP's |
+| CPU, MXFP4 (`experts.Host`, NEON, 8+ cores) | 0.29–0.40 ms | | 22 layers 6.3–8.9 ms a token; 128 rows a layer 10.5–11.9 ms with I8MM (SMMLA), 21–27 without (`TestHostTimeLFM2`) |
+
+One expert picked from E held in the graph: the candidates' outputs chosen by `ElementWiseEqual` on the expert's number (an input) and `ElementWiseSelect`.
+
+| Graph option | E 8 | E 32 |
+|---|---|---|
+| One expert alone (the floor) | 0.33 ms | 0.35 ms |
+| Every expert summed (all read) | 1.76 ms | 6.14 ms |
+| `ENABLE_PREDICATION` (19) | 0.82 ms | 2.01 ms |
+| Neither, or `ENABLE_SWITCHED_OPS` (23) alone | `MEM_ALLOC` at finalize | |
+
+A prompt's rows (2026-12-03, `TestDynamicExperts` QV_HIK, QV_ROWS): every expert held in the graph, static int8.
+
+| A layer's experts for a prompt's call | HTP | CPU (MXFP4, I8MM) |
+|---|---|---|
+| All 32 on all 128 rows, weighted (dense: a row uses 4) | 17.2 ms (fp16 activations), 24.7 ms (16 bit) | 10.5–11.9 ms |
+| All 32 on 256 rows | 36.9 ms, 29.9 ms | |
+| One expert on 16 / 32 / 64 / 128 rows (fp16 activations) | 0.46 / 0.73 / 0.54 / 2.70 ms | |
+| The same, 16 bit activations | 0.33 / 0.60 / 0.59 / 1.36 ms | |
+
+- Dense loses to the CPU: 7/8 of its work is for experts a row did not choose
+- A graph an expert on its rows gathered: 128 rows (16 an expert) 11–15 ms a layer, the CPU's; 512 rows (64 an expert, a wave of 4 chunks) about 18 ms against the CPU's 44. It would hold the experts again in int8 on the NPU (7.75 GB for LFM2-8B-A1B, 704 graphs) beside the CPU's MXFP4: not taken
+
+- Predication skips the weights of the experts not chosen, but each skipped candidate still costs about 53 µs: LFM2-8B-A1B's 4 of 32 would take about 8 ms a layer
+- `ENABLE_SWITCHED_OPS` (QAIRT 2.52, HTP API 5.52: "candidate ops ... differ only in their const inputs (e.g. per-expert weights) ... only one candidate is selected and executed at runtime", for mixtures of experts) is taken with predication but changed nothing (0.89 ms at E 8); the graph's form it looks for is not documented
+- `If` runs on QNN's CPU backend alone; `QMoE` (op set 2.15) on no backend
+- The fast mixtures of experts on Hexagon published (EStream arXiv 2609.06551, llama.cpp's Hexagon backend with gpt-oss-20b at 18.4 tokens/s, MixMoMo, BigMoMo) all run DSP code of their own (FastRPC skels: an expert's address computed on the DSP and its tiles moved by DMA into the VTCM). HNRD takes none, and on Windows such code needs test signing. EStream's own baseline of a QNN graph an expert, switched at run time, is 6–21 times slower than it
+- So the experts run on the CPU in MXFP4 (`llm.ConvertRoutedGraph`, `experts.WriteMXFP4File`); the parts (convolutions, attention, routers) on the HTP
 
 ## 5. The lowering's rules (`internal/qnn/qnnlower`)
 
@@ -127,6 +176,8 @@ HNRD gives no time by operation, so these are the times of graphs cut after N op
 | KL against fp16 | 0.015 | |
 
 int8 weights with 16 bit activations, `paged.Single`, optimization 3, polling.
+
+LFM2-8B-A1B (a mixture of experts, its experts on the CPU: [moe.md](moe.md)): short answers 42.7–48.1 tokens/s, 32.7–35.3 after a prompt of 5753 tokens read in 17.5–17.9 s, the parts in int8 with 16 bit activations (2026-12-03).
 
 ## 10. Not taken, not done
 

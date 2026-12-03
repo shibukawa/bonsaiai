@@ -295,7 +295,18 @@ func (t *tier) loadPaged(ctx context.Context, c *Chain, man *llm.Manifest) error
 	if err != nil {
 		return err
 	}
-	for _, r := range man.Smaller {
+	smaller := man.Smaller
+	if llm.HasSinks(man) {
+		// the shorter chunks' programs in the model's form, which give the maximum and sum of
+		// exps the session adds the heads' sinks with (llm.SinkSmallerExt); the form for a chunk
+		// holding the whole sequence (paged.Single) gives neither (m 0, l 1)
+		sm, err := llm.ReadSinkSmaller(man.Attention.Path)
+		if err != nil {
+			return err
+		}
+		smaller = sm
+	}
+	for _, r := range smaller {
 		// a shorter chunk's program the NPU does not take all of is left out: the host's
 		// cache stays in the next chunk that has one (decode.Program.Smaller)
 		sa, err := loadAttention(ctx, c, r.Path)

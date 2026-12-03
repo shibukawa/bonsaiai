@@ -69,6 +69,7 @@ var Keys = map[string]string{
 	"moe.prefill-min-rows": "N: minimum rows an expert takes in a prefill batch to run on the Neural Engine (24)",
 	"moe.min-ratio":        "R: skips trailing routed experts whose weight is below R times the top expert's",
 	"mxfp4.bench":          "LAYERS: the layers TestTokenTime times; cache or wake: runs that benchmark (internal/mxfp4's tests)",
+	"mxfp4.spin":           "US: an idle worker of the host's experts polls this long for the next run before it sleeps (0)",
 }
 
 var warned sync.Map

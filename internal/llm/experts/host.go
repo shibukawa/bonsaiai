@@ -32,6 +32,9 @@ import (
 // empty) and the norm before it (hidden), its weight plus NormOffset (1 for a zero centered norm),
 // from which the host guesses the next layer's experts (prefetcher); gpt-oss's records have none
 // and the names are gpt-oss's.
+//
+// ChoiceBias names a bias of the layer (experts) added to the scores to choose the experts and
+// not to weigh them (LFM2-MoE's expert_bias, experts.Routing.Bias), none when empty.
 type MXFP4 struct {
 	GateUpBlocks string  `json:"gate_up_blocks"`
 	GateUpScales string  `json:"gate_up_scales"`
@@ -43,6 +46,7 @@ type MXFP4 struct {
 	RouterBias   string  `json:"router_bias,omitempty"`
 	Norm         string  `json:"norm,omitempty"`
 	NormOffset   float64 `json:"norm_offset,omitempty"`
+	ChoiceBias   string  `json:"choice_bias,omitempty"`
 }
 
 // ActGptOss is gpt-oss's gated unit: the gate clamped to Limit, the up to ±Limit,
@@ -71,6 +75,7 @@ type HostRecord struct {
 type hostLayer struct {
 	gw, ge, dw, de []byte // every expert's blocks and scales, mapped
 	gb, db         []float32
+	cb             []float32 // the bias of the choice (MXFP4.ChoiceBias), nil for none
 	// the same four tensors in their file, for reading an expert's ranges whole (Host.readIn)
 	src [4]io.ReaderAt
 	// seen is, by expert, when its ranges were last found in memory or read (Host.fresh), in
@@ -222,6 +227,9 @@ func OpenHostWith(rec *HostRecord, sh Shape, p Placement) (*Host, error) {
 		if hl.gb, err = floats(n.GateUpBias, E*2*I); err == nil {
 			hl.db, err = floats(n.DownBias, E*H)
 		}
+		if err == nil {
+			hl.cb, err = floats(n.ChoiceBias, E)
+		}
 		if err != nil {
 			h.Close()
 			return nil, err
@@ -285,6 +293,15 @@ func OpenHostWith(rec *HostRecord, sh Shape, p Placement) (*Host, error) {
 		h.warm.Wait()
 	}
 	return h, nil
+}
+
+// ChoiceBias is layer's bias of the choice of its experts (MXFP4.ChoiceBias), nil for none:
+// experts.Routing.Choose's bias.
+func (h *Host) ChoiceBias(layer int) []float32 {
+	if hl := h.layers[layer]; hl != nil {
+		return hl.cb
+	}
+	return nil
 }
 
 // prefault touches every page of the experts in the background: the first touch of a page a

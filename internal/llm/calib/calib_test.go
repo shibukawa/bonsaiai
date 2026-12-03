@@ -2,12 +2,14 @@ package calib
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/shibukawa/bonsaiai/internal/llm"
 	_ "github.com/shibukawa/bonsaiai/internal/llm/archs"
+	"github.com/shibukawa/bonsaiai/internal/llm/experts"
 	"github.com/shibukawa/bonsaiai/internal/tokenizer"
 )
 
@@ -48,6 +50,57 @@ func TestMeasure(t *testing.T) {
 		format = "int8"
 	}
 	r, err := Measure(context.Background(), mdl, w, llm.Options{Format: format, Params: map[string]string{}}, seqs, 2, os.Stderr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range r.Names() {
+		l := r.Linears[n]
+		t.Logf("%-60s in %9.3f (rms %7.3f, %6.0fx) out %9.3f", n, l.In, l.InRMS, l.In/l.InRMS, l.Out)
+	}
+}
+
+// TestMeasureRouted calibrates a mixture of experts checkpoint (BONSAIAI_TEST_CALIB_DIR) with its
+// experts in MXFP4 from the conversion's file (BONSAIAI_TEST_CALIB_EXPERTS: llm.ConvertRoutedGraph's),
+// int8 but the routers (feed_forward.gate=fp16), BONSAIAI_TEST_CALIB_TOKENS of each text (256).
+func TestMeasureRouted(t *testing.T) {
+	dir, ex := os.Getenv("BONSAIAI_TEST_CALIB_DIR"), os.Getenv("BONSAIAI_TEST_CALIB_EXPERTS")
+	if dir == "" || ex == "" {
+		t.Skip("BONSAIAI_TEST_CALIB_DIR or BONSAIAI_TEST_CALIB_EXPERTS not set")
+	}
+	a, mdl, err := llm.LoadConfig(filepath.Join(dir, "config.json"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rm, ok := mdl.(llm.Routed)
+	if !ok {
+		t.Fatalf("%s is not a mixture of experts", dir)
+	}
+	weights := filepath.Join(dir, "model.safetensors")
+	if _, err := os.Stat(weights + ".index.json"); err == nil {
+		weights += ".index.json"
+	}
+	w, err := llm.OpenWeights(weights, a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	tok, err := tokenizer.Load(filepath.Join(dir, "tokenizer.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tokens := 256
+	if v := os.Getenv("BONSAIAI_TEST_CALIB_TOKENS"); v != "" {
+		fmt.Sscan(v, &tokens)
+	}
+	seqs, err := Seqs(tok, tokens)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := &experts.HostRecord{Checkpoint: ex, Layers: map[int]experts.MXFP4{}, Act: experts.Act{Kind: experts.ActSiLU}}
+	for _, l := range rm.RoutedLayers() {
+		host.Layers[l] = experts.MXFP4Names(l, rm.ExpertNames(l).Bias != "")
+	}
+	r, err := MeasureRouted(context.Background(), mdl, w, llm.Options{Format: "int8", FormatFor: []string{"feed_forward.gate=fp16"}, Params: map[string]string{}}, host, seqs, 2, os.Stderr)
 	if err != nil {
 		t.Fatal(err)
 	}
