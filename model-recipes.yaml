@@ -1090,7 +1090,9 @@ models:
       convert:
         text_format: int8
         dit_format: int8
-        group: 4
+        # 7 blocks a program: four contexts of the DiT to load where 4 blocks made seven (the driver
+        # makes a context in about 1.1 s whatever is in it, 1.7 s with 7 blocks' weights)
+        group: 7
         qchunk: 512
         # every aspect ratio from one export: the DiT over 4096 rows for the sizes of about a
         # megapixel (3995 to 4096 patches, the rows past them masked out of the self-attention at

@@ -112,13 +112,16 @@ func TestLinearForms(t *testing.T) {
 				st, _ := g.ParamU32s("stride", "st", []uint32{1, 1})
 				pd, _ := g.ParamU32sShaped("pad_amount", "pd", []uint32{2, 2}, []uint32{0, 0, 0, 0})
 				err = g.Node("conv", "Conv2d", []Param{st, pd}, []*Tensor{in, wtn}, []*Tensor{out})
-			case "conv-a16w8", "conv-a8w8":
-				bits := 16
+			case "conv-a16w8", "conv-a8w8", "conv-a8w8o16":
+				bits, obits := 16, 16
 				if form == "conv-a8w8" {
+					bits, obits = 8, 8
+				}
+				if form == "conv-a8w8o16" {
 					bits = 8
 				}
 				xq := act("xq", xd, bits, 5)
-				yq := act("yq", yd, bits, 6)
+				yq := act("yq", yd, obits, 6)
 				st, _ := g.ParamU32s("stride", "st", []uint32{1, 1})
 				pd, _ := g.ParamU32sShaped("pad_amount", "pd", []uint32{2, 2}, []uint32{0, 0, 0, 0})
 				if err = g.Node("q", "Quantize", nil, []*Tensor{in}, []*Tensor{xq}); err == nil {
