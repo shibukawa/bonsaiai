@@ -131,10 +131,19 @@ type (
 	}
 )
 
-// partWriter lays out the tensors' bytes after the header, each from a multiple of 8.
+// partWriter lays out the tensors' bytes after the header, each from a multiple of 8. Tensors of
+// the same bytes in a file read lazily (a graph's initializer and a node's attribute of one
+// buffer: TensorFlow Lite's) are written once, their references the same.
 type partWriter struct {
 	data [][]byte
 	at   int // the offset in the data section of the next tensor
+	seen map[lazyKey]int
+}
+
+// lazyKey is where a lazy tensor's bytes lie: their first byte's address and their length.
+type lazyKey struct {
+	p *byte
+	n int
 }
 
 func (w *partWriter) tensor(t *Tensor) (tensorRef, error) {
@@ -145,6 +154,17 @@ func (w *partWriter) tensor(t *Tensor) (tensorRef, error) {
 	r := tensorRef{Type: typ, Shape: slices.Clone(t.Shape), Off: w.at, Size: len(raw)}
 	if r.Shape == nil {
 		r.Shape = []int{}
+	}
+	if t.Lazy() && len(raw) > 0 {
+		k := lazyKey{&raw[0], len(raw)}
+		if off, ok := w.seen[k]; ok {
+			r.Off = off
+			return r, nil
+		}
+		if w.seen == nil {
+			w.seen = map[lazyKey]int{}
+		}
+		w.seen[k] = w.at
 	}
 	w.data = append(w.data, raw)
 	w.at = align8(w.at + len(raw))
