@@ -73,6 +73,9 @@ inline aie::vector<int8_t, 8 * PR> codes_at(const blk_t *A, int u) {
 
 // c[0:32] += W * x[0:KT]
 inline void accumulate(const blk_t *A, const bf *x, float *c) {
+#ifdef EX_NOCOMPUTE
+  return; // a measurement: the transfers alone
+#endif
   int u = 0;
   for (int row = 0; row < MT; row += PR) {
     acc_t ca;

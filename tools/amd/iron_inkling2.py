@@ -207,7 +207,7 @@ class Inkling2(CausalLM):
     def default_config(cls, weights_path) -> Inkling2Config:
         d = Path(weights_path).parent
         c = ref.Config(json.loads((d / "config.json").read_text()))
-        return Inkling2Config(vocab_size=c.vocab, hidden_size=c.hidden, num_hidden_layers=c.layers,
+        return Inkling2Config(vocab_size=c.unpadded, hidden_size=c.hidden, num_hidden_layers=c.layers,
                               num_attention_heads=c.heads, num_key_value_heads=c.kv_heads, head_dim=c.head_dim,
                               intermediate_size=c.inter, rope_theta=None,
                               max_seq_len=int(min(c.floor, 1 << 20)), eps=c.eps, prefill_chunk=1,

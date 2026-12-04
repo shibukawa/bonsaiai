@@ -3,6 +3,7 @@ package chat
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -35,6 +36,9 @@ type ironSession struct {
 	// the media whose soft tokens each tower last left on the device, by placeholder token.
 	media  func(t int32) (*encoded, int, bool)
 	placed map[int32]int32
+	// softcap is the logits' soft cap the host applies (Softcap): an export's config.json's
+	// final_logit_softcapping (Inkling 2's), 0 for none
+	softcap float64
 	// step is the last decode step's time and chunk the shortest prompt chunk's: a few tokens
 	// run as decode steps when they cost less than a chunk (Qwen3.6's chunk takes 2.2 s however
 	// short, a step 0.17 s), once both have been seen.
@@ -58,6 +62,33 @@ func (s *ironSession) Cache() int {
 	return s.m.Manifest.Config.MaxSeqLen
 }
 func (s *ironSession) Pos() int { return s.pos }
+
+// Softcap is the soft cap of the logits the device leaves to the host (the engine's sampling
+// applies it), or 0.
+func (s *ironSession) Softcap() float64 { return s.softcap }
+
+// exportSoftcap reads final_logit_softcapping from an export's config.json (at the top or in its
+// text_config): Inkling 2's export gives the logits before it, as its Core AI programs do
+// (llm.LogitSoftcap).
+func exportSoftcap(dir string) float64 {
+	raw, err := os.ReadFile(filepath.Join(dir, "config.json"))
+	if err != nil {
+		return 0
+	}
+	var c struct {
+		Softcap float64 `json:"final_logit_softcapping"`
+		Text    *struct {
+			Softcap float64 `json:"final_logit_softcapping"`
+		} `json:"text_config"`
+	}
+	if json.Unmarshal(raw, &c) != nil {
+		return 0
+	}
+	if c.Text != nil && c.Text.Softcap > 0 {
+		return c.Text.Softcap
+	}
+	return c.Softcap
+}
 
 // Stateless: an export whose state is the KV caches written by position (Restartable) goes back
 // to any position.
@@ -413,6 +444,8 @@ func archOf(model string) (string, error) {
 		return "qwen2", nil
 	case "Lfm2Moe":
 		return "lfm2moe", nil
+	case "Inkling2":
+		return "inkling2loop", nil
 	}
 	return "", fmt.Errorf("chat: no chat format for the IRON model %s", model)
 }
@@ -521,7 +554,11 @@ func loadIRON(ctx context.Context, c Config) (*Engine, error) {
 		e.turnEnd = ids[0]
 	}
 	e.markTurns = len(m.Manifest.Checkpoints) > 0 && !m.Manifest.Restartable
-	e.sess = &ironSession{m: m, media: e.media, placed: map[int32]int32{}}
+	sess := &ironSession{m: m, media: e.media, placed: map[int32]int32{}}
+	if arch == "inkling2loop" { // the only export whose logits are before a cap the host applies
+		sess.softcap = exportSoftcap(c.IRON)
+	}
+	e.sess = sess
 	if c.PromptDir != "" {
 		var sizes []int64
 		for _, b := range m.Manifest.Banks {

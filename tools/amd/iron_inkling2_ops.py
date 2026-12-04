@@ -17,6 +17,7 @@ import argparse
 import dataclasses
 import functools
 import math
+import os
 import sys
 from pathlib import Path
 
@@ -765,6 +766,8 @@ def expert_operators(K: int, I: int, q8: bool, gcap: float, ucap: float):
         flags = [f"-DEX_KT={EXT}", f"-DEX_XE={xe}", f"-DEX_GCAP={float(gcap)!r}f", f"-DEX_UCAP={float(ucap)!r}f"]
         if q8:
             flags.append("-DEX_Q8=1")
+        if os.environ.get("BONSAIAI_INKLING_EX_NOCOMPUTE") == "1":  # a measurement: the transfers alone
+            flags.append("-DEX_NOCOMPUTE=1")
         x_t = np.ndarray[(x_len,), np.dtype[bfloat16]]
         common = dict(source_file=str(KERNELS / "inkling2_moe.cc"), include_dirs=[str(kdir), config.cxx_header_path()],
                       compile_flags=flags, object_file_name=f"ink_moe_{int(q8)}_{xe}_{x_len}_{abs(hash((gcap, ucap))) % 10**8}.o")
