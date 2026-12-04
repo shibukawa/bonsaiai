@@ -14,7 +14,6 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/cache"
 	"github.com/shibukawa/bonsaiai/internal/catalog"
 	"github.com/shibukawa/bonsaiai/internal/llm"
-	"github.com/shibukawa/bonsaiai/internal/recipe"
 )
 
 // The slots of a chat model's Core AI exports (Slots, docs/design/self-contained-exports.md).
@@ -106,17 +105,13 @@ func exportChip(chip string) string {
 	return ""
 }
 
-// limitsOf are the chipLimits of chip as its recipe gives them (model-recipes.yaml apple.chips),
+// limitsOf are the chipLimits of chip as models.yaml chips give them,
 // this machine's own (limitsHere) for its chip.
 func limitsOf(chip string) chipLimits {
 	if chip == chipName() {
 		return limitsHere()
 	}
-	f, err := recipe.Builtin()
-	if err != nil {
-		return chipLimits{}
-	}
-	c := f.ChipOf(chip)
+	c := ChipLimits[chip] // models.yaml chips: no recipe read
 	return chipLimits{hold: c.Hold(), wholeSlow: !c.WholePrograms()}
 }
 
@@ -366,9 +361,9 @@ func chatSlots(ctx context.Context, m Model, chip string) (map[string]string, er
 		}
 	}
 	runs := chip != ""
-	if f, err := recipe.Builtin(); err == nil && chip != "" {
+	if chip != "" {
 		_, hostExperts := model.(llm.HostRouted)
-		if _, routed := model.(llm.Routed); routed && !hostExperts && !f.ChipOf(chip).TakesGatherND() {
+		if _, routed := model.(llm.Routed); routed && !hostExperts && !ChipLimits[chip].TakesGatherND() {
 			runs = false // refused on the chip (Prepare)
 		}
 	}

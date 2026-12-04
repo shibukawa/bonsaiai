@@ -3,6 +3,7 @@ package chat
 import (
 	"errors"
 	"fmt"
+	devenv "github.com/shibukawa/bonsaiai/internal/dev"
 	imgaspect "github.com/shibukawa/bonsaiai/internal/imagegen/aspect"
 	"io"
 	"maps"
@@ -15,6 +16,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"testing"
 
 	"github.com/goccy/go-yaml"
 
@@ -89,6 +91,36 @@ func LoadModels(files []string, user bool, log io.Writer) error {
 	return LoadModelsWith(files, nil, user, log)
 }
 
+// AlwaysRecipes makes the definitions read the recipes (model-recipes.yaml) on any machine: the
+// tools that build (bonsaiai-dev) set it.
+var AlwaysRecipes bool
+
+// runsRecipes reports whether the definitions read with the sources read the recipes: a machine
+// that writes back to a source (a builder, store.Builder: it converts what the sources lack), or
+// one whose NPU's exports are not pinned yet (Intel's, Qualcomm's: found by the recipe's keys), or
+// AlwaysRecipes. A reader of AMD's or Apple's NPU converts nothing and takes the exports
+// models.yaml pins, reading what they are from them: model-recipes.yaml is not read at all
+// (docs/design/self-contained-exports.md). BONSAIAI_DEV=recipes reads them all the same.
+func runsRecipes(sources []shared.Source) bool {
+	if AlwaysRecipes || recipesInTests || devenv.On("recipes") {
+		return true
+	}
+	for _, s := range sources {
+		if s.Writeback {
+			return true
+		}
+	}
+	switch HereVendor() {
+	case "amd", "apple":
+		return false
+	}
+	return true
+}
+
+// recipesInTests makes a test binary's definitions read the recipes whatever the machine's NPU,
+// so that the tests are the same on every machine (a test of runsRecipes turns it off).
+var recipesInTests = testing.Testing()
+
 // LoadModelsWith is LoadModels with the definitions of texts read over all the files, in order
 // (an app's models made from flags: ai.Definition).
 func LoadModelsWith(files []string, texts []Definitions, user bool, log io.Writer) error {
@@ -96,7 +128,17 @@ func LoadModelsWith(files []string, texts []Definitions, user bool, log io.Write
 	if err := t.add(Builtin, bonsaiai.ModelsYAML, true); err != nil {
 		return err
 	}
+	var sources []shared.Source
+	hf := true
 	if user {
+		var err error
+		if sources, hf, err = shared.FromEnv(); err != nil {
+			return err
+		}
+	}
+	// a reader's definitions read no recipes, the built-in ones read at the start (init) too
+	t.noRecipes = !runsRecipes(sources)
+	if user && !t.noRecipes {
 		for _, p := range RecipesFiles() {
 			raw, err := os.ReadFile(p)
 			if err != nil {
@@ -142,13 +184,8 @@ func LoadModelsWith(files []string, texts []Definitions, user bool, log io.Write
 	if err != nil {
 		return err
 	}
-	var sources []shared.Source
-	hf := true
 	rules := t.policy
 	if user {
-		if sources, hf, err = shared.FromEnv(); err != nil {
-			return err
-		}
 		env, err := policyFromEnv()
 		if err != nil {
 			return err
@@ -156,6 +193,7 @@ func LoadModelsWith(files []string, texts []Definitions, user bool, log io.Write
 		rules = append(rules, env...)
 	}
 	Catalog, Categories, Aliases, ModelFiles, Policy = catalog, categories, aliases, t.files, rules
+	ChipLimits = t.chips
 	recipe.Set(t.recipeFile)
 	resolved.Store(t)
 	HubPush, HubPushFile = t.hubPush, t.hubFile
@@ -334,6 +372,9 @@ type tableFile struct {
 	Cache      any                       `yaml:"cache"`
 	// Policy are items of the model policy (+nsfw, -license:non-commercial), read before PolicyEnv's.
 	Policy []string `yaml:"policy"`
+	// Chips are what some chips' Neural Engines take less of (Chips): a file over another changes
+	// the chips it names.
+	Chips map[string]recipe.Chip `yaml:"chips"`
 	// Hub is where bonsaiai-dev models hf push puts the conversions (docs/prebuilt.md 4.6).
 	Hub *struct {
 		// Push is the namespace on Hugging Face (an account or an organization): the
@@ -378,8 +419,11 @@ type table struct {
 	recipeLayers []*recipe.File
 	recipeFile   *recipe.File
 	policy       []Rule // the files' policy
-	hubPush      string // hub.push of the last file that gives it
-	hubFile      string // that file
+	chips        map[string]recipe.Chip
+	// noRecipes reads no recipes (runsRecipes false): the definitions as models.yaml gives them
+	noRecipes bool
+	hubPush   string // hub.push of the last file that gives it
+	hubFile   string // that file
 }
 
 func newTable(log io.Writer) *table {
@@ -435,6 +479,15 @@ func (t *table) add(name string, raw []byte, builtin bool) error {
 			}
 			t.warn(name, "%s is not read by this version of bonsaiai yet (docs/model-table.md); skipped", key)
 		}
+	}
+	for chip, c := range f.Chips {
+		if !slices.Contains(Chips, chip) {
+			return fmt.Errorf("chat: %s: chips %q is not one of %s", name, chip, strings.Join(Chips, ", "))
+		}
+		if t.chips == nil {
+			t.chips = map[string]recipe.Chip{}
+		}
+		t.chips[chip] = c
 	}
 	if len(f.Policy) > 0 {
 		if builtin {
@@ -674,8 +727,12 @@ func (t *table) build() ([]Model, []Category, map[string]string, error) {
 	var errs []error
 	var catalog []Model
 	byName := map[string]bool{}
-	recipes, err := t.recipes()
-	if err != nil {
+	var recipes *recipe.File
+	var err error
+	if t.noRecipes {
+		// a run of pinned exports: the recipes are a build's (docs/design/self-contained-exports.md)
+		recipes = &recipe.File{Version: 1, Models: map[string]recipe.Model{}}
+	} else if recipes, err = t.recipes(); err != nil {
 		return nil, nil, nil, err
 	}
 	t.recipeFile = recipes

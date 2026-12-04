@@ -86,6 +86,13 @@ The run-time reads of the recipe, and what replaces each:
 
 Order: the rest of the Core AI kinds one at a time (a `RegisterSlots` each, then their pins in `models.yaml`), then AMD, and last the test below.
 
+### Readers read no recipes (2026-12-04)
+
+On a machine that writes back to no source (a reader: it converts nothing) whose NPU is AMD's or Apple's, reading models.yaml does not read `model-recipes.yaml` (`chat.runsRecipes`). A run is decided by the pins and the exports alone. A machine with a source written back to (a builder), an NPU whose exports are not pinned yet (Intel, Qualcomm), `bonsaiai-dev` (`chat.AlwaysRecipes`) and `BONSAIAI_DEV=recipes` read them as before.
+
+- What a run needs moved to models.yaml: the Mac chips' limits (`chips`, the recipes' `apple.chips` before). A build gets them from `chat` (`recipe.ModelsChips`), and the fingerprints hold the same values
+- `BONSAIAI_DEV=norecipe` tells a parse of the built-in recipes (`recipe.Builtin`) too: none in a run of an AMD reader
+
 ### AMD (implemented 2026-12-03)
 
 AMD's NPU finds and fetches a pinned export by its name and pin (folder and digest) alone, and reads no recipe. Its exports already describe themselves in `manifest.json` and `model.json` (the graphs, the formats, MOSS's `group`, the embedding's `seqs`), so no `build` section is added yet (adding one changes the `tools/amd` hash, and every version and pin would be raised again).

@@ -67,12 +67,14 @@ type Apple struct {
 	Code    Strings `yaml:"code"`
 	Convert Convert `yaml:"convert"`
 	Finish  []Step  `yaml:"finish"`
-	// Chips are what some chips' Neural Engines take less of (the file's alone).
-	Chips map[string]Chip `yaml:"chips"`
+	// Chips are what some chips' Neural Engines take less of: models.yaml's chips (a run reads
+	// them too), set by Builtin from the embedded models.yaml and by internal/chat from the
+	// definitions read; not a field of a recipes file.
+	Chips map[string]Chip `yaml:"-"`
 }
 
 // Chip is what a chip's Neural Engine takes less of than the later chips', which changes what the
-// chat models are converted into for it (model-recipes.yaml apple.chips).
+// chat models are converted into for it and how a run loads them (models.yaml chips).
 type Chip struct {
 	// HoldMiB is the programs' weights loaded together past which every call slows down, 0 for
 	// no such limit.
@@ -92,6 +94,18 @@ func (c Chip) WholePrograms() bool { return c.Whole == nil || *c.Whole }
 
 // TakesGatherND reports whether the chip's Neural Engine takes gather_nd.
 func (c Chip) TakesGatherND() bool { return c.GatherND == nil || *c.GatherND }
+
+// ModelsChips are the chips of a definitions file (models.yaml's chips), the chips' entries of
+// apple.chips a build reads.
+func ModelsChips(raw []byte) (map[string]Chip, error) {
+	var f struct {
+		Chips map[string]Chip `yaml:"chips"`
+	}
+	if err := yaml.Unmarshal(raw, &f); err != nil {
+		return nil, fmt.Errorf("recipe: models.yaml chips: %w", err)
+	}
+	return f.Chips, nil
+}
 
 // ChipOf is chip's entry of apple.chips, the zero Chip (everything taken) for one not there.
 func (f *File) ChipOf(chip string) Chip { return f.Apple.Chips[chip] }
@@ -367,7 +381,15 @@ var (
 
 // Builtin is the embedded model-recipes.yaml.
 func Builtin() (*File, error) {
-	builtinOnce.Do(func() { builtin, builtinErr = Parse("model-recipes.yaml", bonsaiai.RecipesYAML) })
+	builtinOnce.Do(func() {
+		if devenv.On("norecipe") {
+			// the built-in file parsed: a reader of pinned exports parses none (chat.runsRecipes)
+			fmt.Fprintf(os.Stderr, "%s norecipe: the recipes read at\n%s", devenv.Env, callers())
+		}
+		if builtin, builtinErr = Parse("model-recipes.yaml", bonsaiai.RecipesYAML); builtinErr == nil {
+			builtin.Apple.Chips, builtinErr = ModelsChips(bonsaiai.ModelsYAML)
+		}
+	})
 	return builtin, builtinErr
 }
 

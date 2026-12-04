@@ -151,16 +151,14 @@ func indexNames(index string) (map[string]bool, error) {
 // (docs/design/llm-qwen.md). The cache is about 4 GiB.
 var compileCacheBytes int64 = 7 << 29 // 3.5 GiB
 
-// chipRecipe is the machine's chip's entry of model-recipes.yaml apple.chips: what its Neural
-// Engine takes less of (the M1 Pro, Max and Ultra, with the same Neural Engine, are taken to be
-// the M1; not measured). The zero recipe.Chip, everything taken, for another chip.
-func chipRecipe() recipe.Chip {
-	f, err := recipe.Builtin()
-	if err != nil {
-		return recipe.Chip{}
-	}
-	return f.ChipOf(chipName())
-}
+// ChipLimits are what some chips' Neural Engines take less of (models.yaml chips, the definitions
+// read: a run reads them, not the recipes).
+var ChipLimits map[string]recipe.Chip
+
+// chipRecipe is the machine's chip's entry of models.yaml chips: what its Neural Engine takes less
+// of (the M1 Pro, Max and Ultra, with the same Neural Engine, are taken to be the M1; not
+// measured). The zero recipe.Chip, everything taken, for another chip.
+func chipRecipe() recipe.Chip { return ChipLimits[chipName()] }
 
 // neuralEngineHold is what the machine's Neural Engine holds of the programs loaded together
 // before every call slows down about 12 times, as if parts were loaded again on each, 0 for no

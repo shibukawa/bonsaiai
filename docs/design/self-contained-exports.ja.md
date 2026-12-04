@@ -86,6 +86,13 @@
 
 進める順は次のとおり。残りの Core AI の種類を一つずつ (それぞれ `RegisterSlots` を書き、`models.yaml` で固定する)、次に AMD、最後に下のテストを足す。
 
+### 読む側はレシピを読まない (2026-12-04)
+
+ソースに書き戻さない機械 (読む側: 何も変換しない) で、NPU が AMD か Apple のものなら、models.yaml を読むときに `model-recipes.yaml` を読まない (`chat.runsRecipes`)。実行は固定と書き出しだけで決まる。書き戻すソースがある機械 (作る側)、まだ固定のない NPU (Intel、Qualcomm)、`bonsaiai-dev` (`chat.AlwaysRecipes`)、`BONSAIAI_DEV=recipes` は今までどおり読む。
+
+- 動かすときに要るものは models.yaml に移した: Mac のチップの制限 (`chips`、前はレシピの `apple.chips`)。作るときは `chat` がこれをレシピに渡し (`recipe.ModelsChips`)、指紋も同じ値になる
+- `BONSAIAI_DEV=norecipe` は組み込みのレシピを読んだ (`recipe.Builtin`) ことも言う。AMD の読む側の実行で 0 回
+
 ### AMD (2026-12-03 に実装)
 
 AMD の NPU は、固定した書き出しを名前と固定 (フォルダと digest) だけで探して取り、レシピを読まない。書き出しは今も自分の形を `manifest.json` と `model.json` に持っているので (グラフ、形式、MOSS の `group`、埋め込みの `seqs`)、`build` の節はまだ足していない (足すと `tools/amd` の hash が変わり、全部の版と固定を上げ直すことになる)。

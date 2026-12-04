@@ -126,3 +126,52 @@ func TestAMDPinnedWithoutRecipe(t *testing.T) {
 		t.Errorf("parts %+v", parts)
 	}
 }
+
+// A reader of AMD's or Apple's NPU (no source written back to) reads no recipes: its definitions
+// have none merged (no recipe, no AMD arguments, no versions of the recipes'), and still name the
+// export each machine runs (AMDRunName). A builder, another NPU, or AlwaysRecipes reads them.
+func TestReaderReadsNoRecipes(t *testing.T) {
+	defer func(f func() string) { HereVendor = f }(HereVendor)
+	recipesInTests = false
+	defer func() { recipesInTests = true }()
+	reader := []shared.Source{{Store: nil}}
+	builder := []shared.Source{{Writeback: true}}
+	for _, c := range []struct {
+		vendor  string
+		sources []shared.Source
+		always  bool
+		want    bool
+	}{{"amd", reader, false, false}, {"apple", nil, false, false}, {"amd", builder, false, true}, {"intel", reader, false, true}, {"qualcomm", nil, false, true}, {"amd", reader, true, true}} {
+		HereVendor = func() string { return c.vendor }
+		AlwaysRecipes = c.always
+		if got := runsRecipes(c.sources); got != c.want {
+			t.Errorf("%s, %d sources (writeback %v), always %v: reads the recipes %v", c.vendor, len(c.sources), len(c.sources) > 0 && c.sources[0].Writeback, c.always, got)
+		}
+	}
+	AlwaysRecipes = false
+
+	HereVendor = func() string { return "amd" }
+	if _, err := withSources(t, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	f, _ := recipe.Get()
+	if len(f.Models) != 0 {
+		t.Errorf("a reader's recipes: %d models", len(f.Models))
+	}
+	n := 0
+	for _, m := range Catalog {
+		if m.Recipe != "" || len(m.AMDExport) > 0 || m.Targets[cache.AMDTarget] != 0 {
+			t.Errorf("%s: recipe %q, AMD arguments %v, version %d on a reader", m.Name, m.Recipe, m.AMDExport, m.Targets[cache.AMDTarget])
+		}
+		for _, gb := range machines(m) {
+			if len(m.Pins[cache.AMDTarget]) > 0 && m.DeviceFor("amd") != "cpu" && AMDRunName(m.On(gb)) == "" && len(m.Pins[cache.AMDTarget]) == 1 {
+				t.Errorf("%s on %d GB: no export", m.Name, gb)
+			}
+		}
+		n++
+	}
+	if n == 0 || len(ChipLimits) == 0 {
+		t.Fatalf("%d models, chips %v", n, ChipLimits)
+	}
+}
