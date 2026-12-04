@@ -484,4 +484,3 @@ func TestQuantBandwidth(t *testing.T) {
 		})
 	}
 }
-

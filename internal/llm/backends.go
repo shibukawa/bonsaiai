@@ -2,6 +2,8 @@ package llm
 
 import (
 	"fmt"
+	"io"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -35,6 +37,10 @@ type GraphNPU struct {
 	CheckFormats func(Options) error
 	// Target is its size limit of a part (Targets).
 	Target Target
+	// ConvertRouted, when not nil, converts a mixture of experts model (Routed) for it, in place
+	// of ConvertTiers, which takes one for Core AI alone; as ConvertTiers, it returns the path
+	// that loads the whole.
+	ConvertRouted func(a *Arch, model Model, w Weights, out, targetName string, opts Options, log io.Writer) (string, error)
 }
 
 // graphNPUs are the NPUs that compile whole graphs, by their program format (Options.Backend),
@@ -57,8 +63,16 @@ var graphNPUs = []struct {
 }
 
 func init() {
-	for _, g := range graphNPUs {
+	for i, g := range graphNPUs {
 		Targets = append(Targets, g.npu.Target)
+		if g.backend == BackendQNN {
+			// the experts on the CPU in MXFP4, one file beside the programs for all of them
+			// (ConvertRoutedGraph): the HTP takes no expert's weights at run time fast enough
+			graphNPUs[i].npu.ConvertRouted = func(a *Arch, model Model, w Weights, out, targetName string, opts Options, log io.Writer) (string, error) {
+				experts := filepath.Join(filepath.Dir(out), a.Name+a.Rev()+"-experts-mxfp4.safetensors")
+				return ConvertRoutedGraph(a, model, w, out, experts, targetName, opts, log)
+			}
+		}
 	}
 }
 

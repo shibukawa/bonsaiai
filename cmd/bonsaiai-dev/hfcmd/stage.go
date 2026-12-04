@@ -243,6 +243,13 @@ func card(m chat.Model, commit string, man manifest, gated string) string {
 	if targets["coreml"] {
 		tags = append(tags, "coreml", "cpu")
 	}
+	qnn := false
+	for t := range targets {
+		qnn = qnn || qnnGroup(t)
+	}
+	if qnn {
+		tags = append(tags, "qnn", "qualcomm-hexagon")
+	}
 	fmt.Fprintf(&b, "tags: [%s]\n", strings.Join(tags, ", "))
 	if gated != "" {
 		fmt.Fprintf(&b, "extra_gated_prompt: \"%s is gated as %s is: agree to its license (%s) to download it.\"\n", m.Name, m.Repo, m.License.ID)
@@ -274,6 +281,9 @@ func card(m chat.Model, commit string, man manifest, gated string) string {
 	}
 	b.WriteString("\n- `amd-xdna2`: AMD's Ryzen AI NPU (XDNA2: Strix Point and later). The same files on Linux (checked) and on Windows through XRT (not checked yet).\n")
 	b.WriteString("- `coreai`: every Mac with Core AI (macOS 27): compiled on the Mac the first time. `coreai-<chip>`: compiled ahead of time for that Neural Engine (h13g M1, h14g M2, h15g M3, h16g M4, h17g M5, and their c/s/d variants); a Mac without one uses `coreai`.\n")
+	if qnn {
+		b.WriteString("- `qnn-<arch>`: Qualcomm's Hexagon NPU of that HTP (v81: Snapdragon X2), on Windows on Arm: the contexts its driver compiled, with the tables, config.json and the tokenizer, so that the machine downloads neither the checkpoint nor anything else and compiles nothing. A driver that does not take them makes the model itself.\n")
+	}
 	if targets["coreml"] {
 		b.WriteString("- `coreml`: the CPU's programs (Core ML packages, run by bonsaiai's own executor on every OS) with what the run reads beside them (`.onnxpart` files): a machine that runs the model on the CPU needs neither the ONNX file nor its conversion.\n")
 	}
@@ -292,6 +302,8 @@ func what(e manifestEntry) string {
 		return "tables"
 	case e.Kind == chat.CoreMLKind:
 		return "Core ML package (the CPU)"
+	case e.Kind == chat.QNNPrebuiltKind:
+		return "package for Qualcomm's Hexagon NPU (" + strings.TrimPrefix(e.Target, "qnn-") + ")"
 	case strings.HasPrefix(e.Kind, "iron-"):
 		return "export for AMD's NPU (IRON)"
 	}

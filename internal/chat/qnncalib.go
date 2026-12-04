@@ -89,7 +89,20 @@ func calibrateQNN(ctx context.Context, tokPath, out string, model llm.Model, w l
 		if log != nil {
 			fmt.Fprintf(log, "measuring the activations' ranges for the Hexagon NPU's integer path on the CPU; this takes a few minutes\n")
 		}
-		if r, err = calib.Measure(ctx, model, w, opts, seqs, cal.Margin, log); err != nil {
+		if _, routed := model.(llm.Routed); routed {
+			// its experts on the CPU from the conversion's file, which its manifest names
+			man, err := llm.ReadManifest(strings.TrimSuffix(out, ".mlpackage") + ".parts.json")
+			if err != nil {
+				return err
+			}
+			if man.Experts == nil || man.Experts.Host == nil {
+				return fmt.Errorf("chat: %s's experts are not the host's", out)
+			}
+			r, err = calib.MeasureRouted(ctx, model, w, opts, man.Experts.Host, seqs, cal.Margin, log)
+		} else {
+			r, err = calib.Measure(ctx, model, w, opts, seqs, cal.Margin, log)
+		}
+		if err != nil {
 			return err
 		}
 		b, err := json.MarshalIndent(r, "", "\t")

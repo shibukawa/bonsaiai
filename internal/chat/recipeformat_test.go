@@ -12,8 +12,8 @@ import (
 // embedding, transcribe, and the speech of LFM3-Audio's TTS) has its formats in its recipe, for
 // the Neural Engine and for Intel's NPU, so that none takes the architecture's fallback; the
 // rules of formats some take ride along (gpt-oss's attention and head, Qwen3.6's head). The Hexagon
-// NPU's is the recipe's qualcomm.convert for the models of LFM3 (int8: the HTP's integer path),
-// else its GraphNPU's (fp16), none in a recipe.
+// NPU's is the recipe's qualcomm.convert for the models of LFM3 and gpt-oss-20b (int8: the HTP's
+// integer path; gpt-oss-20b's routers fp16), else its GraphNPU's (fp16), none in a recipe.
 func TestRecipeFormats(t *testing.T) {
 	kinds := []Kind{KindChat, KindDecision, KindEmbed, KindTranscribe, KindSpeech}
 	n := 0
@@ -32,7 +32,7 @@ func TestRecipeFormats(t *testing.T) {
 			}
 		}
 		want := ""
-		if strings.HasPrefix(m.Name, "LFM3-") || strings.HasPrefix(m.Name, "d1-") {
+		if strings.HasPrefix(m.Name, "LFM3-") || strings.HasPrefix(m.Name, "d1-") || m.Name == "gpt-oss-20b" {
 			want = "int8"
 		}
 		if got := RecipeValue(m.Name, m.Repo, llm.BackendQNN, "format"); got != want {
@@ -41,6 +41,9 @@ func TestRecipeFormats(t *testing.T) {
 	}
 	if n < 15 {
 		t.Errorf("%d models checked: the kinds are not the catalog's", n)
+	}
+	if got, want := RecipeList("gpt-oss-20b", "", llm.BackendQNN, "format_for"), []string{"mlp.router=fp16"}; !slices.Equal(got, want) {
+		t.Errorf("gpt-oss-20b: format_for %q for the Hexagon NPU, want %q", got, want)
 	}
 	for name, want := range map[string][]string{"gpt-oss-20b": {"self_attn=lut8r", "lm_head=lut6r"}, "Qwen3.6-35B-A3B": {"lm_head=lut6r"}} {
 		if got := RecipeList(name, "", llm.BackendCoreAI, "format_for"); !slices.Equal(got, want) {

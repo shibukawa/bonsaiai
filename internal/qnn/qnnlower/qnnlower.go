@@ -60,17 +60,17 @@ var CutOps int
 // file (weight.bin) that fn's blob values point into. extra names MIL values computed inside
 // the function to output as well (under their names), to compare them.
 func Lower(g *qnn.Graph, fn *milspec.Function, weights io.ReaderAt, extra ...string) (p *Program, err error) {
-	return lower(g, fn, weights, nil, extra...)
+	return lower(g, fn, weights, nil, false, extra...)
 }
 
 // lower is Lower with the ranges of the linears (RangesFile).
-func lower(g *qnn.Graph, fn *milspec.Function, weights io.ReaderAt, ranges map[string]Range, extra ...string) (p *Program, err error) {
+func lower(g *qnn.Graph, fn *milspec.Function, weights io.ReaderAt, ranges map[string]Range, rootDivide bool, extra ...string) (p *Program, err error) {
 	block := fn.GetBlockSpecializations()[fn.GetOpset()]
 	if block == nil {
 		return nil, fmt.Errorf("qnnlower: the function has no block for opset %q", fn.GetOpset())
 	}
 	l := &lowerer{
-		g: g, weights: weights, ranges: ranges, mlp: map[string]gatedMLP{}, taps: map[string]convTaps{}, made: map[string]*value{},
+		g: g, weights: weights, ranges: ranges, rootDivide: rootDivide, rootDiv: map[string]bool{}, mlp: map[string]gatedMLP{}, taps: map[string]convTaps{}, made: map[string]*value{},
 		vals: map[string]*value{}, consts: map[string]*milspec.Value{}, alias: map[string]string{}, formed: map[*qnn.Tensor]*value{},
 		outName: map[string]string{},
 		skip:    map[string]bool{}, silu: map[string]string{}, rms: map[string]rmsNorm{}, rmsGamma: map[string]rmsGamma{}, rotate: map[string]string{}, quant: map[string]*milspec.Operation{}, qw: map[string]*value{},
@@ -97,27 +97,30 @@ type value struct {
 }
 
 type lowerer struct {
-	g        *qnn.Graph
-	weights  io.ReaderAt
-	vals     map[string]*value             // MIL values built so far
-	consts   map[string]*milspec.Value     // MIL const operations, built when used as a tensor
-	alias    map[string]string             // identity outputs: the value they pass on
-	outName  map[string]string             // MIL values that are the function's outputs: the output's name
-	skip     map[string]bool               // operations folded into another (silu)
-	silu     map[string]string             // real_div outputs that are x / (1 + exp(-x)): their x
-	quant    map[string]*milspec.Operation // constexpr_blockwise_shift_scale outputs: weights in int8 or int4
-	qw       map[string]*value             // quantized weights built
-	ranges   map[string]Range              // the linears' ranges by their weight (RangesFile)
-	mlp      map[string]gatedMLP           // w2's outputs of the MLPs built on integers (findGatedMLP)
-	taps     map[string]convTaps           // the sums of shifted taps built as one DepthWiseConv2d
-	made     map[string]*value             // the function's outputs made so far (CutOps)
-	rms      map[string]rmsNorm            // mul outputs that are a * rsqrt(mean(a * a) + eps) over the last axis
-	rmsGamma map[string]rmsGamma           // mul outputs that are an RMS norm times a constant of its last axis
-	rotate   map[string]string             // concat outputs that are x's halves turned: their x
-	form     *rowsForm                     // the operation being built runs over its rows as (1, a, b, C)
-	formed   map[*qnn.Tensor]*value        // values reshaped for a rowsForm, by their tensor
-	p        *Program
-	n        int // helper tensors made so far, for unique names
+	g       *qnn.Graph
+	weights io.ReaderAt
+	vals    map[string]*value             // MIL values built so far
+	consts  map[string]*milspec.Value     // MIL const operations, built when used as a tensor
+	alias   map[string]string             // identity outputs: the value they pass on
+	outName map[string]string             // MIL values that are the function's outputs: the output's name
+	skip    map[string]bool               // operations folded into another (silu)
+	silu    map[string]string             // real_div outputs that are x / (1 + exp(-x)): their x
+	quant   map[string]*milspec.Operation // constexpr_blockwise_shift_scale outputs: weights in int8 or int4
+	qw      map[string]*value             // quantized weights built
+	ranges  map[string]Range              // the linears' ranges by their weight (RangesFile)
+	// rootDivide lowers the norms' guards' divisions by the root twice (RootDivide)
+	rootDivide bool
+	rootDiv    map[string]bool        // those divisions, by their MIL value
+	mlp        map[string]gatedMLP    // w2's outputs of the MLPs built on integers (findGatedMLP)
+	taps       map[string]convTaps    // the sums of shifted taps built as one DepthWiseConv2d
+	made       map[string]*value      // the function's outputs made so far (CutOps)
+	rms        map[string]rmsNorm     // mul outputs that are a * rsqrt(mean(a * a) + eps) over the last axis
+	rmsGamma   map[string]rmsGamma    // mul outputs that are an RMS norm times a constant of its last axis
+	rotate     map[string]string      // concat outputs that are x's halves turned: their x
+	form       *rowsForm              // the operation being built runs over its rows as (1, a, b, C)
+	formed     map[*qnn.Tensor]*value // values reshaped for a rowsForm, by their tensor
+	p          *Program
+	n          int // helper tensors made so far, for unique names
 }
 
 type lowerError struct{ err error }
@@ -541,9 +544,29 @@ func (l *lowerer) op(op *milspec.Operation) {
 		}
 	case "add", "sub", "mul", "real_div", "maximum", "minimum":
 		x, y := l.ranked(l.in(op, "x"), len(shape)), l.ranked(l.in(op, "y"), len(shape))
+		if l.rootDiv[name] {
+			// x / y as x · rsqrt(y) · rsqrt(y): the HTP divides 128 rows by a reciprocal, which
+			// for y of 41536 (gpt-oss's residual, RootDivide) is below fp16's normal range, and
+			// the row became NaN; rsqrt(41536) is 0.0049
+			r := l.tmp(name+"__rsqrt", y.shape)
+			l.node("ElementWiseRsqrt", nil, []*qnn.Tensor{y.t}, r)
+			h := l.tmp(name+"__half", shape)
+			l.node("ElementWiseMultiply", nil, []*qnn.Tensor{x.t, r}, h)
+			emit("ElementWiseMultiply", nil, h, r)
+			return
+		}
 		emit(binaryOps[typ], nil, x.t, y.t)
 	case "exp", "sigmoid", "sin", "cos", "tanh", "relu", "sqrt", "abs":
-		emit(unaryOps[typ], nil, l.in(op, "x").t)
+		x := l.in(op, "x")
+		if typ == "exp" && l.rootDivide {
+			// exp(max(x, -64)), the same in fp16 (e^-17 is under its smallest value): the HTP's
+			// exp gave Inf for scores masked by -1e4 once they were large (gpt-oss's, RootDivide)
+			c := l.tmp(name+"__floor", x.shape)
+			l.node("ElementWiseMaximum", nil, []*qnn.Tensor{x.t, l.tensor(name+"__min", qnn.TensorStatic, []int{1}, f16Bytes(-64))}, c)
+			emit(unaryOps[typ], nil, c)
+			return
+		}
+		emit(unaryOps[typ], nil, x.t)
 	case "rsqrt":
 		// 1 / sqrt(x + epsilon)
 		x := l.in(op, "x")
@@ -902,6 +925,11 @@ func (l *lowerer) findSiLU(block *milspec.Block, producer map[string]*milspec.Op
 		return a.GetArguments()[0].GetName()
 	}
 	isConst := func(op *milspec.Operation, key string, want float32) bool {
+		if n := arg(op, key); n != "" {
+			if _, ok := l.consts[l.resolve(n)]; !ok {
+				return false // a value, not a constant: no SiLU (constOf would stop the lowering)
+			}
+		}
 		c := l.constOf(op, key)
 		if c == nil {
 			return false
@@ -1356,9 +1384,38 @@ func (l *lowerer) findRMSNorm(block *milspec.Block, producer map[string]*milspec
 			for _, op := range []*milspec.Operation{sq, ms, rs} {
 				l.skip[op.GetOutputs()[0].GetName()] = true
 			}
+			if l.rootDivide {
+				// a = x / (max|x| + c), the blocks' guard of fp16's sums of squares: divided by
+				// the root twice (RootDivide)
+				if div, ok := absScaled(a, producer, uses, arg); ok {
+					l.rootDiv[div.GetOutputs()[0].GetName()] = true
+				}
+			}
 			break
 		}
 	}
+}
+
+// absScaled finds a = real_div(x, add(reduce_max(abs(x)), c)) that nothing but the norm reads (a
+// three times: its square's two inputs and the norm's product), and returns the division.
+func absScaled(a string, producer map[string]*milspec.Operation, uses map[string]int, arg func(*milspec.Operation, string) string) (*milspec.Operation, bool) {
+	div := producer[a]
+	if div == nil || div.GetType() != "real_div" || uses[a] != 3 {
+		return nil, false
+	}
+	x, den := arg(div, "x"), arg(div, "y")
+	add := producer[den]
+	if x == "" || add == nil || add.GetType() != "add" {
+		return nil, false
+	}
+	for _, k := range []string{"x", "y"} {
+		if mx := producer[arg(add, k)]; mx != nil && mx.GetType() == "reduce_max" {
+			if abs := producer[arg(mx, "x")]; abs != nil && abs.GetType() == "abs" && arg(abs, "x") == x {
+				return div, true
+			}
+		}
+	}
+	return nil, false
 }
 
 // qparts reads a constexpr_blockwise_shift_scale (the symmetric intN formats): its codes, one a

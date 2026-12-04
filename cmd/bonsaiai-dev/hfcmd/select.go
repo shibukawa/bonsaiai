@@ -23,13 +23,22 @@ import (
 
 // The groups of a model's conversions on Hugging Face, each a row of bonsaiai-dev models hf plan and a
 // target of models.yaml's hub: the exports for AMD's NPU, the Macs' (the Core AI exports with
-// their prebuilt programs and the tables they read), and the Core ML packages the CPU runs on
-// every OS (of a model whose definitions give them a version: chat.CoreMLKinds).
+// their prebuilt programs and the tables they read), the Core ML packages the CPU runs on
+// every OS (of a model whose definitions give them a version: chat.CoreMLKinds), and the
+// packages of a chat model for Qualcomm's Hexagon NPU, a group for each HTP (qnn-v81: qnnGroup).
 const (
 	groupAMD    = "amd-xdna2"
 	groupApple  = "apple"
 	groupCoreML = "coreml"
 )
+
+// qnnArchs are the architectures of the HTP the packages for Qualcomm's Hexagon NPU are made for
+// (bonsaiai-dev models package MODEL/qnn-ARCH on a machine of it): v81, a Snapdragon X2.
+var qnnArchs = []string{"v81"}
+
+// qnnGroup reports whether a group is the packages for an HTP (qnn-ARCH): the target of their
+// entries, and of models.yaml's hub.
+func qnnGroup(g string) bool { return strings.HasPrefix(g, cache.QNNTarget+"-") }
 
 // found is an entry of the sources that a model's conversions have now.
 type found struct {
@@ -291,10 +300,42 @@ func rows(ctx context.Context, ls []shared.Source, only int, m chat.Model, loose
 			}
 		}
 	}
+	// Qualcomm's Hexagon NPU: a group for each HTP, of a model whose recipe gives its packages a
+	// version (models.NAME.qualcomm.version)
+	var qnn []*row
+	if m.Targets[cache.QNNTarget] > 0 {
+		for _, a := range qnnArchs {
+			r := &row{model: m, group: cache.QNNTarget + "-" + a, why: slices.Clone(common)}
+			qnn = append(qnn, r)
+			out = append(out, r)
+		}
+	}
 	if len(common) > 0 && !loose {
 		return out // the keys need the commit: no lookups
 	}
 	held := listed(ctx, ls, only, m)
+
+	// the packages for an HTP at the model's version (vN): what the commands take now, since
+	// a change of what makes them raises it (TestQualcommVersions). Each holds what a run reads
+	// (the contexts, the tables, config.json, the tokenizer): no other entry goes with it
+	for _, r := range qnn {
+		at := fmt.Sprintf("v%d", m.Targets[cache.QNNTarget])
+		for _, dir := range slices.Sorted(mapKeys(held[r.group])) {
+			if path.Base(dir) != at {
+				continue
+			}
+			raw, e, err := readEntry(ctx, ls[held[r.group][dir]], dir)
+			if err != nil || e.Kind != chat.QNNPrebuiltKind || e.Develop {
+				continue
+			}
+			want := e
+			want.Path = dir
+			r.entries = append(r.entries, found{want: want, got: e, raw: raw, layer: held[r.group][dir], from: dir})
+		}
+		if len(r.entries) == 0 {
+			r.why = append(r.why, fmt.Sprintf("bonsaiai-dev models package %s/%s (on a machine of that HTP): its packages go in the sources as %s", m.Name, r.group, at))
+		}
+	}
 
 	// AMD: the exports the commands look for
 	if pinnedAMD {

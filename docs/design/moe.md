@@ -2,7 +2,7 @@
 
 [日本語](moe.ja.md)
 
-How BonsaiAI runs mixture-of-experts (MoE) models: gpt-oss-20b, Qwen3.6-35B-A3B and LFM2-8B-A1B on Apple, and gpt-oss-20b and Qwen3.6-35B-A3B on AMD's NPU. It covers where the routing and the experts run, how the experts are kept in memory, the current numbers and what limits them.
+How BonsaiAI runs mixture-of-experts (MoE) models: gpt-oss-20b, Qwen3.6-35B-A3B and LFM2-8B-A1B on Apple, gpt-oss-20b and Qwen3.6-35B-A3B on AMD's NPU, and LFM2-8B-A1B on Qualcomm's Hexagon NPU. It covers where the routing and the experts run, how the experts are kept in memory, the current numbers and what limits them.
 
 ## Models and where they run
 
@@ -159,6 +159,47 @@ How BonsaiAI runs mixture-of-experts (MoE) models: gpt-oss-20b, Qwen3.6-35B-A3B 
 - gpt-oss-20b M2 prefetch (other apps as usual): +2 % at 6 GB, +4 % at 4 GB; with it, 3 GB is as fast as 6 GB. It adds 2–3 GB of page-ins a run for wrong guesses.
 - gpt-oss-20b M2 `reader.need` (memory short, against `moe.need=0`): English 9.3 → 10.1, code 7.9 → 8.8 tok/s; a layer that met an expert not in memory 18.5 → 8.6 ms; prompts of 77–89 tokens 4.8–6.8 → 2.3–3.3 s. Speed then follows the count of experts not in memory (English 4.6–4.8 % of layers, code 7.2–7.8 %).
 - Power, M2 16 GB, gpt-oss-20b: about 7.0 W whatever the wiring; 0.50 J a token with memory to spare, 0.71 J while reading experts from disk. M3: 8.96 W, 0.52 J.
+
+## Qualcomm: parts on the HTP, experts on the CPU (LFM2-8B-A1B)
+
+- The Hexagon NPU through the stock driver (HNRD 2.41) takes no expert's weights at run time at the speed of weights held in a graph: inputs in shared memory, `Gather`, predication and switched ops were measured ([qualcomm.md](qualcomm.md), section 4). The published fast forms (EStream, llama.cpp's Hexagon backend) run DSP code of their own, which HNRD refuses
+- So the parts (convolutions, attention, routers, the dense layers) are Core ML programs lowered to QNN graphs on the HTP, cut at every MoE layer and every attention layer as Core AI's (`llm.PlanRouted`; 29 parts for LFM2-8B-A1B), and the experts run on the CPU in MXFP4 with `experts.Host`, as gpt-oss's and Qwen3.6's on a Mac
+- The experts are written at the conversion from the checkpoint's bf16 (`experts.WriteMXFP4File`, `llm.ConvertRoutedGraph`): `qnn/lfm2moe-experts-mxfp4.safetensors`, 3.83 GiB in 94 s, one file for both programs. No derived checkpoint. `ConvertTiers` hands a MoE model to the backend's `GraphNPU.ConvertRouted` (`internal/llm/backends.go`)
+- LFM2-MoE's `expert_bias` (the choice's bias) is read with them (`MXFP4.ChoiceBias`, `Host.ChoiceBias`); the CPU path had passed none
+- Windows: `safetensors.File.Map` maps the file (`MapViewOfFile`) as on Unix. Read into the heap, the experts' 4.1 GB let the collector grow the engine to 16 GB private (20.5 GB peak) over a long prompt; mapped, 0.94 GB private. I8MM (SMMLA) is detected on Windows (`IsProcessorFeaturePresent` 66): 128 rows a layer 21–27 → 10.5–11.9 ms
+
+| LFM2-8B-A1B, Snapdragon X2 Plus (2026-12-03) | |
+|---|---|
+| Short answer (400 tokens) | 42.7–48.1 tok/s (parts in fp16: 30.9–32.7) |
+| Prompt of 5753 tokens | 17.5–17.9 s (fp16 parts 16.3–16.5; without I8MM 26.0–26.3) |
+| After it | 32.7–35.3 tok/s (fp16 parts 27.0–27.3) |
+| A step (q 1) | 36.9 ms: experts 22 × 0.48 ms on the CPU, 29 parts and 6 attention calls on the HTP |
+| Engine after a long prompt | 0.94 GB private; working set 2.7 GB, 9.3 GB at its peak (the experts' file pages) |
+| First preparation | 3 min 48 s (conversion, the experts' file, compile 1 min 44 s); later loads 12–14 s |
+
+- The parts in int8 with 16 bit activations (model-recipes.yaml `qualcomm.convert`), the routers (`feed_forward.gate`) in fp16. Their ranges are measured on the CPU with the parts cut at the experts, their caches inside, and the experts between them (`calib.MeasureRouted`): 89 of 89 linears, 1 min 38 s
+- KL a token over 128 tokens of two texts (README, Go), against the CPU's float32 with the same MXFP4 experts (`calib.RoutedCPU`; `TestQNNKL`): HTP fp16 0.199 / 0.049 (top-1 81 / 94 %), int8 0.150 / 0.069 (82 / 92 %). Against each other 0.23 / 0.09, and keeping one class of linears in fp16 (embedding and head, `conv.in_proj`, `conv.out_proj`, the dense MLPs, attention) changed nothing: the experts a row chooses follow small differences (fp16 against fp16 again: 0)
+- Prompt experts on the HTP: measured, not taken ([qualcomm.md](qualcomm.md), section 4)
+- Not done yet: fewer calls a step (29 parts and 6 attention calls), the qnn-ARCH package (refuses a MoE model)
+
+### gpt-oss-20b on Qualcomm (2026-12-04)
+
+- The same form: 37 parts on the HTP (fp16), the experts on the CPU from the checkpoint's MXFP4 as Apple's (`HostRouted`, nothing written; the experts' pack of the sources), 24 to 27 s to load
+- Answers right in English and Japanese (thinking, then the final channel) after two fixes of the HTP's fp16 ([qualcomm.md](qualcomm.md), section 3)
+- First 12.1–12.4 tokens/s: a step of 84 ms, the experts 24 × about 1.0 ms (0.70 back to back alone: workers waking between the NPU's calls), the full attention 12 × 1.6–2.0 ms over chunks of 8192 (the shorter chunks' form for the Hexagon NPU, `paged.Single`, gives no m and l to add the sinks to), the head 11.9 ms (fp16, 1.16 GB)
+- Shorter chunks of 512 to 4096 in the model's form for a model with sinks (`*.attnN-sinks.mlpackage`, listed beside the manifest in `*.sinks.json`, `llm.ReadSinkSmaller`; the manifest's fields are hashed by the Core AI versions): 17.7–18.3 tokens/s, 79 tokens of prompt 1.2–1.4 s
+- `BONSAIAI_DEV=mxfp4.spin=US`: idle workers poll that long before sleeping. 3000: 20.1–20.2 tokens/s (the experts' p99 10 → 3 ms); 1000: 18.5–20.0. Not the default yet (power not measured)
+
+| gpt-oss-20b, Snapdragon X2 Plus (2026-12-04) | |
+|---|---|
+| Generation, short | 17.7–18.3 tok/s (20.1–20.2 with `mxfp4.spin=3000`) |
+| Generation after 5534 tokens | 14.5 tok/s |
+| Prompt of 1363 tokens | 12.9 s (106 tok/s): a 128-token call 1122 ms, the experts about 0.33 ms a row's layer (M2: 0.139), the attention 12 × 19 ms |
+| Prompt of 5534 tokens | 98.9 s (56 tok/s) |
+
+- A second long prompt after one of 5534 tokens failed to load: "Failed to map buffer", "Could not allocate persistent weights buffer", the engine ended (0xc00000aa). Open
+- Windows: `mem.Physical` was 0 (`GlobalMemoryStatusEx` now), so the experts were never wired: 2.0 ms a layer, p99 10 ms. Wired (`VirtualLock` with the working set's minimum raised) 1.0 ms
+- Not done: the NPU's mappings after a long conversation (above), the prompt's experts (rows of several calls a run, as the Mac's wave; I8MM on Oryon), the long context's attention, the head in int8, the parts' calibration (the CPU's reference needs a model split at its attention for gpt-oss), memory a machine
 
 ## AMD: IRON (Ryzen AI 9 365)
 

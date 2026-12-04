@@ -8,7 +8,7 @@ import (
 // The machine has at least 1 GiB and less than 64 TiB, where the system tells.
 func TestPhysical(t *testing.T) {
 	n := Physical()
-	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" && runtime.GOOS != "windows" {
 		t.Skip("not known here")
 	}
 	if n < 1<<30 || n > 64<<40 {
