@@ -273,7 +273,7 @@ func (p *prefetcher) guessNext(r prefRow) {
 	}
 	pl := p.h.place
 	for _, e := range order[:min(p.n, len(order))] {
-		if pl != nil && pl.on[(l+1)*E+e].Load() {
+		if pl != nil && pl.on[p.h.canon[l+1]*E+e].Load() {
 			continue // wired: in memory already
 		}
 		select {
