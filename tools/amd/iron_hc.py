@@ -34,6 +34,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 STREAMS = 4  # Qwen4-35B-A3B's hc_count
 GATES = 64   # a row of gates (HC_G): the injection's rows padded to a whole column block
 COLUMNS = 8  # npu2's
+MIX_CORES = 2  # HcMix's cores a column (a row each, of every MIX_CORES consecutive rows): with 4 the
+# memory tiles have too few DMA channels for its two inputs' splits
+NORM_CORES = 4  # HcNorm's cores a stream (a row each, of every NORM_CORES consecutive rows)
 
 
 def bf16(x) -> np.ndarray:
@@ -93,6 +96,7 @@ def mix_operator(n: int = COLUMNS, streams: int = STREAMS, permuted: bool = Fals
     from aie.helpers.taplib import TensorAccessPattern as TAP
     from aie.iron import In, ObjectFifo, Out, Worker
     from aie.iron.controlflow import range_
+    from aie.iron.device import AnyMemTile
     from aie.iron.kernel import ExternalFunction
     from aie.utils.compile.jit.params import param, per_call
     from aie.utils.verify import Tolerance
@@ -109,6 +113,7 @@ def mix_operator(n: int = COLUMNS, streams: int = STREAMS, permuted: bool = Fals
         parts: int = param(derive=lambda op: streams * (op.dim // n), repr=False)
         wide: int = param(derive=lambda op: streams * op.dim, repr=False)
         order: str = param(default="permuted" if permuted else "streams", init=False, array=True)
+        cores: int = param(derive=lambda op: MIX_CORES if op.rows % MIX_CORES == 0 else 1, array=True)
 
         u = In(rows, wide, obj_shape=(parts,), per=(columns,))
         hn = In(rows, wide, obj_shape=(parts,), per=(columns,))
@@ -126,10 +131,22 @@ def mix_operator(n: int = COLUMNS, streams: int = STREAMS, permuted: bool = Fals
             t1 = np.ndarray[(S,), np.dtype[bfloat16]]
             kern = ExternalFunction("hc_mix", arg_types=[t4, t4, t1],
                                     **_common("mix", [f"-DHC_S={S}", f"-DHC_N={streams}"]))
-            uf = [ObjectFifo(t4, depth=2) for _ in range(n)]
-            hf = [ObjectFifo(t4, depth=2) for _ in range(n)]
-            of = [ObjectFifo(t1, depth=2) for _ in range(n)]
-            rows = self.rows
+            # MIX_CORES consecutive rows an object, split at the memory tile a row a core: the
+            # sigmoids (streams x part a row) are what the cores spend their time on
+            q = MIX_CORES if self.rows % MIX_CORES == 0 else 1
+            tq4 = np.ndarray[(q * streams * S,), np.dtype[bfloat16]]
+            tq1 = np.ndarray[(q * S,), np.dtype[bfloat16]]
+            uf = [ObjectFifo(tq4, depth=2) for _ in range(n)]
+            hf = [ObjectFifo(tq4, depth=2) for _ in range(n)]
+            of = [ObjectFifo(tq1, depth=2) for _ in range(n)]
+            if q > 1:
+                cuts4, cuts1 = [j * streams * S for j in range(q)], [j * S for j in range(q)]
+                ul = [f.cons().split(cuts4, obj_types=[t4] * q, depths=[2] * q, tile=AnyMemTile) for f in uf]
+                hl = [f.cons().split(cuts4, obj_types=[t4] * q, depths=[2] * q, tile=AnyMemTile) for f in hf]
+                ol = [f.prod().join(cuts1, obj_types=[t1] * q, depths=[2] * q, tile=AnyMemTile) for f in of]
+            else:
+                ul, hl, ol = [[f] for f in uf], [[f] for f in hf], [[f] for f in of]
+            rows = self.rows // q
 
             def core(a, b, c, k):
                 for _ in range_(rows):
@@ -139,7 +156,8 @@ def mix_operator(n: int = COLUMNS, streams: int = STREAMS, permuted: bool = Fals
                     b.release(1)
                     c.release(1)
 
-            workers = [Worker(core, [uf[c].cons(), hf[c].cons(), of[c].prod(), kern]) for c in range(n)]
+            workers = [Worker(core, [ul[c][j].cons(), hl[c][j].cons(), ol[c][j].prod(), kern])
+                       for c in range(n) for j in range(q)]
             self.u.bind([f.prod() for f in uf])
             self.hn.bind([f.prod() for f in hf])
             self.out.bind([f.cons() for f in of])
@@ -409,6 +427,7 @@ def norm_operator(streams: int = STREAMS):
     from aie.helpers.taplib import TensorAccessPattern as TAP
     from aie.iron import In, ObjectFifo, Out, Worker
     from aie.iron.controlflow import range_
+    from aie.iron.device import AnyMemTile
     from aie.iron.kernel import ExternalFunction
     from aie.utils.compile.jit.params import param, per_call
     from aie.utils.verify import Tolerance
@@ -423,6 +442,8 @@ def norm_operator(streams: int = STREAMS):
         eps: float = param(array=True)
         lanes: int = param(default=streams, init=False, array=True)
         wide: int = param(derive=lambda op: streams * op.dim, repr=False)
+
+        cores: int = param(derive=lambda op: NORM_CORES if op.rows % NORM_CORES == 0 else 1, array=True)
 
         x = In(rows, wide, obj_shape=(dim,), per=(lanes,))
         weight = In(wide, obj_shape=(dim,), per=(lanes,))
@@ -439,10 +460,20 @@ def norm_operator(streams: int = STREAMS):
             t = np.ndarray[(D,), np.dtype[bfloat16]]
             kern = ExternalFunction("hc_norm", arg_types=[t, t, t],
                                     **_common("norm", [f"-DHC_D={D}", f"-DHC_EPS={self.eps!r}f"]))
-            xf = [ObjectFifo(t, depth=2) for _ in range(streams)]
+            # NORM_CORES consecutive rows an object, split at the memory tile a row a core, each core
+            # holding the stream's weight (one object to all of them)
+            q = NORM_CORES if self.rows % NORM_CORES == 0 else 1
+            tq = np.ndarray[(q * D,), np.dtype[bfloat16]]
+            xf = [ObjectFifo(tq, depth=2) for _ in range(streams)]
             wf = [ObjectFifo(t, depth=1) for _ in range(streams)]
-            yf = [ObjectFifo(t, depth=2) for _ in range(streams)]
-            rows = self.rows
+            yf = [ObjectFifo(tq, depth=2) for _ in range(streams)]
+            if q > 1:
+                cuts = [j * D for j in range(q)]
+                xl = [f.cons().split(cuts, obj_types=[t] * q, depths=[2] * q, tile=AnyMemTile) for f in xf]
+                yl = [f.prod().join(cuts, obj_types=[t] * q, depths=[2] * q, tile=AnyMemTile) for f in yf]
+            else:
+                xl, yl = [[f] for f in xf], [[f] for f in yf]
+            rows = self.rows // q
 
             def core(a, b, c, k):
                 w = b.acquire(1)  # the stream's weight, for every row
@@ -453,7 +484,8 @@ def norm_operator(streams: int = STREAMS):
                     c.release(1)
                 b.release(1)
 
-            workers = [Worker(core, [xf[s].cons(), wf[s].cons(), yf[s].prod(), kern]) for s in range(streams)]
+            workers = [Worker(core, [xl[s][j].cons(), wf[s].cons(), yl[s][j].prod(), kern])
+                       for s in range(streams) for j in range(q)]
             self.x.bind([f.prod() for f in xf])
             self.weight.bind([f.prod() for f in wf])
             self.y.bind([f.cons() for f in yf])

@@ -377,7 +377,7 @@ Gated residual と n-gram の射影は q8、置き場 (`--expert-places`) も Qw
 - **Gated DeltaNet**: ゲートつきの norm は sigmoid(z) (Qwen3.5 は silu(z))。デコードの演算子 (`gdn.cc` の
   `gdn_norm`) は silu しか取らず、コアのプログラムメモリは 48 バイトしか空いていない (sigmoid を足すと
   0.5〜1 KB あふれた)。そこで演算子には z の代わりに silu(w) = sigmoid(z) となる w を渡す
-  (`iron_hc.sigmoid_as_silu`、`kernels/sigmoid_silu.cc`: s = sigmoid(z)、w σ(w) = s の根をニュートン法 6 回、
+  (`iron_hc.sigmoid_as_silu`、`kernels/sigmoid_silu.cc`: s = sigmoid(z)、w σ(w) = s の根をニュートン法 3 回 (w を丸めるのでそれ以上は変わらない)、
   2s から。w を bf16 に 1 回丸めるので、silu(w) は s から bf16 の精度)。`gdn.cc` と `iron_gdn.py` は変えない
   (Qwen3.5 と Qwen3.6 の書き出しの鍵が変わらない)。プロンプトの塊の norm は float32 の silu (`iron_silu`)。
 - トークナイザ: リリースの tokenizer.json は tiktoken のものなので、`tokenizer-compat/tokenizer.json` を書き出しに
@@ -429,6 +429,16 @@ n-gram の行は MXFP4 の表から) を `ironlm` で比べる。
   - 落とし穴: `bonsaiai-chat` は動いている `bonsaiaid` に頼む。main から作った古いデーモン
     (`~/go/bin/bonsaiaid serve`) は Qwen4 を知らず「needs Like, or Kind and From」で断る。このブランチの
     デーモン (`BONSAIAI_DAEMON_SOCKET` で別のソケット) では動く。
+- **プロンプトの塊** (256 トークン、全部の専門家): 4.04〜4.10 → 3.53〜3.54 秒、16 トークン 2.18 → 1.94 秒、
+  ロジットは同じ。4 層のチェックポイントを 1 演算子 1 コマンドにした書き出し (`--command-per-step`) で測ると、
+  Qwen4 の演算子で重いのは HcMix (256 行で 5.04 ms、1 層 2 つ)、HcNorm (1.22 ms)、SigmoidAsSilu (2.5 ms)。
+  - HcMix: 4 行を 1 つの DMA のオブジェクトにし、メモリタイルで 1 行ずつ列の 2 コアに分ける (`MIX_CORES`):
+    5.04 → 2.88 ms。4 コアは入力 2 つの分割でメモリタイルの DMA チャネルが足りない
+  - HcNorm: 同じく 1 流れ 4 コア (`NORM_CORES`、重みは 4 コアに同じオブジェクト): 1.22 → 0.50 ms
+  - SigmoidAsSilu: ニュートン法 6 → 3 回 (3 回から誤差は w の bf16 の丸めのまま)
+  - 残りで大きいのは専門家 (MoEGroupGateUp / Down、Qwen3.6 と共有の `iron_moep`) と q8 の射影の QDequant +
+    GEMM。実物の塊の 3.74 秒のうち、層の専門家のコマンドが約 1.3 秒
+  - 採らなかった: プロンプトの HcInjectNorm (コアの入力が 3 つ要り、入力チャネルは 2 つ)
 - まだ: 置き場 128 の書き出しと速さ、`--verify` (下書きの確認、今は断る)、プロンプトの塊の融合、n-gram の
   畳み込み (IRON の 10 タップの CausalConv1d) の融合 (層 1 だけで、効いても 2 % ほど)。
 

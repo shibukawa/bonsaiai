@@ -4,7 +4,7 @@
 // step's GatedDeltaRule (gdn.cc's gdn_norm) computes silu of what it is given and has no program
 // memory to spare for another activation (48 bytes), so it is given w with silu(w) = sigmoid(z):
 // s = sigmoid(z) in (0, 1), and w the root of w sigmoid(w) = s above -1.28 (in [0, 1.28)), by Newton's
-// method from 2 s (silu is convex there: from above it falls to the root). Float32 inside, w rounded
+// method from 2 s, 3 steps (silu is convex there: from above it falls to the root). Float32 inside, w rounded
 // once to bf16 (silu(w) then within about 2^-9 of s, bf16's precision). tools/amd/iron_hc.py.
 //===----------------------------------------------------------------------===//
 #include <aie_api/aie.hpp>
@@ -15,7 +15,7 @@
 
 namespace {
 constexpr unsigned L = 16;
-constexpr int STEPS = 6;
+constexpr int STEPS = 3; // the error is bf16's from 3 on (silu(w) within 0.49 % of s)
 using acc_t = aie::accum<accfloat, L>;
 using fv_t = aie::vector<float, L>;
 

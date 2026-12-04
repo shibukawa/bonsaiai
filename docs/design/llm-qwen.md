@@ -411,7 +411,7 @@ refused).
   operator (`gdn.cc`'s `gdn_norm`) takes silu only, and its cores have 48 bytes of program memory to
   spare (a sigmoid of its own overflowed them by 0.5 to 1 KB). So the operators are given, in place
   of z, w with silu(w) = sigmoid(z) (`iron_hc.sigmoid_as_silu`, `kernels/sigmoid_silu.cc`: s =
-  sigmoid(z), the root of w σ(w) = s by 6 Newton steps from 2s; w rounded once to bf16, so silu(w)
+  sigmoid(z), the root of w σ(w) = s by 3 Newton steps from 2s (more gain nothing once w is rounded); w rounded once to bf16, so silu(w)
   is s to bf16's precision). `gdn.cc` and `iron_gdn.py` are unchanged (Qwen3.5's and Qwen3.6's
   export keys too). A prompt chunk's norm takes the float32 silu (`iron_silu`).
 - Tokenizer: the release's tokenizer.json is tiktoken's; `tokenizer-compat/tokenizer.json` is
@@ -472,6 +472,19 @@ the MXFP4 table), through `ironlm`.
   - Pitfall: `bonsaiai-chat` asks the `bonsaiaid` that runs. An old daemon built from main
     (`~/go/bin/bonsaiaid serve`) does not know Qwen4 and refuses with "needs Like, or Kind and From";
     one of this branch (another socket, `BONSAIAI_DAEMON_SOCKET`) runs it.
+- **Prompt chunks** (256 tokens, every expert): 4.04-4.10 → 3.53-3.54 s, 16 tokens 2.18 → 1.94 s,
+  the same logits. Measured on the 4-layer checkpoint exported a command an operator
+  (`--command-per-step`), Qwen4's heavy operators were HcMix (5.04 ms at 256 rows, two a layer),
+  HcNorm (1.22 ms) and SigmoidAsSilu (2.5 ms).
+  - HcMix: 4 rows a DMA object, split at the memory tile a row a core, 2 cores a column
+    (`MIX_CORES`): 5.04 → 2.88 ms. With 4 the memory tiles lack DMA channels for its two inputs'
+    splits.
+  - HcNorm: the same, 4 cores a stream (`NORM_CORES`, the weight one object to the 4): 1.22 → 0.50 ms.
+  - SigmoidAsSilu: 6 → 3 Newton steps (from 3 on the error is w's bf16 rounding).
+  - What is left is mostly the experts (MoEGroupGateUp / Down, `iron_moep` shared with Qwen3.6) and
+    the q8 projections' QDequant + GEMM: of the real chunk's 3.74 s, the layers' expert commands are
+    about 1.3 s.
+  - Not adopted: a prompt HcInjectNorm (a core would take 3 inputs; it has 2 input channels).
 - Not yet: the export of 128 places and its speed, `--verify` (checking drafts, refused for now),
   fusing a prompt chunk's operators, fusing the n-gram convolution (IRON's CausalConv1d of 10 taps;
   layer 1 alone, 2 % at most).
