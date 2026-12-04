@@ -687,3 +687,31 @@ doti8reduce:
 	MOVL         AX, ret+24(FP) // the int32 alone: a MOVD of X0 here stored 8 bytes, past the frame ($0-28)
 	VZEROUPPER
 	RET
+
+// func addF16F16C(acc *float32, src *byte, n int)
+// n is a positive multiple of 32: VCVTPH2PS is exact and VADDPS rounds each sum once, as Go does.
+TEXT ·addF16F16C(SB), NOSPLIT, $0-24
+	MOVQ acc+0(FP), DI
+	MOVQ src+8(FP), SI
+	MOVQ n+16(FP), CX
+
+aloop:
+	VCVTPH2PS 0(SI), Y0
+	VCVTPH2PS 16(SI), Y1
+	VCVTPH2PS 32(SI), Y2
+	VCVTPH2PS 48(SI), Y3
+	VADDPS    0(DI), Y0, Y0
+	VADDPS    32(DI), Y1, Y1
+	VADDPS    64(DI), Y2, Y2
+	VADDPS    96(DI), Y3, Y3
+	VMOVUPS   Y0, 0(DI)
+	VMOVUPS   Y1, 32(DI)
+	VMOVUPS   Y2, 64(DI)
+	VMOVUPS   Y3, 96(DI)
+	ADDQ      $64, SI
+	ADDQ      $128, DI
+	SUBQ      $32, CX
+	JNZ       aloop
+
+	VZEROUPPER
+	RET

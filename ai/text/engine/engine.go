@@ -24,6 +24,7 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/chat"
 	"github.com/shibukawa/bonsaiai/internal/llm/experts"
 	"github.com/shibukawa/bonsaiai/internal/mem"
+	"github.com/shibukawa/bonsaiai/internal/staticembed"
 	"github.com/shibukawa/bonsaiai/internal/systemone"
 )
 
@@ -229,6 +230,27 @@ func (e *embedder) Close() error   { return e.e.Close() }
 
 func (e *embedder) Embed(ctx context.Context, s string, o text.EmbedOptions) (text.Embedding, error) {
 	r, err := e.e.Embed(ctx, s, o.Query, o.Truncate)
+	return text.Embedding{Vector: r.Vector, Tokens: r.Tokens, Truncated: r.Truncated, Took: r.Time}, err
+}
+
+// staticEmbedder is a static embedding model of the engine (text.Embedder's): a query and a
+// document are embedded alike.
+type staticEmbedder struct {
+	m           *staticembed.Model
+	name, model string
+}
+
+func (e *staticEmbedder) Model() string  { return e.model }
+func (e *staticEmbedder) Name() string   { return e.name }
+func (e *staticEmbedder) Dim() int       { return e.m.Dim() }
+func (e *staticEmbedder) MaxTokens() int { return e.m.MaxTokens() }
+func (e *staticEmbedder) Close() error   { return e.m.Close() }
+
+func (e *staticEmbedder) Embed(ctx context.Context, s string, o text.EmbedOptions) (text.Embedding, error) {
+	if err := ctx.Err(); err != nil {
+		return text.Embedding{}, err
+	}
+	r, err := e.m.Embed(s, o.Truncate)
 	return text.Embedding{Vector: r.Vector, Tokens: r.Tokens, Truncated: r.Truncated, Took: r.Time}, err
 }
 

@@ -13,7 +13,7 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/chatwire"
 )
 
-// Embed is the use of an embedding model (PLaMo-Embedding) for an app: a model, a family or a
+// Embed is the use of an embedding model (PLaMo-Embedding, bekko-static-embedding-v1) for an app: a model, a family or a
 // use of the definitions ("embedding", "plamo-embedding-1b").
 func Embed(name string) ai.Use[*Embedder] {
 	return ai.Define[*Embedder](embedRole, name)
@@ -23,6 +23,11 @@ func Embed(name string) ai.Use[*Embedder] {
 //
 //	settings: seqs      the sequence lengths the programs are converted for, comma separated
 //	                    (128,1024): a text runs on the shortest that holds it
+//	          static    true for a static embedding model (Sentence Transformers' StaticEmbedding,
+//	                    bekko-static-embedding-v1): its tokenizer.json (WordPiece) and
+//	                    model.safetensors, run on the CPU as they are (internal/staticembed)
+//	          dim       a static model's length of the embeddings, its first dimensions
+//	                    (Matryoshka: 1024, 512, 256, 128, 64 or 32); default: the table's
 //	programs: packages  the programs converted by bonsaiai-dev convert, with different -seq; with
 //	                    config and weights (default: the checkpoint's)
 //

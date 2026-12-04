@@ -180,7 +180,8 @@ func TestParse(t *testing.T) {
 
 // Every model that has Core AI exports (a preparer or a role makes them) has a version of them in
 // model-recipes.yaml (apple.version), so that a change of what makes them is seen
-// (testdata/apple-versions.txt); its Targets carry it to the sources (vN).
+// (testdata/apple-versions.txt); its Targets carry it to the sources (vN). A static embedding
+// model has none: it runs its checkpoint on the CPU.
 func TestAppleVersionsOfEveryModel(t *testing.T) {
 	recipes, err := recipe.Builtin()
 	if err != nil {
@@ -188,7 +189,7 @@ func TestAppleVersionsOfEveryModel(t *testing.T) {
 	}
 	n := 0
 	for _, m := range chat.Catalog {
-		if prep.For(m, cache.CoreAITarget) == nil && airole.For(m) == nil {
+		if prep.For(m, cache.CoreAITarget) == nil && airole.For(m) == nil || m.Static() {
 			continue
 		}
 		n++

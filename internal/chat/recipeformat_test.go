@@ -13,12 +13,13 @@ import (
 // the Neural Engine and for Intel's NPU, so that none takes the architecture's fallback; the
 // rules of formats some take ride along (gpt-oss's attention and head, Qwen3.6's head). The Hexagon
 // NPU's is the recipe's qualcomm.convert for the models of LFM3 and gpt-oss-20b (int8: the HTP's
-// integer path; gpt-oss-20b's routers fp16), else its GraphNPU's (fp16), none in a recipe.
+// integer path; gpt-oss-20b's routers fp16), else its GraphNPU's (fp16), none in a recipe. A static
+// embedding model is converted for none.
 func TestRecipeFormats(t *testing.T) {
 	kinds := []Kind{KindChat, KindDecision, KindEmbed, KindTranscribe, KindSpeech}
 	n := 0
 	for _, m := range Catalog {
-		if !slices.Contains(kinds, m.Kind) || strings.HasPrefix(m.Family, "supertonic") {
+		if !slices.Contains(kinds, m.Kind) || strings.HasPrefix(m.Family, "supertonic") || m.Static() {
 			continue
 		}
 		n++

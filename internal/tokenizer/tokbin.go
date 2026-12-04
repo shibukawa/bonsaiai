@@ -18,7 +18,7 @@ import (
 // A binary tokenizer file (BinaryExt) holds a loaded tokenizer's tables (flat.go) as they are in
 // memory, so that loading one is mapping it: no parsing, no map to build, its pages read by the
 // system as they are looked up. It is made from a tokenizer.json, PLaMo's tokenizer.jsonl or a
-// Unigram (WriteBinary) when an export is built, and it stands in for the file beside it of the
+// Unigram or a WordPiece (WriteBinary) when an export is built, and it stands in for the file beside it of the
 // same name: Load, LoadPlamo and LoadUnigram take it first.
 //
 //	"BONSAITK"  u32 version  u32 n  n bytes of JSON: the kind, the small settings (meta) and
@@ -61,6 +61,8 @@ const (
 	kindBPE     = "bpe"     // Tokenizer: byte-level BPE, or BPE with byte fallback
 	kindPlamo   = "plamo"   // Tokenizer of PLaMo's pieces
 	kindUnigram = "unigram" // Unigram
+	// WordPiece (wordpiece.go): a version of its own would be needed only for another layout
+	kindWordPiece = "wordpiece"
 )
 
 // tokbinWriter collects the sections of a file.
@@ -465,7 +467,7 @@ func loadUnigramBinary(path string) (*Unigram, error) {
 	return u, nil
 }
 
-// WriteBinary reads the tokenizer file at src (a tokenizer.json of BPE or Unigram, PLaMo's
+// WriteBinary reads the tokenizer file at src (a tokenizer.json of BPE, Unigram or WordPiece, PLaMo's
 // tokenizer.jsonl, or a SentencePiece Unigram's spm.model) and writes it as a binary file to dst
 // (BinaryPath(src) when dst is ""). It checks that the binary file encodes as the source does.
 func WriteBinary(src, dst string) error {
@@ -480,6 +482,19 @@ func WriteBinary(src, dst string) error {
 		return err
 	}
 	switch kind {
+	case kindWordPiece:
+		t, err := loadWordPieceText(src)
+		if err != nil {
+			return err
+		}
+		if err := t.WriteBinary(dst); err != nil {
+			return err
+		}
+		b, err := loadWordPieceBinary(dst)
+		if err != nil {
+			return err
+		}
+		return sameEncoding(src, t.Encode, b.Encode)
 	case kindUnigram:
 		var u *Unigram
 		if strings.HasSuffix(src, ".model") {
@@ -539,7 +554,7 @@ var checkTexts = []string{
 }
 
 // kindOf tells what the tokenizer file at path is: PLaMo's tokenizer.jsonl, a SentencePiece
-// model (Unigram), or a tokenizer.json of BPE or Unigram (its model's type).
+// model (Unigram), or a tokenizer.json of BPE, Unigram or WordPiece (its model's type).
 func kindOf(path string) (string, error) {
 	switch {
 	case strings.HasSuffix(path, ".jsonl"):
@@ -562,8 +577,11 @@ func kindOf(path string) (string, error) {
 	if err := json.Unmarshal(raw, &f); err != nil {
 		return "", fmt.Errorf("tokenizer: %s: %w", path, err)
 	}
-	if f.Model.Type == "Unigram" {
+	switch f.Model.Type {
+	case "Unigram":
 		return kindUnigram, nil
+	case "WordPiece":
+		return kindWordPiece, nil
 	}
 	return kindBPE, nil
 }
