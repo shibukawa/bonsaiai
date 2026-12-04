@@ -26,11 +26,13 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      # the build cache saved by every run (its key has the commit), and restored from the latest
-      # of the job's (a pull request's from main's): setup-go's own is keyed by go.sum alone, saved
-      # once, and so as old as go.sum's last change. Packages unchanged are not built again, and
-      # their tests' results are Go's cached ones
-      - uses: actions/cache@v6
+      # the build cache, restored from the latest of the job's that main saved: setup-go's own is
+      # keyed by go.sum alone, saved once, and so as old as go.sum's last change. Packages unchanged
+      # are not built again, and their tests' results are Go's cached ones. Only a push to main
+      # saves one (its key has the commit): a pull request's would crowd main's out of the
+      # repository's 10 GB
+      - uses: actions/cache/restore@v6
+        id: cache
         with:
           path: |
             ~/.cache/go-build
@@ -41,6 +43,13 @@ jobs:
             go-${{ runner.os }}-test-
       - name: test
         run: go test ./... -timeout 20m
+      - uses: actions/cache/save@v6
+        if: github.event_name == 'push' && !cancelled() && steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-${{ runner.os }}-test-${{ hashFiles('go.sum') }}-${{ github.sha }}
 
   vet:
     runs-on: ubuntu-latest
@@ -52,7 +61,8 @@ jobs:
           go-version-file: go.mod
           cache: false
       # the build cache, as the tests' job's
-      - uses: actions/cache@v6
+      - uses: actions/cache/restore@v6
+        id: cache
         with:
           path: |
             ~/.cache/go-build
@@ -63,6 +73,13 @@ jobs:
             go-${{ runner.os }}-vet-
       - name: vet
         run: go vet ./...
+      - uses: actions/cache/save@v6
+        if: github.event_name == 'push' && !cancelled() && steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-${{ runner.os }}-vet-${{ hashFiles('go.sum') }}-${{ github.sha }}
 
   build:
     runs-on: ubuntu-latest
@@ -78,7 +95,8 @@ jobs:
           go-version-file: go.mod
           cache: false
       # the build cache, as the tests' job's
-      - uses: actions/cache@v6
+      - uses: actions/cache/restore@v6
+        id: cache
         with:
           path: |
             ~/.cache/go-build
@@ -96,3 +114,10 @@ jobs:
           go vet -unsafeptr=false ./internal/qnn/qnnhtp
         env:
           TARGET: ${{ matrix.target }}
+      - uses: actions/cache/save@v6
+        if: github.event_name == 'push' && !cancelled() && steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-${{ runner.os }}-build-${{ matrix.target }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
