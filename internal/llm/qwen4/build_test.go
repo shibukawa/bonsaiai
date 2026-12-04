@@ -276,6 +276,7 @@ func (r ref) forward(x [][]float64, ngram [][]float64) (streams [][][]float64, l
 				}
 			}
 			scale := 1 / math.Sqrt(float64(hd))
+			chosen := r.indexer(a+"indexer.", mixed, ropeAt)
 			mix = make([][]float64, s)
 			for i := range s {
 				o := make([]float64, nh*hd)
@@ -284,6 +285,10 @@ func (r ref) forward(x [][]float64, ngram [][]float64) (streams [][][]float64, l
 					sc := make([]float64, i+1)
 					top := math.Inf(-1)
 					for j := 0; j <= i; j++ {
+						if !chosen[i][j] {
+							sc[j] = math.Inf(-1)
+							continue
+						}
 						for e := range hd {
 							sc[j] += q[i][hh][e] * k[j][kvh][e]
 						}
@@ -292,7 +297,7 @@ func (r ref) forward(x [][]float64, ngram [][]float64) (streams [][][]float64, l
 					}
 					var sum float64
 					for j := range sc {
-						sc[j] = math.Exp(sc[j] - top)
+						sc[j] = math.Exp(sc[j] - top) // (0 for a token not chosen)
 						sum += sc[j]
 					}
 					for j := range sc {
@@ -324,6 +329,78 @@ func (r ref) forward(x [][]float64, ngram [][]float64) (streams [][][]float64, l
 		logits = append(logits, matvec(head, c.VocabSize, f))
 	}
 	return streams, logits
+}
+
+// indexer is Qwen4MoeTextQSAIndexer with select_compression_indices over the rows hn from position
+// 0: for each query, which keys it attends to. A group of compress tokens is complete for a query
+// whose count (its position + 1) reaches its end; its key is the mean of its raw keys through
+// k_layernorm, rotated at its first position; its score the heads' relu(q·k) summed over
+// sqrt(D); the top budget/compress complete groups (and the groups tied with the last of them)
+// and the unfinished group's tokens up to the query are chosen.
+func (r ref) indexer(p string, hn [][]float64, ropeAt func([]float64, int)) [][]bool {
+	c := r.c
+	s, nh, D, g := len(hn), c.IndexerHeads, c.IndexerHeadDim, c.IndexerCompress
+	w := f16(r.t, r.w, p+"index_qk_proj.weight")
+	qn, kn := r.onePlus(p+"q_layernorm.weight"), r.onePlus(p+"k_layernorm.weight")
+	q := make([][][]float64, s)
+	raw := make([][]float64, s)
+	for i := range s {
+		qk := matvec(w, (nh+1)*D, hn[i])
+		for h := range nh {
+			v := rms(qk[h*D:(h+1)*D], qn, c.NormEps)
+			ropeAt(v, i)
+			q[i] = append(q[i], v)
+		}
+		raw[i] = qk[nh*D:]
+	}
+	keys := make([][]float64, s/g) // the groups' keys
+	for k := range keys {
+		mean := make([]float64, D)
+		for j := range g {
+			for e := range D {
+				mean[e] += raw[k*g+j][e] / float64(g)
+			}
+		}
+		keys[k] = rms(mean, kn, c.NormEps)
+		ropeAt(keys[k], k*g)
+	}
+	out := make([][]bool, s)
+	for i := range s {
+		count := i + 1
+		complete := count / g
+		type gs struct {
+			k int
+			s float64
+		}
+		var scores []gs
+		for k := range complete {
+			var sum float64
+			for h := range nh {
+				var dot float64
+				for e := range D {
+					dot += q[i][h][e] * keys[k][e]
+				}
+				sum += math.Max(dot, 0)
+			}
+			scores = append(scores, gs{k, sum / math.Sqrt(float64(D))})
+		}
+		sort.SliceStable(scores, func(a, b int) bool { return scores[a].s > scores[b].s })
+		out[i] = make([]bool, count)
+		for n, x := range scores {
+			// the budget's groups, and those tied with the last of them: the program takes every
+			// group at the threshold (indexer.go), where torch.topk takes some of them
+			if b := c.IndexerBudget / g; n >= b && x.s < scores[b-1].s {
+				break
+			}
+			for j := range g {
+				out[i][x.k*g+j] = true
+			}
+		}
+		for j := complete * g; j < count; j++ {
+			out[i][j] = true
+		}
+	}
+	return out
 }
 
 // gatedDeltaNet is Qwen4MoeTextGatedDeltaNet over the rows hn from a zero state.
@@ -699,18 +776,48 @@ func TestAgainstFP64(t *testing.T) {
 // Gated DeltaNet's state), the last step padded, and steps of a token, give the logits of the
 // whole sequence at once.
 func TestCachedSteps(t *testing.T) {
+	// longer than the n-gram embedding's window (9 rows), so that every row of it is read
+	ids := []int32{3, 1, 4, 1, 5, 9, 2, 6, 5, 3, 5, 8, 9, 7}
 	for _, q := range []int{3, 1} {
-		t.Run(fmt.Sprint(q), func(t *testing.T) { testCachedSteps(t, q) })
+		t.Run(fmt.Sprint(q), func(t *testing.T) { testCachedSteps(t, ids, q, 16) })
 	}
 }
 
-func testCachedSteps(t *testing.T, q int) {
+// longIDs are past the tiny model's dense context (35): its indexer chooses 8 groups of 4.
+func longIDs() []int32 {
+	ids := make([]int32, 48)
+	for i := range ids {
+		ids[i] = int32((i*7 + 3) % 47)
+	}
+	return ids
+}
+
+// Past the dense context the program's indexer chooses what the reference's does: a whole
+// sequence at once, and steps with the indexer's keys in their cache (kv_idx_N).
+func TestSparseAgainstFP64(t *testing.T) {
 	c, w := tiny(t)
-	// longer than the n-gram embedding's window (9 rows), so that every row of it is read
-	ids := []int32{3, 1, 4, 1, 5, 9, 2, 6, 5, 3, 5, 8, 9, 7}
+	ids := longIDs()
 	x, ngram := inputs16(t, c, w, ids)
 	_, want := ref{t, c, w}.forward(rows64(x, c.HiddenSize), rows64(ngram, c.PLEEmbedDim))
-	const cache = 16
+	parts := partsOf(t, c, w, llm.Options{Seq: len(ids), Format: "fp16", FormatFor: []string{"lm_head=fp16"}})
+	got, _, _ := chain(t, c, w, parts, x, map[string][]float32{"ngram": ngram}, len(ids))
+	e := relErr64(got, want, c.VocabSize)
+	if e > 1e-4 {
+		t.Errorf("logits: relative error %g against the reference", e)
+	}
+	t.Logf("logits: relative error %.2g", e)
+}
+
+func TestSparseCachedSteps(t *testing.T) {
+	for _, q := range []int{3, 1} {
+		t.Run(fmt.Sprint(q), func(t *testing.T) { testCachedSteps(t, longIDs(), q, 52) })
+	}
+}
+
+func testCachedSteps(t *testing.T, ids []int32, q, cache int) {
+	c, w := tiny(t)
+	x, ngram := inputs16(t, c, w, ids)
+	_, want := ref{t, c, w}.forward(rows64(x, c.HiddenSize), rows64(ngram, c.PLEEmbedDim))
 	parts := partsOf(t, c, w, llm.Options{Seq: q, Cache: cache, Format: "fp16", FormatFor: []string{"lm_head=fp16"}})
 	d, pe := c.HiddenSize, c.PLEEmbedDim
 	state := map[string][]float32{}
@@ -767,13 +874,12 @@ func testCachedSteps(t *testing.T, q int) {
 	t.Logf("relative error %.2g", e)
 }
 
-// Past the dense context the indexer would choose among the tokens: such a program is not built,
-// nor one split at its attention.
+// A program split at its attention is not built, nor one past the dense context whose cache is not
+// of the indexer's whole groups.
 func TestBuildRejects(t *testing.T) {
 	c, w := tiny(t)
 	for _, opts := range []llm.Options{
-		{Seq: 1, Cache: c.DenseContext() + 1, Start: 1, Layers: 1},
-		{Seq: c.DenseContext() + 1, Start: 1, Layers: 1},
+		{Seq: 1, Cache: c.DenseContext() + 2, Start: 1, Layers: 1},
 		{Seq: 1, Cache: 16, Paged: 8, Start: 1, Layers: 1},
 		{Seq: 4, Start: 1, Layers: 2},
 	} {

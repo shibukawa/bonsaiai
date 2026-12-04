@@ -20,6 +20,10 @@ type builder struct {
 	seq  int
 	d    int
 	hc   int // the streams
+	// sparse builds the attention layers' indexer (indexer.go): a program whose positions may
+	// go past DenseContext
+	sparse   bool
+	idxConst map[string][]float32 // the indexer's inputs of a program without a cache
 }
 
 // BuildCached writes a part of the model (llm.Cached, llm.Routed): every layer ends with its
@@ -45,8 +49,9 @@ func (c *Config) BuildCached(b *mlpackage.Builder, w llm.Weights, opts llm.Optio
 	if opts.Paged > 0 {
 		return nil, nil, fmt.Errorf("qwen4moe: a program split at its attention (Paged) is not built")
 	}
-	if n := max(opts.Cache, opts.Seq); n > c.DenseContext() {
-		return nil, nil, fmt.Errorf("qwen4moe: %d positions: past %d the sparse attention's indexer chooses among the tokens, which is not built", n, c.DenseContext())
+	sparse := opts.Cache+opts.Seq > c.DenseContext()
+	if sparse && opts.Cache%c.IndexerCompress != 0 {
+		return nil, nil, fmt.Errorf("qwen4moe: a KV cache of %d is not of whole groups of %d (the indexer's)", opts.Cache, c.IndexerCompress)
 	}
 	if _, chunked := llm.CacheChunks(opts.Cache); opts.Cache > 0 && chunked {
 		return nil, nil, fmt.Errorf("qwen4moe: a KV cache of %d is in chunks", opts.Cache)
@@ -56,7 +61,7 @@ func (c *Config) BuildCached(b *mlpackage.Builder, w llm.Weights, opts llm.Optio
 	if err != nil {
 		return nil, nil, err
 	}
-	m := &builder{Graph: &blocks.Graph{Name: Arch.Name, B: b, W: w, Opts: opts}, cfg: c, opts: opts, seq: opts.Seq, d: c.HiddenSize, hc: c.HCCount}
+	m := &builder{Graph: &blocks.Graph{Name: Arch.Name, B: b, W: w, Opts: opts}, cfg: c, opts: opts, seq: opts.Seq, d: c.HiddenSize, hc: c.HCCount, sparse: sparse}
 	err = blocks.Run(func() {
 		x := b.Input("x", mlpackage.Float16, 1, m.seq, m.d)
 		var y *mlpackage.Var
@@ -332,6 +337,12 @@ func (m *builder) attention(i int, h *mlpackage.Var) *mlpackage.Var {
 		}
 		k, v = cat(fmt.Sprintf("kv_k_%d", i), k), cat(fmt.Sprintf("kv_v_%d", i), v)
 		mask := m.Input("mask_full_attention", 1, 1, s, t+s)
+		if m.sparse {
+			mask = m.indexer(i, h)
+		}
+		o = m.SDPAGrouped(q, k, v, 1/math.Sqrt(float64(hd)), func() *mlpackage.Var { return mask })
+	} else if m.sparse {
+		mask := m.indexer(i, h)
 		o = m.SDPAGrouped(q, k, v, 1/math.Sqrt(float64(hd)), func() *mlpackage.Var { return mask })
 	} else {
 		o = m.Attention(q, k, v, "mask_full_attention", 0)

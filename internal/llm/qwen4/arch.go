@@ -76,8 +76,6 @@ func (c *Config) hyperTensors(t map[string][]int, p string, combine bool) {
 //   - the routed experts (mlp.experts.*), which the host runs (HostExperts)
 //   - the n-gram embedding's table and its hashing buffers (ple.ple_embedding.*), which the host
 //     reads (NGramTable)
-//   - the sparse attention's indexer (self_attn.indexer.*): up to DenseContext tokens it chooses
-//     every token, and the programs are built for no more
 //   - the vision encoder (model.visual.) and the multi-token prediction layer (mtp.)
 func (c *Config) Tensors() map[string][]int {
 	d, hd, hc := c.HiddenSize, c.HeadDim, c.streams()
@@ -119,6 +117,11 @@ func (c *Config) Tensors() map[string][]int {
 			t[a+"o_proj.weight"] = []int{d, c.NumHeads * hd}
 			t[a+"q_norm.weight"] = []int{hd}
 			t[a+"k_norm.weight"] = []int{hd}
+			// the indexer, which a program reads past DenseContext (indexer.go)
+			x := a + "indexer."
+			t[x+"index_qk_proj.weight"] = []int{(c.IndexerHeads + c.IndexerKVHeads) * c.IndexerHeadDim, d}
+			t[x+"q_layernorm.weight"] = []int{c.IndexerHeadDim}
+			t[x+"k_layernorm.weight"] = []int{c.IndexerHeadDim}
 		}
 		m := p + "mlp."
 		t[m+"gate.weight"] = []int{c.NumExperts, d}
@@ -192,6 +195,11 @@ func (c *Config) StepInputs(pos, valid, q, cache int) map[string][]float32 {
 	}
 	if c.NGramLayer() >= 0 && c.pleWindow() > 0 && q > 1 {
 		in["step_window_ple"] = pick(c.pleWindow())
+	}
+	if cache+q > c.DenseContext() {
+		for k, v := range c.idxInputs(pos, valid, q, cache) {
+			in[k] = v
+		}
 	}
 	return in
 }

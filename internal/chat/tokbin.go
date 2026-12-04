@@ -30,6 +30,11 @@ func TokenizerOut(repo, file string) string {
 	return cache.Sub("tokenizers", filepath.FromSlash(base), stem)
 }
 
+// tokenizerAlternatives are where a repository without a tokenizer file at its root has it, by the
+// file: Qwen4's tokenizer.json is its compatible one under tokenizer-compat/ (its own tokenizer is
+// tiktoken's, with code of its own).
+var tokenizerAlternatives = map[string][]string{"tokenizer.json": {"tokenizer-compat/tokenizer.json"}}
+
 // PrepareTokenizer is the path to load the tokenizer file (a path in repo, a model's
 // checkpoint) with: the binary file of the entry of the sources (TokbinKind), else made here
 // from the file downloaded from repo (and put in the sources written back to), beside the path
@@ -46,6 +51,12 @@ func PrepareTokenizer(ctx context.Context, repo, file string, log io.Writer) (st
 	}
 	build := func() error {
 		src, err := fetch(ctx, repo, file, log)
+		for _, alt := range tokenizerAlternatives[file] {
+			if err == nil || !NotFound(err) {
+				break
+			}
+			src, err = fetch(ctx, repo, alt, log)
+		}
 		if err != nil {
 			return err
 		}

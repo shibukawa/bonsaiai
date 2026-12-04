@@ -288,8 +288,8 @@ Japanese / English; Core ML CPU ~0.003). Fixes, now in `builder`:
 Qwen4-35B-A3B (`qwen4_moe`) is being ported to replace Qwen3.6-35B-A3B. Done so far: the config,
 the n-gram embedding on the host, the Core AI programs (`qwen4moe`, registered) checked on the CPU
 interpreter, the derived checkpoint, the chat format, and models.yaml (`develop: true`, its memory an
-estimate). Not yet: AMD, a run on the Neural Engine, the n-gram table in the sources (a machine
-derives it), the indexer past 2051 tokens. The comparison with PyTorch on the real checkpoint
+estimate), and the sparse attention's indexer in the programs past 2051 tokens. Not yet: AMD, a run
+on the Neural Engine, the n-gram table in the Core AI export (a machine derives it). The comparison with PyTorch on the real checkpoint
 (`bonsaiai-dev check`) is not done: the release is 114 GB. Qwen3.6 stays in models.yaml until Qwen4
 passes on both vendors. The token mixers are Qwen3.5's written again
 in `internal/llm/qwen4`, not shared: `internal/llm/qwen35` is in Qwen3.6's exports' code hash.
@@ -308,7 +308,7 @@ one; the router and the experts as Qwen3.6's) with:
 - **Sparse attention**: an indexer (4 heads of 128 and one key, RoPE on 64) scores groups of 4
   tokens (their keys averaged); the best `indexer_budget` (2048) tokens' groups and the unfinished
   last group are attended to. Up to 2051 tokens every group is chosen and the attention is the
-  dense causal one (`Config.DenseContext`), so the first programs run without the indexer.
+  dense causal one (`Config.DenseContext`): a program of no more positions has no indexer.
 - The Gated DeltaNet's output gate is `output_gate_type` (sigmoid; Qwen3.5's is silu).
 - `reasoning_effort` (xhigh, high, low, off) is only the chat template's: a system line and
   `<think>` or `</think>` at the start of the answer. The programs are the same for every effort.
@@ -323,8 +323,25 @@ added to, and `hc_inj_N` (1, seq, 4), its weights; `y` is the shared expert's ou
 next part adds the routed experts' `moe_o_N` before injecting. The router and the experts read the
 MLP's gated residual mix (`moe_x_N`); there is no post-attention norm. The n-gram embedding's rows
 are the input `ngram` (1, seq, 2048) of layer 1's part; its convolution's window is `win_ple_1`
-(9 rows of 8192), picked for a step of several tokens by `step_window_ple`. The programs are built
-up to `DenseContext` (2051) tokens; past it the indexer is needed, and they are refused.
+(9 rows of 8192), picked for a step of several tokens by `step_window_ple`.
+
+The indexer is in a program whose cache and step pass `DenseContext` (`indexer.go`): its raw keys
+in a cache as the attention's (`kv_idx_N`, 128 a position), the groups' keys made each step (the
+cache's groups of four rows, rotated by constant tables; the group the step begins in from up to
+three of the cache's rows and the step's, which the host's `idx_pick`, `idx_align`, `idx_back` and
+`idx_rope_*` place by position), a score a token (its group's), and the attention's mask from them.
+The Neural Engine has no top-k and the programs' lowering no comparison (`internal/coreai/ailower`,
+in every Core AI export's code hash), so the budget's threshold is found by 20 halvings: the
+tokens at least θ counted as `clip((s - θ)·4096 + 1, 0, 1)` and summed, kept against
+`budget - 1/2`; the selection is the tokens at least 1/4096 under the last θ that kept it (the
+count takes a token just under θ in part, where the halving can settle). Groups tied with the
+budget's last are all taken (torch.topk takes some): with a tiny model's random weights several
+groups score 0 (every head's relu) at the threshold, and the reference without that rule was 2-4 %
+off on those rows. Masks of the eligible tokens (complete groups) and of the tail come from the
+host by position (`mask_idx_eligible`, `mask_idx_tail`). Checked against the float64 reference with
+the same tie rule past the tiny model's dense context (35): 2.3e-5 at once, 3.5e-5 in steps of 3
+and of 1; each of nine deliberate breaks fails it. models.yaml's context is 8192, the caches in the
+programs.
 
 Tests (`internal/llm/qwen4/build_test.go`): the parts chained with a host's experts against a
 float64 forward written from `modeling_qwen4_moe.py`, relative error 3.1e-5 on the logits and under

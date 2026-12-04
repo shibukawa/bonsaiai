@@ -266,8 +266,9 @@ ANE の `silu` と `softplus` が長いプロンプトを壊していた (lut8 �
 
 Qwen4-35B-A3B (`qwen4_moe`) を Qwen3.6-35B-A3B の代わりとして移植中。今あるのは config の読み込み、
 ホストでの n-gram 埋め込み、CPU インタプリタで確かめた Core AI のプログラム (`qwen4moe`、登録済み)、
-派生チェックポイント、チャットの書式、models.yaml (`develop: true`、メモリは見積もり)。まだないもの: AMD、
-Neural Engine での実行、ソースへの n-gram 表 (各マシンが派生させる)、2051 トークンを超える indexer。
+派生チェックポイント、チャットの書式、models.yaml (`develop: true`、メモリは見積もり)、2051 トークンを超えるプログラムの疎な注意の
+indexer。まだないもの: AMD、Neural Engine での実行、Core AI のエクスポートへの n-gram 表 (各マシンが
+派生させる)。
 実物のチェックポイントでの PyTorch との照合 (`bonsaiai-dev check`) はしない (リリースが 114 GB)。
 Qwen4 が両方のベンダーで合格するまで、Qwen3.6 は models.yaml に残す。トークンミキサは Qwen3.5 のものを `internal/llm/qwen4` に書き直したもので、
 共有しない (`internal/llm/qwen35` は Qwen3.6 のエクスポートのコードハッシュに入っている)。
@@ -284,8 +285,8 @@ Qwen3.6 と同じ) に次が加わる。
 - **n-gram 埋め込み (PLE)**: 層 1 (`ple_layer_ids: [2]` は 1 始まり)。下に書く。
 - **疎な注意**: indexer (128 のヘッド 4 つとキー 1 つ、RoPE は 64) が 4 トークンのグループ (キーの平均) に
   点を付け、上位 `indexer_budget` (2048) トークン分のグループと、未完の最後のグループに注意する。2051 トークン
-  まではすべてのグループが選ばれ、密な因果的注意と同じになる (`Config.DenseContext`)。最初のプログラムは
-  indexer なしで作る。
+  まではすべてのグループが選ばれ、密な因果的注意と同じになる (`Config.DenseContext`)。その範囲に収まる
+  プログラムには indexer を入れない。
 - Gated DeltaNet の出力ゲートは `output_gate_type` (sigmoid。Qwen3.5 は silu)。
 - `reasoning_effort` (xhigh、high、low、off) はチャットテンプレートだけのもの。system の 1 行と、答えの頭の
   `<think>` か `</think>`。プログラムはどの強さでも同じ。
@@ -299,8 +300,22 @@ Qwen3.6 と同じく、各層の専門家で切る (`llm.PlanRouted`)。1 パー
 `y` は共有専門家の出力で、次のパートがルーティングされた専門家の `moe_o_N` を足してから注入する。
 ルータと専門家が読むのは MLP の Gated residual の混合 (`moe_x_N`) で、post-attention norm はない。
 n-gram 埋め込みの行は層 1 のパートの入力 `ngram` (1, seq, 2048)。その畳み込みの窓は `win_ple_1`
-(8192 の 9 行) で、複数トークンのステップでは `step_window_ple` で選ぶ。プログラムは `DenseContext`
-(2051) トークンまで作る。それを超えると indexer が要るので、作るのを拒む。
+(8192 の 9 行) で、複数トークンのステップでは `step_window_ple` で選ぶ。
+
+キャッシュとステップの合計が `DenseContext` を超えるプログラムには indexer を入れる (`indexer.go`)。
+生のキーを注意と同じくキャッシュ (`kv_idx_N`、1 位置 128) に持ち、毎ステップでグループのキーを作る
+(キャッシュのグループは 4 行ずつで、定数の表で回転する。ステップが始まるグループは、キャッシュの最大 3 行と
+ステップの行から作り、ホストの `idx_pick`、`idx_align`、`idx_back`、`idx_rope_*` が位置で並べる)。
+トークンごとの点 (そのグループの点) から注意のマスクを作る。Neural Engine には top-k がなく、プログラムの
+変換 (`internal/coreai/ailower`。全 Core AI エクスポートのコードハッシュに入る) には比較がないので、予算の
+しきい値は 20 回の二分探索で求める。θ 以上のトークンを `clip((s - θ)·4096 + 1, 0, 1)` で数えて和を取り、
+`budget - 1/2` と比べる。選択は、予算を満たした最後の θ の 1/4096 下以上のトークン (θ のすぐ下のトークンは
+一部だけ数えられ、探索がそこで落ち着くことがあるため)。予算の最後と同点のグループはすべて取る
+(torch.topk は一部を取る)。小さなモデルのランダムな重みでは、しきい値で複数のグループが 0 点 (全ヘッドの
+relu が 0) になり、この規則のない参照とはその行で 2-4 % ずれた。対象のトークン (完成したグループ) と未完の
+グループのマスクはホストが位置から作る (`mask_idx_eligible`、`mask_idx_tail`)。同じ同点の規則の float64 の
+参照と、小さなモデルの密な範囲 (35) を超えて照合し、一度に 2.3e-5、3 トークンずつと 1 トークンずつで
+3.5e-5。わざと 9 通り壊すとどれも失敗する。models.yaml の文脈は 8192 で、キャッシュはプログラムの中。
 
 テスト (`internal/llm/qwen4/build_test.go`): ホストの専門家をはさんでパートをつないだ結果を、
 `modeling_qwen4_moe.py` から書いた float64 の forward と比べ、ロジットの相対誤差 3.1e-5、各層の流れも

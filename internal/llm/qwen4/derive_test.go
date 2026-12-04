@@ -17,8 +17,8 @@ import (
 )
 
 // tinyRelease writes the tiny model (tinyJSON) as its release would be: every tensor in bf16 in
-// two files with an index, the experts fused, the n-gram table in shards with its buffers, an
-// indexer's tensor and the vision encoder's and the MTP layer's, and the compatible tokenizer.
+// two files with an index, the experts fused, the n-gram table in shards with its buffers, the
+// vision encoder's and the MTP layer's tensors, and the compatible tokenizer.
 func tinyRelease(t *testing.T) (dir string, c *Config) {
 	t.Helper()
 	c, w := tiny(t)
@@ -29,11 +29,10 @@ func tinyRelease(t *testing.T) (dir string, c *Config) {
 	dim := c.NGramHeadDim()
 	p := c.layer(c.NGramLayer()) + "ple.ple_embedding."
 	extra := map[string][]int{
-		p + "ngram_embedding.shard_0.weight":                  {int(g.TableRows) / 2, dim},
-		p + "ngram_embedding.shard_1.weight":                  {int(g.TableRows) / 2, dim},
-		c.layer(3) + "self_attn.indexer.index_qk_proj.weight": {48, c.HiddenSize},
-		"model.visual.patch_embed.weight":                     {4, 4},
-		"mtp.fc_hidden.weight":                                {4, 4},
+		p + "ngram_embedding.shard_0.weight": {int(g.TableRows) / 2, dim},
+		p + "ngram_embedding.shard_1.weight": {int(g.TableRows) / 2, dim},
+		"model.visual.patch_embed.weight":    {4, 4},
+		"mtp.fc_hidden.weight":               {4, 4},
 	}
 	for k, v := range extra {
 		w[k] = v
@@ -105,7 +104,7 @@ func TestDeriveMXFP4(t *testing.T) {
 	b, _ := os.ReadFile(filepath.Join(out, "model.safetensors.index.json"))
 	json.Unmarshal(b, &ix)
 	for name := range ix.WeightMap {
-		if strings.Contains(name, "ple_embedding") || strings.Contains(name, "indexer") || strings.HasPrefix(name, "model.visual.") || strings.HasPrefix(name, "mtp.") {
+		if strings.Contains(name, "ple_embedding") || strings.HasPrefix(name, "model.visual.") || strings.HasPrefix(name, "mtp.") {
 			t.Errorf("%s was kept", name)
 		}
 	}
