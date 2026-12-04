@@ -15,7 +15,7 @@ import (
 // the Neural Engine and for Intel's NPU, so that none takes the architecture's fallback; the
 // rules of formats some take ride along (gpt-oss's attention and head, Qwen3.6's head). The Hexagon
 // NPU's is the recipe's qualcomm.convert for the models of LFM3, d1, gpt-oss-20b, Gemma 4 E2B and
-// PLaMo 3 Translate 0.8B (int8: the HTP's integer path; gpt-oss-20b's routers fp16), else its
+// PLaMo 3 Translate (int8: the HTP's integer path; gpt-oss-20b's routers fp16), else its
 // GraphNPU's (fp16), none in a recipe; the draft there is 1 (no drafts) for Gemma 4 E2B and PLaMo 3
 // Translate, the default for the others.
 func TestRecipeFormats(t *testing.T) {
@@ -36,7 +36,7 @@ func TestRecipeFormats(t *testing.T) {
 			}
 		}
 		want := ""
-		if strings.HasPrefix(m.Name, "LFM3-") || strings.HasPrefix(m.Name, "d1-") || m.Name == "gpt-oss-20b" || m.Name == "gemma-4-E2B-it" || m.Name == "plamo-3-translate-0.8b" {
+		if strings.HasPrefix(m.Name, "LFM3-") || strings.HasPrefix(m.Name, "d1-") || m.Name == "gpt-oss-20b" || m.Name == "gemma-4-E2B-it" || strings.HasPrefix(m.Name, "plamo-3-translate-") {
 			want = "int8"
 		}
 		if got := RecipeValue(m.Name, m.Repo, llm.BackendQNN, "format"); got != want {

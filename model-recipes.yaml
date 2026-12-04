@@ -605,10 +605,14 @@ models:
       convert: {format: int8}
   plamo-3-translate-8b:
     qualcomm:
-      # no drafts: a translation copies little of its prompt, so the prompt lookup's drafts are
-      # rarely right (0.8B: 0 of 14), and the program of 8 tokens a call costs more than one of 1
-      # on the HTP. Its format is the Hexagon NPU's default until it is run there
-      convert: {draft: 1}
+      # the HTP's integer path and no drafts (2026-12-05): 8.1 tokens/s (an M3 10 to 11, an M2 9
+      # to 10); 225 linears calibrated in 1 h 7 min on the CPU. One program, as models.yaml's
+      # prefill: off says: its prompt program of 128 tokens does not compile on the integer path
+      # (4096 × 4096 linears from 16 rows need 9 MiB of a VTCM of 8) and, compiled on fp16
+      # activations, does not load beside the other (QnnContext_createFromBinary MEM_ALLOC: the
+      # HTP keeps each program's 8 GB of weights). Its KL against fp16 not measured (int8 a row is
+      # finer than the 4 bit tables Apple's runs). No version: packages not shared yet (v0-HASH)
+      convert: {format: int8, draft: 1}
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
       convert: {format: lut4, quant: kmeans-minmax}
@@ -631,8 +635,11 @@ models:
       convert: {format: int4}
   plamo-3-translate-2b:
     qualcomm:
-      # no drafts, as the 0.8B (above); its format the Hexagon NPU's default until it is run there
-      convert: {draft: 1}
+      # the HTP's integer path and no drafts, as the 0.8B (2026-12-05): 24.4 tokens/s (an M1 19.0);
+      # KL against the fp16 programs 0.0108 on the README (top-1 96 %), 0.0071 on GPL-3 (99 %).
+      # In fp16 its programs compiled in 30 min and the engine ended at the first call
+      # (0xc00000aa). No version: its packages are not shared yet (v0-HASH)
+      convert: {format: int8, draft: 1}
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
       convert: {format: lut8, quant: kmeans-minmax}

@@ -20,7 +20,8 @@ import (
 // the parts.json of its program of one token a call, in a model's qnn/ folder) on the HTP
 // through internal/llm/chain and on the CPU interpreter, over the first BONSAIAI_TEST_QNN_N (64)
 // tokens of a text (BONSAIAI_TEST_QNN_TEXTS: its first; testdata/texts/readme.md), the checkpoint
-// in BONSAIAI_TEST_QNN_DIR (config.json, the safetensors, tokenizer.json or .jsonl): KL(CPU ‖
+// in BONSAIAI_TEST_QNN_DIR (config.json, the safetensors, tokenizer.json or .jsonl, else
+// BONSAIAI_TEST_QNN_TOKENIZER): KL(CPU ‖
 // HTP) and the top-1 agreement. BONSAIAI_TEST_QNN_REF_MANIFEST runs another program on the CPU
 // instead (the model's fp16 programs, to measure a weight format on the HTP against fp16). Where TestModel builds the whole model as one graph, which a model of more
 // weights than the HTP maps at once cannot be (Gemma 4 E2B: MEM_ALLOC), this takes its parts.
@@ -46,6 +47,7 @@ func TestChainKL(t *testing.T) {
 	if _, err := os.Stat(tp); err != nil {
 		tp += "l" // PLaMo's tokenizer.jsonl
 	}
+	tp = cmp.Or(os.Getenv("BONSAIAI_TEST_QNN_TOKENIZER"), tp) // the cache's tokenizer.tok
 	tok, err := tokenizer.Load(tp)
 	if err != nil {
 		t.Fatal(err)
