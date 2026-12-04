@@ -61,6 +61,9 @@ type Model struct {
 	ctxRows *contextTable
 	history []int32
 	known   int
+	// xsBufs and ysBufs are the prompt's MoE passes' buffers of x's stream and of the experts'
+	// output rows (xsBuffer, ysBuffer)
+	xsBufs, ysBufs []*[]byte
 	// History, where set, gives the tokens of the sequence from position 0 (the chat engine's,
 	// fed so far), for the rows of ContextRowsBuffer when the model does not know them: after
 	// rows were imported (ImportRows).

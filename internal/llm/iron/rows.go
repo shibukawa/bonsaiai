@@ -354,7 +354,7 @@ func (m *Model) ImportRows(from int, rows []byte) error {
 		return fmt.Errorf("iron: %d rows from %d past %d positions", n, from, m.Manifest.Config.MaxSeqLen)
 	}
 	m.known = min(m.known, from) // the rows' tokens: History's
-	if m.rings { // the decode steps' rows before from, which a ring is filled with again
+	if m.rings {                 // the decode steps' rows before from, which a ring is filled with again
 		if err := m.splitKV(); err != nil {
 			return err
 		}
