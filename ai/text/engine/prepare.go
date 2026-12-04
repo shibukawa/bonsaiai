@@ -22,7 +22,9 @@ func prepareEmbed(e airole.PrepareEnv) (f airole.Files, err error) {
 	m, ps := e.Model, e.Model.Programs
 	if m.Static() {
 		// a table of token vectors, run on the CPU from the checkpoint as it is: nothing converted
-		tok, err := chat.Fetch(e.Ctx, m.Source(), "tokenizer.json", e.Log)
+		// but the tokenizer, to its binary file (tokenizer.tok): the sources' entry, else made here
+		// and put in the sources written back to (bonsaiai-dev sources tokenizers makes them)
+		tok, err := chat.PrepareTokenizer(e.Ctx, m.Source(), "tokenizer.json", e.Log)
 		if err != nil {
 			return f, err
 		}

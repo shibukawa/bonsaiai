@@ -2,13 +2,18 @@ package tokenizer
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
+	"runtime"
+	"sort"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
 	"golang.org/x/text/unicode/norm"
+
+	"github.com/shibukawa/bonsaiai/internal/mapped"
 )
 
 // WordPiece is a Hugging Face tokenizer.json of a WordPiece model as BERT's: the BertNormalizer
@@ -17,20 +22,38 @@ import (
 // at each punctuation character), and each word split greedily into the longest pieces of the
 // vocabulary, those after the first with "##" (the whole word [UNK] when it cannot be). Encode
 // gives the tokens of the text alone, without the post-processor's [CLS] and [SEP]: what
-// Sentence Transformers' StaticEmbedding reads.
+// Sentence Transformers' StaticEmbedding reads. Its vocabulary is a flat table (flat.go), mapped
+// from its binary file (tokenizer.tok) as the other tokenizers' are.
 type WordPiece struct {
-	vocab   map[string]int32
-	unk     int32
-	prefix  string // continuing_subword_prefix
-	maxChar int    // max_input_chars_per_word: a longer word is [UNK]
-	// the normalizer's options
-	clean, chinese, strip, lower bool
-	// MaxTokens is the truncation's max_length (0: none).
-	MaxTokens int
+	vocab *strTable // token → id
+	wordPieceMeta
+	file *mapped.File // the binary file the table is in (nil: built from the tokenizer.json)
 }
 
-// LoadWordPiece reads a WordPiece tokenizer.json.
+// wordPieceMeta is a WordPiece's settings, the binary file's meta.
+type wordPieceMeta struct {
+	Unk     int32  `json:"unk"`
+	Prefix  string `json:"prefix"`   // continuing_subword_prefix
+	MaxChar int    `json:"max_char"` // max_input_chars_per_word: a longer word is [UNK]
+	// the normalizer's options
+	Clean   bool `json:"clean"`
+	Chinese bool `json:"chinese"`
+	Strip   bool `json:"strip"`
+	Lower   bool `json:"lower"`
+	// MaxTokens is the truncation's max_length (0: none).
+	MaxTokens int `json:"max_tokens"`
+}
+
+// LoadWordPiece reads a WordPiece tokenizer.json, or the binary file that stands for it (as Load:
+// tokenizer.tok beside it, else the one the cache keeps of it).
 func LoadWordPiece(path string) (*WordPiece, error) {
+	if t, err, ok := openBeside(path, loadWordPieceBinary); ok {
+		return t, err
+	}
+	return cachedLoad(path, loadWordPieceText, (*WordPiece).WriteBinary, loadWordPieceBinary)
+}
+
+func loadWordPieceText(path string) (*WordPiece, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
@@ -88,13 +111,13 @@ func parseWordPiece(raw []byte) (*WordPiece, error) {
 		return nil, fmt.Errorf("no unknown token %q in the vocabulary", m.Unk)
 	}
 	n := f.Normalizer
-	t := &WordPiece{vocab: m.Vocab, unk: unk, prefix: m.Prefix, maxChar: m.MaxChars,
-		clean: n.CleanText, chinese: n.ChineseChars, lower: n.Lowercase, strip: n.Lowercase}
+	t := newWordPiece(m.Vocab, wordPieceMeta{Unk: unk, Prefix: m.Prefix, MaxChar: m.MaxChars,
+		Clean: n.CleanText, Chinese: n.ChineseChars, Lower: n.Lowercase, Strip: n.Lowercase})
 	if n.StripAccents != nil { // none: as lowercase
-		t.strip = *n.StripAccents
+		t.Strip = *n.StripAccents
 	}
-	if t.maxChar <= 0 {
-		t.maxChar = 100
+	if t.MaxChar <= 0 {
+		t.MaxChar = 100
 	}
 	if f.Truncation != nil {
 		t.MaxTokens = f.Truncation.MaxLength
@@ -102,17 +125,80 @@ func parseWordPiece(raw []byte) (*WordPiece, error) {
 	return t, nil
 }
 
+// newWordPiece builds the flat table of vocab (token → id).
+func newWordPiece(vocab map[string]int32, m wordPieceMeta) *WordPiece {
+	strs := make([]string, 0, len(vocab))
+	ids := make([]int32, 0, len(vocab))
+	for s, id := range vocab {
+		strs = append(strs, s)
+		ids = append(ids, id)
+	}
+	sort.Sort(byID{strs, ids})
+	return &WordPiece{vocab: newStrTable(strs, ids, true), wordPieceMeta: m}
+}
+
+type byID struct {
+	strs []string
+	ids  []int32
+}
+
+func (b byID) Len() int           { return len(b.ids) }
+func (b byID) Less(i, j int) bool { return b.ids[i] < b.ids[j] }
+func (b byID) Swap(i, j int) {
+	b.strs[i], b.strs[j] = b.strs[j], b.strs[i]
+	b.ids[i], b.ids[j] = b.ids[j], b.ids[i]
+}
+
+// WriteBinary writes the WordPiece to path (BinaryPath of its file).
+func (t *WordPiece) WriteBinary(path string) error {
+	defer runtime.KeepAlive(t)
+	var w tokbinWriter
+	w.strs("vocab", t.vocab)
+	return w.write(path, kindWordPiece, t.wordPieceMeta)
+}
+
+// loadWordPieceBinary opens a binary file of a WordPiece.
+func loadWordPieceBinary(path string) (*WordPiece, error) {
+	r, err := openTokbin(path)
+	if err != nil {
+		return nil, err
+	}
+	fail := func(err error) (*WordPiece, error) {
+		r.f.Close()
+		return nil, fmt.Errorf("tokenizer: %s: %w", path, err)
+	}
+	if r.head.Kind != kindWordPiece {
+		return fail(fmt.Errorf("a %s file is no WordPiece", r.head.Kind))
+	}
+	t := &WordPiece{file: r.f, vocab: r.strs("vocab")}
+	if err := json.Unmarshal(r.head.Meta, &t.wordPieceMeta); err != nil {
+		return fail(err)
+	}
+	if r.err != nil {
+		return fail(r.err)
+	}
+	if t.vocab.slots == nil || t.vocab.val == nil {
+		return fail(errors.New("the vocabulary has no index"))
+	}
+	if t.Unk < 0 || t.MaxChar <= 0 {
+		return fail(errors.New("the settings are not well formed"))
+	}
+	runtime.AddCleanup(t, func(f *mapped.File) { f.Close() }, r.f)
+	return t, nil
+}
+
 // VocabSize is the number of tokens.
-func (t *WordPiece) VocabSize() int { return len(t.vocab) }
+func (t *WordPiece) VocabSize() int { return t.vocab.n() }
 
 // ID is the id of a token.
 func (t *WordPiece) ID(token string) (int32, bool) {
-	id, ok := t.vocab[token]
-	return id, ok
+	defer runtime.KeepAlive(t)
+	return t.vocab.find(token)
 }
 
 // Encode returns the tokens of text, without special tokens.
 func (t *WordPiece) Encode(text string) []int32 {
+	defer runtime.KeepAlive(t) // the mapped table
 	var ids []int32
 	for _, w := range bertWords(t.normalize(text)) {
 		ids = t.appendWord(ids, w)
@@ -123,14 +209,14 @@ func (t *WordPiece) Encode(text string) []int32 {
 // normalize is the BertNormalizer's, in its order: clean, Chinese characters, accents, case.
 func (t *WordPiece) normalize(s string) string {
 	var b strings.Builder
-	if t.clean || t.chinese {
+	if t.Clean || t.Chinese {
 		b.Grow(len(s))
 		for _, c := range s {
 			switch {
-			case t.clean && (c == 0 || c == utf8.RuneError || bertControl(c)):
-			case t.clean && bertSpace(c):
+			case t.Clean && (c == 0 || c == utf8.RuneError || bertControl(c)):
+			case t.Clean && bertSpace(c):
 				b.WriteByte(' ')
-			case t.chinese && chineseChar(c):
+			case t.Chinese && chineseChar(c):
 				b.WriteByte(' ')
 				b.WriteRune(c)
 				b.WriteByte(' ')
@@ -140,7 +226,7 @@ func (t *WordPiece) normalize(s string) string {
 		}
 		s = b.String()
 	}
-	if t.strip {
+	if t.Strip {
 		s = norm.NFD.String(s)
 		b.Reset()
 		for _, c := range s {
@@ -150,7 +236,7 @@ func (t *WordPiece) normalize(s string) string {
 		}
 		s = b.String()
 	}
-	if t.lower {
+	if t.Lower {
 		s = lowerFull(s)
 	}
 	return s
@@ -196,8 +282,8 @@ func bertWords(s string) []string {
 // appendWord appends a word's pieces: the longest in the vocabulary first, from the start; the
 // word is [UNK] when a part of it is no piece, or when it is over maxChar characters.
 func (t *WordPiece) appendWord(ids []int32, w string) []int32 {
-	if utf8.RuneCountInString(w) > t.maxChar {
-		return append(ids, t.unk)
+	if utf8.RuneCountInString(w) > t.MaxChar {
+		return append(ids, t.Unk)
 	}
 	n := len(ids)
 	for start := 0; start < len(w); {
@@ -206,9 +292,9 @@ func (t *WordPiece) appendWord(ids []int32, w string) []int32 {
 		for end > start {
 			piece := w[start:end]
 			if start > 0 {
-				piece = t.prefix + piece
+				piece = t.Prefix + piece
 			}
-			if id, ok := t.vocab[piece]; ok {
+			if id, ok := t.vocab.find(piece); ok {
 				ids = append(ids, id)
 				found = true
 				break
@@ -217,7 +303,7 @@ func (t *WordPiece) appendWord(ids []int32, w string) []int32 {
 			end -= size
 		}
 		if !found {
-			return append(ids[:n], t.unk)
+			return append(ids[:n], t.Unk)
 		}
 		start = end
 	}

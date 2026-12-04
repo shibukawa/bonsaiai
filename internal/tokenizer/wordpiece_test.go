@@ -8,7 +8,8 @@ import (
 	"testing"
 )
 
-// TestWordPieceBekko compares WordPiece with the tokenizers library (testdata/
+// TestWordPieceBekko compares WordPiece, read from the JSON and mapped from its binary file, with
+// the tokenizers library (testdata/
 // bekko-static-embedding-v1.json, from tools/ref/static_embed_golden.py: texts of many languages,
 // controls, long words and random strings) on bekko-static-embedding-v1's tokenizer.json, in
 // BONSAIAI_TEST_BEKKO_DIR; skipped without it. Every code point alone ("a"+c+"b") was compared
@@ -18,9 +19,27 @@ func TestWordPieceBekko(t *testing.T) {
 	if dir == "" {
 		t.Skip("BONSAIAI_TEST_BEKKO_DIR not set")
 	}
-	tok, err := LoadWordPiece(filepath.Join(dir, "tokenizer.json"))
+	src := filepath.Join(dir, "tokenizer.json")
+	text, err := LoadWordPiece(src) // CacheDir is "" in a test: the JSON itself
 	if err != nil {
 		t.Fatal(err)
+	}
+	if text.file != nil {
+		t.Fatal("the text was not read")
+	}
+	// the binary file as an export's finish and chat.PrepareTokenizer write it (WriteBinary),
+	// which LoadWordPiece takes for the tokenizer.json beside it
+	tmp := t.TempDir()
+	bin := filepath.Join(tmp, "tokenizer.tok")
+	if err := WriteBinary(src, bin); err != nil {
+		t.Fatal(err)
+	}
+	mapped, err := LoadWordPiece(filepath.Join(tmp, "tokenizer.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mapped.file == nil {
+		t.Fatal("the binary file was not mapped")
 	}
 	raw, err := os.ReadFile("testdata/bekko-static-embedding-v1.json")
 	if err != nil {
@@ -50,9 +69,11 @@ func TestWordPieceBekko(t *testing.T) {
 	if len(cases) < 300 {
 		t.Fatalf("%d cases", len(cases))
 	}
-	for _, c := range cases {
-		if got := tok.Encode(c.Text); !slices.Equal(got, c.IDs) && !(len(got) == 0 && len(c.IDs) == 0) {
-			t.Errorf("%q:\n got %v\nwant %v", c.Text, got, c.IDs)
+	for _, tok := range []*WordPiece{text, mapped} {
+		for _, c := range cases {
+			if got := tok.Encode(c.Text); !slices.Equal(got, c.IDs) && !(len(got) == 0 && len(c.IDs) == 0) {
+				t.Errorf("%q (binary %v):\n got %v\nwant %v", c.Text, tok.file != nil, got, c.IDs)
+			}
 		}
 	}
 }
@@ -64,7 +85,26 @@ func TestWordPieceBekko(t *testing.T) {
 func TestWordPieceRules(t *testing.T) {
 	vocab := map[string]int32{"[UNK]": 0, "un": 1, "##aff": 2, "##able": 3, "!": 4, "日": 5, "本": 6,
 		"かき": 7, "cafe": 8, "a": 9, "##b": 10, "i": 11, "##stanbul": 12, "##\u0890": 13, "\u166d": 14}
-	tok := &WordPiece{vocab: vocab, unk: 0, prefix: "##", maxChar: 10, clean: true, chinese: true, strip: true, lower: true}
+	text := newWordPiece(vocab, wordPieceMeta{Unk: 0, Prefix: "##", MaxChar: 10, Clean: true, Chinese: true, Strip: true, Lower: true})
+	// the same from its binary file, mapped
+	bin := filepath.Join(t.TempDir(), "tokenizer.tok")
+	if err := text.WriteBinary(bin); err != nil {
+		t.Fatal(err)
+	}
+	mapped, err := loadWordPieceBinary(bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mapped.VocabSize() != len(vocab) || mapped.wordPieceMeta != text.wordPieceMeta {
+		t.Fatalf("binary: %d tokens, %+v", mapped.VocabSize(), mapped.wordPieceMeta)
+	}
+	for _, tok := range []*WordPiece{text, mapped} {
+		testWordPieceRules(t, tok)
+	}
+}
+
+func testWordPieceRules(t *testing.T, tok *WordPiece) {
+	t.Helper()
 	for _, c := range []struct {
 		text string
 		want []int32
