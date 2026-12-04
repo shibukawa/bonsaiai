@@ -1,11 +1,33 @@
 package chain
 
 import (
+	"context"
 	"testing"
 
 	"github.com/shibukawa/bonsaiai"
 	"github.com/shibukawa/bonsaiai/internal/llm/experts"
 )
+
+func TestRunPartNPUBorrowedHead(t *testing.T) {
+	p := &Part{head: &borrowedHead{last: new(bonsaiai.Buffer), out: new(bonsaiai.Buffer), rows: 1}}
+	tr := &tier{moe: &moe{host: &experts.Host{}}}
+	for _, tc := range []struct {
+		name    string
+		prewake string
+		hasMoE  bool
+	}{
+		{"no MoE", "200", false},
+		{"prewake off", "", true},
+		{"prewake on", "200", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("BONSAIAI_DEV", "mxfp4.prewake="+tc.prewake)
+			if err := tr.runPartNPU(context.Background(), p, tc.hasMoE); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
 
 func TestCanOverlapNext(t *testing.T) {
 	ob := new(bonsaiai.Buffer)

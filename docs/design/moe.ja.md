@@ -2,7 +2,7 @@
 
 [English](moe.md)
 
-BonsaiAI が専門家の混合 (MoE) のモデルをどう動かすか: Apple の gpt-oss-20b、Qwen3.6-35B-A3B、LFM2-8B-A1B と、AMD の NPU の gpt-oss-20b、Qwen3.6-35B-A3B。経路の選択と専門家をどこで回すか、専門家をメモリにどう置くか、今の値と、何がそれを決めているかを書く。
+BonsaiAI が専門家の混合 (MoE) のモデルをどう動かすか: Apple の gpt-oss-20b、Qwen3.6-35B-A3B、LFM2-8B-A1B 、AMD の NPU の gpt-oss-20b、Qwen3.6-35B-A3B、Qualcomm の Hexagon NPU の LFM2-8B-A1B。経路の選択と専門家をどこで回すか、専門家をメモリにどう置くか、今の値と、何がそれを決めているかを書く。
 
 ## モデルと動く場所
 
@@ -159,6 +159,47 @@ BonsaiAI が専門家の混合 (MoE) のモデルをどう動かすか: Apple �
 - gpt-oss-20b の M2 の先読み (ほかのアプリはふだんどおり): 6 GB で +2 %、4 GB で +4 %。先読みがあれば 3 GB でも 6 GB と同じ速さ。外れの予測のぶん page-ins が 1 回 2〜3 GB 増える。
 - gpt-oss-20b の M2 の `reader.need` (メモリが苦しい状態、`moe.need=0` と比べて): 英語 9.3 → 10.1、コード 7.9 → 8.8 トークン/秒。メモリに無い専門家に当たった層 18.5 → 8.6 ms。77〜89 トークンのプロンプト 4.8〜6.8 → 2.3〜3.3 秒。速さはメモリに無い専門家の数で決まる (英語は層の 4.6〜4.8 %、コードは 7.2〜7.8 %)。
 - 電力 (M2 16 GB、gpt-oss-20b): 固定によらず約 7.0 W。メモリに余裕があれば 1 トークン 0.50 J、専門家をディスクから読んでいる間は 0.71 J。M3 は 8.96 W、0.52 J。
+
+## Qualcomm: 部品は HTP、専門家は CPU (LFM2-8B-A1B)
+
+- 標準のドライバ (HNRD 2.41) 経由の Hexagon NPU は、どの方法でも実行時の専門家の重みをグラフに持った重みの速さで読めない。共有メモリの入力、`Gather`、predication、switched ops を測った ([qualcomm.md](qualcomm.ja.md) の 4 節)。公開されている速い方法 (EStream、llama.cpp の Hexagon バックエンド) は自前の DSP コードで動き、HNRD はそれを受け付けない
+- そこで部品 (畳み込み、注意、ルーター、密な層) は Core ML のプログラムを QNN のグラフに下ろして HTP で動かし、Core AI と同じく MoE 層と注意の層ごとに切る (`llm.PlanRouted`。LFM2-8B-A1B は 29 部品)。専門家は Mac の gpt-oss と Qwen3.6 と同じく CPU で、`experts.Host` が MXFP4 で回す
+- 専門家は変換のときにチェックポイントの bf16 から書く (`experts.WriteMXFP4File`、`llm.ConvertRoutedGraph`)。`qnn/lfm2moe-experts-mxfp4.safetensors`、3.83 GiB を 94 秒、2 つのプログラムで 1 ファイル。派生のチェックポイントは作らない。`ConvertTiers` は MoE のモデルをバックエンドの `GraphNPU.ConvertRouted` に渡す (`internal/llm/backends.go`)
+- LFM2-MoE の `expert_bias` (選ぶときのバイアス) も一緒に読む (`MXFP4.ChoiceBias`、`Host.ChoiceBias`)。CPU の経路はこれまで渡していなかった
+- Windows: `safetensors.File.Map` は Unix と同じくファイルを写す (`MapViewOfFile`)。ヒープに読むと専門家の 4.1 GB のせいで、長いプロンプトの間に GC がエンジンを private 16 GB (ピーク 20.5 GB) まで育てた。写すと private 0.94 GB。Windows でも I8MM (SMMLA) を見つける (`IsProcessorFeaturePresent` の 66)。128 行の 1 層 21〜27 → 10.5〜11.9 ms
+
+| LFM2-8B-A1B、Snapdragon X2 Plus (2026-12-03) | |
+|---|---|
+| 短い答え (400 トークン) | 42.7〜48.1 トークン/秒 (部品 fp16: 30.9〜32.7) |
+| 5753 トークンのプロンプト | 17.5〜17.9 秒 (部品 fp16 16.3〜16.5。I8MM なし 26.0〜26.3) |
+| その後 | 32.7〜35.3 トークン/秒 (部品 fp16 27.0〜27.3) |
+| 1 歩 (q 1) | 36.9 ms: CPU の専門家 22 × 0.48 ms、HTP の部品 29 回と注意 6 回 |
+| 長いプロンプトの後のエンジン | private 0.94 GB、ワーキングセット 2.7 GB、ピーク 9.3 GB (専門家のファイルのページ) |
+| 初回の準備 | 3 分 48 秒 (変換、専門家のファイル、コンパイル 1 分 44 秒)。2 回目からの読み込み 12〜14 秒 |
+
+- 部品は int8 と 16 ビットの活性化 (model-recipes.yaml の `qualcomm.convert`)、ルーター (`feed_forward.gate`) は fp16。範囲は、専門家で切った部品 (キャッシュは中) を CPU で回し、間で専門家を回して測る (`calib.MeasureRouted`): 線形層 89 個すべて、1 分 38 秒
+- 2 つの文章 (README、Go) の 128 トークンの 1 トークンあたりの KL。同じ MXFP4 の専門家を使う CPU の float32 に対して (`calib.RoutedCPU`、`TestQNNKL`): HTP fp16 0.199 / 0.049 (1 位の一致 81 / 94 %)、int8 0.150 / 0.069 (82 / 92 %)。int8 と fp16 どうしでは 0.23 / 0.09 で、線形層の種類を 1 つずつ fp16 に残しても (埋め込みと出力層、`conv.in_proj`、`conv.out_proj`、密な MLP、注意) 変わらない: 行が選ぶ専門家が小さな差で入れ替わる (fp16 どうしをもう一度: 0)
+- プロンプトの専門家を HTP で: 測ったが採らない ([qualcomm.md](qualcomm.ja.md) の 4 節)
+- まだのもの: 1 歩の呼び出しを減らす (部品 29 回と注意 6 回)、qnn-ARCH のパッケージ (MoE のモデルを断る)
+
+### Qualcomm の gpt-oss-20b (2026-12-04)
+
+- 同じ形: HTP の部品 37 個 (fp16)、専門家は Apple と同じくチェックポイントの MXFP4 のまま CPU で (`HostRouted`、書き出しなし。取得元の専門家のパック)。読み込み 24〜27 秒
+- HTP の fp16 の不具合を 2 つ直して、英語と日本語で正しく答える (思考のあと final channel) ([qualcomm.md](qualcomm.ja.md) の 3 節)
+- はじめ 12.1〜12.4 トークン/秒: 1 歩 84 ms、専門家 24 × 約 1.0 ms (単体で続けて回すと 0.70: NPU の呼び出しの間にワーカーが眠る)、全体の注意 12 × 1.6〜2.0 ms を 8192 のチャンクで (Hexagon NPU の短いチャンクの形 `paged.Single` は m と l を返さず sink を足せない)、出力層 11.9 ms (fp16、1.16 GB)
+- sink のあるモデルにはモデルの形で 512〜4096 の短いチャンク (`*.attnN-sinks.mlpackage`、manifest の横の `*.sinks.json` に、`llm.ReadSinkSmaller`。manifest の項目は Core AI の版がハッシュする): 17.7〜18.3 トークン/秒、79 トークンのプロンプト 1.2〜1.4 秒
+- `BONSAIAI_DEV=mxfp4.spin=US`: 手の空いたワーカーが眠る前にその間待つ。3000 で 20.1〜20.2 トークン/秒 (専門家の p99 10 → 3 ms)、1000 で 18.5〜20.0。電力を測っていないので既定にはしていない
+
+| gpt-oss-20b、Snapdragon X2 Plus (2026-12-04) | |
+|---|---|
+| 生成、短い会話 | 17.7〜18.3 トークン/秒 (`mxfp4.spin=3000` で 20.1〜20.2) |
+| 5534 トークンの後の生成 | 14.5 トークン/秒 |
+| 1363 トークンのプロンプト | 12.9 秒 (106 トークン/秒): 128 トークンの 1 回 1122 ms、専門家は 1 行 1 層 約 0.33 ms (M2: 0.139)、注意 12 × 19 ms |
+| 5534 トークンのプロンプト | 98.9 秒 (56 トークン/秒) |
+
+- 5534 トークンのあと 2 つ目の長いプロンプトで読み込みに失敗した: "Failed to map buffer"、"Could not allocate persistent weights buffer"、エンジンが終了 (0xc00000aa)。未解決
+- Windows: `mem.Physical` が 0 だった (今は `GlobalMemoryStatusEx`) ので専門家を固定していなかった: 1 層 2.0 ms、p99 10 ms。固定 (`VirtualLock` と最小ワーキングセットの引き上げ) で 1.0 ms
+- まだ: 長い会話の後の NPU への割り当て (上)、プロンプトの専門家 (Mac の波のように数回分の行をまとめる、Oryon の I8MM)、長い文脈の注意、出力層の int8、部品の較正 (gpt-oss は注意で分けないとキャッシュ付きで組めず、CPU の参照が作れない)、機械ごとのメモリ
 
 ## AMD: IRON (Ryzen AI 9 365)
 

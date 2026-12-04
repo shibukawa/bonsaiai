@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	devenv "github.com/shibukawa/bonsaiai/internal/dev"
 )
@@ -231,6 +232,17 @@ type poolRun struct {
 
 var pool workers
 
+// spinFor is how long an idle worker polls for the next Run before it sleeps
+// (BONSAIAI_DEV=mxfp4.spin=US; 0, sleep at once, by default).
+var spinFor = func() time.Duration {
+	v, ok := Opt("spin")
+	if !ok {
+		return 0
+	}
+	us, _ := strconv.Atoi(v)
+	return time.Duration(us) * time.Microsecond
+}()
+
 // run runs work on the caller and on up to n workers, and returns when all of it is done: work
 // returns to a worker when nothing of it is left to take. The caller does not wait for the workers
 // to wake: one that wakes after the caller's work returned finds the Run closed. (It waited for
@@ -264,6 +276,13 @@ func (p *workers) loop() {
 	var last *poolRun
 	for {
 		r := p.cur.Load()
+		if r == last && spinFor > 0 {
+			// poll a while before sleeping (BONSAIAI_DEV=mxfp4.spin=US): the next Run comes after
+			// an NPU's call
+			for end := time.Now().Add(spinFor); r == last && time.Now().Before(end); r = p.cur.Load() {
+				runtime.Gosched()
+			}
+		}
 		if r == last {
 			p.mu.Lock()
 			for r = p.cur.Load(); r == last; r = p.cur.Load() {

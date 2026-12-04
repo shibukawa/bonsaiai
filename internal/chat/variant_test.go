@@ -8,49 +8,47 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/catalog"
 )
 
-// Qwen3-1.7B: one program below 16 GB, a program of its own to read prompts from there, by its
-// name, its tag, its family and a tag of memory.
+// LFM3-1.7B: tier none below 16 GB, auto from there, by its name, its tag, its family and a tag of memory.
 func TestBuiltinVariants(t *testing.T) {
 	if err := LoadModels(nil, false, nil); err != nil {
 		t.Fatal(err)
 	}
-	m, ok := Lookup("Qwen3-1.7B")
-	// Memory is the largest vendor's (AMD's 2.5 GB, Apple's 2.1 and 2.3)
-	if !ok || m.Run.Prefill != PrefillOff || m.Memory != 2.5 || m.Variants[16].Run.Prefill != PrefillAuto {
+	m, ok := Lookup("LFM3-1.7B")
+	if !ok || m.Run.Tier != "none" || m.Memory != 2.2 || m.Variants[16].Run.Tier != "auto" {
 		t.Fatalf("as defined: %+v", m)
 	}
 	for _, c := range []struct {
 		machine        int
-		prefill        string
+		tier           string
 		memory         float64
-		family, tagged string // what qwen3 and qwen3:1.7b pick
+		family, tagged string
 	}{
-		{8, PrefillOff, 2.5, "Qwen3-1.7B", "Qwen3-1.7B"},
-		{16, PrefillAuto, 2.5, "Qwen3-1.7B", "Qwen3-1.7B"},
-		{64, PrefillAuto, 2.5, "Qwen3-1.7B", "Qwen3-1.7B"},
+		{8, "none", 2.2, "LFM3-1.7B", "LFM3-1.7B"},
+		{16, "auto", 3.1, "LFM3-1.7B", "LFM3-1.7B"},
+		{64, "auto", 3.1, "LFM3-1.7B", "LFM3-1.7B"},
 	} {
 		t.Setenv(MemoryEnv, strconv.Itoa(c.machine))
-		got, ok, err := lookupFor("Qwen3-1.7B", nil)
-		if !ok || err != nil || got.Run.Prefill != c.prefill || got.Memory != c.memory {
+		got, ok, err := lookupFor("LFM3-1.7B", nil)
+		if !ok || err != nil || got.Run.Tier != c.tier || got.Memory != c.memory {
 			t.Errorf("%d GB, by name: %+v %v", c.machine, got.Run, got.Memory)
 		}
-		for _, name := range []string{"qwen3", "qwen3:1.7b"} {
+		for _, name := range []string{"lfm3", "lfm3:1.7b"} {
 			p, _, ok, err := Pick(name, c.machine)
-			if !ok || err != nil || p.Name != c.family || p.Run.Prefill != c.prefill || p.Memory != c.memory {
+			if !ok || err != nil || p.Name != c.family || p.Run.Tier != c.tier || p.Memory != c.memory {
 				t.Errorf("%d GB, %s: %s %+v %v (%v)", c.machine, name, p.Name, p.Run, p.Memory, err)
 			}
 		}
 	}
 	// a tag of memory is that machine's variant, whatever this one has
-	if p, _, _, _ := Pick("qwen3:16g", 8); p.Name != "Qwen3-1.7B" || p.Run.Prefill != PrefillAuto {
-		t.Errorf("qwen3:16g on 8 GB: %s %+v", p.Name, p.Run)
+	if p, _, _, _ := Pick("lfm3:16g", 8); p.Name != "LFM3-1.7B" || p.Run.Tier != "auto" {
+		t.Errorf("lfm3:16g on 8 GB: %s %+v", p.Name, p.Run)
 	}
-	if p, _, _, _ := Pick("qwen3:0.6b", 16); p.Name != "Qwen3-0.6B" || p.Run != (Run{}) {
-		t.Errorf("qwen3:0.6b: %s %+v", p.Name, p.Run)
+	if p, _, _, _ := Pick("plamo3translate:0.8b", 16); p.Name != "plamo-3-translate-0.8b" || p.Run != (Run{}) {
+		t.Errorf("plamo3translate:0.8b: %s %+v", p.Name, p.Run)
 	}
 }
 
-// LFM3-1.7B and Qwen3.5-0.8B: no whole program of short conversations on 8 GB (tier none),
+// LFM3-1.7B: no whole program of short conversations on 8 GB (tier none),
 // which would hold the weights a second time, and auto from 16 GB; the memory of 16 GB by the
 // chip, an M1 not loading that program.
 func TestBuiltinTier(t *testing.T) {
@@ -67,8 +65,6 @@ func TestBuiltinTier(t *testing.T) {
 		{"LFM3-1.7B", 8, "none", 1.7, 1.7, 2.2},
 		{"LFM3-1.7B", 16, "auto", 1.7, 3.1, 2.2},
 		{"LFM3-1.7B", 64, "auto", 1.7, 3.1, 2.2},
-		{"Qwen3.5-0.8B", 8, "none", 1.5, 1.5, 1.5},
-		{"Qwen3.5-0.8B", 16, "auto", 1.5, 2.3, 1.5},
 	} {
 		t.Setenv(MemoryEnv, strconv.Itoa(c.machine))
 		got, ok, err := lookupFor(c.name, nil)
@@ -155,27 +151,27 @@ func TestOn(t *testing.T) {
 func TestUserVariants(t *testing.T) {
 	warn, err := userFiles(t, `version: 1
 models:
-  Qwen3-1.7B:
+  LFM3-1.7B:
     format: lut6
     variants:
       32: {context: 8192}
-  my-qwen:
-    extends: Qwen3-1.7B
+  my-lfm:
+    extends: LFM3-1.7B
     tag: mine
     paged: 1024
 `)
 	if err != nil || warn != "" {
 		t.Fatal(err, warn)
 	}
-	m, _ := Lookup("Qwen3-1.7B")
-	if m.Run != (Run{Prefill: PrefillOff, Format: "lut6"}) || len(m.Variants) != 2 || m.Variants[16].Run.Prefill != PrefillAuto {
-		t.Errorf("Qwen3-1.7B: %+v %+v", m.Run, m.Variants)
+	m, _ := Lookup("LFM3-1.7B")
+	if m.Run != (Run{Tier: "none", Format: "lut6"}) || len(m.Variants) != 2 || m.Variants[16].Run.Tier != "auto" {
+		t.Errorf("LFM3-1.7B: %+v %+v", m.Run, m.Variants)
 	}
-	if got := m.On(32).Run; got != (Run{Prefill: PrefillOff, Format: "lut6", Context: 8192}) {
+	if got := m.On(32).Run; got != (Run{Tier: "none", Format: "lut6", Context: 8192}) {
 		t.Errorf("on 32 GB: %+v", got)
 	}
-	d, _ := Lookup("my-qwen")
-	if d.Run != (Run{Prefill: PrefillOff, Format: "lut6", Paged: 1024}) || len(d.Variants) != 2 || d.Memory != 2.5 {
+	d, _ := Lookup("my-lfm")
+	if d.Run != (Run{Tier: "none", Format: "lut6", Paged: 1024}) || len(d.Variants) != 2 || d.Memory != 2.2 {
 		t.Errorf("like: %+v %+v %v", d.Run, d.Variants, d.Memory)
 	}
 }
@@ -214,13 +210,23 @@ func TestVariantErrors(t *testing.T) {
 	}
 }
 
-// LFM2-8B-A1B: machine by vendor. Apple's from 16 GB; AMD's from 8 GB with 16 of each layer's
-// experts in places (3.2 GB, the -p16 export), every expert from 16 GB (5.8 GB).
+// TestMachineByVendor: machine by vendor via user override.
 func TestMachineByVendor(t *testing.T) {
-	if err := LoadModels(nil, false, nil); err != nil {
+	if _, err := userFiles(t, `version: 1
+models:
+  vendor-moe:
+    family: vendormoe
+    tag: 8b
+    kind: chat
+    from: hf:test/vendor-moe
+    machine: {apple: 16, amd: 8}
+    memory: {amd: 3.2, apple: 8.0}
+    variants:
+      16: {memory: {amd: 5.8}}
+`); err != nil {
 		t.Fatal(err)
 	}
-	m, ok := Lookup("LFM2-8B-A1B")
+	m, ok := Lookup("vendor-moe")
 	if !ok || m.Machine != 16 || m.MachineFor("amd") != 8 || m.MachineFor("apple") != 16 || m.MachineFor("") != 16 {
 		t.Fatalf("as defined: machine %d, by vendor %v", m.Machine, m.MachineBy)
 	}
@@ -229,25 +235,21 @@ func TestMachineByVendor(t *testing.T) {
 		vendor  string
 		machine int
 		memory  float64
-		places  bool // AMD's export with places (--expert-places 16)
 		why     string
 	}{
-		{"amd", 8, 3.2, true, "lfm2 on a machine of 8 GB: lfm2:8b-a1b"},
-		{"amd", 16, 5.8, false, "lfm2 on a machine of 16 GB: lfm2:8b-a1b"},
-		{"apple", 8, 8.0, false, "the smallest (none is recommended below 16 GB)"},
-		{"apple", 16, 8.0, false, "lfm2 on a machine of 16 GB: lfm2:8b-a1b"},
+		{"amd", 8, 3.2, "vendormoe on a machine of 8 GB: vendormoe:8b"},
+		{"amd", 16, 5.8, "vendormoe on a machine of 16 GB: vendormoe:8b"},
+		{"apple", 8, 8.0, "the smallest (none is recommended below 16 GB)"},
+		{"apple", 16, 8.0, "vendormoe on a machine of 16 GB: vendormoe:8b"},
 	} {
 		HereVendor = func() string { return c.vendor }
-		p, why, ok, err := Pick("lfm2", c.machine)
-		if !ok || err != nil || p.Name != "LFM2-8B-A1B" || !strings.Contains(why, c.why) {
+		p, why, ok, err := Pick("vendormoe", c.machine)
+		if !ok || err != nil || p.Name != "vendor-moe" || !strings.Contains(why, c.why) {
 			t.Errorf("%s %d GB: %s, %q (%v)", c.vendor, c.machine, p.Name, why, err)
 			continue
 		}
 		if got := p.MemoryFor(c.vendor); got != c.memory {
 			t.Errorf("%s %d GB: memory %v, want %v", c.vendor, c.machine, got, c.memory)
-		}
-		if places := strings.Contains(strings.Join(p.AMDExport, " "), "--expert-places 16"); c.vendor == "amd" && places != c.places {
-			t.Errorf("%s %d GB: export %v", c.vendor, c.machine, p.AMDExport)
 		}
 	}
 }

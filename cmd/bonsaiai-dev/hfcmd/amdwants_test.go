@@ -20,7 +20,7 @@ func TestAMDWantsSpeech(t *testing.T) {
 		{"supertonic-3", chat.ExportKind(supertonic.AMDTool), "supertonic-3.amd-npu2", true},
 		{"LFM3-Audio-2B-TTS", "iron-lfm3speech", "lfm3-audio-2b-tts.amd-npu2", true},
 		{"whisper-large-v3-turbo", "iron-whisper", "whisper-large-v3-turbo.amd-npu2", true},
-		{"Qwen3-0.6B", "iron-lm", "Qwen3-0.6B.amd-npu2-q8", false},
+		{"LFM3-1.7B", "iron-lm", "LFM3-1.7B.amd-npu2", false},
 	} {
 		m, ok := chat.Lookup(c.model)
 		if !ok {

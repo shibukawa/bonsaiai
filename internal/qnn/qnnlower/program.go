@@ -8,9 +8,11 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/shibukawa/bonsaiai/internal/mlpackage"
+	mlspec "github.com/shibukawa/bonsaiai/internal/mlspec"
 	"github.com/shibukawa/bonsaiai/internal/qnn"
 )
 
@@ -53,7 +55,7 @@ func OpenPackage(b *qnn.Backend, path string, extra ...string) (*Model, error) {
 		ctx.Close()
 		return nil, err
 	}
-	p, err := lower(g, fn, f, ranges, extra...)
+	p, err := lower(g, fn, f, ranges, rootDivideOf(m), extra...)
 	if err != nil {
 		ctx.Close()
 		return nil, err
@@ -283,4 +285,40 @@ func graphConfigs() []qnn.HTPGraphConfig {
 		cfgs = append(cfgs, c)
 	}
 	return cfgs
+}
+
+// RootDivide are the architectures (the programs' metadata com.github.shibukawa.bonsaiai.arch)
+// whose norms' guard, x / (max|x| + c) (internal/llm/blocks: fp16's sums of squares), is lowered
+// as x · rsqrt(d) · rsqrt(d), and whose exps take max(x, -64). The HTP divides a program of 128 rows by the reciprocal of d, which
+// for gpt-oss-20b's residual (41540 on a prompt's first token, layer 6's experts' output) is
+// below fp16's normal range: the row became NaN, wrote NaN into the caches, and the answers were
+// tokens repeated (a Snapdragon X2 Plus; from about 20000 on, internal/qnn/qnnlower
+// TestPartsAgainstCPU BONSAIAI_TEST_QNN_PARTS_OUTLIER). Its attention's exps of scores masked by
+// -1e4 gave Inf once the scores were large (q and k of 4 and 20, BONSAIAI_TEST_QNN_PARTS_QK); the
+// same in fp16 with the floor. Other architectures' are lowered as they were, their compiled
+// programs unchanged.
+var RootDivide = map[string]bool{"gptoss": true}
+
+// RootDividesAt reports whether the program at path is lowered with RootDivide: a program's
+// compile cache key takes it beside FormatVersion.
+func RootDividesAt(path string) bool {
+	m, err := mlpackage.ReadModel(path)
+	return err == nil && rootDivideOf(m)
+}
+
+// rootDivideTitles are the titles (llm.Arch.Title) the descriptions of the programs without weights
+// of RootDivide's architectures begin with: their attention and mass programs have no metadata.
+var rootDivideTitles = []string{"gpt-oss "}
+
+func rootDivideOf(m *mlspec.Model) bool {
+	md := m.GetDescription().GetMetadata()
+	if RootDivide[md.GetUserDefined()["com.github.shibukawa.bonsaiai.arch"]] {
+		return true
+	}
+	for _, t := range rootDivideTitles {
+		if strings.HasPrefix(md.GetShortDescription(), t) {
+			return true
+		}
+	}
+	return false
 }

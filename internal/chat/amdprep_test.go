@@ -32,7 +32,7 @@ func TestAMDSuffix(t *testing.T) {
 // The built-in definitions' amd_export: an exporter's model first, and the export names the
 // exports made by hand have (Qwen3.5's small models in q6, the others in q4).
 func TestAMDExportRecipes(t *testing.T) {
-	want := map[string]string{"LFM3-1.7B": "-q4", "Qwen3.5-0.8B": "-q6", "Qwen3.5-2B": "-q6", "Qwen3.5-4B": "-q4",
+	want := map[string]string{"LFM3-1.7B": "-q4",
 		"plamo-3-translate-2b": "-q4", "gemma-4-E2B-it": "-q4", "gpt-oss-20b": "-p16",
 		"Qwen3.6-35B-A3B": "-q4-p32"}
 	for _, m := range Catalog {

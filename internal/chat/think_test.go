@@ -31,12 +31,7 @@ func TestServerThinks(t *testing.T) {
 			t.Errorf("%s: thinks %v, want %v", c.name, got, c.want)
 		}
 	}
-	for _, name := range []string{"Qwen3.5-0.8B", "Qwen3.5-2B"} {
-		if m, ok := Lookup(name); !ok || !m.NoThink {
-			t.Errorf("%s: in the catalog %v, NoThink %v; want a model that does not think by default", name, ok, m.NoThink)
-		}
-	}
-	if m, _ := Lookup("Qwen3.5-4B"); m.NoThink {
-		t.Errorf("Qwen3.5-4B thinks by default, as its chat template")
+	if m, _ := Lookup("LFM3-1.7B"); m.NoThink {
+		t.Errorf("LFM3-1.7B thinks by default, as its chat template")
 	}
 }

@@ -1,4 +1,4 @@
-//go:build arm64
+//go:build arm64 || amd64
 
 package qnn
 
@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"unsafe"
 
 	"github.com/shibukawa/bonsaiai/internal/dl"
@@ -122,8 +123,22 @@ func (s *Shared) register(dataType uint32, dims []uint32) error {
 	desc := &memDescriptor{NumDim: uint32(len(ds)), DimSize: &ds[0], DataType: dataType, MemType: memTypeION, FD: s.fd}
 	err := s.c.b.api.check("QnnMem_register", s.c.b.api.memRegister(s.c.h, desc, 1, &s.handle))
 	runtime.KeepAlive(ds)
-	return err
+	if err != nil {
+		return fmt.Errorf("%w (%d registrations live, %d MiB allocated)", err, liveRegs.Load(), liveBytes.Load()>>20)
+	}
+	liveRegs.Add(1)
+	if s.owner {
+		liveBytes.Add(int64(s.size))
+	}
+	return nil
 }
+
+// liveRegs and liveBytes count the registrations of shared memory not closed and the bytes
+// allocated, shown when a registration fails.
+var liveRegs, liveBytes atomic.Int64
+
+// SharedLive is the number of registrations of shared memory not closed and the bytes allocated.
+func SharedLive() (regs, bytes int64) { return liveRegs.Load(), liveBytes.Load() }
 
 // Register registers s's memory with the context c too, for tensors of the data type and
 // dimensions given (of s's size): a graph of c then reads or writes it in place as well. Closing
@@ -152,8 +167,10 @@ func (s *Shared) Close() error {
 		return nil
 	}
 	err := s.c.b.api.check("QnnMem_deRegister", s.c.b.api.memDeRegister(&s.handle, 1))
+	liveRegs.Add(-1)
 	if s.owner {
 		rpc.free(s.p)
+		liveBytes.Add(-int64(s.size))
 	}
 	s.p = nil
 	return err

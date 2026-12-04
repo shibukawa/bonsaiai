@@ -1,4 +1,4 @@
-//go:build arm64
+//go:build arm64 || amd64
 
 package qnn
 
@@ -284,6 +284,44 @@ func (a *API) NewBackend(level uint32) (*Backend, error) {
 		b.Close()
 		return nil, err
 	}
+	return b, nil
+}
+
+// NewOfflineBackend makes a backend whose device is an HTP of architecture arch (QnnHtpDevice_Arch_t:
+// 73, 81) and SoC soc (Qnn_SocModel_t; 0 for none) as the custom configs say, not the one
+// this machine has: a front end that prepares graphs on the host (QAIRT's QnnHtp with
+// QnnHtpPrepare) compiles its graphs for that HTP, to be written as binaries (Context.Binary)
+// and run where it is.
+func (a *API) NewOfflineBackend(arch, soc uint32) (*Backend, error) {
+	b := &Backend{api: a}
+	if err := a.check("QnnBackend_create", a.backendCreate(0, 0, &b.h)); err != nil {
+		return nil, err
+	}
+	// QnnHtpDevice_CustomConfig_t: the option, then its union at 8 (QnnHtpDevice_Minimum_Arch_t:
+	// deviceId, arch; or socModel)
+	type htpDeviceConfig struct {
+		Option uint32
+		_      uint32
+		A, B   uint32
+		_      uint64
+	}
+	custom := []*htpDeviceConfig{{Option: 1, A: 0, B: arch}}
+	if soc != 0 {
+		custom = append(custom, &htpDeviceConfig{Option: 0, A: soc})
+	}
+	var cfgs []*deviceConfig
+	for _, c := range custom {
+		cfgs = append(cfgs, &deviceConfig{Option: 0, Info: unsafe.Pointer(c)})
+	}
+	cfgs = append(cfgs, nil)
+	err := a.check("QnnDevice_create", a.deviceCreate(0, &cfgs[0], &b.device))
+	runtime.KeepAlive(custom)
+	runtime.KeepAlive(cfgs)
+	if err != nil {
+		b.Close()
+		return nil, err
+	}
+	b.Info = []DeviceInfo{{Arch: arch, SocModel: soc}}
 	return b, nil
 }
 

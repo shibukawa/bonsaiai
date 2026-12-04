@@ -41,7 +41,12 @@ var Keys = map[string]string{
 	"coreai.dump":        "DIR: writes every call's outputs to DIR (a folder a call), to compare two runs",
 	"coreml.trace":       "traces Core ML's graph calls",
 	"qnn.perf":           "burst, poll, burst-nopoll, high, balanced or powersaver: the Hexagon NPU's performance vote, over the power policy's (internal/qnn.Perf)",
+	"chain.borrowhead":   "off: a program that reads prompts holds its own head, not running the step program's on its last row (internal/llm/chain borrowedHead)",
+	"qnn.live":           "set: show the registrations of shared memory with the HTP and the bytes allocated, as they change (internal/backend/qnn)",
+	"qnn.reserve":        "MB: the room held for the cache's chunks in the NPU's process domain of the step program's attention while the prompt's programs load (chain.Reserve; 512, 0 for none)",
+	"qnn.renew":          "off: keep the HTP backend (its process domain) after the last device and graph closed, instead of making a new one for the next load (internal/backend/qnn)",
 	"qnn.shared":         "0: the QNN backend copies every input and output in and out of each call (client buffers) instead of sharing their memory with the HTP (rpcmem)",
+	"ai.linger":          "SECONDS: how long bonsaiaid keeps a model after its last client before it unloads it (300; 0 at once)",
 	"qnn.poll":           "US: the longest the host polls the Hexagon NPU's RPC for a call's end with qnn.perf=poll, the default vote, in µs (4000)",
 	"qnn.opt":            "N: the HTP compiler's optimization level for the graphs QNN builds (3, the default, the most; 0 the driver's own; the compile cache keeps each level's)",
 	"timing":             "writes each graph's run time (submit and wait), its arguments' bytes and the time between runs, every 5 seconds, on any backend; IRON's graphs (internal/llm/iron.Graph) a run a command, with their loading, weight reads and copies as asides",
@@ -64,6 +69,7 @@ var Keys = map[string]string{
 	"moe.prefetch":         "N of the next layer's guessed experts brought in (0: none)",
 	"moe.usage":            "PATH: writes the experts a run used (tools/moeusage)",
 	"moe.trace":            "PATH: writes the experts each token ran (tools/moeusage/place.py)",
+	"moe.wire":             "0: a host's experts not wired whatever the memory (for measuring)",
 	"moe.prefault":         "wait: a host's experts wired with every page in before the first run (for measuring)",
 	"moe.prefill":          "0 or cpu: keeps a host's multi-row prefill experts on the CPU instead of offloading hot ones to the Neural Engine",
 	"moe.prefill-min-rows": "N: minimum rows an expert takes in a prefill batch to run on the Neural Engine (24)",
@@ -73,6 +79,7 @@ var Keys = map[string]string{
 	"mxfp4.bench":          "LAYERS: the layers TestTokenTime times; cache or wake: runs that benchmark (internal/mxfp4's tests)",
 	"mxfp4.workers":        "N: cap mxfp4 worker goroutines (e.g. P-core count to exclude E-core wake latency)",
 	"mxfp4.prewake":        "US: wake mxfp4 workers US microseconds before an ANE part feeding MoE finishes (0 disables)",
+	"mxfp4.spin":           "US: an idle worker of the host's experts polls this long for the next run before it sleeps (0)",
 }
 
 var warned sync.Map

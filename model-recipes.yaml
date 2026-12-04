@@ -370,10 +370,10 @@ models:
       # user prefers (2026-11-27). The other chips' programs are not checked yet
       prebuilt: true
       archs: [h13g]
-      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", internal/chat/model.go, internal/llm/lfm3]
+      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/lfm3]
     amd:
       # 3: tokenizer_config.json removed (the binary tokenizer holds what bonsaiai reads of it)
-      version: 5
+      version: 6
       # (version 5: iron_export_lm.py names no model: the model is MODULE:NAME, its own defaults written in the args, 2026-12-02)
       # (version 4: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
       # the tokenizer as its binary file (tokenizer.tok), which the runtime maps
@@ -403,10 +403,10 @@ models:
       # for all of LFM3's models (2026-11-27). The other chips' programs are not checked yet
       prebuilt: true
       archs: [h13g]
-      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", internal/chat/model.go, internal/llm/lfm3, internal/llm/lfm3vl, "!internal/llm/lfm3vl/preprocess.go"]
+      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/lfm3, internal/llm/lfm3vl, "!internal/llm/lfm3vl/preprocess.go"]
     amd:
       # 3: tokenizer_config.json removed (the binary tokenizer holds what bonsaiai reads of it)
-      version: 5
+      version: 6
       # (version 5: iron_export_lm.py names no model: the model is MODULE:NAME, its own defaults written in the args, 2026-12-02)
       # (version 4: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
       # the tokenizer as its binary file (tokenizer.tok), which the runtime maps
@@ -446,10 +446,10 @@ models:
           do: device
           why: "the audio encoder's downsampler silus (16 coefficient sets) share kernels with the MLP silus (1 set): 6 tasks read past them in coreai-build's h13g program (llirtasks -check); right compiled on the device"
           checked: 2026-11-27
-      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", internal/chat/model.go, internal/llm/lfm3, internal/llm/lfm3audio, "!internal/llm/lfm3audio/features.go"]
+      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/lfm3, internal/llm/lfm3audio, "!internal/llm/lfm3audio/features.go"]
     amd:
       # 3: tokenizer_config.json removed (the binary tokenizer holds what bonsaiai reads of it)
-      version: 5
+      version: 6
       # (version 5: iron_export_lm.py names no model: the model is MODULE:NAME, its own defaults written in the args, 2026-12-02)
       # (version 4: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
       # the tokenizer as its binary file (tokenizer.tok), which the runtime maps
@@ -489,10 +489,10 @@ models:
           do: device
           why: "the audio encoder's downsampler silus (16 coefficient sets) share kernels with the MLP silus (1 set): 6 tasks read past them in coreai-build's h13g program (llirtasks -check); right compiled on the device"
           checked: 2026-11-27
-      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", internal/chat/model.go, internal/llm/lfm3, internal/llm/lfm3vl, "!internal/llm/lfm3vl/preprocess.go", internal/llm/lfm3audio, "!internal/llm/lfm3audio/features.go"]
+      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/lfm3, internal/llm/lfm3vl, "!internal/llm/lfm3vl/preprocess.go", internal/llm/lfm3audio, "!internal/llm/lfm3audio/features.go"]
     amd:
       # 3: tokenizer_config.json removed (the binary tokenizer holds what bonsaiai reads of it)
-      version: 5
+      version: 6
       # (version 5: iron_export_lm.py names no model: the model is MODULE:NAME, its own defaults written in the args, 2026-12-02)
       # (version 4: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
       # the tokenizer as its binary file (tokenizer.tok), which the runtime maps
@@ -510,7 +510,7 @@ models:
       # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
       version: 4
       # (version 4: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
-      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", internal/chat/model.go, internal/llm/gemma4]
+      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/gemma4]
       prebuild:
         # Apple's Gemma 4 export says coreai-build's ahead-of-time programs of it are not supported
         # ("a known issue with coreai-build in Xcode 27.2 beta", models/gemma4/README.md of
@@ -533,135 +533,6 @@ models:
       extra: *lm-extra
     intel:
       convert: {format: int8}
-  gemma-4-E4B-it:
-    apple:
-      # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
-      convert: {format: lut6, quant: kmeans-minmax}
-      # 2: the mass program and the activations' layout (the chat models' Core AI version 2, above)
-      # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
-      version: 4
-      # (version 4: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
-      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", internal/chat/model.go, internal/llm/gemma4]
-      prebuild:
-        # Apple's Gemma 4 export says coreai-build's ahead-of-time programs of it are not supported
-        # ("a known issue with coreai-build in Xcode 27.2 beta", models/gemma4/README.md of
-        # github.com/apple/coreai-models). On the M1, E2B's model.part3 q128-kv failed to finish
-        # every time ("Invalid root symbol"), the finishing service crashing once; its first load
-        # was 2 min 13 s prebuilt against 1 min 09 s on the device (docs/known-issues.md 9)
-        - programs: ["*"]
-          do: device
-          why: "Apple's Gemma 4 export: no ahead-of-time compile with coreai-build 27.2 (known issue); M1: model.part3 q128-kv failed to finish every time (Invalid root symbol), the finishing service crashed once, prebuilt load 2:13 against 1:09 on the device"
-          checked: 2026-11-27
-    amd:
-      # 3: tokenizer_config.json removed (the binary tokenizer holds what bonsaiai reads of it)
-      version: 5
-      # (version 5: iron_export_lm.py names no model: the model is MODULE:NAME, its own defaults written in the args, 2026-12-02)
-      # (version 4: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
-      # the tokenizer as its binary file (tokenizer.tok), which the runtime maps
-      finish: [{tokenizer: [tokenizer.json]}, {remove: [tokenizer_config.json]}]
-      script: iron_export_lm.py
-      args: [iron_gemma4:Gemma4Tail, "{in}", "{out}", --max-seq-len, "4096", --q4]
-      extra: *lm-extra
-    intel:
-      convert: {format: int8}
-  Qwen3.5-4B:
-    apple:
-      # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
-      convert: {format: lut8, quant: kmeans-minmax, mtp_format: lut8}
-      # 2: the mass program and the activations' layout (the chat models' Core AI version 2, above)
-      # 3: the Gated DeltaNet's state after a chunk through diag(decay) in the programs of several
-      # chunks (q128), which the M3 finishes from h15g programs (docs/known-issues.md 12)
-      # 4: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
-      version: 5
-      # (version 5: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
-      # prebuilt for the M1 alone (2026-11-27, version 2's export, the attention left to the
-      # device by apple's rule): the answers are those of the device's compile, and the first load
-      # takes 5 min 20 s against 21 min 43 s compiled on the device, with 4.3 GB less disk left and no 5.5 GB
-      # peak of the device's compiler. The other chips' programs are not checked yet
-      prebuilt: true
-      archs: [h13g]
-      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", internal/chat/model.go, internal/llm/qwen35, "!internal/llm/qwen35/replay.go"]
-    amd:
-      # 3: tokenizer_config.json removed (the binary tokenizer holds what bonsaiai reads of it)
-      version: 5
-      # (version 5: iron_export_lm.py names no model: the model is MODULE:NAME, its own defaults written in the args, 2026-12-02)
-      # (version 4: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
-      # the tokenizer as its binary file (tokenizer.tok), which the runtime maps
-      finish: [{tokenizer: [tokenizer.json]}, {remove: [tokenizer_config.json]}]
-      script: iron_export_lm.py
-      args: [iron_qwen35:Qwen35, "{in}", "{out}", --max-seq-len, "4096", --q4, --prefill-chunk, "512"]
-      extra: *lm-extra
-    intel:
-      convert: {format: int8, mtp_format: int8}
-  Qwen3.5-0.8B:
-    apple:
-      convert:
-        format: lut8
-        quant: kmeans-minmax
-        mtp_format: lut8
-        # the most layers a part of the whole program of short conversations (c2048-sr-q8 and
-        # c2048-q64-last, its caches inside) holds: from h15g the M3 refused it of 24 layers
-        # (finished in 17 min 52 s, then "ANEProgramCreate() failed ret=0x13", aned: "Unable to
-        # parse all inputs/outputs for all procedures") and of 12 ("section addr < segment addr"),
-        # and finished 3 parts of 8 in 48, 52 and 77 s, where the device compiled it whole in 3 min
-        # 53 s to 18 min 52 s (2026-11-27)
-        whole_layers: 8
-      # 2: the mass program and the activations' layout (the chat models' Core AI version 2, above)
-      # 3: the Gated DeltaNet's state after a chunk through diag(decay) in the programs of several
-      # chunks (q128), which the M3 finishes from h15g programs (docs/known-issues.md 12)
-      # 4: the whole program in parts of 8 layers (convert.whole_layers)
-      # 5: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
-      version: 6
-      # (version 6: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
-      # prebuilt for the M1 and the M3 (2026-11-27; on the M1 version 2's export, the attention left to the
-      # device by apple's rule): the answers are those of the device's compile, and the first load
-      # takes 1 min 46 s against 7 min 14 s compiled on the device, with 1.7 GB less disk left and no 2.3 GB
-      # peak of the device's compiler; on the M3 (version 4) 5 min 42 s against 39 min 18 s, the
-      # same answers. The M2's programs are not checked yet
-      prebuilt: true
-      archs: [h13g, h15g]
-      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", internal/chat/model.go, internal/llm/qwen35, "!internal/llm/qwen35/replay.go"]
-    amd:
-      # 3: tokenizer_config.json removed (the binary tokenizer holds what bonsaiai reads of it)
-      version: 5
-      # (version 5: iron_export_lm.py names no model: the model is MODULE:NAME, its own defaults written in the args, 2026-12-02)
-      # (version 4: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
-      # the tokenizer as its binary file (tokenizer.tok), which the runtime maps
-      finish: [{tokenizer: [tokenizer.json]}, {remove: [tokenizer_config.json]}]
-      script: iron_export_lm.py
-      args: [iron_qwen35:Qwen35, "{in}", "{out}", --max-seq-len, "4096", --q4, --mlp, q6, --head, q6, --verify, "3", --prefill-chunk, "512"]
-      extra: *lm-extra
-    intel:
-      convert: {format: int8, mtp_format: int8}
-  Qwen3.5-2B:
-    apple:
-      # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
-      convert: {format: lut6, quant: kmeans-minmax, mtp_format: lut6}
-      # 2: the mass program and the activations' layout (the chat models' Core AI version 2, above)
-      # 3: the Gated DeltaNet's state after a chunk through diag(decay) in the programs of several
-      # chunks (q128), which the M3 finishes from h15g programs (docs/known-issues.md 12)
-      # 4: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
-      version: 5
-      # (version 5: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
-      # prebuilt for the M1 alone (2026-11-27, version 2's export, the attention left to the
-      # device by apple's rule): the answers are those of the device's compile, and the first load
-      # takes 2 min 06 s against 7 min 48 s compiled on the device, with 1.5 GB less disk left and
-      # no 2.7 GB peak of the device's compiler. The other chips' programs are not checked yet
-      prebuilt: true
-      archs: [h13g]
-      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", internal/chat/model.go, internal/llm/qwen35, "!internal/llm/qwen35/replay.go"]
-    amd:
-      # 3: tokenizer_config.json removed (the binary tokenizer holds what bonsaiai reads of it)
-      version: 5
-      # (version 5: iron_export_lm.py names no model: the model is MODULE:NAME, its own defaults written in the args, 2026-12-02)
-      # (version 4: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
-      # the tokenizer as its binary file (tokenizer.tok), which the runtime maps
-      finish: [{tokenizer: [tokenizer.json]}, {remove: [tokenizer_config.json]}]
-      script: iron_export_lm.py
-      args: [iron_qwen35:Qwen35, "{in}", "{out}", --max-seq-len, "4096", --q4, --mlp, q6, --head, q6, --verify, "3", --prefill-chunk, "512"]
-      extra: *lm-extra
-    intel:
-      convert: {format: int8, mtp_format: int8}
   gpt-oss-20b:
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
@@ -672,7 +543,7 @@ models:
       #    past 4e4 overflowed fp16 when squared, and the model missed harmony's <|channel|>
       version: 5
       # (version 5: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
-      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", internal/chat/model.go, internal/llm/gptoss, internal/llm/experts, "!internal/llm/experts/host.go", "!internal/llm/experts/prefill.go", "!internal/llm/experts/placement.go", "!internal/llm/experts/debug.go", "!internal/llm/experts/pack.go", "!internal/llm/experts/prefetch.go", "!internal/llm/experts/fetch.go", "!internal/llm/experts/runtimes.go", "!internal/llm/experts/usage.go", "!internal/llm/experts/wire_unix.go", "!internal/llm/experts/wire_other.go"]
+      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/gptoss, internal/llm/experts, "!internal/llm/experts/host.go", "!internal/llm/experts/prefill.go", "!internal/llm/experts/placement.go", "!internal/llm/experts/debug.go", "!internal/llm/experts/pack.go", "!internal/llm/experts/prefetch.go", "!internal/llm/experts/fetch.go", "!internal/llm/experts/runtimes.go", "!internal/llm/experts/usage.go", "!internal/llm/experts/wire_unix.go", "!internal/llm/experts/wire_other.go", "!internal/llm/experts/mxfp4file.go", "!internal/llm/experts/wire_windows.go"]
     amd:
       # 3: tokenizer_config.json removed (the binary tokenizer holds what bonsaiai reads of it)
       version: 5
@@ -688,6 +559,12 @@ models:
       extra: *lm-extra
     intel:
       convert: {format: int8}
+    qualcomm:
+      # the parts on the HTP's integer path (int8 weights, 16 bit activations), their ranges
+      # measured on the CPU split at the attention with the experts between (calib.MeasureRouted);
+      # the routers in fp16. Half the fp16 weights (4.5 GB of the two programs): the HTP maps
+      # them where fp16 was at the edge of what it maps. No version: its packages are not made yet
+      convert: {format: int8, format_for: [mlp.router=fp16]}
   Qwen3.6-35B-A3B:
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
@@ -698,7 +575,7 @@ models:
       # 4: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
       version: 5
       # (version 5: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
-      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", internal/chat/model.go, internal/llm/qwen35, internal/mxfp4/encode.go, internal/llm/experts, "!internal/llm/experts/host.go", "!internal/llm/experts/prefill.go", "!internal/llm/experts/placement.go", "!internal/llm/experts/debug.go", "!internal/llm/experts/pack.go", "!internal/llm/experts/prefetch.go", "!internal/llm/experts/fetch.go", "!internal/llm/experts/runtimes.go", "!internal/llm/experts/usage.go", "!internal/llm/experts/wire_unix.go", "!internal/llm/experts/wire_other.go", "!internal/llm/qwen35/replay.go"]
+      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/qwen35, internal/mxfp4/encode.go, internal/llm/experts, "!internal/llm/experts/host.go", "!internal/llm/experts/prefill.go", "!internal/llm/experts/placement.go", "!internal/llm/experts/debug.go", "!internal/llm/experts/pack.go", "!internal/llm/experts/prefetch.go", "!internal/llm/experts/fetch.go", "!internal/llm/experts/runtimes.go", "!internal/llm/experts/usage.go", "!internal/llm/experts/wire_unix.go", "!internal/llm/experts/wire_other.go", "!internal/llm/experts/mxfp4file.go", "!internal/llm/experts/wire_windows.go", "!internal/llm/qwen35/replay.go"]
     amd:
       # 3: tokenizer_config.json removed (the binary tokenizer holds what bonsaiai reads of it)
       version: 5
@@ -723,10 +600,10 @@ models:
       # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
       version: 4
       # (version 4: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
-      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", internal/chat/model.go, internal/llm/plamo3]
+      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/plamo3]
     amd:
       # 3: tokenizer_config.json removed (the binary tokenizer holds what bonsaiai reads of it)
-      version: 5
+      version: 6
       # (version 5: iron_export_lm.py names no model: the model is MODULE:NAME, its own defaults written in the args, 2026-12-02)
       # (version 4: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
       # the tokenizer as its binary file (tokenizer.tok), which the runtime maps
@@ -744,10 +621,10 @@ models:
       # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
       version: 4
       # (version 4: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
-      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", internal/chat/model.go, internal/llm/plamo3]
+      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/plamo3]
     amd:
       # 3: tokenizer_config.json removed (the binary tokenizer holds what bonsaiai reads of it)
-      version: 5
+      version: 6
       # (version 5: iron_export_lm.py names no model: the model is MODULE:NAME, its own defaults written in the args, 2026-12-02)
       # (version 4: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
       # the tokenizer as its binary file (tokenizer.tok), which the runtime maps
@@ -765,10 +642,10 @@ models:
       # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
       version: 4
       # (version 4: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
-      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", internal/chat/model.go, internal/llm/plamo3]
+      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/plamo3]
     amd:
       # 3: tokenizer_config.json removed (the binary tokenizer holds what bonsaiai reads of it)
-      version: 5
+      version: 6
       # (version 5: iron_export_lm.py names no model: the model is MODULE:NAME, its own defaults written in the args, 2026-12-02)
       # (version 4: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
       # the tokenizer as its binary file (tokenizer.tok), which the runtime maps
@@ -790,10 +667,10 @@ models:
       # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
       version: 4
       # (version 4: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
-      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", internal/chat/model.go, internal/llm/lfm3, internal/llm/lfm3vl, "!internal/llm/lfm3vl/preprocess.go", internal/llm/lfm3audio, "!internal/llm/lfm3audio/features.go", internal/systemone, "!internal/systemone/amd.go", "!internal/systemone/answer.go", "!internal/systemone/labels.go", "!internal/systemone/model.go", "!internal/systemone/prompt.go", "!internal/systemone/request.go", "!internal/systemone/server.go"]
+      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/lfm3, internal/llm/lfm3vl, "!internal/llm/lfm3vl/preprocess.go", internal/llm/lfm3audio, "!internal/llm/lfm3audio/features.go", internal/systemone, "!internal/systemone/amd.go", "!internal/systemone/answer.go", "!internal/systemone/labels.go", "!internal/systemone/model.go", "!internal/systemone/prompt.go", "!internal/systemone/request.go", "!internal/systemone/server.go"]
     amd:
       # 3: tokenizer_config.json removed (the binary tokenizer holds what bonsaiai reads of it)
-      version: 5
+      version: 6
       # (version 5: iron_export_lm.py names no model: the model is MODULE:NAME, its own defaults written in the args, 2026-12-02)
       # (version 4: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
       # the tokenizer as its binary file (tokenizer.tok), which the runtime maps
@@ -815,10 +692,10 @@ models:
       # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
       version: 4
       # (version 4: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
-      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", internal/chat/model.go, internal/llm/lfm3, internal/llm/lfm3vl, "!internal/llm/lfm3vl/preprocess.go", internal/llm/lfm3audio, "!internal/llm/lfm3audio/features.go", internal/systemone, "!internal/systemone/amd.go", "!internal/systemone/answer.go", "!internal/systemone/labels.go", "!internal/systemone/model.go", "!internal/systemone/prompt.go", "!internal/systemone/request.go", "!internal/systemone/server.go"]
+      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/lfm3, internal/llm/lfm3vl, "!internal/llm/lfm3vl/preprocess.go", internal/llm/lfm3audio, "!internal/llm/lfm3audio/features.go", internal/systemone, "!internal/systemone/amd.go", "!internal/systemone/answer.go", "!internal/systemone/labels.go", "!internal/systemone/model.go", "!internal/systemone/prompt.go", "!internal/systemone/request.go", "!internal/systemone/server.go"]
     amd:
       # 3: tokenizer_config.json removed (the binary tokenizer holds what bonsaiai reads of it)
-      version: 5
+      version: 6
       # (version 5: iron_export_lm.py names no model: the model is MODULE:NAME, its own defaults written in the args, 2026-12-02)
       # (version 4: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
       # the tokenizer as its binary file (tokenizer.tok), which the runtime maps
@@ -835,7 +712,7 @@ models:
       # 2: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
       version: 3
       # (version 3: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
-      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", internal/chat/model.go, internal/llm/whisper, "!internal/llm/whisper/features.go", internal/transcribe, "!internal/transcribe/transcribe.go", "!internal/transcribe/amd.go", "!internal/transcribe/iron.go", "!internal/transcribe/timestamps.go"]
+      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/whisper, "!internal/llm/whisper/features.go", internal/transcribe, "!internal/transcribe/transcribe.go", "!internal/transcribe/amd.go", "!internal/transcribe/iron.go", "!internal/transcribe/timestamps.go"]
       prebuild:
         # the h14g prebuilts give the same text as the device's compile on the M2 but load 4 to 5
         # times slower (372 s against 78 s, the same memory at its peak, 2026-11-28): nothing gained
@@ -867,7 +744,7 @@ models:
       # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
       version: 4
       # (version 4: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
-      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", internal/chat/model.go, internal/llm/lfm3, internal/llm/lfm3audio, "!internal/llm/lfm3audio/features.go", internal/llm/lfm3gen, internal/speech, "!internal/speech/speech.go", "!internal/speech/amd.go", "!internal/speech/iron.go", "!internal/speech/istft.go"]
+      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/lfm3, internal/llm/lfm3audio, "!internal/llm/lfm3audio/features.go", internal/llm/lfm3gen, internal/speech, "!internal/speech/speech.go", "!internal/speech/amd.go", "!internal/speech/iron.go", "!internal/speech/istft.go"]
     amd:
       # 3: text/ without the text model's copy of the tokenizer and the chat's format
       version: 4
@@ -1001,7 +878,7 @@ models:
       # the text encoder's experts run on the CPU from the derived checkpoint in the export
       # (internal/llm/experts' host); the derive, the programs and the host's weights are
       # internal/imagegen/ming's (not its AMD runtime: amd.go, ming.go, vision.go)
-      code: [internal/imagegen/ming, "!internal/imagegen/ming/tokenize.go", internal/imagegen/ming/mil, internal/imagegen/anima/mil, internal/imagegen/flux2klein/mil, internal/imagegen/milpart, internal/mxfp4, "!internal/mxfp4/matvec.go", "!internal/imagegen/ming/pipeline.go", "!internal/imagegen/ming/encoder.go", "!internal/imagegen/ming/model.go", "!internal/imagegen/ming/timeembed.go", "!internal/imagegen/ming/preprocess.go", "!internal/imagegen/ming/amd.go", "!internal/imagegen/ming/ming.go", "!internal/imagegen/ming/vision.go"]
+      code: [internal/imagegen/ming, "!internal/imagegen/ming/tokenize.go", internal/imagegen/ming/mil, internal/imagegen/anima/mil, internal/imagegen/flux2klein/mil, internal/imagegen/milpart, internal/mxfp4, "!internal/mxfp4/matvec.go", "!internal/mxfp4/i8mm_windows.go", "!internal/imagegen/ming/pipeline.go", "!internal/imagegen/ming/encoder.go", "!internal/imagegen/ming/model.go", "!internal/imagegen/ming/timeembed.go", "!internal/imagegen/ming/preprocess.go", "!internal/imagegen/ming/amd.go", "!internal/imagegen/ming/ming.go", "!internal/imagegen/ming/vision.go"]
   Anima-Aesthetic:
     apple: &anima-apple
       # 3: the VAE's residual blocks' silu in the exp form (export v6): coreai-build places
@@ -1319,7 +1196,7 @@ models:
       # 2: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
       version: 3
       # (version 3: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
-      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", internal/chat/model.go, internal/llm/plamo, internal/chat/embed.go]
+      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/plamo, internal/chat/embed.go]
     amd:
       version: 2
       # (version 2: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
@@ -1328,100 +1205,6 @@ models:
     intel:
       convert: {format: int8}
 
-  LFM2-8B-A1B:
-    apple:
-      # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
-      convert: {format: lut8, quant: kmeans-minmax}
-      # 2: the mass program and the activations' layout (the chat models' Core AI version 2, above)
-      # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
-      version: 4
-      # (version 4: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
-      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", internal/chat/model.go, internal/llm/lfm2moe, internal/llm/experts, "!internal/llm/experts/host.go", "!internal/llm/experts/prefill.go", "!internal/llm/experts/placement.go", "!internal/llm/experts/debug.go", "!internal/llm/experts/pack.go", "!internal/llm/experts/prefetch.go", "!internal/llm/experts/fetch.go", "!internal/llm/experts/runtimes.go", "!internal/llm/experts/usage.go", "!internal/llm/experts/wire_unix.go", "!internal/llm/experts/wire_other.go"]
-    amd:
-      # 2: 16 of each layer's 32 experts in places under 16 GB (the variant of 16 is version 1's export)
-      version: 4
-      # (version 4: iron_export_lm.py names no model: the model is MODULE:NAME, its own defaults written in the args, 2026-12-02)
-      # (version 3: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
-      # the tokenizer as its binary file (tokenizer.tok), which the runtime maps
-      finish: [{tokenizer: [tokenizer.json]}, {remove: [tokenizer_config.json]}]
-      # the experts in q4nx (4 of 32 read in place by the decode step; a prompt chunk runs the
-      # ones its rows chose), the convolutions, attention, dense MLPs and head in q8
-      # (iron_lfm2moe.py). Under 16 GB: 16 of each layer's 32 experts in places, the others copied
-      # in from experts.bin when chosen (3.2 GB); every expert from 16 GB (5.8 GB)
-      script: iron_export_lm.py
-      args: [iron_lfm2moe:Lfm2Moe, "{in}", "{out}", --max-seq-len, "4096", --q4, --mlp, q8, --head, q8, --expert-places, "16"]
-      variants:
-        16: [iron_lfm2moe:Lfm2Moe, "{in}", "{out}", --max-seq-len, "4096", --q4, --mlp, q8, --head, q8]
-      extra: *lm-extra
-    intel:
-      convert: {format: int8}
-  Qwen2.5-Coder-7B-Instruct:
-    apple:
-      # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
-      convert: {format: lut8, quant: kmeans-minmax}
-      # 2: the mass program and the activations' layout (the chat models' Core AI version 2, above)
-      # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
-      version: 4
-      # (version 4: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
-      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", internal/chat/model.go, internal/llm/qwen3]
-    amd:
-      version: 3
-      # (version 3: iron_export_lm.py names no model: the model is MODULE:NAME, its own defaults written in the args, 2026-12-02)
-      # (version 2: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
-      # the tokenizer as its binary file (tokenizer.tok), which the runtime maps
-      finish: [{tokenizer: [tokenizer.json]}, {remove: [tokenizer_config.json]}]
-      # the MLP and the head in q4nx, rounded (no codes): KL 0.028 (README) and 0.018 (GPL) against
-      # transformers' float32, where Apple's rounded lut4 gave 0.90; the decode step reads its
-      # weights (169 ms), so no check of drafts (q4 has no rows GEMV)
-      script: iron_export_lm.py
-      args: [iron_qwen3:Qwen2, "{in}", "{out}", --max-seq-len, "4096", --q4, --mlp, q4, --head, q4]
-      extra: *lm-extra
-    intel:
-      convert: {format: int8}
-  Qwen3-0.6B:
-    apple:
-      # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
-      convert: {format: lut8, quant: kmeans-minmax}
-      # 2: the mass program and the activations' layout (the chat models' Core AI version 2, above)
-      # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
-      version: 4
-      # (version 4: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
-      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", internal/chat/model.go, internal/llm/qwen3]
-    amd:
-      version: 3
-      # (version 3: iron_export_lm.py names no model: the model is MODULE:NAME, its own defaults written in the args, 2026-12-02)
-      # (version 2: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
-      # the tokenizer as its binary file (tokenizer.tok), which the runtime maps
-      finish: [{tokenizer: [tokenizer.json]}, {remove: [tokenizer_config.json]}]
-      # q8 throughout: q6's MLP and head made the GPL's KL 0.099 against q8's 0.023 and its decode step
-      # 63 against 50 ms (q6's GEMV is the slower); 1.0 GB
-      script: iron_export_lm.py
-      args: [iron_qwen3:Qwen3, "{in}", "{out}", --max-seq-len, "4096", --q4, --mlp, q8, --head, q8, --verify, "3"]
-      extra: *lm-extra
-    intel:
-      convert: {format: int8}
-  Qwen3-1.7B:
-    apple:
-      # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
-      convert: {format: lut8, quant: kmeans-minmax}
-      # 2: the mass program and the activations' layout (the chat models' Core AI version 2, above)
-      # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
-      version: 4
-      # (version 4: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
-      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", internal/chat/model.go, internal/llm/qwen3]
-    amd:
-      version: 3
-      # (version 3: iron_export_lm.py names no model: the model is MODULE:NAME, its own defaults written in the args, 2026-12-02)
-      # (version 2: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
-      # the tokenizer as its binary file (tokenizer.tok), which the runtime maps
-      finish: [{tokenizer: [tokenizer.json]}, {remove: [tokenizer_config.json]}]
-      # q8 throughout: q6's MLP and head made the GPL's KL 0.081 against q8's 0.019 and its decode step
-      # 92 against 68 ms; q4's MLP 1.31 (unusable)
-      script: iron_export_lm.py
-      args: [iron_qwen3:Qwen3, "{in}", "{out}", --max-seq-len, "4096", --q4, --mlp, q8, --head, q8, --verify, "3"]
-      extra: *lm-extra
-    intel:
-      convert: {format: int8}
   swift-f0:
     apple:
       # 2: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)

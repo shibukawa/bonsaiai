@@ -1,3 +1,3 @@
 # model, version of its packages for the Hexagon NPU (model-recipes.yaml qualcomm.version), QualcommFingerprint, CodeHash: written by
 # go test ./internal/recipe -run TestQualcommVersions -update
-LFM3-1.7B 2 51f0f6cc993bc8ec3dd004d70b353c55b2dd3565182851e2c401955650608490 c3f6b4b354a6d86ed67e2e33c2e5f6a0e1d0d9d75d1521824a744ac0fb258da6
+LFM3-1.7B 2 51f0f6cc993bc8ec3dd004d70b353c55b2dd3565182851e2c401955650608490 c228a9927dbfa7fdccddaf4bacc4714699377366bbeb269e02ff9a5b94106062

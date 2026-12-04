@@ -105,8 +105,8 @@ func TestPinsOfVersion(t *testing.T) {
 
 // A pin of the version before a raise is not taken: the version's export is made or fetched.
 func TestPinOfOldVersionNotTaken(t *testing.T) {
-	base, _ := Lookup("Qwen3.5-0.8B")
-	export := "Qwen3.5-0.8B.amd-npu2-q6"
+	base, _ := Lookup("gemma-4-E2B-it")
+	export := "gemma-4-E2B-it.amd-npu2-q4"
 	base.Pins = map[string]map[string]Pin{cache.AMDTarget: {export: {At: fmt.Sprintf("v%d", base.Targets[cache.AMDTarget]), Digest: "sha256:" + strings.Repeat("0", 64)}}}
 	p := placeOf("iron-lm", base, cache.AMDTarget, export, map[string]string{"model": base.Name})
 	if p.pin == nil || p.pin.At != base.Pins[cache.AMDTarget][export].At {

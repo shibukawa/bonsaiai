@@ -216,6 +216,8 @@ func (rt *Runtime) get(ctx context.Context, r requirement) (io.Closer, error) {
 			rt.loaded[r.key()] = &loadedModel{value: v, closer: c, info: Loaded{Use: r.name, Role: r.role.Name, Model: loc.Model, MemoryGB: loc.MemoryGB, At: t0}}
 			return v, nil
 		}
+		// the models kept after their last client (Linger) give their room to this one
+		EvictLingering()
 	}
 	log := rt.o.log // compiled (find): the load takes its programs from the compiler's cache
 	tell := func(Stage, string) {}

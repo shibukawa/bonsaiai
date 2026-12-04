@@ -371,6 +371,9 @@ func (h *Host) Machine(ctx context.Context, r cachecmd.Request, out, errOut func
 		}
 		defer unlock()
 		h.logf("bonsaiai %s for %s", r.Command, h.client)
+		// the models kept after their last client (ai.Linger) are let go of: unloaded, so that
+		// their files can go
+		ai.EvictLingering()
 	}
 	return r.Exec(e)
 }

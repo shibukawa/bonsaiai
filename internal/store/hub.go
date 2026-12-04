@@ -33,7 +33,7 @@ const HubEnv = "BONSAIAI_MODEL_HUB"
 var HubEndpoint = "https://huggingface.co"
 
 // HubRepo is a repository of a model's conversions on Hugging Face and the commit each target
-// reads in it (models.yaml's hub: amd-xdna2, apple, coreai-ARCH).
+// reads in it (models.yaml's hub: amd-xdna2, apple, coreai-ARCH, coreml, qnn-ARCH).
 type HubRepo struct {
 	Repo string            // OWNER/NAME
 	Pins map[string]string // by target: a commit (40 hex digits), or main
@@ -141,7 +141,8 @@ func (h Hub) String() string {
 // HubPin is the commit the repository's pins give a target on this machine (arch: its
 // architecture of the Neural Engine, "" on a machine that is not a Mac), "" for none: a Mac
 // takes coreai-ARCH, else apple, for its Core AI exports, their prebuilt programs and the
-// tables; a machine with AMD's NPU takes amd-xdna2.
+// tables; a machine with AMD's NPU takes amd-xdna2; another target its own (qnn-v81: the
+// package of a chat model for that HTP, which holds what it reads).
 func HubPin(pins map[string]string, target, arch string) string {
 	apple := func() string {
 		if arch != "" && pins["coreai-"+arch] != "" {

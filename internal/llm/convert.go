@@ -36,6 +36,10 @@ func ConvertTiers(a *Arch, model Model, w Weights, out, targetName string, nPart
 		caches = []int{opts.Cache}
 	}
 	if _, routed := model.(Routed); routed && opts.Backend != BackendCoreAI {
+		// an NPU that compiles whole graphs may convert one its own way (backends.go)
+		if g, ok := GraphNPUOf(opts.Backend); ok && g.ConvertRouted != nil {
+			return g.ConvertRouted(a, model, w, out, targetName, opts, log)
+		}
 		return "", fmt.Errorf("llm: %s has mixture of experts layers, which the host runs with Core AI alone (-backend coreai)", a.Title)
 	}
 	if opts.Backend == BackendCoreAI {

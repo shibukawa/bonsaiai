@@ -144,9 +144,11 @@ func serve(t *testing.T) *strings.Builder {
 	t.Setenv(chat.MemoryEnv, "")
 	t.Setenv(chat.LicenseEnv, "")
 	t.Setenv(llm.BackendEnv, llm.BackendIntel) // programs planned for Intel's NPU need no device
-	saved := chat.SystemModelsFile
+	saved, linger := chat.SystemModelsFile, ai.Linger
 	chat.SystemModelsFile = func() string { return "" }
+	ai.Linger = 0 // a model let go of is unloaded at once (TestLinger keeps it)
 	t.Cleanup(func() {
+		ai.Linger = linger
 		chat.SystemModelsFile = saved
 		cache.SetRoot("")
 		chat.LoadModels(nil, false, nil)
