@@ -225,3 +225,19 @@ void ink_conv(const bfloat16 *restrict in, bfloat16 *restrict out) {
 #endif
 
 } // extern "C"
+
+#ifdef IR_REL
+// in: r (IR_REL rows of IR_DREL), proj (IR_DREL rows of D); out: IR_REL rows of D, r @ proj.
+extern "C" void ink_rel(const bfloat16 *restrict in, bfloat16 *restrict out) {
+  conv_even();
+  const bfloat16 *proj = in + IR_REL * IR_DREL;
+  for (int h = 0; h < IR_REL; h++) {
+    for (int c = 0; c < D; c += L) {
+      acc_t acc = aie::zeros<accfloat, L>();
+      for (int i = 0; i < IR_DREL; i++)
+        acc = aie::mac(acc, load_f(proj + i * D + c), bcast((float)in[h * IR_DREL + i]));
+      aie::store_v(out + h * D + c, acc.to_vector<bfloat16>());
+    }
+  }
+}
+#endif

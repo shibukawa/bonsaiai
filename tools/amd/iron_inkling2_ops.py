@@ -319,6 +319,150 @@ def _conv_ref(spec, t):
 _REFS["conv"] = _REFS["dynconv"] = _conv_ref
 
 
+# --- the attention of one token ----------------------------------------------------------------
+
+TOK = 64  # keys an object of InkAttention (a descriptor repeats 64 times at most: 4096 keys)
+
+
+def attention_reference(q, kv, rel, sinks, nvalid: int, first: int = 0):
+    """InkAttention in numpy: q (H, D); kv the cache (rows, G, 2, D): a row's keys and values by
+    group, the call's keys the nvalid rows from first; rel (H, E) the relative logits; sinks (G, 8), group g's heads'
+    sinks first. Key j of the call is at distance nvalid - 1 - j."""
+    q = f32(q)
+    H, D = q.shape
+    kv = f32(kv).reshape(-1, sinks.shape[0], 2, D)[first : first + nvalid]
+    k, v = kv[:, :, 0], kv[:, :, 1]
+    G = k.shape[1]
+    rel = f32(rel)
+    E = rel.shape[1]
+    dist = nvalid - 1 - np.arange(nvalid)
+    bias = np.where(dist[None] < E, rel[:, np.clip(dist, 0, E - 1)], 0.0)
+    sk = f32(sinks).reshape(G, -1)[:, : H // G].reshape(H)
+    return ref.attention(q, k, v, bias, sk, 1 / math.sqrt(D))
+
+
+@functools.cache
+def attention_operator(H: int, G: int, D: int, E: int, rows: int):
+    """InkAttention: ``y = attention(q, K, V, rel, sinks)`` of one token, a column a key-value
+    group (kernels/inkling2_attn.cc). The cache is (rows, G, 2, D), a row's key and value of each
+    group side by side (one stream a core: a core has two input channels), read from
+    the per-call element ``kfirst`` in ``nkv`` objects of TOK rows (``nkv1`` = nkv - 1, the
+    descriptor's repeats); ``nvalid`` of their rows are the call's keys."""
+    import aie.dialects.index as index
+    from aie.dialects.aie import T
+    from aie.helpers.taplib import TensorAccessPattern as TAP
+    from aie.iron import Buffer, In, ObjectFifo, Out, Worker
+    from aie.iron.controlflow import range_
+    from aie.iron.kernel import ExternalFunction
+    from aie.utils import config
+    from aie.utils.compile.jit.params import param, per_call
+    from aie.utils.verify import Tolerance
+
+    from iron.common import Built, Operator, Rtp
+
+    R = H // G
+    QO = R * D + R * E + 8  # a core's query object
+    q_t = np.ndarray[(QO,), np.dtype[bfloat16]]
+    k_t = np.ndarray[(TOK * 2 * D,), np.dtype[bfloat16]]
+    y_t = np.ndarray[(R * D,), np.dtype[bfloat16]]
+    st_t = np.ndarray[(1024,), np.dtype[np.float32]]
+    if rows % TOK:
+        raise ValueError(f"InkAttention: a cache of {rows} rows is no whole objects of {TOK}")
+
+    class InkAttention(Operator):
+        columns: int = param(default=G, init=False, array=True)
+        q = In(H, D, obj_shape=(QO,), per=(columns,), depth=1)
+        rel = In(H, E, obj_shape=(QO,), per=(columns,), depth=1)
+        sinks = In(G, 8, obj_shape=(QO,), per=(columns,), depth=1)
+        KV = In(rows, G * 2 * D, obj_shape=(TOK * 2 * D,), per=(columns,), depth=1)
+        y = Out(H, D, obj_shape=(R * D,), per=(columns,), depth=1)
+        nvalid = per_call(derive=lambda op: 1)
+        nkv = per_call(derive=lambda op: 1)
+        nkv1 = per_call(derive=lambda op: 0)
+        kfirst = per_call(derive=lambda op: 0)
+
+        def build(self) -> Built:
+            kdir = Path(config.aie_kernels_dir())
+            common = dict(source_file=str(KERNELS / "inkling2_attn.cc"),
+                          include_dirs=[str(kdir), config.cxx_header_path()],
+                          compile_flags=[f"-DAT_D={D}", f"-DAT_R={R}", f"-DAT_TOK={TOK}", f"-DAT_E={E}"],
+                          object_file_name=f"ink_attn_{D}_{R}_{TOK}_{E}.o")
+            init = ExternalFunction("ink_attn_init", arg_types=[q_t, st_t, np.int32], **common)
+            keys = ExternalFunction("ink_attn_keys", arg_types=[k_t, q_t, st_t, np.int32], **common)
+            vals = ExternalFunction("ink_attn_values", arg_types=[k_t, st_t], **common)  # the same object
+            end = ExternalFunction("ink_attn_end", arg_types=[q_t, st_t, y_t], **common)
+            qf = [ObjectFifo(q_t, depth=1) for _ in range(G)]
+            kf = [ObjectFifo(k_t, depth=1) for _ in range(G)]
+            yf = [ObjectFifo(y_t, depth=1) for _ in range(G)]
+
+            def core(qf, kf, yf, rtp, st, init, keys, vals, end):
+                words = rtp.read()
+                q = qf.acquire(1)
+                init(q, st, words[self.nvalid])
+                for c in range_(words[self.nkv]):
+                    k = kf.acquire(1)
+                    keys(k, q, st, index.casts(T.i32(), c))
+                    vals(k, st)
+                    kf.release(1)
+                y = yf.acquire(1)
+                end(q, st, y)
+                yf.release(1)
+                qf.release(1)
+
+            workers, rtps = [], []
+            for g in range(G):
+                rtp = Rtp([self.nvalid, self.nkv])
+                rtps.append(rtp)
+                workers.append(Worker(core, [qf[g].cons(), kf[g].cons(), yf[g].prod(), rtp,
+                                             Buffer(st_t), init, keys, vals, end]))
+            for nm in ("q", "rel", "sinks"):
+                getattr(self, nm).bind([f.prod() for f in qf])
+            self.KV.bind([f.prod() for f in kf])
+            self.y.bind([f.cons() for f in yf])
+            return Built(workers, rtps)
+
+        def sequence(self, rt):
+            first = self.kfirst if self.kfirst.per_call else None
+            rep = self.nkv1 if self.nkv1.per_call else None
+            n = min(rows // TOK, 64)
+            for g in range(G):
+                self.q.fill(TAP((H, D), g * R * D, [R * D], [1]), lane=g, managed=False)
+                self.rel.fill(TAP((H, E), g * R * E, [R * E], [1]), lane=g, managed=False)
+                self.sinks.fill(TAP((G, 8), g * 8, [8], [1]), lane=g, managed=False)
+            for g in range(G):
+                self.KV.fill(TAP((rows, G * 2 * D), g * 2 * D, [n, TOK, 2 * D], [TOK * G * 2 * D, G * 2 * D, 1]),
+                             lane=g, offset_parameter=first, repeat_parameter=rep, managed=False)
+            drains = [self.y.drain(TAP((H, D), g * R * D, [R * D], [1]), lane=g, wait=True, managed=False)
+                      for g in range(G)]
+            for d in drains:
+                d.await_()
+
+        def ops(self) -> int:
+            return 4 * H * D * TOK
+
+        def reference(self, q, rel, sinks, KV, *, nvalid=1, nkv=1, nkv1=0, kfirst=0):
+            y = attention_reference(q, KV, rel, sinks, int(nvalid), int(kfirst) // (G * 2 * D))
+            return bf(y)
+
+        def tolerance(self):
+            return Tolerance.relative(0.03, 1e-2, note="bf16 scores' inputs, exp_f32, float32 sums")
+
+    return InkAttention
+
+
+def rel_spec(H: int, E: int, drel: int = 16, columns: int = 8) -> Spec:
+    """The relative logits (H, E) = r (H, drel) @ proj (drel, E), a column its heads."""
+    return Spec("rel", "ink_rel", (f"-DIR_D={E}", f"-DIR_REL={H // columns}", f"-DIR_DREL={drel}"), columns,
+                (Operand("r", H, drel, "rows"), Operand("proj", drel, E)), (Operand("y", H, E, "rows"),))
+
+
+def _rel_ref(spec, t):
+    return dict(y=t["r"] @ t["proj"])
+
+
+_REFS["rel"] = _rel_ref
+
+
 # --- a check of every PackedOp ------------------------------------------------------------------
 
 
@@ -366,6 +510,56 @@ def _check(a) -> int:
     return 0
 
 
+def attention_values(pos, G: int, D: int, window: int = 0) -> dict:
+    """InkAttention's per-call values at position pos (a per-call value): every key up to pos,
+    or with a window, the window's keys ending at pos."""
+    import iron
+
+    if not window:
+        n = (pos + TOK) // TOK
+        return dict(nvalid=pos + 1, nkv=n, nkv1=n - 1)
+    n = iron.clamp((pos + TOK) // TOK, hi=window // TOK)
+    return dict(nvalid=iron.clamp(pos + 1, hi=window), nkv=n, nkv1=n - 1,
+                kfirst=iron.clamp(pos * (G * 2 * D) - (window - 1) * (G * 2 * D), lo=0))
+
+
+def _check_attn(a) -> int:
+    import iron
+    from iron import Scratchpad
+    from iron_graph import bind_device, export_graph, write_check
+
+    bind_device("npu2", 8)
+    H, G, D, E, rows, W = a.heads, a.kv_heads, a.head_dim, a.extent, a.rows, a.window
+    Att = attention_operator(H, G, D, E, rows + TOK)
+    rs = rel_spec(H, E)
+
+    class Graph(iron.Graph):
+        def body(self, q, r, proj, sinks, KV, *, pos: Scratchpad[np.int32]):
+            rel = run(rs, r=r, proj=proj)["y"]
+            full = Att.step(q, rel, sinks, KV, **attention_values(pos, G, D))
+            slide = Att.step(q, rel, sinks, KV, **attention_values(pos, G, D, W))
+            return rel, full, slide
+
+        def reference(self, q, r, proj, sinks, KV, *, pos):
+            rel = bf(f32(r) @ f32(proj))
+            first = max(0, pos - W + 1)
+            return (rel, bf(attention_reference(q, KV, rel, sinks, pos + 1)),
+                    bf(attention_reference(q, KV, rel, sinks, pos - first + 1, first)))
+
+    g = Graph()
+    shapes = dict(q=(H, D), r=(H, 16), proj=(16, E), sinks=(G, 8), KV=(rows + TOK, G * 2 * D))
+    cg = g.compile(**shapes)
+    m = export_graph(cg, a.out, "inkattn", dict(rows=rows))
+    print(cg.plan.report("inkattn"))
+    rng = np.random.default_rng(4)
+    ins = dict(q=bf(rng.standard_normal((H, D)) * 2), r=bf(rng.standard_normal((H, 16)) * 2),
+               proj=bf(rng.standard_normal((16, E))), sinks=bf(rng.standard_normal((G, 8)) * 2),
+               KV=bf(rng.standard_normal((rows + TOK, G * 2 * D))))
+    write_check(g, m, a.out, ins, dict(pos=a.pos))
+    print(f"{a.out}: InkAttention at position {a.pos} of {rows}, window {W}")
+    return 0
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -376,8 +570,17 @@ def main(argv=None) -> int:
     c.add_argument("--kv-heads", type=int, default=8)
     c.add_argument("--head-dim", type=int, default=128)
     c.add_argument("--columns", type=int, default=8)
+    c = sub.add_parser("attn")
+    c.add_argument("out", type=Path)
+    c.add_argument("--heads", type=int, default=24)
+    c.add_argument("--kv-heads", type=int, default=8)
+    c.add_argument("--head-dim", type=int, default=128)
+    c.add_argument("--extent", type=int, default=1024)
+    c.add_argument("--rows", type=int, default=4096)
+    c.add_argument("--window", type=int, default=1024)
+    c.add_argument("--pos", type=int, default=1500)
     a = ap.parse_args(argv)
-    return _check(a)
+    return _check_attn(a) if a.cmd == "attn" else _check(a)
 
 
 if __name__ == "__main__":
