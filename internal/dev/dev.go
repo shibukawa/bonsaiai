@@ -77,6 +77,8 @@ var Keys = map[string]string{
 	"moe.nocache":          "N (default 2, 0 disables): reads cold experts with layer usage <= N via F_NOCACHE (darwin)",
 	"moe.parallel-shared":  "1: splits Qwen3.5/3.6 shared experts into standalone NPU parts overlapping CPU routed experts",
 	"mxfp4.bench":          "LAYERS: the layers TestTokenTime times; cache or wake: runs that benchmark (internal/mxfp4's tests)",
+	"mxfp4.workers":        "N: cap mxfp4 worker goroutines (e.g. P-core count to exclude E-core wake latency)",
+	"mxfp4.prewake":        "US: wake mxfp4 workers US microseconds before an ANE part feeding MoE finishes (0 disables)",
 	"mxfp4.spin":           "US: an idle worker of the host's experts polls this long for the next run before it sleeps (0)",
 }
 
