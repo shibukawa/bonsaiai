@@ -341,7 +341,11 @@ off on those rows. Masks of the eligible tokens (complete groups) and of the tai
 host by position (`mask_idx_eligible`, `mask_idx_tail`). Checked against the float64 reference with
 the same tie rule past the tiny model's dense context (35): 2.3e-5 at once, 3.5e-5 in steps of 3
 and of 1; each of nine deliberate breaks fails it. models.yaml's context is 8192, the caches in the
-programs.
+programs. On the Neural Engine (M2 16 GB, `TestFullSizeOnNeuralEngine`: Qwen4-35B-A3B's sizes but
+4 layers, 8 experts and a vocabulary of 4096, lut8, synthetic weights): the programs of a cache of
+8192 with the indexer load in 2 min 8 s (compiled), and after 2000 tokens their logits are 0.0023
+(relative) from those of a cache of 2048 without it; past 2051 tokens a step of a token takes 13 ms
+for the 4 layers.
 
 Tests (`internal/llm/qwen4/build_test.go`): the parts chained with a host's experts against a
 float64 forward written from `modeling_qwen4_moe.py`, relative error 3.1e-5 on the logits and under

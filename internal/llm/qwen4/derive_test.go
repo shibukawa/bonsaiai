@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/shibukawa/bonsaiai/internal/llm"
 	"github.com/shibukawa/bonsaiai/internal/llm/qwen35"
 	"github.com/shibukawa/bonsaiai/internal/mxfp4"
 	"github.com/shibukawa/bonsaiai/internal/safetensors"
@@ -21,7 +22,24 @@ import (
 // vision encoder's and the MTP layer's tensors, and the compatible tokenizer.
 func tinyRelease(t *testing.T) (dir string, c *Config) {
 	t.Helper()
-	c, w := tiny(t)
+	return writeRelease(t, []byte(tinyJSON))
+}
+
+// writeRelease writes the model of config.json raw as its release would be (tinyRelease), its
+// weights synthetic (llm.NewSynthetic) in bf16.
+func writeRelease(t *testing.T, raw []byte) (dir string, c *Config) {
+	t.Helper()
+	c, err := ParseConfig(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := llm.NewSynthetic(c)
+	E, H, I := c.NumExperts, c.HiddenSize, c.MoEIntermediate
+	for l := range c.NumLayers {
+		x := c.layer(l) + "mlp.experts."
+		w[x+"gate_up_proj"] = []int{E, 2 * I, H}
+		w[x+"down_proj"] = []int{E, H, I}
+	}
 	g, err := c.NGram()
 	if err != nil {
 		t.Fatal(err)
@@ -73,7 +91,7 @@ func tinyRelease(t *testing.T) (dir string, c *Config) {
 	}
 	idx, _ := json.Marshal(map[string]any{"weight_map": wm})
 	os.WriteFile(filepath.Join(dir, "model.safetensors.index.json"), idx, 0o644)
-	os.WriteFile(filepath.Join(dir, "config.json"), []byte(tinyJSON), 0o644)
+	os.WriteFile(filepath.Join(dir, "config.json"), raw, 0o644)
 	os.MkdirAll(filepath.Join(dir, "tokenizer-compat"), 0o755)
 	os.WriteFile(filepath.Join(dir, "tokenizer-compat", "tokenizer.json"), []byte(`{"compat": true}`), 0o644)
 	return dir, c
