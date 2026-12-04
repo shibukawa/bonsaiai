@@ -18,6 +18,7 @@ import (
 
 	"github.com/shibukawa/bonsaiai"
 	"github.com/shibukawa/bonsaiai/internal/audio"
+	"github.com/shibukawa/bonsaiai/internal/cache"
 	"github.com/shibukawa/bonsaiai/internal/chatwire"
 	"github.com/shibukawa/bonsaiai/internal/console"
 	devenv "github.com/shibukawa/bonsaiai/internal/dev"
@@ -123,16 +124,19 @@ type Engine struct {
 	turnEnd   int32 // the newline that ends a turn's header, or -1
 	markTurns bool
 
-	dev    *bonsaiai.Device
-	tiers  []tier // by cache length, shortest first
-	ti     int    // the tier the session runs on
-	w      llm.Weights
-	model  llm.Model
-	emb    map[int32][]float32 // tokens' rows (llm.TokenRow) read so far
-	vis    *vision.Encoder
-	aud    *audio.Encoder
-	images []encoded // encoded images and clips, the most recently used last
-	nextID int32     // the token id of the next one's first row (they count down from -1)
+	dev   *bonsaiai.Device
+	tiers []tier // by cache length, shortest first
+	ti    int    // the tier the session runs on
+	w     llm.Weights
+	model llm.Model
+	emb   map[int32][]float32 // tokens' rows (llm.TokenRow) read so far
+	// ctxRows computes the inputs of a token from the tokens before it as well
+	// (llm.ContextInputs: Qwen4's n-gram embedding), appended to its row; nil for none
+	ctxRows llm.ContextRows
+	vis     *vision.Encoder
+	aud     *audio.Encoder
+	images  []encoded // encoded images and clips, the most recently used last
+	nextID  int32     // the token id of the next one's first row (they count down from -1)
 
 	// drafter guesses the next tokens of a sequence, up to k (speculative decoding); nil for
 	// none. Load sets it to Lookup when the model has a program to check drafts with (Draft).
@@ -312,6 +316,12 @@ func Load(ctx context.Context, c Config) (*Engine, error) {
 	}
 	e := &Engine{Stops: map[int32]bool{}, model: model, emb: map[int32][]float32{}, nextID: -1, log: c.Log}
 	e.Name = name
+	if ci, ok := model.(llm.ContextInputs); ok {
+		// the tables (Qwen4's n-gram table, mapped)
+		if e.ctxRows, err = ci.OpenContextRows(contextDir(c.ModelConfig, ci.ContextInputs())); err != nil {
+			return nil, err
+		}
+	}
 	arch := a.Name
 	if arch == "qwen35moe" {
 		// Qwen3.5's and Qwen3.6's MoE models are one architecture: the template tells them apart
@@ -798,6 +808,10 @@ func (e *Engine) Close() error {
 	if e.mtp != nil {
 		e.mtp.close()
 		e.mtp = nil
+	}
+	if e.ctxRows != nil {
+		e.ctxRows.Close()
+		e.ctxRows = nil
 	}
 	if e.vis != nil {
 		e.vis.Close()
@@ -1709,9 +1723,25 @@ func (e *Engine) recordHidden(pos0 int) {
 	e.mtp.record(e.cur.fed, pos0, rows)
 }
 
-// rows gathers the tokens' rows: the embeddings of the tokens and of the images (negative ids).
+// rows gathers the tokens' rows: the embeddings of the tokens and of the images (negative ids),
+// and with ctxRows each token's inputs computed from it and the tokens before (toks follow the
+// tokens fed).
 func (e *Engine) rows(toks []int32) ([][]float32, error) {
 	embs := make([][]float32, len(toks))
+	if e.ctxRows != nil {
+		// the end of what was fed, then toks: a token's inputs read the few before it
+		const back = 8
+		fed := e.cur.fed[max(0, len(e.cur.fed)-back):]
+		hist := append(append(make([]int32, 0, len(fed)+len(toks)), fed...), toks...)
+		for i := range toks {
+			v, err := e.tokenRow(toks[i])
+			if err != nil {
+				return nil, err
+			}
+			embs[i] = e.ctxRows.Row(append(make([]float32, 0, len(v)+e.ctxWidth()), v...), hist[:len(fed)+i+1])
+		}
+		return embs, nil
+	}
 	for i, t := range toks {
 		if t < 0 {
 			v, ok := e.imageRow(t)
@@ -1736,6 +1766,33 @@ func (e *Engine) rows(toks []int32) ([][]float32, error) {
 		embs[i] = v
 	}
 	return embs, nil
+}
+
+// tokenRow is a token's row (llm.TokenRow), read once.
+func (e *Engine) tokenRow(t int32) ([]float32, error) {
+	if v, ok := e.emb[t]; ok {
+		return v, nil
+	}
+	v, err := llm.TokenRow(e.w, e.model, t)
+	if err != nil {
+		return nil, err
+	}
+	if len(e.emb)*len(v) >= 1<<26 {
+		clear(e.emb)
+	}
+	e.emb[t] = v
+	return v, nil
+}
+
+// ctxWidth is the values of the ContextInputs a token's row ends with.
+func (e *Engine) ctxWidth() int {
+	n := 0
+	if ci, ok := e.model.(llm.ContextInputs); ok {
+		for _, lk := range ci.ContextInputs() {
+			n += lk.Width
+		}
+	}
+	return n
 }
 
 // speculate runs the tokens like step, keeping only as many as accept says
@@ -1789,3 +1846,36 @@ const (
 	loopSpan   = 64
 	loopPeriod = 16
 )
+
+// contextDir is where a model's ContextInputs' tables are (llm.ContextInputs): beside config.json,
+// or, for config.json of a release in the cache's original/OWNER/NAME, in the checkpoint derived
+// from it (derived/OWNER/NAME, NAME@REVISION too: llm.HostDerived, whose derivation writes Qwen4's
+// n-gram table) or beside the pack of its experts (experts/OWNER/NAME). The first that holds every
+// table; config.json's own directory when none does (for its error).
+func contextDir(modelConfig string, inputs []llm.TokenInput) string {
+	dir := filepath.Dir(modelConfig)
+	dirs := []string{dir}
+	slash := filepath.ToSlash(dir)
+	if at := strings.LastIndex(slash, "/original/"); at >= 0 {
+		if parts := strings.SplitN(slash[at+len("/original/"):], "/", 2); len(parts) == 2 {
+			owner, name := parts[0], parts[1]
+			dirs = append(dirs, cache.Sub("derived", owner, name))
+			if more, _ := filepath.Glob(cache.Sub("derived", owner, name+"@*")); len(more) > 0 {
+				dirs = append(dirs, more...)
+			}
+			dirs = append(dirs, cache.Sub("experts", owner, name))
+		}
+	}
+	for _, d := range dirs {
+		all := true
+		for _, lk := range inputs {
+			if _, err := os.Stat(filepath.Join(d, lk.Table)); err != nil {
+				all = false
+			}
+		}
+		if all {
+			return d
+		}
+	}
+	return dir
+}

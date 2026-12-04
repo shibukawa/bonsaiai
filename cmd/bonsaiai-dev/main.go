@@ -42,6 +42,7 @@ import (
 	"github.com/shibukawa/bonsaiai/cmd/bonsaiai-dev/irdiff"
 	"github.com/shibukawa/bonsaiai/cmd/bonsaiai-dev/modelscmd"
 	"github.com/shibukawa/bonsaiai/cmd/bonsaiai-dev/mxfp4"
+	"github.com/shibukawa/bonsaiai/cmd/bonsaiai-dev/ngram"
 	"github.com/shibukawa/bonsaiai/cmd/bonsaiai-dev/powerbench"
 	"github.com/shibukawa/bonsaiai/cmd/bonsaiai-dev/prebuild"
 	"github.com/shibukawa/bonsaiai/cmd/bonsaiai-dev/probe"
@@ -66,7 +67,8 @@ type cli struct {
 	Powerbench tool           `cmd:"" passthrough:"all" help:"Measure the power Core ML models draw with macOS powermetrics (was powerbench)."`
 	Prebuild   tool           `cmd:"" passthrough:"all" help:"Compile Core AI programs ahead of time with coreai-build, X.ARCH.aimodelc beside each X.aimodel of an export (macOS, Xcode 27's Metal Toolchain)."`
 	Report     tool           `cmd:"" passthrough:"all" help:"Check every NPU with bundled test models and print a report for an issue (was report)."`
-	Mxfp4      tool           `cmd:"" name:"mxfp4" passthrough:"all" help:"Write a Qwen3.5-MoE checkpoint (Qwen3.6-35B-A3B) with its experts in MXFP4, read a layer at a time from Hugging Face or a directory, for the experts the CPU runs."`
+	Mxfp4      tool           `cmd:"" name:"mxfp4" passthrough:"all" help:"Write a Qwen3.5-MoE or Qwen4-MoE checkpoint (Qwen3.6-35B-A3B, Qwen4-35B-A3B and its n-gram table) with its experts in MXFP4, read a layer at a time from Hugging Face or a directory, for the experts the CPU runs."`
+	Ngram      tool           `cmd:"" name:"ngram" passthrough:"all" help:"Write the n-gram embedding table of a Qwen4-MoE checkpoint (Qwen4-35B-A3B) in 4 bit MXFP4 rows, read a piece at a time from Hugging Face or a directory, for the host to map."`
 	Xclbin     tool           `cmd:"" passthrough:"all" help:"Package an mlir-aie design into an xclbin without XRT, in place of xclbinutil (was bonsaiai-xclbin)."`
 	Models     modelscmd.Cmd  `cmd:"" help:"The models' conversions, MODEL/TARGET (amd-xdna2, coreai, coreai-ARCH), the same commands on every OS: fetch them here, package them (made here unless a source has them, and put in the sources), push what was made by hand, put them on Hugging Face (hf)."`
 	Sources    sourcescmd.Cmd `cmd:"" help:"The upkeep of the sources (BONSAIAI_MODEL_SOURCE): which are in effect, what they hold, putting folders made by hand in them, moving locks to a new commit, checking and removing entries."`
@@ -76,7 +78,7 @@ type cli struct {
 var mains = map[string]func(){
 	"check": check.Main, "convert": convert.Main, "generate": generate.Main, "formats": formats.Main,
 	"info": info.Main, "irdiff": irdiff.Main, "probe": probe.Main, "powerbench": powerbench.Main, "prebuild": prebuild.Main, "report": report.Main,
-	"xclbin": xclbin.Main, "mxfp4": mxfp4.Main,
+	"xclbin": xclbin.Main, "mxfp4": mxfp4.Main, "ngram": ngram.Main,
 }
 
 func main() {

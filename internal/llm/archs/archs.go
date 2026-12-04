@@ -16,5 +16,6 @@ import (
 	_ "github.com/shibukawa/bonsaiai/internal/llm/plamo3"
 	_ "github.com/shibukawa/bonsaiai/internal/llm/qwen3"
 	_ "github.com/shibukawa/bonsaiai/internal/llm/qwen35"
+	_ "github.com/shibukawa/bonsaiai/internal/llm/qwen4"
 	_ "github.com/shibukawa/bonsaiai/internal/llm/whisper"
 )
