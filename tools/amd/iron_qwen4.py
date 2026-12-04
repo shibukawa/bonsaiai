@@ -1,0 +1,421 @@
+"""Qwen4-MoE (``qwen4_moe``: Qwen4-35B-A3B) on IRON's shared decoder, exported by
+``iron_export_lm.py iron_qwen4:Qwen4Moe``.
+
+Its layers are Qwen3.6's (iron_qwen35's Qwen35Moe: Gated DeltaNet and gated attention, 256 experts
+of which 8 a token routed on the device, a shared one), with what Qwen4 adds
+(transformers' modeling_qwen4_moe.py; docs/design/llm-qwen.md):
+
+- **Gated residual**: the residual is ``hc_count`` (N) streams of the hidden size side by side,
+  (rows, N D). Before each token mixer and each MLP (``Hyper``) the streams are RMS-normed each
+  with its own weight (iron_hc's HcNorm), mixed into one through a low rank gate (silu of the down
+  projection, the up projection's logits through a sigmoid times the normed streams, their mean:
+  HcMix), and the block's output is added to each stream times ``2 sigmoid(inject . hn / N)``
+  (HcScale). The 1/N of both are in the projections' rows; the injection's rows ride after the
+  down projection's (one projection, cut). The layers have no other norms; the final norm is
+  ``hyper_connection_mixer``'s mix, which the head reads.
+- **n-gram embedding** (PLE, at ``ple_layer_ids``' layer, one): the host hashes each token and the
+  two before it into 16 rows of a table it keeps (bonsaiai's internal/llm/qwen4 NGramTable,
+  10.9 GB in MXFP4, mapped) and writes them into the device buffer ``bonsaiai_ngram_rows``
+  (prefill_chunk, ple_embed_dim) before each call, as the token embeddings of a --q4 export's
+  host table. On the device (``Ple``): a key a stream and a value, each stream's gate
+  sigmoid(signed sqrt(key . q / sqrt(D))) (PleGate) weighing the value, plus silu of a causal
+  convolution of their norm whose 4 taps are ``ngram_size`` rows apart: IRON's CausalConv1d of 10
+  taps with zeros between (its state a slot per prompt-chunk boundary, as every recurrent state).
+- **Sparse attention**: up to ``indexer_budget + indexer_compress_ratio - 1`` tokens the indexer
+  chooses every token and the attention is the dense causal one, so the export is built for no
+  more (--max-seq-len) and has no indexer.
+- The Gated DeltaNet's gated norm takes sigmoid(z) (``output_gate_type``), where Qwen3.5's takes
+  silu(z): its operators are given w with silu(w) = sigmoid(z) (iron_hc's SigmoidAsSilu).
+
+The MoE block reads the MLP's mix and adds nothing itself: its residual (the decode step's
+MoEExperts adds one at its down exit, a prompt chunk's host combine one) is a buffer of zeros, and
+the experts' output is injected into the streams as the token mixer's is.
+"""
+
+import dataclasses
+from pathlib import Path
+
+import numpy as np
+from ml_dtypes import bfloat16
+
+import iron
+from iron.lm import CausalConv1d, Linear
+from iron.lm.causal import Decoder
+from iron.operators.copy import Copy
+
+import iron_hc
+import iron_qwen35
+import iron_silu
+from iron_qwen35 import GatedDeltaNet, GatedNorm, Qwen35Config, Qwen35Moe, Qwen35MoeLayer
+
+NGRAM = "bonsaiai_ngram_rows"  # the device buffer of a call's n-gram rows, which the host fills
+GATES = iron_hc.GATES  # a row of the injection's logits: N used, padded to a column block
+
+
+@dataclasses.dataclass(frozen=True)
+class Qwen4Config(Qwen35Config):
+    """``Qwen35Config`` with the gated residual's and the n-gram embedding's settings."""
+
+    hc_count: int = dataclasses.field(default=4, kw_only=True)
+    hc_lowrank: int = dataclasses.field(default=320, kw_only=True)
+    ple_layer_ids: tuple = dataclasses.field(default=(), kw_only=True, metadata={"convert": tuple})
+    ple_embed_dim: int = dataclasses.field(default=0, kw_only=True)
+    ple_conv_kernel_size: int = dataclasses.field(default=4, kw_only=True)
+    ngram_size: int = dataclasses.field(default=3, kw_only=True)
+    output_gate_type: str = dataclasses.field(default="silu", kw_only=True)
+    indexer_budget: int = dataclasses.field(default=2048, kw_only=True)
+    indexer_compress_ratio: int = dataclasses.field(default=4, kw_only=True)
+
+    @classmethod
+    def from_json(cls, data: dict, source="config.json") -> "Qwen4Config":
+        """The text model's object (``text_config`` of qwen4_moe, or the root of qwen4_moe_text).
+
+        Raises:
+            ValueError: what is not built here: another model, RoPE other than the default, attention
+                biases, experts other than Qwen3.6's, more than one n-gram layer, another gate.
+        """
+        text = data.get("text_config", data)
+        kind = text.get("model_type")
+        if kind not in ("qwen4_moe_text", "qwen4_moe"):
+            raise ValueError(f"{source}: model_type {kind!r} is not Qwen4-MoE")
+        rope = text.get("rope_parameters", {})
+        if rope.get("rope_type", "default") != "default":
+            raise ValueError(f"{source}: RoPE {rope['rope_type']!r} is not built here")
+        if text.get("attention_bias"):
+            raise ValueError(f"{source}: attention biases are not built here")
+        kinds = set(text.get("layer_types", ())) - {"linear_attention", "full_attention", "indexed_attention"}
+        if kinds:
+            raise ValueError(f"{source}: layer kinds {sorted(kinds)} are not built here")
+        if (text.get("num_experts_per_tok"), text.get("num_experts")) != (8, 256):
+            raise ValueError(f"{source}: experts other than 8 of 256 are not built here")
+        if text.get("moe_intermediate_size") != 512 or text.get("shared_expert_intermediate_size") != 512:
+            raise ValueError(f"{source}: experts of other than 512 are not built here")
+        if text.get("hc_count", 4) != iron_hc.STREAMS:
+            raise ValueError(f"{source}: hc_count {text.get('hc_count')}: iron_hc is built for {iron_hc.STREAMS}")
+        if len(text.get("ple_layer_ids") or ()) != 1:
+            raise ValueError(f"{source}: n-gram embeddings at {text.get('ple_layer_ids')}: one layer is built")
+        if text.get("output_gate_type", text.get("hidden_act", "silu")) not in ("sigmoid", "silu"):
+            raise ValueError(f"{source}: output_gate_type {text.get('output_gate_type')!r}")
+        if text.get("norm_topk_prob") is False:
+            raise ValueError(f"{source}: the chosen experts' weights not renormalized are not built here")
+        text = {**text, "intermediate_size": text["moe_intermediate_size"],
+                "ple_embed_dim": text.get("ple_embed_dim") or text["hidden_size"],
+                "output_gate_type": text.get("output_gate_type") or text.get("hidden_act", "silu")}
+        # Qwen35Config's own checks name Qwen3.5's model types: Config's reading of the fields
+        return super(Qwen35Config, cls).from_json(text, source)
+
+    def __post_init__(self):
+        object.__setattr__(self, "layer_types", tuple(
+            "full_attention" if t == "indexed_attention" else t for t in self.layer_types))
+        super().__post_init__()
+        if self.hc_lowrank % 64:
+            raise ValueError(f"Qwen4Config: hc_lowrank {self.hc_lowrank} is no whole column blocks")
+
+    @property
+    def dense_context(self) -> int:
+        """The longest context whose attention is the dense causal one (bonsaiai's Config.DenseContext)."""
+        return self.indexer_budget + self.indexer_compress_ratio - 1
+
+    @property
+    def ngram_layer(self) -> int:
+        """The 0-based layer of the n-gram embedding (ple_layer_ids is 1-based)."""
+        return int(self.ple_layer_ids[0]) - 1
+
+
+def _weight(holder) -> np.ndarray:
+    return np.asarray(holder.weight, np.float32)
+
+
+def _one_plus(holder) -> "iron.param":
+    """A zero-centred norm's weight as the device multiplies by it: 1 + w, bf16."""
+    return iron.param((_weight(holder) + 1).astype(bfloat16))
+
+
+def _norm_holder(n: int) -> iron.Graph:
+    g = iron.Graph()
+    g.weight = iron.param(n)
+    return g
+
+
+class Hyper(iron.Graph):
+    """Qwen4MoeTextGatedResidual: the streams' norm, the mix of them and with ``combine`` the
+    injection's logits (module docstring), as the checkpoint names them."""
+
+    def __init__(self, c: Qwen4Config, combine: bool):
+        N, D, R = c.hc_count, c.hidden_size, c.hc_lowrank
+        self.combine, self.config = combine, c
+        self.hc_norm = _norm_holder(N * D)
+        self.input_mix_weight_down = Linear(N * D, R, False, precision=c.precision)
+        self.input_mix_weight_up = Linear(R, N * D, False, precision=c.precision)
+        self.block_inject_weight = Linear(N * D, N, False, precision=c.precision) if combine else None
+
+    def load_state_dict(self, tree, *, path: str = "") -> None:
+        super().load_state_dict(tree, path=path)
+        c = self.config
+        N, D, R = c.hc_count, c.hidden_size, c.hc_lowrank
+        self.norm_w = _one_plus(self.hc_norm)
+        # silu(down(hn) / N) and inject(hn) / N: the 1 / N (a power of two) in the rows
+        rows = [_weight(self.input_mix_weight_down) / N]
+        self.runs = (R,)
+        if self.combine:
+            inj = np.zeros((GATES, N * D), np.float32)
+            inj[:N] = _weight(self.block_inject_weight) / N
+            rows.append(inj)
+            self.runs = (R, GATES)
+        down = Linear(N * D, sum(self.runs), False, precision=c.precision)
+        down._bound = True
+        down.weight = iron.param(np.ascontiguousarray(np.concatenate(rows)).astype(bfloat16))
+        self.down, self.up = down, self.input_mix_weight_up
+        self.hc_norm = self.input_mix_weight_down = self.input_mix_weight_up = self.block_inject_weight = None
+
+    def body(self, h):
+        """The mix of the streams h (rows, N D), and with combine the injection's logits (rows, GATES)."""
+        c = self.config
+        hn = iron_hc.norm(h, self.norm_w, c.eps, c.hc_count)
+        g = None
+        if self.combine:
+            a, g = self.down.split(hn, *self.runs)
+        else:
+            a = self.down(hn)
+        u = self.up(iron_silu.silu(a))
+        return iron_hc.mix(u, hn, c.hc_count), g
+
+
+class Ple(iron.Graph):
+    """Qwen4MoeTextPLELayer on the streams h and the n-gram rows (module docstring)."""
+
+    def __init__(self, c: Qwen4Config):
+        N, D, P, K = c.hc_count, c.hidden_size, c.ple_embed_dim, c.ple_conv_kernel_size
+        self.config = c
+        self.key_proj = Linear(P, N * D, False, precision=c.precision)
+        self.value_proj = Linear(P, D, False, precision=c.precision)
+        self.norm_key = _norm_holder(N * D)
+        self.norm_query = _norm_holder(N * D)
+        self.norm_conv = _norm_holder(N * D)
+        self.conv1d = iron.Graph()
+        self.conv1d.weight = iron.param(N * D, 1, K)
+
+    def load_state_dict(self, tree, *, path: str = "") -> None:
+        super().load_state_dict(tree, path=path)
+        c = self.config
+        N, D, K, dil = c.hc_count, c.hidden_size, c.ple_conv_kernel_size, c.ngram_size
+        self.nk, self.nq, self.nc = (_one_plus(n) for n in (self.norm_key, self.norm_query, self.norm_conv))
+        # the dilated convolution as an undilated one of (K - 1) dil + 1 taps, zeros between: tap
+        # j of the checkpoint's reads the row (K - 1 - j) dil back, here tap j dil
+        w = np.asarray(self.conv1d.weight)
+        T = (K - 1) * dil + 1
+        taps = np.zeros((N * D, 1, T), w.dtype)
+        taps[:, 0, ::dil] = w[:, 0, :]
+        self.conv = CausalConv1d(c, N * D, T)
+        self.conv._bound = True
+        self.conv.weight = iron.param(np.ascontiguousarray(taps))
+        self.conv.taps = iron.param(np.ascontiguousarray(taps.reshape(N * D, T).T))
+        self.norm_key = self.norm_query = self.norm_conv = self.conv1d = None
+
+    def body(self, h, rows, call):
+        """h plus the n-gram embedding of ``rows`` (the call's rows of the table, (rows, P))."""
+        c = self.config
+        N, eps = c.hc_count, c.eps
+        key = iron_hc.norm(self.key_proj(rows), self.nk, eps, N)
+        val = self.value_proj(rows)
+        gates = iron_hc.gate(key, iron_hc.norm(h, self.nq, eps, N), N)
+        gv = iron_hc.scale(val, gates, N, raw=True)
+        s = iron_silu.silu(self.conv(iron_hc.norm(gv, self.nc, eps, N), call))
+        return h + (gv + s)
+
+
+class GatedNormSiLUF32(GatedNorm):
+    """GatedNorm whose gate's silu is iron_silu's float32 one (z comes as sigmoid_as_silu's w)."""
+
+    def body(self, y, z):
+        import iron.functional as F
+
+        n, width = y.shape
+        h = F.rms_norm(y.reshape(n * width // self.dim, self.dim), (self.dim,), self.weight, self.eps)
+        return h.reshape(n, width) * iron_silu.silu(z)
+
+
+class Qwen4GatedDeltaNet(GatedDeltaNet):
+    """Qwen3.5's GatedDeltaNet with output_gate_type's gate (sigmoid: Qwen4-35B-A3B's).
+
+    Its operators gate the norm by silu (the decode step's GatedDeltaRule in gdn.cc, whose cores
+    have no program memory to spare for another activation), so for sigmoid they are given w with
+    silu(w) = sigmoid(z) (iron_hc.sigmoid_as_silu) in place of z, and a prompt chunk's norm takes
+    silu in float32."""
+
+    def __init__(self, c: Qwen4Config, fold: bool = False, prompt: bool = False):
+        super().__init__(c, fold, prompt)
+        self.sigmoid = c.output_gate_type == "sigmoid"
+        if self.sigmoid:
+            self.norm = GatedNormSiLUF32(c.linear_value_head_dim, c.eps)
+
+    def body(self, x, call):
+        import iron_verify
+
+        if not self.sigmoid:
+            return super().body(x, call)
+        if iron_verify.is_rows(x):
+            raise SystemExit("Qwen4's Gated DeltaNet: no version checking drafts (--verify) yet")
+        lin = self.in_proj
+        split = lin.split
+
+        def gated(x, *runs, **gemv):
+            p, z = split(x, *runs, **gemv)
+            return p, iron_hc.sigmoid_as_silu(z)
+
+        object.__setattr__(lin, "split", gated)
+        try:
+            return super().body(x, call)
+        finally:
+            object.__delattr__(lin, "split")
+
+
+class Qwen4Layer(Qwen35MoeLayer):
+    """Layer ``i`` on the streams: the n-gram embedding at its layer, then the token mixer and the
+    MoE block, each between its gated residual's mix and injection (module docstring)."""
+
+    def __init__(self, c: Qwen4Config, i: int):
+        super().__init__(c, i)
+        del self.input_layernorm, self.post_attention_layernorm  # the gated residuals norm
+        if self.linear_attn is not None:
+            self.linear_attn = Qwen4GatedDeltaNet(c, self.fold, self.fold and self.prompt)
+        self.attn_hyper_connection = Hyper(c, True)
+        self.mlp_hyper_connection = Hyper(c, True)
+        self.ple = Ple(c) if i == c.ngram_layer else None
+        self.config = c
+
+    def body(self, h, call):
+        c = self.config
+        if self.ple is not None:
+            h = self.ple(h, call.ngram, call)
+        mixed, g = self.attn_hyper_connection(h)
+        h = h + iron_hc.scale(self.mix(mixed, call), g, c.hc_count)
+        mixed, g = self.mlp_hyper_connection(h)
+        o = self.mlp(mixed, call.zeros[: mixed.shape[0]], call)
+        return h + iron_hc.scale(o, g, c.hc_count)
+
+
+class Qwen4Decoder(Decoder):
+    """The decoder's modules: no final norm, the last gated residual's mix (``hyper_connection_mixer``)."""
+
+    def __init__(self, c: Qwen4Config, layer):
+        super().__init__(c, layer)
+        del self.norm
+        self.hyper_connection_mixer = Hyper(c, False)
+
+
+class Qwen4Moe(Qwen35Moe):
+    """Qwen4-35B-A3B (``qwen4_moe``): ``Qwen35Moe`` on the streams (module docstring)."""
+
+    config = Qwen4Config
+    layer_class = Qwen4Layer
+    decoder_class = Qwen4Decoder
+    bonsaiai_name = "Qwen4Moe"
+
+    def __init__(self, config: Qwen4Config, weights):
+        if config.max_seq_len > config.dense_context:
+            raise ValueError(f"Qwen4Moe: max_seq_len {config.max_seq_len}: past {config.dense_context} tokens "
+                             "the sparse attention's indexer chooses among them, which is not built")
+        # left out: the n-gram table and its hashing buffers (the host's), the indexers (dense up to
+        # the context built), besides Qwen35's vision tower and MTP layer
+        m = getattr(weights, "model", None)
+        text = getattr(m, "language_model", None) if m is not None else None
+        for layer in getattr(text, "layers", ()) or ():
+            if hasattr(layer, "ple"):
+                vars(layer.ple).pop("ple_embedding", None)
+            if hasattr(layer, "self_attn"):
+                vars(layer.self_attn).pop("indexer", None)
+        C, N, E = config.prefill_chunk, config.hc_count, config.hidden_size
+        self.ngram_rows = iron.state((C, config.ple_embed_dim), bfloat16, name=NGRAM)
+        # never written: the MoE block's residual, and the injection logits that make the
+        # streams of the embeddings (2 sigmoid(0) = 1)
+        self.zeros = iron.state((C, E), bfloat16, name="hc_zeros")
+        self.zero_gates = iron.state((C, GATES), bfloat16, name="hc_zero_gates")
+        super().__init__(config, weights)
+
+    def quantize(self, fmts: dict) -> None:
+        """Qwen35's formats, and the gated residuals' and the n-gram embedding's projections in
+        the mixers' (attn)."""
+        import iron_q4
+
+        super().quantize(fmts)
+        fmt = fmts["attn"]
+        if fmt == "bf16":
+            return
+
+        def q(lin):
+            lin.weight = iron_q4.q_param(np.asarray(lin.weight, np.float32), fmt)
+
+        hypers = [self.model.hyper_connection_mixer]
+        for layer in self.layers:
+            hypers += [layer.attn_hyper_connection, layer.mlp_hyper_connection]
+            if layer.ple is not None:
+                q(layer.ple.key_proj)
+                q(layer.ple.value_proj)
+        for h in hypers:
+            q(h.down)
+            q(h.up)
+
+    def moe_body(self, values, **standard):
+        import iron.lm.causal as causal
+
+        made = causal.Call
+
+        def call(**kw):
+            c = made(**kw)
+            c.zeros = self.zeros
+            return c
+
+        causal.Call = call
+        try:
+            return super().moe_body(values, **standard)
+        finally:
+            causal.Call = made
+
+    def forward(self, x, call):
+        """The layers on the streams of the embeddings x, the last row of a prompt chunk's to the head."""
+        c = self.config
+        N, E = c.hc_count, c.hidden_size
+        call.embeddings = x
+        for rope in (layer.rope for layer in self.layers):
+            if rope is not None and rope not in call.ropes:
+                call.ropes[rope] = rope.rows(call)
+        n = x.shape[0]
+        bound = (getattr(x, "valid", None) or {}).get(0)
+        call.ngram = Copy.step(self.ngram_rows[:bound] if bound is not None else self.ngram_rows[:n])
+        h = iron_hc.scale(x, self.zero_gates[:n], N)
+        for i, weights in enumerate(self.layers):
+            h = self.layer(call, i, weights, h)
+        if call.prompt:
+            h = Copy.step(h[call.rows - 1]).reshape(1, N * E)  # the last row's logits alone
+        return self.draw(self.head(h), call)
+
+    def head(self, h):
+        mixed, _ = self.model.hyper_connection_mixer(h)
+        return self.lm_head(mixed)
+
+
+# --- iron_export_lm.py's hooks (its module protocol: docs in iron_export_lm.py) --------------
+
+
+def bonsaiai_arguments(ap, name: str) -> None:
+    iron_qwen35.bonsaiai_arguments(ap, "Qwen35Moe")
+
+
+def bonsaiai_model(a, name: str):
+    if name != "Qwen4Moe":
+        raise SystemExit(f"{__name__} makes Qwen4Moe, not {name}")
+    # the release's tokenizer is tiktoken's (tokenization_qwen4.py); the tokenizer.json bonsaiai
+    # reads is its compatible one, in tokenizer-compat/ (the export copies the root's files after)
+    import shutil
+
+    root, compat = Path(a.checkpoint), Path(a.checkpoint) / "tokenizer-compat"
+    for f in ("tokenizer.json", "chat_template.jinja"):
+        if not (root / f).exists() and (compat / f).exists():
+            Path(a.out).mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(compat / f, Path(a.out) / f)
+    if a.q4:
+        iron_qwen35.install(attn=a.attn, mlp=a.mlp, head=a.head, places=a.expert_places or 0, out=a.out)
+    elif a.expert_places is not None:
+        raise SystemExit("--expert-places: with --q4")
+    return Qwen4Moe

@@ -288,7 +288,7 @@ Japanese / English; Core ML CPU ~0.003). Fixes, now in `builder`:
 Qwen4-35B-A3B (`qwen4_moe`) is being ported to replace Qwen3.6-35B-A3B. Done so far: the config,
 the n-gram embedding on the host, the Core AI programs (`qwen4moe`, registered) checked on the CPU
 interpreter, the derived checkpoint, the chat format, and models.yaml (`develop: true`, its memory an
-estimate). Not yet: AMD, a run on the Neural Engine, the n-gram table in the sources (a machine
+estimate), the AMD export (`iron_qwen4:Qwen4Moe`, "AMD" below). Not yet: a run on the Neural Engine, the n-gram table in the sources (a machine
 derives it), the indexer past 2051 tokens. The comparison with PyTorch on the real checkpoint
 (`bonsaiai-dev check`) is not done: the release is 114 GB. Qwen3.6 stays in models.yaml until Qwen4
 passes on both vendors. The token mixers are Qwen3.5's written again
@@ -373,6 +373,66 @@ buffers when the table is written and against the table's when it is opened.
   share one connection, about 3 MB/s from Hugging Face), encoded and written in place. `FILE.progress`
   records the pieces written: a run cut off goes on where it stopped. Measured (M2 16 GB, 2026-12-04):
   13.4 MB/s read (about 50 minutes for the 41 GB), 130-147 MB RSS.
+
+### AMD (IRON, `tools/amd/iron_qwen4.py`)
+
+Built on Qwen3.6's export (`iron_qwen35:Qwen35Moe`, [moe.md](moe.md)): two commands a layer in the
+decode step (A: the mixer and the routing, B: the experts), prompt chunks of 256 tokens routed on
+the host. The experts in q4, the mixers, the gated residual and the n-gram projections in q8, the
+places (`--expert-places`) as Qwen3.6's. A context of 2048 (an export past `DenseContext` is
+refused).
+
+- **Streams** (a row of 4 × 2048): IRON has no operator that mixes the streams nor one that
+  multiplies a row by a value of its own, so `tools/amd/iron_hc.py` (`kernels/hc.cc`) adds four:
+  - `HcNorm`: each stream's RMS norm times (1 + w), a core a stream (IRON's weighted RMSNorm
+    takes rows of at most 4096).
+  - `HcMix`: Σ sigmoid(u_k)·hn_k / 4, over 8 columns, each core 256 channels of every stream.
+  - `HcScale`: a row into the 4 streams by each stream's weight: 2·sigmoid(g_k) (the injection) or
+    g_k itself (the n-gram gate).
+  - `PleGate`: the n-gram embedding's gate of each stream, on one core (the dot product is the
+    whole row).
+  - The 1/4 (silu(down/4), inject/4) is in the projections' rows, and the injection's 4 rows ride
+    after the down projection's, padded to 64 (one projection of 256 + 64 rows, 5 q8 column
+    blocks). The first streams are the embeddings through HcScale(x, 0) (2·sigmoid(0) = 1).
+  - The experts add nothing: the residual the decode step's `MoEExperts` adds at its down exit and
+    the one of a prompt chunk's host combine are buffers of zeros. The experts' output is injected
+    in the next command, as the mixer's is.
+- **N-gram**: the host reads the rows of a call's tokens from the table (`ngram.safetensors`, the
+  same MXFP4 table as Apple's, mapped) into the device buffer `bonsaiai_ngram_rows` (256 × 2048
+  bf16, `internal/llm/iron/contextrows.go`). The rows come from the tokens recorded by position, so
+  rewinding and checking drafts work as they are; after a prompt restored from the store
+  (`ImportRows`) the chat engine's tokens fed (`Model.History`) give them. The table is looked for
+  in the export's directory, then the cache's `derived/*/*`, and checked against the config when
+  opened (`chat.OpenIronContextRows`). It is not in the export (10.9 GB, shared by the three
+  variants of places).
+  - The convolution (4 taps, 3 rows apart) is IRON's `CausalConv1d` of 10 taps (zeros between),
+    its state a slot per prompt-chunk boundary as the other recurrent states.
+- **Gated DeltaNet**: the gated norm takes sigmoid(z) (Qwen3.5's silu(z)). The decode step's
+  operator (`gdn.cc`'s `gdn_norm`) takes silu only, and its cores have 48 bytes of program memory to
+  spare (a sigmoid of its own overflowed them by 0.5 to 1 KB). So the operators are given, in place
+  of z, w with silu(w) = sigmoid(z) (`iron_hc.sigmoid_as_silu`, `kernels/sigmoid_silu.cc`: s =
+  sigmoid(z), the root of w σ(w) = s by 6 Newton steps from 2s; w rounded once to bf16, so silu(w)
+  is s to bf16's precision). `gdn.cc` and `iron_gdn.py` are unchanged (Qwen3.5's and Qwen3.6's
+  export keys too). A prompt chunk's norm takes the float32 silu (`iron_silu`).
+- Tokenizer: the release's tokenizer.json is tiktoken's; `tokenizer-compat/tokenizer.json` is
+  copied into the export (`chat.checkpointFiles` fetches it).
+
+Checks: a checkpoint of the real shapes cut to 4 layers with random weights
+(`tools/ref/ref_qwen4.py synth`, a small n-gram table) against the same script's numpy float32
+reference (`ref_qwen4.py check`: build_test.go's float64 reference's formulas, the n-gram rows from
+the MXFP4 table), through `ironlm`.
+
+- Results (Ryzen AI 9 365, 2026-12-04): a prompt chunk of 24 tokens and 3 greedy steps, each at
+  cosine 0.9972-0.9974 (random weights magnify the rounding; the one top token that differs is a
+  near tie, 8.72 against 8.61). The prompt run a token at a time by decode steps: 0.9973-0.9974. A
+  reference that drops the n-gram's context is at 0.74, so the host's hashing and the device's
+  n-gram block are checked too. `iron_hc`'s operators match numpy at 1 and 256 rows (`iron_hc.py
+  check`, within one bf16 ulp).
+- Decode time (4 layers): a layer's A 3.2-3.7 ms (6.5 ms at layer 1, with the n-gram block), B 0.8
+  ms. About 180 ms a token over 40 layers (about 5.5 tokens/s with every expert), against Qwen3.6's
+  112 ms: the gated residual adds about 12 operators to A a layer.
+- Not yet: the real weights' check and speed (the release comes at 1-3 MB/s and is not here), the
+  places' exports, a run in the chat, `--verify` (checking drafts).
 
 ## Not adopted
 

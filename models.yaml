@@ -340,9 +340,16 @@ models:
     # Not measured yet: memory is an estimate, Qwen3.6's on Apple (3.2 GB) and the weights the
     # gated residual and the n-gram embedding add (about 0.4 GB in lut8); the page cache's share of
     # the experts and of the n-gram table is not counted, as Qwen3.6's experts are not
+    # AMD (tools/amd/iron_qwen4.py, docs/design/llm-qwen.md): Qwen3.6's export with the gated
+    # residual (its projections in q8, about 0.4 GB more) and the n-gram rows the host writes
+    # before each call from its table (mapped, not pinned); 32 places a layer on 16 GB, 128 on 24
+    # GB, every expert from 48 GB. Its memory an estimate too: Qwen3.6's and those weights
     develop: true
     machine: 16
-    memory: 3.6
+    memory: {amd: 8.6, apple: 3.6}
+    variants:
+      24: {memory: {amd: 17.6, apple: 3.6}}
+      48: {memory: {amd: 26.7, apple: 3.6}}
     family: qwen4
     tag: 35b-a3b
     kind: chat

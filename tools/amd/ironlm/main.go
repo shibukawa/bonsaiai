@@ -116,6 +116,10 @@ func main() {
 		log.Fatal(err)
 	}
 	defer m.Close()
+	// Qwen4's n-gram rows: its table (in the export, or a checkpoint derived in the cache)
+	if err := chat.OpenIronContextRows(m, dir); err != nil {
+		log.Fatal(err)
+	}
 	log.Printf("loaded in %.1f s", time.Since(t0).Seconds())
 	if *verify {
 		verifyCheck(ctx, m)

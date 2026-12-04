@@ -87,6 +87,9 @@ func (m *Model) Verify(ctx context.Context, ids []int32, start int) ([][]float32
 	if err := m.fillHostTables(ids); err != nil {
 		return nil, err
 	}
+	if err := m.fillContextRows(ids, start); err != nil {
+		return nil, err
+	}
 	// as before a prompt chunk: an empty command in the decode step's context (chunkBarrier)
 	if err := m.chunkBarrier(ctx); err != nil {
 		return nil, err
