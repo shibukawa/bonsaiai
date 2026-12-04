@@ -148,12 +148,17 @@ func ParseSource(name, raw string) (Source, error) {
 	return s, nil
 }
 
-var drive = regexp.MustCompile(`^/[A-Za-z]:`)
+var (
+	drive     = regexp.MustCompile(`^/[A-Za-z]:`)
+	driveHost = regexp.MustCompile(`^[A-Za-z]:$`)
+)
 
 // filePath is the folder of a file:// URL.
 func filePath(u *url.URL) (string, error) {
 	p := u.Path
 	switch {
+	case driveHost.MatchString(u.Host): // file://C:/x, a drive's folder written without the third slash
+		p = u.Host + p
 	case u.Host != "" && u.Host != "localhost":
 		if runtime.GOOS != "windows" {
 			return "", fmt.Errorf("file://%s%s: a host is a share of Windows (file:///PATH for a folder here)", u.Host, p)

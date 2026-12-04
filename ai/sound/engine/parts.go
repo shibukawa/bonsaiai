@@ -98,14 +98,8 @@ func partsMusic(e airole.PrepareEnv) ([]airole.Part, error) {
 	if backend != llm.BackendCoreAI && backend != llm.BackendCoreML {
 		return nil, nil
 	}
-	s := music.Setup{Dir: e.Dir, Repo: e.Model.Source(), Format: e.Model.Settings["format"], Backend: backend, Text: true, AudioStyle: true, Encoder: true}
-	format := s.Format
-	if backend == llm.BackendCoreAI && format == "" {
-		var err error
-		if format, err = chat.ConvertString(e.Ctx, filepath.Join(e.Dir, "mrt2"), "format"); err != nil {
-			return nil, err
-		}
-	}
+	s := music.Setup{Name: e.Model.Name, Dir: e.Dir, Repo: e.Model.Source(), Format: e.Model.Settings["format"], Backend: backend, Text: true, AudioStyle: true, Encoder: true}
+	format := cmp.Or(s.Format, chat.RecipeValue(s.Name, s.Repo, backend, "format"))
 	parts, missing := musicProgramParts(e, music.PlannedPrograms(s, format), backend == llm.BackendCoreAI)
 	var files []chat.File
 	for _, f := range music.PlannedFiles(s, missing) {
@@ -181,9 +175,8 @@ func partsEffect(e airole.PrepareEnv) ([]airole.Part, error) {
 	text, dit := sfx.Formats(cmp.Or(e.Base.Machine, chat.MachineMemory()))
 	repo := e.Model.Source()
 	if e.NPU.AMD() && !cpu {
-		text = cmp.Or(e.Model.Settings["text-format"], text)
 		name := sfx.AMDExportName(e.Base.Name)
-		parts := chat.AMDParts(e.Ctx, chat.ExportKind(sfx.AMDTool), sfx.AMDRecipe(e.Base, sfx.AMDTextFormat(text)), filepath.Join(chat.AMDRoot(), name))
+		parts := chat.AMDParts(e.Ctx, chat.ExportKind(sfx.AMDTool), sfx.AMDRecipe(e.Base, e.Model.Settings["text-format"]), filepath.Join(chat.AMDRoot(), name))
 		if parts == nil {
 			parts = chat.AMDNamedParts(e.Ctx, e.Base, []string{name})
 		}

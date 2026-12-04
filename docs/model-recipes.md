@@ -116,7 +116,7 @@ models:
           checked: 2026-11-23
 ```
 
-- 置き場所 (`{...}`) は 1 つの引数まるごとで、動かすコードが入れる: `{in}` コードが用意したもの (チェックポイントのフォルダ、ONNX のファイル、Anima のフォルダ)、`{out}` 書き出しのフォルダ、`{sizes}` 大きさの並び (models.yaml の `npu.amd.sizes`、Anima は `aspect.Of(16)`、Supertonic は `supertonic.Sizes`)、`{size}` (検出と姿勢の入力の大きさ)、`{outputs}` (コードが ONNX から選んだ出力)、`{text}` (MOSS の文のエンコーダーの形式)、`{dit}` (Anima の DiT のファイル)。コードが入れない置き場所を書くと、作るときに止まる
+- 置き場所 (`{...}`) は 1 つの引数まるごとで、動かすコードが入れる: `{in}` コードが用意したもの (チェックポイントのフォルダ、ONNX のファイル、Anima のフォルダ)、`{out}` 書き出しのフォルダ、`{sizes}` 大きさの並び (models.yaml の `npu.amd.sizes`、Anima は `aspect.Of(16)`、Supertonic は `supertonic.Sizes`)、`{size}` (検出と姿勢の入力の大きさ)、`{outputs}` (コードが ONNX から選んだ出力)、`{dit}` (Anima の DiT のファイル)。コードが入れない置き場所を書くと、作るときに止まる
 - スクリプトの名前は、動かすコードが読む書き出しのもの (`iron_whisper.py` の書き出しを読むのは Whisper のコード)。違うスクリプトを書くと、作るときに止まる
 - `iron_export_lm.py` の args のうち `{in}` と `{out}` を除いたものが、そのまま models.yaml の `amd_export` だったもの。書き出しの名前 (`-q4`、`-q6`、`-p16`) と取得元のキーになる。動かす側もこれを読む (`chat.Model.AMDExport`)
 - ほかのスクリプトの書き出しのキーは、前と同じで、コードの版 (`ExportVersion`) と、FLUX.2 klein、FLUX.3 klein、MOSS は args (`{in}` `{out}` を除く) も入る。手で作った書き出し (DA3、MoGe、SigLIP2、YuNet) は名前だけ。キーの中身は前と同じにしたので、取得元の書き出しとピンはそのまま使える。Anima は元のデータもキーに入れる (下の `key`)
@@ -231,7 +231,18 @@ models:
 - `CodeHash` は改行を LF にそろえて読む (Windows の CRLF の checkout でも同じ hash)
 - 版を上げると、手元の書き出しも作り直す。書き出しの `entry.json` の版がレシピの版と違えば、なかったものとして取り直すか作り直す (`llm.StaleExport`)。名前は変わらなくてよい
 - `apple.convert` の値を読むのは Core AI の書き出しを作るときだけ。Intel の書き出しは `intel.convert` (下の Intel の節) を読む。Core ML の書き出しと、`bonsaiai-image convert` で手で作るときは、コードの既定のまま。動かすときにも要る値 (models.yaml の `npu.apple` の大きさと形式、`settings`) は models.yaml に残す。`settings` で変えたものはレシピより先に使う
-- 今 `convert` があるのは、画像のモデル (FLUX.2 klein、FLUX.3 klein、Anima: 形式とプログラムの段の数。Anima は層ごとの形式 `format_for` も)、視覚と音声のモデル (検出、姿勢、分割、SigLIP 2、DA3、MoGe、YuNet、PP-OCR、SwiftF0、Basic Pitch: 重みの形式 `format`; Magenta: `format` と量子化 `quant`; Whisper: `quant`)
+- 今 `convert` があるのは、画像のモデル (FLUX.2 klein、FLUX.3 klein、Anima: 形式とプログラムの段の数。Anima は層ごとの形式 `format_for` も)、視覚と音声のモデル (検出、姿勢、分割、SigLIP 2、DA3、MoGe、YuNet、PP-OCR、SwiftF0、Basic Pitch: 重みの形式 `format`; Magenta: `format` と量子化 `quant`)、チャットのアーキテクチャで変換するモデル (チャット、翻訳、埋め込み、Whisper、LFM3-Audio の TTS、d1: 下の「チャットのモデルの形式」)、Ming-Image (下)
+- **チャットのモデルの形式** (2026-12-02 にコードから移した): `apple.convert` と `intel.convert` に
+  - `format`: 重みの形式 (Apple は lut4 / lut6 / lut8、Intel は int4 / int8)。models.yaml の `settings` の `format` が先
+  - `quant`: Neural Engine の表の当て方 (`kmeans-minmax`)
+  - `mtp_format`: 多トークン予測の層の形式 (Qwen3.5)
+  - `format_for`: 一部のテンソルの形式の規則 (gpt-oss の `self_attn=lut8r`、`lm_head=lut6r`、Qwen3.6 の `lm_head=lut6r`)。頼まれた規則 (`-format-for`) の前に入り、プログラムの名前には入らない
+  - 読むところは `chat.RecipeValue` / `RecipeList`。レシピのない変換 (手で変換するもの、定義にないチェックポイント) だけが、アーキテクチャの既定 (`llm.Arch.Format`、`IntelFormat`) を使う。モデルごとに config.json から形式を決めていたコード (`Format()`、`IntelFormat()`) はなくした
+  - 音のモデルも同じに: MOSS-SoundEffect の文のエンコーダーと DiT (`text_format`、`dit_format`: 16 GB の v2.0 は fp16 と lut8、8 GB の -lut8 は lut8 と lut8。前は `sfx.Formats` が機械のメモリで選んでいた)。AMD の書き出しの文のエンコーダーの形式も、`amd.args` に `--text bf16` (v2.0) / `--text q8` (-lut8) と書く (2026-12-03。前はコードが `sfx.Formats` と `{text}` で入れていた。models.yaml の `settings` の `text-format` は今も先に使う: `sfx.withText`)、Magenta の transformer (`format`、`quant`: Core ML と Intel もレシピから)
+  - fp16 でしか書かないプログラム (多モーダルのエンコーダー、TTS の depthformer と codec、MOSS の DAC と文脈、Magenta のエンコーダーとデコーダー、Supertonic) の fp16 は、選べる形式がないので、コードに残した
+  - `chat.TestRecipeFormats` が、これらのモデルがみなレシピに形式を持つことを確かめる
+  - d1 (`internal/systemone`) は 2026-12-03 まで、レシピに書いてあっても `lut8` を決め打ちしていた (Qualcomm の `int8` が効かなかった)。今は `format` と `quant` を `chat.RecipeValue` で読む。レシピのない d1 だけが `lut8` (Intel は int8、グラフの NPU はその既定)
+  - 移したときに、どのモデルも移す前のコードと同じ形式になることを確かめ、Core AI の版は上げずに `-update` だけした
 - **層ごとの形式 (`format_for`、Anima)**: 部品の形式 (`text_format`、`dit_format`) と違う形式にするテンソルを、`"名前の一部=形式"` のリストで書く。チャットのモデルの `-format-for` と同じ規則 (`llm.Options.FormatFor`) で、当たるもののうち最後のものが勝つ。名前は変換が重みを読む名前 (`qwen.layers.N.`、`dit.llm_adapter.blocks.N.`、`dit.blocks.N.`、`dit.final_layer.`、`dit.t_embedder.` など)。番号の後ろには `.` を付ける (`dit.blocks.1` は 10〜19 にも当たる)。VAE は fp16 のまま
   ```yaml
   convert:
@@ -243,8 +254,10 @@ models:
   - 規則は書き出しの名前に入る (`…-int8-int8-f028d13a7-g4-q512-…`: 規則を並べた順の SHA-256 の頭 8 桁)。規則のない書き出しの名前は前と同じ
   - ほかの `convert` の値と同じく、変えたら版を上げる (`go test ./internal/recipe` が止める)。`memory`、`bytes`、`disk` (models.yaml) も測り直す
   - レシピに書く前に試すには `bonsaiai-image convert DIR -m OUT --format-for dit.blocks.0.=fp16,...` で書き出しを作り、`bonsaiai-image generate -m OUT` で描く
+- **Ming-Image** (2026-12-03 にコードから移した): `text_format` (Ling の射影)、`experts_format` / `experts_group` / `experts_quant` (Neural Engine で動かすときの専門家)、`dit_format`、`vae_format`、`group` (DiT のプログラムあたりのブロック)、`qchunk` (VAE の注意の一度のクエリ)。読むのは `ming.FromRecipe` (`ming.Prepare` が呼ぶ)。コードの既定はレシピを読まない `tools/coreai/mingimage` のためだけに残した
+- 移したとき (d1、MOSS、Ming-Image) は、`tools/coreai/same-exports.sh` で前と後の書き出しがバイトまで同じことを見て、Core AI の版は上げずに `-update` だけした。Ming-Image は `image/transformer/diffusion_pytorch_model.safetensors` (ホストが読む重み) だけが違ったが、テンソルの名前、形、値は同じで、ファイルの中の並びだけが違う (`hostWeights` が読むシャードの順がマップの順で、前から毎回変わる)。MOSS の AMD はレシピの指紋が変わるので版を 5 に上げ、取得元の v4 を中身はそのまま v5 に置き直した
 - 視覚と音声の `format` は書き出しの名前にも入る (`rtmdet-…-r1-fp16-640`)。動かすときも名前を作るのでレシピを読む (組み込みのレシピ)。書き出しの場所からモデルを引くので、動かしながら作る大きさ (DA3、MoGe、YuNet、PP-OCR) も同じ値になる
-- MOSS の文のエンコーダーと DiT の形式、プログラムの分け方、fp16 に残す層は、AMD の書き出しと動かすときも読むので、コードに残す (`code` の hash が見る)。TTS (LFM3-Audio-2B-TTS) と Supertonic (Core ML で書く) もまだコード
+- MOSS のプログラムの分け方 (`sfx.DitGroup`) と fp16 に残す層は、AMD の書き出し (`iron_moss_sfx.py` の作る形) と動かすときも読むので、コードに残す (`code` の hash が見る)。形式はレシピ (上)。TTS (LFM3-Audio-2B-TTS) と Supertonic (Core ML で書く) もまだコード
 
 ### Intel (`intel`)
 
@@ -266,23 +279,37 @@ models:
 - IR は各マシンで初回に変換し、取得元に置かないので、版も指紋もない。プログラムを変える値は書き出しの名前に入る (形式、Anima の形式と group) ので、値を変えれば別の書き出しになる
 - 書いていないモデルや値は、コードの既定のまま (今の値は、移したときのコードの既定と同じ: 2026-12-02)
 - 読むところは `chat.ConvertFormat` (視覚と音声のモデルの `format`) と `chat.IntelConvert` (Anima の `anima.FromRecipe`)。models.yaml の `settings` (`text-format`、`dit-format`、`dit-group`、`qchunk`) はレシピより先に使う
-- チャットのモデルの形式は、Apple と同じく、まだアーキテクチャのコードにある (`llm.Arch.IntelFormat`、`DefaultFormatFor`)
+- チャットのモデルの Intel の形式も `intel.convert.format` に書く (上の「チャットのモデルの形式」)
 - Anima のレシピを読むコード (`internal/imagegen/anima/recipe.go`) は、`apple.code` から外した (プログラムを書かないので)
 
 ### Qualcomm (`qualcomm`)
 
-Hexagon NPU の HTP 向けにコンパイルしたチャットのモデルのパッケージ (`qnn-ARCH`) の版だけを書く。
+Hexagon NPU の HTP 向けにコンパイルしたチャットのモデルのパッケージ (`qnn-ARCH`) の作り方を書く。Apple の節と同じように、モデルを足したり直したりするときにコードを変えずに済むよう、モデルごとの値はここに置く (2026-12-02 にコードから移した)。
 
 ```yaml
+qualcomm:
+  # パッケージを書くコード (モデルの apple.code に足す): MIL と重み、QNN のグラフへの下ろし方、
+  # 較正、1 つの塊の attention、コンパイラの最適化のレベル
+  code: [internal/mlpackage, internal/llm/manifest.go, internal/llm/weights.go, internal/qnn/qnnlower, internal/llm/calib, internal/chat/qnncalib.go, internal/backend/qnn/opt.go]
+  calibration: {tokens: 256, margin: 2}   # 整数の経路の活性の範囲の測り方
+
 models:
   LFM3-1.7B:
     qualcomm:
-      version: 1    # パッケージの版。取得元では converted/LFM3-1.7B/qnn-v81/chat/v1
+      version: 2                 # パッケージの版。取得元では converted/LFM3-1.7B/qnn-v81/chat/v2
+      convert: {format: int8}    # 重みの形式 (int8: HTP の整数の経路)。書かなければ GraphNPU の fp16
+      # code: [...]              # このモデルだけのコード (apple.code と qualcomm.code の後に)
 ```
 
-- 作るのは `bonsaiai-dev models package MODEL/qnn-ARCH` (その HTP の Snapdragon で)。どの HTP のパッケージにも同じ版が効く (`targets.qnn`)
-- 鍵にはファイルのコミットを入れない (パッケージはネットなしで動く)。元のファイル、パッケージの中身、変換やコンパイルの仕方が変わったら版を上げる。版がなければ `v0-HASH`
+- **`convert`**: `apple.convert` と同じ名前で、Hexagon NPU 向けの変換の値を書く。いまは `format` だけ (`chat.RecipeValue` が読む)。LFM3 の系統 (LFM3-1.7B、VL、Audio、Audio の TTS、Omni、d1) が `int8`。前はコード (`llm.GraphNPU` のアーキテクチャごとの形式) にあった。models.yaml の `settings` の `format` が先。レシピのない変換 (`bonsaiai-dev convert` で手で作るとき) は GraphNPU の `fp16`
+- **`calibration`** (ファイル全体だけ。利用者の層には書けない): int8 の重みに 16 ビットの活性を掛ける経路の、活性の範囲の測り方。変換のときに CPU で測り (`internal/llm/calib`)、プログラムの `qnn-ranges.json` に書く。各テキストの `tokens` 個のトークンを読み、範囲を `margin` 倍する。書かなければ 256 と 2
+- **`version`**: パッケージの版。上げるのは、`convert`、`calibration`、またはパッケージを書くコードが変わって中身が変わったとき。パッケージを書くコードは、モデルの `apple.code` (アーキテクチャの変換。Core AI と共有)、`qualcomm.code`、モデルの `qualcomm.code` の順。`internal/recipe/testdata/qualcomm-versions.txt` に版ごとの指紋 (`QualcommFingerprint`: `convert` と `calibration`) とコードの hash (`CodeHash`) があり、同じ版のまま変わると `TestQualcommVersions` が落ちる。版を上げてから `go test ./internal/recipe -run TestQualcommVersions -update`。版がないモデルのパッケージは `v0-HASH`
+- パッケージの鍵には、モデルの元のファイル、動かすときの設定、`qnnPrebuiltVersion`、`qnnlower.FormatVersion`、コンパイラの最適化のレベル (`qnnbackend.OptLevel`)、レシピの指紋が入る。利用者の層で `convert` を変えると、別のパッケージになる
+- コンパイラの最適化のレベルは、端末のコンパイルとパッケージ作り (`Prebuild`) で同じものを使う (`internal/backend/qnn/opt.go` の `DefaultOpt` = 3。`BONSAIAI_DEV=qnn.opt=N` で変える)。レシピには書かない。端末で動かすときにも読む値で、`internal/recipe` は QNN のバックエンドを読み込むので、逆向きには読めないため
+- バックエンド全体の決まり (いちばん短い塊 512、1 つの塊の attention の形 `paged.Single`、形式の確かめ) は `internal/llm/backends.go` の `GraphNPU` に残す。モデルによらないので、モデルを足しても変わらない
+- 作るのは `bonsaiai-dev models package MODEL/qnn-ARCH` (その HTP の Snapdragon で)。どの HTP のパッケージにも同じ版が効く (`targets.qnn`)。鍵にはファイルのコミットを入れない (パッケージはネットなしで動く)
 - いまは dense のモデルだけ。中身と取り方は [design/distribution.md](design/distribution.md) の Qualcomm packages
+- **画像のモデル (Anima、2026-12-03)**: パッケージはまだなく (`version` なし)、端末で初回に変換とコンパイルをする (Intel と同じ)。`convert` に Intel の `intel.convert` と同じ名前で `text_format`、`dit_format` (どちらも `int8`。線形層は 1 × 1 の `Conv2d` で fp16 と 6 % 以内の速さ、重みと読み込みは半分)、`group` (4)、`qchunk` (512) と、Qualcomm だけの `dit_rows` (DiT のプログラムの行の段。`[1024, 4096]` で 512² は 1024 行、1MP 級の 7 つの大きさは 4096 行の 1 組を共有する: HTP はグラフの間で重みを共有できないので、大きさごとの DiT を持たない。design/qualcomm.md 11 節) と `vae_split` (VAE の 10 段をプログラムに分ける切れ目。`[5]` で 0〜4 と 5〜9 の 2 本。Hexagon NPU はプログラムの読み込みと解放が 1 本 1〜2.5 秒かかり、段ごとでは VAE が 7.3 秒、2 本で 2.5 秒) を書く。読むのは `anima.FromRecipe` (`recipe.go`)。どれも書き出しの名前に入り (`-r1024_4096-s5`)、書き出しの `manifest.json` に残るので、動かすときはそこから読む
 
 ## 3. 通らないプログラムがあったとき
 

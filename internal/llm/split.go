@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	devenv "github.com/shibukawa/bonsaiai/internal/dev"
 )
 
 // Target is a device whose NPU takes a model only when its stored weights are under a size. A
@@ -407,9 +409,16 @@ func PlanRouted(m Model, opts Options, budget int64) ([]Part, error) {
 		}
 	}
 	var out []Part
+	splitShared := false
+	if sr, ok := m.(SharedRouted); ok && sr.HasSharedExpert() && devenv.On("moe.parallel-shared") {
+		splitShared = true
+	}
 	if routed[0] {
 		// layer 0 up to its router (gpt-oss); the next part starts with its experts' output
 		out = append(out, Part{Start: 0, Layers: NoLayers, Bytes: cost[0]})
+		if splitShared {
+			out = append(out, Part{Start: 0, Layers: SharedExpert})
+		}
 	}
 	a := 0 // the current part's first layer
 	for l := 1; l <= n; l++ {
@@ -426,6 +435,9 @@ func PlanRouted(m Model, opts Options, budget int64) ([]Part, error) {
 		out = append(out, Part{Start: a, Layers: l - a, Bytes: total})
 		if attend[l] && routed[l] {
 			out = append(out, Part{Start: l, Layers: NoLayers}) // after the attention, to the router
+		}
+		if splitShared && l < n && routed[l] {
+			out = append(out, Part{Start: l, Layers: SharedExpert})
 		}
 		a = l
 	}

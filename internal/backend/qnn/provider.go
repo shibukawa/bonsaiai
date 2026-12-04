@@ -82,11 +82,79 @@ func (Provider) Open(_ context.Context, info types.DeviceInfo, opts backend.Opti
 	if v := devenv.Value("qnn.perf"); v != "" { // BONSAIAI_DEV=qnn.perf=burst
 		perf = qnn.Perf(v)
 	}
-	qnnlower.Optimization = devenv.Int("qnn.opt", 0) // BONSAIAI_DEV=qnn.opt=3
-	if err := b.SetPerf(perf); err != nil {
+	// the HTP compiler's highest optimization by default: LFM3-1.7B's integer path (int8 weights,
+	// 16 bit activations) 36.4 → 42.9 tokens/s a short answer, 36.5 → 49.5 after 5.5K tokens, its
+	// 5508 tokens of prompt 7.4 → 5.1 s, at a longer first compile (BONSAIAI_DEV=qnn.opt=N)
+	qnnlower.Optimization = OptLevel()
+	if us := devenv.Int("qnn.poll", 0); us > 0 { // BONSAIAI_DEV=qnn.poll=US (with qnn.perf=poll)
+		qnn.PollMicros = uint32(us)
+	}
+	d := &device{api: api, b: b, info: info, opts: opts, perf: perf}
+	if err := votes.open(b, d); err != nil {
 		return nil, err
 	}
-	return &device{api: api, b: b, info: info, opts: opts}, nil
+	return d, nil
+}
+
+// votes are the performance votes of the devices open: the backend takes the strongest of them
+// (an image model's burst while it is open beside a chat's polling), again when one closes.
+var votes = &perfVotes{held: map[*device]qnn.Perf{}}
+
+type perfVotes struct {
+	mu   sync.Mutex
+	held map[*device]qnn.Perf
+}
+
+// perfRank orders the votes from the weakest: the one of the most rank wins.
+func perfRank(p qnn.Perf) int {
+	switch p {
+	case qnn.PerfSaver:
+		return 1
+	case qnn.PerfBalanced:
+		return 2
+	case qnn.PerfDefault:
+		return 3
+	case qnn.PerfPoll:
+		return 4
+	case qnn.PerfHigh:
+		return 5
+	case qnn.PerfBurstIdle:
+		return 6
+	case qnn.PerfBurst:
+		return 7
+	}
+	return 0
+}
+
+func (v *perfVotes) apply(b *qnn.Backend) error {
+	best, rank := qnn.PerfPoll, -1
+	for _, p := range v.held {
+		if r := perfRank(p); r > rank {
+			best, rank = p, r
+		}
+	}
+	return b.SetPerf(best)
+}
+
+func (v *perfVotes) open(b *qnn.Backend, d *device) error {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.held[d] = d.perf
+	if err := v.apply(b); err != nil {
+		delete(v.held, d)
+		return err
+	}
+	return nil
+}
+
+func (v *perfVotes) close(b *qnn.Backend, d *device) error {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if _, ok := v.held[d]; !ok {
+		return nil
+	}
+	delete(v.held, d)
+	return v.apply(b)
 }
 
 type device struct {
@@ -94,6 +162,7 @@ type device struct {
 	b    *qnn.Backend
 	info types.DeviceInfo
 	opts backend.Options
+	perf qnn.Perf // its vote (votes)
 }
 
 type buffer struct{ b []byte }
@@ -108,7 +177,7 @@ func (d *device) AllocBuffer(size int, _ types.BufferKind) (backend.Buffer, erro
 	return &buffer{b: make([]byte, size)}, nil
 }
 
-func (d *device) Close() error { return nil }
+func (d *device) Close() error { return votes.close(d.b, d) }
 
 // Compile builds a Core ML program (.mlpackage) as a QNN graph, or reads its compiled context
 // from the compile cache. A prebuilt context (NAME.qnn with its description NAME.qnn.json beside
@@ -160,7 +229,7 @@ func (d *device) cacheKey(path string) (string, error) {
 	if len(d.b.Info) > 0 {
 		arch = fmt.Sprint(d.b.Info[0].Arch, "-", d.b.Info[0].VTCMMB)
 	}
-	return cache.Key([]byte("bonsaiai-qnn-v1"), digest, []byte(d.api.BuildID()), []byte(d.b.UserDriver()), []byte(arch), []byte(fmt.Sprint("opt", qnnlower.Optimization))), nil
+	return cache.Key([]byte("bonsaiai-qnn-v1"), []byte(fmt.Sprint("lowering", qnnlower.FormatVersion)), digest, []byte(d.api.BuildID()), []byte(d.b.UserDriver()), []byte(arch), []byte(fmt.Sprint("opt", qnnlower.Optimization))), nil
 }
 
 // build lowers the Core ML program at path to a QNN graph and returns the context the driver
@@ -203,14 +272,35 @@ func (d *device) cached(dir, key string) (*qnnlower.Model, bool) {
 		return nil, false
 	}
 	var meta qnnlower.Meta
-	if json.Unmarshal(raw, &meta) != nil || d.b.ValidateBinary(bin) != nil {
+	if json.Unmarshal(raw, &meta) != nil {
 		return nil, false
+	}
+	if meta.ImageRules != 0 && meta.ImageRules != qnnlower.ImageRulesVersion {
+		return nil, false // built with an image model's rules of another version
+	}
+	if _, ok := cache.Lookup(dir, key, validSuffix); !ok {
+		if d.b.ValidateBinary(bin) != nil {
+			return nil, false
+		}
+		markValid(dir, key)
 	}
 	m, err := qnnlower.LoadBinary(d.b, bin, meta)
 	if err != nil {
 		return nil, false
 	}
 	return m, true
+}
+
+// validSuffix marks a context of the compile cache the driver takes (QnnContext_validateBinary),
+// written when it is compiled (bonsaiai models prepare) or first checked, so that it is checked
+// once: the key names the driver, HNRD and the HTP, and the check took about 1 s of each load of
+// an image model's stage of 1024 x 1024 (Anima's VAE, loaded for each picture), as long as
+// reading the context back. A context the marker vouches for that does not load is compiled again.
+const validSuffix = ".qnn.valid"
+
+// markValid writes key's validSuffix; a failure only costs a check.
+func markValid(dir, key string) {
+	cache.Store(dir, key, validSuffix, func(tmp string) error { return os.WriteFile(tmp, nil, 0o644) })
 }
 
 // store writes a compiled context to the cache; a failure only costs the next compile.
@@ -225,14 +315,17 @@ func (d *device) store(dir, key, source string, bin []byte, meta qnnlower.Meta) 
 	if _, err := cache.Store(dir, key, ".qnn", func(tmp string) error { return os.WriteFile(tmp, bin, 0o644) }); err != nil {
 		return
 	}
+	markValid(dir, key) // this driver compiled it
 	cache.SetSource(dir, key, source)
 }
 
 type graph struct {
-	m      *qnnlower.Model
-	args   []types.ArgInfo
-	cached bool
-	mu     sync.Mutex
+	shared   []*sharedBuffer // the memory of AllocInput and AllocOutput, closed with the graph
+	borrowed []*sharedBuffer // other graphs' shared memory registered with this one
+	m        *qnnlower.Model
+	args     []types.ArgInfo
+	cached   bool
+	mu       sync.Mutex
 }
 
 func newGraph(m *qnnlower.Model, cached bool) *graph {
@@ -274,7 +367,100 @@ func (g *graph) NewRequest() (backend.Request, error) {
 	return &request{g: g, bufs: make([]backend.Buffer, len(g.args))}, nil
 }
 
-func (g *graph) Close() error { return g.m.Close() }
+func (g *graph) Close() error {
+	regsMu.Lock()
+	for _, b := range g.shared {
+		b.closeLocked()
+	}
+	for _, b := range g.borrowed { // other graphs' memory registered with this one
+		if s := b.regs[g]; s != nil {
+			s.Close()
+			delete(b.regs, g)
+		}
+	}
+	regsMu.Unlock()
+	g.shared, g.borrowed = nil, nil
+	return g.m.Close()
+}
+
+// sharedBuffer is an input's or output's memory shared with the HTP (rpcmem registered with the
+// graph's context: qnn.Shared), which a run of the graph reads or writes in place. Bound to
+// another graph it is copied in or out as any buffer.
+type sharedBuffer struct {
+	s    *qnn.Shared
+	g    *graph
+	regs map[*graph]*qnn.Shared // registered with other graphs' contexts (the caches' chunks: the
+	// attention programs of the step's and the prompt's), under regsMu
+}
+
+// regsMu guards the registrations of the shared buffers with other graphs.
+var regsMu sync.Mutex
+
+// closeLocked deregisters the buffer from every graph and frees it (regsMu held).
+func (b *sharedBuffer) closeLocked() error {
+	for g, s := range b.regs {
+		s.Close()
+		delete(b.regs, g)
+	}
+	return b.s.Close()
+}
+
+// in is the buffer's registration with g's context: its own, or one made for g on the first
+// run that binds it (the same rpcmem); nil where g's argument takes another shape.
+func (b *sharedBuffer) in(g *graph, name string) *qnn.Shared {
+	if g == b.g {
+		return b.s
+	}
+	regsMu.Lock()
+	defer regsMu.Unlock()
+	if s, ok := b.regs[g]; ok {
+		return s
+	}
+	s, err := g.m.RegisterShared(name, b.s)
+	if err != nil {
+		s = nil // copied, as a buffer of the device's
+	}
+	if b.regs == nil {
+		b.regs = map[*graph]*qnn.Shared{}
+	}
+	b.regs[g] = s
+	if s != nil {
+		g.borrowed = append(g.borrowed, b)
+	}
+	return s
+}
+
+func (b *sharedBuffer) Bytes() []byte                 { return b.s.Bytes() }
+func (b *sharedBuffer) SyncToDevice(int, int) error   { return nil }
+func (b *sharedBuffer) SyncFromDevice(int, int) error { return nil }
+func (b *sharedBuffer) Close() error {
+	regsMu.Lock()
+	defer regsMu.Unlock()
+	return b.closeLocked()
+}
+
+// AllocInput is the input's memory shared with the HTP (the caches among them: LFM3-1.7B's whole
+// program of 512 copied 9 MB in each call as client buffers); nil (a buffer of the device's)
+// where the driver has no shared memory or BONSAIAI_DEV=qnn.shared=0.
+func (g *graph) AllocInput(index int) (backend.Buffer, error) { return g.allocShared(index) }
+
+// AllocOutput is the output's memory shared with the HTP, as AllocInput.
+func (g *graph) AllocOutput(index int) (backend.Buffer, error) { return g.allocShared(index) }
+
+func (g *graph) allocShared(index int) (backend.Buffer, error) {
+	if index < 0 || index >= len(g.args) || devenv.Value("qnn.shared") == "0" {
+		return nil, nil
+	}
+	s, err := g.m.NewShared(g.args[index].Name)
+	if err != nil {
+		return nil, nil // a buffer of the device's, copied
+	}
+	b := &sharedBuffer{s: s, g: g}
+	g.mu.Lock()
+	g.shared = append(g.shared, b)
+	g.mu.Unlock()
+	return b, nil
+}
 
 type request struct {
 	g    *graph
@@ -292,10 +478,20 @@ func (r *request) Bind(index int, b backend.Buffer) error {
 // Submit runs the graph; QnnGraph_execute returns when it is done.
 func (r *request) Submit() (backend.Fence, error) {
 	in, out := map[string][]byte{}, map[string][]byte{}
+	var shared map[string]*qnn.Shared
 	for i, a := range r.g.args {
 		b := r.bufs[i]
 		if b == nil {
 			return nil, fmt.Errorf("qnn: argument %s not bound", a.Name)
+		}
+		if sb, ok := b.(*sharedBuffer); ok {
+			if s := sb.in(r.g, a.Name); s != nil {
+				if shared == nil {
+					shared = map[string]*qnn.Shared{}
+				}
+				shared[a.Name] = s
+				continue
+			}
 		}
 		if a.Kind == types.ArgInput {
 			in[a.Name] = b.Bytes()[:a.Bytes]
@@ -304,7 +500,7 @@ func (r *request) Submit() (backend.Fence, error) {
 		}
 	}
 	r.g.mu.Lock()
-	err := r.g.m.Execute(in, out)
+	err := r.g.m.ExecuteShared(in, out, shared)
 	r.g.mu.Unlock()
 	if err != nil {
 		return nil, err
@@ -319,9 +515,13 @@ type done struct{}
 func (done) Wait(context.Context) error { return nil }
 func (done) Done() (bool, error)        { return true, nil }
 
-// perfOf is the HTP performance vote of a power policy. Only burst changed the speed on a
-// Snapdragon X2 Plus (HNRD 2.41: 8 × 4096² weights, fp16 −9 %, int4 −36 %); the default leaves
-// the driver's DCVS to decide (power over speed).
+// perfOf is the HTP performance vote of a power policy. What a vote buys on a Snapdragon X2
+// Plus (HNRD 2.41) is mostly the RPC's polling: without it the host learns about 1.5 ms late that
+// a call is done, and a step of a chat model split at its attention makes 13 calls. The default
+// polls up to 4 ms (qnn.PerfPoll, PollMicros) and leaves the clocks to the driver's DCVS: about
+// as fast as burst and no more energy a token than no vote (docs/design/performance.md).
+// PowerPerformance takes burst (the highest clocks and polling: +10 % speed, +6 to 31 % energy
+// a token); PowerLow the saver's, which no more than no vote.
 func perfOf(p types.PowerPolicy) qnn.Perf {
 	switch p {
 	case types.PowerLow:
@@ -331,7 +531,7 @@ func perfOf(p types.PowerPolicy) qnn.Perf {
 	case types.PowerPerformance:
 		return qnn.PerfBurst
 	}
-	return qnn.PerfDefault
+	return qnn.PerfPoll
 }
 
 // hnrdInstalled is whether a driver in the driver store carries the Hexagon NPU Runtime Driver

@@ -86,7 +86,9 @@ models:
 		t.Errorf("the variant of 24 GB: %v, not the base's %v", m.On(24).AMDExport, base.On(24).AMDExport)
 	}
 	f, _ := recipe.Get()
-	if a, _ := f.AMDOf("my-gptoss"); a.Version != 4 || len(a.Finish) != 2 {
+	// the base's version and finish, not numbers here (raised as the base's recipe changes)
+	baseRecipe, _ := f.AMDOf("gpt-oss-20b")
+	if a, _ := f.AMDOf("my-gptoss"); a.Version != baseRecipe.Version || len(a.Finish) != len(baseRecipe.Finish) {
 		t.Errorf("its recipe: %+v", a)
 	}
 	if a, _ := f.AMDOf("gpt-oss-20b"); slices.Contains(a.Args, "4096") {
@@ -120,6 +122,7 @@ func TestRecipesFiles(t *testing.T) {
 	}
 	userFiles(t) // the environment of the tests, then over it:
 	t.Setenv("XDG_CONFIG_HOME", cfg)
+	t.Setenv("LOCALAPPDATA", os.Getenv("XDG_CONFIG_HOME")) // the folder of settings on Windows
 	t.Setenv(RecipesEnv, env)
 	var log strings.Builder
 	if err := LoadModels(nil, true, &log); err != nil {

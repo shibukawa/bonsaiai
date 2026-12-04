@@ -2,6 +2,7 @@ package store
 
 import (
 	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -30,7 +31,7 @@ func TestNoShellSource(t *testing.T) {
 
 // TestSource skips without TestSourceEnv and gives the source it names.
 func TestTestSource(t *testing.T) {
-	t.Setenv(TestSourceEnv, "file:///mnt/share")
+	t.Setenv(TestSourceEnv, "file:///"+filepath.ToSlash(t.TempDir()))
 	if s := TestSource(t); s.String() == "" {
 		t.Errorf("source %v", s)
 	}

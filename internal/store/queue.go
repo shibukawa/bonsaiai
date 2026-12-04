@@ -111,7 +111,7 @@ func writeJob(file string, b []byte) error {
 		err = os.Chmod(tmp, 0o644)
 	}
 	if err == nil {
-		err = os.Rename(tmp, file)
+		err = replace(tmp, file)
 	}
 	if err != nil {
 		os.Remove(tmp)
@@ -227,7 +227,7 @@ func runJob(file string) error {
 	}
 	defer unlock()
 	start := time.Now() // after the lock: the time of the work, not of waiting for another process
-	b, err := os.ReadFile(file)
+	b, err := readFile(file)
 	if os.IsNotExist(err) {
 		return nil // another process did it
 	}

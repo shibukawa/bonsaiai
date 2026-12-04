@@ -38,6 +38,32 @@ func TestOutsideChange(t *testing.T) {
 	}
 }
 
+// On Windows commands run in cmd: its own commands and switches, drives, paths from \ and Git's
+// /c/x, and NUL.
+func TestOutsideChangeWindows(t *testing.T) {
+	if !windows {
+		t.Skip("cmd's")
+	}
+	c := &Config{Dir: t.TempDir()}
+	c.defaults()
+	for _, cmd := range []string{
+		`del /q C:\Windows\x`, `rd /s /q \Users`, `copy a.txt D:\x`, `move a.txt ..\b`, `rm -rf /c/Users`,
+		`echo x > C:\x.txt`, `RM.EXE -rf /tmp`, `erase "C:\a b\c"`,
+	} {
+		if c.outsideChange(cmd, true) == "" {
+			t.Errorf("%q was let through", cmd)
+		}
+	}
+	for _, cmd := range []string{
+		`del /q build\x.o`, `rd /s /q build`, `echo x > NUL`, `copy C:\Windows\win.ini w.ini`, `move a.txt b\c.txt`,
+		`rm -rf ` + filepath.Join(c.Dir, "build"),
+	} {
+		if why := c.outsideChange(cmd, true); why != "" {
+			t.Errorf("%q refused: %s", cmd, why)
+		}
+	}
+}
+
 func TestBashRefusesOutside(t *testing.T) {
 	outside := filepath.Join(t.TempDir(), "keep")
 	os.WriteFile(outside, []byte("x"), 0o644)

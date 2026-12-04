@@ -14,9 +14,9 @@ import (
 	qnnbackend "github.com/shibukawa/bonsaiai/internal/backend/qnn"
 	"github.com/shibukawa/bonsaiai/internal/cache"
 	"github.com/shibukawa/bonsaiai/internal/console"
-	devenv "github.com/shibukawa/bonsaiai/internal/dev"
 	"github.com/shibukawa/bonsaiai/internal/llm"
 	"github.com/shibukawa/bonsaiai/internal/qnn/qnnlower"
+	"github.com/shibukawa/bonsaiai/internal/recipe"
 	shared "github.com/shibukawa/bonsaiai/internal/store"
 	"github.com/shibukawa/bonsaiai/internal/tokenizer"
 )
@@ -59,7 +59,7 @@ type qnnPackage struct {
 }
 
 func init() {
-	backendHooks[llm.BackendQNN] = backendHook{ready: qnnPrebuilt, made: qnnMade}
+	backendHooks[llm.BackendQNN] = backendHook{ready: qnnPrebuilt, made: qnnMade, converted: qnnConverted}
 }
 
 // qnnMade packs what Prepare made when it was asked to (WithQNNPackage).
@@ -156,7 +156,12 @@ func qnnPlace(ctx context.Context, s Setup, arch string) (place, string, bool) {
 	}
 	target := cache.QNNTarget + "-" + arch
 	r["kind"], r["target"], r["export"] = QNNPrebuiltKind, target, name
-	r["package"], r["lowering"], r["opt"] = fmt.Sprint(qnnPrebuiltVersion), fmt.Sprint(qnnlower.FormatVersion), fmt.Sprint(devenv.Int("qnn.opt", 0))
+	r["package"], r["lowering"], r["opt"] = fmt.Sprint(qnnPrebuiltVersion), fmt.Sprint(qnnlower.FormatVersion), fmt.Sprint(qnnbackend.OptLevel())
+	// the recipe's values (qualcomm.convert, the calibration), with a layer's over the built-in
+	// file's: another format is another package
+	if f, err := recipe.Get(); err == nil {
+		r["recipe"] = f.QualcommFingerprint(cmp.Or(m.Recipe, m.Name))
+	}
 	// the version of every HTP's package is the model's (targets.qnn, from its recipe)
 	if v, ok := m.Targets[cache.QNNTarget]; ok {
 		m.Targets = maps.Clone(m.Targets)

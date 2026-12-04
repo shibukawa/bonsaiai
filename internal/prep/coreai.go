@@ -65,13 +65,13 @@ func init() {
 		return err
 	})})
 	Register(&Preparer{Name: "decision", Kinds: []chat.Kind{chat.KindDecision}, Prepare: coreAIOnly(func(e airole.PrepareEnv, f *airole.Files) error {
-		c, err := systemone.Prepare(e.Ctx, systemone.Setup{Dir: chat.ModelDir(e.Model), Repo: e.Model.Source(), Seqs: systemone.DefaultSeqs, Backend: llm.BackendCoreAI, Log: e.Log})
+		c, err := systemone.Prepare(e.Ctx, systemone.Setup{Dir: chat.ModelDir(e.Model), Repo: e.Model.Source(), Name: e.Model.Name, Seqs: systemone.DefaultSeqs, Backend: llm.BackendCoreAI, Log: e.Log})
 		f.Set("programs", c.Packages...)
 		return err
 	})})
 	Register(&Preparer{Name: "music", Kinds: []chat.Kind{chat.KindMusic}, Prepare: coreAIOnly(func(e airole.PrepareEnv, f *airole.Files) error {
 		// every part: styles from texts and from audio, and continuing a clip
-		p, err := music.Prepare(e.Ctx, music.Setup{Dir: chat.ModelDir(e.Model), Repo: e.Model.Source(), Backend: llm.BackendCoreAI, Log: e.Log, Text: true, AudioStyle: true, Encoder: true})
+		p, err := music.Prepare(e.Ctx, music.Setup{Name: e.Model.Name, Dir: chat.ModelDir(e.Model), Repo: e.Model.Source(), Backend: llm.BackendCoreAI, Log: e.Log, Text: true, AudioStyle: true, Encoder: true})
 		f.Set("programs", p.Temporal, p.Depth, p.Decoder, p.Encoder, p.TextProgram, p.MusicProgram)
 		return err
 	})})

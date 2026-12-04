@@ -48,13 +48,22 @@ func OpenPackage(b *qnn.Backend, path string, extra ...string) (*Model, error) {
 		ctx.Close()
 		return nil, err
 	}
-	p, err := Lower(g, fn, f, extra...)
+	ranges, err := readRanges(path)
+	if err != nil {
+		ctx.Close()
+		return nil, err
+	}
+	p, err := lower(g, fn, f, ranges, extra...)
 	if err != nil {
 		ctx.Close()
 		return nil, err
 	}
 	start := time.Now()
-	if err := g.Finalize(); err != nil {
+	finalize := g.Finalize
+	if FinalizeProfile != nil {
+		finalize = func() error { return g.FinalizeProfiled(FinalizeProfile) }
+	}
+	if err := finalize(); err != nil {
 		ctx.Close()
 		return nil, fmt.Errorf("qnnlower: %s: %w", path, err)
 	}
@@ -96,6 +105,9 @@ func (m *Model) ioBytes() int {
 type Meta struct {
 	Inputs, Outputs []TensorMeta
 	Ops             map[string]int
+	// ImageRules is the ImageRulesVersion the graph was built with when it took an image
+	// model's rules (Program.ImageRules), 0 when it took none.
+	ImageRules int `json:",omitempty"`
 }
 
 // TensorMeta is one application tensor of the graph.
@@ -108,6 +120,9 @@ type TensorMeta struct {
 // Meta returns the description of the model's inputs and outputs.
 func (m *Model) Meta() Meta {
 	md := Meta{Ops: m.Program.Ops}
+	if m.Program.ImageRules {
+		md.ImageRules = ImageRulesVersion
+	}
 	for name, t := range m.Program.Inputs {
 		md.Inputs = append(md.Inputs, TensorMeta{Name: name, ID: t.V2.ID, Dims: m.Program.InShape[name]})
 	}
@@ -147,6 +162,69 @@ func LoadBinary(b *qnn.Backend, bin []byte, meta Meta) (*Model, error) {
 	return m, nil
 }
 
+// NewShared allocates shared memory (qnn.Shared) for the input or output name, registered with
+// the model's context: a run reads or writes it in place (ExecuteShared).
+func (m *Model) NewShared(name string) (*qnn.Shared, error) {
+	sh, ok := m.Program.InShape[name]
+	if !ok {
+		if sh, ok = m.Program.OutShape[name]; !ok {
+			return nil, fmt.Errorf("qnnlower: no input or output %s", name)
+		}
+	}
+	return m.ctx.NewShared(qnn.DataTypeFloat16, dims(sh))
+}
+
+// RegisterShared registers the shared memory s (another model's) for the input or output name
+// of the model, so that a run reads or writes it in place too.
+func (m *Model) RegisterShared(name string, s *qnn.Shared) (*qnn.Shared, error) {
+	sh, ok := m.Program.InShape[name]
+	if !ok {
+		if sh, ok = m.Program.OutShape[name]; !ok {
+			return nil, fmt.Errorf("qnnlower: no input or output %s", name)
+		}
+	}
+	return s.Register(m.ctx, qnn.DataTypeFloat16, dims(sh))
+}
+
+// ExecuteShared is Execute with some inputs and outputs in shared memory of the model's
+// (NewShared) in place of buffers.
+func (m *Model) ExecuteShared(in, out map[string][]byte, shared map[string]*qnn.Shared) error {
+	ins := make([]qnn.Tensor, 0, len(in)+len(shared))
+	outs := make([]qnn.Tensor, 0, len(out)+len(shared))
+	for name, buf := range in {
+		t, ok := m.Program.Inputs[name]
+		if !ok {
+			return fmt.Errorf("qnnlower: no input %s", name)
+		}
+		c := *t
+		c.SetBuffer(buf)
+		ins = append(ins, c)
+	}
+	for name, buf := range out {
+		t, ok := m.Program.Outputs[name]
+		if !ok {
+			return fmt.Errorf("qnnlower: no output %s", name)
+		}
+		c := *t
+		c.SetBuffer(buf)
+		outs = append(outs, c)
+	}
+	for name, s := range shared {
+		if t, ok := m.Program.Inputs[name]; ok {
+			c := *t
+			c.SetShared(s)
+			ins = append(ins, c)
+		} else if t, ok := m.Program.Outputs[name]; ok {
+			c := *t
+			c.SetShared(s)
+			outs = append(outs, c)
+		} else {
+			return fmt.Errorf("qnnlower: no input or output %s", name)
+		}
+	}
+	return m.g.Execute(ins, outs)
+}
+
 // Execute runs the graph with the named buffers (fp16 bytes) as its inputs and outputs.
 func (m *Model) Execute(in, out map[string][]byte) error {
 	ins := make([]qnn.Tensor, 0, len(in))
@@ -170,6 +248,26 @@ func (m *Model) Execute(in, out map[string][]byte) error {
 		outs = append(outs, c)
 	}
 	return m.g.Execute(ins, outs)
+}
+
+// FinalizeProfile, when not nil, is the profile the graphs built are finalized with, so that the
+// HTP reports their operations' times (qnn.Profile, ProfileDetailed; for measuring).
+var FinalizeProfile *qnn.Profile
+
+// ExecuteProfiled runs the model's own buffers (Run) with the profile p.
+func (m *Model) ExecuteProfiled(p *qnn.Profile) error {
+	var ins, outs []qnn.Tensor
+	for name, buf := range m.in {
+		c := *m.Program.Inputs[name]
+		c.SetBuffer(buf)
+		ins = append(ins, c)
+	}
+	for name, buf := range m.out {
+		c := *m.Program.Outputs[name]
+		c.SetBuffer(buf)
+		outs = append(outs, c)
+	}
+	return m.g.ExecuteProfiled(ins, outs, p)
 }
 
 // Optimization, when not 0, is the HTP compiler's optimization level for the graphs built

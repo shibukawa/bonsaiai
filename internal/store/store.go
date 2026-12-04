@@ -142,7 +142,7 @@ func (d Dir) Put(ctx context.Context, key, src string) error {
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		return err
 	}
-	in, err := os.Open(src)
+	in, err := openSource(src)
 	if err != nil {
 		return err
 	}
@@ -158,7 +158,7 @@ func (d Dir) Put(ctx context.Context, key, src string) error {
 		os.Remove(tmp.Name() + ".part")
 		return err
 	}
-	return os.Rename(tmp.Name(), p)
+	return replace(tmp.Name(), p)
 }
 
 // Copy makes the object from the object to as well: a hard link where it can (the folder's
@@ -185,7 +185,7 @@ func (d Dir) Copy(ctx context.Context, from, to string) error {
 	tmp.Close()
 	os.Remove(tmp.Name())
 	if os.Link(src, tmp.Name()) == nil {
-		return os.Rename(tmp.Name(), dst)
+		return replace(tmp.Name(), dst)
 	}
 	return d.Put(ctx, to, src)
 }
@@ -210,7 +210,7 @@ func (d Dir) Write(_ context.Context, key string, b []byte) error {
 		os.Remove(tmp.Name())
 		return err
 	}
-	return os.Rename(tmp.Name(), p)
+	return replace(tmp.Name(), p)
 }
 
 func (d Dir) List(ctx context.Context, prefix string) ([]string, error) {
@@ -264,7 +264,7 @@ func (d Dir) Delete(_ context.Context, key string) error {
 	if err != nil {
 		return err
 	}
-	if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := whileHeld(func() error { return os.Remove(p) }); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	removeEmpty(filepath.Dir(p), filepath.Clean(d.Root))
@@ -291,7 +291,7 @@ func copyTo(ctx context.Context, r io.Reader, dst string, have, total int64, bar
 	if err != nil {
 		return w.n, err
 	}
-	return w.n, os.Rename(part, dst)
+	return w.n, replace(part, dst)
 }
 
 type counter struct {

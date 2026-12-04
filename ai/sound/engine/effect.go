@@ -30,9 +30,8 @@ func prepareEffect(e airole.PrepareEnv) (f airole.Files, err error) {
 	var p sfx.Paths
 	if e.NPU.AMD() && !cpu {
 		// the export of the model of the definitions (moss-soundeffect:8gb's own), its text
-		// encoder in the format asked for
-		text, _ := sfx.Formats(cmp.Or(e.Base.Machine, chat.MachineMemory()))
-		if p, err = sfx.PrepareAMD(chat.WithModel(e.Ctx, e.Base), e.Base, cmp.Or(e.Model.Settings["text-format"], text), e.Log); err != nil {
+		// encoder in the format asked for, else its recipe's
+		if p, err = sfx.PrepareAMD(chat.WithModel(e.Ctx, e.Base), e.Base, e.Model.Settings["text-format"], e.Log); err != nil {
 			return f, err
 		}
 	} else {

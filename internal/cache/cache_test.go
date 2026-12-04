@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -81,6 +82,9 @@ func TestTreeDigestSymlink(t *testing.T) {
 			t.Fatal(err)
 		}
 		if err := os.Symlink(filepath.Join(dir, n), filepath.Join(dir, n+".link")); err != nil {
+			if runtime.GOOS == "windows" {
+				t.Skipf("symlinks need Developer Mode or the right on Windows: %v", err)
+			}
 			t.Fatal(err)
 		}
 	}

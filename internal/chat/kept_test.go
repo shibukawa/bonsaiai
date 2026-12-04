@@ -15,6 +15,7 @@ import (
 // file that is not one of bonsaiai's keeps nothing.
 func TestChosenMemory(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("LOCALAPPDATA", os.Getenv("XDG_CONFIG_HOME")) // the folder of settings on Windows
 	t.Setenv(MemoryEnv, "16")
 	lfm, ok, err := lookupFor("LFM3-1.7B", nil)
 	if !ok || err != nil || lfm.Run.Tier != "auto" || ChosenMemory(lfm) != 0 {

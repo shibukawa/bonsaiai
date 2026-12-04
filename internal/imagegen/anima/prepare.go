@@ -54,7 +54,7 @@ func exportVersion(o ConvertOptions) int {
 	}
 	for _, sz := range o.sizes() {
 		gh, gw := mil.Grid(sz[0], sz[1])
-		if o.Backend != "intel" && (gh*gw)%milpart.DeferredRows != 0 {
+		if llm.AppleFormat(o.Backend) && (gh*gw)%milpart.DeferredRows != 0 {
 			return PaddedExportVersion
 		}
 	}
@@ -128,8 +128,21 @@ func DefaultGroup(backend string, width, height int) int {
 // An export of several sizes (Core AI) names them with aspect.Tag ("8sizes-HASH"); it is one
 // export whatever size is drawn (new-model-checklist.md 11.4).
 func ExportName(o ConvertOptions) string {
-	return fmt.Sprintf("%s-%s-%s-%s%s-g%d-q%d-v%d.%s", strings.TrimSuffix(o.Dit, ".safetensors"), aspect.Tag(o.sizes()),
-		o.TextFormat, o.DitFormat, formatForTag(o.FormatFor), o.Group, o.QChunk, exportVersion(o), cmp.Or(o.Backend, "coreml"))
+	return fmt.Sprintf("%s-%s-%s-%s%s-g%d-q%d%s-v%d.%s", strings.TrimSuffix(o.Dit, ".safetensors"), aspect.Tag(o.sizes()),
+		o.TextFormat, o.DitFormat, formatForTag(o.FormatFor), o.Group, o.QChunk, intsTag("-r", o.DitRows)+intsTag("-s", o.VaeSplit), exportVersion(o), cmp.Or(o.Backend, "coreml"))
+}
+
+// intsTag is the part of ExportName of DitRows ("-r1024_4096") or VaeSplit ("-s5": stages 0 to
+// 4, then 5 to 9): "" for none, else prefix and the values joined by "_".
+func intsTag(prefix string, vs []int) string {
+	if len(vs) == 0 {
+		return ""
+	}
+	parts := make([]string, len(vs))
+	for i, v := range vs {
+		parts[i] = fmt.Sprint(v)
+	}
+	return prefix + strings.Join(parts, "_")
 }
 
 // formatForNote is the log's note of the rules of FormatFor: "" for none.

@@ -14,6 +14,7 @@ import (
 
 	"github.com/shibukawa/bonsaiai"
 	"github.com/shibukawa/bonsaiai/internal/console"
+	devenv "github.com/shibukawa/bonsaiai/internal/dev"
 )
 
 // GraphManifest is manifest.json of a graph exported by tools/amd/iron_graph.py: one IRON graph
@@ -206,9 +207,13 @@ func OpenGraph(ctx context.Context, dev *bonsaiai.Device, dir string) (*Graph, e
 // OpenGraphWith is OpenGraph with options.
 func OpenGraphWith(ctx context.Context, dev *bonsaiai.Device, dir string, opt GraphOptions) (*Graph, error) {
 	defer console.Loading(dir)()
+	t0 := time.Now()
 	man, err := ReadGraphManifest(dir)
 	if err != nil {
 		return nil, err
+	}
+	if devTiming {
+		defer aside(man.Name+" load", t0, 0)
 	}
 	g := &Graph{Manifest: man, dev: dev, dir: dir, keep: opt.KeepRuns, barrier: opt.Barrier}
 	fail := func(err error) (*Graph, error) {
@@ -347,12 +352,18 @@ func (g *Graph) readVariant(i int, banks map[string]*bonsaiai.Buffer) (int64, er
 			continue
 		}
 		buf := banks[kind]
+		t0 := time.Now()
 		n, err := readPrefix(filepath.Join(g.dir, name), buf.Bytes())
 		if err != nil {
 			return read, fmt.Errorf("iron: %s: variant %d: bank %s: %w", g.Manifest.Name, i, kind, err)
 		}
+		t1 := time.Now()
 		if err := buf.SyncToDevice(0, n); err != nil {
 			return read, err
+		}
+		if devTiming {
+			devenv.TimeAside(g.Manifest.Name+" bank read", t1.Sub(t0), int64(n))
+			aside(g.Manifest.Name+" bank sync", t1, int64(n))
 		}
 		read += int64(n)
 	}
@@ -460,7 +471,13 @@ func (g *Graph) Use(i int) error {
 	}
 	var read int64
 	done := console.Reading() // preparing, in the times and BONSAIAI_ENERGY's energy
-	defer func() { done(read) }()
+	t0 := time.Now()
+	defer func() {
+		done(read)
+		if devTiming { // the wait: a prefetched variant's read is counted where it ran
+			aside(g.Manifest.Name+" use", t0, 0)
+		}
+	}()
 	if r, ok := g.takePrefetch(); ok && r.variant == i && r.err == nil {
 		g.banks, g.spare = g.spare, g.banks
 		g.variants[0] = g.banks // the set in use, as Close and Variants read it
@@ -580,6 +597,9 @@ func (g *Graph) Output(name string) ([]byte, error) {
 		return nil, fmt.Errorf("iron: %s: no output %s", g.Manifest.Name, name)
 	}
 	buf := g.buffer(h.Argument)
+	if devTiming {
+		defer aside(g.Manifest.Name+" sync out", time.Now(), int64(h.Bytes))
+	}
 	if err := buf.SyncFromDevice(h.Offset, h.Bytes); err != nil {
 		return nil, err
 	}
@@ -594,10 +614,16 @@ func (g *Graph) Run(ctx context.Context, values map[string]int64) error {
 			return err
 		}
 	}
+	t0 := time.Now()
+	var in int64
 	for _, h := range v.m.Inputs {
+		in += int64(h.Bytes)
 		if err := g.buffer(h.Argument).SyncToDevice(h.Offset, h.Bytes); err != nil {
 			return err
 		}
+	}
+	if devTiming {
+		aside(g.Manifest.Name+" sync in", t0, in)
 	}
 	all := make(map[string]int64, len(v.m.Values)+len(values))
 	for _, n := range v.m.Values {
@@ -651,6 +677,9 @@ func (g *Graph) Run(ctx context.Context, values map[string]int64) error {
 		}
 		if g.Timing != nil {
 			g.Timing(k, time.Since(t0))
+		}
+		if devTiming {
+			devenv.TimeRun(fmt.Sprintf("%s:%d", g.Manifest.Name, k), t0, time.Now(), 0, 0)
 		}
 		if !g.keep {
 			run.Close()
@@ -730,4 +759,13 @@ func (g *Graph) ImageBytes(kind string) (int64, error) {
 		return 0, err
 	}
 	return fi.Size(), nil
+}
+
+// devTiming is BONSAIAI_DEV=timing: each command's run, and the loading, weight reads and copies
+// besides them, in internal/dev's sums.
+var devTiming = devenv.On("timing")
+
+// aside counts what a graph does besides its commands since t0, over bytes (BONSAIAI_DEV=timing).
+func aside(name string, t0 time.Time, bytes int64) {
+	devenv.TimeAside(name, time.Since(t0), bytes)
 }

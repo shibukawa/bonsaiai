@@ -140,7 +140,7 @@ func ConvertFormat(ctx context.Context, path, backend, code string) (string, err
 // like) and the recipe's model, which errors of its values name: what its conversion for Intel's
 // NPU is made with. Empty (no error) when the recipe gives none: the code's values then.
 func IntelConvert(name string) (recipe.Convert, string, error) {
-	f, err := recipe.Builtin()
+	f, err := recipe.Get()
 	if err != nil {
 		return nil, "", err
 	}
@@ -149,6 +149,20 @@ func IntelConvert(name string) (recipe.Convert, string, error) {
 		by = m.Recipe
 	}
 	return f.IntelConvertOf(by), by, nil
+}
+
+// QualcommConvert is the qualcomm.convert of model name's recipe (its own, or the one models.yaml's
+// recipe names), and the recipe's name; empty when it has none.
+func QualcommConvert(name string) (recipe.Convert, string, error) {
+	f, err := recipe.Get()
+	if err != nil {
+		return nil, "", err
+	}
+	by := name
+	if m, ok := Lookup(name); ok && m.Recipe != "" {
+		by = m.Recipe
+	}
+	return f.QualcommConvertOf(by), by, nil
 }
 
 // IntelConvertOf is IntelConvert of the model ctx is for, as ConvertOf finds it; empty for a

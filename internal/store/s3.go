@@ -327,7 +327,7 @@ func (s *S3) Put(ctx context.Context, key, src string) error {
 	if err != nil {
 		return err
 	}
-	f, err := os.Open(src)
+	f, err := openSource(src)
 	if err != nil {
 		return err
 	}

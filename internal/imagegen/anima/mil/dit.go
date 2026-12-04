@@ -133,7 +133,7 @@ func blocks(name string, w, h, first, count, qchunk int, r *ranges) *Part {
 		act := g.SiLU(g.Slice(t, -1, 3*DitHidden, TimeDim))
 		cos, sin := ropeTables(g, gh, gw)
 		for i := first; i < first+count; i++ {
-			x = ditBlock(g, i, x, act, temb, ctx, cos, sin, qchunk, r)
+			x = ditBlock(g, i, x, act, temb, ctx, cos, sin, nil, qchunk, r)
 		}
 		if r != nil {
 			x = g.Concat(-1, r.out...)
@@ -187,9 +187,13 @@ func (r *ranges) add(g *graph, y *mlpackage.Var) {
 // Final is the final layer: inputs x and t as Blocks'; output y (1, patches, 64), each patch's
 // velocity.
 func Final(w, h int) *Part {
-	return part("dit_final", func(g *graph) {
-		gh, gw := Grid(w, h)
-		n := gh * gw
+	gh, gw := Grid(w, h)
+	return final("dit_final", gh*gw)
+}
+
+// final is the final layer over n rows.
+func final(name string, n int) *Part {
+	return part(name, func(g *graph) {
 		x := g.Input("x", 1, n, DitHidden)
 		t := g.Input("t", 1, 1, TimeDim)
 		act := g.SiLU(g.Slice(t, -1, 3*DitHidden, TimeDim))
@@ -211,7 +215,9 @@ func modulation(g *graph, p string, act, temb *mlpackage.Var) (shift, scale1, ga
 	return shift, scale1, gate
 }
 
-func ditBlock(g *graph, i int, x, act, temb, ctx, cos, sin *mlpackage.Var, qchunk int, r *ranges) *mlpackage.Var {
+// ditBlock is block i over x. mask, when not nil, is added to the self-attention's scores where
+// the heads stay together (BlocksRows: the keys of the rows past a picture's patches).
+func ditBlock(g *graph, i int, x, act, temb, ctx, cos, sin, mask *mlpackage.Var, qchunk int, r *ranges) *mlpackage.Var {
 	p := fmt.Sprintf("dit.blocks.%d.", i)
 	E, H, D := DitHidden, ditHeads, ditHeadDim
 	sc := float32(1 / math.Sqrt(float64(D)))
@@ -248,11 +254,14 @@ func ditBlock(g *graph, i int, x, act, temb, ctx, cos, sin *mlpackage.Var, qchun
 	// cross-attention divides the softmax's sum after the product with the values (deferred):
 	// over 512 text rows the product is 8.7 at most. The self-attention does not: over 4096
 	// patches the product reached fp16's largest in the last block (TestBlockRanges). Intel's
-	// NPU keeps the heads together (not measured there).
+	// NPU keeps the heads together (not measured there), as do those of HeadsTogether.
 	attend := func(q, k, vin *mlpackage.Var, name string, cross bool) *mlpackage.Var {
 		v := head(g.Linear(vin, name, "", E), "", false, 1)
-		if g.Opts.Backend == llm.BackendIntel {
-			return g.QChunkAttention(q, k, v, 1, nil, qchunk)
+		if g.Opts.Backend == llm.BackendIntel || HeadsTogether[g.Opts.Backend] {
+			if cross {
+				return g.QChunkAttention(q, k, v, 1, nil, qchunk)
+			}
+			return g.QChunkAttention(q, k, v, 1, mask, qchunk)
 		}
 		if !cross {
 			return g.HeadAttention(q, k, v, milpart.HeadOptions{Chunk: headChunk(q.Shape[2])})
@@ -287,6 +296,11 @@ func ditBlock(g *graph, i int, x, act, temb, ctx, cos, sin *mlpackage.Var, qchun
 	f = g.Linear(f, p+"mlp.layer2.weight", "", E)
 	return g.Add(x, g.Mul(f, gate))
 }
+
+// HeadsTogether are the program formats of other NPUs whose DiT keeps the heads together, the
+// queries in chunks of qchunk, as Intel's: their files add them (backends.go), which the Core AI
+// versions do not hash.
+var HeadsTogether = map[string]bool{}
 
 // ropeTables is CosmosRotaryPosEmbed's cos and sin (1, patches, 1, 128) as blocks.ApplyRope
 // takes them: pair j (x[j] with x[j+64]) turns by the frame (22 pairs, all at frame 0), the row

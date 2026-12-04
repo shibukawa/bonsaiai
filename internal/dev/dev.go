@@ -40,8 +40,11 @@ var Keys = map[string]string{
 	"coreml.units":       "cpu or gpu: loads Core ML's models there instead of the Neural Engine (bonsaiai-dev powerbench's baselines)",
 	"coreai.dump":        "DIR: writes every call's outputs to DIR (a folder a call), to compare two runs",
 	"coreml.trace":       "traces Core ML's graph calls",
-	"qnn.perf":           "burst, high, balanced or powersaver: the Hexagon NPU's performance vote, over the power policy's (internal/qnn.Perf)",
-	"qnn.opt":            "N: the HTP compiler's optimization level for the graphs QNN builds (3 the most; the compile cache keeps each level's)",
+	"qnn.perf":           "burst, poll, burst-nopoll, high, balanced or powersaver: the Hexagon NPU's performance vote, over the power policy's (internal/qnn.Perf)",
+	"qnn.shared":         "0: the QNN backend copies every input and output in and out of each call (client buffers) instead of sharing their memory with the HTP (rpcmem)",
+	"qnn.poll":           "US: the longest the host polls the Hexagon NPU's RPC for a call's end with qnn.perf=poll, the default vote, in µs (4000)",
+	"qnn.opt":            "N: the HTP compiler's optimization level for the graphs QNN builds (3, the default, the most; 0 the driver's own; the compile cache keeps each level's)",
+	"timing":             "writes each graph's run time (submit and wait), its arguments' bytes and the time between runs, every 5 seconds, on any backend; IRON's graphs (internal/llm/iron.Graph) a run a command, with their loading, weight reads and copies as asides",
 	// decoding
 	"mtp.drafts":        "N: the multi-token prediction's drafts a step",
 	"mtp.draftscan":     "0: Core AI's qwen35-mtp scores a part of the vocabulary on the Neural Engine (dv2) in place of its hidden state scored on the CPU over all of it (DraftScan)",
@@ -65,6 +68,8 @@ var Keys = map[string]string{
 	"moe.prefill":          "0 or cpu: keeps a host's multi-row prefill experts on the CPU instead of offloading hot ones to the Neural Engine",
 	"moe.prefill-min-rows": "N: minimum rows an expert takes in a prefill batch to run on the Neural Engine (24)",
 	"moe.min-ratio":        "R: skips trailing routed experts whose weight is below R times the top expert's",
+	"moe.nocache":          "N (default 2, 0 disables): reads cold experts with layer usage <= N via F_NOCACHE (darwin)",
+	"moe.parallel-shared":  "1: splits Qwen3.5/3.6 shared experts into standalone NPU parts overlapping CPU routed experts",
 	"mxfp4.bench":          "LAYERS: the layers TestTokenTime times; cache or wake: runs that benchmark (internal/mxfp4's tests)",
 }
 

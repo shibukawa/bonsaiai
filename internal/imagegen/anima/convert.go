@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/shibukawa/bonsaiai/internal/chat"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -19,7 +20,7 @@ import (
 // ConvertOptions select what Convert writes.
 type ConvertOptions struct {
 	// Backend is "coreml" (Core ML packages for Apple's Neural Engine), "coreai" (Core AI programs
-	// for it, macOS 27) or "intel" (OpenVINO IR for Intel's NPU).
+	// for it, macOS 27), "intel" (OpenVINO IR for Intel's NPU) or one of otherFormats.
 	Backend string
 	// Width and Height are the image's size in pixels, multiples of 16.
 	Width, Height int
@@ -38,6 +39,14 @@ type ConvertOptions struct {
 	FormatFor []string
 	// Group is the DiT's blocks a program holds.
 	Group int
+	// DitRows, when not empty, are the rows the DiT's programs are written over (ascending,
+	// mil.BlocksRows): each of Sizes runs the fewest that hold its patches, so that the sizes of
+	// about a megapixel share one set of them (convertRows). Empty: the DiT's programs a size.
+	DitRows []int
+	// VaeSplit, when not empty, are the stages (mil.VaeStages) at which the VAE's programs begin
+	// past the first: each program the stages up to the next (mil.VaeRange), where an empty one
+	// writes a program a stage.
+	VaeSplit []int
 	// QChunk is the queries the attention of the DiT and the VAE scores at a time.
 	QChunk int
 	// Only, when not empty, writes these parts alone (text, time, blocks, final, vae).
@@ -48,6 +57,11 @@ type ConvertOptions struct {
 	// them (the manifest's own). The other backends take one size.
 	Sizes [][2]int
 }
+
+// otherFormats are the program formats of other NPUs Convert writes too (Core ML packages each),
+// which their files add (backends.go: Qualcomm's qnn, which internal/qnn/qnnlower lowers as it
+// loads); the Core AI versions do not hash those files.
+var otherFormats = map[string]bool{}
 
 // sizes is what o's export holds.
 func (o ConvertOptions) sizes() [][2]int {
@@ -80,8 +94,11 @@ func RepoCheckpoint() Checkpoint {
 // Convert writes an export of Anima from ck into out: the programs, the tokenizers, the
 // embedding tables (text/, as the IRON export's) and manifest.json.
 func Convert(ck Checkpoint, out string, o ConvertOptions, log io.Writer) error {
-	if o.Backend != llm.BackendCoreML && o.Backend != llm.BackendCoreAI && o.Backend != llm.BackendIntel {
-		return fmt.Errorf("anima: backend %q is not coreml, coreai or intel", o.Backend)
+	if len(o.DitRows) > 0 {
+		return convertRows(ck, out, o, log)
+	}
+	if o.Backend != llm.BackendCoreML && o.Backend != llm.BackendCoreAI && o.Backend != llm.BackendIntel && !otherFormats[o.Backend] {
+		return fmt.Errorf("anima: backend %q is not coreml, coreai, intel or one of %v", o.Backend, slices.Sorted(maps.Keys(otherFormats)))
 	}
 	sizes := o.sizes()
 	if len(sizes) > 1 && o.Backend != llm.BackendCoreAI {
@@ -118,7 +135,7 @@ func Convert(ck Checkpoint, out string, o ConvertOptions, log io.Writer) error {
 	if err := os.MkdirAll(filepath.Join(out, "text"), 0o755); err != nil {
 		return err
 	}
-	ext := map[string]string{llm.BackendCoreML: ".mlpackage", llm.BackendCoreAI: ".aimodel", llm.BackendIntel: ".xml"}[o.Backend]
+	ext := llm.ProgramExt(o.Backend)
 	var vcfg struct {
 		Mean []float64 `json:"latents_mean"`
 		Std  []float64 `json:"latents_std"`
@@ -213,7 +230,26 @@ func Convert(ck Checkpoint, out string, o ConvertOptions, log io.Writer) error {
 	for i := range sized {
 		sized[i].Final = names[i]
 	}
+	if len(o.VaeSplit) > 0 {
+		cuts := append(append([]int{0}, o.VaeSplit...), len(mil.VaeStages(o.Width, o.Height)))
+		for j := 0; j+1 < len(cuts); j++ {
+			from, to := cuts[j], cuts[j+1]
+			if from >= to {
+				return fmt.Errorf("anima: vae_split %v is not increasing stages under %d", o.VaeSplit, cuts[len(cuts)-1])
+			}
+			names, err := writeSized("vae", func(w, h int) *mil.Part { return mil.VaeRange(w, h, from, to, vcfg.Mean, vcfg.Std, o.QChunk) }, "fp16")
+			if err != nil {
+				return err
+			}
+			for i := range sized {
+				sized[i].Vae = append(sized[i].Vae, names[i])
+			}
+		}
+	}
 	for st := range mil.VaeStages(o.Width, o.Height) {
+		if len(o.VaeSplit) > 0 {
+			break
+		}
 		names, err := writeSized("vae", func(w, h int) *mil.Part { return mil.Vae(w, h, st, vcfg.Mean, vcfg.Std, o.QChunk) }, "fp16")
 		if err != nil {
 			return err

@@ -69,7 +69,7 @@ func PrepareEmbedder(ctx context.Context, s EmbedSetup) (EmbedConfig, error) {
 	}
 	// the format is in the name, so that a program of an earlier default (lut4 before lut8) is
 	// converted again rather than loaded
-	format := a.DefaultFormatFor(model, backend)
+	format := cmp.Or(RecipeValue(s.Name, s.Repo, backend, "format"), a.DefaultFormatFor(model, backend))
 	// the checkpoint is downloaded only to write a program or the tables from it (tables.go)
 	checkpoint := sync.OnceValues(func() (string, error) {
 		return FetchWeights(ctx, s.Repo, s.Log)
@@ -85,7 +85,7 @@ func PrepareEmbedder(ctx context.Context, s EmbedSetup) (EmbedConfig, error) {
 		}
 		name := fmt.Sprintf("s%d", seq)
 		outs, names, base = append(outs, out), append(names, name), base+"-"+name
-		ps = append(ps, program{backend: backend, seq: seq, format: format})
+		ps = append(ps, program{backend: backend, seq: seq, format: format, quant: RecipeValue(s.Name, s.Repo, backend, "quant")})
 	}
 	if backend == llm.BackendCoreAI {
 		missing = !converted(ctx, base+programExt(backend))

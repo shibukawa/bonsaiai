@@ -7,7 +7,6 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -466,26 +465,44 @@ func AddSmaller(path, form string, model paged.Shape, from int) error {
 	if len(q) != 4 || len(k) != 4 {
 		return fmt.Errorf("llm: %s: the attention program has no q and k of 4 dimensions", path)
 	}
-	var want, have []int
-	for c := from; from > 0 && c < man.Paged; c *= 2 {
+	// in the form for a chunk holding the whole sequence (paged.Single: the Hexagon NPU's) each
+	// chunk's program, the model's chunk's too; the model's program attends over several
+	last := man.Paged - 1
+	if form == paged.Single {
+		last = man.Paged
+	}
+	var want []int
+	for c := from; from > 0 && c <= last; c *= 2 {
 		if c >= q[2] && man.Paged%c == 0 {
 			want = append(want, c)
 		}
 	}
-	for _, r := range man.Smaller {
-		have = append(have, r.Chunk())
+	// a program's file names its form's version when it has one (paged.SingleVersion): one
+	// written in an older form is written again
+	base := strings.TrimSuffix(path, ".parts.json")
+	stem := func(c int) string {
+		s := fmt.Sprintf("%s.attn%d", base, c)
+		if form == paged.Single {
+			s += fmt.Sprintf("-%s%d", paged.Single, paged.SingleVersion)
+		}
+		return s
 	}
-	if slices.Equal(want, have) {
+	same := len(man.Smaller) == len(want)
+	for i, r := range man.Smaller {
+		if !same || r.Chunk() != want[i] || strings.TrimSuffix(filepath.Base(r.Path), filepath.Ext(r.Path)) != filepath.Base(stem(want[i])) {
+			same = false
+		}
+	}
+	if same {
 		return nil
 	}
 	for _, r := range man.Smaller {
 		os.RemoveAll(r.Path)
 	}
 	man.Smaller = nil
-	base := strings.TrimSuffix(path, ".parts.json")
 	sh := paged.Shape{Heads: q[1], KVHeads: k[1], HeadDim: q[3], Scale: model.Scale, OutScale: man.AttnOutScale}
 	for _, c := range want {
-		rec, err := writeAttention(fmt.Sprintf("%s.attn%d", base, c), man.Backend, sh, form, q[2], c, man.Model)
+		rec, err := writeAttention(stem(c), man.Backend, sh, form, q[2], c, man.Model)
 		if err != nil {
 			return err
 		}

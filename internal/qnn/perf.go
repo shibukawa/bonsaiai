@@ -15,11 +15,13 @@ import (
 type Perf string
 
 const (
-	PerfDefault  Perf = ""           // no vote: the driver's DCVS decides
-	PerfBurst    Perf = "burst"      // the highest corners, DCVS off, no sleep
-	PerfHigh     Perf = "high"       // turbo corners, DCVS off
-	PerfBalanced Perf = "balanced"   // nominal+ corners, DCVS on
-	PerfSaver    Perf = "powersaver" // SVS corners, DCVS on
+	PerfDefault   Perf = ""             // no vote: the driver's DCVS decides
+	PerfBurst     Perf = "burst"        // the highest corners, DCVS off, no sleep
+	PerfBurstIdle Perf = "burst-nopoll" // burst's corners, the CPU waiting without polling the RPC
+	PerfPoll      Perf = "poll"         // the driver's DCVS, the CPU polling the RPC for the results a while (PollMicros)
+	PerfHigh      Perf = "high"         // turbo corners, DCVS off
+	PerfBalanced  Perf = "balanced"     // nominal+ corners, DCVS on
+	PerfSaver     Perf = "powersaver"   // SVS corners, DCVS on
 )
 
 // Voltage corners (QnnHtpPerfInfrastructure_VoltageCorner_t) and power modes.
@@ -47,6 +49,13 @@ type powerConfig struct {
 	Option uint32
 	U      [16]uint32
 }
+
+// PollMicros is the longest the host polls the RPC for a call's end with PerfPoll (µs, up to
+// 9999), after which it waits to be woken. 4000 covers a part of LFM3-1.7B split at its attention
+// (3.5 ms) and its attention (0.35 ms): 37.3 tokens a second against 21.8 unpolled and 40.9 with
+// burst, at 462 mJ a token of the whole system against 446 and 489 (a long conversation: 40.0,
+// 402 mJ against 23.8 and 437); 1000: 27.5, 404 mJ (docs/design/performance.md).
+var PollMicros uint32 = 4000
 
 // SetPerf votes the HTP's performance for this process (one power config id a backend).
 func (b *Backend) SetPerf(p Perf) error {
@@ -102,6 +111,16 @@ func (b *Backend) SetPerf(p Perf) error {
 	case PerfBurst:
 		set(powerModePerformance, false, 40, true, [3]uint32{vcornerMax, vcornerMax, vcornerMax}, [3]uint32{vcornerMax, vcornerMax, vcornerMax})
 		rpc = append(rpc, powerConfig{Option: configRPCLatency, U: [16]uint32{100}}, powerConfig{Option: configRPCPollingTime, U: [16]uint32{9999}})
+	case PerfPoll:
+		rpc = append(rpc, powerConfig{Option: configRPCLatency, U: [16]uint32{100}}, powerConfig{Option: configRPCPollingTime, U: [16]uint32{PollMicros}})
+		cfgs := []*powerConfig{&rpc[0], &rpc[1], nil}
+		if h := a.perfSet(b.powerID, &cfgs[0]); h != 0 {
+			return &Error{Op: "setPowerConfig(" + string(p) + ")", Code: h & 0xFFFF}
+		}
+		return nil
+	case PerfBurstIdle:
+		set(powerModePerformance, false, 40, true, [3]uint32{vcornerMax, vcornerMax, vcornerMax}, [3]uint32{vcornerMax, vcornerMax, vcornerMax})
+		rpc = append(rpc, powerConfig{Option: configRPCLatency, U: [16]uint32{100}})
 	case PerfHigh:
 		set(powerModePerformance, false, 100, false, [3]uint32{vcornerTurbo, vcornerTurbo, vcornerTurbo}, [3]uint32{vcornerTurbo, vcornerTurbo, vcornerTurbo})
 		rpc = append(rpc, powerConfig{Option: configRPCLatency, U: [16]uint32{100}})

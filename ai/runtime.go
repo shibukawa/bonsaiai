@@ -252,7 +252,8 @@ func (rt *Runtime) get(ctx context.Context, r requirement) (io.Closer, error) {
 		tell(StageDone, "")
 		return nil, fmt.Errorf("ai: loading %s (%s): %w", r.name, loc.Model, err)
 	}
-	took := time.Since(t0)
+	// at least 1µs: Windows' clock ticks coarsely, and a load measured as 0 is not one not known
+	took := max(time.Since(t0), time.Microsecond)
 	loaded.Store(true)
 	tell(StageDone, "")
 	if !loc.bundle && rt.npu.Target != "" && !loc.compiled() {

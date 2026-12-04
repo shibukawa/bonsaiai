@@ -32,7 +32,11 @@ func TestWriteAligned(t *testing.T) {
 	if err := f.MapFile(); err != nil {
 		t.Fatal(err)
 	}
-	base := uintptr(unsafe.Pointer(&f.mapped[0]))
+	mapped := len(f.mapped) > 0 // not where there is no mmap (Windows): the data are read
+	var base uintptr
+	if mapped {
+		base = uintptr(unsafe.Pointer(&f.mapped[0]))
+	}
 	for _, want := range []struct {
 		name string
 		data []byte
@@ -48,7 +52,7 @@ func TestWriteAligned(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if (uintptr(unsafe.Pointer(&m[0]))-base)%align != 0 {
+		if mapped && (uintptr(unsafe.Pointer(&m[0]))-base)%align != 0 {
 			t.Errorf("%s mapped off the alignment", want.name)
 		}
 		if !bytes.Equal(m, want.data) {

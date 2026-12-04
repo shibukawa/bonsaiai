@@ -70,6 +70,8 @@ BonsaiAI が乗るベンダーのスタック、コードの分け方、cgo を�
 
 ### Qualcomm
 
+HTP の仕様と調べて分かった特性 (通る演算、速さ、数値、設定、電力、道具) は [qualcomm.ja.md](qualcomm.ja.md) にまとめる。
+
 ```
 アプリ (Go, purego)
   └─ QnnHtp.dll                     QNN の HTP の窓口 (QAIRT、4.5 MB): BonsaiAI が持ち込むのはこの 1 つだけ

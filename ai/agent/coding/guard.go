@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"runtime"
 	"strings"
 )
 
@@ -13,7 +15,17 @@ var changes = map[string]string{
 	"rm": "all", "rmdir": "all", "unlink": "all", "shred": "all", "truncate": "all", "mv": "all",
 	"chmod": "all", "chown": "all", "chgrp": "all", "tee": "all", "dd": "of",
 	"cp": "last", "ln": "last", "install": "last", "rsync": "last",
+	// cmd's, where commands run on Windows (shell)
+	"del": "all", "erase": "all", "rd": "all", "move": "all", "ren": "all", "rename": "all",
+	"copy": "last", "xcopy": "last", "robocopy": "all",
 }
+
+// switches are the commands whose /X arguments are switches (cmd's), not paths.
+var switches = map[string]bool{"del": true, "erase": true, "rd": true, "rmdir": true, "move": true, "ren": true, "rename": true, "copy": true, "xcopy": true, "robocopy": true}
+
+// windows is whether commands run in cmd on Windows (shell): a backslash is a path's, not an
+// escape, a path from / or \ is of the working directory's drive, and NUL is a device.
+var windows = runtime.GOOS == "windows"
 
 // outsideChange is why a command is not run: it would delete, move or write a file outside the
 // working directory, or, when variables is true (no sandbox), one named by a variable ("" when it
@@ -55,6 +67,7 @@ func (c *Config) outsideChange(command string, variables bool) string {
 					files = append(files, f)
 				}
 			case strings.HasPrefix(a, "-"), a == ">" || a == ">>":
+			case windows && switches[name] && strings.HasPrefix(a, "/") && !strings.ContainsAny(a[1:], "/\\"):
 			default:
 				files = append(files, a)
 			}
@@ -83,17 +96,40 @@ func (c *Config) outside(p string, variables bool) string {
 	if home, err := os.UserHomeDir(); err == nil && (p == "~" || strings.HasPrefix(p, "~/")) {
 		p = home + p[1:]
 	}
-	if !filepath.IsAbs(p) {
-		p = filepath.Join(c.Dir, p)
-	}
-	if !c.inside(filepath.Clean(p)) {
+	if !c.inside(c.absolute(p)) {
 		return "outside the working directory"
 	}
 	return ""
 }
 
+var msysDrive = regexp.MustCompile(`^/([A-Za-z])(/|$)`)
+
+// rooted is whether p is a path from the root: absolute, or on Windows from / or \ (of the
+// working directory's drive; Git's /c/x of C:).
+func rooted(p string) bool {
+	return filepath.IsAbs(p) || windows && (strings.HasPrefix(p, "/") || strings.HasPrefix(p, "\\"))
+}
+
+// absolute is p as an absolute path, cleaned: a relative one in the working directory.
+func (c *Config) absolute(p string) string {
+	if windows && filepath.VolumeName(p) == "" && (strings.HasPrefix(p, "/") || strings.HasPrefix(p, "\\")) {
+		if m := msysDrive.FindStringSubmatch(p); m != nil {
+			p = strings.ToUpper(m[1]) + ":" + string(filepath.Separator) + p[len(m[0]):]
+		} else {
+			p = filepath.VolumeName(c.Dir) + p
+		}
+	}
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(c.Dir, p)
+	}
+	return filepath.Clean(p)
+}
+
 // device reports whether a redirection goes to a device that is not a file: /dev/null, a terminal.
 func device(p string) bool {
+	if windows && (strings.EqualFold(p, "nul") || strings.EqualFold(p, "con")) {
+		return true
+	}
 	return p == "/dev/null" || p == "/dev/stdout" || p == "/dev/stderr" || p == "/dev/tty"
 }
 
@@ -106,7 +142,11 @@ func commandName(words []string) (string, []string) {
 		case strings.Contains(w, "=") && !strings.HasPrefix(w, "="):
 		case w == "sudo" || w == "env" || w == "command" || w == "nice" || w == "time" || w == "xargs" || w == "exec" || w == "nohup":
 		default:
-			return filepath.Base(w), words[1:]
+			name := filepath.Base(w)
+			if windows {
+				name = strings.TrimSuffix(strings.ToLower(name), ".exe") // RM.EXE
+			}
+			return name, words[1:]
 		}
 		words = words[1:]
 	}
@@ -163,14 +203,14 @@ func commands(line string) [][]string {
 			inWord = true
 			j := i + 1
 			for j < len(rs) && rs[j] != r {
-				if r == '"' && rs[j] == '\\' && j+1 < len(rs) {
+				if r == '"' && rs[j] == '\\' && j+1 < len(rs) && !windows {
 					j++
 				}
 				w.WriteRune(rs[j])
 				j++
 			}
 			i = j
-		case r == '\\' && i+1 < len(rs):
+		case r == '\\' && i+1 < len(rs) && !windows:
 			inWord = true
 			i++
 			w.WriteRune(rs[i])

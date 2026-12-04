@@ -106,7 +106,7 @@ func prepareDecide(e airole.PrepareEnv) (f airole.Files, err error) {
 				return f, err
 			}
 		}
-		c, err := systemone.Prepare(e.Ctx, systemone.Setup{Dir: e.Dir, Repo: m.Source(), Seqs: seqs, Format: m.Settings["format"], Backend: backend, Log: e.Log})
+		c, err := systemone.Prepare(e.Ctx, systemone.Setup{Dir: e.Dir, Repo: m.Source(), Name: m.Name, Seqs: seqs, Format: m.Settings["format"], Backend: backend, Log: e.Log})
 		if err != nil {
 			return f, err
 		}

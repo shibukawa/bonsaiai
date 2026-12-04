@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/shibukawa/bonsaiai/internal/backend"
 )
@@ -30,7 +31,7 @@ func (r graphRunner) Compile(ctx context.Context, src GraphSource) (*Graph, erro
 		_ = g.Close()
 		return nil, &PlacementError{Report: rep}
 	}
-	return &Graph{be: g, args: g.Args(), dev: r.d}, nil
+	return &Graph{be: g, args: g.Args(), dev: r.d, name: graphName(src)}, nil
 }
 
 // Graph is a compiled graph.
@@ -38,6 +39,7 @@ type Graph struct {
 	be   backend.Graph
 	args []ArgInfo
 	dev  *Device
+	name string // for BONSAIAI_DEV=timing
 }
 
 // AllocInput allocates the buffer of the input at index: where the backend can run an input
@@ -200,11 +202,19 @@ func (r *Request) ResetState() error {
 
 // Run submits and waits.
 func (r *Request) Run(ctx context.Context) error {
+	var t0 time.Time
+	if timing {
+		t0 = time.Now()
+	}
 	f, err := r.Submit()
 	if err != nil {
 		return err
 	}
-	return f.Wait(ctx)
+	err = f.Wait(ctx)
+	if timing {
+		recordRun(r.g, t0, time.Now())
+	}
+	return err
 }
 
 // Close waits for a running submission and releases the request.
