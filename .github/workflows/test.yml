@@ -16,6 +16,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # the tests and go vet run as jobs of their own, at once on two machines
   linux:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -24,10 +25,19 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - name: vet
-        run: go vet ./...
       - name: test
         run: go test ./... -timeout 20m
+
+  vet:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: vet
+        run: go vet ./...
 
   build:
     runs-on: ubuntu-latest
