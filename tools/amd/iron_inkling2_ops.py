@@ -463,6 +463,324 @@ def _rel_ref(spec, t):
 _REFS["rel"] = _rel_ref
 
 
+# --- the experts of one token -------------------------------------------------------------------
+
+EXT = 384  # an expert block's in-features (2304 and 1152 are whole blocks)
+EXM = 32  # and its out-features
+TOP = 8  # experts a token
+WV = 16  # routing weights after x: the 8 chosen's, then zeros
+
+
+def ex_block_bytes(q8: bool) -> int:
+    return EXM * EXT + EXT // 32 * EXM * 2 if q8 else EXM * EXT // 2 + EXT // 16 * EXM * 2
+
+
+def ex_pieces(q8: bool) -> int:
+    """A block's DMA pieces: a dimension of a descriptor takes at most 1023 words."""
+    return 4 if q8 else 2
+
+
+def _nibbles(v) -> np.ndarray:
+    """NVFP4 bytes (..., n/2) to their nibbles (..., n), element 2 i in byte i's low half."""
+    v = np.asarray(v, np.uint8)
+    return np.stack([v & 15, v >> 4], -1).reshape(*v.shape[:-1], -1)
+
+
+def pack_nv(values, scales, factor) -> np.ndarray:
+    """One expert tensor's NVFP4 (rows, cols / 2 codes; rows, cols / 16 FP8 scales; its factor)
+    as blocks (rows / 32, cols / EXT, block bytes): kernels/inkling2_moe.cc's NV form."""
+    nib = _nibbles(values)  # (rows, cols)
+    rows, cols = nib.shape
+    ob, kb = rows // EXM, cols // EXT
+    c = nib.reshape(ob, 2, PRS, kb, EXT).transpose(0, 3, 1, 4, 2)  # (ob, kb, strip, k, 16 outs)
+    c = (c[..., 0::2] | (c[..., 1::2] << 4)).astype(np.uint8)  # out 2 i low, 2 i + 1 high
+    sc = ref.fp8_e4m3(scales) * (np.float32(factor) / 2)  # (rows, cols / 16)
+    sc = sc.reshape(ob, EXM, kb, EXT // 16).transpose(0, 2, 3, 1).astype(bfloat16)  # (ob, kb, g, 32)
+    out = np.zeros((ob, kb, ex_block_bytes(False)), np.uint8)
+    out[..., : EXM * EXT // 2] = c.reshape(ob, kb, -1)
+    out[..., EXM * EXT // 2 :] = np.ascontiguousarray(sc).reshape(ob, kb, -1).view(np.uint8)
+    return out
+
+
+def pack_q8(values, scales) -> np.ndarray:
+    """One expert tensor's Q8 (rows, cols int8 by 32 in the derived order; rows, cols / 32 fp16
+    scales as bytes) as blocks: the Q8 form (the scales rounded to bf16)."""
+    rows = values.shape[0]
+    v = np.asarray(values).view(np.int8).reshape(rows, -1, 2, 16).transpose(0, 1, 3, 2).reshape(rows, -1)
+    cols = v.shape[1]
+    ob, kb = rows // EXM, cols // EXT
+    c = v.reshape(ob, 2, PRS, kb, EXT).transpose(0, 3, 1, 4, 2)
+    sc = np.asarray(scales, np.uint8).reshape(rows, cols // 32, 2).copy().view(np.float16)[..., 0]
+    sc = sc.astype(np.float32).reshape(ob, EXM, kb, EXT // 32).transpose(0, 2, 3, 1).astype(bfloat16)
+    out = np.zeros((ob, kb, ex_block_bytes(True)), np.uint8)
+    out[..., : EXM * EXT] = np.ascontiguousarray(c).reshape(ob, kb, -1).view(np.uint8)
+    out[..., EXM * EXT :] = np.ascontiguousarray(sc).reshape(ob, kb, -1).view(np.uint8)
+    return out
+
+
+PRS = 16  # a strip's out-features
+
+
+def unpack(blocks, q8: bool) -> np.ndarray:
+    """Blocks (ob, kb, bytes) back to the weight (rows, cols) float32, as the kernel reads them."""
+    blocks = np.asarray(blocks, np.uint8)
+    ob, kb, _ = blocks.shape
+    if q8:
+        c = blocks[..., : EXM * EXT].view(np.int8).reshape(ob, kb, 2, EXT, PRS).astype(np.float32)
+        g = 32
+        sc = blocks[..., EXM * EXT :].copy().view(bfloat16).astype(np.float32).reshape(ob, kb, EXT // g, EXM)
+    else:
+        b = blocks[..., : EXM * EXT // 2].reshape(ob, kb, 2, EXT, PRS // 2)
+        nib = np.stack([b & 15, b >> 4], -1).reshape(ob, kb, 2, EXT, PRS)
+        c = 2 * ref.E2M1[nib]  # doubled
+        g = 16
+        sc = blocks[..., EXM * EXT // 2 :].copy().view(bfloat16).astype(np.float32).reshape(ob, kb, EXT // g, EXM)
+    w = c.transpose(0, 2, 4, 1, 3).reshape(ob * EXM, kb * EXT)  # (rows, cols)
+    scale = sc.transpose(0, 3, 1, 2).reshape(ob * EXM, kb * EXT // g)
+    return w * np.repeat(scale, g, 1)
+
+
+def gu_blocks(gate_blocks, up_blocks) -> np.ndarray:
+    """An expert's gate and up blocks (ob, kb, bytes) each, as the gate-up table: by out-block,
+    the gate's k-blocks then the up's."""
+    return np.concatenate([gate_blocks, up_blocks], 1).reshape(-1, gate_blocks.shape[-1])
+
+
+def layer_tables(ck, l: int, inter: int, hidden: int):
+    """Weight layer l's experts' tables for InkExpertsGU and InkExpertsDown: (gu, down, q8),
+    gu (experts x blocks, bytes), down the same."""
+    p = ref.layer_prefix(l) + "mlp.experts."
+    q8 = ck.dtype(p + "w13_values") == "I8"
+    gus, dns = [], []
+    v13, s13 = ck.raw(p + "w13_values"), ck.raw(p + "w13_scales")
+    v2, s2 = ck.raw(p + "w2_values"), ck.raw(p + "w2_scales")
+    f13 = None if q8 else ck.get(p + "w13_factor")
+    f2 = None if q8 else ck.get(p + "w2_factor")
+    E = v13.shape[0]
+    for e in range(E):
+        if q8:
+            a = np.asarray(v13[e]).reshape(2 * inter, hidden)
+            sa = np.asarray(s13[e]).reshape(2 * inter, -1)
+            gate, up = pack_q8(a[0::2], sa[0::2]), pack_q8(a[1::2], sa[1::2])
+            dn = pack_q8(np.asarray(v2[e]).reshape(hidden, inter), np.asarray(s2[e]).reshape(hidden, -1))
+        else:
+            a = np.asarray(v13[e]).reshape(2 * inter, hidden // 2)
+            sa = np.asarray(s13[e]).reshape(2 * inter, hidden // 16)
+            gate, up = pack_nv(a[0::2], sa[0::2], f13[e]), pack_nv(a[1::2], sa[1::2], f13[e])
+            dn = pack_nv(np.asarray(v2[e]).reshape(hidden, inter // 2), np.asarray(s2[e]).reshape(hidden, inter // 16), f2[e])
+        gus.append(gu_blocks(gate, up))
+        dns.append(dn.reshape(-1, dn.shape[-1]))
+    return np.concatenate(gus), np.concatenate(dns), q8
+
+
+@functools.cache
+def expert_operators(K: int, I: int, q8: bool, gcap: float, ucap: float):
+    """InkExpertsGU and InkExpertsDown: the 8 experts a call picks (their tables' byte offsets
+    e0..e7 and d0..d7 per call, as the routing writes them), an expert a column."""
+    import aie.dialects.index as index
+    from aie.dialects.aie import T
+    from aie.helpers.taplib import TensorAccessPattern as TAP
+    from aie.iron import Buffer, In, ObjectFifo, Out, Worker
+    from aie.iron.controlflow import range_
+    from aie.iron.kernel import ExternalFunction
+    from aie.utils import config
+    from aie.utils.compile.jit.params import param, per_call
+    from aie.utils.verify import Tolerance
+
+    from iron.common import Built, Operator
+    import iron_moeprobe
+
+    B = ex_block_bytes(q8)
+    parts = ex_pieces(q8)
+    COLS = 8
+    blk_t = np.ndarray[(B,), np.dtype[np.uint8]]
+    y_t = np.ndarray[(EXM,), np.dtype[bfloat16]]
+    acc_t = np.ndarray[(EXM,), np.dtype[np.float32]]
+    kbs_gu, kbs_dn = K // EXT, I // EXT
+    gu_bytes = (I // EXM) * 2 * kbs_gu * B
+    dn_bytes = (K // EXM) * kbs_dn * B
+    per_col = K // EXM // COLS  # the down's out-blocks a column
+
+    def kernels(xe: int, x_len: int):
+        kdir = Path(config.aie_kernels_dir())
+        flags = [f"-DEX_KT={EXT}", f"-DEX_XE={xe}", f"-DEX_GCAP={float(gcap)!r}f", f"-DEX_UCAP={float(ucap)!r}f"]
+        if q8:
+            flags.append("-DEX_Q8=1")
+        x_t = np.ndarray[(x_len,), np.dtype[bfloat16]]
+        common = dict(source_file=str(KERNELS / "inkling2_moe.cc"), include_dirs=[str(kdir), config.cxx_header_path()],
+                      compile_flags=flags, object_file_name=f"ink_moe_{int(q8)}_{xe}_{x_len}_{abs(hash((gcap, ucap))) % 10**8}.o")
+        f = lambda name, args: ExternalFunction(name, arg_types=args, **common)  # noqa: E731
+        return x_t, dict(zero=f("ink_ex_zero", [acc_t]), block=f("ink_ex_block", [blk_t, x_t, acc_t, np.int32]),
+                         block_e=f("ink_ex_block_e", [blk_t, x_t, acc_t, np.int32, np.int32]),
+                         glu=f("ink_ex_glu", [acc_t, acc_t, x_t, np.int32, y_t]), end=f("ink_ex_end", [acc_t, y_t]))
+
+    def offsets(op, prefix, eb):
+        given = [op.value(f"{prefix}{i}") for i in range(TOP)]
+        return [v if v.per_call else None for v in given]
+
+    def blocks_tap(total, at, n):
+        return TAP((total,), at, [n, parts, B // parts], [B, B // parts, 1])
+
+    class InkExpertsGU(Operator):
+        """y[e] = softcap_swiglu(G_e x, U_e x) w[e] for the 8 chosen (y: 8 x I side by side)."""
+
+        rows: int = param(array=True)  # blocks in the table
+        columns: int = param(default=COLS, init=False, array=True)
+        picked: int = param(default=-1, repr=False)
+        W = In(rows, B, dtype=np.uint8, obj_shape=(B,), per=(columns,))
+        x = In(K, obj_shape=(K + WV,), per=(columns,), depth=1)
+        w = In(WV, obj_shape=(K + WV,), per=(columns,), depth=1)
+        y = Out(TOP * I, obj_shape=(EXM,), per=(columns,))
+        e0 = per_call(derive=lambda op: 0)
+        e1 = per_call(derive=lambda op: 0)
+        e2 = per_call(derive=lambda op: 0)
+        e3 = per_call(derive=lambda op: 0)
+        e4 = per_call(derive=lambda op: 0)
+        e5 = per_call(derive=lambda op: 0)
+        e6 = per_call(derive=lambda op: 0)
+        e7 = per_call(derive=lambda op: 0)
+
+        def build(self) -> Built:
+            x_t, k = kernels(K, K + WV)
+            wf = [ObjectFifo(blk_t, depth=2) for _ in range(COLS)]
+            xf = [ObjectFifo(x_t, depth=1) for _ in range(COLS)]
+            yf = [ObjectFifo(y_t, depth=2) for _ in range(COLS)]
+
+            def core(wf, xf, yf, g, u, e, zero, block, glu):
+                x = xf.acquire(1)
+                for _ in range_(I // EXM):
+                    zero(g)
+                    zero(u)
+                    for acc in (g, u):
+                        for kb in range_(kbs_gu):
+                            b = wf.acquire(1)
+                            block(b, x, acc, index.casts(T.i32(), kb))
+                            wf.release(1)
+                    y = yf.acquire(1)
+                    glu(g, u, x, e, y)
+                    yf.release(1)
+                xf.release(1)
+
+            workers = [Worker(lambda wf, xf, yf, g, u, z, b, gl, e=c: core(wf, xf, yf, g, u, e, z, b, gl),
+                              [wf[c].cons(), xf[c].cons(), yf[c].prod(), Buffer(acc_t), Buffer(acc_t),
+                               k["zero"], k["block"], k["glu"]]) for c in range(COLS)]
+            self.W.bind([f.prod() for f in wf])
+            self.x.bind([f.prod() for f in xf])
+            self.w.bind([f.prod() for f in xf])
+            self.y.bind([f.cons() for f in yf])
+            return Built(workers, [])
+
+        def sequence(self, rt):
+            total = self.rows * B
+            offs = offsets(self, "e", gu_bytes)
+            drains = [self.y.drain(TAP((TOP * I,), c * I, [I], [1]), lane=c, wait=True, managed=False)
+                      for c in range(COLS)]
+            for c in range(COLS):
+                self.x.fill(TAP((K,), 0, [K], [1]), lane=c, managed=False)
+                self.w.fill(TAP((WV,), 0, [WV], [1]), lane=c, managed=False)
+            for c in range(COLS):
+                self.W.fill(blocks_tap(total, 0, gu_bytes // B), lane=c, offset_parameter=offs[c], managed=False)
+            for d in drains:
+                d.await_()
+
+        def ops(self) -> int:
+            return 2 * TOP * 2 * I * K
+
+        def reference(self, W, x, w, **given):
+            flat = np.asarray(W, np.uint8).reshape(-1)
+            x = f32(x).reshape(-1)
+            w = f32(w).reshape(-1)
+            ys = []
+            for i, off in enumerate(iron_moeprobe.picked_offsets(self, [given.get(f"e{j}", 0) for j in range(TOP)], gu_bytes)):
+                b = flat[int(off) : int(off) + gu_bytes].reshape(I // EXM, 2, kbs_gu, B)
+                gw = unpack(b[:, 0], q8)
+                uw = unpack(b[:, 1], q8)
+                ys.append(ref.softcap_swiglu(gw @ x, uw @ x, gcap, ucap) * w[i])
+            return bf(np.concatenate(ys))
+
+        def tolerance(self):
+            return Tolerance.relative(0.03, 1e-2, note="partial sums in bf16 parts, exp_f32")
+
+    class InkExpertsDown(Operator):
+        """y = sum_e D_e a_e over the 8 chosen, a their activations side by side (8 x I)."""
+
+        rows: int = param(array=True)
+        columns: int = param(default=COLS, init=False, array=True)
+        picked: int = param(default=-1, repr=False)
+        W = In(rows, B, dtype=np.uint8, obj_shape=(B,), per=(columns,))
+        x = In(TOP * I, obj_shape=(TOP * I,), per=(columns,), depth=1)
+        y = Out(K, obj_shape=(EXM,), per=(columns,))
+        d0 = per_call(derive=lambda op: 0)
+        d1 = per_call(derive=lambda op: 0)
+        d2 = per_call(derive=lambda op: 0)
+        d3 = per_call(derive=lambda op: 0)
+        d4 = per_call(derive=lambda op: 0)
+        d5 = per_call(derive=lambda op: 0)
+        d6 = per_call(derive=lambda op: 0)
+        d7 = per_call(derive=lambda op: 0)
+
+        def build(self) -> Built:
+            x_t, k = kernels(I, TOP * I)
+            wf = [ObjectFifo(blk_t, depth=2) for _ in range(COLS)]
+            xf = [ObjectFifo(x_t, depth=1) for _ in range(COLS)]
+            yf = [ObjectFifo(y_t, depth=2) for _ in range(COLS)]
+
+            def core(wf, xf, yf, accs, zero, block_e, end):
+                x = xf.acquire(1)
+                for acc in accs:
+                    zero(acc)
+                for e in range_(TOP):
+                    e32 = index.casts(T.i32(), e)
+                    for acc in accs:
+                        for kb in range_(kbs_dn):
+                            b = wf.acquire(1)
+                            block_e(b, x, acc, e32, index.casts(T.i32(), kb))
+                            wf.release(1)
+                for acc in accs:
+                    y = yf.acquire(1)
+                    end(acc, y)
+                    yf.release(1)
+                xf.release(1)
+
+            workers = [Worker(core, [wf[c].cons(), xf[c].cons(), yf[c].prod(), [Buffer(acc_t) for _ in range(per_col)],
+                                     k["zero"], k["block_e"], k["end"]]) for c in range(COLS)]
+            self.W.bind([f.prod() for f in wf])
+            self.x.bind([f.prod() for f in xf])
+            self.y.bind([f.cons() for f in yf])
+            return Built(workers, [])
+
+        def sequence(self, rt):
+            total = self.rows * B
+            offs = offsets(self, "d", dn_bytes)
+            run = per_col * kbs_dn  # a column's blocks of an expert
+            drains = [self.y.drain(TAP((K,), c * per_col * EXM, [per_col * EXM], [1]), lane=c, wait=True, managed=False)
+                      for c in range(COLS)]
+            for c in range(COLS):
+                self.x.fill(TAP((TOP * I,), 0, [TOP * I], [1]), lane=c, managed=False)
+            for c in range(COLS):
+                for i in range(TOP):
+                    self.W.fill(blocks_tap(total, c * run * B, run), lane=c, offset_parameter=offs[i], managed=False)
+            for d in drains:
+                d.await_()
+
+        def ops(self) -> int:
+            return 2 * TOP * I * K
+
+        def reference(self, W, x, **given):
+            flat = np.asarray(W, np.uint8).reshape(-1)
+            x = f32(x).reshape(TOP, I)
+            out = np.zeros(K, np.float64)
+            for i, off in enumerate(iron_moeprobe.picked_offsets(self, [given.get(f"d{j}", 0) for j in range(TOP)], dn_bytes)):
+                d = unpack(flat[int(off) : int(off) + dn_bytes].reshape(K // EXM, kbs_dn, B), q8)
+                out += d @ x[i]
+            return bf(out)
+
+        def tolerance(self):
+            return Tolerance.relative(0.03, 1e-2, note="partial sums in bf16 parts")
+
+    return InkExpertsGU, InkExpertsDown, gu_bytes, dn_bytes
+
+
 # --- a check of every PackedOp ------------------------------------------------------------------
 
 
@@ -560,6 +878,55 @@ def _check_attn(a) -> int:
     return 0
 
 
+def _check_experts(a) -> int:
+    import iron
+    from iron import Scratchpad
+    from iron_graph import bind_device, export_graph, write_check
+
+    bind_device("npu2", 8)
+    ck = ref.Checkpoint(a.checkpoint)
+    gu, dn, q8 = layer_tables(ck, a.layer, 1152, 2304)
+    n = a.experts
+    per_gu, per_dn = gu.shape[0] // 128, dn.shape[0] // 128
+    gu, dn = gu[: n * per_gu], dn[: n * per_dn]
+    GU, DN, gb, db = expert_operators(2304, 1152, q8, 4.0, 25.0)
+    W1, W2 = iron.param(gu), iron.param(dn)
+    names = [f"x{i}" for i in range(TOP)]
+
+    class Graph(iron.Graph):
+        def body(self, x, w, *, x0: Scratchpad[np.int32], x1: Scratchpad[np.int32], x2: Scratchpad[np.int32],
+                 x3: Scratchpad[np.int32], x4: Scratchpad[np.int32], x5: Scratchpad[np.int32],
+                 x6: Scratchpad[np.int32], x7: Scratchpad[np.int32]):
+            ids = [x0, x1, x2, x3, x4, x5, x6, x7]
+            act = GU.step(W1, x, w, rows=W1.shape[0], **{f"e{i}": ids[i] * gb for i in range(TOP)})
+            y = DN.step(W2, act, rows=W2.shape[0], **{f"d{i}": ids[i] * db for i in range(TOP)})
+            return act, y
+
+        def reference(self, x, w, **ids):
+            xs = f32(x)
+            gt, ut, dt = (ref.expert_tables(ck, a.layer, 1152, 2304))
+            acts = []
+            for i in range(TOP):
+                e = ids[f"x{i}"]
+                acts.append(ref.softcap_swiglu(gt[e] @ xs, ut[e] @ xs, 4.0, 25.0) * f32(w)[i])
+            act = bf(np.concatenate(acts))
+            y = sum(dt[ids[f"x{i}"]] @ f32(act).reshape(TOP, -1)[i] for i in range(TOP))
+            return act, bf(y)
+
+    g = Graph()
+    cg = g.compile(x=(2304,), w=(WV,))
+    m = export_graph(cg, a.out, "inkexperts", dict(layer=a.layer))
+    print(cg.plan.report("inkexperts"))
+    rng = np.random.default_rng(6)
+    x = bf(rng.standard_normal(2304))
+    w = np.zeros(WV, np.float32)
+    w[:TOP] = rng.uniform(0.2, 2, TOP)
+    picks = [int(v) for v in rng.choice(n, TOP, replace=False)]
+    write_check(g, m, a.out, dict(x=x, w=bf(w)), {nm: v for nm, v in zip(names, picks)})
+    print(f"{a.out}: experts {picks} of layer {a.layer} ({'q8' if q8 else 'nvfp4'})")
+    return 0
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -579,7 +946,14 @@ def main(argv=None) -> int:
     c.add_argument("--rows", type=int, default=4096)
     c.add_argument("--window", type=int, default=1024)
     c.add_argument("--pos", type=int, default=1500)
+    c = sub.add_parser("experts")
+    c.add_argument("checkpoint")
+    c.add_argument("out", type=Path)
+    c.add_argument("--layer", type=int, default=0)
+    c.add_argument("--experts", type=int, default=16, help="the table's first experts")
     a = ap.parse_args(argv)
+    if a.cmd == "experts":
+        return _check_experts(a)
     return _check_attn(a) if a.cmd == "attn" else _check(a)
 
 
