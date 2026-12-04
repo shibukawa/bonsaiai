@@ -311,10 +311,10 @@ func (d *device) cacheKey(path string) (string, error) {
 		arch = fmt.Sprint(d.b.Info[0].Arch, "-", d.b.Info[0].VTCMMB)
 	}
 	parts := [][]byte{[]byte("bonsaiai-qnn-v1"), []byte(fmt.Sprint("lowering", qnnlower.FormatVersion)), digest, []byte(d.api.BuildID()), []byte(d.b.UserDriver()), []byte(arch), []byte(fmt.Sprint("opt", qnnlower.Optimization))}
-	if qnnlower.RootDividesAt(path) {
-		// the norms' guards of this architecture's programs lowered by roots (qnnlower.RootDivide):
-		// the other programs keep their keys
-		parts = append(parts, []byte("rootdivide"))
+	if r := qnnlower.RulesKey(path); r != "" {
+		// the lowerings of this architecture's programs (qnnlower.RootDivide, ExpFloor): the
+		// other programs keep their keys
+		parts = append(parts, []byte(r))
 	}
 	return cache.Key(parts...), nil
 }

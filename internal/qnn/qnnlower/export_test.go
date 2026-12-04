@@ -43,7 +43,7 @@ func LowerOps(b *qnn.Backend, path string) (map[string]int, bool, error) {
 	if err != nil {
 		return nil, false, err
 	}
-	p, err := lower(g, m.GetMlProgram().GetFunctions()["main"], f, ranges, false)
+	p, err := lower(g, m.GetMlProgram().GetFunctions()["main"], f, ranges, rules{})
 	if err != nil {
 		return nil, false, err
 	}

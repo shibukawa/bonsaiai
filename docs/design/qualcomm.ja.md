@@ -58,8 +58,9 @@ Snapdragon の NPU で動かすために調べて分かったことの入口。�
 - gpt-oss-20b の残差は 41540 に達する (プロンプトの最初のトークンで、層 6 の専門家の出力)。そのとき HTP の fp16 の演算が 2 つ壊れる。部品ごとに CPU のインタプリタと比べて見つけた (`TestPartsAgainstCPU`: `BONSAIAI_TEST_QNN_PARTS_OUTLIER`、`_QK`、`_CAUSAL`、中の値は `_EXTRA`):
   - ノルムの前の x / (max|x| + c): HTP は 128 行を逆数で割り、1/41536 は fp16 の正規数を下回って行が NaN になった (約 2 万から。1 トークンのプログラムの 1 行は保った)。x · rsqrt(d) · rsqrt(d) に下ろす
   - 注意の -1e4 でマスクしたスコアの exp: q と k が大きいと (広がり 4 と 20) Inf になり、l と o が NaN。exp(max(x, -64)) に下ろす (fp16 では同じ)
-  - どちらも gpt-oss だけ (`qnnlower.RootDivide`。プログラムの metadata、metadata のない注意と mass のプログラムは説明の先頭のモデル名で判定)。ほかのモデルのコンパイル済みのプログラムは変わらない。コンパイルキャッシュの鍵に入る (`rootdivide`)
+  - 前者は gpt-oss だけ (`qnnlower.RootDivide`)、後者は gpt-oss と Gemma 4 (`qnnlower.ExpFloor`、下)。プログラムの metadata、metadata のない注意と mass のプログラムは説明の先頭のモデル名で判定する。ほかのモデルのコンパイル済みのプログラムは変わらない。コンパイルキャッシュの鍵に入る (gpt-oss は `rootdivide`、`ExpFloor` だけのものは `expfloor`)
   - 直す前は、プロンプトを 1 回で読むと NaN がキャッシュに入り、答えは同じトークンの繰り返しだった。1 トークンずつのプログラムは正しかった (「The capital of Japan is」→「 Tokyo.」)
+- HTP の `exp` は、入力がおよそ -1e4 以下で 0 でなく NaN か Inf を返す (2026-12-04: 同じスコアでマスクを -5000 にすると正しく、-9900、-10030、-12000 は NaN。単調でもない)。マスクの -1e4 から行の最大を引くとそこに入る。Gemma 4 は注意のスコアを縮めない (q と k を norm する) ので、合成の小さなモデルでも塊の 2 つ目のキーの位置で l と o が NaN になり、答えに広がった (`internal/llm/gemma4` の `TestQNNPaged`、プログラムの出力ごとの比較は `qnnlower` の `TestPartsAgainstCPU`、実行の入力を `BONSAIAI_TEST_QNN_PARTS_INPUTS` で与える)。exp(max(x, -64)) を Gemma 4 にも (`qnnlower.ExpFloor`)。直した後、合成のモデルは CPU と次のトークンが全部一致し、ロジットの相対誤差は最大 0.026
 
 ## 4. 速い演算、遅い演算
 
@@ -210,7 +211,7 @@ Snapdragon の NPU で動かすために調べて分かったことの入口。�
 | `BONSAIAI_PROFILE=1` | decode の 1 歩の内訳 (Mac と同じ物差し) |
 | `qnnlower.CutOps`、`TestCutTimes` | プログラムを N 個の演算で切った時間 (演算ごとのプロファイルの代わり) |
 | `internal/qnn` のテスト (`BONSAIAI_TEST_NPU=1`) | `TestWeightBandwidth`、`TestQuantBandwidth`、`TestQuantVariants` (`QV_ROWS`、`QV_OPT`、`QV_PERF`、`QV_ONLY`)、`TestA16Weights`、`TestMLPPaths`、`TestAttentionParts`、`TestElementwiseShapes`、`TestShared`、`TestMatMulHNRD`、`TestLinearForms` (`QV_FORMS`: 行の多い線形層の fp16、int8、A8W8)、`TestBroadcastMul`、`TestShareWeights`、`TestLoadProfile` (`BONSAIAI_TEST_QNN_BIN`) |
-| `internal/qnn/qnnlower` のテスト | `TestA16KL`、`TestQuantKL` (HTP の fp16 に対する KL)、`TestGatedMLPSame`、`TestAttentionSpeed`、`TestOpList` |
+| `internal/qnn/qnnlower` のテスト | `TestA16KL`、`TestQuantKL` (HTP の fp16 に対する KL)、`TestChainKL` (bonsaiai-chat が作ったプログラムで HTP の CPU のインタプリタに対する KL。`BONSAIAI_TEST_QNN_MANIFEST`: 1 つのグラフに入らないモデル)、`TestPartsAgainstCPU` (部品の出力ごと。`_EXTRA` で中の値、`_INPUTS` で実行の入力)、`TestGatedMLPSame`、`TestAttentionSpeed`、`TestOpList` |
 | `internal/qnn/qnnlower` の画像のモデルのテスト | `TestImageOps`、`TestProgramParts` (`BONSAIAI_TEST_QNN_PARTS`: 任意のプログラムを HTP で回し CPU のインタプリタと比べ、時間も)、`TestGeluSpeed`、`TestImageAttention`、`TestImageHeads`、`TestLayerNormRange`、`TestLoadBinaryTime`、`TestImageRulesLeaveOthers` |
 
 ## 9. 今の数字 (LFM3-1.7B、2026-12-02)
@@ -225,6 +226,15 @@ Snapdragon の NPU で動かすために調べて分かったことの入口。�
 int8 の重みと 16 ビットの活性化、`paged.Single`、最適化 3、ポーリング。
 
 LFM2-8B-A1B (混合専門家、専門家は CPU: [moe.md](moe.ja.md)): 短い答え 42.7〜48.1 トークン/秒、5753 トークンのプロンプトを 17.5〜17.9 秒で読んだ後 32.7〜35.3、部品は int8 と 16 ビットの活性化 (2026-12-03)。
+
+fp16 (`qualcomm` のレシピのないモデルを bonsaiai-chat が変換するとおり。2026-12-04。パッケージはまだなく、初回に変換とコンパイルをする):
+
+| | 答え | HTP の CPU のインタプリタに対する KL (`TestChainKL`、1 回 8 トークンのプログラム) | 初回、その後の読み込み |
+|---|---|---|---|
+| PLaMo 3 Translate 0.8B | 日→英 25.4、英→日 32.0 トークン/秒、正しい | 平均 0.0001、p95 0.0004、top-1 64/64 | 変換とコンパイル 15 分 (Hugging Face からの 1.8 GB のダウンロードを含む)、その後 8 秒 |
+| Gemma 4 E2B | 10.5 トークン/秒 (考えたあと俳句)、正しい | 平均 0.0003、p95 0.0013、top-1 46/48 | 39 分 (NAS からの 10.3 GB を含む)、その後 17〜18 秒 |
+
+Gemma 4 は `qnnlower.ExpFloor` (3 節) が要った。それまでは注意が NaN を出した。1 つのグラフ (`TestModel`) では 35 層が finalize できない (`MEM_ALLOC`)。2 GiB の部品ならできる。先頭の層だけの 1 つのグラフでは、ロジットが CPU と 7〜80 % ずれた (次のトークンは同じ)。bonsaiai-chat が動かす部品 (上) ではずれないので、追っていない。どちらもまだ int8 にしていない。LFM3-1.7B は int8 で 1 トークン 38.9 → 22.0 ms になった。fp16 で 10.5 トークン/秒の Gemma 4 E2B に効くはず (先に較正と KL を測る)。答えたあとの終了で落ちる (エンジンの終わりの `0xc0000005`。LFM3-1.7B でも同じで、このモデルのものではない)。
 
 ## 10. 採らなかったもの、まだのもの
 

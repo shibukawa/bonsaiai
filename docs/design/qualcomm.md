@@ -58,8 +58,9 @@ The entry point for what running on Snapdragon's NPU has taught us: its specific
 - gpt-oss-20b's residual reaches 41540 (layer 6's experts' output on a prompt's first token). Two of the HTP's fp16 operations then fail, found by comparing each part with the CPU interpreter (`TestPartsAgainstCPU`: `BONSAIAI_TEST_QNN_PARTS_OUTLIER`, `_QK`, `_CAUSAL`, `_EXTRA` for values inside):
   - The norms' guard x / (max|x| + c): the HTP divides 128 rows by a reciprocal, 1/41536 is under fp16's normal range, and the row became NaN (from about 20000; one row of a program of 1 token held). Lowered as x · rsqrt(d) · rsqrt(d)
   - The attention's exp of scores masked by -1e4: Inf once q and k were large (spreads of 4 and 20), so l and o NaN. Lowered as exp(max(x, -64)), the same in fp16
-  - Both for gpt-oss alone (`qnnlower.RootDivide`, by the programs' metadata or, for the attention and mass programs, which have none, their description's title), so that no other model's compiled programs change; its compile cache key takes it (`rootdivide`)
+  - The first for gpt-oss alone (`qnnlower.RootDivide`), the second for gpt-oss and Gemma 4 (`qnnlower.ExpFloor`, below), by the programs' metadata or, for the attention and mass programs, which have none, their description's title, so that no other model's compiled programs change; their compile cache key takes them (`rootdivide` for gpt-oss, `expfloor` for those of `ExpFloor` alone)
   - Before them, a prompt read in one call wrote NaN into the caches and the answer was tokens repeated; a program of 1 token a call was right ("The capital of Japan is" → " Tokyo.")
+- The HTP's `exp` returns NaN or Inf, not 0, for inputs of about -1e4 and below (2026-12-04: the same scores with the mask at -5000 were right, at -9900, -10030 and -12000 NaN; not even monotonic). The mask's -1e4 less a row's largest score lands there. Gemma 4 does not scale its scores (it norms q and k instead), so even a small synthetic model had l and o NaN at the second key of a chunk, and the answer with them (`internal/llm/gemma4` `TestQNNPaged`; each output of a program against the CPU interpreter: `qnnlower` `TestPartsAgainstCPU`, a run's inputs through `BONSAIAI_TEST_QNN_PARTS_INPUTS`). exp(max(x, -64)) for Gemma 4 too (`qnnlower.ExpFloor`). After it the synthetic model's next tokens all match the CPU's, its logits within 0.026
 
 ## 4. Fast and slow operations
 
@@ -210,7 +211,7 @@ The attention programs of a chunk, a call on the HTP (`TestPartsAgainstCPU` `_TI
 | `BONSAIAI_PROFILE=1` | A decode step's breakdown (the Mac's yardstick) |
 | `qnnlower.CutOps`, `TestCutTimes` | The time of a program cut after N operations (instead of profiling by operation) |
 | `internal/qnn`'s tests (`BONSAIAI_TEST_NPU=1`) | `TestWeightBandwidth`, `TestQuantBandwidth`, `TestQuantVariants` (`QV_ROWS`, `QV_OPT`, `QV_PERF`, `QV_ONLY`), `TestA16Weights`, `TestMLPPaths`, `TestAttentionParts`, `TestElementwiseShapes`, `TestShared`, `TestMatMulHNRD`, `TestLinearForms` (`QV_FORMS`: fp16, int8 and A8W8 linears of many rows), `TestBroadcastMul`, `TestShareWeights`, `TestLoadProfile` (`BONSAIAI_TEST_QNN_BIN`) |
-| `internal/qnn/qnnlower`'s tests | `TestA16KL`, `TestQuantKL` (KL against the HTP's fp16), `TestGatedMLPSame`, `TestAttentionSpeed`, `TestOpList` |
+| `internal/qnn/qnnlower`'s tests | `TestA16KL`, `TestQuantKL` (KL against the HTP's fp16), `TestChainKL` (KL of the HTP against the CPU interpreter over the programs bonsaiai-chat made, `BONSAIAI_TEST_QNN_MANIFEST`: a model too large for one graph), `TestPartsAgainstCPU` (each output of a part, `_EXTRA` values inside, `_INPUTS` a run's inputs), `TestGatedMLPSame`, `TestAttentionSpeed`, `TestOpList` |
 | `internal/qnn/qnnlower`'s tests of the image models | `TestImageOps`, `TestProgramParts` (`BONSAIAI_TEST_QNN_PARTS`: any program on the HTP against the CPU interpreter, timed), `TestGeluSpeed`, `TestImageAttention`, `TestImageHeads`, `TestLayerNormRange`, `TestLoadBinaryTime`, `TestImageRulesLeaveOthers` |
 
 ## 9. Where it stands (LFM3-1.7B, 2026-12-02)
@@ -225,6 +226,15 @@ The attention programs of a chunk, a call on the HTP (`TestPartsAgainstCPU` `_TI
 int8 weights with 16 bit activations, `paged.Single`, optimization 3, polling.
 
 LFM2-8B-A1B (a mixture of experts, its experts on the CPU: [moe.md](moe.md)): short answers 42.7–48.1 tokens/s, 32.7–35.3 after a prompt of 5753 tokens read in 17.5–17.9 s, the parts in int8 with 16 bit activations (2026-12-03).
+
+In fp16, as bonsaiai-chat converts a model of no `qualcomm` recipe (2026-12-04; packages not made yet, the first run converts and compiles them):
+
+| | answers | KL of the HTP against the CPU interpreter (`TestChainKL`, the program of 8 tokens a call) | first run, then a load |
+|---|---|---|---|
+| PLaMo 3 Translate 0.8B | ja→en 25.4, en→ja 32.0 tokens/s, right | mean 0.0001, p95 0.0004, top-1 64/64 | converting and compiling 15 min (download of 1.8 GB from Hugging Face included), then 8 s |
+| Gemma 4 E2B | 10.5 tokens/s (a haiku after its thinking), right | mean 0.0003, p95 0.0013, top-1 46/48 | 39 min (10.3 GB from the NAS included), then 17–18 s |
+
+Gemma 4 needed `qnnlower.ExpFloor` (section 3): before it, its attention gave NaN. Whole as one graph (`TestModel`), its 35 layers do not finalize (`MEM_ALLOC`); its parts of 2 GiB do. On a whole graph of its first layers the logits were 7 to 80 % off the CPU's with the same next tokens, which its parts as bonsaiai-chat runs them are not (above); not followed further. Neither is in int8 yet: LFM3-1.7B's took it from 38.9 to 22.0 ms a token, and Gemma 4 E2B's 10.5 tokens/s in fp16 is where it would help (its calibration and KL to be measured first). Their exits crash after answering (`0xc0000005` in the engine as it ends, LFM3-1.7B's as well: not of these models).
 
 ## 10. Not taken, not done
 

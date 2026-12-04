@@ -60,17 +60,23 @@ var CutOps int
 // file (weight.bin) that fn's blob values point into. extra names MIL values computed inside
 // the function to output as well (under their names), to compare them.
 func Lower(g *qnn.Graph, fn *milspec.Function, weights io.ReaderAt, extra ...string) (p *Program, err error) {
-	return lower(g, fn, weights, nil, false, extra...)
+	return lower(g, fn, weights, nil, rules{}, extra...)
 }
 
-// lower is Lower with the ranges of the linears (RangesFile).
-func lower(g *qnn.Graph, fn *milspec.Function, weights io.ReaderAt, ranges map[string]Range, rootDivide bool, extra ...string) (p *Program, err error) {
+// rules are the lowerings an architecture's programs take besides the others' (rulesOf).
+type rules struct {
+	rootDivide bool // the norms' guards' divisions by the root twice (RootDivide)
+	expFloor   bool // exp(max(x, -64)) (ExpFloor)
+}
+
+// lower is Lower with the ranges of the linears (RangesFile) and an architecture's rules.
+func lower(g *qnn.Graph, fn *milspec.Function, weights io.ReaderAt, ranges map[string]Range, r rules, extra ...string) (p *Program, err error) {
 	block := fn.GetBlockSpecializations()[fn.GetOpset()]
 	if block == nil {
 		return nil, fmt.Errorf("qnnlower: the function has no block for opset %q", fn.GetOpset())
 	}
 	l := &lowerer{
-		g: g, weights: weights, ranges: ranges, rootDivide: rootDivide, rootDiv: map[string]bool{}, mlp: map[string]gatedMLP{}, taps: map[string]convTaps{}, made: map[string]*value{},
+		g: g, weights: weights, ranges: ranges, rootDivide: r.rootDivide, expFloor: r.expFloor, rootDiv: map[string]bool{}, mlp: map[string]gatedMLP{}, taps: map[string]convTaps{}, made: map[string]*value{},
 		vals: map[string]*value{}, consts: map[string]*milspec.Value{}, alias: map[string]string{}, formed: map[*qnn.Tensor]*value{},
 		outName: map[string]string{},
 		skip:    map[string]bool{}, silu: map[string]string{}, rms: map[string]rmsNorm{}, rmsGamma: map[string]rmsGamma{}, rotate: map[string]string{}, quant: map[string]*milspec.Operation{}, qw: map[string]*value{},
@@ -121,6 +127,9 @@ type lowerer struct {
 	formed     map[*qnn.Tensor]*value // values reshaped for a rowsForm, by their tensor
 	p          *Program
 	n          int // helper tensors made so far, for unique names
+
+	// expFloor lowers exp(x) as exp(max(x, -64)) (ExpFloor)
+	expFloor bool
 }
 
 type lowerError struct{ err error }
@@ -558,9 +567,10 @@ func (l *lowerer) op(op *milspec.Operation) {
 		emit(binaryOps[typ], nil, x.t, y.t)
 	case "exp", "sigmoid", "sin", "cos", "tanh", "relu", "sqrt", "abs":
 		x := l.in(op, "x")
-		if typ == "exp" && l.rootDivide {
+		if typ == "exp" && l.expFloor {
 			// exp(max(x, -64)), the same in fp16 (e^-17 is under its smallest value): the HTP's
-			// exp gave Inf for scores masked by -1e4 once they were large (gpt-oss's, RootDivide)
+			// exp gives NaN or Inf for x of about -1e4 and below, scores masked by -1e4 less
+			// their row's largest (ExpFloor)
 			c := l.tmp(name+"__floor", x.shape)
 			l.node("ElementWiseMaximum", nil, []*qnn.Tensor{x.t, l.tensor(name+"__min", qnn.TensorStatic, []int{1}, f16Bytes(-64))}, c)
 			emit(unaryOps[typ], nil, c)

@@ -55,7 +55,7 @@ func OpenPackage(b *qnn.Backend, path string, extra ...string) (*Model, error) {
 		ctx.Close()
 		return nil, err
 	}
-	p, err := lower(g, fn, f, ranges, rootDivideOf(m), extra...)
+	p, err := lower(g, fn, f, ranges, rulesOf(m), extra...)
 	if err != nil {
 		ctx.Close()
 		return nil, err
@@ -289,36 +289,55 @@ func graphConfigs() []qnn.HTPGraphConfig {
 
 // RootDivide are the architectures (the programs' metadata com.github.shibukawa.bonsaiai.arch)
 // whose norms' guard, x / (max|x| + c) (internal/llm/blocks: fp16's sums of squares), is lowered
-// as x · rsqrt(d) · rsqrt(d), and whose exps take max(x, -64). The HTP divides a program of 128 rows by the reciprocal of d, which
+// as x · rsqrt(d) · rsqrt(d). The HTP divides a program of 128 rows by the reciprocal of d, which
 // for gpt-oss-20b's residual (41540 on a prompt's first token, layer 6's experts' output) is
 // below fp16's normal range: the row became NaN, wrote NaN into the caches, and the answers were
 // tokens repeated (a Snapdragon X2 Plus; from about 20000 on, internal/qnn/qnnlower
-// TestPartsAgainstCPU BONSAIAI_TEST_QNN_PARTS_OUTLIER). Its attention's exps of scores masked by
-// -1e4 gave Inf once the scores were large (q and k of 4 and 20, BONSAIAI_TEST_QNN_PARTS_QK); the
-// same in fp16 with the floor. Other architectures' are lowered as they were, their compiled
-// programs unchanged.
+// TestPartsAgainstCPU BONSAIAI_TEST_QNN_PARTS_OUTLIER). Other architectures' are lowered as they
+// were, their compiled programs unchanged.
 var RootDivide = map[string]bool{"gptoss": true}
 
-// RootDividesAt reports whether the program at path is lowered with RootDivide: a program's
-// compile cache key takes it beside FormatVersion.
-func RootDividesAt(path string) bool {
+// ExpFloor are the architectures whose exps take max(x, -64), the same in fp16. The HTP's exp
+// gives NaN or Inf for x of about -1e4 and below (-9900, -10030 and -12000 all did; -5000 not):
+// the attention's scores masked by -1e4, less their row's largest, reach it once the scores are
+// large. gpt-oss's did (q and k of 4 and 20, BONSAIAI_TEST_QNN_PARTS_QK), and Gemma 4's, whose
+// scores are not scaled (its queries and keys normed instead): a row's l and o NaN, and the
+// answer with them (internal/llm/gemma4 TestQNNPaged, internal/qnn/qnnlower TestPartsAgainstCPU with BONSAIAI_TEST_QNN_PARTS_INPUTS).
+// Other architectures' are lowered as they were, their compiled programs unchanged.
+var ExpFloor = map[string]bool{"gptoss": true, "gemma4": true}
+
+// archTitles are the titles (llm.Arch.Title) the descriptions of the programs without weights
+// (attention, mass) begin with, by the architecture: those programs have no metadata.
+var archTitles = map[string]string{"gptoss": "gpt-oss ", "gemma4": "Gemma 4 "}
+
+// RulesKey is what the compile cache key of the program at path takes beside FormatVersion for
+// its architecture's rules (RootDivide, ExpFloor): "" for the others, whose keys stay as they
+// were, and "rootdivide" for gpt-oss's as before ExpFloor was apart from it.
+func RulesKey(path string) string {
 	m, err := mlpackage.ReadModel(path)
-	return err == nil && rootDivideOf(m)
+	if err != nil {
+		return ""
+	}
+	switch r := rulesOf(m); {
+	case r.rootDivide:
+		return "rootdivide"
+	case r.expFloor:
+		return "expfloor"
+	}
+	return ""
 }
 
-// rootDivideTitles are the titles (llm.Arch.Title) the descriptions of the programs without weights
-// of RootDivide's architectures begin with: their attention and mass programs have no metadata.
-var rootDivideTitles = []string{"gpt-oss "}
-
-func rootDivideOf(m *mlspec.Model) bool {
+// rulesOf is the rules of the architecture of m, by its metadata or, for a program without
+// weights, its description's title.
+func rulesOf(m *mlspec.Model) rules {
 	md := m.GetDescription().GetMetadata()
-	if RootDivide[md.GetUserDefined()["com.github.shibukawa.bonsaiai.arch"]] {
-		return true
-	}
-	for _, t := range rootDivideTitles {
-		if strings.HasPrefix(md.GetShortDescription(), t) {
-			return true
+	arch := md.GetUserDefined()["com.github.shibukawa.bonsaiai.arch"]
+	if arch == "" {
+		for a, t := range archTitles {
+			if strings.HasPrefix(md.GetShortDescription(), t) {
+				arch = a
+			}
 		}
 	}
-	return false
+	return rules{rootDivide: RootDivide[arch], expFloor: ExpFloor[arch]}
 }
