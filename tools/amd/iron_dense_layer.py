@@ -502,17 +502,17 @@ def dense_step_operator(
                 first = bound(self, "kfirst_slide")
                 rep = bound(self, "nkv_slide_1")
                 nblocks = (win + TOK - 1) // TOK
-                kfs = [self.h_in.fill(TAP((self.kvn,), (l // cols_per_kv) * d, [nblocks, TOK, 2, d // 2], [TOK * row, row, d // 2, 1]), lane=l, source=self.K_cache, offset_parameter=first, repeat_parameter=rep, wait=True, managed=False) for l in active_lanes]
+                kfs = [self.h_in.fill(TAP((self.kvn,), (l // cols_per_kv) * d, [nblocks, TOK, d], [TOK * row, row, 1]), lane=l, source=self.K_cache, offset_parameter=first, repeat_parameter=rep, wait=True, managed=False) for l in active_lanes]
                 for f in kfs:
                     f.await_()
-                vfs = [self.h_in.fill(TAP((self.kvn,), (l // cols_per_kv) * d, [nblocks, TOK, 2, d // 2], [TOK * row, row, d // 2, 1]), lane=l, source=self.V_cache, offset_parameter=first, repeat_parameter=rep, wait=True, managed=False) for l in active_lanes]
+                vfs = [self.h_in.fill(TAP((self.kvn,), (l // cols_per_kv) * d, [nblocks, TOK, d], [TOK * row, row, 1]), lane=l, source=self.V_cache, offset_parameter=first, repeat_parameter=rep, wait=True, managed=False) for l in active_lanes]
             else:
                 max_chunks = max(1, (self.kvn // row) // TOK)
                 rep = bound(self, "nkv_full_1")
-                kfs = [self.h_in.fill(TAP((self.kvn,), (l // cols_per_kv) * d, [max_chunks, TOK, 2, d // 2], [TOK * row, row, d // 2, 1]), lane=l, source=self.K_cache, repeat_parameter=rep, wait=True, managed=False) for l in active_lanes]
+                kfs = [self.h_in.fill(TAP((self.kvn,), (l // cols_per_kv) * d, [max_chunks, TOK, d], [TOK * row, row, 1]), lane=l, source=self.K_cache, repeat_parameter=rep, wait=True, managed=False) for l in active_lanes]
                 for f in kfs:
                     f.await_()
-                vfs = [self.h_in.fill(TAP((self.kvn,), (l // cols_per_kv) * d, [max_chunks, TOK, 2, d // 2], [TOK * row, row, d // 2, 1]), lane=l, source=self.V_cache, repeat_parameter=rep, wait=True, managed=False) for l in active_lanes]
+                vfs = [self.h_in.fill(TAP((self.kvn,), (l // cols_per_kv) * d, [max_chunks, TOK, d], [TOK * row, row, 1]), lane=l, source=self.V_cache, repeat_parameter=rep, wait=True, managed=False) for l in active_lanes]
             for f in (*vfs, *att_drains):
                 f.await_()
 

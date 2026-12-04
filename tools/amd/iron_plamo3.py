@@ -235,12 +235,15 @@ class Plamo3(CausalLM):
             lin.weight = iron_q4.q_param(np.asarray(lin.weight, np.float32), fmt)
 
         c = self.config
+        q_per_kv = c.num_attention_heads // c.num_key_value_heads
+        q_chunks = 1 if q_per_kv == 2 else -(-q_per_kv // 4)
         fuse = (
             attn in ("q4", "q8")
             and c.hidden_size % 512 == 0
             and c.intermediate_size % 512 == 0
             and c.head_dim == 128
             and c.num_key_value_heads in (2, 4, 8)
+            and q_chunks * c.max_seq_len <= 8192
             and all(l.cache.ring is None for l in self.model.layers)
         )
         if fuse:
@@ -338,13 +341,9 @@ class Plamo3(CausalLM):
         call.embeddings = x
         pos = call.position
         row = c.num_key_value_heads * c.head_dim
-        kvn = int(np.prod(layers[0].cache.keys.shape))
-        angn = int(np.prod(layers[0].rope.table.shape))
         head_w = self.lm_head.weight.reshape(-1, hb)
         dummy_b = iron.param(np.zeros((c.num_attention_heads * c.head_dim + 2 * c.num_key_value_heads * c.head_dim,), bfloat16))
         common = dict(
-            kvn=kvn,
-            angn=angn,
             eps=c.eps,
             kw=pos * row,
             apos=pos * c.head_dim,
@@ -360,6 +359,8 @@ class Plamo3(CausalLM):
         yh = None
         for l, layer in enumerate(layers):
             a, mlp = layer.self_attn, layer.mlp
+            kvn = int(np.prod(layer.cache.keys.shape))
+            angn = int(np.prod(layer.rope.table.shape))
             phases = dl.PH_QKV | dl.PH_ATT | dl.PH_OUT | dl.PH_GLU | dl.PH_DOWN
             if l == len(layers) - 1:
                 phases |= dl.PH_H
@@ -384,6 +385,8 @@ class Plamo3(CausalLM):
                 layer.rope.table.reshape(angn),
                 layer.cache.keys.reshape(kvn),
                 layer.cache.values.reshape(kvn),
+                kvn=kvn,
+                angn=angn,
                 phases=phases,
                 embed_only=(l == 0),
                 sliding=(not c.full(l)),
