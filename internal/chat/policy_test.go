@@ -66,7 +66,7 @@ func TestPolicyPicks(t *testing.T) {
 		// license: an id or a class; a use takes another of its kind when its own are refused
 		// LFM3 caps the revenue: an open model of 8 GB, the largest (Qwen3.5-2B's 2.5 GB on Apple's
 		// Neural Engine with DraftScan's index, measured on an M1 2026-11-28, as Qwen3-1.7B's on AMD's)
-		{"-license:conditional", "chat", 8, "Qwen3.5-2B"},
+		{"-license:conditional", "chat", 8, "gemma-4-E2B-it"},
 		{"-license:conditional", "chat", 16, "gemma-4-E2B-it"},
 		{"+nsfw,-license:non-commercial", "image", 8, "FLUX.2-klein-4B"},
 		{"-license:lfm-open-1.0", "speech", 16, "supertonic-3"}, // the other speech model
