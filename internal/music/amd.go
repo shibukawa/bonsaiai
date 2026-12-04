@@ -45,10 +45,10 @@ func AMDWhole(dir string) bool {
 // directory), converted where it is converted on Core AI too: the checkpoint's tensors, MusicCoCa's
 // host models as part files, the SentencePiece model, the text encoder's table and the music
 // encoder's patches (written by building their programs, which are dropped).
-func writeAMDBundle(repo, out string) error {
+func writeAMDBundle(repo, checkpoint, out string) error {
 	at := func(f string) string { return filepath.Join(repo, filepath.FromSlash(f)) }
 	b := amdBundle(out)
-	if err := writeHost(at(Files[0]), b["host"]); err != nil {
+	if err := writeHost(at(checkpoint), b["host"]); err != nil {
 		return err
 	}
 	for key, f := range map[string]string{"mapper": TextFiles[1], "quantizer": TextFiles[2], "audio-preprocessor": AudioStyleFiles[0]} {
@@ -137,8 +137,12 @@ func PrepareAMD(ctx context.Context, m chat.Model, log io.Writer) (string, error
 		}
 		fmt.Fprintf(log, "%s: no export of SpectroStream's decoder for AMD's NPU here or in the sources; exporting it with IRON\n", m.Name)
 		// the checkpoint AMDTool reads, and what the host reads beside it (writeAMDBundle)
+		all := Setup{Name: m.Name, Text: true, AudioStyle: true, Encoder: true}
+		if all.Checkpoint() == "" {
+			return fmt.Errorf("music: models.yaml gives model %s no files: checkpoint (its checkpoint in %s)", m.Name, m.Repo)
+		}
 		var want []chat.File
-		for _, f := range (Setup{Text: true, AudioStyle: true, Encoder: true}).files() {
+		for _, f := range all.files() {
 			want = append(want, chat.File{Repo: m.Repo, Name: f})
 		}
 		if err := chat.FetchFiles(ctx, want, log); err != nil {
@@ -147,7 +151,7 @@ func PrepareAMD(ctx context.Context, m chat.Model, log io.Writer) (string, error
 		if err := chat.RunAMDRecipe(ctx, python, m, chat.InVar(chat.RepoDir(m.Repo)), out, log, AMDTool); err != nil {
 			return err
 		}
-		return writeAMDBundle(chat.RepoDir(m.Repo), out)
+		return writeAMDBundle(chat.RepoDir(m.Repo), all.Checkpoint(), out)
 	})
 	if err != nil {
 		return "", err

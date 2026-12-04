@@ -140,7 +140,7 @@ func PrepareDevice(ctx context.Context, s Setup) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := fetchCheckpoint(ctx, s.Repo, dout, log); err != nil {
+	if err := fetchCheckpoint(ctx, s.Name, dout, log); err != nil {
 		return "", err
 	}
 	fmt.Fprintf(log, "converting %s (the edits of a reference of the picture's size): a minute; their first edit then compiles them on the device\n", filepath.Base(dout))

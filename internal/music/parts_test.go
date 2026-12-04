@@ -45,11 +45,17 @@ func TestPlannedPrograms(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Errorf("Core ML %q, want %q", got, want)
 	}
-	// on Core AI a run reads no checkpoint: its exports hold what it had
-	if f := PlannedFiles(Setup{Backend: llm.BackendCoreAI}, false); slices.Contains(f, Files[0]) {
+	// on Core AI a run reads no checkpoint (models.yaml's file of the model): its exports hold
+	// what it had
+	ai := Setup{Name: "magenta-realtime-2-small", Backend: llm.BackendCoreAI}
+	ckpt := ai.Checkpoint()
+	if ckpt != "checkpoints/mrt2_small.safetensors" {
+		t.Fatalf("the checkpoint %q, want models.yaml's file", ckpt)
+	}
+	if f := PlannedFiles(ai, false); slices.Contains(f, ckpt) {
 		t.Errorf("run files %q hold the checkpoint", f)
 	}
-	if f := PlannedFiles(Setup{Backend: llm.BackendCoreAI}, true); !slices.Contains(f, Files[0]) {
+	if f := PlannedFiles(ai, true); !slices.Contains(f, ckpt) {
 		t.Errorf("conversion files %q lack the checkpoint", f)
 	}
 }

@@ -38,7 +38,11 @@ func init() {
 	})})
 	Register(&Preparer{Name: "faces", Kinds: []chat.Kind{chat.KindFace}, Targets: amd, Prepare: onAMDNPU(func(e airole.PrepareEnv, f *airole.Files) error {
 		dir, err := handMade(e, "iron_yunet.py", func() (string, error) {
-			return chat.Fetch(e.Ctx, e.Model.Source(), "face_detection_yunet_2023mar.onnx", e.Log)
+			name, err := chat.RepoFile(e.Model, "model")
+			if err != nil {
+				return "", err
+			}
+			return chat.Fetch(e.Ctx, e.Model.Source(), name, e.Log)
 		}, nil)
 		f.Set("export", dir)
 		return err

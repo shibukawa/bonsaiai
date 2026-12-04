@@ -130,9 +130,9 @@ func partsKlein(e airole.PrepareEnv, edit bool) ([]airole.Part, error) {
 	parts := chat.ExportParts(ctx, out)
 	if parts == nil {
 		// in no source: converted here from the checkpoint, its programs known once it is
-		var files []chat.File
-		for _, name := range flux2klein.Files {
-			files = append(files, chat.File{Repo: e.Base.Repo, Name: name})
+		files, err := chat.RepoFiles(ctx, e.Base.Name, "coreai")
+		if err != nil {
+			return nil, err
 		}
 		return chat.InputParts(ctx, files), nil
 	}

@@ -247,6 +247,12 @@ type modelEntry struct {
 	// File is the model's checkpoint file in a repository that holds several models (Anima's
 	// split_files/diffusion_models/anima-turbo-v1.2.safetensors: the file's name).
 	File *string `yaml:"file"`
+	// Files are the files of the model's repository the code reads by name, by what reads them:
+	// the target a conversion is for (coreai, amd: FLUX.2 klein's and FLUX.3 klein's DiT differ),
+	// or a role the code names (checkpoint: magenta's; model: YuNet's, SwiftF0's ONNX file). What
+	// a new release or size changes, not the code; no key of a conversion takes them (file does).
+	// A file over another changes the targets and roles it names.
+	Files *map[string][]string `yaml:"files"`
 	// With are the other repositories the model reads, by role (detector:
 	// hf:PaddlePaddle/PP-OCRv6_small_det_onnx@REV): each an hf:OWNER/NAME, pinned or not. Their
 	// files' sha256 are under ROLE/FILE.
@@ -634,6 +640,11 @@ func merge(dst, src *modelEntry) {
 		}
 		defer func() { dst.Exports = &m }()
 	}
+	if src.Files != nil && dst.Files != nil {
+		m := maps.Clone(*dst.Files)
+		maps.Copy(m, *src.Files)
+		defer func() { dst.Files = &m }()
+	}
 	if src.Recipe != nil && dst.Recipe != nil {
 		r := recipe.MergeModel(*dst.Recipe, *src.Recipe)
 		defer func() { dst.Recipe = &r }()
@@ -835,7 +846,7 @@ func (t *table) resolve(name string, seen []string) (*modelEntry, error) {
 		out.Variants = &vs
 	}
 	merge(&out, &modelEntry{Family: e.Family, Tag: e.Tag, Kind: e.Kind, From: e.From, Arch: e.Arch, Machine: e.Machine,
-		Memory: e.Memory, Bytes: e.Bytes, Disk: e.Disk, Features: e.Features, NoThink: e.NoThink, About: e.About, SHA256: e.SHA256, Device: e.Device, ExpertsCore: e.ExpertsCore, File: e.File, With: e.With,
+		Memory: e.Memory, Bytes: e.Bytes, Disk: e.Disk, Features: e.Features, NoThink: e.NoThink, About: e.About, SHA256: e.SHA256, Device: e.Device, ExpertsCore: e.ExpertsCore, File: e.File, Files: e.Files, With: e.With,
 		License: e.License, Content: e.Content, RunEntry: e.RunEntry, Variants: e.Variants, NotOn: e.NotOn,
 		Settings: e.Settings, Programs: e.Programs})
 	return &out, nil
@@ -853,6 +864,9 @@ func toModel(name string, e *modelEntry) (Model, error) {
 	m.Family, m.Tag, m.About, m.Arch, m.File = get(e.Family), get(e.Tag), get(e.About), get(e.Arch), get(e.File)
 	if e.ExpertsCore != nil {
 		m.ExpertsCore = *e.ExpertsCore
+	}
+	if e.Files != nil {
+		m.RepoFiles = maps.Clone(*e.Files)
 	}
 	if e.License != nil {
 		m.License = *e.License

@@ -436,7 +436,11 @@ func partsFaces(e airole.PrepareEnv) ([]airole.Part, error) {
 		return chat.AMDNamedParts(e.Ctx, e.Base, chat.AMDPictureNames(e.Base, 0)), nil
 	}
 	ctx := chat.WithModel(e.Ctx, m)
-	files := chat.InputParts(ctx, []chat.File{{Repo: m.Source(), Name: imagedev.YuNetFile}})
+	onnx, err := chat.RepoFile(m, "model")
+	if err != nil {
+		return nil, err
+	}
+	files := chat.InputParts(ctx, []chat.File{{Repo: m.Source(), Name: onnx}})
 	dir := modelDir(e.Base)
 	programs := func(backend string, cpu bool) (parts []airole.Part, built bool, err error) {
 		for _, sz := range face.CPUSizes {

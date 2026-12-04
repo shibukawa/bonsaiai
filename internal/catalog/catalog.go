@@ -150,6 +150,9 @@ type Model struct {
 	// File is the model's checkpoint file in a repository that holds several models (Anima's
 	// diffusion models: anima-turbo-v1.2.safetensors), "" when the repository is the one model.
 	File string
+	// RepoFiles are the files of its repository the code reads by name, by target or role
+	// (models.yaml files: coreai, amd; checkpoint, model): FilesFor.
+	RepoFiles map[string][]string
 	// With are the other repositories the model reads, by role (an OCR's detector): OWNER/NAME
 	// or OWNER/NAME@REVISION as fetch takes them. Their files' sha256 are SHA256's ROLE/FILE.
 	With map[string]string
@@ -174,6 +177,16 @@ type Model struct {
 
 // DirName is the model's directory in the models' directory: its repository's name, so that
 // models of one repository (LFM3-Audio-2B and its speech) share the download.
+// FilesFor are the files of the model's repository of target or role (models.yaml files), an
+// error naming the model when the definitions give none: a new release or size of a model
+// changes them there, not in the code.
+func (m Model) FilesFor(target string) ([]string, error) {
+	if fs := m.RepoFiles[target]; len(fs) > 0 {
+		return fs, nil
+	}
+	return nil, fmt.Errorf("model %s: models.yaml gives no files: %s (the files of its repository the code reads for %s)", m.Name, target, target)
+}
+
 func (m Model) DirName() string {
 	if m.Repo == "" {
 		return m.Name

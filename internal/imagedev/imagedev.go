@@ -249,6 +249,3 @@ func AMDFirstRunExport(ctx context.Context, m chat.Model, flag string, interp bo
 // does (chat.DefinedDevice): what the roles of pictures pass as a command's --device. "" when it
 // gives none, or not for every NPU.
 func DeviceFlag(m chat.Model) string { return chat.DefinedDevice(m) }
-
-// YuNetFile is the ONNX file of YuNet's repository (opencv/face_detection_yunet).
-const YuNetFile = "face_detection_yunet_2023mar.onnx"

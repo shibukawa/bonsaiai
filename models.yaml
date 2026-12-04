@@ -666,6 +666,8 @@ models:
     # lars76/swift-f0 0.3.0's swift_f0/model.onnx (MIT), byte for byte (sha256), from a mirror on
     # Hugging Face: the project publishes it on GitHub and PyPI only
     from: hf:aaatmy/swift-f0-onnx@7877fbaad8ea5dbe0fac0edc4b2703cbea381c14
+    # the ONNX file the code converts (sha256 below pins the graph whose initializers the code names)
+    files: {model: [model.onnx]}
     exports:
       coreai:
         model: swiftf0-r3-fp16-t1896.coreai/v5 sha256:4384282adc02b845de8e4fa8001af9867e8d105fc13c14be9517e8d93fb6086b
@@ -855,6 +857,8 @@ models:
     # Google DeepMind's Magenta RealTime 2 (code Apache-2.0, weights CC-BY 4.0: credit "Magenta
     # RealTime 2 by Google DeepMind" where the music is used)
     from: hf:google/magenta-realtime-2@010aa0dcb0dfd27b24f0ad07b4dad63e8f9521cc
+    # its checkpoint (the depthformer of its size, SpectroStream's decoder and quantizer); MusicCoCa and SpectroStream's encoder are every size's
+    files: {checkpoint: [checkpoints/mrt2_small.safetensors]}
     exports:
       amd-xdna2:
         magenta-realtime-2-small.amd-npu2: v3 sha256:0e97be6f90e5dc434a78b39105ee3eedd1bce1dff3b11be20d8c0012a4891b89
@@ -1089,6 +1093,31 @@ models:
     tag: 4b
     kind: image
     from: hf:black-forest-labs/FLUX.2-klein-4B
+    # the files of the repository a conversion reads, by target (the code names none: a new release changes them here)
+    files:
+      coreai:
+        - transformer/config.json
+        - transformer/diffusion_pytorch_model.safetensors
+        - scheduler/scheduler_config.json
+        - text_encoder/config.json
+        - text_encoder/model.safetensors.index.json
+        - text_encoder/model-00001-of-00002.safetensors
+        - text_encoder/model-00002-of-00002.safetensors
+        - tokenizer/tokenizer.json
+        - vae/config.json
+        - vae/diffusion_pytorch_model.safetensors
+      amd:
+        - transformer/config.json
+        - transformer/diffusion_pytorch_model.safetensors
+        - scheduler/scheduler_config.json
+        - text_encoder/config.json
+        - text_encoder/model.safetensors.index.json
+        - text_encoder/model-00001-of-00002.safetensors
+        - text_encoder/model-00002-of-00002.safetensors
+        - tokenizer/tokenizer.json
+        - vae/config.json
+        - vae/diffusion_pytorch_model.safetensors
+        - model_index.json
     exports:
       amd-xdna2:
         flux.2-klein-4b.amd-npu2: v3 sha256:9a58f43adffdde6966898285134a9205e85e9ba27525d3a832b8b0303845984e
@@ -1185,6 +1214,30 @@ models:
     tag: klein
     kind: image
     from: hf:black-forest-labs/flux-3-image-klein
+    # the files of the repository a conversion reads, by target (the code names none: a new release changes them here)
+    files:
+      coreai:
+        - transformer/config.json
+        - transformer/diffusion_pytorch_model.safetensors.index.json
+        - transformer/diffusion_pytorch_model-00001-of-00002.safetensors
+        - transformer/diffusion_pytorch_model-00002-of-00002.safetensors
+        - text_encoder/config.json
+        - text_encoder/tokenizer.json
+        - text_encoder/model.safetensors.index.json
+        - text_encoder/model-00001-of-00002.safetensors
+        - text_encoder/model-00002-of-00002.safetensors
+        - vae/config.json
+        - vae/diffusion_pytorch_model.safetensors
+      amd:
+        - transformer/config.json
+        - model.safetensors
+        - text_encoder/config.json
+        - text_encoder/tokenizer.json
+        - text_encoder/model.safetensors.index.json
+        - text_encoder/model-00001-of-00002.safetensors
+        - text_encoder/model-00002-of-00002.safetensors
+        - vae/config.json
+        - vae/diffusion_pytorch_model.safetensors
     exports:
       amd-xdna2:
         flux-3-image-klein.amd-npu2: v3 sha256:1056ef429137901b7c54d9cae30a5797054c174c521388f3890a68edffffefb8
@@ -1252,6 +1305,61 @@ models:
     tag: 0.2-design
     kind: image
     from: hf:inclusionAI/Ming-Image-0.2-Design@3538f4c311cf8f5256d631ddb7f47793f741aa2e
+    # the files of the repository a conversion reads, by target (the code names none: a new release changes them here)
+    files:
+      coreai:
+        - mllm/config.json
+        - mllm/model.safetensors.index.json
+        - mllm/tokenizer.json
+        - mllm/tokenizer_config.json
+        - mllm/special_tokens_map.json
+        - mlp/config.json
+        - mlp/model.safetensors
+        - transformer/config.json
+        - transformer/diffusion_pytorch_model.safetensors.index.json
+        - connector/config.json
+        - connector/model.safetensors.index.json
+        - connector/model-00001-of-00002.safetensors
+        - connector/model-00002-of-00002.safetensors
+        - vae/config.json
+        - vae/diffusion_pytorch_model.safetensors
+        - scheduler/scheduler_config.json
+        - mllm/model-00001-of-00007.safetensors
+        - mllm/model-00002-of-00007.safetensors
+        - mllm/model-00003-of-00007.safetensors
+        - mllm/model-00004-of-00007.safetensors
+        - mllm/model-00005-of-00007.safetensors
+        - mllm/model-00006-of-00007.safetensors
+        - mllm/model-00007-of-00007.safetensors
+        - transformer/diffusion_pytorch_model-00001-of-00005.safetensors
+        - transformer/diffusion_pytorch_model-00002-of-00005.safetensors
+        - transformer/diffusion_pytorch_model-00003-of-00005.safetensors
+        - transformer/diffusion_pytorch_model-00004-of-00005.safetensors
+        - transformer/diffusion_pytorch_model-00005-of-00005.safetensors
+      amd:
+        - mllm/config.json
+        - mllm/model.safetensors.index.json
+        - mllm/model-00001-of-00007.safetensors
+        - mllm/model-00002-of-00007.safetensors
+        - mllm/model-00003-of-00007.safetensors
+        - mllm/model-00004-of-00007.safetensors
+        - mllm/model-00005-of-00007.safetensors
+        - mllm/model-00006-of-00007.safetensors
+        - mllm/model-00007-of-00007.safetensors
+        - mllm/tokenizer.json
+        - mllm/tokenizer_config.json
+        - mllm/special_tokens_map.json
+        - transformer/config.json
+        - transformer/diffusion_pytorch_model.safetensors.index.json
+        - transformer/diffusion_pytorch_model-00001-of-00005.safetensors
+        - transformer/diffusion_pytorch_model-00002-of-00005.safetensors
+        - transformer/diffusion_pytorch_model-00003-of-00005.safetensors
+        - transformer/diffusion_pytorch_model-00004-of-00005.safetensors
+        - transformer/diffusion_pytorch_model-00005-of-00005.safetensors
+        - vae/config.json
+        - vae/diffusion_pytorch_model.safetensors
+        - mlp/config.json
+        - mlp/model.safetensors
     exports:
       amd-xdna2:
         ming-image-0.2-design.amd-npu2: v4 sha256:334cf6bae73d1c4c58e791b5b0c32cf7beeb2854deea0817b02c3c300220f669
@@ -1513,6 +1621,8 @@ models:
     tag: 2023mar
     kind: face-detect
     from: hf:opencv/face_detection_yunet
+    # the ONNX file of the repository the code converts (a new release: its name here)
+    files: {model: [face_detection_yunet_2023mar.onnx]}
     exports:
       amd-xdna2:
         yunet.amd-npu2: v2 sha256:9b248bde9dc8bba520f77ac36082eb6818ca1b1fad5cc926599494432df393b2

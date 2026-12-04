@@ -126,6 +126,15 @@ models:
     sha256:
       inference.onnx: 5435fd74...
       detector/inference.onnx: d73e0058...   # with のリポジトリのファイルは 役割/ファイル名
+  FLUX.2-klein-4B:
+    from: hf:black-forest-labs/FLUX.2-klein-4B
+    # コードが名前で読むリポジトリのファイル。変換の対象 (coreai, amd) か、コードの言う役割
+    # (checkpoint: magenta、model: YuNet と SwiftF0 の ONNX) ごと。新しいリリースや大きさ (別の
+    # シャード、別のチェックポイント) はここを変えるだけ。どの変換の鍵にも入らない (file は入る)。
+    # 利用者のファイルは名指した対象と役割だけを変える
+    files:
+      coreai: [transformer/config.json, transformer/diffusion_pytorch_model.safetensors, ...]
+      amd: [..., model_index.json]
   # ...
 
 # 用途ごとのおすすめ (MODEL.md の行)。machine は MODEL.md の列 (GB)

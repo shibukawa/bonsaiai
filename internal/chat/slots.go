@@ -178,3 +178,34 @@ func ModelIn(ctx context.Context) (Model, bool) {
 	m, ok := ctx.Value(modelKey{}).(Model)
 	return m, ok
 }
+
+// RepoFile is the file of model m's repository of role, whose files: ROLE names one (YuNet's,
+// SwiftF0's model: the ONNX file the code reads).
+func RepoFile(m Model, role string) (string, error) {
+	fs, err := m.FilesFor(role)
+	if err != nil {
+		return "", err
+	}
+	return fs[0], nil
+}
+
+// RepoFiles are the files of the repository of model name a conversion for target reads
+// (models.yaml files: Model.FilesFor): of the model ctx is for (WithModel), else of the
+// definitions' model of that name.
+func RepoFiles(ctx context.Context, name, target string) ([]File, error) {
+	m, ok := ModelIn(ctx)
+	if !ok || m.Name != name {
+		if m, ok = Lookup(name); !ok {
+			return nil, fmt.Errorf("chat: %s is no model of the definitions (models.yaml files: the files a conversion reads)", name)
+		}
+	}
+	names, err := m.FilesFor(target)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]File, len(names))
+	for i, n := range names {
+		out[i] = File{Repo: m.Source(), Name: n}
+	}
+	return out, nil
+}

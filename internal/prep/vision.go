@@ -35,7 +35,11 @@ func init() {
 	// face-detect: YuNet's program of each size (face.CPUSizes), converted as a picture first
 	// takes it
 	Register(&Preparer{Name: "faces", Kinds: []chat.Kind{chat.KindFace}, Prepare: coreAIOnly(func(e airole.PrepareEnv, f *airole.Files) error {
-		path, err := chat.Fetch(e.Ctx, e.Model.Source(), "face_detection_yunet_2023mar.onnx", e.Log)
+		name, err := chat.RepoFile(e.Model, "model")
+		if err != nil {
+			return err
+		}
+		path, err := chat.Fetch(e.Ctx, e.Model.Source(), name, e.Log)
 		if err != nil {
 			return err
 		}

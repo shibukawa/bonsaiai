@@ -24,11 +24,11 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/safetensors"
 )
 
-// The files of google/magenta-realtime-2 the small model needs: the checkpoint (the
-// depthformer and SpectroStream's decoder and quantizer), MusicCoCa's text side (TextFiles), its
-// audio side (AudioStyleFiles) and SpectroStream's encoder (EncoderFiles).
+// The files of google/magenta-realtime-2 a model needs beside its checkpoint (models.yaml file:
+// the depthformer of its size and SpectroStream's decoder and quantizer, Setup.Checkpoint):
+// MusicCoCa's text side (TextFiles), its audio side (AudioStyleFiles) and SpectroStream's encoder
+// (EncoderFiles), which every size shares.
 var (
-	Files     = []string{"checkpoints/mrt2_small.safetensors"}
 	TextFiles = []string{
 		"resources/musiccoca/text_encoder.tflite",
 		"resources/musiccoca/mapper.tflite",
@@ -41,10 +41,10 @@ var (
 		"resources/musiccoca/pretrained_vector_quantizer.tflite",
 	}
 	EncoderFiles = []string{"resources/spectrostream/encoder.safetensors"}
-	// convertOnly are the files only a conversion reads: the checkpoint (whose tensors the host
-	// reads are in the language model's Core AI export, HostFile), MusicCoCa's encoders and
-	// SpectroStream's encoder, which their programs hold
-	convertOnly = []string{Files[0], TextFiles[0], AudioStyleFiles[1], EncoderFiles[0]}
+	// convertOnly are the files beside the checkpoint only a conversion reads (the checkpoint
+	// too: Setup.convertOnly): MusicCoCa's encoders and SpectroStream's encoder, which their
+	// programs hold
+	convertOnly = []string{TextFiles[0], AudioStyleFiles[1], EncoderFiles[0]}
 	// textExportFiles and musicExportFiles are the files a run reads that MusicCoCa's Core AI
 	// exports hold beside their programs, converted (hostPart): the TensorFlow Lite models the
 	// host runs (the text side's mapper and quantizer, the music side's audio preprocessor and
@@ -142,8 +142,28 @@ type Paths struct {
 	IronDecoder string
 }
 
+// Checkpoint is the model's checkpoint in its repository (models.yaml files: checkpoint of model
+// s.Name: checkpoints/mrt2_small.safetensors), "" when the definitions give none.
+func (s Setup) Checkpoint() string {
+	if m, ok := chat.Lookup(s.Name); ok {
+		if fs, err := m.FilesFor("checkpoint"); err == nil {
+			return fs[0]
+		}
+	}
+	return ""
+}
+
+// convertOnly reports whether file is one only a conversion reads: the checkpoint (whose tensors
+// the host reads are in the language model's Core AI export, HostFile) and convertOnly's.
+func (s Setup) convertOnly(file string) bool {
+	return file == s.Checkpoint() || slices.Contains(convertOnly, file)
+}
+
 func (s Setup) files() []string {
-	files := slices.Clone(Files)
+	var files []string
+	if c := s.Checkpoint(); c != "" {
+		files = append(files, c)
+	}
 	add := func(fs []string) {
 		for _, f := range fs {
 			if !slices.Contains(files, f) {
@@ -200,13 +220,17 @@ func prepare(ctx context.Context, s Setup) (Paths, error) {
 	}
 	src := chat.RepoDir(s.Repo)
 	at := func(f string) string { return filepath.Join(src, filepath.FromSlash(f)) }
-	p := Paths{Dir: s.Dir, Checkpoint: at(Files[0])}
+	ckpt := s.Checkpoint()
+	if ckpt == "" {
+		return Paths{}, fmt.Errorf("music: models.yaml gives model %s no files: checkpoint (its checkpoint in %s)", s.Name, s.Repo)
+	}
+	p := Paths{Dir: s.Dir, Checkpoint: at(ckpt)}
 	coreai := s.Backend == llm.BackendCoreAI
 	// the files: those a run reads now, the others before converting
 	fetch := func(all bool) error {
 		var want []chat.File
 		for _, f := range s.files() {
-			if all || !coreai || !slices.Contains(convertOnly, f) && !exportHeld(f) {
+			if all || !coreai || !s.convertOnly(f) && !exportHeld(f) {
 				want = append(want, chat.File{Repo: s.Repo, Name: f})
 			}
 		}

@@ -25,23 +25,6 @@ import (
 // 1088 rows, not 2048)
 const ExportVersion = 4
 
-// Files are the files of the repository Convert reads (models.yaml pins the large ones' sha256).
-var Files = func() []string {
-	out := []string{"mllm/config.json", "mllm/model.safetensors.index.json", "mllm/tokenizer.json", "mllm/tokenizer_config.json",
-		"mllm/special_tokens_map.json", "mlp/config.json", "mlp/model.safetensors",
-		"transformer/config.json", "transformer/diffusion_pytorch_model.safetensors.index.json",
-		"connector/config.json", "connector/model.safetensors.index.json",
-		"connector/model-00001-of-00002.safetensors", "connector/model-00002-of-00002.safetensors",
-		"vae/config.json", "vae/diffusion_pytorch_model.safetensors", "scheduler/scheduler_config.json"}
-	for i := 1; i <= 7; i++ {
-		out = append(out, fmt.Sprintf("mllm/model-%05d-of-00007.safetensors", i))
-	}
-	for i := 1; i <= 5; i++ {
-		out = append(out, fmt.Sprintf("transformer/diffusion_pytorch_model-%05d-of-00005.safetensors", i))
-	}
-	return out
-}()
-
 // ConvertOptions select what Convert writes.
 type ConvertOptions struct {
 	Text  TextOptions
@@ -236,9 +219,9 @@ func Prepare(ctx context.Context, s Setup) (string, error) {
 			return out, nil
 		}
 	}
-	var want []chat.File
-	for _, f := range Files {
-		want = append(want, chat.File{Repo: s.Repo, Name: f})
+	want, err := chat.RepoFiles(ctx, s.Name, "coreai")
+	if err != nil {
+		return "", err
 	}
 	if err := chat.FetchFiles(ctx, want, log); err != nil {
 		return "", err

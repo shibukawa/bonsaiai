@@ -20,9 +20,13 @@ import (
 
 // partsPitch are the pitch's parts (convertedParts).
 func partsPitch(e airole.PrepareEnv) ([]airole.Part, error) {
+	onnx, err := chat.RepoFile(e.Model, pitch.Role) // models.yaml files: model
+	if err != nil {
+		return nil, err
+	}
 	return convertedParts(e, func(backend string) (string, error) {
 		return pitch.ProgramStem(e.Ctx, pitch.Setup{Dir: e.Dir, Backend: backend})
-	}, pitch.ModelFile, pitch.FrontPart)
+	}, onnx, pitch.FrontPart)
 }
 
 // partsNotes are the notes' parts (convertedParts).

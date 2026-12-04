@@ -40,10 +40,6 @@ const (
 	silencePeak = 1e-3
 )
 
-// ModelSHA256 is the model.onnx of swift-f0 0.3.0 (commit d1ba77f), whose initializers the
-// names below are of.
-const ModelSHA256 = "6385e8c2ebc3872e82c9ff5946228de44cd3be77a750ea53698b7dbfe94b0a22"
-
 // transform is one of the three spectrograms: the window's length and the names of its window,
 // and of the indices and values of its filter bank, scattered into a (N/2+1, 128) matrix.
 type transform struct {

@@ -69,9 +69,9 @@ func partsFlux3(e airole.PrepareEnv) ([]airole.Part, error) {
 			break // the pinned export in no source: converted here
 		}
 	}
-	var files []chat.File
-	for _, name := range flux3klein.Files {
-		files = append(files, chat.File{Repo: e.Base.Repo, Name: name})
+	files, err := chat.RepoFiles(ctx, e.Base.Name, "coreai")
+	if err != nil {
+		return nil, err
 	}
 	return chat.InputParts(ctx, files), nil
 }

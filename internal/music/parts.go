@@ -11,7 +11,6 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
-	"slices"
 
 	"github.com/shibukawa/bonsaiai/internal/llm"
 )
@@ -82,7 +81,7 @@ func PlannedPrograms(ctx context.Context, s Setup, format func() string) []Plann
 func PlannedFiles(s Setup, converting bool) []string {
 	var out []string
 	for _, f := range s.files() {
-		if converting || s.Backend != llm.BackendCoreAI || !slices.Contains(convertOnly, f) && !exportHeld(f) {
+		if converting || s.Backend != llm.BackendCoreAI || !s.convertOnly(f) && !exportHeld(f) {
 			out = append(out, f)
 		}
 	}
