@@ -412,6 +412,114 @@ def gate_operator(streams: int = STREAMS):
     return PleGate
 
 
+def inject_norm_reference(res, o, g, weight, eps: float, streams: int = STREAMS):
+    """HcInjectNorm in numpy: h = res + 2 sigmoid(g_k) o (bf16), hn = h's streams normed times weight."""
+    h = bf16(np.asarray(res, np.float64) + np.asarray(scale_reference(o, g, streams), np.float64))
+    return h, norm_reference(h, weight, eps, streams)
+
+
+@functools.cache
+def inject_norm_operator(streams: int = STREAMS):
+    """``h, hn = HcInjectNorm(res, weight, o, g)``: a decode step's row, a core a stream (module
+    docstring): the injection's add and the next norm, which as HcScale, an add and HcNorm are three
+    operators (each a configuration of the array, about 0.1 ms of a decode step)."""
+    from aie.helpers.taplib import TensorAccessPattern as TAP
+    from aie.iron import In, ObjectFifo, Out, Worker
+    from aie.iron.kernel import ExternalFunction
+    from aie.utils.compile.jit.params import param
+    from aie.utils.verify import Tolerance
+
+    from iron.common import Built, Operator
+
+    class HcInjectNorm(Operator):
+        """``h, hn = HcInjectNorm(res, weight, o, g)``: h = res + 2 sigmoid(g_k) o each stream k, hn
+        each stream of h RMS-normed times weight (1 + the checkpoint's)."""
+
+        dim: int = param(array=True)
+        gates: int = param(array=True)
+        eps: float = param(array=True)
+        lanes: int = param(default=streams, init=False, array=True)
+        wide: int = param(derive=lambda op: streams * op.dim, repr=False)
+        rgw: int = param(derive=lambda op: 2 * op.dim, repr=False)
+        ogw: int = param(derive=lambda op: op.dim + op.gates, repr=False)
+
+        res = In(1, wide, obj_shape=(rgw,), per=(lanes,))
+        weight = In(wide, obj_shape=(rgw,), per=(lanes,))  # on res's channel, after it
+        o = In(1, dim, obj_shape=(ogw,), per=(lanes,))
+        g = In(1, gates, obj_shape=(ogw,), per=(lanes,))  # on o's channel, after it
+        h = Out(1, wide, obj_shape=(dim,), per=(lanes,))
+        hn = Out(1, wide, obj_shape=(dim,), per=(lanes,))
+
+        def validate(self):
+            if self.dim % 32 or self.gates % 16 or self.gates < streams:
+                raise ValueError(f"HcInjectNorm: streams of {self.dim}, {self.gates} gates")
+
+        def build(self) -> Built:
+            D, G = self.dim, self.gates
+            rg_t = np.ndarray[(2 * D,), np.dtype[bfloat16]]
+            og_t = np.ndarray[(D + G,), np.dtype[bfloat16]]
+            t = np.ndarray[(D,), np.dtype[bfloat16]]
+            workers, fs = [], []
+            for k in range(streams):
+                kern = ExternalFunction(f"hc_inject_norm{k}", arg_types=[rg_t, og_t, t, t], **_common(
+                    "inject_norm", [f"-DHC_D={D}", f"-DHC_EPS={self.eps!r}f", f"-DHC_K={k}", f"-DHC_G={G}",
+                                    f"-DHC_N={streams}", f"-DHC_FN=hc_inject_norm{k}"]))
+                rf, of = ObjectFifo(rg_t, depth=1), ObjectFifo(og_t, depth=1)
+                hf, nf = ObjectFifo(t, depth=1), ObjectFifo(t, depth=1)
+
+                def core(a, b, c, d, kk):
+                    x, y, z, w = a.acquire(1), b.acquire(1), c.acquire(1), d.acquire(1)
+                    kk(x, y, z, w)
+                    a.release(1)
+                    b.release(1)
+                    c.release(1)
+                    d.release(1)
+
+                workers.append(Worker(core, [rf.cons(), of.cons(), hf.prod(), nf.prod(), kern]))
+                fs.append((rf, of, hf, nf))
+            self.res.bind([f[0].prod() for f in fs])
+            self.weight.bind([f[0].prod() for f in fs])
+            self.o.bind([f[1].prod() for f in fs])
+            self.g.bind([f[1].prod() for f in fs])
+            self.h.bind([f[2].cons() for f in fs])
+            self.hn.bind([f[3].cons() for f in fs])
+            return Built(workers, [])
+
+        def sequence(self, rt):
+            D, G = self.dim, self.gates
+            W = streams * D
+            for k in range(streams):
+                self.res.fill(TAP((1, W), k * D, [D], [1]), lane=k, managed=False)
+                self.weight.fill(TAP((W,), k * D, [D], [1]), lane=k, managed=False)
+                self.o.fill(TAP((1, D), 0, [D], [1]), lane=k, managed=False)
+                self.g.fill(TAP((1, G), 0, [G], [1]), lane=k, managed=False)
+            drains = []
+            for k in range(streams):
+                drains.append(self.h.drain(TAP((1, W), k * D, [D], [1]), lane=k, wait=True, managed=False))
+                drains.append(self.hn.drain(TAP((1, W), k * D, [D], [1]), lane=k, wait=True, managed=False))
+            for d in drains:
+                d.await_()
+
+        def ops(self) -> int:
+            return 8 * streams * self.dim
+
+        def reference(self, res, weight, o, g):
+            return inject_norm_reference(res, o, g, weight, self.eps, streams)
+
+        def tolerance(self) -> Tolerance:
+            return Tolerance.relative(0.01, 1e-3, note="the weight in float32, h rounded once, its norm in float32")
+
+    return HcInjectNorm
+
+
+def inject_norm(res, o, g, weight, eps: float, streams: int = STREAMS):
+    """A decode step's (1, streams D) streams res plus 2 sigmoid(g_k) o into each, and those streams
+    normed times weight: (h, hn)."""
+    D = o.shape[-1]
+    return inject_norm_operator(streams).step(res.reshape(1, streams * D), weight, o.reshape(1, D),
+                                              g.reshape(1, g.shape[-1]), dim=D, gates=g.shape[-1], eps=float(eps))
+
+
 def sigmoid_silu_reference(z):
     """SigmoidAsSilu in numpy: w with silu(w) = sigmoid(z) (float64 bisection), bf16."""
     s = _sigmoid(np.asarray(z, np.float64))
@@ -494,13 +602,19 @@ def _check(args) -> int:
 
     class Graph(iron.Graph):
         def body(self, u, hn, o, g, key, q):
-            return (mix(u, hn), scale(o, g), scale(o, g, raw=True), gate(key, q),
+            outs = (mix(u, hn), scale(o, g), scale(o, g, raw=True), gate(key, q),
                     norm(u, weight, 1e-6), sigmoid_as_silu(o))
+            if R == 1:
+                outs += inject_norm(hn, o, g, weight, 1e-6)
+            return outs
 
         def reference(self, u, hn, o, g, key, q):
-            return (mix_reference(u, hn), scale_reference(o, g), scale_reference(o, g, raw=True),
+            outs = (mix_reference(u, hn), scale_reference(o, g), scale_reference(o, g, raw=True),
                     gate_reference(key, q), norm_reference(u, np.asarray(weight), 1e-6),
                     sigmoid_silu_reference(o))
+            if R == 1:
+                outs += inject_norm_reference(hn, o, g, np.asarray(weight), 1e-6)
+            return outs
 
     g = Graph()
     cg = g.compile(u=(R, N * D), hn=(R, N * D), o=(R, D), g=(R, G), key=(R, N * D), q=(R, N * D))

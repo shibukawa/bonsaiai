@@ -171,7 +171,11 @@ class Hyper(iron.Graph):
     def body(self, h):
         """The mix of the streams h (rows, N D), and with combine the injection's logits (rows, GATES)."""
         c = self.config
-        hn = iron_hc.norm(h, self.norm_w, c.eps, c.hc_count)
+        return self.mix(iron_hc.norm(h, self.norm_w, c.eps, c.hc_count))
+
+    def mix(self, hn):
+        """body on the streams already normed (a decode step's HcInjectNorm gives them)."""
+        c = self.config
         g = None
         if self.combine:
             a, g = self.down.split(hn, *self.runs)
@@ -285,14 +289,33 @@ class Qwen4Layer(Qwen35MoeLayer):
         self.config = c
 
     def body(self, h, call):
+        """The layer on the streams h. A decode step's row fuses each injection with the norm after it
+        (iron_hc's HcInjectNorm, one operator for three): the mixer's into the MLP's gated residual's
+        norm, the MLP's into the next one's (``_next_norm``, set by Qwen4Moe; None before the n-gram
+        layer, whose embedding comes between) through ``call.hn``. A prompt chunk runs them apart."""
         c = self.config
+        N, eps = c.hc_count, c.eps
+        fused = h.shape[0] == 1
+        hn = getattr(call, "hn", None)
+        call.hn = None
         if self.ple is not None:
-            h = self.ple(h, call.ngram, call)
-        mixed, g = self.attn_hyper_connection(h)
-        h = h + iron_hc.scale(self.mix(mixed, call), g, c.hc_count)
-        mixed, g = self.mlp_hyper_connection(h)
+            h, hn = self.ple(h, call.ngram, call), None
+        if hn is None:
+            hn = iron_hc.norm(h, self.attn_hyper_connection.norm_w, eps, N)
+        mixed, g = self.attn_hyper_connection.mix(hn)
+        o = self.mix(mixed, call)
+        mlp = self.mlp_hyper_connection
+        if fused:
+            h, hn = iron_hc.inject_norm(h, o, g, mlp.norm_w, eps, N)
+        else:
+            h = h + iron_hc.scale(o, g, N)
+            hn = iron_hc.norm(h, mlp.norm_w, eps, N)
+        mixed, g = mlp.mix(hn)
         o = self.mlp(mixed, call.zeros[: mixed.shape[0]], call)
-        return h + iron_hc.scale(o, g, c.hc_count)
+        if fused and self._next_norm is not None:
+            h, call.hn = iron_hc.inject_norm(h, o, g, self._next_norm, eps, N)
+            return h
+        return h + iron_hc.scale(o, g, N)
 
 
 class Qwen4Decoder(Decoder):
@@ -331,7 +354,16 @@ class Qwen4Moe(Qwen35Moe):
         # streams of the embeddings (2 sigmoid(0) = 1)
         self.zeros = iron.state((C, E), bfloat16, name="hc_zeros")
         self.zero_gates = iron.state((C, GATES), bfloat16, name="hc_zero_gates")
+        self.zero_streams = iron.state((1, N * E), bfloat16, name="hc_zero_streams")
         super().__init__(config, weights)
+        # each layer's next norm, which a decode step fuses its MLP's injection with: the next layer's
+        # gated residual's, none before the n-gram layer, the final mixer's after the last
+        for i, layer in enumerate(self.layers):
+            if i + 1 < len(self.layers):
+                nxt = self.layers[i + 1]
+                layer._next_norm = None if nxt.ple is not None else nxt.attn_hyper_connection.norm_w
+            else:
+                layer._next_norm = self.model.hyper_connection_mixer.norm_w
 
     def quantize(self, fmts: dict) -> None:
         """Qwen35's formats, and the gated residuals' and the n-gram embedding's projections in
@@ -383,16 +415,21 @@ class Qwen4Moe(Qwen35Moe):
         n = x.shape[0]
         bound = (getattr(x, "valid", None) or {}).get(0)
         call.ngram = Copy.step(self.ngram_rows[:bound] if bound is not None else self.ngram_rows[:n])
-        h = iron_hc.scale(x, self.zero_gates[:n], N)
+        call.hn = None
+        first = self.layers[0]
+        if n == 1 and first.ple is None:  # the streams of the embeddings and layer 0's norm, fused
+            h, call.hn = iron_hc.inject_norm(self.zero_streams, x, self.zero_gates[:1],
+                                             first.attn_hyper_connection.norm_w, c.eps, N)
+        else:
+            h = iron_hc.scale(x, self.zero_gates[:n], N)
         for i, weights in enumerate(self.layers):
             h = self.layer(call, i, weights, h)
         if call.prompt:
             h = Copy.step(h[call.rows - 1]).reshape(1, N * E)  # the last row's logits alone
-        return self.draw(self.head(h), call)
-
-    def head(self, h):
-        mixed, _ = self.model.hyper_connection_mixer(h)
-        return self.lm_head(mixed)
+        hn, call.hn = call.hn, None
+        mixer = self.model.hyper_connection_mixer
+        mixed, _ = mixer(h) if hn is None else mixer.mix(hn)
+        return self.draw(self.lm_head(mixed), call)
 
 
 # --- iron_export_lm.py's hooks (its module protocol: docs in iron_export_lm.py) --------------

@@ -441,9 +441,23 @@ the MXFP4 table), through `ironlm`.
     its first token the NPU's (as does a reference on the export's q4 / q8 weights, `--quant`): this
     model's streams held in bf16 drift that much (the release is bf16 too). Qwen3.6 was at
     0.989-0.995.
-- Not yet: the exports of 128 places and of every expert and their speed, a run in the chat engine
-  (`bonsaiai-chat`: a `develop: true` model's definition is not found from an export's directory),
-  `--verify` (checking drafts, refused for now), fusing the gated residual's operators (speed).
+- **Fused decode** (`HcInjectNorm`, `kernels/hc.cc`'s `hc_inject_norm`): the decode step is decided
+  by its operators' count (about 0.14 ms each; `iron_hc`'s graph of 6 operators runs in 0.86 ms).
+  The injection (HcScale), the add and the next norm (HcNorm) are one operator, a core a stream: the
+  mixer's injection with the MLP's norm, the MLP's with the next layer's norm (not before the n-gram
+  layer) or the final mixer's, the first streams with layer 0's norm. 4 operators fewer a layer; a
+  prompt chunk keeps them apart. The same layers' A commands: 3.74 / 6.48 / 3.67 / 3.23 → 3.44 /
+  6.25 / 3.24 / 2.77 ms (about 9 %).
+- The export of every expert (fused): 30.4 min, 55 GB of RSS at most, about 56 GB of free disk with
+  the banks' temporary files (32 GB ran short at the end). Decode 160 ms (6.2 tokens/s), a 16-token
+  prompt in 2.2 s. The same cosines against the float32 reference as unfused (the prompt's 0.96254,
+  the decode steps' top tokens). `bonsaiai-chat chat -m DIR` reasons, then answers
+  「日本で一番高い山は、標高約3776メートルの富士山です。」 (5.9 tokens/s).
+  - Pitfall: `bonsaiai-chat` asks the `bonsaiaid` that runs. An old daemon built from main
+    (`~/go/bin/bonsaiaid serve`) does not know Qwen4 and refuses with "needs Like, or Kind and From";
+    one of this branch (another socket, `BONSAIAI_DAEMON_SOCKET`) runs it.
+- Not yet: the export of 128 places and its speed, `--verify` (checking drafts, refused for now),
+  fusing a prompt chunk's operators.
 
 ## Not adopted
 

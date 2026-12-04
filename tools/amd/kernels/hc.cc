@@ -11,6 +11,8 @@
 //             (the gated residual's injection, its 1/HC_N in the weight's rows), or with HC_RAW g_k
 //             itself (the n-gram gate's)
 //   hc_norm   (HC_D, HC_EPS: a core a stream) a stream's row RMS-normed, times its weight
+//   hc_inject_norm (HC_D, HC_EPS, HC_K: a decode step's row, a core a stream) hc_scale's injection
+//             into the stream, then hc_norm of the result: both out
 //   ple_gate  (HC_D, a whole row of each stream) the n-gram embedding's gate of each stream:
 //             sigmoid(sign(s) sqrt(max(|s|, 1e-6))), s = key_k . q_k / sqrt(HC_D)
 //===----------------------------------------------------------------------===//
@@ -102,6 +104,37 @@ void hc_norm(const bfloat16 *restrict x, const bfloat16 *restrict w, bfloat16 *r
   for (int i = 0; i < HC_D; i += VL) {
     const Limbs<VL> p = bf16_limbs(mul_limbs(sl, aie::load_v<VL>(x + i)));
     aie::store_v(y + i, mul_limbs(p, aie::load_v<VL>(w + i)).to_vector<bfloat16>());
+  }
+  aie::set_rounding(saved);
+}
+#endif
+
+#if defined(HC_D) && defined(HC_EPS) && defined(HC_K)
+// A decode step's injection and the next norm of stream HC_K as one call (a core a stream):
+// h = res + 2 sigmoid(g_K) o, rounded to bf16, then hn = h / rms(h) w as hc_norm. rg: the stream's
+// residual (HC_D) then its next norm's weight (HC_D); og: the block's output o (HC_D) then the
+// gates' logits (HC_G). Its symbol is hc_inject_normK (HC_FN): a kernel a stream's core.
+void HC_FN(const bfloat16 *restrict rg, const bfloat16 *restrict og, bfloat16 *restrict h,
+                    bfloat16 *restrict hn) {
+  const aie::rounding_mode saved = aie::swap_rounding(aie::rounding_mode::conv_even);
+  const bfloat16 *res = rg, *w = rg + HC_D, *o = og, *g = og + HC_D;
+  alignas(64) float wk[VL];
+  aie::store_v(wk, aie::mul(sigmoid_bf(aie::load_v<VL>(g)), aie::broadcast<float, VL>(2.0f))
+                       .to_vector<float>());
+  const Limbs<VL> wl = bf16_limbs(acc_t(aie::broadcast<float, VL>(wk[HC_K])));
+  const bf_t one = aie::broadcast<bfloat16, VL>(1.0f);
+  acc_t sq = aie::zeros<accfloat, VL>();
+  for (int i = 0; i < HC_D; i += VL) {
+    const bf_t v = aie::mac(mul_limbs(wl, aie::load_v<VL>(o + i)), aie::load_v<VL>(res + i), one)
+                       .to_vector<bfloat16>();
+    aie::store_v(h + i, v);
+    sq = aie::mac(sq, v, v);
+  }
+  const float ms = scalar_mul(aie::reduce_add(sq.to_vector<float>()), 1.0f / HC_D);
+  const Limbs<VL> sl = bf16_limbs(acc_t(aie::broadcast<float, VL>(scalar_invsqrt(ms + HC_EPS))));
+  for (int i = 0; i < HC_D; i += VL) {
+    const Limbs<VL> p = bf16_limbs(mul_limbs(sl, aie::load_v<VL>(h + i)));
+    aie::store_v(hn + i, mul_limbs(p, aie::load_v<VL>(w + i)).to_vector<bfloat16>());
   }
   aie::set_rounding(saved);
 }
