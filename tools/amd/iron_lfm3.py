@@ -156,6 +156,11 @@ class ShortConv(iron.Graph):
         if not call.prompt and x.shape[0] == 1 and self.conv.bias is None:
             return self.decode_from(self.in_proj(x), call)
         if self.chunked and call.prompt and x.valid.get(0) is not None and self.conv.bias is None:
+            if getattr(self, "in_x", None) is not None:
+                import iron_lfm3_layer as ll
+
+                w = ll.q8x_dequant_operator().step(self.in_x, K=E)[0]
+                return self.chunk_from(F.linear(x, w, precision=self.in_proj.precision), call)
             return self.chunk_from(self.in_proj(x), call)
         b, cg, v = self.in_proj.split(x, E, E, E)
         y = self.conv(b * v, call)
@@ -189,27 +194,69 @@ class ShortConv(iron.Graph):
         y, final = iron_shortconv.short_conv_chunk_operator().step(
             p, self.conv.taps, Copy.step(read), rows=p.shape[0], width=E, taps_n=K)
         Copy.step(final, write)
+        if getattr(self, "out_x", None) is not None:
+            import iron_lfm3_layer as ll
+
+            w = ll.q8x_dequant_operator().step(self.out_x, K=E)[0]
+            return F.linear(y, w, precision=self.out_proj.precision)
         return self.out_proj(y)
 
 
 class GatedAttention(Attention):
-    """``Attention`` with q and k normed per head and a sigmoid gate per head on its output.
-
-    The gate's rows are each head's row of ``gate_proj`` repeated over the
-    head's columns, so that it multiplies the heads' output elementwise.
-    """
+    """``Attention`` with q and k normed per head and a sigmoid gate per head on its output."""
 
     def __init__(self, c, i: int):
         super().__init__(c, i, norms="qk")
         self.gate_proj = Linear(c.hidden_size, c.num_attention_heads, False, precision=c.precision)
 
-    def load_state_dict(self, tree, *, path: str = "") -> None:
-        super().load_state_dict(tree, path=path)
-        w = np.asarray(self.gate_proj.weight)
-        self.gate = iron.param(np.ascontiguousarray(np.repeat(w, self.head_dim, axis=0)))
+    def _ensure_gate(self):
+        if getattr(self, "gate", None) is None:
+            w = np.asarray(self.gate_proj.weight)
+            self.gate = iron.param(np.ascontiguousarray(np.repeat(w, self.head_dim, axis=0)))
+        return self.gate
+
+    def project(self, x, **gemv) -> list:
+        n = 1 if len(x.shape) == 1 else x.shape[0]
+        if n > 1 and getattr(self, "qkv_x", None) is not None:
+            import iron_lfm3_layer as ll
+
+            w = ll.q8x_dequant_operator().step(self.qkv_x, K=x.shape[-1])[0]
+            H, G, D = self.heads, self.groups, self.head_dim
+            out, end = [], 0
+            for r in (H * D, G * D, G * D):
+                out.append(F.linear(x, w[end : end + r], precision=self.o_proj.precision))
+                end += r
+            return out
+        return super().project(x, **gemv)
+
+    def body(self, x, cache, call, angles=None):
+        n, H, G, D = x.shape[0], self.heads, self.groups, self.head_dim
+        if n <= 1 or getattr(self, "q_norm_w", None) is None:
+            return super().body(x, cache, call, angles)
+        import iron_headnorm
+
+        q, k, v = self.project(x)
+        q = iron_headnorm.rms_norm(q, self.q_norm_w, self.eps, D).reshape(n * H, D)
+        k = iron_headnorm.rms_norm(k, self.k_norm_w, self.eps, D).reshape(n * G, D)
+        v = v.reshape(n * G, D)
+        if angles is not None:
+            q = self.rotate(q, angles[0])
+            k = self.rotate(k, angles[1])
+        k, v = k.reshape(n, G, D), v.reshape(n, G, D)
+        o = cache.attend(call, q.reshape(n, H, D), k, v, scale=self.scaling)
+        return self.output(o, x)
 
     def output(self, o, x):
-        g = Sigmoid.step(F.linear(x, self.gate, precision=self.gate_proj.precision))
+        if o.shape[0] > 1 and o.shape[0] % 8 == 0:
+            import iron_lfm3_layer as ll
+
+            g = F.linear(x, self.gate_proj.weight, precision=self.gate_proj.precision)
+            gated = ll.head_gate_operator().step(o, g)
+            if getattr(self, "o_x", None) is not None:
+                w = ll.q8x_dequant_operator().step(self.o_x, K=gated.shape[-1])[0]
+                return F.linear(gated, w, precision=self.o_proj.precision)
+            return self.o_proj(gated)
+        g = Sigmoid.step(F.linear(x, self._ensure_gate(), precision=self.gate_proj.precision))
         return self.o_proj(o * g)
 
 
@@ -233,6 +280,19 @@ class Lfm3Layer(SandwichLayer):
         if self.conv is not None:
             return self.conv(h, call)
         return super().mix(h, call)
+
+    def body(self, x, call):
+        if getattr(self.mlp, "gu_paired", False):
+            from iron.lm.blocks import residual_add
+            import iron_lfm3_layer as ll
+
+            h = self.mix(self.input_layernorm(x), call)
+            x = residual_add(x, self.post_attention_layernorm(h), self.residual_multiplier)
+            m = self.pre_feedforward_layernorm(x)
+            y = F.linear(m, self.mlp.gu, precision=self.mlp.down_proj.precision)
+            h = self.mlp.down_proj(ll.swiglu_pairs_operator().step(y))
+            return residual_add(x, self.post_feedforward_layernorm(h), self.residual_multiplier)
+        return super().body(x, call)
 
     def fused_body(self, x, pend, call):
         """A decode step's layer on the residual ``x`` and ``pend``: ("normed", the input normed) for the
@@ -334,6 +394,269 @@ class Lfm3(CausalLM):
         _, xn = iron_sandwich.sandwich_add(h, x, wpost, norm.weight, norm.eps)
         return self.lm_head(xn)
 
+    def _resident_eligible(self) -> bool:
+        c = self.config
+        return (
+            type(self) is Lfm3
+            and isinstance(c, Lfm3Config)
+            and QUANT == {"mlp": "q4", "attn": "q8", "conv": "q8", "head": "q4"}
+            and c.hidden_size == 2048
+            and c.intermediate_size == 7680
+            and c.num_attention_heads == 16
+            and c.num_key_value_heads == 4
+            and c.head_dim == 128
+            and c.conv_L_cache == 7
+            and not c.conv_bias
+            and c.vocab_size == 128000
+            and c.window == 255
+            and getattr(self.layers[0], "residual_multiplier", None) in (None, 1, 1.0)
+            and all(
+                n.eps == c.eps
+                for l in self.layers
+                for n in (
+                    l.input_layernorm,
+                    l.post_attention_layernorm,
+                    l.pre_feedforward_layernorm,
+                    l.post_feedforward_layernorm,
+                )
+            )
+            and self.model.norm.eps == c.eps
+        )
+
+    def draw(self, logits, call):
+        if self._resident_eligible():
+            return logits, iron.carry(token=call.token + 0, position=call.position + call.embeddings.shape[0])
+        return super().draw(logits, call)
+
+    def forward(self, x, call):
+        if not call.prompt and self._resident_eligible():
+            if x.shape[0] == 1:
+                return self.resident(x, call, rows=1)
+            import iron_verify
+            vr = getattr(self, "verify_rows", 0)
+            if vr > 1 and iron_verify.is_verify(self, call) and x.shape[0] == vr:
+                return self.resident(x, call, rows=vr)
+        return super().forward(x, call)
+
+    def resident(self, x, call, rows: int = 1):
+        import iron_lfm3_layer as ll
+
+        ll.unexpanded_loads()
+        Step = ll.step_operator()
+        c, layers = self.config, self.layers
+        call.embeddings = x
+        conv0 = next(l for l in layers if l.conv is not None)
+        attn0 = next(l for l in layers if l.conv is None)
+        head = self.lm_head.weight.reshape(self.lm_head.weight.shape[0] // ll.HB, ll.HB)
+        pos = call.start if rows > 1 else call.position
+        C = conv0.conv.conv.state.chunk
+        slots = conv0.conv.conv.state.slots.shape[0]
+        csz = (ll.CONV_K - 1) * ll.H
+        cs_len = int(np.prod(conv0.conv.conv.state.slots.shape))
+        kvn = int(np.prod(attn0.cache.kv.shape))
+        angn = int(np.prod(attn0.rope.table.shape))
+        gu_rows = layers[0].mlp.gu.shape[0] // ll.HB
+        dn_rows = layers[0].mlp.down_proj.weight.shape[0] // ll.HB
+        qkv_dummy = iron.param(np.zeros((rows * (ll.H + 2 * ll.G * ll.D),), bfloat16))
+        if rows == 1:
+            crs_dummy = iron.state((csz,), bfloat16)
+        else:
+            for layer in layers:
+                if layer.conv is not None and not hasattr(layer.conv.conv, "rows_state"):
+                    layer.conv.conv.rows_state = iron.state((rows - 1, c.conv_L_cache - 1, ll.H), bfloat16)
+        common = dict(
+            kvn=kvn,
+            slots=slots,
+            rows=rows,
+            angn=angn,
+            eps=c.eps,
+            conv_read=((call.start - 1) // C + 1) * csz,
+            conv_write=((pos + rows - 1) // C + 1) * csz,
+            kw=pos * ll.ROW,
+            apos=pos * ll.D,
+            kfirst_slide=iron.clamp(pos - ll.WIN, lo=0) * ll.ROW,
+            nkv_full_1=iron.clamp(pos - 1, lo=0) // 256,
+            nkv_slide_1=iron.clamp(iron.clamp(pos, hi=ll.WIN) - 1, lo=0) // ll.TOK,
+            ntok=pos,
+            nslide=pos,
+        )
+        r_cur = x.reshape(rows * ll.H)
+        h_cur = r_cur
+        wpost_prev = layers[0].input_layernorm.weight
+        for l, layer in enumerate(layers):
+            is_conv = layer.conv is not None
+            cl = layer if is_conv else conv0
+            al = attn0 if is_conv else layer
+            crs_buf = crs_dummy if rows == 1 else cl.conv.conv.rows_state.reshape((rows - 1) * csz)
+            sliding = layer.kind == "sliding_attention"
+            if rows == 1 or is_conv:
+                phases = (ll.PH_IN | ll.PH_CONV | ll.PH_OUT | ll.PH_GLU | ll.PH_DN) if is_conv else (ll.PH_QKV | ll.PH_ATT | ll.PH_OUT | ll.PH_GLU | ll.PH_DN)
+                outs = Step.step(
+                    cl.conv.in_x,
+                    cl.conv.out_x if is_conv else al.self_attn.o_x,
+                    al.self_attn.qkv_x,
+                    al.self_attn.gate_x,
+                    layer.mlp.gu.reshape(gu_rows, ll.HB),
+                    layer.mlp.down_proj.weight.reshape(dn_rows, ll.HB),
+                    head,
+                    h_cur,
+                    r_cur,
+                    qkv_dummy,
+                    wpost_prev,
+                    layer.input_layernorm.weight,
+                    layer.post_attention_layernorm.weight,
+                    layer.pre_feedforward_layernorm.weight,
+                    cl.conv.conv.taps,
+                    al.self_attn.q_norm.weight,
+                    al.self_attn.k_norm.weight,
+                    al.rope.table.reshape(angn),
+                    cl.conv.conv.state.slots.reshape(cs_len),
+                    crs_buf,
+                    al.cache.kv.reshape(kvn),
+                    has_att=(rows == 1),
+                    has_conv=(rows == 1 or is_conv),
+                    phases=phases,
+                    embed_only=(l == 0),
+                    sliding=sliding,
+                    use_o_in=(not is_conv),
+                    **common,
+                )
+                r_cur = outs[10]
+                h_cur = outs[12]
+            else:
+                q_outs = Step.step(
+                    cl.conv.in_x,
+                    al.self_attn.o_x,
+                    al.self_attn.qkv_x,
+                    al.self_attn.gate_x,
+                    layer.mlp.gu.reshape(gu_rows, ll.HB),
+                    layer.mlp.down_proj.weight.reshape(dn_rows, ll.HB),
+                    head,
+                    h_cur,
+                    r_cur,
+                    qkv_dummy,
+                    wpost_prev,
+                    layer.input_layernorm.weight,
+                    layer.post_attention_layernorm.weight,
+                    layer.pre_feedforward_layernorm.weight,
+                    cl.conv.conv.taps,
+                    al.self_attn.q_norm.weight,
+                    al.self_attn.k_norm.weight,
+                    al.rope.table.reshape(angn),
+                    cl.conv.conv.state.slots.reshape(cs_len),
+                    crs_buf,
+                    al.cache.kv.reshape(kvn),
+                    has_att=False,
+                    has_conv=False,
+                    phases=ll.PH_QKV,
+                    embed_only=False,
+                    sliding=sliding,
+                    use_o_in=True,
+                    **common,
+                )
+                a_outs = Step.step(
+                    cl.conv.in_x,
+                    al.self_attn.o_x,
+                    al.self_attn.qkv_x,
+                    al.self_attn.gate_x,
+                    layer.mlp.gu.reshape(gu_rows, ll.HB),
+                    layer.mlp.down_proj.weight.reshape(dn_rows, ll.HB),
+                    head,
+                    q_outs[6],
+                    r_cur,
+                    q_outs[5],
+                    wpost_prev,
+                    layer.input_layernorm.weight,
+                    layer.post_attention_layernorm.weight,
+                    layer.pre_feedforward_layernorm.weight,
+                    cl.conv.conv.taps,
+                    al.self_attn.q_norm.weight,
+                    al.self_attn.k_norm.weight,
+                    al.rope.table.reshape(angn),
+                    cl.conv.conv.state.slots.reshape(cs_len),
+                    crs_buf,
+                    al.cache.kv.reshape(kvn),
+                    has_att=True,
+                    has_conv=False,
+                    only_att=True,
+                    phases=ll.PH_ATT,
+                    embed_only=False,
+                    sliding=sliding,
+                    use_o_in=True,
+                    **common,
+                )
+                d_outs = Step.step(
+                    cl.conv.in_x,
+                    al.self_attn.o_x,
+                    al.self_attn.qkv_x,
+                    al.self_attn.gate_x,
+                    layer.mlp.gu.reshape(gu_rows, ll.HB),
+                    layer.mlp.down_proj.weight.reshape(dn_rows, ll.HB),
+                    head,
+                    a_outs[7],
+                    q_outs[9],
+                    qkv_dummy,
+                    wpost_prev,
+                    layer.input_layernorm.weight,
+                    layer.post_attention_layernorm.weight,
+                    layer.pre_feedforward_layernorm.weight,
+                    cl.conv.conv.taps,
+                    al.self_attn.q_norm.weight,
+                    al.self_attn.k_norm.weight,
+                    al.rope.table.reshape(angn),
+                    cl.conv.conv.state.slots.reshape(cs_len),
+                    crs_buf,
+                    al.cache.kv.reshape(kvn),
+                    has_att=False,
+                    has_conv=False,
+                    phases=ll.PH_OUT | ll.PH_GLU | ll.PH_DN,
+                    embed_only=False,
+                    sliding=sliding,
+                    use_o_in=True,
+                    **common,
+                )
+                r_cur = d_outs[10]
+                h_cur = d_outs[12]
+            wpost_prev = layer.post_feedforward_layernorm.weight
+        last = layers[-1]
+        crs_head = crs_dummy if rows == 1 else conv0.conv.conv.rows_state.reshape((rows - 1) * csz)
+        yh = Step.step(
+            conv0.conv.in_x,
+            conv0.conv.out_x,
+            attn0.self_attn.qkv_x,
+            attn0.self_attn.gate_x,
+            last.mlp.gu.reshape(gu_rows, ll.HB),
+            last.mlp.down_proj.weight.reshape(dn_rows, ll.HB),
+            head,
+            h_cur,
+            r_cur,
+            qkv_dummy,
+            last.input_layernorm.weight,
+            last.input_layernorm.weight,
+            wpost_prev,
+            self.model.norm.weight,
+            conv0.conv.conv.taps,
+            attn0.self_attn.q_norm.weight,
+            attn0.self_attn.k_norm.weight,
+            attn0.rope.table.reshape(angn),
+            conv0.conv.conv.state.slots.reshape(cs_len),
+            crs_head,
+            attn0.cache.kv.reshape(kvn),
+            has_att=(rows == 1),
+            has_conv=(rows == 1),
+            phases=ll.PH_H,
+            embed_only=False,
+            sliding=False,
+            use_o_in=False,
+            **common,
+        )[13]
+        if rows == 1:
+            self.bonsaiai_logit_parts = 2 * ll.MT
+            self.bonsaiai_no_step_barrier = True
+        else:
+            yh = ll.sum_logits_operator().step(yh, rows=rows)
+        return self.draw(yh, call)
+
     def quantize(self, fmts: dict) -> None:
         """Put the loaded weights in ``fmts``' formats (``install_q4``)."""
         import iron_hostple
@@ -342,28 +665,59 @@ class Lfm3(CausalLM):
         def q(w, fmt):
             return iron_q4.q_param(np.asarray(w, np.float32), fmt)
 
-        for layer in self.layers:
-            if fmts["mlp"] != "bf16":
-                # gate and up as one table: the decode step's one operator (iron_q4's QGEMVGlu) in
-                # place of two GEMVs, a SiLU and a product; a prompt chunk reads it in parts
+        if self._resident_eligible():
+            import iron_headnorm
+            import iron_lfm3_layer as ll
+
+            c = self.config
+            for layer in self.layers:
                 mlp = layer.mlp
-                iron_q4.install_glu()
-                mlp.gu = iron_q4.glu_param(np.asarray(mlp.gate_proj.weight, np.float32),
-                                           np.asarray(mlp.up_proj.weight, np.float32), fmts["mlp"])
+                mlp.gu = q(
+                    ll.pack_gu_paired(np.asarray(mlp.gate_proj.weight, np.float32), np.asarray(mlp.up_proj.weight, np.float32)),
+                    "q4",
+                )
+                mlp.gu_paired = True
                 mlp.gate_proj = mlp.up_proj = None
-                mlp.down_proj.weight = q(mlp.down_proj.weight, fmts["mlp"])
-            if layer.conv is not None:
-                conv, fmt = layer.conv, fmts["conv"]
-                if fmt != "bf16":
-                    # in_proj one weight: iron_q4's Linear.split cuts it into B, C and x
-                    for lin in (conv.in_proj, conv.out_proj):
+                mlp.down_proj.weight = q(mlp.down_proj.weight, "q4")
+                if layer.conv is not None:
+                    conv = layer.conv
+                    conv.in_x = iron.param(ll.q8x_table(np.asarray(conv.in_proj.weight, np.float32)))
+                    conv.out_x = iron.param(ll.q8x_table(np.asarray(conv.out_proj.weight, np.float32)))
+                    conv.in_proj.weight = conv.out_proj.weight = iron.param(np.zeros((1, 1), bfloat16))
+                else:
+                    a = layer.self_attn
+                    w_qkv = np.concatenate([np.asarray(lin.weight, np.float32) for lin in (a.q_proj, a.k_proj, a.v_proj)], axis=0)
+                    a.qkv_x = iron.param(ll.q8x_table(w_qkv))
+                    a.o_x = iron.param(ll.q8x_table(np.asarray(a.o_proj.weight, np.float32)))
+                    a.gate_x = iron.param(ll.pack_gate_w(np.asarray(a.gate_proj.weight)))
+                    a.q_norm_w = iron_headnorm.head_weight(a.q_norm.weight, c.num_attention_heads)
+                    a.k_norm_w = iron_headnorm.head_weight(a.k_norm.weight, c.num_key_value_heads)
+                    for lin in (a.q_proj, a.k_proj, a.v_proj, a.o_proj):
+                        lin.weight = iron.param(np.zeros((1, 1), bfloat16))
+                    kv_rows = max(layer.cache.keys.shape[0], c.max_seq_len + c.prefill_chunk)
+                    layer.cache.kv = iron.state((kv_rows, 2, c.num_key_value_heads, c.head_dim))
+        else:
+            for layer in self.layers:
+                if fmts["mlp"] != "bf16":
+                    mlp = layer.mlp
+                    iron_q4.install_glu()
+                    mlp.gu = iron_q4.glu_param(
+                        np.asarray(mlp.gate_proj.weight, np.float32),
+                        np.asarray(mlp.up_proj.weight, np.float32),
+                        fmts["mlp"],
+                    )
+                    mlp.gate_proj = mlp.up_proj = None
+                    mlp.down_proj.weight = q(mlp.down_proj.weight, fmts["mlp"])
+                if layer.conv is not None:
+                    conv, fmt = layer.conv, fmts["conv"]
+                    if fmt != "bf16":
+                        for lin in (conv.in_proj, conv.out_proj):
+                            lin.weight = q(lin.weight, fmt)
+                elif fmts["attn"] != "bf16":
+                    a, fmt = layer.self_attn, fmts["attn"]
+                    for lin in (a.q_proj, a.k_proj, a.v_proj, a.o_proj):
                         lin.weight = q(lin.weight, fmt)
-            elif fmts["attn"] != "bf16":
-                a, fmt = layer.self_attn, fmts["attn"]
-                for lin in (a.q_proj, a.k_proj, a.v_proj, a.o_proj):
-                    lin.weight = q(lin.weight, fmt)
-                # the gate's rows, each head's repeated over its columns: as big as o_proj
-                a.gate = q(a.gate, fmt)
+                    a.gate = q(a._ensure_gate(), fmt)
         if fmts["head"] == "bf16":
             return
         # The head is tied to the embeddings: its own copy quantized, the embeddings to the host.
@@ -381,7 +735,11 @@ class Lfm3(CausalLM):
         shape = getattr(ids, "shape", ())
         if len(shape) == 0:
             rows = self.embed_rows[:1]
+            if self._resident_eligible():
+                return rows
         else:
+            if self._resident_eligible() and len(shape) == 1 and shape[0] == getattr(self, "verify_rows", 0):
+                return self.embed_rows[: shape[0]]
             bound = getattr(ids, "valid", None) or {}
             rows = self.embed_rows[: bound[0]] if 0 in bound else self.embed_rows[: shape[0]]
         return Copy.step(rows)
