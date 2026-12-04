@@ -30,6 +30,13 @@ const padFrom = 6
 
 // Run runs the jobs over the CPU's cores.
 func Run(jobs ...Job) {
+	if haveSME {
+		if n := smeMin.Load(); n > 0 {
+			if jobs = splitSME(jobs, int(n), smeTileKernel); len(jobs) == 0 {
+				return
+			}
+		}
+	}
 	type span struct{ job, lo int }
 	var spans []span
 	for j, jb := range jobs {

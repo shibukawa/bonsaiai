@@ -70,6 +70,7 @@ var Keys = map[string]string{
 	"moe.min-ratio":        "R: skips trailing routed experts whose weight is below R times the top expert's",
 	"moe.nocache":          "N (default 2, 0 disables): reads cold experts with layer usage <= N via F_NOCACHE (darwin)",
 	"moe.parallel-shared":  "1: splits Qwen3.5/3.6 shared experts into standalone NPU parts overlapping CPU routed experts",
+	"mxfp4.sme":            "N: mxfp4.Run's matrices of N or more vectors (a prompt's rows of an expert) on SME's ZA tiles where the CPU has SME (M4 and later); none or 0: NEON",
 	"mxfp4.bench":          "LAYERS: the layers TestTokenTime times; cache or wake: runs that benchmark (internal/mxfp4's tests)",
 }
 
