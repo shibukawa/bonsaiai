@@ -29,6 +29,15 @@ func TestPinnedExports(t *testing.T) {
 	recipe.Set(base.Over(layer))
 	t.Cleanup(func() { recipe.Set(was) })
 
+	// the definitions' pins of the model left out: "no pin" is of no pin at all (pinnedExport
+	// takes the definitions' model of s.Model's name too, which models.yaml pins since 2026-12-03)
+	for i := range chat.Catalog {
+		if chat.Catalog[i].Name == name {
+			c := chat.Catalog[i]
+			t.Cleanup(func() { chat.Catalog[i] = c })
+			chat.Catalog[i].Pins, chat.Catalog[i].Slots, chat.Catalog[i].RunExports = nil, nil, nil
+		}
+	}
 	m := chat.Model{Name: name, Kind: chat.KindSFX, Machine: 16}
 	slots, err := chat.SlotsOf(context.Background(), m, "M1")
 	if err != nil || slots[PartText] != "bonsaiai-text-r1-lut8.coreai" || slots[PartDit] != "bonsaiai-dit-r1-fp16.coreai" ||
