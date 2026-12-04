@@ -36,6 +36,7 @@ GATES = 64   # a row of gates (HC_G): the injection's rows padded to a whole col
 COLUMNS = 8  # npu2's
 MIX_CORES = 2  # HcMix's cores a column (a row each, of every MIX_CORES consecutive rows): with 4 the
 # memory tiles have too few DMA channels for its two inputs' splits
+GATE_CORES = 4  # GateSilu's cores a column (a row each, of every GATE_CORES consecutive rows)
 NORM_CORES = 4  # HcNorm's cores a stream (a row each, of every NORM_CORES consecutive rows)
 
 
@@ -746,8 +747,98 @@ def sigmoid_silu_operator():
 
 def sigmoid_as_silu(z):
     """w with silu(w) = sigmoid(z), of a handle: what an operator that gates by silu takes to gate
-    by sigmoid (Qwen4's Gated DeltaNet in Qwen3.5's GatedDeltaRule)."""
+    by sigmoid (Qwen4's Gated DeltaNet in Qwen3.5's GatedDeltaRule). A (rows, W) handle runs on
+    gate_silu_operator's fixed layout (IRON's SiLU chose one of 12.7 ms for a prompt chunk's 256 x
+    4096 in the model, 2.5 ms in a smaller one); one of another shape on SigmoidAsSilu."""
+    shape = tuple(z.shape)
+    if len(shape) == 2 and shape[1] % (COLUMNS * 16) == 0:
+        return gate_silu_operator(COLUMNS).step(z)
     return sigmoid_silu_operator().step(z)
+
+
+@functools.cache
+def gate_silu_operator(n: int = COLUMNS):
+    """``w = GateSilu(z)``: SigmoidAsSilu's kernel (sigmoid_as_silu_bf16_size) on (rows, W): each of
+    ``n`` columns W / n channels, GATE_CORES consecutive rows an object split at the memory tile a
+    row a core."""
+    from aie.helpers.taplib import TensorAccessPattern as TAP
+    from aie.iron import In, ObjectFifo, Out, Worker
+    from aie.iron.controlflow import range_
+    from aie.iron.device import AnyMemTile
+    from aie.iron.kernel import ExternalFunction
+    from aie.utils import config
+    from aie.utils.compile.jit.params import param, per_call
+    from aie.utils.verify import Tolerance
+
+    from iron.common import Built, Operator
+
+    class GateSilu(Operator):
+        """``w = GateSilu(z)``: silu(w) = sigmoid(z) (kernels/sigmoid_silu.cc), rows of W."""
+
+        rows: int = param(array=True)
+        width: int = param(array=True)
+        columns: int = param(default=n, init=False, array=True)
+        part: int = param(derive=lambda op: op.width // n, array=True)
+        cores: int = param(derive=lambda op: GATE_CORES if op.rows % GATE_CORES == 0 else 1, array=True)
+
+        z = In(rows, width, obj_shape=(part,), per=(columns,))
+        w = Out(rows, width, obj_shape=(part,), per=(columns,))
+        valid = per_call(bounds=rows)  # the cores run every row
+
+        def validate(self):
+            if self.width % (16 * n):
+                raise ValueError(f"GateSilu: {self.width} channels over {n} columns, whole vectors")
+
+        def build(self) -> Built:
+            S, q = self.part, self.cores
+            t = np.ndarray[(S,), np.dtype[bfloat16]]
+            tq = np.ndarray[(q * S,), np.dtype[bfloat16]]
+            here = Path(__file__).resolve().parent / "kernels"
+            kern = ExternalFunction(
+                "sigmoid_as_silu_bf16_size", arg_types=[t, t, np.int32], source_file=str(here / "sigmoid_silu.cc"),
+                include_dirs=[str(Path(config.aie_kernels_dir())), config.cxx_header_path(), str(here)],
+                object_file_name="sigmoid_silu.o")
+            zf = [ObjectFifo(tq, depth=2) for _ in range(n)]
+            wf = [ObjectFifo(tq, depth=2) for _ in range(n)]
+            if q > 1:
+                cuts = [j * S for j in range(q)]
+                zl = [f.cons().split(cuts, obj_types=[t] * q, depths=[2] * q, tile=AnyMemTile) for f in zf]
+                wl = [f.prod().join(cuts, obj_types=[t] * q, depths=[2] * q, tile=AnyMemTile) for f in wf]
+            else:
+                zl, wl = [[f] for f in zf], [[f] for f in wf]
+            rows = self.rows // q
+
+            def core(a, b, k):
+                for _ in range_(rows):
+                    x, y = a.acquire(1), b.acquire(1)
+                    k(x, y, S)
+                    a.release(1)
+                    b.release(1)
+
+            workers = [Worker(core, [zl[c][j].cons(), wl[c][j].prod(), kern]) for c in range(n) for j in range(q)]
+            self.z.bind([f.prod() for f in zf])
+            self.w.bind([f.cons() for f in wf])
+            return Built(workers, [])
+
+        def sequence(self, rt):
+            R, W, S = self.rows, self.width, self.part
+            for c in range(n):
+                self.z.fill(TAP((R, W), c * S, [R, S], [W, 1]), lane=c, managed=False)
+            drains = [self.w.drain(TAP((R, W), c * S, [R, S], [W, 1]), lane=c, wait=True, managed=False)
+                      for c in range(n)]
+            for d in drains:
+                d.await_()
+
+        def ops(self) -> int:
+            return 40 * self.rows * self.width
+
+        def reference(self, z):
+            return sigmoid_silu_reference(z)
+
+        def tolerance(self) -> Tolerance:
+            return Tolerance.relative(0.01, 1e-3, note="exp_f32 and float inverses, w rounded once")
+
+    return GateSilu
 
 
 def mix(u, hn, streams: int = STREAMS, permuted: bool = False):

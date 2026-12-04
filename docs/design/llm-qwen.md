@@ -485,6 +485,18 @@ the MXFP4 table), through `ironlm`.
     the q8 projections' QDequant + GEMM: of the real chunk's 3.74 s, the layers' expert commands are
     about 1.3 s.
   - Not adopted: a prompt HcInjectNorm (a core would take 3 inputs; it has 2 input channels).
+- **The real 40-layer chunk, a command an operator** (`--command-per-step`, the NPU's 3.52 s):
+  MoEGroupGateUp 27.0 %, MoEGroupDown 13.8 %, ProjectionGEMM 11.3 %, SigmoidAsSilu 10.8 %,
+  GatedDeltaRule 9.4 %, HcMix 6.1 %, QDequant 5.4 %.
+  - SigmoidAsSilu took 12.7 ms each in the real model (2.5 ms in the 4-layer one): IRON's SiLU
+    operator chose a poor layout. The same kernel on a fixed layout of 8 columns × 4 cores
+    (`GateSilu`, 3.39 ms at 256 × 4096): the chunk 3.38-3.45 → 3.10 s.
+  - The host steps (route, combine): a fresh 16 MB buffer a layer, its pages faulted in at 1.7 ms
+    a layer. Reused buffers and AVX2: 171 → about 120 ms a chunk (Go shared with Qwen3.6 and others).
+  - The experts (MoEGroupGateUp / Down): without the gate-up's arithmetic 29.3 → 24.2 ms (256
+    experts × 256 tokens), so a rewrite on the matrix instructions saves under a fifth; the DMA runs
+    at about 18 GB/s, under the bandwidth. Four rows an expansion: 29.3 → 31.2 ms (slower, not
+    adopted). What is left looks like a row an object's synchronization, not confirmed.
 - Not yet: the export of 128 places and its speed, `--verify` (checking drafts, refused for now),
   fusing a prompt chunk's operators, fusing the n-gram convolution (IRON's CausalConv1d of 10 taps;
   layer 1 alone, 2 % at most).

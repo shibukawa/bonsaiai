@@ -439,6 +439,17 @@ n-gram の行は MXFP4 の表から) を `ironlm` で比べる。
   - 残りで大きいのは専門家 (MoEGroupGateUp / Down、Qwen3.6 と共有の `iron_moep`) と q8 の射影の QDequant +
     GEMM。実物の塊の 3.74 秒のうち、層の専門家のコマンドが約 1.3 秒
   - 採らなかった: プロンプトの HcInjectNorm (コアの入力が 3 つ要り、入力チャネルは 2 つ)
+- **実物の 40 層の塊を 1 演算子 1 コマンドで** (`--command-per-step`、NPU の 3.52 秒): MoEGroupGateUp 27.0 %、
+  MoEGroupDown 13.8 %、ProjectionGEMM 11.3 %、SigmoidAsSilu 10.8 %、GatedDeltaRule 9.4 %、HcMix 6.1 %、
+  QDequant 5.4 %。
+  - SigmoidAsSilu は実物では 1 つ 12.7 ms (4 層では 2.5 ms): IRON の SiLU の演算子が選ぶ配置が悪かった。
+    同じカーネルを列 8 × 4 コアの決まった配置にした (`GateSilu`、256 × 4096 で 3.39 ms)。塊 3.38〜3.45 →
+    3.10 秒
+  - ホストの手順 (route、combine): 層ごとに 16 MB の新しいバッファを確保していてページのフォールトが 1 層
+    1.7 ms。使い回しと AVX2 で塊 171 → 約 120 ms (Qwen3.6 などと共有の Go)
+  - 専門家 (MoEGroupGateUp / Down): gate-up の計算を消しても 29.3 → 24.2 ms (256 専門家 × 256 トークン)。
+    行列命令に書き直しても最大 2 割弱。DMA も約 18 GB/s で帯域の上限ではない。4 行を 1 回の展開で: 29.3 →
+    31.2 ms (遅い、採らない)。残りは 1 行 1 オブジェクトの同期と見られるが未確認
 - まだ: 置き場 128 の書き出しと速さ、`--verify` (下書きの確認、今は断る)、プロンプトの塊の融合、n-gram の
   畳み込み (IRON の 10 タップの CausalConv1d) の融合 (層 1 だけで、効いても 2 % ほど)。
 
