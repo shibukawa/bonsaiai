@@ -88,6 +88,10 @@ type Attention struct {
 	Chunk int
 	// Q is the program's input q, and O, M and L its outputs (fp16, internal/llm/paged).
 	Q, O, M, L []byte
+	// Sink, when not nil, is the program's input sink (paged.BuildSingleSink: each head's sink, a
+	// row's head's, fp16): o then is the attention with the heads' sinks, which the session
+	// writes before a call and does not add again.
+	Sink []byte
 	// NewBuf allocates a buffer of n bytes of zeros that Run can take, in the memory of the
 	// device: the chunks of every program of the session come from the first program's.
 	NewBuf func(n int) (Buf, error)
@@ -1542,8 +1546,12 @@ func (s *Session) attend(st *step, att *Attention, i, rows, valid, used int, one
 			return nil
 		}
 	}
-	if used == 1 && s.sinks[layer] == nil {
-		// one chunk: its output is the attention, which the merge would give back as it is
+	if used == 1 && (s.sinks[layer] == nil || att.Sink != nil) {
+		// one chunk: its output is the attention, which the merge would give back as it is; the
+		// heads' sinks, when the program takes them, inside it
+		if att.Sink != nil {
+			s.putSinks(att, layer)
+		}
 		mask := st.zero
 		if m, ok := st.masks[0]; ok {
 			mask = m
@@ -1577,6 +1585,24 @@ func (s *Session) attend(st *step, att *Attention, i, rows, valid, used int, one
 	st.merge.Result(st.res)
 	putAttnOut(p, layer, st.res)
 	return nil
+}
+
+// putSinks writes layer's sinks into the program's input sink (paged.BuildSingleSink: the queries'
+// columns beside their head_dim): for each row (head after head, as m's) its head's sink in the
+// first column, zeros in the others; -1e4 (weighing nothing) when the layer has none.
+func (s *Session) putSinks(att *Attention, layer int) {
+	v := make([]float32, len(att.Sink)/2)
+	rows := len(att.M) / 2
+	width := len(v) / rows
+	sk := s.sinks[layer]
+	for r := range rows {
+		x := float32(-1e4)
+		if len(sk) > 0 {
+			x = sk[r/(rows/len(sk))]
+		}
+		v[r*width] = x
+	}
+	bonsaiai.EncodeF16(att.Sink, v)
 }
 
 // addSink adds layer's sinks to m (paged.Merge.AddSink) when the programs output them,

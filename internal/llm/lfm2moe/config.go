@@ -158,4 +158,3 @@ func (c *Config) PagedKV(layer int) int { return layer }
 
 // MaxContext is max_position_embeddings: 128000 for LFM2-8B-A1B.
 func (c *Config) MaxContext() int { return c.MaxPositions }
-

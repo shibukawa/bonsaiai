@@ -13,7 +13,7 @@ import (
 // the Neural Engine and for Intel's NPU, so that none takes the architecture's fallback; the
 // rules of formats some take ride along (gpt-oss's attention and head, Qwen3.6's head). The Hexagon
 // NPU's is the recipe's qualcomm.convert for the models of LFM3 and LFM2-8B-A1B (int8: the HTP's
-// integer path; LFM2-8B-A1B's routers fp16), else its GraphNPU's (fp16), none in a recipe.
+// integer path; the routers of LFM2-8B-A1B and gpt-oss-20b fp16), else its GraphNPU's (fp16), none in a recipe.
 func TestRecipeFormats(t *testing.T) {
 	kinds := []Kind{KindChat, KindDecision, KindEmbed, KindTranscribe, KindSpeech}
 	n := 0
@@ -32,7 +32,7 @@ func TestRecipeFormats(t *testing.T) {
 			}
 		}
 		want := ""
-		if strings.HasPrefix(m.Name, "LFM3-") || strings.HasPrefix(m.Name, "d1-") || m.Name == "LFM2-8B-A1B" {
+		if strings.HasPrefix(m.Name, "LFM3-") || strings.HasPrefix(m.Name, "d1-") || m.Name == "LFM2-8B-A1B" || m.Name == "gpt-oss-20b" {
 			want = "int8"
 		}
 		if got := RecipeValue(m.Name, m.Repo, llm.BackendQNN, "format"); got != want {

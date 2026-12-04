@@ -213,4 +213,3 @@ func (c *Config) StepInputs(pos, valid, q, cache int) map[string][]float32 {
 func (c *Config) PagedStepInputs(pos, valid, q, cache int) map[string][]float32 {
 	return c.StepInputs(pos, valid, q, cache)
 }
-

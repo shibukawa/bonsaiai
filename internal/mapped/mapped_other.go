@@ -1,4 +1,4 @@
-//go:build !unix
+//go:build !unix && !windows
 
 package mapped
 
@@ -16,4 +16,4 @@ func Open(path string) (*File, error) {
 // Anon is n bytes to be written (Go's heap here).
 func Anon(n int) (*File, error) { return &File{b: make([]byte, n)}, nil }
 
-func unmap([]byte) error { return nil }
+func unmap(_ []byte, _ bool) error { return nil }

@@ -46,4 +46,4 @@ func Anon(n int) (*File, error) {
 	return &File{b: b, mapped: true}, nil
 }
 
-func unmap(b []byte) error { return syscall.Munmap(b) }
+func unmap(b []byte, _ bool) error { return syscall.Munmap(b) }

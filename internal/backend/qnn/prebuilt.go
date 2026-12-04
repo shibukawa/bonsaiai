@@ -10,6 +10,7 @@ import (
 
 	"github.com/shibukawa/bonsaiai/internal/backend"
 	"github.com/shibukawa/bonsaiai/internal/cache"
+	"github.com/shibukawa/bonsaiai/internal/mapped"
 	"github.com/shibukawa/bonsaiai/internal/qnn"
 	"github.com/shibukawa/bonsaiai/internal/qnn/qnnlower"
 )
@@ -31,15 +32,17 @@ func HTPArch() string {
 // (QnnContext_validateBinary): one of another SoC or of a driver it is not compatible with
 // is refused.
 func ValidateContext(path string) error {
-	_, b, err := loadRuntime()
+	b, release, err := holdRuntime()
 	if err != nil {
 		return err
 	}
-	bin, err := os.ReadFile(path)
+	defer release()
+	f, err := mapped.Open(path)
 	if err != nil {
 		return err
 	}
-	return b.ValidateBinary(bin)
+	defer f.Close()
+	return b.ValidateBinary(f.Bytes())
 }
 
 // loadContext reads the compiled context at path and its description beside it (MetaExt).
@@ -52,10 +55,12 @@ func loadContext(b *qnn.Backend, path string) (*qnnlower.Model, error) {
 	if err := json.Unmarshal(raw, &meta); err != nil {
 		return nil, fmt.Errorf("qnn: %s.json: %w", path, err)
 	}
-	bin, err := os.ReadFile(path)
+	f, err := mapped.Open(path) // not into Go's heap (cached in provider.go)
 	if err != nil {
 		return nil, err
 	}
+	defer f.Close()
+	bin := f.Bytes()
 	if err := b.ValidateBinary(bin); err != nil {
 		return nil, fmt.Errorf("qnn: %s is not a context this driver takes (%w): BONSAIAI_QNN_PREBUILT=off converts and compiles the model here", path, err)
 	}
@@ -66,10 +71,12 @@ func loadContext(b *qnn.Backend, path string) (*qnnlower.Model, error) {
 // does and through the compile cache at cacheDir ("" for none), and writes the context at out
 // (NAME.qnn) with its description (NAME.qnn.json).
 func Prebuild(ctx context.Context, cacheDir, pkg, out string) error {
-	api, b, err := loadRuntime()
+	b, release, err := holdRuntime()
 	if err != nil {
 		return err
 	}
+	defer release()
+	api := rtAPI
 	qnnlower.Optimization = OptLevel() // as Open
 	d := &device{api: api, b: b, opts: backend.Options{CacheDir: cacheDir}}
 	var bin, raw []byte

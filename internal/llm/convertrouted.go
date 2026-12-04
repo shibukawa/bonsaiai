@@ -160,10 +160,10 @@ func hostExperts(rm Routed, w Weights, path, title string, log io.Writer) (*expe
 }
 
 // SinkSmallerExt ends the name of the file beside a manifest (base.parts.json: base.sinks.json)
-// that lists the attention programs over shorter chunks in the model's form, for a model whose
-// heads have sinks (gpt-oss): the session adds a sink to the softmax with each chunk's maximum and
-// sum of exps (paged.Merge.AddSink), which the form of the Hexagon NPU's shorter chunks
-// (paged.Single, Manifest.Smaller) does not give. Over chunks of 8192 alone, gpt-oss-20b's full
+// that lists the attention programs over shorter chunks for a model whose heads have sinks
+// (gpt-oss), which take the sinks inside (paged.BuildSingleSink): the session adds a sink to the
+// softmax with each chunk's maximum and sum of exps (paged.Merge.AddSink), which the form of the
+// Hexagon NPU's shorter chunks (paged.Single, Manifest.Smaller) does not give. Over chunks of 8192 alone, gpt-oss-20b's full
 // attention took 12 × 1.6-2.0 ms a token on a Snapdragon X2 Plus. Beside the manifest, not in it:
 // the manifest's fields are in what the Core AI versions hash (model-recipes.yaml apple.code).
 const SinkSmallerExt = ".sinks.json"
@@ -184,18 +184,35 @@ type sinkSmaller struct {
 	Smaller []PartRecord `json:"smaller"`
 }
 
-// writeSinkSmaller writes the attention programs over chunks of shortest, twice as many... below
-// the manifest's (base.attnN-sinks.mlpackage, in the model's grouped form) and lists them in
-// base.sinks.json, their paths relative to it.
+// writeSinkSmaller writes the attention programs over chunks of shortest, twice as many... for a
+// model with sinks and lists them in base.sinks.json, their paths relative to it. A program of
+// several tokens a call (a prompt's) takes chunks up to the manifest's, each for a sequence its
+// chunk holds whole with the heads' sinks inside (base.attnN-sinksingleV.mlpackage,
+// paged.BuildSingleSink): on a Snapdragon X2 Plus gpt-oss-20b's 128 rows over 2048 keys took
+// 3.9 ms against the grouped form's 50.6, over 8192 22.4 against 112.6. One of a token a call
+// takes chunks below the manifest's in the grouped form (base.attnN-sinks.mlpackage), with m and
+// l for the session's sinks: there the sink as a key of its own copies the keys every call (2048
+// keys 1.29 ms against 0.67).
 func writeSinkSmaller(base string, man *Manifest, sh paged.Shape, opts Options, shortest int) error {
 	var recs []PartRecord
-	for c := shortest; shortest > 0 && c < opts.Paged; c *= 2 {
-		if c < opts.Seq || opts.Paged%c != 0 {
+	for c := shortest; shortest > 0 && c <= opts.Paged; c *= 2 {
+		if c < opts.Seq || opts.Paged%c != 0 || opts.Seq == 1 && c == opts.Paged {
 			continue
 		}
-		rec, err := writeAttention(fmt.Sprintf("%s.attn%d-sinks", base, c), "", sh, "grouped", opts.Seq, c, man.Model)
-		if err != nil {
-			return err
+		var rec *PartRecord
+		if opts.Seq > 1 {
+			path := fmt.Sprintf("%s.attn%d-sinksingle%d.mlpackage", base, c, paged.SingleSinkVersion)
+			desc := fmt.Sprintf("%s attention over a chunk of %d cached tokens that holds the whole sequence, %d per call, the heads' sinks inside (bonsaiai-dev convert)", man.Model, c, opts.Seq)
+			ins, outs, err := paged.WriteSingleSink(path, sh, opts.Seq, c, desc)
+			if err != nil {
+				return err
+			}
+			rec = &PartRecord{Path: path, Inputs: records(ins...), Output: records(outs[0])[0], State: records(outs[1:]...)}
+		} else {
+			var err error
+			if rec, err = writeAttention(fmt.Sprintf("%s.attn%d-sinks", base, c), "", sh, "grouped", opts.Seq, c, man.Model); err != nil {
+				return err
+			}
 		}
 		rec.Path = filepath.Base(rec.Path)
 		recs = append(recs, *rec)

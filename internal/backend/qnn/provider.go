@@ -12,37 +12,87 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/shibukawa/bonsaiai/internal/backend"
 	"github.com/shibukawa/bonsaiai/internal/cache"
 	devenv "github.com/shibukawa/bonsaiai/internal/dev"
 	"github.com/shibukawa/bonsaiai/internal/dl"
+	"github.com/shibukawa/bonsaiai/internal/mapped"
 	"github.com/shibukawa/bonsaiai/internal/qnn"
 	"github.com/shibukawa/bonsaiai/internal/qnn/qnnlower"
 	"github.com/shibukawa/bonsaiai/internal/types"
 )
 
+var liveOnce sync.Once
+
 var (
 	rtOnce sync.Once
 	rtAPI  *qnn.API
-	rtB    *qnn.Backend
 	rtErr  error
+
+	// the HTP backend the devices share, made again after the last device closed with no graph
+	// left (rtGraphs) once a graph ran on it (rtUsed): its process domain on the HTP goes with
+	// it. Closing every context of gpt-oss-20b did not give all of the domain's room back: the
+	// same model loaded again in the process (bonsaiaid's engine, another client's settings)
+	// then could not map a long prompt's cache ("Current PD has ~2811 MB in use")
+	rtMu     sync.Mutex
+	rtB      *qnn.Backend
+	rtDevs   int
+	rtGraphs int
+	rtUsed   bool
 )
 
 // loadRuntime loads QnnHtp.dll (BONSAIAI_QNN_LIB, else the one linked in) once and creates the
-// HTP backend the devices share.
+// HTP backend the devices share, unless it is there.
 func loadRuntime() (*qnn.API, *qnn.Backend, error) {
 	rtOnce.Do(func() {
 		rtAPI, rtErr = qnn.Load("")
-		if rtErr != nil {
-			if errors.Is(rtErr, dl.ErrNotFound) {
-				rtErr = fmt.Errorf("%w: QNN's HTP front end (%v); set %s to QnnHtp.dll (QAIRT's lib/aarch64-windows-msvc)", types.ErrLibrary, rtErr, qnn.LibEnv)
-			}
-			return
+		if rtErr != nil && errors.Is(rtErr, dl.ErrNotFound) {
+			rtErr = fmt.Errorf("%w: QNN's HTP front end (%v); set %s to QnnHtp.dll (QAIRT's lib/aarch64-windows-msvc)", types.ErrLibrary, rtErr, qnn.LibEnv)
 		}
-		rtB, rtErr = rtAPI.NewBackend(0)
 	})
-	return rtAPI, rtB, rtErr
+	if rtErr != nil {
+		return nil, nil, rtErr
+	}
+	rtMu.Lock()
+	defer rtMu.Unlock()
+	if rtB == nil {
+		b, err := rtAPI.NewBackend(0)
+		if err != nil {
+			return nil, nil, err
+		}
+		rtB = b
+	}
+	return rtAPI, rtB, nil
+}
+
+// holdRuntime is loadRuntime's backend held as a device holds it until release is called: it is
+// not freed under a caller that uses it outside a device (ValidateContext, Prebuild).
+func holdRuntime() (b *qnn.Backend, release func(), err error) {
+	_, b, err = loadRuntime()
+	if err != nil {
+		return nil, nil, err
+	}
+	rtMu.Lock()
+	rtDevs++
+	rtMu.Unlock()
+	return b, func() {
+		rtMu.Lock()
+		rtDevs--
+		releaseRuntimeLocked()
+		rtMu.Unlock()
+	}, nil
+}
+
+// releaseRuntimeLocked frees the backend when no device and no graph is left on it and a graph ran on
+// it (rtUsed): the next load starts on a new process domain.
+func releaseRuntimeLocked() {
+	if rtB == nil || rtDevs > 0 || rtGraphs > 0 || !rtUsed || devenv.IsOff("qnn.renew") {
+		return
+	}
+	rtB.Close()
+	rtB, rtUsed = nil, false
 }
 
 // Enumerate reports the Hexagon NPU when the HTP backend opens on QnnHtp.dll: the one named
@@ -92,14 +142,32 @@ func (Provider) Open(_ context.Context, info types.DeviceInfo, opts backend.Opti
 	if err := b.SetPerf(perf); err != nil {
 		return nil, err
 	}
+	if devenv.On("qnn.live") { // BONSAIAI_DEV=qnn.live: the shared memory held, as it changes
+		liveOnce.Do(func() {
+			go func() {
+				var last int64 = -1
+				for range time.Tick(time.Second) {
+					regs, bytes := qnn.SharedLive()
+					if regs != last {
+						fmt.Fprintf(os.Stderr, "qnn: %d registrations of shared memory, %d MiB\n", regs, bytes>>20)
+						last = regs
+					}
+				}
+			}()
+		})
+	}
+	rtMu.Lock()
+	rtDevs++
+	rtMu.Unlock()
 	return &device{api: api, b: b, info: info, opts: opts}, nil
 }
 
 type device struct {
-	api  *qnn.API
-	b    *qnn.Backend
-	info types.DeviceInfo
-	opts backend.Options
+	api    *qnn.API
+	b      *qnn.Backend
+	info   types.DeviceInfo
+	opts   backend.Options
+	closed bool // under rtMu
 }
 
 type buffer struct{ b []byte }
@@ -114,7 +182,18 @@ func (d *device) AllocBuffer(size int, _ types.BufferKind) (backend.Buffer, erro
 	return &buffer{b: make([]byte, size)}, nil
 }
 
-func (d *device) Close() error { return nil }
+// Close lets the backend go when it was the last device and its graphs are closed (releaseRuntimeLocked).
+func (d *device) Close() error {
+	rtMu.Lock()
+	defer rtMu.Unlock()
+	if d.closed {
+		return nil
+	}
+	d.closed = true
+	rtDevs--
+	releaseRuntimeLocked()
+	return nil
+}
 
 // Compile builds a Core ML program (.mlpackage) as a QNN graph, or reads its compiled context
 // from the compile cache. A prebuilt context (NAME.qnn with its description NAME.qnn.json beside
@@ -206,10 +285,14 @@ func (d *device) cached(dir, key string) (*qnnlower.Model, bool) {
 	if !ok {
 		return nil, false
 	}
-	bin, err := os.ReadFile(bp)
+	// mapped, not read into Go's heap: QnnContext_createFromBinary takes its own copy (gpt-oss-20b's
+	// 78 contexts of 4.5 GB read left 2.2 GB of the process's memory to the collector)
+	f, err := mapped.Open(bp)
 	if err != nil {
 		return nil, false
 	}
+	defer f.Close()
+	bin := f.Bytes()
 	raw, err := os.ReadFile(mp)
 	if err != nil {
 		return nil, false
@@ -244,12 +327,17 @@ type graph struct {
 	shared   []*sharedBuffer // the memory of AllocInput and AllocOutput, closed with the graph
 	borrowed []*sharedBuffer // other graphs' shared memory registered with this one
 	m        *qnnlower.Model
+	closed   bool // under rtMu
 	args     []types.ArgInfo
 	cached   bool
 	mu       sync.Mutex
 }
 
 func newGraph(m *qnnlower.Model, cached bool) *graph {
+	rtMu.Lock()
+	rtGraphs++
+	rtUsed = true
+	rtMu.Unlock()
 	g := &graph{m: m, cached: cached}
 	add := func(kind types.ArgKind, shapes map[string][]int) {
 		names := make([]string, 0, len(shapes))
@@ -290,7 +378,11 @@ func (g *graph) NewRequest() (backend.Request, error) {
 
 func (g *graph) Close() error {
 	regsMu.Lock()
-	for _, b := range g.shared {
+	g.mu.Lock()
+	own := g.shared
+	g.shared = nil
+	g.mu.Unlock()
+	for _, b := range own {
 		b.closeLocked()
 	}
 	for _, b := range g.borrowed { // other graphs' memory registered with this one
@@ -301,7 +393,15 @@ func (g *graph) Close() error {
 	}
 	regsMu.Unlock()
 	g.shared, g.borrowed = nil, nil
-	return g.m.Close()
+	err := g.m.Close()
+	rtMu.Lock()
+	if !g.closed {
+		g.closed = true
+		rtGraphs--
+		releaseRuntimeLocked()
+	}
+	rtMu.Unlock()
+	return err
 }
 
 // sharedBuffer is an input's or output's memory shared with the HTP (rpcmem registered with the
@@ -319,8 +419,16 @@ var regsMu sync.Mutex
 
 // closeLocked deregisters the buffer from every graph and frees it (regsMu held).
 func (b *sharedBuffer) closeLocked() error {
+	// dropped from the graphs' lists too: a session's caches' chunks come and go (longer chunks
+	// for a longer prompt) while a model lingers loaded
+	b.g.mu.Lock()
+	b.g.shared = slices.DeleteFunc(b.g.shared, func(x *sharedBuffer) bool { return x == b })
+	b.g.mu.Unlock()
 	for g, s := range b.regs {
-		s.Close()
+		if s != nil { // nil: its registration failed, copied instead
+			g.borrowed = slices.DeleteFunc(g.borrowed, func(x *sharedBuffer) bool { return x == b })
+			s.Close()
+		}
 		delete(b.regs, g)
 	}
 	return b.s.Close()

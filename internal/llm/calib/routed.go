@@ -13,6 +13,7 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/llm"
 	"github.com/shibukawa/bonsaiai/internal/llm/decode"
 	"github.com/shibukawa/bonsaiai/internal/llm/experts"
+	"github.com/shibukawa/bonsaiai/internal/llm/paged"
 	"github.com/shibukawa/bonsaiai/internal/milcpu"
 	"github.com/shibukawa/bonsaiai/internal/vecops"
 )
@@ -93,12 +94,13 @@ func MeasureRouted(ctx context.Context, model llm.Model, w llm.Weights, opts llm
 // each part's operations' magnitudes, nil for none), as MeasureRouted runs it; with its parts'
 // linears (their activations' names prefixed by the part's index), and what closes it.
 func routedCPU(model llm.Model, w llm.Weights, opts llm.Options, host *experts.HostRecord, q, cache int, trace func(op, name string, m, r float32)) (decode.Program, []linear, func(), error) {
+	chunk := pagedChunk(model, cache)
 	rm, ok := model.(llm.Routed)
 	if !ok {
 		return decode.Program{}, nil, nil, fmt.Errorf("calib: the model has no mixture of experts layers")
 	}
 	o := opts
-	o.Seq, o.Cache, o.Paged, o.LastRow, o.KVOnly, o.Hidden, o.HeadRows = q, cache, 0, false, false, false, nil
+	o.Seq, o.Cache, o.Paged, o.LastRow, o.KVOnly, o.Hidden, o.HeadRows = q, cache, chunk, false, false, false, nil
 	o.Backend = ""
 	plan, err := llm.PlanRouted(model, o, math.MaxInt64)
 	if err != nil {
@@ -212,8 +214,9 @@ func routedCPU(model llm.Model, w llm.Weights, opts llm.Options, host *experts.H
 		}
 		return nil
 	}
-	whole.Run = func() error {
-		for i, pt := range parts {
+	runParts := func(lo, hi int) error {
+		for i := lo; i < hi; i++ {
+			pt := parts[i]
 			if i > 0 {
 				copy(pt.p.In["x"], parts[i-1].p.Out["y"])
 			}
@@ -235,7 +238,75 @@ func routedCPU(model llm.Model, w llm.Weights, opts llm.Options, host *experts.H
 		}
 		return nil
 	}
+	if chunk == 0 {
+		whole.Run = func() error { return runParts(0, len(parts)) }
+		return whole, lins, closeAll, nil
+	}
+	// split at the attention: a stage ends with the part that outputs a layer's queries, and the
+	// session attends over its cache between stages with the attention program on the CPU
+	var stages [][2]int
+	lo := 0
+	for i, pt := range parts {
+		for name := range pt.p.OutShape {
+			if n, ok := strings.CutPrefix(name, "attn_q_"); ok {
+				var layer int
+				fmt.Sscan(n, &layer)
+				whole.Attend = append(whole.Attend, layer)
+				stages = append(stages, [2]int{lo, i + 1})
+				lo = i + 1
+			}
+		}
+	}
+	stages = append(stages, [2]int{lo, len(parts)})
+	whole.RunPart = func(i int) error { return runParts(stages[i][0], stages[i][1]) }
+	pm := model.(llm.Paged)
+	apath := filepath.Join(dir, "attn.mlpackage")
+	if _, _, err := paged.Write(apath, pm.PagedShape(), "grouped", q, chunk, ""); err != nil {
+		return fail(err)
+	}
+	aprog, af, err := milcpu.OpenPackage(apath)
+	if err != nil {
+		return fail(err)
+	}
+	closeAttn := closeAll
+	closeAll = func() { af.Close(); closeAttn() }
+	ap, err := cpuProgram(apath, aprog)
+	if err != nil {
+		return fail(err)
+	}
+	whole.Attn = &decode.Attention{
+		Chunk: chunk,
+		Q:     ap.In["q"], O: ap.Out["o"], M: ap.Out["m"], L: ap.Out["l"],
+		NewBuf: func(n int) (decode.Buf, error) { return heapBuf(make([]byte, n)), nil },
+		Run: func(k, v, mask decode.Buf) error {
+			copy(ap.In["k"], k.Bytes())
+			copy(ap.In["v"], v.Bytes())
+			copy(ap.In["mask"], mask.Bytes())
+			return ap.Run(milcpu.Options{})
+		},
+	}
+	whole.Context = cache
 	return whole, lins, closeAll, nil
+}
+
+// heapBuf is a chunk of the cache in Go's heap (decode.Buf), for the attention on the CPU.
+type heapBuf []byte
+
+func (b heapBuf) Bytes() []byte { return b }
+func (heapBuf) Close() error    { return nil }
+
+// pagedChunk is the chunk of the attention a calibration on the CPU attends over a model split
+// at its attention in (calibPaged), which holds the cache of cache tokens: 0 for a model whose
+// parts take their caches inside (not split).
+func pagedChunk(model llm.Model, cache int) int {
+	if _, ok := model.(llm.Windowed); !ok {
+		return 0
+	}
+	c := 512
+	for c < cache {
+		c *= 2
+	}
+	return c
 }
 
 // RoutedCPU is a mixture of experts model on the CPU's float32 (routedCPU, a token a call over a

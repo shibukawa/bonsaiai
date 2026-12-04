@@ -90,6 +90,33 @@ func TestAttentionParts(t *testing.T) {
 			case "softmax":
 				p = ten(TensorNative, 1, kv, S, cc)
 				node("Softmax", []Param{g.ParamU32("axis", 3), g.ParamF32("beta", 1)}, []*Tensor{s}, p)
+			case "sink-slice", "sink-concat", "sink-vpad":
+				// the heads' sinks as 32 columns beside the scores (paged.BuildSingleSink): the
+				// concat alone, then the softmax and a slice back to the keys, or the values
+				// padded with 32 rows of zeros in place of the slice
+				const w = 32
+				sk := ten(TensorAppWrite, 1, kv, S, w)
+				sc := ten(TensorNative, 1, kv, S, cc+w)
+				n++
+				node("Concat", []Param{g.ParamU32("axis", 3)}, []*Tensor{s, sk}, sc)
+				pw := ten(TensorNative, 1, kv, S, cc+w)
+				node("Softmax", []Param{g.ParamU32("axis", 3), g.ParamF32("beta", 1)}, []*Tensor{sc}, pw)
+				switch variant {
+				case "sink-concat":
+					p = s
+				case "sink-slice":
+					n++
+					rg, _ := g.ParamI32s("ranges", fmt.Sprintf("r%d", n), []uint32{4, 3}, []int32{0, 1, 1, 0, kv, 1, 0, int32(S), 1, 0, int32(cc), 1})
+					p = ten(TensorNative, 1, kv, S, cc)
+					node("StridedSlice", []Param{rg}, []*Tensor{pw}, p)
+				case "sink-vpad":
+					vz := ten(TensorAppWrite, 1, kv, w, d)
+					vp := ten(TensorNative, 1, kv, cc+w, d)
+					node("Concat", []Param{g.ParamU32("axis", 2)}, []*Tensor{v, vz}, vp)
+					o := ten(TensorAppRead, 1, kv, S, d)
+					node("MatMul", []Param{g.ParamBool("transpose_in0", false), g.ParamBool("transpose_in1", false)}, []*Tensor{pw, vp}, o)
+					p = nil
+				}
 			case "masksoftmax", "masksoftmax-add":
 				// the mask with the softmax: QNN's MaskedSoftmax (LLMs'), or the add then Softmax
 				mask := ten(TensorAppWrite, 1, 1, S, cc)
@@ -192,8 +219,10 @@ func TestAttentionParts(t *testing.T) {
 				node("ReduceSum", []Param{axes(), g.ParamBool("keep_dims", true)}, []*Tensor{e}, l)
 				p = e
 			}
-			o := ten(TensorAppRead, 1, kv, S, d)
-			node("MatMul", []Param{g.ParamBool("transpose_in0", false), g.ParamBool("transpose_in1", false)}, []*Tensor{p, v}, o)
+			if p != nil {
+				o := ten(TensorAppRead, 1, kv, S, d)
+				node("MatMul", []Param{g.ParamBool("transpose_in0", false), g.ParamBool("transpose_in1", false)}, []*Tensor{p, v}, o)
+			}
 			if err := g.Finalize(); err != nil {
 				t.Fatal(err)
 			}

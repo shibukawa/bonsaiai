@@ -411,15 +411,15 @@ func (m *moe) run(ctx context.Context, layer int, xs, logits, out []byte, rows i
 func (t *tier) moeHooks() (map[*Part]int, error) {
 	hooks := map[*Part]int{}
 	for i, p := range t.parts {
-		for _, a := range p.g.Args() {
-			if a.Kind == bonsaiai.ArgOutput && strings.HasPrefix(a.Name, "moe_logits_") {
+		for _, name := range p.outNames() {
+			if strings.HasPrefix(name, "moe_logits_") {
 				var layer int
-				if _, err := fmt.Sscanf(a.Name, "moe_logits_%d", &layer); err != nil {
-					return nil, fmt.Errorf("chain: part %d: output %s", i, a.Name)
+				if _, err := fmt.Sscanf(name, "moe_logits_%d", &layer); err != nil {
+					return nil, fmt.Errorf("chain: part %d: output %s", i, name)
 				}
 				for _, n := range []string{fmt.Sprintf("moe_x_%d", layer), fmt.Sprintf("moe_o_%d", layer)} {
 					if t.outputs[n] == nil && t.inputs[n] == nil {
-						return nil, fmt.Errorf("chain: part %d outputs %s but no part has %s", i, a.Name, n)
+						return nil, fmt.Errorf("chain: part %d outputs %s but no part has %s", i, name, n)
 					}
 				}
 				hooks[p] = layer

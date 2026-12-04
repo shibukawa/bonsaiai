@@ -2,9 +2,11 @@ package aihost
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/shibukawa/bonsaiai/ai"
 	"github.com/shibukawa/bonsaiai/internal/cache"
@@ -94,6 +96,44 @@ func TestSharedLoad(t *testing.T) {
 	}
 	rt1.Close()
 	rt2.Close()
+}
+
+// TestLinger: a model whose last client let go of it stays loaded for ai.Linger, the next client
+// takes it without loading it again, and a command that removes the cache unloads it first.
+func TestLinger(t *testing.T) {
+	serve(t)
+	ai.Linger = time.Minute
+	ctx := context.Background()
+	use := ai.Define[*fakeModel](fakeRole, "transcribe")
+	st := testStore(t)
+	app := func(name string) *ai.App {
+		a := ai.NewApp(name, use).Memory(8)
+		a.Store = st
+		return a
+	}
+	if err := app("prepare").Prepare(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	loads, closed := counts.loads.Load(), counts.closed.Load()
+	for i := range 2 {
+		rt, err := app(fmt.Sprint("client", i)).Open(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := use.Get(ctx, rt); err != nil {
+			t.Fatal(err)
+		}
+		if err := rt.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n, c := counts.loads.Load()-loads, counts.closed.Load()-closed; n != 1 || c != 0 || heldUses() != 0 {
+		t.Errorf("two clients in turn: %d loads, %d closed, held by %d (want 1, 0, 0)", n, c, heldUses())
+	}
+	ai.EvictLingering()
+	if c := counts.closed.Load() - closed; c != 1 {
+		t.Errorf("evicted: %d closed, want 1", c)
+	}
 }
 
 // TestCacheThroughBonsaiaid: bonsaiai cache runs in the engine, which keeps what it holds loaded.

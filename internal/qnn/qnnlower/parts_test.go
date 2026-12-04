@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/shibukawa/bonsaiai/internal/milcpu"
 	"github.com/shibukawa/bonsaiai/internal/qnn/qnnlower"
@@ -26,7 +27,7 @@ import (
 // BONSAIAI_TEST_QNN_PARTS_MASK, e.g. -1e4; BONSAIAI_TEST_QNN_PARTS_CAUSAL: row r sees keys 0 to r);
 // the windows' rows (win_) are normal values too. BONSAIAI_TEST_QNN_PARTS_OUTLIER puts one large
 // value in the first row (of the experts' output when the part takes one), _QK=Q,K spreads q and
-// k, and _EXTRA names MIL values inside to output and show for Inf and NaN.
+// k, _EXTRA names MIL values inside to output and show for Inf and NaN, and _TIME=N times N calls.
 func TestPartsAgainstCPU(t *testing.T) {
 	spec := os.Getenv("BONSAIAI_TEST_QNN_PARTS")
 	if spec == "" {
@@ -149,6 +150,16 @@ func TestPartsAgainstCPU(t *testing.T) {
 			}
 			if err := m.Run(); err != nil {
 				t.Fatal(err)
+			}
+			if n, _ := strconv.Atoi(os.Getenv("BONSAIAI_TEST_QNN_PARTS_TIME")); n > 0 {
+				// a call's time on the HTP, over n calls after the first
+				start := time.Now()
+				for range n {
+					if err := m.Run(); err != nil {
+						t.Fatal(err)
+					}
+				}
+				t.Logf("%v a call", time.Since(start)/time.Duration(n))
 			}
 			for _, n := range extra {
 				b, ok := m.Out()[n]
