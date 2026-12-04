@@ -141,6 +141,8 @@ models:
         chat/M1/16g: lfm3-r1-lut6-grouped-p8192-c262144-q8-q128-last.coreai/v5 sha256:79a2ade51ea28a3ae2e34d8a1e40f9664544635f5f02b45757b6829534f6e6d5
         chat/M2: lfm3-r1-lut6-grouped-p8192-c262144-q8-q128-last.coreai/v5 sha256:79a2ade51ea28a3ae2e34d8a1e40f9664544635f5f02b45757b6829534f6e6d5
         chat/M2/16g: lfm3-r1-lut6-grouped-p8192-c2048-q8-c2048-q64-last-c262144-q8-c262144-q128-last.coreai/v5 sha256:f739035ef82db12578d9e74055afebfdf4e1ec119146c0f5bc2871ec11503c1c
+      amd-xdna2:
+        LFM3-1.7B.amd-npu2-q4: v6 sha256:a718e7ab21acaf071705bb700ad8c208eae40743384b4a9228e869299198a302
     license: {id: lfm-open-1.0, url: "https://huggingface.co/LiquidAI/LFM3-1.7B/blob/main/LICENSE", class: conditional, terms: "commercial use only below 10 million US dollars of annual revenue (the whole group)"}
     # Apple (Core AI, measured on an M1, 2026-11-15, docs/design/memory-and-power.md): the programs split
     # at the attention hold the weights once, 1.36 GiB on the Neural Engine and the process's
@@ -169,6 +171,8 @@ models:
         chat/M1: lfm3-r1-lut8-grouped-p8192-c128000-q8-q128-last.coreai/v5 sha256:64ffdf58c70da1112921e5126c7a67ebf66b5b2602fe9ec7264d997072059e33
         chat/M2: lfm3-r1-lut8-grouped-p8192-c128000-q8-q128-last.coreai/v5 sha256:64ffdf58c70da1112921e5126c7a67ebf66b5b2602fe9ec7264d997072059e33
         vision: lfm3-vision-r1-512x512.coreai/v5 sha256:760f05b3f5b148aad1d96ecffca8e1866023ff12a5cf8ad3656f55b795364514
+      amd-xdna2:
+        LFM3-VL-2B.amd-npu2-q4: v6 sha256:10e5d11909d075b6d47b4c0e64dd66221f25a37489c2822a2f0e3fae3d58c0a8
     license: {id: lfm-open-1.0, url: "https://huggingface.co/LiquidAI/LFM3-VL-2B/blob/main/LICENSE", class: conditional, terms: "commercial use only below 10 million US dollars of annual revenue (the whole group)"}
     # Apple (Core AI, an M1, 2026-11-15, docs/design/memory-and-power.md): 2.24 GiB on the Neural Engine and the process's
     # 0.25 GiB describing a picture; 2.14 + 0.23 GiB (2.6 GB) with text alone, the vision
@@ -191,6 +195,8 @@ models:
         audio: lfm3-audio-encoder-r1-3000.coreai/v5 sha256:5877f67a6d6585f2d85fe4d8fd86113d260ae5cdd72dd671146c3ee4039af331
         chat/M1: lfm3-r1-lut8-grouped-p8192-c128000-q8-q128-last.coreai/v5 sha256:8ad883368dfc369da6cfec980c01986204c6184124b4aa112a0908f31211fc44
         chat/M2: lfm3-r1-lut8-grouped-p8192-c128000-q8-q128-last.coreai/v5 sha256:8ad883368dfc369da6cfec980c01986204c6184124b4aa112a0908f31211fc44
+      amd-xdna2:
+        LFM3-Audio-2B.amd-npu2-q4: v6 sha256:c4d5e21338430961816bc440c93f055693a1f43181ddc40c53e4b549aeeb6465
     license: {id: lfm-open-1.0, url: "https://huggingface.co/LiquidAI/LFM3-Audio-2B/blob/main/LICENSE", class: conditional, terms: "commercial use only below 10 million US dollars of annual revenue (the whole group)"}
     # Apple (Core AI, an M1, 2026-11-15, docs/design/memory-and-power.md): 2.18 GiB on the Neural Engine and the process's
     # 0.21 GiB answering about a clip (2.6 GB); 2.05 + 0.23 GiB (2.4 GB) with text alone
@@ -213,6 +219,8 @@ models:
         chat/M1: lfm3-r1-lut8-grouped-p8192-c128000-q8-q128-last.coreai/v5 sha256:ff595e2b600fe87f2d0e3b1bbf952a7bf33a7b6cd215c05b67dad7b84e2243d3
         chat/M2: lfm3-r1-lut8-grouped-p8192-c128000-q8-q128-last.coreai/v5 sha256:ff595e2b600fe87f2d0e3b1bbf952a7bf33a7b6cd215c05b67dad7b84e2243d3
         vision: lfm3-vision-r1-512x512.coreai/v5 sha256:5f13771a5a3b324ef590ddd0f4f797a9566557492c60cc2d96564e2a4bcdbbfe
+      amd-xdna2:
+        LFM3-Omni-2B.amd-npu2-q4: v6 sha256:3d4694a3c372759bf2bccf238b130400c3625f65bcd7341051ef89ff07f47768
     license: {id: lfm-open-1.0, url: "https://huggingface.co/LiquidAI/LFM3-Omni-2B/blob/main/LICENSE", class: conditional, terms: "commercial use only below 10 million US dollars of annual revenue (the whole group)"}
     # Apple (Core AI, an M1, 2026-11-15, docs/design/memory-and-power.md): 2.63 GiB on the Neural Engine and the process's
     # 0.25 GiB with a picture and a clip; 2.40 + 0.23 GiB (2.8 GB) with text alone, both
@@ -428,6 +436,8 @@ models:
       coreai:
         chat/M1: plamo3-r1-lut4-p8192-c512-q8-c262144-q8.coreai/v5 sha256:818e2b084488025e3b13b2c04da799b53d9f7ea0a494faa7b8178d5be749aadf
         chat/M2: plamo3-r1-lut4-p8192-c512-q8-c262144-q8.coreai/v5 sha256:818e2b084488025e3b13b2c04da799b53d9f7ea0a494faa7b8178d5be749aadf
+      amd-xdna2:
+        plamo-3-translate-8b.amd-npu2-q4: v6 sha256:d139884eac2ee47b880f9a98f95b85c159105d537888bc8566a80720d9f75c08
     license: {id: plamo-community-license, url: "https://huggingface.co/pfnet/plamo-3-translate-8b/blob/main/LICENSE/en", class: conditional, terms: "commercial use after registering, by groups of up to 1 billion yen of annual revenue; Built with PLaMo shown"}
     # the shards' sha256 as Hugging Face's API gives them, checked against the download (M1)
     sha256:
@@ -454,6 +464,8 @@ models:
       coreai:
         chat/M1: plamo3-r1-lut8-p8192-c512-q8-c512-q128-last-c262144-q8-c262144-q128-last.coreai/v5 sha256:b3458cc07bb54f9c1ac1f72ba951c9c43336505f5e07f7861c831c497b9c8342
         chat/M2: plamo3-r1-lut8-p8192-c512-q8-c512-q128-last-c262144-q8-c262144-q128-last.coreai/v5 sha256:b3458cc07bb54f9c1ac1f72ba951c9c43336505f5e07f7861c831c497b9c8342
+      amd-xdna2:
+        plamo-3-translate-2b.amd-npu2-q4: v6 sha256:c37b05ed3fbb2c5893e24d20a70875ca5708c75bd5b8f211af3c9b62bcd4a5ed
     license: {id: plamo-community-license, url: "https://huggingface.co/pfnet/plamo-3-translate-2b/blob/main/LICENSE/en", class: conditional, terms: "commercial use after registering, by groups of up to 1 billion yen of annual revenue; Built with PLaMo shown"}
     # Apple (Core AI, an M1, 2026-11-15, docs/design/memory-and-power.md): 2.74 GiB on the Neural Engine (2.64 to 2.68
     # wired: the programs of the short context are functions of the same .aimodel, 0.1 GiB
@@ -475,6 +487,8 @@ models:
       coreai:
         chat/M1: plamo3-r1-lut8-p8192-c512-q8-c512-q128-last-c262144-q8-c262144-q128-last.coreai/v5 sha256:6f2343d29fe31d15adf2bb1ddde45eb33d479d1d1bf5a47fa9462b14497f95c3
         chat/M2: plamo3-r1-lut8-p8192-c512-q8-c512-q128-last-c262144-q8-c262144-q128-last.coreai/v5 sha256:6f2343d29fe31d15adf2bb1ddde45eb33d479d1d1bf5a47fa9462b14497f95c3
+      amd-xdna2:
+        plamo-3-translate-0.8b.amd-npu2-q4: v6 sha256:266a40817c2ef164ba1993a2c72ae23392277e85015e545286a53f6a0c15064f
     license: {id: plamo-community-license, url: "https://huggingface.co/pfnet/plamo-3-translate-0.8b/blob/main/LICENSE/en", class: conditional, terms: "commercial use after registering, by groups of up to 1 billion yen of annual revenue; Built with PLaMo shown"}
     # Apple (Core AI, an M1, 2026-11-15, docs/design/memory-and-power.md): 0.82 GiB on the Neural Engine and the process's
     # 0.12 GiB; as AMD's
@@ -633,6 +647,8 @@ models:
       coreai:
         d1/s512: d1-lfm3-r1-lut8-s512.coreai/v5 sha256:546abafdcbdc4a813cd50ff2605fe7d7cdf601b455b1d6eb8e3a8fff73b4a5f1
         vision: lfm3-vision-r1-512x512.coreai/v5 sha256:8a4f7d8e7eee60fcc6de4329fe6c1670e1570b026a96cfe07812dc4c40f64761
+      amd-xdna2:
+        d1-2B.amd-npu2-q4: v6 sha256:0d813fafa301e4bc4d400582d4647a6cf55dc24efedaeda7d886deb58dce32dc
     license: {id: lfm-open-1.0, url: "https://huggingface.co/LiquidAI/d1-2B/blob/main/LICENSE", class: conditional, terms: "commercial use only below 10 million US dollars of annual revenue (the whole group)"}
     machine: 8
     # AMD's NPU: LFM3-VL's export read as d1 reads it (tools/amd/iron_d1.py): a question is one
@@ -653,6 +669,8 @@ models:
         audio: lfm3-audio-encoder-r1-3000.coreai/v5 sha256:185e169e82ce66109912d47db60df8459746d7bf2be12c08ecaaa10ae0ed0587
         d1/s512: d1-lfm3-r1-lut8-s512.coreai/v5 sha256:2c7241d245c02fb05cb48a245ea20c989fc8876c7fc5516539b423905ed93535
         vision: lfm3-vision-r1-512x512.coreai/v5 sha256:5372eaf45db73726c686c2663831d386e33d731fa0fe4e283d373c0b147bef2d
+      amd-xdna2:
+        d1-Omni-2B.amd-npu2-q4: v6 sha256:2a58578f61fec40f85f3d985fc8080d16dd4d5020af26d22311572e7c77734f3
     license: {id: lfm-open-1.0, url: "https://huggingface.co/LiquidAI/d1-Omni-2B/blob/main/LICENSE", class: conditional, terms: "commercial use only below 10 million US dollars of annual revenue (the whole group)"}
     machine: 8
     memory: 2.8
