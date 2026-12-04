@@ -177,17 +177,24 @@ class Layer(iron.Graph):
             self.gates = None
 
 
-class Run(iron.Graph):
-    """A layer run's states: its keys and values (rows by position, a row the groups' key and
-    value; TOK rows more for the attention's last object) and its convolutions' windows."""
+class Caches(iron.Graph):
+    """A layer run's state, all of it rows by position (bonsaiai's iron.Model takes buffers named
+    .cache. as such: a sequence goes back by its position): ``att`` its keys and values (a row
+    the groups' key and value; TOK rows more for the attention's last object), and the inputs of
+    its four short convolutions, which read the rows of the positions before (ConvStep)."""
 
     def __init__(self, c: ref.Config, rows: int):
-        G, D, T = c.kv_heads, c.head_dim, c.taps
-        self.cache = iron.state((rows + ops.TOK, G * 2 * D))
-        self.win_k = iron.state((T - 1, G * D))
-        self.win_v = iron.state((T - 1, G * D))
-        self.win_a = iron.state((T - 1, c.hidden))
-        self.win_m = iron.state((T - 1, c.hidden))
+        G, D = c.kv_heads, c.head_dim
+        self.att = iron.state((rows + ops.TOK, G * 2 * D))
+        self.convk = iron.state((rows, G * D))
+        self.convv = iron.state((rows, G * D))
+        self.conva = iron.state((rows, c.hidden))
+        self.convm = iron.state((rows, c.hidden))
+
+
+class Run(iron.Graph):
+    def __init__(self, c: ref.Config, rows: int):
+        self.cache = Caches(c, rows)
 
 
 class Inkling2(CausalLM):
@@ -386,7 +393,7 @@ class Inkling2(CausalLM):
             hk = F.rms_norm(ka, (d,), L.norm_k, c.eps)
             hv = F.rms_norm(va, (d,), L.norm_v, c.eps)
         att = self.attention(L, R, hq, hk, hv, call)
-        a = ops.run(ops.conv_spec(d, c.taps), x=att, win=R.win_a, taps=L.taps_a)["y"]
+        a = self.conv(att, L.taps_a, R.cache.conva, call)
         if starts:
             # the layer's input is block k (attn_res wrote it, or the run is 0's); a is the residual
             residual, kk = a, k + 1
@@ -398,8 +405,17 @@ class Inkling2(CausalLM):
             f = self.gate(L.gates[3], f, msgs[3:4])
         f = F.rms_norm(f, (d,), L.norm_mlp, c.eps)
         o = self.moe(v, L, f, call)
-        m = ops.run(ops.conv_spec(d, c.taps), x=o.reshape(1, d), win=R.win_m, taps=L.taps_m)["y"]
+        m = self.conv(o.reshape(1, d), L.taps_m, R.cache.convm, call)
         return residual + m
+
+    def conv(self, x, taps, cache, call, dyn=None):
+        """A short convolution of x (1, C) over the positions before, whose inputs cache holds."""
+        c = self.ink
+        C = x.shape[-1]
+        Op = ops.conv_operator(C, c.taps, self.config.max_seq_len, heads=0 if dyn is None else c.kv_heads)
+        args = (x, taps, cache) if dyn is None else (x, taps, dyn, cache)
+        _, y = Op.step(*args, **ops.conv_values(call.position, C, c.taps))
+        return y
 
     def attention(self, L: Layer, R: Run, hq, hk, hv, call):
         c = self.ink
@@ -417,21 +433,21 @@ class Inkling2(CausalLM):
         vc = F.linear(hv, L.wv, precision=Precision.MEDIUM)
         kv = G * D
         if L.sliding:
-            kk = ops.run(ops.conv_spec(kv, c.taps), x=kc, win=R.win_k, taps=L.taps_k)["y"]
-            vv = ops.run(ops.conv_spec(kv, c.taps), x=vc, win=R.win_v, taps=L.taps_v)["y"]
+            kk = self.conv(kc, L.taps_k, R.cache.convk, call)
+            vv = self.conv(vc, L.taps_v, R.cache.convv, call)
         else:
             dk = kc[:, kv : kv + G * c.taps].reshape(G, c.taps)
             dv = vc[:, kv : kv + G * c.taps].reshape(G, c.taps)
-            kk = ops.run(ops.conv_spec(kv, c.taps, heads=G), x=kc[:, :kv], win=R.win_k, taps=L.taps_k, dyn=dk)["y"]
-            vv = ops.run(ops.conv_spec(kv, c.taps, heads=G), x=vc[:, :kv], win=R.win_v, taps=L.taps_v, dyn=dv)["y"]
+            kk = self.conv(kc[:, :kv], L.taps_k, R.cache.convk, call, dk)
+            vv = self.conv(vc[:, :kv], L.taps_v, R.cache.convv, call, dv)
         kk = ops.run(ops.heads_spec(G, D, "clip", False, c.qk_clip), x=kk.reshape(G, D))["y"]
         vv = ops.run(ops.heads_spec(G, D, "rms", False, eps=c.eps), x=vv.reshape(G, D))["y"]
-        rows = R.cache.reshape(R.cache.shape[0], G, 2, D)
+        rows = R.cache.att.reshape(R.cache.att.shape[0], G, 2, D)
         rows[pos, :, 0, :] = kk
         rows[pos, :, 1, :] = vv
         rel = ops.run(ops.rel_spec(H, c.rel_extent_of(L.index)), r=r, proj=L.proj)["y"]
         Att = ops.attention_operator(H, G, D, c.rel_extent_of(L.index), self.config.max_seq_len + ops.TOK)
-        o = Att.step(q, rel, sinks, R.cache,
+        o = Att.step(q, rel, sinks, R.cache.att,
                      **ops.attention_values(pos, G, D, c.window if L.sliding else 0))
         o = ops.run(ops.ogate_spec(H * D), o=o.reshape(1, H * D), g=gt)["y"]
         return F.linear(o, L.wo, precision=Precision.MEDIUM)

@@ -324,6 +324,128 @@ def _conv_ref(spec, t):
 _REFS["conv"] = _REFS["dynconv"] = _conv_ref
 
 
+# --- a short convolution whose inputs are kept by position ----------------------------------------
+
+
+@functools.cache
+def conv_operator(C: int, T: int, rows: int, heads: int = 0, columns: int = 8):
+    """ConvStep: ``y, cache = ConvStep(x, taps, [dyn,] cache)``: a short convolution of the token at
+    position P (per call ``at`` = P C, ``first`` = max(P - T + 1, 0) C and ``nprev`` = min(P, T -
+    1)) over the T - 1 positions before it, which the cache (rows, C) holds by position (a sequence
+    goes back by its position alone): the column's channels of them read into the core's object
+    after x and the taps, and x written to the cache's row P."""
+    from aie.helpers.taplib import TensorAccessPattern as TAP
+    from aie.iron import Buffer, In, InOut, ObjectFifo, Out, Worker
+    from aie.iron.kernel import ExternalFunction
+    from aie.utils import config
+    from aie.utils.compile.jit.params import param, per_call
+    from aie.utils.verify import Tolerance
+
+    from iron.common import Built, Operator, Rtp
+
+    W = C // columns
+    if heads and heads % columns:
+        raise ValueError(f"ConvStep: {heads} heads over {columns} columns")
+    G = heads // columns if heads else 0
+    XO = W + T * W + (16 if heads else 0) + (T - 1) * W
+    x_t = np.ndarray[(XO,), np.dtype[bfloat16]]
+    y_t = np.ndarray[(2 * W,), np.dtype[bfloat16]]
+
+    class ConvStep(Operator):
+        cols: int = param(default=columns, init=False, array=True)
+        x = In(1, C, obj_shape=(XO,), per=(cols,), depth=1)
+        taps = In(T, C, obj_shape=(XO,), per=(cols,), depth=1)
+        if heads:
+            dyn = In(heads, T, obj_shape=(XO,), per=(cols,), depth=1)
+        cache = InOut(rows, C, obj_shape=(2 * W,), per=(cols,), depth=1)
+        y = Out(1, C, obj_shape=(2 * W,), per=(cols,), depth=1)
+        at = per_call(derive=lambda op: 0)
+        first = per_call(derive=lambda op: 0)
+        nprev = per_call(derive=lambda op: 0)
+
+        def build(self) -> Built:
+            kdir = Path(config.aie_kernels_dir())
+            flags = [f"-DIR_D={W}", f"-DIR_T={T}", "-DIR_CONV2=1"]
+            if heads:
+                flags += ["-DIR_DYN=1", f"-DIR_G={G}"]
+            kern = ExternalFunction("ink_conv2", arg_types=[x_t, y_t, np.int32], source_file=str(KERNELS / "inkling2_rows.cc"),
+                                    include_dirs=[str(kdir), config.cxx_header_path()], compile_flags=flags,
+                                    object_file_name=f"ink_conv2_{W}_{T}_{G}.o")
+            xf = [ObjectFifo(x_t, depth=1) for _ in range(columns)]
+            yf = [ObjectFifo(y_t, depth=1) for _ in range(columns)]
+
+            def core(xf, yf, rtp, k):
+                words = rtp.read()
+                xo, yo = xf.acquire(1), yf.acquire(1)
+                k(xo, yo, words[self.nprev])
+                xf.release(1)
+                yf.release(1)
+
+            workers, rtps = [], []
+            for c in range(columns):
+                rtp = Rtp([self.nprev])
+                rtps.append(rtp)
+                workers.append(Worker(core, [xf[c].cons(), yf[c].prod(), rtp, kern]))
+            self.x.bind([f.prod() for f in xf])
+            self.taps.bind([f.prod() for f in xf])
+            if heads:
+                self.dyn.bind([f.prod() for f in xf])
+            self.cache.bind([f.cons() for f in yf])
+            self.y.bind([f.cons() for f in yf])
+            return Built(workers, rtps)
+
+        def sequence(self, rt):
+            at = self.at if self.at.per_call else None
+            first = self.first if self.first.per_call else None
+            for c in range(columns):
+                self.x.fill(TAP((1, C), c * W, [W], [1]), lane=c, managed=False)
+                self.taps.fill(TAP((T, C), c * W, [T, W], [C, 1]), lane=c, managed=False)
+                if heads:
+                    self.dyn.fill(TAP((heads, T), c * G * T, [G * T], [1]), lane=c, managed=False)
+                    # the object's 16 for the dyn taps: its rest from the taps again (unread)
+                    self.taps.fill(TAP((T, C), 0, [16 - G * T], [1]), lane=c, managed=False)
+                self.x.fill(TAP((rows, C), c * W, [T - 1, W], [C, 1]), lane=c, source=self.cache,
+                            offset_parameter=first, managed=False)
+            drains = []
+            for c in range(columns):
+                drains.append(self.y.drain(TAP((1, C), c * W, [W], [1]), lane=c, wait=True, managed=False))
+                drains.append(self.cache.drain(TAP((rows, C), c * W, [W], [1]), lane=c, offset_parameter=at,
+                                               wait=True, managed=False))
+            for d in drains:
+                d.await_()
+
+        def ops(self) -> int:
+            return 2 * T * C
+
+        def reference(self, x, taps, *rest, at=0, first=0, nprev=0):
+            dyn = rest[0] if heads else None
+            cache = np.array(rest[-1], copy=True).reshape(rows, C)
+            P = int(at) // C
+            win = np.zeros((T - 1, C), np.float32)
+            n = int(nprev)
+            if n:
+                win[T - 1 - n :] = f32(cache[P - n : P])
+            t = dict(x=f32(x).reshape(1, C), win=win, taps=f32(taps))
+            if heads:
+                t["dyn"] = f32(dyn).reshape(heads, T)
+            y = _conv_ref(None, t)["y"]
+            cache[P] = np.asarray(x).reshape(C)
+            return bf(cache), bf(y)
+
+        def tolerance(self):
+            return Tolerance.relative(0.01, 1e-3, note="float32 sums, rounded once to bf16")
+
+    ConvStep.__name__ = ConvStep.__qualname__ = f"ConvStep_{C}_{T}_{heads}"  # a design a shape
+    return ConvStep
+
+
+def conv_values(pos, C: int, T: int) -> dict:
+    """ConvStep's per-call values at position pos (a per-call value)."""
+    import iron
+
+    return dict(at=pos * C, first=iron.clamp(pos * C - (T - 1) * C, lo=0), nprev=iron.clamp(pos, hi=T - 1))
+
+
 # --- the attention of one token ----------------------------------------------------------------
 
 TOK = 64  # keys an object of InkAttention (a descriptor repeats 64 times at most: 4096 keys)
@@ -452,6 +574,7 @@ def attention_operator(H: int, G: int, D: int, E: int, rows: int):
         def tolerance(self):
             return Tolerance.relative(0.03, 1e-2, note="bf16 scores' inputs, exp_f32, float32 sums")
 
+    InkAttention.__name__ = InkAttention.__qualname__ = f"InkAttention_{H}_{G}_{D}_{E}_{rows}"
     return InkAttention
 
 
@@ -828,6 +951,8 @@ def expert_operators(K: int, I: int, q8: bool, gcap: float, ucap: float):
         def tolerance(self):
             return Tolerance.relative(0.03, 1e-2, note="partial sums in bf16 parts")
 
+    for cls in (InkExpertsGU, InkExpertsDown):
+        cls.__name__ = cls.__qualname__ = f"{cls.__name__}_{'q8' if q8 else 'nv'}_{K}_{I}"
     return InkExpertsGU, InkExpertsDown, gu_bytes, dn_bytes
 
 

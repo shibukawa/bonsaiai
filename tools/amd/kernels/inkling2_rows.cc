@@ -241,3 +241,47 @@ extern "C" void ink_rel(const bfloat16 *restrict in, bfloat16 *restrict out) {
   }
 }
 #endif
+
+#ifdef IR_CONV2
+// A short convolution of one token whose inputs are kept by position (iron_inkling2_ops's
+// ConvStep). in: x (IR_D), the taps by lag (IR_T rows, as ink_conv's), with IR_DYN the per-token
+// taps (IR_G x IR_T, padded to 16), then the IR_T - 1 rows read from the cache, the first at
+// max(P - T + 1, 0); nprev = min(P, T - 1) of them are the positions before P, the last
+// nprev rows read. out: y, then x again (written to the cache at row P).
+extern "C" void ink_conv2(const bfloat16 *restrict in, bfloat16 *restrict out, int32_t nprev) {
+  conv_even();
+  constexpr int T = IR_T;
+  const bfloat16 *x = in;
+  const bfloat16 *taps = in + D;
+#ifdef IR_DYN
+  constexpr int G = IR_G;
+  constexpr int HD = D / G;
+  static_assert(HD % L == 0, "a head's channels whole vectors");
+  const bfloat16 *dyn = taps + T * D;
+  const bfloat16 *rows = dyn + 16;
+  const float ds = 1.0f / __builtin_sqrtf(2.0f * T + 1.0f);
+#else
+  const bfloat16 *rows = taps + T * D;
+#endif
+  const int miss = (T - 1) - nprev; // window rows (oldest first) with no position before 0
+  for (int c = 0; c < D; c += L) {
+    acc_t acc = aie::mul(load_f(x + c), load_f(taps + c));
+#ifdef IR_DYN
+    const int g = c / HD;
+    acc = aie::mac(acc, load_f(x + c), bcast(scalar_mul((float)dyn[g * T], ds)));
+#endif
+    for (int k = 1; k < T; k++) {
+      const int j = T - 1 - k; // the window's row of lag k
+      if (j < miss)
+        continue;
+      f_t r = load_f(rows + (j - miss) * D + c);
+      acc = aie::mac(acc, r, load_f(taps + k * D + c));
+#ifdef IR_DYN
+      acc = aie::mac(acc, r, bcast(scalar_mul((float)dyn[g * T + k], ds)));
+#endif
+    }
+    aie::store_v(out + c, acc.to_vector<bfloat16>());
+    aie::store_v(out + D + c, aie::load_v<L>(x + c));
+  }
+}
+#endif
