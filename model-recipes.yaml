@@ -122,7 +122,10 @@
 #               its packages as v0-HASH
 #     convert   the values its programs for the Hexagon NPU are converted with, by apple.convert's
 #               names: format (int8: the HTP's integer path with the calibration's ranges; else
-#               the Hexagon NPU's graph format, fp16)
+#               the Hexagon NPU's graph format, fp16); draft (the tokens a call of the program
+#               that generates, for checking drafts, when neither the command nor the
+#               definitions say: 1 for none, where a model's drafts are rarely right and a call of
+#               more tokens costs more than a step; else 8)
 #     code      the Go packages that write them, after its apple.code and qualcomm's code
 version: 1
 
@@ -503,6 +506,14 @@ models:
     intel:
       convert: {format: int8}
   gemma-4-E2B-it:
+    qualcomm:
+      # the HTP's integer path (int8 weights, 16 bit activations, 277 linears calibrated on the CPU
+      # in 12 min): 13.8 → 32.9 tokens/s on a Snapdragon X2 Plus, KL against the fp16 programs
+      # 0.049 (median 0.018, top-1 89 %; Apple's lut6 0.25, AMD's q4 0.15). No version: its
+      # packages are not shared yet (v0-HASH) (docs/design/qualcomm.md section 9, 2026-12-04).
+      # No drafts: 64 of 1157 were right on a story, and the program of 8 tokens a call takes
+      # 50 ms a step against 29 for 1 token (20.7 against 32.9 tokens/s)
+      convert: {format: int8, draft: 1}
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
       convert: {format: lut6, quant: kmeans-minmax}
@@ -593,6 +604,11 @@ models:
     intel:
       convert: {format: int8}
   plamo-3-translate-8b:
+    qualcomm:
+      # no drafts: a translation copies little of its prompt, so the prompt lookup's drafts are
+      # rarely right (0.8B: 0 of 14), and the program of 8 tokens a call costs more than one of 1
+      # on the HTP. Its format is the Hexagon NPU's default until it is run there
+      convert: {draft: 1}
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
       convert: {format: lut4, quant: kmeans-minmax}
@@ -614,6 +630,9 @@ models:
     intel:
       convert: {format: int4}
   plamo-3-translate-2b:
+    qualcomm:
+      # no drafts, as the 0.8B (above); its format the Hexagon NPU's default until it is run there
+      convert: {draft: 1}
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
       convert: {format: lut8, quant: kmeans-minmax}
@@ -635,6 +654,12 @@ models:
     intel:
       convert: {format: int8}
   plamo-3-translate-0.8b:
+    qualcomm:
+      # the HTP's integer path and no drafts (2026-12-04, a Snapdragon X2 Plus): 27.6 tokens/s in
+      # fp16 with drafts (0 of 14 right), 41.6 without, 66.2 in int8 without (an M1 38 to 44);
+      # KL against the fp16 programs 0.0175 on the README (top-1 94 %), 0.0098 on GPL-3 (98 %).
+      # No version: its packages are not shared yet (v0-HASH)
+      convert: {format: int8, draft: 1}
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
       convert: {format: lut8, quant: kmeans-minmax}

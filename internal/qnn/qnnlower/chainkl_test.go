@@ -21,7 +21,8 @@ import (
 // through internal/llm/chain and on the CPU interpreter, over the first BONSAIAI_TEST_QNN_N (64)
 // tokens of a text (BONSAIAI_TEST_QNN_TEXTS: its first; testdata/texts/readme.md), the checkpoint
 // in BONSAIAI_TEST_QNN_DIR (config.json, the safetensors, tokenizer.json or .jsonl): KL(CPU ‖
-// HTP) and the top-1 agreement. Where TestModel builds the whole model as one graph, which a model of more
+// HTP) and the top-1 agreement. BONSAIAI_TEST_QNN_REF_MANIFEST runs another program on the CPU
+// instead (the model's fp16 programs, to measure a weight format on the HTP against fp16). Where TestModel builds the whole model as one graph, which a model of more
 // weights than the HTP maps at once cannot be (Gemma 4 E2B: MEM_ALLOC), this takes its parts.
 func TestChainKL(t *testing.T) {
 	manifest, dir := os.Getenv("BONSAIAI_TEST_QNN_MANIFEST"), os.Getenv("BONSAIAI_TEST_QNN_DIR")
@@ -66,7 +67,7 @@ func TestChainKL(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer closeHTP.Close()
-	cpu, closeCPU, err := runner.OpenSession(ctx, nil, []string{manifest}, cfg)
+	cpu, closeCPU, err := runner.OpenSession(ctx, nil, []string{cmp.Or(os.Getenv("BONSAIAI_TEST_QNN_REF_MANIFEST"), manifest)}, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}

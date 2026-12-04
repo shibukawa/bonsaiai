@@ -65,3 +65,18 @@ func RecipeList(name, repo, backend, key string) []string {
 	}
 	return v
 }
+
+// RecipeInt is the whole number key of the recipe of a model's conversion into backend's
+// programs (recipeConvert): the draft of qualcomm.convert. def when the recipe gives none, or one
+// that is not a whole number.
+func RecipeInt(name, repo, backend, key string, def int) int {
+	c, by := recipeConvert(name, repo, backend)
+	if _, ok := c[key]; !ok {
+		return def
+	}
+	n, err := c.Int(by, key)
+	if err != nil {
+		return def
+	}
+	return n
+}

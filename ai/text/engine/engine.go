@@ -338,7 +338,10 @@ func prepareEngine(e airole.PrepareEnv) (f airole.Files, err error) {
 	if err != nil {
 		return f, fmt.Errorf("tier %q: %w", m.Run.Tier, err)
 	}
-	draft, err := intSetting(set, "draft", 8)
+	// the tokens a call of the program that generates, for checking drafts: the command's or the
+	// definitions', else the model's recipe for this NPU (Gemma 4 E2B on the Hexagon NPU: 1, its
+	// drafts rarely right and a call of 8 tokens 1.7 times one of 1), else 8
+	draft, err := intSetting(set, "draft", chat.RecipeInt(e.Base.Name, m.Source(), e.NPU.Format, "draft", 8))
 	if err != nil {
 		return f, err
 	}

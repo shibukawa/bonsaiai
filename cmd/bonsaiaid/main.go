@@ -28,8 +28,10 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/signal"
+	"runtime/pprof"
 	"syscall"
 	"time"
 
@@ -38,6 +40,7 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/cache"
 	"github.com/shibukawa/bonsaiai/internal/daemon"
 	"github.com/shibukawa/bonsaiai/internal/daemon/engine"
+	devenv "github.com/shibukawa/bonsaiai/internal/dev"
 	"github.com/shibukawa/bonsaiai/internal/envfile"
 )
 
@@ -90,6 +93,7 @@ type EngineCmd struct {
 func (c *EngineCmd) Run(ctx context.Context) error {
 	// the engine runs the models itself: its apps' (internal/aihost) are not sent on to bonsaiaid
 	os.Setenv(daemon.ModeEnv, "off")
+	profileEngine()
 	e := &engine.Engine{Idle: idle(c.Idle), Log: os.Stderr, Held: aihost.Held, Busy: aihost.Busy}
 	o := aihost.Options{Log: os.Stderr, Held: e.HeldDirs}
 	e.AI = o.Handler()
@@ -103,4 +107,28 @@ func idle(d *time.Duration) time.Duration {
 		return *d
 	}
 	return daemon.Idle()
+}
+
+// profileEngine writes a CPU profile of the engine's first seconds when BONSAIAI_DEV=engine.pprof=FILE
+// says (engine.pprof.seconds, 60): a fixed time, since the engine may not end cleanly.
+func profileEngine() {
+	path := devenv.Value("engine.pprof")
+	if path == "" {
+		return
+	}
+	f, err := os.Create(path)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "bonsaiaid engine: %v\n", err)
+		return
+	}
+	if err := pprof.StartCPUProfile(f); err != nil {
+		fmt.Fprintf(os.Stderr, "bonsaiaid engine: %v\n", err)
+		f.Close()
+		return
+	}
+	time.AfterFunc(time.Duration(devenv.Int("engine.pprof.seconds", 60))*time.Second, func() {
+		pprof.StopCPUProfile()
+		f.Close()
+		fmt.Fprintf(os.Stderr, "bonsaiaid engine: CPU profile written to %s\n", path)
+	})
 }

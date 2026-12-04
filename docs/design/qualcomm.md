@@ -227,14 +227,22 @@ int8 weights with 16 bit activations, `paged.Single`, optimization 3, polling.
 
 LFM2-8B-A1B (a mixture of experts, its experts on the CPU: [moe.md](moe.md)): short answers 42.7–48.1 tokens/s, 32.7–35.3 after a prompt of 5753 tokens read in 17.5–17.9 s, the parts in int8 with 16 bit activations (2026-12-03).
 
-In fp16, as bonsaiai-chat converts a model of no `qualcomm` recipe (2026-12-04; packages not made yet, the first run converts and compiles them):
+Gemma 4 E2B and PLaMo 3 Translate 0.8B (2026-12-04; their packages not made yet, the first run converts, calibrates and compiles them), against the other NPUs' figures recorded (M1: Core AI; Ryzen AI: IRON, q4):
 
-| | answers | KL of the HTP against the CPU interpreter (`TestChainKL`, the program of 8 tokens a call) | first run, then a load |
+| | Snapdragon X2 Plus | M1 | Ryzen AI |
 |---|---|---|---|
-| PLaMo 3 Translate 0.8B | ja→en 25.4, en→ja 32.0 tokens/s, right | mean 0.0001, p95 0.0004, top-1 64/64 | converting and compiling 15 min (download of 1.8 GB from Hugging Face included), then 8 s |
-| Gemma 4 E2B | 10.5 tokens/s (a haiku after its thinking), right | mean 0.0003, p95 0.0013, top-1 46/48 | 39 min (10.3 GB from the NAS included), then 17–18 s |
+| Gemma 4 E2B, answer | **31.0 tokens/s** (fp16 with drafts 10.5, without 13.8, int8 with drafts 20.7) | 24.0–24.5 | 9.3–9.7 |
+| Gemma 4 E2B, after a prompt of 3.5–5.9K tokens | 26.3–29.9 tokens/s | | |
+| Gemma 4 E2B, prompt | 4054 tokens in 3.2 s (before the lookups ahead: 5923 in 6.9 s) | 4249 in 2.4–2.7 s | 4K in 7.8 s |
+| PLaMo 3 Translate 0.8B | **57–66 tokens/s** (fp16 with drafts 25–32, without 41.6) | 38–44 | about 22 |
 
-Gemma 4 needed `qnnlower.ExpFloor` (section 3): before it, its attention gave NaN. Whole as one graph (`TestModel`), its 35 layers do not finalize (`MEM_ALLOC`); its parts of 2 GiB do. On a whole graph of its first layers the logits were 7 to 80 % off the CPU's with the same next tokens, which its parts as bonsaiai-chat runs them are not (above); not followed further. Neither is in int8 yet: LFM3-1.7B's took it from 38.9 to 22.0 ms a token, and Gemma 4 E2B's 10.5 tokens/s in fp16 is where it would help (its calibration and KL to be measured first). Their exits crash after answering (`0xc0000005` in the engine as it ends, LFM3-1.7B's as well: not of these models).
+Both now run int8 weights with 16 bit activations (the integer path, `qualcomm.convert` of model-recipes.yaml) and no drafts (`draft: 1`, read by `ai/text/engine` where the command and the definitions do not say):
+
+- int8: Gemma 4 E2B's parts went from 55 to 25 ms a token, its output layer (805 MB in fp16) from 12.5 to 4.4 ms. KL against the fp16 programs (`TestChainKL` with `BONSAIAI_TEST_QNN_REF_MANIFEST`, 64 tokens of the README): Gemma 4 E2B 0.049 (median 0.018, p95 0.21, top-1 89 %; Apple's lut6 0.25 on the CPU check, AMD's q4 0.15), PLaMo 3 Translate 0.8B 0.0175 (top-1 94 %) and 0.0098 on GPL-3 (98 %). The calibration took 12 min on the CPU for Gemma 4 E2B's 277 linears
+- No drafts: a model whose drafts run has only the program of 8 tokens a call for its steps, and on the HTP it costs more than one of 1 (Gemma 4 E2B: 81 against 61 ms in fp16, 50 against 29 in int8; LFM3's 8 rows cost the same as 1 on the integer path). Gemma 4 E2B's drafts from the prompt were right 64 times in 1157 on a story, PLaMo's 0 in 14 on a translation. AMD's policy of checking only the drafts that pay (`draftPolicy`) does not help here: without a program of 1 token, a step not checking drafts still runs the program of 8. The 2B and 8B of PLaMo 3 Translate take `draft: 1` too, their format left until they are run here
+- A prompt's rows ahead of the NPU (`chat.Engine.lookAhead`): Gemma 4's rows (its int8 per-layer table and bf16 embeddings) were looked up between the prompt's calls, 0.59 of 2.07 s of the NPU waiting (a CPU profile of bonsaiaid's engine, `BONSAIAI_DEV=engine.pprof=FILE`); another goroutine now reads the next tokens' rows while the NPU reads a chunk: 0.05 s left
+- Gemma 4 needed `qnnlower.ExpFloor` (section 3): before it its attention gave NaN. KL of the HTP against the CPU interpreter on the same fp16 programs: Gemma 4 E2B 0.0003 (top-1 46/48), PLaMo 3 Translate 0.8B 0.0001 (64/64). As one graph (`TestModel`) Gemma 4 E2B's 35 layers do not finalize (`MEM_ALLOC`); its parts of 2 GiB do. A graph of its first layers alone had logits 7 to 80 % off the CPU's with the same next tokens, which its parts as bonsaiai-chat runs them do not (above); not followed further
+- A machine that prepared a model before its recipe changed keeps the programs it made (bonsaiai's `store.json` does not take the recipe; [model-recipes.md](../model-recipes.md)). Short answers of PLaMo look slower (31 tokens/s for 37 tokens): a request's fixed cost. The engine's exit crashes after answering (`0xc0000005`, LFM3-1.7B's too), leaving a process behind
 
 ## 10. Not taken, not done
 
