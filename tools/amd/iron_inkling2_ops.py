@@ -174,7 +174,11 @@ def packed_operator(spec: Spec):
         return xo * n
 
     ns.update(build=build, sequence=sequence, reference=reference, tolerance=tolerance, ops=ops)
-    return type(f"Ink_{spec.kind}", (Operator,), ns)
+    # a class a spec: designs of one name would collide in an image
+    import hashlib
+
+    tag = hashlib.sha256(repr(spec).encode()).hexdigest()[:8]
+    return type(f"Ink_{spec.kind}_{tag}", (Operator,), ns)
 
 
 def run(spec: Spec, **tensors):

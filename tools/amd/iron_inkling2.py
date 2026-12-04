@@ -461,7 +461,7 @@ class Inkling2(CausalLM):
         fed = []
         c = self.ink
         progs = {}
-        for v in range(c.runs()):
+        for v in sorted(images):  # the runs the step holds (all but in a check of DEBUG_RUNS)
             found = [(k, kern["parameters"]) for k, kern in enumerate(kernels)
                      if any((p.get("form") or {}).get("value", "").startswith(f"e{v}_") for p in kern["parameters"])]
             if len(found) != 1:
