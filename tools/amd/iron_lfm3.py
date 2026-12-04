@@ -424,7 +424,7 @@ class Lfm3(CausalLM):
         )
 
     def draw(self, logits, call):
-        if self._resident_eligible():
+        if self._resident_eligible() and call.token is not None:
             return logits, iron.carry(token=call.token + 0, position=call.position + call.embeddings.shape[0])
         return super().draw(logits, call)
 
