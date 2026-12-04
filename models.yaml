@@ -488,7 +488,8 @@ models:
     # sparse attention; 35B, 3B active; docs/design/llm-qwen.md). To replace Qwen3.6-35B-A3B.
     # Apple Core AI: as Qwen3.6, the experts on the CPU in MXFP4 from a checkpoint derived from the
     # release (bonsaiai-dev mxfp4), and the n-gram table in 4 bit MXFP4 rows beside it (10.9 GB,
-    # mapped). The programs up to 2051 tokens of context (past them the indexer is needed).
+    # mapped). The sparse attention's indexer in the programs past 2051 tokens (the KV caches in
+    # them, up to the Neural Engine's dimension limit).
     # Not measured yet: memory is an estimate, Qwen3.6's on Apple (3.2 GB) and the weights the
     # gated residual and the n-gram embedding add (about 0.4 GB in lut8); the page cache's share of
     # the experts and of the n-gram table is not counted, as Qwen3.6's experts are not
@@ -501,7 +502,7 @@ models:
     from: hf:Qwen/Qwen4-35B-A3B
     license: {id: apache-2.0, url: "https://huggingface.co/Qwen/Qwen4-35B-A3B/blob/main/LICENSE", class: open}
     features: [tools, thinking]
-    context: 2048
+    context: 8192
     about: "Qwen's Qwen4-35B-A3B, a mixture of experts (35B, 3B active) with an n-gram embedding: in development, on a Mac with Core AI its experts on the CPU in 4 bit MXFP4 and its n-gram table in 4 bits mapped from the disk; it reasons first, at the effort asked (reasoning_effort: low, high, xhigh)"
   Qwen3-0.6B:
     family: qwen3
