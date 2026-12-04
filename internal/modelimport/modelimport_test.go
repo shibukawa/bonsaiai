@@ -136,20 +136,6 @@ func isolated(t *testing.T) {
 	}
 }
 
-// qwen3Definition is Qwen3-0.6B as the built-in models.yaml defined it before it was removed.
-const qwen3Definition = `version: 1
-models:
-  Qwen3-0.6B:
-    family: qwen3
-    tag: 0.6b
-    kind: chat
-    from: hf:Qwen/Qwen3-0.6B@c1899de289a04d12100db370d81485cdf75e47ca
-    license: {id: apache-2.0, url: "https://huggingface.co/Qwen/Qwen3-0.6B/blob/main/LICENSE", class: open}
-    machine: 8
-    memory: 1.3
-    features: [tools, thinking]
-`
-
 func qwenRepo(t *testing.T, template string, specials map[string]int, card map[string]any) repo {
 	tc, _ := json.Marshal(map[string]any{"chat_template": template})
 	return repo{card: card, files: map[string][]byte{
@@ -194,16 +180,7 @@ func withQwen3Base(t *testing.T) {
 // a definition is enough, and that model is the likest; written and read back, then verified.
 func TestInspectNewVerify(t *testing.T) {
 	isolated(t)
-	// a Qwen3 of the definitions, the likest to the repositories below (the built-in models.yaml
-	// has none since its Qwen3s were removed, 2026-12-04): a file of the user's
-	defs := filepath.Join(t.TempDir(), "models.yaml")
-	if err := os.WriteFile(defs, []byte(qwen3Definition), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv(chat.ModelsEnv, defs)
-	if err := chat.LoadModels(nil, true, nil); err != nil {
-		t.Fatal(err)
-	}
+	withQwen3Base(t)
 	specials := map[string]int{"<|im_start|>": 0, "<|im_end|>": 1}
 	tpl := "{% for m in messages %}<|im_start|>{{ m.role }}\n{{ m.content }}<|im_end|>\n{% endfor %}"
 	h := fakeHub(t, map[string]repo{

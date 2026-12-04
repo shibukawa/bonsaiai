@@ -60,7 +60,7 @@ func TestNoAMDRowOnCPU(t *testing.T) {
 	for _, c := range []struct {
 		model string
 		amd   bool
-	}{{"RTMDet-tiny", false}, {"RTMDet-s", false}, {"swift-f0", false}, {"RTMDet-m", true}, {"Qwen3-0.6B", true}} {
+	}{{"RTMDet-tiny", false}, {"RTMDet-s", false}, {"swift-f0", false}, {"RTMDet-m", true}, {"LFM3-1.7B", true}} {
 		m, ok := chat.Lookup(c.model)
 		if !ok {
 			t.Fatalf("%s is not in the definitions", c.model)

@@ -134,8 +134,6 @@ models:
     kind: chat
     from: hf:LiquidAI/LFM3-1.7B@1da06bec6a819da10b54c67e5c90972b46d81871
     exports:
-      amd-xdna2:
-        LFM3-1.7B.amd-npu2-q4: v5 sha256:e916829729c0bcd5eeafbf8fc5ca831e92a099018ee643a4f2e1ab04d47848d0
       coreai:
         chat/M1: lfm3-r1-lut6-grouped-p8192-c262144-q8-q128-last.coreai/v5 sha256:79a2ade51ea28a3ae2e34d8a1e40f9664544635f5f02b45757b6829534f6e6d5
         chat/M1/16g: lfm3-r1-lut6-grouped-p8192-c262144-q8-q128-last.coreai/v5 sha256:79a2ade51ea28a3ae2e34d8a1e40f9664544635f5f02b45757b6829534f6e6d5
@@ -165,8 +163,6 @@ models:
     kind: chat
     from: hf:LiquidAI/LFM3-VL-2B@23387beda43c60310348e83e25f78f33c3140d3a
     exports:
-      amd-xdna2:
-        LFM3-VL-2B.amd-npu2-q4: v5 sha256:121baf833e3f220b0df8739e2b9c973ce7c488673e8ac82db626bae750ab168f
       coreai:
         chat/M1: lfm3-r1-lut8-grouped-p8192-c128000-q8-q128-last.coreai/v5 sha256:64ffdf58c70da1112921e5126c7a67ebf66b5b2602fe9ec7264d997072059e33
         chat/M2: lfm3-r1-lut8-grouped-p8192-c128000-q8-q128-last.coreai/v5 sha256:64ffdf58c70da1112921e5126c7a67ebf66b5b2602fe9ec7264d997072059e33
@@ -189,8 +185,6 @@ models:
     kind: chat
     from: hf:LiquidAI/LFM3-Audio-2B@2d6c1f99c129b3ef07a8d168bc0ff08e2bdb93f1
     exports:
-      amd-xdna2:
-        LFM3-Audio-2B.amd-npu2-q4: v5 sha256:30a6d62196b52977811caefaa9ccaee4474f7b78d0ca5f5ec1ccba2637ee0131
       coreai:
         audio: lfm3-audio-encoder-r1-3000.coreai/v5 sha256:5877f67a6d6585f2d85fe4d8fd86113d260ae5cdd72dd671146c3ee4039af331
         chat/M1: lfm3-r1-lut8-grouped-p8192-c128000-q8-q128-last.coreai/v5 sha256:8ad883368dfc369da6cfec980c01986204c6184124b4aa112a0908f31211fc44
@@ -212,8 +206,6 @@ models:
     kind: chat
     from: hf:LiquidAI/LFM3-Omni-2B@21d75123f86c1f7ffb4bef1ea202710c4e7ebe67
     exports:
-      amd-xdna2:
-        LFM3-Omni-2B.amd-npu2-q4: v5 sha256:4c97741b072f4bd4a08280790088532368df7309f800f04a32d71ebd9a13617c
       coreai:
         audio: lfm3-audio-encoder-r1-3000.coreai/v5 sha256:7b62257401b61e8c4ababdc6d43953a698b14eb77d219d7cbafe09b3be67efdf
         chat/M1: lfm3-r1-lut8-grouped-p8192-c128000-q8-q128-last.coreai/v5 sha256:ff595e2b600fe87f2d0e3b1bbf952a7bf33a7b6cd215c05b67dad7b84e2243d3
@@ -431,8 +423,6 @@ models:
     kind: chat
     from: hf:pfnet/plamo-3-translate-8b@cc265d585980c39436db5b9c136cd6644f446807
     exports:
-      amd-xdna2:
-        plamo-3-translate-8b.amd-npu2-q4: v5 sha256:d139884eac2ee47b880f9a98f95b85c159105d537888bc8566a80720d9f75c08
       coreai:
         chat/M1: plamo3-r1-lut4-p8192-c512-q8-c262144-q8.coreai/v5 sha256:818e2b084488025e3b13b2c04da799b53d9f7ea0a494faa7b8178d5be749aadf
         chat/M2: plamo3-r1-lut4-p8192-c512-q8-c262144-q8.coreai/v5 sha256:818e2b084488025e3b13b2c04da799b53d9f7ea0a494faa7b8178d5be749aadf
@@ -459,8 +449,6 @@ models:
     kind: chat
     from: hf:pfnet/plamo-3-translate-2b@cf66d22fbe6202c56b8e5d283691aa1da53d05af
     exports:
-      amd-xdna2:
-        plamo-3-translate-2b.amd-npu2-q4: v5 sha256:c37b05ed3fbb2c5893e24d20a70875ca5708c75bd5b8f211af3c9b62bcd4a5ed
       coreai:
         chat/M1: plamo3-r1-lut8-p8192-c512-q8-c512-q128-last-c262144-q8-c262144-q128-last.coreai/v5 sha256:b3458cc07bb54f9c1ac1f72ba951c9c43336505f5e07f7861c831c497b9c8342
         chat/M2: plamo3-r1-lut8-p8192-c512-q8-c512-q128-last-c262144-q8-c262144-q128-last.coreai/v5 sha256:b3458cc07bb54f9c1ac1f72ba951c9c43336505f5e07f7861c831c497b9c8342
@@ -482,8 +470,6 @@ models:
     kind: chat
     from: hf:pfnet/plamo-3-translate-0.8b@8b4d42855622093e610ba9b90c2d2b59f8d5c15d
     exports:
-      amd-xdna2:
-        plamo-3-translate-0.8b.amd-npu2-q4: v5 sha256:266a40817c2ef164ba1993a2c72ae23392277e85015e545286a53f6a0c15064f
       coreai:
         chat/M1: plamo3-r1-lut8-p8192-c512-q8-c512-q128-last-c262144-q8-c262144-q128-last.coreai/v5 sha256:6f2343d29fe31d15adf2bb1ddde45eb33d479d1d1bf5a47fa9462b14497f95c3
         chat/M2: plamo3-r1-lut8-p8192-c512-q8-c512-q128-last-c262144-q8-c262144-q128-last.coreai/v5 sha256:6f2343d29fe31d15adf2bb1ddde45eb33d479d1d1bf5a47fa9462b14497f95c3
@@ -642,8 +628,6 @@ models:
     kind: decision
     from: hf:LiquidAI/d1-2B@a6bce774e6dde338dcc3036ceb5d91f78bf4c19e
     exports:
-      amd-xdna2:
-        d1-2B.amd-npu2-q4: v5 sha256:d9b96cfa3ec6ad33b0548f956ce9acf7cda46265b0e575b84d253f4595100e91
       coreai:
         d1/s512: d1-lfm3-r1-lut8-s512.coreai/v5 sha256:546abafdcbdc4a813cd50ff2605fe7d7cdf601b455b1d6eb8e3a8fff73b4a5f1
         vision: lfm3-vision-r1-512x512.coreai/v5 sha256:8a4f7d8e7eee60fcc6de4329fe6c1670e1570b026a96cfe07812dc4c40f64761
@@ -663,8 +647,6 @@ models:
     kind: decision
     from: hf:LiquidAI/d1-Omni-2B@51918b53052eacfd24062f99f13556c3c56fcf63
     exports:
-      amd-xdna2:
-        d1-Omni-2B.amd-npu2-q4: v5 sha256:fef324a5e52fb4617aab03041fe13b6ba44ec996939ab470304fb4d4188c3bd9
       coreai:
         audio: lfm3-audio-encoder-r1-3000.coreai/v5 sha256:185e169e82ce66109912d47db60df8459746d7bf2be12c08ecaaa10ae0ed0587
         d1/s512: d1-lfm3-r1-lut8-s512.coreai/v5 sha256:2c7241d245c02fb05cb48a245ea20c989fc8876c7fc5516539b423905ed93535

@@ -1175,6 +1175,9 @@ func planChat(ctx context.Context, s Setup, c Config, a *llm.Arch, model llm.Mod
 	quant, recipeFor := RecipeValue(s.Name, s.Repo, backend, "quant"), RecipeList(s.Name, s.Repo, backend, "format_for")
 	p.format, p.quant, p.recipeFor = format, quant, recipeFor
 	kind := a.Name + a.Rev() + "-" + format
+	if devenv.On("moe.parallel-shared") && a.Name == "qwen35moe" {
+		kind += "-ps"
+	}
 	if attn := a.Param(llm.Options{}, "attn"); attn != "" {
 		kind += "-" + attn
 	}
