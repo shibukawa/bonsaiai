@@ -1455,10 +1455,11 @@ models:
           "1:1": ["1"]
           "1:1s": ["1"]
     # AMD: the export for the NPU as the sources hold it (packed, files.tar.zst), unpacked here;
-    # Apple: the repository's files Convert reads (mllm/, transformer/, connector/, vae/, mlp/:
-    # 52 GB), the export (the derived Ling and the programs) about 17 GB
-    bytes: {amd: 17.30e9, apple: 52.5e9}
-    disk: {amd: 21.31e9}
+    # Apple: the Core AI export as the sources hold it (the derived Ling and the programs, v7, pinned:
+    # bonsaiai-dev models hf sizes, 2026-12-04); a Mac that converts it reads the repository's files
+    # (mllm/, transformer/, connector/, vae/, mlp/: 52 GB) instead
+    bytes: {amd: 17.30e9, apple: 17.86e9}
+    disk: {amd: 21.31e9, apple: 18.37e9}
     about: "Ming-Image-0.2-Design (inclusionAI: a 6.15B DiT of Z-Image's shape, its 16B mixture-of-experts language model Ling reads the prompt, a Qwen-Image VAE with alpha): 11 steps without guidance, on AMD's NPU text to image (about 2 min at 1024 x 1024, 54 s at 512 x 512), its text encoder's experts in 4 bits read from disk as chosen; on Apple's Neural Engine text to image and edits of a picture (Ling's experts on the CPU; on an M1 about 1 min at 512 x 512 and 3 min at 1024 x 1024, an edit 2 and 8 min); MIT"
   DA3MONO-LARGE:
     family: da3
