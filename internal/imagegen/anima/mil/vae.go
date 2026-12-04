@@ -52,20 +52,40 @@ func Vae(w, h, i int, mean, std []float64, qchunk int) *Part {
 	st := VaeStages(w, h)[i]
 	return part(fmt.Sprintf("vae_s%d", i), func(g *graph) {
 		x := g.Input("x", 1, st.C, st.H, st.W)
-		for _, op := range st.Ops {
-			switch op.Kind {
-			case "in":
-				x = vaeIn(g, x, mean, std)
-			case "res":
-				x = vaeRes(g, x, op.Path, op.Out)
-			case "attn":
-				x = vaeAttn(g, x, op.Path, qchunk)
-			case "up":
-				x = vaeUp(g, x, op.Path, op.Out)
-			case "head":
-				x = g.Op("silu", map[string]any{"x": chanNorm(g, x, "vae.decoder.norm_out.gamma")}, x.Shape...)
-				x = conv(g, x, "vae.decoder.conv_out", 3)
-			}
+		g.Output(vaeOps(g, x, st, mean, std, qchunk))
+	})
+}
+
+// vaeOps is stage st's modules over x.
+func vaeOps(g *graph, x *mlpackage.Var, st VaeStage, mean, std []float64, qchunk int) *mlpackage.Var {
+	for _, op := range st.Ops {
+		switch op.Kind {
+		case "in":
+			x = vaeIn(g, x, mean, std)
+		case "res":
+			x = vaeRes(g, x, op.Path, op.Out)
+		case "attn":
+			x = vaeAttn(g, x, op.Path, qchunk)
+		case "up":
+			x = vaeUp(g, x, op.Path, op.Out)
+		case "head":
+			x = g.Op("silu", map[string]any{"x": chanNorm(g, x, "vae.decoder.norm_out.gamma")}, x.Shape...)
+			x = conv(g, x, "vae.decoder.conv_out", 3)
+		}
+	}
+	return x
+}
+
+// VaeRange is stages from..to-1 of VaeStages(w, h) as one program, named vae_sFROM_TO: input x as
+// stage from's, output y as stage to-1's (Vae's), each stage's modules in turn. An NPU whose
+// programs take long to load and free (Qualcomm's Hexagon NPU) runs fewer of them so.
+func VaeRange(w, h, from, to int, mean, std []float64, qchunk int) *Part {
+	stages := VaeStages(w, h)
+	return part(fmt.Sprintf("vae_s%d_%d", from, to), func(g *graph) {
+		st := stages[from]
+		x := g.Input("x", 1, st.C, st.H, st.W)
+		for _, st := range stages[from:to] {
+			x = vaeOps(g, x, st, mean, std, qchunk)
 		}
 		g.Output(x)
 	})

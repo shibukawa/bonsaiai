@@ -49,18 +49,14 @@ func TestLeft(t *testing.T) {
 	// the image generators are not prebuilt (2026-11-29: compiled on every Mac); the chat models
 	// checked on the M1 are
 	for model, want := range map[string]bool{"FLUX.2-klein-4B": false, "flux-3-image-klein": false, "Anima-Turbo": false, "Anima-Aesthetic": false,
-		"MOSS-SoundEffect-v2.0": false, "LFM3-1.7B": true, "LFM3-VL-2B": true, "LFM3-Omni-2B": true, "Qwen3.5-0.8B": true, "Qwen3.5-4B": true, "Qwen3.5-2B": true, "whisper-large-v3-turbo": false, "DA3-BASE": false, "no-such-model": false} {
+		"MOSS-SoundEffect-v2.0": false, "LFM3-1.7B": true, "LFM3-VL-2B": true, "LFM3-Omni-2B": true, "whisper-large-v3-turbo": false, "DA3-BASE": false, "no-such-model": false} {
 		if got := f.AppleOf(model).Prebuilt; got != want {
 			t.Errorf("%s: prebuilt %v, want %v", model, got, want)
 		}
 	}
-	// Qwen3.5-0.8B is prebuilt for the M1 and the M3 (the other chat models for the M1 alone)
-	if a := f.AppleOf("Qwen3.5-0.8B"); strings.Join(a.Archs, " ") != "h13g h15g" {
-		t.Errorf("Qwen3.5-0.8B: archs %v", a.Archs)
-	}
 	// a model without a recipe of its own is built as apple says, its rules too: the chat
 	// models' attention programs are left to the device on the M1 alone (docs/known-issues.md 19)
-	qwen := f.AppleOf("Qwen3-0.6B")
+	qwen := f.AppleOf("no-such-model")
 	if len(qwen.Prebuild) != len(f.Apple.Prebuild) || qwen.Jobs != f.Apple.Jobs {
 		t.Errorf("no recipe: %+v", qwen)
 	}
@@ -69,7 +65,7 @@ func TestLeft(t *testing.T) {
 		want          bool
 	}{{"q8.attn1024.aimodel", "h13g", true}, {"model.attn.aimodel", "h13g", true}, {"q8.attn1024.aimodel", "h14g", true}, {"model.part1.aimodel", "h13g", false}, {"model.part1.aimodel", "h14g", false}} {
 		if _, got := qwen.Left("x.coreai", c.program, c.arch); got != c.want {
-			t.Errorf("Qwen3-0.6B %s on %s: left %v, want %v", c.program, c.arch, got, c.want)
+			t.Errorf("no-such-model %s on %s: left %v, want %v", c.program, c.arch, got, c.want)
 		}
 	}
 }

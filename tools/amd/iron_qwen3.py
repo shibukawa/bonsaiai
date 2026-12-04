@@ -351,6 +351,121 @@ class Qwen3(CausalLM):
             self.quantize(QUANT)
             self.embed_on_host()
 
+    @property
+    def bonsaiai_no_step_barrier(self) -> bool:
+        return self._resident_eligible()
+
+    def _resident_eligible(self) -> bool:
+        c = self.config
+        if not QUANT or not FUSE_GLU:
+            return False
+        if any(QUANT.get(k) not in ("q4", "q6", "q8") for k in ("attn", "mlp", "head")):
+            return False
+        if c.hidden_size % 512 != 0 or c.intermediate_size % 512 != 0 or c.head_dim != 128:
+            return False
+        if c.num_key_value_heads not in (2, 4, 8):
+            return False
+        return (
+            all(getattr(l.mlp, "gu", None) is not None for l in self.layers)
+            and all(n.eps == c.eps for l in self.layers for n in (l.input_layernorm, l.post_attention_layernorm))
+            and self.model.norm.eps == c.eps
+        )
+
+    def forward(self, x, call):
+        if not call.prompt and x.shape[0] == 1 and self._resident_eligible():
+            return self.resident(x, call)
+        return super().forward(x, call)
+
+    def resident(self, x, call):
+        import iron_dense_layer as dl
+
+        dl.unexpanded_loads()
+        c, layers = self.config, self.layers
+        af, mf, hf = QUANT["attn"], QUANT["mlp"], QUANT["head"]
+        ab, mb, hb = dl.FMT_BYTES[af], dl.FMT_BYTES[mf], dl.FMT_BYTES[hf]
+        vocab_pad = -(-c.vocab_size // HEAD_ALIGN) * HEAD_ALIGN
+        I = c.intermediate_size
+        cut = (I // 2 // 512 * 512) if I > GLU_PIECE else 0
+        Step = dl.dense_step_operator(
+            c.hidden_size,
+            I,
+            c.num_attention_heads,
+            c.num_key_value_heads,
+            c.head_dim,
+            vocab_pad,
+            attn_fmt=af,
+            mlp_fmt=mf,
+            head_fmt=hf,
+            head_norms=c.head_norms,
+            qkv_bias=c.qkv_bias,
+            sandwich=False,
+            win=0,
+            cut=cut,
+            max_seq=c.max_seq_len,
+        )
+        call.embeddings = x
+        pos = call.position
+        row = c.num_key_value_heads * c.head_dim
+        kvn = int(np.prod(layers[0].cache.keys.shape))
+        angn = int(np.prod(layers[0].rope.table.shape))
+        head_w = self.lm_head.weight.reshape(-1, hb)
+        dummy_d = iron.param(np.zeros((c.head_dim,), bfloat16))
+        dummy_b = iron.param(np.zeros((c.num_attention_heads * c.head_dim + 2 * c.num_key_value_heads * c.head_dim,), bfloat16))
+        common = dict(
+            kvn=kvn,
+            angn=angn,
+            eps=c.eps,
+            kw=pos * row,
+            apos=pos * c.head_dim,
+            nkv_full_1=iron.clamp(pos - 1, lo=0) // dl.TOK,
+            ntok=pos + 1,
+        )
+        r_cur = x.reshape(c.hidden_size)
+        h_cur = r_cur
+        yh = None
+        for l, layer in enumerate(layers):
+            a, mlp = layer.self_attn, layer.mlp
+            pieces = getattr(mlp, "pieces", None)
+            if pieces is not None:
+                dn0 = pieces[0][2].reshape(-1, mb)
+                dn1 = pieces[1][2].reshape(-1, mb)
+            else:
+                dn0 = mlp.down_proj.weight.reshape(-1, mb)
+                dn1 = dn0
+            phases = dl.PH_QKV | dl.PH_ATT | dl.PH_OUT | dl.PH_GLU | dl.PH_DOWN
+            if l == len(layers) - 1:
+                phases |= dl.PH_H
+            outs = Step.step(
+                a.qkv.weight.reshape(-1, ab),
+                a.o_proj.weight.reshape(-1, ab),
+                mlp.gu.reshape(-1, mb),
+                dn0,
+                dn1,
+                head_w,
+                h_cur,
+                r_cur,
+                layer.input_layernorm.weight,
+                layer.input_layernorm.weight,
+                layer.post_attention_layernorm.weight,
+                layer.post_attention_layernorm.weight,
+                layer.post_attention_layernorm.weight,
+                self.model.norm.weight,
+                a.qkv.bias.reshape(-1) if a.qkv.bias is not None else dummy_b,
+                a.q_norm.weight if a.q_norm is not None else dummy_d,
+                a.k_norm.weight if a.k_norm is not None else dummy_d,
+                layer.rope.table.reshape(angn),
+                layer.cache.keys.reshape(kvn),
+                layer.cache.values.reshape(kvn),
+                phases=phases,
+                embed_only=(l == 0),
+                sliding=False,
+                **common,
+            )
+            r_cur = outs[6]
+            h_cur = outs[8]
+            yh = outs[9]
+        return self.draw(yh, call)
+
     def fused(self, call, x) -> bool:
         """Whether this call's layers run fused_body (a decode step's row, quantized, gate and up
         one table, every norm of one eps)."""

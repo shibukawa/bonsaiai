@@ -35,7 +35,21 @@ type Program struct {
 	Ops map[string]int
 	// Cut is the MIL operation a program cut short (CutOps) ends at, "" for a whole one.
 	Cut string
+	// ImageRules: some of its operations took an image model's rules (ImageRulesVersion).
+	ImageRules bool
 }
+
+// copyInputBytes is the size from which an input that an add or a sub reads is first multiplied
+// by 1 into a tensor of the graph's own (summedInputs). HNRD 2.41 failed to finalize Anima's DiT
+// blocks at 1024 x 1024 with QNN_COMMON_ERROR_MEM_ALLOC whenever the residual stream, an input of
+// (1, 4096, 2048), was added to at the end of a block; the first block, whose stream the patch
+// embedding makes inside the graph, finalized. A Reshape or a Cast of the input is folded away and
+// fails as well; the product by 1 is not, and costs a pass over the input (about 1 ms of a block's
+// 530). Inputs smaller than this (a language model's rows) are read as they are.
+const copyInputBytes = 4 << 20
+
+// CopyInputs, when true, copies the inputs copyInputBytes names (for checking what it changes).
+var CopyInputs = true
 
 // CutOps, when more than 0, lowers only that many of a function's operations (those that make a
 // value), the last one's value the program's one output: the time of a program up to an
@@ -57,9 +71,9 @@ func lower(g *qnn.Graph, fn *milspec.Function, weights io.ReaderAt, ranges map[s
 	}
 	l := &lowerer{
 		g: g, weights: weights, ranges: ranges, rootDivide: rootDivide, rootDiv: map[string]bool{}, mlp: map[string]gatedMLP{}, taps: map[string]convTaps{}, made: map[string]*value{},
-		vals: map[string]*value{}, consts: map[string]*milspec.Value{}, alias: map[string]string{},
+		vals: map[string]*value{}, consts: map[string]*milspec.Value{}, alias: map[string]string{}, formed: map[*qnn.Tensor]*value{},
 		outName: map[string]string{},
-		skip:    map[string]bool{}, silu: map[string]string{}, rms: map[string]rmsNorm{}, quant: map[string]*milspec.Operation{}, qw: map[string]*value{},
+		skip:    map[string]bool{}, silu: map[string]string{}, rms: map[string]rmsNorm{}, rmsGamma: map[string]rmsGamma{}, rotate: map[string]string{}, quant: map[string]*milspec.Operation{}, qw: map[string]*value{},
 		p: &Program{Inputs: map[string]*qnn.Tensor{}, Outputs: map[string]*qnn.Tensor{},
 			InShape: map[string][]int{}, OutShape: map[string][]int{}, Ops: map[string]int{}},
 	}
@@ -96,11 +110,15 @@ type lowerer struct {
 	ranges  map[string]Range              // the linears' ranges by their weight (RangesFile)
 	// rootDivide lowers the norms' guards' divisions by the root twice (RootDivide)
 	rootDivide bool
-	rootDiv    map[string]bool     // those divisions, by their MIL value
-	mlp        map[string]gatedMLP // w2's outputs of the MLPs built on integers (findGatedMLP)
-	taps       map[string]convTaps // the sums of shifted taps built as one DepthWiseConv2d
-	made       map[string]*value   // the function's outputs made so far (CutOps)
-	rms        map[string]rmsNorm  // mul outputs that are a * rsqrt(mean(a * a) + eps) over the last axis
+	rootDiv    map[string]bool        // those divisions, by their MIL value
+	mlp        map[string]gatedMLP    // w2's outputs of the MLPs built on integers (findGatedMLP)
+	taps       map[string]convTaps    // the sums of shifted taps built as one DepthWiseConv2d
+	made       map[string]*value      // the function's outputs made so far (CutOps)
+	rms        map[string]rmsNorm     // mul outputs that are a * rsqrt(mean(a * a) + eps) over the last axis
+	rmsGamma   map[string]rmsGamma    // mul outputs that are an RMS norm times a constant of its last axis
+	rotate     map[string]string      // concat outputs that are x's halves turned: their x
+	form       *rowsForm              // the operation being built runs over its rows as (1, a, b, C)
+	formed     map[*qnn.Tensor]*value // values reshaped for a rowsForm, by their tensor
 	p          *Program
 	n          int // helper tensors made so far, for unique names
 }
@@ -148,6 +166,8 @@ func (l *lowerer) lower(fn *milspec.Function, block *milspec.Block, extra []stri
 	l.findRMSNorm(block, producer)
 	l.findGatedMLP(block, producer)
 	l.findConvTaps(block, producer)
+	l.findAbsScaled(block, producer)
+	l.findHeadRules(block, producer)
 	var extras []string
 	for _, e := range extra {
 		if op := producer[e]; op != nil && op.GetType() != "const" && op.GetType() != "identity" && l.outName[e] == "" && !l.skip[e] {
@@ -155,6 +175,7 @@ func (l *lowerer) lower(fn *milspec.Function, block *milspec.Block, extra []stri
 			extras = append(extras, e)
 		}
 	}
+	summed := summedInputs(block)
 	for _, in := range fn.GetInputs() {
 		tt := in.GetType().GetTensorType()
 		if tt == nil || tt.GetDataType() != milspec.DataType_FLOAT16 {
@@ -162,8 +183,11 @@ func (l *lowerer) lower(fn *milspec.Function, block *milspec.Block, extra []stri
 		}
 		shape := shapeOf(in.GetType())
 		t := l.tensor(in.GetName(), qnn.TensorAppWrite, shape, nil)
-		l.vals[in.GetName()] = &value{t: t, shape: shape}
 		l.p.Inputs[in.GetName()], l.p.InShape[in.GetName()] = t, shape
+		if CopyInputs && summed[in.GetName()] && 2*numel(shape) >= copyInputBytes {
+			t = l.copyInput(in.GetName(), t, shape)
+		}
+		l.vals[in.GetName()] = &value{t: t, shape: shape}
 	}
 	done := 0
 	for _, op := range block.GetOperations() {
@@ -202,6 +226,22 @@ func (l *lowerer) lower(fn *milspec.Function, block *milspec.Block, extra []stri
 		v := l.vals[e]
 		l.p.Outputs[e], l.p.OutShape[e] = v.t, v.shape
 	}
+}
+
+// summedInputs are the names an add or a sub reads directly (copyInputBytes).
+func summedInputs(block *milspec.Block) map[string]bool {
+	out := map[string]bool{}
+	for _, op := range block.GetOperations() {
+		if op.GetType() != "add" && op.GetType() != "sub" {
+			continue
+		}
+		for _, key := range []string{"x", "y"} {
+			if a := op.GetInputs()[key]; a != nil && len(a.GetArguments()) == 1 {
+				out[a.GetArguments()[0].GetName()] = true
+			}
+		}
+	}
+	return out
 }
 
 func (l *lowerer) resolve(name string) string {
@@ -276,7 +316,7 @@ func (l *lowerer) in(op *milspec.Operation, key string) *value {
 	if a == nil || len(a.GetArguments()) != 1 {
 		l.fail("%s %s: input %s missing", op.GetType(), opName(op), key)
 	}
-	return l.binding(a.GetArguments()[0])
+	return l.inForm(l.binding(a.GetArguments()[0]))
 }
 
 func (l *lowerer) has(op *milspec.Operation, key string) bool {
@@ -431,20 +471,48 @@ func (l *lowerer) op(op *milspec.Operation) {
 	if len(shape) == 0 {
 		shape = []int{1}
 	}
-	set := func(t *qnn.Tensor) { l.vals[name] = &value{t: t, shape: shape} }
+	// an elementwise operation over many rows runs over them as (1, a, b, C) (rowsForm)
+	mshape := shape
+	if imageOps[typ] {
+		l.p.ImageRules = true
+	}
+	if f := l.rowsForm(op, typ, name, shape); f != nil {
+		l.p.ImageRules = true
+		l.form, shape = f, f.dims(shape)
+		defer func() { l.form = nil }()
+	}
+	set := func(t *qnn.Tensor) { l.vals[name] = &value{t: t, shape: mshape} }
 	emit := func(qtyp string, params []qnn.Param, in ...*qnn.Tensor) {
+		if l.form != nil {
+			t4 := l.tmp(name+"__rows", shape)
+			l.node(qtyp, params, in, t4)
+			t := l.out(name, mshape)
+			l.node("Reshape", nil, []*qnn.Tensor{t4}, t)
+			set(t)
+			// the next operation in the same form reads t4 itself, not t reshaped back (rowsForm)
+			l.formed[t] = &value{t: t4, shape: shape}
+			return
+		}
 		t := l.out(name, shape)
 		l.node(qtyp, params, in, t)
 		set(t)
 	}
-	if r, ok := l.rms[name]; ok {
+	r, isRMS := l.rms[name]
+	var weighted []byte // an RMS norm's weight built into its gamma (findHeadRules)
+	if g, ok := l.rmsGamma[name]; ok {
+		r, isRMS, weighted = l.rms[g.rms], true, g.gamma
+	}
+	if isRMS {
 		// RmsNorm: the HTP's fp16 mean of squares and rsqrt lose about 1% when the mean is under
 		// fp16's normal range (a head norm's 6e-6)
-		x := l.value(r.x)
+		x := l.inForm(l.value(r.x))
 		n := x.shape[len(x.shape)-1]
-		gamma := make([]byte, 2*n)
-		for i := 0; i < n; i++ {
-			binary.LittleEndian.PutUint16(gamma[2*i:], vecops.F16Bits(1))
+		gamma := weighted
+		if gamma == nil {
+			gamma = make([]byte, 2*n)
+			for i := 0; i < n; i++ {
+				binary.LittleEndian.PutUint16(gamma[2*i:], vecops.F16Bits(1))
+			}
 		}
 		g := l.tensor(name+"__gamma", qnn.TensorStatic, []int{n}, gamma)
 		beta := l.tensor(name+"__beta", qnn.TensorStatic, []int{n}, make([]byte, 2*n)) // the HTP's fp16 RmsNorm takes it
@@ -457,9 +525,13 @@ func (l *lowerer) op(op *milspec.Operation) {
 		l.convTaps(name, shape, c, set)
 		return
 	}
+	if x, ok := l.rotate[name]; ok {
+		l.rotateHalf(name, shape, x, set)
+		return
+	}
 	if a, ok := l.silu[name]; ok {
 		// x / (1 + exp(-x)) as x times sigmoid(x): the HTP's exp is about 5% off past e^7
-		x := l.value(a)
+		x := l.inForm(l.value(a))
 		s := l.tmp(name+"__sigmoid", x.shape)
 		l.node("Sigmoid", nil, []*qnn.Tensor{x.t}, s)
 		emit("ElementWiseMultiply", nil, x.t, s)
@@ -504,13 +576,19 @@ func (l *lowerer) op(op *milspec.Operation) {
 		l.node("ElementWiseAdd", nil, []*qnn.Tensor{x.t, e}, s)
 		emit("ElementWiseRsqrt", nil, s)
 	case "softmax":
-		ax := axis(l.ints(op, "axis", -1)[0], len(shape))
+		ax := axis(l.ints(op, "axis", -1)[0], len(mshape))
+		if l.form != nil {
+			ax = uint32(len(shape) - 1) // rowsForm took the last alone
+		}
 		emit("Softmax", []qnn.Param{l.g.ParamU32("axis", ax), l.g.ParamF32("beta", 1)}, l.in(op, "x").t)
 	case "reduce_mean", "reduce_max", "reduce_sum":
 		x := l.in(op, "x")
 		var axes []uint32
 		for _, a := range l.ints(op, "axes") {
 			axes = append(axes, axis(a, len(x.shape)))
+		}
+		if l.form != nil {
+			axes = []uint32{uint32(len(x.shape) - 1)} // rowsForm took the last alone
 		}
 		p, err := l.g.ParamU32s("axes", name+"__axes", axes)
 		l.check(err)
@@ -532,6 +610,28 @@ func (l *lowerer) op(op *milspec.Operation) {
 		emit("Transpose", []qnn.Param{p}, l.in(op, "x").t)
 	case "slice_by_index":
 		l.slice(op, name, shape, set)
+	case "silu":
+		// x times sigmoid(x), as blocks.SiLU's exp form is built (the HTP's exp is off past e^7)
+		x := l.in(op, "x")
+		s := l.tmp(name+"__sigmoid", x.shape)
+		l.node("Sigmoid", nil, []*qnn.Tensor{x.t}, s)
+		emit("ElementWiseMultiply", nil, x.t, s)
+	case "gelu":
+		l.gelu(op, name, shape, emit)
+	case "layer_norm":
+		l.layerNorm(op, name, shape, emit)
+	case "tile":
+		var reps []uint32
+		for _, r := range l.ints(op, "reps") {
+			reps = append(reps, uint32(r))
+		}
+		p, err := l.g.ParamU32s("multiples", name+"__multiples", reps)
+		l.check(err)
+		emit("Tile", []qnn.Param{p}, l.in(op, "x").t)
+	case "conv":
+		l.conv(op, name, shape, set)
+	case "upsample_nearest_neighbor":
+		l.upsample(op, name, shape, set)
 	case "concat":
 		if l.boolean(op, "interleave") {
 			l.fail("concat %s: interleave is not supported", name)
@@ -558,6 +658,9 @@ func (l *lowerer) linear(op *milspec.Operation, name string, shape []int, set fu
 	var wname string
 	if a := op.GetInputs()["weight"].GetArguments(); len(a) == 1 && a[0].GetName() != "" {
 		wname = l.resolve(a[0].GetName())
+		if _, ranged := l.ranges[wname]; !ranged && l.convLinear(op, name, shape, x, set) {
+			return
+		}
 		if q, ok := l.quant[wname]; ok {
 			w = l.quantizedWeight(wname, q)
 		}

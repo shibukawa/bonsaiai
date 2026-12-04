@@ -139,7 +139,8 @@ func (Provider) Open(_ context.Context, info types.DeviceInfo, opts backend.Opti
 	if us := devenv.Int("qnn.poll", 0); us > 0 { // BONSAIAI_DEV=qnn.poll=US (with qnn.perf=poll)
 		qnn.PollMicros = uint32(us)
 	}
-	if err := b.SetPerf(perf); err != nil {
+	d := &device{api: api, b: b, info: info, opts: opts, perf: perf}
+	if err := votes.open(b, d); err != nil {
 		return nil, err
 	}
 	if devenv.On("qnn.live") { // BONSAIAI_DEV=qnn.live: the shared memory held, as it changes
@@ -159,7 +160,68 @@ func (Provider) Open(_ context.Context, info types.DeviceInfo, opts backend.Opti
 	rtMu.Lock()
 	rtDevs++
 	rtMu.Unlock()
-	return &device{api: api, b: b, info: info, opts: opts}, nil
+	return d, nil
+}
+
+// votes are the performance votes of the devices open: the backend takes the strongest of them
+// (an image model's burst while it is open beside a chat's polling), again when one closes.
+var votes = &perfVotes{held: map[*device]qnn.Perf{}}
+
+type perfVotes struct {
+	mu   sync.Mutex
+	held map[*device]qnn.Perf
+}
+
+// perfRank orders the votes from the weakest: the one of the most rank wins.
+func perfRank(p qnn.Perf) int {
+	switch p {
+	case qnn.PerfSaver:
+		return 1
+	case qnn.PerfBalanced:
+		return 2
+	case qnn.PerfDefault:
+		return 3
+	case qnn.PerfPoll:
+		return 4
+	case qnn.PerfHigh:
+		return 5
+	case qnn.PerfBurstIdle:
+		return 6
+	case qnn.PerfBurst:
+		return 7
+	}
+	return 0
+}
+
+func (v *perfVotes) apply(b *qnn.Backend) error {
+	best, rank := qnn.PerfPoll, -1
+	for _, p := range v.held {
+		if r := perfRank(p); r > rank {
+			best, rank = p, r
+		}
+	}
+	return b.SetPerf(best)
+}
+
+func (v *perfVotes) open(b *qnn.Backend, d *device) error {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.held[d] = d.perf
+	if err := v.apply(b); err != nil {
+		delete(v.held, d)
+		return err
+	}
+	return nil
+}
+
+func (v *perfVotes) close(b *qnn.Backend, d *device) error {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if _, ok := v.held[d]; !ok {
+		return nil
+	}
+	delete(v.held, d)
+	return v.apply(b)
 }
 
 type device struct {
@@ -167,7 +229,8 @@ type device struct {
 	b      *qnn.Backend
 	info   types.DeviceInfo
 	opts   backend.Options
-	closed bool // under rtMu
+	perf   qnn.Perf // its vote (votes)
+	closed bool     // under rtMu
 }
 
 type buffer struct{ b []byte }
@@ -182,17 +245,19 @@ func (d *device) AllocBuffer(size int, _ types.BufferKind) (backend.Buffer, erro
 	return &buffer{b: make([]byte, size)}, nil
 }
 
-// Close lets the backend go when it was the last device and its graphs are closed (releaseRuntimeLocked).
+// Close takes back its performance vote, and lets the backend go when it was the last device
+// and its graphs are closed (releaseRuntimeLocked).
 func (d *device) Close() error {
+	err := votes.close(d.b, d)
 	rtMu.Lock()
 	defer rtMu.Unlock()
 	if d.closed {
-		return nil
+		return err
 	}
 	d.closed = true
 	rtDevs--
 	releaseRuntimeLocked()
-	return nil
+	return err
 }
 
 // Compile builds a Core ML program (.mlpackage) as a QNN graph, or reads its compiled context
@@ -298,14 +363,35 @@ func (d *device) cached(dir, key string) (*qnnlower.Model, bool) {
 		return nil, false
 	}
 	var meta qnnlower.Meta
-	if json.Unmarshal(raw, &meta) != nil || d.b.ValidateBinary(bin) != nil {
+	if json.Unmarshal(raw, &meta) != nil {
 		return nil, false
+	}
+	if meta.ImageRules != 0 && meta.ImageRules != qnnlower.ImageRulesVersion {
+		return nil, false // built with an image model's rules of another version
+	}
+	if _, ok := cache.Lookup(dir, key, validSuffix); !ok {
+		if d.b.ValidateBinary(bin) != nil {
+			return nil, false
+		}
+		markValid(dir, key)
 	}
 	m, err := qnnlower.LoadBinary(d.b, bin, meta)
 	if err != nil {
 		return nil, false
 	}
 	return m, true
+}
+
+// validSuffix marks a context of the compile cache the driver takes (QnnContext_validateBinary),
+// written when it is compiled (bonsaiai models prepare) or first checked, so that it is checked
+// once: the key names the driver, HNRD and the HTP, and the check took about 1 s of each load of
+// an image model's stage of 1024 x 1024 (Anima's VAE, loaded for each picture), as long as
+// reading the context back. A context the marker vouches for that does not load is compiled again.
+const validSuffix = ".qnn.valid"
+
+// markValid writes key's validSuffix; a failure only costs a check.
+func markValid(dir, key string) {
+	cache.Store(dir, key, validSuffix, func(tmp string) error { return os.WriteFile(tmp, nil, 0o644) })
 }
 
 // store writes a compiled context to the cache; a failure only costs the next compile.
@@ -320,6 +406,7 @@ func (d *device) store(dir, key, source string, bin []byte, meta qnnlower.Meta) 
 	if _, err := cache.Store(dir, key, ".qnn", func(tmp string) error { return os.WriteFile(tmp, bin, 0o644) }); err != nil {
 		return
 	}
+	markValid(dir, key) // this driver compiled it
 	cache.SetSource(dir, key, source)
 }
 

@@ -34,6 +34,7 @@ const (
 	fnGraphFinalize           = 19
 	fnGraphRetrieve           = 20
 	fnGraphExecute            = 21
+	fnTensorCreateContext     = 23
 	fnTensorCreateGraphTensor = 24
 	fnLogCreate               = 25
 	fnLogFree                 = 27
@@ -97,6 +98,7 @@ type API struct {
 	graphRetrieve           func(ctx uintptr, name *byte, graph *uintptr) uint64
 	graphExecute            func(graph uintptr, in *Tensor, nIn uint32, out *Tensor, nOut uint32, profile, signal uintptr) uint64
 	tensorCreateGraphTensor func(graph uintptr, t *Tensor) uint64
+	tensorCreateContext     func(ctx uintptr, t *Tensor) uint64
 	deviceGetPlatformInfo   func(logger uintptr, info *unsafe.Pointer) uint64
 	deviceFreePlatformInfo  func(logger uintptr, info unsafe.Pointer) uint64
 	deviceGetInfrastructure func(infra *unsafe.Pointer) uint64
@@ -193,6 +195,7 @@ func (a *API) bind(table unsafe.Pointer) error {
 		{fnGraphRetrieve, &a.graphRetrieve},
 		{fnGraphExecute, &a.graphExecute},
 		{fnTensorCreateGraphTensor, &a.tensorCreateGraphTensor},
+		{fnTensorCreateContext, &a.tensorCreateContext},
 		{fnDeviceGetPlatformInfo, &a.deviceGetPlatformInfo},
 		{fnDeviceFreePlatformInfo, &a.deviceFreePlatformInfo},
 		{fnDeviceInfrastructure, &a.deviceGetInfrastructure},
@@ -304,8 +307,9 @@ func (b *Backend) Close() error {
 
 // Context is a QNN context.
 type Context struct {
-	b *Backend
-	h uintptr
+	b    *Backend
+	h    uintptr
+	keep []any // what the context tensors point to until their graphs finalize
 }
 
 // NewContext creates an empty context for building graphs.
@@ -336,6 +340,18 @@ func (b *Backend) LoadContext(bin []byte) (*Context, error) {
 	c := &Context{b: b}
 	err := b.api.check("QnnContext_createFromBinary",
 		b.api.contextCreateFromBinary(b.h, b.device, 0, unsafe.Pointer(&bin[0]), uint64(len(bin)), &c.h, 0))
+	runtime.KeepAlive(bin)
+	if err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+// LoadContextProfiled is LoadContext reporting to the profile p what the read back took.
+func (b *Backend) LoadContextProfiled(bin []byte, p *Profile) (*Context, error) {
+	c := &Context{b: b}
+	err := b.api.check("QnnContext_createFromBinary",
+		b.api.contextCreateFromBinary(b.h, b.device, 0, unsafe.Pointer(&bin[0]), uint64(len(bin)), &c.h, p.h))
 	runtime.KeepAlive(bin)
 	if err != nil {
 		return nil, err
@@ -420,6 +436,17 @@ func (g *Graph) Tensor(s TensorSpec) (*Tensor, error) {
 	t, keep := newTensor(s)
 	g.keep = append(g.keep, keep...)
 	if err := g.c.b.api.check("QnnTensor_createGraphTensor("+s.Name+")", g.c.b.api.tensorCreateGraphTensor(g.h, t)); err != nil {
+		return nil, err
+	}
+	return t, nil
+}
+
+// Tensor creates a context tensor (a static one: a weight every graph of the context may read)
+// and returns it with its assigned id.
+func (c *Context) Tensor(s TensorSpec) (*Tensor, error) {
+	t, keep := newTensor(s)
+	c.keep = append(c.keep, keep...)
+	if err := c.b.api.check("QnnTensor_createContextTensor("+s.Name+")", c.b.api.tensorCreateContext(c.h, t)); err != nil {
 		return nil, err
 	}
 	return t, nil

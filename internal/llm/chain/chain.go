@@ -692,13 +692,44 @@ func (t *tier) close() {
 	t.parts, t.bufs = nil, nil
 }
 
+// canOverlapNext reports whether next is an independent NPU part (e.g. a split shared expert)
+// that does not consume layer's routed expert output (moe_o_<layer>), so CPU routed experts
+// can run concurrently with next on the NPU.
+func (t *tier) canOverlapNext(next *Part, layer int) bool {
+	if t.moe == nil || t.moe.host == nil || next == nil {
+		return false
+	}
+	if _, hasMoE := t.moeAt[next]; hasMoE {
+		return false
+	}
+	ob := t.inputs[fmt.Sprintf("moe_o_%d", layer)]
+	if ob == nil {
+		return false
+	}
+	return !slices.Contains(next.ins, ob)
+}
+
 func (t *tier) run(ctx context.Context) error {
-	for i, p := range t.parts {
+	for i := 0; i < len(t.parts); i++ {
+		p := t.parts[i]
 		if err := p.run(ctx); err != nil {
 			return fmt.Errorf("chain: part %d: %w", i, err)
 		}
 		if layer, ok := t.moeAt[p]; ok {
-			if err := t.runExperts(ctx, layer); err != nil {
+			if i+1 < len(t.parts) && t.canOverlapNext(t.parts[i+1], layer) {
+				next := t.parts[i+1]
+				i++
+				expErrCh := make(chan error, 1)
+				go func() { expErrCh <- t.runExperts(ctx, layer) }()
+				partErr := next.run(ctx)
+				expErr := <-expErrCh
+				if partErr != nil {
+					return fmt.Errorf("chain: part %d: %w", i, partErr)
+				}
+				if expErr != nil {
+					return expErr
+				}
+			} else if err := t.runExperts(ctx, layer); err != nil {
 				return err
 			}
 		}
@@ -728,7 +759,9 @@ func (t *tier) program(ctx context.Context) decode.Program {
 			return t.runMany(ctx, i, n, step, ran)
 		}
 		p.RunPart = func(i int) error {
-			for _, part := range t.stages[i] {
+			stage := t.stages[i]
+			for j := 0; j < len(stage); j++ {
+				part := stage[j]
 				for _, b := range part.ins {
 					b.SyncToDevice(0, b.Size())
 				}
@@ -739,7 +772,28 @@ func (t *tier) program(ctx context.Context) decode.Program {
 					b.SyncFromDevice(0, b.Size())
 				}
 				if layer, ok := t.moeAt[part]; ok {
-					if err := t.runExperts(ctx, layer); err != nil {
+					if j+1 < len(stage) && t.canOverlapNext(stage[j+1], layer) {
+						next := stage[j+1]
+						j++
+						expErrCh := make(chan error, 1)
+						go func() { expErrCh <- t.runExperts(ctx, layer) }()
+						for _, b := range next.ins {
+							b.SyncToDevice(0, b.Size())
+						}
+						partErr := next.run(ctx)
+						if partErr == nil {
+							for _, b := range next.outs {
+								b.SyncFromDevice(0, b.Size())
+							}
+						}
+						expErr := <-expErrCh
+						if partErr != nil {
+							return fmt.Errorf("chain: %s: %w", next.Path, partErr)
+						}
+						if expErr != nil {
+							return expErr
+						}
+					} else if err := t.runExperts(ctx, layer); err != nil {
 						return err
 					}
 				}

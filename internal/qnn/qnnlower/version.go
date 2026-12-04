@@ -7,3 +7,13 @@ package qnnlower
 // 2: int8 linears on 16 bit activations (RangesFile), gated MLPs on integers through, sums of
 // shifted taps as DepthWiseConv2d.
 const FormatVersion = 2
+
+// ImageRulesVersion counts the changes to the rules only an image model's programs take (rowsForm,
+// convLinear, findAbsScaled, copyInput, the operations of image.go): a context built with them
+// records it (Meta.ImageRules), and one of another version is built again (internal/backend/qnn),
+// where FormatVersion would build every model's again, the language models' packages too, whose
+// programs the rules leave as they were (TestImageRulesLeaveOthers).
+// 1: Anima on the Hexagon NPU (2026-12-03). 2: a head norm's weight in its RmsNorm's gamma, the
+// RoPE's turned halves as a 1 x 1 Conv2d (findHeadRules). (Linears of 8 bit activations were tried
+// as 3 and 4 and taken out: docs/design/qualcomm.md section 11; their contexts are built again.)
+const ImageRulesVersion = 2

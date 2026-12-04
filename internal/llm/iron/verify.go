@@ -12,6 +12,9 @@ import (
 	"time"
 
 	devenv "github.com/shibukawa/bonsaiai/internal/dev"
+
+	"github.com/shibukawa/bonsaiai/internal/f32"
+	"github.com/shibukawa/bonsaiai/internal/vecops"
 )
 
 // The version checking drafts (tools/amd/iron_verify.py, iron_export_lm.py --verify): a call of
@@ -155,6 +158,28 @@ func (m *Model) rowLogits(v *version, rows int) ([][]float32, error) {
 		return nil, err
 	}
 	per := o.Bytes / 2 / rows
+	if p := v.m.LogitParts; p > 0 { // [block][row][2][p]
+		if len(m.parts) < o.Bytes/2 {
+			m.parts = make([]float32, o.Bytes/2)
+		}
+		parts := m.parts[:o.Bytes/2]
+		vecops.BF16ToF32(parts, buf.Bytes()[o.Offset:o.Offset+o.Bytes])
+		n := min(per/2, m.Manifest.Config.VocabSize)
+		out := make([][]float32, rows)
+		for r := range out {
+			out[r] = make([]float32, n)
+		}
+		for i := 0; i < n; i += p {
+			end := min(i+p, n)
+			for r := range out {
+				base := 2*i*rows + 2*r*p
+				row := out[r][i:end]
+				copy(row, parts[base:])
+				f32.Axpy(row, 1, parts[base+p:base+p+len(row)])
+			}
+		}
+		return out, nil
+	}
 	n := min(per, m.Manifest.Config.VocabSize)
 	out := make([][]float32, rows)
 	for r := range out {
@@ -180,6 +205,11 @@ func (m *Model) Keep(start, kept int) error {
 	R := m.VerifyRows()
 	if kept < 1 || kept > R {
 		return fmt.Errorf("iron: %d rows kept of a check of %d", kept, R)
+	}
+	if len(m.joins) > 0 {
+		for p := start; p < start+kept; p++ {
+			m.stepAt(p)
+		}
 	}
 	if kept == R {
 		return nil

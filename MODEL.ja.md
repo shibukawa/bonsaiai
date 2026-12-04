@@ -154,7 +154,7 @@ bonsaiai-chat と bonsaiai-chat agent は、この表から自分でモデルを
 | DA3-SMALL、DA3MONO-LARGE、MoGe-2 ViT-S (Apple) | 深度推定 (bonsaiai-image depth) | 1 つの大きさのプログラム (fp16)。縦横比ごとに初めて使うときに変換 | なし | 未測定 |
 | SigLIP 2 Base / Large (Apple) | ラベル付け、画像と文の埋め込み (bonsaiai-image label、embed) | 約 0.9 / 3.3 GB (M3: プロセスの footprint 最大 0.45 / 1.8 GB と、Neural Engine に 0.36 / 1.24 GB。Core AI では 0.48 / 1.56 GB) | なし (1 枚、文 8 つずつ) | M3 で実測 |
 | EfficientSAM-Ti / S (Apple) | 点や箱で指定する切り抜き (bonsaiai-image segment) | プロセスの footprint 約 0.22 / 0.25 GB (M3。符号器は Neural Engine、復号器は CPU) | なし (1 枚ずつ) | M3 で実測 |
-| Anima-Turbo、Anima-Aesthetic (1024 × 1024) | 画像生成 (オプトイン、`+nsfw`) | AMD 3.5 GB (NPU は VAE の段で最大 2.4 GiB、プロセス 0.9 GiB)、Apple 4.8 GB (M1: プロセス 3.1 GiB、Neural Engine 1.4 GiB) | なし | 実測 (AMD と M1) |
+| Anima-Turbo、Anima-Aesthetic (1024 × 1024) | 画像生成 (オプトイン、`+nsfw`) | AMD 3.5 GB (NPU は VAE の段で最大 2.4 GiB、プロセス 0.9 GiB)、Apple 4.8 GB (M1: プロセス 3.1 GiB、Neural Engine 1.4 GiB)、Qualcomm 5.6 GB (エンジンのワーキングセット、int8) | なし | 実測 (AMD、M1、Snapdragon X2 Plus) |
 | LFM3-Audio-2B (読み上げ) | 読み上げ | 約 2.4 GB | 12 KiB/トークン | 重みから見込み |
 | d1-2B、d1-Omni-2B | 状態の判定 | 約 2.4 GB、約 2.8 GB | 短い入力のみ | 重みから見込み |
 | Qwen3-0.6B | チャット (事実に弱い) | M1 で 1.1 GB (Neural Engine に 0.65 GiB とプロセスの 0.35 GiB)、M2 以降は 1.6 GB (短い会話用の 1 本を足して 1.23 GiB と 0.26 GiB) | 126 KiB/トークン (文脈 40960 で 4.9 GiB。16 GB の機械では 32768 に縮めて 3.9 GiB) | M1 で実測 (M2 以降の形は `--tier 1024` で)。AMD: 1.3 GB (8 ビット、23 トークン/秒) |

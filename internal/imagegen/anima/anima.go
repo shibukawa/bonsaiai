@@ -37,6 +37,7 @@ import (
 	"time"
 
 	"github.com/shibukawa/bonsaiai"
+	"github.com/shibukawa/bonsaiai/internal/llm/runner"
 	"github.com/shibukawa/bonsaiai/internal/mapped"
 	"github.com/shibukawa/bonsaiai/internal/tokenizer"
 	"github.com/shibukawa/bonsaiai/internal/types"
@@ -149,6 +150,21 @@ func Open(ctx context.Context, dev *bonsaiai.Device, dir string, log io.Writer) 
 // ProgramManifest.SizeList); 0 x 0 is the export's own (an IRON export's first size, an export of
 // bonsaiai-image convert's Width x Height).
 func OpenAt(ctx context.Context, dev *bonsaiai.Device, dir string, w, h int, log io.Writer) (*Pipeline, error) {
+	return Reopen(ctx, dev, dir, w, h, log, nil)
+}
+
+// Reopen is OpenAt in place of prev (nil: none), which it closes: of an export whose DiT runs
+// over fixed rows on a device that loads its programs in the background (QNN's), the programs
+// both sizes run (the text encoder, the time, the DiT's groups of the same rows, the final layer)
+// are prev's, not loaded again (the sizes of about a megapixel share them: about 6 s each time).
+func Reopen(ctx context.Context, dev *bonsaiai.Device, dir string, w, h int, log io.Writer, prev *Pipeline) (*Pipeline, error) {
+	var reuse map[string]runner.Program
+	if prev != nil {
+		if pe, ok := prev.eng.(*progEngine); ok && prev.dir == dir {
+			reuse = pe.handOver()
+		}
+		prev.Close()
+	}
 	p := &Pipeline{dir: dir}
 	fail := func(err error) (*Pipeline, error) {
 		p.Close()
@@ -157,7 +173,7 @@ func OpenAt(ctx context.Context, dev *bonsaiai.Device, dir string, w, h int, log
 	var err error
 	if IsProgramExport(dir) {
 		var pe *progEngine
-		pe, p.Dit, p.Text, err = openPrograms(ctx, dev, dir, w, h, log)
+		pe, p.Dit, p.Text, err = openPrograms(ctx, dev, dir, w, h, log, reuse)
 		if pe != nil {
 			p.eng, p.Checkpoint = pe, pe.checkpoint
 		}
