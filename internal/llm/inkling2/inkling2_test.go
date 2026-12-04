@@ -2,6 +2,7 @@ package inkling2
 
 import (
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"path/filepath"
@@ -871,3 +872,50 @@ func inputShape(ins []mlpackage.Feature, name string) []int {
 	}
 	return nil
 }
+
+// The parts of the loop's passes with the same weights are functions of one Core AI program
+// (llm.ConvertAI): the tiny model's 2 loop layers run 3 times write fewer programs than parts, the
+// parts of a later pass named by their first layer, and those programs hold the weights once.
+func TestLoopPartsShareAProgram(t *testing.T) {
+	c, w := tiny(t)
+	dir := t.TempDir()
+	base := filepath.Join(dir, "tiny")
+	opts := llm.Options{Seq: 1, Cache: 16, Format: "fp16"}
+	// a checkpoint's path for the experts' record (the programs read the synthetic weights)
+	cp := pathed{w, filepath.Join(dir, "model.safetensors.index.json")}
+	paths, err := llm.ConvertAI(Arch, c, cp, base, "none", []llm.AIProgram{{Out: base + "-q1", Name: "q1", Options: opts}}, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	man, err := llm.ReadManifest(paths[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	progs := map[string][]string{}
+	for _, p := range man.Parts {
+		path, name, _ := strings.Cut(p.Path, "#")
+		progs[path] = append(progs[path], name)
+	}
+	shared := 0
+	for path, names := range progs {
+		if len(names) > 1 {
+			shared++
+			if len(names) != c.Passes && len(names) != c.Passes-1 {
+				t.Errorf("%s: functions %v", filepath.Base(path), names)
+			}
+		}
+	}
+	loop := c.LoopEnd - c.LoopStart
+	if want := len(man.Parts) - (c.Passes-1)*loop + 1; len(progs) != want || shared != loop {
+		t.Errorf("%d parts in %d programs (%d of several functions), want %d programs and %d", len(man.Parts), len(progs), shared, want, loop)
+	}
+	t.Logf("%d parts in %d programs", len(man.Parts), len(progs))
+}
+
+// pathed is weights with a checkpoint's path (llm.CheckpointPath), not listing their tensors.
+type pathed struct {
+	llm.Weights
+	path string
+}
+
+func (p pathed) Path() string { return p.path }

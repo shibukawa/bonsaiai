@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -60,6 +61,10 @@ func TestReferenceOnNeuralEngine(t *testing.T) {
 	opts := llm.Options{Seq: 1, Cache: cache, Format: format, Params: map[string]string{}}
 	if format != "fp16" {
 		opts.Quant = "kmeans-minmax"
+	}
+	// BONSAIAI_TEST_INKLING2_FORMAT_FOR: other formats for some tensors (SUBSTRING=FORMAT,...)
+	if v := os.Getenv("BONSAIAI_TEST_INKLING2_FORMAT_FOR"); v != "" {
+		opts.FormatFor = strings.Split(v, ",")
 	}
 	// BONSAIAI_TEST_INKLING2_PROMPT=N: also the program of N tokens a call (the last row's
 	// logits; 1: 128), which reads the reference's tokens as a prompt first (N at most a call)
