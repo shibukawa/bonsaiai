@@ -146,6 +146,18 @@ func f16ToF32Kernel(dst []float32, src []byte) int {
 	return n
 }
 
+//go:noescape
+func addF16NEON(acc *float32, src *byte, n int)
+
+// addF16Kernel runs 16 values at a time.
+func addF16Kernel(acc []float32, src []byte) int {
+	n := len(acc) &^ 15
+	if n > 0 {
+		addF16NEON(&acc[0], &src[0], n)
+	}
+	return n
+}
+
 const haveLUTRows = false
 
 func lutRowsKernel(acc *[16]float32, x *float32, n int, idx *byte, rows *[16]int32, off *[16]int32, table *float32) {

@@ -407,6 +407,28 @@ models:
     disk: {apple: 1.17e9}
     features: [query]
     about: "Preferred Networks' Japanese sentence embeddings (2048 dimensions): search, clustering, classification"
+  bekko-static-embedding-v1:
+    family: bekko-static-embedding
+    tag: v1
+    kind: embedding
+    # a static embedding (Sentence Transformers' StaticEmbedding): no layers, the mean of a table's
+    # rows of the text's tokens (WordPiece, 200K, uncased), 40 languages. It runs on the CPU on
+    # every machine from the checkpoint as it is (internal/staticembed): a text is microseconds of
+    # adding rows, less than waking an NPU would cost, and the Neural Engine looks rows up on the
+    # CPU anyway (docs/design/new-model-checklist.md 3.1)
+    from: hf:hotchpotch/bekko-static-embedding-v1@c18167b8f244c1bc6de21ce9b710bac8a29c4615
+    license: {id: mit, url: "https://huggingface.co/hotchpotch/bekko-static-embedding-v1", class: open}
+    sha256:
+      model.safetensors: 586e165a868f306822174e8110020fa8759577cc62a537a702941747732858f8
+      tokenizer.json: 308823060352e35bf9fff6b42ef343f31cc68fa800e284568cc44e9cc0f70a73
+    device: {amd: cpu, apple: cpu, intel: cpu, qualcomm: cpu}
+    # dim: the embeddings' length, the table's first dimensions (Matryoshka: 1024 to 32); a
+    # definition of your own that extends the model may give 512 or 256 (smaller indexes)
+    settings: {static: "true"}
+    machine: 8
+    memory: 0.1
+    bytes: 0.415e9
+    about: "hotchpotch's bekko static embeddings, 40 languages (1024 dimensions, or the first 512 to 32): search on the CPU, about 100 times as fast as a small transformer, less accurate"
   whisper-large-v3-turbo:
     family: whisper
     tag: large-v3-turbo

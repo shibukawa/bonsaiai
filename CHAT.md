@@ -22,6 +22,7 @@ go run ./cmd/bonsaiai-chat models
 | `gemma-4-E4B-it` | chat | `tools`, `thinking` | talk with it (section 1) | `/v1/chat/completions` |
 | `Qwen3.5-4B` | chat | `tools`, `thinking` | talk with it (section 1) | `/v1/chat/completions` |
 | `plamo-embedding-1b` | embedding | `query` | search texts by their embeddings (`search`, section 4) | `/v1/embeddings` |
+| `bekko-static-embedding-v1` | embedding | | search texts by their embeddings, on the CPU, 40 languages (section 4) | `/v1/embeddings` |
 
 The features say what a model can do besides its kind (names as in Ollama's capabilities):
 
@@ -231,6 +232,19 @@ curl -s localhost:8080/v1/embeddings -H 'Content-Type: application/json' -d '{"m
 - The embedding is the mean of the last hidden state over the text's own tokens (not the BOS, not the instruction), scaled to length 1, so the dot product of two embeddings is their cosine similarity
 - A text runs on the shortest converted length that holds it, padded. A text over the longest (1024 tokens by default) is an error (`context_length_exceeded`) unless the request says `"truncate": true`; in the terminal it is cut, with a note. The model reads up to 4096 tokens: `--embed-seq 128,1024,4096` converts that length too (the attention over 4096 tokens has not been tried on the Neural Engine)
 - Requests run one at a time, one text after another. The chat and the embedding model run independently of each other
+
+### bekko-static-embedding-v1 (static embeddings, on the CPU)
+
+```bash
+go run ./cmd/bonsaiai-chat search -m bekko-static-embedding-v1
+```
+
+[hotchpotch/bekko-static-embedding-v1](https://huggingface.co/hotchpotch/bekko-static-embedding-v1) (MIT) has no layers: a text's embedding is the mean of a table's row for each of its tokens (WordPiece, 200,000 tokens, 40 languages), scaled to length 1. It runs on the CPU on every machine, from the checkpoint as it is (`model.safetensors`, 410 MB, and `tokenizer.json`): nothing is converted, and a text of a few dozen tokens takes about 20 µs on a Ryzen AI 9 365. The rows are added with AVX2 (F16C) on amd64 and NEON on arm64. Its search is less accurate than a transformer's (the model card's comparison), and the same for a query and a document (no `input_type`).
+
+- Its embeddings match Sentence Transformers' (`normalize_embeddings=True`) at a cosine of 0.9999999 or more, and its tokens the tokenizers library's on every code point (`tools/ref/static_embed_golden.py`)
+- The embeddings have 1024 dimensions. A definition of your own that extends it with `settings: {dim: "512"}` (or 256, 128, 64, 32) keeps only the first dimensions, which the model was trained for (Matryoshka); the index is smaller, the search a little less accurate
+- The table is mapped from the file, not read: only the rows of the tokens met are in memory (about 45 MB after a few hundred texts of many languages)
+- A text of up to 32768 tokens is read (its tokenizer's limit)
 
 ## 5. Programs you converted
 

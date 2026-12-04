@@ -10,6 +10,7 @@ import (
 	"maps"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -180,6 +181,13 @@ func (m Model) Source() string {
 		return m.Repo + "@" + m.Revision
 	}
 	return m.Repo
+}
+
+// Static reports whether m is a static embedding model (models.yaml's settings: static), run on
+// the CPU from its checkpoint as it is (internal/staticembed): nothing is converted for it.
+func (m Model) Static() bool {
+	v, _ := strconv.ParseBool(m.Settings["static"])
+	return v
 }
 
 // DeviceFor is where m runs on a machine whose NPU is vendor's: its definition's Device, "npu"
