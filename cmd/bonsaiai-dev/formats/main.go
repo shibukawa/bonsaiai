@@ -114,15 +114,27 @@ func run(ctx context.Context, use, formatList, refFormat, backend, refBackend st
 	if err != nil {
 		return err
 	}
-	// the architecture's tokenizer (PLaMo 3's tokenizer.jsonl) and the checkpoint, in shards or not
-	for _, f := range chat.TokenizerFiles(a.Name) {
-		if _, err := chat.Fetch(ctx, m.Source(), f, os.Stderr); err != nil {
-			return err
-		}
-	}
-	weights, err := chat.FetchWeights(ctx, m.Source(), os.Stderr)
+	// the architecture's tokenizer (PLaMo 3's tokenizer.jsonl; Qwen4's under tokenizer-compat/) and
+	// the checkpoint, in shards or not: of a model whose release's experts are not the host's
+	// (llm.HostDerived), the checkpoint derived from it, with its n-gram table (Qwen4's)
+	tokPath, err := chat.PrepareTokenizer(ctx, m.Source(), chat.TokenizerFiles(a.Name)[0], os.Stderr)
 	if err != nil {
 		return err
+	}
+	var weights string
+	ckpt := src
+	if _, derived := model.(llm.HostDerived); derived {
+		ckpt = chat.DerivedDir(m.Source())
+		weights = filepath.Join(ckpt, "model.safetensors.index.json")
+	} else if weights, err = chat.FetchWeights(ctx, m.Source(), os.Stderr); err != nil {
+		return err
+	}
+	var ctxRows llm.ContextRows
+	if ci, ok := model.(llm.ContextInputs); ok {
+		if ctxRows, err = ci.OpenContextRows(ckpt); err != nil {
+			return err
+		}
+		defer ctxRows.Close()
 	}
 	cm, ok := model.(llm.Cached)
 	if !ok {
@@ -133,7 +145,7 @@ func run(ctx context.Context, use, formatList, refFormat, backend, refBackend st
 		return err
 	}
 	defer w.Close()
-	tok, err := tokenizer.Load(filepath.Join(src, chat.TokenizerFiles(a.Name)[0]))
+	tok, err := tokenizer.Load(tokPath)
 	if err != nil {
 		return err
 	}
@@ -167,7 +179,7 @@ func run(ctx context.Context, use, formatList, refFormat, backend, refBackend st
 	var results []result
 	if refFormat != "none" {
 		fmt.Fprintf(os.Stderr, "reference: %s\n", refFormat)
-		r, rows := measure(ctx, a, model, cm, w, md, cmp.Or(refBackend, backend), refFormat, cache, seq, cacheDir, texts, answers, nil)
+		r, rows := measure(ctx, a, model, cm, w, ctxRows, md, cmp.Or(refBackend, backend), refFormat, cache, seq, cacheDir, texts, answers, nil)
 		if r.Error != "" {
 			return fmt.Errorf("the reference %s: %s", refFormat, r.Error)
 		}
@@ -180,7 +192,7 @@ func run(ctx context.Context, use, formatList, refFormat, backend, refBackend st
 			continue
 		}
 		fmt.Fprintf(os.Stderr, "%s\n", f)
-		r, _ := measure(ctx, a, model, cm, w, md, backend, f, cache, seq, cacheDir, texts, answers, refRows)
+		r, _ := measure(ctx, a, model, cm, w, ctxRows, md, backend, f, cache, seq, cacheDir, texts, answers, refRows)
 		results = append(results, r)
 		if ctx.Err() != nil {
 			break
@@ -199,7 +211,7 @@ func run(ctx context.Context, use, formatList, refFormat, backend, refBackend st
 // measure converts the model in format (unless it is there), loads it, and reads the texts
 // through it. It returns the logits after every token when keep is nil (the reference's), and
 // compares them with keep otherwise.
-func measure(ctx context.Context, a *llm.Arch, model llm.Model, cm llm.Cached, w llm.Weights, md, backend, format string, cache, seq int, cacheDir string, texts [][]int32, answers []int, keep [][][]float32) (result, [][][]float32) {
+func measure(ctx context.Context, a *llm.Arch, model llm.Model, cm llm.Cached, w llm.Weights, ctxRows llm.ContextRows, md, backend, format string, cache, seq int, cacheDir string, texts [][]int32, answers []int, keep [][][]float32) (result, [][][]float32) {
 	r := result{Format: format}
 	fail := func(err error) (result, [][][]float32) {
 		r.Error = err.Error()
@@ -252,6 +264,9 @@ func measure(ctx context.Context, a *llm.Arch, model llm.Model, cm llm.Cached, w
 			for i := range emb {
 				if emb[i], err = llm.TokenRow(w, cm, ids[pos+i]); err != nil {
 					return fail(err)
+				}
+				if ctxRows != nil { // the inputs from the tokens before too (Qwen4's n-gram rows)
+					emb[i] = ctxRows.Row(slices.Clone(emb[i]), ids[:pos+i+1])
 				}
 			}
 			t := time.Now()
@@ -329,6 +344,9 @@ func convert(a *llm.Arch, model llm.Model, w llm.Weights, md, program, format st
 	}
 	set()
 	opts.Backend, opts.Format, opts.Seq, opts.Cache = program, format, seq, cache
+	if _, routed := model.(llm.Routed); routed && program == llm.BackendCoreML {
+		opts.Backend = llm.BackendCoreAI // a mixture of experts converts for Core AI alone (on the same device)
+	}
 	if program != llm.BackendIntel && !strings.HasPrefix(format, "int") {
 		opts.Quant = "kmeans-minmax" // bonsaiai-chat's table fitting
 	}
