@@ -1,9 +1,9 @@
 ---
 title: Install
-description: Set up the NPU of a Mac, an AMD Ryzen AI or an Intel Core Ultra machine for BonsaiAI, and check it.
+description: Set up the NPU of a Mac, an AMD Ryzen AI or an Intel Core Ultra machine for Bonsai AI Engine, and check it.
 ---
 
-BonsaiAI is Go code you run from a checkout. What differs between machines is the NPU's driver: pick yours below, then check it with the report.
+Bonsai AI Engine is Go code you run from a checkout. What differs between machines is the NPU's driver: pick yours below, then check it with the report.
 
 ## Every machine
 
@@ -52,7 +52,7 @@ Details: [INSTALL_INTEL.md](https://github.com/shibukawa/bonsaiai/blob/main/INST
 
 ## Snapdragon X (Windows on Arm)
 
-In progress. The stock NPU driver is enough: BonsaiAI brings the one QNN file it needs. Chat models run (LFM3-1.7B at 23–27 tokens/s on a Snapdragon X2 Plus).
+In progress. The stock NPU driver is enough: Bonsai AI Engine brings the one QNN file it needs. Chat models run (LFM3-1.7B at 23–27 tokens/s on a Snapdragon X2 Plus).
 
 ## Check it
 
@@ -65,4 +65,4 @@ If a command fails, `bonsaiai issue` drafts a GitHub issue with the error and th
 
 ## Where the models go
 
-The first run of a model downloads its conversion for your NPU from BonsaiAI's repositories on Hugging Face and keeps it in the user cache (`BONSAIAI_CACHE` moves it). `bonsaiai cache` shows what it holds, and `bonsaiai cache prune` removes what is not used. Machines on one network can share what they download through a cache of their own: S3, a mounted folder (NFS) or WebDAV (`BONSAIAI_MODEL_SOURCE`). [How the data flows](/bonsaiai/architecture/model-data/)
+The first run of a model downloads its conversion for your NPU from Bonsai AI Engine's repositories on Hugging Face and keeps it in the user cache (`BONSAIAI_CACHE` moves it). `bonsaiai cache` shows what it holds, and `bonsaiai cache prune` removes what is not used. Machines on one network can share what they download through a cache of their own: S3, a mounted folder (NFS) or WebDAV (`BONSAIAI_MODEL_SOURCE`). [How the data flows](/bonsaiai/architecture/model-data/)

@@ -29,7 +29,7 @@ bonsaiai cache clear 'Qwen*'          # remove these models (and Core AI's compi
 ```sh
 bonsaiai models list                  # every model of every command, and what each use picks here
 bonsaiai models prepare LFM3-1.7B     # download and compile now, so later runs need no network
-bonsaiai models outdated              # conversions this BonsaiAI would make again
+bonsaiai models outdated              # conversions this Bonsai AI Engine would make again
 ```
 
 ## Memory a model runs as

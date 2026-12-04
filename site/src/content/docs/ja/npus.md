@@ -1,15 +1,15 @@
 ---
 title: NPU ごとの注意
-description: NPU ごとの計算の型、BonsaiAI が使う重みの形式、まだうまくいかないこと。
+description: NPU ごとの計算の型、Bonsai AI Engine が使う重みの形式、まだうまくいかないこと。
 ---
 
-NPU はそれぞれ違います。何で計算するか、どの圧縮した重みを全速で読めるか、どこが弱いか。BonsaiAI はモデルを NPU ごとに一番速く読める形に変換します。
+NPU はそれぞれ違います。何で計算するか、どの圧縮した重みを全速で読めるか、どこが弱いか。Bonsai AI Engine はモデルを NPU ごとに一番速く読める形に変換します。
 
 | | Apple Neural Engine | AMD XDNA | Intel NPU | Qualcomm Hexagon |
 |---|---|---|---|---|
 | 計算の型 | fp16 | int8、int16、bf16。XDNA2 は BFP16 も | fp16 (量子化モデルは int8) | fp16 |
-| BonsaiAI が使う重み | 4・6・8 ビットの表、int8 | 4・6・8 ビット、MXFP4、BFP16 | int4、int8 | fp16、int8、int4 |
-| BonsaiAI が渡すもの | Go で書いた Core AI のプログラム | AMD の IRON で作ったカーネル | Go で書いた OpenVINO IR | QNN のグラフ |
+| Bonsai AI Engine が使う重み | 4・6・8 ビットの表、int8 | 4・6・8 ビット、MXFP4、BFP16 | int4、int8 | fp16、int8、int4 |
+| Bonsai AI Engine が渡すもの | Go で書いた Core AI のプログラム | AMD の IRON で作ったカーネル | Go で書いた OpenVINO IR | QNN のグラフ |
 | コンパイル | Mac の上で、初回の読み込み時 | 前もって、変換する機械で | ドライバーが、初回の読み込み時 | ドライバーが、初回の読み込み時 |
 
 ## Apple (M1 以降)
@@ -48,7 +48,7 @@ Apple に報告した問題と回避策: [docs/known-issues.md](https://github.c
 - この NPU は演算の切り替えが重いので、ごく小さなモデルは CPU の方が速く、顔検出、小さな物体検出、OCR、音高、音符は CPU で動かします。ONNX Runtime があれば (`BONSAIAI_ONNXRUNTIME`) さらに速くなります。
 
 **まだうまくいかないこと**
-- モデルは Hugging Face の BonsaiAI のリポジトリから変換済みで来ます。変換済みが公開されていないモデルはその機械で変換し、AMD の IRON (Python、mlir-aie) が一度要ります。結果はネットワーク内のキャッシュ (`BONSAIAI_MODEL_SOURCE`) で分け合ってください。
+- モデルは Hugging Face の Bonsai AI Engine のリポジトリから変換済みで来ます。変換済みが公開されていないモデルはその機械で変換し、AMD の IRON (Python、mlir-aie) が一度要ります。結果はネットワーク内のキャッシュ (`BONSAIAI_MODEL_SOURCE`) で分け合ってください。
 - 確認したのは Strix Point (XDNA2) だけです。Phoenix と Hawk Point (XDNA1)、Windows は実装済みですが未確認です。
 - AMD では文脈が 4096 のチャットのモデルがあります (Qwen3、Qwen3.6-35B-A3B)。
 - Linux 本体のドライバーには NPU の電力のセンサーがなく、電力はパッケージ全体で測ります。
@@ -76,5 +76,5 @@ Apple に報告した問題と回避策: [docs/known-issues.md](https://github.c
 ## どこでも
 
 - **WSL2 からは NPU が見えません。** Windows そのものか、Linux を直接使ってください。
-- **モデルの初回はダウンロード。** この NPU 向けの変換済みのものを Hugging Face の BonsaiAI のリポジトリから落とします (AMD の FLUX.2 klein で 12.5 GB)。ネットワーク内のキャッシュがあれば、全部の機械で 1 回で済みます。
+- **モデルの初回はダウンロード。** この NPU 向けの変換済みのものを Hugging Face の Bonsai AI Engine のリポジトリから落とします (AMD の FLUX.2 klein で 12.5 GB)。ネットワーク内のキャッシュがあれば、全部の機械で 1 回で済みます。
 - **Go のライブラリの API はまだ固まっていません** ([ライブラリ](/bonsaiai/ja/library/))。

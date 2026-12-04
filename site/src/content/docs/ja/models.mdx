@@ -1,11 +1,11 @@
 ---
 title: モデル
-description: BonsaiAI が NPU で動かすモデルを、用途と機械のメモリ別に。
+description: Bonsai AI Engine が NPU で動かすモデルを、用途と機械のメモリ別に。
 ---
 
 import ModelExplorer from "../../../components/ModelExplorer.astro";
 
-指定するのはファイルではなく用途です: `-m chat`、`-m translate`。BonsaiAI はこの機械のメモリに合うモデルを選び、それだけを落とします。
+指定するのはファイルではなく用途です: `-m chat`、`-m translate`。Bonsai AI Engine はこの機械のメモリに合うモデルを選び、それだけを落とします。
 
 ```sh
 bonsaiai-chat models               # この機械で各名前が何を選ぶか
@@ -16,7 +16,7 @@ bonsaiai-chat -m gemma-4-E2B-it    # モデルの名前でも
 
 ## 用途別
 
-用途、機械のメモリ、NPU を選んでください。一覧は BonsaiAI 自身が選ぶときに使う [models.yaml](https://github.com/shibukawa/bonsaiai/blob/main/models.yaml) から作っています。絞り込みはアドレスに残るので、そのままリンクできます。
+用途、機械のメモリ、NPU を選んでください。一覧は Bonsai AI Engine 自身が選ぶときに使う [models.yaml](https://github.com/shibukawa/bonsaiai/blob/main/models.yaml) から作っています。絞り込みはアドレスに残るので、そのままリンクできます。
 
 <ModelExplorer lang="ja" />
 

@@ -1,9 +1,9 @@
 ---
 title: インストール
-description: Mac、AMD Ryzen AI、Intel Core Ultra の NPU を BonsaiAI で使えるようにして、確かめる。
+description: Mac、AMD Ryzen AI、Intel Core Ultra の NPU を Bonsai AI Engine で使えるようにして、確かめる。
 ---
 
-BonsaiAI はリポジトリから動かす Go のコードです。機械ごとに違うのは NPU のドライバーだけ。自分の機械の節を読んで、最後にレポートで確かめます。
+Bonsai AI Engine はリポジトリから動かす Go のコードです。機械ごとに違うのは NPU のドライバーだけ。自分の機械の節を読んで、最後にレポートで確かめます。
 
 ## どの機械でも
 
@@ -52,7 +52,7 @@ macOS と Linux では、コマンドは `bonsaiaid` の中でモデルを動か
 
 ## Snapdragon X (Windows on Arm)
 
-対応を進めています。標準の NPU ドライバーだけで動きます (必要な QNN のファイル 1 つは BonsaiAI が持っています)。動くのはチャットのモデル (Snapdragon X2 Plus で LFM3-1.7B が毎秒 23〜27 トークン)。
+対応を進めています。標準の NPU ドライバーだけで動きます (必要な QNN のファイル 1 つは Bonsai AI Engine が持っています)。動くのはチャットのモデル (Snapdragon X2 Plus で LFM3-1.7B が毎秒 23〜27 トークン)。
 
 ## 確かめる
 
@@ -65,4 +65,4 @@ bonsaiai status                     # NPU と、それを使っているもの
 
 ## モデルの置き場所
 
-モデルは初回に、Hugging Face の BonsaiAI のリポジトリから NPU 向けの変換済みのものを落とし、ユーザーのキャッシュに置きます (`BONSAIAI_CACHE` で場所を変えられます)。`bonsaiai cache` で中身を、`bonsaiai cache prune` で使っていないものを消せます。同じネットワークの機械どうしは、自分たちのキャッシュ (S3、マウントしたフォルダー (NFS)、WebDAV) で落としたものを分け合えます (`BONSAIAI_MODEL_SOURCE`)。[データの流れ](/bonsaiai/ja/architecture/model-data/)
+モデルは初回に、Hugging Face の Bonsai AI Engine のリポジトリから NPU 向けの変換済みのものを落とし、ユーザーのキャッシュに置きます (`BONSAIAI_CACHE` で場所を変えられます)。`bonsaiai cache` で中身を、`bonsaiai cache prune` で使っていないものを消せます。同じネットワークの機械どうしは、自分たちのキャッシュ (S3、マウントしたフォルダー (NFS)、WebDAV) で落としたものを分け合えます (`BONSAIAI_MODEL_SOURCE`)。[データの流れ](/bonsaiai/ja/architecture/model-data/)

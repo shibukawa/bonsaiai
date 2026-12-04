@@ -1,10 +1,10 @@
 ---
-title: BonsaiAI
-description: BonsaiAI runs chat, image, audio and vision models on the NPU of Apple Silicon, AMD Ryzen AI and Intel Core Ultra, with little power and little memory.
+title: Small AI on the NPU you already have
+description: Bonsai AI Engine runs chat, image, audio and vision models on the NPU of Apple Silicon, AMD Ryzen AI and Intel Core Ultra, with little power and little memory.
 template: splash
 hero:
   title: Small AI on the NPU you already have
-  tagline: BonsaiAI runs chat, image, audio and vision models on the NPU built into Apple Silicon, AMD Ryzen AI, Intel Core Ultra and Qualcomm Snapdragon X. Little power, little memory, fast enough to use. Written in Go without cgo; no Python on the user's machine.
+  tagline: Bonsai AI Engine runs chat, image, audio and vision models on the NPU built into Apple Silicon, AMD Ryzen AI, Intel Core Ultra and Qualcomm Snapdragon X. Little power, little memory, fast enough to use. Written in Go without cgo; no Python on the user's machine.
   image:
     file: ../../assets/bonsai-hero.png
     alt: A pine bonsai in a pot glazed like yohen tenmoku, its foliage pads green circuit boards covered with chips
@@ -17,7 +17,7 @@ hero:
       icon: external
       variant: minimal
 heroCredit:
-  label: "Drawn on the NPU with BonsaiAI"
+  label: "Drawn on the NPU with Bonsai AI Engine"
   model: "Ming-Image-0.2-Design · AMD Ryzen AI 9 365 NPU · 1024 × 1024, seed 21, 1 min 53 s"
   prompt: "A Japanese pine bonsai in a shallow ceramic pot whose outer surface is glazed like the inside of a yohen tenmoku tea bowl: deep glossy black glaze scattered with clusters of iridescent spots, each ringed by shimmering halos of electric blue, indigo and violet, like stars in a night sky. Instead of leaves, each cloud-shaped foliage pad is a vivid emerald green printed circuit board densely covered with tiny black integrated circuit chips with shiny gold pins; bright gold circuit traces flow from the pads down the gnarled reddish-brown trunk like veins, with fresh bright green pine needle tufts. Vivid saturated colors, crisp, elegant, plain white background, soft light, centered."
   note: "The white backdrop was made transparent afterwards; nothing else was edited."
@@ -43,18 +43,18 @@ import MemoryFigure from "../../components/MemoryFigure.astro";
 
 ## How a 16 GB model draws in under 2 GB
 
-FLUX.2 klein 4B is 16 GB of weights in bf16: a text encoder (Qwen3-4B), the diffusion transformer (DiT) and a VAE. The usual way loads all of it into GPU memory at once. BonsaiAI never holds it all, and reads the next part while the current one runs, so the swapping costs little time.
+FLUX.2 klein 4B is 16 GB of weights in bf16: a text encoder (Qwen3-4B), the diffusion transformer (DiT) and a VAE. The usual way loads all of it into GPU memory at once. Bonsai AI Engine never holds it all, and reads the next part while the current one runs, so the swapping costs little time.
 
 <MemoryFigure />
 
-| | Usual GPU setup | BonsaiAI |
+| | Usual GPU setup | Bonsai AI Engine |
 |---|:---:|:---:|
 | **Shrink**: weights in 8 bits, or 4 and 6 bit lookup tables | <span class="bz-check">✓</span> | <span class="bz-check">✓</span> |
 | **Split**: the model cut into groups of a few blocks, each a program of its own | <span class="bz-dash">–</span> | <span class="bz-check">✓</span> |
 | **Let go**: the text encoder released once the prompt is read; the VAE run a stage at a time | <span class="bz-dash">–</span> | <span class="bz-check">✓</span> |
 | **Read ahead**: the next group loads while this one runs, so at most two are in memory and the steps do not wait | <span class="bz-dash">–</span> | <span class="bz-check">✓</span> |
 
-A GPU can also move parts out to the CPU's memory (diffusers' offloading), at the cost of copying them back every step; the usual setup keeps it all on the GPU. Language models with many experts (mixture of experts) work the same way on BonsaiAI: the experts a token picks are read from the disk, the rest stay there.
+A GPU can also move parts out to the CPU's memory (diffusers' offloading), at the cost of copying them back every step; the usual setup keeps it all on the GPU. Language models with many experts (mixture of experts) work the same way on Bonsai AI Engine: the experts a token picks are read from the disk, the rest stay there.
 
 <div class="bz-stats">
   <div class="bz-stat">
@@ -89,7 +89,7 @@ Ready-made commands for chat, coding agents, translation, pictures, speech and m
 ```sh
 git clone https://github.com/shibukawa/bonsaiai && cd bonsaiai
 go install ./cmd/... && bonsaiai service install
-bonsaiai-dev report -o report.md                # can BonsaiAI run this machine's NPU?
+bonsaiai-dev report -o report.md                # can Bonsai AI Engine run this machine's NPU?
 bonsaiai-chat "What is the capital of Japan?"   # the first run downloads and converts the model
 bonsaiai-image generate "A red fox in a snowy forest at dawn"
 ```

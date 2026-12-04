@@ -1,14 +1,14 @@
 ---
 title: For AI developers
-description: Bringing a new model to BonsaiAI's NPUs — porting its structure, converting and quantizing it, checking it against the reference, and putting it in the catalog.
+description: Bringing a new model to Bonsai AI Engine's NPUs — porting its structure, converting and quantizing it, checking it against the reference, and putting it in the catalog.
 sidebar:
   label: Overview
   order: 0
 ---
 
-This part is for people who add models to BonsaiAI or tune how they run: porting a structure, choosing the weight format for each NPU, measuring, and publishing the conversion. Users and app developers do not need it.
+This part is for people who add models to Bonsai AI Engine or tune how they run: porting a structure, choosing the weight format for each NPU, measuring, and publishing the conversion. Users and app developers do not need it.
 
-**A model of a structure BonsaiAI already runs** (a fine-tune, a distillation, a new release) needs no code: [Add a model](/bonsaiai/ai-dev/add-a-model/) takes it from Hugging Face with a definition alone. The steps below are for a model that needs more.
+**A model of a structure Bonsai AI Engine already runs** (a fine-tune, a distillation, a new release) needs no code: [Add a model](/bonsaiai/ai-dev/add-a-model/) takes it from Hugging Face with a definition alone. The steps below are for a model that needs more.
 
 ## How a model gets in
 

@@ -1,6 +1,6 @@
 ---
 // Where a model's data goes. The usual path: the original checkpoint is converted and tuned for
-// each NPU once, by BonsaiAI, into its repositories on Hugging Face (bonsaiai/...); a machine
+// each NPU once, by Bonsai AI Engine, into its repositories on Hugging Face (bonsaiai/...); a machine
 // downloads that conversion and loads it. Dashed: the original converted on this machine, when no
 // conversion is published. Your own sources share either inside your network.
 interface Props {
@@ -11,7 +11,7 @@ const { lang = "en" } = Astro.props;
 const L = {
   en: {
     title: "A model's data, from the original checkpoint to the NPU",
-    phases: ["Made once, by BonsaiAI", "Downloaded", "Loaded on your NPU"],
+    phases: ["Made once, by Bonsai AI Engine", "Downloaded", "Loaded on your NPU"],
     orig: ["Hugging Face", "the original checkpoint", "(bf16 safetensors)"],
     conv: "convert, quantize, check",
     bz: ["Hugging Face", "bonsaiai/<model>:", "tuned for each NPU"],
@@ -31,7 +31,7 @@ const L = {
   },
   ja: {
     title: "モデルのデータ: 元のチェックポイントから NPU まで",
-    phases: ["BonsaiAI が一度だけ作る", "ダウンロード", "手元の NPU で読み込む"],
+    phases: ["Bonsai AI Engine が一度だけ作る", "ダウンロード", "手元の NPU で読み込む"],
     orig: ["Hugging Face", "元のチェックポイント", "(bf16 の safetensors)"],
     conv: "変換、量子化、確認",
     bz: ["Hugging Face", "bonsaiai/<モデル>:", "NPU ごとに調整"],

@@ -1,11 +1,11 @@
 ---
 title: モデルの定義
-description: 自分のファイル 1 つ (自分の models.yaml) で、モデルを足し、BonsaiAI のモデルを変えたり消したりし、変換のレシピも書き、extends で既存のモデルを広げる。
+description: 自分のファイル 1 つ (自分の models.yaml) で、モデルを足し、Bonsai AI Engine のモデルを変えたり消したりし、変換のレシピも書き、extends で既存のモデルを広げる。
 sidebar:
   order: 3
 ---
 
-どんなモデルがあり、用途が何を選び、モデルをどう変換するかは、コードではなく定義にあります。**書くのは自分のファイル 1 つ**、`~/.config/bonsaiai/models.yaml` (Windows は `%LOCALAPPDATA%\bonsaiai\models.yaml`) で、変えるところだけを書きます。どのコマンドやアプリも読む BonsaiAI 自身の定義に、その上から重なります。
+どんなモデルがあり、用途が何を選び、モデルをどう変換するかは、コードではなく定義にあります。**書くのは自分のファイル 1 つ**、`~/.config/bonsaiai/models.yaml` (Windows は `%LOCALAPPDATA%\bonsaiai\models.yaml`) で、変えるところだけを書きます。どのコマンドやアプリも読む Bonsai AI Engine 自身の定義に、その上から重なります。
 
 ## 1 つのファイルに全部
 
@@ -13,7 +13,7 @@ sidebar:
 # ~/.config/bonsaiai/models.yaml
 version: 1
 models:
-  # BonsaiAI にあるモデルの上に作る自分のモデル: 欄とレシピを引き継ぎ、変えるところだけ書く
+  # Bonsai AI Engine にあるモデルの上に作る自分のモデル: 欄とレシピを引き継ぎ、変えるところだけ書く
   gpt-oss-small:
     extends: gpt-oss-20b
     tag: small                    # ファミリーに入る: -m gpt-oss:small
@@ -27,7 +27,7 @@ models:
     extends: LFM3-1.7B
     from: hf:acme/lfm3-1.7b-ja-distill@<commit>
 
-  # BonsaiAI 自身のモデル: 欄を 1 つ変える、または消す
+  # Bonsai AI Engine 自身のモデル: 欄を 1 つ変える、または消す
   LFM3-1.7B:
     memory: 9.5
   Qwen3.6-35B-A3B:
@@ -50,7 +50,7 @@ aliases:                          # 左が選ばれるところでは、どこ�
 - **レシピ**も引き継ぎます: 自分の `recipe:` がなければ、変換は継承元のものです。書けば継承元のレシピの上に重なります: 表はキーごとに合成、リスト (`args` など) は丸ごと置き換え、値は書いたときだけ。
 - 継承したモデルをさらに継承することもでき、層ごとに下の上に重なります。
 
-コードが要るもの (BonsaiAI にないアーキテクチャ、知らないトークナイザ、ない書き出しのスクリプト) は、定義を読むときかモデルを作るときにエラーになります。[モデルを足す](/bonsaiai/ja/ai-dev/add-a-model/) の手順なら、何かを書く前にそれがわかります。
+コードが要るもの (Bonsai AI Engine にないアーキテクチャ、知らないトークナイザ、ない書き出しのスクリプト) は、定義を読むときかモデルを作るときにエラーになります。[モデルを足す](/bonsaiai/ja/ai-dev/add-a-model/) の手順なら、何かを書く前にそれがわかります。
 
 ## 用途、picks、エイリアス
 
@@ -61,13 +61,13 @@ aliases:                          # 左が選ばれるところでは、どこ�
 
 あとのものが前のものの上に重なります。
 
-1. BonsaiAI 自身のもの (組み込み)
+1. Bonsai AI Engine 自身のもの (組み込み)
 2. 機械のもの: `/etc/bonsaiai/models.yaml` (macOS は `/Library/Application Support/bonsaiai/`、Windows は `%ProgramData%\bonsaiai\`)
 3. ユーザーのもの: `~/.config/bonsaiai/models.yaml`
 4. `BONSAIAI_MODELS` (`:` 区切りのファイル)、またはコマンドの `--models FILE`
 5. アプリがコードで渡すもの (`ai.Definition`)
 
-リポジトリの中では、BonsaiAI は定義を 2 つのファイルに分けています: `models.yaml` (動かすときに要るもの) と `model-recipes.yaml` (変換を作るときに要るもの)。読むときは 1 つにまとめます。自分の定義は分けなくてよく、モデルの `recipe:` はその定義の中に書きます (別のレシピのファイルも使えます: 自分の `models.yaml` の隣か `BONSAIAI_RECIPES`)。
+リポジトリの中では、Bonsai AI Engine は定義を 2 つのファイルに分けています: `models.yaml` (動かすときに要るもの) と `model-recipes.yaml` (変換を作るときに要るもの)。読むときは 1 つにまとめます。自分の定義は分けなくてよく、モデルの `recipe:` はその定義の中に書きます (別のレシピのファイルも使えます: 自分の `models.yaml` の隣か `BONSAIAI_RECIPES`)。
 
 ## できあがりを見る
 

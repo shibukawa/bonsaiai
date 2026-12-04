@@ -74,6 +74,6 @@ myapp status            # NPU と、それを使っているもの
 
 ## モデルはどこで動くか
 
-macOS と Linux では、モデルは既定で `bonsaiaid` の中で動きます。ユーザーごとのサービスで、その機械の BonsaiAI のプログラムすべてが共有します。アプリのコードは同じで、呼び出しはローカルのソケットを通り、NPU のコンパイル済みプログラムは 1 か所にまとまります。`BONSAIAI_DAEMON=off` ならアプリ自身のプロセスで動きます。
+macOS と Linux では、モデルは既定で `bonsaiaid` の中で動きます。ユーザーごとのサービスで、その機械の Bonsai AI Engine のプログラムすべてが共有します。アプリのコードは同じで、呼び出しはローカルのソケットを通り、NPU のコンパイル済みプログラムは 1 か所にまとまります。`BONSAIAI_DAEMON=off` ならアプリ自身のプロセスで動きます。
 
 その下のパッケージ `bonsaiai` は、NPU そのものを開いてコンパイル済みのプログラム (Core ML のパッケージ、OpenVINO IR、AMD のカーネル) を動かします。詳しくは [USAGE_LIBRARY.ja.md](https://github.com/shibukawa/bonsaiai/blob/main/USAGE_LIBRARY.ja.md)、[開発者ガイド](https://github.com/shibukawa/bonsaiai/blob/main/docs/developer-guide.ja.md)

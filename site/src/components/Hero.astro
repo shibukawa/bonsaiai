@@ -175,6 +175,13 @@ if (image) {
       transform: none;
       margin-top: 0.5rem;
     }
+    /* below the picture on a touch screen: the prompt in two lines, so the heading stays near */
+    .prompt {
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
   }
   @media (min-width: 50rem) {
     .hero {

@@ -1,4 +1,4 @@
-// BonsaiAI's GitHub Pages site (https://shibukawa.github.io/bonsaiai/).
+// Bonsai AI Engine's GitHub Pages site (https://shibukawa.github.io/bonsaiai/).
 // English is the root locale; Japanese pages go under src/content/docs/ja/ with the same file names.
 // A page without its Japanese version shows the English one with a notice.
 import { defineConfig } from "astro/config";
@@ -9,7 +9,7 @@ export default defineConfig({
   base: "/bonsaiai",
   integrations: [
     starlight({
-      title: "BonsaiAI",
+      title: "Bonsai AI Engine",
       description: "Small AI on the NPU you already have.",
       logo: { src: "./src/logo.png" },
       favicon: "/favicon.png",

@@ -18,9 +18,9 @@ const d = data as typeof data & { peakNPU?: number; peakHost?: number };
 const t = {
   en: {
     title: "Memory while drawing one 512 × 512 picture with FLUX.2 klein 4B",
-    desc: `Loading every part at once takes 16 GB for the whole run. BonsaiAI reads the text encoder, then the DiT a group of blocks at a time for each of the 4 steps, then the VAE a stage at a time; its memory peaks at ${data.peakGB} GB (measured on a Ryzen AI 9 365). While a group runs, the next one is read.`,
+    desc: `Loading every part at once takes 16 GB for the whole run. Bonsai AI Engine reads the text encoder, then the DiT a group of blocks at a time for each of the 4 steps, then the VAE a stage at a time; its memory peaks at ${data.peakGB} GB (measured on a Ryzen AI 9 365). While a group runs, the next one is read.`,
     allAtOnce: "All at once (bf16): 16 GB",
-    peak: `BonsaiAI: ${data.peakGB} GB at most`,
+    peak: `Bonsai AI Engine: ${data.peakGB} GB at most`,
     running: "Running",
     reading: "Reading",
     ahead: "read ahead, while the group before runs",
@@ -28,8 +28,8 @@ const t = {
     phases: { text: "Text encoder", dit: "DiT × 4 steps", vae: "VAE" } as Record<string, string>,
     legendRef: "Everything loaded at once (bf16 weights)",
     legendBonsai: schematic
-      ? `BonsaiAI (schematic timing; the ${data.peakGB} GB peak and the ${data.seconds} s are measured on a Ryzen AI 9 365)`
-      : `BonsaiAI's NPU memory (${d.peakNPU} GB at most)`,
+      ? `Bonsai AI Engine (schematic timing; the ${data.peakGB} GB peak and the ${data.seconds} s are measured on a Ryzen AI 9 365)`
+      : `Bonsai AI Engine's NPU memory (${d.peakNPU} GB at most)`,
     legendHost: `host memory (${d.peakHost} GB at most)`,
     zoom: "up close, 0 to 2 GB: the NPU's memory and the host's",
     measured: `Measured on a Ryzen AI 9 365 while drawing one picture (${data.seconds} s).`,
@@ -37,9 +37,9 @@ const t = {
   },
   ja: {
     title: "FLUX.2 klein 4B で 512 × 512 の絵を 1 枚描くあいだのメモリ",
-    desc: `全部を一度に載せると、最初から最後まで 16 GB。BonsaiAI は文の符号器、次に 4 ステップのそれぞれで DiT を数ブロックずつ、最後に VAE を 1 段ずつ読み込みます。Ryzen AI 9 365 での実測で、メモリは最大 ${data.peakGB} GB。組が動いている間に次の組を読みます。`,
+    desc: `全部を一度に載せると、最初から最後まで 16 GB。Bonsai AI Engine は文の符号器、次に 4 ステップのそれぞれで DiT を数ブロックずつ、最後に VAE を 1 段ずつ読み込みます。Ryzen AI 9 365 での実測で、メモリは最大 ${data.peakGB} GB。組が動いている間に次の組を読みます。`,
     allAtOnce: "全部を一度に (bf16): 16 GB",
-    peak: `BonsaiAI: 最大 ${data.peakGB} GB`,
+    peak: `Bonsai AI Engine: 最大 ${data.peakGB} GB`,
     running: "実行",
     reading: "読み込み",
     ahead: "先読み (前の組の実行中に読む)",
@@ -47,8 +47,8 @@ const t = {
     phases: { text: "文の符号器", dit: "DiT × 4 ステップ", vae: "VAE" } as Record<string, string>,
     legendRef: "全部を一度に載せる (bf16 の重み)",
     legendBonsai: schematic
-      ? `BonsaiAI (時間の配分は模式図。最大 ${data.peakGB} GB と ${data.seconds} 秒は Ryzen AI 9 365 での実測)`
-      : `BonsaiAI の NPU のメモリ (最大 ${d.peakNPU} GB)`,
+      ? `Bonsai AI Engine (時間の配分は模式図。最大 ${data.peakGB} GB と ${data.seconds} 秒は Ryzen AI 9 365 での実測)`
+      : `Bonsai AI Engine の NPU のメモリ (最大 ${d.peakNPU} GB)`,
     legendHost: `ホストのメモリ (最大 ${d.peakHost} GB)`,
     zoom: "拡大 (0〜2 GB): NPU のメモリとホストのメモリ",
     measured: `Ryzen AI 9 365 で 1 枚描くあいだの実測 (${data.seconds} 秒)。`,

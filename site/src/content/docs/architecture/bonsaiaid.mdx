@@ -1,13 +1,13 @@
 ---
 title: bonsaiaid
-description: The resident process that owns the NPU and the models for every BonsaiAI program — how it starts, what it shares, and how programs take turns on the NPU.
+description: The resident process that owns the NPU and the models for every Bonsai AI Engine program — how it starts, what it shares, and how programs take turns on the NPU.
 sidebar:
   order: 2
 ---
 
 import DaemonDiagram from "../../../components/DaemonDiagram.astro";
 
-Every app built on the `ai` library, BonsaiAI's own commands included, runs its models in **bonsaiaid**, one process per user on macOS and Linux. The programs are its clients: they send what they need over a local socket and draw what comes back.
+Every app built on the `ai` library, Bonsai AI Engine's own commands included, runs its models in **bonsaiaid**, one process per user on macOS and Linux. The programs are its clients: they send what they need over a local socket and draw what comes back.
 
 <DaemonDiagram lang="en" />
 

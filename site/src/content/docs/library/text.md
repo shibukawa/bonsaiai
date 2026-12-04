@@ -81,7 +81,7 @@ en, err := t.Translate(ctx, "桜が満開です。", text.TranslateOptions{To: "
 
 ```go
 e, err := emb.Get(ctx, rt) // emb = text.Embed("embedding")
-doc, _ := e.Embed(ctx, "BonsaiAI runs models on the NPU.", text.EmbedOptions{})
+doc, _ := e.Embed(ctx, "Bonsai AI Engine runs models on the NPU.", text.EmbedOptions{})
 q, _ := e.Embed(ctx, "Which NPUs does it support?", text.EmbedOptions{Query: true})
 score := text.Cosine(q.Vector, doc.Vector)
 ```

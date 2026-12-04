@@ -1,10 +1,10 @@
 ---
-title: BonsaiAI
-description: BonsaiAI は、Apple Silicon、AMD Ryzen AI、Intel Core Ultra の NPU で、チャット・画像・音声・画像認識のモデルを少ない電力と少ないメモリで動かします。
+title: 手元の NPU で動く、小さな AI
+description: Bonsai AI Engine は、Apple Silicon、AMD Ryzen AI、Intel Core Ultra の NPU で、チャット・画像・音声・画像認識のモデルを少ない電力と少ないメモリで動かします。
 template: splash
 hero:
   title: 手元の NPU で動く、小さな AI
-  tagline: BonsaiAI は、Apple Silicon、AMD Ryzen AI、Intel Core Ultra、Qualcomm Snapdragon X に内蔵された NPU で、チャット・画像・音声・画像認識のモデルを動かします。電力もメモリも少なく、使える速さで。Go で書かれ cgo を使いません。使う人の機械に Python は要りません。
+  tagline: Bonsai AI Engine は、Apple Silicon、AMD Ryzen AI、Intel Core Ultra、Qualcomm Snapdragon X に内蔵された NPU で、チャット・画像・音声・画像認識のモデルを動かします。電力もメモリも少なく、使える速さで。Go で書かれ cgo を使いません。使う人の機械に Python は要りません。
   image:
     file: ../../../assets/bonsai-hero.png
     alt: 葉の部分がチップの並んだ緑の回路基板になった、曜変天目の釉の鉢の松の盆栽
@@ -17,7 +17,7 @@ hero:
       icon: external
       variant: minimal
 heroCredit:
-  label: "BonsaiAI で NPU が描いた絵"
+  label: "Bonsai AI Engine で NPU が描いた絵"
   model: "Ming-Image-0.2-Design · AMD Ryzen AI 9 365 の NPU · 1024 × 1024、seed 21、1 分 53 秒"
   prompt: "A Japanese pine bonsai in a shallow ceramic pot whose outer surface is glazed like the inside of a yohen tenmoku tea bowl: deep glossy black glaze scattered with clusters of iridescent spots, each ringed by shimmering halos of electric blue, indigo and violet, like stars in a night sky. Instead of leaves, each cloud-shaped foliage pad is a vivid emerald green printed circuit board densely covered with tiny black integrated circuit chips with shiny gold pins; bright gold circuit traces flow from the pads down the gnarled reddish-brown trunk like veins, with fresh bright green pine needle tufts. Vivid saturated colors, crisp, elegant, plain white background, soft light, centered."
   note: "白い背景を透明にしたほかは手を加えていません。"
@@ -43,18 +43,18 @@ import MemoryFigure from "../../../components/MemoryFigure.astro";
 
 ## 16 GB のモデルが 2 GB 未満で絵を描くしくみ
 
-FLUX.2 klein 4B の重みは bf16 で 16 GB あります。文の符号器 (Qwen3-4B)、拡散のトランスフォーマー (DiT)、VAE の 3 つです。ふつうは全部を一度に GPU のメモリに載せます。BonsaiAI は全部を同時には持たず、いま動いている部分の間に次の部分を読むので、入れ替えで待つ時間もほとんどありません。
+FLUX.2 klein 4B の重みは bf16 で 16 GB あります。文の符号器 (Qwen3-4B)、拡散のトランスフォーマー (DiT)、VAE の 3 つです。ふつうは全部を一度に GPU のメモリに載せます。Bonsai AI Engine は全部を同時には持たず、いま動いている部分の間に次の部分を読むので、入れ替えで待つ時間もほとんどありません。
 
 <MemoryFigure lang="ja" />
 
-| | ふつうの GPU | BonsaiAI |
+| | ふつうの GPU | Bonsai AI Engine |
 |---|:---:|:---:|
 | **縮める**: 重みを 8 ビット、または 4・6 ビットの表に | <span class="bz-check">✓</span> | <span class="bz-check">✓</span> |
 | **分ける**: モデルを数ブロックずつの組に分け、それぞれを別のプログラムに | <span class="bz-dash">–</span> | <span class="bz-check">✓</span> |
 | **手放す**: 文の符号器はプロンプトを読んだら手放す。VAE は 1 段ずつ | <span class="bz-dash">–</span> | <span class="bz-check">✓</span> |
 | **先に読む**: 組が動いている間に次の組を読むので、メモリにあるのは多くて 2 つ、ステップは待たない | <span class="bz-dash">–</span> | <span class="bz-check">✓</span> |
 
-GPU でも一部を CPU のメモリに逃がせます (diffusers の offload) が、ステップごとに戻す分だけ遅くなり、ふつうは全部を GPU に置きます。専門家を多く持つ言語モデル (MoE) も BonsaiAI では同じ考え方で、トークンが選んだ専門家だけをディスクから読みます。
+GPU でも一部を CPU のメモリに逃がせます (diffusers の offload) が、ステップごとに戻す分だけ遅くなり、ふつうは全部を GPU に置きます。専門家を多く持つ言語モデル (MoE) も Bonsai AI Engine では同じ考え方で、トークンが選んだ専門家だけをディスクから読みます。
 
 <div class="bz-stats">
   <div class="bz-stat">
@@ -89,7 +89,7 @@ GPU でも一部を CPU のメモリに逃がせます (diffusers の offload) �
 ```sh
 git clone https://github.com/shibukawa/bonsaiai && cd bonsaiai
 go install ./cmd/... && bonsaiai service install
-bonsaiai-dev report -o report.md            # この機械の NPU を BonsaiAI が動かせるか
+bonsaiai-dev report -o report.md            # この機械の NPU を Bonsai AI Engine が動かせるか
 bonsaiai-chat "日本の首都はどこですか？"     # 初回はモデルを落として変換する
 bonsaiai-image generate "A red fox in a snowy forest at dawn"
 ```

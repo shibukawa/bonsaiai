@@ -5,13 +5,13 @@ sidebar:
   order: 1
 ---
 
-Commands for checking that BonsaiAI runs, measuring an NPU, and converting and checking models. Most users need only `report`.
+Commands for checking that Bonsai AI Engine runs, measuring an NPU, and converting and checking models. Most users need only `report`.
 
 ## Check the machine
 
 ```sh
 bonsaiai-dev report -o report.md     # every NPU, with the bundled test models
-bonsaiai-dev info                    # the NPUs BonsaiAI can use
+bonsaiai-dev info                    # the NPUs Bonsai AI Engine can use
 ```
 
 `report` compiles small test models for each NPU found, compares them with fp32 references, times them and writes Markdown to paste into an issue. It exits with 2 when a check fails and 1 when no NPU is found.

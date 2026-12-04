@@ -29,7 +29,7 @@ bonsaiai cache clear 'Qwen*'          # これらのモデルを消す (Core AI 
 ```sh
 bonsaiai models list                  # 全コマンドの全モデルと、ここで各用途が選ぶもの
 bonsaiai models prepare LFM3-1.7B     # いま落としてコンパイルし、あとはネットワークなしで動かす
-bonsaiai models outdated              # この BonsaiAI なら作り直す変換
+bonsaiai models outdated              # この Bonsai AI Engine なら作り直す変換
 ```
 
 ## モデルを動かすメモリ

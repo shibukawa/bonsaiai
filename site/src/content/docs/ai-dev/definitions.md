@@ -1,11 +1,11 @@
 ---
 title: Model definitions
-description: One file of your own — your models.yaml — adds models, changes and removes BonsaiAI's, carries their conversion recipes, and builds on existing models with extends.
+description: One file of your own — your models.yaml — adds models, changes and removes Bonsai AI Engine's, carries their conversion recipes, and builds on existing models with extends.
 sidebar:
   order: 3
 ---
 
-Which models exist, what each use picks, and how each model is converted are not in the code: they are definitions. **You write one file**, `~/.config/bonsaiai/models.yaml` (Windows `%LOCALAPPDATA%\bonsaiai\models.yaml`), with only what changes: it is laid over BonsaiAI's own definitions, which every command and app reads.
+Which models exist, what each use picks, and how each model is converted are not in the code: they are definitions. **You write one file**, `~/.config/bonsaiai/models.yaml` (Windows `%LOCALAPPDATA%\bonsaiai\models.yaml`), with only what changes: it is laid over Bonsai AI Engine's own definitions, which every command and app reads.
 
 ## One file, everything in it
 
@@ -13,7 +13,7 @@ Which models exist, what each use picks, and how each model is converted are not
 # ~/.config/bonsaiai/models.yaml
 version: 1
 models:
-  # a model of your own, built on one BonsaiAI has: its fields, and its recipe with your changes
+  # a model of your own, built on one Bonsai AI Engine has: its fields, and its recipe with your changes
   gpt-oss-small:
     extends: gpt-oss-20b
     tag: small                    # joins the family: -m gpt-oss:small
@@ -27,7 +27,7 @@ models:
     extends: LFM3-1.7B
     from: hf:acme/lfm3-1.7b-ja-distill@<commit>
 
-  # BonsaiAI's own models: one field changed, or one removed
+  # Bonsai AI Engine's own models: one field changed, or one removed
   LFM3-1.7B:
     memory: 9.5
   Qwen3.6-35B-A3B:
@@ -50,7 +50,7 @@ aliases:                          # wherever the left is picked, the right runs
 - **Its recipe** comes too: without a `recipe:` of its own, its conversion is the other model's. With one, yours is laid over it: tables merge key by key, lists (like `args`) are replaced whole, values only when you write them.
 - A model can extend a model that extends another; each layer goes over the one below.
 
-What needs code (an architecture BonsaiAI does not have, an unknown tokenizer, an export script it does not have) is an error when the definition is read or the model is made: [Add a model](/bonsaiai/ai-dev/add-a-model/) tells it before anything is written.
+What needs code (an architecture Bonsai AI Engine does not have, an unknown tokenizer, an export script it does not have) is an error when the definition is read or the model is made: [Add a model](/bonsaiai/ai-dev/add-a-model/) tells it before anything is written.
 
 ## Uses, picks and aliases
 
@@ -61,13 +61,13 @@ What needs code (an architecture BonsaiAI does not have, an unknown tokenizer, a
 
 Each one is laid over the ones before it:
 
-1. BonsaiAI's own, embedded
+1. Bonsai AI Engine's own, embedded
 2. The machine's: `/etc/bonsaiai/models.yaml` (macOS `/Library/Application Support/bonsaiai/`, Windows `%ProgramData%\bonsaiai\`)
 3. The user's: `~/.config/bonsaiai/models.yaml`
 4. `BONSAIAI_MODELS` (files separated by `:`), or a command's `--models FILE`
 5. An app's own, given in code (`ai.Definition`)
 
-Inside the repository BonsaiAI keeps its definitions in two files, `models.yaml` (what running needs) and `model-recipes.yaml` (what making the conversions needs); they are read as one. Yours need not be split: a model's `recipe:` goes in its definition. (A separate recipe file also works, next to your `models.yaml` or in `BONSAIAI_RECIPES`.)
+Inside the repository Bonsai AI Engine keeps its definitions in two files, `models.yaml` (what running needs) and `model-recipes.yaml` (what making the conversions needs); they are read as one. Yours need not be split: a model's `recipe:` goes in its definition. (A separate recipe file also works, next to your `models.yaml` or in `BONSAIAI_RECIPES`.)
 
 ## See the result
 

@@ -1,15 +1,15 @@
 ---
 title: NPUs
-description: What each NPU computes in, which weight formats BonsaiAI uses on it, and what does not work well yet.
+description: What each NPU computes in, which weight formats Bonsai AI Engine uses on it, and what does not work well yet.
 ---
 
-Every NPU is different: what it computes in, which compressed weights it reads at full speed, and where it falls short. BonsaiAI converts each model into the form each one reads fastest.
+Every NPU is different: what it computes in, which compressed weights it reads at full speed, and where it falls short. Bonsai AI Engine converts each model into the form each one reads fastest.
 
 | | Apple Neural Engine | AMD XDNA | Intel NPU | Qualcomm Hexagon |
 |---|---|---|---|---|
 | Computes in | fp16 | int8, int16, bf16; BFP16 on XDNA2 | fp16 (int8 for quantized models) | fp16 |
-| Weights BonsaiAI uses | 4, 6, 8 bit lookup tables; int8 | 4, 6, 8 bit; MXFP4; BFP16 | int4, int8 | fp16; int8, int4 |
-| What BonsaiAI hands it | Core AI programs, written in Go | Kernels built with AMD's IRON | OpenVINO IR, written in Go | QNN graphs |
+| Weights Bonsai AI Engine uses | 4, 6, 8 bit lookup tables; int8 | 4, 6, 8 bit; MXFP4; BFP16 | int4, int8 | fp16; int8, int4 |
+| What Bonsai AI Engine hands it | Core AI programs, written in Go | Kernels built with AMD's IRON | OpenVINO IR, written in Go | QNN graphs |
 | Compiled | on the Mac, at first load | ahead, on the exporting machine | by the driver, at first load | by the driver, at first load |
 
 ## Apple (M1 and later)
@@ -30,7 +30,7 @@ Every NPU is different: what it computes in, which compressed weights it reads a
 - Above that, it is 2–3 times faster than the CPU at a quarter of its energy (M3).
 
 **Not good yet**
-- **The first run compiles on the Mac, and it is long.** FLUX.2 klein takes about 40 minutes the first time, FLUX.3 klein about 50; an M1 takes longer. BonsaiAI has a way to ship programs compiled ahead (prebuilt), but it is paused for now: Apple's offline compiler crashes for some chips (M1 Pro/Max/Ultra, M2 Pro/Ultra, M3 Pro/Max/Ultra) and fails for M6, and some prebuilt programs are slower or do not finish on the device. Once Apple fixes these, the first run will wait for nothing but the download.
+- **The first run compiles on the Mac, and it is long.** FLUX.2 klein takes about 40 minutes the first time, FLUX.3 klein about 50; an M1 takes longer. Bonsai AI Engine has a way to ship programs compiled ahead (prebuilt), but it is paused for now: Apple's offline compiler crashes for some chips (M1 Pro/Max/Ultra, M2 Pro/Ultra, M3 Pro/Max/Ultra) and fails for M6, and some prebuilt programs are slower or do not finish on the device. Once Apple fixes these, the first run will wait for nothing but the download.
 - macOS compiles one program at a time for the whole machine, and its finishing service waits 10 s or more between programs: many small programs add up.
 - With less than about 25 GB free on the disk, macOS deletes the compiled programs, and the next start compiles again.
 - Chat, image and audio need macOS 27 (Core AI). There is no iOS build.
@@ -48,7 +48,7 @@ The issues reported to Apple and their workarounds: [docs/known-issues.md](https
 - Switching between operations is costly on this NPU, so tiny models are faster on the CPU: face detection, small object detection, OCR, pitch and notes run there. ONNX Runtime, if installed (`BONSAIAI_ONNXRUNTIME`), makes them faster.
 
 **Not good yet**
-- Models come converted from BonsaiAI's repositories on Hugging Face. A model with no published conversion is converted on the machine, which needs AMD's IRON (Python, mlir-aie) once; share the result with a cache in your network (`BONSAIAI_MODEL_SOURCE`).
+- Models come converted from Bonsai AI Engine's repositories on Hugging Face. A model with no published conversion is converted on the machine, which needs AMD's IRON (Python, mlir-aie) once; share the result with a cache in your network (`BONSAIAI_MODEL_SOURCE`).
 - Checked on Strix Point (XDNA2) only. Phoenix and Hawk Point (XDNA1) and Windows are written but untested.
 - Some chat models have a context of 4096 on AMD (Qwen3, Qwen3.6-35B-A3B).
 - Linux's in-tree driver has no NPU power sensor: energy is read for the whole package.
@@ -76,5 +76,5 @@ The issues reported to Apple and their workarounds: [docs/known-issues.md](https
 ## Everywhere
 
 - **WSL2 sees no NPU.** Run on Windows itself or on native Linux.
-- **The first run of a model downloads it**: its conversion for this NPU from BonsaiAI's repositories on Hugging Face (12.5 GB for FLUX.2 klein on AMD). A cache in your network makes it once for all your machines.
+- **The first run of a model downloads it**: its conversion for this NPU from Bonsai AI Engine's repositories on Hugging Face (12.5 GB for FLUX.2 klein on AMD). A cache in your network makes it once for all your machines.
 - **The Go library API is not settled** ([Library](/bonsaiai/library/)).

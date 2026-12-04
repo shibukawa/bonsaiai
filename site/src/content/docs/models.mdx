@@ -1,11 +1,11 @@
 ---
 title: Models
-description: The models BonsaiAI runs on the NPU, by use and by the machine's memory.
+description: The models Bonsai AI Engine runs on the NPU, by use and by the machine's memory.
 ---
 
 import ModelExplorer from "../../components/ModelExplorer.astro";
 
-You name a use, not a file: `-m chat`, `-m translate`. BonsaiAI picks the model that fits this machine's memory and downloads only that one.
+You name a use, not a file: `-m chat`, `-m translate`. Bonsai AI Engine picks the model that fits this machine's memory and downloads only that one.
 
 ```sh
 bonsaiai-chat models               # what each name picks on this machine
@@ -16,7 +16,7 @@ bonsaiai-chat -m gemma-4-E2B-it    # or a model by name
 
 ## By use
 
-Pick a use, your machine's memory and its NPU. The list comes from [models.yaml](https://github.com/shibukawa/bonsaiai/blob/main/models.yaml), the table BonsaiAI itself picks from; the address keeps the filter, so a filtered list can be linked.
+Pick a use, your machine's memory and its NPU. The list comes from [models.yaml](https://github.com/shibukawa/bonsaiai/blob/main/models.yaml), the table Bonsai AI Engine itself picks from; the address keeps the filter, so a filtered list can be linked.
 
 <ModelExplorer lang="en" />
 

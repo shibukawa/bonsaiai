@@ -74,6 +74,6 @@ myapp status            # the NPU and what uses it
 
 ## Where the models run
 
-On macOS and Linux the models run by default in `bonsaiaid`, a per-user service shared by every BonsaiAI program on the machine: the app's code is the same, its calls go over a local socket, and the NPU's compiled programs are kept in one place. `BONSAIAI_DAEMON=off` runs them in the app's own process.
+On macOS and Linux the models run by default in `bonsaiaid`, a per-user service shared by every Bonsai AI Engine program on the machine: the app's code is the same, its calls go over a local socket, and the NPU's compiled programs are kept in one place. `BONSAIAI_DAEMON=off` runs them in the app's own process.
 
 Lower down, the package `bonsaiai` opens the NPU itself and runs compiled programs (Core ML packages, OpenVINO IR, AMD kernels). Details: [USAGE_LIBRARY.md](https://github.com/shibukawa/bonsaiai/blob/main/USAGE_LIBRARY.md), [developer guide](https://github.com/shibukawa/bonsaiai/blob/main/docs/developer-guide.md).

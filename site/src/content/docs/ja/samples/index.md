@@ -1,6 +1,6 @@
 ---
 title: サンプル
-description: BonsaiAI の ai パッケージで作った小さなアプリ — 音声の通訳、音声アシスタント、奥行きのある絵、Photoshop 用のレイヤー。
+description: Bonsai AI Engine の ai パッケージで作った小さなアプリ — 音声の通訳、音声アシスタント、奥行きのある絵、Photoshop 用のレイヤー。
 sidebar:
   label: 概要
   order: 0

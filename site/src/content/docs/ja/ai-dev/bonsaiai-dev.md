@@ -5,13 +5,13 @@ sidebar:
   order: 1
 ---
 
-BonsaiAI が動くかを確かめ、NPU を測り、モデルを変換して確かめるためのコマンドです。たいていの人に要るのは `report` だけです。
+Bonsai AI Engine が動くかを確かめ、NPU を測り、モデルを変換して確かめるためのコマンドです。たいていの人に要るのは `report` だけです。
 
 ## 機械を確かめる
 
 ```sh
 bonsaiai-dev report -o report.md     # 見つかった NPU 全部を、同梱のテスト用モデルで
-bonsaiai-dev info                    # BonsaiAI が使える NPU
+bonsaiai-dev info                    # Bonsai AI Engine が使える NPU
 ```
 
 `report` は見つけた NPU ごとに小さなテスト用モデルをコンパイルし、fp32 の参照と比べて時間を測り、issue に貼れる Markdown を書きます。確かめに失敗すると 2、NPU がないと 1 で終わります。

@@ -1,13 +1,13 @@
 ---
 title: bonsaiaid
-description: BonsaiAI のすべてのプログラムのために NPU とモデルを受け持つ常駐プロセス — 起動のしかた、共有するもの、NPU を交代で使うしくみ。
+description: Bonsai AI Engine のすべてのプログラムのために NPU とモデルを受け持つ常駐プロセス — 起動のしかた、共有するもの、NPU を交代で使うしくみ。
 sidebar:
   order: 2
 ---
 
 import DaemonDiagram from "../../../../components/DaemonDiagram.astro";
 
-`ai` のライブラリで作ったアプリは、BonsaiAI 自身のコマンドも含め、どれもモデルを **bonsaiaid** の中で動かします。macOS と Linux でユーザーごとに 1 つのプロセスです。プログラムはそのクライアントで、ローカルのソケットで要るものを送り、返ってきたものを表示します。
+`ai` のライブラリで作ったアプリは、Bonsai AI Engine 自身のコマンドも含め、どれもモデルを **bonsaiaid** の中で動かします。macOS と Linux でユーザーごとに 1 つのプロセスです。プログラムはそのクライアントで、ローカルのソケットで要るものを送り、返ってきたものを表示します。
 
 <DaemonDiagram lang="ja" />
 

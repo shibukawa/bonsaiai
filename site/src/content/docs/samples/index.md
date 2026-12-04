@@ -1,6 +1,6 @@
 ---
 title: Samples
-description: Small apps built on BonsaiAI's ai package — a speech interpreter, a voice assistant, a picture with depth, layers for Photoshop.
+description: Small apps built on Bonsai AI Engine's ai package — a speech interpreter, a voice assistant, a picture with depth, layers for Photoshop.
 sidebar:
   label: Overview
   order: 0
