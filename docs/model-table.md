@@ -135,6 +135,15 @@ models:
     files:
       coreai: [transformer/config.json, transformer/diffusion_pytorch_model.safetensors, ...]
       amd: [..., model_index.json]
+  flux-3-image-klein:
+    # DiT の lut8 の表を合わせる活性の統計 (tools/ref の --stats)。bonsaiai のリポジトリ (取得元だけ、
+    # Hugging Face にはない) を with に、ファイルを files に、その SHA-256 を sha256 に、役割 calibration
+    # で書く。定義があれば作るときに取り、書き出しの名前に x2 が付く (この機械にあるかによらない)
+    with: {calibration: "hf:bonsaiai/flux-3-image-klein-calibration"}
+    files: {calibration: [flux3-klein.x2.safetensors]}
+    sha256: {calibration/flux3-klein.x2.safetensors: 5cfe6955...}
+    # 蒸留したチェックポイントの描き方 (ステップ数とシグマのずらし)。別のステップに蒸留したものはここを変える
+    settings: {steps: "16", shift: "6.93"}
   # ...
 
 # 用途ごとのおすすめ (MODEL.md の行)。machine は MODEL.md の列 (GB)

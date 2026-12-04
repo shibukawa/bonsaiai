@@ -166,12 +166,6 @@ func shardFiles(index string) ([]string, error) {
 	return out, nil
 }
 
-// StatsFile is the DiT's activation statistics (E[x^2] of each matrix's input) the lut8 tables are
-// fitted to (FitCodes): tools/ref/ref_ming_image.py dit --stats, 4 prompts at 512 x 512 apart
-// from the ones the pictures are checked with. Prepare takes it from Setup.Dir when the options
-// name none; without it the tables are spaced evenly.
-const StatsFile = "ming-image.x2.safetensors"
-
 // Setup is what Prepare makes ready.
 type Setup struct {
 	// Dir holds the exports; the checkpoint is the repository's files (chat.RepoDir).
@@ -207,10 +201,17 @@ func Prepare(ctx context.Context, s Setup) (string, error) {
 	if llm.FetchExport(ctx, out, out+".done") {
 		return out, nil
 	}
-	// converted here: the formats and the programs' sizes the definitions leave out, the recipe's
+	// converted here: the formats and the programs' sizes the definitions leave out, the recipe's;
+	// the DiT's activation statistics (E[x^2] of each matrix's input, tools/ref/ref_ming_image.py
+	// dit --stats) the lut8 tables are fitted to (FitCodes) when models.yaml defines them
 	o, err := buildOptions(s)
 	if err != nil {
 		return "", err
+	}
+	if o.Image.Stats == chat.CalibrationRole {
+		if o.Image.Stats, err = chat.FetchCalibration(ctx, s.Name); err != nil {
+			return "", err
+		}
 	}
 	if pinned {
 		// the pinned export is in no source: the one this build makes, when it is here

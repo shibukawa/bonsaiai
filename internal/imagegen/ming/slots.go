@@ -3,7 +3,6 @@ package ming
 import (
 	"context"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -15,7 +14,8 @@ import (
 )
 
 // The export's name: by the slot models.yaml pins (docs/design/self-contained-exports.md), else
-// from the recipe and the activation statistics (StatsFile: "x2" in the name) as a build does.
+// from the recipe and whether models.yaml defines activation statistics ("x2" in the name:
+// chat.Calibration) as a build does.
 
 // AppleSlotSetup is the Setup of model m's Core AI export on Apple's chip gen (chat.Chip): every
 // size and edit of models.yaml npu.apple in one export, in dir, of the DiT's format dit when a
@@ -68,17 +68,16 @@ func exportName(ctx context.Context, s Setup) (string, bool, error) {
 }
 
 // buildOptions are s's options as a build converts them: what they leave out from the recipe of
-// model s.Name (FromRecipe), and the activation statistics in s.Dir (StatsFile). Only the build
+// model s.Name (FromRecipe), and a mark of the activation statistics when models.yaml defines them
+// and the options name none (chat.CalibrationRole: a build fetches them, Prepare). Only the build
 // path reads the recipe.
 func buildOptions(s Setup) (ConvertOptions, error) {
 	o := s.ConvertOptions
 	if err := FromRecipe(s.Name, &o); err != nil {
 		return o, err
 	}
-	if p := filepath.Join(s.Dir, StatsFile); o.Image.Stats == "" {
-		if _, err := os.Stat(p); err == nil {
-			o.Image.Stats = p
-		}
+	if _, _, _, ok := chat.Calibration(context.Background(), s.Name); ok && o.Image.Stats == "" {
+		o.Image.Stats = chat.CalibrationRole
 	}
 	o.defaults()
 	return o, nil
@@ -86,7 +85,7 @@ func buildOptions(s Setup) (ConvertOptions, error) {
 
 // recordBuild records in the build record of the export out (llm.AddBuild, before its mark) what
 // it was converted with beyond the recipe: its parts' formats (a setting may name the DiT's), its
-// programs' groups and whether the DiT's tables are fitted to the activations (StatsFile).
+// programs' groups and whether the DiT's tables are fitted to the activations (chat.Calibration).
 func recordBuild(out string, o ConvertOptions) error {
 	return llm.AddBuild(out, func(b *llm.Build) {
 		set := func(key string, v any, ok bool) {

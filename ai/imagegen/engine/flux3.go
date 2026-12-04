@@ -149,21 +149,29 @@ func (x *flux3) open(ctx context.Context, size image.Point) (*flux3klein.Pipelin
 }
 
 func (x *flux3) warm(ctx context.Context, r *run) error {
-	return x.drawSteps(ctx, r, flux3klein.Sigmas()[:2])
+	sc, err := flux3klein.ScheduleOf(x.g.model.Settings)
+	if err != nil {
+		return err
+	}
+	return x.drawSteps(ctx, r, sc.Sigmas()[:2])
 }
 
 func (x *flux3) draw(ctx context.Context, r *run) error {
 	o := r.o
-	if o.Negative != "" || o.Guidance > 1 {
-		return errors.New("FLUX.3 klein is distilled: it runs no classifier-free guidance (Negative, Guidance)")
+	sc, err := flux3klein.ScheduleOf(x.g.model.Settings) // models.yaml settings: steps, shift
+	if err != nil {
+		return err
 	}
-	if o.Steps != 0 && o.Steps != flux3klein.Steps {
-		return fmt.Errorf("FLUX.3 klein is distilled for %d steps (Steps)", flux3klein.Steps)
+	if o.Negative != "" || o.Guidance > 1 {
+		return fmt.Errorf("%s is distilled: it runs no classifier-free guidance (Negative, Guidance)", x.g.model.Name)
+	}
+	if o.Steps != 0 && o.Steps != sc.Steps {
+		return fmt.Errorf("%s is distilled for %d steps (Steps; models.yaml settings: steps)", x.g.model.Name, sc.Steps)
 	}
 	if len(o.References) > 0 {
 		return errors.New("ai/imagegen: FLUX.3 klein's edits are not supported yet (text to image only)")
 	}
-	return x.drawSteps(ctx, r, flux3klein.Sigmas())
+	return x.drawSteps(ctx, r, sc.Sigmas())
 }
 
 // drawSteps draws r's pictures over sig, a prompt after another.

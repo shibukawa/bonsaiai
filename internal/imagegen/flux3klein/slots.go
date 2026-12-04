@@ -14,7 +14,8 @@ import (
 )
 
 // The export's name: by the slot models.yaml pins (docs/design/self-contained-exports.md), else
-// from the recipe and the activation statistics (StatsFile: "x2" in the name) as a build does.
+// from the recipe and whether models.yaml defines activation statistics ("x2" in the name:
+// chat.Calibration) as a build does.
 
 // AppleSlotSetup is the Setup of model m's Core AI export on Apple's chip gen (chat.Chip): every
 // size of models.yaml npu.apple in one export, in dir, of formats text and dit when a setting
@@ -33,15 +34,10 @@ func AppleSlotSetup(m chat.Model, gen, dir, text, dit string) (Setup, error) {
 }
 
 // ExportPath is where Prepare takes s's export, neither fetched nor converted (airole.Role.Parts),
-// and whether models.yaml pins it (s.Slot). Unpinned, the name a build gives it with the
-// statistics stats ("" for none: the name without "x2").
-func ExportPath(ctx context.Context, s Setup, stats string) (string, bool, error) {
+// and whether models.yaml pins it (s.Slot). Unpinned, the name a build gives it (statsMarked).
+func ExportPath(ctx context.Context, s Setup) (string, bool, error) {
 	name, pinned, err := imageslot.ExportName(ctx, s.Dir, s.Slot, func() (string, error) {
-		o := s.ConvertOptions
-		if o.Stats == "" {
-			o.Stats = stats
-		}
-		o, err := buildOptions(o, s.Name)
+		o, err := buildOptions(statsMarked(ctx, s.ConvertOptions, s.Name), s.Name)
 		if err != nil {
 			return "", err
 		}
@@ -63,25 +59,28 @@ func buildOptions(o ConvertOptions, name string) (ConvertOptions, error) {
 	return o, nil
 }
 
-// buildSetup is s's options as a build converts them: the activation statistics (stats: s.Dir's,
-// else the sources') and the recipe's values.
+// buildSetup is s's options as a build converts them: the activation statistics models.yaml
+// defines (chat.FetchCalibration: fetched from the sources; options naming a file of their own
+// take it) and the recipe's values.
 func buildSetup(ctx context.Context, s Setup, log io.Writer) (ConvertOptions, error) {
 	o := s.ConvertOptions
 	if o.Stats == "" {
-		o.Stats = stats(ctx, s.Dir, log)
+		p, err := chat.FetchCalibration(ctx, s.Name)
+		if err != nil {
+			return o, err
+		}
+		o.Stats = p
 	}
 	return buildOptions(o, s.Name)
 }
 
-// localStats is StatsFile when it is here (dir's, else the sources' already fetched), "" when it
-// is not: what a build here took, without fetching it.
-func localStats(dir string) string {
-	for _, p := range []string{filepath.Join(dir, StatsFile), filepath.Join(chat.RepoDir(StatsRepo), StatsFile)} {
-		if fileExists(p) {
-			return p
-		}
+// statsMarked is o with a mark of statistics when models.yaml defines them for model name and o
+// names none: what names an export ("x2") as a build makes it, without fetching them.
+func statsMarked(ctx context.Context, o ConvertOptions, name string) ConvertOptions {
+	if _, _, _, ok := chat.Calibration(ctx, name); ok && o.Stats == "" {
+		o.Stats = chat.CalibrationRole
 	}
-	return ""
+	return o
 }
 
 // recordBuild records in the build record of the export out (llm.AddBuild, before its mark) what
@@ -100,8 +99,8 @@ func recordBuild(out string, o ConvertOptions) error {
 }
 
 func init() {
-	// FLUX.3 klein's Core AI export by slot, as a build here names it: every size of models.yaml
-	// npu.apple, its DiT's tables fitted when the statistics are here (localStats)
+	// FLUX.3 klein's Core AI export by slot, as a build names it: every size of models.yaml
+	// npu.apple, its DiT's tables fitted when models.yaml defines statistics (statsMarked)
 	chat.RegisterSlots(chat.KindImage, func(ctx context.Context, m chat.Model, chip string) (map[string]string, error) {
 		if !strings.HasPrefix(m.Family, "flux3-klein") {
 			return nil, nil
@@ -113,9 +112,8 @@ func init() {
 		if err != nil {
 			return nil, err
 		}
-		o := s.ConvertOptions
-		o.Stats = localStats(s.Dir)
-		if o, err = buildOptions(o, s.Name); err != nil {
+		o, err := buildOptions(statsMarked(chat.WithModel(ctx, m), s.ConvertOptions, s.Name), s.Name)
+		if err != nil {
 			return nil, err
 		}
 		return map[string]string{s.Slot: ExportName(s.Name, o)}, nil

@@ -1214,6 +1214,11 @@ models:
     tag: klein
     kind: image
     from: hf:black-forest-labs/flux-3-image-klein
+    # the DiT's activation statistics a conversion fits its lut8 tables to (tools/ref/ref_flux3klein.py
+    # --stats, 4 prompts at 512x512): a repository of bonsaiai's in the sources, not on Hugging Face
+    # (chat.CalibrationRole: with, files and sha256 of calibration). A run of the pinned export
+    # reads none; a release distilled anew brings its own
+    with: {calibration: "hf:bonsaiai/flux-3-image-klein-calibration"}
     # the files of the repository a conversion reads, by target (the code names none: a new release changes them here)
     files:
       coreai:
@@ -1238,6 +1243,7 @@ models:
         - text_encoder/model-00002-of-00002.safetensors
         - vae/config.json
         - vae/diffusion_pytorch_model.safetensors
+      calibration: [flux3-klein.x2.safetensors]
     exports:
       amd-xdna2:
         flux-3-image-klein.amd-npu2: v3 sha256:1056ef429137901b7c54d9cae30a5797054c174c521388f3890a68edffffefb8
@@ -1256,6 +1262,10 @@ models:
       text_encoder/model-00002-of-00002.safetensors: 046296a2a387efb43b0c997d5833c789604d168834f6e0d3064bf7bb13d002a6
       text_encoder/tokenizer.json: a5d85b6dcc535e6b93115a9ef287e6132fdbf30270da6218194ba742261173c7
       vae/diffusion_pytorch_model.safetensors: d64f3a68e1cc4f9f4e29b6e0da38a0204fe9a49f2d4053f0ec1fa1ca02f9c4b5
+      calibration/flux3-klein.x2.safetensors: 5cfe6955407ad2240933e1ec51107c6f5c279c990d9bae0e834ee743bf8bd83b
+    # how the distilled checkpoint draws (flux3klein.ScheduleOf): its flow-map steps and its sigmas'
+    # shift (Flux3SetTimestepsStep). It runs no classifier-free guidance
+    settings: {steps: "16", shift: "6.93"}
     machine: 16
     # Apple: the process's footprint at 1024 x 1024 peaks at 4.1 GB (M3, measured); the Neural
     # Engine's own is not measured yet (the DiT's programs a group at a time, 0.6 GB each at lut8):

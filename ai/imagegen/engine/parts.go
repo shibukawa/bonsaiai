@@ -57,17 +57,14 @@ func partsFlux3(e airole.PrepareEnv) ([]airole.Part, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, stats := range []string{flux3klein.StatsFile, ""} {
-		out, pinned, err := flux3klein.ExportPath(ctx, s, stats)
-		if err != nil {
-			return nil, err
-		}
-		if parts := chat.ExportParts(ctx, out); parts != nil {
-			return parts, nil
-		}
-		if pinned {
-			break // the pinned export in no source: converted here
-		}
+	// the export models.yaml pins, else the one a build names (its statistics as models.yaml
+	// defines them): here or in a source, else converted here from the checkpoint
+	out, _, err := flux3klein.ExportPath(ctx, s)
+	if err != nil {
+		return nil, err
+	}
+	if parts := chat.ExportParts(ctx, out); parts != nil {
+		return parts, nil
 	}
 	files, err := chat.RepoFiles(ctx, e.Base.Name, "coreai")
 	if err != nil {
