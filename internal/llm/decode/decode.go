@@ -190,6 +190,10 @@ func New(p Program, m llm.Cached) (*Session, error) {
 	if l, ok := m.(llm.TokenInputs); ok {
 		s.lookups = l.TokenInputs()
 	}
+	if l, ok := m.(llm.ContextInputs); ok {
+		// rows the caller computes from the tokens before as well, written as the lookups are
+		s.lookups = append(s.lookups, l.ContextInputs()...)
+	}
 	if err := s.checkLookups(p); err != nil {
 		return nil, err
 	}

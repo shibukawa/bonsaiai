@@ -688,6 +688,14 @@ models:
       extra: *lm-extra
     intel:
       convert: {format: int8}
+  Qwen4-35B-A3B:
+    apple:
+      # the weights' formats and the tables' fitting: Qwen3.6-35B-A3B's
+      convert: {format: lut8, quant: kmeans-minmax, format_for: ["lm_head=lut6r"]}
+      version: 1
+      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", internal/chat/model.go, internal/llm/qwen4, "!internal/llm/qwen4/ngram.go", "!internal/llm/qwen4/ngramtable.go", "!internal/llm/qwen4/advise_unix.go", "!internal/llm/qwen4/advise_other.go", "!internal/llm/qwen4/derive.go", internal/mxfp4/encode.go, internal/llm/experts, "!internal/llm/experts/host.go", "!internal/llm/experts/prefill.go", "!internal/llm/experts/placement.go", "!internal/llm/experts/debug.go", "!internal/llm/experts/pack.go", "!internal/llm/experts/prefetch.go", "!internal/llm/experts/fetch.go", "!internal/llm/experts/runtimes.go", "!internal/llm/experts/usage.go", "!internal/llm/experts/wire_unix.go", "!internal/llm/experts/wire_other.go", "!internal/llm/experts/mxfp4file.go", "!internal/llm/experts/wire_windows.go"]
+    intel:
+      convert: {format: int8}
   Qwen3.6-35B-A3B:
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)

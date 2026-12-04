@@ -211,7 +211,7 @@ func (s *Server) completions(w http.ResponseWriter, r *http.Request) {
 		req.Tools = nil
 	}
 	think := s.thinks(e, &req)
-	prompt, thinking, err := e.Template.Render(req.Messages, req.Tools, Options{NoThink: !think, KeepThinking: req.ChatTemplateKwargs.PreserveThinking, Translation: &req.ChatTemplateKwargs.Translation})
+	prompt, thinking, err := e.Template.Render(req.Messages, req.Tools, Options{NoThink: !think, KeepThinking: req.ChatTemplateKwargs.PreserveThinking, Effort: req.ReasoningEffort, Translation: &req.ChatTemplateKwargs.Translation})
 	if err != nil {
 		apiError(w, http.StatusBadRequest, "invalid_request_error", "", err.Error())
 		return

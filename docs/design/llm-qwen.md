@@ -283,6 +283,97 @@ Japanese / English; Core ML CPU ~0.003). Fixes, now in `builder`:
 - Core ML compiled Qwen3.5's 128-token GDN parts very slowly (0.8B 15–26 min, every start when
   evicted from its ~3.5–4 GiB cache); Core AI keeps them (0.7 s second start).
 
+## Qwen4-MoE (`internal/llm/qwen4`)
+
+Qwen4-35B-A3B (`qwen4_moe`) is being ported to replace Qwen3.6-35B-A3B. Done so far: the config,
+the n-gram embedding on the host, the Core AI programs (`qwen4moe`, registered) checked on the CPU
+interpreter, the derived checkpoint, the chat format, and models.yaml (`develop: true`, its memory an
+estimate). Not yet: AMD, a run on the Neural Engine, the n-gram table in the sources (a machine
+derives it), the indexer past 2051 tokens. The comparison with PyTorch on the real checkpoint
+(`bonsaiai-dev check`) is not done: the release is 114 GB. Qwen3.6 stays in models.yaml until Qwen4
+passes on both vendors. The token mixers are Qwen3.5's written again
+in `internal/llm/qwen4`, not shared: `internal/llm/qwen35` is in Qwen3.6's exports' code hash.
+
+### Structure (`modeling_qwen4_moe.py`, transformers 5.26.0)
+
+Qwen3.5-MoE's layers (40: three Gated DeltaNet to one attention; 256 experts, 8 a token, a shared
+one; the router and the experts as Qwen3.6's) with:
+
+- **Gated residual**: the residual stream is `hc_count` (4) streams of 2048. Before each token
+  mixer and each MLP the streams are normed (a zero centered RMS norm a stream), mixed into one by
+  a sigmoid gate of rank `hc_lowrank` (256), and the block's output is added to each stream times
+  `2·sigmoid(w·x/4)` of its own. A last mixer makes one stream before the final norm. The host's
+  experts' cut (`llm.Routed`) then carries 8192 values and 4 weights, not 2048.
+- **N-gram embedding (PLE)** at layer 1 (`ple_layer_ids: [2]`, 1-based): below.
+- **Sparse attention**: an indexer (4 heads of 128 and one key, RoPE on 64) scores groups of 4
+  tokens (their keys averaged); the best `indexer_budget` (2048) tokens' groups and the unfinished
+  last group are attended to. Up to 2051 tokens every group is chosen and the attention is the
+  dense causal one (`Config.DenseContext`), so the first programs run without the indexer.
+- The Gated DeltaNet's output gate is `output_gate_type` (sigmoid; Qwen3.5's is silu).
+- `reasoning_effort` (xhigh, high, low, off) is only the chat template's: a system line and
+  `<think>` or `</think>` at the start of the answer. The programs are the same for every effort.
+- Stop tokens: `<|im_end|>` (248046) and `<|endoftext|>` (248044, the n-gram's end of text).
+
+### Programs (Core AI)
+
+As Qwen3.6's, the model is cut at every layer's experts (`llm.PlanRouted`): a part is one layer's
+step between two of the host's. The streams cross a cut as two outputs the next part takes by name
+(`internal/llm/chain`, as `attn_gate_N`): `hc_res_N` (1, seq, 8192), the streams the MLP's output is
+added to, and `hc_inj_N` (1, seq, 4), its weights; `y` is the shared expert's output, to which the
+next part adds the routed experts' `moe_o_N` before injecting. The router and the experts read the
+MLP's gated residual mix (`moe_x_N`); there is no post-attention norm. The n-gram embedding's rows
+are the input `ngram` (1, seq, 2048) of layer 1's part; its convolution's window is `win_ple_1`
+(9 rows of 8192), picked for a step of several tokens by `step_window_ple`. The programs are built
+up to `DenseContext` (2051) tokens; past it the indexer is needed, and they are refused.
+
+Tests (`internal/llm/qwen4/build_test.go`): the parts chained with a host's experts against a
+float64 forward written from `modeling_qwen4_moe.py`, relative error 3.1e-5 on the logits and under
+1e-4 on every layer's streams; steps of 3 tokens (the last padded) and of 1 token with the caches,
+windows and states the host keeps, 4.9e-5. Each of eight deliberate breaks (the injection's weight,
+the n-gram convolution, its dilation, its window's pick, the signed square root, the gate's
+activation, the mix's 1/hc, the window after a token) fails them.
+
+The chat engine adds the `ngram` rows to a token's row (`llm.ContextInputs`, `internal/llm/context.go`):
+computed from the token and the two fed before it, so a rewind or a speculative step needs no state
+of its own. The table is opened from `ngram.safetensors` beside config.json.
+
+### Derived checkpoint and chat format
+
+`bonsaiai-dev mxfp4 -o DIR hf:Qwen/Qwen4-35B-A3B` (`qwen4.DeriveMXFP4`, also `llm.HostDerived`)
+writes the n-gram table first (`ngram.safetensors`), then a file a layer with the experts in MXFP4
+as Qwen3.6's, leaving out the vision encoder, the MTP layer, the indexer and the table's shards, and
+the compatible tokenizer (`tokenizer-compat/tokenizer.json`) as `tokenizer.json`. Its reads go over
+HTTP/1.1 connections of their own (`qwen4.NewHTTPSource`). The chat engine opens the table beside
+config.json, or in the derived checkpoint of the release's (`derived/OWNER/NAME`), or beside the
+experts' pack.
+
+`chat.Qwen4` renders what `encoding_qwen4.py` (`Qwen4ChatEncoder`) does, checked against its output
+(`testdata/qwen4_template.json`): a system turn "Reasoning effort is set to E." first, the tools
+after it; every earlier answer with its thinking in a tight `<think>…</think>` (preserve_thinking,
+the encoder's default, always: the request's flag cannot say "not given"); tool results as turns of
+the role tool; the answer opened by `<think>`, or `<think></think>` for off. The effort is the
+request's `reasoning_effort` (`chat.Options.Effort`: none and minimal are off, medium is high), off
+when thinking is turned off unless low was asked, high by default.
+
+### N-gram embedding on the host
+
+A token's 16 rows (8 heads each for the bigram and the trigram) of a table of 160,003,584 rows of
+128 (41 GB in bf16): the token and the one or two before it, each times a multiplier, XORed, modulo
+a prime per head (`NGram.Rows`; the tokens before the last `<|endoftext|>` count as that token).
+The multipliers and the primes are computed from the config and checked against the checkpoint's
+buffers when the table is written and against the table's when it is opened.
+
+- **Format** (`ngram.safetensors`, `qwen4.WriteNGramTable`): the rows in MXFP4 (`internal/mxfp4`'s
+  encoding), a row 68 bytes (64 of 4 bit values, then 4 e8m0 scales), 10.88 GB. The rows begin the
+  data on a 16 KB boundary. 4 bit from the start; not compared with bf16.
+- **Reading** (`NGramTable.Embed`, `EmbedF16`): the file mapped, `MADV_RANDOM` so a fault reads only
+  its page; a token reads 16 rows. Nothing is wired; the page cache keeps what the texts touch.
+- **Writing** (`bonsaiai-dev ngram -o FILE hf:Qwen/Qwen4-35B-A3B`): the shards read in pieces of
+  16384 rows (4 MB), 12 at once, each over an HTTP/1.1 connection of its own (over HTTP/2 the reads
+  share one connection, about 3 MB/s from Hugging Face), encoded and written in place. `FILE.progress`
+  records the pieces written: a run cut off goes on where it stopped. Measured (M2 16 GB, 2026-12-04):
+  13.4 MB/s read (about 50 minutes for the 41 GB), 130-147 MB RSS.
+
 ## Not adopted
 
 - lut6 for Qwen3.5-0.8B / 4B, lut4 for any Qwen3.5: accuracy (see Formats).
