@@ -231,13 +231,14 @@ _REFS["heads_clip"] = _REFS["heads_rms"] = _heads_ref
 
 
 def norm2_spec(d: int, eps: float) -> Spec:
+    """h and m each RMS normed without a weight, side by side (a message gate's input)."""
     return Spec("norm2", "ink_norm2", (f"-DIR_D={d}", "-DIR_NORM2=1", f"-DIR_EPS={float(eps)!r}f"), 1,
-                (Operand("x", 2, d),), (Operand("y", 2, d),))
+                (Operand("h", 1, d), Operand("m", 1, d)), (Operand("y", 2, d),))
 
 
 def _norm2_ref(spec, t):
     eps = float(dict(f[2:].split("=") for f in spec.flags)["IR_EPS"].rstrip("f"))
-    return dict(y=ref.unit_norm(t["x"], eps))
+    return dict(y=ref.unit_norm(np.concatenate([t["h"], t["m"]]), eps))
 
 
 _REFS["norm2"] = _norm2_ref
@@ -807,7 +808,7 @@ def _check(a) -> int:
 
         def body(self, S, Q, q, v, hm, fg, o, g, x, k, dyn):
             out = [run(specs["ar"], S=S, Q=Q)["y"], run(specs["qclip"], x=q, scale=qscale)["y"],
-                   run(specs["vnorm"], x=v)["y"], run(specs["n2"], x=hm)["y"]]
+                   run(specs["vnorm"], x=v)["y"], run(specs["n2"], h=hm[0:1], m=hm[1:2])["y"]]
             out.append(run(specs["mg"], h=hm[0:1], m=hm[1:2], fg=fg)["y"])
             out.append(run(specs["og"], o=o, g=g)["y"])
             r = run(specs["conv"], x=x, win=self.win, taps=taps)
