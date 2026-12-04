@@ -38,9 +38,9 @@ func init() {
 	for name, r := range bridge.Roles {
 		switch name {
 		case "chat", "translate":
-			r.Prepare, r.FetchInputs = prepareEngine, fetchWeights
+			r.Prepare, r.FetchInputs, r.Usable = prepareEngine, fetchWeights, chat.CurrentRecipe
 		case "embed":
-			r.Prepare, r.FetchInputs = prepareEmbed, fetchWeights
+			r.Prepare, r.FetchInputs, r.Usable = prepareEmbed, fetchWeights, chat.CurrentRecipe
 		case "decide":
 			r.Prepare = prepareDecide
 		}
@@ -319,6 +319,7 @@ func prepareEngine(e airole.PrepareEnv) (f airole.Files, err error) {
 		f.Set("audio", ps["audio"]...)
 		f.SetValue("name", e.Base.Name)
 		f.SetValue("backend", e.NPU.Device)
+		f.SetValue(chat.ValueGiven, "true") // not of the recipe: chat.CurrentRecipe leaves them
 		return f, nil
 	}
 	if e.NPU.AMD() {
@@ -372,6 +373,7 @@ func prepareEngine(e airole.PrepareEnv) (f airole.Files, err error) {
 	}
 	f.SetValue("name", cmp.Or(c.Name, e.Base.Name))
 	f.SetValue("backend", c.Backend)
+	f.SetValue("recipe", chat.RecipeFingerprint(cmp.Or(c.Name, e.Base.Name), c.Backend)) // chat.CurrentRecipe
 	if c.Rotated {
 		f.SetValue("rotated", "true")
 	}

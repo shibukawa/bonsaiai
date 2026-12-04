@@ -5,7 +5,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/shibukawa/bonsaiai/internal/airole"
 	"github.com/shibukawa/bonsaiai/internal/llm"
+	"github.com/shibukawa/bonsaiai/internal/recipe"
 )
 
 // TestRecipeFormats: every model the converters of the chat architectures write (chat, decision,
@@ -75,6 +77,69 @@ func TestRecipeFormats(t *testing.T) {
 	} {
 		if got := RecipeValue(c.model, "", c.backend, c.key); got != c.want {
 			t.Errorf("%s %s %s: %q, want %q", c.model, c.backend, c.key, got, c.want)
+		}
+	}
+}
+
+// TestCurrentRecipe: a store's record of a language model made under its recipe now is usable; one
+// of before the recipe changed (Gemma 4 E2B's Hexagon NPU programs in fp16 before int8), or of
+// before the record held it, is not; programs given by the definitions and AMD's exports (no
+// backend) are left as they are.
+func TestCurrentRecipe(t *testing.T) {
+	rec := func(name, backend string) airole.Files {
+		var f airole.Files
+		f.SetValue("name", name)
+		f.SetValue("backend", backend)
+		f.SetValue("recipe", RecipeFingerprint(name, backend))
+		return f
+	}
+	for _, b := range []string{llm.BackendQNN, llm.BackendCoreAI, llm.BackendIntel} {
+		if err := CurrentRecipe(rec("gemma-4-E2B-it", b)); err != nil {
+			t.Errorf("%s: %v", b, err)
+		}
+	}
+	old := rec("gemma-4-E2B-it", llm.BackendQNN)
+	delete(old.Values, "recipe")
+	if CurrentRecipe(old) == nil {
+		t.Error("a record without the recipe's fingerprint is usable")
+	}
+	given := old
+	given.SetValue(ValueGiven, "true")
+	if err := CurrentRecipe(given); err != nil {
+		t.Errorf("programs given by the definitions: %v", err)
+	}
+	var amd airole.Files
+	amd.SetValue("name", "gemma-4-E2B-it")
+	if err := CurrentRecipe(amd); err != nil {
+		t.Errorf("AMD's export: %v", err)
+	}
+	if RecipeFingerprint("gemma-4-E2B-it", llm.BackendQNN) == RecipeFingerprint("LFM3-1.7B", llm.BackendQNN) {
+		t.Error("two models of other Qualcomm recipes have one fingerprint")
+	}
+
+	// the recipe changed after the record was made: its Hexagon NPU's format, then its drafts
+	// (each merged over the recipe, recipe.File.Over)
+	made := rec("gemma-4-E2B-it", llm.BackendQNN)
+	f, err := recipe.Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { recipe.Set(nil) })
+	for _, c := range []recipe.Convert{{"format": "fp16"}, {"draft": uint64(8)}} {
+		m := f.Models["gemma-4-E2B-it"]
+		q := *m.Qualcomm
+		q.Convert = c
+		m.Qualcomm = &q
+		changed := f.Over(&recipe.File{Models: map[string]recipe.Model{"gemma-4-E2B-it": m}})
+		recipe.Set(changed)
+		if CurrentRecipe(made) == nil {
+			t.Errorf("qualcomm.convert %v: the record of before is usable", c)
+		}
+		if err := CurrentRecipe(rec("gemma-4-E2B-it", llm.BackendQNN)); err != nil {
+			t.Errorf("qualcomm.convert %v: a record made under it: %v", c, err)
+		}
+		if err := CurrentRecipe(rec("LFM3-1.7B", llm.BackendQNN)); err != nil {
+			t.Errorf("qualcomm.convert %v of Gemma 4: LFM3-1.7B's record: %v", c, err)
 		}
 	}
 }
