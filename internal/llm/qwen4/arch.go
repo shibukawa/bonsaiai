@@ -154,13 +154,16 @@ func (c *Config) Routing() experts.Routing { return experts.Routing{Score: "soft
 func (c *Config) ExpertNames(int) experts.Names { return experts.Names{} }
 
 // HostExperts are layer's experts in MXFP4, as a checkpoint derived from the release holds them
-// (the release's are bf16, as Qwen3.6's). No router is named for the host's guess of the next
-// layer's experts: their input is the gated residual's mix of the streams, not a norm of one.
+// (the release's are bf16, as Qwen3.6's), and the router, from which the host guesses the next
+// layer's experts: with no norm, the next router runs on this layer's input (moe_x_N, the gated
+// residual's mix, already normed), where Qwen3.6's guess turns one norm's into the next's.
 func (c *Config) HostExperts(layer int) experts.MXFP4 {
-	e := c.layer(layer) + "mlp.experts."
+	p := c.layer(layer) + "mlp."
+	e := p + "experts."
 	return experts.MXFP4{
 		GateUpBlocks: e + "gate_up_proj_blocks", GateUpScales: e + "gate_up_proj_scales",
 		DownBlocks: e + "down_proj_blocks", DownScales: e + "down_proj_scales",
+		Router: p + "gate.weight",
 	}
 }
 

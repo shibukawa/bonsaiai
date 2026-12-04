@@ -358,6 +358,28 @@ The chat engine adds the `ngram` rows to a token's row (`llm.ContextInputs`, `in
 computed from the token and the two fed before it, so a rewind or a speculative step needs no state
 of its own. The table is opened from `ngram.safetensors` beside config.json.
 
+### Measured (M2 16 GB, macOS 27.2, 2026-12-05)
+
+The real model, `bonsaiai-dev models package Qwen4-35B-A3B/coreai` (derived over HTTP/1.1 from
+Hugging Face at 3-13 MB/s: 5 h 18 min), lut8, a cache of 8192 in the programs, 41 parts all on the
+Neural Engine (2.52 GiB there; Qwen3.6's 1.81). The first load compiles them in 22 min. Answers
+are right (Japanese, English, French, code; thinking and answer apart), and a prompt of 5310 tokens
+(past the dense context) gave a sound summary.
+
+| Same machine, 6 prompts × 150 tokens, warm | Generation | Prompt of ~35 tokens |
+|---|---|---|
+| Qwen4-35B-A3B | 3.3-3.9 tok/s | 3.1-3.8 s |
+| Qwen3.6-35B-A3B | 5.7-6.8 tok/s | 2.0-2.9 s |
+
+Prompt of 5310 tokens: 278 s. A token (about 278 ms): the experts about 140 ms (a layer 3.0-3.9 ms,
+16-23 % of the experts chosen not in memory, the page cache holding 2.0-2.7 of their 17.1 GB;
+Qwen3.6's 1.85 ms, 10 %, 4.3 GB), the Neural Engine about 118 ms (a Gated DeltaNet part 1.6-1.9 ms,
+an attention part 5.7-6.5 ms reading its cache of 8192, 18.5 MB a call; the head 7 ms).
+
+The host's guess of the next layer's experts runs the next router on this layer's `moe_x` as it is
+(no norm before Qwen4's routers; `HostExperts` names them, the pack holds them): 59-65 % of the
+experts run in its top 8 (Qwen3.6's 81 %), the misses 33 → 16-23 %, the speed about the same here.
+
 ### Derived checkpoint and chat format
 
 `bonsaiai-dev mxfp4 -o DIR hf:Qwen/Qwen4-35B-A3B` (`qwen4.DeriveMXFP4`, also `llm.HostDerived`)
