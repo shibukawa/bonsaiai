@@ -28,7 +28,9 @@ func prepareEmbed(e airole.PrepareEnv) (f airole.Files, err error) {
 		if err != nil {
 			return f, err
 		}
-		w, err := chat.FetchWeights(e.Ctx, m.Source(), e.Log)
+		// the checkpoint is what runs, not what a conversion reads: fetched as a file, also where
+		// no checkpoint is downloaded (a prepare on a machine that writes back to no source)
+		w, err := chat.Fetch(e.Ctx, m.Source(), "model.safetensors", e.Log)
 		if err != nil {
 			return f, err
 		}
