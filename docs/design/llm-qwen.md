@@ -431,8 +431,19 @@ the MXFP4 table), through `ironlm`.
 - Decode time (4 layers): a layer's A 3.2-3.7 ms (6.5 ms at layer 1, with the n-gram block), B 0.8
   ms. About 180 ms a token over 40 layers (about 5.5 tokens/s with every expert), against Qwen3.6's
   112 ms: the gated residual adds about 12 operators to A a layer.
-- Not yet: the real weights' check and speed (the release comes at 1-3 MB/s and is not here), the
-  places' exports, a run in the chat, `--verify` (checking drafts).
+- Real weights (the export of 32 places, 2026-12-04): exported in 29.7 min at 31 GB of RSS at
+  most, 81 decode commands. Asked the capital of Japan it answers 「日本の首都は東京です。」; asked for a
+  Go function reversing a string by runes, correct code and explanation over 200 tokens (`ironlm
+  -format qwen4moe -prompt`). Decode 4.5-4.6 tokens/s (32 places, experts copied in from
+  experts.bin), a 34-token prompt in 3.5 s, 12 W while generating.
+  - Against the float32 reference (`ref_qwen4.py check`) the cosine is 0.96-0.98, under `ironlm`'s
+    0.99. Rounding the reference's streams to bf16 alone puts it at 0.974-0.979 of itself and makes
+    its first token the NPU's (as does a reference on the export's q4 / q8 weights, `--quant`): this
+    model's streams held in bf16 drift that much (the release is bf16 too). Qwen3.6 was at
+    0.989-0.995.
+- Not yet: the exports of 128 places and of every expert and their speed, a run in the chat engine
+  (`bonsaiai-chat`: a `develop: true` model's definition is not found from an export's directory),
+  `--verify` (checking drafts, refused for now), fusing the gated residual's operators (speed).
 
 ## Not adopted
 

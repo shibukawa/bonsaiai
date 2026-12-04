@@ -88,9 +88,11 @@ func main() {
 	steps := flag.Int("steps", 16, "decode steps timed after the check")
 	stepsOnly := flag.Bool("decode-only", false, "run the prompt one decode step at a time")
 	nan := flag.Bool("nan", false, "after one decode step, list the buffers holding NaN")
-	prompt := flag.String("prompt", "", "generate greedily after this user message (Gemma 4's chat format)")
+	prompt := flag.String("prompt", "", "generate greedily after this user message (in -format's chat format)")
 	tokPath := flag.String("tokenizer", "", "tokenizer.json for -prompt")
 	maxTokens := flag.Int("max", 200, "tokens to generate for -prompt")
+	format := flag.String("format", "gemma4", "the chat format of -prompt (chat.TemplateFor's names: gemma4, qwen4moe, ...)")
+	think := flag.Bool("think", false, "let -prompt's answer think first (a format that thinks)")
 	verify := flag.Bool("verify", false, "check the version checking drafts (--verify) against decode steps, Keep after fewer rows, and time it")
 	bench := flag.Bool("bench", false, "time a decode step against prompt calls of a few tokens (what checking drafts costs)")
 	depth := flag.Bool("depth", false, "time a whole prompt chunk and a decode step at each chunk boundary up to the context (an amdxdna command is cut off after 2 s)")
@@ -138,7 +140,11 @@ func main() {
 		return
 	}
 	if *prompt != "" {
-		generate(ctx, m, *prompt, *tokPath, *maxTokens)
+		tmpl, err := chat.TemplateFor(*format)
+		if err != nil {
+			log.Fatal(err)
+		}
+		generate(ctx, m, tmpl, *prompt, *tokPath, *maxTokens, !*think)
 		return
 	}
 	if *forced != "" {
@@ -264,18 +270,18 @@ func main() {
 	fmt.Println("PASS")
 }
 
-func generate(ctx context.Context, m *iron.Model, text, tokPath string, maxTokens int) {
+func generate(ctx context.Context, m *iron.Model, tmpl chat.Template, text, tokPath string, maxTokens int, noThink bool) {
 	tok, err := tokenizer.Load(tokPath)
 	if err != nil {
 		log.Fatal(err)
 	}
-	p, _, err := chat.Gemma4.Render([]chat.Message{{Role: "user", Content: chat.Content{Text: text}}}, nil, chat.Options{NoThink: true})
+	p, _, err := tmpl.Render([]chat.Message{{Role: "user", Content: chat.Content{Text: text}}}, nil, chat.Options{NoThink: noThink})
 	if err != nil {
 		log.Fatal(err)
 	}
 	ids := tok.Encode(p)
 	stops := map[int32]bool{}
-	for _, s := range chat.Gemma4.Stops() {
+	for _, s := range tmpl.Stops() {
 		if id, ok := tok.ID(s); ok {
 			stops[id] = true
 		}

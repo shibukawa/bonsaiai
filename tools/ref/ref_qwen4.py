@@ -62,6 +62,32 @@ class Safetensors:
         return np.asarray(self.raw(name), np.float32)
 
 
+def qdq(w: np.ndarray, fmt: str) -> np.ndarray:
+    """w (n, k) through tools/amd/iron_q4's fmt and back (its rows padded to whole blocks of 64):
+    the weights an export with --q4 runs on."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools" / "amd"))
+    import iron_q4  # noqa: PLC0415
+
+    n, k = w.shape
+    pad = np.zeros((-(-n // 64) * 64, k), np.float32)
+    pad[:n] = w
+    q = iron_q4.quantize_fmt(pad, fmt)
+    return iron_q4.dequantize_fmt(q, pad.shape[0], k, fmt)[:n]
+
+
+# What an export with --q4 (model-recipes.yaml's) holds in which format, by the end of a tensor's
+# name; the router, the norms, the embeddings and the rest stay as they are (bf16).
+QUANT = {
+    "experts.gate_up_proj": "q4", "experts.down_proj": "q4", "lm_head.weight": "q4",
+    "shared_expert.gate_proj.weight": "q4", "shared_expert.up_proj.weight": "q4",
+    "shared_expert.down_proj.weight": "q4",
+    "in_proj_qkv.weight": "q8", "in_proj_z.weight": "q8", "in_proj_a.weight": "q8", "in_proj_b.weight": "q8",
+    "q_proj.weight": "q8", "k_proj.weight": "q8", "v_proj.weight": "q8", "o_proj.weight": "q8",
+    "input_mix_weight_down.weight": "q8", "input_mix_weight_up.weight": "q8",
+    "block_inject_weight.weight": "q8", "key_proj.weight": "q8", "value_proj.weight": "q8",
+}
+
+
 def sigmoid(x):
     return 1.0 / (1.0 + np.exp(-x))
 
@@ -171,7 +197,8 @@ def _prime(n: int) -> bool:
 class Qwen4:
     """The text model's forward over a whole sequence (no cache: the reference reads each prefix)."""
 
-    def __init__(self, ckpt: Path, ngram: Path):
+    def __init__(self, ckpt: Path, ngram: Path, quant: bool = False):
+        self.quant, self.cache = quant, {}
         self.w = Safetensors(ckpt)
         cfg = json.loads((Path(ckpt) / "config.json").read_text())
         self.c = cfg.get("text_config", cfg)
@@ -184,7 +211,26 @@ class Qwen4:
         self.gate_act = sigmoid if c.get("output_gate_type", "silu") == "sigmoid" else silu
 
     def g(self, name):
-        return self.w.get(name)
+        w = self.w.get(name)
+        if not self.quant:
+            return w
+        for end, fmt in QUANT.items():
+            if name.endswith(end) and w.ndim == 2:
+                if name.endswith("block_inject_weight.weight"):  # its rows / N, padded, ride after down's
+                    return qdq(w / self.N, fmt) * self.N
+                if name.endswith("input_mix_weight_down.weight"):
+                    return qdq(w / self.N, fmt) * self.N
+                return qdq(w, fmt)
+        return w
+
+    def expert(self, name, e):
+        w = np.asarray(self.w.raw(name)[e], np.float32)
+        if not self.quant:
+            return w
+        key = (name, e)
+        if key not in self.cache:
+            self.cache[key] = qdq(w, "q4")
+        return self.cache[key]
 
     def group_rms(self, x, name):
         w = 1 + self.g(name)
@@ -260,9 +306,12 @@ class Qwen4:
             delta = (v[t] - mem) * beta[t][:, None]
             S = S + k[t][:, :, None] * delta[:, None, :]
             o[t] = np.einsum("hk,hkv->hv", q[t], S)
-        o = o / np.sqrt((o * o).mean(-1, keepdims=True) + self.eps) * self.g(p + "norm.weight")
+        o = o / np.sqrt((o * o).mean(-1, keepdims=True) + self.eps)
         o = o * self.gate_act(z.reshape(T, HV, dv))
-        return o.reshape(T, -1) @ self.g(p + "out_proj.weight").T
+        w = self.w.get(p + "out_proj.weight") * np.tile(self.w.get(p + "norm.weight"), HV)
+        if self.quant:  # the export's out_proj holds the norm's weight (iron_qwen35's fold)
+            w = qdq(w, "q8")
+        return o.reshape(T, -1) @ w.T
 
     def attention(self, x, p):
         c = self.c
@@ -307,15 +356,14 @@ class Qwen4:
         pr = np.exp(logits - logits.max(-1, keepdims=True))
         pr /= pr.sum(-1, keepdims=True)
         top = np.argsort(-pr, axis=-1, kind="stable")[:, : c["num_experts_per_tok"]]
-        gu, dn = self.w.raw(p + "experts.gate_up_proj"), self.w.raw(p + "experts.down_proj")
         I = c["moe_intermediate_size"]
         out = np.zeros_like(f)
         for t in range(f.shape[0]):
             w = pr[t, top[t]]
             w = w / w.sum()
             for e, we in zip(top[t], w):
-                m = np.asarray(gu[e], np.float32) @ f[t]
-                y = np.asarray(dn[e], np.float32) @ (silu(m[:I]) * m[I:])
+                m = self.expert(p + "experts.gate_up_proj", e) @ f[t]
+                y = self.expert(p + "experts.down_proj", e) @ (silu(m[:I]) * m[I:])
                 out[t] += we * y
         sh = silu(f @ self.g(p + "shared_expert.gate_proj.weight").T) * (f @ self.g(p + "shared_expert.up_proj.weight").T)
         sh = sh @ self.g(p + "shared_expert.down_proj.weight").T
@@ -346,7 +394,7 @@ class Qwen4:
 
 
 def check(a) -> None:
-    m = Qwen4(Path(a.checkpoint), Path(a.ngram or Path(a.checkpoint) / "ngram.safetensors"))
+    m = Qwen4(Path(a.checkpoint), Path(a.ngram or Path(a.checkpoint) / "ngram.safetensors"), a.quant)
     if a.text:
         sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools" / "amd"))
         from tokenizers import Tokenizer  # noqa: PLC0415
@@ -355,7 +403,7 @@ def check(a) -> None:
     else:
         rng = np.random.default_rng(a.seed)
         tokens = [int(t) for t in rng.integers(0, m.c["vocab_size"], a.tokens)]
-    d = Path(a.export) / "check"
+    d = Path(a.export) / a.out
     d.mkdir(parents=True, exist_ok=True)
     history, calls = list(tokens), []
     for k in range(a.steps + 1):
@@ -516,6 +564,8 @@ def main():
     c.add_argument("--steps", type=int, default=3)
     c.add_argument("--seed", type=int, default=1)
     c.add_argument("--verbose", action="store_true")
+    c.add_argument("--quant", action="store_true", help="the weights through the q4 and q8 formats an export with --q4 holds")
+    c.add_argument("--out", default="check", help="the directory in EXPORT the check is written to")
     a = ap.parse_args()
     {"synth": synth, "check": check}[a.cmd](a)
 
