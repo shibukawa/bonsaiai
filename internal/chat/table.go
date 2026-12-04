@@ -205,6 +205,11 @@ type modelEntry struct {
 	// host wires them from the first run when not every expert fits (experts.Placement.Core;
 	// tools/moeusage finds them).
 	ExpertsCore *[][]int `yaml:"experts_core"`
+	// ExpertsPrefetch is how many of the next layer's experts the host's guess brings in ahead
+	// (experts.Placement.Prefetch): fewer than a token picks where the guess is often wrong, as
+	// the pages it reads for nothing push out those in use (Qwen4-35B-A3B's 2). 0: as many as a
+	// token picks.
+	ExpertsPrefetch *int `yaml:"experts_prefetch"`
 	// File is the model's checkpoint file in a repository that holds several models (Anima's
 	// split_files/diffusion_models/anima-turbo-v1.2.safetensors: the file's name).
 	File *string `yaml:"file"`
@@ -755,7 +760,7 @@ func (t *table) resolve(name string, seen []string) (*modelEntry, error) {
 	out.Hub, out.hubFiles = e.Hub, e.hubFiles // nor are its conversions
 	out.Exports = e.Exports                   // nor the pins of the base's (their folders are the base's)
 	merge(&out, &modelEntry{Family: e.Family, Tag: e.Tag, Kind: e.Kind, From: e.From, Arch: e.Arch, Machine: e.Machine,
-		Memory: e.Memory, Bytes: e.Bytes, Disk: e.Disk, Features: e.Features, NoThink: e.NoThink, About: e.About, SHA256: e.SHA256, Device: e.Device, ExpertsCore: e.ExpertsCore, File: e.File, With: e.With,
+		Memory: e.Memory, Bytes: e.Bytes, Disk: e.Disk, Features: e.Features, NoThink: e.NoThink, About: e.About, SHA256: e.SHA256, Device: e.Device, ExpertsCore: e.ExpertsCore, ExpertsPrefetch: e.ExpertsPrefetch, File: e.File, With: e.With,
 		License: e.License, Content: e.Content, RunEntry: e.RunEntry, Variants: e.Variants, NotOn: e.NotOn,
 		Settings: e.Settings, Programs: e.Programs})
 	return &out, nil
@@ -773,6 +778,9 @@ func toModel(name string, e *modelEntry) (Model, error) {
 	m.Family, m.Tag, m.About, m.Arch, m.File = get(e.Family), get(e.Tag), get(e.About), get(e.Arch), get(e.File)
 	if e.ExpertsCore != nil {
 		m.ExpertsCore = *e.ExpertsCore
+	}
+	if e.ExpertsPrefetch != nil {
+		m.ExpertsPrefetch = *e.ExpertsPrefetch
 	}
 	if e.License != nil {
 		m.License = *e.License

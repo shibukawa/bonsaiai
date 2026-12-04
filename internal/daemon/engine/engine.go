@@ -527,6 +527,6 @@ func loadChat(ctx context.Context, req daemon.LoadRequest, log io.Writer, holdin
 // placement is how a mixture of experts' experts are placed: the model's core first, then by
 // bonsaiaid's own counts of the experts it runs.
 func placement(m chat.Model) experts.Placement {
-	return experts.Placement{Core: m.ExpertsCore, Idle: daemon.DefaultIdle, Ceiling: filepath.Join(chat.ModelDir(m), "experts-usage", "ceiling"),
+	return experts.Placement{Core: m.ExpertsCore, Prefetch: m.ExpertsPrefetch, Idle: daemon.DefaultIdle, Ceiling: filepath.Join(chat.ModelDir(m), "experts-usage", "ceiling"),
 		Usage: chat.ExpertsUsage(chat.ModelDir(m), "bonsaiaid")}
 }

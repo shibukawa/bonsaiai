@@ -58,6 +58,9 @@
 #                 largest. The table may name Apple's chips too (M1, M2, ...), where one differs
 #                 from the others (memory: {amd: 2.2, apple: 3.1, M1: 1.7})
 #   features      what it can do besides its kind (bonsaiai-chat models explains them)
+#   experts_prefetch  of a mixture of experts whose experts the host runs: how many of the next
+#                 layer's experts its guess brings in ahead (default: as many as a token picks);
+#                 fewer where the guess is often wrong (its wrong reads push out the pages in use)
 #   no_think      answers without thinking unless asked (its chat template's own default)
 #   prefill, format, context, paged, tier
 #                 how bonsaiai-chat runs a chat model when its flags (--prefill, --format, --context,
@@ -503,6 +506,16 @@ models:
     license: {id: apache-2.0, url: "https://huggingface.co/Qwen/Qwen4-35B-A3B/blob/main/LICENSE", class: open}
     features: [tools, thinking]
     context: 8192
+    # A tier of 2048 (programs of a cache of 2048 without the indexer while the conversation fits):
+    # an attention part 1.9 ms a token, not 6.0 (40 ms a token less), but the Neural Engine holds
+    # 3.01 GiB, not 2.52, and on an M2 16 GB with other apps (4.6 GB in the compressor) the page
+    # cache's share of the experts falls by as much: 4.2-5.3 tok/s against 4.4-5.4 without it.
+    # So none on 16 GB; from 24 GB (not measured there)
+    variants:
+      24: {tier: "2048"}
+    # the guess of the next layer's experts holds 59-65 % of them in its top 8: bringing in 8 made
+    # the generation 3.2-3.5 tok/s, 2 4.4-5.4, none 4.5-5.3 (M2 16 GB, 6 prompts × 150 tokens)
+    experts_prefetch: 2
     about: "Qwen's Qwen4-35B-A3B, a mixture of experts (35B, 3B active) with an n-gram embedding: in development, on a Mac with Core AI its experts on the CPU in 4 bit MXFP4 and its n-gram table in 4 bits mapped from the disk; it reasons first, at the effort asked (reasoning_effort: low, high, xhigh)"
   Qwen3-0.6B:
     family: qwen3

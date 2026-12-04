@@ -576,8 +576,10 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 		}
 		tiers = nil
 	}
-	if _, routed := model.(llm.Routed); routed {
-		// the experts are a file of the export, several GiB: one export, of one cache
+	_, routed := model.(llm.Routed)
+	if _, host := model.(llm.HostRouted); routed && !host {
+		// the experts are a file of the export, several GiB: one export, of one cache (the host's
+		// experts are a pack of their own, which every tier's programs share)
 		tiers = nil
 	}
 	if slices.Contains(tiers, TierAuto) {

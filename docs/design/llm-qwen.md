@@ -378,7 +378,15 @@ an attention part 5.7-6.5 ms reading its cache of 8192, 18.5 MB a call; the head
 
 The host's guess of the next layer's experts runs the next router on this layer's `moe_x` as it is
 (no norm before Qwen4's routers; `HostExperts` names them, the pack holds them): 59-65 % of the
-experts run in its top 8 (Qwen3.6's 81 %), the misses 33 → 16-23 %, the speed about the same here.
+experts run in its top 8 (Qwen3.6's 81 %). Bringing in its top 8 (as many as a token picks, the
+default) reads so many wrong experts that they push out those in use: 3.2-3.5 tok/s; 2
+(`experts_prefetch: 2` in models.yaml, `experts.Placement.Prefetch`) 4.4-5.4; none 4.5-5.3.
+
+A tier of 2048 (`Prepare` keeps the tiers of models whose experts the host runs; its programs
+without the indexer while the conversation fits): an attention part 1.9 ms a token, not 6.0, but
+the Neural Engine holds 3.01 GiB, not 2.52, and on this M2 with other apps (4.6 GB in the
+compressor) the experts' share of the page cache falls by as much: 4.2-5.3 tok/s. So the tier is
+models.yaml's from 24 GB (`variants`), not measured there.
 
 ### Derived checkpoint and chat format
 

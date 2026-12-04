@@ -28,6 +28,10 @@ type Placement struct {
 	// Core are each layer's experts wired from the start (models.yaml's experts_core: the
 	// experts every kind of text runs, tools/moeusage).
 	Core [][]int
+	// Prefetch is how many of the next layer's experts the guess brings in ahead (models.yaml's
+	// experts_prefetch), 0 for as many as a token picks (prefetchN); BONSAIAI_DEV's moe.prefetch
+	// is over it.
+	Prefetch int
 	// Usage is this application's counts of the experts each layer ran (Usage), read when the
 	// experts open and added to when they close: the model's experts-usage/KEY.bin. When it is
 	// missing, the other files of its directory together stand for it.

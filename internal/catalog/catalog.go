@@ -140,6 +140,9 @@ type Model struct {
 	// ExpertsCore are the experts of each layer that every kind of text runs (models.yaml's
 	// experts_core), wired from the first run when the experts do not all fit (Config.Experts).
 	ExpertsCore [][]int
+	// ExpertsPrefetch is how many of the next layer's guessed experts the host brings in ahead
+	// (models.yaml's experts_prefetch; 0: as many as a token picks).
+	ExpertsPrefetch int
 	// File is the model's checkpoint file in a repository that holds several models (Anima's
 	// diffusion models: anima-turbo-v1.2.safetensors), "" when the repository is the one model.
 	File string

@@ -275,7 +275,11 @@ func OpenHostWith(rec *HostRecord, sh Shape, p Placement) (*Host, error) {
 			return b
 		}
 		if routers := hostRouters(rec, sh, floats, bf16); routers != nil {
-			h.pre = newPrefetcher(h, routers, prefetchN(sh.TopK))
+			n := prefetchN(sh.TopK)
+			if _, set := DebugOpt("prefetch"); !set && p.Prefetch > 0 {
+				n = p.Prefetch
+			}
+			h.pre = newPrefetcher(h, routers, n)
 		}
 	}
 	if DebugTime() {
