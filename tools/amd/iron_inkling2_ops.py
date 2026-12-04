@@ -545,10 +545,41 @@ def unpack(blocks, q8: bool) -> np.ndarray:
     return w * np.repeat(scale, g, 1)
 
 
+GU_CORES = 4  # InkExpertsGU's cores a column: an out-block each in turn
+DN_CORES = 3  # InkExpertsDown's: a column's 9 out-blocks of 32, 3 each
+COLS = 8
+
+
 def gu_blocks(gate_blocks, up_blocks) -> np.ndarray:
-    """An expert's gate and up blocks (ob, kb, bytes) each, as the gate-up table: by out-block,
-    the gate's k-blocks then the up's."""
-    return np.concatenate([gate_blocks, up_blocks], 1).reshape(-1, gate_blocks.shape[-1])
+    """An expert's gate and up blocks (ob, kb, bytes) each, as the gate-up table the 4 cores of
+    a column read in turn: by group of 4 out-blocks, its slots (the gate's k-blocks, then the
+    up's), its cores (out-block 4 g + core)."""
+    t = np.concatenate([gate_blocks, up_blocks], 1)  # (ob, 2 kb, B)
+    ob, slots, B = t.shape
+    t = t.reshape(ob // GU_CORES, GU_CORES, slots, B).transpose(0, 2, 1, 3)
+    return np.ascontiguousarray(t).reshape(-1, B)
+
+
+def gu_unblocks(table, kb: int):
+    """gu_blocks' inverse: (gate, up) blocks (ob, kb, B)."""
+    B = table.shape[-1]
+    t = np.asarray(table).reshape(-1, 2 * kb, GU_CORES, B).transpose(0, 2, 1, 3).reshape(-1, 2 * kb, B)
+    return t[:, :kb], t[:, kb:]
+
+
+def dn_blocks(blocks) -> np.ndarray:
+    """An expert's down blocks (ob, kb, B) as its table: by column (its 9 out-blocks, one run),
+    by group of 3, its k-blocks, its cores (out-block 3 g + core of the column's)."""
+    ob, kb, B = blocks.shape
+    per = ob // COLS
+    t = blocks.reshape(COLS, per // DN_CORES, DN_CORES, kb, B).transpose(0, 1, 3, 2, 4)
+    return np.ascontiguousarray(t).reshape(-1, B)
+
+
+def dn_unblocks(table, kb: int):
+    B = table.shape[-1]
+    t = np.asarray(table).reshape(COLS, -1, kb, DN_CORES, B).transpose(0, 1, 3, 2, 4)
+    return t.reshape(-1, kb, B)
 
 
 def layer_tables(ck, l: int, inter: int, hidden: int):
@@ -574,7 +605,7 @@ def layer_tables(ck, l: int, inter: int, hidden: int):
             gate, up = pack_nv(a[0::2], sa[0::2], f13[e]), pack_nv(a[1::2], sa[1::2], f13[e])
             dn = pack_nv(np.asarray(v2[e]).reshape(hidden, inter // 2), np.asarray(s2[e]).reshape(hidden, inter // 16), f2[e])
         gus.append(gu_blocks(gate, up))
-        dns.append(dn.reshape(-1, dn.shape[-1]))
+        dns.append(dn_blocks(dn))
     return np.concatenate(gus), np.concatenate(dns), q8
 
 
@@ -587,6 +618,7 @@ def expert_operators(K: int, I: int, q8: bool, gcap: float, ucap: float):
     from aie.helpers.taplib import TensorAccessPattern as TAP
     from aie.iron import Buffer, In, ObjectFifo, Out, Worker
     from aie.iron.controlflow import range_
+    from aie.iron.device import AnyMemTile
     from aie.iron.kernel import ExternalFunction
     from aie.utils import config
     from aie.utils.compile.jit.params import param, per_call
@@ -597,7 +629,6 @@ def expert_operators(K: int, I: int, q8: bool, gcap: float, ucap: float):
 
     B = ex_block_bytes(q8)
     parts = ex_pieces(q8)
-    COLS = 8
     blk_t = np.ndarray[(B,), np.dtype[np.uint8]]
     y_t = np.ndarray[(EXM,), np.dtype[bfloat16]]
     acc_t = np.ndarray[(EXM,), np.dtype[np.float32]]
@@ -627,15 +658,16 @@ def expert_operators(K: int, I: int, q8: bool, gcap: float, ucap: float):
         return TAP((total,), at, [n, parts, B // parts], [B, B // parts, 1])
 
     class InkExpertsGU(Operator):
-        """y[e] = softcap_swiglu(G_e x, U_e x) w[e] for the 8 chosen (y: 8 x I side by side)."""
+        """y[e] = softcap_swiglu(G_e x, U_e x) w[e] for the 8 chosen (y: 8 x I side by side): an
+        expert a column, its out-blocks over the column's GU_CORES cores in turn (gu_blocks)."""
 
         rows: int = param(array=True)  # blocks in the table
         columns: int = param(default=COLS, init=False, array=True)
         picked: int = param(default=-1, repr=False)
-        W = In(rows, B, dtype=np.uint8, obj_shape=(B,), per=(columns,))
+        W = In(rows, B, dtype=np.uint8, obj_shape=(GU_CORES, B), per=(columns,))
         x = In(K, obj_shape=(K + WV,), per=(columns,), depth=1)
         w = In(WV, obj_shape=(K + WV,), per=(columns,), depth=1)
-        y = Out(TOP * I, obj_shape=(EXM,), per=(columns,))
+        y = Out(TOP * I, obj_shape=(GU_CORES * EXM,), per=(columns,))
         e0 = per_call(derive=lambda op: 0)
         e1 = per_call(derive=lambda op: 0)
         e2 = per_call(derive=lambda op: 0)
@@ -647,13 +679,19 @@ def expert_operators(K: int, I: int, q8: bool, gcap: float, ucap: float):
 
         def build(self) -> Built:
             x_t, k = kernels(K, K + WV)
-            wf = [ObjectFifo(blk_t, depth=2) for _ in range(COLS)]
-            xf = [ObjectFifo(x_t, depth=1) for _ in range(COLS)]
-            yf = [ObjectFifo(y_t, depth=2) for _ in range(COLS)]
+            n = GU_CORES
+            w3 = [ObjectFifo(self.W.obj_type, depth=2) for _ in range(COLS)]
+            w1 = [f.cons().split([B * c for c in range(n)], obj_types=[blk_t] * n, depths=[2] * n, tile=AnyMemTile)
+                  for f in w3]
+            x3 = [ObjectFifo(x_t, depth=1) for _ in range(COLS)]
+            x1 = [f.cons().forward(obj_type=x_t, tile=AnyMemTile) for f in x3]
+            y3 = [ObjectFifo(self.y.obj_type, depth=2) for _ in range(COLS)]
+            y1 = [f.prod().join([EXM * c for c in range(n)], obj_types=[y_t] * n, depths=[1] * n, tile=AnyMemTile)
+                  for f in y3]
 
             def core(wf, xf, yf, g, u, e, zero, block, glu):
                 x = xf.acquire(1)
-                for _ in range_(I // EXM):
+                for _ in range_(I // EXM // n):
                     zero(g)
                     zero(u)
                     for acc in (g, u):
@@ -666,13 +704,13 @@ def expert_operators(K: int, I: int, q8: bool, gcap: float, ucap: float):
                     yf.release(1)
                 xf.release(1)
 
-            workers = [Worker(lambda wf, xf, yf, g, u, z, b, gl, e=c: core(wf, xf, yf, g, u, e, z, b, gl),
-                              [wf[c].cons(), xf[c].cons(), yf[c].prod(), Buffer(acc_t), Buffer(acc_t),
-                               k["zero"], k["block"], k["glu"]]) for c in range(COLS)]
-            self.W.bind([f.prod() for f in wf])
-            self.x.bind([f.prod() for f in xf])
-            self.w.bind([f.prod() for f in xf])
-            self.y.bind([f.cons() for f in yf])
+            workers = [Worker(lambda wf, xf, yf, g, u, z, b, gl, e=col: core(wf, xf, yf, g, u, e, z, b, gl),
+                              [w1[col][c].cons(), x1[col].cons(), y1[col][c].prod(), Buffer(acc_t), Buffer(acc_t),
+                               k["zero"], k["block"], k["glu"]]) for col in range(COLS) for c in range(n)]
+            self.W.bind([f.prod() for f in w3])
+            self.x.bind([f.prod() for f in x3])
+            self.w.bind([f.prod() for f in x3])
+            self.y.bind([f.cons() for f in y3])
             return Built(workers, [])
 
         def sequence(self, rt):
@@ -697,24 +735,23 @@ def expert_operators(K: int, I: int, q8: bool, gcap: float, ucap: float):
             w = f32(w).reshape(-1)
             ys = []
             for i, off in enumerate(iron_moeprobe.picked_offsets(self, [given.get(f"e{j}", 0) for j in range(TOP)], gu_bytes)):
-                b = flat[int(off) : int(off) + gu_bytes].reshape(I // EXM, 2, kbs_gu, B)
-                gw = unpack(b[:, 0], q8)
-                uw = unpack(b[:, 1], q8)
-                ys.append(ref.softcap_swiglu(gw @ x, uw @ x, gcap, ucap) * w[i])
+                g, u = gu_unblocks(flat[int(off) : int(off) + gu_bytes].reshape(-1, B), kbs_gu)
+                ys.append(ref.softcap_swiglu(unpack(g, q8) @ x, unpack(u, q8) @ x, gcap, ucap) * w[i])
             return bf(np.concatenate(ys))
 
         def tolerance(self):
             return Tolerance.relative(0.03, 1e-2, note="partial sums in bf16 parts, exp_f32")
 
     class InkExpertsDown(Operator):
-        """y = sum_e D_e a_e over the 8 chosen, a their activations side by side (8 x I)."""
+        """y = sum_e D_e a_e over the 8 chosen, a their activations side by side (8 x I): a column
+        its 9 out-blocks, DN_CORES cores 3 each (dn_blocks)."""
 
         rows: int = param(array=True)
         columns: int = param(default=COLS, init=False, array=True)
         picked: int = param(default=-1, repr=False)
-        W = In(rows, B, dtype=np.uint8, obj_shape=(B,), per=(columns,))
+        W = In(rows, B, dtype=np.uint8, obj_shape=(DN_CORES, B), per=(columns,))
         x = In(TOP * I, obj_shape=(TOP * I,), per=(columns,), depth=1)
-        y = Out(K, obj_shape=(EXM,), per=(columns,))
+        y = Out(K, obj_shape=(DN_CORES * EXM,), per=(columns,))
         d0 = per_call(derive=lambda op: 0)
         d1 = per_call(derive=lambda op: 0)
         d2 = per_call(derive=lambda op: 0)
@@ -726,9 +763,16 @@ def expert_operators(K: int, I: int, q8: bool, gcap: float, ucap: float):
 
         def build(self) -> Built:
             x_t, k = kernels(I, TOP * I)
-            wf = [ObjectFifo(blk_t, depth=2) for _ in range(COLS)]
-            xf = [ObjectFifo(x_t, depth=1) for _ in range(COLS)]
-            yf = [ObjectFifo(y_t, depth=2) for _ in range(COLS)]
+            n = DN_CORES
+            groups = per_col // n
+            w3 = [ObjectFifo(self.W.obj_type, depth=2) for _ in range(COLS)]
+            w1 = [f.cons().split([B * c for c in range(n)], obj_types=[blk_t] * n, depths=[2] * n, tile=AnyMemTile)
+                  for f in w3]
+            x3 = [ObjectFifo(x_t, depth=1) for _ in range(COLS)]
+            x1 = [f.cons().forward(obj_type=x_t, tile=AnyMemTile) for f in x3]
+            y3 = [ObjectFifo(self.y.obj_type, depth=2) for _ in range(COLS)]
+            y1 = [f.prod().join([EXM * c for c in range(n)], obj_types=[y_t] * n, depths=[1] * n, tile=AnyMemTile)
+                  for f in y3]
 
             def core(wf, xf, yf, accs, zero, block_e, end):
                 x = xf.acquire(1)
@@ -747,11 +791,12 @@ def expert_operators(K: int, I: int, q8: bool, gcap: float, ucap: float):
                     yf.release(1)
                 xf.release(1)
 
-            workers = [Worker(core, [wf[c].cons(), xf[c].cons(), yf[c].prod(), [Buffer(acc_t) for _ in range(per_col)],
-                                     k["zero"], k["block_e"], k["end"]]) for c in range(COLS)]
-            self.W.bind([f.prod() for f in wf])
-            self.x.bind([f.prod() for f in xf])
-            self.y.bind([f.cons() for f in yf])
+            workers = [Worker(core, [w1[col][c].cons(), x1[col].cons(), y1[col][c].prod(),
+                                     [Buffer(acc_t) for _ in range(groups)], k["zero"], k["block_e"], k["end"]])
+                       for col in range(COLS) for c in range(n)]
+            self.W.bind([f.prod() for f in w3])
+            self.x.bind([f.prod() for f in x3])
+            self.y.bind([f.cons() for f in y3])
             return Built(workers, [])
 
         def sequence(self, rt):
@@ -776,7 +821,7 @@ def expert_operators(K: int, I: int, q8: bool, gcap: float, ucap: float):
             x = f32(x).reshape(TOP, I)
             out = np.zeros(K, np.float64)
             for i, off in enumerate(iron_moeprobe.picked_offsets(self, [given.get(f"d{j}", 0) for j in range(TOP)], dn_bytes)):
-                d = unpack(flat[int(off) : int(off) + dn_bytes].reshape(K // EXM, kbs_dn, B), q8)
+                d = unpack(dn_unblocks(flat[int(off) : int(off) + dn_bytes].reshape(-1, B), kbs_dn), q8)
                 out += d @ x[i]
             return bf(out)
 
