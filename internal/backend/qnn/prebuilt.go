@@ -37,7 +37,7 @@ func ValidateContext(path string) error {
 		return err
 	}
 	defer release()
-	f, err := mapped.Open(path)
+	f, err := mapped.View(path)
 	if err != nil {
 		return err
 	}
@@ -55,7 +55,7 @@ func loadContext(b *qnn.Backend, path string) (*qnnlower.Model, error) {
 	if err := json.Unmarshal(raw, &meta); err != nil {
 		return nil, fmt.Errorf("qnn: %s.json: %w", path, err)
 	}
-	f, err := mapped.Open(path) // not into Go's heap (cached in provider.go)
+	f, err := mapped.View(path) // not into Go's heap (cached in provider.go)
 	if err != nil {
 		return nil, err
 	}

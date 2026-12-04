@@ -352,7 +352,7 @@ func (d *device) cached(dir, key string) (*qnnlower.Model, bool) {
 	}
 	// mapped, not read into Go's heap: QnnContext_createFromBinary takes its own copy (gpt-oss-20b's
 	// 78 contexts of 4.5 GB read left 2.2 GB of the process's memory to the collector)
-	f, err := mapped.Open(bp)
+	f, err := mapped.View(bp)
 	if err != nil {
 		return nil, false
 	}

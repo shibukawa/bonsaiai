@@ -13,6 +13,9 @@ func Open(path string) (*File, error) {
 	return &File{b: b}, nil
 }
 
+// View is Open.
+func View(path string) (*File, error) { return Open(path) }
+
 // Anon is n bytes to be written (Go's heap here).
 func Anon(n int) (*File, error) { return &File{b: make([]byte, n)}, nil }
 

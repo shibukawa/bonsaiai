@@ -1,7 +1,8 @@
 // Package mapped gives a whole file's bytes mapped into memory, read only: the system reads the
 // pages as they are touched and may drop them again, so a table of hundreds of MB read a row at a
 // time takes neither the time to read it all nor that much of the process's memory. Where there
-// is no mapping, the file is read.
+// is no mapping, the file is read; on Windows Open reads it too (a mapped file cannot be written
+// there), and View maps it for a caller that closes it soon.
 package mapped
 
 // File is a file's bytes, valid until Close.

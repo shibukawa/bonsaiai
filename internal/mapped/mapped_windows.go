@@ -10,10 +10,22 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// Open maps the file at path (a view of a file mapping, read only). The Hexagon NPU's compiled
-// contexts were read into Go's heap to be loaded: gpt-oss-20b's 78 of 4.5 GB left 2.2 GB of the
-// process's private memory after they were loaded and closed, until the heap was given back.
+// Open reads the file at path. Not mapped on Windows: a mapped file cannot be written, replaced
+// or removed until its view is closed, and the tables' files (the tokenizer's, closed by the
+// collector) are rewritten while loaded. View maps one.
 func Open(path string) (*File, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	return &File{b: b}, nil
+}
+
+// View maps the file at path (a view of a file mapping, read only), for a caller that closes it
+// soon. The Hexagon NPU's compiled contexts were read into Go's heap to be loaded: gpt-oss-20b's
+// 78 of 4.5 GB left 2.2 GB of the process's private memory after they were loaded and closed,
+// until the heap was given back.
+func View(path string) (*File, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err

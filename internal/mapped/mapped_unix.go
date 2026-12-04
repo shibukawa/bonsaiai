@@ -8,6 +8,9 @@ import (
 	"syscall"
 )
 
+// View is Open: a mapped file stays writable here.
+func View(path string) (*File, error) { return Open(path) }
+
 // Open maps the file at path.
 func Open(path string) (*File, error) {
 	f, err := os.Open(path)

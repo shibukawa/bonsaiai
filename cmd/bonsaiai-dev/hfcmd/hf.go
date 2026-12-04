@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -76,8 +77,10 @@ func parseSelector(s string) (selector, error) {
 		sel.group = target
 	case target == chat.CoreAITarget, strings.HasPrefix(target, chat.CoreAITarget+"-"):
 		sel.group, sel.which = groupApple, target
+	case qnnGroup(target):
+		sel.group = target
 	default:
-		return sel, fmt.Errorf("%s: %s is not amd-xdna2, apple, coreai, coreai-ARCH or coreml", s, target)
+		return sel, fmt.Errorf("%s: %s is not amd-xdna2, apple, coreai, coreai-ARCH, coreml or qnn-ARCH", s, target)
 	}
 	return sel, nil
 }
@@ -211,6 +214,9 @@ func printRows(ctx context.Context, w io.Writer, rs []*row) {
 		case groupCoreML:
 			conv = chat.CoreMLTarget
 		}
+		if qnnGroup(r.group) {
+			conv = cache.QNNTarget
+		}
 		version := "-"
 		if v := r.model.Targets[conv]; v > 0 {
 			version = fmt.Sprintf("v%d", v)
@@ -237,7 +243,7 @@ var prebuiltChips = []string{"h13g", "h14c", "h14g", "h15c", "h15g", "h16c", "h1
 
 // PlanCmd is bonsaiai-dev models hf plan.
 type PlanCmd struct {
-	Sel     []string `arg:"" optional:"" name:"N:MODEL/TARGET" help:"What to show (every model when left out): a model, its target (amd-xdna2, apple, coreai, coreai-ARCH, coreml) after /, the layer it comes from before :."`
+	Sel     []string `arg:"" optional:"" name:"N:MODEL/TARGET" help:"What to show (every model when left out): a model, its target (amd-xdna2, apple, coreai, coreai-ARCH, coreml, qnn-ARCH) after /, the layer it comes from before :."`
 	Verbose bool     `short:"v" help:"Show each entry, and the chips that have prebuilt programs."`
 }
 
@@ -685,6 +691,9 @@ func checkPin(ctx context.Context, w io.Writer, m chat.Model, repo, target, pin 
 		}
 	}
 	ofTarget := func(t string) bool {
+		if qnnGroup(target) {
+			return t == target
+		}
 		switch target {
 		case groupAMD:
 			return t == cache.AMDTarget || t == "any"
@@ -702,10 +711,12 @@ func checkPin(ctx context.Context, w io.Writer, m chat.Model, repo, target, pin 
 		return e, err
 	}
 	conv := target
-	switch target {
-	case groupAMD:
-	case groupCoreML:
+	switch {
+	case target == groupAMD:
+	case target == groupCoreML:
 		conv = chat.CoreMLTarget
+	case qnnGroup(target):
+		conv = cache.QNNTarget
 	default:
 		conv = chat.CoreAITarget
 	}
@@ -781,6 +792,15 @@ func checkPin(ctx context.Context, w io.Writer, m chat.Model, repo, target, pin 
 		case chat.PrebuiltKind:
 			report(me.Path, "ok (prebuilt of its export's programs)", false)
 			continue
+		case chat.QNNPrebuiltKind:
+			// the version's folder (vN) is what the commands take now (TestQualcommVersions)
+			if path.Base(me.Path) == fmt.Sprintf("v%d", m.Targets[cache.QNNTarget]) {
+				report(me.Path, "ok", false)
+				current++
+			} else {
+				report(me.Path, fmt.Sprintf("another version (kept for the bonsaiai that reads it); this one reads v%d", m.Targets[cache.QNNTarget]), false)
+			}
+			continue
 		}
 		switch {
 		case !ok:
@@ -799,7 +819,9 @@ func checkPin(ctx context.Context, w io.Writer, m chat.Model, repo, target, pin 
 	switch {
 	case target == groupCoreML && current == 0:
 		report("-", "no Core ML package of the version this bonsaiai reads", true)
-	case target != groupAMD && target != groupCoreML && current == 0:
+	case qnnGroup(target) && current == 0:
+		report("-", "no package for the HTP of the version this bonsaiai reads", true)
+	case target != groupAMD && target != groupCoreML && !qnnGroup(target) && current == 0:
 		report("-", "no Core AI export of the version this bonsaiai reads", true)
 	}
 	return problems, nil
