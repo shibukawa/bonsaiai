@@ -21,7 +21,7 @@ NPU で動かす価値があるかを確かめたモデルの記録。カタロ�
 | モデル | 大きさ | ループ | 判断 |
 |---|---|---|---|
 | Inkling 2 Small (thinkingmachines) | 総 594B、1 トークン 17B (MoE) | なし | × ループ型でなく、NPU には大きすぎる |
-| Inkling 2 Mini (thinkingmachines) | 26.4B の MoE、1 トークン 3.4B | 層 6〜17 の 12 層を 3 回 | 後回し (見積もりは下の Inkling 2 Mini の節) |
+| Inkling 2 Mini (thinkingmachines) | 26.4B の MoE、1 トークン 3.4B | 層 6〜17 の 12 層を 3 回 | 移植中 (docs/design/moe.ja.md の Inkling 2 Mini の節。見積もりは下) |
 | **Ouro-1.4B-Thinking** (ByteDance) | 1.4B | 24 層すべてを 4 回 | 移して評価した (下) |
 | Ouro-2.6B-Thinking (ByteDance) | 2.6B | 48 層すべてを 4 回 | CPU で照合だけした。lut8 で KL 0.13 と崩れるので AMD 向けには書き出していない |
 
@@ -59,7 +59,7 @@ ByteDance の論文 (arXiv 2510.25741) は、1.4B で 4B 級、2.6B で 8B 級�
 
 ## Inkling 2 Mini (ループ型の MoE、見積もりだけ) — 2026-11-22
 
-thinkingmachines/Inkling-2-Mini (Apache 2.0、リビジョン b85c3cfa) を、動かさずに config.json、README、safetensors のヘッダ (形と型だけを範囲指定で読んだ) から見積もった。**判断: 後回し。** 16 GB の機械には専門家が入りきらず、24 GB 以上の機械向けになる。新しい部品が多く、移す手間も大きい。
+thinkingmachines/Inkling-2-Mini (Apache 2.0、リビジョン b85c3cfa) を、動かさずに config.json、README、safetensors のヘッダ (形と型だけを範囲指定で読んだ) から見積もった。16 GB の機械のメモリには専門家が入りきらず、Qwen3.6 と同じくディスクから読むことになる。新しい部品が多く、移す手間も大きい。移植中で、今の状態は docs/design/moe.ja.md の Inkling 2 Mini の節にある。
 
 ### 構造
 
@@ -81,7 +81,7 @@ thinkingmachines/Inkling-2-Mini (Apache 2.0、リビジョン b85c3cfa) を、�
 | 32768 | 1.16 GiB | 9 % |
 | 131072 | 4.16 GiB | 32 % |
 
-  回の間でキャッシュを共有するなら、全体の注意は 1 トークン 16 KiB。どちらかはモデルのコードを読んで確かめる。
+  回ごとに自分のキャッシュを持つ (modeling_inkling2_loop.py: 回ごとにループの層のキャッシュを写す)。
 - Ouro-1.4B と比べると、1 トークンのキャッシュは 24 分の 1 (768 KiB と 32 KiB)。重みに対する割合は、Ouro が文脈 2048 で 145 % なのに対し、Inkling 2 Mini は 8192 でも 3 %。回すのが半分の層だけで、GQA と窓の注意を使い、重みが大きいので、ループによるキャッシュの増え方はほとんど目立たない。
 - 合計は、文脈 8192 で NPU に約 14.5 GB、プロセスに 1〜1.5 GB。全部の専門家を NPU に置くなら 24 GB 以上の機械が要る。16 GB の機械では、gpt-oss-20b や Qwen3.6 と同じく一部の専門家だけを置いて残りはディスクから読むことになる。ただし 3 回の回はそれぞれ別の専門家を選ぶので、中間の層では 1 トークンに最大 24 の専門家を使う。そのぶんディスクから読む回数が増える。
 - ダウンロードは約 20 GB (本体 19.5 GB と MTP 0.64 GB)。

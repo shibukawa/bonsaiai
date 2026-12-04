@@ -29,10 +29,10 @@ import (
 )
 
 // fetchWeights downloads the checkpoint a language model's programs are converted from
-// (airole.Role.FetchInputs).
+// (airole.Role.FetchInputs), none of a model whose checkpoint its preparation derives
+// (chat.FetchConvertInputs).
 func fetchWeights(e airole.PrepareEnv) error {
-	_, err := chat.FetchWeights(e.Ctx, e.Model.Source(), e.Log)
-	return err
+	return chat.FetchConvertInputs(e.Ctx, e.Model.Source(), e.Log)
 }
 
 func init() {

@@ -9,16 +9,21 @@
 //
 // Then convert from DIR as from any checkpoint (bonsaiai-dev convert -config DIR/config.json
 // -weights DIR/model.safetensors.index.json -backend coreai ..., or bonsaiai-chat -model DIR).
+//
+// An Inkling 2 checkpoint (inkling2_loop: thinkingmachines/Inkling-2-Mini) gets its own form
+// instead (inkling2.DeriveHostExperts): its NVFP4 experts as released, its MXFP8 ones made Q8.
 package mxfp4
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
 	"os/signal"
 	"strings"
 
+	"github.com/shibukawa/bonsaiai/internal/llm/inkling2"
 	"github.com/shibukawa/bonsaiai/internal/llm/qwen35"
 )
 
@@ -45,7 +50,16 @@ func Main() {
 	} else {
 		src = qwen35.DirSource(from)
 	}
-	if err := qwen35.DeriveMXFP4(src, from, *out, os.Stderr); err != nil {
+	derive := qwen35.DeriveMXFP4
+	if raw, err := src.ReadFile("config.json"); err == nil {
+		var c struct {
+			ModelType string `json:"model_type"`
+		}
+		if json.Unmarshal(raw, &c) == nil && strings.HasPrefix(c.ModelType, "inkling2_loop") {
+			derive = inkling2.DeriveHostExperts
+		}
+	}
+	if err := derive(src, from, *out, os.Stderr); err != nil {
 		fmt.Fprintln(os.Stderr, "bonsaiai-dev mxfp4:", err)
 		os.Exit(1)
 	}

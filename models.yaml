@@ -37,7 +37,8 @@
 #                 ({amd-xdna2: LFM2-8B-A1B.amd-npu2-q8-p16}; a variant names its own): a run on AMD's NPU
 #                 takes its export by this name (or the only one pinned) and its pin, and reads no
 #                 recipe (docs/design/self-contained-exports.md)
-#   develop       true: in development; what is converted goes in the sources as vN-HASH
+#   develop       true: in development; read from the sources as vN-HASH, and what is made here
+#                 is not written back to them (its exports change with its code until it is stable)
 #   hub           the model's conversions on Hugging Face, by repository: the commit each target
 #                 reads there ({bonsaiai/NAME: {amd-xdna2: COMMIT, apple: COMMIT}}; coreai-ARCH before
 #                 apple on a Mac of that Neural Engine). bonsaiai-dev models hf push writes it (docs/prebuilt.md)
@@ -245,6 +246,33 @@ models:
     disk: {amd: 5.08e9, apple: 4.89e9}
     features: [tools, thinking]
     about: "Google's Gemma 4 E2B, instruction tuned: its text model in 6 bit tables (the download has the vision and audio parts too, which are not converted)"
+  Inkling-2-Mini:
+    # a looped mixture of experts (inkling2_loop: 24 layers, 6 to 17 run three times, 48 a
+    # token; 128 experts of 2304 x 1152 a layer, 8 a token; 26.4B, 3.4B active). Apple Core AI
+    # (docs/design/moe.md): the experts on the CPU from a checkpoint derived from the release a
+    # layer at a time (its NVFP4 experts as released, its MXFP8 ones made Q8: 19 GB, 39 min
+    # over the network), mapped and none wired on 16 GB; the attention parts on the Neural Engine
+    # in 8 bit tables. An M3 of 16 GB (2026-12-04): 2.6 tokens/s over 128 tokens, KL 0.014
+    # against transformers' float32 over a 33-token chat prompt; most of a token's time is the
+    # experts read from the disk (15.8 GB of them, about 5 GB staying in memory)
+    family: inkling2
+    tag: mini
+    kind: chat
+    from: hf:thinkingmachines/Inkling-2-Mini
+    develop: true
+    license: {id: apache-2.0, url: "https://huggingface.co/thinkingmachines/Inkling-2-Mini", class: open}
+    machine: {apple: 16}
+    # the test process's peak (fp16 parts, 3.6 GB); not measured with lut8 nor as bonsaiai-chat
+    memory: {apple: 3.6}
+    # one program on 16 GB: a program reading prompts 128 (32) tokens a call holds so much more
+    # on the Neural Engine that the experts in memory fall from 6 GB to 1.6 (3.4) and the tokens
+    # come at 1.3 (2.5) a second rather than 3.4 (M3, 2026-12-04), while it reads a prompt little
+    # faster (the experts' reads bound both: 33 tokens in 8.3 s, 5.3 s); 32 GB holds the experts
+    prefill: off
+    variants:
+      32: {prefill: auto}
+    features: [tools, thinking]
+    about: "Thinking Machines' Inkling 2 Mini, a looped mixture of experts (26B, 3.4B active; 12 of its 24 layers run three times on each token): on a Mac with Core AI its experts run on the CPU in their own 4 bit NVFP4 (the last 4 layers' 8 bit ones as int8), read from the disk as the tokens choose them, the attention on the Neural Engine in 8 bit tables; it thinks first. In development: slow on 16 GB (about 2.6 tokens/s on an M3)"
   gpt-oss-20b:
     family: gpt-oss
     tag: 20b

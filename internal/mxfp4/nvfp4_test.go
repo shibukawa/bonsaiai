@@ -1,0 +1,209 @@
+package mxfp4
+
+import (
+	"math"
+	"math/rand/v2"
+	"testing"
+)
+
+// FP8 is OCP's E4M3 for every byte: (1 + m/8) 2^(e-7), subnormals m/8 2^-6, the sign.
+func TestFP8(t *testing.T) {
+	for b := range 256 {
+		if b&0x7f == 0x7f {
+			continue // NaN
+		}
+		e, m := (b>>3)&15, b&7
+		want := math.Ldexp(1+float64(m)/8, e-7)
+		if e == 0 {
+			want = float64(m) / 8 * math.Ldexp(1, -6)
+		}
+		if b&0x80 != 0 {
+			want = -want
+		}
+		if got := FP8(byte(b)); float64(got) != want {
+			t.Errorf("FP8(%#02x) = %g, want %g", b, got, want)
+		}
+	}
+}
+
+// vecValues are the values a Vec holds, in the vector's order.
+func vecValues(v *Vec) []float64 {
+	out := make([]float64, len(v.Q))
+	for b, s := range v.S {
+		for j := range Block / 2 {
+			out[b*Block+2*j] = float64(v.Q[b*Block+j]) * float64(s)
+			out[b*Block+2*j+1] = float64(v.Q[b*Block+Block/2+j]) * float64(s)
+		}
+	}
+	return out
+}
+
+func randRow(r *rand.Rand, n int) []float32 {
+	x := make([]float32, n)
+	for i := range x {
+		x[i] = float32(r.NormFloat64())
+	}
+	return x
+}
+
+// RowsNV is the dot product of the dequantized rows (DequantizeNV) with the vector's values, the
+// scales spanning normal and subnormal FP8 values, with rows of an odd number of blocks too.
+func TestRowsNV(t *testing.T) {
+	r := rand.New(rand.NewPCG(1, 2))
+	for _, cols := range []int{64, 96, 2304, 1152} {
+		rows, nb := 37, cols/Block
+		w := make([]byte, rows*nb*16)
+		s := make([]byte, rows*nb*2)
+		for i := range w {
+			w[i] = byte(r.IntN(256))
+		}
+		for i := range s {
+			s[i] = byte(r.IntN(0x7e)) // positive, not NaN: subnormals and normals
+		}
+		const g = 0.0123
+		v := NewVec(cols)
+		v.Quantize(randRow(r, cols))
+		x := vecValues(v)
+		out := make([]float32, rows)
+		RowsNV(out, w, s, g, v)
+		row := make([]float32, cols)
+		for i := range rows {
+			DequantizeNV(row, w[i*nb*16:(i+1)*nb*16], s[i*nb*2:(i+1)*nb*2], g)
+			var want float64
+			for j, y := range row {
+				want += float64(y) * x[j]
+			}
+			if d := math.Abs(float64(out[i]) - want); d > 1e-4*math.Max(math.Abs(want), 1e-3) {
+				t.Fatalf("%d columns, row %d: %g, want %g", cols, i, out[i], want)
+			}
+		}
+	}
+}
+
+// RowsQ8 is the dot product of the dequantized rows with the vector's values, and a row made Q8
+// is within half a step of each block of the row.
+func TestRowsQ8(t *testing.T) {
+	r := rand.New(rand.NewPCG(3, 4))
+	for _, cols := range []int{64, 96, 2304} {
+		rows, nb := 29, cols/Block
+		w := make([]byte, rows*cols)
+		s := make([]byte, rows*nb*2)
+		src := make([][]float32, rows)
+		for i := range rows {
+			src[i] = randRow(r, cols)
+			QuantizeQ8(w[i*cols:(i+1)*cols], s[i*nb*2:(i+1)*nb*2], src[i])
+		}
+		v := NewVec(cols)
+		v.Quantize(randRow(r, cols))
+		x := vecValues(v)
+		out := make([]float32, rows)
+		RowsQ8(out, w, s, v)
+		row := make([]float32, cols)
+		for i := range rows {
+			DequantizeQ8(row, w[i*cols:(i+1)*cols], s[i*nb*2:(i+1)*nb*2])
+			var want float64
+			for j, y := range row {
+				want += float64(y) * x[j]
+				blk := src[i][j/Block*Block : (j/Block+1)*Block]
+				var m float64
+				for _, z := range blk {
+					m = math.Max(m, math.Abs(float64(z)))
+				}
+				if d := math.Abs(float64(y - src[i][j])); d > m/127*0.51+m*1e-3 {
+					t.Fatalf("row %d value %d: %g made Q8 is %g", i, j, src[i][j], y)
+				}
+			}
+			if d := math.Abs(float64(out[i]) - want); d > 1e-4*math.Max(math.Abs(want), 1e-3) {
+				t.Fatalf("%d columns, row %d: %g, want %g", cols, i, out[i], want)
+			}
+		}
+	}
+}
+
+// The kernels give the Go paths' values (to float32 rounding) where they run.
+func TestNVQ8Kernels(t *testing.T) {
+	if !haveKernel {
+		t.Skip("no kernel")
+	}
+	r := rand.New(rand.NewPCG(5, 6))
+	cols, rows := 2304, 16
+	nb := cols / Block
+	w := make([]byte, rows*cols)
+	s := make([]byte, rows*nb*2)
+	for i := range w {
+		w[i] = byte(r.IntN(256))
+	}
+	for i := range s {
+		s[i] = byte(r.IntN(0x7e))
+	}
+	v := NewVec(cols)
+	v.Quantize(randRow(r, cols))
+	out := make([]float32, rows)
+	if !rowsNVKernel(out, w[:rows*nb*16], s, v) {
+		t.Fatal("the NVFP4 kernel did not run")
+	}
+	for i := range rows {
+		want := dotNVGo(w[i*nb*16:(i+1)*nb*16], s[i*nb*2:(i+1)*nb*2], v)
+		if math.Abs(float64(out[i]-want)) > 1e-5*math.Max(math.Abs(float64(want)), 1) {
+			t.Errorf("NVFP4 row %d: kernel %g, Go %g", i, out[i], want)
+		}
+	}
+	for i := range s {
+		s[i] = byte(r.IntN(0x7c)) // fp16 scales: low byte anything, high byte under infinity
+	}
+	if !rowsQ8Kernel(out, w, s, v) {
+		t.Fatal("the Q8 kernel did not run")
+	}
+	for i := range rows {
+		want := dotQ8Go(w[i*cols:(i+1)*cols], s[i*nb*2:(i+1)*nb*2], v)
+		if math.Abs(float64(out[i]-want)) > 1e-5*math.Max(math.Abs(float64(want)), 1) {
+			t.Errorf("Q8 row %d: kernel %g, Go %g", i, out[i], want)
+		}
+	}
+}
+
+// An expert's gate and up projection of Inkling 2 (2304 rows of 2304), one core.
+func BenchmarkRowsNV(b *testing.B) {
+	cols, rows := 2304, 2304
+	w := make([]byte, rows*cols/2)
+	s := make([]byte, rows*cols/16)
+	for i := range s {
+		s[i] = 0x38
+	}
+	v := NewVec(cols)
+	v.Quantize(randRow(rand.New(rand.NewPCG(1, 1)), cols))
+	out := make([]float32, rows)
+	b.SetBytes(int64(len(w) + len(s)))
+	for b.Loop() {
+		RowsNV(out, w, s, 1, v)
+	}
+}
+
+func BenchmarkRowsMXFP4(b *testing.B) {
+	cols, rows := 2304, 2304
+	w := make([]byte, rows*cols/2)
+	e := make([]byte, rows*cols/32)
+	for i := range e {
+		e[i] = 127
+	}
+	v := NewVec(cols)
+	v.Quantize(randRow(rand.New(rand.NewPCG(1, 1)), cols))
+	out := make([]float32, rows)
+	b.SetBytes(int64(len(w) + len(e)))
+	for b.Loop() {
+		Rows(out, w, e, v)
+	}
+}
+
+func BenchmarkRowsQ8(b *testing.B) {
+	cols, rows := 2304, 2304
+	w := make([]byte, rows*cols)
+	s := make([]byte, rows*cols/16)
+	v := NewVec(cols)
+	v.Quantize(randRow(rand.New(rand.NewPCG(1, 1)), cols))
+	out := make([]float32, rows)
+	b.SetBytes(int64(len(w) + len(s)))
+	for b.Loop() {
+		RowsQ8(out, w, s, v)
+	}
+}

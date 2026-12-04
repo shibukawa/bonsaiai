@@ -142,7 +142,8 @@ func TestSharedExport(t *testing.T) {
 	}{
 		{"no version", "", "v0-", false},
 		{"version", "    targets: {amd-xdna2: {version: 3}}\n", "v3", true},
-		{"develop", "    targets: {amd-xdna2: {version: 3}}\n    develop: true\n", "v3-", false},
+		// a model in development: what is made here stays here (dir "": no entry in the source)
+		{"develop", "    targets: {amd-xdna2: {version: 3}}\n    develop: true\n", "", false},
 		// the version of its recipe (model-recipes.yaml models.LFM3-1.7B.amd.version)
 		{"recipe", "", lfm3RecipeDir(t), true},
 	} {
@@ -168,6 +169,20 @@ func TestSharedExport(t *testing.T) {
 				t.Fatalf("built %d", built)
 			}
 			es, _ := shared.ListEntries(ctx, shared.Sources()[0])
+			if c.dir == "" {
+				if len(es) != 0 {
+					t.Fatalf("a model in development put %v in the source", es)
+				}
+				t.Setenv(cache.RootEnv, t.TempDir()) // another machine builds it again
+				out2 := filepath.Join(t.TempDir(), name+".amd-npu2")
+				if err := SharedExport(ctx, "iron-lm", recipe, out2, nil, build(out2, &built)); err != nil {
+					t.Fatal(err)
+				}
+				if built != 2 {
+					t.Errorf("built %d, want 2", built)
+				}
+				return
+			}
 			if len(es) != 1 || !strings.HasPrefix(es[0], "converted/"+name+"/amd-xdna2/"+name+".amd-npu2/"+c.dir) || (c.dir == "v3" || c.name == "recipe") && !strings.HasSuffix(es[0], "/"+c.dir) {
 				t.Fatalf("entries %v", es)
 			}

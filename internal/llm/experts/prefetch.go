@@ -2,6 +2,7 @@ package experts
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"slices"
 	"strconv"
@@ -50,6 +51,7 @@ type prefRow struct {
 type router struct {
 	w, b, norm []float32
 	raw        []byte
+	sigmoid    bool // the bias added to the logits' sigmoid (MXFP4.RouterSigmoid)
 }
 
 // logits writes the router's logits of y, with row a scratch of hidden values.
@@ -63,6 +65,9 @@ func (r *router) logits(dst, y, row []float32) {
 			w = r.w[e*H : (e+1)*H]
 		}
 		dst[e] = dot(w, y)
+		if r.sigmoid {
+			dst[e] = 1 / (1 + float32(math.Exp(float64(-dst[e]))))
+		}
 		if r.b != nil {
 			dst[e] += r.b[e]
 		}
@@ -78,7 +83,7 @@ func hostRouters(rec *HostRecord, sh Shape, floats func(string, int) ([]float32,
 		if !ok {
 			return nil
 		}
-		r := &router{}
+		r := &router{sigmoid: n.RouterSigmoid}
 		var err error
 		if r.raw = bf16(n.Router, sh.Experts*sh.Hidden); r.raw == nil {
 			r.w, err = floats(n.Router, sh.Experts*sh.Hidden)
@@ -196,7 +201,7 @@ func (p *prefetcher) ran(l int, x []float32, idx []int) {
 				p.topAll.Add(1)
 			}
 		}
-		if pl := p.h.place; pl != nil && e >= 0 && e < E && !pl.on[l*E+e].Load() {
+		if pl := p.h.place; pl != nil && e >= 0 && e < E && !pl.on[p.h.canon[l]*E+e].Load() {
 			p.misses.Add(1)
 			if g != nil && slices.Index(g, e) >= 0 && slices.Index(g, e) < p.n {
 				p.covered.Add(1)

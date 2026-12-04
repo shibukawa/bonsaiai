@@ -186,7 +186,7 @@ func (r *reader) need(l int, idx [][]int) {
 // over its spans (asking for every page takes 0.2 ms an expert, these 4 µs): the system drops
 // an expert's pages together, having last used them together.
 func (h *Host) cold(l, e int) bool {
-	if pl := h.place; pl != nil && pl.on[l*h.shape.Experts+e].Load() {
+	if pl := h.place; pl != nil && pl.on[h.canon[l]*h.shape.Experts+e].Load() {
 		return false
 	}
 	page := os.Getpagesize()

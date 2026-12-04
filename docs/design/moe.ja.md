@@ -13,6 +13,7 @@ BonsaiAI が専門家の混合 (MoE) のモデルをどう動かすか: Apple �
 | LFM2-8B-A1B (`lfm2_moe`、8.3B、1.5B) | 専門家 32 個から 4 個 | 専門家は Neural Engine で、重みを持たないプログラム (`llm.Routed`)。M2 以降 | なし | なし |
 | Ming-Image-0.2-Design の Ling (`bailing_moe_v2`、Ling-mini-2.0 の形)、画像モデルのテキストエンコーダとして | 20 層 (最初は密)、hidden 2048。専門家 256 個 × 中間 512 から、8 グループのうち 4 グループの中で 8 個 (sigmoid + バイアス)、共有の専門家 1 個 | テキストエンコーダ (`internal/imagegen/ming`): Qwen3.6 の形で、専門家は CPU で派生チェックポイントの MXFP4、固定しない | テキストエンコーダ: 集めたプロンプトのスロット (PR #397) | なし |
 | gpt-oss-120b | 36 層、専門家 128 個から 4 個 | — | 確かめただけで models.yaml にはない (採らなかったもの) | — |
+| Inkling 2 Mini (`inkling2_loop`、arch `inkling2loop`、26.4B、3.4B) | 24 層 (窓 1024 が 20、全体が 4)、hidden 2304、層 6〜17 を 3 回 (1 トークン 48 層)。専門家 128 個 × 中間 1152 から 8 個 (sigmoid + バイアス、×8)、共有の専門家なし。配布の専門家は NVFP4 (層 0〜19) と MXFP8 (20〜23) | 移植済み、機械ではまだ動かしていない: 部品は Neural Engine、専門家は CPU で、NVFP4 は配布のまま、MXFP8 は Q8 に (`llm.HostDerived`) | なし | なし |
 
 - Neural Engine と Intel の NPU は経路の `gather` を回せない。Apple では部品の間でホストが専門家を選ぶ。Intel の形はない。
 - models.yaml は機械のメモリで書き出しを選ぶ (`variants`):
@@ -119,6 +120,23 @@ BonsaiAI が専門家の混合 (MoE) のモデルをどう動かすか: Apple �
 
 - 部品: sink つきの注意、YaRN、bias つきの router。部品の間で上のカーネルが専門家を回す。
 - 精度 (Neural Engine、float32 の transformers との KL、5 つの文): 注意が lut8 (16 行ごとに 1 つの表) 0.284、`lut8r` 0.069、fp16 0.033。射影の行の大きさは最大 6600 倍違うので、16 行の表では小さい行の段が足りない。`lut8r` は行ごとに最大値 (fp16、1 以下) で割り、bias の前に掛け戻す。出力層の `lut6r` は lut8 に対して平均 KL 約 +0.004、1 ステップ 10.2 → 8.1 ms。答えが最も良いのは `--format-for=self_attn=fp16`。
+
+### Apple の Inkling 2 Mini (移植中)
+
+- 移植 (`internal/llm/inkling2`、transformers の modeling_inkling2_loop.py から): 回を層として扱う (Layers 48、`WeightLayer`)。Ouro と同じ。毎層の router で切る (`llm.Routed`)。部品は、層の終わり (専門家の出力の post_mlp_convolution と残差) と、次の層の router まで (attention residual、2 回目と 3 回目のメッセージ、注意とその畳み込み、MLP の入力と norm)。層が隠れ状態のほかに受け取るものは、名前で部品の間を渡す: `blk_V` (塊を始める層に入る隠れ状態) と `loop_P` (回 P の出力)。
+- キャッシュつきでは全部の層の注意をプログラムが行い、注意で分けない (相対位置のバイアスとトークンごとの sink がプログラムの側にあるため)。窓の層は窓のリング、全体の層は `Cache` 位置、畳み込みの窓が層ごとに 4 つ (`win_k/v/a/m_V`)。キャッシュのキーの相対バイアスは、ホストが渡す距離の one-hot (`rel_sliding`、`rel_full`: 範囲 × キー) から、ステップの中のキーのものは相対シフト (Transformer-XL の) で。全体の層の問い合わせの倍率は `log_scale` (8192 位置までは 1)。
+- fp16: attention residual の norm は、2 乗する前に状態ごとに最大値で割る (残差の流れの状態で、テストの乱数の重みでは 900 に届く)。epsilon もそれに合わせる。
+- 専門家: 派生のチェックポイント (`DeriveHostExperts`、配布を HTTP で 1 層ずつ読む、約 19 GB)。NVFP4 は配布のまま (値、16 個ごとの FP8 の倍率、専門家ごとの amax / 分母)、MXFP8 は Q8 に (32 個ごとの int8 と fp16 の倍率: 層 21 の専門家 0 で重みの誤差 0.54 %、コサイン 0.99999)。
+- カーネル (`mxfp4.RowsNV`、`RowsQ8`、NEON): NVFP4 の 32 個は MXFP4 の 1 ブロックの 16 バイトと同じ並び。2 ブロックの SDOT の和を ADDP すると半分ずつの和になり、シフトで fp16 にした FP8 の倍率 (USHLL #7、FCVTL。値はその 256 倍) を掛ける。専門家の gate と up (2304 × 2304) を M3 の 1 コアで: NVFP4 239 µs、MXFP4 133 µs、Q8 78 µs。
+- `experts.Host` は層ごとの形式 (`MXFP4.Format`)、softcap つきの SwiGLU (`ActSoftcap`)、選択に足す router のバイアス (`Routing.Bias` と `Host.RouterBias`。chain のホストの経路はこれまでバイアスを渡していなかった) を扱う。
+- 回は専門家を共有する: 記録で同じテンソルを名指す層は 1 つの写像を共有し (`Host.canon`)、メモリ (26 GB でなく 15.8 GB)、使用回数、固定は最初の回の層で 1 回だけ数える。pack も各テンソルを 1 回だけ持つ。16 GB では Qwen3.6 と同じく固定しない。
+- 次の層の専門家は他のモデルと同じく推測して先に読む (prefetcher: この層の専門家の入力をこの層の norm の重みで割り、次の層のものを掛け、次の router に通す)。バイアスは経路の選び方と同じくロジットの sigmoid に足す (`MXFP4.RouterSigmoid`)。Inkling-2-Mini の参照 (33 トークン、47 の層の組) で、推測の上位 8 個が実際に回した専門家の 75.7 % (バイアスをロジットに足すと 72.4 %)、上位 16 個が 92.1 %。回が始め直す所は 68.8 %。機械ではまだ測っていない。
+- 照合: `TestAgainstFP64` (合成、modeling_inkling2_loop.py から書いた float64 の forward: ロジット 1.1e-5)、`TestCachedSteps` (1 ステップ 1 トークンと 3 トークン、リングのキャッシュ: 1.4e-5)、`TestDeriveHostExperts`、`TestHostFormats`。乱数の重みで transformers 5.26 そのものと (`TestWriteTinyRelease` → `tools/ref/ref_inkling2.py` → `TestReference`): 参照の入力を与えた各部品が 5e-4 以内 (fp16 の重み)、全演算を fp16 に丸めて 0.0013。専門家を float64 で回した全体: ロジット 0.0023、argmax 12/12。ホストの専門家 (int8 のベクトル、1 層あたり約 1.2 %) では tiny の乱数のモデルがずれる (argmax 3/12)。実物ではずれない (下)。
+- Inkling-2-Mini を transformers 5.26 と (`TestReference`、派生のチェックポイント、チャットのプロンプト 33 トークン、fp16 の重み、M3 16 GB): テンソルは足りないもの 0、形違い 0、専門家のほかに使わないもの 0。参照の入力を与えた 49 の部品はどれも 2e-4 以内 (全演算を fp16 に丸めて 0.0016)。参照の入力でのホストの専門家は 1 層あたり 0.8〜1.2 % (コサイン 0.99993 以上)。全体: 専門家を float64 で argmax 33/33、KL 0.0012 (fp16 に丸めて 33/33、0.0019)、ホストの専門家で 32/33、KL 0.0088 (fp16 に丸めて 31/33、0.0146)。残差の流れは 349 に届き (attention residual の入力)、fp16 の 2 乗を越える: 上の最大値で割る norm が要る。参照は 175 秒、13.5 GB。HTTP での派生のチェックポイントは 39 分。
+- 機械で (`TestReferenceOnNeuralEngine`、M3 16 GB、Core AI、fp16 の重み、キャッシュ 256、1 ステップ 1 トークン。49 部品、変換 8 秒): 参照の 33 トークンに KL 0.0067、argmax 31/33。そこから貪欲法で、英語で考えてから「東京です。」と答える。128 トークンで 2.3 トークン/秒: 専門家が層の 1 行に 6.6 ms (1 トークン 430 ms のうち 317 ms)。全部メモリにあれば 1.48 ms、読むものがあれば 7.84 ms (行の 59 %)。1 トークンの専門家は 1.8 GB (約 4.5 MB を 48 層で 8 個ずつ)。15.8 GB のうち 4.2 GB がメモリに残り、選んだものの 10.8 % がなかった (1 トークン約 200 MB を読む)。推測の上位 8 個が回した専門家の 75.8 %。
+- 出力層の部品は、ロジットの softcap をホストに任せる (`HostSoftcap`)。20 万 58 のロジットに tanh を掛けると Core AI が部品ごと GPU に置いた (M3)。外すと全部の部品が Neural Engine に載る。lut8 の部品 (レシピの形): KL 0.0138、argmax 32/33、128 トークンで 2.7 トークン/秒。1 トークン 370 ms のうち専門家が 297 ms。
+- bonsaiai-chat (`-m Inkling-2-Mini`、`develop`。チャットの書式は `chat.Inkling2`、テンプレートの出力と一致): キャッシュ 8192 (`UnpagedContext`: プロンプトの 128 トークンの呼び出しが 16384 のキーに収まる)、1 トークンと 128 トークン (最後の行のロジットだけ) のプログラム。M3 16 GB の初回、専門家のページが冷えた状態で: 考えてから「東京です。」、1.5 トークン/秒。準備 1 分 57 秒 (専門家の pack 15.8 GB は 1 回だけ書く)。派生のチェックポイントの専門家は、どちらの形式でも同じ名前 (`w13_values` など) で、ホストが型で NVFP4 か Q8 かを見分ける (`experts.FormatNVFP4OrQ8`)。準備は配布の config.json を読み、どの層が MXFP8 だったかはそこに書いていないため。準備が派生させるモデルのチェックポイントは、前もってダウンロードしない (`chat.FetchConvertInputs`: 配布の 19.5 GB を落としていた)。
+- まだ: Q8 の層を 4 ビットに (読む量が半分)、16 GB での生成を速く (専門家の読み)。
 
 ### Neural Engine の LFM2-8B-A1B
 
@@ -316,6 +334,9 @@ NPU が読めるのは固定したバッファ (バンク) だけ。専門家の
 - **Mac**: bonsaiai-chat は考え中の文を標準エラーに出す: 標準エラーの「ready」の行から「[prompt」までを比べる。Core AI のキャッシュはプロセスの名前ごとで、名前を変えたテスト用のバイナリはそれぞれ 1.8 GB を足す。`--experts-key off` で測らないとアプリの統計が当たりを偏らせる。
 
 ## 採らなかったもの
+
+Apple:
+- Inkling 2 の専門家を MXFP4 に丸め直して既存のカーネルで: NVFP4 から重みの誤差 11 % (コサイン 0.994、層 8 の専門家 0)、MXFP8 から 12 % (層 21)。gpt-oss の 6.6 % の丸め直しでも KL が 2〜3 倍になった。NVFP4 は配布のまま回す (`mxfp4.RowsNV`)。
 
 AMD:
 - 専門家を小刻みに入れ替える: gpt-oss の経路記録では、450 トークンごとの更新で当たり 81.8 % (1000 トークンごとに 0.83 GB 読み直す)、16 トークンごとに 8 個で 85.3 % (6.5 GB)、外れるたびで 89.0 % (140 GB)。当たりの増加が小さい一方、読み直しは 3〜8 倍で、既存の先読みがあれば外れの費用も小さい。

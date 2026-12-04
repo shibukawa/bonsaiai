@@ -389,7 +389,7 @@ Everything a conversion produces is an **entry**: a folder tree plus `entry.json
 ```
 
 - The **key** is computed before anything is downloaded, from fixed values in the model's definition (the commit and the files' SHA-256), the options and the versions of the exporter and its tools. That is why a machine can look up a conversion without the checkpoint.
-- **Versions.** `format_version` (per vendor) changes when the loader's format changes; the model's `version` (per model and target, in `models.yaml` under `targets`) is raised by hand when the output changes. A source path contains `vN`; a model still in development uses `vN-HASH` where the hash is the key, so each change is its own folder.
+- **Versions.** `format_version` (per vendor) changes when the loader's format changes; the model's `version` (per model and target, in `models.yaml` under `targets`) is raised by hand when the output changes. A source path contains `vN`; a model still in development uses `vN-HASH` where the hash is the key, so each change is its own folder. What is made of a model in development is not written back to the sources (its exports change with its code until it is stable); one put there by hand is still read.
 - **Scope** says how far an entry may travel: `portable` (programs, exports, tables: any machine), `host` (bound to an OS version, a driver or a chip: only with a machine fingerprint in the key), `local` (prompt cache, history, license answers: never shared).
 - All paths in an entry are relative, so a copied folder works anywhere.
 

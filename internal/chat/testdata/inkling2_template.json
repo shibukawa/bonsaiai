@@ -1,0 +1,418 @@
+[
+ {
+  "name": "plain",
+  "no_think": true,
+  "messages": [
+   {
+    "role": "user",
+    "content": "Hi"
+   }
+  ],
+  "want": "<|message_system|><|content_text|>Thinking effort level: 0<|end_message|><|message_user|><|content_text|>Hi<|end_message|>"
+ },
+ {
+  "name": "system thinking",
+  "messages": [
+   {
+    "role": "system",
+    "content": "  You are terse.\n"
+   },
+   {
+    "role": "user",
+    "content": "Hi "
+   }
+  ],
+  "want": "<|message_system|><|content_text|>  You are terse.\n<|end_message|><|message_system|><|content_text|>Thinking effort level: 0.9<|end_message|><|message_user|><|content_text|>Hi <|end_message|>"
+ },
+ {
+  "name": "turns with reasoning",
+  "messages": [
+   {
+    "role": "user",
+    "content": "What is 2+2?"
+   },
+   {
+    "role": "assistant",
+    "content": "<|channel>thought\nadd<channel|>4",
+    "reasoning_content": "Two and two."
+   },
+   {
+    "role": "user",
+    "content": "And 3+3?"
+   },
+   {
+    "role": "assistant",
+    "content": "6",
+    "reasoning_content": "Three and three."
+   }
+  ],
+  "want": "<|message_system|><|content_text|>Thinking effort level: 0.9<|end_message|><|message_user|><|content_text|>What is 2+2?<|end_message|><|message_model|><|content_thinking|>Two and two.<|end_message|><|message_model|><|content_text|><|channel>thought\nadd<channel|>4<|end_message|><|content_model_end_sampling|><|message_user|><|content_text|>And 3+3?<|end_message|><|message_model|><|content_thinking|>Three and three.<|end_message|><|message_model|><|content_text|>6<|end_message|><|content_model_end_sampling|>"
+ },
+ {
+  "name": "tools",
+  "tools": [
+   {
+    "type": "function",
+    "function": {
+     "name": "get_weather",
+     "description": "Gets the weather of a city.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "city": {
+        "type": "string",
+        "description": "The city's name"
+       },
+       "unit": {
+        "type": "string",
+        "enum": [
+         "celsius",
+         "fahrenheit"
+        ]
+       },
+       "days": {
+        "type": "integer",
+        "description": "How many days",
+        "nullable": true
+       }
+      },
+      "required": [
+       "city"
+      ]
+     }
+    }
+   },
+   {
+    "type": "function",
+    "function": {
+     "name": "edit",
+     "description": "Edits files.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "edits": {
+        "type": "array",
+        "description": "The edits",
+        "items": {
+         "type": "object",
+         "properties": {
+          "path": {
+           "type": "string"
+          },
+          "Old": {
+           "type": "string"
+          },
+          "new": {
+           "type": "string"
+          }
+         },
+         "required": [
+          "path",
+          "new"
+         ]
+        }
+       },
+       "options": {
+        "type": "object",
+        "properties": {
+         "dry_run": {
+          "type": "boolean"
+         }
+        },
+        "required": [
+         "dry_run"
+        ]
+       },
+       "meta": {
+        "type": "object",
+        "owner": {
+         "type": "string"
+        }
+       },
+       "tags": {
+        "type": "array",
+        "items": {
+         "type": [
+          "string",
+          "null"
+         ]
+        }
+       }
+      },
+      "required": [
+       "edits"
+      ]
+     }
+    }
+   }
+  ],
+  "messages": [
+   {
+    "role": "user",
+    "content": "Weather in Tokyo?"
+   }
+  ],
+  "want": "<|message_system|>tool_declare<|content_xml|>[{\"description\":\"Gets the weather of a city.\",\"name\":\"get_weather\",\"parameters\":{\"properties\":{\"city\":{\"description\":\"The city's name\",\"type\":\"string\"},\"days\":{\"description\":\"How many days\",\"nullable\":true,\"type\":\"integer\"},\"unit\":{\"enum\":[\"celsius\",\"fahrenheit\"],\"type\":\"string\"}},\"required\":[\"city\"],\"type\":\"object\"},\"type\":\"function\"},{\"description\":\"Edits files.\",\"name\":\"edit\",\"parameters\":{\"properties\":{\"edits\":{\"description\":\"The edits\",\"items\":{\"properties\":{\"Old\":{\"type\":\"string\"},\"new\":{\"type\":\"string\"},\"path\":{\"type\":\"string\"}},\"required\":[\"path\",\"new\"],\"type\":\"object\"},\"type\":\"array\"},\"meta\":{\"owner\":{\"type\":\"string\"},\"type\":\"object\"},\"options\":{\"properties\":{\"dry_run\":{\"type\":\"boolean\"}},\"required\":[\"dry_run\"],\"type\":\"object\"},\"tags\":{\"items\":{\"type\":[\"string\",\"null\"]},\"type\":\"array\"}},\"required\":[\"edits\"],\"type\":\"object\"},\"type\":\"function\"}]<|end_message|><|message_system|><|content_text|>Thinking effort level: 0.9<|end_message|><|message_user|><|content_text|>Weather in Tokyo?<|end_message|>"
+ },
+ {
+  "name": "call and responses",
+  "tools": [
+   {
+    "type": "function",
+    "function": {
+     "name": "get_weather",
+     "description": "Gets the weather of a city.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "city": {
+        "type": "string",
+        "description": "The city's name"
+       },
+       "unit": {
+        "type": "string",
+        "enum": [
+         "celsius",
+         "fahrenheit"
+        ]
+       },
+       "days": {
+        "type": "integer",
+        "description": "How many days",
+        "nullable": true
+       }
+      },
+      "required": [
+       "city"
+      ]
+     }
+    }
+   }
+  ],
+  "messages": [
+   {
+    "role": "user",
+    "content": "Weather in Tokyo and Osaka?"
+   },
+   {
+    "role": "assistant",
+    "content": null,
+    "reasoning_content": "Two cities.",
+    "tool_calls": [
+     {
+      "id": "c1",
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "arguments": "{\"city\": \"Tokyo\", \"days\": 2, \"unit\": \"celsius\"}"
+      }
+     },
+     {
+      "id": "c2",
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "arguments": "{\"city\": \"Osaka\"}"
+      }
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "tool_call_id": "c1",
+    "content": "Sunny, 20 C"
+   },
+   {
+    "role": "tool",
+    "tool_call_id": "c2",
+    "content": "Rain"
+   }
+  ],
+  "want": "<|message_system|>tool_declare<|content_xml|>[{\"description\":\"Gets the weather of a city.\",\"name\":\"get_weather\",\"parameters\":{\"properties\":{\"city\":{\"description\":\"The city's name\",\"type\":\"string\"},\"days\":{\"description\":\"How many days\",\"nullable\":true,\"type\":\"integer\"},\"unit\":{\"enum\":[\"celsius\",\"fahrenheit\"],\"type\":\"string\"}},\"required\":[\"city\"],\"type\":\"object\"},\"type\":\"function\"}]<|end_message|><|message_system|><|content_text|>Thinking effort level: 0.9<|end_message|><|message_user|><|content_text|>Weather in Tokyo and Osaka?<|end_message|><|message_model|><|content_thinking|>Two cities.<|end_message|><|message_model|>get_weather<|content_invoke_tool_json|>{\"name\":\"get_weather\",\"args\":{\"city\":\"Tokyo\",\"days\":2,\"unit\":\"celsius\"}}<|end_message|><|message_model|>get_weather<|content_invoke_tool_json|>{\"name\":\"get_weather\",\"args\":{\"city\":\"Osaka\"}}<|end_message|><|content_model_end_sampling|><|message_tool|>get_weather<|content_text|>Sunny, 20 C<|end_message|><|message_tool|>get_weather<|content_text|>Rain<|end_message|>"
+ },
+ {
+  "name": "call and responses without thinking",
+  "no_think": true,
+  "tools": [
+   {
+    "type": "function",
+    "function": {
+     "name": "get_weather",
+     "description": "Gets the weather of a city.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "city": {
+        "type": "string",
+        "description": "The city's name"
+       },
+       "unit": {
+        "type": "string",
+        "enum": [
+         "celsius",
+         "fahrenheit"
+        ]
+       },
+       "days": {
+        "type": "integer",
+        "description": "How many days",
+        "nullable": true
+       }
+      },
+      "required": [
+       "city"
+      ]
+     }
+    }
+   }
+  ],
+  "messages": [
+   {
+    "role": "user",
+    "content": "Weather in Tokyo?"
+   },
+   {
+    "role": "assistant",
+    "content": "",
+    "tool_calls": [
+     {
+      "id": "c1",
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "arguments": "{\"city\": \"Tokyo\"}"
+      }
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "tool_call_id": "c1",
+    "content": "Sunny"
+   }
+  ],
+  "want": "<|message_system|>tool_declare<|content_xml|>[{\"description\":\"Gets the weather of a city.\",\"name\":\"get_weather\",\"parameters\":{\"properties\":{\"city\":{\"description\":\"The city's name\",\"type\":\"string\"},\"days\":{\"description\":\"How many days\",\"nullable\":true,\"type\":\"integer\"},\"unit\":{\"enum\":[\"celsius\",\"fahrenheit\"],\"type\":\"string\"}},\"required\":[\"city\"],\"type\":\"object\"},\"type\":\"function\"}]<|end_message|><|message_system|><|content_text|>Thinking effort level: 0<|end_message|><|message_user|><|content_text|>Weather in Tokyo?<|end_message|><|message_model|>get_weather<|content_invoke_tool_json|>{\"name\":\"get_weather\",\"args\":{\"city\":\"Tokyo\"}}<|end_message|><|content_model_end_sampling|><|message_tool|>get_weather<|content_text|>Sunny<|end_message|>"
+ },
+ {
+  "name": "call pending",
+  "no_think": true,
+  "messages": [
+   {
+    "role": "user",
+    "content": "Weather?"
+   },
+   {
+    "role": "assistant",
+    "content": "Let me look.",
+    "tool_calls": [
+     {
+      "id": "c1",
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "arguments": "{\"city\": \"Kyoto\"}"
+      }
+     }
+    ]
+   }
+  ],
+  "want": "<|message_system|><|content_text|>Thinking effort level: 0<|end_message|><|message_user|><|content_text|>Weather?<|end_message|><|message_model|><|content_text|>Let me look.<|end_message|><|message_model|>get_weather<|content_invoke_tool_json|>{\"name\":\"get_weather\",\"args\":{\"city\":\"Kyoto\"}}<|end_message|><|content_model_end_sampling|>"
+ },
+ {
+  "name": "answer after a response and another question",
+  "keep_thinking": true,
+  "messages": [
+   {
+    "role": "system",
+    "content": [
+     {
+      "type": "text",
+      "text": "Be brief."
+     },
+     {
+      "type": "text",
+      "text": " Use tools. "
+     }
+    ]
+   },
+   {
+    "role": "user",
+    "content": [
+     {
+      "type": "text",
+      "text": "Edit it"
+     }
+    ]
+   },
+   {
+    "role": "assistant",
+    "content": "",
+    "reasoning_content": "I will edit.",
+    "tool_calls": [
+     {
+      "id": "e1",
+      "type": "function",
+      "function": {
+       "name": "edit",
+       "arguments": "{\"edits\": [{\"path\": \"a.go\", \"new\": \"x := 1.0\", \"Old\": \"x := 1\"}], \"options\": {\"dry_run\": false}, \"count\": 3, \"ratio\": 0.5, \"big\": 1e20, \"none\": null, \"Zeta\": true, \"alpha\": [1, \"two\", {\"k\": \"v\"}]}"
+      }
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "tool_call_id": "e1",
+    "content": [
+     {
+      "type": "text",
+      "text": "done"
+     }
+    ]
+   },
+   {
+    "role": "assistant",
+    "content": "Edited a.go."
+   },
+   {
+    "role": "user",
+    "content": "Thanks"
+   }
+  ],
+  "want": "<|message_system|><|content_text|>Be brief. Use tools. <|end_message|><|message_system|><|content_text|>Thinking effort level: 0.9<|end_message|><|message_user|><|content_text|>Edit it<|end_message|><|message_model|><|content_thinking|>I will edit.<|end_message|><|message_model|>edit<|content_invoke_tool_json|>{\"name\":\"edit\",\"args\":{\"Zeta\":true,\"alpha\":[1,\"two\",{\"k\":\"v\"}],\"big\":1e+20,\"count\":3,\"edits\":[{\"path\":\"a.go\",\"new\":\"x := 1.0\",\"Old\":\"x := 1\"}],\"none\":null,\"options\":{\"dry_run\":false},\"ratio\":0.5}}<|end_message|><|content_model_end_sampling|><|message_tool|>edit<|content_text|>done<|end_message|><|message_model|><|content_text|>Edited a.go.<|end_message|><|content_model_end_sampling|><|message_user|><|content_text|>Thanks<|end_message|>"
+ },
+ {
+  "name": "tool message by name",
+  "no_think": true,
+  "messages": [
+   {
+    "role": "user",
+    "content": "Run it"
+   },
+   {
+    "role": "assistant",
+    "content": "Running.",
+    "tool_calls": [
+     {
+      "id": "r1",
+      "type": "function",
+      "function": {
+       "name": "run",
+       "arguments": "{}"
+      }
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "tool_call_id": "other",
+    "name": "runner",
+    "content": "ok"
+   },
+   {
+    "role": "assistant",
+    "content": "It ran."
+   }
+  ],
+  "want": "<|message_system|><|content_text|>Thinking effort level: 0<|end_message|><|message_user|><|content_text|>Run it<|end_message|><|message_model|><|content_text|>Running.<|end_message|><|message_model|>run<|content_invoke_tool_json|>{\"name\":\"run\",\"args\":{}}<|end_message|><|content_model_end_sampling|><|message_tool|>runner<|content_text|>ok<|end_message|><|message_model|><|content_text|>It ran.<|end_message|><|content_model_end_sampling|>"
+ }
+]

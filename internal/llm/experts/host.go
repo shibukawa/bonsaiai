@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -47,6 +48,46 @@ type MXFP4 struct {
 	Norm         string  `json:"norm,omitempty"`
 	NormOffset   float64 `json:"norm_offset,omitempty"`
 	ChoiceBias   string  `json:"choice_bias,omitempty"`
+	// Format is the experts' weights' form: "" (MXFP4), FormatNVFP4 or FormatQ8. The names of
+	// the blocks and scales are then those of the form's values and scales (mxfp4.RowsNV,
+	// mxfp4.RowsQ8), with the gate and up rows interleaved as MXFP4's.
+	Format string `json:"format,omitempty"`
+	// RouterSigmoid has the guess of the next layer's experts (prefetcher) score them as the
+	// routing does where the bias is added to the sigmoid of the logits (Inkling 2's), not to
+	// the logits: the guess's top 8 held 75.7 % of Inkling-2-Mini's experts, 72.4 % without.
+	RouterSigmoid bool `json:"router_sigmoid,omitempty"`
+	// GateUpFactor and DownFactor name NVFP4's factors of each expert's tensors (experts) F32.
+	GateUpFactor string `json:"gate_up_factor,omitempty"`
+	DownFactor   string `json:"down_factor,omitempty"`
+}
+
+// The forms of the experts' weights besides MXFP4 (MXFP4.Format).
+const (
+	// FormatNVFP4 is NVFP4 (mxfp4.RowsNV): MXFP4's values, an FP8 E4M3 scale every 16 values
+	// (2 bytes a block of 32), and a factor of each expert's tensor (Inkling 2's).
+	FormatNVFP4 = "nvfp4"
+	// FormatQ8 is int8 by blocks of 32 with an fp16 scale a block (mxfp4.RowsQ8): Inkling 2's
+	// MXFP8 experts as the host runs them.
+	FormatQ8 = "q8"
+	// FormatNVFP4OrQ8 is FormatNVFP4 or FormatQ8 by the values' type in the checkpoint (U8 or
+	// I8): a record of the same names for either (Inkling 2's derived checkpoint, whose layers
+	// of MXFP8 in the release are Q8), its factors read only for NVFP4.
+	FormatNVFP4OrQ8 = "nvfp4|q8"
+)
+
+// resolveFormat is n's form, FormatNVFP4OrQ8 resolved by its values' type (dtype).
+func resolveFormat(n MXFP4, dtype func(string) string) (string, error) {
+	if n.Format != FormatNVFP4OrQ8 {
+		return n.Format, nil
+	}
+	switch t := dtype(n.GateUpBlocks); t {
+	case "U8":
+		return FormatNVFP4, nil
+	case "I8":
+		return FormatQ8, nil
+	default:
+		return "", fmt.Errorf("experts: %s is %q, neither NVFP4's U8 nor Q8's I8", n.GateUpBlocks, t)
+	}
 }
 
 // ActGptOss is gpt-oss's gated unit: the gate clamped to Limit, the up to ±Limit,
@@ -56,11 +97,17 @@ const ActGptOss = "gptoss"
 // ActSiLU is the SwiGLU of most experts (Qwen3.6): silu(gate)·up.
 const ActSiLU = "silu"
 
+// ActSoftcap is Inkling 2's SwiGLU with soft caps (Inkling2LoopSoftcappedSwiGLU):
+// GateCap·tanh(gate/GateCap)·sigmoid(gate)·UpCap·tanh(up/UpCap).
+const ActSoftcap = "softcap_swiglu"
+
 // Act is the experts' gated unit.
 type Act struct {
-	Kind  string  `json:"kind"`
-	Alpha float64 `json:"alpha,omitempty"`
-	Limit float64 `json:"limit,omitempty"`
+	Kind    string  `json:"kind"`
+	Alpha   float64 `json:"alpha,omitempty"`
+	Limit   float64 `json:"limit,omitempty"`
+	GateCap float64 `json:"gate_cap,omitempty"`
+	UpCap   float64 `json:"up_cap,omitempty"`
 }
 
 // HostRecord is the experts the host runs on its CPU from the checkpoint as it is
@@ -73,9 +120,11 @@ type HostRecord struct {
 }
 
 type hostLayer struct {
+	format         string // MXFP4.Format
 	gw, ge, dw, de []byte // every expert's blocks and scales, mapped
 	gb, db         []float32
 	cb             []float32 // the bias of the choice (MXFP4.ChoiceBias), nil for none
+	gf, df         []float32 // NVFP4's factors of each expert's tensors
 	// the same four tensors in their file, for reading an expert's ranges whole (Host.readIn)
 	src [4]io.ReaderAt
 	// nocache mirrors src via F_NOCACHE file descriptors (darwin) for cold expert reads
@@ -108,12 +157,45 @@ func (hl *hostLayer) arrays(sh Shape) [4]struct {
 	n   int
 	src io.ReaderAt
 } {
-	H, I := sh.Hidden, sh.Inter
+	n := hl.sizes(sh)
 	return [4]struct {
 		b   []byte
 		n   int
 		src io.ReaderAt
-	}{{hl.gw, 2 * I * H / 2, hl.src[0]}, {hl.ge, 2 * I * H / 32, hl.src[1]}, {hl.dw, H * I / 2, hl.src[2]}, {hl.de, H * I / 32, hl.src[3]}}
+	}{{hl.gw, n[0], hl.src[0]}, {hl.ge, n[1], hl.src[1]}, {hl.dw, n[2], hl.src[2]}, {hl.de, n[3], hl.src[3]}}
+}
+
+// sizes are an expert's bytes of the gate and up values and scales and of the down ones, in the
+// layer's form.
+func (hl *hostLayer) sizes(sh Shape) [4]int { return formatSizes(hl.format, sh) }
+
+func formatSizes(format string, sh Shape) [4]int {
+	H, I := sh.Hidden, sh.Inter
+	switch format {
+	case FormatNVFP4:
+		return [4]int{2 * I * H / 2, 2 * I * H / 16, H * I / 2, H * I / 16}
+	case FormatQ8:
+		return [4]int{2 * I * H, 2 * I * H / 16, H * I, H * I / 16}
+	}
+	return [4]int{2 * I * H / 2, 2 * I * H / 32, H * I / 2, H * I / 32}
+}
+
+// rows writes into out the products of rows [lo, hi) of expert e's gate and up projection (gate)
+// or down projection with v: w and s are the expert's values and scales of that projection.
+func (hl *hostLayer) rows(out []float32, w, s []byte, e int, gate bool, lo, hi, cols int, v *mxfp4.Vec) {
+	nb := cols / mxfp4.Block
+	switch hl.format {
+	case FormatNVFP4:
+		g := hl.df[e]
+		if gate {
+			g = hl.gf[e]
+		}
+		mxfp4.RowsNV(out, w[lo*nb*16:hi*nb*16], s[lo*nb*2:hi*nb*2], g, v)
+	case FormatQ8:
+		mxfp4.RowsQ8(out, w[lo*nb*mxfp4.Block:hi*nb*mxfp4.Block], s[lo*nb*2:hi*nb*2], v)
+	default:
+		mxfp4.Rows(out, w[lo*nb*16:hi*nb*16], s[lo*nb:hi*nb], v)
+	}
 }
 
 // Host runs layers' experts on the CPU (internal/mxfp4), reading their weights from the
@@ -125,6 +207,9 @@ type Host struct {
 	files   []*safetensors.File
 	ncFiles []*os.File // F_NOCACHE descriptors mirroring files (darwin), closed by Close
 	layers  map[int]*hostLayer
+	// canon is, by layer, the first layer holding the same tensors (a looped model's passes,
+	// Inkling 2's: hostLayer shared), by which the usage, the wiring and the memory are counted
+	canon   map[int]int
 	warm    sync.WaitGroup
 	stop    chan struct{}
 	mu      sync.Mutex
@@ -168,7 +253,7 @@ func OpenHost(rec *HostRecord, sh Shape) (*Host, error) { return OpenHostWith(re
 // OpenHostWith maps the experts of rec, wiring them as p says when they do not all fit.
 func OpenHostWith(rec *HostRecord, sh Shape, p Placement) (*Host, error) {
 	h := &Host{shape: sh, act: rec.Act, layers: map[int]*hostLayer{}, debug: DebugTime(), noCacheMax: 2}
-	if rec.Act.Kind != ActGptOss && rec.Act.Kind != ActSiLU {
+	if rec.Act.Kind != ActGptOss && rec.Act.Kind != ActSiLU && rec.Act.Kind != ActSoftcap {
 		return nil, fmt.Errorf("experts: the gated unit %q is not one the host runs", rec.Act.Kind)
 	}
 	files := map[string]*safetensors.File{}
@@ -233,14 +318,41 @@ func OpenHostWith(rec *HostRecord, sh Shape, p Placement) (*Host, error) {
 		return v, err
 	}
 	E, H, I := sh.Experts, sh.Hidden, sh.Inter
-	for l, n := range rec.Layers {
-		hl := &hostLayer{}
+	h.canon = map[int]int{}
+	byNames := map[MXFP4]int{} // the first layer of each record
+	for _, l := range slices.Sorted(maps.Keys(rec.Layers)) {
+		n := rec.Layers[l]
+		if c, ok := byNames[n]; ok {
+			h.layers[l], h.canon[l] = h.layers[c], c // another pass over the same weights
+			continue
+		}
+		byNames[n], h.canon[l] = l, l
+		dtype := func(name string) string {
+			f, err := open(name)
+			if err != nil {
+				return ""
+			}
+			t, _ := f.Lookup(name)
+			return t.DType
+		}
 		var err error
+		if n.Format, err = resolveFormat(n, dtype); err != nil {
+			h.Close()
+			return nil, err
+		}
+		switch n.Format {
+		case "", FormatNVFP4, FormatQ8:
+		default:
+			h.Close()
+			return nil, fmt.Errorf("experts: layer %d's experts are in %q, not a form the host runs", l, n.Format)
+		}
+		hl := &hostLayer{format: n.Format}
+		sz := hl.sizes(sh)
 		for i, t := range []struct {
 			b    *[]byte
 			name string
 			n    int
-		}{{&hl.gw, n.GateUpBlocks, E * 2 * I * H / 2}, {&hl.ge, n.GateUpScales, E * 2 * I * H / 32}, {&hl.dw, n.DownBlocks, E * H * I / 2}, {&hl.de, n.DownScales, E * H * I / 32}} {
+		}{{&hl.gw, n.GateUpBlocks, E * sz[0]}, {&hl.ge, n.GateUpScales, E * sz[1]}, {&hl.dw, n.DownBlocks, E * sz[2]}, {&hl.de, n.DownScales, E * sz[3]}} {
 			if *t.b, hl.src[i], hl.nocache[i], err = mapped(t.name, t.n); err != nil {
 				h.Close()
 				return nil, err
@@ -251,6 +363,13 @@ func OpenHostWith(rec *HostRecord, sh Shape, p Placement) (*Host, error) {
 		}
 		if err == nil {
 			hl.cb, err = floats(n.ChoiceBias, E)
+		}
+		if err == nil && n.Format == FormatNVFP4 {
+			if n.GateUpFactor == "" || n.DownFactor == "" {
+				err = fmt.Errorf("experts: layer %d's NVFP4 experts have no factors", l)
+			} else if hl.gf, err = floats(n.GateUpFactor, E); err == nil {
+				hl.df, err = floats(n.DownFactor, E)
+			}
 		}
 		if err != nil {
 			h.Close()
@@ -346,7 +465,7 @@ var touched atomic.Uint32
 // from the disk again (an M3: 4.0 ms a layer for them against 1.1).
 func (h *Host) prefault(wire bool) {
 	var spans [][]byte
-	for _, hl := range h.layers {
+	for _, hl := range h.distinct() {
 		spans = append(spans, hl.gw, hl.ge, hl.dw, hl.de)
 	}
 	h.stop = make(chan struct{})
@@ -438,7 +557,7 @@ func (h *Host) fileAt(b []byte) (*safetensors.File, int64, bool) {
 func (h *Host) Close() {
 	if h.debug {
 		var in, all int64
-		for _, hl := range h.layers {
+		for _, hl := range h.distinct() {
 			for _, b := range [][]byte{hl.gw, hl.ge, hl.dw, hl.de} {
 				all += int64(len(b))
 				n, _ := mem.Resident(b)
@@ -555,10 +674,8 @@ func (h *Host) runRow(hl *hostLayer, x []float32, idx []int, w []float32, out []
 	defer h.rowBufs.Put(bufs)
 	xv := bufs.xv
 	xv.Quantize(x)
-	gb, ge := 2*I*H/2, 2*I*H/32 // an expert's bytes of blocks and scales, gate and up
-	db, de := H*I/2, H*I/32
-	nbG, nbD := H/mxfp4.Block, I/mxfp4.Block
-	alpha, limit, add := h.act.glu()
+	sz := hl.sizes(h.shape)
+	gb, ge, db, de := sz[0], sz[1], sz[2], sz[3]           // an expert's bytes of values and scales, gate and up, down
 	rowsG, rowsD := max(rowPiece/H, 1), max(rowPiece/I, 1) // the rows of a piece
 	piecesG, piecesD := (2*I+rowsG-1)/rowsG, (H+rowsD-1)/rowsD
 	type expert struct {
@@ -585,7 +702,7 @@ func (h *Host) runRow(hl *hostLayer, x []float32, idx []int, w []float32, out []
 		}
 		bias := h.gateBias(hl, e)
 		lo, hi := p*rowsG, min((p+1)*rowsG, 2*I)
-		mxfp4.Rows(x.gu[lo:hi], gw[lo*nbG*16:hi*nbG*16], gs[lo*nbG:hi*nbG], xv)
+		hl.rows(x.gu[lo:hi], gw, gs, e, true, lo, hi, H, xv)
 		for r := lo; r < hi; r++ {
 			x.gu[r] += bias[r]
 		}
@@ -593,7 +710,7 @@ func (h *Host) runRow(hl *hostLayer, x []float32, idx []int, w []float32, out []
 			return
 		}
 		act := bufs.act[k]
-		f32.GLU(act, x.gu, alpha, limit, add)
+		h.act.apply(act, x.gu)
 		x.hv.Quantize(act)
 		x.ready.Store(true)
 	}
@@ -607,7 +724,7 @@ func (h *Host) runRow(hl *hostLayer, x []float32, idx []int, w []float32, out []
 			dw, ds = hl.dw[e*db:(e+1)*db], hl.de[e*de:(e+1)*de]
 		}
 		lo, hi := p*rowsD, min((p+1)*rowsD, H)
-		mxfp4.Rows(x.down[lo:hi], dw[lo*nbD*16:hi*nbD*16], ds[lo*nbD:hi*nbD], x.hv)
+		hl.rows(x.down[lo:hi], dw, ds, e, false, lo, hi, I, x.hv)
 		if hl.db != nil {
 			addTo(x.down[lo:hi], h.downBias(hl, e)[lo:hi])
 		}
@@ -673,6 +790,42 @@ func newRowBufs(k, hidden, inter int) *rowBufs {
 
 // addTo adds b to a (the biases: f32.Axpy by 1 adds exactly).
 func addTo(a, b []float32) { f32.Axpy(a, 1, b) }
+
+// apply writes the gated unit of the interleaved gate and up products gu (the gate the even
+// values) into dst.
+func (a Act) apply(dst, gu []float32) {
+	if a.Kind != ActSoftcap {
+		alpha, limit, add := a.glu()
+		f32.GLU(dst, gu, alpha, limit, add)
+		return
+	}
+	// tanh(z) = 2 sigmoid(2z) - 1, by f32's vector sigmoid: 13 µs an expert of Inkling-2-Mini's
+	// in float64 (0.1 ms a layer's 8), 2.5 here
+	n := len(dst)
+	bp := softcapBufs.Get()
+	if bp == nil || len(*bp) < 4*n {
+		b := make([]float32, 4*n)
+		bp = &b
+	}
+	defer softcapBufs.Put(bp)
+	g, u, t, sg := (*bp)[:n], (*bp)[n:2*n], (*bp)[2*n:3*n], (*bp)[3*n:4*n]
+	f32.Deinterleave2(g, u, gu[:2*n])
+	f32.Sigmoid(sg, g)
+	gc, uc := float32(a.GateCap), float32(a.UpCap)
+	for j, x := range g {
+		t[j] = x * (2 / gc)
+	}
+	for j, x := range u {
+		u[j] = x * (2 / uc)
+	}
+	f32.Sigmoid(t, t)
+	f32.Sigmoid(u, u)
+	for j := range dst {
+		dst[j] = gc * (2*t[j] - 1) * sg[j] * uc * (2*u[j] - 1)
+	}
+}
+
+var softcapBufs syncx.Pool[[]float32]
 
 // glu is the activation's form for f32.GLU: alpha, the limit and what is added to the up.
 func (a Act) glu() (alpha, limit, add float32) {
@@ -751,9 +904,9 @@ const chosenReaders = 8
 // pooled scratch buffers so they do not evict hot experts from the OS page cache.
 // Any expert successfully read is cleared from byExpert so readChosen skips it.
 func (h *Host) readColdNoCache(layer int, hl *hostLayer, idx []int, byExpert [][]int) [][]byte {
-	E, H, I := h.shape.Experts, h.shape.Hidden, h.shape.Inter
-	gb, ge := 2*I*H/2, 2*I*H/32
-	db, de := H*I/2, H*I/32
+	E := h.shape.Experts
+	sz := hl.sizes(h.shape)
+	gb, ge, db, de := sz[0], sz[1], sz[2], sz[3]
 	total := gb + ge + db + de
 	sizes := [4]int{gb, ge, db, de}
 	offs := [4]int{0, gb, gb + ge, gb + ge + db}
@@ -904,6 +1057,17 @@ func (h *Host) readChosen(layer int, byExpert [][]int) {
 	}
 }
 
+// distinct are the layers' tensors, each once (the passes of a looped model share theirs).
+func (h *Host) distinct() []*hostLayer {
+	var out []*hostLayer
+	for _, l := range slices.Sorted(maps.Keys(h.layers)) {
+		if h.canon[l] == l {
+			out = append(out, h.layers[l])
+		}
+	}
+	return out
+}
+
 // Has reports whether the host holds layer's experts.
 func (h *Host) Has(layer int) bool { return h.layers[layer] != nil }
 
@@ -956,12 +1120,13 @@ func (h *Host) Run(layer int, rows [][]float32, idx [][]int, w [][]float32, out 
 	}
 	byExpert := make([][]int, E) // the rows that chose each expert, and at which of their k
 	byK := make([][]int, E)
+	key := h.canon[layer] // the usage and the wiring are of the weights, whatever the pass
 	if h.usage != nil {
-		h.usage.Add(layer, idx)
+		h.usage.Add(key, idx)
 	}
 	h.trace.add(layer, idx)
 	if h.place != nil {
-		h.place.count(layer, idx)
+		h.place.count(key, idx)
 		h.place.ran(layer == h.first)
 	}
 	if h.debug && len(rows) == 1 {
@@ -1005,13 +1170,13 @@ func (h *Host) Run(layer int, rows [][]float32, idx [][]int, w [][]float32, out 
 	}
 	var cold [][]byte
 	if len(rows) == 1 && oneRow && h.reads && h.noCacheMax > 0 && hl.nocache[0] != nil {
-		cold = h.readColdNoCache(layer, hl, idx[0], byExpert)
+		cold = h.readColdNoCache(key, hl, idx[0], byExpert)
 		if cold != nil {
 			defer h.putColdBufs(cold)
 		}
 	}
 	if h.reads {
-		h.readChosen(layer, byExpert)
+		h.readChosen(key, byExpert)
 	}
 	if len(rows) == 1 && oneRow {
 		if h.npu != nil {
@@ -1020,7 +1185,7 @@ func (h *Host) Run(layer int, rows [][]float32, idx [][]int, w [][]float32, out 
 		h.runRow(hl, rows[0], idx[0], w[0], out[0], cold)
 		return nil
 	}
-	if h.npu != nil {
+	if h.npu != nil && hl.format == "" {
 		if ok, err := h.tryRunPrefillNPU(hl, rows, byExpert, byK, w, out); err != nil {
 			return err
 		} else if ok {
@@ -1067,9 +1232,27 @@ func (h *Host) runExpertsCPU(hl *hostLayer, es []int, rows [][]float32, byExpert
 		hv   []*mxfp4.Vec
 		down [][]float32
 	}
-	gb, ge := 2*I*H/2, 2*I*H/32 // an expert's bytes of blocks and scales, gate and up
-	db, de := H*I/2, H*I/32
-	alpha, limit, add := h.act.glu()
+	sz := hl.sizes(h.shape)
+	gb, ge, db, de := sz[0], sz[1], sz[2], sz[3] // an expert's bytes of values and scales, gate and up, down
+	// runJobs is mxfp4.Run of the jobs for MXFP4, the jobs' vectors one by one over the cores for
+	// the other forms (Job's E is the scales)
+	runJobs := func(gate bool, cols int, jobs []mxfp4.Job, es []int) {
+		if hl.format == "" {
+			mxfp4.Run(jobs...)
+			return
+		}
+		type item struct{ j, k int }
+		var items []item
+		for j, jb := range jobs {
+			for k := range jb.V {
+				items = append(items, item{j, k})
+			}
+		}
+		mxfp4.Parallel(len(items), func(i int) {
+			jb := jobs[items[i].j]
+			hl.rows(jb.Out[items[i].k], jb.W, jb.E, es[items[i].j], gate, 0, len(jb.Out[items[i].k]), cols, jb.V[items[i].k])
+		})
+	}
 	// the experts in groups of at most runItems rows of theirs, so that the products held at
 	// once are those of a step of a prompt however many rows the call has
 	group := func(sub []int) {
@@ -1086,7 +1269,7 @@ func (h *Host) runExpertsCPU(hl *hostLayer, es []int, rows [][]float32, byExpert
 			runs = append(runs, ru)
 			jobs = append(jobs, mxfp4.Job{Out: ru.gu, W: hl.gw[e*gb : (e+1)*gb], E: hl.ge[e*ge : (e+1)*ge], V: vs})
 		}
-		mxfp4.Run(jobs...)
+		runJobs(true, H, jobs, sub)
 		jobs = jobs[:0]
 		// the activations, a row of an expert each, over the cores
 		type item struct {
@@ -1107,7 +1290,7 @@ func (h *Host) runExpertsCPU(hl *hostLayer, es []int, rows [][]float32, byExpert
 				addTo(gu, h.gateBias(hl, ru.e))
 			}
 			act := make([]float32, I)
-			f32.GLU(act, gu, alpha, limit, add)
+			h.act.apply(act, gu)
 			v := mxfp4.NewVec(I)
 			v.Quantize(act)
 			ru.hv[items[i].j] = v
@@ -1115,7 +1298,7 @@ func (h *Host) runExpertsCPU(hl *hostLayer, es []int, rows [][]float32, byExpert
 		for _, ru := range runs {
 			jobs = append(jobs, mxfp4.Job{Out: ru.down, W: hl.dw[ru.e*db : (ru.e+1)*db], E: hl.de[ru.e*de : (ru.e+1)*de], V: ru.hv})
 		}
-		mxfp4.Run(jobs...)
+		runJobs(false, I, jobs, sub)
 		for _, ru := range runs {
 			for j, r := range byExpert[ru.e] {
 				y := ru.down[j]

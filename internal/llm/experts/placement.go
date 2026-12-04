@@ -298,16 +298,25 @@ func ParseReserve(s string, phys int64) (int64, error) {
 // bytes is the size of every expert's weights.
 func (h *Host) bytes() int64 {
 	var n int64
-	for _, hl := range h.layers {
+	for _, hl := range h.distinct() {
 		n += int64(len(hl.gw) + len(hl.ge) + len(hl.dw) + len(hl.de))
 	}
 	return n
 }
 
-// expertBytes is the size of one expert's weights.
+// expertBytes is the size of one expert's weights: the largest of the layers' forms (Inkling 2's
+// Q8 layers' experts are twice its NVFP4 ones).
 func (h *Host) expertBytes() int64 {
-	H, I := h.shape.Hidden, h.shape.Inter
-	return int64(2*I*H/2 + 2*I*H/32 + H*I/2 + H*I/32)
+	var n int64
+	for _, hl := range h.layers {
+		sz := hl.sizes(h.shape)
+		n = max(n, int64(sz[0]+sz[1]+sz[2]+sz[3]))
+	}
+	if n == 0 {
+		sz := formatSizes("", h.shape)
+		n = int64(sz[0] + sz[1] + sz[2] + sz[3])
+	}
+	return n
 }
 
 // spans are the pages of expert e of layer l: its four ranges (the gate and up blocks and
@@ -318,13 +327,13 @@ func (h *Host) spans(l, e int) [][]byte {
 	if hl == nil {
 		return nil
 	}
-	H, I := h.shape.Hidden, h.shape.Inter
+	sz := hl.sizes(h.shape)
 	page := os.Getpagesize()
 	var out [][]byte
 	for _, t := range []struct {
 		b []byte
 		n int
-	}{{hl.gw, 2 * I * H / 2}, {hl.ge, 2 * I * H / 32}, {hl.dw, H * I / 2}, {hl.de, H * I / 32}} {
+	}{{hl.gw, sz[0]}, {hl.ge, sz[1]}, {hl.dw, sz[2]}, {hl.de, sz[3]}} {
 		b := t.b[e*t.n : (e+1)*t.n]
 		addr := uintptr(unsafe.Pointer(unsafe.SliceData(b)))
 		lo := (page - int(addr%uintptr(page))) % page            // to the first whole page
