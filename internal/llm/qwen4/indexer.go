@@ -246,3 +246,16 @@ func (m *builder) indexer(i int, h *mlpackage.Var) *mlpackage.Var {
 	keep := op("maximum", sel, tl, sc.Shape...)
 	return op("mul", op("sub", keep, m.B.ScalarF16(1), sc.Shape...), m.B.ScalarF16(1e4), sc.Shape...)
 }
+
+// indexerKeys is the indexer's raw keys of the step in a program with a cache but no indexer (its
+// positions within DenseContext): written to the cache all the same (kv_idx_N_new, its input
+// kv_idx_N not read), so that a longer cache's program that a conversation moves to (a tier,
+// decode.Session.Migrate) finds the keys of every position before it.
+func (m *builder) indexerKeys(i int, h *mlpackage.Var) {
+	c := m.cfg
+	p := c.layer(i) + "self_attn.indexer."
+	s, nh, D := m.seq, c.IndexerHeads, c.IndexerHeadDim
+	m.Input(fmt.Sprintf("kv_idx_%d", i), 1, 1, m.opts.Cache, D)
+	k := m.LinearRows(h, p+"index_qk_proj.weight", nh*D, (nh+1)*D)
+	m.Output(m.reshape(k, 1, 1, s, D), fmt.Sprintf("kv_idx_%d_new", i))
+}

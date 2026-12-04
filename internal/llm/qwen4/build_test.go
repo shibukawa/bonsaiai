@@ -889,3 +889,83 @@ func TestBuildRejects(t *testing.T) {
 		}
 	}
 }
+
+// A conversation that begins on a program within the dense context (no indexer, its cache of 32)
+// and moves to one past it (a cache of 52, the indexer) with what the first wrote (a tier): the
+// indexer's keys of the positions before are in the cache, as the attention's keys are.
+func TestTierMove(t *testing.T) {
+	c, w := tiny(t)
+	ids := longIDs()
+	x, ngram := inputs16(t, c, w, ids)
+	_, want := ref{t, c, w}.forward(rows64(x, c.HiddenSize), rows64(ngram, c.PLEEmbedDim))
+	d, pe := c.HiddenSize, c.PLEEmbedDim
+	opts := func(cache int) llm.Options {
+		return llm.Options{Seq: 1, Cache: cache, Format: "fp16", FormatFor: []string{"lm_head=fp16"}}
+	}
+	short, long := partsOf(t, c, w, opts(32)), partsOf(t, c, w, opts(52))
+	state := func(parts []part) (map[string][]float32, map[string][]int) {
+		st, sh := map[string][]float32{}, map[string][]int{}
+		for _, pt := range parts {
+			for _, f := range pt.ins {
+				if llm.CacheInput(f.Name) {
+					n := 1
+					for _, v := range f.Shape {
+						n *= v
+					}
+					st[f.Name], sh[f.Name] = make([]float32, n), f.Shape
+				}
+			}
+		}
+		return st, sh
+	}
+	st, sh := state(short)
+	cache := 32
+	parts := short
+	var got []float32
+	for pos := range len(ids) {
+		if pos == 20 {
+			// to the longer cache: the caches' rows at their positions, the rest as they are
+			lst, lsh := state(long)
+			for name, v := range lst {
+				old, ok := st[name]
+				if !ok {
+					t.Fatalf("the short cache's programs have no %s", name)
+				}
+				if strings.HasPrefix(name, "kv_") {
+					heads, hd := lsh[name][1], lsh[name][3]
+					for hh := range heads {
+						copy(v[hh*52*hd:(hh*52+pos)*hd], old[hh*32*hd:(hh*32+pos)*hd])
+					}
+				} else {
+					copy(v, old)
+				}
+			}
+			st, sh, cache, parts = lst, lsh, 52, long
+		}
+		vals := map[string][]float32{"ngram": ngram[pos*pe : (pos+1)*pe]}
+		for k, v := range c.StepInputs(pos, 1, 1, cache) {
+			vals[k] = v
+		}
+		for k, v := range st {
+			vals[k] = v
+		}
+		y, outs, _ := chain(t, c, w, parts, x[pos*d:(pos+1)*d], vals, 1)
+		got = append(got, y[:c.VocabSize]...)
+		for name, v := range st {
+			nv := outs[name+"_new"]
+			if strings.HasPrefix(name, "kv_") {
+				heads, hd := sh[name][1], sh[name][3]
+				for hh := range heads {
+					copy(v[(hh*cache+pos)*hd:(hh*cache+pos+1)*hd], nv[hh*hd:(hh+1)*hd])
+				}
+			} else {
+				copy(v, nv)
+			}
+		}
+	}
+	e := relErr64(got, want, c.VocabSize)
+	if e > 1e-4 {
+		t.Errorf("relative error %g against the reference", e)
+	}
+	t.Logf("relative error %.2g", e)
+}

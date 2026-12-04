@@ -339,6 +339,8 @@ func (m *builder) attention(i int, h *mlpackage.Var) *mlpackage.Var {
 		mask := m.Input("mask_full_attention", 1, 1, s, t+s)
 		if m.sparse {
 			mask = m.indexer(i, h)
+		} else {
+			m.indexerKeys(i, h)
 		}
 		o = m.SDPAGrouped(q, k, v, 1/math.Sqrt(float64(hd)), func() *mlpackage.Var { return mask })
 	} else if m.sparse {
