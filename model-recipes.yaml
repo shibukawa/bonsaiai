@@ -514,6 +514,8 @@ models:
       # No drafts: 64 of 1157 were right on a story, and the program of 8 tokens a call takes
       # 50 ms a step against 29 for 1 token (20.7 against 32.9 tokens/s)
       convert: {format: int8, draft: 1}
+      # 1: the first package for the HTP (qnn-v81, 2026-12-05)
+      version: 1
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
       convert: {format: lut6, quant: kmeans-minmax}
@@ -618,6 +620,8 @@ models:
       # measured (int8 a row is finer than the 4 bit tables Apple's runs). No version: packages
       # not shared yet (v0-HASH)
       convert: {format: int8, draft: 8}
+      # 1: the first package for the HTP (qnn-v81, 2026-12-05)
+      version: 1
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
       convert: {format: lut4, quant: kmeans-minmax}
@@ -645,6 +649,8 @@ models:
       # In fp16 its programs compiled in 30 min and the engine ended at the first call
       # (0xc00000aa). No version: its packages are not shared yet (v0-HASH)
       convert: {format: int8, draft: 1}
+      # 1: the first package for the HTP (qnn-v81, 2026-12-05)
+      version: 1
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
       convert: {format: lut8, quant: kmeans-minmax}
@@ -672,6 +678,8 @@ models:
       # KL against the fp16 programs 0.0175 on the README (top-1 94 %), 0.0098 on GPL-3 (98 %).
       # No version: its packages are not shared yet (v0-HASH)
       convert: {format: int8, draft: 1}
+      # 1: the first package for the HTP (qnn-v81, 2026-12-05)
+      version: 1
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
       convert: {format: lut8, quant: kmeans-minmax}

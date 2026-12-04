@@ -626,6 +626,28 @@ func (l *lowerer) op(op *milspec.Operation) {
 		s := l.tmp(name+"__sigmoid", x.shape)
 		l.node("Sigmoid", nil, []*qnn.Tensor{x.t}, s)
 		emit("ElementWiseMultiply", nil, x.t, s)
+	case "pad":
+		// constant padding (LFM3's short convolutions in a whole program: d1's): QNN's Pad, the
+		// amounts (before, after) an axis
+		if m := l.str(op, "mode", "constant"); m != "constant" {
+			l.fail("pad %s: mode %s is not supported", name, m)
+		}
+		x := l.in(op, "x")
+		amounts := l.ints(op, "pad")
+		if len(amounts)%2 != 0 || len(amounts) > 2*len(x.shape) {
+			l.fail("pad %s: %d amounts for %d axes", name, len(amounts), len(x.shape))
+		}
+		// the amounts are of the last axes (LFM3's: the sequence and the width of (1, s, d))
+		u := make([]uint32, 2*len(x.shape))
+		for i, a := range amounts {
+			if a < 0 {
+				l.fail("pad %s: amount %d", name, a)
+			}
+			u[len(u)-len(amounts)+i] = uint32(a)
+		}
+		p, err := l.g.ParamU32sShaped("pad_amount", name+"__pad", []uint32{uint32(len(x.shape)), 2}, u)
+		l.check(err)
+		emit("Pad", []qnn.Param{l.g.ParamU32("scheme", 0), p, l.g.ParamF32("pad_constant_value", l.float(op, "constant_val", 0))}, x.t)
 	case "gelu":
 		l.gelu(op, name, shape, emit)
 	case "layer_norm":
