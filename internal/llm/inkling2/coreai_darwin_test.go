@@ -2,6 +2,7 @@ package inkling2
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -12,6 +13,7 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/backend/coreai"
 	"github.com/shibukawa/bonsaiai/internal/llm"
 	"github.com/shibukawa/bonsaiai/internal/llm/check"
+	"github.com/shibukawa/bonsaiai/internal/llm/decode"
 	"github.com/shibukawa/bonsaiai/internal/llm/runner"
 )
 
@@ -59,10 +61,25 @@ func TestReferenceOnNeuralEngine(t *testing.T) {
 	if format != "fp16" {
 		opts.Quant = "kmeans-minmax"
 	}
+	// BONSAIAI_TEST_INKLING2_PROMPT=N: also the program of N tokens a call (the last row's
+	// logits; 1: 128), which reads the reference's tokens as a prompt first (N at most a call)
+	preSeq, _ := strconv.Atoi(os.Getenv("BONSAIAI_TEST_INKLING2_PROMPT"))
+	if preSeq == 1 {
+		preSeq = 128
+	}
+	prompt := preSeq > 1
+	progs := []llm.AIProgram{{Out: base + "-q1", Name: "q1", Options: opts}}
 	paths := []string{base + "-q1.parts.json"}
-	if _, err := os.Stat(paths[0]); err != nil {
+	if prompt {
+		pre := opts
+		pre.Seq, pre.LastRow = preSeq, true
+		name := fmt.Sprintf("q%d-last", preSeq)
+		progs = append(progs, llm.AIProgram{Out: base + "-" + name, Name: name, Options: pre})
+		paths = append(paths, base+"-"+name+".parts.json")
+	}
+	if _, err := os.Stat(paths[len(paths)-1]); err != nil {
 		start := time.Now()
-		if paths, err = llm.ConvertAI(Arch, c, w, base, "any", []llm.AIProgram{{Out: base + "-q1", Name: "q1", Options: opts}}, os.Stderr); err != nil {
+		if paths, err = llm.ConvertAI(Arch, c, w, base, "any", progs, os.Stderr); err != nil {
 			t.Fatal(err)
 		}
 		t.Logf("converted in %.0f s", time.Since(start).Seconds())
@@ -80,6 +97,31 @@ func TestReferenceOnNeuralEngine(t *testing.T) {
 	defer closer.Close()
 	t.Logf("loaded in %.1f s", time.Since(start).Seconds())
 	vocab := c.UnpaddedVocab
+	if prompt {
+		var embs [][]float32
+		for _, id := range ref.IDs {
+			x, err := llm.Embed(w, c, []int32{id})
+			if err != nil {
+				t.Fatal(err)
+			}
+			embs = append(embs, x)
+		}
+		t0 := time.Now()
+		var y []float32
+		for i := 0; i < len(embs); i += preSeq {
+			if y, err = sess.Step(embs[i:min(i+preSeq, len(embs))]); err != nil {
+				t.Fatal(err)
+			}
+		}
+		d := time.Since(t0)
+		ls, err := check.CompareLogits(y[len(y)-vocab:], ref.Logits[(len(ref.IDs)-1)*vocab:], vocab)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("the prompt of %d tokens %d a call: %.2f s; its last token's logits: %v", len(ref.IDs), preSeq, d.Seconds(), ls)
+		generate(t, w, c, sess, y[len(y)-vocab:])
+		return
+	}
 	var got []float32
 	var steps []time.Duration
 	for _, id := range ref.IDs {
@@ -109,12 +151,16 @@ func TestReferenceOnNeuralEngine(t *testing.T) {
 	if ls.KL > 0.05 {
 		t.Errorf("mean KL %.4f against the reference", ls.KL)
 	}
-	// BONSAIAI_TEST_INKLING2_GEN=N: N tokens more, each the last one's argmax
+	generate(t, w, c, sess, got[len(got)-vocab:])
+}
+
+// generate runs BONSAIAI_TEST_INKLING2_GEN=N tokens more after the logits last, each the last
+// one's argmax, and logs the time they take.
+func generate(t *testing.T, w llm.Weights, c *Config, sess *decode.Session, last []float32) {
 	gen, _ := strconv.Atoi(os.Getenv("BONSAIAI_TEST_INKLING2_GEN"))
 	if gen <= 0 {
 		return
 	}
-	last := got[len(got)-vocab:]
 	var ids []int32
 	t0 := time.Now()
 	for range gen {
@@ -133,7 +179,7 @@ func TestReferenceOnNeuralEngine(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		last = y[len(y)-vocab:]
+		last = y[len(y)-c.UnpaddedVocab:]
 	}
 	d := time.Since(t0)
 	t.Logf("%d tokens generated in %.1f s (%.1f tokens/s): %v", gen, d.Seconds(), float64(gen)/d.Seconds(), ids)

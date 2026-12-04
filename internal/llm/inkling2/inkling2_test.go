@@ -740,11 +740,16 @@ func TestCachedSteps(t *testing.T) {
 	r := &ref{t: t, c: c, w: w, seq: len(ids)}
 	r.run(toMat(x, len(ids), d))
 	for _, tc := range []struct {
-		q    int
-		last bool // the logits of the last valid token alone (llm.Options.LastRow)
-	}{{1, false}, {3, false}, {3, true}} {
-		q := tc.q
-		const cache = 16
+		q     int
+		last  bool // the logits of the last valid token alone (llm.Options.LastRow)
+		cache int  // 12: two blocks of the full layers' relative extent (6), the distances in blocks
+		limit int  // skewLimit: 30 shifts the rows of 5 tokens in two groups
+	}{{1, false, 16, 0}, {3, false, 16, 0}, {3, true, 16, 0}, {1, false, 12, 0}, {3, true, 12, 0}, {5, false, 16, 30}, {5, true, 12, 30}} {
+		q, cache := tc.q, tc.cache
+		if tc.limit > 0 {
+			defer func(l int) { skewLimit = l }(skewLimit)
+			skewLimit = tc.limit
+		}
 		opts := llm.Options{Seq: q, Cache: cache, Format: "fp16", LastRow: tc.last}
 		parts, err := llm.PlanRouted(c, opts, 1<<40)
 		if err != nil {
@@ -851,9 +856,9 @@ func TestCachedSteps(t *testing.T) {
 			flat = append(flat, g...)
 		}
 		if e := relErr(flat, want); e > 1e-4 {
-			t.Errorf("%d tokens a step (last row alone %v): logits' relative error %g against the reference", q, tc.last, e)
+			t.Errorf("%d tokens a step (last row alone %v, cache %d): logits' relative error %g against the reference", q, tc.last, cache, e)
 		} else {
-			t.Logf("%d tokens a step (last row alone %v): logits' relative error %.2g", q, tc.last, e)
+			t.Logf("%d tokens a step (last row alone %v, cache %d): logits' relative error %.2g", q, tc.last, cache, e)
 		}
 	}
 }

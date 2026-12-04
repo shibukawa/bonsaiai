@@ -20,8 +20,8 @@ var Arch = &llm.Arch{
 	Format:        "lut8",
 	LastRow:       true,
 	// 1: the logits' soft cap left to the host (HostSoftcap): with it, Core AI put the output
-	// layer's part on the GPU
-	Revision:   1,
+	// layer's part on the GPU; 2: the full attention layers' relative distances in two blocks
+	Revision:   3,
 	LoadConfig: func(raw []byte) (llm.Model, error) { return ParseConfig(raw) },
 }
 
@@ -171,7 +171,9 @@ func (c *Config) BuildCached(b *mlpackage.Builder, w llm.Weights, opts llm.Optio
 //   - mask_sliding, mask_full (1, 1, q, keys+q): the additive causal masks (blocks.StepMask), the
 //     sliding window layers' cache a ring of the window
 //   - rel_sliding, rel_full (1, 1, extent, keys): a 1 at row δ for a cached key δ positions before
-//     pos, δ under the layers' relative extent (Build's cachedBias)
+//     pos, δ under the layers' relative extent (Build's cachedBias); of a cache of whole blocks of
+//     the extent, rel_full_a and rel_full_b (1, 1, extent, extent) for the blocks of slot pos-1 and
+//     the one before, and rel_full_c, rel_full_p (1, 1, blocks, 1) that pick them
 //   - log_scale (1, q, 1, 1): the full attention layers' factors of the queries' positions
 //   - step_window (1, taps-1, q+taps-1) with more than a token a step: the rows of the
 //     convolutions' windows after the valid tokens (Build's window)
@@ -202,7 +204,27 @@ func (c *Config) StepInputs(pos, valid, q, cache int) map[string][]float32 {
 	}
 	if hasFull {
 		in["mask_full"] = blocks.StepMask(pos, q, cache, 0)
-		in["rel_full"] = dist(cache, c.RelExtent, false)
+		if e := c.RelExtent; blockedDistances(cache, e) {
+			// the blocks of slots pos-1 and the one before (cachedBias)
+			nb, b := cache/e, (pos-1)/e
+			for _, blk := range []struct {
+				oneHot, sel string
+				at          int
+			}{{"a", "c", b}, {"b", "p", b - 1}} {
+				oh, sel := make([]float32, e*e), make([]float32, nb)
+				if pos > 0 && blk.at >= 0 {
+					sel[blk.at] = 1
+					for j := range e {
+						if d := pos - (blk.at*e + j); d >= 1 && d < e {
+							oh[d*e+j] = 1
+						}
+					}
+				}
+				in["rel_full_"+blk.oneHot], in["rel_full_"+blk.sel] = oh, sel
+			}
+		} else {
+			in["rel_full"] = dist(cache, c.RelExtent, false)
+		}
 		ls := make([]float32, q)
 		for t := range ls {
 			ls[t] = float32(c.logScale(pos + t))

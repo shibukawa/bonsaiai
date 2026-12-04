@@ -380,7 +380,7 @@ func (m *builder) attention(v int, hq, hk, hv *mlpackage.Var) *mlpackage.Var {
 			return m.Op("concat", map[string]any{"values": []*mlpackage.Var{in, x}, "axis": m.B.ScalarI32(2), "interleave": m.B.ScalarBool(false)}, 1, nkv, n+s, hd)
 		}
 		k, vv = cat(fmt.Sprintf("kv_k_%d", v), k), cat(fmt.Sprintf("kv_v_%d", v), vv)
-		cached := m.cachedBias(r, a+"rel_logits_proj.proj", extent, m.Input("rel_"+kind, 1, 1, extent, n))
+		cached := m.cachedBias(r, a+"rel_logits_proj.proj", extent, "rel_"+kind, n)
 		bias = m.add(m.Op("concat", map[string]any{"values": []*mlpackage.Var{cached, bias}, "axis": m.B.ScalarI32(3), "interleave": m.B.ScalarBool(false)}, 1, nh, s, n+s),
 			m.Input("mask_"+kind, 1, 1, s, n+s))
 	}
@@ -442,22 +442,83 @@ func (m *builder) relBias(r *mlpackage.Var, name string, extent int) *mlpackage.
 		proj = m.F16s(key, []int{e, c.DRel}, rev)
 		m.consts[key] = proj
 	}
-	w := e + s
 	x := m.Op("linear", map[string]any{"x": r, "weight": proj}, 1, nh, s, e)
-	x = m.Op("concat", map[string]any{"values": []*mlpackage.Var{x, m.zeros(1, nh, s, s)}, "axis": m.B.ScalarI32(3), "interleave": m.B.ScalarBool(false)}, 1, nh, s, w)
-	x = m.reshape(x, 1, nh, s*w)
-	x = m.slice(x, 2, e-1, e-1+s*(w-1))
-	return m.slice(m.reshape(x, 1, nh, s, w-1), 3, 0, s)
+	return m.skew(x, s, e-1, -1) // query t, key u: distance t-u, column e-1-(t-u)
+}
+
+// skewLimit is the size of a dimension from which the Neural Engine does not run an operation
+// (a variable for the tests to make skew's groups small).
+var skewLimit = 16384
+
+// skew is out (1, heads, seq, n) of x (1, heads, seq, cols): out[t, j] = x[t, j+a+b·t] (b ±1),
+// zero where that is outside x. Rows are shifted by reading them flattened with rows one longer
+// or shorter, in groups of rows whose flattening is under skewLimit: one flattening of all 128
+// rows of a prompt step would be 128 × 1152 for the cached keys and the Neural Engine would
+// leave the whole part to the GPU.
+func (m *builder) skew(x *mlpackage.Var, n, a, b int) *mlpackage.Var {
+	nh, s, cols := x.Shape[1], x.Shape[2], x.Shape[3]
+	cat := func(axis int, vs ...*mlpackage.Var) *mlpackage.Var {
+		if len(vs) == 1 {
+			return vs[0]
+		}
+		shape := append([]int(nil), vs[0].Shape...)
+		shape[axis] = 0
+		for _, v := range vs {
+			shape[axis] += v.Shape[axis]
+		}
+		return m.Op("concat", map[string]any{"values": vs, "axis": m.B.ScalarI32(int32(axis)), "interleave": m.B.ScalarBool(false)}, shape...)
+	}
+	lo, hi := a+min(0, b*(s-1)), n-1+a+max(0, b*(s-1)) // the columns read
+	left, right := max(0, -lo), max(0, hi-(cols-1))
+	var parts []*mlpackage.Var
+	if left > 0 {
+		parts = append(parts, m.zeros(1, nh, s, left))
+	}
+	parts = append(parts, x)
+	if right > 0 {
+		parts = append(parts, m.zeros(1, nh, s, right))
+	}
+	x = cat(3, parts...)
+	if s == 1 {
+		return m.slice(x, 3, a+left, a+left+n)
+	}
+	g := s // rows a group: g × (n+g) under skewLimit
+	for g*(n+g) >= skewLimit {
+		g--
+	}
+	var groups []*mlpackage.Var
+	for t0 := 0; t0 < s; t0 += g {
+		k := min(g, s-t0)
+		w := n + k - 1 // the columns the group's rows read
+		c0 := a + t0 + left
+		if b < 0 {
+			c0 = a - (t0 + k - 1) + left
+		}
+		y := m.slice(m.slice(x, 2, t0, t0+k), 3, c0, c0+w)
+		y = m.reshape(y, 1, nh, k*w)
+		if b > 0 { // out[i, j] = y[i, i+j]: rows one longer
+			y = cat(2, y, m.zeros(1, nh, k))
+			y = m.reshape(y, 1, nh, k, w+1)
+		} else { // out[i, j] = y[i, j+k-1-i]: rows one shorter from column k-1
+			y = m.slice(y, 2, k-1, k-1+k*(w-1))
+			y = m.reshape(y, 1, nh, k, w-1)
+		}
+		groups = append(groups, m.slice(y, 3, 0, n))
+	}
+	return cat(2, groups...)
 }
 
 // cachedBias is the relative position bias of the queries' relative states r (1, heads, seq, d_rel)
-// for the cached keys (1, heads, seq, keys): dist (1, 1, extent, keys), one-hot, has a 1 at row
+// for the keys cached in keys slots, from the host's distances named dist (StepInputs): one
+// one-hot (dist, Config.blockedDistances) or the two blocks of it that can be other than zero.
+//
+// one-hot: // for the cached keys (1, heads, seq, keys): dist (1, 1, extent, keys), one-hot, has a 1 at row
 // δ of a key δ positions before the step's first token (StepInputs); query t is t positions
 // later, so its bias is r_t · proj[:, t+δ]: r times proj is skewed to that (row t shifted left by
 // t, columns past extent zero) and times dist.
-func (m *builder) cachedBias(r *mlpackage.Var, name string, extent int, dist *mlpackage.Var) *mlpackage.Var {
+func (m *builder) cachedBias(r *mlpackage.Var, name string, extent int, dist string, keys int) *mlpackage.Var {
 	c := m.cfg
-	nh, s, keys := r.Shape[1], r.Shape[2], dist.Shape[3]
+	nh, s := r.Shape[1], r.Shape[2]
 	key := name + ".T"
 	proj, ok := m.consts[key]
 	if !ok {
@@ -473,17 +534,32 @@ func (m *builder) cachedBias(r *mlpackage.Var, name string, extent int, dist *ml
 	}
 	x := m.Op("linear", map[string]any{"x": r, "weight": proj}, 1, nh, s, extent)
 	if s > 1 {
-		// the rows of x padded to w and read with rows one longer: row t starts at its column t
-		w := extent + s
-		x = m.Op("concat", map[string]any{"values": []*mlpackage.Var{x, m.zeros(1, nh, s, s)}, "axis": m.B.ScalarI32(3), "interleave": m.B.ScalarBool(false)}, 1, nh, s, w)
-		x = m.reshape(x, 1, nh, s*w)
-		x = m.Op("concat", map[string]any{"values": []*mlpackage.Var{x, m.zeros(1, nh, s)}, "axis": m.B.ScalarI32(2), "interleave": m.B.ScalarBool(false)}, 1, nh, s*(w+1))
-		x = m.slice(m.reshape(x, 1, nh, s, w+1), 3, 0, extent)
+		x = m.skew(x, extent, 0, 1) // row t shifted left by t
 	}
 	x = m.reshape(x, 1, 1, nh*s, extent)
-	x = m.Op("matmul", map[string]any{"x": x, "y": dist, "transpose_x": m.B.ScalarBool(false), "transpose_y": m.B.ScalarBool(false)}, 1, 1, nh*s, keys)
-	return m.reshape(x, 1, nh, s, keys)
+	mm := func(y *mlpackage.Var, n int) *mlpackage.Var {
+		return m.Op("matmul", map[string]any{"x": x, "y": y, "transpose_x": m.B.ScalarBool(false), "transpose_y": m.B.ScalarBool(false)}, 1, 1, nh*s, n)
+	}
+	if !blockedDistances(keys, extent) {
+		return m.reshape(mm(m.Input(dist, 1, 1, extent, keys), keys), 1, nh, s, keys)
+	}
+	// the keys in blocks of extent slots: those under extent positions before the step are in the
+	// block of the slot before it (dist_a, with dist_c the one-hot of that block) and the one
+	// before (dist_b, dist_p); every other block's bias is 0
+	nb := keys / extent
+	block := func(oneHot, sel string) *mlpackage.Var {
+		y := m.reshape(mm(m.Input(dist+"_"+oneHot, 1, 1, extent, extent), extent), 1, nh*s, 1, extent)
+		return m.mul(y, m.Input(dist+"_"+sel, 1, 1, nb, 1))
+	}
+	sum := m.add(block("a", "c"), block("b", "p")) // (1, heads × seq, blocks, extent)
+	return m.reshape(sum, 1, nh, s, keys)
 }
+
+// blockedDistances reports whether a cache of keys slots takes its relative distances in two
+// blocks of extent (cachedBias): a multiple of extent, more than one block. Inkling-2-Mini's full
+// attention layers' cache of 8192 then reads 2 × 1024 × 1024 one-hot values a step, not 1024 ×
+// 8192 (33.5 MB of float32 the host made and 16.8 MB of fp16 each of the 8 layers read).
+func blockedDistances(keys, extent int) bool { return keys > extent && keys%extent == 0 }
 
 // shortConv is Inkling2LoopShortConvolution on x (1, seq, channels): the causal depthwise
 // convolution of the named weight (channels, 1, taps), its last tap on the token itself, added
