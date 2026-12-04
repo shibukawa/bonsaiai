@@ -239,7 +239,7 @@ curl -s localhost:8080/v1/embeddings -H 'Content-Type: application/json' -d '{"m
 go run ./cmd/bonsaiai-chat search -m bekko-static-embedding-v1
 ```
 
-[hotchpotch/bekko-static-embedding-v1](https://huggingface.co/hotchpotch/bekko-static-embedding-v1) (MIT) には層がありません。文の埋め込みは、文のトークン (WordPiece、20 万語彙、40 言語) ごとに表の行を引いて平均し、長さ 1 に揃えたものです。どの機械でも CPU で動かします。表はチェックポイント (`model.safetensors` 410 MB) をそのまま使い、トークナイザーは他のモデルと同じくバイナリのファイル (`tokenizer.tok`) を写して使います。`tokenizer.tok` は取得元から取り、なければ初回に `tokenizer.json` から作ります (`bonsaiai-dev sources tokenizers` で取得元に置けます)。ほかに変換するものはありません。数十トークンの文で、Ryzen AI 9 365 で 1 文 20 µs ほどです。行の足し算は amd64 では AVX2 (F16C)、arm64 では NEON を使います。検索の精度は Transformer のモデルより低めです (モデルカードの比較)。クエリと文書を区別しません (`input_type` は効きません)。
+[hotchpotch/bekko-static-embedding-v1](https://huggingface.co/hotchpotch/bekko-static-embedding-v1) (MIT) には層がありません。文の埋め込みは、文のトークン (WordPiece、20 万語彙、40 言語) ごとに表の行を引いて平均し、長さ 1 に揃えたものです。どの機械でも CPU で動かします。表はチェックポイント (`model.safetensors` 410 MB) をそのまま使い、トークナイザーは他のモデルと同じくバイナリのファイル (`tokenizer.tok`) を写して使います。`tokenizer.tok` は取得元から取り、なければ書き戻し先のない機械でも初回に `tokenizer.json` から数ミリ秒で作ります。書き戻す取得元があればそこにも置きます (`bonsaiai-dev sources tokenizers` で前もって置けます)。ほかに変換するものはありません。数十トークンの文で、Ryzen AI 9 365 で 1 文 20 µs ほどです。行の足し算は amd64 では AVX2 (F16C)、arm64 では NEON を使います。検索の精度は Transformer のモデルより低めです (モデルカードの比較)。クエリと文書を区別しません (`input_type` は効きません)。
 
 - 埋め込みは Sentence Transformers の出力 (`normalize_embeddings=True`) とコサイン 0.9999999 以上で一致し、トークンは tokenizers ライブラリとすべてのコードポイントで一致します (`tools/ref/static_embed_golden.py`)
 - 埋め込みは 1024 次元です。このモデルを拡張する自分の定義で `settings: {dim: "512"}` (256、128、64、32 も可) を指定すると、先頭の次元だけを使います。モデルはこの次元数でも学習されています (Matryoshka)。索引は小さくなり、検索の精度は少し下がります
