@@ -165,7 +165,11 @@ class Hyper(iron.Graph):
         down = Linear(N * D, sum(self.runs), False, precision=c.precision)
         down._bound = True
         down.weight = iron.param(np.ascontiguousarray(np.concatenate(rows)).astype(bfloat16))
-        self.down, self.up = down, self.input_mix_weight_up
+        # the up projection's rows in HcUpMix's order (iron_hc.up_order): a decode step's mix of a
+        # column's streams in the column that computes them
+        up = self.input_mix_weight_up
+        up.weight = iron.param(np.ascontiguousarray(_weight(up)[iron_hc.up_order(D, N)]).astype(bfloat16))
+        self.down, self.up = down, up
         self.hc_norm = self.input_mix_weight_down = self.input_mix_weight_up = self.block_inject_weight = None
 
     def body(self, h):
@@ -181,8 +185,19 @@ class Hyper(iron.Graph):
             a, g = self.down.split(hn, *self.runs)
         else:
             a = self.down(hn)
+        if hn.shape[0] == 1 and self._q8(self.up.weight):
+            # silu, the up projection and the mix in one operator (HcUpMix)
+            return iron_hc.upmix(a, self.up.weight, hn, c.hc_count), g
         u = self.up(iron_silu.silu(a))
-        return iron_hc.mix(u, hn, c.hc_count), g
+        return iron_hc.mix(u, hn, c.hc_count, permuted=True), g
+
+    @staticmethod
+    def _q8(w) -> bool:
+        """Whether w is a q8 weight of iron_q4.q_param (install's attn format), which HcUpMix reads."""
+        import iron_q4
+
+        entry = iron_q4._Q4.get(id(w))
+        return entry is not None and entry[0] is w and entry[3] == "q8"
 
 
 class Ple(iron.Graph):
@@ -214,14 +229,21 @@ class Ple(iron.Graph):
         self.conv._bound = True
         self.conv.weight = iron.param(np.ascontiguousarray(taps))
         self.conv.taps = iron.param(np.ascontiguousarray(taps.reshape(N * D, T).T))
+        # the key and the value read the same rows: one projection (a decode step's one GEMV, cut)
+        kv = Linear(c.ple_embed_dim, N * D + D, False, precision=c.precision)
+        kv._bound = True
+        kv.weight = iron.param(np.ascontiguousarray(np.concatenate(
+            [_weight(self.key_proj), _weight(self.value_proj)])).astype(bfloat16))
+        self.kv, self.runs = kv, (N * D, D)
         self.norm_key = self.norm_query = self.norm_conv = self.conv1d = None
+        self.key_proj = self.value_proj = None
 
     def body(self, h, rows, call):
         """h plus the n-gram embedding of ``rows`` (the call's rows of the table, (rows, P))."""
         c = self.config
         N, eps = c.hc_count, c.eps
-        key = iron_hc.norm(self.key_proj(rows), self.nk, eps, N)
-        val = self.value_proj(rows)
+        key, val = self.kv.split(rows, *self.runs)
+        key = iron_hc.norm(key, self.nk, eps, N)
         gates = iron_hc.gate(key, iron_hc.norm(h, self.nq, eps, N), N)
         gv = iron_hc.scale(val, gates, N, raw=True)
         s = iron_silu.silu(self.conv(iron_hc.norm(gv, self.nc, eps, N), call))
@@ -382,8 +404,7 @@ class Qwen4Moe(Qwen35Moe):
         for layer in self.layers:
             hypers += [layer.attn_hyper_connection, layer.mlp_hyper_connection]
             if layer.ple is not None:
-                q(layer.ple.key_proj)
-                q(layer.ple.value_proj)
+                q(layer.ple.kv)
         for h in hypers:
             q(h.down)
             q(h.up)

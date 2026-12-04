@@ -441,13 +441,29 @@ the MXFP4 table), through `ironlm`.
     its first token the NPU's (as does a reference on the export's q4 / q8 weights, `--quant`): this
     model's streams held in bf16 drift that much (the release is bf16 too). Qwen3.6 was at
     0.989-0.995.
-- **Fused decode** (`HcInjectNorm`, `kernels/hc.cc`'s `hc_inject_norm`): the decode step is decided
-  by its operators' count (about 0.14 ms each; `iron_hc`'s graph of 6 operators runs in 0.86 ms).
-  The injection (HcScale), the add and the next norm (HcNorm) are one operator, a core a stream: the
+- **Fused decode** (`HcInjectNorm`, `kernels/hc.cc`'s `hc_inject_norm`): the injection (HcScale),
+  the add and the next norm (HcNorm) are one operator, a core a stream: the
   mixer's injection with the MLP's norm, the MLP's with the next layer's norm (not before the n-gram
   layer) or the final mixer's, the first streams with layer 0's norm. 4 operators fewer a layer; a
   prompt chunk keeps them apart. The same layers' A commands: 3.74 / 6.48 / 3.67 / 3.23 → 3.44 /
   6.25 / 3.24 / 2.77 ms (about 9 %).
+- **`HcUpMix`** (`kernels/hc.cc`'s `hc_upmix_*`): the mixing gate's silu, up projection (q8) and HcMix
+  as one operator. The up projection's rows are permuted (`iron_hc.up_order`) so that column c's
+  1024 outputs are the 4 streams' 256 channels it mixes; the core runs `q8_mv.cc`'s calls a column
+  block at a time and adds σ(u)·hn in float as they come (`iron_q4` unchanged). A prompt chunk's
+  HcMix reads the permuted u (`permuted`). The same 4-layer checkpoint's A commands: 3.47 / 6.10 /
+  3.35 / 3.00 → 3.21 / 5.84 / 3.03 / 2.56 ms (about 0.3 ms a layer). The export of every expert:
+  decode 161-164 → 150-153 ms (6.2 → 6.6 tokens/s), the same logits.
+- The n-gram embedding's key and value projections as one (they read the same rows; a decode step
+  cuts one GEMV).
+- Measured: an operator's cost is not its count alone. Five copies of one operator in one design add
+  per copy: HcNorm 10 µs, SiLUF32 (256) 8 µs, HcMix 25 µs, the q8 GEMV (down 320 × 8192) 75 µs, (up
+  8192 × 256) 48 µs, SigmoidAsSilu (4096) 88 µs. The configuration of switching to another operator
+  is not in these.
+- A prompt chunk's n-gram rows are computed by 8 goroutines (`contextReaders`): a token's 16 random
+  reads of the table were page faults in turn where the page cache did not hold them. A 256-token
+  chunk: 4.37-4.40 → 4.09-4.12 s with the table out of the page cache, 4.01-4.06 s with it in
+  (the same).
 - The export of every expert (fused): 30.4 min, 55 GB of RSS at most, about 56 GB of free disk with
   the banks' temporary files (32 GB ran short at the end). Decode 160 ms (6.2 tokens/s), a 16-token
   prompt in 2.2 s. The same cosines against the float32 reference as unfused (the prompt's 0.96254,
@@ -457,9 +473,23 @@ the MXFP4 table), through `ironlm`.
     (`~/go/bin/bonsaiaid serve`) does not know Qwen4 and refuses with "needs Like, or Kind and From";
     one of this branch (another socket, `BONSAIAI_DAEMON_SOCKET`) runs it.
 - Not yet: the export of 128 places and its speed, `--verify` (checking drafts, refused for now),
-  fusing a prompt chunk's operators.
+  fusing a prompt chunk's operators, fusing the n-gram convolution (IRON's CausalConv1d of 10 taps;
+  layer 1 alone, 2 % at most).
 
 ## Not adopted
+
+- Qwen4 on AMD: SigmoidAsSilu as an epilogue of the Gated DeltaNet projection's GEMV (`GemvGate`, an
+  operator fewer): a GDN layer's A command 0.15 ms slower (3.21 → 3.35 ms). The 12800 × 2048 GEMV
+  went 520 → 778 µs: the Newton steps run in turn in the GEMV's 8 cores, slower than an operator of
+  their own (88 µs).
+- Qwen4 on AMD: the gated residual's down projection in q4 (about 2 ms a token): the reference with
+  that projection alone quantized is at cosine 0.9876 of float32 in q8, 0.9760 in q4 (twice the
+  error), and this model is sensitive to rounding (its streams in bf16 alone change the first
+  token). The up projection's 256 in-features cannot be q4 (multiples of 512).
+- Qwen4 on AMD: writing the n-gram rows during layer 0 of a decode step: the first command reads
+  them (`Copy`), and it would pay only where the page cache lacks a token's 16 rows.
+- Qwen4 on AMD with places: guessing the next layer's experts on the host (`--host-route`): the
+  router reads the gated residual's mix, which on the host is about 4.7M weights a layer.
 
 - lut6 for Qwen3.5-0.8B / 4B, lut4 for any Qwen3.5: accuracy (see Formats).
 - lut6 for Qwen3: KL 0.24 / 0.31.

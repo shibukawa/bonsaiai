@@ -87,8 +87,9 @@ def _common(name: str, flags: list[str]) -> dict:
 
 
 @functools.cache
-def mix_operator(n: int = COLUMNS, streams: int = STREAMS):
-    """``out = HcMix(u, hn)``: (rows, streams D) twice to (rows, D), over ``n`` columns."""
+def mix_operator(n: int = COLUMNS, streams: int = STREAMS, permuted: bool = False):
+    """``out = HcMix(u, hn)``: (rows, streams D) twice to (rows, D), over ``n`` columns. With
+    ``permuted`` u's channels are in up_order's (column c's streams' parts side by side)."""
     from aie.helpers.taplib import TensorAccessPattern as TAP
     from aie.iron import In, ObjectFifo, Out, Worker
     from aie.iron.controlflow import range_
@@ -107,6 +108,7 @@ def mix_operator(n: int = COLUMNS, streams: int = STREAMS):
         part: int = param(derive=lambda op: op.dim // n, array=True)
         parts: int = param(derive=lambda op: streams * (op.dim // n), repr=False)
         wide: int = param(derive=lambda op: streams * op.dim, repr=False)
+        order: str = param(default="permuted" if permuted else "streams", init=False, array=True)
 
         u = In(rows, wide, obj_shape=(parts,), per=(columns,))
         hn = In(rows, wide, obj_shape=(parts,), per=(columns,))
@@ -148,7 +150,8 @@ def mix_operator(n: int = COLUMNS, streams: int = STREAMS):
             W = streams * D
             for c in range(n):
                 tap = TAP((R, W), c * S, [R, streams, S], [W, D, 1])
-                self.u.fill(tap, lane=c, managed=False)
+                self.u.fill(TAP((R, W), c * streams * S, [R, streams * S], [W, 1]) if permuted else tap,
+                            lane=c, managed=False)
                 self.hn.fill(tap, lane=c, managed=False)
             drains = [self.out.drain(TAP((R, D), c * S, [R, S], [D, 1]), lane=c, wait=True, managed=False)
                       for c in range(n)]
@@ -159,12 +162,161 @@ def mix_operator(n: int = COLUMNS, streams: int = STREAMS):
             return 8 * self.rows * streams * self.dim
 
         def reference(self, u, hn):
+            if permuted:
+                u = np.asarray(u)[:, up_order(self.dim, streams, n).argsort()]
             return mix_reference(u, hn, streams)
 
         def tolerance(self) -> Tolerance:
             return Tolerance.relative(0.01, 1e-3, note="exp_f32 and a float inverse, sums in float32")
 
     return HcMix
+
+
+def up_order(dim: int, streams: int = STREAMS, n: int = COLUMNS) -> np.ndarray:
+    """The rows of the mixing gate's up projection (streams dim out) in HcUpMix's order: column c's
+    1/n of the rows are each stream's channels c dim/n on, so that a column's outputs are the parts
+    of the streams it mixes. Row i of the permuted weight is row up_order[i] of the checkpoint's."""
+    S = dim // n
+    return np.array([s * dim + c * S + j for c in range(n) for s in range(streams) for j in range(S)])
+
+
+@functools.cache
+def upmix_operator(n: int = COLUMNS, streams: int = STREAMS):
+    """``out = HcUpMix(W, a, hn)``: a decode step's mixing gate after its down projection, in one
+    operator: silu(a), the up projection (W, q8 blocks of the weight in up_order's rows: iron_q4's
+    q_param of it) and HcMix, which as SiLUF32, QGEMV and HcMix are three (each a configuration of
+    the array, about 0.1 to 0.2 ms of a decode step; 81 a token). Column c's core holds a, its streams'
+    parts of hn and their sums, and runs iron_q4's q8 GEMV calls (kernels/q8_mv.cc) a column block at
+    a time, mixing each block's 64 outputs as they come (kernels/hc.cc's hc_upmix_*)."""
+    import aie.dialects.index as index
+    from aie.dialects.aie import T
+    from aie.helpers.taplib import TensorAccessPattern as TAP
+    from aie.iron import Buffer, In, ObjectFifo, Out, Worker
+    from aie.iron.controlflow import range_
+    from aie.iron.kernel import ExternalFunction
+    from aie.utils.compile.jit.params import param
+    from aie.utils.verify import Tolerance
+
+    import iron_q4
+    from iron.common import Built, Operator
+
+    B = iron_q4.FORMATS["q8"]
+
+    class HcUpMix(Operator):
+        """``out = HcUpMix(W, a, hn)``: mean_k sigmoid(up(silu(a))_k) hn_k, one row (upmix_operator)."""
+
+        K: int = param(array=True)
+        dim: int = param(array=True)
+        columns: int = param(default=n, init=False, array=True)
+        blocks: int = param(derive=lambda op: streams * op.dim // iron_q4.CB * 2 * (op.K // iron_q4.K_TILE),
+                            array=True)
+        block_bytes: int = param(derive=lambda op: B, array=True)
+        part: int = param(derive=lambda op: op.dim // n, array=True)
+        xw: int = param(derive=lambda op: op.K + streams * (op.dim // n), repr=False)
+        wide: int = param(derive=lambda op: streams * op.dim, repr=False)
+
+        W = In(blocks, block_bytes, dtype=np.uint8, obj_shape=(1, block_bytes), per=(columns,))
+        a = In(K, obj_shape=(xw,), per=(columns,))
+        hn = In(1, wide, obj_shape=(xw,), per=(columns,))  # on a's channel, after it
+        out = Out(1, dim, obj_shape=(part,), per=(columns,))
+
+        def validate(self):
+            if self.K != iron_q4.K_TILE or self.dim % (n * iron_q4.CB):
+                raise ValueError(f"HcUpMix: K {self.K} (one tile of {iron_q4.K_TILE}), {self.dim} channels "
+                                 f"over {n} columns of whole column blocks")
+
+        def build(self) -> Built:
+            K, S = self.K, self.part
+            cbs = streams * S // iron_q4.CB
+            begin, block, end = iron_q4._kernels("q8", K, iron_q4.CB)
+            x_t = np.ndarray[(self.xw,), np.dtype[bfloat16]]
+            xs_t = np.ndarray[(K,), np.dtype[bfloat16]]
+            y_t = np.ndarray[(iron_q4.CB,), np.dtype[bfloat16]]
+            m_t = np.ndarray[(S,), np.dtype[np.float32]]
+            o_t = np.ndarray[(S,), np.dtype[bfloat16]]
+            common = _common("upmix", [f"-DHC_S={S}", f"-DHC_N={streams}", f"-DHC_KIN={K}"])
+            silu = ExternalFunction("hc_upmix_silu", arg_types=[x_t, xs_t, m_t], **common)
+            mixb = ExternalFunction("hc_upmix_block", arg_types=[y_t, x_t, m_t, np.int32], **common)
+            mixe = ExternalFunction("hc_upmix_end", arg_types=[m_t, o_t], **common)
+            blk_t = np.ndarray[(B,), np.dtype[np.uint8]]
+            wf = [ObjectFifo(self.W.obj_type, depth=2) for _ in range(n)]
+            xf = [ObjectFifo(x_t, depth=1) for _ in range(n)]
+            of = [ObjectFifo(o_t, depth=1) for _ in range(n)]
+            bufs = [dict(xs=Buffer(xs_t), sums=Buffer(np.ndarray[(K // iron_q4.GROUP,), np.dtype[bfloat16]]),
+                         acc=Buffer(np.ndarray[(iron_q4.CB,), np.dtype[np.float32]]), y=Buffer(y_t), m=Buffer(m_t))
+                    for _ in range(n)]
+
+            def core(w_f, x_f, o_f, xs, sums, acc, y, m, begin, block, end, silu, mixb, mixe):
+                x = x_f.acquire(1)
+                silu(x, xs, m)
+                begin(xs, sums, acc)
+                for cb in range_(cbs):
+                    for h in range(2):
+                        w = w_f.acquire(1)
+                        block(w, xs, sums, acc, 0, h)
+                        w_f.release(1)
+                    end(acc, y)
+                    mixb(y, x, m, index.casts(T.i32(), cb))
+                o = o_f.acquire(1)
+                mixe(m, o)
+                o_f.release(1)
+                x_f.release(1)
+
+            workers = [Worker(core, [wf[c].cons(), xf[c].cons(), of[c].prod(), bufs[c]["xs"], bufs[c]["sums"],
+                                     bufs[c]["acc"], bufs[c]["y"], bufs[c]["m"], begin, block, end, silu, mixb, mixe])
+                       for c in range(n)]
+            self.W.bind([f.prod() for f in wf])
+            self.a.bind([f.prod() for f in xf])
+            self.hn.bind([f.prod() for f in xf])
+            self.out.bind([f.cons() for f in of])
+            return Built(workers, [])
+
+        def sequence(self, rt):
+            K, D, S = self.K, self.dim, self.part
+            W = streams * D
+            for lane, tap, _, _ in self.W.transfers():
+                self.W.fill(tap, lane=lane, managed=False)
+            for c in range(n):
+                self.a.fill(TAP((K,), 0, [K], [1]), lane=c, managed=False)
+                self.hn.fill(TAP((1, W), c * S, [streams, S], [D, 1]), lane=c, managed=False)
+            drains = [self.out.drain(TAP((1, D), c * S, [S], [1]), lane=c, wait=True, managed=False)
+                      for c in range(n)]
+            for d in drains:
+                d.await_()
+
+        def ops(self) -> int:
+            return 2 * streams * self.dim * self.K
+
+        def reference(self, W, a, hn):
+            w = iron_q4.dequantize_fmt(W, streams * self.dim, self.K, "q8")
+            x = np.asarray(silu_ref(a), np.float64).reshape(-1)
+            u = bf16(w.astype(np.float64) @ x)[up_order(self.dim, streams, n).argsort()]
+            return mix_reference(u.reshape(1, -1), hn, streams)
+
+        def tolerance(self) -> Tolerance:
+            return Tolerance.relative(0.05, 1e-2, note="the q8 GEMV's partial sums narrowed to bf16, then the mix")
+
+    return HcUpMix
+
+
+def silu_ref(x):
+    """silu in float64, rounded to bf16 (SiLUF32's)."""
+    x = np.asarray(x, np.float64)
+    return bf16(x * _sigmoid(x))
+
+
+def upmix(a, W, hn, streams: int = STREAMS):
+    """A decode step's mix: mean_k sigmoid(up(silu(a))_k) hn_k, W the up projection's q8 blocks in
+    up_order's rows (iron_q4.q_param of the permuted weight), a (1, K), hn (1, streams D): (1, D)."""
+    D = hn.shape[-1] // streams
+    return upmix_operator(COLUMNS, streams).step(W.reshape(-1, upmix_block_bytes()), a.reshape(a.shape[-1]),
+                                                 hn.reshape(1, streams * D), K=a.shape[-1], dim=D)
+
+
+def upmix_block_bytes() -> int:
+    import iron_q4
+
+    return iron_q4.FORMATS["q8"]
 
 
 @functools.cache
@@ -566,10 +718,11 @@ def sigmoid_as_silu(z):
     return sigmoid_silu_operator().step(z)
 
 
-def mix(u, hn, streams: int = STREAMS):
-    """``sum_k sigmoid(u_k) hn_k / streams`` of (rows, streams D) handles: (rows, D)."""
+def mix(u, hn, streams: int = STREAMS, permuted: bool = False):
+    """``sum_k sigmoid(u_k) hn_k / streams`` of (rows, streams D) handles: (rows, D); with
+    ``permuted`` u's channels in up_order's."""
     R, W = u.shape
-    return mix_operator(COLUMNS, streams).step(u, hn, dim=W // streams)
+    return mix_operator(COLUMNS, streams, permuted).step(u, hn, dim=W // streams)
 
 
 def scale(o, g, streams: int = STREAMS, raw: bool = False):
@@ -628,6 +781,35 @@ def _check(args) -> int:
     return 0
 
 
+def _check_upmix(args) -> int:
+    """HcUpMix on random weights (q8, rows in up_order's) against HcMix of SiLU and the GEMV in numpy."""
+    import iron
+    import iron_q4
+    from iron_graph import bind_device, export_graph, write_check
+
+    bind_device("npu2", 8)
+    D, N, K = args.dim, STREAMS, 256
+    rng = np.random.default_rng(5)
+    w = (rng.standard_normal((N * D, K)) * (2 / np.sqrt(K))).astype(np.float32)
+    q = iron.param(iron_q4.quantize8(w[up_order(D)]).reshape(-1))
+
+    class Graph(iron.Graph):
+        def body(self, a, hn):
+            return upmix(a, q, hn)
+
+        def reference(self, a, hn):
+            return upmix_operator(COLUMNS, N)(K=K, dim=D).reference(np.asarray(q), a, hn)
+
+    g = Graph()
+    cg = g.compile(a=(1, K), hn=(1, N * D))
+    m = export_graph(cg, args.out, "upmix", dict(dim=D))
+    print(cg.plan.report("upmix"))
+    write_check(g, m, args.out, dict(a=bf16(rng.standard_normal((1, K)) * 3),
+                                     hn=bf16(rng.standard_normal((1, N * D)) * 2)), None)
+    print(f"{args.out}: HcUpMix of {N} x {D}")
+    return 0
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -635,7 +817,11 @@ def main(argv=None) -> int:
     c.add_argument("out", type=Path)
     c.add_argument("--rows", type=int, default=1)
     c.add_argument("--dim", type=int, default=2048)
-    return _check(ap.parse_args(argv))
+    u = sub.add_parser("upmix", help="export a graph of one HcUpMix and its check")
+    u.add_argument("out", type=Path)
+    u.add_argument("--dim", type=int, default=2048)
+    a = ap.parse_args(argv)
+    return _check_upmix(a) if a.cmd == "upmix" else _check(a)
 
 
 if __name__ == "__main__":

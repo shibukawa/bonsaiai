@@ -1,12 +1,14 @@
 package iron
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/shibukawa/bonsaiai/internal/llm"
+	"github.com/shibukawa/bonsaiai/internal/syncx"
 )
 
 // ContextRowsBuffer is the device buffer of a call's rows the host computes per token from the
@@ -103,16 +105,40 @@ func (m *Model) fillContextRows(ids []int32, start int) error {
 	buf := m.buffer(m.decode, t.arg)
 	dst := buf.Bytes()[t.off:]
 	rb := 2 * t.width
-	for r := range ids {
+	write := func(r int, row []float32) ([]float32, error) {
 		p := start + r
-		t.row = t.rows.Row(t.row[:0], m.history[max(0, p+1-contextBack):p+1])
-		if len(t.row) != t.width {
-			return fmt.Errorf("iron: a row of %d values, the buffer's of %d", len(t.row), t.width)
+		row = t.rows.Row(row[:0], m.history[max(0, p+1-contextBack):p+1])
+		if len(row) != t.width {
+			return row, fmt.Errorf("iron: a row of %d values, the buffer's of %d", len(row), t.width)
 		}
 		d := dst[r*rb : (r+1)*rb]
-		for j, v := range t.row {
+		for j, v := range row {
 			binary.LittleEndian.PutUint16(d[2*j:], bf16(v))
+		}
+		return row, nil
+	}
+	if len(ids) == 1 {
+		var err error
+		if t.row, err = write(0, t.row); err != nil {
+			return err
+		}
+	} else {
+		// a prompt chunk's rows in parallel: a token's 16 rows are random reads of the mapped table,
+		// page faults from the disk where the page cache does not hold them
+		idx := make([]int, len(ids))
+		for i := range idx {
+			idx[i] = i
+		}
+		err := syncx.ForEachAll(context.Background(), contextReaders, idx, func(_ context.Context, r int) error {
+			_, err := write(r, make([]float32, 0, t.width))
+			return err
+		})
+		if err != nil {
+			return err
 		}
 	}
 	return buf.SyncToDevice(t.off, len(ids)*rb)
 }
+
+// contextReaders is the goroutines that compute a prompt chunk's rows of ContextRowsBuffer.
+const contextReaders = 8

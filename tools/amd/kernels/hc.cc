@@ -140,6 +140,52 @@ void HC_FN(const bfloat16 *restrict rg, const bfloat16 *restrict og, bfloat16 *r
 }
 #endif
 
+#ifdef HC_KIN
+// A decode step's mixing gate after its down projection, a column's part (iron_hc's HcUpMix): x is
+// the down projection's output a (HC_KIN) then the column's normed streams hn (HC_N parts of HC_S);
+// the up projection's rows are permuted so that the column's column blocks of 64 are stream
+// cb / (HC_S / 64)'s channels (cb % (HC_S / 64)) * 64 on, which q8_mv's calls give one at a time.
+//   hc_upmix_silu   xs = silu(a): the up projection's input (silu_f32.cc's: float32, rounded once)
+//   hc_upmix_block  m += sigmoid(u) hn of column block cb (u: its 64 outputs)
+//   hc_upmix_end    out = m / HC_N, rounded once; m zeroed
+void hc_upmix_silu(const bfloat16 *restrict x, bfloat16 *restrict xs, float *restrict m) {
+  const aie::rounding_mode saved = aie::swap_rounding(aie::rounding_mode::conv_even);
+  for (int i = 0; i < HC_KIN; i += VL) {
+    const bf_t v = aie::load_v<VL>(x + i);
+    const Limbs<VL> s = bf16_limbs(acc_t(sigmoid_bf(v)));
+    aie::store_v(xs + i, mul_limbs(s, v).to_vector<bfloat16>());
+  }
+  for (int i = 0; i < HS; i += VL)
+    aie::store_v(m + i, aie::zeros<float, VL>());
+  aie::set_rounding(saved);
+}
+
+void hc_upmix_block(const bfloat16 *restrict u, const bfloat16 *restrict x, float *restrict m,
+                    int32_t cb) {
+  const aie::rounding_mode saved = aie::swap_rounding(aie::rounding_mode::conv_even);
+  constexpr int per = HS / 64;
+  const int s = cb / per, off = (cb % per) * 64;
+  const bfloat16 *hn = x + HC_KIN + s * HS + off;
+  for (int i = 0; i < 64; i += VL) {
+    const bf_t h = aie::load_v<VL>(hn + i);
+    const Limbs<VL> g = bf16_limbs(acc_t(sigmoid_bf(aie::load_v<VL>(u + i))));
+    const acc_t prev(aie::load_v<VL>(m + off + i));
+    aie::store_v(m + off + i, aie::mac(aie::mac(aie::mac(prev, g.lo, h), g.mid, h), g.hi, h).to_vector<float>());
+  }
+  aie::set_rounding(saved);
+}
+
+void hc_upmix_end(float *restrict m, bfloat16 *restrict out) {
+  const aie::rounding_mode saved = aie::swap_rounding(aie::rounding_mode::conv_even);
+  for (int i = 0; i < HS; i += VL) {
+    aie::store_v(out + i, aie::mul(aie::load_v<VL>(m + i), aie::broadcast<float, VL>(1.0f / HN))
+                              .to_vector<bfloat16>());
+    aie::store_v(m + i, aie::zeros<float, VL>());
+  }
+  aie::set_rounding(saved);
+}
+#endif
+
 #if defined(HC_D) && defined(HC_RSQRT_D)
 // key, q: HC_N streams of HC_D (normed, with their weights); out: HC_G, the first HC_N the gates,
 // the rest zeros.
