@@ -605,14 +605,19 @@ models:
       convert: {format: int8}
   plamo-3-translate-8b:
     qualcomm:
-      # the HTP's integer path and no drafts (2026-12-05): 8.1 tokens/s (an M3 10 to 11, an M2 9
-      # to 10); 225 linears calibrated in 1 h 7 min on the CPU. One program, as models.yaml's
-      # prefill: off says: its prompt program of 128 tokens does not compile on the integer path
-      # (4096 × 4096 linears from 16 rows need 9 MiB of a VTCM of 8) and, compiled on fp16
-      # activations, does not load beside the other (QnnContext_createFromBinary MEM_ALLOC: the
-      # HTP keeps each program's 8 GB of weights). Its KL against fp16 not measured (int8 a row is
-      # finer than the 4 bit tables Apple's runs). No version: packages not shared yet (v0-HASH)
-      convert: {format: int8, draft: 1}
+      # the HTP's integer path (2026-12-05); 225 linears calibrated in 1 h 7 min on the CPU. One
+      # program, as models.yaml's prefill: off says: a prompt program does not fit beside it
+      # (its 128 tokens' 4096 × 4096 linears need 9 MiB of a VTCM of 8 on the integer path, and
+      # compiled on fp16 activations it does not load beside the other: QnnContext_createFromBinary
+      # MEM_ALLOC, the HTP keeping each program's 8 GB of weights). So that one program reads the
+      # prompts 8 tokens a call (draft: 8, its drafts rarely right): a prompt of 279 tokens 35.0 →
+      # 6.2 s, the answer 7.6 → 5.9 tokens/s (an M3 10 to 11), the translation of the two 71 →
+      # 53 s. 12 tokens a call compiled but answered noise: the HTP fused the keys' head norm and
+      # rotation wrong at 12 rows of 4 kv heads (NaN in a row of them, right with the values
+      # made outputs); from 16 the integer path does not compile. Its KL against fp16 not
+      # measured (int8 a row is finer than the 4 bit tables Apple's runs). No version: packages
+      # not shared yet (v0-HASH)
+      convert: {format: int8, draft: 8}
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
       convert: {format: lut4, quant: kmeans-minmax}

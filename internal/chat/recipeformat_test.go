@@ -17,7 +17,8 @@ import (
 // NPU's is the recipe's qualcomm.convert for the models of LFM3, d1, gpt-oss-20b, Gemma 4 E2B and
 // PLaMo 3 Translate (int8: the HTP's integer path; gpt-oss-20b's routers fp16), else its
 // GraphNPU's (fp16), none in a recipe; the draft there is 1 (no drafts) for Gemma 4 E2B and PLaMo 3
-// Translate, the default for the others.
+// Translate 0.8B and 2B, 8 for the 8B (its one program reads the prompts 8 tokens a call), the
+// default for the others.
 func TestRecipeFormats(t *testing.T) {
 	kinds := []Kind{KindChat, KindDecision, KindEmbed, KindTranscribe, KindSpeech}
 	n := 0
@@ -43,7 +44,7 @@ func TestRecipeFormats(t *testing.T) {
 			t.Errorf("%s: %q for the Hexagon NPU, want %q", m.Name, got, want)
 		}
 		wantDraft := 8
-		if m.Name == "gemma-4-E2B-it" || strings.HasPrefix(m.Name, "plamo-3-translate-") {
+		if m.Name == "gemma-4-E2B-it" || m.Name == "plamo-3-translate-0.8b" || m.Name == "plamo-3-translate-2b" {
 			wantDraft = 1
 		}
 		if got := RecipeInt(m.Name, m.Repo, llm.BackendQNN, "draft", 8); got != wantDraft {
