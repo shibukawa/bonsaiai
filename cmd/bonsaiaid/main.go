@@ -36,6 +36,7 @@ import (
 	"time"
 
 	"github.com/alecthomas/kong"
+	"github.com/shibukawa/bonsaiai/ai"
 	"github.com/shibukawa/bonsaiai/internal/aihost"
 	"github.com/shibukawa/bonsaiai/internal/cache"
 	"github.com/shibukawa/bonsaiai/internal/daemon"
@@ -99,7 +100,12 @@ func (c *EngineCmd) Run(ctx context.Context) error {
 	e.AI = o.Handler()
 	// what the cache keeps of the engine's are the models it holds loaded, not all it ever used
 	cache.SetInUse(o.UnitInUse)
-	return e.Run(ctx, c.Socket)
+	err := e.Run(ctx, c.Socket)
+	// the models kept after their last client (ai.Linger) closed too: the Hexagon NPU's driver
+	// (HtpUsrDrv.dll) crashed in the process's exit with their graphs and shared memory still
+	// open (0xc0000005, the engine left behind after each run on a Snapdragon X2 Plus)
+	ai.EvictLingering()
+	return err
 }
 
 func idle(d *time.Duration) time.Duration {
