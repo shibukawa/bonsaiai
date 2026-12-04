@@ -19,6 +19,10 @@ import (
 // leaves what is whole, what is being written and what is not bonsaiai's.
 func TestClean(t *testing.T) {
 	t.Setenv(cache.RootEnv, t.TempDir())
+	// set once for the stores, which run at once: each waits past it (testClean)
+	stale := WritingStale
+	WritingStale = 2 * time.Second // what was written before the pause is old (WebDAV's times are to the second)
+	t.Cleanup(func() { WritingStale = stale })
 	_, s3 := fakeS3(t, "pre")
 	for _, c := range []struct {
 		name string
@@ -28,14 +32,15 @@ func TestClean(t *testing.T) {
 		{"webdav", openDAV(t, newDAV(t))},
 		{"s3", s3},
 	} {
-		t.Run(c.name, func(t *testing.T) { testClean(t, Source{Store: c.st, Writeback: true}) })
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			testClean(t, Source{Store: c.st, Writeback: true})
+		})
 	}
 }
 
 func testClean(t *testing.T, s Source) {
 	ctx := context.Background()
-	defer func(d time.Duration) { WritingStale = d }(WritingStale)
-	WritingStale = 2 * time.Second // what was written before the pause below is old (WebDAV's times are to the second)
 	put := func(key, body string) {
 		t.Helper()
 		if err := s.Store.Write(ctx, key, []byte(body)); err != nil {

@@ -12,6 +12,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/shibukawa/bonsaiai/internal/cache"
@@ -46,7 +47,14 @@ var (
 	queueWake chan struct{}
 	queueBusy sync.WaitGroup
 	resumed   sync.Once
+	// flushing counts the Flushes waiting: while one is, the worker ends as soon as it has
+	// nothing to do, rather than after queueIdle without work
+	flushing atomic.Int32
 )
+
+// queueIdle is how long the worker waits for more work once it has none, when no Flush waits
+// for it to end.
+const queueIdle = 2 * time.Second
 
 func queueDir() string { return cache.Sub("work", "queue") }
 
@@ -175,10 +183,14 @@ func worker(wakeup chan struct{}) {
 		}
 		busy := len(running) > 0
 		mu.Unlock()
+		idle := queueIdle
+		if !busy && flushing.Load() > 0 {
+			idle = 0 // a Flush waits for the end: nothing runs, so nothing is left to do
+		}
 		select {
 		case <-done:
 		case <-wakeup:
-		case <-time.After(2 * time.Second):
+		case <-time.After(idle):
 			if busy {
 				continue
 			}
@@ -193,9 +205,21 @@ func worker(wakeup chan struct{}) {
 	}
 }
 
-// Flush waits until the queue's work is done (or failed) or ctx ends.
+// Flush waits until the queue's work is done (or failed) or ctx ends. The worker ends as soon as
+// it is idle while a Flush waits.
 func Flush(ctx context.Context) {
+	flushing.Add(1)
+	defer flushing.Add(-1)
 	Resume()
+	// a worker idle in its wait looks again, and ends now that a Flush waits
+	queueMu.Lock()
+	if queueWake != nil {
+		select {
+		case queueWake <- struct{}{}:
+		default:
+		}
+	}
+	queueMu.Unlock()
 	done := make(chan struct{})
 	go func() { queueBusy.Wait(); close(done) }()
 	select {

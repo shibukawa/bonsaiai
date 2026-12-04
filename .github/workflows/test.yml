@@ -16,6 +16,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # the tests and go vet run as jobs of their own, at once on two machines
   linux:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -24,10 +25,61 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - name: vet
-        run: go vet ./...
+          cache: false
+      # the build cache, restored from the latest of the job's that main saved: setup-go's own is
+      # keyed by go.sum alone, saved once, and so as old as go.sum's last change. Packages unchanged
+      # are not built again, and their tests' results are Go's cached ones. Only a push to main
+      # saves one (its key has the commit): a pull request's would crowd main's out of the
+      # repository's 10 GB
+      - uses: actions/cache/restore@v6
+        id: cache
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-${{ runner.os }}-test-${{ hashFiles('go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-${{ runner.os }}-test-${{ hashFiles('go.sum') }}-
+            go-${{ runner.os }}-test-
       - name: test
         run: go test ./... -timeout 20m
+      - uses: actions/cache/save@v6
+        if: github.event_name == 'push' && !cancelled() && steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-${{ runner.os }}-test-${{ hashFiles('go.sum') }}-${{ github.sha }}
+
+  vet:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      # the build cache, as the tests' job's
+      - uses: actions/cache/restore@v6
+        id: cache
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-${{ runner.os }}-vet-${{ hashFiles('go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-${{ runner.os }}-vet-${{ hashFiles('go.sum') }}-
+            go-${{ runner.os }}-vet-
+      - name: vet
+        run: go vet ./...
+      - uses: actions/cache/save@v6
+        if: github.event_name == 'push' && !cancelled() && steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-${{ runner.os }}-vet-${{ hashFiles('go.sum') }}-${{ github.sha }}
 
   build:
     runs-on: ubuntu-latest
@@ -41,6 +93,18 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+          cache: false
+      # the build cache, as the tests' job's
+      - uses: actions/cache/restore@v6
+        id: cache
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-${{ runner.os }}-build-${{ matrix.target }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-${{ runner.os }}-build-${{ matrix.target }}-${{ hashFiles('go.sum') }}-
+            go-${{ runner.os }}-build-${{ matrix.target }}-
       - name: vet ${{ matrix.target }}
         # internal/qnn/qnnhtp reads QnnHtp.dll's image by its addresses (memory Go does not
         # manage): unsafeptr's uintptr -> unsafe.Pointer is what it means there
@@ -50,3 +114,10 @@ jobs:
           go vet -unsafeptr=false ./internal/qnn/qnnhtp
         env:
           TARGET: ${{ matrix.target }}
+      - uses: actions/cache/save@v6
+        if: github.event_name == 'push' && !cancelled() && steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-${{ runner.os }}-build-${{ matrix.target }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
