@@ -56,6 +56,15 @@ type Model struct {
 
 	// embedRow is the row StepRow gives the decode step in place of a token's (EmbedTable's)
 	embedRow []byte
+	// ctxRows computes the rows of ContextRowsBuffer (SetContextRows), or nil; history is the
+	// tokens of the positions as the calls ran them, those before known known
+	ctxRows *contextTable
+	history []int32
+	known   int
+	// History, where set, gives the tokens of the sequence from position 0 (the chat engine's,
+	// fed so far), for the rows of ContextRowsBuffer when the model does not know them: after
+	// rows were imported (ImportRows).
+	History func() []int32
 
 	// usage counts the experts each layer runs (CountExperts, usage.go), or nil; routes are
 	// the decode step's words that name them
@@ -438,6 +447,7 @@ func readInto(path string, dst []byte) error {
 // Close releases the device memory and the host tables.
 func (m *Model) Close() error {
 	m.closeHostTables()
+	m.closeContextRows()
 	if m.pool != nil {
 		if experts.DebugTime() {
 			p := m.pool
@@ -617,6 +627,9 @@ func (m *Model) Step(ctx context.Context, token int32, position int) ([]float32,
 		return nil, err
 	}
 	if err := m.fillHostTables([]int32{token}); err != nil {
+		return nil, err
+	}
+	if err := m.fillContextRows([]int32{token}, position); err != nil {
 		return nil, err
 	}
 	if v.steps != nil {
@@ -931,6 +944,9 @@ func (m *Model) chunkOn(ctx context.Context, v *version, ids []int32, start int,
 		return nil, err
 	}
 	if err := m.fillHostTables(ids); err != nil {
+		return nil, err
+	}
+	if err := m.fillContextRows(ids, start); err != nil {
 		return nil, err
 	}
 	if m.ChunkStart != nil {

@@ -330,6 +330,34 @@ models:
       - [0, 22, 27, 30, 71, 79, 84, 92, 97, 103, 119, 120, 148, 151, 180, 191, 209, 215]  # layer 38
       - [2, 10, 16, 22, 23, 36, 38, 44, 62, 69, 77, 78, 92, 110, 122, 129, 145, 154, 158, 162, 189, 190, 197, 213, 235, 238, 242, 243, 248]  # layer 39
     about: "Qwen's Qwen3.6-35B-A3B, a mixture of experts (35B, 3B active): on AMD's NPU, 8.5 tokens/s with every expert in its memory (from 48 GB; on 16 GB 32 of each layer's 256, the others read from the disk when chosen, 128 from 24 GB), its experts and head at 4 bits and mixers at 8; on a Mac with Core AI, the experts run on the CPU in 4 bit MXFP4 (17 GB, derived from the release), kept in the page cache as far as memory allows and read from disk as the tokens choose them, with Gated DeltaNet and attention in 8 bit tables and the output layer in 6 bit ones; it reasons first"
+  Qwen4-35B-A3B:
+    # a mixture of experts (qwen4_moe: Qwen3.6's 256 experts of 2048 x 512, 8 a token, and a
+    # shared one, with 4 residual streams, an n-gram embedding of 160M rows at layer 1 and a
+    # sparse attention; 35B, 3B active; docs/design/llm-qwen.md). To replace Qwen3.6-35B-A3B.
+    # Apple Core AI: as Qwen3.6, the experts on the CPU in MXFP4 from a checkpoint derived from the
+    # release (bonsaiai-dev mxfp4), and the n-gram table in 4 bit MXFP4 rows beside it (10.9 GB,
+    # mapped). The programs up to 2051 tokens of context (past them the indexer is needed).
+    # Not measured yet: memory is an estimate, Qwen3.6's on Apple (3.2 GB) and the weights the
+    # gated residual and the n-gram embedding add (about 0.4 GB in lut8); the page cache's share of
+    # the experts and of the n-gram table is not counted, as Qwen3.6's experts are not
+    # AMD (tools/amd/iron_qwen4.py, docs/design/llm-qwen.md): Qwen3.6's export with the gated
+    # residual (its projections in q8, about 0.4 GB more) and the n-gram rows the host writes
+    # before each call from its table (mapped, not pinned); 32 places a layer on 16 GB, 128 on 24
+    # GB, every expert from 48 GB. Its memory an estimate too: Qwen3.6's and those weights
+    develop: true
+    machine: 16
+    memory: {amd: 8.6, apple: 3.6}
+    variants:
+      24: {memory: {amd: 17.6, apple: 3.6}}
+      48: {memory: {amd: 26.7, apple: 3.6}}
+    family: qwen4
+    tag: 35b-a3b
+    kind: chat
+    from: hf:Qwen/Qwen4-35B-A3B
+    license: {id: apache-2.0, url: "https://huggingface.co/Qwen/Qwen4-35B-A3B/blob/main/LICENSE", class: open}
+    features: [tools, thinking]
+    context: 2048
+    about: "Qwen's Qwen4-35B-A3B, a mixture of experts (35B, 3B active) with an n-gram embedding: in development, on a Mac with Core AI its experts on the CPU in 4 bit MXFP4 and its n-gram table in 4 bits mapped from the disk; it reasons first, at the effort asked (reasoning_effort: low, high, xhigh)"
   plamo-3-translate-8b:
     # the 2B's structure in 8B (hidden 4096, 32 layers, 4 key and value heads). Apple: 4 bit
     # tables (the architecture's Format for the 8B), 3.81 GiB on the Neural Engine and the

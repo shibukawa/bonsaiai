@@ -565,6 +565,29 @@ models:
       # the routers in fp16. Half the fp16 weights (4.5 GB of the two programs): the HTP maps
       # them where fp16 was at the edge of what it maps. No version: its packages are not made yet
       convert: {format: int8, format_for: [mlp.router=fp16]}
+  Qwen4-35B-A3B:
+    apple:
+      # the weights' formats and the tables' fitting: Qwen3.6-35B-A3B's
+      convert: {format: lut8, quant: kmeans-minmax, format_for: ["lm_head=lut6r"]}
+      version: 1
+      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", internal/chat/model.go, internal/llm/qwen4, "!internal/llm/qwen4/ngram.go", "!internal/llm/qwen4/ngramtable.go", "!internal/llm/qwen4/advise_unix.go", "!internal/llm/qwen4/advise_other.go", "!internal/llm/qwen4/derive.go", internal/mxfp4/encode.go, internal/llm/experts, "!internal/llm/experts/host.go", "!internal/llm/experts/prefill.go", "!internal/llm/experts/placement.go", "!internal/llm/experts/debug.go", "!internal/llm/experts/pack.go", "!internal/llm/experts/prefetch.go", "!internal/llm/experts/fetch.go", "!internal/llm/experts/runtimes.go", "!internal/llm/experts/usage.go", "!internal/llm/experts/wire_unix.go", "!internal/llm/experts/wire_other.go", "!internal/llm/experts/mxfp4file.go", "!internal/llm/experts/wire_windows.go"]
+    amd:
+      version: 1
+      # the tokenizer as its binary file (tokenizer.tok), which the runtime maps (iron_qwen4 puts
+      # the release's tokenizer-compat/tokenizer.json in the export)
+      finish: [{tokenizer: [tokenizer.json]}, {remove: [tokenizer_config.json]}]
+      # Qwen3.6's layout (docs/design/moe.md): 32 places a layer on 16 GB, 128 on 24 GB, every
+      # expert from 48 GB; a context of 2048 (past 2051 tokens the sparse attention's indexer
+      # chooses among them, which is not built). The n-gram table is the host's (ngram.safetensors
+      # of a checkpoint derived from the release, docs/design/llm-qwen.md), not in the export.
+      script: iron_export_lm.py
+      args: [iron_qwen4:Qwen4Moe, "{in}", "{out}", --max-seq-len, "2048", --prefill-chunk, "256", --q4, --expert-places, "32", --mha-pipelines, "1"]
+      variants:
+        24: [iron_qwen4:Qwen4Moe, "{in}", "{out}", --max-seq-len, "2048", --prefill-chunk, "256", --q4, --expert-places, "128", --mha-pipelines, "1"]
+        48: [iron_qwen4:Qwen4Moe, "{in}", "{out}", --max-seq-len, "2048", --prefill-chunk, "256", --q4, --mha-pipelines, "1"]
+      extra: *lm-extra
+    intel:
+      convert: {format: int8}
   Qwen3.6-35B-A3B:
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)

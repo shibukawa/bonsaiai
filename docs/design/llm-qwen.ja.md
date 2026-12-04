@@ -262,6 +262,162 @@ ANE の `silu` と `softplus` が長いプロンプトを壊していた (lut8 �
 - Core ML は Qwen3.5 の 128 トークンの GDN の部品のコンパイルがとても遅かった (0.8B で 15〜26 分。
   約 3.5〜4 GiB のキャッシュから追い出されると毎回)。Core AI は残る (2 回目 0.7 秒)
 
+## Qwen4-MoE (`internal/llm/qwen4`)
+
+Qwen4-35B-A3B (`qwen4_moe`) を Qwen3.6-35B-A3B の代わりとして移植中。今あるのは config の読み込み、
+ホストでの n-gram 埋め込み、CPU インタプリタで確かめた Core AI のプログラム (`qwen4moe`、登録済み)、
+派生チェックポイント、チャットの書式、models.yaml (`develop: true`、メモリは見積もり)、AMD の書き出し
+(`iron_qwen4:Qwen4Moe`、下の「AMD」)。まだないもの: Neural Engine での実行、ソースへの n-gram 表 (各マシンが
+派生させる)、2051 トークンを超える indexer。
+実物のチェックポイントでの PyTorch との照合 (`bonsaiai-dev check`) はしない (リリースが 114 GB)。
+Qwen4 が両方のベンダーで合格するまで、Qwen3.6 は models.yaml に残す。トークンミキサは Qwen3.5 のものを `internal/llm/qwen4` に書き直したもので、
+共有しない (`internal/llm/qwen35` は Qwen3.6 のエクスポートのコードハッシュに入っている)。
+
+### 構造 (`modeling_qwen4_moe.py`、transformers 5.26.0)
+
+Qwen3.5-MoE の層 (40 層: Gated DeltaNet 3 つに注意 1 つ。専門家 256 個から 8 個と共有 1 個。ルータと専門家は
+Qwen3.6 と同じ) に次が加わる。
+
+- **Gated residual**: 残差の流れは 2048 の流れが `hc_count` (4) 本。各トークンミキサと各 MLP の前で、流れを
+  正規化し (流れごとにゼロ中心の RMS norm)、ランク `hc_lowrank` (256) の sigmoid ゲートで 1 本に混ぜる。
+  ブロックの出力は、流れごとの重み `2·sigmoid(w·x/4)` を掛けて各流れに足す。最終 norm の前に最後の
+  ミキサで 1 本にする。ホストの専門家の切れ目 (`llm.Routed`) を渡る値は 2048 でなく 8192 と重み 4 つになる。
+- **n-gram 埋め込み (PLE)**: 層 1 (`ple_layer_ids: [2]` は 1 始まり)。下に書く。
+- **疎な注意**: indexer (128 のヘッド 4 つとキー 1 つ、RoPE は 64) が 4 トークンのグループ (キーの平均) に
+  点を付け、上位 `indexer_budget` (2048) トークン分のグループと、未完の最後のグループに注意する。2051 トークン
+  まではすべてのグループが選ばれ、密な因果的注意と同じになる (`Config.DenseContext`)。最初のプログラムは
+  indexer なしで作る。
+- Gated DeltaNet の出力ゲートは `output_gate_type` (sigmoid。Qwen3.5 は silu)。
+- `reasoning_effort` (xhigh、high、low、off) はチャットテンプレートだけのもの。system の 1 行と、答えの頭の
+  `<think>` か `</think>`。プログラムはどの強さでも同じ。
+- 停止トークン: `<|im_end|>` (248046) と `<|endoftext|>` (248044。n-gram の文の区切りでもある)。
+
+### プログラム (Core AI)
+
+Qwen3.6 と同じく、各層の専門家で切る (`llm.PlanRouted`)。1 パートはホストの処理にはさまれた 1 層分。
+流れは、次のパートが名前で受け取る 2 つの出力で切れ目を渡る (`internal/llm/chain`。`attn_gate_N` と同じ
+仕組み): `hc_res_N` (1, seq, 8192) は MLP の出力を足す先の流れ、`hc_inj_N` (1, seq, 4) はその重み。
+`y` は共有専門家の出力で、次のパートがルーティングされた専門家の `moe_o_N` を足してから注入する。
+ルータと専門家が読むのは MLP の Gated residual の混合 (`moe_x_N`) で、post-attention norm はない。
+n-gram 埋め込みの行は層 1 のパートの入力 `ngram` (1, seq, 2048)。その畳み込みの窓は `win_ple_1`
+(8192 の 9 行) で、複数トークンのステップでは `step_window_ple` で選ぶ。プログラムは `DenseContext`
+(2051) トークンまで作る。それを超えると indexer が要るので、作るのを拒む。
+
+テスト (`internal/llm/qwen4/build_test.go`): ホストの専門家をはさんでパートをつないだ結果を、
+`modeling_qwen4_moe.py` から書いた float64 の forward と比べ、ロジットの相対誤差 3.1e-5、各層の流れも
+1e-4 未満。ホストが持つキャッシュ・窓・状態で 3 トークンずつ (最後はパディング付き) と 1 トークンずつ
+進めて 4.9e-5。わざと 8 通り壊すと (注入の重み、n-gram の畳み込み、その dilation、窓の選び方、符号付き
+平方根、ゲートの活性化、混合の 1/hc、1 トークン後の窓)、どれも失敗する。
+
+チャットエンジンはトークンの行に `ngram` の行を足す (`llm.ContextInputs`、`internal/llm/context.go`)。
+トークンとその前に入力した 2 つから計算するので、巻き戻しや投機的なステップに専用の状態は要らない。
+表は config.json と同じディレクトリの `ngram.safetensors` から開く。
+
+### 派生チェックポイントとチャットの書式
+
+`bonsaiai-dev mxfp4 -o DIR hf:Qwen/Qwen4-35B-A3B` (`qwen4.DeriveMXFP4`。`llm.HostDerived` でもある) は、
+まず n-gram 表 (`ngram.safetensors`) を書き、次に Qwen3.6 と同じく専門家を MXFP4 にした層ごとのファイルを
+書く。画像エンコーダ、MTP 層、indexer、表のシャードは除き、互換のトークナイザ
+(`tokenizer-compat/tokenizer.json`) を `tokenizer.json` として置く。読み込みはそれぞれ専用の HTTP/1.1
+接続で行う (`qwen4.NewHTTPSource`)。チャットエンジンは表を、config.json と同じディレクトリ、リリースから
+派生したチェックポイント (`derived/OWNER/NAME`)、専門家のパックの隣の順に探して開く。
+
+`chat.Qwen4` は `encoding_qwen4.py` (`Qwen4ChatEncoder`) と同じものを書き、その出力
+(`testdata/qwen4_template.json`) と照合してある。先頭に system ターン "Reasoning effort is set to E."、
+その後ろにツール。過去の答えはどれも思考を詰めた `<think>…</think>` 付き (エンコーダの既定の
+preserve_thinking を常に使う。リクエストの値は「指定なし」を表せない)。ツールの結果は役 tool のターン。
+答えは `<think>` で始め、off なら `<think></think>`。強さはリクエストの `reasoning_effort`
+(`chat.Options.Effort`。none と minimal は off、medium は high)。思考を切ったときは low を求めた場合を
+除き off、既定は high。
+
+### ホストでの n-gram 埋め込み
+
+1 トークンにつき、160,003,584 行 × 128 の表 (bf16 で 41 GB) の 16 行 (bigram と trigram に 8 ヘッドずつ)。
+トークンとその前の 1 つか 2 つに位置ごとの乗数を掛けて XOR し、ヘッドごとの素数で割った余り
+(`NGram.Rows`。最後の `<|endoftext|>` より前のトークンはそのトークンとして扱う)。乗数と素数は config から
+計算し、表を書くときはチェックポイントのバッファと、開くときは表のものと照合する。
+
+- **形式** (`ngram.safetensors`、`qwen4.WriteNGramTable`): 行を MXFP4 (`internal/mxfp4` の符号化) で持つ。
+  1 行 68 バイト (4 bit の値 64 バイト、続いて e8m0 のスケール 4 つ)、10.88 GB。行はデータの先頭で、16 KB
+  境界から始まる。最初から 4 bit で、bf16 とは比べない。
+- **読み方** (`NGramTable.Embed`、`EmbedF16`): ファイルを mmap し、`MADV_RANDOM` で、ページフォールトは
+  そのページだけを読む。1 トークンで 16 行。何も wire しない。ページキャッシュには文が触れた分だけが残る。
+- **書き出し** (`bonsaiai-dev ngram -o FILE hf:Qwen/Qwen4-35B-A3B`): シャードを 16384 行 (4 MB) ずつ、
+  12 個同時に、それぞれ専用の HTTP/1.1 接続で読む (HTTP/2 では 1 本の接続に相乗りになり、Hugging Face から
+  約 3 MB/s)。MXFP4 にして、ファイルの決まった位置に書く。`FILE.progress` に書き終えたピースの数を残し、
+  途中で切れた実行は続きから再開する。測った値 (M2 16 GB、2026-12-04): 読み込み 13.4 MB/s (41 GB で
+  約 50 分)、RSS 130-147 MB。
+
+### AMD (IRON、`tools/amd/iron_qwen4.py`)
+
+Qwen3.6 の書き出し (`iron_qwen35:Qwen35Moe`、[moe.md](moe.ja.md)) の上に作る。層はデコードで 2 コマンド
+(A: ミキサと経路、B: 専門家)、プロンプトは 256 トークンの塊でホストが経路を選ぶ形のまま。専門家は q4、ミキサと
+Gated residual と n-gram の射影は q8、置き場 (`--expert-places`) も Qwen3.6 と同じ。文脈は 2048
+(`DenseContext` を超える書き出しは断る)。
+
+- **流れ** (1 行 4 × 2048): IRON には流れを混ぜる演算子も、行ごとの値を掛ける演算子もないので、
+  `tools/amd/iron_hc.py` (`kernels/hc.cc`) の 4 つを足した。
+  - `HcNorm`: 流れごとの RMS norm と (1 + w)。1 流れ 1 コア (IRON の重みつき RMSNorm は 4096 列まで)。
+  - `HcMix`: Σ sigmoid(u_k)·hn_k / 4。8 列に分け、各コアが 4 流れの 256 チャネルずつ。
+  - `HcScale`: 1 行を流れごとの重みで 4 流れへ: 2·sigmoid(g_k) (注入)、または g_k そのもの (n-gram)。
+  - `PleGate`: n-gram の流れごとのゲート。内積が行全体なので 1 コア。
+  - 1/4 (silu(down/4) と inject/4) は射影の行に入れ、注入の 4 行は down の後ろに 64 行に埋めて 1 つの
+    射影にした (down 256 + 64 行、q8 の列ブロック 5 つ)。最初の流れは埋め込みを HcScale(x, 0) で 4 つに
+    (2·sigmoid(0) = 1)。
+  - 専門家の部分は何も足さない: デコードの `MoEExperts` が down の出口で足す残差と、プロンプトのホストの
+    combine の残差は 0 のバッファ。専門家の出力はミキサの出力と同じく次のコマンドで注入する。
+- **n-gram**: ホストが呼び出しのトークンの行を表 (`ngram.safetensors`、Apple と同じ MXFP4 の表を mmap) から
+  読み、デバイスのバッファ `bonsaiai_ngram_rows` (256 × 2048、bf16) に書く (`internal/llm/iron/contextrows.go`)。
+  行は位置ごとのトークンの記録から作るので、巻き戻しも下書きの確認もそのまま動く。プロンプトの保存から戻した
+  とき (`ImportRows`) は、チャットエンジンが流したトークン (`Model.History`) を使う。表は書き出しのディレクトリ、
+  次にキャッシュの `derived/*/*` から探し、config と照合して開く (`chat.OpenIronContextRows`)。書き出しには
+  入れない (10.9 GB、置き場の 3 つの形で共有)。
+  - 畳み込み (4 タップ、3 行おき) は IRON の `CausalConv1d` の 10 タップ (間は 0) にした。状態はほかの
+    再帰の状態と同じくプロンプトの塊の境ごとの枠を持つ。
+- **Gated DeltaNet**: ゲートつきの norm は sigmoid(z) (Qwen3.5 は silu(z))。デコードの演算子 (`gdn.cc` の
+  `gdn_norm`) は silu しか取らず、コアのプログラムメモリは 48 バイトしか空いていない (sigmoid を足すと
+  0.5〜1 KB あふれた)。そこで演算子には z の代わりに silu(w) = sigmoid(z) となる w を渡す
+  (`iron_hc.sigmoid_as_silu`、`kernels/sigmoid_silu.cc`: s = sigmoid(z)、w σ(w) = s の根をニュートン法 6 回、
+  2s から。w を bf16 に 1 回丸めるので、silu(w) は s から bf16 の精度)。`gdn.cc` と `iron_gdn.py` は変えない
+  (Qwen3.5 と Qwen3.6 の書き出しの鍵が変わらない)。プロンプトの塊の norm は float32 の silu (`iron_silu`)。
+- トークナイザ: リリースの tokenizer.json は tiktoken のものなので、`tokenizer-compat/tokenizer.json` を書き出しに
+  写す (`chat.checkpointFiles` が取ってくる)。
+
+照合: 実物の形で層を 4 つにした乱数のチェックポイント (`tools/ref/ref_qwen4.py synth`、n-gram の表は小さく)
+と、同じスクリプトの numpy の float32 の参照 (`ref_qwen4.py check`: build_test.go の float64 の参照と同じ式、
+n-gram の行は MXFP4 の表から) を `ironlm` で比べる。
+
+- 結果 (Ryzen AI 9 365、2026-12-04): 24 トークンのプロンプトの塊と貪欲法の 3 ステップ、どれもコサイン
+  0.9972〜0.9974 (乱数の重みは丸めを拡大する。最上位が 1 つ違うのは 8.72 対 8.61 の僅差)。プロンプトを
+  1 トークンずつデコードしても 0.9973〜0.9974。n-gram の文脈を落とした参照とは 0.74 なので、ホストの
+  ハッシュとデバイスの n-gram の部分も確かめている。`iron_hc` の演算子は 1 行と 256 行で numpy と一致
+  (`iron_hc.py check`、差は bf16 の 1 ulp 以内)。
+- デコードの時間 (4 層): 層の A 3.2〜3.7 ms (n-gram のある層 1 は 6.5 ms)、B 0.8 ms。40 層で 1 トークン
+  約 180 ms (全部の専門家で約 5.5 トークン/秒) の見込み。Qwen3.6 は 112 ms: Gated residual で A に演算子が
+  1 層 12 個ほど増える。
+- 実物の重み (置き場 32 の書き出し、2026-12-04): 書き出し 29.7 分、最大 RSS 31 GB、デコード 81 コマンド。
+  「日本の首都はどこですか？」に「日本の首都は東京です。」、Go の文字列をルーンで逆にする関数を正しいコードと
+  説明で 200 トークン (`ironlm -format qwen4moe -prompt`)。デコード 4.5〜4.6 トークン/秒 (置き場 32、
+  専門家を experts.bin から写す)、34 トークンのプロンプト 3.5 秒、生成中 12 W。
+  - float32 の参照 (`ref_qwen4.py check`) とのコサインは 0.96〜0.98 で、`ironlm` の 0.99 に届かない。参照の
+    流れを bf16 に丸めるだけで参照どうしが 0.974〜0.979 になり、最初のトークンが NPU と同じものに変わる
+    (重みを書き出しと同じ q4 / q8 にした参照 `--quant` でも同じトークン)。このモデルは bf16 で流れを持つと
+    この程度ずれる (リリースも bf16)。Qwen3.6 の 0.989〜0.995 より低い。
+- **デコードの融合** (`HcInjectNorm`、`kernels/hc.cc` の `hc_inject_norm`): デコードは演算子の数で決まる
+  (1 つ約 0.14 ms。`iron_hc` の 6 演算子のグラフが 0.86 ms)。注入 (HcScale)、足し算、次の norm (HcNorm) を
+  1 流れ 1 コアの 1 つの演算子にした: ミキサの注入と MLP の norm、MLP の注入と次の層の norm (n-gram の層の前は
+  除く) または最後の mixer の norm、最初の流れと層 0 の norm。1 層で演算子 4 つ減る。プロンプトの塊は別々のまま。
+  同じ層の A コマンド: 3.74 / 6.48 / 3.67 / 3.23 → 3.44 / 6.25 / 3.24 / 2.77 ms (約 9 %)。
+- 全部の専門家の書き出し (融合あり): 書き出し 30.4 分、最大 RSS 55 GB、バンクの一時ファイルを含めて約 56 GB の
+  空きが要る (32 GB では最後に足りなかった)。デコード 160 ms (6.2 トークン/秒)、16 トークンのプロンプト 2.2 秒。
+  float32 の参照とのコサインは融合なしと同じ (プロンプト 0.96254、デコードの最上位も同じ)。
+  `bonsaiai-chat chat -m DIR` で考えてから「日本で一番高い山は、標高約3776メートルの富士山です。」
+  (5.9 トークン/秒)。
+  - 落とし穴: `bonsaiai-chat` は動いている `bonsaiaid` に頼む。main から作った古いデーモン
+    (`~/go/bin/bonsaiaid serve`) は Qwen4 を知らず「needs Like, or Kind and From」で断る。このブランチの
+    デーモン (`BONSAIAI_DAEMON_SOCKET` で別のソケット) では動く。
+- まだ: 置き場 128 の書き出しと速さ、`--verify` (下書きの確認、今は断る)、プロンプトの塊の融合。
+
 ## 採らなかったもの
 
 - Qwen3.5-0.8B / 4B の lut6、Qwen3.5 の lut4: 精度 (「形式」)

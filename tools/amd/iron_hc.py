@@ -1,0 +1,642 @@
+"""Qwen4's gated residual and n-gram gate as operators (kernels/hc.cc), for iron_qwen4.py.
+
+Qwen4's residual is ``hc_count`` (N) streams of the hidden size D side by side in a row (N D). IRON
+has no operator that mixes them into one or adds a row to each with a weight of its own (a per-row
+scalar times a row), so these are bonsaiai's:
+
+- ``HcMix``: ``sum_k sigmoid(u_k) hn_k / N`` (u the mixing gate's logits, hn the normed streams),
+  each of ``columns`` cores HC_S = D / columns channels of every stream.
+- ``HcScale``: ``w_k o`` for each stream k, one row ``o`` (D) to the N streams; the weight
+  ``2 sigmoid(g_k)`` (the injection's: its 1 / N is in the weight's rows), or with ``raw`` g_k
+  itself. ``g`` is a row of HC_G (the first N used), which every core reads whole.
+- ``PleGate``: the n-gram embedding's gate of each stream, ``sigmoid(sign(s) sqrt(max(|s|, 1e-6)))``,
+  s = key_k . q_k / sqrt(D), on one core (a stream's dot product is the whole row), out as a row of
+  HC_G (the first N the gates, the rest zeros).
+- ``HcNorm``: each stream RMS-normed times its weight, a core a stream (IRON's weighted RMSNorm takes
+  rows of at most 4096).
+- ``SigmoidAsSilu``: w with silu(w) = sigmoid(z), for an operator that gates by silu to gate by sigmoid
+  (Qwen4's Gated DeltaNet in Qwen3.5's GatedDeltaRule, whose cores have no room for another activation).
+
+    python tools/amd/iron_hc.py check OUT [--rows R]   # the four on random rows, then irongraph
+"""
+
+import argparse
+import functools
+import math
+import sys
+from pathlib import Path
+
+import numpy as np
+from ml_dtypes import bfloat16
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+STREAMS = 4  # Qwen4-35B-A3B's hc_count
+GATES = 64   # a row of gates (HC_G): the injection's rows padded to a whole column block
+COLUMNS = 8  # npu2's
+
+
+def bf16(x) -> np.ndarray:
+    return np.asarray(x, np.float32).astype(bfloat16)
+
+
+def _sigmoid(x):
+    with np.errstate(over="ignore"):
+        return 1.0 / (1.0 + np.exp(-np.asarray(x, np.float64)))
+
+
+def mix_reference(u, hn, streams: int = STREAMS):
+    """HcMix in numpy (float64 inside): (rows, N D) twice to (rows, D), bf16."""
+    u = np.asarray(u, np.float64)
+    hn = np.asarray(hn, np.float64)
+    r, w = u.shape
+    d = w // streams
+    p = (_sigmoid(u) * hn).reshape(r, streams, d)
+    return bf16(p.mean(axis=1))
+
+
+def scale_reference(o, g, streams: int = STREAMS, raw: bool = False):
+    """HcScale in numpy: o (rows, D), g (rows, G) to (rows, N D), bf16."""
+    o = np.asarray(o, np.float64)
+    g = np.asarray(g, np.float64)[:, :streams]
+    w = g if raw else 2 * _sigmoid(g)
+    return bf16((w[:, :, None] * o[:, None, :]).reshape(o.shape[0], -1))
+
+
+def gate_reference(key, q, streams: int = STREAMS, gates: int = GATES):
+    """PleGate in numpy: key, q (rows, N D) to (rows, G), bf16."""
+    key = np.asarray(key, np.float64)
+    q = np.asarray(q, np.float64)
+    r, w = key.shape
+    d = w // streams
+    s = (key * q).reshape(r, streams, d).sum(-1) / math.sqrt(d)
+    s = np.sign(s) * np.sqrt(np.maximum(np.abs(s), 1e-6))
+    out = np.zeros((r, gates))
+    out[:, :streams] = _sigmoid(s)
+    return bf16(out)
+
+
+def _common(name: str, flags: list[str]) -> dict:
+    from aie.utils import config
+
+    kdir = Path(config.aie_kernels_dir())
+    here = Path(__file__).resolve().parent / "kernels"
+    return dict(source_file=str(here / "hc.cc"), include_dirs=[str(kdir), config.cxx_header_path()],
+                compile_flags=["-ffp-contract=off", "-fno-fast-math", *flags],
+                object_file_name=f"hc_{name}_" + "_".join(f.lstrip("-D").replace("=", "") for f in flags) + ".o")
+
+
+@functools.cache
+def mix_operator(n: int = COLUMNS, streams: int = STREAMS):
+    """``out = HcMix(u, hn)``: (rows, streams D) twice to (rows, D), over ``n`` columns."""
+    from aie.helpers.taplib import TensorAccessPattern as TAP
+    from aie.iron import In, ObjectFifo, Out, Worker
+    from aie.iron.controlflow import range_
+    from aie.iron.kernel import ExternalFunction
+    from aie.utils.compile.jit.params import param, per_call
+    from aie.utils.verify import Tolerance
+
+    from iron.common import Built, Operator
+
+    class HcMix(Operator):
+        """``out = HcMix(u, hn)``: sum_k sigmoid(u_k) hn_k / streams (module docstring)."""
+
+        rows: int = param(array=True)
+        dim: int = param(array=True)
+        columns: int = param(default=n, init=False, array=True)
+        part: int = param(derive=lambda op: op.dim // n, array=True)
+        parts: int = param(derive=lambda op: streams * (op.dim // n), repr=False)
+        wide: int = param(derive=lambda op: streams * op.dim, repr=False)
+
+        u = In(rows, wide, obj_shape=(parts,), per=(columns,))
+        hn = In(rows, wide, obj_shape=(parts,), per=(columns,))
+        out = Out(rows, dim, obj_shape=(part,), per=(columns,))
+        # a prompt chunk's rows past the call's come through too (the cores run every row)
+        valid = per_call(bounds=rows)
+
+        def validate(self):
+            if self.dim % (16 * n):
+                raise ValueError(f"HcMix: {self.dim} channels over {n} columns, whole vectors")
+
+        def build(self) -> Built:
+            S = self.part
+            t4 = np.ndarray[(streams * S,), np.dtype[bfloat16]]
+            t1 = np.ndarray[(S,), np.dtype[bfloat16]]
+            kern = ExternalFunction("hc_mix", arg_types=[t4, t4, t1],
+                                    **_common("mix", [f"-DHC_S={S}", f"-DHC_N={streams}"]))
+            uf = [ObjectFifo(t4, depth=2) for _ in range(n)]
+            hf = [ObjectFifo(t4, depth=2) for _ in range(n)]
+            of = [ObjectFifo(t1, depth=2) for _ in range(n)]
+            rows = self.rows
+
+            def core(a, b, c, k):
+                for _ in range_(rows):
+                    x, y, z = a.acquire(1), b.acquire(1), c.acquire(1)
+                    k(x, y, z)
+                    a.release(1)
+                    b.release(1)
+                    c.release(1)
+
+            workers = [Worker(core, [uf[c].cons(), hf[c].cons(), of[c].prod(), kern]) for c in range(n)]
+            self.u.bind([f.prod() for f in uf])
+            self.hn.bind([f.prod() for f in hf])
+            self.out.bind([f.cons() for f in of])
+            return Built(workers, [])
+
+        def sequence(self, rt):
+            R, D, S = self.rows, self.dim, self.part
+            W = streams * D
+            for c in range(n):
+                tap = TAP((R, W), c * S, [R, streams, S], [W, D, 1])
+                self.u.fill(tap, lane=c, managed=False)
+                self.hn.fill(tap, lane=c, managed=False)
+            drains = [self.out.drain(TAP((R, D), c * S, [R, S], [D, 1]), lane=c, wait=True, managed=False)
+                      for c in range(n)]
+            for d in drains:
+                d.await_()
+
+        def ops(self) -> int:
+            return 8 * self.rows * streams * self.dim
+
+        def reference(self, u, hn):
+            return mix_reference(u, hn, streams)
+
+        def tolerance(self) -> Tolerance:
+            return Tolerance.relative(0.01, 1e-3, note="exp_f32 and a float inverse, sums in float32")
+
+    return HcMix
+
+
+@functools.cache
+def scale_operator(n: int = COLUMNS, streams: int = STREAMS, raw: bool = False):
+    """``out = HcScale(o, g)``: (rows, D) and (rows, G) to (rows, streams D), over ``n`` columns."""
+    from aie.helpers.taplib import TensorAccessPattern as TAP
+    from aie.iron import In, ObjectFifo, Out, Worker
+    from aie.iron.controlflow import range_
+    from aie.iron.kernel import ExternalFunction
+    from aie.utils.compile.jit.params import param, per_call
+    from aie.utils.verify import Tolerance
+
+    from iron.common import Built, Operator
+
+    class HcScale(Operator):
+        """``out = HcScale(o, g)``: w_k o for each stream (module docstring)."""
+
+        rows: int = param(array=True)
+        dim: int = param(array=True)
+        gates: int = param(array=True)
+        columns: int = param(default=n, init=False, array=True)
+        part: int = param(derive=lambda op: op.dim // n, array=True)
+        parts: int = param(derive=lambda op: streams * (op.dim // n), repr=False)
+        wide: int = param(derive=lambda op: streams * op.dim, repr=False)
+        form: str = param(default="raw" if raw else "inject", init=False, array=True)
+
+        o = In(rows, dim, obj_shape=(part,), per=(columns,))
+        g = In(rows, gates, obj_shape=(gates,), per=(columns,))
+        out = Out(rows, wide, obj_shape=(parts,), per=(columns,))
+        # a prompt chunk's rows past the call's come through too (the cores run every row)
+        valid = per_call(bounds=rows)
+
+        def validate(self):
+            if self.dim % (16 * n) or self.gates % 16 or self.gates < streams:
+                raise ValueError(f"HcScale: {self.dim} channels over {n} columns, {self.gates} gates")
+
+        def build(self) -> Built:
+            S, G = self.part, self.gates
+            t1 = np.ndarray[(S,), np.dtype[bfloat16]]
+            tg = np.ndarray[(G,), np.dtype[bfloat16]]
+            t4 = np.ndarray[(streams * S,), np.dtype[bfloat16]]
+            flags = [f"-DHC_S={S}", f"-DHC_N={streams}", f"-DHC_G={G}"] + (["-DHC_RAW"] if raw else [])
+            kern = ExternalFunction("hc_scale", arg_types=[t1, tg, t4], **_common("scale", flags))
+            of = [ObjectFifo(t1, depth=2) for _ in range(n)]
+            gf = [ObjectFifo(tg, depth=2) for _ in range(n)]
+            yf = [ObjectFifo(t4, depth=2) for _ in range(n)]
+            rows = self.rows
+
+            def core(a, b, c, k):
+                for _ in range_(rows):
+                    x, y, z = a.acquire(1), b.acquire(1), c.acquire(1)
+                    k(x, y, z)
+                    a.release(1)
+                    b.release(1)
+                    c.release(1)
+
+            workers = [Worker(core, [of[c].cons(), gf[c].cons(), yf[c].prod(), kern]) for c in range(n)]
+            self.o.bind([f.prod() for f in of])
+            self.g.bind([f.prod() for f in gf])
+            self.out.bind([f.cons() for f in yf])
+            return Built(workers, [])
+
+        def sequence(self, rt):
+            R, D, S, G = self.rows, self.dim, self.part, self.gates
+            W = streams * D
+            for c in range(n):
+                self.o.fill(TAP((R, D), c * S, [R, S], [D, 1]), lane=c, managed=False)
+                self.g.fill(TAP((R, G), 0, [R, G], [G, 1]), lane=c, managed=False)
+            drains = [self.out.drain(TAP((R, W), c * S, [R, streams, S], [W, D, 1]), lane=c, wait=True,
+                                     managed=False) for c in range(n)]
+            for d in drains:
+                d.await_()
+
+        def ops(self) -> int:
+            return 2 * self.rows * streams * self.dim
+
+        def reference(self, o, g):
+            return scale_reference(o, g, streams, raw)
+
+        def tolerance(self) -> Tolerance:
+            return Tolerance.relative(0.01, 1e-3, note="the weight in float32, the product rounded once")
+
+    return HcScale
+
+
+@functools.cache
+def norm_operator(streams: int = STREAMS):
+    """``y = HcNorm(x, weight)``: (rows, streams D), each stream RMS-normed on a core of its own,
+    times its part of ``weight`` (streams D, 1 + the checkpoint's), which the core holds."""
+    from aie.helpers.taplib import TensorAccessPattern as TAP
+    from aie.iron import In, ObjectFifo, Out, Worker
+    from aie.iron.controlflow import range_
+    from aie.iron.kernel import ExternalFunction
+    from aie.utils.compile.jit.params import param, per_call
+    from aie.utils.verify import Tolerance
+
+    from iron.common import Built, Operator
+
+    class HcNorm(Operator):
+        """``y = HcNorm(x, weight)``: Qwen4MoeTextRMSNorm of group_size D, its 1 + w given."""
+
+        rows: int = param(array=True)
+        dim: int = param(array=True)
+        eps: float = param(array=True)
+        lanes: int = param(default=streams, init=False, array=True)
+        wide: int = param(derive=lambda op: streams * op.dim, repr=False)
+
+        x = In(rows, wide, obj_shape=(dim,), per=(lanes,))
+        weight = In(wide, obj_shape=(dim,), per=(lanes,))
+        y = Out(rows, wide, obj_shape=(dim,), per=(lanes,))
+        # a prompt chunk's rows past the call's come through too (the cores run every row)
+        valid = per_call(bounds=rows)
+
+        def validate(self):
+            if self.dim % 32:
+                raise ValueError(f"HcNorm: streams of {self.dim}, whole vectors")
+
+        def build(self) -> Built:
+            D = self.dim
+            t = np.ndarray[(D,), np.dtype[bfloat16]]
+            kern = ExternalFunction("hc_norm", arg_types=[t, t, t],
+                                    **_common("norm", [f"-DHC_D={D}", f"-DHC_EPS={self.eps!r}f"]))
+            xf = [ObjectFifo(t, depth=2) for _ in range(streams)]
+            wf = [ObjectFifo(t, depth=1) for _ in range(streams)]
+            yf = [ObjectFifo(t, depth=2) for _ in range(streams)]
+            rows = self.rows
+
+            def core(a, b, c, k):
+                w = b.acquire(1)  # the stream's weight, for every row
+                for _ in range_(rows):
+                    x, y = a.acquire(1), c.acquire(1)
+                    k(x, w, y)
+                    a.release(1)
+                    c.release(1)
+                b.release(1)
+
+            workers = [Worker(core, [xf[s].cons(), wf[s].cons(), yf[s].prod(), kern]) for s in range(streams)]
+            self.x.bind([f.prod() for f in xf])
+            self.weight.bind([f.prod() for f in wf])
+            self.y.bind([f.cons() for f in yf])
+            return Built(workers, [])
+
+        def sequence(self, rt):
+            R, D = self.rows, self.dim
+            W = streams * D
+            for s in range(streams):
+                self.weight.fill(TAP((W,), s * D, [D], [1]), lane=s, managed=False)
+                self.x.fill(TAP((R, W), s * D, [R, D], [W, 1]), lane=s, managed=False)
+            drains = [self.y.drain(TAP((R, W), s * D, [R, D], [W, 1]), lane=s, wait=True, managed=False)
+                      for s in range(streams)]
+            for d in drains:
+                d.await_()
+
+        def ops(self) -> int:
+            return 4 * self.rows * streams * self.dim
+
+        def reference(self, x, weight):
+            return norm_reference(x, weight, self.eps, streams)
+
+        def tolerance(self) -> Tolerance:
+            return Tolerance.relative(0.01, 1e-3, note="float32 sums, rounded once to bf16")
+
+    return HcNorm
+
+
+def norm_reference(x, weight, eps: float, streams: int = STREAMS):
+    """HcNorm in numpy (float64 inside): each stream of x (rows, N D) normed, times weight."""
+    x = np.asarray(x, np.float64)
+    r, w = x.shape
+    v = x.reshape(r, streams, w // streams)
+    y = v / np.sqrt((v * v).mean(-1, keepdims=True) + eps)
+    return bf16(y.reshape(r, w) * np.asarray(weight, np.float64))
+
+
+@functools.cache
+def gate_operator(streams: int = STREAMS):
+    """``out = PleGate(key, q)``: (rows, streams D) twice to (rows, G), on one core."""
+    from aie.helpers.taplib import TensorAccessPattern as TAP
+    from aie.iron import In, ObjectFifo, Out, Worker
+    from aie.iron.controlflow import range_
+    from aie.iron.kernel import ExternalFunction
+    from aie.utils.compile.jit.params import param, per_call
+    from aie.utils.verify import Tolerance
+
+    from iron.common import Built, Operator
+
+    class PleGate(Operator):
+        """``out = PleGate(key, q)``: each stream's n-gram gate (module docstring)."""
+
+        rows: int = param(array=True)
+        dim: int = param(array=True)
+        gates: int = param(array=True)
+        lanes: int = param(default=1, init=False, array=True)
+        wide: int = param(derive=lambda op: streams * op.dim, repr=False)
+
+        key = In(rows, wide, obj_shape=(wide,), per=(lanes,))
+        q = In(rows, wide, obj_shape=(wide,), per=(lanes,))
+        out = Out(rows, gates, obj_shape=(gates,), per=(lanes,))
+        # a prompt chunk's rows past the call's come through too (the cores run every row)
+        valid = per_call(bounds=rows)
+
+        def validate(self):
+            if self.dim % 32 or self.gates % 16 or self.gates < streams:
+                raise ValueError(f"PleGate: streams of {self.dim}, {self.gates} gates")
+
+        def build(self) -> Built:
+            D, G = self.dim, self.gates
+            tw = np.ndarray[(streams * D,), np.dtype[bfloat16]]
+            tg = np.ndarray[(G,), np.dtype[bfloat16]]
+            flags = [f"-DHC_N={streams}", f"-DHC_G={G}", f"-DHC_D={D}",
+                     f"-DHC_RSQRT_D={1 / math.sqrt(D)!r}f"]
+            kern = ExternalFunction("ple_gate", arg_types=[tw, tw, tg], **_common("gate", flags))
+            kf, qf, of = ObjectFifo(tw, depth=1), ObjectFifo(tw, depth=1), ObjectFifo(tg, depth=2)
+            rows = self.rows
+
+            def core(a, b, c, k):
+                for _ in range_(rows):
+                    x, y, z = a.acquire(1), b.acquire(1), c.acquire(1)
+                    k(x, y, z)
+                    a.release(1)
+                    b.release(1)
+                    c.release(1)
+
+            workers = [Worker(core, [kf.cons(), qf.cons(), of.prod(), kern])]
+            self.key.bind([kf.prod()])
+            self.q.bind([qf.prod()])
+            self.out.bind([of.cons()])
+            return Built(workers, [])
+
+        def sequence(self, rt):
+            R, W, G = self.rows, streams * self.dim, self.gates
+            self.key.fill(TAP((R, W), 0, [R, W], [W, 1]), lane=0, managed=False)
+            self.q.fill(TAP((R, W), 0, [R, W], [W, 1]), lane=0, managed=False)
+            self.out.drain(TAP((R, G), 0, [R, G], [G, 1]), lane=0, wait=True, managed=False).await_()
+
+        def ops(self) -> int:
+            return 2 * self.rows * streams * self.dim
+
+        def reference(self, key, q):
+            return gate_reference(key, q, streams, self.gates)
+
+        def tolerance(self) -> Tolerance:
+            return Tolerance.relative(0.01, 1e-3, note="float32 dot products, exp_f32")
+
+    return PleGate
+
+
+def inject_norm_reference(res, o, g, weight, eps: float, streams: int = STREAMS):
+    """HcInjectNorm in numpy: h = res + 2 sigmoid(g_k) o (bf16), hn = h's streams normed times weight."""
+    h = bf16(np.asarray(res, np.float64) + np.asarray(scale_reference(o, g, streams), np.float64))
+    return h, norm_reference(h, weight, eps, streams)
+
+
+@functools.cache
+def inject_norm_operator(streams: int = STREAMS):
+    """``h, hn = HcInjectNorm(res, weight, o, g)``: a decode step's row, a core a stream (module
+    docstring): the injection's add and the next norm, which as HcScale, an add and HcNorm are three
+    operators (each a configuration of the array, about 0.1 ms of a decode step)."""
+    from aie.helpers.taplib import TensorAccessPattern as TAP
+    from aie.iron import In, ObjectFifo, Out, Worker
+    from aie.iron.kernel import ExternalFunction
+    from aie.utils.compile.jit.params import param
+    from aie.utils.verify import Tolerance
+
+    from iron.common import Built, Operator
+
+    class HcInjectNorm(Operator):
+        """``h, hn = HcInjectNorm(res, weight, o, g)``: h = res + 2 sigmoid(g_k) o each stream k, hn
+        each stream of h RMS-normed times weight (1 + the checkpoint's)."""
+
+        dim: int = param(array=True)
+        gates: int = param(array=True)
+        eps: float = param(array=True)
+        lanes: int = param(default=streams, init=False, array=True)
+        wide: int = param(derive=lambda op: streams * op.dim, repr=False)
+        rgw: int = param(derive=lambda op: 2 * op.dim, repr=False)
+        ogw: int = param(derive=lambda op: op.dim + op.gates, repr=False)
+
+        res = In(1, wide, obj_shape=(rgw,), per=(lanes,))
+        weight = In(wide, obj_shape=(rgw,), per=(lanes,))  # on res's channel, after it
+        o = In(1, dim, obj_shape=(ogw,), per=(lanes,))
+        g = In(1, gates, obj_shape=(ogw,), per=(lanes,))  # on o's channel, after it
+        h = Out(1, wide, obj_shape=(dim,), per=(lanes,))
+        hn = Out(1, wide, obj_shape=(dim,), per=(lanes,))
+
+        def validate(self):
+            if self.dim % 32 or self.gates % 16 or self.gates < streams:
+                raise ValueError(f"HcInjectNorm: streams of {self.dim}, {self.gates} gates")
+
+        def build(self) -> Built:
+            D, G = self.dim, self.gates
+            rg_t = np.ndarray[(2 * D,), np.dtype[bfloat16]]
+            og_t = np.ndarray[(D + G,), np.dtype[bfloat16]]
+            t = np.ndarray[(D,), np.dtype[bfloat16]]
+            workers, fs = [], []
+            for k in range(streams):
+                kern = ExternalFunction(f"hc_inject_norm{k}", arg_types=[rg_t, og_t, t, t], **_common(
+                    "inject_norm", [f"-DHC_D={D}", f"-DHC_EPS={self.eps!r}f", f"-DHC_K={k}", f"-DHC_G={G}",
+                                    f"-DHC_N={streams}", f"-DHC_FN=hc_inject_norm{k}"]))
+                rf, of = ObjectFifo(rg_t, depth=1), ObjectFifo(og_t, depth=1)
+                hf, nf = ObjectFifo(t, depth=1), ObjectFifo(t, depth=1)
+
+                def core(a, b, c, d, kk):
+                    x, y, z, w = a.acquire(1), b.acquire(1), c.acquire(1), d.acquire(1)
+                    kk(x, y, z, w)
+                    a.release(1)
+                    b.release(1)
+                    c.release(1)
+                    d.release(1)
+
+                workers.append(Worker(core, [rf.cons(), of.cons(), hf.prod(), nf.prod(), kern]))
+                fs.append((rf, of, hf, nf))
+            self.res.bind([f[0].prod() for f in fs])
+            self.weight.bind([f[0].prod() for f in fs])
+            self.o.bind([f[1].prod() for f in fs])
+            self.g.bind([f[1].prod() for f in fs])
+            self.h.bind([f[2].cons() for f in fs])
+            self.hn.bind([f[3].cons() for f in fs])
+            return Built(workers, [])
+
+        def sequence(self, rt):
+            D, G = self.dim, self.gates
+            W = streams * D
+            for k in range(streams):
+                self.res.fill(TAP((1, W), k * D, [D], [1]), lane=k, managed=False)
+                self.weight.fill(TAP((W,), k * D, [D], [1]), lane=k, managed=False)
+                self.o.fill(TAP((1, D), 0, [D], [1]), lane=k, managed=False)
+                self.g.fill(TAP((1, G), 0, [G], [1]), lane=k, managed=False)
+            drains = []
+            for k in range(streams):
+                drains.append(self.h.drain(TAP((1, W), k * D, [D], [1]), lane=k, wait=True, managed=False))
+                drains.append(self.hn.drain(TAP((1, W), k * D, [D], [1]), lane=k, wait=True, managed=False))
+            for d in drains:
+                d.await_()
+
+        def ops(self) -> int:
+            return 8 * streams * self.dim
+
+        def reference(self, res, weight, o, g):
+            return inject_norm_reference(res, o, g, weight, self.eps, streams)
+
+        def tolerance(self) -> Tolerance:
+            return Tolerance.relative(0.01, 1e-3, note="the weight in float32, h rounded once, its norm in float32")
+
+    return HcInjectNorm
+
+
+def inject_norm(res, o, g, weight, eps: float, streams: int = STREAMS):
+    """A decode step's (1, streams D) streams res plus 2 sigmoid(g_k) o into each, and those streams
+    normed times weight: (h, hn)."""
+    D = o.shape[-1]
+    return inject_norm_operator(streams).step(res.reshape(1, streams * D), weight, o.reshape(1, D),
+                                              g.reshape(1, g.shape[-1]), dim=D, gates=g.shape[-1], eps=float(eps))
+
+
+def sigmoid_silu_reference(z):
+    """SigmoidAsSilu in numpy: w with silu(w) = sigmoid(z) (float64 bisection), bf16."""
+    s = _sigmoid(np.asarray(z, np.float64))
+    lo, hi = np.zeros_like(s), np.full_like(s, 1.3)
+    for _ in range(60):
+        mid = (lo + hi) / 2
+        below = mid * _sigmoid(mid) < s
+        lo, hi = np.where(below, mid, lo), np.where(below, hi, mid)
+    return bf16((lo + hi) / 2)
+
+
+@functools.cache
+def sigmoid_silu_operator():
+    """``SigmoidAsSilu``: IRON's SiLU with kernels/sigmoid_silu.cc, w whose silu is sigmoid(z)."""
+    from iron.operators.silu import SiLU
+
+    class SigmoidAsSilu(SiLU):
+        """w = SigmoidAsSilu(z): silu(w) = sigmoid(z) (kernels/sigmoid_silu.cc)."""
+
+        def kernel(self):
+            from aie.iron.kernels._common import KernelContract, Param, Trace, _make_extern
+            from aie.utils import config
+            from aie.utils.compile.jit.markers import In, Out
+            from aie.utils.verify import Tolerance
+
+            n = self.tile_size
+            t = np.ndarray[(n,), np.dtype[bfloat16]]
+            kdir = Path(config.aie_kernels_dir())
+            here = Path(__file__).resolve().parent / "kernels"
+            return _make_extern(
+                "sigmoid_as_silu_bf16_size", here / "sigmoid_silu.cc", [t, t, np.int32],
+                contract=KernelContract(
+                    trace=Trace.whole_call(), roles=(In, Out, Param), parameter_bindings=((2, n),),
+                    reference=sigmoid_silu_reference, tolerance=Tolerance.bf16_ulps(2, atol=1e-6),
+                    acc_dtype=np.float32),
+                include_dirs=[str(kdir), config.cxx_header_path(), str(here)])
+
+    return SigmoidAsSilu
+
+
+def sigmoid_as_silu(z):
+    """w with silu(w) = sigmoid(z), of a handle: what an operator that gates by silu takes to gate
+    by sigmoid (Qwen4's Gated DeltaNet in Qwen3.5's GatedDeltaRule)."""
+    return sigmoid_silu_operator().step(z)
+
+
+def mix(u, hn, streams: int = STREAMS):
+    """``sum_k sigmoid(u_k) hn_k / streams`` of (rows, streams D) handles: (rows, D)."""
+    R, W = u.shape
+    return mix_operator(COLUMNS, streams).step(u, hn, dim=W // streams)
+
+
+def scale(o, g, streams: int = STREAMS, raw: bool = False):
+    """``w_k o`` of each stream, (rows, D) and (rows, G) handles: (rows, streams D)."""
+    R, D = o.shape
+    return scale_operator(COLUMNS, streams, raw).step(o, g, dim=D, gates=g.shape[1])
+
+
+def norm(x, weight, eps: float, streams: int = STREAMS):
+    """Each stream of a (rows, streams D) handle RMS-normed, times ``weight`` (a param of streams D)."""
+    R, W = x.shape
+    return norm_operator(streams).step(x, weight, dim=W // streams, eps=float(eps))
+
+
+def gate(key, q, streams: int = STREAMS, gates: int = GATES):
+    """The n-gram gates of (rows, streams D) handles: (rows, gates)."""
+    R, W = key.shape
+    return gate_operator(streams).step(key, q, dim=W // streams, gates=gates)
+
+
+def _check(args) -> int:
+    import iron
+    from iron_graph import bind_device, export_graph, write_check
+
+    bind_device("npu2", 8)
+    R, D, N, G = args.rows, args.dim, STREAMS, GATES
+    rng = np.random.default_rng(7)
+
+    weight = iron.param(bf16(rng.uniform(0.5, 1.5, N * D)))
+
+    class Graph(iron.Graph):
+        def body(self, u, hn, o, g, key, q):
+            outs = (mix(u, hn), scale(o, g), scale(o, g, raw=True), gate(key, q),
+                    norm(u, weight, 1e-6), sigmoid_as_silu(o))
+            if R == 1:
+                outs += inject_norm(hn, o, g, weight, 1e-6)
+            return outs
+
+        def reference(self, u, hn, o, g, key, q):
+            outs = (mix_reference(u, hn), scale_reference(o, g), scale_reference(o, g, raw=True),
+                    gate_reference(key, q), norm_reference(u, np.asarray(weight), 1e-6),
+                    sigmoid_silu_reference(o))
+            if R == 1:
+                outs += inject_norm_reference(hn, o, g, np.asarray(weight), 1e-6)
+            return outs
+
+    g = Graph()
+    cg = g.compile(u=(R, N * D), hn=(R, N * D), o=(R, D), g=(R, G), key=(R, N * D), q=(R, N * D))
+    m = export_graph(cg, args.out, "hc", dict(rows=R, dim=D))
+    print(cg.plan.report("hc"))
+    inputs = dict(u=bf16(rng.standard_normal((R, N * D)) * 3), hn=bf16(rng.standard_normal((R, N * D)) * 2),
+                  o=bf16(rng.standard_normal((R, D)) * 5), g=bf16(rng.standard_normal((R, G)) * 2),
+                  key=bf16(rng.standard_normal((R, N * D))), q=bf16(rng.standard_normal((R, N * D))))
+    write_check(g, m, args.out, inputs, None)
+    print(f"{args.out}: HcMix, HcScale, PleGate and HcNorm of {R} rows of {N} x {D}")
+    return 0
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    c = sub.add_parser("check", help="export a graph of the four operators and its check")
+    c.add_argument("out", type=Path)
+    c.add_argument("--rows", type=int, default=1)
+    c.add_argument("--dim", type=int, default=2048)
+    return _check(ap.parse_args(argv))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

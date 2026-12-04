@@ -403,6 +403,8 @@ func archOf(model string) (string, error) {
 		return "plamo3", nil
 	case "Qwen35", "Qwen35Moe":
 		return "qwen35", nil
+	case "Qwen4Moe":
+		return "qwen4moe", nil
 	case "GptOss":
 		return "gptoss", nil
 	case "Ouro":
@@ -461,6 +463,12 @@ func loadIRON(ctx context.Context, c Config) (*Engine, error) {
 		e.Close()
 		return nil, err
 	}
+	// rows the host computes from the tokens (Qwen4's n-gram embedding): its table, and the
+	// sequence's tokens for those the model has not run itself (a prompt restored from the store)
+	if err := OpenIronContextRows(m, c.IRON); err != nil {
+		return fail(err)
+	}
+	m.History = func() []int32 { return e.cur.fed }
 	// a mixture of experts with fewer places than experts: the core experts and this
 	// application's most used in them first (experts.Placement, as the Mac's wired experts)
 	if err := m.PlaceExperts(c.Experts); err != nil {
