@@ -563,7 +563,9 @@ models:
       # lut8 parts: KL 0.014 against the reference (fp16 0.0067), 2.6 tokens/s against 2.3 on an
       # M3 16 GB, the page cache keeping more of the experts (docs/design/moe.md)
       convert: {format: lut8, quant: kmeans-minmax}
-      version: 1
+      # 2: the host's records name the router's bias as the choice's (experts.MXFP4.ChoiceBias):
+      # an export of version 1 chooses the experts without it (KL 0.56 against 0.014)
+      version: 2
       code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/chat/model.go, internal/llm/inkling2, internal/llm/experts, "!internal/llm/experts/host.go", "!internal/llm/experts/prefill.go", "!internal/llm/experts/placement.go", "!internal/llm/experts/debug.go", "!internal/llm/experts/pack.go", "!internal/llm/experts/prefetch.go", "!internal/llm/experts/fetch.go", "!internal/llm/experts/runtimes.go", "!internal/llm/experts/usage.go", "!internal/llm/experts/wire_unix.go", "!internal/llm/experts/wire_other.go"]
     intel:
       convert: {format: int8}

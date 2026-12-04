@@ -87,6 +87,16 @@ func loadMoE(ctx context.Context, c *Chain, rec *llm.ExpertsRecord, p experts.Pl
 		if c.dev != nil && c.dev.Info().Backend == "coreai" && c.units == "" {
 			h.EnablePrefillNPU(c.gr, c.units)
 		}
+		if rec.Routing.Bias {
+			// a routing that adds a bias to choose has it in the host's records (choice_bias): an
+			// export from before them would choose without it, its logits far off (Inkling 2's)
+			for l, n := range rec.Host.Layers {
+				if n.ChoiceBias == "" {
+					h.Close()
+					return nil, fmt.Errorf("chain: layer %d's experts choose with a bias their record does not name (an export older than its code: convert it again)", l)
+				}
+			}
+		}
 		if experts.DebugTime() {
 			fmt.Fprintf(os.Stderr, "chain: the experts of %d layers on the CPU, from %s\n", len(rec.Host.Layers), rec.Host.Checkpoint)
 		}
