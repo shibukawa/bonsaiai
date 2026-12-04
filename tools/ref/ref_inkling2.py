@@ -97,11 +97,11 @@ def experts(ck, p, cfg, l, q8_layers):
     out = {}
     for src, dst, rows, cols in (("w13", "gate_up_proj", 2 * I, H), ("w2", "down_proj", H, I)):
         if l in q8_layers:
-            t = q8(ck.raw(p + src + "_q8"), ck.raw(p + src + "_q8_scales"), rows, cols)
+            t = q8(ck.raw(p + src + "_values"), ck.raw(p + src + "_scales"), rows, cols)
         else:
             pats = ["w", "s", "a", "d"]
-            ins = {"w": ck.raw(p + src + "_nvfp4").reshape(E, rows, cols // 2),
-                   "s": ck.raw(p + src + "_nvfp4_scales").view(torch.float8_e4m3fn).reshape(E, rows, cols // 16),
+            ins = {"w": ck.raw(p + src + "_values").reshape(E, rows, cols // 2),
+                   "s": ck.raw(p + src + "_scales").view(torch.float8_e4m3fn).reshape(E, rows, cols // 16),
                    "a": ck.get(p + src + "_factor").to(torch.float32),
                    "d": torch.ones(1)}
             t = Inkling2LoopDequantizeExperts().convert(ins, pats, [dst], model=_F32(), full_layer_name=dst)[dst]
