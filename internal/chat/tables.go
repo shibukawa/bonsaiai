@@ -175,6 +175,9 @@ type Program struct {
 	// the first program's.
 	Record map[string]any
 	Slot   string
+	// Tokenizer is the model's tokenizer, given for a language model's programs: the Hexagon NPU's
+	// in int8 measure their activations' ranges by it as the chat models' (backendHook.converted)
+	Tokenizer string
 }
 
 // ConvertProgram converts a program for the Neural Engine (or Intel's NPU, p.Backend) as Prepare
@@ -185,7 +188,7 @@ func ConvertProgram(ctx context.Context, config, weights, out string, p Program,
 	if p.Backend == llm.BackendIntel && format != "" {
 		format = llm.IntelFormat(format)
 	}
-	return convert(ctx, config, weights, out, program{backend: p.Backend, arch: p.Arch, format: format, quant: p.Quant, recipeFor: p.FormatFor, params: p.Params, seq: p.Seq, cache: p.Cache, record: p.Record, slot: p.Slot}, log)
+	return convert(ctx, config, weights, out, program{backend: p.Backend, arch: p.Arch, format: format, quant: p.Quant, recipeFor: p.FormatFor, params: p.Params, seq: p.Seq, cache: p.Cache, record: p.Record, slot: p.Slot, tokenizer: p.Tokenizer}, log)
 }
 
 // ConvertShared converts programs of one model for Core AI together (ps differ only in their

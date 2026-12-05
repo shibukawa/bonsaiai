@@ -17,7 +17,7 @@ import (
 // convolutions NHWC; a conv or an upsampling takes its input to NHWC and its output back.
 
 // imageOps are the operations only the image models' programs have (ImageRulesVersion).
-var imageOps = map[string]bool{"conv": true, "upsample_nearest_neighbor": true, "layer_norm": true, "gelu": true, "silu": true, "tile": true}
+var imageOps = map[string]bool{"conv": true, "conv_transpose": true, "elu": true, "clip": true, "upsample_nearest_neighbor": true, "layer_norm": true, "gelu": true, "silu": true, "tile": true}
 
 func (l *lowerer) str(op *milspec.Operation, key, def string) string {
 	c := l.constOf(op, key)
@@ -66,12 +66,12 @@ func (l *lowerer) layerNorm(op *milspec.Operation, name string, shape []int, emi
 	emit("LayerNorm", []qnn.Param{l.g.ParamF32("epsilon", l.float(op, "epsilon", 1e-5)), p}, x.t, g, b)
 }
 
-// nhwc is x (1, C, H, W) transposed to (1, H, W, C).
+// nhwc is x (N, C, H, W) transposed to (N, H, W, C).
 func (l *lowerer) nhwc(name string, x *value) (*qnn.Tensor, []int) {
-	if len(x.shape) != 4 || x.shape[0] != 1 {
-		l.fail("%s: input %v is not (1, C, H, W)", name, x.shape)
+	if len(x.shape) != 4 {
+		l.fail("%s: input %v is not (N, C, H, W)", name, x.shape)
 	}
-	sh := []int{1, x.shape[2], x.shape[3], x.shape[1]}
+	sh := []int{x.shape[0], x.shape[2], x.shape[3], x.shape[1]}
 	t := l.tmp(name+"__nhwc", sh)
 	p, err := l.g.ParamU32s("perm", name+"__perm_in", []uint32{0, 2, 3, 1})
 	l.check(err)
@@ -79,7 +79,7 @@ func (l *lowerer) nhwc(name string, x *value) (*qnn.Tensor, []int) {
 	return t, sh
 }
 
-// nchw makes the output name (shape (1, C, H, W)) of y (1, H, W, C).
+// nchw makes the output name (shape (N, C, H, W)) of y (N, H, W, C).
 func (l *lowerer) nchw(name string, y *qnn.Tensor, shape []int, set func(*qnn.Tensor)) {
 	t := l.out(name, shape)
 	p, err := l.g.ParamU32s("perm", name+"__perm_out", []uint32{0, 3, 1, 2})
@@ -97,17 +97,30 @@ func (l *lowerer) conv(op *milspec.Operation, name string, shape []int, set func
 		l.fail("conv %s: the weight is not a constant", name)
 	}
 	raw, ws := l.decode(wc)
+	// a 1 D convolution (N, C, T) as a 2 D one over (N, C, 1, T) (Supertonic's)
+	oneD := len(ws) == 3 && len(x.shape) == 3 && len(shape) == 3
+	strides, dil := l.ints(op, "strides", 1, 1), l.ints(op, "dilations", 1, 1)
+	out := shape
+	if oneD {
+		ws = []int{ws[0], ws[1], 1, ws[2]}
+		x4 := l.tmp(name+"__x4", []int{x.shape[0], x.shape[1], 1, x.shape[2]})
+		l.node("Reshape", nil, []*qnn.Tensor{x.t}, x4)
+		x = &value{t: x4, shape: []int{x.shape[0], x.shape[1], 1, x.shape[2]}}
+		strides, dil = []int64{1, l.ints(op, "strides", 1)[0]}, []int64{1, l.ints(op, "dilations", 1)[0]}
+		shape = []int{out[0], out[1], 1, out[2]}
+	}
 	if len(ws) != 4 {
-		l.fail("conv %s: weight %v (2 D only)", name, ws)
+		l.fail("conv %s: weight %v (1 or 2 D only)", name, ws)
 	}
 	cout, cg, kh, kw := ws[0], ws[1], ws[2], ws[3]
 	groups := int(l.ints(op, "groups", 1)[0])
-	strides := l.ints(op, "strides", 1, 1)
-	dil := l.ints(op, "dilations", 1, 1)
 	var pad []int64
 	switch pt := l.str(op, "pad_type", "valid"); pt {
 	case "custom":
 		pad = l.ints(op, "pad")
+		if oneD && len(pad) == 2 {
+			pad = []int64{0, 0, pad[0], pad[1]}
+		}
 	case "valid":
 		pad = []int64{0, 0, 0, 0}
 	case "same":
@@ -147,13 +160,104 @@ func (l *lowerer) conv(op *milspec.Operation, name string, shape []int, set func
 	l.check(err)
 	dl, err := l.g.ParamU32s("dilation", name+"__dilation", []uint32{uint32(dil[0]), uint32(dil[1])})
 	l.check(err)
-	ysh := []int{1, shape[2], shape[3], shape[1]}
+	ysh := []int{shape[0], shape[2], shape[3], shape[1]}
 	y := l.tmp(name+"__y", ysh)
 	typ, params := "Conv2d", []qnn.Param{st, pd, dl, l.g.ParamU32("group", uint32(groups))}
 	if groups > 1 && groups == x.shape[1] && cg == 1 && cout == groups {
 		typ, params = "DepthWiseConv2d", []qnn.Param{st, pd, dl}
 	}
 	l.node(typ, params, in, y)
+	if oneD {
+		// (N, 1, T', Cout) to (N, Cout, 1, T'), then (N, Cout, T')
+		t := l.tmp(name+"__nchw", shape)
+		p, err := l.g.ParamU32s("perm", name+"__perm_out", []uint32{0, 3, 1, 2})
+		l.check(err)
+		l.node("Transpose", []qnn.Param{p}, []*qnn.Tensor{y}, t)
+		r := l.out(name, out)
+		l.node("Reshape", nil, []*qnn.Tensor{t}, r)
+		set(r)
+		return
+	}
+	l.nchw(name, y, shape, set)
+}
+
+// convTranspose is MIL's 2 D conv_transpose with a constant weight (cin, cout/groups, kh, kw) and
+// bias, its padding custom or valid, as the HTP's TransposeConv2d (NHWC, the filter (kh, kw, cin,
+// cout/groups)); what the output shape adds past (H - 1) s + k - pads is its output padding
+// (Magenta's SpectroStream decoder).
+func (l *lowerer) convTranspose(op *milspec.Operation, name string, shape []int, set func(*qnn.Tensor)) {
+	x := l.in(op, "x")
+	wc := l.constOf(op, "weight")
+	if wc == nil {
+		l.fail("conv_transpose %s: the weight is not a constant", name)
+	}
+	raw, ws := l.decode(wc)
+	if len(ws) != 4 || len(x.shape) != 4 {
+		l.fail("conv_transpose %s: weight %v, input %v (2 D only)", name, ws, x.shape)
+	}
+	cin, cg, kh, kw := ws[0], ws[1], ws[2], ws[3]
+	groups := int(l.ints(op, "groups", 1)[0])
+	if groups != 1 {
+		l.fail("conv_transpose %s: %d groups", name, groups)
+	}
+	strides := l.ints(op, "strides", 1, 1)
+	if dil := l.ints(op, "dilations", 1, 1); dil[0] != 1 || dil[1] != 1 {
+		l.fail("conv_transpose %s: dilations %v", name, dil)
+	}
+	var pad []int64
+	switch pt := l.str(op, "pad_type", "valid"); pt {
+	case "custom":
+		pad = l.ints(op, "pad")
+	case "valid":
+		pad = []int64{0, 0, 0, 0}
+	default:
+		l.fail("conv_transpose %s: pad_type %s", name, pt)
+	}
+	outPad := func(in, s, k int, p0, p1 int64, out int) uint32 {
+		d := out - ((in-1)*s + k - int(p0) - int(p1))
+		if d < 0 || d >= s {
+			l.fail("conv_transpose %s: output %v from %v", name, shape, x.shape)
+		}
+		return uint32(d)
+	}
+	oph := outPad(x.shape[2], int(strides[0]), kh, pad[0], pad[1], shape[2])
+	opw := outPad(x.shape[3], int(strides[1]), kw, pad[2], pad[3], shape[3])
+	// (cin, cout, kh, kw) -> (kh, kw, cin, cout)
+	f := make([]byte, len(raw))
+	for c := 0; c < cin; c++ {
+		for o := 0; o < cg; o++ {
+			for i := 0; i < kh; i++ {
+				for j := 0; j < kw; j++ {
+					src := ((c*cg+o)*kh+i)*kw + j
+					dst := ((i*kw+j)*cin+c)*cg + o
+					copy(f[2*dst:2*dst+2], raw[2*src:2*src+2])
+				}
+			}
+		}
+	}
+	l.n++
+	ft := l.tensor(name+"__filter", qnn.TensorStatic, []int{kh, kw, cin, cg}, f)
+	xt, _ := l.nhwc(name, x)
+	in := []*qnn.Tensor{xt, ft}
+	if l.has(op, "bias") {
+		b := l.in(op, "bias")
+		if numel(b.shape) != cg {
+			l.fail("conv_transpose %s: bias %v", name, b.shape)
+		}
+		in = append(in, b.t)
+	}
+	st, err := l.g.ParamU32s("stride", name+"__stride", []uint32{uint32(strides[0]), uint32(strides[1])})
+	l.check(err)
+	pd, err := l.g.ParamU32sShaped("pad_amount", name+"__pad", []uint32{2, 2}, []uint32{uint32(pad[0]), uint32(pad[1]), uint32(pad[2]), uint32(pad[3])})
+	l.check(err)
+	params := []qnn.Param{st, pd, l.g.ParamU32("group", 1)}
+	if oph != 0 || opw != 0 {
+		o, err := l.g.ParamU32s("output_padding", name+"__outpad", []uint32{oph, opw})
+		l.check(err)
+		params = append(params, o)
+	}
+	y := l.tmp(name+"__y", []int{shape[0], shape[2], shape[3], shape[1]})
+	l.node("TransposeConv2d", params, in, y)
 	l.nchw(name, y, shape, set)
 }
 
@@ -162,7 +266,7 @@ func (l *lowerer) conv(op *milspec.Operation, name string, shape []int, set func
 func (l *lowerer) upsample(op *milspec.Operation, name string, shape []int, set func(*qnn.Tensor)) {
 	x := l.in(op, "x")
 	xt, _ := l.nhwc(name, x)
-	y := l.tmp(name+"__y", []int{1, shape[2], shape[3], shape[1]})
+	y := l.tmp(name+"__y", []int{shape[0], shape[2], shape[3], shape[1]})
 	l.node("ResizeNearestNeighbor", []qnn.Param{l.g.ParamBool("align_corners", false), l.g.ParamBool("half_pixel_centers", false)}, []*qnn.Tensor{xt}, y)
 	l.nchw(name, y, shape, set)
 }

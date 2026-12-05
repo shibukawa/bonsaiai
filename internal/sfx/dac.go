@@ -92,6 +92,22 @@ func (s DACStage) Part() *Part {
 	}}
 }
 
+// dacFrames are the frames a call of each stage takes on a backend (its program format), in place
+// of DACStages' (sized for the Neural Engine's 16384 of a dimension): backends.go fills it.
+var dacFrames = map[string][]int{}
+
+// DACStagesFor is DACStages with the frames a call takes on backend (dacFrames). The decoder
+// reads a stage's frames from its program (DecodeLatents).
+func DACStagesFor(backend string) []DACStage {
+	st := DACStages()
+	if f, ok := dacFrames[backend]; ok {
+		for i := range st {
+			st[i].In = f[i]
+		}
+	}
+	return st
+}
+
 type dac struct {
 	*graph
 	prefix string

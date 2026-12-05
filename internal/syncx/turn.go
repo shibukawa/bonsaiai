@@ -103,3 +103,31 @@ func Tell(w io.Writer, name string) func(Holder) {
 	}
 	return func(h Holder) { fmt.Fprintf(w, "waiting for %s: %s\n", name, h) }
 }
+
+// Caller is who a call is for and where it is told what it waits for: bonsaiaid puts a session's
+// client in the context of its calls (internal/aihost), so that a model one copy of which several
+// clients share says to the one that waits who is using it.
+type Caller struct {
+	Who string    // the client: "bonsaiai-audio (pid 9630)"
+	Log io.Writer // the client's log (nil: none)
+}
+
+type callerKey struct{}
+
+// WithCaller is ctx carrying c (CallerOf).
+func WithCaller(ctx context.Context, c Caller) context.Context {
+	return context.WithValue(ctx, callerKey{}, c)
+}
+
+// CallerOf is the Caller ctx carries; the zero Caller when none (a call in the app's own process).
+func CallerOf(ctx context.Context) Caller {
+	c, _ := ctx.Value(callerKey{}).(Caller)
+	return c
+}
+
+// LockFor is Lock for ctx's Caller doing what: when it has to wait, the caller's log is told
+// "waiting for NAME: HOLDER" (Tell), instead of the call hanging without a word.
+func (t *Turn) LockFor(ctx context.Context, name, what string) (func(), error) {
+	c := CallerOf(ctx)
+	return t.Lock(ctx, c.Who, what, Tell(c.Log, name))
+}

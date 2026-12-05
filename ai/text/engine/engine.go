@@ -15,7 +15,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/shibukawa/bonsaiai/ai/text"
@@ -25,6 +24,7 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/llm/experts"
 	"github.com/shibukawa/bonsaiai/internal/mem"
 	"github.com/shibukawa/bonsaiai/internal/staticembed"
+	"github.com/shibukawa/bonsaiai/internal/syncx"
 	"github.com/shibukawa/bonsaiai/internal/systemone"
 )
 
@@ -65,9 +65,9 @@ func init() {
 }
 
 // chatter is a chat model of the engine (text.Chatter's). It runs one request at a time; others
-// wait.
+// wait, told who is using it (bonsaiaid's clients that share it).
 type chatter struct {
-	mu    sync.Mutex
+	turn  syncx.Turn
 	e     *chat.Engine
 	model string
 	def   chat.Model
@@ -90,8 +90,11 @@ func (c *chatter) Reply(ctx context.Context, msgs []text.Message, o text.ChatOpt
 		if err != nil {
 			return text.Answer{}, err
 		}
-		c.mu.Lock()
-		defer c.mu.Unlock()
+		unlock, err := c.turn.LockFor(ctx, c.model, "replying")
+		if err != nil {
+			return text.Answer{}, err
+		}
+		defer unlock()
 		a, err := generateRaw(ctx, c.e, prompt, request(o.Sampling, text.DefaultSampling, o.MaxTokens, o.Seed), o.Stop, fn)
 		if err == nil && o.Format != nil {
 			var t string
@@ -120,8 +123,11 @@ func (c *chatter) Reply(ctx context.Context, msgs []text.Message, o text.ChatOpt
 	if o.Translation != nil {
 		opts.Translation = translation(o.Translation)
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
+	unlock, err := c.turn.LockFor(ctx, c.model, "replying")
+	if err != nil {
+		return text.Answer{}, err
+	}
+	defer unlock()
 	a, err := generate(ctx, c.e, in, tools, opts, request(o.Sampling, text.DefaultSampling, o.MaxTokens, o.Seed), thinkBudget(o.ThinkBudget), o.Stop, fn)
 	if err == nil && o.Format != nil {
 		var t string
@@ -138,8 +144,11 @@ func (c *chatter) Count(ctx context.Context, msgs []text.Message, o text.ChatOpt
 		if err != nil {
 			return 0, err
 		}
-		c.mu.Lock()
-		defer c.mu.Unlock()
+		unlock, err := c.turn.LockFor(ctx, c.model, "counting tokens")
+		if err != nil {
+			return 0, err
+		}
+		defer unlock()
 		ids, err := c.e.Tokens(ctx, chat.Begin(c.e.Template)+prompt, nil)
 		return len(ids), err
 	}
@@ -155,14 +164,17 @@ func (c *chatter) Count(ctx context.Context, msgs []text.Message, o text.ChatOpt
 	if o.Think != nil {
 		think = *o.Think
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
+	unlock, err := c.turn.LockFor(ctx, c.model, "counting tokens")
+	if err != nil {
+		return 0, err
+	}
+	defer unlock()
 	return c.e.Count(ctx, in, tools, chat.Options{NoThink: !think, KeepThinking: o.KeepThinking})
 }
 
 func (c *chatter) Close() error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+	unlock, _ := c.turn.Lock(context.Background(), "", "closing", nil) // after the call running
+	defer unlock()
 	return c.e.Close()
 }
 
@@ -187,9 +199,10 @@ func translation(o *text.TranslateOptions) *chat.Translation {
 	return tr
 }
 
-// translator is a translation model of the engine (text.Translator's).
+// translator is a translation model of the engine (text.Translator's). It runs one request at a
+// time; others wait, told who is using it (bonsaiaid's clients that share it).
 type translator struct {
-	mu    sync.Mutex
+	turn  syncx.Turn
 	e     *chat.Engine
 	model string
 }
@@ -204,15 +217,18 @@ func (t *translator) Reply(ctx context.Context, s string, o text.TranslateOption
 			chat.Message{Role: "assistant", Content: chat.Content{Text: p.Target}})
 	}
 	msgs = append(msgs, chat.Message{Role: "user", Content: chat.Content{Text: s}})
-	t.mu.Lock()
-	defer t.mu.Unlock()
+	unlock, err := t.turn.LockFor(ctx, t.model, "replying")
+	if err != nil {
+		return text.Translation{}, err
+	}
+	defer unlock()
 	a, err := generate(ctx, t.e, msgs, nil, chat.Options{Translation: translation(&o)}, request(o.Sampling, text.Sampling{}, o.MaxTokens, o.Seed), 0, nil, fn)
 	return text.Translation{Text: a.Text, Stats: a.Stats}, err
 }
 
 func (t *translator) Close() error {
-	t.mu.Lock()
-	defer t.mu.Unlock()
+	unlock, _ := t.turn.Lock(context.Background(), "", "closing", nil) // after the call running
+	defer unlock()
 	return t.e.Close()
 }
 

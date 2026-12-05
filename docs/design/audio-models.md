@@ -38,6 +38,11 @@ All audio models run through one command, `bonsaiai-audio` (`generate`, `tts`, `
 - Models without an AMD export (pitch, notes) fall to the CPU (`chat.ConvertedDevice`).
 - Exports in the sources: whisper 1.81 GB, LFM3-Audio TTS 3.13 GB, MOSS 6.3 GB (fp16) / 5.3 GB (lut8), Magenta decoder 0.09 GB, Supertonic 3 0.27 GB. See [distribution.md](distribution.md).
 
+### Qualcomm: Core ML packages lowered to QNN
+
+- On a Snapdragon every model runs on the Hexagon NPU as on Intel's: Core ML packages converted on the first run in `Dir/qnn` (fp16, the TTS text model int8 with the chat models' calibration), lowered by `internal/qnn/qnnlower` as they load. Results, first-run times and what the lowering needed: [qualcomm.md](qualcomm.md) 12.
+- MOSS's DAC stages take fewer frames a call there (`sfx.DACStagesFor`): the HTP's compiler takes hours over the Neural Engine's.
+
 ## Whisper (`internal/llm/whisper`, `internal/transcribe`)
 
 - Default `openai/whisper-large-v3-turbo` (809M). `kotoba-tech/kotoba-whisper-v2.2` (Japanese distil, 2 decoder layers) runs with the same code when named by repo; not in models.yaml. It breaks on long audio (also in HF's long-form), so turbo is the one for long audio ([not-adopted/kotoba-whisper.md](../not-adopted/kotoba-whisper.md)).
