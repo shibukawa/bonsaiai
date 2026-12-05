@@ -488,6 +488,15 @@ plans in `model-recipes.yaml`'s `apple.experts`): `2bit` on 16 GB, `3bit` on 24 
   entries of the sources (`experts-stats`, `experts-lowbit`): another machine takes the pack
   alone, without the MXFP4 pack. By hand: `bonsaiai-dev lowbit`.
 
+- **Tried and not adopted** (M2 16 GB, 2026-12-05): each sub block's scale refined by least
+  squares on its codes and `d` searched over a few (llama.cpp's make_qkx): the weighted error of
+  layers 5, 20 and 35 0.2 % less, not worth the encoding's time. The importance measured over 12
+  answers of the model to varied prompts (dialogue, code, arithmetic, translation, 4370 tokens) as
+  well: the perplexity of 12 other answers and the docs 6.18 against 6.20 (MXFP4 5.62). The
+  importance itself counts: without it the weighted error is 8 % (q2k) and 20 % (q3k) more. On the
+  model's own answers 2bit is 10 % above MXFP4, on the docs 3.7 %: what is left is the formats',
+  which a codebook (llama.cpp's i-quants, Unsloth's IQ2_XXS) or more bits would narrow.
+
 Measured (M2 16 GB, the Neural Engine's programs in lut8 for all):
 
 | experts | size | perplexity (6035 tokens of other text) | generation (6 prompts × 150 tokens) |
