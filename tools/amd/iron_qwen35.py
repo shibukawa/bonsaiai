@@ -105,7 +105,27 @@ MOE_SB = 8
 
 # The experts' tables' format by layer (install's experts): q4 (q4nx), or q2k / q3k (iron_lowbit's K
 # quants of 2 and 3 bits: Qwen4-35B-A3B on 16 and 24 GB machines); "plan" by layer index, "q4" past it.
-EXPERTS_FMT = {"plan": {}}
+# "stats": the columns' importance (tools/ref/ref_qwen4_stats.py's npz: In, Act and N by layer and
+# expert), the weights q2k and q3k round each expert's rows with (llama.cpp's imatrix); None: alike.
+EXPERTS_FMT = {"plan": {}, "stats": None}
+
+
+def expert_importance(layer: int, n: int):
+    """By expert (n of them, then the shared one), the gate-up's and the down's column weights from
+    EXPERTS_FMT's stats: each expert's mean square input, the layer's mean for those it never saw
+    (and for the shared one, which every row runs); None without stats."""
+    st = EXPERTS_FMT["stats"]
+    if st is None:
+        return None
+    N = st["N"][layer].astype(np.float64)
+    seen = N > 0
+    out = []
+    for key in ("In", "Act"):
+        s = st[key][layer].astype(np.float64)
+        mean = s[seen].sum(0) / max(N[seen].sum(), 1)
+        rows = [s[e] / N[e] if seen[e] else mean for e in range(n)] + [mean]
+        out.append([np.maximum(r, 1e-8 * r.max()).astype(np.float32) for r in rows])
+    return out
 
 
 def parse_experts_format(plan: str, layers: int) -> dict:
@@ -653,9 +673,10 @@ class SparseMoe(iron.Graph):
         tables.append(iron_moeprobe.gu_table(np.asarray(sh.gate_proj.weight, np.float32),
                                              np.asarray(sh.up_proj.weight, np.float32)))
         self.fmt = expert_fmt(self.index)  # the tables' blocks (q4nx, or q2k / q3k)
-        gu_t = iron_moe.quantize_experts(tables, self.fmt)
+        imp = expert_importance(self.index, N) if self.fmt != "q4" else None
+        gu_t = iron_moe.quantize_experts(tables, self.fmt, imp[0] if imp else None)
         downs = [down[e] for e in range(N)] + [np.asarray(sh.down_proj.weight, np.float32)]
-        dn_t = iron_moe.quantize_experts(downs, self.fmt)
+        dn_t = iron_moe.quantize_experts(downs, self.fmt, imp[1] if imp else None)
         self.gu_bytes = gu_t.nbytes // (N + 1)
         self.down_bytes = dn_t.nbytes // (N + 1)
         P = self.places = POOL["places"] or N
