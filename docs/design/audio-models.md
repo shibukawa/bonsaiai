@@ -59,6 +59,7 @@ All audio models run through one command, `bonsaiai-audio` (`generate`, `tts`, `
 - conv2 stride 2: host lays out conv1's im2col with even frames first, odd after; frame t reads even t, odd t, odd t−1 (the last written to a state shifted by one row).
 - Decoder: q8 weights (`--decoder bf16` for bf16; q8 GEMV widened to K multiple of 256), MHA `num_pipelines` 4 (cross MHA 3.9 → 2.0 ms for 4 layers), fused QKV GEMV, `linear_add` for residuals. Logits table padded to 52224.
 - Encoder matmuls MEDIUM (bfp16): 0.84 s vs 1.71 s HIGHEST a window, same text.
+- Encoder operators (`EncoderFormats`, 2026-12-05): weights packed in bfp16 on the host (flm.ProjectionGEMM), `iron_gelu.GELUEven`, `iron_mha.ImageMHA` (QK^T bfp16, P*V on two cores, AIE2P's exp2). A block (1536 rows) 26 → 17.8 ms: MHA 10.1 → 5.8, GELU 5.0 → 1.7, GEMMs 9.1 → 8.3 (about 8.7 TFLOPS: ProjectionGEMM's at 1536 rows). A window 839 → 542 ms (`irongraph`; in `transcribe -v` 830 → 545 ms). LibriSpeech dummy (73 clips) WER 4.17 → 3.91 %. Tried: 4 pipelines (20 heads by 5) 12.9 ms, B_q 64 or P*V bfp16 6.6–7.1 ms (mid exp). `--profile` cuts a command after each operator of a block for timing. `--check` needs `--enc-weights medium` (IRON's reference takes no packed B).
 - One decoder token is bound by op count, not weight reads: ~0.13–0.15 ms fixed cost per op.
 
 ### Host
@@ -82,6 +83,7 @@ All audio models run through one command, `bonsaiai-audio` (`generate`, `tts`, `
 |---|---|
 | M3 16 GB, Core AI | first run 1 m 44 s (download 33 s, convert and compile 1 m 06 s), then load 0.1 s; 30 s window (encoder + cross) 0.53–0.56 s; decoding 244–258 tok/s; English `say` clips: 5.6 s in 0.70 s (8× real time), 71.8 s in 2.95 s (24×); NE 0.78 GiB |
 | Ryzen AI 9 365 | decoder 13 ms/token (78 tok/s); encoder 0.84 s a window; 88.3 s English in 6.8 s; peak 2.0 GiB; IRON export 19 s |
+| Ryzen AI 9 365 (2026-12-05, `EncoderFormats`) | encoder 0.54–0.55 s a window; decoder 11.7 ms/token (85 tok/s); LibriSpeech dummy WER 3.91 % |
 
 ## LFM3-Audio
 
