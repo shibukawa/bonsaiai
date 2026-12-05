@@ -251,6 +251,111 @@ class Block(iron.Graph):
         return x + f * m(5)
 
 
+class PairBlock(Block):
+    """Block on both branches of the guidance at once (``--cfg-pair``): x (2 ROWS, DIM), the
+    conditional branch's rows first, the unconditional's from ROWS. The products of a row (the
+    projections, the norms, the MLP) run on both branches' rows in one operator each; the
+    attentions run on each branch's rows. The text's keys and values are states the host writes
+    once a generation (TextKV's, sfx.DiT.SetTextKV), not products of every call."""
+
+    def pair_body(self, x, m, angles, nk, nt, tkv, o2):
+        R, H, D = ROWS, HEADS, HEAD_DIM
+        R2 = 2 * R
+        lin = lambda y, wt, b: F.linear(y, wt, b, precision=DIT_PREC)  # noqa: E731
+        h = F.layer_norm(x, (DIM,), weight=m(1), eps=EPS) + m(0)
+        q = F.rms_norm(lin(h, self.attn1_q, self.attn1_qb), (DIM,), self.attn1_nq, EPS)
+        k = F.rms_norm(lin(h, self.attn1_k, self.attn1_kb), (DIM,), self.attn1_nk, EPS)
+        q = RoPE.step(q.reshape(R2 * H, D), angles, two_halves=False).reshape(R2, H, D)
+        k = RoPE.step(k.reshape(R2 * H, D), angles, two_halves=False).reshape(R2, H, D)
+        v = lin(h, self.attn1_v, self.attn1_vb).reshape(R2, H, D)
+        cut()
+        for b in range(2):
+            kb, vb = k[b * R : (b + 1) * R], v[b * R : (b + 1) * R]
+            o2[b * R : (b + 1) * R] = iron_shared.dit_attention(q[b * R : (b + 1) * R], kb[:nk], vb[:nk])
+        cut()
+        x = x + lin(o2[0:R2].reshape(R2, DIM), self.attn1_o, self.attn1_ob) * m(2)
+        cut()
+        h = F.layer_norm(x, (DIM,), self.n2, self.n2b, eps=EPS)
+        q = F.rms_norm(lin(h, self.attn2_q, self.attn2_qb), (DIM,), self.attn2_nq, EPS).reshape(R2, H, D)
+        cut()
+        for b in range(2):
+            ks, vs = tkv[2 * b], tkv[2 * b + 1]
+            o2[b * R : (b + 1) * R] = iron_shared.dit_attention(q[b * R : (b + 1) * R], ks[:nt], vs[:nt])
+        cut()
+        x = x + lin(o2[0:R2].reshape(R2, DIM), self.attn2_o, self.attn2_ob)
+        cut()
+        h = F.layer_norm(x, (DIM,), weight=m(4), eps=EPS) + m(3)
+        f = lin(h, self.f1, self.f1b)
+        cut()
+        f = dit_gelu(f)
+        cut()
+        f = lin(f, self.f2, self.f2b)
+        cut()
+        return x + f * m(5)
+
+
+class PairBlocks(iron.Graph):
+    """Blocks first..first + count - 1 on both branches (PairBlock): ``x`` (2 ROWS, 128 or
+    1536), ``mod`` (ModRows x 1536,); per call ``nk`` and ``nt``. The text's keys and values of
+    block j of the group are the states tk{j}c, tv{j}c (the conditional branch's) and tk{j}u,
+    tv{j}u, their first TEXT_ROWS rows written by the host. Output the residual stream, or for
+    the last group the velocities (2 ROWS, 128)."""
+
+    def __init__(self, w, first: int, count: int):
+        self.first, self.count = first, count
+        self.blocks = [PairBlock(w, first + j) for j in range(count)]
+        if first == 0:
+            pe = f32(w["patch_embedding.weight"]).reshape(DIM, LATENT)
+            self.pe, self.peb = p(pe / DIT_SCALE), p(f32(w["patch_embedding.bias"]) / DIT_SCALE)
+        if first + count == LAYERS:
+            self.po, self.pob = p(w["proj_out.weight"]), p(w["proj_out.bias"])
+        self.angles = p(np.tile(rope_table(ROWS, HEAD_DIM, 10000.0), (2, 1)))
+        self.tkv = [tuple(iron.state((ROWS, HEADS, HEAD_DIM), name=f"t{kv}{j}{b}") for b in "cu" for kv in "kv")
+                    for j in range(count)]
+        self.o2 = iron.state((2 * ROWS, HEADS, HEAD_DIM))
+
+    def body(self, x, mod, *, nk: Scratchpad[np.int32], nt: Scratchpad[np.int32]):
+        E = DIM
+        if self.first == 0:
+            x = F.linear(x, self.pe, self.peb, precision=DIT_PREC)
+        for j, b in enumerate(self.blocks):
+            if j:
+                command_boundary()
+            x = b.pair_body(x, lambda k, j=j: mod[(6 * j + k) * E : (6 * j + k + 1) * E], self.angles, nk, nt,
+                            self.tkv[j], self.o2)
+        if self.first + self.count == LAYERS:
+            r = 6 * self.count
+            h = F.layer_norm(x, (E,), weight=mod[(r + 1) * E : (r + 2) * E], eps=EPS) + mod[r * E : (r + 1) * E]
+            x = F.linear(h, self.po, self.pob, precision=DIT_PREC)
+        return x
+
+
+class TextKV(iron.Graph):
+    """The text's keys (RMS-normed) and values of every block for PairBlocks: ``ctx`` (512, 1536),
+    a branch's context (Context's output); output (2 LAYERS x 512, 1536): block i's keys in rows
+    1024 i.., its values in 1024 i + 512.. ."""
+
+    def __init__(self, w):
+        self.kv = []
+        for i in range(LAYERS):
+            q = f"blocks.{i}.attn2."
+            g = lambda n: f32(w[q + n])  # noqa: E731
+            self.kv.append((p(g("to_k.weight")), p(g("to_k.bias")), p(g("norm_k.weight")), p(g("to_v.weight")), p(g("to_v.bias"))))
+        self.out = iron.state((2 * LAYERS * TEXT_ROWS, DIM))
+
+    def body(self, ctx):
+        T = TEXT_ROWS
+        lin = lambda y, wt, b: F.linear(y, wt, b, precision=DIT_PREC)  # noqa: E731
+        for i, (k, kb, nk, v, vb) in enumerate(self.kv):
+            if i and i % 10 == 0:
+                command_boundary()
+            self.out[2 * i * T : (2 * i + 1) * T] = F.rms_norm(lin(ctx, k, kb), (DIM,), nk, EPS)
+            self.out[(2 * i + 1) * T : (2 * i + 2) * T] = lin(ctx, v, vb)
+        from iron.operators.copy import Copy
+
+        return Copy.step(self.out[0 : 2 * LAYERS * T])
+
+
 def dit_gelu(x):
     """The DiT MLP's GELU by GELU_FORM: "erf" (IRON's exact GELU) or "even" (iron_gelu.GELUEven,
     the tanh form with its argument in float32: the checkpoint's own GELU is the tanh form)."""
@@ -334,6 +439,41 @@ def write_host(root: Path, out: Path, random: bool) -> None:
         shutil.copyfile(root / f, out / f)
 
 
+def export_pair(w, a, rng) -> None:
+    """dit-textkv and dit-pair-N (--cfg-pair)."""
+    t0 = time.time()
+    g = TextKV(w)
+    cg = g.compile(ctx=(TEXT_ROWS, DIM))
+    meta = dict(program=dict(inputs=dict(ctx=dict(shape=[1, TEXT_ROWS, DIM])), output=[1, 2 * LAYERS * TEXT_ROWS, DIM]))
+    m = export_graph(cg, a.out / "dit-textkv", "dit-textkv", meta)
+    print(f"dit-textkv: compiled in {time.time() - t0:.0f} s", flush=True)
+    if a.check:
+        write_check(g, m, a.out / "dit-textkv", dict(ctx=bf(rng.standard_normal((TEXT_ROWS, DIM)) * 0.5)))
+    for gi in range(a.groups):
+        first = gi * GROUP
+        t0 = time.time()
+        g = PairBlocks(w, first, GROUP)
+        width = LATENT if first == 0 else DIM
+        out_w = LATENT if first + GROUP == LAYERS else DIM
+        nm = mod_rows(first, GROUP)
+        cg = g.compile(x=(2 * ROWS, width), mod=(nm * DIM,))
+        meta = dict(first=first, count=GROUP, pair=True, values=dict(nk=FRAMES, nt=TEXT_ROWS),
+                    program=dict(inputs=dict(x=dict(shape=[1, 2 * ROWS, width]), mod=dict(shape=[1, nm, DIM])),
+                                 output=[1, 2 * ROWS, out_w]))
+        name = f"dit-pair-{first}"
+        m = export_graph(cg, a.out / name, name, meta)
+        print(f"{name}: compiled in {time.time() - t0:.0f} s; {m['graph']['plan'].splitlines()[0]}", flush=True)
+        if a.check and gi == 0:
+            x = np.zeros((2 * ROWS, width), np.float32)
+            x[:FRAMES] = rng.standard_normal((FRAMES, width))
+            x[ROWS : ROWS + FRAMES] = x[:FRAMES]
+            mod = rng.standard_normal((nm, DIM)).astype(np.float32) * 0.1
+            for j in range(GROUP):
+                mod[6 * j + 1] += 1
+                mod[6 * j + 4] += 1
+            write_check(g, m, a.out / name, dict(x=bf(x), mod=bf(mod.reshape(-1))), dict(nk=FRAMES, nt=TEXT_ROWS))
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("root", type=Path, help="the MOSS-SoundEffect repository (text_encoder/, transformer/, tokenizer/, vae/)")
@@ -343,6 +483,8 @@ def main(argv=None) -> int:
     ap.add_argument("--only", nargs="*", default=["text", "dit", "dac", "host"])
     ap.add_argument("--groups", type=int, default=LAYERS // GROUP, help="the DiT's groups to export (fewer: a check)")
     ap.add_argument("--gelu", choices=["erf", "even"], default=GELU_FORM[0], help="the DiT MLP's GELU (dit_gelu)")
+    ap.add_argument("--cfg-pair", action="store_true",
+                    help="the DiT's groups on both branches of the guidance at once (dit-pair-N) and the text's keys and values once a generation (dit-textkv)")
     ap.add_argument("--profile", action="store_true", help="a command after each stage of a DiT block (timing only)")
     ap.add_argument("--random", action="store_true")
     ap.add_argument("--check", action="store_true")
@@ -377,7 +519,9 @@ def main(argv=None) -> int:
         print(f"dit-context: compiled in {time.time() - t0:.0f} s", flush=True)
         if a.check:
             write_check(g, m, a.out / "dit-context", dict(ctx=bf(rng.standard_normal((TEXT_ROWS, TEXT_DIM)) * 0.5)))
-        for gi in range(a.groups):
+        if a.cfg_pair:
+            export_pair(w, a, rng)
+        for gi in range(0 if a.cfg_pair else a.groups):
             first = gi * GROUP
             t0 = time.time()
             g = Blocks(w, first, GROUP)
@@ -409,7 +553,7 @@ def main(argv=None) -> int:
         write_host(a.root, a.out, a.random)
         print(f"host: {time.time() - t0:.0f} s", flush=True)
     (a.out / "model.json").write_text(json.dumps(dict(name=a.root.name, kind="moss-sfx", text=a.text,
-                                                      groups=LAYERS // GROUP, group=GROUP), indent=1) + "\n")
+                                                      groups=LAYERS // GROUP, group=GROUP, pair=a.cfg_pair), indent=1) + "\n")
     return 0
 
 

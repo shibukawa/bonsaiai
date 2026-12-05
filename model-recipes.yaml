@@ -259,7 +259,8 @@ models:
     amd:
       # 3: no tokenizer/tokenizer_config.json (iron_moss_sfx.py: internal/sfx reads none)
       version: 6
-      # (version 6: the DiT blocks' GELU by GELUEven, the checkpoint's tanh form: a step 2.7 -> 2.4 s, 2026-12-06)
+      # (version 6: the DiT blocks' GELU by GELUEven, the checkpoint's tanh form, and both branches of the
+      # guidance in one pass (--cfg-pair, dit-textkv): a step 2.7 -> 2.1 s, the same samples as one at a time, 2026-12-06)
       # (version 5: the text encoder's format written here, not chosen in the code by the
       # machine's memory (sfx.Formats), 2026-12-03; the same export as version 4's)
       # (version 4: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
@@ -267,7 +268,8 @@ models:
       finish: [{tokenizer: [tokenizer/tokenizer.json]}]
       # the text encoder in bf16 (its Core AI fp16) (a model's settings text-format makes one of its own)
       script: iron_moss_sfx.py
-      args: ["{in}", "{out}", --text, bf16]
+      # the DiT on both branches of the guidance at once, the text's keys and values once a generation
+      args: ["{in}", "{out}", --text, bf16, --cfg-pair]
     apple:
       # the text encoder's and the DiT's formats (moved from sfx.Formats, by the machine's memory: 2026-12-02)
       # dit_group: the DiT's blocks a program (sfx.Prepare; an export for AMD's NPU says its own in model.json)
@@ -299,7 +301,8 @@ models:
     amd:
       # 3: no tokenizer/tokenizer_config.json (iron_moss_sfx.py: internal/sfx reads none)
       version: 6
-      # (version 6: the DiT blocks' GELU by GELUEven, the checkpoint's tanh form: a step 2.7 -> 2.4 s, 2026-12-06)
+      # (version 6: the DiT blocks' GELU by GELUEven, the checkpoint's tanh form, and both branches of the
+      # guidance in one pass (--cfg-pair, dit-textkv): a step 2.7 -> 2.1 s, the same samples as one at a time, 2026-12-06)
       # (version 5: the text encoder's format written here, not chosen in the code by the
       # machine's memory (sfx.Formats), 2026-12-03; the same export as version 4's)
       # (version 4: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
@@ -307,7 +310,8 @@ models:
       finish: [{tokenizer: [tokenizer/tokenizer.json]}]
       # the text encoder in q8 (its Core AI lut8, for 8 GB) (a model's settings text-format makes one of its own)
       script: iron_moss_sfx.py
-      args: ["{in}", "{out}", --text, q8]
+      # the DiT on both branches of the guidance at once, the text's keys and values once a generation
+      args: ["{in}", "{out}", --text, q8, --cfg-pair]
     apple:
       # the text encoder's and the DiT's formats (moved from sfx.Formats, by the machine's memory: 2026-12-02)
       convert: {text_format: lut8, dit_format: lut8, dit_group: 5}

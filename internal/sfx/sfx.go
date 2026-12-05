@@ -174,6 +174,9 @@ type Paths struct {
 	// AMD says the programs are graphs for AMD's NPU (iron.GraphProgram), the decoder's stages
 	// too (tools/amd/iron_moss_dac.py: amdDAC), or Core ML packages the CPU interpreter runs.
 	AMD bool
+	// TextKV is the graph of the text's keys and values of every block (dit-textkv) when the
+	// groups run both branches of the guidance at once (dit-pair-N: DiT.TextKV); "" otherwise.
+	TextKV string
 }
 
 func (p Paths) at(f string) string { return filepath.Join(p.Dir, filepath.FromSlash(f)) }
@@ -529,6 +532,11 @@ func (g *Generator) Load(ctx context.Context, loaded func(name string, p runner.
 		}
 		g.dit.Groups = append(g.dit.Groups, pr)
 		g.dit.Sizes = append(g.dit.Sizes, group)
+	}
+	if g.p.TextKV != "" {
+		if g.dit.TextKV, err = open(g.p.TextKV); err != nil {
+			return err
+		}
 	}
 	if g.p.AMD && len(g.p.Stages) > 0 && iron.IsGraph(g.p.Stages[0]) {
 		g.amd, err = openAMDDAC(ctx, g.dev, g.p.Stages)
