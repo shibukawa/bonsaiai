@@ -200,14 +200,28 @@ def run(spec: Spec, **tensors):
 # --- the specs ------------------------------------------------------------------------------
 
 
-def attnres_spec(d: int, k: int, nq: int) -> Spec:
-    """attention residual over k states (rows of d) with nq queries."""
-    return Spec("attnres", "ink_attnres", (f"-DIR_D={d}", f"-DIR_K={k}", f"-DIR_N={nq}"), 1,
-                (Operand("S", k, d), Operand("Q", nq, d)), (Operand("y", nq, d),))
+def attnres_spec(d: int, k: int, nq: int, split: bool = False, norm_eps: float | None = None) -> Spec:
+    """attention residual over k states (rows of d) with nq queries: with split, the last state its
+    own operand x (the partial state, not copied into the blocks' buffer first); with norm_eps,
+    each output RMS normed times its row of the operand w (nq, d)."""
+    flags = [f"-DIR_D={d}", f"-DIR_K={k}", f"-DIR_N={nq}"]
+    ins = [Operand("S", k - 1, d), Operand("x", 1, d)] if split and k > 1 else [Operand("S", k, d)]
+    if split and k == 1:
+        ins = [Operand("x", 1, d)]
+    ins.append(Operand("Q", nq, d))
+    if norm_eps is not None:
+        flags += ["-DIR_NORMW=1", f"-DIR_EPS={float(norm_eps)!r}f"]
+        ins.append(Operand("w", nq, d))
+    return Spec("attnres", "ink_attnres", tuple(flags), 1, tuple(ins), (Operand("y", nq, d),))
 
 
 def _attnres_ref(spec, t):
-    return dict(y=ref.attn_res(bf(t["S"]).astype(np.float32), t["Q"]))
+    S = np.concatenate([t[n] for n in ("S", "x") if n in t])
+    y = ref.attn_res(bf(S).astype(np.float32), t["Q"])
+    if "w" in t:
+        eps = float(dict(f[2:].split("=") for f in spec.flags)["IR_EPS"].rstrip("f"))
+        y = ref.unit_norm(y, eps) * t["w"]
+    return dict(y=y)
 
 
 _REFS["attnres"] = _attnres_ref
@@ -329,14 +343,19 @@ _REFS["conv"] = _REFS["dynconv"] = _conv_ref
 
 
 @functools.cache
-def conv_operator(C: int, T: int, rows: int, heads: int = 0, columns: int = 8, xrows: int = 1):
-    """ConvStep: ``y, cache = ConvStep(x, taps, [dyn,] cache)``: a short convolution of the token at
-    position P (per call ``at`` = P C, ``first`` = max(P - T + 1, 0) C and ``nprev`` = min(P, T -
-    1)) over the T - 1 positions before it, which the cache (rows, C) holds by position (a sequence
-    goes back by its position alone): the column's channels of them read into the core's object
-    after x and the taps, and x written to the cache's row P."""
+def conv_operator(C: int, T: int, rows: int, heads: int = 0, columns: int = 8, xrows: int = 1,
+                  parts: bool = False, res: bool = False):
+    """ConvStep: ``cache, y = ConvStep(x, taps, [dyn,] cache, [res])``: a short convolution of the
+    token at position P (per call ``at`` = P C, ``first`` = max(P - T + 1, 0) C and ``nprev`` =
+    min(P, T - 1)) over the T - 1 positions before it, which the cache (rows, C) holds by position
+    (a sequence goes back by its position alone): the column's channels of them read into the
+    core's object after x and the taps, and x written to the cache's row P.
+
+    xrows > 1: x is that many rows, summed (the experts' parts). parts: x and dyn are two operands
+    each, the first half of the channels (and heads) and the second (a layer's keys and values,
+    from projections of their own). res: y plus the operand res (a residual)."""
     from aie.helpers.taplib import TensorAccessPattern as TAP
-    from aie.iron import Buffer, In, InOut, ObjectFifo, Out, Worker
+    from aie.iron import In, InOut, ObjectFifo, Out, Worker
     from aie.iron.kernel import ExternalFunction
     from aie.utils import config
     from aie.utils.compile.jit.params import param, per_call
@@ -348,99 +367,124 @@ def conv_operator(C: int, T: int, rows: int, heads: int = 0, columns: int = 8, x
     if heads and heads % columns:
         raise ValueError(f"ConvStep: {heads} heads over {columns} columns")
     G = heads // columns if heads else 0
-    XO = xrows * W + T * W + (16 if heads else 0) + (T - 1) * W
+    XO = xrows * W + T * W + (16 if heads else 0) + (T - 1) * W + (W if res else 0)
     x_t = np.ndarray[(XO,), np.dtype[bfloat16]]
     y_t = np.ndarray[(2 * W,), np.dtype[bfloat16]]
+    half = columns // 2
 
-    class ConvStep(Operator):
-        cols: int = param(default=columns, init=False, array=True)
-        x = In(xrows, C, obj_shape=(XO,), per=(cols,), depth=1)  # rows summed (xrows > 1)
-        taps = In(T, C, obj_shape=(XO,), per=(cols,), depth=1)
+    ns = {"__module__": __name__}
+    cols = ns["cols"] = param(default=columns, init=False, array=True)
+    ns["__annotations__"] = {"cols": int}
+    xs = ["xa", "xb"] if parts else ["x"]
+    for nm in xs:
+        ns[nm] = In(xrows, C // len(xs), obj_shape=(XO,), per=(cols,), depth=1)
+    ns["taps"] = In(T, C, obj_shape=(XO,), per=(cols,), depth=1)
+    ds = (["da", "db"] if parts else ["dyn"]) if heads else []
+    for nm in ds:
+        ns[nm] = In(heads // len(ds), T, obj_shape=(XO,), per=(cols,), depth=1)
+    ns["cache"] = InOut(rows, C, obj_shape=(2 * W,), per=(cols,), depth=1)
+    if res:
+        ns["res"] = In(1, C, obj_shape=(XO,), per=(cols,), depth=1)
+    ns["y"] = Out(1, C, obj_shape=(2 * W,), per=(cols,), depth=1)
+    ns["at"] = per_call(derive=lambda op: 0)
+    ns["first"] = per_call(derive=lambda op: 0)
+    ns["nprev"] = per_call(derive=lambda op: 0)
+    ins = xs + ["taps"] + ds
+
+    def build(self) -> Built:
+        kdir = Path(config.aie_kernels_dir())
+        flags = [f"-DIR_D={W}", f"-DIR_T={T}", "-DIR_CONV2=1"] + ([f"-DIR_XR={xrows}"] if xrows > 1 else [])
         if heads:
-            dyn = In(heads, T, obj_shape=(XO,), per=(cols,), depth=1)
-        cache = InOut(rows, C, obj_shape=(2 * W,), per=(cols,), depth=1)
-        y = Out(1, C, obj_shape=(2 * W,), per=(cols,), depth=1)
-        at = per_call(derive=lambda op: 0)
-        first = per_call(derive=lambda op: 0)
-        nprev = per_call(derive=lambda op: 0)
+            flags += ["-DIR_DYN=1", f"-DIR_G={G}"]
+        if res:
+            flags.append("-DIR_RES=1")
+        kern = ExternalFunction("ink_conv2", arg_types=[x_t, y_t, np.int32], source_file=str(KERNELS / "inkling2_rows.cc"),
+                                include_dirs=[str(kdir), config.cxx_header_path()], compile_flags=flags,
+                                object_file_name=f"ink_conv2_{W}_{T}_{G}_{xrows}_{int(res)}.o")
+        xf = [ObjectFifo(x_t, depth=1) for _ in range(columns)]
+        yf = [ObjectFifo(y_t, depth=1) for _ in range(columns)]
 
-        def build(self) -> Built:
-            kdir = Path(config.aie_kernels_dir())
-            flags = [f"-DIR_D={W}", f"-DIR_T={T}", "-DIR_CONV2=1"] + ([f"-DIR_XR={xrows}"] if xrows > 1 else [])
+        def core(xf, yf, rtp, k):
+            words = rtp.read()
+            xo, yo = xf.acquire(1), yf.acquire(1)
+            k(xo, yo, words[self.nprev])
+            xf.release(1)
+            yf.release(1)
+
+        workers, rtps = [], []
+        for c in range(columns):
+            rtp = Rtp([self.nprev])
+            rtps.append(rtp)
+            workers.append(Worker(core, [xf[c].cons(), yf[c].prod(), rtp, kern]))
+        for nm in ins + (["res"] if res else []):
+            getattr(self, nm).bind([f.prod() for f in xf])
+        self.cache.bind([f.cons() for f in yf])
+        self.y.bind([f.cons() for f in yf])
+        return Built(workers, rtps)
+
+    def sequence(self, rt):
+        at = self.at if self.at.per_call else None
+        first = self.first if self.first.per_call else None
+        for c in range(columns):
+            if parts:
+                op, cc, width = (self.xa, c, C // 2) if c < half else (self.xb, c - half, C // 2)
+            else:
+                op, cc, width = self.x, c, C
+            op.fill(TAP((xrows, width), cc * W, [xrows, W], [width, 1]), lane=c, managed=False)
+            self.taps.fill(TAP((T, C), c * W, [T, W], [C, 1]), lane=c, managed=False)
             if heads:
-                flags += ["-DIR_DYN=1", f"-DIR_G={G}"]
-            kern = ExternalFunction("ink_conv2", arg_types=[x_t, y_t, np.int32], source_file=str(KERNELS / "inkling2_rows.cc"),
-                                    include_dirs=[str(kdir), config.cxx_header_path()], compile_flags=flags,
-                                    object_file_name=f"ink_conv2_{W}_{T}_{G}_{xrows}.o")
-            xf = [ObjectFifo(x_t, depth=1) for _ in range(columns)]
-            yf = [ObjectFifo(y_t, depth=1) for _ in range(columns)]
+                if parts:
+                    dop, dc = (self.da, c) if c < half else (self.db, c - half)
+                    n = heads // 2
+                else:
+                    dop, dc, n = self.dyn, c, heads
+                dop.fill(TAP((n, T), dc * G * T, [G * T], [1]), lane=c, managed=False)
+                # the object's 16 for the dyn taps: its rest from the taps again (unread)
+                self.taps.fill(TAP((T, C), 0, [16 - G * T], [1]), lane=c, managed=False)
+            getattr(self, ins[0]).fill(TAP((rows, C), c * W, [T - 1, W], [C, 1]), lane=c, source=self.cache,
+                                       offset_parameter=first, managed=False)
+            if res:
+                self.res.fill(TAP((1, C), c * W, [W], [1]), lane=c, managed=False)
+        drains = []
+        for c in range(columns):
+            drains.append(self.y.drain(TAP((1, C), c * W, [W], [1]), lane=c, wait=True, managed=False))
+            drains.append(self.cache.drain(TAP((rows, C), c * W, [W], [1]), lane=c, offset_parameter=at,
+                                           wait=True, managed=False))
+        for d in drains:
+            d.await_()
 
-            def core(xf, yf, rtp, k):
-                words = rtp.read()
-                xo, yo = xf.acquire(1), yf.acquire(1)
-                k(xo, yo, words[self.nprev])
-                xf.release(1)
-                yf.release(1)
+    def ops(self) -> int:
+        return 2 * T * C
 
-            workers, rtps = [], []
-            for c in range(columns):
-                rtp = Rtp([self.nprev])
-                rtps.append(rtp)
-                workers.append(Worker(core, [xf[c].cons(), yf[c].prod(), rtp, kern]))
-            self.x.bind([f.prod() for f in xf])
-            self.taps.bind([f.prod() for f in xf])
-            if heads:
-                self.dyn.bind([f.prod() for f in xf])
-            self.cache.bind([f.cons() for f in yf])
-            self.y.bind([f.cons() for f in yf])
-            return Built(workers, rtps)
+    def reference(self, *args, at=0, first=0, nprev=0):
+        given = dict(zip(ins + ["cache"] + (["res"] if res else []), args))
+        if parts:
+            x = np.concatenate([f32(given["xa"]).reshape(xrows, -1), f32(given["xb"]).reshape(xrows, -1)], 1)
+        else:
+            x = f32(given["x"]).reshape(xrows, C)
+        cache = np.array(given["cache"], copy=True).reshape(rows, C)
+        P = int(at) // C
+        win = np.zeros((T - 1, C), np.float32)
+        n = int(nprev)
+        if n:
+            win[T - 1 - n :] = f32(cache[P - n : P])
+        xs_ = x.sum(0, keepdims=True)
+        if xrows > 1:
+            xs_ = f32(bf(xs_))
+        t = dict(x=xs_, win=win, taps=f32(given["taps"]))
+        if heads:
+            t["dyn"] = (np.concatenate([f32(given["da"]), f32(given["db"])]) if parts else f32(given["dyn"])).reshape(heads, T)
+        y = _conv_ref(None, t)["y"]
+        if res:
+            y = y + f32(given["res"]).reshape(1, C)
+        cache[P] = bf(xs_).reshape(C)
+        return bf(cache), bf(y)
 
-        def sequence(self, rt):
-            at = self.at if self.at.per_call else None
-            first = self.first if self.first.per_call else None
-            for c in range(columns):
-                self.x.fill(TAP((xrows, C), c * W, [xrows, W], [C, 1]), lane=c, managed=False)
-                self.taps.fill(TAP((T, C), c * W, [T, W], [C, 1]), lane=c, managed=False)
-                if heads:
-                    self.dyn.fill(TAP((heads, T), c * G * T, [G * T], [1]), lane=c, managed=False)
-                    # the object's 16 for the dyn taps: its rest from the taps again (unread)
-                    self.taps.fill(TAP((T, C), 0, [16 - G * T], [1]), lane=c, managed=False)
-                self.x.fill(TAP((rows, C), c * W, [T - 1, W], [C, 1]), lane=c, source=self.cache,
-                            offset_parameter=first, managed=False)
-            drains = []
-            for c in range(columns):
-                drains.append(self.y.drain(TAP((1, C), c * W, [W], [1]), lane=c, wait=True, managed=False))
-                drains.append(self.cache.drain(TAP((rows, C), c * W, [W], [1]), lane=c, offset_parameter=at,
-                                               wait=True, managed=False))
-            for d in drains:
-                d.await_()
+    def tolerance(self):
+        return Tolerance.relative(0.01, 1e-3, note="float32 sums, rounded once to bf16")
 
-        def ops(self) -> int:
-            return 2 * T * C
-
-        def reference(self, x, taps, *rest, at=0, first=0, nprev=0):
-            dyn = rest[0] if heads else None
-            cache = np.array(rest[-1], copy=True).reshape(rows, C)
-            P = int(at) // C
-            win = np.zeros((T - 1, C), np.float32)
-            n = int(nprev)
-            if n:
-                win[T - 1 - n :] = f32(cache[P - n : P])
-            xs = f32(x).reshape(xrows, C).sum(0, keepdims=True)
-            if xrows > 1:
-                xs = f32(bf(xs))
-            t = dict(x=xs, win=win, taps=f32(taps))
-            if heads:
-                t["dyn"] = f32(dyn).reshape(heads, T)
-            y = _conv_ref(None, t)["y"]
-            cache[P] = bf(xs).reshape(C)
-            return bf(cache), bf(y)
-
-        def tolerance(self):
-            return Tolerance.relative(0.01, 1e-3, note="float32 sums, rounded once to bf16")
-
-    ConvStep.__name__ = ConvStep.__qualname__ = f"ConvStep_{C}_{T}_{heads}_{xrows}"  # a design a shape
-    return ConvStep
+    ns.update(build=build, sequence=sequence, ops=ops, reference=reference, tolerance=tolerance)
+    return type(f"ConvStep_{C}_{T}_{heads}_{xrows}_{int(parts)}_{int(res)}", (Operator,), ns)
 
 
 def conv_values(pos, C: int, T: int) -> dict:
@@ -448,6 +492,98 @@ def conv_values(pos, C: int, T: int) -> dict:
     import iron
 
     return dict(at=pos * C, first=iron.clamp(pos * C - (T - 1) * C, lo=0), nprev=iron.clamp(pos, hi=T - 1))
+
+
+@functools.cache
+def prep_operator(H: int, G: int, D: int, DR: int, rows: int, qthr: float, rthr: float, eps: float):
+    """PrepStep: ``cache, q', r' = PrepStep(q, qscale, r, rscale, kv, cache)`` at position P (per
+    call ``at`` = P G 2 D): a column a key-value group, its heads' queries and relative states
+    clipped after their scales, its key clipped and its value RMS normed, both written to the
+    cache's row P (rows, G 2 D: a row the groups' key and value side by side). kv (1, 2 G D) the
+    keys, then the values."""
+    from aie.helpers.taplib import TensorAccessPattern as TAP
+    from aie.iron import In, InOut, ObjectFifo, Out, Worker
+    from aie.iron.kernel import ExternalFunction
+    from aie.utils import config
+    from aie.utils.compile.jit.params import param, per_call
+    from aie.utils.verify import Tolerance
+
+    from iron.common import Built, Operator
+
+    R = H // G
+    XO = 2 * R * D + 2 * R * DR + 2 * D
+    YO = R * D + R * DR + 2 * D
+    x_t = np.ndarray[(XO,), np.dtype[bfloat16]]
+    y_t = np.ndarray[(YO,), np.dtype[bfloat16]]
+
+    class PrepStep(Operator):
+        cols: int = param(default=G, init=False, array=True)
+        q = In(H, D, obj_shape=(XO,), per=(cols,), depth=1)
+        qscale = In(H, D, obj_shape=(XO,), per=(cols,), depth=1)
+        r = In(H, DR, obj_shape=(XO,), per=(cols,), depth=1)
+        rscale = In(H, DR, obj_shape=(XO,), per=(cols,), depth=1)
+        kv = In(1, 2 * G * D, obj_shape=(XO,), per=(cols,), depth=1)
+        cache = InOut(rows, G * 2 * D, obj_shape=(YO,), per=(cols,), depth=1)
+        yq = Out(H, D, obj_shape=(YO,), per=(cols,), depth=1)
+        yr = Out(H, DR, obj_shape=(YO,), per=(cols,), depth=1)
+        at = per_call(derive=lambda op: 0)
+
+        def build(self) -> Built:
+            kdir = Path(config.aie_kernels_dir())
+            flags = [f"-DIR_D={D}", "-DIR_PREP=1", f"-DIR_PR={R}", f"-DIR_DR={DR}", f"-DIR_QT={float(qthr)!r}f",
+                     f"-DIR_RT={float(rthr)!r}f", f"-DIR_EPS={float(eps)!r}f"]
+            kern = ExternalFunction("ink_prep", arg_types=[x_t, y_t], source_file=str(KERNELS / "inkling2_rows.cc"),
+                                    include_dirs=[str(kdir), config.cxx_header_path()], compile_flags=flags,
+                                    object_file_name=f"ink_prep_{R}_{D}_{DR}.o")
+            xf = [ObjectFifo(x_t, depth=1) for _ in range(G)]
+            yf = [ObjectFifo(y_t, depth=1) for _ in range(G)]
+
+            def core(xf, yf, k):
+                xo, yo = xf.acquire(1), yf.acquire(1)
+                k(xo, yo)
+                xf.release(1)
+                yf.release(1)
+
+            workers = [Worker(core, [xf[g].cons(), yf[g].prod(), kern]) for g in range(G)]
+            for nm in ("q", "qscale", "r", "rscale", "kv"):
+                getattr(self, nm).bind([f.prod() for f in xf])
+            for nm in ("cache", "yq", "yr"):
+                getattr(self, nm).bind([f.cons() for f in yf])
+            return Built(workers, [])
+
+        def sequence(self, rt):
+            at = self.at if self.at.per_call else None
+            for g in range(G):
+                self.q.fill(TAP((H, D), g * R * D, [R * D], [1]), lane=g, managed=False)
+                self.qscale.fill(TAP((H, D), g * R * D, [R * D], [1]), lane=g, managed=False)
+                self.r.fill(TAP((H, DR), g * R * DR, [R * DR], [1]), lane=g, managed=False)
+                self.rscale.fill(TAP((H, DR), g * R * DR, [R * DR], [1]), lane=g, managed=False)
+                self.kv.fill(TAP((1, 2 * G * D), g * D, [2, D], [G * D, 1]), lane=g, managed=False)
+            drains = []
+            for g in range(G):
+                drains.append(self.yq.drain(TAP((H, D), g * R * D, [R * D], [1]), lane=g, wait=True, managed=False))
+                drains.append(self.yr.drain(TAP((H, DR), g * R * DR, [R * DR], [1]), lane=g, wait=True, managed=False))
+                drains.append(self.cache.drain(TAP((rows, G * 2 * D), g * 2 * D, [2 * D], [1]), lane=g,
+                                               offset_parameter=at, wait=True, managed=False))
+            for d in drains:
+                d.await_()
+
+        def ops(self) -> int:
+            return XO * G
+
+        def reference(self, q, qscale, r, rscale, kv, cache, *, at=0):
+            out = np.array(cache, copy=True).reshape(rows, G, 2, D)
+            kvv = f32(kv).reshape(2, G, D)
+            out[int(at) // (G * 2 * D), :, 0] = bf(ref.l2_clip(kvv[0], qthr))
+            out[int(at) // (G * 2 * D), :, 1] = bf(ref.unit_norm(kvv[1], eps))
+            return (out.reshape(rows, G * 2 * D), bf(ref.l2_clip(f32(q), qthr, f32(qscale))),
+                    bf(ref.l2_clip(f32(r), rthr, f32(rscale))))
+
+        def tolerance(self):
+            return Tolerance.relative(0.02, 1e-2, note="float32 inside, rounded once to bf16")
+
+    PrepStep.__name__ = PrepStep.__qualname__ = f"PrepStep_{H}_{G}_{D}_{DR}_{rows}"
+    return PrepStep
 
 
 # --- the attention of one token ----------------------------------------------------------------

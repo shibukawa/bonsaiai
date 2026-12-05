@@ -167,32 +167,47 @@ class Layer(iron.Graph):
         self.mq = bfp(g(f"{ref.PREFIX}attn_res.mlp_queries.{l}").reshape(1, d))
         if self.sliding:
             self.norm_attn = bfp(g(P + "attn_norm.weight"))
+            self.norm_attn_1 = bfp(g(P + "attn_norm.weight").reshape(1, d))  # an attention residual's norm
         else:
             self.norm_q, self.norm_k, self.norm_v = (bfp(g(P + f"{x}_input_norm.weight")) for x in "qkv")
+            self.norm_qkv = bfp(np.stack([g(P + f"{x}_input_norm.weight") for x in "qkv"]))
         self.norm_mlp = bfp(g(P + "mlp_norm.weight"))
+        self.norm_mlp_1 = bfp(g(P + "mlp_norm.weight").reshape(1, d))
         # q, the output gate, the relative states and the sinks (8 rows a group, its heads first)
         sinks = np.zeros((G, 8, d), np.float32)
         sinks[:, : H // G] = g(A + "attn_sink_proj.weight").reshape(G, H // G, d)
-        self.wq = q8(np.concatenate([g(A + "wq_du.weight"), g(A + "gate_attn.weight"), g(A + "wr_du.weight"),
-                                     sinks.reshape(G * 8, d)]))
+        wq = np.concatenate([g(A + "wq_du.weight"), g(A + "gate_attn.weight"), g(A + "wr_du.weight"),
+                             sinks.reshape(G * 8, d)])
         self.q_rows = [H * D, H * D, H * 16, G * 8]
         kv = []
         for x in "kv":
             w = g(A + f"w{x}_dv.weight")
             if not self.sliding:  # the dynamic convolution's per-token taps, padded to 64 rows
                 w = np.concatenate([w, pad_rows(g(A + f"{x}_sconv.weight_proj"), 64)])
-            kv.append(q8(w))
-        self.wk, self.wv = kv
+            kv.append(w)
+        # a layer outside the loop reads q, k and v of one input: one projection (fused, the rows
+        # of q's part padded to whole column blocks, then k's, then v's); the loop's passes after
+        # the first take the three of inputs of their own (the message gates)
+        self.fused = not (c.loop_start <= l < c.loop_end)
+        if self.fused:
+            wq = pad_rows(wq, -(-wq.shape[0] // COL_ROWS) * COL_ROWS)
+            self.kv_at = (wq.shape[0], wq.shape[0] + kv[0].shape[0])
+            self.wqkv = q8(np.concatenate([wq, kv[0], kv[1]]))
+            self.wq = self.wk = self.wv = None
+        else:
+            self.wq, self.wk, self.wv = q8(wq), q8(kv[0]), q8(kv[1])
+            self.wqkv = None
         self.wo = q8(g(A + "wo_ud.weight"))
         self.qscale = bfp(g(A + "q_l2_clip.scale"))
         self.rscale = bfp(g(A + "rel_l2_clip.scale"))
         self.proj = bfp(g(A + "rel_logits_proj.proj"))
+        # the keys' and the values' convolutions as one (ConvStep's parts): their taps side by side
         if self.sliding:
-            self.taps_k = bfp(ops.conv_taps(g(A + "k_sconv.weight")))
-            self.taps_v = bfp(ops.conv_taps(g(A + "v_sconv.weight")))
+            tk, tv = ops.conv_taps(g(A + "k_sconv.weight")), ops.conv_taps(g(A + "v_sconv.weight"))
         else:
-            self.taps_k = bfp(ops.conv_taps(g(A + "k_sconv.static_w"), dynamic=True))
-            self.taps_v = bfp(ops.conv_taps(g(A + "v_sconv.static_w"), dynamic=True))
+            tk = ops.conv_taps(g(A + "k_sconv.static_w"), dynamic=True)
+            tv = ops.conv_taps(g(A + "v_sconv.static_w"), dynamic=True)
+        self.taps_kv = bfp(np.concatenate([tk, tv], 1))
         self.taps_a = bfp(ops.conv_taps(g(P + "attn_sconv.weight")))
         self.taps_m = bfp(ops.conv_taps(g(P + "mlp_sconv.weight")))
         # the router (bf16) and the routing's program: command B's words (program_rows), the bias
@@ -221,8 +236,7 @@ class Caches(iron.Graph):
     def __init__(self, c: ref.Config, rows: int):
         G, D = c.kv_heads, c.head_dim
         self.att = iron.state((rows + ops.TOK, G * 2 * D))
-        self.convk = iron.state((rows, G * D))
-        self.convv = iron.state((rows, G * D))
+        self.convkv = iron.state((rows, 2 * G * D))  # the keys' inputs, then the values
         self.conva = iron.state((rows, c.hidden))
         self.convm = iron.state((rows, c.hidden))
 
@@ -286,7 +300,7 @@ class Inkling2(CausalLM):
         self.wlayers = [Layer(c, ck, l) for l in range(c.layers)]
         self.runs = [Run(c, config.max_seq_len) for _ in range(c.runs())]
         self.embed_norm = bfp(ck.get(ref.PREFIX + "embed_norm.weight"))
-        self.norm = bfp(ck.get(ref.PREFIX + "norm.weight"))
+        self.norm_1 = bfp(ck.get(ref.PREFIX + "norm.weight").reshape(1, d))
         self.out_q = bfp(ck.get(ref.PREFIX + "attn_res.output_query").reshape(1, d))
         # the head's rows padded to whole column blocks of the 8 columns; the logits are cut back
         rows = -(-c.vocab // 512) * 512
@@ -369,24 +383,27 @@ class Inkling2(CausalLM):
                     kb = len(c.blocks_of(b))
                     self.bank[i : i + 1] = Copy.step(self.blocks[kb : kb + 1])
                 self.bank[len(bank) : len(bank) + 1] = h
-                h = Copy.step(self.blocks[k : k + 1])
+                h = self.blocks[k : k + 1]  # block k, as it is
             elif c.starts_block(v) and v > 0:
                 self.blocks[k : k + 1] = h
             h = self.layer(v, h, k, call)
             if DEBUG_RUNS and v + 1 == DEBUG_RUNS:  # a check: the hidden state after that many runs
                 return h, iron.carry(token=call.token + 0, position=call.position + 1)
-        k = len(c.blocks_of(c.runs()))
-        self.blocks[k : k + 1] = h
-        h = ops.run(ops.attnres_spec(d, k + 1, 1), S=self.blocks[: k + 1], Q=self.out_q)["y"]
-        h = F.rms_norm(h, (d,), self.norm, c.eps)
+        h = self.attn_res(len(c.blocks_of(c.runs())), h, self.out_q, 1, self.norm_1)
         logits = F.linear(h, self.head, precision=Precision.MEDIUM)
         return self.draw(logits.reshape(1, self.head_rows), call)
 
-    def attn_res(self, k: int, h, q, n: int):
-        """The attention residual over the k block states and h (written as block k)."""
-        d = self.ink.hidden
-        self.blocks[k : k + 1] = h
-        return ops.run(ops.attnres_spec(d, k + 1, n), S=self.blocks[: k + 1], Q=q)["y"]
+    def attn_res(self, k: int, x, q, n: int, w=None):
+        """The attention residual over the k block states and x (the state of the layer running),
+        RMS normed times w's rows where given."""
+        c = self.ink
+        spec = ops.attnres_spec(c.hidden, k + 1, n, split=True, norm_eps=None if w is None else c.eps)
+        t = dict(x=x, Q=q)
+        if k:
+            t["S"] = self.blocks[:k]
+        if w is not None:
+            t["w"] = w
+        return ops.run(spec, **t)["y"]
 
     def gate(self, gt: Gate, x, m):
         """Inkling2LoopMessageGate of x and the message m (1, d) each."""
@@ -407,49 +424,60 @@ class Inkling2(CausalLM):
         if p > 0:
             nb = len(c.message_bank(p)[0]) + 1
             msgs = ops.run(ops.attnres_spec(d, nb, 4), S=self.bank[:nb], Q=L.msgq)["y"]
-        starts = c.starts_block(v)
-        # the attention's inputs
+        starts = c.starts_block(v)  # then h is block k already (forward wrote it)
+        # the attention's inputs: an attention residual (with the input norms, where no message
+        # gate comes between)
         if L.sliding:
-            a = h if L.index == 0 else self.attn_res(k, h, L.aq, 1)
-            if msgs is None:
-                hq = hk = hv = F.rms_norm(a, (d,), L.norm_attn, c.eps)
+            if L.index == 0:
+                hq = F.rms_norm(h, (d,), L.norm_attn, c.eps)
+                hk = hv = hq
+            elif msgs is None:
+                hq = hk = hv = self.attn_res(k, h, L.aq, 1, L.norm_attn_1)
             else:
+                a = self.attn_res(k, h, L.aq, 1)
                 hq, hk, hv = (F.rms_norm(self.gate(L.gates[i], a, msgs[i : i + 1]), (d,), L.norm_attn, c.eps)
                               for i in range(3))
+        elif msgs is None:
+            y = self.attn_res(k, h, L.aq, 3, L.norm_qkv)
+            hq, hk, hv = y[0:1], y[1:2], y[2:3]
         else:
-            if L.index == 0:
-                qa = ka = va = h
-            else:
-                y = self.attn_res(k, h, L.aq, 3)
-                qa, ka, va = y[0:1], y[1:2], y[2:3]
-            if msgs is not None:
-                qa, ka, va = (self.gate(L.gates[i], t, msgs[i : i + 1]) for i, t in enumerate((qa, ka, va)))
+            y = self.attn_res(k, h, L.aq, 3)
+            qa, ka, va = (self.gate(L.gates[i], y[i : i + 1], msgs[i : i + 1]) for i in range(3))
             hq = F.rms_norm(qa, (d,), L.norm_q, c.eps)
             hk = F.rms_norm(ka, (d,), L.norm_k, c.eps)
             hv = F.rms_norm(va, (d,), L.norm_v, c.eps)
         att = self.attention(L, R, hq, hk, hv, call)
-        a = self.conv(att, L.taps_a, R.cache.conva, call)
         if starts:
-            # the layer's input is block k (attn_res wrote it, or the run is 0's); a is the residual
-            residual, kk = a, k + 1
-            self.blocks[k : k + 1] = h
+            # the layer's input stays block k; the residual is the convolution's output alone
+            residual = self.conv(att, L.taps_a, R.cache.conva, call)
+            kk = k + 1
         else:
-            residual, kk = h + a, k
-        f = self.attn_res(kk, residual, L.mq, 1)
-        if msgs is not None:
-            f = self.gate(L.gates[3], f, msgs[3:4])
-        f = F.rms_norm(f, (d,), L.norm_mlp, c.eps)
+            residual = self.conv(att, L.taps_a, R.cache.conva, call, res=h)
+            kk = k
+        if msgs is None:
+            f = self.attn_res(kk, residual, L.mq, 1, L.norm_mlp_1)
+        else:
+            f = self.gate(L.gates[3], self.attn_res(kk, residual, L.mq, 1), msgs[3:4])
+            f = F.rms_norm(f, (d,), L.norm_mlp, c.eps)
         o = self.moe(v, L, f, call)
-        m = self.conv(o, L.taps_m, R.cache.convm, call)  # o the 8 experts' parts, summed by it
-        return residual + m
+        return self.conv(o, L.taps_m, R.cache.convm, call, res=residual)  # o the 8 experts' parts, summed
 
-    def conv(self, x, taps, cache, call, dyn=None):
-        """A short convolution of x (1, C) over the positions before, whose inputs cache holds."""
+    def conv(self, x, taps, cache, call, dyn=None, res=None, parts=None):
+        """A short convolution of x (rows summed) over the positions before, whose inputs cache
+        holds; parts (xa, xb) and dyn (da, db) for the keys' and values' together; plus res."""
         c = self.ink
-        C = x.shape[-1]
-        Op = ops.conv_operator(C, c.taps, self.config.max_seq_len, heads=0 if dyn is None else c.kv_heads,
-                               xrows=x.shape[0])
-        args = (x, taps, cache) if dyn is None else (x, taps, dyn, cache)
+        if parts is not None:
+            C = parts[0].shape[-1] * 2
+            xs = list(parts)
+            rows = 1
+        else:
+            C = x.shape[-1]
+            xs = [x]
+            rows = x.shape[0]
+        heads = 0 if dyn is None else 2 * c.kv_heads
+        Op = ops.conv_operator(C, c.taps, self.config.max_seq_len, heads=heads, xrows=rows,
+                               parts=parts is not None, res=res is not None)
+        args = xs + [taps] + (list(dyn) if dyn is not None else []) + [cache] + ([res] if res is not None else [])
         _, y = Op.step(*args, **ops.conv_values(call.position, C, c.taps))
         return y
 
@@ -457,30 +485,26 @@ class Inkling2(CausalLM):
         c = self.ink
         H, G, D, d = c.heads, c.kv_heads, c.head_dim, c.hidden
         pos = call.position
-        qc = F.linear(hq, L.wq, precision=Precision.MEDIUM)
+        kv = G * D
+        if L.fused:  # one input: one projection
+            qc = F.linear(hq, L.wqkv, precision=Precision.MEDIUM)
+            k0, v0 = L.kv_at
+            kc, vc = qc[:, k0:v0], qc[:, v0:]
+        else:
+            qc = F.linear(hq, L.wq, precision=Precision.MEDIUM)
+            kc = F.linear(hk, L.wk, precision=Precision.MEDIUM)
+            vc = F.linear(hv, L.wv, precision=Precision.MEDIUM)
         n0, n1, n2, _ = L.q_rows
         q = qc[:, :n0].reshape(H, D)
         gt = qc[:, n0 : n0 + n1]
         r = qc[:, n0 + n1 : n0 + n1 + n2].reshape(H, 16)
         sinks = qc[:, n0 + n1 + n2 : n0 + n1 + n2 + G * 8].reshape(G, 8)
-        q = ops.run(ops.heads_spec(H, D, "clip", True, c.qk_clip), x=q, scale=L.qscale)["y"]
-        r = ops.run(ops.heads_spec(H, 16, "clip", True, c.rel_clip), x=r, scale=L.rscale)["y"]
-        kc = F.linear(hk, L.wk, precision=Precision.MEDIUM)
-        vc = F.linear(hv, L.wv, precision=Precision.MEDIUM)
-        kv = G * D
-        if L.sliding:
-            kk = self.conv(kc, L.taps_k, R.cache.convk, call)
-            vv = self.conv(vc, L.taps_v, R.cache.convv, call)
-        else:
-            dk = kc[:, kv : kv + G * c.taps].reshape(G, c.taps)
-            dv = vc[:, kv : kv + G * c.taps].reshape(G, c.taps)
-            kk = self.conv(kc[:, :kv], L.taps_k, R.cache.convk, call, dk)
-            vv = self.conv(vc[:, :kv], L.taps_v, R.cache.convv, call, dv)
-        kk = ops.run(ops.heads_spec(G, D, "clip", False, c.qk_clip), x=kk.reshape(G, D))["y"]
-        vv = ops.run(ops.heads_spec(G, D, "rms", False, eps=c.eps), x=vv.reshape(G, D))["y"]
-        rows = R.cache.att.reshape(R.cache.att.shape[0], G, 2, D)
-        rows[pos, :, 0, :] = kk
-        rows[pos, :, 1, :] = vv
+        dyn = None
+        if not L.sliding:
+            dyn = (kc[:, kv : kv + G * c.taps].reshape(G, c.taps), vc[:, kv : kv + G * c.taps].reshape(G, c.taps))
+        kvc = self.conv(None, L.taps_kv, R.cache.convkv, call, dyn=dyn, parts=(kc[:, :kv], vc[:, :kv]))
+        Prep = ops.prep_operator(H, G, D, 16, R.cache.att.shape[0], c.qk_clip, c.rel_clip, c.eps)
+        _, q, r = Prep.step(q, L.qscale, r, L.rscale, kvc, R.cache.att, at=pos * (G * 2 * D))
         rel = ops.run(ops.rel_spec(H, c.rel_extent_of(L.index)), r=r, proj=L.proj)["y"]
         Att = ops.attention_operator(H, G, D, c.rel_extent_of(L.index), self.config.max_seq_len + ops.TOK)
         o = Att.step(q, rel, sinks, R.cache.att,
