@@ -71,6 +71,39 @@ func compare(got, want []float32) (cos, rel float64) {
 	return dot / math.Sqrt(ng*nw), worst / scale
 }
 
+// klOf is KL(want || got) of the softmax of the logits, each first soft capped at softcap (0: none).
+func klOf(got, want []float32, softcap float64) float64 {
+	capped := func(x []float32) []float64 {
+		out := make([]float64, len(want))
+		m := math.Inf(-1)
+		for i := range out {
+			v := float64(x[i])
+			if softcap > 0 {
+				v = softcap * math.Tanh(v/softcap)
+			}
+			out[i] = v
+			m = max(m, v)
+		}
+		var z float64
+		for i := range out {
+			out[i] = math.Exp(out[i] - m)
+			z += out[i]
+		}
+		for i := range out {
+			out[i] /= z
+		}
+		return out
+	}
+	p, q := capped(want), capped(got)
+	var kl float64
+	for i := range p {
+		if p[i] > 0 {
+			kl += p[i] * math.Log(p[i]/max(q[i], 1e-300))
+		}
+	}
+	return kl
+}
+
 // seqNum is the step number in a buffer's name (gemv947 is 947), or a large number.
 func seqNum(name string) int {
 	i := len(name)
@@ -87,6 +120,7 @@ func seqNum(name string) int {
 func main() {
 	steps := flag.Int("steps", 16, "decode steps timed after the check")
 	stepsOnly := flag.Bool("decode-only", false, "run the prompt one decode step at a time")
+	softcap := flag.Float64("softcap", 0, "the logits' soft cap, which the host applies (Inkling 2's 30): the KL is of the capped logits")
 	nan := flag.Bool("nan", false, "after one decode step, list the buffers holding NaN")
 	prompt := flag.String("prompt", "", "generate greedily after this user message (Gemma 4's chat format)")
 	tokPath := flag.String("tokenizer", "", "tokenizer.json for -prompt")
@@ -213,6 +247,13 @@ func main() {
 	ok := true
 	history := append([]int32(nil), c.Prompt...)
 	var logits []float32
+	var klSum float64
+	agree := 0
+	defer func() {
+		if len(c.Calls) > 0 {
+			fmt.Printf("mean KL %.4f, top as the reference's in %d of %d calls\n", klSum/float64(len(c.Calls)), agree, len(c.Calls))
+		}
+	}()
 	for k, call := range c.Calls {
 		t := time.Now()
 		if k == 0 && *stepsOnly {
@@ -237,7 +278,12 @@ func main() {
 		want := readF32(filepath.Join(dir, "check", call.Logits))
 		cos, rel := compare(logits, want)
 		top := argmax(logits)
-		fmt.Printf("call %d (%d tokens, %.1f ms): top %d (reference %d), cosine %.5f, worst difference %.3f of the largest logit\n", k, len(history), ms, top, call.Top, cos, rel)
+		kl := klOf(logits, want, *softcap)
+		klSum += kl
+		if top == argmax(want) {
+			agree++
+		}
+		fmt.Printf("call %d (%d tokens, %.1f ms): top %d (reference %d, its top %d), cosine %.5f, worst difference %.3f of the largest logit, KL %.4f\n", k, len(history), ms, top, call.Top, argmax(want), cos, rel, kl)
 		if !(cos >= 0.99) {
 			ok = false
 		}
