@@ -33,7 +33,7 @@ go run ./cmd/bonsaiai-audio generate -m sfx "A dog barking loudly in a park."
 go run ./cmd/bonsaiai-audio generate -m sfx --duration 20s --steps 50 "Rain on a tin roof."   # --steps 50 で半分の時間
 ```
 
-AMD の NPU では、文の符号器、DiT、DAC の復号器が `tools/amd/iron_moss_sfx.py` と `iron_moss_dac.py` のグラフで動きます (DiT の行列積は bfp16、文の符号器は bf16、`moss-soundeffect:8g` では 8 ビット。復号器の Snake は、Intel の NPU の版と同じく sin を級数で計算する float32 のカーネル)。初回は、取得元に書き出し (`moss-soundeffect-v2.0.amd-npu2`) がなければ IRON で書き出します (IRON のカーネルが揃っていれば約 30 秒)。Ryzen AI 9 365 で 1 ステップ 2.8 秒、復号器は 5 秒の音に 1.7 秒 (5 秒の音を 25 ステップで 1 分 06 秒、カードの 100 ステップなら約 4 分 40 秒)、約 5 GB です。
+AMD の NPU では、文の符号器、DiT、DAC の復号器が `tools/amd/iron_moss_sfx.py` と `iron_moss_dac.py` のグラフで動きます (DiT の行列積は bfp16、文の符号器は bf16、`moss-soundeffect:8g` では 8 ビット。復号器の Snake は、Intel の NPU の版と同じく sin を級数で計算する float32 のカーネル)。初回は、取得元に書き出し (`moss-soundeffect-v2.0.amd-npu2`) がなければ IRON で書き出します (IRON のカーネルが揃っていれば約 30 秒)。Ryzen AI 9 365 で 1 ステップ 2.4 秒、復号器は 5 秒の音に 1.7 秒 (5 秒の音を 8 ステップで 19 秒)、約 5 GB です。
 
 ## 読み上げ (LFM3-Audio-2B)
 

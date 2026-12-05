@@ -33,7 +33,7 @@ go run ./cmd/bonsaiai-audio generate -m sfx "A dog barking loudly in a park."
 go run ./cmd/bonsaiai-audio generate -m sfx --duration 20s --steps 50 "Rain on a tin roof."   # --steps 50 takes half the time
 ```
 
-On AMD's NPU the text encoder, the DiT and the DAC decoder run as the graphs of `tools/amd/iron_moss_sfx.py` and `iron_moss_dac.py` (the DiT's GEMMs in bfp16, the text encoder in bf16, or in 8 bits for `moss-soundeffect:8g`; the decoder's Snake by a float32 kernel that takes sin by its series, as the version for Intel's NPU does). The first run exports them with IRON (about 30 seconds once IRON's kernels are built) unless a source has the export (`moss-soundeffect-v2.0.amd-npu2`). On a Ryzen AI 9 365 a step takes 2.8 seconds and the decoder 1.7 seconds for 5 seconds of sound (5 seconds in 25 steps in 1 minute 6 seconds; the card's 100 steps about 4 minutes 40 seconds), at about 5 GB.
+On AMD's NPU the text encoder, the DiT and the DAC decoder run as the graphs of `tools/amd/iron_moss_sfx.py` and `iron_moss_dac.py` (the DiT's GEMMs in bfp16, the text encoder in bf16, or in 8 bits for `moss-soundeffect:8g`; the decoder's Snake by a float32 kernel that takes sin by its series, as the version for Intel's NPU does). The first run exports them with IRON (about 30 seconds once IRON's kernels are built) unless a source has the export (`moss-soundeffect-v2.0.amd-npu2`). On a Ryzen AI 9 365 a step takes 2.4 seconds and the decoder 1.7 seconds for 5 seconds of sound (5 seconds in 8 steps in 19 seconds), at about 5 GB.
 
 ## Reading aloud (LFM3-Audio-2B)
 
