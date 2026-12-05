@@ -41,6 +41,16 @@ type moe struct {
 	// host runs the experts on the CPU from the checkpoint (llm.HostRouted), in place of g
 	host *experts.Host
 
+	// reusable buffers for single-row decode in runHost (guarded by mu)
+	single struct {
+		x, w, y [1][]float32
+		idx     [1][]int
+		xr, yr  []float32
+		ir      []int
+		wr      []float32
+		lg      []float32
+	}
+
 	// what the experts took, for BONSAIAI_DEV's moe.time: the chain's runs, the rows a layer's experts
 	// ran on, their time and the time of the calls alone
 	Runs, Calls  int
@@ -614,7 +624,33 @@ func (m *moe) runHost(layer int, xs, logits, out []byte, rows int) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	start := time.Now()
-	H, E := m.shape.Hidden, m.shape.Experts
+	H, E, K := m.shape.Hidden, m.shape.Experts, m.shape.TopK
+	if rows == 1 {
+		if len(m.single.xr) != H {
+			m.single.xr = make([]float32, H)
+			m.single.yr = make([]float32, H)
+			m.single.ir = make([]int, K)
+			m.single.wr = make([]float32, K)
+			m.single.lg = make([]float32, E)
+			m.single.x[0] = m.single.xr
+			m.single.y[0] = m.single.yr
+			m.single.idx[0] = m.single.ir
+			m.single.w[0] = m.single.wr
+		} else {
+			clear(m.single.yr)
+		}
+		vecops.F16ToF32(m.single.xr, xs[:2*H])
+		vecops.F16ToF32(m.single.lg, logits[:2*E])
+		m.routing.Choose(m.single.lg, m.host.ChoiceBias(layer), m.single.ir, m.single.wr)
+		if err := m.host.Run(layer, m.single.x[:], m.single.idx[:], m.single.w[:], m.single.y[:]); err != nil {
+			return fmt.Errorf("chain: layer %d's experts: %w", layer, err)
+		}
+		vecops.F32ToF16(out[:2*H], m.single.yr)
+		m.Calls++
+		m.Time += time.Since(start)
+		m.Called += time.Since(start)
+		return nil
+	}
 	x := make([][]float32, rows)
 	idx := make([][]int, rows)
 	w := make([][]float32, rows)

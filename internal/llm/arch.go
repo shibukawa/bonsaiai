@@ -5,12 +5,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"math"
 	"os"
 	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/shibukawa/bonsaiai/internal/f32"
 	"github.com/shibukawa/bonsaiai/internal/llm/experts"
 	"github.com/shibukawa/bonsaiai/internal/llm/paged"
 	"github.com/shibukawa/bonsaiai/internal/mlpackage"
@@ -158,6 +158,14 @@ type Cached interface {
 	// StepInputs returns the values of the other inputs for a step of valid tokens from pos, of
 	// a program built with Seq q and Cache cache.
 	StepInputs(pos, valid, q, cache int) map[string][]float32
+}
+
+// StepInputsWriter is an optional interface a Cached model may implement to write step inputs
+// directly into a program's fp16 input buffers, avoiding per-step allocations and full-tensor
+// fp16 encoding for large sparse inputs. prevPos is the position of the previous call using this
+// program (-1 if unknown, first call, or after Reset/Rewind).
+type StepInputsWriter interface {
+	WriteStepInputs(pos, valid, q, cache, prevPos int, in map[string][]byte) error
 }
 
 // StateReplayer is a Cached model whose program can also output, for a state replaced as a whole
@@ -319,11 +327,18 @@ func HostSoftcap(meta map[string]string) float64 {
 
 // Softcap applies the soft cap c to the logits in place: c*tanh(y/c). c 0 leaves them.
 func Softcap(logits []float32, c float64) {
-	if c <= 0 {
+	if c <= 0 || len(logits) == 0 {
 		return
 	}
+	// tanh(z) = 2*sigmoid(2*z) - 1, vectorized via f32.Sigmoid.
+	inv := float32(2 / c)
+	cf := float32(c)
 	for i, y := range logits {
-		logits[i] = float32(c * math.Tanh(float64(y)/c))
+		logits[i] = y * inv
+	}
+	f32.Sigmoid(logits, logits)
+	for i, s := range logits {
+		logits[i] = cf * (2*s - 1)
 	}
 }
 

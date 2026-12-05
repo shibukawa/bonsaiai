@@ -1,6 +1,7 @@
 package inkling2
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"math"
@@ -13,6 +14,7 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/llm"
 	"github.com/shibukawa/bonsaiai/internal/milcpu"
 	"github.com/shibukawa/bonsaiai/internal/mlpackage"
+	"github.com/shibukawa/bonsaiai/internal/vecops"
 )
 
 // tinyJSON is a small Inkling 2 as its checkpoint describes it (Inkling-2-Mini's config shrunk):
@@ -919,3 +921,37 @@ type pathed struct {
 }
 
 func (p pathed) Path() string { return p.path }
+
+func TestWriteStepInputsMatchesStepInputs(t *testing.T) {
+	c, err := ParseConfig([]byte(tinyJSON))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, cache := range []int{4, 18, 24} {
+		in := map[string][]byte{}
+		for name, vals := range c.StepInputs(0, 1, 1, cache) {
+			in[name] = make([]byte, 2*len(vals))
+		}
+		prevPos := -1
+		// Sequential steps through ring wrap and blocked-distance transitions, plus non-sequential jumps.
+		positions := make([]int, 0, cache+5)
+		for p := range cache {
+			positions = append(positions, p)
+		}
+		positions = append(positions, 5, 6, 0, cache-1)
+		for _, pos := range positions {
+			if err := c.WriteStepInputs(pos, 1, 1, cache, prevPos, in); err != nil {
+				t.Fatalf("cache=%d pos=%d prev=%d: %v", cache, pos, prevPos, err)
+			}
+			prevPos = pos
+			wantMap := c.StepInputs(pos, 1, 1, cache)
+			for name, vals := range wantMap {
+				want := make([]byte, 2*len(vals))
+				vecops.F32ToF16(want, vals)
+				if !bytes.Equal(in[name], want) {
+					t.Fatalf("cache=%d pos=%d %s mismatch", cache, pos, name)
+				}
+			}
+		}
+	}
+}

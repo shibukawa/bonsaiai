@@ -171,8 +171,9 @@ type step struct {
 	o     [3][]float32 // the attention's outputs o, m, l, decoded
 	res   []float32    // the merged attention
 	sp    *sparseStep  // of the two-level attention, made on its first call
-	hide  []byte       // a mask's row that hides every position of a chunk (stepMasks)
-	carry int          // the most bytes a stage hands on (Program.Carry), 0 until asked
+	hide         []byte // a mask's row that hides every position of a chunk (stepMasks)
+	carry        int    // the most bytes a stage hands on (Program.Carry), 0 until asked
+	lastPosPlus1 int    // previous StepInputs position + 1 (0 if unknown / reset)
 }
 
 // New checks the program's inputs and outputs and starts an empty sequence.
@@ -1115,6 +1116,9 @@ func (s *Session) Reset() {
 		}
 	}
 	s.pos = 0
+	for i := range s.progs {
+		s.progs[i].lastPosPlus1 = 0
+	}
 	s.sparseTouch(0)
 }
 
@@ -1244,6 +1248,9 @@ func (s *Session) Rewind(m *Mark) {
 		}
 	}
 	s.pos = m.pos
+	for i := range s.progs {
+		s.progs[i].lastPosPlus1 = 0
+	}
 }
 
 // Width is the number of values of a token's row that Step takes: the hidden size, and the widths
@@ -1452,6 +1459,14 @@ func (s *Session) writeInputs(st *step, emb [][]float32) error {
 		clear(last)
 		bonsaiai.EncodeF16(last[2*(v-1):2*v], []float32{1})
 	}
+	if w, ok := s.m.(llm.StepInputsWriter); ok && p.RunPart == nil {
+		if err := w.WriteStepInputs(s.pos, v, q, s.t, st.lastPosPlus1-1, p.In); err != nil {
+			st.lastPosPlus1 = 0
+			return err
+		}
+		st.lastPosPlus1 = s.pos + 1
+		return nil
+	}
 	inputs := s.m.StepInputs
 	if p.RunPart != nil {
 		inputs = s.m.(llm.Paged).PagedStepInputs
@@ -1464,6 +1479,7 @@ func (s *Session) writeInputs(st *step, emb [][]float32) error {
 			bonsaiai.EncodeF16(b, vals)
 		}
 	}
+	st.lastPosPlus1 = s.pos + 1
 	return nil
 }
 
@@ -1916,6 +1932,9 @@ func (s *Session) Truncate(n int) error {
 		}
 	}
 	s.pos = max(n, 0)
+	for i := range s.progs {
+		s.progs[i].lastPosPlus1 = 0
+	}
 	s.last, s.lastRows = nil, nil
 	return nil
 }

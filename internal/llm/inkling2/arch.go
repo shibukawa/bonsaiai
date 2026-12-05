@@ -1,12 +1,14 @@
 package inkling2
 
 import (
+	"encoding/binary"
 	"fmt"
 
 	"github.com/shibukawa/bonsaiai/internal/llm"
 	"github.com/shibukawa/bonsaiai/internal/llm/blocks"
 	"github.com/shibukawa/bonsaiai/internal/llm/experts"
 	"github.com/shibukawa/bonsaiai/internal/mlpackage"
+	"github.com/shibukawa/bonsaiai/internal/vecops"
 )
 
 // Arch registers Inkling 2 with the whitelist in internal/llm. Every layer's MLP is a mixture of
@@ -241,6 +243,193 @@ func (c *Config) StepInputs(pos, valid, q, cache int) map[string][]float32 {
 	}
 	return in
 }
+
+const fp16OneBits = uint16(0x3c00)
+
+var fp16Neg1e4Bits = vecops.F16Bits(-1e4)
+
+func putF16(b []byte, idx int, bits uint16) {
+	binary.LittleEndian.PutUint16(b[2*idx:], bits)
+}
+
+func fillF16(b []byte, from, to int, bits uint16) {
+	lo, hi := byte(bits), byte(bits>>8)
+	for i := from; i < to; i++ {
+		b[2*i], b[2*i+1] = lo, hi
+	}
+}
+
+// WriteStepInputs implements llm.StepInputsWriter: for q == 1 it updates the large sparse relative
+// distance tables and masks incrementally in fp16 without allocating or encoding millions of zeros.
+func (c *Config) WriteStepInputs(pos, valid, q, cache, prevPos int, in map[string][]byte) error {
+	if q != 1 {
+		for name, vals := range c.StepInputs(pos, valid, q, cache) {
+			if b, ok := in[name]; ok {
+				if 2*len(vals) != len(b) {
+					return fmt.Errorf("decode: %s takes %d values, the model gives %d", name, len(b)/2, len(vals))
+				}
+				vecops.F32ToF16(b, vals)
+			}
+		}
+		return nil
+	}
+	var hasSliding, hasFull bool
+	for l := range c.NumLayers {
+		hasSliding = hasSliding || c.isSliding(l)
+		hasFull = hasFull || !c.isSliding(l)
+	}
+	writeDist := func(b []byte, keys, extent int, ring bool) error {
+		if want := 2 * extent * keys; len(b) != want {
+			return fmt.Errorf("decode: relative distance input has %d bytes, want %d", len(b), want)
+		}
+		update := func(p int, bits uint16) {
+			lo, hi := byte(bits), byte(bits>>8)
+			for j := range keys {
+				key := j
+				if ring {
+					key = p - 1 - ((p-1-j)%keys+keys)%keys
+				}
+				if d := p - key; key >= 0 && d >= 1 && d < extent {
+					off := 2 * (d*keys + j)
+					b[off], b[off+1] = lo, hi
+				}
+			}
+		}
+		if prevPos < 0 {
+			clear(b)
+		} else if prevPos > 0 {
+			update(prevPos, 0)
+		}
+		if pos > 0 {
+			update(pos, fp16OneBits)
+		}
+		return nil
+	}
+	if hasSliding {
+		n := min(c.SlidingWindow, cache)
+		ring := n < cache
+		if b, ok := in["mask_sliding"]; ok {
+			if want := 2 * (n + 1); len(b) != want {
+				return fmt.Errorf("decode: mask_sliding takes %d values, want %d", len(b)/2, n+1)
+			}
+			if prevPos >= 0 && pos == prevPos+1 {
+				if ring {
+					if prevPos < n {
+						putF16(b, prevPos, 0)
+					} else {
+						putF16(b, prevPos%n, 0)
+					}
+					if pos >= c.SlidingWindow {
+						putF16(b, pos%n, fp16Neg1e4Bits)
+					}
+				} else {
+					if pos > 0 && pos-1 < n {
+						putF16(b, pos-1, 0)
+					}
+					if pos >= c.SlidingWindow && pos-c.SlidingWindow < n {
+						putF16(b, pos-c.SlidingWindow, fp16Neg1e4Bits)
+					}
+				}
+			} else {
+				fillF16(b, 0, n, fp16Neg1e4Bits)
+				putF16(b, n, 0)
+				if ring {
+					for j := range n {
+						key := pos - 1 - ((pos-1-j)%n+n)%n
+						if key >= 0 && pos-key < c.SlidingWindow {
+							putF16(b, j, 0)
+						}
+					}
+				} else {
+					lo := max(0, pos-c.SlidingWindow+1)
+					fillF16(b, lo, min(pos, n), 0)
+				}
+			}
+		}
+		if b, ok := in["rel_sliding"]; ok {
+			if err := writeDist(b, n, c.SlidingWindow, ring); err != nil {
+				return err
+			}
+		}
+	}
+	if hasFull {
+		if b, ok := in["mask_full"]; ok {
+			if want := 2 * (cache + 1); len(b) != want {
+				return fmt.Errorf("decode: mask_full takes %d values, want %d", len(b)/2, cache+1)
+			}
+			if prevPos >= 0 && pos == prevPos+1 {
+				if pos > 0 && pos-1 < cache {
+					putF16(b, pos-1, 0)
+				}
+			} else {
+				vis := min(max(pos, 0), cache)
+				fillF16(b, 0, vis, 0)
+				fillF16(b, vis, cache, fp16Neg1e4Bits)
+				putF16(b, cache, 0)
+			}
+		}
+		if e := c.RelExtent; blockedDistances(cache, e) {
+			nb, curB := cache/e, (pos-1)/e
+			prevB := -1
+			if prevPos > 0 {
+				prevB = (prevPos - 1) / e
+			}
+			for _, blk := range []struct {
+				oneHot, sel string
+				curAt       int
+				prevAt      int
+			}{
+				{"a", "c", curB, prevB},
+				{"b", "p", curB - 1, prevB - 1},
+			} {
+				if sel, ok := in["rel_full_"+blk.sel]; ok {
+					if len(sel) != 2*nb {
+						return fmt.Errorf("decode: rel_full_%s takes %d values, want %d", blk.sel, len(sel)/2, nb)
+					}
+					clear(sel)
+					if pos > 0 && blk.curAt >= 0 {
+						putF16(sel, blk.curAt, fp16OneBits)
+					}
+				}
+				if oh, ok := in["rel_full_"+blk.oneHot]; ok {
+					if len(oh) != 2*e*e {
+						return fmt.Errorf("decode: rel_full_%s takes %d values, want %d", blk.oneHot, len(oh)/2, e*e)
+					}
+					updateBlk := func(p, at int, bits uint16) {
+						lo, hi := byte(bits), byte(bits>>8)
+						for j := range e {
+							if d := p - (at*e + j); d >= 1 && d < e {
+								off := 2 * (d*e + j)
+								oh[off], oh[off+1] = lo, hi
+							}
+						}
+					}
+					if prevPos < 0 {
+						clear(oh)
+					} else if prevPos > 0 && blk.prevAt >= 0 {
+						updateBlk(prevPos, blk.prevAt, 0)
+					}
+					if pos > 0 && blk.curAt >= 0 {
+						updateBlk(pos, blk.curAt, fp16OneBits)
+					}
+				}
+			}
+		} else if b, ok := in["rel_full"]; ok {
+			if err := writeDist(b, cache, c.RelExtent, false); err != nil {
+				return err
+			}
+		}
+		if b, ok := in["log_scale"]; ok {
+			if len(b) != 2 {
+				return fmt.Errorf("decode: log_scale takes %d values, want 1", len(b)/2)
+			}
+			putF16(b, 0, vecops.F16Bits(float32(c.logScale(pos))))
+		}
+	}
+	return nil
+}
+
+var _ llm.StepInputsWriter = (*Config)(nil)
 
 // UnpagedContext is the cache of the programs (llm.Unpaged: every layer attends in the program,
 // whose relative position bias and sinks the host's attention does not take): 8192, so that a

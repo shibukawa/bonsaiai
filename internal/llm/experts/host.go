@@ -233,6 +233,11 @@ type Host struct {
 	// layer usage count <= N via F_NOCACHE into scratch buffers to avoid polluting page cache.
 	noCacheMax uint32
 
+	// foreground read priority: prefetcher yields while foreground reads are active
+	fgActive atomic.Int32
+	fgMu     sync.Mutex
+	fgCond   *sync.Cond
+
 	// for BONSAIAI_DEV's moe.time: the bytes of the experts a row ran, and those of them not in memory
 	// when it chose them (read from the disk for it)
 	// reads: the experts are not all wired, and a run reads the ones it chose that are not in
@@ -253,6 +258,7 @@ func OpenHost(rec *HostRecord, sh Shape) (*Host, error) { return OpenHostWith(re
 // OpenHostWith maps the experts of rec, wiring them as p says when they do not all fit.
 func OpenHostWith(rec *HostRecord, sh Shape, p Placement) (*Host, error) {
 	h := &Host{shape: sh, act: rec.Act, layers: map[int]*hostLayer{}, debug: DebugTime(), noCacheMax: 2}
+	h.fgCond = sync.NewCond(&h.fgMu)
 	if rec.Act.Kind != ActGptOss && rec.Act.Kind != ActSiLU && rec.Act.Kind != ActSoftcap {
 		return nil, fmt.Errorf("experts: the gated unit %q is not one the host runs", rec.Act.Kind)
 	}
@@ -652,6 +658,49 @@ const runItems = 1024
 // oneRow runs a call of one row as runRow; a test sets it false to compare with the rows' form.
 var oneRow = true
 
+// rowReady coordinates CPU workers with concurrent expert disk reads in runRow.
+type rowReady struct {
+	gate, down []atomic.Bool
+	waiters    atomic.Int32
+	mu         sync.Mutex
+	cond       *sync.Cond
+}
+
+func newRowReady(k int, gateInit, downInit []bool) *rowReady {
+	r := &rowReady{
+		gate: make([]atomic.Bool, k),
+		down: make([]atomic.Bool, k),
+	}
+	r.cond = sync.NewCond(&r.mu)
+	for i := range k {
+		if gateInit[i] {
+			r.gate[i].Store(true)
+		}
+		if downInit[i] {
+			r.down[i].Store(true)
+		}
+	}
+	return r
+}
+
+func (r *rowReady) notify() {
+	if r.waiters.Load() > 0 {
+		r.mu.Lock()
+		r.cond.Broadcast()
+		r.mu.Unlock()
+	}
+}
+
+func (r *rowReady) wait(canProceed func() bool) {
+	r.mu.Lock()
+	r.waiters.Add(1)
+	for !canProceed() {
+		r.cond.Wait()
+	}
+	r.waiters.Add(-1)
+	r.mu.Unlock()
+}
+
 // runRow is Run of one row (a generated token), as one piece of work of the cores' workers, woken
 // once a layer: as three Runs over all the experts (the rows' form) each wakes them again, and
 // after the Neural Engine's part of a step they are asleep (Qwen3.6-35B-A3B's 8 experts of a
@@ -664,7 +713,9 @@ var oneRow = true
 // efficiency) 8 cores were no faster than 4 (0.49 and 0.46 ms back to back, 1.20 and 0.88 with
 // 1.2 ms between the layers), a core of efficiency or one that woke late holding a whole expert.
 // The values are Run's (the same kernel a row, the experts added in the same order).
-func (h *Host) runRow(hl *hostLayer, x []float32, idx []int, w []float32, out []float32, cold [][]byte) {
+// When rr is non-nil, disk reads run concurrently and gate/down pieces become eligible as each
+// expert's ranges finish loading.
+func (h *Host) runRow(hl *hostLayer, x []float32, idx []int, w []float32, out []float32, cold [][]byte, rr *rowReady) {
 	H, I := h.shape.Hidden, h.shape.Inter
 	K := len(idx)
 	bufs := h.rowBufs.Get()
@@ -700,11 +751,13 @@ func (h *Host) runRow(hl *hostLayer, x []float32, idx []int, w []float32, out []
 		} else {
 			gw, gs = hl.gw[e*gb:(e+1)*gb], hl.ge[e*ge:(e+1)*ge]
 		}
-		bias := h.gateBias(hl, e)
 		lo, hi := p*rowsG, min((p+1)*rowsG, 2*I)
 		hl.rows(x.gu[lo:hi], gw, gs, e, true, lo, hi, H, xv)
-		for r := lo; r < hi; r++ {
-			x.gu[r] += bias[r]
+		if hl.gb != nil {
+			bias := h.gateBias(hl, e)
+			for r := lo; r < hi; r++ {
+				x.gu[r] += bias[r]
+			}
 		}
 		if int(x.doneG.Add(1)) < piecesG {
 			return
@@ -713,6 +766,9 @@ func (h *Host) runRow(hl *hostLayer, x []float32, idx []int, w []float32, out []
 		h.act.apply(act, x.gu)
 		x.hv.Quantize(act)
 		x.ready.Store(true)
+		if rr != nil {
+			rr.notify()
+		}
 	}
 	down := func(k, p int) {
 		e, x := idx[k], &ex[k]
@@ -732,28 +788,55 @@ func (h *Host) runRow(hl *hostLayer, x []float32, idx []int, w []float32, out []
 	// a piece of expert k if one is free: of its down products when they can begin
 	take := func(k int) bool {
 		x := &ex[k]
-		if x.ready.Load() && int(x.nextD.Load()) < piecesD {
+		if x.ready.Load() && (rr == nil || rr.down[k].Load()) && int(x.nextD.Load()) < piecesD {
 			if p := int(x.nextD.Add(1)) - 1; p < piecesD {
 				down(k, p)
-				left.Add(-1)
+				if left.Add(-1) == 0 && rr != nil {
+					rr.notify()
+				}
 				return true
 			}
 		}
-		if int(x.nextG.Load()) < piecesG {
+		if (rr == nil || rr.gate[k].Load()) && int(x.nextG.Load()) < piecesG {
 			if p := int(x.nextG.Add(1)) - 1; p < piecesG {
 				gate(k, p)
-				left.Add(-1)
+				if left.Add(-1) == 0 && rr != nil {
+					rr.notify()
+				}
 				return true
 			}
 		}
 		return false
 	}
 	mxfp4.Parallel(min(K*(piecesG+piecesD), runtime.GOMAXPROCS(0)), func(i int) {
-		// each worker from an expert of its own; with none free it waits for the pieces the
-		// others are at, which may free an expert's down products (a piece is 10 to 40 µs)
-		for k := i % K; left.Load() > 0; {
-			if !take(k) {
-				k = (k + 1) % K
+		// each worker from an expert of its own; with none free it checks the others, and if all
+		// remaining pieces are waiting on disk reads or activations, waits instead of busy-spinning.
+		k := i % K
+		missed := 0
+		for left.Load() > 0 {
+			if take(k) {
+				missed = 0
+				continue
+			}
+			k = (k + 1) % K
+			missed++
+			if missed >= K {
+				if rr != nil {
+					rr.wait(func() bool {
+						if left.Load() == 0 {
+							return true
+						}
+						for j := range K {
+							x := &ex[j]
+							if (x.ready.Load() && rr.down[j].Load() && int(x.nextD.Load()) < piecesD) ||
+								(rr.gate[j].Load() && int(x.nextG.Load()) < piecesG) {
+								return true
+							}
+						}
+						return false
+					})
+				}
+				missed = 0
 			}
 		}
 	})
@@ -870,6 +953,101 @@ func (h *Host) readIn(l, e int) (n int64) {
 // together, so its pages are there or dropped together, and asking of every page took longer
 // than a token's products (2026-11-20, an M3: 47 % of the experts' CPU time against the
 // kernel's 19 %).
+func (h *Host) enterForeground() {
+	h.fgActive.Add(1)
+}
+
+func (h *Host) leaveForeground() {
+	if h.fgActive.Add(-1) == 0 && h.fgCond != nil {
+		h.fgBroadcast()
+	}
+}
+
+func (h *Host) fgBroadcast() {
+	if h.fgCond == nil {
+		return
+	}
+	h.fgMu.Lock()
+	h.fgCond.Broadcast()
+	h.fgMu.Unlock()
+}
+
+func (h *Host) waitForeground(quit <-chan struct{}) bool {
+	if h.fgActive.Load() == 0 || h.fgCond == nil {
+		return true
+	}
+	h.fgMu.Lock()
+	for h.fgActive.Load() > 0 {
+		select {
+		case <-quit:
+			h.fgMu.Unlock()
+			return false
+		default:
+		}
+		h.fgCond.Wait()
+	}
+	h.fgMu.Unlock()
+	return true
+}
+
+func readArrayFromFile(src io.ReaderAt, off, length int) (n int64, ok bool) {
+	buf := readBufs.Get()
+	defer readBufs.Put(buf)
+	for pos := 0; pos < length; pos += readPiece {
+		k, err := src.ReadAt((*buf)[:min(readPiece, length-pos)], int64(off+pos))
+		n += int64(k)
+		if err != nil {
+			return n, false
+		}
+	}
+	return n, true
+}
+
+// readInPrefetch reads expert e of layer l for the background prefetcher, yielding between
+// 1 MiB pieces if a foreground read starts or the target layer has already run.
+func (h *Host) readInPrefetch(l, e int, quit <-chan struct{}, stale func() bool) (n int64) {
+	hl := h.layers[l]
+	now := time.Now().UnixNano()
+	if hl == nil || hl.fresh(e, now) {
+		return 0
+	}
+	arrs := hl.arrays(h.shape)
+	told := true
+	buf := readBufs.Get()
+	defer readBufs.Put(buf)
+	for a := range 4 {
+		if stale() || !h.waitForeground(quit) || stale() {
+			return n
+		}
+		arr := arrs[a]
+		b := arr.b[e*arr.n : (e+1)*arr.n]
+		in, ok := mem.Probe(b, 2)
+		if !ok {
+			willneed(b)
+			told = false
+			continue
+		}
+		if in {
+			continue
+		}
+		for pos := 0; pos < len(b); pos += readPiece {
+			if pos > 0 && (stale() || !h.waitForeground(quit) || stale()) {
+				return n
+			}
+			k, err := arr.src.ReadAt((*buf)[:min(readPiece, len(b)-pos)], int64(e*arr.n+pos))
+			n += int64(k)
+			if err != nil {
+				told = false
+				break
+			}
+		}
+	}
+	if told {
+		hl.saw(e, h.shape.Experts, now)
+	}
+	return n
+}
+
 func (h *Host) readRange(l, e, array int) (n int64, ok bool) {
 	hl := h.layers[l]
 	if hl == nil {
@@ -885,26 +1063,18 @@ func (h *Host) readRange(l, e, array int) (n int64, ok bool) {
 	if in {
 		return 0, true
 	}
-	buf := readBufs.Get()
-	defer readBufs.Put(buf)
-	for off := 0; off < len(b); off += readPiece {
-		k, err := a.src.ReadAt((*buf)[:min(readPiece, len(b)-off)], int64(e*a.n+off))
-		n += int64(k)
-		if err != nil {
-			return n, false
-		}
-	}
-	return n, true
+	return readArrayFromFile(a.src, e*a.n, a.n)
 }
 
-// readers are the reads of readChosen at once.
-const chosenReaders = 8
-
-// readColdNoCache reads infrequently used, non-resident experts directly via F_NOCACHE into
-// pooled scratch buffers so they do not evict hot experts from the OS page cache.
-// Any expert successfully read is cleared from byExpert so readChosen skips it.
-func (h *Host) readColdNoCache(layer int, hl *hostLayer, idx []int, byExpert [][]int) [][]byte {
+// startSingleRowReads probes the K chosen experts once and launches asynchronous readers (both
+// F_NOCACHE cold reads and page-cache reads) so runRow can compute already-resident experts
+// immediately and pick up missing experts as soon as their gate/down ranges finish loading.
+func (h *Host) startSingleRowReads(key int, hl *hostLayer, idx []int) (cold [][]byte, rr *rowReady, waitReaders func()) {
+	if !h.reads {
+		return nil, nil, nil
+	}
 	E := h.shape.Experts
+	K := len(idx)
 	sz := hl.sizes(h.shape)
 	gb, ge, db, de := sz[0], sz[1], sz[2], sz[3]
 	total := gb + ge + db + de
@@ -913,68 +1083,198 @@ func (h *Host) readColdNoCache(layer int, hl *hostLayer, idx []int, byExpert [][
 	arrs := hl.arrays(h.shape)
 	now := time.Now().UnixNano()
 
-	type task struct {
-		k, e int
+	var gateBuf, downBuf, pageBuf [16]bool
+	var remGBuf, remDBuf [16]atomic.Int32
+	var untoldBuf [16]atomic.Bool
+	var gateInit, downInit, pageExpert []bool
+	var remGate, remDown []atomic.Int32
+	var untold []atomic.Bool
+	if K <= len(gateBuf) {
+		gateInit, downInit, pageExpert = gateBuf[:K], downBuf[:K], pageBuf[:K]
+		remGate, remDown, untold = remGBuf[:K], remDBuf[:K], untoldBuf[:K]
+	} else {
+		gateInit, downInit, pageExpert = make([]bool, K), make([]bool, K), make([]bool, K)
+		remGate, remDown, untold = make([]atomic.Int32, K), make([]atomic.Int32, K), make([]atomic.Bool, K)
 	}
-	var tasks []task
+
+	type job struct {
+		isCold bool
+		k, e   int
+		a      int // range index for page-cache reads
+	}
+	var coldJobs, gateJobs, downJobs []job
+	useNoCache := h.noCacheMax > 0 && hl.nocache[0] != nil
+
 	for k, e := range idx {
-		if h.place != nil && h.place.on[layer*E+e].Load() {
+		if (h.place != nil && h.place.on[key*E+e].Load()) || hl.fresh(e, now) {
+			gateInit[k], downInit[k] = true, true
 			continue
 		}
-		if hl.fresh(e, now) {
+		coldEligible := useNoCache && (h.usage == nil || h.usage.Count(key, e) <= h.noCacheMax)
+		var miss [4]bool
+		var missG, missD int
+		unsupported := false
+		// Probe range 0 (gw) first: if missing and eligible for F_NOCACHE, skip probing ranges 1..3.
+		b0 := arrs[0].b[e*arrs[0].n : (e+1)*arrs[0].n]
+		in0, ok0 := mem.Probe(b0, 2)
+		if !ok0 {
+			willneed(b0)
+			unsupported = true
+		} else if !in0 {
+			miss[0] = true
+			missG++
+		}
+		if coldEligible && !unsupported && miss[0] {
+			if cold == nil {
+				cold = make([][]byte, K)
+			}
+			bp := h.coldBufs.Get()
+			var buf []byte
+			if bp != nil && cap(*bp) >= total {
+				buf = (*bp)[:total]
+			} else {
+				buf = make([]byte, total)
+			}
+			cold[k] = buf
+			coldJobs = append(coldJobs, job{isCold: true, k: k, e: e})
 			continue
 		}
-		if h.usage != nil && h.usage.Count(layer, e) > h.noCacheMax {
-			continue
-		}
-		// Only bypass page cache when the expert's main blocks are not already resident.
-		if in, ok := mem.Probe(arrs[0].b[e*gb:(e+1)*gb], 2); ok && in {
-			continue
-		}
-		tasks = append(tasks, task{k: k, e: e})
-	}
-	if len(tasks) == 0 {
-		return nil
-	}
-	cold := make([][]byte, len(idx))
-	var wg sync.WaitGroup
-	for _, t := range tasks {
-		bp := h.coldBufs.Get()
-		var buf []byte
-		if bp != nil && cap(*bp) >= total {
-			buf = (*bp)[:total]
-		} else {
-			buf = make([]byte, total)
-		}
-		cold[t.k] = buf
-		wg.Add(1)
-		go func(k, e int, dst []byte) {
-			defer wg.Done()
-			var readBytes int64
-			for a := range 4 {
-				n, err := hl.nocache[a].ReadAt(dst[offs[a]:offs[a]+sizes[a]], int64(e*sizes[a]))
-				readBytes += int64(n)
-				if err != nil && err != io.EOF || n != sizes[a] {
-					cold[k] = nil
-					return
+		for a := 1; a < 4; a++ {
+			b := arrs[a].b[e*arrs[a].n : (e+1)*arrs[a].n]
+			in, ok := mem.Probe(b, 2)
+			if !ok {
+				willneed(b)
+				unsupported = true
+			} else if !in {
+				miss[a] = true
+				if a < 2 {
+					missG++
+				} else {
+					missD++
 				}
 			}
-			h.dbgRead.Add(readBytes)
-		}(t.k, t.e, buf)
-	}
-	wg.Wait()
-	anyOK := false
-	for _, t := range tasks {
-		if cold[t.k] != nil {
-			byExpert[t.e] = nil
-			anyOK = true
+		}
+		if unsupported || (missG == 0 && missD == 0) {
+			if !unsupported {
+				hl.saw(e, E, now)
+			}
+			gateInit[k], downInit[k] = true, true
+			continue
+		}
+		if coldEligible {
+			if cold == nil {
+				cold = make([][]byte, K)
+			}
+			bp := h.coldBufs.Get()
+			var buf []byte
+			if bp != nil && cap(*bp) >= total {
+				buf = (*bp)[:total]
+			} else {
+				buf = make([]byte, total)
+			}
+			cold[k] = buf
+			coldJobs = append(coldJobs, job{isCold: true, k: k, e: e})
+			continue
+		}
+		pageExpert[k] = true
+		remGate[k].Store(int32(missG))
+		remDown[k].Store(int32(missD))
+		gateInit[k] = missG == 0
+		downInit[k] = missD == 0
+		for a := range 2 {
+			if miss[a] {
+				gateJobs = append(gateJobs, job{k: k, e: e, a: a})
+			}
+		}
+		for a := 2; a < 4; a++ {
+			if miss[a] {
+				downJobs = append(downJobs, job{k: k, e: e, a: a})
+			}
 		}
 	}
-	if !anyOK {
-		return nil
+
+	totalJobs := len(coldJobs) + len(gateJobs) + len(downJobs)
+	if totalJobs == 0 {
+		return nil, nil, nil
 	}
-	return cold
+	jobs := make([]job, 0, totalJobs)
+	jobs = append(jobs, coldJobs...)
+	jobs = append(jobs, gateJobs...)
+	jobs = append(jobs, downJobs...)
+
+	h.enterForeground()
+	rr = newRowReady(K, gateInit, downInit)
+	var next atomic.Int32
+	var wg sync.WaitGroup
+	nWorkers := min(chosenReaders, totalJobs)
+	for range nWorkers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				i := int(next.Add(1)) - 1
+				if i >= len(jobs) {
+					return
+				}
+				j := jobs[i]
+				if j.isCold {
+					dst := cold[j.k]
+					var readBytes int64
+					readPair := func(lo, hi int) {
+						for a := lo; a < hi; a++ {
+							n, err := hl.nocache[a].ReadAt(dst[offs[a]:offs[a]+sizes[a]], int64(j.e*sizes[a]))
+							readBytes += int64(n)
+							if (err != nil && err != io.EOF) || n != sizes[a] {
+								// Fall back to regular fd into the same scratch slice on partial/error read.
+								_, _ = arrs[a].src.ReadAt(dst[offs[a]:offs[a]+sizes[a]], int64(j.e*sizes[a]))
+							}
+						}
+					}
+					readPair(0, 2)
+					rr.gate[j.k].Store(true)
+					rr.notify()
+					readPair(2, 4)
+					rr.down[j.k].Store(true)
+					rr.notify()
+					h.dbgRead.Add(readBytes)
+					continue
+				}
+				arr := arrs[j.a]
+				n, ok := readArrayFromFile(arr.src, j.e*arr.n, arr.n)
+				h.dbgRead.Add(n)
+				if !ok {
+					untold[j.k].Store(true)
+				}
+				if j.a < 2 {
+					if remGate[j.k].Add(-1) == 0 {
+						rr.gate[j.k].Store(true)
+						rr.notify()
+					}
+				} else {
+					if remDown[j.k].Add(-1) == 0 {
+						rr.down[j.k].Store(true)
+						rr.notify()
+					}
+				}
+			}
+		}()
+	}
+
+	waitReaders = func() {
+		wg.Wait()
+		h.leaveForeground()
+		doneAt := time.Now().UnixNano()
+		for k, e := range idx {
+			if pageExpert[k] && !untold[k].Load() {
+				hl.saw(e, E, doneAt)
+			}
+		}
+	}
+	return cold, rr, waitReaders
 }
+
+// readers are the reads of readChosen at once.
+const chosenReaders = 8
 
 func (h *Host) putColdBufs(cold [][]byte) {
 	for _, b := range cold {
@@ -1118,8 +1418,6 @@ func (h *Host) Run(layer int, rows [][]float32, idx [][]int, w [][]float32, out 
 		}
 		idx, w = trimmedIdx, trimmedW
 	}
-	byExpert := make([][]int, E) // the rows that chose each expert, and at which of their k
-	byK := make([][]int, E)
 	key := h.canon[layer] // the usage and the wiring are of the weights, whatever the pass
 	if h.usage != nil {
 		h.usage.Add(key, idx)
@@ -1162,28 +1460,30 @@ func (h *Host) Run(layer int, rows [][]float32, idx [][]int, w [][]float32, out 
 			h.times.guess(time.Since(t))
 		}
 	}
+	if len(rows) == 1 && oneRow {
+		if h.npu != nil {
+			h.npu.releaseSlots()
+		}
+		cold, rr, waitReaders := h.startSingleRowReads(key, hl, idx[0])
+		if cold != nil {
+			defer h.putColdBufs(cold)
+		}
+		h.runRow(hl, rows[0], idx[0], w[0], out[0], cold, rr)
+		if waitReaders != nil {
+			waitReaders()
+		}
+		return nil
+	}
+	byExpert := make([][]int, E) // the rows that chose each expert, and at which of their k
+	byK := make([][]int, E)
 	for r := range rows {
 		for k, e := range idx[r] {
 			byExpert[e] = append(byExpert[e], r)
 			byK[e] = append(byK[e], k)
 		}
 	}
-	var cold [][]byte
-	if len(rows) == 1 && oneRow && h.reads && h.noCacheMax > 0 && hl.nocache[0] != nil {
-		cold = h.readColdNoCache(key, hl, idx[0], byExpert)
-		if cold != nil {
-			defer h.putColdBufs(cold)
-		}
-	}
 	if h.reads {
 		h.readChosen(key, byExpert)
-	}
-	if len(rows) == 1 && oneRow {
-		if h.npu != nil {
-			h.npu.releaseSlots()
-		}
-		h.runRow(hl, rows[0], idx[0], w[0], out[0], cold)
-		return nil
 	}
 	if h.npu != nil && hl.format == "" {
 		if ok, err := h.tryRunPrefillNPU(hl, rows, byExpert, byK, w, out); err != nil {
