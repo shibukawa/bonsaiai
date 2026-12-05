@@ -49,3 +49,9 @@ func LowerOps(b *qnn.Backend, path string) (map[string]int, bool, error) {
 	}
 	return p.Ops, p.ImageRules, nil
 }
+
+// Tiles5 reports whether the program at path has a Tile the lowerer builds on four axes (tiles5).
+func Tiles5(path string) bool {
+	m, err := mlpackage.ReadModel(path)
+	return err == nil && tiles5(m)
+}

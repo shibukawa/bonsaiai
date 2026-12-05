@@ -657,9 +657,24 @@ func (l *lowerer) op(op *milspec.Operation) {
 		for _, r := range l.ints(op, "reps") {
 			reps = append(reps, uint32(r))
 		}
+		x := l.in(op, "x")
+		if len(x.shape) == 5 && x.shape[0] == 1 && reps[0] == 1 {
+			// a Tile of five axes after a linear crashed the HTP at run time (QnnGraph_execute
+			// 1003, then 1007 for every call: PlamoBiModel's values repeated for its query heads,
+			// (1, 1, 1, s, d) to (1, 1, 16, s, d)); the same on four axes, the leading 1 dropped,
+			// runs (tile4)
+			x4 := l.tmp(name+"__x4", x.shape[1:])
+			l.node("Reshape", nil, []*qnn.Tensor{x.t}, x4)
+			p, err := l.g.ParamU32s("multiples", name+"__multiples", reps[1:])
+			l.check(err)
+			t4 := l.tmp(name+"__t4", shape[1:])
+			l.node("Tile", []qnn.Param{p}, []*qnn.Tensor{x4}, t4)
+			emit("Reshape", nil, t4)
+			return
+		}
 		p, err := l.g.ParamU32s("multiples", name+"__multiples", reps)
 		l.check(err)
-		emit("Tile", []qnn.Param{p}, l.in(op, "x").t)
+		emit("Tile", []qnn.Param{p}, x.t)
 	case "conv":
 		l.conv(op, name, shape, set)
 	case "upsample_nearest_neighbor":

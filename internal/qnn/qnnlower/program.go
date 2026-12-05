@@ -311,20 +311,45 @@ var ExpFloor = map[string]bool{"gptoss": true, "gemma4": true}
 var archTitles = map[string]string{"gptoss": "gpt-oss ", "gemma4": "Gemma 4 "}
 
 // RulesKey is what the compile cache key of the program at path takes beside FormatVersion for
-// its architecture's rules (RootDivide, ExpFloor): "" for the others, whose keys stay as they
-// were, and "rootdivide" for gpt-oss's as before ExpFloor was apart from it.
+// its architecture's rules (RootDivide, ExpFloor) and the lowerings only some programs take
+// (tiles5): "" for the others, whose keys stay as they were, and "rootdivide" for gpt-oss's as
+// before ExpFloor was apart from it.
 func RulesKey(path string) string {
 	m, err := mlpackage.ReadModel(path)
 	if err != nil {
 		return ""
 	}
+	key := ""
 	switch r := rulesOf(m); {
 	case r.rootDivide:
-		return "rootdivide"
+		key = "rootdivide"
 	case r.expFloor:
-		return "expfloor"
+		key = "expfloor"
 	}
-	return ""
+	if tiles5(m) {
+		// its Tile of five axes lowered on four (the lowerer's tile4): the contexts compiled
+		// before crashed at run time
+		key += "+tile4"
+	}
+	return key
+}
+
+// tiles5 reports whether m's main function has a Tile of five axes the lowerer builds on four
+// (its first axis 1 and not repeated: PlamoBiModel's values repeated for its query heads).
+func tiles5(m *mlspec.Model) bool {
+	fn := m.GetMlProgram().GetFunctions()["main"]
+	if fn == nil {
+		return false
+	}
+	for _, op := range fn.GetBlockSpecializations()[fn.GetOpset()].GetOperations() {
+		if op.GetType() != "tile" || len(op.GetOutputs()) != 1 {
+			continue
+		}
+		if sh := shapeOf(op.GetOutputs()[0].GetType()); len(sh) == 5 && sh[0] == 1 {
+			return true
+		}
+	}
+	return false
 }
 
 // rulesOf is the rules of the architecture of m, by its metadata or, for a program without
