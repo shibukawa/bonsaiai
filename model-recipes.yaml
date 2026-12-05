@@ -256,6 +256,9 @@ models:
           why: "tasks read past the kernel they load (llirtasks -check, docs/known-issues.md 16): the mid block's attention softmax exp reads 8 coefficient sets of a kernel sized for the residual blocks' SiLU exp (1 set), at 1024 x 1024 and 512 x 512"
           checked: 2026-11-27
   MOSS-SoundEffect-v2.0:
+    qualcomm:
+      # the DiT's linears in int8 (weights alone; fp16 activations), as Intel's
+      convert: {text_format: fp16, dit_format: int8}
     amd:
       # 3: no tokenizer/tokenizer_config.json (iron_moss_sfx.py: internal/sfx reads none)
       version: 5
@@ -275,7 +278,7 @@ models:
       version: 4
       # (version 4: the export records what it is made with and what it is for, build.json and its slot: docs/design/self-contained-exports.md)
       # (version 3: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
-      code: [internal/sfx, "!internal/sfx/amd.go"]
+      code: [internal/sfx, "!internal/sfx/amd.go", "!internal/sfx/backends.go"]
       rewrite:
         # coreai-build, each of the five decoder stages: with sin itself, h13g, h14g and h14c
         # split the stage in 8 or 9 regions of the Neural Engine (sin off it between them),
@@ -295,6 +298,10 @@ models:
     intel:
       convert: {text_format: fp16, dit_format: int8, dit_group: 5}
   MOSS-SoundEffect-v2.0-lut8:
+    qualcomm:
+      # as MOSS-SoundEffect-v2.0's (the text encoder in int8 not checked on the HTP; Snapdragon
+      # machines are Copilot+ PCs of 16 GB or more)
+      convert: {text_format: fp16, dit_format: int8}
     amd:
       # 3: no tokenizer/tokenizer_config.json (iron_moss_sfx.py: internal/sfx reads none)
       version: 5
@@ -313,7 +320,7 @@ models:
       version: 4
       # (version 4: the export records what it is made with and what it is for, build.json and its slot: docs/design/self-contained-exports.md)
       # (version 3: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
-      code: [internal/sfx, "!internal/sfx/amd.go"]
+      code: [internal/sfx, "!internal/sfx/amd.go", "!internal/sfx/backends.go"]
       rewrite:
         # coreai-build, each of the five decoder stages: with sin itself, h13g, h14g and h14c
         # split the stage in 8 or 9 regions of the Neural Engine (sin off it between them),
@@ -809,7 +816,7 @@ models:
       version: 5
       # (version 5: the export records what it is made with and what it is for, build.json and its slot: docs/design/self-contained-exports.md)
       # (version 4: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
-      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/lfm3, internal/llm/lfm3audio, "!internal/llm/lfm3audio/features.go", internal/llm/lfm3gen, internal/speech, "!internal/speech/speech.go", "!internal/speech/amd.go", "!internal/speech/iron.go", "!internal/speech/istft.go"]
+      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/lfm3, internal/llm/lfm3audio, "!internal/llm/lfm3audio/features.go", internal/llm/lfm3gen, internal/speech, "!internal/speech/speech.go", "!internal/speech/amd.go", "!internal/speech/iron.go", "!internal/speech/istft.go", "!internal/speech/backends.go"]
     amd:
       # 3: text/ without the text model's copy of the tokenizer and the chat's format
       version: 4

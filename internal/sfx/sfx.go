@@ -101,9 +101,8 @@ func ExportFormats(s Setup) (text, dit string) {
 	text, dit = Formats(cmp.Or(s.Machine, chat.MachineMemory()))
 	text = cmp.Or(s.TextFormat, chat.RecipeValue(s.Model, s.Repo, s.Backend, "text_format"), text)
 	dit = cmp.Or(s.DitFormat, chat.RecipeValue(s.Model, s.Repo, s.Backend, "dit_format"), dit)
-	if s.Backend == llm.BackendIntel {
-		text, dit = llm.IntelFormat(text), llm.IntelFormat(dit)
-	}
+	// a graph NPU (Intel's, the Hexagon NPU) runs no lookup tables (llm.GraphFormat)
+	text, dit = llm.GraphFormat(s.Backend, text), llm.GraphFormat(s.Backend, dit)
 	return text, dit
 }
 
@@ -181,7 +180,6 @@ func (p Paths) at(f string) string { return filepath.Join(p.Dir, filepath.FromSl
 // Prepare downloads the files unless they are there and converts the programs unless they are.
 func Prepare(ctx context.Context, s Setup) (Paths, error) {
 	log := cmp.Or[io.Writer](s.Log, io.Discard)
-	intel := s.Backend == llm.BackendIntel
 	coreai := s.Backend == llm.BackendCoreAI
 	// what a build takes of the recipe: read for the programs of Core ML and Intel, and on Core
 	// AI only when a part is converted (its exports, pinned, say what they were made with)
@@ -251,12 +249,11 @@ func Prepare(ctx context.Context, s Setup) (Paths, error) {
 		}
 	}
 	slots := Slots(s)
-	dir, ext := s.Dir, llm.ProgramExt(s.Backend)
-	if intel {
-		dir = filepath.Join(s.Dir, s.Backend)
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return p, err
-		}
+	// a graph NPU's programs in a folder of their own (Dir/intel, Dir/qnn)
+	ext := llm.ProgramExt(s.Backend)
+	dir, err := llm.ProgramDir(s.Dir, s.Backend)
+	if err != nil {
+		return p, err
 	}
 	// Core AI: three exports (llm.CoreAIExport), what is converted again apart: the text
 	// encoder's parts (bonsaiai-text-rREV-FORMAT.coreai), the DiT's (bonsaiai-dit-…) and the
@@ -295,7 +292,7 @@ func Prepare(ctx context.Context, s Setup) (Paths, error) {
 	for first := 0; first < DitLayers; first += p.Group {
 		p.Blocks = append(p.Blocks, name(fmt.Sprintf("dit-blocks-%d", first), dit))
 	}
-	for _, st := range DACStages() {
+	for _, st := range DACStagesFor(s.Backend) {
 		p.Stages = append(p.Stages, name(fmt.Sprintf("dac-%d", st.Index), "fp16"))
 	}
 
@@ -361,7 +358,7 @@ func Prepare(ctx context.Context, s Setup) (Paths, error) {
 	for i, first := 0, 0; first < DitLayers; i, first = i+1, first+p.Group {
 		jobs = append(jobs, job{p.Blocks[i], dit, Blocks(first, p.Group), ditW, llm.Options{}, fmt.Sprintf("dit-blocks-%d", first)})
 	}
-	for i, st := range DACStages() {
+	for i, st := range DACStagesFor(s.Backend) {
 		jobs = append(jobs, job{p.Stages[i], "fp16", st.Part(), vaeW, llm.Options{Rewrites: rewrites}, fmt.Sprintf("dac-%d", st.Index)})
 	}
 	// what is missing: Core AI's exports not whole, the other programs without their .done

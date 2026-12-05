@@ -283,6 +283,10 @@ func pinnedSpeech(ctx context.Context, s Setup) (speechPins, error) {
 // pinnedSpeech) into s.Dir as the recipe says (ProgramsOf, its format and quant), or takes them
 // from the shared layers, and sets them in c. The Core AI exports it converts record their slots
 // and the values the recipe does not hold.
+// hiddenOnly are the backends (program formats) whose text programs are made without the head
+// (lfm3's hidden-out 2): backends.go fills it.
+var hiddenOnly = map[string]bool{}
+
 func buildSpeech(ctx context.Context, c *Config, s Setup, a *llm.Arch, tm llm.Model, config, codecConfig string, checkpoint, codecWeights func() (string, error), log io.Writer) error {
 	pp, err := ProgramsOf(s.Name, s.Repo, s.Backend, s.Cache)
 	if err != nil {
@@ -293,9 +297,7 @@ func buildSpeech(ctx context.Context, c *Config, s Setup, a *llm.Arch, tm llm.Mo
 	// format), else the architecture's for a model of no recipe
 	format := cmp.Or(s.Format, chat.RecipeValue(s.Name, s.Repo, s.Backend, "format"), a.DefaultFormatFor(tm, s.Backend))
 	quant := chat.RecipeValue(s.Name, s.Repo, s.Backend, "quant")
-	if s.Backend == llm.BackendIntel {
-		format = llm.IntelFormat(format)
-	}
+	format = llm.GraphFormat(s.Backend, format) // no lookup tables on a graph NPU
 	type prog struct {
 		config  string
 		weights func() (string, error)
@@ -303,9 +305,15 @@ func buildSpeech(ctx context.Context, c *Config, s Setup, a *llm.Arch, tm llm.Mo
 		p       chat.Program
 		path    *string // where the part goes in c
 	}
+	// the text model's programs give h, the final hidden state, and the logits, or h alone where
+	// the backend's are made without the head (hiddenOnly: the speech output reads no logits)
+	hiddenOut, suffix := "1", ""
+	if hiddenOnly[s.Backend] {
+		hiddenOut, suffix = "2", "-h"
+	}
 	text := func(seq int) prog {
-		return prog{config, checkpoint, pp.TextName(a.Rev(), format, seq),
-			chat.Program{Arch: lfm3.Arch.Name, Format: format, Quant: quant, Seq: seq, Cache: cache, Params: map[string]string{"hidden-out": "1"}, Backend: s.Backend}, nil}
+		return prog{config, checkpoint, pp.TextName(a.Rev(), format, seq) + suffix,
+			chat.Program{Arch: lfm3.Arch.Name, Format: format, Quant: quant, Seq: seq, Cache: cache, Params: map[string]string{"hidden-out": hiddenOut}, Backend: s.Backend, Tokenizer: c.Tokenizer}, nil}
 	}
 	depth, codec := lfm3gen.DepthArch, lfm3gen.CodecArch
 	var progs []prog

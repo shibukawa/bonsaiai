@@ -13,6 +13,9 @@ import (
 // For the tests of package qnnlower_test (which reach the root package through internal/llm,
 // and so cannot be inside the package the QNN backend imports).
 
+// KeepBatchedConst sets keepBatchedConst.
+func KeepBatchedConst(on bool) { keepBatchedConst = on }
+
 func (m *Model) In() map[string][]byte  { return m.in }
 func (m *Model) Out() map[string][]byte { return m.out }
 func (m *Model) Run() error             { return m.run() }

@@ -239,7 +239,35 @@ func (l *lowerer) findAbsScaled(block *milspec.Block, producer map[string]*milsp
 		}
 		an := arg(rm, "x")
 		ab := producer[an]
-		if ab == nil || ab.GetType() != "abs" || arg(ab, "x") != x || len(users[an]) != 1 {
+		if ab == nil || len(users[an]) != 1 {
+			continue
+		}
+		// |x| as abs, or as maximum(x, x · -1) (MOSS-SoundEffect's DiT: its norms' guard over
+		// 1500 rows of 1536, 35 a group of 5 blocks)
+		negName := ""
+		switch ab.GetType() {
+		case "abs":
+			if arg(ab, "x") != x {
+				continue
+			}
+		case "maximum":
+			a1, a2 := arg(ab, "x"), arg(ab, "y")
+			if a2 == x {
+				a1, a2 = a2, a1
+			}
+			m := producer[a2]
+			if a1 != x || m == nil || m.GetType() != "mul" || len(users[a2]) != 1 {
+				continue
+			}
+			mx, my := arg(m, "x"), "y"
+			if mx != x {
+				mx, my = arg(m, "y"), "x"
+			}
+			if c := l.maybeConst(m, my); mx != x || c == nil || !l.isScalar(c, -1) {
+				continue
+			}
+			negName = a2
+		default:
 			continue
 		}
 		// every reader a norm over the last axis
@@ -260,6 +288,9 @@ func (l *lowerer) findAbsScaled(block *milspec.Block, producer map[string]*milsp
 		l.alias[name] = x
 		for _, n := range []string{an, rn, mn, name} {
 			l.skip[n] = true
+		}
+		if negName != "" {
+			l.skip[negName] = true
 		}
 		l.p.Ops["norms unscaled"]++
 		l.p.ImageRules = true

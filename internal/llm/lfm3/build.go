@@ -133,6 +133,9 @@ func BuildCached(b *mlpackage.Builder, cfg *Config, w llm.Weights, opts Options)
 			h = m.rmsNorm(h, cfg.prefix()+"embedding_norm.weight", m.d)
 			if opts.Hidden {
 				y = b.NamedOp("identity", "y", map[string]any{"x": h}, mlpackage.Float16, h.Shape...)
+				if opts.HiddenOut && opts.Cache > 0 {
+					m.output(h, "h") // hidden-out 2: no head, h as with the logits
+				}
 			} else {
 				y = m.Linear(h, cfg.Head(), "y", cfg.VocabSize)
 				if opts.HiddenOut && opts.Cache > 0 {
