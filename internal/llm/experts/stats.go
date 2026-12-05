@@ -177,19 +177,39 @@ func LoadStats(path string) (*Stats, error) {
 	return s, nil
 }
 
+// prior is the rows of the layer's mean that Weights adds to an expert's own, so that an expert
+// run on a few rows does not weigh its columns by them alone.
+const prior = 8
+
 // Weights are the columns' weights of expert e's gate and up (hidden) and down (inter) products:
-// the mean square of each column's inputs, nil when the expert never ran.
+// the mean square of each column's inputs, with prior rows of the layer's mean over all its
+// experts added; nil when the layer has none.
 func (ls *LayerStats) Weights(e int) (gate, down []float32) {
-	if ls == nil || ls.N[e] == 0 {
+	if ls == nil {
 		return nil, nil
 	}
-	H, I := len(ls.In)/len(ls.N), len(ls.Act)/len(ls.N)
+	E := len(ls.N)
+	H, I := len(ls.In)/E, len(ls.Act)/E
+	var rows float64
+	for _, n := range ls.N {
+		rows += n
+	}
+	if rows == 0 {
+		return nil, nil
+	}
+	mean := func(v []float64, n, i int) float64 {
+		var s float64
+		for x := range E {
+			s += v[x*n+i]
+		}
+		return s / rows
+	}
 	gate, down = make([]float32, H), make([]float32, I)
 	for i := range gate {
-		gate[i] = float32(ls.In[e*H+i] / ls.N[e])
+		gate[i] = float32((ls.In[e*H+i] + prior*mean(ls.In, H, i)) / (ls.N[e] + prior))
 	}
 	for i := range down {
-		down[i] = float32(ls.Act[e*I+i] / ls.N[e])
+		down[i] = float32((ls.Act[e*I+i] + prior*mean(ls.Act, I, i)) / (ls.N[e] + prior))
 	}
 	return gate, down
 }

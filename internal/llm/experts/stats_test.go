@@ -61,11 +61,11 @@ func TestCollectStats(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	g, d := got.Layer(0).Weights(1)
+	g0, d0 := ls.Weights(1)
 	if err := got.Add(s); err != nil {
 		t.Fatal(err)
 	}
-	g, d := got.Layer(0).Weights(1)
-	g0, d0 := ls.Weights(1)
 	if len(g) != H || len(d) != I || g[5] != g0[5] || d[7] != d0[7] || got.Layer(0).N[1] != 6 {
 		t.Errorf("loaded and added: %v %v, %v", g[5], g0[5], got.Layer(0).N)
 	}
