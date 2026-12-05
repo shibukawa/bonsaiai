@@ -64,6 +64,7 @@ All audio models run through one command, `bonsaiai-audio` (`generate`, `tts`, `
 - conv2 stride 2: host lays out conv1's im2col with even frames first, odd after; frame t reads even t, odd t, odd t−1 (the last written to a state shifted by one row).
 - Decoder: q8 weights (`--decoder bf16` for bf16; q8 GEMV widened to K multiple of 256), MHA `num_pipelines` 4 (cross MHA 3.9 → 2.0 ms for 4 layers), fused QKV GEMV, `linear_add` for residuals. Logits table padded to 52224.
 - Encoder matmuls MEDIUM (bfp16): 0.84 s vs 1.71 s HIGHEST a window, same text.
+- Encoder operators (`EncoderFormats`, 2026-12-05): weights packed in bfp16 on the host (flm.ProjectionGEMM), `iron_gelu.GELUEven`, `iron_mha.ImageMHA` (QK^T bfp16, P*V on two cores, AIE2P's exp2). A block (1536 rows) 26 → 17.8 ms: MHA 10.1 → 5.8, GELU 5.0 → 1.7, GEMMs 9.1 → 8.3 (about 8.7 TFLOPS: ProjectionGEMM's at 1536 rows). A window 839 → 542 ms (`irongraph`; in `transcribe -v` 830 → 545 ms). LibriSpeech dummy (73 clips) WER 4.17 → 3.91 %. Tried: 4 pipelines (20 heads by 5) 12.9 ms, B_q 64 or P*V bfp16 6.6–7.1 ms (mid exp). `--profile` cuts a command after each operator of a block for timing. `--check` needs `--enc-weights medium` (IRON's reference takes no packed B).
 - One decoder token is bound by op count, not weight reads: ~0.13–0.15 ms fixed cost per op.
 
 ### Host
@@ -87,6 +88,7 @@ All audio models run through one command, `bonsaiai-audio` (`generate`, `tts`, `
 |---|---|
 | M3 16 GB, Core AI | first run 1 m 44 s (download 33 s, convert and compile 1 m 06 s), then load 0.1 s; 30 s window (encoder + cross) 0.53–0.56 s; decoding 244–258 tok/s; English `say` clips: 5.6 s in 0.70 s (8× real time), 71.8 s in 2.95 s (24×); NE 0.78 GiB |
 | Ryzen AI 9 365 | decoder 13 ms/token (78 tok/s); encoder 0.84 s a window; 88.3 s English in 6.8 s; peak 2.0 GiB; IRON export 19 s |
+| Ryzen AI 9 365 (2026-12-05, `EncoderFormats`) | encoder 0.54–0.55 s a window; decoder 11.7 ms/token (85 tok/s); LibriSpeech dummy WER 3.91 % |
 
 ## LFM3-Audio
 
@@ -113,6 +115,7 @@ AMD (`iron_lfm3speech.py`, export `lfm3-audio-2b-tts.amd-npu2`):
 - Depthformer: 12 codebook rows packed into MHA's 64 rows; heads of 32 laid out in 64 as [x0..x15, 0×16, x16..x31, 0×16] so rotate_half pairs stay right; RMSNorm over 64 with weights / √2 and eps / 2.
 - Codec: 64 frames a call; 6× copy by the host; short conv as per-tap products written to a state shifted by k rows.
 - Host tables in `tables.safetensors` (bf16).
+- The depthformer's graph is bound by its operators (70, each reconfiguring the array: 64 rows, 12 of them codebooks; 64-row GEMMs cannot take MEDIUM, flm.ProjectionGEMM wants rows by 256): a layer 6.3 ms, the 12 heads 3.6 ms, depth_linear 1.3 ms. From export version 2 the export holds Apple's lut8 depthformer (`depth-cpu.mlpackage`, written by `speech.WriteDepthCPU`), which `IronConfig` runs on the CPU interpreter: 64 → 9.0 ms a pass after milcpu's changes (the lut8 linears by fp16 panels up to 32 rows of x, two rows a pass of the panel; matmuls by a constant fp16 y, the 12 codebook heads, by panels of y made once; the small products of a batch on goroutines of their own). Each is the same to the bit as sgemm's (`TestLinearKeptWeights`, `TestConstMatmul`).
 - Pitfall: opening the checkpoint's 4 GB tables before loading the text export made `CREATE_HWCTX` fail with `EINVAL` about every other run (64 MiB device heap registration). The cause is the heap's address alignment, now fixed (see [AMD](amd.md)); `Load` still reads the text model first.
 
 Numbers:
@@ -120,6 +123,7 @@ Numbers:
 |---|---|
 | M3 16 GB, Core AI | lut8: 1.6–1.7× real time (8.3–9.0 s of speech in 5.1–5.3 s: text model 3.2 s, depthformer 1.5 s, codec 0.1 s); first run 1 m 32 s (convert and compile 1 m 23 s), then load 0.2 s; English and Japanese voices transcribed back to the text by Whisper |
 | Ryzen AI 9 365 | 0.43× real time: per frame text model 107 ms, depthformer 3 × 24 ms; codec 72 ms per 64 frames; peak 2.6 GiB; IRON export 52 s. All CPU: 4.16 s of speech in 42.5 s |
+| Ryzen AI 9 365 (2026-12-06) | the depthformer on the CPU (`speech.DepthCPU`, lut8, milcpu): 9.0 ms a pass against the graph's 24 (a frame 72 → 27 ms; the text model 68 ms); against the IRON reference (bf16) cosine 0.9993, top-1 11 of 12 codebooks. In a run: 6.4 s of English in 8.1 s (0.79×; was 11.8 s, 0.55×), the depthformer 2.4 s of it (was 5.9); Whisper writes the text back word for word |
 
 ## Magenta RealTime 2 small (`internal/music`, `internal/tflite`)
 
@@ -158,6 +162,8 @@ Numbers:
 - Only the SpectroStream decoder is on the NPU; LM, MusicCoCa and the encoder run Core ML exports on the CPU (`dev` nil, skipped by `checkNPU`). Needs the checkpoint for the CPU parts.
 - Layout: rows (time, frequency), columns channels. Convs: padded grid, im2col by IRON Copy taps, one GEMM. DMA's innermost dim ≤ 1023 words, so 1024-channel 3-tap goes per tap to column blocks. Transposed conv: per output phase a normal conv on the input (Flax weights flipped) scattered by taps.
 - No mask: the host puts the clip's first frame at row 0; the grid's zero rows give the same zeros. Window 48 frames.
+- The host fills the window: 32 frames a call after the 16 of context (`Generator.chunk`, from the export's `frames`), not the Core ML program's 25 (41 padded to 48: 1.9× the frames' work, now 1.5×); same samples. Larger exports: 96 frames 2.04 s a call (25.5 ms a new frame, against 26.3), 112 frames 1.99 s (20.8 ms) but 3.8 s before the first samples. MEDIUM where ProjectionGEMM takes the shape: 842 → 738 ms a call in `irongraph`, no faster in a run beside the language model, SNR 30.6 dB against HIGHEST: not taken.
+- The CPU language model (milcpu): a lut8 linear whose tables are all fp16 (a Core ML palette's) is kept as fp16 panels of 32 rows, k-major (`lutWeight.panels`, `vecops.F16Panel32`: F16C and FMA, the sums in sgemm's order, so the products are the same to the bit): twice the indices' bytes (the LM about 205 → 410 MB), read in order instead of gathered. Left: the depth step computes all 12294 logits (9.4 M weights) for the 1024 of its codebook.
 - ELU: float32 kernel `kernels/elu_f32.cc` (exp cut at −30). bf16 needs no block scales.
 - Output 7×7 conv (64 → 2): im2col of the 7 time taps only (K 3136 → 448, copy 578 → 82 MB), frequency taps as GEMM columns summed by shifted copies (`out_sum`).
 
@@ -168,6 +174,7 @@ Numbers:
 | M3 16 GB, Core AI | 2.1× real time, all on the NE; first run 1 m 12 s (load 58 s), then style 0.3 s, load 0.1 s; two runs byte-identical |
 | M1 16 GB (Core ML era) | LM 22 ms/frame lut8 (fp16 28 ms; real time needs 40 ms); NE decoder rel. error 6.8e-3 vs reference; note following 14/18 notes (5 without `--notes`) |
 | Ryzen AI 9 365 | decoder 0.86 s per 1 s of audio (CPU 5.7 s); 4 s of music in 15.4 s (~0.3× real time; all CPU 0.14×); peak 2.5 GiB (8 s); IRON export 13 s |
+| Ryzen AI 9 365 (2026-12-06) | 12 s of music in 12–13 s (0.9×; was 20 s): the CPU language model 36 ms a frame (was about 65; `lutRowsAVX2`'s gathers were 86 % of the engine's CPU), the decoder a 48-frame window of 32 new frames a call (was 25: 842 ms a call); the samples bit for bit the same |
 
 - LM format: lut8 default (NE KL 0.0064 at temperature 1.3; fp16 0.0002). `--format` fp16 / lut6.
 - Footprint (M1): codes given 0.42 GB, audio style 0.55 GB, text style 0.97 GB, continuation 0.96 GB.
@@ -216,7 +223,7 @@ Numbers:
 ### AMD (`iron_moss_sfx.py`, `iron_moss_dac.py`, `sfx.AMDExportVersion` 2)
 
 - Text encoder: 28 layers, 256 rows, 4 layers a command; `--text bf16` (fp16 model) or `q8` (lut8 model; `TextFP16` layers bf16). Final norm and embeddings on the host.
-- DiT: residual / `DitScale` as on Apple; q/k RMSNorm over all 1536; Wan RoPE `two_halves=False`; self attention `iron_anima.dit_attention` with 1500 keys; cross K/V in the first 512 of 1536 state rows with `nt` = 512 (MHA keys must be ≥ query pad). Exact GELU. MEDIUM matmuls. One block a command.
+- DiT: residual / `DitScale` as on Apple; q/k RMSNorm over all 1536; Wan RoPE `two_halves=False`; self attention `iron_anima.dit_attention` with 1500 keys; cross K/V in the first 512 of 1536 state rows with `nt` = 512 (MHA keys must be ≥ query pad). GELU the checkpoint's tanh form by `iron_gelu.GELUEven` (version 6; was the exact GELU: 8.6 → 2.8 ms of a block's 43, a step 2.7 → 2.4 s; first velocities 2.09 / 2.13 % off the PyTorch reference against 2.09 / 2.14 %). A block by stage (`--profile`): q/k/v with norms and RoPE 5.3 ms, self attention 6.9, out 1.9, cross q and the text's K/V 4.4, cross attention 2.9, out 1.6, fc1 5.3, GELU 2.8, fc2 5.5. Both branches of the guidance in one pass (`--cfg-pair`, version 6): `dit-pair-N` runs the projections, norms and MLP on 3072 rows (the conditional branch's 1536, then the unconditional's) and the attentions on each branch's; the text's keys and values of all 30 blocks come from `dit-textkv` once a generation per branch, written by the host into the groups' states (`tk{j}c`, `tv{j}c`, `tk{j}u`, `tv{j}u`; `sfx.DiT.SetTextKV`, `iron.GraphProgram.Named`). A group 2 × 177 → 316 ms, a step 2.4 → 2.1 s, the samples the same to the bit as one branch at a time. MEDIUM matmuls. One block a command.
 - DAC: Snake in float32 (`kernels/snake_f32.cc`): reduction (αx, v/π, nπ) in float32 limbs, series to r⁷ in bf16 products, sin and sin² in two limbs; error vs exact 0.0013 mean (bf16 rounding alone 0.0012). No small-α branch needed. 0.59 ms per million values.
 - DAC convs: Copy-tap im2col (dilation in the stride) + GEMM; 2048 channels split in 1024 column blocks; transposed conv (stride s, kernel 2s) as a 3-tap conv to s × Cout. No masks: the host places windows at the clip start or a halo before. For < 512 output channels, weights are A and im2col column-major B (stage 4 46 → 33 ms).
 - DAC GEMMs stay HIGHEST: MEDIUM drops SNR vs CPU to 25.8 dB (34.6 at HIGHEST), f32 accumulation does not help, it saves only 20 %. Per-channel power-of-two scaling cut the error only 5 %; split bfp16 is slower than HIGHEST.

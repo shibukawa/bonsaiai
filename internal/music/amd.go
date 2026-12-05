@@ -196,6 +196,11 @@ type ironDecoder struct {
 
 func (d *ironDecoder) Close() error { return d.g.Close() }
 
+// chunk are the frames a call writes after the decodeContext: the graph's whole window, 32 a
+// call, not the Core ML program's 25 (its 41 padded to 48 did 1.9 times the frames' work, 1.5
+// now).
+func (d *ironDecoder) chunk() int { return max(DecodeFrames, d.m.Frames-decodeContext) }
+
 func (d *ironDecoder) run(in map[string][]float32) (map[string][]float32, error) {
 	x, mask := in["x"], in["mask"]
 	W := len(mask)
