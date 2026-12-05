@@ -499,10 +499,15 @@ def step_operator(gcap: float = 4.0, ucap: float = 25.0, scale: float = 8.0, eps
         rest = XO - used
         lane, src = source(op, i, "a")
         whole = size(src if src is not None else lane)
-        while rest > 0:
-            take = min(rest, 1024, whole)
-            FILLS.append(lane.fill(TAP((whole,), 0, [take], [1]), lane=c, source=src, managed=False))
-            rest -= take
+        # one fill of the same values again and again (a shim descriptor is scarce: 16 a tile),
+        # then the remainder
+        take = min(rest, 1024, whole)
+        n = rest // take if take else 0
+        if n:
+            FILLS.append(lane.fill(TAP((whole,), 0, [n, take], [0, 1]), lane=c, source=src, managed=False))
+            rest -= n * take
+        if rest:
+            FILLS.append(lane.fill(TAP((whole,), 0, [rest], [1]), lane=c, source=src, managed=False))
 
     def drain_gemv(Y, c, base, groups):
         """A column's out-groups (4 objects of its 4 cores' 8) into rows base + 32 (4 g + core) + 8 q."""
