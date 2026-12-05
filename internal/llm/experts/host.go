@@ -135,6 +135,10 @@ type hostLayer struct {
 	seen []atomic.Int64
 }
 
+// probe asks whether a range is in memory (mem.Probe): a variable for the tests to have every
+// expert read (TestHostColdReads), whatever the page cache holds.
+var probe = mem.Probe
+
 // residentFor is how long an expert found in memory, or read, is taken to be there without
 // asking again: the system drops the pages used longest ago, and a second after its use an
 // expert is far from those (Qwen3.6-35B-A3B on 16 GB reads 0.4 GB a second into 6 GB).
@@ -1022,7 +1026,7 @@ func (h *Host) readInPrefetch(l, e int, quit <-chan struct{}, stale func() bool)
 		}
 		arr := arrs[a]
 		b := arr.b[e*arr.n : (e+1)*arr.n]
-		in, ok := mem.Probe(b, 2)
+		in, ok := probe(b, 2)
 		if !ok {
 			willneed(b)
 			told = false
@@ -1056,7 +1060,7 @@ func (h *Host) readRange(l, e, array int) (n int64, ok bool) {
 	}
 	a := hl.arrays(h.shape)[array]
 	b := a.b[e*a.n : (e+1)*a.n]
-	in, ok := mem.Probe(b, 2)
+	in, ok := probe(b, 2)
 	if !ok {
 		willneed(b)
 		return 0, false
@@ -1117,7 +1121,7 @@ func (h *Host) startSingleRowReads(key int, hl *hostLayer, idx []int) (cold [][]
 		unsupported := false
 		// Probe range 0 (gw) first: if missing and eligible for F_NOCACHE, skip probing ranges 1..3.
 		b0 := arrs[0].b[e*arrs[0].n : (e+1)*arrs[0].n]
-		in0, ok0 := mem.Probe(b0, 2)
+		in0, ok0 := probe(b0, 2)
 		if !ok0 {
 			willneed(b0)
 			unsupported = true
@@ -1142,7 +1146,7 @@ func (h *Host) startSingleRowReads(key int, hl *hostLayer, idx []int) (cold [][]
 		}
 		for a := 1; a < 4; a++ {
 			b := arrs[a].b[e*arrs[a].n : (e+1)*arrs[a].n]
-			in, ok := mem.Probe(b, 2)
+			in, ok := probe(b, 2)
 			if !ok {
 				willneed(b)
 				unsupported = true
@@ -1323,7 +1327,7 @@ func (h *Host) readChosen(layer int, byExpert [][]int) {
 		for i := range todo {
 			a := hl.arrays(h.shape)[todo[i][1]]
 			e := todo[i][0]
-			if in, ok := mem.Probe(a.b[e*a.n:(e+1)*a.n], 2); !ok || !in {
+			if in, ok := probe(a.b[e*a.n:(e+1)*a.n], 2); !ok || !in {
 				missing = append(missing, i)
 			}
 		}

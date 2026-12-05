@@ -68,6 +68,19 @@ func writeFormats(t testing.TB, sh Shape) *HostRecord {
 	add(q.DownBlocks, "I8", []int{E, H, I}, dw)
 	add(q.DownScales, "U8", []int{E, H, I / 16}, ds)
 	rec.Layers[1] = q
+	// each layer's router and the norm before it, which the record does not name
+	// (TestHostColdReads names them for the prefetcher)
+	f32s := func(n int, scale float64) []byte {
+		b := make([]byte, 4*n)
+		for i := range n {
+			binary.LittleEndian.PutUint32(b[4*i:], math.Float32bits(float32(r.NormFloat64()*scale)))
+		}
+		return b
+	}
+	for l := range 2 {
+		add(fmt.Sprintf("layers.%d.router", l), "F32", []int{E, H}, f32s(E*H, 0.1))
+		add(fmt.Sprintf("layers.%d.norm", l), "F32", []int{H}, f32s(H, 1))
+	}
 	if err := safetensors.Write(path, outs, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -258,5 +271,74 @@ func TestSoftcapAct(t *testing.T) {
 		if math.Abs(float64(dst[j])-want) > 1e-5*math.Max(math.Abs(want), 1) {
 			t.Fatalf("%d (gate %g, up %g): %g, want %g", j, g, u, dst[j], want)
 		}
+	}
+}
+
+// With nothing in memory (probe), a row's experts are read while the cores run the others
+// (startSingleRowReads: F_NOCACHE for those used little, the page cache's readers for the rest),
+// and the prefetcher reads the next layer's guess beside them: the outputs are those of a host
+// that reads nothing, every row's, for the NVFP4 layer and the Q8 one, over rows enough to take
+// both kinds of reads. Run with -race, it is the readers' and the prefetcher's check.
+func TestHostColdReads(t *testing.T) {
+	sh := Shape{Hidden: 256, Inter: 128, Experts: 8, TopK: 2}
+	rec := writeFormats(t, sh)
+	for l := range 2 {
+		n := rec.Layers[l]
+		n.Router, n.Norm = fmt.Sprintf("layers.%d.router", l), fmt.Sprintf("layers.%d.norm", l)
+		rec.Layers[l] = n
+	}
+	warm, err := OpenHost(rec, sh) // wired whole: nothing read
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer warm.Close()
+	old := probe
+	probe = func([]byte, int) (bool, bool) { return false, true }
+	defer func() { probe = old }()
+	cold, err := OpenHostWith(rec, sh, Placement{Unwired: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cold.Close()
+	if !cold.reads || cold.pre == nil {
+		t.Fatalf("the host reads %v, prefetches %v: the test takes both", cold.reads, cold.pre != nil)
+	}
+	r := rand.New(rand.NewPCG(13, 14))
+	before := cold.dbgRead.Load()
+	for i := range 40 {
+		x := make([]float32, sh.Hidden)
+		for j := range x {
+			x[j] = float32(r.NormFloat64())
+		}
+		for layer := range 2 {
+			a, b := r.IntN(sh.Experts), r.IntN(sh.Experts-1)
+			if b >= a {
+				b++
+			}
+			idx, w := [][]int{{a, b}}, [][]float32{{0.7, 0.3}}
+			for _, hl := range cold.distinct() {
+				for e := range hl.seen {
+					hl.seen[e].Store(0) // not taken to be in memory: read again
+				}
+			}
+			want, got := [][]float32{make([]float32, sh.Hidden)}, [][]float32{make([]float32, sh.Hidden)}
+			if err := warm.Run(layer, [][]float32{x}, idx, w, want); err != nil {
+				t.Fatal(err)
+			}
+			if err := cold.Run(layer, [][]float32{x}, idx, w, got); err != nil {
+				t.Fatal(err)
+			}
+			for c := range want[0] {
+				if got[0][c] != want[0][c] {
+					t.Fatalf("row %d, layer %d, experts %v: %g at %d, without reads %g", i, layer, idx[0], got[0][c], c, want[0][c])
+				}
+			}
+		}
+	}
+	if n := cold.dbgRead.Load() - before; n == 0 {
+		t.Errorf("nothing read")
+	}
+	if cold.usage.Count(0, 0) <= cold.noCacheMax && cold.usage.Count(0, 1) <= cold.noCacheMax {
+		t.Errorf("no expert used past noCacheMax (%d): the page cache's readers not taken", cold.noCacheMax)
 	}
 }
