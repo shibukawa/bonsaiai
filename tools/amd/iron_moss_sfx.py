@@ -55,6 +55,13 @@ from iron_shared import bf, command_boundary  # noqa: E402
 from iron_graph import bind_device, export_graph, write_check  # noqa: E402
 
 DIT_PREC = Precision.MEDIUM
+# --profile: a command after each stage of a DiT block (for timing them with irongraph)
+PROFILE = {"on": False}
+
+
+def cut() -> None:
+    if PROFILE["on"]:
+        command_boundary()
 TEXT_PREC = Precision.HIGHEST
 
 # internal/sfx's shapes
@@ -213,8 +220,11 @@ class Block(iron.Graph):
         q = RoPE.step(q.reshape(R * H, D), angles, two_halves=False).reshape(R, H, D)
         k = RoPE.step(k.reshape(R * H, D), angles, two_halves=False).reshape(R, H, D)
         v = lin(h, self.attn1_v, self.attn1_vb).reshape(R, H, D)
+        cut()
         o = iron_shared.dit_attention(q, k[:nk], v[:nk]).reshape(R, DIM)
+        cut()
         x = x + lin(o, self.attn1_o, self.attn1_ob) * m(2)
+        cut()
         # cross-attention over the text
         h = F.layer_norm(x, (DIM,), self.n2, self.n2b, eps=EPS)
         q = F.rms_norm(lin(h, self.attn2_q, self.attn2_qb), (DIM,), self.attn2_nq, EPS).reshape(R, H, D)
@@ -223,12 +233,33 @@ class Block(iron.Graph):
         ks, vs = kv
         ks[0:TEXT_ROWS] = F.rms_norm(lin(ctx, self.attn2_k, self.attn2_kb), (DIM,), self.attn2_nk, EPS).reshape(TEXT_ROWS, H, D)
         vs[0:TEXT_ROWS] = lin(ctx, self.attn2_v, self.attn2_vb).reshape(TEXT_ROWS, H, D)
+        cut()
         o = iron_shared.dit_attention(q, ks[:nt], vs[:nt]).reshape(R, DIM)
+        cut()
         x = x + lin(o, self.attn2_o, self.attn2_ob)
+        cut()
         # feed-forward
         h = F.layer_norm(x, (DIM,), weight=m(4), eps=EPS) + m(3)
-        f = lin(F.gelu(lin(h, self.f1, self.f1b)), self.f2, self.f2b)
+        f = lin(h, self.f1, self.f1b)
+        cut()
+        f = dit_gelu(f)
+        cut()
+        f = lin(f, self.f2, self.f2b)
+        cut()
         return x + f * m(5)
+
+
+def dit_gelu(x):
+    """The DiT MLP's GELU by GELU_FORM: "erf" (IRON's exact GELU) or "even" (iron_gelu.GELUEven,
+    the tanh form with its argument in float32: the checkpoint's own GELU is the tanh form)."""
+    if GELU_FORM[0] == "even":
+        import iron_gelu
+
+        return iron_gelu.gelu(x)
+    return F.gelu(x)
+
+
+GELU_FORM = ["erf"]
 
 
 class Blocks(iron.Graph):
@@ -309,11 +340,15 @@ def main(argv=None) -> int:
                     help="the text encoder's projections: bf16 (sfx's fp16) or q8 (sfx's lut8, its first three and last two layers bf16)")
     ap.add_argument("--only", nargs="*", default=["text", "dit", "dac", "host"])
     ap.add_argument("--groups", type=int, default=LAYERS // GROUP, help="the DiT's groups to export (fewer: a check)")
+    ap.add_argument("--gelu", choices=["erf", "even"], default=GELU_FORM[0], help="the DiT MLP's GELU (dit_gelu)")
+    ap.add_argument("--profile", action="store_true", help="a command after each stage of a DiT block (timing only)")
     ap.add_argument("--random", action="store_true")
     ap.add_argument("--check", action="store_true")
     ap.add_argument("--device", default="npu2")
     ap.add_argument("--cols", type=int, default=8)
     a = ap.parse_args(argv)
+    GELU_FORM[0] = a.gelu
+    PROFILE["on"] = a.profile
     bind_device(a.device, a.cols)
     a.out.mkdir(parents=True, exist_ok=True)
     rng = np.random.default_rng(0)
