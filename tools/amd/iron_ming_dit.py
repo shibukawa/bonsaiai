@@ -1027,9 +1027,9 @@ def main(argv=None) -> int:
         c = MingConfig(width=s[0], height=s[1])
         export_dit(a.root, a.out, c, a.check, None if i == 0 else first, size_dir(*s))
     iron_shared.VAE_TILE_N[0] = True
-    import iron_chroma_parts
+    import iron_flux_vae
 
-    iron_chroma_parts.HOST_NORM[0] = True
+    iron_flux_vae.HOST_NORM[0] = True
     if "vision" in a.parts or "edit" in a.parts:  # an edit's reference for the text encoder: each ~1 MP size's grid
         firsts = None
         for i, (w, h) in enumerate(sizes):

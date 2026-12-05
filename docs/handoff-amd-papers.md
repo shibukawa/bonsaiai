@@ -13,7 +13,7 @@
 
 2026 年のものは査読前のプレプリントが多い。数字を設計の根拠にする前に本文を読む。
 
-道具: `go run ./tools/amd/elfconfigs [-seq] ELF...` (設定のし直しの数とバイト)、`iron_moeprobe.py --switch` (切り替えの費用)。落とし穴は [moe](design/moe.md) と [amd](design/amd.md) の表にある。
+道具: `go run ./tools/amd/dev/elfconfigs [-seq] ELF...` (設定のし直しの数とバイト)、`probes/iron_moeprobe.py --switch` (切り替えの費用)。落とし穴は [moe](design/moe.md) と [amd](design/amd.md) の表にある。
 
 ## 3. 多次元の DMA の番地で、1023 語の制限と事前の並べ替えを避ける (優先: 中)
 

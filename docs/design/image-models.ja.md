@@ -137,7 +137,7 @@ Anima の既定 (ステップ数、ガイダンス、解き方、CFG の σ、`-
 | もの | 理由 |
 |---|---|
 | Sana 600M、SANA 1.5 1.6B (外した) | Qwen-Image と一緒にやめた。8 GB の枠は FLUX.2 klein に。`internal/imagegen/sana`、`iron_sana.py`、`iron_dwconv.py` は消し、Anima と FLUX (と、のちに外した Chroma1) が借りていた部分は `tools/amd/iron_dit.py` に移した。`kernels/dwconv3.cc` などのカーネルは残した: チャットの書き出しの鍵が全部のカーネルを含んでいた (`amdtools.LMHash`)。鍵が名指しされたカーネルだけを見るようになったので、どこからも使わない `dwconv3.cc` は消した (2026-12-02) ([メモ](../not-adopted/sana.md)) |
-| Chroma1-Flash、Chroma1-HD (外した) | M1 のコンパイラが DiT の 8 サイズのプリビルドで落ちる (そのたびに端末で 1 部品 2 時間ほどコンパイルする)。用途は FLUX.2 klein で足り、軽くて速い。`internal/imagegen/chroma`、`iron_chroma.py` は消し、FLUX.1 の VAE は `internal/imagegen/fluxvae` に移した。`iron_chroma_parts.py` は FLUX の AMD の VAE が使うので残す ([メモ](../not-adopted/chroma1.md)) |
+| Chroma1-Flash、Chroma1-HD (外した) | M1 のコンパイラが DiT の 8 サイズのプリビルドで落ちる (そのたびに端末で 1 部品 2 時間ほどコンパイルする)。用途は FLUX.2 klein で足り、軽くて速い。`internal/imagegen/chroma`、`iron_chroma.py` は消し、FLUX.1 の VAE は `internal/imagegen/fluxvae` に移した。FLUX の AMD の VAE は `iron_chroma_parts.py` から `iron_flux_vae.py` に移し、T5 は消した ([メモ](../not-adopted/chroma1.md)) |
 | Qwen-Image-2.1、-Turbo (外した) | 7B の DiT と Qwen3-VL-8B: NPU で使うにはパラメータが多すぎる (プログラム 17 GB は Neural Engine のコンパイルのキャッシュを超える。AMD でも 1024² で速くて約 1.5 分) ([メモ](../not-adopted/qwen-image.md)) |
 | Sana-Sprint 0.6B / 1.6B (外した) | 2 ステップで速い (1024² で 12〜32 秒) が、絵の質が Sana よりかなり低い。書き出しの道具は `guidance_embeds` のチェックポイントを断る ([メモ](../not-adopted/sana.md)) |
 | Anima-Base v1.0 (外した) | 取り柄は LoRA の学習のもとになること。BonsaiAI は LoRA を読まない。同じ構造・同じ時間の Anima-Aesthetic で足りる。`-m anima:base` は断る (`TestImageMemoryTags`)。`iron_anima.py --dit anima-base-v1.0.safetensors` は今も書き出せる |

@@ -31,8 +31,9 @@
 | [chroma1.md](chroma1.md) | Chroma1-Flash、Chroma1-HD | 削除済み | 2026-11-24 | M1 で Apple のコンパイラが DiT のプリビルドで落ちる (1 部品ごとに端末で約 2 時間)。用途は FLUX.2 klein で足りる |
 | [sana.md](sana.md) | Sana 600M、SANA 1.5 1.6B、Sana-Sprint | 削除済み | 2026-11-18 (Sprint は 2026-11-11) | Qwen-Image と一緒に外し、8 GB の枠は FLUX.2 klein 4B に。Sprint は 2 ステップで速いが、絵がかなり悪い |
 | [qwen-image.md](qwen-image.md) | Qwen-Image-2.1、-Turbo | 削除済み | 2026-11-18 | 7B の DiT と 8B の文の符号器は NPU には大きすぎる (プログラム 17 GB が ANE のキャッシュに入らない)。ライセンスも非商用 |
-| [ouro.md](ouro.md) | Ouro-1.4B-Thinking ほか (ループ型の言語モデル) | 一覧から外した | 2026-11-22 | NPU では遅く (3.6 トークン/秒)、KV キャッシュが 4 倍になり、4 ビットにできない |
-| [bert.md](bert.md) | BERT の系列 (all-MiniLM-L6-v2 など) | 一覧から外した | 一覧に載せたことはない (移植は 2026-10-29) | WordPiece のトークナイザーがない。埋め込みは PLaMo-Embedding と用途が重なる |
+| [lfm2-moe.md](lfm2-moe.md) | LFM2-8B-A1B (専門家の混合) | 削除済み | 2026-12-04 (コードは 2026-12-05) | チャットのモデルの整理で一覧から外した。Mac は 16 GB から、M1 では動かない |
+| [ouro.md](ouro.md) | Ouro-1.4B-Thinking ほか (ループ型の言語モデル) | 削除済み | 2026-11-22 (コードは 2026-12-05) | NPU では遅く (3.6 トークン/秒)、KV キャッシュが 4 倍になり、4 ビットにできない |
+| [bert.md](bert.md) | BERT の系列 (all-MiniLM-L6-v2 など) | 削除済み | 一覧に載せたことはない (移植は 2026-10-29、コードは 2026-12-05 に削除) | WordPiece のトークナイザーがない。埋め込みは PLaMo-Embedding と用途が重なる |
 | [kotoba-whisper.md](kotoba-whisper.md) | kotoba-whisper v2.2 | 一覧から外した | 一覧に載せたことはない (確認は 2026-11-08) | 長い音声で崩れるので、書き起こしは whisper-large-v3-turbo にした |
 
 ## 検討のみ (ファイルなし)

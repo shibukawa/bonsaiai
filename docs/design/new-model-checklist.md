@@ -35,7 +35,7 @@ Estimate from config.json alone with [model-fit.md](../model-fit.md) (sections 2
 
 - **Time per token (ANE)** ≈ weight bytes ÷ 62–65 GB/s + (layers attending over the long capacity) × 0.22 ms × capacity / 1K + 3 ms
   - KV sharing does not cut the count of attentions (only memory). Window, short-convolution, Mamba2 and GDN layers do not depend on the capacity
-- **Time per token (AMD)**: bound by the count of operator switches, not weight bytes. Each switch rewrites the array's configuration, about 85–100 µs (`tools/amd/elfconfigs` counts them). Now (Ryzen AI 9 365): Qwen3.5-0.8B q6 18.7 tok/s, LFM3-1.7B q4 about 17, Gemma 4 E2B q4 9.7, Qwen3.6-35B-A3B 8.9, gpt-oss-20b 20.2 ([amd-llm.md](amd-llm.md)). Estimate from the layer count and models already in
+- **Time per token (AMD)**: bound by the count of operator switches, not weight bytes. Each switch rewrites the array's configuration, about 85–100 µs (`tools/amd/dev/elfconfigs` counts them). Now (Ryzen AI 9 365): Qwen3.5-0.8B q6 18.7 tok/s, LFM3-1.7B q4 about 17, Gemma 4 E2B q4 9.7, Qwen3.6-35B-A3B 8.9, gpt-oss-20b 20.2 ([amd-llm.md](amd-llm.md)). Estimate from the layer count and models already in
 - **Weights**: lut4 0.5 B, lut6 0.75 B, lut8 1 B a weight. On an M3 16 GB keep resident memory under 3 GiB. On AMD, 4 bits (q4nx at 5 bits + attention at q8) pins 1/2–1/5 of bf16. **On an M1 16 GB keep the weights the Neural Engine holds for parts run in turn under about 2.9 GiB**: past it every call is about 12× slower (Qwen3.5-4B 2.97 GiB 1.1 tok/s against 1.99 GiB 10.9). The M2 and M4 ran 3.62 GiB at full speed ([apple-neural-engine.md](apple-neural-engine.md))
 - **Vocabulary**: the output layer is vocabulary × hidden. A linear takes a 262144 axis on the ANE, but elementwise ops after it fall to the CPU: leave a monotonic one (soft cap) to the host
 - **Structures that cannot be used**: learned sparse attention, variable shapes. MoE: AMD runs the routing on the device (or the host); the Mac runs experts through Core AI with the host picking them (`llm.Routed`), or on the CPU in MXFP4 (`llm.HostRouted`) ([moe.md](moe.md)). Count every layer's experts against the Mac's memory, and a routed layer at about 3× its active weights' time
@@ -139,7 +139,7 @@ What helped:
 
 A model whose parts pass 3.1–3.4 can still fail on Core AI. Check on the M1 too (some parts pass the M3's compiler and fail the M1's). Details in [apple-coreai.md](apple-coreai.md).
 
-- **Every op needs a lowering.** `aicheck lower OUT PKG` stops at the first missing one. Write a new one as coreai-torch does: convert a small torch module with coreai-torch, print the program, read the bytecode with `tools/coreai/bcdump`
+- **Every op needs a lowering.** `aicheck lower OUT PKG` stops at the first missing one. Write a new one as coreai-torch does: convert a small torch module with coreai-torch, print the program, read the bytecode with `tools/coreai/inspect/bcdump`
 - **Compare every part with the CPU interpreter on Core AI and on Core ML**: `aicheck run -cpu PKG...` and `aicheck run -cpu -coreml PKG...`. A part all on the NE can be wrong on Core AI alone (PP-OCR's detector 0.05 against 0.9999)
 - **Find the op with `BONSAIAI_DEV=ailower.cut=N aicheck run -cpu PKG`** (`AICHECK_WORST=1`). Look at what the error is, not only where it is largest (fit a line between input and output: the NE multiplied where it should divide). Test against the real part, not a small copy
 - **Tell lowering errors from the NE's with `BONSAIAI_DEV=coreai.units=cpu`.** Traps: Core AI's CPU overflows a `reduce_mean` whose sum passes fp16; the CPU interpreter implements only what it implements (`elu` alpha 1 alone); `runner` computes in fp32 unless `BONSAIAI_DEV=cpu.f16=1`, aicheck with fp16 rounding: decide the reference's precision first
@@ -289,7 +289,7 @@ The format stays, so speed and memory stay.
 |---|---|---|---|
 | 1 | Rounding (RTN); q4nx picks the least error of 9 candidates | `iron_q4.quantize_fmt`, `palette.QuantizeBits` | The baseline; least weight error is not least output error |
 | 1b | **k-means tables keeping each block's min and max** (lut4, no data) | `-quant kmeans-minmax` | Default for lut4. Plain k-means clips outliers |
-| 2 | **GPTQ** | `tools/amd/q4_gptq.py` → AMD `--q4-codes`; Apple `bonsaiai-dev convert -codes`, `bonsaiai-chat --codes`, models.yaml `codes:` | Damp 0.1 × mean diag(H) (0.01 overfits). Calibrate on general text (wikitext-2 + wiki40b-ja, 64 × 512); leave the BOS out of H; quantize earlier layers first; `--q8 gptq` to calibrate every projection |
+| 2 | **GPTQ** | `tools/amd/gptq/q4_gptq.py` → AMD `--q4-codes`; Apple `bonsaiai-dev convert -codes`, `bonsaiai-chat --codes`, models.yaml `codes:` | Damp 0.1 × mean diag(H) (0.01 overfits). Calibrate on general text (wikitext-2 + wiki40b-ja, 64 × 512); leave the BOS out of H; quantize earlier layers first; `--q8 gptq` to calibrate every projection |
 | 3 | Fitting Apple's lut tables: k-means weighted by E[x²] | `q4_gptq.py --lut-fit wkmeans` | Start from uniform tables |
 | 4 | Rotation before lut (`llm.Rotate`) | `tools/quant/rotkl` | Halves KL for Qwen3.5 (NE lut6 0.054 → 0.029); default for its lut6 exports |
 | — | One format up (AMD q6) | `--mlp q6` | When calibration does not fix it |
@@ -343,7 +343,7 @@ Details in [memory-and-power.md](memory-and-power.md).
 | One call | `TestCallTimes` (`BONSAIAI_TEST_CHAT_CALL_PKGS`) |
 | Generation, prompts, startup (second start) | `bonsaiai-dev generate`, `bonsaiai-chat`'s log |
 | Comparing formats | `bonsaiai-dev formats` |
-| AMD GEMV, power | `tools/amd/gemvbench`, `bonsaiai-dev powerbench` |
+| AMD GEMV, power | `tools/amd/dev/gemvbench`, `bonsaiai-dev powerbench` |
 | One run's energy by phase | `BONSAIAI_ENERGY=10 bonsaiai-image ...` (chat, audio too) |
 | A step broken down | `BONSAIAI_PROFILE=1` |
 

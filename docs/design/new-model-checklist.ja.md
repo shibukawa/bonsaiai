@@ -35,7 +35,7 @@ BonsaiAI は NPU だけで動かして消費電力を下げる。手法は次の
 
 - **1 トークンの時間 (ANE)** ≈ 重みのバイト ÷ 62〜65 GB/s + (長い容量に注意を計算する層の数) × 0.22 ms × 容量 / 1K + 3 ms
   - KV の共有は注意の回数を減らさない (メモリだけ)。窓、短い畳み込み、Mamba2、GDN の層は容量に依らない
-- **1 トークンの時間 (AMD)**: 重みのバイトでなく演算子の切り替えの数で決まる。切り替えのたびに配列の設定を書き直し、1 回約 85〜100 µs (`tools/amd/elfconfigs` で数える)。今 (Ryzen AI 9 365): Qwen3.5-0.8B q6 18.7 tok/s、LFM3-1.7B q4 約 17、Gemma 4 E2B q4 9.7、Qwen3.6-35B-A3B 8.9、gpt-oss-20b 20.2 ([amd-llm.md](amd-llm.md))。層の数と入れ済みのモデルから見積もる
+- **1 トークンの時間 (AMD)**: 重みのバイトでなく演算子の切り替えの数で決まる。切り替えのたびに配列の設定を書き直し、1 回約 85〜100 µs (`tools/amd/dev/elfconfigs` で数える)。今 (Ryzen AI 9 365): Qwen3.5-0.8B q6 18.7 tok/s、LFM3-1.7B q4 約 17、Gemma 4 E2B q4 9.7、Qwen3.6-35B-A3B 8.9、gpt-oss-20b 20.2 ([amd-llm.md](amd-llm.md))。層の数と入れ済みのモデルから見積もる
 - **重み**: lut4 0.5 B、lut6 0.75 B、lut8 1 B / 重み。M3 16 GB で常駐は 3 GiB まで。AMD は 4 ビット (q4nx 5 ビット + 注意 q8) で bf16 の 1/2〜1/5 の固定。**M1 16 GB では、順に回す部分の重みのうち Neural Engine が抱える合計を約 2.9 GiB 未満に**: 超えると 1 回ごとに約 12 倍遅い (Qwen3.5-4B は 2.97 GiB で 1.1 tok/s、1.99 GiB で 10.9)。M2 と M4 は 3.62 GiB でも全速 ([apple-neural-engine.ja.md](apple-neural-engine.ja.md))
 - **語彙**: 出力層は語彙 × 隠れ次元。linear は ANE で 262144 の軸を取れるが、その後の要素ごとの演算は CPU に落ちる。単調な演算 (ソフトキャップ) はホストに任せる
 - **使えない構造**: 学習した疎な注意、可変の形。MoE: AMD は経路の選択をデバイス (かホスト) で。Mac は Core AI でホストが専門家を選んで回す (`llm.Routed`) か、CPU で MXFP4 で回す (`llm.HostRouted`) ([moe.md](moe.md))。全層の専門家を Mac のメモリと比べ、経路つきの層は動く重みの約 3 倍の時間と見る
@@ -139,7 +139,7 @@ Mac がないと何も決まらない。ないときは引き継ぎ (`docs/hando
 
 3.1〜3.4 を通った部分も Core AI で落ちることがある。M1 でも確かめる (M3 のコンパイラが通して M1 のが落とす部分がある)。詳しくは [apple-coreai.md](apple-coreai.md)。
 
-- **どの演算にも下ろし方が要る。** `aicheck lower OUT PKG` は最初の欠けで止まる。新しいものは coreai-torch と同じに書く: 小さな torch のモジュールを coreai-torch で変換し、プログラムを出し、バイトコードを `tools/coreai/bcdump` で読む
+- **どの演算にも下ろし方が要る。** `aicheck lower OUT PKG` は最初の欠けで止まる。新しいものは coreai-torch と同じに書く: 小さな torch のモジュールを coreai-torch で変換し、プログラムを出し、バイトコードを `tools/coreai/inspect/bcdump` で読む
 - **各部分を Core AI と Core ML の CPU インタプリタと比べる**: `aicheck run -cpu PKG...` と `aicheck run -cpu -coreml PKG...`。全部 NE に載る部分が Core AI でだけ誤ることがある (PP-OCR の検出器 0.05 に対し 0.9999)
 - **`BONSAIAI_DEV=ailower.cut=N aicheck run -cpu PKG` で演算を探す** (`AICHECK_WORST=1`)。誤差の大きさや最大の場所だけでなく、何の誤りかを見る (入力と出力の間に直線を当てると、NE が割るべきところで掛けていた)。小さな写しでなく本物の部分で確かめる
 - **下ろし方の誤りと NE の誤りを `BONSAIAI_DEV=coreai.units=cpu` で分ける。** 罠: Core AI の CPU は和が fp16 を超える `reduce_mean` であふれる。CPU インタプリタは実装したものしか参照にならない (`elu` は alpha 1 だけ)。`runner` は `BONSAIAI_DEV=cpu.f16` でなければ fp32、aicheck は fp16 の丸めつき: 参照の精度を先に決める
@@ -289,7 +289,7 @@ Core ML のプログラム (MIL) を `qnnlower` で QNN のグラフに下ろす
 |---|---|---|---|
 | 1 | 丸め (RTN)。q4nx は 9 つの候補から誤差の最小を選ぶ | `iron_q4.quantize_fmt`、`palette.QuantizeBits` | 基準。重みの誤差の最小は出力の誤差の最小ではない |
 | 1b | **ブロックの最小と最大を残す k-means の表** (lut4、データなし) | `-quant kmeans-minmax` | lut4 の既定。ただの k-means は外れ値を切る |
-| 2 | **GPTQ** | `tools/amd/q4_gptq.py` → AMD `--q4-codes`、Apple `bonsaiai-dev convert -codes`、`bonsaiai-chat --codes`、models.yaml の `codes:` | 減衰は H の対角の平均の 0.1 倍 (0.01 は過学習)。一般の文で校正 (wikitext-2 + wiki40b-ja、64 × 512)。H から BOS を除く。前の層から量子化する。全部の射影を校正するには `--q8 gptq` |
+| 2 | **GPTQ** | `tools/amd/gptq/q4_gptq.py` → AMD `--q4-codes`、Apple `bonsaiai-dev convert -codes`、`bonsaiai-chat --codes`、models.yaml の `codes:` | 減衰は H の対角の平均の 0.1 倍 (0.01 は過学習)。一般の文で校正 (wikitext-2 + wiki40b-ja、64 × 512)。H から BOS を除く。前の層から量子化する。全部の射影を校正するには `--q8 gptq` |
 | 3 | Apple の lut の表を合わせる: E[x²] で重みづけた k-means | `q4_gptq.py --lut-fit wkmeans` | 一様な表から始める |
 | 4 | lut の前の回転 (`llm.Rotate`) | `tools/quant/rotkl` | Qwen3.5 の KL が半分 (NE の lut6 で 0.054 → 0.029)。lut6 の書き出しの既定 |
 | — | 形式を 1 つ上げる (AMD の q6) | `--mlp q6` | 校正で直らないとき |
@@ -343,7 +343,7 @@ Core ML のプログラム (MIL) を `qnnlower` で QNN のグラフに下ろす
 | 1 回の呼び出し | `TestCallTimes` (`BONSAIAI_CALL_PKGS`) |
 | 生成、プロンプト、起動 (2 回目) | `bonsaiai-dev generate`、`bonsaiai-chat` のログ |
 | 形式の比較 | `bonsaiai-dev formats` |
-| AMD の GEMV、電力 | `tools/amd/gemvbench`、`bonsaiai-dev powerbench` |
+| AMD の GEMV、電力 | `tools/amd/dev/gemvbench`、`bonsaiai-dev powerbench` |
 | 1 回の実行の段階ごとの電力量 | `BONSAIAI_ENERGY=10 bonsaiai-image ...` (chat、audio も) |
 | 1 歩の内訳 | `BONSAIAI_PROFILE=1` |
 

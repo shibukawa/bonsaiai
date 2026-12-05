@@ -123,7 +123,7 @@ MODEL_ARCHITECTURE.md の「表の値の選び方」の表は、重みの誤差�
 1. **重み付き k-means**: 列 j の重みを E[x_j²] (その入力チャンネルの活性の二乗平均) にして、Σ_j E[x_j²] (w_ij − q_ij)² を最小にする。GPTQ や OBQ のヘッセ行列の対角に当たる。`palette.QuantizeBits` に重みの引数を足すだけで、校正データは `tools/ref/ref_logits.py` の隠れ状態か、`milcpu` で数十文を流して集める。
 2. **AWQ 式のスケールの折り込み**: 重要な入力チャンネル j を s_j 倍してから量子化し、s_j の逆数を前の演算に折り込む (q/k/v/gate/up の射影なら直前の RMSNorm の重み、`w2` なら `up_proj` の行、`o_proj` なら `v_proj` の行)。数学的に同じで実行時の費用は 0。ANE の表は 16 行ごとなので、列を伸ばすと行の範囲が広がる取引があり、AWQ と同じく s^α (α を 0〜1 で探索) で決める。
 3. **GPTQ 式の誤差の補償**: 列を順に量子化し、誤差をまだ量子化していない列に送る。表引き形式でも使える (GPTVQ)。1 と 2 の後で足りなければ。
-- 2026-11-06 ([docs/design/quantization.md](design/quantization.md)): 3 を先に入れた。`tools/amd/q4_gptq.py` が CPU で H を集めて GPTQ で各重みの段を選び (表は今の Uniform のまま)、`bonsaiai-dev convert -codes DIR` が読む。LFM3 の lut6 は CPU の見積もりで KL が半分 (README 0.070 → 0.027、wiki40b-ja 0.112 → 0.068)、Go の変換で 0.074 → 0.050。lut4 は 2.7 → 0.66 で、まだ使えない。AMD の q4nx にも同じ道で入れた (E2B の KL 0.120 → 0.092、日本語 0.221 → 0.081)。1 (重み付き k-means で表そのものを合わせる) と 2 (AWQ 式のスケール) は試していない。lut4 を使える水準に近づけるなら次はこれら
+- 2026-11-06 ([docs/design/quantization.md](design/quantization.md)): 3 を先に入れた。`tools/amd/gptq/q4_gptq.py` が CPU で H を集めて GPTQ で各重みの段を選び (表は今の Uniform のまま)、`bonsaiai-dev convert -codes DIR` が読む。LFM3 の lut6 は CPU の見積もりで KL が半分 (README 0.070 → 0.027、wiki40b-ja 0.112 → 0.068)、Go の変換で 0.074 → 0.050。lut4 は 2.7 → 0.66 で、まだ使えない。AMD の q4nx にも同じ道で入れた (E2B の KL 0.120 → 0.092、日本語 0.221 → 0.081)。1 (重み付き k-means で表そのものを合わせる) と 2 (AWQ 式のスケール) は試していない。lut4 を使える水準に近づけるなら次はこれら
 
 ### T9. 下書きモデルによる投機的デコード (速さ。優先度は低い)
 

@@ -221,7 +221,7 @@ def step_operator():
 
     from iron.common import Built, Operator, Rtp
 
-    import iron_moeprobe
+    import iron_moe_ops
 
     IPAD, NPAD, KT = moe.IPAD, moe.NPAD, moe.KT
     K, KD = moe.HIDDEN, moe.INTER
@@ -286,7 +286,7 @@ def step_operator():
         att: int = param(default=1, array=True)
         phases: int = param(default=PH_E)  # the step's phases: its sequence, not the array's
         sliding: bool = param(default=False)  # A: the layer's attention reads its window's keys
-        picked: int = param(default=-1, repr=False)  # E: the reference's experts (iron_moeprobe.PICKED's key)
+        picked: int = param(default=-1, repr=False)  # E: the reference's experts (iron_moe_ops.PICKED's key)
         routed: int = param(default=-1, repr=False)  # T: the key the reference's routing is kept under
         fed_at: int = param(default=FED_AT)  # T: the first of the next command's words the routing writes
         num_aie_columns: int = tunable(domain=widths)
@@ -625,8 +625,8 @@ def step_operator():
                 ge, de = self.gu_bytes(), self.dn_bytes()
                 acts, out = [], hv.copy()
                 wv = np.asarray(rw, np.float64).reshape(-1)
-                for i, (ga, da) in enumerate(zip(iron_moeprobe.picked_offsets(self, [e0, e1, e2, e3], ge),
-                                                 iron_moeprobe.picked_offsets(self, [d0, d1, d2, d3], de))):
+                for i, (ga, da) in enumerate(zip(iron_moe_ops.picked_offsets(self, [e0, e1, e2, e3], ge),
+                                                 iron_moe_ops.picked_offsets(self, [d0, d1, d2, d3], de))):
                     gw, uw, gb, ub = moe.unpack_gate_up(fg[int(ga) : int(ga) + ge], K_)
                     a = np.zeros(IPAD, np.float64)
                     a[: gw.shape[0]] = moe.glu(gw @ hn + gb, uw @ hn + ub)
@@ -673,7 +673,7 @@ def step_operator():
                 words = np.where(p[:, 0] < 0, p[:, 2], ids[np.clip(p[:, 0], 0, TOP - 1)] * p[:, 1] + p[:, 2]) << p[:, 3]
                 image[2 * self.fed_at : 2 * (self.fed_at + FED)] = words.astype(np.int32).view(bfloat16)
                 if self.routed >= 0:
-                    iron_moeprobe.PICKED[self.routed] = [int(i) for i in ids]
+                    iron_moe_ops.PICKED[self.routed] = [int(i) for i in ids]
             yh = np.zeros(self.logits, bfloat16)
             if ph & PH_H:
                 import iron_q4

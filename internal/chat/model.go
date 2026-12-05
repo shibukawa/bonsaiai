@@ -263,7 +263,7 @@ type Setup struct {
 	// architecture's for the backend (llm.Arch.DefaultFormatFor). The encoders stay in fp16.
 	Format string
 	// Codes is a directory of lookup tables and indices chosen against the activations
-	// (tools/amd/q4_gptq.py, llm.Options.Codes) for the lutN weights it names; empty for none.
+	// (tools/amd/gptq/q4_gptq.py, llm.Options.Codes) for the lutN weights it names; empty for none.
 	// The programs' names carry a hash of its index (-gptq-HASH), so that other codes or none
 	// convert anew.
 	Codes string

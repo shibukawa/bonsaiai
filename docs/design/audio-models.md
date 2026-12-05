@@ -274,7 +274,7 @@ Numbers:
 - Whisper encoder `qchunk` 500: no speed gain. `LayerNormMax`: no change (not an fp16 overflow).
 - MOSS text encoder plain int8 (inf on the NE), lut4 (127 %), kmeans-minmax lut8 (19 %). DiT lut6 (12.5 %).
 - Magenta one-hot embedding lookup on the NE: stalled the NE for the whole machine.
-- Magenta LM on AMD's NPU (`iron_magenta_lm.py`): temporal 34 ms and depth 58 ms a frame, same as the CPU, and it would compete with the decoder for the NPU. Export kept for measuring.
+- Magenta LM on AMD's NPU (`iron_magenta_lm.py`): temporal 34 ms and depth 58 ms a frame, same as the CPU, and it would compete with the decoder for the NPU. Its exporter was removed on 2026-12-05 (last in `54b6ab59`).
 - Magenta output layer with FLUX VAE's `GridGEMM`: failed in IRON ("aiex.npu.rtp_write must be a Value"); cause not studied.
 - Fusing Snake into the following GEMM on AMD: IRON's GEMM has no post-op hook, and before a 7-tap im2col it would cost 7×. Faster kernel instead.
 - MOSS DAC GEMMs at MEDIUM on AMD (see above).

@@ -195,7 +195,7 @@ Chroma1 (Flash, HD) was removed on 2026-11-24: its programs, formats and numbers
 
 ## Ming-Image-0.2-Design (in progress)
 
-`internal/imagegen/ming`: `bonsaiai-image generate -m Ming-Image-0.2-Design` (models.yaml, model-recipes.yaml; `ming.Prepare` downloads, derives Ling and converts one export of the eight sizes of `npu.apple`), and `tools/coreai/mingimage`, `tools/coreai/minghidden` for checks. Apple only. The parts:
+`internal/imagegen/ming`: `bonsaiai-image generate -m Ming-Image-0.2-Design` (models.yaml, model-recipes.yaml; `ming.Prepare` downloads, derives Ling and converts one export of the eight sizes of `npu.apple`), and `tools/coreai/archive/mingimage`, `tools/coreai/archive/minghidden` for checks. Apple only. The parts:
 
 | part | where | form |
 |---|---|---|

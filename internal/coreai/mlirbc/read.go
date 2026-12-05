@@ -3,7 +3,7 @@
 // (strings, dialects, attribute and type tables, properties, resources, the IR's structure)
 // without knowing any dialect: attributes and types with a custom encoding stay raw bytes. It is
 // for checking what the writer produces against what coreai-core writes, and reads the Neural
-// Engine compiler's LLIR of a prebuilt program too (tools/coreai/llirtasks).
+// Engine compiler's LLIR of a prebuilt program too (tools/coreai/inspect/llirtasks).
 package mlirbc
 
 import (

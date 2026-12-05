@@ -42,7 +42,8 @@ type HostStep struct {
 	// fixed slot i is place i (moe_route: the counts and x by place), and the experts not in a
 	// place are copied in between passes
 	Places int `json:"places,omitempty"`
-	// LFM2-MoE's prompt chunk (tools/amd/iron_lfm2moe.py: moe_rows_plan, moe_gather and
+	// LFM2-MoE's prompt chunk (tools/amd/iron_lfm2moe.py until it was removed, docs/not-adopted/lfm2-moe.md;
+	// now Ling's, tools/amd/iron_bailing.py: moe_gather and
 	// moe_gather_combine): the experts' scores (sigmoid: each logit's sigmoid, the top Top of
 	// score + Bias chosen and weighted by score over the chosen's sum, times Scale)
 	Score string    `json:"score,omitempty"`
@@ -64,7 +65,7 @@ type HostStep struct {
 	// model's ImageRows marks takes it (moe_gather alone)
 	ImageBias []float32 `json:"image_bias,omitempty"`
 	ImageAt   int       `json:"image_at,omitempty"`
-	// moe_rows_plan (LFM2-MoE's, iron_lfm2moe's MoERowsHost), ahead of the command that runs a
+	// moe_rows_plan (LFM2-MoE's MoERowsHost, removed with it: no export now writes it), ahead of the command that runs a
 	// prompt chunk's experts a row at a time: a chunk of up to RowMax rows takes that form
 	// (moeRowsPlan), the command run once for every RowTokens rows with the rows' indices in the
 	// values RowValues and their experts in ExpertValues; the weights' rows are of Stride
@@ -74,7 +75,7 @@ type HostStep struct {
 	Stride       int        `json:"stride,omitempty"`
 	RowValues    []string   `json:"row_values,omitempty"`
 	ExpertValues [][]string `json:"expert_values,omitempty"`
-	// moe_gather (iron_lfm2moe's MoEGatherHost), ahead of the command that runs Slots slots of
+	// moe_gather (iron_bailing's MoEGatherHost, LFM2-MoE's before), ahead of the command that runs Slots slots of
 	// SlotRows rows, a slot the rows of one expert (the graph's value SlotValues[i]): each
 	// expert's rows of the chunk are gathered into slots (moeGatherPlan) and the command run once
 	// for every Slots slots (runMoEGather); left out with its command where the rows form ran.
@@ -468,7 +469,7 @@ func (m *Model) moeHostCombine(v *version, h *HostStep, rt *moeRoute, n int) err
 // combineRows writes into out, for each of the first n rows of K bf16 values, the residual's
 // row plus (where shared is not nil) gate × the shared expert's row plus each choice's weight ×
 // its expert's output row (row(c) for choice c = row × top + rank, K bf16 values), summed in
-// float32 in that order and rounded to bf16 once (iron_moep's and iron_lfm2moe's combine). The
+// float32 in that order and rounded to bf16 once (iron_moep's combine, and LFM2-MoE's). The
 // rows split among the CPUs, each row's sums in the same order as one loop's.
 func combineRows(out, resid, shared []byte, gate, w []float32, n, K, top int, row func(c int) []byte) {
 	workers := min(runtime.GOMAXPROCS(0), max(n, 1))
@@ -892,7 +893,7 @@ func (m *Model) runMoEGather(ctx context.Context, v *version, k int, h, combine 
 
 // moeGatherCombine runs a moe_gather_combine step after the gathered form: for the chunk's n
 // rows, out = h (its second read) + each chosen expert's weight times its row of the slots'
-// output, summed in float32 in the order chosen (iron_lfm2moe's MoECombineHost). The output's
+// output, summed in float32 in the order chosen (LFM2-MoE's MoECombineHost, iron_bailing's now). The output's
 // rows past n keep what they held: no row of the chunk reads them.
 func (m *Model) moeGatherCombine(v *version, h *HostStep, g *moeGather, n int) error {
 	if len(h.Reads) < 4 || len(h.Writes) != 1 || g == nil || g.n != n || len(h.Reads[1].Shape) != 2 {
