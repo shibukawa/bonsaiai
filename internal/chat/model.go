@@ -48,6 +48,13 @@ const prefillSeq = 64
 // rather than 4.7, 25.2 and 160 s with 64, and 256 is no faster (docs/design/apple-neural-engine.md).
 const pagedPrefillSeq = 128
 
+// onDemandPrefillSeq is the tokens per call of a mixture of experts' program that reads prompts
+// on demand (PrefillOnDemand): a call reads most of each layer's experts whatever its rows, and
+// the program holds its memory only while it reads, so more rows a call. Inkling-2-Mini on an M3
+// of 16 GB read 1155 tokens in 101.7 s with 256 against 130.8 and 137.5 with 128; Core AI's
+// compile of it takes about 4 minutes the first time, against 2
+const onDemandPrefillSeq = 256
+
 // The values of Setup.Prefill (-prefill): whether a program of 64 tokens per call (128 for a
 // model split at its attention) reads the prompts beside the one that generates.
 const (
@@ -1360,6 +1367,9 @@ func planChat(ctx context.Context, s Setup, c Config, a *llm.Arch, model llm.Mod
 	if s.Prefill == PrefillOnDemand && !one && len(progs) > 1 {
 		if backend == llm.BackendCoreAI && chunk == 0 && len(caches) == 0 {
 			progs[1].onDemand = true
+			if _, routed := model.(llm.Routed); routed && context+onDemandPrefillSeq <= llm.NeuralEngineMaxDim {
+				progs[1].seq = onDemandPrefillSeq
+			}
 		} else if s.Log != nil {
 			fmt.Fprintf(s.Log, "the program that reads prompts of %s is loaded with the other: on demand takes Core AI and a whole program without tiers\n", c.Name)
 		}
