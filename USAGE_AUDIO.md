@@ -39,7 +39,7 @@ On AMD's NPU the text encoder, the DiT and the DAC decoder run as the graphs of 
 
 `go run ./cmd/bonsaiai-audio tts --lang ja -o out.wav こんにちは` reads text aloud with LFM3-Audio-2B (`-m speech`). Details are in section 5 of [CHAT.md](CHAT.md).
 
-On AMD's NPU it runs the export of `tools/amd/iron_lfm3speech.py`: the text model (8 bit, its final hidden state out), the depthformer's MaskGIT pass and the codec decoder, each a program on the NPU; the host samples the codes and runs the inverse STFT. The first run exports it with IRON (about a minute once IRON's kernels are built) unless a source has it (`lfm3-audio-2b-tts.amd-npu2`). On a Ryzen AI 9 365 it speaks at about 0.43 times real time (5.1 seconds of Japanese in 11.8 seconds: the text model 107 ms and the depthformer's three passes 72 ms a frame of 80 ms), at about 2.8 GB.
+On AMD's NPU it runs the export of `tools/amd/iron_lfm3speech.py`: the text model (8 bit, its final hidden state out), the depthformer's MaskGIT pass and the codec decoder, each a program on the NPU; the host samples the codes and runs the inverse STFT. The first run exports it with IRON (about a minute once IRON's kernels are built) unless a source has it (`lfm3-audio-2b-tts.amd-npu2`). On a Ryzen AI 9 365 it speaks at about 0.8 times real time (6.4 seconds of English in 8.1 seconds: the text model 68 ms and the depthformer's three passes 30 ms a frame of 80 ms; from version 5 of the export the depthformer runs on the CPU, `depth-cpu.mlpackage`), at about 2.8 GB.
 
 ## Transcription (Whisper)
 

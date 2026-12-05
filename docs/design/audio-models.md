@@ -118,7 +118,7 @@ Numbers:
 |---|---|
 | M3 16 GB, Core AI | lut8: 1.6–1.7× real time (8.3–9.0 s of speech in 5.1–5.3 s: text model 3.2 s, depthformer 1.5 s, codec 0.1 s); first run 1 m 32 s (convert and compile 1 m 23 s), then load 0.2 s; English and Japanese voices transcribed back to the text by Whisper |
 | Ryzen AI 9 365 | 0.43× real time: per frame text model 107 ms, depthformer 3 × 24 ms; codec 72 ms per 64 frames; peak 2.6 GiB; IRON export 52 s. All CPU: 4.16 s of speech in 42.5 s |
-| Ryzen AI 9 365 (2026-12-06) | the depthformer on the CPU (`speech.DepthCPU`, lut8, milcpu): 9.0 ms a pass against the graph's 24 (a frame 72 → 27 ms; the text model 68 ms); against the IRON reference (bf16) cosine 0.9993, top-1 11 of 12 codebooks |
+| Ryzen AI 9 365 (2026-12-06) | the depthformer on the CPU (`speech.DepthCPU`, lut8, milcpu): 9.0 ms a pass against the graph's 24 (a frame 72 → 27 ms; the text model 68 ms); against the IRON reference (bf16) cosine 0.9993, top-1 11 of 12 codebooks. In a run: 6.4 s of English in 8.1 s (0.79×; was 11.8 s, 0.55×), the depthformer 2.4 s of it (was 5.9); Whisper writes the text back word for word |
 
 ## Magenta RealTime 2 small (`internal/music`, `internal/tflite`)
 

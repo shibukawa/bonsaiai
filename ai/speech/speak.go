@@ -46,7 +46,9 @@ var speakRole = &airole.Role{
 	// 4: the tokenizer as its binary file (chat.PrepareTokenizer) in the files, as "tokenizer": a
 	// store prepared before named none, and Load then read the checkpoint's tokenizer.json, which a
 	// checkpoint fetched since is without
-	Revision: 4,
+	// 5: on AMD's NPU the depthformer of the export's depth-cpu.mlpackage, when it has one
+	// (speech.IronConfig)
+	Revision: 5,
 }
 
 // SpeakOptions are how a text is spoken (LFM3-Audio's settings).
