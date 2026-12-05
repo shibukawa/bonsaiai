@@ -243,8 +243,8 @@ def gdn_operator(n: int = 8, hc: int = 2, conv: int = 0, norm: float = 0.0, pair
     same buffer (an InOut) written at ``write_at``, in place of copies of the slot in and out
     around the operator (two Copy steps of 2.2 MB a Qwen3.6 layer). The two may be one slot: a
     column reads each object of its run before it writes it back. With ``steps``, ``state`` is
-    read so (``read_at``) and ``final`` is an InOut of the ``steps`` states (the caller's buffer
-    the host keeps them in), the slot left to the caller."""
+    read so (``read_at``) and the ``steps`` states go into ``final`` (the same buffer) from slot
+    ``rows_at`` on: spare slots after the checkpoints', which the next check reads in place."""
     import aie.dialects.index as index
     from aie.dialects.aie import T
     from aie.extras.dialects import arith
@@ -359,11 +359,12 @@ def gdn_operator(n: int = 8, hc: int = 2, conv: int = 0, norm: float = 0.0, pair
             z = In(rows, hv, obj_shape=(zw,), per=(columns,))
         if conv:
             taps = In(conv, twidth, obj_shape=(seg,), per=(columns,))  # x's channel, after the row
-        if slots and steps:  # the checkpoint state read in place; the steps' states into the caller's
+        if slots and steps:  # the checkpoint state read in place, the steps' states into its slots from rows_at
             total: int = param(derive=lambda op: slots * op.states, repr=False)
+            rows_at: int = param(default=0, array=True)  # elements: the first slot of the steps' states
             state = In(total, dtype=np.float32, obj_shape=(pair,), per=(columns,), depth=1)
             y = Out(rows, hv, obj_shape=(ypair,), per=(columns,))
-            final = InOut(finals, dtype=np.float32, obj_shape=(pair,), per=(columns,), depth=1)
+            final = InOut(total, dtype=np.float32, obj_shape=(pair,), per=(columns,), depth=1)
             read_at = per_call(derive=lambda op: 0)  # elements: the slot read
         elif slots:  # the checkpoint state, each slot ``states`` long: read and written in place
             total: int = param(derive=lambda op: slots * op.states, repr=False)
@@ -634,11 +635,12 @@ def gdn_operator(n: int = 8, hc: int = 2, conv: int = 0, norm: float = 0.0, pair
                 self.z.fill(TAP((M, HV), c * zw, [M, zw], [HV, 1]), lane=c, managed=False)
                 self.taps.fill(TAP((conv, TW), c * seg, [conv, seg], [TW, 1]), lane=c, managed=False)
             drains = []
+            fsize, f0 = (self.total, self.rows_at) if slots else (M * st, 0)
             for c in range(n):
-                drains.append(self.final.drain(TAP((M * st,), c * run, [M, self.pair], [st, 1]), lane=c,
+                drains.append(self.final.drain(TAP((fsize,), f0 + c * run, [M, self.pair], [st, 1]), lane=c,
                                                wait=True, managed=False))
                 drains.append(self.final.drain(
-                    TAP((M * st,), c * run + self.pair, [hc * S, M, self.pair], [self.pair, st, 1]),
+                    TAP((fsize,), f0 + c * run + self.pair, [hc * S, M, self.pair], [self.pair, st, 1]),
                     lane=c, wait=True, managed=False))
                 h0 = c * 2 * hc  # (head, row, core, value): core 1's heads from h0 + hc
                 drains.append(self.y.drain(TAP((M, HV), h0 * dv, [hc, M, 2, dv], [dv, HV, hc * dv, 1]),

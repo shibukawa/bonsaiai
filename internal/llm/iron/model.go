@@ -37,6 +37,9 @@ type Model struct {
 	placed   *version  // a prompt chunk with the towers' soft tokens at their placeholders
 	verify   *version  // the check of drafts (verify.go), or nil
 	mtp      *version  // the multi-token prediction layer's drafts (mtp.go), or nil
+	// vkept: the last check's rows kept, whose recurrent states are in the spare slots
+	// (verifySlots), not yet in their checkpoint slots; vkept.n 0: none
+	vkept struct{ start, n int }
 	vision   *version  // the vision tower, or nil
 	audio    *version  // the audio tower, or nil
 	kv       []kvCache // caches, found once
@@ -622,6 +625,9 @@ func (m *Model) Step(ctx context.Context, token int32, position int) ([]float32,
 	if m.released {
 		return nil, errReleased
 	}
+	if err := m.flushVerify(); err != nil {
+		return nil, err
+	}
 	if position < 0 || position >= m.Manifest.Config.MaxSeqLen {
 		return nil, fmt.Errorf("iron: position %d outside the cache of %d", position, m.Manifest.Config.MaxSeqLen)
 	}
@@ -917,6 +923,9 @@ func (m *Model) PromptPlaced(ctx context.Context, ids []int32, start int, before
 }
 
 func (m *Model) chunkOn(ctx context.Context, v *version, ids []int32, start int, before []int32) ([]float32, error) {
+	if err := m.flushVerify(); err != nil {
+		return nil, err
+	}
 	if m.released {
 		return nil, errReleased
 	}

@@ -630,10 +630,12 @@ def inject_norm_reference(res, o, g, weight, eps: float, streams: int = STREAMS)
 
 
 @functools.cache
-def inject_norm_operator(streams: int = STREAMS):
+def inject_norm_operator(streams: int = STREAMS, split: int = 0):
     """``h, hn = HcInjectNorm(res, weight, o, g)``: a decode step's row, a core a stream (module
     docstring): the injection's add and the next norm, which as HcScale, an add and HcNorm are three
-    operators (each a configuration of the array, about 0.1 ms of a decode step)."""
+    operators (each a configuration of the array, about 0.1 ms of a decode step). ``split`` 2: o's
+    two rows are each in an operand of its own at ``ooff`` (o and o1: a check's experts' outputs, Rows),
+    read there in place of a copy of them into one."""
     from aie.helpers.taplib import TensorAccessPattern as TAP
     from aie.iron import In, ObjectFifo, Out, Worker
     from aie.iron.kernel import ExternalFunction
@@ -660,7 +662,13 @@ def inject_norm_operator(streams: int = STREAMS):
 
         res = In(rows, wide, obj_shape=(rgw,), per=(lanes,))
         weight = In(wide, obj_shape=(rgw,), per=(lanes,))  # on res's channel, after it (each row's)
-        o = In(rows, dim, obj_shape=(ogw,), per=(lanes,))
+        if split:
+            ow: int = param(array=True)  # each operand's length, a row at ooff of it
+            ooff: int = param(default=0, array=True)
+            o = In(ow, obj_shape=(ogw,), per=(lanes,))
+            o1 = In(ow, obj_shape=(ogw,), per=(lanes,))
+        else:
+            o = In(rows, dim, obj_shape=(ogw,), per=(lanes,))
         g = In(rows, grow, obj_shape=(ogw,), per=(lanes,))  # on o's channel, after it
         h = Out(rows, wide, obj_shape=(dim,), per=(lanes,))
         hn = Out(rows, wide, obj_shape=(dim,), per=(lanes,))
@@ -696,6 +704,8 @@ def inject_norm_operator(streams: int = STREAMS):
             self.res.bind([f[0].prod() for f in fs])
             self.weight.bind([f[0].prod() for f in fs])
             self.o.bind([f[1].prod() for f in fs])
+            if split:
+                self.o1.bind([f[1].prod() for f in fs])
             self.g.bind([f[1].prod() for f in fs])
             self.h.bind([f[2].cons() for f in fs])
             self.hn.bind([f[3].cons() for f in fs])
@@ -708,7 +718,10 @@ def inject_norm_operator(streams: int = STREAMS):
                 for r in range(R):  # a row's object: its stream, then the weight
                     self.res.fill(TAP((R, W), r * W + k * D, [D], [1]), lane=k, managed=False)
                     self.weight.fill(TAP((W,), k * D, [D], [1]), lane=k, managed=False)
-                    self.o.fill(TAP((R, D), r * D, [D], [1]), lane=k, managed=False)
+                    if split:
+                        (self.o, self.o1)[r].fill(TAP((self.ow,), self.ooff, [D], [1]), lane=k, managed=False)
+                    else:
+                        self.o.fill(TAP((R, D), r * D, [D], [1]), lane=k, managed=False)
                     self.g.fill(TAP((R, self.grow), r * self.grow + self.goff, [G], [1]), lane=k, managed=False)
             drains = []
             for k in range(streams):
@@ -720,7 +733,12 @@ def inject_norm_operator(streams: int = STREAMS):
         def ops(self) -> int:
             return 8 * streams * self.dim
 
-        def reference(self, res, weight, o, g):
+        def reference(self, res, weight, o, *rest):
+            if split:
+                o1, g = rest
+                o = np.stack([np.asarray(x).reshape(-1)[self.ooff : self.ooff + self.dim] for x in (o, o1)])
+            else:
+                (g,) = rest
             gs = np.asarray(g).reshape(self.rows, -1)[:, self.goff : self.goff + self.gates]
             hs = [inject_norm_reference(np.asarray(res)[r : r + 1], np.asarray(o)[r : r + 1],
                                         gs[r : r + 1], weight, self.eps, streams) for r in range(self.rows)]
@@ -730,6 +748,21 @@ def inject_norm_operator(streams: int = STREAMS):
             return Tolerance.relative(0.01, 1e-3, note="the weight in float32, h rounded once, its norm in float32")
 
     return HcInjectNorm
+
+
+class Rows:
+    """Rows each at ``offset`` of a handle of its own (a check's experts' outputs, MoEExperts' y a row):
+    HcInjectNorm reads them in place (inject_norm_operator's split); anything else takes them copied
+    into ``into`` (a state of (rows, width))."""
+
+    def __init__(self, handles, offset: int, width: int, into):
+        self.handles, self.offset, self.width, self.into = list(handles), offset, width, into
+        self.shape = (len(self.handles), width)
+
+    def joined(self):
+        for r, h in enumerate(self.handles):
+            self.into[r : r + 1] = h[self.offset : self.offset + self.width].reshape(1, self.width)
+        return self.into
 
 
 class Within:
@@ -748,12 +781,19 @@ def inject_norm(res, o, g, weight, eps: float, streams: int = STREAMS):
     D = o.shape[-1]
     R = o.shape[0] if len(o.shape) == 2 else 1
     shaped = lambda x, shape: x if tuple(x.shape) == shape else x.reshape(*shape)  # noqa: E731
+    if isinstance(o, Rows) and len(o.handles) != 2:
+        o = o.joined()
     extra = {}
     if isinstance(g, Within):
         extra = dict(gw=g.rows.shape[-1], goff=g.offset)
         G, g = g.width, g.rows
     else:
         G, g = g.shape[-1], shaped(g, (R, g.shape[-1]))
+    if isinstance(o, Rows):  # two rows read in place from their operands
+        o0, o1 = o.handles
+        return inject_norm_operator(streams, split=2).step(
+            shaped(res, (R, streams * D)), weight, o0, o1, g, dim=D, gates=G, eps=float(eps), rows=R,
+            ow=o0.shape[-1], ooff=o.offset, **extra)
     return inject_norm_operator(streams).step(shaped(res, (R, streams * D)), weight, shaped(o, (R, D)),
                                               g, dim=D, gates=G, eps=float(eps), rows=R, **extra)
 
@@ -903,6 +943,8 @@ def mix(u, hn, streams: int = STREAMS, permuted: bool = False):
 
 def scale(o, g, streams: int = STREAMS, raw: bool = False):
     """``w_k o`` of each stream, (rows, D) and (rows, G) handles: (rows, streams D)."""
+    if isinstance(o, Rows):
+        o = o.joined()
     R, D = o.shape
     if isinstance(g, Within):  # a check's gates out of wider rows: copied (once or twice a model)
         from iron.operators.copy import Copy

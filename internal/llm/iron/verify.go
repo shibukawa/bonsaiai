@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -67,6 +68,21 @@ func (m *Model) Verify(ctx context.Context, ids []int32, start int) ([][]float32
 	values, err := m.complete(v, callValues(ids[R-1], start+R-1, start, R))
 	if err != nil {
 		return nil, err
+	}
+	if m.verifySlots() {
+		// the recurrent states read from the spare slots where the last check left them when this
+		// one goes on from its rows kept, else (put back first) from their checkpoint slot
+		if m.vkept.n == 0 || start != m.vkept.start+m.vkept.n {
+			if err := m.flushVerify(); err != nil {
+				return nil, err
+			}
+		}
+		c := m.gdnCheckpoint()
+		slot := stateSlot(c, start)
+		if m.vkept.n > 0 {
+			slot = c.Slots - R + m.vkept.n - 1
+		}
+		values["verify_slot"] = int64(slot)
 	}
 	for _, in := range v.m.Inputs {
 		if in.DType != "int32" {
@@ -277,10 +293,14 @@ func (m *Model) Keep(start, kept int) error {
 			m.stepAt(p)
 		}
 	}
+	if m.verifySlots() {
+		m.vkept.start, m.vkept.n = start, kept
+	}
 	if kept == R {
 		return nil
 	}
 	v := m.verify
+	spare := m.verifySlots()
 	for _, c := range m.Manifest.Checkpoints {
 		layer, ok := strings.CutSuffix(c.Buffer, ".state.slots")
 		if !ok {
@@ -294,11 +314,14 @@ func (m *Model) Keep(start, kept int) error {
 			}
 			continue
 		}
+		if strings.Contains(c.Buffer, ".conv.") {
+			continue // a prompt chunk's convolution state (conv_pairs): the check's is in the GDN state
+		}
+		if spare {
+			continue // in the spare slots until another kind of call (flushVerify)
+		}
 		rp, ok := v.m.Buffers[layer+rowsState]
 		if !ok {
-			if strings.Contains(c.Buffer, ".conv.") {
-				continue // a prompt chunk's convolution state (conv_pairs): the check's is in the GDN state
-			}
 			return fmt.Errorf("iron: no buffer %s%s for the recurrent state %s", layer, rowsState, c.Buffer)
 		}
 		p := m.decode.m.Buffers[c.Buffer]
@@ -355,4 +378,55 @@ func (m *Model) keepConv(v *version, c Checkpoint, layer string, win Placement, 
 // unavailable", Qwen4's check of drafts, 62 MB of ELF beside the decode step's 49).
 func heapFull(err error) bool {
 	return errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EAGAIN)
+}
+
+// verifySlots reports whether the check of drafts leaves its rows' recurrent states in spare slots
+// after the checkpoints' (tools/amd/iron_qwen35.py's rows_body with iron_verify.ROWS["slots"]),
+// read by the next check from the slot its value verify_slot names.
+func (m *Model) verifySlots() bool {
+	return m.verify != nil && slices.Contains(m.verify.m.Values, "verify_slot")
+}
+
+// gdnCheckpoint is a recurrent state with the spare slots (a Gated DeltaNet's): their places are
+// those of every such state.
+func (m *Model) gdnCheckpoint() Checkpoint {
+	for _, c := range m.Manifest.Checkpoints {
+		if !strings.Contains(c.Buffer, ".conv.") {
+			return c
+		}
+	}
+	return Checkpoint{}
+}
+
+// flushVerify puts the recurrent states after the last check's rows kept from the spare slots
+// into the checkpoint slot their last position's calls write, before a call of another kind (or
+// a check that does not go on from there) reads them.
+func (m *Model) flushVerify() error {
+	if m.vkept.n == 0 || !m.verifySlots() {
+		return nil
+	}
+	R := m.VerifyRows()
+	start, kept := m.vkept.start, m.vkept.n
+	m.vkept.n = 0
+	for _, c := range m.Manifest.Checkpoints {
+		if strings.Contains(c.Buffer, ".conv.") {
+			continue
+		}
+		p, ok := m.decode.m.Buffers[c.Buffer]
+		if !ok {
+			return fmt.Errorf("iron: no buffer %s of a recurrent state", c.Buffer)
+		}
+		size := p.Bytes / c.Slots
+		buf := m.buffer(m.decode, p.Argument)
+		so := p.Offset + (c.Slots-R+kept-1)*size
+		do := p.Offset + ((start+kept-1)/c.Chunk+1)*size
+		if err := buf.SyncFromDevice(so, size); err != nil {
+			return err
+		}
+		copy(buf.Bytes()[do:do+size], buf.Bytes()[so:so+size])
+		if err := buf.SyncToDevice(do, size); err != nil {
+			return err
+		}
+	}
+	return nil
 }

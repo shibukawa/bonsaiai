@@ -230,7 +230,16 @@ class GatedDeltaNet(iron.Graph):
         self.state = Checkpoints.of((H * dk * dv + extra,), c.max_seq_len, c.prefill_chunk, np.float32)
         self.words = None
         R = iron_verify.ROWS["rows"]
-        if R and fold:
+        self.verify_base = 0
+        if R and fold and iron_verify.ROWS["slots"]:
+            # the version checking drafts (iron_verify) with their states in R spare slots after the
+            # checkpoints': a check writes the state after each of its rows there and the next one
+            # reads the one after the last row kept in place (the call's verify_slot); the host puts
+            # it into its checkpoint slot only before another kind of call (iron.Model's flush)
+            n = (c.max_seq_len - 1) // c.prefill_chunk + 2
+            self.state = Checkpoints(iron.state((n + R, H * dk * dv + extra), np.float32), c.prefill_chunk)
+            self.verify_base = n
+        elif R and fold:
             # the version checking drafts (iron_verify): the state after each of its rows, from
             # which the host puts back the one after the last draft kept (the last's also into
             # the slot)
@@ -342,9 +351,17 @@ class GatedDeltaNet(iron.Graph):
         c = self.config
         H, KH, dk, dv = self.shape
         R = x.shape[0]
+        slots = self.state.slots
+        if self.verify_base:  # the slot verify_slot read in place, the rows' states into the spare slots
+            n, size = slots.shape[0], slots.shape[1]
+            GDR = iron_gdn.gdn_operator(COLUMNS, H // (2 * COLUMNS), c.linear_conv_kernel_dim, float(c.eps),
+                                        steps=R, slots=n)
+            whole = slots.reshape(n * size)
+            y, _ = GDR.step(p, z, self.taps, whole, whole, read_at=call.verify_slot * size,
+                            rows_at=self.verify_base * size, **shape)
+            return self.out_proj(y)
         # the slot read in place (read_at) and the rows' states straight into rows_state: one copy
         # of 2.2 MB (Qwen4's), the last row's into the slot, where three were 0.36 ms each
-        slots = self.state.slots
         n, size = slots.shape[0], slots.shape[1]
         GDR = iron_gdn.gdn_operator(COLUMNS, H // (2 * COLUMNS), c.linear_conv_kernel_dim, float(c.eps),
                                     steps=R, slots=n)
@@ -700,14 +717,20 @@ class SparseMoe(iron.Graph):
         e = call.experts[self.index]
         EX = iron_moeprobe.experts_operator()
         A = (iron_moeprobe.TOP + 1) * I
+        ys = []
         for r in range(R):
             er = e[8 * r : 8 * r + 8]
-            y = EX.step(self.gu, self.down, hn[r].reshape(E), self.rows_w[r],
-                        h[r].reshape(E), grows=self.gu.shape[0], drows=self.down.shape[0],
-                        K=E, NE=I, N=E, **{f"e{i}": er[i] * self.gu_bytes for i in range(8)},
-                        **{f"d{i}": er[i] * self.down_bytes for i in range(8)})
-            self.rows_y[r : r + 1] = y[A : A + E].reshape(1, E)
+            ys.append(EX.step(self.gu, self.down, hn[r].reshape(E), self.rows_w[r],
+                              h[r].reshape(E), grows=self.gu.shape[0], drows=self.down.shape[0],
+                              K=E, NE=I, N=E, **{f"e{i}": er[i] * self.gu_bytes for i in range(8)},
+                              **{f"d{i}": er[i] * self.down_bytes for i in range(8)}))
         iron.on_host(lambda: None)
+        if iron_verify.ROWS["slots"]:  # Qwen4: its HcInjectNorm reads each row in place (iron_hc.Rows)
+            import iron_hc
+
+            return iron_hc.Rows(ys, A, E, self.rows_y)
+        for r, y in enumerate(ys):
+            self.rows_y[r : r + 1] = y[A : A + E].reshape(1, E)
         return self.rows_y
 
     def prompt_body(self, hn, h, call):
@@ -877,6 +900,7 @@ class Qwen35Moe(Qwen35):
         L = self.config.num_hidden_layers + (1 if iron_verify.ROWS["mtp"] else 0)
         experts = [[values[f"e{l}_{i}"] for i in range(per)] for l in range(L)]
         mtp_ids = standard.pop("mtp_ids", None)
+        verify_slot = values.get("verify_slot")
         import iron.lm.causal as causal
 
         made = causal.Call
@@ -884,6 +908,7 @@ class Qwen35Moe(Qwen35):
         def call(**kw):
             c = made(**kw)
             c.experts, c.feedback = experts, self._fed
+            c.verify_slot = verify_slot
             if c.prompt:
                 c.moe = self._moe_states()
             return c
@@ -948,6 +973,8 @@ def moe_class(base, layers: int):
     from iron import Carried, Scratchpad
 
     names = [f"e{l}_{i}" for l in range(layers) for i in range(8 * max(1, iron_verify.ROWS["rows"]))]
+    if iron_verify.ROWS["slots"]:  # the slot a check's recurrent states are read from (rows_body)
+        names.append("verify_slot")
     params = ", ".join(f"{n}: Scratchpad[np.int32] = np.int32(0)" for n in names)
     src = (
         "def body(self, ids=None, mtp_ids=None, *, token: Carried[np.int32], position: Carried[np.int32], "

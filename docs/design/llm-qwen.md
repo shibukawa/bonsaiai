@@ -533,11 +533,19 @@ the MXFP4 table), through `ironlm`.
     draft runs the decode step. The check's control code (62 MB) does not fit the 64 MiB heap beside
     the decode step's (49 MB): made for each call (under 1 ms), the heap's EAGAIN taken as ENOSPC.
   - Measured (`bonsaiai-chat`, 200 tokens, `--no-think`, its default temperature): Japanese prose
-    6.4 → 6.3 tokens/s (64 % of 122 drafts kept), Go code 6.4 → **7.4** (88 % of 106). A cycle (check
+    6.4 → 6.3 tokens/s (64 % of 122 drafts kept), Go code 6.4 → 7.4 (88 % of 106). A cycle (check
     and MTP) is about 260 ms.
-- Not yet: the export of 128 places and its speed, the MTP layer's head on a draft vocabulary (about
-  6 ms of its 16.5), the check's remaining copies (the experts' rows, an attention layer's rows),
-  fusing a prompt chunk's operators, fusing the n-gram convolution (IRON's CausalConv1d of 10 taps;
+  - Then: the check's recurrent states in spare slots (`iron_verify.ROWS["slots"]`: the GDN
+    checkpoints get R slots more; a check writes its rows' states there and the next reads the one
+    kept in place, the call's value `verify_slot`; `iron.Model.flushVerify` puts it into its slot
+    before a decode step, a prompt chunk or a mark; Keep 3.5 → 0.02 ms), each row's experts' output
+    read in place by HcInjectNorm (`iron_hc.Rows`), and the MTP head on a draft vocabulary
+    (`draft_vocab`: dv2 and code's tokens led by a symbol, a tab or a newline; 88576 of 248320 rows,
+    98.9 % of the tokens of the Japanese and of the Go answer; `draft-vocab.json`). The check 260 →
+    214 ms (1.43 decode steps of 150), the MTP layer 16.5 → 10.9 ms. Chat: prose 6.4 → **6.8**
+    tokens/s (57 % of 127), Go code 6.4 → **8.1** (89 % of 106).
+- Not yet: the export of 128 places and its speed, the check's attention layers' row copies,
+  the experts of a check's rows in one operator (MoEExperts twice now), fusing a prompt chunk's operators, fusing the n-gram convolution (IRON's CausalConv1d of 10 taps;
   layer 1 alone, 2 % at most).
 
 ## Not adopted

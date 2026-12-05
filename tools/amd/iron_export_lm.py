@@ -416,9 +416,17 @@ def _checkpoints(buffers: dict, recurrent, c) -> list:
     count = sum(1 for r in recurrent if _is_checkpoints(r))
     if len(names) != count:
         raise SystemExit(f"{count} recurrent states, {len(names)} buffers named *.slots: {names}")
-    slots = (int(c.max_seq_len) - 1) // int(c.prefill_chunk) + 2
+    base = (int(c.max_seq_len) - 1) // int(c.prefill_chunk) + 2
+    # by bytes, each Checkpoints' own count (a check of drafts' spare slots after the boundaries':
+    # iron_qwen35.GatedDeltaNet), else the boundaries'
+    by_bytes = {}
+    for r in recurrent:
+        if _is_checkpoints(r):
+            shape = tuple(r.slots.shape)
+            by_bytes[int(np.prod(shape)) * np.dtype(r.slots.dtype).itemsize] = int(shape[0])
     out = []
     for n in names:
+        slots = by_bytes.get(int(buffers[n]["bytes"]), base)
         if buffers[n]["bytes"] % slots:
             raise SystemExit(f"{n}: {buffers[n]['bytes']} bytes are no {slots} slots")
         out.append(dict(buffer=n, slots=slots, chunk=int(c.prefill_chunk)))

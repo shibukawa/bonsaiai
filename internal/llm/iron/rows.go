@@ -416,6 +416,9 @@ func (m *Model) StateAt(pos int) ([]byte, error) {
 	if m.released {
 		return nil, errReleased
 	}
+	if err := m.flushVerify(); err != nil {
+		return nil, err
+	}
 	var out []byte
 	for _, c := range m.Manifest.Checkpoints {
 		p, ok := m.decode.m.Buffers[c.Buffer]
@@ -438,6 +441,7 @@ func (m *Model) SetStateAt(pos int, state []byte) error {
 	if m.released {
 		return errReleased
 	}
+	m.vkept.n = 0 // the states are these now
 	o := 0
 	for _, c := range m.Manifest.Checkpoints {
 		p, ok := m.decode.m.Buffers[c.Buffer]

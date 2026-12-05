@@ -180,6 +180,16 @@ def check_device(a):
     ref = m.mtp(h, ids)[t]
     n = min(len(ref), len(dev))
     r, v = ref[:n].astype(np.float64), dev[:n].astype(np.float64)
+    keep = v > -1e29  # a head on the draft vocabulary (ironlm puts the rest far below): its rows alone
+    if not keep.all():
+        print(f"draft vocabulary: {int(keep.sum())} rows; the reference's top {int(r.argmax())} "
+              f"{'in' if keep[r.argmax()] else 'not in'} it", file=sys.stderr)
+        r, v = np.where(keep, r, -1e30), v
+        r_k, v_k = r[keep], v[keep]
+        cos = float(r_k @ v_k / np.linalg.norm(r_k) / np.linalg.norm(v_k))
+        print(json.dumps(dict(cosine=cos, top_ref=int(r.argmax()), top_device=int(v.argmax()),
+                              worst=float(np.abs(r_k - v_k).max() / np.abs(r_k).max()))))
+        return
     cos = float(r @ v / np.linalg.norm(r) / np.linalg.norm(v))
     print(json.dumps(dict(cosine=cos, top_ref=int(r.argmax()), top_device=int(v.argmax()),
                           worst=float(np.abs(r - v).max() / np.abs(r).max()))))

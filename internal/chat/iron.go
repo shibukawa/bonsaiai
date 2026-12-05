@@ -2,6 +2,7 @@ package chat
 
 import (
 	"bytes"
+	"encoding/json"
 	"context"
 	"errors"
 	"fmt"
@@ -46,6 +47,7 @@ type ironSession struct {
 	mtpStart, mtpN, mtpBase int
 	mtpOff                  bool    // an error turned it off
 	mtpMin                  float64 // the least probability of its guess a draft is checked at
+	mtpVocab                []int32 // the tokens of its logits (the export's draft-vocab.json), nil: all
 }
 
 var _ session = (*ironSession)(nil)
@@ -352,13 +354,21 @@ func (s *ironSession) mtpDraft(seq []int32, k int) []int32 {
 		return look
 	}
 	row := rows[n-1]
-	d := argmax(row)
+	i := argmax(row)
+	d := i
+	if s.mtpVocab != nil {
+		if int(i) >= len(s.mtpVocab) {
+			s.mtpOff = true
+			return look
+		}
+		d = s.mtpVocab[i]
+	}
 	if len(look) > 1 && look[0] == d {
 		return look
 	}
 	// a check costs about 1.6 decode steps (Qwen4): a draft pays when it is kept more often than
 	// about 0.6; BONSAIAI_DEV=iron.mtp.min leaves out those the MTP layer gives less (mtpMinProb)
-	if p := topProb(row, d); p < s.mtpMin {
+	if p := topProb(row, i); p < s.mtpMin {
 		return look
 	}
 	return []int32{d}
@@ -621,6 +631,13 @@ func loadIRON(ctx context.Context, c Config) (*Engine, error) {
 		if s, ok := e.sess.(*ironSession); ok && m.MTPRows() > 0 && !devenv.IsOff("iron.mtp") {
 			// the MTP layer's draft every call (BONSAIAI_DEV=iron.mtp=0: the prompt's alone)
 			s.mtpBase, s.mtpMin = -1, mtpMinProb
+			if b, err := os.ReadFile(filepath.Join(c.IRON, draftVocabFile)); err == nil {
+				// its head on a part of the vocabulary (tools/amd/iron_qwen4.py's draft_vocab)
+				if err := json.Unmarshal(b, &s.mtpVocab); err != nil {
+					e.Close()
+					return nil, fmt.Errorf("chat: %s: %w", draftVocabFile, err)
+				}
+			}
 			if v, err := strconv.ParseFloat(devenv.Value("iron.mtp.min"), 64); err == nil {
 				s.mtpMin = v
 			}

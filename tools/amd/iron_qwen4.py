@@ -51,6 +51,48 @@ from iron_qwen35 import GatedDeltaNet, GatedNorm, Qwen35Config, Qwen35Moe, Qwen3
 NGRAM = "bonsaiai_ngram_rows"  # the device buffer of a call's n-gram rows, which the host fills
 GATES = iron_hc.GATES  # a row of the injection's logits: N used, padded to a column block
 MTP_H = "bonsaiai_mtp_h"  # the model's last streams of the last call's rows, the MTP version's input
+DRAFT_VOCAB = "draft-vocab.json"  # the MTP head's rows (draft_vocab), next to the export's manifest
+# The MTP layer's head: the rows of these tokens (draft_vocab), set by bonsaiai_model; none: all
+MTP_VOCAB = {"ids": None}
+
+
+def draft_vocab(tokenizer_json, n: int, multiple: int = 512) -> list[int]:
+    """internal/chat/draftvocab.go's rule (dv2: the IDs under 32768, the tokens with kana, those of
+    one or two kanji and those of ASCII symbols and spaces alone) and code's tokens (ASCII of two
+    characters or more led by a symbol, a tab or a newline: ``"os``, ``.Args``, ``\tword``), in
+    increasing order, padded with the next IDs to a multiple of ``multiple`` (the head's QGEMVRows:
+    whole column blocks over its columns). Drafts outside it are only lost drafts: the model checks
+    them. Qwen4: 88864 of 248320 rows; of an answer of Japanese 98.9 % of the tokens, of Go code
+    98.9 % (dv2 alone: 74752 rows, code 95.7 %)."""
+    import unicodedata
+
+    from tokenizers import Tokenizer
+
+    tok = Tokenizer.from_file(str(tokenizer_json))
+
+    def keep(s: str) -> bool:
+        han = sym = 0
+        for ch in s:
+            name = unicodedata.name(ch, "")
+            if name.startswith(("HIRAGANA", "KATAKANA")):
+                return True
+            if name.startswith("CJK UNIFIED IDEOGRAPH"):
+                han += 1
+            elif ord(ch) < 128 and not ch.isalnum():
+                sym += 1
+        if len(s) > 1 and all(ord(ch) < 128 for ch in s) and not s[0].isalnum() and s[0] != " ":
+            return True  # code's: a symbol, a tab or a newline, then more
+        return len(s) > 0 and (han == len(s) and len(s) <= 2 or sym == len(s))
+
+    ids = [i for i in range(n) if i < 32768 or keep(tok.decode([i], skip_special_tokens=False))]
+    have = set(ids)
+    nxt = 32768
+    while len(ids) % multiple and nxt < n:
+        if nxt not in have:
+            ids.append(nxt)
+            have.add(nxt)
+        nxt += 1
+    return sorted(ids)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -452,6 +494,7 @@ class Qwen4Moe(Qwen35Moe):
             self.mtp_ones = iron.param(np.ones((R, GATES), bfloat16))
             self.mtp = Qwen4MTP(config)
             self.mtp.load_state_dict(mtp_tree)
+        self.mtp_head = None  # the MTP layer's head on the draft vocabulary (quantize)
         super().__init__(config, weights)
         if self.mtp is not None:
             self.mtp.layers[0].rope = self.rotary_emb
@@ -469,6 +512,11 @@ class Qwen4Moe(Qwen35Moe):
         the mixers' (attn)."""
         import iron_q4
 
+        ids = MTP_VOCAB["ids"]
+        if self.mtp is not None and ids is not None:  # the head's rows of the draft vocabulary, before the head's quantized
+            rows = np.asarray(self.lm_head.weight, np.float32)[np.asarray(ids)]
+            self.mtp_head = Linear(self.config.hidden_size, len(ids), False, precision=self.config.precision)
+            self.mtp_head.weight = iron_q4.q_param(rows, fmts["head"])
         super().quantize(fmts)
         fmt = fmts["attn"]
         if fmt == "bf16":
@@ -532,9 +580,9 @@ class Qwen4Moe(Qwen35Moe):
         call.ropes[rope] = iron_verify.rope_rows(rope, call, R)
         emb = self.lookup(mtp_ids)
         mixed = self.mtp(emb, self.mtp_h, self.mtp_ones, call)
-        logits = self.lm_head(mixed)
-        last = Copy.step(logits[R - 1]).reshape(1, self.config.vocab_size)
-        _, carried = self.draw(last, call)
+        head = self.mtp_head if self.mtp_head is not None else self.lm_head
+        logits = head(mixed)  # the draft vocabulary's rows (draft-vocab.json), or all
+        _, carried = self.draw(Copy.step(logits[R - 1]).reshape(1, logits.shape[-1]), call)
         return logits, carried
 
     def verify_forward(self, x, call, R: int):
@@ -614,10 +662,23 @@ def bonsaiai_model(a, name: str):
         if not (root / f).exists() and (compat / f).exists():
             Path(a.out).mkdir(parents=True, exist_ok=True)
             shutil.copyfile(compat / f, Path(a.out) / f)
+    import iron_verify
+
+    iron_verify.ROWS["slots"] = True  # a check's GDN states in spare slots (iron_qwen35's rows_body)
     if getattr(a, "mtp", False):
-        import iron_verify
+        import json
 
         iron_verify.ROWS["mtp"] = True
+        tj = Path(a.out) / "tokenizer.json"
+        if not tj.exists():
+            tj = root / "tokenizer.json"
+        if tj.exists():  # the MTP head on the draft vocabulary, listed for bonsaiai
+            cfg = json.loads((root / "config.json").read_text())
+            n = int(cfg.get("text_config", cfg)["vocab_size"])
+            MTP_VOCAB["ids"] = draft_vocab(tj, n)
+            Path(a.out).mkdir(parents=True, exist_ok=True)
+            (Path(a.out) / DRAFT_VOCAB).write_text(json.dumps(MTP_VOCAB["ids"]) + "\n")
+            print(f"MTP head: {len(MTP_VOCAB['ids'])} rows of {n} ({DRAFT_VOCAB})")
     if a.q4:
         import iron_q4
 

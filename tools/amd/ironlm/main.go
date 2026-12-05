@@ -137,7 +137,7 @@ func main() {
 		return
 	}
 	if *mtpDir != "" {
-		mtpCheck(ctx, m, *mtpDir, *text, *tokPath, *recordTokens)
+		mtpCheck(ctx, m, dir, *mtpDir, *text, *tokPath, *recordTokens)
 		return
 	}
 	if *record != "" {
@@ -428,6 +428,33 @@ func verifyCheck(ctx context.Context, m *iron.Model) {
 			bad++
 		}
 	}
+	// keep k rows, then a check from there (a check's states read where the last left them): its
+	// first row as k rows then that token by decode steps
+	for k := 1; k <= R; k++ {
+		if err := m.SetStateAt(at, saved); err != nil {
+			log.Fatal(err)
+		}
+		if _, err := m.Verify(ctx, check, at); err != nil {
+			log.Fatal(err)
+		}
+		if err := m.Keep(at, k); err != nil {
+			log.Fatal(err)
+		}
+		next := make([]int32, R)
+		for i := range next {
+			next[i] = int32(5151 + 3*k + i)
+		}
+		got, err := m.Verify(ctx, next, at+k)
+		if err != nil {
+			log.Fatal(err)
+		}
+		ref := steps(append(slices.Clone(check[:k]), next[0]))
+		cos, rel := compare(got[0], ref[k])
+		fmt.Printf("keep %d, then a check: cosine %.6f, largest error %.4f, top %d (decode %d)\n", k, cos, rel, argmax(got[0]), argmax(ref[k]))
+		if cos < 0.99 {
+			bad++
+		}
+	}
 	median := func(f func() error) float64 {
 		var ts []float64
 		for i := 0; i < 15; i++ {
@@ -602,7 +629,7 @@ func recordCheck(ctx context.Context, m *iron.Model, dir, textPath, tokPath stri
 // mtpCheck runs a prompt of n tokens of textPath, picks its next token, and runs the MTP layer on
 // it from its own position 0 (its cache empty: row 0 attends to itself alone), writing row 0's
 // logits and the ids into dir.
-func mtpCheck(ctx context.Context, m *iron.Model, dir, textPath, tokPath string, n int) {
+func mtpCheck(ctx context.Context, m *iron.Model, export, dir, textPath, tokPath string, n int) {
 	tok, err := tokenizer.Load(tokPath)
 	if err != nil {
 		log.Fatal(err)
@@ -630,6 +657,24 @@ func mtpCheck(ctx context.Context, m *iron.Model, dir, textPath, tokPath string,
 	rows, err := m.MTP(ctx, in, 0)
 	if err != nil {
 		log.Fatal(err)
+	}
+	// a head on the draft vocabulary (draft-vocab.json): its logits back at their tokens, the rest
+	// far below
+	if b, err := os.ReadFile(filepath.Join(export, "draft-vocab.json")); err == nil {
+		var ids []int32
+		if err := json.Unmarshal(b, &ids); err != nil {
+			log.Fatal(err)
+		}
+		for r, row := range rows {
+			full := make([]float32, m.Manifest.Config.VocabSize)
+			for i := range full {
+				full[i] = -1e30
+			}
+			for i, id := range ids {
+				full[id] = row[i]
+			}
+			rows[r] = full
+		}
 	}
 	fmt.Printf("mtp: %.1f ms, next %d, draft %d\n", time.Since(t).Seconds()*1000, next, argmax(rows[0]))
 	t = time.Now()

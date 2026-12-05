@@ -21,7 +21,10 @@ from iron.operators.copy import Copy
 
 # The rows of the version checking drafts, set by install before a model is built (its modules
 # make the buffers the version needs).
-ROWS = {"rows": 0, "mtp": False}  # mtp: a model's multi-token prediction layer as a version (iron_qwen4)
+# mtp: a model's multi-token prediction layer as a version (iron_qwen4); slots: the recurrent states
+# of a check in spare slots after the checkpoints' (iron_qwen35.GatedDeltaNet.rows_body), the slot a
+# check reads the call's value verify_slot
+ROWS = {"rows": 0, "mtp": False, "slots": False}
 # Rows up to which a call's rows run through the few-rows forms (iron_q4.ROWS_GEMV's).
 MAX_ROWS = 8
 

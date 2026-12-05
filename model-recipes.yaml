@@ -581,7 +581,7 @@ models:
       # chooses among them, which is not built). The n-gram table is the host's (ngram.safetensors
       # of a checkpoint derived from the release, docs/design/llm-qwen.md), not in the export.
       # Every expert's (48 GB) also checks drafts of the MTP layer (--verify 2 --mtp: Go code 6.4 ->
-      # 7.4 tokens/s, prose as before), whose rows are routed by expert, not by place.
+      # 8.1 tokens/s, prose 6.4 -> 6.8), whose rows are routed by expert, not by place.
       script: iron_export_lm.py
       args: [iron_qwen4:Qwen4Moe, "{in}", "{out}", --max-seq-len, "2048", --prefill-chunk, "256", --q4, --expert-places, "32", --mha-pipelines, "1"]
       variants:
