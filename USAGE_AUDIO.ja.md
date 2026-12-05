@@ -22,7 +22,7 @@ AMD の NPU (Ryzen AI 300 以降) では、どのモデルも IRON の書き出�
 
 初回はモデルの全部を準備します。曲調の音声の側と SpectroStream の符号化器 (`--continue` 用) もいっしょなので、あとで録音の曲調や続きを使うときに、ダウンロードも変換も要りません。
 
-AMD の NPU では、SpectroStream の復号器が `tools/amd/iron_magenta.py` のグラフで、言語モデルと MusicCoCa は CPU で動きます。初回は、取得元に書き出し (`magenta-realtime-2-small.amd-npu2`) がなければ IRON で復号器を書き出します (約 15 秒)。Ryzen AI 9 365 で実時間の約 0.9 倍 (12 秒を 12〜13 秒。CPU の言語モデルが 40 ms のフレームに 36 ms、その横で NPU の復号器)、約 2.9 GB です。
+AMD の NPU では、SpectroStream の復号器が `tools/amd/iron_magenta.py` のグラフで、言語モデルと MusicCoCa は CPU で動きます。初回は、取得元に書き出し (`magenta-realtime-2-small.amd-npu2`) がなければ IRON で復号器を書き出します (約 15 秒)。Ryzen AI 9 365 で実時間の約 0.9 倍 (12 秒を 12〜13 秒。CPU の言語モデルが 40 ms のフレームに 36 ms、その横で NPU の復号器)、約 2.6 GB (プロセス 1.9 GB、NPU 0.65 GB。8 秒の音楽) です。
 
 ## 効果音 (MOSS-SoundEffect)
 

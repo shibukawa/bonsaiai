@@ -22,7 +22,7 @@ Audio files of any of these formats go in and out where a command takes or write
 
 The first run prepares the whole model, the audio side of the style and SpectroStream's encoder (for `--continue`) with the rest, so that a later style from a recording or a continuation needs no download or conversion.
 
-On AMD's NPU SpectroStream's decoder runs as the graph of `tools/amd/iron_magenta.py`, and the language model and MusicCoCa on the CPU. The first run exports the decoder with IRON (about 15 seconds) unless a source has it (`magenta-realtime-2-small.amd-npu2`). On a Ryzen AI 9 365 it makes music at about 0.9 times real time (12 seconds in 12 to 13 seconds: the language model 36 ms a frame of 40 ms on the CPU, the decoder beside it on the NPU), at about 2.9 GB.
+On AMD's NPU SpectroStream's decoder runs as the graph of `tools/amd/iron_magenta.py`, and the language model and MusicCoCa on the CPU. The first run exports the decoder with IRON (about 15 seconds) unless a source has it (`magenta-realtime-2-small.amd-npu2`). On a Ryzen AI 9 365 it makes music at about 0.9 times real time (12 seconds in 12 to 13 seconds: the language model 36 ms a frame of 40 ms on the CPU, the decoder beside it on the NPU), at about 2.6 GB (the process 1.9 GB, the NPU 0.65 GB, 8 seconds of music).
 
 ## Sound effects (MOSS-SoundEffect)
 
