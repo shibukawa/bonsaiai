@@ -3,8 +3,11 @@ package syncx
 import (
 	"context"
 	"errors"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestSyncMap(t *testing.T) {
@@ -125,4 +128,53 @@ func TestTurnCancelled(t *testing.T) {
 	if _, err := turn.Lock(ctx, "b", "y", nil); !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v", err)
 	}
+}
+
+func TestTurnLockForTellsTheCaller(t *testing.T) {
+	var turn Turn
+	first := WithCaller(context.Background(), Caller{Who: "bonsaiai-audio (pid 1)"})
+	unlock, err := turn.LockFor(first, "MOSS-SoundEffect-v2.0", "generating a sound effect")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var log syncBuffer
+	got := make(chan error, 1)
+	go func() {
+		u, err := turn.LockFor(WithCaller(context.Background(), Caller{Who: "bonsaiai-audio (pid 2)", Log: &log}), "MOSS-SoundEffect-v2.0", "generating a sound effect")
+		if err == nil {
+			u()
+		}
+		got <- err
+	}()
+	for !strings.Contains(log.String(), "\n") {
+		time.Sleep(time.Millisecond)
+	}
+	unlock()
+	if err := <-got; err != nil {
+		t.Fatal(err)
+	}
+	want := "waiting for MOSS-SoundEffect-v2.0: bonsaiai-audio (pid 1) has been generating a sound effect for 0s\n"
+	if s := log.String(); s != want {
+		t.Fatalf("told %q, want %q", s, want)
+	}
+	// a call with no Caller (in the app's own process) waits too, telling no one
+	unlock, _ = turn.LockFor(context.Background(), "x", "y")
+	unlock()
+}
+
+type syncBuffer struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
 }

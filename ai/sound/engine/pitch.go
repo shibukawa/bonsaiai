@@ -3,7 +3,6 @@ package engine
 import (
 	"context"
 	"io"
-	"sync"
 	"time"
 
 	"github.com/shibukawa/bonsaiai"
@@ -11,6 +10,7 @@ import (
 	"github.com/shibukawa/bonsaiai/ai/sound/internal/bridge"
 	"github.com/shibukawa/bonsaiai/internal/airole"
 	"github.com/shibukawa/bonsaiai/internal/pitch"
+	"github.com/shibukawa/bonsaiai/internal/syncx"
 )
 
 // The pitch's models run as the converted models do (converted.go): the front end (the three
@@ -41,9 +41,9 @@ func loadPitch(ctx context.Context, f airole.Files, e airole.LoadEnv) (io.Closer
 }
 
 // pitchDetector is a pitch model of the engine (sound.PitchDetector's). It runs one request at
-// a time; others wait.
+// a time; others wait, told who is using it (bonsaiaid's clients that share it).
 type pitchDetector struct {
-	mu    sync.Mutex
+	turn  syncx.Turn
 	d     *pitch.Detector
 	dev   *bonsaiai.Device
 	r     route
@@ -61,8 +61,11 @@ func (d *pitchDetector) Where() string {
 }
 
 func (d *pitchDetector) Detect(ctx context.Context, pcm []float32, o sound.PitchOptions) (sound.PitchTrack, error) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
+	unlock, err := d.turn.LockFor(ctx, d.model, "detecting pitches")
+	if err != nil {
+		return sound.PitchTrack{}, err
+	}
+	defer unlock()
 	t0 := time.Now()
 	r, err := d.d.Pitch(ctx, pcm, o.FMin, o.FMax)
 	if err != nil {
@@ -77,8 +80,8 @@ func (d *pitchDetector) Detect(ctx context.Context, pcm []float32, o sound.Pitch
 }
 
 func (d *pitchDetector) Close() error {
-	d.mu.Lock()
-	defer d.mu.Unlock()
+	unlock, _ := d.turn.Lock(context.Background(), "", "closing", nil) // after the call running
+	defer unlock()
 	err := d.d.Close()
 	if d.dev != nil {
 		d.dev.Close()

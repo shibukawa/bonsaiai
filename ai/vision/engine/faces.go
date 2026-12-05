@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"strings"
-	"sync"
 
 	"github.com/shibukawa/bonsaiai/ai/vision"
 	"github.com/shibukawa/bonsaiai/ai/vision/internal/bridge"
@@ -21,6 +20,7 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/llm/iron"
 	"github.com/shibukawa/bonsaiai/internal/milcpu"
 	"github.com/shibukawa/bonsaiai/internal/onnxrt"
+	"github.com/shibukawa/bonsaiai/internal/syncx"
 	"github.com/shibukawa/bonsaiai/internal/vision/face"
 )
 
@@ -227,9 +227,10 @@ func orNone(v string) string {
 	return v
 }
 
-// faceDetector is a face model of the engine (vision.FaceDetector's).
+// faceDetector is a face model of the engine (vision.FaceDetector's). It runs one request at a
+// time; others wait, told who is using it (bonsaiaid's clients that share it).
 type faceDetector struct {
-	mu         sync.Mutex
+	turn       syncx.Turn
 	d          *face.Detector
 	name       string
 	log        io.Writer
@@ -248,15 +249,21 @@ func (d *faceDetector) Where() string {
 }
 
 func (d *faceDetector) Warm(ctx context.Context) error {
-	d.mu.Lock()
-	defer d.mu.Unlock()
+	unlock, err := d.turn.LockFor(ctx, d.name, "compiling its programs")
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	// a bar for each size's program, which Warm loads (their first load compiles them)
 	return d.d.Warm(chain.WithLoadBars(ctx, console.LogOf(ctx, nil)))
 }
 
 func (d *faceDetector) DetectWith(ctx context.Context, img image.Image, o vision.FaceOptions) ([]vision.Face, error) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
+	unlock, err := d.turn.LockFor(ctx, d.name, "detecting faces")
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	if o.Size != [2]int{} && (o.Size[0] <= 0 || o.Size[1] <= 0 || o.Size[0]%32 != 0 || o.Size[1]%32 != 0) {
 		return nil, fmt.Errorf("vision: a face model's size %dx%d is not of multiples of 32", o.Size[0], o.Size[1])
 	}
@@ -293,7 +300,7 @@ func (d *faceDetector) DetectWith(ctx context.Context, img image.Image, o vision
 }
 
 func (d *faceDetector) Close() error {
-	d.mu.Lock()
-	defer d.mu.Unlock()
+	unlock, _ := d.turn.Lock(context.Background(), "", "closing", nil) // after the call running
+	defer unlock()
 	return d.d.Close()
 }

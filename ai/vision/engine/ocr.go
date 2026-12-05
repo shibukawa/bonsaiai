@@ -10,7 +10,6 @@ import (
 	"io"
 	"os"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/shibukawa/bonsaiai"
@@ -19,6 +18,7 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/airole"
 	"github.com/shibukawa/bonsaiai/internal/chat"
 	"github.com/shibukawa/bonsaiai/internal/imagedev"
+	"github.com/shibukawa/bonsaiai/internal/syncx"
 	"github.com/shibukawa/bonsaiai/internal/vision/ocr"
 )
 
@@ -173,9 +173,10 @@ func loadOCR(ctx context.Context, f airole.Files, e airole.LoadEnv) (io.Closer, 
 	return bridge.Wrap["ocr"](t), nil
 }
 
-// textReader is an OCR model of the engine (vision.TextReader's).
+// textReader is an OCR model of the engine (vision.TextReader's). It runs one request at a time;
+// others wait, told who is using it (bonsaiaid's clients that share it).
 type textReader struct {
-	mu            sync.Mutex
+	turn          syncx.Turn
 	r             *ocr.Reader
 	closeDev      func()
 	name          string
@@ -188,8 +189,11 @@ func (t *textReader) Device() string { return t.device }
 func (t *textReader) Where() string  { return t.where }
 
 func (t *textReader) Read(ctx context.Context, img image.Image, o vision.OCROptions) (*vision.Text, error) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
+	unlock, err := t.turn.LockFor(ctx, t.name, "reading text")
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	if s := o.Size; s != [2]int{} && (s[0] <= 0 || s[1] <= 0 || s[0]%32 != 0 || s[1]%32 != 0) {
 		return nil, fmt.Errorf("vision: the detector's size %dx%d is not of multiples of 32", s[0], s[1])
 	}
@@ -216,8 +220,8 @@ func (t *textReader) Read(ctx context.Context, img image.Image, o vision.OCROpti
 }
 
 func (t *textReader) Close() error {
-	t.mu.Lock()
-	defer t.mu.Unlock()
+	unlock, _ := t.turn.Lock(context.Background(), "", "closing", nil) // after the call running
+	defer unlock()
 	err := t.r.Close()
 	t.closeDev()
 	return err
