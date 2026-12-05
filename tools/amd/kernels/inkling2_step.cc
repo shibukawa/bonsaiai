@@ -26,20 +26,23 @@
 //   E2  their down, an expert a column (x: its activations), out its part of the output
 //   R   the router's partial sums: a column the in-features ST_RK c .., a core 32 of the 128
 //       experts, bf16 blocks of 96 in-features; out 32 float32 (two objects)
-//   T   the routing (column 0's last core): the partial sums added, sigmoid, the top ST_TOP of
+//   T   the routing (column 0's core 0): the partial sums added, sigmoid, the top ST_TOP of
 //       sigmoid + bias, their weights over their sum times ST_SCALE; out the next command's
 //       scratchpad words and the weights (moe_route_sigmoid.cc's)
 //
-// A core's object out is ST_YO (8) bf16: a GEMV's out-group 4 of them. The row phases take a
-// core 72 of a row's 2304 channels (the column's 288, the core's at 72 j), every core of 32:
+// A core's object out is ST_YO (8) bf16: a GEMV's out-group 4 of them. The row phases take
+// cores 1..3 of a column 96 of a row's 2304 channels each (the column's 288, core j's at
+// 96 (j - 1)); core 0 (ST_ROWS unset: the routing and, later, the attention) sends zeros in their
+// place, so that a row phase's out is a wide row: a column's 384, its first 96 the zeros:
 //
 //   CV  a short convolution of the token (iron_inkling2_ops's ConvStep): x the sum of its rows
 //       (kbs of them), the taps by lag, the T - 1 rows before (nprev of them the positions
-//       before 0 < P), flag RES a residual added; out y, then x (the cache's row P)
+//       before 0 < P), flag RES a residual added; out y, then x (the cache's row P), 12 objects
+//       each
 //   AR1 an attention residual's partial sums over the core's channels: each state's squares,
 //       each query's dot with each state (states: kbs block states and x; groups queries)
 //   AR2 the partial sums added: the states' RMS, the softmax of the queries' scaled dots, the
-//       outputs' channels (out n x 9 objects); flag NORM: then each output's partial squares
+//       outputs' channels (out n x 12 objects); flag NORM: then each output's partial squares
 //   AR3 RMSNorm of AR2's outputs times the weights' rows (flag NORM's)
 //===----------------------------------------------------------------------===//
 
@@ -93,9 +96,10 @@ constexpr int ST_PROG = 2048;  // T: the program's place in x's object (after th
 constexpr int ST_YO = 8;       // a core's object out (bf16)
 constexpr int ST_D = 2304;     // a row's channels
 constexpr int ST_CW = 288;     // a column's
-constexpr int ST_CS = 72;      // a core's
+constexpr int ST_CS = 96;      // a row core's (cores 1..3)
 constexpr int ST_PART = 160;   // AR: a core's partial sums (bf16 places: 80 float32, lanes by state)
 constexpr int ST_CORES = 4;
+constexpr int ROW_OBJ = ST_CS / ST_YO; // a row's objects out of a row core
 #ifndef ST_TAPS
 #define ST_TAPS 4
 #endif
@@ -116,7 +120,7 @@ struct state_t {
   alignas(64) int32_t words[ST_SLOTS];
   alignas(64) bf wout[32];
   alignas(64) bf yb[MT];              // an out-group's 32 out (its 4 objects)
-  alignas(64) bf row[4 * ST_CS];      // a row phase's out (up to 4 rows of the core's 72)
+  alignas(64) bf row[4 * ST_CS];      // a row phase's out (up to 4 rows of the core's 96)
   alignas(64) bf row2[ST_CS];         // CV: x (the cache's row)
   alignas(64) float part[80];         // AR: partial sums (the states' squares, then each query's dots)
 };
@@ -282,9 +286,10 @@ ST_COLD void route(const float *logits, const int32_t *program, state_t *st) {
 }
 #endif
 
-// --- the row phases: a core's 72 channels (at 72 j of the column's 288 in x's object's rows) ---
+#ifdef ST_ROWS
+// --- the row phases: core j's 96 channels (at 96 (j - 1) of the column's 288 in x's rows) -------
 
-inline const bf *mine(const bf *rows, int r, const int32_t *cnt) { return rows + r * ST_CW + ST_CS * cnt[7]; }
+inline const bf *mine(const bf *rows, int r, const int32_t *cnt) { return rows + r * ST_CW + ST_CS * (cnt[7] - 1); }
 
 // CV: x's object [x rows (kbs) | taps (ST_TAPS) | the rows before (ST_TAPS - 1) | residual]
 ST_COLD void row_cv(const bf *x, state_t *st, const int32_t *cnt) {
@@ -312,7 +317,7 @@ ST_COLD void row_cv(const bf *x, state_t *st, const int32_t *cnt) {
   }
 }
 
-inline float dot72(const bf *a, const bf *b) {
+inline float dotcs(const bf *a, const bf *b) {
   aie::accum<accfloat, 8> acc = aie::zeros<accfloat, 8>();
   for (int c = 0; c < ST_CS; c += 8)
     acc = aie::mac(acc, aie::load_v<8>(a + c), aie::load_v<8>(b + c));
@@ -326,9 +331,9 @@ ST_COLD void row_ar1(const bf *x, state_t *st, const int32_t *cnt) {
   for (int i = 0; i < 80; i += 16)
     aie::store_v(st->part + i, aie::zeros<float, 16>());
   for (int i = 0; i < k; i++) {
-    st->part[i] = dot72(mine(x, i, cnt), mine(x, i, cnt));
+    st->part[i] = dotcs(mine(x, i, cnt), mine(x, i, cnt));
     for (int j = 0; j < n; j++)
-      st->part[16 + 16 * j + i] = dot72(mine(x, k + j, cnt), mine(x, i, cnt));
+      st->part[16 + 16 * j + i] = dotcs(mine(x, k + j, cnt), mine(x, i, cnt));
   }
 }
 
@@ -388,6 +393,7 @@ ST_COLD void row_ar3(const bf *x, state_t *st, const int32_t *cnt) {
     }
   }
 }
+#endif // ST_ROWS
 } // namespace
 
 extern "C" {
@@ -418,7 +424,10 @@ ST_COLD void ST_FN(st_plan)(int32_t *cnt, int32_t ph, int32_t k0, int32_t k1, in
   } else if (kind >= K_CV) { // a row phase: no weights; begin makes the out
     cnt[1] = 1;
     cnt[2] = 0;
-    cnt[3] = kind == K_CV ? 18 : kind == K_AR1 ? 20 : kind == K_AR2 ? 9 * groups + ((flags & F_NORM) ? 1 : 0) : 9 * groups;
+    cnt[3] = kind == K_CV ? 2 * ROW_OBJ
+           : kind == K_AR1 ? 20
+           : kind == K_AR2 ? ROW_OBJ * groups + ((flags & F_NORM) ? 1 : 0)
+                           : ROW_OBJ * groups;
   }
 }
 
@@ -435,6 +444,7 @@ ST_COLD void ST_FN(st_begin)(bf *x, float *state, const int32_t *cnt) {
       }
     quant_x(x, st, k);
   }
+#ifdef ST_ROWS
   else if (kind == K_CV) {
     row_cv(x, st, cnt);
   } else if (kind == K_AR1) {
@@ -444,6 +454,7 @@ ST_COLD void ST_FN(st_begin)(bf *x, float *state, const int32_t *cnt) {
   } else if (kind == K_AR3) {
     row_ar3(x, st, cnt);
   }
+#endif
 #ifdef ST_ROUTE
   else if (kind == K_T) { // the 8 columns' partial sums ([column][core][32 float32]) added, routed
     alignas(64) static float logit[ST_EXPERTS];
@@ -488,19 +499,19 @@ ST_COLD void ST_FN(st_emit)(float *state, const bf *x, const int32_t *cnt, int32
     aie::store_v(reinterpret_cast<float *>(y), aie::load_v<4>(st->acc + 4 * q));
     return;
   }
-  if (kind == K_CV) {
-    aie::store_v(y, aie::load_v<8>(q < 9 ? st->row + 8 * q : st->row2 + 8 * (q - 9)));
-    return;
-  }
-  if (kind == K_AR1) {
-    aie::store_v(reinterpret_cast<float *>(y), aie::load_v<4>(st->part + 4 * q));
-    return;
-  }
-  if (kind == K_AR2 || kind == K_AR3) {
-    if (q < 9 * cnt[12])
+  if (kind >= K_CV) {
+#ifdef ST_ROWS
+    if (kind == K_CV)
+      aie::store_v(y, aie::load_v<8>(q < ROW_OBJ ? st->row + 8 * q : st->row2 + 8 * (q - ROW_OBJ)));
+    else if (kind == K_AR1)
+      aie::store_v(reinterpret_cast<float *>(y), aie::load_v<4>(st->part + 4 * q));
+    else if (q < ROW_OBJ * cnt[12])
       aie::store_v(y, aie::load_v<8>(st->row + 8 * q));
     else // AR2 with NORM: the outputs' squares
       aie::store_v(reinterpret_cast<float *>(y), aie::load_v<4>(st->part));
+#else
+    aie::store_v(y, aie::zeros<bf, 8>()); // core 0: zeros in the wide row's place (and the sums')
+#endif
     return;
   }
   if (q == 0) { // the out-group's 32, then its objects

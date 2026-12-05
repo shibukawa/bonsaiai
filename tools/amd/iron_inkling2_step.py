@@ -39,7 +39,23 @@ KQ = KT // 2
 SLOTS = 10  # phases a step at most
 ZSLOTS = 4  # caches a step writes at per-call places (InOut): a CV phase's
 YO = 8  # a core's object out (bf16)
-D, CW, CS = 2304, 288, 72  # a row's channels, a column's, a core's (the row phases)
+D, CW, CS = 2304, 288, 96  # a row's channels, a column's, a row core's (cores 1..3)
+# a row phase's out is a wide row: a column's 384 channels, core 0's 96 zeros then cores 1..3's
+WC, WD = CORES * CS, COLS * CORES * CS
+ROW_OBJ = CS // YO
+
+
+def widen(rows) -> np.ndarray:
+    """Rows of 2304 channels in the wide layout (the zeros of a column's core 0 first)."""
+    r = np.asarray(rows).reshape(-1, COLS, CW)
+    w = np.zeros((r.shape[0], COLS, WC), r.dtype)
+    w[:, :, CS:] = r
+    return w.reshape(np.asarray(rows).shape[:-1] + (WD,))
+
+
+def narrow(rows) -> np.ndarray:
+    r = np.asarray(rows).reshape(-1, COLS, WC)[:, :, CS:]
+    return r.reshape(np.asarray(rows).shape[:-1] + (D,))
 PART = 160  # AR1: a core's partial sums (bf16 places: 80 float32)
 TAPS = 4
 RKT, RK = 96, 288  # R: in-features a block, a column's
@@ -259,11 +275,12 @@ def step_operator(gcap: float = 4.0, ucap: float = 25.0, scale: float = 8.0, eps
     def kernels(col: int, core: int):
         kdir = Path(config.aie_kernels_dir())
         here = Path(__file__).resolve().parent / "kernels"
+        # core 0: the routing (column 0's); cores 1..3: the row phases
         route = (col, core) == (0, 0)
-        tag = "route" if route else "base"
+        tag = "route" if route else "head" if core == 0 else "rows"
         flags = [f"-DST_KT={KT}", f"-DST_GCAP={float(gcap)!r}f", f"-DST_UCAP={float(ucap)!r}f",
                  f"-DST_SCALE={float(scale)!r}f", f"-DST_EPS={float(eps)!r}f", f"-DST_TAG={tag}"] + \
-            (["-DST_ROUTE=1"] if route else [])
+            (["-DST_ROUTE=1"] if route else []) + (["-DST_ROWS=1"] if core else [])
         common = dict(source_file=str(here / "inkling2_step.cc"), include_dirs=[str(kdir), config.cxx_header_path()],
                       compile_flags=flags, object_file_name=f"inkling2_step_{tag}_{abs(hash((gcap, ucap, scale, eps))) % 10**8}.o")
         f = lambda name, args: ExternalFunction(f"{tag}_{name}", arg_types=args, **common)  # noqa: E731
@@ -288,6 +305,8 @@ def step_operator(gcap: float = 4.0, ucap: float = 25.0, scale: float = 8.0, eps
             P(f"{nm}{i}", default=16)
         for nm in ("sa", "sb", "sc", "sd"):  # an input from this step's out: 2 j (Y<j>), 2 j + 1 (YB<j>)
             P(f"{nm}{i}", default=-1)
+        for nm in ("wa", "wb", "wc", "wd"):  # an input of wide rows (a row phase's out)
+            P(f"{nm}{i}", default=0)
         P(f"z{i}", default=0)  # CV: the cache slot
     for k in range(ZSLOTS):
         P(f"zr{k}", default=16)
@@ -415,9 +434,24 @@ def step_operator(gcap: float = 4.0, ucap: float = 25.0, scale: float = 8.0, eps
                        managed=False)
 
     def drain_row(Y, c, base, offset=None):
-        """A row phase's 9 objects into the row's channels: column c's 288, its core j's 72 at 72 j."""
-        return Y.drain(TAP((size(Y),), base + c * CW, [CS // YO, CORES, YO], [YO, CS, 1]), lane=c, wait=True,
+        """A row phase's 12 objects into a wide row: column c's 384, its core j's 96 at 96 j."""
+        return Y.drain(TAP((size(Y),), base + c * WC, [ROW_OBJ, CORES, YO], [YO, CS, 1]), lane=c, wait=True,
                        offset_parameter=offset, managed=False)
+
+    def rowfill(op, i, x, c, n, at=0):
+        """Column c's 288 channels of n rows from row at of input x (wide rows or 2304 a row)."""
+        if getattr(op, f"w{x}{i}"):
+            fill(op, i, x, c, at * WD + c * WC + CS, [n, CW], [WD, 1])
+        else:
+            fill(op, i, x, c, at * D + c * CW, [n, CW], [D, 1])
+
+    def whole(op, i, x, c, k):
+        """A GEMV's x: k values (a wide row's 2304 channels when x is wide)."""
+        if getattr(op, f"w{x}{i}"):
+            assert k == D
+            fill(op, i, x, c, CS, [COLS, CW], [WC, 1])
+        else:
+            fill(op, i, x, c, 0, [k], [1])
 
     def sequence(self, rt):
         for i, w in enumerate(self.kinds):
@@ -433,7 +467,7 @@ def step_operator(gcap: float = 4.0, ucap: float = 25.0, scale: float = 8.0, eps
                 run = groups * CORES * kbs
                 ds = [drain_gemv(Y, c, c * N // COLS, groups) for c in range(COLS)]
                 for c in range(COLS):
-                    fill(self, i, "a", c, 0, [k], [1])
+                    whole(self, i, "a", c, k)
                     used = k
                     if flags & F_GATED:
                         fill(self, i, "b", c, 0, [k], [1])
@@ -449,7 +483,7 @@ def step_operator(gcap: float = 4.0, ucap: float = 25.0, scale: float = 8.0, eps
                 kin = kbs * (KQ if flags & F_Q8 else KT)
                 for c in range(COLS):
                     if gu:
-                        fill(self, i, "a", c, 0, [kin], [1])
+                        whole(self, i, "a", c, kin)
                         fill(self, i, "b", c, 0, [WV], [1])
                         pad(self, i, c, kin + WV)
                     else:
@@ -463,7 +497,7 @@ def step_operator(gcap: float = 4.0, ucap: float = 25.0, scale: float = 8.0, eps
                 ds = [Y.drain(TAP((size(Y),), c * 2 * CORES * MT, [8, CORES, YO], [YO, 2 * MT, 1]), lane=c, wait=True,
                               managed=False) for c in range(COLS)]
                 for c in range(COLS):
-                    fill(self, i, "a", c, 0, [COLS * RK], [1])
+                    whole(self, i, "a", c, COLS * RK)
                     pad(self, i, c, COLS * RK)
                 for c in range(COLS):
                     run = CORES * (RK // RKT)
@@ -483,18 +517,17 @@ def step_operator(gcap: float = 4.0, ucap: float = 25.0, scale: float = 8.0, eps
             elif kind == K_CV:
                 Z = getattr(self, f"Z{getattr(self, f'z{i}')}")
                 zk = getattr(self, f"z{i}")
-                C = D
                 ds = [drain_row(Y, c, 0) for c in range(COLS)]
                 ds += [drain_row(Z, c, 0, value(self, f"zat{zk}")) for c in range(COLS)]
                 for c in range(COLS):
-                    fill(self, i, "a", c, c * CW, [kbs, CW], [C, 1])
-                    fill(self, i, "b", c, c * CW, [TAPS, CW], [C, 1])
-                    lane_a, _ = source(self, i, "a")
-                    lane_a.fill(TAP((size(Z),), c * CW, [TAPS - 1, CW], [C, 1]), lane=c, source=Z,
+                    rowfill(self, i, "a", c, kbs)
+                    rowfill(self, i, "b", c, TAPS)
+                    lane_a, _ = source(self, i, "a")  # the cache: wide rows
+                    lane_a.fill(TAP((size(Z),), c * WC + CS, [TAPS - 1, CW], [WD, 1]), lane=c, source=Z,
                                 offset_parameter=value(self, f"zfirst{zk}"), managed=False)
                     used = (kbs + TAPS + TAPS - 1) * CW
                     if flags & F_RES:
-                        fill(self, i, "c", c, c * CW, [CW], [1])
+                        rowfill(self, i, "c", c, 1)
                         used += CW
                     pad(self, i, c, used)
             elif kind == K_AR1:
@@ -503,14 +536,14 @@ def step_operator(gcap: float = 4.0, ucap: float = 25.0, scale: float = 8.0, eps
                 for c in range(COLS):
                     used = 0
                     if kbs:
-                        fill(self, i, "a", c, c * CW, [kbs, CW], [D, 1])
+                        rowfill(self, i, "a", c, kbs)
                         used += kbs * CW
-                    fill(self, i, "b", c, c * CW, [CW], [1])
-                    fill(self, i, "c", c, c * CW, [groups, CW], [D, 1])
+                    rowfill(self, i, "b", c, 1)
+                    rowfill(self, i, "c", c, groups)
                     pad(self, i, c, used + (1 + groups) * CW)
             elif kind == K_AR2:
                 for qi in range(groups):
-                    ds += [drain_row(Y, c, qi * D) for c in range(COLS)]
+                    ds += [drain_row(Y, c, qi * WD) for c in range(COLS)]
                 if flags & F_NORM:
                     ds += [YB.drain(TAP((size(YB),), c * CORES * YO, [CORES * YO], [1]), lane=c, wait=True, managed=False)
                            for c in range(COLS)]
@@ -518,16 +551,16 @@ def step_operator(gcap: float = 4.0, ucap: float = 25.0, scale: float = 8.0, eps
                 for c in range(COLS):
                     fill(self, i, "a", c, 0, [COLS * CORES * PART], [1])
                     if kbs:
-                        fill(self, i, "b", c, c * CW, [kbs, CW], [D, 1])
-                    fill(self, i, "c", c, c * CW, [CW], [1])
+                        rowfill(self, i, "b", c, kbs)
+                    rowfill(self, i, "c", c, 1)
                     pad(self, i, c, COLS * CORES * PART + (kbs + 1) * CW)
             elif kind == K_AR3:
                 for qi in range(groups):
-                    ds += [drain_row(Y, c, qi * D) for c in range(COLS)]
+                    ds += [drain_row(Y, c, qi * WD) for c in range(COLS)]
                 for c in range(COLS):
                     fill(self, i, "a", c, 0, [COLS * CORES * YO], [1])
-                    fill(self, i, "b", c, c * CW, [groups, CW], [D, 1])
-                    fill(self, i, "c", c, c * CW, [groups, CW], [D, 1])
+                    rowfill(self, i, "b", c, groups)
+                    rowfill(self, i, "c", c, groups)
                     pad(self, i, c, COLS * CORES * YO + 2 * groups * CW)
             for d_ in ds:
                 d_.await_()
@@ -572,6 +605,8 @@ class Caller:
             kw[f"ybn{i}"] = p.get("ybn", 16)
             for nm in ("sa", "sb", "sc", "sd"):
                 kw[f"{nm}{i}"] = p.get(nm, -1)
+            for x in "abcd":
+                kw[f"w{x}{i}"] = int(x in p.get("wide", ""))
             kw[f"z{i}"] = p.get("z", 0)
         zs = list(z) + [self.dz] * (ZSLOTS - len(z))
         args += zs
@@ -647,7 +682,7 @@ def _check(a) -> int:
 
     class Graph(iron.Graph):
         def __init__(self):
-            self.cache = iron.state((16, d))
+            self.cache = iron.state((16, WD))
 
         def body(self, x, *, x0: Scratchpad[np.int32], x1: Scratchpad[np.int32], x2: Scratchpad[np.int32],
                  x3: Scratchpad[np.int32], x4: Scratchpad[np.int32], x5: Scratchpad[np.int32],
@@ -659,8 +694,8 @@ def _check(a) -> int:
                        dict(d=(K_T, 0, 0, 0), XB=Prog, sa=2 * 1),
                        # the attention residual over 4 block states and x, 3 queries, normed
                        dict(d=(K_AR1, 0, 3, 4), XA=Blocks, XB=x, XC=Qs, yn=COLS * CORES * PART),
-                       dict(d=(K_AR2, F_NORM, 3, 4), XB=Blocks, XC=x, sa=2 * 3, yn=3 * d, ybn=COLS * CORES * YO),
-                       dict(d=(K_AR3, F_NORM, 3, 0), XC=Wns, sa=2 * 4 + 1, sb=2 * 4, yn=3 * d)]
+                       dict(d=(K_AR2, F_NORM, 3, 4), XB=Blocks, XC=x, sa=2 * 3, yn=3 * WD, ybn=COLS * CORES * YO),
+                       dict(d=(K_AR3, F_NORM, 3, 0), XC=Wns, sa=2 * 4 + 1, sb=2 * 4, wide="b", yn=3 * WD)]
             r1 = call(ph1[:N1])
             ev = {**{f"e{c}": ids[c] * gub for c in range(COLS)}, **{f"d{c}": ids[c] * dnb for c in range(COLS)}}
             if N2 == 0:
@@ -668,9 +703,9 @@ def _check(a) -> int:
             ph2 = [dict(d=(K_E1, F_Q8 if q8 else 0, I // MT // CORES, kbs_e), W=Wg, XA=x, XB=r1["rwo"], yn=TOP * I),
                        dict(d=(K_E2, F_Q8 if q8 else 0, d // MT // CORES, kbs_d), W=Wd, sa=0, yn=TOP * d),
                        # the experts' parts summed, convolved over the cache, plus x as the residual
-                       dict(d=(K_CV, F_RES, 0, TOP), XB=Taps, XC=x, sa=2 * 1, yn=d, z=0)]
+                       dict(d=(K_CV, F_RES, 0, TOP), XB=Taps, XC=x, sa=2 * 1, yn=WD, z=0)]
             r2 = call(ph2[:N2],
-                      {**ev, "zat0": p * d, "zfirst0": iron.clamp(p * d - 3 * d, lo=0),
+                      {**ev, "zat0": p * WD, "zfirst0": iron.clamp(p * WD - 3 * WD, lo=0),
                                                               "nprev": iron.clamp(p, hi=3)}, z=[self.cache])
             return pick_out(r1, r2)
 
@@ -702,7 +737,8 @@ def _check(a) -> int:
             win = f32(cache_v[pos - 3 : pos])
             conv = sum(np.concatenate([win, xsum[None]])[TAPS - 1 - k] * f32(taps_v)[k] for k in range(TAPS)) + xs
             rp = np.stack([rw[:, c * RK:(c + 1) * RK] @ xs[c * RK:(c + 1) * RK] for c in range(COLS)]).astype(np.float32)
-            return pick_out(None, None, (bf(yqp), img, bf(wv), act, parts, bf(ar), bf(conv), rp.reshape(-1).view(bfloat16)))
+            return pick_out(None, None, (bf(yqp), img, bf(wv), act, parts, widen(bf(ar)), widen(bf(conv)),
+                                         rp.reshape(-1).view(bfloat16)))
 
     gr = Graph()
     cg = gr.compile(x=(d,))
@@ -715,7 +751,7 @@ def _check(a) -> int:
     cb = m["graph"]["buffers"]["cache"]
     with open(a.out / m["banks"]["scratch"]["image"], "r+b") as fh:
         fh.seek(cb["offset"])
-        fh.write(cache_v.tobytes())
+        fh.write(widen(cache_v).tobytes())
     print(f"{a.out}: InkStep on layer {l}, experts {picks}")
     return 0
 
