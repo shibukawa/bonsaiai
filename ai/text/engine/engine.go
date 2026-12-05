@@ -39,9 +39,9 @@ func init() {
 	for name, r := range bridge.Roles {
 		switch name {
 		case "chat", "translate":
-			r.Prepare, r.FetchInputs = prepareEngine, fetchWeights
+			r.Prepare, r.FetchInputs, r.Usable = prepareEngine, fetchWeights, chat.CurrentRecipe
 		case "embed":
-			r.Prepare, r.FetchInputs = prepareEmbed, fetchWeights
+			r.Prepare, r.FetchInputs, r.Usable = prepareEmbed, fetchWeights, chat.CurrentRecipe
 		case "decide":
 			r.Prepare = prepareDecide
 		}
@@ -341,6 +341,7 @@ func prepareEngine(e airole.PrepareEnv) (f airole.Files, err error) {
 		f.Set("audio", ps["audio"]...)
 		f.SetValue("name", e.Base.Name)
 		f.SetValue("backend", e.NPU.Device)
+		f.SetValue(chat.ValueGiven, "true") // not of the recipe: chat.CurrentRecipe leaves them
 		return f, nil
 	}
 	if e.NPU.AMD() {
@@ -360,7 +361,10 @@ func prepareEngine(e airole.PrepareEnv) (f airole.Files, err error) {
 	if err != nil {
 		return f, fmt.Errorf("tier %q: %w", m.Run.Tier, err)
 	}
-	draft, err := intSetting(set, "draft", 8)
+	// the tokens a call of the program that generates, for checking drafts: the command's or the
+	// definitions', else the model's recipe for this NPU (Gemma 4 E2B on the Hexagon NPU: 1, its
+	// drafts rarely right and a call of 8 tokens 1.7 times one of 1), else 8
+	draft, err := intSetting(set, "draft", chat.RecipeInt(e.Base.Name, m.Source(), e.NPU.Format, "draft", 8))
 	if err != nil {
 		return f, err
 	}
@@ -391,6 +395,7 @@ func prepareEngine(e airole.PrepareEnv) (f airole.Files, err error) {
 	}
 	f.SetValue("name", cmp.Or(c.Name, e.Base.Name))
 	f.SetValue("backend", c.Backend)
+	f.SetValue("recipe", chat.RecipeFingerprint(cmp.Or(c.Name, e.Base.Name), c.Backend)) // chat.CurrentRecipe
 	if c.Rotated {
 		f.SetValue("rotated", "true")
 	}

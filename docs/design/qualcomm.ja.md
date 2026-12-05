@@ -58,8 +58,9 @@ Snapdragon の NPU で動かすために調べて分かったことの入口。�
 - gpt-oss-20b の残差は 41540 に達する (プロンプトの最初のトークンで、層 6 の専門家の出力)。そのとき HTP の fp16 の演算が 2 つ壊れる。部品ごとに CPU のインタプリタと比べて見つけた (`TestPartsAgainstCPU`: `BONSAIAI_TEST_QNN_PARTS_OUTLIER`、`_QK`、`_CAUSAL`、中の値は `_EXTRA`):
   - ノルムの前の x / (max|x| + c): HTP は 128 行を逆数で割り、1/41536 は fp16 の正規数を下回って行が NaN になった (約 2 万から。1 トークンのプログラムの 1 行は保った)。x · rsqrt(d) · rsqrt(d) に下ろす
   - 注意の -1e4 でマスクしたスコアの exp: q と k が大きいと (広がり 4 と 20) Inf になり、l と o が NaN。exp(max(x, -64)) に下ろす (fp16 では同じ)
-  - どちらも gpt-oss だけ (`qnnlower.RootDivide`。プログラムの metadata、metadata のない注意と mass のプログラムは説明の先頭のモデル名で判定)。ほかのモデルのコンパイル済みのプログラムは変わらない。コンパイルキャッシュの鍵に入る (`rootdivide`)
+  - 前者は gpt-oss だけ (`qnnlower.RootDivide`)、後者は gpt-oss と Gemma 4 (`qnnlower.ExpFloor`、下)。プログラムの metadata、metadata のない注意と mass のプログラムは説明の先頭のモデル名で判定する。ほかのモデルのコンパイル済みのプログラムは変わらない。コンパイルキャッシュの鍵に入る (gpt-oss は `rootdivide`、`ExpFloor` だけのものは `expfloor`)
   - 直す前は、プロンプトを 1 回で読むと NaN がキャッシュに入り、答えは同じトークンの繰り返しだった。1 トークンずつのプログラムは正しかった (「The capital of Japan is」→「 Tokyo.」)
+- HTP の `exp` は、入力がおよそ -1e4 以下で 0 でなく NaN か Inf を返す (2026-12-04: 同じスコアでマスクを -5000 にすると正しく、-9900、-10030、-12000 は NaN。単調でもない)。マスクの -1e4 から行の最大を引くとそこに入る。Gemma 4 は注意のスコアを縮めない (q と k を norm する) ので、合成の小さなモデルでも塊の 2 つ目のキーの位置で l と o が NaN になり、答えに広がった (`internal/llm/gemma4` の `TestQNNPaged`、プログラムの出力ごとの比較は `qnnlower` の `TestPartsAgainstCPU`、実行の入力を `BONSAIAI_TEST_QNN_PARTS_INPUTS` で与える)。exp(max(x, -64)) を Gemma 4 にも (`qnnlower.ExpFloor`)。直した後、合成のモデルは CPU と次のトークンが全部一致し、ロジットの相対誤差は最大 0.026
 
 ## 4. 速い演算、遅い演算
 
@@ -210,7 +211,7 @@ Snapdragon の NPU で動かすために調べて分かったことの入口。�
 | `BONSAIAI_PROFILE=1` | decode の 1 歩の内訳 (Mac と同じ物差し) |
 | `qnnlower.CutOps`、`TestCutTimes` | プログラムを N 個の演算で切った時間 (演算ごとのプロファイルの代わり) |
 | `internal/qnn` のテスト (`BONSAIAI_TEST_NPU=1`) | `TestWeightBandwidth`、`TestQuantBandwidth`、`TestQuantVariants` (`QV_ROWS`、`QV_OPT`、`QV_PERF`、`QV_ONLY`)、`TestA16Weights`、`TestMLPPaths`、`TestAttentionParts`、`TestElementwiseShapes`、`TestShared`、`TestMatMulHNRD`、`TestLinearForms` (`QV_FORMS`: 行の多い線形層の fp16、int8、A8W8)、`TestBroadcastMul`、`TestShareWeights`、`TestLoadProfile` (`BONSAIAI_TEST_QNN_BIN`) |
-| `internal/qnn/qnnlower` のテスト | `TestA16KL`、`TestQuantKL` (HTP の fp16 に対する KL)、`TestGatedMLPSame`、`TestAttentionSpeed`、`TestOpList` |
+| `internal/qnn/qnnlower` のテスト | `TestA16KL`、`TestQuantKL` (HTP の fp16 に対する KL)、`TestChainKL` (bonsaiai-chat が作ったプログラムで HTP の CPU のインタプリタに対する KL。`BONSAIAI_TEST_QNN_MANIFEST`: 1 つのグラフに入らないモデル)、`TestPartsAgainstCPU` (部品の出力ごと。`_EXTRA` で中の値、`_INPUTS` で実行の入力)、`TestGatedMLPSame`、`TestAttentionSpeed`、`TestOpList` |
 | `internal/qnn/qnnlower` の画像のモデルのテスト | `TestImageOps`、`TestProgramParts` (`BONSAIAI_TEST_QNN_PARTS`: 任意のプログラムを HTP で回し CPU のインタプリタと比べ、時間も)、`TestGeluSpeed`、`TestImageAttention`、`TestImageHeads`、`TestLayerNormRange`、`TestLoadBinaryTime`、`TestImageRulesLeaveOthers` |
 
 ## 9. 今の数字 (LFM3-1.7B、2026-12-02)
@@ -225,6 +226,46 @@ Snapdragon の NPU で動かすために調べて分かったことの入口。�
 int8 の重みと 16 ビットの活性化、`paged.Single`、最適化 3、ポーリング。
 
 LFM2-8B-A1B (混合専門家、専門家は CPU: [moe.md](moe.ja.md)): 短い答え 42.7〜48.1 トークン/秒、5753 トークンのプロンプトを 17.5〜17.9 秒で読んだ後 32.7〜35.3、部品は int8 と 16 ビットの活性化 (2026-12-03)。
+
+Gemma 4 E2B と PLaMo 3 Translate 0.8B (2026-12-04。パッケージはまだなく、初回に変換、較正、コンパイルをする)。ほかの NPU の記録 (M1: Core AI、Ryzen AI: IRON の q4) と並べる:
+
+| | Snapdragon X2 Plus | M1 | Ryzen AI |
+|---|---|---|---|
+| Gemma 4 E2B、答え | **31.0 トークン/秒** (fp16 で下書きあり 10.5、なし 13.8、int8 で下書きあり 20.7) | 24.0〜24.5 | 9.3〜9.7 |
+| Gemma 4 E2B、3.5〜5.9K トークンのプロンプトの後 | 26.3〜29.9 トークン/秒 | | |
+| Gemma 4 E2B、プロンプト | 4054 トークンを 3.2 秒 (先読みの前は 5923 を 6.9 秒) | 4249 を 2.4〜2.7 秒 | 4K を 7.8 秒 |
+| PLaMo 3 Translate 0.8B | **57〜66 トークン/秒** (fp16 で下書きあり 25〜32、なし 41.6) | 38〜44 | 約 22 |
+| PLaMo 3 Translate 2B | **24.4 トークン/秒** (fp16 は下) | 19.0 | |
+| PLaMo 3 Translate 8B | **5.9 トークン/秒**、279 トークンのプロンプトに 6.2 秒 (1 回 8 トークンのプログラム 1 つ。1 トークンなら 7.6〜8.1 トークン/秒と 35 秒) | M3 10〜11、M2 9〜10 | |
+
+どちらも int8 の重みと 16 ビットの活性化 (整数の経路、model-recipes.yaml の `qualcomm.convert`) で、下書きなし (`draft: 1`。コマンドと定義が言わないとき `ai/text/engine` が読む):
+
+- int8: Gemma 4 E2B の部品は 1 トークン 55 → 25 ms、出力層 (fp16 で 805 MB) は 12.5 → 4.4 ms。fp16 のプログラムに対する KL (`TestChainKL` に `BONSAIAI_TEST_QNN_REF_MANIFEST`、README の 64 トークン): Gemma 4 E2B 0.049 (中央値 0.018、p95 0.21、top-1 89 %。Apple の lut6 は CPU の確かめで 0.25、AMD の q4 は 0.15)、PLaMo 3 Translate 0.8B 0.0175 (top-1 94 %)、GPL-3 で 0.0098 (98 %)。較正は Gemma 4 E2B の線形層 277 個で CPU 12 分
+- PLaMo 3 Translate 2B と 8B (2026-12-05)。0.8B と同じく int8 で下書きなし。2B: fp16 のプログラムに対する KL は README で 0.0108 (top-1 96 %)、GPL-3 で 0.0071 (99 %)。fp16 ではプログラムのコンパイルに 30 分かかり、最初の呼び出しでエンジンが終わった (`0xc00000aa`)。int8 ならそれはない。8B: 線形層 225 個の較正に CPU で 1 時間 7 分。プログラムは 1 つ (models.yaml の `prefill: off` のとおり、どの NPU でも): 128 トークンのプロンプトのプログラムは整数の経路でコンパイルできない (4096 × 4096 の線形層は 1 回 16 行から TCM が 9 MiB 要り、VTCM は 8。"q::Reshape not sufficiently tiled to fit in TCM"。出力で分けても同じ。1 回 12 行以下ならコンパイルできる)。fp16 の活性化ならコンパイルできる (最初の部品で 128 トークン 225 ms) が、1 トークンのプログラムの横に読み込めない (`QnnContext_createFromBinary` の MEM_ALLOC: HTP はプログラムごとに 8 GB の重みを持つ)。そこで 1 つのプログラムがプロンプトを 1 回 8 トークンずつ読む (`draft: 8`。下書きはほとんど当たらない: 559 中 14): 279 トークンのプロンプトが 35.0 → 6.2 秒、答えは 7.6 → 5.9 トークン/秒、翻訳全体 (279 トークンを入れて 276 出す) は 71 → 53 秒。1 回 12 トークンはコンパイルできたが答えが乱れた: 4 つの kv ヘッドの 12 行で、HTP がキーのヘッドの norm、半分の入れ替え、RoPE をまとめたところを誤った (1 行が NaN。その値を出力にすると正しい: `TestPartsAgainstCPU` の `_EXTRA`)。16 からは整数の経路でコンパイルできない。fp16 に対する KL は測っていない (16 GB の fp16 のプログラムが要る)。行ごとの int8 は、Mac が動かす 4 ビットの表より細かい
+- 下書きなし: 下書きを使うモデルは、ステップにも 1 回 8 トークンのプログラムしか持たず、HTP ではそれが 1 トークンのものより重い (Gemma 4 E2B: fp16 で 81 対 61 ms、int8 で 50 対 29 ms。LFM3 の整数の経路では 8 行も 1 行も同じ)。プロンプトから引く下書きは、Gemma 4 E2B の物語で 1157 中 64、PLaMo の翻訳で 14 中 0 しか当たらなかった。AMD の、元が取れる下書きだけ確かめる方針 (`draftPolicy`) はここでは効かない: 1 トークンのプログラムがないので、下書きを確かめないステップも 8 トークンのプログラムで走る。PLaMo 3 Translate の 2B と 8B も `draft: 1`。形式はここで動かすまで既定のまま
+- プロンプトの行を NPU の先に (`chat.Engine.lookAhead`): Gemma 4 の行 (int8 の層ごとの表と bf16 の埋め込み) をプロンプトの呼び出しの間に引いていて、2.07 秒のうち 0.59 秒 NPU を待たせていた (bonsaiaid のエンジンの CPU プロファイル、`BONSAIAI_DEV=engine.pprof=FILE`)。NPU が塊を読む間に、別の goroutine が次のトークンの行を引く: 残り 0.05 秒
+- Gemma 4 は `qnnlower.ExpFloor` (3 節) が要った。それまでは注意が NaN を出した。同じ fp16 のプログラムで HTP の CPU のインタプリタに対する KL: Gemma 4 E2B 0.0003 (top-1 46/48)、PLaMo 3 Translate 0.8B 0.0001 (64/64)。1 つのグラフ (`TestModel`) では Gemma 4 E2B の 35 層が finalize できない (`MEM_ALLOC`)。2 GiB の部品ならできる。先頭の層だけの 1 つのグラフでは、ロジットが CPU と 7〜80 % ずれた (次のトークンは同じ)。bonsaiai-chat が動かす部品 (上) ではずれないので、追っていない
+- 用意の記録はレシピの指紋を持ち、別のレシピで作った記録は用意し直す (`chat.CurrentRecipe`、[model-recipes.md](../model-recipes.md))。それまでは、Gemma 4 E2B を fp16 で用意した機械が、レシピを int8 にしても fp16 を使い続けた。PLaMo の短い答えは遅く見える (37 トークンで 31 トークン/秒): 1 回の要求の固定の時間。答えたあとの終了でエンジンが毎回落ち (`0xc0000005`、ドライバーの `HtpUsrDrv.dll` の中。LFM3-1.7B でも同じ)、プロセスが残っていた: 最後のクライアントの後も持ち続けるモデル (`ai.Linger`) がグラフと共有メモリを開いたまま、プロセスが終わっていた。bonsaiaid のエンジンが終わるときにそれも閉じる (`ai.EvictLingering`) ようにして、きれいに終わる
+
+bonsaiai-chat が動かすほかのモデル (2026-12-05、Snapdragon X2 Plus、レシピのとおり: LFM3 の系統と d1 は int8 で整数の経路、PLaMo-Embedding は fp16。画像と音声のエンコーダーは fp16 で NPU):
+
+| | 試したこと | 結果 |
+|---|---|---|
+| LFM3-1.7B | チャット | 正しい、42.0 トークン/秒 |
+| Gemma 4 E2B | チャット | 正しい (17 × 23)、31.5 トークン/秒。画像と音声は断られる: その塔は AMD の NPU (IRON) にしか変換していない。MIL にはないので、ここでも Mac でも使えない |
+| LFM3-VL-2B | 画像 (`dog.png`) | 正しい (縁側の柴犬)、30.1 トークン/秒。エンコーダーは NPU |
+| LFM3-Audio-2B | 話し声 (Windows の音声合成、5 秒) | 文字起こしは正しいが「room twelve」が「room 11」(モデルの PyTorch の参照実装も同じに聞く: 下)、49.4 トークン/秒 |
+| LFM3-Omni-2B | 画像、話し声 | 正しい。文字起こしは同じく「Room 11」(下) |
+| PLaMo 3 Translate 0.8B / 2B / 8B | 日→英、英→日 | 正しい、58.1 / 18.8 / 5.6 トークン/秒 (11〜12 トークンの答え) |
+| PLaMo-Embedding-1B | `search` | どの問い合わせも正しい文書が一番 (cosine 0.87 / 0.78 / 0.75、ほかは 0.56 まで)、1 文 0.1 秒 |
+| d1-2B、d1-Omni-2B | `systemone` | 正しい (positive 0.996、negative 0.947) |
+| LFM3-1.7B | `agent` (go.mod を読む) | 正しい、50.1 トークン/秒 |
+
+エンコーダーの誤差 (2026-12-05): 話し声の本物の特徴 (783 フレームでマスクを 1 に。`TestPartsAgainstCPU` は mask という名前の入力を 0 にするので、全フレームを隠していた) で、LFM3-Audio のエンコーダーは fp32 の CPU のインタプリタから 3.96 % ずれた。値を全部 fp16 に丸めた CPU なら 0.73 %。fp16 を超えてずれたのは、ダウンサンプラーの SiLU (0.11 → 0.56 %、fp16 は 0.06 %) とアダプターの正確な GELU (0.6 → 2.65 %): HTP の `Sigmoid` (ドライバーが "High precision sigmoid is not supported by the user driver" と出す) と `Gelu` は、行の多い線形層 (画像の決まりで行の形に並べる) の後で精度を落とす (`TestPreciseActivations`。単独なら 0.04 %)。エンコーダー (`qnnlower.PreciseActivations`: `lfm3-audio-encoder`、`lfm3-vision`) では sigmoid を 0.5 + 0.5 tanh(x / 2)、正確な GELU を tanh の形に: LFM3-Audio のエンコーダーは 3.96 → 0.82 %、LFM3-VL のは 6.3 → 0.82 % (ランダムな入力)、fp16 そのものの水準。コンパイルキャッシュの鍵に `preciseact` を足す。言語モデルは HTP の Sigmoid のまま (SiLU は毎ステップにあり、パッケージもそのまま)。文字起こしは「room twelve」を今も「room 11」と書く。言語モデルを fp16 にしても同じで、ゆっくりの話し声 (「room twelve ... room number twelve ... twelve chairs」) でも毎回「11」、「no chairs」になった: もう HTP のせいではない。モデルの参照実装 (リポジトリの `modeling_lfm3_audio.py` を PyTorch 2.15 で、fp32、greedy、この機械の ARM64 の CPU) も同じに聞く: README の ASR のプロンプトでも質問でも「...in room 11.」、2 つ目の話し声では「...room number 11. Once. There are no chairs in 11.」と、bonsaiai とほぼ同じ言葉。LFM3-Audio-2B が Windows の合成音声の「twelve」を 11 と聞いているのであり、HTP の bonsaiai は参照実装のとおりに動いている
+
+下ろし方が 2 つ足りなかった: d1 のプログラム (512 トークンの 1 つのプログラム) には LFM3 の短い畳み込みの前の MIL の `pad` が残り、下ろせなかった (`operation pad is not supported`。QNN の `Pad` に: `TestPad`)。PLaMo-Embedding の値をクエリのヘッドの数だけ繰り返す 5 軸の `Tile` は、線形層の後で HTP の実行を落とした (`QnnGraph_execute` 1003、その後の呼び出しはすべて 1007)。線形層、その reshape、転置、5 軸への reshape、tile だけの小さなプログラムでも落ちた (`TestTileFiveAxes`)。4 軸の tile なら動く。そうした tile を持つプログラム (Anima の text、LFM3 のエンコーダー、d1、PLaMo-Embedding) はコンパイルキャッシュの鍵に `tile4` を足すので、一度コンパイルし直す。答えと誤差は変わらなかった。
+
+HTP 向けのパッケージ (`qnn-v81`。`bonsaiai-dev models package MODEL/qnn-v81` で NAS に。model-recipes.yaml の版 1): Gemma 4 E2B 6.1 GB、PLaMo 3 Translate 0.8B 1.8 GB、2B 5.9 GB、8B 9.1 GB。LFM3-1.7B の版 2 と並ぶ。空のキャッシュで NAS だけ (Hugging Face なし) から、PLaMo 3 Translate 0.8B はパッケージだけを取り (1.79 GB、約 9.5 MB/s)、何もコンパイルせず 12 秒で読み込み、50.8 トークン/秒で訳した。LFM3-VL-2B 4.5 GB、LFM3-Audio-2B 4.3 GB、LFM3-Omni-2B 4.7 GB もパッケージにした (版 1)。エンコーダーも中に入る ([distribution.ja.md](distribution.ja.md)): 空のキャッシュで NAS だけから、LFM3-Omni-2B はパッケージだけを取り (4.59 GB、17 MB/s。チェックポイントなし)、2 つのエンコーダーを NPU に読み込み、画像 (柴犬) と話し声に前と同じく答えた。パッケージにしないもの: d1 と PLaMo-Embedding (チャットのモデルでない)。どれも各機械が (NAS のチェックポイントから) 変換してコンパイルする。パッケージ作りには前は `BONSAIAI_QNN_LIB` が要ったが、Snapdragon のドライバーがあれば組み込みの QnnHtp.dll を使う (`HTPArch`。`Enumerate` と同じ)。
 
 ## 10. 採らなかったもの、まだのもの
 

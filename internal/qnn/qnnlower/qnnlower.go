@@ -60,17 +60,24 @@ var CutOps int
 // file (weight.bin) that fn's blob values point into. extra names MIL values computed inside
 // the function to output as well (under their names), to compare them.
 func Lower(g *qnn.Graph, fn *milspec.Function, weights io.ReaderAt, extra ...string) (p *Program, err error) {
-	return lower(g, fn, weights, nil, false, extra...)
+	return lower(g, fn, weights, nil, rules{}, extra...)
 }
 
-// lower is Lower with the ranges of the linears (RangesFile).
-func lower(g *qnn.Graph, fn *milspec.Function, weights io.ReaderAt, ranges map[string]Range, rootDivide bool, extra ...string) (p *Program, err error) {
+// rules are the lowerings an architecture's programs take besides the others' (rulesOf).
+type rules struct {
+	rootDivide bool // the norms' guards' divisions by the root twice (RootDivide)
+	expFloor   bool // exp(max(x, -64)) (ExpFloor)
+	precise    bool // sigmoids through Tanh, exact GELUs in the tanh form (PreciseActivations)
+}
+
+// lower is Lower with the ranges of the linears (RangesFile) and an architecture's rules.
+func lower(g *qnn.Graph, fn *milspec.Function, weights io.ReaderAt, ranges map[string]Range, r rules, extra ...string) (p *Program, err error) {
 	block := fn.GetBlockSpecializations()[fn.GetOpset()]
 	if block == nil {
 		return nil, fmt.Errorf("qnnlower: the function has no block for opset %q", fn.GetOpset())
 	}
 	l := &lowerer{
-		g: g, weights: weights, ranges: ranges, rootDivide: rootDivide, rootDiv: map[string]bool{}, mlp: map[string]gatedMLP{}, taps: map[string]convTaps{}, made: map[string]*value{},
+		g: g, weights: weights, ranges: ranges, rootDivide: r.rootDivide, expFloor: r.expFloor, precise: r.precise, rootDiv: map[string]bool{}, mlp: map[string]gatedMLP{}, taps: map[string]convTaps{}, made: map[string]*value{},
 		vals: map[string]*value{}, consts: map[string]*milspec.Value{}, alias: map[string]string{}, formed: map[*qnn.Tensor]*value{},
 		outName: map[string]string{},
 		skip:    map[string]bool{}, silu: map[string]string{}, rms: map[string]rmsNorm{}, rmsGamma: map[string]rmsGamma{}, rotate: map[string]string{}, quant: map[string]*milspec.Operation{}, qw: map[string]*value{},
@@ -121,6 +128,11 @@ type lowerer struct {
 	formed     map[*qnn.Tensor]*value // values reshaped for a rowsForm, by their tensor
 	p          *Program
 	n          int // helper tensors made so far, for unique names
+
+	// expFloor lowers exp(x) as exp(max(x, -64)) (ExpFloor)
+	expFloor bool
+	// precise lowers sigmoids through Tanh and exact GELUs in the tanh form (PreciseActivations)
+	precise bool
 }
 
 type lowerError struct{ err error }
@@ -532,9 +544,7 @@ func (l *lowerer) op(op *milspec.Operation) {
 	if a, ok := l.silu[name]; ok {
 		// x / (1 + exp(-x)) as x times sigmoid(x): the HTP's exp is about 5% off past e^7
 		x := l.inForm(l.value(a))
-		s := l.tmp(name+"__sigmoid", x.shape)
-		l.node("Sigmoid", nil, []*qnn.Tensor{x.t}, s)
-		emit("ElementWiseMultiply", nil, x.t, s)
+		emit("ElementWiseMultiply", nil, x.t, l.sigmoid(name, x))
 		return
 	}
 	switch typ {
@@ -558,9 +568,10 @@ func (l *lowerer) op(op *milspec.Operation) {
 		emit(binaryOps[typ], nil, x.t, y.t)
 	case "exp", "sigmoid", "sin", "cos", "tanh", "relu", "sqrt", "abs":
 		x := l.in(op, "x")
-		if typ == "exp" && l.rootDivide {
+		if typ == "exp" && l.expFloor {
 			// exp(max(x, -64)), the same in fp16 (e^-17 is under its smallest value): the HTP's
-			// exp gave Inf for scores masked by -1e4 once they were large (gpt-oss's, RootDivide)
+			// exp gives NaN or Inf for x of about -1e4 and below, scores masked by -1e4 less
+			// their row's largest (ExpFloor)
 			c := l.tmp(name+"__floor", x.shape)
 			l.node("ElementWiseMaximum", nil, []*qnn.Tensor{x.t, l.tensor(name+"__min", qnn.TensorStatic, []int{1}, f16Bytes(-64))}, c)
 			emit(unaryOps[typ], nil, c)
@@ -613,9 +624,29 @@ func (l *lowerer) op(op *milspec.Operation) {
 	case "silu":
 		// x times sigmoid(x), as blocks.SiLU's exp form is built (the HTP's exp is off past e^7)
 		x := l.in(op, "x")
-		s := l.tmp(name+"__sigmoid", x.shape)
-		l.node("Sigmoid", nil, []*qnn.Tensor{x.t}, s)
-		emit("ElementWiseMultiply", nil, x.t, s)
+		emit("ElementWiseMultiply", nil, x.t, l.sigmoid(name, x))
+	case "pad":
+		// constant padding (LFM3's short convolutions in a whole program: d1's): QNN's Pad, the
+		// amounts (before, after) an axis
+		if m := l.str(op, "mode", "constant"); m != "constant" {
+			l.fail("pad %s: mode %s is not supported", name, m)
+		}
+		x := l.in(op, "x")
+		amounts := l.ints(op, "pad")
+		if len(amounts)%2 != 0 || len(amounts) > 2*len(x.shape) {
+			l.fail("pad %s: %d amounts for %d axes", name, len(amounts), len(x.shape))
+		}
+		// the amounts are of the last axes (LFM3's: the sequence and the width of (1, s, d))
+		u := make([]uint32, 2*len(x.shape))
+		for i, a := range amounts {
+			if a < 0 {
+				l.fail("pad %s: amount %d", name, a)
+			}
+			u[len(u)-len(amounts)+i] = uint32(a)
+		}
+		p, err := l.g.ParamU32sShaped("pad_amount", name+"__pad", []uint32{uint32(len(x.shape)), 2}, u)
+		l.check(err)
+		emit("Pad", []qnn.Param{l.g.ParamU32("scheme", 0), p, l.g.ParamF32("pad_constant_value", l.float(op, "constant_val", 0))}, x.t)
 	case "gelu":
 		l.gelu(op, name, shape, emit)
 	case "layer_norm":
@@ -625,9 +656,24 @@ func (l *lowerer) op(op *milspec.Operation) {
 		for _, r := range l.ints(op, "reps") {
 			reps = append(reps, uint32(r))
 		}
+		x := l.in(op, "x")
+		if len(x.shape) == 5 && x.shape[0] == 1 && reps[0] == 1 {
+			// a Tile of five axes after a linear crashed the HTP at run time (QnnGraph_execute
+			// 1003, then 1007 for every call: PlamoBiModel's values repeated for its query heads,
+			// (1, 1, 1, s, d) to (1, 1, 16, s, d)); the same on four axes, the leading 1 dropped,
+			// runs (tile4)
+			x4 := l.tmp(name+"__x4", x.shape[1:])
+			l.node("Reshape", nil, []*qnn.Tensor{x.t}, x4)
+			p, err := l.g.ParamU32s("multiples", name+"__multiples", reps[1:])
+			l.check(err)
+			t4 := l.tmp(name+"__t4", shape[1:])
+			l.node("Tile", []qnn.Param{p}, []*qnn.Tensor{x4}, t4)
+			emit("Reshape", nil, t4)
+			return
+		}
 		p, err := l.g.ParamU32s("multiples", name+"__multiples", reps)
 		l.check(err)
-		emit("Tile", []qnn.Param{p}, l.in(op, "x").t)
+		emit("Tile", []qnn.Param{p}, x.t)
 	case "conv":
 		l.conv(op, name, shape, set)
 	case "upsample_nearest_neighbor":
@@ -644,6 +690,27 @@ func (l *lowerer) op(op *milspec.Operation) {
 	default:
 		l.fail("operation %s (%s) is not supported", typ, name)
 	}
+}
+
+// sigmoid is sigmoid(x) for an operation name: the HTP's Sigmoid, else, under PreciseActivations,
+// 0.5 + 0.5 tanh(x / 2), whose fp16 is as close as the CPU's (the HTP's Sigmoid, which its driver
+// says it has no high precision form of, took LFM3-Audio's encoder's SiLU 0.56 % off where fp16
+// is 0.06 %).
+func (l *lowerer) sigmoid(name string, x *value) *qnn.Tensor {
+	s := l.tmp(name+"__sigmoid", x.shape)
+	if !l.precise {
+		l.node("Sigmoid", nil, []*qnn.Tensor{x.t}, s)
+		return s
+	}
+	half := l.tensor(name+"__half", qnn.TensorStatic, ones(len(x.shape)), f16Bytes(0.5))
+	h := l.tmp(name+"__h", x.shape)
+	l.node("ElementWiseMultiply", nil, []*qnn.Tensor{x.t, half}, h)
+	th := l.tmp(name+"__tanh", x.shape)
+	l.node("Tanh", nil, []*qnn.Tensor{h}, th)
+	th2 := l.tmp(name+"__tanh2", x.shape)
+	l.node("ElementWiseMultiply", nil, []*qnn.Tensor{th, half}, th2)
+	l.node("ElementWiseAdd", nil, []*qnn.Tensor{th2, half}, s)
+	return s
 }
 
 // linear is x · weightᵀ (+ bias) with x of any rank: FullyConnected over the rows of x seen as
