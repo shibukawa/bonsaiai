@@ -1,0 +1,39 @@
+---
+title: From checkpoint to the NPU
+description: Where a model's data comes from, when it is converted and into what for each NPU, and what happens when it loads.
+sidebar:
+  order: 1
+---
+
+import DataFlow from "../../../components/DataFlow.astro";
+
+A model starts as its original checkpoint on Hugging Face. Bonsai AI Engine converts and tunes it for each NPU once, and publishes the result in its own repositories on Hugging Face (`bonsaiai/<model>`). A machine downloads that conversion and loads it: no converting on the user's machine.
+
+<DataFlow lang="en" />
+
+## The three moments
+
+| When | What happens | Where it is kept |
+|---|---|---|
+| **Made once, by Bonsai AI Engine** | The original is converted for each NPU in the weight format it reads fastest, checked against the original model, and published (`bonsaiai/<model>`) | Hugging Face |
+| **Download** (once per model and NPU): `bonsaiai models prepare`, an app's `models prepare`, or a command's first use | The conversion for this machine's NPU, checked by its digest | this machine's cache, one copy for every program |
+| **Load** (each run) | The conversion is opened. The first load on Apple, Intel and Qualcomm also compiles it for the chip | the vendor's compile cache; on the Mac Core AI's, under the name `bonsaiaid` |
+
+When no conversion is published (a model you add yourself, a new version), the original checkpoint is downloaded and converted on this machine instead (dashed in the figure). The converters are Bonsai AI Engine's own, in Go, except AMD's kernels, which need AMD's IRON tools.
+
+## By NPU
+
+| NPU | Converted by | Into | At load |
+|---|---|---|---|
+| Apple | Go (Bonsai AI Engine's own converter) | Core AI programs, weights in 4, 6 or 8 bit lookup tables | Core AI compiles them for the Neural Engine: minutes for an image model, the first time |
+| AMD | IRON (Python, AMD's open tools) | kernels and banks of weights (q4, q8, BFP16) | nothing to compile: loaded as they are |
+| Intel | Go | OpenVINO IR (int4, int8) | the driver compiles it, and the result is kept |
+| Qualcomm | Go (the same program lowered to QNN) | QNN graphs (fp16, int8) | compiled, then kept as a context binary (a start in 12 s instead of a minute) |
+
+## A cache in your network (optional)
+
+Machines on one network can share what they download through a cache of their own: S3, an NFS (or any mounted) folder, or WebDAV (a NAS), named by `BONSAIAI_MODEL_SOURCE`. A machine looks there before Hugging Face, and with `writeback` it puts there what it downloaded or converted, so the next machine takes it from the network next door.
+
+The order a model is looked for in: this machine, your caches (in number order), models bundled with an app, Bonsai AI Engine's conversions on Hugging Face, then the original. A conversion is found by a key computed before any download (the model, the checkpoint's commit, the recipe, the tools' version), so a machine knows whether a cache has it without fetching anything, and a folder there is either whole or absent: no one reads half-written data.
+
+Details: [cache-sharing.md](https://github.com/shibukawa/bonsaiai/blob/main/docs/cache-sharing.md), [distribution.md](https://github.com/shibukawa/bonsaiai/blob/main/docs/design/distribution.md), [prebuilt.md](https://github.com/shibukawa/bonsaiai/blob/main/docs/prebuilt.md).

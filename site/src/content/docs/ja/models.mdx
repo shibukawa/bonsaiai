@@ -1,0 +1,34 @@
+---
+title: モデル
+description: Bonsai AI Engine が NPU で動かすモデルを、用途と機械のメモリ別に。
+---
+
+import ModelExplorer from "../../../components/ModelExplorer.astro";
+
+指定するのはファイルではなく用途です: `-m chat`、`-m translate`。Bonsai AI Engine はこの機械のメモリに合うモデルを選び、それだけを落とします。
+
+```sh
+bonsaiai-chat models               # この機械で各名前が何を選ぶか
+bonsaiai-chat -m translate "The cherry blossoms are in full bloom."
+bonsaiai-chat -m chat:24g          # 24 GB の機械なら何を選ぶか
+bonsaiai-chat -m gemma-4-E2B-it    # モデルの名前でも
+```
+
+## 用途別
+
+用途、機械のメモリ、NPU を選んでください。一覧は Bonsai AI Engine 自身が選ぶときに使う [models.yaml](https://github.com/shibukawa/bonsaiai/blob/main/models.yaml) から作っています。絞り込みはアドレスに残るので、そのままリンクできます。
+
+<ModelExplorer lang="ja" />
+
+## いくつも同時に
+
+メモリの多い機械では並べて動かせます。16 GB なら Gemma 4 E2B、PLaMo-Embedding-1B、PLaMo 3 Translate 2B をいっしょに動かして 6.3〜6.7 GB。32 GB を超える機械向けの大きなモデルはまだなく、余りは組み合わせと長い文脈に回ります。
+
+## 知っておくと良いこと
+
+- NPU のメモリは固定され、スワップできません。タスクマネージャーのプロセスの数字にも出ません。
+- 長い会話では KV キャッシュが増えます (Gemma 4 E2B なら 1 トークン 6 KiB)。`--context` で上限を決められます。
+- Anima は頼まなくても NSFW の絵を描くことがあるため、`BONSAIAI_MODEL_ALLOWLIST=+nsfw` で選んだときだけ動きます。同じ変数でライセンスによる絞り込みもできます。
+- 自分の `models.yaml` で、モデルを足したり用途が選ぶものを変えたりできます (差分だけ書きます。[モデルの定義](/bonsaiai/ja/ai-dev/definitions/)、[モデルを足す](/bonsaiai/ja/ai-dev/add-a-model/))。
+
+数値と測り方の全部: [MODEL.ja.md](https://github.com/shibukawa/bonsaiai/blob/main/MODEL.ja.md)

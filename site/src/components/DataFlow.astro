@@ -1,0 +1,133 @@
+---
+// Where a model's data goes. The usual path: the original checkpoint is converted and tuned for
+// each NPU once, by Bonsai AI Engine, into its repositories on Hugging Face (bonsaiai/...); a machine
+// downloads that conversion and loads it. Dashed: the original converted on this machine, when no
+// conversion is published. Your own sources share either inside your network.
+interface Props {
+  lang?: "en" | "ja";
+}
+const { lang = "en" } = Astro.props;
+
+const L = {
+  en: {
+    title: "A model's data, from the original checkpoint to the NPU",
+    phases: ["Made once, by Bonsai AI Engine", "Downloaded", "Loaded on your NPU"],
+    orig: ["Hugging Face", "the original checkpoint", "(bf16 safetensors)"],
+    conv: "convert, quantize, check",
+    bz: ["Hugging Face", "bonsaiai/<model>:", "tuned for each NPU"],
+    dl: "download",
+    wb: "written back for the others",
+    cache: ["This machine", "one copy for", "every program"],
+    local: ["Converted locally", "Go converters; IRON on AMD", "(no conversion published)"],
+    src: ["Cache (optional)", "S3, NFS, WebDAV", "shared in your network"],
+    rows: [
+      ["Apple", "Core AI compiles it for", "the Neural Engine, once"],
+      ["AMD", "loaded as it is", "(no compile)"],
+      ["Intel", "the driver compiles it", "once, and keeps it"],
+      ["Qualcomm", "compiled once, kept as", "a context binary"],
+    ],
+    solid: "the usual path",
+    dashed: "when no conversion is published, or by hand",
+  },
+  ja: {
+    title: "モデルのデータ: 元のチェックポイントから NPU まで",
+    phases: ["Bonsai AI Engine が一度だけ作る", "ダウンロード", "手元の NPU で読み込む"],
+    orig: ["Hugging Face", "元のチェックポイント", "(bf16 の safetensors)"],
+    conv: "変換、量子化、確認",
+    bz: ["Hugging Face", "bonsaiai/<モデル>:", "NPU ごとに調整"],
+    dl: "ダウンロード",
+    wb: "ほかの機械のために書き戻す",
+    cache: ["この機械", "全プログラムで", "1 つを共有"],
+    local: ["この機械で変換", "Go の変換、AMD は IRON", "(変換済みがないとき)"],
+    src: ["キャッシュ (任意)", "S3、NFS、WebDAV", "ネットワーク内で共有"],
+    rows: [
+      ["Apple", "Core AI が ANE 向けに", "一度コンパイル"],
+      ["AMD", "そのまま読み込む", "(コンパイルなし)"],
+      ["Intel", "ドライバーが一度", "コンパイルして保存"],
+      ["Qualcomm", "一度コンパイルし、", "context binary で保存"],
+    ],
+    solid: "ふつうの流れ",
+    dashed: "変換済みがないとき、または手で",
+  },
+}[lang];
+
+const B = (x: number, y: number, w: number, h: number) => ({ x, y, w, h });
+const orig = B(6, 50, 128, 66);
+const bz = B(160, 50, 150, 66);
+const src = B(336, 50, 124, 66);
+const cache = B(484, 50, 104, 66);
+const local = B(160, 176, 150, 66);
+const RY = [40, 98, 156, 214];
+const dev = (i: number) => B(610, RY[i], 144, 48);
+const mid = (b: { x: number; y: number; w: number; h: number }) => b.y + b.h / 2;
+---
+
+<figure class="bz-flow not-content">
+  <svg viewBox="0 0 760 300" role="img" aria-labelledby="df-title">
+    <title id="df-title">{L.title}</title>
+    <defs>
+      <marker id="df-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path d="M0 0 L10 5 L0 10 z" class="arrowhead" />
+      </marker>
+    </defs>
+    <rect class="phase" x="4" y="6" width="310" height="24" rx="6" />
+    <rect class="phase" x="330" y="6" width="264" height="24" rx="6" />
+    <rect class="phase" x="604" y="6" width="152" height="24" rx="6" />
+    <text class="phase-text" x="159" y="22" text-anchor="middle">{L.phases[0]}</text>
+    <text class="phase-text" x="462" y="22" text-anchor="middle">{L.phases[1]}</text>
+    <text class="phase-text" x="680" y="22" text-anchor="middle">{L.phases[2]}</text>
+
+    {[[orig, L.orig, "plain"], [bz, L.bz, "made"], [src, L.src, "dashed"], [cache, L.cache, "made"], [local, L.local, "dashed"]].map(([b, lines, cls]: any) => (
+      <g>
+        <rect class={`node ${cls}`} x={b.x} y={b.y} width={b.w} height={b.h} rx="8" />
+        {lines.map((l: string, i: number) => (
+          <text class={i === 0 ? "node-title" : "node-text"} x={b.x + b.w / 2} y={b.y + 21 + i * 16} text-anchor="middle">{l}</text>
+        ))}
+      </g>
+    ))}
+
+    <!-- the usual path -->
+    <line class="edge" x1={orig.x + orig.w} y1={mid(orig)} x2={bz.x} y2={mid(bz)} marker-end="url(#df-arrow)" />
+    <line class="edge" x1={bz.x + bz.w} y1={mid(bz)} x2={src.x} y2={mid(src)} marker-end="url(#df-arrow)" />
+    <line class="edge" x1={src.x + src.w} y1={mid(src)} x2={cache.x} y2={mid(cache)} marker-end="url(#df-arrow)" />
+    <path class="edge" d={`M ${bz.x + bz.w - 20} ${bz.y} L ${bz.x + bz.w - 20} 40 L ${cache.x + 20} 40 L ${cache.x + 20} ${cache.y}`} marker-end="url(#df-arrow)" />
+    <text class="edge-text" x={(bz.x + bz.w + cache.x) / 2} y="37" text-anchor="middle">{L.dl}</text>
+    {L.rows.map((r, i) => (
+      <g>
+        <line class="edge" x1={cache.x + cache.w} y1={mid(cache)} x2={dev(i).x} y2={mid(dev(i))} marker-end="url(#df-arrow)" />
+        <rect class="node dev" x={dev(i).x} y={dev(i).y} width={dev(i).w} height={dev(i).h} rx="8" />
+        <text class="npu" x={dev(i).x + 8} y={dev(i).y + 15}>{r[0]}</text>
+        <text class="node-text" x={dev(i).x + 8} y={dev(i).y + 29}>{r[1]}</text>
+        <text class="node-text" x={dev(i).x + 8} y={dev(i).y + 42}>{r[2]}</text>
+      </g>
+    ))}
+
+    <!-- converted here, when no conversion is published -->
+    <path class="edge dashed" d={`M ${orig.x + orig.w / 2} ${orig.y + orig.h} L ${orig.x + orig.w / 2} ${mid(local)} L ${local.x} ${mid(local)}`} marker-end="url(#df-arrow)" />
+    <path class="edge dashed" d={`M ${local.x + local.w} ${mid(local)} L ${cache.x + cache.w / 2} ${mid(local)} L ${cache.x + cache.w / 2} ${cache.y + cache.h}`} marker-end="url(#df-arrow)" />
+    <path class="edge dashed" d={`M ${src.x + src.w / 2} ${mid(local)} L ${src.x + src.w / 2} ${src.y + src.h}`} marker-end="url(#df-arrow)" />
+    <text class="edge-text" x={src.x + src.w / 2 + 6} y={mid(local) + 16}>{L.wb}</text>
+
+    <line class="edge" x1="20" y1="280" x2="52" y2="280" /><text class="edge-text" x="58" y="284">{L.solid}</text>
+    <line class="edge dashed" x1="200" y1="280" x2="232" y2="280" /><text class="edge-text" x="238" y="284">{L.dashed}</text>
+  </svg>
+</figure>
+
+<style>
+  .bz-flow { border: 1px solid var(--sl-color-hairline); border-radius: 10px; padding: 12px; margin: 1rem 0; }
+  svg { width: 100%; height: auto; display: block; }
+  .phase { fill: var(--bz-band); }
+  .phase-text { fill: var(--sl-color-gray-2); font-size: 12px; font-weight: 600; }
+  .node { stroke-width: 1.2; }
+  .node.plain { fill: var(--sl-color-bg); stroke: var(--sl-color-gray-4); }
+  .node.made { fill: var(--sl-color-accent-low); stroke: var(--sl-color-accent); }
+  .node.dashed { fill: var(--sl-color-bg); stroke: var(--sl-color-gray-4); stroke-dasharray: 5 4; }
+  .node.dev { fill: var(--sl-color-bg); stroke: var(--sl-color-accent); }
+  .node-title { fill: var(--sl-color-white); font-size: 12px; font-weight: 600; }
+  .node-text { fill: var(--sl-color-gray-2); font-size: 10.5px; }
+  .npu { fill: var(--sl-color-accent); font-size: 11px; font-weight: 700; }
+  .edge { stroke: var(--sl-color-gray-3); stroke-width: 1.3; fill: none; }
+  .edge.dashed { stroke-dasharray: 5 4; }
+  .edge-text { fill: var(--sl-color-gray-3); font-size: 10.5px; }
+  .arrowhead { fill: var(--sl-color-gray-3); }
+</style>

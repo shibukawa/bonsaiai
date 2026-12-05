@@ -1,0 +1,105 @@
+---
+// The layers at a glance: a program with the ai package built in, bonsaiaid, the models coming into
+// it, and the four NPUs it runs them on.
+interface Props {
+  lang?: "en" | "ja";
+}
+const { lang = "en" } = Astro.props;
+
+const L = {
+  en: {
+    title: "A program, the ai package built into it, bonsaiaid, the models, and the NPUs",
+    process: "your program's process",
+    program: ["Program", "bonsaiai-chat, -image, …", "or your own app"],
+    ai: ["ai package", "github.com/shibukawa/", "bonsaiai/ai (built in)"],
+    socket: "socket",
+    daemon: ["bonsaiaid", "one per user, shared", "by every program"],
+    models: ["Models", "Hugging Face bonsaiai/…", "or S3, NFS, WebDAV"],
+    npus: [
+      ["Apple Neural Engine", "Core AI"],
+      ["AMD XDNA", "amdxdna driver"],
+      ["Intel NPU", "Level Zero"],
+      ["Qualcomm Hexagon", "QNN"],
+    ],
+  },
+  ja: {
+    title: "プログラム、それに組み込む ai パッケージ、bonsaiaid、モデル、NPU",
+    process: "プログラムのプロセス",
+    program: ["プログラム", "bonsaiai-chat などや", "自分のアプリ"],
+    ai: ["ai パッケージ", "github.com/shibukawa/", "bonsaiai/ai (組み込み)"],
+    socket: "ソケット",
+    daemon: ["bonsaiaid", "ユーザーごとに 1 つ、", "全プログラムで共有"],
+    models: ["モデル", "Hugging Face bonsaiai/…", "または S3、NFS、WebDAV"],
+    npus: [
+      ["Apple Neural Engine", "Core AI"],
+      ["AMD XDNA", "amdxdna ドライバー"],
+      ["Intel NPU", "Level Zero"],
+      ["Qualcomm Hexagon", "QNN"],
+    ],
+  },
+}[lang];
+
+const prog = { x: 22, y: 78, w: 140, h: 72 };
+const ai = { x: 186, y: 78, w: 150, h: 72 };
+const dmn = { x: 400, y: 78, w: 140, h: 72 };
+const mdl = { x: 390, y: 196, w: 160, h: 58 };
+const NY = [22, 82, 142, 202];
+const npu = (i: number) => ({ x: 596, y: NY[i], w: 158, h: 46 });
+const lines = (b: { x: number; y: number; w: number }, t: string[], dy = 22) =>
+  t.map((l, i) => ({ l, x: b.x + b.w / 2, y: b.y + dy + i * 17, cls: i === 0 ? "title" : "text" }));
+---
+
+<figure class="bz-layers not-content">
+  <svg viewBox="0 0 760 266" role="img" aria-labelledby="ly-title">
+    <title id="ly-title">{L.title}</title>
+    <defs>
+      <marker id="ly-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path d="M0 0 L10 5 L0 10 z" class="arrowhead" />
+      </marker>
+    </defs>
+    <rect class="process" x="8" y="48" width="342" height="120" rx="12" />
+    <text class="process-label" x="20" y="66">{L.process}</text>
+
+    <rect class="node plain" x={prog.x} y={prog.y} width={prog.w} height={prog.h} rx="8" />
+    {lines(prog, L.program).map((t) => <text class={t.cls} x={t.x} y={t.y} text-anchor="middle">{t.l}</text>)}
+    <line class="edge" x1={prog.x + prog.w} y1={prog.y + prog.h / 2} x2={ai.x} y2={ai.y + ai.h / 2} marker-end="url(#ly-arrow)" />
+
+    <rect class="node lib" x={ai.x} y={ai.y} width={ai.w} height={ai.h} rx="8" />
+    {lines(ai, L.ai).map((t) => <text class={t.cls} x={t.x} y={t.y} text-anchor="middle">{t.l}</text>)}
+    <line class="edge" x1={ai.x + ai.w} y1={ai.y + ai.h / 2} x2={dmn.x} y2={dmn.y + dmn.h / 2} marker-end="url(#ly-arrow)" />
+    <text class="small" x={(ai.x + ai.w + dmn.x) / 2} y={ai.y + ai.h / 2 - 7} text-anchor="middle">{L.socket}</text>
+
+    <rect class="node daemon" x={dmn.x} y={dmn.y} width={dmn.w} height={dmn.h} rx="8" />
+    {lines(dmn, L.daemon).map((t) => <text class={t.cls} x={t.x} y={t.y} text-anchor="middle">{t.l}</text>)}
+
+    <rect class="node plain" x={mdl.x} y={mdl.y} width={mdl.w} height={mdl.h} rx="8" />
+    {lines(mdl, L.models, 19).map((t) => <text class={t.cls} x={t.x} y={t.y} text-anchor="middle">{t.l}</text>)}
+    <line class="edge" x1={mdl.x + mdl.w / 2} y1={mdl.y} x2={dmn.x + dmn.w / 2} y2={dmn.y + dmn.h} marker-end="url(#ly-arrow)" />
+
+    {L.npus.map((n, i) => (
+      <g>
+        <line class="edge" x1={dmn.x + dmn.w} y1={dmn.y + dmn.h / 2} x2={npu(i).x} y2={npu(i).y + npu(i).h / 2} marker-end="url(#ly-arrow)" />
+        <rect class="node npu" x={npu(i).x} y={npu(i).y} width={npu(i).w} height={npu(i).h} rx="8" />
+        <text class="title" x={npu(i).x + 10} y={npu(i).y + 19}>{n[0]}</text>
+        <text class="text" x={npu(i).x + 10} y={npu(i).y + 36}>{n[1]}</text>
+      </g>
+    ))}
+  </svg>
+</figure>
+
+<style>
+  .bz-layers { border: 1px solid var(--sl-color-hairline); border-radius: 10px; padding: 12px; margin: 1rem 0; }
+  svg { width: 100%; height: auto; display: block; }
+  .process { fill: none; stroke: var(--sl-color-gray-4); stroke-dasharray: 6 4; }
+  .process-label { fill: var(--sl-color-gray-3); font-size: 11px; }
+  .node { stroke-width: 1.2; }
+  .node.plain { fill: var(--sl-color-bg); stroke: var(--sl-color-gray-4); }
+  .node.lib { fill: var(--sl-color-accent-low); stroke: var(--sl-color-accent); }
+  .node.daemon { fill: var(--sl-color-accent-low); stroke: var(--sl-color-accent); }
+  .node.npu { fill: var(--sl-color-bg); stroke: var(--sl-color-accent); }
+  .title { fill: var(--sl-color-white); font-size: 12px; font-weight: 600; }
+  .text { fill: var(--sl-color-gray-2); font-size: 10.5px; }
+  .small { fill: var(--sl-color-gray-3); font-size: 10.5px; }
+  .edge { stroke: var(--sl-color-gray-3); stroke-width: 1.3; fill: none; }
+  .arrowhead { fill: var(--sl-color-gray-3); }
+</style>
