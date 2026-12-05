@@ -331,15 +331,32 @@ class DecoderLayer(iron.Graph):
         c, a, b, m = self.c, self.self_attn, self.cross, self.mlp
         H, D, E = c.heads, c.head_dim, c.hidden
         kw = dict(heads_interleaved=True, kv_interleaved=True, d=D, num_pipelines=MHA_PIPELINES)
-        qkv = linear_add(self.n1(x, c), self.qkv, self.qkv_b).reshape(3, H, D)
+        cut = command_boundary if PROFILE["on"] else (lambda: None)
+        h = self.n1(x, c)
+        cut()
+        qkv = linear_add(h, self.qkv, self.qkv_b).reshape(3, H, D)
+        cut()
         self.keys[pos] = qkv[1]
         self.values[pos] = qkv[2]
+        cut()
         o = MHA.step(qkv[0:1], self.keys[:n], self.values[:n], **kw)
+        cut()
         x = linear_add(o.reshape(1, E), a.o, a.ob, x.reshape(E)).reshape(1, E)
-        q = F.linear(self.n2(x, c), b.q, b.qb, precision=ENC_PREC)
+        cut()
+        h = self.n2(x, c)
+        cut()
+        q = F.linear(h, b.q, b.qb, precision=ENC_PREC)
+        cut()
         o = MHA.step(q.reshape(1, H, D), self.xk[:nk], self.xv[:nk], causal=False, **kw)
+        cut()
         x = linear_add(o.reshape(1, E), b.o, b.ob, x.reshape(E)).reshape(1, E)
-        h = F.gelu(F.linear(self.n3(x, c), m.f1, m.f1b, precision=ENC_PREC))
+        cut()
+        h = self.n3(x, c)
+        cut()
+        h = F.linear(h, m.f1, m.f1b, precision=ENC_PREC)
+        cut()
+        h = F.gelu(h)
+        cut()
         return linear_add(h, m.f2, m.f2b, x.reshape(E)).reshape(1, E)
 
 
