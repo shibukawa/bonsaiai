@@ -66,7 +66,7 @@ func TestEncodeDot(t *testing.T) {
 		}
 	}
 	errs := map[string]float64{}
-	for _, f := range []Format{Q2, Q3} {
+	for _, f := range []Format{Q2, Q3, Q2I} {
 		var se, sr float64
 		for _, r := range rows {
 			buf := make([]byte, f.RowBytes(len(r)))
@@ -100,7 +100,7 @@ func TestWeighted(t *testing.T) {
 	for i := range w {
 		w[i] = float32(math.Exp(2 * rng.NormFloat64())) // a few columns matter far more
 	}
-	for _, f := range []Format{Q2, Q3} {
+	for _, f := range []Format{Q2, Q3, Q2I} {
 		werr := func(useW bool) float64 {
 			var e float64
 			for _, r := range rows {
@@ -137,7 +137,7 @@ func TestDotKernel(t *testing.T) {
 		}
 		v := mxfp4.NewVec(cols)
 		v.Quantize(x)
-		for _, f := range []Format{Q2, Q3} {
+		for _, f := range []Format{Q2, Q3, Q2I} {
 			row := make([]byte, f.RowBytes(cols))
 			for i := range row {
 				row[i] = byte(rng.IntN(256))
@@ -177,7 +177,7 @@ func TestRows4(t *testing.T) {
 		vs[i] = mxfp4.NewVec(cols)
 		vs[i].Quantize(x)
 	}
-	for _, f := range []Format{Q2, Q3} {
+	for _, f := range []Format{Q2, Q3, Q2I} {
 		rows := make([]byte, n*f.RowBytes(cols))
 		for i := range rows {
 			rows[i] = byte(rng.IntN(256))

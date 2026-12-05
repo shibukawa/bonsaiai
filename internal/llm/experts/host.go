@@ -232,7 +232,9 @@ func OpenHostWith(rec *HostRecord, sh Shape, p Placement) (*Host, error) {
 	E, H, I := sh.Experts, sh.Hidden, sh.Inter
 	// a matrix of rows of cols in MXFP4 (blocks (experts, rows, cols/32, 16) and scales) or in a
 	// lowbit format (experts, rows, row bytes), told by its shape
-	formatOf := func(name string, rows, cols int) (*lowbit.Format, error) {
+	// a lowbit matrix's format: the plan its pack names (bonsaiai-dev lowbit's metadata: q2i's
+	// rows are q2k's size), else the one its rows' bytes tell
+	formatOf := func(name string, l int, gateUp bool, rows, cols int) (*lowbit.Format, error) {
 		f, err := open(name)
 		if err != nil {
 			return nil, err
@@ -240,6 +242,20 @@ func OpenHostWith(rec *HostRecord, sh Shape, p Placement) (*Host, error) {
 		t, ok := f.Lookup(name)
 		if !ok || len(t.Shape) != 3 {
 			return nil, nil
+		}
+		if p, ok := f.Metadata["lowbit"]; ok {
+			plan, err := ParseLowbitPlan(p)
+			if err != nil {
+				return nil, fmt.Errorf("experts: %s's plan: %w", name, err)
+			}
+			pf := plan[l][1]
+			if gateUp {
+				pf = plan[l][0]
+			}
+			if pf == nil || pf.RowBytes(cols) != t.Shape[2] || t.Shape[0] != E || t.Shape[1] != rows {
+				return nil, fmt.Errorf("experts: %s is %v, not its pack's plan's %s", name, t.Shape, p)
+			}
+			return pf, nil
 		}
 		lf, err := lowbit.ByRowBytes(cols, t.Shape[2])
 		if err != nil || t.Shape[0] != E || t.Shape[1] != rows {
@@ -251,8 +267,8 @@ func OpenHostWith(rec *HostRecord, sh Shape, p Placement) (*Host, error) {
 	for l, n := range rec.Layers {
 		hl := &hostLayer{sz: [4]int{2 * I * H / 2, 2 * I * H / 32, H * I / 2, H * I / 32}}
 		var err error
-		if hl.gf, err = formatOf(n.GateUpBlocks, 2*I, H); err == nil {
-			hl.df, err = formatOf(n.DownBlocks, H, I)
+		if hl.gf, err = formatOf(n.GateUpBlocks, l, true, 2*I, H); err == nil {
+			hl.df, err = formatOf(n.DownBlocks, l, false, H, I)
 		}
 		if err != nil {
 			h.Close()

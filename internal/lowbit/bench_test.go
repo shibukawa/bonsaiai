@@ -18,7 +18,7 @@ func BenchmarkRows(b *testing.B) {
 	v := mxfp4.NewVec(cols)
 	v.Quantize(x)
 	out := make([]float32, rows)
-	for _, f := range []Format{Q2, Q3} {
+	for _, f := range []Format{Q2, Q3, Q2I} {
 		w := make([]byte, rows*f.RowBytes(cols))
 		for i := range w {
 			w[i] = byte(r.IntN(256))
@@ -55,7 +55,7 @@ func BenchmarkRows4(b *testing.B) {
 		vs[i].Quantize(x)
 		out[i] = make([]float32, rows)
 	}
-	for _, f := range []Format{Q2, Q3} {
+	for _, f := range []Format{Q2, Q3, Q2I} {
 		w := make([]byte, rows*f.RowBytes(cols))
 		for i := range w {
 			w[i] = byte(r.IntN(256))

@@ -29,19 +29,22 @@ import (
 // Format is a weight format of this package.
 type Format struct {
 	Name string
-	Bits int // a value's
-	Sub  int // a sub block's k
+	Bits int  // a value's
+	Sub  int  // a sub block's k
+	Grid bool // a value of a group of 8 from a table of patterns (q2i.go), not its own level
 }
 
 // The formats.
 var (
 	Q2 = Format{Name: "q2k", Bits: 2, Sub: 4} // 2.31 bits a value
 	Q3 = Format{Name: "q3k", Bits: 3, Sub: 4} // 3.31
+	// Q2I is Q2's size with a value of a group of 8 a pattern of a table (q2i.go)
+	Q2I = Format{Name: "q2i", Bits: 2, Sub: 4, Grid: true}
 )
 
 // ByName is a format by its name.
 func ByName(name string) (Format, error) {
-	for _, f := range []Format{Q2, Q3} {
+	for _, f := range []Format{Q2, Q3, Q2I} {
 		if f.Name == name {
 			return f, nil
 		}
@@ -49,7 +52,8 @@ func ByName(name string) (Format, error) {
 	return Format{}, fmt.Errorf("lowbit: no format %q", name)
 }
 
-// ByRowBytes is the format whose rows of n values take rb bytes.
+// ByRowBytes is the format whose rows of n values take rb bytes, of Q2 and Q3 (Q2I's rows are
+// Q2's size: a pack of it names its formats).
 func ByRowBytes(n, rb int) (Format, error) {
 	for _, f := range []Format{Q2, Q3} {
 		if n%super == 0 && f.RowBytes(n) == rb {
@@ -80,6 +84,10 @@ func (f Format) top() float32 { return float32(int(1)<<f.Bits - 1) }
 // with the least weighted squared error, then d the largest scale over the sub blocks' code's
 // range, and each sub block's code the best of those around its scale.
 func (f Format) Encode(dst []byte, row, w []float32) {
+	if f.Grid {
+		f.encodeGrid(dst, row, w)
+		return
+	}
 	bb := f.blockBytes()
 	maxk := float32(int(1)<<f.Sub - 1)
 	codes := make([]byte, super)
@@ -270,6 +278,10 @@ func (f Format) k(blk []byte, j int) float32 {
 
 // Dequantize writes a row's values (len(dst) of them) from its bytes.
 func (f Format) Dequantize(dst []float32, row []byte) {
+	if f.Grid {
+		f.dequantizeGrid(dst, row)
+		return
+	}
 	bb := f.blockBytes()
 	var lv [mxfp4.Block]int32
 	for b := 0; b < len(dst)/super; b++ {
@@ -296,6 +308,9 @@ func (f Format) Dot(row []byte, v *mxfp4.Vec) float32 {
 
 // dotGo is Dot in Go.
 func (f Format) dotGo(row []byte, v *mxfp4.Vec) float32 {
+	if f.Grid {
+		return f.dotGrid(row, v)
+	}
 	bb := f.blockBytes()
 	var lv [mxfp4.Block]int32
 	var sum float32

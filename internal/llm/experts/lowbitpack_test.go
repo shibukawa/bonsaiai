@@ -31,6 +31,15 @@ func TestParseLowbitPlan(t *testing.T) {
 // A pack with layer 0 in q3k from layer 1's MXFP4 kept: the host runs layer 1 as the
 // checkpoint's bit for bit, layer 0 near it.
 func TestWriteLowbitPack(t *testing.T) {
+	for _, c := range []struct {
+		plan string
+		cos  float64
+	}{{"0:q3k/q3k", 0.95}, {"0:q2i/q3k", 0.85}} {
+		t.Run(c.plan, func(t *testing.T) { testWriteLowbitPack(t, c.plan, c.cos) })
+	}
+}
+
+func testWriteLowbitPack(t *testing.T, planText string, minCos float64) {
 	sh := Shape{Hidden: 256, Inter: 256, Experts: 4, TopK: 2}
 	rec := writeHost(t, sh, 2, Act{Kind: ActSiLU}, false)
 	src, err := OpenHostWith(rec, sh, Placement{Unwired: true})
@@ -38,7 +47,7 @@ func TestWriteLowbitPack(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer src.Close()
-	plan, _ := ParseLowbitPlan("0:q3k/q3k")
+	plan, _ := ParseLowbitPlan(planText)
 	dir := t.TempDir()
 	stats := src.CollectStats()
 	r := rand.New(rand.NewPCG(5, 6))
@@ -85,7 +94,7 @@ func TestWriteLowbitPack(t *testing.T) {
 	if !bytes.Equal(a, b) {
 		t.Error("the pack written from the first differs from it")
 	}
-	if h.layers[0].gf == nil || h.layers[0].df == nil || h.layers[1].gf != nil {
+	if h.layers[0].gf == nil || h.layers[0].gf.Name != plan[0][0].Name || h.layers[0].df == nil || h.layers[1].gf != nil {
 		t.Fatalf("formats %v %v %v", h.layers[0].gf, h.layers[0].df, h.layers[1].gf)
 	}
 	got0, got1 := run(h, 0), run(h, 1)
@@ -101,7 +110,7 @@ func TestWriteLowbitPack(t *testing.T) {
 			na += float64(want0[i][c]) * float64(want0[i][c])
 			nb += float64(got0[i][c]) * float64(got0[i][c])
 		}
-		if cos := dot / math.Sqrt(na*nb); cos < 0.95 {
+		if cos := dot / math.Sqrt(na*nb); cos < minCos {
 			t.Errorf("layer 0, row %d: cos %.4f", i, cos)
 		}
 	}
