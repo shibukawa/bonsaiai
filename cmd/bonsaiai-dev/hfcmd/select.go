@@ -30,6 +30,10 @@ const (
 	groupAMD    = "amd-xdna2"
 	groupApple  = "apple"
 	groupCoreML = "coreml"
+	// groupAny is a model that runs on the CPU of every machine from what it holds as it is (a
+	// static embedding: chat.Model.Static): its entries of any (the tokenizer's binary file, the
+	// table of token vectors), which every machine reads at models.yaml's hub any
+	groupAny = "any"
 )
 
 // qnnArchs are the architectures of the HTP the packages for Qualcomm's Hexagon NPU are made for
@@ -293,6 +297,9 @@ func rows(ctx context.Context, ls []shared.Source, only int, m chat.Model, loose
 	}
 	if m.Develop {
 		common = append(common, "drop develop: true")
+	}
+	if m.Static() {
+		return []*row{anyRow(ctx, ls, only, m, common)}
 	}
 	amd := &row{model: m, group: groupAMD, why: slices.Clone(common)}
 	apple := &row{model: m, group: groupApple, why: slices.Clone(common)}
@@ -568,4 +575,33 @@ func (r *row) bytes() int64 {
 		}
 	}
 	return n
+}
+
+// anyRow is the row of model m that runs on the CPU from what it holds (groupAny): the entries of
+// any the layers hold that are what this bonsaiai takes now (chat.HostWant: the tokenizer's binary
+// file, the table of token vectors).
+func anyRow(ctx context.Context, ls []shared.Source, only int, m chat.Model, common []string) *row {
+	r := &row{model: m, group: groupAny, why: slices.Clone(common)}
+	held := listed(ctx, ls, only, m)
+	seen := map[string]bool{}
+	kinds := map[string]bool{}
+	for _, dir := range slices.Sorted(mapKeys(held["any"])) {
+		_, e, err := readEntry(ctx, ls[held["any"][dir]], dir)
+		if err != nil {
+			continue
+		}
+		want, ok := chat.HostWant(ctx, m, e)
+		if !ok || seen[want.Path] {
+			continue
+		}
+		if f, ok := lookup(ctx, ls, only, want, held["any"], false); ok {
+			seen[want.Path] = true
+			kinds[want.Kind] = true
+			r.entries = append(r.entries, f)
+		}
+	}
+	if !kinds[chat.StaticKind] {
+		r.why = append(r.why, fmt.Sprintf("bonsaiai models prepare %s on a machine that writes back to a source: its table of token vectors goes in the sources", m.Name))
+	}
+	return r
 }

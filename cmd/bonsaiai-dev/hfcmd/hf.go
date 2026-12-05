@@ -73,14 +73,14 @@ func parseSelector(s string) (selector, error) {
 	sel.model = m
 	switch {
 	case target == "":
-	case target == groupAMD, target == groupApple, target == groupCoreML:
+	case target == groupAMD, target == groupApple, target == groupCoreML, target == groupAny:
 		sel.group = target
 	case target == chat.CoreAITarget, strings.HasPrefix(target, chat.CoreAITarget+"-"):
 		sel.group, sel.which = groupApple, target
 	case qnnGroup(target):
 		sel.group = target
 	default:
-		return sel, fmt.Errorf("%s: %s is not amd-xdna2, apple, coreai, coreai-ARCH, coreml or qnn-ARCH", s, target)
+		return sel, fmt.Errorf("%s: %s is not amd-xdna2, apple, coreai, coreai-ARCH, coreml, any or qnn-ARCH", s, target)
 	}
 	return sel, nil
 }
@@ -684,6 +684,8 @@ func checkPin(ctx context.Context, w io.Writer, m chat.Model, repo, target, pin 
 			return t == cache.AMDTarget || t == "any"
 		case groupCoreML:
 			return t == chat.CoreMLTarget
+		case groupAny:
+			return t == "any"
 		}
 		return t == chat.CoreAITarget || strings.HasPrefix(t, chat.CoreAITarget+"-") && (target == groupApple || t == target) || t == "any"
 	}
@@ -706,7 +708,7 @@ func checkPin(ctx context.Context, w io.Writer, m chat.Model, repo, target, pin 
 		conv = chat.CoreAITarget
 	}
 	pinnedAMD := target == groupAMD && len(m.Pins[cache.AMDTarget]) > 0
-	if m.Targets[conv] == 0 && !pinnedAMD {
+	if m.Targets[conv] == 0 && !pinnedAMD && target != groupAny {
 		what := "targets." + conv + ".version"
 		if target == groupAMD {
 			what = "models." + m.Name + ".amd.version of model-recipes.yaml"
@@ -806,7 +808,7 @@ func checkPin(ctx context.Context, w io.Writer, m chat.Model, repo, target, pin 
 		report("-", "no Core ML package of the version this bonsaiai reads", true)
 	case qnnGroup(target) && current == 0:
 		report("-", "no package for the HTP of the version this bonsaiai reads", true)
-	case target != groupAMD && target != groupCoreML && !qnnGroup(target) && current == 0:
+	case target != groupAMD && target != groupCoreML && target != groupAny && !qnnGroup(target) && current == 0:
 		report("-", "no Core AI export of the version this bonsaiai reads", true)
 	}
 	return problems, nil

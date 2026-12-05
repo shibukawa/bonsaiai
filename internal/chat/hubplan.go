@@ -107,6 +107,15 @@ func HostWant(ctx context.Context, m Model, got shared.Entry) (shared.Entry, boo
 		}
 		r["kind"] = TokbinKind
 		p = placeOf(TokbinKind, tm, "", filepath.Base(TokenizerOut(repo, file)), r)
+	case StaticKind:
+		if !m.Static() {
+			return shared.Entry{}, false
+		}
+		if r = staticRecipe(ctx, m); r == nil {
+			return shared.Entry{}, false
+		}
+		r["kind"] = StaticKind
+		p = placeOf(StaticKind, m, "any", filepath.Base(StaticOut(repo)), r)
 	default:
 		return shared.Entry{}, false
 	}

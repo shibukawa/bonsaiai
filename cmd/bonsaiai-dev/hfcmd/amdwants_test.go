@@ -74,3 +74,20 @@ func TestNoAMDRowOnCPU(t *testing.T) {
 		}
 	}
 }
+
+// A model that runs on the CPU from what it holds (a static embedding) has one row, of any (its
+// tokenizer's binary file and table of token vectors), and no row of AMD's or the Macs'.
+func TestStaticModelRow(t *testing.T) {
+	m, ok := chat.Lookup("bekko-static-embedding-v1")
+	if !ok || !m.Static() {
+		t.Skip("no static embedding in the definitions")
+	}
+	rs := rows(context.Background(), nil, -1, m, false)
+	if len(rs) != 1 || rs[0].group != groupAny {
+		var gs []string
+		for _, r := range rs {
+			gs = append(gs, r.group)
+		}
+		t.Errorf("rows %v, want [any]", gs)
+	}
+}
