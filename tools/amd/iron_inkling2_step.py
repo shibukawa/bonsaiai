@@ -539,6 +539,22 @@ def step_operator(gcap: float = 4.0, ucap: float = 25.0, scale: float = 8.0, eps
         return Built(workers, rtps)
 
     FILLS = []  # a phase's fill tasks, freed after its drains
+    DEFER = {}  # a phase's fills by column (lane), issued in turn across the columns (flush)
+
+    def put(operand, tap, **kw):
+        DEFER.setdefault(kw["lane"], []).append((operand, tap, kw))
+
+    def flush():
+        """The phase's fills, the columns' in turn (each column's in order): a column's task
+        queue (4) full stalls the controller there, and the other columns' next fills wait
+        behind it when a column's come all at once."""
+        lanes = sorted(DEFER)
+        for j in range(max((len(DEFER[c]) for c in lanes), default=0)):
+            for c in lanes:
+                if j < len(DEFER[c]):
+                    operand, tap, kw = DEFER[c][j]
+                    FILLS.append(operand.fill(tap, **kw))
+        DEFER.clear()
 
     def value(op, name):
         v = op.value(name)
@@ -565,7 +581,7 @@ def step_operator(gcap: float = 4.0, ucap: float = 25.0, scale: float = 8.0, eps
     def fill(op, i, x, c, at, sizes, strides):
         lane, src = source(op, i, x)
         whole = size(src if src is not None else lane)
-        FILLS.append(lane.fill(TAP((whole,), at, sizes, strides), lane=c, source=src, managed=False))
+        put(lane, TAP((whole,), at, sizes, strides), lane=c, source=src, managed=False)
 
     def pad(op, i, c, used):
         """x's object's rest after used values: XA's first values again (unread)."""
@@ -575,12 +591,16 @@ def step_operator(gcap: float = 4.0, ucap: float = 25.0, scale: float = 8.0, eps
         # one fill of the same values again and again (a shim descriptor is scarce: 16 a tile),
         # then the remainder
         take = min(rest, 1024, whole)
+        for t in range(take, 0, -1):  # a chunk the rest is whole of (one descriptor), if there is one
+            if rest % t == 0 and rest // t <= 1023:
+                take = t
+                break
         n = rest // take if take else 0
         if n:
-            FILLS.append(lane.fill(TAP((whole,), 0, [n, take], [0, 1]), lane=c, source=src, managed=False))
+            put(lane, TAP((whole,), 0, [n, take], [0, 1]), lane=c, source=src, managed=False)
             rest -= n * take
         if rest:
-            FILLS.append(lane.fill(TAP((whole,), 0, [rest], [1]), lane=c, source=src, managed=False))
+            put(lane, TAP((whole,), 0, [rest], [1]), lane=c, source=src, managed=False)
 
     def drain_gemv(Y, c, base, groups):
         """A column's out-groups (4 objects of its 4 cores' 8) into rows base + 32 (4 g + core) + 8 q."""
@@ -667,7 +687,7 @@ def step_operator(gcap: float = 4.0, ucap: float = 25.0, scale: float = 8.0, eps
                         used += k
                     pad(self, i, c, used)
                 for c in range(COLS):
-                    FILLS.append(W.fill(TAP((total,), c * run * B, [run, 2, B // 2], [B, B // 2, 1]), lane=c, managed=False))
+                    put(W, TAP((total,), c * run * B, [run, 2, B // 2], [B, B // 2, 1]), lane=c, managed=False)
             elif kind in (K_E1, K_E2):
                 gu = kind == K_E1
                 rows = groups * CORES * MT
@@ -679,16 +699,16 @@ def step_operator(gcap: float = 4.0, ucap: float = 25.0, scale: float = 8.0, eps
                         whole(self, i, "a", c, kin)
                         fill(self, i, "b", c, 0, [WV], [1])
                         lane_c, _ = source(self, i, "c")  # the column's expert's factors (4 bf16)
-                        FILLS.append(lane_c.fill(TAP((size(W),), FACTOR_AT, [8], [1]), lane=c, source=W,
-                                                 offset_parameter=value(self, f"e{c}"), managed=False))
+                        put(lane_c, TAP((size(W),), FACTOR_AT, [8], [1]), lane=c, source=W,
+                                                 offset_parameter=value(self, f"e{c}"), managed=False)
                         pad(self, i, c, kin + WV + 4)
                     else:
                         fill(self, i, "a", c, c * kin, [kin], [1])
                         pad(self, i, c, kin)
                 for c in range(COLS):
                     off = value(self, f"{'e' if gu else 'd'}{c}")
-                    FILLS.append(W.fill(TAP((total,), 0, [eb // B, 2, B // 2], [B, B // 2, 1]), lane=c, offset_parameter=off,
-                           managed=False))
+                    put(W, TAP((total,), 0, [eb // B, 2, B // 2], [B, B // 2, 1]), lane=c, offset_parameter=off,
+                           managed=False)
             elif kind == K_R:
                 ds = [Y.drain(TAP((size(Y),), c * 2 * CORES * MT, [8, CORES, YO], [YO, 2 * MT, 1]), lane=c, wait=True,
                               managed=False) for c in range(COLS)]
@@ -697,7 +717,7 @@ def step_operator(gcap: float = 4.0, ucap: float = 25.0, scale: float = 8.0, eps
                     pad(self, i, c, COLS * RK)
                 for c in range(COLS):
                     run = CORES * (RK // RKT)
-                    FILLS.append(W.fill(TAP((total,), c * run * B, [run, 2, B // 2], [B, B // 2, 1]), lane=c, managed=False))
+                    put(W, TAP((total,), c * run * B, [run, 2, B // 2], [B, B // 2, 1]), lane=c, managed=False)
             elif kind == K_T:
                 # column 0's 10 objects (8 of the words, 2 of the weights) into A, each core's T_OUT
                 # apart (the routing core's at T_OUT, core 1's)
@@ -753,8 +773,8 @@ def step_operator(gcap: float = 4.0, ucap: float = 25.0, scale: float = 8.0, eps
                         fill(self, i, "d", c, c * cb + cb - 16, [16], [1])
                     fill(self, i, "d", c, c * cb, [cb - 16], [1])
                     lane_a, _ = source(self, i, "a")
-                    FILLS.append(lane_a.fill(TAP((size(ZC),), c * KVC, [3, 2 * AT_D], [KVR, 1]), lane=c,
-                                             source=ZC, offset_parameter=value(self, "cfirst"), managed=False))
+                    put(lane_a, TAP((size(ZC),), c * KVC, [3, 2 * AT_D], [KVR, 1]), lane=c,
+                                             source=ZC, offset_parameter=value(self, "cfirst"), managed=False)
                     pad(self, i, c, AP_IN)
                     fill(self, i, "d", c, COLS * cb, [2, 16, AT_E // 2], [AT_E // 2, AT_E, 1])
             elif kind == K_AA:
@@ -770,17 +790,17 @@ def step_operator(gcap: float = 4.0, ucap: float = 25.0, scale: float = 8.0, eps
                     fill(self, i, "a", c, c * (AP_OUT + SLACK), [AP_OUT], [1])
                     fill(self, i, "b", c, getattr(self, f"so{i}") + c * 8, [8], [1])
                     lane_c, _ = source(self, i, "c")
-                    FILLS.append(lane_c.fill(TAP((size(lane_c),), 0, [8], [1]), lane=c, offset_parameter=value(self, "lsat"),
-                                             managed=False))
+                    put(lane_c, TAP((size(lane_c),), 0, [8], [1]), lane=c, offset_parameter=value(self, "lsat"),
+                                             managed=False)
                     fill(self, i, "b", c, getattr(self, f"go{i}") + c * AT_R * AT_D, [AT_R * AT_D], [1])
                     pad(self, i, c, AP_OUT + 16 + AT_R * AT_D)
                     lane_a, _ = source(self, i, "a")
                     # an object a run of the descriptor (its iterations the objects: repeat_parameter
                     # the runs; a 3-d pattern would be one run of all nk)
-                    FILLS.append(lane_a.fill(TAP((size(ZK),), c * KVC, [nk, 1, AT_TOK, 2 * AT_D], [AT_TOK * KVR, 0, KVR, 1]),
+                    put(lane_a, TAP((size(ZK),), c * KVC, [nk, 1, AT_TOK, 2 * AT_D], [AT_TOK * KVR, 0, KVR, 1]),
                                              lane=c, source=ZK,
                                              offset_parameter=value(self, "kfirst"),
-                                             repeat_parameter=value(self, "nkv1"), managed=False))
+                                             repeat_parameter=value(self, "nkv1"), managed=False)
             elif kind in (K_MG1, K_MG2):
                 # core 3's (the column's 288 channels): x [MG2: the 8 columns' MG1 outs (core 3's
                 # region of A) | h rows (1 shared, or n) | m rows (n)], then XD's weights (the
@@ -825,8 +845,8 @@ def step_operator(gcap: float = 4.0, ucap: float = 25.0, scale: float = 8.0, eps
                     rowfill(self, i, "a", c, kbs)
                     rowfill(self, i, "b", c, TAPS)
                     lane_a, _ = source(self, i, "a")  # the cache: wide rows
-                    FILLS.append(lane_a.fill(TAP((size(Z),), c * WC + CS, [TAPS - 1, CW], [WD, 1]), lane=c, source=Z,
-                                offset_parameter=None if row0 else value(self, "zfirst"), managed=False))
+                    put(lane_a, TAP((size(Z),), c * WC + CS, [TAPS - 1, CW], [WD, 1]), lane=c, source=Z,
+                                offset_parameter=None if row0 else value(self, "zfirst"), managed=False)
                     used = (kbs + TAPS + TAPS - 1) * CW
                     if flags & F_RES:
                         rowfill(self, i, "c", c, 1)
@@ -864,6 +884,7 @@ def step_operator(gcap: float = 4.0, ucap: float = 25.0, scale: float = 8.0, eps
                     rowfill(self, i, "b", c, groups)
                     rowfill(self, i, "c", c, groups)
                     pad(self, i, c, COLS * CORES * YO + 2 * groups * CW)
+            flush()
             pending.append((i, ds, list(FILLS)))
             FILLS.clear()
         settle(SLOTS, set())
