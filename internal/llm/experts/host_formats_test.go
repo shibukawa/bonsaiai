@@ -345,6 +345,49 @@ func TestHostColdReads(t *testing.T) {
 			}
 		}
 	}
+	// calls of several rows (a prompt's steps), the prefetcher guessing the next layer from
+	// all of them (ranMany) while the readers read this layer's
+	for i := range 6 {
+		n := 2 + 3*i
+		var rows [][]float32
+		var idx [][]int
+		var w [][]float32
+		for range n {
+			x := make([]float32, sh.Hidden)
+			for j := range x {
+				x[j] = float32(r.NormFloat64())
+			}
+			a, b := r.IntN(sh.Experts), r.IntN(sh.Experts-1)
+			if b >= a {
+				b++
+			}
+			rows, idx, w = append(rows, x), append(idx, []int{a, b}), append(w, []float32{0.6, 0.4})
+		}
+		for layer := range 3 {
+			for _, hl := range cold.distinct() {
+				for e := range hl.seen {
+					hl.seen[e].Store(0)
+				}
+			}
+			want, got := make([][]float32, n), make([][]float32, n)
+			for k := range n {
+				want[k], got[k] = make([]float32, sh.Hidden), make([]float32, sh.Hidden)
+			}
+			if err := warm.Run(layer, rows, idx, w, want); err != nil {
+				t.Fatal(err)
+			}
+			if err := cold.Run(layer, rows, idx, w, got); err != nil {
+				t.Fatal(err)
+			}
+			for k := range n {
+				for c := range want[k] {
+					if got[k][c] != want[k][c] {
+						t.Fatalf("%d rows, layer %d, row %d: %g at %d, without reads %g", n, layer, k, got[k][c], c, want[k][c])
+					}
+				}
+			}
+		}
+	}
 	if n := cold.dbgRead.Load() - before; n == 0 {
 		t.Errorf("nothing read")
 	}

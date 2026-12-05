@@ -103,8 +103,18 @@ func TestReferenceOnNeuralEngine(t *testing.T) {
 	t.Logf("loaded in %.1f s", time.Since(start).Seconds())
 	vocab := c.UnpaddedVocab
 	if prompt {
+		// BONSAIAI_TEST_INKLING2_PROMPT_REPEAT=N: the reference's tokens N times, a longer prompt
+		// for the time (its logits compared with the reference's for N 1 alone)
+		repeat := 1
+		if v, err := strconv.Atoi(os.Getenv("BONSAIAI_TEST_INKLING2_PROMPT_REPEAT")); err == nil && v > 1 {
+			repeat = v
+		}
+		var ids []int32
+		for range repeat {
+			ids = append(ids, ref.IDs...)
+		}
 		var embs [][]float32
-		for _, id := range ref.IDs {
+		for _, id := range ids {
 			x, err := llm.Embed(w, c, []int32{id})
 			if err != nil {
 				t.Fatal(err)
@@ -119,11 +129,15 @@ func TestReferenceOnNeuralEngine(t *testing.T) {
 			}
 		}
 		d := time.Since(t0)
-		ls, err := check.CompareLogits(y[len(y)-vocab:], ref.Logits[(len(ref.IDs)-1)*vocab:], vocab)
-		if err != nil {
-			t.Fatal(err)
+		if repeat > 1 {
+			t.Logf("the prompt of %d tokens (the reference's %d times) %d a call: %.2f s", len(ids), repeat, preSeq, d.Seconds())
+		} else {
+			ls, err := check.CompareLogits(y[len(y)-vocab:], ref.Logits[(len(ref.IDs)-1)*vocab:], vocab)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Logf("the prompt of %d tokens %d a call: %.2f s; its last token's logits: %v", len(ref.IDs), preSeq, d.Seconds(), ls)
 		}
-		t.Logf("the prompt of %d tokens %d a call: %.2f s; its last token's logits: %v", len(ref.IDs), preSeq, d.Seconds(), ls)
 		generate(t, w, c, sess, y[len(y)-vocab:])
 		return
 	}
