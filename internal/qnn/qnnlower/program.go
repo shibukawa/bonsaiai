@@ -1,4 +1,4 @@
-//go:build arm64
+//go:build arm64 || amd64
 
 package qnnlower
 
@@ -276,6 +276,11 @@ func (m *Model) ExecuteProfiled(p *qnn.Profile) error {
 // (QNN_HTP_GRAPH_OPTIMIZATION_TYPE_FINALIZE_OPTIMIZATION_FLAG: 1 a fast compile, 3 the most).
 var Optimization int
 
+// VTCMMB, when not 0, is the VTCM the graphs built may use, in MB (QNN_HTP_GRAPH_CONFIG_OPTION_VTCM_SIZE):
+// a driver compiling for its own HTP takes the device's, an offline compile (qnn.API.NewOfflineBackend)
+// a default of its own unless told.
+var VTCMMB int
+
 func graphConfigs() []qnn.HTPGraphConfig {
 	cfgs := []qnn.HTPGraphConfig{fp16Graph()}
 	if Optimization != 0 {
@@ -284,8 +289,16 @@ func graphConfigs() []qnn.HTPGraphConfig {
 		c.U[0] = 3 | uint64(math.Float32bits(float32(Optimization)))<<32
 		cfgs = append(cfgs, c)
 	}
-	return cfgs
+	if VTCMMB != 0 {
+		c := qnn.HTPGraphConfig{Option: qnn.HTPGraphVTCMSizeMB}
+		c.U[0] = uint64(VTCMMB)
+		cfgs = append(cfgs, c)
+	}
+	return append(cfgs, extraGraphConfigs...)
 }
+
+// extraGraphConfigs are more configs of the graphs built (tests).
+var extraGraphConfigs []qnn.HTPGraphConfig
 
 // RootDivide are the architectures (the programs' metadata com.github.shibukawa.bonsaiai.arch)
 // whose norms' guard, x / (max|x| + c) (internal/llm/blocks: fp16's sums of squares), is lowered
