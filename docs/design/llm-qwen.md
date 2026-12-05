@@ -503,6 +503,19 @@ the MXFP4 table), through `ironlm`.
 
 ## Not adopted
 
+- Qwen4 on AMD: prompt chunks of 512 tokens: long prompts only 7-8 % faster (1024 tokens 13.26 →
+  12.15 s), short ones slower (16 tokens 1.99 → 2.58 s, 256 tokens 3.20 → 3.72 s).
+- Qwen4 (and Qwen3.6) on AMD: checking drafts (`--verify`): the check's call is a prompt chunk's,
+  whose MoE layers stream every expert's weights whatever the rows (the 16-token prompt's fixed
+  1.9 s). Routing each row on the device as the decode step does would take 16 words a row (8
+  experts' gate and down offsets) of command B's 32-word scratchpad.
+- The expert operators (MoEGroupGateUp + Down, 256 experts): 64 tokens 11.9 ms, 256 tokens 29.9 ms;
+  without the gate-up's arithmetic 11.6 / 19.0 ms: about 11.6 ms streaming the weights whatever the
+  rows, about 7.4 ms of row objects (a row's k-block, 512 bytes, an object) for 192 tokens, about
+  11 ms of the 256 tokens' gate-up arithmetic. Objects of 8 rows on the matrix instructions would cut
+  both, but each expert's rows padded to 8 make the stream's bound 2048 → 3840 rows, which needs a
+  DMA length a call (a scratchpad word) too. Not started.
+
 - Qwen4 on AMD: SigmoidAsSilu as an epilogue of the Gated DeltaNet projection's GEMV (`GemvGate`, an
   operator fewer): a GDN layer's A command 0.15 ms slower (3.21 → 3.35 ms). The 12800 × 2048 GEMV
   went 520 → 778 µs: the Newton steps run in turn in the GEMV's 8 cores, slower than an operator of
