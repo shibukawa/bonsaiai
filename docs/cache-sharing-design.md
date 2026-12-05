@@ -436,6 +436,7 @@ CPU で動かすモデル (models.yaml の `device: cpu`。今は AMD の機械�
   - part file のない古いパッケージは作り直す (`llm.DropStaleCoreML`)
 - 取得元にパッケージがあれば、ONNX Runtime がある機械でも BonsaiAI の実行器で動かし、ONNX を落とさない (利用者の決定、2026-11-28。ONNX Runtime より遅いが、ダウンロードと変換がない)
 - アプリが作ったモデル (`NAME+HASH`: `bonsaiai-image --device cpu`) は、元のモデルの場所のパッケージを取る
+- **Core AI の書き出しにも同じ part file を入れる** (2026-12-03): Neural Engine で動かすときも、上の part file (YuNet はメタデータの `bonsaiai.outshapes`) を Core AI のプログラム (`NAME.coreai/model.aimodel`) の中に置き、ONNX を落とさない (`llm.HoldsParts`。版はそれぞれ 4 に上げた)。Hugging Face の `original/` は ONNX を置かないので、これがないと Mac は上流から ONNX を取っていた (SwiftF0 と Basic Pitch の下の注も、今は当たらない)。EfficientSAM は `segment.PrepareProgram` が Core AI でもデコーダーの part file 付きの書き出しを用意する。Supertonic (Core ML のパッケージ、`target: coreml`) は文字の埋め込みの表を `table.onnxpart` に、Magenta は MusicCoCa の `.tflite` を書き出しに入れた。確かめたこと (M1、2026-12-03): 取得元も Hugging Face もなく、キャッシュの `original/` から `.onnx`、`.tflite`、`.safetensors` を消して、この 8 つのモデルを prepare して動かし、ONNX を読んでいたときと同じ結果 (顔のスコア、マスクのスコア、姿勢の箱が同じ)
 - 確かめたこと (M2、2026-11-28): 空のキャッシュで `--device cpu` の YuNet、RTMDet-tiny、RTMO-s、EfficientSAM-Ti/S、PP-OCRv6-small を動かし、ONNX を 1 つも落とさず (swift-f0 と basic-pitch は、Mac では音のエンジンが NPU 向けの Core AI の書き出しも用意するので ONNX を落とす。NPU のない機械では落とさない)、ONNX を読む前のコード (HEAD) と同じ結果になった (EfficientSAM は上のとおり精度の差だけ)。ONNX Runtime のある機械での動きは、ここに ONNX Runtime がなく確かめていない
 
 ## 8. 準備の流れ: 計画と作るを分ける

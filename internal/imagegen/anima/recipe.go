@@ -12,6 +12,8 @@ import (
 // program. model-recipes.yaml's apple.code leaves it out of the conversion's hash: the values it
 // reads are in the recipe's fingerprint (apple.convert) and in the exports' names (2026-12-02).
 
+func init() { fillRecipe = FromRecipe }
+
 // FromRecipe fills what a Core AI export's o leaves out from model name's recipe
 // (model-recipes.yaml apple.convert): the formats of the text and the DiT (text_format,
 // dit_format), the DiT's blocks a program holds (group) and the queries an attention scores at a

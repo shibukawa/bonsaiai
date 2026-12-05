@@ -43,7 +43,11 @@ func init() {
 		return err
 	})})
 	Register(&Preparer{Name: "pitch", Kinds: []chat.Kind{chat.KindPitch}, Prepare: coreAIOnly(func(e airole.PrepareEnv, f *airole.Files) error {
-		model, program, err := pitch.Prepare(e.Ctx, pitch.Setup{Dir: chat.ModelDir(e.Model), Repo: e.Model.Source(), Backend: llm.BackendCoreAI, Log: e.Log})
+		s, err := pitch.Of(e.Model, chat.ModelDir(e.Model), llm.BackendCoreAI, e.Log)
+		if err != nil {
+			return err
+		}
+		model, program, err := pitch.Prepare(e.Ctx, s)
 		f.Set("model", model)
 		f.Set("program", program)
 		return err

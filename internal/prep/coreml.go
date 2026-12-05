@@ -4,7 +4,6 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/airole"
 	"github.com/shibukawa/bonsaiai/internal/cache"
 	"github.com/shibukawa/bonsaiai/internal/chat"
-	"github.com/shibukawa/bonsaiai/internal/imagedev"
 	"github.com/shibukawa/bonsaiai/internal/llm"
 	"github.com/shibukawa/bonsaiai/internal/notes"
 	"github.com/shibukawa/bonsaiai/internal/pitch"
@@ -40,7 +39,11 @@ func init() {
 		return f, err
 	}})
 	Register(&Preparer{Name: "pitch", Kinds: []chat.Kind{chat.KindPitch}, Targets: coreml, Prepare: func(e airole.PrepareEnv) (f airole.Files, err error) {
-		model, program, err := pitch.Prepare(e.Ctx, pitch.Setup{Dir: chat.ModelDir(e.Model), Repo: e.Model.Source(), Backend: llm.BackendCoreML, Log: e.Log})
+		s, err := pitch.Of(e.Model, chat.ModelDir(e.Model), llm.BackendCoreML, e.Log)
+		if err != nil {
+			return f, err
+		}
+		model, program, err := pitch.Prepare(e.Ctx, s)
 		f.Set("model", model)
 		f.Set("program", program)
 		return f, err
@@ -66,7 +69,11 @@ func init() {
 	Register(&Preparer{Name: "faces", Kinds: []chat.Kind{chat.KindFace}, Targets: coreml, Prepare: func(e airole.PrepareEnv) (f airole.Files, err error) {
 		dir := chat.ModelDir(e.Model)
 		model, err := face.PreparePrograms(e.Ctx, llm.BackendCoreML, func() (string, error) {
-			return chat.Fetch(e.Ctx, e.Model.Source(), imagedev.YuNetFile, e.Log)
+			name, err := chat.RepoFile(e.Model, "model")
+			if err != nil {
+				return "", err
+			}
+			return chat.Fetch(e.Ctx, e.Model.Source(), name, e.Log)
 		}, dir, face.CPUSizes)
 		f.Set("model", model)
 		f.Set("programs", dir)

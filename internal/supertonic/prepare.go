@@ -7,10 +7,13 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/shibukawa/bonsaiai/internal/cache"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 
 	"github.com/shibukawa/bonsaiai"
 	"github.com/shibukawa/bonsaiai/internal/chat"
@@ -51,12 +54,79 @@ var files = map[string]string{
 
 // Setup says what Prepare downloads and converts.
 type Setup struct {
+	// Name is the model of the definitions whose recipe (model-recipes.yaml apple.convert
+	// format) gives the programs' weight format (Format); "" for the model of Repo.
+	Name string
 	// Repo is where the model is downloaded from (chat.Fetch's OWNER/NAME@REVISION); Dir is
 	// where its programs are kept.
 	Repo, Dir string
 	// Backend is the programs' format (llm.Options.Backend); "" for none: the CPU alone.
 	Backend string
 	Log     io.Writer
+}
+
+// DefaultFormat is the programs' weight format for a model whose recipe gives none.
+const DefaultFormat = "fp16"
+
+// Format is the weight format of the programs of the model named name (else of repository
+// repo) for backend: its recipe's (apple.convert format), else DefaultFormat.
+func Format(name, repo, backend string) string {
+	return cmp.Or(chat.RecipeValue(name, repo, backend, "format"), DefaultFormat)
+}
+
+// slot is the slot of stage st's program of size (chat.Slots): its stage and its lengths, no
+// format.
+func slot(st stage, size Size) string {
+	switch {
+	case st.text:
+		return fmt.Sprintf("%s/t%d", st.name, size.T)
+	case st.name == "vocoder":
+		return fmt.Sprintf("%s/l%d", st.name, size.L)
+	}
+	return fmt.Sprintf("%s/t%d-l%d", st.name, size.T, size.L)
+}
+
+func init() {
+	// the Mac's Core ML packages of Supertonic by slot (target coreml, apple.target coreml): each
+	// stage's of each size, as a build names them; nothing of the other speech models
+	chat.RegisterSlots(chat.KindSpeech, func(ctx context.Context, m chat.Model, chip string) (map[string]string, error) {
+		if !IsModel(m) {
+			return nil, nil
+		}
+		format := Format(m.Name, m.Source(), llm.BackendCoreML)
+		out := map[string]string{}
+		for _, st := range stages {
+			for _, size := range Sizes {
+				out[slot(st, size)] = programName(st, size, format) + ".mlpackage"
+			}
+		}
+		return out, nil
+	})
+}
+
+// pinnedName is the name (llm.ProgramPath's NAME) of the Core ML package models.yaml pins for
+// stage st's program of size of model name (target coreml), ok false when it pins none.
+func pinnedName(name string, st stage, size Size) (string, bool) {
+	m, ok := chat.Lookup(name)
+	if !ok {
+		return "", false
+	}
+	export, ok := chat.PinnedExportFor(m, cache.CoreMLTarget, slot(st, size))
+	if !ok || strings.Contains(export, "/") {
+		return "", false
+	}
+	return strings.TrimSuffix(export, ".mlpackage"), true
+}
+
+// programName is the name of stage st's program of size (llm.ProgramPath's NAME) in format.
+func programName(st stage, size Size, format string) string {
+	switch {
+	case st.text:
+		return fmt.Sprintf("%s-r%d-%s-t%d-%s", Arch, Revision, st.name, size.T, format)
+	case st.name == "vocoder":
+		return fmt.Sprintf("%s-r%d-%s-l%d-%s", Arch, Revision, st.name, size.L, format)
+	}
+	return fmt.Sprintf("%s-r%d-%s-t%d-l%d-%s", Arch, Revision, st.name, size.T, size.L, format)
 }
 
 // Config is what Load reads: the model's directory (onnx/, voice_styles/) and the programs
@@ -77,58 +147,119 @@ type stage struct {
 	paths      func(c *Config) *[]string
 	// text says the program is of the text alone (its name has no L): one of each T
 	text bool
+	// table is the embedding table of the characters the host reads (none: ""), of width
+	// columns: in each of the stage's programs (TablePart) when its backend holds parts
+	table string
+	width int
 }
 
 var stages = []stage{
-	{"duration", Graphs.Duration, func(g *onnx.Graph, s Size) *onnx.Program { return DurationProgram(g, s.T) }, func(c *Config) *[]string { return &c.Durations }, true},
-	{"encoder", Graphs.Encoder, func(g *onnx.Graph, s Size) *onnx.Program { return EncoderProgram(g, s.T) }, func(c *Config) *[]string { return &c.Encoders }, true},
-	{"estimator", Graphs.Estimator, func(g *onnx.Graph, s Size) *onnx.Program { return EstimatorProgram(g, s.T, s.L) }, func(c *Config) *[]string { return &c.Estimators }, false},
-	{"vocoder", Graphs.Vocoder, func(g *onnx.Graph, s Size) *onnx.Program { return VocoderProgram(g, s.L) }, func(c *Config) *[]string { return &c.Vocoders }, false},
+	{"duration", Graphs.Duration, func(g *onnx.Graph, s Size) *onnx.Program { return DurationProgram(g, s.T) }, func(c *Config) *[]string { return &c.Durations }, true, dpTable, dpWidth},
+	{"encoder", Graphs.Encoder, func(g *onnx.Graph, s Size) *onnx.Program { return EncoderProgram(g, s.T) }, func(c *Config) *[]string { return &c.Encoders }, true, encTable, TextDim},
+	{"estimator", Graphs.Estimator, func(g *onnx.Graph, s Size) *onnx.Program { return EstimatorProgram(g, s.T, s.L) }, func(c *Config) *[]string { return &c.Estimators }, false, "", 0},
+	{"vocoder", Graphs.Vocoder, func(g *onnx.Graph, s Size) *onnx.Program { return VocoderProgram(g, s.L) }, func(c *Config) *[]string { return &c.Vocoders }, false, "", 0},
 }
 
-// Prepare downloads the model's files unless they are there and checks them, and converts the
-// programs of Sizes for the backend unless they are.
+// Prepare downloads the model's files a run reads unless they are there and checks them (its
+// text's tables and voices; the graphs too for the CPU and AMD's NPU, which read them), and
+// makes the programs of Sizes for the backend ready unless they are: from the shared layers
+// (Core ML's packages, apple.target coreml), else converted from the graphs, downloaded then.
 func Prepare(ctx context.Context, s Setup) (Config, error) {
 	log := cmp.Or[io.Writer](s.Log, io.Discard)
 	var c Config
-	names := []string{}
-	for f := range files {
-		names = append(names, f)
-	}
-	for _, v := range Voices {
-		names = append(names, "voice_styles/"+v+".json")
-	}
-	for _, f := range names {
-		p, err := chat.Fetch(ctx, s.Repo, f, log)
-		if err != nil {
-			return c, err
-		}
-		if want, ok := files[f]; ok {
-			if err := checkSHA(p, want); err != nil {
-				return c, err
+	fetch := func(graphs bool) error {
+		names := []string{}
+		for f := range files {
+			if graphs == (filepath.Ext(f) == ".onnx") {
+				names = append(names, f)
 			}
 		}
-		c.Dir = strings.TrimSuffix(p, filepath.FromSlash(f))
+		if !graphs {
+			for _, v := range Voices {
+				names = append(names, "voice_styles/"+v+".json")
+			}
+		}
+		slices.Sort(names)
+		for _, f := range names {
+			p, err := chat.Fetch(ctx, s.Repo, f, log)
+			if err != nil {
+				return err
+			}
+			if want, ok := files[f]; ok {
+				if err := checkSHA(p, want); err != nil {
+					return err
+				}
+			}
+			c.Dir = strings.TrimSuffix(p, filepath.FromSlash(f))
+		}
+		return nil
+	}
+	if err := fetch(false); err != nil {
+		return c, err
 	}
 	if s.Backend == "" {
-		return c, nil
+		return c, fetch(true)
 	}
+	// the recipe's format: what a build names and converts the programs with, read only when
+	// one is not the package models.yaml pins
+	recipeFormat := sync.OnceValue(func() string { return Format(s.Name, s.Repo, s.Backend) })
+	graphs := false // downloaded, for a program converted here
+	stale := false  // a program without its table's part file: the graphs' tables are read
 	for _, st := range stages {
 		var g *onnx.Graph
 		for _, size := range Sizes {
-			name := fmt.Sprintf("%s-r%d-%s-t%d-l%d-fp16", Arch, Revision, st.name, size.T, size.L)
+			if s.Backend == llm.BackendCoreML {
+				// the package models.yaml pins for its slot, when it is here or in a source: the
+				// run does not name it from the recipe's format
+				if pinned, ok := pinnedName(s.Name, st, size); ok {
+					if program, done, _ := llm.ProgramPath(s.Dir, pinned, s.Backend); llm.ProgramReady(ctx, s.Dir, pinned, done, "") {
+						*st.paths(&c) = append(*st.paths(&c), program)
+						if st.table != "" && !hasTablePart(program) {
+							stale = true // a package of before its table's part: the graph's table
+						}
+						continue
+					}
+				}
+			}
+			format := recipeFormat()
+			name := programName(st, size, format)
 			about := fmt.Sprintf("a text of %d characters and %d frames", size.T, size.L)
 			switch {
 			case st.text:
-				name, about = fmt.Sprintf("%s-r%d-%s-t%d-fp16", Arch, Revision, st.name, size.T), fmt.Sprintf("a text of %d characters", size.T)
+				about = fmt.Sprintf("a text of %d characters", size.T)
 			case st.name == "vocoder":
-				name, about = fmt.Sprintf("%s-r%d-%s-l%d-fp16", Arch, Revision, st.name, size.L), fmt.Sprintf("%d frames", size.L)
+				about = fmt.Sprintf("%d frames", size.L)
 			}
 			program, done, export := llm.ProgramPath(s.Dir, name, s.Backend)
 			paths := st.paths(&c)
 			*paths = append(*paths, program)
-			if llm.ProgramReady(ctx, s.Dir, name, done, export) {
+			parted := st.table == "" || !llm.HoldsParts(s.Backend)
+			ready := llm.ProgramReady(ctx, s.Dir, name, done, export)
+			if ready && st.table != "" && !llm.HoldsParts(s.Backend) {
+				stale = true // Intel's IR holds no part file: its table is the graph's
+			}
+			if ready && !parted && !hasTablePart(program) {
+				// a program of before its table's part file: made again with it where that
+				// may be, else run with the graph's table (downloaded below)
+				if llm.MayConvert(ctx, program) == nil {
+					os.RemoveAll(cmp.Or(export, program))
+					os.Remove(done)
+					ready = false
+				} else {
+					stale = true
+				}
+			}
+			if ready {
 				continue
+			}
+			if err := llm.MayConvert(ctx, program); err != nil {
+				return c, err // nothing converted now: the graphs are not downloaded either
+			}
+			if !graphs {
+				if err := fetch(true); err != nil {
+					return c, err
+				}
+				graphs = true
 			}
 			if g == nil {
 				var err error
@@ -150,8 +281,8 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 				bar.Done("failed")
 				return c, err
 			}
-			if _, err := llm.WritePart(program, p, nil, llm.Options{Format: "fp16", Backend: s.Backend}, func(pkg *mlpackage.Package) {
-				pkg.Description = fmt.Sprintf("Supertonic 3's %s, %s, fp16 (bonsaiai)", st.name, about)
+			if _, err := llm.WritePart(program, p, nil, llm.Options{Format: format, Backend: s.Backend}, func(pkg *mlpackage.Package) {
+				pkg.Description = fmt.Sprintf("Supertonic 3's %s, %s, %s (bonsaiai)", st.name, about, format)
 				pkg.Metadata[llm.MetaArch] = Arch
 				if sin != nil {
 					pkg.Metadata[metaSin] = string(sin)
@@ -160,11 +291,21 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 				bar.Done("failed")
 				return c, err
 			}
+			if !parted {
+				// the characters' table the host reads, beside the program: a run reads no graph
+				if err := writeTablePart(program, g, st.table, st.width); err != nil {
+					bar.Done("failed")
+					return c, err
+				}
+			}
 			bar.Done(console.Duration(bar.Elapsed()))
 			if err := llm.FinishProgram(ctx, s.Dir, name, done, export); err != nil {
 				return c, err
 			}
 		}
+	}
+	if stale && !graphs {
+		return c, fetch(true)
 	}
 	return c, nil
 }
@@ -189,7 +330,14 @@ func checkSHA(path, want string) error {
 // they hold is ErrTooLong), or on AMD's NPU the export c.AMD, or its graphs on the CPU with ONNX
 // Runtime without them.
 func Load(ctx context.Context, c Config) (*Synth, error) {
-	ix, err := LoadIndexer(filepath.Join(c.Dir, "onnx", "unicode_indexer.json"))
+	if c.AMD != "" && AMDWhole(c.AMD) {
+		c.Dir = c.AMD // the indexer and the voices are in the export (writeAMDBundle)
+	}
+	indexer := filepath.Join(c.Dir, "onnx", amdIndexerFile)
+	if c.Dir == c.AMD {
+		indexer = filepath.Join(c.Dir, amdIndexerFile)
+	}
+	ix, err := LoadIndexer(indexer)
 	if err != nil {
 		return nil, err
 	}

@@ -30,7 +30,11 @@ func init() {
 	bridge.Roles["pitch"].Parts, bridge.Roles["notes"].Parts = partsPitch, partsNotes
 	// the ONNX file the conversion reads, ahead (airole.Role.FetchInputs)
 	bridge.Roles["pitch"].FetchInputs = func(e airole.PrepareEnv) error {
-		_, err := pitch.Fetch(e.Ctx, pitch.Setup{Dir: e.Dir, Repo: e.Model.Source(), Log: e.Log})
+		s, err := pitch.Of(e.Model, e.Dir, "", e.Log)
+		if err != nil {
+			return err
+		}
+		_, err = pitch.Fetch(e.Ctx, s)
 		return err
 	}
 	bridge.Roles["notes"].FetchInputs = func(e airole.PrepareEnv) error {

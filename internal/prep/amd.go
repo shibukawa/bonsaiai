@@ -67,7 +67,11 @@ func init() {
 		dir, err := ironcnn.FirstRunExport(e.Ctx, m, "iron_efficientsam.py", segment.ExportVersion, have,
 			func() (string, error) { enc, _, err := segment.Fetch(e.Ctx, setup); return enc, err },
 			func(python []string, model, dir string) error {
-				return segment.ExportNPU(e.Ctx, python, m.Name, model, dir, e.Log)
+				_, dec, err := segment.Fetch(e.Ctx, setup)
+				if err != nil {
+					return err
+				}
+				return segment.ExportNPU(e.Ctx, python, m.Name, model, dec, dir, e.Log)
 			}, e.Log)
 		f.Set("export", dir)
 		return err
@@ -118,7 +122,7 @@ func init() {
 	})})
 	Register(&Preparer{Name: "decision", Kinds: []chat.Kind{chat.KindDecision}, Targets: amd, Prepare: amdOnly(func(e airole.PrepareEnv, f *airole.Files) error {
 		// d1: an export of tools/amd/iron_export_lm.py iron_d1:D1Vl (its recipe, model-recipes.yaml), as a chat model's
-		if len(e.Model.AMDExport) == 0 {
+		if !chat.HasAMDForm(e.Model) {
 			fmt.Fprintf(e.Log, "%s: no recipe of iron_export_lm.py: nothing to make for AMD's NPU\n", e.Model.Name)
 			return nil
 		}

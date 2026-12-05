@@ -6,9 +6,12 @@ package recipe
 import (
 	"fmt"
 	"maps"
+	"os"
 	"path"
+	"path/filepath"
 	"reflect"
 	"regexp"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -56,15 +59,22 @@ type Apple struct {
 	Prebuild []Rule    `yaml:"prebuild"`
 	Rewrite  []Rewrite `yaml:"rewrite"`
 	Version  int       `yaml:"version"`
-	Code     Strings   `yaml:"code"`
-	Convert  Convert   `yaml:"convert"`
-	Finish   []Step    `yaml:"finish"`
-	// Chips are what some chips' Neural Engines take less of (the file's alone).
-	Chips map[string]Chip `yaml:"chips"`
+	// Target is the target its conversion for the Macs goes in the sources as (a model's alone):
+	// "" or coreai, Core AI's exports; coreml, Core ML packages, which the Neural Engine runs
+	// through Core ML where Core AI's lowering lacks an operation the model needs (Supertonic's
+	// 1-D convolutions). Its version is the version.
+	Target  string  `yaml:"target"`
+	Code    Strings `yaml:"code"`
+	Convert Convert `yaml:"convert"`
+	Finish  []Step  `yaml:"finish"`
+	// Chips are what some chips' Neural Engines take less of: models.yaml's chips (a run reads
+	// them too), set by Builtin from the embedded models.yaml and by internal/chat from the
+	// definitions read; not a field of a recipes file.
+	Chips map[string]Chip `yaml:"-"`
 }
 
 // Chip is what a chip's Neural Engine takes less of than the later chips', which changes what the
-// chat models are converted into for it (model-recipes.yaml apple.chips).
+// chat models are converted into for it and how a run loads them (models.yaml chips).
 type Chip struct {
 	// HoldMiB is the programs' weights loaded together past which every call slows down, 0 for
 	// no such limit.
@@ -84,6 +94,18 @@ func (c Chip) WholePrograms() bool { return c.Whole == nil || *c.Whole }
 
 // TakesGatherND reports whether the chip's Neural Engine takes gather_nd.
 func (c Chip) TakesGatherND() bool { return c.GatherND == nil || *c.GatherND }
+
+// ModelsChips are the chips of a definitions file (models.yaml's chips), the chips' entries of
+// apple.chips a build reads.
+func ModelsChips(raw []byte) (map[string]Chip, error) {
+	var f struct {
+		Chips map[string]Chip `yaml:"chips"`
+	}
+	if err := yaml.Unmarshal(raw, &f); err != nil {
+		return nil, fmt.Errorf("recipe: models.yaml chips: %w", err)
+	}
+	return f.Chips, nil
+}
 
 // ChipOf is chip's entry of apple.chips, the zero Chip (everything taken) for one not there.
 func (f *File) ChipOf(chip string) Chip { return f.Apple.Chips[chip] }
@@ -235,8 +257,8 @@ func (f *File) Check(name string) error {
 			return fmt.Errorf("recipe: %s: models.%s.apple.chips: the chips are the file's (apple.chips)", name, m)
 		}
 	}
-	if f.Apple.Version != 0 || f.Apple.Convert != nil || f.Apple.Finish != nil || f.Apple.Prebuilt {
-		return fmt.Errorf("recipe: %s: apple: version, convert, finish and prebuilt are a model's (models.NAME.apple)", name)
+	if f.Apple.Version != 0 || f.Apple.Convert != nil || f.Apple.Finish != nil || f.Apple.Prebuilt || f.Apple.Target != "" {
+		return fmt.Errorf("recipe: %s: apple: version, target, convert, finish and prebuilt are a model's (models.NAME.apple)", name)
 	}
 	if err := f.AMD.check("amd"); err != nil {
 		return fmt.Errorf("recipe: %s: %w", name, err)
@@ -251,6 +273,9 @@ func (f *File) Check(name string) error {
 			}
 			if a.Version < 1 {
 				return fmt.Errorf("recipe: %s: models.%s.apple.version: %d (the version of what it makes, from 1)", name, m, a.Version)
+			}
+			if a.Target != "" && a.Target != TargetCoreAI && a.Target != TargetCoreML {
+				return fmt.Errorf("recipe: %s: models.%s.apple.target: %q (%s or %s)", name, m, a.Target, TargetCoreAI, TargetCoreML)
 			}
 			if err := a.Convert.check("models." + m + ".apple.convert"); err != nil {
 				return fmt.Errorf("recipe: %s: %w", name, err)
@@ -356,7 +381,15 @@ var (
 
 // Builtin is the embedded model-recipes.yaml.
 func Builtin() (*File, error) {
-	builtinOnce.Do(func() { builtin, builtinErr = Parse("model-recipes.yaml", bonsaiai.RecipesYAML) })
+	builtinOnce.Do(func() {
+		if devenv.On("norecipe") {
+			// the built-in file parsed: a reader of pinned exports parses none (chat.runsRecipes)
+			fmt.Fprintf(os.Stderr, "%s norecipe: the recipes read at\n%s", devenv.Env, callers())
+		}
+		if builtin, builtinErr = Parse("model-recipes.yaml", bonsaiai.RecipesYAML); builtinErr == nil {
+			builtin.Apple.Chips, builtinErr = ModelsChips(bonsaiai.ModelsYAML)
+		}
+	})
 	return builtin, builtinErr
 }
 
@@ -367,6 +400,12 @@ var current atomic.Pointer[File]
 // with (the built-in file, the machine's and the user's, and models.yaml's recipe: of each
 // model, internal/chat.LoadModels sets them), else the built-in file.
 func Get() (*File, error) {
+	reads.Add(1)
+	if devenv.On("norecipe") {
+		// a run of pinned exports reads no recipe (docs/design/self-contained-exports.md): each
+		// read is told with where it is, to find the run's paths that still do
+		fmt.Fprintf(os.Stderr, "%s norecipe: the recipes read at\n%s", devenv.Env, callers())
+	}
 	if f := current.Load(); f != nil {
 		return f, nil
 	}
@@ -522,3 +561,27 @@ func RewritesFor(model, arch string, here bool) (map[string]string, error) {
 	}
 	return rw, nil
 }
+
+// callers is the call stack of Get's caller, the frames of bonsaiai's packages, one a line.
+func callers() string {
+	pcs := make([]uintptr, 32)
+	n := runtime.Callers(3, pcs)
+	frames := runtime.CallersFrames(pcs[:n])
+	var b strings.Builder
+	for {
+		f, more := frames.Next()
+		if strings.Contains(f.Function, "shibukawa/bonsaiai") && !strings.Contains(f.Function, "/internal/recipe.") {
+			fmt.Fprintf(&b, "  %s (%s:%d)\n", strings.TrimPrefix(f.Function, "github.com/shibukawa/bonsaiai/"), filepath.Base(f.File), f.Line)
+		}
+		if !more {
+			return b.String()
+		}
+	}
+}
+
+// reads counts Get's calls (Reads).
+var reads atomic.Int64
+
+// Reads is how many times the recipes were read (Get) in this process: a test of a run's path
+// takes it before and after (recipetest.NoReads).
+func Reads() int64 { return reads.Load() }

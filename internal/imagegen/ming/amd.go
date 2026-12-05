@@ -21,35 +21,6 @@ const AMDTool = "iron_ming_dit.py"
 // chat.PinnedRecipe), raised by hand when what PrepareAMD passes AMDTool changes.
 const AMDExportVersion = 1
 
-// AMDFiles are the repository's files AMDTool reads: the language model (mllm/: its vision tower's
-// tensors are in the shards too, left), the DiT, the VAE and the projection of the hidden states
-// (mlp/).
-var AMDFiles = []string{
-	"mllm/config.json",
-	"mllm/model.safetensors.index.json",
-	"mllm/model-00001-of-00007.safetensors",
-	"mllm/model-00002-of-00007.safetensors",
-	"mllm/model-00003-of-00007.safetensors",
-	"mllm/model-00004-of-00007.safetensors",
-	"mllm/model-00005-of-00007.safetensors",
-	"mllm/model-00006-of-00007.safetensors",
-	"mllm/model-00007-of-00007.safetensors",
-	"mllm/tokenizer.json",
-	"mllm/tokenizer_config.json",
-	"mllm/special_tokens_map.json",
-	"transformer/config.json",
-	"transformer/diffusion_pytorch_model.safetensors.index.json",
-	"transformer/diffusion_pytorch_model-00001-of-00005.safetensors",
-	"transformer/diffusion_pytorch_model-00002-of-00005.safetensors",
-	"transformer/diffusion_pytorch_model-00003-of-00005.safetensors",
-	"transformer/diffusion_pytorch_model-00004-of-00005.safetensors",
-	"transformer/diffusion_pytorch_model-00005-of-00005.safetensors",
-	"vae/config.json",
-	"vae/diffusion_pytorch_model.safetensors",
-	"mlp/config.json",
-	"mlp/model.safetensors",
-}
-
 // AMDExportName is the name of the export for AMD's NPU of every size its caller gives:
 // NAME.amd-npu2 in lower case, as the other image models'.
 func AMDExportName(name string) string {
@@ -93,7 +64,7 @@ func sizeNames(sizes [][2]int) string {
 
 // PrepareAMD makes an export of Ming-Image (m) for AMD's NPU that draws pictures of w x h and
 // returns its directory: the export of every size of sizes here (cache.ExportRoots), else from the
-// shared layers (AMDRecipe), else it downloads the checkpoint (AMDFiles) and exports every size in
+// shared layers (AMDRecipe), else it downloads the checkpoint (models.yaml files: amd) and exports every size in
 // one with IRON (chat.IRONEnv), as flux3klein.PrepareAMD does.
 func PrepareAMD(ctx context.Context, m chat.Model, sizes [][2]int, w, h int, log io.Writer) (string, error) {
 	if !slices.Contains(sizes, [2]int{w, h}) {
@@ -108,6 +79,13 @@ func PrepareAMD(ctx context.Context, m chat.Model, sizes [][2]int, w, h int, log
 		chat.ShareMadeByHand(m, d, log)
 		return d, nil
 	}
+	// the export models.yaml pins, by its name and pin: no recipe read (the recipe's below only
+	// when no source has it, docs/design/self-contained-exports.md)
+	if d, err := chat.AMDPinned(ctx, m, name, draws, log); err != nil {
+		return "", err
+	} else if d != "" {
+		return d, nil
+	}
 	out := filepath.Join(chat.AMDRoot(), name)
 	imported := []chat.SharedRecipe{{Kind: chat.ImportKind, Recipe: chat.ImportedRecipe(m, cache.AMDTarget, name)}}
 	err := chat.SharedExportOr(ctx, chat.ExportKind(AMDTool), AMDRecipe(m, sizes), imported, out, log, func() error {
@@ -118,9 +96,9 @@ func PrepareAMD(ctx context.Context, m chat.Model, sizes [][2]int, w, h int, log
 		}
 		fmt.Fprintf(log, "%s: no export for AMD's NPU here or in the sources; downloading the checkpoint and exporting it with IRON (%s in one; %s on a Ryzen AI 9 365)\n",
 			m.Name, sizeNames(sizes), amdExportTime)
-		want := make([]chat.File, len(AMDFiles))
-		for i, f := range AMDFiles {
-			want[i] = chat.File{Repo: m.Repo, Name: f}
+		want, err := chat.RepoFiles(ctx, m.Name, "amd")
+		if err != nil {
+			return err
 		}
 		if err := chat.FetchFiles(ctx, want, log); err != nil {
 			return err

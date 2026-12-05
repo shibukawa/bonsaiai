@@ -102,14 +102,24 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 		{"decoder", whisper.Arch, llm.Options{Seq: 1, Cache: wc.TargetPositions}, &c.Decoder},
 	}
 	if s.Backend == llm.BackendCoreAI {
-		// one export of the three, written side by side (as every model's Core AI programs)
-		// the format: the definitions', else the recipe's (apple.convert format), else the
-		// architecture's for a model of no recipe
-		recipeFormat := chat.RecipeValue(s.Name, s.Repo, s.Backend, "format")
-		format := cmp.Or(s.Format, recipeFormat, whisper.Arch.Format)
-		export, done := llm.CoreAIExport(s.Dir, fmt.Sprintf("whisper-r%d.%d.%d-%s-c%d", whisper.EncoderArch.Revision,
-			whisper.CrossArch.Revision, whisper.Arch.Revision, format, wc.TargetPositions))
-		if !llm.FetchExport(ctx, export, done) {
+		// one export of the three, written side by side (as every model's Core AI programs): the
+		// one models.yaml pins (ExportStem), else, or when it is neither here nor in a source, as a
+		// build names it
+		name, pinned := pinnedStem(ctx, s)
+		if !pinned {
+			name = buildStem(s, wc.TargetPositions)
+		}
+		export, done := llm.CoreAIExport(s.Dir, name)
+		ready := llm.FetchExport(ctx, export, done)
+		if !ready && pinned {
+			export, done = llm.CoreAIExport(s.Dir, buildStem(s, wc.TargetPositions))
+			ready = llm.FetchExport(ctx, export, done)
+		}
+		if !ready {
+			// the format: the definitions', else the recipe's (apple.convert format), else the
+			// architecture's for a model of no recipe
+			recipeFormat := chat.RecipeValue(s.Name, s.Repo, s.Backend, "format")
+			format := cmp.Or(s.Format, recipeFormat, whisper.Arch.Format)
 			// the quantizer of a lut format (apple.convert quant)
 			quant, err := chat.ConvertString(ctx, export, "quant")
 			if err != nil {
@@ -134,6 +144,21 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 			}
 			// a job holds its program's weights (up to the target's limit) and the tensors it reads
 			if err := jobs.Run(4 << 30); err != nil {
+				return Config{}, err
+			}
+			// the formats it was converted in, the definitions' settings' too (build.json)
+			err = llm.AddBuild(export, func(b *llm.Build) {
+				b.SetConvert("format", format)
+				for _, p := range progs {
+					if f := cmp.Or(s.Format, recipeFormat, p.arch.Format); f != format {
+						if b.Parts == nil {
+							b.Parts = map[string]llm.BuildPart{}
+						}
+						b.Parts[p.role] = llm.BuildPart{Format: f}
+					}
+				}
+			})
+			if err != nil {
 				return Config{}, err
 			}
 			if err := llm.FinishExport(export, done, filepath.Join(s.Dir, llm.BackendCoreAI)); err != nil {
@@ -193,6 +218,64 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 	// a conversion reads the checkpoint into memory: give it back now
 	debug.FreeOSMemory()
 	return c, nil
+}
+
+// Slot is the slot of Whisper's Core AI export (chat.RegisterSlots): its one export of the
+// encoder, the cross program and the decoder.
+const Slot = "model"
+
+// ExportName is the Core AI export (llm.CoreAIExport's NAME) of the programs in format with a
+// decoder of positions positions, as a build names it.
+func ExportName(format string, positions int) string {
+	return fmt.Sprintf("whisper-r%d.%d.%d-%s-c%d", whisper.EncoderArch.Revision, whisper.CrossArch.Revision, whisper.Arch.Revision, format, positions)
+}
+
+// buildStem is the Core AI export of s a build makes (ExportName): the definitions' format,
+// else the recipe's, else the architecture's.
+func buildStem(s Setup, positions int) string {
+	return ExportName(cmp.Or(s.Format, chat.RecipeValue(s.Name, s.Repo, llm.BackendCoreAI, "format"), whisper.Arch.Format), positions)
+}
+
+// pinnedStem is the Core AI export models.yaml pins for Slot of the model ctx is for (else the
+// one whose directory is s.Dir), ok false when it pins none or the definitions' settings name a
+// format of their own (s.Format: an export of that format, made here when no source has it).
+func pinnedStem(ctx context.Context, s Setup) (string, bool) {
+	if s.Format != "" {
+		return "", false
+	}
+	name, _ := chat.CoreAIStem(ctx, filepath.Join(s.Dir, "whisper"), Slot, func() (string, error) { return "", nil })
+	return name, name != ""
+}
+
+// ExportStem is the Core AI export (llm.CoreAIExport's NAME) Prepare looks for first, with a
+// decoder of positions positions: the one models.yaml pins (pinnedStem), else as a build names it.
+func ExportStem(ctx context.Context, s Setup, positions int) string {
+	if name, ok := pinnedStem(ctx, s); ok {
+		return name
+	}
+	return buildStem(s, positions)
+}
+
+func init() {
+	// Whisper's Core AI export by slot, as a build names it: its decoder's positions are the
+	// checkpoint's (config.json, here once a build has fetched it; no slot before)
+	chat.RegisterSlots(chat.KindTranscribe, func(ctx context.Context, m chat.Model, chip string) (map[string]string, error) {
+		// its decoder's positions, of config.json (a small file, fetched when not here: a build
+		// may read the network)
+		path, err := chat.Fetch(chat.WithModel(ctx, m), m.Source(), "config.json", nil)
+		if err != nil {
+			return nil, nil
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return nil, nil
+		}
+		wc, err := whisper.ParseConfig(raw)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]string{Slot: buildStem(Setup{Name: m.Name, Repo: m.Source()}, wc.TargetPositions) + ".coreai"}, nil
+	})
 }
 
 // exportProgram is the program role of a Core AI export: role.aimodel, or role.parts.json when it

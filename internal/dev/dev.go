@@ -27,6 +27,8 @@ const Env = "BONSAIAI_DEV"
 // Keys are the keys an item may have, with what each does.
 var Keys = map[string]string{
 	// conversions
+	"recipes":            "read the recipes (model-recipes.yaml) on a reader of AMD's or Apple's NPU too, which reads none (its runs take the exports models.yaml pins: chat.runsRecipes)",
+	"norecipe":           "tell each read of the recipes (model-recipes.yaml) with where it is: a run of pinned exports should read none (docs/design/self-contained-exports.md)",
 	"rewrite":            "OP:WAY[+OP:WAY]: this Mac's programs write OP so, over model-recipes.yaml's rewrite (sin:series, sin:native), in an export of their name (recipe.RewritesFor)",
 	"ailower.cut":        "N: ailower lowers only the first N operations, the last one's value the output",
 	"ailower.divide":     "lowers x / c as a divide (not times 1 / c), which Core AI's Neural Engine miscomputes (docs/handoff-coreai-vision.md 3)",

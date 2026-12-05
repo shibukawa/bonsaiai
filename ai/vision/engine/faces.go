@@ -104,7 +104,13 @@ func prepareFaces(e airole.PrepareEnv) (f airole.Files, err error) {
 		f.Set("export", dir)
 		return f, nil
 	}
-	fetchONNX := func() (string, error) { return chat.Fetch(e.Ctx, m.Source(), imagedev.YuNetFile, e.Log) }
+	fetchONNX := func() (string, error) {
+		name, err := chat.RepoFile(m, "model")
+		if err != nil {
+			return "", err
+		}
+		return chat.Fetch(e.Ctx, m.Source(), name, e.Log)
+	}
 	if device == "cpu" && path == "" {
 		// the Core ML programs of every size made before (bonsaiai-dev models package
 		// YuNet/coreml), here or in the shared layers: run on bonsaiai's own executor even where
@@ -131,6 +137,23 @@ func prepareFaces(e airole.PrepareEnv) (f airole.Files, err error) {
 		}
 		f.Set("onnx", path)
 		f.Set("programs", dir)
+		return f, nil
+	}
+	if device == "npu" && path == "" && llm.HoldsParts(e.NPU.Format) {
+		// the Neural Engine: every size's Core AI program with its outputs' shapes, here or in the
+		// shared layers, runs without the ONNX file (downloaded only for a program converted here)
+		dir := chat.ModelDir(e.Base)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return f, err
+		}
+		if path, err = face.PreparePrograms(e.Ctx, e.NPU.Format, fetchONNX, dir, face.CPUSizes); err != nil {
+			return f, err
+		}
+		if path != "" {
+			f.Set("onnx", path)
+		}
+		f.Set("programs", dir)
+		f.SetValue("format", e.NPU.Format)
 		return f, nil
 	}
 	if path == "" {

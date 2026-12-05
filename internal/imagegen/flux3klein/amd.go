@@ -21,22 +21,6 @@ const AMDTool = "iron_flux3klein.py"
 // chat.PinnedRecipe), raised by hand when what PrepareAMD passes AMDTool changes.
 const AMDExportVersion = 2
 
-// AMDFiles are the repository's files AMDTool reads: the DiT's single-file copy (model.safetensors,
-// BFL's names) and transformer/config.json, Qwen3-VL's language model and tokenizer, the VAE. The
-// sources mirror the repository's top level; its diffusers shards of the DiT are the same weights
-// (Files: Apple's Neural Engine reads those).
-var AMDFiles = []string{
-	"transformer/config.json",
-	"model.safetensors",
-	"text_encoder/config.json",
-	"text_encoder/tokenizer.json",
-	"text_encoder/model.safetensors.index.json",
-	"text_encoder/model-00001-of-00002.safetensors",
-	"text_encoder/model-00002-of-00002.safetensors",
-	"vae/config.json",
-	"vae/diffusion_pytorch_model.safetensors",
-}
-
 // AMDExportName is the name of the export for AMD's NPU of every size its caller gives (models.yaml
 // npu.amd's eight): NAME.amd-npu2 in lower case, as the other image models' (docs/design/image-amd.md). An
 // export of that name here that lacks a size asked for (the one of 1024 x 1024 and 512 x 512 alone
@@ -77,7 +61,7 @@ const amdExportTime = "about 11 minutes once IRON's kernels are built"
 // and returns its directory: the export of every size of sizes (AMDExportName) here
 // (cache.ExportRoots; one made by hand goes in the sources written back to: chat.ShareMadeByHand),
 // else from the shared layers (AMDRecipe, or one made by hand that bonsaiai-dev sources import put there
-// under its name), else it downloads the checkpoint (AMDFiles) and exports every size of sizes in
+// under its name), else it downloads the checkpoint (models.yaml files: amd) and exports every size of sizes in
 // one with IRON in IRON's environment (chat.IRONEnv), in the cache's entries/amd-xdna2, and puts
 // that in the sources written back to.
 func PrepareAMD(ctx context.Context, m chat.Model, sizes [][2]int, w, h int, log io.Writer) (string, error) {
@@ -92,6 +76,13 @@ func PrepareAMD(ctx context.Context, m chat.Model, sizes [][2]int, w, h int, log
 	name := AMDExportName(m.Name)
 	if d := cache.FindExport(name, draws); d != "" {
 		chat.ShareMadeByHand(m, d, log)
+		return d, nil
+	}
+	// the export models.yaml pins, by its name and pin: no recipe read (the recipe's below only
+	// when no source has it, docs/design/self-contained-exports.md)
+	if d, err := chat.AMDPinned(ctx, m, name, draws, log); err != nil {
+		return "", err
+	} else if d != "" {
 		return d, nil
 	}
 	out := filepath.Join(chat.AMDRoot(), name)
@@ -124,9 +115,9 @@ func PrepareAMD(ctx context.Context, m chat.Model, sizes [][2]int, w, h int, log
 		}
 		fmt.Fprintf(log, "%s: no export for AMD's NPU here or in the sources; downloading the checkpoint and exporting it with IRON (%s in one; %s on a Ryzen AI 9 365)\n",
 			m.Name, sizeNames(sizes), amdExportTime)
-		want := make([]chat.File, len(AMDFiles))
-		for i, f := range AMDFiles {
-			want[i] = chat.File{Repo: m.Repo, Name: f}
+		want, err := chat.RepoFiles(ctx, m.Name, "amd")
+		if err != nil {
+			return err
 		}
 		if err := chat.FetchFiles(ctx, want, log); err != nil {
 			return err

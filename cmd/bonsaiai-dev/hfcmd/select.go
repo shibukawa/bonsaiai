@@ -30,6 +30,10 @@ const (
 	groupAMD    = "amd-xdna2"
 	groupApple  = "apple"
 	groupCoreML = "coreml"
+	// groupAny is a model that runs on the CPU of every machine from what it holds as it is (a
+	// static embedding: chat.Model.Static): its entries of any (the tokenizer's binary file, the
+	// table of token vectors), which every machine reads at models.yaml's hub any
+	groupAny = "any"
 )
 
 // qnnArchs are the architectures of the HTP the packages for Qualcomm's Hexagon NPU are made for
@@ -152,6 +156,21 @@ func lookupPinned(ctx context.Context, ls []shared.Source, only int, m chat.Mode
 		return found{want: want, got: e, raw: raw, layer: i, from: rel}, true
 	}
 	return found{}, false
+}
+
+// pinnedEntries are the entries of the exports models.yaml pins for model m's target (each
+// once, of whichever slots name it), the layers (only that one, when >= 0) hold; why gets those
+// in no layer.
+func pinnedEntries(ctx context.Context, ls []shared.Source, only int, m chat.Model, target string, why []string) ([]found, []string) {
+	var out []found
+	for _, export := range slices.Sorted(mapKeys(m.Pins[target])) {
+		if f, ok := lookupPinned(ctx, ls, only, m, target, export); ok {
+			out = append(out, f)
+		} else {
+			why = append(why, fmt.Sprintf("%s: the pinned %s is in no layer (bonsaiai-dev models pin)", export, m.Pins[target][export].At))
+		}
+	}
+	return out, why
 }
 
 // butTools reports whether two recipes are the same but for the tools' hash.
@@ -279,9 +298,22 @@ func rows(ctx context.Context, ls []shared.Source, only int, m chat.Model, loose
 	if m.Develop {
 		common = append(common, "drop develop: true")
 	}
+	if m.Static() {
+		return []*row{anyRow(ctx, ls, only, m, common)}
+	}
 	amd := &row{model: m, group: groupAMD, why: slices.Clone(common)}
 	apple := &row{model: m, group: groupApple, why: slices.Clone(common)}
-	out := []*row{amd, apple}
+	var out []*row
+	// AMD's: none for a model that runs on the CPU beside AMD's NPU (models.yaml device: {amd:
+	// cpu}: swift-f0, PP-OCR, RTMDet-tiny and -s, its Core ML packages, the coreml row) and pins
+	// no export for it; a recipe of the NPU's (RTMDet's, shared with RTMDet-m) is for --device npu
+	if len(m.Pins[cache.AMDTarget]) > 0 || m.DeviceFor("amd") != "cpu" {
+		out = append(out, amd)
+	}
+	if m.Targets[chat.CoreAITarget] > 0 || m.Targets[chat.CoreMLTarget] == 0 {
+		// (none for a model whose Macs run its Core ML packages: apple.target coreml)
+		out = append(out, apple)
+	}
 	var coreml *row
 	if m.Targets[chat.CoreMLTarget] > 0 {
 		coreml = &row{model: m, group: groupCoreML, why: slices.Clone(common)}
@@ -372,6 +404,13 @@ func rows(ctx context.Context, ls []shared.Source, only int, m chat.Model, loose
 			exports[e] = true
 		}
 	}
+	pinnedApple := len(m.Pins[chat.CoreAITarget]) > 0
+	if pinnedApple {
+		// the exports models.yaml pins by their slots: their folders and digests (a pinned
+		// model's recipe place is v0-HASH, what a Mac makes beside them)
+		apple.entries, apple.why = pinnedEntries(ctx, ls, only, m, chat.CoreAITarget, apple.why)
+		exports = nil
+	}
 	for _, e := range slices.Sorted(func(yield func(string) bool) {
 		for k := range exports {
 			if !yield(k) {
@@ -393,7 +432,7 @@ func rows(ctx context.Context, ls []shared.Source, only int, m chat.Model, loose
 			apple.entries = append(apple.entries, f)
 		}
 	}
-	if len(apple.entries) == 0 && m.Targets[chat.CoreAITarget] > 0 {
+	if len(apple.entries) == 0 && m.Targets[chat.CoreAITarget] > 0 && !pinnedApple {
 		apple.why = append(apple.why, fmt.Sprintf("bonsaiai-dev models package %s/coreai (on any machine): its Core AI exports go in the sources as v%d", m.Name, m.Targets[chat.CoreAITarget]))
 	}
 	// their prebuilt programs: checked against the export's programs when pushed
@@ -471,7 +510,9 @@ func rows(ctx context.Context, ls []shared.Source, only int, m chat.Model, loose
 	}
 
 	// the CPU's Core ML packages the sources hold at their version (what this bonsaiai makes now)
-	if coreml != nil {
+	if coreml != nil && len(m.Pins[chat.CoreMLTarget]) > 0 {
+		coreml.entries, coreml.why = pinnedEntries(ctx, ls, only, m, chat.CoreMLTarget, coreml.why)
+	} else if coreml != nil {
 		for _, dir := range slices.Sorted(mapKeys(held[chat.CoreMLTarget])) {
 			e := exportOf(dir)
 			if e == "" {
@@ -534,4 +575,33 @@ func (r *row) bytes() int64 {
 		}
 	}
 	return n
+}
+
+// anyRow is the row of model m that runs on the CPU from what it holds (groupAny): the entries of
+// any the layers hold that are what this bonsaiai takes now (chat.HostWant: the tokenizer's binary
+// file, the table of token vectors).
+func anyRow(ctx context.Context, ls []shared.Source, only int, m chat.Model, common []string) *row {
+	r := &row{model: m, group: groupAny, why: slices.Clone(common)}
+	held := listed(ctx, ls, only, m)
+	seen := map[string]bool{}
+	kinds := map[string]bool{}
+	for _, dir := range slices.Sorted(mapKeys(held["any"])) {
+		_, e, err := readEntry(ctx, ls[held["any"][dir]], dir)
+		if err != nil {
+			continue
+		}
+		want, ok := chat.HostWant(ctx, m, e)
+		if !ok || seen[want.Path] {
+			continue
+		}
+		if f, ok := lookup(ctx, ls, only, want, held["any"], false); ok {
+			seen[want.Path] = true
+			kinds[want.Kind] = true
+			r.entries = append(r.entries, f)
+		}
+	}
+	if !kinds[chat.StaticKind] {
+		r.why = append(r.why, fmt.Sprintf("bonsaiai models prepare %s on a machine that writes back to a source: its table of token vectors goes in the sources", m.Name))
+	}
+	return r
 }

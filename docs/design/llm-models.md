@@ -32,8 +32,8 @@ a `.mlpackage` first, then lowers it.
 | plamo-embedding-1b | `plamo-bi` | embedding (query) | lut8 + head-scale | int8 | — |
 | BERT family (all-MiniLM-L6-v2 …) | `bert` | — (not in models.yaml) | converts only, lut8 | converts only, int8 | — |
 
-Defaults come from `llm.Arch.Format` / `IntelFormat`, or per checkpoint from `Config.Format()` /
-`IntelFormat()` (`llm.Formatter`, `llm.IntelFormatter`). Override with `--format` and
+The formats come from the model's recipe (`convert.format` in [model-recipes.yaml](../../model-recipes.yaml), read by
+`chat.RecipeValue`), else, for a model with no recipe, from the architecture (`llm.Arch.DefaultFormatFor`). Override with `--format` and
 `--format-for SUBSTRING=FORMAT` (last match wins; `-keep-fp16` beats all).
 
 ## LFM3 family

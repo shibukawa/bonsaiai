@@ -29,8 +29,8 @@ Core AI だけで動く ([apple-coreai.md](apple-coreai.md))。Go の変換器�
 | plamo-embedding-1b | `plamo-bi` | embedding (query) | lut8 + head-scale | int8 | — |
 | BERT の系列 (all-MiniLM-L6-v2 など) | `bert` | — (models.yaml にない) | 変換のみ、lut8 | 変換のみ、int8 | — |
 
-既定は `llm.Arch.Format` / `IntelFormat`、チェックポイントごとには `Config.Format()` / `IntelFormat()`
-(`llm.Formatter`、`llm.IntelFormatter`) から来る。`--format` と `--format-for SUBSTRING=FORMAT` (最後に合うものが勝ち、
+形式はモデルのレシピ ([model-recipes.yaml](../../model-recipes.yaml) の `convert.format`、`chat.RecipeValue` が読む) から来る。
+レシピのないモデルはアーキテクチャの既定 (`llm.Arch.DefaultFormatFor`)。`--format` と `--format-for SUBSTRING=FORMAT` (最後に合うものが勝ち、
 `-keep-fp16` がすべてに勝つ) で変えられる。
 
 ## LFM3 の系列

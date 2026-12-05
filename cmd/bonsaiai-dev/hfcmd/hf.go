@@ -73,14 +73,14 @@ func parseSelector(s string) (selector, error) {
 	sel.model = m
 	switch {
 	case target == "":
-	case target == groupAMD, target == groupApple, target == groupCoreML:
+	case target == groupAMD, target == groupApple, target == groupCoreML, target == groupAny:
 		sel.group = target
 	case target == chat.CoreAITarget, strings.HasPrefix(target, chat.CoreAITarget+"-"):
 		sel.group, sel.which = groupApple, target
 	case qnnGroup(target):
 		sel.group = target
 	default:
-		return sel, fmt.Errorf("%s: %s is not amd-xdna2, apple, coreai, coreai-ARCH, coreml or qnn-ARCH", s, target)
+		return sel, fmt.Errorf("%s: %s is not amd-xdna2, apple, coreai, coreai-ARCH, coreml, any or qnn-ARCH", s, target)
 	}
 	return sel, nil
 }
@@ -304,6 +304,7 @@ type PushCmd struct {
 	All    bool     `help:"Do not ask before putting every row that can go (a repository is still made only when asked)."`
 	DryRun bool     `name:"dry-run" help:"Show what would go and the lines models.yaml would get; download and put nothing."`
 	Keep   bool     `help:"Keep the folder the repository was made in (the cache's work/hf/MODEL)."`
+	Stage  string   `placeholder:"DIR" help:"Put in DIR/MODEL the files each repository would get of what goes (the entries and original/, as Hugging Face would hold them), and nothing on Hugging Face: to run from them alone."`
 }
 
 func (p PushCmd) Run(d *devopt.Defs) error {
@@ -348,6 +349,24 @@ func (p PushCmd) Run(d *devopt.Defs) error {
 				fmt.Printf("  %s  (layer %d: %s)\n", f.rel(), f.layer, f.from)
 			}
 			fmt.Printf("  then %s: models.%s.hub.%s.%s: COMMIT\n", p.pinFile(), r.model.Name, HubRepoName(r.model), r.group)
+		}
+		return nil
+	}
+	if p.Stage != "" {
+		byModel := map[string][]*row{}
+		var order []string
+		for _, r := range goes {
+			if _, ok := byModel[r.model.Name]; !ok {
+				order = append(order, r.model.Name)
+			}
+			byModel[r.model.Name] = append(byModel[r.model.Name], r)
+		}
+		for _, name := range order {
+			dir := filepath.Join(p.Stage, name)
+			if _, _, _, err := stageModel(ctx, byModel[name], dir, os.Stderr); err != nil {
+				return fmt.Errorf("%s: %w", name, err)
+			}
+			fmt.Printf("%s: staged in %s\n", name, dir)
 		}
 		return nil
 	}
@@ -462,41 +481,7 @@ func (p PushCmd) pushModel(ctx context.Context, tok string, who whoami, ns, hfCL
 	if !p.Keep {
 		defer os.RemoveAll(dir)
 	}
-	ls := layers()
-	var all []found
-	for _, r := range rs {
-		fmt.Fprintf(log, "%s/%s: %.2f GB to %s\n", m.Name, r.group, float64(r.bytes())/1e9, repo)
-		for _, f := range r.entries {
-			if err := stage(ctx, ls, f, dir, log); err != nil {
-				return err
-			}
-			all = append(all, f)
-		}
-		// the prebuilt programs of the Core AI exports that go, of their programs
-		digests := map[string]string{}
-		for _, f := range r.entries {
-			if f.got.Kind == chat.CoreAIKind {
-				d, err := programsDigest(f, dir)
-				if err != nil {
-					return fmt.Errorf("%s: its programs: %w", f.rel(), err)
-				}
-				digests[f.got.Recipe["export"]] = d
-			}
-		}
-		for _, f := range r.prebuilt {
-			export, _, _ := chat.IsPrebuilt(f.got)
-			if digests[export] == "" || f.got.Recipe["programs"] != digests[export] {
-				continue // of other programs than the export's
-			}
-			if err := stage(ctx, ls, f, dir, log); err != nil {
-				return err
-			}
-			all = append(all, f)
-		}
-	}
-	commit := chat.SourceCommit(ctx, m)
-	// the small files of the model's own repositories, which a run reads beside the conversions
-	originals, err := stageOriginals(ctx, ls, m, commit, dir, log)
+	all, originals, commit, err := stageModel(ctx, rs, dir, log)
 	if err != nil {
 		return err
 	}
@@ -699,6 +684,8 @@ func checkPin(ctx context.Context, w io.Writer, m chat.Model, repo, target, pin 
 			return t == cache.AMDTarget || t == "any"
 		case groupCoreML:
 			return t == chat.CoreMLTarget
+		case groupAny:
+			return t == "any"
 		}
 		return t == chat.CoreAITarget || strings.HasPrefix(t, chat.CoreAITarget+"-") && (target == groupApple || t == target) || t == "any"
 	}
@@ -721,7 +708,7 @@ func checkPin(ctx context.Context, w io.Writer, m chat.Model, repo, target, pin 
 		conv = chat.CoreAITarget
 	}
 	pinnedAMD := target == groupAMD && len(m.Pins[cache.AMDTarget]) > 0
-	if m.Targets[conv] == 0 && !pinnedAMD {
+	if m.Targets[conv] == 0 && !pinnedAMD && target != groupAny {
 		what := "targets." + conv + ".version"
 		if target == groupAMD {
 			what = "models." + m.Name + ".amd.version of model-recipes.yaml"
@@ -821,8 +808,51 @@ func checkPin(ctx context.Context, w io.Writer, m chat.Model, repo, target, pin 
 		report("-", "no Core ML package of the version this bonsaiai reads", true)
 	case qnnGroup(target) && current == 0:
 		report("-", "no package for the HTP of the version this bonsaiai reads", true)
-	case target != groupAMD && target != groupCoreML && !qnnGroup(target) && current == 0:
+	case target != groupAMD && target != groupCoreML && target != groupAny && !qnnGroup(target) && current == 0:
 		report("-", "no Core AI export of the version this bonsaiai reads", true)
 	}
 	return problems, nil
+}
+
+// stageModel puts in dir the files of what goes of model rs[0].model's rows rs (their entries,
+// the prebuilt programs of their Core AI exports, the small files of its own repositories under
+// original/), as its repository on Hugging Face holds them. It returns the entries, the original
+// files by repository, and the commit of its own repository.
+func stageModel(ctx context.Context, rs []*row, dir string, log io.Writer) (all []found, originals map[string][]string, commit string, err error) {
+	m := rs[0].model
+	ls := layers()
+	for _, r := range rs {
+		fmt.Fprintf(log, "%s/%s: %.2f GB to %s\n", m.Name, r.group, float64(r.bytes())/1e9, HubRepoName(m))
+		for _, f := range r.entries {
+			if err := stage(ctx, ls, f, dir, log); err != nil {
+				return nil, nil, "", err
+			}
+			all = append(all, f)
+		}
+		// the prebuilt programs of the Core AI exports that go, of their programs
+		digests := map[string]string{}
+		for _, f := range r.entries {
+			if f.got.Kind == chat.CoreAIKind {
+				d, err := programsDigest(f, dir)
+				if err != nil {
+					return nil, nil, "", fmt.Errorf("%s: its programs: %w", f.rel(), err)
+				}
+				digests[f.got.Recipe["export"]] = d
+			}
+		}
+		for _, f := range r.prebuilt {
+			export, _, _ := chat.IsPrebuilt(f.got)
+			if digests[export] == "" || f.got.Recipe["programs"] != digests[export] {
+				continue // of other programs than the export's
+			}
+			if err := stage(ctx, ls, f, dir, log); err != nil {
+				return nil, nil, "", err
+			}
+			all = append(all, f)
+		}
+	}
+	commit = chat.SourceCommit(ctx, m)
+	// the small files of the model's own repositories, which a run reads beside the conversions
+	originals, err = stageOriginals(ctx, ls, m, commit, dir, log)
+	return all, originals, commit, err
 }

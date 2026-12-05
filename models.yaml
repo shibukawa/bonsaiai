@@ -10,6 +10,12 @@
 #                 speech (bonsaiai-audio tts), decision (bonsaiai-chat systemone), image, depth, face-detect (bonsaiai-image),
 #                 pitch (bonsaiai-audio pitch), pose (bonsaiai-image pose), notes (bonsaiai-audio notes), music, sfx (bonsaiai-audio generate),
 #                 label (bonsaiai-image label, embed)
+#   npu           an image model's sizes by the NPU's vendor: sizes, the picture's WIDTHxHEIGHT by the
+#                 aspect ratio's name --size takes (W:H, a letter after for another size of it: 1:1s;
+#                 the eight of 1:1 to 16:9 first in its exports, then others such as 1:2 or 21:9 by
+#                 name), generations (a chip's or an NPU generation's sizes over them), edits (FLUX.2
+#                 klein: the references of each size's edit). The exports hold these sizes: another
+#                 one is made into them anew
 #   device        where it runs by the NPU's vendor (amd, apple, intel): npu (the default) or cpu;
 #                 a command's --device and BONSAIAI_DEVICE override it
 #   from          hf:OWNER/NAME (a Hugging Face repository), hf:OWNER/NAME@REVISION to pin one.
@@ -24,7 +30,13 @@
 #                 repository on Hugging Face) and the digest of its files (their paths, sizes and SHA-256).
 #                 Taken from that folder whatever tools made it, and only with that digest; what is
 #                 made here instead goes beside it as v0-HASH; none (a file of your own) drops the
-#                 pin. bonsaiai-dev models pin writes them (docs/prebuilt.md 5.3)
+#                 pin. coreai and coreml pin by slot, what the export is for as a run computes it
+#                 without the recipes: "SLOT: EXPORT/FOLDER sha256:DIGEST" (640x480, chat/M1/16g;
+#                 docs/design/self-contained-exports.md). bonsaiai-dev models pin writes them (docs/prebuilt.md 5.3)
+#   export        the one of exports a chat model runs, by target, where the target pins several
+#                 ({amd-xdna2: LFM2-8B-A1B.amd-npu2-q8-p16}; a variant names its own): a run on AMD's NPU
+#                 takes its export by this name (or the only one pinned) and its pin, and reads no
+#                 recipe (docs/design/self-contained-exports.md)
 #   develop       true: in development; what is converted goes in the sources as vN-HASH
 #   hub           the model's conversions on Hugging Face, by repository: the commit each target
 #                 reads there ({bonsaiai/NAME: {amd-xdna2: COMMIT, apple: COMMIT}}; coreai-ARCH before
@@ -92,12 +104,43 @@ version: 1
 hub:
   push: bonsaiai
 
+# chips: CHIP (M1, M2, ...: not_on's): what its Neural Engine takes less of than the later chips'.
+# A run on a Mac reads it (how many programs it loads together), and the conversions of the chat
+# models for the chip are made with it (a chip here has exports of its own, chat.ExportChips; the
+# chat models' fingerprints, internal/recipe apple-versions.txt, hold it). A chip left out takes
+# everything:
+#   hold_mib     the programs' weights loaded together (MiB) past which every call slows down;
+#                the one that generates then reads the prompts too (fewer programs)
+#   whole        false: the chat models have no whole programs for short conversations (slower
+#                there than those split at the attention)
+#   gather_nd    false: no mixture of experts whose experts' program picks its scales with
+#                gather_nd (refused before the checkpoint downloads)
+chips:
+  M1:
+    # lut4 parts holding 2.86 GiB ran at their own times added up, 2.97 GiB at 828 against 72
+    # ms a token (bonsaiai-dev probe split, PROBE.md); the M2 (3.65 GiB at full speed), the M3 and
+    # the M4 have no such limit below the compile cache
+    hold_mib: 2867
+    # LFM3-1.7B with a whole program of 2048: 33.6 and 37.0 tokens/s, the split programs alone
+    # 39.9 and 43.6 (docs/design/apple-coreai.md)
+    whole: false
+    # the experts' program picks their scales with gather_nd (docs/design/apple-neural-engine.md)
+    gather_nd: false
+
 models:
   LFM3-1.7B:
     family: lfm3
     tag: 1.7b
     kind: chat
-    from: hf:LiquidAI/LFM3-1.7B
+    from: hf:LiquidAI/LFM3-1.7B@1da06bec6a819da10b54c67e5c90972b46d81871
+    exports:
+      coreai:
+        chat/M1: lfm3-r1-lut6-grouped-p8192-c262144-q8-q128-last.coreai/v5 sha256:79a2ade51ea28a3ae2e34d8a1e40f9664544635f5f02b45757b6829534f6e6d5
+        chat/M1/16g: lfm3-r1-lut6-grouped-p8192-c262144-q8-q128-last.coreai/v5 sha256:79a2ade51ea28a3ae2e34d8a1e40f9664544635f5f02b45757b6829534f6e6d5
+        chat/M2: lfm3-r1-lut6-grouped-p8192-c262144-q8-q128-last.coreai/v5 sha256:79a2ade51ea28a3ae2e34d8a1e40f9664544635f5f02b45757b6829534f6e6d5
+        chat/M2/16g: lfm3-r1-lut6-grouped-p8192-c2048-q8-c2048-q64-last-c262144-q8-c262144-q128-last.coreai/v5 sha256:f739035ef82db12578d9e74055afebfdf4e1ec119146c0f5bc2871ec11503c1c
+      amd-xdna2:
+        LFM3-1.7B.amd-npu2-q4: v6 sha256:a718e7ab21acaf071705bb700ad8c208eae40743384b4a9228e869299198a302
     license: {id: lfm-open-1.0, url: "https://huggingface.co/LiquidAI/LFM3-1.7B/blob/main/LICENSE", class: conditional, terms: "commercial use only below 10 million US dollars of annual revenue (the whole group)"}
     # Apple (Core AI, measured on an M1, 2026-11-15, docs/design/memory-and-power.md): the programs split
     # at the attention hold the weights once, 1.36 GiB on the Neural Engine and the process's
@@ -118,7 +161,14 @@ models:
     family: lfm3-vl
     tag: 2b
     kind: chat
-    from: hf:LiquidAI/LFM3-VL-2B
+    from: hf:LiquidAI/LFM3-VL-2B@23387beda43c60310348e83e25f78f33c3140d3a
+    exports:
+      coreai:
+        chat/M1: lfm3-r1-lut8-grouped-p8192-c128000-q8-q128-last.coreai/v5 sha256:64ffdf58c70da1112921e5126c7a67ebf66b5b2602fe9ec7264d997072059e33
+        chat/M2: lfm3-r1-lut8-grouped-p8192-c128000-q8-q128-last.coreai/v5 sha256:64ffdf58c70da1112921e5126c7a67ebf66b5b2602fe9ec7264d997072059e33
+        vision: lfm3-vision-r1-512x512.coreai/v5 sha256:760f05b3f5b148aad1d96ecffca8e1866023ff12a5cf8ad3656f55b795364514
+      amd-xdna2:
+        LFM3-VL-2B.amd-npu2-q4: v6 sha256:10e5d11909d075b6d47b4c0e64dd66221f25a37489c2822a2f0e3fae3d58c0a8
     license: {id: lfm-open-1.0, url: "https://huggingface.co/LiquidAI/LFM3-VL-2B/blob/main/LICENSE", class: conditional, terms: "commercial use only below 10 million US dollars of annual revenue (the whole group)"}
     # Apple (Core AI, an M1, 2026-11-15, docs/design/memory-and-power.md): 2.24 GiB on the Neural Engine and the process's
     # 0.25 GiB describing a picture; 2.14 + 0.23 GiB (2.6 GB) with text alone, the vision
@@ -133,7 +183,14 @@ models:
     family: lfm3-audio
     tag: 2b
     kind: chat
-    from: hf:LiquidAI/LFM3-Audio-2B
+    from: hf:LiquidAI/LFM3-Audio-2B@2d6c1f99c129b3ef07a8d168bc0ff08e2bdb93f1
+    exports:
+      coreai:
+        audio: lfm3-audio-encoder-r1-3000.coreai/v5 sha256:5877f67a6d6585f2d85fe4d8fd86113d260ae5cdd72dd671146c3ee4039af331
+        chat/M1: lfm3-r1-lut8-grouped-p8192-c128000-q8-q128-last.coreai/v5 sha256:8ad883368dfc369da6cfec980c01986204c6184124b4aa112a0908f31211fc44
+        chat/M2: lfm3-r1-lut8-grouped-p8192-c128000-q8-q128-last.coreai/v5 sha256:8ad883368dfc369da6cfec980c01986204c6184124b4aa112a0908f31211fc44
+      amd-xdna2:
+        LFM3-Audio-2B.amd-npu2-q4: v6 sha256:c4d5e21338430961816bc440c93f055693a1f43181ddc40c53e4b549aeeb6465
     license: {id: lfm-open-1.0, url: "https://huggingface.co/LiquidAI/LFM3-Audio-2B/blob/main/LICENSE", class: conditional, terms: "commercial use only below 10 million US dollars of annual revenue (the whole group)"}
     # Apple (Core AI, an M1, 2026-11-15, docs/design/memory-and-power.md): 2.18 GiB on the Neural Engine and the process's
     # 0.21 GiB answering about a clip (2.6 GB); 2.05 + 0.23 GiB (2.4 GB) with text alone
@@ -147,7 +204,15 @@ models:
     family: lfm3-omni
     tag: 2b
     kind: chat
-    from: hf:LiquidAI/LFM3-Omni-2B
+    from: hf:LiquidAI/LFM3-Omni-2B@21d75123f86c1f7ffb4bef1ea202710c4e7ebe67
+    exports:
+      coreai:
+        audio: lfm3-audio-encoder-r1-3000.coreai/v5 sha256:7b62257401b61e8c4ababdc6d43953a698b14eb77d219d7cbafe09b3be67efdf
+        chat/M1: lfm3-r1-lut8-grouped-p8192-c128000-q8-q128-last.coreai/v5 sha256:ff595e2b600fe87f2d0e3b1bbf952a7bf33a7b6cd215c05b67dad7b84e2243d3
+        chat/M2: lfm3-r1-lut8-grouped-p8192-c128000-q8-q128-last.coreai/v5 sha256:ff595e2b600fe87f2d0e3b1bbf952a7bf33a7b6cd215c05b67dad7b84e2243d3
+        vision: lfm3-vision-r1-512x512.coreai/v5 sha256:5f13771a5a3b324ef590ddd0f4f797a9566557492c60cc2d96564e2a4bcdbbfe
+      amd-xdna2:
+        LFM3-Omni-2B.amd-npu2-q4: v6 sha256:3d4694a3c372759bf2bccf238b130400c3625f65bcd7341051ef89ff07f47768
     license: {id: lfm-open-1.0, url: "https://huggingface.co/LiquidAI/LFM3-Omni-2B/blob/main/LICENSE", class: conditional, terms: "commercial use only below 10 million US dollars of annual revenue (the whole group)"}
     # Apple (Core AI, an M1, 2026-11-15, docs/design/memory-and-power.md): 2.63 GiB on the Neural Engine and the process's
     # 0.25 GiB with a picture and a clip; 2.40 + 0.23 GiB (2.8 GB) with text alone, both
@@ -162,10 +227,13 @@ models:
     family: gemma4
     tag: e2b
     kind: chat
-    from: hf:google/gemma-4-E2B-it
+    from: hf:google/gemma-4-E2B-it@4adf15748de9e1a0097b6274cee9c15836c41c37
     exports:
       amd-xdna2:
         gemma-4-E2B-it.amd-npu2-q4: v5 sha256:48dcb74d4509b885f83bb150b946ff1a5bed04bf79a71f7f64a2d3ed13c983ee
+      coreai:
+        chat/M1: gemma4-r1-lut6-p8192-c131072-q8-q128-kv.coreai/v5 sha256:36f121dd2dd2389a4275cf87f5783371528344aa9fefb027df4676d872e7ae8a
+        chat/M2: gemma4-r1-lut6-p8192-c131072-q8-q128-kv.coreai/v5 sha256:36f121dd2dd2389a4275cf87f5783371528344aa9fefb027df4676d872e7ae8a
     license: {id: apache-2.0, url: "https://ai.google.dev/gemma/docs/gemma_4_license", class: open}
     machine: 8
     # AMD (2026-11-17, docs/design/performance.md): the peak of a chat, 1.76 GiB on the NPU and
@@ -181,11 +249,16 @@ models:
     family: gpt-oss
     tag: 20b
     kind: chat
-    from: hf:openai/gpt-oss-20b
+    from: hf:openai/gpt-oss-20b@6cee5e81ee83917806bbde320786a8fb61efebee
     exports:
       amd-xdna2:
         gpt-oss-20b.amd-npu2: v5 sha256:250161057a6d54a68b1895df366cffee23698cdc48b494a31ee3b5adcdd4992e
         gpt-oss-20b.amd-npu2-p16: v5 sha256:05432997c79416e782db2f36caf79d5be86a71d4b771e2ce6a2d1f4064d90e1a
+      coreai:
+        chat/M1: gptoss-r4-lut8-p8192-c131072-q1-q128-last.coreai/v6 sha256:f928215b97b00930f446494c20a9a7ef5af4b1821a4129134f887edaa0199d4e
+        chat/M2: gptoss-r4-lut8-p8192-c131072-q1-q128-last.coreai/v6 sha256:f928215b97b00930f446494c20a9a7ef5af4b1821a4129134f887edaa0199d4e
+    # 16 of each layer's experts on the NPU on 16 GB, every one from 24
+    export: {amd-xdna2: gpt-oss-20b.amd-npu2-p16}
     license: {id: apache-2.0, url: "https://huggingface.co/openai/gpt-oss-20b/blob/main/LICENSE", class: open}
     # 16 GB: on AMD's NPU 16 of each layer's 32 experts in places (6.90 GiB pinned), the others
     # read from experts.bin with O_DIRECT when chosen, the decode step routed on the host so that
@@ -199,9 +272,9 @@ models:
     machine: 16
     memory: {amd: 8.3, apple: 6.7}
     variants:
-      24: {memory: {amd: 14.6, apple: 12.2}}
+      24: {memory: {amd: 14.6, apple: 12.2}, export: {amd-xdna2: gpt-oss-20b.amd-npu2}}
     bytes: {amd: 11.79e9, apple: 12.43e9}
-    disk: {amd: 19.64e9}
+    disk: {amd: 19.64e9, apple: 12.44e9}
     features: [tools, thinking]
     # the experts every kind of text runs (tools/moeusage, 19 categories of prompts in about 25
     # languages, 2026-11-20): in every category at least an even share (1/32) of their layer's
@@ -249,12 +322,17 @@ models:
     family: qwen3.6
     tag: 35b-a3b
     kind: chat
-    from: hf:Qwen/Qwen3.6-35B-A3B
+    from: hf:Qwen/Qwen3.6-35B-A3B@345d467b117d1fd5eda9b879a5988de9ae5f47a7
     exports:
       amd-xdna2:
         Qwen3.6-35B-A3B.amd-npu2-q4: v5 sha256:7fff5152a94607e5f16744c60325b108fefa869fbc21fd7a2ef7af972d754bf3
         Qwen3.6-35B-A3B.amd-npu2-q4-p128: v5 sha256:ba93ec0158e1ab81dd2784c4e454892b15ebf325c4b8cb8726a27332f76cf9c8
         Qwen3.6-35B-A3B.amd-npu2-q4-p32: v5 sha256:83e614243f4161d1fd959892841de4e08f8a7a580d9115f3acef600c41a459e2
+      coreai:
+        chat/M1: qwen35moe-r2-lut8-p8192-c262144-q1-q128-last.coreai/v6 sha256:a61bad62abb19e5cd167eb670adc192000ed5a685ab64728cde73962f65dc098
+        chat/M2: qwen35moe-r2-lut8-p8192-c262144-q1-q128-last.coreai/v6 sha256:a61bad62abb19e5cd167eb670adc192000ed5a685ab64728cde73962f65dc098
+    # 32 of each layer's 256 experts on the NPU on 16 GB, 128 from 24, every one from 48
+    export: {amd-xdna2: Qwen3.6-35B-A3B.amd-npu2-q4-p32}
     license: {id: apache-2.0, url: "https://huggingface.co/Qwen/Qwen3.6-35B-A3B/blob/main/LICENSE", class: open}
     # AMD (a Ryzen AI 9 365, 2026-11-17, docs/design/moe.md): 24,188 MiB of the NPU's (the
     # experts and head at 4 bits, the mixers at 8) and the process's 880 MiB at its peak while
@@ -274,8 +352,8 @@ models:
     machine: 16
     memory: {amd: 8.2, apple: 3.2}
     variants:
-      24: {memory: {amd: 17.2, apple: 2.7}}
-      48: {memory: {amd: 26.3, apple: 2.7}}
+      24: {memory: {amd: 17.2, apple: 2.7}, export: {amd-xdna2: Qwen3.6-35B-A3B.amd-npu2-q4-p128}}
+      48: {memory: {amd: 26.3, apple: 2.7}, export: {amd-xdna2: Qwen3.6-35B-A3B.amd-npu2-q4}}
     # AMD: the export for the NPU as the sources hold it (packed; the three of the variants are as large).
     # Apple: the pack of the experts (17.16 GB, MXFP4 as derived from the release), the Core AI
     # export, the tables and the tokenizer from the sources; neither the release (72 GB) nor the
@@ -344,6 +422,12 @@ models:
     tag: 8b
     kind: chat
     from: hf:pfnet/plamo-3-translate-8b@cc265d585980c39436db5b9c136cd6644f446807
+    exports:
+      coreai:
+        chat/M1: plamo3-r1-lut4-p8192-c512-q8-c262144-q8.coreai/v5 sha256:818e2b084488025e3b13b2c04da799b53d9f7ea0a494faa7b8178d5be749aadf
+        chat/M2: plamo3-r1-lut4-p8192-c512-q8-c262144-q8.coreai/v5 sha256:818e2b084488025e3b13b2c04da799b53d9f7ea0a494faa7b8178d5be749aadf
+      amd-xdna2:
+        plamo-3-translate-8b.amd-npu2-q4: v6 sha256:d139884eac2ee47b880f9a98f95b85c159105d537888bc8566a80720d9f75c08
     license: {id: plamo-community-license, url: "https://huggingface.co/pfnet/plamo-3-translate-8b/blob/main/LICENSE/en", class: conditional, terms: "commercial use after registering, by groups of up to 1 billion yen of annual revenue; Built with PLaMo shown"}
     # the shards' sha256 as Hugging Face's API gives them, checked against the download (M1)
     sha256:
@@ -356,14 +440,20 @@ models:
     memory: {amd: 6.5, apple: 8.2}
     prefill: off
     bytes: {amd: 6.41e9, apple: 4.88e9}
-    disk: {amd: 7.45e9}
+    disk: {amd: 7.45e9, apple: 4.94e9}
     features: [translation]
     about: "Preferred Networks' PLaMo 3 Translate 8B: the 2B's translation from a model 3.5 times as large, in 4 bit tables (as good as 8 bit ones on it); 10 to 11 tokens/s on an M3; not picked on an M1 (its 3.8 GiB is over what an M1's Neural Engine runs at full speed: the 2B there); on Intel's NPU in int4, its precision not checked yet"
   plamo-3-translate-2b:
     family: plamo3translate
     tag: 2b
     kind: chat
-    from: hf:pfnet/plamo-3-translate-2b
+    from: hf:pfnet/plamo-3-translate-2b@cf66d22fbe6202c56b8e5d283691aa1da53d05af
+    exports:
+      coreai:
+        chat/M1: plamo3-r1-lut8-p8192-c512-q8-c512-q128-last-c262144-q8-c262144-q128-last.coreai/v5 sha256:b3458cc07bb54f9c1ac1f72ba951c9c43336505f5e07f7861c831c497b9c8342
+        chat/M2: plamo3-r1-lut8-p8192-c512-q8-c512-q128-last-c262144-q8-c262144-q128-last.coreai/v5 sha256:b3458cc07bb54f9c1ac1f72ba951c9c43336505f5e07f7861c831c497b9c8342
+      amd-xdna2:
+        plamo-3-translate-2b.amd-npu2-q4: v6 sha256:c37b05ed3fbb2c5893e24d20a70875ca5708c75bd5b8f211af3c9b62bcd4a5ed
     license: {id: plamo-community-license, url: "https://huggingface.co/pfnet/plamo-3-translate-2b/blob/main/LICENSE/en", class: conditional, terms: "commercial use after registering, by groups of up to 1 billion yen of annual revenue; Built with PLaMo shown"}
     # Apple (Core AI, an M1, 2026-11-15, docs/design/memory-and-power.md): 2.74 GiB on the Neural Engine (2.64 to 2.68
     # wired: the programs of the short context are functions of the same .aimodel, 0.1 GiB
@@ -378,7 +468,13 @@ models:
     family: plamo3translate
     tag: 0.8b
     kind: chat
-    from: hf:pfnet/plamo-3-translate-0.8b
+    from: hf:pfnet/plamo-3-translate-0.8b@8b4d42855622093e610ba9b90c2d2b59f8d5c15d
+    exports:
+      coreai:
+        chat/M1: plamo3-r1-lut8-p8192-c512-q8-c512-q128-last-c262144-q8-c262144-q128-last.coreai/v5 sha256:6f2343d29fe31d15adf2bb1ddde45eb33d479d1d1bf5a47fa9462b14497f95c3
+        chat/M2: plamo3-r1-lut8-p8192-c512-q8-c512-q128-last-c262144-q8-c262144-q128-last.coreai/v5 sha256:6f2343d29fe31d15adf2bb1ddde45eb33d479d1d1bf5a47fa9462b14497f95c3
+      amd-xdna2:
+        plamo-3-translate-0.8b.amd-npu2-q4: v6 sha256:266a40817c2ef164ba1993a2c72ae23392277e85015e545286a53f6a0c15064f
     license: {id: plamo-community-license, url: "https://huggingface.co/pfnet/plamo-3-translate-0.8b/blob/main/LICENSE/en", class: conditional, terms: "commercial use after registering, by groups of up to 1 billion yen of annual revenue; Built with PLaMo shown"}
     # Apple (Core AI, an M1, 2026-11-15, docs/design/memory-and-power.md): 0.82 GiB on the Neural Engine and the process's
     # 0.12 GiB; as AMD's
@@ -392,10 +488,12 @@ models:
     family: plamo-embedding
     tag: 1b
     kind: embedding
-    from: hf:pfnet/plamo-embedding-1b
+    from: hf:pfnet/plamo-embedding-1b@51507f82e5884f7a9f2306038cfd4104b56748de
     exports:
       amd-xdna2:
         plamo-embedding-1b.amd-npu2: v2 sha256:bf1b0ea10b3d3aed6150cf09e25909665bf7262923bda8d5e991a3e7452cab1c
+      coreai:
+        embed: embed-r1-lut8-s128-s1024.coreai/v4 sha256:7e5821054d35f36de7d2436ef2ab9f381147192b4a60617505cfaab3286fcd89
     license: {id: apache-2.0, url: "https://huggingface.co/pfnet/plamo-embedding-1b/blob/main/LICENSE.txt", class: open}
     # Apple (Core AI, an M1, 2026-11-15, docs/design/memory-and-power.md): 1.05 GiB on the Neural Engine and the process's
     # 0.03 GiB (bonsaiai-chat search); AMD (Ryzen AI 9 365, 2026-11-23, its export of
@@ -404,7 +502,7 @@ models:
     machine: 8
     memory: {amd: 2.1, apple: 1.4}
     bytes: {amd: 2.1e9, apple: 1.16e9}
-    disk: {apple: 1.17e9}
+    disk: {amd: 2.14e9, apple: 1.17e9}
     features: [query]
     about: "Preferred Networks' Japanese sentence embeddings (2048 dimensions): search, clustering, classification"
   bekko-static-embedding-v1:
@@ -437,6 +535,8 @@ models:
     exports:
       amd-xdna2:
         whisper-large-v3-turbo.amd-npu2: v3 sha256:50e59f16c35ca0d55a12f1466e96ccbcea79a318e156bc00c8691cae2f45d46d
+      coreai:
+        model: whisper-r0.0.0-lut8-c448.coreai/v4 sha256:1fab9747de0b132df22679c42b47230b9900f84f1f32bf4fd1a4c0af5079ab13
     # MIT by the model card (the repository has no license file; large-v3's card says apache-2.0)
     license: {id: mit, url: "https://huggingface.co/openai/whisper-large-v3-turbo", class: open}
     # pinned for the export for AMD's NPU (tools/amd/iron_whisper.py, a key of the sources)
@@ -462,6 +562,10 @@ models:
     exports:
       amd-xdna2:
         lfm3-audio-2b-tts.amd-npu2: v4 sha256:482fff9222102f42b41cd0b1156c8e99ca2fc577c19dde07a93d9489ec9d2a07
+      coreai:
+        codec: tts-lfm3-codec-fp16-f64.coreai/v5 sha256:9210d4fa51cb879b6d72fdd4af71c0be5e3e25eb08144d184f8f664fd62cf839
+        depth: tts-lfm3-depthformer-fp16.coreai/v5 sha256:a110cb2527c255e5d6f88ccdd53e7914722085b5ee1f513327b326ef6b6bf0d8
+        text: tts-lfm3-r1-lut8-c2048-q1-q64.coreai/v5 sha256:ecf773da5773ca4916283196d22496f66f91857016a8e42bcb3500c1268fc2e0
     license: {id: lfm-open-1.0, url: "https://huggingface.co/LiquidAI/LFM3-Audio-2B/blob/main/LICENSE", class: conditional, terms: "commercial use only below 10 million US dollars of annual revenue (the whole group)"}
     # pinned for the export for AMD's NPU (tools/amd/iron_lfm3speech.py, a key of the sources)
     sha256:
@@ -476,7 +580,7 @@ models:
     memory: {amd: 2.9, apple: 2.4}
     # AMD: the export for the NPU as the sources hold it (packed, files.tar.zst)
     bytes: {amd: 2.75e9, apple: 2.66e9}
-    disk: {amd: 3.12e9}
+    disk: {amd: 3.12e9, apple: 2.67e9}
     about: "LFM3-Audio-2B speaking a text (24 kHz WAV): its text model in 8 bit tables, the depthformer and the codec decoder in fp16; shares LFM3-Audio-2B's download"
   supertonic-3:
     family: supertonic
@@ -489,7 +593,20 @@ models:
     from: hf:Supertone/supertonic-3@3cadd1ee6394adea1bd021217a0e650ede09a323
     exports:
       amd-xdna2:
-        supertonic-3.amd-npu2: v2 sha256:8e8829ddebd0a5ffe990549d9f7b23d1794cb843f93c4412c7a60e817f2edf9c
+        supertonic-3.amd-npu2: v3 sha256:ddce17c1ce3d894b1e0d8566c9b065cd527641387c09080ef3bf39715bb1d029
+      coreml:
+        duration/t128: supertonic3-r4-duration-t128-fp16.mlpackage/v5 sha256:c4092e11638957c146ab42912348606807a7857c501e9056f039f8aa3dd7d524
+        duration/t256: supertonic3-r4-duration-t256-fp16.mlpackage/v5 sha256:95e7ca4d3cd46cc74ad4952b333870157bea2a977bd03fbf7da8e2cc5294c029
+        duration/t64: supertonic3-r4-duration-t64-fp16.mlpackage/v5 sha256:54d12507ece65ecebac546f689e65a224cdd36047a9a24327f9ce6b5d6810a9f
+        encoder/t128: supertonic3-r4-encoder-t128-fp16.mlpackage/v5 sha256:42e618950ab9112ea065ec6dea1150a689ff965bc2c882bdb945753eab69b644
+        encoder/t256: supertonic3-r4-encoder-t256-fp16.mlpackage/v5 sha256:ee3baf13e499a103ee42621df895fd3dd95b31a1ea83ad7e26087a33f1468d37
+        encoder/t64: supertonic3-r4-encoder-t64-fp16.mlpackage/v5 sha256:8e853bf63fa8087e6b196881e3c24b162147dd48c6188970e5c3e2fd0c46c001
+        estimator/t128-l64: supertonic3-r4-estimator-t128-l64-fp16.mlpackage/v5 sha256:dfc25b60ab5ec12124c84f7d4adf6c4b6b5fc532e5bf7c0fe869649198087e0d
+        estimator/t256-l128: supertonic3-r4-estimator-t256-l128-fp16.mlpackage/v5 sha256:21e34d2b7cfe00e6419298a38b8063cb8d9011985f8fe3f7b67422817a0f357e
+        estimator/t64-l32: supertonic3-r4-estimator-t64-l32-fp16.mlpackage/v5 sha256:21b5cd19cd1d095c8a22dd92b9701dca9ba6cc9740fc341f9ec6f757e9fc1bd4
+        vocoder/l128: supertonic3-r4-vocoder-l128-fp16.mlpackage/v5 sha256:a76b825a140da43940a3b5166bd8aa118642861c23e495bd5bfa2951cf1361f2
+        vocoder/l32: supertonic3-r4-vocoder-l32-fp16.mlpackage/v5 sha256:ff042649a5d86e2631834dc2127fe2c2047c1f3091ae559e7daa94e028443405
+        vocoder/l64: supertonic3-r4-vocoder-l64-fp16.mlpackage/v5 sha256:a3ecb3378ca19089e856d460def12c639b749ef4161a35284bfc1c3039943caf
     license: {id: openrail-m, url: "https://huggingface.co/Supertone/supertonic-3/blob/main/LICENSE", class: conditional, terms: "BigScience Open RAIL-M: commercial use allowed; the use restrictions of its Attachment A (no unlawful use, harm to minors, disinformation, harassment, ...) bind every use and pass on to derivatives"}
     sha256:
       onnx/duration_predictor.onnx: c3eb91414d5ff8a7a239b7fe9e34e7e2bf8a8140d8375ffb14718b1c639325db
@@ -500,15 +617,22 @@ models:
     # apple: memwatch on an M2 (bonsaiaid and its engine, plus the Neural Engine), the larger of a
     # run from the h14g prebuilt programs and one compiled on the device (2026-11-28, PR #384)
     memory: {amd: 0.8, apple: 0.5}
-    bytes: 4.0e8
-    # apple: the Core ML programs converted here (no Core AI export, so nothing in the sources)
-    disk: {apple: 0.55e9}
+    bytes: {amd: 4.0e8, apple: 0.57e9}
+    # apple: its Core ML packages (model-recipes.yaml apple.target coreml), in the sources and on
+    # Hugging Face as its coreml target
+    disk: {amd: 0.73e9, apple: 0.61e9}
     about: "Supertone's Supertonic 3 speaking a text (44.1 kHz WAV) in 31 languages from their characters, no phonemizer: 10 voices; on the NPU in fp16 (Apple) or bf16 (AMD), no ONNX Runtime"
   d1-2B:
     family: d1
     tag: 2b
     kind: decision
-    from: hf:LiquidAI/d1-2B
+    from: hf:LiquidAI/d1-2B@a6bce774e6dde338dcc3036ceb5d91f78bf4c19e
+    exports:
+      coreai:
+        d1/s512: d1-lfm3-r1-lut8-s512.coreai/v5 sha256:546abafdcbdc4a813cd50ff2605fe7d7cdf601b455b1d6eb8e3a8fff73b4a5f1
+        vision: lfm3-vision-r1-512x512.coreai/v5 sha256:8a4f7d8e7eee60fcc6de4329fe6c1670e1570b026a96cfe07812dc4c40f64761
+      amd-xdna2:
+        d1-2B.amd-npu2-q4: v6 sha256:0d813fafa301e4bc4d400582d4647a6cf55dc24efedaeda7d886deb58dce32dc
     license: {id: lfm-open-1.0, url: "https://huggingface.co/LiquidAI/d1-2B/blob/main/LICENSE", class: conditional, terms: "commercial use only below 10 million US dollars of annual revenue (the whole group)"}
     machine: 8
     # AMD's NPU: LFM3-VL's export read as d1 reads it (tools/amd/iron_d1.py): a question is one
@@ -521,7 +645,14 @@ models:
     family: d1-omni
     tag: 2b
     kind: decision
-    from: hf:LiquidAI/d1-Omni-2B
+    from: hf:LiquidAI/d1-Omni-2B@51918b53052eacfd24062f99f13556c3c56fcf63
+    exports:
+      coreai:
+        audio: lfm3-audio-encoder-r1-3000.coreai/v5 sha256:185e169e82ce66109912d47db60df8459746d7bf2be12c08ecaaa10ae0ed0587
+        d1/s512: d1-lfm3-r1-lut8-s512.coreai/v5 sha256:2c7241d245c02fb05cb48a245ea20c989fc8876c7fc5516539b423905ed93535
+        vision: lfm3-vision-r1-512x512.coreai/v5 sha256:5372eaf45db73726c686c2663831d386e33d731fa0fe4e283d373c0b147bef2d
+      amd-xdna2:
+        d1-Omni-2B.amd-npu2-q4: v6 sha256:2a58578f61fec40f85f3d985fc8080d16dd4d5020af26d22311572e7c77734f3
     license: {id: lfm-open-1.0, url: "https://huggingface.co/LiquidAI/d1-Omni-2B/blob/main/LICENSE", class: conditional, terms: "commercial use only below 10 million US dollars of annual revenue (the whole group)"}
     machine: 8
     memory: 2.8
@@ -535,6 +666,13 @@ models:
     # lars76/swift-f0 0.3.0's swift_f0/model.onnx (MIT), byte for byte (sha256), from a mirror on
     # Hugging Face: the project publishes it on GitHub and PyPI only
     from: hf:aaatmy/swift-f0-onnx@7877fbaad8ea5dbe0fac0edc4b2703cbea381c14
+    # the ONNX file the code converts (sha256 below pins the graph whose initializers the code names)
+    files: {model: [model.onnx]}
+    exports:
+      coreai:
+        model: swiftf0-r3-fp16-t1896.coreai/v5 sha256:4384282adc02b845de8e4fa8001af9867e8d105fc13c14be9517e8d93fb6086b
+      coreml:
+        model: swiftf0-r3-fp16-t1896.mlpackage/v5 sha256:4f1fd945f02c5fe51338b6738585cab4da19d5da9417bec487a69a82dc32583c
     license: {id: mit, url: "https://github.com/lars76/swift-f0/blob/main/LICENSE", class: open}
     sha256: {model.onnx: 6385e8c2ebc3872e82c9ff5946228de44cd3be77a750ea53698b7dbfe94b0a22}
     # AMD's NPU has no form of it (bonsaiai converts it for Core AI and OpenVINO only): the CPU
@@ -542,8 +680,9 @@ models:
     device: {amd: cpu}
     machine: 8
     memory: 0.06
-    bytes: {amd: 1.4e5, apple: 4.4e4}
-    disk: {apple: 0.08e6}
+    # apple (2026-12-03): the Core AI export and the Core ML package the CPU runs, packed / unpacked
+    bytes: {amd: 1.4e5, apple: 1.6e5}
+    disk: {apple: 0.32e6}
     about: "SwiftF0 0.3.0: the pitch of one voice or instrument every 16 ms, from 47 to 2094 Hz, with a voicing confidence; 14K parameters"
   RTMO-s:
     family: rtmo
@@ -553,7 +692,11 @@ models:
     from: hf:Xenova/RTMO-s@d8c526187f341d287753831c9c8b1ecc4855bba1
     exports:
       amd-xdna2:
-        rtmo-s.amd-npu2: v2 sha256:ce0935c443e48213fa3f2f86a93eb046b2c36f043fc015c9e470e1561375b389
+        rtmo-s.amd-npu2: v3 sha256:4c891ed44c2d922dc4532b5f105b0d324451b5f8c9f0ed2d1f8817c0d6afa390
+      coreai:
+        640x640: rtmo-r2-fp16-640.coreai/v5 sha256:21c7265cf7d133388b9e4fa93a628f9661ba08b54ce8eec6d3bfafa5a135f3f6
+      coreml:
+        640x640: rtmo-r2-fp16-640.mlpackage/v5 sha256:37e2467547722e530dc63bdfa14ca13fd1bb3f84291699de6bd5fd4262828efd
     license: {id: apache-2.0, url: "https://github.com/open-mmlab/mmpose/blob/main/LICENSE", class: open}
     sha256: {onnx/model.onnx: 1cd6a3517658903233e9ccb78666554862f57f0944b6886e2048093594aef4e7}
     # AMD's NPU: an export of tools/amd/iron_onnxcnn.py (its transformer layer included, at
@@ -565,8 +708,8 @@ models:
     # apple: memwatch on an M2 (bonsaiaid and its engine, plus the Neural Engine), the larger of a
     # run from the h14g prebuilt programs and one compiled on the device (2026-11-28, PR #384)
     memory: {amd: 0.55, apple: 0.28}
-    bytes: {amd: 4.0e7, apple: 1.8e7}
-    disk: {amd: 0.06e9, apple: 0.02e9}
+    bytes: {amd: 4.0e7, apple: 5.3e7}
+    disk: {amd: 0.06e9, apple: 0.06e9}
     about: "RTMO-s: the people in an image and their 17 COCO keypoints in one pass, without a person detector; 9.9M parameters, images stretched to 640x640"
   # bonsaiai-image detect: OpenMMLab MMDetection's RTMDet (Apache-2.0), MMDeploy's ONNX exports of
   # its COCO weights in one repository; sha256 names the model's file
@@ -575,6 +718,11 @@ models:
     tag: tiny
     kind: detect
     from: hf:bukuroo/RTMDet-ONNX@aa91dbccc283db36b2c250a1d91ba9518db553da
+    exports:
+      coreai:
+        640x640: rtmdet-rtmdet-tiny-coco-r1-fp16-640.coreai/v4 sha256:fc9e685401eee552143d71029aedc25179ee4a6ef6ffbef586e4f4a62af9c236
+      coreml:
+        640x640: rtmdet-rtmdet-tiny-coco-r1-fp16-640.mlpackage/v4 sha256:7607fd7aac3a863bb16eb59f8af9284205cf49a3fa77f5ac76325c9a3705410a
     license: {id: apache-2.0, url: "https://github.com/open-mmlab/mmdetection/blob/main/LICENSE", class: open}
     sha256: {rtmdet-tiny-coco.onnx: f25bab7abb4ccfba4f785b90e8bc1bf1dec432e8878a9ecef9a79e3f6f9a62a5}
     # AMD's NPU (tools/amd/iron_onnxcnn.py) holds RTMDet-m's objects, but tiny's and s's BN-folded
@@ -591,6 +739,11 @@ models:
     disk: {apple: 0.01e9}
     about: "RTMDet-tiny: the objects in an image, boxes and COCO's 80 labels (41.1 box AP); 4.8M parameters, images fit into 640x640"
   RTMDet-s:
+    exports:
+      coreai:
+        640x640: rtmdet-rtmdet-s-coco-r1-fp16-640.coreai/v4 sha256:a17cc58bbf3c5c7e9cb6a48fe481639e13773f7fde281b6a82e8ddfbda969d46
+      coreml:
+        640x640: rtmdet-rtmdet-s-coco-r1-fp16-640.mlpackage/v4 sha256:33b107025935f152baa1c4ef18bc4a69cb4261f4690f01884812d3aee2c025f7
     extends: RTMDet-tiny
     tag: s
     sha256: {rtmdet-s-coco.onnx: 22de7e20d483e69b1ed202beafe1d237b0e1d99d7ddb7c3d4895fb1036c3384d}
@@ -606,6 +759,10 @@ models:
     exports:
       amd-xdna2:
         rtmdet-m.amd-npu2: v2 sha256:b8d05f61a992eae5d4c520b4ac626035aef3706e7e0f0313bda2fd2fb68e37ff
+      coreai:
+        640x640: rtmdet-rtmdet-m-coco-r1-fp16-640.coreai/v4 sha256:1dd77249eec334e0cc6f3439b9e106c451d574558a553cf2ee37f2df11ee9533
+      coreml:
+        640x640: rtmdet-rtmdet-m-coco-r1-fp16-640.mlpackage/v4 sha256:212d2c9d91f6eb4c22f09d484a9eb053db78eb7d8fcf9ef304a84ceec4991269
     extends: RTMDet-tiny
     tag: m
     sha256: {rtmdet-m-coco.onnx: 07921f4ee8c477b00abfce3c3bfff53bbc528c41abfa0193f981afbafcff95d4}
@@ -628,6 +785,29 @@ models:
     tag: small
     kind: ocr
     from: hf:PaddlePaddle/PP-OCRv6_small_rec_onnx@b8f84f0b80c529de40b4fbb3544b84fa7233a513
+    exports:
+      coreai:
+        det/1280x736: det-r1-fp16-1280x736.coreai/v5 sha256:6b179bad145d3bd8567590601e16c0fe98046c5609a1ee95475b941499bdbf7c
+        det/736x1280: det-r1-fp16-736x1280.coreai/v5 sha256:f800472da75db0d6df39733047bdc9b4a47f42d864d49891f77d30bbb44f7c55
+        det/960x960: det-r1-fp16-960x960.coreai/v5 sha256:df68c83b1d659a771673311f6f9535c9ce8cc7249239de223de5f6aaf97997b0
+        rec/2x1920x48: rec-r1-fp16-2x1920x48.coreai/v5 sha256:9ca6950e55337a77304ed9ddd63c32ee4c2567bb3a814be0171f246319f0f12f
+        rec/2x2560x48: rec-r1-fp16-2x2560x48.coreai/v5 sha256:2b10f6cea3cae0c057984a02bf3e0ff2b4216a774d1d4882fc3eb701bd09c96e
+        rec/4x1280x48: rec-r1-fp16-4x1280x48.coreai/v5 sha256:4aaecd120ab0024d45bb1279d7553363f34679c588f1e8f6a65dfa30d1e20ecf
+        rec/5x960x48: rec-r1-fp16-5x960x48.coreai/v5 sha256:9a8e365c2b0f7887dc097bd29aaa08372474d690246a8088e0571b5ec9bb3229
+        rec/8x320x48: rec-r1-fp16-8x320x48.coreai/v5 sha256:2fbbdc5c361164b266718e6e76240a97abb6b8c5918598ddeb0ee28bf09d53d4
+        rec/8x480x48: rec-r1-fp16-8x480x48.coreai/v5 sha256:b3ddd8363bc2708fe8db9a2d53edddb9316f09081c5c055fda597f4d65f52c84
+        rec/8x640x48: rec-r1-fp16-8x640x48.coreai/v5 sha256:1dbd808c30735a3b08ae58f7f33de8a68906cf331f0609435d9e4a1b751702b2
+      coreml:
+        det/1280x736: det-r1-fp16-1280x736.mlpackage/v5 sha256:88b46b27c53f15de296e9abadb2fda57721e23052b75267fef148ec7cacb7ae8
+        det/736x1280: det-r1-fp16-736x1280.mlpackage/v5 sha256:5540621d9a9f56ff0894ba9d7aea0bb76eef5f036be643b8cd2e51dfcd1c370f
+        det/960x960: det-r1-fp16-960x960.mlpackage/v5 sha256:f698885ab5b92e6d4588c3e2cf8ba5c933623bd2868adfd5190cb1ed0b6906c5
+        rec/2x1920x48: rec-r1-fp16-2x1920x48.mlpackage/v5 sha256:2ca881daad53864d5d4bc3d2802a3ab96b00bef463ef30f6fbfc37866dcf9888
+        rec/2x2560x48: rec-r1-fp16-2x2560x48.mlpackage/v5 sha256:b6fb8f6aec7399595ed537594199164588b66f1ae77815990f620587544ecfd2
+        rec/4x1280x48: rec-r1-fp16-4x1280x48.mlpackage/v5 sha256:2b95d52d40382462d9592e7b7a6b4d28ccbc7462501c06c07a5fccc5d444847e
+        rec/5x960x48: rec-r1-fp16-5x960x48.mlpackage/v5 sha256:221fdf42405cf0f596cab45fb67382033e647257c20096f14da9038a4c253913
+        rec/8x320x48: rec-r1-fp16-8x320x48.mlpackage/v5 sha256:266aa752dd4cc4fb7f9bf90404cec9f63da0cbee25d23f32d7caa390d97a04a1
+        rec/8x480x48: rec-r1-fp16-8x480x48.mlpackage/v5 sha256:43eb89e1b4d580579bc8537fc9eac640b448414bc951f81e01b2b983e49baf96
+        rec/8x640x48: rec-r1-fp16-8x640x48.mlpackage/v5 sha256:d0df5e5b711b6e719612124cbe45003ca8f451d3e1a40a4e1c7c4b14623225da
     license: {id: apache-2.0, url: "https://github.com/PaddlePaddle/PaddleOCR/blob/main/LICENSE", class: open}
     with: {detector: "hf:PaddlePaddle/PP-OCRv6_small_det_onnx@28fe5895c24fd108c19eb3e8479f4ab385fbfc62"}
     sha256:
@@ -642,8 +822,8 @@ models:
     # M1: a footprint of 425 MB at most (the recognizer's programs of seven widths and their
     # outputs, 12 to 24 MB each); a page of 98 lines in 0.5 s
     memory: 0.45
-    bytes: {amd: 3.1e7, apple: 7.7e7}
-    disk: {apple: 0.08e9}
+    bytes: {amd: 3.1e7, apple: 7.4e7}
+    disk: {apple: 0.09e9}
     about: "PP-OCRv6 small: the lines of text in an image and what they say, 50 languages (Japanese, Chinese, English, ...); 5.2M parameters"
   basic-pitch:
     family: basic-pitch
@@ -652,6 +832,11 @@ models:
     # spotify/basic-pitch's basic_pitch/saved_models/icassp_2022/nmp.onnx (Apache-2.0), byte for
     # byte (sha256), from a mirror on Hugging Face: Spotify's repository there holds no weights
     from: hf:AEmotionStudio/basic-pitch-onnx-models@327fd8ccd2f0bb84cbe56b4a0e9d318398ddf763
+    exports:
+      coreai:
+        model: basic-pitch-r2-fp16.coreai/v5 sha256:793c2b0169db7a150959f43530bab0c02278765658f974726bb0e063166848da
+      coreml:
+        model: basic-pitch-r2-fp16.mlpackage/v5 sha256:0be2d5de072699868008ea91bf1da9344c9de189951e53dd78de5a2e9fc9e4b1
     # Apache-2.0 with a NOTICE to keep
     license: {id: apache-2.0, url: "https://github.com/spotify/basic-pitch/blob/main/LICENSE", class: open}
     sha256: {nmp.onnx: 2c3c1d144bfa61ad236e92e169c13535c880469a12a047d4e73451f2c059a0ec}
@@ -661,8 +846,9 @@ models:
     # apple: memwatch on an M2 (bonsaiaid and its engine, plus the Neural Engine), the larger of a
     # run from the h14g prebuilt programs and one compiled on the device (2026-11-28, PR #384)
     memory: {amd: 0.07, apple: 0.09}
-    bytes: {amd: 2.3e5, apple: 3.8e4}
-    disk: {apple: 0.07e6}
+    # apple (2026-12-03): the Core AI export and the Core ML package the CPU runs, packed / unpacked
+    bytes: {amd: 2.3e5, apple: 1.8e5}
+    disk: {apple: 0.42e6}
     about: "Spotify's Basic Pitch: the notes of any instrument, several at once, with pitch bends, written as MIDI; 36K parameters"
   magenta-realtime-2-small:
     family: magenta-realtime-2
@@ -671,9 +857,24 @@ models:
     # Google DeepMind's Magenta RealTime 2 (code Apache-2.0, weights CC-BY 4.0: credit "Magenta
     # RealTime 2 by Google DeepMind" where the music is used)
     from: hf:google/magenta-realtime-2@010aa0dcb0dfd27b24f0ad07b4dad63e8f9521cc
+    # its checkpoint (the depthformer of its size, SpectroStream's decoder and quantizer); MusicCoCa and SpectroStream's encoder are every size's
+    files: {checkpoint: [checkpoints/mrt2_small.safetensors]}
     exports:
       amd-xdna2:
-        magenta-realtime-2-small.amd-npu2: v2 sha256:d8cb14695922f3ca870a2801d8f83b0d1e29e1a4cff3278b8bf4da666542219b
+        magenta-realtime-2-small.amd-npu2: v3 sha256:0e97be6f90e5dc434a78b39105ee3eedd1bce1dff3b11be20d8c0012a4891b89
+      coreai:
+        decoder: mrt2-spectrostream-decoder-t41-r4-fp16.coreai/v5 sha256:25aea42e1fbbe780026c25fd7f56658e5d6341afbb563f556a6103f686ef290a
+        encoder: mrt2-spectrostream-encoder-t41-r4-fp16.coreai/v5 sha256:bfd08ff5d35cb37b108c3a7f13e0f3897a3df67ef75306792d2eec9e53351bb6
+        lm: mrt2-small-r2-lut8.coreai/v5 sha256:4439cbcd023653c643b56dc1a1b31b415711042984dacdeabeb30a4995191c8d
+        music: mrt2-musiccoca-music-r1-fp16.coreai/v5 sha256:ff587d28ae64063d0fbbbd621217db34dc5d71a43ac8ecea2829eea64aa72e31
+        text: mrt2-musiccoca-text-r1-fp16.coreai/v5 sha256:aceecf46b2e610624133bd0c0ad7b24a297968c750b996f93950b7897109ffea
+      coreml:
+        cpu/decoder: mrt2-small-decoder-t41-r4-fp16.mlpackage/v5 sha256:8b043dac1b06e27d9d23c2a1f9845bfa6aa470cf4816df486494fdf269b72a6e
+        cpu/depth: mrt2-small-depth-r2-lut8.mlpackage/v5 sha256:5875224e3871888f77fe1e1c05ddf843cc25ef90c30883f77c3b6fe58152f538
+        cpu/encoder: mrt2-small-encoder-t41-r4-fp16.mlpackage/v5 sha256:3221fa7dbab900e7ee9300fcda21b8924d024122a081f7ce2f56265cd0078c7a
+        cpu/music: mrt2-musiccoca-music-r1-fp16.mlpackage/v5 sha256:b8a811f90454f808f6921549295592a85c9c466f242e98ae5111951e9c4fbe9f
+        cpu/temporal: mrt2-small-temporal-r2-lut8.mlpackage/v5 sha256:874f7ab9d77248718071c2979bfa27ce950bdc02df9b7221d5d73ac0823614e0
+        cpu/text: mrt2-musiccoca-text-r1-fp16.mlpackage/v5 sha256:77f1513ef32f8f95c572fbd33ad865ee49a87eb0d9ce8e26877a3de6ee72349b
     license: {id: cc-by-4.0, url: "https://huggingface.co/google/magenta-realtime-2", class: open, terms: "credit Magenta RealTime 2 by Google DeepMind where the music is used"}
     # pinned for the export for AMD's NPU (tools/amd/iron_magenta.py, a key of the sources)
     sha256:
@@ -684,8 +885,8 @@ models:
     # apple: memwatch on an M2 (bonsaiaid and its engine, plus the Neural Engine), the larger of a
     # run from the h14g prebuilt programs and one compiled on the device (2026-11-28, PR #384)
     memory: {amd: 2.7, apple: 1.2}
-    bytes: {amd: 1.7e9, apple: 0.83e9}
-    disk: {apple: 0.86e9}
+    bytes: {amd: 1.7e9, apple: 0.97e9}
+    disk: {amd: 2.91e9, apple: 1.10e9}
     about: "Magenta RealTime 2 small (230M): 48 kHz stereo music from a text of its style (MusicCoCa), 25 frames a second; weights CC-BY 4.0"
   MOSS-SoundEffect-v2.0:
     family: moss-soundeffect
@@ -699,6 +900,31 @@ models:
     exports:
       amd-xdna2:
         moss-soundeffect-v2.0.amd-npu2: v5 sha256:3dbe46b7ea67cda2e8fd69760485bad4a6d2b32b59943cef72a2b13e2f86cd07
+      coreai:
+        dac/h13c: bonsaiai-dac-r3-fp16.coreai/v4 sha256:c99e631dde5c631796bace4241062c4278cb5c028496755ea7f61e06ef5255f7
+        dac/h13d: bonsaiai-dac-r3-fp16.coreai/v4 sha256:c99e631dde5c631796bace4241062c4278cb5c028496755ea7f61e06ef5255f7
+        dac/h13g: bonsaiai-dac-r3-fp16.coreai/v4 sha256:c99e631dde5c631796bace4241062c4278cb5c028496755ea7f61e06ef5255f7
+        dac/h13s: bonsaiai-dac-r3-fp16.coreai/v4 sha256:c99e631dde5c631796bace4241062c4278cb5c028496755ea7f61e06ef5255f7
+        dac/h14c: bonsaiai-dac-r3-fp16.coreai/v4 sha256:c99e631dde5c631796bace4241062c4278cb5c028496755ea7f61e06ef5255f7
+        dac/h14d: bonsaiai-dac-r3-fp16.coreai/v4 sha256:c99e631dde5c631796bace4241062c4278cb5c028496755ea7f61e06ef5255f7
+        dac/h14g: bonsaiai-dac-r3-fp16.coreai/v4 sha256:c99e631dde5c631796bace4241062c4278cb5c028496755ea7f61e06ef5255f7
+        dac/h14s: bonsaiai-dac-r3-fp16.coreai/v4 sha256:c99e631dde5c631796bace4241062c4278cb5c028496755ea7f61e06ef5255f7
+        dac/h15c: bonsaiai-dac-r3-fp16-sin-native.coreai/v4 sha256:e1498648ea057833ff9261e6a31007e1b91caad5da60f80d6923b33f21b61c07
+        dac/h15d: bonsaiai-dac-r3-fp16.coreai/v4 sha256:c99e631dde5c631796bace4241062c4278cb5c028496755ea7f61e06ef5255f7
+        dac/h15g: bonsaiai-dac-r3-fp16-sin-native.coreai/v4 sha256:e1498648ea057833ff9261e6a31007e1b91caad5da60f80d6923b33f21b61c07
+        dac/h15m: bonsaiai-dac-r3-fp16.coreai/v4 sha256:c99e631dde5c631796bace4241062c4278cb5c028496755ea7f61e06ef5255f7
+        dac/h15s: bonsaiai-dac-r3-fp16.coreai/v4 sha256:c99e631dde5c631796bace4241062c4278cb5c028496755ea7f61e06ef5255f7
+        dac/h16c: bonsaiai-dac-r3-fp16-sin-native.coreai/v4 sha256:e1498648ea057833ff9261e6a31007e1b91caad5da60f80d6923b33f21b61c07
+        dac/h16g: bonsaiai-dac-r3-fp16-sin-native.coreai/v4 sha256:e1498648ea057833ff9261e6a31007e1b91caad5da60f80d6923b33f21b61c07
+        dac/h16s: bonsaiai-dac-r3-fp16-sin-native.coreai/v4 sha256:e1498648ea057833ff9261e6a31007e1b91caad5da60f80d6923b33f21b61c07
+        dac/h17c: bonsaiai-dac-r3-fp16-sin-native.coreai/v4 sha256:e1498648ea057833ff9261e6a31007e1b91caad5da60f80d6923b33f21b61c07
+        dac/h17d: bonsaiai-dac-r3-fp16-sin-native.coreai/v4 sha256:e1498648ea057833ff9261e6a31007e1b91caad5da60f80d6923b33f21b61c07
+        dac/h17g: bonsaiai-dac-r3-fp16-sin-native.coreai/v4 sha256:e1498648ea057833ff9261e6a31007e1b91caad5da60f80d6923b33f21b61c07
+        dac/h17p: bonsaiai-dac-r3-fp16.coreai/v4 sha256:c99e631dde5c631796bace4241062c4278cb5c028496755ea7f61e06ef5255f7
+        dac/h17s: bonsaiai-dac-r3-fp16-sin-native.coreai/v4 sha256:e1498648ea057833ff9261e6a31007e1b91caad5da60f80d6923b33f21b61c07
+        dac/h18g: bonsaiai-dac-r3-fp16.coreai/v4 sha256:c99e631dde5c631796bace4241062c4278cb5c028496755ea7f61e06ef5255f7
+        dit: bonsaiai-dit-r1-lut8.coreai/v4 sha256:a78a08e4b6ebd288c869e03bf4f44343d3379ac0a07b97db1b2e4d296263ee0a
+        text: bonsaiai-text-r1-fp16.coreai/v4 sha256:c42b8951f97af8f445cfbcc869683f750bafc2ae863699a220f1760b5e6c082b
     # the VAE is DAC's code (Descript, MIT); who trained its weights is not known
     license: {id: apache-2.0, url: "https://huggingface.co/OpenMOSS-Team/MOSS-SoundEffect-v2.0", class: open}
     # the text encoder is Qwen3-1.7B's checkpoint: linked from its download when it is here
@@ -712,16 +938,41 @@ models:
     # run from the h14g prebuilt programs and one compiled on the device (2026-11-28, PR #384)
     memory: {amd: 5.0, apple: 3.0}
     # AMD: the export for the NPU as the sources hold it (packed, files.tar.zst)
-    bytes: {amd: 6.42e9, apple: 5.23e9}
-    disk: {apple: 5.25e9}
+    bytes: {amd: 6.42e9, apple: 5.08e9}
+    disk: {amd: 6.69e9, apple: 5.10e9}
     about: "MOSS-SoundEffect v2.0 (1.3B DiT, Qwen3-1.7B text encoder in fp16, DAC VAE): up to 30 s of 48 kHz mono sound effects from a text; Apache-2.0"
   MOSS-SoundEffect-v2.0-lut8:
     exports:
       amd-xdna2:
         moss-soundeffect-v2.0-lut8.amd-npu2: v5 sha256:11917e71375d999d2751b7ba263e26a7aa4c35e0e2b671ad89b1af40716254ed
+      coreai:
+        dac/h13c: bonsaiai-dac-r3-fp16.coreai/v4 sha256:6eafad8f29589f55958e53408cf6e8041e6c1df399ce5f645d944460f0c24896
+        dac/h13d: bonsaiai-dac-r3-fp16.coreai/v4 sha256:6eafad8f29589f55958e53408cf6e8041e6c1df399ce5f645d944460f0c24896
+        dac/h13g: bonsaiai-dac-r3-fp16.coreai/v4 sha256:6eafad8f29589f55958e53408cf6e8041e6c1df399ce5f645d944460f0c24896
+        dac/h13s: bonsaiai-dac-r3-fp16.coreai/v4 sha256:6eafad8f29589f55958e53408cf6e8041e6c1df399ce5f645d944460f0c24896
+        dac/h14c: bonsaiai-dac-r3-fp16.coreai/v4 sha256:6eafad8f29589f55958e53408cf6e8041e6c1df399ce5f645d944460f0c24896
+        dac/h14d: bonsaiai-dac-r3-fp16.coreai/v4 sha256:6eafad8f29589f55958e53408cf6e8041e6c1df399ce5f645d944460f0c24896
+        dac/h14g: bonsaiai-dac-r3-fp16.coreai/v4 sha256:6eafad8f29589f55958e53408cf6e8041e6c1df399ce5f645d944460f0c24896
+        dac/h14s: bonsaiai-dac-r3-fp16.coreai/v4 sha256:6eafad8f29589f55958e53408cf6e8041e6c1df399ce5f645d944460f0c24896
+        dac/h15c: bonsaiai-dac-r3-fp16-sin-native.coreai/v4 sha256:2c6411f3a2c7d1319a21acab5100678e1dd0633ea0be178acbd57f4df5d33932
+        dac/h15d: bonsaiai-dac-r3-fp16.coreai/v4 sha256:6eafad8f29589f55958e53408cf6e8041e6c1df399ce5f645d944460f0c24896
+        dac/h15g: bonsaiai-dac-r3-fp16-sin-native.coreai/v4 sha256:2c6411f3a2c7d1319a21acab5100678e1dd0633ea0be178acbd57f4df5d33932
+        dac/h15m: bonsaiai-dac-r3-fp16.coreai/v4 sha256:6eafad8f29589f55958e53408cf6e8041e6c1df399ce5f645d944460f0c24896
+        dac/h15s: bonsaiai-dac-r3-fp16.coreai/v4 sha256:6eafad8f29589f55958e53408cf6e8041e6c1df399ce5f645d944460f0c24896
+        dac/h16c: bonsaiai-dac-r3-fp16-sin-native.coreai/v4 sha256:2c6411f3a2c7d1319a21acab5100678e1dd0633ea0be178acbd57f4df5d33932
+        dac/h16g: bonsaiai-dac-r3-fp16-sin-native.coreai/v4 sha256:2c6411f3a2c7d1319a21acab5100678e1dd0633ea0be178acbd57f4df5d33932
+        dac/h16s: bonsaiai-dac-r3-fp16-sin-native.coreai/v4 sha256:2c6411f3a2c7d1319a21acab5100678e1dd0633ea0be178acbd57f4df5d33932
+        dac/h17c: bonsaiai-dac-r3-fp16-sin-native.coreai/v4 sha256:2c6411f3a2c7d1319a21acab5100678e1dd0633ea0be178acbd57f4df5d33932
+        dac/h17d: bonsaiai-dac-r3-fp16-sin-native.coreai/v4 sha256:2c6411f3a2c7d1319a21acab5100678e1dd0633ea0be178acbd57f4df5d33932
+        dac/h17g: bonsaiai-dac-r3-fp16-sin-native.coreai/v4 sha256:2c6411f3a2c7d1319a21acab5100678e1dd0633ea0be178acbd57f4df5d33932
+        dac/h17p: bonsaiai-dac-r3-fp16.coreai/v4 sha256:6eafad8f29589f55958e53408cf6e8041e6c1df399ce5f645d944460f0c24896
+        dac/h17s: bonsaiai-dac-r3-fp16-sin-native.coreai/v4 sha256:2c6411f3a2c7d1319a21acab5100678e1dd0633ea0be178acbd57f4df5d33932
+        dac/h18g: bonsaiai-dac-r3-fp16.coreai/v4 sha256:6eafad8f29589f55958e53408cf6e8041e6c1df399ce5f645d944460f0c24896
+        dit: bonsaiai-dit-r1-lut8.coreai/v4 sha256:2d96ca7c562e57e301f6f66945694ed55029e2c687877c15eda77c8368abca6c
+        text: bonsaiai-text-r1-lut8.coreai/v4 sha256:5311af6af3808b3cbab4c337f932c03ca4b155124589a046d0b28b53f6db2f72
     extends: MOSS-SoundEffect-v2.0
-    bytes: {amd: 5.34e9, apple: 4.07e9}
-    disk: {apple: 2.37e9}
+    bytes: {amd: 5.34e9, apple: 3.93e9}
+    disk: {amd: 5.61e9, apple: 3.96e9}
     tag: v2.0-lut8
     # the same files as MOSS-SoundEffect-v2.0's (extends does not take sha256): the key of its export
     # for AMD's NPU
@@ -749,6 +1000,8 @@ models:
     exports:
       amd-xdna2:
         anima-turbo.amd-npu2: v4-11308638 sha256:3e05bd34fb8f54d5b8f627d2accba7c2cf229a8970cc8e71e2928940bfc78bc3
+      coreai:
+        image: anima-turbo-v1.2-8sizes-ffe2f7fe-int8-int8-g4-q512-v7.coreai/v5 sha256:f633771f6858439b8f2218af3fc1b6a389c255d2afc3d02716c8681deebdc582
     # the weights for non-commercial use only (the pictures may be used commercially): asked once
     # before the first run (bonsaiai-image --accept-license)
     license: {id: circlestone-labs-non-commercial, url: "https://huggingface.co/circlestone-labs/Anima/blob/main/LICENSE.md", terms: "the weights for non-commercial use only; the pictures may be used commercially", class: non-commercial, accept: true}
@@ -783,11 +1036,32 @@ models:
     # size; 5.25 GB) and their compiled contexts (6.0 GB once every size was drawn)
     disk: {amd: 6.13e9, apple: 3.07e9, qualcomm: 11.3e9}
     about: "Anima-Turbo (Cosmos-Predict2 2B, Qwen3-0.6B): 1024x1024 in 8 steps, Danbooru tags and natural language"
+    # the sizes its exports draw, by the aspect ratio's name --size takes (another ratio, 1:2, is a
+    # line here; the exports are made again with it): AMD's export of every one, Apple's Core AI
+    # export of every one (the weights once)
+    npu: &anima-sizes
+      amd:
+        sizes: &anima-eight
+          "1:1": 1024x1024
+          "1:1s": 512x512
+          "2:3": 832x1248
+          "3:4": 880x1168
+          "9:16": 752x1360
+          "3:2": 1248x832
+          "4:3": 1168x880
+          "16:9": 1360x752
+      apple:
+        sizes: *anima-eight
   Anima-Aesthetic:
     family: anima
     tag: aesthetic
     kind: image
     from: hf:circlestone-labs/Anima
+    exports:
+      amd-xdna2:
+        anima-aesthetic.amd-npu2: v4-13ec4745 sha256:5ef3affd55b536b2e53454e57e5b6bc186f42a754c6deffee0558f9193312766
+      coreai:
+        image: anima-aesthetic-v1.1-8sizes-ffe2f7fe-int8-int8-g4-q512-v7.coreai/v5 sha256:4553aa84c0618b8f43febb53e9f20d23e48b31166fe0b50839804ebe3cff10a9
     # the weights for non-commercial use only (the pictures may be used commercially): asked once
     # before the first run (bonsaiai-image --accept-license)
     license: {id: circlestone-labs-non-commercial, url: "https://huggingface.co/circlestone-labs/Anima/blob/main/LICENSE.md", terms: "the weights for non-commercial use only; the pictures may be used commercially", class: non-commercial, accept: true}
@@ -813,14 +1087,43 @@ models:
     # the export unpacked (AMD: anima-*.amd-npu2; Apple: ...-v7.coreai), bonsaiai-dev models hf sizes
     disk: {amd: 6.13e9, apple: 3.07e9, qualcomm: 11.3e9}
     about: "Anima-Aesthetic v1.1: Anima tuned on high-quality pictures, 25 DPM-Solver++ steps with classifier-free guidance (--guidance, --negative), about 4.5 times Anima-Turbo's time"
+    npu: *anima-sizes
   FLUX.2-klein-4B:
     family: flux2-klein
     tag: 4b
     kind: image
     from: hf:black-forest-labs/FLUX.2-klein-4B
+    # the files of the repository a conversion reads, by target (the code names none: a new release changes them here)
+    files:
+      coreai:
+        - transformer/config.json
+        - transformer/diffusion_pytorch_model.safetensors
+        - scheduler/scheduler_config.json
+        - text_encoder/config.json
+        - text_encoder/model.safetensors.index.json
+        - text_encoder/model-00001-of-00002.safetensors
+        - text_encoder/model-00002-of-00002.safetensors
+        - tokenizer/tokenizer.json
+        - vae/config.json
+        - vae/diffusion_pytorch_model.safetensors
+      amd:
+        - transformer/config.json
+        - transformer/diffusion_pytorch_model.safetensors
+        - scheduler/scheduler_config.json
+        - text_encoder/config.json
+        - text_encoder/model.safetensors.index.json
+        - text_encoder/model-00001-of-00002.safetensors
+        - text_encoder/model-00002-of-00002.safetensors
+        - tokenizer/tokenizer.json
+        - vae/config.json
+        - vae/diffusion_pytorch_model.safetensors
+        - model_index.json
     exports:
       amd-xdna2:
         flux.2-klein-4b.amd-npu2: v3 sha256:9a58f43adffdde6966898285134a9205e85e9ba27525d3a832b8b0303845984e
+      coreai:
+        image: flux.2-klein-4b-8sizes-4d02f40a-5edits-cacbebeb-lut8-lut8-v9.coreai/v9 sha256:6160481eb84389b0a32fad846c6c96cdbf8ce80a73495bc85eadf828446f7057
+        image/M1: flux.2-klein-4b-8sizes-4d02f40a-5edits-624c2d9e-lut8-lut8-v9.coreai/v9 sha256:d77c1ddc382ce6421cb0b53364d73cf7ced551fc0752b2f1ea6259f1ca0f6b6e
     license: {id: apache-2.0, url: "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B", class: open}
     sha256:
       text_encoder/model-00001-of-00002.safetensors: 8c0506e7f4936fa7e26183a4fd8da4e2bdbc5990ba64ae441f965d51228f36ea
@@ -848,15 +1151,13 @@ models:
     # unpacked: one chip's export (7.87 GB; the M1's 7.86), as the sources' queue log packed it
     disk: {amd: 16.00e9, apple: 7.87e9}
     features: [edit]
-    # The NPU exports: each vendor's weight formats and picture sizes. The sizes are the default on
-    # every generation of the vendor's NPU, and a generation that a bigger one does better
-    # overrides them under generations (a chip on Apple, xdna1 or xdna2 on AMD). The default is what
-    # was checked on the lowest machine. Apple: the Neural Engine on an M1 (2026-11-17 and
-    # 2026-11-18), lut8 for the text encoder and the DiT, which it computes exactly (the default).
-    # AMD: the export of all eight (2026-11-18).
+    # The NPU exports: each vendor's picture sizes (the weights' formats are the recipe's, recorded
+    # in the export). The sizes are the default on every generation of the vendor's NPU, and a
+    # generation that a bigger one does better overrides them under generations (a chip on Apple,
+    # xdna1 or xdna2 on AMD). The default is what was checked on the lowest machine. Apple: the
+    # Neural Engine on an M1 (2026-11-17 and 2026-11-18). AMD: the export of all eight (2026-11-18).
     npu:
       apple:
-        formats: {text: lut8, dit: lut8}
         sizes:
           "1:1": 1024x1024
           "1:1s": 512x512
@@ -913,9 +1214,42 @@ models:
     tag: klein
     kind: image
     from: hf:black-forest-labs/flux-3-image-klein
+    # the DiT's activation statistics a conversion fits its lut8 tables to (tools/ref/ref_flux3klein.py
+    # --stats, 4 prompts at 512x512): a repository of bonsaiai's in the sources, not on Hugging Face
+    # (chat.CalibrationRole: with, files and sha256 of calibration). A run of the pinned export
+    # reads none; a release distilled anew brings its own
+    with: {calibration: "hf:bonsaiai/flux-3-image-klein-calibration"}
+    # the files of the repository a conversion reads, by target (the code names none: a new release changes them here)
+    files:
+      coreai:
+        - transformer/config.json
+        - transformer/diffusion_pytorch_model.safetensors.index.json
+        - transformer/diffusion_pytorch_model-00001-of-00002.safetensors
+        - transformer/diffusion_pytorch_model-00002-of-00002.safetensors
+        - text_encoder/config.json
+        - text_encoder/tokenizer.json
+        - text_encoder/model.safetensors.index.json
+        - text_encoder/model-00001-of-00002.safetensors
+        - text_encoder/model-00002-of-00002.safetensors
+        - vae/config.json
+        - vae/diffusion_pytorch_model.safetensors
+      amd:
+        - transformer/config.json
+        - model.safetensors
+        - text_encoder/config.json
+        - text_encoder/tokenizer.json
+        - text_encoder/model.safetensors.index.json
+        - text_encoder/model-00001-of-00002.safetensors
+        - text_encoder/model-00002-of-00002.safetensors
+        - vae/config.json
+        - vae/diffusion_pytorch_model.safetensors
+      calibration: [flux3-klein.x2.safetensors]
     exports:
       amd-xdna2:
         flux-3-image-klein.amd-npu2: v3 sha256:1056ef429137901b7c54d9cae30a5797054c174c521388f3890a68edffffefb8
+      coreai:
+        # by hand: the export (2026-12-04) recorded no slot in its build.json (made before Prepare's llm.Starting)
+        image: flux-3-image-klein-8sizes-4d02f40a-t80+160-lut8-lut8x2-v3.coreai/v6 sha256:28e242f80ed6c787232b893b31f4047637e497969014c4601c92e56b09f41d4d
     # FLUX Kommunity License: non-commercial and non-production use (commercial use only as a
     # Qualifying User); a gated repository. Asked once before the first run
     license: {id: flux-kommunity, url: "https://huggingface.co/black-forest-labs/flux-3-image-klein/blob/main/LICENSE.md", class: non-commercial, terms: "non-commercial and non-production use; commercial use only as a Qualifying User", accept: true}
@@ -928,6 +1262,10 @@ models:
       text_encoder/model-00002-of-00002.safetensors: 046296a2a387efb43b0c997d5833c789604d168834f6e0d3064bf7bb13d002a6
       text_encoder/tokenizer.json: a5d85b6dcc535e6b93115a9ef287e6132fdbf30270da6218194ba742261173c7
       vae/diffusion_pytorch_model.safetensors: d64f3a68e1cc4f9f4e29b6e0da38a0204fe9a49f2d4053f0ec1fa1ca02f9c4b5
+      calibration/flux3-klein.x2.safetensors: 5cfe6955407ad2240933e1ec51107c6f5c279c990d9bae0e834ee743bf8bd83b
+    # how the distilled checkpoint draws (flux3klein.ScheduleOf): its flow-map steps and its sigmas'
+    # shift (Flux3SetTimestepsStep). It runs no classifier-free guidance
+    settings: {steps: "16", shift: "6.93"}
     machine: 16
     # Apple: the process's footprint at 1024 x 1024 peaks at 4.1 GB (M3, measured); the Neural
     # Engine's own is not measured yet (the DiT's programs a group at a time, 0.6 GB each at lut8):
@@ -977,9 +1315,66 @@ models:
     tag: 0.2-design
     kind: image
     from: hf:inclusionAI/Ming-Image-0.2-Design@3538f4c311cf8f5256d631ddb7f47793f741aa2e
+    # the files of the repository a conversion reads, by target (the code names none: a new release changes them here)
+    files:
+      coreai:
+        - mllm/config.json
+        - mllm/model.safetensors.index.json
+        - mllm/tokenizer.json
+        - mllm/tokenizer_config.json
+        - mllm/special_tokens_map.json
+        - mlp/config.json
+        - mlp/model.safetensors
+        - transformer/config.json
+        - transformer/diffusion_pytorch_model.safetensors.index.json
+        - connector/config.json
+        - connector/model.safetensors.index.json
+        - connector/model-00001-of-00002.safetensors
+        - connector/model-00002-of-00002.safetensors
+        - vae/config.json
+        - vae/diffusion_pytorch_model.safetensors
+        - scheduler/scheduler_config.json
+        - mllm/model-00001-of-00007.safetensors
+        - mllm/model-00002-of-00007.safetensors
+        - mllm/model-00003-of-00007.safetensors
+        - mllm/model-00004-of-00007.safetensors
+        - mllm/model-00005-of-00007.safetensors
+        - mllm/model-00006-of-00007.safetensors
+        - mllm/model-00007-of-00007.safetensors
+        - transformer/diffusion_pytorch_model-00001-of-00005.safetensors
+        - transformer/diffusion_pytorch_model-00002-of-00005.safetensors
+        - transformer/diffusion_pytorch_model-00003-of-00005.safetensors
+        - transformer/diffusion_pytorch_model-00004-of-00005.safetensors
+        - transformer/diffusion_pytorch_model-00005-of-00005.safetensors
+      amd:
+        - mllm/config.json
+        - mllm/model.safetensors.index.json
+        - mllm/model-00001-of-00007.safetensors
+        - mllm/model-00002-of-00007.safetensors
+        - mllm/model-00003-of-00007.safetensors
+        - mllm/model-00004-of-00007.safetensors
+        - mllm/model-00005-of-00007.safetensors
+        - mllm/model-00006-of-00007.safetensors
+        - mllm/model-00007-of-00007.safetensors
+        - mllm/tokenizer.json
+        - mllm/tokenizer_config.json
+        - mllm/special_tokens_map.json
+        - transformer/config.json
+        - transformer/diffusion_pytorch_model.safetensors.index.json
+        - transformer/diffusion_pytorch_model-00001-of-00005.safetensors
+        - transformer/diffusion_pytorch_model-00002-of-00005.safetensors
+        - transformer/diffusion_pytorch_model-00003-of-00005.safetensors
+        - transformer/diffusion_pytorch_model-00004-of-00005.safetensors
+        - transformer/diffusion_pytorch_model-00005-of-00005.safetensors
+        - vae/config.json
+        - vae/diffusion_pytorch_model.safetensors
+        - mlp/config.json
+        - mlp/model.safetensors
     exports:
       amd-xdna2:
         ming-image-0.2-design.amd-npu2: v4 sha256:334cf6bae73d1c4c58e791b5b0c32cf7beeb2854deea0817b02c3c300220f669
+      coreai:
+        image: ming-image-0.2-design-8sizes-4d02f40a-lut8-v4.coreai/v7 sha256:b11e57671a01c7f7b1392bc9008a4755f682f18f9d38b84c8c81d5637d3cd879
     license: {id: mit, url: "https://huggingface.co/inclusionAI/Ming-Image-0.2-Design", class: open}
     sha256:
       mllm/model-00001-of-00007.safetensors: 7cf3d5e41fb13a949e86608409ca1189750aa707c1d15629be96230d676547fb
@@ -1042,19 +1437,30 @@ models:
           "1:1": ["1"]
           "1:1s": ["1"]
     # AMD: the export for the NPU as the sources hold it (packed, files.tar.zst), unpacked here;
-    # Apple: the repository's files Convert reads (mllm/, transformer/, connector/, vae/, mlp/:
-    # 52 GB), the export (the derived Ling and the programs) about 17 GB
-    bytes: {amd: 15.65e9, apple: 52.5e9}
-    disk: {amd: 17.82e9}
+    # Apple: the Core AI export as the sources hold it (the derived Ling and the programs, v7, pinned:
+    # bonsaiai-dev models hf sizes, 2026-12-04); a Mac that converts it reads the repository's files
+    # (mllm/, transformer/, connector/, vae/, mlp/: 52 GB) instead
+    bytes: {amd: 17.30e9, apple: 17.86e9}
+    disk: {amd: 21.31e9, apple: 18.37e9}
     about: "Ming-Image-0.2-Design (inclusionAI: a 6.15B DiT of Z-Image's shape, its 16B mixture-of-experts language model Ling reads the prompt, a Qwen-Image VAE with alpha): 11 steps without guidance, on AMD's NPU text to image (about 2 min at 1024 x 1024, 54 s at 512 x 512), its text encoder's experts in 4 bits read from disk as chosen; on Apple's Neural Engine text to image and edits of a picture (Ling's experts on the CPU; on an M1 about 1 min at 512 x 512 and 3 min at 1024 x 1024, an edit 2 and 8 min); MIT"
   DA3MONO-LARGE:
     family: da3
     tag: mono-large
     kind: depth
-    from: hf:depth-anything/DA3MONO-LARGE
+    from: hf:depth-anything/DA3MONO-LARGE@f465978e618db8cc79c83b8bbf24964857db1875
     exports:
       amd-xdna2:
         da3mono-large.amd-npu2: v2 sha256:2db0b574b9a04314b4fceabf4ea69412bf554fcf46eae6a8f7023d4af3217ce4
+      coreai:
+        280x504: da3mono-large-v1.coreai/280x504/v4 sha256:f8b0a9188ee8a24556bfe60ae47b1b783e881114c78cc91cc03ceb55ede343d3
+        322x504: da3mono-large-v1.coreai/322x504/v4 sha256:31270cdf2a58647bb57d39f7ccf7e7894a4425fb1e8cf725110d3b9f7b9601a0
+        336x504: da3mono-large-v1.coreai/336x504/v4 sha256:a633971e689c423cb6add892ab6c7b09d1e8c8a8f9587af50ebdfee20d4dfe05
+        378x504: da3mono-large-v1.coreai/378x504/v4 sha256:960041d86cdf5cf4520e87d984ac66e00bb061d3de7f5f791a22a1f1ce43c6a6
+        504x280: da3mono-large-v1.coreai/504x280/v4 sha256:dc70a05d905c686551512f7a5d8ed7fbcbabf3047ee51167aa08b6a07b10fb34
+        504x322: da3mono-large-v1.coreai/504x322/v4 sha256:b3599a2973c7da56959687ee490d17e4b753302bec81e1f9a21b0f1f598357c1
+        504x336: da3mono-large-v1.coreai/504x336/v4 sha256:3afdf3842cb93e169a244bd5b6a6a57cd1eee06c7b544a9eb2a50679adad7d1b
+        504x378: da3mono-large-v1.coreai/504x378/v4 sha256:5fa8a0f039298fa0a48ed9c27711d390ee36541c34142b7850645b643f57073b
+        504x504: da3mono-large-v1.coreai/504x504/v4 sha256:afbda1e29753bbb0611abcbaeeafdfdc4d9440fd760a19d1b543b758e732816c
     license: {id: apache-2.0, url: "https://huggingface.co/depth-anything/DA3MONO-LARGE", class: open}
     machine: 24
     # apple: memwatch on an M2 (bonsaiaid and its engine, plus the Neural Engine), the larger of a
@@ -1062,114 +1468,181 @@ models:
     memory: {amd: 1.4, apple: 0.9}
     # AMD: the export for the NPU as the sources hold it (its files as they are: a program of each
     # picture size, each with the weights); Apple and Intel: the checkpoint, converted here
-    bytes: {amd: 6.59e9, intel: 1.4e9, apple: 5.96e9}
-    disk: {apple: 6.01e9}
+    bytes: {amd: 6.01e9, intel: 1.4e9, apple: 5.96e9}
+    disk: {amd: 6.59e9, apple: 6.01e9}
     about: "Depth Anything 3 Mono Large: relative depth and the sky"
   DA3-BASE:
     family: da3
     tag: base
     kind: depth
-    from: hf:depth-anything/DA3-BASE
+    from: hf:depth-anything/DA3-BASE@f4a6c9b3c95e41c82048423d3493a81ec3fa810e
     exports:
       amd-xdna2:
         da3-base.amd-npu2: v2 sha256:f6828def85885f562a9d17b334e5a29b37e9183ffd9432f1e55355eb2e532d4a
+      coreai:
+        280x504: da3-base-v1.coreai/280x504/v4 sha256:dffa5985015c19fa32a433ff7a620c289811aa21638ef698a833878aacd41e09
+        322x504: da3-base-v1.coreai/322x504/v4 sha256:89cda26d1131831dab322709055c012b9e0eb2e3bfa1b8525a6b9e5270e0b257
+        336x504: da3-base-v1.coreai/336x504/v4 sha256:b7e66c85b69d02a3b2ad2c343c76318b8ab9267aef260164c4155aee39da3503
+        378x504: da3-base-v1.coreai/378x504/v4 sha256:419b6dbc132fac02928e6cff553e7464c4a33682f040db6ae8a8085aa7c56bad
+        504x280: da3-base-v1.coreai/504x280/v4 sha256:13f94acc0d5e73fce514dc0527120c2067b417b3d4289e97fc1f6902565322ad
+        504x322: da3-base-v1.coreai/504x322/v4 sha256:bbaae0a77819c1fbdba270d4d4d9c18267d55fefc87360334d4d30ddba2fdddf
+        504x336: da3-base-v1.coreai/504x336/v4 sha256:710ae198f5d9d13a4b57053959ae43ddba42b8f55b3dbead418655adcbccf2db
+        504x378: da3-base-v1.coreai/504x378/v4 sha256:8c87916000b24e8eec5e1926990ae26a0bcd4f8173f90b93cf4fe96ef683008b
+        504x504: da3-base-v1.coreai/504x504/v4 sha256:c2ca4b82f83f857b6d9ac3bf3db2533e045f1bdfa390d08862f3bd0b3668ab13
     license: {id: apache-2.0, url: "https://huggingface.co/depth-anything/DA3-BASE", class: open}
     machine: 16
     # apple: memwatch on an M2 (bonsaiaid and its engine, plus the Neural Engine), the larger of a
     # run from the h14g prebuilt programs and one compiled on the device (2026-11-28, PR #384)
     memory: {amd: 0.75, apple: 0.6}
-    bytes: {amd: 2.38e9, intel: 0.5e9, apple: 1.76e9}
-    disk: {apple: 2.00e9}
+    bytes: {amd: 1.76e9, intel: 0.5e9, apple: 1.76e9}
+    disk: {amd: 2.38e9, apple: 2.00e9}
     about: "Depth Anything 3 Base, as one view: relative depth and its confidence (iron_da3.py --views N: N pictures of a scene and their cameras)"
   DA3-SMALL:
     family: da3
     tag: small
     kind: depth
-    from: hf:depth-anything/DA3-SMALL
+    from: hf:depth-anything/DA3-SMALL@e08cab65ca0ec38e7826075418411ab90cab4da3
     exports:
       amd-xdna2:
         da3-small-mv3.amd-npu2: v2 sha256:5ca2a9ab513577ece04c82e4b5ac9a9bbbf28f45305e65a40820a91ae88a6f78
         da3-small.amd-npu2: v2 sha256:f380216667073b56cb0776ea77f07121c234a4ac983aa64ef87fd1fd86ed5d8f
+      coreai:
+        280x504: da3-small-v1.coreai/280x504/v4 sha256:a666c26906f2aa673543b0b78936cd0cb4857aa2444a3a48d9b75171c4be0557
+        322x504: da3-small-v1.coreai/322x504/v4 sha256:6798711fb6fb0f803f7db53eb811970bce799ddc8c53b84bc9b6e65334cd881e
+        336x504: da3-small-v1.coreai/336x504/v4 sha256:8584d9243b9c7aa2b68cf186f1f47ab7a4b46d869a7ed74e870d37d73783c522
+        378x504: da3-small-v1.coreai/378x504/v4 sha256:fbf39c12e61fe6788df6bdfb029c715bf7ae34f3370a78386feefe924a00f875
+        504x280: da3-small-v1.coreai/504x280/v4 sha256:dd3a975fd67b9838c2f68266328b498ea8f02da47907b4ec85a1331075416c9f
+        504x322: da3-small-v1.coreai/504x322/v4 sha256:806db2a8170782b6db21566f9faa8b0a68fe8fd2d56e72b780663fa5066df00e
+        504x336: da3-small-v1.coreai/504x336/v4 sha256:c5c621764f4862729a78e22b356207734f6e0da2a30d9db4f79d8a7d54210d2c
+        504x378: da3-small-v1.coreai/504x378/v4 sha256:1c34d4a61580482baa06c10351a656ece36d68f67cf50dcf5130e03f4ce66d09
+        504x504: da3-small-v1.coreai/504x504/v4 sha256:8b4b6053261c25b1fdcb4439cee70470d16df9505df1d3c08749e8a20b71b0d3
     license: {id: apache-2.0, url: "https://huggingface.co/depth-anything/DA3-SMALL", class: open}
     machine: 8
     # apple: memwatch on an M2 (bonsaiaid and its engine, plus the Neural Engine), the larger of a
     # run from the h14g prebuilt programs and one compiled on the device (2026-11-28, PR #384)
     memory: {amd: 0.5, apple: 0.6}
-    bytes: {amd: 1.03e9, intel: 0.14e9, apple: 0.45e9}
-    disk: {apple: 0.57e9}
+    bytes: {amd: 0.45e9, intel: 0.14e9, apple: 0.45e9}
+    disk: {amd: 1.03e9, apple: 0.57e9}
     about: "Depth Anything 3 Small, as one view: relative depth and its confidence"
   DA3METRIC-LARGE:
     family: da3metric
     tag: large
     kind: depth
-    from: hf:depth-anything/DA3METRIC-LARGE
+    from: hf:depth-anything/DA3METRIC-LARGE@4010e39f3634a45bc60553321fb49fb760bd594e
     exports:
       amd-xdna2:
         da3metric-large.amd-npu2: v2 sha256:cf62176aaf6d0d85f4150b4ca78de63071cba6b3de4cd64dc6a75aa5ff347e1c
+      coreai:
+        280x504: da3metric-large-v1.coreai/280x504/v4 sha256:092f03eb3a2c9a09676728c18df91ff2e816fd8de15b65a8e7ddf090d0a5b1eb
+        322x504: da3metric-large-v1.coreai/322x504/v4 sha256:dc3571e79a41c57dd694713c11f81fa4bce3b1f47bb954057cee03bf66f46f8d
+        336x504: da3metric-large-v1.coreai/336x504/v4 sha256:1efe21a8c087e8561fb93c21c3cf94dcfefc4c6ecd0711ddd56beb581f5d409b
+        378x504: da3metric-large-v1.coreai/378x504/v4 sha256:e8057f62fb0f7ea6b22c0b63844769d0521885469f37cbba3c97fb8123883370
+        504x280: da3metric-large-v1.coreai/504x280/v4 sha256:25996fcad844f1d639bb42224d30ae0148bf22f5f97b65ffe3d809aabf1b159d
+        504x322: da3metric-large-v1.coreai/504x322/v4 sha256:34804f81ffdc8380177f03d6225f15423b5e7237d2ab13d76791d60739c328c4
+        504x336: da3metric-large-v1.coreai/504x336/v4 sha256:e2c342ac0f8270718c16dc28da4b50c30e4b04f458d82f99c89ff405c7b1684d
+        504x378: da3metric-large-v1.coreai/504x378/v4 sha256:edab9907f5db56002246a2c06eea070d3661b07c322012589d43b8eacf1eea9d
     license: {id: apache-2.0, url: "https://huggingface.co/depth-anything/DA3METRIC-LARGE", class: open}
     machine: 8
     # apple: memwatch on an M2 (bonsaiaid and its engine, plus the Neural Engine), the larger of a
     # run from the h14g prebuilt programs and one compiled on the device (2026-11-28, PR #384)
     memory: {amd: 1.4, apple: 0.9}
-    bytes: {amd: 6.59e9, intel: 1.4e9, apple: 5.96e9}
-    disk: {apple: 6.01e9}
+    bytes: {amd: 6.01e9, intel: 1.4e9, apple: 5.96e9}
+    disk: {amd: 6.59e9, apple: 6.01e9}
     about: "Depth Anything 3 Metric Large: meters given the focal length (--focal or --fov), and the sky"
   moge-2-vitl:
     family: moge
     tag: vitl
     kind: depth
-    from: hf:Ruicheng/moge-2-vitl-normal
+    from: hf:Ruicheng/moge-2-vitl-normal@cb0e8bbd6b1e243589717c78e750b1ba4c093acf
     exports:
       amd-xdna2:
         moge-2-vitl.amd-npu2: v2 sha256:30aea38f6f875a976d231a91e03bf6d5618a13db78797c057e20e1fe6dcf6936
+      coreai:
+        532x938: moge-2-vitl-v2.coreai/532x938/v5 sha256:70e843aa4e0fa7336946939423771ab97848d8fe33845f8f90f2a9f212a717ca
+        560x882: moge-2-vitl-v2.coreai/560x882/v5 sha256:b83958a9bafc372ce02fa3b91da2ad24bc9399852bceabc5f998f066c7cc284a
+        574x854: moge-2-vitl-v2.coreai/574x854/v5 sha256:93dd30576d5839b37e13cb4693aa0eb2cb99703a591a347226bd30d06c62ae7f
+        602x812: moge-2-vitl-v2.coreai/602x812/v5 sha256:dbfd64e72014b3d0de900628162a6a934726a32a23527ab8033015d98b6fee96
+        700x700: moge-2-vitl-v2.coreai/700x700/v5 sha256:a071f43505a20d4c1d31191f47f7c88c28eaf2af0a6684c6c32c5f16f0acf97c
+        812x602: moge-2-vitl-v2.coreai/812x602/v5 sha256:90266e427aac4d6cf76e47574a4e611f64af370491524d600c622d9792fd5804
+        854x574: moge-2-vitl-v2.coreai/854x574/v5 sha256:6ba1fbbe23ce696bdf66108718d134c66c348cde416bd41e265714c74f80f30f
+        882x560: moge-2-vitl-v2.coreai/882x560/v5 sha256:c8d367bf8c6c8e231f83b10be4fbecaddf041997bd9c172db0b961b1bc9cc6c1
+        938x532: moge-2-vitl-v2.coreai/938x532/v5 sha256:9b5c2088feb3a0d4f9b8585fe10eb0487625f27b331c11e7aed517ecbaafca17
     license: {id: mit, url: "https://github.com/microsoft/MoGe/blob/main/LICENSE", class: open}
     machine: 24
     # apple: memwatch on an M2 (bonsaiaid and its engine, plus the Neural Engine), the larger of a
     # run from the h14g prebuilt programs and one compiled on the device (2026-11-28, PR #384)
     memory: {amd: 2.6, apple: 1.4}
-    bytes: {amd: 8.21e9, intel: 1.3e9, apple: 6.06e9}
-    disk: {apple: 6.73e9}
+    bytes: {amd: 6.37e9, intel: 1.3e9, apple: 6.06e9}
+    disk: {amd: 8.21e9, apple: 6.73e9}
     about: "MoGe-2 ViT-L: metric depth without the focal length (solved), points, normals and a mask"
   moge-2-vitb:
     family: moge
     tag: vitb
     kind: depth
-    from: hf:Ruicheng/moge-2-vitb-normal
+    from: hf:Ruicheng/moge-2-vitb-normal@ca5f0e07ff01d3e5a364c1d954ed12ee1814b368
     exports:
       amd-xdna2:
         moge-2-vitb.amd-npu2: v2 sha256:aa02e7395122ae16bb610791a4c8afc1f843fa4efe6f8bf8de7752a050425582
+      coreai:
+        532x938: moge-2-vitb-v2.coreai/532x938/v5 sha256:36dd426ce891c55cc3759bebf89fb700c447c13c7d8ac88effb49c8c1a7ee15d
+        560x882: moge-2-vitb-v2.coreai/560x882/v5 sha256:17f9d25bd4e6df324bb36b7c60d8c3c6cb238c4e232ad683c3564acb820f5cf5
+        574x854: moge-2-vitb-v2.coreai/574x854/v5 sha256:54bab121e21f9803c9d6ce7a15ceff8eecd077e4acd15b1ba642e97cfff1479e
+        602x812: moge-2-vitb-v2.coreai/602x812/v5 sha256:86e6a29ba522e6a49373298f78d1d06c9ea38ab2897d66bf786c9a658a755df0
+        700x700: moge-2-vitb-v2.coreai/700x700/v5 sha256:6d58ef5f7d7467de1d1526abf0bfdae4a5f669fe07b69f8a2b7b460b89699049
+        812x602: moge-2-vitb-v2.coreai/812x602/v5 sha256:7a16dfd5c8ce6c75433eda7ed1f4a19ed5fa8a924d3320445a82597fbe4540ea
+        854x574: moge-2-vitb-v2.coreai/854x574/v5 sha256:551a4780690cfa2f194e19b54a0e412d76db7e261617b75ed05dda94c710da09
+        882x560: moge-2-vitb-v2.coreai/882x560/v5 sha256:81f73a1ba3ee8b5f852237e108dafaeb3b7a1ce1fef48140c38307699c664ef8
+        938x532: moge-2-vitb-v2.coreai/938x532/v5 sha256:5e0f6032404945b6f4f6abc6b8f45d5bfaad8f42b064f2390740bf4a4e190114
     license: {id: mit, url: "https://github.com/microsoft/MoGe/blob/main/LICENSE", class: open}
     machine: 16
     # apple: memwatch on an M2 (bonsaiaid and its engine, plus the Neural Engine), the larger of a
     # run from the h14g prebuilt programs and one compiled on the device (2026-11-28, PR #384)
     memory: {amd: 2.1, apple: 1.0}
-    bytes: {amd: 3.80e9, intel: 0.4e9, apple: 2.02e9}
-    disk: {apple: 2.65e9}
+    bytes: {amd: 2.30e9, intel: 0.4e9, apple: 2.02e9}
+    disk: {amd: 3.80e9, apple: 2.65e9}
     about: "MoGe-2 ViT-B: metric depth, points, normals and a mask"
   moge-2-vits:
     family: moge
     tag: vits
     kind: depth
-    from: hf:Ruicheng/moge-2-vits-normal
+    from: hf:Ruicheng/moge-2-vits-normal@26b477f41595707c5db6770294c0d1721e8ed4ed
     exports:
       amd-xdna2:
         moge-2-vits.amd-npu2: v2 sha256:50bca72460bcf4684aa5c32709237f349aa48fda53eb3d80815b154ac62ee4ef
+      coreai:
+        532x938: moge-2-vits-v2.coreai/532x938/v5 sha256:0ad76a37ada847aa60366f9ae63960f1bdc15123a92f39f8517adaff40fcde74
+        560x882: moge-2-vits-v2.coreai/560x882/v5 sha256:b242b2044137538097f5385e77fecbc39bb7f628085b81cec80026f26f703ee4
+        574x854: moge-2-vits-v2.coreai/574x854/v5 sha256:a0e1fa1e98b708cc50dba659b797e5fad1c6fcb29852bf5212fd31d3983d78f1
+        602x812: moge-2-vits-v2.coreai/602x812/v5 sha256:e4a418cf73f59e1f8f5e0e49a9b74a7ea50367e118dec23bd6222183d7b4045e
+        700x700: moge-2-vits-v2.coreai/700x700/v5 sha256:bc7d6264405cbd36570e48a2fe0f90b80ac24617db4df96411d029ed60923784
+        812x602: moge-2-vits-v2.coreai/812x602/v5 sha256:747b4cfe911c5567325deccd81ff41dcab1ed62bb063bc272ec3090ebf4e8393
+        854x574: moge-2-vits-v2.coreai/854x574/v5 sha256:9359015c5527798fc391a472719febfe8e75ee93b79e9af85473ad37fd9b732c
+        882x560: moge-2-vits-v2.coreai/882x560/v5 sha256:327ac9a354899f0db9576c3589bfef79a7304ae8fdb34d5433e0d2d01468930d
+        938x532: moge-2-vits-v2.coreai/938x532/v5 sha256:386ac90e625d99734e4eb07c421b1ce4390acb7f63212044a3099af296e6c5bc
     license: {id: mit, url: "https://github.com/microsoft/MoGe/blob/main/LICENSE", class: open}
     machine: 8
     # apple: memwatch on an M2 (bonsaiaid and its engine, plus the Neural Engine), the larger of a
     # run from the h14g prebuilt programs and one compiled on the device (2026-11-28, PR #384)
     memory: {amd: 1.9, apple: 0.8}
-    bytes: {amd: 2.52e9, intel: 0.14e9, apple: 0.75e9}
-    disk: {apple: 1.37e9}
+    bytes: {amd: 1.01e9, intel: 0.14e9, apple: 0.75e9}
+    disk: {amd: 2.52e9, apple: 1.37e9}
     about: "MoGe-2 ViT-S: metric depth, points, normals and a mask"
   YuNet:
     family: yunet
     tag: 2023mar
     kind: face-detect
     from: hf:opencv/face_detection_yunet
+    # the ONNX file of the repository the code converts (a new release: its name here)
+    files: {model: [face_detection_yunet_2023mar.onnx]}
     exports:
       amd-xdna2:
         yunet.amd-npu2: v2 sha256:9b248bde9dc8bba520f77ac36082eb6818ca1b1fad5cc926599494432df393b2
+      coreai:
+        320x256: yunet-r1-fp16-320x256.coreai/v6 sha256:f0d4b432dd4343722baf93274dd22964775f6b318160f17b79f6c29ec742906b
+        640x480: yunet-r1-fp16-640x480.coreai/v6 sha256:332c9551470c701b151c853f3296adf9de06f80ec8b19a8239e01898982dde32
+      coreml:
+        320x256: yunet-r1-fp16-320x256.mlpackage/v6 sha256:178819bbd4376c2f4e5e4edbf61fa273f2d8606bb088917c11895e0e628b90f1
+        640x480: yunet-r1-fp16-640x480.mlpackage/v6 sha256:1adea60a90d43f68fe367154a239f5c8f7bc3056aabe6b1ab9ab1ab90054ce48
     license: {id: mit, url: "https://github.com/opencv/opencv_zoo/blob/main/models/face_detection_yunet/LICENSE", class: open}
     # AMD's NPU (IRON) switches its array for each operator: 29 ms and 127 mJ a picture at
     # 320 x 256, the CPU (onnxruntime, 1 thread) 2.7 ms and 7.7 mJ (docs/amd-npu-models.md 17).
@@ -1180,8 +1653,8 @@ models:
     # apple: memwatch on an M2 (bonsaiaid and its engine, plus the Neural Engine), the larger of a
     # run from the h14g prebuilt programs and one compiled on the device (2026-11-28, PR #384)
     memory: {amd: 0.03, apple: 0.09}
-    bytes: {amd: 0.23e6, apple: 2.3e5}
-    disk: {apple: 0.3e6}
+    bytes: {amd: 0.78e6, apple: 2.2e5}
+    disk: {apple: 0.27e6}
     about: "YuNet (OpenCV Zoo, MIT): faces' boxes and five landmarks (eyes, nose, mouth corners)"
   # bonsaiai-image label and embed: on AMD's NPU the export ~/models/NAME.amd-npu2 of
   # tools/amd/iron_siglip2.py (--precision HIGHEST); on Apple's Neural Engine the checkpoint is
@@ -1191,10 +1664,12 @@ models:
     family: siglip2
     tag: base
     kind: label
-    from: hf:google/siglip2-base-patch16-224
+    from: hf:google/siglip2-base-patch16-224@75de2d55ec2d0b4efc50b3e9ad70dba96a7b2fa2
     exports:
       amd-xdna2:
         siglip2-base-patch16-224.amd-npu2: v3 sha256:286b26b78b6299e73ef9382cb9b382334762dad57e3f5dd27509212fefcfee42
+      coreai:
+        model: siglip2-base-patch16-224-v1.coreai/v5 sha256:6fb339f2489bd23dd9b202db1132ae169c00d486dc023f8b1d3a7d1c2e7c1e44
     license: {id: apache-2.0, url: "https://huggingface.co/google/siglip2-base-patch16-224", class: open}
     machine: 8
     # M3: 0.45 GB of the process at most (embedding the 444 default labels) and 0.36 GB on the
@@ -1203,17 +1678,19 @@ models:
     # run from the h14g prebuilt programs and one compiled on the device (2026-11-28, PR #384)
     memory: {amd: 0.8, apple: 0.5}
     # AMD: the export for the NPU as the sources hold it (its files as they are)
-    bytes: {amd: 0.82e9, apple: 0.76e9}
-    disk: {apple: 0.77e9}
+    bytes: {amd: 0.76e9, apple: 0.76e9}
+    disk: {amd: 0.80e9, apple: 0.77e9}
     about: "SigLIP 2 Base (Google, Apache-2.0): zero-shot labels in any language and embeddings of pictures (224 x 224) and texts in one space"
   siglip2-large-patch16-256:
     family: siglip2
     tag: large
     kind: label
-    from: hf:google/siglip2-large-patch16-256
+    from: hf:google/siglip2-large-patch16-256@787800c8990e6f058423089178e718139608408c
     exports:
       amd-xdna2:
         siglip2-large-patch16-256.amd-npu2: v3 sha256:3afb238d10678c545f6e4707988f1a1579264c1a7cbbc2a8cd664036524c094b
+      coreai:
+        model: siglip2-large-patch16-256-v1.coreai/v5 sha256:890e5354b19bd645349f3beb68fcec517bc3e9447e2a73163528fa874d51d8c2
     license: {id: apache-2.0, url: "https://huggingface.co/google/siglip2-large-patch16-256", class: open}
     machine: 16
     # M3: 1.8 GB of the process and 1.24 GB on the Neural Engine (Core AI: 1.56)
@@ -1221,8 +1698,8 @@ models:
     # run from the h14g prebuilt programs and one compiled on the device (2026-11-28, PR #384)
     memory: {amd: 1.7, apple: 1.1}
     # AMD: the export for the NPU as the sources hold it (its files as they are)
-    bytes: {amd: 1.87e9, apple: 1.77e9}
-    disk: {apple: 1.78e9}
+    bytes: {amd: 1.77e9, apple: 1.77e9}
+    disk: {amd: 1.85e9, apple: 1.78e9}
     about: "SigLIP 2 Large: the same at 256 x 256, closer labels and embeddings, about 3 times the work"
   # bonsaiai-image segment: EfficientSAM (Meta's, Apache-2.0), the authors' ONNX exports of its
   # image encoder and its prompt's mask decoder; sha256 names each file. The encoder runs on
@@ -1237,7 +1714,11 @@ models:
     from: hf:yunyangx/EfficientSAM@1cf49585c39567bfc49e991ab8eb31f491ad4877
     exports:
       amd-xdna2:
-        efficientsam-ti.amd-npu2: v2 sha256:5ec385fb8b2c18f1782d5001c66a21d4a2f062e669c8db458d63250d30d7485d
+        efficientsam-ti.amd-npu2: v3 sha256:4b03a73907a458cb9935840adc20ed7b37ae36b860eb63c72b9588f234e4277a
+      coreai:
+        encoder: efficientsam_ti_encoder-r1-fp16-1024.coreai/v5 sha256:f1353529f063bed857c7a95aabae108f5680f64edabf052b4640411cd566ac28
+      coreml:
+        encoder: efficientsam_ti_encoder-r1-fp16-1024.mlpackage/v5 sha256:1adeb550311b9e68819958aa1933dbc2dc8335cc5445a5419c05d15b250309d2
     license: {id: apache-2.0, url: "https://github.com/yformer/EfficientSAM/blob/main/LICENSE", class: open}
     sha256: {efficientsam_ti_encoder.onnx: 84ed466ffcc5c1f8d08409bc34a23bb364ab2c15e402cb12d4335a42be0e0951, efficientsam_ti_decoder.onnx: a62f8fa5ea080447c0689418d69e58f1e83e0b7adf9c142e2bd9bcc8045c0b11}
     device: {amd: npu}
@@ -1246,13 +1727,17 @@ models:
     # apple: memwatch on an M2 (bonsaiaid and its engine, plus the Neural Engine), the larger of a
     # run from the h14g prebuilt programs and one compiled on the device (2026-11-28, PR #384)
     memory: {amd: 0.4, apple: 0.5}
-    bytes: {amd: 4.14e7, apple: 1.4e7}
-    disk: {amd: 0.03e9, apple: 0.01e9}
+    bytes: {amd: 4.14e7, apple: 2.8e7}
+    disk: {amd: 0.03e9, apple: 0.03e9}
     about: "EfficientSAM-Ti: the mask of the thing a point or a box picks in a picture (Segment Anything's prompts); a ViT-Tiny at 1024 x 1024, 10M parameters"
   EfficientSAM-S:
     exports:
       amd-xdna2:
-        efficientsam-s.amd-npu2: v2 sha256:4183513f65acfe022aad726b159a9824107b67f5181824d5977101e80f7c90ae
+        efficientsam-s.amd-npu2: v3 sha256:f6d7158b9da9cd6b528a83fdbb2f0c5d736c41b61bc8d3a247574f5a62b59dcf
+      coreai:
+        encoder: efficientsam_s_encoder-r1-fp16-1024.coreai/v5 sha256:80687380d3c5b97c3cc1c8c8fff6c18d419abd6af4b5f923fd86bf96c9b4e630
+      coreml:
+        encoder: efficientsam_s_encoder-r1-fp16-1024.mlpackage/v5 sha256:9d559ef26e93b37cbfac11ee015388bfb40647a12e003f7c3f177ef1dfa4a92d
     extends: EfficientSAM-Ti
     tag: s
     sha256: {efficientsam_s_encoder.onnx: 3eea4544db4647570ca5bea8ab6bbe057f2fc767ad089c14b8f67f482a2493ed, efficientsam_s_decoder.onnx: d40a537f617c8ced3b2034b6971bc16cc291c49d3d80f740a394cdb78f0e1d06}
@@ -1261,8 +1746,8 @@ models:
     # apple: memwatch on an M2 (bonsaiaid and its engine, plus the Neural Engine), the larger of a
     # run from the h14g prebuilt programs and one compiled on the device (2026-11-28, PR #384)
     memory: {amd: 0.45, apple: 0.5}
-    bytes: {amd: 1.06e8, apple: 4.8e7}
-    disk: {amd: 0.07e9, apple: 0.05e9}
+    bytes: {amd: 1.06e8, apple: 5.9e7}
+    disk: {amd: 0.07e9, apple: 0.06e9}
     about: "EfficientSAM-S: the same with a ViT-Small, closer masks, about 3 times the work"
 
 categories:

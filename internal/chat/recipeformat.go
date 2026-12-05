@@ -56,6 +56,20 @@ func RecipeValue(name, repo, backend, key string) string {
 	return v
 }
 
+// RecipeInts is the list of whole numbers key of the recipe of a model's conversion into
+// backend's programs (recipeConvert): seqs. nil when the recipe gives none.
+func RecipeInts(name, repo, backend, key string) []int {
+	c, by := recipeConvert(name, repo, backend)
+	if _, ok := c[key]; !ok {
+		return nil
+	}
+	v, err := c.Ints(by, key)
+	if err != nil {
+		return nil
+	}
+	return v
+}
+
 // RecipeList is the list of strings key of the recipe of a model's conversion into backend's
 // programs (format_for: the rules the conversion takes before those it is asked for), nil when it
 // gives none.

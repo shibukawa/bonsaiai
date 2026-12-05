@@ -69,7 +69,7 @@ func (p *Pipeline) NeedsDevice(divs []int) (needs, here bool) {
 }
 
 // NPUEdits are the edits of m's export for vendor's NPU on generation gen: models.yaml npu's
-// edits, at the sizes NPUAspects gives their aspect ratios, in the order of aspect.All.
+// edits, at the sizes NPUAspects gives their aspect ratios, in its order (aspect.Sorted).
 func NPUEdits(m chat.Model, vendor, gen string) ([]Edit, error) {
 	spec := m.NPU[vendor]
 	if len(spec.Edits) == 0 {
@@ -77,13 +77,12 @@ func NPUEdits(m chat.Model, vendor, gen string) ([]Edit, error) {
 	}
 	sizes, edits := spec.SizesOn(gen), spec.EditsOn(gen)
 	var out []Edit
-	for _, a := range aspect.All {
+	for _, a := range aspect.Sorted(sizes) {
 		names, ok := edits[a.Name]
 		if !ok {
 			continue
 		}
-		wh := sizes[a.Name]
-		e := Edit{Width: wh[0], Height: wh[1]}
+		e := Edit{Width: a.Width, Height: a.Height}
 		for _, n := range names {
 			divs, err := ParseReferences(n)
 			if err != nil {
@@ -98,7 +97,7 @@ func NPUEdits(m chat.Model, vendor, gen string) ([]Edit, error) {
 
 // AppleOptions are the ConvertOptions of m's export for Apple's Neural Engine on chip gen, drawing
 // w x h first: every size and edit of models.yaml npu.apple in one export (the weights once),
-// its weight formats unless text or dit name others.
+// its weight formats text and dit ("": the recipe's, FromRecipe).
 func AppleOptions(m chat.Model, gen string, w, h int, text, dit string) (ConvertOptions, error) {
 	as, err := NPUAspects(m, "apple", gen)
 	if err != nil {
@@ -108,27 +107,16 @@ func AppleOptions(m chat.Model, gen string, w, h int, text, dit string) (Convert
 	if err != nil {
 		return ConvertOptions{}, err
 	}
-	spec := m.NPU["apple"]
-	if text == "" {
-		text = spec.Text
-	}
-	if dit == "" {
-		dit = spec.Dit
-	}
 	return ConvertOptions{Width: w, Height: h, Sizes: aspect.SizesOf(as), Edits: edits, TextFormat: text, DitFormat: dit}, nil
 }
 
 // PrepareDevice makes the DeviceExport of s's export ready beside it (Prepare's): the programs of
 // the edits of PrebuiltKeys keys or more, which only such an edit needs. From the shared layers,
 // else converted from the checkpoint (downloaded when missing). It returns its directory, "" when
-// the export has none. The device compiles its programs at their first load.
+// the export has none. The device compiles its programs at their first load. It is the one the
+// export names (ProgramManifest.Device), converted with the export's own options (its build.json:
+// exportOptions), not the recipe's of now.
 func PrepareDevice(ctx context.Context, s Setup) (string, error) {
-	o := s.ConvertOptions
-	o.Only = nil
-	if err := o.FromRecipe(s.Name); err != nil {
-		return "", err
-	}
-	o.defaults()
 	log := s.Log
 	if log == nil {
 		log = io.Discard
@@ -144,11 +132,15 @@ func PrepareDevice(ctx context.Context, s Setup) (string, error) {
 	if m.Device == "" {
 		return "", nil
 	}
-	dout := DeviceExport(out)
+	dout := filepath.Join(filepath.Dir(out), m.Device)
 	if llm.FetchExport(ctx, dout, dout+".done") {
 		return dout, nil
 	}
-	if err := fetchCheckpoint(ctx, s.Repo, dout, log); err != nil {
+	o, err := exportOptions(s, out)
+	if err != nil {
+		return "", err
+	}
+	if err := fetchCheckpoint(ctx, s.Name, dout, log); err != nil {
 		return "", err
 	}
 	fmt.Fprintf(log, "converting %s (the edits of a reference of the picture's size): a minute; their first edit then compiles them on the device\n", filepath.Base(dout))
@@ -159,6 +151,9 @@ func PrepareDevice(ctx context.Context, s Setup) (string, error) {
 	}
 	fmt.Fprintf(log, "converted in %s\n", time.Since(t0).Round(time.Second))
 	debug.FreeOSMemory()
+	if err := recordBuild(dout, o, true); err != nil {
+		return "", err
+	}
 	if err := cache.WriteDone(dout+".done", dout); err != nil {
 		return "", err
 	}

@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -36,12 +37,27 @@ const Template = "<|im_start|>user\n{}<|im_end|>\n<|im_start|>assistant\n"
 // PadID is the tokenizer's pad (<|endoftext|>): the text's rows past the prompt.
 const PadID = 151643
 
-// Steps, Shift: the distilled checkpoint's 16 flow-map steps, its sigmas linspace(1, 1/16) shifted
-// by 6.93 (Flux3SetTimestepsStep).
-const (
-	Steps = 16
-	Shift = 6.93
-)
+// Schedule is how a distilled checkpoint draws: its flow-map steps and the shift of its sigmas
+// (Flux3SetTimestepsStep), as models.yaml's settings give them (steps, shift: ScheduleOf). The
+// release's: 16 steps, shifted by 6.93; a checkpoint distilled to other steps says its own.
+type Schedule struct {
+	Steps int
+	Shift float64
+}
+
+// ScheduleOf is the Schedule settings give (models.yaml settings: steps, shift), an error when
+// they give neither or one that is not a number: the code names no checkpoint's.
+func ScheduleOf(settings map[string]string) (Schedule, error) {
+	steps, err := strconv.Atoi(settings["steps"])
+	if err != nil || steps < 2 {
+		return Schedule{}, fmt.Errorf("flux3klein: models.yaml settings give no steps of 2 or more (%q): the steps the checkpoint is distilled for", settings["steps"])
+	}
+	shift, err := strconv.ParseFloat(settings["shift"], 64)
+	if err != nil || shift <= 0 {
+		return Schedule{}, fmt.Errorf("flux3klein: models.yaml settings give no shift above 0 (%q): its sigmas' shift", settings["shift"])
+	}
+	return Schedule{Steps: steps, Shift: shift}, nil
+}
 
 // Group is a program of the DiT's single blocks: blocks First..First+Count-1.
 type Group struct {
@@ -281,13 +297,14 @@ func (p *Pipeline) Tokens(prompt string) []int32 {
 	return p.tok.Encode(strings.Replace(Template, "{}", prompt, 1))
 }
 
-// Sigmas are the steps' noise levels: linspace(1, 1/16, 16) shifted by Shift, then 0
+// Sigmas are the steps' noise levels: linspace(1, 1/Steps, Steps) shifted by Shift, then 0
 // (FlowMatchEulerDiscreteScheduler with a static shift).
-func Sigmas() []float64 {
-	s := make([]float64, Steps+1)
-	for i := 0; i < Steps; i++ {
-		t := 1 - float64(i)*(1-1.0/Steps)/(Steps-1)
-		s[i] = float64(float32(Shift * t / (1 + (Shift-1)*t)))
+func (c Schedule) Sigmas() []float64 {
+	n := c.Steps
+	s := make([]float64, n+1)
+	for i := 0; i < n; i++ {
+		t := 1 - float64(i)*(1-1.0/float64(n))/float64(n-1)
+		s[i] = float64(float32(c.Shift * t / (1 + (c.Shift-1)*t)))
 	}
 	return s
 }

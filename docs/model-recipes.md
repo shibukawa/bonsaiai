@@ -1,11 +1,13 @@
 # モデルのレシピ (`model-recipes.yaml`)
 
-モデルの変換を、誰がどの機械で作っても同じものにするための定義。作るときにしか要らないことを、ここに書く。動かすときに要ることは models.yaml に置く。
+モデルの変換を、誰がどの機械で作っても同じものにするための定義。どう作るかを、ここに書く。どのモデルを選び、どこから取るかは models.yaml に置く。
 
-- **models.yaml**: 動かすときに要るもの。モデルの取得元、メモリ、サイズ (`npu.*.sizes`)、固定した書き出し (`exports`)
-- **model-recipes.yaml**: 作るときにだけ要るもの。どのチップ・世代向けに作るか、何本同時に作るか、通らないプログラムをどうするか、AMD の書き出しのスクリプトと引数、道具の版
+- **models.yaml**: 選ぶものと取るもの。モデルの取得元、メモリ、サイズ (`npu.*.sizes`)、固定した書き出し (`exports`)
+- **model-recipes.yaml**: 作り方。形式と量子化とプログラムの分け方 (`convert`)、どのチップ・世代向けに作るか、何本同時に作るか、通らないプログラムをどうするか、AMD の書き出しのスクリプトと引数、道具の版
 
 どちらもリポジトリの直下にあって、バイナリに組み込まれる (`bonsaiai.ModelsYAML`、`bonsaiai.RecipesYAML`)。読むのは `internal/recipe`。
+
+目指す形は、動かすときにレシピを読まず、作った値を書き出しの `build.json` に残し、書き出しを用途 (slot) で固定すること ([design/self-contained-exports.ja.md](design/self-contained-exports.ja.md))。Core AI の書き出しは `build.json` を書き、プリビルドを取るかはそれで決める。slot での固定は YuNet と Supertonic から。ほかはまだ、動かすときも形式などをレシピから読んでいる (`chat.RecipeValue`、`RecipeInt`、`FromRecipe`)。
 
 ## 1. 作るコマンド
 
@@ -68,18 +70,17 @@ models:
 - 動かすときは、その Mac のチップ (`coreai.Arch`) の規則で選ぶ。比べるときは `BONSAIAI_DEV=rewrite=sin:series` (または `sin:native`) で、その Mac の分だけ上書きできる
 - 置き換えを使うモデルのコードは、`llm.Options.Rewrites` を読んで書き分け、書き出しの名前に `recipe.Suffix` を付ける (MOSS の DAC: `sfx.DACOps`)
 
-チップ (`apple.chips`) は、そのチップの Neural Engine がほかより受けられないものを書く。会話のモデルの変換がチップで変わるのはこれによる (`chat.ExportChips` の M1 の書き出し):
+チップ (`models.yaml` の `chips`。2026-12-04 にレシピの `apple.chips` から移した: 動かすときも読むので) は、そのチップの Neural Engine がほかより受けられないものを書く。会話のモデルの変換がチップで変わるのはこれによる (`chat.ExportChips` の M1 の書き出し)。動かすときは、いくつのプログラムを一緒に読み込むかをこれで決める:
 
 ```yaml
-apple:
-  chips:
-    M1:
-      hold_mib: 2867   # 一緒に読み込む重みがこれを超えると呼び出しが遅くなる: 生成のプログラムがプロンプトも読む
-      whole: false     # 短い会話の分けないプログラムを作らない (注意で分けたものより遅い)
-      gather_nd: false # gather_nd で倍率を選ぶ専門家のプログラム (混合専門家) を断る
+chips:   # models.yaml
+  M1:
+    hold_mib: 2867   # 一緒に読み込む重みがこれを超えると呼び出しが遅くなる: 生成のプログラムがプロンプトも読む
+    whole: false     # 短い会話の分けないプログラムを作らない (注意で分けたものより遅い)
+    gather_nd: false # gather_nd で倍率を選ぶ専門家のプログラム (混合専門家) を断る
 ```
 
-- 書いていないチップは、どれも受けられる (M2 以降)。モデルごとには書かない (ファイルの `apple` だけ)
+- 書いていないチップは、どれも受けられる (M2 以降)。自分の models.yaml で上書きできる (作るときも、`chat` がレシピに渡す)
 - 会話のモデル (`code` に `internal/chat/model.go`) の指紋 (`AppleFingerprint`) に入る: 値を変えたら、そのモデルの版を上げる
 
 - 知らないキー、知らない版、知らないチップの名前、知らない演算と書き方は、読むときに誤りにする
@@ -257,7 +258,16 @@ models:
 - **Ming-Image** (2026-12-03 にコードから移した): `text_format` (Ling の射影)、`experts_format` / `experts_group` / `experts_quant` (Neural Engine で動かすときの専門家)、`dit_format`、`vae_format`、`group` (DiT のプログラムあたりのブロック)、`qchunk` (VAE の注意の一度のクエリ)。読むのは `ming.FromRecipe` (`ming.Prepare` が呼ぶ)。コードの既定はレシピを読まない `tools/coreai/mingimage` のためだけに残した
 - 移したとき (d1、MOSS、Ming-Image) は、`tools/coreai/same-exports.sh` で前と後の書き出しがバイトまで同じことを見て、Core AI の版は上げずに `-update` だけした。Ming-Image は `image/transformer/diffusion_pytorch_model.safetensors` (ホストが読む重み) だけが違ったが、テンソルの名前、形、値は同じで、ファイルの中の並びだけが違う (`hostWeights` が読むシャードの順がマップの順で、前から毎回変わる)。MOSS の AMD はレシピの指紋が変わるので版を 5 に上げ、取得元の v4 を中身はそのまま v5 に置き直した
 - 視覚と音声の `format` は書き出しの名前にも入る (`rtmdet-…-r1-fp16-640`)。動かすときも名前を作るのでレシピを読む (組み込みのレシピ)。書き出しの場所からモデルを引くので、動かしながら作る大きさ (DA3、MoGe、YuNet、PP-OCR) も同じ値になる
-- MOSS のプログラムの分け方 (`sfx.DitGroup`) と fp16 に残す層は、AMD の書き出し (`iron_moss_sfx.py` の作る形) と動かすときも読むので、コードに残す (`code` の hash が見る)。形式はレシピ (上)。TTS (LFM3-Audio-2B-TTS) と Supertonic (Core ML で書く) もまだコード
+- 2026-12-03 にコードから移した残り (Hugging Face に上げる前の点検で見つかったもの)。どれも値は前のコードと同じで、Core AI の版は上げずに `-update` だけした (Mac の `tools/coreai/same-exports.sh` でバイトまで同じことをまだ確かめていない)。AMD のレシピ (args) は変えていないので AMD の版と取得元の書き出しはそのまま
+  - **FLUX.2-klein-4B**: `text_format`、`dit_format` (lut8。`flux2klein` の `defaults` にあった)。flux-3-image-klein と同じく `FromRecipe` が読む
+  - **MOSS**: `dit_group` (DiT のプログラムあたりのブロック、5。apple と intel の `convert`)。`sfx.Prepare` が読み、レシピのないモデルは `sfx.DefaultDitGroup`。AMD の書き出しは `iron_moss_sfx.py` が `model.json` に書く `group` を動かすときに読む (`sfx.AMDPaths`)。形式は `sfx.ExportFormats` に一つにし、準備の計画 (`partsEffect`) も同じものから書き出しの名前を作る (前は機械のメモリだけで選んでいて、レシピを変えると作られない書き出しを探した)
+  - **LFM3-Audio-2B-TTS**: `cache` (2048)、`seqs` ([1, 64])、`depth_format`、`codec_format` (fp16)、`codec_frames` (64)。`speech.ProgramsOf` が読み、`speech.Prepare` と準備の計画 (`speakPrograms`) がそこから名前を作る。AMD の書き出し (`iron_lfm3speech.py`) の `--cache` はスクリプトの既定のまま (ToolsHash が見る)
+  - **d1-2B、d1-Omni-2B**: `seqs` ([512])、`vision_format`、`image` (fp16、512x512)、d1-Omni の `audio_format`、`frames` (fp16、3000)
+  - **supertonic-3**: `format` (fp16。apple の `convert`)。`supertonic.Format` が読み、`ProgramNames` も同じ形式で名前を作る
+  - **Anima** (レシピではなく models.yaml): 取りに行くリポジトリを `from` と `with.diffusers` から (`anima.ConvertOptions` の `Repo`、`Diffusers`)。前はコードの定数 (`RepoSplit`、`RepoDiffusers`) で models.yaml と二重だった
+- MOSS の fp16 に残す層は、AMD の書き出し (`iron_moss_sfx.py` の作る形) と動かすときも読むので、コードに残す (`code` の hash が見る)
+- **`target: coreml`** (2026-12-03): Mac で Core AI の書き出しでなく Core ML のパッケージを Neural Engine で動かすモデル (Supertonic: Core AI の lowering に 1 次元の畳み込みがない)。そのパッケージを `coreml` の対象として `version` の版で取得元と Hugging Face に置く (`bonsaiai-dev models package MODEL/coreml`)。`coreai` の対象は持たない (`hf plan` にも Apple の行は出ず、`coreml` の行だけ)。書かなければ `coreai`
+- **動かすときに読むものは書き出しの中に** (2026-12-03): Hugging Face の `original/` は重みの拡張子 (`.onnx`、`.tflite` など) と 48 MiB を超えるファイルを置かない (`hfcmd/originals.go`)。それを動かすときに読むモデルは、書き出しにその分を入れて版を上げた: RTMO (`host.onnxpart`)、SwiftF0 と Basic Pitch (`front.onnxpart`)、PP-OCR (`config.onnxpart`)、EfficientSAM (`decoder.onnxpart`)、YuNet (出力の形をメタデータ `bonsaiai.outshapes` に)、Supertonic (文字の埋め込みの表、`table.onnxpart`)、Magenta (MusicCoCa の mapper、quantizer、audio preprocessor の `.tflite` を MusicCoCa の書き出しに)。Core ML のパッケージで前からしていたことを Core AI の書き出しにも (`llm.HoldsParts`)。前の版の書き出ししかないときは、前のとおり元のリポジトリのファイルを読む
 
 ### Intel (`intel`)
 
@@ -350,12 +360,12 @@ FLUX.2 klein の VAE は、M3 で端末がコンパイルすると初回に 10 �
 ## 6. まだレシピにないもの (次の PR)
 
 - **ほかの置き換え**: 2 節の `rewrite` は、いまは MOSS の DAC の sin だけ。ほかはコードに直接書いてある (softmax を exp と逆数で、x / c を 1 / c 倍で、sigmoid と tanh を exp で、conv_transpose を polyphase で、など)。M1 と M2 以降で違うものから、書き方を `Ways` に足して移す。sin の表引きも、そのときに書き方として足す
-- **変換の設定 (Apple)**: 画像のモデルのほかは、値がまだコードにある。次に視覚と音声 (検出、姿勢、深度、OCR、MOSS、Magenta、Whisper、TTS)、そのあと言語モデル (prefill の長さ、区切りの段) を `convert` に移す。MOSS の DiT の段の数や形式は、動かすときと AMD の書き出しも読むので、manifest に書いてから移す
-- **動かすときにも読む値**: 量子化の形式 (`npu.apple.formats`)、FLUX.2 klein の編集の組み合わせなど。models.yaml に残す
+- **変換の設定 (Apple)**: 形式とプログラムの形は `convert` に移した (4 節)。言語モデルの prefill の長さと区切りの段は、まだコードにある
+- **動かすときにも読む値**: 今は形式やプログラムの形 (`group`、`seqs` など) を、動かすときもレシピから読んでいる。書き出しの `build.json` に移し、動かすときはレシピを読まないようにする ([design/self-contained-exports.ja.md](design/self-contained-exports.ja.md))。FLUX.2 klein の編集の組み合わせ (`npu.apple.generation_edits`) は選ぶための値なので models.yaml に残す。FLUX.2 klein の `npu.apple.formats` は、形式がレシピに移ってから誰も読んでいないので消してよい
 - **AMD の xdna1**: レシピは書けるが、BonsaiAI が `amd-xdna1` の書き出しを読んで動かすところ (`.amd-npu1` の名前、`cache.AMDTarget` の世代ごとの切り替え、`iron_export_lm.py` の xclbin を段ごとにした書き出しの読み込み) がまだない。xdna1 の機械で確かめてから `recipe.Built` に足す
 - **AMD の書き出しのキー**: 手で作った書き出し (DA3、SigLIP2 など。Anima は `key: source` で元のデータと args も入る) のキーはいまも名前だけで、ほかの多くもコードの版だけ。レシピの args を変えても、ピンのないものは前の書き出しを取ってしまう。args をキーに入れる (取得元の書き出しを作り直してピンし直すことになる)
 - **道具の版 (AMD)**: mlir-aie と Python の版 (`tools.iron`)
-- **Core AI の書き出しの固定**: `bonsaiai-dev models pin` は AMD だけ
+- **Core AI の書き出しの固定**: `bonsaiai-dev models pin MODEL/coreai` は slot で固定する。slot を持つ種類 (`chat.RegisterSlots`) は、まだ YuNet と Supertonic だけ ([design/self-contained-exports.ja.md](design/self-contained-exports.ja.md))
 
 ## 7. 確かめ方
 

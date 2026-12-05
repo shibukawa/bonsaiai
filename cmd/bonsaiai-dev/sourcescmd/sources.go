@@ -45,6 +45,7 @@ type Cmd struct {
 	Tokenizers TokenizersCmd `cmd:"" help:"Put the tokenizers of the models that run from their checkpoint (Apple's Neural Engine, Intel's NPU, the CPU) in the sources written back to, as their binary files (chat.PrepareTokenizer): a first run fetches them in place of the tokenizer's text."`
 	Update     UpdateCmd     `cmd:"" help:"Move the repositories' files in the sources written back to to the commit Hugging Face serves now (their bonsaiai-lock.json): the files that changed are downloaded again."`
 	Verify     VerifyCmd     `cmd:"" help:"Check directories against their entry.json: the sizes, and the SHA-256 with --sums."`
+	Rebrand    RebrandCmd    `cmd:"" help:"Make the Core AI exports of a model's version before its current one, in the sources written back to, the current version without converting them: the names of before the rename rewritten, their build record (build.json, its slot) given."`
 	GC         GCCmd         `cmd:"" name:"gc" help:"Remove conversions from a source (by model, kind, key or age); shows what would go unless --apply. What a writeback cut off left: bonsaiai cache clean."`
 }
 

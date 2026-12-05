@@ -66,8 +66,14 @@ func placeOf(kind string, m Model, target, export string, r map[string]string) p
 // pinApplies reports whether pin is of version v of its export (Pin.OfVersion) and, for a recipe
 // keyed by the model's files (data: ImportedRecipe's), of those files: its folder vN-DATA ends in
 // data's first 8 digits (placeOf). A pin of an earlier release of the model is then passed by when
-// models.yaml names a new one, as a pin of an earlier version is.
+// models.yaml names a new one, as a pin of an earlier version is. A slot's pin (Pin.Export) applies
+// whatever the version: the export says what it is (its build record), and a run reads neither the
+// recipe nor the version it gives the target (docs/design/self-contained-exports.md); a build
+// with another version is re-pinned (bonsaiai-dev models pin).
 func pinApplies(pin Pin, v int, data string) bool {
+	if pin.Export != "" {
+		return true
+	}
 	if !pin.OfVersion(v) {
 		return false
 	}
@@ -201,6 +207,12 @@ func putConverted(p place, dir string, log io.Writer) {
 	}
 	e := p.entry
 	e.MadeBy = map[string]string{"host": hostName()}
+	if err := llm.RefreshBuild(dir); err != nil && log != nil {
+		fmt.Fprintf(log, "%s: %s: %v\n", filepath.Base(dir), llm.BuildFile, err)
+	}
+	if b, err := llm.ReadBuild(dir); err == nil {
+		e.Slot = b.Slot // models pin keys the pin by it
+	}
 	if _, err := shared.Describe(dir, e); err != nil {
 		if log != nil {
 			fmt.Fprintf(log, "%s: %s: %v\n", filepath.Base(dir), shared.EntryFile, err)

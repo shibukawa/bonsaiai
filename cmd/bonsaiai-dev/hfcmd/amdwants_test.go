@@ -51,3 +51,43 @@ func TestAMDWantsSpeech(t *testing.T) {
 		}
 	}
 }
+
+// TestNoAMDRowOnCPU: a model that runs on the CPU beside AMD's NPU (device: {amd: cpu}) and pins
+// no export for it has no row of AMD's to make or push, though a recipe of the NPU's names it
+// (RTMDet-tiny's, shared with RTMDet-m for --device npu); RTMDet-m, on the NPU, has one.
+func TestNoAMDRowOnCPU(t *testing.T) {
+	ctx := context.Background()
+	for _, c := range []struct {
+		model string
+		amd   bool
+	}{{"RTMDet-tiny", false}, {"RTMDet-s", false}, {"swift-f0", false}, {"RTMDet-m", true}, {"LFM3-1.7B", true}} {
+		m, ok := chat.Lookup(c.model)
+		if !ok {
+			t.Fatalf("%s is not in the definitions", c.model)
+		}
+		got := false
+		for _, r := range rows(ctx, nil, -1, m, false) {
+			got = got || r.group == groupAMD
+		}
+		if got != c.amd {
+			t.Errorf("%s: a row of AMD's %v, want %v", c.model, got, c.amd)
+		}
+	}
+}
+
+// A model that runs on the CPU from what it holds (a static embedding) has one row, of any (its
+// tokenizer's binary file and table of token vectors), and no row of AMD's or the Macs'.
+func TestStaticModelRow(t *testing.T) {
+	m, ok := chat.Lookup("bekko-static-embedding-v1")
+	if !ok || !m.Static() {
+		t.Skip("no static embedding in the definitions")
+	}
+	rs := rows(context.Background(), nil, -1, m, false)
+	if len(rs) != 1 || rs[0].group != groupAny {
+		var gs []string
+		for _, r := range rs {
+			gs = append(gs, r.group)
+		}
+		t.Errorf("rows %v, want [any]", gs)
+	}
+}

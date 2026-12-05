@@ -31,15 +31,15 @@ import (
 // (docs/design/image-amd.md).
 
 type ironEngine struct {
-	dev                      *bonsaiai.Device
-	dir                      string
-	dit                      DitConfig
+	dev *bonsaiai.Device
+	dir string
+	dit DitConfig
 	// sfx names the DiT's graphs of the picture's rows (rows: its patches padded to whole
 	// rounds of 512; "" for the export's first size, else _nROWS), sized the directory of its
 	// VAE ("" for the first size's vae, else SizesDir/WxH)
-	sfx, sized   string
-	tokens, rows int
-	angles       []byte // dit_blocks' RoPE (bf16), nil for an export that holds its own
+	sfx, sized               string
+	tokens, rows             int
+	angles                   []byte      // dit_blocks' RoPE (bf16), nil for an export that holds its own
 	ditIn, ditBlocks, ditOut *iron.Graph // open while the steps run
 	ctxSet                   []float32   // the conditioning dit_blocks holds
 	vae                      *VAE

@@ -7,6 +7,7 @@ BonsaiAI がモデルを探し、落とし、変換し、共有し、消す仕�
 - [../cache-sharing.md](../cache-sharing.md): 利用者の手引きと参照 (変数、URL、コマンド、並び、NPU ごとの共有、中の作り)
 - [../cache-sharing-design.md](../cache-sharing-design.md): 設計の記録
 - [../model-table.md](../model-table.md): models.yaml の設計。各フィールドは [../../models.yaml](../../models.yaml) の頭の注釈に書いてある
+- [self-contained-exports.ja.md](self-contained-exports.ja.md): 動かすときは `models.yaml` と書き出しだけを読み、レシピを読まない設計 (一部実装)
 - [../prebuilt.md](../prebuilt.md): 取得元にある変換済みのモデルを Hugging Face (`bonsaiai/<モデル>`) に上げ、読み戻す設計 (未実装)
 
 ## models.yaml
@@ -30,7 +31,7 @@ BonsaiAI がモデルを探し、落とし、変換し、共有し、消す仕�
 
 - `BONSAIAI_MEMORY` は機械をその GB として扱う。`bonsaiai memory MODEL GB` はモデルごとの選択を `~/.config/bonsaiai/run.json` に残す
 - `not_on: [M1, …]`: ファミリーや用途はそのチップではこのモデルを飛ばし次を選ぶ。名前で指せば動く
-- `tier`、`prefill`、`format`、`context`、`paged`: フラグがないときの bonsaiai-chat のチャットのモデルの動かし方 ([llm-engine.md](llm-engine.md))。`variants: {16: {...}}` は大きな機械でこれらと `memory` を変える (AMD の書き出しの引数は model-recipes.yaml の `variants`)
+- `tier`、`prefill`、`format`、`context`、`paged`: フラグがないときの bonsaiai-chat のチャットのモデルの動かし方 ([llm-engine.md](llm-engine.md))。`format` は変換したもののどれを使うかを選ぶ。どう量子化するかはレシピが決める。`variants: {16: {...}}` は大きな機械でこれらと `memory` を変える (AMD の書き出しの引数は model-recipes.yaml の `variants`)
 - `bonsaiai-chat models list` と `bonsaiai-image models list [image|depth]` は 1 つの表 (`chat.ListHave`) で、この NPU の DOWNLOAD、MEMORY、RUNS FROM を出す
 
 ### NPU ごとに測る値

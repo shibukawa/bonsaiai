@@ -1,6 +1,7 @@
 package face
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"math"
@@ -146,14 +147,22 @@ func (d *Detector) Warm(ctx context.Context) error {
 // convert writes the program of W x H into r.dir when it is missing (or takes it from the
 // shared layers) and returns its path.
 func (r *programRunner) convert(ctx context.Context, W, H int) (string, error) {
-	format, err := chat.ConvertFormat(ctx, filepath.Join(r.dir, "yunet"), r.backend, "fp16")
+	name, format, err := r.stem(ctx, W, H)
 	if err != nil {
 		return "", err
 	}
-	name := fmt.Sprintf("yunet-r%d-%s-%dx%d", ProgramRevision, format, W, H)
 	path, done, export := llm.ProgramPath(r.dir, name, r.backend)
 	if llm.ProgramReady(ctx, r.dir, name, done, export) {
 		return path, nil
+	}
+	if format == "" {
+		// a slot pinned to an export no source has: as a build names it, here or converted
+		if name, format, err = r.built(ctx, W, H); err != nil {
+			return "", err
+		}
+		if path, done, export = llm.ProgramPath(r.dir, name, r.backend); llm.ProgramReady(ctx, r.dir, name, done, export) {
+			return path, nil
+		}
 	}
 	if r.g == nil {
 		return "", fmt.Errorf("face: no program of %dx%d here nor in the shared layers, and no ONNX file to convert it from", W, H)
@@ -170,9 +179,9 @@ func (r *programRunner) convert(ctx context.Context, W, H int) (string, error) {
 	}
 	_, err = llm.WritePart(path, r.program(W, H), nil, llm.Options{Format: format, Backend: r.backend}, func(pkg *mlpackage.Package) {
 		pkg.Description = fmt.Sprintf("YuNet (face_detection_yunet_2023mar), %dx%d, %s (bonsaiai)", W, H, format)
-		if r.backend == llm.BackendCoreML {
-			// the CPU's package, which a machine may run without the ONNX file (the Core AI
-			// export and Intel's IR stay as they were)
+		if llm.HoldsParts(r.backend) {
+			// the CPU's package and the Neural Engine's program, which a machine may run
+			// without the ONNX file (Intel's IR stays as it was)
 			pkg.Metadata[metaOutShapes] = formatShapes(shapes)
 		}
 	})
@@ -188,25 +197,96 @@ func (r *programRunner) name(W, H int) string {
 	return fmt.Sprintf("yunet-r%d-%dx%d", ProgramRevision, W, H)
 }
 
+// programName is the program of W x H in format (llm.ProgramPath's NAME), as a build names it.
+func programName(format string, W, H int) string {
+	return fmt.Sprintf("yunet-r%d-%s-%dx%d", ProgramRevision, format, W, H)
+}
+
+// Slot is the slot of the Core AI export of the program of W x H (chat.Slots).
+func Slot(W, H int) string { return fmt.Sprintf("%dx%d", W, H) }
+
+// stem is the name of the program of W x H (llm.ProgramPath's NAME) and its format: on Core AI
+// the export models.yaml pins for its slot (chat.CoreAIStem; format "", the export's own), else
+// as a build names it, of the recipe's format.
+func (r *programRunner) stem(ctx context.Context, W, H int) (name, format string, err error) {
+	return programStem(ctx, r.dir, r.backend, W, H)
+}
+
+// ProgramStem is the name (llm.ProgramPath's NAME) of the program of W x H for backend in dir, as
+// a run takes it (programRunner.stem).
+func ProgramStem(ctx context.Context, dir, backend string, W, H int) (string, error) {
+	name, _, err := programStem(ctx, dir, backend, W, H)
+	return name, err
+}
+
+func programStem(ctx context.Context, dir, backend string, W, H int) (name, format string, err error) {
+	build := func() (string, error) {
+		if format, err = chat.ConvertFormat(ctx, filepath.Join(dir, "yunet"), backend, "fp16"); err != nil {
+			return "", err
+		}
+		return programName(format, W, H), nil
+	}
+	if backend != llm.BackendCoreAI {
+		name, err = build()
+		return name, format, err
+	}
+	name, err = chat.CoreAIStem(ctx, filepath.Join(dir, "yunet"), Slot(W, H), build)
+	return name, format, err
+}
+
+func init() {
+	// the Core AI exports of YuNet by slot: one of each size (CPUSizes), as a build names it
+	chat.RegisterSlots(chat.KindFace, func(ctx context.Context, m chat.Model, chip string) (map[string]string, error) {
+		format, err := chat.ConvertFormat(chat.WithModel(ctx, m), "", llm.BackendCoreAI, "fp16")
+		if err != nil {
+			return nil, err
+		}
+		out := map[string]string{}
+		for _, sz := range CPUSizes {
+			out[Slot(sz[0], sz[1])] = programName(format, sz[0], sz[1]) + ".coreai"
+		}
+		return out, nil
+	})
+}
+
 // ready reports whether the program of W x H is here or in the shared layers (fetched then).
 func (r *programRunner) ready(ctx context.Context, W, H int) bool {
-	format, err := chat.ConvertFormat(ctx, filepath.Join(r.dir, "yunet"), r.backend, "fp16")
+	name, format, err := r.stem(ctx, W, H)
 	if err != nil {
 		return false
 	}
-	name := fmt.Sprintf("yunet-r%d-%s-%dx%d", ProgramRevision, format, W, H)
+	if format == "" && !r.readyAs(ctx, name) {
+		// a slot pinned to an export no source has: the one a build names, here
+		if name, _, err = r.built(ctx, W, H); err != nil {
+			return false
+		}
+	}
+	return r.readyAs(ctx, name)
+}
+
+// built is the program of W x H as a build names it (the recipe's format) and its format.
+func (r *programRunner) built(ctx context.Context, W, H int) (name, format string, err error) {
+	if format, err = chat.ConvertFormat(ctx, filepath.Join(r.dir, "yunet"), r.backend, "fp16"); err != nil {
+		return "", "", err
+	}
+	return programName(format, W, H), format, nil
+}
+
+// readyAs reports whether the program named name is here or in the shared layers (fetched
+// then), with its outputs' shapes.
+func (r *programRunner) readyAs(ctx context.Context, name string) bool {
 	path, done, export := llm.ProgramPath(r.dir, name, r.backend)
 	stale := func() bool {
-		if r.backend != llm.BackendCoreML {
+		if !llm.HoldsParts(r.backend) {
 			return false
 		}
 		_, err := readOutShapes(path)
 		return err != nil
 	}
 	if llm.ExportDone(done) && stale() {
-		// a Core ML package of before its outputs' shapes were written: made again (or taken
-		// from the shared layers), as a run without the ONNX file needs them
-		os.RemoveAll(path)
+		// a program of before its outputs' shapes were written: made again (or taken from the
+		// shared layers), as a run without the ONNX file needs them
+		os.RemoveAll(cmp.Or(export, path))
 		os.Remove(done)
 	}
 	return llm.ProgramReady(ctx, r.dir, name, done, export) && !stale()
@@ -247,6 +327,13 @@ func (r *programRunner) use(ctx context.Context, W, H int) error {
 	return nil
 }
 
+// HoldsShapes reports whether the program at path holds its outputs' shapes (its metadata): a
+// run takes it without the ONNX file. One made before it did needs the file.
+func HoldsShapes(path string) bool {
+	_, err := readOutShapes(path)
+	return err == nil
+}
+
 // metaOutShapes is the program's metadata that holds its outputs' shapes (formatShapes), which a
 // run without the ONNX file splits the program's output by.
 const metaOutShapes = "bonsaiai.outshapes"
@@ -275,13 +362,14 @@ func formatShapes(shapes [][]int) string {
 	return strings.Join(parts, ";")
 }
 
-// readOutShapes reads the outputs' shapes from the metadata of the Core ML package at path.
+// readOutShapes reads the outputs' shapes from the metadata of the program at path (a Core ML
+// package's, a Core AI program's llm.MetaFile).
 func readOutShapes(path string) ([][]int, error) {
-	m, err := mlpackage.ReadModel(path)
+	meta, err := llm.ReadMeta(&llm.Manifest{Parts: []llm.PartRecord{{Path: path}}})
 	if err != nil {
 		return nil, fmt.Errorf("face: %w (the outputs' shapes of a program without its ONNX file)", err)
 	}
-	v := m.GetDescription().GetMetadata().GetUserDefined()[metaOutShapes]
+	v := meta[metaOutShapes]
 	if v == "" {
 		return nil, fmt.Errorf("face: %s has no %s: converted before it was written, its ONNX file is needed", filepath.Base(path), metaOutShapes)
 	}

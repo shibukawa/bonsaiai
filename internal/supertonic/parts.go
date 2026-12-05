@@ -6,7 +6,8 @@ package supertonic
 // what is planned changes no program (2026-12-01).
 
 import (
-	"fmt"
+	"github.com/shibukawa/bonsaiai/internal/chat"
+	"github.com/shibukawa/bonsaiai/internal/llm"
 	"slices"
 )
 
@@ -25,19 +26,33 @@ func Files() []string {
 }
 
 // ProgramNames are the names of the programs Prepare converts for the NPU (llm.ProgramPath's
-// NAME), stage by stage and size by size, as Prepare names them.
-func ProgramNames() []string {
+// NAME) in format (Format), stage by stage and size by size, as Prepare names them.
+func ProgramNames(format string) []string {
 	var names []string
 	for _, st := range stages {
 		for _, size := range Sizes {
-			name := fmt.Sprintf("%s-r%d-%s-t%d-l%d-fp16", Arch, Revision, st.name, size.T, size.L)
-			switch {
-			case st.text:
-				name = fmt.Sprintf("%s-r%d-%s-t%d-fp16", Arch, Revision, st.name, size.T)
-			case st.name == "vocoder":
-				name = fmt.Sprintf("%s-r%d-%s-l%d-fp16", Arch, Revision, st.name, size.L)
+			names = append(names, programName(st, size, format))
+		}
+	}
+	return names
+}
+
+// PackageNames are the names of the Core ML packages a Mac's Prepare of model m takes (the NPU's,
+// llm.ProgramPath's NAME), stage by stage and size by size: those models.yaml pins for their
+// slots, else as a build names them of the recipe's format (read only then).
+func PackageNames(m chat.Model) []string {
+	var names []string
+	var format string
+	for _, st := range stages {
+		for _, size := range Sizes {
+			if name, ok := pinnedName(m.Name, st, size); ok {
+				names = append(names, name)
+				continue
 			}
-			names = append(names, name)
+			if format == "" {
+				format = Format(m.Name, m.Source(), llm.BackendCoreML)
+			}
+			names = append(names, programName(st, size, format))
 		}
 	}
 	return names

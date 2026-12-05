@@ -58,6 +58,8 @@ var detectCNN = cnn[*detect.Detector]{
 	onNPU:   (*detect.Detector).OnNPU,
 	program: detectProgram,
 	files:   detectFiles,
+	// its heads' names and scales are in the export (detect.ExportNPU's heads.json)
+	npuWhole: detect.NPUWhole,
 }
 
 func init() {

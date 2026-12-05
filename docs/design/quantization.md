@@ -129,7 +129,7 @@ Mixture-of-experts models on a Mac run their experts on the CPU (see [MoE](moe.m
 
 ## Default per model family
 
-From the code (`Arch.Format`, `Config.Format()`, `defaultFormats`) and [models.yaml](../../models.yaml). bonsaiai-chat fits lut tables with `kmeans-minmax`; the plain converter's default is `uniform`.
+From the recipes ([model-recipes.yaml](../../model-recipes.yaml): `convert` for Apple, Intel and Qualcomm, `amd` args for AMD); a model with no recipe takes the architecture's default (`Arch.DefaultFormatFor`). An export records the formats it was made in ([self-contained-exports.md](self-contained-exports.md), design). bonsaiai-chat fits lut tables with `kmeans-minmax`; the plain converter's default is `uniform`.
 
 | Model | Apple (Neural Engine) | Intel | AMD (model-recipes.yaml `amd`) |
 |---|---|---|---|
@@ -191,7 +191,7 @@ What the sweeps found:
 - **Attention projections at 8 bits**: about 10 % of the weights but most of the error at 4 bits (AMD E2B KL 0.097 → 0.229 with `--attn q4`; bf16 0.091). +0.12 GB
 - MLP and output matrix at 4 bits on AMD; the head at 4 bits barely matters. Short convolutions at 8 bits
 - Sandwich-norm layers (Gemma 4, PLaMo 3) are weak at 4 bits; on the Neural Engine lut6 or more
-- **A larger size of the same structure can take fewer bits** (PLaMo 3 8B lut4). Decide per checkpoint (`llm.Formatter`); do not carry a small size's verdict to a large one
+- **A larger size of the same structure can take fewer bits** (PLaMo 3 8B lut4). Decide per checkpoint (the model's recipe, `convert.format`); do not carry a small size's verdict to a large one
 - **Small models (≤ 2B) can break in the MLP at 4 bits**: Qwen3.5-0.8B README 0.055 but GPL 0.34 (GPTQ 0.30), AMD q6 0.044. Always look at the GPL
 - **Keep a checkpoint already in 4 bits in its own format**: gpt-oss's MXFP4 rounded to q4nx added 6.6 % weight error, KL README 0.052 → 0.135, wiki-ja 0.043 → 0.107. MXFP4 fits q6 exactly and mx4 as is
 - Distilled 8-step DiTs are weak at 4 bits (Anima q4nx latent cosine 0.777, q8 0.961). A large DiT can hold (Qwen-Image-2.1 20B lut4 with kmeans-minmax 0.935–0.981). Large DiT: MLP at 6 bits, attention at 8 (Qwen-Image-2.1's 7B DiT q6 MLP: −1.21 GB, pictures kept)

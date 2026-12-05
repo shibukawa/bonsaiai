@@ -7,6 +7,7 @@ How BonsaiAI finds, downloads, converts, shares and removes models. This file is
 - [../cache-sharing.md](../cache-sharing.md): the user guide and reference (variables, URLs, commands, layouts, per-NPU sharing, internals)
 - [../cache-sharing-design.md](../cache-sharing-design.md): the design record (Japanese)
 - [../model-table.md](../model-table.md): the models.yaml design; [../../models.yaml](../../models.yaml)'s header documents every field
+- [self-contained-exports.md](self-contained-exports.md): the design (partly built) for runs that read `models.yaml` and the export only, never the recipes
 - [../prebuilt.md](../prebuilt.md): the design for uploading converted models from a source to Hugging Face (`bonsaiai/<model>`) and reading them back (not built)
 
 ## models.yaml
@@ -30,7 +31,7 @@ How BonsaiAI finds, downloads, converts, shares and removes models. This file is
 
 - `BONSAIAI_MEMORY` treats the machine as that many GB; `bonsaiai memory MODEL GB` stores a per-model choice in `~/.config/bonsaiai/run.json`.
 - `not_on: [M1, …]`: a family or a use skips the model on that chip and picks the next; the name still runs it.
-- `tier`, `prefill`, `format`, `context`, `paged`: how bonsaiai-chat runs a chat model when the flags do not say (see [llm-engine.md](llm-engine.md)). `variants: {16: {...}}` changes them and `memory` on bigger machines.
+- `tier`, `prefill`, `format`, `context`, `paged`: how bonsaiai-chat runs a chat model when the flags do not say (see [llm-engine.md](llm-engine.md)). `format` chooses a conversion; how it is quantized is the recipe's. `variants: {16: {...}}` changes them and `memory` on bigger machines.
 - `bonsaiai-chat models list` and `bonsaiai-image models list [image|depth]` print one table (`chat.ListHave`) with this NPU's DOWNLOAD, MEMORY and RUNS FROM.
 
 ### Values measured per NPU
