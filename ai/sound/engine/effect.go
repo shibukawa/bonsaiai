@@ -9,7 +9,6 @@ import (
 	"math"
 	"math/rand/v2"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/shibukawa/bonsaiai"
@@ -22,6 +21,7 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/llm/chain"
 	"github.com/shibukawa/bonsaiai/internal/llm/runner"
 	"github.com/shibukawa/bonsaiai/internal/sfx"
+	"github.com/shibukawa/bonsaiai/internal/syncx"
 )
 
 // prepareEffect prepares a sound effects model (sound.Effect's settings).
@@ -91,9 +91,9 @@ func loadEffect(ctx context.Context, f airole.Files, e airole.LoadEnv) (io.Close
 }
 
 // effectGenerator is a sound effects model of the engine (sound.EffectGenerator's). It runs one
-// request at a time; others wait.
+// request at a time; others wait, told who is using it (bonsaiaid's clients that share it).
 type effectGenerator struct {
-	mu     sync.Mutex
+	turn   syncx.Turn
 	g      *sfx.Generator
 	p      sfx.Paths
 	dev    *bonsaiai.Device
@@ -180,8 +180,11 @@ func (g *effectGenerator) Generate(ctx context.Context, description string, o so
 			o.Progress(p)
 		}
 	}
-	g.mu.Lock()
-	defer g.mu.Unlock()
+	unlock, err := g.turn.LockFor(ctx, g.model, "generating a sound effect")
+	if err != nil {
+		return sound.EffectSound{}, err
+	}
+	defer unlock()
 	pl := &placement{cpu: g.cpu, dev: g.dev}
 	st := sound.EffectStats{Seconds: seconds, Steps: steps}
 	// the description first: the text encoder's programs are let go before the DiT's are loaded
@@ -229,8 +232,11 @@ func (g *effectGenerator) Generate(ctx context.Context, description string, o so
 }
 
 func (g *effectGenerator) Warm(ctx context.Context) error {
-	g.mu.Lock()
-	defer g.mu.Unlock()
+	unlock, err := g.turn.LockFor(ctx, g.model, "compiling its programs")
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	// a bar for each program it loads (and so compiles), as ai.Plan's row of it shows them
 	ctx = chain.WithLoadBars(ctx, console.LogOf(ctx, nil))
 	if _, _, err := g.g.Encode(ctx, "rain", 1, nil); err != nil {
@@ -247,8 +253,8 @@ func (g *effectGenerator) Warm(ctx context.Context) error {
 }
 
 func (g *effectGenerator) Close() error {
-	g.mu.Lock()
-	defer g.mu.Unlock()
+	unlock, _ := g.turn.Lock(context.Background(), "", "closing", nil) // after the call running
+	defer unlock()
 	var err error
 	if g.g != nil {
 		err = g.g.Close()

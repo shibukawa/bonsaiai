@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/shibukawa/bonsaiai"
@@ -15,6 +14,7 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/llm"
 	"github.com/shibukawa/bonsaiai/internal/llm/chain"
 	"github.com/shibukawa/bonsaiai/internal/llm/iron"
+	"github.com/shibukawa/bonsaiai/internal/syncx"
 	"github.com/shibukawa/bonsaiai/internal/transcribe"
 )
 
@@ -89,9 +89,9 @@ func loadTranscribe(ctx context.Context, f airole.Files, e airole.LoadEnv) (io.C
 }
 
 // transcriber is a transcription model of the engine (speech.Transcriber's). It runs one request
-// at a time; others wait.
+// at a time; others wait, told who is using it (bonsaiaid's clients that share it).
 type transcriber struct {
-	mu    sync.Mutex
+	turn  syncx.Turn
 	t     *transcribe.Transcriber
 	dev   *bonsaiai.Device
 	model string
@@ -103,8 +103,11 @@ func (t *transcriber) Model() string { return t.model }
 func (t *transcriber) OnNPU() bool   { return t.t.OnNPU() }
 
 func (t *transcriber) Transcribe(ctx context.Context, pcm []float32, o speech.TranscribeOptions) (speech.Transcript, error) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
+	unlock, err := t.turn.LockFor(ctx, t.model, "transcribing")
+	if err != nil {
+		return speech.Transcript{}, err
+	}
+	defer unlock()
 	t0 := time.Now()
 	res, err := t.t.Transcribe(ctx, pcm, transcribe.Options{Language: o.Language, Translate: o.Translate, MaxTokens: o.MaxTokens})
 	if err != nil {
@@ -128,8 +131,8 @@ func (t *transcriber) Transcribe(ctx context.Context, pcm []float32, o speech.Tr
 }
 
 func (t *transcriber) Close() error {
-	t.mu.Lock()
-	defer t.mu.Unlock()
+	unlock, _ := t.turn.Lock(context.Background(), "", "closing", nil) // after the call running
+	defer unlock()
 	err := t.t.Close()
 	if t.dev != nil {
 		if e := t.dev.Close(); err == nil {
