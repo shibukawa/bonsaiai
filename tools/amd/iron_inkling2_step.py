@@ -178,8 +178,8 @@ def q8_tiles(values, scales) -> np.ndarray:
 
 
 def i4_tiles(w, tries=tuple(np.linspace(0.8, 1.1, 13))) -> np.ndarray:
-    """A weight (rows, cols) float32 rounded to I4: each 16's scale (bf16) the one of a few around
-    amax / 7 with the least squared error."""
+    """A weight (rows, cols) float32 rounded to I4: each 16's scale an e4m3 code times the row's
+    bf16 factor, the one of a few around amax / 7 with the least squared error."""
     w = np.asarray(w, np.float32)
     rows, cols = w.shape
     g = w.reshape(rows, cols // 16, 16)
@@ -796,6 +796,10 @@ def _check(a) -> int:
                   dict(d=(K_T, 0, 0, 0), XB=Prog, sa=2 * 6)]
             values = {**{f"e{c}": ids[c] * gub for c in range(COLS)}, **{f"d{c}": ids[c] * dnb for c in range(COLS)},
                       "zat0": p * WD, "zfirst0": iron.clamp(p * WD - 3 * WD, lo=0), "nprev": iron.clamp(p, hi=3)}
+            # a measurement: the command n times (commands cut between: a step's layers)
+            for _ in range(int(os.environ.get("BONSAIAI_INKSTEP_CMDS", "1")) - 1):
+                call(ph[:NPH], values, z=[self.cache])
+                iron.on_host(lambda: None)
             r = call(ph[:NPH], values, z=[self.cache])
             got = dict(act=lambda: r["Y"][0], parts=lambda: r["Y"][2], conv=lambda: r["Y"][4], ar=lambda: r["Y"][5],
                        yq=lambda: r["Y"][7], img=lambda: r["image"], wv=lambda: r["rwo"])
