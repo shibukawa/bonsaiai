@@ -2,7 +2,12 @@ package chat
 
 import (
 	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
 
+	"github.com/shibukawa/bonsaiai/internal/airole"
 	"github.com/shibukawa/bonsaiai/internal/llm"
 	"github.com/shibukawa/bonsaiai/internal/recipe"
 )
@@ -51,20 +56,6 @@ func RecipeValue(name, repo, backend, key string) string {
 	return v
 }
 
-// RecipeInt is the whole number key of the recipe of a model's conversion into backend's
-// programs (recipeConvert): dit_group. 0 when the recipe gives none.
-func RecipeInt(name, repo, backend, key string) int {
-	c, by := recipeConvert(name, repo, backend)
-	if _, ok := c[key]; !ok {
-		return 0
-	}
-	v, err := c.Int(by, key)
-	if err != nil {
-		return 0
-	}
-	return v
-}
-
 // RecipeInts is the list of whole numbers key of the recipe of a model's conversion into
 // backend's programs (recipeConvert): seqs. nil when the recipe gives none.
 func RecipeInts(name, repo, backend, key string) []int {
@@ -92,4 +83,73 @@ func RecipeList(name, repo, backend, key string) []string {
 		return nil
 	}
 	return v
+}
+
+// RecipeInt is the whole number key of the recipe of a model's conversion into backend's
+// programs (recipeConvert): the draft of qualcomm.convert. def when the recipe gives none, or one
+// that is not a whole number.
+func RecipeInt(name, repo, backend, key string, def int) int {
+	c, by := recipeConvert(name, repo, backend)
+	if _, ok := c[key]; !ok {
+		return def
+	}
+	n, err := c.Int(by, key)
+	if err != nil {
+		return def
+	}
+	return n
+}
+
+// RecipeFingerprint is what the recipe of the model named name says of its programs for backend
+// (a program format: qnn, intel, coreai or coreml), as a hash: qualcomm.convert with the
+// calibration, intel.convert, or apple.convert with what else Apple's takes
+// (recipe.File.QualcommFingerprint, AppleFingerprint). "" for no backend (AMD's exports, keyed
+// by their versions) and a model of no recipe. A store's record keeps it (the value recipe), and
+// CurrentRecipe refuses a record whose model's recipe has changed since.
+func RecipeFingerprint(name, backend string) string {
+	if backend == "" {
+		return ""
+	}
+	f, err := recipe.Get()
+	if err != nil {
+		return ""
+	}
+	m, ok := Lookup(name)
+	if !ok {
+		return ""
+	}
+	by := cmp.Or(m.Recipe, m.Name)
+	switch {
+	case backend == llm.BackendQNN:
+		return f.QualcommFingerprint(by)
+	case backend == llm.BackendIntel:
+		b, _ := json.Marshal(f.IntelConvertOf(by)) // a map's keys in order
+		h := sha256.Sum256(b)
+		return hex.EncodeToString(h[:])
+	case llm.NeuralEngine(backend):
+		return f.AppleFingerprint(by)
+	}
+	return ""
+}
+
+// ValueGiven is the store's value that says a language model's programs are the definitions'
+// (models.yaml programs: packages, converted by hand), not made by the recipe: CurrentRecipe
+// leaves them.
+const ValueGiven = "programs_given"
+
+// CurrentRecipe is a language model role's Usable (airole.Role.Usable): a store's record made
+// under another recipe than the model's now (its weight format, its drafts: Gemma 4 E2B's for the
+// Hexagon NPU, fp16 to int8, 2026-12-04) counts as not prepared, so that Prepare makes the
+// programs the recipe says (or takes them from the sources) instead of the machine running what
+// it prepared before. The store's records do not hold the recipe themselves (ai.Store.find), and
+// a record of before the value counts as made under another, so prepared once again.
+func CurrentRecipe(f airole.Files) error {
+	if f.Values[ValueGiven] != "" {
+		return nil
+	}
+	want := RecipeFingerprint(f.Values["name"], f.Values["backend"])
+	if got := f.Values["recipe"]; got != want {
+		return fmt.Errorf("the recipe of %s for %s is not the one it was prepared by", f.Values["name"], f.Values["backend"])
+	}
+	return nil
 }

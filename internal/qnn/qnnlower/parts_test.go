@@ -28,6 +28,8 @@ import (
 // the windows' rows (win_) are normal values too. BONSAIAI_TEST_QNN_PARTS_OUTLIER puts one large
 // value in the first row (of the experts' output when the part takes one), _QK=Q,K spreads q and
 // k, _EXTRA names MIL values inside to output and show for Inf and NaN, and _TIME=N times N calls.
+// _INPUTS=PREFIX takes the inputs a run gave the program instead, PREFIX+NAME.f16 (fp16 bytes),
+// for an input of that name there.
 func TestPartsAgainstCPU(t *testing.T) {
 	spec := os.Getenv("BONSAIAI_TEST_QNN_PARTS")
 	if spec == "" {
@@ -89,7 +91,10 @@ func TestPartsAgainstCPU(t *testing.T) {
 					n *= d
 				}
 				v := make([]float32, n)
+				recorded, err := os.ReadFile(os.Getenv("BONSAIAI_TEST_QNN_PARTS_INPUTS") + name + ".f16")
 				switch {
+				case os.Getenv("BONSAIAI_TEST_QNN_PARTS_INPUTS") != "" && err == nil && len(recorded) == 2*n:
+					vecops.F16ToF32(v, recorded)
 				case strings.Contains(name, "cos") || strings.Contains(name, "sin"):
 					for i := range v {
 						a := rng.Float64() * 2 * math.Pi

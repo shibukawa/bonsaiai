@@ -175,9 +175,13 @@ func (l *lowerer) gelu(op *milspec.Operation, name string, shape []int, emit fun
 	x := l.in(op, "x")
 	mode := l.str(op, "mode", "EXACT")
 	switch {
-	case mode == "EXACT":
+	case mode == "EXACT" && !l.precise:
 		emit("Gelu", nil, x.t)
 		return
+	case mode == "EXACT":
+		// under PreciseActivations the tanh form, nearer the exact GELU than the HTP's Gelu (in
+		// LFM3-Audio's encoder's adapter its inputs reach 10.7: Gelu 2.65 % off the CPU's, fp16's
+		// own 0.62 %; generally 0.26 % against the tanh form's 0.036 %, TestGeluSpeed)
 	case mode != "EXACT" && mode != "TANH_APPROXIMATION":
 		l.fail("gelu %s: mode %s", name, mode)
 	}
@@ -196,7 +200,5 @@ func (l *lowerer) gelu(op *milspec.Operation, name string, shape []int, emit fun
 	l.node("ElementWiseMultiply", nil, []*qnn.Tensor{x.t, p1}, a)
 	a2 := l.tmp(name+"__a2", x.shape)
 	l.node("ElementWiseMultiply", nil, []*qnn.Tensor{a, c(float32(2 * math.Sqrt(2/math.Pi)))}, a2)
-	sg := l.tmp(name+"__sigmoid", x.shape)
-	l.node("Sigmoid", nil, []*qnn.Tensor{a2}, sg)
-	emit("ElementWiseMultiply", nil, x.t, sg)
+	emit("ElementWiseMultiply", nil, x.t, l.sigmoid(name, &value{t: a2, shape: x.shape}))
 }

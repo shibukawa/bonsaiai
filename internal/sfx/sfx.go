@@ -110,7 +110,7 @@ func ExportFormats(s Setup) (text, dit string) {
 // ditGroup is the DiT's blocks a program of s's holds: the recipe's dit_group, else
 // DefaultDitGroup.
 func ditGroup(s Setup) (int, error) {
-	n := chat.RecipeInt(s.Model, s.Repo, s.Backend, "dit_group")
+	n := chat.RecipeInt(s.Model, s.Repo, s.Backend, "dit_group", 0)
 	if n <= 0 {
 		return DefaultDitGroup, nil
 	}

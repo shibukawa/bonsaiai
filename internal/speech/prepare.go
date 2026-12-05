@@ -82,11 +82,11 @@ type Programs struct {
 // codec_frames), else the defaults.
 func ProgramsOf(name, repo, backend string, cache int) (Programs, error) {
 	p := Programs{
-		Cache:       cmp.Or(cache, chat.RecipeInt(name, repo, backend, "cache"), DefaultCache),
+		Cache:       cmp.Or(cache, chat.RecipeInt(name, repo, backend, "cache", 0), DefaultCache),
 		Seqs:        chat.RecipeInts(name, repo, backend, "seqs"),
 		DepthFormat: cmp.Or(chat.RecipeValue(name, repo, backend, "depth_format"), DefaultPartFormat),
 		CodecFormat: cmp.Or(chat.RecipeValue(name, repo, backend, "codec_format"), DefaultPartFormat),
-		CodecFrames: cmp.Or(chat.RecipeInt(name, repo, backend, "codec_frames"), DefaultCodecFrames),
+		CodecFrames: cmp.Or(chat.RecipeInt(name, repo, backend, "codec_frames", 0), DefaultCodecFrames),
 	}
 	if p.Seqs == nil {
 		p.Seqs = DefaultSeqs

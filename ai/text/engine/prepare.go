@@ -57,6 +57,7 @@ func prepareEmbed(e airole.PrepareEnv) (f airole.Files, err error) {
 		f.Set("weights", cmp.Or(first(ps["weights"]), chat.WeightsIn(m)))
 		f.SetValue("name", e.Base.Name)
 		f.SetValue("backend", e.NPU.Device)
+		f.SetValue(chat.ValueGiven, "true") // not of the recipe: chat.CurrentRecipe leaves them
 		return f, nil
 	}
 	seqs, err := ints(e.Model.Settings["seqs"], chat.DefaultEmbedSeqs)
@@ -73,6 +74,7 @@ func prepareEmbed(e airole.PrepareEnv) (f airole.Files, err error) {
 	f.Set("tokenizer", c.Tokenizer)
 	f.SetValue("name", cmp.Or(c.Name, e.Base.Name))
 	f.SetValue("backend", c.Backend)
+	f.SetValue("recipe", chat.RecipeFingerprint(cmp.Or(c.Name, e.Base.Name), c.Backend)) // chat.CurrentRecipe
 	return f, nil
 }
 

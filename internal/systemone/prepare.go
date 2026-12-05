@@ -218,7 +218,7 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 		if stem, ok := pinned(AudioSlot); ok {
 			path, err = convert(stem, chat.Program{Arch: lfm3audio.Arch.Name, Slot: AudioSlot})
 		} else {
-			n := cmp.Or(chat.RecipeInt(s.Name, s.Repo, s.Backend, "frames"), DefaultFrames)
+			n := cmp.Or(chat.RecipeInt(s.Name, s.Repo, s.Backend, "frames", 0), DefaultFrames)
 			frames := strconv.Itoa(n)
 			af := cmp.Or(chat.RecipeValue(s.Name, s.Repo, s.Backend, "audio_format"), DefaultPartFormat)
 			path, err = convert(audioName(frames), chat.Program{Arch: lfm3audio.Arch.Name, Format: af, Params: map[string]string{"frames": frames},
@@ -302,7 +302,7 @@ func init() {
 			out[VisionSlot] = visionName(cmp.Or(chat.RecipeValue(m.Name, m.Source(), backend, "image"), DefaultImage)) + ".coreai"
 		}
 		if _, _, err := llm.LoadConfig(config, lfm3audio.Arch.Name); err == nil {
-			out[AudioSlot] = audioName(strconv.Itoa(cmp.Or(chat.RecipeInt(m.Name, m.Source(), backend, "frames"), DefaultFrames))) + ".coreai"
+			out[AudioSlot] = audioName(strconv.Itoa(cmp.Or(chat.RecipeInt(m.Name, m.Source(), backend, "frames", 0), DefaultFrames))) + ".coreai"
 		}
 		return out, nil
 	})

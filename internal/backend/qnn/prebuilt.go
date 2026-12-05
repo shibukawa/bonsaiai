@@ -16,9 +16,12 @@ import (
 )
 
 // HTPArch is the architecture of this machine's HTP as the prebuilt contexts are named for it
-// (v81: a Snapdragon X2), "" when QnnHtp.dll is not named (BONSAIAI_QNN_LIB) or does not open.
+// (v81: a Snapdragon X2), "" when there is no Hexagon NPU (as Enumerate finds it) or QnnHtp.dll
+// does not open.
 func HTPArch() string {
-	if os.Getenv(qnn.LibEnv) == "" {
+	// as Enumerate finds the NPU: QnnHtp.dll named, else the one linked in where the
+	// Snapdragon's driver brought the Hexagon NPU Runtime Driver
+	if os.Getenv(qnn.LibEnv) == "" && (!qnn.Linked() || !hnrdInstalled()) {
 		return ""
 	}
 	_, b, err := loadRuntime()

@@ -43,9 +43,21 @@ func LowerOps(b *qnn.Backend, path string) (map[string]int, bool, error) {
 	if err != nil {
 		return nil, false, err
 	}
-	p, err := lower(g, m.GetMlProgram().GetFunctions()["main"], f, ranges, false)
+	p, err := lower(g, m.GetMlProgram().GetFunctions()["main"], f, ranges, rules{})
 	if err != nil {
 		return nil, false, err
 	}
 	return p.Ops, p.ImageRules, nil
+}
+
+// Tiles5 reports whether the program at path has a Tile the lowerer builds on four axes (tiles5).
+func Tiles5(path string) bool {
+	m, err := mlpackage.ReadModel(path)
+	return err == nil && tiles5(m)
+}
+
+// SetPrecise lowers every program with PreciseActivations' rules, until the function it returns.
+func SetPrecise() (restore func()) {
+	forcePrecise = true
+	return func() { forcePrecise = false }
 }

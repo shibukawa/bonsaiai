@@ -194,7 +194,7 @@ func parseJobs(sel []string, prebuilt bool) ([]job, error) {
 				return nil, fmt.Errorf("%s: only chat models are compiled for the Hexagon NPU (%s)", s, target)
 			}
 			if here := qnnbackend.HTPArch(); here == "" {
-				return nil, fmt.Errorf("%s: no Hexagon NPU here to compile on (BONSAIAI_QNN_LIB names QnnHtp.dll on a Snapdragon with Windows)", s)
+				return nil, fmt.Errorf("%s: no Hexagon NPU here to compile on (a Snapdragon with Windows and its NPU driver; BONSAIAI_QNN_LIB names another QnnHtp.dll)", s)
 			} else if target != cache.QNNTarget+"-"+here {
 				return nil, fmt.Errorf("%s: this machine's HTP is %s: %s/%s-%s", s, here, m.Name, cache.QNNTarget, here)
 			}
