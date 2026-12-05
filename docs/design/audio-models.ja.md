@@ -38,6 +38,11 @@
 - AMD の書き出しのないモデル (pitch、notes) は CPU になる (`chat.ConvertedDevice`)
 - 取得元にある書き出し: whisper 1.81 GB、LFM3-Audio の読み上げ 3.13 GB、MOSS 6.3 GB (fp16) / 5.3 GB (lut8)、Magenta の復号器 0.09 GB、Supertonic 3 0.27 GB。[distribution.md](distribution.md)
 
+### Qualcomm: Core ML パッケージを QNN に下ろす
+
+- Snapdragon ではどのモデルも Intel と同じ形で Hexagon NPU で動く: 初回に `Dir/qnn` に Core ML パッケージを変換し (fp16。TTS の文のモデルはチャットと同じ較正で int8)、読み込むときに `internal/qnn/qnnlower` が下ろす。結果、初回の時間、下ろし方に要ったもの: [qualcomm.ja.md](qualcomm.ja.md) 12 節。
+- MOSS の DAC の段は 1 回のフレームを減らす (`sfx.DACStagesFor`): Neural Engine 向けのままだと HTP のコンパイルに何時間もかかる。
+
 ## Whisper (`internal/llm/whisper`、`internal/transcribe`)
 
 - 既定は `openai/whisper-large-v3-turbo` (809M)。`kotoba-tech/kotoba-whisper-v2.2` (日本語向けの蒸留、復号器 2 層) もリポジトリ名で指定すれば同じコードで動く。models.yaml には入れていない。長い音声で崩れる (HF の長い音声の方式でも同じ) ので、長い音声には turbo ([not-adopted/kotoba-whisper.md](../not-adopted/kotoba-whisper.md))

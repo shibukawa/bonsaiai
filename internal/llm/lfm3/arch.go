@@ -21,7 +21,7 @@ var Arch = &llm.Arch{
 	Fixed: map[string]string{"conv": "taps", "attn": "grouped"},
 	Params: []llm.Param{
 		{Name: "post-scale", Default: "64", Usage: "power of two multiplied into the weights of out_proj, o_proj and w2 and absorbed by the sandwich norms (Neural Engine accuracy); 1 disables"},
-		{Name: "hidden-out", Default: "0", Usage: "1: a program with a KV cache also outputs h, the final hidden state, besides the logits (LFM3-Audio's speech output reads it)"},
+		{Name: "hidden-out", Default: "0", Usage: "1: a program with a KV cache also outputs h, the final hidden state, besides the logits (LFM3-Audio's speech output reads it); 2: h and no head, y the same hidden state (the speech output reads no logits)"},
 	},
 	// int8 on Intel's NPU: in LFM3-1.7B, int4 picks the next token fp16 picks at 22 of 52
 	// positions (int4-g128 29, int4-g32 33, the Neural Engine's lut4 26), int8 at 51
@@ -123,7 +123,11 @@ func (c *Config) BuildCached(b *mlpackage.Builder, w llm.Weights, opts llm.Optio
 	if err != nil {
 		return nil, nil, fmt.Errorf("lfm3: post-scale %q: %w", ps, err)
 	}
-	return BuildCached(b, c, w, Options{Options: opts, PostScale: float32(postScale), HiddenOut: Arch.Param(opts, "hidden-out") == "1"})
+	ho := Arch.Param(opts, "hidden-out")
+	if ho == "2" {
+		opts.Hidden = true
+	}
+	return BuildCached(b, c, w, Options{Options: opts, PostScale: float32(postScale), HiddenOut: ho == "1" || ho == "2"})
 }
 
 var _ llm.Paged = (*Config)(nil)

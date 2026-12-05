@@ -90,6 +90,10 @@ var files = []string{"config.json", "audio_tokenizer/config.json"}
 // tokens per call; the depthformer; the codec decoder of 64 frames per call), and writes the
 // tables the host reads. The checkpoint is downloaded only when something is converted or written
 // from it.
+// hiddenOnly are the backends (program formats) whose text programs are made without the head
+// (lfm3's hidden-out 2): backends.go fills it.
+var hiddenOnly = map[string]bool{}
+
 func Prepare(ctx context.Context, s Setup) (Config, error) {
 	log := cmp.Or[io.Writer](s.Log, io.Discard)
 	if err := os.MkdirAll(s.Dir, 0o755); err != nil {
@@ -125,9 +129,7 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 	// format), else the architecture's for a model of no recipe
 	format := cmp.Or(s.Format, chat.RecipeValue(s.Name, s.Repo, s.Backend, "format"), a.DefaultFormatFor(tm, s.Backend))
 	quant := chat.RecipeValue(s.Name, s.Repo, s.Backend, "quant")
-	if s.Backend == llm.BackendIntel {
-		format = llm.IntelFormat(format)
-	}
+	format = llm.GraphFormat(s.Backend, format) // no lookup tables on a graph NPU
 	c := Config{Dir: src}
 	// the tokenizer as its binary file (chat.PrepareTokenizer), not the checkpoint's text
 	if c.Tokenizer, err = chat.PrepareTokenizer(ctx, s.Repo, "tokenizer.json", log); err != nil {
@@ -139,9 +141,15 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 		name    string
 		p       chat.Program
 	}
+	// the text model's programs give h, the final hidden state, and the logits, or h alone where
+	// the backend's are made without the head (hiddenOnly: the speech output reads no logits)
+	hiddenOut, suffix := "1", ""
+	if hiddenOnly[s.Backend] {
+		hiddenOut, suffix = "2", "-h"
+	}
 	text := func(seq int) prog {
-		return prog{config, checkpoint, fmt.Sprintf("tts-%s%s-%s-c%d-q%d", a.Name, a.Rev(), format, cache, seq),
-			chat.Program{Arch: lfm3.Arch.Name, Format: format, Quant: quant, Seq: seq, Cache: cache, Params: map[string]string{"hidden-out": "1"}, Backend: s.Backend}}
+		return prog{config, checkpoint, fmt.Sprintf("tts-%s%s-%s-c%d-q%d%s", a.Name, a.Rev(), format, cache, seq, suffix),
+			chat.Program{Arch: lfm3.Arch.Name, Format: format, Quant: quant, Seq: seq, Cache: cache, Params: map[string]string{"hidden-out": hiddenOut}, Backend: s.Backend, Tokenizer: c.Tokenizer}}
 	}
 	depth, codec := lfm3gen.DepthArch, lfm3gen.CodecArch
 	progs := []prog{

@@ -189,14 +189,14 @@ func prepare(ctx context.Context, s Setup) (Paths, error) {
 	if err := os.MkdirAll(s.Dir, 0o755); err != nil {
 		return p, err
 	}
-	// Intel's NPU reads OpenVINO IR (kept in Dir/intel) and no lookup tables: lut8 is int8
-	dir, ext := s.Dir, llm.ProgramExt(s.Backend)
-	if s.Backend == llm.BackendIntel {
-		format = llm.IntelFormat(format)
-		dir = filepath.Join(s.Dir, s.Backend)
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return p, err
-		}
+	// a graph NPU's programs (Intel's OpenVINO IR, the Hexagon NPU's packages) are kept in a
+	// folder of their own (Dir/intel, Dir/qnn), in a format it runs: no lookup tables
+	// (llm.GraphFormat: lut8 is int8 on Intel's)
+	format = llm.GraphFormat(s.Backend, format)
+	ext := llm.ProgramExt(s.Backend)
+	dir, err := llm.ProgramDir(s.Dir, s.Backend)
+	if err != nil {
+		return p, err
 	}
 	// a program's path, from the name of what holds it: Core AI's in an export of that name
 	// (llm.CoreAIExport, what is converted again apart: the language models, SpectroStream's

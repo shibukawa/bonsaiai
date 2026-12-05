@@ -539,7 +539,7 @@ models:
     sha256: {model.onnx: 6385e8c2ebc3872e82c9ff5946228de44cd3be77a750ea53698b7dbfe94b0a22}
     # AMD's NPU has no form of it (bonsaiai converts it for Core AI and OpenVINO only): the CPU
     # there, with ONNX Runtime or bonsaiai's own executor (docs/amd-npu-models.md 19)
-    device: {amd: cpu}
+    device: {amd: cpu, qualcomm: npu}
     machine: 8
     memory: 0.06
     bytes: {amd: 1.4e5, apple: 4.4e4}
@@ -656,7 +656,7 @@ models:
     license: {id: apache-2.0, url: "https://github.com/spotify/basic-pitch/blob/main/LICENSE", class: open}
     sha256: {nmp.onnx: 2c3c1d144bfa61ad236e92e169c13535c880469a12a047d4e73451f2c059a0ec}
     # AMD's NPU has no form of it, as swift-f0: the CPU there (docs/amd-npu-models.md 19)
-    device: {amd: cpu}
+    device: {amd: cpu, qualcomm: npu}
     machine: 8
     # apple: memwatch on an M2 (bonsaiaid and its engine, plus the Neural Engine), the larger of a
     # run from the h14g prebuilt programs and one compiled on the device (2026-11-28, PR #384)

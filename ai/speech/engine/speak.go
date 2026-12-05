@@ -337,7 +337,7 @@ func loadSupertonic(ctx context.Context, f airole.Files, e airole.LoadEnv) (io.C
 			// 1-D convolution (prepareSupertonic): Core ML runs them
 			name = llm.BackendCoreML
 		}
-		dev, _, err := llm.OpenDevice(ctx, name, e.Cache)
+		dev, _, err := llm.OpenDevice(ctx, name, e.Cache, llm.AudioOptions(name)...)
 		if err != nil {
 			return nil, err
 		}

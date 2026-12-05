@@ -85,7 +85,6 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 	if c.Tokenizer, err = chat.PrepareTokenizer(ctx, s.Repo, "tokenizer.json", log); err != nil {
 		return Config{}, err
 	}
-	intel := s.Backend == llm.BackendIntel
 	// the checkpoint is downloaded only to convert a program or write the tables from it: what
 	// was converted runs without it
 	checkpoint := sync.OnceValues(func() (string, error) {
@@ -149,14 +148,12 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 		if s.Backend == llm.BackendCoreAI {
 			break
 		}
-		format := cmp.Or(s.Format, chat.RecipeValue(s.Name, s.Repo, s.Backend, "format"), p.arch.Format)
-		dir, ext := s.Dir, llm.ProgramExt(s.Backend)
-		if intel {
-			format = llm.IntelFormat(format)
-			dir = filepath.Join(s.Dir, s.Backend)
-			if err := os.MkdirAll(dir, 0o755); err != nil {
-				return Config{}, err
-			}
+		// a graph NPU's (Intel's, the Hexagon NPU's) in a folder of its own, in a format it runs
+		format := llm.GraphFormat(s.Backend, cmp.Or(s.Format, chat.RecipeValue(s.Name, s.Repo, s.Backend, "format"), p.arch.Format))
+		ext := llm.ProgramExt(s.Backend)
+		dir, err := llm.ProgramDir(s.Dir, s.Backend)
+		if err != nil {
+			return Config{}, err
 		}
 		p.opts.Backend = s.Backend
 		name := p.arch.Name + p.arch.Rev() + "-" + format
@@ -232,13 +229,6 @@ func convert(config, weights, out string, a *llm.Arch, format string, o llm.Opti
 	if strings.HasPrefix(format, "lut") {
 		opts.Quant = cmp.Or(o.Quant, "kmeans-minmax") // Core AI's from the recipe
 	}
-	target := "the Neural Engine"
-	switch o.Backend {
-	case llm.BackendIntel:
-		target = "Intel's NPU"
-	case llm.BackendCoreAI:
-		target = "the Neural Engine (Core AI)"
-	}
-	fmt.Fprintf(log, "converting %s for %s (%s); this takes a minute\n", filepath.Base(out), target, format)
+	fmt.Fprintf(log, "converting %s for %s (%s); this takes a minute\n", filepath.Base(out), llm.TargetName(o.Backend), format)
 	return llm.Convert(a, model, w, out, "any", 0, opts, log)
 }

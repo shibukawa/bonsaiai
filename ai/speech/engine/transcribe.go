@@ -72,7 +72,7 @@ func loadTranscribe(ctx context.Context, f airole.Files, e airole.LoadEnv) (io.C
 		t, err = transcribe.LoadIron(ctx, dev, dir)
 	} else {
 		if !cpu {
-			if dev, _, err = llm.OpenDevice(ctx, e.NPU.Device, e.Cache); err != nil {
+			if dev, _, err = llm.OpenDevice(ctx, e.NPU.Device, e.Cache, llm.AudioOptions(e.NPU.Device)...); err != nil {
 				return nil, err
 			}
 		}
