@@ -247,6 +247,24 @@ Both now run int8 weights with 16 bit activations (the integer path, `qualcomm.c
 - Gemma 4 needed `qnnlower.ExpFloor` (section 3): before it its attention gave NaN. KL of the HTP against the CPU interpreter on the same fp16 programs: Gemma 4 E2B 0.0003 (top-1 46/48), PLaMo 3 Translate 0.8B 0.0001 (64/64). As one graph (`TestModel`) Gemma 4 E2B's 35 layers do not finalize (`MEM_ALLOC`); its parts of 2 GiB do. A graph of its first layers alone had logits 7 to 80 % off the CPU's with the same next tokens, which its parts as bonsaiai-chat runs them do not (above); not followed further
 - A store's record keeps the recipe's fingerprint, and one made under another recipe is prepared again (`chat.CurrentRecipe`, [model-recipes.md](../model-recipes.md)): before it, a machine that prepared Gemma 4 E2B in fp16 kept running it after the recipe said int8. Short answers of PLaMo look slower (31 tokens/s for 37 tokens): a request's fixed cost. The engine's exit crashed after every run (`0xc0000005` in the driver's `HtpUsrDrv.dll`, LFM3-1.7B's too), leaving a process behind: the models kept after their last client (`ai.Linger`) still held their graphs and shared memory as the process exited. bonsaiaid's engine now closes them as it ends (`ai.EvictLingering`), and it exits cleanly
 
+The other models bonsaiai-chat runs (2026-12-05, a Snapdragon X2 Plus, from their recipes: LFM3's family and d1 int8 on the integer path, PLaMo-Embedding fp16; the vision and audio encoders fp16 on the NPU):
+
+| | test | result |
+|---|---|---|
+| LFM3-1.7B | chat | right, 42.0 tokens/s |
+| Gemma 4 E2B | chat | right (17 × 23), 31.5 tokens/s; images and audio refused: its towers are converted for AMD's NPU alone (IRON), not to MIL, so neither here nor on a Mac |
+| LFM3-VL-2B | an image (`dog.png`) | right (a Shiba Inu on a porch), 30.1 tokens/s; its encoder on the NPU |
+| LFM3-Audio-2B | a clip of speech (Windows' synthesis, 5 s) | the transcript right but "room 11" for "room twelve", 49.4 tokens/s |
+| LFM3-Omni-2B | the image; the clip | right; the same transcript, "Room 11" (one encoder: 4.8 % off the CPU interpreter on random features, the parts 0.1 to 0.3 %; not followed yet) |
+| PLaMo 3 Translate 0.8B / 2B / 8B | ja→en, en→ja | right, 58.1 / 18.8 / 5.6 tokens/s (answers of 11 to 12 tokens) |
+| PLaMo-Embedding-1B | `search` | each query's document first (cosine 0.87 / 0.78 / 0.75, the others 0.56 at most), 0.1 s a text |
+| d1-2B, d1-Omni-2B | `systemone` | right (positive at 0.996, negative at 0.947) |
+| LFM3-1.7B | `agent` (read go.mod) | right, 50.1 tokens/s |
+
+Two lowerings were missing for them: d1's programs (one program of 512 tokens) keep MIL's `pad` before LFM3's short convolutions, which the lowering did not take (`operation pad is not supported`; now QNN's `Pad`, `TestPad`); and PLaMo-Embedding's values, repeated for its query heads by a `Tile` of five axes after a linear, crashed the HTP at run time (`QnnGraph_execute` 1003, then 1007 for every call), as small a program as a linear, its reshape, a transpose, a reshape to five axes and the tile did (`TestTileFiveAxes`): the tile on four axes runs. Programs with such a tile (Anima's text encoder, LFM3's encoders, d1's, PLaMo-Embedding's) take `tile4` in their compile cache key, so they compile once more; their answers and errors stayed the same.
+
+Packages for the HTP (`qnn-v81`, put on the NAS with `bonsaiai-dev models package MODEL/qnn-v81`, version 1 of model-recipes.yaml): Gemma 4 E2B 6.1 GB, PLaMo 3 Translate 0.8B 1.8 GB, 2B 5.9 GB and 8B 9.1 GB, beside LFM3-1.7B's version 2. From an empty cache with the NAS alone (Hugging Face off), PLaMo 3 Translate 0.8B downloaded its package only (1.79 GB at about 9.5 MB/s), loaded in 12 s compiling nothing, and translated at 50.8 tokens/s. Not packaged yet: LFM3-VL, Audio and Omni ("programs besides the model's ... which a package does not hold yet": their encoders), d1 and PLaMo-Embedding (not chat models); each machine converts and compiles them (from the NAS's checkpoints). Packaging needed `BONSAIAI_QNN_LIB` before; it takes the QnnHtp.dll linked in now, where the Snapdragon's driver is (`HTPArch`, as `Enumerate`).
+
 ## 10. Not taken, not done
 
 Details in [performance.md](performance.md), "Not yet verified", Qualcomm.

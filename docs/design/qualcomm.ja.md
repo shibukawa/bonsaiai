@@ -247,6 +247,24 @@ Gemma 4 E2B と PLaMo 3 Translate 0.8B (2026-12-04。パッケージはまだな
 - Gemma 4 は `qnnlower.ExpFloor` (3 節) が要った。それまでは注意が NaN を出した。同じ fp16 のプログラムで HTP の CPU のインタプリタに対する KL: Gemma 4 E2B 0.0003 (top-1 46/48)、PLaMo 3 Translate 0.8B 0.0001 (64/64)。1 つのグラフ (`TestModel`) では Gemma 4 E2B の 35 層が finalize できない (`MEM_ALLOC`)。2 GiB の部品ならできる。先頭の層だけの 1 つのグラフでは、ロジットが CPU と 7〜80 % ずれた (次のトークンは同じ)。bonsaiai-chat が動かす部品 (上) ではずれないので、追っていない
 - 用意の記録はレシピの指紋を持ち、別のレシピで作った記録は用意し直す (`chat.CurrentRecipe`、[model-recipes.md](../model-recipes.md))。それまでは、Gemma 4 E2B を fp16 で用意した機械が、レシピを int8 にしても fp16 を使い続けた。PLaMo の短い答えは遅く見える (37 トークンで 31 トークン/秒): 1 回の要求の固定の時間。答えたあとの終了でエンジンが毎回落ち (`0xc0000005`、ドライバーの `HtpUsrDrv.dll` の中。LFM3-1.7B でも同じ)、プロセスが残っていた: 最後のクライアントの後も持ち続けるモデル (`ai.Linger`) がグラフと共有メモリを開いたまま、プロセスが終わっていた。bonsaiaid のエンジンが終わるときにそれも閉じる (`ai.EvictLingering`) ようにして、きれいに終わる
 
+bonsaiai-chat が動かすほかのモデル (2026-12-05、Snapdragon X2 Plus、レシピのとおり: LFM3 の系統と d1 は int8 で整数の経路、PLaMo-Embedding は fp16。画像と音声のエンコーダーは fp16 で NPU):
+
+| | 試したこと | 結果 |
+|---|---|---|
+| LFM3-1.7B | チャット | 正しい、42.0 トークン/秒 |
+| Gemma 4 E2B | チャット | 正しい (17 × 23)、31.5 トークン/秒。画像と音声は断られる: その塔は AMD の NPU (IRON) にしか変換していない。MIL にはないので、ここでも Mac でも使えない |
+| LFM3-VL-2B | 画像 (`dog.png`) | 正しい (縁側の柴犬)、30.1 トークン/秒。エンコーダーは NPU |
+| LFM3-Audio-2B | 話し声 (Windows の音声合成、5 秒) | 文字起こしは正しいが「room twelve」が「room 11」、49.4 トークン/秒 |
+| LFM3-Omni-2B | 画像、話し声 | 正しい。文字起こしは同じく「Room 11」(同じエンコーダー: ランダムな特徴で CPU のインタプリタと 4.8 % ずれる。部品は 0.1〜0.3 %。まだ追っていない) |
+| PLaMo 3 Translate 0.8B / 2B / 8B | 日→英、英→日 | 正しい、58.1 / 18.8 / 5.6 トークン/秒 (11〜12 トークンの答え) |
+| PLaMo-Embedding-1B | `search` | どの問い合わせも正しい文書が一番 (cosine 0.87 / 0.78 / 0.75、ほかは 0.56 まで)、1 文 0.1 秒 |
+| d1-2B、d1-Omni-2B | `systemone` | 正しい (positive 0.996、negative 0.947) |
+| LFM3-1.7B | `agent` (go.mod を読む) | 正しい、50.1 トークン/秒 |
+
+下ろし方が 2 つ足りなかった: d1 のプログラム (512 トークンの 1 つのプログラム) には LFM3 の短い畳み込みの前の MIL の `pad` が残り、下ろせなかった (`operation pad is not supported`。QNN の `Pad` に: `TestPad`)。PLaMo-Embedding の値をクエリのヘッドの数だけ繰り返す 5 軸の `Tile` は、線形層の後で HTP の実行を落とした (`QnnGraph_execute` 1003、その後の呼び出しはすべて 1007)。線形層、その reshape、転置、5 軸への reshape、tile だけの小さなプログラムでも落ちた (`TestTileFiveAxes`)。4 軸の tile なら動く。そうした tile を持つプログラム (Anima の text、LFM3 のエンコーダー、d1、PLaMo-Embedding) はコンパイルキャッシュの鍵に `tile4` を足すので、一度コンパイルし直す。答えと誤差は変わらなかった。
+
+HTP 向けのパッケージ (`qnn-v81`。`bonsaiai-dev models package MODEL/qnn-v81` で NAS に。model-recipes.yaml の版 1): Gemma 4 E2B 6.1 GB、PLaMo 3 Translate 0.8B 1.8 GB、2B 5.9 GB、8B 9.1 GB。LFM3-1.7B の版 2 と並ぶ。空のキャッシュで NAS だけ (Hugging Face なし) から、PLaMo 3 Translate 0.8B はパッケージだけを取り (1.79 GB、約 9.5 MB/s)、何もコンパイルせず 12 秒で読み込み、50.8 トークン/秒で訳した。まだパッケージにしないもの: LFM3-VL、Audio、Omni (「a package does not hold yet」: エンコーダー)、d1 と PLaMo-Embedding (チャットのモデルでない)。どれも各機械が (NAS のチェックポイントから) 変換してコンパイルする。パッケージ作りには前は `BONSAIAI_QNN_LIB` が要ったが、Snapdragon のドライバーがあれば組み込みの QnnHtp.dll を使う (`HTPArch`。`Enumerate` と同じ)。
+
 ## 10. 採らなかったもの、まだのもの
 
 詳しくは [performance.ja.md](performance.ja.md) の「まだ確かめていないこと」の Qualcomm。
