@@ -14,6 +14,10 @@ thinking (the template's name for it), no_think as reasoning_effort "low" (else 
 date is fixed at --date, and HARMONY_CASES (defaults, arrays, a final answer after a call) are
 added.
 
+--inkling renders Inkling 2's template (thinkingmachines/Inkling-2-Mini): no_think as
+reasoning_effort 0.0 (else the template's 0.9), a message's reasoning_content as it is, and no
+generation prompt (the model opens its message itself); content as a string (--text-content).
+
 --text-content joins the text parts of a content given as a list into a string first, as vLLM does
 for a template that takes content as a string (Qwen3's, which renders a list as nothing or fails
 on it), and as internal/chat's Content does.
@@ -195,6 +199,7 @@ def main():
     ap.add_argument("--text-content", action="store_true", help="join a content's text parts into a string")
     ap.add_argument("--harmony", action="store_true", help="gpt-oss's template (module docstring)")
     ap.add_argument("--date", default="2026-11-13", help="--harmony: the date strftime_now gives")
+    ap.add_argument("--inkling", action="store_true", help="Inkling 2's template (module docstring)")
     a = ap.parse_args()
     cases = CASES + (HARMONY_CASES if a.harmony else [])
     if a.harmony:
@@ -234,6 +239,7 @@ def main():
             enable_thinking=not c.get("no_think", False),
             preserve_thinking=c.get("keep_thinking", False),
             **({"reasoning_effort": "low" if c.get("no_think") else "medium"} if a.harmony else {}),
+            **({"reasoning_effort": 0.0 if c.get("no_think") else 0.9} if a.inkling else {}),
         )
         out.append({**c, "want": want})
     with open(a.out, "w", encoding="utf-8") as f:

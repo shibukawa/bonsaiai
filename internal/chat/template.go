@@ -214,6 +214,8 @@ func TemplateFor(arch string) (Template, error) {
 		return GptOss, nil
 	case "ouro":
 		return Ouro, nil
+	case "inkling2loop":
+		return Inkling2, nil
 	}
 	return nil, fmt.Errorf("chat: no chat format for %s", arch)
 }

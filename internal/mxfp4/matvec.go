@@ -17,6 +17,8 @@ type Job struct {
 	Out  [][]float32
 	W, E []byte
 	V    []*Vec
+	// G is the factor of an NVFP4 matrix (RunNV), whose E are its FP8 scales (2 a block)
+	G float32
 }
 
 // Rows is the number of the matrix's rows.

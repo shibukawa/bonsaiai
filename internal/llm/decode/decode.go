@@ -12,6 +12,7 @@ package decode
 
 import (
 	"fmt"
+	"io"
 	"maps"
 	"slices"
 	"strconv"
@@ -105,6 +106,7 @@ type Attention struct {
 // Session is the state of one sequence.
 type Session struct {
 	progs   []step            // by tokens per step, shortest first
+	od      *onDemand         // a program opened only for the steps that take more tokens (AddOnDemand)
 	sinks   map[int][]float32 // the attention layers' sinks, by layer (noteSinks)
 	m       llm.Cached
 	kv      []kvCache
@@ -163,16 +165,17 @@ type step struct {
 	p Program
 	q int
 	// of a program split at its attention: the masks of the step's chunks and the merge
-	merge *paged.Merge
-	zero  Buf          // a mask that hides nothing, for the chunks before the step
-	chunk int          // the positions of the masks' chunks (setChunk)
-	masks map[int]Buf  // by chunk, those the step's tokens fall in
-	spare []Buf        // allocated masks not in use this step
-	o     [3][]float32 // the attention's outputs o, m, l, decoded
-	res   []float32    // the merged attention
-	sp    *sparseStep  // of the two-level attention, made on its first call
-	hide  []byte       // a mask's row that hides every position of a chunk (stepMasks)
-	carry int          // the most bytes a stage hands on (Program.Carry), 0 until asked
+	merge        *paged.Merge
+	zero         Buf          // a mask that hides nothing, for the chunks before the step
+	chunk        int          // the positions of the masks' chunks (setChunk)
+	masks        map[int]Buf  // by chunk, those the step's tokens fall in
+	spare        []Buf        // allocated masks not in use this step
+	o            [3][]float32 // the attention's outputs o, m, l, decoded
+	res          []float32    // the merged attention
+	sp           *sparseStep  // of the two-level attention, made on its first call
+	hide         []byte       // a mask's row that hides every position of a chunk (stepMasks)
+	carry        int          // the most bytes a stage hands on (Program.Carry), 0 until asked
+	lastPosPlus1 int          // previous StepInputs position + 1 (0 if unknown / reset)
 }
 
 // New checks the program's inputs and outputs and starts an empty sequence.
@@ -587,6 +590,93 @@ func (s *Session) Add(p Program) error {
 	return nil
 }
 
+// onDemand is a program of more tokens per step than the session's others that is loaded only
+// while steps take more tokens than they do (AddOnDemand): a prompt's. Held beside the program
+// that generates, a program reading prompts can take memory that the generating needs: Inkling-2-
+// Mini's of 128 tokens a call held about 4.8 GB more on the Neural Engine of a 16 GB Mac, its
+// experts in memory falling from 6 GB to 1.6 and the tokens from 3.4 a second to 1.3. Loaded
+// from Core AI's cache it opens in about a second; closed, the memory is back (with Core AI
+// programs of its own, not functions of the other's: a function closed keeps its program's).
+type onDemand struct {
+	q      int
+	open   func() (Program, io.Closer, error)
+	closer io.Closer // while it is open
+	ones   int       // steps of one token in a row since it was used
+	Opens  int       // times it was opened (for the tests and the logs)
+}
+
+// onDemandAfter is the steps of one token in a row after which the program opened on demand is
+// closed: two, so that a prompt's last token alone (a step of one between steps of more) does
+// not close it, and the generating that follows does.
+const onDemandAfter = 2
+
+// AddOnDemand adds a program of q tokens per step, more than the session's others take, that open
+// loads when a step takes more tokens than they do (Program and its closer: its cache inputs the
+// same memory as the first program's, as Add's). The session closes it after onDemandAfter steps
+// of one token in a row, and opens it again for the next such step; Q counts it.
+func (s *Session) AddOnDemand(q int, open func() (Program, io.Closer, error)) error {
+	if s.od != nil {
+		return fmt.Errorf("decode: a program on demand is there already")
+	}
+	if q <= s.progs[len(s.progs)-1].q {
+		return fmt.Errorf("decode: a program on demand of %d tokens per step, no more than the session's %d", q, s.progs[len(s.progs)-1].q)
+	}
+	s.od = &onDemand{q: q, open: open}
+	return nil
+}
+
+// OnDemandOpens is the times the program on demand was opened (0 without one).
+func (s *Session) OnDemandOpens() int {
+	if s.od == nil {
+		return 0
+	}
+	return s.od.Opens
+}
+
+// onDemandFor opens the program on demand for a step of v tokens no loaded program takes, or
+// counts a step of one token towards closing it.
+func (s *Session) onDemandFor(v int, each bool) error {
+	od := s.od
+	if od == nil {
+		return nil
+	}
+	if v == 1 {
+		if od.closer != nil {
+			if od.ones++; od.ones >= onDemandAfter {
+				s.releaseOnDemand()
+			}
+		}
+		return nil
+	}
+	od.ones = 0
+	if od.closer != nil || each || v <= s.progs[len(s.progs)-1].q {
+		return nil
+	}
+	p, c, err := od.open()
+	if err != nil {
+		return fmt.Errorf("decode: opening the program of %d tokens per step: %w", od.q, err)
+	}
+	if err := s.Add(p); err != nil {
+		c.Close()
+		return err
+	}
+	od.closer = c
+	od.Opens++
+	return nil
+}
+
+// releaseOnDemand closes the program on demand when it is open, and takes it out of the
+// session's programs.
+func (s *Session) releaseOnDemand() {
+	od := s.od
+	if od == nil || od.closer == nil {
+		return
+	}
+	s.progs = slices.DeleteFunc(s.progs, func(st step) bool { return st.q == od.q })
+	od.closer.Close()
+	od.closer, od.ones = nil, 0
+}
+
 // checkLookups checks that p takes the model's lookup inputs.
 func (s *Session) checkLookups(p Program) error {
 	q := p.InShape["x"][1]
@@ -601,13 +691,22 @@ func (s *Session) checkLookups(p Program) error {
 func cacheInput(name string) bool { return llm.CacheInput(name) }
 
 // Q is the most tokens one step takes.
-func (s *Session) Q() int { return s.progs[len(s.progs)-1].q }
+func (s *Session) Q() int {
+	q := s.progs[len(s.progs)-1].q
+	if s.od != nil {
+		q = max(q, s.od.q)
+	}
+	return q
+}
 
 // Qs is the tokens per step of each program, fewest first.
 func (s *Session) Qs() []int {
 	var qs []int
 	for _, o := range s.progs {
 		qs = append(qs, o.q)
+	}
+	if s.od != nil && s.od.closer == nil {
+		qs = append(qs, s.od.q)
 	}
 	return qs
 }
@@ -627,6 +726,9 @@ func (s *Session) Pos() int { return s.pos }
 // moves to one split at its attention (migratePaged), and one split at it to another with longer
 // caches (migrateSplit).
 func (s *Session) Migrate(np Program) error {
+	// the program opened on demand shares the caches of the tier left: it goes with it
+	s.releaseOnDemand()
+	s.od = nil
 	if s.chunks == nil && np.RunPart != nil {
 		return s.migratePaged(np)
 	}
@@ -1049,6 +1151,8 @@ func (s *Session) HeldBytes() int64 {
 // Close frees the chunks of the cache the session holds and the masks of its steps. The session
 // cannot be used after.
 func (s *Session) Close() error {
+	s.releaseOnDemand()
+	s.od = nil
 	for _, cs := range s.chunks {
 		for _, b := range cs {
 			if b != nil {
@@ -1115,6 +1219,9 @@ func (s *Session) Reset() {
 		}
 	}
 	s.pos = 0
+	for i := range s.progs {
+		s.progs[i].lastPosPlus1 = 0
+	}
 	s.sparseTouch(0)
 }
 
@@ -1244,6 +1351,9 @@ func (s *Session) Rewind(m *Mark) {
 		}
 	}
 	s.pos = m.pos
+	for i := range s.progs {
+		s.progs[i].lastPosPlus1 = 0
+	}
 }
 
 // Width is the number of values of a token's row that Step takes: the hidden size, and the widths
@@ -1396,6 +1506,9 @@ func (s *Session) run(emb [][]float32, each bool) (p Program, q int, err error) 
 	if s.pos+v > s.t {
 		return p, 0, fmt.Errorf("decode: the cache of %d tokens is full", s.t)
 	}
+	if err := s.onDemandFor(v, each); err != nil {
+		return p, 0, err
+	}
 	st := s.pick(v, each)
 	if st == nil {
 		return p, 0, fmt.Errorf("decode: no program computes the logits after each of %d tokens (the longer ones compute them after the last alone)", v)
@@ -1452,6 +1565,14 @@ func (s *Session) writeInputs(st *step, emb [][]float32) error {
 		clear(last)
 		bonsaiai.EncodeF16(last[2*(v-1):2*v], []float32{1})
 	}
+	if w, ok := s.m.(llm.StepInputsWriter); ok && p.RunPart == nil {
+		if err := w.WriteStepInputs(s.pos, v, q, s.t, st.lastPosPlus1-1, p.In); err != nil {
+			st.lastPosPlus1 = 0
+			return err
+		}
+		st.lastPosPlus1 = s.pos + 1
+		return nil
+	}
 	inputs := s.m.StepInputs
 	if p.RunPart != nil {
 		inputs = s.m.(llm.Paged).PagedStepInputs
@@ -1464,6 +1585,7 @@ func (s *Session) writeInputs(st *step, emb [][]float32) error {
 			bonsaiai.EncodeF16(b, vals)
 		}
 	}
+	st.lastPosPlus1 = s.pos + 1
 	return nil
 }
 
@@ -1916,6 +2038,9 @@ func (s *Session) Truncate(n int) error {
 		}
 	}
 	s.pos = max(n, 0)
+	for i := range s.progs {
+		s.progs[i].lastPosPlus1 = 0
+	}
 	s.last, s.lastRows = nil, nil
 	return nil
 }

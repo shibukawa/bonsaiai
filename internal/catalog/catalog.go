@@ -417,13 +417,18 @@ type Run struct {
 	// programs are converted with (Setup.CodesHash): Qwen2.5-Coder's 4 bit tables, which
 	// rounding alone leaves far from the model (docs/design/llm-qwen.md).
 	Codes string
+	// ExpertsForm is the form of the experts in the checkpoint a model derives from its release
+	// (llm.FormDerived, Setup.ExpertsForm): Inkling-2-Mini's release's 8 bit experts in 4 bits
+	// (nvfp4) on 16 GB, where the experts read from the disk bound a token, as they are (q8) from
+	// 32 GB. "": the model's default.
+	ExpertsForm string
 }
 
 // over is r with the fields o gives.
 func (r Run) Over(o Run) Run {
 	return Run{Prefill: cmp.Or(o.Prefill, r.Prefill), Format: cmp.Or(o.Format, r.Format),
 		Context: cmp.Or(o.Context, r.Context), Paged: cmp.Or(o.Paged, r.Paged), Tier: cmp.Or(o.Tier, r.Tier),
-		Codes: cmp.Or(o.Codes, r.Codes)}
+		Codes: cmp.Or(o.Codes, r.Codes), ExpertsForm: cmp.Or(o.ExpertsForm, r.ExpertsForm)}
 }
 
 // zero reports whether r gives nothing.

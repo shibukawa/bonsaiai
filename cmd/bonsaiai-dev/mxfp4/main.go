@@ -9,22 +9,29 @@
 //
 // Then convert from DIR as from any checkpoint (bonsaiai-dev convert -config DIR/config.json
 // -weights DIR/model.safetensors.index.json -backend coreai ..., or bonsaiai-chat -model DIR).
+//
+// An Inkling 2 checkpoint (inkling2_loop: thinkingmachines/Inkling-2-Mini) gets its own form
+// instead (inkling2.DeriveHostExperts): its NVFP4 experts as released, its MXFP8 ones made Q8.
 package mxfp4
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
+	"io"
 	"fmt"
 	"os"
 	"os/signal"
 	"strings"
 
+	"github.com/shibukawa/bonsaiai/internal/llm/inkling2"
 	"github.com/shibukawa/bonsaiai/internal/llm/qwen35"
 )
 
 func Main() {
 	out := flag.String("o", "", "the directory to write the checkpoint into")
 	rev := flag.String("revision", "", "the repository's revision (hf: sources; default main)")
+	form := flag.String("form", "q8", "an Inkling 2 checkpoint's 8 bit experts: q8, or nvfp4 (4 bits, as 16 GB runs them)")
 	flag.Usage = func() {
 		fmt.Fprintln(flag.CommandLine.Output(), "usage: bonsaiai-dev mxfp4 -o DIR hf:OWNER/NAME | DIR")
 		flag.PrintDefaults()
@@ -45,7 +52,18 @@ func Main() {
 	} else {
 		src = qwen35.DirSource(from)
 	}
-	if err := qwen35.DeriveMXFP4(src, from, *out, os.Stderr); err != nil {
+	derive := qwen35.DeriveMXFP4
+	if raw, err := src.ReadFile("config.json"); err == nil {
+		var c struct {
+			ModelType string `json:"model_type"`
+		}
+		if json.Unmarshal(raw, &c) == nil && strings.HasPrefix(c.ModelType, "inkling2_loop") {
+			derive = func(src qwen35.Source, from, out string, log io.Writer) error {
+				return inkling2.DeriveHostExpertsForm(src, from, out, *form, log)
+			}
+		}
+	}
+	if err := derive(src, from, *out, os.Stderr); err != nil {
 		fmt.Fprintln(os.Stderr, "bonsaiai-dev mxfp4:", err)
 		os.Exit(1)
 	}

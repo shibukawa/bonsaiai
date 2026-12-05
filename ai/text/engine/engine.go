@@ -29,10 +29,10 @@ import (
 )
 
 // fetchWeights downloads the checkpoint a language model's programs are converted from
-// (airole.Role.FetchInputs).
+// (airole.Role.FetchInputs), none of a model whose checkpoint its preparation derives
+// (chat.FetchConvertInputs).
 func fetchWeights(e airole.PrepareEnv) error {
-	_, err := chat.FetchWeights(e.Ctx, e.Model.Source(), e.Log)
-	return err
+	return chat.FetchConvertInputs(e.Ctx, e.Model.Source(), e.Log)
 }
 
 func init() {
@@ -389,7 +389,7 @@ func prepareEngine(e airole.PrepareEnv) (f airole.Files, err error) {
 		return f, err
 	}
 	c, err := chat.Prepare(e.Ctx, chat.Setup{Dir: e.Dir, Repo: m.Source(), Arch: m.Arch, Name: e.Base.Name,
-		Context: m.Run.Context, Paged: m.Run.Paged, Shortest: shortest, Prefill: m.Run.Prefill, Format: m.Run.Format,
+		Context: m.Run.Context, Paged: m.Run.Paged, Shortest: shortest, Prefill: m.Run.Prefill, ExpertsForm: m.Run.ExpertsForm, Format: m.Run.Format,
 		Codes: set["codes"], CodesHash: m.Run.Codes, FormatFor: split(set["format_for"]),
 		Draft: draft, MTP: cmp.Or(set["mtp"], chat.MTPAuto), Tiers: tiers, Backend: e.NPU.Device, Log: e.Log})
 	if err != nil {
@@ -400,6 +400,7 @@ func prepareEngine(e airole.PrepareEnv) (f airole.Files, err error) {
 		f.Set("tier"+strconv.Itoa(i), t...)
 	}
 	f.SetValue("tiers", strconv.Itoa(len(c.Tiers)))
+	f.Set("ondemand", c.OnDemand...) // of the packages, those loaded only while a prompt is read
 	f.Set("mtp", c.MTP...)
 	// the encoders converted by hand, else those Prepare converted (a model with vision or audio)
 	f.Set("vision", or(ps["vision"], c.Vision)...)
@@ -430,7 +431,7 @@ func loadEngine(ctx context.Context, f airole.Files, e airole.LoadEnv, role stri
 		}
 		idle = d
 	}
-	c := chat.Config{IRON: f.Path("iron"), Packages: f.Paths["packages"], MTP: f.Paths["mtp"],
+	c := chat.Config{IRON: f.Path("iron"), Packages: f.Paths["packages"], OnDemand: f.Paths["ondemand"], MTP: f.Paths["mtp"],
 		Vision: f.Paths["vision"], Audio: f.Paths["audio"], Rotated: f.Values["rotated"] == "true",
 		ModelConfig: f.Path("config"), Weights: f.Path("weights"), Tokenizer: f.Path("tokenizer"),
 		Name: f.Values["name"], Backend: f.Values["backend"], CacheDir: e.Cache, Log: e.Log,

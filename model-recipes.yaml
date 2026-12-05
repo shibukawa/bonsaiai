@@ -558,6 +558,25 @@ models:
       extra: *lm-extra
     intel:
       convert: {format: int8}
+  Inkling-2-Mini:
+    apple:
+      # lut8 parts: KL 0.014 against the reference (fp16 0.0067), 2.6 tokens/s against 2.3 on an
+      # M3 16 GB, the page cache keeping more of the experts (docs/design/moe.md)
+      # the output layer in 6 bit tables by row, as the other mixtures' (KL 0.0145 against 0.0138;
+      # with the passes' parts sharing their weights the programs are 1.0 GB against 1.8)
+      convert: {format: lut8, quant: kmeans-minmax, format_for: ["unembed=lut6r"]}
+      # 2: the host's records name the router's bias as the choice's (experts.MXFP4.ChoiceBias):
+      # an export of version 1 chooses the experts without it (KL 0.56 against 0.014)
+      # 3: the parts of the loop's passes as functions of one Core AI program (their weights once),
+      # the output layer in lut6r
+      # 4: on 16 GB the program reading prompts on demand (prefill: ondemand), of 256 tokens a call in
+      # Core AI programs of its own: a machine prepared before prepares again
+      # 5: on 16 GB the release's 8 bit experts in NVFP4 (models.yaml's experts_form: nvfp4), a derived
+      # checkpoint, an experts' pack and exports of that form's own (Inkling-2-Mini+nvfp4)
+      version: 5
+      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/chat/model.go, internal/llm/inkling2, internal/llm/experts, "!internal/llm/experts/host.go", "!internal/llm/experts/prefill.go", "!internal/llm/experts/placement.go", "!internal/llm/experts/debug.go", "!internal/llm/experts/pack.go", "!internal/llm/experts/prefetch.go", "!internal/llm/experts/fetch.go", "!internal/llm/experts/runtimes.go", "!internal/llm/experts/usage.go", "!internal/llm/experts/wire_unix.go", "!internal/llm/experts/wire_other.go"]
+    intel:
+      convert: {format: int8}
   gpt-oss-20b:
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
@@ -965,7 +984,7 @@ models:
       # the text encoder's experts run on the CPU from the derived checkpoint in the export
       # (internal/llm/experts' host); the derive, the programs and the host's weights are
       # internal/imagegen/ming's (not its AMD runtime: amd.go, ming.go, vision.go)
-      code: [internal/imagegen/ming, "!internal/imagegen/ming/tokenize.go", internal/imagegen/ming/mil, internal/imagegen/anima/mil, internal/imagegen/flux2klein/mil, internal/imagegen/milpart, internal/mxfp4, "!internal/mxfp4/matvec.go", "!internal/mxfp4/i8mm_windows.go", "!internal/imagegen/ming/pipeline.go", "!internal/imagegen/ming/encoder.go", "!internal/imagegen/ming/model.go", "!internal/imagegen/ming/timeembed.go", "!internal/imagegen/ming/preprocess.go", "!internal/imagegen/ming/amd.go", "!internal/imagegen/ming/ming.go", "!internal/imagegen/ming/vision.go"]
+      code: [internal/imagegen/ming, "!internal/imagegen/ming/tokenize.go", internal/imagegen/ming/mil, internal/imagegen/anima/mil, internal/imagegen/flux2klein/mil, internal/imagegen/milpart, internal/mxfp4, "!internal/mxfp4/matvec.go", "!internal/mxfp4/nvfp4.go", "!internal/mxfp4/nvfp4_arm64.go", "!internal/mxfp4/nvfp4_other.go", "!internal/mxfp4/q8.go", "!internal/mxfp4/q2.go", "!internal/mxfp4/q3.go", "!internal/mxfp4/i8mm_windows.go", "!internal/imagegen/ming/pipeline.go", "!internal/imagegen/ming/encoder.go", "!internal/imagegen/ming/model.go", "!internal/imagegen/ming/timeembed.go", "!internal/imagegen/ming/preprocess.go", "!internal/imagegen/ming/amd.go", "!internal/imagegen/ming/ming.go", "!internal/imagegen/ming/vision.go"]
   Anima-Aesthetic:
     apple: &anima-apple
       # 3: the VAE's residual blocks' silu in the exp form (export v6): coreai-build places

@@ -2,6 +2,7 @@ package experts
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"slices"
 	"strconv"
@@ -19,6 +20,11 @@ import (
 // input: moe_x_l is rmsnorm(h)·w_l, so rmsnorm(h)·w_{l+1} = moe_x_l / w_l · w_{l+1}, and the
 // router of l+1 runs on that (the residual before layer l+1's attention). The outputs do not
 // change: the guess only reads pages.
+type prefItem struct {
+	l, e int
+	seen int64
+}
+
 type prefetcher struct {
 	h      *Host
 	n      int // the guessed experts brought in (the top n of the guess)
@@ -26,14 +32,14 @@ type prefetcher struct {
 	router map[int]*router
 	mu     sync.Mutex
 	guess  map[int][]int // by layer: the guessed experts, best first (keep)
-	queue  chan [2]int   // the experts to bring in: layer, expert
+	queue  chan prefItem // the experts to bring in: layer, expert, ranN snapshot
 	rows   chan prefRow  // the rows to guess the next layer's experts from
 	ranN   map[int]*atomic.Int64
 
 	// for BONSAIAI_DEV's moe.time: how many of the experts run the guess had in its top n and its
 	// whole, the runs of experts not wired, and those of them brought in before
 	topN, topAll, runs, misses, covered atomic.Int64
-	late                                atomic.Int64
+	late, stale                         atomic.Int64
 	wg                                  sync.WaitGroup
 	quit                                chan struct{}
 }
@@ -50,6 +56,7 @@ type prefRow struct {
 type router struct {
 	w, b, norm []float32
 	raw        []byte
+	sigmoid    bool // the bias added to the logits' sigmoid (MXFP4.RouterSigmoid)
 }
 
 // logits writes the router's logits of y, with row a scratch of hidden values.
@@ -63,6 +70,9 @@ func (r *router) logits(dst, y, row []float32) {
 			w = r.w[e*H : (e+1)*H]
 		}
 		dst[e] = dot(w, y)
+		if r.sigmoid {
+			dst[e] = 1 / (1 + float32(math.Exp(float64(-dst[e]))))
+		}
 		if r.b != nil {
 			dst[e] += r.b[e]
 		}
@@ -78,7 +88,7 @@ func hostRouters(rec *HostRecord, sh Shape, floats func(string, int) ([]float32,
 		if !ok {
 			return nil
 		}
-		r := &router{}
+		r := &router{sigmoid: n.RouterSigmoid}
 		var err error
 		if r.raw = bf16(n.Router, sh.Experts*sh.Hidden); r.raw == nil {
 			r.w, err = floats(n.Router, sh.Experts*sh.Hidden)
@@ -139,7 +149,7 @@ func prefetchN(topK int) int {
 const prefetchReaders = 4
 
 func newPrefetcher(h *Host, routers map[int]*router, n int) *prefetcher {
-	p := &prefetcher{h: h, n: n, keep: max(2*n, 8), router: routers, guess: map[int][]int{}, queue: make(chan [2]int, 256), rows: make(chan prefRow, 4), ranN: map[int]*atomic.Int64{}, quit: make(chan struct{})}
+	p := &prefetcher{h: h, n: n, keep: max(2*n, 8), router: routers, guess: map[int][]int{}, queue: make(chan prefItem, 256), rows: make(chan prefRow, 4), ranN: map[int]*atomic.Int64{}, quit: make(chan struct{})}
 	for l := range routers {
 		p.ranN[l] = new(atomic.Int64)
 	}
@@ -165,8 +175,24 @@ func (p *prefetcher) loop() {
 			touched.Add(uint32(sink))
 			return
 		case q := <-p.queue:
-			p.h.readIn(q[0], q[1])
-			for _, b := range p.h.spans(q[0], q[1]) {
+			stale := func() bool { return p.ranN[q.l].Load() != q.seen }
+			if stale() {
+				p.stale.Add(1)
+				continue
+			}
+			if !p.h.waitForeground(p.quit) {
+				touched.Add(uint32(sink))
+				return
+			}
+			if stale() {
+				p.stale.Add(1)
+				continue
+			}
+			p.h.readInPrefetch(q.l, q.e, p.quit, stale)
+			if stale() {
+				continue
+			}
+			for _, b := range p.h.spans(q.l, q.e) {
 				for j := 0; j < len(b); j += page {
 					sink += b[j]
 				}
@@ -196,7 +222,7 @@ func (p *prefetcher) ran(l int, x []float32, idx []int) {
 				p.topAll.Add(1)
 			}
 		}
-		if pl := p.h.place; pl != nil && e >= 0 && e < E && !pl.on[l*E+e].Load() {
+		if pl := p.h.place; pl != nil && e >= 0 && e < E && !pl.on[p.h.canon[l]*E+e].Load() {
 			p.misses.Add(1)
 			if g != nil && slices.Index(g, e) >= 0 && slices.Index(g, e) < p.n {
 				p.covered.Add(1)
@@ -216,33 +242,36 @@ func (p *prefetcher) ran(l int, x []float32, idx []int) {
 // (256 x 2048) takes about as long as the row's experts themselves, so it runs beside them.
 func (p *prefetcher) guesser() {
 	defer p.wg.Done()
+	E, H := p.h.shape.Experts, p.h.shape.Hidden
+	y := make([]float32, H)
+	row := make([]float32, H)
+	logits := make([]float32, E)
+	order := make([]int, E)
 	for {
 		select {
 		case <-p.quit:
 			return
 		case r := <-p.rows:
-			p.guessNext(r)
+			p.guessNext(r, y, row, logits, order)
 		}
 	}
 }
 
-func (p *prefetcher) guessNext(r prefRow) {
+func (p *prefetcher) guessNext(r prefRow, y, row, logits []float32, order []int) {
 	l, x := r.l, r.x
 	E := p.h.shape.Experts
 	cur, next := p.router[l], p.router[l+1]
-	H := p.h.shape.Hidden
 	if cur == nil || next == nil {
 		return
 	}
-	y := make([]float32, H)
 	for i, v := range x {
 		if w := cur.norm[i]; w > 1e-6 || w < -1e-6 {
 			y[i] = v / w * next.norm[i]
+		} else {
+			y[i] = 0
 		}
 	}
-	logits := make([]float32, E)
-	next.logits(logits, y, make([]float32, H))
-	order := make([]int, E)
+	next.logits(logits, y, row)
 	for i := range order {
 		order[i] = i
 	}
@@ -255,11 +284,11 @@ func (p *prefetcher) guessNext(r prefRow) {
 		}
 		return 0
 	})
-	order = order[:min(p.keep, E)]
+	kept := slices.Clone(order[:min(p.keep, E)])
 	p.mu.Lock()
 	late := p.ranN[l+1].Load() != r.seen
 	if !late {
-		p.guess[l+1] = order
+		p.guess[l+1] = kept
 	}
 	p.mu.Unlock()
 	if late {
@@ -267,12 +296,12 @@ func (p *prefetcher) guessNext(r prefRow) {
 		return
 	}
 	pl := p.h.place
-	for _, e := range order[:min(p.n, len(order))] {
-		if pl != nil && pl.on[(l+1)*E+e].Load() {
+	for _, e := range kept[:min(p.n, len(kept))] {
+		if pl != nil && pl.on[p.h.canon[l+1]*E+e].Load() {
 			continue // wired: in memory already
 		}
 		select {
-		case p.queue <- [2]int{l + 1, e}:
+		case p.queue <- prefItem{l: l + 1, e: e, seen: r.seen}:
 		default: // behind: drop the guess rather than wait
 		}
 	}
@@ -305,6 +334,7 @@ func dot(a, b []float32) float32 {
 
 func (p *prefetcher) stop() {
 	close(p.quit)
+	p.h.fgBroadcast()
 	p.wg.Wait()
 	if DebugTime() && p.runs.Load() > 0 {
 		r := float64(p.runs.Load())
@@ -312,6 +342,9 @@ func (p *prefetcher) stop() {
 			100*float64(p.topN.Load())/r, p.n, 100*float64(p.topAll.Load())/r, p.keep, p.runs.Load())
 		if n := p.late.Load(); n > 0 {
 			line += fmt.Sprintf("; %d guesses too late", n)
+		}
+		if n := p.stale.Load(); n > 0 {
+			line += fmt.Sprintf("; %d stale reads dropped", n)
 		}
 		if m := p.misses.Load(); m > 0 {
 			line += fmt.Sprintf("; of %d runs of experts not wired, %.1f%% brought in before (top %d)", m, 100*float64(p.covered.Load())/float64(m), p.n)

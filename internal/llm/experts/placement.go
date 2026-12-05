@@ -81,14 +81,7 @@ func (pl *placer) effective() int64 {
 	if !ok {
 		return pl.max
 	}
-	eb := pl.h.expertBytes()
-	var core int64
-	for _, c := range pl.core {
-		if c {
-			core += eb
-		}
-	}
-	core = min(core, pl.max)
+	core := pl.coreBytes()
 	if pl.phys <= 0 {
 		switch {
 		case p.Level >= 2 || p.Free <= freeLow:
@@ -126,12 +119,23 @@ func (pl *placer) effective() int64 {
 // coreBytes is the size of the core's experts, at most the budget asked for.
 func (pl *placer) coreBytes() int64 {
 	var core int64
-	for _, c := range pl.core {
+	for i, c := range pl.core {
 		if c {
-			core += pl.h.expertBytes()
+			core += pl.size(i)
 		}
 	}
 	return min(core, pl.max)
+}
+
+// size is the bytes of expert i (l*E+e): its layer's, whose form may be another layer's (Inkling
+// 2's NVFP4 layers' 4.5 MB against its Q8 ones' 8.5: counted at the largest, a budget of 6 GB
+// wired 3.2).
+func (pl *placer) size(i int) int64 {
+	if hl := pl.h.layers[i/pl.E]; hl != nil {
+		sz := hl.sizes(pl.h.shape)
+		return int64(sz[0] + sz[1] + sz[2] + sz[3])
+	}
+	return pl.h.expertBytes()
 }
 
 // The system's warning (Level 2 and up) while more than the core is wired lowers the ceiling of
@@ -158,7 +162,10 @@ func (pl *placer) warnCeiling() {
 		return
 	}
 	pl.mu.Lock()
-	wired := int64(len(pl.wired)) * pl.h.expertBytes() // as the budget counts them (spans are whole pages, a little less)
+	var wired int64 // as the budget counts them (spans are whole pages, a little less)
+	for i := range pl.wired {
+		wired += pl.size(i)
+	}
 	pl.mu.Unlock()
 	core := pl.coreBytes()
 	if wired <= core+pl.h.expertBytes() {
@@ -298,16 +305,25 @@ func ParseReserve(s string, phys int64) (int64, error) {
 // bytes is the size of every expert's weights.
 func (h *Host) bytes() int64 {
 	var n int64
-	for _, hl := range h.layers {
+	for _, hl := range h.distinct() {
 		n += int64(len(hl.gw) + len(hl.ge) + len(hl.dw) + len(hl.de))
 	}
 	return n
 }
 
-// expertBytes is the size of one expert's weights.
+// expertBytes is the size of one expert's weights: the largest of the layers' forms (Inkling 2's
+// Q8 layers' experts are twice its NVFP4 ones).
 func (h *Host) expertBytes() int64 {
-	H, I := h.shape.Hidden, h.shape.Inter
-	return int64(2*I*H/2 + 2*I*H/32 + H*I/2 + H*I/32)
+	var n int64
+	for _, hl := range h.layers {
+		sz := hl.sizes(h.shape)
+		n = max(n, int64(sz[0]+sz[1]+sz[2]+sz[3]))
+	}
+	if n == 0 {
+		sz := formatSizes("", h.shape)
+		n = int64(sz[0] + sz[1] + sz[2] + sz[3])
+	}
+	return n
 }
 
 // spans are the pages of expert e of layer l: its four ranges (the gate and up blocks and
@@ -318,13 +334,13 @@ func (h *Host) spans(l, e int) [][]byte {
 	if hl == nil {
 		return nil
 	}
-	H, I := h.shape.Hidden, h.shape.Inter
+	sz := hl.sizes(h.shape)
 	page := os.Getpagesize()
 	var out [][]byte
 	for _, t := range []struct {
 		b []byte
 		n int
-	}{{hl.gw, 2 * I * H / 2}, {hl.ge, 2 * I * H / 32}, {hl.dw, H * I / 2}, {hl.de, H * I / 32}} {
+	}{{hl.gw, sz[0]}, {hl.ge, sz[1]}, {hl.dw, sz[2]}, {hl.de, sz[3]}} {
 		b := t.b[e*t.n : (e+1)*t.n]
 		addr := uintptr(unsafe.Pointer(unsafe.SliceData(b)))
 		lo := (page - int(addr%uintptr(page))) % page            // to the first whole page
@@ -442,7 +458,6 @@ func (pl *placer) addShares(counts []uint32, w float64) {
 
 // target is the experts to have wired: Core, then by score, up to the budget.
 func (pl *placer) target() map[int]bool {
-	eb := pl.h.expertBytes()
 	order := make([]int, 0, pl.L*pl.E)
 	for i := range pl.L * pl.E {
 		if pl.core[i] || pl.score[i] > 0 {
@@ -467,11 +482,12 @@ func (pl *placer) target() map[int]bool {
 	t := map[int]bool{}
 	var n int64
 	for _, i := range order {
-		if n+eb > pl.budget {
+		sz := pl.size(i)
+		if n+sz > pl.budget {
 			break
 		}
 		t[i] = true
-		n += eb
+		n += sz
 	}
 	return t
 }

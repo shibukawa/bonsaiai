@@ -152,6 +152,9 @@ func EstimateBytes(m Model, opts Options) (pre int64, layers []int64, post int64
 	for name := range tensors {
 		ownHead = ownHead || strings.HasSuffix(name, "lm_head.weight")
 	}
+	if h, ok := m.(interface{ Head() string }); ok && h.Head() != m.Embedding() {
+		ownHead = true // an output layer of another name (Inkling 2's unembed)
+	}
 	host := map[string]bool{}
 	if l, ok := m.(TokenInputs); ok {
 		for _, lk := range l.TokenInputs() {

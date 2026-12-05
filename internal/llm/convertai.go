@@ -25,7 +25,12 @@ type AIProgram struct {
 	// many as its weights allow): the M3 refuses h15g programs of more layers with their caches
 	// inside (PlanSplitMax)
 	MaxLayers int
-	Options   Options
+	// Apart writes the program's parts in Core AI programs of their own, not as functions of the
+	// others' (the weights then twice on the disk): one loaded only while it runs and closed
+	// after (decode.Session.AddOnDemand), whose memory a function of the others' programs would
+	// keep while they are loaded
+	Apart   bool
+	Options Options
 }
 
 // ConvertAI writes programs of one model (the same weights, different Options) for Core AI, from
@@ -127,6 +132,7 @@ func ConvertAI(a *Arch, model Model, w Weights, base, targetName string, progs [
 		start int
 		kind  int // 0 for layer parts, NoLayers (-1), SharedExpert (-2)
 		whole int // the cache of a program not split at its attention, beside one that is
+		apart int // 1 + the index of a program written apart (AIProgram.Apart), 0 for the others
 	}
 	var starts []key
 	groups := map[key][]member{}
@@ -140,7 +146,10 @@ func ConvertAI(a *Arch, model Model, w Weights, base, targetName string, progs [
 			if p.Layers < 0 {
 				kind = p.Layers
 			}
-			k := key{p.Start, kind, 0}
+			k := key{loopStart(model, plan, p), kind, 0, 0}
+			if progs[i].Apart {
+				k.apart = i + 1
+			}
 			if paged && progs[i].Options.Paged == 0 {
 				k.whole = progs[i].Options.Cache
 			}
@@ -151,6 +160,9 @@ func ConvertAI(a *Arch, model Model, w Weights, base, targetName string, progs [
 		}
 	}
 	slices.SortFunc(starts, func(x, y key) int {
+		if x.apart != y.apart {
+			return x.apart - y.apart // the programs written apart after the others
+		}
 		if x.whole != y.whole {
 			return y.whole - x.whole // the whole programs' first, longest cache first
 		}
@@ -171,12 +183,20 @@ func ConvertAI(a *Arch, model Model, w Weights, base, targetName string, progs [
 			path = base + ".aimodel"
 		}
 		var fns []AIFunction
+		count := map[int]int{} // a program's parts in this Core AI program (a looped model's passes)
+		for _, m := range groups[s] {
+			count[m.prog]++
+		}
 		for _, m := range groups[s] {
 			o := progs[m.prog].Options
 			if len(plans[m.prog]) > 1 || o.Paged > 0 {
 				o.Start, o.Layers = plans[m.prog][m.part].Start, plans[m.prog][m.part].Layers
 			}
-			fns = append(fns, AIFunction{Name: progs[m.prog].Name, Model: model, Options: o})
+			name := progs[m.prog].Name
+			if count[m.prog] > 1 {
+				name = fmt.Sprintf("%s.L%d", name, o.Start)
+			}
+			fns = append(fns, AIFunction{Name: name, Model: model, Options: o})
 		}
 		jobs.Add(filepath.Base(path), func() (string, error) {
 			rs, err := WriteAIFunctions(path, w, fns)
@@ -339,4 +359,38 @@ func writeAIExperts(rm Routed, w Weights, base, title string, seqs []int, log io
 	}
 	fmt.Fprintf(log, ": the experts of %d layers in int8, %.2f GiB\n", len(layers), float64(len(layers)*sh.Experts*3*sh.Hidden*sh.Inter)/(1<<30))
 	return &ExpertsRecord{Program: PartRecord{Path: ppath, Inputs: records(ins...), Output: records(outs[0])[0]}, Rows: rows, Weights: wpath, Layers: layers, Shape: sh, Routing: rm.Routing()}, nil
+}
+
+// loopStart is the first layer of part p of plan, or for a looped model cut at its routers
+// (Looped and Routed: Ouro's programs are left as they were) that of the
+// earliest part of the plan whose layers have the same weights, from its first to the one after
+// its last (the beginning of which a part of llm.Routed holds): the parts of a loop's passes are then functions of
+// one Core AI program, their weights on the disk and on the Neural Engine once (Inkling-2-Mini's
+// layers 6 to 17, three passes: 0.7 of its 1.9 GB).
+func loopStart(model Model, plan []Part, p Part) int {
+	lm, ok := model.(Looped)
+	if _, routed := model.(Routed); !ok || !routed || p.Layers <= 0 {
+		return p.Start
+	}
+	same := func(q Part) bool {
+		if q.Layers != p.Layers {
+			return false
+		}
+		for i := 0; i <= p.Layers; i++ {
+			a, b := p.Start+i, q.Start+i
+			if (a < 0) != (b < 0) || (a >= model.Layers()) != (b >= model.Layers()) {
+				return false
+			}
+			if a >= 0 && a < model.Layers() && lm.WeightLayer(a) != lm.WeightLayer(b) {
+				return false
+			}
+		}
+		return true
+	}
+	for _, q := range plan {
+		if q.Start < p.Start && same(q) {
+			return q.Start
+		}
+	}
+	return p.Start
 }

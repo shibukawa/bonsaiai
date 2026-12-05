@@ -88,6 +88,12 @@ func (p place) takesPinned(e shared.Entry) bool {
 // released reports whether the place is a published version (vN): taken whatever tools made it.
 func (p place) released() bool { return p.entry.Version > 0 && !p.entry.Develop }
 
+// writesBack reports whether what the place gets here goes in the sources written back to: not
+// for a model in development (models.yaml's develop), whose exports change with its code until
+// it is stable; those of the others, versioned or not (a tokenizer, a derived checkpoint and
+// its experts' pack are v0 whatever the model), go there.
+func (p place) writesBack() bool { return !p.entry.Develop }
+
 // takes reports whether e, found at the place, is what is wanted: for vN, the same version and
 // the same recipe but for the tools' hash (a change of the tools that changes what is made bumps
 // the version); else the same key.
@@ -139,7 +145,7 @@ func fetchFromErr(ctx context.Context, p place, dst string, log io.Writer) (bool
 		i, err := shared.FetchEntry(ctx, ss, p.pinned, p.takesPinned, dst, log)
 		if err == nil {
 			for _, s := range ss[:i] {
-				if s.Writeback {
+				if s.Writeback && p.writesBack() {
 					shared.PutLater(s, dst)
 				}
 			}
@@ -183,7 +189,7 @@ func fetchFromErr(ctx context.Context, p place, dst string, log io.Writer) (bool
 		return false, nil
 	}
 	for _, s := range ss[:i] {
-		if s.Writeback {
+		if s.Writeback && p.writesBack() {
 			shared.PutLater(s, dst)
 		}
 	}
@@ -193,6 +199,9 @@ func fetchFromErr(ctx context.Context, p place, dst string, log io.Writer) (bool
 // startEarly puts the files of dir, the place's entry being made here next, in the sources
 // written back to as they are written (store.StartEarly).
 func startEarly(p place, dir string) {
+	if !p.writesBack() {
+		return
+	}
 	for _, s := range shared.Writebacks() {
 		shared.StartEarly(s, p.entry.Path, dir)
 	}
@@ -203,6 +212,12 @@ func startEarly(p place, dir string) {
 func putConverted(p place, dir string, log io.Writer) {
 	to := shared.Writebacks()
 	if len(to) == 0 {
+		return
+	}
+	if !p.writesBack() {
+		if log != nil {
+			fmt.Fprintf(log, "%s: %s is in development: not put in the sources written back to\n", filepath.Base(dir), p.entry.Model)
+		}
 		return
 	}
 	e := p.entry

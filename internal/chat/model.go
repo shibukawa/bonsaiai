@@ -48,6 +48,13 @@ const prefillSeq = 64
 // rather than 4.7, 25.2 and 160 s with 64, and 256 is no faster (docs/design/apple-neural-engine.md).
 const pagedPrefillSeq = 128
 
+// onDemandPrefillSeq is the tokens per call of a mixture of experts' program that reads prompts
+// on demand (PrefillOnDemand): a call reads most of each layer's experts whatever its rows, and
+// the program holds its memory only while it reads, so more rows a call. Inkling-2-Mini on an M3
+// of 16 GB read 1155 tokens in 101.7 s with 256 against 130.8 and 137.5 with 128; Core AI's
+// compile of it takes about 4 minutes the first time, against 2
+const onDemandPrefillSeq = 256
+
 // The values of Setup.Prefill (-prefill): whether a program of 64 tokens per call (128 for a
 // model split at its attention) reads the prompts beside the one that generates.
 const (
@@ -60,6 +67,14 @@ const (
 	PrefillAuto = "auto"
 	PrefillOn   = "on"  // always a program to read prompts
 	PrefillOff  = "off" // never: the program that generates reads them
+	// PrefillOnDemand has a program to read prompts loaded only while it reads one, and closed
+	// when the generating begins (decode.Session.AddOnDemand), in Core AI programs of its own
+	// (llm.AIProgram.Apart): where it would take, held, the memory that generating needs. Inkling-
+	// 2-Mini's of 128 tokens held about 4.8 GB more on the Neural Engine of a 16 GB Mac and halved
+	// its tokens a second, while a prompt read a token a call takes 0.35 s a token; loaded on
+	// demand it opens in about a second. Core AI and a whole program only (no tiers, not split at
+	// its attention): elsewhere PrefillOn.
+	PrefillOnDemand = "ondemand"
 )
 
 // The values of Setup.MTP (-mtp).
@@ -245,10 +260,14 @@ type Setup struct {
 	// when it has one and Draft is above 1. The programs of the model then also output their
 	// final hidden states (hidden-out), which the layer reads.
 	MTP string
-	// Prefill is PrefillAuto (also for ""), PrefillOn or PrefillOff: whether a program of 64
+	// Prefill is PrefillAuto (also for ""), PrefillOn, PrefillOff or PrefillOnDemand: whether a program of 64
 	// tokens per call (128 split at its attention) reads the prompts, or the one that generates does (it must take several
 	// tokens per call, Draft).
 	Prefill string
+	// ExpertsForm is the form of the experts in the checkpoint a model derives from its release
+	// (llm.FormDerived: Inkling 2's q8 or nvfp4; Run.ExpertsForm), "" its default. Another form
+	// has its derived checkpoint, its experts' pack and its exports of their own (formRepo).
+	ExpertsForm string
 	// Tiers are caches shorter than Context to run on while a conversation is short (Engine
 	// tiers): the programs are converted for each, and a conversation moves up as it grows. A
 	// step costs in proportion to the cache, whatever it holds.
@@ -346,9 +365,9 @@ func targetName(backend string) string {
 // source, to convert as a build (buildChat).
 func Prepare(ctx context.Context, s Setup) (Config, error) {
 	switch s.Prefill {
-	case "", PrefillAuto, PrefillOn, PrefillOff:
+	case "", PrefillAuto, PrefillOn, PrefillOff, PrefillOnDemand:
 	default:
-		return Config{}, fmt.Errorf("chat: -prefill %q is not auto, on or off", s.Prefill)
+		return Config{}, fmt.Errorf("chat: -prefill %q is not auto, on, off or ondemand", s.Prefill)
 	}
 	switch s.MTP {
 	case "", MTPAuto, MTPOff:
@@ -404,22 +423,30 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 	checkpoint := sync.OnceValues(func() (string, error) {
 		return FetchWeights(ctx, s.Repo, s.Log)
 	})
+	form := expertsForm(model, s.ExpertsForm)
 	if hd, ok := model.(llm.HostDerived); ok {
 		// the release's experts are not in the host's form (Qwen3.6's bf16, 64 GB): the
 		// checkpoint is one derived from it a layer at a time (DerivedDir), not the release
-		dir := DerivedDir(s.Repo)
+		dir := DerivedDir(formRepo(s.Repo, form))
 		c.Weights = filepath.Join(dir, "model.safetensors")
 		checkpoint = sync.OnceValues(func() (string, error) {
 			// from the sources, else derived here and put in those written back to
 			derive := func() error { return hd.Derive(ctx, s.Repo, dir, s.Log) }
-			if err := SharedExport(ctx, DerivedKind, derivedRecipe(ctx, modelNamed(c.Name), s.Repo), dir, s.Log, derive); err != nil {
+			if form != "" {
+				derive = func() error { return model.(llm.FormDerived).DeriveForm(ctx, s.Repo, dir, form, s.Log) }
+			}
+			recipe := derivedRecipe(ctx, modelNamed(c.Name), s.Repo)
+			if recipe != nil && form != "" {
+				recipe["form"] = form
+			}
+			if err := SharedExport(ctx, DerivedKind, recipe, dir, s.Log, derive); err != nil {
 				return "", err
 			}
 			return c.Weights, nil
 		})
 	}
 	if hostExperts {
-		if err := prepareHostExperts(ctx, modelNamed(c.Name), s.Repo, model, checkpoint, s.Log); err != nil {
+		if err := prepareHostExperts(ctx, modelNamed(c.Name), s.Repo, form, model, checkpoint, s.Log); err != nil {
 			return Config{}, err
 		}
 	}
@@ -523,7 +550,7 @@ func oneProgramsHold(model llm.Model, format, backend, prefill string, draft, ti
 	switch {
 	case prefill == PrefillOff:
 		return true, "prefill off (--prefill, or the model's definition for this machine's memory)"
-	case prefill == PrefillOn || draft <= 1 || !llm.NeuralEngine(backend) || shared:
+	case prefill == PrefillOn || prefill == PrefillOnDemand || draft <= 1 || !llm.NeuralEngine(backend) || shared:
 		return false, "" // reading prompts one token per call would be far slower; the cache is the Neural Engine's
 	}
 	gen, read := programBytes(model, format, kvOnly)
@@ -759,6 +786,7 @@ type program struct {
 	lastRow           bool     // llm.Options.LastRow
 	hidden            bool     // llm.Options.Hidden (omit lm_head; CPU DraftScan scores h)
 	kvOnly            bool     // llm.Options.KVOnly
+	apart             bool     // llm.AIProgram.Apart: loaded on demand (PrefillOnDemand)
 	codes             string   // llm.Options.Codes
 	tokenizer         string   // the tokenizer, for a backend's hook (backendHook.converted)
 	quant             string   // llm.Options.Quant of a lookup table format on the Neural Engine ("": kmeans-minmax)
@@ -983,7 +1011,7 @@ func convertShared(ctx context.Context, config, weights, base string, names []st
 		if err != nil {
 			return nil, err
 		}
-		progs = append(progs, llm.AIProgram{Out: filepath.Join(export, names[i]), Name: names[i], Parts: p.parts, MaxLayers: p.maxLayers, Options: opts})
+		progs = append(progs, llm.AIProgram{Out: filepath.Join(export, names[i]), Name: names[i], Parts: p.parts, MaxLayers: p.maxLayers, Apart: p.apart, Options: opts})
 	}
 	p := ps[0]
 	if p.paged > 0 {
@@ -1053,6 +1081,30 @@ func derivedRecipe(ctx context.Context, m Model, repo string) map[string]string 
 	return r
 }
 
+// expertsForm is the form of the experts of model's derived checkpoint that form asks for, ""
+// for the model's default (and for a model of one form, or none asked).
+func expertsForm(model llm.Model, form string) string {
+	fd, ok := model.(llm.FormDerived)
+	if !ok || form == "" || form == fd.DefaultExpertsForm() {
+		return ""
+	}
+	return form
+}
+
+// formRepo is repo (OWNER/NAME[@REVISION]) named for the experts' form form ("" for repo): its
+// derived checkpoint's and its experts' pack's folders (DerivedDir, ExpertsDir) are NAME+FORM's,
+// which the manifests' checkpoint then names (llm's localCheckpoint finds the pack by it).
+func formRepo(repo, form string) string {
+	if form == "" {
+		return repo
+	}
+	base, rev, ok := strings.Cut(repo, "@")
+	if base += "+" + form; ok {
+		base += "@" + rev
+	}
+	return base
+}
+
 // DerivedDir is where the checkpoint derived from repo's release goes (llm.HostDerived): the
 // cache's derived/OWNER/NAME (with @REVISION when there is one).
 func DerivedDir(repo string) string {
@@ -1086,6 +1138,7 @@ func rotatable(a *llm.Arch, model llm.Model) bool {
 type chatProg struct {
 	seq, parts, maxLayers int
 	lastRow, kvOnly       bool
+	onDemand              bool // loaded only while it reads a prompt (PrefillOnDemand)
 }
 
 // tierProgs are the programs of one cache: each one's file without its extension, function name
@@ -1175,6 +1228,9 @@ func planChat(ctx context.Context, s Setup, c Config, a *llm.Arch, model llm.Mod
 	quant, recipeFor := RecipeValue(s.Name, s.Repo, backend, "quant"), RecipeList(s.Name, s.Repo, backend, "format_for")
 	p.format, p.quant, p.recipeFor = format, quant, recipeFor
 	kind := a.Name + a.Rev() + "-" + format
+	if f := expertsForm(model, s.ExpertsForm); f != "" {
+		kind += "-" + f // its manifests name the experts of that form's checkpoint
+	}
 	if devenv.On("moe.parallel-shared") && a.Name == "qwen35moe" {
 		kind += "-ps"
 	}
@@ -1347,6 +1403,16 @@ func planChat(ctx context.Context, s Setup, c Config, a *llm.Arch, model llm.Mod
 		}
 	}
 	p.one = one
+	if s.Prefill == PrefillOnDemand && !one && len(progs) > 1 {
+		if backend == llm.BackendCoreAI && chunk == 0 && len(caches) == 0 {
+			progs[1].onDemand = true
+			if _, routed := model.(llm.Routed); routed && context+onDemandPrefillSeq <= llm.NeuralEngineMaxDim {
+				progs[1].seq = onDemandPrefillSeq
+			}
+		} else if s.Log != nil {
+			fmt.Fprintf(s.Log, "the program that reads prompts of %s is loaded with the other: on demand takes Core AI and a whole program without tiers\n", c.Name)
+		}
+	}
 	if gen, read := programBytes(model, format, pre.kvOnly); lim.hold > 0 && backend != llm.BackendIntel && s.Log != nil {
 		if held := heldBytes(gen, read, len(caches)+1, one, shared) + others; held > lim.hold {
 			fmt.Fprintf(s.Log, "%s's programs hold %.2f GiB on the Neural Engine, over the %.1f GiB an M1 holds before every call slows down about 12 times: expect it to be slow on this machine (a smaller -format holds less)\n", c.Name, float64(held)/(1<<30), float64(lim.hold)/(1<<30))
@@ -1392,6 +1458,9 @@ func planChat(ctx context.Context, s Setup, c Config, a *llm.Arch, model llm.Mod
 			case pr.kvOnly:
 				last = "-kv"
 			}
+			if pr.onDemand {
+				last += "-od" // its own Core AI programs: not the export of the programs together
+			}
 			pk, pp, name := tkind, params, fmt.Sprintf("q%d%s", pr.seq, last)
 			if i == 0 && stateRows {
 				pk, pp, name = tkind+"-sr", maps.Clone(params), "sr-"+name
@@ -1402,7 +1471,7 @@ func planChat(ctx context.Context, s Setup, c Config, a *llm.Arch, model llm.Mod
 			}
 			out := filepath.Join(pdir, fmt.Sprintf("%s-c%d-q%d%s", pk, cache, pr.seq, last))
 			outs, names, base = append(outs, out), append(names, name), base+"-"+name
-			ps = append(ps, program{backend: backend, arch: s.Arch, format: format, quant: quant, recipeFor: recipeFor, codes: codes, tokenizer: c.Tokenizer, formatFor: s.FormatFor, params: pp, seq: pr.seq, parts: pr.parts, maxLayers: pr.maxLayers, cache: cache, paged: tchunk, lastRow: pr.lastRow, kvOnly: pr.kvOnly})
+			ps = append(ps, program{backend: backend, arch: s.Arch, format: format, quant: quant, recipeFor: recipeFor, codes: codes, tokenizer: c.Tokenizer, formatFor: s.FormatFor, params: pp, seq: pr.seq, parts: pr.parts, maxLayers: pr.maxLayers, cache: cache, paged: tchunk, lastRow: pr.lastRow, kvOnly: pr.kvOnly, apart: pr.onDemand})
 		}
 		p.tps = append(p.tps, tierProgs{outs, names, ps, base})
 	}
@@ -1426,6 +1495,9 @@ func planChat(ctx context.Context, s Setup, c Config, a *llm.Arch, model llm.Mod
 	}
 	if one {
 		record["prefill"] = PrefillOff
+	}
+	if len(progs) > 1 && progs[1].onDemand {
+		record["prefill"] = PrefillOnDemand
 	}
 	if mtp != "" {
 		record["mtp"] = mtp
@@ -1610,6 +1682,11 @@ func buildChat(ctx context.Context, c *Config, s Setup, a *llm.Arch, model llm.M
 			}
 		}
 		c.Tiers = append(c.Tiers, pkgs)
+		for i, p := range ps {
+			if p.apart && i < len(pkgs) {
+				c.OnDemand = append(c.OnDemand, pkgs[i])
+			}
+		}
 	}
 	c.Packages = c.Tiers[len(c.Tiers)-1]
 	if p.mtp == "" {

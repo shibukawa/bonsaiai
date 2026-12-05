@@ -284,3 +284,43 @@ func TestParseReserve(t *testing.T) {
 		}
 	}
 }
+
+// Each expert counts its own layer's bytes in the budget: an NVFP4 layer beside a Q8 one (Inkling
+// 2's) wires as many of its experts as their bytes fit, not as many as the Q8 ones' would.
+func TestPlacementMixedForms(t *testing.T) {
+	const L, E = 2, 8
+	sh := Shape{Hidden: 256, Inter: 256, Experts: E, TopK: 2}
+	H, I := sh.Hidden, sh.Inter
+	h := &Host{shape: sh, layers: map[int]*hostLayer{
+		0: {format: FormatNVFP4, dformat: FormatNVFP4, gw: make([]byte, E*2*I*H/2), ge: make([]byte, E*2*I*H/16), dw: make([]byte, E*H*I/2), de: make([]byte, E*H*I/16)},
+		1: {format: FormatQ8, dformat: FormatQ8, gw: make([]byte, E*2*I*H), ge: make([]byte, E*2*I*H/16), dw: make([]byte, E*H*I), de: make([]byte, E*H*I/16)},
+	}}
+	h.usage = NewUsage(L, E)
+	nv, q8 := formatSizes(FormatNVFP4, sh), formatSizes(FormatQ8, sh)
+	nb, qb := int64(nv[0]+nv[1]+nv[2]+nv[3]), int64(q8[0]+q8[1]+q8[2]+q8[3])
+	if h.expertBytes() != qb || qb < 3*nb/2 {
+		t.Fatalf("an NVFP4 expert %d bytes, a Q8 one %d, the largest %d", nb, qb, h.expertBytes())
+	}
+	path := filepath.Join(t.TempDir(), "experts-usage", "chat.bin")
+	u := NewUsage(L, E)
+	u.Add(0, [][]int{{0, 1}, {2, 3}, {0, 1}, {2, 3}, {4, 5}})
+	if err := u.Write(path); err != nil {
+		t.Fatal(err)
+	}
+	// a budget of four NVFP4 experts: layer 0's four most used
+	pl := fakeLock(newPlacer(h, Placement{Usage: path, Idle: -1}, 4*nb, L))
+	pl.balance(true)
+	if got, want := wiredSet(pl), []int{0, 1, 2, 3}; !slices.Equal(got, want) {
+		t.Fatalf("wired %v, want %v (counted at the Q8 size, two fit)", got, want)
+	}
+	if b := pl.coreBytes(); b != 0 {
+		t.Errorf("core %d bytes, none asked", b)
+	}
+	pl.stop()
+	// the core counts its own layers' bytes too: one Q8 expert and one NVFP4 one
+	pl = fakeLock(newPlacer(h, Placement{Core: [][]int{{0}, {0}}, Idle: -1}, qb+nb, L))
+	if b := pl.coreBytes(); b != qb+nb {
+		t.Errorf("core %d bytes, want %d", b, qb+nb)
+	}
+	pl.stop()
+}

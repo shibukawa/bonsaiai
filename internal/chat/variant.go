@@ -15,6 +15,8 @@ type RunEntry struct {
 	Paged   *int    `yaml:"paged"`
 	Tier    *string `yaml:"tier"`
 	Codes   *string `yaml:"codes"`
+	// ExpertsForm is Run.ExpertsForm: q8 or nvfp4 (the forms llm.FormDerived models know)
+	ExpertsForm *string `yaml:"experts_form"`
 }
 
 // variantEntry is a variant in a definition file: variants: {16: {memory: 2.3, prefill: auto}}.
@@ -41,8 +43,8 @@ func toRunExports(pins map[string]map[string]Pin, raw map[string]string) (map[st
 func toRun(e RunEntry) (Run, error) {
 	var r Run
 	if e.Prefill != nil {
-		if r.Prefill = *e.Prefill; !slices.Contains([]string{PrefillAuto, PrefillOn, PrefillOff}, r.Prefill) {
-			return r, fmt.Errorf("prefill %q is not %s, %s or %s", r.Prefill, PrefillAuto, PrefillOn, PrefillOff)
+		if r.Prefill = *e.Prefill; !slices.Contains([]string{PrefillAuto, PrefillOn, PrefillOff, PrefillOnDemand}, r.Prefill) {
+			return r, fmt.Errorf("prefill %q is not %s, %s, %s or %s", r.Prefill, PrefillAuto, PrefillOn, PrefillOff, PrefillOnDemand)
 		}
 	}
 	if e.Format != nil {
@@ -64,6 +66,11 @@ func toRun(e RunEntry) (Run, error) {
 		r.Codes = strings.TrimSpace(*e.Codes)
 		if _, err := hex.DecodeString(r.Codes); err != nil || len(r.Codes) != 8 {
 			return r, fmt.Errorf("codes %q is not the 8 hex digits of a codes directory's hash", r.Codes)
+		}
+	}
+	if e.ExpertsForm != nil {
+		if r.ExpertsForm = strings.TrimSpace(*e.ExpertsForm); r.ExpertsForm != "q8" && r.ExpertsForm != "nvfp4" {
+			return r, fmt.Errorf("experts_form %q is not q8 or nvfp4", r.ExpertsForm)
 		}
 	}
 	if e.Tier != nil {

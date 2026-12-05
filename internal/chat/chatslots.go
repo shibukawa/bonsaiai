@@ -79,7 +79,7 @@ func formSetup(m Model, run Run) (Setup, error) {
 		return Setup{}, err
 	}
 	return Setup{Dir: ModelDir(m), Repo: m.Source(), Arch: m.Arch, Name: m.Name, Context: run.Context, Paged: run.Paged,
-		Prefill: run.Prefill, Format: run.Format, CodesHash: run.Codes, Draft: DefaultDraft, MTP: MTPAuto, Tiers: tiers,
+		Prefill: run.Prefill, ExpertsForm: run.ExpertsForm, Format: run.Format, CodesHash: run.Codes, Draft: DefaultDraft, MTP: MTPAuto, Tiers: tiers,
 		Backend: llm.BackendCoreAI}, nil
 }
 
@@ -87,7 +87,7 @@ func formSetup(m Model, run Run) (Setup, error) {
 // the programs are the same, and s sets none of the user's beside them.
 func sameRun(s, want Setup) bool {
 	return s.Repo == want.Repo && s.Arch == want.Arch && s.Context == want.Context && s.Paged == want.Paged &&
-		cmp.Or(s.Prefill, PrefillAuto) == cmp.Or(want.Prefill, PrefillAuto) && s.Format == want.Format &&
+		cmp.Or(s.Prefill, PrefillAuto) == cmp.Or(want.Prefill, PrefillAuto) && s.ExpertsForm == want.ExpertsForm && s.Format == want.Format &&
 		slices.Equal(s.Tiers, want.Tiers) && s.CodesHash == want.CodesHash && s.Codes == "" && len(s.FormatFor) == 0 &&
 		s.Draft == want.Draft && cmp.Or(s.MTP, MTPAuto) == MTPAuto && s.Shortest == 0
 }
