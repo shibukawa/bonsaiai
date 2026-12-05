@@ -28,6 +28,12 @@ constexpr int CAP = MOE_CAP;
 
 using block_t = q4nx_block<MT, KT>;
 
+#ifdef KQ_BITS
+// the experts' tables in q2k or q3k (kq.h) in place of q4nx: the down's strips and the gate-up's
+// tiles (MOE_SB) take kq's; the rows' own forms (moe_gu_acc, moe_rows_down) are q4nx's alone
+#include "kq.h"
+#endif
+
 namespace {
 // q4nx_accumulate (q4nx.h) for two rows of x at once: the codes are expanded to bf16 once and
 // multiply both, in the same order as two calls would (the same sums, the same roundings).
@@ -153,6 +159,43 @@ static inline aie::vector<bf16, 128> rep8(aie::vector<bf16, 16> v) {
   return aie::concat(v4, v4);
 }
 
+#ifdef KQ_BITS
+// q4nx_tile on a q2k or q3k block: each unit's weights (kq_weights) into the same two 8 x 8 tiles.
+__attribute__((noinline)) static void kq_tile(const kq::kq_block *A, int h, const bf16 *x, float *acc) {
+  constexpr int G = SB / 4;
+  MM c[G][2];
+#pragma clang loop unroll(full)
+  for (int g = 0; g < G; g++) {
+    c[g][0] = MM();
+    c[g][1] = MM();
+  }
+  for (int j = 0; j < KT / 8; j++) {
+    const aie::vector<bf16, 128> w = kq::kq_weights(A, h, j);
+    auto [b0, b1] = aie::interleave_unzip(w.template extract<64>(0), w.template extract<64>(1), 8);
+#pragma clang loop unroll(full)
+    for (int g = 0; g < G; g++) {
+      const bf16 *xr = x + (4 * g) * KT + 8 * j;
+      aie::vector<bf16, 32> a = aie::concat(aie::load_v<8>(xr), aie::load_v<8>(xr + KT),
+                                            aie::load_v<8>(xr + 2 * KT), aie::load_v<8>(xr + 3 * KT));
+      c[g][0].mac(a, b0);
+      c[g][1].mac(a, b1);
+    }
+  }
+#pragma clang loop unroll(full)
+  for (int g = 0; g < G; g++) {
+#pragma clang loop unroll(full)
+    for (int t = 0; t < 2; t++) {
+      aie::vector<float, 32> v = c[g][t].template to_vector<float>();
+#pragma clang loop unroll(disable)
+      for (int r = 0; r < 4; r++) {
+        float *dst = acc + (4 * g + r) * 16 + 8 * t;
+        aie::store_v(dst, aie::add(aie::load_v<8>(dst), v.template extract<8>(r)));
+      }
+    }
+  }
+}
+#endif
+
 __attribute__((noinline)) static void q4nx_tile(const block_t *A, int h, const bf16 *x, float *acc) {
   constexpr int pr = 16, G = SB / 4;
   const uint4 *qs_ptr = A->qs + h * (KT / 32) * 4 * (pr * 4);
@@ -256,7 +299,11 @@ void moe_gu_acc2(const uint8_t *blk, const bf16 *x0, const bf16 *x1, float *acc,
 // h of the block times them (q4nx_tile).
 void moe_gu_tile(const uint8_t *blk, const bf16 *x, float *acc, int32_t r, int32_t h) {
   aie::set_rounding(aie::rounding_mode::conv_even);
+#ifdef KQ_BITS
+  kq_tile(reinterpret_cast<const kq::kq_block *>(blk), h, x, acc + r * ST);
+#else
   q4nx_tile(reinterpret_cast<const block_t *>(blk), h, x, acc + r * ST);
+#endif
 }
 #endif
 
@@ -286,8 +333,16 @@ void moe_dn(const uint8_t *b0, const uint8_t *b1, const bf16 *x, bf16 *y, int32_
   tile_sums(x + KT, sums + KT / 32);
   const bf16 *x0[1] = {x}, *x1[1] = {x + KT}, *s0[1] = {sums}, *s1[1] = {sums + KT / 32};
   float *c[1] = {acc};
+#ifdef KQ_BITS
+  aie::set_rounding(aie::rounding_mode::conv_even);
+  (void)s0;
+  (void)s1;
+  kq::kq_strip<1>(reinterpret_cast<const kq::kq_block *>(b0), h, x0, c);
+  kq::kq_strip<1>(reinterpret_cast<const kq::kq_block *>(b1), h, x1, c);
+#else
   q4nx_strip<1>(reinterpret_cast<const block_t *>(b0), h, x0, c, s0);
   q4nx_strip<1>(reinterpret_cast<const block_t *>(b1), h, x1, c, s1);
+#endif
   narrow_to_bf16<ST>(y, acc + h * ST);
 }
 
@@ -304,8 +359,16 @@ void moe_dn2(const uint8_t *b0, const uint8_t *b1, const bf16 *xa, const bf16 *x
   const bf16 *x0[2] = {xa, xb}, *x1[2] = {xa + KT, xb + KT};
   const bf16 *s0[2] = {sa, sb}, *s1[2] = {sa + KT / 32, sb + KT / 32};
   float *c[2] = {a0, a1};
+#ifdef KQ_BITS
+  aie::set_rounding(aie::rounding_mode::conv_even);
+  (void)s0;
+  (void)s1;
+  kq::kq_strip<2>(reinterpret_cast<const kq::kq_block *>(b0), h, x0, c);
+  kq::kq_strip<2>(reinterpret_cast<const kq::kq_block *>(b1), h, x1, c);
+#else
   q4nx_strip<2>(reinterpret_cast<const block_t *>(b0), h, x0, c, s0);
   q4nx_strip<2>(reinterpret_cast<const block_t *>(b1), h, x1, c, s1);
+#endif
   narrow_to_bf16<ST>(ya, a0 + h * ST);
   narrow_to_bf16<ST>(yb, a1 + h * ST);
 }

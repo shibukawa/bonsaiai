@@ -646,6 +646,9 @@ class Qwen4Moe(Qwen35Moe):
 
 def bonsaiai_arguments(ap, name: str) -> None:
     iron_qwen35.bonsaiai_arguments(ap, "Qwen35Moe")
+    ap.add_argument("--experts-format", default="",
+                    help="with --q4: the experts' tables' format by layer: q2k or q3k for all (2 and 3 bits, "
+                         "iron_lowbit), or ranges (0-23:q2k,24-39:q3k); q4 (q4nx) where not given")
     ap.add_argument("--mtp", action="store_true",
                     help="with --verify: the multi-token prediction layer as a version of its own (drafts)")
 
@@ -664,6 +667,12 @@ def bonsaiai_model(a, name: str):
             shutil.copyfile(compat / f, Path(a.out) / f)
     import iron_verify
 
+    if getattr(a, "experts_format", ""):
+        import json
+
+        cfg = json.loads((root / "config.json").read_text())
+        layers = int(cfg.get("text_config", cfg)["num_hidden_layers"])
+        iron_qwen35.EXPERTS_FMT["plan"] = iron_qwen35.parse_experts_format(a.experts_format, layers)
     iron_verify.ROWS["slots"] = True  # a check's GDN states in spare slots (iron_qwen35's rows_body)
     if getattr(a, "mtp", False):
         import json

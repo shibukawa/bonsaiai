@@ -103,6 +103,31 @@ POOL = dict(out=None, places=0, layers={})
 # 23.9 ms where the rows one or two at a time took 29.9 (iron_moep.py check --experts 256).
 MOE_SB = 8
 
+# The experts' tables' format by layer (install's experts): q4 (q4nx), or q2k / q3k (iron_lowbit's K
+# quants of 2 and 3 bits: Qwen4-35B-A3B on 16 and 24 GB machines); "plan" by layer index, "q4" past it.
+EXPERTS_FMT = {"plan": {}}
+
+
+def parse_experts_format(plan: str, layers: int) -> dict:
+    """An --experts-format: a format for every layer (q2k), or ranges of them ("0-23:q2k,24-39:q3k")."""
+    out = {}
+    for part in plan.split(","):
+        part = part.strip()
+        if ":" not in part:
+            out.update({l: part for l in range(layers)})
+            continue
+        span, fmt = part.split(":")
+        lo, _, hi = span.partition("-")
+        out.update({l: fmt for l in range(int(lo), int(hi or lo) + 1)})
+    bad = sorted(set(out.values()) - {"q4", "q2k", "q3k"})
+    if bad:
+        raise SystemExit(f"--experts-format {plan}: no format {bad} (q4, q2k, q3k)")
+    return out
+
+
+def expert_fmt(layer: int) -> str:
+    return EXPERTS_FMT["plan"].get(layer, "q4")
+
 
 def install(attn: str = "q8", mlp: str = "q4", head: str = "q4", places: int = 0, out=None) -> None:
     """Build Qwen3.5 with its projections in these formats ("q4", "q6", "q8" or "bf16"), F.linear
@@ -627,9 +652,10 @@ class SparseMoe(iron.Graph):
         tables = [iron_moeprobe.gu_table(gu[e, :I], gu[e, I:]) for e in range(N)]
         tables.append(iron_moeprobe.gu_table(np.asarray(sh.gate_proj.weight, np.float32),
                                              np.asarray(sh.up_proj.weight, np.float32)))
-        gu_t = iron_moe.quantize_experts(tables)
+        self.fmt = expert_fmt(self.index)  # the tables' blocks (q4nx, or q2k / q3k)
+        gu_t = iron_moe.quantize_experts(tables, self.fmt)
         downs = [down[e] for e in range(N)] + [np.asarray(sh.down_proj.weight, np.float32)]
-        dn_t = iron_moe.quantize_experts(downs)
+        dn_t = iron_moe.quantize_experts(downs, self.fmt)
         self.gu_bytes = gu_t.nbytes // (N + 1)
         self.down_bytes = dn_t.nbytes // (N + 1)
         P = self.places = POOL["places"] or N
@@ -659,7 +685,8 @@ class SparseMoe(iron.Graph):
         self.gate = self.experts = self.shared_expert = self.shared_expert_gate = None
 
     def write_pool(self, gu, dn):
-        """Layer index's every expert's tables into experts.bin at index × the layer's bytes."""
+        """Layer index's every expert's tables into experts.bin after the layers before it (their
+        sizes differ by their format: EXPERTS_FMT)."""
         from pathlib import Path
 
         out = Path(POOL["out"])
@@ -668,12 +695,15 @@ class SparseMoe(iron.Graph):
         if not POOL["layers"] and f.exists():
             f.unlink()  # an earlier export's
         layer = gu.size + dn.size
+        if sorted(POOL["layers"]) != list(range(self.index)):
+            raise SystemExit(f"experts.bin: layer {self.index} after layers {sorted(POOL['layers'])}")
+        offset = sum(e["bytes"] for e in POOL["layers"].values())
         with open(f, "r+b" if f.exists() else "w+b") as fh:
-            fh.seek(self.index * layer)
+            fh.seek(offset)
             fh.write(np.ascontiguousarray(gu).tobytes())
             fh.write(np.ascontiguousarray(dn).tobytes())
-        POOL["layers"][self.index] = dict(offset=self.index * layer, gu_bytes=int(self.gu_bytes),
-                                          dn_bytes=int(self.down_bytes))
+        POOL["layers"][self.index] = dict(offset=offset, gu_bytes=int(self.gu_bytes),
+                                          dn_bytes=int(self.down_bytes), bytes=int(layer))
 
     def body(self, hn, h, call):
         if iron_verify.is_rows(hn):
@@ -689,7 +719,7 @@ class SparseMoe(iron.Graph):
         iron.on_host(lambda: None)  # command B: the experts, at the offsets the image holds
         e = call.experts[self.index]
         # the two in one operator (iron_moeprobe's MoEExperts)
-        EX = iron_moeprobe.experts_operator()
+        EX = iron_moeprobe.experts_operator(self.fmt)
         y = EX.step(self.gu, self.down, hn.reshape(E), w, h.reshape(E), grows=self.gu.shape[0],
                     drows=self.down.shape[0], K=E, NE=I, N=E, picked=self.index,
                     **{f"e{i}": e[i] * self.gu_bytes for i in range(8)},
@@ -715,7 +745,7 @@ class SparseMoe(iron.Graph):
         logits = GEMV.step(self.router.reshape(1, n, E), hn, M=n, K=E, num_batches=R, repeat=R)
         iron.on_host(MoEHost("moe_route_rows", self.index, self.n, R, None), logits, writes=(self.rows_w,))
         e = call.experts[self.index]
-        EX = iron_moeprobe.experts_operator()
+        EX = iron_moeprobe.experts_operator(self.fmt)
         A = (iron_moeprobe.TOP + 1) * I
         ys = []
         for r in range(R):
@@ -748,7 +778,7 @@ class SparseMoe(iron.Graph):
                      writes=(moe.counts, moe.xs))
         g, u, d = self.shared
         Copy.step(d(F.silu(g(hn)) * u(hn)), moe.s)
-        GU, D = iron_moep.group_operators(self.places, sb=MOE_SB)  # the places' (all the experts, or fewer)
+        GU, D = iron_moep.group_operators(self.places, sb=MOE_SB, fmt=self.fmt)  # the places' (all the experts, or fewer)
         A = iron_moep.TOP * C
         a = GU.step(self.gu, moe.counts, moe.xs, rows=self.gu.shape[0], A=A, K=E, NE=I)
         y = D.step(self.down, moe.counts[: 2 * iron_moep.COUNTS], a, rows=self.down.shape[0], A=A, KE=I, N=E)

@@ -197,8 +197,9 @@ def _prime(n: int) -> bool:
 class Qwen4:
     """The text model's forward over a whole sequence (no cache: the reference reads each prefix)."""
 
-    def __init__(self, ckpt: Path, ngram: Path, quant: bool = False):
+    def __init__(self, ckpt: Path, ngram: Path, quant: bool = False, experts_fmt: dict | None = None):
         self.quant, self.cache = quant, {}
+        self.experts_fmt = experts_fmt or {}  # by layer: the experts' format (q4, q2k, q3k), q4 past it
         self.w = Safetensors(ckpt)
         cfg = json.loads((Path(ckpt) / "config.json").read_text())
         self.c = cfg.get("text_config", cfg)
@@ -229,7 +230,8 @@ class Qwen4:
             return w
         key = (name, e)
         if key not in self.cache:
-            self.cache[key] = qdq(w, "q4")
+            layer = int(name.split(".layers.")[1].split(".")[0]) if ".layers." in name else -1
+            self.cache[key] = qdq(w, self.experts_fmt.get(layer, "q4"))
         return self.cache[key]
 
     def group_rms(self, x, name):
@@ -394,7 +396,14 @@ class Qwen4:
 
 
 def check(a) -> None:
-    m = Qwen4(Path(a.checkpoint), Path(a.ngram or Path(a.checkpoint) / "ngram.safetensors"), a.quant)
+    plan = {}
+    if a.experts_format:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools" / "amd"))
+        cfg = json.loads((Path(a.checkpoint) / "config.json").read_text())
+        from iron_qwen35 import parse_experts_format  # noqa: PLC0415
+
+        plan = parse_experts_format(a.experts_format, cfg.get("text_config", cfg)["num_hidden_layers"])
+    m = Qwen4(Path(a.checkpoint), Path(a.ngram or Path(a.checkpoint) / "ngram.safetensors"), a.quant, plan)
     if a.text:
         sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools" / "amd"))
         from tokenizers import Tokenizer  # noqa: PLC0415
@@ -590,6 +599,7 @@ def main():
     c.add_argument("--steps", type=int, default=3)
     c.add_argument("--seed", type=int, default=1)
     c.add_argument("--verbose", action="store_true")
+    c.add_argument("--experts-format", default="", help="with --quant: the experts' formats by layer (iron_qwen35's)")
     c.add_argument("--quant", action="store_true", help="the weights through the q4 and q8 formats an export with --q4 holds")
     c.add_argument("--out", default="check", help="the directory in EXPORT the check is written to")
     a = ap.parse_args()
