@@ -81,14 +81,7 @@ func (pl *placer) effective() int64 {
 	if !ok {
 		return pl.max
 	}
-	eb := pl.h.expertBytes()
-	var core int64
-	for _, c := range pl.core {
-		if c {
-			core += eb
-		}
-	}
-	core = min(core, pl.max)
+	core := pl.coreBytes()
 	if pl.phys <= 0 {
 		switch {
 		case p.Level >= 2 || p.Free <= freeLow:
@@ -126,12 +119,23 @@ func (pl *placer) effective() int64 {
 // coreBytes is the size of the core's experts, at most the budget asked for.
 func (pl *placer) coreBytes() int64 {
 	var core int64
-	for _, c := range pl.core {
+	for i, c := range pl.core {
 		if c {
-			core += pl.h.expertBytes()
+			core += pl.size(i)
 		}
 	}
 	return min(core, pl.max)
+}
+
+// size is the bytes of expert i (l*E+e): its layer's, whose form may be another layer's (Inkling
+// 2's NVFP4 layers' 4.5 MB against its Q8 ones' 8.5: counted at the largest, a budget of 6 GB
+// wired 3.2).
+func (pl *placer) size(i int) int64 {
+	if hl := pl.h.layers[i/pl.E]; hl != nil {
+		sz := hl.sizes(pl.h.shape)
+		return int64(sz[0] + sz[1] + sz[2] + sz[3])
+	}
+	return pl.h.expertBytes()
 }
 
 // The system's warning (Level 2 and up) while more than the core is wired lowers the ceiling of
@@ -158,7 +162,10 @@ func (pl *placer) warnCeiling() {
 		return
 	}
 	pl.mu.Lock()
-	wired := int64(len(pl.wired)) * pl.h.expertBytes() // as the budget counts them (spans are whole pages, a little less)
+	var wired int64 // as the budget counts them (spans are whole pages, a little less)
+	for i := range pl.wired {
+		wired += pl.size(i)
+	}
 	pl.mu.Unlock()
 	core := pl.coreBytes()
 	if wired <= core+pl.h.expertBytes() {
@@ -451,7 +458,6 @@ func (pl *placer) addShares(counts []uint32, w float64) {
 
 // target is the experts to have wired: Core, then by score, up to the budget.
 func (pl *placer) target() map[int]bool {
-	eb := pl.h.expertBytes()
 	order := make([]int, 0, pl.L*pl.E)
 	for i := range pl.L * pl.E {
 		if pl.core[i] || pl.score[i] > 0 {
@@ -476,11 +482,12 @@ func (pl *placer) target() map[int]bool {
 	t := map[int]bool{}
 	var n int64
 	for _, i := range order {
-		if n+eb > pl.budget {
+		sz := pl.size(i)
+		if n+sz > pl.budget {
 			break
 		}
 		t[i] = true
-		n += eb
+		n += sz
 	}
 	return t
 }
