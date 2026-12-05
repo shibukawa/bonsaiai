@@ -16,7 +16,7 @@ type Session struct {
 	codes [][]int
 	encs  map[Conditioning][]float32
 	// decoded are the frames the decoder has turned into STFT frames, a whole chunk
-	// (Generator.decodeFrames) at a time from the chunk start; emitFrom the first sample (after the
+	// (Session.decodeFrames) at a time from the chunk start; emitFrom the first sample (after the
 	// lookahead) Audio returns; emitted the samples returned or skipped so far; tail the inverse
 	// STFT's overlap.
 	decoded, emitFrom, emitted int
@@ -99,15 +99,28 @@ func (s *Session) Prefill(codes [][]int, c Conditioning) error {
 	// decode from the chunk before the end of the clip (its STFT tail and context), returning
 	// the samples after the clip
 	P := len(codes)
-	D := s.g.decodeFrames()
+	D := s.decodeFrames()
 	s.decoded = max(0, (P-2)/D*D)
 	s.emitted = s.decoded*SamplesPerFrame - lookahead*stftHop
 	s.emitFrom = P * SamplesPerFrame
 	return nil
 }
 
+// decodeFrames are the frames a call of the decoder writes after its decodeContext: the Core ML
+// program's DecodeFrames, or what the window of AMD's graph holds (ironDecoder.chunk).
+func (s *Session) decodeFrames() int {
+	if s.g.dec == nil {
+		return DecodeFrames
+	}
+	if d, ok := s.g.dec.closer.(*ironDecoder); ok {
+		return d.chunk()
+	}
+	return DecodeFrames
+}
+
 // Audio returns the stereo samples (interleaved) of the frames decoded since the last call: the
-// whole chunks of the decoder's frames (Generator.decodeFrames), or all the frames when final. The samples follow the
+// whole chunks of the decoder's frames (Session.decodeFrames), or all the frames when final. The
+// samples follow the
 // clip's (the decoder's lookahead dropped), so that the calls' samples joined are the music. It
 // may run alongside Step (one Audio at a time).
 func (s *Session) Audio(final bool) ([]float32, error) {
@@ -115,7 +128,7 @@ func (s *Session) Audio(final bool) ([]float32, error) {
 	defer func() { s.g.Timing.Decode += time.Since(t0) }()
 	codes := s.Codes() // the frames so far; those before T do not change
 	T := len(codes)
-	D := s.g.decodeFrames()
+	D := s.decodeFrames()
 	W := D + decodeContext
 	x := make([]float32, W*EmbeddingSize)
 	row := make([]float32, EmbeddingSize)

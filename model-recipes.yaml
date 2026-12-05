@@ -785,7 +785,8 @@ models:
       # a lut's values by k-means over the weights' range (the format is the architecture's, lut8)
       convert: {format: lut8, quant: kmeans-minmax}
     amd:
-      version: 3
+      version: 4
+      # (version 4: the encoder's weights packed in bfp16, GELUEven and ImageMHA: a window 839 -> 542 ms, 2026-12-05)
       # (version 3: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
       # the tokenizer as its binary file (tokenizer.tok), which the runtime maps
       finish: [{tokenizer: [tokenizer.json]}]
@@ -812,7 +813,8 @@ models:
       code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/lfm3, internal/llm/lfm3audio, "!internal/llm/lfm3audio/features.go", internal/llm/lfm3gen, internal/speech, "!internal/speech/speech.go", "!internal/speech/amd.go", "!internal/speech/iron.go", "!internal/speech/istft.go"]
     amd:
       # 3: text/ without the text model's copy of the tokenizer and the chat's format
-      version: 4
+      version: 5
+      # (version 5: the depthformer for the CPU beside the graphs, speech.DepthCPU: a MaskGIT pass 24 -> 9 ms, 2026-12-06)
       # (version 4: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
       # the tokenizer as its binary file (tokenizer.tok), which the runtime maps
       finish: [{tokenizer: [tokenizer.json]}]

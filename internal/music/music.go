@@ -603,13 +603,7 @@ type Generator struct {
 	temporal, depth, dec, enc *step
 	Log                       io.Writer
 	Timing                    struct{ LM, Decode, Encode time.Duration }
-	// chunk are the frames a call of the decoder writes after its decodeContext (0:
-	// DecodeFrames, the Core ML program's): AMD's graph takes a window of more frames
-	chunk int
 }
-
-// decodeFrames are the frames a call of the decoder writes (chunk, else DecodeFrames).
-func (g *Generator) decodeFrames() int { return cmp.Or(g.chunk, DecodeFrames) }
 
 // SpectroStreamUnits are where SpectroStream's decoder and encoder run unless told: the Neural
 // Engine, as everything (the GPU, "gpu", and the CPU, "cpu", for comparing).
