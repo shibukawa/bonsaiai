@@ -1,6 +1,10 @@
 package mxfp4
 
-import "math"
+import (
+	"math"
+	"sync"
+	"sync/atomic"
+)
 
 // NVIDIA's NVFP4 (Inkling 2's experts, ModelOpt's quantization): the e2m1 values of MXFP4 packed
 // the same way, two a byte, the even value in the low nibble, but a scale every 16 values, an
@@ -77,4 +81,112 @@ func DequantizeNV(dst []float32, w, s []byte, g float32) {
 			dst[b*Block+2*j+1] = Values[by>>4] * sc
 		}
 	}
+}
+
+// RunNV is Run for NVFP4 matrices (Job.G their factors, Job.E their FP8 scales): with SMMLA the
+// vectors in groups of 8 for 2 rows at a time (mmNV28Kernel), each row's blocks decoded once for
+// them, the others a vector at a time (RowsNV). A prompt's 256 rows over Inkling-2-Mini's NVFP4
+// experts took 150.6 ms a layer a vector at a time, against MXFP4's 71.4 by SMMLA (an M3).
+func RunNV(jobs ...Job) {
+	type span struct{ job, lo int }
+	var spans []span
+	for j, jb := range jobs {
+		for lo := 0; lo < jb.Rows(); lo += chunk {
+			spans = append(spans, span{j, lo})
+		}
+	}
+	pairs := make([][]pairVec, len(jobs))
+	if haveI8MM {
+		for j, jb := range jobs {
+			if nb := len(jb.E) / 2 / max(jb.Rows(), 1); nb == 0 || nb%2 != 0 {
+				continue
+			}
+			n := len(jb.V) / 8 * 8
+			if len(jb.V)-n >= padFrom {
+				n += 8
+			}
+			if n == 0 {
+				continue
+			}
+			var zero *Vec
+			vec := func(k int) *Vec {
+				if k < len(jb.V) {
+					return jb.V[k]
+				}
+				if zero == nil {
+					zero = NewVec(len(jb.V[0].Q))
+				}
+				return zero
+			}
+			for k := 0; k < n; k += 2 {
+				pairs[j] = append(pairs[j], interleave(vec(k), vec(k+1)))
+			}
+		}
+	}
+	var next atomic.Int64
+	work := func() {
+		var sixteen [16]float32
+		for {
+			i := int(next.Add(1)) - 1
+			if i >= len(spans) {
+				return
+			}
+			jb := jobs[spans[i].job]
+			rows := jb.Rows()
+			nb := len(jb.E) / 2 / rows // blocks of 32 a row
+			ps := pairs[spans[i].job]
+			lo, hi := spans[i].lo, min(spans[i].lo+chunk, rows)
+			k := 0 // the vectors from k on a vector at a time over the span's rows
+			if len(ps) > 0 {
+				r := lo
+				for ; r+1 < hi; r += 2 {
+					w2, s2 := jb.W[r*nb*16:(r+2)*nb*16], jb.E[r*nb*2:(r+2)*nb*2]
+					ok := true
+					for g := 0; g < len(ps); g += 4 {
+						if ok = mmNV28Kernel(w2, s2, (*[4]pairVec)(ps[g:g+4]), jb.G, &sixteen); !ok {
+							break
+						}
+						for p := range 4 {
+							if a := 2 * (g + p); a < len(jb.Out) {
+								jb.Out[a][r], jb.Out[a][r+1] = sixteen[4*p], sixteen[4*p+2]
+							}
+							if b := 2*(g+p) + 1; b < len(jb.Out) {
+								jb.Out[b][r], jb.Out[b][r+1] = sixteen[4*p+1], sixteen[4*p+3]
+							}
+						}
+					}
+					if !ok {
+						break // no kernel: every vector a vector at a time
+					}
+				}
+				if r+1 >= hi {
+					k = min(2*len(ps), len(jb.V))
+					if r < hi { // an odd row left for the vectors of the pairs
+						for v := range k {
+							RowsNV(jb.Out[v][r:r+1], jb.W[r*nb*16:(r+1)*nb*16], jb.E[r*nb*2:(r+1)*nb*2], jb.G, jb.V[v])
+						}
+					}
+				}
+			}
+			for ; k < len(jb.V); k++ {
+				RowsNV(jb.Out[k][lo:hi], jb.W[lo*nb*16:hi*nb*16], jb.E[lo*nb*2:hi*nb*2], jb.G, jb.V[k])
+			}
+		}
+	}
+	workers := min(maxWorkers(), len(spans))
+	if workers > 1 && pool.TryLock() {
+		pool.run(work, workers-1)
+		pool.Unlock()
+		return
+	}
+	var wg sync.WaitGroup
+	for range workers - 1 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			work()
+		}()
+	}
+	work()
+	wg.Wait()
 }

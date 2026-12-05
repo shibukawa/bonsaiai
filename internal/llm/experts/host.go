@@ -1539,11 +1539,21 @@ func (h *Host) runExpertsCPU(hl *hostLayer, es []int, rows [][]float32, byExpert
 	}
 	sz := hl.sizes(h.shape)
 	gb, ge, db, de := sz[0], sz[1], sz[2], sz[3] // an expert's bytes of values and scales, gate and up, down
-	// runJobs is mxfp4.Run of the jobs for MXFP4, the jobs' vectors one by one over the cores for
-	// the other forms (Job's E is the scales)
+	// runJobs is mxfp4.Run of the jobs for MXFP4, mxfp4.RunNV for NVFP4, the jobs' vectors one
+	// by one over the cores for Q8 (Job's E is the scales)
 	runJobs := func(gate bool, cols int, jobs []mxfp4.Job, es []int) {
 		if hl.format == "" {
 			mxfp4.Run(jobs...)
+			return
+		}
+		if hl.format == FormatNVFP4 {
+			// by SMMLA as MXFP4's, each expert's factor with its matrix
+			for j := range jobs {
+				if jobs[j].G = hl.df[es[j]]; gate {
+					jobs[j].G = hl.gf[es[j]]
+				}
+			}
+			mxfp4.RunNV(jobs...)
 			return
 		}
 		type item struct{ j, k int }

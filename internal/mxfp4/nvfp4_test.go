@@ -207,3 +207,42 @@ func BenchmarkRowsQ8(b *testing.B) {
 		RowsQ8(out, w, s, v)
 	}
 }
+
+// RunNV gives each vector's products as RowsNV does a vector at a time (to float32's rounding of
+// the sums' order): rows of Inkling-2-Mini's widths, odd and even counts of them, and 1 to 20
+// vectors (SMMLA's groups of 8, the padded group from padFrom, those left a vector at a time).
+func TestRunNV(t *testing.T) {
+	r := rand.New(rand.NewPCG(5, 6))
+	for _, cols := range []int{2304, 1152} {
+		for _, rows := range []int{37, 64} {
+			nb := cols / Block
+			w, s := make([]byte, rows*nb*16), make([]byte, rows*nb*2)
+			for i := range w {
+				w[i] = byte(r.IntN(256))
+			}
+			for i := range s {
+				s[i] = byte(0x18 + r.IntN(24)) // 2^-4 to 2^-1
+			}
+			const g = 0.37
+			for _, n := range []int{1, 3, 6, 8, 13, 16, 20} {
+				vs := make([]*Vec, n)
+				outs := make([][]float32, n)
+				for k := range n {
+					vs[k] = NewVec(cols)
+					vs[k].Quantize(randRow(r, cols))
+					outs[k] = make([]float32, rows)
+				}
+				RunNV(Job{Out: outs, W: w, E: s, V: vs, G: g})
+				want := make([]float32, rows)
+				for k := range n {
+					RowsNV(want, w, s, g, vs[k])
+					for i := range rows {
+						if d := math.Abs(float64(outs[k][i] - want[i])); d > 1e-4*(1+math.Abs(float64(want[i]))) {
+							t.Fatalf("cols %d, rows %d, %d vectors: vector %d row %d %g, a vector at a time %g", cols, rows, n, k, i, outs[k][i], want[i])
+						}
+					}
+				}
+			}
+		}
+	}
+}
