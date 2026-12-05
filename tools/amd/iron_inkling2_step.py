@@ -40,10 +40,12 @@ SLOTS = 10  # phases a step at most
 ZSLOTS = 4  # caches a step writes at per-call places (InOut): a CV phase's
 YO = 8  # a core's object out (bf16)
 D, CW, CS = 2304, 288, 72  # a row's channels, a column's, a core's (the row phases)
-PART = 64  # AR1: a core's partial sums (bf16 places)
+PART = 160  # AR1: a core's partial sums (bf16 places: 80 float32)
 TAPS = 4
 RKT, RK = 96, 288  # R: in-features a block, a column's
 EXPERTS, TOP, WV = 128, 8, 16
+IMAGE_PAD = (CORES - 1) * YO // 2  # int32
+RWO_PAD = (CORES - 1) * YO
 PROG_AT = 2048  # T: the program's place in x's object
 ROUTE_SLOTS = 32  # the next command's scratchpad words the routing writes
 K_G, K_E1, K_E2, K_R, K_T, K_CV, K_AR1, K_AR2, K_AR3 = 1, 2, 3, 4, 5, 6, 7, 8, 9
@@ -52,6 +54,96 @@ F_GATED, F_Q8, F_RES, F_NORM = 1, 2, 4, 8
 
 def desc(kind: int, flags: int = 0, groups: int = 0, kbs: int = 0) -> int:
     return kind | (flags << 4) | (groups << 8) | (kbs << 20)
+
+
+# --- the blocks: one form of tiles for every kind of weight -----------------------------------
+#
+# A block holds 32 out-features by kt in-features: codes [kt / 16 groups][4 tiles of 8
+# out-features][16 in-features][8] (4 bits a code, element 2 i in the low half of byte i; or
+# 8), then scales [kt / 16][32] bf16. A tile is one int8 matrix instruction's B (kernels/
+# inkling2_step.cc's acc_block: 16 by 8, x's group of 16 in A's first row). The codes by form:
+#   NV  NVFP4's e2m1 index (sign, magnitude 0..7), the kernel's value twice e2m1 (so the scale
+#       is the release's FP8 one times the expert's factor over 2), kt 384
+#   I4  int4 -7..7 (two's complement), kt 384 (a projection rounded here)
+#   Q8  int8 (the derived checkpoint's Q8, its scale a 32's on both 16s), kt 192
+FMT_NV, FMT_I4, FMT_Q8 = 0, 1, 2
+FMT_KT = {FMT_NV: KT, FMT_I4: KT, FMT_Q8: KQ}
+
+
+def tile_blocks(codes, scales, fmt: int) -> np.ndarray:
+    """codes (rows, cols) small ints (NV's indices, I4's int4, Q8's int8) and scales (rows, cols /
+    16) float32 as blocks (rows / 32, cols / kt, B)."""
+    kt = FMT_KT[fmt]
+    c = np.asarray(codes)
+    rows, cols = c.shape
+    ob, kb = rows // MT, cols // kt
+    g = kt // 16
+    t = c.reshape(ob, 4, 8, kb, g, 16).transpose(0, 3, 4, 1, 5, 2)  # (ob, kb, g, tile, k, n)
+    if fmt == FMT_Q8:
+        cb = np.ascontiguousarray(t).astype(np.int8).reshape(ob, kb, -1).view(np.uint8)
+    else:
+        u = (np.ascontiguousarray(t).astype(np.int16) & 15).astype(np.uint8).reshape(ob, kb, -1)
+        cb = (u[..., 0::2] | (u[..., 1::2] << 4)).astype(np.uint8)
+    sc = np.asarray(scales, np.float32).reshape(ob, MT, kb, g).transpose(0, 2, 3, 1).astype(bfloat16)
+    out = np.zeros((ob, kb, B), np.uint8)
+    out[..., : cb.shape[-1]] = cb
+    out[..., cb.shape[-1] : cb.shape[-1] + g * MT * 2] = np.ascontiguousarray(sc).reshape(ob, kb, -1).view(np.uint8)
+    return out
+
+
+def untile_blocks(blocks, fmt: int) -> np.ndarray:
+    """tile_blocks' inverse: the weight (rows, cols) float32 the kernel computes with."""
+    kt = FMT_KT[fmt]
+    b = np.asarray(blocks, np.uint8)
+    ob, kb = b.shape[:2]
+    g = kt // 16
+    n = g * 4 * 16 * 8
+    if fmt == FMT_Q8:
+        c = b[..., :n].copy().view(np.int8).astype(np.float32)
+        cb = n
+    else:
+        nb = b[..., : n // 2]
+        nib = np.stack([nb & 15, nb >> 4], -1).reshape(ob, kb, n).astype(np.int16)
+        c = 2 * ref.E2M1[nib] if fmt == FMT_NV else np.where(nib >= 8, nib - 16, nib).astype(np.float32)
+        cb = n // 2
+    c = c.reshape(ob, kb, g, 4, 16, 8)
+    sc = b[..., cb : cb + g * MT * 2].copy().view(bfloat16).astype(np.float32).reshape(ob, kb, g, 4, 8)
+    w = c * sc[:, :, :, :, None, :]  # (ob, kb, g, tile, k, n)
+    return w.transpose(0, 3, 5, 1, 2, 4).reshape(ob * MT, kb * kt)
+
+
+def nv_tiles(values, scales, factor) -> np.ndarray:
+    """An expert tensor's NVFP4 (rows, cols / 2 codes, rows, cols / 16 FP8 scales, its factor)."""
+    return tile_blocks(ops._nibbles(values), ref.fp8_e4m3(scales) * (np.float32(factor) / 2), FMT_NV)
+
+
+def q8_tiles(values, scales) -> np.ndarray:
+    """An expert tensor's derived Q8 (rows, cols int8 in the derived order; rows, cols / 32 fp16)."""
+    rows = values.shape[0]
+    v = np.asarray(values).view(np.int8).reshape(rows, -1, 2, 16).transpose(0, 1, 3, 2).reshape(rows, -1)
+    sc = np.asarray(scales, np.uint8).reshape(rows, -1, 2).copy().view(np.float16)[..., 0].astype(np.float32)
+    return tile_blocks(v, np.repeat(sc, 2, 1), FMT_Q8)
+
+
+def i4_tiles(w, tries=(1.0, 0.95, 0.9, 0.85, 1.05)) -> np.ndarray:
+    """A weight (rows, cols) float32 rounded to I4: each 16's scale (bf16) the one of a few around
+    amax / 7 with the least squared error."""
+    w = np.asarray(w, np.float32)
+    rows, cols = w.shape
+    g = w.reshape(rows, cols // 16, 16)
+    amax = np.abs(g).max(-1)
+    best_err = np.full(amax.shape, np.inf, np.float32)
+    best_s = np.zeros_like(amax)
+    best_q = np.zeros(g.shape, np.int8)
+    for t in tries:
+        sc = (amax / 7 * t).astype(bfloat16).astype(np.float32)
+        safe = np.where(sc > 0, sc, 1)
+        q = np.clip(np.rint(g / safe[..., None]), -7, 7)
+        err = ((q * sc[..., None] - g) ** 2).sum(-1)
+        better = err < best_err
+        best_err, best_s = np.where(better, err, best_err), np.where(better, sc, best_s)
+        best_q = np.where(better[..., None], q.astype(np.int8), best_q)
+    return tile_blocks(best_q.reshape(rows, cols), best_s, FMT_I4)
 
 
 # --- tables -----------------------------------------------------------------------------------
@@ -72,57 +164,72 @@ def g_rows(N: int) -> int:
 
 
 def g_table(w) -> np.ndarray:
-    """A projection (N, K) float32 as G's table: I4 blocks (ops.quant_i4), the rows padded to
-    g_rows, by column, by group of 4 out-blocks, by k-block, by core."""
-    return ops.gemv_table(w, "i4", KT, CORES)
+    """A projection (N, K) float32 as G's table: I4 blocks, the rows padded to g_rows, by column,
+    by group of 4 out-blocks, by k-block, by core."""
+    w = np.asarray(w, np.float32)
+    N, K = w.shape
+    n = g_rows(N)
+    if n > N:
+        w = np.concatenate([w, np.zeros((n - N, K), np.float32)])
+    b = i4_tiles(w)  # (ob, kb, B)
+    ob, kb, _ = b.shape
+    t = b.reshape(COLS, ob // COLS // CORES, CORES, kb, B).transpose(0, 1, 3, 2, 4)
+    return np.ascontiguousarray(t).reshape(-1, B)
 
 
 def g_weight(table, N: int, K: int) -> np.ndarray:
-    return ops.gemv_untable(table, g_rows(N), K, "i4", KT, CORES)[:N]
+    kb = K // KT
+    b = np.asarray(table).reshape(COLS, -1, kb, CORES, B).transpose(0, 1, 3, 2, 4).reshape(-1, kb, B)
+    return untile_blocks(b, FMT_I4)[:N]
 
 
 def router_table(w) -> np.ndarray:
     """The router (128, 2304) float32 as R's table: by column (its 288 in-features), by core (its
-    32 experts), by block of 96 in-features [in-feature][expert] bf16, padded to B."""
+    32 experts), by block of 96 in-features [in-feature][expert] bf16, padded to B; a column's
+    blocks by k-block, then core (the memtile hands core j every 4th block from j)."""
     w = np.asarray(w, np.float32).reshape(CORES, MT, COLS, RK // RKT, RKT)  # (core, e, col, kb, k)
-    t = w.transpose(2, 0, 3, 4, 1).astype(bfloat16)  # (col, core, kb, k, e)
+    t = w.transpose(2, 3, 0, 4, 1).astype(bfloat16)  # (col, kb, core, k, e)
     return pad_blocks(np.ascontiguousarray(t).reshape(COLS * CORES * (RK // RKT), -1).view(np.uint8))
 
 
 def router_weight(table) -> np.ndarray:
     t = np.asarray(table, np.uint8)[:, : RKT * MT * 2].copy().view(bfloat16).astype(np.float32)
-    return t.reshape(COLS, CORES, RK // RKT, RKT, MT).transpose(1, 4, 0, 2, 3).reshape(EXPERTS, COLS * RK)
+    return t.reshape(COLS, RK // RKT, CORES, RKT, MT).transpose(2, 4, 0, 1, 3).reshape(EXPERTS, COLS * RK)
 
 
 def expert_tables(ck, l: int, inter: int, hidden: int):
-    """Weight layer l's experts as E1's and E2's tables (ops.layer_tables' order, every block
-    padded to B: Q8's in blocks of KQ in-features)."""
+    """Weight layer l's experts as E1's and E2's tables (ops.gu_blocks' and ops.dn_blocks' orders of
+    the tiled blocks: NV, or Q8 in blocks of KQ in-features)."""
     p = ref.layer_prefix(l) + "mlp.experts."
     q8 = ck.dtype(p + "w13_values") == "I8"
-    if not q8:
-        gu, dn, _ = ops.layer_tables(ck, l, inter, hidden)
-        return gu, dn, False
     v13, s13, v2, s2 = (ck.raw(p + n) for n in ("w13_values", "w13_scales", "w2_values", "w2_scales"))
+    f13 = None if q8 else ck.get(p + "w13_factor")
+    f2 = None if q8 else ck.get(p + "w2_factor")
     gus, dns = [], []
     for e in range(v13.shape[0]):
-        a = np.asarray(v13[e]).reshape(2 * inter, hidden)
-        sa = np.asarray(s13[e]).reshape(2 * inter, -1)
-        gate, up = ops.pack_q8(a[0::2], sa[0::2], KQ), ops.pack_q8(a[1::2], sa[1::2], KQ)
-        dn = ops.pack_q8(np.asarray(v2[e]).reshape(hidden, inter), np.asarray(s2[e]).reshape(hidden, -1), KQ)
-        gus.append(pad_blocks(ops.gu_blocks(gate, up)))
-        dns.append(pad_blocks(ops.dn_blocks(dn)))
-    return np.concatenate(gus), np.concatenate(dns), True
+        if q8:
+            a = np.asarray(v13[e]).reshape(2 * inter, hidden)
+            sa = np.asarray(s13[e]).reshape(2 * inter, -1)
+            gate, up = q8_tiles(a[0::2], sa[0::2]), q8_tiles(a[1::2], sa[1::2])
+            dn = q8_tiles(np.asarray(v2[e]).reshape(hidden, inter), np.asarray(s2[e]).reshape(hidden, -1))
+        else:
+            a = np.asarray(v13[e]).reshape(2 * inter, hidden // 2)
+            sa = np.asarray(s13[e]).reshape(2 * inter, hidden // 16)
+            gate, up = nv_tiles(a[0::2], sa[0::2], f13[e]), nv_tiles(a[1::2], sa[1::2], f13[e])
+            dn = nv_tiles(np.asarray(v2[e]).reshape(hidden, inter // 2), np.asarray(s2[e]).reshape(hidden, inter // 16), f2[e])
+        gus.append(ops.gu_blocks(gate, up))
+        dns.append(ops.dn_blocks(dn))
+    return np.concatenate(gus), np.concatenate(dns), q8
 
 
 def expert_unblock(table_e, q8: bool, kbs: int, gu: bool):
     """An expert's table (blocks, B) back to its weights: gate and up (gu), else down."""
-    kt = KQ if q8 else KT
-    nb = ops.ex_block_bytes(q8, kt)
-    t = np.asarray(table_e, np.uint8)[:, :nb]
+    fmt = FMT_Q8 if q8 else FMT_NV
+    t = np.asarray(table_e, np.uint8)
     if gu:
         g, u = ops.gu_unblocks(t, kbs)
-        return ops.unpack(g, q8, kt), ops.unpack(u, q8, kt)
-    return ops.unpack(ops.dn_unblocks(t, kbs), q8, kt)
+        return untile_blocks(g, fmt), untile_blocks(u, fmt)
+    return untile_blocks(ops.dn_unblocks(t, kbs), fmt)
 
 
 # --- the operator -----------------------------------------------------------------------------
@@ -152,7 +259,7 @@ def step_operator(gcap: float = 4.0, ucap: float = 25.0, scale: float = 8.0, eps
     def kernels(col: int, core: int):
         kdir = Path(config.aie_kernels_dir())
         here = Path(__file__).resolve().parent / "kernels"
-        route = (col, core) == (0, CORES - 1)
+        route = (col, core) == (0, 0)
         tag = "route" if route else "base"
         flags = [f"-DST_KT={KT}", f"-DST_GCAP={float(gcap)!r}f", f"-DST_UCAP={float(ucap)!r}f",
                  f"-DST_SCALE={float(scale)!r}f", f"-DST_EPS={float(eps)!r}f", f"-DST_TAG={tag}"] + \
@@ -193,8 +300,9 @@ def step_operator(gcap: float = 4.0, ucap: float = 25.0, scale: float = 8.0, eps
     for i in range(SLOTS):
         ns[f"Y{i}"] = Out(ns[f"yn{i}"], obj_shape=(CORES * YO,), per=(cols,))
         ns[f"YB{i}"] = Out(ns[f"ybn{i}"], obj_shape=(CORES * YO,), per=(cols,))
-    ns["image"] = Out(ROUTE_SLOTS, dtype=np.int32, obj_shape=(CORES * YO,), per=(cols,))
-    ns["rwo"] = Out(WV, obj_shape=(CORES * YO,), per=(cols,))
+    # T's outs, each with room past its end for the last object's other 3 cores' zeros
+    ns["image"] = Out(ROUTE_SLOTS + IMAGE_PAD, dtype=np.int32, obj_shape=(CORES * YO,), per=(cols,))
+    ns["rwo"] = Out(WV + RWO_PAD, obj_shape=(CORES * YO,), per=(cols,))
     ns["junk"] = Out(CORES * YO, obj_shape=(CORES * YO,), per=(cols,))
     for nm in [f"e{i}" for i in range(COLS)] + [f"d{i}" for i in range(COLS)] + \
             [f"zat{k}" for k in range(ZSLOTS)] + [f"zfirst{k}" for k in range(ZSLOTS)]:
@@ -361,13 +469,13 @@ def step_operator(gcap: float = 4.0, ucap: float = 25.0, scale: float = 8.0, eps
                     run = CORES * (RK // RKT)
                     W.fill(TAP((total,), c * run * B, [run, 2, B // 2], [B, B // 2, 1]), lane=c, managed=False)
             elif kind == K_T:
-                lead = (CORES - 1) * YO
-                for q in range(10):
-                    ds.append(self.junk.drain(TAP((CORES * YO,), 0, [lead], [1]), lane=0, wait=True, managed=False))
-                    if q < 8:
-                        ds.append(self.image.drain(TAP((ROUTE_SLOTS,), 4 * q, [4], [1]), lane=0, wait=True, managed=False))
-                    else:
-                        ds.append(self.rwo.drain(TAP((WV,), 8 * (q - 8), [8], [1]), lane=0, wait=True, managed=False))
+                # column 0's 10 objects, the routing core (core 0) first in each, the other 3 cores'
+                # zeros after it: an object's zeros land on the next objects' places, which they
+                # write after (the last's past the words' end)
+                ds = [self.image.drain(TAP((size(self.image),), 0, [8, CORES * YO // 2], [YO // 2, 1]), lane=0,
+                                       wait=True, managed=False),
+                      self.rwo.drain(TAP((size(self.rwo),), 0, [2, CORES * YO], [YO, 1]), lane=0, wait=True,
+                                     managed=False)]
                 fill(self, i, "a", 0, 0, [PROG_AT], [1])
                 lane_b, _ = source(self, i, "b")
                 fill(self, i, "b", 0, 0, [size(lane_b)], [1])
@@ -390,7 +498,7 @@ def step_operator(gcap: float = 4.0, ucap: float = 25.0, scale: float = 8.0, eps
                         used += CW
                     pad(self, i, c, used)
             elif kind == K_AR1:
-                ds = [Y.drain(TAP((size(Y),), c * CORES * PART, [8, CORES, YO], [YO, PART, 1]), lane=c, wait=True,
+                ds = [Y.drain(TAP((size(Y),), c * CORES * PART, [PART // YO, CORES, YO], [YO, PART, 1]), lane=c, wait=True,
                               managed=False) for c in range(COLS)]
                 for c in range(COLS):
                     used = 0
@@ -522,6 +630,21 @@ def _check(a) -> int:
     kbs_d = I // (KQ if q8 else KT)
     gub, dnb = gu.shape[0] // a.experts * B, dn.shape[0] // a.experts * B
 
+    # a measurement of a hang: the first N1 phases of step 1, N2 of step 2 (0: no step 2)
+    N1 = int(os.environ.get("BONSAIAI_INKSTEP_N1", "6"))
+    RDBG = os.environ.get("BONSAIAI_INKSTEP_RDBG") == "1"
+    N2 = int(os.environ.get("BONSAIAI_INKSTEP_N2", "3"))
+    keep = [i for i, ok in enumerate([N1 > 0, N1 > 2, N1 > 2, N2 > 0, N2 > 1, N1 > 5, N2 > 2]) if ok]
+
+    def pick_out(r1, r2, ref_vals=None):
+        if ref_vals is None:
+            ref_vals = (r1["Y"][0], r1["image"], r1["rwo"], r2 and r2["Y"][0], r2 and r2["Y"][1],
+                        r1["Y"][5] if N1 > 5 else None, r2 and N2 > 2 and r2["Y"][2])
+        out = tuple(ref_vals[i] for i in keep)
+        if RDBG: # R's partial sums ([column][expert] float32 as bf16 pairs)
+            out += (ref_vals[-1],) if len(ref_vals) > 7 else (r1["Y"][1],)
+        return out
+
     class Graph(iron.Graph):
         def __init__(self):
             self.cache = iron.state((16, d))
@@ -531,30 +654,34 @@ def _check(a) -> int:
                  x6: Scratchpad[np.int32], x7: Scratchpad[np.int32], p: Scratchpad[np.int32]):
             ids = [x0, x1, x2, x3, x4, x5, x6, x7]
             gq = g_rows(6144) // (COLS * CORES * MT)
-            r1 = call([dict(d=(K_G, 0, gq, d // KT), W=Wq, XA=x, yn=g_rows(6144)),
+            ph1 = [dict(d=(K_G, 0, gq, d // KT), W=Wq, XA=x, yn=g_rows(6144)),
                        dict(d=(K_R, 0, 1, RK // RKT), W=Rt, XA=x, yn=COLS * EXPERTS * 2),
                        dict(d=(K_T, 0, 0, 0), XB=Prog, sa=2 * 1),
                        # the attention residual over 4 block states and x, 3 queries, normed
                        dict(d=(K_AR1, 0, 3, 4), XA=Blocks, XB=x, XC=Qs, yn=COLS * CORES * PART),
                        dict(d=(K_AR2, F_NORM, 3, 4), XB=Blocks, XC=x, sa=2 * 3, yn=3 * d, ybn=COLS * CORES * YO),
-                       dict(d=(K_AR3, F_NORM, 3, 0), XC=Wns, sa=2 * 4 + 1, sb=2 * 4, yn=3 * d)])
+                       dict(d=(K_AR3, F_NORM, 3, 0), XC=Wns, sa=2 * 4 + 1, sb=2 * 4, yn=3 * d)]
+            r1 = call(ph1[:N1])
             ev = {**{f"e{c}": ids[c] * gub for c in range(COLS)}, **{f"d{c}": ids[c] * dnb for c in range(COLS)}}
-            r2 = call([dict(d=(K_E1, F_Q8 if q8 else 0, I // MT // CORES, kbs_e), W=Wg, XA=x, XB=r1["rwo"], yn=TOP * I),
+            if N2 == 0:
+                return pick_out(r1, None)
+            ph2 = [dict(d=(K_E1, F_Q8 if q8 else 0, I // MT // CORES, kbs_e), W=Wg, XA=x, XB=r1["rwo"], yn=TOP * I),
                        dict(d=(K_E2, F_Q8 if q8 else 0, d // MT // CORES, kbs_d), W=Wd, sa=0, yn=TOP * d),
                        # the experts' parts summed, convolved over the cache, plus x as the residual
-                       dict(d=(K_CV, F_RES, 0, TOP), XB=Taps, XC=x, sa=2 * 1, yn=d, z=0)],
+                       dict(d=(K_CV, F_RES, 0, TOP), XB=Taps, XC=x, sa=2 * 1, yn=d, z=0)]
+            r2 = call(ph2[:N2],
                       {**ev, "zat0": p * d, "zfirst0": iron.clamp(p * d - 3 * d, lo=0),
                                                               "nprev": iron.clamp(p, hi=3)}, z=[self.cache])
-            return (r1["Y"][0], r1["image"], r1["rwo"], r2["Y"][0], r2["Y"][1], r1["Y"][5], r2["Y"][2])
+            return pick_out(r1, r2)
 
         def reference(self, x, p=None, **ids):
             xs = f32(x)
             yq = g_weight(np.asarray(Wq), 6144, d) @ xs
             rw = router_weight(np.asarray(Rt))
             chosen, w = ref.route(rw @ xs, bias.astype(np.float64), TOP, 8.0)
-            img = np.zeros(ROUTE_SLOTS, np.int32)
+            img = np.zeros(ROUTE_SLOTS + IMAGE_PAD, np.int32)
             img[:8] = chosen
-            wv = np.zeros(WV, np.float32)
+            wv = np.zeros(WV + RWO_PAD, np.float32)
             wv[:TOP] = w
             pick = [ids[f"x{c}"] for c in range(COLS)]
             acts = []
@@ -574,7 +701,8 @@ def _check(a) -> int:
             xsum = f32(bf(f32(parts).sum(0)))
             win = f32(cache_v[pos - 3 : pos])
             conv = sum(np.concatenate([win, xsum[None]])[TAPS - 1 - k] * f32(taps_v)[k] for k in range(TAPS)) + xs
-            return (bf(yqp), img, bf(wv), act, parts, bf(ar), bf(conv))
+            rp = np.stack([rw[:, c * RK:(c + 1) * RK] @ xs[c * RK:(c + 1) * RK] for c in range(COLS)]).astype(np.float32)
+            return pick_out(None, None, (bf(yqp), img, bf(wv), act, parts, bf(ar), bf(conv), rp.reshape(-1).view(bfloat16)))
 
     gr = Graph()
     cg = gr.compile(x=(d,))
@@ -584,6 +712,10 @@ def _check(a) -> int:
     picks = [int(v) for v in rng.choice(a.experts, TOP, replace=False)]
     # the cache's initial contents: the state's image in the bank (export_graph wrote zeros)
     write_check(gr, m, a.out, dict(x=x), {**{f"x{c}": picks[c] for c in range(COLS)}, "p": pos})
+    cb = m["graph"]["buffers"]["cache"]
+    with open(a.out / m["banks"]["scratch"]["image"], "r+b") as fh:
+        fh.seek(cb["offset"])
+        fh.write(cache_v.tobytes())
     print(f"{a.out}: InkStep on layer {l}, experts {picks}")
     return 0
 
