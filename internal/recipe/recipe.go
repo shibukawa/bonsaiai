@@ -59,6 +59,10 @@ type Apple struct {
 	Code     Strings   `yaml:"code"`
 	Convert  Convert   `yaml:"convert"`
 	Finish   []Step    `yaml:"finish"`
+	// Experts are plans of the experts the host runs in internal/lowbit's formats by name
+	// (experts.ParseLowbitPlan's: "0-23:q2k/q3k,24-39:q3k/q3k"), which models.yaml's experts
+	// picks by the machine's memory.
+	Experts map[string]string `yaml:"experts"`
 	// Chips are what some chips' Neural Engines take less of (the file's alone).
 	Chips map[string]Chip `yaml:"chips"`
 }

@@ -1,32 +1,40 @@
 package qwen4
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 
+	"github.com/shibukawa/bonsaiai/internal/llm"
 	"github.com/shibukawa/bonsaiai/internal/llm/experts"
-	"github.com/shibukawa/bonsaiai/internal/safetensors"
+	"github.com/shibukawa/bonsaiai/internal/llm/qwen35"
 )
 
-// ReleaseExperts are the experts of a release on the disk (dir: its config.json, index and
-// shards, bf16) as the host runs them (experts.ExpertRows): for a pack in internal/lowbit's
-// formats encoded from the release's values, not from the MXFP4 of the derived checkpoint.
+// ReleaseExperts are the experts of a release (bf16) as the host runs them (experts.ExpertRows),
+// read from src (a directory, or Hugging Face with Range requests): for a pack in
+// internal/lowbit's formats encoded from the release's values, not from the MXFP4 of the derived
+// checkpoint.
 type ReleaseExperts struct {
 	c     *Config
-	dir   string
+	src   qwen35.Source
 	where map[string]string // tensor → shard
 	mu    sync.Mutex
-	files map[string]*safetensors.File
+	heads map[string]*header
 }
 
-var _ experts.ExpertRows = (*ReleaseExperts)(nil)
+var (
+	_ experts.ExpertRows = (*ReleaseExperts)(nil)
+	_ llm.HostLowbit     = (*Config)(nil)
+)
 
-// OpenReleaseExperts opens the release in dir.
-func OpenReleaseExperts(dir string) (*ReleaseExperts, error) {
-	raw, err := os.ReadFile(filepath.Join(dir, "config.json"))
+// NewReleaseExperts reads the release's config and index from src.
+func NewReleaseExperts(src qwen35.Source) (*ReleaseExperts, error) {
+	raw, err := src.ReadFile("config.json")
 	if err != nil {
 		return nil, err
 	}
@@ -34,7 +42,7 @@ func OpenReleaseExperts(dir string) (*ReleaseExperts, error) {
 	if err != nil {
 		return nil, err
 	}
-	idx, err := os.ReadFile(filepath.Join(dir, "model.safetensors.index.json"))
+	idx, err := src.ReadFile("model.safetensors.index.json")
 	if err != nil {
 		return nil, err
 	}
@@ -42,39 +50,82 @@ func OpenReleaseExperts(dir string) (*ReleaseExperts, error) {
 		WeightMap map[string]string `json:"weight_map"`
 	}
 	if err := json.Unmarshal(idx, &ix); err != nil {
-		return nil, fmt.Errorf("qwen4: %s's index: %w", dir, err)
+		return nil, fmt.Errorf("qwen4: the release's index: %w", err)
 	}
-	return &ReleaseExperts{c: c, dir: dir, where: ix.WeightMap, files: map[string]*safetensors.File{}}, nil
+	return &ReleaseExperts{c: c, src: src, where: ix.WeightMap, heads: map[string]*header{}}, nil
 }
 
-// Close closes the shards.
-func (r *ReleaseExperts) Close() error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	for _, f := range r.files {
-		f.Close()
-	}
-	r.files = map[string]*safetensors.File{}
-	return nil
+// OpenReleaseExperts is NewReleaseExperts of the release in dir.
+func OpenReleaseExperts(dir string) (*ReleaseExperts, error) {
+	return NewReleaseExperts(qwen35.DirSource(dir))
 }
 
+// LowbitRows are the experts of the release of repo (llm.HostLowbit): from local, the release's
+// directory, when it has the release's shards, else from Hugging Face.
+func (c *Config) LowbitRows(ctx context.Context, repo, local string) (experts.ExpertRows, error) {
+	if whole(local) {
+		return OpenReleaseExperts(local)
+	}
+	base, rev, _ := strings.Cut(repo, "@")
+	return NewReleaseExperts(NewHTTPSource(ctx, base, rev))
+}
+
+// whole reports whether dir has a sharded checkpoint's index and every shard it names.
+func whole(dir string) bool {
+	raw, err := os.ReadFile(filepath.Join(dir, "model.safetensors.index.json"))
+	if err != nil {
+		return false
+	}
+	var ix struct {
+		WeightMap map[string]string `json:"weight_map"`
+	}
+	if json.Unmarshal(raw, &ix) != nil || len(ix.WeightMap) == 0 {
+		return false
+	}
+	seen := map[string]bool{}
+	for _, f := range ix.WeightMap {
+		if !seen[f] {
+			if _, err := os.Stat(filepath.Join(dir, f)); err != nil {
+				return false
+			}
+			seen[f] = true
+		}
+	}
+	return true
+}
+
+// read reads elements [begin, end) of a tensor as float32.
 func (r *ReleaseExperts) read(name string, begin, end int) ([]float32, error) {
-	shard, ok := r.where[name]
+	file, ok := r.where[name]
 	if !ok {
-		return nil, fmt.Errorf("qwen4: %s is not in %s", name, r.dir)
+		return nil, fmt.Errorf("qwen4: %s is not in the release", name)
 	}
 	r.mu.Lock()
-	f := r.files[shard]
-	if f == nil {
+	h := r.heads[file]
+	if h == nil {
 		var err error
-		if f, err = safetensors.Open(filepath.Join(r.dir, shard)); err != nil {
+		if h, err = readHeader(r.src, file); err != nil {
 			r.mu.Unlock()
 			return nil, err
 		}
-		r.files[shard] = f
+		r.heads[file] = h
 	}
 	r.mu.Unlock()
-	return f.Float32Range(name, begin, end)
+	t, ok := h.tensors[name]
+	if !ok {
+		return nil, fmt.Errorf("qwen4: %s is not in %s", name, file)
+	}
+	es := dtypeSize(t.DType)
+	if es == 0 {
+		return nil, fmt.Errorf("qwen4: %s: dtype %s", name, t.DType)
+	}
+	b, err := tensorAt{name: name, file: file, base: h.base, t: t}.read(r.src, int64(begin*es), int64((end-begin)*es))
+	if err != nil {
+		return nil, err
+	}
+	v := make([]float32, end-begin)
+	decodeRow(v, b, t.DType)
+	return v, nil
 }
 
 // GateUp is expert e of layer l's gate_up_proj, the gate's row j (row j of the release's) at 2j
@@ -108,3 +159,8 @@ func (r *ReleaseExperts) Down(l, e int, dst []float32) error {
 	copy(dst, v)
 	return nil
 }
+
+// Close lets the release go (nothing is held open: a directory's files are read by name).
+func (r *ReleaseExperts) Close() error { return nil }
+
+var _ io.Closer = (*ReleaseExperts)(nil)

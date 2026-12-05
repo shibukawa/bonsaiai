@@ -385,13 +385,17 @@ type Run struct {
 	// programs are converted with (Setup.CodesHash): Qwen2.5-Coder's 4 bit tables, which
 	// rounding alone leaves far from the model (docs/design/llm-qwen.md).
 	Codes string
+	// Experts is the format of the experts the host runs (llm.HostRouted): a name of the model's
+	// recipe's apple.experts (a plan of internal/lowbit's 2 and 3 bit formats: Qwen4-35B-A3B's on
+	// 16 and 24 GB), or mxfp4 (also for ""), the pack of the checkpoint's MXFP4.
+	Experts string
 }
 
 // over is r with the fields o gives.
 func (r Run) Over(o Run) Run {
 	return Run{Prefill: cmp.Or(o.Prefill, r.Prefill), Format: cmp.Or(o.Format, r.Format),
 		Context: cmp.Or(o.Context, r.Context), Paged: cmp.Or(o.Paged, r.Paged), Tier: cmp.Or(o.Tier, r.Tier),
-		Codes: cmp.Or(o.Codes, r.Codes)}
+		Codes: cmp.Or(o.Codes, r.Codes), Experts: cmp.Or(o.Experts, r.Experts)}
 }
 
 // zero reports whether r gives nothing.

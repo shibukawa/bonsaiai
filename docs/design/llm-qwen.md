@@ -459,6 +459,43 @@ buffers when the table is written and against the table's when it is opened.
   records the pieces written: a run cut off goes on where it stopped. Measured (M2 16 GB, 2026-12-04):
   13.4 MB/s read (about 50 minutes for the 41 GB), 130-147 MB RSS.
 
+### Experts in 2 and 3 bits by the machine's memory
+
+The experts in MXFP4 are 17.15 GB, which a machine of 16 GB does not hold: about 19 % of the
+experts a token picks were read from the disk. The host also runs them in `internal/lowbit`'s
+formats, after llama.cpp's K quants, chosen by the machine's memory (`models.yaml`'s `experts`, the
+plans in `model-recipes.yaml`'s `apple.experts`): `2bit` on 16 GB, `3bit` on 24 GB, MXFP4 from 32 GB.
+
+- **Formats** (`internal/lowbit`): super blocks of 256 values with an fp16 `d`, sub blocks of 16
+  with a 4 bit `k`, each value an odd level times `d·k` (q2k: ±1, ±3, 2.31 bits a value; q3k: ±1 …
+  ±7, 3.31 bits). The bytes are laid out for NEON: two blocks of 32 share 16 bytes, so that a mask
+  and three shifts give 16 codes in the order of the host's input vector (`at`), and Q3's high
+  bits sit where a shift and `BIT` insert them. A dot product is a TBL for the levels, one for each
+  block's `k`, `MUL`, two `SDOT`s and an `FMLA` by the block's scale: an expert's gate and up
+  (1024 rows of 2048) in 69 µs (q2k) and 84 µs (q3k) on a core of an M2, against MXFP4's 49 µs.
+- **Plans** (`experts.ParseLowbitPlan`): `2bit` is Unsloth's UD-IQ2_XXS split of the model
+  (`0-23:q2k/q3k,24-39:q3k/q3k`: the down projection one step above the gate and up, the later
+  layers higher), 11.77 GB; `3bit` every layer in q3k, 13.3 GB.
+- **Weights** (llama.cpp's imatrix): `experts.Stats` sums, per expert, the squares of each column
+  of the inputs of its gate and up and of its down products as the model runs
+  (`Placement.Stats`, `BONSAIAI_DEV=moe.stats=FILE`); a row's error is weighted by the means, with
+  8 rows of the layer's mean added to each expert's. The texts are `experts.CalibTexts`, 17419
+  tokens of this project's English and Japanese docs and Go code.
+- **Making** (`chat.makeLowbit`, a builder): after the programs, the statistics measured with the
+  model prepared with the MXFP4 pack (about 35 minutes on an M2 16 GB), then the release's bf16
+  experts (`llm.HostLowbit`, `qwen4.ReleaseExperts`: the release's directory in the cache, else
+  Hugging Face) encoded a layer at a time (`experts.WriteLowbitPack`, about 13 minutes). Both are
+  entries of the sources (`experts-stats`, `experts-lowbit`): another machine takes the pack
+  alone, without the MXFP4 pack. By hand: `bonsaiai-dev lowbit`.
+
+Measured (M2 16 GB, the Neural Engine's programs in lut8 for all):
+
+| experts | size | perplexity (6035 tokens of other text) | generation (6 prompts × 150 tokens) |
+|---|---|---|---|
+| MXFP4 | 17.15 GB | 11.10 | 5.2-5.9 tokens/s |
+| 2bit | 11.77 GB | 11.51 | 7.4-8.3 tokens/s (the first kernel) |
+| q2k/q3k in every layer | 10.70 GB | 11.88 | 9.1-10.0 tokens/s |
+
 ## Not adopted
 
 - lut6 for Qwen3.5-0.8B / 4B, lut4 for any Qwen3.5: accuracy (see Formats).

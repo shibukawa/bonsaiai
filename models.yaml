@@ -513,8 +513,17 @@ models:
     # 3.01 GiB, not 2.52, and on an M2 16 GB with other apps (4.6 GB in the compressor) the page
     # cache's share of the experts falls by as much: 4.2-5.3 tok/s against 4.4-5.4 without it.
     # So none on 16 GB; from 24 GB (not measured there)
+    # The experts by the machine's memory (plans of model-recipes.yaml's apple.experts, each a pack
+    # of its own written from the release's bf16, weighted by the importance of the experts'
+    # columns measured over 17419 tokens): on 16 GB 2bit (11.8 GB: Unsloth's UD-IQ2_XXS's split,
+    # the gate and up of layers 0-23 in 2 bits and the rest in 3), 7.4-8.3 tokens/s against MXFP4's
+    # 5.2-5.9 (M2 16 GB, 6 prompts × 150 tokens; 9.1-10.0 with the faster kernel of later), the
+    # perplexity of 6035 tokens of text 11.51 against 11.10; on 24 GB 3bit (13.3 GB, every layer in
+    # 3 bits; not measured); from 32 GB MXFP4 (17.2 GB)
+    experts: 2bit
     variants:
-      24: {tier: "2048"}
+      24: {tier: "2048", experts: 3bit}
+      32: {experts: mxfp4}
     # the guess of the next layer's experts holds 59-65 % of them in its top 8: bringing in 8 made
     # the generation 3.2-3.5 tok/s, 2 4.4-5.4, none 4.5-5.3 (M2 16 GB, 6 prompts × 150 tokens)
     experts_prefetch: 2

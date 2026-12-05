@@ -341,6 +341,9 @@ func OpenHostWith(rec *HostRecord, sh Shape, p Placement) (*Host, error) {
 	if path, ok := DebugOpt("trace"); ok && path != "" {
 		h.trace = openTrace(path)
 	}
+	if p.Stats != nil {
+		h.collectInto(p.Stats)
+	}
 	if path, ok := DebugOpt("stats"); ok && path != "" {
 		h.CollectStats()
 		h.statsTo = path

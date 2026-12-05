@@ -424,6 +424,39 @@ preserve_thinking を常に使う。リクエストの値は「指定なし」�
   途中で切れた実行は続きから再開する。測った値 (M2 16 GB、2026-12-04): 読み込み 13.4 MB/s (41 GB で
   約 50 分)、RSS 130-147 MB。
 
+### メモリ量で選ぶ 2・3 ビットの専門家
+
+MXFP4 の専門家は 17.15 GB で、16 GB のマシンには収まらない (トークンが選んだ専門家の約 19 % をディスクから読んでいた)。
+ホストは `internal/lowbit` の形式 (llama.cpp の K quants にならったもの) でも専門家を動かし、マシンのメモリ量で選ぶ
+(`models.yaml` の `experts`、計画は `model-recipes.yaml` の `apple.experts`): 16 GB は `2bit`、24 GB は `3bit`、
+32 GB からは MXFP4。
+
+- **形式** (`internal/lowbit`): 256 値のスーパーブロックに fp16 の `d`、16 値のサブブロックに 4 bit の `k`。各値は
+  奇数のレベルに `d·k` を掛けたもの (q2k: ±1, ±3 で 1 値 2.31 bit、q3k: ±1 … ±7 で 3.31 bit)。バイトは NEON 向けに
+  並べる: 32 値のブロック 2 つで 16 バイトを共有し、マスク 1 回とシフト 3 回でホストの入力ベクトルの順の 16 個の
+  符号が得られる (`at`)。Q3 の上位ビットは、シフト 1 回と `BIT` で差し込める位置に置く。内積は、レベルの TBL、
+  ブロックの `k` の TBL、`MUL`、`SDOT` 2 回、ブロックのスケールでの `FMLA`。専門家 1 つの gate と up
+  (2048 列 × 1024 行) が M2 の 1 コアで 69 µs (q2k)、84 µs (q3k)。MXFP4 は 49 µs。
+- **計画** (`experts.ParseLowbitPlan`): `2bit` はこのモデルの Unsloth UD-IQ2_XXS の分け方
+  (`0-23:q2k/q3k,24-39:q3k/q3k`: down は gate と up より 1 段上、後ろの層ほど上)、11.77 GB。`3bit` は全層 q3k、13.3 GB。
+- **重み** (llama.cpp の imatrix): `experts.Stats` が、モデルを動かしながら、専門家ごとに gate と up、down の入力の
+  列ごとの二乗和を集める (`Placement.Stats`、`BONSAIAI_DEV=moe.stats=FILE`)。行の誤差はその平均で重みを付け、
+  各専門家の分に層の平均を 8 行ぶん足す。文は `experts.CalibTexts` (このプロジェクトの英語と日本語の文書と Go の
+  コード、17419 トークン)。
+- **作り方** (`chat.makeLowbit`、ビルダー): プログラムの後、MXFP4 のパックで用意したモデルで統計を測り
+  (M2 16 GB で約 35 分)、リリースの bf16 の専門家 (`llm.HostLowbit`、`qwen4.ReleaseExperts`: キャッシュにある
+  リリースのディレクトリ、なければ Hugging Face) を層ごとに符号化する (`experts.WriteLowbitPack`、約 13 分)。
+  どちらもソースのエントリ (`experts-stats`、`experts-lowbit`) で、他のマシンは MXFP4 のパックなしにパックだけを取る。
+  手で作るときは `bonsaiai-dev lowbit`。
+
+測った値 (M2 16 GB、Neural Engine のプログラムはどれも lut8):
+
+| 専門家 | 大きさ | パープレキシティ (別の文 6035 トークン) | 生成 (6 プロンプト × 150 トークン) |
+|---|---|---|---|
+| MXFP4 | 17.15 GB | 11.10 | 5.2-5.9 トークン/秒 |
+| 2bit | 11.77 GB | 11.51 | 7.4-8.3 トークン/秒 (最初のカーネル) |
+| 全層 q2k/q3k | 10.70 GB | 11.88 | 9.1-10.0 トークン/秒 |
+
 ## 採らなかったもの
 
 - Qwen3.5-0.8B / 4B の lut6、Qwen3.5 の lut4: 精度 (「形式」)

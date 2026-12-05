@@ -40,6 +40,16 @@ func (f *File) ConvertOf(model string) Convert {
 	return Convert{}
 }
 
+// ExpertsPlan is the plan named name of model's apple.experts.
+func (f *File) ExpertsPlan(model, name string) (string, bool) {
+	m, ok := f.Models[model]
+	if !ok || m.Apple == nil {
+		return "", false
+	}
+	p, ok := m.Apple.Experts[name]
+	return p, ok
+}
+
 // ChatModelCode is the file of the chat models' conversion, which reads apple.chips.
 const ChatModelCode = "internal/chat/model.go"
 

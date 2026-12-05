@@ -1,0 +1,335 @@
+# Architecture
+
+[日本語](architecture.ja.md)
+
+The vendor stacks BonsaiAI sits on, how the code is split, the rules that keep it free of cgo, how it is
+tested, and how models are converted. The public API is in [api.md](api.md); each backend has its
+own file ([Neural Engine](apple-neural-engine.md), [Core AI](apple-coreai.md), [Core ML](apple-coreml.md), [Intel](intel.md), [AMD](amd.md)).
+
+## Vendor software stacks
+
+| Vendor | OS | Path BonsaiAI takes | Backend name |
+|---|---|---|---|
+| Intel NPU (Core Ultra, Meteor Lake and later) | Linux, Windows | Level Zero loader (`libze_loader.so.1` / `ze_loader.dll`) + the NPU graph extension, through purego | `levelzero` |
+| Intel (checks without the NPU) | any | OpenVINO IR run by OpenVINO itself (CPU plugin, or `BONSAIAI_DEV=ov.device=NPU`) | `openvino` (only with `BONSAIAI_BACKEND=openvino`) |
+| AMD XDNA (Ryzen AI, Phoenix and later) | Linux | `amdxdna` kernel driver, ioctl and mmap through `golang.org/x/sys/unix` (not even purego) | `xdna` |
+| AMD XDNA | Windows (Linux for tests) | XRT (`xrt_coreutil.dll`) through `native/xrtshim`, a small C library loaded at run time | `xrt` (on Linux only with `BONSAIAI_BACKEND=xrt`) |
+| Apple Neural Engine | macOS | Core ML through `purego/objc` | `coreml` (default) |
+| Apple Neural Engine | macOS 27 | Core AI through a Swift shim (`libcaishim.dylib`, embedded, loaded with purego) | `coreai` (`WithBackend("coreai")`, `BONSAIAI_BACKEND=coreai`) |
+| Qualcomm Hexagon NPU (Snapdragon X, X2) | Windows on Arm | QNN C API through purego: the `QnnHtp.dll` front end, which runs on the Hexagon NPU Runtime Driver the NPU driver installs | `qnn` (`internal/backend/qnn`: Core ML's MIL programs lowered by `internal/qnn/qnnlower`; program format `qnn`, `BONSAIAI_BACKEND=qnn`) |
+
+### Intel
+
+```
+app (Go, purego)
+  └─ libze_loader.so.1 / ze_loader.dll            Level Zero loader (MIT)
+       └─ libze_intel_npu.so.1 / (Windows DLL)    UMD, intel/linux-npu-driver (MIT)
+            ├─ libnpu_driver_compiler.so          compiler in the driver: OpenVINO IR → NPU blob
+            └─ /dev/accel/accelN                  KMD intel_vpu (drivers/accel/ivpu, GPL)
+```
+
+- The NPU extensions (`intel/level-zero-npu-extensions`) are all C ABI, reached through the
+  versioned DDI table of `ze_graph_ext.h`. The extension name is versioned on old drivers
+  (`ZE_extension_graph_1_2`) and plain on new ones (`ZE_extension_graph`); both are accepted.
+- The firmware job format is internal to the UMD and not in the `ivpu_accel.h` UAPI, so direct
+  ioctl is not practical. Level Zero is the only good path.
+- `zeGraphCreate` takes a compiled blob (`ZE_GRAPH_FORMAT_NATIVE`) or OpenVINO IR
+  (`ZE_GRAPH_FORMAT_NGRAPH_LITE`, compiled in the driver). The IR I/O description is a port of
+  OpenVINO's `serializeIOInfo`; `--config` options come from `GraphSource.BuildFlags`.
+- Driver, compiler and firmware versions must match ("MAPPED_INFERENCE_VERSION is NOT compatible
+  with the ELF" otherwise). On Linux `/dev/accel/accel0` needs the `render` group.
+
+### AMD
+
+```
+app (Go)
+  └─ golang.org/x/sys/unix ioctl / mmap
+       └─ /dev/accel/accelN    KMD amdxdna (drivers/accel/amdxdna, upstream since Linux 6.14)
+
+official path, for reference: C++ app ─ libxrt_coreutil.so.2 + xrt_plugin.*-amdxdna (shim, Apache-2.0)
+```
+
+- The UAPI (`amdxdna_accel.h`) is small and stable: `CREATE_HWCTX / DESTROY_HWCTX / CONFIG_HWCTX /
+  CREATE_BO / GET_BO_INFO / SYNC_BO / EXEC_CMD / WAIT_CMD / GET_INFO / SET_STATE / GET_ARRAY`.
+- Work goes to a hardware context (a partition of columns) as `ert_start_kernel_cmd` packets in a
+  command BO. Programs are xclbin (AXLF; the PDI overlay in `AIE_PARTITION`) plus control code
+  (IRON's `insts.bin`), or a full ELF (AIE2P, Strix Point and later).
+- XRT's C API is not usable from purego: hardware contexts and modules are C++ only and the remaining
+  C calls are variadic. So Linux talks to the driver directly, porting XRT's shim (Apache-2.0); Windows,
+  whose KMD interface is private, goes through XRT's C++ library via xrtshim. Details in [amd.md](amd.md).
+
+### Apple
+
+- The ANE's own framework (`AppleNeuralEngine.framework`, `_ANEClient`) is private. Core ML (and Core AI
+  on macOS 27) are the public paths.
+- `MLComputeUnitsCPUAndNeuralEngine` (macOS 13+) excludes the GPU; "Neural Engine only" cannot be asked for.
+- `MLComputePlan` (macOS 14.4+) gives each op's preferred and supported devices before running. Strict
+  mode uses it. It is an estimate, not a guarantee of where ops run.
+- Core AI reports placement from its own compile cache (the MPSGraph delegate's manifest,
+  `mps.fullyPlacedOnANE`). See [apple-coreai.md](apple-coreai.md).
+
+### Qualcomm
+
+The HTP's specifications and what we learned of it (operations taken, speeds, numerics, settings, power, tools) are gathered in [qualcomm.md](qualcomm.md).
+
+```
+App (Go, purego)
+  └─ QnnHtp.dll                     QNN HTP front end (QAIRT, 4.5 MB): the one file BonsaiAI brings
+       └─ HtpUsrDrv.dll             Hexagon NPU Runtime Driver (HNRD), in the NPU driver's HTP folder
+            ├─ QnnHtpPrepareDrv.dll                          graph compiler (online prepare)
+            ├─ QnnHtpV81StubDrv.dll, libQnnHtpV81SkelDrv.so  CPU and DSP sides; the skel is signed
+            └─ libcdsprpc.dll (FastRPC), qcnspmcdm           KMD, an MCDM compute accelerator
+```
+
+- The OEM installs HNRD with the NPU driver (`qcnspmcdm*.inf`). With no `QnnHtpV*Stub.dll` beside it,
+  `QnnHtp.dll` switches to HNRD (QAIRT docs, "Hexagon NPU Runtime Driver (Windows Only)": QNN 2.22.2 or
+  later, forward and backward compatible), so a Snapdragon machine runs on its stock drivers.
+  `Backend.UserDriver()` returns the `HtpUsrDrv.dll` the process loaded.
+- Work is a graph: QNN ops (package `qti.aisw`, e.g. `MatMul`) added with `QnnGraph_addNode` and
+  compiled by HNRD in `QnnGraph_finalize`. A graph machine like Intel: HNRD rejects custom op
+  packages, so there are no kernels of our own.
+- A compiled context is saved with `QnnContext_getBinary` and read back with
+  `QnnContext_createFromBinary` after `QnnContext_validateBinary`. A binary is tied to the HTP arch (V73,
+  V81) and to what HNRD supports (HNRD 2.41 writes context blob 3.3.3); one that does not validate is
+  compiled again. `QnnSystem.dll` (`QnnSystemContext_getBinaryInfo`) lists a binary's graphs and
+  tensor ids.
+- A chat model's contexts go in the sources per HTP architecture as one package that runs it alone
+  (`qnn-v81`: contexts, tables, config, tokenizer; `bonsaiai-dev models package MODEL/qnn-ARCH`),
+  which a machine of that HTP takes instead of the checkpoint and the compile
+  ([distribution.md](distribution.md#qualcomm-packages-per-htp)).
+- Struct layouts follow the QAIRT 2.52 headers and are checked by `TestLayout`. arm64 only:
+  `QnnGraph_addNode` takes `Qnn_OpConfig_t` (80 bytes) by value, which AAPCS64 passes as a pointer to
+  a copy.
+- **No Go callback into QNN.** On windows/arm64, Go 1.27's `runtime·callbackasm1` saves R19–R28 but
+  not the callee-saved F8–F15 (darwin and freebsd do; golang/go#82503). With a Go log callback,
+  QNN lost its float state: `QnnContext_createFromBinary` threw "invalid hash bucket count" (an
+  MSVC `unordered_map` sizes its buckets in float) and finalize failed at the DEBUG log level. The
+  logger is created with no callback (the backend's default stream).
+- Snapdragon X2 Plus (X2P42100, V81, VTCM 8 MB, 32 GB; NPU driver 30.0.220.11010, HNRD 2.41, front
+  end 2.52): fp16 `MatMul` [1,256]×[256,128] within 8e-4 of the CPU, finalize 10 ms, a 110 KB binary
+  read back and run. One-row fp16 weights, 8 layers of 4096×4096, each different: 122–127 GB/s
+  (2.1–2.2 ms a run), about twice the Neural Engine.
+- Linux: HNRD is Windows only. Linux would need QAIRT's whole runtime (stub, skel, prepare) beside the
+  front end, FastRPC and the CDSP firmware. Not started.
+
+Distribution and license:
+
+- `QnnHtp.dll` is under Qualcomm's AI Stack License (the SDK's `LICENSE.pdf`, the same file as
+  `Qualcomm_LICENSE.pdf` in Microsoft's `Microsoft.ML.OnnxRuntime.QNN` NuGet): object code may be
+  distributed and sublicensed only as incorporated in an application, never standalone; no reverse
+  engineering; Qualcomm may end the license without cause; some uses are prohibited (section 2(d)).
+- The application is bonsaiaid: only it opens the NPU, and `ai` clients talk to it over a socket.
+- Bao (github.com/moriyoshi/bao, v0.0.9) translates `QnnHtp.dll` into `internal/qnn/qnnhtp`, a Go
+  package that links the DLL's image into the binary and loads it from memory. Its README.md and
+  `gen.sh` hold the recipe (QAIRT 2.52.0.261104, `bao build -target windows/arm64 -symbol
+  QnnInterface_getProviders -package qnnhtp`), and it carries Qualcomm's `LICENSE.pdf` and notices.
+  It is the default on windows/arm64 (2026-12-02): `internal/qnn` links it there
+  (`linked_windows_arm64.go`), and `qnn.Load("")` takes it when `BONSAIAI_QNN_LIB` is not set.
+  The build tag `noqnnbao` leaves it out. The planned `qnnembed` is this.
+- Of the commands, bonsaiaid and bonsaiai-dev link it; bonsaiai-chat and `ai` clients do not. It
+  is linked on every Windows on Arm, an NVIDIA or Ampere one too: 4.6 MB more, and Bao's init loads
+  the image and runs its DllMain at start (about 45 ms on the X2 Plus). The QNN backend reports a
+  device only when the driver store holds the Hexagon NPU Runtime Driver
+  (`FileRepository\*\HTP\HtpUsrDrv.dll`), so other machines see neither a device nor an error.
+- The package is committed (2026-12-02), so the DLL's object code is in the module. It is internal:
+  only BonsaiAI's programs can import it, which keeps it incorporated in this application, not a
+  library others take. `go get` of the module downloads it (4.5 MB); only windows/arm64 builds
+  link it.
+- On the X2 Plus it runs as the DLL does: the HNRD path, binaries saved and read back,
+  bonsaiaid → bonsaiai-chat with LFM3-1.7B at 23.4 tokens/s with burst; the binary grows 4.6 MB. It
+  has no module handle, so QnnHtp logs "Failed to get library path from the function pointer." and
+  carries on. Bao patches the DLL's code (TLS loads, imports); `gen.sh` gives the same files on every
+  run.
+- Builds from source with `noqnnbao` (`go install`, `bonsaiai-dev`, `go test`, apps linking the engine) set
+  `BONSAIAI_QNN_LIB` to a `QnnHtp.dll` the developer took from the QAIRT zip
+  (`softwarecenter.qualcomm.com/api/download/software/sdks/Qualcomm_AI_Runtime_Community/All/<v>/v<v>.zip`,
+  no login; HEAD answers 403, a ranged GET 206). 2.52.0.261104's
+  `lib/aarch64-windows-msvc/QnnHtp.dll`: SHA-256
+  `8fbcb76891dac08380bf70dda67ad5c2998e1fb6d9fdd96d850828e949a5a46d`.
+
+## Design policy
+
+### What is shared and what is not
+
+| Layer | Shared | Why |
+|---|---|---|
+| Device listing and opening | yes | hiding sysfs / loader / DLL differences is cheap |
+| Device-visible memory (`Buffer`) | yes | "zero-copy `[]byte` view + explicit Sync" fits every backend |
+| Completion (`Fence`) | yes | a `Wait` that `context.Context` can cancel |
+| Submitting work | no, by capability | graph inference (`GraphRunner`: Intel, Apple) and kernel runs (`KernelRunner`: AMD) differ in arguments and in how they fail |
+| Model format | no | OpenVINO IR, xclbin / ELF and mlpackage / aimodel do not convert into each other |
+
+Intel is a graph machine (a whole network compiled by the driver, no public user-kernel API). AMD is a
+kernel machine (IRON / mlir-aie / Peano kernels poured into the AIE tile array, no public driver
+compiler). The API does not hide this.
+
+Layering: drivers → BonsaiAI core (model and kernel execution) → helpers per use (chat, embeddings,
+images, speech) in `internal/`.
+
+### Why each backend
+
+- **Intel = Level Zero (purego).** The only public path; C ABI with every struct by pointer.
+- **AMD Linux = direct ioctl.** No dependencies, pure Go build. Cost: porting the shim and following
+  changes in the command format.
+- **AMD Windows = XRT through xrtshim.** The KMD interface is private; `xrt_coreutil.dll` is the only
+  public entry and is C++.
+- **Apple = Core ML (purego/objc), Core AI on macOS 27.** GPU excluded and placement checked first.
+  The development machines are Macs, so the API is shaped there.
+- **Qualcomm = QNN C API (purego) on the Hexagon NPU Runtime Driver.** The lowest public layer, and
+  the one the stock driver carries; only the front end comes with BonsaiAI.
+
+## Package layout
+
+Module `github.com/shibukawa/bonsaiai`.
+
+| Path | What |
+|---|---|
+| `bonsaiai.go`, `device.go`, `graph.go`, `kernel.go`, `options.go`, `float16.go` | Public API ([api.md](api.md)) |
+| `backends.go`, `backends_darwin.go` | Register the backends compiled in (Level Zero, xrt, xdna, OpenVINO everywhere; Core ML, Core AI on darwin) |
+| `models.go` | `ModelsYAML`: the embedded `models.yaml` |
+| `modelstore/`, `npuinfo/` | Public packages ([api.md](api.md)) |
+| `internal/types` | Value types shared by the public API and the backends |
+| `internal/backend` | Backend interface and registry; `levelzero`, `openvino`, `amd` (amdxdna), `amdxrt` (XRT), `coreml`, `coreai` |
+| `internal/dl`, `internal/ze` | purego / LoadLibrary wrapper; Level Zero and NPU-extension bindings |
+| `internal/qnn` | QNN bindings (QnnHtp, QnnSystem), arm64 |
+| `internal/xdna`, `internal/xclbin`, `internal/aieelf`, `internal/ert`, `internal/accelfs` | amdxdna UAPI (`xdnasim`: fake driver), AXLF reader, full-ELF reader, ERT packets, `/dev/accel` listing |
+| `internal/mlpackage`, `internal/milspec`, `internal/mlspec` | `.mlpackage` writer (MIL protobuf, MILBlob `weight.bin`); protos generated from coremltools |
+| `internal/coreai/ailower`, `internal/coreai/mlirbc` | MIL → Core AI program; MLIR bytecode |
+| `internal/ovlower`, `internal/ovir`, `internal/ovcpu` | MIL → OpenVINO IR; IR reader; IR on OpenVINO's CPU plugin |
+| `internal/milcpu`, `internal/onnxrt`, `internal/sgemm`, `internal/f32`, `internal/mxfp4`, `internal/vecops` | CPU executors and inner loops |
+| `internal/safetensors`, `internal/gguf`, `internal/torchzip`, `internal/onnx`, `internal/tflite` | Checkpoint readers |
+| `internal/palette` | LUT weight fitting |
+| `internal/llm` (+ `blocks`, `archs`, one package per architecture, `decode`, `chain`, `runner`, `paged`, `experts`, `iron`, `check`) | Converters and runners for language and other models |
+| `internal/chat`, `internal/imagegen/*`, `internal/speech`, `internal/transcribe`, `internal/vision`, `internal/audio`, … | Per-use engines behind the commands |
+| `internal/cache`, `internal/store`, `internal/power`, `internal/mem`, `internal/sysload` | Compile cache and model store, energy counters, page-aligned memory and NPU memory, load |
+| `cmd/bonsaiai`, `cmd/bonsaiai-chat`, `cmd/bonsaiai-image`, `cmd/bonsaiai-audio`, `cmd/bonsaiai-dev` | Commands ([cli.md](cli.md)) |
+| `native/xrtshim`, `internal/backend/coreai/shim` | Shims loaded at run time (C for XRT, Swift for Core AI) |
+| `tools/` | Python references (`tools/ref`), IRON exporters (`tools/amd`), Core ML / Core AI / OpenVINO helpers |
+
+Dependencies of the root package: `github.com/ebitengine/purego` and `golang.org/x/sys` on Linux and
+Windows; on darwin also `google.golang.org/protobuf`, `klauspost/compress` (zstd) and `golang.org/x/text`.
+`npuinfo` uses only the standard library. The commands add more (kong, go-yaml, oto, …).
+
+## purego / ABI rules
+
+```go
+package dl
+func Open(candidates ...string) (*Library, error)      // tries each; ErrLibrary listing what was tried
+func (l *Library) Bind(fptr any, symbol string) error  // RegisterLibFunc's panic as an error
+func (l *Library) Sym(symbol string) (uintptr, error)
+func BindAddr(fptr any, addr uintptr)                  // DDI table function pointers
+```
+
+- C never holds Go memory. Device-visible memory is allocated by the driver (`zeMemAllocHost`, BO mmap)
+  or outside the Go heap (`internal/mem`).
+- No structs by value. Go structs reproduce the C layout by hand, padding written out. The one
+  exception, QNN's `Qnn_OpConfig_t`, is larger than 16 bytes, which AAPCS64 passes as a pointer to a
+  copy (arm64 only).
+- No callbacks: Level Zero events are polled, amdxdna waits in an ioctl (or on the context's syncobj),
+  QNN logs to its default stream. On windows/arm64 a Go callback does not keep F8–F15 for its caller
+  ([Qualcomm](#qualcomm)).
+- Strings are passed as NUL-terminated `[]byte` kept alive with `runtime.KeepAlive` until the call
+  returns; purego's automatic copy is not relied on.
+- No float arguments. Typed `RegisterFunc` only, never `purego.SyscallN`.
+- 64-bit only (`amd64 || arm64`).
+- Linux: `purego.Dlopen(name, RTLD_NOW|RTLD_LOCAL)`. Windows: `windows.LoadLibraryEx(…,
+  LOAD_LIBRARY_SEARCH_DEFAULT_DIRS)` + `GetProcAddress`.
+- With `CGO_ENABLED=0` on Linux, purego's fakecgo runs `dlopen`; fully static links do not work.
+- Without purego (`npuinfo` on darwin): import only `dlopen`/`dlsym`/`dlerror` from libSystem with
+  `//go:cgo_import_dynamic` and assembly trampolines, as `golang.org/x/sys/unix` does, and look the rest
+  up at run time, so a missing private library is an error, not a binary that does not start.
+
+## Testing and diagnostics
+
+| Kind | What | Hardware |
+|---|---|---|
+| ABI golden | `unsafe.Sizeof` / `Offsetof` against values generated once from the C headers (`testdata/abi/levelzero_abi.c`, `testdata/abi/xdna_abi.c`: `ze_*`, `amdxdna_*`, `axlf`, `ert_*`) | no |
+| ioctl numbers | `iowr(…)` against known constants (e.g. `DRM_IOCTL_AMDXDNA_CREATE_BO = 0xC0206443`) | no |
+| xclbin / ELF readers | mlir-aie sample files as fixtures | no |
+| Fake drivers | `testdata/zemock` (fake Level Zero, built when `cc` exists), `internal/xdna/xdnasim` (fake amdxdna in Go) | no |
+| Fixtures | small models in `internal/fixtures` (regenerated with `gen_models.py`) | no |
+| Converter | synthetic weights (`llm.NewSynthetic`), digests of program and `weight.bin`, fp64 forward written from `modeling_*.py`, `milcpu` against PyTorch | no |
+| On device | Core ML / Core AI tests on a Mac; `bonsaiai-dev report` (passthrough design, sample models) on each NPU; `BONSAIAI_TEST_COREAI_PREBUILT_FILE` for prebuilt programs | yes |
+| Power | the same model under `PowerLow` and `PowerPerformance`, `bonsaiai-dev powerbench` (mJ/token) | yes |
+
+All tests run with `CGO_ENABLED=0 go test ./...`.
+
+Diagnostics: `bonsaiai-dev info [-model M]` (devices, versions, library paths, placement of a model),
+`bonsaiai status` and `bonsaiai issue` (machine, NPU state via `npuinfo`, processes, cache; no NPU wake
+unless `--wake`), `go run ./npuinfo/cmd/npuinfo` (raw JSON). See [cli.md](cli.md).
+
+## Conversion pipeline in Go
+
+- Models are converted from Hugging Face's official checkpoint (bf16; `config.json` + safetensors or
+  GGUF) straight to each NPU's format. No ONNX in between. Each target gets its own build because each
+  quantizes differently. Published quantized checkpoints are used only when they can be rearranged
+  without loss; nothing is re-quantized from a quantized source ([quantization](quantization.md)).
+- Conversion happens once: prebuilt files are distributed, or a command converts on first use and
+  keeps the result in the cache ([distribution](distribution.md)). Users only download and let the
+  runtime compile (Core ML's mlmodelc, Intel's driver, Core AI's specialization).
+- Writers: `internal/mlpackage` (MIL for Core ML), `internal/coreai/ailower` (the same MIL lowered
+  to Core AI), `internal/ovlower` (the same MIL as OpenVINO IR for Intel). AMD programs are built
+  with IRON (`tools/amd`, `internal/llm/iron`; [amd-llm.md](amd-llm.md)).
+- Readers: `internal/safetensors`, `internal/gguf` (dequantizes Q4_0, Q4_1, Q8_0, Q4_K, Q5_K, Q6_K),
+  `internal/torchzip`, `internal/onnx`, `internal/tflite`.
+
+### Commands
+
+| Command | Does |
+|---|---|
+| `bonsaiai-dev convert` | Builds a model: architecture detected from `config.json` (`-arch` to force), `-backend coreml` (`.mlpackage`) or `intel` (OpenVINO IR + `out.parts.json`), `-target` (chip whose size limit decides the split; `none` never splits), `-layers N` (first N layers only), `-archs` (list the whitelist). Architecture parameters become flags (LFM3: `-post-scale`, `-conv`, `-attn`, `-hidden-out`) |
+| `bonsaiai-dev check` | Compares against the reference: embedding, each layer alone (fed the reference input), final norm and head, whole model. Exit 1 at the first layer over `-tol` (relative RMS, default 0.01). `-package` checks an existing `.mlpackage`'s logits |
+| `tools/ref/ref_logits.py` | Writes PyTorch fp32 hidden states and logits (hooks on the decoder layers, since `output_hidden_states` often ends after the final norm; `hidden[0]` from a hook on `get_input_embeddings()`), `REF.json`, `--encoder` for encoders |
+
+### Checking without an NPU
+
+- `internal/milcpu` runs MIL programs in fp32 on the CPU (linear, matmul, elementwise, reductions,
+  softmax, reshape/transpose/slice/concat/pad, conv1d, `gelu`, `layer_norm`, LUT and blockwise
+  constexprs …). Purpose: does the graph compute what PyTorch does. `RoundF16` rounds each op's result
+  to fp16 to imitate NE storage (not NE arithmetic). Speed is secondary (matmul is parallel).
+- The same function written as different graphs (taps vs conv, with and without post-scale, per-layer vs
+  whole) must agree. Tests also confirm a checker catches a deliberately broken layer.
+- Numeric behavior of the NE itself is checked on a Mac by diffing the NE against Core ML's CPU per op
+  ([apple-neural-engine.md](apple-neural-engine.md)).
+
+## Model whitelist
+
+Like llama.cpp, supported architectures are a whitelist. Each is a hand port of the forward pass of
+Hugging Face's `modeling_*.py`: one `nn.Module` = one Go method. Reasons: NPU-specific rewrites
+(post-scale, conv split into taps, gather avoided) are easy to put in, and nothing generic has to be
+trusted. Steps and pass conditions are in `.claude/skills/port-architecture` and the
+[new-model checklist](new-model-checklist.md).
+
+- `internal/llm`: architecture-neutral parts. `Weights` (safetensors / GGUF by HF tensor names),
+  `Options` (common settings, `NoHead` to output the hidden state before the final norm, `Start` =
+  layer count builds only final norm + head), `Arch` (name, `model_type` / `architectures`, GGUF name
+  map, `Params`, Intel format …), `Register` / `Detect` / `LoadConfig`.
+- `Model.Tensors()` lists the tensors a build reads; `llm.NewSynthetic` makes deterministic random
+  weights from it; `llm.Inventory` reports missing, mismatched and unused tensors against a checkpoint
+  (unused tensors hint at a part not ported).
+- `Model.Output()` (width, logits or not), `Model.Embedding()`, inputs listed by `Build`: the hooks
+  encoders need. A program with `Start == 0` includes the embedding stage.
+- `internal/llm/blocks`: shared layers (linear in a chosen weight format, `LinearBias`,
+  `LinearPadded`, RMSNorm, `LayerNorm`, SwiGLU, RoPE, masks, `SDPA` / `Attention` / `SDPAGrouped`,
+  `SiLU`, `Activation`). An architecture embeds `blocks.Graph` and writes only its own layers.
+- `internal/llm/archs`: its import list is the whitelist.
+
+| Package | Hugging Face architecture |
+|---|---|
+| `lfm3` | LFM3 (`lfm3`, `lfm3_vl`, `lfm3_omni`, `lfm3_audio` text models) |
+| `lfm3vl`, `lfm3audio`, `lfm3gen` | LFM3-VL vision encoder, LFM3-Audio encoder, LFM3-Audio / Omni speech output |
+| `lfm2moe` | LFM2 MoE |
+| `gemma4` | Gemma 4 text model |
+| `qwen3`, `qwen35` | Qwen3 dense; Qwen3.5 text model |
+| `gptoss` | gpt-oss |
+| `plamo`, `plamo3` | PLaMo bidirectional encoder (PLaMo-Embedding); PLaMo 3 |
+| `bert` | BERT encoders (e.g. all-MiniLM-L6-v2) |
+| `whisper` | Whisper |
+
+Model families are described in [llm-models.md](llm-models.md), [llm-qwen.md](llm-qwen.md),
+[moe.md](moe.md), [audio-models.md](audio-models.md). Image and vision models have their own
+converters ([image-models.md](image-models.md), [vision-models.md](vision-models.md)).
+
+## Milestones still open
+
+Device listing, Core ML with

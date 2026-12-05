@@ -34,14 +34,49 @@ type LayerStats struct {
 
 // CollectStats makes h sum Stats from now on, every call run a row at a time on the CPU.
 func (h *Host) CollectStats() *Stats {
+	s := &Stats{}
+	h.collectInto(s)
+	return s
+}
+
+// collectInto makes h sum its statistics into s (empty, or of h's shape) from now on.
+func (h *Host) collectInto(s *Stats) {
 	E, H, I := h.shape.Experts, h.shape.Hidden, h.shape.Inter
-	s := &Stats{hidden: H, inter: I, layers: map[int]*LayerStats{}}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.layers == nil {
+		s.hidden, s.inter, s.layers = H, I, map[int]*LayerStats{}
+	}
 	for l, hl := range h.layers {
-		ls := &LayerStats{In: make([]float64, E*H), Act: make([]float64, E*I), N: make([]float64, E)}
-		s.layers[l], hl.st = ls, &layerStats{s: s, ls: ls}
+		ls := s.layers[l]
+		if ls == nil || len(ls.N) != E || s.hidden != H || s.inter != I {
+			ls = &LayerStats{In: make([]float64, E*H), Act: make([]float64, E*I), N: make([]float64, E)}
+			s.layers[l] = ls
+		}
+		hl.st = &layerStats{s: s, ls: ls}
 	}
 	h.stats = s
-	return s
+}
+
+// Rows is the runs of experts the statistics summed in their first layer (the rows times the
+// experts a row runs).
+func (s *Stats) Rows() float64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	first := -1
+	for l := range s.layers {
+		if first < 0 || l < first {
+			first = l
+		}
+	}
+	if first < 0 {
+		return 0
+	}
+	var n float64
+	for _, v := range s.layers[first].N {
+		n += v
+	}
+	return n
 }
 
 // layerStats is where runRow adds a row's statistics.
