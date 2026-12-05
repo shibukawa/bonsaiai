@@ -77,21 +77,32 @@ inline void accumulate(const blk_t *A, const bf *x, float *c) {
   return; // a measurement: the transfers alone
 #endif
   int u = 0;
+  AIE_LOOP_RANGE(MT / PR, MT / PR)
   for (int row = 0; row < MT; row += PR) {
     acc_t ca;
     ca.from_vector(aie::load_v<PR>(c + row));
     const bf *xb = x;
+    AIE_LOOP_RANGE(KT / G, KT / G)
     for (int g = 0; g < KT / G; g++) {
       aie::vector<bf, PR> sc = aie::load_v<PR>(A->scales + g * MT + row);
-      acc_t t = aie::zeros<accfloat, PR>();
+      aie::vector<bf, 8 * PR> ab[G / 8];
+#pragma clang loop unroll(full)
       for (int s = 0; s < G / 8; s++) {
         aie::vector<int8_t, 8 * PR> a = codes_at(A, u + s);
         aie::accum<accfloat, 8 * PR> af;
         af.from_vector(aie::to_float(a, 0));
-        aie::vector<bf, 8 * PR> ab = af.to_vector<bf>();
-        aie::vector<bf, 8> xv = aie::load_v<8>(xb + s * 8);
-        for (int k = 0; k < 8; k++)
-          t = aie::mac(t, ab.extract<PR>(k), xv.get(k));
+        ab[s] = af.to_vector<bf>();
+      }
+      aie::vector<bf, G> xv = aie::load_v<G>(xb);
+      acc_t t = aie::mul(ab[0].extract<PR>(0), xv.get(0));
+#pragma clang loop unroll(full)
+      for (int s = 0; s < G / 8; s++) {
+#pragma clang loop unroll(full)
+        for (int k = 0; k < 8; k++) {
+          if (s == 0 && k == 0)
+            continue;
+          t = aie::mac(t, ab[s].extract<PR>(k), xv.get(s * 8 + k));
+        }
       }
       u += G / 8;
       xb += G;

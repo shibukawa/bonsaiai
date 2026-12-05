@@ -329,7 +329,7 @@ _REFS["conv"] = _REFS["dynconv"] = _conv_ref
 
 
 @functools.cache
-def conv_operator(C: int, T: int, rows: int, heads: int = 0, columns: int = 8):
+def conv_operator(C: int, T: int, rows: int, heads: int = 0, columns: int = 8, xrows: int = 1):
     """ConvStep: ``y, cache = ConvStep(x, taps, [dyn,] cache)``: a short convolution of the token at
     position P (per call ``at`` = P C, ``first`` = max(P - T + 1, 0) C and ``nprev`` = min(P, T -
     1)) over the T - 1 positions before it, which the cache (rows, C) holds by position (a sequence
@@ -348,13 +348,13 @@ def conv_operator(C: int, T: int, rows: int, heads: int = 0, columns: int = 8):
     if heads and heads % columns:
         raise ValueError(f"ConvStep: {heads} heads over {columns} columns")
     G = heads // columns if heads else 0
-    XO = W + T * W + (16 if heads else 0) + (T - 1) * W
+    XO = xrows * W + T * W + (16 if heads else 0) + (T - 1) * W
     x_t = np.ndarray[(XO,), np.dtype[bfloat16]]
     y_t = np.ndarray[(2 * W,), np.dtype[bfloat16]]
 
     class ConvStep(Operator):
         cols: int = param(default=columns, init=False, array=True)
-        x = In(1, C, obj_shape=(XO,), per=(cols,), depth=1)
+        x = In(xrows, C, obj_shape=(XO,), per=(cols,), depth=1)  # rows summed (xrows > 1)
         taps = In(T, C, obj_shape=(XO,), per=(cols,), depth=1)
         if heads:
             dyn = In(heads, T, obj_shape=(XO,), per=(cols,), depth=1)
@@ -366,12 +366,12 @@ def conv_operator(C: int, T: int, rows: int, heads: int = 0, columns: int = 8):
 
         def build(self) -> Built:
             kdir = Path(config.aie_kernels_dir())
-            flags = [f"-DIR_D={W}", f"-DIR_T={T}", "-DIR_CONV2=1"]
+            flags = [f"-DIR_D={W}", f"-DIR_T={T}", "-DIR_CONV2=1"] + ([f"-DIR_XR={xrows}"] if xrows > 1 else [])
             if heads:
                 flags += ["-DIR_DYN=1", f"-DIR_G={G}"]
             kern = ExternalFunction("ink_conv2", arg_types=[x_t, y_t, np.int32], source_file=str(KERNELS / "inkling2_rows.cc"),
                                     include_dirs=[str(kdir), config.cxx_header_path()], compile_flags=flags,
-                                    object_file_name=f"ink_conv2_{W}_{T}_{G}.o")
+                                    object_file_name=f"ink_conv2_{W}_{T}_{G}_{xrows}.o")
             xf = [ObjectFifo(x_t, depth=1) for _ in range(columns)]
             yf = [ObjectFifo(y_t, depth=1) for _ in range(columns)]
 
@@ -399,7 +399,7 @@ def conv_operator(C: int, T: int, rows: int, heads: int = 0, columns: int = 8):
             at = self.at if self.at.per_call else None
             first = self.first if self.first.per_call else None
             for c in range(columns):
-                self.x.fill(TAP((1, C), c * W, [W], [1]), lane=c, managed=False)
+                self.x.fill(TAP((xrows, C), c * W, [xrows, W], [C, 1]), lane=c, managed=False)
                 self.taps.fill(TAP((T, C), c * W, [T, W], [C, 1]), lane=c, managed=False)
                 if heads:
                     self.dyn.fill(TAP((heads, T), c * G * T, [G * T], [1]), lane=c, managed=False)
@@ -426,17 +426,20 @@ def conv_operator(C: int, T: int, rows: int, heads: int = 0, columns: int = 8):
             n = int(nprev)
             if n:
                 win[T - 1 - n :] = f32(cache[P - n : P])
-            t = dict(x=f32(x).reshape(1, C), win=win, taps=f32(taps))
+            xs = f32(x).reshape(xrows, C).sum(0, keepdims=True)
+            if xrows > 1:
+                xs = f32(bf(xs))
+            t = dict(x=xs, win=win, taps=f32(taps))
             if heads:
                 t["dyn"] = f32(dyn).reshape(heads, T)
             y = _conv_ref(None, t)["y"]
-            cache[P] = np.asarray(x).reshape(C)
+            cache[P] = bf(xs).reshape(C)
             return bf(cache), bf(y)
 
         def tolerance(self):
             return Tolerance.relative(0.01, 1e-3, note="float32 sums, rounded once to bf16")
 
-    ConvStep.__name__ = ConvStep.__qualname__ = f"ConvStep_{C}_{T}_{heads}"  # a design a shape
+    ConvStep.__name__ = ConvStep.__qualname__ = f"ConvStep_{C}_{T}_{heads}_{xrows}"  # a design a shape
     return ConvStep
 
 
@@ -670,7 +673,7 @@ def unpack(blocks, q8: bool) -> np.ndarray:
 
 
 GU_CORES = 4  # InkExpertsGU's cores a column: an out-block each in turn
-DN_CORES = 3  # InkExpertsDown's: a column's 9 out-blocks of 32, 3 each
+DN_CORES = 4  # InkExpertsDown's: an expert a column, its out-blocks over the cores in turn
 COLS = 8
 
 
@@ -692,17 +695,16 @@ def gu_unblocks(table, kb: int):
 
 
 def dn_blocks(blocks) -> np.ndarray:
-    """An expert's down blocks (ob, kb, B) as its table: by column (its 9 out-blocks, one run),
-    by group of 3, its k-blocks, its cores (out-block 3 g + core of the column's)."""
+    """An expert's down blocks (ob, kb, B) as its table, which one column's DN_CORES cores read in
+    turn: by group of DN_CORES out-blocks, its k-blocks, its cores (out-block DN_CORES g + core)."""
     ob, kb, B = blocks.shape
-    per = ob // COLS
-    t = blocks.reshape(COLS, per // DN_CORES, DN_CORES, kb, B).transpose(0, 1, 3, 2, 4)
+    t = blocks.reshape(ob // DN_CORES, DN_CORES, kb, B).transpose(0, 2, 1, 3)
     return np.ascontiguousarray(t).reshape(-1, B)
 
 
 def dn_unblocks(table, kb: int):
     B = table.shape[-1]
-    t = np.asarray(table).reshape(COLS, -1, kb, DN_CORES, B).transpose(0, 1, 3, 2, 4)
+    t = np.asarray(table).reshape(-1, kb, DN_CORES, B).transpose(0, 2, 1, 3)
     return t.reshape(-1, kb, B)
 
 
@@ -759,7 +761,6 @@ def expert_operators(K: int, I: int, q8: bool, gcap: float, ucap: float):
     kbs_gu, kbs_dn = K // EXT, I // EXT
     gu_bytes = (I // EXM) * 2 * kbs_gu * B
     dn_bytes = (K // EXM) * kbs_dn * B
-    per_col = K // EXM // COLS  # the down's out-blocks a column
 
     def kernels(xe: int, x_len: int):
         kdir = Path(config.aie_kernels_dir())
@@ -869,15 +870,16 @@ def expert_operators(K: int, I: int, q8: bool, gcap: float, ucap: float):
             return Tolerance.relative(0.03, 1e-2, note="partial sums in bf16 parts, exp_f32")
 
     class InkExpertsDown(Operator):
-        """y = sum_e D_e a_e over the 8 chosen, a their activations side by side (8 x I): a column
-        its 9 out-blocks, DN_CORES cores 3 each (dn_blocks)."""
+        """y[e] = D_e a_e w-weighted already (InkExpertsGU), for the 8 chosen: an expert a column,
+        its out-blocks over DN_CORES cores in turn (dn_blocks); y (8, K) the experts' parts, which
+        the next step sums (ConvStep's rows)."""
 
         rows: int = param(array=True)
         columns: int = param(default=COLS, init=False, array=True)
         picked: int = param(default=-1, repr=False)
         W = In(rows, B, dtype=np.uint8, obj_shape=(DN_CORES, B), per=(columns,))
-        x = In(TOP * I, obj_shape=(TOP * I,), per=(columns,), depth=1)
-        y = Out(K, obj_shape=(DN_CORES * EXM,), per=(columns,))
+        x = In(TOP * I, obj_shape=(I,), per=(columns,), depth=1)
+        y = Out(TOP * K, obj_shape=(DN_CORES * EXM,), per=(columns,))
         d0 = per_call(derive=lambda op: 0)
         d1 = per_call(derive=lambda op: 0)
         d2 = per_call(derive=lambda op: 0)
@@ -888,9 +890,8 @@ def expert_operators(K: int, I: int, q8: bool, gcap: float, ucap: float):
         d7 = per_call(derive=lambda op: 0)
 
         def build(self) -> Built:
-            x_t, k = kernels(I, TOP * I)
+            x_t, k = kernels(I, I)
             n = DN_CORES
-            groups = per_col // n
             w3 = [ObjectFifo(self.W.obj_type, depth=2) for _ in range(COLS)]
             w1 = [f.cons().split([B * c for c in range(n)], obj_types=[blk_t] * n, depths=[2] * n, tile=AnyMemTile)
                   for f in w3]
@@ -900,25 +901,21 @@ def expert_operators(K: int, I: int, q8: bool, gcap: float, ucap: float):
             y1 = [f.prod().join([EXM * c for c in range(n)], obj_types=[y_t] * n, depths=[1] * n, tile=AnyMemTile)
                   for f in y3]
 
-            def core(wf, xf, yf, accs, zero, block_e, end):
+            def core(wf, xf, yf, acc, zero, block, end):
                 x = xf.acquire(1)
-                for acc in accs:
-                    zero(acc)
-                for e in range_(TOP):
-                    e32 = index.casts(T.i32(), e)
-                    for acc in accs:
-                        for kb in range_(kbs_dn):
-                            b = wf.acquire(1)
-                            block_e(b, x, acc, e32, index.casts(T.i32(), kb))
-                            wf.release(1)
-                for acc in accs:
+                zero(acc)
+                for _ in range_(K // EXM // n):
+                    for kb in range_(kbs_dn):
+                        b = wf.acquire(1)
+                        block(b, x, acc, index.casts(T.i32(), kb))
+                        wf.release(1)
                     y = yf.acquire(1)
                     end(acc, y)
                     yf.release(1)
                 xf.release(1)
 
-            workers = [Worker(core, [w1[col][c].cons(), x1[col].cons(), y1[col][c].prod(),
-                                     [Buffer(acc_t) for _ in range(groups)], k["zero"], k["block_e"], k["end"]])
+            workers = [Worker(core, [w1[col][c].cons(), x1[col].cons(), y1[col][c].prod(), Buffer(acc_t),
+                                     k["zero"], k["block"], k["end"]])
                        for col in range(COLS) for c in range(n)]
             self.W.bind([f.prod() for f in w3])
             self.x.bind([f.prod() for f in x3])
@@ -928,14 +925,12 @@ def expert_operators(K: int, I: int, q8: bool, gcap: float, ucap: float):
         def sequence(self, rt):
             total = self.rows * B
             offs = offsets(self, "d", dn_bytes)
-            run = per_col * kbs_dn  # a column's blocks of an expert
-            drains = [self.y.drain(TAP((K,), c * per_col * EXM, [per_col * EXM], [1]), lane=c, wait=True, managed=False)
+            drains = [self.y.drain(TAP((TOP * K,), c * K, [K], [1]), lane=c, wait=True, managed=False)
                       for c in range(COLS)]
             for c in range(COLS):
-                self.x.fill(TAP((TOP * I,), 0, [TOP * I], [1]), lane=c, managed=False)
+                self.x.fill(TAP((TOP * I,), c * I, [I], [1]), lane=c, managed=False)
             for c in range(COLS):
-                for i in range(TOP):
-                    self.W.fill(blocks_tap(total, c * run * B, run), lane=c, offset_parameter=offs[i], managed=False)
+                self.W.fill(blocks_tap(total, 0, dn_bytes // B), lane=c, offset_parameter=offs[c], managed=False)
             for d in drains:
                 d.await_()
 
@@ -945,11 +940,11 @@ def expert_operators(K: int, I: int, q8: bool, gcap: float, ucap: float):
         def reference(self, W, x, **given):
             flat = np.asarray(W, np.uint8).reshape(-1)
             x = f32(x).reshape(TOP, I)
-            out = np.zeros(K, np.float64)
+            out = []
             for i, off in enumerate(iron_moeprobe.picked_offsets(self, [given.get(f"d{j}", 0) for j in range(TOP)], dn_bytes)):
                 d = unpack(dn_unblocks(flat[int(off) : int(off) + dn_bytes].reshape(-1, B), kbs_dn), q8)
-                out += d @ x[i]
-            return bf(out)
+                out.append(d @ x[i])
+            return bf(np.stack(out))
 
         def tolerance(self):
             return Tolerance.relative(0.03, 1e-2, note="partial sums in bf16 parts")
@@ -1088,7 +1083,7 @@ def _check_experts(a) -> int:
                 e = ids[f"x{i}"]
                 acts.append(ref.softcap_swiglu(gt[e] @ xs, ut[e] @ xs, 4.0, 25.0) * f32(w)[i])
             act = bf(np.concatenate(acts))
-            y = sum(dt[ids[f"x{i}"]] @ f32(act).reshape(TOP, -1)[i] for i in range(TOP))
+            y = np.stack([dt[ids[f"x{i}"]] @ f32(act).reshape(TOP, -1)[i] for i in range(TOP)])
             return act, bf(y)
 
     g = Graph()

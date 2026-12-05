@@ -62,6 +62,32 @@ DEBUG_RUNS = int(os.environ.get("BONSAIAI_INKLING_DEBUG_RUNS", "0"))
 QUANT = dict(attn="q8", head="q8")
 
 
+# A measurement (BONSAIAI_INKLING_STEP_CUTS=DIR): the decode step a command a step, the steps'
+# operators in DIR/steps.json, so that BONSAIAI_DEV=iron.timing's times are each operator's. The
+# routing feeds only the first command of each run's experts (the down's read expert 0).
+STEP_CUTS = os.environ.get("BONSAIAI_INKLING_STEP_CUTS", "")
+
+
+def install_step_cuts(out) -> None:
+    from iron.common.graph import compiled
+
+    if getattr(compiled.plan, "_bonsaiai_inkling", False):
+        return
+    base = compiled.plan
+
+    def plan(dev, recording, *args, **kwargs):
+        p = base(dev, recording, *args, **kwargs)
+        if p.full_elf and len(recording.steps) > 1:
+            p = dataclasses.replace(p, commands=tuple(range(1, len(recording.steps))))
+            names = [type(st.op).__name__ for st in recording.steps]
+            Path(out).mkdir(parents=True, exist_ok=True)
+            (Path(out) / "steps.json").write_text(json.dumps(names, indent=0))
+        return p
+
+    plan._bonsaiai_inkling = True
+    compiled.plan = plan
+
+
 def install(attn: str = "q8", head: str = "q8") -> None:
     import iron_hostple
     import iron_q4
@@ -69,6 +95,8 @@ def install(attn: str = "q8", head: str = "q8") -> None:
 
     iron_q4.install_linear()
     QUANT.update(attn=attn, head=head)
+    if STEP_CUTS:
+        install_step_cuts(STEP_CUTS)
     packaging.SCRATCHPAD_WORDS = min(packaging.SCRATCHPAD_WORDS, SCRATCHPAD_WORDS, iron_hostple.SCRATCHPAD_WORDS)
 
 
@@ -84,10 +112,17 @@ class Inkling2Config(DecoderConfig):
         return ref.Config(json.loads((Path(self.checkpoint_dir) / "config.json").read_text()))
 
 
-def q8(w):
+COL_ROWS = 512  # a projection's rows padded to whole column blocks of 64 on each of the 8 columns
+
+
+def q8(w, pad: bool = True):
+    """A projection's weight in QUANT["attn"], its rows padded to COL_ROWS: QGEMV takes the most
+    columns its column blocks divide over (6592 rows, 103 blocks, ran on one column)."""
     import iron_q4
 
     w = np.asarray(w, np.float32)
+    if pad:
+        w = pad_rows(w, -(-w.shape[0] // COL_ROWS) * COL_ROWS)
     return iron_q4.q_param(w, QUANT["attn"]) if QUANT["attn"] != "bf16" else iron.param(w.astype(bfloat16))
 
 
@@ -114,7 +149,7 @@ class Gate(iron.Graph):
     forget and gain (d, rank) side by side as one projection of the 256 (its columns past rank 0)."""
 
     def __init__(self, ck, p: str, d: int, rank: int):
-        self.down = q8(pad_rows(ck.get(p + "down_weight"), 256))
+        self.down = q8(pad_rows(ck.get(p + "down_weight"), 256), pad=False)  # 4 blocks: 4 columns
         fg = np.concatenate([ck.get(p + "forget_weight"), ck.get(p + "gain_weight")])
         self.fg = q8(pad_cols(fg, 256))
 
@@ -405,14 +440,15 @@ class Inkling2(CausalLM):
             f = self.gate(L.gates[3], f, msgs[3:4])
         f = F.rms_norm(f, (d,), L.norm_mlp, c.eps)
         o = self.moe(v, L, f, call)
-        m = self.conv(o.reshape(1, d), L.taps_m, R.cache.convm, call)
+        m = self.conv(o, L.taps_m, R.cache.convm, call)  # o the 8 experts' parts, summed by it
         return residual + m
 
     def conv(self, x, taps, cache, call, dyn=None):
         """A short convolution of x (1, C) over the positions before, whose inputs cache holds."""
         c = self.ink
         C = x.shape[-1]
-        Op = ops.conv_operator(C, c.taps, self.config.max_seq_len, heads=0 if dyn is None else c.kv_heads)
+        Op = ops.conv_operator(C, c.taps, self.config.max_seq_len, heads=0 if dyn is None else c.kv_heads,
+                               xrows=x.shape[0])
         args = (x, taps, cache) if dyn is None else (x, taps, dyn, cache)
         _, y = Op.step(*args, **ops.conv_values(call.position, C, c.taps))
         return y
@@ -426,7 +462,7 @@ class Inkling2(CausalLM):
         q = qc[:, :n0].reshape(H, D)
         gt = qc[:, n0 : n0 + n1]
         r = qc[:, n0 + n1 : n0 + n1 + n2].reshape(H, 16)
-        sinks = qc[:, n0 + n1 + n2 :].reshape(G, 8)
+        sinks = qc[:, n0 + n1 + n2 : n0 + n1 + n2 + G * 8].reshape(G, 8)
         q = ops.run(ops.heads_spec(H, D, "clip", True, c.qk_clip), x=q, scale=L.qscale)["y"]
         r = ops.run(ops.heads_spec(H, 16, "clip", True, c.rel_clip), x=r, scale=L.rscale)["y"]
         kc = F.linear(hk, L.wk, precision=Precision.MEDIUM)
@@ -450,7 +486,7 @@ class Inkling2(CausalLM):
         o = Att.step(q, rel, sinks, R.cache.att,
                      **ops.attention_values(pos, G, D, c.window if L.sliding else 0))
         o = ops.run(ops.ogate_spec(H * D), o=o.reshape(1, H * D), g=gt)["y"]
-        return F.linear(o, L.wo, precision=Precision.MEDIUM)
+        return F.linear(o, L.wo, precision=Precision.MEDIUM)[:, :d]
 
     def moe(self, v: int, L: Layer, f, call):
         import iron_lfm2moe
@@ -468,7 +504,7 @@ class Inkling2(CausalLM):
         a = GU.step(L.gu, f.reshape(d), w, rows=L.gu.shape[0], picked=v, **{f"e{i}": e[i] * gb for i in range(TOP)})
         y = DN.step(L.dn, a, rows=L.dn.shape[0], picked=v, **{f"d{i}": e[i] * db for i in range(TOP)})
         iron.on_host(lambda: None)
-        return y
+        return y.reshape(TOP, d)
 
     def program_rows(self, kernels) -> list:
         """Each run's MoERouteSigmoid program from the decode step's commands: the manifest's fed
@@ -480,6 +516,8 @@ class Inkling2(CausalLM):
         for v in sorted(images):  # the runs the step holds (all but in a check of DEBUG_RUNS)
             found = [(k, kern["parameters"]) for k, kern in enumerate(kernels)
                      if any((p.get("form") or {}).get("value", "").startswith(f"e{v}_") for p in kern["parameters"])]
+            if STEP_CUTS and found:
+                found = found[:1]
             if len(found) != 1:
                 raise SystemExit(f"run {v}: {len(found)} commands read its experts' offsets")
             k, words = found[0]
@@ -487,6 +525,8 @@ class Inkling2(CausalLM):
             prog[:, 0] = -1
             for p in words:
                 f = p.get("form")
+                if STEP_CUTS and (not f or not f["value"].startswith(f"e{v}_")):
+                    continue
                 if not f or not f["value"].startswith(f"e{v}_"):
                     raise SystemExit(f"run {v}: command {k} reads {p['name']}, which no routing gives")
                 plain = (f["down"], f["mul"], f["add"], f["post"], f["lo"], f["hi"], f["mod"]) == (0, 1, 0, 0, None, None, None)
@@ -494,7 +534,7 @@ class Inkling2(CausalLM):
                     raise SystemExit(f"run {v}: {p['name']} at {p['index']} is {f}, not id * scale + bias")
                 prog[p["index"]] = (int(f["value"].split("_")[1]), f["scale"], f["bias"], 2 if p["kind"] == "core" else 0)
             l = c.weight_layer(v)
-            if l in progs and not np.array_equal(progs[l], prog):
+            if l in progs and not np.array_equal(progs[l], prog) and not STEP_CUTS:
                 raise SystemExit(f"run {v}: its words are placed apart from weight layer {l}'s other runs'")
             progs[l] = prog
             np.asarray(self.wlayers[l].program).reshape(-1)[: prog.size] = prog.reshape(-1)  # the bias after

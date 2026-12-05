@@ -251,8 +251,21 @@ extern "C" void ink_rel(const bfloat16 *restrict in, bfloat16 *restrict out) {
 extern "C" void ink_conv2(const bfloat16 *restrict in, bfloat16 *restrict out, int32_t nprev) {
   conv_even();
   constexpr int T = IR_T;
+#ifdef IR_XR
+  // x the sum of IR_XR rows (the experts' parts), rounded once to bf16 (the cache's row)
+  alignas(64) static bfloat16 xs[D];
+  for (int c = 0; c < D; c += L) {
+    acc_t a = aie::zeros<accfloat, L>();
+    for (int r = 0; r < IR_XR; r++)
+      a = aie::add(a, load_f(in + r * D + c));
+    aie::store_v(xs + c, a.to_vector<bfloat16>());
+  }
+  const bfloat16 *x = xs;
+  const bfloat16 *taps = in + IR_XR * D;
+#else
   const bfloat16 *x = in;
   const bfloat16 *taps = in + D;
+#endif
 #ifdef IR_DYN
   constexpr int G = IR_G;
   constexpr int HD = D / G;
