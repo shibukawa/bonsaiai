@@ -37,7 +37,7 @@ B = 6976  # a weight block's bytes (every form padded to it: I4's, the largest)
 XO = 8192  # x's object (bf16)
 KT = 384  # I4's and NV's in-features a block (Q8's 192)
 KQ = KT // 2
-SLOTS = 10  # phases a step at most
+SLOTS = 32  # phases a step at most
 ZSLOTS = 4  # caches a step writes at per-call places (InOut): a CV phase's
 YO = 8  # a core's object out (bf16)
 D, CW, CS = 2304, 288, 96  # a row's channels, a column's, a row core's (cores 1..3)
@@ -359,6 +359,7 @@ def step_operator(gcap: float = 4.0, ucap: float = 25.0, scale: float = 8.0, eps
     y_t = np.ndarray[(YO,), np.dtype[bfloat16]]
     st_t = np.ndarray[(2048,), np.dtype[np.float32]]
     cnt_t = np.ndarray[(16,), np.dtype[np.int32]]
+    ks_t = np.ndarray[(SLOTS,), np.dtype[np.int32]]  # the call's phase words (a core's copy)
 
     def kernels(col: int, core: int):
         kdir = Path(config.aie_kernels_dir())
@@ -376,7 +377,7 @@ def step_operator(gcap: float = 4.0, ucap: float = 25.0, scale: float = 8.0, eps
                       compile_flags=flags, object_file_name=f"inkling2_step_{tag}_{abs(hash((gcap, ucap, scale, eps))) % 10**8}.o")
         f = lambda name, args: ExternalFunction(f"{tag}_{name}", arg_types=args, **common)  # noqa: E731
         i32 = np.int32
-        fns = [f("st_plan", [cnt_t, i32] + [i32] * (SLOTS + 3)), f("st_begin", [x_t, st_t, cnt_t]),
+        fns = [f("st_plan", [cnt_t, i32, ks_t, i32, i32, i32]), f("st_begin", [x_t, st_t, cnt_t]),
                f("st_block", [blk_t, x_t, st_t, cnt_t, i32, i32]), f("st_emit", [st_t, x_t, cnt_t, i32, i32, y_t]),
                f("st_xblock", [x_t, st_t, cnt_t, i32]), f("st_tail", [st_t, cnt_t, i32, y_t])]
         return fns
@@ -457,11 +458,12 @@ def step_operator(gcap: float = 4.0, ucap: float = 25.0, scale: float = 8.0, eps
 
         words = [self.n_ph, self.nprev] + [getattr(self, f"k{i}") for i in range(SLOTS)] + [self.nvalid, self.nkv]
 
-        def core(w_f, x_f, y_f, rtp, st, cnt, plan, begin, block, emit, xblock, tail):
+        def core(w_f, x_f, y_f, rtp, st, cnt, ks, plan, begin, block, emit, xblock, tail):
             wd = rtp.read()
+            for i in range(SLOTS):
+                ks[i] = wd[getattr(self, f"k{i}")]
             for ph in range_(wd[self.n_ph]):
-                plan(cnt, i32(ph), *(wd[getattr(self, f"k{i}")] for i in range(SLOTS)), wd[self.nprev],
-                     wd[self.nvalid], wd[self.nkv])
+                plan(cnt, i32(ph), ks, wd[self.nprev], wd[self.nvalid], wd[self.nkv])
                 for _ in range_(cnt[8]):
                     x = x_f.acquire(1)
                     begin(x, st, cnt)
@@ -493,7 +495,7 @@ def step_operator(gcap: float = 4.0, ucap: float = 25.0, scale: float = 8.0, eps
                 # core 0's static data: the attention's state (and column 0's routing's)
                 kw_ = dict(data_size=14336) if j == 0 else dict(data_size=2048) if (i, j) == (0, 1) else {}
                 workers.append(Worker(core, [w1[i][j].cons(), x1[i].cons(), y1[i][j].prod(), rtp, Buffer(st_t), place,
-                                             *kernels(i, j)], **kw_))
+                                             Buffer(ks_t), *kernels(i, j)], **kw_))
         for k in range(SLOTS):
             getattr(self, f"W{k}").bind([f.prod() for f in w3])
             for x in "ABCD":

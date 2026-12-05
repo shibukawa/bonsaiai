@@ -647,10 +647,7 @@ ST_COLD void aa_end() {
 extern "C" {
 
 // The counts of phase ph, its word the ph-th of the step's six.
-ST_COLD void ST_FN(st_plan)(int32_t *cnt, int32_t ph, int32_t k0, int32_t k1, int32_t k2, int32_t k3, int32_t k4,
-                            int32_t k5, int32_t k6, int32_t k7, int32_t k8, int32_t k9, int32_t nprev, int32_t nvalid,
-                            int32_t nkv) {
-  const int32_t ks[10] = {k0, k1, k2, k3, k4, k5, k6, k7, k8, k9};
+ST_COLD void ST_FN(st_plan)(int32_t *cnt, int32_t ph, const int32_t *ks, int32_t nprev, int32_t nvalid, int32_t nkv) {
   const int32_t desc = ks[ph];
   cnt[11] = nprev;
   const int kind = desc & 15, flags = (desc >> 4) & 15, groups = (desc >> 8) & 4095, kbs = (desc >> 20) & 255;
