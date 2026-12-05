@@ -5,11 +5,10 @@
 // level q·d·k (q ±1, ±3 of 2 bits, ±1 … ±7 of 3), rounded with weights (an importance a column,
 // llama.cpp's imatrix) where given.
 //
-// A row's bytes, by super block (laid out for NEON's dot products of bytes, a block of 32 values
-// at a time in the order of internal/mxfp4's vector): the codes' low 2 bits, 8 bytes a block of
-// 32, value p of the block in the vector's order (Block) in bits 2(p/8) of byte p%8; Q3's high
-// bits, 4 bytes a block, value p's bit p%8 of byte p/8; the sub blocks' k, 4 bits each (k of sub
-// block 2j in the low bits of byte j); then d (fp16). k·level is at most 15·7, a byte. Measured on
+// A row's bytes, by super block (laid out for NEON's dot products of bytes, 16 values at a time
+// in the order of internal/mxfp4's vector): the codes' low 2 bits, 64 bytes; Q3's high bits, 32
+// (at tells where a value's are); the sub blocks' k, 4 bits each (k of sub block 2j in the low
+// bits of byte j); then d (fp16). k·level is at most 15·7, a byte. Measured on
 // Qwen4-35B-A3B's experts (layer 20, relative RMS error without weights, k of 6 bits then):
 // MXFP4 0.113, Q3 0.156, Q2 0.316.
 //
@@ -221,15 +220,26 @@ var Block = func() (o [mxfp4.Block]int) {
 	return o
 }()
 
+// at is where value p (in the vector's order) of block q of a super block has its low bits (byte
+// lo, shift sh) and its high bit (byte hi, bit hb, Q3's): blocks 2i and 2i+1 share 16 bytes, byte j
+// holding positions j and 16+j of the first then of the second (2 bits each), so that a byte's
+// four fields each read 16 positions in the vector's order; the high bits, after the low ones,
+// 16 bytes a pair of pairs, bit (2+v+4(i%2))%8 of byte j that of field v of pair i's byte j (a
+// shift puts it at bit 2, where NEON's BIT inserts it into the field's code).
+func at(q, p int) (lo, sh, hi, hb int) {
+	pair, v, j := q/2, 2*(q%2)+p/16, p%16
+	return pair*16 + j, 2 * v, super/4 + pair/2*16 + j, (2 + v + 4*(pair%2)) % 8
+}
+
 // pack writes a super block's codes (in the values' order) into its bytes' codes.
 func (f Format) pack(out []byte, codes []byte) {
 	for q := range super / mxfp4.Block {
-		lo := out[q*8 : q*8+8]
 		for p, i := range Block {
 			c := codes[q*mxfp4.Block+i]
-			lo[p%8] |= (c & 3) << (2 * (p / 8))
-			if f.Bits == 3 { // the high bits after the low bits
-				out[super/4+q*4+p/8] |= (c >> 2) << (p % 8)
+			lo, sh, hi, hb := at(q, p)
+			out[lo] |= (c & 3) << sh
+			if f.Bits == 3 {
+				out[hi] |= (c >> 2) << hb
 			}
 		}
 	}
@@ -239,21 +249,13 @@ func (f Format) pack(out []byte, codes []byte) {
 // super block's bytes.
 func (f Format) unpack(lv *[mxfp4.Block]int32, blk []byte, q int) {
 	top := int32(f.top())
-	lo := blk[q*8 : q*8+8]
-	for j, c := range lo {
-		lv[j] = int32(c & 3)
-		lv[8+j] = int32(c >> 2 & 3)
-		lv[16+j] = int32(c >> 4 & 3)
-		lv[24+j] = int32(c >> 6)
-	}
-	if f.Bits == 3 {
-		h := blk[super/4+q*4 : super/4+q*4+4]
-		for p := range lv {
-			lv[p] |= int32(h[p/8]>>(p%8)&1) << 2
-		}
-	}
 	for p := range lv {
-		lv[p] = 2*lv[p] - top
+		lo, sh, hi, hb := at(q, p)
+		c := int32(blk[lo]>>sh) & 3
+		if f.Bits == 3 {
+			c |= int32(blk[hi]>>hb&1) << 2
+		}
+		lv[p] = 2*c - top
 	}
 }
 
@@ -285,8 +287,9 @@ func (f Format) Dequantize(dst []float32, row []byte) {
 // Dot is a row's dot product with v (internal/mxfp4's vector: by blocks of 32, the even values
 // then the odd ones, each block's scale).
 func (f Format) Dot(row []byte, v *mxfp4.Vec) float32 {
-	if r, ok := f.dotKernel(row, v); ok {
-		return r
+	var out [1]float32
+	if f.rowsKernel(out[:], row, v) {
+		return out[0]
 	}
 	return f.dotGo(row, v)
 }
@@ -317,6 +320,9 @@ func (f Format) dotGo(row []byte, v *mxfp4.Vec) float32 {
 
 // Rows writes the dot products of rows (each RowBytes(n) of rows) with v into out.
 func (f Format) Rows(out []float32, rows []byte, v *mxfp4.Vec) {
+	if f.rowsKernel(out, rows, v) {
+		return
+	}
 	rb := f.RowBytes(len(v.Q))
 	for r := range out {
 		out[r] = f.Dot(rows[r*rb:(r+1)*rb], v)

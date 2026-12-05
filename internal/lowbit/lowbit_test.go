@@ -145,13 +145,20 @@ func TestDotKernel(t *testing.T) {
 			for b := range cols / super { // d of a sane size
 				row[(b+1)*f.blockBytes()-1] = byte(0x20 + rng.IntN(8))
 			}
-			got, ok := f.dotKernel(row, v)
-			if !ok {
+			// three rows: the kernel's loop over them
+			rows := append(append(append([]byte(nil), row...), row...), row...)
+			for i := range f.RowBytes(cols) / 2 {
+				rows[f.RowBytes(cols)+i] ^= 0x5a
+			}
+			got := make([]float32, 3)
+			if !f.rowsKernel(got, rows, v) {
 				t.Skip("no kernel here")
 			}
-			want := f.dotGo(row, v)
-			if math.Abs(float64(got-want)) > 1e-4*math.Abs(float64(want))+1e-6 {
-				t.Errorf("%s, %d values: %v, want %v", f.Name, cols, got, want)
+			for r := range got {
+				want := f.dotGo(rows[r*f.RowBytes(cols):(r+1)*f.RowBytes(cols)], v)
+				if math.Abs(float64(got[r]-want)) > 1e-4*math.Abs(float64(want))+1e-6 {
+					t.Errorf("%s, %d values, row %d: %v, want %v", f.Name, cols, r, got[r], want)
+				}
 			}
 		}
 	}

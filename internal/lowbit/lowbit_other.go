@@ -4,4 +4,4 @@ package lowbit
 
 import "github.com/shibukawa/bonsaiai/internal/mxfp4"
 
-func (f Format) dotKernel(row []byte, v *mxfp4.Vec) (float32, bool) { return 0, false }
+func (f Format) rowsKernel(out []float32, rows []byte, v *mxfp4.Vec) bool { return false }
