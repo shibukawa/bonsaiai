@@ -63,6 +63,7 @@ TAPS = 4
 RKT, RK = 96, 288  # R: in-features a block, a column's
 EXPERTS, TOP, WV = 128, 8, 16
 IMAGE_PAD = (CORES - 1) * YO // 2  # int32
+IMAGE_FIRST = 32  # the routing's words at most this far into the image (the host's words before them)
 RWO_PAD = (CORES - 1) * YO
 FACTOR_AT = 6912  # an expert's gate-up factors in its first block (past every form's codes and scales)
 PROG_AT = 2048  # T: the program's place in x's object
@@ -423,6 +424,7 @@ def step_operator(gcap: float = 4.0, ucap: float = 25.0, scale: float = 8.0, eps
             P(f"rl{x}{i}", default=0)
         P(f"yd{i}", default=-1)  # CV: its out into Z<yd> at element yat (a state's row) for Y
         P(f"yat{i}", default=0)
+        P(f"imat{i}", default=0)  # T2: the image's word its words start at
         P(f"z{i}", default=0)  # CV: the cache slot
         P(f"an{i}", default=16)  # A<i>'s size (AP's or AA's out)
         for nm in ("qo", "ro", "so", "go", "ko", "vo", "dko"):  # AP's and AA's places in their sources
@@ -443,7 +445,7 @@ def step_operator(gcap: float = 4.0, ucap: float = 25.0, scale: float = 8.0, eps
         ns[f"Y{i}"] = Out(ns[f"yn{i}"], obj_shape=(CORES * YO,), per=(cols,))
         ns[f"YB{i}"] = Out(ns[f"ybn{i}"], obj_shape=(CORES * YO,), per=(cols,))
     # T's outs, each with room past its end for the last object's other 3 cores' zeros
-    ns["image"] = Out(ROUTE_SLOTS + IMAGE_PAD, dtype=np.int32, obj_shape=(CORES * YO,), per=(cols,))
+    ns["image"] = Out(IMAGE_FIRST + ROUTE_SLOTS + IMAGE_PAD, dtype=np.int32, obj_shape=(CORES * YO,), per=(cols,))
     ns["rwo"] = Out(WV + RWO_PAD, obj_shape=(CORES * YO,), per=(cols,))
     ns["junk"] = Out(CORES * YO, obj_shape=(CORES * YO,), per=(cols,))
     for i in range(SLOTS):
@@ -710,7 +712,9 @@ def step_operator(gcap: float = 4.0, ucap: float = 25.0, scale: float = 8.0, eps
                 # T's out (x: A of T, the routing core's region) from core 0, first in each object,
                 # the other 3 cores' zeros after it: an object's zeros land on the next objects'
                 # places, which they write after (the last's past the words' end)
-                ds = [self.image.drain(TAP((size(self.image),), 0, [8, CORES * YO // 2], [YO // 2, 1]), lane=0,
+                # (the words at imat: the next command's scratchpad's first routed word)
+                ds = [self.image.drain(TAP((size(self.image),), getattr(self, f"imat{i}"), [8, CORES * YO // 2],
+                                           [YO // 2, 1]), lane=0,
                                        wait=True, managed=False),
                       self.rwo.drain(TAP((size(self.rwo),), 0, [WV // YO, CORES * YO], [YO, 1]), lane=0, wait=True,
                                      managed=False)]
@@ -915,6 +919,7 @@ class Caller:
                            f"rl{x}{i}": sum(1 << r for r in p.get("rl", {}).get(x, ()))})
             kw[f"yd{i}"] = p.get("yd", -1)
             kw[f"yat{i}"] = p.get("yat", 0)
+            kw[f"imat{i}"] = p.get("imat", 0)
             kw[f"z{i}"] = p.get("z", 0)
             kw[f"an{i}"] = p.get("an", 16)
             for nm in ("qo", "ro", "so", "go", "ko", "vo", "dko"):
@@ -1029,7 +1034,7 @@ def _check(a) -> int:
             yq = g_weight(np.asarray(Wq), 6144, d) @ xs
             rw = router_weight(np.asarray(Rt))
             chosen, w = ref.route(rw @ xs, bias.astype(np.float64), TOP, 8.0)
-            img = np.zeros(ROUTE_SLOTS + IMAGE_PAD, np.int32)
+            img = np.zeros(IMAGE_FIRST + ROUTE_SLOTS + IMAGE_PAD, np.int32)
             img[:8] = chosen
             wv = route_out(w)
             pick = [ids[f"x{c}"] for c in range(COLS)]

@@ -122,7 +122,6 @@ class RLayer(iron.Graph):
         self.taps_m = iron.param(bf(ops.conv_taps(g(P + "mlp_sconv.weight"))))
         self.router = iron.param(S.router_table(g(P + "mlp.gate.weight")))
         self._bias = ck.get(P + "mlp.gate.bias").astype(np.float32)
-        self.program = iron.param(S.route_program(self._bias, []))
         gu, dn, self.q8, _, _ = S.expert_tables(ck, l, c.inter, d)  # (the factors in gu's blocks)
         self.gu, self.dn = iron.param(gu), iron.param(dn)
         self.gub, self.dnb = gu.shape[0] // EXPERTS * S.B, dn.shape[0] // EXPERTS * S.B
@@ -141,7 +140,8 @@ class RRun(iron.Graph):
     """A layer run's caches: its keys and values (AA's last object's rows past them), its keys'
     and values' inputs (AP's convolution), its attention's and mlp's convolutions' inputs."""
 
-    def __init__(self, rows: int):
+    def __init__(self, rows: int, bias):
+        self.program = iron.param(S.route_program(bias, []))  # the routing's (program_rows fills it)
         self.kv = iron.state((rows + AT_TOK, KVR))
         self.ckv = iron.state((rows, KVR))
         self.conva = iron.state((rows, WD))
@@ -217,7 +217,7 @@ class Inkling2(base.Inkling2):
         ck = ref.Checkpoint(config.checkpoint_dir)
         d = c.hidden
         self.wl = [RLayer(c, ck, l) for l in range(c.layers)]
-        self.rr = [RRun(rows) for _ in range(c.runs())]
+        self.rr = [RRun(rows, self.wl[c.weight_layer(v)]._bias) for v in range(c.runs())]
         self.blocks = iron.state((NB, WD))
         self.copyc = iron.state((4, WD))  # the embedding copy's cache (row 0, always)
         self.out_q = iron.param(bf(ck.get(ref.PREFIX + "attn_res.output_query").reshape(1, d)))
@@ -243,11 +243,12 @@ class Inkling2(base.Inkling2):
         w = ck.get(ref.PREFIX + "embed_norm.weight")
         table = (ref.unit_norm(e, self.ink.eps) * w).astype(bfloat16)
         iron_hostple._TABLES.setdefault(id(self), {})[iron_hostple.EMBED] = table
-        self.embed_rows = iron.state((1, self.ink.hidden), bfloat16, name=iron_hostple.EMBED)
+        # (a row a slot of the prefill chunk: bonsaiai's host table; the decode reads the first)
+        self.embed_rows = iron.state((self.config.prefill_chunk, self.ink.hidden), bfloat16, name=iron_hostple.EMBED)
         self.host_embed = True
 
     def lookup(self, ids):
-        return self.embed_rows
+        return self.embed_rows[:1]
 
     # --- the decode step ---
 
@@ -399,9 +400,14 @@ class Inkling2(base.Inkling2):
             f = self.gated(m, 1, False, (Y(a), WIDE, 0), (Y(msgs), WIDE, 3), L.gm1, L.gm2, L.norm_m)
         # the routing: the next command's words
         rr = m.add((K_R, 0, 1, RK // RKT), W=L.router, a=(Y(f), WIDE, 0), yn=COLS * EXPERTS * 2)
-        t = m.add((K_T, 0, 0, 0), b=L.program, a=(Y(rr), None, 0), an=CORES * T_OUT)
-        m.add((K_T2, 0, 0, 0), a=(A(t), None, 0))
+        t = m.add((K_T, 0, 0, 0), b=self.rr[v].program, a=(Y(rr), None, 0), an=CORES * T_OUT)
+        m.add((K_T2, 0, 0, 0), a=(A(t), None, 0), imat=self.img_first(v + 1))
         return dict(f=f, residual=cva)
+
+    def img_first(self, k: int) -> int:
+        """Command k's first routed scratchpad word (its position words before them: IRON's
+        order; program_rows checks it)."""
+        return 3 if k == self.ink.runs() else 10
 
     def final(self, m: Cmd, h):
         c = self.ink
@@ -423,7 +429,6 @@ class Inkling2(base.Inkling2):
         images = dict(self._fed)
         fed = []
         c = self.ink
-        progs = {}
         for v in sorted(images):
             found = [(k, kern["parameters"]) for k, kern in enumerate(kernels)
                      if any((p.get("form") or {}).get("value", "").startswith(f"e{v}_") for p in kern["parameters"])]
@@ -432,26 +437,25 @@ class Inkling2(base.Inkling2):
             k, words = found[0]
             slots = []
             routed = 0
+            first = min(p["index"] for p in words if (p.get("form") or {}).get("value", "").startswith(f"e{v}_"))
+            if first != self.img_first(k):
+                raise SystemExit(f"run {v}: command {k}'s routed words from {first}, not {self.img_first(k)} (img_first)")
             for p in sorted(words, key=lambda p: p["index"]):
                 f = p.get("form")
                 if not f or not f["value"].startswith(f"e{v}_"):
                     continue
                 plain = (f["down"], f["mul"], f["add"], f["post"], f["lo"], f["hi"], f["mod"]) == (0, 1, 0, 0, None, None, None)
-                if not plain or p["index"] >= S.ROUTE_SLOTS:
+                if not plain or p["index"] - first >= S.ROUTE_SLOTS:
                     raise SystemExit(f"run {v}: {p['name']} at {p['index']} is {f}, not id * scale + bias")
-                while len(slots) < p["index"]:
+                while len(slots) < p["index"] - first:
                     slots.append((-1, 0, 0, 0))
                 slots.append((int(f["value"].split("_")[1]), f["scale"], f["bias"], 2 if p["kind"] == "core" else 0))
                 routed += 1
             if routed != len(slots):
                 raise SystemExit(f"run {v}: the routed words are not the first of command {k}'s scratchpad")
-            l = c.weight_layer(v)
-            prog = S.route_program(self.wl[l]._bias, slots)
-            if l in progs and not np.array_equal(progs[l], prog):
-                raise SystemExit(f"run {v}: its words are placed apart from weight layer {l}'s other runs'")
-            progs[l] = prog
-            np.asarray(self.wl[l].program)[:] = prog
-            fed.append(dict(command=k, buffer=images[v], words=len(slots)))
+            prog = S.route_program(self.wl[c.weight_layer(v)]._bias, slots)
+            np.asarray(self.rr[v].program)[:] = prog
+            fed.append(dict(command=k, buffer=images[v], words=len(slots), first=first))
         return fed
 
 
