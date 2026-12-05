@@ -31,9 +31,9 @@
 //       scratchpad words and the weights (moe_route_sigmoid.cc's)
 //
 // A core's object out is ST_YO (8) bf16: a GEMV's out-group 4 of them. The row phases take
-// cores 1..3 of a column 96 of a row's 2304 channels each (the column's 288, core j's at
-// 96 (j - 1)); core 0 (ST_ROWS unset: the routing and, later, the attention) sends zeros in their
-// place, so that a row phase's out is a wide row: a column's 384, its first 96 the zeros:
+// cores 1 and 2 of a column 144 of a row's 2304 channels each (the column's 288, core j's at
+// 144 (j - 1)); cores 0 (the attention) and 3 (the message gates) send zeros in their place, so
+// that a row phase's out is a wide row: a column's 576, the 288 at 144:
 //
 //   CV  a short convolution of the token (iron_inkling2_ops's ConvStep): x the sum of its rows
 //       (kbs of them), the taps by lag, the T - 1 rows before (nprev of them the positions
@@ -96,7 +96,7 @@ constexpr int ST_PROG = 2048;  // T: the program's place in x's object (after th
 constexpr int ST_YO = 8;       // a core's object out (bf16)
 constexpr int ST_D = 2304;     // a row's channels
 constexpr int ST_CW = 288;     // a column's
-constexpr int ST_CS = 96;      // a row core's (cores 1..3)
+constexpr int ST_CS = 144;     // a row core's (cores 1 and 2)
 constexpr int ST_PART = 160;   // AR: a core's partial sums (bf16 places: 80 float32, lanes by state)
 constexpr int ST_CORES = 4;
 constexpr int ROW_OBJ = ST_CS / ST_YO; // a row's objects out of a row core
@@ -106,8 +106,8 @@ constexpr int ROW_OBJ = ST_CS / ST_YO; // a row's objects out of a row core
 #ifndef ST_EPS
 #define ST_EPS 1e-6f
 #endif
-enum { K_G = 1, K_E1 = 2, K_E2 = 3, K_R = 4, K_T = 5, K_CV = 6, K_AR1 = 7, K_AR2 = 8, K_AR3 = 9, K_AP = 10, K_AA = 11, K_T2 = 12 };
-enum { F_GATED = 1, F_Q8 = 2, F_RES = 4, F_NORM = 8, F_DYN = 1 /* AP's */ };
+enum { K_G = 1, K_E1 = 2, K_E2 = 3, K_R = 4, K_T = 5, K_CV = 6, K_AR1 = 7, K_AR2 = 8, K_AR3 = 9, K_AP = 10, K_AA = 11, K_T2 = 12, K_MG1 = 13, K_MG2 = 14 };
+enum { F_GATED = 1, F_Q8 = 2, F_RES = 4, F_NORM = 8, F_DYN = 1 /* AP's */, F_SHARED = 1 /* MG's: one h */ };
 using acc_t = aie::accum<accfloat, PR>;
 using f_t = aie::vector<float, PR>;
 
@@ -443,7 +443,140 @@ ST_COLD void row_ar3(const bf *x, state_t *st, const int32_t *cnt) {
 }
 #endif // ST_ROWS
 
-#ifndef ST_ROWS
+
+#ifdef ST_GATE
+// --- the message gates (column c's core 3: the column's 288 channels) --------------------------
+//
+// Inkling2LoopMessageGate, (1 - tanh(F r)) h + tanh(G r) m, r = down [h / rms h, m / rms m],
+// for n gates (groups) at once:
+//   MG1  x [h rows (n) | m rows (n)], then the downs' rows by channel (each gate's h part's 288
+//        rows of the rank's 64, then its m part's) in objects; out the partial products of the
+//        raw rows and their squares (400 float32: rh (3 x 64), rm, the squares h, m by gate)
+//   MG2  x [the 8 columns' MG1 outs | h rows | m rows], then F's and G's rows by rank (each
+//        gate's F (64 x 288), then G) in objects; out the gated rows (n), then their squares
+constexpr int MG_C = ST_CW, MG_R = 64, MG_OUT = 400;
+struct mg_t {
+  alignas(64) float rh[3][MG_R];
+  alignas(64) float rm[3][MG_R];
+  alignas(64) float sq[16];        // MG1: h's squares (0..2), m's (8..10); MG2: the outs'
+  alignas(64) bf h[3][MG_C];
+  alignas(64) bf m[3][MG_C];
+  alignas(64) bf r[3][MG_R];
+  alignas(64) float f[3][MG_C];
+  alignas(64) float g[3][MG_C];
+  int32_t gate, part, k, c;        // MG2: the stream's place
+};
+static mg_t mg;
+
+// x [h rows (hr: n, or 1 the gates share) | m rows (n)]
+ST_COLD void mg_rows(const bf *x, int n, int hr) {
+  for (int j = 0; j < n; j++)
+    for (int c = 0; c < MG_C; c += 16) {
+      aie::store_v(mg.h[j] + c, aie::load_v<16>(x + (hr == 1 ? 0 : j) * MG_C + c));
+      aie::store_v(mg.m[j] + c, aie::load_v<16>(x + (hr + j) * MG_C + c));
+    }
+}
+
+ST_COLD void mg1_begin(const bf *x, int n, int hr) {
+  mg_rows(x, n, hr);
+  aie::store_v(mg.sq, aie::zeros<float, 16>());
+  for (int j = 0; j < 3; j++)
+    for (int k = 0; k < MG_R; k += 16) {
+      aie::store_v(mg.rh[j] + k, aie::zeros<float, 16>());
+      aie::store_v(mg.rm[j] + k, aie::zeros<float, 16>());
+    }
+  for (int j = 0; j < n; j++) {
+    aie::accum<accfloat, 16> a = aie::zeros<accfloat, 16>(), b = aie::zeros<accfloat, 16>();
+    for (int c = 0; c < MG_C; c += 16) {
+      const aie::vector<bf, 16> hv = aie::load_v<16>(mg.h[j] + c), mv = aie::load_v<16>(mg.m[j] + c);
+      a = aie::mac(a, hv, hv);
+      b = aie::mac(b, mv, mv);
+    }
+    mg.sq[j] = aie::reduce_add(a.to_vector<float>());
+    mg.sq[8 + j] = aie::reduce_add(b.to_vector<float>());
+  }
+}
+
+// the downs' rows 128 b .. (a row a channel's 64)
+ST_COLD void mg1_rows(const bf *xb, int b, int n) {
+  for (int i = 0; i < ST_XO / MG_R; i++) {
+    const int R = b * (ST_XO / MG_R) + i;
+    const int j = R / (2 * MG_C);
+    if (j >= n)
+      break;
+    const int rem = R - j * 2 * MG_C, part = rem >= MG_C, c = rem - part * MG_C;
+    const bf s = part ? mg.m[j][c] : mg.h[j][c];
+    float *acc = part ? mg.rm[j] : mg.rh[j];
+    for (int k = 0; k < MG_R; k += 16)
+      aie::store_v(acc + k, aie::mac(acc_t(aie::load_v<16>(acc + k)), aie::load_v<16>(xb + i * MG_R + k), s).to_vector<float>());
+  }
+}
+
+ST_COLD void mg2_begin(const bf *x, int n, int hr) {
+  const float *part = reinterpret_cast<const float *>(x);
+  alignas(64) float tot[MG_OUT];
+  for (int i = 0; i < MG_OUT; i += 16) {
+    f_t v = aie::zeros<float, 16>();
+    for (int l = 0; l < ST_COLS; l++)
+      v = aie::add(v, aie::load_v<16>(part + l * MG_OUT + i));
+    aie::store_v(tot + i, v);
+  }
+  // 1 / rms of h (lanes 0..2) and of m (8..10)
+  const f_t inv = aie::invsqrt(aie::add(fmul(aie::load_v<16>(tot + 2 * 3 * MG_R), 1.0f / ST_D), bcast(ST_EPS)));
+  alignas(64) float iv[16];
+  aie::store_v(iv, inv);
+  for (int j = 0; j < n; j++)
+    for (int k = 0; k < MG_R; k += 16)
+      aie::store_v(mg.r[j] + k, acc_t(aie::add(fmul(aie::load_v<16>(tot + j * MG_R + k), iv[j]),
+                                               fmul(aie::load_v<16>(tot + 3 * MG_R + j * MG_R + k), iv[8 + j])))
+                                    .to_vector<bf>());
+  mg_rows(x + 2 * ST_COLS * MG_OUT, n, hr);
+  for (int j = 0; j < 3; j++)
+    for (int c = 0; c < MG_C; c += 16) {
+      aie::store_v(mg.f[j] + c, aie::zeros<float, 16>());
+      aie::store_v(mg.g[j] + c, aie::zeros<float, 16>());
+    }
+  mg.gate = mg.part = mg.k = mg.c = 0;
+}
+
+// F's and G's rows by rank, 16 channels a vector
+ST_COLD void mg2_rows(const bf *xb, int n) {
+  for (int i = 0; i < ST_XO && mg.gate < n; i += 16) {
+    float *acc = (mg.part ? mg.g[mg.gate] : mg.f[mg.gate]) + mg.c;
+    aie::store_v(acc, aie::mac(acc_t(aie::load_v<16>(acc)), aie::load_v<16>(xb + i), mg.r[mg.gate][mg.k]).to_vector<float>());
+    if ((mg.c += 16) == MG_C) {
+      mg.c = 0;
+      if (++mg.k == MG_R) {
+        mg.k = 0;
+        if (++mg.part == 2) {
+          mg.part = 0;
+          mg.gate++;
+        }
+      }
+    }
+  }
+}
+
+// y = (1 - tanh f) h + tanh(g) m = 2 a h + (1 - 2 b) m, a = 1 / (1 + e^2f), b likewise of g;
+// into mg.h, the squares into mg.sq
+ST_COLD void mg2_end(int n) {
+  aie::store_v(mg.sq, aie::zeros<float, 16>());
+  for (int j = 0; j < n; j++) {
+    aie::accum<accfloat, 16> ss = aie::zeros<accfloat, 16>();
+    for (int c = 0; c < MG_C; c += 16) {
+      const f_t a = aie::inv(aie::add(expv(fmul(aie::load_v<16>(mg.f[j] + c), 2.0f)), bcast(1.0f)));
+      const f_t b = aie::inv(aie::add(expv(fmul(aie::load_v<16>(mg.g[j] + c), 2.0f)), bcast(1.0f)));
+      const f_t y = aie::add(fmul(fmul(a, 2.0f), load_f(mg.h[j] + c)),
+                             fmul(aie::sub(bcast(1.0f), fmul(b, 2.0f)), load_f(mg.m[j] + c)));
+      const aie::vector<bf, 16> yb = acc_t(y).to_vector<bf>();
+      aie::store_v(mg.h[j] + c, yb);
+      ss = aie::mac(ss, yb, yb);
+    }
+    mg.sq[j] = aie::reduce_add(ss.to_vector<float>());
+  }
+}
+#endif // ST_GATE
+#ifdef ST_HEAD
 // --- the attention of a key-value group (core 0 of column c: group c, its query heads 3c ..) ---
 //
 // AP  the group's inputs made ready: x's object [q (3 x 128) | r (3 x 16) | k | v (the
@@ -641,7 +774,7 @@ ST_COLD void aa_end() {
                               sigm(load_f(at.o + AA_O + AT_R * AT_D + h * AT_D + d)))).to_vector<bf>());
   }
 }
-#endif // !ST_ROWS
+#endif // ST_HEAD
 } // namespace
 
 extern "C" {
@@ -668,6 +801,10 @@ ST_COLD void ST_FN(st_plan)(int32_t *cnt, int32_t ph, const int32_t *ks, int32_t
     cnt[14] = nvalid;
   } else if (kind == K_R) {
     cnt[3] = 8; // 32 float32
+  } else if (kind == K_MG1 || kind == K_MG2) { // core 2 works; the others take x's objects, send zeros
+    cnt[1] = 0;
+    cnt[4] = (groups * 2 * 64 * 288 + 8191) / 8192;
+    cnt[5] = kind == K_MG1 ? 400 / 4 : groups * 288 / 8 + 1;
   } else if (kind == K_T || kind == K_T2) {
     cnt[1] = 0;
     cnt[5] = 10; // the words (8 objects), the weights (2)
@@ -690,7 +827,7 @@ ST_COLD void ST_FN(st_begin)(bf *x, float *state, const int32_t *cnt) {
     const int k = cnt[10] * ((cnt[9] & F_Q8) ? KQ : KT);
     quant_x(x, st, k);
   }
-#ifndef ST_ROWS
+#ifdef ST_HEAD
   else if (kind == K_T2) { // T's out (its core's region) again, to send it first in each object
     for (int i = 0; i < 64; i += 16)
       aie::store_v(reinterpret_cast<bf *>(st->words) + i, aie::load_v<16>(x + i));
@@ -699,6 +836,13 @@ ST_COLD void ST_FN(st_begin)(bf *x, float *state, const int32_t *cnt) {
     ap_begin(x, cnt);
   } else if (kind == K_AA) {
     aa_begin(x, cnt);
+  }
+#endif
+#ifdef ST_GATE
+  else if (kind == K_MG1) {
+    mg1_begin(x, cnt[12], (cnt[9] & F_SHARED) ? 1 : cnt[12]);
+  } else if (kind == K_MG2) {
+    mg2_begin(x, cnt[12], (cnt[9] & F_SHARED) ? 1 : cnt[12]);
   }
 #endif
 #ifdef ST_ROWS
@@ -786,7 +930,13 @@ ST_COLD void ST_FN(st_emit)(float *state, const bf *x, const int32_t *cnt, int32
 
 void ST_FN(st_xblock)(const bf *xb, float *state, const int32_t *cnt, int32_t b) {
   aie::set_rounding(aie::rounding_mode::conv_even);
-#ifndef ST_ROWS
+#ifdef ST_GATE
+  if (cnt[0] == K_MG1)
+    mg1_rows(xb, b, cnt[12]);
+  else if (cnt[0] == K_MG2)
+    mg2_rows(xb, cnt[12]);
+#endif
+#ifdef ST_HEAD
   if (cnt[0] == K_AP)
     ap_proj(xb, b);
   else if (cnt[0] == K_AA)
@@ -798,7 +948,23 @@ void ST_FN(st_xblock)(const bf *xb, float *state, const int32_t *cnt, int32_t b)
 
 ST_COLD void ST_FN(st_tail)(float *state, const int32_t *cnt, int32_t q, bf *y) {
   state_t *st = reinterpret_cast<state_t *>(state);
-#ifndef ST_ROWS
+#ifdef ST_GATE
+  if (cnt[0] == K_MG1) { // rh, rm, the squares (4 float32 an object)
+    aie::store_v(reinterpret_cast<float *>(y), aie::load_v<4>(mg.rh[0] + 4 * q));
+    return;
+  }
+  if (cnt[0] == K_MG2) { // the gated rows (8 bf16 an object), then their squares
+    const int n = cnt[12];
+    if (q == 0)
+      mg2_end(n);
+    if (q < n * 36)
+      aie::store_v(y, aie::load_v<8>(mg.h[0] + 8 * q));
+    else
+      aie::store_v(reinterpret_cast<float *>(y), aie::load_v<4>(mg.sq));
+    return;
+  }
+#endif
+#ifdef ST_HEAD
   if (cnt[0] == K_AP || cnt[0] == K_AA) { // core 0's values (the other cores send zeros beside them)
     aie::set_rounding(aie::rounding_mode::conv_even);
     if (cnt[0] == K_AA && q == 0)
@@ -807,7 +973,7 @@ ST_COLD void ST_FN(st_tail)(float *state, const int32_t *cnt, int32_t q, bf *y) 
     return;
   }
 #endif
-#if defined(ST_ROUTE) || !defined(ST_ROWS)
+#if defined(ST_ROUTE) || defined(ST_HEAD)
 #ifdef ST_ROUTE
   if (cnt[0] == K_T) {
 #else

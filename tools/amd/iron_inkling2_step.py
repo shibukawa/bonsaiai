@@ -40,8 +40,9 @@ KQ = KT // 2
 SLOTS = 32  # phases a step at most
 ZSLOTS = 4  # caches a step writes at per-call places (InOut): a CV phase's
 YO = 8  # a core's object out (bf16)
-D, CW, CS = 2304, 288, 96  # a row's channels, a column's, a row core's (cores 1..3)
-# a row phase's out is a wide row: a column's 384 channels, core 0's 96 zeros then cores 1..3's
+D, CW, CS = 2304, 288, 144  # a row's channels, a column's, a row core's (cores 1 and 2)
+# a row phase's out is a wide row: a column's 576 channels, core 0's 144 zeros, cores 1 and 2's
+# (the column's 288), core 3's zeros
 WC, WD = CORES * CS, COLS * CORES * CS
 ROW_OBJ = CS // YO
 
@@ -50,12 +51,12 @@ def widen(rows) -> np.ndarray:
     """Rows of 2304 channels in the wide layout (the zeros of a column's core 0 first)."""
     r = np.asarray(rows).reshape(-1, COLS, CW)
     w = np.zeros((r.shape[0], COLS, WC), r.dtype)
-    w[:, :, CS:] = r
+    w[:, :, CS:CS + CW] = r
     return w.reshape(np.asarray(rows).shape[:-1] + (WD,))
 
 
 def narrow(rows) -> np.ndarray:
-    r = np.asarray(rows).reshape(-1, COLS, WC)[:, :, CS:]
+    r = np.asarray(rows).reshape(-1, COLS, WC)[:, :, CS:CS + CW]
     return r.reshape(np.asarray(rows).shape[:-1] + (D,))
 PART = 160  # AR1: a core's partial sums (bf16 places: 80 float32)
 TAPS = 4
@@ -65,7 +66,10 @@ IMAGE_PAD = (CORES - 1) * YO // 2  # int32
 RWO_PAD = (CORES - 1) * YO
 PROG_AT = 2048  # T: the program's place in x's object
 ROUTE_SLOTS = 32  # the next command's scratchpad words the routing writes
-K_G, K_E1, K_E2, K_R, K_T, K_CV, K_AR1, K_AR2, K_AR3, K_AP, K_AA, K_T2 = 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12
+K_G, K_E1, K_E2, K_R, K_T, K_CV, K_AR1, K_AR2, K_AR3, K_AP, K_AA, K_T2, K_MG1, K_MG2 = range(1, 15)
+F_SHARED = 1  # MG's: one h row the gates share
+MG_R, MG_OUT = 64, 400  # a gate's rank; MG1's out a core (float32: rh, rm (3 x 64 each), squares)
+MG_W = 2 * MG_R * CW  # a gate's weights a column (MG1: down's h and m parts; MG2: F and G)
 T_OUT = 80  # T's out a core (64 bf16 places of the 32 words, 16 of the weights): T2's in
 F_GATED, F_Q8, F_RES, F_NORM = 1, 2, 4, 8
 F_DYN = 1  # AP's: a full layer's dynamic convolution
@@ -368,10 +372,12 @@ def step_operator(gcap: float = 4.0, ucap: float = 25.0, scale: float = 8.0, eps
         # core 0: the attention; cores 1..3: the row phases, column 0's core 1 the routing too (T;
         # core 0 sends its out on in T2: the first in each object)
         route = (col, core) == (0, 1)
-        tag = "route" if route else "head" if core == 0 else "rows"  # (core 0: the attention)
+        gate = core == 3  # the message gates
+        tag = "route" if route else "head" if core == 0 else "gate" if gate else "rows"  # (core 0: the attention)
         flags = [f"-DST_KT={KT}", f"-DST_GCAP={float(gcap)!r}f", f"-DST_UCAP={float(ucap)!r}f",
                  f"-DST_SCALE={float(scale)!r}f", f"-DST_EPS={float(eps)!r}f", f"-DST_TAG={tag}"] + \
-            (["-DST_ROUTE=1"] if route else []) + (["-DST_ROWS=1"] if core else []) + \
+            (["-DST_ROUTE=1"] if route else []) + (["-DST_ROWS=1"] if core in (1, 2) else []) + (["-DST_HEAD=1"] if core == 0 else []) + \
+            (["-DST_GATE=1"] if gate else []) + \
             (["-DST_NOCOMPUTE=1"] if os.environ.get("BONSAIAI_INKSTEP_NOCOMPUTE") else []) + \
             (["-DST_APDBG=1"] if os.environ.get("BONSAIAI_INKSTEP_APDBG") else [])  # measurements
         common = dict(source_file=str(here / "inkling2_step.cc"), include_dirs=[str(kdir), config.cxx_header_path()],
@@ -502,7 +508,7 @@ def step_operator(gcap: float = 4.0, ucap: float = 25.0, scale: float = 8.0, eps
                 rtps.append(rtp)
                 place = Buffer(initial_value=np.array([0] * 6 + [i, j] + [0] * 8, np.int32))
                 # core 0's static data: the attention's state (and column 0's routing's)
-                kw_ = dict(data_size=14336) if j == 0 else dict(data_size=2048) if (i, j) == (0, 1) else {}
+                kw_ = dict(data_size=14336) if j in (0, 3) else dict(data_size=2048) if (i, j) == (0, 1) else {}
                 workers.append(Worker(core, [w1[i][j].cons(), x1[i].cons(), y1[i][j].prod(), rtp, Buffer(st_t), place,
                                              Buffer(ks_t), *kernels(i, j)], **kw_))
         for k in range(SLOTS):
@@ -762,6 +768,35 @@ def step_operator(gcap: float = 4.0, ucap: float = 25.0, scale: float = 8.0, eps
                                              lane=c, source=ZK,
                                              offset_parameter=value(self, "kfirst"),
                                              repeat_parameter=value(self, "nkv1"), managed=False))
+            elif kind in (K_MG1, K_MG2):
+                # core 3's (the column's 288 channels): x [MG2: the 8 columns' MG1 outs (core 3's
+                # region of A) | h rows (1 shared, or n) | m rows (n)], then XD's weights (the
+                # column's, xblocks objects of them)
+                n = groups
+                hr = 1 if flags & F_SHARED else n
+                nxb = -(-n * MG_W // XO)
+                if kind == K_MG1:
+                    R = 2 * MG_OUT  # a core's region of A (bf16 places)
+                    A_ = getattr(self, f"A{i}")
+                    ds = [A_.drain(TAP((size(A_),), c * CORES * R, [MG_OUT // 4, CORES, YO], [YO, R, 1]), lane=c,
+                                   wait=True, managed=False) for c in range(COLS)]
+                else:
+                    RR = CW * n  # a core's region of Y: the gated rows
+                    ds = [Y.drain(TAP((size(Y),), c * CORES * RR, [RR // YO, CORES, YO], [YO, RR, 1]), lane=c, wait=True,
+                                  managed=False) for c in range(COLS)]
+                    ds += [YB.drain(TAP((size(YB),), c * CORES * YO, [CORES * YO], [1]), lane=c, wait=True,
+                                    managed=False) for c in range(COLS)]
+                for c in range(COLS):
+                    used = 0
+                    if kind == K_MG2:
+                        R = 2 * MG_OUT
+                        fill(self, i, "c", c, 3 * R, [COLS, R], [CORES * R, 1])
+                        used += COLS * R
+                    rowfill(self, i, "a", c, hr)
+                    rowfill(self, i, "b", c, n)
+                    used += (hr + n) * CW
+                    pad(self, i, c, used)
+                    fill(self, i, "d", c, c * nxb * XO, [nxb * XO], [1])
             elif kind == K_CV:
                 Z = getattr(self, f"Z{getattr(self, f'z{i}')}")
                 zk = getattr(self, f"z{i}")
@@ -1152,6 +1187,71 @@ def _check_attn(a) -> int:
     return 0
 
 
+def gate_weights(gates) -> tuple:
+    """Message gates' (down (64, 2d), forget (d, 64), gain (d, 64)) as MG1's and MG2's XD: by
+    column, by gate: MG1 the down's h part's rows by channel ([288][64]), then its m part's; MG2
+    F's rows by rank ([64][288]), then G's; a column's padded to whole x objects."""
+    n = len(gates)
+    nxb = -(-n * MG_W // XO)
+    w1, w2 = [], []
+    for c in range(COLS):
+        ch = slice(c * CW, (c + 1) * CW)
+        a = np.concatenate([np.concatenate([np.asarray(dn)[:, :D][:, ch].T.ravel(), np.asarray(dn)[:, D:][:, ch].T.ravel()])
+                            for dn, _, _ in gates])
+        b = np.concatenate([np.concatenate([np.asarray(f)[ch].T.ravel(), np.asarray(g)[ch].T.ravel()])
+                            for _, f, g in gates])
+        w1.append(np.pad(a, (0, nxb * XO - a.size)))
+        w2.append(np.pad(b, (0, nxb * XO - b.size)))
+    return bf(np.concatenate(w1)), bf(np.concatenate(w2))
+
+
+def mg_rows(y, n) -> np.ndarray:
+    """MG2's out (column c's core 3 region) as rows (n, 2304)."""
+    y = np.asarray(y).reshape(COLS, CORES, n, CW)[:, 3]
+    return y.transpose(1, 0, 2).reshape(n, D)
+
+
+def _check_gate(a) -> int:
+    """MG1 and MG2: 3 message gates on one h (a sliding layer's), layer's own weights."""
+    import iron
+    from iron_graph import bind_device, export_graph, write_check
+
+    bind_device("npu2", 8)
+    ck = ref.Checkpoint(a.checkpoint)
+    P = ref.layer_prefix(a.layer)
+    gates = [(ck.get(P + f"controllers.{x}.down_weight"), ck.get(P + f"controllers.{x}.forget_weight"),
+              ck.get(P + f"controllers.{x}.gain_weight")) for x in ("attn", "k", "v")]
+    gates = [tuple(f32(bf(w)) for w in g) for g in gates]
+    W1, W2 = (iron.param(w) for w in gate_weights(gates))
+    rng = np.random.default_rng(7)
+    m_v = bf(rng.standard_normal((3, D)) * 2)
+    M = iron.param(m_v)
+    St = step_operator()
+    call = Caller(St)
+    n = 3
+
+    class Graph(iron.Graph):
+        def body(self, x):
+            r = call([dict(d=(K_MG1, F_SHARED, n, 0), XA=x, XB=M, XD=W1, an=COLS * CORES * 2 * MG_OUT),
+                      dict(d=(K_MG2, F_SHARED, n, 0), XA=x, XB=M, sc=A_SRC + 0, XD=W2, yn=COLS * CORES * CW * n,
+                           ybn=COLS * CORES * YO)])
+            return r["Y"][1]
+
+        def reference(self, x):
+            h = f32(x)
+            out = np.stack([ref.message_gate(h, f32(m_v[j]), *gates[j], 1e-6) for j in range(n)])
+            y = np.zeros((COLS, CORES, n, CW), np.float32)
+            y[:, 3] = out.reshape(n, COLS, CW).transpose(1, 0, 2)
+            return bf(y.reshape(-1))
+
+    gr = Graph()
+    cg = gr.compile(x=(D,))
+    m = export_graph(cg, a.out, "inkgate", dict(layer=a.layer))
+    write_check(gr, m, a.out, dict(x=bf(rng.standard_normal(D) * 3)))
+    print(f"{a.out}: MG1 and MG2 on layer {a.layer}'s gates")
+    return 0
+
+
 def f32(x):
     return np.asarray(x, np.float32)
 
@@ -1172,8 +1272,12 @@ def main(argv=None) -> int:
     c.add_argument("checkpoint")
     c.add_argument("out", type=Path)
     c.add_argument("--layer", type=int, default=0)
+    c = sub.add_parser("gate")
+    c.add_argument("checkpoint")
+    c.add_argument("out", type=Path)
+    c.add_argument("--layer", type=int, default=6)
     a = ap.parse_args(argv)
-    return _check_attn(a) if a.cmd == "attn" else _check(a)
+    return dict(attn=_check_attn, gate=_check_gate).get(a.cmd, _check)(a)
 
 
 if __name__ == "__main__":
