@@ -458,3 +458,26 @@ doti8loop:
 	VMOV  V0.S[0], R0
 	MOVW  R0, ret+24(FP)
 	RET
+
+// func addF16NEON(acc *float32, src *byte, n int)
+// n is a positive multiple of 16: FCVTL is exact and FADD rounds each sum once, as Go does.
+TEXT ·addF16NEON(SB), NOSPLIT, $0-24
+	MOVD acc+0(FP), R0
+	MOVD src+8(FP), R1
+	MOVD n+16(FP), R2
+
+aloop:
+	VLD1.P 32(R1), [V0.H8, V1.H8]
+	VLD1   (R0), [V6.S4, V7.S4, V8.S4, V9.S4]
+	FCVTL(0, 2)
+	FCVTL2(0, 3)
+	FCVTL(1, 4)
+	FCVTL2(1, 5)
+	FADD(2, 6, 6)
+	FADD(3, 7, 7)
+	FADD(4, 8, 8)
+	FADD(5, 9, 9)
+	VST1.P [V6.S4, V7.S4, V8.S4, V9.S4], 64(R0)
+	SUBS   $16, R2, R2
+	BNE    aloop
+	RET

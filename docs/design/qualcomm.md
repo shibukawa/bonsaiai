@@ -105,7 +105,7 @@ The host picks a token's experts (llm.Routed), so the HTP must read weights it l
 | Inputs, int8, fp16 activations | — | — | Finalize took 13 min at 16 rows |
 | Every expert in the graph, the chosen one by `Gather` (16 bit activations) | 4.63 ms | 5.94 ms | Slower than inputs |
 | The same, fp16 activations | 3.96 s | 63 s | A path off the HTP's |
-| CPU, MXFP4 (`experts.Host`, NEON, 8+ cores) | 0.29–0.40 ms | | 22 layers 6.3–8.9 ms a token; 128 rows a layer 10.5–11.9 ms with I8MM (SMMLA), 21–27 without (`TestHostTimeLFM2`) |
+| CPU, MXFP4 (`experts.Host`, NEON, 8+ cores) | 0.29–0.40 ms | | 22 layers 6.3–8.9 ms a token; 128 rows a layer 10.5–11.9 ms with I8MM (SMMLA), 21–27 without (measured with `TestHostTimeLFM2`, removed from the tests; it is in e5a23aa6) |
 
 One expert picked from E held in the graph: the candidates' outputs chosen by `ElementWiseEqual` on the expert's number (an input) and `ElementWiseSelect`.
 

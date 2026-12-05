@@ -105,7 +105,7 @@ Snapdragon の NPU で動かすために調べて分かったことの入口。�
 | 入力、int8、fp16 の活性化 | — | — | 16 行で finalize に 13 分 |
 | 全専門家をグラフに持ち `Gather` で選ぶ (16 ビットの活性化) | 4.63 ms | 5.94 ms | 入力より遅い |
 | 同じく fp16 の活性化 | 3.96 秒 | 63 秒 | HTP でない経路に落ちる |
-| CPU、MXFP4 (`experts.Host`、NEON、8 コア以上) | 0.29〜0.40 ms | | 22 層で 1 トークン 6.3〜8.9 ms。128 行の 1 層は I8MM (SMMLA) で 10.5〜11.9 ms、なしで 21〜27 (`TestHostTimeLFM2`) |
+| CPU、MXFP4 (`experts.Host`、NEON、8 コア以上) | 0.29〜0.40 ms | | 22 層で 1 トークン 6.3〜8.9 ms。128 行の 1 層は I8MM (SMMLA) で 10.5〜11.9 ms、なしで 21〜27 (`TestHostTimeLFM2` で計測。テストからは外した。e5a23aa6 にある) |
 
 グラフに持った E 個から 1 個を選ぶ: 候補の出力を、専門家の番号 (入力) との `ElementWiseEqual` と `ElementWiseSelect` で選ぶ。
 

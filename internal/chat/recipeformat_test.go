@@ -18,12 +18,12 @@ import (
 // PLaMo 3 Translate (int8: the HTP's integer path; gpt-oss-20b's routers fp16), else its
 // GraphNPU's (fp16), none in a recipe; the draft there is 1 (no drafts) for Gemma 4 E2B and PLaMo 3
 // Translate 0.8B and 2B, 8 for the 8B (its one program reads the prompts 8 tokens a call), the
-// default for the others.
+// default for the others. A static embedding model is converted for none.
 func TestRecipeFormats(t *testing.T) {
 	kinds := []Kind{KindChat, KindDecision, KindEmbed, KindTranscribe, KindSpeech}
 	n := 0
 	for _, m := range Catalog {
-		if !slices.Contains(kinds, m.Kind) || strings.HasPrefix(m.Family, "supertonic") {
+		if !slices.Contains(kinds, m.Kind) || strings.HasPrefix(m.Family, "supertonic") || m.Static() {
 			continue
 		}
 		n++

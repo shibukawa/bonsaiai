@@ -97,7 +97,7 @@ bonsaiai-chat と bonsaiai-chat agent は、この表から自分でモデルを
 </tr>
 <tr>
 <th>文の埋め込み、検索<br><sub>bonsaiai-chat <code>-m embedding</code> (<code>/v1/embeddings</code>)</sub></th>
-<td colspan="6"><b>PLaMo-Embedding-1B</b> (1.2〜1.3 GB)</td>
+<td colspan="6"><b>PLaMo-Embedding-1B</b> (1.2〜1.3 GB)<br><b>bekko-static-embedding-v1</b> (<code>-m bekko-static-embedding-v1</code>、約 0.1 GB、CPU)<br>40 言語、約 100 倍速い、精度は低め</td>
 </tr>
 <tr>
 <th>状態の判定<br><sub>bonsaiai-chat systemone</sub></th>
@@ -145,6 +145,7 @@ bonsaiai-chat と bonsaiai-chat agent は、この表から自分でモデルを
 | PLaMo 3 Translate 8B | 翻訳 | Apple で約 8.2 GB (M1: 4 ビットの表で Neural Engine に 3.81 GiB とプロセスの最大 4.1 GB)。AMD で約 6.5 GB (q4、重みからの見積もり) | 9 KiB/トークン (262144 で 2.25 GiB) | M1、M2、M3 で実測 (Apple)、AMD は未実行 |
 | PLaMo 3 Translate 0.8B | 翻訳 | 1.0 GB (M1: Neural Engine に 0.82 GiB とプロセスの 0.12 GiB) | 1 KiB/トークン (262144 で 0.28 GiB) | 実測 (AMD と M1) |
 | PLaMo-Embedding-1B | 文の埋め込み | AMD 1.3 GB、Apple 1.2 GB (M1: Neural Engine に 1.05 GiB とプロセスの 0.03 GiB) | なし | AMD は重みから見込み、Apple は M1 で実測 |
+| bekko-static-embedding-v1 | 文の埋め込み (CPU) | 約 0.05 GB (トークナイザーと、出てきたトークンの表の行。410 MB の表はファイルを読み込まずにメモリに割り当てる) | なし | AMD (Ryzen AI 9 365) で実測 |
 | MoGe-2 ViT-S / B / L (AMD) | メートルの深度、点群、法線 (bonsaiai-image depth) | 1.9 GB (S)、2.1 GB (B)、2.6 GB (L) | なし | 実測 |
 | Depth Anything 3 Mono / Metric Large、Small、Base (AMD) | 深度推定 (bonsaiai-image depth) | 1.4 GB (Large)、0.75 GB (Base)、0.5 GB (Small) | なし | 実測 |
 | FLUX.2 klein 4B (1024 × 1024、AMD) | 画像生成、参照画像の編集 (bonsaiai-image generate `-m flux2-klein`、`--image`) | 3.9 GB (NPU の最大 3.4 GiB は VAE の段、それにプロセスの 0.2 GiB。編集でも同じ。512 × 512 では 1.9 GB。文の符号器と DiT は 1 組ずつ読む) | なし | 実測 |

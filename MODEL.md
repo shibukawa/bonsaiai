@@ -97,7 +97,7 @@ bonsaiai-chat and bonsaiai-chat agent pick from this table themselves: the name 
 </tr>
 <tr>
 <th>Sentence embeddings, search<br><sub>bonsaiai-chat <code>-m embedding</code> (<code>/v1/embeddings</code>)</sub></th>
-<td colspan="6"><b>PLaMo-Embedding-1B</b> (1.2 to 1.3 GB)</td>
+<td colspan="6"><b>PLaMo-Embedding-1B</b> (1.2 to 1.3 GB)<br><b>bekko-static-embedding-v1</b> (<code>-m bekko-static-embedding-v1</code>, about 0.1 GB, on the CPU)<br>40 languages, about 100 times as fast, less accurate</td>
 </tr>
 <tr>
 <th>Decisions on a state<br><sub>bonsaiai-chat systemone</sub></th>
@@ -145,6 +145,7 @@ bonsaiai-chat and bonsaiai-chat agent pick from this table themselves: the name 
 | PLaMo 3 Translate 8B | Translation | about 8.2 GB on Apple (M1: 3.81 GiB on the Neural Engine in 4 bit tables and the process's 4.1 GB at its peak); about 6.5 GB on AMD (q4, estimated from the weights) | 9 KiB/token (2.25 GiB at 262144) | measured on an M1, M2 and M3 (Apple); AMD not run |
 | PLaMo 3 Translate 0.8B | Translation | 1.0 GB (M1: 0.82 GiB on the Neural Engine and 0.12 GiB of the process) | 1 KiB/token (0.28 GiB at 262144) | measured (AMD and an M1) |
 | PLaMo-Embedding-1B | Sentence embeddings | 1.3 GB on AMD, 1.2 GB on Apple (M1: 1.05 GiB on the Neural Engine and 0.03 GiB of the process) | none | AMD estimated from the weights; Apple measured on an M1 |
+| bekko-static-embedding-v1 | Sentence embeddings (on the CPU) | about 0.05 GB (the tokenizer, and the table's rows of the tokens met: the 410 MB table is mapped from the file, not read) | none | measured on AMD (Ryzen AI 9 365) |
 | MoGe-2 ViT-S / B / L (AMD) | Metric depth, points, normals (bonsaiai-image depth) | 1.9 GB (S), 2.1 GB (B), 2.6 GB (L) | none | measured |
 | Depth Anything 3 Mono / Metric Large, Small, Base (AMD) | Depth estimation (bonsaiai-image depth) | 1.4 GB (Large), 0.75 GB (Base), 0.5 GB (Small) | none | measured |
 | FLUX.2 klein 4B (1024 × 1024, AMD) | Image generation, editing reference images (bonsaiai-image generate `-m flux2-klein`, `--image`) | 3.9 GB (the NPU's 3.4 GiB peak, in the VAE's stages, and the process's 0.2 GiB; the same for an edit; 1.9 GB at 512 × 512; the text encoder and the DiT are read a group at a time) | none | measured |
