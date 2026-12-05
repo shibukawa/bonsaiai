@@ -36,13 +36,18 @@ B = 7680  # a weight block's bytes (every form padded to it)
 XO = 8192  # x's object (bf16)
 KT = 384  # I4's and NV's in-features a block (Q8's 192)
 KQ = KT // 2
-SLOTS = 6  # phases a step at most
+SLOTS = 10  # phases a step at most
+ZSLOTS = 4  # caches a step writes at per-call places (InOut): a CV phase's
+YO = 8  # a core's object out (bf16)
+D, CW, CS = 2304, 288, 72  # a row's channels, a column's, a core's (the row phases)
+PART = 64  # AR1: a core's partial sums (bf16 places)
+TAPS = 4
 RKT, RK = 96, 288  # R: in-features a block, a column's
 EXPERTS, TOP, WV = 128, 8, 16
 PROG_AT = 2048  # T: the program's place in x's object
 ROUTE_SLOTS = 32  # the next command's scratchpad words the routing writes
-K_G, K_E1, K_E2, K_R, K_T = 1, 2, 3, 4, 5
-F_GATED, F_Q8 = 1, 2
+K_G, K_E1, K_E2, K_R, K_T, K_CV, K_AR1, K_AR2, K_AR3 = 1, 2, 3, 4, 5, 6, 7, 8, 9
+F_GATED, F_Q8, F_RES, F_NORM = 1, 2, 4, 8
 
 
 def desc(kind: int, flags: int = 0, groups: int = 0, kbs: int = 0) -> int:
@@ -124,11 +129,11 @@ def expert_unblock(table_e, q8: bool, kbs: int, gu: bool):
 
 
 @functools.cache
-def step_operator(gcap: float = 4.0, ucap: float = 25.0, scale: float = 8.0):
+def step_operator(gcap: float = 4.0, ucap: float = 25.0, scale: float = 8.0, eps: float = 1e-6):
     import aie.dialects.index as index
     from aie.dialects.aie import T
     from aie.helpers.taplib import TensorAccessPattern as TAP
-    from aie.iron import Buffer, In, ObjectFifo, Out, Worker
+    from aie.iron import Buffer, In, InOut, ObjectFifo, Out, Worker
     from aie.iron.controlflow import range_
     from aie.iron.device import AnyMemTile
     from aie.iron.kernel import ExternalFunction
@@ -140,9 +145,9 @@ def step_operator(gcap: float = 4.0, ucap: float = 25.0, scale: float = 8.0):
 
     blk_t = np.ndarray[(B,), np.dtype[np.uint8]]
     x_t = np.ndarray[(XO,), np.dtype[bfloat16]]
-    y_t = np.ndarray[(MT,), np.dtype[bfloat16]]
+    y_t = np.ndarray[(YO,), np.dtype[bfloat16]]
     st_t = np.ndarray[(2048,), np.dtype[np.float32]]
-    cnt_t = np.ndarray[(12,), np.dtype[np.int32]]
+    cnt_t = np.ndarray[(16,), np.dtype[np.int32]]
 
     def kernels(col: int, core: int):
         kdir = Path(config.aie_kernels_dir())
@@ -150,38 +155,51 @@ def step_operator(gcap: float = 4.0, ucap: float = 25.0, scale: float = 8.0):
         route = (col, core) == (0, CORES - 1)
         tag = "route" if route else "base"
         flags = [f"-DST_KT={KT}", f"-DST_GCAP={float(gcap)!r}f", f"-DST_UCAP={float(ucap)!r}f",
-                 f"-DST_SCALE={float(scale)!r}f", f"-DST_TAG={tag}"] + (["-DST_ROUTE=1"] if route else [])
+                 f"-DST_SCALE={float(scale)!r}f", f"-DST_EPS={float(eps)!r}f", f"-DST_TAG={tag}"] + \
+            (["-DST_ROUTE=1"] if route else [])
         common = dict(source_file=str(here / "inkling2_step.cc"), include_dirs=[str(kdir), config.cxx_header_path()],
-                      compile_flags=flags, object_file_name=f"inkling2_step_{tag}_{abs(hash((gcap, ucap, scale))) % 10**8}.o")
+                      compile_flags=flags, object_file_name=f"inkling2_step_{tag}_{abs(hash((gcap, ucap, scale, eps))) % 10**8}.o")
         f = lambda name, args: ExternalFunction(f"{tag}_{name}", arg_types=args, **common)  # noqa: E731
         i32 = np.int32
-        return [f("st_plan", [cnt_t, i32] + [i32] * SLOTS), f("st_begin", [x_t, st_t, cnt_t]),
+        return [f("st_plan", [cnt_t, i32] + [i32] * (SLOTS + 1)), f("st_begin", [x_t, st_t, cnt_t]),
                 f("st_block", [blk_t, x_t, st_t, cnt_t, i32, i32]), f("st_emit", [st_t, x_t, cnt_t, i32, i32, y_t]),
                 f("st_xblock", [x_t, st_t, cnt_t, i32]), f("st_tail", [st_t, cnt_t, i32, y_t])]
 
     ns = {"__module__": __name__, "aiecc_flags": ("--reclaim-runtime-bds",)}
     ann = {}
+
+    def P(name, **kw):
+        ns[name] = param(**kw)
+        ann[name] = type(kw.get("default", 0))
+        return ns[name]
+
     cols = ns["num_aie_columns"] = tunable(domain=widths)
     ann["num_aie_columns"] = int
-    ns["kinds"] = param(default=(0,) * SLOTS, repr=True)  # the step's phases' words (not the array's)
-    ann["kinds"] = tuple
+    P("kinds", default=(0,) * SLOTS)  # the step's phases' words (not the array's)
     for i in range(SLOTS):
-        for nm in (f"wr{i}", f"xa{i}", f"xb{i}", f"yn{i}"):
-            ns[nm] = param(default=16)
-            ann[nm] = int
-        ns[f"src{i}"] = param(default=-1)  # x from this step's Y<src> (a phase before), not XA<i>
-        ann[f"src{i}"] = int
+        for nm in ("wr", "xa", "xb", "xc", "xd", "yn", "ybn"):
+            P(f"{nm}{i}", default=16)
+        for nm in ("sa", "sb", "sc", "sd"):  # an input from this step's out: 2 j (Y<j>), 2 j + 1 (YB<j>)
+            P(f"{nm}{i}", default=-1)
+        P(f"z{i}", default=0)  # CV: the cache slot
+    for k in range(ZSLOTS):
+        P(f"zr{k}", default=16)
     for i in range(SLOTS):
         ns[f"W{i}"] = In(ns[f"wr{i}"], B, dtype=np.uint8, obj_shape=(CORES, B), per=(cols,))
-        ns[f"XA{i}"] = In(ns[f"xa{i}"], obj_shape=(XO,), per=(cols,), replicate=True)
-        ns[f"XB{i}"] = In(ns[f"xb{i}"], obj_shape=(XO,), per=(cols,), replicate=True)
+        for x in "abcd":
+            ns[f"X{x.upper()}{i}"] = In(ns[f"x{x}{i}"], obj_shape=(XO,), per=(cols,), replicate=True)
+    for k in range(ZSLOTS):
+        ns[f"Z{k}"] = InOut(ns[f"zr{k}"], obj_shape=(CORES * YO,), per=(cols,))
     for i in range(SLOTS):
-        ns[f"Y{i}"] = Out(ns[f"yn{i}"], obj_shape=(CORES * MT,), per=(cols,))
-    ns["image"] = Out(ROUTE_SLOTS, dtype=np.int32, obj_shape=(CORES * MT,), per=(cols,))
-    ns["rwo"] = Out(MT, obj_shape=(CORES * MT,), per=(cols,))
-    ns["junk"] = Out(CORES * MT, obj_shape=(CORES * MT,), per=(cols,))
-    for nm in [f"e{i}" for i in range(COLS)] + [f"d{i}" for i in range(COLS)]:
+        ns[f"Y{i}"] = Out(ns[f"yn{i}"], obj_shape=(CORES * YO,), per=(cols,))
+        ns[f"YB{i}"] = Out(ns[f"ybn{i}"], obj_shape=(CORES * YO,), per=(cols,))
+    ns["image"] = Out(ROUTE_SLOTS, dtype=np.int32, obj_shape=(CORES * YO,), per=(cols,))
+    ns["rwo"] = Out(WV, obj_shape=(CORES * YO,), per=(cols,))
+    ns["junk"] = Out(CORES * YO, obj_shape=(CORES * YO,), per=(cols,))
+    for nm in [f"e{i}" for i in range(COLS)] + [f"d{i}" for i in range(COLS)] + \
+            [f"zat{k}" for k in range(ZSLOTS)] + [f"zfirst{k}" for k in range(ZSLOTS)]:
         ns[nm] = per_call(derive=lambda op: 0)
+    ns["nprev"] = per_call(derive=lambda op: 0)
     ns["n_ph"] = per_call(derive=lambda op: sum(1 for k in op.kinds if k))
     for i in range(SLOTS):
         ns[f"k{i}"] = per_call(derive=lambda op, i=i: op.kinds[i])
@@ -198,19 +216,18 @@ def step_operator(gcap: float = 4.0, ucap: float = 25.0, scale: float = 8.0):
         x3 = [ObjectFifo(x_t, depth=1) for _ in range(n)]
         x1 = [f.cons().forward(obj_type=x_t, tile=AnyMemTile) for f in x3]
         y3 = [ObjectFifo(self.Y0.obj_type, depth=2) for _ in range(n)]
-        y1 = [f.prod().join([MT * c for c in range(CORES)], obj_types=[y_t] * CORES, depths=[1] * CORES,
+        y1 = [f.prod().join([YO * c for c in range(CORES)], obj_types=[y_t] * CORES, depths=[2] * CORES,
                             tile=AnyMemTile) for f in y3]
 
         def i32(v):
             return index.casts(T.i32(), v)
 
-        words = [self.n_ph] + [getattr(self, f"k{i}") for i in range(SLOTS)]
+        words = [self.n_ph, self.nprev] + [getattr(self, f"k{i}") for i in range(SLOTS)]
 
         def core(w_f, x_f, y_f, rtp, st, cnt, plan, begin, block, emit, xblock, tail):
             wd = rtp.read()
             for ph in range_(wd[self.n_ph]):
-                # the phase's word chosen by the kernel from the step's six
-                plan(cnt, i32(ph), *(wd[getattr(self, f"k{i}")] for i in range(SLOTS)))
+                plan(cnt, i32(ph), *(wd[getattr(self, f"k{i}")] for i in range(SLOTS)), wd[self.nprev])
                 for _ in range_(cnt[8]):
                     x = x_f.acquire(1)
                     begin(x, st, cnt)
@@ -238,14 +255,17 @@ def step_operator(gcap: float = 4.0, ucap: float = 25.0, scale: float = 8.0):
             for j in range(CORES):
                 rtp = Rtp(words)
                 rtps.append(rtp)
-                place = Buffer(initial_value=np.array([0] * 6 + [i, j] + [0] * 4, np.int32))
+                place = Buffer(initial_value=np.array([0] * 6 + [i, j] + [0] * 8, np.int32))
                 workers.append(Worker(core, [w1[i][j].cons(), x1[i].cons(), y1[i][j].prod(), rtp, Buffer(st_t), place,
                                              *kernels(i, j)]))
         for k in range(SLOTS):
             getattr(self, f"W{k}").bind([f.prod() for f in w3])
-            getattr(self, f"XA{k}").bind([f.prod() for f in x3])
-            getattr(self, f"XB{k}").bind([f.prod() for f in x3])
+            for x in "ABCD":
+                getattr(self, f"X{x}{k}").bind([f.prod() for f in x3])
             getattr(self, f"Y{k}").bind([f.cons() for f in y3])
+            getattr(self, f"YB{k}").bind([f.cons() for f in y3])
+        for k in range(ZSLOTS):
+            getattr(self, f"Z{k}").bind([f.cons() for f in y3])
         for nm in ("image", "rwo", "junk"):
             getattr(self, nm).bind([f.cons() for f in y3])
         return Built(workers, rtps)
@@ -254,101 +274,155 @@ def step_operator(gcap: float = 4.0, ucap: float = 25.0, scale: float = 8.0):
         v = op.value(name)
         return v if v.per_call else None
 
-    def x_pad(op, xa, lane, at, count):
-        """x's object's rest after count values: from xa again (unread)."""
-        rest = XO - count
-        while rest > 0:
-            take = min(rest, 1024)
-            xa.fill(TAP((xa_len(op, xa),), 0, [take], [1]), lane=lane, managed=False)
-            rest -= take
-
-    def xa_len(op, operand):
+    def size(operand):
         return int(np.prod(operand.shape))
 
-    def fill_x(op, i, at, count, lane):
-        """count of phase i's x from at: XA<i>, or this step's Y<src<i>>."""
-        XA = getattr(op, f"XA{i}")
-        src = getattr(op, f"src{i}")
-        if src < 0:
-            XA.fill(TAP((xa_len(op, XA),), at, [count], [1]), lane=lane, managed=False)
-        else:
-            Ys = getattr(op, f"Y{src}")
-            XA.fill(TAP((xa_len(op, Ys),), at, [count], [1]), lane=lane, source=Ys, managed=False)
+    def source(op, i, x):
+        """Phase i's input x ("a" .. "d"): (the operand whose lane it goes down, the source
+        operand or None)."""
+        lane = getattr(op, f"X{x.upper()}{i}")
+        s = getattr(op, f"s{x}{i}")
+        if s < 0:
+            return lane, None
+        return lane, getattr(op, f"{'YB' if s % 2 else 'Y'}{s // 2}")
+
+    def fill(op, i, x, c, at, sizes, strides):
+        lane, src = source(op, i, x)
+        whole = size(src if src is not None else lane)
+        lane.fill(TAP((whole,), at, sizes, strides), lane=c, source=src, managed=False)
+
+    def pad(op, i, c, used):
+        """x's object's rest after used values: XA's first values again (unread)."""
+        rest = XO - used
+        lane, src = source(op, i, "a")
+        whole = size(src if src is not None else lane)
+        while rest > 0:
+            take = min(rest, 1024, whole)
+            lane.fill(TAP((whole,), 0, [take], [1]), lane=c, source=src, managed=False)
+            rest -= take
+
+    def drain_gemv(Y, c, base, groups):
+        """A column's out-groups (4 objects of its 4 cores' 8) into rows base + 32 (4 g + core) + 8 q."""
+        return Y.drain(TAP((size(Y),), base, [groups, 4, CORES, YO], [CORES * MT, YO, MT, 1]), lane=c, wait=True,
+                       managed=False)
+
+    def drain_row(Y, c, base, offset=None):
+        """A row phase's 9 objects into the row's channels: column c's 288, its core j's 72 at 72 j."""
+        return Y.drain(TAP((size(Y),), base + c * CW, [CS // YO, CORES, YO], [YO, CS, 1]), lane=c, wait=True,
+                       offset_parameter=offset, managed=False)
 
     def sequence(self, rt):
         for i, w in enumerate(self.kinds):
             if not w:
                 continue
             kind, flags, groups, kbs = w & 15, (w >> 4) & 15, (w >> 8) & 4095, (w >> 20) & 255
-            W, XA, XB, Y = (getattr(self, f"{p}{i}") for p in ("W", "XA", "XB", "Y"))
-            total = int(np.prod(W.shape))
+            W, Y, YB = (getattr(self, f"{p}{i}") for p in ("W", "Y", "YB"))
+            total = size(W) // 1 if size(W) else 0
+            ds = []
             if kind == K_G:
                 k = kbs * KT
                 N = groups * CORES * MT * COLS
-                run = groups * CORES * kbs  # a column's blocks
-                drains = [Y.drain(TAP((xa_len(self, Y),), c * N // COLS, [N // COLS], [1]), lane=c, wait=True,
-                                  managed=False) for c in range(COLS)]
+                run = groups * CORES * kbs
+                ds = [drain_gemv(Y, c, c * N // COLS, groups) for c in range(COLS)]
                 for c in range(COLS):
-                    fill_x(self, i, 0, k, c)
+                    fill(self, i, "a", c, 0, [k], [1])
                     used = k
                     if flags & F_GATED:
-                        XB.fill(TAP((xa_len(self, XB),), 0, [k], [1]), lane=c, managed=False)
+                        fill(self, i, "b", c, 0, [k], [1])
                         used += k
-                    x_pad(self, XA, c, 0, used)
+                    pad(self, i, c, used)
                 for c in range(COLS):
                     W.fill(TAP((total,), c * run * B, [run, 2, B // 2], [B, B // 2, 1]), lane=c, managed=False)
-                for d in drains:
-                    d.await_()
             elif kind in (K_E1, K_E2):
                 gu = kind == K_E1
-                inter = groups * CORES * MT  # E1: an expert's intermediates; E2: its out-features
-                eb = (2 if gu else 1) * groups * CORES * kbs * B  # an expert's table's bytes
-                drains = [Y.drain(TAP((xa_len(self, Y),), c * inter, [inter], [1]), lane=c, wait=True, managed=False)
-                          for c in range(COLS)]
+                rows = groups * CORES * MT
+                eb = (2 if gu else 1) * groups * CORES * kbs * B
+                ds = [drain_gemv(Y, c, c * rows, groups) for c in range(COLS)]
                 kin = kbs * (KQ if flags & F_Q8 else KT)
                 for c in range(COLS):
                     if gu:
-                        fill_x(self, i, 0, kin, c)
-                        XB.fill(TAP((xa_len(self, XB),), 0, [WV], [1]), lane=c, managed=False)
-                        x_pad(self, XA, c, 0, kin + WV)
+                        fill(self, i, "a", c, 0, [kin], [1])
+                        fill(self, i, "b", c, 0, [WV], [1])
+                        pad(self, i, c, kin + WV)
                     else:
-                        fill_x(self, i, c * kin, kin, c)
-                        x_pad(self, XA, c, 0, kin)
+                        fill(self, i, "a", c, c * kin, [kin], [1])
+                        pad(self, i, c, kin)
                 for c in range(COLS):
                     off = value(self, f"{'e' if gu else 'd'}{c}")
                     W.fill(TAP((total,), 0, [eb // B, 2, B // 2], [B, B // 2, 1]), lane=c, offset_parameter=off,
                            managed=False)
-                for d in drains:
-                    d.await_()
             elif kind == K_R:
-                # each column's 2 objects ([core][16 float32] twice) into the partial sums in the
-                # experts' order: [column][core][32 float32]
-                drains = [Y.drain(TAP((xa_len(self, Y),), c * 2 * CORES * MT, [2, CORES, MT], [MT, 2 * MT, 1]), lane=c,
-                                  wait=True, managed=False) for c in range(COLS)]
+                ds = [Y.drain(TAP((size(Y),), c * 2 * CORES * MT, [8, CORES, YO], [YO, 2 * MT, 1]), lane=c, wait=True,
+                              managed=False) for c in range(COLS)]
                 for c in range(COLS):
-                    fill_x(self, i, 0, COLS * RK, c)
-                    x_pad(self, XA, c, 0, COLS * RK)
+                    fill(self, i, "a", c, 0, [COLS * RK], [1])
+                    pad(self, i, c, COLS * RK)
                 for c in range(COLS):
                     run = CORES * (RK // RKT)
                     W.fill(TAP((total,), c * run * B, [run, 2, B // 2], [B, B // 2, 1]), lane=c, managed=False)
-                for d in drains:
-                    d.await_()
             elif kind == K_T:
-                # column 0: the partial sums (2048 bf16 places), the program as bf16; out three
-                # objects of its 4 cores, the last core's part the words (twice 16) and the weights
-                lead = (CORES - 1) * MT
-                ds = []
-                for q in range(3):
-                    ds.append(self.junk.drain(TAP((CORES * MT,), 0, [lead], [1]), lane=0, wait=True, managed=False))
-                    if q < 2:
-                        ds.append(self.image.drain(TAP((ROUTE_SLOTS,), 16 * q, [16], [1]), lane=0, wait=True, managed=False))
+                lead = (CORES - 1) * YO
+                for q in range(10):
+                    ds.append(self.junk.drain(TAP((CORES * YO,), 0, [lead], [1]), lane=0, wait=True, managed=False))
+                    if q < 8:
+                        ds.append(self.image.drain(TAP((ROUTE_SLOTS,), 4 * q, [4], [1]), lane=0, wait=True, managed=False))
                     else:
-                        ds.append(self.rwo.drain(TAP((MT,), 0, [MT], [1]), lane=0, wait=True, managed=False))
-                fill_x(self, i, 0, PROG_AT, 0)
-                XB.fill(TAP((xa_len(self, XB),), 0, [xa_len(self, XB)], [1]), lane=0, managed=False)
-                x_pad(self, XA, 0, 0, PROG_AT + xa_len(self, XB))
-                for d in ds:
-                    d.await_()
+                        ds.append(self.rwo.drain(TAP((WV,), 8 * (q - 8), [8], [1]), lane=0, wait=True, managed=False))
+                fill(self, i, "a", 0, 0, [PROG_AT], [1])
+                lane_b, _ = source(self, i, "b")
+                fill(self, i, "b", 0, 0, [size(lane_b)], [1])
+                pad(self, i, 0, PROG_AT + size(lane_b))
+            elif kind == K_CV:
+                Z = getattr(self, f"Z{getattr(self, f'z{i}')}")
+                zk = getattr(self, f"z{i}")
+                C = D
+                ds = [drain_row(Y, c, 0) for c in range(COLS)]
+                ds += [drain_row(Z, c, 0, value(self, f"zat{zk}")) for c in range(COLS)]
+                for c in range(COLS):
+                    fill(self, i, "a", c, c * CW, [kbs, CW], [C, 1])
+                    fill(self, i, "b", c, c * CW, [TAPS, CW], [C, 1])
+                    lane_a, _ = source(self, i, "a")
+                    lane_a.fill(TAP((size(Z),), c * CW, [TAPS - 1, CW], [C, 1]), lane=c, source=Z,
+                                offset_parameter=value(self, f"zfirst{zk}"), managed=False)
+                    used = (kbs + TAPS + TAPS - 1) * CW
+                    if flags & F_RES:
+                        fill(self, i, "c", c, c * CW, [CW], [1])
+                        used += CW
+                    pad(self, i, c, used)
+            elif kind == K_AR1:
+                ds = [Y.drain(TAP((size(Y),), c * CORES * PART, [8, CORES, YO], [YO, PART, 1]), lane=c, wait=True,
+                              managed=False) for c in range(COLS)]
+                for c in range(COLS):
+                    used = 0
+                    if kbs:
+                        fill(self, i, "a", c, c * CW, [kbs, CW], [D, 1])
+                        used += kbs * CW
+                    fill(self, i, "b", c, c * CW, [CW], [1])
+                    fill(self, i, "c", c, c * CW, [groups, CW], [D, 1])
+                    pad(self, i, c, used + (1 + groups) * CW)
+            elif kind == K_AR2:
+                for qi in range(groups):
+                    ds += [drain_row(Y, c, qi * D) for c in range(COLS)]
+                if flags & F_NORM:
+                    ds += [YB.drain(TAP((size(YB),), c * CORES * YO, [CORES * YO], [1]), lane=c, wait=True, managed=False)
+                           for c in range(COLS)]
+                # every column's cores' objects in turn (the drains above are by column: a column's own)
+                for c in range(COLS):
+                    fill(self, i, "a", c, 0, [COLS * CORES * PART], [1])
+                    if kbs:
+                        fill(self, i, "b", c, c * CW, [kbs, CW], [D, 1])
+                    fill(self, i, "c", c, c * CW, [CW], [1])
+                    pad(self, i, c, COLS * CORES * PART + (kbs + 1) * CW)
+            elif kind == K_AR3:
+                for qi in range(groups):
+                    ds += [drain_row(Y, c, qi * D) for c in range(COLS)]
+                for c in range(COLS):
+                    fill(self, i, "a", c, 0, [COLS * CORES * YO], [1])
+                    fill(self, i, "b", c, c * CW, [groups, CW], [D, 1])
+                    fill(self, i, "c", c, c * CW, [groups, CW], [D, 1])
+                    pad(self, i, c, COLS * CORES * YO + 2 * groups * CW)
+            for d_ in ds:
+                d_.await_()
 
     def ops_(self) -> int:
         return 1
@@ -363,6 +437,49 @@ def step_operator(gcap: float = 4.0, ucap: float = 25.0, scale: float = 8.0):
 # --- a check ------------------------------------------------------------------------------------
 
 
+class Caller:
+    """InkStep's steps on slots: phases (kind, flags, groups, kbs, W, XA, XB, XC, XD, yn, ybn,
+    sources, zslot) and the caches Z0.. a step writes."""
+
+    def __init__(self, op):
+        import iron
+
+        self.op = op
+        self.dw = iron.param(np.zeros((16, B), np.uint8))
+        self.dx = iron.param(np.zeros(16, bfloat16))
+        self.dz = iron.state((16,))
+
+    def __call__(self, phases, values=None, z=()):
+        dw, dx = self.dw, self.dx
+        args, kw = [], dict(kinds=tuple(desc(*p["d"]) for p in phases) + (0,) * (SLOTS - len(phases)))
+        for i in range(SLOTS):
+            p = phases[i] if i < len(phases) else {}
+            Wi = p.get("W", dw)
+            xs = [p.get(x, dx) for x in ("XA", "XB", "XC", "XD")]
+            args += [Wi] + xs
+            kw[f"wr{i}"] = Wi.shape[0]
+            for nm, x in zip(("xa", "xb", "xc", "xd"), xs):
+                kw[f"{nm}{i}"] = int(np.prod(x.shape))
+            kw[f"yn{i}"] = p.get("yn", 16)
+            kw[f"ybn{i}"] = p.get("ybn", 16)
+            for nm in ("sa", "sb", "sc", "sd"):
+                kw[f"{nm}{i}"] = p.get(nm, -1)
+            kw[f"z{i}"] = p.get("z", 0)
+        zs = list(z) + [self.dz] * (ZSLOTS - len(z))
+        args += zs
+        for k, zz in enumerate(zs):
+            kw[f"zr{k}"] = int(np.prod(zz.shape))
+        outs = self.op.step(*args, **kw, **(values or {}))
+        # the step's outputs: the caches (InOut) first, then Y<i>, YB<i> by slot, image, rwo, junk
+        outs = list(outs)
+        res = dict(z=outs[:ZSLOTS])
+        rest = outs[ZSLOTS:]
+        res["Y"] = [rest[2 * k] for k in range(SLOTS)]
+        res["YB"] = [rest[2 * k + 1] for k in range(SLOTS)]
+        res["image"], res["rwo"] = rest[2 * SLOTS], rest[2 * SLOTS + 1]
+        return res
+
+
 def _check(a) -> int:
     import iron
     from iron import Scratchpad
@@ -370,77 +487,74 @@ def _check(a) -> int:
 
     bind_device("npu2", 8)
     ck = ref.Checkpoint(a.checkpoint)
-    l, d, I = a.layer, 2304, 1152
-    P = ref.layer_prefix(l)
-    A = P + "attn."
+    l, d, I = a.layer, D, 1152
+    Pfx = ref.layer_prefix(l)
+    A = Pfx + "attn."
     wq = np.concatenate([ck.get(A + "wq_du.weight"), ck.get(A + "gate_attn.weight")])  # 6144 rows
     Wq = iron.param(g_table(wq))
-    Rt = iron.param(router_table(ck.get(P + "mlp.gate.weight")))
+    Rt = iron.param(router_table(ck.get(Pfx + "mlp.gate.weight")))
     gu, dn, q8 = expert_tables(ck, l, I, d)
     E = gu.shape[0] // EXPERTS
     gu, dn = gu[: a.experts * E], dn[: a.experts * (dn.shape[0] // EXPERTS)]
     Wg, Wd = iron.param(gu), iron.param(dn)
-    bias = ck.get(P + "mlp.gate.bias").astype(np.float32)
+    bias = ck.get(Pfx + "mlp.gate.bias").astype(np.float32)
     prog = np.zeros(4 * ROUTE_SLOTS + EXPERTS // 2, np.int32)
     prog[: 4 * ROUTE_SLOTS : 4] = -1
-    for s_ in range(8):  # words 0..7 the chosen experts' ids (scale 1)
+    for s_ in range(8):
         prog[4 * s_ : 4 * s_ + 4] = (s_, 1, 0, 0)
     prog[4 * ROUTE_SLOTS :] = bias.astype(bfloat16).view(np.int32)
     Prog = iron.param(prog.view(bfloat16))
+    rng = np.random.default_rng(3)
+    # the row phases' operands: 4 block states, 3 queries and norms; a convolution's taps and cache
+    blocks_v = bf(rng.standard_normal((4, d)) * 3)
+    Blocks = iron.param(blocks_v)
+    Qv = bf(rng.standard_normal((3, d)) * 0.3)
+    Qs = iron.param(Qv)
+    Wn = bf(rng.standard_normal((3, d)) * 0.1 + 1)
+    Wns = iron.param(Wn)
+    taps_v = bf(ops.conv_taps(rng.standard_normal((d, 1, TAPS)) * 0.3))
+    Taps = iron.param(taps_v)
+    pos = 5
+    cache_v = bf(rng.standard_normal((16, d)))
     St = step_operator()
-    kq, kbs_e = (KQ, d // KQ) if q8 else (KT, d // KT)
+    call = Caller(St)
+    kbs_e = d // (KQ if q8 else KT)
     kbs_d = I // (KQ if q8 else KT)
     gub, dnb = gu.shape[0] // a.experts * B, dn.shape[0] // a.experts * B
-    dummy_w = iron.param(np.zeros((16, B), np.uint8))
-    dummy_x = iron.param(np.zeros(16, bfloat16))
-
-    def call(phases, values):
-        """phases: (kind, flags, groups, kbs, W, XA, XB, yn, src) a slot."""
-        args, kw = [], dict(kinds=tuple(desc(*p[:4]) for p in phases) + (0,) * (SLOTS - len(phases)))
-        for i in range(SLOTS):
-            p = phases[i] if i < len(phases) else None
-            Wi, XAi, XBi = (p[4], p[5], p[6]) if p else (dummy_w, dummy_x, dummy_x)
-            args += [Wi, XAi, XBi]
-            kw.update({f"wr{i}": Wi.shape[0], f"xa{i}": int(np.prod(XAi.shape)), f"xb{i}": int(np.prod(XBi.shape)),
-                       f"yn{i}": p[7] if p else 16, f"src{i}": p[8] if p else -1})
-        return St.step(*args, **kw, **values)
 
     class Graph(iron.Graph):
+        def __init__(self):
+            self.cache = iron.state((16, d))
+
         def body(self, x, *, x0: Scratchpad[np.int32], x1: Scratchpad[np.int32], x2: Scratchpad[np.int32],
                  x3: Scratchpad[np.int32], x4: Scratchpad[np.int32], x5: Scratchpad[np.int32],
-                 x6: Scratchpad[np.int32], x7: Scratchpad[np.int32]):
+                 x6: Scratchpad[np.int32], x7: Scratchpad[np.int32], p: Scratchpad[np.int32]):
             ids = [x0, x1, x2, x3, x4, x5, x6, x7]
             gq = g_rows(6144) // (COLS * CORES * MT)
-            bench = os.environ.get("BONSAIAI_INKSTEP_BENCH", "")
-            if bench:  # a measurement: the phase alone, reps steps in a row
-                reps = int(os.environ.get("BONSAIAI_INKSTEP_REPS", "1"))
-                ev = {**{f"e{c}": ids[c] * gub for c in range(COLS)}, **{f"d{c}": ids[c] * dnb for c in range(COLS)}}
-                for _ in range(reps):
-                    if bench == "G":
-                        o = call([(K_G, 0, gq, d // KT, Wq, x, dummy_x, g_rows(6144), -1)], {})
-                    elif bench == "E1":
-                        o = call([(K_E1, F_Q8 if q8 else 0, I // MT // CORES, kbs_e, Wg, x, x, TOP * I, -1)], ev)
-                    else:
-                        o = call([(K_E2, F_Q8 if q8 else 0, d // MT // CORES, kbs_d, Wd, x, dummy_x, TOP * d, -1)], ev)
-                return o[0]
-            outs = call([(K_G, 0, gq, d // KT, Wq, x, dummy_x, g_rows(6144), -1),
-                         (K_R, 0, 1, RK // RKT, Rt, x, dummy_x, COLS * EXPERTS * 2, -1),
-                         (K_T, 0, 0, 0, dummy_w, dummy_x, Prog, 16, 1)], {})
-            yq, ypart, image, rwo = outs[0], outs[1], outs[SLOTS], outs[SLOTS + 1]
-            o2 = call([(K_E1, F_Q8 if q8 else 0, I // MT // CORES, kbs_e, Wg, x, rwo, TOP * I, -1),
-                       (K_E2, F_Q8 if q8 else 0, d // MT // CORES, kbs_d, Wd, dummy_x, dummy_x, TOP * d, 0)],
-                      {**{f"e{c}": ids[c] * gub for c in range(COLS)}, **{f"d{c}": ids[c] * dnb for c in range(COLS)}})
-            return yq, image, rwo, o2[0], o2[1]
+            r1 = call([dict(d=(K_G, 0, gq, d // KT), W=Wq, XA=x, yn=g_rows(6144)),
+                       dict(d=(K_R, 0, 1, RK // RKT), W=Rt, XA=x, yn=COLS * EXPERTS * 2),
+                       dict(d=(K_T, 0, 0, 0), XB=Prog, sa=2 * 1),
+                       # the attention residual over 4 block states and x, 3 queries, normed
+                       dict(d=(K_AR1, 0, 3, 4), XA=Blocks, XB=x, XC=Qs, yn=COLS * CORES * PART),
+                       dict(d=(K_AR2, F_NORM, 3, 4), XB=Blocks, XC=x, sa=2 * 3, yn=3 * d, ybn=COLS * CORES * YO),
+                       dict(d=(K_AR3, F_NORM, 3, 0), XC=Wns, sa=2 * 4 + 1, sb=2 * 4, yn=3 * d)])
+            ev = {**{f"e{c}": ids[c] * gub for c in range(COLS)}, **{f"d{c}": ids[c] * dnb for c in range(COLS)}}
+            r2 = call([dict(d=(K_E1, F_Q8 if q8 else 0, I // MT // CORES, kbs_e), W=Wg, XA=x, XB=r1["rwo"], yn=TOP * I),
+                       dict(d=(K_E2, F_Q8 if q8 else 0, d // MT // CORES, kbs_d), W=Wd, sa=0, yn=TOP * d),
+                       # the experts' parts summed, convolved over the cache, plus x as the residual
+                       dict(d=(K_CV, F_RES, 0, TOP), XB=Taps, XC=x, sa=2 * 1, yn=d, z=0)],
+                      {**ev, "zat0": p * d, "zfirst0": iron.clamp(p * d - 3 * d, lo=0),
+                                                              "nprev": iron.clamp(p, hi=3)}, z=[self.cache])
+            return (r1["Y"][0], r1["image"], r1["rwo"], r2["Y"][0], r2["Y"][1], r1["Y"][5], r2["Y"][2])
 
-        def reference(self, x, **ids):
+        def reference(self, x, p=None, **ids):
             xs = f32(x)
             yq = g_weight(np.asarray(Wq), 6144, d) @ xs
             rw = router_weight(np.asarray(Rt))
-            logits = rw @ xs
-            chosen, w = ref.route(logits, bias.astype(np.float64), TOP, 8.0)
+            chosen, w = ref.route(rw @ xs, bias.astype(np.float64), TOP, 8.0)
             img = np.zeros(ROUTE_SLOTS, np.int32)
             img[:8] = chosen
-            wv = np.zeros(MT, np.float32)
+            wv = np.zeros(WV, np.float32)
             wv[:TOP] = w
             pick = [ids[f"x{c}"] for c in range(COLS)]
             acts = []
@@ -452,29 +566,25 @@ def _check(a) -> int:
             for c, e in enumerate(pick):
                 dw = expert_unblock(np.asarray(Wd)[e * (dnb // B) : (e + 1) * (dnb // B)], q8, kbs_d, False)
                 parts.append(dw @ f32(act).reshape(TOP, I)[c])
+            parts = bf(np.stack(parts))
             yqp = np.zeros(g_rows(6144), np.float32)
             yqp[:6144] = yq
-            return bf(yqp), img, bf(wv), act, bf(np.concatenate(parts))
+            ar = ref.attn_res(np.concatenate([f32(blocks_v), xs[None]]), f32(Qv))
+            ar = ref.unit_norm(ar, 1e-6) * f32(Wn)
+            xsum = f32(bf(f32(parts).sum(0)))
+            win = f32(cache_v[pos - 3 : pos])
+            conv = sum(np.concatenate([win, xsum[None]])[TAPS - 1 - k] * f32(taps_v)[k] for k in range(TAPS)) + xs
+            return (bf(yqp), img, bf(wv), act, parts, bf(ar), bf(conv))
 
     gr = Graph()
-    cg = gr.compile(x=(TOP * I if os.environ.get("BONSAIAI_INKSTEP_BENCH") == "E2" else d,))
+    cg = gr.compile(x=(d,))
     m = export_graph(cg, a.out, "inkstep", dict(layer=l))
     print(cg.plan.report("inkstep"))
-    if os.environ.get("BONSAIAI_INKSTEP_BENCH"):  # the inputs alone: irongraph -check=false
-        import json
-
-        dd = a.out / "check"
-        dd.mkdir(exist_ok=True)
-        n = TOP * I if os.environ.get("BONSAIAI_INKSTEP_BENCH") == "E2" else d
-        bf(np.random.default_rng(3).standard_normal(n)).tofile(dd / "in_x.bin")
-        (dd / "values.json").write_text(json.dumps({f"x{c}": c for c in range(COLS)}) + "\n")
-        print(f"{a.out}: a measurement (no check)")
-        return 0
-    rng = np.random.default_rng(3)
     x = bf(rng.standard_normal(d))
     picks = [int(v) for v in rng.choice(a.experts, TOP, replace=False)]
-    write_check(gr, m, a.out, dict(x=x), {f"x{c}": picks[c] for c in range(COLS)})
-    print(f"{a.out}: InkStep (G, R, T; E1, E2) on layer {l}, experts {picks}")
+    # the cache's initial contents: the state's image in the bank (export_graph wrote zeros)
+    write_check(gr, m, a.out, dict(x=x), {**{f"x{c}": picks[c] for c in range(COLS)}, "p": pos})
+    print(f"{a.out}: InkStep on layer {l}, experts {picks}")
     return 0
 
 
