@@ -294,6 +294,16 @@ type HostDerived interface {
 	Derive(ctx context.Context, repo, dir string, log io.Writer) error
 }
 
+// FormDerived is a HostDerived model whose derived checkpoint can hold the experts in several
+// forms (Inkling 2's MXFP8 experts in Q8 or NVFP4): DeriveForm is Derive of form, whose name the
+// model knows ("" its default), a checkpoint of each form in a directory of its own.
+type FormDerived interface {
+	HostDerived
+	DeriveForm(ctx context.Context, repo, dir, form string, log io.Writer) error
+	// DefaultExpertsForm is the form Derive writes.
+	DefaultExpertsForm() string
+}
+
 // CheckpointPath is Weights read from a file on disk: its path (a safetensors file, or a sharded
 // checkpoint's index).
 type CheckpointPath interface {

@@ -270,8 +270,12 @@ models:
     # prompt alone (about a second from Core AI's cache) and closed after, the memory comes back,
     # where a prompt read a token a call takes 0.35 s a token. 32 GB holds the experts beside it
     prefill: ondemand
+    # the release's 8 bit experts (layers 20 to 23) in 4 bits on 16 GB: 13.8 GB of experts, not
+    # 15.8, where the disk's reads of them bound a token (KL 0.0314 against 0.0145); 32 GB holds
+    # them in memory and keeps 8
+    experts_form: nvfp4
     variants:
-      32: {prefill: auto}
+      32: {prefill: auto, experts_form: q8}
     features: [tools, thinking]
     about: "Thinking Machines' Inkling 2 Mini, a looped mixture of experts (26B, 3.4B active; 12 of its 24 layers run three times on each token): on a Mac with Core AI its experts run on the CPU in their own 4 bit NVFP4 (the last 4 layers' 8 bit ones as int8), read from the disk as the tokens choose them, the attention on the Neural Engine in 8 bit tables; it thinks first. In development: slow on 16 GB (about 2.6 tokens/s on an M3)"
   gpt-oss-20b:

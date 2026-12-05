@@ -509,7 +509,7 @@ func loadChat(ctx context.Context, req daemon.LoadRequest, log io.Writer, holdin
 		return m, nil, false, fmt.Errorf("tier %q: %w", run.Tier, err)
 	}
 	c, err := chat.Prepare(ctx, chat.Setup{Dir: chat.ModelDir(m), Repo: m.Source(), Arch: m.Arch, Name: m.Name,
-		Context: run.Context, Paged: run.Paged, Prefill: run.Prefill, Format: run.Format, Draft: 8, MTP: chat.MTPAuto,
+		Context: run.Context, Paged: run.Paged, Prefill: run.Prefill, ExpertsForm: run.ExpertsForm, Format: run.Format, Draft: 8, MTP: chat.MTPAuto,
 		Tiers: tiers, Backend: backend, CodesHash: run.Codes, Log: log})
 	if err != nil {
 		return m, nil, false, err

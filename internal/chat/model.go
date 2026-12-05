@@ -264,6 +264,10 @@ type Setup struct {
 	// tokens per call (128 split at its attention) reads the prompts, or the one that generates does (it must take several
 	// tokens per call, Draft).
 	Prefill string
+	// ExpertsForm is the form of the experts in the checkpoint a model derives from its release
+	// (llm.FormDerived: Inkling 2's q8 or nvfp4; Run.ExpertsForm), "" its default. Another form
+	// has its derived checkpoint, its experts' pack and its exports of their own (formRepo).
+	ExpertsForm string
 	// Tiers are caches shorter than Context to run on while a conversation is short (Engine
 	// tiers): the programs are converted for each, and a conversation moves up as it grows. A
 	// step costs in proportion to the cache, whatever it holds.
@@ -419,22 +423,30 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 	checkpoint := sync.OnceValues(func() (string, error) {
 		return FetchWeights(ctx, s.Repo, s.Log)
 	})
+	form := expertsForm(model, s.ExpertsForm)
 	if hd, ok := model.(llm.HostDerived); ok {
 		// the release's experts are not in the host's form (Qwen3.6's bf16, 64 GB): the
 		// checkpoint is one derived from it a layer at a time (DerivedDir), not the release
-		dir := DerivedDir(s.Repo)
+		dir := DerivedDir(formRepo(s.Repo, form))
 		c.Weights = filepath.Join(dir, "model.safetensors")
 		checkpoint = sync.OnceValues(func() (string, error) {
 			// from the sources, else derived here and put in those written back to
 			derive := func() error { return hd.Derive(ctx, s.Repo, dir, s.Log) }
-			if err := SharedExport(ctx, DerivedKind, derivedRecipe(ctx, modelNamed(c.Name), s.Repo), dir, s.Log, derive); err != nil {
+			if form != "" {
+				derive = func() error { return model.(llm.FormDerived).DeriveForm(ctx, s.Repo, dir, form, s.Log) }
+			}
+			recipe := derivedRecipe(ctx, modelNamed(c.Name), s.Repo)
+			if recipe != nil && form != "" {
+				recipe["form"] = form
+			}
+			if err := SharedExport(ctx, DerivedKind, recipe, dir, s.Log, derive); err != nil {
 				return "", err
 			}
 			return c.Weights, nil
 		})
 	}
 	if hostExperts {
-		if err := prepareHostExperts(ctx, modelNamed(c.Name), s.Repo, model, checkpoint, s.Log); err != nil {
+		if err := prepareHostExperts(ctx, modelNamed(c.Name), s.Repo, form, model, checkpoint, s.Log); err != nil {
 			return Config{}, err
 		}
 	}
@@ -1069,6 +1081,30 @@ func derivedRecipe(ctx context.Context, m Model, repo string) map[string]string 
 	return r
 }
 
+// expertsForm is the form of the experts of model's derived checkpoint that form asks for, ""
+// for the model's default (and for a model of one form, or none asked).
+func expertsForm(model llm.Model, form string) string {
+	fd, ok := model.(llm.FormDerived)
+	if !ok || form == "" || form == fd.DefaultExpertsForm() {
+		return ""
+	}
+	return form
+}
+
+// formRepo is repo (OWNER/NAME[@REVISION]) named for the experts' form form ("" for repo): its
+// derived checkpoint's and its experts' pack's folders (DerivedDir, ExpertsDir) are NAME+FORM's,
+// which the manifests' checkpoint then names (llm's localCheckpoint finds the pack by it).
+func formRepo(repo, form string) string {
+	if form == "" {
+		return repo
+	}
+	base, rev, ok := strings.Cut(repo, "@")
+	if base += "+" + form; ok {
+		base += "@" + rev
+	}
+	return base
+}
+
 // DerivedDir is where the checkpoint derived from repo's release goes (llm.HostDerived): the
 // cache's derived/OWNER/NAME (with @REVISION when there is one).
 func DerivedDir(repo string) string {
@@ -1192,6 +1228,9 @@ func planChat(ctx context.Context, s Setup, c Config, a *llm.Arch, model llm.Mod
 	quant, recipeFor := RecipeValue(s.Name, s.Repo, backend, "quant"), RecipeList(s.Name, s.Repo, backend, "format_for")
 	p.format, p.quant, p.recipeFor = format, quant, recipeFor
 	kind := a.Name + a.Rev() + "-" + format
+	if f := expertsForm(model, s.ExpertsForm); f != "" {
+		kind += "-" + f // its manifests name the experts of that form's checkpoint
+	}
 	if devenv.On("moe.parallel-shared") && a.Name == "qwen35moe" {
 		kind += "-ps"
 	}

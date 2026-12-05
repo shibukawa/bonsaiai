@@ -18,9 +18,9 @@ import (
 // checkpoint's), so that a machine that takes the conversions from the sources reads neither
 // the release nor the derived checkpoint (Qwen3.6: 17 GB of experts, not its 72 GB release).
 // Apart from model.go: what the Core AI exports are made with is not here (model-recipes.yaml's code).
-func prepareHostExperts(ctx context.Context, m Model, repo string, model llm.Model, checkpoint func() (string, error), log io.Writer) error {
+func prepareHostExperts(ctx context.Context, m Model, repo, form string, model llm.Model, checkpoint func() (string, error), log io.Writer) error {
 	_, derived := model.(llm.HostDerived)
-	return expertsPack(ctx, m, repo, model.(llm.HostRouted), derived, checkpoint, log)
+	return expertsPack(ctx, m, repo, form, model.(llm.HostRouted), derived, checkpoint, log)
 }
 
 // ExpertsKind is the kind of entry of the pack of a checkpoint's experts (experts.WritePack) for
@@ -56,8 +56,8 @@ func expertsRecipe(ctx context.Context, m Model, repo string, derived bool) map[
 // release: derived) and put in those written back to. A machine that converts nothing (a prepare
 // that is not a builder's) takes it from the sources or fails: it does not download the
 // checkpoint in its place.
-func expertsPack(ctx context.Context, m Model, repo string, hm llm.HostRouted, derived bool, checkpoint func() (string, error), log io.Writer) error {
-	dir := ExpertsDir(repo)
+func expertsPack(ctx context.Context, m Model, repo, form string, hm llm.HostRouted, derived bool, checkpoint func() (string, error), log io.Writer) error {
+	dir := ExpertsDir(formRepo(repo, form)) // a form of the experts not the model's default (expertsForm) has a pack of its own
 	pack := func() error {
 		path, err := checkpoint()
 		if err != nil {
@@ -75,5 +75,9 @@ func expertsPack(ctx context.Context, m Model, repo string, hm llm.HostRouted, d
 		}
 		return experts.WritePack(rec, dir)
 	}
-	return SharedExport(ctx, ExpertsKind, expertsRecipe(ctx, m, repo, derived), dir, log, pack)
+	recipe := expertsRecipe(ctx, m, repo, derived)
+	if recipe != nil && form != "" {
+		recipe["form"] = form
+	}
+	return SharedExport(ctx, ExpertsKind, recipe, dir, log, pack)
 }

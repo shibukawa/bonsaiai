@@ -34,7 +34,18 @@ const DeriveKey = "bonsaiai_host_experts"
 type derived struct {
 	From     string `json:"from"`
 	Q8Layers []int  `json:"q8_layers"`
+	// Form is how the release's MXFP8 experts were written: FormQ8 ("" before it was told),
+	// FormNVFP4
+	Form string `json:"form,omitempty"`
 }
+
+// The forms a derived checkpoint has the release's MXFP8 experts in (DeriveHostExpertsForm): Q8,
+// 8 bits as released (0.54 % off), or NVFP4 as the release's other experts, 4 bits (8.6 % off; a
+// 16 GB Mac reads 2 GB less of them: Inkling-2-Mini's KL 0.0314 against 0.0145).
+const (
+	FormQ8    = "q8"
+	FormNVFP4 = "nvfp4"
+)
 
 // deriveFiles are the files besides config.json and the weights that Derive copies when the source
 // has them: what bonsaiai reads to tokenize and chat.
@@ -76,14 +87,28 @@ func (c *Config) ExpertAct() experts.Act {
 // Hugging Face repository repo (OWNER/NAME, or OWNER/NAME@REVISION) into dir (llm.HostDerived),
 // read over HTTP a layer at a time; a dir with its config.json is whole, and left as it is.
 func (c *Config) Derive(ctx context.Context, repo, dir string, log io.Writer) error {
+	return c.DeriveForm(ctx, repo, dir, FormQ8, log)
+}
+
+var _ llm.FormDerived = (*Config)(nil)
+
+// DefaultExpertsForm is the form Derive writes the release's MXFP8 experts in (llm.FormDerived).
+func (c *Config) DefaultExpertsForm() string { return FormQ8 }
+
+// DeriveForm is Derive with the release's MXFP8 experts in form (llm.FormDerived: FormQ8, or
+// FormNVFP4 where the experts must take less memory).
+func (c *Config) DeriveForm(ctx context.Context, repo, dir, form string, log io.Writer) error {
+	if form == "" {
+		form = FormQ8
+	}
 	if raw, err := os.ReadFile(filepath.Join(dir, "config.json")); err == nil && IsDerived(raw) {
 		return nil
 	}
-	fmt.Fprintf(log, "%s: writing a checkpoint with its experts as the host runs them into %s, read from Hugging Face a layer at a time (20 GB)\n", repo, dir)
+	fmt.Fprintf(log, "%s: writing a checkpoint with its experts as the host runs them (the release's 8 bit ones %s) into %s, read from Hugging Face a layer at a time (20 GB)\n", repo, form, dir)
 	base, rev, _ := strings.Cut(repo, "@")
 	src := qwen35.NewHTTPSource(ctx, base)
 	src.Revision = rev
-	return DeriveHostExperts(src, "hf:"+repo, dir, log)
+	return DeriveHostExpertsForm(src, "hf:"+repo, dir, form, log)
 }
 
 // IsDerived reports whether config.json (raw) is of a checkpoint DeriveHostExperts wrote.
@@ -108,6 +133,15 @@ func IsDerived(raw []byte) bool {
 // there already, as qwen35.DeriveMXFP4; the index, config.json (with DeriveKey) and the tokenizer's
 // files come last.
 func DeriveHostExperts(src qwen35.Source, from, out string, log io.Writer) error {
+	return DeriveHostExpertsForm(src, from, out, FormQ8, log)
+}
+
+// DeriveHostExpertsForm is DeriveHostExperts with the release's MXFP8 experts in form (FormQ8 or
+// FormNVFP4: values from the MXFP8, each 16's FP8 scale searched, each expert's factor).
+func DeriveHostExpertsForm(src qwen35.Source, from, out, form string, log io.Writer) error {
+	if form != FormQ8 && form != FormNVFP4 {
+		return fmt.Errorf("inkling2: the experts' form %q is not %s or %s", form, FormQ8, FormNVFP4)
+	}
 	raw, err := src.ReadFile("config.json")
 	if err != nil {
 		return err
@@ -195,7 +229,7 @@ func DeriveHostExperts(src qwen35.Source, from, out string, log io.Writer) error
 		t0 := time.Now()
 		names := groups[g]
 		sort.Strings(names)
-		outs, err := c.deriveGroup(src, all, names)
+		outs, err := c.deriveGroup(src, all, names, form)
 		if err != nil {
 			return fmt.Errorf("inkling2: %s: %w", g, err)
 		}
@@ -234,7 +268,10 @@ func DeriveHostExperts(src qwen35.Source, from, out string, log io.Writer) error
 	if err := json.Unmarshal(raw, &cfg); err != nil {
 		return err
 	}
-	mark, err := json.Marshal(derived{From: from, Q8Layers: slices.Sorted(func(yield func(int) bool) {
+	if form == FormNVFP4 {
+		clear(q8) // the release's MXFP8 layers are NVFP4 here
+	}
+	mark, err := json.Marshal(derived{From: from, Form: form, Q8Layers: slices.Sorted(func(yield func(int) bool) {
 		for l := range q8 {
 			if !yield(l) {
 				return
@@ -260,7 +297,7 @@ func DeriveHostExperts(src qwen35.Source, from, out string, log io.Writer) error
 
 // deriveGroup is the tensors of one output file: the experts in the host's forms, the others as
 // they are.
-func (c *Config) deriveGroup(src qwen35.Source, all map[string]remote, names []string) ([]safetensors.Out, error) {
+func (c *Config) deriveGroup(src qwen35.Source, all map[string]remote, names []string, form string) ([]safetensors.Out, error) {
 	var outs []safetensors.Out
 	add := func(name, dtype string, shape []int, b []byte) {
 		outs = append(outs, safetensors.Out{Name: name, DType: dtype, Shape: shape, Size: int64(len(b)), Data: bytes.NewReader(b)})
@@ -294,13 +331,23 @@ func (c *Config) deriveGroup(src qwen35.Source, all map[string]remote, names []s
 			if !slices.Equal(t.Shape, []int{E, rows, cols}) || !slices.Equal(scale.Shape, []int{E, rows, cols / 32}) {
 				return nil, fmt.Errorf("%s is %v with scales %v, want MXFP8 of [%d %d %d]", name, t.Shape, scale.Shape, E, rows, cols)
 			}
+			w, s, f = gateUpValues, gateUpScales, gateUpFactor
+			if kind == "w2_weight" {
+				w, s, f = downValues, downScales, downFactor
+			}
+			if form == FormNVFP4 {
+				nw, ns, nf, err := nvExperts(src, t, scale, E, rows, cols)
+				if err != nil {
+					return nil, err
+				}
+				add(p+w, "U8", []int{E, rows, cols / 2}, nw)
+				add(p+s, "U8", []int{E, rows, cols / 16}, ns)
+				add(p+f, "F32", []int{E}, nf)
+				continue
+			}
 			qw, qs, err := q8Experts(src, t, scale, E, rows, cols)
 			if err != nil {
 				return nil, err
-			}
-			w, s = gateUpValues, gateUpScales
-			if kind == "w2_weight" {
-				w, s = downValues, downScales
 			}
 			add(p+w, "I8", []int{E, rows, cols}, qw)
 			add(p+s, "U8", []int{E, rows, cols / 16}, qs)
@@ -344,6 +391,48 @@ func (c *Config) deriveGroup(src qwen35.Source, all map[string]remote, names []s
 		add(p+f, "F32", []int{E}, fb)
 	}
 	return outs, nil
+}
+
+// nvExperts reads MXFP8 experts in pieces of a few experts and makes each NVFP4: an expert's
+// factor from its largest magnitude (mxfp4.NVFactor), each row's values and FP8 scales by
+// mxfp4.QuantizeNV; the factors F32.
+func nvExperts(src qwen35.Source, t, scale remote, E, rows, cols int) (w, s, f []byte, err error) {
+	w, s, f = make([]byte, E*rows*cols/2), make([]byte, E*rows*cols/16), make([]byte, 4*E)
+	const piece = 8
+	for first := 0; first < E; first += piece {
+		n := min(piece, E-first)
+		vb, err := t.read(src, int64(first*rows*cols), int64(n*rows*cols))
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		sb, err := scale.read(src, int64(first*rows*cols/32), int64(n*rows*cols/32))
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		var wg sync.WaitGroup
+		for k := range n {
+			wg.Add(1)
+			go func(k int) {
+				defer wg.Done()
+				x := make([]float32, rows*cols)
+				var amax float32
+				for j := range x {
+					o := k*rows*cols + j
+					x[j] = mxfp4.FP8(vb[o]) * float32(math.Ldexp(1, int(sb[o/32])-127))
+					amax = max(amax, float32(math.Abs(float64(x[j]))))
+				}
+				e := first + k
+				g := mxfp4.NVFactor(amax)
+				binary.LittleEndian.PutUint32(f[4*e:], math.Float32bits(g))
+				for r := range rows {
+					o := e*rows + r
+					mxfp4.QuantizeNV(w[o*cols/2:(o+1)*cols/2], s[o*cols/16:(o+1)*cols/16], x[r*cols:(r+1)*cols], g)
+				}
+			}(k)
+		}
+		wg.Wait()
+	}
+	return w, s, f, nil
 }
 
 // q8Experts reads MXFP8 experts in pieces of a few experts and makes each row Q8.

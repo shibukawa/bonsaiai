@@ -246,3 +246,42 @@ func TestRunNV(t *testing.T) {
 		}
 	}
 }
+
+// QuantizeNV's values dequantize (DequantizeNV) to within half an e2m1 step of each scaled value,
+// the largest magnitude of a block of 16 to within the FP8 scale's rounding, and an FP8 byte is
+// the nearest to its value.
+func TestQuantizeNV(t *testing.T) {
+	for b := range 0x7f {
+		if got := fp8Byte(FP8(byte(b))); got != byte(b) {
+			t.Errorf("fp8Byte(FP8(%#02x)) = %#02x", b, got)
+		}
+	}
+	r := rand.New(rand.NewPCG(3, 4))
+	x := randRow(r, 2304)
+	for i := range x {
+		x[i] *= float32(math.Exp(r.NormFloat64())) // magnitudes over several powers of two
+	}
+	var amax float32
+	for _, v := range x {
+		amax = max(amax, float32(math.Abs(float64(v))))
+	}
+	g := NVFactor(amax)
+	w, s := make([]byte, len(x)/2), make([]byte, len(x)/16)
+	QuantizeNV(w, s, x, g)
+	got := make([]float32, len(x))
+	DequantizeNV(got, w, s, g)
+	var se, sx float64
+	for i, v := range x {
+		sc := float64(FP8(s[i/16]) * g)
+		if d := math.Abs(float64(got[i] - v)); d > sc*1.01+1e-6 && math.Abs(float64(v)) < 6*sc && math.Abs(float64(v)) < float64(FP8(0x7e)*g)*6 {
+			t.Fatalf("value %d: %g for %g, the block's scale %g", i, got[i], v, sc)
+		}
+		se += float64((got[i] - v) * (got[i] - v))
+		sx += float64(v * v)
+	}
+	if rel := math.Sqrt(se / sx); rel > 0.085 {
+		t.Errorf("relative error %.3f", rel)
+	} else {
+		t.Logf("relative error %.3f", rel)
+	}
+}

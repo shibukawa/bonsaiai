@@ -9,6 +9,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/shibukawa/bonsaiai/internal/llm/experts"
@@ -54,7 +55,8 @@ func releaseExpert(t map[string][]byte, name string, e, rows, cols int, nvfp4 bo
 }
 
 // Derive's experts run by the host give the release's experts' outputs (dequantized as
-// transformers does): the NVFP4 ones exactly but for the vectors' int8, the MXFP8 ones made Q8.
+// transformers does): the NVFP4 ones exactly but for the vectors' int8, the MXFP8 ones made Q8,
+// or NVFP4 (FormNVFP4) to within 4 bits' rounding.
 func TestDeriveHostExperts(t *testing.T) {
 	r := rand.New(rand.NewPCG(13, 14))
 	E, H, I := 4, 64, 32
@@ -110,75 +112,88 @@ func TestDeriveHostExperts(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	out := t.TempDir()
-	if err := DeriveHostExperts(qwen35.DirSource(src), "test", out, io.Discard); err != nil {
-		t.Fatal(err)
-	}
-	raw, err := os.ReadFile(filepath.Join(out, "config.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	c, err := ParseConfig(raw)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !IsDerived(raw) || c.derived == nil || len(c.derived.Q8Layers) != 1 || c.derived.Q8Layers[0] != 1 {
-		t.Fatalf("the derived config's record: %+v", c.derived)
-	}
-	rec := &experts.HostRecord{Checkpoint: filepath.Join(out, "model.safetensors.index.json"), Act: c.ExpertAct(), Layers: map[int]experts.MXFP4{}}
-	for v := range c.Layers() {
-		rec.Layers[v] = c.HostExperts(v)
-	}
-	h, err := experts.OpenHost(rec, c.ExpertShape())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer h.Close()
-	if b := h.ChoiceBias(1); len(b) != E || b[1] != -0.2 {
-		t.Errorf("layer 1's router bias %v", b)
-	}
-	x := make([]float32, H)
-	for i := range x {
-		x[i] = float32(r.NormFloat64())
-	}
-	idx, wt := []int{3, 1}, []float32{0.7, 0.3}
-	for l := range 2 {
-		got := [][]float32{make([]float32, H)}
-		if err := h.Run(l, [][]float32{x}, [][]int{idx}, [][]float32{wt}, got); err != nil {
-			t.Fatal(err)
-		}
-		want := make([]float64, H)
-		p := fmt.Sprintf("%slayers.%d.mlp.experts.", prefix, l)
-		for k, e := range idx {
-			gu := releaseExpert(tensors, p+"w13_weight", e, 2*I, H, l == 0)
-			dn := releaseExpert(tensors, p+"w2_weight", e, H, I, l == 0)
-			act := make([]float64, I)
-			for j := range I {
-				var g, u float64
-				for m := range H {
-					g += gu[(2*j)*H+m] * float64(x[m]) // the gate the even rows
-					u += gu[(2*j+1)*H+m] * float64(x[m])
-				}
-				act[j] = c.GateSoftcap * math.Tanh(g/c.GateSoftcap) * sigmoid(g) * c.UpSoftcap * math.Tanh(u/c.UpSoftcap)
+	for _, form := range []string{FormQ8, FormNVFP4} {
+		t.Run(form, func(t *testing.T) {
+			out := t.TempDir()
+			if err := DeriveHostExpertsForm(qwen35.DirSource(src), "test", out, form, io.Discard); err != nil {
+				t.Fatal(err)
 			}
-			for o := range H {
-				var y float64
-				for j := range I {
-					y += dn[o*I+j] * act[j]
-				}
-				want[o] += float64(wt[k]) * y
+			raw, err := os.ReadFile(filepath.Join(out, "config.json"))
+			if err != nil {
+				t.Fatal(err)
 			}
-		}
-		var dot, na, nb float64
-		for o := range H {
-			dot += want[o] * float64(got[0][o])
-			na += want[o] * want[o]
-			nb += float64(got[0][o]) * float64(got[0][o])
-		}
-		cos := dot / math.Sqrt(na*nb)
-		t.Logf("layer %d: cos %.6f, norms %.4g and %.4g", l, cos, math.Sqrt(na), math.Sqrt(nb))
-		if cos < 0.999 || math.Abs(math.Sqrt(nb/na)-1) > 0.02 {
-			t.Errorf("layer %d: cos %.6f, norms %.4g and %.4g", l, cos, math.Sqrt(na), math.Sqrt(nb))
-		}
+			c, err := ParseConfig(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			q8 := []int{1}
+			if form == FormNVFP4 {
+				q8 = nil
+			}
+			if !IsDerived(raw) || c.derived == nil || !slices.Equal(c.derived.Q8Layers, q8) || c.derived.Form != form {
+				t.Fatalf("the derived config's record: %+v", c.derived)
+			}
+			rec := &experts.HostRecord{Checkpoint: filepath.Join(out, "model.safetensors.index.json"), Act: c.ExpertAct(), Layers: map[int]experts.MXFP4{}}
+			for v := range c.Layers() {
+				rec.Layers[v] = c.HostExperts(v)
+			}
+			h, err := experts.OpenHost(rec, c.ExpertShape())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer h.Close()
+			if b := h.ChoiceBias(1); len(b) != E || b[1] != -0.2 {
+				t.Errorf("layer 1's router bias %v", b)
+			}
+			x := make([]float32, H)
+			for i := range x {
+				x[i] = float32(r.NormFloat64())
+			}
+			idx, wt := []int{3, 1}, []float32{0.7, 0.3}
+			for l := range 2 {
+				got := [][]float32{make([]float32, H)}
+				if err := h.Run(l, [][]float32{x}, [][]int{idx}, [][]float32{wt}, got); err != nil {
+					t.Fatal(err)
+				}
+				want := make([]float64, H)
+				p := fmt.Sprintf("%slayers.%d.mlp.experts.", prefix, l)
+				for k, e := range idx {
+					gu := releaseExpert(tensors, p+"w13_weight", e, 2*I, H, l == 0)
+					dn := releaseExpert(tensors, p+"w2_weight", e, H, I, l == 0)
+					act := make([]float64, I)
+					for j := range I {
+						var g, u float64
+						for m := range H {
+							g += gu[(2*j)*H+m] * float64(x[m]) // the gate the even rows
+							u += gu[(2*j+1)*H+m] * float64(x[m])
+						}
+						act[j] = c.GateSoftcap * math.Tanh(g/c.GateSoftcap) * sigmoid(g) * c.UpSoftcap * math.Tanh(u/c.UpSoftcap)
+					}
+					for o := range H {
+						var y float64
+						for j := range I {
+							y += dn[o*I+j] * act[j]
+						}
+						want[o] += float64(wt[k]) * y
+					}
+				}
+				var dot, na, nb float64
+				for o := range H {
+					dot += want[o] * float64(got[0][o])
+					na += want[o] * want[o]
+					nb += float64(got[0][o]) * float64(got[0][o])
+				}
+				cos := dot / math.Sqrt(na*nb)
+				t.Logf("layer %d: cos %.6f, norms %.4g and %.4g", l, cos, math.Sqrt(na), math.Sqrt(nb))
+				// layer 1's MXFP8 in 4 bits (FormNVFP4): about 8.6 % a weight
+				minCos, maxNorm := 0.999, 0.02
+				if form == FormNVFP4 && l == 1 {
+					minCos, maxNorm = 0.99, 0.05
+				}
+				if cos < minCos || math.Abs(math.Sqrt(nb/na)-1) > maxNorm {
+					t.Errorf("layer %d: cos %.6f, norms %.4g and %.4g", l, cos, math.Sqrt(na), math.Sqrt(nb))
+				}
+			}
+		})
 	}
 }

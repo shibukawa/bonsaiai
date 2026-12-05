@@ -190,3 +190,77 @@ func RunNV(jobs ...Job) {
 	work()
 	wg.Wait()
 }
+
+// fp8Max is FP8 E4M3's largest value (0x7e).
+const fp8Max = 448
+
+// fp8Byte is the FP8 E4M3 byte nearest a value x ≥ 0 (at most fp8Max): the bytes 0 to 0x7e are
+// the values in order.
+func fp8Byte(x float32) byte {
+	lo, hi := 0, 0x7e
+	for lo < hi { // the least byte at x or above
+		m := (lo + hi) / 2
+		if FP8(byte(m)) < x {
+			lo = m + 1
+		} else {
+			hi = m
+		}
+	}
+	if lo > 0 && x-FP8(byte(lo-1)) <= FP8(byte(lo))-x {
+		lo--
+	}
+	return byte(lo)
+}
+
+// NVFactor is the factor of a tensor (an expert) whose largest magnitude is amax, for
+// QuantizeNV: its blocks' FP8 scales up to fp8Max.
+func NVFactor(amax float32) float32 {
+	if amax == 0 {
+		return 1
+	}
+	return amax / (6 * fp8Max)
+}
+
+// QuantizeNV writes a row's NVFP4 values w (16 bytes a block of 32: the values 2j and 2j+1 in
+// byte j's low and high nibbles) and scales s (an FP8 byte each 16 values) of x with the tensor's
+// factor g (NVFactor), as DequantizeNV reads them: each 16 values' scale is the FP8 value, from
+// three below to one above the one nearest their largest magnitude over 6g, whose rounding has
+// the least squared error (a smaller scale rounds the small values finer and clips the largest
+// to 6), each value the e2m1 value nearest it over the scale.
+func QuantizeNV(w, s []byte, x []float32, g float32) {
+	var codes [16]byte
+	for k := range len(x) / 16 {
+		blk := x[16*k : 16*(k+1)]
+		var m float32
+		for _, v := range blk {
+			m = max(m, float32(math.Abs(float64(v))))
+		}
+		near := int(fp8Byte(min(m/(6*g), fp8Max)))
+		best, bestErr := byte(near), math.Inf(1)
+		for b := max(near-3, 0); b <= min(near+1, 0x7e); b++ {
+			sc := float64(FP8(byte(b)) * g)
+			if sc == 0 {
+				continue
+			}
+			var se float64
+			for _, v := range blk {
+				d := float64(v) - float64(Values[nearest(float64(v)/sc)])*sc
+				se += d * d
+			}
+			if se < bestErr {
+				best, bestErr = byte(b), se
+			}
+		}
+		s[k] = best
+		sc := float64(FP8(best) * g)
+		for j, v := range blk {
+			codes[j] = 0
+			if sc > 0 {
+				codes[j] = nearest(float64(v) / sc)
+			}
+		}
+		for j := 0; j < 16; j += 2 {
+			w[8*k+j/2] = codes[j] | codes[j+1]<<4
+		}
+	}
+}

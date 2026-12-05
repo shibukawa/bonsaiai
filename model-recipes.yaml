@@ -571,7 +571,9 @@ models:
       # the output layer in lut6r
       # 4: on 16 GB the program reading prompts on demand (prefill: ondemand), of 256 tokens a call in
       # Core AI programs of its own: a machine prepared before prepares again
-      version: 4
+      # 5: on 16 GB the release's 8 bit experts in NVFP4 (models.yaml's experts_form: nvfp4), a derived
+      # checkpoint, an experts' pack and exports of that form's own (Inkling-2-Mini+nvfp4)
+      version: 5
       code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/chat/model.go, internal/llm/inkling2, internal/llm/experts, "!internal/llm/experts/host.go", "!internal/llm/experts/prefill.go", "!internal/llm/experts/placement.go", "!internal/llm/experts/debug.go", "!internal/llm/experts/pack.go", "!internal/llm/experts/prefetch.go", "!internal/llm/experts/fetch.go", "!internal/llm/experts/runtimes.go", "!internal/llm/experts/usage.go", "!internal/llm/experts/wire_unix.go", "!internal/llm/experts/wire_other.go"]
     intel:
       convert: {format: int8}
