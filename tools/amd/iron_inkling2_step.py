@@ -64,6 +64,7 @@ RKT, RK = 96, 288  # R: in-features a block, a column's
 EXPERTS, TOP, WV = 128, 8, 16
 IMAGE_PAD = (CORES - 1) * YO // 2  # int32
 RWO_PAD = (CORES - 1) * YO
+FACTOR_AT = 6912  # an expert's gate-up factors in its first block (past every form's codes and scales)
 PROG_AT = 2048  # T: the program's place in x's object
 ROUTE_SLOTS = 32  # the next command's scratchpad words the routing writes
 K_G, K_E1, K_E2, K_R, K_T, K_CV, K_AR1, K_AR2, K_AR3, K_AP, K_AA, K_T2, K_MG1, K_MG2 = range(1, 15)
@@ -73,6 +74,7 @@ MG_W = 2 * MG_R * CW  # a gate's weights a column (MG1: down's h and m parts; MG
 T_OUT = 80  # T's out a core (64 bf16 places of the 32 words, 16 of the weights): T2's in
 F_GATED, F_Q8, F_RES, F_NORM = 1, 2, 4, 8
 F_DYN = 1  # AP's: a full layer's dynamic convolution
+F_ROW0 = 2  # CV's: its cache's row 0 alone (no offset words)
 ZASLOTS = 2  # caches AP writes (the attention's, the convolution's)
 A_SRC = 100  # an input's source code past it: A<code - 100>; Z<code - 200>, ZA<code - 300>
 Z_SRC, ZA_SRC = 200, 300
@@ -297,6 +299,12 @@ def expert_tables(ck, l: int, inter: int, hidden: int):
         dns.append(ops.dn_blocks(dn))
     if q8:
         f13 = f2 = np.ones(v13.shape[0], np.float32)
+    # each expert's factors in its first gate-up block's free bytes (E1 reads them at its own
+    # offset word: FACTOR_AT past it)
+    ft = factor_table(f13, f2).reshape(-1, 4)
+    for e in range(len(gus)):
+        gus[e] = np.array(gus[e])
+        gus[e].reshape(-1, B)[0, FACTOR_AT:FACTOR_AT + 8] = ft[e].view(np.uint8)
     return np.concatenate(gus), np.concatenate(dns), q8, np.asarray(f13, np.float32), np.asarray(f2, np.float32)
 
 
@@ -440,13 +448,14 @@ def step_operator(gcap: float = 4.0, ucap: float = 25.0, scale: float = 8.0, eps
     ns["junk"] = Out(CORES * YO, obj_shape=(CORES * YO,), per=(cols,))
     for i in range(SLOTS):
         ns[f"A{i}"] = Out(ns[f"an{i}"], obj_shape=(CORES * YO,), per=(cols,))
-    for nm in [f"e{i}" for i in range(COLS)] + [f"d{i}" for i in range(COLS)] + [f"f{i}" for i in range(COLS)] + \
-            [f"zat{k}" for k in range(ZSLOTS)] + [f"zfirst{k}" for k in range(ZSLOTS)]:
+    # the experts' offsets; the convolutions' caches' row (zat) and the first of the rows
+    # before (zfirst): every CV's but a ROW0 one's (row 0)
+    for nm in [f"e{i}" for i in range(COLS)] + [f"d{i}" for i in range(COLS)] + ["zat", "zfirst"]:
         ns[nm] = per_call(derive=lambda op: 0)
     ns["nprev"] = per_call(derive=lambda op: 0)
     ns["nvalid"] = per_call(derive=lambda op: 1)  # AA: the keys (the last at distance 0)
     ns["nkv"] = per_call(derive=lambda op: 1)  # AA: the cache's objects read
-    for nm in ("kvat", "kfirst", "nkv1", "lsat", "cat", "cfirst"):  # AP's and AA's places
+    for nm in ("kvat", "kfirst", "nkv1", "lsat", "cfirst"):  # AP's and AA's places (kvat both caches' row)
         ns[nm] = per_call(derive=lambda op: 0)
     ns["n_ph"] = per_call(derive=lambda op: sum(1 for k in op.kinds if k))
     for i in range(SLOTS):
@@ -667,9 +676,9 @@ def step_operator(gcap: float = 4.0, ucap: float = 25.0, scale: float = 8.0, eps
                     if gu:
                         whole(self, i, "a", c, kin)
                         fill(self, i, "b", c, 0, [WV], [1])
-                        lane_c, _ = source(self, i, "c")  # the column's expert's factors (4)
-                        FILLS.append(lane_c.fill(TAP((size(lane_c),), 0, [4], [1]), lane=c,
-                                                 offset_parameter=value(self, f"f{c}"), managed=False))
+                        lane_c, _ = source(self, i, "c")  # the column's expert's factors (4 bf16)
+                        FILLS.append(lane_c.fill(TAP((size(W),), FACTOR_AT, [8], [1]), lane=c, source=W,
+                                                 offset_parameter=value(self, f"e{c}"), managed=False))
                         pad(self, i, c, kin + WV + 4)
                     else:
                         fill(self, i, "a", c, c * kin, [kin], [1])
@@ -724,7 +733,7 @@ def step_operator(gcap: float = 4.0, ucap: float = 25.0, scale: float = 8.0, eps
                            ZK.drain(TAP((size(ZK),), c * KVC, [2 * AT_D // YO, CORES * YO], [YO, 1]), lane=c, wait=True,
                                     offset_parameter=value(self, "kvat"), managed=False),
                            ZC.drain(TAP((size(ZC),), c * KVC, [2 * AT_D // YO, CORES * YO], [YO, 1]), lane=c, wait=True,
-                                    offset_parameter=value(self, "cat"), managed=False)]
+                                    offset_parameter=value(self, "kvat"), managed=False)]
                 cb = AP_CONSTS
                 for c in range(COLS):
                     g = lambda nm: getattr(self, f"{nm}{i}")  # noqa: E731
@@ -803,7 +812,8 @@ def step_operator(gcap: float = 4.0, ucap: float = 25.0, scale: float = 8.0, eps
                 yd = getattr(self, f"yd{i}")
                 Yd = Y if yd < 0 else getattr(self, f"Z{yd}")  # the out, or a state's row
                 ds = [drain_row(Yd, c, getattr(self, f"yat{i}") if yd >= 0 else 0) for c in range(COLS)]
-                ds += [drain_row(Z, c, 0, value(self, f"zat{zk}")) for c in range(COLS)]
+                row0 = flags & F_ROW0  # the cache's row 0 (no offset word)
+                ds += [drain_row(Z, c, 0, None if row0 else value(self, "zat")) for c in range(COLS)]
                 zwriter[("Z", zk)] = i
                 if yd >= 0:
                     zwriter[("Z", yd)] = i
@@ -812,7 +822,7 @@ def step_operator(gcap: float = 4.0, ucap: float = 25.0, scale: float = 8.0, eps
                     rowfill(self, i, "b", c, TAPS)
                     lane_a, _ = source(self, i, "a")  # the cache: wide rows
                     FILLS.append(lane_a.fill(TAP((size(Z),), c * WC + CS, [TAPS - 1, CW], [WD, 1]), lane=c, source=Z,
-                                offset_parameter=value(self, f"zfirst{zk}"), managed=False))
+                                offset_parameter=None if row0 else value(self, "zfirst"), managed=False))
                     used = (kbs + TAPS + TAPS - 1) * CW
                     if flags & F_RES:
                         rowfill(self, i, "c", c, 1)
@@ -948,7 +958,6 @@ def _check(a) -> int:
     Wg, Wd = iron.param(gu), iron.param(dn)
     bias = ck.get(Pfx + "mlp.gate.bias").astype(np.float32)
     Prog = iron.param(route_program(bias, [(s_, 1, 0, 0) for s_ in range(8)]))
-    FT = iron.param(factor_table(f13, f2))
     rng = np.random.default_rng(3)
     # the row phases' operands: 4 block states, 3 queries and norms; a convolution's taps and cache
     blocks_v = bf(rng.standard_normal((4, d)) * 3)
@@ -992,7 +1001,7 @@ def _check(a) -> int:
             # and their convolution, the attention residual, a projection, the router, the routing
             # ordered so that a phase's input is two phases back or more (its drains settle
             # while an independent phase runs)
-            ph = [dict(d=(K_E1, fq, I // MT // CORES, kbs_e), W=Wg, XA=x, XB=Rw, XC=FT, yn=TOP * I),
+            ph = [dict(d=(K_E1, fq, I // MT // CORES, kbs_e), W=Wg, XA=x, XB=Rw, yn=TOP * I),
                   # the attention residual over 4 block states and x, 3 queries, normed
                   dict(d=(K_AR1, 0, 3, 4), XA=Blocks, XB=x, XC=Qs, yn=COLS * CORES * PART),
                   dict(d=(K_E2, fq, d // MT // CORES, kbs_d), W=Wd, sa=0, yn=TOP * d),
@@ -1005,8 +1014,7 @@ def _check(a) -> int:
                   dict(d=(K_T, 0, 0, 0), XB=Prog, sa=2 * 6, an=CORES * T_OUT),
                   dict(d=(K_T2, 0, 0, 0), sa=A_SRC + 8)]
             values = {**{f"e{c}": ids[c] * gub for c in range(COLS)}, **{f"d{c}": ids[c] * dnb for c in range(COLS)},
-                      **{f"f{c}": ids[c] * 4 for c in range(COLS)},
-                      "zat0": p * WD, "zfirst0": iron.clamp(p * WD - 3 * WD, lo=0), "nprev": iron.clamp(p, hi=3)}
+                      "zat": p * WD, "zfirst": iron.clamp(p * WD - 3 * WD, lo=0), "nprev": iron.clamp(p, hi=3)}
             # a measurement: the command n times (commands cut between: a step's layers)
             for _ in range(int(os.environ.get("BONSAIAI_INKSTEP_CMDS", "1")) - 1):
                 call(ph[:NPH], values, z=[self.cache])
@@ -1128,7 +1136,7 @@ def _check_attn(a) -> int:
             aa = dict(d=(K_AA, 0, 0, 0), sa=A_SRC + 0, XB=x, XC=LS, so=6528, go=3072, an=COLS * (AT_R * D + SLACK))
             nkv = (p + AT_TOK) // AT_TOK
             only = os.environ.get("BONSAIAI_INKSTEP_APONLY") == "1"  # a measurement
-            r = call([ap] if only else [ap, aa], dict(kvat=p * KVR, cat=p * KVR, cfirst=iron.clamp(p * KVR - 3 * KVR, lo=0),
+            r = call([ap] if only else [ap, aa], dict(kvat=p * KVR, cfirst=iron.clamp(p * KVR - 3 * KVR, lo=0),
                                     nprev=iron.clamp(p, hi=3), nvalid=p + 1, nkv=nkv, nkv1=nkv - 1, kfirst=p * 0,
                                     lsat=p * 16), za=[self.kv, self.cc])
             return (r["A"][0],) if only else (r["A"][0], r["A"][1])
