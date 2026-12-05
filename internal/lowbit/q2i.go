@@ -93,24 +93,40 @@ func grid() {
 // weighted squared error: the pattern of the least error among those nearest the values' own
 // magnitudes, the signs the values', the cheapest flipped where the negatives are odd.
 func encodeGroup(x, w []float32, s float32) (uint16, float64) {
-	if s == 0 {
-		var e float64
-		for i, v := range x {
-			e += wt(w, i) * float64(v) * float64(v)
+	var wv [8]float32
+	for i := range wv {
+		wv[i] = 1
+		if w != nil {
+			wv[i] = w[i]
 		}
-		return 0, e
 	}
+	var ax [8]float32
+	for i, v := range x[:8] {
+		if v < 0 {
+			v = -v
+		}
+		ax[i] = v
+	}
+	if s == 0 {
+		var e float32
+		for i := range 8 {
+			e += wv[i] * ax[i] * ax[i]
+		}
+		return 0, float64(e)
+	}
+	inv := 1 / s
 	p := 0
 	for i := 7; i >= 0; i-- {
-		a := math.Abs(float64(x[i])) / float64(s)
-		p = p*3 + max(0, min(2, int(math.Round((a-1)/2))))
+		c := int((ax[i]*inv-1)*0.5 + 0.5) // the nearest of 1, 3, 5 (0, 1, 2)
+		p = p*3 + max(0, min(2, c))
 	}
-	best, bestE := uint16(0), math.Inf(1)
+	best, bestE := uint16(0), float32(math.MaxFloat32)
 	for _, gi := range gridNear[p] {
-		var e float64
+		m := &gridMag[gi]
+		var e float32
 		for i := range 8 {
-			d := math.Abs(float64(x[i])) - float64(s)*float64(gridMag[gi][i])
-			e += wt(w, i) * d * d
+			d := ax[i] - s*float32(m[i])
+			e += wv[i] * d * d
 		}
 		if e < bestE {
 			best, bestE = gi, e
@@ -129,10 +145,10 @@ func encodeGroup(x, w []float32, s float32) (uint16, float64) {
 	}
 	if neg%2 == 1 {
 		// one sign flipped: the value whose flip costs least (its error grows by 4|x|·s·m)
-		flip, cost := -1, math.Inf(1)
+		flip, cost := -1, float32(math.MaxFloat32)
+		m := &gridMag[best]
 		for i := range 8 {
-			c := wt(w, i) * 4 * math.Abs(float64(x[i])) * float64(s) * float64(gridMag[best][i])
-			if c < cost {
+			if c := wv[i] * 4 * ax[i] * s * float32(m[i]); c < cost {
 				flip, cost = i, c
 			}
 		}
@@ -142,7 +158,7 @@ func encodeGroup(x, w []float32, s float32) (uint16, float64) {
 		} // the 8th's is the parity of the 7: flipping one of the 7 flips it too, so flipping
 		// the 8th alone is flipping none of the 7 (its sign then the parity's, not x's)
 	}
-	return best | signs<<9, bestE
+	return best | signs<<9, float64(bestE)
 }
 
 func wt(w []float32, i int) float64 {
@@ -197,11 +213,21 @@ func (f Format) encodeGrid(dst []byte, row, w []float32) {
 			if m == 0 {
 				continue
 			}
-			bestE := math.Inf(1)
-			for g := 30; g <= 110; g += 4 {
+			// a coarse grid, then around its best
+			bestE, bestG := math.Inf(1), 0
+			try := func(g int) {
 				s := m / 5 * float32(g) / 100
 				if e := subError(xs, sub16(wv, j), s); e < bestE {
-					scales[j], bestE = s, e
+					scales[j], bestE, bestG = s, e, g
+				}
+			}
+			for g := 30; g <= 110; g += 16 {
+				try(g)
+			}
+			c := bestG
+			for g := max(30, c-12); g <= min(110, c+12); g += 4 {
+				if g != c {
+					try(g)
 				}
 			}
 			smax = max(smax, scales[j])

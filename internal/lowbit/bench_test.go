@@ -1,6 +1,7 @@
 package lowbit
 
 import (
+	"math"
 	"math/rand/v2"
 	"testing"
 
@@ -73,4 +74,31 @@ func BenchmarkRows4(b *testing.B) {
 			}
 		})
 	}
+}
+
+// Encoding an expert's rows of gate and up (64 of 2048 here) in q2i, its weighted error reported.
+func BenchmarkEncodeQ2I(b *testing.B) {
+	rows := testRows(64, 2048)
+	r := rand.New(rand.NewPCG(13, 14))
+	w := make([]float32, 2048)
+	for i := range w {
+		w[i] = float32(math.Exp(r.NormFloat64()))
+	}
+	buf := make([]byte, Q2I.RowBytes(2048))
+	back := make([]float32, 2048)
+	grid()
+	var e, n float64
+	for b.Loop() {
+		e, n = 0, 0
+		for _, x := range rows {
+			Q2I.Encode(buf, x, w)
+			Q2I.Dequantize(back, buf)
+			for i := range x {
+				d := float64(x[i] - back[i])
+				e += float64(w[i]) * d * d
+				n += float64(w[i]) * float64(x[i]) * float64(x[i])
+			}
+		}
+	}
+	b.ReportMetric(e/n, "werr")
 }
