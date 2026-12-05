@@ -505,7 +505,9 @@ models:
     from: hf:Qwen/Qwen4-35B-A3B
     license: {id: apache-2.0, url: "https://huggingface.co/Qwen/Qwen4-35B-A3B/blob/main/LICENSE", class: open}
     features: [tools, thinking]
-    context: 8192
+    # split at its attention, the host's cache in chunks and the indexer on the host: a needle at
+    # 10 % of 31413 tokens found, 4.2-4.7 tok/s after it (M2 16 GB, docs/design/llm-qwen.md)
+    context: 32768
     # A tier of 2048 (programs of a cache of 2048 without the indexer while the conversation fits):
     # an attention part 1.9 ms a token, not 6.0 (40 ms a token less), but the Neural Engine holds
     # 3.01 GiB, not 2.52, and on an M2 16 GB with other apps (4.6 GB in the compressor) the page

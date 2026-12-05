@@ -46,6 +46,7 @@ var Keys = map[string]string{
 	"qnn.opt":            "N: the HTP compiler's optimization level for the graphs QNN builds (3, the default, the most; 0 the driver's own; the compile cache keeps each level's)",
 	"timing":             "writes each graph's run time (submit and wait), its arguments' bytes and the time between runs, every 5 seconds, on any backend; IRON's graphs (internal/llm/iron.Graph) a run a command, with their loading, weight reads and copies as asides",
 	// decoding
+	"idx.gather":        "0: a token's attention that an indexer narrows (llm.Indexed: Qwen4's) reads the whole cache masked, not its chosen positions gathered into one call",
 	"mtp.drafts":        "N: the multi-token prediction's drafts a step",
 	"mtp.draftscan":     "0: Core AI's qwen35-mtp scores a part of the vocabulary on the Neural Engine (dv2) in place of its hidden state scored on the CPU over all of it (DraftScan)",
 	"store.kvq":         "4, 5 or 6: the prompt store keeps its rows in that many bits a value (not exact; 0, the default, as they are)",

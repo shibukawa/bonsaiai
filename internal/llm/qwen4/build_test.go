@@ -1008,8 +1008,10 @@ func testPagedSteps(t *testing.T, q int) {
 		}
 	}
 	kc, vc := map[int][]float32{}, map[int][]float32{} // (nkv, cache, hd) by layer
+	ic := map[int][]byte{}                             // the indexer's raw keys, fp16 (cache, D)
 	for _, l := range c.FullLayers() {
 		kc[l], vc[l] = make([]float32, nkv*cache*hd), make([]float32, nkv*cache*hd)
+		ic[l] = make([]byte, 2*cache*D)
 	}
 	f16 := func(v []float32) []byte {
 		b := make([]byte, 2*len(v))
@@ -1038,7 +1040,8 @@ func testPagedSteps(t *testing.T, q int) {
 					copy(vc[l][(h*cache+pos+r)*hd:(h*cache+pos+r+1)*hd], vn[(h*q+r)*hd:(h*q+r+1)*hd])
 				}
 			}
-			idx[l].Write(f16(outs[fmt.Sprintf("idx_k_%d", l)][:valid*D]), pos, valid)
+			copy(ic[l][2*pos*D:], f16(outs[fmt.Sprintf("kv_idx_%d_new", l)][:valid*D]))
+			idx[l].Update(func(p int) []byte { return ic[l][2*p*D : 2*(p+1)*D] }, pos, pos+valid)
 			qa, iq := outs[fmt.Sprintf("attn_q_%d", l)], outs[fmt.Sprintf("idx_q_%d", l)]
 			o := make([]float32, nh*q*hd)
 			keep := make([]bool, pos+q)

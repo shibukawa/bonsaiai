@@ -87,17 +87,17 @@ func (c *Config) Indexers(w llm.Weights) (map[int]llm.Indexer, error) {
 }
 
 // hostIndexer is a layer's indexer on the host (Qwen4MoeTextQSAIndexer, select_compression_indices
-// with the program's rule for ties, indexer.go): the raw keys of every position written, the keys
-// of the complete groups made as they are written (their mean through k_layernorm, rotated at the
-// group's first position), and the choice of a query's groups by their scores.
+// with the program's rule for ties, indexer.go): the keys of the complete groups made as their raw
+// keys are written (their mean through k_layernorm, rotated at the group's first position), and
+// the choice of a query's groups by their scores. The raw keys are the session's cache.
 type hostIndexer struct {
 	d, heads, g, budget, dense, rot int
 	norm                            []float32 // 1 + k_layernorm's weight
 	eps                             float64
 	inv                             []float64
-	raw                             []float32 // positions × d
 	keys                            []float32 // groups × d
 	done                            int       // the complete groups whose keys are made
+	row                             []float32 // a raw key, decoded
 }
 
 func newHostIndexer(c *Config, w []float32) *hostIndexer {
@@ -106,34 +106,32 @@ func newHostIndexer(c *Config, w []float32) *hostIndexer {
 		norm[i] = 1 + v
 	}
 	return &hostIndexer{d: c.IndexerHeadDim, heads: c.IndexerHeads, g: c.IndexerCompress, budget: c.IndexerBudget,
-		dense: c.DenseContext(), rot: c.RotaryDim(), norm: norm, eps: c.NormEps, inv: blocks.DefaultRopeInvFreq(c.RopeParameters.Theta, c.RotaryDim())}
+		dense: c.DenseContext(), rot: c.RotaryDim(), norm: norm, eps: c.NormEps, inv: blocks.DefaultRopeInvFreq(c.RopeParameters.Theta, c.RotaryDim()),
+		row: make([]float32, c.IndexerHeadDim)}
 }
 
-func (x *hostIndexer) Write(keys []byte, pos, rows int) {
+func (x *hostIndexer) Update(key func(pos int) []byte, from, to int) {
 	d := x.d
-	if need := (pos + rows) * d; len(x.raw) < need {
-		x.raw = slices.Grow(x.raw, need-len(x.raw))[:need]
-	}
-	vecops.F16ToF32(x.raw[pos*d:(pos+rows)*d], keys[:2*rows*d])
-	// the groups from the one pos is in are made again; those complete after the write made
-	x.done = min(x.done, pos/x.g)
-	end := (pos + rows) / x.g
+	// the groups from the one from is in are made again; those complete after the write made
+	x.done = min(x.done, from/x.g)
+	end := to / x.g
 	if need := end * d; len(x.keys) < need {
 		x.keys = slices.Grow(x.keys, need-len(x.keys))[:need]
 	}
 	for k := x.done; k < end; k++ {
-		x.groupKey(k)
+		x.groupKey(k, key)
 	}
-	x.done = end
+	x.done = max(x.done, end)
 }
 
 // groupKey makes the key of group k from its raw keys.
-func (x *hostIndexer) groupKey(k int) {
+func (x *hostIndexer) groupKey(k int, raw func(pos int) []byte) {
 	d, g := x.d, x.g
 	key := x.keys[k*d : (k+1)*d]
 	clear(key)
 	for j := range g {
-		for e, v := range x.raw[(k*g+j)*d : (k*g+j+1)*d] {
+		vecops.F16ToF32(x.row, raw(k*g + j)[:2*d])
+		for e, v := range x.row {
 			key[e] += v
 		}
 	}

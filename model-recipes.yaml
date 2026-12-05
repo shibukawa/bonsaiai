@@ -703,7 +703,8 @@ models:
     apple:
       # the weights' formats and the tables' fitting: Qwen3.6-35B-A3B's
       convert: {format: lut8, quant: kmeans-minmax, format_for: ["lm_head=lut6r"]}
-      version: 6
+      version: 7
+      # 7: the indexer's raw keys a cache the session holds (kv_idx_N_new)
       # 6: split at its attention (llm.Paged), the host attending with its indexer (llm.Indexed)
       # (5: internal/chat/model.go's Prepare keeps the tiers of models whose experts the host runs; the programs the same)
       # 4: the indexer's keys written by the programs without it too (a tier of 2048 moving to 8192)

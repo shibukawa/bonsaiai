@@ -158,7 +158,7 @@ func (m *builder) mlpHead(i int, h *mlpackage.Var) *mlpackage.Var {
 // beforeAttention is attention layer i up to its attention, which the host runs (llm.Paged): it
 // outputs the queries, the step's keys and values (attn_q_N, kv_k_N_new, kv_v_N_new), the output
 // gate (attn_gate_N), the injection's weights (hc_inja_N) and the indexer's queries and raw keys
-// (idx_q_N, idx_k_N: llm.Indexed), and returns y, the streams entering the layer.
+// (idx_q_N, kv_idx_N_new: llm.Indexed), and returns y, the streams entering the layer.
 func (m *builder) beforeAttention(i int, h *mlpackage.Var) *mlpackage.Var {
 	mixed, res, inj := m.beforeMixer(i, h)
 	q, k, v, gate := m.qkvGate(i, mixed)
@@ -167,7 +167,7 @@ func (m *builder) beforeAttention(i int, h *mlpackage.Var) *mlpackage.Var {
 	m.Output(inj, fmt.Sprintf("hc_inja_%d", i))
 	iq, ik := m.indexerQK(i, mixed)
 	m.Output(iq, fmt.Sprintf("idx_q_%d", i))
-	m.Output(ik, fmt.Sprintf("idx_k_%d", i))
+	m.Output(m.reshape(ik, 1, 1, m.seq, m.cfg.IndexerHeadDim), fmt.Sprintf("kv_idx_%d_new", i))
 	return m.IdentityY(res)
 }
 

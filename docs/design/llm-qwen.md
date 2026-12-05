@@ -407,6 +407,21 @@ the cache in the programs), then 4.3 tok/s with the indexer narrowing every atte
 answer sound. The first load compiles in 4 min 35 s (22 min before); the Neural Engine holds
 2.11 GiB.
 
+The indexer's raw keys are a cache the session holds (`kv_idx_N_new`, 128 values a position):
+the prompt store keeps them with the attention's keys and values, and the indexer makes its groups'
+keys again from what `ImportRows` writes. A token whose attention the indexer narrows has its
+chosen positions' keys and values gathered into one chunk of the shortest attention program that
+holds them (4096 for the budget's 2048), one call a layer however long the sequence
+(`attendGathered`; `BONSAIAI_DEV=idx.gather=0` reads the whole cache masked instead). The host's
+choice is 2.6 ms a layer at 31K tokens (`BenchmarkChoose31K`).
+
+Context 32768 (models.yaml), M2 16 GB, a document of 31413 tokens with a pass phrase at 10 %:
+read in 617.7 s (51 tok/s); the phrase found every time, after a fresh read and after the prompt
+store's restore. Generating after it: 2.6 tok/s right after the read (the read pushed the experts
+out of the page cache), 4.2-4.7 tok/s from the prompt store with the gathered attention and 4.3
+masked: at this length the experts set the speed, not the attention. The host's cache 0.70 GiB at
+32K.
+
 ### Derived checkpoint and chat format
 
 `bonsaiai-dev mxfp4 -o DIR hf:Qwen/Qwen4-35B-A3B` (`qwen4.DeriveMXFP4`, also `llm.HostDerived`)
