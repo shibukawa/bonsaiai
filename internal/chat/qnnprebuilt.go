@@ -9,6 +9,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	qnnbackend "github.com/shibukawa/bonsaiai/internal/backend/qnn"
@@ -51,8 +52,12 @@ type qnnPackage struct {
 	Weights   string     `json:"weights"`
 	Tokenizer string     `json:"tokenizer"`
 	Tiers     [][]string `json:"tiers"`
-	Name      string     `json:"name,omitempty"`
-	Rotated   bool       `json:"rotated,omitempty"`
+	// Vision and Audio are the manifests of the image and audio encoders' contexts (one part
+	// each, the program's metadata in it: runner.Open reads them as it reads a program)
+	Vision  []string `json:"vision,omitempty"`
+	Audio   []string `json:"audio,omitempty"`
+	Name    string   `json:"name,omitempty"`
+	Rotated bool     `json:"rotated,omitempty"`
 	// Arch is the HTP's architecture the contexts were compiled on (v81), Host the machine.
 	Arch string `json:"arch"`
 	Host string `json:"host,omitempty"`
@@ -153,6 +158,18 @@ func qnnPlace(ctx context.Context, s Setup, arch string) (place, string, bool) {
 		if x.value != x.def {
 			name += "-" + x.key + "-" + strings.NewReplacer("=", "_", "/", "_", "\\", "_", " ", "_").Replace(x.value)
 		}
+	}
+	// a model with encoders (its features vision, audio) has their contexts in its package: in
+	// the key, so that a bonsaiai that reads no encoders from a package does not take one and run
+	// the model without them; the keys of the others stay
+	var encs []string
+	for _, f := range []string{"vision", "audio"} {
+		if slices.Contains(m.Features, f) {
+			encs = append(encs, f)
+		}
+	}
+	if len(encs) > 0 {
+		r["encoders"] = strings.Join(encs, "+")
 	}
 	target := cache.QNNTarget + "-" + arch
 	r["kind"], r["target"], r["export"] = QNNPrebuiltKind, target, name
@@ -266,6 +283,21 @@ func readQNNPackage(dir, arch string) (Config, error) {
 		c.Tiers = append(c.Tiers, tier)
 	}
 	c.Packages = c.Tiers[len(c.Tiers)-1]
+	for _, x := range []struct {
+		rels []string
+		to   *[]string
+	}{{pk.Vision, &c.Vision}, {pk.Audio, &c.Audio}} {
+		for _, rel := range x.rels {
+			p, err := at(rel)
+			if err != nil {
+				return Config{}, err
+			}
+			if !exists(p) {
+				return Config{}, fmt.Errorf("%s names %s, which it does not hold", qnnPackageFile, rel)
+			}
+			*x.to = append(*x.to, p)
+		}
+	}
 	if err := qnnbackend.ValidateContext(smallest); err != nil {
 		return Config{}, fmt.Errorf("this machine's driver does not take its contexts (%s %s): %w", pk.Arch, pk.Host, err)
 	}
@@ -278,10 +310,10 @@ func readQNNPackage(dir, arch string) (Config, error) {
 func packQNN(ctx context.Context, s Setup, c Config) error {
 	arch := qnnArch()
 	if arch == "" {
-		return fmt.Errorf("chat: no Hexagon NPU here to compile %s's programs on (%s names QnnHtp.dll)", c.Name, "BONSAIAI_QNN_LIB")
+		return fmt.Errorf("chat: no Hexagon NPU here to compile %s's programs on (a Snapdragon with Windows and its NPU driver)", c.Name)
 	}
-	// dense models first: a mixture of experts (its experts' programs and weights apart), the
-	// multi-token prediction layer and the image and audio encoders come later
+	// dense models, with their image and audio encoders: a mixture of experts (its experts'
+	// programs and weights apart) and the multi-token prediction layer come later
 	a, model, err := llm.LoadConfig(c.ModelConfig, s.Arch)
 	if err != nil {
 		return err
@@ -289,8 +321,8 @@ func packQNN(ctx context.Context, s Setup, c Config) error {
 	if _, routed := model.(llm.Routed); routed {
 		return fmt.Errorf("chat: %s is a mixture of experts: only dense models are packaged for the Hexagon NPU yet", c.Name)
 	}
-	if len(c.MTP)+len(c.Vision)+len(c.Audio) > 0 {
-		return fmt.Errorf("chat: %s has programs besides the model's (the multi-token prediction layer, the image or audio encoders), which a package does not hold yet", c.Name)
+	if len(c.MTP) > 0 {
+		return fmt.Errorf("chat: %s has a multi-token prediction layer, which a package does not hold yet", c.Name)
 	}
 	p, dir, ok := qnnPlace(ctx, s, arch)
 	if !ok {
@@ -314,6 +346,16 @@ func packQNN(ctx context.Context, s Setup, c Config) error {
 	for _, f := range TokenizerFiles(a.Name)[1:] {
 		if src := filepath.Join(filepath.Dir(c.ModelConfig), filepath.FromSlash(f)); exists(src) {
 			files[src] = filepath.Base(f)
+		}
+	}
+	// the files an encoder reads beside config.json (the vision encoder's processor_config.json)
+	if len(c.Vision)+len(c.Audio) > 0 {
+		for _, enc := range encoders {
+			for _, f := range enc.files {
+				if src := filepath.Join(filepath.Dir(c.ModelConfig), f); exists(src) {
+					files[src] = f
+				}
+			}
 		}
 	}
 	for src, rel := range files {
@@ -345,6 +387,30 @@ func packQNN(ctx context.Context, s Setup, c Config) error {
 			tier = append(tier, filepath.Base(man))
 		}
 		pk.Tiers = append(pk.Tiers, tier)
+	}
+	// each encoder program compiled, with a manifest of its one part that carries the program's
+	// metadata (its architecture and image size or frames, which the encoders check)
+	for _, x := range []struct {
+		progs []string
+		to    *[]string
+	}{{c.Vision, &pk.Vision}, {c.Audio, &pk.Audio}} {
+		for _, prog := range x.progs {
+			meta, err := llm.ReadMeta(&llm.Manifest{Parts: []llm.PartRecord{{Path: prog}}})
+			if err != nil {
+				return fmt.Errorf("chat: %s: %w", filepath.Base(prog), err)
+			}
+			base := strings.TrimSuffix(filepath.Base(prog), filepath.Ext(prog))
+			ctxPath := filepath.Join(tmp, base+qnnbackend.ContextExt)
+			fmt.Fprintf(log, "compiling %s for the HTP %s\n", filepath.Base(prog), arch)
+			if err := qnnbackend.Prebuild(ctx, cache.Root(), prog, ctxPath); err != nil {
+				return fmt.Errorf("chat: %s: %w", filepath.Base(prog), err)
+			}
+			man := base + ".parts.json"
+			if err := llm.WriteManifest(filepath.Join(tmp, man), &llm.Manifest{Model: c.Name, Parts: []llm.PartRecord{{Path: ctxPath}}, Meta: meta}); err != nil {
+				return err
+			}
+			*x.to = append(*x.to, man)
+		}
 	}
 	raw, err := json.MarshalIndent(pk, "", "  ")
 	if err != nil {

@@ -393,6 +393,8 @@ models:
       # the HTP's integer path, as LFM3-1.7B (moved from the code, llm.GraphNPU's formats of
       # architectures); no version: its packages are not shared yet (v0-HASH)
       convert: {format: int8}
+      # 1: the first package for the HTP (qnn-v81, 2026-12-05), its encoders in it
+      version: 1
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
       convert: {format: lut8, quant: kmeans-minmax}
@@ -424,6 +426,8 @@ models:
       # the HTP's integer path, as LFM3-1.7B (moved from the code, llm.GraphNPU's formats of
       # architectures); no version: its packages are not shared yet (v0-HASH)
       convert: {format: int8}
+      # 1: the first package for the HTP (qnn-v81, 2026-12-05), its encoders in it
+      version: 1
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
       convert: {format: lut8, quant: kmeans-minmax}
@@ -467,6 +471,8 @@ models:
       # the HTP's integer path, as LFM3-1.7B (moved from the code, llm.GraphNPU's formats of
       # architectures); no version: its packages are not shared yet (v0-HASH)
       convert: {format: int8}
+      # 1: the first package for the HTP (qnn-v81, 2026-12-05), its encoders in it
+      version: 1
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
       convert: {format: lut8, quant: kmeans-minmax}
