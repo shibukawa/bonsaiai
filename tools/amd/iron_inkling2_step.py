@@ -60,12 +60,13 @@ def narrow(rows) -> np.ndarray:
 PART = 160  # AR1: a core's partial sums (bf16 places: 80 float32)
 TAPS = 4
 RKT, RK = 96, 288  # R: in-features a block, a column's
-EXPERTS, TOP, WV = 128, 8, 32
+EXPERTS, TOP, WV = 128, 8, 16
 IMAGE_PAD = (CORES - 1) * YO // 2  # int32
 RWO_PAD = (CORES - 1) * YO
 PROG_AT = 2048  # T: the program's place in x's object
 ROUTE_SLOTS = 32  # the next command's scratchpad words the routing writes
-K_G, K_E1, K_E2, K_R, K_T, K_CV, K_AR1, K_AR2, K_AR3, K_AP, K_AA = 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11
+K_G, K_E1, K_E2, K_R, K_T, K_CV, K_AR1, K_AR2, K_AR3, K_AP, K_AA, K_T2 = 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12
+T_OUT = 80  # T's out a core (64 bf16 places of the 32 words, 16 of the weights): T2's in
 F_GATED, F_Q8, F_RES, F_NORM = 1, 2, 4, 8
 F_DYN = 1  # AP's: a full layer's dynamic convolution
 ZASLOTS = 2  # caches AP writes (the attention's, the convolution's)
@@ -91,8 +92,9 @@ def desc(kind: int, flags: int = 0, groups: int = 0, kbs: int = 0) -> int:
 # 8), then scales [kt / 16][32]. A tile is one int8 matrix instruction's B (kernels/
 # inkling2_step.cc's acc_block: 16 by 8, x's group of 16 in A's first row). By form:
 #   NV  NVFP4's e2m1 index (sign, magnitude 0..7), the kernel's value twice e2m1; scales the
-#       release's FP8 (e4m3) bytes, which the kernel halves; the expert's factor apart (the
-#       routing's: before the gate-up's activation, and in the down's input weight), kt 384
+#       release's FP8 (e4m3) bytes, which the kernel halves; the expert's factors apart (E1 reads
+#       its expert's from factor_table: the gate-up's before the activation, the down's into
+#       the routing weight), kt 384
 #   I4  int4 -7..7 (two's complement), kt 384 (a projection rounded here); scales e4m3 bytes,
 #       then each of the 32 rows' factor (bf16), which the out-group's sums take at the end
 #   Q8  int8 (the derived checkpoint's Q8, its scale a 32's on both 16s, bf16), kt 192
@@ -301,26 +303,27 @@ def split_bf(v) -> np.ndarray:
     return np.stack([hi, lo], -1).reshape(-1)
 
 
-def route_out(w, chosen, f13, f2) -> np.ndarray:
-    """T's weights out (bf16, WV and the pad): each chosen expert's routing weight times its down
-    factor, zeros, then its gate-up factor (split_bf's pairs)."""
+def route_out(w) -> np.ndarray:
+    """T's weights out (bf16, WV and the pad): the chosen experts' routing weights, zeros."""
     out = np.zeros(WV + RWO_PAD, np.float32).astype(bfloat16)
-    ch = np.asarray(chosen)
-    out[:TOP] = (np.asarray(w, np.float32) * f2[ch]).astype(bfloat16)
-    out[16 : 16 + 2 * TOP] = split_bf(f13[ch])
+    out[:TOP] = np.asarray(w, np.float32).astype(bfloat16)
     return out
 
 
-def route_program(bias, f13, f2, slots) -> np.ndarray:
+def factor_table(f13, f2) -> np.ndarray:
+    """Each expert's gate-up and down factors (split_bf's pairs: 4 bf16 an expert), which E1 reads
+    at the routing's word 4 e."""
+    return np.stack([split_bf(f13).reshape(-1, 2), split_bf(f2).reshape(-1, 2)], 1).reshape(-1)
+
+
+def route_program(bias, slots) -> np.ndarray:
     """T's program (bf16 places): the slots' words (4 int32 each: expert's index or -1, its
-    multiplier, the addend, the shift), the routing's bias (bf16), each expert's gate-up and down
-    factors (split_bf's pairs)."""
+    multiplier, the addend, the shift), the routing's bias (bf16)."""
     prog = np.zeros(4 * ROUTE_SLOTS, np.int32)
     prog[0::4] = -1
     for s_, w4 in enumerate(slots):
         prog[4 * s_ : 4 * s_ + 4] = w4
-    return np.concatenate([prog.view(bfloat16), np.asarray(bias, np.float32).astype(bfloat16),
-                           split_bf(f13), split_bf(f2)])
+    return np.concatenate([prog.view(bfloat16), np.asarray(bias, np.float32).astype(bfloat16)])
 
 
 def expert_unblock(table_e, q8: bool, kbs: int, gu: bool):
@@ -360,13 +363,15 @@ def step_operator(gcap: float = 4.0, ucap: float = 25.0, scale: float = 8.0, eps
     def kernels(col: int, core: int):
         kdir = Path(config.aie_kernels_dir())
         here = Path(__file__).resolve().parent / "kernels"
-        # core 0: the routing (column 0's); cores 1..3: the row phases
-        route = (col, core) == (0, 0)
+        # core 0: the attention; cores 1..3: the row phases, column 0's core 1 the routing too (T;
+        # core 0 sends its out on in T2: the first in each object)
+        route = (col, core) == (0, 1)
         tag = "route" if route else "head" if core == 0 else "rows"  # (core 0: the attention)
         flags = [f"-DST_KT={KT}", f"-DST_GCAP={float(gcap)!r}f", f"-DST_UCAP={float(ucap)!r}f",
                  f"-DST_SCALE={float(scale)!r}f", f"-DST_EPS={float(eps)!r}f", f"-DST_TAG={tag}"] + \
             (["-DST_ROUTE=1"] if route else []) + (["-DST_ROWS=1"] if core else []) + \
-            (["-DST_NOCOMPUTE=1"] if os.environ.get("BONSAIAI_INKSTEP_NOCOMPUTE") else [])  # a measurement
+            (["-DST_NOCOMPUTE=1"] if os.environ.get("BONSAIAI_INKSTEP_NOCOMPUTE") else []) + \
+            (["-DST_APDBG=1"] if os.environ.get("BONSAIAI_INKSTEP_APDBG") else [])  # measurements
         common = dict(source_file=str(here / "inkling2_step.cc"), include_dirs=[str(kdir), config.cxx_header_path()],
                       compile_flags=flags, object_file_name=f"inkling2_step_{tag}_{abs(hash((gcap, ucap, scale, eps))) % 10**8}.o")
         f = lambda name, args: ExternalFunction(f"{tag}_{name}", arg_types=args, **common)  # noqa: E731
@@ -396,7 +401,7 @@ def step_operator(gcap: float = 4.0, ucap: float = 25.0, scale: float = 8.0, eps
             P(f"{nm}{i}", default=0)
         P(f"z{i}", default=0)  # CV: the cache slot
         P(f"an{i}", default=16)  # A<i>'s size (AP's or AA's out)
-        for nm in ("qo", "ro", "so", "ko", "vo", "dko"):  # AP's and AA's places in their sources
+        for nm in ("qo", "ro", "so", "go", "ko", "vo", "dko"):  # AP's and AA's places in their sources
             P(f"{nm}{i}", default=0)
     for k in range(ZSLOTS):
         P(f"zr{k}", default=16)
@@ -419,7 +424,7 @@ def step_operator(gcap: float = 4.0, ucap: float = 25.0, scale: float = 8.0, eps
     ns["junk"] = Out(CORES * YO, obj_shape=(CORES * YO,), per=(cols,))
     for i in range(SLOTS):
         ns[f"A{i}"] = Out(ns[f"an{i}"], obj_shape=(CORES * YO,), per=(cols,))
-    for nm in [f"e{i}" for i in range(COLS)] + [f"d{i}" for i in range(COLS)] + \
+    for nm in [f"e{i}" for i in range(COLS)] + [f"d{i}" for i in range(COLS)] + [f"f{i}" for i in range(COLS)] + \
             [f"zat{k}" for k in range(ZSLOTS)] + [f"zfirst{k}" for k in range(ZSLOTS)]:
         ns[nm] = per_call(derive=lambda op: 0)
     ns["nprev"] = per_call(derive=lambda op: 0)
@@ -486,7 +491,7 @@ def step_operator(gcap: float = 4.0, ucap: float = 25.0, scale: float = 8.0, eps
                 rtps.append(rtp)
                 place = Buffer(initial_value=np.array([0] * 6 + [i, j] + [0] * 8, np.int32))
                 # core 0's static data: the attention's state (and column 0's routing's)
-                kw_ = dict(data_size=14336) if j == 0 else {}
+                kw_ = dict(data_size=14336) if j == 0 else dict(data_size=2048) if (i, j) == (0, 1) else {}
                 workers.append(Worker(core, [w1[i][j].cons(), x1[i].cons(), y1[i][j].prod(), rtp, Buffer(st_t), place,
                                              *kernels(i, j)], **kw_))
         for k in range(SLOTS):
@@ -623,7 +628,10 @@ def step_operator(gcap: float = 4.0, ucap: float = 25.0, scale: float = 8.0, eps
                     if gu:
                         whole(self, i, "a", c, kin)
                         fill(self, i, "b", c, 0, [WV], [1])
-                        pad(self, i, c, kin + WV)
+                        lane_c, _ = source(self, i, "c")  # the column's expert's factors (4)
+                        FILLS.append(lane_c.fill(TAP((size(lane_c),), 0, [4], [1]), lane=c,
+                                                 offset_parameter=value(self, f"f{c}"), managed=False))
+                        pad(self, i, c, kin + WV + 4)
                     else:
                         fill(self, i, "a", c, c * kin, [kin], [1])
                         pad(self, i, c, kin)
@@ -641,17 +649,25 @@ def step_operator(gcap: float = 4.0, ucap: float = 25.0, scale: float = 8.0, eps
                     run = CORES * (RK // RKT)
                     FILLS.append(W.fill(TAP((total,), c * run * B, [run, 2, B // 2], [B, B // 2, 1]), lane=c, managed=False))
             elif kind == K_T:
-                # column 0's 12 objects (8 of the words, 4 of the weights), the routing core (core 0) first in each, the other 3 cores'
-                # zeros after it: an object's zeros land on the next objects' places, which they
-                # write after (the last's past the words' end)
-                ds = [self.image.drain(TAP((size(self.image),), 0, [8, CORES * YO // 2], [YO // 2, 1]), lane=0,
-                                       wait=True, managed=False),
-                      self.rwo.drain(TAP((size(self.rwo),), 0, [WV // YO, CORES * YO], [YO, 1]), lane=0, wait=True,
-                                     managed=False)]
+                # column 0's 10 objects (8 of the words, 2 of the weights) into A, each core's T_OUT
+                # apart (the routing core's at T_OUT, core 1's)
+                A_ = getattr(self, f"A{i}")
+                ds = [A_.drain(TAP((size(A_),), 0, [T_OUT // YO, CORES, YO], [YO, T_OUT, 1]), lane=0, wait=True,
+                               managed=False)]
                 fill(self, i, "a", 0, 0, [PROG_AT], [1])
                 lane_b, _ = source(self, i, "b")
                 fill(self, i, "b", 0, 0, [size(lane_b)], [1])
                 pad(self, i, 0, PROG_AT + size(lane_b))
+            elif kind == K_T2:
+                # T's out (x: A of T, the routing core's region) from core 0, first in each object,
+                # the other 3 cores' zeros after it: an object's zeros land on the next objects'
+                # places, which they write after (the last's past the words' end)
+                ds = [self.image.drain(TAP((size(self.image),), 0, [8, CORES * YO // 2], [YO // 2, 1]), lane=0,
+                                       wait=True, managed=False),
+                      self.rwo.drain(TAP((size(self.rwo),), 0, [WV // YO, CORES * YO], [YO, 1]), lane=0, wait=True,
+                                     managed=False)]
+                fill(self, i, "a", 0, T_OUT, [T_OUT], [1])
+                pad(self, i, 0, T_OUT)
             elif kind == K_AP:
                 # x [q | r | k | v | dyn (16) | consts (XD: q's and r's clip scales, the taps, the
                 # log scaling, 1472) | the rows before], then XD's projection in 2 objects; out q'
@@ -689,7 +705,8 @@ def step_operator(gcap: float = 4.0, ucap: float = 25.0, scale: float = 8.0, eps
                     pad(self, i, c, AP_IN)
                     fill(self, i, "d", c, COLS * cb, [2, 16, AT_E // 2], [AT_E // 2, AT_E, 1])
             elif kind == K_AA:
-                # x [q' and rel (A of AP) | sinks (8) | the log scaling (8)], then the cache's rows
+                # x [q' and rel (A of AP) | sinks (8) | the log scaling (8) | the output gate (384)],
+                # then the cache's rows
                 A_ = getattr(self, f"A{i}")
                 ZK = self.ZA0
                 ds = [A_.drain(TAP((size(A_),), c * (AT_R * AT_D + SLACK), [AT_R * AT_D // YO, CORES * YO], [YO, 1]),
@@ -702,9 +719,12 @@ def step_operator(gcap: float = 4.0, ucap: float = 25.0, scale: float = 8.0, eps
                     lane_c, _ = source(self, i, "c")
                     FILLS.append(lane_c.fill(TAP((size(lane_c),), 0, [8], [1]), lane=c, offset_parameter=value(self, "lsat"),
                                              managed=False))
-                    pad(self, i, c, AP_OUT + 16)
+                    fill(self, i, "b", c, getattr(self, f"go{i}") + c * AT_R * AT_D, [AT_R * AT_D], [1])
+                    pad(self, i, c, AP_OUT + 16 + AT_R * AT_D)
                     lane_a, _ = source(self, i, "a")
-                    FILLS.append(lane_a.fill(TAP((size(ZK),), c * KVC, [nk, AT_TOK, 2 * AT_D], [AT_TOK * KVR, KVR, 1]),
+                    # an object a run of the descriptor (its iterations the objects: repeat_parameter
+                    # the runs; a 3-d pattern would be one run of all nk)
+                    FILLS.append(lane_a.fill(TAP((size(ZK),), c * KVC, [nk, 1, AT_TOK, 2 * AT_D], [AT_TOK * KVR, 0, KVR, 1]),
                                              lane=c, source=ZK,
                                              offset_parameter=value(self, "kfirst"),
                                              repeat_parameter=value(self, "nkv1"), managed=False))
@@ -804,7 +824,7 @@ class Caller:
                 kw[f"w{x}{i}"] = int(x in p.get("wide", ""))
             kw[f"z{i}"] = p.get("z", 0)
             kw[f"an{i}"] = p.get("an", 16)
-            for nm in ("qo", "ro", "so", "ko", "vo", "dko"):
+            for nm in ("qo", "ro", "so", "go", "ko", "vo", "dko"):
                 kw[f"{nm}{i}"] = p.get(nm, 0)
         zs = list(z) + [self.dz] * (ZSLOTS - len(z))
         args += zs
@@ -844,7 +864,8 @@ def _check(a) -> int:
     gu, dn = gu[: a.experts * E], dn[: a.experts * (dn.shape[0] // EXPERTS)]
     Wg, Wd = iron.param(gu), iron.param(dn)
     bias = ck.get(Pfx + "mlp.gate.bias").astype(np.float32)
-    Prog = iron.param(route_program(bias, f13, f2, [(s_, 1, 0, 0) for s_ in range(8)]))
+    Prog = iron.param(route_program(bias, [(s_, 1, 0, 0) for s_ in range(8)]))
+    FT = iron.param(factor_table(f13, f2))
     rng = np.random.default_rng(3)
     # the row phases' operands: 4 block states, 3 queries and norms; a convolution's taps and cache
     blocks_v = bf(rng.standard_normal((4, d)) * 3)
@@ -867,12 +888,12 @@ def _check(a) -> int:
     # (with the experts the check's scratchpad words pick: their down factors in the weights,
     # their gate-up factors after)
     picks = [int(v) for v in rng.choice(a.experts, TOP, replace=False)]
-    rw_v = route_out(rng.uniform(0.5, 1.5, TOP), picks, f13, f2)
+    rw_v = route_out(rng.uniform(0.5, 1.5, TOP))
     Rw = iron.param(rw_v)
     # a measurement: the command's first n phases alone
-    NPH = int(os.environ.get("BONSAIAI_INKSTEP_PHASES", "9"))
+    NPH = int(os.environ.get("BONSAIAI_INKSTEP_PHASES", "10"))
     # (phase, the output's name in the step's results) of each output, in the reference's order
-    OUTS = [(0, "act"), (2, "parts"), (4, "conv"), (5, "ar"), (7, "yq"), (8, "img"), (8, "wv")]
+    OUTS = [(0, "act"), (2, "parts"), (4, "conv"), (5, "ar"), (7, "yq"), (9, "img"), (9, "wv")]
 
     class Graph(iron.Graph):
         def __init__(self):
@@ -888,7 +909,7 @@ def _check(a) -> int:
             # and their convolution, the attention residual, a projection, the router, the routing
             # ordered so that a phase's input is two phases back or more (its drains settle
             # while an independent phase runs)
-            ph = [dict(d=(K_E1, fq, I // MT // CORES, kbs_e), W=Wg, XA=x, XB=Rw, yn=TOP * I),
+            ph = [dict(d=(K_E1, fq, I // MT // CORES, kbs_e), W=Wg, XA=x, XB=Rw, XC=FT, yn=TOP * I),
                   # the attention residual over 4 block states and x, 3 queries, normed
                   dict(d=(K_AR1, 0, 3, 4), XA=Blocks, XB=x, XC=Qs, yn=COLS * CORES * PART),
                   dict(d=(K_E2, fq, d // MT // CORES, kbs_d), W=Wd, sa=0, yn=TOP * d),
@@ -898,8 +919,10 @@ def _check(a) -> int:
                   dict(d=(K_AR3, F_NORM, 3, 0), XC=Wns, sa=2 * 3 + 1, sb=2 * 3, wide="b", yn=3 * WD),
                   dict(d=(K_R, 0, 1, RK // RKT), W=Rt, XA=x, yn=COLS * EXPERTS * 2),
                   dict(d=(K_G, 0, gq, d // KT), W=Wq, XA=x, yn=g_rows(6144)),
-                  dict(d=(K_T, 0, 0, 0), XB=Prog, sa=2 * 6)]
+                  dict(d=(K_T, 0, 0, 0), XB=Prog, sa=2 * 6, an=CORES * T_OUT),
+                  dict(d=(K_T2, 0, 0, 0), sa=A_SRC + 8)]
             values = {**{f"e{c}": ids[c] * gub for c in range(COLS)}, **{f"d{c}": ids[c] * dnb for c in range(COLS)},
+                      **{f"f{c}": ids[c] * 4 for c in range(COLS)},
                       "zat0": p * WD, "zfirst0": iron.clamp(p * WD - 3 * WD, lo=0), "nprev": iron.clamp(p, hi=3)}
             # a measurement: the command n times (commands cut between: a step's layers)
             for _ in range(int(os.environ.get("BONSAIAI_INKSTEP_CMDS", "1")) - 1):
@@ -917,12 +940,13 @@ def _check(a) -> int:
             chosen, w = ref.route(rw @ xs, bias.astype(np.float64), TOP, 8.0)
             img = np.zeros(ROUTE_SLOTS + IMAGE_PAD, np.int32)
             img[:8] = chosen
-            wv = route_out(w, chosen, f13, f2)
+            wv = route_out(w)
             pick = [ids[f"x{c}"] for c in range(COLS)]
             acts = []
             for c, e in enumerate(pick):
                 g_, u_ = expert_unblock(np.asarray(Wg)[e * (gub // B) : (e + 1) * (gub // B)], q8, kbs_e, True)
-                acts.append(ref.softcap_swiglu(f13[e] * (g_ @ xs), f13[e] * (u_ @ xs), 4.0, 25.0) * f32(rw_v)[c])
+                acts.append(ref.softcap_swiglu(f13[e] * (g_ @ xs), f13[e] * (u_ @ xs), 4.0, 25.0)
+                            * f32(bf(f32(rw_v)[c] * f2[e])))
             act = bf(np.concatenate(acts))
             parts = []
             for c, e in enumerate(pick):
@@ -971,7 +995,7 @@ def _check_attn(a) -> int:
     H, G, D, K = cfg.heads, cfg.kv_heads, cfg.head_dim, cfg.taps
     assert (H, G, D, cfg.rel_extent_of(l)) == (G * AT_R, COLS, AT_D, AT_E)
     rng = np.random.default_rng(5)
-    pos, rows = 5, 64
+    pos, rows = 5, int(os.environ.get("BONSAIAI_INKSTEP_ROWS", "64"))
     qs = ck.get(A + "q_l2_clip.scale").reshape(H, D)
     rs = ck.get(A + "rel_l2_clip.scale").reshape(H, 16)
     proj = ck.get(A + "rel_logits_proj.proj").reshape(16, AT_E)
@@ -1018,12 +1042,13 @@ def _check_attn(a) -> int:
             else:
                 ap = dict(d=(K_AP, F_DYN, 0, 0), XA=x, XB=KP, XC=VP, XD=Consts, an=COLS * (AP_OUT + SLACK), qo=0, ro=6144,
                           ko=0, vo=0, dko=G * D)
-            aa = dict(d=(K_AA, 0, 0, 0), sa=A_SRC + 0, XB=x, XC=LS, so=6528, an=COLS * (AT_R * D + SLACK))
+            aa = dict(d=(K_AA, 0, 0, 0), sa=A_SRC + 0, XB=x, XC=LS, so=6528, go=3072, an=COLS * (AT_R * D + SLACK))
             nkv = (p + AT_TOK) // AT_TOK
-            r = call([ap, aa], dict(kvat=p * KVR, cat=p * KVR, cfirst=iron.clamp(p * KVR - 3 * KVR, lo=0),
+            only = os.environ.get("BONSAIAI_INKSTEP_APONLY") == "1"  # a measurement
+            r = call([ap] if only else [ap, aa], dict(kvat=p * KVR, cat=p * KVR, cfirst=iron.clamp(p * KVR - 3 * KVR, lo=0),
                                     nprev=iron.clamp(p, hi=3), nvalid=p + 1, nkv=nkv, nkv1=nkv - 1, kfirst=p * 0,
                                     lsat=p * 16), za=[self.kv, self.cc])
-            return r["A"][0], r["A"][1]
+            return (r["A"][0],) if only else (r["A"][0], r["A"][1])
 
         def reference(self, x, p=None):
             qc_ = x  # noqa: F841
@@ -1061,6 +1086,9 @@ def _check_attn(a) -> int:
             dist = pos - np.arange(pos + 1)
             bias = rel[:, np.clip(dist, 0, AT_E - 1)] * ls_v
             o = ref.attention(f32(bf(q1)) * ls_v, f32(bf(keys)), f32(bf(vals)), bias, sinks, 1 / math.sqrt(D))
+            o = o.reshape(-1) / (1 + np.exp(-f32(qc[H * D:2 * H * D])))  # the output gate
+            if os.environ.get("BONSAIAI_INKSTEP_APONLY") == "1":
+                return (bf(ap_out),)
             return bf(ap_out), bf(slack(o.reshape(-1), AT_R * D))
 
     gr = Graph()
