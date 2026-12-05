@@ -497,25 +497,73 @@ the MXFP4 table), through `ironlm`.
     experts × 256 tokens), so a rewrite on the matrix instructions saves under a fifth; the DMA runs
     at about 18 GB/s, under the bandwidth. Four rows an expansion: 29.3 → 31.2 ms (slower, not
     adopted). What is left looks like a row an object's synchronization, not confirmed.
-- Not yet: the export of 128 places and its speed, `--verify` (checking drafts, refused for now),
+  - The experts' gate-up on objects of 8 rows (`iron_moep.group_operators(sb=8)`, moe_rows.cc's
+    `moe_gu_tile` on `aie::mmul<4, 8, 8>`; the host's x stream by `rowsPassTiles`, each expert's rows
+    padded to 8, the stream's fixed rest read past by the cores, its count in the counts' word 257):
+    gate-up + down 29.9 → 23.9 ms (256 experts × 256 tokens; 4 rows 26.6 ms, 16 do not fit a core's
+    memory); the chunk 3.10 → 2.88-2.90 s, 895 tokens 11.5 s (78 tokens/s). The host step's `sb`
+    names the layout; exports without it keep the row-at-a-time one.
+- **Checking drafts and MTP drafts** (`--verify 2 --mtp`, 2026-12-05):
+  - The MTP layer (transformers' `MtpLayerHC`, `mtp.*` 0.86B): `fc_embedding(norm(embed(t+1)))`
+    added to `fc_hidden` of each of the model's last streams (group norm), Qwen4's decoder layer
+    (full attention, MoE, gated residuals), its own mixer, the model's head; one draft a step.
+    Acceptance before building (`tools/ref/ref_qwen4_mtp.py`, float32, greedy, 200 tokens of answers
+    the export wrote): Japanese prose 0.71, Go code 0.94; with its attention on the answer's rows
+    alone (no MTP cache of the prompt) 0.67 / 0.90, so the export keeps none for the prompt.
+  - The check of 2 rows (`iron_verify`, `verify_forward`): the decode step's operators over the rows.
+    Each MoE layer is routed on the host (host step `moe_route_rows`: the router's logits of the rows
+    read, each row's experts as the values `e<layer>_<8 row + k>`, MoEExperts a row at a time); the
+    router one batched GEMV (`num_batches`); HcInjectNorm and HcUpMix take the rows (`rows`), the gated
+    residual's down and injection one QGEMVRows read in place (`iron_hc.Within`); GatedDeltaRule
+    with `steps=2` reading its slot in place and writing every row's state into `rows_state` (one
+    copy of 2.2 MB to the slot where three were 0.36 ms each; `steps=2` fits a core only with its
+    own code unrolled none, `--Xopt=-unroll-threshold=0`); the head one q4 QGEMVRows
+    (`q4_mvr_*`, the codes expanded once for the rows: 12.2 → 7.2 ms, `iron_q4.Q4_ROWS`, Qwen4
+    alone). `Keep` also puts back the n-gram convolution's state from its window (`keepConv`).
+    A 4-layer model: 48.9 → 33.9 ms (2.08 → 1.44 decode steps). The real model: 260 ms against
+    168.8 ms a step (1.54), cosine 0.9996 / 0.9993 to decode steps, the same top tokens
+    (`ironlm -verify` PASS).
+  - The MTP version (`mtp_body`, `Model.MTP`): R ids, the model's last streams of the last call's rows
+    (`bonsaiai_mtp_h`: the decode step's row, a prompt chunk's last, a check's rows), every row's
+    logits; its KV cache by positions counted from where its drafting began (RoPE sees offsets
+    alone). 16.5 ms; cosine 0.987 to the float32 reference, the same top token (`ironlm -mtp`,
+    `ref_qwen4_mtp.py --device`).
+  - Chat (`internal/chat/iron.go`'s `mtpDraft`): after each call the MTP layer on its rows (2 rows
+    kept: row 1's guess; 1: row 0's), the prompt's draft where longer and agreeing; a step without a
+    draft runs the decode step. The check's control code (62 MB) does not fit the 64 MiB heap beside
+    the decode step's (49 MB): made for each call (under 1 ms), the heap's EAGAIN taken as ENOSPC.
+  - Measured (`bonsaiai-chat`, 200 tokens, `--no-think`, its default temperature): Japanese prose
+    6.4 → 6.3 tokens/s (64 % of 122 drafts kept), Go code 6.4 → **7.4** (88 % of 106). A cycle (check
+    and MTP) is about 260 ms.
+- Not yet: the export of 128 places and its speed, the MTP layer's head on a draft vocabulary (about
+  6 ms of its 16.5), the check's remaining copies (the experts' rows, an attention layer's rows),
   fusing a prompt chunk's operators, fusing the n-gram convolution (IRON's CausalConv1d of 10 taps;
   layer 1 alone, 2 % at most).
 
 ## Not adopted
 
+- Qwen4 on AMD: the mixers' projections in q4 (`--attn q4`, the gated residuals' kept q8): the decode
+  step's GDN layer 2.95 → 2.90 ms (the 2048 → 12800 GEMV alone: q8 0.64 ms, q4 0.58 ms on one core a
+  column, 0.48 ms on two: the cores' dequantization bounds it, not the bytes), while the 256-token
+  prompt's top token changed (cosine 0.962 to the q8 export's logits).
+- Qwen4's decode step a command an operator (`--command-per-step-decode`, a 4-layer model): a GDN
+  layer's command A is GatedDeltaRule 0.79 ms, the in-projection 0.68, the out-projection 0.34, the
+  gated residuals' operators 1.1 (down GEMV 0.21 and HcUpMix 0.27 each twice, HcInjectNorm 0.14),
+  GateSilu 0.23, the router 0.30 (each with about 0.06 ms of a command's own); the experts' command
+  B 0.72. No one operator holds most of it.
+
 - Qwen4 on AMD: prompt chunks of 512 tokens: long prompts only 7-8 % faster (1024 tokens 13.26 →
   12.15 s), short ones slower (16 tokens 1.99 → 2.58 s, 256 tokens 3.20 → 3.72 s).
-- Qwen4 (and Qwen3.6) on AMD: checking drafts (`--verify`): the check's call is a prompt chunk's,
-  whose MoE layers stream every expert's weights whatever the rows (the 16-token prompt's fixed
-  1.9 s). Routing each row on the device as the decode step does would take 16 words a row (8
-  experts' gate and down offsets) of command B's 32-word scratchpad.
-- The expert operators (MoEGroupGateUp + Down, 256 experts): 64 tokens 11.9 ms, 256 tokens 29.9 ms;
-  without the gate-up's arithmetic 11.6 / 19.0 ms: about 11.6 ms streaming the weights whatever the
-  rows, about 7.4 ms of row objects (a row's k-block, 512 bytes, an object) for 192 tokens, about
-  11 ms of the 256 tokens' gate-up arithmetic. Objects of 8 rows on the matrix instructions would cut
-  both, but each expert's rows padded to 8 make the stream's bound 2048 → 3840 rows, which needs a
-  DMA length a call (a scratchpad word) too. Not started.
-
+- Qwen4 on AMD: checking drafts through a prompt chunk: its MoE layers stream every expert's weights
+  whatever the rows (the 16-token prompt's fixed 1.9 s). The check of drafts routes each row on the
+  host instead (above); routing on the device would take 16 words a row of command B's 32.
+- Qwen4 on AMD: leaving out MTP drafts the layer gives a low probability (`BONSAIAI_DEV=iron.mtp.min`):
+  none 6.3 / 7.4 tokens/s (prose / code), 0.5 5.8 / 7.0, 0.75 5.6 / 6.8. At the chat's temperature the
+  probability told the drafts kept little better (64 % → 65 %), and a step left out runs the decode
+  step, whose runs the check's put out of the device heap.
+- Qwen4 on AMD: fusing the gated residual's operators further for the decode step (HcInjectNorm into
+  the down GEMV, the down GEMV into HcUpMix): in one ELF the chain is 0.51 ms, HcInjectNorm 0.09 of it,
+  so about 5-6 ms a token each (4 %); the check of drafts came first.
 - Qwen4 on AMD: SigmoidAsSilu as an epilogue of the Gated DeltaNet projection's GEMV (`GemvGate`, an
   operator fewer): a GDN layer's A command 0.15 ms slower (3.21 → 3.35 ms). The 12800 × 2048 GEMV
   went 520 → 778 µs: the Newton steps run in turn in the GEMV's 8 cores, slower than an operator of

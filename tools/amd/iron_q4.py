@@ -297,7 +297,7 @@ def dequantize_fmt(q, n: int, k: int, fmt: str) -> np.ndarray:
 
 def _kernels(fmt: str, k: int, out: int, rows: int = 0):
     """The GEMV's begin, block and end calls for fmt at k in-features, out out-features a core.
-    rows > 0: the calls of a GEMV of that many rows (``{fmt}_mvr_*``, q8 and q6)."""
+    rows > 0: the calls of a GEMV of that many rows (``{fmt}_mvr_*``, q8, q6 and q4)."""
     from aie.iron.kernel import ExternalFunction
     from aie.utils import config
 
@@ -831,8 +831,8 @@ def _rows_operator():
         def validate(self):
             if self.K % 512:
                 raise ValueError(f"QGEMVRows: K ({self.K}) must be a multiple of 512")
-            if self.fmt not in ("q8", "q6"):
-                raise ValueError(f"QGEMVRows: {self.fmt} (q8 and q6 only)")
+            if self.fmt not in ("q8", "q6", "q4"):
+                raise ValueError(f"QGEMVRows: {self.fmt} (q8, q6 and q4 only)")
             if self.cores not in (1, 2):
                 raise ValueError(f"QGEMVRows: {self.cores} cores a column (1 or 2)")
 
@@ -953,6 +953,12 @@ Q_CORES_UP_TO = 16384
 GLU_CORES = 2
 
 
+# Whether a few rows of a q4nx linear (a call checking drafts) run QGEMVRows (q4_mv.cc's q4_mvr_*)
+# rather than a prompt chunk's dequantization and GEMM: on for Qwen4 (iron_qwen4's head), the
+# other models' checks as they were.
+Q4_ROWS = {"on": False}
+
+
 def q_linear(x, q, n: int, k: int, fmt: str = "q4", cores: int = None, adds=()):
     """``x @ W.T`` for x (k,), (1, k) or (rows, k) and q, W's blocks in fmt as a 1-D iron.param.
 
@@ -986,7 +992,7 @@ def q_linear(x, q, n: int, k: int, fmt: str = "q4", cores: int = None, adds=()):
 
     if fmt == "bfp16":
         return bfp16_linear(x, q, n, k)
-    if x.shape[0] <= ROWS_GEMV and fmt in ("q6", "q8"):
+    if x.shape[0] <= ROWS_GEMV and (fmt in ("q6", "q8") or fmt == "q4" and Q4_ROWS["on"]):
         # a few rows (a call checking drafts): the weights stream once through all of them
         R = x.shape[0]
         return rows_operator().step(q.reshape(-1, FORMATS[fmt]), x.reshape(R * k), fmt=fmt, K=k, rows=R,

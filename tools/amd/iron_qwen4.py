@@ -50,6 +50,7 @@ from iron_qwen35 import GatedDeltaNet, GatedNorm, Qwen35Config, Qwen35Moe, Qwen3
 
 NGRAM = "bonsaiai_ngram_rows"  # the device buffer of a call's n-gram rows, which the host fills
 GATES = iron_hc.GATES  # a row of the injection's logits: N used, padded to a column block
+MTP_H = "bonsaiai_mtp_h"  # the model's last streams of the last call's rows, the MTP version's input
 
 
 @dataclasses.dataclass(frozen=True)
@@ -181,12 +182,22 @@ class Hyper(iron.Graph):
         """body on the streams already normed (a decode step's HcInjectNorm gives them)."""
         c = self.config
         g = None
-        if self.combine:
+        import iron_verify
+
+        rows = iron_verify.is_rows(hn)
+        if self.combine and rows:  # a few rows: one QGEMVRows of both runs, cut after (split runs one a run)
+            ag = self.down(hn)
+            R = self.runs[0]
+            a, g = iron_hc.Within(ag, 0, R), iron_hc.Within(ag, R, self.runs[1])
+        elif self.combine:
             a, g = self.down.split(hn, *self.runs)
         else:
             a = self.down(hn)
         if hn.shape[0] == 1 and self._q8(self.up.weight):
             # silu, the up projection and the mix in one operator (HcUpMix)
+            return iron_hc.upmix(a, self.up.weight, hn, c.hc_count), g
+        if rows and self._q8(self.up.weight):
+            # the version checking drafts: HcUpMix of the few rows (the weights read once)
             return iron_hc.upmix(a, self.up.weight, hn, c.hc_count), g
         u = self.up(iron_silu.silu(a))
         return iron_hc.mix(u, hn, c.hc_count, permuted=True), g
@@ -280,8 +291,6 @@ class Qwen4GatedDeltaNet(GatedDeltaNet):
 
         if not self.sigmoid:
             return super().body(x, call)
-        if iron_verify.is_rows(x):
-            raise SystemExit("Qwen4's Gated DeltaNet: no version checking drafts (--verify) yet")
         lin = self.in_proj
         split = lin.split
 
@@ -315,9 +324,11 @@ class Qwen4Layer(Qwen35MoeLayer):
         (iron_hc's HcInjectNorm, one operator for three): the mixer's into the MLP's gated residual's
         norm, the MLP's into the next one's (``_next_norm``, set by Qwen4Moe; None before the n-gram
         layer, whose embedding comes between) through ``call.hn``. A prompt chunk runs them apart."""
+        import iron_verify
+
         c = self.config
         N, eps = c.hc_count, c.eps
-        fused = h.shape[0] == 1
+        fused = h.shape[0] == 1 or iron_verify.is_rows(h)  # a decode step's row, or a check's few
         hn = getattr(call, "hn", None)
         call.hn = None
         if self.ple is not None:
@@ -349,6 +360,48 @@ class Qwen4Decoder(Decoder):
         self.hyper_connection_mixer = Hyper(c, False)
 
 
+class Qwen4MTP(iron.Graph):
+    """The multi-token prediction layer (the checkpoint's ``mtp.``; transformers' MtpLayerHC): at
+    position t the model's last streams h_t and the embedding of token t+1, its guess of token t+2
+    (module docstring of tools/ref/ref_qwen4_mtp.py). Its decoder layer is layer ``L`` (one past the
+    model's: its experts' values e<L>_*), a full attention layer with a KV cache of its own."""
+
+    def __init__(self, c: Qwen4Config):
+        N, D, L = c.hc_count, c.hidden_size, c.num_hidden_layers
+        self.config = c
+        self.pre_fc_norm_embedding = _norm_holder(D)
+        self.pre_fc_norm_hidden = _norm_holder(N * D)
+        self.fc_embedding = Linear(D, D, False, precision=c.precision)
+        self.fc_hidden = Linear(D, D, False, precision=c.precision)
+        lc = dataclasses.replace(c, layer_types=tuple(c.layer_types) + ("full_attention",), num_hidden_layers=L + 1)
+        self.layers = [Qwen4Layer(lc, L)]
+        self.hyper_connection_mixer = Hyper(c, False)
+
+    def load_state_dict(self, tree, *, path: str = "") -> None:
+        super().load_state_dict(tree, path=path)
+        self.enorm_w = _one_plus(self.pre_fc_norm_embedding)
+        self.hnorm_w = _one_plus(self.pre_fc_norm_hidden)
+        self.pre_fc_norm_embedding = self.pre_fc_norm_hidden = None
+        self.layers[0]._next_norm = self.hyper_connection_mixer.norm_w
+
+    def body(self, emb, h, ones, call):
+        """emb (R, D) the next tokens' embeddings, h (R, N D) the model's streams: the mixed rows
+        (R, D) for the head."""
+        c = self.config
+        N, D, eps = c.hc_count, c.hidden_size, c.eps
+        R = emb.shape[0]
+        e = self.fc_embedding(iron_hc.norm(emb, self.enorm_w, eps, 1))
+        hn = iron_hc.norm(h, self.hnorm_w, eps, N)
+        x = self.fc_hidden(hn.reshape(R * N, D)).reshape(R, N * D)
+        x = x + iron_hc.scale(e, ones, N, raw=True)  # e into each stream
+        call.hn = None
+        x = self.layers[0](x, call)
+        hn, call.hn = call.hn, None
+        mixer = self.hyper_connection_mixer
+        mixed, _ = mixer(x) if hn is None else mixer.mix(hn)
+        return mixed
+
+
 class Qwen4Moe(Qwen35Moe):
     """Qwen4-35B-A3B (``qwen4_moe``): ``Qwen35Moe`` on the streams (module docstring)."""
 
@@ -370,6 +423,13 @@ class Qwen4Moe(Qwen35Moe):
                 vars(layer.ple).pop("ple_embedding", None)
             if hasattr(layer, "self_attn"):
                 vars(layer.self_attn).pop("indexer", None)
+        import iron_verify
+
+        mtp_tree = getattr(weights, "mtp", None) if iron_verify.ROWS["mtp"] else None
+        if mtp_tree is not None:  # its indexer as the model's: dense up to the context built
+            layers = mtp_tree.layers
+            first = layers[0] if isinstance(layers, (list, tuple)) else getattr(layers, "0")
+            vars(first.self_attn).pop("indexer", None)
         C, N, E = config.prefill_chunk, config.hc_count, config.hidden_size
         self.ngram_rows = iron.state((C, config.ple_embed_dim), bfloat16, name=NGRAM)
         # never written: the MoE block's residual, and the injection logits that make the
@@ -377,7 +437,24 @@ class Qwen4Moe(Qwen35Moe):
         self.zeros = iron.state((C, E), bfloat16, name="hc_zeros")
         self.zero_gates = iron.state((C, GATES), bfloat16, name="hc_zero_gates")
         self.zero_streams = iron.state((1, N * E), bfloat16, name="hc_zero_streams")
+        import iron_verify
+
+        R = iron_verify.ROWS["rows"]
+        if R:  # the version checking drafts: every row's logits (verify_forward)
+            self.rows_x = iron.state((R, E), bfloat16)  # the embeddings, unbounded (all R rows run)
+        self.mtp = None
+        if mtp_tree is not None:  # made before Qwen35's __init__, which quantizes it with the rest
+            if not R:
+                raise SystemExit("--mtp: with --verify (the MTP layer's rows are the check's)")
+            # the model's last streams of each row of the last call (MTP_H: the decode step's row 0,
+            # a prompt chunk's last row at row 0, a check's rows), which the MTP version reads
+            self.mtp_h = iron.state((R, N * E), bfloat16, name=MTP_H)
+            self.mtp_ones = iron.param(np.ones((R, GATES), bfloat16))
+            self.mtp = Qwen4MTP(config)
+            self.mtp.load_state_dict(mtp_tree)
         super().__init__(config, weights)
+        if self.mtp is not None:
+            self.mtp.layers[0].rope = self.rotary_emb
         # each layer's next norm, which a decode step fuses its MLP's injection with: the next layer's
         # gated residual's, none before the n-gram layer, the final mixer's after the last
         for i, layer in enumerate(self.layers):
@@ -401,6 +478,14 @@ class Qwen4Moe(Qwen35Moe):
             lin.weight = iron_q4.q_param(np.asarray(lin.weight, np.float32), fmt)
 
         hypers = [self.model.hyper_connection_mixer]
+        if self.mtp is not None:  # the MTP layer: its projections as the model's (attn), its experts' tables q4
+            m = self.mtp
+            a = m.layers[0].self_attn
+            for lin in (a.qkvg, a.o_proj, m.fc_embedding, m.fc_hidden):
+                q(lin)
+            for lin in m.layers[0].mlp.shared:
+                lin.weight = iron_q4.q_param(np.asarray(lin.weight, np.float32), fmts["mlp"])
+            hypers += [m.hyper_connection_mixer, m.layers[0].attn_hyper_connection, m.layers[0].mlp_hyper_connection]
         for layer in self.layers:
             hypers += [layer.attn_hyper_connection, layer.mlp_hyper_connection]
             if layer.ple is not None:
@@ -425,6 +510,59 @@ class Qwen4Moe(Qwen35Moe):
         finally:
             causal.Call = made
 
+    def shapes(self):
+        out = super().shapes()
+        if self.mtp is not None:
+            import iron_verify
+
+            out.append(dict(mtp_ids=((iron_verify.ROWS["rows"],), np.int32)))
+        return out
+
+    def mtp_body(self, mtp_ids, *, ids=None, token, position, start, rows, rope_start):
+        """The MTP layer's version: R ids (the token after each row of the last call, its streams in
+        MTP_H), its positions from start (the MTP layer's own: RoPE sees the offsets alone, so the
+        host counts them from where its drafting began), every row's logits."""
+        import iron.lm.causal as causal
+        import iron_verify
+
+        R = mtp_ids.shape[0]
+        call = causal.Call(prompt=True, start=start, rows=rows, position=position, rope_start=rope_start,
+                           ids=mtp_ids, token=token)
+        rope = self.mtp.layers[0].rope
+        call.ropes[rope] = iron_verify.rope_rows(rope, call, R)
+        emb = self.lookup(mtp_ids)
+        mixed = self.mtp(emb, self.mtp_h, self.mtp_ones, call)
+        logits = self.lm_head(mixed)
+        last = Copy.step(logits[R - 1]).reshape(1, self.config.vocab_size)
+        _, carried = self.draw(last, call)
+        return logits, carried
+
+    def verify_forward(self, x, call, R: int):
+        """The version checking drafts (iron_verify.install's forward): forward over the call's R
+        rows, each to the head (a row at a time: the head's q4 has no few-rows GEMV)."""
+        import iron_verify
+
+        c = self.config
+        N = c.hc_count
+        self.rows_x[0:R] = x  # x is the call's ids' (bounded to its rows): every row runs here
+        x = self.rows_x
+        call.embeddings = x
+        for rope in (layer.rope for layer in self.layers):
+            if rope is not None and rope not in call.ropes:
+                call.ropes[rope] = iron_verify.rope_rows(rope, call, R)
+        call.ngram = Copy.step(self.ngram_rows[:R])
+        call.hn = None
+        h = iron_hc.scale(x, self.zero_gates[:R], N)
+        for i, weights in enumerate(self.layers):
+            h = self.layer(call, i, weights, h)
+        if self.mtp is not None:
+            self.mtp_h[0:R] = h
+        mixed, _ = self.model.hyper_connection_mixer(h)
+        logits = self.lm_head(mixed)  # the rows at once (q4's QGEMVRows: iron_q4.Q4_ROWS)
+        last = Copy.step(logits[R - 1]).reshape(1, c.vocab_size)
+        _, carried = self.draw(last, call)
+        return logits, carried
+
     def forward(self, x, call):
         """The layers on the streams of the embeddings x, the last row of a prompt chunk's to the head."""
         c = self.config
@@ -447,6 +585,8 @@ class Qwen4Moe(Qwen35Moe):
             h = self.layer(call, i, weights, h)
         if call.prompt:
             h = Copy.step(h[call.rows - 1]).reshape(1, N * E)  # the last row's logits alone
+        if self.mtp is not None:  # the MTP version's row 0: the last position's streams
+            self.mtp_h[0:1] = h
         hn, call.hn = call.hn, None
         mixer = self.model.hyper_connection_mixer
         mixed, _ = mixer(h) if hn is None else mixer.mix(hn)
@@ -458,6 +598,8 @@ class Qwen4Moe(Qwen35Moe):
 
 def bonsaiai_arguments(ap, name: str) -> None:
     iron_qwen35.bonsaiai_arguments(ap, "Qwen35Moe")
+    ap.add_argument("--mtp", action="store_true",
+                    help="with --verify: the multi-token prediction layer as a version of its own (drafts)")
 
 
 def bonsaiai_model(a, name: str):
@@ -472,7 +614,14 @@ def bonsaiai_model(a, name: str):
         if not (root / f).exists() and (compat / f).exists():
             Path(a.out).mkdir(parents=True, exist_ok=True)
             shutil.copyfile(compat / f, Path(a.out) / f)
+    if getattr(a, "mtp", False):
+        import iron_verify
+
+        iron_verify.ROWS["mtp"] = True
     if a.q4:
+        import iron_q4
+
+        iron_q4.Q4_ROWS["on"] = True  # a check's head: its rows through one QGEMVRows
         iron_qwen35.install(attn=a.attn, mlp=a.mlp, head=a.head, places=a.expert_places or 0, out=a.out)
     elif a.expert_places is not None:
         raise SystemExit("--expert-places: with --q4")

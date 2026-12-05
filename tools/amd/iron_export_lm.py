@@ -159,12 +159,13 @@ def compile_versions(model, full_elf=None):
     dev = aie_utils.get_current_device() if hasattr(aie_utils, "get_current_device") else None
     versions, decode = {}, None
     for shapes in model.shapes():
-        prompt = "ids" in shapes or "placed" in shapes
+        prompt = "ids" in shapes or "placed" in shapes or "mtp_ids" in shapes
         v = model.compile(dev=dev, feeds=decode if prompt else None, full_elf=full_elf, **shapes)
         if not shapes and v.emit is not None:  # only a looping full ELF feeds the prompt (IRON's load_versions)
             decode = v
         verify = "ids" in shapes and shapes["ids"][0][0] == getattr(model, "verify_rows", 0)
-        name = ("verify" if verify else "placed" if "placed" in shapes else "prompt" if "ids" in shapes
+        name = ("verify" if verify else "mtp" if "mtp_ids" in shapes else "placed" if "placed" in shapes
+                else "prompt" if "ids" in shapes
                 else "vision" if "rgb" in shapes else "audio" if "wave" in shapes
                 else "decode" if not shapes else None)
         if name is None or name in versions:
@@ -472,11 +473,11 @@ def prompt_attention_profile(model, pipelines: int) -> None:
     print(f"prompt attention: {pipelines} pipelines at {C} rows")
 
 
-def install_command_per_step(out: Path) -> None:
+def install_command_per_step(out: Path, decode: bool = False) -> None:
     """Cut a prompt chunk's full ELF into a command a step (each runs on its own, as the plan's
     commands queue them), and write each command's operator into out/steps.json, so that
     BONSAIAI_DEV=iron.timing's times say which operator they are. The decode step (no input tensor
-    beyond its token) is left as it is."""
+    beyond its token) is left as it is unless ``decode`` (--command-per-step-decode)."""
     import dataclasses
 
     from iron.common.graph import compiled
@@ -486,9 +487,12 @@ def install_command_per_step(out: Path) -> None:
 
     def plan(dev, recording, *args, **kwargs):
         p = base(dev, recording, *args, **kwargs)
-        if p.full_elf and len(recording.steps) > 1 and recording.inputs:
+        if p.full_elf and len(recording.steps) > 1 and (recording.inputs or decode):
             p = dataclasses.replace(p, commands=tuple(range(1, len(recording.steps))))
-            steps[recording.name] = [type(s.op).__name__ + " " + str(getattr(s.op, "name", "")) for s in recording.steps]
+            key = recording.name + ("" if recording.inputs else " decode")
+            while key in steps:  # the prompt chunk's, then the version checking drafts'
+                key += " verify"
+            steps[key] = [type(s.op).__name__ + " " + str(getattr(s.op, "name", "")) for s in recording.steps]
             out.mkdir(parents=True, exist_ok=True)
             (out / "steps.json").write_text(json.dumps(steps, indent=1))
         return p
@@ -529,6 +533,8 @@ def main(argv=None) -> int:
     ap.add_argument("--command-per-step", action="store_true",
                     help="for measuring: the prompt chunk a command per step (BONSAIAI_DEV=iron.timing times each), "
                          "the steps' operators by command in OUT/steps.json")
+    ap.add_argument("--command-per-step-decode", action="store_true",
+                    help="for measuring: --command-per-step for the decode step too")
     ap.add_argument("--scan-window", action="store_true",
                     help="IRON's sliding-window attention, which reads the keys from position 0 and masks "
                          "those out of the window (by default it reads only the window's: iron_window)")
@@ -572,8 +578,8 @@ def main(argv=None) -> int:
     if a.check_only:
         write_check(Model, a, a.out, a.check, a.steps, np.random.default_rng(1))
         return 0
-    if a.command_per_step:  # last: it overrides the cuts the installs above make
-        install_command_per_step(a.out)
+    if a.command_per_step or a.command_per_step_decode:  # last: it overrides the cuts the installs above make
+        install_command_per_step(a.out, a.command_per_step_decode)
     model = Model.from_checkpoint(a.checkpoint, random_weights=a.random_weights, max_seq_len=a.max_seq_len)
     pipelines = a.mha_pipelines
     if pipelines > 1:

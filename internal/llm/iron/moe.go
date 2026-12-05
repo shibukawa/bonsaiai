@@ -32,6 +32,14 @@ type HostStep struct {
 	Top     int    `json:"top"`
 	Cap     int    `json:"cap"`
 	Tokens  int    `json:"tokens"`
+	// SB, where above 0, is moe_route's x stream in objects of SB rows (iron_moep's stream_x_tiles:
+	// MoEGroupGateUp on the matrix unit), the tail objects' count in the counts' word moeTail
+	SB int `json:"sb,omitempty"`
+	// moe_route_rows (the version checking drafts, iron_qwen35.SparseMoe.rows_body): Rows rows of
+	// the router's logits read; each row's Top experts become the values e<Layer>_<Top row + k>,
+	// its weights (and the shared expert's sigmoid after them) a row of WV bf16 written
+	Rows int `json:"rows,omitempty"`
+	WV   int `json:"wv,omitempty"`
 	// moe_route_mx4: the in-features of x's stream and of its k-blocks (iron_gptoss_moe's
 	// HIDDEN, KT)
 	InFeatures int `json:"in_features,omitempty"`
@@ -102,6 +110,7 @@ type Region struct {
 const (
 	moeCounts = 512
 	moePad    = 256
+	moeTail   = 257
 	moeKT     = 256
 )
 
@@ -399,7 +408,7 @@ func (m *Model) moeHostRoute(v *version, h *HostStep, n int) (*moeRoute, error) 
 	for p, tokens := range passTokens {
 		// rows by expert: the pass's tokens' choices (a pass's tokens are consecutive)
 		lo, hi := tokens[0]*top, (tokens[len(tokens)-1]+1)*top
-		rt.passes = append(rt.passes, rowsPass(rt, p, byExpert(ids[lo:hi], moePad, lo), rows, top*C, K, top, m.xsBuffer(p)))
+		rt.passes = append(rt.passes, rowsPass(rt, p, byExpert(ids[lo:hi], moePad, lo), rows, top*C, K, top, h.tiles(), m.xsBuffer(p)))
 	}
 	return rt, nil
 }
@@ -414,14 +423,27 @@ func (m *Model) xsBuffer(p int) *[]byte {
 	return m.xsBufs[p]
 }
 
+// moeTiles is a moe_route's x stream in objects of sb rows (HostStep.SB), objs of them in all.
+type moeTiles struct{ sb, objs int }
+
+func (h *HostStep) tiles() moeTiles {
+	if h.SB <= 0 {
+		return moeTiles{}
+	}
+	return moeTiles{sb: h.SB, objs: h.Writes[1].Bytes / (2 * h.SB * moeKT)}
+}
+
 // rowsPass is pass p of a moe_route step whose choices (token*top+k) are by the table's expert
 // (or place) in groups: the counts, x's stream, and each choice's row of the output (rt's), the
 // padding rows filling the a rows after them (x zero, output zero and unread; the cores read
-// their x past without computing).
-func rowsPass(rt *moeRoute, p int, groups [][]int, rows []byte, a, K, top int, buf *[]byte) moePass {
+// their x past without computing). tl.sb > 0: x in objects of tl.sb rows (rowsPassTiles).
+func rowsPass(rt *moeRoute, p int, groups [][]int, rows []byte, a, K, top int, tl moeTiles, buf *[]byte) moePass {
 	real := 0
 	for _, list := range groups {
 		real += len(list)
+	}
+	if tl.sb > 0 {
+		return rowsPassTiles(rt, p, groups, rows, a, K, top, tl, real, buf)
 	}
 	// the cores read the padding rows' x past, so only the real rows' (the first ones, the
 	// padding group last) are written: a 32-token chunk's 1/8 of the A rows'
@@ -467,6 +489,66 @@ func rowsPass(rt *moeRoute, p int, groups [][]int, rows []byte, a, K, top int, b
 	}
 	wg.Wait()
 	putCount(moePad, a-real) // the padding rows: last, their x unwritten
+	return ps
+}
+
+// putCount sets word e of the counts.
+func putCount(counts []byte, e, c int) {
+	counts[4*e], counts[4*e+1], counts[4*e+2], counts[4*e+3] = byte(c), byte(c>>8), byte(c>>16), byte(c>>24)
+}
+
+// rowsPassTiles is rowsPass with x in iron_moep's stream_x_tiles layout: each expert's rows in
+// objects of tl.sb rows (zeros past its count), [gate, up][k-block][object][row][kt]; the objects
+// after them up to the stream's tl.objs are read past (their count in moeTail) and not written.
+func rowsPassTiles(rt *moeRoute, p int, groups [][]int, rows []byte, a, K, top int, tl moeTiles, real int, buf *[]byte) moePass {
+	sb, kbs := tl.sb, K/moeKT
+	starts := make([]int, len(groups)) // each expert's first value of x's stream
+	at, x, objs := 0, 0, 0
+	ps := moePass{counts: make([]byte, 4*moeCounts), rows: real, outRows: real}
+	for e, list := range groups {
+		putCount(ps.counts, e, len(list))
+		for r, choice := range list {
+			rt.pass[choice], rt.row[choice] = int32(p), int32(at+r)
+		}
+		at += len(list)
+		starts[e] = x
+		t := (len(list) + sb - 1) / sb
+		objs += 2 * kbs * t
+		x += 2 * kbs * t * sb * moeKT
+	}
+	putCount(ps.counts, moePad, a-real)
+	putCount(ps.counts, moeTail, tl.objs-objs)
+	if cap(*buf) < 2*x {
+		*buf = make([]byte, 2*x)
+	}
+	ps.xs = (*buf)[:2*x]
+	var next atomic.Int64
+	var wg sync.WaitGroup
+	for range min(runtime.GOMAXPROCS(0), max(len(groups), 1)) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for e := int(next.Add(1) - 1); e < len(groups); e = int(next.Add(1) - 1) {
+				list, x := groups[e], starts[e]
+				t := (len(list) + sb - 1) / sb
+				for g := 0; g < 2; g++ { // the gate's pass over the k-blocks, then the up's
+					for kb := 0; kb < K/moeKT; kb++ {
+						for i := 0; i < t*sb; i++ {
+							dst := ps.xs[2*x : 2*(x+moeKT)]
+							if i < len(list) {
+								tok := list[i] / top
+								copy(dst, rows[2*(tok*K+kb*moeKT):2*(tok*K+(kb+1)*moeKT)])
+							} else {
+								clear(dst) // the buffer is the last layer's
+							}
+							x += moeKT
+						}
+					}
+				}
+			}
+		}()
+	}
+	wg.Wait()
 	return ps
 }
 

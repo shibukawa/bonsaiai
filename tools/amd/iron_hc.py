@@ -226,7 +226,10 @@ def upmix_operator(n: int = COLUMNS, streams: int = STREAMS):
 
         K: int = param(array=True)
         dim: int = param(array=True)
+        rows: int = param(default=1, array=True)  # a few rows (a check of drafts): the weights read once
+        aw: int = param(default=0, array=True)  # a's rows' width (0: K), a the first K of each
         columns: int = param(default=n, init=False, array=True)
+        arow: int = param(derive=lambda op: op.aw or op.K, repr=False)
         blocks: int = param(derive=lambda op: streams * op.dim // iron_q4.CB * 2 * (op.K // iron_q4.K_TILE),
                             array=True)
         block_bytes: int = param(derive=lambda op: B, array=True)
@@ -235,9 +238,9 @@ def upmix_operator(n: int = COLUMNS, streams: int = STREAMS):
         wide: int = param(derive=lambda op: streams * op.dim, repr=False)
 
         W = In(blocks, block_bytes, dtype=np.uint8, obj_shape=(1, block_bytes), per=(columns,))
-        a = In(K, obj_shape=(xw,), per=(columns,))
-        hn = In(1, wide, obj_shape=(xw,), per=(columns,))  # on a's channel, after it
-        out = Out(1, dim, obj_shape=(part,), per=(columns,))
+        a = In(rows, arow, obj_shape=(xw,), per=(columns,))
+        hn = In(rows, wide, obj_shape=(xw,), per=(columns,))  # on a's channel, after it (a row's object)
+        out = Out(rows, dim, obj_shape=(part,), per=(columns,))
 
         def validate(self):
             if self.K != iron_q4.K_TILE or self.dim % (n * iron_q4.CB):
@@ -258,31 +261,40 @@ def upmix_operator(n: int = COLUMNS, streams: int = STREAMS):
             mixb = ExternalFunction("hc_upmix_block", arg_types=[y_t, x_t, m_t, np.int32], **common)
             mixe = ExternalFunction("hc_upmix_end", arg_types=[m_t, o_t], **common)
             blk_t = np.ndarray[(B,), np.dtype[np.uint8]]
+            R = self.rows
             wf = [ObjectFifo(self.W.obj_type, depth=2) for _ in range(n)]
-            xf = [ObjectFifo(x_t, depth=1) for _ in range(n)]
+            xf = [ObjectFifo(x_t, depth=R) for _ in range(n)]
             of = [ObjectFifo(o_t, depth=1) for _ in range(n)]
-            bufs = [dict(xs=Buffer(xs_t), sums=Buffer(np.ndarray[(K // iron_q4.GROUP,), np.dtype[bfloat16]]),
-                         acc=Buffer(np.ndarray[(iron_q4.CB,), np.dtype[np.float32]]), y=Buffer(y_t), m=Buffer(m_t))
-                    for _ in range(n)]
+            names = ("xs", "sums", "acc", "y", "m")
+            types = (xs_t, np.ndarray[(K // iron_q4.GROUP,), np.dtype[bfloat16]],
+                     np.ndarray[(iron_q4.CB,), np.dtype[np.float32]], y_t, m_t)
+            bufs = [[Buffer(t) for _ in range(R) for t in types] for _ in range(n)]  # a row's five in turn
 
-            def core(w_f, x_f, o_f, xs, sums, acc, y, m, begin, block, end, silu, mixb, mixe):
-                x = x_f.acquire(1)
-                silu(x, xs, m)
-                begin(xs, sums, acc)
+            def core(w_f, x_f, o_f, *rest):
+                bs, (begin, block, end, silu, mixb, mixe) = rest[: 5 * R], rest[5 * R :]
+                row = [dict(zip(names, bs[5 * r : 5 * r + 5])) for r in range(R)]
+                xa = x_f.acquire(R)
+                xs_ = [xa] if R == 1 else [xa[r] for r in range(R)]
+                for r, b in enumerate(row):
+                    silu(xs_[r], b["xs"], b["m"])
+                    begin(b["xs"], b["sums"], b["acc"])
                 for cb in range_(cbs):
                     for h in range(2):
                         w = w_f.acquire(1)
-                        block(w, xs, sums, acc, 0, h)
+                        for b in row:
+                            block(w, b["xs"], b["sums"], b["acc"], 0, h)
                         w_f.release(1)
-                    end(acc, y)
-                    mixb(y, x, m, index.casts(T.i32(), cb))
-                o = o_f.acquire(1)
-                mixe(m, o)
-                o_f.release(1)
-                x_f.release(1)
+                    for r, b in enumerate(row):
+                        end(b["acc"], b["y"])
+                        mixb(b["y"], xs_[r], b["m"], index.casts(T.i32(), cb))
+                for b in row:
+                    o = o_f.acquire(1)
+                    mixe(b["m"], o)
+                    o_f.release(1)
+                x_f.release(R)
 
-            workers = [Worker(core, [wf[c].cons(), xf[c].cons(), of[c].prod(), bufs[c]["xs"], bufs[c]["sums"],
-                                     bufs[c]["acc"], bufs[c]["y"], bufs[c]["m"], begin, block, end, silu, mixb, mixe])
+            workers = [Worker(core, [wf[c].cons(), xf[c].cons(), of[c].prod(), *bufs[c],
+                                     begin, block, end, silu, mixb, mixe])
                        for c in range(n)]
             self.W.bind([f.prod() for f in wf])
             self.a.bind([f.prod() for f in xf])
@@ -291,26 +303,30 @@ def upmix_operator(n: int = COLUMNS, streams: int = STREAMS):
             return Built(workers, [])
 
         def sequence(self, rt):
-            K, D, S = self.K, self.dim, self.part
+            K, D, S, R = self.K, self.dim, self.part, self.rows
             W = streams * D
             for lane, tap, _, _ in self.W.transfers():
                 self.W.fill(tap, lane=lane, managed=False)
             for c in range(n):
-                self.a.fill(TAP((K,), 0, [K], [1]), lane=c, managed=False)
-                self.hn.fill(TAP((1, W), c * S, [streams, S], [D, 1]), lane=c, managed=False)
-            drains = [self.out.drain(TAP((1, D), c * S, [S], [1]), lane=c, wait=True, managed=False)
+                for r in range(R):  # a row's object: its a, then its streams' parts of hn
+                    self.a.fill(TAP((R, self.arow), r * self.arow, [K], [1]), lane=c, managed=False)
+                    self.hn.fill(TAP((R, W), r * W + c * S, [streams, S], [D, 1]), lane=c, managed=False)
+            drains = [self.out.drain(TAP((R, D), c * S, [R, S], [D, 1]), lane=c, wait=True, managed=False)
                       for c in range(n)]
             for d in drains:
                 d.await_()
 
         def ops(self) -> int:
-            return 2 * streams * self.dim * self.K
+            return 2 * self.rows * streams * self.dim * self.K
 
         def reference(self, W, a, hn):
-            w = iron_q4.dequantize_fmt(W, streams * self.dim, self.K, "q8")
-            x = np.asarray(silu_ref(a), np.float64).reshape(-1)
-            u = bf16(w.astype(np.float64) @ x)[up_order(self.dim, streams, n).argsort()]
-            return mix_reference(u.reshape(1, -1), hn, streams)
+            w = iron_q4.dequantize_fmt(W, streams * self.dim, self.K, "q8").astype(np.float64)
+            out = []
+            for r in range(self.rows):
+                x = np.asarray(silu_ref(np.asarray(a).reshape(self.rows, -1)[r, : self.K]), np.float64)
+                u = bf16(w @ x)[up_order(self.dim, streams, n).argsort()]
+                out.append(mix_reference(u.reshape(1, -1), np.asarray(hn)[r : r + 1], streams))
+            return np.concatenate(out)
 
         def tolerance(self) -> Tolerance:
             return Tolerance.relative(0.05, 1e-2, note="the q8 GEMV's partial sums narrowed to bf16, then the mix")
@@ -328,8 +344,18 @@ def upmix(a, W, hn, streams: int = STREAMS):
     """A decode step's mix: mean_k sigmoid(up(silu(a))_k) hn_k, W the up projection's q8 blocks in
     up_order's rows (iron_q4.q_param of the permuted weight), a (1, K), hn (1, streams D): (1, D)."""
     D = hn.shape[-1] // streams
-    return upmix_operator(COLUMNS, streams).step(W.reshape(-1, upmix_block_bytes()), a.reshape(a.shape[-1]),
-                                                 hn.reshape(1, streams * D), K=a.shape[-1], dim=D)
+    R = hn.shape[0] if len(hn.shape) == 2 else 1
+    shaped = lambda x, shape: x if tuple(x.shape) == shape else x.reshape(*shape)  # noqa: E731
+    extra = {}
+    if isinstance(a, Within):  # the first K of wider rows
+        if a.offset:
+            raise ValueError("upmix: a at the start of its rows")
+        extra = dict(aw=a.rows.shape[-1])
+        K, a = a.width, a.rows
+    else:
+        K, a = a.shape[-1], shaped(a, (R, a.shape[-1]))
+    return upmix_operator(COLUMNS, streams).step(W.reshape(-1, upmix_block_bytes()), a,
+                                                 shaped(hn, (R, streams * D)), K=K, dim=D, rows=R, **extra)
 
 
 def upmix_block_bytes() -> int:
@@ -623,17 +649,21 @@ def inject_norm_operator(streams: int = STREAMS):
         dim: int = param(array=True)
         gates: int = param(array=True)
         eps: float = param(array=True)
+        rows: int = param(default=1, array=True)  # a few rows (a check of drafts): each in turn
+        gw: int = param(default=0, array=True)  # g's rows' width (0: gates), g at goff of each
+        goff: int = param(default=0, array=True)
         lanes: int = param(default=streams, init=False, array=True)
         wide: int = param(derive=lambda op: streams * op.dim, repr=False)
+        grow: int = param(derive=lambda op: op.gw or op.gates, repr=False)
         rgw: int = param(derive=lambda op: 2 * op.dim, repr=False)
         ogw: int = param(derive=lambda op: op.dim + op.gates, repr=False)
 
-        res = In(1, wide, obj_shape=(rgw,), per=(lanes,))
-        weight = In(wide, obj_shape=(rgw,), per=(lanes,))  # on res's channel, after it
-        o = In(1, dim, obj_shape=(ogw,), per=(lanes,))
-        g = In(1, gates, obj_shape=(ogw,), per=(lanes,))  # on o's channel, after it
-        h = Out(1, wide, obj_shape=(dim,), per=(lanes,))
-        hn = Out(1, wide, obj_shape=(dim,), per=(lanes,))
+        res = In(rows, wide, obj_shape=(rgw,), per=(lanes,))
+        weight = In(wide, obj_shape=(rgw,), per=(lanes,))  # on res's channel, after it (each row's)
+        o = In(rows, dim, obj_shape=(ogw,), per=(lanes,))
+        g = In(rows, grow, obj_shape=(ogw,), per=(lanes,))  # on o's channel, after it
+        h = Out(rows, wide, obj_shape=(dim,), per=(lanes,))
+        hn = Out(rows, wide, obj_shape=(dim,), per=(lanes,))
 
         def validate(self):
             if self.dim % 32 or self.gates % 16 or self.gates < streams:
@@ -652,13 +682,14 @@ def inject_norm_operator(streams: int = STREAMS):
                 rf, of = ObjectFifo(rg_t, depth=1), ObjectFifo(og_t, depth=1)
                 hf, nf = ObjectFifo(t, depth=1), ObjectFifo(t, depth=1)
 
-                def core(a, b, c, d, kk):
-                    x, y, z, w = a.acquire(1), b.acquire(1), c.acquire(1), d.acquire(1)
-                    kk(x, y, z, w)
-                    a.release(1)
-                    b.release(1)
-                    c.release(1)
-                    d.release(1)
+                def core(a, b, c, d, kk, R=self.rows):
+                    for _ in range(R):
+                        x, y, z, w = a.acquire(1), b.acquire(1), c.acquire(1), d.acquire(1)
+                        kk(x, y, z, w)
+                        a.release(1)
+                        b.release(1)
+                        c.release(1)
+                        d.release(1)
 
                 workers.append(Worker(core, [rf.cons(), of.cons(), hf.prod(), nf.prod(), kern]))
                 fs.append((rf, of, hf, nf))
@@ -671,17 +702,18 @@ def inject_norm_operator(streams: int = STREAMS):
             return Built(workers, [])
 
         def sequence(self, rt):
-            D, G = self.dim, self.gates
+            D, G, R = self.dim, self.gates, self.rows
             W = streams * D
             for k in range(streams):
-                self.res.fill(TAP((1, W), k * D, [D], [1]), lane=k, managed=False)
-                self.weight.fill(TAP((W,), k * D, [D], [1]), lane=k, managed=False)
-                self.o.fill(TAP((1, D), 0, [D], [1]), lane=k, managed=False)
-                self.g.fill(TAP((1, G), 0, [G], [1]), lane=k, managed=False)
+                for r in range(R):  # a row's object: its stream, then the weight
+                    self.res.fill(TAP((R, W), r * W + k * D, [D], [1]), lane=k, managed=False)
+                    self.weight.fill(TAP((W,), k * D, [D], [1]), lane=k, managed=False)
+                    self.o.fill(TAP((R, D), r * D, [D], [1]), lane=k, managed=False)
+                    self.g.fill(TAP((R, self.grow), r * self.grow + self.goff, [G], [1]), lane=k, managed=False)
             drains = []
             for k in range(streams):
-                drains.append(self.h.drain(TAP((1, W), k * D, [D], [1]), lane=k, wait=True, managed=False))
-                drains.append(self.hn.drain(TAP((1, W), k * D, [D], [1]), lane=k, wait=True, managed=False))
+                drains.append(self.h.drain(TAP((R, W), k * D, [R, D], [W, 1]), lane=k, wait=True, managed=False))
+                drains.append(self.hn.drain(TAP((R, W), k * D, [R, D], [W, 1]), lane=k, wait=True, managed=False))
             for d in drains:
                 d.await_()
 
@@ -689,7 +721,10 @@ def inject_norm_operator(streams: int = STREAMS):
             return 8 * streams * self.dim
 
         def reference(self, res, weight, o, g):
-            return inject_norm_reference(res, o, g, weight, self.eps, streams)
+            gs = np.asarray(g).reshape(self.rows, -1)[:, self.goff : self.goff + self.gates]
+            hs = [inject_norm_reference(np.asarray(res)[r : r + 1], np.asarray(o)[r : r + 1],
+                                        gs[r : r + 1], weight, self.eps, streams) for r in range(self.rows)]
+            return np.concatenate([a for a, _ in hs]), np.concatenate([b for _, b in hs])
 
         def tolerance(self) -> Tolerance:
             return Tolerance.relative(0.01, 1e-3, note="the weight in float32, h rounded once, its norm in float32")
@@ -697,12 +732,30 @@ def inject_norm_operator(streams: int = STREAMS):
     return HcInjectNorm
 
 
+class Within:
+    """Columns ``offset`` .. ``offset + width`` of each row of ``rows`` (a contiguous handle): an
+    operand an operator reads in place (HcUpMix's a, HcInjectNorm's g out of the gated residual's
+    one down GEMV of a check's rows), where a view would need a Copy."""
+
+    def __init__(self, rows, offset: int, width: int):
+        self.rows, self.offset, self.width = rows, offset, width
+        self.shape = (rows.shape[0], width)
+
+
 def inject_norm(res, o, g, weight, eps: float, streams: int = STREAMS):
     """A decode step's (1, streams D) streams res plus 2 sigmoid(g_k) o into each, and those streams
     normed times weight: (h, hn)."""
     D = o.shape[-1]
-    return inject_norm_operator(streams).step(res.reshape(1, streams * D), weight, o.reshape(1, D),
-                                              g.reshape(1, g.shape[-1]), dim=D, gates=g.shape[-1], eps=float(eps))
+    R = o.shape[0] if len(o.shape) == 2 else 1
+    shaped = lambda x, shape: x if tuple(x.shape) == shape else x.reshape(*shape)  # noqa: E731
+    extra = {}
+    if isinstance(g, Within):
+        extra = dict(gw=g.rows.shape[-1], goff=g.offset)
+        G, g = g.width, g.rows
+    else:
+        G, g = g.shape[-1], shaped(g, (R, g.shape[-1]))
+    return inject_norm_operator(streams).step(shaped(res, (R, streams * D)), weight, shaped(o, (R, D)),
+                                              g, dim=D, gates=G, eps=float(eps), rows=R, **extra)
 
 
 def sigmoid_silu_reference(z):
@@ -851,6 +904,10 @@ def mix(u, hn, streams: int = STREAMS, permuted: bool = False):
 def scale(o, g, streams: int = STREAMS, raw: bool = False):
     """``w_k o`` of each stream, (rows, D) and (rows, G) handles: (rows, streams D)."""
     R, D = o.shape
+    if isinstance(g, Within):  # a check's gates out of wider rows: copied (once or twice a model)
+        from iron.operators.copy import Copy
+
+        g = Copy.step(g.rows[:, g.offset : g.offset + g.width])
     return scale_operator(COLUMNS, streams, raw).step(o, g, dim=D, gates=g.shape[1])
 
 
@@ -921,14 +978,15 @@ def _check_upmix(args) -> int:
             return upmix(a, q, hn)
 
         def reference(self, a, hn):
-            return upmix_operator(COLUMNS, N)(K=K, dim=D).reference(np.asarray(q), a, hn)
+            return upmix_operator(COLUMNS, N)(K=K, dim=D, rows=R).reference(np.asarray(q), a, hn)
 
+    R = args.rows
     g = Graph()
-    cg = g.compile(a=(1, K), hn=(1, N * D))
+    cg = g.compile(a=(R, K), hn=(R, N * D))
     m = export_graph(cg, args.out, "upmix", dict(dim=D))
     print(cg.plan.report("upmix"))
-    write_check(g, m, args.out, dict(a=bf16(rng.standard_normal((1, K)) * 3),
-                                     hn=bf16(rng.standard_normal((1, N * D)) * 2)), None)
+    write_check(g, m, args.out, dict(a=bf16(rng.standard_normal((R, K)) * 3),
+                                     hn=bf16(rng.standard_normal((R, N * D)) * 2)), None)
     print(f"{args.out}: HcUpMix of {N} x {D}")
     return 0
 
@@ -943,6 +1001,7 @@ def main(argv=None) -> int:
     u = sub.add_parser("upmix", help="export a graph of one HcUpMix and its check")
     u.add_argument("out", type=Path)
     u.add_argument("--dim", type=int, default=2048)
+    u.add_argument("--rows", type=int, default=1)
     a = ap.parse_args(argv)
     return _check_upmix(a) if a.cmd == "upmix" else _check(a)
 

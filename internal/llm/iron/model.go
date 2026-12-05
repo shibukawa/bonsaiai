@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"time"
 
 	devenv "github.com/shibukawa/bonsaiai/internal/dev"
@@ -37,6 +36,7 @@ type Model struct {
 	prompt   *version
 	placed   *version  // a prompt chunk with the towers' soft tokens at their placeholders
 	verify   *version  // the check of drafts (verify.go), or nil
+	mtp      *version  // the multi-token prediction layer's drafts (mtp.go), or nil
 	vision   *version  // the vision tower, or nil
 	audio    *version  // the audio tower, or nil
 	kv       []kvCache // caches, found once
@@ -175,6 +175,8 @@ func (m *Model) load(ctx context.Context, dev *bonsaiai.Device) error {
 			m.placed = ver
 		case "verify":
 			m.verify = ver
+		case "mtp":
+			m.mtp = ver
 		case "vision":
 			m.vision = ver
 		case "audio":
@@ -476,7 +478,7 @@ func (m *Model) Close() error {
 }
 
 func (m *Model) versions() []*version {
-	return []*version{m.decode, m.prompt, m.placed, m.verify, m.vision, m.audio}
+	return []*version{m.decode, m.prompt, m.placed, m.verify, m.mtp, m.vision, m.audio}
 }
 
 func (m *Model) version(name string) *version {
@@ -489,6 +491,8 @@ func (m *Model) version(name string) *version {
 		return m.placed
 	case "verify":
 		return m.verify
+	case "mtp":
+		return m.mtp
 	case "vision":
 		return m.vision
 	case "audio":
@@ -529,7 +533,7 @@ func (m *Model) newRun(v *version, k int) (*bonsaiai.Run, error) {
 // which Step and Verify make again.
 func (m *Model) promptRun(v *version, k int) (*bonsaiai.Run, error) {
 	run, err := m.newRun(v, k)
-	if errors.Is(err, syscall.ENOSPC) && (m.decode.run != nil || m.verify != nil && m.verify.run != nil) {
+	if heapFull(err) && (m.decode.run != nil || m.verify != nil && m.verify.run != nil) {
 		m.dropDecode()
 		run, err = m.newRun(v, k)
 	}
@@ -788,8 +792,14 @@ func (m *Model) runCommands(ctx context.Context, v *version, values map[string]i
 	}
 	// BONSAIAI_DEV=iron.sync=1: each command waited for as with places, to measure what that costs
 	hosted := m.router != nil && v == m.decode
-	syncEach := routed != nil || hosted || devenv.On("iron.sync")
+	verifyHost := (v == m.verify || v == m.mtp) && len(v.m.Host) > 0 // moe_route_rows: reads the command before's output
+	syncEach := routed != nil || hosted || verifyHost || devenv.On("iron.sync")
 	for k, run := range v.runs {
+		if verifyHost {
+			if err = m.verifyHost(v, k, values); err != nil {
+				break
+			}
+		}
 		if hosted {
 			if l, ok := m.router.cmd[k]; ok {
 				if err = m.hostRoute(l, values); err != nil {
@@ -1365,6 +1375,9 @@ func (m *Model) stepBarrier(ctx context.Context) error {
 func (m *Model) dropDecode() {
 	if m.verify != nil {
 		m.verify.closeRuns()
+	}
+	if m.mtp != nil {
+		m.mtp.closeRuns()
 	}
 	if m.decode == nil {
 		return

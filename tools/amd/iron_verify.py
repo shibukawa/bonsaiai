@@ -21,7 +21,7 @@ from iron.operators.copy import Copy
 
 # The rows of the version checking drafts, set by install before a model is built (its modules
 # make the buffers the version needs).
-ROWS = {"rows": 0}
+ROWS = {"rows": 0, "mtp": False}  # mtp: a model's multi-token prediction layer as a version (iron_qwen4)
 # Rows up to which a call's rows run through the few-rows forms (iron_q4.ROWS_GEMV's).
 MAX_ROWS = 8
 
@@ -29,7 +29,7 @@ MAX_ROWS = 8
 def is_rows(x) -> bool:
     """Whether ``x`` is a few rows, all of them run (the version checking drafts'): neither one
     row (a decode step's) nor bounded per call (a prompt chunk's)."""
-    return len(x.shape) == 2 and 1 < x.shape[0] <= MAX_ROWS and x.valid.get(0) is None
+    return len(x.shape) == 2 and 1 < x.shape[0] <= MAX_ROWS and (getattr(x, "valid", None) or {}).get(0) is None
 
 
 def is_verify(model, call) -> bool:
@@ -139,6 +139,8 @@ def install(Model, rows: int) -> None:
     def forward(self, x, call):
         if not is_verify(self, call):
             return base_forward(self, x, call)
+        if hasattr(self, "verify_forward"):  # a model's own (Qwen4's streams: iron_qwen4)
+            return self.verify_forward(x, call, rows)
         call.embeddings = x
         for rope in (layer.rope for layer in self.layers):
             if rope is not None and rope not in call.ropes:

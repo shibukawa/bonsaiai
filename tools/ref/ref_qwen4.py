@@ -513,6 +513,31 @@ def synth(a) -> None:
             for s in range(a.shards):
                 n = per if s < a.shards - 1 else rows - per * (a.shards - 1)
                 tensors[f"{e}ple_embedding.ngram_embedding.shard_{s}.weight"] = (rng.standard_normal((n, hd_), np.float32)).astype(bfloat16)
+    if a.mtp:  # the multi-token prediction layer (mtp.): a full attention layer with its MoE
+        p = "mtp."
+        tensors[p + "pre_fc_norm_embedding.weight"] = vec(D)
+        tensors[p + "pre_fc_norm_hidden.weight"] = vec(N * D)
+        tensors[p + "fc_embedding.weight"] = lin(D, D)
+        tensors[p + "fc_hidden.weight"] = lin(D, D)
+        hyper(p + "hyper_connection_mixer.", False)
+        q = p + "layers.0."
+        hyper(q + "attn_hyper_connection.", True)
+        hyper(q + "mlp_hyper_connection.", True)
+        a_ = q + "self_attn."
+        tensors[a_ + "q_proj.weight"] = lin(2 * H * hd, D)
+        tensors[a_ + "k_proj.weight"] = lin(G * hd, D)
+        tensors[a_ + "v_proj.weight"] = lin(G * hd, D)
+        tensors[a_ + "o_proj.weight"] = lin(D, H * hd)
+        tensors[a_ + "q_norm.weight"] = vec(hd)
+        tensors[a_ + "k_norm.weight"] = vec(hd)
+        m = q + "mlp."
+        tensors[m + "gate.weight"] = lin(E, D, 4.0)
+        tensors[m + "experts.gate_up_proj"] = (rng.standard_normal((E, 2 * I, D), np.float32) / math.sqrt(D)).astype(bfloat16)
+        tensors[m + "experts.down_proj"] = (rng.standard_normal((E, D, I), np.float32) / math.sqrt(I)).astype(bfloat16)
+        tensors[m + "shared_expert.gate_proj.weight"] = lin(S, D)
+        tensors[m + "shared_expert.up_proj.weight"] = lin(S, D)
+        tensors[m + "shared_expert.down_proj.weight"] = lin(D, S)
+        tensors[m + "shared_expert_gate.weight"] = lin(1, D)
     # one file a layer's names, as a sharded release
     files, weight_map = {}, {}
     for name, arr in tensors.items():
@@ -554,6 +579,7 @@ def main():
     s.add_argument("--ngram-base", type=int, default=1000)
     s.add_argument("--shards", type=int, default=4)
     s.add_argument("--seed", type=int, default=0)
+    s.add_argument("--mtp", action="store_true", help="with the multi-token prediction layer (mtp.)")
     c = sub.add_parser("check")
     c.add_argument("checkpoint")
     c.add_argument("export")

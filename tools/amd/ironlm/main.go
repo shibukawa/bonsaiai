@@ -103,6 +103,7 @@ func main() {
 	record := flag.String("record", "", "write a check (check.json and the logits) into this directory from this export's own logits: a prompt of -record-tokens tokens of -text (tokenized with -tokenizer), then -record-calls greedy steps; another export's run on it compares the two")
 	text := flag.String("text", "", "the text file -record reads its prompt from")
 	recordTokens := flag.Int("record-tokens", 2600, "the prompt's tokens for -record")
+	mtpDir := flag.String("mtp", "", "a prompt of -record-tokens tokens of -text, its next token, then the MTP layer on it: its row 0's logits and the ids into this directory (mtp.json), for tools/ref/ref_qwen4_mtp.py check-device")
 	recordCalls := flag.Int("record-calls", 4, "the calls -record writes: the prompt's, then greedy decode steps")
 	flag.Parse()
 	dir := flag.Arg(0)
@@ -133,6 +134,10 @@ func main() {
 	}
 	if *depth {
 		benchDepth(ctx, m)
+		return
+	}
+	if *mtpDir != "" {
+		mtpCheck(ctx, m, *mtpDir, *text, *tokPath, *recordTokens)
 		return
 	}
 	if *record != "" {
@@ -590,6 +595,60 @@ func recordCheck(ctx context.Context, m *iron.Model, dir, textPath, tokPath stri
 		log.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "check.json"), append(j, '\n'), 0o644); err != nil {
+		log.Fatal(err)
+	}
+}
+
+// mtpCheck runs a prompt of n tokens of textPath, picks its next token, and runs the MTP layer on
+// it from its own position 0 (its cache empty: row 0 attends to itself alone), writing row 0's
+// logits and the ids into dir.
+func mtpCheck(ctx context.Context, m *iron.Model, dir, textPath, tokPath string, n int) {
+	tok, err := tokenizer.Load(tokPath)
+	if err != nil {
+		log.Fatal(err)
+	}
+	b, err := os.ReadFile(textPath)
+	if err != nil {
+		log.Fatal(err)
+	}
+	var ids []int32
+	for len(ids) < n {
+		ids = append(ids, tok.Encode(string(b))...)
+	}
+	ids = ids[:n]
+	logits, err := m.Prompt(ctx, ids, 0)
+	if err != nil {
+		log.Fatal(err)
+	}
+	next := argmax(logits)
+	R := m.MTPRows()
+	in := make([]int32, R)
+	for i := range in {
+		in[i] = next
+	}
+	t := time.Now()
+	rows, err := m.MTP(ctx, in, 0)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Printf("mtp: %.1f ms, next %d, draft %d\n", time.Since(t).Seconds()*1000, next, argmax(rows[0]))
+	t = time.Now()
+	if _, err := m.MTP(ctx, in, 0); err != nil {
+		log.Fatal(err)
+	}
+	fmt.Printf("mtp again: %.1f ms\n", time.Since(t).Seconds()*1000)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		log.Fatal(err)
+	}
+	out := make([]byte, 4*len(rows[0]))
+	for i, v := range rows[0] {
+		binary.LittleEndian.PutUint32(out[4*i:], math.Float32bits(v))
+	}
+	if err := os.WriteFile(filepath.Join(dir, "mtp_0.bin"), out, 0o644); err != nil {
+		log.Fatal(err)
+	}
+	j, _ := json.Marshal(map[string]any{"prompt": ids, "next": next, "logits": "mtp_0.bin"})
+	if err := os.WriteFile(filepath.Join(dir, "mtp.json"), append(j, '\n'), 0o644); err != nil {
 		log.Fatal(err)
 	}
 }
