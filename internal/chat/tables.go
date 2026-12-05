@@ -169,6 +169,12 @@ type Program struct {
 	// OpenVINO IR for Intel's NPU, which takes a lookup table format as its integer one
 	// (llm.IntelFormat).
 	Backend string
+	// Record are the values a Core AI export of the program records in its build beyond the
+	// recipe's (llm.AddBuild: what the code chose), and Slot its slot (llm.Build.Slot; "" for the
+	// one its kind's slots give its name): written when it is converted here. For ConvertShared,
+	// the first program's.
+	Record map[string]any
+	Slot   string
 	// Tokenizer is the model's tokenizer, given for a language model's programs: the Hexagon NPU's
 	// in int8 measure their activations' ranges by it as the chat models' (backendHook.converted)
 	Tokenizer string
@@ -182,7 +188,7 @@ func ConvertProgram(ctx context.Context, config, weights, out string, p Program,
 	if p.Backend == llm.BackendIntel && format != "" {
 		format = llm.IntelFormat(format)
 	}
-	return convert(ctx, config, weights, out, program{backend: p.Backend, arch: p.Arch, format: format, quant: p.Quant, recipeFor: p.FormatFor, params: p.Params, seq: p.Seq, cache: p.Cache, tokenizer: p.Tokenizer}, log)
+	return convert(ctx, config, weights, out, program{backend: p.Backend, arch: p.Arch, format: format, quant: p.Quant, recipeFor: p.FormatFor, params: p.Params, seq: p.Seq, cache: p.Cache, record: p.Record, slot: p.Slot, tokenizer: p.Tokenizer}, log)
 }
 
 // ConvertShared converts programs of one model for Core AI together (ps differ only in their
@@ -193,7 +199,7 @@ func ConvertProgram(ctx context.Context, config, weights, out string, p Program,
 func ConvertShared(ctx context.Context, config, weights, base string, names []string, ps []Program, log io.Writer) ([]string, error) {
 	var progs []program
 	for _, p := range ps {
-		progs = append(progs, program{backend: llm.BackendCoreAI, arch: p.Arch, format: p.Format, params: p.Params, seq: p.Seq, cache: p.Cache})
+		progs = append(progs, program{backend: llm.BackendCoreAI, arch: p.Arch, format: p.Format, quant: p.Quant, recipeFor: p.FormatFor, params: p.Params, seq: p.Seq, cache: p.Cache, record: p.Record, slot: p.Slot})
 	}
 	return convertShared(ctx, config, weights, base, names, progs, log)
 }
@@ -226,7 +232,23 @@ func converted(ctx context.Context, out string) bool {
 			return true
 		}
 	}
-	if filepath.Ext(out) != ".coreai" || llm.SharedExports == nil || !llm.SharedExports.Fetch(ctx, out) {
+	if filepath.Ext(out) != ".coreai" || llm.SharedExports == nil {
+		if stale {
+			os.Remove(done)
+		}
+		return false
+	}
+	// one fetch of it at a time (llm.LockFetch): two into the same NAME.part left an export of
+	// part of its files with its mark (plamo-3-translate-0.8b, 2026-12-04)
+	unlock, err := llm.LockFetch(ctx, out)
+	if err != nil {
+		return false
+	}
+	defer unlock()
+	if exists(done) && !staleExport(out) {
+		return true // fetched by the one waited for
+	}
+	if !llm.SharedExports.Fetch(ctx, out) {
 		if stale {
 			os.Remove(done)
 		}

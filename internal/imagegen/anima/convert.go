@@ -27,6 +27,10 @@ type ConvertOptions struct {
 	// Dit is the diffusion model's file in diffusion_models/: models.yaml's file of the model
 	// (Anima-Turbo's anima-turbo-v1.2.safetensors). Asked for: the code names no checkpoint.
 	Dit string
+	// Repo and Diffusers are the repositories of the split files and of the Diffusers version
+	// (models.yaml's from and with.diffusers: chat.Model.Source and With["diffusers"]), which
+	// Prepare downloads from (Files).
+	Repo, Diffusers string
 	// TextFormat and DitFormat are the weight formats of the text encoder and the DiT, as
 	// bonsaiai-dev convert's -format: fp16, lut4/6/8 (Core ML), int8, int4... (Intel). The VAE's are fp16.
 	TextFormat, DitFormat string
@@ -75,8 +79,8 @@ func (o ConvertOptions) sizes() [][2]int {
 func SizeFunction(w, h int) string { return fmt.Sprintf("s%dx%d", w, h) }
 
 // Checkpoint is where Convert reads Anima from: Models holds diffusion_models/ and
-// text_encoders/ (split_files/ of RepoSplit), Diffusers vae/, tokenizer/ and t5_tokenizer/ (of
-// RepoDiffusers).
+// text_encoders/ (split_files/ of the model's repository), Diffusers vae/, tokenizer/ and
+// t5_tokenizer/ (of its with.diffusers).
 type Checkpoint struct{ Models, Diffusers string }
 
 // LayoutCheckpoint is the Checkpoint of a folder in the layout of tools/amd/iron_anima.py:
@@ -86,9 +90,10 @@ func LayoutCheckpoint(root string) Checkpoint {
 }
 
 // RepoCheckpoint is the Checkpoint of the repositories' files here (chat.RepoDir), which
-// Prepare downloads.
-func RepoCheckpoint() Checkpoint {
-	return Checkpoint{Models: filepath.Join(chat.RepoDir(RepoSplit), "split_files"), Diffusers: chat.RepoDir(RepoDiffusers)}
+// Prepare downloads: the split files of repo (models.yaml's from) and the Diffusers version
+// diffusers (with.diffusers).
+func RepoCheckpoint(repo, diffusers string) Checkpoint {
+	return Checkpoint{Models: filepath.Join(chat.RepoDir(repo), "split_files"), Diffusers: chat.RepoDir(diffusers)}
 }
 
 // Convert writes an export of Anima from ck into out: the programs, the tokenizers, the

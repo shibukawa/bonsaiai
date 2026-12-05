@@ -67,6 +67,7 @@ func (t *table) recipes() (*recipe.File, error) {
 		return nil, err
 	}
 	f := builtin.Over(&recipe.File{})
+	f.Apple.Chips = t.chips // the definitions' (models.yaml chips, the user's over the built-in)
 	for _, l := range t.recipeLayers {
 		f = f.Over(l)
 	}

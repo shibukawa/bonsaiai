@@ -17,7 +17,11 @@ import (
 // spectrograms) and the decoding of the logits on the host, the CNN on the NPU or the CPU.
 func preparePitch(e airole.PrepareEnv) (airole.Files, error) {
 	return convertedPrepare(e, func(backend string) (string, string, error) {
-		return pitch.Prepare(e.Ctx, pitch.Setup{Dir: e.Dir, Repo: e.Model.Source(), Backend: backend, Log: e.Log})
+		s, err := pitch.Of(e.Model, e.Dir, backend, e.Log)
+		if err != nil {
+			return "", "", err
+		}
+		return pitch.Prepare(e.Ctx, s)
 	})
 }
 

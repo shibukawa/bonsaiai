@@ -57,10 +57,10 @@ func textDir(dir, kind string, s Size) string {
 func openAMDText(ctx context.Context, amd *bonsaiai.Device, c Config, dir string) (*amdText, error) {
 	t := &amdText{relK: map[string][][]float32{}, relV: map[string][][]float32{}}
 	var err error
-	if t.dpRows, err = table(filepath.Join(c.Dir, "onnx", Graphs.Duration), dpTable, dpWidth); err != nil {
+	if t.dpRows, err = amdTable(dir, filepath.Join(c.Dir, "onnx", Graphs.Duration), dpTable, dpWidth); err != nil {
 		return nil, err
 	}
-	if t.encRows, err = table(filepath.Join(c.Dir, "onnx", Graphs.Encoder), encTable, TextDim); err != nil {
+	if t.encRows, err = amdTable(dir, filepath.Join(c.Dir, "onnx", Graphs.Encoder), encTable, TextDim); err != nil {
 		return nil, err
 	}
 	f, err := safetensors.Open(filepath.Join(dir, "host.safetensors"))

@@ -31,6 +31,12 @@ func AMDNamed(ctx context.Context, m Model, names []string, have func(dir string
 			return d
 		}
 	}
+	// the one models.yaml pins, by its name and pin: no recipe read
+	for _, n := range names {
+		if d, err := AMDPinned(ctx, m, n, have, log); d != "" && err == nil {
+			return d
+		}
+	}
 	for _, n := range names {
 		out := filepath.Join(AMDRoot(), n)
 		if fetchImported(ctx, m, out, log) && have(out) {
@@ -69,6 +75,10 @@ func fetchImported(ctx context.Context, m Model, out string, log io.Writer) bool
 // left as it is). Only exports in AMDRoot: ~/models is read, not written (bonsaiai-dev sources import
 // puts one from there).
 func ShareMadeByHand(m Model, dir string, log io.Writer) {
+	// fetched or made by a first run (entry.json), or nowhere to put it: no recipe to read for its key
+	if _, err := os.Stat(filepath.Join(dir, shared.EntryFile)); err == nil || len(shared.Writebacks()) == 0 {
+		return
+	}
 	name := filepath.Base(dir)
 	ShareMadeHere(m, dir, ImportKind, ImportedRecipe(m, cache.AMDTarget, name), log)
 }

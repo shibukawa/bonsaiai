@@ -46,6 +46,10 @@ type cnn[T io.Closer] struct {
 	// file it is converted from: what parts tells before a prepare (airole.Role.Parts)
 	program func(ctx context.Context, m, base chat.Model, backend string) (string, error)
 	files   func(m chat.Model) []chat.File
+	// npuWhole says an export of AMD's NPU at dir holds what openNPU reads besides its graph (the
+	// heads' names and scales, the host's part of the graph): it runs without the ONNX file, which
+	// is then neither downloaded nor named (nil: every export needs it)
+	npuWhole func(dir string) bool
 }
 
 // fetchInputs downloads the ONNX file the conversion reads (airole.Role.FetchInputs).
@@ -63,6 +67,10 @@ func (c cnn[T]) prepare(e airole.PrepareEnv) (f airole.Files, err error) {
 	}
 	// the export of AMD's NPU is the one of the model the app's was made from
 	if dir := imagedev.AMDCNNExport(e.Ctx, e.Base, flag, interp, logf(e.Log), e.Log, c.version, fetch, export); dir != "" {
+		if c.npuWhole != nil && c.npuWhole(dir) {
+			f.Set("export", dir) // the export alone: no ONNX file (the original's) downloaded
+			return f, nil
+		}
 		model, err := fetch()
 		if err != nil {
 			return f, err

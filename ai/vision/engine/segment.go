@@ -65,14 +65,32 @@ func prepareSegment(e airole.PrepareEnv) (f airole.Files, err error) {
 	have := func(dir string) error { _, err := os.Stat(filepath.Join(dir, "model.json")); return err }
 	export := imagedev.AMDFirstRunExport(e.Ctx, e.Base, flag, false, logf(e.Log), e.Log, have, "iron_efficientsam.py", segment.ExportVersion, fetchEnc,
 		func(python []string, model, dir string) error {
-			return segment.ExportNPU(e.Ctx, python, e.Base.Name, model, dir, e.Log)
+			_, dec, err := segment.Fetch(e.Ctx, s)
+			if err != nil {
+				return err
+			}
+			return segment.ExportNPU(e.Ctx, python, e.Base.Name, model, dec, dir, e.Log)
 		})
+	if export != "" && segment.NPUWhole(export) {
+		// the export holds the decoder: no ONNX file (the original's) downloaded
+		f.Set("export", export)
+		return f, nil
+	}
 	if export == "" && !imagedev.ProgramDevice(m, e.NPU.Vendor, flag) {
 		// the CPU: the encoder's Core ML package with the decoder's part file made before
 		// (bonsaiai-dev models package MODEL/coreml), here or in the shared layers, on bonsaiai's own
 		// executor even where ONNX Runtime is, and no ONNX file downloaded
 		if program, err := segment.PrepareCPU(llm.WithFetchOnly(e.Ctx), s, chat.ModelDir(e.Base)); err == nil {
 			f.Set("cpu-program", program)
+			return f, nil
+		}
+	}
+	if export == "" && imagedev.ProgramDevice(m, e.NPU.Vendor, flag) && llm.HoldsParts(e.NPU.Format) {
+		// the Neural Engine: the encoder's Core AI program with the decoder's part file, here or
+		// in the shared layers (or converted on a builder): no ONNX file downloaded. One of
+		// before the part file runs with the ONNX files, as below
+		if program, err := segment.PrepareProgram(e.Ctx, s, chat.ModelDir(e.Base), e.NPU.Format); err == nil {
+			f.Set("npu-program", program)
 			return f, nil
 		}
 	}
@@ -112,6 +130,11 @@ func loadSegment(ctx context.Context, f airole.Files, e airole.LoadEnv) (io.Clos
 		device = "cpu"
 		milcpu.Threads = threads(e.Def)
 		sm, err = segment.OpenCPUProgram(ctx, f.Path("cpu-program"))
+	case f.Path("npu-program") != "":
+		if dev, _, err = imagedev.Open(ctx, e.NPU.Device, e.Cache, bonsaiai.WithPlacement(bonsaiai.PlacementStrict)); err != nil {
+			return nil, err
+		}
+		sm, err = segment.OpenProgramPart(ctx, dev, f.Path("npu-program"))
 	case f.Path("export") != "":
 		if dev, err = bonsaiai.Open(ctx, bonsaiai.WithVendor(bonsaiai.VendorAMD)); err != nil {
 			return nil, err

@@ -71,21 +71,32 @@ type Setup struct {
 
 // Prepare converts the program unless it is here or in the shared layers, downloading the ONNX
 // export into s.Dir for it unless it is there. It returns the model's and the program's paths:
-// the model's is "" when a Core ML package with its host's part (HostPart) was here or fetched,
-// which Open runs without the ONNX file.
+// the model's is "" when a program with its host's part (HostPart: a Core ML package, a Core AI
+// program) was here or fetched, which Open runs without the ONNX file.
 func Prepare(ctx context.Context, s Setup) (model, program string, err error) {
 	log := cmp.Or[io.Writer](s.Log, io.Discard)
 	// Core AI: NAME.coreai/model.aimodel; Core ML and Intel: NAME.mlpackage, NAME.xml
-	format, err := chat.ConvertFormat(ctx, filepath.Join(s.Dir, Arch), s.Backend, "fp16")
+	name, format, err := ProgramStem(ctx, s.Dir, s.Backend)
 	if err != nil {
 		return "", "", err
 	}
-	name := fmt.Sprintf("%s-r%d-%s-%d", Arch, Revision, format, Size)
 	program, done, export := llm.ProgramPath(s.Dir, name, s.Backend)
 	llm.DropStaleCoreML(program, done, HostPart(program))
 	ready := llm.ProgramReady(ctx, s.Dir, name, done, export)
 	if ready && hasHostPart(program) {
 		return "", program, nil
+	}
+	if !ready && format == "" {
+		// a slot pinned to an export not here (fetched above when a source has it): converted
+		// here, as a build names it
+		if format, err = buildFormat(ctx, s.Dir, s.Backend); err != nil {
+			return "", "", err
+		}
+		name = programName(format)
+		program, done, export = llm.ProgramPath(s.Dir, name, s.Backend)
+		if ready = llm.ProgramReady(ctx, s.Dir, name, done, export); ready && hasHostPart(program) {
+			return "", program, nil
+		}
 	}
 	if !ready {
 		if err := llm.MayConvert(ctx, program); err != nil {
@@ -116,9 +127,10 @@ func Prepare(ctx context.Context, s Setup) (model, program string, err error) {
 		bar.Done("failed")
 		return "", "", err
 	}
-	if s.Backend == llm.BackendCoreML {
-		// what the host's part reads, beside the program in its package: the CPU's program goes
-		// in the sources with it, and a machine that takes it needs no ONNX file
+	if llm.HoldsParts(s.Backend) {
+		// what the host's part reads, beside the program in its package (Core ML's) or its folder
+		// (Core AI's): the program goes in the sources with it, and a machine that takes it needs
+		// no ONNX file
 		part, err := p.ProgramPart(append(slices.Clone(p.Outputs), slices.Sorted(maps.Keys(p.Folded()))...), outputs, nil)
 		if err == nil {
 			err = onnx.WritePart(HostPart(program), part)
@@ -128,13 +140,61 @@ func Prepare(ctx context.Context, s Setup) (model, program string, err error) {
 			return "", "", fmt.Errorf("pose: %w", err)
 		}
 	}
+	if s.Backend == llm.BackendCoreAI {
+		if err := llm.AddBuild(export, func(b *llm.Build) { b.Slot = Slot(); b.SetConvert("format", format) }); err != nil {
+			bar.Done("failed")
+			return "", "", err
+		}
+	}
 	bar.Done(console.Duration(bar.Elapsed()))
 	return model, program, llm.FinishProgram(ctx, s.Dir, name, done, export)
 }
 
-// HostPart is the part file (onnx.PartExt) in a Core ML package of Prepare (program): the graph
-// from the program's outputs to the people, the values the program folds and its layout of the
-// outputs, which Open runs the host's part from in place of the ONNX file.
+// Slot is the slot of the Core AI export of the program (chat.Slots): its image's size.
+func Slot() string { return fmt.Sprintf("%dx%d", Size, Size) }
+
+// programName is the program in format (llm.ProgramPath's NAME), as a build names it.
+func programName(format string) string {
+	return fmt.Sprintf("%s-r%d-%s-%d", Arch, Revision, format, Size)
+}
+
+// buildFormat is the format a build converts the program in dir to for backend: the recipe's.
+func buildFormat(ctx context.Context, dir, backend string) (string, error) {
+	return chat.ConvertFormat(ctx, filepath.Join(dir, Arch), backend, "fp16")
+}
+
+// ProgramStem is the name (llm.ProgramPath's NAME) of the program for backend in dir, and its
+// format: on Core AI the export models.yaml pins for its Slot (chat.CoreAIStem; format "", the
+// export's own), else as a build names it, of the recipe's format.
+func ProgramStem(ctx context.Context, dir, backend string) (name, format string, err error) {
+	build := func() (string, error) {
+		if format, err = buildFormat(ctx, dir, backend); err != nil {
+			return "", err
+		}
+		return programName(format), nil
+	}
+	if backend != llm.BackendCoreAI {
+		name, err = build()
+		return name, format, err
+	}
+	name, err = chat.CoreAIStem(ctx, filepath.Join(dir, Arch), Slot(), build)
+	return name, format, err
+}
+
+func init() {
+	// the Core AI export of RTMO by slot: its one program, as a build names it
+	chat.RegisterSlots(chat.KindPose, func(ctx context.Context, m chat.Model, chip string) (map[string]string, error) {
+		format, err := chat.ConvertFormat(chat.WithModel(ctx, m), "", llm.BackendCoreAI, "fp16")
+		if err != nil {
+			return nil, err
+		}
+		return map[string]string{Slot(): programName(format) + ".coreai"}, nil
+	})
+}
+
+// HostPart is the part file (onnx.PartExt) in a program of Prepare (a Core ML package, a Core AI
+// program): the graph from the program's outputs to the people, the values the program folds and
+// its layout of the outputs, which Open runs the host's part from in place of the ONNX file.
 func HostPart(program string) string { return filepath.Join(program, "host"+onnx.PartExt) }
 
 func hasHostPart(program string) bool {
@@ -195,8 +255,22 @@ type Estimator struct {
 }
 
 // ExportVersion is the version of ExportNPU's exports (a key of the shared layers: chat.PinnedRecipe),
-// bumped by hand when what it passes iron_onnxcnn.py (its recipe's options, the outputs) changes.
-const ExportVersion = 1
+// bumped by hand when what it passes iron_onnxcnn.py (its recipe's options, the outputs) or writes
+// beside its export changes. 2: the host's part of the graph in the export (NPUHostPart), so that a
+// run reads no ONNX file (2026-12-04).
+const ExportVersion = 2
+
+// NPUHostPart is the part file (onnx.PartExt) in an export of ExportNPU (dir): the part of the
+// graph the host evaluates from the head's convolutions the NPU gives to the people, mapped by
+// OpenNPU in place of the ONNX file.
+func NPUHostPart(dir string) string { return filepath.Join(dir, "host"+onnx.PartExt) }
+
+// NPUWhole reports whether the export at dir holds the host's part of the graph (NPUHostPart): it
+// runs without the ONNX file.
+func NPUWhole(dir string) bool {
+	_, err := os.Stat(NPUHostPart(dir))
+	return err == nil
+}
 
 // ExportNPU makes the export of tools/amd/iron_onnxcnn.py of the ONNX file model in out with
 // IRON's python (chat.IRONPython): the network from the image to the head's convolutions
@@ -207,16 +281,20 @@ func ExportNPU(ctx context.Context, python []string, name, model, out string, lo
 	if err != nil {
 		return err
 	}
-	return ironcnn.Make(ctx, python, name, model, out, Size, ironcnn.LastConvs(g), log)
+	convs := ironcnn.LastConvs(g)
+	if err := ironcnn.Make(ctx, python, name, model, out, Size, convs, log); err != nil {
+		return err
+	}
+	// what the host evaluates after the NPU, from the head's convolutions to the people
+	if err := onnx.WritePart(NPUHostPart(out), onnx.Part{Graph: g.Subgraph(convs, outputs)}); err != nil {
+		return fmt.Errorf("pose: %w", err)
+	}
+	return nil
 }
 
 // OpenNPU loads an export of ExportNPU (dir) onto dev, and the ONNX file model for the host's
 // part: from the head's convolutions to the people.
 func OpenNPU(ctx context.Context, dev *bonsaiai.Device, dir, model string) (*Estimator, error) {
-	g, err := onnx.LoadLazy(model)
-	if err != nil {
-		return nil, err
-	}
 	x, err := ironcnn.Read(dir)
 	if err != nil {
 		return nil, err
@@ -224,7 +302,23 @@ func OpenNPU(ctx context.Context, dev *bonsaiai.Device, dir, model string) (*Est
 	if x.Width != Size || x.Height != Size {
 		return nil, fmt.Errorf("pose: %s is for %dx%d, not %dx%d", dir, x.Width, x.Height, Size, Size)
 	}
-	want := ironcnn.LastConvs(g)
+	// the host's part from the export (mapped), else from the ONNX file (an export of before it)
+	var g *onnx.Graph
+	var want []string
+	if part, perr := onnx.ReadPart(NPUHostPart(dir)); perr == nil && part.Graph != nil {
+		g = part.Graph
+		for _, in := range g.Inputs {
+			want = append(want, in.Name)
+		}
+	} else {
+		if model == "" {
+			return nil, fmt.Errorf("pose: %s has no host's part (%v), and no ONNX file is given", dir, perr)
+		}
+		if g, err = onnx.LoadLazy(model); err != nil {
+			return nil, err
+		}
+		want = ironcnn.LastConvs(g)
+	}
 	if len(want) != len(x.Outputs) {
 		return nil, fmt.Errorf("pose: %s gives %d values, not the %d of RTMO's head", dir, len(x.Outputs), len(want))
 	}

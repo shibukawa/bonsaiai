@@ -74,6 +74,13 @@ func readHeads(dir, model string) ([]string, []float64, error) {
 	return NPUOutputs(g)
 }
 
+// NPUWhole reports whether the export at dir holds its heads' names and scales (heads.json), which
+// OpenNPU reads from the ONNX file otherwise: it runs without the ONNX file.
+func NPUWhole(dir string) bool {
+	_, err := os.Stat(filepath.Join(dir, headsFile))
+	return err == nil
+}
+
 // ExportVersion is the version of ExportNPU's exports (a key of the shared layers: chat.PinnedRecipe),
 // bumped by hand when what it passes iron_onnxcnn.py or writes beside its export changes.
 const ExportVersion = 1

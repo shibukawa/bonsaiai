@@ -54,8 +54,8 @@ func main() {
 		if !ok {
 			log.Fatal("FLUX.2-klein-4B is not in models.yaml")
 		}
-		spec := m.NPU["apple"]
-		o := flux2klein.ConvertOptions{Width: w, Height: h, TextFormat: spec.Text, DitFormat: spec.Dit}
+		// the formats: the recipe's (flux2klein.FromRecipe)
+		o := flux2klein.ConvertOptions{Width: w, Height: h}
 		ctx := chat.WithModel(context.Background(), m)
 		dir, err := flux2klein.Prepare(ctx, flux2klein.Setup{Dir: filepath.Join(chat.ModelsDir(), "FLUX.2-klein"), Repo: m.Repo,
 			Name: m.Name, ConvertOptions: o, Log: console.Log(os.Stderr)})

@@ -159,10 +159,16 @@ func HubPin(pins map[string]string, target, arch string) string {
 		}
 		return pins["apple"]
 	case target == "any":
+		// the entries every machine reads beside its conversions at the commit of those, else at
+		// the repository's any (a model that runs on the CPU alone: a static embedding's)
+		c := pins["amd-xdna2"]
 		if arch != "" || runtime.GOOS == "darwin" {
-			return apple()
+			c = apple()
 		}
-		return pins["amd-xdna2"]
+		if c == "" {
+			c = pins["any"]
+		}
+		return c
 	}
 	return pins[target]
 }

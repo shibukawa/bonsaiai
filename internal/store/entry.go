@@ -61,6 +61,10 @@ type Entry struct {
 	// entry of the same key and holdings whose revision is another, but not with one that holds
 	// less.
 	Revision string `json:"revision,omitempty"`
+	// Slot is what the export is for among its model's (its build record's slot,
+	// llm.Build.Slot), recorded only (not in the key): what bonsaiai-dev models pin keys its pin
+	// by, without fetching the export.
+	Slot string `json:"slot,omitempty"`
 	// MadeBy is the tools and the machine that made it, recorded only (not in the key).
 	MadeBy map[string]string `json:"made_by,omitempty"`
 	Made   time.Time         `json:"made"`

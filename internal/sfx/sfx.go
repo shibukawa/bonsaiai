@@ -30,7 +30,6 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/llm/iron"
 	"github.com/shibukawa/bonsaiai/internal/llm/qwen3"
 	"github.com/shibukawa/bonsaiai/internal/llm/runner"
-	"github.com/shibukawa/bonsaiai/internal/recipe"
 	"github.com/shibukawa/bonsaiai/internal/tokenizer"
 )
 
@@ -87,9 +86,38 @@ const (
 	DefaultShift = 5.0
 	// MaxSeconds is the longest sound (max_inference_seconds).
 	MaxSeconds = 30
-	// DitGroup is the DiT's blocks a program holds.
-	DitGroup = 5
+	// DefaultDitGroup is the DiT's blocks a program holds for a model of no recipe
+	// (model-recipes.yaml apple.convert or intel.convert dit_group); an export for AMD's NPU
+	// says its own (model.json group: AMDPaths).
+	DefaultDitGroup = 5
 )
+
+// ExportFormats are the text encoder's and the DiT's weight formats of s's programs: the
+// definitions' settings (TextFormat, DitFormat), else the recipe's (apple.convert or
+// intel.convert text_format, dit_format), else Formats' by the machine's memory for a model of
+// no recipe; Intel's as llm.IntelFormat takes them. Prepare converts with them, and a plan of
+// the parts names its exports by them.
+func ExportFormats(s Setup) (text, dit string) {
+	text, dit = Formats(cmp.Or(s.Machine, chat.MachineMemory()))
+	text = cmp.Or(s.TextFormat, chat.RecipeValue(s.Model, s.Repo, s.Backend, "text_format"), text)
+	dit = cmp.Or(s.DitFormat, chat.RecipeValue(s.Model, s.Repo, s.Backend, "dit_format"), dit)
+	// a graph NPU (Intel's, the Hexagon NPU) runs no lookup tables (llm.GraphFormat)
+	text, dit = llm.GraphFormat(s.Backend, text), llm.GraphFormat(s.Backend, dit)
+	return text, dit
+}
+
+// ditGroup is the DiT's blocks a program of s's holds: the recipe's dit_group, else
+// DefaultDitGroup.
+func ditGroup(s Setup) (int, error) {
+	n := chat.RecipeInt(s.Model, s.Repo, s.Backend, "dit_group", 0)
+	if n <= 0 {
+		return DefaultDitGroup, nil
+	}
+	if DitLayers%n != 0 {
+		return 0, fmt.Errorf("sfx: the recipe's dit_group %d does not divide the DiT's %d blocks", n, DitLayers)
+	}
+	return n, nil
+}
 
 // Formats are the text encoder's and the DiT's weight formats for a machine of memory GB: the
 // DiT in lut8 (2.7 % off the reference's velocity against fp16's 2.1 %, 1.3 s a call against
@@ -130,7 +158,8 @@ type Paths struct {
 	Dir     string   // the repository's files (chat.RepoDir)
 	Text    []string // the text encoder's parts
 	Context string
-	Blocks  []string // the DiT's groups, DitGroup blocks each
+	Blocks  []string // the DiT's groups, Group blocks each
+	Group   int      // the DiT's blocks a program holds
 	Stages  []string // the decoder's stages
 	TextCfg *qwen3.Config
 	Tables  string // TablesFile
@@ -151,15 +180,29 @@ func (p Paths) at(f string) string { return filepath.Join(p.Dir, filepath.FromSl
 // Prepare downloads the files unless they are there and converts the programs unless they are.
 func Prepare(ctx context.Context, s Setup) (Paths, error) {
 	log := cmp.Or[io.Writer](s.Log, io.Discard)
-	// the formats: the definitions' settings, else the recipe's (apple.convert or intel.convert
-	// text_format, dit_format), else Formats' by the machine's memory for a model of no recipe
-	// (AMD's export takes these too)
-	text, dit := Formats(cmp.Or(s.Machine, chat.MachineMemory()))
-	text = cmp.Or(s.TextFormat, chat.RecipeValue(s.Model, s.Repo, s.Backend, "text_format"), text)
-	dit = cmp.Or(s.DitFormat, chat.RecipeValue(s.Model, s.Repo, s.Backend, "dit_format"), dit)
-	// a graph NPU (Intel's, the Hexagon NPU) runs no lookup tables (llm.GraphFormat)
-	text, dit = llm.GraphFormat(s.Backend, text), llm.GraphFormat(s.Backend, dit)
-	p := Paths{Dir: chat.RepoDir(s.Repo)}
+	coreai := s.Backend == llm.BackendCoreAI
+	// what a build takes of the recipe: read for the programs of Core ML and Intel, and on Core
+	// AI only when a part is converted (its exports, pinned, say what they were made with)
+	var text, dit string
+	var rewrites map[string]string
+	group := 0
+	fromRecipe := func() error {
+		var err error
+		if text, dit, rewrites, err = buildValues(s); err != nil {
+			return err
+		}
+		if !coreai {
+			rewrites = nil
+		}
+		group, err = ditGroup(s)
+		return err
+	}
+	if !coreai {
+		if err := fromRecipe(); err != nil {
+			return Paths{}, err
+		}
+	}
+	p := Paths{Dir: chat.RepoDir(s.Repo), Group: group}
 	fetch := func(names ...string) error {
 		var want []chat.File
 		for _, f := range names {
@@ -189,14 +232,23 @@ func Prepare(ctx context.Context, s Setup) (Paths, error) {
 		return p, err
 	}
 	p.TextCfg = cfg
-	coreai := s.Backend == llm.BackendCoreAI
-	var rewrites map[string]string
+	// Core AI: the exports by part, those models.yaml pins (here or in a source), else as a
+	// build names them (Exports), and what they were made with (built)
+	var exports map[string]string
 	if coreai {
 		var err error
-		if rewrites, err = recipe.RewritesFor(s.Model, cmp.Or(s.Arch, chat.NPUArch()), s.Arch == ""); err != nil {
+		exports, err = Exports(ctx, s, func(name string) bool {
+			export, done := llm.CoreAIExport(s.Dir, name)
+			return llm.FetchExport(ctx, export, done)
+		})
+		if err != nil {
+			return p, err
+		}
+		if text, p.Group, err = built(s.Dir, exports, func() (int, error) { return ditGroup(s) }); err != nil {
 			return p, err
 		}
 	}
+	slots := Slots(s)
 	// a graph NPU's programs in a folder of their own (Dir/intel, Dir/qnn)
 	ext := llm.ProgramExt(s.Backend)
 	dir, err := llm.ProgramDir(s.Dir, s.Backend)
@@ -207,15 +259,20 @@ func Prepare(ctx context.Context, s Setup) (Paths, error) {
 	// encoder's parts (bonsaiai-text-rREV-FORMAT.coreai), the DiT's (bonsaiai-dit-…) and the
 	// decoder's stages (bonsaiai-dac-rDACREV-fp16.coreai), each program KIND.aimodel in its export.
 	// Core ML and Intel: a program each, bonsaiai-KIND-rREV-FORMAT.EXT with its .done
-	exportOf := func(kind string) (string, string) {
-		part, rev, format := "text", Revision, text
+	partOf := func(kind string) string {
 		switch {
 		case strings.HasPrefix(kind, "dac-"):
-			part, rev, format = "dac", DACRevision, "fp16"+recipe.Suffix(rewrites, DACOps...)
+			return PartDAC
 		case strings.HasPrefix(kind, "dit-"):
-			part, format = "dit", dit
+			return PartDit
 		}
-		return llm.CoreAIExport(s.Dir, fmt.Sprintf("bonsaiai-%s-r%d-%s", part, rev, format))
+		return PartText
+	}
+	exportPart := map[string]string{} // a Core AI export's part
+	exportOf := func(kind string) (string, string) {
+		export, done := llm.CoreAIExport(s.Dir, exports[partOf(kind)])
+		exportPart[export] = partOf(kind)
+		return export, done
 	}
 	name := func(kind, format string) string {
 		if coreai {
@@ -232,7 +289,7 @@ func Prepare(ctx context.Context, s Setup) (Paths, error) {
 		p.Text = append(p.Text, name(fmt.Sprintf("text-%d", i), text))
 	}
 	p.Context = name("dit-context", "fp16")
-	for first := 0; first < DitLayers; first += DitGroup {
+	for first := 0; first < DitLayers; first += p.Group {
 		p.Blocks = append(p.Blocks, name(fmt.Sprintf("dit-blocks-%d", first), dit))
 	}
 	for _, st := range DACStagesFor(s.Backend) {
@@ -298,8 +355,8 @@ func Prepare(ctx context.Context, s Setup) (Paths, error) {
 		start += n
 	}
 	jobs = append(jobs, job{p.Context, "fp16", Context(), ditW, llm.Options{}, "dit-context"})
-	for i, first := 0, 0; first < DitLayers; i, first = i+1, first+DitGroup {
-		jobs = append(jobs, job{p.Blocks[i], dit, Blocks(first, DitGroup), ditW, llm.Options{}, fmt.Sprintf("dit-blocks-%d", first)})
+	for i, first := 0, 0; first < DitLayers; i, first = i+1, first+p.Group {
+		jobs = append(jobs, job{p.Blocks[i], dit, Blocks(first, p.Group), ditW, llm.Options{}, fmt.Sprintf("dit-blocks-%d", first)})
 	}
 	for i, st := range DACStagesFor(s.Backend) {
 		jobs = append(jobs, job{p.Stages[i], "fp16", st.Part(), vaeW, llm.Options{Rewrites: rewrites}, fmt.Sprintf("dac-%d", st.Index)})
@@ -326,6 +383,23 @@ func Prepare(ctx context.Context, s Setup) (Paths, error) {
 	}
 	if len(todo) == 0 {
 		return p, tables()
+	}
+	if coreai {
+		// a build: the recipe's formats and rewrites for what is converted (the text encoder's
+		// format and the group stay those the parts here were made with)
+		t, g := text, p.Group
+		if err := fromRecipe(); err != nil {
+			return p, err
+		}
+		text, group = t, g
+		for i := range todo {
+			switch {
+			case strings.HasPrefix(todo[i].kind, "dit-blocks-"):
+				todo[i].format = dit
+			case strings.HasPrefix(todo[i].kind, "dac-"):
+				todo[i].opts.Rewrites = rewrites
+			}
+		}
 	}
 	for export := range pending {
 		if err := llm.StartExport(ctx, export); err != nil {
@@ -360,6 +434,10 @@ func Prepare(ctx context.Context, s Setup) (Paths, error) {
 		return p, err
 	}
 	for export, done := range pending {
+		part := exportPart[export]
+		if err := recordBuild(export, part, slots[part], text, dit, p.Group, rewrites); err != nil {
+			return p, err
+		}
 		if err := llm.FinishExport(export, done, filepath.Join(s.Dir, llm.BackendCoreAI)); err != nil {
 			return p, err
 		}
@@ -432,13 +510,22 @@ func (g *Generator) Load(ctx context.Context, loaded func(name string, p runner.
 	if g.dit.Ctx, err = open(g.p.Context); err != nil {
 		return err
 	}
+	// the blocks a program holds: Paths.Group, else of the programs' count (their groups are
+	// alike: a load's Paths, of the files a prepare gave, has no group)
+	group := g.p.Group
+	if group <= 0 && len(g.p.Blocks) > 0 {
+		group = DitLayers / len(g.p.Blocks)
+	}
+	if group <= 0 || group*len(g.p.Blocks) != DitLayers {
+		return fmt.Errorf("sfx: %d programs of the DiT's %d blocks, of %d each", len(g.p.Blocks), DitLayers, group)
+	}
 	for _, b := range g.p.Blocks {
 		pr, err := open(b)
 		if err != nil {
 			return err
 		}
 		g.dit.Groups = append(g.dit.Groups, pr)
-		g.dit.Sizes = append(g.dit.Sizes, DitGroup)
+		g.dit.Sizes = append(g.dit.Sizes, group)
 	}
 	if g.p.AMD && len(g.p.Stages) > 0 && iron.IsGraph(g.p.Stages[0]) {
 		g.amd, err = openAMDDAC(ctx, g.dev, g.p.Stages)

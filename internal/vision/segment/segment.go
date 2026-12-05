@@ -89,18 +89,28 @@ func checkSHA(path, want string) error {
 }
 
 // ExportVersion is the version of ExportNPU's exports (a key of the shared layers: chat.PinnedRecipe),
-// bumped by hand when what it passes iron_efficientsam.py changes.
-const ExportVersion = 1
+// bumped by hand when what it passes iron_efficientsam.py or writes beside its export changes. 2:
+// the decoder's part file in the export (DecoderPart), so that a run reads no ONNX file
+// (2026-12-04).
+const ExportVersion = 2
 
 // ExportNPU makes the export of tools/amd/iron_efficientsam.py of the encoder's ONNX file in out
-// with IRON's python (chat.IRONPython).
-func ExportNPU(ctx context.Context, python []string, name, encoder, out string, log io.Writer) error {
+// with IRON's python (chat.IRONPython), and the decoder's part file (DecoderPart) of the ONNX file
+// decoder beside it: what the host runs, mapped by OpenNPU.
+func ExportNPU(ctx context.Context, python []string, name, encoder, decoder, out string, log io.Writer) error {
 	m, ok := chat.Lookup(name)
 	if !ok {
 		return fmt.Errorf("segment: %s is not a model of the definitions", name)
 	}
-	return chat.RunAMDRecipe(ctx, python, m, chat.InVar(encoder), out, log, Tool)
+	if err := chat.RunAMDRecipe(ctx, python, m, chat.InVar(encoder), out, log, Tool); err != nil {
+		return err
+	}
+	return writeDecoderPart(out, decoder)
 }
+
+// NPUWhole reports whether the export of ExportNPU at dir holds the decoder (DecoderPart): it runs
+// without the ONNX files.
+func NPUWhole(dir string) bool { return hasDecoderPart(dir) }
 
 // Tool is the script of tools/amd whose exports the package reads.
 const Tool = "iron_efficientsam.py"
@@ -132,7 +142,8 @@ type ort struct {
 	s *onnxrt.Session
 }
 
-// OpenNPU loads an export of ExportNPU (dir) onto dev, and the decoder's ONNX file.
+// OpenNPU loads an export of ExportNPU (dir) onto dev, and the decoder from its part file there
+// (mapped), else from the ONNX file decoder (an export of before it).
 func OpenNPU(ctx context.Context, dev *bonsaiai.Device, dir, decoder string) (*Model, error) {
 	b, err := os.ReadFile(filepath.Join(dir, "model.json"))
 	if err != nil {
@@ -145,9 +156,16 @@ func OpenNPU(ctx context.Context, dev *bonsaiai.Device, dir, decoder string) (*M
 	if x.Kind != "efficientsam" || x.Size != Size || x.Tokens != Grid*Grid || x.Embed != 256 {
 		return nil, fmt.Errorf("segment: %s is not an export of tools/amd/iron_efficientsam.py", dir)
 	}
-	dec, err := onnx.Load(decoder)
-	if err != nil {
-		return nil, err
+	var dec *onnx.Graph
+	if part, perr := onnx.ReadPart(DecoderPart(dir)); perr == nil && part.Graph != nil {
+		dec = part.Graph
+	} else {
+		if decoder == "" {
+			return nil, fmt.Errorf("segment: %s has no decoder's part (%v), and no ONNX file is given", dir, perr)
+		}
+		if dec, err = onnx.Load(decoder); err != nil {
+			return nil, err
+		}
 	}
 	g, err := iron.OpenGraph(ctx, dev, dir)
 	if err != nil {

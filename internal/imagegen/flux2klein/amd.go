@@ -21,10 +21,6 @@ const AMDTool = "iron_flux2klein.py"
 // chat.PinnedRecipe), raised by hand when what PrepareAMD passes AMDTool changes.
 const AMDExportVersion = 2
 
-// AMDFiles are the repository's files AMDTool reads: Files and model_index.json (whether the
-// checkpoint is distilled).
-var AMDFiles = append(slices.Clone(Files), "model_index.json")
-
 // AMDExportName is the name of the export for AMD's NPU of every size its caller gives:
 // NAME.amd-npu2 in lower case, as the other image models' (docs/design/image-amd.md). An export of that
 // name here that lacks a size asked for (the one of 16:9 at 1360 x 752 before, docs/design/image-models.md)
@@ -68,7 +64,7 @@ func amdVars(m chat.Model, sizes ...[2]int) map[string][]string {
 // of every size of sizes (AMDExportName) here (cache.ExportRoots; one made by hand goes in the sources
 // written back to: chat.ShareMadeByHand), else from the shared layers (AMDRecipe, or one made by
 // hand that bonsaiai-dev sources import put there under its name), else it downloads the checkpoint
-// (AMDFiles) and exports every size of sizes in one with IRON in IRON's environment (chat.IRONEnv), in
+// (models.yaml files: amd) and exports every size of sizes in one with IRON in IRON's environment (chat.IRONEnv), in
 // the cache's entries/amd-xdna2, and puts that in the sources written back to.
 func PrepareAMD(ctx context.Context, m chat.Model, sizes [][2]int, w, h int, log io.Writer) (string, error) {
 	size := [2]int{w, h}
@@ -83,6 +79,13 @@ func PrepareAMD(ctx context.Context, m chat.Model, sizes [][2]int, w, h int, log
 	name := AMDExportName(m.Name)
 	if d := cache.FindExport(name, draws); d != "" {
 		chat.ShareMadeByHand(m, d, log) // one made by hand here goes in the sources written back to
+		return d, nil
+	}
+	// the export models.yaml pins, by its name and pin: no recipe read (the recipe's below only
+	// when no source has it, docs/design/self-contained-exports.md)
+	if d, err := chat.AMDPinned(ctx, m, name, draws, log); err != nil {
+		return "", err
+	} else if d != "" {
 		return d, nil
 	}
 	out := filepath.Join(chat.AMDRoot(), name)
@@ -114,9 +117,9 @@ func PrepareAMD(ctx context.Context, m chat.Model, sizes [][2]int, w, h int, log
 		}
 		fmt.Fprintf(log, "%s: no export for AMD's NPU here or in the sources; downloading the checkpoint and exporting it with IRON (%s in one, the blocks for up to 4 references too; %s on a Ryzen AI 9 365)\n",
 			m.Name, sizeNames(sizes), amdExportTime)
-		want := make([]chat.File, len(AMDFiles))
-		for i, f := range AMDFiles {
-			want[i] = chat.File{Repo: m.Repo, Name: f}
+		want, err := chat.RepoFiles(ctx, m.Name, "amd")
+		if err != nil {
+			return err
 		}
 		if err := chat.FetchFiles(ctx, want, log); err != nil {
 			return err

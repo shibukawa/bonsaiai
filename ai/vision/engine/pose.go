@@ -43,6 +43,8 @@ var poseCNN = cnn[*pose.Estimator]{
 	programOnly: true,
 	program:     poseProgram,
 	files:       poseFiles,
+	// the host's part of the graph is in the export (pose.ExportNPU's host.onnxpart)
+	npuWhole: pose.NPUWhole,
 }
 
 func init() {

@@ -152,7 +152,40 @@ func ConvertSize(checkpoint, d string, bw, bh int, format, weights string) error
 	if err := os.WriteFile(filepath.Join(d, "model.json"), append(b, '\n'), 0o644); err != nil {
 		return err
 	}
+	if format == llm.BackendCoreAI {
+		// its slot and format in its record: the record of an export made here is completed from
+		// the recipe of the model whose directory holds it, which the export's (named for the
+		// model, not for its repository as models' directories are) is not
+		if err := llm.AddBuild(d, func(b *llm.Build) { b.Slot = depth.Slot(c.Width, c.Height); b.SetConvert("format", weights) }); err != nil {
+			return err
+		}
+	}
 	return llm.FinishExport(d, d+".done")
+}
+
+// Sizes are the sizes (W x H pixels) an export of Prepare holds: Tokens at each of Aspects.
+func Sizes() [][2]int {
+	var out [][2]int
+	for _, a := range Aspects {
+		bw, bh := BaseSize(Tokens, a)
+		out = append(out, [2]int{14 * bw, 14 * bh})
+	}
+	return out
+}
+
+// ExportDir is the export Prepare makes of model name for backend in the models' directory dir
+// (dir/NAME/NAME-vN.FORMAT, depth.ExportFolder: on Core AI the folder models.yaml pins its sizes
+// in).
+func ExportDir(dir, name, backend string) string {
+	return filepath.Join(dir, name, depth.ExportFolder(name, ExportVersion, backend, Sizes()))
+}
+
+func init() {
+	// the Core AI exports of MoGe-2 by slot: a folder of each size (depth.Slot), as a build names
+	// them (no recipe value in their names)
+	depth.FamilySlots["moge"] = func(ctx context.Context, m chat.Model, chip string) (map[string]string, error) {
+		return depth.SizeSlots(fmt.Sprintf("%s-v%d.coreai", strings.ToLower(m.Name), ExportVersion), Sizes()), nil
+	}
 }
 
 // Setup is what Prepare makes ready.
@@ -182,12 +215,8 @@ func Prepare(ctx context.Context, s Setup) (string, error) {
 	old := filepath.Join(s.Dir, fmt.Sprintf("%s-v%d.%s", strings.ToLower(s.Name), ExportVersion, format))
 	os.RemoveAll(old)
 	os.Remove(old + ".done")
-	out := filepath.Join(root, fmt.Sprintf("%s-v%d.%s", strings.ToLower(s.Name), ExportVersion, format))
-	x := Export{Name: s.Name, Kind: "moge", Tokens: Tokens, Format: format, Checkpoint: pt, Repo: s.Repo}
-	for _, a := range Aspects {
-		bw, bh := BaseSize(Tokens, a)
-		x.Sizes = append(x.Sizes, [2]int{14 * bw, 14 * bh})
-	}
+	out := ExportDir(s.Dir, s.Name, s.Backend)
+	x := Export{Name: s.Name, Kind: "moge", Tokens: Tokens, Format: format, Checkpoint: pt, Repo: s.Repo, Sizes: Sizes()}
 	if err := os.MkdirAll(out, 0o755); err != nil {
 		return "", err
 	}

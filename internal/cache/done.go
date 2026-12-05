@@ -9,8 +9,17 @@ import (
 // to the mark's directory, so that a directory copied to another machine or mounted elsewhere
 // still finds its programs (docs/cache-sharing-design.md 2).
 
+// Finishing, when not nil, is called with what WriteDone is to mark whole, before the mark is
+// written (internal/llm: the build record of the Core AI export it is or is in).
+var Finishing func(path string) error
+
 // WriteDone writes the mark done that says path is whole.
 func WriteDone(done, path string) error {
+	if Finishing != nil {
+		if err := Finishing(path); err != nil {
+			return err
+		}
+	}
 	rel := path
 	if r, err := filepath.Rel(filepath.Dir(done), path); err == nil && filepath.IsLocal(r) {
 		rel = filepath.ToSlash(r)

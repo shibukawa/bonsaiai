@@ -20,18 +20,18 @@ import (
 // TestOCRProgramNames: the programs PP-OCR's PreparePrograms makes, named as its Reader names
 // them: the detector's at each size, the recognizer's at each width with its batch.
 func TestOCRProgramNames(t *testing.T) {
-	names, shapes := ocrShapes()
+	names, shapes := ocr.Shapes()
 	if len(names) != len(ocr.Sizes)+len(ocr.Widths) {
 		t.Fatalf("%d programs", len(names))
 	}
-	if got := ocrStem(names[0], "fp16", shapes[0]); got != fmt.Sprintf("det-r%d-fp16-%dx%d", ocr.Revision, ocr.Sizes[0][0], ocr.Sizes[0][1]) {
+	if got := ocr.ProgramName(names[0], "fp16", shapes[0]); got != fmt.Sprintf("det-r%d-fp16-%dx%d", ocr.Revision, ocr.Sizes[0][0], ocr.Sizes[0][1]) {
 		t.Errorf("the first detector: %s", got)
 	}
 	// 320 columns: 16 lines fit 5120, at most 8 a call; 2560: 2
-	if got := ocrStem("rec", "fp16", []int{8, 3, ocr.Height, 320}); got != fmt.Sprintf("rec-r%d-fp16-8x320x%d", ocr.Revision, ocr.Height) {
+	if got := ocr.ProgramName("rec", "fp16", []int{8, 3, ocr.Height, 320}); got != fmt.Sprintf("rec-r%d-fp16-8x320x%d", ocr.Revision, ocr.Height) {
 		t.Errorf("a recognizer: %s", got)
 	}
-	if got := ocrStem("rec", "fp16", []int{1, 3, ocr.Height, 5120}); got != fmt.Sprintf("rec-r%d-fp16-5120x%d", ocr.Revision, ocr.Height) {
+	if got := ocr.ProgramName("rec", "fp16", []int{1, 3, ocr.Height, 5120}); got != fmt.Sprintf("rec-r%d-fp16-5120x%d", ocr.Revision, ocr.Height) {
 		t.Errorf("a recognizer of one line: %s", got)
 	}
 	for i, n := range names {

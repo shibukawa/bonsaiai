@@ -19,6 +19,14 @@ func staleDefined(dir string) bool {
 	if err != nil || e.Model == "" {
 		return false
 	}
+	if e.Target == cache.AMDTarget {
+		// AMD's NPU: an export models.yaml pins is the pinned bytes or stale, whatever the
+		// recipe's version and key (a run reads no recipe, docs/design/self-contained-exports.md);
+		// one it does not pin is stale only as staleSource says
+		if pin, ok := PinOf(modelNamed(e.Model), e.Target, filepath.Base(dir)); ok {
+			return !pinTakes(pin, e)
+		}
+	}
 	return stalePinned(e, dir) || staleSource(e, dir)
 }
 
@@ -54,40 +62,69 @@ var (
 	pinDigest = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 )
 
-// ParsePin reads a pin as models.yaml writes it: "FOLDER sha256:DIGEST".
+// ParsePin reads a pin as models.yaml writes it: "FOLDER sha256:DIGEST", or a slot's
+// "EXPORT/FOLDER sha256:DIGEST" (EXPORT the export's name, its folders below converted/MODEL/TARGET).
 func ParsePin(s string) (Pin, error) {
 	f := strings.Fields(s)
-	if len(f) != 2 || !pinFolder.MatchString(f[0]) || !pinDigest.MatchString(strings.ToLower(f[1])) {
-		return Pin{}, fmt.Errorf("%q is not FOLDER sha256:DIGEST (v0-1a2b3c4d sha256:<64 hex digits>)", s)
+	bad := fmt.Errorf("%q is not [EXPORT/]FOLDER sha256:DIGEST (v0-1a2b3c4d sha256:<64 hex digits>)", s)
+	if len(f) != 2 || !pinDigest.MatchString(strings.ToLower(f[1])) {
+		return Pin{}, bad
 	}
-	return Pin{At: f[0], Digest: strings.ToLower(f[1])}, nil
+	p := Pin{At: f[0], Digest: strings.ToLower(f[1])}
+	if i := strings.LastIndex(f[0], "/"); i >= 0 {
+		p.Export, p.At = f[0][:i], f[0][i+1:]
+		if !safeName(p.Export) || strings.HasPrefix(p.Export, "/") || strings.Contains(p.Export, "..") {
+			return Pin{}, bad
+		}
+	}
+	if !pinFolder.MatchString(p.At) {
+		return Pin{}, bad
+	}
+	return p, nil
 }
 
-// toPins reads a model's exports.
-func toPins(raw map[string]map[string]string) (map[string]map[string]Pin, error) {
-	out := map[string]map[string]Pin{}
+// toPins reads a model's exports: the pins by export, and those of slots (EXPORT/FOLDER) by slot
+// (indexed by their export's name in the first too).
+func toPins(raw map[string]map[string]string) (map[string]map[string]Pin, map[string]map[string]Pin, error) {
+	out, slots := map[string]map[string]Pin{}, map[string]map[string]Pin{}
 	for target, exports := range raw {
 		if !safeName(target) || strings.Contains(target, "/") {
-			return nil, fmt.Errorf("%q is not a target", target)
+			return nil, nil, fmt.Errorf("%q is not a target", target)
 		}
 		for export, v := range exports {
 			if !safeName(export) || strings.HasPrefix(export, "/") || strings.Contains(export, "..") {
-				return nil, fmt.Errorf("%s: %q is not an export's name", target, export)
+				return nil, nil, fmt.Errorf("%s: %q is not an export's name", target, export)
 			}
 			if strings.TrimSpace(v) == "none" {
 				continue // a file over another drops the pin
 			}
 			p, err := ParsePin(v)
 			if err != nil {
-				return nil, fmt.Errorf("%s: %s: %w", target, export, err)
+				return nil, nil, fmt.Errorf("%s: %s: %w", target, export, err)
 			}
 			if out[target] == nil {
 				out[target] = map[string]Pin{}
 			}
-			out[target][export] = p
+			if p.Export == "" {
+				out[target][export] = p
+				continue
+			}
+			// a slot's: by the slot, and by its export's name as the others
+			if slots[target] == nil {
+				slots[target] = map[string]Pin{}
+			}
+			slots[target][export] = p
+			out[target][p.Export] = p // Export kept: a slot's pin (pinApplies)
 		}
 	}
-	return out, nil
+	return out, slots, nil
+}
+
+// SlotPin is the pin of model m's slot for target (a Core AI export's: llm.Build.Slot), if
+// models.yaml has one: the export's name is the pin's Export.
+func SlotPin(m Model, target, slot string) (Pin, bool) {
+	p, ok := m.Slots[target][slot]
+	return p, ok
 }
 
 // PinOf is the pin of model m's export for target ("" for any), if models.yaml has one.

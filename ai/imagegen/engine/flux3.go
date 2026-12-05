@@ -46,14 +46,11 @@ func prepareFlux3(e airole.PrepareEnv) (f airole.Files, err error) {
 			return f, err
 		}
 	case e.NPU.Format == llm.BackendCoreAI:
-		as, err := flux2klein.NPUAspects(m, "apple", flux2klein.NPUGeneration("apple"))
+		s, err := flux3Setup(e)
 		if err != nil {
 			return f, err
 		}
-		o := flux3klein.ConvertOptions{Sizes: aspect.SizesOf(as), TextFormat: m.Settings[imagegen.SettingTextFormat], DitFormat: m.Settings[imagegen.SettingDitFormat]}
-		dir, err = flux3klein.Prepare(ctx, flux3klein.Setup{Dir: filepath.Join(chat.ModelsDir(), "FLUX.3-klein"), Repo: base.Repo,
-			Name: base.Name, ConvertOptions: o, Log: e.Log})
-		if err != nil {
+		if dir, err = flux3klein.Prepare(ctx, s); err != nil {
 			return f, err
 		}
 	default:
@@ -61,6 +58,20 @@ func prepareFlux3(e airole.PrepareEnv) (f airole.Files, err error) {
 	}
 	f.Set("export", dir)
 	return f, nil
+}
+
+// flux3Setup is the Setup of FLUX.3 klein's Core AI export of every size of models.yaml
+// npu.apple: the one models.yaml pins for its slot unless the settings name formats
+// (text-format, dit-format), which a build makes.
+func flux3Setup(e airole.PrepareEnv) (flux3klein.Setup, error) {
+	m := e.Model
+	s, err := flux3klein.AppleSlotSetup(m, flux2klein.NPUGeneration("apple"), filepath.Join(chat.ModelsDir(), "FLUX.3-klein"),
+		m.Settings[imagegen.SettingTextFormat], m.Settings[imagegen.SettingDitFormat])
+	if err != nil {
+		return s, err
+	}
+	s.Repo, s.Name, s.Log = e.Base.Repo, e.Base.Name, e.Log
+	return s, nil
 }
 
 // flux3 draws with FLUX.3 klein.
@@ -138,21 +149,29 @@ func (x *flux3) open(ctx context.Context, size image.Point) (*flux3klein.Pipelin
 }
 
 func (x *flux3) warm(ctx context.Context, r *run) error {
-	return x.drawSteps(ctx, r, flux3klein.Sigmas()[:2])
+	sc, err := flux3klein.ScheduleOf(x.g.model.Settings)
+	if err != nil {
+		return err
+	}
+	return x.drawSteps(ctx, r, sc.Sigmas()[:2])
 }
 
 func (x *flux3) draw(ctx context.Context, r *run) error {
 	o := r.o
-	if o.Negative != "" || o.Guidance > 1 {
-		return errors.New("FLUX.3 klein is distilled: it runs no classifier-free guidance (Negative, Guidance)")
+	sc, err := flux3klein.ScheduleOf(x.g.model.Settings) // models.yaml settings: steps, shift
+	if err != nil {
+		return err
 	}
-	if o.Steps != 0 && o.Steps != flux3klein.Steps {
-		return fmt.Errorf("FLUX.3 klein is distilled for %d steps (Steps)", flux3klein.Steps)
+	if o.Negative != "" || o.Guidance > 1 {
+		return fmt.Errorf("%s is distilled: it runs no classifier-free guidance (Negative, Guidance)", x.g.model.Name)
+	}
+	if o.Steps != 0 && o.Steps != sc.Steps {
+		return fmt.Errorf("%s is distilled for %d steps (Steps; models.yaml settings: steps)", x.g.model.Name, sc.Steps)
 	}
 	if len(o.References) > 0 {
 		return errors.New("ai/imagegen: FLUX.3 klein's edits are not supported yet (text to image only)")
 	}
-	return x.drawSteps(ctx, r, flux3klein.Sigmas())
+	return x.drawSteps(ctx, r, sc.Sigmas())
 }
 
 // drawSteps draws r's pictures over sig, a prompt after another.

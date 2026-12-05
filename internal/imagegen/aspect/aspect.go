@@ -32,12 +32,50 @@ var All = []Aspect{
 }
 
 // Names are the aspects' names, comma separated.
-func Names() string {
-	names := make([]string, len(All))
-	for i, a := range All {
+func Names() string { return NamesOf(All) }
+
+// NamesOf are the names of as, comma separated.
+func NamesOf(as []Aspect) string {
+	names := make([]string, len(as))
+	for i, a := range as {
 		names[i] = a.Name
 	}
 	return strings.Join(names, ", ")
+}
+
+// ValidName reports whether name is an aspect ratio's name a model's sizes may give (models.yaml
+// npu.VENDOR.sizes): W:H in whole numbers, then lower-case letters for another size of the same
+// ratio (1:1s, the small square), as 1:2 or 21:9.
+func ValidName(name string) bool {
+	w, rest, ok := strings.Cut(name, ":")
+	if !ok || w == "" || strings.Trim(w, "0123456789") != "" {
+		return false
+	}
+	h := strings.TrimRight(rest, "abcdefghijklmnopqrstuvwxyz")
+	return h != "" && strings.Trim(h, "0123456789") == "" && w[0] != '0' && h[0] != '0'
+}
+
+// Sorted are sizes (a model's, by an aspect ratio's name) in the order of the exports that hold
+// them: All's names first in All's order (so that the exports of the eight keep their names and
+// keys), then the others by name.
+func Sorted(sizes map[string][2]int) []Aspect {
+	var out []Aspect
+	for _, a := range All {
+		if wh, ok := sizes[a.Name]; ok {
+			out = append(out, Aspect{Name: a.Name, Width: wh[0], Height: wh[1]})
+		}
+	}
+	var others []string
+	for name := range sizes {
+		if !slices.ContainsFunc(All, func(a Aspect) bool { return a.Name == name }) {
+			others = append(others, name)
+		}
+	}
+	slices.Sort(others)
+	for _, name := range others {
+		out = append(out, Aspect{Name: name, Width: sizes[name][0], Height: sizes[name][1]})
+	}
+	return out
 }
 
 // With are as, the aspects of the same names as overrides replaced by them: a model's own sizes
@@ -66,7 +104,7 @@ func ParseIn(name string, as []Aspect) (width, height int, err error) {
 			return a.Width, a.Height, nil
 		}
 	}
-	return 0, 0, fmt.Errorf("%q is not an aspect ratio; use one of %s", name, Names())
+	return 0, 0, fmt.Errorf("%q is not an aspect ratio; use one of %s", name, NamesOf(as))
 }
 
 // ParseOrSide is Parse, or WIDTHxHEIGHT (multiples of multiple; the sizes an export holds beyond
@@ -91,7 +129,7 @@ func ParseOrSideIn(spec string, as []Aspect, multiple int) (width, height int, e
 	}
 	n, err := strconv.Atoi(spec)
 	if err != nil || n <= 0 {
-		return 0, 0, fmt.Errorf("--size %s: not an aspect ratio (%s), WIDTHxHEIGHT, nor a pixel count", spec, Names())
+		return 0, 0, fmt.Errorf("--size %s: not an aspect ratio (%s), WIDTHxHEIGHT, nor a pixel count", spec, NamesOf(as))
 	}
 	return n, n, nil
 }

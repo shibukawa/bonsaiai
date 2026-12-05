@@ -131,10 +131,19 @@ type (
 	}
 )
 
-// partWriter lays out the tensors' bytes after the header, each from a multiple of 8.
+// partWriter lays out the tensors' bytes after the header, each from a multiple of 8. Tensors of
+// the same bytes in a file read lazily (a graph's initializer and a node's attribute of one
+// buffer: TensorFlow Lite's) are written once, their references the same.
 type partWriter struct {
 	data [][]byte
 	at   int // the offset in the data section of the next tensor
+	seen map[lazyKey]int
+}
+
+// lazyKey is where a lazy tensor's bytes lie: their first byte's address and their length.
+type lazyKey struct {
+	p *byte
+	n int
 }
 
 func (w *partWriter) tensor(t *Tensor) (tensorRef, error) {
@@ -145,6 +154,17 @@ func (w *partWriter) tensor(t *Tensor) (tensorRef, error) {
 	r := tensorRef{Type: typ, Shape: slices.Clone(t.Shape), Off: w.at, Size: len(raw)}
 	if r.Shape == nil {
 		r.Shape = []int{}
+	}
+	if t.Lazy() && len(raw) > 0 {
+		k := lazyKey{&raw[0], len(raw)}
+		if off, ok := w.seen[k]; ok {
+			r.Off = off
+			return r, nil
+		}
+		if w.seen == nil {
+			w.seen = map[lazyKey]int{}
+		}
+		w.seen[k] = w.at
 	}
 	w.data = append(w.data, raw)
 	w.at = align8(w.at + len(raw))
@@ -405,9 +425,9 @@ func rawOf(t *Tensor) ([]byte, int, error) {
 		case Double:
 			binary.LittleEndian.PutUint64(p, math.Float64bits(v))
 		case Int64:
-			binary.LittleEndian.PutUint64(p, uint64(int64(v)))
+			binary.LittleEndian.PutUint64(p, uint64(saturateInt64(v)))
 		case Int32:
-			binary.LittleEndian.PutUint32(p, uint32(int32(v)))
+			binary.LittleEndian.PutUint32(p, uint32(int32(max(math.MinInt32, min(math.MaxInt32, v)))))
 		case Bool, Uint8:
 			p[0] = byte(v)
 		case Int8:
@@ -417,6 +437,19 @@ func rawOf(t *Tensor) ([]byte, int, error) {
 		}
 	}
 	return out, typ, nil
+}
+
+// saturateInt64 is v as an int64, the largest and the least for the values past them: an int64
+// tensor's values are float64s in memory, where MaxInt64 (a Slice's end "to the end", which
+// PyTorch's exports write) is 2^63, which int64(v) turns into MinInt64 on amd64 (an empty slice).
+func saturateInt64(v float64) int64 {
+	switch {
+	case v >= math.MaxInt64:
+		return math.MaxInt64
+	case v <= math.MinInt64:
+		return math.MinInt64
+	}
+	return int64(v)
 }
 
 func align8(n int) int { return (n + 7) &^ 7 }

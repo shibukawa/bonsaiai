@@ -152,6 +152,11 @@ func ConvertSize(root, d string, w, h int, format, weights string) error {
 	if err := os.WriteFile(filepath.Join(d, "model.json"), append(b, '\n'), 0o644); err != nil {
 		return err
 	}
+	if format == llm.BackendCoreAI {
+		if err := llm.AddBuild(d, func(b *llm.Build) { b.Slot = Slot(w, h); b.SetConvert("format", weights) }); err != nil {
+			return err
+		}
+	}
 	return llm.FinishExport(d, d+".done")
 }
 
@@ -186,7 +191,7 @@ func Prepare(ctx context.Context, s Setup) (string, error) {
 	old := filepath.Join(s.Dir, fmt.Sprintf("%s-v%d.%s", strings.ToLower(s.Name), ExportVersion, format))
 	os.RemoveAll(old)
 	os.Remove(old + ".done")
-	out := filepath.Join(root, fmt.Sprintf("%s-v%d.%s", strings.ToLower(s.Name), ExportVersion, format))
+	out := filepath.Join(root, ExportFolder(s.Name, ExportVersion, s.Backend, Sizes))
 	x := Export{Name: s.Name, Kind: "depth", Metric: strings.Contains(strings.ToLower(s.Name), "metric"), MetricScale: 300,
 		Second: "sky", Format: format, Checkpoint: src, Repo: s.Repo, Version: ExportVersion}
 	if c.Dual {

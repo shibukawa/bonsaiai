@@ -129,7 +129,7 @@ Mac の専門家混合のモデルは専門家を CPU で回す ([MoE](moe.md) �
 
 ## モデルの系統ごとの既定
 
-コード (`Arch.Format`、`Config.Format()`、`defaultFormats`) と [models.yaml](../../models.yaml) から。bonsaiai-chat は lut の表を `kmeans-minmax` で当てはめる。変換器だけの既定は `uniform`。
+レシピ ([model-recipes.yaml](../../model-recipes.yaml): Apple、Intel、Qualcomm は `convert`、AMD は `amd` の引数) から。レシピのないモデルはアーキテクチャの既定 (`Arch.DefaultFormatFor`)。書き出しは、作ったときの形式を自分に書く ([self-contained-exports.ja.md](self-contained-exports.ja.md)、設計)。bonsaiai-chat は lut の表を `kmeans-minmax` で当てはめる。変換器だけの既定は `uniform`。
 
 | モデル | Apple (Neural Engine) | Intel | AMD (model-recipes.yaml `amd`) |
 |---|---|---|---|
@@ -191,7 +191,7 @@ LLM の既定の理由 (断りがなければ float の参照に対する KL):
 - **注意の射影は 8 ビット**: 重みの 1 割ほどだが 4 ビットでは誤差の大半 (AMD の E2B の KL 0.097 → `--attn q4` で 0.229。bf16 は 0.091)。+0.12 GB
 - AMD では MLP と出力層は 4 ビット。出力層の 4 ビットはほとんど効かない。短い畳み込みは 8 ビット
 - サンドイッチ norm の層 (Gemma 4、PLaMo 3) は 4 ビットに弱い。Neural Engine では lut6 以上
-- **同じ構造の大きなサイズは少ないビットで済むことがある** (PLaMo 3 8B の lut4)。チェックポイントごとに決める (`llm.Formatter`)。小さなサイズの判断を大きなものに持ち込まない
+- **同じ構造の大きなサイズは少ないビットで済むことがある** (PLaMo 3 8B の lut4)。チェックポイントごとに決める (モデルのレシピの `convert.format`)。小さなサイズの判断を大きなものに持ち込まない
 - **小さなモデル (2B 以下) は MLP が 4 ビットで崩れることがある**: Qwen3.5-0.8B は README 0.055 だが GPL 0.34 (GPTQ で 0.30)、AMD の q6 で 0.044。いつも GPL を見る
 - **すでに 4 ビットのチェックポイントは自分の形式のまま**: gpt-oss の MXFP4 を q4nx に丸め直すと重みの誤差が 6.6 % 増え、KL は README 0.052 → 0.135、wiki-ja 0.043 → 0.107。MXFP4 は q6 にそのまま入り、mx4 ならそのまま
 - 蒸留した 8 ステップの DiT は 4 ビットに弱い (Anima の q4nx は潜在のコサイン 0.777、q8 は 0.961)。大きな DiT は持ちこたえることがある (Qwen-Image-2.1 20B の lut4 + kmeans-minmax で 0.935〜0.981)。大きな DiT は MLP を 6 ビット、注意を 8 ビットに (Qwen-Image-2.1 の 7B の DiT の MLP q6: −1.21 GB、絵は同じ)
