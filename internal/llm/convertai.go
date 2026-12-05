@@ -25,7 +25,12 @@ type AIProgram struct {
 	// many as its weights allow): the M3 refuses h15g programs of more layers with their caches
 	// inside (PlanSplitMax)
 	MaxLayers int
-	Options   Options
+	// Apart writes the program's parts in Core AI programs of their own, not as functions of the
+	// others' (the weights then twice on the disk): one loaded only while it runs and closed
+	// after (decode.Session.AddOnDemand), whose memory a function of the others' programs would
+	// keep while they are loaded
+	Apart   bool
+	Options Options
 }
 
 // ConvertAI writes programs of one model (the same weights, different Options) for Core AI, from
@@ -127,6 +132,7 @@ func ConvertAI(a *Arch, model Model, w Weights, base, targetName string, progs [
 		start int
 		kind  int // 0 for layer parts, NoLayers (-1), SharedExpert (-2)
 		whole int // the cache of a program not split at its attention, beside one that is
+		apart int // 1 + the index of a program written apart (AIProgram.Apart), 0 for the others
 	}
 	var starts []key
 	groups := map[key][]member{}
@@ -140,7 +146,10 @@ func ConvertAI(a *Arch, model Model, w Weights, base, targetName string, progs [
 			if p.Layers < 0 {
 				kind = p.Layers
 			}
-			k := key{loopStart(model, plan, p), kind, 0}
+			k := key{loopStart(model, plan, p), kind, 0, 0}
+			if progs[i].Apart {
+				k.apart = i + 1
+			}
 			if paged && progs[i].Options.Paged == 0 {
 				k.whole = progs[i].Options.Cache
 			}
@@ -151,6 +160,9 @@ func ConvertAI(a *Arch, model Model, w Weights, base, targetName string, progs [
 		}
 	}
 	slices.SortFunc(starts, func(x, y key) int {
+		if x.apart != y.apart {
+			return x.apart - y.apart // the programs written apart after the others
+		}
 		if x.whole != y.whole {
 			return y.whole - x.whole // the whole programs' first, longest cache first
 		}

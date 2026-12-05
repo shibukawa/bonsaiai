@@ -41,8 +41,8 @@ func toRunExports(pins map[string]map[string]Pin, raw map[string]string) (map[st
 func toRun(e RunEntry) (Run, error) {
 	var r Run
 	if e.Prefill != nil {
-		if r.Prefill = *e.Prefill; !slices.Contains([]string{PrefillAuto, PrefillOn, PrefillOff}, r.Prefill) {
-			return r, fmt.Errorf("prefill %q is not %s, %s or %s", r.Prefill, PrefillAuto, PrefillOn, PrefillOff)
+		if r.Prefill = *e.Prefill; !slices.Contains([]string{PrefillAuto, PrefillOn, PrefillOff, PrefillOnDemand}, r.Prefill) {
+			return r, fmt.Errorf("prefill %q is not %s, %s, %s or %s", r.Prefill, PrefillAuto, PrefillOn, PrefillOff, PrefillOnDemand)
 		}
 	}
 	if e.Format != nil {

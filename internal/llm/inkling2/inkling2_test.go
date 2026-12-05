@@ -955,3 +955,42 @@ func TestWriteStepInputsMatchesStepInputs(t *testing.T) {
 		}
 	}
 }
+
+// A program written apart (llm.AIProgram.Apart) has Core AI programs of its own: none of its parts
+// is a function of the other program's, which still share theirs among the loop's passes.
+func TestProgramApart(t *testing.T) {
+	c, w := tiny(t)
+	dir := t.TempDir()
+	base := filepath.Join(dir, "tiny")
+	cp := pathed{w, filepath.Join(dir, "model.safetensors.index.json")}
+	one := llm.Options{Seq: 1, Cache: 16, Format: "fp16"}
+	four := one
+	four.Seq, four.LastRow = 4, true
+	paths, err := llm.ConvertAI(Arch, c, cp, base, "none", []llm.AIProgram{
+		{Out: base + "-q1", Name: "q1", Options: one},
+		{Out: base + "-q4", Name: "q4-last", Options: four, Apart: true},
+	}, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := make([]map[string]bool, 2)
+	for i, path := range paths {
+		man, err := llm.ReadManifest(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files[i] = map[string]bool{}
+		for _, p := range man.Parts {
+			f, _, _ := strings.Cut(p.Path, "#")
+			files[i][f] = true
+		}
+	}
+	for f := range files[1] {
+		if files[0][f] {
+			t.Errorf("%s holds parts of both programs", filepath.Base(f))
+		}
+	}
+	if len(files[0]) >= 17 || len(files[1]) >= 17 {
+		t.Errorf("%d and %d Core AI programs for 17 parts each: the passes' parts not shared", len(files[0]), len(files[1]))
+	}
+}

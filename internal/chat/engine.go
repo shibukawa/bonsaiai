@@ -39,6 +39,9 @@ type Config struct {
 	// call (-seq): one of 1 to generate and one of about 64 to read prompts fast. They share
 	// one cache.
 	Packages []string
+	// OnDemand are those of the Packages loaded only while a prompt is read and closed when the
+	// generating begins (PrefillOnDemand, decode.Session.AddOnDemand).
+	OnDemand []string
 	// Tiers are sets of packages like Packages, one set per cache length, shortest first and
 	// Packages last: a conversation runs on the shortest cache that holds it and moves up as it
 	// grows, since a step costs in proportion to the cache (Setup.Tiers). Empty: Packages alone.
@@ -225,9 +228,20 @@ type saved struct {
 type tier struct {
 	chains []*chain.Chain
 	progs  []decode.Program
+	// od are the programs loaded only while a prompt is read (Config.OnDemand), each opened by
+	// share beside the first chain when a session needs it (decode.Session.AddOnDemand)
+	od     []onDemandProg
+	share  func(path string) (*chain.Chain, error)
 	cache  int
 	sparse decode.Sparse // the two-level attention of its sessions, a Bucket of 0 for none
 	limit  int           // the longest sequence of its sessions split at their attention, 0 for theirs (decode.Session.Limit)
+}
+
+// onDemandProg is a program of a tier loaded only while a prompt is read: its manifest and its
+// tokens per call.
+type onDemandProg struct {
+	path string
+	q    int
 }
 
 var (
@@ -381,6 +395,24 @@ func Load(ctx context.Context, c Config) (*Engine, error) {
 				t.close()
 				e.Close()
 				return nil, err
+			}
+			if i > 0 && slices.Contains(c.OnDemand, pkg) {
+				// loaded once (compiled, its placement told), then closed: a session opens it
+				// again for the prompts it reads (tier.od)
+				q := 0
+				if x := ch.Program(context.WithoutCancel(ctx)).InShape["x"]; len(x) > 1 {
+					q = x[1]
+				}
+				where := "all on the NPU"
+				if !ch.OnNPU() {
+					where, allOnNPU = "NOT all on the NPU", false
+				}
+				ch.Close()
+				first, dev, octx := t.chains[0], e.dev, context.WithoutCancel(ctx) // opened later, past the load's context
+				t.share = func(path string) (*chain.Chain, error) { return first.Share(octx, dev, path) }
+				t.od = append(t.od, onDemandProg{pkg, q})
+				bar.Done(fmt.Sprintf("%s, %d tokens per call, %s, loaded for the prompts alone", console.Duration(bar.Elapsed()), q, where))
+				continue
 			}
 			t.chains = append(t.chains, ch)
 			if i == 0 && len(pkgs) > 1 && e.dev.Info().Backend == "qnn" {
@@ -649,6 +681,18 @@ func (t *tier) session(cm llm.Cached) (*decode.Session, error) {
 	for i, p := range t.progs[1:] {
 		if err := s.Add(p); err != nil {
 			return nil, fmt.Errorf("chat: %s: %w", filepath.Base(t.chains[i+1].Parts()[0].Path), err)
+		}
+	}
+	for _, od := range t.od {
+		path, share := od.path, t.share
+		if err := s.AddOnDemand(od.q, func() (decode.Program, io.Closer, error) {
+			ch, err := share(path)
+			if err != nil {
+				return decode.Program{}, nil, err
+			}
+			return ch.Program(context.Background()), ch, nil
+		}); err != nil {
+			return nil, fmt.Errorf("chat: %s: %w", filepath.Base(path), err)
 		}
 	}
 	// the soft cap of the logits, where the host applies it, goes on the few that sampling looks
