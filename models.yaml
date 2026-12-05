@@ -259,6 +259,7 @@ models:
     tag: mini
     kind: chat
     from: hf:thinkingmachines/Inkling-2-Mini
+    # paused (2026-12-06): too slow on Apple's Neural Engine and AMD's NPU for now (docs/design/moe.md)
     develop: true
     license: {id: apache-2.0, url: "https://huggingface.co/thinkingmachines/Inkling-2-Mini", class: open}
     machine: {apple: 16}

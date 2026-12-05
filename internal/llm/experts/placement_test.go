@@ -292,8 +292,8 @@ func TestPlacementMixedForms(t *testing.T) {
 	sh := Shape{Hidden: 256, Inter: 256, Experts: E, TopK: 2}
 	H, I := sh.Hidden, sh.Inter
 	h := &Host{shape: sh, layers: map[int]*hostLayer{
-		0: {format: FormatNVFP4, gw: make([]byte, E*2*I*H/2), ge: make([]byte, E*2*I*H/16), dw: make([]byte, E*H*I/2), de: make([]byte, E*H*I/16)},
-		1: {format: FormatQ8, gw: make([]byte, E*2*I*H), ge: make([]byte, E*2*I*H/16), dw: make([]byte, E*H*I), de: make([]byte, E*H*I/16)},
+		0: {format: FormatNVFP4, dformat: FormatNVFP4, gw: make([]byte, E*2*I*H/2), ge: make([]byte, E*2*I*H/16), dw: make([]byte, E*H*I/2), de: make([]byte, E*H*I/16)},
+		1: {format: FormatQ8, dformat: FormatQ8, gw: make([]byte, E*2*I*H), ge: make([]byte, E*2*I*H/16), dw: make([]byte, E*H*I), de: make([]byte, E*H*I/16)},
 	}}
 	h.usage = NewUsage(L, E)
 	nv, q8 := formatSizes(FormatNVFP4, sh), formatSizes(FormatQ8, sh)

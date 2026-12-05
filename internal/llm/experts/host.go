@@ -69,25 +69,46 @@ const (
 	// FormatQ8 is int8 by blocks of 32 with an fp16 scale a block (mxfp4.RowsQ8): Inkling 2's
 	// MXFP8 experts as the host runs them.
 	FormatQ8 = "q8"
+	// FormatQ2 is 2 bits a weight by blocks of 32 with an fp16 scale a block (mxfp4.RowsQ2): an
+	// expert in 2.5 bits a weight, where a model's experts do not fit in memory (Inkling-2-Mini's
+	// on 16 GB). Told from NVFP4 by its scales' F16 (FormatNVFP4OrQ8).
+	FormatQ2 = "q2"
+	// FormatQ3 is 3 bits a weight by blocks of 32 with an fp16 scale (mxfp4.RowsQ3): 3.5 bits a
+	// weight. Told from Q8 by its scales' F16 (its values I8 in name: bytes).
+	FormatQ3 = "q3"
 	// FormatNVFP4OrQ8 is FormatNVFP4 or FormatQ8 by the values' type in the checkpoint (U8 or
 	// I8): a record of the same names for either (Inkling 2's derived checkpoint, whose layers
 	// of MXFP8 in the release are Q8), its factors read only for NVFP4.
 	FormatNVFP4OrQ8 = "nvfp4|q8"
 )
 
-// resolveFormat is n's form, FormatNVFP4OrQ8 resolved by its values' type (dtype).
-func resolveFormat(n MXFP4, dtype func(string) string) (string, error) {
+// resolveFormat is n's forms of its gate and up and of its down projection, FormatNVFP4OrQ8
+// resolved by each one's values' and scales' types (dtype): U8 values NVFP4 (U8 scales) or Q2
+// (F16 scales), I8 ones Q8. The two may differ (a model's 2 bit gate and up beside a down of 4).
+func resolveFormat(n MXFP4, dtype func(string) string) (gate, down string, err error) {
 	if n.Format != FormatNVFP4OrQ8 {
-		return n.Format, nil
+		return n.Format, n.Format, nil
 	}
-	switch t := dtype(n.GateUpBlocks); t {
-	case "U8":
-		return FormatNVFP4, nil
-	case "I8":
-		return FormatQ8, nil
-	default:
-		return "", fmt.Errorf("experts: %s is %q, neither NVFP4's U8 nor Q8's I8", n.GateUpBlocks, t)
+	of := func(values, scales string) (string, error) {
+		switch t := dtype(values); t {
+		case "U8":
+			if dtype(scales) == "F16" {
+				return FormatQ2, nil
+			}
+			return FormatNVFP4, nil
+		case "I8":
+			if dtype(scales) == "F16" {
+				return FormatQ3, nil
+			}
+			return FormatQ8, nil
+		default:
+			return "", fmt.Errorf("experts: %s is %q, neither NVFP4's or Q2's U8 nor Q8's or Q3's I8", values, t)
+		}
 	}
+	if gate, err = of(n.GateUpBlocks, n.GateUpScales); err == nil {
+		down, err = of(n.DownBlocks, n.DownScales)
+	}
+	return gate, down, err
 }
 
 // ActGptOss is gpt-oss's gated unit: the gate clamped to Limit, the up to ±Limit,
@@ -120,7 +141,8 @@ type HostRecord struct {
 }
 
 type hostLayer struct {
-	format         string // MXFP4.Format
+	format         string // MXFP4.Format: its gate and up projection's
+	dformat        string // its down projection's (resolveFormat: another form where a checkpoint has it)
 	gw, ge, dw, de []byte // every expert's blocks and scales, mapped
 	gb, db         []float32
 	cb             []float32 // the bias of the choice (MXFP4.ChoiceBias), nil for none
@@ -172,7 +194,10 @@ func (hl *hostLayer) arrays(sh Shape) [4]struct {
 
 // sizes are an expert's bytes of the gate and up values and scales and of the down ones, in the
 // layer's form.
-func (hl *hostLayer) sizes(sh Shape) [4]int { return formatSizes(hl.format, sh) }
+func (hl *hostLayer) sizes(sh Shape) [4]int {
+	g, d := formatSizes(hl.format, sh), formatSizes(hl.dformat, sh)
+	return [4]int{g[0], g[1], d[2], d[3]}
+}
 
 func formatSizes(format string, sh Shape) [4]int {
 	H, I := sh.Hidden, sh.Inter
@@ -181,6 +206,10 @@ func formatSizes(format string, sh Shape) [4]int {
 		return [4]int{2 * I * H / 2, 2 * I * H / 16, H * I / 2, H * I / 16}
 	case FormatQ8:
 		return [4]int{2 * I * H, 2 * I * H / 16, H * I, H * I / 16}
+	case FormatQ2:
+		return [4]int{2 * I * H / 4, 2 * I * H / 16, H * I / 4, H * I / 16}
+	case FormatQ3:
+		return [4]int{2 * I * H * 3 / 8, 2 * I * H / 16, H * I * 3 / 8, H * I / 16}
 	}
 	return [4]int{2 * I * H / 2, 2 * I * H / 32, H * I / 2, H * I / 32}
 }
@@ -189,7 +218,11 @@ func formatSizes(format string, sh Shape) [4]int {
 // or down projection with v: w and s are the expert's values and scales of that projection.
 func (hl *hostLayer) rows(out []float32, w, s []byte, e int, gate bool, lo, hi, cols int, v *mxfp4.Vec) {
 	nb := cols / mxfp4.Block
-	switch hl.format {
+	format := hl.format
+	if !gate {
+		format = hl.dformat
+	}
+	switch format {
 	case FormatNVFP4:
 		g := hl.df[e]
 		if gate {
@@ -198,6 +231,10 @@ func (hl *hostLayer) rows(out []float32, w, s []byte, e int, gate bool, lo, hi, 
 		mxfp4.RowsNV(out, w[lo*nb*16:hi*nb*16], s[lo*nb*2:hi*nb*2], g, v)
 	case FormatQ8:
 		mxfp4.RowsQ8(out, w[lo*nb*mxfp4.Block:hi*nb*mxfp4.Block], s[lo*nb*2:hi*nb*2], v)
+	case FormatQ2:
+		mxfp4.RowsQ2(out, w[lo*nb*8:hi*nb*8], s[lo*nb*2:hi*nb*2], v)
+	case FormatQ3:
+		mxfp4.RowsQ3(out, w[lo*nb*12:hi*nb*12], s[lo*nb*2:hi*nb*2], v)
 	default:
 		mxfp4.Rows(out, w[lo*nb*16:hi*nb*16], s[lo*nb:hi*nb], v)
 	}
@@ -347,17 +384,20 @@ func OpenHostWith(rec *HostRecord, sh Shape, p Placement) (*Host, error) {
 			return t.DType
 		}
 		var err error
-		if n.Format, err = resolveFormat(n, dtype); err != nil {
+		var down string
+		if n.Format, down, err = resolveFormat(n, dtype); err != nil {
 			h.Close()
 			return nil, err
 		}
-		switch n.Format {
-		case "", FormatNVFP4, FormatQ8:
-		default:
-			h.Close()
-			return nil, fmt.Errorf("experts: layer %d's experts are in %q, not a form the host runs", l, n.Format)
+		for _, f := range []string{n.Format, down} {
+			switch f {
+			case "", FormatNVFP4, FormatQ8, FormatQ2, FormatQ3:
+			default:
+				h.Close()
+				return nil, fmt.Errorf("experts: layer %d's experts are in %q, not a form the host runs", l, f)
+			}
 		}
-		hl := &hostLayer{format: n.Format, seen: make([]atomic.Int64, E)}
+		hl := &hostLayer{format: n.Format, dformat: down, seen: make([]atomic.Int64, E)}
 		sz := hl.sizes(sh)
 		for i, t := range []struct {
 			b    *[]byte
@@ -376,9 +416,16 @@ func OpenHostWith(rec *HostRecord, sh Shape, p Placement) (*Host, error) {
 			hl.cb, err = floats(n.ChoiceBias, E)
 		}
 		if err == nil && n.Format == FormatNVFP4 {
-			if n.GateUpFactor == "" || n.DownFactor == "" {
-				err = fmt.Errorf("experts: layer %d's NVFP4 experts have no factors", l)
-			} else if hl.gf, err = floats(n.GateUpFactor, E); err == nil {
+			if n.GateUpFactor == "" {
+				err = fmt.Errorf("experts: layer %d's NVFP4 gate and up have no factors", l)
+			} else {
+				hl.gf, err = floats(n.GateUpFactor, E)
+			}
+		}
+		if err == nil && down == FormatNVFP4 {
+			if n.DownFactor == "" {
+				err = fmt.Errorf("experts: layer %d's NVFP4 down projections have no factors", l)
+			} else {
 				hl.df, err = floats(n.DownFactor, E)
 			}
 		}
@@ -1490,7 +1537,7 @@ func (h *Host) Run(layer int, rows [][]float32, idx [][]int, w [][]float32, out 
 	if h.reads {
 		h.readChosen(key, byExpert)
 	}
-	if h.npu != nil && hl.format == "" {
+	if h.npu != nil && hl.format == "" && hl.dformat == "" {
 		if ok, err := h.tryRunPrefillNPU(hl, rows, byExpert, byK, w, out); err != nil {
 			return err
 		} else if ok {
@@ -1542,11 +1589,15 @@ func (h *Host) runExpertsCPU(hl *hostLayer, es []int, rows [][]float32, byExpert
 	// runJobs is mxfp4.Run of the jobs for MXFP4, mxfp4.RunNV for NVFP4, the jobs' vectors one
 	// by one over the cores for Q8 (Job's E is the scales)
 	runJobs := func(gate bool, cols int, jobs []mxfp4.Job, es []int) {
-		if hl.format == "" {
+		format := hl.format
+		if !gate {
+			format = hl.dformat
+		}
+		if format == "" {
 			mxfp4.Run(jobs...)
 			return
 		}
-		if hl.format == FormatNVFP4 {
+		if format == FormatNVFP4 {
 			// by SMMLA as MXFP4's, each expert's factor with its matrix
 			for j := range jobs {
 				if jobs[j].G = hl.df[es[j]]; gate {

@@ -59,3 +59,19 @@ func mmNV28Kernel(w, s []byte, p *[4]pairVec, g float32, out *[16]float32) bool 
 	}
 	return true
 }
+
+//go:noescape
+func mvQ2NEON(w, s *byte, q *int8, vs *float32, nb, rows int, lut *int8, out *float32)
+
+// q2Lut are the Q2 codes' values for TBL.
+var q2Lut = [16]int8{-3, -1, 1, 3}
+
+// rowsQ2Kernel is RowsQ2 in one call: false when a row's blocks are not a multiple of 4.
+func rowsQ2Kernel(out []float32, w, s []byte, v *Vec) bool {
+	nb := len(s) / 2 / len(out)
+	if nb == 0 || nb%4 != 0 {
+		return false
+	}
+	mvQ2NEON(&w[0], &s[0], &v.Q[0], &v.S[0], nb, len(out), &q2Lut[0], &out[0])
+	return true
+}

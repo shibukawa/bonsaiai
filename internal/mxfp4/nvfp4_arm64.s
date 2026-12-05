@@ -334,3 +334,87 @@ mmnv:
 	MOVD out+64(FP), R14
 	VST1 [V24.S4, V25.S4, V26.S4, V27.S4], (R14)
 	RET
+
+// func mvQ2NEON(w, s *byte, q *int8, vs *float32, nb, rows int, lut *int8, out *float32)
+// mvQ8NEON for Q2 rows: a block's 8 bytes of 2 bit codes made its 32 int8 values by lut (the
+// codes' values -3 -1 1 3) in q's order: a byte's bits 0-1 the evens 0-7, 2-3 the evens 8-15,
+// 4-5 the odds 0-7, 6-7 the odds 8-15 (mxfp4.Q2). nb a multiple of 4.
+TEXT ·mvQ2NEON(SB), NOSPLIT, $0-64
+	MOVD w+0(FP), R0
+	MOVD s+8(FP), R1
+	MOVD q+16(FP), R10
+	MOVD vs+24(FP), R11
+	MOVD nb+32(FP), R12
+	MOVD rows+40(FP), R7
+	MOVD lut+48(FP), R13
+	MOVD out+56(FP), R8
+	VLD1 (R13), [V30.B16]
+	VMOVI $3, V31.B16
+q2row:
+	MOVD R10, R2
+	MOVD R11, R3
+	MOVD R12, R4
+	VMOVI $0, V8.B16
+q2quad:
+	VLD1.P 32(R0), [V28.B16, V29.B16]
+	// blocks 0 and 1 (V28) into V16-V19, as mvQ8NEON's: a block's evens then its odds
+	VAND V31.B16, V28.B16, V9.B16
+	VUSHR $2, V28.B16, V14.B16
+	VAND V31.B16, V14.B16, V14.B16
+	VUSHR $4, V28.B16, V15.B16
+	VAND V31.B16, V15.B16, V15.B16
+	VUSHR $6, V28.B16, V26.B16
+	VTBL V9.B16, [V30.B16], V9.B16
+	VTBL V14.B16, [V30.B16], V14.B16
+	VTBL V15.B16, [V30.B16], V15.B16
+	VTBL V26.B16, [V30.B16], V26.B16
+	ZIP1D(14, 9, 16)
+	ZIP1D(26, 15, 17)
+	ZIP2D(14, 9, 18)
+	ZIP2D(26, 15, 19)
+	// blocks 2 and 3 (V29) into V20-V23
+	VAND V31.B16, V29.B16, V9.B16
+	VUSHR $2, V29.B16, V14.B16
+	VAND V31.B16, V14.B16, V14.B16
+	VUSHR $4, V29.B16, V15.B16
+	VAND V31.B16, V15.B16, V15.B16
+	VUSHR $6, V29.B16, V26.B16
+	VTBL V9.B16, [V30.B16], V9.B16
+	VTBL V14.B16, [V30.B16], V14.B16
+	VTBL V15.B16, [V30.B16], V15.B16
+	VTBL V26.B16, [V30.B16], V26.B16
+	ZIP1D(14, 9, 20)
+	ZIP1D(26, 15, 21)
+	ZIP2D(14, 9, 22)
+	ZIP2D(26, 15, 23)
+	VLD1.P 64(R2), [V0.B16, V1.B16, V2.B16, V3.B16]
+	VLD1.P 64(R2), [V4.B16, V5.B16, V6.B16, V7.B16]
+	FMOVD.P 8(R1), F24
+	VLD1.P 16(R3), [V27.S4]
+	FCVTL(24, 25)
+	FMUL4S(27, 25, 25)
+	VMOVI $0, V10.B16
+	VMOVI $0, V11.B16
+	VMOVI $0, V12.B16
+	VMOVI $0, V13.B16
+	SDOT(0, 16, 10)
+	SDOT(2, 18, 11)
+	SDOT(4, 20, 12)
+	SDOT(6, 22, 13)
+	SDOT(1, 17, 10)
+	SDOT(3, 19, 11)
+	SDOT(5, 21, 12)
+	SDOT(7, 23, 13)
+	ADDP4S(11, 10, 10)
+	ADDP4S(13, 12, 12)
+	ADDP4S(12, 10, 10)
+	SCVTF4S(10, 10)
+	FMLA4S(25, 10, 8)
+	SUBS $4, R4, R4
+	BNE q2quad
+	FADDP4S(8, 8, 8)
+	FADDP4S(8, 8, 8)
+	FMOVS.P F8, 4(R8)
+	SUBS $1, R7, R7
+	BNE q2row
+	RET

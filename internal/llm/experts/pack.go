@@ -57,7 +57,7 @@ func WritePack(rec *HostRecord, dir string) error {
 	seen := map[string]bool{} // the passes of a looped model name the same tensors
 	for _, l := range slices.Sorted(maps.Keys(rec.Layers)) {
 		n, _ := routerNames(rec, l) // the router and norm the prefetcher reads, gpt-oss's named by it
-		format, err := resolveFormat(n, func(name string) string {
+		format, down, err := resolveFormat(n, func(name string) string {
 			f, _, err := open(name)
 			if err != nil {
 				return ""
@@ -69,7 +69,10 @@ func WritePack(rec *HostRecord, dir string) error {
 			return err
 		}
 		if format != FormatNVFP4 {
-			n.GateUpFactor, n.DownFactor = "", "" // NVFP4's alone
+			n.GateUpFactor = "" // NVFP4's alone
+		}
+		if down != FormatNVFP4 {
+			n.DownFactor = ""
 		}
 		for _, name := range []string{n.GateUpBlocks, n.GateUpScales, n.DownBlocks, n.DownScales, n.GateUpBias, n.DownBias, n.Router, n.RouterBias, n.Norm, n.GateUpFactor, n.DownFactor} {
 			if name == "" || seen[name] {

@@ -121,7 +121,10 @@ BonsaiAI が専門家の混合 (MoE) のモデルをどう動かすか: Apple �
 - 部品: sink つきの注意、YaRN、bias つきの router。部品の間で上のカーネルが専門家を回す。
 - 精度 (Neural Engine、float32 の transformers との KL、5 つの文): 注意が lut8 (16 行ごとに 1 つの表) 0.284、`lut8r` 0.069、fp16 0.033。射影の行の大きさは最大 6600 倍違うので、16 行の表では小さい行の段が足りない。`lut8r` は行ごとに最大値 (fp16、1 以下) で割り、bias の前に掛け戻す。出力層の `lut6r` は lut8 に対して平均 KL 約 +0.004、1 ステップ 10.2 → 8.1 ms。答えが最も良いのは `--format-for=self_attn=fp16`。
 
-### Apple の Inkling 2 Mini (移植中)
+### Apple の Inkling 2 Mini (中断)
+
+- 2026-12-06 に中断: Apple の Neural Engine でも AMD の NPU でも十分な速さが出ない。16 GB の M3 で生成 2.8〜4.8 トークン/秒、プロンプト約 14 トークン/秒 (gpt-oss-20b は 12〜18 と約 110)。1 トークンの仕事が gpt-oss の約 4 倍あり (ループで 1 トークン 48 層、各層 128 個から 8 個の専門家: 384 回の専門家の計算、gpt-oss は 96 回)、16 GB では専門家 (NVFP4 で 13.8 GB) がメモリに残らない: 全部メモリにあっても (下の 2 ビットの専門家) M3 で 7.4〜7.6 トークン/秒。メモリ帯域が大きく増えたチップ (またはメモリの多い機械) が出たら再開する (`tools/inkling2/bench.sh` は重みなしで計時する)。
+- NVFP4 より少ないビット数、16 GB のため (試して採らなかった): 32 個ごとの一様な符号と fp16 のスケール、入力の重要度で重みを付けた丸め (unsloth の Inkling-2-Mini の imatrix): Q2 (2.5 ビット、`mxfp4.Q2`、NEON のカーネル) と Q3 (3.5 ビット、`mxfp4.Q3`、Go)。ホストは gate/up と down で別の形式を持てる (`resolveFormat`)。全部 Q2: 7.6 GB、7.4〜7.6 トークン/秒、KL 0.72 (argmax 19/33)。gate/up だけ Q2 で 0.61。層 0〜5、6〜11、12〜17、18〜23 だけ Q2 で 0.13、0.18、0.37、0.67。全部 Q3 は 10.7 GB で KL 0.23。同じ組だけ Q3 で 0.061、0.060、0.110、0.168 (全部 NVFP4 で 0.035): 層 0〜11 を Q3 にしても 1.5 GB 減って KL が約 +0.05。一様な符号は減らす量より失う量が多い。unsloth の UD-IQ2_XXS (格子の符号帳、専門家は約 7.4 GB) はここでは測っていない。`lowbit_variant_test.go` がその種のチェックポイントを書く。
 
 - 移植 (`internal/llm/inkling2`、transformers の modeling_inkling2_loop.py から): 回を層として扱う (Layers 48、`WeightLayer`)。Ouro と同じ。毎層の router で切る (`llm.Routed`)。部品は、層の終わり (専門家の出力の post_mlp_convolution と残差) と、次の層の router まで (attention residual、2 回目と 3 回目のメッセージ、注意とその畳み込み、MLP の入力と norm)。層が隠れ状態のほかに受け取るものは、名前で部品の間を渡す: `blk_V` (塊を始める層に入る隠れ状態) と `loop_P` (回 P の出力)。
 - キャッシュつきでは全部の層の注意をプログラムが行い、注意で分けない (相対位置のバイアスとトークンごとの sink がプログラムの側にあるため)。窓の層は窓のリング、全体の層は `Cache` 位置、畳み込みの窓が層ごとに 4 つ (`win_k/v/a/m_V`)。キャッシュのキーの相対バイアスは、ホストが渡す距離の one-hot (`rel_sliding`、`rel_full`: 範囲 × キー) から、ステップの中のキーのものは相対シフト (Transformer-XL の) で。全体の層の問い合わせの倍率は `log_scale` (8192 位置までは 1)。

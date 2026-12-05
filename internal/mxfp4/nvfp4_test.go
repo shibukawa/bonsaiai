@@ -285,3 +285,113 @@ func TestQuantizeNV(t *testing.T) {
 		t.Logf("relative error %.3f", rel)
 	}
 }
+
+// Q2: the codes laid out as the dot product reads them (DequantizeQ2's values times the vector's
+// are RowsQ2's), each block's error weighed by the importance (a column of 100 times the others'
+// importance comes out closer), and the error of a normal row at 2 bits.
+func TestQ2(t *testing.T) {
+	r := rand.New(rand.NewPCG(7, 8))
+	const cols, rows = 2304, 9
+	x := make([]float32, rows*cols)
+	for i := range x {
+		x[i] = float32(r.NormFloat64())
+	}
+	nb := cols / Block
+	w, s := make([]byte, rows*nb*8), make([]byte, rows*nb*2)
+	for i := range rows {
+		QuantizeQ2(w[i*nb*8:(i+1)*nb*8], s[i*nb*2:(i+1)*nb*2], x[i*cols:(i+1)*cols], nil)
+	}
+	v := NewVec(cols)
+	v.Quantize(randRow(r, cols))
+	got := make([]float32, rows)
+	RowsQ2(got, w, s, v)
+	vals := vecValues(v)
+	deq := make([]float32, cols)
+	var se, sx float64
+	for i := range rows {
+		DequantizeQ2(deq, w[i*nb*8:(i+1)*nb*8], s[i*nb*2:(i+1)*nb*2])
+		var want float64
+		for j := range cols {
+			want += float64(deq[j]) * vals[j]
+			d := float64(deq[j] - x[i*cols+j])
+			se, sx = se+d*d, sx+float64(x[i*cols+j]*x[i*cols+j])
+		}
+		if math.Abs(float64(got[i])-want) > 1e-3*(1+math.Abs(want)) {
+			t.Fatalf("row %d: RowsQ2 %g, the dequantized values' %g", i, got[i], want)
+		}
+	}
+	rel := math.Sqrt(se / sx)
+	t.Logf("relative error %.3f", rel)
+	if rel > 0.40 {
+		t.Errorf("relative error %.3f", rel)
+	}
+	// a column weighed 100 times comes out closer than unweighed
+	imp := make([]float32, cols)
+	for j := range imp {
+		imp[j] = 1
+		if j%32 == 5 {
+			imp[j] = 100
+		}
+	}
+	var e0, e1 float64
+	w2, s2 := make([]byte, nb*8), make([]byte, nb*2)
+	for i := range rows {
+		row := x[i*cols : (i+1)*cols]
+		for k, im := range [][]float32{nil, imp} {
+			QuantizeQ2(w2, s2, row, im)
+			DequantizeQ2(deq, w2, s2)
+			for j := 5; j < cols; j += 32 {
+				d := float64(deq[j] - row[j])
+				if k == 0 {
+					e0 += d * d
+				} else {
+					e1 += d * d
+				}
+			}
+		}
+	}
+	if e1 >= e0 {
+		t.Errorf("the important columns' error %.3g with their importance, %.3g without", e1, e0)
+	}
+	t.Logf("important columns' squared error %.3g, unweighed %.3g", e1, e0)
+}
+
+// Q3: RowsQ3 is the dot product of DequantizeQ3's values, and a normal row's error is about half
+// Q2's.
+func TestQ3(t *testing.T) {
+	r := rand.New(rand.NewPCG(9, 10))
+	const cols, rows = 2304, 5
+	x := make([]float32, rows*cols)
+	for i := range x {
+		x[i] = float32(r.NormFloat64())
+	}
+	nb := cols / Block
+	w, s := make([]byte, rows*nb*12), make([]byte, rows*nb*2)
+	for i := range rows {
+		QuantizeQ3(w[i*nb*12:(i+1)*nb*12], s[i*nb*2:(i+1)*nb*2], x[i*cols:(i+1)*cols], nil)
+	}
+	v := NewVec(cols)
+	v.Quantize(randRow(r, cols))
+	got := make([]float32, rows)
+	RowsQ3(got, w, s, v)
+	vals := vecValues(v)
+	deq := make([]float32, cols)
+	var se, sx float64
+	for i := range rows {
+		DequantizeQ3(deq, w[i*nb*12:(i+1)*nb*12], s[i*nb*2:(i+1)*nb*2])
+		var want float64
+		for j := range cols {
+			want += float64(deq[j]) * vals[j]
+			d := float64(deq[j] - x[i*cols+j])
+			se, sx = se+d*d, sx+float64(x[i*cols+j]*x[i*cols+j])
+		}
+		if math.Abs(float64(got[i])-want) > 1e-3*(1+math.Abs(want)) {
+			t.Fatalf("row %d: RowsQ3 %g, the dequantized values' %g", i, got[i], want)
+		}
+	}
+	rel := math.Sqrt(se / sx)
+	t.Logf("relative error %.3f", rel)
+	if rel > 0.20 {
+		t.Errorf("relative error %.3f", rel)
+	}
+}
