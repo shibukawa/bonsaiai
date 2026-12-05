@@ -32,6 +32,7 @@ from ml_dtypes import bfloat16
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import iron  # noqa: E402
+from iron import Scratchpad  # noqa: E402,F401  (_profile's graph)
 
 import inkling2_ref as ref  # noqa: E402
 import iron_inkling2 as base  # noqa: E402
@@ -467,3 +468,72 @@ def bonsaiai_model(a, name: str):
     if name != "Inkling2":
         raise SystemExit(f"{__name__} makes Inkling2, not {name}")
     return Inkling2
+
+
+# --- a measurement: one command of the step alone ------------------------------------------------
+
+
+def _profile(argv=None) -> int:
+    """One command (run v's) of the decode step as a graph of its own, its phases cut to the first
+    n (BONSAIAI_INKSTEP_PHASES): irongraph times it."""
+    import argparse
+    import json as _json
+    import os
+
+    from iron import Scratchpad
+    from iron_graph import bind_device, export_graph
+
+    ap = argparse.ArgumentParser()
+    ap.add_argument("checkpoint")
+    ap.add_argument("out", type=Path)
+    ap.add_argument("--run", type=int, default=7)
+    ap.add_argument("--rows", type=int, default=2048)
+    a = ap.parse_args(argv)
+    bind_device("npu2", 8)
+    c = ref.Config(_json.loads((Path(a.checkpoint) / "config.json").read_text()))
+    ck = ref.Checkpoint(a.checkpoint)
+    v = a.run
+    md = object.__new__(Inkling2)
+    md.ink = c
+    md.config = type("C", (), dict(max_seq_len=a.rows))()
+    ls = sorted({c.weight_layer(v), c.weight_layer(v - 1)})
+    wl = {l: RLayer(c, ck, l) for l in ls}
+    md.wl = type("W", (), dict(__getitem__=lambda self, l: wl[l]))()
+    rr = {u: RRun(a.rows, wl[c.weight_layer(u)]._bias) for u in (v - 1, v)}
+    md.rr = type("R", (), dict(__getitem__=lambda self, u: rr[u]))()
+    md.ls_full = iron.param(bf(np.ones((a.rows, 16))))
+    md.ls_one = md.ls_full
+    md.step_op = S.step_operator(float(c.gate_cap), float(c.up_cap), float(c.route_scale), float(c.eps))
+    md.caller = S.Caller(md.step_op)
+    nph = int(os.environ.get("BONSAIAI_INKSTEP_PHASES", "99"))
+    f_in = iron.param(bf(np.zeros((1, WD))))
+    rwo = iron.param(bf(np.zeros(S.WV + S.RWO_PAD)))
+
+    class Graph(iron.Graph):
+        def __init__(self):
+            self.blocks = iron.state((NB, WD))
+            md.blocks = self.blocks
+
+        def body(self, x, *, p: Scratchpad[np.int32], e0: Scratchpad[np.int32]):
+            md.ids = {v - 1: [e0 + i for i in range(TOP)]}
+            m = Cmd()
+            pos = p
+            vals = dict(zat=pos * WD, zfirst=iron.clamp(pos * WD - 3 * WD, lo=0), nprev=iron.clamp(pos, hi=3))
+            prev = dict(f=f_in, residual=x, rwo=rwo)
+            h = md.experts_and_conv(m, v, prev, vals)
+            vals.update(kvat=pos * KVR, cfirst=iron.clamp(pos * KVR - 3 * KVR, lo=0), lsat=pos * 16)
+            md.layer(m, v, h, vals, pos)
+            dz = md.caller.dz
+            r = md.caller(m.ph[:nph], vals, z=[rr[v].conva, rr[v - 1].convm, self.blocks, dz],
+                          za=[rr[v].kv, rr[v].ckv])
+            return r["Y"][0]
+
+    gr = Graph()
+    cg = gr.compile(x=(1, WD))
+    export_graph(cg, a.out, "inkcmd", dict(run=v))
+    print(f"{a.out}: run {v}'s command, {nph} phases")
+    return 0
+
+
+if __name__ == "__main__" and len(sys.argv) > 1 and sys.argv[1] == "profile":
+    sys.exit(_profile(sys.argv[2:]))

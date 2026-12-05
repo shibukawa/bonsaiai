@@ -884,6 +884,9 @@ def step_operator(gcap: float = 4.0, ucap: float = 25.0, scale: float = 8.0, eps
                     rowfill(self, i, "b", c, groups)
                     rowfill(self, i, "c", c, groups)
                     pad(self, i, c, COLS * CORES * YO + 2 * groups * CW)
+            if os.environ.get("BONSAIAI_INKSTEP_BDLOG"):  # a measurement: a phase's descriptors
+                print(f"bdlog phase {i} kind {kind} fills {sum(len(v) for v in DEFER.values())} drains {len(ds)}",
+                      file=sys.stderr)
             flush()
             pending.append((i, ds, list(FILLS)))
             FILLS.clear()
