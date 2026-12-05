@@ -520,6 +520,10 @@ plans in `model-recipes.yaml`'s `apple.experts`): `2bit` on 16 GB, `3bit` on 24 
   model's own answers 2bit is 10 % above MXFP4, on the docs 3.7 %: what is left is the formats',
   which a codebook (llama.cpp's i-quants, Unsloth's IQ2_XXS) or more bits would narrow.
 
+With q2i and the bits moved (the plan of now), against MXFP4 in turn on the same M2 16 GB: 7.7-10.0
+tokens/s against 7.1-8.2 (6 prompts × 150 tokens). MXFP4's 5.2-5.9 below was with 8 experts brought
+in ahead (`ai/text/engine` did not pass `experts_prefetch` then), and q2k's numbers likewise.
+
 Measured (M2 16 GB, the Neural Engine's programs in lut8 for all):
 
 | experts | size | perplexity (6035 tokens of other text) | generation (6 prompts × 150 tokens) |
