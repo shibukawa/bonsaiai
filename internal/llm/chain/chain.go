@@ -230,8 +230,8 @@ func open(ctx context.Context, dev *bonsaiai.Device, man *llm.Manifest, shared m
 			return nil, err
 		}
 	}
-	if p, ok := experts.DebugOpt("pack"); ok && o.ExpertsPack == "" {
-		o.ExpertsPack = p // BONSAIAI_DEV's moe.pack=FILE
+	if p, ok := experts.DebugOpt("pack"); ok && p != "" {
+		o.ExpertsPack = p // BONSAIAI_DEV's moe.pack=FILE, over the model's
 	}
 	if man.Experts != nil && o.ExpertsPack != "" {
 		if man.Experts.Host == nil {

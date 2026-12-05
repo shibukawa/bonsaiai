@@ -171,3 +171,216 @@ sb3:
 	SUBS $1, R6, R6
 	BNE row3
 	RET
+
+// Four vectors at once (rows4Q2NEON, rows4Q3NEON): a row's blocks unpacked once, their dot
+// products with each vector. Registers: V0 a pair's low bits, V1 Q3's high bits, V2-V5 the
+// pair's fields, V6 a block's k, V7 the super block's k bytes, V10 them interleaved, V11 the
+// picks, V12-V15 four blocks' scales times d of each vector, V17 d, V18-V20 a product, V21-V24
+// the vectors' sums; V26-V31 the constants as above. R5-R8 the vectors' int8, R13-R16 their
+// scales, R19-R22 their outputs.
+#define DOT1(RQ, s, acc, lane, xa, xb) \
+	VLD1.P 32(RQ), [V19.B16, V20.B16] \
+	VMOVI $0, V18.B16 \
+	SDOT(19, xa, 18) \
+	SDOT(20, xb, 18) \
+	SCVTF4S(18, 18) \
+	FMLAEI(s, 18, acc, lane)
+
+#define BLOCK4(XA, XB, xa, xb, lane) \
+	VTBL V11.B16, [V10.B16], V6.B16 \
+	VADD V28.B16, V11.B16, V11.B16 \
+	VTBL XA.B16, [V30.B16], XA.B16 \
+	VTBL XB.B16, [V30.B16], XB.B16 \
+	MUL16B(6, xa, xa) \
+	MUL16B(6, xb, xb) \
+	DOT1(R5, 12, 21, lane, xa, xb) \
+	DOT1(R6, 13, 22, lane, xa, xb) \
+	DOT1(R7, 14, 23, lane, xa, xb) \
+	DOT1(R8, 15, 24, lane, xa, xb)
+
+#define FIELDS4 \
+	VAND V31.B16, V0.B16, V2.B16 \
+	VUSHR $2, V0.B16, V3.B16 \
+	VUSHR $4, V0.B16, V4.B16 \
+	VUSHR $6, V0.B16, V5.B16 \
+	VAND V31.B16, V3.B16, V3.B16 \
+	VAND V31.B16, V4.B16, V4.B16
+
+#define HIGH04 \
+	BIT16B(26, 1, 2) \
+	VUSHR $1, V1.B16, V25.B16 \
+	BIT16B(26, 25, 3) \
+	VUSHR $2, V1.B16, V25.B16 \
+	BIT16B(26, 25, 4) \
+	VUSHR $3, V1.B16, V25.B16 \
+	BIT16B(26, 25, 5)
+
+#define HIGH14 \
+	VUSHR $4, V1.B16, V25.B16 \
+	BIT16B(26, 25, 2) \
+	VUSHR $5, V1.B16, V25.B16 \
+	BIT16B(26, 25, 3) \
+	VSHL $2, V1.B16, V25.B16 \
+	BIT16B(26, 25, 4) \
+	VSHL $1, V1.B16, V25.B16 \
+	BIT16B(26, 25, 5)
+
+// SCALES4: the next four blocks' scales of each vector, times d.
+#define SCALES4 \
+	VLD1.P 16(R13), [V12.S4] \
+	VLD1.P 16(R14), [V13.S4] \
+	VLD1.P 16(R15), [V14.S4] \
+	VLD1.P 16(R16), [V15.S4] \
+	FMULE0(17, 12, 12) \
+	FMULE0(17, 13, 13) \
+	FMULE0(17, 14, 14) \
+	FMULE0(17, 15, 15)
+
+// KD4(ks, d): the super block's k (at R0+ks) interleaved, its d (at R0+d).
+#define KD4(ks, d) \
+	MOVHU d(R0), R17 \
+	FMOVS R17, F17 \
+	FCVTSH(17, 17) \
+	MOVD ks(R0), R17 \
+	VMOV R17, V7.D[0] \
+	VAND V27.B16, V7.B16, V8.B16 \
+	VUSHR $4, V7.B16, V9.B16 \
+	ZIP1B(9, 8, 10) \
+	VORR V29.B16, V29.B16, V11.B16
+
+#define LOADPAIR(off) \
+	ADD $off, R0, R17 \
+	VLD1 (R17), [V0.B16]
+
+#define LOADHIGH(off) \
+	ADD $off, R0, R17 \
+	VLD1 (R17), [V1.B16]
+
+// ARGS4: the arguments of rows4Q2NEON and rows4Q3NEON (rows *byte, q *[4]*int8, s *[4]*float32,
+// nsb, n int, out *[4]*float32, tab *byte), the constants loaded.
+#define ARGS4 \
+	MOVD rows+0(FP), R0 \
+	MOVD q+8(FP), R17 \
+	MOVD 0(R17), R1 \
+	MOVD 8(R17), R2 \
+	MOVD 16(R17), R3 \
+	MOVD 24(R17), R4 \
+	MOVD s+16(FP), R17 \
+	MOVD 0(R17), R9 \
+	MOVD 8(R17), R10 \
+	MOVD 16(R17), R11 \
+	MOVD 24(R17), R12 \
+	MOVD nsb+24(FP), R23 \
+	MOVD n+32(FP), R24 \
+	MOVD out+40(FP), R17 \
+	MOVD 0(R17), R19 \
+	MOVD 8(R17), R20 \
+	MOVD 16(R17), R21 \
+	MOVD 24(R17), R22 \
+	MOVD tab+48(FP), R17 \
+	VLD1 (R17), [V29.B16, V30.B16] \
+	VMOVI $3, V31.B16 \
+	VMOVI $2, V28.B16 \
+	VMOVI $15, V27.B16 \
+	VMOVI $4, V26.B16
+
+#define ROWSTART4 \
+	MOVD R1, R5 \
+	MOVD R2, R6 \
+	MOVD R3, R7 \
+	MOVD R4, R8 \
+	MOVD R9, R13 \
+	MOVD R10, R14 \
+	MOVD R11, R15 \
+	MOVD R12, R16 \
+	MOVD R23, R25 \
+	VMOVI $0, V21.B16 \
+	VMOVI $0, V22.B16 \
+	VMOVI $0, V23.B16 \
+	VMOVI $0, V24.B16
+
+#define ROWEND4 \
+	FADDP4S(21, 21, 21) \
+	FADDP4S(21, 21, 21) \
+	FADDP4S(22, 22, 22) \
+	FADDP4S(22, 22, 22) \
+	FADDP4S(23, 23, 23) \
+	FADDP4S(23, 23, 23) \
+	FADDP4S(24, 24, 24) \
+	FADDP4S(24, 24, 24) \
+	FMOVS.P F21, 4(R19) \
+	FMOVS.P F22, 4(R20) \
+	FMOVS.P F23, 4(R21) \
+	FMOVS.P F24, 4(R22)
+
+// func rows4Q2NEON(rows *byte, q *[4]*int8, s *[4]*float32, nsb, n int, out *[4]*float32, tab *byte)
+TEXT ·rows4Q2NEON(SB), NOSPLIT, $0-56
+	ARGS4
+row42:
+	ROWSTART4
+sb42:
+	KD4(64, 72)
+	SCALES4
+	LOADPAIR(0)
+	FIELDS4
+	BLOCK4(V2, V3, 2, 3, 0)
+	BLOCK4(V4, V5, 4, 5, 1)
+	LOADPAIR(16)
+	FIELDS4
+	BLOCK4(V2, V3, 2, 3, 2)
+	BLOCK4(V4, V5, 4, 5, 3)
+	SCALES4
+	LOADPAIR(32)
+	FIELDS4
+	BLOCK4(V2, V3, 2, 3, 0)
+	BLOCK4(V4, V5, 4, 5, 1)
+	LOADPAIR(48)
+	FIELDS4
+	BLOCK4(V2, V3, 2, 3, 2)
+	BLOCK4(V4, V5, 4, 5, 3)
+	ADD $74, R0, R0
+	SUBS $1, R25, R25
+	BNE sb42
+	ROWEND4
+	SUBS $1, R24, R24
+	BNE row42
+	RET
+
+// func rows4Q3NEON(rows *byte, q *[4]*int8, s *[4]*float32, nsb, n int, out *[4]*float32, tab *byte)
+TEXT ·rows4Q3NEON(SB), NOSPLIT, $0-56
+	ARGS4
+row43:
+	ROWSTART4
+sb43:
+	KD4(96, 104)
+	SCALES4
+	LOADHIGH(64)
+	LOADPAIR(0)
+	FIELDS4
+	HIGH04
+	BLOCK4(V2, V3, 2, 3, 0)
+	BLOCK4(V4, V5, 4, 5, 1)
+	LOADPAIR(16)
+	FIELDS4
+	HIGH14
+	BLOCK4(V2, V3, 2, 3, 2)
+	BLOCK4(V4, V5, 4, 5, 3)
+	SCALES4
+	LOADHIGH(80)
+	LOADPAIR(32)
+	FIELDS4
+	HIGH04
+	BLOCK4(V2, V3, 2, 3, 0)
+	BLOCK4(V4, V5, 4, 5, 1)
+	LOADPAIR(48)
+	FIELDS4
+	HIGH14
+	BLOCK4(V2, V3, 2, 3, 2)
+	BLOCK4(V4, V5, 4, 5, 3)
+	ADD $106, R0, R0
+	SUBS $1, R25, R25
+	BNE sb43
+	ROWEND4
+	SUBS $1, R24, R24
+	BNE row43
+	RET

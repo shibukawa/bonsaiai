@@ -39,3 +39,38 @@ func BenchmarkRows(b *testing.B) {
 		}
 	})
 }
+
+// Four vectors: Rows4 against Rows four times.
+func BenchmarkRows4(b *testing.B) {
+	const rows, cols = 1024, 2048
+	r := rand.New(rand.NewPCG(3, 4))
+	var vs [4]*mxfp4.Vec
+	var out [4][]float32
+	for i := range vs {
+		x := make([]float32, cols)
+		for j := range x {
+			x[j] = float32(r.NormFloat64())
+		}
+		vs[i] = mxfp4.NewVec(cols)
+		vs[i].Quantize(x)
+		out[i] = make([]float32, rows)
+	}
+	for _, f := range []Format{Q2, Q3} {
+		w := make([]byte, rows*f.RowBytes(cols))
+		for i := range w {
+			w[i] = byte(r.IntN(256))
+		}
+		b.Run(f.Name+"/rows4", func(b *testing.B) {
+			for b.Loop() {
+				f.Rows4(&out, w, &vs)
+			}
+		})
+		b.Run(f.Name+"/rows-x4", func(b *testing.B) {
+			for b.Loop() {
+				for i := range 4 {
+					f.Rows(out[i], w, vs[i])
+				}
+			}
+		})
+	}
+}

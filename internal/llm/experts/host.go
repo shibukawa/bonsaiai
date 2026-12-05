@@ -1112,19 +1112,33 @@ func runJobs(f *lowbit.Format, cols int, jobs []mxfp4.Job) {
 	}
 	rb := f.RowBytes(cols)
 	rows := max(rowPiece/cols, 1)
-	type piece struct{ j, v, lo, hi int }
+	// pieces of rows of four of a job's vectors (lowbit.Rows4: a row unpacked once for the four),
+	// the last of fewer
+	type piece struct{ j, v, nv, lo, hi int }
 	var ps []piece
 	for j, jb := range jobs {
 		n := len(jb.W) / rb
-		for v := range jb.V {
+		for v := 0; v < len(jb.V); v += 4 {
 			for lo := 0; lo < n; lo += rows {
-				ps = append(ps, piece{j, v, lo, min(lo+rows, n)})
+				ps = append(ps, piece{j, v, min(4, len(jb.V)-v), lo, min(lo+rows, n)})
 			}
 		}
 	}
 	mxfp4.Parallel(len(ps), func(i int) {
 		p := ps[i]
 		jb := jobs[p.j]
-		f.Rows(jb.Out[p.v][p.lo:p.hi], jb.W[p.lo*rb:p.hi*rb], jb.V[p.v])
+		w := jb.W[p.lo*rb : p.hi*rb]
+		if p.nv < 4 {
+			for v := p.v; v < p.v+p.nv; v++ {
+				f.Rows(jb.Out[v][p.lo:p.hi], w, jb.V[v])
+			}
+			return
+		}
+		var out [4][]float32
+		var vs [4]*mxfp4.Vec
+		for k := range 4 {
+			out[k], vs[k] = jb.Out[p.v+k][p.lo:p.hi], jb.V[p.v+k]
+		}
+		f.Rows4(&out, w, &vs)
 	})
 }

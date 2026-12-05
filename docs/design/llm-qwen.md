@@ -472,7 +472,7 @@ plans in `model-recipes.yaml`'s `apple.experts`): `2bit` on 16 GB, `3bit` on 24 
   and three shifts give 16 codes in the order of the host's input vector (`at`), and Q3's high
   bits sit where a shift and `BIT` insert them. A dot product is a TBL for the levels, one for each
   block's `k`, `MUL`, two `SDOT`s and an `FMLA` by the block's scale: an expert's gate and up
-  (1024 rows of 2048) in 69 µs (q2k) and 84 µs (q3k) on a core of an M2, against MXFP4's 49 µs.
+  (1024 rows of 2048) in 69 µs (q2k) and 84 µs (q3k) on a core of an M2, against MXFP4's 49 µs. Four vectors at once (`Rows4`, a prompt's rows), the rows unpacked once: a prompt of 3199 tokens read in 44.5 s against 58 s a vector at a time (MXFP4: 47.5 s, with its hot experts on the Neural Engine).
 - **Plans** (`experts.ParseLowbitPlan`): `2bit` is Unsloth's UD-IQ2_XXS split of the model
   (`0-23:q2k/q3k,24-39:q3k/q3k`: the down projection one step above the gate and up, the later
   layers higher), 11.77 GB; `3bit` every layer in q3k, 13.3 GB.

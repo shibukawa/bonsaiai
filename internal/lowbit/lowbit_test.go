@@ -163,3 +163,42 @@ func TestDotKernel(t *testing.T) {
 		}
 	}
 }
+
+// Rows4 is Rows of each vector.
+func TestRows4(t *testing.T) {
+	rng := rand.New(rand.NewPCG(11, 12))
+	const cols, n = 512, 5
+	var vs [4]*mxfp4.Vec
+	for i := range vs {
+		x := make([]float32, cols)
+		for j := range x {
+			x[j] = float32(rng.NormFloat64())
+		}
+		vs[i] = mxfp4.NewVec(cols)
+		vs[i].Quantize(x)
+	}
+	for _, f := range []Format{Q2, Q3} {
+		rows := make([]byte, n*f.RowBytes(cols))
+		for i := range rows {
+			rows[i] = byte(rng.IntN(256))
+		}
+		for r := range n {
+			for b := range cols / super {
+				rows[r*f.RowBytes(cols)+(b+1)*f.blockBytes()-1] = byte(0x20 + rng.IntN(8))
+			}
+		}
+		var out [4][]float32
+		for i := range out {
+			out[i] = make([]float32, n)
+		}
+		f.Rows4(&out, rows, &vs)
+		for i := range 4 {
+			for r := range n {
+				want := f.dotGo(rows[r*f.RowBytes(cols):(r+1)*f.RowBytes(cols)], vs[i])
+				if math.Abs(float64(out[i][r]-want)) > 1e-4*math.Abs(float64(want))+1e-6 {
+					t.Errorf("%s: vector %d, row %d: %v, want %v", f.Name, i, r, out[i][r], want)
+				}
+			}
+		}
+	}
+}

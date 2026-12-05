@@ -329,4 +329,15 @@ func (f Format) Rows(out []float32, rows []byte, v *mxfp4.Vec) {
 	}
 }
 
+// Rows4 is Rows of four vectors at once, the rows read once: out[i] (each of the rows' number)
+// the products with v[i].
+func (f Format) Rows4(out *[4][]float32, rows []byte, v *[4]*mxfp4.Vec) {
+	if f.rows4Kernel(out, rows, v) {
+		return
+	}
+	for i := range 4 {
+		f.Rows(out[i], rows, v[i])
+	}
+}
+
 func f16(v float32) float32 { return vecops.F16Value(vecops.F16Bits(v)) }

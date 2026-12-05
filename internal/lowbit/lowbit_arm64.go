@@ -31,3 +31,36 @@ func (f Format) rowsKernel(out []float32, rows []byte, v *mxfp4.Vec) bool {
 	}
 	return true
 }
+
+//go:noescape
+func rows4Q2NEON(rows *byte, q *[4]*int8, s *[4]*float32, nsb, n int, out *[4]*float32, tab *byte)
+
+//go:noescape
+func rows4Q3NEON(rows *byte, q *[4]*int8, s *[4]*float32, nsb, n int, out *[4]*float32, tab *byte)
+
+// rows4Kernel is Rows of four vectors (out[i] theirs, each of the rows' length) by NEON: false
+// where it has none.
+func (f Format) rows4Kernel(out *[4][]float32, rows []byte, v *[4]*mxfp4.Vec) bool {
+	nsb := len(v[0].Q) / super
+	n := len(out[0])
+	if nsb == 0 || n == 0 || f.Sub != 4 || len(rows) < n*nsb*f.blockBytes() {
+		return false
+	}
+	var q [4]*int8
+	var s, o [4]*float32
+	for i := range 4 {
+		if len(v[i].Q) != len(v[0].Q) || len(out[i]) != n {
+			return false
+		}
+		q[i], s[i], o[i] = &v[i].Q[0], &v[i].S[0], &out[i][0]
+	}
+	switch f.Bits {
+	case 2:
+		rows4Q2NEON(&rows[0], &q, &s, nsb, n, &o, &q2tab[0])
+	case 3:
+		rows4Q3NEON(&rows[0], &q, &s, nsb, n, &o, &q3tab[0])
+	default:
+		return false
+	}
+	return true
+}
