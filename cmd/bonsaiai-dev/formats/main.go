@@ -69,7 +69,7 @@ type result struct {
 
 func Main() {
 	use := flag.String("use", "LFM3-1.7B", "the chat model: a name that bonsaiai-chat models shows, or a Hugging Face repository OWNER/NAME")
-	formats := flag.String("formats", "int8,int4-g128,int4", "weight formats to compare, comma separated")
+	formats := flag.String("formats", "int8,int4-g128,int4", "weight formats to compare, comma separated; FORMAT+SUBSTRING=FORMAT+… gives the tensors whose names hold SUBSTRING another (lut8+in_proj_qkv=lut4)")
 	ref := flag.String("ref", "fp16", "the reference format (\"none\": no reference, perplexity and time only)")
 	backend := flag.String("backend", "", "the NPU (as bonsaiai-chat's --backend; default: BONSAIAI_BACKEND, else the NPU found)")
 	refBackend := flag.String("ref-backend", "", "where the reference runs (default: -backend), e.g. openvino to compute it on OpenVINO's CPU")
@@ -382,11 +382,16 @@ func convert(a *llm.Arch, model llm.Model, w llm.Weights, md, program, format st
 		return "", err
 	}
 	set()
-	opts.Backend, opts.Format, opts.Seq, opts.Cache = program, format, seq, cache
+	// FORMAT+SUBSTRING=FORMAT+…: the rules of some tensors' formats (llm.Options.FormatFor)
+	base, rules, _ := strings.Cut(format, "+")
+	opts.Backend, opts.Format, opts.Seq, opts.Cache = program, base, seq, cache
+	if rules != "" {
+		opts.FormatFor = strings.Split(rules, "+")
+	}
 	if _, routed := model.(llm.Routed); routed && program == llm.BackendCoreML {
 		opts.Backend = llm.BackendCoreAI // a mixture of experts converts for Core AI alone (on the same device)
 	}
-	if program != llm.BackendIntel && !strings.HasPrefix(format, "int") {
+	if program != llm.BackendIntel && !strings.HasPrefix(base, "int") {
 		opts.Quant = "kmeans-minmax" // bonsaiai-chat's table fitting
 	}
 	fmt.Fprintf(os.Stderr, "  converting %s\n", name)

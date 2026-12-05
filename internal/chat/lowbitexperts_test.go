@@ -29,7 +29,7 @@ func TestExpertsPlans(t *testing.T) {
 		}
 	}
 	p, err := lowbitPlan(Setup{Name: m.Name, Repo: m.Source(), Experts: "2bit"})
-	if err != nil || p != "0-23:q2k/q3k,24-39:q3k/q3k" {
+	if err != nil || p != "0-3:q2k/q3k,4-7:q3k/q3k,8-23:q2k/q3k,24-27:q3k/q3k,28-31:q2k/q3k,32-39:q3k/q3k" {
 		t.Errorf("2bit is %q (%v)", p, err)
 	}
 	if _, err := lowbitPlan(Setup{Name: m.Name, Repo: m.Source(), Experts: "1bit"}); err == nil {

@@ -473,9 +473,15 @@ plans in `model-recipes.yaml`'s `apple.experts`): `2bit` on 16 GB, `3bit` on 24 
   bits sit where a shift and `BIT` insert them. A dot product is a TBL for the levels, one for each
   block's `k`, `MUL`, two `SDOT`s and an `FMLA` by the block's scale: an expert's gate and up
   (1024 rows of 2048) in 69 µs (q2k) and 84 µs (q3k) on a core of an M2, against MXFP4's 49 µs. Four vectors at once (`Rows4`, a prompt's rows), the rows unpacked once: a prompt of 3199 tokens read in 44.5 s against 58 s a vector at a time (MXFP4: 47.5 s, with its hot experts on the Neural Engine).
-- **Plans** (`experts.ParseLowbitPlan`): `2bit` is Unsloth's UD-IQ2_XXS split of the model
-  (`0-23:q2k/q3k,24-39:q3k/q3k`: the down projection one step above the gate and up, the later
-  layers higher), 11.77 GB; `3bit` every layer in q3k, 13.3 GB.
+- **Plans** (`experts.ParseLowbitPlan`): `2bit` after Unsloth's UD-IQ2_XXS split of the model (the
+  down projection one step above the gate and up, the later layers higher), with the gate and up of
+  layers 4-7 in q3k and of 28-31 in q2k (`0-3:q2k/q3k,4-7:q3k/q3k,8-23:q2k/q3k,24-27:q3k/q3k,
+  28-31:q2k/q3k,32-39:q3k/q3k`), 11.77 GB; `3bit` every layer in q3k, 13.3 GB. Each group of 4
+  layers' gate and up tried in the other format (`bonsaiai-dev lowbit -reuse`: the packs' matrices
+  copied, a plan in a minute), the perplexity of 12 of the model's own answers against Unsloth's
+  split's 2.70: raised to q3k, layers 0-3 2.66, 4-7 2.63, 8-11 2.66, 12-15 2.65, 16-19 2.63, 20-23
+  2.64; lowered to q2k, 24-27 2.74, 28-31 2.72, 32-35 2.78, 36-39 2.80. The swap of 4-7 and 28-31:
+  2.66, and the docs 11.36 against 11.49 (a second swap, 16-19 and 24-27, no better).
 - **Weights** (llama.cpp's imatrix): `experts.Stats` sums, per expert, the squares of each column
   of the inputs of its gate and up and of its down products as the model runs
   (`Placement.Stats`, `BONSAIAI_DEV=moe.stats=FILE`); a row's error is weighted by the means, with

@@ -1,8 +1,11 @@
 package experts
 
 import (
+	"bytes"
+	"errors"
 	"math"
 	"math/rand/v2"
+	"os"
 	"path/filepath"
 	"testing"
 )
@@ -72,6 +75,16 @@ func TestWriteLowbitPack(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer h.Close()
+	// written again with the first as a pack to reuse, from rows it must not read: the same bytes
+	dir2 := t.TempDir()
+	if err := WriteLowbitPack(rec, sh, failRows{}, plan, stats, dir2, nil, filepath.Join(dir, PackFile)); err != nil {
+		t.Fatal(err)
+	}
+	a, _ := os.ReadFile(filepath.Join(dir, PackFile))
+	b, _ := os.ReadFile(filepath.Join(dir2, PackFile))
+	if !bytes.Equal(a, b) {
+		t.Error("the pack written from the first differs from it")
+	}
 	if h.layers[0].gf == nil || h.layers[0].df == nil || h.layers[1].gf != nil {
 		t.Fatalf("formats %v %v %v", h.layers[0].gf, h.layers[0].df, h.layers[1].gf)
 	}
@@ -93,3 +106,8 @@ func TestWriteLowbitPack(t *testing.T) {
 		}
 	}
 }
+
+type failRows struct{}
+
+func (failRows) GateUp(int, int, []float32) error { return errors.New("read") }
+func (failRows) Down(int, int, []float32) error   { return errors.New("read") }

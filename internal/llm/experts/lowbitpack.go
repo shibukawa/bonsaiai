@@ -98,9 +98,24 @@ func (p LowbitPlan) String() string {
 // WriteLowbitPack writes into dir the pack of rec (as WritePack) with the experts of the layers
 // plan names in its formats, encoded from src's floats, each expert's rows weighted by the
 // importance of their columns where stats has it (nil: none), a layer at a time as the pack is
-// written (a layer's 256 experts of Qwen4-35B-A3B are 0.2 to 0.4 GB).
-func WriteLowbitPack(rec *HostRecord, sh Shape, src ExpertRows, plan LowbitPlan, stats *Stats, dir string, log io.Writer) error {
+// written (a layer's 256 experts of Qwen4-35B-A3B are 0.2 to 0.4 GB). A matrix one of the packs
+// of reuse holds in the plan's format is copied from it instead (packs of the same release and
+// statistics: for trying plans that mix theirs).
+func WriteLowbitPack(rec *HostRecord, sh Shape, src ExpertRows, plan LowbitPlan, stats *Stats, dir string, log io.Writer, reuse ...string) error {
 	E, H, I := sh.Experts, sh.Hidden, sh.Inter
+	var olds []*safetensors.File
+	defer func() {
+		for _, f := range olds {
+			f.Close()
+		}
+	}()
+	for _, p := range reuse {
+		f, err := safetensors.Open(p)
+		if err != nil {
+			return err
+		}
+		olds = append(olds, f)
+	}
 	replace := func(l int, name string) (safetensors.Out, bool, error) {
 		n := rec.Layers[l]
 		f := plan[l]
@@ -122,6 +137,15 @@ func WriteLowbitPack(rec *HostRecord, sh Shape, src ExpertRows, plan LowbitPlan,
 		gateUp := name == n.GateUpBlocks
 		rb := lf.RowBytes(cols)
 		size := int64(E * rows * rb)
+		for _, f := range olds {
+			if t, ok := f.Lookup(name); ok && slices.Equal(t.Shape, []int{E, rows, rb}) {
+				sec, _, err := f.Section(name)
+				if err != nil {
+					return safetensors.Out{}, false, err
+				}
+				return safetensors.Out{Name: name, DType: "U8", Shape: t.Shape, Size: size, Data: sec}, true, nil
+			}
+		}
 		var ls *LayerStats
 		if stats != nil {
 			ls = stats.Layer(l)

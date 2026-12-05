@@ -299,7 +299,7 @@ func OpenHostWith(rec *HostRecord, sh Shape, p Placement) (*Host, error) {
 	h.first, h.usage, h.usageTo = first, NewUsage(n, sh.Experts), p.Usage
 	h.zeroGate, h.zeroDown = make([]float32, 2*I), make([]float32, H)
 	all, budget := h.wiring()
-	if p.Unwired {
+	if v, _ := DebugOpt("wire"); p.Unwired || v == "0" {
 		all, budget = false, 0
 	}
 	h.reads = !all

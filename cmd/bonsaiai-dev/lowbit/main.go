@@ -19,6 +19,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 
 	"github.com/shibukawa/bonsaiai/internal/chat"
 	"github.com/shibukawa/bonsaiai/internal/llm"
@@ -32,6 +33,7 @@ func Main() {
 	stats := flag.String("stats", "", "the importance of the experts' columns (BONSAIAI_DEV=moe.stats=FILE), none when empty")
 	from := flag.String("from", "release", "release (the bf16 release in the cache) or pack (the model's pack in MXFP4)")
 	out := flag.String("o", "", "the directory to write the pack into")
+	reuse := flag.String("reuse", "", "packs (comma separated) whose matrices in the plan's formats are copied rather than encoded again (of the same release and statistics)")
 	flag.Parse()
 	if *out == "" {
 		flag.Usage()
@@ -39,13 +41,13 @@ func Main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	if err := run(ctx, *use, *plan, *stats, *from, *out); err != nil {
+	if err := run(ctx, *use, *plan, *stats, *from, *out, *reuse); err != nil {
 		fmt.Fprintln(os.Stderr, "bonsaiai-dev lowbit:", err)
 		os.Exit(1)
 	}
 }
 
-func run(ctx context.Context, use, planText, statsPath, from, out string) error {
+func run(ctx context.Context, use, planText, statsPath, from, out, reuse string) error {
 	m, err := chat.Resolve(ctx, use, os.Stderr)
 	if err != nil {
 		return err
@@ -96,7 +98,7 @@ func run(ctx context.Context, use, planText, statsPath, from, out string) error 
 	}
 	fmt.Fprintf(os.Stderr, "writing %s's experts as %s from the %s into %s\n", m.Name, plan, from, out)
 	var log io.Writer = os.Stderr
-	if err := experts.WriteLowbitPack(rec, sh, rows, plan, st, out, log); err != nil {
+	if err := experts.WriteLowbitPack(rec, sh, rows, plan, st, out, log, splitList(reuse)...); err != nil {
 		return err
 	}
 	fi, err := os.Stat(filepath.Join(out, experts.PackFile))
@@ -104,4 +106,14 @@ func run(ctx context.Context, use, planText, statsPath, from, out string) error 
 		fmt.Fprintf(os.Stderr, "%s: %.2f GB\n", filepath.Join(out, experts.PackFile), float64(fi.Size())/1e9)
 	}
 	return err
+}
+
+func splitList(s string) []string {
+	var out []string
+	for _, p := range strings.Split(s, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }
