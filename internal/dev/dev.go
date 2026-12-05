@@ -65,6 +65,7 @@ var Keys = map[string]string{
 	"moe.prefetch":         "N of the next layer's guessed experts brought in (0: none)",
 	"moe.usage":            "PATH: writes the experts a run used (tools/moeusage)",
 	"moe.trace":            "PATH: writes the experts each token ran (tools/moeusage/place.py)",
+	"moe.stats":            "PATH: adds the importance of the experts' columns to PATH (bonsaiai-dev lowbit -stats), every row run on the CPU",
 	"moe.prefault":         "wait: a host's experts wired with every page in before the first run (for measuring)",
 	"moe.prefill":          "0 or cpu: keeps a host's multi-row prefill experts on the CPU instead of offloading hot ones to the Neural Engine",
 	"moe.prefill-min-rows": "N: minimum rows an expert takes in a prefill batch to run on the Neural Engine (24)",

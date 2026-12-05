@@ -160,6 +160,9 @@ type Options struct {
 	// Experts says which of the experts the host runs stay wired when they do not all fit
 	// (experts.Placement).
 	Experts experts.Placement
+	// ExpertsPack, when set, is the pack of experts (experts.WritePack's, or bonsaiai-dev lowbit's)
+	// the host runs in place of the one the manifest names: for comparing packs of a model.
+	ExpertsPack string
 }
 
 // OpenWith is Open with o.
@@ -226,6 +229,17 @@ func open(ctx context.Context, dev *bonsaiai.Device, man *llm.Manifest, shared m
 			c.cur.close()
 			return nil, err
 		}
+	}
+	if man.Experts != nil && o.ExpertsPack != "" {
+		if man.Experts.Host == nil {
+			c.cur.close()
+			return nil, fmt.Errorf("chain: %s's experts are not the host's, which a pack replaces", o.ExpertsPack)
+		}
+		rec, host := *man.Experts, *man.Experts.Host
+		host.Checkpoint, rec.Host = o.ExpertsPack, &host
+		m := *man
+		m.Experts = &rec
+		man = &m
 	}
 	if man.Experts != nil {
 		if err := c.cur.loadExperts(ctx, c, man, sharedMoE, o.Experts); err != nil {

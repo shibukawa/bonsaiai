@@ -310,6 +310,9 @@ func (h *Host) bytes() int64 {
 
 // expertBytes is the size of one expert's weights.
 func (h *Host) expertBytes() int64 {
+	if h.eb > 0 {
+		return h.eb // the largest of its layers' (their formats may differ)
+	}
 	H, I := h.shape.Hidden, h.shape.Inter
 	return int64(2*I*H/2 + 2*I*H/32 + H*I/2 + H*I/32)
 }
@@ -322,13 +325,16 @@ func (h *Host) spans(l, e int) [][]byte {
 	if hl == nil {
 		return nil
 	}
-	H, I := h.shape.Hidden, h.shape.Inter
 	page := os.Getpagesize()
+	sz := hl.sizes(h.shape)
 	var out [][]byte
 	for _, t := range []struct {
 		b []byte
 		n int
-	}{{hl.gw, 2 * I * H / 2}, {hl.ge, 2 * I * H / 32}, {hl.dw, H * I / 2}, {hl.de, H * I / 32}} {
+	}{{hl.gw, sz[0]}, {hl.ge, sz[1]}, {hl.dw, sz[2]}, {hl.de, sz[3]}} {
+		if t.n == 0 {
+			continue
+		}
 		b := t.b[e*t.n : (e+1)*t.n]
 		addr := uintptr(unsafe.Pointer(unsafe.SliceData(b)))
 		lo := (page - int(addr%uintptr(page))) % page            // to the first whole page

@@ -1,0 +1,95 @@
+package experts
+
+import (
+	"math"
+	"math/rand/v2"
+	"path/filepath"
+	"testing"
+)
+
+func TestParseLowbitPlan(t *testing.T) {
+	p, err := ParseLowbitPlan("0-23:q2k/q3k, 24-38:q3k/q3k,39:mxfp4/q3k")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p) != 40 || p[23][0].Name != "q2k" || p[24][0].Name != "q3k" || p[39][0] != nil || p[39][1].Name != "q3k" {
+		t.Errorf("parsed %v", p)
+	}
+	if got := p.String(); got != "0-23:q2k/q3k,24-38:q3k/q3k,39-39:mxfp4/q3k" {
+		t.Errorf("String %q", got)
+	}
+	for _, bad := range []string{"0-3", "3-1:q2k/q2k", "0:q5/q2k", "x:q2k/q2k"} {
+		if _, err := ParseLowbitPlan(bad); err == nil {
+			t.Errorf("%q parsed", bad)
+		}
+	}
+}
+
+// A pack with layer 0 in q3k from layer 1's MXFP4 kept: the host runs layer 1 as the
+// checkpoint's bit for bit, layer 0 near it.
+func TestWriteLowbitPack(t *testing.T) {
+	sh := Shape{Hidden: 256, Inter: 256, Experts: 4, TopK: 2}
+	rec := writeHost(t, sh, 2, Act{Kind: ActSiLU}, false)
+	src, err := OpenHostWith(rec, sh, Placement{Unwired: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+	plan, _ := ParseLowbitPlan("0:q3k/q3k")
+	dir := t.TempDir()
+	stats := src.CollectStats()
+	r := rand.New(rand.NewPCG(5, 6))
+	rows, idx, w := make([][]float32, 6), make([][]int, 6), make([][]float32, 6)
+	for i := range rows {
+		rows[i] = make([]float32, sh.Hidden)
+		for j := range rows[i] {
+			rows[i][j] = float32(r.NormFloat64())
+		}
+		idx[i], w[i] = r.Perm(sh.Experts)[:2], []float32{0.5, 0.5}
+	}
+	run := func(h *Host, l int) [][]float32 {
+		out := make([][]float32, len(rows))
+		for i := range out {
+			out[i] = make([]float32, sh.Hidden)
+		}
+		if err := h.Run(l, rows, idx, w, out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	run(src, 0)
+	run(src, 1)
+	src.stats = nil
+	for _, hl := range src.layers {
+		hl.st = nil
+	}
+	want0, want1 := run(src, 0), run(src, 1)
+	if err := WriteLowbitPack(rec, sh, MXFP4Rows(src), plan, stats, dir, nil); err != nil {
+		t.Fatal(err)
+	}
+	h, err := OpenHostWith(&HostRecord{Checkpoint: filepath.Join(dir, PackFile), Act: rec.Act, Layers: rec.Layers}, sh, Placement{Unwired: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+	if h.layers[0].gf == nil || h.layers[0].df == nil || h.layers[1].gf != nil {
+		t.Fatalf("formats %v %v %v", h.layers[0].gf, h.layers[0].df, h.layers[1].gf)
+	}
+	got0, got1 := run(h, 0), run(h, 1)
+	for i := range rows {
+		for c := range got1[i] {
+			if got1[i][c] != want1[i][c] {
+				t.Fatalf("layer 1, row %d: %v, want %v", i, got1[i][c], want1[i][c])
+			}
+		}
+		var dot, na, nb float64
+		for c := range got0[i] {
+			dot += float64(got0[i][c]) * float64(want0[i][c])
+			na += float64(want0[i][c]) * float64(want0[i][c])
+			nb += float64(got0[i][c]) * float64(got0[i][c])
+		}
+		if cos := dot / math.Sqrt(na*nb); cos < 0.95 {
+			t.Errorf("layer 0, row %d: cos %.4f", i, cos)
+		}
+	}
+}
