@@ -70,7 +70,8 @@ T_OUT = 80  # T's out a core (64 bf16 places of the 32 words, 16 of the weights)
 F_GATED, F_Q8, F_RES, F_NORM = 1, 2, 4, 8
 F_DYN = 1  # AP's: a full layer's dynamic convolution
 ZASLOTS = 2  # caches AP writes (the attention's, the convolution's)
-A_SRC = 100  # an input's source code past it: A<code - 100>
+A_SRC = 100  # an input's source code past it: A<code - 100>; Z<code - 200>, ZA<code - 300>
+Z_SRC, ZA_SRC = 200, 300
 AT_D, AT_R, AT_E = 128, 3, 1024  # a head's, a group's heads, the relative bias's distances
 AT_TOK = XO // (2 * AT_D)  # AA: cache rows an object
 AP_IN = 2944  # AP's x values
@@ -398,8 +399,16 @@ def step_operator(gcap: float = 4.0, ucap: float = 25.0, scale: float = 8.0, eps
             P(f"{nm}{i}", default=16)
         for nm in ("sa", "sb", "sc", "sd"):  # an input from this step's out: 2 j (Y<j>), 2 j + 1 (YB<j>)
             P(f"{nm}{i}", default=-1)
-        for nm in ("wa", "wb", "wc", "wd"):  # an input of wide rows (a row phase's out)
-            P(f"{nm}{i}", default=0)
+        for x in "abcd":
+            # an input's rows: column c's channels at of + c cs + r rs (compact 288, 2304, 0; a
+            # row phase's wide rows 384, 3072, 96); its first row ro, or the rows of the mask rl
+            P(f"cs{x}{i}", default=CW)
+            P(f"rs{x}{i}", default=D)
+            P(f"of{x}{i}", default=0)
+            P(f"ro{x}{i}", default=0)
+            P(f"rl{x}{i}", default=0)
+        P(f"yd{i}", default=-1)  # CV: its out into Z<yd> at element yat (a state's row) for Y
+        P(f"yat{i}", default=0)
         P(f"z{i}", default=0)  # CV: the cache slot
         P(f"an{i}", default=16)  # A<i>'s size (AP's or AA's out)
         for nm in ("qo", "ro", "so", "go", "ko", "vo", "dko"):  # AP's and AA's places in their sources
@@ -528,6 +537,10 @@ def step_operator(gcap: float = 4.0, ucap: float = 25.0, scale: float = 8.0, eps
         s = getattr(op, f"s{x}{i}")
         if s < 0:
             return lane, None
+        if s >= ZA_SRC:
+            return lane, getattr(op, f"ZA{s - ZA_SRC}")
+        if s >= Z_SRC:
+            return lane, getattr(op, f"Z{s - Z_SRC}")
         if s >= A_SRC:
             return lane, getattr(op, f"A{s - A_SRC}")
         return lane, getattr(op, f"{'YB' if s % 2 else 'Y'}{s // 2}")
@@ -562,20 +575,28 @@ def step_operator(gcap: float = 4.0, ucap: float = 25.0, scale: float = 8.0, eps
         return Y.drain(TAP((size(Y),), base + c * WC, [ROW_OBJ, CORES, YO], [YO, CS, 1]), lane=c, wait=True,
                        offset_parameter=offset, managed=False)
 
+    def lay(op, i, x):
+        return tuple(getattr(op, f"{nm}{x}{i}") for nm in ("cs", "rs", "of", "ro", "rl"))
+
     def rowfill(op, i, x, c, n, at=0):
-        """Column c's 288 channels of n rows from row at of input x (wide rows or 2304 a row)."""
-        if getattr(op, f"w{x}{i}"):
-            fill(op, i, x, c, at * WD + c * WC + CS, [n, CW], [WD, 1])
+        """Column c's 288 channels of n rows of input x (its layout: lay), from row at past its
+        first (or the mask's rows)."""
+        cs, rs, of, ro, rl = lay(op, i, x)
+        rows = [r for r in range(32) if rl >> r & 1] if rl else list(range(ro + at, ro + at + n))
+        assert len(rows) == n, (x, i, rows, n)
+        if all(b - a == 1 for a, b in zip(rows, rows[1:])):
+            fill(op, i, x, c, of + c * cs + rows[0] * rs, [n, CW], [rs, 1])
         else:
-            fill(op, i, x, c, at * D + c * CW, [n, CW], [D, 1])
+            for r in rows:
+                fill(op, i, x, c, of + c * cs + r * rs, [CW], [1])
 
     def whole(op, i, x, c, k):
-        """A GEMV's x: k values (a wide row's 2304 channels when x is wide)."""
-        if getattr(op, f"w{x}{i}"):
-            assert k == D
-            fill(op, i, x, c, CS, [COLS, CW], [WC, 1])
+        """A GEMV's x: k values (its first row; a layout of columns: k / 8 a column)."""
+        cs, rs, of, ro, rl = lay(op, i, x)
+        if (cs, of) == (CW, 0) and k != D:  # compact, another length: k as they are
+            fill(op, i, x, c, ro * k, [k], [1])
         else:
-            fill(op, i, x, c, 0, [k], [1])
+            fill(op, i, x, c, of + ro * rs, [COLS, k // COLS], [cs, 1])
 
     def sequence(self, rt):
         # A phase's drains are awaited only before a later phase reads its out (or once two
@@ -583,6 +604,7 @@ def step_operator(gcap: float = 4.0, ucap: float = 25.0, scale: float = 8.0, eps
         # before still runs: an await before each phase cost about 0.05 ms a phase (the array
         # idle until the next phase's fills were issued and arrived)
         pending = []  # (phase, drains, fills)
+        zwriter = {}  # a state's last writer this call: ("Z" or "ZA", slot) -> phase
 
         def settle(before, need):
             for ent in list(pending):
@@ -601,8 +623,17 @@ def step_operator(gcap: float = 4.0, ucap: float = 25.0, scale: float = 8.0, eps
                 continue
             kind, flags, groups, kbs = w & 15, (w >> 4) & 15, (w >> 8) & 4095, (w >> 20) & 255
             srcs = [getattr(self, f"s{x}{i}") for x in "abcd"]
-            settle(i - 2 if os.environ.get("BONSAIAI_INKSTEP_AWAIT") != "1" else i,
-                   {(sv - A_SRC if sv >= A_SRC else sv // 2) for sv in srcs if sv >= 0})
+            need = set()
+            for sv in srcs:  # the phases whose outs it reads (a state's: its last writer)
+                if sv >= ZA_SRC:
+                    need.add(zwriter.get(("ZA", sv - ZA_SRC), -1))
+                elif sv >= Z_SRC:
+                    need.add(zwriter.get(("Z", sv - Z_SRC), -1))
+                elif sv >= A_SRC:
+                    need.add(sv - A_SRC)
+                elif sv >= 0:
+                    need.add(sv // 2)
+            settle(i - 2 if os.environ.get("BONSAIAI_INKSTEP_AWAIT") != "1" else i, need)
             W, Y, YB = (getattr(self, f"{p}{i}") for p in ("W", "Y", "YB"))
             total = size(W) // 1 if size(W) else 0
             ds = []
@@ -676,6 +707,7 @@ def step_operator(gcap: float = 4.0, ucap: float = 25.0, scale: float = 8.0, eps
                 # and rel to A, the rows to the attention's cache (ZA0) and the convolution's (ZA1)
                 A_ = getattr(self, f"A{i}")
                 ZK, ZC = self.ZA0, self.ZA1
+                zwriter[("ZA", 0)] = zwriter[("ZA", 1)] = i
                 # core 0's values first in each object, the other 3 cores' zeros after them: an
                 # object's zeros land on the next objects' places (the last's in the column's
                 # SLACK)
@@ -733,8 +765,13 @@ def step_operator(gcap: float = 4.0, ucap: float = 25.0, scale: float = 8.0, eps
             elif kind == K_CV:
                 Z = getattr(self, f"Z{getattr(self, f'z{i}')}")
                 zk = getattr(self, f"z{i}")
-                ds = [drain_row(Y, c, 0) for c in range(COLS)]
+                yd = getattr(self, f"yd{i}")
+                Yd = Y if yd < 0 else getattr(self, f"Z{yd}")  # the out, or a state's row
+                ds = [drain_row(Yd, c, getattr(self, f"yat{i}") if yd >= 0 else 0) for c in range(COLS)]
                 ds += [drain_row(Z, c, 0, value(self, f"zat{zk}")) for c in range(COLS)]
+                zwriter[("Z", zk)] = i
+                if yd >= 0:
+                    zwriter[("Z", yd)] = i
                 for c in range(COLS):
                     rowfill(self, i, "a", c, kbs)
                     rowfill(self, i, "b", c, TAPS)
@@ -822,8 +859,17 @@ class Caller:
             kw[f"ybn{i}"] = p.get("ybn", 16)
             for nm in ("sa", "sb", "sc", "sd"):
                 kw[f"{nm}{i}"] = p.get(nm, -1)
+            lays = dict(p.get("lay", {}))
+            for x in p.get("wide", ""):
+                lays[x] = "wide"
             for x in "abcd":
-                kw[f"w{x}{i}"] = int(x in p.get("wide", ""))
+                lx = lays.get(x, "compact")
+                cs, rs, of = (WC, WD, CS) if lx == "wide" else (CW, D, 0) if lx == "compact" else lx
+                kw.update({f"cs{x}{i}": cs, f"rs{x}{i}": rs, f"of{x}{i}": of,
+                           f"ro{x}{i}": p.get("first", {}).get(x, 0),
+                           f"rl{x}{i}": sum(1 << r for r in p.get("rl", {}).get(x, ()))})
+            kw[f"yd{i}"] = p.get("yd", -1)
+            kw[f"yat{i}"] = p.get("yat", 0)
             kw[f"z{i}"] = p.get("z", 0)
             kw[f"an{i}"] = p.get("an", 16)
             for nm in ("qo", "ro", "so", "go", "ko", "vo", "dko"):
