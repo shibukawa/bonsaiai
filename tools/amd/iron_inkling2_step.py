@@ -32,7 +32,7 @@ import iron_inkling2_ops as ops  # noqa: E402
 
 CORES, COLS = 4, 8
 MT = 32
-B = 7680  # a weight block's bytes (every form padded to it)
+B = 6976  # a weight block's bytes (every form padded to it: I4's, the largest)
 XO = 8192  # x's object (bf16)
 KT = 384  # I4's and NV's in-features a block (Q8's 192)
 KQ = KT // 2
@@ -59,7 +59,7 @@ def narrow(rows) -> np.ndarray:
 PART = 160  # AR1: a core's partial sums (bf16 places: 80 float32)
 TAPS = 4
 RKT, RK = 96, 288  # R: in-features a block, a column's
-EXPERTS, TOP, WV = 128, 8, 16
+EXPERTS, TOP, WV = 128, 8, 32
 IMAGE_PAD = (CORES - 1) * YO // 2  # int32
 RWO_PAD = (CORES - 1) * YO
 PROG_AT = 2048  # T: the program's place in x's object
@@ -76,19 +76,35 @@ def desc(kind: int, flags: int = 0, groups: int = 0, kbs: int = 0) -> int:
 #
 # A block holds 32 out-features by kt in-features: codes [kt / 16 groups][4 tiles of 8
 # out-features][16 in-features][8] (4 bits a code, element 2 i in the low half of byte i; or
-# 8), then scales [kt / 16][32] bf16. A tile is one int8 matrix instruction's B (kernels/
-# inkling2_step.cc's acc_block: 16 by 8, x's group of 16 in A's first row). The codes by form:
-#   NV  NVFP4's e2m1 index (sign, magnitude 0..7), the kernel's value twice e2m1 (so the scale
-#       is the release's FP8 one times the expert's factor over 2), kt 384
-#   I4  int4 -7..7 (two's complement), kt 384 (a projection rounded here)
-#   Q8  int8 (the derived checkpoint's Q8, its scale a 32's on both 16s), kt 192
+# 8), then scales [kt / 16][32]. A tile is one int8 matrix instruction's B (kernels/
+# inkling2_step.cc's acc_block: 16 by 8, x's group of 16 in A's first row). By form:
+#   NV  NVFP4's e2m1 index (sign, magnitude 0..7), the kernel's value twice e2m1; scales the
+#       release's FP8 (e4m3) bytes, which the kernel halves; the expert's factor apart (the
+#       routing's: before the gate-up's activation, and in the down's input weight), kt 384
+#   I4  int4 -7..7 (two's complement), kt 384 (a projection rounded here); scales e4m3 bytes,
+#       then each of the 32 rows' factor (bf16), which the out-group's sums take at the end
+#   Q8  int8 (the derived checkpoint's Q8, its scale a 32's on both 16s, bf16), kt 192
 FMT_NV, FMT_I4, FMT_Q8 = 0, 1, 2
 FMT_KT = {FMT_NV: KT, FMT_I4: KT, FMT_Q8: KQ}
 
 
-def tile_blocks(codes, scales, fmt: int) -> np.ndarray:
+E4M3 = ref.fp8_e4m3(np.arange(256, dtype=np.uint8))
+E4M3_NORMAL = np.arange(0x08, 0x7F, dtype=np.uint8)  # the positive normal codes (the kernel's)
+
+
+def e4m3_codes(v) -> np.ndarray:
+    """Positive values rounded to the nearest positive normal e4m3 code (clamped to its range)."""
+    grid = E4M3[E4M3_NORMAL]
+    v = np.clip(np.asarray(v, np.float32), grid[0], grid[-1])
+    i = np.clip(np.searchsorted(grid, v), 1, len(grid) - 1)
+    lo, hi = grid[i - 1], grid[i]
+    return E4M3_NORMAL[np.where(v - lo <= hi - v, i - 1, i)]
+
+
+def tile_blocks(codes, scales, fmt: int, rowf=None) -> np.ndarray:
     """codes (rows, cols) small ints (NV's indices, I4's int4, Q8's int8) and scales (rows, cols /
-    16) float32 as blocks (rows / 32, cols / kt, B)."""
+    16: e4m3 bytes for NV and I4, float32 for Q8; I4's rowf (rows,) bf16) as blocks (rows / 32,
+    cols / kt, B)."""
     kt = FMT_KT[fmt]
     c = np.asarray(codes)
     rows, cols = c.shape
@@ -100,10 +116,18 @@ def tile_blocks(codes, scales, fmt: int) -> np.ndarray:
     else:
         u = (np.ascontiguousarray(t).astype(np.int16) & 15).astype(np.uint8).reshape(ob, kb, -1)
         cb = (u[..., 0::2] | (u[..., 1::2] << 4)).astype(np.uint8)
-    sc = np.asarray(scales, np.float32).reshape(ob, MT, kb, g).transpose(0, 2, 3, 1).astype(bfloat16)
     out = np.zeros((ob, kb, B), np.uint8)
     out[..., : cb.shape[-1]] = cb
-    out[..., cb.shape[-1] : cb.shape[-1] + g * MT * 2] = np.ascontiguousarray(sc).reshape(ob, kb, -1).view(np.uint8)
+    at = cb.shape[-1]
+    if fmt == FMT_Q8:
+        sc = np.asarray(scales, np.float32).reshape(ob, MT, kb, g).transpose(0, 2, 3, 1).astype(bfloat16)
+        out[..., at : at + g * MT * 2] = np.ascontiguousarray(sc).reshape(ob, kb, -1).view(np.uint8)
+        return out
+    sc = np.asarray(scales, np.uint8).reshape(ob, MT, kb, g).transpose(0, 2, 3, 1)
+    out[..., at : at + g * MT] = np.ascontiguousarray(sc).reshape(ob, kb, -1)
+    if fmt == FMT_I4:
+        rf = np.asarray(rowf).astype(bfloat16).reshape(ob, 1, MT)
+        out[..., at + g * MT : at + g * MT + 2 * MT] = np.broadcast_to(rf, (ob, kb, MT)).copy().view(np.uint8)
     return out
 
 
@@ -123,14 +147,26 @@ def untile_blocks(blocks, fmt: int) -> np.ndarray:
         c = 2 * ref.E2M1[nib] if fmt == FMT_NV else np.where(nib >= 8, nib - 16, nib).astype(np.float32)
         cb = n // 2
     c = c.reshape(ob, kb, g, 4, 16, 8)
-    sc = b[..., cb : cb + g * MT * 2].copy().view(bfloat16).astype(np.float32).reshape(ob, kb, g, 4, 8)
+    if fmt == FMT_Q8:
+        sc = b[..., cb : cb + g * MT * 2].copy().view(bfloat16).astype(np.float32).reshape(ob, kb, g, 4, 8)
+    else:
+        sc = E4M3[b[..., cb : cb + g * MT]].reshape(ob, kb, g, 4, 8)
+        if fmt == FMT_NV:
+            sc = sc / 2  # the codes doubled
+        else:
+            rf = b[..., cb + g * MT : cb + g * MT + 2 * MT].copy().view(bfloat16).astype(np.float32)
+            sc = sc * rf.reshape(ob, kb, 1, 4, 8)
     w = c * sc[:, :, :, :, None, :]  # (ob, kb, g, tile, k, n)
     return w.transpose(0, 3, 5, 1, 2, 4).reshape(ob * MT, kb * kt)
 
 
-def nv_tiles(values, scales, factor) -> np.ndarray:
-    """An expert tensor's NVFP4 (rows, cols / 2 codes, rows, cols / 16 FP8 scales, its factor)."""
-    return tile_blocks(ops._nibbles(values), ref.fp8_e4m3(scales) * (np.float32(factor) / 2), FMT_NV)
+def nv_tiles(values, scales) -> np.ndarray:
+    """An expert tensor's NVFP4 (rows, cols / 2 codes, rows, cols / 16 FP8 scales; its factor
+    apart)."""
+    s = np.asarray(scales, np.uint8)
+    if ((s & 0x80) | ((s & 0x78) == 0)).any():
+        raise ValueError("an NVFP4 scale that is negative, zero or subnormal (the kernel's are positive normal)")
+    return tile_blocks(ops._nibbles(values), s, FMT_NV)
 
 
 def q8_tiles(values, scales) -> np.ndarray:
@@ -141,25 +177,30 @@ def q8_tiles(values, scales) -> np.ndarray:
     return tile_blocks(v, np.repeat(sc, 2, 1), FMT_Q8)
 
 
-def i4_tiles(w, tries=(1.0, 0.95, 0.9, 0.85, 1.05)) -> np.ndarray:
+def i4_tiles(w, tries=tuple(np.linspace(0.8, 1.1, 13))) -> np.ndarray:
     """A weight (rows, cols) float32 rounded to I4: each 16's scale (bf16) the one of a few around
     amax / 7 with the least squared error."""
     w = np.asarray(w, np.float32)
     rows, cols = w.shape
     g = w.reshape(rows, cols // 16, 16)
     amax = np.abs(g).max(-1)
+    # a row's factor: its largest scale (tries included) at e4m3's largest, rounded up to a bf16
+    top = amax.max(-1) / 7 * max(tries) / float(E4M3[0x7E])
+    rf = np.where(top > 0, top, 1).astype(np.float32)
+    rfb = rf.astype(bfloat16).astype(np.float32)
+    rfb = np.where(rfb < rf, (rf * (1 + 2.0**-7)).astype(bfloat16).astype(np.float32), rfb)
     best_err = np.full(amax.shape, np.inf, np.float32)
-    best_s = np.zeros_like(amax)
+    best_c = np.zeros(amax.shape, np.uint8)
     best_q = np.zeros(g.shape, np.int8)
     for t in tries:
-        sc = (amax / 7 * t).astype(bfloat16).astype(np.float32)
-        safe = np.where(sc > 0, sc, 1)
-        q = np.clip(np.rint(g / safe[..., None]), -7, 7)
+        code = e4m3_codes(amax / 7 * t / rfb[:, None])
+        sc = E4M3[code] * rfb[:, None]
+        q = np.clip(np.rint(g / sc[..., None]), -7, 7)
         err = ((q * sc[..., None] - g) ** 2).sum(-1)
         better = err < best_err
-        best_err, best_s = np.where(better, err, best_err), np.where(better, sc, best_s)
+        best_err, best_c = np.where(better, err, best_err), np.where(better, code, best_c)
         best_q = np.where(better[..., None], q.astype(np.int8), best_q)
-    return tile_blocks(best_q.reshape(rows, cols), best_s, FMT_I4)
+    return tile_blocks(best_q.reshape(rows, cols), best_c, FMT_I4, rowf=rfb)
 
 
 # --- tables -----------------------------------------------------------------------------------
@@ -231,11 +272,43 @@ def expert_tables(ck, l: int, inter: int, hidden: int):
         else:
             a = np.asarray(v13[e]).reshape(2 * inter, hidden // 2)
             sa = np.asarray(s13[e]).reshape(2 * inter, hidden // 16)
-            gate, up = nv_tiles(a[0::2], sa[0::2], f13[e]), nv_tiles(a[1::2], sa[1::2], f13[e])
-            dn = nv_tiles(np.asarray(v2[e]).reshape(hidden, inter // 2), np.asarray(s2[e]).reshape(hidden, inter // 16), f2[e])
+            gate, up = nv_tiles(a[0::2], sa[0::2]), nv_tiles(a[1::2], sa[1::2])
+            dn = nv_tiles(np.asarray(v2[e]).reshape(hidden, inter // 2), np.asarray(s2[e]).reshape(hidden, inter // 16))
         gus.append(ops.gu_blocks(gate, up))
         dns.append(ops.dn_blocks(dn))
-    return np.concatenate(gus), np.concatenate(dns), q8
+    if q8:
+        f13 = f2 = np.ones(v13.shape[0], np.float32)
+    return np.concatenate(gus), np.concatenate(dns), q8, np.asarray(f13, np.float32), np.asarray(f2, np.float32)
+
+
+def split_bf(v) -> np.ndarray:
+    """float32 values as bf16 pairs (the bf16, then the bf16 of the rest): 16 bits of each."""
+    v = np.asarray(v, np.float32)
+    hi = v.astype(bfloat16)
+    lo = (v - hi.astype(np.float32)).astype(bfloat16)
+    return np.stack([hi, lo], -1).reshape(-1)
+
+
+def route_out(w, chosen, f13, f2) -> np.ndarray:
+    """T's weights out (bf16, WV and the pad): each chosen expert's routing weight times its down
+    factor, zeros, then its gate-up factor (split_bf's pairs)."""
+    out = np.zeros(WV + RWO_PAD, np.float32).astype(bfloat16)
+    ch = np.asarray(chosen)
+    out[:TOP] = (np.asarray(w, np.float32) * f2[ch]).astype(bfloat16)
+    out[16 : 16 + 2 * TOP] = split_bf(f13[ch])
+    return out
+
+
+def route_program(bias, f13, f2, slots) -> np.ndarray:
+    """T's program (bf16 places): the slots' words (4 int32 each: expert's index or -1, its
+    multiplier, the addend, the shift), the routing's bias (bf16), each expert's gate-up and down
+    factors (split_bf's pairs)."""
+    prog = np.zeros(4 * ROUTE_SLOTS, np.int32)
+    prog[0::4] = -1
+    for s_, w4 in enumerate(slots):
+        prog[4 * s_ : 4 * s_ + 4] = w4
+    return np.concatenate([prog.view(bfloat16), np.asarray(bias, np.float32).astype(bfloat16),
+                           split_bf(f13), split_bf(f2)])
 
 
 def expert_unblock(table_e, q8: bool, kbs: int, gu: bool):
@@ -457,10 +530,31 @@ def step_operator(gcap: float = 4.0, ucap: float = 25.0, scale: float = 8.0, eps
             fill(op, i, x, c, 0, [k], [1])
 
     def sequence(self, rt):
+        # A phase's drains are awaited only before a later phase reads its out (or once two
+        # phases have come after it), so that an independent phase's inputs go while the one
+        # before still runs: an await before each phase cost about 0.05 ms a phase (the array
+        # idle until the next phase's fills were issued and arrived)
+        pending = []  # (phase, drains, fills)
+
+        def settle(before, need):
+            for ent in list(pending):
+                if ent[0] < before or ent[0] in need:
+                    for d_ in ent[1]:
+                        d_.await_()
+                    # its fills are done once its drains are: the cores took every object of
+                    # the phase's inputs before their last out (a sequence must not end with
+                    # transfers neither awaited nor freed)
+                    for f_ in ent[2]:
+                        f_.free()
+                    pending.remove(ent)
+
         for i, w in enumerate(self.kinds):
             if not w:
                 continue
             kind, flags, groups, kbs = w & 15, (w >> 4) & 15, (w >> 8) & 4095, (w >> 20) & 255
+            srcs = [getattr(self, f"s{x}{i}") for x in "abcd"]
+            settle(i - 2 if os.environ.get("BONSAIAI_INKSTEP_AWAIT") != "1" else i,
+                   {sv // 2 for sv in srcs if sv >= 0})
             W, Y, YB = (getattr(self, f"{p}{i}") for p in ("W", "Y", "YB"))
             total = size(W) // 1 if size(W) else 0
             ds = []
@@ -506,12 +600,12 @@ def step_operator(gcap: float = 4.0, ucap: float = 25.0, scale: float = 8.0, eps
                     run = CORES * (RK // RKT)
                     FILLS.append(W.fill(TAP((total,), c * run * B, [run, 2, B // 2], [B, B // 2, 1]), lane=c, managed=False))
             elif kind == K_T:
-                # column 0's 10 objects, the routing core (core 0) first in each, the other 3 cores'
+                # column 0's 12 objects (8 of the words, 4 of the weights), the routing core (core 0) first in each, the other 3 cores'
                 # zeros after it: an object's zeros land on the next objects' places, which they
                 # write after (the last's past the words' end)
                 ds = [self.image.drain(TAP((size(self.image),), 0, [8, CORES * YO // 2], [YO // 2, 1]), lane=0,
                                        wait=True, managed=False),
-                      self.rwo.drain(TAP((size(self.rwo),), 0, [2, CORES * YO], [YO, 1]), lane=0, wait=True,
+                      self.rwo.drain(TAP((size(self.rwo),), 0, [WV // YO, CORES * YO], [YO, 1]), lane=0, wait=True,
                                      managed=False)]
                 fill(self, i, "a", 0, 0, [PROG_AT], [1])
                 lane_b, _ = source(self, i, "b")
@@ -565,14 +659,9 @@ def step_operator(gcap: float = 4.0, ucap: float = 25.0, scale: float = 8.0, eps
                     rowfill(self, i, "b", c, groups)
                     rowfill(self, i, "c", c, groups)
                     pad(self, i, c, COLS * CORES * YO + 2 * groups * CW)
-            for d_ in ds:
-                d_.await_()
-            # the fills are done once the drains are: the cores took every object of the phase's
-            # inputs before their last out. Free their tasks (a sequence must not end with
-            # transfers neither awaited nor freed)
-            for f_ in FILLS:
-                f_.free()
+            pending.append((i, ds, list(FILLS)))
             FILLS.clear()
+        settle(SLOTS, set())
 
     def ops_(self) -> int:
         return 1
@@ -645,17 +734,12 @@ def _check(a) -> int:
     wq = np.concatenate([ck.get(A + "wq_du.weight"), ck.get(A + "gate_attn.weight")])  # 6144 rows
     Wq = iron.param(g_table(wq))
     Rt = iron.param(router_table(ck.get(Pfx + "mlp.gate.weight")))
-    gu, dn, q8 = expert_tables(ck, l, I, d)
+    gu, dn, q8, f13, f2 = expert_tables(ck, l, I, d)
     E = gu.shape[0] // EXPERTS
     gu, dn = gu[: a.experts * E], dn[: a.experts * (dn.shape[0] // EXPERTS)]
     Wg, Wd = iron.param(gu), iron.param(dn)
     bias = ck.get(Pfx + "mlp.gate.bias").astype(np.float32)
-    prog = np.zeros(4 * ROUTE_SLOTS + EXPERTS // 2, np.int32)
-    prog[: 4 * ROUTE_SLOTS : 4] = -1
-    for s_ in range(8):
-        prog[4 * s_ : 4 * s_ + 4] = (s_, 1, 0, 0)
-    prog[4 * ROUTE_SLOTS :] = bias.astype(bfloat16).view(np.int32)
-    Prog = iron.param(prog.view(bfloat16))
+    Prog = iron.param(route_program(bias, f13, f2, [(s_, 1, 0, 0) for s_ in range(8)]))
     rng = np.random.default_rng(3)
     # the row phases' operands: 4 block states, 3 queries and norms; a convolution's taps and cache
     blocks_v = bf(rng.standard_normal((4, d)) * 3)
@@ -675,13 +759,15 @@ def _check(a) -> int:
     gub, dnb = gu.shape[0] // a.experts * B, dn.shape[0] // a.experts * B
 
     # the previous command's routing weights (E1's), as T leaves them: 8 and zeros
-    rw_v = np.zeros(WV + RWO_PAD, np.float32)
-    rw_v[:TOP] = rng.uniform(0.5, 1.5, TOP)
-    Rw = iron.param(bf(rw_v))
+    # (with the experts the check's scratchpad words pick: their down factors in the weights,
+    # their gate-up factors after)
+    picks = [int(v) for v in rng.choice(a.experts, TOP, replace=False)]
+    rw_v = route_out(rng.uniform(0.5, 1.5, TOP), picks, f13, f2)
+    Rw = iron.param(rw_v)
     # a measurement: the command's first n phases alone
     NPH = int(os.environ.get("BONSAIAI_INKSTEP_PHASES", "9"))
     # (phase, the output's name in the step's results) of each output, in the reference's order
-    OUTS = [(0, "act"), (1, "parts"), (2, "conv"), (5, "ar"), (6, "yq"), (8, "img"), (8, "wv")]
+    OUTS = [(0, "act"), (2, "parts"), (4, "conv"), (5, "ar"), (7, "yq"), (8, "img"), (8, "wv")]
 
     class Graph(iron.Graph):
         def __init__(self):
@@ -695,22 +781,24 @@ def _check(a) -> int:
             fq = F_Q8 if q8 else 0
             # a layer's command: the previous layer's experts (by this command's scratchpad words)
             # and their convolution, the attention residual, a projection, the router, the routing
+            # ordered so that a phase's input is two phases back or more (its drains settle
+            # while an independent phase runs)
             ph = [dict(d=(K_E1, fq, I // MT // CORES, kbs_e), W=Wg, XA=x, XB=Rw, yn=TOP * I),
-                  dict(d=(K_E2, fq, d // MT // CORES, kbs_d), W=Wd, sa=0, yn=TOP * d),
-                  # the experts' parts summed, convolved over the cache, plus x as the residual
-                  dict(d=(K_CV, F_RES, 0, TOP), XB=Taps, XC=x, sa=2 * 1, yn=WD, z=0),
                   # the attention residual over 4 block states and x, 3 queries, normed
                   dict(d=(K_AR1, 0, 3, 4), XA=Blocks, XB=x, XC=Qs, yn=COLS * CORES * PART),
-                  dict(d=(K_AR2, F_NORM, 3, 4), XB=Blocks, XC=x, sa=2 * 3, yn=3 * WD, ybn=COLS * CORES * YO),
-                  dict(d=(K_AR3, F_NORM, 3, 0), XC=Wns, sa=2 * 4 + 1, sb=2 * 4, wide="b", yn=3 * WD),
-                  dict(d=(K_G, 0, gq, d // KT), W=Wq, XA=x, yn=g_rows(6144)),
+                  dict(d=(K_E2, fq, d // MT // CORES, kbs_d), W=Wd, sa=0, yn=TOP * d),
+                  dict(d=(K_AR2, F_NORM, 3, 4), XB=Blocks, XC=x, sa=2 * 1, yn=3 * WD, ybn=COLS * CORES * YO),
+                  # the experts' parts summed, convolved over the cache, plus x as the residual
+                  dict(d=(K_CV, F_RES, 0, TOP), XB=Taps, XC=x, sa=2 * 2, yn=WD, z=0),
+                  dict(d=(K_AR3, F_NORM, 3, 0), XC=Wns, sa=2 * 3 + 1, sb=2 * 3, wide="b", yn=3 * WD),
                   dict(d=(K_R, 0, 1, RK // RKT), W=Rt, XA=x, yn=COLS * EXPERTS * 2),
-                  dict(d=(K_T, 0, 0, 0), XB=Prog, sa=2 * 7)]
+                  dict(d=(K_G, 0, gq, d // KT), W=Wq, XA=x, yn=g_rows(6144)),
+                  dict(d=(K_T, 0, 0, 0), XB=Prog, sa=2 * 6)]
             values = {**{f"e{c}": ids[c] * gub for c in range(COLS)}, **{f"d{c}": ids[c] * dnb for c in range(COLS)},
                       "zat0": p * WD, "zfirst0": iron.clamp(p * WD - 3 * WD, lo=0), "nprev": iron.clamp(p, hi=3)}
             r = call(ph[:NPH], values, z=[self.cache])
-            got = dict(act=lambda: r["Y"][0], parts=lambda: r["Y"][1], conv=lambda: r["Y"][2], ar=lambda: r["Y"][5],
-                       yq=lambda: r["Y"][6], img=lambda: r["image"], wv=lambda: r["rwo"])
+            got = dict(act=lambda: r["Y"][0], parts=lambda: r["Y"][2], conv=lambda: r["Y"][4], ar=lambda: r["Y"][5],
+                       yq=lambda: r["Y"][7], img=lambda: r["image"], wv=lambda: r["rwo"])
             return tuple(got[nm]() for k, nm in OUTS if k < NPH)
 
         def reference(self, x, p=None, **ids):
@@ -720,13 +808,12 @@ def _check(a) -> int:
             chosen, w = ref.route(rw @ xs, bias.astype(np.float64), TOP, 8.0)
             img = np.zeros(ROUTE_SLOTS + IMAGE_PAD, np.int32)
             img[:8] = chosen
-            wv = np.zeros(WV + RWO_PAD, np.float32)
-            wv[:TOP] = w
+            wv = route_out(w, chosen, f13, f2)
             pick = [ids[f"x{c}"] for c in range(COLS)]
             acts = []
             for c, e in enumerate(pick):
                 g_, u_ = expert_unblock(np.asarray(Wg)[e * (gub // B) : (e + 1) * (gub // B)], q8, kbs_e, True)
-                acts.append(ref.softcap_swiglu(g_ @ xs, u_ @ xs, 4.0, 25.0) * f32(bf(rw_v))[c])
+                acts.append(ref.softcap_swiglu(f13[e] * (g_ @ xs), f13[e] * (u_ @ xs), 4.0, 25.0) * f32(rw_v)[c])
             act = bf(np.concatenate(acts))
             parts = []
             for c, e in enumerate(pick):
@@ -740,7 +827,7 @@ def _check(a) -> int:
             xsum = f32(bf(f32(parts).sum(0)))
             win = f32(cache_v[pos - 3 : pos])
             conv = sum(np.concatenate([win, xsum[None]])[TAPS - 1 - k] * f32(taps_v)[k] for k in range(TAPS)) + xs
-            want = dict(act=act, parts=parts, conv=widen(bf(conv)), ar=widen(bf(ar)), yq=bf(yqp), img=img, wv=bf(wv))
+            want = dict(act=act, parts=parts, conv=widen(bf(conv)), ar=widen(bf(ar)), yq=bf(yqp), img=img, wv=wv)
             return tuple(want[nm] for k, nm in OUTS if k < NPH)
 
     gr = Graph()
@@ -748,7 +835,6 @@ def _check(a) -> int:
     m = export_graph(cg, a.out, "inkstep", dict(layer=l))
     print(cg.plan.report("inkstep"))
     x = bf(rng.standard_normal(d))
-    picks = [int(v) for v in rng.choice(a.experts, TOP, replace=False)]
     # the cache's initial contents: the state's image in the bank (export_graph wrote zeros)
     write_check(gr, m, a.out, dict(x=x), {**{f"x{c}": picks[c] for c in range(COLS)}, "p": pos})
     cb = m["graph"]["buffers"]["cache"]
