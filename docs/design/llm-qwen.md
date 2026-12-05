@@ -564,10 +564,12 @@ the MXFP4 table), through `ironlm`.
     `tools/ref/ref_qwen4_stats.py`: 4096 tokens of the repository's documents and code) 8.141 / 4.301.
   - 48 places with the 2 bits (16 GB's recipe): the same perplexity as every expert held, 19.4 % of
     the decode steps' choices copied in (7.9 ms a step, from the page cache on this machine), 175 ms
-    a step. The recipes: 16 GB the 2 bits in 48 places, 24 GB q3k in 192, 48 GB q4 (with the check
-    of drafts and MTP).
-- Not yet: the importance's statistics in the recipes (a source entry, as the Mac's), the 2 and 3 bits'
-  speed with experts.bin read from the disk (a 16 GB machine's), the 24 GB variant measured.
+    a step. Under a 12 GB memory cap (`systemd-run --user --scope -p MemoryMax=12G`) with
+    experts.bin out of the page cache first (`posix_fadvise` DONTNEED): 18.2 % copied in, 16.2 ms
+    a step, 181 ms a step (5.5 tokens/s). The recipes: 16 GB the 2 bits in 48 places, 24 GB q3k in
+    192, 48 GB q4 (with the check of drafts and MTP).
+- Not yet: the importance's statistics in the recipes (a source entry, as the Mac's), a 16 GB
+  machine itself, q4's 32 places under the same cap to compare, the 24 GB variant measured.
 - Not yet: the export of 128 places and its speed, the check's attention layers' row copies,
   the experts of a check's rows in one operator (MoEExperts twice now), fusing a prompt chunk's operators, fusing the n-gram convolution (IRON's CausalConv1d of 10 taps;
   layer 1 alone, 2 % at most).
