@@ -116,7 +116,7 @@ struct state_t {
   alignas(64) float g[MT];
   alignas(64) float u[MT];
   alignas(64) int8_t xq[ST_KMAX];
-  alignas(64) float xs[ST_KMAX / G16];
+  alignas(64) bf xs[ST_KMAX / G16];     // x's scales (bf16 values, so the products are bf16's)
   alignas(64) int32_t words[ST_SLOTS];
   alignas(64) bf wout[32];
   alignas(64) bf yb[MT];              // an out-group's 32 out (its 4 objects)
@@ -137,10 +137,13 @@ ST_COLD void quant_x(const bf *x, state_t *st, int k) {
   for (int g = 0; g < k / G16; g++) {
     f_t v = load_f(x + g * G16);
     // the scale amax / 127, at least the smallest normal (a group of zeros quantizes to zeros)
+    // rounded up to a bf16 (so that no code passes 127)
     f_t m = aie::max(bcast(aie::reduce_max(aie::abs(v))), bcast(1.17549435e-38f));
-    f_t sv = aie::mul(m, 1.0f / 127.0f).to_vector<float>();
-    st->xs[g] = sv[0];
-    f_t r = aie::mul(v, aie::inv(sv)).to_vector<float>();
+    aie::set_rounding(aie::rounding_mode::positive_inf);
+    aie::vector<bf, 16> sb = acc_t(aie::mul(m, 1.0f / 127.0f).to_vector<float>()).to_vector<bf>();
+    aie::set_rounding(aie::rounding_mode::conv_even);
+    st->xs[g] = sb[0];
+    f_t r = aie::mul(v, aie::inv(acc_t(sb).to_vector<float>())).to_vector<float>();
     aie::vector<int16_t, 16> qi = aie::to_fixed<int16_t>(r, 0);
     aie::store_v(st->xq + g * G16, qi.pack<int8_t>());
   }
@@ -152,51 +155,75 @@ enum { FM_NV = 0, FM_I4 = 1, FM_Q8 = 2 };
 constexpr int KQ = KT / 2; // Q8's in-features a block
 
 // a tile's 128 codes (16 in-features by 8 out-features) as int8: NV's twice e2m1, I4's int4, Q8's
-inline aie::vector<int8_t, 128> tile(const uint8_t *codes, int t, int fm) {
-  if (fm == FM_Q8)
-    return aie::load_v<128>(reinterpret_cast<const int8_t *>(codes + t * 128));
-  aie::vector<uint4, 128> c4 = aie::load_v<128>(reinterpret_cast<const uint4 *>(codes + t * 64));
-  aie::vector<uint8_t, 128> c = aie::unpack(c4);
-  if (fm == FM_I4) { // sign-extended: c - 16 where c >= 8
-    aie::vector<int8_t, 128> ci = aie::vector_cast<int8_t>(c);
-    return aie::select(ci, aie::sub(ci, int8_t(16)), aie::ge(c, uint8_t(8)));
+// a tile's 16 x 8 codes as int8 (B of the matrix instruction)
+template <int FM> inline aie::vector<int8_t, 128> tile(const uint8_t *codes) {
+  if constexpr (FM == FM_Q8) {
+    return aie::load_v<128>(reinterpret_cast<const int8_t *>(codes));
+  } else if constexpr (FM == FM_I4) { // two's complement: unpack sign-extends
+    return aie::unpack(aie::load_v<128>(reinterpret_cast<const int4 *>(codes)));
+  } else { // e2m1 doubled: sign, max(m, 2 m - 4, 4 m - 16) of the magnitude m
+    aie::vector<uint8_t, 128> c = aie::unpack(aie::load_v<128>(reinterpret_cast<const uint4 *>(codes)));
+    aie::vector<int8_t, 128> m = aie::vector_cast<int8_t>(aie::bit_and(uint8_t(7), c));
+    aie::vector<int8_t, 128> m2 = aie::sub(aie::upshift(m, 1), int8_t(4));
+    aie::vector<int8_t, 128> m4 = aie::sub(aie::upshift(m, 2), int8_t(16));
+    aie::vector<int8_t, 128> v = aie::max(m, aie::max(m2, m4));
+    return aie::select(v, aie::neg(v), aie::ge(c, uint8_t(8)));
   }
-  aie::vector<int8_t, 128> m = aie::vector_cast<int8_t>(aie::bit_and(uint8_t(7), c));
-  aie::vector<int8_t, 128> m2 = aie::sub(aie::upshift(m, 1), int8_t(4));
-  aie::vector<int8_t, 128> m4 = aie::sub(aie::upshift(m, 2), int8_t(16));
-  aie::vector<int8_t, 128> v = aie::max(m, aie::max(m2, m4));
-  return aie::select(v, aie::neg(v), aie::ge(c, uint8_t(8)));
+}
+
+// c += (the int32 sums v) sx sc: bf16 x bf16 products alone (float x float is nine of them), each
+// float split into a bf16 and the bf16 of its rest (16 bits, the sums' and x's scale's exactly)
+inline acc_t scale_mac(acc_t c, aie::vector<int32_t, 16> v, aie::vector<bf, 16> sx, aie::vector<bf, 16> sc) {
+  acc_t f;
+  f.from_vector(aie::to_float(v, 0));
+  const aie::vector<bf, 16> fh = f.to_vector<bf>();
+  const aie::vector<bf, 16> fl = aie::mac(f, fh, bf(-1.0f)).to_vector<bf>();
+  acc_t g = aie::mul(fh, sx);
+  g = aie::mac(g, fl, sx);
+  const aie::vector<bf, 16> gh = g.to_vector<bf>();
+  const aie::vector<bf, 16> gl = aie::mac(g, gh, bf(-1.0f)).to_vector<bf>();
+  return aie::mac(aie::mac(c, gh, sc), gl, sc);
 }
 
 // acc[0:32] += the block times x's in-features from group g0 (x quantized by 16: st->xq, st->xs):
-// a group's tile one int8 matrix instruction (x the first of A's four rows), its int32 sums times
-// the weights' scales and x's
-__attribute__((noinline)) void acc_block(const uint8_t *block, const state_t *st, float *acc, int g0, int fm) {
-  const int groups = (fm == FM_Q8 ? KQ : KT) / G16;
-  const int tb = fm == FM_Q8 ? 128 : 64;
+// a group's 4 tiles 4 int8 matrix instructions (x the first of A's four rows), their int32 sums
+// times x's scale and the weights' scales
+template <int FM> __attribute__((noinline)) void acc_fm(const uint8_t *block, const state_t *st, float *acc, int g0) {
+  constexpr int groups = (FM == FM_Q8 ? KQ : KT) / G16;
+  constexpr int tb = FM == FM_Q8 ? 128 : 64;
   const bf *scales = reinterpret_cast<const bf *>(block + groups * 4 * tb);
-  aie::accum<accfloat, 8> c[4];
-#pragma clang loop unroll(full)
-  for (int t = 0; t < 4; t++)
-    c[t].from_vector(aie::load_v<8>(acc + 8 * t));
-#pragma clang loop unroll(disable)
+  const int8_t *xq = st->xq + g0 * G16;
+  const bf *xs = st->xs + g0;
+  acc_t c0(aie::load_v<16>(acc)), c1(aie::load_v<16>(acc + 16));
   for (int g = 0; g < groups; g++) {
     aie::vector<int8_t, 64> a = aie::zeros<int8_t, 64>();
-    a.insert(0, aie::load_v<16>(st->xq + (g0 + g) * G16));
-    const float sx = st->xs[g0 + g];
-#pragma clang loop unroll(disable)
-    for (int t = 0; t < 4; t++) {
-      aie::mmul<4, 16, 8, int8, int8> m;
-      m.mul(a, tile(block, g * 4 + t, fm));
-      aie::vector<float, 8> f = aie::to_float(m.to_vector<int32_t>().extract<8>(0), 0);
-      aie::vector<float, 8> sc =
-          aie::mul(aie::accum<accfloat, 8>(aie::load_v<8>(scales + g * MT + 8 * t)).to_vector<float>(), sx).to_vector<float>();
-      c[t] = aie::mac(c[t], f, sc);
-    }
+    a.insert(0, aie::load_v<16>(xq + g * G16));
+    const uint8_t *cg = block + g * 4 * tb;
+    aie::mmul<4, 16, 8, int8, int8> m0, m1, m2, m3;
+    m0.mul(a, tile<FM>(cg));
+    m1.mul(a, tile<FM>(cg + tb));
+    m2.mul(a, tile<FM>(cg + 2 * tb));
+    m3.mul(a, tile<FM>(cg + 3 * tb));
+    const aie::vector<bf, 16> sx = aie::broadcast<bf, 16>(xs[g]);
+    c0 = scale_mac(c0, aie::concat(m0.to_vector<int32_t>().extract<8>(0), m1.to_vector<int32_t>().extract<8>(0)), sx,
+                   aie::load_v<16>(scales + g * MT));
+    c1 = scale_mac(c1, aie::concat(m2.to_vector<int32_t>().extract<8>(0), m3.to_vector<int32_t>().extract<8>(0)), sx,
+                   aie::load_v<16>(scales + g * MT + 16));
   }
-#pragma clang loop unroll(full)
-  for (int t = 0; t < 4; t++)
-    aie::store_v(acc + 8 * t, c[t].to_vector<float>());
+  aie::store_v(acc, c0.to_vector<float>());
+  aie::store_v(acc + 16, c1.to_vector<float>());
+}
+
+inline void acc_block(const uint8_t *block, const state_t *st, float *acc, int g0, int fm) {
+#ifdef ST_NOCOMPUTE
+  return; // a measurement: the transfers alone
+#endif
+  if (fm == FM_Q8)
+    acc_fm<FM_Q8>(block, st, acc, g0);
+  else if (fm == FM_I4)
+    acc_fm<FM_I4>(block, st, acc, g0);
+  else
+    acc_fm<FM_NV>(block, st, acc, g0);
 }
 
 // R: 32 experts by 96 in-features (bf16, [in-feature][expert]) of the column's

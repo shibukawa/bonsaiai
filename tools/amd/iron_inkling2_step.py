@@ -280,7 +280,8 @@ def step_operator(gcap: float = 4.0, ucap: float = 25.0, scale: float = 8.0, eps
         tag = "route" if route else "head" if core == 0 else "rows"
         flags = [f"-DST_KT={KT}", f"-DST_GCAP={float(gcap)!r}f", f"-DST_UCAP={float(ucap)!r}f",
                  f"-DST_SCALE={float(scale)!r}f", f"-DST_EPS={float(eps)!r}f", f"-DST_TAG={tag}"] + \
-            (["-DST_ROUTE=1"] if route else []) + (["-DST_ROWS=1"] if core else [])
+            (["-DST_ROUTE=1"] if route else []) + (["-DST_ROWS=1"] if core else []) + \
+            (["-DST_NOCOMPUTE=1"] if os.environ.get("BONSAIAI_INKSTEP_NOCOMPUTE") else [])  # a measurement
         common = dict(source_file=str(here / "inkling2_step.cc"), include_dirs=[str(kdir), config.cxx_header_path()],
                       compile_flags=flags, object_file_name=f"inkling2_step_{tag}_{abs(hash((gcap, ucap, scale, eps))) % 10**8}.o")
         f = lambda name, args: ExternalFunction(f"{tag}_{name}", arg_types=args, **common)  # noqa: E731
@@ -397,6 +398,8 @@ def step_operator(gcap: float = 4.0, ucap: float = 25.0, scale: float = 8.0, eps
             getattr(self, nm).bind([f.cons() for f in y3])
         return Built(workers, rtps)
 
+    FILLS = []  # a phase's fill tasks, freed after its drains
+
     def value(op, name):
         v = op.value(name)
         return v if v.per_call else None
@@ -416,7 +419,7 @@ def step_operator(gcap: float = 4.0, ucap: float = 25.0, scale: float = 8.0, eps
     def fill(op, i, x, c, at, sizes, strides):
         lane, src = source(op, i, x)
         whole = size(src if src is not None else lane)
-        lane.fill(TAP((whole,), at, sizes, strides), lane=c, source=src, managed=False)
+        FILLS.append(lane.fill(TAP((whole,), at, sizes, strides), lane=c, source=src, managed=False))
 
     def pad(op, i, c, used):
         """x's object's rest after used values: XA's first values again (unread)."""
@@ -425,7 +428,7 @@ def step_operator(gcap: float = 4.0, ucap: float = 25.0, scale: float = 8.0, eps
         whole = size(src if src is not None else lane)
         while rest > 0:
             take = min(rest, 1024, whole)
-            lane.fill(TAP((whole,), 0, [take], [1]), lane=c, source=src, managed=False)
+            FILLS.append(lane.fill(TAP((whole,), 0, [take], [1]), lane=c, source=src, managed=False))
             rest -= take
 
     def drain_gemv(Y, c, base, groups):
@@ -474,7 +477,7 @@ def step_operator(gcap: float = 4.0, ucap: float = 25.0, scale: float = 8.0, eps
                         used += k
                     pad(self, i, c, used)
                 for c in range(COLS):
-                    W.fill(TAP((total,), c * run * B, [run, 2, B // 2], [B, B // 2, 1]), lane=c, managed=False)
+                    FILLS.append(W.fill(TAP((total,), c * run * B, [run, 2, B // 2], [B, B // 2, 1]), lane=c, managed=False))
             elif kind in (K_E1, K_E2):
                 gu = kind == K_E1
                 rows = groups * CORES * MT
@@ -491,8 +494,8 @@ def step_operator(gcap: float = 4.0, ucap: float = 25.0, scale: float = 8.0, eps
                         pad(self, i, c, kin)
                 for c in range(COLS):
                     off = value(self, f"{'e' if gu else 'd'}{c}")
-                    W.fill(TAP((total,), 0, [eb // B, 2, B // 2], [B, B // 2, 1]), lane=c, offset_parameter=off,
-                           managed=False)
+                    FILLS.append(W.fill(TAP((total,), 0, [eb // B, 2, B // 2], [B, B // 2, 1]), lane=c, offset_parameter=off,
+                           managed=False))
             elif kind == K_R:
                 ds = [Y.drain(TAP((size(Y),), c * 2 * CORES * MT, [8, CORES, YO], [YO, 2 * MT, 1]), lane=c, wait=True,
                               managed=False) for c in range(COLS)]
@@ -501,7 +504,7 @@ def step_operator(gcap: float = 4.0, ucap: float = 25.0, scale: float = 8.0, eps
                     pad(self, i, c, COLS * RK)
                 for c in range(COLS):
                     run = CORES * (RK // RKT)
-                    W.fill(TAP((total,), c * run * B, [run, 2, B // 2], [B, B // 2, 1]), lane=c, managed=False)
+                    FILLS.append(W.fill(TAP((total,), c * run * B, [run, 2, B // 2], [B, B // 2, 1]), lane=c, managed=False))
             elif kind == K_T:
                 # column 0's 10 objects, the routing core (core 0) first in each, the other 3 cores'
                 # zeros after it: an object's zeros land on the next objects' places, which they
@@ -523,8 +526,8 @@ def step_operator(gcap: float = 4.0, ucap: float = 25.0, scale: float = 8.0, eps
                     rowfill(self, i, "a", c, kbs)
                     rowfill(self, i, "b", c, TAPS)
                     lane_a, _ = source(self, i, "a")  # the cache: wide rows
-                    lane_a.fill(TAP((size(Z),), c * WC + CS, [TAPS - 1, CW], [WD, 1]), lane=c, source=Z,
-                                offset_parameter=value(self, f"zfirst{zk}"), managed=False)
+                    FILLS.append(lane_a.fill(TAP((size(Z),), c * WC + CS, [TAPS - 1, CW], [WD, 1]), lane=c, source=Z,
+                                offset_parameter=value(self, f"zfirst{zk}"), managed=False))
                     used = (kbs + TAPS + TAPS - 1) * CW
                     if flags & F_RES:
                         rowfill(self, i, "c", c, 1)
@@ -564,6 +567,12 @@ def step_operator(gcap: float = 4.0, ucap: float = 25.0, scale: float = 8.0, eps
                     pad(self, i, c, COLS * CORES * YO + 2 * groups * CW)
             for d_ in ds:
                 d_.await_()
+            # the fills are done once the drains are: the cores took every object of the phase's
+            # inputs before their last out. Free their tasks (a sequence must not end with
+            # transfers neither awaited nor freed)
+            for f_ in FILLS:
+                f_.free()
+            FILLS.clear()
 
     def ops_(self) -> int:
         return 1
@@ -665,20 +674,14 @@ def _check(a) -> int:
     kbs_d = I // (KQ if q8 else KT)
     gub, dnb = gu.shape[0] // a.experts * B, dn.shape[0] // a.experts * B
 
-    # a measurement of a hang: the first N1 phases of step 1, N2 of step 2 (0: no step 2)
-    N1 = int(os.environ.get("BONSAIAI_INKSTEP_N1", "6"))
-    RDBG = os.environ.get("BONSAIAI_INKSTEP_RDBG") == "1"
-    N2 = int(os.environ.get("BONSAIAI_INKSTEP_N2", "3"))
-    keep = [i for i, ok in enumerate([N1 > 0, N1 > 2, N1 > 2, N2 > 0, N2 > 1, N1 > 5, N2 > 2]) if ok]
-
-    def pick_out(r1, r2, ref_vals=None):
-        if ref_vals is None:
-            ref_vals = (r1["Y"][0], r1["image"], r1["rwo"], r2 and r2["Y"][0], r2 and r2["Y"][1],
-                        r1["Y"][5] if N1 > 5 else None, r2 and N2 > 2 and r2["Y"][2])
-        out = tuple(ref_vals[i] for i in keep)
-        if RDBG: # R's partial sums ([column][expert] float32 as bf16 pairs)
-            out += (ref_vals[-1],) if len(ref_vals) > 7 else (r1["Y"][1],)
-        return out
+    # the previous command's routing weights (E1's), as T leaves them: 8 and zeros
+    rw_v = np.zeros(WV + RWO_PAD, np.float32)
+    rw_v[:TOP] = rng.uniform(0.5, 1.5, TOP)
+    Rw = iron.param(bf(rw_v))
+    # a measurement: the command's first n phases alone
+    NPH = int(os.environ.get("BONSAIAI_INKSTEP_PHASES", "9"))
+    # (phase, the output's name in the step's results) of each output, in the reference's order
+    OUTS = [(0, "act"), (1, "parts"), (2, "conv"), (5, "ar"), (6, "yq"), (8, "img"), (8, "wv")]
 
     class Graph(iron.Graph):
         def __init__(self):
@@ -689,25 +692,26 @@ def _check(a) -> int:
                  x6: Scratchpad[np.int32], x7: Scratchpad[np.int32], p: Scratchpad[np.int32]):
             ids = [x0, x1, x2, x3, x4, x5, x6, x7]
             gq = g_rows(6144) // (COLS * CORES * MT)
-            ph1 = [dict(d=(K_G, 0, gq, d // KT), W=Wq, XA=x, yn=g_rows(6144)),
-                       dict(d=(K_R, 0, 1, RK // RKT), W=Rt, XA=x, yn=COLS * EXPERTS * 2),
-                       dict(d=(K_T, 0, 0, 0), XB=Prog, sa=2 * 1),
-                       # the attention residual over 4 block states and x, 3 queries, normed
-                       dict(d=(K_AR1, 0, 3, 4), XA=Blocks, XB=x, XC=Qs, yn=COLS * CORES * PART),
-                       dict(d=(K_AR2, F_NORM, 3, 4), XB=Blocks, XC=x, sa=2 * 3, yn=3 * WD, ybn=COLS * CORES * YO),
-                       dict(d=(K_AR3, F_NORM, 3, 0), XC=Wns, sa=2 * 4 + 1, sb=2 * 4, wide="b", yn=3 * WD)]
-            r1 = call(ph1[:N1])
-            ev = {**{f"e{c}": ids[c] * gub for c in range(COLS)}, **{f"d{c}": ids[c] * dnb for c in range(COLS)}}
-            if N2 == 0:
-                return pick_out(r1, None)
-            ph2 = [dict(d=(K_E1, F_Q8 if q8 else 0, I // MT // CORES, kbs_e), W=Wg, XA=x, XB=r1["rwo"], yn=TOP * I),
-                       dict(d=(K_E2, F_Q8 if q8 else 0, d // MT // CORES, kbs_d), W=Wd, sa=0, yn=TOP * d),
-                       # the experts' parts summed, convolved over the cache, plus x as the residual
-                       dict(d=(K_CV, F_RES, 0, TOP), XB=Taps, XC=x, sa=2 * 1, yn=WD, z=0)]
-            r2 = call(ph2[:N2],
-                      {**ev, "zat0": p * WD, "zfirst0": iron.clamp(p * WD - 3 * WD, lo=0),
-                                                              "nprev": iron.clamp(p, hi=3)}, z=[self.cache])
-            return pick_out(r1, r2)
+            fq = F_Q8 if q8 else 0
+            # a layer's command: the previous layer's experts (by this command's scratchpad words)
+            # and their convolution, the attention residual, a projection, the router, the routing
+            ph = [dict(d=(K_E1, fq, I // MT // CORES, kbs_e), W=Wg, XA=x, XB=Rw, yn=TOP * I),
+                  dict(d=(K_E2, fq, d // MT // CORES, kbs_d), W=Wd, sa=0, yn=TOP * d),
+                  # the experts' parts summed, convolved over the cache, plus x as the residual
+                  dict(d=(K_CV, F_RES, 0, TOP), XB=Taps, XC=x, sa=2 * 1, yn=WD, z=0),
+                  # the attention residual over 4 block states and x, 3 queries, normed
+                  dict(d=(K_AR1, 0, 3, 4), XA=Blocks, XB=x, XC=Qs, yn=COLS * CORES * PART),
+                  dict(d=(K_AR2, F_NORM, 3, 4), XB=Blocks, XC=x, sa=2 * 3, yn=3 * WD, ybn=COLS * CORES * YO),
+                  dict(d=(K_AR3, F_NORM, 3, 0), XC=Wns, sa=2 * 4 + 1, sb=2 * 4, wide="b", yn=3 * WD),
+                  dict(d=(K_G, 0, gq, d // KT), W=Wq, XA=x, yn=g_rows(6144)),
+                  dict(d=(K_R, 0, 1, RK // RKT), W=Rt, XA=x, yn=COLS * EXPERTS * 2),
+                  dict(d=(K_T, 0, 0, 0), XB=Prog, sa=2 * 7)]
+            values = {**{f"e{c}": ids[c] * gub for c in range(COLS)}, **{f"d{c}": ids[c] * dnb for c in range(COLS)},
+                      "zat0": p * WD, "zfirst0": iron.clamp(p * WD - 3 * WD, lo=0), "nprev": iron.clamp(p, hi=3)}
+            r = call(ph[:NPH], values, z=[self.cache])
+            got = dict(act=lambda: r["Y"][0], parts=lambda: r["Y"][1], conv=lambda: r["Y"][2], ar=lambda: r["Y"][5],
+                       yq=lambda: r["Y"][6], img=lambda: r["image"], wv=lambda: r["rwo"])
+            return tuple(got[nm]() for k, nm in OUTS if k < NPH)
 
         def reference(self, x, p=None, **ids):
             xs = f32(x)
@@ -722,7 +726,7 @@ def _check(a) -> int:
             acts = []
             for c, e in enumerate(pick):
                 g_, u_ = expert_unblock(np.asarray(Wg)[e * (gub // B) : (e + 1) * (gub // B)], q8, kbs_e, True)
-                acts.append(ref.softcap_swiglu(g_ @ xs, u_ @ xs, 4.0, 25.0) * f32(bf(wv))[c])
+                acts.append(ref.softcap_swiglu(g_ @ xs, u_ @ xs, 4.0, 25.0) * f32(bf(rw_v))[c])
             act = bf(np.concatenate(acts))
             parts = []
             for c, e in enumerate(pick):
@@ -736,9 +740,8 @@ def _check(a) -> int:
             xsum = f32(bf(f32(parts).sum(0)))
             win = f32(cache_v[pos - 3 : pos])
             conv = sum(np.concatenate([win, xsum[None]])[TAPS - 1 - k] * f32(taps_v)[k] for k in range(TAPS)) + xs
-            rp = np.stack([rw[:, c * RK:(c + 1) * RK] @ xs[c * RK:(c + 1) * RK] for c in range(COLS)]).astype(np.float32)
-            return pick_out(None, None, (bf(yqp), img, bf(wv), act, parts, widen(bf(ar)), widen(bf(conv)),
-                                         rp.reshape(-1).view(bfloat16)))
+            want = dict(act=act, parts=parts, conv=widen(bf(conv)), ar=widen(bf(ar)), yq=bf(yqp), img=img, wv=bf(wv))
+            return tuple(want[nm] for k, nm in OUTS if k < NPH)
 
     gr = Graph()
     cg = gr.compile(x=(d,))
