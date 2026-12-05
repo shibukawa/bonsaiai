@@ -130,9 +130,9 @@ type hostLayer struct {
 	// nocache mirrors src via F_NOCACHE file descriptors (darwin) for cold expert reads
 	nocache [4]io.ReaderAt
 	// seen is, by expert, when its ranges were last found in memory or read (Host.fresh), in
-	// nanoseconds; made on first use
-	seen     []atomic.Int64
-	seenOnce sync.Once
+	// nanoseconds: made with the layer, since the readers, the prefetcher and the rows' runs ask
+	// and tell it at once (made on first use, a reader could see the slice half written)
+	seen []atomic.Int64
 }
 
 // residentFor is how long an expert found in memory, or read, is taken to be there without
@@ -142,13 +142,14 @@ const residentFor = time.Second
 
 // fresh reports whether expert e was found in memory or read within residentFor.
 func (hl *hostLayer) fresh(e int, now int64) bool {
-	return hl.seen != nil && now-hl.seen[e].Load() < int64(residentFor)
+	return hl.seen != nil && now-hl.seen[e].Load() < int64(residentFor) // nil: a test's layer
 }
 
 // saw records that expert e's ranges are in memory now.
 func (hl *hostLayer) saw(e, experts int, now int64) {
-	hl.seenOnce.Do(func() { hl.seen = make([]atomic.Int64, experts) })
-	hl.seen[e].Store(now)
+	if hl.seen != nil {
+		hl.seen[e].Store(now)
+	}
 }
 
 // arrays are the layer's four mapped tensors with an expert's bytes in each and its reader.
@@ -352,7 +353,7 @@ func OpenHostWith(rec *HostRecord, sh Shape, p Placement) (*Host, error) {
 			h.Close()
 			return nil, fmt.Errorf("experts: layer %d's experts are in %q, not a form the host runs", l, n.Format)
 		}
-		hl := &hostLayer{format: n.Format}
+		hl := &hostLayer{format: n.Format, seen: make([]atomic.Int64, E)}
 		sz := hl.sizes(sh)
 		for i, t := range []struct {
 			b    *[]byte
