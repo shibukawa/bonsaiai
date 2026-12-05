@@ -388,6 +388,25 @@ the Neural Engine holds 3.01 GiB, not 2.52, and on this M2 with other apps (4.6 
 compressor) the experts' share of the page cache falls by as much: 4.2-5.3 tok/s. So the tier is
 models.yaml's from 24 GB (`variants`), not measured there.
 
+### Split at the attention, the indexer on the host
+
+With Core AI the model runs split at its attention (`llm.Paged`): the part before an attention
+layer outputs its queries, keys and values, the output gate, the injection's weights (`hc_inja_N`)
+and the indexer's queries and raw keys (`idx_q_N`, `idx_k_N`); the host attends over its cache in
+chunks (1024 to 8192), and the next part injects the attention's output into the streams. The
+indexer is the host's (`llm.Indexed`, `qwen4.hostIndexer`, `decode.Session.indexMasks`): the raw
+keys of every position, the groups' keys made as they complete (the mean through `k_layernorm`,
+which the host's tables hold, `llm.HostTensors`), and past `DenseContext` each query's groups by
+their scores (the program's rule for ties), narrowed into the layer's masks of the chunks. Within
+the dense context it does nothing. Checked on the CPU interpreter with the test as the host
+(`TestPagedSteps`): 3.5e-5 from the reference in steps of 3 and of 1 past the tiny model's dense
+context; five deliberate breaks of the host indexer fail it.
+
+M2 16 GB, the same 6 prompts × 150 tokens: 4.4-5.0 tok/s. A prompt of 5310 tokens 82 s (278 s with
+the cache in the programs), then 4.3 tok/s with the indexer narrowing every attention layer; the
+answer sound. The first load compiles in 4 min 35 s (22 min before); the Neural Engine holds
+2.11 GiB.
+
 ### Derived checkpoint and chat format
 
 `bonsaiai-dev mxfp4 -o DIR hf:Qwen/Qwen4-35B-A3B` (`qwen4.DeriveMXFP4`, also `llm.HostDerived`)

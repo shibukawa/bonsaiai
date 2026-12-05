@@ -16,12 +16,14 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unsafe"
 
 	"github.com/shibukawa/bonsaiai"
 	"github.com/shibukawa/bonsaiai/internal/llm"
 	"github.com/shibukawa/bonsaiai/internal/llm/paged"
+	"github.com/shibukawa/bonsaiai/internal/vecops"
 )
 
 // Program is the loaded program: its fp16 input and output buffers by name and their shapes.
@@ -118,6 +120,9 @@ type Session struct {
 	chunks map[string][]Buf
 	chunk  int     // the positions of those chunks now (Program.Smaller)
 	sparse *sparse // the two-level attention (SetSparse), nil when off
+	// indexers are the host's indexers of the layers whose attention they narrow (llm.Indexed,
+	// SetIndexers), by layer
+	indexers map[int]llm.Indexer
 
 	softcap float64 // the soft cap the host applies to the program's logits, 0 for none
 	raw     bool    // return the logits before it (SetRawLogits)
@@ -168,7 +173,10 @@ type step struct {
 	res   []float32    // the merged attention
 	sp    *sparseStep  // of the two-level attention, made on its first call
 	hide  []byte       // a mask's row that hides every position of a chunk (stepMasks)
-	carry int          // the most bytes a stage hands on (Program.Carry), 0 until asked
+	// imasks are a layer's masks by chunk, narrowed by its indexer (indexMasks), made again for
+	// each such layer
+	imasks []Buf
+	carry  int // the most bytes a stage hands on (Program.Carry), 0 until asked
 }
 
 // New checks the program's inputs and outputs and starts an empty sequence.
@@ -291,12 +299,12 @@ func (st *step) checkPaged(s *Session) error {
 
 // setChunk makes the step's masks for chunks of c positions.
 func (st *step) setChunk(c int) error {
-	for _, b := range append(append([]Buf{st.zero}, st.spare...), slices.Collect(maps.Values(st.masks))...) {
+	for _, b := range append(append(append([]Buf{st.zero}, st.spare...), slices.Collect(maps.Values(st.masks))...), st.imasks...) {
 		if b != nil {
 			b.Close()
 		}
 	}
-	st.spare, st.masks, st.zero, st.chunk = nil, map[int]Buf{}, nil, c
+	st.spare, st.masks, st.zero, st.chunk, st.imasks = nil, map[int]Buf{}, nil, c, nil
 	var err error
 	st.zero, err = st.p.Attn.NewBuf(2 * st.q * c)
 	return err
@@ -905,7 +913,7 @@ func (s *Session) migrateSplit(np Program) error {
 	// the old programs' masks, and the two-level attention's buffers
 	for i := range s.progs {
 		st := &s.progs[i]
-		bufs := append(append([]Buf{st.zero}, st.spare...), slices.Collect(maps.Values(st.masks))...)
+		bufs := append(append(append([]Buf{st.zero}, st.spare...), slices.Collect(maps.Values(st.masks))...), st.imasks...)
 		if st.sp != nil {
 			bufs = append(bufs, st.sp.bufs()...)
 		}
@@ -1065,7 +1073,7 @@ func (s *Session) Close() error {
 	}
 	for i := range s.progs {
 		st := &s.progs[i]
-		bufs := append(append([]Buf{st.zero}, st.spare...), slices.Collect(maps.Values(st.masks))...)
+		bufs := append(append(append([]Buf{st.zero}, st.spare...), slices.Collect(maps.Values(st.masks))...), st.imasks...)
 		if st.sp != nil {
 			bufs = append(bufs, st.sp.bufs()...)
 			st.sp = nil
@@ -1075,7 +1083,7 @@ func (s *Session) Close() error {
 				b.Close()
 			}
 		}
-		st.zero, st.spare, st.masks = nil, nil, nil
+		st.zero, st.spare, st.masks, st.imasks = nil, nil, nil, nil
 	}
 	return nil
 }
@@ -1532,11 +1540,18 @@ func (s *Session) attend(st *step, att *Attention, i, rows, valid, used int, one
 			}
 		}
 	}
-	if s.oneRow(p, layer) {
+	var imasks []Buf // the layer's masks narrowed by its indexer, nil when every position is seen
+	if ix := s.indexers[layer]; ix != nil {
+		var err error
+		if imasks, err = s.indexMasks(st, ix, layer, rows, valid, used); err != nil {
+			return err
+		}
+	}
+	if imasks == nil && s.oneRow(p, layer) {
 		return s.attendOne(st, layer, kc, vc, valid, oneMasks)
 	}
 	copy(att.Q, p.Out[fmt.Sprintf("attn_q_%d", layer)])
-	if s.sparse != nil && att == p.Attn {
+	if s.sparse != nil && att == p.Attn && imasks == nil {
 		done, err := s.attendSparse(st, layer, kc, vc, s.pos, rows, min(valid, rows), used)
 		if err != nil {
 			return err
@@ -1551,6 +1566,9 @@ func (s *Session) attend(st *step, att *Attention, i, rows, valid, used int, one
 		mask := st.zero
 		if m, ok := st.masks[0]; ok {
 			mask = m
+		}
+		if imasks != nil {
+			mask = imasks[0]
 		}
 		if err := att.Run(s.chunks[kc.out][0], s.chunks[vc.out][0], mask); err != nil {
 			return fmt.Errorf("decode: attention of layer %d: %w", layer, err)
@@ -1568,6 +1586,9 @@ func (s *Session) attend(st *step, att *Attention, i, rows, valid, used int, one
 		mask := st.zero
 		if m, ok := st.masks[j]; ok {
 			mask = m
+		}
+		if imasks != nil {
+			mask = imasks[j]
 		}
 		if err := att.Run(s.chunks[kc.out][j], s.chunks[vc.out][j], mask); err != nil {
 			return fmt.Errorf("decode: attention of layer %d over chunk %d: %w", layer, j, err)
@@ -2098,4 +2119,66 @@ func logitsShape(y []int, q, vocab int) bool {
 		return y[0] == 1 && y[1] == q && y[2]*y[3] == vocab
 	}
 	return false
+}
+
+// SetIndexers gives the session the host's indexers of the layers whose attention they narrow
+// (llm.Indexed), by layer; nil for none. They hold the keys of the positions written: a session
+// that starts again from 0 (Reset) writes them again.
+func (s *Session) SetIndexers(ix map[int]llm.Indexer) { s.indexers = ix }
+
+// indexMasks has layer's indexer take the step's keys (idx_k_N, rows of them from s.pos) and
+// choose the positions each valid query attends to (idx_q_N); when any query's are narrowed (past
+// the model's dense context), it returns the layer's masks of the used chunks: a position the
+// query sees (the causal rule, as stepMasks) and its indexer keeps. nil when none is narrowed.
+func (s *Session) indexMasks(st *step, ix llm.Indexer, layer, rows, valid, used int) ([]Buf, error) {
+	p, q := st.p, st.q
+	ix.Write(p.Out[fmt.Sprintf("idx_k_%d", layer)], s.pos, rows)
+	qb := p.Out[fmt.Sprintf("idx_q_%d", layer)]
+	row := len(qb) / q
+	n := min(valid, rows)
+	if n <= 0 {
+		return nil, nil
+	}
+	keeps := make([][]bool, n)
+	var wg sync.WaitGroup
+	for t := range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			keep := make([]bool, s.pos+t+1)
+			if ix.Choose(qb[t*row:(t+1)*row], s.pos+t+1, keep) {
+				keeps[t] = keep
+			}
+		}()
+	}
+	wg.Wait()
+	if !slices.ContainsFunc(keeps, func(k []bool) bool { return k != nil }) {
+		return nil, nil
+	}
+	c := st.chunk
+	for len(st.imasks) < used {
+		b, err := st.p.Attn.NewBuf(2 * q * c)
+		if err != nil {
+			return nil, err
+		}
+		st.imasks = append(st.imasks, b)
+	}
+	hide := vecops.F16Bits(-1e4)
+	for j := range used {
+		m := st.imasks[j].Bytes()
+		for t := range q {
+			tt := min(t, n-1) // padding rows as the last valid one (stepMasks)
+			count, keep := s.pos+tt+1, keeps[tt]
+			r := m[2*t*c : 2*(t+1)*c]
+			for k := range c {
+				at := j*c + k
+				var v uint16
+				if at >= count || keep != nil && !keep[at] {
+					v = hide
+				}
+				r[2*k], r[2*k+1] = byte(v), byte(v>>8)
+			}
+		}
+	}
+	return st.imasks[:used], nil
 }

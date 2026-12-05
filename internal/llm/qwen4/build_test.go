@@ -12,6 +12,7 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/llm"
 	"github.com/shibukawa/bonsaiai/internal/milcpu"
 	"github.com/shibukawa/bonsaiai/internal/mlpackage"
+	"github.com/shibukawa/bonsaiai/internal/vecops"
 )
 
 // tinyJSON is a small Qwen4-MoE as its checkpoint describes it (Qwen4-35B-A3B's config shrunk):
@@ -968,4 +969,164 @@ func TestTierMove(t *testing.T) {
 		t.Errorf("relative error %g against the reference", e)
 	}
 	t.Logf("relative error %.2g", e)
+}
+
+// Split at the attention (llm.Paged), the parts with the test's host between them: the attention
+// over its own caches of every position, narrowed past the dense context by the model's host
+// indexers (llm.Indexed: hostIndexer, fed the parts' idx_k_N and asked with their idx_q_N), in
+// steps of 3 and of 1 past the tiny model's dense context, give the reference's logits.
+func TestPagedSteps(t *testing.T) {
+	for _, q := range []int{3, 1} {
+		t.Run(fmt.Sprint(q), func(t *testing.T) { testPagedSteps(t, q) })
+	}
+}
+
+func testPagedSteps(t *testing.T, q int) {
+	c, w := tiny(t)
+	ids := longIDs()
+	x, ngram := inputs16(t, c, w, ids)
+	_, want := ref{t, c, w}.forward(rows64(x, c.HiddenSize), rows64(ngram, c.PLEEmbedDim))
+	const cache = 52
+	parts := partsOf(t, c, w, llm.Options{Seq: q, Cache: cache, Paged: 16, Format: "fp16", FormatFor: []string{"lm_head=fp16"}})
+	idx, err := c.Indexers(w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, pe := c.HiddenSize, c.PLEEmbedDim
+	nh, nkv, hd := c.NumHeads, c.NumKVHeads, c.HeadDim
+	D, ih := c.IndexerHeadDim, c.IndexerHeads
+	state := map[string][]float32{}
+	for _, pt := range parts {
+		for _, f := range pt.ins {
+			if llm.CacheInput(f.Name) {
+				n := 1
+				for _, v := range f.Shape {
+					n *= v
+				}
+				state[f.Name] = make([]float32, n)
+			}
+		}
+	}
+	kc, vc := map[int][]float32{}, map[int][]float32{} // (nkv, cache, hd) by layer
+	for _, l := range c.FullLayers() {
+		kc[l], vc[l] = make([]float32, nkv*cache*hd), make([]float32, nkv*cache*hd)
+	}
+	f16 := func(v []float32) []byte {
+		b := make([]byte, 2*len(v))
+		vecops.F32ToF16(b, v)
+		return b
+	}
+	var got []float32
+	for pos := 0; pos < len(ids); pos += q {
+		valid := min(q, len(ids)-pos)
+		xs, ng := make([]float32, q*d), make([]float32, q*pe)
+		copy(xs, x[pos*d:(pos+valid)*d])
+		copy(ng, ngram[pos*pe:(pos+valid)*pe])
+		vals := map[string][]float32{"ngram": ng}
+		for k, v := range c.PagedStepInputs(pos, valid, q, cache) {
+			vals[k] = v
+		}
+		for k, v := range state {
+			vals[k] = v
+		}
+		// the host's attention of layer l after the part that outputs its queries
+		attend := func(l int, outs map[string][]float32) {
+			kn, vn := outs[fmt.Sprintf("kv_k_%d_new", l)], outs[fmt.Sprintf("kv_v_%d_new", l)]
+			for h := range nkv {
+				for r := range valid {
+					copy(kc[l][(h*cache+pos+r)*hd:(h*cache+pos+r+1)*hd], kn[(h*q+r)*hd:(h*q+r+1)*hd])
+					copy(vc[l][(h*cache+pos+r)*hd:(h*cache+pos+r+1)*hd], vn[(h*q+r)*hd:(h*q+r+1)*hd])
+				}
+			}
+			idx[l].Write(f16(outs[fmt.Sprintf("idx_k_%d", l)][:valid*D]), pos, valid)
+			qa, iq := outs[fmt.Sprintf("attn_q_%d", l)], outs[fmt.Sprintf("idx_q_%d", l)]
+			o := make([]float32, nh*q*hd)
+			keep := make([]bool, pos+q)
+			for r := range valid {
+				count := pos + r + 1
+				narrowed := idx[l].Choose(f16(iq[r*ih*D:(r+1)*ih*D]), count, keep)
+				for hh := range nh {
+					kvh := hh / (nh / nkv)
+					sc := make([]float64, count)
+					top := math.Inf(-1)
+					for j := range count {
+						if narrowed && !keep[j] {
+							sc[j] = math.Inf(-1)
+							continue
+						}
+						for e := range hd {
+							sc[j] += float64(qa[(hh*q+r)*hd+e]) * float64(kc[l][(kvh*cache+j)*hd+e])
+						}
+						sc[j] /= math.Sqrt(float64(hd))
+						top = math.Max(top, sc[j])
+					}
+					var sum float64
+					for j := range sc {
+						sc[j] = math.Exp(sc[j] - top)
+						sum += sc[j]
+					}
+					for j := range sc {
+						for e := range hd {
+							o[(hh*q+r)*hd+e] += float32(sc[j] / sum * float64(vc[l][(kvh*cache+j)*hd+e]))
+						}
+					}
+				}
+			}
+			outs[fmt.Sprintf("attn_o_%d", l)] = o
+		}
+		y, outs := chainHost(t, c, w, parts, xs, vals, q, attend)
+		got = append(got, y[:valid*c.VocabSize]...)
+		for name, v := range state {
+			copy(v, outs[name+"_new"])
+		}
+	}
+	e := relErr64(got, want, c.VocabSize)
+	if e > 1e-4 {
+		t.Errorf("relative error %g against the reference", e)
+	}
+	t.Logf("relative error %.2g", e)
+}
+
+// chainHost is chain with the host's attention: after a part that outputs attn_q_N, attend
+// adds attn_o_N to the outputs.
+func chainHost(t *testing.T, c *Config, w llm.Weights, parts []part, x []float32, vals map[string][]float32, rows int, attend func(int, map[string][]float32)) (y []float32, outs map[string][]float32) {
+	t.Helper()
+	outs = map[string][]float32{}
+	cur := x
+	for _, pt := range parts {
+		in := map[string]milcpu.Tensor{}
+		for _, f := range pt.ins {
+			v := cur
+			if f.Name != "x" {
+				var ok bool
+				if v, ok = outs[f.Name]; !ok {
+					if v, ok = vals[f.Name]; !ok {
+						t.Fatalf("part %+v: no value for its input %s", pt.plan, f.Name)
+					}
+				}
+			}
+			in[f.Name] = milcpu.Tensor{Shape: f.Shape, Data: v}
+		}
+		res, err := pt.p.Run(in, milcpu.Options{})
+		if err != nil {
+			t.Fatalf("part %+v: %v", pt.plan, err)
+		}
+		for _, f := range pt.outs[1:] {
+			outs[f.Name] = res[f.Name].Data
+		}
+		cur = res[pt.outs[0].Name].Data
+		for _, f := range pt.outs {
+			if n, ok := strings.CutPrefix(f.Name, "moe_logits_"); ok {
+				var l int
+				fmt.Sscan(n, &l)
+				outs["moe_o_"+n] = host(t, c, w, l, outs["moe_x_"+n], outs[f.Name], rows)
+			}
+			if n, ok := strings.CutPrefix(f.Name, "attn_q_"); ok {
+				var l int
+				fmt.Sscan(n, &l)
+				attend(l, outs)
+			}
+		}
+	}
+	return cur, outs
 }

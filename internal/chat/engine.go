@@ -230,6 +230,7 @@ type tier struct {
 	cache  int
 	sparse decode.Sparse // the two-level attention of its sessions, a Bucket of 0 for none
 	limit  int           // the longest sequence of its sessions split at their attention, 0 for theirs (decode.Session.Limit)
+	w      llm.Weights   // the host's tables, from which a session's indexers read (llm.Indexed)
 }
 
 var (
@@ -366,7 +367,7 @@ func Load(ctx context.Context, c Config) (*Engine, error) {
 	}
 	t0, allOnNPU := time.Now(), true
 	for ti, pkgs := range tiers {
-		var t tier
+		t := tier{w: e.w}
 		for i, pkg := range pkgs {
 			loaded++
 			// the package first (c262144-q8, of c262144-q8.parts.json), as a prepare's parts name
@@ -658,6 +659,15 @@ func (t *tier) session(cm llm.Cached) (*decode.Session, error) {
 	if err := t.paged(s); err != nil {
 		s.Close()
 		return nil, err
+	}
+	if im, ok := cm.(llm.Indexed); ok && t.progs[0].RunPart != nil && t.w != nil {
+		// the host's indexers of the session's attention, split at it (their keys the session's)
+		ix, err := im.Indexers(t.w)
+		if err != nil {
+			s.Close()
+			return nil, err
+		}
+		s.SetIndexers(ix)
 	}
 	return s, nil
 }

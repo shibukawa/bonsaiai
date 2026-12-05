@@ -46,34 +46,43 @@ type builder struct {
 // win_conv_N and st_rec_N of the Gated DeltaNet layers (as Qwen3.5-MoE's), win_ple_N of the
 // n-gram embedding's convolution; StepInputs gives the rest.
 func (c *Config) BuildCached(b *mlpackage.Builder, w llm.Weights, opts llm.Options) (ins, outs []mlpackage.Feature, err error) {
-	if opts.Paged > 0 {
-		return nil, nil, fmt.Errorf("qwen4moe: a program split at its attention (Paged) is not built")
-	}
-	sparse := opts.Cache+opts.Seq > c.DenseContext()
+	// split at its attention (Paged), the host attends, its indexer choosing the keys
+	// (llm.Indexed); else the program's attention has the indexer past the dense context
+	sparse := opts.Paged == 0 && opts.Cache+opts.Seq > c.DenseContext()
 	if sparse && opts.Cache%c.IndexerCompress != 0 {
 		return nil, nil, fmt.Errorf("qwen4moe: a KV cache of %d is not of whole groups of %d (the indexer's)", opts.Cache, c.IndexerCompress)
 	}
-	if _, chunked := llm.CacheChunks(opts.Cache); opts.Cache > 0 && chunked {
+	if _, chunked := llm.CacheChunks(opts.Cache); opts.Cache > 0 && opts.Paged == 0 && chunked {
 		return nil, nil, fmt.Errorf("qwen4moe: a KV cache of %d is in chunks", opts.Cache)
 	}
 	routed := func(int) bool { return true }
-	first, _, err := blocks.NormalizeRoutedOptions(Arch.Name, &opts, c.NumLayers, Arch.Format, nil, routed, func(int) bool { return false })
+	paged := func(i int) bool { return opts.Paged > 0 && opts.Cache > 0 && !c.IsLinear(i) }
+	first, afterAttn, err := blocks.NormalizeRoutedOptions(Arch.Name, &opts, c.NumLayers, Arch.Format, nil, routed, paged)
 	if err != nil {
 		return nil, nil, err
 	}
 	m := &builder{Graph: &blocks.Graph{Name: Arch.Name, B: b, W: w, Opts: opts}, cfg: c, opts: opts, seq: opts.Seq, d: c.HiddenSize, hc: c.HCCount, sparse: sparse}
 	err = blocks.Run(func() {
-		x := b.Input("x", mlpackage.Float16, 1, m.seq, m.d)
-		var y *mlpackage.Var
-		if first {
+		var x, y *mlpackage.Var
+		if !afterAttn {
+			x = b.Input("x", mlpackage.Float16, 1, m.seq, m.d)
+		}
+		switch {
+		case first:
 			y = m.upToRouter(0, m.streamsOf(x))
-		} else {
+		case afterAttn:
+			// x the streams entering layer Start, whose attention the host ran
+			x = b.Input("x", mlpackage.Float16, 1, m.seq, m.hc*m.d)
+			y = m.afterAttention(opts.Start, x)
+		default:
 			start, end := opts.Start, opts.Start+opts.Layers
 			if end != start+1 {
 				m.Fail("the part of layers %d to %d holds a layer's experts: a part is one layer's step (llm.PlanRouted)", start, end-1)
 			}
 			h := m.afterExperts(start, x)
 			switch {
+			case end < c.NumLayers && paged(end):
+				y = m.beforeAttention(end, h)
 			case end < c.NumLayers:
 				y = m.upToRouter(end, h)
 			case opts.NoHead:
@@ -117,22 +126,60 @@ func (m *builder) afterExperts(i int, x *mlpackage.Var) *mlpackage.Var {
 // outputs what the host and the next part take (moe_x_N, moe_logits_N, hc_res_N, hc_inj_N) and
 // returns y, the shared expert's output.
 func (m *builder) upToRouter(i int, h *mlpackage.Var) *mlpackage.Var {
-	p := m.cfg.layer(i)
-	if i == m.cfg.NGramLayer() {
-		h = m.Op("add", map[string]any{"x": h, "y": m.ple(i, h)}, h.Shape...)
-	}
-	mixed, res, inj := m.hyper(h, p+"attn_hyper_connection.", true)
+	mixed, res, inj := m.beforeMixer(i, h)
 	var o *mlpackage.Var
 	if m.cfg.IsLinear(i) {
 		o = m.gatedDeltaNet(i, mixed)
 	} else {
 		o = m.attention(i, mixed)
 	}
-	h = m.inject(res, inj, o)
-	mixed, res, inj = m.hyper(h, p+"mlp_hyper_connection.", true)
+	return m.mlpHead(i, m.inject(res, inj, o))
+}
+
+// beforeMixer is layer i up to its token mixer: the n-gram embedding at its layer, and the
+// gated residual's mix of the streams h, with the streams and the weights the mixer's output is
+// added with.
+func (m *builder) beforeMixer(i int, h *mlpackage.Var) (mixed, res, inj *mlpackage.Var) {
+	if i == m.cfg.NGramLayer() {
+		h = m.Op("add", map[string]any{"x": h, "y": m.ple(i, h)}, h.Shape...)
+	}
+	return m.hyper(h, m.cfg.layer(i)+"attn_hyper_connection.", true)
+}
+
+// mlpHead is layer i from its streams after the token mixer up to its experts: the MLP's gated
+// residual (hc_res_N, hc_inj_N for the next part), the router and the shared expert (y).
+func (m *builder) mlpHead(i int, h *mlpackage.Var) *mlpackage.Var {
+	mixed, res, inj := m.hyper(h, m.cfg.layer(i)+"mlp_hyper_connection.", true)
 	m.Output(res, fmt.Sprintf("hc_res_%d", i))
 	m.Output(inj, fmt.Sprintf("hc_inj_%d", i))
 	return m.IdentityY(m.moeHead(i, mixed))
+}
+
+// beforeAttention is attention layer i up to its attention, which the host runs (llm.Paged): it
+// outputs the queries, the step's keys and values (attn_q_N, kv_k_N_new, kv_v_N_new), the output
+// gate (attn_gate_N), the injection's weights (hc_inja_N) and the indexer's queries and raw keys
+// (idx_q_N, idx_k_N: llm.Indexed), and returns y, the streams entering the layer.
+func (m *builder) beforeAttention(i int, h *mlpackage.Var) *mlpackage.Var {
+	mixed, res, inj := m.beforeMixer(i, h)
+	q, k, v, gate := m.qkvGate(i, mixed)
+	m.EmitPagedQKV(i, q, k, v)
+	m.Output(gate, fmt.Sprintf("attn_gate_%d", i))
+	m.Output(inj, fmt.Sprintf("hc_inja_%d", i))
+	iq, ik := m.indexerQK(i, mixed)
+	m.Output(iq, fmt.Sprintf("idx_q_%d", i))
+	m.Output(ik, fmt.Sprintf("idx_k_%d", i))
+	return m.IdentityY(res)
+}
+
+// afterAttention is attention layer i from the host's attention, attn_o_N (1, heads, seq,
+// head_dim), with the gate and the injection's weights the part before output and x the streams
+// entering the layer, up to its experts.
+func (m *builder) afterAttention(i int, x *mlpackage.Var) *mlpackage.Var {
+	s, nh, hd := m.seq, m.cfg.NumHeads, m.cfg.HeadDim
+	o := m.Input(fmt.Sprintf("attn_o_%d", i), 1, nh, s, hd)
+	gate := m.Input(fmt.Sprintf("attn_gate_%d", i), 1, s, nh, hd)
+	inj := m.Input(fmt.Sprintf("hc_inja_%d", i), 1, s, m.hc)
+	return m.mlpHead(i, m.inject(x, inj, m.attnOutput(i, o, gate)))
 }
 
 // moeHead is Qwen4MoeTextSparseMoeBlock on the mix f but for the routed experts: it outputs f as

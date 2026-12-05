@@ -259,3 +259,22 @@ func (m *builder) indexerKeys(i int, h *mlpackage.Var) {
 	k := m.LinearRows(h, p+"index_qk_proj.weight", nh*D, (nh+1)*D)
 	m.Output(m.reshape(k, 1, 1, s, D), fmt.Sprintf("kv_idx_%d_new", i))
 }
+
+// indexerQK is the indexer's queries of the step, q_layernorm'd and rotated, (1, seq, heads, dim),
+// and its raw keys (1, seq, dim): what the host's indexer reads (llm.Indexed).
+func (m *builder) indexerQK(i int, h *mlpackage.Var) (q, k *mlpackage.Var) {
+	c := m.cfg
+	p := c.layer(i) + "self_attn.indexer."
+	s, nh, D := m.seq, c.IndexerHeads, c.IndexerHeadDim
+	rot := c.RotaryDim()
+	qk := m.Linear(h, p+"index_qk_proj.weight", "", (nh+1)*D)
+	q = m.norm(m.reshape(m.slice(qk, 2, 0, nh*D), 1, s, nh, D), p+"q_layernorm.weight")
+	cos, sin := m.Input("rope_cos_full_attention", 1, s, 1, rot), m.Input("rope_sin_full_attention", 1, s, 1, rot)
+	if rot == D {
+		q = m.ApplyRope(q, cos, sin)
+	} else {
+		r := m.ApplyRope(m.slice(q, 3, 0, rot), cos, sin)
+		q = m.Op("concat", map[string]any{"values": []*mlpackage.Var{r, m.slice(q, 3, rot, D)}, "axis": m.B.ScalarI32(3), "interleave": m.B.ScalarBool(false)}, q.Shape...)
+	}
+	return q, m.slice(qk, 2, nh*D, (nh+1)*D)
+}
