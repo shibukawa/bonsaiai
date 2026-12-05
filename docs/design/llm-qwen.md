@@ -544,12 +544,40 @@ the MXFP4 table), through `ironlm`.
     98.9 % of the tokens of the Japanese and of the Go answer; `draft-vocab.json`). The check 260 →
     214 ms (1.43 decode steps of 150), the MTP layer 16.5 → 10.9 ms. Chat: prose 6.4 → **6.8**
     tokens/s (57 % of 127), Go code 6.4 → **8.1** (89 % of 106).
+- **The experts in 2 and 3 bits on 16 and 24 GB** (2026-12-06, `tools/amd/iron_lowbit.py`,
+  `kernels/kq.h`, `kq_mv.cc`, `--experts-format`):
+  - The Mac's K quants (`internal/lowbit`: each row's 256 values a super block with a scale d, each
+    16 a 4-bit k, odd levels) laid out as q4nx's blocks (32 out-features by 256 in-features, d in
+    bf16 by out-feature, the codes [k][16 m]; 3 bits' high bit a 128-bit mask a unit): q2k 2368 and
+    q3k 3392 bytes a block (2.31 and 3.31 bits a weight, q4nx 5). Relative RMS error on layer 20's
+    experts: q4nx 0.071, q3k 0.158, q2k 0.315 (the Mac's numbers).
+  - The NPU decodes more to multiply: a 12800 × 2048 GEMV q4 0.64 ms, q2k 0.90, q3k 1.06 (from 1.06
+    and 2.22: the high bit by `aie::select` on a mask, the scales once a block). MoEExperts (decode)
+    q4 0.56, q2k 0.67, q3k 0.77 ms; the prompt's gate-up tiles and down (256 × 256) 23.1, 30.0,
+    30.2 ms.
+  - A layer's tables take one format (the gate-up's and the down's blocks share MoEExperts' stream
+    and its objects' size), so the Mac's 16 GB plan (down in q3k) is a plan by layer here.
+  - Full model, a prompt of 256 tokens then 768 fed (`ironlm -forced` now prints the perplexity),
+    a Japanese design document / Go code: q4 7.257 / 3.938 (156 ms a step), q3k 7.530 / 3.982
+    (164.5 ms; a 895-token prompt 12.25 s against 11.5), 0-23:q2k,24-39:q3k 8.414 / 4.322
+    (162 ms), the same rounded with the columns' importance (`--experts-stats`,
+    `tools/ref/ref_qwen4_stats.py`: 4096 tokens of the repository's documents and code) 8.141 / 4.301.
+  - 48 places with the 2 bits (16 GB's recipe): the same perplexity as every expert held, 19.4 % of
+    the decode steps' choices copied in (7.9 ms a step, from the page cache on this machine), 175 ms
+    a step. The recipes: 16 GB the 2 bits in 48 places, 24 GB q3k in 192, 48 GB q4 (with the check
+    of drafts and MTP).
+- Not yet: the importance's statistics in the recipes (a source entry, as the Mac's), the 2 and 3 bits'
+  speed with experts.bin read from the disk (a 16 GB machine's), the 24 GB variant measured.
 - Not yet: the export of 128 places and its speed, the check's attention layers' row copies,
   the experts of a check's rows in one operator (MoEExperts twice now), fusing a prompt chunk's operators, fusing the n-gram convolution (IRON's CausalConv1d of 10 taps;
   layer 1 alone, 2 % at most).
 
 ## Not adopted
 
+- Qwen4 on AMD, the 2- and 3-bit experts: a weighted least squares' scale after each sub block's codes
+  (llama.cpp's refinement): the error the same (0.3046 → 0.3043 weighted, q2k); the format's grid
+  holds it. The gate-up in q2k and the down in q3k in one layer: the blocks share a stream, and
+  q2k's padded to q3k's size would take q3k's memory.
 - Qwen4 on AMD: the mixers' projections in q4 (`--attn q4`, the gated residuals' kept q8): the decode
   step's GDN layer 2.95 → 2.90 ms (the 2048 → 12800 GEMV alone: q8 0.64 ms, q4 0.58 ms on one core a
   column, 0.48 ms on two: the cores' dequantization bounds it, not the bytes), while the 256-token

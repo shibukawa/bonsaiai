@@ -576,16 +576,19 @@ models:
       # the tokenizer as its binary file (tokenizer.tok), which the runtime maps (iron_qwen4 puts
       # the release's tokenizer-compat/tokenizer.json in the export)
       finish: [{tokenizer: [tokenizer.json]}, {remove: [tokenizer_config.json]}]
-      # Qwen3.6's layout (docs/design/moe.md): 32 places a layer on 16 GB, 128 on 24 GB, every
-      # expert from 48 GB; a context of 2048 (past 2051 tokens the sparse attention's indexer
+      # Qwen3.6's layout (docs/design/moe.md) with its experts in fewer bits on less memory
+      # (iron_lowbit's K quants, --experts-format): on 16 GB 2 bits (layers 0-23 q2k, 24-39 q3k:
+      # 10.9 GB of experts) in 48 places a layer, on 24 GB 3 bits (q3k, 13.3 GB) in 192, every
+      # expert in q4 from 48 GB. Perplexity of a Japanese text / Go code: q4 7.26 / 3.94, q3k
+      # 7.53 / 3.98, the 2 bits 8.41 / 4.32 (docs/design/llm-qwen.md); a context of 2048 (past 2051 tokens the sparse attention's indexer
       # chooses among them, which is not built). The n-gram table is the host's (ngram.safetensors
       # of a checkpoint derived from the release, docs/design/llm-qwen.md), not in the export.
       # Every expert's (48 GB) also checks drafts of the MTP layer (--verify 2 --mtp: Go code 6.4 ->
       # 8.1 tokens/s, prose 6.4 -> 6.8), whose rows are routed by expert, not by place.
       script: iron_export_lm.py
-      args: [iron_qwen4:Qwen4Moe, "{in}", "{out}", --max-seq-len, "2048", --prefill-chunk, "256", --q4, --expert-places, "32", --mha-pipelines, "1"]
+      args: [iron_qwen4:Qwen4Moe, "{in}", "{out}", --max-seq-len, "2048", --prefill-chunk, "256", --q4, --expert-places, "48", --mha-pipelines, "1", --experts-format, "0-23:q2k,24-39:q3k"]
       variants:
-        24: [iron_qwen4:Qwen4Moe, "{in}", "{out}", --max-seq-len, "2048", --prefill-chunk, "256", --q4, --expert-places, "128", --mha-pipelines, "1"]
+        24: [iron_qwen4:Qwen4Moe, "{in}", "{out}", --max-seq-len, "2048", --prefill-chunk, "256", --q4, --expert-places, "192", --mha-pipelines, "1", --experts-format, q3k]
         48: [iron_qwen4:Qwen4Moe, "{in}", "{out}", --max-seq-len, "2048", --prefill-chunk, "256", --q4, --mha-pipelines, "1", --verify, "2", --mtp]
       extra: *lm-extra
     intel:
