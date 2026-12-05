@@ -55,3 +55,9 @@ func Tiles5(path string) bool {
 	m, err := mlpackage.ReadModel(path)
 	return err == nil && tiles5(m)
 }
+
+// SetPrecise lowers every program with PreciseActivations' rules, until the function it returns.
+func SetPrecise() (restore func()) {
+	forcePrecise = true
+	return func() { forcePrecise = false }
+}

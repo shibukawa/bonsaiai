@@ -306,14 +306,27 @@ var RootDivide = map[string]bool{"gptoss": true}
 // Other architectures' are lowered as they were, their compiled programs unchanged.
 var ExpFloor = map[string]bool{"gptoss": true, "gemma4": true}
 
+// PreciseActivations are the architectures whose sigmoids go through Tanh and whose exact GELUs
+// take the tanh form (lowerer.sigmoid, gelu): the vision and audio encoders of LFM3's models,
+// which the HTP's Sigmoid and Gelu took far past fp16's own error (on a clip's features
+// LFM3-Audio's encoder 3.96 % off the CPU's fp32 where the CPU in fp16 is 0.73 %, and transcribed
+// "room twelve" as "room 11"; with these 0.82 %; LFM3-VL's vision encoder 6.3 → 0.82 % on random
+// inputs, 2026-12-05). A language model's programs keep the HTP's Sigmoid: their SiLUs are in
+// every step, and the packages made with them stay.
+var PreciseActivations = map[string]bool{"lfm3-audio-encoder": true, "lfm3-vision": true}
+
+// forcePrecise takes PreciseActivations for every program (a test's, whose parts name no
+// architecture).
+var forcePrecise bool
+
 // archTitles are the titles (llm.Arch.Title) the descriptions of the programs without weights
 // (attention, mass) begin with, by the architecture: those programs have no metadata.
 var archTitles = map[string]string{"gptoss": "gpt-oss ", "gemma4": "Gemma 4 "}
 
 // RulesKey is what the compile cache key of the program at path takes beside FormatVersion for
-// its architecture's rules (RootDivide, ExpFloor) and the lowerings only some programs take
-// (tiles5): "" for the others, whose keys stay as they were, and "rootdivide" for gpt-oss's as
-// before ExpFloor was apart from it.
+// its architecture's rules (RootDivide, ExpFloor, PreciseActivations) and the lowerings only some
+// programs take (tiles5): "" for the others, whose keys stay as they were, and "rootdivide" for
+// gpt-oss's as before ExpFloor was apart from it.
 func RulesKey(path string) string {
 	m, err := mlpackage.ReadModel(path)
 	if err != nil {
@@ -325,6 +338,9 @@ func RulesKey(path string) string {
 		key = "rootdivide"
 	case r.expFloor:
 		key = "expfloor"
+	}
+	if r := rulesOf(m); r.precise {
+		key += "+preciseact"
 	}
 	if tiles5(m) {
 		// its Tile of five axes lowered on four (the lowerer's tile4): the contexts compiled
@@ -364,5 +380,5 @@ func rulesOf(m *mlspec.Model) rules {
 			}
 		}
 	}
-	return rules{rootDivide: RootDivide[arch], expFloor: ExpFloor[arch]}
+	return rules{rootDivide: RootDivide[arch], expFloor: ExpFloor[arch], precise: PreciseActivations[arch] || forcePrecise}
 }
