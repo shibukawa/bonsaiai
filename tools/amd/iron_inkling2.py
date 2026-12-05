@@ -58,6 +58,9 @@ SCRATCHPAD_WORDS = 24
 DEVICE_EMBED = os.environ.get("BONSAIAI_INKLING_DEVICE_EMBED", "0") == "1"
 # A check: the step's output is the hidden state after this many layer runs (0: the logits).
 DEBUG_RUNS = int(os.environ.get("BONSAIAI_INKLING_DEBUG_RUNS", "0"))
+# A check with DEBUG_RUNS: the last run's experts' input ("moe_x") or its residual ("resid") in
+# place of its output (tools/ref/ref_inkling2.py writes both)
+DEBUG_WHAT = os.environ.get("BONSAIAI_INKLING_DEBUG_WHAT", "")
 # install()'s formats (iron_q4's) of the projections and the head
 QUANT = dict(attn="q8", head="q8")
 
@@ -112,6 +115,9 @@ class Inkling2Config(DecoderConfig):
         return ref.Config(json.loads((Path(self.checkpoint_dir) / "config.json").read_text()))
 
 
+# An attention residual's packed object and output at most (a core's 64 KB holds them and its
+# stack): past it the norms after it run apart
+ATTNRES_BYTES = 52000
 COL_ROWS = 512  # a projection's rows padded to whole column blocks of 64 on each of the 8 columns
 
 
@@ -185,10 +191,11 @@ class Layer(iron.Graph):
             if not self.sliding:  # the dynamic convolution's per-token taps, padded to 64 rows
                 w = np.concatenate([w, pad_rows(g(A + f"{x}_sconv.weight_proj"), 64)])
             kv.append(w)
-        # a layer outside the loop reads q, k and v of one input: one projection (fused, the rows
-        # of q's part padded to whole column blocks, then k's, then v's); the loop's passes after
-        # the first take the three of inputs of their own (the message gates)
-        self.fused = not (c.loop_start <= l < c.loop_end)
+        # a sliding window layer outside the loop reads q, k and v of one input: one projection
+        # (fused, the rows of q's part padded to whole column blocks, then k's, then v's). A full
+        # attention layer's three come of attention residuals and norms of their own, and the
+        # loop's passes after the first gate them with messages apart
+        self.fused = self.sliding and not (c.loop_start <= l < c.loop_end)
         if self.fused:
             wq = pad_rows(wq, -(-wq.shape[0] // COL_ROWS) * COL_ROWS)
             self.kv_at = (wq.shape[0], wq.shape[0] + kv[0].shape[0])
@@ -393,10 +400,18 @@ class Inkling2(CausalLM):
         logits = F.linear(h, self.head, precision=Precision.MEDIUM)
         return self.draw(logits.reshape(1, self.head_rows), call)
 
-    def attn_res(self, k: int, x, q, n: int, w=None):
+    def attn_res(self, k: int, x, q, n: int, w=None, ws=None):
         """The attention residual over the k block states and x (the state of the layer running),
         RMS normed times w's rows where given."""
         c = self.ink
+        if w is not None and (k + 1 + 3 * n) * c.hidden * 2 > ATTNRES_BYTES:
+            # the states, queries, weights and outputs past a core's memory: the norms apart
+            y = self.attn_res(k, x, q, n)
+            # each row's own weight parameter (ws): a row of w as a view gave the device the first
+            # row's weight for every row (Inkling-2-Mini's layer 23: logits KL 0.21 from transformers)
+            ws = ws or [w.reshape(c.hidden)]
+            rows = [F.rms_norm(y[i : i + 1], (c.hidden,), ws[i], c.eps) for i in range(n)]
+            return rows[0] if n == 1 else rows  # the rows apart (a full layer's q, k and v inputs)
         spec = ops.attnres_spec(c.hidden, k + 1, n, split=True, norm_eps=None if w is None else c.eps)
         t = dict(x=x, Q=q)
         if k:
@@ -438,8 +453,8 @@ class Inkling2(CausalLM):
                 hq, hk, hv = (F.rms_norm(self.gate(L.gates[i], a, msgs[i : i + 1]), (d,), L.norm_attn, c.eps)
                               for i in range(3))
         elif msgs is None:
-            y = self.attn_res(k, h, L.aq, 3, L.norm_qkv)
-            hq, hk, hv = y[0:1], y[1:2], y[2:3]
+            y = self.attn_res(k, h, L.aq, 3, L.norm_qkv, ws=[L.norm_q, L.norm_k, L.norm_v])
+            hq, hk, hv = y if isinstance(y, list) else (y[0:1], y[1:2], y[2:3])
         else:
             y = self.attn_res(k, h, L.aq, 3)
             qa, ka, va = (self.gate(L.gates[i], y[i : i + 1], msgs[i : i + 1]) for i in range(3))
@@ -459,6 +474,8 @@ class Inkling2(CausalLM):
         else:
             f = self.gate(L.gates[3], self.attn_res(kk, residual, L.mq, 1), msgs[3:4])
             f = F.rms_norm(f, (d,), L.norm_mlp, c.eps)
+        if DEBUG_RUNS and v + 1 == DEBUG_RUNS and DEBUG_WHAT:
+            return f if DEBUG_WHAT == "moe_x" else residual
         o = self.moe(v, L, f, call)
         return self.conv(o, L.taps_m, R.cache.convm, call, res=residual)  # o the 8 experts' parts, summed
 
