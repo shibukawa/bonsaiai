@@ -110,6 +110,7 @@ AMD (`iron_lfm3speech.py`, export `lfm3-audio-2b-tts.amd-npu2`):
 - Depthformer: 12 codebook rows packed into MHA's 64 rows; heads of 32 laid out in 64 as [x0..x15, 0×16, x16..x31, 0×16] so rotate_half pairs stay right; RMSNorm over 64 with weights / √2 and eps / 2.
 - Codec: 64 frames a call; 6× copy by the host; short conv as per-tap products written to a state shifted by k rows.
 - Host tables in `tables.safetensors` (bf16).
+- The depthformer's graph is bound by its operators (70, each reconfiguring the array: 64 rows, 12 of them codebooks; 64-row GEMMs cannot take MEDIUM, flm.ProjectionGEMM wants rows by 256): a layer 6.3 ms, the 12 heads 3.6 ms, depth_linear 1.3 ms. From export version 2 the export holds Apple's lut8 depthformer (`depth-cpu.mlpackage`, written by `speech.WriteDepthCPU`), which `IronConfig` runs on the CPU interpreter: 64 → 9.0 ms a pass after milcpu's changes (the lut8 linears by fp16 panels up to 32 rows of x, two rows a pass of the panel; matmuls by a constant fp16 y, the 12 codebook heads, by panels of y made once; the small products of a batch on goroutines of their own). Each is the same to the bit as sgemm's (`TestLinearKeptWeights`, `TestConstMatmul`).
 - Pitfall: opening the checkpoint's 4 GB tables before loading the text export made `CREATE_HWCTX` fail with `EINVAL` about every other run (64 MiB device heap registration). The cause is the heap's address alignment, now fixed (see [AMD](amd.md)); `Load` still reads the text model first.
 
 Numbers:
@@ -117,6 +118,7 @@ Numbers:
 |---|---|
 | M3 16 GB, Core AI | lut8: 1.6–1.7× real time (8.3–9.0 s of speech in 5.1–5.3 s: text model 3.2 s, depthformer 1.5 s, codec 0.1 s); first run 1 m 32 s (convert and compile 1 m 23 s), then load 0.2 s; English and Japanese voices transcribed back to the text by Whisper |
 | Ryzen AI 9 365 | 0.43× real time: per frame text model 107 ms, depthformer 3 × 24 ms; codec 72 ms per 64 frames; peak 2.6 GiB; IRON export 52 s. All CPU: 4.16 s of speech in 42.5 s |
+| Ryzen AI 9 365 (2026-12-06) | the depthformer on the CPU (`speech.DepthCPU`, lut8, milcpu): 9.0 ms a pass against the graph's 24 (a frame 72 → 27 ms; the text model 68 ms); against the IRON reference (bf16) cosine 0.9993, top-1 11 of 12 codebooks |
 
 ## Magenta RealTime 2 small (`internal/music`, `internal/tflite`)
 

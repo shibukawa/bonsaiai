@@ -116,7 +116,10 @@ type Program struct {
 	// weight: kept as their tables (lutWeight), not in float32; f16Linear those of fp16 consts,
 	// kept in fp16 (f16Weight)
 	lutLinear, f16Linear map[string]bool
-	mu                   sync.Mutex
+	// ypanels are the constant y's of matmuls in fp16 panels (constMatmul), nil for one that
+	// is not all fp16
+	ypanels map[*value]*constPanels
+	mu      sync.Mutex
 }
 
 // Options change how Run computes.

@@ -164,6 +164,8 @@ const haveF16Panel = false
 
 func f16PanelKernel(acc *[32]float32, x *float32, n int, panel *byte) {}
 
+func f16Panel2Kernel(acc *[64]float32, x0, x1 *float32, n int, panel *byte) {}
+
 func lutRowsKernel(acc *[16]float32, x *float32, n int, idx *byte, rows *[16]int32, off *[16]int32, table *float32) {
 }
 

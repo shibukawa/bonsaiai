@@ -85,3 +85,44 @@ func testLinearKept(t *testing.T, r *rand.Rand, c keptCase, size int, idx []byte
 		t.Fatalf("%+v: the fp16 linear differs (%v)", c, err)
 	}
 }
+
+// matmul by a constant y of fp16 values through its panels (constMatmul) is matmul, to the bit.
+func TestConstMatmul(t *testing.T) {
+	if !vecops.HaveF16Panel {
+		t.Skip("no AVX2, F16C and FMA")
+	}
+	r := rand.New(rand.NewPCG(3, 4))
+	for _, c := range []struct {
+		xs, ys []int
+	}{
+		{[]int{1, 12, 1, 600}, []int{12, 600, 70}}, // a head per batch element, k past sgemm's KC
+		{[]int{3, 5, 33}, []int{33, 31}},           // y unbatched, n under a panel
+		{[]int{2, 32, 9}, []int{2, 9, 100}},        // panelRowsMax rows
+	} {
+		rnd := func(shape []int, half bool) *value {
+			v := &value{shape: shape, f: make([]float32, numel(shape))}
+			for i := range v.f {
+				v.f[i] = r.Float32()*2 - 1
+			}
+			if half {
+				h := make([]byte, 2*len(v.f))
+				vecops.F32ToF16(h, v.f)
+				vecops.F16ToF32(v.f, h)
+			}
+			return v
+		}
+		x, y := rnd(c.xs, false), rnd(c.ys, true)
+		want, err := matmul(x, y, false, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var p Program
+		got, ok := p.constMatmul(x, y)
+		if !ok {
+			t.Fatalf("%v x %v: not taken", c.xs, c.ys)
+		}
+		if !slices.Equal(got.shape, want.shape) || !slices.Equal(got.f, want.f) {
+			t.Fatalf("%v x %v: differs from matmul", c.xs, c.ys)
+		}
+	}
+}
