@@ -214,9 +214,22 @@ func (m *Model) moeRouteRows(v *version, h *HostStep, values map[string]int64) e
 	w := make([]byte, 2*R*wv)
 	r := newSoftmaxRouter(E, top)
 	ids := make([]int32, top)
+	var seen map[int]bool
+	if path := devenv.Value("iron.union"); path != "" { // the experts of the rows together, into a file
+		seen = map[int]bool{}
+		defer func() {
+			if f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644); err == nil {
+				fmt.Fprintf(f, "%d %d %d\n", h.Layer, len(seen), R*top)
+				f.Close()
+			}
+		}()
+	}
 	for row := 0; row < R; row++ {
 		r.route(logits, row, L)
 		for k, e := range r.best {
+			if seen != nil {
+				seen[e] = true
+			}
 			values[fmt.Sprintf("e%d_%d", h.Layer, top*row+k)] = int64(e)
 			putBF16(w, row*wv+k, r.w[k])
 			ids[k] = int32(e)

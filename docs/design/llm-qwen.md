@@ -565,10 +565,14 @@ the MXFP4 table), through `ironlm`.
 - Qwen4 on AMD: checking drafts through a prompt chunk: its MoE layers stream every expert's weights
   whatever the rows (the 16-token prompt's fixed 1.9 s). The check of drafts routes each row on the
   host instead (above); routing on the device would take 16 words a row of command B's 32.
-- Qwen4 on AMD: leaving out MTP drafts the layer gives a low probability (`BONSAIAI_DEV=iron.mtp.min`):
-  none 6.3 / 7.4 tokens/s (prose / code), 0.5 5.8 / 7.0, 0.75 5.6 / 6.8. At the chat's temperature the
-  probability told the drafts kept little better (64 % → 65 %), and a step left out runs the decode
-  step, whose runs the check's put out of the device heap.
+- Qwen4 on AMD: leaving out MTP drafts the layer gives a low probability (`BONSAIAI_DEV=iron.mtp.min`,
+  after the check's spare slots): none 6.8 / 8.0-8.3 tokens/s (prose / code), 0.3 6.7 / 8.0, 0.5
+  6.0-6.3 / 7.2. (A first measurement had the key unregistered in `internal/dev.Keys`, which ignores
+  it: its differences were the sampling's.)
+- Qwen4 on AMD: a check's two rows' experts as one operator over their union: the rows choose 12.0
+  experts together on average (8 to 16; 5781 layers of two answers, `BONSAIAI_DEV=iron.union`), so
+  about 13 of the 18 expert passes (with the shared one once) a layer, perhaps 18 ms of a 225 ms
+  cycle; the union's size changes by the call, which MoEExperts' streams and loops do not. Not built.
 - Qwen4 on AMD: fusing the gated residual's operators further for the decode step (HcInjectNorm into
   the down GEMV, the down GEMV into HcUpMix): in one ELF the chain is 0.51 ms, HcInjectNorm 0.09 of it,
   so about 5-6 ms a token each (4 %); the check of drafts came first.
