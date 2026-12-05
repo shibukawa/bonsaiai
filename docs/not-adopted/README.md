@@ -44,7 +44,7 @@
 | Anima-Base v1.0 | [docs/design/image-models.ja.md](../design/image-models.ja.md) の「採らなかったもの」 | LoRA の土台として使うもので、BonsaiAI は LoRA を読まない。`iron_anima.py` ではいまも書き出せる |
 | LongCat-Image-Edit | 同じ表 | 6.3B の DiT と 16.6 GB の文の符号器で重すぎる |
 | OmniGen2 | 同じ表 | 絵の質が低い |
-| Inkling 2 Small、Mini | [docs/model-estimation.ja.md](../model-estimation.ja.md) | Small は 594B の MoE で NPU には大きすぎる。Mini は見積もりだけで後回し |
+| Inkling 2 Small | [docs/model-estimation.ja.md](../model-estimation.ja.md) | 594B の MoE で NPU には大きすぎる (Mini は移植中: docs/design/moe.ja.md) |
 | d1-omni-600M | [docs/design/llm-models.ja.md](../design/llm-models.ja.md) の「採らなかったもの」 | 対象外 |
 | MMAudio | [docs/design/audio-models.ja.md](../design/audio-models.ja.md) の「採らなかったもの」、[docs/small-models-survey.md](../small-models-survey.md) | 文の特徴に研究専用の DFN5B-CLIP を使う |
 | DA3NESTED、DA3-LARGE、DA3-GIANT | [docs/design/vision-models.ja.md](../design/vision-models.ja.md) | CC BY-NC |

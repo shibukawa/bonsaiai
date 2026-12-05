@@ -6,6 +6,7 @@ import (
 	_ "github.com/shibukawa/bonsaiai/internal/llm/bert"
 	_ "github.com/shibukawa/bonsaiai/internal/llm/gemma4"
 	_ "github.com/shibukawa/bonsaiai/internal/llm/gptoss"
+	_ "github.com/shibukawa/bonsaiai/internal/llm/inkling2"
 	_ "github.com/shibukawa/bonsaiai/internal/llm/lfm2moe"
 	_ "github.com/shibukawa/bonsaiai/internal/llm/lfm3"
 	_ "github.com/shibukawa/bonsaiai/internal/llm/lfm3audio"

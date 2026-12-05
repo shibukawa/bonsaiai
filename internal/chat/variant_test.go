@@ -179,7 +179,7 @@ models:
 func TestVariantErrors(t *testing.T) {
 	chat := "version: 1\nmodels:\n  x:\n    from: hf:a/b\n    kind: chat\n    machine: 8\n"
 	for _, tc := range []struct{ name, more, want string }{
-		{"prefill", "    prefill: sometimes\n", "not auto, on or off"},
+		{"prefill", "    prefill: sometimes\n", "not auto, on, off or ondemand"},
 		{"context", "    context: -1\n", "positive"},
 		{"paged", "    paged: -2\n", "or -1"},
 		{"not above", "    variants:\n      8: {prefill: auto}\n", "not above machine"},

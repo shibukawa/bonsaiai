@@ -39,23 +39,46 @@ func WritePack(rec *HostRecord, dir string) error {
 			f.Close()
 		}
 	}()
+	open := func(name string) (*safetensors.File, string, error) {
+		path, err := shardOf(rec.Checkpoint, name)
+		if err != nil {
+			return nil, "", err
+		}
+		f := files[path]
+		if f == nil {
+			if f, err = safetensors.Open(path); err != nil {
+				return nil, "", err
+			}
+			files[path] = f
+		}
+		return f, path, nil
+	}
 	var out []safetensors.Out
+	seen := map[string]bool{} // the passes of a looped model name the same tensors
 	for _, l := range slices.Sorted(maps.Keys(rec.Layers)) {
 		n, _ := routerNames(rec, l) // the router and norm the prefetcher reads, gpt-oss's named by it
-		for _, name := range []string{n.GateUpBlocks, n.GateUpScales, n.DownBlocks, n.DownScales, n.GateUpBias, n.DownBias, n.Router, n.RouterBias, n.Norm} {
-			if name == "" {
+		format, err := resolveFormat(n, func(name string) string {
+			f, _, err := open(name)
+			if err != nil {
+				return ""
+			}
+			t, _ := f.Lookup(name)
+			return t.DType
+		})
+		if err != nil {
+			return err
+		}
+		if format != FormatNVFP4 {
+			n.GateUpFactor, n.DownFactor = "", "" // NVFP4's alone
+		}
+		for _, name := range []string{n.GateUpBlocks, n.GateUpScales, n.DownBlocks, n.DownScales, n.GateUpBias, n.DownBias, n.Router, n.RouterBias, n.Norm, n.GateUpFactor, n.DownFactor} {
+			if name == "" || seen[name] {
 				continue
 			}
-			path, err := shardOf(rec.Checkpoint, name)
+			seen[name] = true
+			f, path, err := open(name)
 			if err != nil {
 				return err
-			}
-			f := files[path]
-			if f == nil {
-				if f, err = safetensors.Open(path); err != nil {
-					return err
-				}
-				files[path] = f
 			}
 			sec, t, err := f.Section(name)
 			if err != nil {

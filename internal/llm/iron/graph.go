@@ -647,6 +647,9 @@ func (g *Graph) Run(ctx context.Context, values map[string]int64) error {
 			return fmt.Errorf("iron: address value %s of %s", a.Name, a.Member)
 		}
 	}
+	if g.After == nil && !g.keep && os.Getenv("BONSAIAI_IRON_PIPELINE") == "1" {
+		return g.runPipelined(ctx, all)
+	}
 	for k := range v.m.Kernels {
 		kern, err := v.prog.Kernel(v.m.Kernels[k].Name)
 		if err != nil {
@@ -691,6 +694,65 @@ func (g *Graph) Run(ctx context.Context, values map[string]int64) error {
 			if err := g.After(k); err != nil {
 				return fmt.Errorf("iron: %s: after command %d: %w", g.Manifest.Name, k, err)
 			}
+		}
+	}
+	return nil
+}
+
+// runPipelined submits every command before waiting for the first (an experiment,
+// BONSAIAI_IRON_PIPELINE=1): the hardware context runs them in order, so a command's start does
+// not wait for the host to see the one before finish. Only when nothing runs on the host between
+// commands (no After): a command's scratchpad words the one before writes are written on the
+// device, after the host wrote every command's.
+func (g *Graph) runPipelined(ctx context.Context, all map[string]int64) error {
+	v := g.v
+	type sub struct {
+		run   *bonsaiai.Run
+		fence bonsaiai.Fence
+	}
+	subs := make([]sub, 0, len(v.m.Kernels))
+	defer func() {
+		for _, s := range subs {
+			if s.fence != nil {
+				s.fence.Wait(context.Background())
+			}
+			s.run.Close()
+		}
+	}()
+	t0 := time.Now()
+	for k := range v.m.Kernels {
+		kern, err := v.prog.Kernel(v.m.Kernels[k].Name)
+		if err != nil {
+			return err
+		}
+		run, err := kern.NewRun()
+		if err != nil {
+			return err
+		}
+		subs = append(subs, sub{run: run})
+		for _, a := range v.m.Arguments {
+			run.SetBuffer(a.Index, g.buffer(a.Kind))
+		}
+		if err := run.Err(); err != nil {
+			return err
+		}
+		if err := writeWords(run.Scratchpad(), v.m.Kernels[k].Parameters, all); err != nil {
+			return err
+		}
+		f, err := run.Submit()
+		if err != nil {
+			return fmt.Errorf("iron: %s: command %d: %w", g.Manifest.Name, k, err)
+		}
+		subs[k].fence = f
+	}
+	for k := range subs {
+		err := subs[k].fence.Wait(ctx)
+		subs[k].fence = nil
+		if g.Timing != nil {
+			g.Timing(k, time.Since(t0))
+		}
+		if err != nil {
+			return fmt.Errorf("iron: %s: command %d: %w", g.Manifest.Name, k, err)
 		}
 	}
 	return nil

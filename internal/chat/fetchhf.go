@@ -98,6 +98,26 @@ var errNotFound = errors.New("not in the repository")
 // NotFound reports whether err is Fetch's for a file the repository does not have.
 func NotFound(err error) bool { return errors.Is(err, errNotFound) }
 
+// FetchConvertInputs downloads what converting repo's language model reads ahead of its build
+// (airole.Role.FetchInputs): its checkpoint (FetchWeights), but for a model whose checkpoint is
+// derived from the release a layer at a time while it is prepared (llm.HostDerived: Qwen3.6's,
+// Inkling 2's), of which nothing is downloaded whole (Inkling-2-Mini's 19.5 GB were before).
+func FetchConvertInputs(ctx context.Context, repo string, log io.Writer) error {
+	if cfg, err := fetch(ctx, repo, "config.json", log); err == nil {
+		if raw, err := os.ReadFile(cfg); err == nil {
+			if a, err := llm.Detect(raw); err == nil && a.LoadConfig != nil {
+				if m, err := a.LoadConfig(raw); err == nil {
+					if _, derived := m.(llm.HostDerived); derived {
+						return nil
+					}
+				}
+			}
+		}
+	}
+	_, err := FetchWeights(ctx, repo, log)
+	return err
+}
+
 // FetchWeights puts the checkpoint of repo here (RepoDir): model.safetensors, or when the
 // repository has it in several files (Qwen3.5-4B), its index model.safetensors.index.json and the
 // files it names. It returns the path of model.safetensors, by which llm.OpenWeights opens either.

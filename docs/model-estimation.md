@@ -21,7 +21,7 @@ The structure and checks are in the Ouro section of [LLM models](design/llm-mode
 | Model | Size | Loop | Verdict |
 |---|---|---|---|
 | Inkling 2 Small (thinkingmachines) | 594B total, 17B a token (MoE) | none | × not looped, far too large for an NPU |
-| Inkling 2 Mini (thinkingmachines) | 26.4B MoE, 3.4B a token | its 12 layers 6–17 three times | deferred (estimate in the Inkling 2 Mini section below) |
+| Inkling 2 Mini (thinkingmachines) | 26.4B MoE, 3.4B a token | its 12 layers 6–17 three times | being ported (docs/design/moe.md's Inkling 2 Mini section; the estimate below) |
 | **Ouro-1.4B-Thinking** (ByteDance) | 1.4B | all 24 layers four times | ported and evaluated (below) |
 | Ouro-2.6B-Thinking (ByteDance) | 2.6B | all 48 layers four times | checked on the CPU only; lut8 breaks down (KL 0.13), so not exported for AMD |
 
@@ -59,7 +59,7 @@ ByteDance's paper (arXiv 2510.25741) claims reasoning on par with 4B models for 
 
 ## Inkling 2 Mini (looped MoE, estimate only) — 2026-11-22
 
-thinkingmachines/Inkling-2-Mini (Apache 2.0, revision b85c3cfa), estimated without running it from config.json, the README and the safetensors header (shapes and types only, read with a range request). **Verdict: deferred.** Its experts do not fit a 16 GB machine, so it is for machines of 24 GB and more, and its many new parts make the port large.
+thinkingmachines/Inkling-2-Mini (Apache 2.0, revision b85c3cfa), estimated without running it from config.json, the README and the safetensors header (shapes and types only, read with a range request). Its experts do not fit a 16 GB machine's memory whole, so a 16 GB machine reads them from the disk as Qwen3.6's, and its many new parts make the port large. It is being ported: docs/design/moe.md's Inkling 2 Mini section holds the current state.
 
 ### Structure
 
@@ -81,7 +81,7 @@ thinkingmachines/Inkling-2-Mini (Apache 2.0, revision b85c3cfa), estimated witho
 | 32768 | 1.16 GiB | 9 % |
 | 131072 | 4.16 GiB | 32 % |
 
-  If the passes share their caches, global attention is 16 KiB a token; the model's code will tell which.
+  Each pass keeps its own caches (modeling_inkling2_loop.py copies the loop layers' caches for each pass).
 - Against Ouro-1.4B the cache a token is 24 times smaller (32 KiB against 768 KiB). Against the weights it is 3 % at a context of 8192, where Ouro's is 145 % at 2048. Since only half the layers loop, with GQA and windowed attention and large weights, the loop's extra cache hardly shows.
 - In all, about 14.5 GB on the NPU at a context of 8192 and 1–1.5 GB of the process. Holding every expert on the NPU needs a machine of 24 GB or more. On 16 GB, as with gpt-oss-20b and Qwen3.6, only some experts would stay in place and the others be read from the disk. But each of the three passes picks its own experts, so a middle layer uses up to 24 a token, and more are read from the disk.
 - Download about 20 GB (19.5 GB of the model and 0.64 GB of the MTP).

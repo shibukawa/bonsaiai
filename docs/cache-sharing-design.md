@@ -74,7 +74,7 @@ models:
       coreai:    {version: 1}
       # apple は 10 節が決まるまで書かない
   FLUX.2-klein-4B:
-    develop: true                               # 開発中: 取得元には vN-HASH で置く
+    develop: true                               # 開発中: 取得元では vN-HASH。ここで作ったものは書き戻さない
 ```
 
 - 2026-11-15 の実装: 版はモデルの直下の `targets.<対象>.version` (`prebuilt:` の下ではない。取得元が環境変数の URL になり `prebuilt.repo` は要らない)。`format` や `codes` などの欄はまだ読まない。利用者のファイルは名指した対象だけを変える
