@@ -482,6 +482,23 @@ plans in `model-recipes.yaml`'s `apple.experts`): `2bit` on 16 GB, `3bit` on 24 
   split's 2.70: raised to q3k, layers 0-3 2.66, 4-7 2.63, 8-11 2.66, 12-15 2.65, 16-19 2.63, 20-23
   2.64; lowered to q2k, 24-27 2.74, 28-31 2.72, 32-35 2.78, 36-39 2.80. The swap of 4-7 and 28-31:
   2.66, and the docs 11.36 against 11.49 (a second swap, 16-19 and 24-27, no better).
+- **q2i** (`internal/lowbit/q2i.go`, after llama.cpp's IQ2_XS): a group of 8 values (in the
+  vector's order) a pattern of 8 magnitudes (1, 3 or 5) of a table of 512, the ones this model's
+  experts' rows most often round to (`internal/lowbit/gengrid`), its index (9 bits) and 7 signs
+  (the 8th's makes the negatives even) 16 bits; a sub block of 16 a 4 bit `k`, a super block of 256
+  an fp16 `d`: q2k's 74 bytes. On the gate and up of layers 5 and 20, the error weighted by the
+  importance 14-19 % less than q2k's (1024 patterns, 2.44 bits: 30 % less; 256, 2.19 bits: as q2k).
+  Its NEON kernel loads each group's pattern and signs by their index: an expert's gate and up
+  127 µs (q2k 69), four vectors at once 183 µs (q2k 150). `2bit` with q2i for q2k: the perplexity
+  of the model's own answers 2.61 (q2k 2.66), of the docs 11.08 (q2k 11.36, MXFP4 11.10). Encoding
+  is slower (about 50 s a layer's gate and up, q2k 13 s). A pack names its formats (its metadata's
+  plan), which tells q2i from q2k.
+- **Neural Engine's weights** (tried, not adopted): the Gated DeltaNet's `in_proj_qkv` and
+  `in_proj_z` in lut6 or lut4 (Unsloth's Q4_K for them), 0.18 and 0.36 GiB less: the programs
+  of 8 tokens a call 10 % and 16 % slower on the Neural Engine (248.5 and 262.0 ms a call against
+  225.9), the smaller tables' lookups costing more than the bytes save. The parts' time is about
+  0.2 ms a call and the weights at 39 GB/s (GDN 46.5 MB 1.40 ms, the attention's 24.5 MB 0.90 ms
+  and 16.9 MB 0.64 ms): 51 calls a token, one each side of the CPU's experts, cannot be merged.
 - **Weights** (llama.cpp's imatrix): `experts.Stats` sums, per expert, the squares of each column
   of the inputs of its gate and up and of its down products as the model runs
   (`Placement.Stats`, `BONSAIAI_DEV=moe.stats=FILE`); a row's error is weighted by the means, with

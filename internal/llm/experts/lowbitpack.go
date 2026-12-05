@@ -138,6 +138,24 @@ func WriteLowbitPack(rec *HostRecord, sh Shape, src ExpertRows, plan LowbitPlan,
 		rb := lf.RowBytes(cols)
 		size := int64(E * rows * rb)
 		for _, f := range olds {
+			// a pack's matrix of the same format: its plan's (q2i's rows are q2k's size), else
+			// one its size tells alone
+			op, err := ParseLowbitPlan(f.Metadata["lowbit"])
+			if err != nil {
+				return safetensors.Out{}, false, err
+			}
+			of := op[l][1]
+			if gateUp {
+				of = op[l][0]
+			}
+			if f.Metadata["lowbit"] == "" {
+				if g, err := lowbit.ByRowBytes(cols, rb); err == nil {
+					of = &g
+				}
+			}
+			if of == nil || of.Name != lf.Name {
+				continue
+			}
 			if t, ok := f.Lookup(name); ok && slices.Equal(t.Shape, []int{E, rows, rb}) {
 				sec, _, err := f.Section(name)
 				if err != nil {

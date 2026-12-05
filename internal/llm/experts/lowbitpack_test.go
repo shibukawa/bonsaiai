@@ -89,6 +89,17 @@ func testWriteLowbitPack(t *testing.T, planText string, minCos float64) {
 	if err := WriteLowbitPack(rec, sh, failRows{}, plan, stats, dir2, nil, filepath.Join(dir, PackFile)); err != nil {
 		t.Fatal(err)
 	}
+	// a pack of the same sizes in another format (q2k for q2i) is not taken
+	if plan[0][0].Name == "q2i" {
+		other, _ := ParseLowbitPlan("0:q2k/q3k")
+		dir3 := t.TempDir()
+		if err := WriteLowbitPack(rec, sh, MXFP4Rows(src), other, stats, dir3, nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := WriteLowbitPack(rec, sh, failRows{}, plan, stats, t.TempDir(), nil, filepath.Join(dir3, PackFile)); err == nil {
+			t.Error("q2i's matrices taken from a pack of q2k's")
+		}
+	}
 	a, _ := os.ReadFile(filepath.Join(dir, PackFile))
 	b, _ := os.ReadFile(filepath.Join(dir2, PackFile))
 	if !bytes.Equal(a, b) {

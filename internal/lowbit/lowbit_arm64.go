@@ -47,7 +47,7 @@ func (f Format) rows4Kernel(out *[4][]float32, rows []byte, v *[4]*mxfp4.Vec) bo
 	nsb := len(v[0].Q) / super
 	n := len(out[0])
 	if f.Grid {
-		return false
+		return f.rows4GridKernel(out, rows, v)
 	}
 	if nsb == 0 || n == 0 || f.Sub != 4 || len(rows) < n*nsb*f.blockBytes() {
 		return false
@@ -82,5 +82,28 @@ func (f Format) rowsGridKernel(out []float32, rows []byte, v *mxfp4.Vec) bool {
 	}
 	grid()
 	rowsQ2INEON(&rows[0], &v.Q[0], &v.S[0], nsb, len(out), &out[0], &gridMag[0][0], &signMask[0][0])
+	return true
+}
+
+//go:noescape
+func rows4Q2INEON(rows *byte, q *[4]*int8, s *[4]*float32, nsb, n int, out *[4]*float32, grid, signs *int8)
+
+// rows4GridKernel is rows4Kernel of Q2I.
+func (f Format) rows4GridKernel(out *[4][]float32, rows []byte, v *[4]*mxfp4.Vec) bool {
+	nsb := len(v[0].Q) / super
+	n := len(out[0])
+	if nsb == 0 || n == 0 || len(rows) < n*nsb*f.blockBytes() {
+		return false
+	}
+	var q [4]*int8
+	var s, o [4]*float32
+	for i := range 4 {
+		if len(v[i].Q) != len(v[0].Q) || len(out[i]) != n {
+			return false
+		}
+		q[i], s[i], o[i] = &v[i].Q[0], &v[i].S[0], &out[i][0]
+	}
+	grid()
+	rows4Q2INEON(&rows[0], &q, &s, nsb, n, &o, &gridMag[0][0], &signMask[0][0])
 	return true
 }

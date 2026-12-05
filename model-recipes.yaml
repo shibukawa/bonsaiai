@@ -708,10 +708,11 @@ models:
       # down one step above the gate and up, the later layers higher) with the gate and up of
       # layers 4-7 in 3 bits and of 28-31 in 2 (the same size): of 4 layers' gate and up raised
       # to 3 bits, 4-7 lowered the perplexity most, of those lowered to 2, 28-31 raised it least
-      # (the model's own answers 2.70 to 2.66, the docs 11.49 to 11.36; docs/design/llm-qwen.md).
-      # 3bit every layer in 3 bits
+      # (the model's own answers 2.70 to 2.66, the docs 11.49 to 11.36; docs/design/llm-qwen.md),
+      # their 2 bits q2i (a pattern of a table a group of 8, after llama.cpp's IQ2_XS; q2k's size):
+      # 2.61 and 11.08 (MXFP4's docs 11.10). 3bit every layer in 3 bits
       experts:
-        2bit: "0-3:q2k/q3k,4-7:q3k/q3k,8-23:q2k/q3k,24-27:q3k/q3k,28-31:q2k/q3k,32-39:q3k/q3k"
+        2bit: "0-3:q2i/q3k,4-7:q3k/q3k,8-23:q2i/q3k,24-27:q3k/q3k,28-31:q2i/q3k,32-39:q3k/q3k"
         3bit: "0-39:q3k/q3k"
       version: 8
       # 7: the indexer's raw keys a cache the session holds (kv_idx_N_new)
