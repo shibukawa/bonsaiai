@@ -520,11 +520,11 @@ models:
     # So none on 16 GB; from 24 GB (not measured there)
     # The experts by the machine's memory (plans of model-recipes.yaml's apple.experts, each a pack
     # of its own written from the release's bf16, weighted by the importance of the experts'
-    # columns measured over 17419 tokens): on 16 GB 2bit (11.8 GB: after Unsloth's UD-IQ2_XXS's
-    # split, the gate and up of most layers in 2 bits of a table of patterns, q2i, the rest in 3),
-    # 7.7-10.0 tokens/s against MXFP4's 7.1-8.2 (M2 16 GB, 6 prompts × 150 tokens, the two in turn;
+    # columns measured over 17419 tokens): on 16 GB 2bit (12.3 GB: after Unsloth's UD-IQ2_XXS's
+    # split, the gate and up of 16 layers in 2 bits of a table of patterns, q2i, the rest in 3),
+    # 9.9-10.3 tokens/s (11.8 GB with 4 layers less in 3 bits: 7.7-10.0 against MXFP4's 7.1-8.2 (M2 16 GB, 6 prompts × 150 tokens, the two in turn;
     # MXFP4's 5.2-5.9 of before was with 8 experts brought in ahead, ai/text/engine not passing
-    # experts_prefetch then), the perplexity of 6035 tokens of docs 11.08 against MXFP4's 11.10; on 24 GB 3bit (13.3 GB, every layer in
+    # experts_prefetch then), the perplexity of 6035 tokens of docs 11.00 against MXFP4's 11.10); on 24 GB 3bit (13.3 GB, every layer in
     # 3 bits; not measured); from 32 GB MXFP4 (17.2 GB)
     experts: 2bit
     variants:

@@ -520,7 +520,13 @@ plans in `model-recipes.yaml`'s `apple.experts`): `2bit` on 16 GB, `3bit` on 24 
   model's own answers 2bit is 10 % above MXFP4, on the docs 3.7 %: what is left is the formats',
   which a codebook (llama.cpp's i-quants, Unsloth's IQ2_XXS) or more bits would narrow.
 
-With q2i and the bits moved (the plan of now), against MXFP4 in turn on the same M2 16 GB: 7.7-10.0
+The plan of now raises the gate and up of layers 16-23 to q3k as well (`0-3:q2i/q3k,4-7:q3k/q3k,
+8-15:q2i/q3k,16-27:q3k/q3k,28-31:q2i/q3k,32-39:q3k/q3k`, 12.31 GB): the model's own answers 2.53 and
+the docs 11.00 (16-19 alone, 12.04 GB: 2.57 and 11.02), generating at 9.9-10.3 tokens/s as the plan
+of 11.77 GB did (10.0-10.4, in turn on an M2 16 GB). A needle at 10 % of 31422 tokens found with the
+experts in 2bit (the prompt read in 603.7 s, 5.1 tokens/s after it).
+
+With q2i and the bits moved (11.77 GB), against MXFP4 in turn on the same M2 16 GB: 7.7-10.0
 tokens/s against 7.1-8.2 (6 prompts × 150 tokens). MXFP4's 5.2-5.9 below was with 8 experts brought
 in ahead (`ai/text/engine` did not pass `experts_prefetch` then), and q2k's numbers likewise.
 
