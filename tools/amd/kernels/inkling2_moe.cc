@@ -169,3 +169,17 @@ void ink_ex_end(float *acc, bf *y) {
 }
 
 } // extern "C"
+
+#ifdef EX_OGATE
+// x = o sigmoid(g) in place: the object holds o (EX_XE), then g (EX_XE) (InkGemv's gated input,
+// the attention's output gate before o_proj)
+extern "C" void ink_ex_ogate(bf *x) {
+  aie::set_rounding(aie::rounding_mode::conv_even);
+  for (int i = 0; i < EX_XE; i += PR) {
+    f_t o = acc_t(aie::load_v<PR>(x + i)).to_vector<float>();
+    f_t g = acc_t(aie::load_v<PR>(x + EX_XE + i)).to_vector<float>();
+    f_t s = aie::inv(aie::add(expv(aie::mul(g, -1.0f).to_vector<float>()), bcast(1.0f)));
+    aie::store_v(x + i, aie::mul(o, s).to_vector<bf>());
+  }
+}
+#endif

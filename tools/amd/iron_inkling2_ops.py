@@ -736,11 +736,14 @@ _REFS["rel"] = _rel_ref
 EXT = 384  # an expert block's in-features (2304 and 1152 are whole blocks)
 EXM = 32  # and its out-features
 TOP = 8  # experts a token
+# The experts' weight streams' depths: the memtile's objects (a block a core each) and a core's
+# blocks (measurements: BONSAIAI_INKLING_EX_DEPTH=L2,L1)
+EX_DEPTH_L2, EX_DEPTH_L1 = (int(v) for v in os.environ.get("BONSAIAI_INKLING_EX_DEPTH", "2,2").split(","))
 WV = 16  # routing weights after x: the 8 chosen's, then zeros
 
 
-def ex_block_bytes(q8: bool) -> int:
-    return EXM * EXT + EXT // 32 * EXM * 2 if q8 else EXM * EXT // 2 + EXT // 16 * EXM * 2
+def ex_block_bytes(q8: bool, kt: int = EXT) -> int:
+    return EXM * kt + kt // 32 * EXM * 2 if q8 else EXM * kt // 2 + kt // 16 * EXM * 2
 
 
 def ex_pieces(q8: bool) -> int:
@@ -756,55 +759,149 @@ def _nibbles(v) -> np.ndarray:
 
 def pack_nv(values, scales, factor) -> np.ndarray:
     """One expert tensor's NVFP4 (rows, cols / 2 codes; rows, cols / 16 FP8 scales; its factor)
-    as blocks (rows / 32, cols / EXT, block bytes): kernels/inkling2_moe.cc's NV form."""
-    nib = _nibbles(values)  # (rows, cols)
+    as blocks (rows / 32, cols / kt, block bytes): kernels/inkling2_moe.cc's NV form."""
+    return pack_nv_codes(_nibbles(values), ref.fp8_e4m3(scales) * np.float32(factor))
+
+
+def pack_nv_codes(nib, scale, kt: int = EXT) -> np.ndarray:
+    """e2m1 codes (rows, cols) and each 16's scale (rows, cols / 16) float32 as NV blocks."""
+    nib = np.asarray(nib, np.uint8)
     rows, cols = nib.shape
-    ob, kb = rows // EXM, cols // EXT
-    c = nib.reshape(ob, 2, PRS, kb, EXT).transpose(0, 3, 1, 4, 2)  # (ob, kb, strip, k, 16 outs)
+    ob, kb = rows // EXM, cols // kt
+    c = nib.reshape(ob, 2, PRS, kb, kt).transpose(0, 3, 1, 4, 2)  # (ob, kb, strip, k, 16 outs)
     c = (c[..., 0::2] | (c[..., 1::2] << 4)).astype(np.uint8)  # out 2 i low, 2 i + 1 high
-    sc = ref.fp8_e4m3(scales) * (np.float32(factor) / 2)  # (rows, cols / 16)
-    sc = sc.reshape(ob, EXM, kb, EXT // 16).transpose(0, 2, 3, 1).astype(bfloat16)  # (ob, kb, g, 32)
-    out = np.zeros((ob, kb, ex_block_bytes(False)), np.uint8)
-    out[..., : EXM * EXT // 2] = c.reshape(ob, kb, -1)
-    out[..., EXM * EXT // 2 :] = np.ascontiguousarray(sc).reshape(ob, kb, -1).view(np.uint8)
+    sc = np.asarray(scale, np.float32) / 2  # the kernel's codes are doubled
+    sc = sc.reshape(ob, EXM, kb, kt // 16).transpose(0, 2, 3, 1).astype(bfloat16)  # (ob, kb, g, 32)
+    out = np.zeros((ob, kb, ex_block_bytes(False, kt)), np.uint8)
+    out[..., : EXM * kt // 2] = c.reshape(ob, kb, -1)
+    out[..., EXM * kt // 2 :] = np.ascontiguousarray(sc).reshape(ob, kb, -1).view(np.uint8)
     return out
 
 
-def pack_q8(values, scales) -> np.ndarray:
+def pack_q8(values, scales, kt: int = EXT) -> np.ndarray:
     """One expert tensor's Q8 (rows, cols int8 by 32 in the derived order; rows, cols / 32 fp16
     scales as bytes) as blocks: the Q8 form (the scales rounded to bf16)."""
     rows = values.shape[0]
     v = np.asarray(values).view(np.int8).reshape(rows, -1, 2, 16).transpose(0, 1, 3, 2).reshape(rows, -1)
     cols = v.shape[1]
-    ob, kb = rows // EXM, cols // EXT
-    c = v.reshape(ob, 2, PRS, kb, EXT).transpose(0, 3, 1, 4, 2)
+    ob, kb = rows // EXM, cols // kt
+    c = v.reshape(ob, 2, PRS, kb, kt).transpose(0, 3, 1, 4, 2)
     sc = np.asarray(scales, np.uint8).reshape(rows, cols // 32, 2).copy().view(np.float16)[..., 0]
-    sc = sc.astype(np.float32).reshape(ob, EXM, kb, EXT // 32).transpose(0, 2, 3, 1).astype(bfloat16)
-    out = np.zeros((ob, kb, ex_block_bytes(True)), np.uint8)
-    out[..., : EXM * EXT] = np.ascontiguousarray(c).reshape(ob, kb, -1).view(np.uint8)
-    out[..., EXM * EXT :] = np.ascontiguousarray(sc).reshape(ob, kb, -1).view(np.uint8)
+    sc = sc.astype(np.float32).reshape(ob, EXM, kb, kt // 32).transpose(0, 2, 3, 1).astype(bfloat16)
+    out = np.zeros((ob, kb, ex_block_bytes(True, kt)), np.uint8)
+    out[..., : EXM * kt] = np.ascontiguousarray(c).reshape(ob, kb, -1).view(np.uint8)
+    out[..., EXM * kt :] = np.ascontiguousarray(sc).reshape(ob, kb, -1).view(np.uint8)
     return out
+
+
+E2M1_MAG = np.array([0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0], np.float32)
+
+
+def quant_nv(w, tries=(1.0, 0.95, 0.9, 1.05, 0.85), kt: int = EXT) -> np.ndarray:
+    """A weight (rows, cols) float32 rounded to NV blocks: each 16 values' scale (bf16) the one of
+    a few around amax / 6 with the least squared error, the codes the nearest e2m1 values."""
+    w = np.asarray(w, np.float32)
+    rows, cols = w.shape
+    g = w.reshape(rows, cols // 16, 16)
+    amax = np.abs(g).max(-1)
+    best_err = np.full(amax.shape, np.inf, np.float32)
+    best_s = np.zeros_like(amax)
+    best_c = np.zeros(g.shape, np.uint8)
+    mid = (E2M1_MAG[1:] + E2M1_MAG[:-1]) / 2
+    for t in tries:
+        sc = (amax / 6 * t).astype(bfloat16).astype(np.float32) / 2 * 2  # as the kernel holds it
+        safe = np.where(sc > 0, sc, 1)
+        a = np.abs(g) / safe[..., None]
+        m = np.searchsorted(mid, a).astype(np.uint8)  # magnitude code 0..7
+        q = E2M1_MAG[m] * np.sign(g) * sc[..., None]
+        err = ((q - g) ** 2).sum(-1)
+        better = err < best_err
+        best_err = np.where(better, err, best_err)
+        best_s = np.where(better, sc, best_s)
+        code = m | np.where(g < 0, 8, 0).astype(np.uint8)
+        best_c = np.where(better[..., None], code, best_c)
+    return pack_nv_codes(best_c.reshape(rows, cols), best_s, kt)
+
+
+def quant_q8b(w, kt: int = EXT) -> np.ndarray:
+    """A weight (rows, cols) float32 as Q8 blocks: int8 by 32 over amax / 127 (a bf16 scale)."""
+    w = np.asarray(w, np.float32)
+    rows, cols = w.shape
+    g = w.reshape(rows, cols // 32, 32)
+    sc = (np.abs(g).max(-1) / 127).astype(bfloat16).astype(np.float32)
+    safe = np.where(sc > 0, sc, 1)
+    q = np.clip(np.rint(g / safe[..., None]), -127, 127).astype(np.int8)
+    # the derived checkpoint's order: a block's even values, then its odd ones (pack_q8)
+    v = q.reshape(rows, cols // 32, 16, 2).transpose(0, 1, 3, 2).reshape(rows, cols)
+    s16 = sc.astype(np.float16).view(np.uint8).reshape(rows, -1)
+    return pack_q8(v, s16, kt)
+
+
+def i4_block_bytes(kt: int = EXT) -> int:
+    return EXM * kt // 2 + kt // 16 * EXM * 2
+
+
+def quant_i4(w, kt: int = EXT, tries=(1.0, 0.95, 0.9, 0.85, 1.05)) -> np.ndarray:
+    """A weight (rows, cols) float32 as I4 blocks (kernels/inkling2_i4.cc): each 16 in-features of
+    an out-feature int4 -7..7 over a bf16 scale, the one of a few around amax / 7 with the least
+    squared error; tiles of 16 in-features by 16 out-features, row-major by in-feature."""
+    w = np.asarray(w, np.float32)
+    rows, cols = w.shape
+    g = w.reshape(rows, cols // 16, 16)
+    amax = np.abs(g).max(-1)
+    best_err = np.full(amax.shape, np.inf, np.float32)
+    best_s = np.zeros_like(amax)
+    best_q = np.zeros(g.shape, np.int8)
+    for t in tries:
+        sc = (amax / 7 * t).astype(bfloat16).astype(np.float32)
+        safe = np.where(sc > 0, sc, 1)
+        q = np.clip(np.rint(g / safe[..., None]), -7, 7)
+        err = ((q * sc[..., None] - g) ** 2).sum(-1)
+        better = err < best_err
+        best_err, best_s = np.where(better, err, best_err), np.where(better, sc, best_s)
+        best_q = np.where(better[..., None], q.astype(np.int8), best_q)
+    ob, kb = rows // EXM, cols // kt
+    q = best_q.reshape(ob, 2, PRS, kb, kt // 16, 16)  # (ob, strip, n, kb, g, k)
+    q = q.transpose(0, 3, 4, 1, 5, 2)  # (ob, kb, g, strip, k, n)
+    u = (q.astype(np.int16) & 15).astype(np.uint8).reshape(ob, kb, -1)
+    codes = (u[..., 0::2] | (u[..., 1::2] << 4)).astype(np.uint8)
+    sc = best_s.reshape(ob, EXM, kb, kt // 16).transpose(0, 2, 3, 1).astype(bfloat16)  # (ob, kb, g, 32)
+    out = np.zeros((ob, kb, i4_block_bytes(kt)), np.uint8)
+    out[..., : EXM * kt // 2] = codes
+    out[..., EXM * kt // 2 :] = np.ascontiguousarray(sc).reshape(ob, kb, -1).view(np.uint8)
+    return out
+
+
+def unpack_i4(blocks, kt: int = EXT) -> np.ndarray:
+    blocks = np.asarray(blocks, np.uint8)
+    ob, kb, _ = blocks.shape
+    b = blocks[..., : EXM * kt // 2]
+    nib = np.stack([b & 15, b >> 4], -1).reshape(ob, kb, kt // 16, 2, 16, PRS).astype(np.int16)
+    q = np.where(nib >= 8, nib - 16, nib).astype(np.float32)  # (ob, kb, g, strip, k, n)
+    sc = blocks[..., EXM * kt // 2 :].copy().view(bfloat16).astype(np.float32).reshape(ob, kb, kt // 16, 2, PRS)
+    w = q * sc[:, :, :, :, None, :]
+    return w.transpose(0, 3, 5, 1, 2, 4).reshape(ob * EXM, kb * kt)
 
 
 PRS = 16  # a strip's out-features
 
 
-def unpack(blocks, q8: bool) -> np.ndarray:
+def unpack(blocks, q8: bool, kt: int = EXT) -> np.ndarray:
     """Blocks (ob, kb, bytes) back to the weight (rows, cols) float32, as the kernel reads them."""
     blocks = np.asarray(blocks, np.uint8)
     ob, kb, _ = blocks.shape
     if q8:
-        c = blocks[..., : EXM * EXT].view(np.int8).reshape(ob, kb, 2, EXT, PRS).astype(np.float32)
+        c = blocks[..., : EXM * kt].view(np.int8).reshape(ob, kb, 2, kt, PRS).astype(np.float32)
         g = 32
-        sc = blocks[..., EXM * EXT :].copy().view(bfloat16).astype(np.float32).reshape(ob, kb, EXT // g, EXM)
+        sc = blocks[..., EXM * kt :].copy().view(bfloat16).astype(np.float32).reshape(ob, kb, kt // g, EXM)
     else:
-        b = blocks[..., : EXM * EXT // 2].reshape(ob, kb, 2, EXT, PRS // 2)
-        nib = np.stack([b & 15, b >> 4], -1).reshape(ob, kb, 2, EXT, PRS)
+        b = blocks[..., : EXM * kt // 2].reshape(ob, kb, 2, kt, PRS // 2)
+        nib = np.stack([b & 15, b >> 4], -1).reshape(ob, kb, 2, kt, PRS)
         c = 2 * ref.E2M1[nib]  # doubled
         g = 16
-        sc = blocks[..., EXM * EXT // 2 :].copy().view(bfloat16).astype(np.float32).reshape(ob, kb, EXT // g, EXM)
-    w = c.transpose(0, 2, 4, 1, 3).reshape(ob * EXM, kb * EXT)  # (rows, cols)
-    scale = sc.transpose(0, 3, 1, 2).reshape(ob * EXM, kb * EXT // g)
+        sc = blocks[..., EXM * kt // 2 :].copy().view(bfloat16).astype(np.float32).reshape(ob, kb, kt // g, EXM)
+    w = c.transpose(0, 2, 4, 1, 3).reshape(ob * EXM, kb * kt)  # (rows, cols)
+    scale = sc.transpose(0, 3, 1, 2).reshape(ob * EXM, kb * kt // g)
     return w * np.repeat(scale, g, 1)
 
 
@@ -918,6 +1015,8 @@ def expert_operators(K: int, I: int, q8: bool, gcap: float, ucap: float):
         return [v if v.per_call else None for v in given]
 
     def blocks_tap(total, at, n):
+        if os.environ.get("BONSAIAI_INKLING_EX_TAP1") == "1":  # one run, the compiler's descriptors
+            return TAP((total,), at, [n * B], [1])
         return TAP((total,), at, [n, parts, B // parts], [B, B // parts, 1])
 
     class InkExpertsGU(Operator):
@@ -943,8 +1042,8 @@ def expert_operators(K: int, I: int, q8: bool, gcap: float, ucap: float):
         def build(self) -> Built:
             x_t, k = kernels(K, K + WV)
             n = GU_CORES
-            w3 = [ObjectFifo(self.W.obj_type, depth=2) for _ in range(COLS)]
-            w1 = [f.cons().split([B * c for c in range(n)], obj_types=[blk_t] * n, depths=[2] * n, tile=AnyMemTile)
+            w3 = [ObjectFifo(self.W.obj_type, depth=EX_DEPTH_L2) for _ in range(COLS)]
+            w1 = [f.cons().split([B * c for c in range(n)], obj_types=[blk_t] * n, depths=[EX_DEPTH_L1] * n, tile=AnyMemTile)
                   for f in w3]
             x3 = [ObjectFifo(x_t, depth=1) for _ in range(COLS)]
             x1 = [f.cons().forward(obj_type=x_t, tile=AnyMemTile) for f in x3]
@@ -1028,8 +1127,8 @@ def expert_operators(K: int, I: int, q8: bool, gcap: float, ucap: float):
         def build(self) -> Built:
             x_t, k = kernels(I, I)
             n = DN_CORES
-            w3 = [ObjectFifo(self.W.obj_type, depth=2) for _ in range(COLS)]
-            w1 = [f.cons().split([B * c for c in range(n)], obj_types=[blk_t] * n, depths=[2] * n, tile=AnyMemTile)
+            w3 = [ObjectFifo(self.W.obj_type, depth=EX_DEPTH_L2) for _ in range(COLS)]
+            w1 = [f.cons().split([B * c for c in range(n)], obj_types=[blk_t] * n, depths=[EX_DEPTH_L1] * n, tile=AnyMemTile)
                   for f in w3]
             x3 = [ObjectFifo(x_t, depth=1) for _ in range(COLS)]
             x1 = [f.cons().forward(obj_type=x_t, tile=AnyMemTile) for f in x3]
@@ -1088,6 +1187,230 @@ def expert_operators(K: int, I: int, q8: bool, gcap: float, ucap: float):
     for cls in (InkExpertsGU, InkExpertsDown):
         cls.__name__ = cls.__qualname__ = f"{cls.__name__}_{'q8' if q8 else 'nv'}_{K}_{I}"
     return InkExpertsGU, InkExpertsDown, gu_bytes, dn_bytes
+
+
+# --- a projection of one token on the experts' blocks ------------------------------------------
+
+
+def gemv_cores(N: int) -> int:
+    """InkGemv's cores a column for N out-features: 4 where the rows padded to them waste little."""
+    best = None
+    for cores in (4, 2, 1):
+        n = -(-N // (COLS * cores * EXM)) * (COLS * cores * EXM)
+        if (n - N) / N <= 0.12:
+            return cores
+        if best is None or n < best[1]:
+            best = (cores, n)
+    return best[0]
+
+
+def gemv_rows(N: int, cores: int) -> int:
+    return -(-N // (COLS * cores * EXM)) * (COLS * cores * EXM)
+
+
+def gemv_table(w, q8, kt: int, cores: int) -> np.ndarray:
+    """A weight (N, K) float32 as InkGemv's table: rounded to blocks (quant_nv, quant_q8b), its
+    rows padded to gemv_rows, by column (its N / 8 rows, one run), by group of out-blocks, by
+    k-block, by core (out-block cores g + core of the column's)."""
+    w = np.asarray(w, np.float32)
+    N, K = w.shape
+    n = gemv_rows(N, cores)
+    if n > N:
+        w = np.concatenate([w, np.zeros((n - N, K), np.float32)])
+    b = quant_i4(w, kt=kt) if q8 == "i4" else (quant_q8b if q8 else quant_nv)(w, kt=kt)  # (ob, kb, B)
+    ob, kb, B = b.shape
+    t = b.reshape(COLS, ob // COLS // cores, cores, kb, B).transpose(0, 1, 3, 2, 4)
+    return np.ascontiguousarray(t).reshape(-1, B)
+
+
+def gemv_untable(t, N: int, K: int, q8: bool, kt: int, cores: int) -> np.ndarray:
+    B = t.shape[-1]
+    kb = K // kt
+    b = np.asarray(t).reshape(COLS, -1, kb, cores, B).transpose(0, 1, 3, 2, 4).reshape(-1, kb, B)
+    return unpack_i4(b, kt) if q8 == "i4" else unpack(b, q8, kt)
+
+
+@functools.cache
+def gemv_operator(N: int, K: int, q8, kt: int, cores: int, gated: bool = False):
+    """InkGemv: ``y = W x`` for one row, W a table of gemv_table (N rows padded to gemv_rows): a
+    column N / 8 of them, its out-blocks over ``cores`` cores in turn, the kernels the experts'
+    (kernels/inkling2_moe.cc). gated: x is o sigmoid(g), o and g (K each) its operands (the
+    attention's output gate before o_proj)."""
+    import aie.dialects.index as index
+    from aie.dialects.aie import T
+    from aie.helpers.taplib import TensorAccessPattern as TAP
+    from aie.iron import Buffer, In, ObjectFifo, Out, Worker
+    from aie.iron.controlflow import range_
+    from aie.iron.device import AnyMemTile
+    from aie.iron.kernel import ExternalFunction
+    from aie.utils import config
+    from aie.utils.compile.jit.params import param
+    from aie.utils.verify import Tolerance
+
+    from iron.common import Built, Operator
+
+    if K % kt or kt % 32:
+        raise ValueError(f"InkGemv: {K} in-features of blocks of {kt}")
+    NP = gemv_rows(N, cores)
+    i4 = q8 == "i4"  # q8: True (Q8), False (NV) or "i4" (I4: kernels/inkling2_i4.cc)
+    B = i4_block_bytes(kt) if i4 else ex_block_bytes(q8, kt)
+    parts = max(1, -(-B // 4000))
+    while B % parts:
+        parts += 1
+    kbs = K // kt
+    per_col = NP // COLS // EXM  # out-blocks a column
+    groups = per_col // cores
+    run = per_col * kbs  # a column's blocks
+    XL = 2 * K if gated else K
+    blk_t = np.ndarray[(B,), np.dtype[np.uint8]]
+    x_t = np.ndarray[(XL,), np.dtype[bfloat16]]
+    y_t = np.ndarray[(EXM,), np.dtype[bfloat16]]
+    acc_t = np.ndarray[(EXM,), np.dtype[np.float32]]
+
+    class InkGemv(Operator):
+        rows: int = param(array=True)  # blocks in the table
+        columns: int = param(default=COLS, init=False, array=True)
+        W = In(rows, B, dtype=np.uint8, obj_shape=(cores, B), per=(columns,))
+        x = In(K, obj_shape=(XL,), per=(columns,), depth=1)
+        if gated:
+            g = In(K, obj_shape=(XL,), per=(columns,), depth=1)
+        y = Out(NP, obj_shape=(cores * EXM,), per=(columns,))
+
+        def build(self) -> Built:
+            kdir = Path(config.aie_kernels_dir())
+            flags = [f"-DEX_KT={kt}", f"-DEX_XE={K}", "-DEX_GCAP=1.0f", "-DEX_UCAP=1.0f"] + (["-DEX_Q8=1"] if q8 is True else [])
+            if gated:
+                flags.append("-DEX_OGATE=1")
+            common = dict(source_file=str(KERNELS / "inkling2_moe.cc"), include_dirs=[str(kdir), config.cxx_header_path()],
+                          compile_flags=flags, object_file_name=f"ink_gemv_{q8}_{kt}_{K}_{int(gated)}.o")
+            f = lambda name, args: ExternalFunction(name, arg_types=args, **common)  # noqa: E731
+            og = f("ink_ex_ogate", [x_t]) if gated else None
+            if i4:
+                c4 = dict(source_file=str(KERNELS / "inkling2_i4.cc"), include_dirs=[str(kdir), config.cxx_header_path()],
+                          compile_flags=[f"-DI4_KT={kt}", f"-DI4_K={K}"], object_file_name=f"ink_i4_{kt}_{K}.o")
+                f4 = lambda name, args: ExternalFunction(name, arg_types=args, **c4)  # noqa: E731
+                xq_t = np.ndarray[(K + K // 4,), np.dtype[np.int8]]
+                zero, block = f4("ink_i4_zero", [acc_t]), f4("ink_i4_block", [blk_t, xq_t, acc_t, np.int32])
+                end, quantx = f4("ink_i4_end", [acc_t, y_t]), f4("ink_i4_x", [x_t, xq_t])
+            else:
+                zero, block = f("ink_ex_zero", [acc_t]), f("ink_ex_block", [blk_t, x_t, acc_t, np.int32])
+                end = f("ink_ex_end", [acc_t, y_t])
+            w3 = [ObjectFifo(self.W.obj_type, depth=2) for _ in range(COLS)]
+            w1 = [fo.cons().split([B * c for c in range(cores)], obj_types=[blk_t] * cores, depths=[2] * cores,
+                                  tile=AnyMemTile) for fo in w3]
+            x3 = [ObjectFifo(x_t, depth=1) for _ in range(COLS)]
+            x1 = [fo.cons().forward(obj_type=x_t, tile=AnyMemTile) for fo in x3]
+            y3 = [ObjectFifo(self.y.obj_type, depth=2) for _ in range(COLS)]
+            y1 = [fo.prod().join([EXM * c for c in range(cores)], obj_types=[y_t] * cores, depths=[1] * cores,
+                                 tile=AnyMemTile) for fo in y3]
+
+            def core(wf, xf, yf, acc, xq, zero, block, end, *more):
+                x = xf.acquire(1)
+                if gated:
+                    more[0](x)
+                if i4:
+                    more[-1](x, xq)
+                    xf.release(1)
+                for _ in range_(groups):
+                    zero(acc)
+                    for kb in range_(kbs):
+                        b = wf.acquire(1)
+                        block(b, xq if i4 else x, acc, index.casts(T.i32(), kb))
+                        wf.release(1)
+                    y = yf.acquire(1)
+                    end(acc, y)
+                    yf.release(1)
+                if not i4:
+                    xf.release(1)
+
+            workers = [Worker(core, [w1[col][c].cons(), x1[col].cons(), y1[col][c].prod(), Buffer(acc_t),
+                                     Buffer(xq_t) if i4 else Buffer(acc_t), zero, block, end]
+                              + ([og] if gated else []) + ([quantx] if i4 else []))
+                       for col in range(COLS) for c in range(cores)]
+            self.W.bind([fo.prod() for fo in w3])
+            self.x.bind([fo.prod() for fo in x3])
+            if gated:
+                self.g.bind([fo.prod() for fo in x3])
+            self.y.bind([fo.cons() for fo in y3])
+            return Built(workers, [])
+
+        def sequence(self, rt):
+            total = self.rows * B
+            drains = [self.y.drain(TAP((NP,), c * NP // COLS, [NP // COLS], [1]), lane=c, wait=True, managed=False)
+                      for c in range(COLS)]
+            for c in range(COLS):
+                self.x.fill(TAP((K,), 0, [K], [1]), lane=c, managed=False)
+                if gated:
+                    self.g.fill(TAP((K,), 0, [K], [1]), lane=c, managed=False)
+            for c in range(COLS):
+                self.W.fill(TAP((total,), c * run * B, [run, parts, B // parts], [B, B // parts, 1]), lane=c, managed=False)
+            for d in drains:
+                d.await_()
+
+        def ops(self) -> int:
+            return 2 * NP * K
+
+        def reference(self, W, x, *g):
+            w = gemv_untable(W, NP, K, q8, kt, cores)
+            xv = f32(x).reshape(K)
+            if gated:
+                xv = f32(bf(xv / (1 + np.exp(-f32(g[0]).reshape(K)))))
+            return bf(w @ xv)
+
+        def tolerance(self):
+            return Tolerance.relative(0.03, 1e-2, note="partial sums in bf16 parts")
+
+    InkGemv.__name__ = InkGemv.__qualname__ = f"InkGemv_{N}_{K}_{q8}_{kt}_{cores}_{int(gated)}"
+    return InkGemv
+
+
+def _check_gemv(a) -> int:
+    import iron
+    from iron_graph import bind_device, export_graph, write_check
+
+    bind_device("npu2", 8)
+    rng = np.random.default_rng(7)
+    N, K, kt = a.n, a.k, a.kt
+    q8 = "i4" if a.i4 else a.q8
+    cores = gemv_cores(N)
+    w = rng.standard_normal((N, K)).astype(np.float32) / np.sqrt(K)
+    W = iron.param(gemv_table(w, q8, kt, cores))
+    Op = gemv_operator(N, K, q8, kt, cores, a.gated)
+
+    def want(x, g=None):
+        ww = gemv_untable(np.asarray(W), gemv_rows(N, cores), K, q8, kt, cores)
+        xv = f32(x)
+        if g is not None:
+            xv = f32(bf(xv / (1 + np.exp(-f32(g)))))
+        return bf(ww @ xv)
+
+    if a.gated:
+        class Graph(iron.Graph):
+            def body(self, x, g):
+                return Op.step(W, x, g, rows=W.shape[0])
+
+            def reference(self, x, g):
+                return want(x, g)
+        shapes, ins = dict(x=(K,), g=(K,)), dict(x=bf(rng.standard_normal(K)), g=bf(rng.standard_normal(K)))
+    else:
+        reps = int(os.environ.get("BONSAIAI_INKLING_GEMV_REPS", "1"))  # a measurement: the step again
+
+        class Graph(iron.Graph):
+            def body(self, x):
+                y = Op.step(W, x, rows=W.shape[0])
+                for _ in range(reps - 1):
+                    y = Op.step(W, x, rows=W.shape[0])
+                return y
+
+            def reference(self, x):
+                return want(x)
+        shapes, ins = dict(x=(K,)), dict(x=bf(rng.standard_normal(K)))
+    gr = Graph()
+    cg = gr.compile(**shapes)
+    m = export_graph(cg, a.out, "inkgemv", dict(n=N, k=K))
+    write_check(gr, m, a.out, ins, None)
+    print(f"{a.out}: InkGemv {N} x {K} ({'q8' if q8 else 'nv4'}, blocks of {kt}, {cores} cores, rows {gemv_rows(N, cores)})")
+    return 0
 
 
 # --- a check of every PackedOp ------------------------------------------------------------------
@@ -1260,7 +1583,17 @@ def main(argv=None) -> int:
     c.add_argument("out", type=Path)
     c.add_argument("--layer", type=int, default=0)
     c.add_argument("--experts", type=int, default=16, help="the table's first experts")
+    c = sub.add_parser("gemv")
+    c.add_argument("out", type=Path)
+    c.add_argument("--n", type=int, default=6592)
+    c.add_argument("--k", type=int, default=2304)
+    c.add_argument("--kt", type=int, default=EXT)
+    c.add_argument("--q8", action="store_true")
+    c.add_argument("--gated", action="store_true")
+    c.add_argument("--i4", action="store_true")
     a = ap.parse_args(argv)
+    if a.cmd == "gemv":
+        return _check_gemv(a)
     if a.cmd == "experts":
         return _check_experts(a)
     return _check_attn(a) if a.cmd == "attn" else _check(a)

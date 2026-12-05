@@ -211,6 +211,22 @@ def expert_tables(ck: Checkpoint, l: int, inter: int, hidden: int):
     return gu[:, 0::2], gu[:, 1::2], dn
 
 
+def expert_one(ck: Checkpoint, l: int, e: int, inter: int, hidden: int):
+    """Weight layer l's expert e as float32: gate (I, H), up (I, H), down (H, I)."""
+    p = layer_prefix(l) + "mlp.experts."
+    out = []
+    for src, rows, cols in (("w13", 2 * inter, hidden), ("w2", hidden, inter)):
+        v = ck.raw(p + src + "_values")[e : e + 1]
+        sc = ck.raw(p + src + "_scales")[e : e + 1]
+        if ck.dtype(p + src + "_values") == "I8":
+            t = q8_dequant(v, sc, rows, cols)
+        else:
+            t = nvfp4_dequant(v, sc, ck.get(p + src + "_factor")[e : e + 1], rows, cols)
+        out.append(t[0])
+    gu, dn = out
+    return gu[0::2], gu[1::2], dn
+
+
 def nvfp4_dequant(values, scales, factor, rows, cols) -> np.ndarray:
     """NVFP4 (E, rows, cols / 2) codes, (E, rows, cols / 16) FP8 scales, (E,) factors: float32."""
     E = values.shape[0]
@@ -328,10 +344,15 @@ class Model:
     def w(self, name):
         return self.ck.get(name if name.startswith(PREFIX) else PREFIX + name).astype(np.float32)
 
-    def experts(self, l):
-        if l not in self._experts:
-            self._experts = {l: expert_tables(self.ck, l, self.c.inter, self.c.hidden)}  # one layer kept
-        return self._experts[l]
+    def expert(self, l, e):
+        """Weight layer l's expert e: gate (I, H), up (I, H), down (H, I), dequantized when first
+        used (a real model's 128 a layer are 4 GB as float32)."""
+        key = (l, int(e))
+        if key not in self._experts:
+            if len(self._experts) > 4096:
+                self._experts.clear()
+            self._experts[key] = expert_one(self.ck, l, int(e), self.c.inter, self.c.hidden)
+        return self._experts[key]
 
     def reset(self):
         c = self.c
@@ -455,10 +476,10 @@ class Model:
         c = self.c
         p = layer_prefix(l) + "mlp.gate."
         ids, wt = route(self.w(p + "weight") @ f, self.ck.get(p + "bias").astype(np.float64), c.top, c.route_scale)
-        g, u, d = self.experts(l)
         out = np.zeros(c.hidden, np.float32)
         for e, w in zip(ids, wt):
-            out += w * (d[e] @ softcap_swiglu(g[e] @ f, u[e] @ f, c.gate_cap, c.up_cap))
+            g, u, d = self.expert(l, e)
+            out += w * (d @ softcap_swiglu(g @ f, u @ f, c.gate_cap, c.up_cap))
         return out
 
 
