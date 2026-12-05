@@ -715,3 +715,38 @@ aloop:
 
 	VZEROUPPER
 	RET
+
+// func f16PanelAVX2(acc *[32]float32, x *float32, n int, panel *byte)
+// For kk in 0..n-1: acc[l] = fma(x[kk], f16(panel[kk*32+l]), acc[l]) for the 32 lanes, each lane
+// a fused multiply-add in order of kk (as sgemm's kernels sum). n > 0.
+TEXT ·f16PanelAVX2(SB), NOSPLIT, $0-32
+	MOVQ acc+0(FP), DI
+	MOVQ x+8(FP), BX
+	MOVQ n+16(FP), CX
+	MOVQ panel+24(FP), SI
+	VMOVUPS 0(DI), Y0
+	VMOVUPS 32(DI), Y1
+	VMOVUPS 64(DI), Y2
+	VMOVUPS 96(DI), Y3
+
+f16panelloop:
+	VBROADCASTSS (BX), Y8
+	VCVTPH2PS    0(SI), Y4
+	VCVTPH2PS    16(SI), Y5
+	VCVTPH2PS    32(SI), Y6
+	VCVTPH2PS    48(SI), Y7
+	VFMADD231PS  Y8, Y4, Y0
+	VFMADD231PS  Y8, Y5, Y1
+	VFMADD231PS  Y8, Y6, Y2
+	VFMADD231PS  Y8, Y7, Y3
+	ADDQ         $4, BX
+	ADDQ         $64, SI
+	DECQ         CX
+	JNZ          f16panelloop
+
+	VMOVUPS Y0, 0(DI)
+	VMOVUPS Y1, 32(DI)
+	VMOVUPS Y2, 64(DI)
+	VMOVUPS Y3, 96(DI)
+	VZEROUPPER
+	RET

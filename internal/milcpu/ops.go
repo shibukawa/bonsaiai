@@ -1028,6 +1028,68 @@ type lutWeight struct {
 	bn, bk, gk int // a block's rows and columns, the grid's columns
 	idx        []byte
 	table      []float32 // (gn, gk, size)
+	// panels are the weights in fp16, 32 rows a panel laid out k-major (vecops.F16Panel32), in
+	// place of idx and table when every table value is an fp16 (a Core ML palette's are) and
+	// the CPU has the kernel: twice the bytes of the indices, read in order rather than looked
+	// up (Magenta's language model on a Ryzen AI 9 365: the lookups were 86 % of its time)
+	panels []byte
+}
+
+// panelRows are the rows of a panel of lutWeight.panels.
+const panelRows = 32
+
+// fp16Exact reports whether every value of t is an fp16 value.
+func fp16Exact(t []float32) bool {
+	h := make([]byte, 2*len(t))
+	vecops.F32ToF16(h, t)
+	back := make([]float32, len(t))
+	vecops.F16ToF32(back, h)
+	for i, v := range t {
+		if math.Float32bits(v) != math.Float32bits(back[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+// makePanels writes w's weights into panels (lutWeight.panels) and drops its indices and tables.
+func (w *lutWeight) makePanels() {
+	th := make([]byte, 2*len(w.table))
+	vecops.F32ToF16(th, w.table)
+	blocks := (w.n + panelRows - 1) / panelRows
+	panels := make([]byte, 2*blocks*w.k*panelRows)
+	var wg sync.WaitGroup
+	threads := max(runtime.GOMAXPROCS(0), 1)
+	per := (blocks + threads - 1) / threads
+	for b0 := 0; b0 < blocks; b0 += per {
+		wg.Add(1)
+		go func(b0, b1 int) {
+			defer wg.Done()
+			for b := b0; b < b1; b++ {
+				for l := range panelRows {
+					r := b*panelRows + l
+					if r >= w.n {
+						break // zeros past the last row
+					}
+					row := w.idx[r*w.k : (r+1)*w.k]
+					tables := (r / w.bn) * w.gk * w.size
+					for kk, q := range row {
+						t := 2 * (tables + (kk/w.bk)*w.size + int(q))
+						d := 2 * ((b*w.k+kk)*panelRows + l)
+						panels[d], panels[d+1] = th[t], th[t+1]
+					}
+				}
+			}
+		}(b0, min(blocks, b0+per))
+	}
+	wg.Wait()
+	w.panels, w.idx, w.table = panels, nil, nil
+}
+
+// panelValue is row r's weight at kk from the panels.
+func (w *lutWeight) panelValue(r, kk int) float32 {
+	d := 2 * (((r/panelRows)*w.k+kk)*panelRows + r%panelRows)
+	return vecops.F16Value(uint16(w.panels[d]) | uint16(w.panels[d+1])<<8)
 }
 
 // newLUTWeight is the lutWeight of a constexpr_lut_to_dense of indices idx (n, k) and lut lut
@@ -1046,6 +1108,9 @@ func newLUTWeight(idx, lut *value) (*value, error) {
 		}
 	}
 	w := &lutWeight{n: n, k: k, size: size, bn: n / gn, bk: k / gk, gk: gk, idx: idx.q, table: lut.f}
+	if vecops.HaveF16Panel && fp16Exact(lut.f) {
+		w.makePanels()
+	}
 	return &value{shape: idx.shape, lut: w}, nil
 }
 
@@ -1057,6 +1122,12 @@ func (w *lutWeight) Pack(dst []float32, k0, kc, j0, nc int) {
 		cols := min(sgemm.NR, w.n-c0)
 		for c := range cols {
 			r := c0 + c
+			if w.panels != nil {
+				for kk := range kc {
+					d[kk*sgemm.NR+c] = w.panelValue(r, k0+kk)
+				}
+				continue
+			}
 			row := w.idx[r*w.k+k0:][:kc]
 			tables := w.table[(r/w.bn)*w.gk*w.size:]
 			if w.gk == 1 { // a table for the whole row
@@ -1088,13 +1159,17 @@ const lutRowsMax = 8
 // goroutines: the products are of one token, which sgemm would run on one (sgemm.MinWork),
 // spending most of it packing the weights.
 func (w *lutWeight) mulAdd(m int, x, out []float32) {
-	blocks := (w.n + 15) / 16
+	rowsPer := 16
+	if w.panels != nil {
+		rowsPer = panelRows
+	}
+	blocks := (w.n + rowsPer - 1) / rowsPer
 	threads := Threads
 	if threads <= 0 {
 		threads = runtime.GOMAXPROCS(0)
 	}
 	// at least 64 Ki weights a goroutine
-	per := max((blocks+threads-1)/threads, (64<<10)/(16*w.k), 1)
+	per := max((blocks+threads-1)/threads, (64<<10)/(rowsPer*w.k), 1)
 	if per >= blocks {
 		w.mulAddRows(m, x, out, 0, blocks)
 		return
@@ -1110,8 +1185,13 @@ func (w *lutWeight) mulAdd(m int, x, out []float32) {
 	wg.Wait()
 }
 
-// mulAddRows is mulAdd for the blocks of 16 rows of the weight b0 to b1.
+// mulAddRows is mulAdd for the blocks of 16 rows of the weight b0 to b1 (of panelRows with
+// panels).
 func (w *lutWeight) mulAddRows(m int, x, out []float32, b0, b1 int) {
+	if w.panels != nil {
+		w.mulAddPanels(m, x, out, b0, b1)
+		return
+	}
 	var rows, off [16]int32
 	var acc [16]float32
 	for b := b0; b < b1; b++ {
@@ -1137,6 +1217,29 @@ func (w *lutWeight) mulAddRows(m int, x, out []float32, b0, b1 int) {
 					vecops.LUTRows16(&acc, xi[s:e], idx, &rows, s, &off, w.table)
 					s = e
 				}
+				for l := range oi {
+					oi[l] += acc[l]
+				}
+			}
+		}
+	}
+}
+
+// mulAddPanels is mulAddRows from the panels: each KC block of a panel read for every row of x
+// while it is in the cache.
+func (w *lutWeight) mulAddPanels(m int, x, out []float32, b0, b1 int) {
+	var acc [panelRows]float32
+	for b := b0; b < b1; b++ {
+		r0 := b * panelRows
+		lanes := min(panelRows, w.n-r0)
+		panel := w.panels[2*b*w.k*panelRows : 2*(b+1)*w.k*panelRows]
+		for pc := 0; pc < w.k; pc += sgemm.KC {
+			end := min(pc+sgemm.KC, w.k)
+			p := panel[2*pc*panelRows : 2*end*panelRows]
+			for i := range m {
+				acc = [panelRows]float32{}
+				vecops.F16Panel32(&acc, x[i*w.k+pc:i*w.k+end], p)
+				oi := out[i*w.n+r0 : i*w.n+r0+lanes]
 				for l := range oi {
 					oi[l] += acc[l]
 				}

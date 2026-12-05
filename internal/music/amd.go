@@ -180,7 +180,14 @@ func OpenAMD(ctx context.Context, amd *bonsaiai.Device, p Paths) (*Generator, er
 	q := p
 	q.Decoder = "" // opened here
 	// (openOn closes the step, the graph with it, when it fails)
-	return openOn(ctx, nil, q, "", &step{name: "spectrostream-decoder", onNPU: true, closer: d, run: d.run})
+	g, err := openOn(ctx, nil, q, "", &step{name: "spectrostream-decoder", onNPU: true, closer: d, run: d.run})
+	if err != nil {
+		return nil, err
+	}
+	// the graph's whole window: 32 frames a call after the 16 of context, not the Core ML
+	// program's 25 (its 41 padded to 48 did 1.9 times the frames' work, 1.5 now)
+	g.chunk = max(DecodeFrames, meta.Frames-decodeContext)
+	return g, nil
 }
 
 // ironDecoder runs the decoder's graph as the Core ML program's step: x (256, W) channels first

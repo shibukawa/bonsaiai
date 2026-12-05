@@ -155,6 +155,8 @@ Numbers:
 - Only the SpectroStream decoder is on the NPU; LM, MusicCoCa and the encoder run Core ML exports on the CPU (`dev` nil, skipped by `checkNPU`). Needs the checkpoint for the CPU parts.
 - Layout: rows (time, frequency), columns channels. Convs: padded grid, im2col by IRON Copy taps, one GEMM. DMA's innermost dim ≤ 1023 words, so 1024-channel 3-tap goes per tap to column blocks. Transposed conv: per output phase a normal conv on the input (Flax weights flipped) scattered by taps.
 - No mask: the host puts the clip's first frame at row 0; the grid's zero rows give the same zeros. Window 48 frames.
+- The host fills the window: 32 frames a call after the 16 of context (`Generator.chunk`, from the export's `frames`), not the Core ML program's 25 (41 padded to 48: 1.9× the frames' work, now 1.5×); same samples. Larger exports: 96 frames 2.04 s a call (25.5 ms a new frame, against 26.3), 112 frames 1.99 s (20.8 ms) but 3.8 s before the first samples. MEDIUM where ProjectionGEMM takes the shape: 842 → 738 ms a call in `irongraph`, no faster in a run beside the language model, SNR 30.6 dB against HIGHEST: not taken.
+- The CPU language model (milcpu): a lut8 linear whose tables are all fp16 (a Core ML palette's) is kept as fp16 panels of 32 rows, k-major (`lutWeight.panels`, `vecops.F16Panel32`: F16C and FMA, the sums in sgemm's order, so the products are the same to the bit): twice the indices' bytes (the LM about 205 → 410 MB), read in order instead of gathered. Left: the depth step computes all 12294 logits (9.4 M weights) for the 1024 of its codebook.
 - ELU: float32 kernel `kernels/elu_f32.cc` (exp cut at −30). bf16 needs no block scales.
 - Output 7×7 conv (64 → 2): im2col of the 7 time taps only (K 3136 → 448, copy 578 → 82 MB), frequency taps as GEMM columns summed by shifted copies (`out_sum`).
 
@@ -165,6 +167,7 @@ Numbers:
 | M3 16 GB, Core AI | 2.1× real time, all on the NE; first run 1 m 12 s (load 58 s), then style 0.3 s, load 0.1 s; two runs byte-identical |
 | M1 16 GB (Core ML era) | LM 22 ms/frame lut8 (fp16 28 ms; real time needs 40 ms); NE decoder rel. error 6.8e-3 vs reference; note following 14/18 notes (5 without `--notes`) |
 | Ryzen AI 9 365 | decoder 0.86 s per 1 s of audio (CPU 5.7 s); 4 s of music in 15.4 s (~0.3× real time; all CPU 0.14×); peak 2.5 GiB (8 s); IRON export 13 s |
+| Ryzen AI 9 365 (2026-12-06) | 12 s of music in 12–13 s (0.9×; was 20 s): the CPU language model 36 ms a frame (was about 65; `lutRowsAVX2`'s gathers were 86 % of the engine's CPU), the decoder a 48-frame window of 32 new frames a call (was 25: 842 ms a call); the samples bit for bit the same |
 
 - LM format: lut8 default (NE KL 0.0064 at temperature 1.3; fp16 0.0002). `--format` fp16 / lut6.
 - Footprint (M1): codes given 0.42 GB, audio style 0.55 GB, text style 0.97 GB, continuation 0.96 GB.

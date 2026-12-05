@@ -12,7 +12,7 @@ import (
 // weight in float32, to the bit: the packing differs, not the products.
 func TestLinearKeptWeights(t *testing.T) {
 	r := rand.New(rand.NewPCG(1, 2))
-	for _, c := range []struct{ m, n, k, gn, gk int }{
+	for _, c := range []keptCase{
 		{1, 300, 520, 300, 1},   // a table a row, k past one block of sgemm's
 		{3, 64, 96, 8, 4},       // a grid of blocks of rows and columns
 		{7, 33, 17, 1, 1},       // one table, n not a multiple of the panel
@@ -30,38 +30,58 @@ func TestLinearKeptWeights(t *testing.T) {
 		for i := range lut {
 			lut[i] = r.Float32()*2 - 1
 		}
-		x := &value{shape: []int{c.m, c.k}, f: make([]float32, c.m*c.k)}
-		for i := range x.f {
-			x.f[i] = r.Float32()*2 - 1
+		for _, half := range []bool{false, true} {
+			if half {
+				// a palette's values, fp16: kept as fp16 panels where the CPU has the kernel
+				h := make([]byte, 2*len(lut))
+				vecops.F32ToF16(h, lut)
+				vecops.F16ToF32(lut, h)
+			}
+			testLinearKept(t, r, c, size, idx, lut, half)
 		}
-		dense, err := lutToDense(&value{shape: []int{c.n, c.k}, q: idx}, &value{shape: []int{c.gn, c.gk, size, 1}, f: lut})
-		if err != nil {
-			t.Fatal(err)
-		}
-		bias := &value{shape: []int{c.n}, f: make([]float32, c.n)}
-		for i := range bias.f {
-			bias.f[i] = r.Float32()*2 - 1
-		}
-		want, err := linear(x, dense, bias)
-		if err != nil {
-			t.Fatal(err)
-		}
-		w, err := newLUTWeight(&value{shape: []int{c.n, c.k}, q: idx}, &value{shape: []int{c.gn, c.gk, size, 1}, f: lut})
-		if err != nil {
-			t.Fatal(err)
-		}
-		got, err := linear(x, w, bias)
-		if err != nil || !slices.Equal(got.f, want.f) {
-			t.Fatalf("%+v: the table's linear differs (%v)", c, err)
-		}
-		// fp16: the dense weight rounded to fp16, then the same products
-		h := make([]byte, 2*len(dense.f))
-		vecops.F32ToF16(h, dense.f)
-		vecops.F16ToF32(dense.f, h)
-		want, _ = linear(x, dense, nil)
-		got, err = linear(x, &value{shape: []int{c.n, c.k}, f16: &f16Weight{n: c.n, k: c.k, h: h}}, nil)
-		if err != nil || !slices.Equal(got.f, want.f) {
-			t.Fatalf("%+v: the fp16 linear differs (%v)", c, err)
-		}
+	}
+}
+
+type keptCase struct{ m, n, k, gn, gk int }
+
+// testLinearKept is TestLinearKeptWeights's case c: its weights' indices idx and tables lut
+// (half: every value an fp16).
+func testLinearKept(t *testing.T, r *rand.Rand, c keptCase, size int, idx []byte, lut []float32, half bool) {
+	t.Helper()
+	x := &value{shape: []int{c.m, c.k}, f: make([]float32, c.m*c.k)}
+	for i := range x.f {
+		x.f[i] = r.Float32()*2 - 1
+	}
+	dense, err := lutToDense(&value{shape: []int{c.n, c.k}, q: idx}, &value{shape: []int{c.gn, c.gk, size, 1}, f: lut})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bias := &value{shape: []int{c.n}, f: make([]float32, c.n)}
+	for i := range bias.f {
+		bias.f[i] = r.Float32()*2 - 1
+	}
+	want, err := linear(x, dense, bias)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := newLUTWeight(&value{shape: []int{c.n, c.k}, q: slices.Clone(idx)}, &value{shape: []int{c.gn, c.gk, size, 1}, f: slices.Clone(lut)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if panels := w.lut.panels != nil; panels != (half && vecops.HaveF16Panel) {
+		t.Fatalf("%+v (fp16 table %v): panels %v", c, half, panels)
+	}
+	got, err := linear(x, w, bias)
+	if err != nil || !slices.Equal(got.f, want.f) {
+		t.Fatalf("%+v (fp16 table %v): the table's linear differs (%v)", c, half, err)
+	}
+	// fp16: the dense weight rounded to fp16, then the same products
+	h := make([]byte, 2*len(dense.f))
+	vecops.F32ToF16(h, dense.f)
+	vecops.F16ToF32(dense.f, h)
+	want, _ = linear(x, dense, nil)
+	got, err = linear(x, &value{shape: []int{c.n, c.k}, f16: &f16Weight{n: c.n, k: c.k, h: h}}, nil)
+	if err != nil || !slices.Equal(got.f, want.f) {
+		t.Fatalf("%+v: the fp16 linear differs (%v)", c, err)
 	}
 }
