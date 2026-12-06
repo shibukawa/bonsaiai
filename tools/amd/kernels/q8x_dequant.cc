@@ -1,11 +1,8 @@
 //===- q8x_dequant.cc - q8x blocks to bf16 ----------------------*- C++ -*-===//
 //
-// A q8x block (tools/amd/iron_gptoss_layer.py's q8x_table, the decode step's
-// table of a projection): 32 out-features by 160 in-features, a bf16 scale per
-// 32 in-features of an out-feature ([group][out-feature]), int8 codes in strips
-// of 16 out-features, each strip column-major, then the block's bias.
-// w = scale * code, rounded to bf16 (to nearest even): what a prompt chunk's
-// GEMM multiplies by, as q8_mv.cc's q8_dequant gives it from q8 blocks.
+// A q8x block (q8x.h: the decode step's table of a projection) to w = scale *
+// code, rounded to bf16 (to nearest even): what a prompt chunk's GEMM
+// multiplies by, as q8_mv.cc's q8_dequant gives it from q8 blocks.
 //===----------------------------------------------------------------------===//
 
 #include "utils.h"
@@ -16,11 +13,8 @@ constexpr int KT = 160;
 constexpr int MT = 32;
 constexpr int PR = 16; // out-features a strip
 
-struct q8x_block {
-  bf16 scales[KT / 32 * MT];
-  int8_t qs[MT * KT];
-  bf16 bias[MT];
-};
+#include "q8x.h"
+static_assert(Q8X_KT == KT && Q8X_MT == MT, "q8x's block");
 
 extern "C" {
 
@@ -31,7 +25,7 @@ extern "C" {
 // halves of 4 in-features (q8_dequant's steps).
 void q8x_dequant(const uint8_t *block, bf16 *out, int32_t width) {
   aie::set_rounding(aie::rounding_mode::conv_even);
-  const q8x_block *A = reinterpret_cast<const q8x_block *>(block);
+  const q8x_blk_t *A = reinterpret_cast<const q8x_blk_t *>(block);
   for (int s = 0; s < MT / PR; s++) {
     const int8_t *strip = A->qs + s * KT * PR;
     for (int g = 0; g < width / 32; g++) {

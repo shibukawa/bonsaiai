@@ -35,13 +35,16 @@ from ml_dtypes import bfloat16
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import iron_q8x  # noqa: E402
+from iron_q8x import q8x_table  # noqa: E402, F401  (iron_lfm3.py's)
+
 CORES, COLS = 4, 8
 H, INTER = 2048, 7680
 D, G, AH = 128, 4, 16  # head_dim, kv_heads, q_heads
 MT, Y_MT = 32, 16
 CB_Y = CORES * Y_MT  # 64 bf16 per column emit
-KT, QKT = 256, 160
-HB, BLOCK = 5120, 5504  # q4nx block, q8x block
+KT, QKT = 256, iron_q8x.QKT
+HB, BLOCK = 5120, iron_q8x.BLOCK  # q4nx block, q8x block
 Q8_KP = -(-H // QKT) * QKT  # 2080 (13 * 160)
 Q8_KB = Q8_KP // QKT  # 13
 CONV_K, WIN = 7, 255
@@ -63,41 +66,6 @@ KINDS = {
     PH_DN: 7,
     PH_H: 8,
 }
-
-
-def q8x_table(w) -> np.ndarray:
-    """Pack (N, K) weights as q8x blocks (uint8 (blocks, 5504)), [col][out_blk][k_blk][core]."""
-    w = np.asarray(w, np.float32)
-    N, K = w.shape
-    KP = -(-K // QKT) * QKT
-    wp = np.zeros((N, KP), np.float32)
-    wp[:, :K] = w
-    g = wp.reshape(N, KP // 32, 32)
-    scale = (np.abs(g).max(-1) / 127).astype(bfloat16).astype(np.float32)
-    safe = np.where(scale > 0, scale, 1)
-    codes = np.clip(np.rint(g / safe[..., None]), -127, 127).astype(np.int8).reshape(N, KP)
-    nb, kb = N // MT, KP // QKT
-    sc = scale.reshape(nb, MT, kb, QKT // 32).transpose(0, 2, 3, 1).astype(bfloat16)
-    c = codes.reshape(nb, MT // 16, 16, kb, QKT).transpose(0, 3, 1, 4, 2)
-    blk = np.zeros((nb, kb, BLOCK), np.uint8)
-    blk[..., :320] = np.ascontiguousarray(sc).reshape(nb, kb, -1).view(np.uint8)
-    blk[..., 320:5440] = np.ascontiguousarray(c).reshape(nb, kb, -1).view(np.uint8)
-    per = nb // COLS // CORES
-    blk = blk.reshape(COLS, per, CORES, kb, BLOCK).transpose(0, 1, 3, 2, 4)
-    return np.ascontiguousarray(blk.reshape(-1, BLOCK))
-
-
-def q8x_dequant(t, N: int, K: int) -> np.ndarray:
-    """Decode q8x_table back to (N, K) float32 weights."""
-    KP = -(-K // QKT) * QKT
-    nb, kb = N // MT, KP // QKT
-    per = nb // COLS // CORES
-    blk = np.asarray(t, np.uint8).reshape(COLS, per, kb, CORES, BLOCK).transpose(0, 1, 3, 2, 4).reshape(nb, kb, BLOCK)
-    sc = blk[..., :320].copy().view(bfloat16).astype(np.float32).reshape(nb, kb, QKT // 32, MT)
-    c = blk[..., 320:5440].copy().view(np.int8).reshape(nb, kb, MT // 16, QKT, 16)
-    codes = c.transpose(0, 2, 4, 1, 3).reshape(N, KP).astype(np.float32)
-    scale = sc.transpose(0, 3, 1, 2).reshape(N, KP // 32)
-    return (codes * np.repeat(scale, 32, 1))[:, :K]
 
 
 def pack_gu_paired(gate, up) -> np.ndarray:
@@ -274,7 +242,7 @@ def q8x_dequant_operator():
             return self.N * self.K
 
         def reference(self, W):
-            return q8x_dequant(W, self.N, self.K).astype(bfloat16), np.zeros(MT * QKT, bfloat16)
+            return iron_q8x.q8x_dequant(W, self.N, self.K)[0].astype(bfloat16), np.zeros(MT * QKT, bfloat16)
 
         def tolerance(self) -> Tolerance:
             return Tolerance.relative(0.01, 1e-3, note="q8x product rounded to bf16")
@@ -1177,7 +1145,7 @@ def step_operator():
                 return rn, rms_norm(rn, wp_pre, eps)
 
             if ph & PH_IN:
-                w = q8x_dequant(Win, 3 * H, H).astype(np.float64)
+                w = iron_q8x.q8x_dequant(Win, 3 * H, H)[0].astype(np.float64)
                 yr1, yin = [], []
                 for r in range(rows):
                     r1_f, hn = do_sand(hv[r], rv[r], wpost_mix, wpre_mix, self.embed_only)
@@ -1207,7 +1175,7 @@ def step_operator():
                 y_conv[:] = np.concatenate(yc)
                 cs[int(conv_write) : int(conv_write) + (CONV_K - 1) * H] = hist.astype(bfloat16).reshape(-1)
             if ph & PH_QKV:
-                w = q8x_dequant(Wqkv, H + 2 * G * D, H).astype(np.float64)
+                w = iron_q8x.q8x_dequant(Wqkv, H + 2 * G * D, H)[0].astype(np.float64)
                 yr1, yhn, yqkv = [], [], []
                 for r in range(rows):
                     r1_f, hn = do_sand(hv[r], rv[r], wpost_mix, wpre_mix, self.embed_only)
@@ -1260,7 +1228,7 @@ def step_operator():
                 y_att[:] = np.concatenate(yatts)
             if ph & PH_OUT:
                 src = (y_att if self.use_o_in else y_conv).reshape(rows, H)
-                w = q8x_dequant(Wout, H, H).astype(np.float64)
+                w = iron_q8x.q8x_dequant(Wout, H, H)[0].astype(np.float64)
                 ym = [(w @ src[r].astype(np.float64)).astype(bfloat16) for r in range(rows)]
                 y_mix[:] = ym[0] if rows == 1 else np.stack([y.reshape(8, 2, 128) for y in ym], axis=2).reshape(-1)
             if ph & PH_GLU:

@@ -35,59 +35,22 @@ struct q8_block {
   int8_t qs[MT * KT];
 };
 
-// c[0:MT] += dequantize(A) * B[0:KT], as q4nx_accumulate without the minima:
-// each 32 columns' codes times B summed (exact in the accumulator: an int8 is
-// exact in bf16), times the scales.
-static inline void q8_accumulate(const q8_block *A, const bf16 *B, float *c) {
-  const int8_t *qs_ptr = A->qs;
-  AIE_LOOP_RANGE(MT / PR, MT / PR)
-  for (int row = 0; row < MT; row += PR) {
-    aie::accum<accfloat, PR> c_accum;
-    c_accum.from_vector(aie::load_v<PR>(c + row));
-    const bf16 *it_B = B;
-    uint32_t scale_offset = row;
-    AIE_LOOP_RANGE(KT / 32, KT / 32)
-    for (int sub = 0; sub < KT / 32; sub++) {
-      aie::vector<bf16, 32> b_col = aie::load_v<32>(it_B);
-      it_B += 32;
-      aie::vector<bf16, PR> a_scales = aie::load_v<PR>(A->scales + scale_offset);
-      scale_offset += MT;
-      aie::vector<bf16, PR * 8> a_bf16[4];
-#pragma clang loop unroll(full)
-      for (int sv = 0; sv < 4; sv++) {
-        aie::vector<int8_t, PR * 8> a = aie::load_v<PR * 8>(qs_ptr);
-        qs_ptr += PR * 8;
-        aie::accum<accfloat, PR * 8> acc;
-        acc.from_vector(aie::to_float(a, 0));
-        a_bf16[sv] = acc.template to_vector<bf16>();
-      }
-      aie::accum<accfloat, PR> t = aie::mul(a_bf16[0].extract<PR>(0), b_col.get(0));
-#pragma clang loop unroll(full)
-      for (int sv = 0; sv < 4; sv++) {
-#pragma clang loop unroll(full)
-        for (int cc = 0; cc < 8; cc++) {
-          if (sv == 0 && cc == 0)
-            continue;
-          t = aie::mac(t, a_bf16[sv].extract<PR>(cc), b_col.get(sv * 8 + cc));
-        }
-      }
-      // t in two bf16 parts (high, then what high leaves), each times the
-      // scales: narrowing t to one bf16, as q4nx_accumulate does, would round
-      // away what 8 bits keep (cosine 0.9998 against the exact product)
-      aie::vector<bf16, PR> hi = t.template to_vector<bf16>();
-      aie::vector<bf16, PR> lo =
-          aie::mac(t, hi, bf16(-1.0f)).template to_vector<bf16>();
-      c_accum = aie::mac(c_accum, hi, a_scales);
-      c_accum = aie::mac(c_accum, lo, a_scales);
-    }
-    aie::store_v(c + row, c_accum.template to_vector<float>());
-  }
-}
-
 // The 128 codes of unit u, for mv_rows.h.
 static inline aie::vector<int8_t, 8 * PR> q8_codes(const q8_block *A, int u) {
   return aie::load_v<8 * PR>(A->qs + u * 8 * PR);
 }
+
+// accumulate_one's cursor (mv_rows.h): the codes in order, a unit 128 bytes.
+struct q8_cursor {
+  const int8_t *p;
+  explicit q8_cursor(const q8_block *A) : p(A->qs) {}
+  void step() {}
+  aie::vector<int8_t, 8 * PR> operator()(int) {
+    aie::vector<int8_t, 8 * PR> a = aie::load_v<8 * PR>(p);
+    p += 8 * PR;
+    return a;
+  }
+};
 
 #include "mv_rows.h"
 
@@ -110,8 +73,7 @@ void q8_mv_block(const uint8_t *block, const bf16 *x, const bf16 *sums,
                  float *acc, int32_t kb, int32_t h) {
   aie::set_rounding(aie::rounding_mode::conv_even);
   (void)sums;
-  q8_accumulate(reinterpret_cast<const q8_block *>(block), x + KT * kb,
-                acc + MT * h);
+  accumulate_one<q8_cursor>(reinterpret_cast<const q8_block *>(block), x + KT * kb, acc + MT * h);
 }
 
 void q8_mv_end(float *acc, bf16 *y) {

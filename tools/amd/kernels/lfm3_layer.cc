@@ -75,12 +75,8 @@ constexpr int L3_ROWS = LFM3_ROWS;
 
 enum { K_IN = 1, K_CONV = 2, K_OUT = 3, K_QKV = 4, K_ATT = 5, K_GLU = 6, K_DOWN = 7, K_H = 8 };
 
-struct q8x_blk_t {
-  bf16 scales[(L3_QKT / 32) * L3_MT]; // 160 bf16 = 320 B
-  int8_t qs[L3_MT * L3_QKT];          // 5120 B
-  bf16 bias[L3_MT];                   // 64 B (zeros)
-};
-static_assert(sizeof(q8x_blk_t) == 5504, "q8x block bytes");
+#include "q8x.h"
+static_assert(Q8X_KT == L3_QKT && Q8X_MT == L3_MT, "q8x's block");
 
 struct q4nx_blk_t {
   bf16 scales[(L3_KT / 32) * L3_MT];
@@ -148,6 +144,8 @@ struct lfm3_state {
 };
 static_assert(sizeof(lfm3_state) <= 22528, "iron_lfm3_layer.py st_t (R>1)");
 #endif
+
+#include "exp_limbs.h"
 
 namespace {
 
@@ -342,41 +340,8 @@ __attribute__((noinline)) void lfm3_acc_q8_r(const q8x_blk_t *A, const bf16 *B, 
 #endif
 #endif
 
-// Fast 32-lane exponential (from gptoss_layer.cc). Shared by GLU and ATT softmax/gate.
-__attribute__((noinline)) aie::vector<float, 32> lfm3_exp32(aie::vector<float, 32> d) {
-  using acc_t = aie::accum<accfloat, 32>;
-  using bf_t = aie::vector<bf16, 32>;
-  auto acc = [](float c) { return acc_t(aie::broadcast<float, 32>(c)); };
-  const acc_t da(aie::min(aie::max(d, aie::broadcast<float, 32>(-80.0f)), aie::broadcast<float, 32>(80.0f)));
-  const bf_t hi = da.template to_vector<bf16>();
-  const bf_t lo = aie::msc(da, hi, bf16(1.0f)).template to_vector<bf16>();
-  acc_t t = aie::mul(lo, bf16(1.4375f));
-  t = aie::mac(t, hi, bf16(0.00519504f));
-  t = aie::mac(t, hi, bf16(1.4375f));
-  const aie::vector<float, 32> magic = aie::broadcast<float, 32>(12582912.0f);
-  const aie::vector<float, 32> tm = aie::add(t.template to_vector<float>(), magic);
-  const bf_t k = acc_t(aie::sub(tm, magic)).template to_vector<bf16>();
-  const acc_t f = aie::msc(t, k, bf16(1.0f));
-  const bf_t f_hi = f.template to_vector<bf16>();
-  const bf_t f_lo = aie::msc(f, f_hi, bf16(1.0f)).template to_vector<bf16>();
-  acc_t p = aie::mac(acc(0.0559063815f), f_hi, bf16(0.009582519f));
-#pragma clang loop unroll(disable)
-  for (int i = 0; i < 3; i++) {
-    static const float c[3] = {0.240241051f, 0.693124175f, 1.0f};
-    const bf_t p_hi = p.template to_vector<bf16>();
-    const bf_t p_lo = aie::msc(p, p_hi, bf16(1.0f)).template to_vector<bf16>();
-    acc_t q = aie::mac(acc(c[i]), p_hi, f_hi);
-    q = aie::mac(q, p_hi, f_lo);
-    p = aie::mac(q, p_lo, f_hi);
-  }
-  const aie::vector<int32_t, 32> ki = aie::sub(tm.template cast_to<int32_t>(), aie::broadcast<int32_t, 32>(0x4b400000));
-  return aie::add(p.template to_vector<float>().template cast_to<int32_t>(),
-                  aie::mul(ki, int32_t(1 << 23)).template to_vector<int32_t>())
-      .template cast_to<float>();
-}
-
 static inline aie::vector<float, 16> lfm3_exp16(aie::vector<float, 16> d) {
-  return lfm3_exp32(aie::concat(d, d)).template extract<16>(0);
+  return exp_limbs32(aie::concat(d, d)).template extract<16>(0);
 }
 
 static inline float scalar_fma(float a, float b, float c) {
@@ -682,9 +647,9 @@ L3_COLD_FN void lfm3_attend_block(const bf16 *kv, lfm3_state *st, int left) {
   const float m_new = old_m > bmax ? old_m : bmax;
   st->att.m = m_new;
 
-  const float d = lfm3_exp32(aie::broadcast<float, 32>(scalar_fma(-1.0f, m_new, old_m))).get(0);
+  const float d = exp_limbs32(aie::broadcast<float, 32>(scalar_fma(-1.0f, m_new, old_m))).get(0);
   aie::accum<accfloat, 32> pe;
-  pe.from_vector(lfm3_exp32(aie::sub(sv, aie::broadcast<float, 32>(m_new))));
+  pe.from_vector(exp_limbs32(aie::sub(sv, aie::broadcast<float, 32>(m_new))));
   const aie::vector<bf16, 32> pb = pe.template to_vector<bf16>();
   alignas(64) bf16 pb_arr[L3_TOK];
   aie::store_v(pb_arr, pb);
@@ -751,7 +716,7 @@ L3_COLD_FN void lfm3_attend_begin_r(const bf16 *x, lfm3_state *st, const int32_t
     const aie::vector<float, 32> sv = aie::load_v<32>(sc);
     const float m = aie::reduce_max(sv);
     aie::accum<accfloat, 32> pe;
-    pe.from_vector(lfm3_exp32(aie::sub(sv, aie::broadcast<float, 32>(m))));
+    pe.from_vector(exp_limbs32(aie::sub(sv, aie::broadcast<float, 32>(m))));
     const aie::vector<bf16, 32> pb = pe.template to_vector<bf16>();
     alignas(64) bf16 pb_arr[32];
     aie::store_v(pb_arr, pb);
@@ -812,9 +777,9 @@ L3_COLD_FN void lfm3_attend_block_r(const bf16 *kv, lfm3_state *st, int left) {
     const float old_m = st->att.m[r];
     const float m_new = old_m > bmax ? old_m : bmax;
     st->att.m[r] = m_new;
-    const float d = lfm3_exp32(aie::broadcast<float, 32>(scalar_fma(-1.0f, m_new, old_m))).get(0);
+    const float d = exp_limbs32(aie::broadcast<float, 32>(scalar_fma(-1.0f, m_new, old_m))).get(0);
     aie::accum<accfloat, 32> pe;
-    pe.from_vector(lfm3_exp32(aie::sub(sv, aie::broadcast<float, 32>(m_new))));
+    pe.from_vector(exp_limbs32(aie::sub(sv, aie::broadcast<float, 32>(m_new))));
     const aie::vector<bf16, 32> pb = pe.template to_vector<bf16>();
     aie::store_v(pb_arr[r], pb);
     aie::accum<accfloat, 32> pbf;
@@ -1020,7 +985,7 @@ void LFM3_SYM(lfm3_block)(const uint8_t *blk, const bf16 *x, lfm3_state *st, con
     for (int i = 0; i < L3_H; i += 32)
       acc = aie::mac(acc, aie::load_v<32>(gw + i), aie::load_v<32>(st->x + i));
     const float gdot = bf16(aie::reduce_add(acc.template to_vector<float>()));
-    const aie::vector<float, 32> e = lfm3_exp32(aie::broadcast<float, 32>(-gdot));
+    const aie::vector<float, 32> e = exp_limbs32(aie::broadcast<float, 32>(-gdot));
     const aie::vector<float, 16> denom = aie::add(aie::accum<accfloat, 16>(e.template extract<16>(0)), aie::accum<accfloat, 16>(aie::broadcast<float, 16>(1.0f))).template to_vector<float>();
     const float s = aie::inv(denom).get(0);
     st->att.gate = float(bf16(s));
@@ -1271,7 +1236,7 @@ void LFM3_SYM(lfm3_block)(const uint8_t *blk, const bf16 *x, lfm3_state *st, con
       for (int i = 0; i < L3_H; i += 32)
         acc = aie::mac(acc, aie::load_v<32>(gw + i), aie::load_v<32>(st->x[r] + i));
       const float gdot = bf16(aie::reduce_add(acc.template to_vector<float>()));
-      const aie::vector<float, 32> e = lfm3_exp32(aie::broadcast<float, 32>(-gdot));
+      const aie::vector<float, 32> e = exp_limbs32(aie::broadcast<float, 32>(-gdot));
       const aie::vector<float, 16> denom =
           aie::add(aie::accum<accfloat, 16>(e.template extract<16>(0)),
                    aie::accum<accfloat, 16>(aie::broadcast<float, 16>(1.0f)))
