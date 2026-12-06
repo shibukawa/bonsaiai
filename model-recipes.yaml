@@ -353,7 +353,8 @@ models:
       # docs/design/distribution.md, Qualcomm packages)
       # 2: int8 weights on 16 bit activations with the calibration's ranges, the attention of one
       # chunk (paged.Single), the HTP's optimization level 3 (PR #484)
-      version: 3
+      version: 4
+      # (4: internal/chat/model.go's Prepare lets a model whose experts the host runs check drafts as its recipe says; the programs the same)
       # (3: internal/chat/model.go's Prepare takes the experts' format of the machine's memory, models.yaml's experts; the programs the same)
       # the HTP's integer path (moved from the code, llm.GraphNPU's formats of architectures)
       convert: {format: int8}
@@ -362,7 +363,8 @@ models:
       convert: {format: lut6, quant: kmeans-minmax}
       # 2: the mass program and the activations' layout (the chat models' Core AI version 2, above)
       # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
-      version: 5
+      version: 6
+      # (6: internal/chat/model.go's Prepare lets a model whose experts the host runs check drafts as its recipe says; the programs the same)
       # (5: internal/chat/model.go's Prepare takes the experts' format of the machine's memory, models.yaml's experts; the programs the same)
       # (version 4: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
       # prebuilt for the M1 alone (2026-11-27, version 2's export, the attention left to the
@@ -397,7 +399,8 @@ models:
       convert: {format: lut8, quant: kmeans-minmax}
       # 2: the mass program and the activations' layout (the chat models' Core AI version 2, above)
       # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
-      version: 5
+      version: 6
+      # (6: internal/chat/model.go's Prepare lets a model whose experts the host runs check drafts as its recipe says; the programs the same)
       # (5: internal/chat/model.go's Prepare takes the experts' format of the machine's memory, models.yaml's experts; the programs the same)
       # (version 4: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
       # prebuilt for the M1 alone, as LFM3-1.7B (2026-11-27, version 2's export, the attention left
@@ -429,7 +432,8 @@ models:
       convert: {format: lut8, quant: kmeans-minmax}
       # 2: the mass program and the activations' layout (the chat models' Core AI version 2, above)
       # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
-      version: 5
+      version: 6
+      # (6: internal/chat/model.go's Prepare lets a model whose experts the host runs check drafts as its recipe says; the programs the same)
       # (5: internal/chat/model.go's Prepare takes the experts' format of the machine's memory, models.yaml's experts; the programs the same)
       # (version 4: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
       # prebuilt for the M1 alone, as LFM3-1.7B (2026-11-27, version 2's export, the attention left
@@ -473,7 +477,8 @@ models:
       convert: {format: lut8, quant: kmeans-minmax}
       # 2: the mass program and the activations' layout (the chat models' Core AI version 2, above)
       # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
-      version: 5
+      version: 6
+      # (6: internal/chat/model.go's Prepare lets a model whose experts the host runs check drafts as its recipe says; the programs the same)
       # (5: internal/chat/model.go's Prepare takes the experts' format of the machine's memory, models.yaml's experts; the programs the same)
       # (version 4: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
       # prebuilt for the M1 alone, as LFM3-1.7B (2026-11-27, version 2's export, the attention left
@@ -513,7 +518,8 @@ models:
       convert: {format: lut6, quant: kmeans-minmax}
       # 2: the mass program and the activations' layout (the chat models' Core AI version 2, above)
       # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
-      version: 5
+      version: 6
+      # (6: internal/chat/model.go's Prepare lets a model whose experts the host runs check drafts as its recipe says; the programs the same)
       # (5: internal/chat/model.go's Prepare takes the experts' format of the machine's memory, models.yaml's experts; the programs the same)
       # (version 4: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
       code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/gemma4]
@@ -547,7 +553,8 @@ models:
       # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
       # 4: the norms scale each row by its largest value first (MaxAbsRMSNorm): the residual's rows
       #    past 4e4 overflowed fp16 when squared, and the model missed harmony's <|channel|>
-      version: 6
+      version: 7
+      # (7: internal/chat/model.go's Prepare lets a model whose experts the host runs check drafts as its recipe says; the programs the same)
       # (6: internal/chat/model.go's Prepare takes the experts' format of the machine's memory, models.yaml's experts; the programs the same)
       # (version 5: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
       code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/gptoss, internal/llm/experts, "!internal/llm/experts/host.go", "!internal/llm/experts/prefill.go", "!internal/llm/experts/placement.go", "!internal/llm/experts/debug.go", "!internal/llm/experts/pack.go", "!internal/llm/experts/prefetch.go", "!internal/llm/experts/fetch.go", "!internal/llm/experts/runtimes.go", "!internal/llm/experts/usage.go", "!internal/llm/experts/wire_unix.go", "!internal/llm/experts/wire_other.go", "!internal/llm/experts/mxfp4file.go", "!internal/llm/experts/wire_windows.go", "!internal/llm/experts/stats.go", "!internal/llm/experts/lowbitpack.go"]
@@ -574,8 +581,12 @@ models:
       convert: {format: int8, format_for: [mlp.router=fp16]}
   Qwen4-35B-A3B:
     apple:
-      # the weights' formats and the tables' fitting: Qwen3.6-35B-A3B's
-      convert: {format: lut8, quant: kmeans-minmax, format_for: ["lm_head=lut6r"]}
+      # the weights' formats and the tables' fitting: Qwen3.6-35B-A3B's; a draft checked a call
+      # (routed_draft: programs of 2 tokens a call, state-rows, the host replaying the state of
+      # the kept rows): prompt lookup's drafts 3.9-4.3 tokens/s on code that copies the prompt
+      # against 2.4-3.3 with programs of 1, prose 2.7-3.3 against 2.6-3.0 (M2 16 GB short of
+      # memory, in turn; docs/design/llm-qwen.md)
+      convert: {format: lut8, quant: kmeans-minmax, format_for: ["lm_head=lut6r"], routed_draft: 2}
       # the experts the host runs in internal/lowbit's 2 and 3 bit formats, by models.yaml's
       # experts (bonsaiai-dev lowbit -plan): 2bit after Unsloth's UD-IQ2_XXS of Qwen4-35B-A3B (the
       # down one step above the gate and up, the later layers higher) with the gate and up of
@@ -588,7 +599,8 @@ models:
       experts:
         2bit: "0-3:q2i/q3k,4-7:q3k/q3k,8-15:q2i/q3k,16-27:q3k/q3k,28-31:q2i/q3k,32-39:q3k/q3k"
         3bit: "0-39:q3k/q3k"
-      version: 10
+      version: 11
+      # 11: a draft checked a call (routed_draft 2): the generating program of 2 tokens with state-rows (sr-q2) in place of q1
       # (10: the host's indexer out of paged.go into hostindexer.go, out of the programs' code; the programs the same)
       # 9: main's code that writes the programs merged (blocks/routed.go, paged/singlesink.go, split.go, convertai.go)
       # (8: internal/chat/model.go's Prepare takes the experts' format of the machine's memory; the programs the same)
@@ -598,7 +610,7 @@ models:
       # 4: the indexer's keys written by the programs without it too (a tier of 2048 moving to 8192)
       # 3: the routers in the manifest's experts, for the host's guess of the next layer's
       # 2: the sparse attention's indexer past 2051 tokens (internal/llm/qwen4/indexer.go)
-      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", internal/chat/model.go, internal/llm/qwen4, "!internal/llm/qwen4/ngram.go", "!internal/llm/qwen4/ngramtable.go", "!internal/llm/qwen4/advise_unix.go", "!internal/llm/qwen4/advise_other.go", "!internal/llm/qwen4/derive.go", "!internal/llm/qwen4/lowbit.go", "!internal/llm/qwen4/hostindexer.go", "!internal/llm/qwen4/score_arm64.go", "!internal/llm/qwen4/score_arm64.s", "!internal/llm/qwen4/score_other.go", "!internal/llm/qwen4/lowbit.go", "!internal/llm/qwen4/hostindexer.go", "!internal/llm/qwen4/score_arm64.go", "!internal/llm/qwen4/score_arm64.s", "!internal/llm/qwen4/score_other.go", internal/mxfp4/encode.go, internal/llm/experts, "!internal/llm/experts/host.go", "!internal/llm/experts/prefill.go", "!internal/llm/experts/placement.go", "!internal/llm/experts/debug.go", "!internal/llm/experts/pack.go", "!internal/llm/experts/prefetch.go", "!internal/llm/experts/fetch.go", "!internal/llm/experts/runtimes.go", "!internal/llm/experts/usage.go", "!internal/llm/experts/wire_unix.go", "!internal/llm/experts/wire_other.go", "!internal/llm/experts/mxfp4file.go", "!internal/llm/experts/wire_windows.go", "!internal/llm/experts/stats.go", "!internal/llm/experts/lowbitpack.go"]
+      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", internal/chat/model.go, internal/llm/qwen4, "!internal/llm/qwen4/ngram.go", "!internal/llm/qwen4/ngramtable.go", "!internal/llm/qwen4/advise_unix.go", "!internal/llm/qwen4/advise_other.go", "!internal/llm/qwen4/derive.go", "!internal/llm/qwen4/lowbit.go", "!internal/llm/qwen4/hostindexer.go", "!internal/llm/qwen4/score_arm64.go", "!internal/llm/qwen4/score_arm64.s", "!internal/llm/qwen4/score_other.go", "!internal/llm/qwen4/replay.go", "!internal/llm/qwen4/lowbit.go", "!internal/llm/qwen4/hostindexer.go", "!internal/llm/qwen4/score_arm64.go", "!internal/llm/qwen4/score_arm64.s", "!internal/llm/qwen4/score_other.go", "!internal/llm/qwen4/replay.go", internal/mxfp4/encode.go, internal/llm/experts, "!internal/llm/experts/host.go", "!internal/llm/experts/prefill.go", "!internal/llm/experts/placement.go", "!internal/llm/experts/debug.go", "!internal/llm/experts/pack.go", "!internal/llm/experts/prefetch.go", "!internal/llm/experts/fetch.go", "!internal/llm/experts/runtimes.go", "!internal/llm/experts/usage.go", "!internal/llm/experts/wire_unix.go", "!internal/llm/experts/wire_other.go", "!internal/llm/experts/mxfp4file.go", "!internal/llm/experts/wire_windows.go", "!internal/llm/experts/stats.go", "!internal/llm/experts/lowbitpack.go"]
     amd:
       version: 1
       # the tokenizer as its binary file (tokenizer.tok), which the runtime maps (iron_qwen4 puts
@@ -626,7 +638,8 @@ models:
       # 3: the Gated DeltaNet's state after a chunk through diag(decay) in the programs of several
       # chunks (q128), which the M3 finishes from h15g programs (docs/known-issues.md 12)
       # 4: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
-      version: 6
+      version: 7
+      # (7: internal/chat/model.go's Prepare lets a model whose experts the host runs check drafts as its recipe says; the programs the same)
       # (6: internal/chat/model.go's Prepare takes the experts' format of the machine's memory, models.yaml's experts; the programs the same)
       # (version 5: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
       code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/qwen35, internal/mxfp4/encode.go, internal/llm/experts, "!internal/llm/experts/host.go", "!internal/llm/experts/prefill.go", "!internal/llm/experts/placement.go", "!internal/llm/experts/debug.go", "!internal/llm/experts/pack.go", "!internal/llm/experts/prefetch.go", "!internal/llm/experts/fetch.go", "!internal/llm/experts/runtimes.go", "!internal/llm/experts/usage.go", "!internal/llm/experts/wire_unix.go", "!internal/llm/experts/wire_other.go", "!internal/llm/experts/mxfp4file.go", "!internal/llm/experts/wire_windows.go", "!internal/llm/experts/stats.go", "!internal/llm/experts/lowbitpack.go", "!internal/llm/qwen35/replay.go"]
@@ -652,7 +665,8 @@ models:
       convert: {format: lut4, quant: kmeans-minmax}
       # 2: the mass program and the activations' layout (the chat models' Core AI version 2, above)
       # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
-      version: 5
+      version: 6
+      # (6: internal/chat/model.go's Prepare lets a model whose experts the host runs check drafts as its recipe says; the programs the same)
       # (5: internal/chat/model.go's Prepare takes the experts' format of the machine's memory, models.yaml's experts; the programs the same)
       # (version 4: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
       code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/plamo3]
@@ -674,7 +688,8 @@ models:
       convert: {format: lut8, quant: kmeans-minmax}
       # 2: the mass program and the activations' layout (the chat models' Core AI version 2, above)
       # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
-      version: 5
+      version: 6
+      # (6: internal/chat/model.go's Prepare lets a model whose experts the host runs check drafts as its recipe says; the programs the same)
       # (5: internal/chat/model.go's Prepare takes the experts' format of the machine's memory, models.yaml's experts; the programs the same)
       # (version 4: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
       code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/plamo3]
@@ -696,7 +711,8 @@ models:
       convert: {format: lut8, quant: kmeans-minmax}
       # 2: the mass program and the activations' layout (the chat models' Core AI version 2, above)
       # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
-      version: 5
+      version: 6
+      # (6: internal/chat/model.go's Prepare lets a model whose experts the host runs check drafts as its recipe says; the programs the same)
       # (5: internal/chat/model.go's Prepare takes the experts' format of the machine's memory, models.yaml's experts; the programs the same)
       # (version 4: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
       code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/plamo3]
@@ -722,7 +738,8 @@ models:
       convert: {format: lut8, quant: kmeans-minmax}
       # 2: the mass program and the activations' layout (the chat models' Core AI version 2, above)
       # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
-      version: 5
+      version: 6
+      # (6: internal/chat/model.go's Prepare lets a model whose experts the host runs check drafts as its recipe says; the programs the same)
       # (5: internal/chat/model.go's Prepare takes the experts' format of the machine's memory, models.yaml's experts; the programs the same)
       # (version 4: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
       code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/lfm3, internal/llm/lfm3vl, "!internal/llm/lfm3vl/preprocess.go", internal/llm/lfm3audio, "!internal/llm/lfm3audio/features.go", internal/systemone, "!internal/systemone/amd.go", "!internal/systemone/answer.go", "!internal/systemone/labels.go", "!internal/systemone/model.go", "!internal/systemone/prompt.go", "!internal/systemone/request.go", "!internal/systemone/server.go"]
@@ -748,7 +765,8 @@ models:
       convert: {format: lut8, quant: kmeans-minmax}
       # 2: the mass program and the activations' layout (the chat models' Core AI version 2, above)
       # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
-      version: 5
+      version: 6
+      # (6: internal/chat/model.go's Prepare lets a model whose experts the host runs check drafts as its recipe says; the programs the same)
       # (5: internal/chat/model.go's Prepare takes the experts' format of the machine's memory, models.yaml's experts; the programs the same)
       # (version 4: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
       code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/lfm3, internal/llm/lfm3vl, "!internal/llm/lfm3vl/preprocess.go", internal/llm/lfm3audio, "!internal/llm/lfm3audio/features.go", internal/systemone, "!internal/systemone/amd.go", "!internal/systemone/answer.go", "!internal/systemone/labels.go", "!internal/systemone/model.go", "!internal/systemone/prompt.go", "!internal/systemone/request.go", "!internal/systemone/server.go"]
@@ -769,7 +787,8 @@ models:
     apple:
       # (no part split at its attention, so no mass program: the bytes of version 1)
       # 2: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
-      version: 4
+      version: 5
+      # (5: internal/chat/model.go's Prepare lets a model whose experts the host runs check drafts as its recipe says; the programs the same)
       # (4: internal/chat/model.go's Prepare takes the experts' format of the machine's memory, models.yaml's experts; the programs the same)
       # (version 3: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
       code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/whisper, "!internal/llm/whisper/features.go", internal/transcribe, "!internal/transcribe/transcribe.go", "!internal/transcribe/amd.go", "!internal/transcribe/iron.go", "!internal/transcribe/timestamps.go"]
@@ -802,7 +821,8 @@ models:
       convert: {format: lut8, quant: kmeans-minmax}
       # 2: the mass program and the activations' layout (the chat models' Core AI version 2, above)
       # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
-      version: 5
+      version: 6
+      # (6: internal/chat/model.go's Prepare lets a model whose experts the host runs check drafts as its recipe says; the programs the same)
       # (5: internal/chat/model.go's Prepare takes the experts' format of the machine's memory, models.yaml's experts; the programs the same)
       # (version 4: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
       code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/lfm3, internal/llm/lfm3audio, "!internal/llm/lfm3audio/features.go", internal/llm/lfm3gen, internal/speech, "!internal/speech/speech.go", "!internal/speech/amd.go", "!internal/speech/iron.go", "!internal/speech/istft.go"]
@@ -1255,7 +1275,8 @@ models:
       convert: {format: lut8, quant: kmeans-minmax}
       # (no part split at its attention, so no mass program: the bytes of version 1)
       # 2: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
-      version: 4
+      version: 5
+      # (5: internal/chat/model.go's Prepare lets a model whose experts the host runs check drafts as its recipe says; the programs the same)
       # (4: internal/chat/model.go's Prepare takes the experts' format of the machine's memory, models.yaml's experts; the programs the same)
       # (version 3: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
       code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/plamo, internal/chat/embed.go]

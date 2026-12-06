@@ -24,6 +24,9 @@ type builder struct {
 	// go past DenseContext
 	sparse   bool
 	idxConst map[string][]float32 // the indexer's inputs of a program without a cache
+	// stateRows: the program (of several tokens a step, with a cache) outputs st_rec_N_rows and
+	// its windows with the step's rows (Arch param state-rows, Config.ReplayState)
+	stateRows bool
 }
 
 // BuildCached writes a part of the model (llm.Cached, llm.Routed): every layer ends with its
@@ -61,7 +64,8 @@ func (c *Config) BuildCached(b *mlpackage.Builder, w llm.Weights, opts llm.Optio
 	if err != nil {
 		return nil, nil, err
 	}
-	m := &builder{Graph: &blocks.Graph{Name: Arch.Name, B: b, W: w, Opts: opts}, cfg: c, opts: opts, seq: opts.Seq, d: c.HiddenSize, hc: c.HCCount, sparse: sparse}
+	m := &builder{Graph: &blocks.Graph{Name: Arch.Name, B: b, W: w, Opts: opts}, cfg: c, opts: opts, seq: opts.Seq, d: c.HiddenSize, hc: c.HCCount, sparse: sparse,
+		stateRows: opts.Cache > 0 && opts.Seq > 1 && Arch.Param(opts, "state-rows") == "1"}
 	err = blocks.Run(func() {
 		var x, y *mlpackage.Var
 		if !afterAttn {
@@ -308,9 +312,12 @@ func (m *builder) depthwise(win, pick, weight string, x *mlpackage.Var, s, ch, k
 			prev := m.Input(win, 1, w, ch)
 			padded = m.Op("concat", map[string]any{"values": []*mlpackage.Var{prev, x}, "axis": m.B.ScalarI32(1), "interleave": m.B.ScalarBool(false)}, 1, s+w, ch)
 			var next *mlpackage.Var
-			if s == 1 {
+			switch {
+			case m.stateRows:
+				next = padded // the window and the step's rows: the host takes the window after those it keeps
+			case s == 1:
 				next = m.slice(padded, 1, 1, w+1) // after the token
-			} else {
+			default:
 				pk := m.Input(pick, 1, w, s+w)
 				next = m.Op("matmul", map[string]any{"x": pk, "y": padded, "transpose_x": m.B.ScalarBool(false), "transpose_y": m.B.ScalarBool(false)}, 1, w, ch)
 			}
@@ -499,6 +506,13 @@ func (m *builder) gatedDeltaNet(i int, h *mlpackage.Var) *mlpackage.Var {
 	o, state := m.deltaRuleChunks(q, k, v, perHead(g), perHead(beta), state)
 	if m.opts.Cache > 0 {
 		m.Output(state, fmt.Sprintf("st_rec_%d_new", i))
+		if m.stateRows {
+			// what each row adds to the state, for the host to bring the state before the step
+			// to the one after a beginning of its rows (ReplayState): k, v, beta and the decay
+			decay := m.Op("exp", map[string]any{"x": g}, g.Shape...)
+			rows := m.Op("concat", map[string]any{"values": []*mlpackage.Var{k, v, perHead(beta), perHead(decay)}, "axis": m.B.ScalarI32(3), "interleave": m.B.ScalarBool(false)}, 1, hv, s, dk+dv+2)
+			m.Output(rows, fmt.Sprintf("st_rec_%d_rows", i))
+		}
 	}
 	// Qwen4MoeTextRMSNormGated over each head: norm(o) * w * act(z), o scaled as Qwen3.5's
 	o = m.Op("mul", map[string]any{"x": m.swap12(o), "y": m.B.ScalarF16(1.0 / oNormIn)}, 1, s, hv, dv)

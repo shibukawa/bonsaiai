@@ -24,6 +24,9 @@ var Arch = &llm.Arch{
 	Format:        "lut8",
 	LastRow:       true,
 	LoadConfig:    llm.LoadModel(ParseConfig),
+	Params: []llm.Param{
+		{Name: "state-rows", Default: "0", Usage: "1: a program of several tokens a step with a KV cache also outputs st_rec_N_rows (each row's k, v, beta and decay of the Gated DeltaNet layer N) and its windows with the step's rows, so that the host keeps a beginning of a step's tokens without running them again (drafts checked, Config.ReplayState)"},
+	},
 }
 
 func init() { llm.Register(Arch) }

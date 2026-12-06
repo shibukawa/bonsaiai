@@ -390,8 +390,17 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 	}
 	if _, routed := model.(llm.Routed); routed && s.Draft > 1 {
 		// a call's experts run row by row (llm.Routed): checking 7 drafts costs 8 rows of them,
-		// for the few a model accepts (LFM2-8B-A1B: 13 of 95, 2.3 tokens/s against 15)
-		s.Draft = 1
+		// for the few a model accepts (LFM2-8B-A1B: 13 of 95, 2.3 tokens/s against 15). A model
+		// whose experts the host runs may check a few, as its recipe's routed_draft says
+		// (apple.convert: Qwen4-35B-A3B's 2, whose state the host replays, llm.StateReplayer):
+		// a call without a draft runs its experts on its row alone (chain's stepRows)
+		d := 1
+		if _, host := model.(llm.HostRouted); host {
+			if v, err := strconv.Atoi(RecipeValue(s.Name, s.Repo, backend, "routed_draft")); err == nil && v > 1 {
+				d = v
+			}
+		}
+		s.Draft = min(s.Draft, d)
 	}
 	// the tokenizer as its binary file (PrepareTokenizer: from the sources, or made here from
 	// the checkpoint's), the files beside it as they are (Qwen3.6's chat template)
