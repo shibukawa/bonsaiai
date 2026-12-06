@@ -342,8 +342,9 @@ models:
     # the experts and of the n-gram table is not counted, as Qwen3.6's experts are not
     # AMD (tools/amd/iron_qwen4.py, docs/design/llm-qwen.md): Qwen3.6's export with the gated
     # residual (its projections in q8, about 0.4 GB more) and the n-gram rows the host writes
-    # before each call from its table (mapped, not pinned). Its experts in 3 bits on 16 GB (40 places
-    # a layer of q3k, 13.3 GB in experts.bin) and 24 GB (192 places), q4 from 48 GB
+    # before each call from its table (mapped, not pinned). Its experts in 2 bits on 16 GB (48 places
+    # a layer of 2 and 3 bit tables, 10.9 GB in experts.bin), 3 bits on 24 GB (192 places of q3k),
+    # q4 from 48 GB
     # (model-recipes.yaml). Its memory an estimate too: the 48 GB one's (Qwen3.6's and those
     # weights: 6.6 GB besides the experts) with the places' share of the experts' tables, and the
     # MTP layer's experts all held with the versions checking drafts (about 0.4 GB)

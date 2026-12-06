@@ -569,11 +569,12 @@ the MXFP4 table), through `ironlm`.
     a step, 181 ms a step (5.5 tokens/s). The recipes: 16 GB the 2 bits in 48 places, 24 GB q3k in
     192, 48 GB q4 (with the check of drafts and MTP).
 - **16 GB in 3 bits, the places' guesses** (2026-12-06):
-  - The 16 GB recipe q3k in 40 places (about the memory of 2 bits in 48, the places' tables 1.9 GiB):
-    rounded with the statistics 7.570 / 4.051 (the 2 bits 8.141 / 4.301), 179 ms a step (the 2 bits
-    175), under a 12 GB cap with experts.bin out of the page cache 191 ms (181). With the check of
-    drafts and MTP: Go code 5.8 → 6.9 tokens/s, prose 5.7 → 5.8; the check PASS (decode 165 ms, a check
-    of 2 rows 251 ms). 24 GB q3k in 192 places with the check and MTP too (not measured).
+  - q3k in 40 places (about the memory of 2 bits in 48, the places' tables 1.9 GiB): rounded with the
+    statistics 7.570 / 4.051 (the 2 bits 8.141 / 4.301), 179 ms a step (the 2 bits 175), under a 12 GB
+    cap with experts.bin out of the page cache 191 ms (181). With the check of drafts and MTP: Go code
+    5.8 → 6.9 tokens/s, prose 5.7 → 5.8; the check PASS (decode 165 ms, a check of 2 rows 251 ms). The
+    16 GB recipe stays 2 bits in 48 places (the speed on a 16 GB machine first), now with the check of
+    drafts and MTP, as 24 GB's q3k in 192 places (neither measured with them).
   - The next layer's experts guessed (`internal/llm/iron/guess.go`, the export's `router-guess.bin`,
     the manifest's `experts_pool.guess`): after layer l's choices have their places, layer l+1's router
     runs on the CPU on layer l's normed input (in a goroutine, while the NPU runs layer l's experts)
