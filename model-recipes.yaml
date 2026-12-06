@@ -184,10 +184,18 @@ qualcomm:
   # the conversion's MIL and weights, the lowering to QNN's graphs (int8 linears on 16 bit
   # activations, gated MLPs on integers, DepthWiseConv2d), the calibration, the attention of one
   # chunk (paged.Single) and the compiler's optimization level (internal/backend/qnn/opt.go)
-  code: [internal/mlpackage, internal/llm/manifest.go, internal/llm/weights.go, internal/qnn/qnnlower, internal/llm/calib, internal/chat/qnncalib.go, internal/backend/qnn/opt.go]
+  code: [internal/mlpackage, internal/llm/manifest.go, internal/llm/weights.go, internal/qnn/qnnlower, internal/llm/calib, internal/chat/qnncalib.go, internal/backend/qnn/opt.go, internal/qnn/qnnprep]
   # 256 tokens of each text (English, Japanese and Go), the ranges times 2: KL 0.015 against the
   # CPU's fp32 on LFM3-1.7B (docs/design/quantization.md)
   calibration: {tokens: 256, margin: 2}
+  # the architectures of the HTP the packages are compiled for, offline by QAIRT's x86-64 compiler
+  # (bonsaiai-dev models package MODEL/qnn on any Windows; docs/design/qualcomm.md 10). QAIRT
+  # 2.41 writes the contexts' blob 3.3.3, which HNRD 2.41 (the Snapdragon X2's driver of
+  # 2026-12) reads, and older ones it is not known yet which. The VTCM is the HTP's 8 MB: left to
+  # the offline compiler's default, a token came 1.5 to 2 times slower (2026-12-05)
+  prebuild:
+    v73: {qairt: 2.41.0.251128, vtcm: 8}  # Snapdragon X (not run on one yet)
+    v81: {qairt: 2.41.0.251128, vtcm: 8}  # Snapdragon X2
 
 models:
   FLUX.2-klein-4B:
@@ -363,7 +371,8 @@ models:
       # docs/design/distribution.md, Qualcomm packages)
       # 2: int8 weights on 16 bit activations with the calibration's ranges, the attention of one
       # chunk (paged.Single), the HTP's optimization level 3 (PR #484)
-      version: 2
+      # 3: compiled offline by QAIRT 2.41 for v73 and v81 (qualcomm.prebuild), not on a Snapdragon (2026-12-06)
+      version: 3
       # the HTP's integer path (moved from the code, llm.GraphNPU's formats of architectures)
       convert: {format: int8}
     apple:
@@ -402,7 +411,8 @@ models:
       # architectures); no version: its packages are not shared yet (v0-HASH)
       convert: {format: int8}
       # 1: the first package for the HTP (qnn-v81, 2026-12-05), its encoders in it
-      version: 1
+      # 2: compiled offline by QAIRT 2.41 for v73 and v81 (qualcomm.prebuild), not on a Snapdragon (2026-12-06)
+      version: 2
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
       convert: {format: lut8, quant: kmeans-minmax}
@@ -436,7 +446,8 @@ models:
       # architectures); no version: its packages are not shared yet (v0-HASH)
       convert: {format: int8}
       # 1: the first package for the HTP (qnn-v81, 2026-12-05), its encoders in it
-      version: 1
+      # 2: compiled offline by QAIRT 2.41 for v73 and v81 (qualcomm.prebuild), not on a Snapdragon (2026-12-06)
+      version: 2
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
       convert: {format: lut8, quant: kmeans-minmax}
@@ -482,7 +493,8 @@ models:
       # architectures); no version: its packages are not shared yet (v0-HASH)
       convert: {format: int8}
       # 1: the first package for the HTP (qnn-v81, 2026-12-05), its encoders in it
-      version: 1
+      # 2: compiled offline by QAIRT 2.41 for v73 and v81 (qualcomm.prebuild), not on a Snapdragon (2026-12-06)
+      version: 2
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
       convert: {format: lut8, quant: kmeans-minmax}
@@ -532,7 +544,8 @@ models:
       # 50 ms a step against 29 for 1 token (20.7 against 32.9 tokens/s)
       convert: {format: int8, draft: 1}
       # 1: the first package for the HTP (qnn-v81, 2026-12-05)
-      version: 1
+      # 2: compiled offline by QAIRT 2.41 for v73 and v81 (qualcomm.prebuild), not on a Snapdragon (2026-12-06)
+      version: 2
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
       convert: {format: lut6, quant: kmeans-minmax}
@@ -641,7 +654,8 @@ models:
       # not shared yet (v0-HASH)
       convert: {format: int8, draft: 8}
       # 1: the first package for the HTP (qnn-v81, 2026-12-05)
-      version: 1
+      # 2: compiled offline by QAIRT 2.41 for v73 and v81 (qualcomm.prebuild), not on a Snapdragon (2026-12-06)
+      version: 2
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
       convert: {format: lut4, quant: kmeans-minmax}
@@ -671,7 +685,8 @@ models:
       # (0xc00000aa). No version: its packages are not shared yet (v0-HASH)
       convert: {format: int8, draft: 1}
       # 1: the first package for the HTP (qnn-v81, 2026-12-05)
-      version: 1
+      # 2: compiled offline by QAIRT 2.41 for v73 and v81 (qualcomm.prebuild), not on a Snapdragon (2026-12-06)
+      version: 2
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
       convert: {format: lut8, quant: kmeans-minmax}
@@ -701,7 +716,8 @@ models:
       # No version: its packages are not shared yet (v0-HASH)
       convert: {format: int8, draft: 1}
       # 1: the first package for the HTP (qnn-v81, 2026-12-05)
-      version: 1
+      # 2: compiled offline by QAIRT 2.41 for v73 and v81 (qualcomm.prebuild), not on a Snapdragon (2026-12-06)
+      version: 2
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
       convert: {format: lut8, quant: kmeans-minmax}

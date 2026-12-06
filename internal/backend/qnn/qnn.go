@@ -12,8 +12,8 @@ type Provider struct{}
 func (Provider) Name() string { return "qnn" }
 
 // ContextExt ends the name of a compiled context of a program (a QNN context binary), which
-// NAME.qnn.json beside it describes (qnnlower.Meta): what Prebuild writes and Compile reads as it
-// is.
+// NAME.qnn.json beside it describes (qnnlower.Meta): what internal/qnn/qnnprep writes and Compile
+// reads as it is.
 const ContextExt = ".qnn"
 
 // MetaExt ends the name of the description beside a compiled context (NAME.qnn.json).

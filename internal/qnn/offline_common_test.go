@@ -6,6 +6,7 @@ import (
 	"math"
 	"math/rand/v2"
 	"os"
+	"path/filepath"
 	"strconv"
 	"testing"
 
@@ -103,6 +104,17 @@ func TestOfflineCompile(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("%d bytes written", len(bin))
+	if sysLib := filepath.Join(filepath.Dir(os.Getenv(LibEnv)), "QnnSystem.dll"); statOK(sysLib) {
+		sys, err := LoadSystem(sysLib)
+		if err != nil {
+			t.Fatal(err)
+		}
+		info, err := sys.BinaryInfo(bin)
+		if err != nil {
+			t.Fatalf("QnnSystem: %v", err)
+		}
+		t.Logf("QnnSystem %v: build %q, soc %q (model %d), context blob v%v", sys.Version, info.BuildID, info.SocVersion, info.SocModel, info.ContextBlobVersion)
+	}
 }
 
 func moduleLoaded(name string) bool {
@@ -116,4 +128,9 @@ func b2i(b bool) int {
 		return 1
 	}
 	return 0
+}
+
+func statOK(p string) bool {
+	_, err := os.Stat(p)
+	return err == nil
 }

@@ -14,6 +14,7 @@ import (
 	"github.com/shibukawa/bonsaiai/cmd/bonsaiai-dev/sourcescmd"
 	"github.com/shibukawa/bonsaiai/internal/cache"
 	"github.com/shibukawa/bonsaiai/internal/chat"
+	"github.com/shibukawa/bonsaiai/internal/recipe"
 	"github.com/shibukawa/bonsaiai/internal/speech"
 	shared "github.com/shibukawa/bonsaiai/internal/store"
 	"github.com/shibukawa/bonsaiai/internal/supertonic"
@@ -36,9 +37,16 @@ const (
 	groupAny = "any"
 )
 
-// qnnArchs are the architectures of the HTP the packages for Qualcomm's Hexagon NPU are made for
-// (bonsaiai-dev models package MODEL/qnn-ARCH on a machine of it): v81, a Snapdragon X2.
-var qnnArchs = []string{"v81"}
+// qnnArchs are the architectures of the HTP the packages for Qualcomm's Hexagon NPU are made for:
+// model-recipes.yaml's qualcomm.prebuild (v73, a Snapdragon X; v81, a Snapdragon X2), compiled
+// offline on one machine (bonsaiai-dev models package MODEL/qnn).
+func qnnArchs() []string {
+	f, err := recipe.Get()
+	if err != nil {
+		return nil
+	}
+	return f.QualcommArchs()
+}
 
 // qnnGroup reports whether a group is the packages for an HTP (qnn-ARCH): the target of their
 // entries, and of models.yaml's hub.
@@ -336,7 +344,7 @@ func rows(ctx context.Context, ls []shared.Source, only int, m chat.Model, loose
 	// version (models.NAME.qualcomm.version)
 	var qnn []*row
 	if m.Targets[cache.QNNTarget] > 0 {
-		for _, a := range qnnArchs {
+		for _, a := range qnnArchs() {
 			r := &row{model: m, group: cache.QNNTarget + "-" + a, why: slices.Clone(common)}
 			qnn = append(qnn, r)
 			out = append(out, r)
@@ -365,7 +373,7 @@ func rows(ctx context.Context, ls []shared.Source, only int, m chat.Model, loose
 			r.entries = append(r.entries, found{want: want, got: e, raw: raw, layer: held[r.group][dir], from: dir})
 		}
 		if len(r.entries) == 0 {
-			r.why = append(r.why, fmt.Sprintf("bonsaiai-dev models package %s/%s (on a machine of that HTP): its packages go in the sources as %s", m.Name, r.group, at))
+			r.why = append(r.why, fmt.Sprintf("bonsaiai-dev models package %s/%s (on Windows): its packages go in the sources as %s", m.Name, r.group, at))
 		}
 	}
 

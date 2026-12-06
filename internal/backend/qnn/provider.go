@@ -68,7 +68,7 @@ func loadRuntime() (*qnn.API, *qnn.Backend, error) {
 }
 
 // holdRuntime is loadRuntime's backend held as a device holds it until release is called: it is
-// not freed under a caller that uses it outside a device (ValidateContext, Prebuild).
+// not freed under a caller that uses it outside a device (ValidateContext).
 func holdRuntime() (b *qnn.Backend, release func(), err error) {
 	_, b, err = loadRuntime()
 	if err != nil {
@@ -262,7 +262,7 @@ func (d *device) Close() error {
 
 // Compile builds a Core ML program (.mlpackage) as a QNN graph, or reads its compiled context
 // from the compile cache. A prebuilt context (NAME.qnn with its description NAME.qnn.json beside
-// it: internal/chat's qnn-ARCH packages, Prebuild) is read as it is.
+// it: internal/chat's qnn-ARCH packages, internal/qnn/qnnprep) is read as it is.
 func (d *device) Compile(ctx context.Context, src types.GraphSource) (backend.Graph, error) {
 	if src.Format == types.GraphFormatNative && strings.HasSuffix(src.Path, ContextExt) && src.Function == "" {
 		m, err := loadContext(d.b, src.Path)
@@ -342,52 +342,44 @@ func (d *device) build(path string) ([]byte, qnnlower.Meta, error) {
 // cached reads a compiled context and its description from the cache; a binary the driver
 // does not take (another HNRD) is compiled again.
 func (d *device) cached(dir, key string) (*qnnlower.Model, bool) {
-	f, _, meta, ok := d.cachedContext(dir, key)
-	if !ok {
-		return nil, false
-	}
-	defer f.Close()
-	m, err := qnnlower.LoadBinary(d.b, f.Bytes(), meta)
-	if err != nil {
-		return nil, false
-	}
-	return m, true
-}
-
-// cachedContext finds key's compiled context in the cache at dir, mapped (the caller closes
-// it), with its description as stored and read; false when either is missing, the description
-// is of an image model's rules of another version or the driver does not take the binary.
-func (d *device) cachedContext(dir, key string) (*mapped.File, []byte, qnnlower.Meta, bool) {
-	var meta qnnlower.Meta
 	bp, ok := cache.Lookup(dir, key, ContextExt)
 	if !ok {
-		return nil, nil, meta, false
+		return nil, false
 	}
 	mp, ok := cache.Lookup(dir, key, MetaExt)
 	if !ok {
-		return nil, nil, meta, false
-	}
-	raw, err := os.ReadFile(mp)
-	if err != nil || json.Unmarshal(raw, &meta) != nil {
-		return nil, nil, meta, false
-	}
-	if meta.ImageRules != 0 && meta.ImageRules != qnnlower.ImageRulesVersion {
-		return nil, nil, meta, false // built with an image model's rules of another version
+		return nil, false
 	}
 	// mapped, not read into Go's heap: QnnContext_createFromBinary takes its own copy (gpt-oss-20b's
 	// 78 contexts of 4.5 GB read left 2.2 GB of the process's memory to the collector)
 	f, err := mapped.View(bp)
 	if err != nil {
-		return nil, nil, meta, false
+		return nil, false
+	}
+	defer f.Close()
+	bin := f.Bytes()
+	raw, err := os.ReadFile(mp)
+	if err != nil {
+		return nil, false
+	}
+	var meta qnnlower.Meta
+	if json.Unmarshal(raw, &meta) != nil {
+		return nil, false
+	}
+	if meta.ImageRules != 0 && meta.ImageRules != qnnlower.ImageRulesVersion {
+		return nil, false // built with an image model's rules of another version
 	}
 	if _, ok := cache.Lookup(dir, key, validSuffix); !ok {
-		if d.b.ValidateBinary(f.Bytes()) != nil {
-			f.Close()
-			return nil, nil, meta, false
+		if d.b.ValidateBinary(bin) != nil {
+			return nil, false
 		}
 		markValid(dir, key)
 	}
-	return f, raw, meta, true
+	m, err := qnnlower.LoadBinary(d.b, bin, meta)
+	if err != nil {
+		return nil, false
+	}
+	return m, true
 }
 
 // validSuffix marks a context of the compile cache the driver takes (QnnContext_validateBinary),
