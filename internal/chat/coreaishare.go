@@ -396,15 +396,7 @@ func modelRecipe(ctx context.Context, path string) (Model, map[string]string) {
 	}
 	base, _, _ := strings.Cut(m.Repo, "@")
 	r := map[string]string{"source": base}
-	if m.File != "" {
-		r["file"] = m.File
-	}
-	for f, d := range m.SHA256 {
-		r["sha256:"+f] = strings.ToLower(d)
-	}
-	for role, repo := range m.With {
-		r["with:"+role] = repo
-	}
+	addModelFiles(r, m)
 	if len(m.SHA256) == 0 {
 		commit := commitOf(ctx, m)
 		if commit == "" {

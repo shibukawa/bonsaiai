@@ -24,6 +24,7 @@ import (
 	_ "github.com/shibukawa/bonsaiai/internal/llm/archs"
 	"github.com/shibukawa/bonsaiai/internal/llm/calib"
 	"github.com/shibukawa/bonsaiai/internal/llm/chain"
+	"github.com/shibukawa/bonsaiai/internal/llm/check"
 	"github.com/shibukawa/bonsaiai/internal/llm/decode"
 	"github.com/shibukawa/bonsaiai/internal/qnn"
 	"github.com/shibukawa/bonsaiai/internal/tokenizer"
@@ -144,21 +145,6 @@ func TestQNNKL(t *testing.T) {
 	} else {
 		ref, refName, paths = run(paths[0]), filepath.Base(paths[0]), paths[1:]
 	}
-	logSoftmax := func(l []float32) []float64 {
-		m := math.Inf(-1)
-		for _, v := range l {
-			m = math.Max(m, float64(v))
-		}
-		var s float64
-		for _, v := range l {
-			s += math.Exp(float64(v) - m)
-		}
-		out := make([]float64, len(l))
-		for i, v := range l {
-			out[i] = float64(v) - m - math.Log(s)
-		}
-		return out
-	}
 	argmax := func(l []float32) int {
 		best := 0
 		for i, v := range l {
@@ -174,12 +160,7 @@ func TestQNNKL(t *testing.T) {
 			var kl float64
 			agree := 0
 			for j := range ref[i] {
-				p, q := logSoftmax(ref[i][j]), logSoftmax(other[i][j])
-				for k := range p {
-					if p[k] > -30 {
-						kl += math.Exp(p[k]) * (p[k] - q[k])
-					}
-				}
+				kl += check.KL(ref[i][j], other[i][j])
 				if argmax(ref[i][j]) == argmax(other[i][j]) {
 					agree++
 				}

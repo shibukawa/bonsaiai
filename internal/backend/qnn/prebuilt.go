@@ -9,7 +9,6 @@ import (
 	"os"
 
 	"github.com/shibukawa/bonsaiai/internal/backend"
-	"github.com/shibukawa/bonsaiai/internal/cache"
 	"github.com/shibukawa/bonsaiai/internal/mapped"
 	"github.com/shibukawa/bonsaiai/internal/qnn"
 	"github.com/shibukawa/bonsaiai/internal/qnn/qnnlower"
@@ -88,15 +87,9 @@ func Prebuild(ctx context.Context, cacheDir, pkg, out string) error {
 		if key, err = d.cacheKey(pkg); err != nil {
 			return err
 		}
-		bp, ok1 := cache.Lookup(cacheDir, key, ContextExt)
-		mp, ok2 := cache.Lookup(cacheDir, key, MetaExt)
-		if ok1 && ok2 {
-			if bin, err = os.ReadFile(bp); err == nil {
-				raw, err = os.ReadFile(mp)
-			}
-			if err != nil || b.ValidateBinary(bin) != nil {
-				bin, raw = nil, nil
-			}
+		if f, r, _, ok := d.cachedContext(cacheDir, key); ok {
+			defer f.Close()
+			bin, raw = f.Bytes(), r
 		}
 	}
 	if bin == nil {

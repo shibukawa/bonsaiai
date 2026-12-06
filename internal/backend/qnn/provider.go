@@ -342,44 +342,52 @@ func (d *device) build(path string) ([]byte, qnnlower.Meta, error) {
 // cached reads a compiled context and its description from the cache; a binary the driver
 // does not take (another HNRD) is compiled again.
 func (d *device) cached(dir, key string) (*qnnlower.Model, bool) {
-	bp, ok := cache.Lookup(dir, key, ".qnn")
+	f, _, meta, ok := d.cachedContext(dir, key)
 	if !ok {
 		return nil, false
 	}
-	mp, ok := cache.Lookup(dir, key, ".qnn.json")
-	if !ok {
+	defer f.Close()
+	m, err := qnnlower.LoadBinary(d.b, f.Bytes(), meta)
+	if err != nil {
 		return nil, false
+	}
+	return m, true
+}
+
+// cachedContext finds key's compiled context in the cache at dir, mapped (the caller closes
+// it), with its description as stored and read; false when either is missing, the description
+// is of an image model's rules of another version or the driver does not take the binary.
+func (d *device) cachedContext(dir, key string) (*mapped.File, []byte, qnnlower.Meta, bool) {
+	var meta qnnlower.Meta
+	bp, ok := cache.Lookup(dir, key, ContextExt)
+	if !ok {
+		return nil, nil, meta, false
+	}
+	mp, ok := cache.Lookup(dir, key, MetaExt)
+	if !ok {
+		return nil, nil, meta, false
+	}
+	raw, err := os.ReadFile(mp)
+	if err != nil || json.Unmarshal(raw, &meta) != nil {
+		return nil, nil, meta, false
+	}
+	if meta.ImageRules != 0 && meta.ImageRules != qnnlower.ImageRulesVersion {
+		return nil, nil, meta, false // built with an image model's rules of another version
 	}
 	// mapped, not read into Go's heap: QnnContext_createFromBinary takes its own copy (gpt-oss-20b's
 	// 78 contexts of 4.5 GB read left 2.2 GB of the process's memory to the collector)
 	f, err := mapped.View(bp)
 	if err != nil {
-		return nil, false
-	}
-	defer f.Close()
-	bin := f.Bytes()
-	raw, err := os.ReadFile(mp)
-	if err != nil {
-		return nil, false
-	}
-	var meta qnnlower.Meta
-	if json.Unmarshal(raw, &meta) != nil {
-		return nil, false
-	}
-	if meta.ImageRules != 0 && meta.ImageRules != qnnlower.ImageRulesVersion {
-		return nil, false // built with an image model's rules of another version
+		return nil, nil, meta, false
 	}
 	if _, ok := cache.Lookup(dir, key, validSuffix); !ok {
-		if d.b.ValidateBinary(bin) != nil {
-			return nil, false
+		if d.b.ValidateBinary(f.Bytes()) != nil {
+			f.Close()
+			return nil, nil, meta, false
 		}
 		markValid(dir, key)
 	}
-	m, err := qnnlower.LoadBinary(d.b, bin, meta)
-	if err != nil {
-		return nil, false
-	}
-	return m, true
+	return f, raw, meta, true
 }
 
 // validSuffix marks a context of the compile cache the driver takes (QnnContext_validateBinary),
@@ -400,10 +408,10 @@ func (d *device) store(dir, key, source string, bin []byte, meta qnnlower.Meta) 
 	if err != nil {
 		return
 	}
-	if _, err := cache.Store(dir, key, ".qnn.json", func(tmp string) error { return os.WriteFile(tmp, raw, 0o644) }); err != nil {
+	if _, err := cache.Store(dir, key, MetaExt, func(tmp string) error { return os.WriteFile(tmp, raw, 0o644) }); err != nil {
 		return
 	}
-	if _, err := cache.Store(dir, key, ".qnn", func(tmp string) error { return os.WriteFile(tmp, bin, 0o644) }); err != nil {
+	if _, err := cache.Store(dir, key, ContextExt, func(tmp string) error { return os.WriteFile(tmp, bin, 0o644) }); err != nil {
 		return
 	}
 	markValid(dir, key) // this driver compiled it

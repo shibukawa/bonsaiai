@@ -93,7 +93,7 @@ HNRD gives no time by operation, so these are the times of graphs cut after N op
 
 ### A mixture of experts: the chosen expert's weights (2026-12-03)
 
-The host picks a token's experts (llm.Routed), so the HTP must read weights it learns of at run time. With the stock HTP of HNRD 2.41 (no DSP code of our own) none of the ways reads them at the speed of weights held in a graph. LFM2-8B-A1B's shape: an expert is a SwiGLU of 2048 × 1792 (11 MB in int8), 4 of 32 a token; one row (a generated token), optimization 3, RPC polling (`internal/qnn` `TestDynamicExperts`, `TestSwitchedExperts`).
+The host picks a token's experts (llm.Routed), so the HTP must read weights it learns of at run time. With the stock HTP of HNRD 2.41 (no DSP code of our own) none of the ways reads them at the speed of weights held in a graph. LFM2-8B-A1B's shape: an expert is a SwiGLU of 2048 × 1792 (11 MB in int8), 4 of 32 a token; one row (a generated token), optimization 3, RPC polling (`internal/qnn` `TestDynamicExperts`, `TestSwitchedExperts`, removed from the tests with the conclusion below; they are in d1fbf562).
 
 | A layer's 4 experts (44 MB of int8) | 1 row | 16 rows | Note |
 |---|---|---|---|
@@ -116,7 +116,7 @@ One expert picked from E held in the graph: the candidates' outputs chosen by `E
 | `ENABLE_PREDICATION` (19) | 0.82 ms | 2.01 ms |
 | Neither, or `ENABLE_SWITCHED_OPS` (23) alone | `MEM_ALLOC` at finalize | |
 
-A prompt's rows (2026-12-03, `TestDynamicExperts` QV_HIK, QV_ROWS): every expert held in the graph, static int8.
+A prompt's rows (2026-12-03, `TestDynamicExperts` QV_HIK, QV_ROWS, d1fbf562): every expert held in the graph, static int8.
 
 | A layer's experts for a prompt's call | HTP | CPU (MXFP4, I8MM) |
 |---|---|---|

@@ -38,7 +38,7 @@ func MXFP4Names(layer int, bias bool) MXFP4 {
 // It is the form of the experts of a model whose parts run on an NPU that cannot be given their
 // weights at run time fast enough: on a Snapdragon X2 Plus's HTP, LFM2-8B-A1B's 4 experts of a
 // layer took 2.45 ms a token given as inputs (int8 weights, 16 bit activations; fp16 5.2 ms),
-// against 0.37 ms on the CPU in MXFP4 (internal/qnn TestDynamicExperts, docs/design/moe.md).
+// against 0.37 ms on the CPU in MXFP4 (docs/design/qualcomm.md, docs/design/moe.md).
 func WriteMXFP4File(path string, sh Shape, layers []int, names func(layer int) Names, get func(name string) ([]float32, error)) (map[int]MXFP4, error) {
 	H, I, E := sh.Hidden, sh.Inter, sh.Experts
 	if H%mxfp4.Block != 0 || I%mxfp4.Block != 0 {

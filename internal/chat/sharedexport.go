@@ -389,6 +389,17 @@ func sourceKey(m Model) map[string]string {
 	}
 	base, _, _ := strings.Cut(m.Repo, "@")
 	r := map[string]string{"source": base}
+	addModelFiles(r, m)
+	// and how it is made: the recipe's args (the formats), which change the export as the files do
+	r["args"] = strings.Join(rf.AMDKeyArgs(m.Recipe, AMDGeneration), " ")
+	return r
+}
+
+// addModelFiles adds to r what model m's files are as models.yaml names them, beside its
+// repository (source, which each key writes as it does): the file it reads, the SHA-256 it pins
+// and the repositories it reads with it. The keys of the shared layers and of Qualcomm's packages
+// stand on these names (TestAddModelFiles): a change of one makes every entry another.
+func addModelFiles(r map[string]string, m Model) {
 	if m.File != "" {
 		r["file"] = m.File
 	}
@@ -398,9 +409,6 @@ func sourceKey(m Model) map[string]string {
 	for role, repo := range m.With {
 		r["with:"+role] = repo
 	}
-	// and how it is made: the recipe's args (the formats), which change the export as the files do
-	r["args"] = strings.Join(rf.AMDKeyArgs(m.Recipe, AMDGeneration), " ")
-	return r
 }
 
 func hostName() string { h, _ := os.Hostname(); return h }
@@ -433,15 +441,7 @@ func ExportRecipe(ctx context.Context, m Model, tool string, args []string) map[
 	r := map[string]string{"model": m.Name, "target": cache.AMDTarget, "source": base, "commit": commit,
 		"tool": tool, "args": strings.Join(args, " "), "tools": hash}
 	addFormat(r)
-	if m.File != "" {
-		r["file"] = m.File
-	}
-	for f, d := range m.SHA256 {
-		r["sha256:"+f] = strings.ToLower(d)
-	}
-	for role, repo := range m.With {
-		r["with:"+role] = repo
-	}
+	addModelFiles(r, m)
 	return r
 }
 

@@ -29,7 +29,7 @@ import (
 // must leave as it is (internal/llm/backends.go). On a Snapdragon X2 Plus the HTP took LFM2-8B-A1B's
 // 4 experts of a layer as inputs in 2.45 ms a token (int8 weights, 16 bit activations; fp16 5.2
 // ms; held in the graph, 0.92 ms for the 4 but every expert a graph), the CPU in MXFP4 0.37 ms
-// (internal/qnn TestDynamicExperts, docs/design/moe.md).
+// (docs/design/qualcomm.md, docs/design/moe.md).
 func ConvertRoutedGraph(a *Arch, model Model, w Weights, out, expertsPath, targetName string, opts Options, log io.Writer) (string, error) {
 	rm, ok := model.(Routed)
 	if !ok {
