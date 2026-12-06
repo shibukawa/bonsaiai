@@ -34,19 +34,19 @@ type Model struct {
 	banks    map[string]*bonsaiai.Buffer
 	decode   *version
 	prompt   *version
-	placed   *version  // a prompt chunk with the towers' soft tokens at their placeholders
-	verify   *version  // the check of drafts (verify.go), or nil
-	mtp      *version  // the multi-token prediction layer's drafts (mtp.go), or nil
+	placed   *version // a prompt chunk with the towers' soft tokens at their placeholders
+	verify   *version // the check of drafts (verify.go), or nil
+	mtp      *version // the multi-token prediction layer's drafts (mtp.go), or nil
 	// vkept: the last check's rows kept, whose recurrent states are in the spare slots
 	// (verifySlots), not yet in their checkpoint slots; vkept.n 0: none
-	vkept struct{ start, n int }
-	vision   *version  // the vision tower, or nil
-	audio    *version  // the audio tower, or nil
-	kv       []kvCache // caches, found once
-	joins    []kvJoin  // the layers whose decode step keeps keys and values in one array (rows.go)
-	stepped  [2]int    // the positions [from, to) decode steps wrote into those arrays alone
-	rings    bool      // some of those arrays are rings of the last positions (a sliding layer's window)
-	ringAt   int       // the rings hold the positions before it
+	vkept   struct{ start, n int }
+	vision  *version  // the vision tower, or nil
+	audio   *version  // the audio tower, or nil
+	kv      []kvCache // caches, found once
+	joins   []kvJoin  // the layers whose decode step keeps keys and values in one array (rows.go)
+	stepped [2]int    // the positions [from, to) decode steps wrote into those arrays alone
+	rings   bool      // some of those arrays are rings of the last positions (a sliding layer's window)
+	ringAt  int       // the rings hold the positions before it
 	// xclbins are the programs of the versions packaged as an xclbin per step, by file.
 	xclbins map[string]*bonsaiai.Program
 	dir     string            // the export's directory
