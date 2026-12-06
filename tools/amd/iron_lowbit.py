@@ -9,6 +9,7 @@ bits, ±1 .. ±7 of 3). 2.31 and 3.31 bits a value where q4nx takes 5.
 """
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
@@ -36,7 +37,24 @@ def _err(x, w, s, bits: int):
     return ((d * d) * w).sum(-1)
 
 
+CHUNK = 128  # rows quantized at a time: each pass's temporaries in the cache, the chunks over threads
+
+
 def quantize(w, bits: int, imp=None, d_dtype=np.float16):
+    """quantize_rows over chunks of CHUNK rows, in threads (numpy lets go of the GIL; whole
+    experts at once are bound by memory bandwidth: 4.0 -> 1.5 s for 16 of 1024 x 2048)."""
+    w = np.asarray(w, np.float32)
+    N = w.shape[0]
+    if N <= CHUNK:
+        return quantize_rows(w, bits, imp, d_dtype)
+    from concurrent.futures import ThreadPoolExecutor
+
+    with ThreadPoolExecutor(min(16, os.cpu_count() or 1)) as ex:
+        parts = list(ex.map(lambda r: quantize_rows(w[r : r + CHUNK], bits, imp, d_dtype), range(0, N, CHUNK)))
+    return tuple(np.concatenate([p[j] for p in parts]) for j in range(3))
+
+
+def quantize_rows(w, bits: int, imp=None, d_dtype=np.float16):
     """K-quant codes of w (N, K), K a multiple of 256: (q (N, K) uint8, d (N, K / 256) d_dtype, k
     (N, K / 16) uint8). imp (K,) weighs each column's squared error (None: alike); d_dtype the
     scale's type (fp16 as llama.cpp's, bfloat16 as the NPU's blocks)."""
