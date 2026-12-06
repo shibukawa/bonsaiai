@@ -53,10 +53,13 @@ func prepareKlein(e airole.PrepareEnv, edit bool) (f airole.Files, err error) {
 		return f, fmt.Errorf("ai/imagegen: %s runs on the NPU alone (not on the CPU)", m.Name)
 	}
 	vendor := "apple"
-	if e.NPU.AMD() {
+	switch {
+	case e.NPU.AMD():
 		vendor = "amd"
-	} else if e.NPU.Format != llm.BackendCoreAI {
-		return f, fmt.Errorf("ai/imagegen: %s runs on AMD's NPU and Apple's Neural Engine; not yet on %s", m.Name, e.NPU.Format)
+	case e.NPU.Format == llm.BackendQNN:
+		return prepareKleinQNN(e)
+	case e.NPU.Format != llm.BackendCoreAI:
+		return f, fmt.Errorf("ai/imagegen: %s runs on AMD's NPU, Apple's Neural Engine and Qualcomm's Hexagon NPU; not yet on %s", m.Name, e.NPU.Format)
 	}
 	as, err := flux2klein.NPUAspects(m, vendor, flux2klein.NPUGeneration(vendor))
 	if err != nil {
@@ -113,6 +116,9 @@ func partsKlein(e airole.PrepareEnv, edit bool) ([]airole.Part, error) {
 	if e.NPU.AMD() {
 		return partsKleinAMD(e)
 	}
+	if e.NPU.Format == llm.BackendQNN {
+		return partsKleinQNN(e)
+	}
 	if e.NPU.Format != llm.BackendCoreAI {
 		return nil, nil
 	}
@@ -151,6 +157,10 @@ type klein struct {
 	// p draws pictures of at; another size closes it and opens that size's
 	p  *flux2klein.Pipeline
 	at image.Point
+	// qnn is an export for Qualcomm's Hexagon NPU, whose programs compile as they first load:
+	// Warm draws text to image at the first size (the DiT's rows of every size), the edits' rows
+	// and the other sizes' VAE compile at their first picture
+	qnn bool
 }
 
 func loadKlein(ctx context.Context, g *generator, f airole.Files, e airole.LoadEnv) (family, error) {
@@ -159,8 +169,11 @@ func loadKlein(ctx context.Context, g *generator, f airole.Files, e airole.LoadE
 	g.amd = !flux2klein.IsProgramExport(k.dir)
 	var as []aspect.Aspect
 	vendor := "apple"
+	qnn := false
 	if g.amd {
 		vendor = "amd"
+	} else if man, err := flux2klein.ReadProgramManifest(k.dir); err == nil && man.Backend == llm.BackendQNN {
+		vendor, qnn = "qualcomm", true
 	}
 	if as, err = flux2klein.NPUAspects(g.model, vendor, flux2klein.NPUGeneration(vendor)); err != nil {
 		return nil, err
@@ -209,8 +222,14 @@ func loadKlein(ctx context.Context, g *generator, f airole.Files, e airole.LoadE
 				g.editRefs[pt] = append(g.editRefs[pt], slices.Sorted(slices.Values(st.Refs)))
 			}
 		}
-		g.edits, g.warmAll = len(g.editSizes) > 0, true
-		if g.dev, _, err = llm.OpenDevice(ctx, llm.BackendCoreAI, e.Cache, placement(e)); err != nil {
+		g.edits, g.warmAll = len(g.editSizes) > 0, !qnn
+		if qnn {
+			k.qnn = true
+			qnnEdits(g.editRefs)
+			if g.dev, err = openQNN(ctx, e); err != nil {
+				return nil, err
+			}
+		} else if g.dev, _, err = llm.OpenDevice(ctx, llm.BackendCoreAI, e.Cache, placement(e)); err != nil {
 			return nil, err
 		}
 	}
@@ -245,7 +264,12 @@ func (k *klein) open(ctx context.Context, size image.Point) (*flux2klein.Pipelin
 	return p, nil
 }
 
-func (k *klein) warm(ctx context.Context, r *run) error { return k.draw(ctx, r) }
+func (k *klein) warm(ctx context.Context, r *run) error {
+	if k.qnn {
+		r.o.References = nil
+	}
+	return k.draw(ctx, r)
+}
 
 func (k *klein) draw(ctx context.Context, r *run) error {
 	o, c := r.o, r.checks()
@@ -292,7 +316,9 @@ func (k *klein) draw(ctx context.Context, r *run) error {
 	}
 	if len(divs) > 0 && !p.HasReferences(divs) {
 		how := "tools/amd/iron_flux2klein.py --refs compiled their rows"
-		if flux2klein.IsProgramExport(k.dir) {
+		if man, err := flux2klein.ReadProgramManifest(k.dir); err == nil && man.Backend == llm.BackendQNN {
+			how = "their patches fit the DiT's rows (model-recipes.yaml qualcomm.convert dit_rows)"
+		} else if flux2klein.IsProgramExport(k.dir) {
 			how = "models.yaml npu.apple edits name them (at their sizes)"
 		}
 		return fmt.Errorf("ai/imagegen: the export %s does not run these references (%s) at %d x %d; it runs %s, and the others once %s",

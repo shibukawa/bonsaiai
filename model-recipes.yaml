@@ -226,8 +226,8 @@ models:
       # programs as version 3's, so its prebuilt programs are the same)
       finish: [{tokenizer: [text/tokenizer.json]}]
       # parts.go names the export for the parts a prepare plans, not converted: left out
-      # (2026-12-01)
-      code: [internal/imagegen/flux2klein, "!internal/imagegen/flux2klein/parts.go", "!internal/imagegen/flux2klein/amd.go", internal/imagegen/flux2klein/mil, internal/imagegen/fluxvae, internal/imagegen/milpart, internal/imagegen/hostmath, internal/imagegen/milweights]
+      # (2026-12-01); qnn.go and the VAE's stages as one program (ranges.go), Qualcomm's (2026-12-06)
+      code: [internal/imagegen/flux2klein, "!internal/imagegen/flux2klein/parts.go", "!internal/imagegen/flux2klein/amd.go", "!internal/imagegen/flux2klein/qnn.go", internal/imagegen/flux2klein/mil, "!internal/imagegen/flux2klein/mil/ranges.go", internal/imagegen/fluxvae, "!internal/imagegen/fluxvae/ranges.go", internal/imagegen/milpart, internal/imagegen/hostmath, internal/imagegen/milweights]
       # lut8 both (moved from flux2klein's defaults, 2026-12-03): Qwen3-VL-8B's attention sink
       # came out NaN at int8 on the Neural Engine (qwenimage's), and Chroma's (FLUX.1's) DiT put
       # infinities in its later blocks at per-row int8 (docs/design/image-apple.md); the settings
@@ -263,6 +263,30 @@ models:
           do: device
           why: "tasks read past the kernel they load (llirtasks -check, docs/known-issues.md 16): the mid block's attention softmax exp reads 8 coefficient sets of a kernel sized for the residual blocks' SiLU exp (1 set), at 1024 x 1024 and 512 x 512"
           checked: 2026-11-27
+    # Qualcomm's Hexagon NPU (converted on the machine, flux2klein.ConvertQNN): Core ML packages
+    # that qnnlower lowers as they load
+    qualcomm:
+      convert:
+        text_format: int8
+        dit_format: int8
+        # a program: 9 of Qwen3's layers (a tap each: 0.9 GB at int8), 2 double blocks (0.5 GB),
+        # 4 single blocks (0.5 GB)
+        text_group: 9
+        double_group: 2
+        single_group: 4
+        qchunk: 512
+        # the DiT over fixed image rows, the rows past the patches masked out (the Hexagon NPU's
+        # graphs cannot share a weight): 4096 for every size of about a megapixel and 512 x 512, 8192
+        # for every edit that fits (one reference of the picture's size or four of half its sides at
+        # a megapixel, four of its size at 512 x 512)
+        dit_rows: [4096, 8192]
+        # the VAE's 10 decoder stages as 2 programs, its 7 encoder stages as 1 (a program costs a
+        # load of about a second)
+        vae_split: [5]
+        # the VAE's programs at the HTP compiler's optimization 1 (the others at the device's 3): at 3
+        # the decoder's first five stages at 1024 x 1024 took 22 minutes to compile, the last five more
+        # than 40, and every size has its own (2026-12-06)
+        vae_opt: 1
   MOSS-SoundEffect-v2.0:
     qualcomm:
       # the DiT's linears in int8 (weights alone; fp16 activations), as Intel's
@@ -946,7 +970,7 @@ models:
       prebuilt: false
       # the tokenizer as its binary file (tokenizer.tok), which the runtime maps
       finish: [{tokenizer: [text/tokenizer.json]}]
-      code: [internal/imagegen/flux3klein, "!internal/imagegen/flux3klein/amd.go", internal/imagegen/flux3klein/mil, internal/imagegen/flux2klein/mil, internal/imagegen/fluxvae, internal/imagegen/milpart, internal/imagegen/hostmath, internal/imagegen/milweights]
+      code: [internal/imagegen/flux3klein, "!internal/imagegen/flux3klein/amd.go", internal/imagegen/flux3klein/mil, internal/imagegen/flux2klein/mil, "!internal/imagegen/flux2klein/mil/ranges.go", internal/imagegen/fluxvae, "!internal/imagegen/fluxvae/ranges.go", internal/imagegen/milpart, internal/imagegen/hostmath, internal/imagegen/milweights]
       # lut8: Qwen3-VL's attention sinks came out NaN at int8 on the Neural Engine, and per-row
       # int8 overflows on large outputs; a program: 4 of Qwen3-VL's layers (0.4 GB at 8 bits), 5
       # single blocks (0.6 GB)

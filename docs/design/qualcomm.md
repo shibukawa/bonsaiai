@@ -430,3 +430,45 @@ A call of the network (the host's resize and decoding apart), a Snapdragon X2 Pl
 - `PreciseActivations`' SiLU as h (1 + tanh(h)), h = x / 2, four operations for five (RTMDet-m 60 → 54 ms). h + h tanh(h), the same in exact arithmetic, gave rtmdet-m 50 % off on the HTP (a fusion), tiny right
 - Not taken: the convolutions' NCHW tensors kept in NHWC between them (the elementwise operations on the NHWC forms, each NCHW form made when read: RTMDet-m's Transposes 260 → 60): the HTP compiled in 6 s for 35 and ran slower, RTMDet-m 55 → 76 ms, the recognizer 38 → 54 ms; the HTP's compiler already folds those Transposes. Still behind Apple: the CNNs (RTMDet, PP-OCR) at 2–8 times; EfficientSAM's decoder on the CPU (0.26 s; on the HTP as Intel's program holds it), MoGe-2's heads at 400² and 800² (0.8 s)
 - `ImageRulesVersion` 3: the image models' contexts compiled before are built again (Anima's too, once)
+
+## 14. FLUX.2 klein 4B (2026-12-06)
+
+As Anima, converted on the machine at its first run (`flux2klein.ConvertQNN`, model-recipes.yaml `qualcomm.convert`): Core ML packages lowered as they load, the text encoder and the DiT int8 (A16W8 without ranges), the text encoder 9 layers a program (3), the DiT 2 double blocks and 4 single blocks a program (8), the VAE fp16. What differs from Core AI is in `internal/imagegen/flux2klein/qnn.go`, `mil/ranges.go` and `fluxvae/ranges.go`, which the Core AI versions do not hash (the shared files only took hooks that leave Core AI's export as it was: the DiT's Core AI programs written with the old and the new code were the same bytes but for `metadata.json`'s date).
+
+### Every aspect ratio, every edit (`dit_rows`)
+
+The HTP's graphs cannot share a weight (section 2): Core AI's functions a size and edit would hold the DiT's 3.7 GB (int8) again for each. As Anima's, the DiT's image rows are fixed (`mil.Dit` `Fixed`): the patches and the references' patches, zeros past them, their keys masked out (input `mask`; the attention with the heads together, 512 queries at a time: `QChunkAttention`). The last group gives all the fixed rows and the host takes the picture's. A loader wraps the programs (`rowsProgram`): it gives the first group the patches and the RoPE tables with zeros past the rows, and passes the residual streams between groups over the fixed rows as they are.
+
+| set | draws | weights |
+|---|---|---|
+| 4096 rows | the eight sizes of `npu.qualcomm.sizes` (3995 to 4096 patches; 512² too) | 3.68 GB |
+| 8192 rows | every edit the rows hold (`QNNEdits`): at a megapixel one reference of the picture's size or up to four of half, at 512² up to four (none of half where a side's patches are odd, 880 x 1168) | 3.69 GB |
+
+- The export is 13.0 GB: text 2.73 GB, the DiT's two sets 7.37 GB, the VAE's decoder 8 sizes x 2 programs 0.80 GB, its encoder (a reference size each) 0.89 GB
+- The 8192 set alone would be 9.3 GB with a step about twice as long; the user kept the two (2026-12-06)
+- On the CPU interpreter the programs over fixed rows are 3e-4 off diffusers' (as those without the padding: `TestDitFixedRows`)
+
+### Speed (Snapdragon X2 Plus, compiled)
+
+| | time |
+|---|---|
+| a picture at 1024 x 1024 (a daemon just started) | 45 s: text 17 s, 4 steps 27 s (4.9 s a step), VAE 17 s |
+| two together | 37 s a picture |
+| 512 x 512 | 4.9 s a step (on the 4096 set) |
+| an edit from one reference (1024 x 1024) | 12.8 s a step |
+| first run | converting 3 min, the text's compile about 10 min, the 4096 DiT about 35 min, the 8192 about 2.5 h (a single blocks' group 20 to 24 min), each size's VAE 1 to 20 min |
+
+- Loading was the cost: a context takes a second or more to make, and 41 of the first 66 s were loads. Now (`heldLoader`) the DiT's groups and the VAE's first program start loading in the background as the prompt's first program loads, and are held between pictures; for an edit, the set of its rows by the references encoded before. The DiT and the VAE's second program do not fit the HTP together (`QnnContext_createFromBinary` MEM_ALLOC): opening a stage of the VAE closes the DiT (in the background), which the next prompt loads again
+- The VAE at optimization 1 (`vae_opt`, the program's metadata `com.github.shibukawa.bonsaiai.qnn.opt`, `qnnlower.MetaOptimization`): at 3 the first five stages at 1024² took 22 min and the last five had not compiled after 40; at 1, 3 and 6.5 min, running 2.7 s against 2.2
+- "Failed to prepare graph … Error 6020" and "Failed to map buffer" appear while compiling; read back, the contexts run (section 2)
+
+### Core ML packages the same bytes (2026-12-06)
+
+The compile cache is keyed by the package's digest, and `Manifest.json`'s identifiers were random: the same program converted again missed the cache (3 hours of compiling again for FLUX.2 klein). The identifiers are now made from `model.mlmodel`'s bytes and its maps (the metadata) written in order (`mlpackage`'s `write`): every model's packages are the same bytes for the same program from their next build on (`TestPackageSameBytes`). Packages and caches of before still work
+
+### Not yet
+
+- Edits other than one reference at 1024² (half-size references, other sizes) not drawn
+- 512² on a set of 1024 rows: a quarter of the 4.9 s step, for another 3.7 GB of DiT
+- 45 s against AMD's 29 s at 1024²; the text encoder's three programs are loaded again each prompt (whether its 3.6 GB fits beside the DiT is not checked)
+- `qnn-ARCH` packages

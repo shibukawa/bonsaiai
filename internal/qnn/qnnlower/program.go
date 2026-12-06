@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -45,7 +46,7 @@ func OpenPackage(b *qnn.Backend, path string, extra ...string) (*Model, error) {
 	if err != nil {
 		return nil, err
 	}
-	g, err := ctx.NewGraph("main", graphConfigs()...)
+	g, err := ctx.NewGraph("main", graphConfigs(optimizationOf(m))...)
 	if err != nil {
 		ctx.Close()
 		return nil, err
@@ -281,12 +282,26 @@ var Optimization int
 // a default of its own unless told.
 var VTCMMB int
 
-func graphConfigs() []qnn.HTPGraphConfig {
+// MetaOptimization is the metadata of a program that names its own optimization level, in place
+// of Optimization: an image model's VAE, whose convolutions over a megapixel took 22 minutes to
+// compile at 3 (FLUX.2 klein's first five stages at 1024 x 1024 on a Snapdragon X2 Plus), compiles
+// at 1 (flux2klein.ConvertQNN). Its compile cache key takes it (RulesKey).
+const MetaOptimization = "com.github.shibukawa.bonsaiai.qnn.opt"
+
+// optimizationOf is the optimization level of m's graph: its MetaOptimization, else Optimization.
+func optimizationOf(m *mlspec.Model) int {
+	if v, err := strconv.Atoi(m.GetDescription().GetMetadata().GetUserDefined()[MetaOptimization]); err == nil && v > 0 {
+		return v
+	}
+	return Optimization
+}
+
+func graphConfigs(opt int) []qnn.HTPGraphConfig {
 	cfgs := []qnn.HTPGraphConfig{fp16Graph()}
-	if Optimization != 0 {
+	if opt != 0 {
 		// QnnHtpGraph_OptimizationOption_t: the type, then its value as a float
 		c := qnn.HTPGraphConfig{Option: qnn.HTPGraphOptimization}
-		c.U[0] = 3 | uint64(math.Float32bits(float32(Optimization)))<<32
+		c.U[0] = 3 | uint64(math.Float32bits(float32(opt)))<<32
 		cfgs = append(cfgs, c)
 	}
 	if VTCMMB != 0 {
@@ -358,6 +373,9 @@ func RulesKey(path string) string {
 	}
 	if r := rulesOf(m); r.precise {
 		key += "+preciseact"
+	}
+	if v := m.GetDescription().GetMetadata().GetUserDefined()[MetaOptimization]; v != "" {
+		key += "+opt" + v
 	}
 	if tiles5(m) {
 		// its Tile of five axes lowered on four (the lowerer's tile4): the contexts compiled

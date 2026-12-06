@@ -178,8 +178,10 @@ type progEngine struct {
 	ringRefs string
 	// edit, when set, is the export's edits at the pictures' size (ProgramManifest.Edits)
 	edit *EditSize
-	// loader, when set, loads the programs in place of runner.Open (tests)
-	loader runner.OpenFunc
+	// loader, when set, loads the programs in place of runner.Open (tests, loaders); release,
+	// when set, closes what it holds when the engine is closed
+	loader  runner.OpenFunc
+	release func() error
 }
 
 func openPrograms(dev *bonsaiai.Device, dir string, w, h int, log io.Writer, logf func(string, ...any)) (*progEngine, error) {
@@ -194,6 +196,11 @@ func openPrograms(dev *bonsaiai.Device, dir string, w, h int, log io.Writer, log
 		return nil, fmt.Errorf("%s is of layout %d, this bonsaiai reads %d: convert it again", dir, m.Version, ExportVersion)
 	}
 	e := &progEngine{m: m, dir: dir, dev: dev, log: log, logf: logf, ahead: runner.Ahead(dev)}
+	if f := loaders[m.Backend]; f != nil {
+		if e.loader, e.release, err = f(e); err != nil {
+			return nil, err
+		}
+	}
 	if s, ok := m.EditAt(m.Dit.Width, m.Dit.Height); ok {
 		// the steps of the DeviceExport by their path there
 		dd, err := filepath.Abs(filepath.Join(filepath.Dir(dir), m.Device))
@@ -389,6 +396,10 @@ func (e *progEngine) step(divs []int) (doubles, singles []Group, err error) {
 	return st.Doubles, st.Singles, nil
 }
 
+// loaders make the loader of an export of another NPU's program format (its file: qnn.go), which
+// the Core AI versions do not hash.
+var loaders = map[string]func(e *progEngine) (runner.OpenFunc, func() error, error){}
+
 // errNoEdit is the error of references at a size the export holds no edits of.
 var errNoEdit = errors.New("the export holds no edits at this size (ProgramManifest.Edits)")
 
@@ -443,6 +454,15 @@ func (e *progEngine) closeDiT() error {
 	}
 	err := e.ring.Close()
 	e.ring = nil
+	return err
+}
+
+// close closes the DiT's ring and what the loader holds (release).
+func (e *progEngine) close() error {
+	err := e.closeDiT()
+	if e.release != nil {
+		err = errors.Join(err, e.release())
+	}
 	return err
 }
 

@@ -38,7 +38,7 @@ func LowerOps(b *qnn.Backend, path string) (map[string]int, bool, error) {
 		return nil, false, err
 	}
 	defer ctx.Close()
-	g, err := ctx.NewGraph("main", graphConfigs()...)
+	g, err := ctx.NewGraph("main", graphConfigs(Optimization)...)
 	if err != nil {
 		return nil, false, err
 	}

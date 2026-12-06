@@ -319,7 +319,7 @@ func (p *Pipeline) Close() error {
 		p.embed.Close()
 	}
 	if p.prog != nil {
-		return p.prog.closeDiT()
+		return p.prog.close()
 	}
 	return nil
 }
