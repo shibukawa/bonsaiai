@@ -384,3 +384,45 @@ Against the other NPUs' figures (docs/design/audio-models.md), a Snapdragon X2 P
 - MOSS's DiT: the attention's scale in the queries' norm weight (`sfx.scaledQueries`; the multiply of 12 × 1500 × 1500 scores was 31 of the self-attention's 39 ms), the feed-forward's GELU exact (`sfx.exactGELU`; the HTP's `Gelu` fuses into the linear, the tanh form's six operations were 22 of 51 ms), the norms' guard `max(x, −x)` unscaled as `abs` (`findAbsScaled`), the DiT in int8 (`qualcomm.convert` `dit_format`: a block 0.52 % off fp16's, about the Neural Engine's lut8). `TestDiTScaledQueries` checks the block against Core ML's on the CPU (0.000136; it caught a first try whose scale cancelled out, 0.238)
 - Not taken: 16 bit integer activations (A16W8) for MOSS's DiT (370 against 342 ms: the linears are compute bound over 1500 rows), weight-only int8 for Whisper's decoder (22 against 12 ms a step: the HTP unpacks the weights), 1536 rows in place of 1500 (the feed-forward 51 → 40 ms with the tanh GELU, no gain with `Gelu`). fp16 linears top out at about 3.2–3.5 TFLOPS (`TestFFNRows`). Whisper's decoder on the integer path would need its linears' ranges measured over real speech (its cross attention reads an encoded clip), which a machine does not have when it prepares the model
 - The clips of section 9 and of this section's first table were spoken by Windows' default voice, Microsoft Haruka (Japanese): Whisper detected their language as Japanese and LFM3-Audio heard "room twelve" as "11". With Microsoft Zira (en-US) Whisper detects English and writes "room 12"
+
+## 13. FLUX.2 klein 4B (2026-12-06)
+
+As Anima, converted on the machine at its first run (`flux2klein.ConvertQNN`, model-recipes.yaml `qualcomm.convert`): Core ML packages lowered as they load, the text encoder and the DiT int8 (A16W8 without ranges), the text encoder 9 layers a program (3), the DiT 2 double blocks and 4 single blocks a program (8), the VAE fp16. What differs from Core AI is in `internal/imagegen/flux2klein/qnn.go`, `mil/ranges.go` and `fluxvae/ranges.go`, which the Core AI versions do not hash (the shared files only took hooks that leave Core AI's export as it was: the DiT's Core AI programs written with the old and the new code were the same bytes but for `metadata.json`'s date).
+
+### Every aspect ratio, every edit (`dit_rows`)
+
+The HTP's graphs cannot share a weight (section 2): Core AI's functions a size and edit would hold the DiT's 3.7 GB (int8) again for each. As Anima's, the DiT's image rows are fixed (`mil.Dit` `Fixed`): the patches and the references' patches, zeros past them, their keys masked out (input `mask`; the attention with the heads together, 512 queries at a time: `QChunkAttention`). The last group gives all the fixed rows and the host takes the picture's. A loader wraps the programs (`rowsProgram`): it gives the first group the patches and the RoPE tables with zeros past the rows, and passes the residual streams between groups over the fixed rows as they are.
+
+| set | draws | weights |
+|---|---|---|
+| 4096 rows | the eight sizes of `npu.qualcomm.sizes` (3995 to 4096 patches; 512² too) | 3.68 GB |
+| 8192 rows | every edit the rows hold (`QNNEdits`): at a megapixel one reference of the picture's size or up to four of half, at 512² up to four (none of half where a side's patches are odd, 880 x 1168) | 3.69 GB |
+
+- The export is 13.0 GB: text 2.73 GB, the DiT's two sets 7.37 GB, the VAE's decoder 8 sizes x 2 programs 0.80 GB, its encoder (a reference size each) 0.89 GB
+- The 8192 set alone would be 9.3 GB with a step about twice as long; the user kept the two (2026-12-06)
+- On the CPU interpreter the programs over fixed rows are 3e-4 off diffusers' (as those without the padding: `TestDitFixedRows`)
+
+### Speed (Snapdragon X2 Plus, compiled)
+
+| | time |
+|---|---|
+| a picture at 1024 x 1024 (a daemon just started) | 45 s: text 17 s, 4 steps 27 s (4.9 s a step), VAE 17 s |
+| two together | 37 s a picture |
+| 512 x 512 | 4.9 s a step (on the 4096 set) |
+| an edit from one reference (1024 x 1024) | 12.8 s a step |
+| first run | converting 3 min, the text's compile about 10 min, the 4096 DiT about 35 min, the 8192 about 2.5 h (a single blocks' group 20 to 24 min), each size's VAE 1 to 20 min |
+
+- Loading was the cost: a context takes a second or more to make, and 41 of the first 66 s were loads. Now (`heldLoader`) the DiT's groups and the VAE's first program start loading in the background as the prompt's first program loads, and are held between pictures; for an edit, the set of its rows by the references encoded before. The DiT and the VAE's second program do not fit the HTP together (`QnnContext_createFromBinary` MEM_ALLOC): opening a stage of the VAE closes the DiT (in the background), which the next prompt loads again
+- The VAE at optimization 1 (`vae_opt`, the program's metadata `com.github.shibukawa.bonsaiai.qnn.opt`, `qnnlower.MetaOptimization`): at 3 the first five stages at 1024² took 22 min and the last five had not compiled after 40; at 1, 3 and 6.5 min, running 2.7 s against 2.2
+- "Failed to prepare graph … Error 6020" and "Failed to map buffer" appear while compiling; read back, the contexts run (section 2)
+
+### Core ML packages the same bytes (2026-12-06)
+
+The compile cache is keyed by the package's digest, and `Manifest.json`'s identifiers were random: the same program converted again missed the cache (3 hours of compiling again for FLUX.2 klein). The identifiers are now made from `model.mlmodel`'s bytes and its maps (the metadata) written in order (`mlpackage`'s `write`): every model's packages are the same bytes for the same program from their next build on (`TestPackageSameBytes`). Packages and caches of before still work
+
+### Not yet
+
+- Edits other than one reference at 1024² (half-size references, other sizes) not drawn
+- 512² on a set of 1024 rows: a quarter of the 4.9 s step, for another 3.7 GB of DiT
+- 45 s against AMD's 29 s at 1024²; the text encoder's three programs are loaded again each prompt (whether its 3.6 GB fits beside the DiT is not checked)
+- `qnn-ARCH` packages

@@ -1,7 +1,7 @@
 package mlpackage
 
 import (
-	"crypto/rand"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -142,15 +142,21 @@ func featureDescriptions(fs []Feature) ([]*mlspec.FeatureDescription, error) {
 	return out, nil
 }
 
+// write writes the model file and the manifest. Both are the same bytes for the same program: the
+// model's maps (the metadata, the functions) marshaled in order, and the manifest's identifiers
+// made from the model's bytes (contentUUID). With random ones every conversion of the same
+// program was another package, whose digest missed the compile caches keyed by it (the Hexagon
+// NPU's contexts: FLUX.2 klein's 3 hours of compiling again after its export was converted again).
 func (p *Package) write(m *mlspec.Model) error {
-	raw, err := proto.Marshal(m)
+	raw, err := proto.MarshalOptions{Deterministic: true}.Marshal(m)
 	if err != nil {
 		return err
 	}
 	if err := os.WriteFile(filepath.Join(p.Dir, "Data", "com.apple.CoreML", "model.mlmodel"), raw, 0o644); err != nil {
 		return err
 	}
-	modelID, weightsID := uuid(), uuid()
+	sum := sha256.Sum256(raw)
+	modelID, weightsID := contentUUID(sum, "model"), contentUUID(sum, "weights")
 	manifest := map[string]any{
 		"fileFormatVersion": "1.0.0",
 		"itemInfoEntries": map[string]any{
@@ -163,10 +169,11 @@ func (p *Package) write(m *mlspec.Model) error {
 	return os.WriteFile(filepath.Join(p.Dir, "Manifest.json"), js, 0o644)
 }
 
-func uuid() string {
-	var b [16]byte
-	rand.Read(b[:])
-	b[6] = b[6]&0x0f | 0x40
+// contentUUID is an identifier of the item what of a package whose model's bytes hash to sum: a
+// UUID of RFC 9562's version 8 (custom) from sha256(sum, what).
+func contentUUID(sum [32]byte, what string) string {
+	b := sha256.Sum256(append(sum[:], what...))
+	b[6] = b[6]&0x0f | 0x80
 	b[8] = b[8]&0x3f | 0x80
 	return fmt.Sprintf("%X-%X-%X-%X-%X", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }
