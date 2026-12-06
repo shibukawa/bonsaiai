@@ -98,6 +98,7 @@ type hostIndexer struct {
 	keys                            []float32 // groups × d
 	done                            int       // the complete groups whose keys are made
 	row                             []float32 // a raw key, decoded
+	qs, scores, sel                 []float32 // Choose's, kept for the next query
 }
 
 func newHostIndexer(c *Config, w []float32) *hostIndexer {
@@ -159,37 +160,30 @@ func (x *hostIndexer) Choose(q []byte, count int, keep []bool) bool {
 	}
 	d, g := x.d, x.g
 	complete := min(count/g, x.done)
-	qs := make([]float32, x.heads*d)
-	vecops.F16ToF32(qs, q[:2*len(qs)])
-	scores := make([]float32, complete)
+	x.qs = grow(x.qs, x.heads*d)
+	vecops.F16ToF32(x.qs, q[:2*len(x.qs)])
+	x.scores = grow(x.scores, complete)
+	scores := x.scores
 	scale := float32(1 / math.Sqrt(float64(d)))
-	for k := range complete {
-		key := x.keys[k*d : (k+1)*d]
-		var sum float32
-		for h := range x.heads {
-			if v := dot(qs[h*d:(h+1)*d], key); v > 0 {
-				sum += v
+	if !scoreKernel(scores, x.keys, x.qs, x.heads, d, scale) {
+		for k := range complete {
+			key := x.keys[k*d : (k+1)*d]
+			var sum float32
+			for h := range x.heads {
+				if v := dot(x.qs[h*d:(h+1)*d], key); v > 0 {
+					sum += v
+				}
 			}
+			scores[k] = sum * scale
 		}
-		scores[k] = sum * scale
 	}
-	for i := range keep[:count] {
-		keep[i] = false
-	}
+	clear(keep[:count])
 	n := x.budget / g
 	thr := float32(math.Inf(-1))
 	if complete > n {
-		s := slices.Clone(scores)
-		slices.SortFunc(s, func(a, b float32) int {
-			switch {
-			case a > b:
-				return -1
-			case a < b:
-				return 1
-			}
-			return 0
-		})
-		thr = s[n-1] // the budget's last, and the groups tied with it (as the program)
+		// the budget's last, and the groups tied with it (as the program): the n-th largest
+		x.sel = append(x.sel[:0], scores...)
+		thr = nthLargest(x.sel, n-1)
 	}
 	for k, s := range scores {
 		if s >= thr {
@@ -202,6 +196,43 @@ func (x *hostIndexer) Choose(q []byte, count int, keep []bool) bool {
 		keep[j] = true // the unfinished group up to the query
 	}
 	return true
+}
+
+func grow(b []float32, n int) []float32 {
+	if cap(b) < n {
+		return make([]float32, n)
+	}
+	return b[:n]
+}
+
+// nthLargest is the k-th largest (from 0) of v, which it reorders: a quickselect.
+func nthLargest(v []float32, k int) float32 {
+	lo, hi := 0, len(v)-1
+	for lo < hi {
+		p := v[lo+(hi-lo)/2]
+		i, j := lo, hi
+		for i <= j {
+			for v[i] > p {
+				i++
+			}
+			for v[j] < p {
+				j--
+			}
+			if i <= j {
+				v[i], v[j] = v[j], v[i]
+				i, j = i+1, j-1
+			}
+		}
+		switch {
+		case k <= j:
+			hi = j
+		case k >= i:
+			lo = i
+		default:
+			return v[k]
+		}
+	}
+	return v[k]
 }
 
 func dot(a, b []float32) float32 {
