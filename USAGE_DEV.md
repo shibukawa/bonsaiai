@@ -27,7 +27,7 @@ On macOS, `go run ./cmd/bonsaiai-dev powerbench` measures the energy of one call
 - LFM3 (including judge models such as d1-2B), LFM3-VL's vision encoder, LFM3-Audio / LFM3-Omni's audio encoder and audio output
 - Gemma 4 (gemma-4-E2B-it)
 - Qwen3.5 (the text part of Qwen3.5-4B and others; checked on the CPU only), Qwen3 (Qwen3-0.6B and 1.7B; `bonsaiai-chat -m qwen3`)
-- Qwen3.5-MoE / Qwen3.6 (`qwen3_5_moe`: Qwen3.6-35B-A3B; Core AI only, the experts on the CPU in MXFP4 from a checkpoint `bonsaiai-dev mxfp4` writes; `bonsaiai-chat -m Qwen3.6-35B-A3B` writes it on the first run)
+- Qwen3.5-MoE / Qwen3.6 (`qwen3_5_moe`: Qwen3.6-35B-A3B; Core AI only, the experts on the CPU in MXFP4 from a checkpoint `bonsaiai-dev mxfp4` writes; no longer in the catalog: Qwen4-35B-A3B, `qwen4_moe`, replaced it)
 - BERT style encoders, PLaMo-Embedding-1B
 - PLaMo 3 (PLaMo 3 Translate 2B; checked on the CPU and OpenVINO's CPU only; `bonsaiai-chat -m plamo-3-translate-2b` translates)
 - Whisper (whisper-large-v3-turbo; the audio encoder is `-arch whisper-encoder`, the cross attention keys and values `-arch whisper-cross`)

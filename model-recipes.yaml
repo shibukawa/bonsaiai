@@ -618,7 +618,7 @@ models:
       convert: {format: int8, format_for: [mlp.router=fp16]}
   Qwen4-35B-A3B:
     apple:
-      # the weights' formats and the tables' fitting: Qwen3.6-35B-A3B's
+      # the weights' formats and the tables' fitting: those Qwen3.6-35B-A3B had (out of the catalog since 2026-12-06)
       convert: {format: lut8, quant: kmeans-minmax, format_for: ["lm_head=lut6r"]}
       version: 1
       code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", internal/chat/model.go, internal/llm/qwen4, "!internal/llm/qwen4/ngram.go", "!internal/llm/qwen4/ngramtable.go", "!internal/llm/qwen4/advise_unix.go", "!internal/llm/qwen4/advise_other.go", "!internal/llm/qwen4/derive.go", internal/mxfp4/encode.go, internal/llm/experts, "!internal/llm/experts/host.go", "!internal/llm/experts/prefill.go", "!internal/llm/experts/placement.go", "!internal/llm/experts/debug.go", "!internal/llm/experts/pack.go", "!internal/llm/experts/prefetch.go", "!internal/llm/experts/fetch.go", "!internal/llm/experts/runtimes.go", "!internal/llm/experts/usage.go", "!internal/llm/experts/wire_unix.go", "!internal/llm/experts/wire_other.go", "!internal/llm/experts/mxfp4file.go", "!internal/llm/experts/wire_windows.go"]
@@ -648,34 +648,6 @@ models:
       variants:
         24: [iron_qwen4:Qwen4Moe, "{in}", "{out}", --max-seq-len, "2048", --prefill-chunk, "256", --q4, --expert-places, "192", --mha-pipelines, "1", --experts-format, q3k, --experts-stats, experts-stats.safetensors, --verify, "2", --mtp]
         48: [iron_qwen4:Qwen4Moe, "{in}", "{out}", --max-seq-len, "2048", --prefill-chunk, "256", --q4, --mha-pipelines, "1", --verify, "2", --mtp]
-      extra: *lm-extra
-    intel:
-      convert: {format: int8}
-  Qwen3.6-35B-A3B:
-    apple:
-      # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
-      convert: {format: lut8, quant: kmeans-minmax, format_for: ["lm_head=lut6r"]}
-      # 2: the mass program and the activations' layout (the chat models' Core AI version 2, above)
-      # 3: the Gated DeltaNet's state after a chunk through diag(decay) in the programs of several
-      # chunks (q128), which the M3 finishes from h15g programs (docs/known-issues.md 12)
-      # 4: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
-      version: 6
-      # (version 6: the export records what it is made with and what it is for, build.json and its slot: docs/design/self-contained-exports.md)
-      # (version 5: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
-      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/qwen35, internal/mxfp4/encode.go, internal/llm/experts, "!internal/llm/experts/host.go", "!internal/llm/experts/prefill.go", "!internal/llm/experts/placement.go", "!internal/llm/experts/debug.go", "!internal/llm/experts/pack.go", "!internal/llm/experts/prefetch.go", "!internal/llm/experts/fetch.go", "!internal/llm/experts/runtimes.go", "!internal/llm/experts/usage.go", "!internal/llm/experts/wire_unix.go", "!internal/llm/experts/wire_other.go", "!internal/llm/experts/mxfp4file.go", "!internal/llm/experts/wire_windows.go", "!internal/llm/qwen35/replay.go"]
-    amd:
-      # 3: tokenizer_config.json removed (the binary tokenizer holds what bonsaiai reads of it)
-      version: 5
-      # (version 5: iron_export_lm.py names no model: the model is MODULE:NAME, its own defaults written in the args, 2026-12-02)
-      # (version 4: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
-      # the tokenizer as its binary file (tokenizer.tok), which the runtime maps
-      finish: [{tokenizer: [tokenizer.json]}, {remove: [tokenizer_config.json]}]
-      # 32 places a layer on 16 GB, 128 on 24 GB, every expert from 48 GB
-      script: iron_export_lm.py
-      args: [iron_qwen35:Qwen35Moe, "{in}", "{out}", --max-seq-len, "4096", --prefill-chunk, "256", --q4, --expert-places, "32", --mha-pipelines, "1"]
-      variants:
-        24: [iron_qwen35:Qwen35Moe, "{in}", "{out}", --max-seq-len, "4096", --prefill-chunk, "256", --q4, --expert-places, "128", --mha-pipelines, "1"]
-        48: [iron_qwen35:Qwen35Moe, "{in}", "{out}", --max-seq-len, "4096", --prefill-chunk, "256", --q4, --mha-pipelines, "1"]
       extra: *lm-extra
     intel:
       convert: {format: int8}

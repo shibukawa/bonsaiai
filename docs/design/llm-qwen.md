@@ -285,14 +285,14 @@ Japanese / English; Core ML CPU ~0.003). Fixes, now in `builder`:
 
 ## Qwen4-MoE (`internal/llm/qwen4`)
 
-Qwen4-35B-A3B (`qwen4_moe`) is being ported to replace Qwen3.6-35B-A3B. Done so far: the config,
+Qwen4-35B-A3B (`qwen4_moe`) replaces Qwen3.6-35B-A3B in models.yaml (2026-12-06: Qwen3.6's entries in
+models.yaml and model-recipes.yaml removed, its code kept). Done so far: the config,
 the n-gram embedding on the host, the Core AI programs (`qwen4moe`, registered) checked on the CPU
-interpreter, the derived checkpoint, the chat format, and models.yaml (`develop: true`, its memory an
+interpreter, the derived checkpoint, the chat format, and models.yaml (its memory an
 estimate), the AMD export (`iron_qwen4:Qwen4Moe`, "AMD" below). Not yet: a run on the Neural Engine, the n-gram table in the sources (a machine
 derives it), the indexer past 2051 tokens. The comparison with PyTorch on the real checkpoint
-(`bonsaiai-dev check`) is not done: the release is 114 GB. Qwen3.6 stays in models.yaml until Qwen4
-passes on both vendors. The token mixers are Qwen3.5's written again
-in `internal/llm/qwen4`, not shared: `internal/llm/qwen35` is in Qwen3.6's exports' code hash.
+(`bonsaiai-dev check`) is not done: the release is 114 GB. The token mixers are Qwen3.5's written again
+in `internal/llm/qwen4`, not shared: `internal/llm/qwen35` was in Qwen3.6's exports' code hash.
 
 ### Structure (`modeling_qwen4_moe.py`, transformers 5.26.0)
 
