@@ -342,11 +342,11 @@ func (d *device) build(path string) ([]byte, qnnlower.Meta, error) {
 // cached reads a compiled context and its description from the cache; a binary the driver
 // does not take (another HNRD) is compiled again.
 func (d *device) cached(dir, key string) (*qnnlower.Model, bool) {
-	bp, ok := cache.Lookup(dir, key, ".qnn")
+	bp, ok := cache.Lookup(dir, key, ContextExt)
 	if !ok {
 		return nil, false
 	}
-	mp, ok := cache.Lookup(dir, key, ".qnn.json")
+	mp, ok := cache.Lookup(dir, key, MetaExt)
 	if !ok {
 		return nil, false
 	}
@@ -400,10 +400,10 @@ func (d *device) store(dir, key, source string, bin []byte, meta qnnlower.Meta) 
 	if err != nil {
 		return
 	}
-	if _, err := cache.Store(dir, key, ".qnn.json", func(tmp string) error { return os.WriteFile(tmp, raw, 0o644) }); err != nil {
+	if _, err := cache.Store(dir, key, MetaExt, func(tmp string) error { return os.WriteFile(tmp, raw, 0o644) }); err != nil {
 		return
 	}
-	if _, err := cache.Store(dir, key, ".qnn", func(tmp string) error { return os.WriteFile(tmp, bin, 0o644) }); err != nil {
+	if _, err := cache.Store(dir, key, ContextExt, func(tmp string) error { return os.WriteFile(tmp, bin, 0o644) }); err != nil {
 		return
 	}
 	markValid(dir, key) // this driver compiled it

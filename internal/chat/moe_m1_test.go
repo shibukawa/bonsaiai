@@ -10,7 +10,25 @@ import (
 	"testing"
 
 	"github.com/shibukawa/bonsaiai/internal/catalog"
+	"github.com/shibukawa/bonsaiai/internal/llm"
+	"github.com/shibukawa/bonsaiai/internal/llm/gptoss"
 )
+
+// deviceMoE is a mixture of experts whose experts run in a program of the Neural Engine
+// (llm.Routed, not llm.HostRouted), as no architecture of the whitelist is now: gpt-oss with its
+// host's experts hidden. Registered once, for TestPrepareMoEOnM1.
+type deviceMoE struct{ llm.Routed }
+
+func init() {
+	llm.Register(&llm.Arch{Name: "test-device-moe", Title: "a test's MoE", ModelTypes: []string{"test_device_moe"},
+		LoadConfig: func(raw []byte) (llm.Model, error) {
+			c, err := gptoss.ParseConfig([]byte(strings.Replace(string(raw), "test_device_moe", "gpt_oss", 1)))
+			if err != nil {
+				return nil, err
+			}
+			return deviceMoE{c}, nil
+		}})
+}
 
 // A mixture of experts (llm.Routed) is refused on an M1 before anything past config.json
 // downloads: its experts' program needs gather_nd, which an M1's Neural Engine does not take.
@@ -18,11 +36,11 @@ func TestPrepareMoEOnM1(t *testing.T) {
 	cacheHere(t)
 	defer func(f func() string) { catalog.ChipName = f }(catalog.ChipName)
 	catalog.ChipName = func() string { return "M1" }
-	config := `{"model_type": "lfm2_moe", "hidden_size": 64, "intermediate_size": 128,
-		"moe_intermediate_size": 32, "num_hidden_layers": 2, "num_dense_layers": 1,
-		"num_experts": 4, "num_experts_per_tok": 2, "num_attention_heads": 4,
-		"num_key_value_heads": 2, "vocab_size": 256, "norm_eps": 1e-5, "conv_L_cache": 3,
-		"layer_types": ["conv", "full_attention"], "max_position_embeddings": 256}`
+	config := `{"model_type": "test_device_moe", "head_dim": 16,
+		"hidden_size": 64, "intermediate_size": 32, "num_hidden_layers": 2, "num_attention_heads": 4,
+		"num_key_value_heads": 2, "num_local_experts": 4, "num_experts_per_tok": 2, "vocab_size": 256,
+		"layer_types": ["sliding_attention", "full_attention"], "sliding_window": 16, "rms_norm_eps": 1e-5,
+		"rope_theta": 150000, "max_position_embeddings": 256}`
 	var asked []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		asked = append(asked, r.URL.Path)

@@ -574,9 +574,9 @@ def main(argv=None) -> int:
         c = Flux3Config(width=s[0], height=s[1])
         export_dit(a.root, a.out, c, a.check, None if i == 0 else Flux3Config(width=sizes[0][0], height=sizes[0][1]), size_dir(*s))
     iron_shared.VAE_TILE_N[0] = True
-    import iron_chroma_parts
+    import iron_flux_vae
 
-    iron_chroma_parts.HOST_NORM[0] = True
+    iron_flux_vae.HOST_NORM[0] = True
     if "vae" in a.parts:
         for i, (w, h) in enumerate(sizes):
             k2.export_vae(a.root, a.out, w, h, a.check and i == 0, None, a.stages, name="vae" if i == 0 else f"{size_dir(w, h)}/vae")

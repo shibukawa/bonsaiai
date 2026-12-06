@@ -255,7 +255,7 @@ models:
   - 規則は書き出しの名前に入る (`…-int8-int8-f028d13a7-g4-q512-…`: 規則を並べた順の SHA-256 の頭 8 桁)。規則のない書き出しの名前は前と同じ
   - ほかの `convert` の値と同じく、変えたら版を上げる (`go test ./internal/recipe` が止める)。`memory`、`bytes`、`disk` (models.yaml) も測り直す
   - レシピに書く前に試すには `bonsaiai-image convert DIR -m OUT --format-for dit.blocks.0.=fp16,...` で書き出しを作り、`bonsaiai-image generate -m OUT` で描く
-- **Ming-Image** (2026-12-03 にコードから移した): `text_format` (Ling の射影)、`experts_format` / `experts_group` / `experts_quant` (Neural Engine で動かすときの専門家)、`dit_format`、`vae_format`、`group` (DiT のプログラムあたりのブロック)、`qchunk` (VAE の注意の一度のクエリ)。読むのは `ming.FromRecipe` (`ming.Prepare` が呼ぶ)。コードの既定はレシピを読まない `tools/coreai/mingimage` のためだけに残した
+- **Ming-Image** (2026-12-03 にコードから移した): `text_format` (Ling の射影)、`experts_format` / `experts_group` / `experts_quant` (Neural Engine で動かすときの専門家)、`dit_format`、`vae_format`、`group` (DiT のプログラムあたりのブロック)、`qchunk` (VAE の注意の一度のクエリ)。読むのは `ming.FromRecipe` (`ming.Prepare` が呼ぶ)。コードの既定はレシピを読まない `tools/coreai/archive/mingimage` のためだけに残した
 - 移したとき (d1、MOSS、Ming-Image) は、`tools/coreai/same-exports.sh` で前と後の書き出しがバイトまで同じことを見て、Core AI の版は上げずに `-update` だけした。Ming-Image は `image/transformer/diffusion_pytorch_model.safetensors` (ホストが読む重み) だけが違ったが、テンソルの名前、形、値は同じで、ファイルの中の並びだけが違う (`hostWeights` が読むシャードの順がマップの順で、前から毎回変わる)。MOSS の AMD はレシピの指紋が変わるので版を 5 に上げ、取得元の v4 を中身はそのまま v5 に置き直した
 - 視覚と音声の `format` は書き出しの名前にも入る (`rtmdet-…-r1-fp16-640`)。動かすときも名前を作るのでレシピを読む (組み込みのレシピ)。書き出しの場所からモデルを引くので、動かしながら作る大きさ (DA3、MoGe、YuNet、PP-OCR) も同じ値になる
 - 2026-12-03 にコードから移した残り (Hugging Face に上げる前の点検で見つかったもの)。どれも値は前のコードと同じで、Core AI の版は上げずに `-update` だけした (Mac の `tools/coreai/same-exports.sh` でバイトまで同じことをまだ確かめていない)。AMD のレシピ (args) は変えていないので AMD の版と取得元の書き出しはそのまま

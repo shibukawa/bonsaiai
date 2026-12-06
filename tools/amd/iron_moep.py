@@ -125,7 +125,7 @@ def group_operators(experts: int = 256, cap: int = CAP):
 
     from iron.common import Built, Operator
     from iron_q4 import BLOCK_BYTES as B, CB, K_TILE, dequantize
-    from iron_moeprobe import silu
+    from iron_moe_ops import silu
 
     MT = CB // 2
     cols = 8
@@ -446,7 +446,7 @@ def _check(args) -> int:
     """A graph of MoEGroupGateUp then MoEGroupDown on random tables and a random routing."""
     import iron
     from iron_graph import bind_device, export_graph, write_check
-    from iron_moeprobe import rand_q4
+    from iron_moe_ops import rand_q4
     from iron_q4 import BLOCK_BYTES
 
     bind_device("npu2", 8)

@@ -29,6 +29,7 @@ import torch
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "amd"))
+sys.path.insert(0, str(HERE.parent / "amd" / "gptq"))
 from ref_qwen2 import Checkpoint  # noqa: E402
 from q4_gptq import key  # noqa: E402
 

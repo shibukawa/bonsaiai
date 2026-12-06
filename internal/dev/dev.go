@@ -61,7 +61,7 @@ var Keys = map[string]string{
 	"store.kvq":         "4, 5 or 6: the prompt store keeps its rows in that many bits a value (not exact; 0, the default, as they are)",
 	"iron.drafts":       "0 runs IRON's chat models without drafts",
 	"iron.lookup.cost":  "R: what a check of the prompt lookup's drafts costs on IRON, in decode steps (1.8): a check is made when the tokens it is expected to bring are more",
-	"iron.lookup.trace": "PATH: writes IRON's choice of checking the prompt lookup's drafts, a line a call (tools/amd/draft_analyze.py)",
+	"iron.lookup.trace": "PATH: writes IRON's choice of checking the prompt lookup's drafts, a line a call (tools/amd/probes/draft_analyze.py)",
 	"iron.sync":         "waits for each IRON command",
 	"iron.barrier":      "1 or 0: a step barrier in IRON's runs over the manifest's choice (for measuring)",
 	"iron.timing":       "times IRON's commands",

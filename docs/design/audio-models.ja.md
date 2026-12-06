@@ -274,7 +274,7 @@ AMD (`iron_lfm3speech.py`、書き出し `lfm3-audio-2b-tts.amd-npu2`):
 - Whisper の符号器の `qchunk` 500: 速くならない。`LayerNormMax`: 変わらない (fp16 のあふれではない)
 - MOSS の文の符号器の素の int8 (NE で inf)、lut4 (127 %)、kmeans-minmax の lut8 (19 %)。DiT の lut6 (12.5 %)
 - Magenta の one-hot の表引きを NE で: 機械の NE 全体が止まった
-- Magenta の言語モデルを AMD の NPU に (`iron_magenta_lm.py`): 1 フレームに temporal 34 ms と depth 58 ms で CPU と同じ速さ、しかも復号器と NPU を取り合う。書き出しは測るために残す
+- Magenta の言語モデルを AMD の NPU に (`iron_magenta_lm.py`): 1 フレームに temporal 34 ms と depth 58 ms で CPU と同じ速さ、しかも復号器と NPU を取り合う。書き出しは 2026-12-05 に消した (最後にあるのは `54b6ab59`)
 - Magenta の出力の層を FLUX の VAE の `GridGEMM` で: IRON で落ちた ("aiex.npu.rtp_write must be a Value")。原因は調べていない
 - AMD で Snake を後ろの GEMM に融合: IRON の GEMM に後処理の口がなく、7 タップの im2col の前では 7 倍の計算。カーネルを速くした
 - AMD の MOSS の DAC の GEMM を MEDIUM に (上)

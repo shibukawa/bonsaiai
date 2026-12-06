@@ -159,3 +159,13 @@ const tinyQwen3 = `{"architectures": ["Qwen3ForCausalLM"], "model_type": "qwen3"
 func decodeProgram(m *qnnlower.Model) decode.Program {
 	return decode.Program{In: m.In(), Out: m.Out(), InShape: m.Program.InShape, OutShape: m.Program.OutShape, Run: m.Run}
 }
+
+func argmax(v []float32) int32 {
+	best := 0
+	for i := range v {
+		if v[i] > v[best] {
+			best = i
+		}
+	}
+	return int32(best)
+}

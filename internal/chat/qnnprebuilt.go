@@ -141,15 +141,7 @@ func qnnPlace(ctx context.Context, s Setup, arch string) (place, string, bool) {
 	// ask the sources' locks or Hugging Face, and the package is to run without either. A change
 	// of the files a package was made from raises the version (models.NAME.qualcomm.version)
 	r := map[string]string{"source": m.Repo}
-	if m.File != "" {
-		r["file"] = m.File
-	}
-	for f, d := range m.SHA256 {
-		r["sha256:"+f] = strings.ToLower(d)
-	}
-	for role, repo := range m.With {
-		r["with:"+role] = repo
-	}
+	addModelFiles(r, m)
 	tiers := make([]string, len(s.Tiers))
 	for i, t := range s.Tiers {
 		tiers[i] = fmt.Sprint(t)

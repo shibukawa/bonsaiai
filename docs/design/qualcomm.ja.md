@@ -93,7 +93,7 @@ Snapdragon の NPU で動かすために調べて分かったことの入口。�
 
 ### 混合専門家: 選んだ専門家の重み (2026-12-03)
 
-トークンの専門家はホストが選ぶ (llm.Routed) ので、HTP は実行時に知る重みを読むことになる。HNRD 2.41 の標準の HTP (自前の DSP コードなし) では、どの方法もグラフに持った重みの速さで読めなかった。LFM2-8B-A1B の形: 専門家は 2048 × 1792 の SwiGLU (int8 で 11 MB)、1 トークン 32 個から 4 個。1 行 (生成の 1 トークン)、最適化の段階 3、RPC ポーリング (`internal/qnn` の `TestDynamicExperts`、`TestSwitchedExperts`)。
+トークンの専門家はホストが選ぶ (llm.Routed) ので、HTP は実行時に知る重みを読むことになる。HNRD 2.41 の標準の HTP (自前の DSP コードなし) では、どの方法もグラフに持った重みの速さで読めなかった。LFM2-8B-A1B の形: 専門家は 2048 × 1792 の SwiGLU (int8 で 11 MB)、1 トークン 32 個から 4 個。1 行 (生成の 1 トークン)、最適化の段階 3、RPC ポーリング (`internal/qnn` の `TestDynamicExperts`、`TestSwitchedExperts`。下の結論が出たのでテストからは外した。d1fbf562 にある)。
 
 | 1 層の 4 専門家 (int8 で 44 MB) | 1 行 | 16 行 | 備考 |
 |---|---|---|---|
@@ -116,7 +116,7 @@ Snapdragon の NPU で動かすために調べて分かったことの入口。�
 | `ENABLE_PREDICATION` (19) | 0.82 ms | 2.01 ms |
 | どちらもなし、または `ENABLE_SWITCHED_OPS` (23) だけ | finalize で `MEM_ALLOC` | |
 
-プロンプトの行 (2026-12-03、`TestDynamicExperts` の QV_HIK、QV_ROWS): 全専門家をグラフに静的に持つ、int8。
+プロンプトの行 (2026-12-03、`TestDynamicExperts` の QV_HIK、QV_ROWS、d1fbf562): 全専門家をグラフに静的に持つ、int8。
 
 | プロンプトの 1 回の 1 層の専門家 | HTP | CPU (MXFP4、I8MM) |
 |---|---|---|

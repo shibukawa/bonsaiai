@@ -12,7 +12,7 @@ a 16 GB Mac runs it (the routed experts are read as chosen).
 
 ids writes the prompts' token ids in Ming's chat template (processing_bailingmm2.py: the system
 prompt, the prompt as the HUMAN's turn, the ASSISTANT's role), the text rows the image model
-reads. ref writes p<k>-hidden<i>.f32 as tools/coreai/minghidden and tools/amd/minghidden do;
+reads. ref writes p<k>-hidden<i>.f32 as tools/coreai/archive/minghidden and tools/amd/dev/minghidden do;
 with --mxfp4 the routed experts are those of the checkpoint minghidden derive wrote, dequantized
 exactly (the error of the rest alone). compare prints, by prompt, each hidden state's relative
 error and Ming's directvlm condition's (proj_directvlm of hidden states 5, 12 and 20 side by side,
