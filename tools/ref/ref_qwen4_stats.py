@@ -5,8 +5,15 @@ by layer and expert the sum of the squares of each column of the gate and up pro
 rounds the 2- and 3-bit experts with In / N or Act / N as their columns' weights.
 
     PY=~/IRON/ironenv/bin/python
-    $PY tools/ref/ref_qwen4_stats.py CHECKPOINT NGRAM OUT.npz FILE... [--chunk 512] [--tokens 4096]
+    $PY tools/ref/ref_qwen4_stats.py CHECKPOINT NGRAM OUT FILE... [--chunk 512] [--tokens 4096]
+
+OUT .safetensors is internal/llm/experts' Stats file (by layer l: l.in, l.act, l.n in F64; the Mac's
+experts-stats/OWNER/NAME/stats.safetensors, which bonsaiai puts into an AMD export's checkpoint as
+experts-stats.safetensors), else an npz (In, Act, N).
 """
+
+import json
+import struct
 
 import argparse
 import sys
@@ -54,6 +61,28 @@ class Collect(Qwen4MTP):
         return out + sh * (1 / (1 + np.exp(-(f @ self.g(p + "shared_expert_gate.weight").T))))
 
 
+def save_stats(path, In, Act, N, tokens: int) -> None:
+    """internal/llm/experts.Stats.Save's file: by layer l, l.in (E, H), l.act (E, I), l.n (E), F64."""
+    if not str(path).endswith(".safetensors"):
+        np.savez(path, In=In.astype(np.float32), Act=Act.astype(np.float32), N=N.astype(np.float32),
+                 tokens=np.int64(tokens))
+        return
+    header, blobs, at = {"__metadata__": {"format": "bonsaiai-experts-stats", "tokens": str(tokens)}}, [], 0
+    for l in range(In.shape[0]):
+        for name, v in (("in", In[l]), ("act", Act[l]), ("n", N[l])):
+            b = np.ascontiguousarray(v, "<f8").tobytes()
+            header[f"{l}.{name}"] = dict(dtype="F64", shape=list(v.shape), data_offsets=[at, at + len(b)])
+            blobs.append(b)
+            at += len(b)
+    h = json.dumps(header).encode()
+    h += b" " * (-len(h) % 8)
+    with open(path, "wb") as f:
+        f.write(struct.pack("<Q", len(h)))
+        f.write(h)
+        for b in blobs:
+            f.write(b)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("checkpoint")
@@ -81,8 +110,7 @@ def main():
             break
         m.streams(part)
         print(f"{s + len(part)} of {len(ids)} tokens", file=sys.stderr, flush=True)
-        np.savez(a.out, In=m.In.astype(np.float32), Act=m.Act.astype(np.float32), N=m.rows.astype(np.float32),
-                 tokens=np.int64(s + len(part)))
+        save_stats(a.out, m.In, m.Act, m.rows, s + len(part))
     print(f"{a.out}: {len(ids)} tokens, experts seen {int((m.rows > 0).sum())} of {m.rows.size}")
 
 

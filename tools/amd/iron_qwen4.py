@@ -645,6 +645,34 @@ class Qwen4Moe(Qwen35Moe):
 # --- iron_export_lm.py's hooks (its module protocol: docs in iron_export_lm.py) --------------
 
 
+def load_stats(path, layers: int) -> dict:
+    """The experts' statistics (In, Act, N by layer) of tools/ref/ref_qwen4_stats.py's npz or of
+    internal/llm/experts' Stats file (safetensors: l.in, l.act, l.n in F64, the Mac's)."""
+    path = Path(path)
+    if path.suffix == ".npz":
+        st = np.load(path)
+        return {k: st[k] for k in ("In", "Act", "N")}
+    import json
+    import struct
+
+    with open(path, "rb") as f:
+        (n,) = struct.unpack("<Q", f.read(8))
+        header = json.loads(f.read(n))
+        base = 8 + n
+        data = np.memmap(path, np.uint8, "r")
+
+    def get(name):
+        t = header[name]
+        lo, hi = t["data_offsets"]
+        return np.frombuffer(data[base + lo : base + hi], "<f8").reshape(t["shape"])
+
+    out = {"In": [], "Act": [], "N": []}
+    for l in range(layers):
+        for key, name in (("In", "in"), ("Act", "act"), ("N", "n")):
+            out[key].append(get(f"{l}.{name}"))
+    return {k: np.stack(v) for k, v in out.items()}
+
+
 def bonsaiai_arguments(ap, name: str) -> None:
     iron_qwen35.bonsaiai_arguments(ap, "Qwen35Moe")
     ap.add_argument("--experts-format", default="",
@@ -680,9 +708,14 @@ def bonsaiai_model(a, name: str):
         if layers - 1 in plan:  # the MTP layer's experts (layer `layers`) as the last layer's
             plan[layers] = plan[layers - 1]
         if getattr(a, "experts_stats", ""):
-            st = np.load(a.experts_stats)
-            iron_qwen35.EXPERTS_FMT["stats"] = {k: st[k] for k in ("In", "Act", "N")}
-            print(f"experts' importance: {a.experts_stats} ({int(st['tokens'])} tokens)")
+            path = Path(a.experts_stats)
+            if not path.is_absolute():  # in the checkpoint (bonsaiai puts the experts' statistics there)
+                path = root / path
+            if path.exists():
+                iron_qwen35.EXPERTS_FMT["stats"] = load_stats(path, layers)
+                print(f"experts' importance: {path}")
+            else:
+                print(f"experts' importance: no {path}: the 2- and 3-bit experts rounded alike")
     iron_verify.ROWS["slots"] = True  # a check's GDN states in spare slots (iron_qwen35's rows_body)
     if getattr(a, "mtp", False):
         import json
