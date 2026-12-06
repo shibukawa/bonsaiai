@@ -38,8 +38,14 @@ const (
 	FormatCoreAI = llm.BackendCoreAI
 )
 
+// ownFormats are the program formats of the NPUs besides Apple's that take exports of their own
+// (backends.go): Core ML packages lowered as they load, which Apple's would open on Core AI.
+var ownFormats = map[string]bool{}
+
 // IsProgramFormat reports whether an export's Format is Prepare's (programs, not IRON's graphs).
-func IsProgramFormat(format string) bool { return format == FormatCoreML || format == FormatCoreAI }
+func IsProgramFormat(format string) bool {
+	return format == FormatCoreML || format == FormatCoreAI || ownFormats[format]
+}
 
 // Setup is what Prepare makes ready.
 type Setup struct {

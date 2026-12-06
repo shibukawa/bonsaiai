@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math"
+	"slices"
 
 	"github.com/shibukawa/bonsaiai/internal/milspec"
 	"github.com/shibukawa/bonsaiai/internal/qnn"
@@ -17,7 +18,8 @@ import (
 // convolutions NHWC; a conv or an upsampling takes its input to NHWC and its output back.
 
 // imageOps are the operations only the image models' programs have (ImageRulesVersion).
-var imageOps = map[string]bool{"conv": true, "conv_transpose": true, "elu": true, "clip": true, "upsample_nearest_neighbor": true, "layer_norm": true, "gelu": true, "silu": true, "tile": true}
+var imageOps = map[string]bool{"conv": true, "conv_transpose": true, "elu": true, "clip": true, "upsample_nearest_neighbor": true, "layer_norm": true, "gelu": true, "silu": true, "tile": true,
+	"max_pool": true, "pixel_shuffle": true}
 
 func (l *lowerer) str(op *milspec.Operation, key, def string) string {
 	c := l.constOf(op, key)
@@ -114,6 +116,25 @@ func (l *lowerer) conv(op *milspec.Operation, name string, shape []int, set func
 	}
 	cout, cg, kh, kw := ws[0], ws[1], ws[2], ws[3]
 	groups := int(l.ints(op, "groups", 1)[0])
+	if !oneD && groups == x.shape[1] && cg == 1 && cout == groups && !l.has(op, "bias") && uniform(raw, 1/float32(kh*kw)) &&
+		l.str(op, "pad_type", "valid") != "same" && slices.Max(l.ints(op, "pad", 0, 0, 0, 0)) == 0 && dil[0] == 1 && dil[1] == 1 {
+		// a depthwise convolution of weights 1 / (kh kw) unpadded, an average pool (ONNX's
+		// AveragePool, internal/onnx avgPool), whose windows do not overlap: the mean of
+		// (N C Ho, kh, Wo, kw) over kh and kw, in NCHW. PP-OCR's recognizer's 3 x 2 of stride
+		// (3, 2) over (8, 384, 3, 80) took 32 of its 69 ms as DepthWiseConv2d (PoolAvg2d 75)
+		if int(strides[0]) == kh && int(strides[1]) == kw && x.shape[2]%kh == 0 && x.shape[3]%kw == 0 {
+			r := l.tmp(name+"__win", []int{x.shape[0] * x.shape[1] * shape[2], kh, shape[3], kw})
+			l.node("Reshape", nil, []*qnn.Tensor{x.t}, r)
+			p, err := l.g.ParamU32s("axes", name+"__axes", []uint32{1, 3})
+			l.check(err)
+			m := l.tmp(name+"__mean", []int{x.shape[0] * x.shape[1] * shape[2], 1, shape[3], 1})
+			l.node("ReduceMean", []qnn.Param{p, l.g.ParamBool("keep_dims", true)}, []*qnn.Tensor{r}, m)
+			t := l.out(name, shape)
+			l.node("Reshape", nil, []*qnn.Tensor{m}, t)
+			set(t)
+			return
+		}
+	}
 	var pad []int64
 	switch pt := l.str(op, "pad_type", "valid"); pt {
 	case "custom":
@@ -271,6 +292,60 @@ func (l *lowerer) upsample(op *milspec.Operation, name string, shape []int, set 
 	l.nchw(name, y, shape, set)
 }
 
+// maxPool is MIL's 2 D max_pool, its padding custom, same or valid, as the HTP's PoolMax2d (NHWC):
+// RTMDet's and RTMO's SPPF (5 x 5 of stride 1), PP-OCR's stem.
+func (l *lowerer) maxPool(op *milspec.Operation, name string, shape []int, set func(*qnn.Tensor)) {
+	x := l.in(op, "x")
+	k := l.ints(op, "kernel_sizes")
+	strides := l.ints(op, "strides", 1, 1)
+	if len(k) != 2 || len(strides) != 2 || len(x.shape) != 4 {
+		l.fail("max_pool %s: kernel %v, strides %v, input %v (2 D only)", name, k, strides, x.shape)
+	}
+	var pad []int64
+	switch pt := l.str(op, "pad_type", "valid"); pt {
+	case "custom":
+		pad = l.ints(op, "pad")
+	case "valid":
+		pad = []int64{0, 0, 0, 0}
+	case "same":
+		ph := max(0, (int64(shape[2])-1)*strides[0]+k[0]-int64(x.shape[2]))
+		pw := max(0, (int64(shape[3])-1)*strides[1]+k[1]-int64(x.shape[3]))
+		pad = []int64{ph / 2, ph - ph/2, pw / 2, pw - pw/2}
+	default:
+		l.fail("max_pool %s: pad_type %s", name, pt)
+	}
+	xt, _ := l.nhwc(name, x)
+	fs, err := l.g.ParamU32s("filter_size", name+"__filter", []uint32{uint32(k[0]), uint32(k[1])})
+	l.check(err)
+	st, err := l.g.ParamU32s("stride", name+"__stride", []uint32{uint32(strides[0]), uint32(strides[1])})
+	l.check(err)
+	pd, err := l.g.ParamU32sShaped("pad_amount", name+"__pad", []uint32{2, 2}, []uint32{uint32(pad[0]), uint32(pad[1]), uint32(pad[2]), uint32(pad[3])})
+	l.check(err)
+	params := []qnn.Param{fs, st, pd}
+	if l.boolean(op, "ceil_mode") {
+		params = append(params, l.g.ParamU32("rounding_mode", 1))
+	}
+	y := l.tmp(name+"__y", []int{shape[0], shape[2], shape[3], shape[1]})
+	l.node("PoolMax2d", params, []*qnn.Tensor{xt}, y)
+	l.nchw(name, y, shape, set)
+}
+
+// pixelShuffle is MIL's pixel_shuffle (PyTorch's: the channel c r² + i r + j to (c, h r + i, w r +
+// j)) as the HTP's DepthToSpace of mode CRD (NHWC): DA3's and MoGe-2's heads, PP-OCR's detector.
+func (l *lowerer) pixelShuffle(op *milspec.Operation, name string, shape []int, set func(*qnn.Tensor)) {
+	x := l.in(op, "x")
+	r := l.ints(op, "upscale_factor")
+	if len(r) != 1 || len(x.shape) != 4 {
+		l.fail("pixel_shuffle %s: factor %v, input %v", name, r, x.shape)
+	}
+	xt, _ := l.nhwc(name, x)
+	bs, err := l.g.ParamU32s("block_size", name+"__block", []uint32{uint32(r[0]), uint32(r[0])})
+	l.check(err)
+	y := l.tmp(name+"__y", []int{shape[0], shape[2], shape[3], shape[1]})
+	l.node("DepthToSpace", []qnn.Param{bs, l.g.ParamU32("mode", 1)}, []*qnn.Tensor{xt}, y)
+	l.nchw(name, y, shape, set)
+}
+
 // gelu is MIL's gelu: EXACT as the HTP's Gelu, TANH_APPROXIMATION as x * sigmoid(2 sqrt(2/pi)
 // (x + 0.044715 x^3)), which is 0.5 x (1 + tanh(sqrt(2/pi) (x + 0.044715 x^3))). Over (1, 4096,
 // 8192) in its rowsForm the HTP's Gelu fused into the linear before it; the tanh form's six
@@ -305,4 +380,15 @@ func (l *lowerer) gelu(op *milspec.Operation, name string, shape []int, emit fun
 	a2 := l.tmp(name+"__a2", x.shape)
 	l.node("ElementWiseMultiply", nil, []*qnn.Tensor{a, c(float32(2 * math.Sqrt(2/math.Pi)))}, a2)
 	emit("ElementWiseMultiply", nil, x.t, l.sigmoid(name, &value{t: a2, shape: x.shape}))
+}
+
+// uniform reports whether the fp16 values raw are all v (to fp16's precision).
+func uniform(raw []byte, v float32) bool {
+	want := vecops.F16Bits(v)
+	for i := 0; i+1 < len(raw); i += 2 {
+		if binary.LittleEndian.Uint16(raw[i:]) != want {
+			return false
+		}
+	}
+	return len(raw) > 0
 }

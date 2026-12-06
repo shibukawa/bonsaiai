@@ -38,13 +38,13 @@ func prepareLabel(e airole.PrepareEnv) (f airole.Files, err error) {
 		case !e.NPU.AMD():
 			format = e.NPU.Format
 		}
-		switch format {
-		case llm.BackendCoreML, llm.BackendCoreAI:
+		switch {
+		case siglip.IsProgramFormat(format):
 			dir, err = siglip.Prepare(chat.WithModel(e.Ctx, m), siglip.Setup{Dir: chat.ModelsDir(), Repo: m.Source(), Name: e.Base.Name, Format: format, Log: e.Log})
-		case "":
+		case format == "":
 			dir, err = chat.AMDPictureExport(e.Ctx, e.Base, "tools/amd/iron_siglip2.py", 0, e.Log)
 		default:
-			err = fmt.Errorf("SigLIP 2 runs on AMD's NPU and Apple's Neural Engine so far (this machine's NPU takes %s programs)", format)
+			err = fmt.Errorf("SigLIP 2 runs on AMD's NPU, Apple's Neural Engine and Qualcomm's Hexagon NPU so far (this machine's NPU takes %s programs)", format)
 		}
 		if err != nil {
 			return f, err
