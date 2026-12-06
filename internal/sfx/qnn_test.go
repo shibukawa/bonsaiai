@@ -42,6 +42,32 @@ func TestWriteDACStage(t *testing.T) {
 	t.Logf("stage %d over %d frames: %s", i, s.In, out)
 }
 
+// TestWriteDiTGroup writes the DiT's group of BONSAIAI_TEST_DIT_GROUP blocks (5) from block
+// BONSAIAI_TEST_DIT_FIRST (0) over BONSAIAI_TEST_DIT_FRAMES latents (Frames) in
+// BONSAIAI_TEST_SFX_DIT_FORMAT (int8) for the Hexagon NPU into BONSAIAI_TEST_DIT_OUT, from the
+// checkpoint in BONSAIAI_TEST_SFX_DIR: a group of another window, for timing its compile and its
+// runs (internal/qnn/qnnlower TestProgramParts).
+func TestWriteDiTGroup(t *testing.T) {
+	dir, out := os.Getenv("BONSAIAI_TEST_SFX_DIR"), os.Getenv("BONSAIAI_TEST_DIT_OUT")
+	if dir == "" || out == "" {
+		t.Skip("BONSAIAI_TEST_SFX_DIR and BONSAIAI_TEST_DIT_OUT are not set")
+	}
+	atoi := func(key string, def int) int {
+		if n, err := strconv.Atoi(os.Getenv(key)); err == nil {
+			return n
+		}
+		return def
+	}
+	first, group, frames := atoi("BONSAIAI_TEST_DIT_FIRST", 0), atoi("BONSAIAI_TEST_DIT_GROUP", 5), atoi("BONSAIAI_TEST_DIT_FRAMES", Frames)
+	w := ditWeights(t, dir)
+	defer w.Close()
+	format := cmp.Or(os.Getenv("BONSAIAI_TEST_SFX_DIT_FORMAT"), "int8")
+	if _, err := llm.WritePart(out, Blocks(first, group, frames), w, llm.Options{Backend: llm.BackendQNN, Format: format}, nil); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("blocks %d to %d over %d frames (%s): %s", first, first+group-1, frames, format, out)
+}
+
 // TestDiTScaledQueries: a DiT block written for the Hexagon NPU (its queries carrying the
 // attention's scale, scaledQueries, and the feed-forward's GELU exact, exactGELU) gives the
 // values of the Core ML block on the CPU interpreter, for the same inputs (BONSAIAI_TEST_SFX_DIR:
@@ -99,5 +125,26 @@ func TestDiTScaledQueries(t *testing.T) {
 	}
 	if e > limit {
 		t.Errorf("relative error %.3g", e)
+	}
+}
+
+// TestWindowPrograms: programs of a window each (Paths.Windows, the Hexagon NPU's) make up to
+// the longest window's seconds, over the shortest window that holds the sound.
+func TestWindowPrograms(t *testing.T) {
+	if !windowPrograms[llm.BackendQNN] {
+		t.Fatal("the Hexagon NPU's DiT does not run its windows in programs of their own")
+	}
+	g := &Generator{p: Paths{Blocks: []string{"a"}, Frames: Lengths, Windows: map[int][]string{2 * Frames: {"b"}}}}
+	if s := g.MaxSeconds(); s != 60 {
+		t.Errorf("MaxSeconds %d, want 60", s)
+	}
+	if n := g.FramesFor(45); n != 2*Frames {
+		t.Errorf("45 s over %d frames, want %d", n, 2*Frames)
+	}
+	if n := g.FramesFor(10); n != Frames {
+		t.Errorf("10 s over %d frames, want %d", n, Frames)
+	}
+	if k := windowKind(5, 3000); k != "dit-blocks-5-f3000" {
+		t.Errorf("windowKind %s", k)
 	}
 }

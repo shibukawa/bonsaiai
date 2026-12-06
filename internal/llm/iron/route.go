@@ -37,12 +37,8 @@ type hostRouter struct {
 	// and router, as the Mac's experts.prefetcher) and copied into its places while the next
 	// command runs, which reads none of them (expertPool.inflight: a place is waited for when it
 	// is run or copied over). guess: how many (BONSAIAI_DEV=moe.prefetch=N, 0 none)
-	guess     int
-	fetched   [][]bool // by layer and place: brought in by a guess, not yet run
-	raw       []float32
-	guessed   []int
-	prefetchN int64 // experts brought in by a guess
-	prefetchU int64 // of them, run before they left their place
+	guess int
+	raw   []float32
 }
 
 func (m *Model) openRouter() error {
@@ -136,14 +132,6 @@ func (m *Model) hostRoute(l int, values map[string]int64) error {
 	if r.places, err = m.placeChoices(l, r.ids, r.places); err != nil {
 		return err
 	}
-	if r.fetched != nil {
-		for _, i := range r.places {
-			if r.fetched[l][i] {
-				r.prefetchU++
-				r.fetched[l][i] = false
-			}
-		}
-	}
 	if m.pool != nil && r.guess > 0 && l+1 < len(er.Layers) {
 		if err := m.guessNext(l+1, inv, r.guess); err != nil {
 			return err
@@ -180,23 +168,33 @@ func (r *hostRouter) logitsOf(l int, inv float32, nw []byte) {
 
 // guessNext guesses layer l's experts from the layer before's residual (r.raw, inv) with layer
 // l's norm and router, and copies the guesses not in a place into layer l's places in the
-// background, over the experts least used lately that are not guessed.
+// background, over the experts least used lately that are not guessed. (prefetch)
 func (m *Model) guessNext(l int, inv float32, n int) error {
-	r, p, v := m.router, m.pool, m.decode
+	r, v := m.router, m.decode
 	nw, err := m.region(v, regionOf(v, r.man.Layers[l].Norm))
 	if err != nil {
 		return err
 	}
 	r.logitsOf(l, inv, nw)
-	if cap(r.guessed) < n {
-		r.guessed = make([]int, n)
+	m.prefetch(l, r.vals, n)
+	return nil
+}
+
+// prefetch copies layer l's n experts of the most logits vals not in a place into its places in
+// the background, over the experts least used lately that are not guessed: the command running
+// now reads none of layer l's places, and placeChoices waits for a copy into a place it reads or
+// copies over (expertPool.inflight).
+func (m *Model) prefetch(l int, vals []float32, n int) {
+	p := m.pool
+	if cap(p.guessed) < n {
+		p.guessed = make([]int, n)
 	}
-	g := r.guessed[:min(n, p.E)]
-	topK(g, r.vals)
-	if r.fetched == nil {
-		r.fetched = make([][]bool, p.L)
-		for i := range r.fetched {
-			r.fetched[i] = make([]bool, p.P)
+	g := p.guessed[:min(n, p.E)]
+	topK(g, vals)
+	if p.fetched == nil {
+		p.fetched = make([][]bool, p.L)
+		for i := range p.fetched {
+			p.fetched[i] = make([]bool, p.P)
 		}
 	}
 	pl := &p.places[l]
@@ -211,8 +209,8 @@ func (m *Model) guessNext(l int, inv float32, n int) error {
 		}
 		p.waitPlace(l, i) // an earlier guess's copy into it
 		p.place(l, e, i)
-		r.fetched[l][i] = true
-		r.prefetchN++
+		p.fetched[l][i] = true
+		p.prefetchN++
 		done := make(chan struct{})
 		p.inflight[l][i] = done
 		go func() {
@@ -222,11 +220,11 @@ func (m *Model) guessNext(l int, inv float32, n int) error {
 			}
 		}()
 	}
-	return nil
 }
 
 // waitGuesses waits for every guess's copy (before the places are read whole or filled again).
 func (m *Model) waitGuesses() {
+	m.waitGuess()
 	if m.pool == nil {
 		return
 	}

@@ -1,4 +1,5 @@
-// Command bonsaiai-dev mxfp4 writes a checkpoint of a Qwen3.5-MoE model (Qwen3.6-35B-A3B) whose
+// Command bonsaiai-dev mxfp4 writes a checkpoint of a Qwen3.5-MoE model (Qwen3.6-35B-A3B), or of a
+// Qwen4-MoE one (Qwen4-35B-A3B, with its n-gram table beside it: qwen4.DeriveMXFP4), whose
 // experts are MXFP4, which bonsaiai runs on the CPU from the checkpoint mapped into memory
 // (qwen35.DeriveMXFP4): the release's experts are bf16, 64 GB of its 72, and as MXFP4 17 GB. The
 // source is read a layer at a time, from a Hugging Face repository with Range requests (no copy
@@ -20,6 +21,7 @@ import (
 	"strings"
 
 	"github.com/shibukawa/bonsaiai/internal/llm/qwen35"
+	"github.com/shibukawa/bonsaiai/internal/llm/qwen4"
 )
 
 func Main() {
@@ -45,7 +47,15 @@ func Main() {
 	} else {
 		src = qwen35.DirSource(from)
 	}
-	if err := qwen35.DeriveMXFP4(src, from, *out, os.Stderr); err != nil {
+	derive := qwen35.DeriveMXFP4
+	if raw, err := src.ReadFile("config.json"); err == nil && qwen4.IsConfig(raw) {
+		// Qwen4-MoE: its n-gram table too (qwen4.DeriveMXFP4)
+		derive = qwen4.DeriveMXFP4
+		if repo, ok := strings.CutPrefix(from, "hf:"); ok {
+			src = qwen4.NewHTTPSource(ctx, repo, *rev)
+		}
+	}
+	if err := derive(src, from, *out, os.Stderr); err != nil {
 		fmt.Fprintln(os.Stderr, "bonsaiai-dev mxfp4:", err)
 		os.Exit(1)
 	}

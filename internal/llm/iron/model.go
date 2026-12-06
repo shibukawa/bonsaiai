@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"time"
 
 	devenv "github.com/shibukawa/bonsaiai/internal/dev"
@@ -35,15 +34,19 @@ type Model struct {
 	banks    map[string]*bonsaiai.Buffer
 	decode   *version
 	prompt   *version
-	placed   *version  // a prompt chunk with the towers' soft tokens at their placeholders
-	verify   *version  // the check of drafts (verify.go), or nil
-	vision   *version  // the vision tower, or nil
-	audio    *version  // the audio tower, or nil
-	kv       []kvCache // caches, found once
-	joins    []kvJoin  // the layers whose decode step keeps keys and values in one array (rows.go)
-	stepped  [2]int    // the positions [from, to) decode steps wrote into those arrays alone
-	rings    bool      // some of those arrays are rings of the last positions (a sliding layer's window)
-	ringAt   int       // the rings hold the positions before it
+	placed   *version // a prompt chunk with the towers' soft tokens at their placeholders
+	verify   *version // the check of drafts (verify.go), or nil
+	mtp      *version // the multi-token prediction layer's drafts (mtp.go), or nil
+	// vkept: the last check's rows kept, whose recurrent states are in the spare slots
+	// (verifySlots), not yet in their checkpoint slots; vkept.n 0: none
+	vkept   struct{ start, n int }
+	vision  *version  // the vision tower, or nil
+	audio   *version  // the audio tower, or nil
+	kv      []kvCache // caches, found once
+	joins   []kvJoin  // the layers whose decode step keeps keys and values in one array (rows.go)
+	stepped [2]int    // the positions [from, to) decode steps wrote into those arrays alone
+	rings   bool      // some of those arrays are rings of the last positions (a sliding layer's window)
+	ringAt  int       // the rings hold the positions before it
 	// xclbins are the programs of the versions packaged as an xclbin per step, by file.
 	xclbins map[string]*bonsaiai.Program
 	dir     string            // the export's directory
@@ -56,6 +59,18 @@ type Model struct {
 
 	// embedRow is the row StepRow gives the decode step in place of a token's (EmbedTable's)
 	embedRow []byte
+	// ctxRows computes the rows of ContextRowsBuffer (SetContextRows), or nil; history is the
+	// tokens of the positions as the calls ran them, those before known known
+	ctxRows *contextTable
+	history []int32
+	known   int
+	// xsBufs and ysBufs are the prompt's MoE passes' buffers of x's stream and of the experts'
+	// output rows (xsBuffer, ysBuffer)
+	xsBufs, ysBufs []*[]byte
+	// History, where set, gives the tokens of the sequence from position 0 (the chat engine's,
+	// fed so far), for the rows of ContextRowsBuffer when the model does not know them: after
+	// rows were imported (ImportRows).
+	History func() []int32
 
 	// usage counts the experts each layer runs (CountExperts, usage.go), or nil; routes are
 	// the decode step's words that name them
@@ -65,6 +80,8 @@ type Model struct {
 	pool *expertPool
 	// router routes the decode step on the host (route.go), or nil
 	router *hostRouter
+	// guess guesses the next layer's experts of a decode step routed on the device (guess.go), or nil
+	guess *nextGuess
 
 	// ChunkDone, where set, is called after each prompt chunk has run (rows tokens from start),
 	// before the next: a caller reading what a chunk wrote (an image model's text encoder's
@@ -137,6 +154,10 @@ func Open(ctx context.Context, dev *bonsaiai.Device, dir string, logf func(strin
 		m.Close()
 		return nil, err
 	}
+	if err := m.openGuess(); err != nil {
+		m.Close()
+		return nil, err
+	}
 	return m, nil
 }
 
@@ -163,6 +184,8 @@ func (m *Model) load(ctx context.Context, dev *bonsaiai.Device) error {
 			m.placed = ver
 		case "verify":
 			m.verify = ver
+		case "mtp":
+			m.mtp = ver
 		case "vision":
 			m.vision = ver
 		case "audio":
@@ -438,15 +461,17 @@ func readInto(path string, dst []byte) error {
 // Close releases the device memory and the host tables.
 func (m *Model) Close() error {
 	m.closeHostTables()
+	m.closeContextRows()
 	if m.pool != nil {
+		m.waitGuesses()
 		if experts.DebugTime() {
 			p := m.pool
 			fmt.Fprintf(os.Stderr, "experts: %d places of %d: decode choices %d in a place, %d copied in (%.1f %%) in %.2f s (%.1f ms each); prompts %d copied in %.2f s\n",
 				p.P, p.E, p.hits, p.misses, 100*float64(p.misses)/float64(max(1, p.hits+p.misses)), p.copying.Seconds(),
 				p.copying.Seconds()*1000/float64(max(1, p.misses)), p.loads, p.loading.Seconds())
-			if r := m.router; r != nil && r.prefetchN > 0 {
-				fmt.Fprintf(os.Stderr, "experts: the next layer's %d guesses brought %d experts in, %d of them run (%.0f %%); waited %.2f s for them\n",
-					r.guess, r.prefetchN, r.prefetchU, 100*float64(r.prefetchU)/float64(r.prefetchN), p.waiting.Seconds())
+			if p.prefetchN > 0 {
+				fmt.Fprintf(os.Stderr, "experts: the next layer's guesses brought %d experts in, %d of them run (%.0f %%); waited %.2f s for them\n",
+					p.prefetchN, p.prefetchU, 100*float64(p.prefetchU)/float64(p.prefetchN), p.waiting.Seconds())
 			}
 		}
 		if _, ok := devenv.Get("iron.moe.check"); ok && !m.released && m.pool.filled {
@@ -463,7 +488,7 @@ func (m *Model) Close() error {
 }
 
 func (m *Model) versions() []*version {
-	return []*version{m.decode, m.prompt, m.placed, m.verify, m.vision, m.audio}
+	return []*version{m.decode, m.prompt, m.placed, m.verify, m.mtp, m.vision, m.audio}
 }
 
 func (m *Model) version(name string) *version {
@@ -476,6 +501,8 @@ func (m *Model) version(name string) *version {
 		return m.placed
 	case "verify":
 		return m.verify
+	case "mtp":
+		return m.mtp
 	case "vision":
 		return m.vision
 	case "audio":
@@ -516,7 +543,7 @@ func (m *Model) newRun(v *version, k int) (*bonsaiai.Run, error) {
 // which Step and Verify make again.
 func (m *Model) promptRun(v *version, k int) (*bonsaiai.Run, error) {
 	run, err := m.newRun(v, k)
-	if errors.Is(err, syscall.ENOSPC) && (m.decode.run != nil || m.verify != nil && m.verify.run != nil) {
+	if heapFull(err) && (m.decode.run != nil || m.verify != nil && m.verify.run != nil) {
 		m.dropDecode()
 		run, err = m.newRun(v, k)
 	}
@@ -605,6 +632,9 @@ func (m *Model) Step(ctx context.Context, token int32, position int) ([]float32,
 	if m.released {
 		return nil, errReleased
 	}
+	if err := m.flushVerify(); err != nil {
+		return nil, err
+	}
 	if position < 0 || position >= m.Manifest.Config.MaxSeqLen {
 		return nil, fmt.Errorf("iron: position %d outside the cache of %d", position, m.Manifest.Config.MaxSeqLen)
 	}
@@ -617,6 +647,9 @@ func (m *Model) Step(ctx context.Context, token int32, position int) ([]float32,
 		return nil, err
 	}
 	if err := m.fillHostTables([]int32{token}); err != nil {
+		return nil, err
+	}
+	if err := m.fillContextRows([]int32{token}, position); err != nil {
 		return nil, err
 	}
 	if v.steps != nil {
@@ -772,8 +805,14 @@ func (m *Model) runCommands(ctx context.Context, v *version, values map[string]i
 	}
 	// BONSAIAI_DEV=iron.sync=1: each command waited for as with places, to measure what that costs
 	hosted := m.router != nil && v == m.decode
-	syncEach := routed != nil || hosted || devenv.On("iron.sync")
+	verifyHost := (v == m.verify || v == m.mtp) && len(v.m.Host) > 0 // moe_route_rows: reads the command before's output
+	syncEach := routed != nil || hosted || verifyHost || devenv.On("iron.sync")
 	for k, run := range v.runs {
+		if verifyHost {
+			if err = m.verifyHost(v, k, values); err != nil {
+				break
+			}
+		}
 		if hosted {
 			if l, ok := m.router.cmd[k]; ok {
 				if err = m.hostRoute(l, values); err != nil {
@@ -891,6 +930,9 @@ func (m *Model) PromptPlaced(ctx context.Context, ids []int32, start int, before
 }
 
 func (m *Model) chunkOn(ctx context.Context, v *version, ids []int32, start int, before []int32) ([]float32, error) {
+	if err := m.flushVerify(); err != nil {
+		return nil, err
+	}
 	if m.released {
 		return nil, errReleased
 	}
@@ -931,6 +973,9 @@ func (m *Model) chunkOn(ctx context.Context, v *version, ids []int32, start int,
 		return nil, err
 	}
 	if err := m.fillHostTables(ids); err != nil {
+		return nil, err
+	}
+	if err := m.fillContextRows(ids, start); err != nil {
 		return nil, err
 	}
 	if m.ChunkStart != nil {
@@ -1346,6 +1391,9 @@ func (m *Model) stepBarrier(ctx context.Context) error {
 func (m *Model) dropDecode() {
 	if m.verify != nil {
 		m.verify.closeRuns()
+	}
+	if m.mtp != nil {
+		m.mtp.closeRuns()
 	}
 	if m.decode == nil {
 		return
