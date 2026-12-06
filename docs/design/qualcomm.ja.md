@@ -342,3 +342,45 @@ Ryzen AI 9 365 のベースライン (seed 1、同じプロンプト、1024 × 1
 - その後 (2026-12-03): VAE の 2 本は 1 ステップ目のあとに裏で読んで持つ (VAE 2.9 → 0.9 秒。読み込みと重なるステップが約 0.6 秒延びる: ドライバの context 作りは NPU でも働く)、頭の norm の重みを RmsNorm の gamma に、RoPE の入れ替えを 1 つの 1 × 1 Conv2d に (`findHeadRules`: 最適化 0 で 1 ブロック 134.7 → 131.2 ms)、DiT を 7 ブロックずつに (context 4 つ: 読み込み 5.5〜6.3 → 5.0〜5.7 秒。1MP 級の 1 枚 34 → 32〜34 秒、512² 8.6 → 9.2 秒)。最適化 3 で 1:1 33〜34 秒、3:4 32 秒、512² 9.2 秒 (Ryzen は 32.2 と 9.9)、1 枚のシステムのレール 485〜517 J
 - A8W8 は試して外した: 線形層の入力は ±557、出力は ±694 に達し (512² の 8 ステップを 4 枚、すべての線形層の入出力を出すグラフで較正)、HNRD は 8 ビット入力に 8 ビット出力しか受けない (16 ビット出力は `MEM_ALLOC`)。テンソル全体の範囲の 8 ビットでは絵がノイズになり、512² で 1 ステップ 0.6〜0.7 秒 (int8 は 0.7)。外れ値を重みに移し (SmoothQuant)、敏感な線形層を fp16 に残しても、残る得は 1 枚 1〜2 秒の見込み
 - まだ: HTP での Anima-Aesthetic、初回のための prebuilt パッケージ (`qnn-ARCH`)
+
+## 12. 音声のモデル (bonsaiai-audio、2026-12-05)
+
+`bonsaiai-audio` のモデルは Intel の NPU と同じ形で HTP で動く: 初回に端末で Core ML パッケージに変換し (`llm.GraphFormat`: Neural Engine 向けの参照表は fp16 に、レシピの int8 はそのまま。`llm.ProgramDir`: プログラムは `Dir/qnn` に)、読み込むときに下ろす。`ai/sound/engine` (音楽、効果音、ピッチ、音符) は Core AI と Intel に並べて形式 `qnn` を受け付ける。SwiftF0 と Basic Pitch は Snapdragon では既定で HTP で動く (models.yaml の `device: {qualcomm: npu}`。`chat.ConvertedDevice` はこれを Qualcomm に限って受け取る: ほかの変換するモデル、RTMDet、RTMO、PP-OCR は HTP で確かめておらず、CPU のまま)。
+
+| モデル | プログラム | 結果 (Snapdragon X2 Plus) | 初回 |
+|---|---|---|---|
+| Whisper large-v3-turbo | fp16 | 8.4 秒の声を正しく ("Room 12")、1.1 秒 (実時間の 7.7 倍) | 14 分 (エンコーダーのコンパイル) |
+| LFM3-Audio-2B-TTS | 文は int8 (較正あり)、depthformer とコーデックは fp16 | 英語も日本語も正しい (Whisper で聞き直した)、実時間の 1.3 倍 (文のモデルは 1 フレーム 26 ms) | 15 分 |
+| Magenta RT2 small | fp16 | 10 秒の音楽を 5.3 秒 (実時間の 1.9 倍。うちデコーダー 2.8 秒)、スタイル 0.3 秒 | 2 分 |
+| SwiftF0 | fp16 | 3.5 秒を 0.07 秒。CPU のインタープリターとの差は最大 0.09 セント、有声の判定は同じ | 18 秒 |
+| Basic Pitch | fp16 | CPU と同じ 7 音、時刻の差は 11 ms 以内 | 4 秒 |
+| MOSS-SoundEffect v2.0 | 文と DiT は fp16 | 犬の鳴き声 5 秒 (100 ステップ) を 10 分 52 秒: 1 ステップ 6.5 秒、全部 NPU。CPU のインタープリターとの差は文のエンコーダーの第 1 部分 0.47 %、DiT の 1 組 0.08 %、DAC の各段 0.10〜0.17 % | 約 1 時間 30 分 (DiT の 7 本が各約 10 分、文 3 分、DAC 16 分) |
+| Supertonic 3 | fp16 | 英語も日本語も正しい (Whisper が一字一句そのまま聞き取る)、実時間の 10〜13 倍 | 3 分 |
+
+- Whisper: エンコーダー (1500 フレームに 32 層) のコンパイルが約 13 分。`qnn.opt` や int8 は試していない
+- TTS: 文のプログラム (`hidden-out` つきの lfm3) は int8 で範囲がないと 1 フレーム 63 ms (HTP の int8 の重みと fp16 の活性化)。チャットのモデルと同じく較正して (`chat.Program.Tokenizer` で `ConvertProgram` にトークナイザーを渡し、`calibrateQNN` が範囲を測る: CPU で 154 の線形層を 3 つの文で 2 分 19 秒) 26 ms
+- Magenta: SpectroStream のデコーダーには `elu` (max(x, 0) + α(exp(max(min(x, 0), -30)) − 1): HTP の exp は -1e4 あたりより下で NaN)、`clip`、`conv_transpose` (QNN の `TransposeConv2d`。出力の形が足す分は output padding)、バッチ 2 の畳み込み (`nhwc` はバッチ 1 だけだった) が要った。同じプログラムを CPU のインタープリターと比べると (`internal/music` の `TestSpectroStreamQNNAgainstCPU`、`TestMusicCoCaQNNAgainstCPU`): デコーダーのサンプルは 1.07 % (Neural Engine は参照に対して 0.68 %)、エンコーダーの第 1 段の符号は 250 中 248 が同じ、MusicCoCa の埋め込みはコサイン 0.999998 以上 ("disco funk" の符号は 3 つ目から違う。Core AI と Core ML でも同じ: docs/design/audio-models.md)
+- `findConvTaps` (LFM3 の) は MOSS の DiT の変調 `mul(layer_norm, slice(mod))` をタップと見て、定数でない入力で失敗していた (`maybeConst`)
+- MOSS の DAC デコーダー: Neural Engine 向けのフレーム数 (1 回 1026〜7992) の段はコンパイルに何時間もかかった (最適化 3 で段 0 が 55 分たっても "VTCM Allocation"。最適化 1 で 10 分 37 秒)。コンパイルはフレーム数より速く、しかも不規則に伸び (段 1: 207 フレーム 2 分 37 秒、405 で 59 秒、801 で 25 分超)、1 フレームあたりの実行はどれでも同じ。そこで HTP の段は 1 回のフレームを減らす (`sfx.DACStagesFor`。`dacFrames` を `internal/sfx/backends.go` が埋める: 261、405、999、2250、3996。デコーダーは段のフレーム数をプログラムから読む)。各 1〜5 分。Intel 向けの DAC の形 (幅方向の畳み込み、dilation そのまま) もコンパイルは同じく遅く、実行は遅かった (段 0 で 1.70 秒対 1.22 秒)
+- MOSS の DiT は正しいが遅い: 1500 行に 5 ブロックの 1 組が 642 ms (1 ブロック 128 ms。調整後の Anima は 4096 行で 112 ms)。int8 (A16W8)、要素ごとの演算の行の形、ステップ数の削減はまだ
+- Supertonic には 1 次元の畳み込み ((N, C, 1, T) の 2 次元として)、`erf` (QNN にない: tanh((2/√π)(x + 0.0894 x³))、厳密な GELU の tanh 形。CPU との差 0.057 %)、`softplus` (max(x, 0) + log(1 + exp(−|x|))) と replicate の `pad` (QNN の edge は HTP で NaN になった: 端の 1 枚を Tile して Concat) が要った。そのあと流れ (flow) がスタイルの注意で HTP を落とした (`QnnGraph_execute` 1003): 2 バッチ 2 ヘッドの定数 y ((2, 2, 128, 50)、誘導ありとなしで別のキー) との matmul は 1 つの MatMul だと値が全く違う (`TestBatchedConstMatMul`: 相対誤差 1。(2, 1, …)、(1, 2, …)、TTS の depthformer の (12, 1024, 2017) は正しい)。いまはバッチごとの MatMul をつなぐ。下ろし方のこうした変更の前に作ったコンパイルキャッシュは古い文脈のまま使われる (キーはパッケージと下ろし方の版だけで、個々の決まりは入らない): この作業の Supertonic の流れは手で消した
+
+### 速さ (2026-12-05、最初の対応のあと)
+
+ほかの NPU の数字 (docs/design/audio-models.md) と比べて、Snapdragon X2 Plus:
+
+| | 前 | 今 | M3 (Core AI) | Ryzen AI 9 365 |
+|---|---|---|---|---|
+| Whisper、1 窓のエンコーダーと cross | 835〜885 ms | 352〜381 ms | 530〜560 ms | 840 ms |
+| Whisper、デコード | 130〜170 トークン/秒 | 199〜207 | 244〜258 | 78 |
+| Whisper、英語 6.8 秒 / 27.7 秒 | 1.13 / 1.46 秒 | 0.53 / 0.83 秒 (12.8 倍 / 33 倍) | 5.6 秒を 0.70 秒 | |
+| LFM3-Audio TTS | 実時間の 1.3 倍 | 2.9〜3.2 倍 | 1.6〜1.7 倍 | 0.43 倍 |
+| Magenta RT2 | 実時間の 1.9 倍 | 2.7 倍 | 2.1 倍 | 0.3 倍 |
+| MOSS-SoundEffect、1 ステップ | 6.5 秒 | 2.5 秒 | 1.8 秒 (lut8) | 2.8 秒 |
+| Supertonic 3 | 10〜13 倍 | 19.9 倍 | | 6.2 倍 |
+
+- 音声のモデルは HTP を最高のクロックで開く (`llm.AudioOptions`: 性能優先の方針、burst。Anima と同じ)。既定の投票は RPC をポーリングしてクロックはドライバー任せで、計算律速のこれらのグラフではクロックが低いままだった: Whisper のエンコーダー 870 → 375 ms、MOSS の DiT の 1 組 328 → 171 ms。投票は開いているデバイスの最も強いものなので、音声のモデルを開いている間は横のチャットも burst になる
+- TTS の文のモデルからヘッドを外した (lfm3 の `hidden-out` 2、`speech.hiddenOnly`、プログラム `…-h`): 128000 × 2048 の int8 を、音声の出力が読まないロジットのために毎フレーム読んでいた。既定の投票で 1 フレーム 24.5 → 20 ms
+- MOSS の DiT: 注意のスケールをクエリーの正規化の重みに (`sfx.scaledQueries`。12 × 1500 × 1500 のスコアへの掛け算が自己注意 39 ms のうち 31 ms)、FFN の GELU を厳密形に (`sfx.exactGELU`。HTP の `Gelu` は線形層に融合し、tanh 形の 6 演算は 51 ms のうち 22 ms)、正規化の前の `max(x, −x)` を `abs` と同じく省く (`findAbsScaled`)、DiT を int8 に (`qualcomm.convert` の `dit_format`: 1 ブロックで fp16 との差 0.52 %、Neural Engine の lut8 程度)。`TestDiTScaledQueries` が Core ML のブロックと CPU で比べる (0.000136。スケールが打ち消し合っていた最初の試みを 0.238 で見つけた)
+- 採らなかったもの: MOSS の DiT の 16 ビット整数の活性化 (A16W8: 370 ms 対 342 ms。1500 行では線形層は計算律速)、Whisper のデコーダーの重みだけ int8 (1 ステップ 22 ms 対 12 ms: HTP が重みを展開する)、1500 行を 1536 行に (tanh の GELU なら FFN 51 → 40 ms、`Gelu` では差なし)。fp16 の線形層の上限は約 3.2〜3.5 TFLOPS (`TestFFNRows`)。Whisper のデコーダーを整数の経路にするには、実際の声で線形層の範囲を測る必要がある (cross の注意がエンコードした音声を読む) が、準備のときの機械にはその音声がない
+- 9 節とこの節の最初の表のクリップは Windows の既定の声 Microsoft Haruka (日本語) が話していた: Whisper は言語を日本語と判定し、LFM3-Audio は "room twelve" を "11" と聞いた。Microsoft Zira (en-US) なら Whisper は英語と判定し "room 12" と書く

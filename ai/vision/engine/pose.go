@@ -4,7 +4,6 @@ import (
 	"context"
 	"image"
 	"io"
-	"sync"
 	"time"
 
 	"github.com/shibukawa/bonsaiai"
@@ -13,6 +12,7 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/airole"
 	"github.com/shibukawa/bonsaiai/internal/chat"
 	"github.com/shibukawa/bonsaiai/internal/pose"
+	"github.com/shibukawa/bonsaiai/internal/syncx"
 )
 
 func poseSetup(m, base chat.Model, log io.Writer) pose.Setup {
@@ -60,9 +60,10 @@ func init() {
 	}
 }
 
-// poseEstimator is a pose model of the engine (vision.PoseEstimator's).
+// poseEstimator is a pose model of the engine (vision.PoseEstimator's). It runs one request at a
+// time; others wait, told who is using it (bonsaiaid's clients that share it).
 type poseEstimator struct {
-	mu            sync.Mutex
+	turn          syncx.Turn
 	e             *pose.Estimator
 	closeDev      func()
 	name          string
@@ -74,8 +75,11 @@ func (p *poseEstimator) Device() string { return p.device }
 func (p *poseEstimator) Where() string  { return p.where }
 
 func (p *poseEstimator) Estimate(ctx context.Context, img image.Image, o vision.PoseOptions) (*vision.People, error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
+	unlock, err := p.turn.LockFor(ctx, p.name, "estimating poses")
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	score := o.Score
 	if score == 0 {
 		score = 0.3
@@ -99,8 +103,8 @@ func (p *poseEstimator) Estimate(ctx context.Context, img image.Image, o vision.
 }
 
 func (p *poseEstimator) Close() error {
-	p.mu.Lock()
-	defer p.mu.Unlock()
+	unlock, _ := p.turn.Lock(context.Background(), "", "closing", nil) // after the call running
+	defer unlock()
 	err := p.e.Close()
 	p.closeDev()
 	return err

@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/shibukawa/bonsaiai"
@@ -20,6 +19,7 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/chat"
 	"github.com/shibukawa/bonsaiai/internal/imagedev"
 	"github.com/shibukawa/bonsaiai/internal/llm/chain"
+	"github.com/shibukawa/bonsaiai/internal/syncx"
 	"github.com/shibukawa/bonsaiai/internal/vision/segment"
 )
 
@@ -179,9 +179,10 @@ func points(p vision.Prompt) []segment.Point {
 	return out
 }
 
-// segmenter is a segmentation model of the engine (vision.Segmenter's).
+// segmenter is a segmentation model of the engine (vision.Segmenter's). It runs one request at a
+// time; others wait, told who is using it (bonsaiaid's clients that share it).
 type segmenter struct {
-	mu     sync.Mutex
+	turn   syncx.Turn
 	m      *segment.Model
 	dev    *bonsaiai.Device
 	name   string
@@ -194,8 +195,11 @@ func (s *segmenter) Where() string  { return s.m.Where() }
 
 // Encode is the picture's encoding, whose own is a *segment.Embedding.
 func (s *segmenter) Encode(ctx context.Context, img image.Image) (*vision.PictureEncoding, any, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	unlock, err := s.turn.LockFor(ctx, s.name, "encoding a picture")
+	if err != nil {
+		return nil, nil, err
+	}
+	defer unlock()
 	t0 := time.Now()
 	e, err := s.m.Embed(ctx, img)
 	if err != nil {
@@ -207,8 +211,8 @@ func (s *segmenter) Encode(ctx context.Context, img image.Image) (*vision.Pictur
 func (s *segmenter) Masks(encoding any, p vision.Prompt) (*vision.Masks, error) {
 	e, _ := encoding.(*segment.Embedding)
 	pts := points(p)
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	unlock, _ := s.turn.Lock(context.Background(), "", "drawing masks", nil) // after the call running
+	defer unlock()
 	t0 := time.Now()
 	ks, err := s.m.Segment(e, pts)
 	if err != nil {
@@ -222,8 +226,8 @@ func (s *segmenter) Masks(encoding any, p vision.Prompt) (*vision.Masks, error) 
 }
 
 func (s *segmenter) Close() error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	unlock, _ := s.turn.Lock(context.Background(), "", "closing", nil) // after the call running
+	defer unlock()
 	err := s.m.Close()
 	if s.dev != nil {
 		s.dev.Close()

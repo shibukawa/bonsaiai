@@ -45,8 +45,9 @@ var effectRole = &airole.Role{
 	// M3 and later), not the one prepared before; 2: the tokenizer as its binary file
 	// (chat.PrepareTokenizer) in the files, as "tokenizer": a store prepared before named none,
 	// and Load then read the checkpoint's tokenizer.json, which a checkpoint fetched since is
-	// without
-	Revision: 2,
+	// without; 3: on AMD's NPU the DiT's pair groups and the text's keys and values (sfx.Paths.TextKV,
+	// "textkv") of an export made with them
+	Revision: 3,
 }
 
 // EffectGenerator makes sound effects (MOSS-SoundEffect): the text encoder reads the

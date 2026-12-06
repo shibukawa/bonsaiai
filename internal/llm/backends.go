@@ -3,10 +3,12 @@ package llm
 import (
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 
+	"github.com/shibukawa/bonsaiai"
 	"github.com/shibukawa/bonsaiai/internal/llm/paged"
 )
 
@@ -132,6 +134,60 @@ func checkQNNFormats(o Options) error {
 		if f != "fp16" && f != "int8" && f != "int4" {
 			return fmt.Errorf("llm: weight format %q does not run on the Hexagon NPU; use fp16, int8 or int4", f)
 		}
+	}
+	return nil
+}
+
+// GraphFormat is the weight format a program asked in format (the definitions', the recipe's or
+// the architecture's: a lookup table's for the Neural Engine) is converted in for backend: on
+// Intel's NPU the integers of IntelFormat, on another graph NPU its own default (GraphNPU.Format:
+// the Hexagon NPU's fp16) for a format it does not run; format itself on the Neural Engine and
+// for a format the NPU runs (a recipe's int8).
+func GraphFormat(backend, format string) string {
+	if backend == BackendIntel {
+		return IntelFormat(format)
+	}
+	g, ok := GraphNPUOf(backend)
+	if !ok || g.Format == "" || g.CheckFormats == nil {
+		return format
+	}
+	if g.CheckFormats(Options{Format: format}) != nil {
+		return g.Format
+	}
+	return format
+}
+
+// ProgramDir is the folder of dir that backend's programs are kept in, made: dir itself for the
+// Neural Engine's, dir/BACKEND for a graph NPU's (dir/intel, dir/qnn), whose programs of the same
+// names differ from Core ML's.
+func ProgramDir(dir, backend string) (string, error) {
+	if NeuralEngine(backend) {
+		return dir, nil
+	}
+	d := filepath.Join(dir, backend)
+	return d, os.MkdirAll(d, 0o755)
+}
+
+// TargetName is what logs call backend's NPU: the Neural Engine, or the graph NPU's name.
+func TargetName(backend string) string {
+	if g, ok := GraphNPUOf(backend); ok {
+		return g.Name
+	}
+	if backend == BackendCoreAI {
+		return "the Neural Engine (Core AI)"
+	}
+	return "the Neural Engine"
+}
+
+// AudioOptions are the device options of the audio models (speech, transcription, music, sound
+// effects, pitch and notes) on device (a device backend's name): on the Hexagon NPU its highest
+// clocks while the model is open, as Anima's (the default vote polls the RPC and leaves the clocks
+// to the driver, which held them low over these graphs: on a Snapdragon X2 Plus Whisper's encoder
+// took about 870 ms a window so, 375 to 395 with burst; a group of MOSS-SoundEffect's DiT 328 →
+// 171 ms; LFM3-Audio's speech 2.5 → 2.6 to 3.0 times real time). None elsewhere.
+func AudioOptions(device string) []bonsaiai.Option {
+	if device == BackendQNN {
+		return []bonsaiai.Option{bonsaiai.WithPowerPolicy(bonsaiai.PowerPerformance)}
 	}
 	return nil
 }

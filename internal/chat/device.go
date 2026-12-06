@@ -77,13 +77,17 @@ func hereVendor() string {
 // ConvertedDevice is where m, a model bonsaiai converts from ONNX for Core ML and OpenVINO (RTMDet,
 // RTMO, PP-OCR, SwiftF0, Basic Pitch), runs on a machine whose NPU is vendor's: ChooseDevice's
 // pick, except that an NPU with no converted form (AMD's, or none) runs it on the CPU with ONNX
-// Runtime unless --device npu (flag) asks for the NPU.
+// Runtime unless --device npu (flag) asks for the NPU. models.yaml's npu for the vendor counts as
+// a form there: the Hexagon NPU lowers the Core ML packages of those checked on it (SwiftF0,
+// Basic Pitch: device {qualcomm: npu}), not yet the others.
 func ConvertedDevice(m Model, vendor, flag string) (device, why string, err error) {
 	device, why, err = ChooseDevice(m, vendor, flag)
 	if err != nil {
 		return "", "", err
 	}
-	if device == "npu" && flag != "npu" && vendor != "apple" && vendor != "intel" {
+	_, listed := m.Device[vendor]
+	qualcomm := vendor == "qualcomm" && listed
+	if device == "npu" && flag != "npu" && vendor != "apple" && vendor != "intel" && !qualcomm {
 		v := vendor
 		if v == "" {
 			v = "none"
