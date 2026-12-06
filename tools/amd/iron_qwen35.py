@@ -27,7 +27,6 @@ root, or its ``text_config``); the structure follows transformers' modeling_qwen
 """
 
 import dataclasses
-import functools
 
 import numpy as np
 from ml_dtypes import bfloat16
@@ -50,6 +49,7 @@ from iron.operators.copy import Copy
 from iron.operators.sigmoid import Sigmoid
 
 import iron_gdn
+from iron_hostembed import HostEmbed
 import iron_moe
 import iron_verify
 import iron_moe_ops
@@ -559,7 +559,7 @@ class Qwen35Layer(DecoderLayer):
         return y if st["used"] else h + y
 
 
-class Qwen35(CausalLM):
+class Qwen35(HostEmbed, CausalLM):
     """Qwen3.5 on ``config``'s shape and a checkpoint's ``weights``."""
 
     config = Qwen35Config
@@ -589,34 +589,7 @@ class Qwen35(CausalLM):
             if self.host_tables:
                 self.embed_on_host()
 
-    def embed_on_host(self) -> None:
-        """The token embeddings to the host (iron_hostple's embed.bin); the head (tied to them)
-        keeps the quantized copy quantize made."""
-        import iron_hostple
 
-        c, m = self.config, self.model
-        embed = np.asarray(m.embed_tokens.weight).astype(bfloat16)
-        iron_hostple._TABLES.setdefault(id(self), {})[iron_hostple.EMBED] = embed
-        m.embed_tokens.weight = iron.param(np.zeros((1, c.hidden_size), bfloat16))  # no longer read
-        self.embed_rows = iron.state((c.prefill_chunk, c.hidden_size), bfloat16, name=iron_hostple.EMBED)
-        self.host_embed = True
-
-    def lookup(self, ids):
-        # The embeddings from embed_rows, which the host filled with the call's tokens in order.
-        if not self.host_embed:
-            return super().lookup(ids)
-        shape = getattr(ids, "shape", ())
-        if len(shape) == 0:
-            return Copy.step(self.embed_rows[:1])
-        bound = getattr(ids, "valid", None) or {}
-        return Copy.step(self.embed_rows[: bound[0]] if 0 in bound else self.embed_rows[: shape[0]])
-
-    @functools.wraps(CausalLM.body)
-    def body(self, ids=None, **values):
-        if ids is not None and self.host_embed:
-            # a version's input must be read, and no table is left to gather from (iron_hostple)
-            Copy.step(ids, dtype=np.int32)
-        return super().body(ids, **values)
 
     def bonsaiai_conv_pairs(self) -> list:
         """For bonsaiai: each folded Gated DeltaNet layer's two homes of the convolution's rows
@@ -1111,15 +1084,9 @@ if __name__ == "__main__":
 
 
 def bonsaiai_arguments(ap, name: str) -> None:
-    ap.add_argument("--q4", action="store_true",
-                    help="the MLP's projections and the head in 4 bits (q4nx, iron_q4), the token embeddings on "
-                         "the host; the attention's in --attn")
-    ap.add_argument("--attn", choices=("q8", "q4", "bf16"), default="q8",
-                    help="with --q4, the attention's projections: q8 (8.5 bits a weight), q4 or bf16")
-    ap.add_argument("--mlp", choices=("q4", "q6", "q8"), default="q4",
-                    help="with --q4, the MLP: q4nx, or q6 (6.5 bits a weight), q8")
-    ap.add_argument("--head", choices=("q4", "q6", "q8", "bf16"), default="q4",
-                    help="with --q4, the head")
+    import iron_q4
+
+    iron_q4.format_arguments(ap)
     ap.add_argument("--expert-places", type=int, default=None, metavar="N",
                     help="with --q4, N places of an expert's tables a layer (Qwen3.6: at most its 256; iron_qwen35.POOL), the experts in experts.bin "
                          "and copied into a place when chosen (bonsaiai's pool.go)")

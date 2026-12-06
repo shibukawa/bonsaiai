@@ -35,7 +35,6 @@ token embeddings, a weight of their own (0.55 GB of 2B's bf16), go to the host a
 """
 
 import dataclasses
-import functools
 import math
 from pathlib import Path
 
@@ -57,7 +56,8 @@ from iron.lm import (
     SandwichLayer,
 )
 from iron.lm.checkpoint import Checkpoint, renamed, weights_file
-from iron.operators.copy import Copy
+
+from iron_hostembed import HostEmbed
 
 # install()'s formats: on, and the attention's (q8, q4 or bf16).
 _QUANT = {"on": False, "attn": "q8"}
@@ -186,7 +186,7 @@ class Plamo3Layer(SandwichLayer):
         super().__init__(c, i, FusedAttention(c, i), FusedMLP(c), KVCache(c, window))
 
 
-class Plamo3(CausalLM):
+class Plamo3(HostEmbed, CausalLM):
     """PLaMo 3 on ``config``'s shape and a checkpoint's ``weights``."""
 
     config = Plamo3Config
@@ -228,7 +228,6 @@ class Plamo3(CausalLM):
     def quantize(self, attn: str) -> None:
         """The projections in iron_q4's formats (the MLP's and the head's q4nx, the attention's
         attn), the token embeddings to the host (iron_hostple's embed.bin)."""
-        import iron_hostple
         import iron_q4
 
         def q(lin, fmt):
@@ -266,12 +265,7 @@ class Plamo3(CausalLM):
             self.lm_head.weight = iron_q4.q_param(np.pad(w, ((0, pad), (0, 0))), "q4")
         else:
             q(self.lm_head, "q4")
-        m = self.model
-        embed = np.asarray(m.embed_tokens.weight).astype(bfloat16)
-        iron_hostple._TABLES.setdefault(id(self), {})[iron_hostple.EMBED] = embed
-        m.embed_tokens.weight = iron.param(np.zeros((1, c.hidden_size), bfloat16))  # no longer read
-        self.embed_rows = iron.state((c.prefill_chunk, c.hidden_size), bfloat16, name=iron_hostple.EMBED)
-        self.host_embed = True
+        self.embed_on_host()
 
     @property
     def bonsaiai_no_step_barrier(self) -> bool:
@@ -398,23 +392,6 @@ class Plamo3(CausalLM):
             wpost_prev = layer.post_feedforward_layernorm.weight
         return self.draw(yh, call)
 
-    def lookup(self, ids):
-        # The embeddings from embed_rows, which the host filled with the call's tokens in order.
-        if not self.host_embed:
-            return super().lookup(ids)
-        shape = getattr(ids, "shape", ())
-        if len(shape) == 0:
-            return Copy.step(self.embed_rows[:1])
-        bound = getattr(ids, "valid", None) or {}
-        return Copy.step(self.embed_rows[: bound[0]] if 0 in bound else self.embed_rows[: shape[0]])
-
-    @functools.wraps(CausalLM.body)
-    def body(self, ids=None, **values):
-        if ids is not None and self.host_embed:
-            # a version's input must be read, and no table is left to gather from (iron_hostple)
-            Copy.step(ids, dtype=np.int32)
-        return super().body(ids, **values)
-
     @classmethod
     def from_checkpoint(cls, path, *, random_weights=None, max_seq_len=None):
         """``Model.from_checkpoint`` for a local checkpoint without a tokenizer.json: no tokenizer."""
@@ -447,11 +424,9 @@ if __name__ == "__main__":
 
 
 def bonsaiai_arguments(ap, name: str) -> None:
-    ap.add_argument("--q4", action="store_true",
-                    help="the MLP's projections and the head in 4 bits (q4nx, iron_q4), the token embeddings on "
-                         "the host; the attention's in --attn")
-    ap.add_argument("--attn", choices=("q8", "q4", "bf16"), default="q8",
-                    help="with --q4, the attention's projections: q8 (8.5 bits a weight), q4 or bf16")
+    import iron_q4
+
+    iron_q4.format_arguments(ap, mlp_head=False)
 
 
 def bonsaiai_model(a, name: str):

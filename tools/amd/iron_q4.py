@@ -1921,3 +1921,20 @@ def sandwich_linear(h, r, w_post, w_pre, eps: float, weight, scale=None):
     got = op.step(*(given[nm] for nm in names), **kw)
     outs = dict(zip([m.name for m in op.declaration.members if m.name in ("y", "res", "nrm")], got))
     return outs["y"], outs["res"].reshape(h.shape), outs["nrm"].reshape(h.shape)
+
+
+# --- the language models' flags of these formats (their modules' bonsaiai_arguments) -----------
+
+
+def format_arguments(ap, mlp_head: bool = True) -> None:
+    """--q4 and --attn on ap (iron_export_lm.py's parser), and with mlp_head --mlp and --head."""
+    ap.add_argument("--q4", action="store_true",
+                    help="the MLP's projections and the head in 4 bits (q4nx, iron_q4), the token embeddings on "
+                         "the host; the attention's in --attn")
+    ap.add_argument("--attn", choices=("q8", "q4", "bf16"), default="q8",
+                    help="with --q4, the attention's projections: q8 (8.5 bits a weight), q4 or bf16")
+    if mlp_head:
+        ap.add_argument("--mlp", choices=("q4", "q6", "q8"), default="q4",
+                        help="with --q4, the MLP: q4nx, or q6 (6.5 bits a weight), q8")
+        ap.add_argument("--head", choices=("q4", "q6", "q8", "bf16"), default="q4",
+                        help="with --q4, the head")

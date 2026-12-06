@@ -659,13 +659,9 @@ class GptOss(CausalLM):
     def embed_on_host(self) -> None:
         """The token embeddings to the host (iron_hostple's embed.bin, a call's rows in
         embed_rows), as Qwen3.5's: 201088 x 3072 bf16 is 1.2 GB the device would pin."""
-        import iron_hostple
+        import iron_hostembed
 
-        c, m = self.config, self.model
-        embed = np.asarray(m.embed_tokens.weight).astype(bfloat16)
-        iron_hostple._TABLES.setdefault(id(self), {})[iron_hostple.EMBED] = embed
-        m.embed_tokens.weight = iron.param(np.zeros((1, c.hidden_size), bfloat16))
-        self.embed_rows = iron.state((c.prefill_chunk, c.hidden_size), bfloat16, name=iron_hostple.EMBED)
+        iron_hostembed.embed_on_host(self)
 
     def lookup(self, ids):
         shape = getattr(ids, "shape", ())
