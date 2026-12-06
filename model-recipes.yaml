@@ -581,12 +581,11 @@ models:
       convert: {format: int8, format_for: [mlp.router=fp16]}
   Qwen4-35B-A3B:
     apple:
-      # the weights' formats and the tables' fitting: Qwen3.6-35B-A3B's; a draft checked a call
-      # (routed_draft: programs of 2 tokens a call, state-rows, the host replaying the state of
-      # the kept rows): prompt lookup's drafts 3.9-4.3 tokens/s on code that copies the prompt
-      # against 2.4-3.3 with programs of 1, prose 2.7-3.3 against 2.6-3.0 (M2 16 GB short of
-      # memory, in turn; docs/design/llm-qwen.md)
-      convert: {format: lut8, quant: kmeans-minmax, format_for: ["lm_head=lut6r"], routed_draft: "2"}
+      # the weights' formats and the tables' fitting: Qwen3.6-35B-A3B's. No draft checked a call
+      # (routed_draft 2, programs of 2 tokens with state-rows, the host replaying the kept rows'
+      # state): prompt lookup's drafts made code that copies the prompt 9.1 tokens/s against 8.3
+      # with programs of 1, prose 7.8 against 8.7 (M2 16 GB, twice in turn)
+      convert: {format: lut8, quant: kmeans-minmax, format_for: ["lm_head=lut6r"]}
       # the experts the host runs in internal/lowbit's 2 and 3 bit formats, by models.yaml's
       # experts (bonsaiai-dev lowbit -plan): 2bit after Unsloth's UD-IQ2_XXS of Qwen4-35B-A3B (the
       # down one step above the gate and up, the later layers higher) with the gate and up of
@@ -599,8 +598,9 @@ models:
       experts:
         2bit: "0-3:q2i/q3k,4-7:q3k/q3k,8-15:q2i/q3k,16-27:q3k/q3k,28-31:q2i/q3k,32-39:q3k/q3k"
         3bit: "0-39:q3k/q3k"
-      version: 11
-      # 11: a draft checked a call (routed_draft 2): the generating program of 2 tokens with state-rows (sr-q2) in place of q1
+      version: 12
+      # 12: q1 again (no routed_draft: prose slower with the drafts)
+      # (11: a draft checked a call (routed_draft 2): the generating program of 2 tokens with state-rows (sr-q2) in place of q1)
       # (10: the host's indexer out of paged.go into hostindexer.go, out of the programs' code; the programs the same)
       # 9: main's code that writes the programs merged (blocks/routed.go, paged/singlesink.go, split.go, convertai.go)
       # (8: internal/chat/model.go's Prepare takes the experts' format of the machine's memory; the programs the same)
