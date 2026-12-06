@@ -659,7 +659,7 @@ class Lfm3(CausalLM):
 
     def quantize(self, fmts: dict) -> None:
         """Put the loaded weights in ``fmts``' formats (``install_q4``)."""
-        import iron_hostple
+        import iron_hostembed
         import iron_q4
 
         def q(w, fmt):
@@ -721,12 +721,9 @@ class Lfm3(CausalLM):
         if fmts["head"] == "bf16":
             return
         # The head is tied to the embeddings: its own copy quantized, the embeddings to the host.
-        c = self.config
         embed = np.asarray(self.model.embed_tokens.weight)
-        iron_hostple._TABLES.setdefault(id(self), {})[iron_hostple.EMBED] = embed.astype(bfloat16)
         self.lm_head.weight = q(embed, fmts["head"])
-        self.model.embed_tokens.weight = iron.param(np.zeros((1, c.hidden_size), bfloat16))  # unread
-        self.embed_rows = iron.state((c.prefill_chunk, c.hidden_size), bfloat16, name=iron_hostple.EMBED)
+        iron_hostembed.embed_on_host(self, embed)
 
     def lookup(self, ids):
         # From embed_rows, which the host fills with the call's tokens' rows in order.

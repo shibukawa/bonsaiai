@@ -32,6 +32,8 @@ from ml_dtypes import bfloat16
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import iron_fused_object  # noqa: E402
+
 CORES, COLS = 4, 8
 MT, Y_MT, KT = 32, 16, 256
 CB_Y = CORES * Y_MT  # 64 bf16 per column emit
@@ -315,33 +317,7 @@ def dense_step_operator(
                         pre(xp, st, cnt, i32(p))
                         x_f.release(1)
                     for _ in range_(cnt[8]):
-                        x = x_f.acquire(1)
-                        begin(x, st, cnt)
-                        for o in range_(cnt[1]):
-                            for b in range_(cnt[2]):
-                                blk = w_f.acquire(1)
-                                block(blk, x, st, cnt, i32(o), i32(b))
-                                w_f.release(1)
-                            for _ in range_(cnt[11]):
-                                ptx = tx_f.acquire(1)
-                                peer_tx(st, cnt, i32(o), ptx)
-                                tx_f.release(1)
-                                prx = rx_f.acquire(1)
-                                peer_rx(st, cnt, i32(o), prx)
-                                rx_f.release(1)
-                            for q in range_(cnt[3]):
-                                y = y_f.acquire(1)
-                                emit(st, x, cnt, i32(o), i32(q), y)
-                                y_f.release(1)
-                        x_f.release(1)
-                        for b in range_(cnt[4]):
-                            xb = x_f.acquire(1)
-                            xblock(xb, st, cnt, i32(b))
-                            x_f.release(1)
-                        for q in range_(cnt[5]):
-                            y = y_f.acquire(1)
-                            tail(st, cnt, i32(q), y)
-                            y_f.release(1)
+                        iron_fused_object.run_object(x_f, w_f, y_f, tx_f, rx_f, st, cnt, i32, begin, block, emit, xblock, tail, peer_tx, peer_rx)
 
             workers, rtps = [], []
             for l in range(n):

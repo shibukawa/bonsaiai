@@ -26,7 +26,6 @@ embeddings go to the host (iron_hostple's embed.bin, as Qwen3.5's).
 """
 
 import dataclasses
-import functools
 import os
 
 import numpy as np
@@ -37,7 +36,7 @@ from iron import Precision, lm
 from iron.lm import Attention, CausalLM, DecoderConfig, DecoderLayer, Linear
 
 import iron_verify
-from iron.operators.copy import Copy
+from iron_hostembed import HostEmbed
 
 # A q6 or q8 MLP's gate and up as one table (iron_q4's glu_param), as iron_qwen35.FUSE_GLU.
 FUSE_GLU = True
@@ -334,7 +333,7 @@ class Qwen3Layer(DecoderLayer):
         return x, ("pending", self.ffn(None, g=g))
 
 
-class Qwen3(CausalLM):
+class Qwen3(HostEmbed, CausalLM):
     """Qwen3 (or Qwen2) on ``config``'s shape and a checkpoint's ``weights``."""
 
     config = Qwen3Config
@@ -550,33 +549,7 @@ class Qwen3(CausalLM):
             pad = -len(w) % HEAD_ALIGN
             self.lm_head.weight = iron_q4.q_param(np.pad(w, ((0, pad), (0, 0))), fmts["head"])
 
-    def embed_on_host(self) -> None:
-        """The token embeddings to the host (iron_hostple's embed.bin)."""
-        import iron_hostple
 
-        c, m = self.config, self.model
-        embed = np.asarray(m.embed_tokens.weight).astype(bfloat16)
-        iron_hostple._TABLES.setdefault(id(self), {})[iron_hostple.EMBED] = embed
-        m.embed_tokens.weight = iron.param(np.zeros((1, c.hidden_size), bfloat16))  # no longer read
-        self.embed_rows = iron.state((c.prefill_chunk, c.hidden_size), bfloat16, name=iron_hostple.EMBED)
-        self.host_embed = True
-
-    def lookup(self, ids):
-        # The embeddings from embed_rows, which the host filled with the call's tokens in order.
-        if not self.host_embed:
-            return super().lookup(ids)
-        shape = getattr(ids, "shape", ())
-        if len(shape) == 0:
-            return Copy.step(self.embed_rows[:1])
-        bound = getattr(ids, "valid", None) or {}
-        return Copy.step(self.embed_rows[: bound[0]] if 0 in bound else self.embed_rows[: shape[0]])
-
-    @functools.wraps(CausalLM.body)
-    def body(self, ids=None, **values):
-        if ids is not None and self.host_embed:
-            # a version's input must be read, and no table is left to gather from (iron_hostple)
-            Copy.step(ids, dtype=np.int32)
-        return super().body(ids, **values)
 
 
 class Qwen2(Qwen3):
@@ -596,15 +569,9 @@ if __name__ == "__main__":
 
 
 def bonsaiai_arguments(ap, name: str) -> None:
-    ap.add_argument("--q4", action="store_true",
-                    help="the MLP's projections and the head in 4 bits (q4nx, iron_q4), the token embeddings on "
-                         "the host; the attention's in --attn")
-    ap.add_argument("--attn", choices=("q8", "q4", "bf16"), default="q8",
-                    help="with --q4, the attention's projections: q8 (8.5 bits a weight), q4 or bf16")
-    ap.add_argument("--mlp", choices=("q4", "q6", "q8"), default="q4",
-                    help="with --q4, the MLP: q4nx, or q6 (6.5 bits a weight), q8")
-    ap.add_argument("--head", choices=("q4", "q6", "q8", "bf16"), default="q4",
-                    help="with --q4, the head")
+    import iron_q4
+
+    iron_q4.format_arguments(ap)
 
 
 def bonsaiai_model(a, name: str):
