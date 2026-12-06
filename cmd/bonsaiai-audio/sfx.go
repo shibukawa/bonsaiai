@@ -103,7 +103,7 @@ func (c *GenerateCmd) runSFX(ctx context.Context, st ai.Store) error {
 		case sound.EffectLoading:
 			console.Preparing()
 			if o.Duration > sound.EffectWindowSeconds*time.Second {
-				logf("  a sound over %ds is made in a window of 60s: its first load compiles its programs (about 7 min on an M3)", sound.EffectWindowSeconds)
+				logf("  a sound over %ds is made in a window of 60s: its first load compiles its programs (about 7 min on an M3, 14 min on a Snapdragon X2)", sound.EffectWindowSeconds)
 			}
 			done = spinner(lw, fmt.Sprintf("loading %s (%s)", use.Name(), g.Programs()))
 		case sound.EffectLoaded:

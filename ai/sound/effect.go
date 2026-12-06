@@ -50,8 +50,10 @@ var effectRole = &airole.Role{
 	// (chat.PrepareTokenizer) in the files, as "tokenizer": a store prepared before named none,
 	// and Load then read the checkpoint's tokenizer.json, which a checkpoint fetched since is
 	// without; 3: on AMD's NPU the DiT's pair groups and the text's keys and values (sfx.Paths.TextKV,
-	// "textkv") of an export made with them
-	Revision: 3,
+	// "textkv") of an export made with them; 4: on the Hexagon NPU the DiT's programs over the
+	// window of 60 seconds (sfx.Paths.Windows, "blocks-f3000"), which a store prepared before
+	// is without (it made up to 30 seconds)
+	Revision: 4,
 }
 
 // EffectGenerator makes sound effects (MOSS-SoundEffect): the text encoder reads the

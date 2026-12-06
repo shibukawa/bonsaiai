@@ -38,8 +38,19 @@ const (
 // group of blocks holds them all, the weights once (llm.WriteAIFunctions).
 var Lengths = []int{Frames, 2 * Frames}
 
+// windowPrograms are the backends (program formats) whose DiT runs over Lengths in programs of
+// their own, a group's program a length (Paths.Windows): their programs hold one function, the
+// weights in each.
+var windowPrograms = map[string]bool{}
+
 // LengthFunction is the function of a DiT's program of several lengths that runs over frames.
 func LengthFunction(frames int) string { return fmt.Sprintf("f%d", frames) }
+
+// windowKind is the kind of the program of the DiT's group from block first over frames
+// latents, a window of its own (windowPrograms).
+func windowKind(first, frames int) string {
+	return fmt.Sprintf("dit-blocks-%d-%s", first, LengthFunction(frames))
+}
 
 // LengthFor is the frames of lengths (the DiT's functions; none: Frames alone) a sound of seconds
 // is denoised over: the shortest that holds it, at least Frames. BONSAIAI_DEV=sfx.frames=N takes
