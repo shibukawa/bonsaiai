@@ -548,6 +548,11 @@ Speed-ups since (M2 16 GB, `2bit`, 2026-12-06):
     whole, so Qwen4's recipe gives no `routed_draft`; the means stay for the MTP layer's drafts,
     which would need its own 256 experts, the model's 4 streams before the mixer as its input, and
     the derived checkpoint and the packs again.
+  - *The experts of small weight skipped* (`BONSAIAI_DEV=moe.min-ratio=R`: those under R of the
+    top's weight, the others' weights scaled to the same sum), `2bit`: the perplexity of the model's
+    answers and the docs 2.51 and 11.02 (none skipped), 2.52 and 11.09 (R 0.1), 2.60 and 11.37
+    (0.2), 2.87 and 11.92 (0.3); generating 9.15, 8.98, 9.17 and 9.45 tokens/s. A layer's experts
+    run over the cores, and those skipped are the less used: the time hardly falls.
   - *A prompt's hot experts on the Neural Engine with the experts in 2 and 3 bits* (the MXFP4
     pack's `tryRunPrefillNPU`, each row of a lowbit matrix made int8 with a scale of the row): a
     prompt of 3210 tokens read in 186 s against 36 on the CPU. Making a hot expert's whole
