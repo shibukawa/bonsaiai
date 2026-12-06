@@ -1,4 +1,4 @@
-//go:build arm64
+//go:build arm64 || amd64
 
 // Package qnnlower builds a MIL program made by internal/mlpackage as a QNN graph for the HTP
 // (Qualcomm's Hexagon NPU), as internal/ovlower writes one as OpenVINO IR: the architectures of

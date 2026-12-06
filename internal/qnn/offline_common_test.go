@@ -3,16 +3,14 @@
 package qnn
 
 import (
-	"encoding/binary"
 	"math"
 	"math/rand/v2"
 	"os"
+	"path/filepath"
 	"strconv"
 	"testing"
 
 	"golang.org/x/sys/windows"
-
-	"github.com/shibukawa/bonsaiai/internal/vecops"
 )
 
 // offlineGraph is a small graph (a MatMul of fp16, a Sigmoid, an Add of a constant) of fixed
@@ -24,12 +22,12 @@ func offlineGraph(t *testing.T, c *Context) (*Graph, *Tensor, *Tensor) {
 	for i := range w {
 		w[i] = float32(rng.NormFloat64() / 16)
 	}
-	g, err := c.NewGraph("offline", offFP16())
+	g, err := c.NewGraph("offline", fp16Config())
 	if err != nil {
 		t.Fatal(err)
 	}
 	in, _ := g.Tensor(TensorSpec{Name: "x", Type: TensorAppWrite, DataType: DataTypeFloat16, Dims: []uint32{1, K}})
-	wt, _ := g.Tensor(TensorSpec{Name: "w", Type: TensorStatic, DataType: DataTypeFloat16, Dims: []uint32{K, N}, Data: offF16(w)})
+	wt, _ := g.Tensor(TensorSpec{Name: "w", Type: TensorStatic, DataType: DataTypeFloat16, Dims: []uint32{K, N}, Data: f16(w)})
 	mm, _ := g.Tensor(TensorSpec{Name: "mm", Type: TensorNative, DataType: DataTypeFloat16, Dims: []uint32{1, N}})
 	sg, _ := g.Tensor(TensorSpec{Name: "sg", Type: TensorNative, DataType: DataTypeFloat16, Dims: []uint32{1, N}})
 	out, _ := g.Tensor(TensorSpec{Name: "y", Type: TensorAppRead, DataType: DataTypeFloat16, Dims: []uint32{1, N}})
@@ -50,13 +48,13 @@ func offlineWant() (x, y []float32) {
 	rng := rand.New(rand.NewPCG(7, 8))
 	w := make([]float32, K*N)
 	for i := range w {
-		w[i] = offFromF16(offF16([]float32{float32(rng.NormFloat64() / 16)}))[0]
+		w[i] = fromF16(f16([]float32{float32(rng.NormFloat64() / 16)}))[0]
 	}
 	x = make([]float32, K)
 	for i := range x {
 		x[i] = float32(math.Sin(float64(i)))
 	}
-	x = offFromF16(offF16(x))
+	x = fromF16(f16(x))
 	y = make([]float32, N)
 	for j := range N {
 		var s float64
@@ -106,6 +104,17 @@ func TestOfflineCompile(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("%d bytes written", len(bin))
+	if sysLib := filepath.Join(filepath.Dir(os.Getenv(LibEnv)), "QnnSystem.dll"); statOK(sysLib) {
+		sys, err := LoadSystem(sysLib)
+		if err != nil {
+			t.Fatal(err)
+		}
+		info, err := sys.BinaryInfo(bin)
+		if err != nil {
+			t.Fatalf("QnnSystem: %v", err)
+		}
+		t.Logf("QnnSystem %v: build %q, soc %q (model %d), context blob v%v", sys.Version, info.BuildID, info.SocVersion, info.SocModel, info.ContextBlobVersion)
+	}
 }
 
 func moduleLoaded(name string) bool {
@@ -114,31 +123,14 @@ func moduleLoaded(name string) bool {
 	return windows.GetModuleHandleEx(windows.GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, n, &h) == nil
 }
 
-func offF16(v []float32) []byte {
-	b := make([]byte, 2*len(v))
-	for i, x := range v {
-		binary.LittleEndian.PutUint16(b[2*i:], vecops.F16Bits(x))
-	}
-	return b
-}
-
-func offFromF16(b []byte) []float32 {
-	v := make([]float32, len(b)/2)
-	for i := range v {
-		v[i] = vecops.F16Value(binary.LittleEndian.Uint16(b[2*i:]))
-	}
-	return v
-}
-
-func offFP16() HTPGraphConfig {
-	c := HTPGraphConfig{Option: HTPGraphPrecision}
-	c.U[0] = PrecisionFloat16
-	return c
-}
-
 func b2i(b bool) int {
 	if b {
 		return 1
 	}
 	return 0
+}
+
+func statOK(p string) bool {
+	_, err := os.Stat(p)
+	return err == nil
 }

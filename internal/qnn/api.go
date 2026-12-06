@@ -287,6 +287,18 @@ func (a *API) NewBackend(level uint32) (*Backend, error) {
 	return b, nil
 }
 
+// customConfigUnionAt returns the word at which QnnHtpDevice_CustomConfig_t's union lies for
+// HTP API v: 2 (offset 8) when the union holds a pointer, else 1 (offset 4). From the headers
+// of QAIRT 2.32 to 2.52 (HTP API 5.32 to 5.52; QAIRT 2.42's is 5.41): 5.34 held useCustomSetting
+// (a void*), 5.47 and 5.48 htpExtension (a void*), and from 5.50 useDynamicPartitioning holds
+// rsmHandle; the others hold 32-bit fields only.
+func customConfigUnionAt(v Version) int {
+	if v.Major > 5 || v.Major == 5 && (v.Minor >= 50 || v.Minor == 34 || v.Minor == 47 || v.Minor == 48) {
+		return 2
+	}
+	return 1
+}
+
 // NewOfflineBackend makes a backend whose device is an HTP of architecture arch (QnnHtpDevice_Arch_t:
 // 73, 81) and SoC soc (Qnn_SocModel_t; 0 for none) as the custom configs say, not the one
 // this machine has: a front end that prepares graphs on the host (QAIRT's QnnHtp with
@@ -297,17 +309,19 @@ func (a *API) NewOfflineBackend(arch, soc uint32) (*Backend, error) {
 	if err := a.check("QnnBackend_create", a.backendCreate(0, 0, &b.h)); err != nil {
 		return nil, err
 	}
-	// QnnHtpDevice_CustomConfig_t: the option, then its union at 8 (QnnHtpDevice_Minimum_Arch_t:
-	// deviceId, arch; or socModel)
-	type htpDeviceConfig struct {
-		Option uint32
-		_      uint32
-		A, B   uint32
-		_      uint64
-	}
-	custom := []*htpDeviceConfig{{Option: 1, A: 0, B: arch}}
+	// QnnHtpDevice_CustomConfig_t: the option, then its union (QnnHtpDevice_Minimum_Arch_t:
+	// deviceId, arch; or socModel), at 4 or 8 as the version says (customConfigUnionAt). Written
+	// at the wrong place, QAIRT 2.41 read the arch as none and compiled for its default HTP, and
+	// the SoC as 0.
+	type htpDeviceConfig [6]uint32
+	u := customConfigUnionAt(a.Version.Backend)
+	arc := &htpDeviceConfig{}
+	arc[0], arc[u], arc[u+1] = 1, 0, arch
+	custom := []*htpDeviceConfig{arc}
 	if soc != 0 {
-		custom = append(custom, &htpDeviceConfig{Option: 0, A: soc})
+		c := &htpDeviceConfig{}
+		c[0], c[u] = 0, soc
+		custom = append(custom, c)
 	}
 	var cfgs []*deviceConfig
 	for _, c := range custom {

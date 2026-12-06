@@ -360,6 +360,9 @@ func (e *Engine) loadAny(ctx context.Context, req daemon.LoadRequest, log io.Wri
 		e.relay.set(log, req.Terminal)
 		defer e.relay.set(nil, false)
 	}
+	// the client's: what the load waits for (another process's Neural Engine, llm's lock) is
+	// said on its log too
+	ctx = syncx.WithCaller(ctx, syncx.Caller{Who: who, Log: log})
 	m, ce, iron, err := loadChat(ctx, req, &e.relay, func(name string) *held {
 		e.mu.Lock()
 		defer e.mu.Unlock()

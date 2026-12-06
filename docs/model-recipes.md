@@ -255,7 +255,7 @@ models:
   - 規則は書き出しの名前に入る (`…-int8-int8-f028d13a7-g4-q512-…`: 規則を並べた順の SHA-256 の頭 8 桁)。規則のない書き出しの名前は前と同じ
   - ほかの `convert` の値と同じく、変えたら版を上げる (`go test ./internal/recipe` が止める)。`memory`、`bytes`、`disk` (models.yaml) も測り直す
   - レシピに書く前に試すには `bonsaiai-image convert DIR -m OUT --format-for dit.blocks.0.=fp16,...` で書き出しを作り、`bonsaiai-image generate -m OUT` で描く
-- **Ming-Image** (2026-12-03 にコードから移した): `text_format` (Ling の射影)、`experts_format` / `experts_group` / `experts_quant` (Neural Engine で動かすときの専門家)、`dit_format`、`vae_format`、`group` (DiT のプログラムあたりのブロック)、`qchunk` (VAE の注意の一度のクエリ)。読むのは `ming.FromRecipe` (`ming.Prepare` が呼ぶ)。コードの既定はレシピを読まない `tools/coreai/mingimage` のためだけに残した
+- **Ming-Image** (2026-12-03 にコードから移した): `text_format` (Ling の射影)、`experts_format` / `experts_group` / `experts_quant` (Neural Engine で動かすときの専門家)、`dit_format`、`vae_format`、`group` (DiT のプログラムあたりのブロック)、`qchunk` (VAE の注意の一度のクエリ)。読むのは `ming.FromRecipe` (`ming.Prepare` が呼ぶ)。コードの既定はレシピを読まない `tools/coreai/archive/mingimage` のためだけに残した
 - 移したとき (d1、MOSS、Ming-Image) は、`tools/coreai/same-exports.sh` で前と後の書き出しがバイトまで同じことを見て、Core AI の版は上げずに `-update` だけした。Ming-Image は `image/transformer/diffusion_pytorch_model.safetensors` (ホストが読む重み) だけが違ったが、テンソルの名前、形、値は同じで、ファイルの中の並びだけが違う (`hostWeights` が読むシャードの順がマップの順で、前から毎回変わる)。MOSS の AMD はレシピの指紋が変わるので版を 5 に上げ、取得元の v4 を中身はそのまま v5 に置き直した
 - 視覚と音声の `format` は書き出しの名前にも入る (`rtmdet-…-r1-fp16-640`)。動かすときも名前を作るのでレシピを読む (組み込みのレシピ)。書き出しの場所からモデルを引くので、動かしながら作る大きさ (DA3、MoGe、YuNet、PP-OCR) も同じ値になる
 - 2026-12-03 にコードから移した残り (Hugging Face に上げる前の点検で見つかったもの)。どれも値は前のコードと同じで、Core AI の版は上げずに `-update` だけした (Mac の `tools/coreai/same-exports.sh` でバイトまで同じことをまだ確かめていない)。AMD のレシピ (args) は変えていないので AMD の版と取得元の書き出しはそのまま
@@ -300,13 +300,16 @@ Hexagon NPU の HTP 向けにコンパイルしたチャットのモデルのパ
 qualcomm:
   # パッケージを書くコード (モデルの apple.code に足す): MIL と重み、QNN のグラフへの下ろし方、
   # 較正、1 つの塊の attention、コンパイラの最適化のレベル
-  code: [internal/mlpackage, internal/llm/manifest.go, internal/llm/weights.go, internal/qnn/qnnlower, internal/llm/calib, internal/chat/qnncalib.go, internal/backend/qnn/opt.go]
+  code: [internal/mlpackage, internal/llm/manifest.go, internal/llm/weights.go, internal/qnn/qnnlower, internal/llm/calib, internal/chat/qnncalib.go, internal/backend/qnn/opt.go, internal/qnn/qnnprep]
   calibration: {tokens: 256, margin: 2}   # 整数の経路の活性の範囲の測り方
+  prebuild:                               # パッケージを作る HTP のアーキテクチャと、作り方
+    v73: {qairt: 2.41.0.251128, vtcm: 8}  # Snapdragon X
+    v81: {qairt: 2.41.0.251128, vtcm: 8}  # Snapdragon X2
 
 models:
   LFM3-1.7B:
     qualcomm:
-      version: 2                 # パッケージの版。取得元では converted/LFM3-1.7B/qnn-v81/chat/v2
+      version: 3                 # パッケージの版。取得元では converted/LFM3-1.7B/qnn-v81/chat/v3 (qnn-v73 も)
       convert: {format: int8}    # 重みの形式 (int8: HTP の整数の経路)。書かなければ GraphNPU の fp16
       # code: [...]              # このモデルだけのコード (apple.code と qualcomm.code の後に)
 ```
@@ -315,11 +318,12 @@ models:
 - **`draft`** (2026-12-04): チャットのモデルの、生成するプログラムの 1 回のトークン数 (下書きの確かめ)。コマンド (`--draft`) と定義の `settings` が言わないときの既定で、なければ 8。`1` で下書きなし (`ai/text/engine` が `chat.RecipeInt` で読む)。HTP では 8 トークンのプログラムが 1 トークンのものより重く (Gemma 4 E2B の int8 で 1 ステップ 50 ms 対 29 ms)、プロンプトから引く下書きがほとんど当たらないモデル (Gemma 4 E2B の物語で 1157 中 64、翻訳で 14 中 0) では遅くなる。Gemma 4 E2B と PLaMo 3 Translate (0.8B、2B、8B) が `1`
 - 用意の記録 (`store.json`) は、用意したときのレシピの指紋を持つ (言語モデルの役割: chat、translate、embed。値 `recipe`、`chat.RecipeFingerprint`: その NPU の `qualcomm.convert` と較正、`intel.convert`、Apple の `AppleFingerprint`)。今のレシピの指紋と違う記録は、役割の `Usable` (`chat.CurrentRecipe`) が使えないとし、用意し直す: 名前の変わったプログラム (形式) や新しい `v0-HASH` のパッケージを作るか取得元から取る。2026-12-04 より前の記録は指紋を持たないので、一度だけ用意し直す (ファイルはあるので変換はない)。定義の `programs` で手で渡したプログラム (`programs_given`) と AMD の書き出し (版で決まる) は見ない。それまでは、Gemma 4 E2B を int8 にしても、用意済みの機械は fp16 のプログラムを使い続け、`bonsaiai models outdated` も見つけなかった (2026-12-04)
 - **`calibration`** (ファイル全体だけ。利用者の層には書けない): int8 の重みに 16 ビットの活性を掛ける経路の、活性の範囲の測り方。変換のときに CPU で測り (`internal/llm/calib`)、プログラムの `qnn-ranges.json` に書く。各テキストの `tokens` 個のトークンを読み、範囲を `margin` 倍する。書かなければ 256 と 2
-- **`version`**: パッケージの版。上げるのは、`convert`、`calibration`、またはパッケージを書くコードが変わって中身が変わったとき。パッケージを書くコードは、モデルの `apple.code` (アーキテクチャの変換。Core AI と共有)、`qualcomm.code`、モデルの `qualcomm.code` の順。`internal/recipe/testdata/qualcomm-versions.txt` に版ごとの指紋 (`QualcommFingerprint`: `convert` と `calibration`) とコードの hash (`CodeHash`) があり、同じ版のまま変わると `TestQualcommVersions` が落ちる。版を上げてから `go test ./internal/recipe -run TestQualcommVersions -update`。版がないモデルのパッケージは `v0-HASH`
-- パッケージの鍵には、モデルの元のファイル、動かすときの設定、`qnnPrebuiltVersion`、`qnnlower.FormatVersion`、コンパイラの最適化のレベル (`qnnbackend.OptLevel`)、レシピの指紋が入る。利用者の層で `convert` を変えると、別のパッケージになる
-- コンパイラの最適化のレベルは、端末のコンパイルとパッケージ作り (`Prebuild`) で同じものを使う (`internal/backend/qnn/opt.go` の `DefaultOpt` = 3。`BONSAIAI_DEV=qnn.opt=N` で変える)。レシピには書かない。端末で動かすときにも読む値で、`internal/recipe` は QNN のバックエンドを読み込むので、逆向きには読めないため
+- **`prebuild`** (2026-12-06。ファイル全体だけ): パッケージを作る HTP のアーキテクチャ (`v73`: Snapdragon X、`v81`: Snapdragon X2) ごとの作り方。パッケージはどれも 1 台の Windows で、QAIRT の x86-64 のコンパイラがオフラインで作る (`internal/qnn/qnnprep`。Snapdragon のドライバーは自分の HTP 向けにしかコンパイルしない)。`qairt` はコンパイラの版で、`internal/qnn/qairt` がそのファイルの SHA-256 を固定し、Qualcomm の SDK の zip から Range で取る。版は、文脈の blob の版を通して、どのドライバーが読めるかを決める (2.37〜2.41 は 3.3.3 で、HNRD 2.41 が読む。2.42 からは断られる。[design/qualcomm.md](design/qualcomm.md) 10 節)。`vtcm` はグラフが使う VTCM (MB)。書かないとオフラインのコンパイラの小さな既定になり、1 トークンが 1.5〜2 倍遅かった。`soc` はコンパイルする SoC (`Qnn_SocModel_t`、書かなければアーキテクチャの既定)。指紋 (`QualcommFingerprint`) に入るので、変えたら全モデルの `version` を上げる
+- **`version`**: パッケージの版。上げるのは、`convert`、`calibration`、`prebuild`、またはパッケージを書くコードが変わって中身が変わったとき。パッケージを書くコードは、モデルの `apple.code` (アーキテクチャの変換。Core AI と共有)、`qualcomm.code`、モデルの `qualcomm.code` の順。`internal/recipe/testdata/qualcomm-versions.txt` に版ごとの指紋 (`QualcommFingerprint`: `convert`、`calibration`、`prebuild`) とコードの hash (`CodeHash`) があり、同じ版のまま変わると `TestQualcommVersions` が落ちる。版を上げてから `go test ./internal/recipe -run TestQualcommVersions -update`。版がないモデルのパッケージは `v0-HASH`
+- パッケージの鍵には、モデルの元のファイル、動かすときの設定、`qnnPrebuiltVersion` (2: オフラインのコンパイル)、`qnnlower.FormatVersion`、コンパイラの最適化のレベル (`qnnbackend.OptLevel`)、そのアーキテクチャの `prebuild` (QAIRT の版、VTCM、SoC)、レシピの指紋が入る。利用者の層で `convert` を変えると、別のパッケージになる
+- コンパイラの最適化のレベルは、端末のコンパイルとパッケージ作り (`internal/qnn/qnnprep`) で同じものを使う (`internal/backend/qnn/opt.go` の `DefaultOpt` = 3。`BONSAIAI_DEV=qnn.opt=N` で変える)。レシピには書かない。端末で動かすときにも読む値で、`internal/recipe` は QNN のバックエンドを読み込むので、逆向きには読めないため
 - バックエンド全体の決まり (いちばん短い塊 512、1 つの塊の attention の形 `paged.Single`、形式の確かめ) は `internal/llm/backends.go` の `GraphNPU` に残す。モデルによらないので、モデルを足しても変わらない
-- 作るのは `bonsaiai-dev models package MODEL/qnn-ARCH` (その HTP の Snapdragon で)。どの HTP のパッケージにも同じ版が効く (`targets.qnn`)。鍵にはファイルのコミットを入れない (パッケージはネットなしで動く)
+- 作るのは `bonsaiai-dev models package MODEL/qnn` (`prebuild` のすべてのアーキテクチャ。`MODEL/qnn-v81` で 1 つ。モデルの名前だけでも、版のあるモデルなら作る)。Windows ならどこでも (x86-64 ではそのプロセスで、Windows on Arm ではチェックアウトから `GOARCH=amd64` でビルドした補助プログラム `internal/qnn/qnnprep/qnnc` をエミュレーションで。`BONSAIAI_QNN_COMPILER` でほかの補助プログラムを指せる)。Snapdragon は要らない。どの HTP のパッケージにも同じ版が効く (`targets.qnn`)。鍵にはファイルのコミットを入れない (パッケージはネットなしで動く)
 - いまは dense のモデルだけ。中身と取り方は [design/distribution.md](design/distribution.md) の Qualcomm packages
 - **画像のモデル (Anima、2026-12-03)**: パッケージはまだなく (`version` なし)、端末で初回に変換とコンパイルをする (Intel と同じ)。`convert` に Intel の `intel.convert` と同じ名前で `text_format`、`dit_format` (どちらも `int8`。線形層は 1 × 1 の `Conv2d` で fp16 と 6 % 以内の速さ、重みと読み込みは半分)、`group` (4)、`qchunk` (512) と、Qualcomm だけの `dit_rows` (DiT のプログラムの行の段。`[1024, 4096]` で 512² は 1024 行、1MP 級の 7 つの大きさは 4096 行の 1 組を共有する: HTP はグラフの間で重みを共有できないので、大きさごとの DiT を持たない。design/qualcomm.md 11 節) と `vae_split` (VAE の 10 段をプログラムに分ける切れ目。`[5]` で 0〜4 と 5〜9 の 2 本。Hexagon NPU はプログラムの読み込みと解放が 1 本 1〜2.5 秒かかり、段ごとでは VAE が 7.3 秒、2 本で 2.5 秒) を書く。読むのは `anima.FromRecipe` (`recipe.go`)。どれも書き出しの名前に入り (`-r1024_4096-s5`)、書き出しの `manifest.json` に残るので、動かすときはそこから読む
 

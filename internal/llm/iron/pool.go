@@ -19,8 +19,7 @@ import (
 )
 
 // A mixture of experts whose layers' tables hold fewer places than experts (Manifest.ExpertsPool,
-// iron_export_lm.py --expert-places: gpt-oss's GPTOSS_EXPERT_PLACES, Qwen3.6's iron_qwen35.POOL,
-// LFM2-MoE's iron_lfm2moe.POOL). The NPU reads only the pinned banks, so an expert runs from a
+// iron_export_lm.py --expert-places: gpt-oss's GPTOSS_EXPERT_PLACES, Qwen3.6's iron_qwen35.POOL). The NPU reads only the pinned banks, so an expert runs from a
 // place: the host copies an expert chosen and not in one from the export's experts.bin (mapped,
 // in the page cache) over the place of the expert of the layer least used lately, never one
 // chosen in the same step or a core expert (models.yaml's experts_core) while another will do.

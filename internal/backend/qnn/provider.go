@@ -68,7 +68,7 @@ func loadRuntime() (*qnn.API, *qnn.Backend, error) {
 }
 
 // holdRuntime is loadRuntime's backend held as a device holds it until release is called: it is
-// not freed under a caller that uses it outside a device (ValidateContext, Prebuild).
+// not freed under a caller that uses it outside a device (ValidateContext).
 func holdRuntime() (b *qnn.Backend, release func(), err error) {
 	_, b, err = loadRuntime()
 	if err != nil {
@@ -262,7 +262,7 @@ func (d *device) Close() error {
 
 // Compile builds a Core ML program (.mlpackage) as a QNN graph, or reads its compiled context
 // from the compile cache. A prebuilt context (NAME.qnn with its description NAME.qnn.json beside
-// it: internal/chat's qnn-ARCH packages, Prebuild) is read as it is.
+// it: internal/chat's qnn-ARCH packages, internal/qnn/qnnprep) is read as it is.
 func (d *device) Compile(ctx context.Context, src types.GraphSource) (backend.Graph, error) {
 	if src.Format == types.GraphFormatNative && strings.HasSuffix(src.Path, ContextExt) && src.Function == "" {
 		m, err := loadContext(d.b, src.Path)
@@ -342,11 +342,11 @@ func (d *device) build(path string) ([]byte, qnnlower.Meta, error) {
 // cached reads a compiled context and its description from the cache; a binary the driver
 // does not take (another HNRD) is compiled again.
 func (d *device) cached(dir, key string) (*qnnlower.Model, bool) {
-	bp, ok := cache.Lookup(dir, key, ".qnn")
+	bp, ok := cache.Lookup(dir, key, ContextExt)
 	if !ok {
 		return nil, false
 	}
-	mp, ok := cache.Lookup(dir, key, ".qnn.json")
+	mp, ok := cache.Lookup(dir, key, MetaExt)
 	if !ok {
 		return nil, false
 	}
@@ -400,10 +400,10 @@ func (d *device) store(dir, key, source string, bin []byte, meta qnnlower.Meta) 
 	if err != nil {
 		return
 	}
-	if _, err := cache.Store(dir, key, ".qnn.json", func(tmp string) error { return os.WriteFile(tmp, raw, 0o644) }); err != nil {
+	if _, err := cache.Store(dir, key, MetaExt, func(tmp string) error { return os.WriteFile(tmp, raw, 0o644) }); err != nil {
 		return
 	}
-	if _, err := cache.Store(dir, key, ".qnn", func(tmp string) error { return os.WriteFile(tmp, bin, 0o644) }); err != nil {
+	if _, err := cache.Store(dir, key, ContextExt, func(tmp string) error { return os.WriteFile(tmp, bin, 0o644) }); err != nil {
 		return
 	}
 	markValid(dir, key) // this driver compiled it

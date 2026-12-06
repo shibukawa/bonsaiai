@@ -26,7 +26,7 @@ import (
 //
 // BONSAIAI_DEV=iron.lookup.cost is the cost of a check in steps; BONSAIAI_DEV=iron.lookup.trace=FILE adds
 // a line a call, "KIND MATCH DRAFTS RIGHT MS" (step, check, leave, and left when the drafts left
-// unchecked are known: tools/amd/draft_analyze.py reads it). Checking every draft, as before the
+// unchecked are known: tools/amd/probes/draft_analyze.py reads it). Checking every draft, as before the
 // policy, is gone (2026-11-27): prose ran slower than with no drafts (docs/design/amd-llm.md).
 type draftPolicy struct {
 	ok, bad [draftBuckets]float64 // drafts that were right, and drafts that ended a run, decayed

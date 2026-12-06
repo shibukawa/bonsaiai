@@ -93,7 +93,7 @@ Snapdragon の NPU で動かすために調べて分かったことの入口。�
 
 ### 混合専門家: 選んだ専門家の重み (2026-12-03)
 
-トークンの専門家はホストが選ぶ (llm.Routed) ので、HTP は実行時に知る重みを読むことになる。HNRD 2.41 の標準の HTP (自前の DSP コードなし) では、どの方法もグラフに持った重みの速さで読めなかった。LFM2-8B-A1B の形: 専門家は 2048 × 1792 の SwiGLU (int8 で 11 MB)、1 トークン 32 個から 4 個。1 行 (生成の 1 トークン)、最適化の段階 3、RPC ポーリング (`internal/qnn` の `TestDynamicExperts`、`TestSwitchedExperts`)。
+トークンの専門家はホストが選ぶ (llm.Routed) ので、HTP は実行時に知る重みを読むことになる。HNRD 2.41 の標準の HTP (自前の DSP コードなし) では、どの方法もグラフに持った重みの速さで読めなかった。LFM2-8B-A1B の形: 専門家は 2048 × 1792 の SwiGLU (int8 で 11 MB)、1 トークン 32 個から 4 個。1 行 (生成の 1 トークン)、最適化の段階 3、RPC ポーリング (`internal/qnn` の `TestDynamicExperts`、`TestSwitchedExperts`。下の結論が出たのでテストからは外した。d1fbf562 にある)。
 
 | 1 層の 4 専門家 (int8 で 44 MB) | 1 行 | 16 行 | 備考 |
 |---|---|---|---|
@@ -116,7 +116,7 @@ Snapdragon の NPU で動かすために調べて分かったことの入口。�
 | `ENABLE_PREDICATION` (19) | 0.82 ms | 2.01 ms |
 | どちらもなし、または `ENABLE_SWITCHED_OPS` (23) だけ | finalize で `MEM_ALLOC` | |
 
-プロンプトの行 (2026-12-03、`TestDynamicExperts` の QV_HIK、QV_ROWS): 全専門家をグラフに静的に持つ、int8。
+プロンプトの行 (2026-12-03、`TestDynamicExperts` の QV_HIK、QV_ROWS、d1fbf562): 全専門家をグラフに静的に持つ、int8。
 
 | プロンプトの 1 回の 1 層の専門家 | HTP | CPU (MXFP4、I8MM) |
 |---|---|---|
@@ -277,8 +277,27 @@ HTP 向けのパッケージ (`qnn-v81`。`bonsaiai-dev models package MODEL/qnn
 - 要素ごとの演算を全部 `[1, 行, 1, n]` に: パートが速くならない
 - まだ: 32K より長い文脈、2 つのプログラムの重みの共有、Snapdragon X (V73)、Linux、Snapdragon X2 Elite の省電力コア
 - ほかの HTP (qnn-v73) の文脈はここでは作れない: HNRD は `QnnGraph_finalize` で自分の載っている HTP 向けにコンパイルする。V73 と X Elite の SoC (60) と書き換えたプラットフォーム情報でデバイスを作っても、できた文脈とこの機械のものとの差は 12 バイトで、自分のものを 2 回コンパイルしたときと同じ。V81 のドライバーもそのまま受け付けた (2026-12-04。実験のプロセスの終わりに "SSR Triggered while sending exit packet" が出たので、実験のコードは残していない)。V73 のパッケージは、HNRD のドライバーのある Snapdragon X の機械で作るか、QAIRT の prepare ライブラリでその SoC 向けにオフラインで作る (未試行。そうした文脈を HNRD が受け付けるかは分からない)
-- どのドライバーがパッケージを読めるかは、文脈の blob の版で決まる (2026-12-04): HNRD 2.41 が書くのは blob 3.3.3 (自分でコンパイルした文脈を QnnSystem で読んだ)、読めるのは 3.3.x までで、新しいもの (QAIRT 2.52 の 4.0) は断る。ここで作った `qnn-v81` のパッケージは、HNRD 2.41 では読め、新しい HNRD でもおそらく読める (古い blob は読めるはず。未確認)。blob より古い HNRD では読めない。その機械でも止まりはしない: `readQNNPackage` は一番小さい文脈をドライバーに確かめさせ (`QnnContext_validateBinary`)、断られたらパッケージがないときと同じくその場で変換してコンパイルする (チェックポイントのダウンロードと初回のコンパイル: LFM3-1.7B で約 1 分)。この切り替えは古いドライバーの機械では試していない。パッケージは、利用者の一番古いドライバーが読める道具で作るのがよい (古い SDK、または古いドライバーの機械の HNRD)。キーにドライバーや blob の版は入っていない (`qnnPlace`) ので、新旧のドライバー向けを並べて置くことはまだできない: キーかフォルダーに blob の版を入れれば置ける
+- どのドライバーがパッケージを読めるかは、文脈の blob の版で決まる (2026-12-04): HNRD 2.41 が書くのは blob 3.3.3 (自分でコンパイルした文脈を QnnSystem で読んだ)、読めるのはそれとそれより古いもので、新しいもの (QAIRT 2.42 の 3.3.4、2.52 の 4.0。2026-12-05、下) は断る。ここで作った `qnn-v81` のパッケージは、HNRD 2.41 では読め、新しい HNRD でもおそらく読める (古い blob は読めるはず。未確認)。blob より古い HNRD では読めない。その機械でも止まりはしない: `readQNNPackage` は一番小さい文脈をドライバーに確かめさせ (`QnnContext_validateBinary`)、断られたらパッケージがないときと同じくその場で変換してコンパイルする (チェックポイントのダウンロードと初回のコンパイル: LFM3-1.7B で約 1 分)。この切り替えは古いドライバーの機械では試していない。パッケージは、利用者の一番古いドライバーが読める道具で作るのがよい (古い SDK、または古いドライバーの機械の HNRD)。キーにドライバーや blob の版は入っていない (`qnnPlace`) ので、新旧のドライバー向けを並べて置くことはまだできない: キーかフォルダーに blob の版を入れれば置ける
 - QAIRT 2.52 の SDK で試した (2026-12-04。`internal/qnn` の `TestOfflineCompile` と `TestOfflineRun`、`qnn.API.NewOfflineBackend`: カスタム設定の ARCH と SOC でデバイスを作る): arm64 の `QnnHtp.dll` は組み込んでいるものと同じファイルで、`QnnHtpV*Stub.dll` を置いても置かなくても HNRD に行き、自分の HTP 向けにコンパイルする (v81 と v73 で同じバイト)。x86-64 の `QnnHtp.dll` (`HtpPrepare.dll` と) を windows/amd64 のビルドで Prism のエミュレーションで読むと、頼んだアーキテクチャ向けにホストで prepare する (v81 と v73 で中身が違う。小さなグラフで 0.2 秒): x86-64 の Windows から、同じライブラリなら Linux (x86_64-linux-clang) からもオフラインで作れる (`internal/qnn` は amd64 でもビルドできるようにした)。ただし HNRD 2.41 はその文脈を断る: "Can't read future blob. Newest blob version supported: 3.3.x. Current blob version: 4.0.x"。HNRD の読める blob の SDK (HNRD と同じ版、QAIRT 2.41 あたり) が要り、まず v81 で往復を確かめる
+- Software Center の QAIRT をすべて試した (2026-12-05。2.32〜2.52。zip から要るファイルだけを HTTP の Range で取る: 1.1〜1.5 GB のうち約 80 MB。ビルドは `2.32.0.250228`、`2.33.0.250327`、`2.34.0.250424`、`2.35.0.250530`、`2.36.0.250627`、`2.37.0.250724`、`2.38.0.250901`、`2.39.0.250926`、`2.40.0.251030`、`2.41.0.251128`、`2.42.0.251225`、`2.43.0.260128`、`2.44.0.260225`、`2.45.0.260326`、`2.46.0.260424`、`2.47.0.260601`、`2.48.0.260626`、`2.49.0.260730`、`2.50.0.260828`、`2.51.0.260929`、`2.52.0.261104`。違うビルドは 404)。x86-64 の `QnnHtp.dll` と `HtpPrepare.dll` で offlineGraph を v81 と v73 向けにコンパイルし (別のバイトになる)、QnnSystem で読み、HNRD 2.41 (V81) で動かした:
+
+  | QAIRT | blob | HNRD 2.41 |
+  |---|---|---|
+  | 2.32 | 3.2.2 | 動く (v81 も v73 も) |
+  | 2.33 | 3.2.2 | 動く |
+  | 2.34〜2.36 | 3.2.3 | 動く |
+  | 2.37〜2.41 | 3.3.3 | 動く |
+  | 2.42〜2.47 | 3.3.4 | 断る (Skel が "Skel failed to process context binary"、err 5005) |
+  | 2.48、2.49 | 4.0.4 | 断る |
+  | 2.50 | 4.0.5 | 断る |
+  | 2.51、2.52 | 4.0.6 | 断る |
+
+  - HNRD 2.41 が読むのは自分の書く 3.3.3 とそれより古い blob。patch も効く (3.3.4 は断る) ので、パッケージの blob は major.minor でなく版全体で見分ける。HNRD 2.41 向けのパッケージは QAIRT 2.37〜2.41 で作る
+  - v73 向けの文脈も V81 で動く (v81 向けと同じ出力)。Snapdragon X のドライバーが読むかは確かめていない
+  - `QnnHtpDevice_CustomConfig_t` の union は、ポインタを持てば 8、持たなければ 4 にあり、HTP の API の版 (QAIRT の版でない。2.42 は 5.41) で決まる: 5.34、5.47、5.48 と 5.50 から 8 (`qnn.customConfigUnionAt`)。2.41 に 8 で書くと、アーキテクチャは指定なし ("Unsupported HTP Arch") と読まれ、どのアーキテクチャでも既定のもののバイトになり、HNRD はそれを受け付けて間違った値を出した (相対誤差 0.84)。SoC は 0 と読まれた (`INVALID_CONFIG`)
+  - モデルをオフラインでコンパイルした (2026-12-05、`qnnlower` の `TestOfflinePrebuild`: x86-64 の QAIRT 2.41 を Prism で、v81、最適化 3): PLaMo 3 Translate 0.8B の int8 の 20 プログラムが 1 分 47 秒。`qnn-v81` のパッケージの文脈と置き換えると (`.qnn.json` も。テンソルの番号はビルドのもの)、HNRD がコンパイルしたパッケージと一字一句同じに訳し、ネットへの要求はなかった。VTCM は渡す (`qnnlower.VTCMMB`): HNRD はデバイスの 8 MB を使い、オフラインのコンパイルは自分の小さな既定を使う。プロンプト 132 トークン、生成 119 トークン、3 回ずつ: オフラインのままで 44〜68 トークン/秒 (プロンプト 0.5〜0.6 秒)、VTCM 8 MB で 75〜96 (0.3〜0.4 秒)、DLBC の重みも足して 95〜99。HNRD のものは 100〜109 (0.3 秒)。まだ 1 割ほど遅い。SLC の割り当て (最適化 7) はコンパイルが終わらなかった
+  - arm64 の `QnnHtpPrepare.dll` (`aarch64-windows-msvc`) はホストで prepare しない: Stub があってもなくても、arm64 の `QnnHtp.dll` は Skel を試して HNRD に行き、自分の HTP 向けにコンパイルする。オフラインのコンパイルは amd64 のプロセスで (Windows、または Linux の `x86_64-linux-clang` の `libHtpPrepare.so`)
+- 2026-12-06 から、パッケージはオフラインでコンパイルする。v73 と v81 を Windows の機械 1 台で (`bonsaiai-dev models package MODEL/qnn`。[distribution.ja.md](distribution.ja.md) の Qualcomm のパッケージ): model-recipes.yaml の `qualcomm.prebuild` が、アーキテクチャごとに QAIRT の版 (どちらも 2.41.0.251128: blob 3.3.3)、VTCM (8 MB)、SoC (なし: アーキテクチャの既定) を書く。`internal/qnn/qairt` が、固定した x86-64 の `QnnHtp.dll` と `HtpPrepare.dll` を SDK の zip から Range で取り (約 70 MB、80 秒)、`internal/qnn/qnnprep` が各プログラムをコンパイルする: windows/amd64 ではそのプロセスで、それ以外では補助プログラム `internal/qnn/qnnprep/qnnc` をチェックアウトから `GOARCH=amd64` でビルドし、Prism で動かす (または `BONSAIAI_QNN_COMPILER`)。パッケージの鍵は `prebuild` を持ち (`qnnPrebuiltVersion` 2)、全モデルの `qualcomm.version` を 1 つ上げた。Snapdragon のドライバーでコンパイルして書き戻す経路 (`qnnbackend.Prebuild`) は消した。ドライバーがパッケージを断る利用者の機械は、今までどおり自分のドライバーで変換してコンパイルする
 
 ## 11. 画像のモデル (Anima-Turbo、2026-12-03)
 

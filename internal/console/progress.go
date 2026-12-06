@@ -366,6 +366,8 @@ func columnsOf(w io.Writer) int {
 	switch l := w.(type) {
 	case logWriter:
 		w = l.w
+	case grayWriter: // logWriter's Direct, a bar's and a board's
+		w = l.w
 	case teeRun:
 		w = l.w
 	}
@@ -380,6 +382,8 @@ func columnsOf(w io.Writer) int {
 func rowsOf(w io.Writer) int {
 	switch l := w.(type) {
 	case logWriter:
+		w = l.w
+	case grayWriter: // logWriter's Direct, a bar's and a board's
 		w = l.w
 	case teeRun:
 		w = l.w

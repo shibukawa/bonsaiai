@@ -184,10 +184,18 @@ qualcomm:
   # the conversion's MIL and weights, the lowering to QNN's graphs (int8 linears on 16 bit
   # activations, gated MLPs on integers, DepthWiseConv2d), the calibration, the attention of one
   # chunk (paged.Single) and the compiler's optimization level (internal/backend/qnn/opt.go)
-  code: [internal/mlpackage, internal/llm/manifest.go, internal/llm/weights.go, internal/qnn/qnnlower, internal/llm/calib, internal/chat/qnncalib.go, internal/backend/qnn/opt.go]
+  code: [internal/mlpackage, internal/llm/manifest.go, internal/llm/weights.go, internal/qnn/qnnlower, internal/llm/calib, internal/chat/qnncalib.go, internal/backend/qnn/opt.go, internal/qnn/qnnprep]
   # 256 tokens of each text (English, Japanese and Go), the ranges times 2: KL 0.015 against the
   # CPU's fp32 on LFM3-1.7B (docs/design/quantization.md)
   calibration: {tokens: 256, margin: 2}
+  # the architectures of the HTP the packages are compiled for, offline by QAIRT's x86-64 compiler
+  # (bonsaiai-dev models package MODEL/qnn on any Windows; docs/design/qualcomm.md 10). QAIRT
+  # 2.41 writes the contexts' blob 3.3.3, which HNRD 2.41 (the Snapdragon X2's driver of
+  # 2026-12) reads, and older ones it is not known yet which. The VTCM is the HTP's 8 MB: left to
+  # the offline compiler's default, a token came 1.5 to 2 times slower (2026-12-05)
+  prebuild:
+    v73: {qairt: 2.41.0.251128, vtcm: 8}  # Snapdragon X (not run on one yet)
+    v81: {qairt: 2.41.0.251128, vtcm: 8}  # Snapdragon X2
 
 models:
   FLUX.2-klein-4B:
@@ -261,7 +269,9 @@ models:
       convert: {text_format: fp16, dit_format: int8}
     amd:
       # 3: no tokenizer/tokenizer_config.json (iron_moss_sfx.py: internal/sfx reads none)
-      version: 5
+      version: 6
+      # (version 6: the DiT blocks' GELU by GELUEven, the checkpoint's tanh form, and both branches of the
+      # guidance in one pass (--cfg-pair, dit-textkv): a step 2.7 -> 2.1 s, the same samples as one at a time, 2026-12-06)
       # (version 5: the text encoder's format written here, not chosen in the code by the
       # machine's memory (sfx.Formats), 2026-12-03; the same export as version 4's)
       # (version 4: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
@@ -269,7 +279,8 @@ models:
       finish: [{tokenizer: [tokenizer/tokenizer.json]}]
       # the text encoder in bf16 (its Core AI fp16) (a model's settings text-format makes one of its own)
       script: iron_moss_sfx.py
-      args: ["{in}", "{out}", --text, bf16]
+      # the DiT on both branches of the guidance at once, the text's keys and values once a generation
+      args: ["{in}", "{out}", --text, bf16, --cfg-pair]
     apple:
       # the text encoder's and the DiT's formats (moved from sfx.Formats, by the machine's memory: 2026-12-02)
       # dit_group: the DiT's blocks a program (sfx.Prepare; an export for AMD's NPU says its own in model.json)
@@ -304,7 +315,9 @@ models:
       convert: {text_format: fp16, dit_format: int8}
     amd:
       # 3: no tokenizer/tokenizer_config.json (iron_moss_sfx.py: internal/sfx reads none)
-      version: 5
+      version: 6
+      # (version 6: the DiT blocks' GELU by GELUEven, the checkpoint's tanh form, and both branches of the
+      # guidance in one pass (--cfg-pair, dit-textkv): a step 2.7 -> 2.1 s, the same samples as one at a time, 2026-12-06)
       # (version 5: the text encoder's format written here, not chosen in the code by the
       # machine's memory (sfx.Formats), 2026-12-03; the same export as version 4's)
       # (version 4: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
@@ -312,7 +325,8 @@ models:
       finish: [{tokenizer: [tokenizer/tokenizer.json]}]
       # the text encoder in q8 (its Core AI lut8, for 8 GB) (a model's settings text-format makes one of its own)
       script: iron_moss_sfx.py
-      args: ["{in}", "{out}", --text, q8]
+      # the DiT on both branches of the guidance at once, the text's keys and values once a generation
+      args: ["{in}", "{out}", --text, q8, --cfg-pair]
     apple:
       # the text encoder's and the DiT's formats (moved from sfx.Formats, by the machine's memory: 2026-12-02)
       convert: {text_format: lut8, dit_format: lut8, dit_group: 5}
@@ -357,7 +371,8 @@ models:
       # docs/design/distribution.md, Qualcomm packages)
       # 2: int8 weights on 16 bit activations with the calibration's ranges, the attention of one
       # chunk (paged.Single), the HTP's optimization level 3 (PR #484)
-      version: 2
+      # 3: compiled offline by QAIRT 2.41 for v73 and v81 (qualcomm.prebuild), not on a Snapdragon (2026-12-06)
+      version: 3
       # the HTP's integer path (moved from the code, llm.GraphNPU's formats of architectures)
       convert: {format: int8}
     apple:
@@ -396,7 +411,8 @@ models:
       # architectures); no version: its packages are not shared yet (v0-HASH)
       convert: {format: int8}
       # 1: the first package for the HTP (qnn-v81, 2026-12-05), its encoders in it
-      version: 1
+      # 2: compiled offline by QAIRT 2.41 for v73 and v81 (qualcomm.prebuild), not on a Snapdragon (2026-12-06)
+      version: 2
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
       convert: {format: lut8, quant: kmeans-minmax}
@@ -430,7 +446,8 @@ models:
       # architectures); no version: its packages are not shared yet (v0-HASH)
       convert: {format: int8}
       # 1: the first package for the HTP (qnn-v81, 2026-12-05), its encoders in it
-      version: 1
+      # 2: compiled offline by QAIRT 2.41 for v73 and v81 (qualcomm.prebuild), not on a Snapdragon (2026-12-06)
+      version: 2
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
       convert: {format: lut8, quant: kmeans-minmax}
@@ -476,7 +493,8 @@ models:
       # architectures); no version: its packages are not shared yet (v0-HASH)
       convert: {format: int8}
       # 1: the first package for the HTP (qnn-v81, 2026-12-05), its encoders in it
-      version: 1
+      # 2: compiled offline by QAIRT 2.41 for v73 and v81 (qualcomm.prebuild), not on a Snapdragon (2026-12-06)
+      version: 2
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
       convert: {format: lut8, quant: kmeans-minmax}
@@ -526,7 +544,8 @@ models:
       # 50 ms a step against 29 for 1 token (20.7 against 32.9 tokens/s)
       convert: {format: int8, draft: 1}
       # 1: the first package for the HTP (qnn-v81, 2026-12-05)
-      version: 1
+      # 2: compiled offline by QAIRT 2.41 for v73 and v81 (qualcomm.prebuild), not on a Snapdragon (2026-12-06)
+      version: 2
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
       convert: {format: lut6, quant: kmeans-minmax}
@@ -635,7 +654,8 @@ models:
       # not shared yet (v0-HASH)
       convert: {format: int8, draft: 8}
       # 1: the first package for the HTP (qnn-v81, 2026-12-05)
-      version: 1
+      # 2: compiled offline by QAIRT 2.41 for v73 and v81 (qualcomm.prebuild), not on a Snapdragon (2026-12-06)
+      version: 2
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
       convert: {format: lut4, quant: kmeans-minmax}
@@ -665,7 +685,8 @@ models:
       # (0xc00000aa). No version: its packages are not shared yet (v0-HASH)
       convert: {format: int8, draft: 1}
       # 1: the first package for the HTP (qnn-v81, 2026-12-05)
-      version: 1
+      # 2: compiled offline by QAIRT 2.41 for v73 and v81 (qualcomm.prebuild), not on a Snapdragon (2026-12-06)
+      version: 2
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
       convert: {format: lut8, quant: kmeans-minmax}
@@ -695,7 +716,8 @@ models:
       # No version: its packages are not shared yet (v0-HASH)
       convert: {format: int8, draft: 1}
       # 1: the first package for the HTP (qnn-v81, 2026-12-05)
-      version: 1
+      # 2: compiled offline by QAIRT 2.41 for v73 and v81 (qualcomm.prebuild), not on a Snapdragon (2026-12-06)
+      version: 2
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
       convert: {format: lut8, quant: kmeans-minmax}
@@ -792,7 +814,8 @@ models:
       # a lut's values by k-means over the weights' range (the format is the architecture's, lut8)
       convert: {format: lut8, quant: kmeans-minmax}
     amd:
-      version: 3
+      version: 4
+      # (version 4: the encoder's weights packed in bfp16, GELUEven and ImageMHA: a window 839 -> 542 ms, 2026-12-05)
       # (version 3: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
       # the tokenizer as its binary file (tokenizer.tok), which the runtime maps
       finish: [{tokenizer: [tokenizer.json]}]
@@ -819,7 +842,8 @@ models:
       code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/lfm3, internal/llm/lfm3audio, "!internal/llm/lfm3audio/features.go", internal/llm/lfm3gen, internal/speech, "!internal/speech/speech.go", "!internal/speech/amd.go", "!internal/speech/iron.go", "!internal/speech/istft.go", "!internal/speech/backends.go"]
     amd:
       # 3: text/ without the text model's copy of the tokenizer and the chat's format
-      version: 4
+      version: 5
+      # (version 5: the depthformer for the CPU beside the graphs, speech.DepthCPU: a MaskGIT pass 24 -> 9 ms, 2026-12-06)
       # (version 4: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
       # the tokenizer as its binary file (tokenizer.tok), which the runtime maps
       finish: [{tokenizer: [tokenizer.json]}]

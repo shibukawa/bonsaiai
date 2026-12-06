@@ -203,7 +203,7 @@ A direct call costs about 70 µs. Through Core AI it costs about 160–175 µs; 
 
 ## Things the papers led to that they did not cover
 
-- **GDN's blocks of zeros** ([amd](design/amd.md), [amd-llm](design/amd-llm.md)): the tool that counts reconfigurations (`tools/amd/elfconfigs`) showed aiecc writing zeros to the GDN kernel's .bss arrays on every reconfiguration. No paper mentions this
+- **GDN's blocks of zeros** ([amd](design/amd.md), [amd-llm](design/amd-llm.md)): the tool that counts reconfigurations (`tools/amd/dev/elfconfigs`) showed aiecc writing zeros to the GDN kernel's .bss arrays on every reconfiguration. No paper mentions this
 - **QGEMV's configuration size** ([amd](design/amd.md)): since the cost grows with size (2.3 µs/KB), QGEMV moved to one core per column, about halving its configuration. GEMV speed is set by bandwidth, so it did not change
 - **The limits of IRON's GEMM** ([amd-llm](design/amd-llm.md)): 60 % of a short prompt's time is the GEMM, which streams the whole weight regardless of the rows, plus weight expansion. This is a limit of how IRON's GEMM is built, outside the papers' scope
 - **Why the Qwen3.6 export was slow** ([amd-llm](design/amd-llm.md), [moe](design/moe.md)): the shared export had been built from a branch that was not in main (t3/qwen36-integrate)

@@ -4,7 +4,7 @@ deviation 1/sqrt(in-features), a vector 1 + normal/10, a bias normal/10).
 
     ~/.cache/bonsaiai/dev/ref-venv/bin/python tools/ref/random_sensitivity.py MODEL CKPT [--seq 32] [--seed 0]
 
-MODEL is one of tools/amd/q4_gptq.py's. For each set of weights, runs the text twice, in float32
+MODEL is one of tools/amd/gptq/q4_gptq.py's. For each set of weights, runs the text twice, in float32
 and wholly in bf16 (weights and arithmetic, as the NPU and IRON's reference both round, in their
 own orders), and prints each layer's cosine between the two hidden states (all positions), the
 logits' cosine and top-1 agreement, and how far apart the logits are (their deviation, and the
@@ -17,7 +17,7 @@ from pathlib import Path
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "amd"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "amd" / "gptq"))
 import q4_gptq  # noqa: E402
 
 TEXT = "The Neural Engine runs small language models at low power. 日本の首都は東京です。bonsaiai is a Go library for NPUs."

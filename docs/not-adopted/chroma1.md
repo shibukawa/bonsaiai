@@ -94,7 +94,7 @@
 
 **消さずに残したもの (FLUX が使っている)**
 - **FLUX.1 の VAE の MIL:** `internal/imagegen/chroma/mil` から `internal/imagegen/fluxvae` に移しました。FLUX.2 klein と FLUX.3 klein が使っています。コードは1行も変えていないので、書き出しのバイト列は変わりません。
-- **AMD の部品:** `tools/amd/iron_chroma_parts.py` は残しています。FLUX.2 と FLUX.3 の AMD の書き出しが、`FluxVaeStage` と `HOST_NORM` を使っているからです。T5 の部分は Chroma 専用ですが、AMD 側の都合で手をつけていません。
+- **AMD の部品:** `tools/amd/iron_chroma_parts.py` の VAE の部分 (`FluxVaeStage`、`HOST_NORM`、`vae_stages` など) は、FLUX.2 klein、FLUX.3 klein、Ming-Image の AMD の書き出しが使うので `tools/amd/iron_flux_vae.py` に移しました (2026-12-05。コードはそのまま)。Chroma 専用の T5 の部分と、Chroma の CLI (`export_t5`、`export_vae`、`main`) は消しました。`54b6ab59` にあります。
 
 ## 問題と外した理由
 
@@ -112,7 +112,7 @@
 1. `3aa2977f` (PR #314) から始めます。main の `05c406c9` は 1 サイズずつの書き出しの古い形です。
 2. FLUX.1 の VAE は `internal/imagegen/fluxvae` に移っているので、`chroma/mil` の VAE の部分は fluxvae を使うように直します。
 3. models.yaml と model-recipes.yaml に、`05c406c9` の Chroma の項目を戻します。8 サイズにするなら #314 の項目を戻します。Apple の版 (`apple.version`) と code ハッシュの仕組み (#315) に合わせて、`apple.version` と `code` も書きます。
-4. M1 のクラッシュが macOS で直ったか、先に確かめます。h13g で `dit_double_0` のプリビルドを 1 本作り、`tools/coreai/caiload` で開くのがいちばん早い方法です。直っていなければ、M1 は対象外にするのが現実的です。
+4. M1 のクラッシュが macOS で直ったか、先に確かめます。h13g で `dit_double_0` のプリビルドを 1 本作り、`tools/coreai/inspect/caiload` で開くのがいちばん早い方法です。直っていなければ、M1 は対象外にするのが現実的です。
 5. 元の重みは NAS の `original/lodestones/Chroma1-Flash` と `Chroma1-HD` に残しています。書き出しとプリビルドは 2026-11-24 に消しました。
 
 ## 設計文書から移した記録 (英語の原文)

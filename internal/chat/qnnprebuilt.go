@@ -10,21 +10,25 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	qnnbackend "github.com/shibukawa/bonsaiai/internal/backend/qnn"
 	"github.com/shibukawa/bonsaiai/internal/cache"
 	"github.com/shibukawa/bonsaiai/internal/console"
 	"github.com/shibukawa/bonsaiai/internal/llm"
+	"github.com/shibukawa/bonsaiai/internal/qnn/qairt"
 	"github.com/shibukawa/bonsaiai/internal/qnn/qnnlower"
+	"github.com/shibukawa/bonsaiai/internal/qnn/qnnprep"
 	"github.com/shibukawa/bonsaiai/internal/recipe"
 	shared "github.com/shibukawa/bonsaiai/internal/store"
 	"github.com/shibukawa/bonsaiai/internal/tokenizer"
 )
 
 // A chat model for Qualcomm's Hexagon NPU goes in the sources as one package per architecture
-// of the HTP (cache.QNNTarget-ARCH, qnn-v81) that runs it alone: the contexts its driver compiled
-// from the programs (NAME.qnn with NAME.qnn.json, the weights inside: QNN lays them out for the
+// of the HTP (cache.QNNTarget-ARCH: qnn-v73, qnn-v81) that runs it alone: the contexts compiled
+// from the programs offline by QAIRT's compiler, for each architecture model-recipes.yaml names
+// (qualcomm.prebuild, internal/qnn/qnnprep), on any Windows machine (NAME.qnn with NAME.qnn.json, the weights inside: QNN lays them out for the
 // HTP, so they cannot be left out and taken from the programs as Core AI's prebuilt programs'
 // are), the manifests naming them, the tables, config.json and the tokenizer. A machine that
 // finds it downloads neither the checkpoint nor the programs and compiles nothing; one whose
@@ -36,8 +40,9 @@ import (
 // QNNPrebuiltKind is the kind of entry of a package of a chat model compiled for an HTP.
 const QNNPrebuiltKind = "qnn-prebuilt"
 
-// qnnPrebuiltVersion counts the changes to what a package holds and how, part of its key.
-const qnnPrebuiltVersion = 1
+// qnnPrebuiltVersion counts the changes to what a package holds and how, part of its key (2: the
+// contexts compiled offline by QAIRT's compiler, not a Snapdragon's driver).
+const qnnPrebuiltVersion = 2
 
 // QNNPrebuiltEnv set to off (or 0, false, no) makes a chat model on the Hexagon NPU converted and
 // compiled here even when a source has its package.
@@ -58,9 +63,11 @@ type qnnPackage struct {
 	Audio   []string `json:"audio,omitempty"`
 	Name    string   `json:"name,omitempty"`
 	Rotated bool     `json:"rotated,omitempty"`
-	// Arch is the HTP's architecture the contexts were compiled on (v81), Host the machine.
-	Arch string `json:"arch"`
-	Host string `json:"host,omitempty"`
+	// Arch is the HTP's architecture the contexts were compiled for (v81), QAIRT the version of
+	// the compiler, Host the machine they were compiled on.
+	Arch  string `json:"arch"`
+	QAIRT string `json:"qairt,omitempty"`
+	Host  string `json:"host,omitempty"`
 }
 
 func init() {
@@ -69,10 +76,11 @@ func init() {
 
 // qnnMade packs what Prepare made when it was asked to (WithQNNPackage).
 func qnnMade(ctx context.Context, s Setup, c Config) error {
-	if !packingQNN(ctx) {
+	arch, ok := packingQNN(ctx)
+	if !ok {
 		return nil
 	}
-	return packQNN(ctx, s, c)
+	return packQNN(ctx, s, c, arch)
 }
 
 // qnnArch is this machine's HTP's architecture (qnnbackend.HTPArch), "" with none.
@@ -81,13 +89,18 @@ var qnnArch = qnnbackend.HTPArch
 type qnnPackKey struct{}
 
 // WithQNNPackage makes Prepare under ctx convert a chat model for the Hexagon NPU, compile its
-// programs for this machine's HTP and put the package in the sources written back to (bonsaiai-dev
-// models package MODEL/qnn-ARCH), instead of taking a package from them.
-func WithQNNPackage(ctx context.Context) context.Context {
-	return context.WithValue(ctx, qnnPackKey{}, true)
+// programs offline for the HTP's architecture arch (v81) as model-recipes.yaml says
+// (qualcomm.prebuild) and put the package in the sources written back to (bonsaiai-dev models
+// package MODEL/qnn-ARCH), instead of taking a package from them. No Hexagon NPU needs to be here.
+func WithQNNPackage(ctx context.Context, arch string) context.Context {
+	return context.WithValue(ctx, qnnPackKey{}, arch)
 }
 
-func packingQNN(ctx context.Context) bool { v, _ := ctx.Value(qnnPackKey{}).(bool); return v }
+// packingQNN is the architecture WithQNNPackage gave ctx.
+func packingQNN(ctx context.Context) (string, bool) {
+	v, ok := ctx.Value(qnnPackKey{}).(string)
+	return v, ok && v != ""
+}
 
 // qnnPrebuiltOff reports whether QNNPrebuiltEnv turns the packages off.
 func qnnPrebuiltOff() bool {
@@ -100,11 +113,21 @@ func qnnPrebuiltOff() bool {
 
 // qnnPlace is the place of the package of the chat model s asks for compiled for arch, and its
 // folder here (MODELDIR/qnn-ARCH/NAME). Its key is the model's files as models.yaml names them and the
-// settings that make the programs, the lowering's version (qnnlower.FormatVersion) and the
-// compiler's optimization level; not the driver, whose binaries are checked as they are read.
-// No place for a model the definitions do not have, or codes given as a folder.
+// settings that make the programs, the lowering's version (qnnlower.FormatVersion), the
+// compiler's optimization level and how model-recipes.yaml compiles for arch (qualcomm.prebuild:
+// QAIRT's version, which decides the drivers that read its contexts, the VTCM, the SoC); not the
+// driver, which checks the binaries as they are read. No place for a model the definitions do not
+// have, codes given as a folder, or an architecture the recipes do not compile for.
 func qnnPlace(ctx context.Context, s Setup, arch string) (place, string, bool) {
 	if s.Codes != "" {
+		return place{}, "", false
+	}
+	rf, err := recipe.Get()
+	if err != nil {
+		return place{}, "", false
+	}
+	pb, ok := rf.QualcommPrebuildOf(arch)
+	if !ok {
 		return place{}, "", false
 	}
 	m, ok := ctx.Value(modelKey{}).(Model)
@@ -118,15 +141,7 @@ func qnnPlace(ctx context.Context, s Setup, arch string) (place, string, bool) {
 	// ask the sources' locks or Hugging Face, and the package is to run without either. A change
 	// of the files a package was made from raises the version (models.NAME.qualcomm.version)
 	r := map[string]string{"source": m.Repo}
-	if m.File != "" {
-		r["file"] = m.File
-	}
-	for f, d := range m.SHA256 {
-		r["sha256:"+f] = strings.ToLower(d)
-	}
-	for role, repo := range m.With {
-		r["with:"+role] = repo
-	}
+	addModelFiles(r, m)
 	tiers := make([]string, len(s.Tiers))
 	for i, t := range s.Tiers {
 		tiers[i] = fmt.Sprint(t)
@@ -174,11 +189,10 @@ func qnnPlace(ctx context.Context, s Setup, arch string) (place, string, bool) {
 	target := cache.QNNTarget + "-" + arch
 	r["kind"], r["target"], r["export"] = QNNPrebuiltKind, target, name
 	r["package"], r["lowering"], r["opt"] = fmt.Sprint(qnnPrebuiltVersion), fmt.Sprint(qnnlower.FormatVersion), fmt.Sprint(qnnbackend.OptLevel())
+	r["qairt"], r["vtcm"], r["soc"] = pb.QAIRT, fmt.Sprint(pb.VTCM), fmt.Sprint(pb.SoC)
 	// the recipe's values (qualcomm.convert, the calibration), with a layer's over the built-in
 	// file's: another format is another package
-	if f, err := recipe.Get(); err == nil {
-		r["recipe"] = f.QualcommFingerprint(cmp.Or(m.Recipe, m.Name))
-	}
+	r["recipe"] = rf.QualcommFingerprint(cmp.Or(m.Recipe, m.Name))
 	// the version of every HTP's package is the model's (targets.qnn, from its recipe)
 	if v, ok := m.Targets[cache.QNNTarget]; ok {
 		m.Targets = maps.Clone(m.Targets)
@@ -191,7 +205,7 @@ func qnnPlace(ctx context.Context, s Setup, arch string) (place, string, bool) {
 // machine's HTP: here already, else from the first source that has it. device is the device
 // backend the Config names. It reports whether there is one this machine's driver takes.
 func qnnPrebuilt(ctx context.Context, s Setup, device string) (Config, bool) {
-	if packingQNN(ctx) || qnnPrebuiltOff() {
+	if _, packing := packingQNN(ctx); packing || qnnPrebuiltOff() {
 		return Config{}, false
 	}
 	arch := qnnArch()
@@ -204,9 +218,25 @@ func qnnPrebuilt(ctx context.Context, s Setup, device string) (Config, bool) {
 	}
 	log := console.LogOf(ctx, cmp.Or[io.Writer](s.Log, sharedLog))
 	label := cmp.Or(s.Name, repoName(s.Repo)) + " (compiled for " + arch + ")"
-	if e, err := shared.ReadEntry(dir); err != nil || !p.takes(e) || !exists(filepath.Join(dir, qnnPackageFile)) {
-		os.RemoveAll(dir)
-		if !fetchFrom(ctx, p, dir, newLabelLog(log, filepath.Base(dir), label)) {
+	here := func() bool {
+		e, err := shared.ReadEntry(dir)
+		return err == nil && p.takes(e) && exists(filepath.Join(dir, qnnPackageFile))
+	}
+	if !here() {
+		// one fetch at a time: a model prepared for two roles at once (translate and chat)
+		// fetched its package twice into one dir.part, and the first rename was refused on
+		// Windows (Access is denied) while the second wrote, each falling back to compiling
+		unlock, err := cache.Lock(ctx, dir, label, log)
+		if err != nil {
+			return Config{}, false
+		}
+		ok := here()
+		if !ok {
+			os.RemoveAll(dir)
+			ok = fetchFrom(ctx, p, dir, newLabelLog(log, filepath.Base(dir), label))
+		}
+		unlock()
+		if !ok {
 			return Config{}, false
 		}
 	}
@@ -305,12 +335,21 @@ func readQNNPackage(dir, arch string) (Config, error) {
 }
 
 // packQNN makes the package of the chat model s asked for, which Prepare made ready as c (its
-// programs Core ML's .mlpackage), compiling its programs for this machine's HTP, and puts it in
-// the sources written back to (WithQNNPackage).
-func packQNN(ctx context.Context, s Setup, c Config) error {
-	arch := qnnArch()
-	if arch == "" {
-		return fmt.Errorf("chat: no Hexagon NPU here to compile %s's programs on (a Snapdragon with Windows and its NPU driver)", c.Name)
+// programs Core ML's .mlpackage), compiling its programs offline for the HTP's architecture arch
+// as model-recipes.yaml says (qualcomm.prebuild: QAIRT's compiler, internal/qnn/qnnprep), and puts
+// it in the sources written back to (WithQNNPackage).
+func packQNN(ctx context.Context, s Setup, c Config, arch string) error {
+	rf, err := recipe.Get()
+	if err != nil {
+		return err
+	}
+	pb, ok := rf.QualcommPrebuildOf(arch)
+	if !ok {
+		return fmt.Errorf("chat: model-recipes.yaml compiles for no HTP %s (qualcomm.prebuild: %s)", arch, strings.Join(rf.QualcommArchs(), ", "))
+	}
+	htp, err := strconv.Atoi(strings.TrimPrefix(arch, "v"))
+	if err != nil {
+		return fmt.Errorf("chat: %q is not an architecture of the HTP", arch)
 	}
 	// dense models, with their image and audio encoders: a mixture of experts (its experts'
 	// programs and weights apart) and the multi-token prediction layer come later
@@ -329,6 +368,10 @@ func packQNN(ctx context.Context, s Setup, c Config) error {
 		return fmt.Errorf("chat: %s is not a model of the definitions, or its files are not known (sha256 or commit): it has no package", c.Name)
 	}
 	log := cmp.Or[io.Writer](s.Log, sharedLog)
+	lib, err := qairt.Fetch(ctx, cache.Root(), pb.QAIRT, log)
+	if err != nil {
+		return err
+	}
 	tmp := dir + ".new"
 	os.RemoveAll(tmp)
 	if err := os.MkdirAll(tmp, 0o755); err != nil {
@@ -340,7 +383,7 @@ func packQNN(ctx context.Context, s Setup, c Config) error {
 			os.RemoveAll(tmp)
 		}
 	}()
-	pk := qnnPackage{Config: "config.json", Weights: filepath.Base(c.Weights), Tokenizer: filepath.Base(c.Tokenizer), Name: c.Name, Rotated: c.Rotated, Arch: arch, Host: hostName()}
+	pk := qnnPackage{Config: "config.json", Weights: filepath.Base(c.Weights), Tokenizer: filepath.Base(c.Tokenizer), Name: c.Name, Rotated: c.Rotated, Arch: arch, QAIRT: pb.QAIRT, Host: hostName()}
 	files := map[string]string{c.ModelConfig: pk.Config, c.Weights: pk.Weights, tokenizer.BinaryPath(c.Tokenizer): filepath.Base(tokenizer.BinaryPath(c.Tokenizer))}
 	// the files read beside the tokenizer (Qwen3.6's chat template)
 	for _, f := range TokenizerFiles(a.Name)[1:] {
@@ -363,33 +406,34 @@ func packQNN(ctx context.Context, s Setup, c Config) error {
 			return err
 		}
 	}
+	// every program to compile (each once), the manifests retargeted to their contexts
+	req := qnnprep.Request{Lib: lib, Arch: htp, SoC: pb.SoC, VTCM: pb.VTCM, Opt: qnnbackend.OptLevel()}
 	built := map[string]bool{}
+	compile := func(prog, out string) {
+		if !built[prog] {
+			built[prog] = true
+			req.Jobs = append(req.Jobs, qnnprep.Job{Program: prog, Out: out})
+		}
+	}
+	ctxOf := func(prog string) string {
+		return filepath.Join(tmp, strings.TrimSuffix(filepath.Base(prog), filepath.Ext(prog))+qnnbackend.ContextExt)
+	}
 	for _, t := range c.Tiers {
 		var tier []string
 		for _, man := range t {
-			to := func(prog string) string {
-				return filepath.Join(tmp, strings.TrimSuffix(filepath.Base(prog), filepath.Ext(prog))+qnnbackend.ContextExt)
-			}
-			progs, err := llm.RetargetManifest(man, filepath.Join(tmp, filepath.Base(man)), to)
+			progs, err := llm.RetargetManifest(man, filepath.Join(tmp, filepath.Base(man)), ctxOf)
 			if err != nil {
 				return err
 			}
 			for _, prog := range progs {
-				if built[prog] {
-					continue
-				}
-				fmt.Fprintf(log, "compiling %s for the HTP %s\n", filepath.Base(prog), arch)
-				if err := qnnbackend.Prebuild(ctx, cache.Root(), prog, to(prog)); err != nil {
-					return fmt.Errorf("chat: %s: %w", filepath.Base(prog), err)
-				}
-				built[prog] = true
+				compile(prog, ctxOf(prog))
 			}
 			tier = append(tier, filepath.Base(man))
 		}
 		pk.Tiers = append(pk.Tiers, tier)
 	}
-	// each encoder program compiled, with a manifest of its one part that carries the program's
-	// metadata (its architecture and image size or frames, which the encoders check)
+	// each encoder program, with a manifest of its one part that carries the program's metadata
+	// (its architecture and image size or frames, which the encoders check)
 	for _, x := range []struct {
 		progs []string
 		to    *[]string
@@ -399,18 +443,17 @@ func packQNN(ctx context.Context, s Setup, c Config) error {
 			if err != nil {
 				return fmt.Errorf("chat: %s: %w", filepath.Base(prog), err)
 			}
-			base := strings.TrimSuffix(filepath.Base(prog), filepath.Ext(prog))
-			ctxPath := filepath.Join(tmp, base+qnnbackend.ContextExt)
-			fmt.Fprintf(log, "compiling %s for the HTP %s\n", filepath.Base(prog), arch)
-			if err := qnnbackend.Prebuild(ctx, cache.Root(), prog, ctxPath); err != nil {
-				return fmt.Errorf("chat: %s: %w", filepath.Base(prog), err)
-			}
-			man := base + ".parts.json"
-			if err := llm.WriteManifest(filepath.Join(tmp, man), &llm.Manifest{Model: c.Name, Parts: []llm.PartRecord{{Path: ctxPath}}, Meta: meta}); err != nil {
+			compile(prog, ctxOf(prog))
+			man := strings.TrimSuffix(filepath.Base(prog), filepath.Ext(prog)) + ".parts.json"
+			if err := llm.WriteManifest(filepath.Join(tmp, man), &llm.Manifest{Model: c.Name, Parts: []llm.PartRecord{{Path: ctxOf(prog)}}, Meta: meta}); err != nil {
 				return err
 			}
 			*x.to = append(*x.to, man)
 		}
+	}
+	fmt.Fprintf(log, "compiling %d programs of %s for the HTP %s (QAIRT %s, VTCM %d MB)\n", len(req.Jobs), c.Name, arch, pb.QAIRT, pb.VTCM)
+	if err := qnnprep.Run(ctx, req, filepath.Join(cache.Root(), "tools"), log); err != nil {
+		return fmt.Errorf("chat: %s for the HTP %s: %w", c.Name, arch, err)
 	}
 	raw, err := json.MarshalIndent(pk, "", "  ")
 	if err != nil {

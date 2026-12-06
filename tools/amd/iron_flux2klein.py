@@ -514,7 +514,7 @@ def export_text(root: Path, out: Path, check: bool) -> None:
 
 # --- the VAE (AutoencoderKLFlux2) --------------------------------------------------------
 #
-# The decoder is FLUX.1's (iron_chroma_parts.FluxVaeStage: conv_in, the mid block with its
+# The decoder is FLUX.1's (iron_flux_vae.FluxVaeStage: conv_in, the mid block with its
 # one-head attention, four up blocks of three residual blocks, GroupNorm and SiLU before every
 # convolution) over 32 latent channels, after post_quant_conv (a 1 x 1 convolution, the first
 # grid's affine). The host un-normalizes the DiT's rows by the VAE's batch-norm statistics
@@ -527,7 +527,7 @@ def vae_weights(root: Path):
 
 
 def make_vae_stage():
-    import iron_chroma_parts as cp
+    import iron_flux_vae as cp
 
     class Flux2VaeStage(cp.FluxVaeStage):
         LATENT = 32
@@ -552,7 +552,7 @@ def make_enc_stage():
 
     Ops: ("enc_in",); ("res", path, cin, cout); ("attn", path); ("down", path, c); ("enc_head",).
     """
-    import iron_chroma_parts as cp
+    import iron_flux_vae as cp
     from iron_shared import GridShape, tap
 
     class Flux2EncStage(cp.FluxVaeStage):
@@ -1036,9 +1036,9 @@ def main(argv=None) -> int:
         export_dit(a.root, a.out, c, a.check, names)
     iron_shared.VAE_TILE_N[0] = True  # the convolutions' out-feature tiles over all 8 columns
     if a.host_norm:
-        import iron_chroma_parts
+        import iron_flux_vae
 
-        iron_chroma_parts.HOST_NORM[0] = True
+        iron_flux_vae.HOST_NORM[0] = True
     encoders = {}  # an encoder's sides: its directory (one of the first size's, or sizes/WxH/vae_enc)
     for s in sizes:
         w, h = s

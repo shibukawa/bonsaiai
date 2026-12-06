@@ -92,10 +92,6 @@ python tools/amd/iron_export_lm.py iron_qwen3:Qwen2 ~/models/Qwen2.5-Coder-7B-In
 go run ./cmd/bonsaiai-chat -m Qwen3-1.7B
 ```
 
-## LFM2-8B-A1B
-
-LFM2-8B-A1B (専門家の混合、1 トークンに 32 のうち 4) は `tools/amd/iron_lfm2moe.py` で書き出します (`lfm2moe --q4 --mlp q8 --head q8`)。専門家は 4 ビット、ほかは 8 ビットです。デコードは NPU の上で専門家を選び、その 4 つだけを読みます。1 秒 19.3 トークン、5.8 GB (Apple の形は 8 GB)。プロンプトは、トークンが選んだ専門家だけを計算します。80 トークンまでは 1 トークンずつ (33 トークンで 0.7 秒、会話の次の短い発言は約 0.5 秒)、それより長いプロンプトは専門家ごとにトークンを集めて行列積で計算します (110 トークンで 1.5 秒、507 で 1.8 秒、989 で 2.0 秒) ([docs/design/amd-llm.ja.md](docs/design/amd-llm.ja.md))。16 GB 未満の機械では、1 層の 32 の専門家のうち 16 個だけを NPU に置き (`--expert-places 16`)、ほかは選ばれたときに書き出しの `experts.bin` から読みます。5.8 GB が 3.2 GB になり、1 秒 15〜16 トークン (ファイルがページキャッシュに残らないときは 12〜14.5) です。16 GB からはすべての専門家を置きます。書き出しは約 11 分、メモリ 24 GB です。
-
 ## Phoenix と Hawk Point (NPU1)
 
 Phoenix と Hawk Point (NPU1) には full ELF がないので、`--device npu1 --cols 4` で書き出します。各版は IRON と同じく「1 ステップごとの xclbin」(Gemma 4 E2B のデコードで 1095 ステップ、xclbin は 2 個) になり、呼び出しごとの命令列は書き出しに含めたプログラムから BonsaiAI が作ります。NPU1 の実機では未検証です。同じ形の書き出しを `--per-step` で NPU2 向けに作ると Ryzen AI 9 365 で正しく動き、デコードは 1 秒に 2.6 トークンでした (full ELF の 6 の半分以下。1 トークンに 1095 回の投入が要るため)。NPU1 は、版ごとの xclbin (計 6 個) で、ハードウェアコンテキストの上限 6 を使い切ります。

@@ -2,7 +2,7 @@
 
 The programs and scripts that reproduce each report, how to make them, and what they showed on 2026-11-25 (MacBook Air M2 16 GB, macOS 27.2.1 26B131, coreai-build 3605.6.3).
 
-Tools (`tools/coreai/fbrepro`):
+Tools (`tools/coreai/archive/fbrepro`):
 
 - `fbrepro`: writes the small programs: `sin`, `clipew`, `prescale`, `snake [-clip] [-square]`, `attn [-rows] [-keys] [-chunk] [-head] [-split] [-parts]`. They are fp16 with constant random weights and need no checkpoint.
 - `offline.sh ARCH PROGRAM...`: compiles each program with `coreai-build` for ARCH and says whether `manifest.plist` has `mps.fullyPlacedOnANE`.
@@ -11,7 +11,7 @@ Tools (`tools/coreai/fbrepro`):
 - `compare.sh [-a ARCHS] PROGRAM...`: compiles each program offline with the `coreai-build` of every Xcode in `XCODES` (default: every `/Applications/Xcode*.app`) for each architecture. Each row gives whether the program is on the Neural Engine, the seconds, the disk it took and a hash of the Neural Engine code. Use it to see what a new (beta) Metal Toolchain changes.
 
 ```sh
-go build -o /tmp/fb/fbrepro ./tools/coreai/fbrepro
+go build -o /tmp/fb/fbrepro ./tools/coreai/archive/fbrepro
 go build -o /tmp/fb/aicheck ./tools/coreai/aicheck
 cd /tmp/fb
 ./fbrepro sin sin.aimodel
@@ -21,8 +21,8 @@ cd /tmp/fb
 ./fbrepro attn -chunk 1024 -parts attn-1536-c1024.aimodel   # a 512-row chunk is left
 ./fbrepro attn -chunk 768 -parts attn-1536-c768.aimodel     # the workaround
 DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
-  $REPO/tools/coreai/fbrepro/offline.sh h13g sin.aimodel snake.aimodel square.aimodel
-AICHECK=./aicheck $REPO/tools/coreai/fbrepro/load.sh sin.aimodel
+  $REPO/tools/coreai/archive/fbrepro/offline.sh h13g sin.aimodel snake.aimodel square.aimodel
+AICHECK=./aicheck $REPO/tools/coreai/archive/fbrepro/load.sh sin.aimodel
 ```
 
 `aicheck run` prints `ane=true` when the program runs on the Neural Engine.

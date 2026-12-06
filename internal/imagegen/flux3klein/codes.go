@@ -12,7 +12,7 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/safetensors"
 )
 
-// CodeIters are the passes of weighted Lloyd a table takes (tools/coreai/lutfit's).
+// CodeIters are the passes of weighted Lloyd a table takes (tools/coreai/archive/lutfit's).
 const CodeIters = 20
 
 // ditMatrices are the DiT's matrices the programs read in lutN (Weights' names, parts included):

@@ -310,12 +310,10 @@ forward を手で移したもので、`nn.Module` 1 つを Go のメソッド 1 
 |---|---|
 | `lfm3` | LFM3 (`lfm3`、`lfm3_vl`、`lfm3_omni`、`lfm3_audio` のテキストモデル) |
 | `lfm3vl`、`lfm3audio`、`lfm3gen` | LFM3-VL の画像エンコーダ、LFM3-Audio のエンコーダ、LFM3-Audio / Omni の音声出力 |
-| `lfm2moe` | LFM2 MoE |
 | `gemma4` | Gemma 4 のテキストモデル |
 | `qwen3`、`qwen35` | Qwen3 の密なモデル。Qwen3.5 のテキストモデル |
 | `gptoss` | gpt-oss |
 | `plamo`、`plamo3` | PLaMo の双方向エンコーダ (PLaMo-Embedding)。PLaMo 3 |
-| `bert` | BERT 系エンコーダ (all-MiniLM-L6-v2 など) |
 | `whisper` | Whisper |
 
 モデルの一族は [llm-models.ja.md](llm-models.ja.md)、[llm-qwen.ja.md](llm-qwen.ja.md)、

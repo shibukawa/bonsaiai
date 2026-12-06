@@ -50,7 +50,7 @@ M3 (h15g), macOS 27.2.1 (26B131), coreai-build 3605.6.3 (Metal Toolchain 27.2.47
 
 ## Attachments
 
-`h15g-dma-cache-hint.zip` (72 KB, made with `tools/coreai/fbrepro attn -parts`; see [repro.md](repro.md)):
+`h15g-dma-cache-hint.zip` (72 KB, made with `tools/coreai/archive/fbrepro attn -parts`; see [repro.md](repro.md)):
 
 - `attn-1536-c1024.aimodel` and `attn-1536-c1024.h15g.aimodelc` (fail)
 - `attn-1536-c768.aimodel` and `attn-1536-c768.h15g.aimodelc` (pass)

@@ -203,7 +203,7 @@ AMD の調査と同じ時期に、Neural Engine の論文の規則と上限を M
 
 ## 論文から始めて、別のことが分かったもの
 
-- **GDN の 0 の塊** ([amd](design/amd.ja.md)、[amd-llm](design/amd-llm.ja.md)): 設定のし直しを数える道具 (`tools/amd/elfconfigs`) で、GDN のカーネルの .bss の配列に aiecc が毎回 0 を書いていると分かった。論文にはない
+- **GDN の 0 の塊** ([amd](design/amd.ja.md)、[amd-llm](design/amd-llm.ja.md)): 設定のし直しを数える道具 (`tools/amd/dev/elfconfigs`) で、GDN のカーネルの .bss の配列に aiecc が毎回 0 を書いていると分かった。論文にはない
 - **QGEMV の設定の大きさ** ([amd](design/amd.ja.md)): 設定の費用が大きさで増える (2.3 µs/KB) ので、QGEMV を 1 列 1 コアにして設定をほぼ半分にした。GEMV の速さは帯域で決まるので変わらない
 - **IRON の GEMM の限界** ([amd-llm](design/amd-llm.ja.md)): 短いプロンプトの時間の 6 割は、行に関係なく重みを全部流す GEMM と重みの展開。IRON の GEMM の作りの限界で、論文の範囲外
 - **Qwen3.6 の書き出しの遅さの原因** ([amd-llm](design/amd-llm.ja.md)、[moe](design/moe.ja.md)): 取得元の書き出しが、main に入っていないブランチ (t3/qwen36-integrate) から作られていた
