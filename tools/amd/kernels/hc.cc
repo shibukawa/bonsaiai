@@ -140,6 +140,43 @@ void HC_FN(const bfloat16 *restrict rg, const bfloat16 *restrict og, bfloat16 *r
 }
 #endif
 
+#if defined(HC_D) && defined(HC_EPS) && defined(HC_XN)
+// The injection and norm of stream k (a runtime value) into a whole row of the HC_N streams' norms
+// (x, HC_N HC_D: a GEMV's input), for HcInjectGEMV's cores, each of which makes the row itself. a:
+// the stream's residual, its next norm's weight, the block's output o (HC_D each), then the gates'
+// logits (HC_G); h: the stream's h; hn_k at x + k HC_D. As HC_FN's, rounded alike.
+void hc_inject_norm_at(const bfloat16 *restrict a, bfloat16 *restrict h, bfloat16 *restrict x, int32_t k) {
+  const aie::rounding_mode saved = aie::swap_rounding(aie::rounding_mode::conv_even);
+  const bfloat16 *res = a, *w = a + HC_D, *o = a + 2 * HC_D, *g = a + 3 * HC_D;
+  bfloat16 *hn = x + k * HC_D;
+  alignas(64) float wk[VL];
+  aie::store_v(wk, aie::mul(sigmoid_bf(aie::load_v<VL>(g)), aie::broadcast<float, VL>(2.0f))
+                       .to_vector<float>());
+  const Limbs<VL> wl = bf16_limbs(acc_t(aie::broadcast<float, VL>(wk[k])));
+  const bf_t one = aie::broadcast<bfloat16, VL>(1.0f);
+  acc_t sq = aie::zeros<accfloat, VL>();
+  for (int i = 0; i < HC_D; i += VL) {
+    const bf_t v = aie::mac(mul_limbs(wl, aie::load_v<VL>(o + i)), aie::load_v<VL>(res + i), one)
+                       .to_vector<bfloat16>();
+    aie::store_v(h + i, v);
+    sq = aie::mac(sq, v, v);
+  }
+  const float ms = scalar_mul(aie::reduce_add(sq.to_vector<float>()), 1.0f / HC_D);
+  const Limbs<VL> sl = bf16_limbs(acc_t(aie::broadcast<float, VL>(scalar_invsqrt(ms + HC_EPS))));
+  for (int i = 0; i < HC_D; i += VL) {
+    const Limbs<VL> p = bf16_limbs(mul_limbs(sl, aie::load_v<VL>(h + i)));
+    aie::store_v(hn + i, mul_limbs(p, aie::load_v<VL>(w + i)).to_vector<bfloat16>());
+  }
+  aie::set_rounding(saved);
+}
+
+// Stream k's part of x (HC_D) into out.
+void hc_copy_at(const bfloat16 *restrict x, bfloat16 *restrict out, int32_t k) {
+  for (int i = 0; i < HC_D; i += 32)
+    aie::store_v(out + i, aie::load_v<32>(x + k * HC_D + i));
+}
+#endif
+
 #ifdef HC_KIN
 // A decode step's mixing gate after its down projection, a column's part (iron_hc's HcUpMix): x is
 // the down projection's output a (HC_KIN) then the column's normed streams hn (HC_N parts of HC_S);

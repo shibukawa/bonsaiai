@@ -117,9 +117,10 @@ EXPERTS_FMT = {"plan": {}, "stats": None}
 def expert_importance(layer: int, n: int):
     """By expert (n of them, then the shared one), the gate-up's and the down's column weights from
     EXPERTS_FMT's stats: each expert's mean square input, the layer's mean for those it never saw
-    (and for the shared one, which every row runs); None without stats."""
+    (and for the shared one, which every row runs); None without stats, or for a layer they do not
+    hold (Qwen4's MTP layer)."""
     st = EXPERTS_FMT["stats"]
-    if st is None:
+    if st is None or layer >= len(st["N"]):
         return None
     N = st["N"][layer].astype(np.float64)
     seen = N > 0
