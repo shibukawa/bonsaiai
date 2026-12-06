@@ -1,0 +1,73 @@
+# case	program weights features: written by go test -run TestBuildDigests -update-digests
+qwen2 cache q1	04eadccfe22a3272 234c1075aac10ec2 cfdb311dc2fa0bda
+qwen2 cache q4	4eba11f962ba7ba8 234c1075aac10ec2 25ad69747efdcd58
+qwen2 cache q4 lastrow	ff6b080de04f1101 234c1075aac10ec2 3b18ce2439f22ce6
+qwen2 cache q4 layers 1..	eb24ccd047fc2399 63e565e6bc499635 5b7c3e8fd89bffb7
+qwen2 cache q4 layers 1..2	92990ac92500297c c7054ee2d1ecc5f2 57bf33c2367662bd
+qwen2 cache q4 nohead	650e21e35bc64f74 447dfa1fa85b643a 8d4e63feadb89fcb
+qwen2 cache q4 nohead int8	2983b4bda6a1dde1 fd097991be47e074 8d4e63feadb89fcb
+qwen2 cache q4 nohead lut4r	c5c241f3e3281acc 8a848808442891bc 8d4e63feadb89fcb
+qwen2 cache q4 nohead lut8	8c5399c42df50e5a 26312f28a830efb7 8d4e63feadb89fcb
+qwen2 cache q4 short	f63221465e72eacd 234c1075aac10ec2 6250bbf2d0ba58f2
+qwen2 coreai cache q4	1df53abf5e251af9 4370d0164fa8f0a5 25ad69747efdcd58
+qwen2 coreai cache q4 nohead lut4	650e21e35bc64f74 447dfa1fa85b643a 8d4e63feadb89fcb
+qwen2 intel cache q4	1df53abf5e251af9 4370d0164fa8f0a5 25ad69747efdcd58
+qwen2 intel paged q4 part 0..0	a26f958f2fa24a8b 222fd1b986f786b7 5e3041700dd53bc5
+qwen2 intel paged q4 part 0..1	2c078b70eca47edf 2888d4849e6b854b 3af6570a66fca1e4
+qwen2 intel paged q4 part 1..2	5150e04f7ef175ce 65f5f6f8fb01f2e6 8e84c41c2cbc571c
+qwen2 intel paged q4 part 2..3	66c7d2caf744a754 7dfc539211ee940e b0d30b9074230088
+qwen2 intel whole s6	1fcb23879b2388bc 4370d0164fa8f0a5 b209f58aba4deccf
+qwen2 layers 0..1 s6	dee091c9a30fde41 72f7fc00235cd15f f7753c113c697555
+qwen2 layers 1.. s6	3e23e34aed19ce31 f7049697508cd917 b209f58aba4deccf
+qwen2 paged q1 part 2..3	beb0f4d04defdc23 e8f963096433c3b4 79d0855285b6e219
+qwen2 paged q4 part 0..0	0a9e245f6fc335f8 495e2f399bbe77f3 5e3041700dd53bc5
+qwen2 paged q4 part 0..1	44ba4d67c3d0119d 5b86799345c3549f 3af6570a66fca1e4
+qwen2 paged q4 part 1..2	c7a3e3f1aadb0a24 a926126843ac5b24 8e84c41c2cbc571c
+qwen2 paged q4 part 2..3	343e103771769992 e8f963096433c3b4 b0d30b9074230088
+qwen2 paged q4 part 2..3 lastrow	8a59cb1601c86276 e8f963096433c3b4 afbebde8ecf6dfeb
+qwen2 paged step inputs	314df33b0f655f739030fb677f08b581
+qwen2 qnn cache q4	1df53abf5e251af9 4370d0164fa8f0a5 25ad69747efdcd58
+qwen2 qnn paged q4 part 0..0	a26f958f2fa24a8b 222fd1b986f786b7 5e3041700dd53bc5
+qwen2 qnn paged q4 part 0..1	2c078b70eca47edf 2888d4849e6b854b 3af6570a66fca1e4
+qwen2 qnn paged q4 part 1..2	5150e04f7ef175ce 65f5f6f8fb01f2e6 8e84c41c2cbc571c
+qwen2 qnn paged q4 part 2..3	66c7d2caf744a754 7dfc539211ee940e b0d30b9074230088
+qwen2 split mlp	7e1a46e6fd582490 b570e83de115dd08 b209f58aba4deccf
+qwen2 step inputs	7c41717afe859758140fd725dfd06f33
+qwen2 whole s6 fp16	1fcb23879b2388bc 4370d0164fa8f0a5 b209f58aba4deccf
+qwen2 whole s6 lut4	fe3ea085346508fb 234c1075aac10ec2 b209f58aba4deccf
+qwen3 cache q1	601c592da1917f36 b53b2c00b526140a 36a2feb2efa1747f
+qwen3 cache q4	d6a09f28a651eb4e b53b2c00b526140a ec1650581e5cff27
+qwen3 cache q4 lastrow	5ff9f858ff05fe6c b53b2c00b526140a 497299943d8cf82d
+qwen3 cache q4 layers 1..	044a71444bae4448 c47d3c820a87df5f 2994e80df6e4b3a3
+qwen3 cache q4 layers 1..2	7b1faa20e3e78023 a1aba484d0fb8c85 0277019dfaa9d6f9
+qwen3 cache q4 nohead	634408b827d3e803 f4a343ab0cc1677b ec1650581e5cff27
+qwen3 cache q4 nohead int8	cdd22b138d5e82c9 066bedb391c3cdf7 ec1650581e5cff27
+qwen3 cache q4 nohead lut4r	0c4d0013798785e0 af596cd420f2e64f ec1650581e5cff27
+qwen3 cache q4 nohead lut8	4234ccd4d5053c6c 1662bea09ecb9dce ec1650581e5cff27
+qwen3 cache q4 short	0148fb165febac67 b53b2c00b526140a c937edf321116e04
+qwen3 coreai cache q4	463a9913252abe51 7eae03e4f14eea0c ec1650581e5cff27
+qwen3 coreai cache q4 nohead lut4	634408b827d3e803 f4a343ab0cc1677b ec1650581e5cff27
+qwen3 intel cache q4	463a9913252abe51 7eae03e4f14eea0c ec1650581e5cff27
+qwen3 intel paged q4 part 0..0	20f9b21254ee379b 102522da759330a0 1907d13e9ade549e
+qwen3 intel paged q4 part 0..1	de39639a54ff14ef 6f1d7f0b27ca1ea4 f92c04554549b9b1
+qwen3 intel paged q4 part 1..2	5e07057d28138d29 11aa88af5009e1d5 d07deae2822ee621
+qwen3 intel paged q4 part 2..3	7c5dc13dee8d9c97 7a7523a76e605da1 c3fb138d0fc4d4bc
+qwen3 intel whole s6	b1582e16a652b44f 7eae03e4f14eea0c eaf7542b6d76fc02
+qwen3 layers 0..1 s6	9c200e0149cd9bf4 6de9ee3ceb952fed eaf7542b6d76fc02
+qwen3 layers 1.. s6	8b1d36fcece85385 a79ceb09bc163950 eaf7542b6d76fc02
+qwen3 paged q1 part 2..3	153d738eb4724ebf 35178049ff56d2dd c2039f2014a5fc4b
+qwen3 paged q4 part 0..0	7b7de9c61278432f 96d09c67c84f4a8d 1907d13e9ade549e
+qwen3 paged q4 part 0..1	525bd28343b4d926 444c1956f2663cb6 f92c04554549b9b1
+qwen3 paged q4 part 1..2	965e73feede76f2c 1ffd34f7d2e31ab0 d07deae2822ee621
+qwen3 paged q4 part 2..3	60a74fdeaa3d1ad5 35178049ff56d2dd c3fb138d0fc4d4bc
+qwen3 paged q4 part 2..3 lastrow	c66c0093d8778e78 35178049ff56d2dd 58848e9940b69d67
+qwen3 paged step inputs	314df33b0f655f739030fb677f08b581
+qwen3 qnn cache q4	463a9913252abe51 7eae03e4f14eea0c ec1650581e5cff27
+qwen3 qnn paged q4 part 0..0	20f9b21254ee379b 102522da759330a0 1907d13e9ade549e
+qwen3 qnn paged q4 part 0..1	de39639a54ff14ef 6f1d7f0b27ca1ea4 f92c04554549b9b1
+qwen3 qnn paged q4 part 1..2	5e07057d28138d29 11aa88af5009e1d5 d07deae2822ee621
+qwen3 qnn paged q4 part 2..3	7c5dc13dee8d9c97 7a7523a76e605da1 c3fb138d0fc4d4bc
+qwen3 split mlp	c74bfde05ab2a470 c223acc35de6e8df eaf7542b6d76fc02
+qwen3 step inputs	7c41717afe859758140fd725dfd06f33
+qwen3 whole s6 fp16	b1582e16a652b44f 7eae03e4f14eea0c eaf7542b6d76fc02
+qwen3 whole s6 lut4	77f7d896e6486295 b53b2c00b526140a eaf7542b6d76fc02
