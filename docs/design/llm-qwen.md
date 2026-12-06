@@ -521,6 +521,18 @@ plans in `model-recipes.yaml`'s `apple.experts`): `2bit` on 16 GB, `3bit` on 24 
   model's own answers 2bit is 10 % above MXFP4, on the docs 3.7 %: what is left is the formats',
   which a codebook (llama.cpp's i-quants, Unsloth's IQ2_XXS) or more bits would narrow.
 
+Speed-ups since (M2 16 GB, `2bit`, 2026-12-06):
+- **A prompt's experts in the background** (`chain`'s `tier.runMany`): a routed part's experts run
+  on a goroutine of their own in batches of 4 steps (512 rows) while the Neural Engine goes on with
+  the part for the next steps, and then with the next part for the steps whose experts are done,
+  where the two took turns (the CPU at 2.8 cores of 8). A prompt of 3211 tokens read in 35.4 s
+  against 44.0 (`BONSAIAI_DEV=moe.pipe=0` the old way), one of 31418 in 450.7 s against 603.7.
+- **The host's indexer** (`hostindexer.go`): the groups' scores by NEON (4 heads of 128 in one pass
+  over a group's key, `score_arm64.s`) and the budget's threshold by a selection, not a sort:
+  `Choose` at 31K 2.48 → 0.22 ms a layer. Generating after 31418 tokens: 8.4 tokens/s against
+  5.1, as after a short prompt. `Choose` is called a query a goroutine at once: its arrays are a
+  call's own (a `sync.Pool`).
+
 Power and CPU (M2 16 GB, `2bit`; `powermetrics` every 0.5 s, the engine's CPU by `ps` every second,
 memwatch; 2026-12-06): idle 0.71 W; reading a prompt of 3194 tokens (46.6 s) the CPU 10.93 W, the
 Neural Engine 1.00 W, the engine 279 % of a core (the experts' rows on the CPU, the clusters 76 % (E)
