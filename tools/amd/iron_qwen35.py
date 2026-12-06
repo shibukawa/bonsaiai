@@ -97,6 +97,10 @@ QUANT: dict[str, str] = {}
 # then the down ones), from which bonsaiai copies an expert into a place when it is chosen
 # (internal/llm/iron/pool.go, as gpt-oss's GPTOSS_EXPERT_PLACES).
 POOL = dict(out=None, places=0, layers={})
+# with places: every layer's router for the host's guesses of the next layer's experts
+# (router-guess.bin, float32 (hidden, experts) a layer) and the decode step's buffer of each
+# layer's normed input (the manifest's experts_guess)
+GUESS = dict(layers={}, names={})
 
 # A prompt chunk's MoEGroupGateUp takes x in objects of MOE_SB rows on the matrix unit
 # (iron_moep.group_operators' sb, stream_x_tiles; the host step's "sb"): 256 tokens' gate-up and down
@@ -164,6 +168,7 @@ def install(attn: str = "q8", mlp: str = "q4", head: str = "q4", places: int = 0
     iron_q4.install_linear()
     QUANT.update(attn=attn, mlp=mlp, head=head)
     POOL.update(out=out, places=int(places or 0), layers={})
+    GUESS.update(layers={}, names={})
 
 
 @dataclasses.dataclass(frozen=True)
@@ -684,6 +689,7 @@ class SparseMoe(iron.Graph):
         if P < N:  # the places zeros (bonsaiai fills them), then the shared expert; every expert's in experts.bin
             gb, db = gu_t.reshape(-1).view(np.uint8), dn_t.reshape(-1).view(np.uint8)
             self.write_pool(gb[: N * self.gu_bytes], db[: N * self.down_bytes])
+            self.write_guess(np.asarray(self.gate.weight, np.float32))
             g = np.zeros(((P + 1) * self.gu_bytes,), np.uint8)
             g[P * self.gu_bytes :] = gb[N * self.gu_bytes :]
             d = np.zeros(((P + 1) * self.down_bytes,), np.uint8)
@@ -727,12 +733,29 @@ class SparseMoe(iron.Graph):
         POOL["layers"][self.index] = dict(offset=offset, gu_bytes=int(self.gu_bytes),
                                           dn_bytes=int(self.down_bytes), bytes=int(layer))
 
+    def write_guess(self, router):
+        """Layer index's router (experts, hidden) into router-guess.bin, transposed, after the
+        layers before it."""
+        from pathlib import Path
+
+        f = Path(POOL["out"]) / "router-guess.bin"
+        if not GUESS["layers"] and f.exists():
+            f.unlink()  # an earlier export's
+        if sorted(GUESS["layers"]) != list(range(self.index)):
+            raise SystemExit(f"router-guess.bin: layer {self.index} after layers {sorted(GUESS['layers'])}")
+        b = np.ascontiguousarray(router.T, "<f4").tobytes()
+        with open(f, "ab") as fh:
+            GUESS["layers"][self.index] = fh.tell()
+            fh.write(b)
+
     def body(self, hn, h, call):
         if iron_verify.is_rows(hn):
             return self.rows_body(hn, h, call)
         if call.prompt:
             return self.prompt_body(hn, h, call)
         E, I = self.hidden, self.inter
+        if self.places < self.n:
+            GUESS["names"][self.index] = hn.name
         Route = iron_moe.route_operator()
         logits = F.linear(hn, self.router, precision=self.precision)
         n = self.router.shape[0]
@@ -982,6 +1005,17 @@ class Qwen35Moe(Qwen35):
         return dict(file="experts.bin", experts=int(self.config.num_experts), places=int(POOL["places"]),
                     layers=[dict(gu=f"model.layers.{l}.mlp.gu", dn=f"model.layers.{l}.mlp.down", **POOL["layers"][l])
                             for l in range(L)])
+
+    def bonsaiai_experts_guess(self):
+        """The manifest's experts_guess with experts_pool: router-guess.bin and, by layer, the
+        decode step's buffer of its normed input and its router's offset in the file."""
+        if not POOL["layers"]:
+            return None
+        L = self.config.num_hidden_layers
+        if sorted(GUESS["layers"]) != list(range(L)) or sorted(GUESS["names"]) != list(range(L)):
+            raise SystemExit(f"router-guess.bin holds layers {sorted(GUESS['layers'])}, names {sorted(GUESS['names'])} of {L}")
+        return dict(file="router-guess.bin", experts=int(self.config.num_experts), hidden=int(self.config.hidden_size),
+                    layers=[dict(x=GUESS["names"][l], offset=int(GUESS["layers"][l])) for l in range(L)])
 
     def _moe_states(self) -> "MoEStates":
         if getattr(self, "_moe", None) is None:

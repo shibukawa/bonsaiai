@@ -58,6 +58,10 @@ type expertPool struct {
 	// route.go), by layer and place, nil for none: closed when done
 	inflight [][]chan struct{}
 	waiting  time.Duration // for them
+	fetched  [][]bool      // by layer and place: brought in by a guess, not yet run
+	guessed  []int
+	// prefetchN experts brought in by a guess, prefetchU of them run before they left their place
+	prefetchN, prefetchU int64
 
 	hits, misses int64
 	copying      time.Duration // the decode steps' copies
@@ -404,6 +408,9 @@ func (p *expertPool) place(l, e, i int) {
 		pl.of[old] = -1
 	}
 	pl.at[i], pl.of[e] = e, i
+	if p.fetched != nil {
+		p.fetched[l][i] = false
+	}
 	if p.man != nil && p.man.SharedPlaces { // the place is every layer's: the others' expert there is gone
 		for l2 := range p.places {
 			if o := &p.places[l2]; l2 != l && o.at != nil && o.at[i] >= 0 {
@@ -438,6 +445,10 @@ func (m *Model) placeChoices(l int, ids []int32, places []int) ([]int, error) {
 		if i >= 0 {
 			p.hits++
 			p.waitPlace(l, i) // a guess's copy: in before the command reads it
+			if p.fetched != nil && p.fetched[l][i] {
+				p.prefetchU++
+				p.fetched[l][i] = false
+			}
 		} else {
 			p.misses++
 			if i = p.victim(l, chosen); i < 0 {
@@ -485,6 +496,9 @@ func (m *Model) route(r *fedRoute) error {
 	}
 	places, err := m.placeChoices(r.layer, p.ids, nil)
 	if err != nil {
+		return err
+	}
+	if err := m.guessFrom(r.layer); err != nil {
 		return err
 	}
 	values := make(map[string]int64, len(places))

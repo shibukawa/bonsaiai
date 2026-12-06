@@ -374,6 +374,13 @@ def export(model, versions, out: Path) -> dict:
                 if layer[k] not in dec:
                     raise SystemExit(f"experts_route: the decode step has no buffer {layer[k]}")
         m["experts_route"] = route
+    guess = model.bonsaiai_experts_guess() if pool and hasattr(model, "bonsaiai_experts_guess") else None
+    if guess:
+        dec = vm["decode"]["buffers"]
+        for layer in guess["layers"]:
+            if layer["x"] not in dec:
+                raise SystemExit(f"experts_guess: the decode step has no buffer {layer['x']}")
+        m["experts_guess"] = guess
     (out / "manifest.json").write_text(json.dumps(m, indent=1) + "\n")
     write_words(versions, m, out)
     return m

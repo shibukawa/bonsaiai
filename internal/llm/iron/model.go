@@ -80,6 +80,8 @@ type Model struct {
 	pool *expertPool
 	// router routes the decode step on the host (route.go), or nil
 	router *hostRouter
+	// guess guesses the next layer's experts of a decode step routed on the device (guess.go), or nil
+	guess *nextGuess
 
 	// ChunkDone, where set, is called after each prompt chunk has run (rows tokens from start),
 	// before the next: a caller reading what a chunk wrote (an image model's text encoder's
@@ -149,6 +151,10 @@ func Open(ctx context.Context, dev *bonsaiai.Device, dir string, logf func(strin
 		}
 	}
 	if err := m.openRouter(); err != nil {
+		m.Close()
+		return nil, err
+	}
+	if err := m.openGuess(); err != nil {
 		m.Close()
 		return nil, err
 	}
@@ -462,9 +468,9 @@ func (m *Model) Close() error {
 			fmt.Fprintf(os.Stderr, "experts: %d places of %d: decode choices %d in a place, %d copied in (%.1f %%) in %.2f s (%.1f ms each); prompts %d copied in %.2f s\n",
 				p.P, p.E, p.hits, p.misses, 100*float64(p.misses)/float64(max(1, p.hits+p.misses)), p.copying.Seconds(),
 				p.copying.Seconds()*1000/float64(max(1, p.misses)), p.loads, p.loading.Seconds())
-			if r := m.router; r != nil && r.prefetchN > 0 {
-				fmt.Fprintf(os.Stderr, "experts: the next layer's %d guesses brought %d experts in, %d of them run (%.0f %%); waited %.2f s for them\n",
-					r.guess, r.prefetchN, r.prefetchU, 100*float64(r.prefetchU)/float64(r.prefetchN), p.waiting.Seconds())
+			if p.prefetchN > 0 {
+				fmt.Fprintf(os.Stderr, "experts: the next layer's guesses brought %d experts in, %d of them run (%.0f %%); waited %.2f s for them\n",
+					p.prefetchN, p.prefetchU, 100*float64(p.prefetchU)/float64(p.prefetchN), p.waiting.Seconds())
 			}
 		}
 		if _, ok := devenv.Get("iron.moe.check"); ok && !m.released && m.pool.filled {

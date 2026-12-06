@@ -57,6 +57,25 @@ type Manifest struct {
 	// ExpertsRoute, where not nil, says the decode step's experts are chosen on the host
 	// (gpt-oss's GPTOSS_HOST_ROUTE, and its 128 experts): route.go.
 	ExpertsRoute *ExpertsRoute `json:"experts_route,omitempty"`
+	// ExpertsGuess, where not nil (with ExpertsPool: Qwen3.6 and Qwen4 routed on the device),
+	// lets the host guess the next layer's experts and copy them in early (guess.go).
+	ExpertsGuess *ExpertsGuess `json:"experts_guess,omitempty"`
+}
+
+// ExpertsGuess is every layer's router for the host's guesses: by layer, in File at Offset, the
+// router's weight transposed (Hidden, Experts) float32, and the decode step's buffer of the
+// layer's normed input that its router reads (X, Hidden bf16).
+type ExpertsGuess struct {
+	File    string       `json:"file"`
+	Experts int          `json:"experts"`
+	Hidden  int          `json:"hidden"`
+	Layers  []GuessLayer `json:"layers"`
+}
+
+// GuessLayer is a layer of ExpertsGuess.
+type GuessLayer struct {
+	X      string `json:"x"`
+	Offset int64  `json:"offset"`
 }
 
 // ExpertsRoute is the router of a decode step routed on the host: by layer, in File at Offset,
