@@ -26,8 +26,11 @@
 package main
 
 import (
+	"runtime/pprof"
+
 	"context"
 	"errors"
+	devenv "github.com/shibukawa/bonsaiai/internal/dev"
 	"os"
 	"os/signal"
 	"syscall"
@@ -95,6 +98,14 @@ func (c *EngineCmd) Run(ctx context.Context) error {
 	e.AI = o.Handler()
 	// what the cache keeps of the engine's are the models it holds loaded, not all it ever used
 	cache.SetInUse(o.UnitInUse)
+	if path, ok := devenv.Get("pprof"); ok && path != "" {
+		// BONSAIAI_DEV=pprof=FILE: the engine's CPU profile, written when it exits
+		if f, err := os.Create(path); err == nil {
+			if err := pprof.StartCPUProfile(f); err == nil {
+				defer func() { pprof.StopCPUProfile(); f.Close() }()
+			}
+		}
+	}
 	return e.Run(ctx, c.Socket)
 }
 
