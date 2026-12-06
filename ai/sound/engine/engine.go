@@ -30,7 +30,11 @@ func init() {
 	bridge.Roles["pitch"].Parts, bridge.Roles["notes"].Parts = partsPitch, partsNotes
 	// the ONNX file the conversion reads, ahead (airole.Role.FetchInputs)
 	bridge.Roles["pitch"].FetchInputs = func(e airole.PrepareEnv) error {
-		_, err := pitch.Fetch(e.Ctx, pitch.Setup{Dir: e.Dir, Repo: e.Model.Source(), Log: e.Log})
+		s, err := pitch.Of(e.Model, e.Dir, "", e.Log)
+		if err != nil {
+			return err
+		}
+		_, err = pitch.Fetch(e.Ctx, s)
 		return err
 	}
 	bridge.Roles["notes"].FetchInputs = func(e airole.PrepareEnv) error {
@@ -49,16 +53,16 @@ func logf(w io.Writer) func(string, ...any) {
 }
 
 // programFormat is the program format the music and the sound effects are converted for on the
-// NPU n: Core AI's on a Mac, OpenVINO IR on Intel's NPU. Others run neither (AMD's runs exports
-// of IRON instead, which the roles make apart).
+// NPU n: Core AI's on a Mac, OpenVINO IR on Intel's NPU, Core ML packages lowered to QNN on the
+// Hexagon NPU. Others run none (AMD's runs exports of IRON instead, which the roles make apart).
 func programFormat(n airole.NPU) (string, error) {
 	switch n.Format {
-	case llm.BackendCoreAI, llm.BackendIntel:
+	case llm.BackendCoreAI, llm.BackendIntel, llm.BackendQNN:
 		return n.Format, nil
 	case "":
-		return "", fmt.Errorf("no NPU here that runs Core AI's programs or OpenVINO IR (a model of device cpu runs on the CPU)")
+		return "", fmt.Errorf("no NPU here that runs Core AI's programs, OpenVINO IR or QNN (a model of device cpu runs on the CPU)")
 	}
-	return "", fmt.Errorf("the NPU here runs neither Core AI's programs nor OpenVINO IR (%s; a model of device cpu runs on the CPU)", n.Format)
+	return "", fmt.Errorf("the NPU here runs none of Core AI's programs, OpenVINO IR and QNN (%s; a model of device cpu runs on the CPU)", n.Format)
 }
 
 // openNPU opens the NPU n as the music and the sound effects run on it (not AMD's), with the
@@ -67,16 +71,16 @@ func openNPU(ctx context.Context, n airole.NPU, cacheDir string) (*bonsaiai.Devi
 	if _, err := programFormat(n); err != nil {
 		return nil, err
 	}
-	dev, format, err := llm.OpenDevice(ctx, n.Device, cacheDir)
+	dev, format, err := llm.OpenDevice(ctx, n.Device, cacheDir, llm.AudioOptions(n.Device)...)
 	if err != nil {
 		if n.Format == llm.BackendCoreAI {
 			return nil, fmt.Errorf("the models run on Apple's Neural Engine through Core AI, which needs macOS 27 (a model of device cpu runs on the CPU): %w", err)
 		}
 		return nil, err
 	}
-	if n.Format != llm.BackendCoreAI && format != llm.BackendIntel {
+	if n.Format != llm.BackendCoreAI && format != llm.BackendIntel && format != llm.BackendQNN {
 		dev.Close()
-		return nil, fmt.Errorf("%s runs neither Core AI's programs nor OpenVINO IR (a model of device cpu runs on the CPU)", dev.Info().Backend)
+		return nil, fmt.Errorf("%s runs none of Core AI's programs, OpenVINO IR and QNN (a model of device cpu runs on the CPU)", dev.Info().Backend)
 	}
 	return dev, nil
 }

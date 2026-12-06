@@ -4,7 +4,7 @@ another export.
 
     ~/.cache/bonsaiai/dev/ref-venv/bin/python tools/ref/forced_logits.py MODEL CKPT RUN.bin... [--split 256]
 
-MODEL is one of tools/amd/q4_gptq.py's (gemma4, plamo3, lfm3, lfm3vl, qwen35, ...), loaded as it
+MODEL is one of tools/amd/gptq/q4_gptq.py's (gemma4, plamo3, lfm3, lfm3vl, qwen35, ...), loaded as it
 loads them (the text model alone, in float32). RUN.bin is a file `ironlm -forced -logits` wrote;
 RUN.bin.ids holds the tokens it fed (its BOS first). Writes RUN.bin.hf (or OUT with one RUN and
 --out): float32 rows, one per row of RUN.bin, the logits after the first --split tokens, then
@@ -18,7 +18,7 @@ from pathlib import Path
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "amd"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "amd" / "gptq"))
 import q4_gptq  # noqa: E402
 
 SPECS = q4_gptq.MODELS

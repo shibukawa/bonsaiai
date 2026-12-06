@@ -32,6 +32,21 @@ func (f *File) AppleVersion(model string) int {
 	return 0
 }
 
+// The targets of a model's conversion for the Macs (apple.target).
+const (
+	TargetCoreAI = "coreai"
+	TargetCoreML = "coreml"
+)
+
+// AppleTarget is the target model's conversion for the Macs goes in the sources as (its
+// apple.target): TargetCoreAI unless it says TargetCoreML.
+func (f *File) AppleTarget(model string) string {
+	if m, ok := f.Models[model]; ok && m.Apple != nil && m.Apple.Target == TargetCoreML {
+		return TargetCoreML
+	}
+	return TargetCoreAI
+}
+
 // ConvertOf is model's apple.convert (empty when it has none).
 func (f *File) ConvertOf(model string) Convert {
 	if m, ok := f.Models[model]; ok && m.Apple != nil && m.Apple.Convert != nil {

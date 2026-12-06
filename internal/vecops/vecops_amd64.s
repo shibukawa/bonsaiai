@@ -715,3 +715,87 @@ aloop:
 
 	VZEROUPPER
 	RET
+
+// func f16PanelAVX2(acc *[32]float32, x *float32, n int, panel *byte)
+// For kk in 0..n-1: acc[l] = fma(x[kk], f16(panel[kk*32+l]), acc[l]) for the 32 lanes, each lane
+// a fused multiply-add in order of kk (as sgemm's kernels sum). n > 0.
+TEXT ·f16PanelAVX2(SB), NOSPLIT, $0-32
+	MOVQ acc+0(FP), DI
+	MOVQ x+8(FP), BX
+	MOVQ n+16(FP), CX
+	MOVQ panel+24(FP), SI
+	VMOVUPS 0(DI), Y0
+	VMOVUPS 32(DI), Y1
+	VMOVUPS 64(DI), Y2
+	VMOVUPS 96(DI), Y3
+
+f16panelloop:
+	VBROADCASTSS (BX), Y8
+	VCVTPH2PS    0(SI), Y4
+	VCVTPH2PS    16(SI), Y5
+	VCVTPH2PS    32(SI), Y6
+	VCVTPH2PS    48(SI), Y7
+	VFMADD231PS  Y8, Y4, Y0
+	VFMADD231PS  Y8, Y5, Y1
+	VFMADD231PS  Y8, Y6, Y2
+	VFMADD231PS  Y8, Y7, Y3
+	ADDQ         $4, BX
+	ADDQ         $64, SI
+	DECQ         CX
+	JNZ          f16panelloop
+
+	VMOVUPS Y0, 0(DI)
+	VMOVUPS Y1, 32(DI)
+	VMOVUPS Y2, 64(DI)
+	VMOVUPS Y3, 96(DI)
+	VZEROUPPER
+	RET
+
+// func f16Panel2AVX2(acc *[64]float32, x0, x1 *float32, n int, panel *byte)
+// f16PanelAVX2 for two rows of x over the same panel: acc[0:32] row x0's, acc[32:64] x1's.
+TEXT ·f16Panel2AVX2(SB), NOSPLIT, $0-40
+	MOVQ acc+0(FP), DI
+	MOVQ x0+8(FP), BX
+	MOVQ x1+16(FP), DX
+	MOVQ n+24(FP), CX
+	MOVQ panel+32(FP), SI
+	VMOVUPS 0(DI), Y0
+	VMOVUPS 32(DI), Y1
+	VMOVUPS 64(DI), Y2
+	VMOVUPS 96(DI), Y3
+	VMOVUPS 128(DI), Y4
+	VMOVUPS 160(DI), Y5
+	VMOVUPS 192(DI), Y6
+	VMOVUPS 224(DI), Y7
+
+f16panel2loop:
+	VBROADCASTSS (BX), Y8
+	VBROADCASTSS (DX), Y9
+	VCVTPH2PS    0(SI), Y10
+	VCVTPH2PS    16(SI), Y11
+	VCVTPH2PS    32(SI), Y12
+	VCVTPH2PS    48(SI), Y13
+	VFMADD231PS  Y8, Y10, Y0
+	VFMADD231PS  Y8, Y11, Y1
+	VFMADD231PS  Y8, Y12, Y2
+	VFMADD231PS  Y8, Y13, Y3
+	VFMADD231PS  Y9, Y10, Y4
+	VFMADD231PS  Y9, Y11, Y5
+	VFMADD231PS  Y9, Y12, Y6
+	VFMADD231PS  Y9, Y13, Y7
+	ADDQ         $4, BX
+	ADDQ         $4, DX
+	ADDQ         $64, SI
+	DECQ         CX
+	JNZ          f16panel2loop
+
+	VMOVUPS Y0, 0(DI)
+	VMOVUPS Y1, 32(DI)
+	VMOVUPS Y2, 64(DI)
+	VMOVUPS Y3, 96(DI)
+	VMOVUPS Y4, 128(DI)
+	VMOVUPS Y5, 160(DI)
+	VMOVUPS Y6, 192(DI)
+	VMOVUPS Y7, 224(DI)
+	VZEROUPPER
+	RET

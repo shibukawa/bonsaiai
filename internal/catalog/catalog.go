@@ -37,17 +37,14 @@ const (
 	KindSFX        Kind = "sfx"         // sound effects from a text: bonsaiai-audio generate -m sfx
 )
 
-// NPUSpec is a model's export for one NPU vendor (models.yaml's npu): the weight formats it is
-// made in (Text for the text encoder, Dit for the DiT; "" for the defaults), the picture sizes
-// that are the default on every generation of the vendor's NPU (Sizes: the aspect ratio's name,
+// NPUSpec is a model's export for one NPU vendor (models.yaml's npu): the picture sizes that are the default on every generation of the vendor's NPU (Sizes: the aspect ratio's name,
 // then width and height), the sizes a generation overrides (ByGen: by generation, a chip on
 // Apple, xdna1 or xdna2 on AMD), and the edits the export holds programs for (Edits: by aspect
 // ratio, the references of each as bonsaiai-image names them: "1", "2@half", "1+2@half", ...).
 type NPUSpec struct {
-	Text, Dit string
-	Sizes     map[string][2]int
-	ByGen     map[string]map[string][2]int
-	Edits     map[string][]string
+	Sizes map[string][2]int
+	ByGen map[string]map[string][2]int
+	Edits map[string][]string
 	// EditsByGen are a generation's edits where they are not Edits' (npu's generation_edits), by
 	// aspect ratio: an export of its own for that generation, as its other sizes make one.
 	EditsByGen map[string]map[string][]string
@@ -83,8 +80,17 @@ type Model struct {
 	Targets map[string]int
 	// Develop marks a model in development (models.yaml's develop).
 	Develop bool
-	// Pins are the conversions models.yaml's exports pin: by target, then export.
+	// Pins are the conversions models.yaml's exports pin: by target, then export (a slot's pin
+	// by its export's name too).
 	Pins map[string]map[string]Pin
+	// Slots are the pins of models.yaml's exports keyed by what the export is for, not by its
+	// name (a Core AI export's slot: llm.Build.Slot): by target, then slot. A run finds its export
+	// by the slot it computes without the recipes (docs/design/self-contained-exports.md).
+	Slots map[string]map[string]Pin
+	// RunExports are the exports of Pins the model runs, by target, where a target pins several
+	// (models.yaml's export; a variant's over it: On): a run takes the export by its name and pin,
+	// reading no recipe.
+	RunExports map[string]string
 	// Hub are the repositories of the model's conversions on Hugging Face (models.yaml's hub),
 	// in the order they are read: those of the files read last first.
 	Hub []HubRepo
@@ -147,6 +153,9 @@ type Model struct {
 	// File is the model's checkpoint file in a repository that holds several models (Anima's
 	// diffusion models: anima-turbo-v1.2.safetensors), "" when the repository is the one model.
 	File string
+	// RepoFiles are the files of its repository the code reads by name, by target or role
+	// (models.yaml files: coreai, amd; checkpoint, model): FilesFor.
+	RepoFiles map[string][]string
 	// With are the other repositories the model reads, by role (an OCR's detector): OWNER/NAME
 	// or OWNER/NAME@REVISION as fetch takes them. Their files' sha256 are SHA256's ROLE/FILE.
 	With map[string]string
@@ -171,6 +180,16 @@ type Model struct {
 
 // DirName is the model's directory in the models' directory: its repository's name, so that
 // models of one repository (LFM3-Audio-2B and its speech) share the download.
+// FilesFor are the files of the model's repository of target or role (models.yaml files), an
+// error naming the model when the definitions give none: a new release or size of a model
+// changes them there, not in the code.
+func (m Model) FilesFor(target string) ([]string, error) {
+	if fs := m.RepoFiles[target]; len(fs) > 0 {
+		return fs, nil
+	}
+	return nil, fmt.Errorf("model %s: models.yaml gives no files: %s (the files of its repository the code reads for %s)", m.Name, target, target)
+}
+
 func (m Model) DirName() string {
 	if m.Repo == "" {
 		return m.Name
@@ -349,11 +368,19 @@ type License struct {
 // that digest, whatever its recipe (the tools that made it): what changes the pinned exports'
 // bytes changes the pin.
 type Pin struct {
+	// Export is the export's name of a pin of a slot (Slots): its folder in a source is
+	// converted/MODEL/TARGET/EXPORT/At. "" for a pin keyed by the export's name.
+	Export string
 	At     string
 	Digest string
 }
 
-func (p Pin) String() string { return p.At + " " + p.Digest }
+func (p Pin) String() string {
+	if p.Export != "" {
+		return p.Export + "/" + p.At + " " + p.Digest
+	}
+	return p.At + " " + p.Digest
+}
 
 // Version is the version of the pin's folder (N of vN or vN-HASH; 0 of v0-HASH).
 func (p Pin) Version() int {
@@ -419,6 +446,8 @@ type Variant struct {
 	// AMDExport replaces the model's (nil: the model's), from its recipe's variant of the same
 	// GB: gpt-oss-20b keeps 16 of its 32 experts a layer on AMD's NPU on 16 GB, all of them from 24 GB
 	AMDExport []string
+	// RunExports replace the model's of the targets they name (models.yaml's variant export).
+	RunExports map[string]string
 }
 
 // On is the model as a machine of machine GB runs it: with the variant of the largest memory the
@@ -441,6 +470,14 @@ func (m Model) On(machine int) Model {
 	m.Run = m.Run.Over(v.Run)
 	if v.AMDExport != nil {
 		m.AMDExport = v.AMDExport
+	}
+	if v.RunExports != nil {
+		run := maps.Clone(m.RunExports)
+		if run == nil {
+			run = map[string]string{}
+		}
+		maps.Copy(run, v.RunExports)
+		m.RunExports = run
 	}
 	return m
 }

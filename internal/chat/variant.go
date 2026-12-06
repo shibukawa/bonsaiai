@@ -22,6 +22,20 @@ type RunEntry struct {
 type variantEntry struct {
 	Memory   *PerVendor `yaml:"memory"`
 	RunEntry `yaml:",inline"`
+	// Export is the pinned export the variant runs, by target (the model's export).
+	Export map[string]string `yaml:"export"`
+}
+
+// toRunExports checks a model's or a variant's export: each a target's export the model pins.
+func toRunExports(pins map[string]map[string]Pin, raw map[string]string) (map[string]string, error) {
+	out := map[string]string{}
+	for target, name := range raw {
+		if _, ok := pins[target][name]; !ok {
+			return nil, fmt.Errorf("%s: %s is not an export the model pins (exports.%s)", target, name, target)
+		}
+		out[target] = name
+	}
+	return out, nil
 }
 
 // toRun checks a definition's fields of Run.
@@ -97,7 +111,12 @@ func toVariants(m Model, es map[int]*variantEntry) (map[int]Variant, error) {
 		if e.Memory != nil {
 			v.Memory = *e.Memory
 		}
-		if v.Memory == nil && r.Zero() {
+		if e.Export != nil {
+			if v.RunExports, err = toRunExports(m.Pins, e.Export); err != nil {
+				return nil, fmt.Errorf("variant of %d GB: export: %w", gb, err)
+			}
+		}
+		if v.Memory == nil && r.Zero() && v.RunExports == nil {
 			return nil, fmt.Errorf("variant of %d GB gives nothing", gb)
 		}
 		out[gb] = v

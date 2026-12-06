@@ -1,14 +1,14 @@
 """A mixture of experts whose routing runs on the device (Qwen3.6-35B-A3B's), for IRON graphs.
 
 A decode step's MoE layer is two commands (an empty host step between them, as
-iron_moeprobe's layers):
+probes/iron_moeprobe.py's layers):
 
   A  ... the layer's mixer, its residual and post-attention norm, then the router: one GEMV of
      the router's rows and the shared expert's gate row, and MoERoute (kernels/moe_route.cc):
      the 8 largest logits, their weights (softmax over the chosen), sigmoid of the shared
      gate, and the words of command B's scratchpad: each chosen expert's byte offset in the
      expert tables, as B's operators read them (``e0`` .. ``e7``, times an expert's bytes)
-  B  iron_moeprobe's MoEGateUp and MoEDown (the 8 experts and the shared one, read in place)
+  B  probes/iron_moeprobe.py's MoEGateUp and MoEDown (the 8 experts and the shared one, read in place)
 
 MoERoute's ``image`` is a buffer of the version's feedback argument (``Feedback``): bonsaiai puts
 command B's ctrl scratchpad there, so B reads the offsets A wrote, and the host neither reads
@@ -17,7 +17,7 @@ program (a weight, four int32 a word), written once the lowering has placed B's 
 (``program_rows``).
 
 On the host (IRON's reference of the graph), MoERoute's reference keeps the experts it chose in
-iron_moeprobe.PICKED by its ``picked`` key, which MoEGateUp and MoEDown read in place of their
+iron_moe_ops.PICKED by its ``picked`` key, which MoEGateUp and MoEDown read in place of their
 per-call offsets.
 """
 
@@ -30,10 +30,10 @@ from ml_dtypes import bfloat16
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import iron_moeprobe  # noqa: E402
+import iron_moe_ops  # noqa: E402
 
 SLOTS = 32  # a command's scratchpad words (IRON's SCRATCHPAD_WORDS): the image's words
-WV = iron_moeprobe.WV  # routing weights MoEGateUp reads: the 8 chosen, the shared expert's, zeros
+WV = iron_moe_ops.WV  # routing weights MoEGateUp reads: the 8 chosen, the shared expert's, zeros
 
 
 def route_reference(logits, experts: int, top: int):
@@ -126,7 +126,7 @@ def route_operator():
                 logits = lg
             ids, w = route_reference(logits, self.experts, self.top)
             if self.picked >= 0:
-                iron_moeprobe.PICKED[self.picked] = [int(i) for i in ids]
+                iron_moe_ops.PICKED[self.picked] = [int(i) for i in ids]
             p = np.asarray(program, np.int64).reshape(-1)[: 4 * self.slots].reshape(self.slots, 4)
             img = np.where(p[:, 0] < 0, p[:, 2], ids[np.clip(p[:, 0], 0, self.top - 1)] * p[:, 1] + p[:, 2])
             img = (img << p[:, 3]).astype(np.int32)
@@ -138,12 +138,20 @@ def route_operator():
     return MoERoute
 
 
-def quantize_experts(weights: list, fmt: str = "q4") -> np.ndarray:
-    """Experts' (n, k) weights, each in iron_q4's blocks, one after another: an expert table."""
+def quantize_experts(weights: list, fmt: str = "q4", importance=None) -> np.ndarray:
+    """Experts' (n, k) weights, each in iron_q4's blocks, one after another: an expert table.
+    importance: by expert, its columns' weights (k,) for q2k and q3k's rounding (iron_lowbit)."""
     import iron_q4
 
-    return np.concatenate([iron_q4.quantize_fmt(np.asarray(w, np.float32), fmt).reshape(-1, iron_q4.FORMATS[fmt])
-                           for w in weights])
+    def one(i, w):
+        w = np.asarray(w, np.float32)
+        if importance is not None and fmt in iron_q4.KQ_BITS:
+            import iron_lowbit
+
+            return iron_lowbit.quantize_blocks(w, iron_q4.KQ_BITS[fmt], importance[i])
+        return iron_q4.quantize_fmt(w, fmt)
+
+    return np.concatenate([one(i, w).reshape(-1, iron_q4.FORMATS[fmt]) for i, w in enumerate(weights)])
 
 
 def _check(args) -> int:

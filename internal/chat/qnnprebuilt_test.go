@@ -41,6 +41,17 @@ func TestQNNPlace(t *testing.T) {
 	if !strings.HasPrefix(r.entry.Path, "converted/M/qnn-v81/chat/v0-") {
 		t.Fatalf("place %s", r.entry.Path)
 	}
+	// a model with encoders: their contexts are in the package, and in its key; one without
+	// keeps the key it had
+	if _, ok := p.entry.Recipe["encoders"]; ok {
+		t.Fatalf("encoders in the key of a model without them: %v", p.entry.Recipe)
+	}
+	mv := m
+	mv.Targets, mv.Features = map[string]int{cache.QNNTarget: 2}, []string{"tools", "vision", "audio"}
+	v, _, _ := qnnPlace(WithModel(context.Background(), mv), base, "v81")
+	if v.entry.Recipe["encoders"] != "vision+audio" || v.entry.Key == p.entry.Key {
+		t.Fatalf("a model with vision and audio: key %s (%s without), recipe %v", v.entry.Key, p.entry.Key, v.entry.Recipe)
+	}
 	// codes given as a folder: no package
 	coded := base
 	coded.Codes = "dir"

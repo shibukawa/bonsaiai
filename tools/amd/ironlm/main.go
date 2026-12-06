@@ -401,7 +401,7 @@ func verifyCheck(ctx context.Context, m *iron.Model) {
 		cos, rel := compare(got[r], want[r])
 		g, w := argmax(got[r]), argmax(want[r])
 		fmt.Printf("row %d: cosine %.6f, largest error %.4f of the largest logit, top %d (decode %d)\n", r, cos, rel, g, w)
-		if cos < 0.99 {
+		if !(cos >= 0.99) { // NaN too
 			bad++
 		}
 	}
@@ -424,7 +424,7 @@ func verifyCheck(ctx context.Context, m *iron.Model) {
 		ref := steps(append(slices.Clone(check[:k]), next))
 		cos, rel := compare(l, ref[k])
 		fmt.Printf("keep %d, then a step: cosine %.6f, largest error %.4f, top %d (decode %d)\n", k, cos, rel, argmax(l), argmax(ref[k]))
-		if cos < 0.99 {
+		if !(cos >= 0.99) { // NaN too
 			bad++
 		}
 	}
@@ -451,7 +451,7 @@ func verifyCheck(ctx context.Context, m *iron.Model) {
 		ref := steps(append(slices.Clone(check[:k]), next[0]))
 		cos, rel := compare(got[0], ref[k])
 		fmt.Printf("keep %d, then a check: cosine %.6f, largest error %.4f, top %d (decode %d)\n", k, cos, rel, argmax(got[0]), argmax(ref[k]))
-		if cos < 0.99 {
+		if !(cos >= 0.99) { // NaN too
 			bad++
 		}
 	}
@@ -531,6 +531,18 @@ func teacher(ctx context.Context, m *iron.Model, path, tokPath string, bos int32
 		log.Fatal(err)
 	}
 	defer f.Close()
+	// the negative log-likelihood of each next token, for the perplexity
+	var nll float64
+	nlls := 0
+	score := func(l []float32, next int32) {
+		top := l[argmax(l)]
+		var sum float64
+		for _, v := range l {
+			sum += math.Exp(float64(v - top))
+		}
+		nll += math.Log(sum) - float64(l[next]-top)
+		nlls++
+	}
 	write := func(l []float32) {
 		if err := binary.Write(f, binary.LittleEndian, l); err != nil {
 			log.Fatal(err)
@@ -542,6 +554,7 @@ func teacher(ctx context.Context, m *iron.Model, path, tokPath string, bos int32
 		log.Fatal(err)
 	}
 	write(logits)
+	score(logits, ids[split])
 	var steps time.Duration // the decode steps alone (not the prompt, not the logits' writing)
 	for p := split; p < len(ids)-1; p++ {
 		t := time.Now()
@@ -550,6 +563,7 @@ func teacher(ctx context.Context, m *iron.Model, path, tokPath string, bos int32
 		}
 		steps += time.Since(t)
 		write(logits)
+		score(logits, ids[p+1])
 	}
 	fed := len(ids) - 1 - split
 	if hits, misses, copying := m.PoolStats(); hits+misses > 0 {
@@ -557,6 +571,7 @@ func teacher(ctx context.Context, m *iron.Model, path, tokPath string, bos int32
 		log.Printf("experts' places: %d of the decode steps' %d choices copied in (%.1f %%), %.2f ms a step", misses, hits+misses,
 			100*float64(misses)/float64(hits+misses), copying.Seconds()*1000/float64(fed))
 	}
+	log.Printf("perplexity %.4f over %d next tokens (mean NLL %.5f)", math.Exp(nll/float64(nlls)), nlls, nll/float64(nlls))
 	log.Printf("%d tokens: %d prompt, %d fed, %d rows of %d logits in %.1f s (a decode step %.2f ms)", len(ids), split, fed, len(ids)-split, len(logits), time.Since(t0).Seconds(), steps.Seconds()*1000/float64(fed))
 	ids32 := make([]byte, 4*len(ids))
 	for i, id := range ids {

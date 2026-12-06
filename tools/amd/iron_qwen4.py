@@ -417,6 +417,7 @@ class Qwen4MTP(iron.Graph):
         self.fc_hidden = Linear(D, D, False, precision=c.precision)
         lc = dataclasses.replace(c, layer_types=tuple(c.layer_types) + ("full_attention",), num_hidden_layers=L + 1)
         self.layers = [Qwen4Layer(lc, L)]
+        self.layers[0].mlp.pooled = False  # its experts all held (not in experts.bin's places)
         self.hyper_connection_mixer = Hyper(c, False)
 
     def load_state_dict(self, tree, *, path: str = "") -> None:
@@ -644,8 +645,42 @@ class Qwen4Moe(Qwen35Moe):
 # --- iron_export_lm.py's hooks (its module protocol: docs in iron_export_lm.py) --------------
 
 
+def load_stats(path, layers: int) -> dict:
+    """The experts' statistics (In, Act, N by layer) of tools/ref/ref_qwen4_stats.py's npz or of
+    internal/llm/experts' Stats file (safetensors: l.in, l.act, l.n in F64, the Mac's)."""
+    path = Path(path)
+    if path.suffix == ".npz":
+        st = np.load(path)
+        return {k: st[k] for k in ("In", "Act", "N")}
+    import json
+    import struct
+
+    with open(path, "rb") as f:
+        (n,) = struct.unpack("<Q", f.read(8))
+        header = json.loads(f.read(n))
+        base = 8 + n
+        data = np.memmap(path, np.uint8, "r")
+
+    def get(name):
+        t = header[name]
+        lo, hi = t["data_offsets"]
+        return np.frombuffer(data[base + lo : base + hi], "<f8").reshape(t["shape"])
+
+    out = {"In": [], "Act": [], "N": []}
+    for l in range(layers):
+        for key, name in (("In", "in"), ("Act", "act"), ("N", "n")):
+            out[key].append(get(f"{l}.{name}"))
+    return {k: np.stack(v) for k, v in out.items()}
+
+
 def bonsaiai_arguments(ap, name: str) -> None:
     iron_qwen35.bonsaiai_arguments(ap, "Qwen35Moe")
+    ap.add_argument("--experts-format", default="",
+                    help="with --q4: the experts' tables' format by layer: q2k or q3k for all (2 and 3 bits, "
+                         "iron_lowbit), or ranges (0-23:q2k,24-39:q3k); q4 (q4nx) where not given")
+    ap.add_argument("--experts-stats", default="",
+                    help="with --experts-format: the experts' columns' importance (tools/ref/ref_qwen4_stats.py's "
+                         "npz), the weights their 2- and 3-bit rows are rounded with")
     ap.add_argument("--mtp", action="store_true",
                     help="with --verify: the multi-token prediction layer as a version of its own (drafts)")
 
@@ -664,6 +699,23 @@ def bonsaiai_model(a, name: str):
             shutil.copyfile(compat / f, Path(a.out) / f)
     import iron_verify
 
+    if getattr(a, "experts_format", ""):
+        import json
+
+        cfg = json.loads((root / "config.json").read_text())
+        layers = int(cfg.get("text_config", cfg)["num_hidden_layers"])
+        iron_qwen35.EXPERTS_FMT["plan"] = plan = iron_qwen35.parse_experts_format(a.experts_format, layers)
+        if layers - 1 in plan:  # the MTP layer's experts (layer `layers`) as the last layer's
+            plan[layers] = plan[layers - 1]
+        if getattr(a, "experts_stats", ""):
+            path = Path(a.experts_stats)
+            if not path.is_absolute():  # in the checkpoint (bonsaiai puts the experts' statistics there)
+                path = root / path
+            if path.exists():
+                iron_qwen35.EXPERTS_FMT["stats"] = load_stats(path, layers)
+                print(f"experts' importance: {path}")
+            else:
+                print(f"experts' importance: no {path}: the 2- and 3-bit experts rounded alike")
     iron_verify.ROWS["slots"] = True  # a check's GDN states in spare slots (iron_qwen35's rows_body)
     if getattr(a, "mtp", False):
         import json

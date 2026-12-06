@@ -21,7 +21,7 @@ assistant's start included), as bonsaiai-chat would give it.
 each) through the model and writes the mean square of each linear layer's inputs by in-feature,
 float32, named WEIGHT.x2 after the weights that read them (q_proj, k_proj and v_proj the same,
 gate_proj and up_proj the same; lm_head.weight.x2 the final norm's output): what an
-activation-aware fitting of the weights' tables weighs each column's error by (tools/coreai/lutfit).
+activation-aware fitting of the weights' tables weighs each column's error by (tools/coreai/archive/lutfit).
 Needs torch and transformers.
 """
 import argparse

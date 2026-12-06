@@ -55,11 +55,11 @@ func OpenProgram(ctx context.Context, dev *bonsaiai.Device, backend, encoder, de
 
 // ConvertEncoder converts the encoder (its ONNX file) into a program of backend in dir unless it
 // is there (or a shared layer has it), and returns its path: what OpenProgram loads, made with no
-// device (bonsaiai-dev models package). A Core ML package gets the decoder's part file too
-// (DecoderPart, from the ONNX file decoder; none when decoder is ""), with which the CPU runs it
-// without the ONNX files (OpenCPUProgram).
+// device (bonsaiai-dev models package). A Core ML package and a Core AI program get the decoder's
+// part file too (DecoderPart, from the ONNX file decoder; none when decoder is ""), with which the
+// CPU or the Neural Engine runs it without the ONNX files (OpenProgramPart).
 func ConvertEncoder(ctx context.Context, backend, encoder, decoder, dir string, log io.Writer) (string, error) {
-	name, format, err := encoderName(ctx, backend, filepath.Base(encoder), dir)
+	name, format, err := EncoderName(ctx, backend, filepath.Base(encoder), dir)
 	if err != nil {
 		return "", err
 	}
@@ -67,7 +67,19 @@ func ConvertEncoder(ctx context.Context, backend, encoder, decoder, dir string, 
 	if decoder != "" {
 		llm.DropStaleCoreML(path, done, DecoderPart(path))
 	}
-	if !llm.ProgramReady(ctx, dir, name, done, export) {
+	ready := llm.ProgramReady(ctx, dir, name, done, export)
+	if !ready && format == "" {
+		// a slot pinned to an export not here (fetched above when a source has it): converted
+		// here, as a build names it
+		stem := encoderStem(encoder)
+		if format, err = buildFormat(ctx, backend, stem, dir); err != nil {
+			return "", err
+		}
+		name = programName(stem, format)
+		path, done, export = llm.ProgramPath(dir, name, backend)
+		ready = llm.ProgramReady(ctx, dir, name, done, export)
+	}
+	if !ready {
 		g, err := onnx.Load(encoder)
 		if err != nil {
 			return "", err
@@ -86,8 +98,14 @@ func ConvertEncoder(ctx context.Context, backend, encoder, decoder, dir string, 
 			bar.Done("failed")
 			return "", fmt.Errorf("segment: %w", err)
 		}
-		if backend == llm.BackendCoreML && decoder != "" {
+		if llm.HoldsParts(backend) && decoder != "" {
 			if err := writeDecoderPart(path, decoder); err != nil {
+				bar.Done("failed")
+				return "", err
+			}
+		}
+		if backend == llm.BackendCoreAI {
+			if err := llm.AddBuild(export, func(b *llm.Build) { b.Slot = Slot; b.SetConvert("format", format) }); err != nil {
 				bar.Done("failed")
 				return "", err
 			}
@@ -100,19 +118,70 @@ func ConvertEncoder(ctx context.Context, backend, encoder, decoder, dir string, 
 	return path, nil
 }
 
-// encoderName is the name of the encoder's program for backend in dir (ProgramPath's NAME), of the
-// encoder's file name in the repository, and its weights' format.
-func encoderName(ctx context.Context, backend, encoderFile, dir string) (name, format string, err error) {
-	stem := strings.TrimSuffix(filepath.Base(encoderFile), filepath.Ext(encoderFile))
+// Slot is the slot of the Core AI export of the encoder's program (chat.Slots).
+const Slot = "encoder"
+
+// EncoderName is the name of the encoder's program for backend in dir (ProgramPath's NAME), of the
+// encoder's file name in the repository, and its weights' format: on Core AI the export
+// models.yaml pins for Slot (chat.CoreAIStem; format "", the export's own), else as a build names
+// it, of the recipe's format.
+func EncoderName(ctx context.Context, backend, encoderFile, dir string) (name, format string, err error) {
+	stem := encoderStem(encoderFile)
 	// Core AI: NAME.coreai/model.aimodel; Core ML and Intel: NAME.mlpackage, NAME.xml
-	if format, err = chat.ConvertFormat(ctx, filepath.Join(dir, stem), backend, "fp16"); err != nil {
-		return "", "", err
+	build := func() (string, error) {
+		if format, err = buildFormat(ctx, backend, stem, dir); err != nil {
+			return "", err
+		}
+		return programName(stem, format), nil
 	}
-	return fmt.Sprintf("%s-r%d-%s-%d", stem, ProgramRevision, format, Size), format, nil
+	if backend != llm.BackendCoreAI {
+		name, err = build()
+		return name, format, err
+	}
+	name, err = chat.CoreAIStem(ctx, filepath.Join(dir, stem), Slot, build)
+	return name, format, err
 }
 
-// DecoderPart is the part file (onnx.PartExt) in the encoder's Core ML package: the decoder's
-// whole graph, which the host runs on the encoder's embedding and the prompt.
+// encoderStem is the encoder's file name without its extension (efficientsam_ti_encoder).
+func encoderStem(encoderFile string) string {
+	return strings.TrimSuffix(filepath.Base(encoderFile), filepath.Ext(encoderFile))
+}
+
+// programName is the encoder's program of the file of stem in format (ProgramPath's NAME), as a
+// build names it.
+func programName(stem, format string) string {
+	return fmt.Sprintf("%s-r%d-%s-%d", stem, ProgramRevision, format, Size)
+}
+
+// buildFormat is the format a build converts the encoder of the file of stem in dir to for
+// backend: the recipe's.
+func buildFormat(ctx context.Context, backend, stem, dir string) (string, error) {
+	return chat.ConvertFormat(ctx, filepath.Join(dir, stem), backend, "fp16")
+}
+
+func init() {
+	// the Core AI export of EfficientSAM by slot: its encoder's program, as a build names it
+	chat.RegisterSlots(chat.KindSegment, func(ctx context.Context, m chat.Model, chip string) (map[string]string, error) {
+		var encoder string
+		for file := range m.SHA256 {
+			if strings.HasSuffix(file, "_encoder.onnx") {
+				encoder = file
+			}
+		}
+		if encoder == "" {
+			return nil, fmt.Errorf("%s: models.yaml names no *_encoder.onnx in its sha256", m.Name)
+		}
+		format, err := chat.ConvertFormat(chat.WithModel(ctx, m), "", llm.BackendCoreAI, "fp16")
+		if err != nil {
+			return nil, err
+		}
+		return map[string]string{Slot: programName(encoderStem(encoder), format) + ".coreai"}, nil
+	})
+}
+
+// DecoderPart is the part file (onnx.PartExt) in the encoder's program (a Core ML package, a Core
+// AI program): the decoder's whole graph, which the host runs on the encoder's embedding and the
+// prompt.
 func DecoderPart(program string) string { return filepath.Join(program, "decoder"+onnx.PartExt) }
 
 func hasDecoderPart(program string) bool {
@@ -139,23 +208,45 @@ func writeDecoderPart(program, decoder string) error {
 }
 
 // PrepareCPU makes the encoder's Core ML package with the decoder's part file ready in dir (what
-// the CPU runs on bonsaiai's own executor, OpenCPUProgram): here or from the shared layers, else
-// converted, the ONNX files downloaded for it then. It returns the package's path.
+// the CPU runs on bonsaiai's own executor, OpenCPUProgram): PrepareProgram's of Core ML.
 func PrepareCPU(ctx context.Context, s Setup, dir string) (string, error) {
-	name, _, err := encoderName(ctx, llm.BackendCoreML, s.Encoder, dir)
+	return PrepareProgram(ctx, s, dir, llm.BackendCoreML)
+}
+
+// PrepareProgram makes the encoder's program of backend (a Core ML package, a Core AI program)
+// with the decoder's part file ready in dir: here or from the shared layers, else converted, the
+// ONNX files downloaded for it then. It returns the program's path. A Core ML package of before
+// its part file is made again; a Core AI program of before it is an error (OpenProgram runs it
+// with the ONNX files).
+func PrepareProgram(ctx context.Context, s Setup, dir, backend string) (string, error) {
+	if !llm.HoldsParts(backend) {
+		return "", fmt.Errorf("segment: a program of %s holds no decoder", backend)
+	}
+	name, format, err := EncoderName(ctx, backend, s.Encoder, dir)
 	if err != nil {
 		return "", err
 	}
-	path, done, export := llm.ProgramPath(dir, name, llm.BackendCoreML)
+	path, done, export := llm.ProgramPath(dir, name, backend)
 	llm.DropStaleCoreML(path, done, DecoderPart(path))
 	ready := llm.ProgramReady(ctx, dir, name, done, export)
-	if ready && hasDecoderPart(path) {
+	if !ready && format == "" {
+		// a slot pinned to an export no source has: the one a build names, here
+		stem := encoderStem(s.Encoder)
+		if format, err = buildFormat(ctx, backend, stem, dir); err != nil {
+			return "", err
+		}
+		name = programName(stem, format)
+		path, done, export = llm.ProgramPath(dir, name, backend)
+		ready = llm.ProgramReady(ctx, dir, name, done, export)
+	}
+	if ready {
+		if !hasDecoderPart(path) {
+			return "", fmt.Errorf("segment: %s holds no decoder (made before it did)", filepath.Base(cmp.Or(export, path)))
+		}
 		return path, nil
 	}
-	if !ready {
-		if err := llm.MayConvert(ctx, path); err != nil {
-			return "", err // nothing converted now: the ONNX files are not downloaded either
-		}
+	if err := llm.MayConvert(ctx, path); err != nil {
+		return "", err // nothing converted now: the ONNX files are not downloaded either
 	}
 	enc, dec, err := Fetch(ctx, s)
 	if err != nil {
@@ -164,12 +255,23 @@ func PrepareCPU(ctx context.Context, s Setup, dir string) (string, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
-	return ConvertEncoder(ctx, llm.BackendCoreML, enc, dec, dir, s.Log)
+	return ConvertEncoder(ctx, backend, enc, dec, dir, s.Log)
 }
 
 // OpenCPUProgram runs the encoder's Core ML package of PrepareCPU on bonsaiai's own executor (the
 // CPU) and the decoder from its part file, mapped: no ONNX file.
 func OpenCPUProgram(ctx context.Context, program string) (*Model, error) {
+	m, err := OpenProgramPart(ctx, nil, program)
+	if m != nil {
+		m.cpu = true
+	}
+	return m, err
+}
+
+// OpenProgramPart runs the encoder's program of PrepareProgram on dev (nil: bonsaiai's own
+// executor on the CPU) and the decoder on the host from the program's part file, mapped: no ONNX
+// file.
+func OpenProgramPart(ctx context.Context, dev *bonsaiai.Device, program string) (*Model, error) {
 	part, err := onnx.ReadPart(DecoderPart(program))
 	if err != nil {
 		return nil, fmt.Errorf("segment: %w", err)
@@ -177,9 +279,9 @@ func OpenCPUProgram(ctx context.Context, program string) (*Model, error) {
 	if part.Graph == nil {
 		return nil, fmt.Errorf("segment: %s holds no decoder", DecoderPart(program))
 	}
-	p, err := runner.Open(ctx, nil, program)
+	p, err := runner.Open(ctx, dev, program)
 	if err != nil {
 		return nil, fmt.Errorf("segment: %w", err)
 	}
-	return &Model{dec: part.Graph, prog: p, progName: filepath.Base(program), cpu: true}, nil
+	return &Model{dec: part.Graph, prog: p, progName: filepath.Base(program)}, nil
 }

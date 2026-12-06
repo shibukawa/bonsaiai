@@ -14,13 +14,13 @@ import (
 )
 
 // Codes are lookup tables and indices chosen against the activations (GPTQ, by
-// tools/amd/q4_gptq.py with --fmt-q4, --fmt-q8 and --head lutN), for the weights they were
+// tools/amd/gptq/q4_gptq.py with --fmt-q4, --fmt-q8 and --head lutN), for the weights they were
 // chosen for: rounding each weight to the nearest entry of its table keeps the weight error
 // small, not the layer's output error. A directory holds index.json (by key: the format, the
 // shape and the rows a table) and, for each weight, KEY.idx (an index a weight, uint8, row
 // major) and KEY.tab (the tables, rows/group by 2^bits float32 of fp16 values, little endian;
 // with col_block, rows/group by cols/col_block of them, in row major order). The key is WeightKey
-// of the weight as the checkpoint holds it. CodesWriter writes them from Go (tools/coreai/lutfit).
+// of the weight as the checkpoint holds it. CodesWriter writes them from Go (tools/coreai/archive/lutfit).
 //
 // A weight of format int8 (a scale a row, tools/ref/gptoss_attn_gptq.py) has its integers in KEY.idx
 // (int8, row major) and its scales in KEY.tab (rows float32 of fp16 values); LookupLinear reads it.

@@ -14,7 +14,7 @@ lut8: one 256-entry fp16 table per 16 rows (internal/palette, ColBlock 0), fitte
       kmeans-minmax  Lloyd from the uniform levels, 8 passes (KMeansMinMax): never worse than uniform;
       wkmeans  weighted Lloyd from the weighted quantiles, 20 passes, each weight counted by its
                column's E[x^2], the mean square of the layer's input at that in-feature
-               (QuantizeWeighted, tools/coreai/lutfit; X2.pt from ref_flux3klein.py --stats). A
+               (QuantizeWeighted, tools/coreai/archive/lutfit; X2.pt from ref_flux3klein.py --stats). A
                layer the statistics do not cover (the reference image's stream in text to image)
                takes kmeans;
       wkmeans-minmax  weighted Lloyd from the uniform levels, 20 passes.

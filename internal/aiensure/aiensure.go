@@ -67,8 +67,12 @@ func Ensure(ctx context.Context, app *ai.App, o Options) error {
 		// prepare, then run (ai/offline.go): a run downloads and converts nothing
 		return ensureOwn(ctx, app, p, o)
 	}
-	// what is not here is taken from the sources: what that takes, from them
-	if p, err = app.Plan(ctx); err != nil {
+	// what is not here is taken from the sources: what that takes, from them (a spinner while
+	// they are asked: a source on the network, a NAS of a .local name, may take a while)
+	stop := lookingUp(o.Log)
+	p, err = app.Plan(ctx)
+	stop()
+	if err != nil {
 		return err
 	}
 	if p.Ready() {
@@ -88,6 +92,19 @@ func Ensure(ctx context.Context, app *ai.App, o Options) error {
 		return err
 	}
 	return p.Run(ctx, nil)
+}
+
+// lookingUp shows a spinner on w, a terminal, while the sources are asked what the models take;
+// the function it returns erases it, for the lines that say it.
+func lookingUp(w io.Writer) (stop func()) {
+	if !console.Live(w) {
+		return func() {}
+	}
+	end := console.Spin(w, "looking the models up in the sources")
+	return func() {
+		end()
+		io.WriteString(w, "\r\x1b[K")
+	}
 }
 
 // ensureOwn is Ensure on a machine that is no builder, for a plan that is not ready. The models

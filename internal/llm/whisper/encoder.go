@@ -18,7 +18,7 @@ var EncoderArch = &llm.Arch{
 	Params: []llm.Param{
 		{Name: "qchunk", Default: "0", Usage: "queries per attention of the encoder's layers (0: all 1500 at once); the scores of 20 heads over 1500 keys are 90 MB, over the 64 MiB guide of a tensor, yet on an M3 0, 300, 500 and 750 took 520, 518, 537 and 555 ms with the same output"},
 	},
-	// 8 bit tables, as the other encoders (bert, plamo-bi): to be measured
+	// 8 bit tables, as the other encoder (plamo-bi): to be measured
 	Format:     "lut8",
 	LoadConfig: func(raw []byte) (llm.Model, error) { return ParseEncoderConfig(raw) },
 }

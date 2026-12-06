@@ -510,12 +510,12 @@ AIE のコアは丸めのモードが切り捨て (負の無限大へ) のまま
 
 ほかのビット数: AMD の NPU (AIE2P) がそのまま掛けられるのは bf16、bfp16 (8 値で指数 1 つ、約 9 ビット)、int8 など。4 ビット、6 ビット、8 ビットのブロック形式は、コアの中で bf16 に戻しながら掛ける (q4nx、q8 と同じ) ので、形式ごとに GEMV のカーネルと、プロンプト用に bf16 か bfp16 へ戻す演算が要る。q8 は q4nx の形を元にしたので、6 ビットも同じ並びで足せる。
 
-### GPTQ: 4 ビットの符号を活性を見て選ぶ (`tools/amd/q4_gptq.py`、2026-11-06)
+### GPTQ: 4 ビットの符号を活性を見て選ぶ (`tools/amd/gptq/q4_gptq.py`、2026-11-06)
 
 `iron_q4.quantize` は重みを 1 つずつ群の 16 段の最も近いものに丸める (RTN)。重みの誤差は小さいが、層の出力の誤差が最小になるわけではない。GPTQ は層の入力の H = E[x xᵀ] を校正の文で集め、入力の列を順に量子化して、その誤差をまだ量子化していない列に H で重みを付けて送る。出力の誤差を最小にする選び方で、形式は同じ (32 個ごとの bf16 の scale と min は、GPTQ がその群に着いたときに `iron_q4._fit` で合わせ直す)。変わるのは符号と scale、min の値だけで、NPU の演算、速さ、メモリは変わらない。
 
 ```
-~/.cache/bonsaiai/dev/ref-venv/bin/python tools/amd/q4_gptq.py gemma4 ~/models/gemma-4-E2B-it OUT   # E2B 約 40 分、LFM3 約 25 分 (CPU 20 スレッド)
+~/.cache/bonsaiai/dev/ref-venv/bin/python tools/amd/gptq/q4_gptq.py gemma4 ~/models/gemma-4-E2B-it OUT   # E2B 約 40 分、LFM3 約 25 分 (CPU 20 スレッド)
 python tools/amd/iron_export_lm.py iron_gemma4:Gemma4Tail ~/models/gemma-4-E2B-it EXPORT --q4 --q4-codes OUT/codes
 ```
 
@@ -588,7 +588,7 @@ NPU (bf16 の書き出しとの KL、平均 / 95 %、最上位の一致。丸め
   - PLaMo 3: 英 → 日 10 文と日 → 英 10 文の訳が bf16 と一字一句同じなのは、丸め 14/20、GPTQ 17/20。違う訳はどれも正しい言い換え (「予定が入ってまして」、"Your order will be shipped" など)
 - この確認で見つかった不具合: 画像や音声を渡すと、塔を読み込んだ直後のプロンプトの塊が `the chunk barrier: EXEC_CMD: no such file or directory` で失敗した。塔を読むとき (`growBanks`、16.81) に重みのバッファを取り替えるが、塊の前の空のコマンド (`chunkBarrier`、16.84) が古いバッファに結び付いたまま残っていた。`dropDecode` で一緒に捨てて作り直す。窓の形の多モーダルの書き出しで、画像と音声は必ずこれで失敗していた
 
-**Anima の DiT** (`tools/amd/anima_gptq.py`、CPU の fp32、512×512、8 ステップ。校正は 8 つのプロンプトの参照の軌跡の上の入力、評価は別の 3 つのプロンプトと種。DiT の 28 ブロックの注意の射影 8 個と MLP 2 個、7 ブロックずつ 4 パス):
+**Anima の DiT** (`tools/amd/gptq/anima_gptq.py`、CPU の fp32、512×512、8 ステップ。校正は 8 つのプロンプトの参照の軌跡の上の入力、評価は別の 3 つのプロンプトと種。DiT の 28 ブロックの注意の射影 8 個と MLP 2 個、7 ブロックずつ 4 パス):
 
 | DiT の重み | 速度の誤差 (相対 RMS、参照の潜在の上で全ステップ) | 最後の潜在の cosine (自由に走らせて) |
 |---|---|---|
@@ -612,7 +612,7 @@ q8 と同じブロックと並びで符号を 6 ビット (−31〜31) にした
 
 `iron_export_lm.py ... --verify 3` は、3 トークン (次のトークンと下書き 2 つ) を 1 回で確かめる版 (`verify.elf`) を足す。全部の行のロジットを返し、各行の鍵と値と、行ごとの GDN の状態を書く。AMD の NPU の bonsaiai-chat はこの版があればプロンプトからの下書きを確かめ、採用しなかった行の状態はホストが戻す (`iron.Model.Keep`)。Qwen3.5-0.8B q6 で 1 回 1.27 ステップ、生成 82 → 62〜72 ms/トークン ([docs/design/amd-llm.ja.md](design/amd-llm.ja.md))。デコードが速くなった現在、確認 1 回は 0.8B で 1.96 ステップ、2B で 1.67 ステップ分で、全部確かめると散文は下書きなしより遅い。そこで bonsaiai-chat は当たりそうな下書き (長く一致した後のもの) だけ確かめる (`chat.draftPolicy`)。`BONSAIAI_DEV=iron.lookup.cost` で確認の費用を変え、`BONSAIAI_DEV=iron.lookup.trace=FILE` で判断を記録する。温度 0 でも下書きなしとありで文が違うことがある (原因は未調査)。今は Qwen3.5 (密)、q8 と q6 の射影だけ (q4 の数行の GEMV と、Gemma 4 / PLaMo 3 / LFM3 はまだ)。`BONSAIAI_DEV=iron.drafts=0` で使わない。
 
-#### Qwen3.6-35B-A3B (`tools/amd/qwen36_gptq.py`、2026-11-08)
+#### Qwen3.6-35B-A3B (`tools/amd/gptq/qwen36_gptq.py`、2026-11-08)
 
 `q4_gptq.py` はモデル全体を fp32 で持つので、36 B パラメータ (fp32 で 140 GB) の Qwen3.6 は入らない。`qwen36_gptq.py` は 1 層ずつ重みを safetensors から読み (meta デバイスのモデルに差し込む)、校正の文のその層の前の隠れ状態だけを持って進める。層の 4 ビットの重みを GPTQ で選び、量子化した重みで次の層への入力を作る。
 

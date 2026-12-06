@@ -52,6 +52,10 @@ func staleExport(export string) bool {
 	if !ok {
 		return false
 	}
+	if pin, ok := PinOfEntry(e); ok && pin.Export != "" && pin.Digest == e.Digest() {
+		// the export a slot's pin names: the pin decides, not the version the recipe gives now
+		return false
+	}
 	want := m.Targets[cache.CoreAITarget]
 	if e.Kind == CoreMLKind {
 		want = m.Targets[cache.CoreMLTarget]

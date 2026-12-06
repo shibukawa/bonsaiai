@@ -116,6 +116,11 @@ func AMDNamedParts(ctx context.Context, m Model, names []string) []airole.Part {
 		}
 	}
 	for _, n := range names {
+		if parts := AMDPinnedParts(ctx, m, n, isDirectory); parts != nil {
+			return parts
+		}
+	}
+	for _, n := range names {
 		out := filepath.Join(AMDRoot(), n)
 		if parts := amdPlanned(planAt(ctx, sharedPlace(ImportKind, ImportedRecipe(m, cache.AMDTarget, n), out)), out); parts != nil {
 			return parts

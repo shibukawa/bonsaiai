@@ -158,8 +158,17 @@ def rows_of_tiles(xs, counts, K: int, sb: int, kt: int = 256):
     return np.concatenate(out)
 
 
+def _piece(n: int) -> int:
+    """The largest length of 2048 bytes or under dividing n, in whole words (a BD dimension's
+    pieces of a table's runs: q4nx's runs are whole 2048s, q2k's and q3k's blocks 2368 and 3392)."""
+    for p in range(2048, 3, -4):
+        if n % p == 0:
+            return p
+    raise ValueError(f"no piece of {n} bytes")
+
+
 @functools.cache
-def group_operators(experts: int = 256, cap: int = CAP, sb: int = 0):
+def group_operators(experts: int = 256, cap: int = CAP, sb: int = 0, fmt: str = "q4"):
     """MoEGroupGateUp and MoEGroupDown for tables of ``experts`` routed experts (the shared one
     after them is not read). ``sb`` > 0: MoEGroupGateUp's x in objects of sb rows
     (stream_x_tiles), multiplied on the matrix unit (moe_rows.cc's moe_gu_tile)."""
@@ -175,8 +184,16 @@ def group_operators(experts: int = 256, cap: int = CAP, sb: int = 0):
     from aie.utils.verify import Tolerance
 
     from iron.common import Built, Operator
-    from iron_q4 import BLOCK_BYTES as B, CB, K_TILE, dequantize
-    from iron_moeprobe import silu
+    from iron_q4 import CB, FORMATS, K_TILE, KQ_BITS, dequantize_fmt
+
+    if fmt != "q4" and not sb:
+        raise ValueError(f"group_operators: {fmt} tables with the tiles (sb) alone")
+    B = FORMATS[fmt]
+    table_fmt = fmt  # the operators' param of the same name hides fmt in their bodies
+
+    def dequantize(q, n, k):
+        return dequantize_fmt(q, n, k, table_fmt)
+    from iron_moe_ops import silu
 
     MT = CB // 2
     cols = 8
@@ -193,8 +210,9 @@ def group_operators(experts: int = 256, cap: int = CAP, sb: int = 0):
         return ExternalFunction(
             name, arg_types=args, source_file=str(here / "moe_rows.cc"),
             include_dirs=[str(kdir / "flm_gemma4"), str(kdir), config.cxx_header_path()],
-            compile_flags=[f"-DMOE_CAP={cap}"] + ([f"-DMOE_SB={sb}"] if sb else []),
-            object_file_name=f"moe_rows_{cap}" + (f"_sb{sb}" if sb else "") + ".o")
+            compile_flags=[f"-DMOE_CAP={cap}"] + ([f"-DMOE_SB={sb}"] if sb else [])
+            + ([f"-DKQ_BITS={KQ_BITS[fmt]}"] if fmt in KQ_BITS else []),
+            object_file_name=f"moe_rows_{cap}" + (f"_sb{sb}" if sb else "") + ("" if fmt == "q4" else f"_{fmt}") + ".o")
 
     def i32(v):
         return index.casts(T.i32(), v)
@@ -247,6 +265,7 @@ def group_operators(experts: int = 256, cap: int = CAP, sb: int = 0):
         K: int = param(array=True)
         NE: int = param(array=True)
         columns: int = param(default=cols, init=False, array=True)
+        fmt: str = param(default=table_fmt, init=False, array=True)  # the tables' blocks
         AK: int = param(derive=lambda op: 2 * op.A * op.K, repr=False)  # x twice
         ANE: int = param(derive=lambda op: op.A * op.NE, repr=False)
 
@@ -339,7 +358,8 @@ def group_operators(experts: int = 256, cap: int = CAP, sb: int = 0):
             for c in range(cols):
                 self.counts.fill(TAP((2 * COUNTS,), 0, [2 * COUNTS], [1]), lane=c, managed=False)
                 self.x.fill(TAP((2 * A * K,), 0, [2 * A * K], [1]), lane=c, managed=False)
-            run, piece = 2 * cbb, 2048  # each expert's two column blocks, in pieces a BD dimension takes
+            run = 2 * cbb
+            piece = _piece(run)  # each expert's two column blocks, in pieces a BD dimension takes
             for c in range(cols):
                 self.W.fill(TAP((total,), 2 * c * cbb, [experts, run // piece, piece], [eb, piece, 1]),
                             lane=c, managed=False)
@@ -383,6 +403,7 @@ def group_operators(experts: int = 256, cap: int = CAP, sb: int = 0):
         K: int = param(array=True)
         NE: int = param(array=True)
         columns: int = param(default=cols, init=False, array=True)
+        fmt: str = param(default=table_fmt, init=False, array=True)  # the tables' blocks
         SB: int = param(default=sb, init=False, array=True)
         OBJ: int = param(derive=lambda op: sb * K_TILE, repr=False)
         AK: int = param(derive=lambda op: 2 * (op.K // K_TILE) * tile_capacity(op.A, experts, sb) * sb * K_TILE,
@@ -472,7 +493,8 @@ def group_operators(experts: int = 256, cap: int = CAP, sb: int = 0):
             for c in range(cols):
                 self.counts.fill(TAP((self.OBJ,), 0, [self.OBJ], [1]), lane=c, managed=False)
                 self.x.fill(TAP((self.AK,), 0, [self.AK // 1024, 1024], [1024, 1]), lane=c, managed=False)
-            run, piece = 2 * cbb, 2048
+            run = 2 * cbb
+            piece = _piece(run)
             for c in range(cols):
                 self.W.fill(TAP((total,), 2 * c * cbb, [experts, run // piece, piece], [eb, piece, 1]),
                             lane=c, managed=False)
@@ -518,6 +540,7 @@ def group_operators(experts: int = 256, cap: int = CAP, sb: int = 0):
         KE: int = param(array=True)
         N: int = param(array=True)
         columns: int = param(default=cols, init=False, array=True)
+        fmt: str = param(default=table_fmt, init=False, array=True)  # the tables' blocks
         AKE: int = param(derive=lambda op: op.A * op.KE, repr=False)
         AN: int = param(derive=lambda op: op.A * op.N, repr=False)
 
@@ -606,7 +629,7 @@ def group_operators(experts: int = 256, cap: int = CAP, sb: int = 0):
             for c in range(cols):
                 self.counts.fill(TAP((2 * COUNTS,), 0, [2 * COUNTS], [1]), lane=c, managed=False)
                 self.a.fill(TAP((A * KE,), 0, [per, A, KE], [0, KE, 1]), lane=c, managed=False)
-            piece = 2048
+            piece = _piece(cbb)
             for c in range(cols):  # a column block of every expert at a time
                 self.W.fill(TAP((total,), c * per * cbb, [per, experts, cbb // piece, piece],
                                 [cbb, eb, piece, 1]), lane=c, managed=False)
@@ -642,16 +665,17 @@ def _check(args) -> int:
     """A graph of MoEGroupGateUp then MoEGroupDown on random tables and a random routing."""
     import iron
     from iron_graph import bind_device, export_graph, write_check
-    from iron_moeprobe import rand_q4
-    from iron_q4 import BLOCK_BYTES
+    from iron_moe_ops import rand_q4
+    from iron_q4 import FORMATS
 
     bind_device("npu2", 8)
     E, T, K, NE, N = args.experts, args.tokens, 2048, 512, 2048
     sb = args.sb
-    GU, D = group_operators(E, sb=sb)
+    GU, D = group_operators(E, sb=sb, fmt=args.fmt)
+    BLOCK_BYTES = FORMATS[args.fmt]
     rng = np.random.default_rng(args.seed)
-    gu = rand_q4(rng, 2 * NE, K, E, 0.02)
-    down = rand_q4(rng, N, NE, E, 0.02)
+    gu = rand_q4(rng, 2 * NE, K, E, 0.02, args.fmt)
+    down = rand_q4(rng, N, NE, E, 0.02, args.fmt)
     logits = rng.standard_normal((T, E + 1)).astype(np.float32)
     logits[:, : args.hot] += 4  # experts nearly every token chooses
     ids, w, sg = route_chunk(logits, E)
@@ -703,6 +727,7 @@ def main(argv=None) -> int:
     c.add_argument("--tokens", type=int, default=16)
     c.add_argument("--seed", type=int, default=7)
     c.add_argument("--pad", type=int, default=3, help="tokens of the chunk past the call's (padding)")
+    c.add_argument("--fmt", default="q4", choices=("q4", "q2k", "q3k"), help="the tables' blocks")
     c.add_argument("--sb", type=int, default=0, help="x in objects of this many rows (the matrix unit's gate-up)")
     c.add_argument("--hot", type=int, default=0, help="experts favoured by every token (rows past 128)")
     return _check(ap.parse_args(argv))

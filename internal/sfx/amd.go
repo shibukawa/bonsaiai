@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -80,16 +81,18 @@ func IsIronExport(dir string) bool {
 	if err != nil {
 		return false
 	}
-	var m struct {
-		Kind string `json:"kind"`
-	}
-	if json.Unmarshal(raw, &m) != nil || m.Kind != "moss-sfx" {
+	var m ironModel
+	if json.Unmarshal(raw, &m) != nil || m.Kind != "moss-sfx" || m.Group <= 0 || DitLayers%m.Group != 0 {
 		return false
 	}
 	need := []string{"text/manifest.json", "dit-context/manifest.json", "host/text.safetensors", "host/timing.safetensors",
 		"tokenizer/tokenizer.json", "text_encoder/config.json"}
-	for first := 0; first < DitLayers; first += DitGroup {
-		need = append(need, fmt.Sprintf("dit-blocks-%d/manifest.json", first))
+	for first := 0; first < DitLayers; first += m.Group {
+		rel, _ := filepath.Rel(dir, groupDir(dir, first, m.Pair))
+		need = append(need, filepath.Join(rel, "manifest.json"))
+	}
+	if m.Pair {
+		need = append(need, "dit-textkv/manifest.json")
 	}
 	for _, f := range need {
 		if f == "tokenizer/tokenizer.json" && tokenizer.Exists(filepath.Join(dir, f)) {
@@ -107,12 +110,44 @@ func IsIronExport(dir string) bool {
 	return true
 }
 
+// ironModel is an export's model.json (tools/amd/iron_moss_sfx.py): its kind and the DiT's
+// blocks a graph holds (group, the script's).
+type ironModel struct {
+	Kind  string `json:"kind"`
+	Group int    `json:"group"`
+	// Pair: the DiT's groups run both branches of the guidance at once (dit-pair-N, the
+	// script's --cfg-pair) with the text's keys and values of dit-textkv
+	Pair bool `json:"pair"`
+}
+
+// groupDir is the directory of the DiT's group from first in an export (pair: its dit-pair-N).
+func groupDir(dir string, first int, pair bool) string {
+	if pair {
+		return filepath.Join(dir, fmt.Sprintf("dit-pair-%d", first))
+	}
+	return filepath.Join(dir, fmt.Sprintf("dit-blocks-%d", first))
+}
+
 // AMDPaths are the Paths of an export for AMD's NPU.
 func AMDPaths(dir string) (Paths, error) {
-	p := Paths{Dir: dir, Text: []string{filepath.Join(dir, "text")}, Context: filepath.Join(dir, "dit-context"), AMD: true,
+	var m ironModel
+	raw, err := os.ReadFile(filepath.Join(dir, "model.json"))
+	if err == nil {
+		err = json.Unmarshal(raw, &m)
+	}
+	if err != nil {
+		return Paths{}, fmt.Errorf("sfx: %s: %w", dir, err)
+	}
+	if m.Group <= 0 || DitLayers%m.Group != 0 {
+		return Paths{}, fmt.Errorf("sfx: %s/model.json: group %d does not divide the DiT's %d blocks", dir, m.Group, DitLayers)
+	}
+	p := Paths{Dir: dir, Text: []string{filepath.Join(dir, "text")}, Context: filepath.Join(dir, "dit-context"), AMD: true, Group: m.Group,
 		Host: map[string][]string{"": {filepath.Join(dir, "host", "text.safetensors")}, "dit.": {filepath.Join(dir, "host", "timing.safetensors")}}}
-	for first := 0; first < DitLayers; first += DitGroup {
-		p.Blocks = append(p.Blocks, filepath.Join(dir, fmt.Sprintf("dit-blocks-%d", first)))
+	for first := 0; first < DitLayers; first += m.Group {
+		p.Blocks = append(p.Blocks, groupDir(dir, first, m.Pair))
+	}
+	if m.Pair {
+		p.TextKV = filepath.Join(dir, "dit-textkv")
 	}
 	for _, st := range DACStages() {
 		p.Stages = append(p.Stages, dacStage(dir, st.Index))
@@ -138,6 +173,13 @@ func PrepareAMD(ctx context.Context, m chat.Model, text string, log io.Writer) (
 	name := AMDExportName(m.Name)
 	if d := cache.FindExport(name, IsIronExport); d != "" {
 		chat.ShareMadeByHand(m, d, log)
+		return AMDPaths(d)
+	}
+	// the export models.yaml pins, by its name and pin: no recipe read (the recipe's below only
+	// when no source has it, docs/design/self-contained-exports.md)
+	if d, err := chat.AMDPinned(ctx, m, name, IsIronExport, log); err != nil {
+		return Paths{}, err
+	} else if d != "" {
 		return AMDPaths(d)
 	}
 	out := filepath.Join(chat.AMDRoot(), name)
@@ -176,4 +218,89 @@ func PrepareAMD(ctx context.Context, m chat.Model, text string, log io.Writer) (
 		return Paths{}, fmt.Errorf("sfx: %s is no whole export of %s", out, AMDTool)
 	}
 	return AMDPaths(out)
+}
+
+// pairRows are the rows of a branch in a pair group's input and output (the frames padded to
+// the GEMMs' 512).
+const pairRows = 1536
+
+// named is a program whose states the host writes (iron.GraphProgram).
+type stateful interface {
+	Named(name string) (b []byte, fromDevice, toDevice func() error, err error)
+}
+
+// SetTextKV writes every block's text keys and values of the contexts cond and uncond into the
+// pair groups' states (tk{j}c, tv{j}c, tk{j}u, tv{j}u: their first TextRows rows), once a
+// generation.
+func (d *DiT) SetTextKV(ctx context.Context, cond, uncond []float32) error {
+	for b, c := range map[string][]float32{"c": cond, "u": uncond} {
+		kv, err := d.TextKV.Run(ctx, map[string][]float32{"ctx": c})
+		if err != nil {
+			return fmt.Errorf("sfx: the text's keys and values: %w", err)
+		}
+		if len(kv) != 2*DitLayers*TextRows*DitDim {
+			return fmt.Errorf("sfx: the text's keys and values: %d values", len(kv))
+		}
+		first := 0
+		for gi, p := range d.Groups {
+			np, ok := p.(stateful)
+			if !ok {
+				return fmt.Errorf("sfx: DiT group %d keeps no states", gi)
+			}
+			for j := range d.Sizes[gi] {
+				i := first + j
+				for k, kind := range []string{"k", "v"} {
+					buf, _, toDevice, err := np.Named(fmt.Sprintf("t%s%d%s", kind, j, b))
+					if err != nil {
+						return err
+					}
+					src := kv[(2*i+k)*TextRows*DitDim : (2*i+k+1)*TextRows*DitDim]
+					if len(buf) < 2*len(src) {
+						return fmt.Errorf("sfx: state t%s%d%s of %d bytes", kind, j, b, len(buf))
+					}
+					putBF16(buf, src)
+					if err := toDevice(); err != nil {
+						return err
+					}
+				}
+			}
+			first += d.Sizes[gi]
+		}
+	}
+	return nil
+}
+
+// putBF16 writes xs as bf16 (to the nearest even) into b.
+func putBF16(b []byte, xs []float32) {
+	for i, x := range xs {
+		bits := math.Float32bits(x)
+		var h uint16
+		if bits&0x7fffffff > 0x7f800000 {
+			h = uint16(bits>>16) | 0x40
+		} else {
+			h = uint16((bits + 0x7fff + (bits>>16)&1) >> 16)
+		}
+		b[2*i], b[2*i+1] = byte(h), byte(h>>8)
+	}
+}
+
+// velocityPair is the conditional and the unconditional velocities at x in one pass of the pair
+// groups (TextKV set).
+func (d *DiT) velocityPair(ctx context.Context, x []float32, timestep float64) (vp, vn []float32, err error) {
+	temb, tmod := d.Timing.Embed(timestep)
+	h := make([]float32, 2*pairRows*LatentDim)
+	copy(h, x)
+	copy(h[pairRows*LatentDim:], x)
+	first := 0
+	for i, p := range d.Groups {
+		n := d.Sizes[i]
+		if h, err = p.Run(ctx, map[string][]float32{"x": h, "mod": d.Timing.Mod(first, n, temb, tmod)}); err != nil {
+			return nil, nil, fmt.Errorf("sfx: DiT blocks %d: %w", first, err)
+		}
+		first += n
+	}
+	if len(h) != 2*pairRows*LatentDim {
+		return nil, nil, fmt.Errorf("sfx: the pair DiT gave %d values", len(h))
+	}
+	return h[:Frames*LatentDim], h[pairRows*LatentDim : pairRows*LatentDim+Frames*LatentDim], nil
 }

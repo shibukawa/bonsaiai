@@ -88,6 +88,10 @@ func fetched(t *testing.T, repo, name string) string {
 	return read(t, p)
 }
 
+// followsLock is a file of definitions over the built-in one that leaves LFM3-1.7B's repository
+// unpinned (the built-in pins its commit), so that its files are of the sources' lock's commit.
+const followsLock = "version: 1\nmodels:\n  LFM3-1.7B:\n    from: hf:LiquidAI/LFM3-1.7B\n"
+
 // TestSources checks the order: a file a source's lock names comes from the source, one it
 // does not from Hugging Face, of the lock's commit; one neither has is not found (FetchWeights
 // then tries the index of shards); a file in the folder the lock does not name is not taken.
@@ -98,7 +102,7 @@ func TestSources(t *testing.T) {
 	lockIn(t, share, "LiquidAI/LFM3-1.7B", testCommit, map[string]string{"config.json": "from the share"})
 	put(t, filepath.Join(share, "original", "LiquidAI", "LFM3-1.7B", "README.md"), "not locked")
 	n := hub(t, map[string]string{"LiquidAI/LFM3-1.7B/resolve/" + testCommit + "/tokenizer.json": "from the hub"})
-	if _, err := withSources(t, []string{"file://" + filepath.ToSlash(share)}); err != nil {
+	if _, err := withSources(t, []string{"file://" + filepath.ToSlash(share)}, followsLock); err != nil {
 		t.Fatal(err)
 	}
 	m, _ := Lookup("LFM3-1.7B")
@@ -256,7 +260,7 @@ func TestPinnedDigest(t *testing.T) {
 		"LiquidAI/LFM3-1.7B/resolve/" + testCommit + "/config.json": "fresh",
 		"LiquidAI/LFM3-1.7B/resolve/abc/tokenizer.json":             "tok at abc",
 	})
-	if _, err := withSources(t, []string{"file://" + filepath.ToSlash(share)}, fmt.Sprintf("version: 1\nmodels:\n  LFM3-1.7B:\n    sha256: {config.json: %s}\n", digest("fresh"))); err != nil {
+	if _, err := withSources(t, []string{"file://" + filepath.ToSlash(share)}, fmt.Sprintf(followsLock+"    sha256: {config.json: %s}\n", digest("fresh"))); err != nil {
 		t.Fatal(err)
 	}
 	if got := fetched(t, "LiquidAI/LFM3-1.7B", "config.json"); got != "fresh" {

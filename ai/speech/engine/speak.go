@@ -8,7 +8,6 @@ import (
 	"io"
 	"math/rand/v2"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/shibukawa/bonsaiai"
@@ -22,6 +21,7 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/llm/iron"
 	isp "github.com/shibukawa/bonsaiai/internal/speech"
 	"github.com/shibukawa/bonsaiai/internal/supertonic"
+	"github.com/shibukawa/bonsaiai/internal/syncx"
 )
 
 // prepareSpeak is the speech role's Prepare.
@@ -86,9 +86,9 @@ func loadSpeak(ctx context.Context, f airole.Files, e airole.LoadEnv) (io.Closer
 }
 
 // speaker is a speech model of the engine (speech.Speaker's). It runs one request at a time;
-// others wait.
+// others wait, told who is using it (bonsaiaid's clients that share it).
 type speaker struct {
-	mu    sync.Mutex
+	turn  syncx.Turn
 	s     *isp.Synth // LFM3-Audio's, or
 	st    *supertonic.Synth
 	dev   *bonsaiai.Device // Supertonic's NPU (nil: the CPU)
@@ -135,8 +135,11 @@ func request(o speech.SpeakOptions, text string) isp.Request {
 }
 
 func (s *speaker) Speak(ctx context.Context, text string, o speech.SpeakOptions) (speech.Audio, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	unlock, err := s.turn.LockFor(ctx, s.model, "speaking")
+	if err != nil {
+		return speech.Audio{}, err
+	}
+	defer unlock()
 	if o.Seed == 0 {
 		o.Seed = rand.Uint64() // drawn here so that it can be told (Stats.Seed)
 	}
@@ -154,8 +157,8 @@ func (s *speaker) Speak(ctx context.Context, text string, o speech.SpeakOptions)
 }
 
 func (s *speaker) Close() error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	unlock, _ := s.turn.Lock(context.Background(), "", "closing", nil) // after the call running
+	defer unlock()
 	if s.st != nil {
 		err := s.st.Close()
 		if s.dev != nil {
@@ -302,10 +305,6 @@ func prepareSupertonic(e airole.PrepareEnv) (f airole.Files, err error) {
 		// programs run all on the Neural Engine (measured on M2: 80 times real time)
 		backend = llm.BackendCoreML
 	}
-	c, err := supertonic.Prepare(e.Ctx, supertonic.Setup{Repo: e.Model.Source(), Dir: e.Dir, Backend: backend, Log: e.Log})
-	if err != nil {
-		return f, err
-	}
 	if amd {
 		dir, err := supertonic.PrepareAMD(e.Ctx, e.Base, e.Log)
 		if err != nil {
@@ -313,6 +312,15 @@ func prepareSupertonic(e airole.PrepareEnv) (f airole.Files, err error) {
 		}
 		iron.ShareExport(dir, logf(e.Log))
 		f.Set("amd", dir)
+		if supertonic.AMDWhole(dir) {
+			// the export holds what the run reads of the repository: none of its files downloaded
+			f.Set("supertonic", dir)
+			return f, nil
+		}
+	}
+	c, err := supertonic.Prepare(e.Ctx, supertonic.Setup{Name: e.Base.Name, Repo: e.Model.Source(), Dir: e.Dir, Backend: backend, Log: e.Log})
+	if err != nil {
+		return f, err
 	}
 	f.Set("supertonic", c.Dir)
 	f.Set("durations", c.Durations...)
@@ -337,7 +345,7 @@ func loadSupertonic(ctx context.Context, f airole.Files, e airole.LoadEnv) (io.C
 			// 1-D convolution (prepareSupertonic): Core ML runs them
 			name = llm.BackendCoreML
 		}
-		dev, _, err := llm.OpenDevice(ctx, name, e.Cache)
+		dev, _, err := llm.OpenDevice(ctx, name, e.Cache, llm.AudioOptions(name)...)
 		if err != nil {
 			return nil, err
 		}

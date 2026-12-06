@@ -71,6 +71,7 @@ var madePaged struct {
 // one split at its attention (paged), once Prepare has added its programs (shareMade).
 func shareExport(ctx context.Context, export string, paged bool) {
 	if !paged {
+		llm.RefreshBuild(export) // its build record of all its programs, put or not
 		llm.ShareExport(ctx, export)
 		return
 	}
@@ -86,6 +87,7 @@ func shareMade(ctx context.Context) {
 	madePaged.exports = nil
 	madePaged.Unlock()
 	for _, e := range exports {
+		llm.RefreshBuild(e) // its build record of all its programs (the attention's added), put or not
 		llm.ShareExport(ctx, e)
 	}
 }

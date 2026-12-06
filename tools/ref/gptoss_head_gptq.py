@@ -4,7 +4,7 @@ final norm's outputs, as codes that bonsaiai-dev convert -codes and bonsaiai-cha
 The Core AI conversion keeps every other part as it was (the experts the checkpoint's MXFP4 on the
 CPU, the attention lut8); the head (lm_head, 201088 x 2880, 0.55 GiB in lut8) is read whole every
 step, a sixth of it. A smaller table (lut6, lut4) rounds each weight to its nearest level, which
-keeps the weight error small but not the logits'. GPTQ (Frantar et al. 2022, tools/amd/q4_gptq.py's
+keeps the weight error small but not the logits'. GPTQ (Frantar et al. 2022, tools/amd/gptq/q4_gptq.py's
 lutN form) chooses each weight's entry of the same fixed table (palette.Uniform: 2^bits levels from
 the smallest to the largest weight of 16 rows) in order of the in-features and moves each one's
 error onto the in-features not yet chosen, weighted by H = E[x x^T] of the final norm's outputs.
@@ -22,7 +22,7 @@ OUT/calib.npy (rows, 2880) and OUT/eval.npz (one array a text). ``fit`` measures
 the evaluation rows (KL of the logits from the checkpoint's bf16 head, past each text's first 64
 positions) for nearest rounding and for GPTQ, and writes OUT/codes-FMT (index.json, KEY.idx and
 KEY.tab: internal/palette.Codes) of the GPTQ head. H is damped by 0.1 of its mean diagonal, as
-tools/amd/gptoss_gptq.py's.
+tools/amd/gptq/gptoss_gptq.py's.
 """
 
 import argparse

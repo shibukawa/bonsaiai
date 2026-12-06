@@ -58,8 +58,9 @@ Snapdragon の NPU で動かすために調べて分かったことの入口。�
 - gpt-oss-20b の残差は 41540 に達する (プロンプトの最初のトークンで、層 6 の専門家の出力)。そのとき HTP の fp16 の演算が 2 つ壊れる。部品ごとに CPU のインタプリタと比べて見つけた (`TestPartsAgainstCPU`: `BONSAIAI_TEST_QNN_PARTS_OUTLIER`、`_QK`、`_CAUSAL`、中の値は `_EXTRA`):
   - ノルムの前の x / (max|x| + c): HTP は 128 行を逆数で割り、1/41536 は fp16 の正規数を下回って行が NaN になった (約 2 万から。1 トークンのプログラムの 1 行は保った)。x · rsqrt(d) · rsqrt(d) に下ろす
   - 注意の -1e4 でマスクしたスコアの exp: q と k が大きいと (広がり 4 と 20) Inf になり、l と o が NaN。exp(max(x, -64)) に下ろす (fp16 では同じ)
-  - どちらも gpt-oss だけ (`qnnlower.RootDivide`。プログラムの metadata、metadata のない注意と mass のプログラムは説明の先頭のモデル名で判定)。ほかのモデルのコンパイル済みのプログラムは変わらない。コンパイルキャッシュの鍵に入る (`rootdivide`)
+  - 前者は gpt-oss だけ (`qnnlower.RootDivide`)、後者は gpt-oss と Gemma 4 (`qnnlower.ExpFloor`、下)。プログラムの metadata、metadata のない注意と mass のプログラムは説明の先頭のモデル名で判定する。ほかのモデルのコンパイル済みのプログラムは変わらない。コンパイルキャッシュの鍵に入る (gpt-oss は `rootdivide`、`ExpFloor` だけのものは `expfloor`)
   - 直す前は、プロンプトを 1 回で読むと NaN がキャッシュに入り、答えは同じトークンの繰り返しだった。1 トークンずつのプログラムは正しかった (「The capital of Japan is」→「 Tokyo.」)
+- HTP の `exp` は、入力がおよそ -1e4 以下で 0 でなく NaN か Inf を返す (2026-12-04: 同じスコアでマスクを -5000 にすると正しく、-9900、-10030、-12000 は NaN。単調でもない)。マスクの -1e4 から行の最大を引くとそこに入る。Gemma 4 は注意のスコアを縮めない (q と k を norm する) ので、合成の小さなモデルでも塊の 2 つ目のキーの位置で l と o が NaN になり、答えに広がった (`internal/llm/gemma4` の `TestQNNPaged`、プログラムの出力ごとの比較は `qnnlower` の `TestPartsAgainstCPU`、実行の入力を `BONSAIAI_TEST_QNN_PARTS_INPUTS` で与える)。exp(max(x, -64)) を Gemma 4 にも (`qnnlower.ExpFloor`)。直した後、合成のモデルは CPU と次のトークンが全部一致し、ロジットの相対誤差は最大 0.026
 
 ## 4. 速い演算、遅い演算
 
@@ -92,7 +93,7 @@ Snapdragon の NPU で動かすために調べて分かったことの入口。�
 
 ### 混合専門家: 選んだ専門家の重み (2026-12-03)
 
-トークンの専門家はホストが選ぶ (llm.Routed) ので、HTP は実行時に知る重みを読むことになる。HNRD 2.41 の標準の HTP (自前の DSP コードなし) では、どの方法もグラフに持った重みの速さで読めなかった。LFM2-8B-A1B の形: 専門家は 2048 × 1792 の SwiGLU (int8 で 11 MB)、1 トークン 32 個から 4 個。1 行 (生成の 1 トークン)、最適化の段階 3、RPC ポーリング (`internal/qnn` の `TestDynamicExperts`、`TestSwitchedExperts`)。
+トークンの専門家はホストが選ぶ (llm.Routed) ので、HTP は実行時に知る重みを読むことになる。HNRD 2.41 の標準の HTP (自前の DSP コードなし) では、どの方法もグラフに持った重みの速さで読めなかった。LFM2-8B-A1B の形: 専門家は 2048 × 1792 の SwiGLU (int8 で 11 MB)、1 トークン 32 個から 4 個。1 行 (生成の 1 トークン)、最適化の段階 3、RPC ポーリング (`internal/qnn` の `TestDynamicExperts`、`TestSwitchedExperts`。下の結論が出たのでテストからは外した。d1fbf562 にある)。
 
 | 1 層の 4 専門家 (int8 で 44 MB) | 1 行 | 16 行 | 備考 |
 |---|---|---|---|
@@ -115,7 +116,7 @@ Snapdragon の NPU で動かすために調べて分かったことの入口。�
 | `ENABLE_PREDICATION` (19) | 0.82 ms | 2.01 ms |
 | どちらもなし、または `ENABLE_SWITCHED_OPS` (23) だけ | finalize で `MEM_ALLOC` | |
 
-プロンプトの行 (2026-12-03、`TestDynamicExperts` の QV_HIK、QV_ROWS): 全専門家をグラフに静的に持つ、int8。
+プロンプトの行 (2026-12-03、`TestDynamicExperts` の QV_HIK、QV_ROWS、d1fbf562): 全専門家をグラフに静的に持つ、int8。
 
 | プロンプトの 1 回の 1 層の専門家 | HTP | CPU (MXFP4、I8MM) |
 |---|---|---|
@@ -210,7 +211,7 @@ Snapdragon の NPU で動かすために調べて分かったことの入口。�
 | `BONSAIAI_PROFILE=1` | decode の 1 歩の内訳 (Mac と同じ物差し) |
 | `qnnlower.CutOps`、`TestCutTimes` | プログラムを N 個の演算で切った時間 (演算ごとのプロファイルの代わり) |
 | `internal/qnn` のテスト (`BONSAIAI_TEST_NPU=1`) | `TestWeightBandwidth`、`TestQuantBandwidth`、`TestQuantVariants` (`QV_ROWS`、`QV_OPT`、`QV_PERF`、`QV_ONLY`)、`TestA16Weights`、`TestMLPPaths`、`TestAttentionParts`、`TestElementwiseShapes`、`TestShared`、`TestMatMulHNRD`、`TestLinearForms` (`QV_FORMS`: 行の多い線形層の fp16、int8、A8W8)、`TestBroadcastMul`、`TestShareWeights`、`TestLoadProfile` (`BONSAIAI_TEST_QNN_BIN`) |
-| `internal/qnn/qnnlower` のテスト | `TestA16KL`、`TestQuantKL` (HTP の fp16 に対する KL)、`TestGatedMLPSame`、`TestAttentionSpeed`、`TestOpList` |
+| `internal/qnn/qnnlower` のテスト | `TestA16KL`、`TestQuantKL` (HTP の fp16 に対する KL)、`TestChainKL` (bonsaiai-chat が作ったプログラムで HTP の CPU のインタプリタに対する KL。`BONSAIAI_TEST_QNN_MANIFEST`: 1 つのグラフに入らないモデル)、`TestPartsAgainstCPU` (部品の出力ごと。`_EXTRA` で中の値、`_INPUTS` で実行の入力)、`TestGatedMLPSame`、`TestAttentionSpeed`、`TestOpList` |
 | `internal/qnn/qnnlower` の画像のモデルのテスト | `TestImageOps`、`TestProgramParts` (`BONSAIAI_TEST_QNN_PARTS`: 任意のプログラムを HTP で回し CPU のインタプリタと比べ、時間も)、`TestGeluSpeed`、`TestImageAttention`、`TestImageHeads`、`TestLayerNormRange`、`TestLoadBinaryTime`、`TestImageRulesLeaveOthers` |
 
 ## 9. 今の数字 (LFM3-1.7B、2026-12-02)
@@ -226,6 +227,46 @@ int8 の重みと 16 ビットの活性化、`paged.Single`、最適化 3、ポ�
 
 LFM2-8B-A1B (混合専門家、専門家は CPU: [moe.md](moe.ja.md)): 短い答え 42.7〜48.1 トークン/秒、5753 トークンのプロンプトを 17.5〜17.9 秒で読んだ後 32.7〜35.3、部品は int8 と 16 ビットの活性化 (2026-12-03)。
 
+Gemma 4 E2B と PLaMo 3 Translate 0.8B (2026-12-04。パッケージはまだなく、初回に変換、較正、コンパイルをする)。ほかの NPU の記録 (M1: Core AI、Ryzen AI: IRON の q4) と並べる:
+
+| | Snapdragon X2 Plus | M1 | Ryzen AI |
+|---|---|---|---|
+| Gemma 4 E2B、答え | **31.0 トークン/秒** (fp16 で下書きあり 10.5、なし 13.8、int8 で下書きあり 20.7) | 24.0〜24.5 | 9.3〜9.7 |
+| Gemma 4 E2B、3.5〜5.9K トークンのプロンプトの後 | 26.3〜29.9 トークン/秒 | | |
+| Gemma 4 E2B、プロンプト | 4054 トークンを 3.2 秒 (先読みの前は 5923 を 6.9 秒) | 4249 を 2.4〜2.7 秒 | 4K を 7.8 秒 |
+| PLaMo 3 Translate 0.8B | **57〜66 トークン/秒** (fp16 で下書きあり 25〜32、なし 41.6) | 38〜44 | 約 22 |
+| PLaMo 3 Translate 2B | **24.4 トークン/秒** (fp16 は下) | 19.0 | |
+| PLaMo 3 Translate 8B | **5.9 トークン/秒**、279 トークンのプロンプトに 6.2 秒 (1 回 8 トークンのプログラム 1 つ。1 トークンなら 7.6〜8.1 トークン/秒と 35 秒) | M3 10〜11、M2 9〜10 | |
+
+どちらも int8 の重みと 16 ビットの活性化 (整数の経路、model-recipes.yaml の `qualcomm.convert`) で、下書きなし (`draft: 1`。コマンドと定義が言わないとき `ai/text/engine` が読む):
+
+- int8: Gemma 4 E2B の部品は 1 トークン 55 → 25 ms、出力層 (fp16 で 805 MB) は 12.5 → 4.4 ms。fp16 のプログラムに対する KL (`TestChainKL` に `BONSAIAI_TEST_QNN_REF_MANIFEST`、README の 64 トークン): Gemma 4 E2B 0.049 (中央値 0.018、p95 0.21、top-1 89 %。Apple の lut6 は CPU の確かめで 0.25、AMD の q4 は 0.15)、PLaMo 3 Translate 0.8B 0.0175 (top-1 94 %)、GPL-3 で 0.0098 (98 %)。較正は Gemma 4 E2B の線形層 277 個で CPU 12 分
+- PLaMo 3 Translate 2B と 8B (2026-12-05)。0.8B と同じく int8 で下書きなし。2B: fp16 のプログラムに対する KL は README で 0.0108 (top-1 96 %)、GPL-3 で 0.0071 (99 %)。fp16 ではプログラムのコンパイルに 30 分かかり、最初の呼び出しでエンジンが終わった (`0xc00000aa`)。int8 ならそれはない。8B: 線形層 225 個の較正に CPU で 1 時間 7 分。プログラムは 1 つ (models.yaml の `prefill: off` のとおり、どの NPU でも): 128 トークンのプロンプトのプログラムは整数の経路でコンパイルできない (4096 × 4096 の線形層は 1 回 16 行から TCM が 9 MiB 要り、VTCM は 8。"q::Reshape not sufficiently tiled to fit in TCM"。出力で分けても同じ。1 回 12 行以下ならコンパイルできる)。fp16 の活性化ならコンパイルできる (最初の部品で 128 トークン 225 ms) が、1 トークンのプログラムの横に読み込めない (`QnnContext_createFromBinary` の MEM_ALLOC: HTP はプログラムごとに 8 GB の重みを持つ)。そこで 1 つのプログラムがプロンプトを 1 回 8 トークンずつ読む (`draft: 8`。下書きはほとんど当たらない: 559 中 14): 279 トークンのプロンプトが 35.0 → 6.2 秒、答えは 7.6 → 5.9 トークン/秒、翻訳全体 (279 トークンを入れて 276 出す) は 71 → 53 秒。1 回 12 トークンはコンパイルできたが答えが乱れた: 4 つの kv ヘッドの 12 行で、HTP がキーのヘッドの norm、半分の入れ替え、RoPE をまとめたところを誤った (1 行が NaN。その値を出力にすると正しい: `TestPartsAgainstCPU` の `_EXTRA`)。16 からは整数の経路でコンパイルできない。fp16 に対する KL は測っていない (16 GB の fp16 のプログラムが要る)。行ごとの int8 は、Mac が動かす 4 ビットの表より細かい
+- 下書きなし: 下書きを使うモデルは、ステップにも 1 回 8 トークンのプログラムしか持たず、HTP ではそれが 1 トークンのものより重い (Gemma 4 E2B: fp16 で 81 対 61 ms、int8 で 50 対 29 ms。LFM3 の整数の経路では 8 行も 1 行も同じ)。プロンプトから引く下書きは、Gemma 4 E2B の物語で 1157 中 64、PLaMo の翻訳で 14 中 0 しか当たらなかった。AMD の、元が取れる下書きだけ確かめる方針 (`draftPolicy`) はここでは効かない: 1 トークンのプログラムがないので、下書きを確かめないステップも 8 トークンのプログラムで走る。PLaMo 3 Translate の 2B と 8B も `draft: 1`。形式はここで動かすまで既定のまま
+- プロンプトの行を NPU の先に (`chat.Engine.lookAhead`): Gemma 4 の行 (int8 の層ごとの表と bf16 の埋め込み) をプロンプトの呼び出しの間に引いていて、2.07 秒のうち 0.59 秒 NPU を待たせていた (bonsaiaid のエンジンの CPU プロファイル、`BONSAIAI_DEV=engine.pprof=FILE`)。NPU が塊を読む間に、別の goroutine が次のトークンの行を引く: 残り 0.05 秒
+- Gemma 4 は `qnnlower.ExpFloor` (3 節) が要った。それまでは注意が NaN を出した。同じ fp16 のプログラムで HTP の CPU のインタプリタに対する KL: Gemma 4 E2B 0.0003 (top-1 46/48)、PLaMo 3 Translate 0.8B 0.0001 (64/64)。1 つのグラフ (`TestModel`) では Gemma 4 E2B の 35 層が finalize できない (`MEM_ALLOC`)。2 GiB の部品ならできる。先頭の層だけの 1 つのグラフでは、ロジットが CPU と 7〜80 % ずれた (次のトークンは同じ)。bonsaiai-chat が動かす部品 (上) ではずれないので、追っていない
+- 用意の記録はレシピの指紋を持ち、別のレシピで作った記録は用意し直す (`chat.CurrentRecipe`、[model-recipes.md](../model-recipes.md))。それまでは、Gemma 4 E2B を fp16 で用意した機械が、レシピを int8 にしても fp16 を使い続けた。PLaMo の短い答えは遅く見える (37 トークンで 31 トークン/秒): 1 回の要求の固定の時間。答えたあとの終了でエンジンが毎回落ち (`0xc0000005`、ドライバーの `HtpUsrDrv.dll` の中。LFM3-1.7B でも同じ)、プロセスが残っていた: 最後のクライアントの後も持ち続けるモデル (`ai.Linger`) がグラフと共有メモリを開いたまま、プロセスが終わっていた。bonsaiaid のエンジンが終わるときにそれも閉じる (`ai.EvictLingering`) ようにして、きれいに終わる
+
+bonsaiai-chat が動かすほかのモデル (2026-12-05、Snapdragon X2 Plus、レシピのとおり: LFM3 の系統と d1 は int8 で整数の経路、PLaMo-Embedding は fp16。画像と音声のエンコーダーは fp16 で NPU):
+
+| | 試したこと | 結果 |
+|---|---|---|
+| LFM3-1.7B | チャット | 正しい、42.0 トークン/秒 |
+| Gemma 4 E2B | チャット | 正しい (17 × 23)、31.5 トークン/秒。画像と音声は断られる: その塔は AMD の NPU (IRON) にしか変換していない。MIL にはないので、ここでも Mac でも使えない |
+| LFM3-VL-2B | 画像 (`dog.png`) | 正しい (縁側の柴犬)、30.1 トークン/秒。エンコーダーは NPU |
+| LFM3-Audio-2B | 話し声 (Windows の音声合成、5 秒) | 文字起こしは正しいが「room twelve」が「room 11」(モデルの PyTorch の参照実装も同じに聞く: 下)、49.4 トークン/秒 |
+| LFM3-Omni-2B | 画像、話し声 | 正しい。文字起こしは同じく「Room 11」(下) |
+| PLaMo 3 Translate 0.8B / 2B / 8B | 日→英、英→日 | 正しい、58.1 / 18.8 / 5.6 トークン/秒 (11〜12 トークンの答え) |
+| PLaMo-Embedding-1B | `search` | どの問い合わせも正しい文書が一番 (cosine 0.87 / 0.78 / 0.75、ほかは 0.56 まで)、1 文 0.1 秒 |
+| d1-2B、d1-Omni-2B | `systemone` | 正しい (positive 0.996、negative 0.947) |
+| LFM3-1.7B | `agent` (go.mod を読む) | 正しい、50.1 トークン/秒 |
+
+エンコーダーの誤差 (2026-12-05): 話し声の本物の特徴 (783 フレームでマスクを 1 に。`TestPartsAgainstCPU` は mask という名前の入力を 0 にするので、全フレームを隠していた) で、LFM3-Audio のエンコーダーは fp32 の CPU のインタプリタから 3.96 % ずれた。値を全部 fp16 に丸めた CPU なら 0.73 %。fp16 を超えてずれたのは、ダウンサンプラーの SiLU (0.11 → 0.56 %、fp16 は 0.06 %) とアダプターの正確な GELU (0.6 → 2.65 %): HTP の `Sigmoid` (ドライバーが "High precision sigmoid is not supported by the user driver" と出す) と `Gelu` は、行の多い線形層 (画像の決まりで行の形に並べる) の後で精度を落とす (`TestPreciseActivations`。単独なら 0.04 %)。エンコーダー (`qnnlower.PreciseActivations`: `lfm3-audio-encoder`、`lfm3-vision`) では sigmoid を 0.5 + 0.5 tanh(x / 2)、正確な GELU を tanh の形に: LFM3-Audio のエンコーダーは 3.96 → 0.82 %、LFM3-VL のは 6.3 → 0.82 % (ランダムな入力)、fp16 そのものの水準。コンパイルキャッシュの鍵に `preciseact` を足す。言語モデルは HTP の Sigmoid のまま (SiLU は毎ステップにあり、パッケージもそのまま)。文字起こしは「room twelve」を今も「room 11」と書く。言語モデルを fp16 にしても同じで、ゆっくりの話し声 (「room twelve ... room number twelve ... twelve chairs」) でも毎回「11」、「no chairs」になった: もう HTP のせいではない。モデルの参照実装 (リポジトリの `modeling_lfm3_audio.py` を PyTorch 2.15 で、fp32、greedy、この機械の ARM64 の CPU) も同じに聞く: README の ASR のプロンプトでも質問でも「...in room 11.」、2 つ目の話し声では「...room number 11. Once. There are no chairs in 11.」と、bonsaiai とほぼ同じ言葉。LFM3-Audio-2B が Windows の合成音声の「twelve」を 11 と聞いているのであり、HTP の bonsaiai は参照実装のとおりに動いている
+
+下ろし方が 2 つ足りなかった: d1 のプログラム (512 トークンの 1 つのプログラム) には LFM3 の短い畳み込みの前の MIL の `pad` が残り、下ろせなかった (`operation pad is not supported`。QNN の `Pad` に: `TestPad`)。PLaMo-Embedding の値をクエリのヘッドの数だけ繰り返す 5 軸の `Tile` は、線形層の後で HTP の実行を落とした (`QnnGraph_execute` 1003、その後の呼び出しはすべて 1007)。線形層、その reshape、転置、5 軸への reshape、tile だけの小さなプログラムでも落ちた (`TestTileFiveAxes`)。4 軸の tile なら動く。そうした tile を持つプログラム (Anima の text、LFM3 のエンコーダー、d1、PLaMo-Embedding) はコンパイルキャッシュの鍵に `tile4` を足すので、一度コンパイルし直す。答えと誤差は変わらなかった。
+
+HTP 向けのパッケージ (`qnn-v81`。`bonsaiai-dev models package MODEL/qnn-v81` で NAS に。model-recipes.yaml の版 1): Gemma 4 E2B 6.1 GB、PLaMo 3 Translate 0.8B 1.8 GB、2B 5.9 GB、8B 9.1 GB。LFM3-1.7B の版 2 と並ぶ。空のキャッシュで NAS だけ (Hugging Face なし) から、PLaMo 3 Translate 0.8B はパッケージだけを取り (1.79 GB、約 9.5 MB/s)、何もコンパイルせず 12 秒で読み込み、50.8 トークン/秒で訳した。LFM3-VL-2B 4.5 GB、LFM3-Audio-2B 4.3 GB、LFM3-Omni-2B 4.7 GB もパッケージにした (版 1)。エンコーダーも中に入る ([distribution.ja.md](distribution.ja.md)): 空のキャッシュで NAS だけから、LFM3-Omni-2B はパッケージだけを取り (4.59 GB、17 MB/s。チェックポイントなし)、2 つのエンコーダーを NPU に読み込み、画像 (柴犬) と話し声に前と同じく答えた。パッケージにしないもの: d1 と PLaMo-Embedding (チャットのモデルでない)。どれも各機械が (NAS のチェックポイントから) 変換してコンパイルする。パッケージ作りには前は `BONSAIAI_QNN_LIB` が要ったが、Snapdragon のドライバーがあれば組み込みの QnnHtp.dll を使う (`HTPArch`。`Enumerate` と同じ)。
+
 ## 10. 採らなかったもの、まだのもの
 
 詳しくは [performance.ja.md](performance.ja.md) の「まだ確かめていないこと」の Qualcomm。
@@ -236,8 +277,27 @@ LFM2-8B-A1B (混合専門家、専門家は CPU: [moe.md](moe.ja.md)): 短い答
 - 要素ごとの演算を全部 `[1, 行, 1, n]` に: パートが速くならない
 - まだ: 32K より長い文脈、2 つのプログラムの重みの共有、Snapdragon X (V73)、Linux、Snapdragon X2 Elite の省電力コア
 - ほかの HTP (qnn-v73) の文脈はここでは作れない: HNRD は `QnnGraph_finalize` で自分の載っている HTP 向けにコンパイルする。V73 と X Elite の SoC (60) と書き換えたプラットフォーム情報でデバイスを作っても、できた文脈とこの機械のものとの差は 12 バイトで、自分のものを 2 回コンパイルしたときと同じ。V81 のドライバーもそのまま受け付けた (2026-12-04。実験のプロセスの終わりに "SSR Triggered while sending exit packet" が出たので、実験のコードは残していない)。V73 のパッケージは、HNRD のドライバーのある Snapdragon X の機械で作るか、QAIRT の prepare ライブラリでその SoC 向けにオフラインで作る (未試行。そうした文脈を HNRD が受け付けるかは分からない)
-- どのドライバーがパッケージを読めるかは、文脈の blob の版で決まる (2026-12-04): HNRD 2.41 が書くのは blob 3.3.3 (自分でコンパイルした文脈を QnnSystem で読んだ)、読めるのは 3.3.x までで、新しいもの (QAIRT 2.52 の 4.0) は断る。ここで作った `qnn-v81` のパッケージは、HNRD 2.41 では読め、新しい HNRD でもおそらく読める (古い blob は読めるはず。未確認)。blob より古い HNRD では読めない。その機械でも止まりはしない: `readQNNPackage` は一番小さい文脈をドライバーに確かめさせ (`QnnContext_validateBinary`)、断られたらパッケージがないときと同じくその場で変換してコンパイルする (チェックポイントのダウンロードと初回のコンパイル: LFM3-1.7B で約 1 分)。この切り替えは古いドライバーの機械では試していない。パッケージは、利用者の一番古いドライバーが読める道具で作るのがよい (古い SDK、または古いドライバーの機械の HNRD)。キーにドライバーや blob の版は入っていない (`qnnPlace`) ので、新旧のドライバー向けを並べて置くことはまだできない: キーかフォルダーに blob の版を入れれば置ける
+- どのドライバーがパッケージを読めるかは、文脈の blob の版で決まる (2026-12-04): HNRD 2.41 が書くのは blob 3.3.3 (自分でコンパイルした文脈を QnnSystem で読んだ)、読めるのはそれとそれより古いもので、新しいもの (QAIRT 2.42 の 3.3.4、2.52 の 4.0。2026-12-05、下) は断る。ここで作った `qnn-v81` のパッケージは、HNRD 2.41 では読め、新しい HNRD でもおそらく読める (古い blob は読めるはず。未確認)。blob より古い HNRD では読めない。その機械でも止まりはしない: `readQNNPackage` は一番小さい文脈をドライバーに確かめさせ (`QnnContext_validateBinary`)、断られたらパッケージがないときと同じくその場で変換してコンパイルする (チェックポイントのダウンロードと初回のコンパイル: LFM3-1.7B で約 1 分)。この切り替えは古いドライバーの機械では試していない。パッケージは、利用者の一番古いドライバーが読める道具で作るのがよい (古い SDK、または古いドライバーの機械の HNRD)。キーにドライバーや blob の版は入っていない (`qnnPlace`) ので、新旧のドライバー向けを並べて置くことはまだできない: キーかフォルダーに blob の版を入れれば置ける
 - QAIRT 2.52 の SDK で試した (2026-12-04。`internal/qnn` の `TestOfflineCompile` と `TestOfflineRun`、`qnn.API.NewOfflineBackend`: カスタム設定の ARCH と SOC でデバイスを作る): arm64 の `QnnHtp.dll` は組み込んでいるものと同じファイルで、`QnnHtpV*Stub.dll` を置いても置かなくても HNRD に行き、自分の HTP 向けにコンパイルする (v81 と v73 で同じバイト)。x86-64 の `QnnHtp.dll` (`HtpPrepare.dll` と) を windows/amd64 のビルドで Prism のエミュレーションで読むと、頼んだアーキテクチャ向けにホストで prepare する (v81 と v73 で中身が違う。小さなグラフで 0.2 秒): x86-64 の Windows から、同じライブラリなら Linux (x86_64-linux-clang) からもオフラインで作れる (`internal/qnn` は amd64 でもビルドできるようにした)。ただし HNRD 2.41 はその文脈を断る: "Can't read future blob. Newest blob version supported: 3.3.x. Current blob version: 4.0.x"。HNRD の読める blob の SDK (HNRD と同じ版、QAIRT 2.41 あたり) が要り、まず v81 で往復を確かめる
+- Software Center の QAIRT をすべて試した (2026-12-05。2.32〜2.52。zip から要るファイルだけを HTTP の Range で取る: 1.1〜1.5 GB のうち約 80 MB。ビルドは `2.32.0.250228`、`2.33.0.250327`、`2.34.0.250424`、`2.35.0.250530`、`2.36.0.250627`、`2.37.0.250724`、`2.38.0.250901`、`2.39.0.250926`、`2.40.0.251030`、`2.41.0.251128`、`2.42.0.251225`、`2.43.0.260128`、`2.44.0.260225`、`2.45.0.260326`、`2.46.0.260424`、`2.47.0.260601`、`2.48.0.260626`、`2.49.0.260730`、`2.50.0.260828`、`2.51.0.260929`、`2.52.0.261104`。違うビルドは 404)。x86-64 の `QnnHtp.dll` と `HtpPrepare.dll` で offlineGraph を v81 と v73 向けにコンパイルし (別のバイトになる)、QnnSystem で読み、HNRD 2.41 (V81) で動かした:
+
+  | QAIRT | blob | HNRD 2.41 |
+  |---|---|---|
+  | 2.32 | 3.2.2 | 動く (v81 も v73 も) |
+  | 2.33 | 3.2.2 | 動く |
+  | 2.34〜2.36 | 3.2.3 | 動く |
+  | 2.37〜2.41 | 3.3.3 | 動く |
+  | 2.42〜2.47 | 3.3.4 | 断る (Skel が "Skel failed to process context binary"、err 5005) |
+  | 2.48、2.49 | 4.0.4 | 断る |
+  | 2.50 | 4.0.5 | 断る |
+  | 2.51、2.52 | 4.0.6 | 断る |
+
+  - HNRD 2.41 が読むのは自分の書く 3.3.3 とそれより古い blob。patch も効く (3.3.4 は断る) ので、パッケージの blob は major.minor でなく版全体で見分ける。HNRD 2.41 向けのパッケージは QAIRT 2.37〜2.41 で作る
+  - v73 向けの文脈も V81 で動く (v81 向けと同じ出力)。Snapdragon X のドライバーが読むかは確かめていない
+  - `QnnHtpDevice_CustomConfig_t` の union は、ポインタを持てば 8、持たなければ 4 にあり、HTP の API の版 (QAIRT の版でない。2.42 は 5.41) で決まる: 5.34、5.47、5.48 と 5.50 から 8 (`qnn.customConfigUnionAt`)。2.41 に 8 で書くと、アーキテクチャは指定なし ("Unsupported HTP Arch") と読まれ、どのアーキテクチャでも既定のもののバイトになり、HNRD はそれを受け付けて間違った値を出した (相対誤差 0.84)。SoC は 0 と読まれた (`INVALID_CONFIG`)
+  - モデルをオフラインでコンパイルした (2026-12-05、`qnnlower` の `TestOfflinePrebuild`: x86-64 の QAIRT 2.41 を Prism で、v81、最適化 3): PLaMo 3 Translate 0.8B の int8 の 20 プログラムが 1 分 47 秒。`qnn-v81` のパッケージの文脈と置き換えると (`.qnn.json` も。テンソルの番号はビルドのもの)、HNRD がコンパイルしたパッケージと一字一句同じに訳し、ネットへの要求はなかった。VTCM は渡す (`qnnlower.VTCMMB`): HNRD はデバイスの 8 MB を使い、オフラインのコンパイルは自分の小さな既定を使う。プロンプト 132 トークン、生成 119 トークン、3 回ずつ: オフラインのままで 44〜68 トークン/秒 (プロンプト 0.5〜0.6 秒)、VTCM 8 MB で 75〜96 (0.3〜0.4 秒)、DLBC の重みも足して 95〜99。HNRD のものは 100〜109 (0.3 秒)。まだ 1 割ほど遅い。SLC の割り当て (最適化 7) はコンパイルが終わらなかった
+  - arm64 の `QnnHtpPrepare.dll` (`aarch64-windows-msvc`) はホストで prepare しない: Stub があってもなくても、arm64 の `QnnHtp.dll` は Skel を試して HNRD に行き、自分の HTP 向けにコンパイルする。オフラインのコンパイルは amd64 のプロセスで (Windows、または Linux の `x86_64-linux-clang` の `libHtpPrepare.so`)
+- 2026-12-06 から、パッケージはオフラインでコンパイルする。v73 と v81 を Windows の機械 1 台で (`bonsaiai-dev models package MODEL/qnn`。[distribution.ja.md](distribution.ja.md) の Qualcomm のパッケージ): model-recipes.yaml の `qualcomm.prebuild` が、アーキテクチャごとに QAIRT の版 (どちらも 2.41.0.251128: blob 3.3.3)、VTCM (8 MB)、SoC (なし: アーキテクチャの既定) を書く。`internal/qnn/qairt` が、固定した x86-64 の `QnnHtp.dll` と `HtpPrepare.dll` を SDK の zip から Range で取り (約 70 MB、80 秒)、`internal/qnn/qnnprep` が各プログラムをコンパイルする: windows/amd64 ではそのプロセスで、それ以外では補助プログラム `internal/qnn/qnnprep/qnnc` をチェックアウトから `GOARCH=amd64` でビルドし、Prism で動かす (または `BONSAIAI_QNN_COMPILER`)。パッケージの鍵は `prebuild` を持ち (`qnnPrebuiltVersion` 2)、全モデルの `qualcomm.version` を 1 つ上げた。Snapdragon のドライバーでコンパイルして書き戻す経路 (`qnnbackend.Prebuild`) は消した。ドライバーがパッケージを断る利用者の機械は、今までどおり自分のドライバーで変換してコンパイルする
 
 ## 11. 画像のモデル (Anima-Turbo、2026-12-03)
 
@@ -282,3 +342,89 @@ Ryzen AI 9 365 のベースライン (seed 1、同じプロンプト、1024 × 1
 - その後 (2026-12-03): VAE の 2 本は 1 ステップ目のあとに裏で読んで持つ (VAE 2.9 → 0.9 秒。読み込みと重なるステップが約 0.6 秒延びる: ドライバの context 作りは NPU でも働く)、頭の norm の重みを RmsNorm の gamma に、RoPE の入れ替えを 1 つの 1 × 1 Conv2d に (`findHeadRules`: 最適化 0 で 1 ブロック 134.7 → 131.2 ms)、DiT を 7 ブロックずつに (context 4 つ: 読み込み 5.5〜6.3 → 5.0〜5.7 秒。1MP 級の 1 枚 34 → 32〜34 秒、512² 8.6 → 9.2 秒)。最適化 3 で 1:1 33〜34 秒、3:4 32 秒、512² 9.2 秒 (Ryzen は 32.2 と 9.9)、1 枚のシステムのレール 485〜517 J
 - A8W8 は試して外した: 線形層の入力は ±557、出力は ±694 に達し (512² の 8 ステップを 4 枚、すべての線形層の入出力を出すグラフで較正)、HNRD は 8 ビット入力に 8 ビット出力しか受けない (16 ビット出力は `MEM_ALLOC`)。テンソル全体の範囲の 8 ビットでは絵がノイズになり、512² で 1 ステップ 0.6〜0.7 秒 (int8 は 0.7)。外れ値を重みに移し (SmoothQuant)、敏感な線形層を fp16 に残しても、残る得は 1 枚 1〜2 秒の見込み
 - まだ: HTP での Anima-Aesthetic、初回のための prebuilt パッケージ (`qnn-ARCH`)
+
+## 12. 音声のモデル (bonsaiai-audio、2026-12-05)
+
+`bonsaiai-audio` のモデルは Intel の NPU と同じ形で HTP で動く: 初回に端末で Core ML パッケージに変換し (`llm.GraphFormat`: Neural Engine 向けの参照表は fp16 に、レシピの int8 はそのまま。`llm.ProgramDir`: プログラムは `Dir/qnn` に)、読み込むときに下ろす。`ai/sound/engine` (音楽、効果音、ピッチ、音符) は Core AI と Intel に並べて形式 `qnn` を受け付ける。SwiftF0 と Basic Pitch は Snapdragon では既定で HTP で動く (models.yaml の `device: {qualcomm: npu}`。`chat.ConvertedDevice` はこれを Qualcomm に限って受け取る。`bonsaiai-image` の変換するモデルも続いた: 13 節)。
+
+| モデル | プログラム | 結果 (Snapdragon X2 Plus) | 初回 |
+|---|---|---|---|
+| Whisper large-v3-turbo | fp16 | 8.4 秒の声を正しく ("Room 12")、1.1 秒 (実時間の 7.7 倍) | 14 分 (エンコーダーのコンパイル) |
+| LFM3-Audio-2B-TTS | 文は int8 (較正あり)、depthformer とコーデックは fp16 | 英語も日本語も正しい (Whisper で聞き直した)、実時間の 1.3 倍 (文のモデルは 1 フレーム 26 ms) | 15 分 |
+| Magenta RT2 small | fp16 | 10 秒の音楽を 5.3 秒 (実時間の 1.9 倍。うちデコーダー 2.8 秒)、スタイル 0.3 秒 | 2 分 |
+| SwiftF0 | fp16 | 3.5 秒を 0.07 秒。CPU のインタープリターとの差は最大 0.09 セント、有声の判定は同じ | 18 秒 |
+| Basic Pitch | fp16 | CPU と同じ 7 音、時刻の差は 11 ms 以内 | 4 秒 |
+| MOSS-SoundEffect v2.0 | 文と DiT は fp16 | 犬の鳴き声 5 秒 (100 ステップ) を 10 分 52 秒: 1 ステップ 6.5 秒、全部 NPU。CPU のインタープリターとの差は文のエンコーダーの第 1 部分 0.47 %、DiT の 1 組 0.08 %、DAC の各段 0.10〜0.17 % | 約 1 時間 30 分 (DiT の 7 本が各約 10 分、文 3 分、DAC 16 分) |
+| Supertonic 3 | fp16 | 英語も日本語も正しい (Whisper が一字一句そのまま聞き取る)、実時間の 10〜13 倍 | 3 分 |
+
+- Whisper: エンコーダー (1500 フレームに 32 層) のコンパイルが約 13 分。`qnn.opt` や int8 は試していない
+- TTS: 文のプログラム (`hidden-out` つきの lfm3) は int8 で範囲がないと 1 フレーム 63 ms (HTP の int8 の重みと fp16 の活性化)。チャットのモデルと同じく較正して (`chat.Program.Tokenizer` で `ConvertProgram` にトークナイザーを渡し、`calibrateQNN` が範囲を測る: CPU で 154 の線形層を 3 つの文で 2 分 19 秒) 26 ms
+- Magenta: SpectroStream のデコーダーには `elu` (max(x, 0) + α(exp(max(min(x, 0), -30)) − 1): HTP の exp は -1e4 あたりより下で NaN)、`clip`、`conv_transpose` (QNN の `TransposeConv2d`。出力の形が足す分は output padding)、バッチ 2 の畳み込み (`nhwc` はバッチ 1 だけだった) が要った。同じプログラムを CPU のインタープリターと比べると (`internal/music` の `TestSpectroStreamQNNAgainstCPU`、`TestMusicCoCaQNNAgainstCPU`): デコーダーのサンプルは 1.07 % (Neural Engine は参照に対して 0.68 %)、エンコーダーの第 1 段の符号は 250 中 248 が同じ、MusicCoCa の埋め込みはコサイン 0.999998 以上 ("disco funk" の符号は 3 つ目から違う。Core AI と Core ML でも同じ: docs/design/audio-models.md)
+- `findConvTaps` (LFM3 の) は MOSS の DiT の変調 `mul(layer_norm, slice(mod))` をタップと見て、定数でない入力で失敗していた (`maybeConst`)
+- MOSS の DAC デコーダー: Neural Engine 向けのフレーム数 (1 回 1026〜7992) の段はコンパイルに何時間もかかった (最適化 3 で段 0 が 55 分たっても "VTCM Allocation"。最適化 1 で 10 分 37 秒)。コンパイルはフレーム数より速く、しかも不規則に伸び (段 1: 207 フレーム 2 分 37 秒、405 で 59 秒、801 で 25 分超)、1 フレームあたりの実行はどれでも同じ。そこで HTP の段は 1 回のフレームを減らす (`sfx.DACStagesFor`。`dacFrames` を `internal/sfx/backends.go` が埋める: 261、405、999、2250、3996。デコーダーは段のフレーム数をプログラムから読む)。各 1〜5 分。Intel 向けの DAC の形 (幅方向の畳み込み、dilation そのまま) もコンパイルは同じく遅く、実行は遅かった (段 0 で 1.70 秒対 1.22 秒)
+- MOSS の DiT は正しいが遅い: 1500 行に 5 ブロックの 1 組が 642 ms (1 ブロック 128 ms。調整後の Anima は 4096 行で 112 ms)。int8 (A16W8)、要素ごとの演算の行の形、ステップ数の削減はまだ
+- Supertonic には 1 次元の畳み込み ((N, C, 1, T) の 2 次元として)、`erf` (QNN にない: tanh((2/√π)(x + 0.0894 x³))、厳密な GELU の tanh 形。CPU との差 0.057 %)、`softplus` (max(x, 0) + log(1 + exp(−|x|))) と replicate の `pad` (QNN の edge は HTP で NaN になった: 端の 1 枚を Tile して Concat) が要った。そのあと流れ (flow) がスタイルの注意で HTP を落とした (`QnnGraph_execute` 1003): 2 バッチ 2 ヘッドの定数 y ((2, 2, 128, 50)、誘導ありとなしで別のキー) との matmul は 1 つの MatMul だと値が全く違う (`TestBatchedConstMatMul`: 相対誤差 1。(2, 1, …)、(1, 2, …)、TTS の depthformer の (12, 1024, 2017) は正しい)。いまはバッチごとの MatMul をつなぐ。下ろし方のこうした変更の前に作ったコンパイルキャッシュは古い文脈のまま使われる (キーはパッケージと下ろし方の版だけで、個々の決まりは入らない): この作業の Supertonic の流れは手で消した
+
+### 速さ (2026-12-05、最初の対応のあと)
+
+ほかの NPU の数字 (docs/design/audio-models.md) と比べて、Snapdragon X2 Plus:
+
+| | 前 | 今 | M3 (Core AI) | Ryzen AI 9 365 |
+|---|---|---|---|---|
+| Whisper、1 窓のエンコーダーと cross | 835〜885 ms | 352〜381 ms | 530〜560 ms | 840 ms |
+| Whisper、デコード | 130〜170 トークン/秒 | 199〜207 | 244〜258 | 78 |
+| Whisper、英語 6.8 秒 / 27.7 秒 | 1.13 / 1.46 秒 | 0.53 / 0.83 秒 (12.8 倍 / 33 倍) | 5.6 秒を 0.70 秒 | |
+| LFM3-Audio TTS | 実時間の 1.3 倍 | 2.9〜3.2 倍 | 1.6〜1.7 倍 | 0.43 倍 |
+| Magenta RT2 | 実時間の 1.9 倍 | 2.7 倍 | 2.1 倍 | 0.3 倍 |
+| MOSS-SoundEffect、1 ステップ | 6.5 秒 | 2.5 秒 | 1.8 秒 (lut8) | 2.8 秒 |
+| Supertonic 3 | 10〜13 倍 | 19.9 倍 | | 6.2 倍 |
+
+- 音声のモデルは HTP を最高のクロックで開く (`llm.AudioOptions`: 性能優先の方針、burst。Anima と同じ)。既定の投票は RPC をポーリングしてクロックはドライバー任せで、計算律速のこれらのグラフではクロックが低いままだった: Whisper のエンコーダー 870 → 375 ms、MOSS の DiT の 1 組 328 → 171 ms。投票は開いているデバイスの最も強いものなので、音声のモデルを開いている間は横のチャットも burst になる
+- TTS の文のモデルからヘッドを外した (lfm3 の `hidden-out` 2、`speech.hiddenOnly`、プログラム `…-h`): 128000 × 2048 の int8 を、音声の出力が読まないロジットのために毎フレーム読んでいた。既定の投票で 1 フレーム 24.5 → 20 ms
+- MOSS の DiT: 注意のスケールをクエリーの正規化の重みに (`sfx.scaledQueries`。12 × 1500 × 1500 のスコアへの掛け算が自己注意 39 ms のうち 31 ms)、FFN の GELU を厳密形に (`sfx.exactGELU`。HTP の `Gelu` は線形層に融合し、tanh 形の 6 演算は 51 ms のうち 22 ms)、正規化の前の `max(x, −x)` を `abs` と同じく省く (`findAbsScaled`)、DiT を int8 に (`qualcomm.convert` の `dit_format`: 1 ブロックで fp16 との差 0.52 %、Neural Engine の lut8 程度)。`TestDiTScaledQueries` が Core ML のブロックと CPU で比べる (0.000136。スケールが打ち消し合っていた最初の試みを 0.238 で見つけた)
+- 採らなかったもの: MOSS の DiT の 16 ビット整数の活性化 (A16W8: 370 ms 対 342 ms。1500 行では線形層は計算律速)、Whisper のデコーダーの重みだけ int8 (1 ステップ 22 ms 対 12 ms: HTP が重みを展開する)、1500 行を 1536 行に (tanh の GELU なら FFN 51 → 40 ms、`Gelu` では差なし)。fp16 の線形層の上限は約 3.2〜3.5 TFLOPS (`TestFFNRows`)。Whisper のデコーダーを整数の経路にするには、実際の声で線形層の範囲を測る必要がある (cross の注意がエンコードした音声を読む) が、準備のときの機械にはその音声がない
+- 9 節とこの節の最初の表のクリップは Windows の既定の声 Microsoft Haruka (日本語) が話していた: Whisper は言語を日本語と判定し、LFM3-Audio は "room twelve" を "11" と聞いた。Microsoft Zira (en-US) なら Whisper は英語と判定し "room 12" と書く
+
+## 13. 画像のモデル (bonsaiai-image の認識、2026-12-06)
+
+`bonsaiai-image` の画像生成以外のモデルは、音声のモデル (12 節) と同じく Core ML パッケージを読み込むときに下ろして HTP で動く: bonsaiai が変換する ONNX のモデル (RTMDet、RTMO、PP-OCR、YuNet、EfficientSAM のエンコーダー) は CPU の実行器が動かすパッケージから、DA3 と MoGe-2 は自分の書き出し (`NAME-vN.qnn`、`depth.ownFormats`) から、SigLIP 2 も同じく (`siglip.ownFormats`: Format coreml の書き出しは Apple の Neural Engine を開く)。どの NPU がモデルの変換したプログラムを動かすかは `chat.ConvertedNPU`: Apple と Intel、Hexagon NPU は models.yaml が HTP で確かめたと書くモデル (`device: {…, qualcomm: npu}`: 今はここのもの全部) かコマンドの `--device npu`。
+
+| モデル | 結果 (Snapdragon X2 Plus、CPU との比較) | 1 枚 | 初回 |
+|---|---|---|---|
+| RTMDet-tiny / s / m | CPU と同じ物とスコア (差 0.02 以内。s は閾値ちょうどの 0.31 の suitcase が 1 つ落ちる) | 21 / 30 / 50 ms (CPU 300 / – / 1000) | 17〜43 秒 |
+| RTMO-s | CPU のキーポイントと 4 px 以内 | 30 ms (378) | 4 秒 |
+| PP-OCRv6 small | CPU と同じ行と文字列、スコアの差 1e-6 以内 | 検出器 1280 × 736 で 48 ms (526)、認識器 2 回で 186 ms (828) | 大きさごとに最初の絵で 30 秒〜1 分 |
+| YuNet | CPU と同じ顔、箱の差 0.1 px 以内 | 640 × 480 で 4.2 ms (8.2) | 3 秒 |
+| EfficientSAM-Ti / S | CPU と同じマスク (Ti 42014 対 42017 画素、S 44059 対 44058) | エンコーダー 0.43 秒 (bonsaiai の実行器で 13.4 秒)。デコーダーは CPU のまま (0.26 秒) | 70 秒 |
+| DA3 SMALL / BASE / MONO-LARGE / METRIC-LARGE | SMALL は CPU インタープリターに対し vit 0.24 %、head 0.11 % (ランダム入力) | 504 × 504 で 0.18 + 0.03 / 0.23 + 0.06 / 0.62 + 0.12 / 0.62 + 0.13 秒 | 50 秒〜5 分 |
+| moge-2 vits / vitb / vitl | vits は vit 0.61 %、dense 0.024 % | 700 × 700 で 0.17 + 0.77 / 0.52 + 0.78 / 1.70 + 0.83 秒 | 3 / 10 / 35 分 |
+| SigLIP 2 base / large | CPU と同じラベルの順、スコアの差 4 % 以内 | 22 / 51 ms (352 / 1439) | 20 秒 / 2 分 |
+
+HTP に要ったもの:
+
+- `max_pool` (`PoolMax2d`: RTMDet と RTMO の SPPF、PP-OCR の入口) と `pixel_shuffle` (モード CRD の `DepthToSpace`: DA3 と MoGe-2 のヘッド、PP-OCR の検出器)
+- 多くの値の `reduce_mean` は軸を 1 つずつ: PP-OCR の squeeze-and-excitation の 240 × 240 画素の平均が、値 4 のところ Inf になった (和が fp16 の 65504 を超える)
+- SiLU でない `x / (1 + exp(z))` (SigLIP 2 の exp で書いた tanh 形の GELU、PP-OCR の二値化 `1 / (1 + exp(-50 x))`、ONNX の Sigmoid): HTP の大きな z の exp は Inf で、1 + Inf での割り算が 0 でなく NaN を出し、SigLIP の埋め込みが全部 NaN になった。x sigmoid(−z) にする (`expSigmoid`)。定数の x はシグモイドの tanh 形 (精度の良い方。Basic Pitch と SwiftF0 のパッケージの CPU との差は前と同じ)。exp の前で z を 8 で頭打ちにしても HTP の exp は Inf のままで (融合)、exp の形は 30 % ずれもした
+- HTP の Sigmoid (ドライバが高精度の形はないと言う) が RTMDet のスコアをずらした: ランダム入力で CPU インタープリターに対し rtmdet-m 44.6 %、s 38.8 %、tiny 9.7 %、tiny は人の絵で人を見つけなかった。`rtmdet` に `PreciseActivations` (12 節の 0.5 + 0.5 tanh(x / 2)): 0.50、0.96、0.44 %、m の 1 回 37 → 60 ms。MoGe-2 の ViT も厳密な GELU で同じ (3.7 → 0.61 %、139 → 193 ms)。書き出しがそれを名乗る (`moge.vitArch`: Hexagon NPU の書き出しの ViT のメタデータにだけ `moge-vit`)。DA3 の ViT は得がなく (どちらも 0.24 %、170 → 307 ms)、RTMO はシグモイドを `sigmoid` で書くので規則は触らない (0.86 %)
+- 道具: `TestProgramParts` は出力を全部比べる。`TestProgramIntermediates` はすべての値を出力にしてプログラムを CPU インタープリター (fp16 に丸め) と比べる (NaN の最初の値)。`TestProgramCuts` は数演算ごとに切ったプログラムの最後の値を、グラフを融合させたまま比べる (RTMDet の誤差は 1 つの演算でなく層とともに増えた: すべての値を出力にすると何も融合せず、ずれなかった)
+- まだのもの: EfficientSAM のデコーダーを HTP で (Intel のプログラムは持つ: `llm.HoldsParts`)、MoGe-2 の dense ヘッド (0.77 秒、1 回 3 GB のスピル)、PP-OCR の大きさごとの最初の絵のコンパイル
+
+### ほかの NPU との速さ (2026-12-06、最初の対応のあと)
+
+ネットワークの 1 回 (ホストの縮小や後処理を除く)。Snapdragon X2 Plus を docs/design/vision-models.md の数字と比べる:
+
+| | 前 | 今 | Apple | Ryzen AI 9 365 |
+|---|---|---|---|---|
+| RTMDet-m | 50 ms | 23.5 ms | M1 18 ms、M3 10 ms | 330 ms |
+| PP-OCR 検出器 (1280 × 736) | 48 ms | 23 ms | M1 13 ms | CPU |
+| PP-OCR 認識器 (8 × 320) | 1 回 69 ms | 38 ms (アプリの 2 回で 64) | M3 4〜5 ms | CPU |
+| EfficientSAM-Ti エンコーダー | 430 ms | 80 ms | M3 150〜190 ms | 340 ms |
+| DA3-BASE (504²) vit + head | 0.23 + 0.06 秒 | 0.06 + 0.04 秒 | M3 0.106 + 0.016 秒 | 0.43 秒 |
+| moge-2-vits vit | 0.17 秒 | 0.15 秒 | 全体で 0.3〜0.5 秒 | 全体で 2.7 秒 |
+
+- PP-OCR の認識器: ONNX の AveragePool (3 × 2、stride (3, 2)。`internal/onnx` は重み 1/6 の depthwise 畳み込みで書く) が `DepthWiseConv2d` で 69 ms のうち 32 ms (`PoolAvg2d` は 75 ms)。窓が重ならないので、NCHW のまま (N C Ho, kh, Wo, kw) の kh と kw の `ReduceMean` に
+- EfficientSAM の ViT: 厳密な GELU の erf (tanh 形の 6 演算) が 3 次元の (1, 4096, 768) で 1 ブロック 33 ms のうち 28 ms: erf と clip も行の形 (11 節) に。スコアのスケールはクエリーに (`findScaledScores`、`softmax(matmul(q, kᵀ) c)`。これだけで 430 → 407 ms)
+- DA3 の 1297 トークン (36 × 36 とクラストークン) は素数で、8 以上の a と b の行の形がなく、要素ごとの演算が全部 3 次元だった。(1, 1, R, C) で同じく速い (テストで ViT 196 → 115 ms、アプリの burst で 60 ms。CPU との差 0.31 → 0.68 %)。(1, R, 1, C) は遅い (539 ms)
+- `PreciseActivations` の SiLU を h (1 + tanh(h))、h = x / 2 の 4 演算に (5 演算から。RTMDet-m 60 → 54 ms)。厳密には同じ h + h tanh(h) は HTP で rtmdet-m が 50 % ずれた (融合)。tiny は正しかった
+- 採らなかったもの: 畳み込みの間の NCHW のテンソルを NHWC のまま流す (要素ごとの演算を NHWC で、NCHW は読むときに作る。RTMDet-m の Transpose 260 → 60): コンパイルは 35 秒が 6 秒に縮んだが実行は遅く、RTMDet-m 55 → 76 ms、認識器 38 → 54 ms。HTP のコンパイラがもともと Transpose を畳んでいる。まだ Apple に負けるもの: CNN (RTMDet、PP-OCR) が 2〜8 倍、EfficientSAM のデコーダーは CPU (0.26 秒。Intel のプログラムのように HTP に)、MoGe-2 の 400² と 800² のヘッド (0.8 秒)
+- `ImageRulesVersion` 3: 前にコンパイルした画像のモデルのコンテキストは作り直す (Anima も 1 度)

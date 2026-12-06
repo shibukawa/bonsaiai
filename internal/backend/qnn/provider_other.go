@@ -22,6 +22,3 @@ func HTPArch() string { return "" }
 
 // ValidateContext fails: there is no HTP.
 func ValidateContext(string) error { return types.ErrUnsupported }
-
-// Prebuild fails: contexts are compiled on a Snapdragon with Windows.
-func Prebuild(context.Context, string, string, string) error { return types.ErrUnsupported }

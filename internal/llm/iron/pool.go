@@ -19,8 +19,7 @@ import (
 )
 
 // A mixture of experts whose layers' tables hold fewer places than experts (Manifest.ExpertsPool,
-// iron_export_lm.py --expert-places: gpt-oss's GPTOSS_EXPERT_PLACES, Qwen3.6's iron_qwen35.POOL,
-// LFM2-MoE's iron_lfm2moe.POOL). The NPU reads only the pinned banks, so an expert runs from a
+// iron_export_lm.py --expert-places: gpt-oss's GPTOSS_EXPERT_PLACES, Qwen3.6's iron_qwen35.POOL). The NPU reads only the pinned banks, so an expert runs from a
 // place: the host copies an expert chosen and not in one from the export's experts.bin (mapped,
 // in the page cache) over the place of the expert of the layer least used lately, never one
 // chosen in the same step or a core expert (models.yaml's experts_core) while another will do.
@@ -58,6 +57,10 @@ type expertPool struct {
 	// route.go), by layer and place, nil for none: closed when done
 	inflight [][]chan struct{}
 	waiting  time.Duration // for them
+	fetched  [][]bool      // by layer and place: brought in by a guess, not yet run
+	guessed  []int
+	// prefetchN experts brought in by a guess, prefetchU of them run before they left their place
+	prefetchN, prefetchU int64
 
 	hits, misses int64
 	copying      time.Duration // the decode steps' copies
@@ -404,6 +407,9 @@ func (p *expertPool) place(l, e, i int) {
 		pl.of[old] = -1
 	}
 	pl.at[i], pl.of[e] = e, i
+	if p.fetched != nil {
+		p.fetched[l][i] = false
+	}
 	if p.man != nil && p.man.SharedPlaces { // the place is every layer's: the others' expert there is gone
 		for l2 := range p.places {
 			if o := &p.places[l2]; l2 != l && o.at != nil && o.at[i] >= 0 {
@@ -418,6 +424,7 @@ func (p *expertPool) place(l, e, i int) {
 // the place of the expert least used lately and not chosen.
 func (m *Model) placeChoices(l int, ids []int32, places []int) ([]int, error) {
 	places = places[:0]
+	m.waitGuess() // a guess in the background changes the places
 	p := m.pool
 	if p == nil {
 		for _, id := range ids {
@@ -438,6 +445,10 @@ func (m *Model) placeChoices(l int, ids []int32, places []int) ([]int, error) {
 		if i >= 0 {
 			p.hits++
 			p.waitPlace(l, i) // a guess's copy: in before the command reads it
+			if p.fetched != nil && p.fetched[l][i] {
+				p.prefetchU++
+				p.fetched[l][i] = false
+			}
 		} else {
 			p.misses++
 			if i = p.victim(l, chosen); i < 0 {
@@ -485,6 +496,9 @@ func (m *Model) route(r *fedRoute) error {
 	}
 	places, err := m.placeChoices(r.layer, p.ids, nil)
 	if err != nil {
+		return err
+	}
+	if err := m.guessFrom(r.layer); err != nil {
 		return err
 	}
 	values := make(map[string]int64, len(places))

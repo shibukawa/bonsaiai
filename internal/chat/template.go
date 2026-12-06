@@ -196,8 +196,6 @@ func TemplateFor(arch string) (Template, error) {
 	switch arch {
 	case "lfm3":
 		return LFM3, nil
-	case "lfm2moe":
-		return LFM2, nil
 	case "gemma4":
 		return Gemma4, nil
 	case "qwen3":
@@ -214,8 +212,6 @@ func TemplateFor(arch string) (Template, error) {
 		return Plamo3, nil
 	case "gptoss":
 		return GptOss, nil
-	case "ouro":
-		return Ouro, nil
 	}
 	return nil, fmt.Errorf("chat: no chat format for %s", arch)
 }

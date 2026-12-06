@@ -3,6 +3,8 @@ package chat
 import (
 	"errors"
 	"fmt"
+	devenv "github.com/shibukawa/bonsaiai/internal/dev"
+	imgaspect "github.com/shibukawa/bonsaiai/internal/imagegen/aspect"
 	"io"
 	"maps"
 	"os"
@@ -14,6 +16,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"testing"
 
 	"github.com/goccy/go-yaml"
 
@@ -88,6 +91,36 @@ func LoadModels(files []string, user bool, log io.Writer) error {
 	return LoadModelsWith(files, nil, user, log)
 }
 
+// AlwaysRecipes makes the definitions read the recipes (model-recipes.yaml) on any machine: the
+// tools that build (bonsaiai-dev) set it.
+var AlwaysRecipes bool
+
+// runsRecipes reports whether the definitions read with the sources read the recipes: a machine
+// that writes back to a source (a builder, store.Builder: it converts what the sources lack), or
+// one whose NPU's exports are not pinned yet (Intel's, Qualcomm's: found by the recipe's keys), or
+// AlwaysRecipes. A reader of AMD's or Apple's NPU converts nothing and takes the exports
+// models.yaml pins, reading what they are from them: model-recipes.yaml is not read at all
+// (docs/design/self-contained-exports.md). BONSAIAI_DEV=recipes reads them all the same.
+func runsRecipes(sources []shared.Source) bool {
+	if AlwaysRecipes || recipesInTests || devenv.On("recipes") {
+		return true
+	}
+	for _, s := range sources {
+		if s.Writeback {
+			return true
+		}
+	}
+	switch HereVendor() {
+	case "amd", "apple":
+		return false
+	}
+	return true
+}
+
+// recipesInTests makes a test binary's definitions read the recipes whatever the machine's NPU,
+// so that the tests are the same on every machine (a test of runsRecipes turns it off).
+var recipesInTests = testing.Testing()
+
 // LoadModelsWith is LoadModels with the definitions of texts read over all the files, in order
 // (an app's models made from flags: ai.Definition).
 func LoadModelsWith(files []string, texts []Definitions, user bool, log io.Writer) error {
@@ -95,7 +128,17 @@ func LoadModelsWith(files []string, texts []Definitions, user bool, log io.Write
 	if err := t.add(Builtin, bonsaiai.ModelsYAML, true); err != nil {
 		return err
 	}
+	var sources []shared.Source
+	hf := true
 	if user {
+		var err error
+		if sources, hf, err = shared.FromEnv(); err != nil {
+			return err
+		}
+	}
+	// a reader's definitions read no recipes, the built-in ones read at the start (init) too
+	t.noRecipes = !runsRecipes(sources)
+	if user && !t.noRecipes {
 		for _, p := range RecipesFiles() {
 			raw, err := os.ReadFile(p)
 			if err != nil {
@@ -141,13 +184,8 @@ func LoadModelsWith(files []string, texts []Definitions, user bool, log io.Write
 	if err != nil {
 		return err
 	}
-	var sources []shared.Source
-	hf := true
 	rules := t.policy
 	if user {
-		if sources, hf, err = shared.FromEnv(); err != nil {
-			return err
-		}
 		env, err := policyFromEnv()
 		if err != nil {
 			return err
@@ -155,6 +193,7 @@ func LoadModelsWith(files []string, texts []Definitions, user bool, log io.Write
 		rules = append(rules, env...)
 	}
 	Catalog, Categories, Aliases, ModelFiles, Policy = catalog, categories, aliases, t.files, rules
+	ChipLimits = t.chips
 	recipe.Set(t.recipeFile)
 	resolved.Store(t)
 	HubPush, HubPushFile = t.hubPush, t.hubFile
@@ -213,6 +252,12 @@ type modelEntry struct {
 	// File is the model's checkpoint file in a repository that holds several models (Anima's
 	// split_files/diffusion_models/anima-turbo-v1.2.safetensors: the file's name).
 	File *string `yaml:"file"`
+	// Files are the files of the model's repository the code reads by name, by what reads them:
+	// the target a conversion is for (coreai, amd: FLUX.2 klein's and FLUX.3 klein's DiT differ),
+	// or a role the code names (checkpoint: magenta's; model: YuNet's, SwiftF0's ONNX file). What
+	// a new release or size changes, not the code; no key of a conversion takes them (file does).
+	// A file over another changes the targets and roles it names.
+	Files *map[string][]string `yaml:"files"`
 	// With are the other repositories the model reads, by role (detector:
 	// hf:PaddlePaddle/PP-OCRv6_small_det_onnx@REV): each an hf:OWNER/NAME, pinned or not. Their
 	// files' sha256 are under ROLE/FILE.
@@ -252,7 +297,12 @@ type modelEntry struct {
 	// there whatever tools made it, and only with that digest; bonsaiai-dev models pin writes them.
 	// A file over another changes the targets and exports it names and keeps the others.
 	Exports *map[string]map[string]string `yaml:"exports"`
-	About   *string                       `yaml:"about"`
+	// Export is the export of those pinned that the model runs, by target (amd-xdna2:
+	// LFM2-8B-A1B.amd-npu2-q8-p16), where the target pins several of a chat model (a variant
+	// names its own): a run takes it by this name and the pin, reading no recipe
+	// (docs/design/self-contained-exports.md). A file over another changes the targets it names.
+	Export *map[string]string `yaml:"export"`
+	About  *string            `yaml:"about"`
 	// Settings are how the model's role prepares and runs it, by name, beyond the fields above
 	// (a speech model's format, a chat model's draft): what a command's flags give, written as a
 	// model of its own (ai.Definition). Each role reads the names it knows.
@@ -282,14 +332,13 @@ type hubOrigin struct {
 	at   int
 }
 
-// npuEntry is a model's export for one NPU vendor (npu): formats (text, dit), sizes (the default on
+// npuEntry is a model's export for one NPU vendor (npu): sizes (the default on
 // every generation: aspect ratio to WIDTHxHEIGHT), generations (overrides of sizes by generation)
 // and edits (by aspect ratio, the references of each edit the export holds programs for).
 type npuEntry struct {
-	Formats *struct {
-		Text string `yaml:"text"`
-		Dit  string `yaml:"dit"`
-	} `yaml:"formats"`
+	// Formats is no more (2026-12-03): the weights' formats are the recipe's, recorded in the
+	// export. Read only to say so, as a user's file of before may still give them.
+	Formats     any                          `yaml:"formats"`
 	Sizes       map[string]string            `yaml:"sizes"`
 	Generations map[string]map[string]string `yaml:"generations"`
 	Edits       map[string][]string          `yaml:"edits"`
@@ -334,6 +383,9 @@ type tableFile struct {
 	Cache      any                       `yaml:"cache"`
 	// Policy are items of the model policy (+nsfw, -license:non-commercial), read before PolicyEnv's.
 	Policy []string `yaml:"policy"`
+	// Chips are what some chips' Neural Engines take less of (Chips): a file over another changes
+	// the chips it names.
+	Chips map[string]recipe.Chip `yaml:"chips"`
 	// Hub is where bonsaiai-dev models hf push puts the conversions (docs/prebuilt.md 4.6).
 	Hub *struct {
 		// Push is the namespace on Hugging Face (an account or an organization): the
@@ -378,8 +430,11 @@ type table struct {
 	recipeLayers []*recipe.File
 	recipeFile   *recipe.File
 	policy       []Rule // the files' policy
-	hubPush      string // hub.push of the last file that gives it
-	hubFile      string // that file
+	chips        map[string]recipe.Chip
+	// noRecipes reads no recipes (runsRecipes false): the definitions as models.yaml gives them
+	noRecipes bool
+	hubPush   string // hub.push of the last file that gives it
+	hubFile   string // that file
 }
 
 func newTable(log io.Writer) *table {
@@ -435,6 +490,15 @@ func (t *table) add(name string, raw []byte, builtin bool) error {
 			}
 			t.warn(name, "%s is not read by this version of bonsaiai yet (docs/model-table.md); skipped", key)
 		}
+	}
+	for chip, c := range f.Chips {
+		if !slices.Contains(Chips, chip) {
+			return fmt.Errorf("chat: %s: chips %q is not one of %s", name, chip, strings.Join(Chips, ", "))
+		}
+		if t.chips == nil {
+			t.chips = map[string]recipe.Chip{}
+		}
+		t.chips[chip] = c
 	}
 	if len(f.Policy) > 0 {
 		if builtin {
@@ -563,6 +627,11 @@ func merge(dst, src *modelEntry) {
 		}
 		defer func() { dst.Hub = &m }()
 	}
+	if src.Export != nil && dst.Export != nil {
+		m := maps.Clone(*dst.Export)
+		maps.Copy(m, *src.Export)
+		defer func() { dst.Export = &m }()
+	}
 	if src.Exports != nil && dst.Exports != nil {
 		m := map[string]map[string]string{}
 		for target, pins := range *dst.Exports {
@@ -575,6 +644,11 @@ func merge(dst, src *modelEntry) {
 			maps.Copy(m[target], pins)
 		}
 		defer func() { dst.Exports = &m }()
+	}
+	if src.Files != nil && dst.Files != nil {
+		m := maps.Clone(*dst.Files)
+		maps.Copy(m, *src.Files)
+		defer func() { dst.Files = &m }()
 	}
 	if src.Recipe != nil && dst.Recipe != nil {
 		r := recipe.MergeModel(*dst.Recipe, *src.Recipe)
@@ -669,8 +743,12 @@ func (t *table) build() ([]Model, []Category, map[string]string, error) {
 	var errs []error
 	var catalog []Model
 	byName := map[string]bool{}
-	recipes, err := t.recipes()
-	if err != nil {
+	var recipes *recipe.File
+	var err error
+	if t.noRecipes {
+		// a run of pinned exports: the recipes are a build's (docs/design/self-contained-exports.md)
+		recipes = &recipe.File{Version: 1, Models: map[string]recipe.Model{}}
+	} else if recipes, err = t.recipes(); err != nil {
 		return nil, nil, nil, err
 	}
 	t.recipeFile = recipes
@@ -759,8 +837,21 @@ func (t *table) resolve(name string, seen []string) (*modelEntry, error) {
 	}
 	out.Hub, out.hubFiles = e.Hub, e.hubFiles // nor are its conversions
 	out.Exports = e.Exports                   // nor the pins of the base's (their folders are the base's)
+	out.Export = e.Export                     // nor the one of them it runs
+	if out.Variants != nil {                  // nor the variants' (their own exports)
+		vs := map[int]*variantEntry{}
+		for gb, v := range *out.Variants {
+			if v != nil && v.Export != nil {
+				c := *v
+				c.Export = nil
+				v = &c
+			}
+			vs[gb] = v
+		}
+		out.Variants = &vs
+	}
 	merge(&out, &modelEntry{Family: e.Family, Tag: e.Tag, Kind: e.Kind, From: e.From, Arch: e.Arch, Machine: e.Machine,
-		Memory: e.Memory, Bytes: e.Bytes, Disk: e.Disk, Features: e.Features, NoThink: e.NoThink, About: e.About, SHA256: e.SHA256, Device: e.Device, ExpertsCore: e.ExpertsCore, ExpertsPrefetch: e.ExpertsPrefetch, File: e.File, With: e.With,
+		Memory: e.Memory, Bytes: e.Bytes, Disk: e.Disk, Features: e.Features, NoThink: e.NoThink, About: e.About, SHA256: e.SHA256, Device: e.Device, ExpertsCore: e.ExpertsCore, ExpertsPrefetch: e.ExpertsPrefetch, File: e.File, Files: e.Files, With: e.With,
 		License: e.License, Content: e.Content, RunEntry: e.RunEntry, Variants: e.Variants, NotOn: e.NotOn,
 		Settings: e.Settings, Programs: e.Programs})
 	return &out, nil
@@ -781,6 +872,9 @@ func toModel(name string, e *modelEntry) (Model, error) {
 	}
 	if e.ExpertsPrefetch != nil {
 		m.ExpertsPrefetch = *e.ExpertsPrefetch
+	}
+	if e.Files != nil {
+		m.RepoFiles = maps.Clone(*e.Files)
 	}
 	if e.License != nil {
 		m.License = *e.License
@@ -832,8 +926,14 @@ func toModel(name string, e *modelEntry) (Model, error) {
 	}
 	if e.Exports != nil {
 		var err error
-		if m.Pins, err = toPins(*e.Exports); err != nil {
+		if m.Pins, m.Slots, err = toPins(*e.Exports); err != nil {
 			return m, fmt.Errorf("model %s: exports: %w", name, err)
+		}
+	}
+	if e.Export != nil {
+		var err error
+		if m.RunExports, err = toRunExports(m.Pins, *e.Export); err != nil {
+			return m, fmt.Errorf("model %s: export: %w", name, err)
 		}
 	}
 	if e.Hub != nil {
@@ -921,13 +1021,16 @@ func toModel(name string, e *modelEntry) (Model, error) {
 			if ne == nil {
 				return m, fmt.Errorf("model %s: npu %s has no sizes", name, vendor)
 			}
-			spec := NPUSpec{ByGen: map[string]map[string][2]int{}}
 			if ne.Formats != nil {
-				spec.Text, spec.Dit = ne.Formats.Text, ne.Formats.Dit
+				return m, fmt.Errorf("model %s: npu %s formats is no more: the weights' formats are the recipe's (recipe: {apple: {convert: {text_format: ..., dit_format: ...}}}), or the settings' text-format and dit-format", name, vendor)
 			}
+			spec := NPUSpec{ByGen: map[string]map[string][2]int{}}
 			parse := func(where string, sizes map[string]string) (map[string][2]int, error) {
 				out := map[string][2]int{}
 				for aspect, wh := range sizes {
+					if !imgaspect.ValidName(aspect) {
+						return nil, fmt.Errorf("model %s: npu %s %s: %q is not an aspect ratio's name (W:H, 1:2, 21:9; a letter after for another size of it, 1:1s)", name, vendor, where, aspect)
+					}
 					var w, h int
 					if _, err := fmt.Sscanf(wh, "%dx%d", &w, &h); err != nil || w <= 0 || h <= 0 || fmt.Sprintf("%dx%d", w, h) != wh {
 						return nil, fmt.Errorf("model %s: npu %s %s %s: %q is not WIDTHxHEIGHT", name, vendor, where, aspect, wh)

@@ -46,7 +46,7 @@ OS や Metal Toolchain を上げたら、まず最後の「確かめ方」で各
   1. `DistinctNeighbours` の呼び出しを除き、`ailower.FormatVersion` を 3 に上げる (書くものが変わるので、取得元の鍵も変わる)
   2. 6 節の「作り直し」をする (書き出し、prebuilt、チャットのモデルのすべて)
   3. 直った Metal Toolchain を、prebuilt を作る機械の最低限として docs に書く (古い `coreai-build` では同じ部品がまた GPU に回る)
-- 確かめ方: `tools/coreai/lutfake` (合成の 1 層) は `Builder.LUT` を通るので、今は再現しない。再現には `DistinctNeighbours` を外した BonsaiAI で書くか、Apple への追記に添えた再現 (lut8 の 256 × 256 の 1 層。リポジトリにはない) を使う。モデルにその並びがあるかは `tools/coreai/lutscan -tile 16` で見る
+- 確かめ方: `Builder.LUT` を通る書き出しでは再現しない (合成の 1 層の `tools/coreai/lutfake` も同じ理由で再現しなくなったので消した)。再現には `DistinctNeighbours` を外した BonsaiAI で書くか、Apple への追記に添えた再現 (lut8 の 256 × 256 の 1 層。リポジトリにはない) を使う。モデルにその並びがあるかは `tools/coreai/inspect/lutscan -tile 16` で見る
 
 ## 3. 端末で仕上がらない `.aimodelc` (FB25624294)
 
@@ -81,7 +81,7 @@ OS や Metal Toolchain を上げたら、まず最後の「確かめ方」で各
   ```
 
   Anima も同じに (書き出しが取得元にあるもの)。全種類が通るようになれば `--arch all` でよい
-- **作り直し** (書き出しが変わったとき。2 節、FormatVersion を上げたとき): 書き出しを作って置き (`bonsaiai-image` か `tools/coreai/kleinonly prepare` を取得元の書き戻しありで)、その書き出しに上の prebuild をする。チャットのモデルは `bonsaiai-chat` を書き戻しありで 1 回ずつ動かす (9 節)。2026-11-19 の作り直しの記録は [docs/design/distribution.md](design/distribution.md)
+- **作り直し** (書き出しが変わったとき。2 節、FormatVersion を上げたとき): 書き出しを作って置き (`bonsaiai-image` か `tools/coreai/archive/kleinonly prepare` を取得元の書き戻しありで)、その書き出しに上の prebuild をする。チャットのモデルは `bonsaiai-chat` を書き戻しありで 1 回ずつ動かす (9 節)。2026-11-19 の作り直しの記録は [docs/design/distribution.md](design/distribution.md)
 - 確かめ方: `xcrun coreai-build compile X.aimodel --platform macOS --architecture h13c --preferred-compute neural-engine --output out/` が落ちず、`out/…/manifest.plist` に `mps.fullyPlacedOnANE` があること。失敗の理由は stderr でなく os_log (プロセス `coreai-build`、ANEHostCompiler) に出る
 
 ## 7. h18g (M6) で ANE に乗らない (FB25625077、FB25624336)
@@ -212,7 +212,7 @@ OS や Metal Toolchain を上げたら、まず最後の「確かめ方」で各
 - 空きが足りないと "Failed to allocate memory for file backing" で GPU に回る。その前に空きが 15 GB ほどを切り、8 節の消去が起きる
 - **今**: Anima の書き出し v6 (b3b022f6) から、Core AI の VAE の silu を exp の形 (`blocks.SiLU`) で書く。VAE の prebuilt はレシピで決め、M1 と M3 以降は prebuilt、M2 は端末 (M2 の prebuilt で帯が出た)
 - **直ったら**: 何もしなくてよい。exp の形のままで絵は同じ
-- 確かめ方: `tools/coreai/fbrepro/load.sh "vae_s6.aimodel#s1024x1024"` を v5 (silu の命令) と v6 (exp の形) の書き出しで比べる。オフラインは `compare.sh -a h14g,h15g` ([apple-feedback/repro.md](apple-feedback/repro.md))
+- 確かめ方: `tools/coreai/archive/fbrepro/load.sh "vae_s6.aimodel#s1024x1024"` を v5 (silu の命令) と v6 (exp の形) の書き出しで比べる。オフラインは `compare.sh -a h14g,h15g` ([apple-feedback/repro.md](apple-feedback/repro.md))
 
 ## 15. 仕上げのサービスが落ちるたびに待ちが伸びる (未報告)
 
@@ -231,7 +231,7 @@ OS や Metal Toolchain を上げたら、まず最後の「確かめ方」で各
   - 行やヘッドをチャネルとして置いたテンソル: チャネルごとに 1 組。8 行なら 8 組 (1024 バイト)、チャネルが 16 以上なら 16 組 (2048 バイト)
 
   まとめたカーネルの大きさは、それを使う最後のタスクに合わせられる。最後が 1 組のタスクだとカーネルは 128 バイトになり、その前の 8 組や 16 組のタスクはカーネルの外を読む
-  - LLIR での見え方: `anehlo.kload` が読む `memref.view` の型が `memref<128>` なのに、その中の `anehlo.coeff_dma_offset_size` が (0, 128)、(128, 128)、…、(896, 128) を指す。`tools/coreai/llirtasks -check X.mlir.bc` がそのタスクを挙げる
+  - LLIR での見え方: `anehlo.kload` が読む `memref.view` の型が `memref<128>` なのに、その中の `anehlo.coeff_dma_offset_size` が (0, 128)、(128, 128)、…、(896, 128) を指す。`tools/coreai/inspect/llirtasks -check X.mlir.bc` がそのタスクを挙げる
   - h13g だけで起きる。直す前の同じ部品を h14g〜h17g 向けに作ると 1 つもない (3 モデルの `model.part2`)
 - **M1 で起きること** (macOS 27.2.1、Metal Toolchain 27.2.47): オフラインでは全部 Neural Engine に載る。端末でコンパイルした同じプログラムは動く
   - 関数が 1 つのプログラム: 仕上がるが、呼ぶと終わらない。カーネルのログ (`AppleH11ANEInterface`) に `SyncRequest timed out after 100000 ms` が出て、呼び出しは 100 秒後に "Request cancelled" で返る

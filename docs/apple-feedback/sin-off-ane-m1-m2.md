@@ -43,4 +43,4 @@ MacBook Air M2 16 GB, macOS 27.2.1 (26B131), coreai-build 3605.6.3 (Metal Toolch
 
 ## Attachments
 
-- `sin.aimodel`, `snake.aimodel`, `square.aimodel` (written by `tools/coreai/fbrepro`)
+- `sin.aimodel`, `snake.aimodel`, `square.aimodel` (written by `tools/coreai/archive/fbrepro`)

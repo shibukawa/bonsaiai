@@ -13,13 +13,13 @@ package sfx
 import (
 	"cmp"
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"math"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -30,7 +30,6 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/llm/iron"
 	"github.com/shibukawa/bonsaiai/internal/llm/qwen3"
 	"github.com/shibukawa/bonsaiai/internal/llm/runner"
-	"github.com/shibukawa/bonsaiai/internal/recipe"
 	"github.com/shibukawa/bonsaiai/internal/tokenizer"
 )
 
@@ -74,10 +73,12 @@ func HostTables() []string {
 // Revision counts the changes to the programs that call for converting them again (in their
 // names); DACRevision the decoder's stages' (2: sin, convolutions along the height, dilations as
 // rows, for Core AI's Neural Engine, docs/design/audio-models.md; 3: snake's sine by its series, and stage 3
-// over 4500 frames, for M1's, docs/design/audio-models.md).
+// over 4500 frames, for M1's, docs/design/audio-models.md); DitRevision the Core AI export of the
+// DiT's (2: a function each of Lengths in the blocks' programs).
 const (
 	Revision    = 1
 	DACRevision = 3
+	DitRevision = 2
 )
 
 // The defaults of the model card: 100 steps, guidance 4, shift 5.
@@ -85,11 +86,41 @@ const (
 	DefaultSteps = 100
 	DefaultCFG   = 4.0
 	DefaultShift = 5.0
-	// MaxSeconds is the longest sound (max_inference_seconds).
-	MaxSeconds = 30
-	// DitGroup is the DiT's blocks a program holds.
-	DitGroup = 5
+	// MaxSeconds is the longest sound of any program: the longest of Lengths. Programs over
+	// Frames alone (max_inference_seconds) make up to 30 seconds (Generator.MaxSeconds).
+	MaxSeconds = 60
+	// DefaultDitGroup is the DiT's blocks a program holds for a model of no recipe
+	// (model-recipes.yaml apple.convert or intel.convert dit_group); an export for AMD's NPU
+	// says its own (model.json group: AMDPaths).
+	DefaultDitGroup = 5
 )
+
+// ExportFormats are the text encoder's and the DiT's weight formats of s's programs: the
+// definitions' settings (TextFormat, DitFormat), else the recipe's (apple.convert or
+// intel.convert text_format, dit_format), else Formats' by the machine's memory for a model of
+// no recipe; Intel's as llm.IntelFormat takes them. Prepare converts with them, and a plan of
+// the parts names its exports by them.
+func ExportFormats(s Setup) (text, dit string) {
+	text, dit = Formats(cmp.Or(s.Machine, chat.MachineMemory()))
+	text = cmp.Or(s.TextFormat, chat.RecipeValue(s.Model, s.Repo, s.Backend, "text_format"), text)
+	dit = cmp.Or(s.DitFormat, chat.RecipeValue(s.Model, s.Repo, s.Backend, "dit_format"), dit)
+	// a graph NPU (Intel's, the Hexagon NPU) runs no lookup tables (llm.GraphFormat)
+	text, dit = llm.GraphFormat(s.Backend, text), llm.GraphFormat(s.Backend, dit)
+	return text, dit
+}
+
+// ditGroup is the DiT's blocks a program of s's holds: the recipe's dit_group, else
+// DefaultDitGroup.
+func ditGroup(s Setup) (int, error) {
+	n := chat.RecipeInt(s.Model, s.Repo, s.Backend, "dit_group", 0)
+	if n <= 0 {
+		return DefaultDitGroup, nil
+	}
+	if DitLayers%n != 0 {
+		return 0, fmt.Errorf("sfx: the recipe's dit_group %d does not divide the DiT's %d blocks", n, DitLayers)
+	}
+	return n, nil
+}
 
 // Formats are the text encoder's and the DiT's weight formats for a machine of memory GB: the
 // DiT in lut8 (2.7 % off the reference's velocity against fp16's 2.1 %, 1.3 s a call against
@@ -130,7 +161,11 @@ type Paths struct {
 	Dir     string   // the repository's files (chat.RepoDir)
 	Text    []string // the text encoder's parts
 	Context string
-	Blocks  []string // the DiT's groups, DitGroup blocks each
+	Blocks  []string // the DiT's groups, Group blocks each
+	Group   int      // the DiT's blocks a program holds
+	// Frames are the lengths the groups' programs run over, a function each (Lengths: a Core AI
+	// export of DitRevision 2, PATH#LengthFunction); nil for programs over Frames alone
+	Frames  []int
 	Stages  []string // the decoder's stages
 	TextCfg *qwen3.Config
 	Tables  string // TablesFile
@@ -144,6 +179,9 @@ type Paths struct {
 	// AMD says the programs are graphs for AMD's NPU (iron.GraphProgram), the decoder's stages
 	// too (tools/amd/iron_moss_dac.py: amdDAC), or Core ML packages the CPU interpreter runs.
 	AMD bool
+	// TextKV is the graph of the text's keys and values of every block (dit-textkv) when the
+	// groups run both branches of the guidance at once (dit-pair-N: DiT.TextKV); "" otherwise.
+	TextKV string
 }
 
 func (p Paths) at(f string) string { return filepath.Join(p.Dir, filepath.FromSlash(f)) }
@@ -151,17 +189,29 @@ func (p Paths) at(f string) string { return filepath.Join(p.Dir, filepath.FromSl
 // Prepare downloads the files unless they are there and converts the programs unless they are.
 func Prepare(ctx context.Context, s Setup) (Paths, error) {
 	log := cmp.Or[io.Writer](s.Log, io.Discard)
-	// the formats: the definitions' settings, else the recipe's (apple.convert or intel.convert
-	// text_format, dit_format), else Formats' by the machine's memory for a model of no recipe
-	// (AMD's export takes these too)
-	text, dit := Formats(cmp.Or(s.Machine, chat.MachineMemory()))
-	text = cmp.Or(s.TextFormat, chat.RecipeValue(s.Model, s.Repo, s.Backend, "text_format"), text)
-	dit = cmp.Or(s.DitFormat, chat.RecipeValue(s.Model, s.Repo, s.Backend, "dit_format"), dit)
-	intel := s.Backend == llm.BackendIntel
-	if intel {
-		text, dit = llm.IntelFormat(text), llm.IntelFormat(dit)
+	coreai := s.Backend == llm.BackendCoreAI
+	// what a build takes of the recipe: read for the programs of Core ML and Intel, and on Core
+	// AI only when a part is converted (its exports, pinned, say what they were made with)
+	var text, dit string
+	var rewrites map[string]string
+	group := 0
+	fromRecipe := func() error {
+		var err error
+		if text, dit, rewrites, err = buildValues(s); err != nil {
+			return err
+		}
+		if !coreai {
+			rewrites = nil
+		}
+		group, err = ditGroup(s)
+		return err
 	}
-	p := Paths{Dir: chat.RepoDir(s.Repo)}
+	if !coreai {
+		if err := fromRecipe(); err != nil {
+			return Paths{}, err
+		}
+	}
+	p := Paths{Dir: chat.RepoDir(s.Repo), Group: group}
 	fetch := func(names ...string) error {
 		var want []chat.File
 		for _, f := range names {
@@ -191,34 +241,47 @@ func Prepare(ctx context.Context, s Setup) (Paths, error) {
 		return p, err
 	}
 	p.TextCfg = cfg
-	coreai := s.Backend == llm.BackendCoreAI
-	var rewrites map[string]string
+	// Core AI: the exports by part, those models.yaml pins (here or in a source), else as a
+	// build names them (Exports), and what they were made with (built)
+	var exports map[string]string
 	if coreai {
 		var err error
-		if rewrites, err = recipe.RewritesFor(s.Model, cmp.Or(s.Arch, chat.NPUArch()), s.Arch == ""); err != nil {
+		exports, err = Exports(ctx, s, func(name string) bool {
+			export, done := llm.CoreAIExport(s.Dir, name)
+			return llm.FetchExport(ctx, export, done)
+		})
+		if err != nil {
+			return p, err
+		}
+		if text, p.Group, p.Frames, err = built(s.Dir, exports, func() (int, error) { return ditGroup(s) }); err != nil {
 			return p, err
 		}
 	}
-	dir, ext := s.Dir, llm.ProgramExt(s.Backend)
-	if intel {
-		dir = filepath.Join(s.Dir, s.Backend)
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return p, err
-		}
+	slots := Slots(s)
+	// a graph NPU's programs in a folder of their own (Dir/intel, Dir/qnn)
+	ext := llm.ProgramExt(s.Backend)
+	dir, err := llm.ProgramDir(s.Dir, s.Backend)
+	if err != nil {
+		return p, err
 	}
 	// Core AI: three exports (llm.CoreAIExport), what is converted again apart: the text
 	// encoder's parts (bonsaiai-text-rREV-FORMAT.coreai), the DiT's (bonsaiai-dit-…) and the
 	// decoder's stages (bonsaiai-dac-rDACREV-fp16.coreai), each program KIND.aimodel in its export.
 	// Core ML and Intel: a program each, bonsaiai-KIND-rREV-FORMAT.EXT with its .done
-	exportOf := func(kind string) (string, string) {
-		part, rev, format := "text", Revision, text
+	partOf := func(kind string) string {
 		switch {
 		case strings.HasPrefix(kind, "dac-"):
-			part, rev, format = "dac", DACRevision, "fp16"+recipe.Suffix(rewrites, DACOps...)
+			return PartDAC
 		case strings.HasPrefix(kind, "dit-"):
-			part, format = "dit", dit
+			return PartDit
 		}
-		return llm.CoreAIExport(s.Dir, fmt.Sprintf("bonsaiai-%s-r%d-%s", part, rev, format))
+		return PartText
+	}
+	exportPart := map[string]string{} // a Core AI export's part
+	exportOf := func(kind string) (string, string) {
+		export, done := llm.CoreAIExport(s.Dir, exports[partOf(kind)])
+		exportPart[export] = partOf(kind)
+		return export, done
 	}
 	name := func(kind, format string) string {
 		if coreai {
@@ -235,10 +298,10 @@ func Prepare(ctx context.Context, s Setup) (Paths, error) {
 		p.Text = append(p.Text, name(fmt.Sprintf("text-%d", i), text))
 	}
 	p.Context = name("dit-context", "fp16")
-	for first := 0; first < DitLayers; first += DitGroup {
+	for first := 0; first < DitLayers; first += p.Group {
 		p.Blocks = append(p.Blocks, name(fmt.Sprintf("dit-blocks-%d", first), dit))
 	}
-	for _, st := range DACStages() {
+	for _, st := range DACStagesFor(s.Backend) {
 		p.Stages = append(p.Stages, name(fmt.Sprintf("dac-%d", st.Index), "fp16"))
 	}
 
@@ -248,6 +311,10 @@ func Prepare(ctx context.Context, s Setup) (Paths, error) {
 		w            func() (*Weights, error)
 		opts         llm.Options
 		kind         string
+		// lengths: a Core AI program of the DiT's blocks with a function each (Lengths), the
+		// part of each made by blocks
+		lengths []int
+		blocks  func(frames int) llm.Model
 	}
 	var tw, dw, vw *Weights
 	defer func() {
@@ -297,15 +364,20 @@ func Prepare(ctx context.Context, s Setup) (Paths, error) {
 	for i, n := range TextSplit(text) {
 		o := TextOptions(text)
 		o.Seq, o.Start, o.Layers, o.NoHead = PromptRows, start, n, true
-		jobs = append(jobs, job{p.Text[i], text, cfg, textW, o, fmt.Sprintf("text-%d", i)})
+		jobs = append(jobs, job{path: p.Text[i], format: text, part: cfg, w: textW, opts: o, kind: fmt.Sprintf("text-%d", i)})
 		start += n
 	}
-	jobs = append(jobs, job{p.Context, "fp16", Context(), ditW, llm.Options{}, "dit-context"})
-	for i, first := 0, 0; first < DitLayers; i, first = i+1, first+DitGroup {
-		jobs = append(jobs, job{p.Blocks[i], dit, Blocks(first, DitGroup), ditW, llm.Options{}, fmt.Sprintf("dit-blocks-%d", first)})
+	jobs = append(jobs, job{path: p.Context, format: "fp16", part: Context(), w: ditW, kind: "dit-context"})
+	for i, first := 0, 0; first < DitLayers; i, first = i+1, first+p.Group {
+		j := job{path: p.Blocks[i], format: dit, part: Blocks(first, p.Group, Frames), w: ditW, kind: fmt.Sprintf("dit-blocks-%d", first)}
+		if coreai {
+			first, group := first, p.Group
+			j.lengths, j.blocks = Lengths, func(frames int) llm.Model { return Blocks(first, group, frames) }
+		}
+		jobs = append(jobs, j)
 	}
-	for i, st := range DACStages() {
-		jobs = append(jobs, job{p.Stages[i], "fp16", st.Part(), vaeW, llm.Options{Rewrites: rewrites}, fmt.Sprintf("dac-%d", st.Index)})
+	for i, st := range DACStagesFor(s.Backend) {
+		jobs = append(jobs, job{path: p.Stages[i], format: "fp16", part: st.Part(), w: vaeW, opts: llm.Options{Rewrites: rewrites}, kind: fmt.Sprintf("dac-%d", st.Index)})
 	}
 	// what is missing: Core AI's exports not whole, the other programs without their .done
 	pending := map[string]string{} // the Core AI exports to write, and their marks
@@ -330,6 +402,23 @@ func Prepare(ctx context.Context, s Setup) (Paths, error) {
 	if len(todo) == 0 {
 		return p, tables()
 	}
+	if coreai {
+		// a build: the recipe's formats and rewrites for what is converted (the text encoder's
+		// format and the group stay those the parts here were made with)
+		t, g := text, p.Group
+		if err := fromRecipe(); err != nil {
+			return p, err
+		}
+		text, group = t, g
+		for i := range todo {
+			switch {
+			case strings.HasPrefix(todo[i].kind, "dit-blocks-"):
+				todo[i].format = dit
+			case strings.HasPrefix(todo[i].kind, "dac-"):
+				todo[i].opts.Rewrites = rewrites
+			}
+		}
+	}
 	for export := range pending {
 		if err := llm.StartExport(ctx, export); err != nil {
 			return p, err
@@ -348,6 +437,16 @@ func Prepare(ctx context.Context, s Setup) (Paths, error) {
 		q.Add(filepath.Base(j.path), func() (string, error) {
 			opts := j.opts
 			opts.Backend, opts.Format = cmp.Or(s.Backend, llm.BackendCoreML), j.format
+			if len(j.lengths) > 0 {
+				var fns []llm.AIFunction
+				for _, n := range j.lengths {
+					fns = append(fns, llm.AIFunction{Name: LengthFunction(n), Model: j.blocks(n), Options: opts})
+				}
+				if _, err := llm.WriteAIFunctions(j.path, w, fns); err != nil {
+					return "", err
+				}
+				return fmt.Sprintf("%s, %d lengths", j.format, len(fns)), nil
+			}
 			if _, err := llm.WritePart(j.path, j.part, w, opts, nil); err != nil {
 				return "", err
 			}
@@ -363,6 +462,13 @@ func Prepare(ctx context.Context, s Setup) (Paths, error) {
 		return p, err
 	}
 	for export, done := range pending {
+		part := exportPart[export]
+		if part == PartDit {
+			p.Frames = Lengths // the DiT's export written now: its programs have the functions
+		}
+		if err := recordBuild(export, part, slots[part], text, dit, p.Group, p.Frames, rewrites); err != nil {
+			return p, err
+		}
 		if err := llm.FinishExport(export, done, filepath.Join(s.Dir, llm.BackendCoreAI)); err != nil {
 			return p, err
 		}
@@ -382,6 +488,10 @@ type Generator struct {
 	dac   []Program
 	amd   *amdDAC // the decoder's stages on AMD's NPU
 	progs []runner.Program
+	// ditProgs are the DiT's groups' programs loaded, over ditFrames latents: those of another
+	// length are let go before it is loaded (Load)
+	ditProgs  []runner.Program
+	ditFrames int
 }
 
 // Open reads the tokenizer and host weights (p.Tables, p.Host, else the checkpoints); Load loads
@@ -416,45 +526,119 @@ func Open(p Paths, dev *bonsaiai.Device) (*Generator, error) {
 	return g, nil
 }
 
-// Load loads the DiT's and the decoder's programs on the device (nil: the CPU interpreter).
-// loaded is called after each.
-func (g *Generator) Load(ctx context.Context, loaded func(name string, p runner.Program, took time.Duration)) error {
-	open := func(path string) (runner.Program, error) {
+// FramesFor is the latents a sound of seconds is denoised over: the shortest of the DiT's
+// lengths that holds it (LengthFor), Frames for programs over Frames alone (an export of
+// DitRevision 1, AMD's graphs, Core ML's and Intel's programs).
+func (g *Generator) FramesFor(seconds float64) int {
+	if g.p.AMD {
+		return Frames
+	}
+	return LengthFor(g.p.Frames, seconds)
+}
+
+// Lengths are the latents the DiT's programs run over (Paths.Frames, else Frames alone).
+func (g *Generator) Lengths() []int {
+	if len(g.p.Frames) == 0 || g.p.AMD {
+		return []int{Frames}
+	}
+	return slices.Clone(g.p.Frames)
+}
+
+// MaxSeconds is the longest sound the programs make: their longest length's.
+func (g *Generator) MaxSeconds() int { return slices.Max(g.Lengths()) / LatentRate }
+
+// Loaded says that the programs a generation over frames latents runs are loaded (Load).
+func (g *Generator) Loaded(frames int) bool { return g.dit.Ctx != nil && g.ditFrames == frames }
+
+// Load loads the DiT's groups over frames latents (FramesFor) on the device (nil: the CPU
+// interpreter), letting those of another length go first, and the first time the context's
+// program and the decoder's stages. loaded is called after each program.
+func (g *Generator) Load(ctx context.Context, frames int, loaded func(name string, p runner.Program, took time.Duration)) error {
+	if lengths := g.Lengths(); !slices.Contains(lengths, frames) {
+		return fmt.Errorf("sfx: the DiT's programs run over %v frames, not %d", lengths, frames)
+	}
+	open := func(path string, to *[]runner.Program) (runner.Program, error) {
 		t0 := time.Now()
 		pr, err := g.open(ctx, path)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", filepath.Base(path), err)
 		}
-		g.progs = append(g.progs, pr)
+		*to = append(*to, pr)
 		if loaded != nil {
 			loaded(filepath.Base(path), pr, time.Since(t0))
 		}
 		return pr, nil
 	}
-	var err error
-	if g.dit.Ctx, err = open(g.p.Context); err != nil {
-		return err
+	if g.dit.Ctx == nil {
+		if err := g.loadBase(ctx, open); err != nil {
+			return err
+		}
+	}
+	if g.ditFrames == frames {
+		return nil
+	}
+	g.closeDiT()
+	// the blocks a program holds: Paths.Group, else of the programs' count (their groups are
+	// alike: a load's Paths, of the files a prepare gave, has no group)
+	group := g.p.Group
+	if group <= 0 && len(g.p.Blocks) > 0 {
+		group = DitLayers / len(g.p.Blocks)
+	}
+	if group <= 0 || group*len(g.p.Blocks) != DitLayers {
+		return fmt.Errorf("sfx: %d programs of the DiT's %d blocks, of %d each", len(g.p.Blocks), DitLayers, group)
 	}
 	for _, b := range g.p.Blocks {
-		pr, err := open(b)
+		if len(g.p.Frames) > 0 {
+			b += "#" + LengthFunction(frames) // the function of the length (llm.SplitFunction)
+		}
+		pr, err := open(b, &g.ditProgs)
 		if err != nil {
+			g.closeDiT()
 			return err
 		}
 		g.dit.Groups = append(g.dit.Groups, pr)
-		g.dit.Sizes = append(g.dit.Sizes, DitGroup)
+		g.dit.Sizes = append(g.dit.Sizes, group)
 	}
-	if g.p.AMD && len(g.p.Stages) > 0 && iron.IsGraph(g.p.Stages[0]) {
-		g.amd, err = openAMDDAC(ctx, g.dev, g.p.Stages)
+	g.ditFrames = frames
+	return nil
+}
+
+// loadBase loads the programs of every length: the context's, AMD's text keys and values, and
+// the decoder's stages.
+func (g *Generator) loadBase(ctx context.Context, open func(string, *[]runner.Program) (runner.Program, error)) error {
+	c, err := open(g.p.Context, &g.progs)
+	if err != nil {
 		return err
 	}
-	for _, s := range g.p.Stages {
-		pr, err := open(s)
-		if err != nil {
+	if g.p.TextKV != "" {
+		if g.dit.TextKV, err = open(g.p.TextKV, &g.progs); err != nil {
 			return err
 		}
-		g.dac = append(g.dac, pr)
 	}
+	if g.p.AMD && len(g.p.Stages) > 0 && iron.IsGraph(g.p.Stages[0]) {
+		if g.amd, err = openAMDDAC(ctx, g.dev, g.p.Stages); err != nil {
+			return err
+		}
+	} else {
+		for _, s := range g.p.Stages {
+			pr, err := open(s, &g.progs)
+			if err != nil {
+				return err
+			}
+			g.dac = append(g.dac, pr)
+		}
+	}
+	g.dit.Ctx = c // last: Loaded says the base is whole
 	return nil
+}
+
+// closeDiT lets the DiT's groups go.
+func (g *Generator) closeDiT() {
+	for _, p := range g.ditProgs {
+		p.Close()
+	}
+	g.ditProgs, g.ditFrames = nil, 0
+	g.dit.Groups, g.dit.Sizes = nil, nil
 }
 
 // open loads a program: on AMD's NPU a graph (iron.GraphProgram), or a Core ML package on the
@@ -471,6 +655,7 @@ func (g *Generator) open(ctx context.Context, path string) (runner.Program, erro
 
 // Close lets the programs and the weights go.
 func (g *Generator) Close() error {
+	g.closeDiT()
 	for _, p := range g.progs {
 		p.Close()
 	}
@@ -514,9 +699,14 @@ func (g *Generator) Encode(ctx context.Context, prompt string, seconds float64, 
 }
 
 // Noise is the initial latents (Frames x 128, rows) of a seed: standard normal.
-func Noise(seed uint64) []float32 {
+func Noise(seed uint64) []float32 { return NoiseFrames(seed, Frames) }
+
+// NoiseFrames is the initial latents (frames x 128, rows) of a seed: the seed's stream of
+// Noise and on, so that its first Frames rows are Noise's (a sound of up to 30 seconds is the
+// same over a longer window's programs too).
+func NoiseFrames(seed uint64, frames int) []float32 {
 	r := rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15))
-	x := make([]float32, Frames*LatentDim)
+	x := make([]float32, frames*LatentDim)
 	for i := range x {
 		x[i] = float32(r.NormFloat64())
 	}
@@ -528,17 +718,24 @@ type Options struct {
 	Steps        int
 	CFG, Shift   float64
 	Seed         uint64
-	Noise        []float32 // in place of the seed's (Frames x 128, rows)
+	Noise        []float32 // in place of the seed's (NoiseFrames: at least the frames of FramesFor x 128, rows)
 	Step         func(i, steps int, took time.Duration)
 	DecodeLoaded func()
 }
 
 // Generate is the samples (48 kHz mono) of seconds of sound for the text encoder's output.
 func (g *Generator) Generate(ctx context.Context, text []float32, seconds float64, o Options) ([]float32, error) {
-	if seconds <= 0 || seconds > MaxSeconds {
-		return nil, fmt.Errorf("sfx: %.1f s: from 0 to %d seconds", seconds, MaxSeconds)
+	if most := g.MaxSeconds(); seconds <= 0 || seconds > float64(most) {
+		return nil, fmt.Errorf("sfx: %.1f s: from 0 to %d seconds", seconds, most)
 	}
-	o.Steps = cmp.Or(o.Steps, DefaultSteps)
+	// over the shortest window that holds the sound (FramesFor), its programs loaded
+	n := g.FramesFor(seconds)
+	if !g.Loaded(n) {
+		if err := g.Load(ctx, n, nil); err != nil {
+			return nil, err
+		}
+	}
+	o.Steps = cmp.Or(o.Steps, StepsFor(n))
 	if o.CFG == 0 {
 		o.CFG = DefaultCFG
 	}
@@ -557,11 +754,12 @@ func (g *Generator) Generate(ctx context.Context, text []float32, seconds float6
 	uncond = append([]float32(nil), uncond...)
 	x := o.Noise
 	if x == nil {
-		x = Noise(o.Seed)
+		x = NoiseFrames(o.Seed, n)
 	}
-	if len(x) != Frames*LatentDim {
-		return nil, errors.New("sfx: the noise is not 1500 x 128")
+	if len(x) < n*LatentDim {
+		return nil, fmt.Errorf("sfx: noise of %d values, not %d x %d", len(x), n, LatentDim)
 	}
+	x = x[:n*LatentDim]
 	x, err = g.dit.Denoise(ctx, x, cond, uncond, Sigmas(o.Steps, o.Shift), o.CFG, func(i int, took time.Duration) {
 		if o.Step != nil {
 			o.Step(i, o.Steps, took)
@@ -572,10 +770,10 @@ func (g *Generator) Generate(ctx context.Context, text []float32, seconds float6
 	}
 	samples := int(math.Round(seconds*10)) * SampleRate / 10
 	if g.amd != nil {
-		return g.amd.Decode(ctx, x, Frames, Frames, samples)
+		return g.amd.Decode(ctx, x, n, n, samples)
 	}
-	z := channels(x, Frames, LatentDim)
-	return DecodeLatents(ctx, g.dac, z, Frames, Frames, samples)
+	z := channels(x, n, LatentDim)
+	return DecodeLatents(ctx, g.dac, z, n, n, samples)
 }
 
 // channels is x (n rows of c) channel major (c x n).

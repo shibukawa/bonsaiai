@@ -754,12 +754,75 @@ the MXFP4 table), through `ironlm`.
     98.9 % of the tokens of the Japanese and of the Go answer; `draft-vocab.json`). The check 260 →
     214 ms (1.43 decode steps of 150), the MTP layer 16.5 → 10.9 ms. Chat: prose 6.4 → **6.8**
     tokens/s (57 % of 127), Go code 6.4 → **8.1** (89 % of 106).
+- **The experts in 2 and 3 bits on 16 and 24 GB** (2026-12-06, `tools/amd/iron_lowbit.py`,
+  `kernels/kq.h`, `kq_mv.cc`, `--experts-format`):
+  - The Mac's K quants (`internal/lowbit`: each row's 256 values a super block with a scale d, each
+    16 a 4-bit k, odd levels) laid out as q4nx's blocks (32 out-features by 256 in-features, d in
+    bf16 by out-feature, the codes [k][16 m]; 3 bits' high bit a 128-bit mask a unit): q2k 2368 and
+    q3k 3392 bytes a block (2.31 and 3.31 bits a weight, q4nx 5). Relative RMS error on layer 20's
+    experts: q4nx 0.071, q3k 0.158, q2k 0.315 (the Mac's numbers).
+  - The NPU decodes more to multiply: a 12800 × 2048 GEMV q4 0.64 ms, q2k 0.90, q3k 1.06 (from 1.06
+    and 2.22: the high bit by `aie::select` on a mask, the scales once a block). MoEExperts (decode)
+    q4 0.56, q2k 0.67, q3k 0.77 ms; the prompt's gate-up tiles and down (256 × 256) 23.1, 30.0,
+    30.2 ms.
+  - A layer's tables take one format (the gate-up's and the down's blocks share MoEExperts' stream
+    and its objects' size), so the Mac's 16 GB plan (down in q3k) is a plan by layer here.
+  - Full model, a prompt of 256 tokens then 768 fed (`ironlm -forced` now prints the perplexity),
+    a Japanese design document / Go code: q4 7.257 / 3.938 (156 ms a step), q3k 7.530 / 3.982
+    (164.5 ms; a 895-token prompt 12.25 s against 11.5), 0-23:q2k,24-39:q3k 8.414 / 4.322
+    (162 ms), the same rounded with the columns' importance (`--experts-stats`,
+    `tools/ref/ref_qwen4_stats.py`: 4096 tokens of the repository's documents and code) 8.141 / 4.301.
+  - 48 places with the 2 bits (16 GB's recipe): the same perplexity as every expert held, 19.4 % of
+    the decode steps' choices copied in (7.9 ms a step, from the page cache on this machine), 175 ms
+    a step. Under a 12 GB memory cap (`systemd-run --user --scope -p MemoryMax=12G`) with
+    experts.bin out of the page cache first (`posix_fadvise` DONTNEED): 18.2 % copied in, 16.2 ms
+    a step, 181 ms a step (5.5 tokens/s). The recipes: 16 GB the 2 bits in 48 places, 24 GB q3k in
+    192, 48 GB q4 (with the check of drafts and MTP).
+- **16 GB in 3 bits, the places' guesses** (2026-12-06):
+  - q3k in 40 places (about the memory of 2 bits in 48, the places' tables 1.9 GiB): rounded with the
+    statistics 7.570 / 4.051 (the 2 bits 8.141 / 4.301), 179 ms a step (the 2 bits 175), under a 12 GB
+    cap with experts.bin out of the page cache 191 ms (181). With the check of drafts and MTP: Go code
+    5.8 → 6.9 tokens/s, prose 5.7 → 5.8; the check PASS (decode 165 ms, a check of 2 rows 251 ms). The
+    16 GB recipe stays 2 bits in 48 places (the speed on a 16 GB machine first), now with the check of
+    drafts and MTP, as 24 GB's q3k in 192 places (neither measured with them).
+  - The next layer's experts guessed (`internal/llm/iron/guess.go`, the export's `router-guess.bin`,
+    the manifest's `experts_pool.guess`): after layer l's choices have their places, layer l+1's router
+    runs on the CPU on layer l's normed input (in a goroutine, while the NPU runs layer l's experts)
+    and its top 8 (`BONSAIAI_DEV=iron.guess=N`) are copied into the places. Of layer l+1's choices the
+    top 16 hold 75 %, the top 8 58 % (256 tokens). Copied in 22.4 → 14.9 % of the choices (8), 11.3 %
+    (16), a step's copies 5.9 → 4.0 ms; from the page cache 175-184 → 172 ms a step, under the 12 GB cap
+    197 → 191 ms (24 guesses 208 ms: the misses' reads and the guesses' share the disk). The guess on
+    the critical path (the router reads 2 MiB a layer) made a step 178 ms, hence the goroutine.
+  - The 2- and 3-bit rounding 128 rows at a time over threads (`iron_qwen35.quantize_experts`, the
+    same bytes): 6 experts 1.2 → 0.31 s; the real q3k export's experts about 2 hours → 30 minutes.
+- Not yet: a 16 GB machine itself, the 24 GB variant measured, 24 GB as q4 in 128 places (the same
+  memory, perplexity 7.26).
 - Not yet: the export of 128 places and its speed, the check's attention layers' row copies,
-  the experts of a check's rows in one operator (MoEExperts twice now), fusing a prompt chunk's operators, fusing the n-gram convolution (IRON's CausalConv1d of 10 taps;
+  fusing a prompt chunk's operators, fusing the n-gram convolution (IRON's CausalConv1d of 10 taps;
   layer 1 alone, 2 % at most).
 
 ## Not adopted
 
+- Qwen4 on AMD, the decode step's injection and norm with the next down GEMV in one operator
+  (HcInjectGEMV: each of the GEMV's columns made the four streams' injection and norm into its own x,
+  column 0 sending out h, column 1 hn): alone HcInjectNorm and QGEMV 0.324 → 0.214 ms, 81 of them a
+  step, the perplexity the same (7.2568 / 3.9376), but the decode step the same (150-156 ms) and chat
+  with MTP the same (prose 6.4-6.7, code 7.7-8.0 tokens/s): in the step's command the operator alone's
+  saving does not show.
+- Qwen4 on AMD, the 2- and 3-bit kernels without the codes' conversion to bf16 (1 + q / 8's bits made
+  straight, 0x3F80 | q << 4, the levels' offset 2 q - top through each sub block's sum of x into the
+  scale): a 12800 × 2048 GEMV alone q2k 0.813 → 0.677 ms, q3k 0.995 → 0.932 ms, but the experts'
+  operators the model runs the same (MoEExperts q2k 0.523 → 0.540 ms, the prompt's tiles and down
+  22.7 → 23.0 ms): the weights' stream bounds them, not the unpacking. The int8 matrix unit would
+  also quantize the activations, for the same nothing.
+- Qwen4 on AMD, a check's two rows' experts as their union in one operator: the 16 choices are 12.0
+  experts on average (`BONSAIAI_DEV=iron.union`), but IRON's DMA lengths are fixed at the export, so
+  the stream cannot follow the union's size; 16 fixed slots stream 17 experts' tables against
+  MoEExperts twice (18), about 2 % of a 214 ms check.
+- Qwen4 on AMD, the 2- and 3-bit experts: a weighted least squares' scale after each sub block's codes
+  (llama.cpp's refinement): the error the same (0.3046 → 0.3043 weighted, q2k); the format's grid
+  holds it. The gate-up in q2k and the down in q3k in one layer: the blocks share a stream, and
+  q2k's padded to q3k's size would take q3k's memory.
 - Qwen4 on AMD: the mixers' projections in q4 (`--attn q4`, the gated residuals' kept q8): the decode
   step's GDN layer 2.95 → 2.90 ms (the 2048 → 12800 GEMV alone: q8 0.64 ms, q4 0.58 ms on one core a
   column, 0.48 ms on two: the cores' dequantization bounds it, not the bytes), while the 256-token
@@ -775,10 +838,14 @@ the MXFP4 table), through `ironlm`.
 - Qwen4 on AMD: checking drafts through a prompt chunk: its MoE layers stream every expert's weights
   whatever the rows (the 16-token prompt's fixed 1.9 s). The check of drafts routes each row on the
   host instead (above); routing on the device would take 16 words a row of command B's 32.
-- Qwen4 on AMD: leaving out MTP drafts the layer gives a low probability (`BONSAIAI_DEV=iron.mtp.min`):
-  none 6.3 / 7.4 tokens/s (prose / code), 0.5 5.8 / 7.0, 0.75 5.6 / 6.8. At the chat's temperature the
-  probability told the drafts kept little better (64 % → 65 %), and a step left out runs the decode
-  step, whose runs the check's put out of the device heap.
+- Qwen4 on AMD: leaving out MTP drafts the layer gives a low probability (`BONSAIAI_DEV=iron.mtp.min`,
+  after the check's spare slots): none 6.8 / 8.0-8.3 tokens/s (prose / code), 0.3 6.7 / 8.0, 0.5
+  6.0-6.3 / 7.2. (A first measurement had the key unregistered in `internal/dev.Keys`, which ignores
+  it: its differences were the sampling's.)
+- Qwen4 on AMD: a check's two rows' experts as one operator over their union: the rows choose 12.0
+  experts together on average (8 to 16; 5781 layers of two answers, `BONSAIAI_DEV=iron.union`), so
+  about 13 of the 18 expert passes (with the shared one once) a layer, perhaps 18 ms of a 225 ms
+  cycle; the union's size changes by the call, which MoEExperts' streams and loops do not. Not built.
 - Qwen4 on AMD: fusing the gated residual's operators further for the decode step (HcInjectNorm into
   the down GEMV, the down GEMV into HcUpMix): in one ELF the chain is 0.51 ms, HcInjectNorm 0.09 of it,
   so about 5-6 ms a token each (4 %); the check of drafts came first.

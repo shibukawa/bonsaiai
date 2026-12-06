@@ -151,7 +151,9 @@ Q8_BLOCK_BYTES = 2 * (M_TILE * K_TILE // GROUP) + M_TILE * K_TILE  # 8704
 # (code 32 j + i of the 128 in bits 2 j and 2 j + 1 of byte i). 6.5 bits a weight.
 Q6_BLOCK_BYTES = 2 * (M_TILE * K_TILE // GROUP) + M_TILE * K_TILE * 3 // 4  # 6656
 Q6_UNIT = 128  # codes a high-bit run covers (kernels/q6_mv.cc's load)
-FORMATS = {"q4": BLOCK_BYTES, "q6": Q6_BLOCK_BYTES, "q8": Q8_BLOCK_BYTES}
+# q2k and q3k: llama.cpp's K quants of 2 and 3 bits in q4nx's blocks (iron_lowbit.py, kernels/kq_mv.cc)
+FORMATS = {"q4": BLOCK_BYTES, "q6": Q6_BLOCK_BYTES, "q8": Q8_BLOCK_BYTES, "q2k": 2368, "q3k": 3392}
+KQ_BITS = {"q2k": 2, "q3k": 3}
 
 
 def quantize8(w) -> np.ndarray:
@@ -285,10 +287,18 @@ def quantize_fmt(w, fmt: str) -> np.ndarray:
                 raise ValueError(f"codes {hit[1]}: {q.shape} for a ({n}, {k}) weight in {fmt}")
             return q
         CODES_USED["miss"] += 1
+    if fmt in KQ_BITS:
+        import iron_lowbit
+
+        return iron_lowbit.quantize_blocks(w, KQ_BITS[fmt])
     return {"q4": quantize, "q6": quantize6, "q8": quantize8}[fmt](w)
 
 
 def dequantize_fmt(q, n: int, k: int, fmt: str) -> np.ndarray:
+    if fmt in KQ_BITS:
+        import iron_lowbit
+
+        return iron_lowbit.unpack(q, n, k, KQ_BITS[fmt])
     return {"q4": dequantize, "q6": dequantize6, "q8": dequantize8}[fmt](q, n, k)
 
 
@@ -315,6 +325,9 @@ def _kernels(fmt: str, k: int, out: int, rows: int = 0):
         include_dirs=[str(kernels / "flm_gemma4"), str(kernels), config.cxx_header_path()],
         compile_flags=flags,
     )
+    if fmt in KQ_BITS:  # kq_mv.cc of 2 or 3 bits
+        common["source_file"] = str(here / "kq_mv.cc")
+        common["compile_flags"] = [f"-DKQ_K={k}", f"-DKQ_BITS={KQ_BITS[fmt]}", f"-DQ_OUT={out}"]
     name = f"{fmt}_mvr" if rows else f"{fmt}_mv"
     obj = f"{fmt}_mvr{rows}_{k}_{out}.o" if rows else f"{fmt}_mv_{k}_{out}.o"
     begin = ExternalFunction(f"{name}_begin", arg_types=[x, sums, acc], object_file_name=obj, **common)

@@ -214,17 +214,47 @@ func (m *Model) moeRouteRows(v *version, h *HostStep, values map[string]int64) e
 	w := make([]byte, 2*R*wv)
 	r := newSoftmaxRouter(E, top)
 	ids := make([]int32, top)
+	var seen map[int]bool
+	if path := devenv.Value("iron.union"); path != "" { // the experts of the rows together, into a file
+		seen = map[int]bool{}
+		defer func() {
+			if f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644); err == nil {
+				fmt.Fprintf(f, "%d %d %d\n", h.Layer, len(seen), R*top)
+				f.Close()
+			}
+		}()
+	}
+	all := make([]int32, 0, R*top)
 	for row := 0; row < R; row++ {
 		r.route(logits, row, L)
 		for k, e := range r.best {
-			values[fmt.Sprintf("e%d_%d", h.Layer, top*row+k)] = int64(e)
+			if seen != nil {
+				seen[e] = true
+			}
 			putBF16(w, row*wv+k, r.w[k])
 			ids[k] = int32(e)
 		}
+		all = append(all, ids...)
 		putBF16(w, row*wv+top, roundBF16(float32(1/(1+math.Exp(-float64(r.vals[E]))))))
 		if m.usage != nil {
 			m.usage.AddIDs(h.Layer, ids)
 		}
+	}
+	// the experts' places where the layer's tables hold fewer (pool.go: copied in as the decode
+	// step's choices are), else the experts themselves
+	at := make([]int, 0, len(all))
+	if m.pool != nil && h.Layer < len(m.pool.places) {
+		var err error
+		if at, err = m.placeChoices(h.Layer, all, at); err != nil {
+			return err
+		}
+	} else {
+		for _, e := range all {
+			at = append(at, int(e))
+		}
+	}
+	for i, p := range at {
+		values[fmt.Sprintf("e%d_%d", h.Layer, i)] = int64(p)
 	}
 	return m.writeRegion(v, h.Writes[0], w)
 }

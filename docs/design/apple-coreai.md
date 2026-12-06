@@ -46,7 +46,7 @@ An `.aimodel` is a directory:
 | `bonsaiai-io.json` / `bonsaiai-io-NAME.json` | inputs and outputs, a file for each function |
 | `bonsaiai-meta.json` | description and other metadata (`llm.MetaFile`, `ReadMeta`) |
 
-- `internal/coreai/mlirbc` writes and reads the bytecode. `internal/coreai/ailower` lowers MIL to it. The format was matched to coreai-core's output, read back with `tools/coreai/bcdump`. Attributes and types are written in the dialect's text form; op properties in the dialect's order (a required one by attribute number, an optional one as `number << 1 | 1`, absent 0).
+- `internal/coreai/mlirbc` writes and reads the bytecode. `internal/coreai/ailower` lowers MIL to it. The format was matched to coreai-core's output, read back with `tools/coreai/inspect/bcdump`. Attributes and types are written in the dialect's text form; op properties in the dialect's order (a required one by attribute number, an optional one as `number << 1 | 1`, absent 0).
 - No Python and no Xcode toolchain are needed, so exports are made on any OS (Linux too).
 - `llm.WritePart` with `BackendCoreAI` builds the MIL and writes the `.aimodel` directly; no `.mlpackage` in between. The bytes equal those of a lowered `.mlpackage` (`TestCoreAIPartMatchesPackage`, fp16 and lut4), so both paths share Core AI's cache entries.
 - `ailower.FormatVersion` (now 2) is part of a shared export's key. Raise it by hand when a change makes the programs of an export of the same name different.
@@ -210,7 +210,7 @@ Open problems in Core AI and `coreai-build`, Apple's report numbers and what to 
 
 ## Checking a model on Core AI
 
-Tools in `tools/coreai`:
+Tools in `tools/coreai` (`aicheck` at its top; `caiload`, `lutscan`, `bcdump`, `llirtasks`, `partprobe` in `inspect/`; tools of a model's bring-up or of a one-off look, such as `kleinonly`, in `archive/`):
 
 | Tool | Use |
 |---|---|
@@ -223,7 +223,7 @@ Tools in `tools/coreai`:
 | `aicheck cycle [-rounds N] PKG…` | What a program pays when it follows another |
 | `aicheck rules`, `limits`, `lint` | The Neural Engine's numeric rules against float32, its limits (call floor, program count, formats), and lint of exports |
 | `caiload` (Swift) | specialize, run, `-cycle` switching cost, from Core AI alone |
-| `lutfake`, `lutscan -tile 16`, `kleinonly`, `bcdump` | Synthetic lut layers, equal neighbouring tables, FLUX.2 klein prepare / put, bytecode dump |
+| `lutscan -tile 16`, `kleinonly`, `bcdump` | Equal neighbouring tables, FLUX.2 klein prepare / put, bytecode dump |
 | `llirtasks [-task N [-around K]] [-check] X.mlir.bc` | The Neural Engine tasks of a prebuilt program's LLIR (`X.aimodelc/…/binary_0.llir.bundle/…/X.mlir.bc`) in their order, with what each computes and the kernel it loads: the task the device's finishing service was at when it failed (`Convert 1/1 procedures of ANEHLO task N/M` in os_log). `bcdump` reads the LLIR too `-check` prints only the tasks that read coefficients past the end of the kernel they load, and fails when there is one: an M1 hangs on such a program or its finishing service crashes (known-issues 16). `bonsaiai-dev prebuild` runs the same check on every program it compiles (`internal/coreai/llir`). |
 | `AICHECK_SENTINEL=PROGRAM aicheck run …` | A program known to run, run first and again after each program that fails until it runs: a prebuilt program that times the Neural Engine out leaves it failing the next ones for a while, which are then not judged |
 | `aicheck locked CMD…` | CMD under the Neural Engine lock. The BonsaiAI processes CMD starts run under the same hold (`BONSAIAI_NPU_LOCK_FD`), so no other session gets the Neural Engine between them. A process CMD leaves behind keeps the lock: let helpers close descriptor 3 |

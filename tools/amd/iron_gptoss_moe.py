@@ -9,7 +9,7 @@ group's exponent byte (the scale 2^(E - 128)), and the block's out-features' bia
 A block is 32 out-features by KT = 320 in-features (2880 = 9 k-blocks, no padding):
 
   MX4GateUp  y_e = glu(G_e x + g_e, U_e x + u_e) for the 4 experts a call picks (byte offsets
-             e0..e3 per call, as iron_moeprobe's), I = 2944 out-features an expert (2880 and 64 of
+             e0..e3 per call, as probes/iron_moeprobe.py's), I = 2944 out-features an expert (2880 and 64 of
              zeros: 92 blocks, 23 a core): expert e on columns 2e and 2e + 1, core q of its
              four (column half h, core c: q = 2 h + c) the out-blocks q, q + 4, ...
   MX4Down    y = r + sum_e w_e (D_e y_e + d_e), 3072 out-features (2880 and 192 rows of zeros,
@@ -184,7 +184,7 @@ def operators():
 
     from iron.common import Built, Operator
 
-    import iron_moeprobe
+    import iron_moe_ops
 
     CB = CORES * MT  # a column's out-features an object of y
     blk_t = np.ndarray[(BLOCK,), np.dtype[np.uint8]]
@@ -215,7 +215,7 @@ def operators():
         return v if v.per_call else None
 
     def offsets(op, given, eb):
-        return iron_moeprobe.picked_offsets(op, given, eb)
+        return iron_moe_ops.picked_offsets(op, given, eb)
 
     class MX4GateUp(Operator):
         """``y_e = glu(G_e x + g_e, U_e x + u_e)`` for the 4 experts a call picks (module docstring)."""

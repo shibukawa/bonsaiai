@@ -66,8 +66,14 @@ func placeOf(kind string, m Model, target, export string, r map[string]string) p
 // pinApplies reports whether pin is of version v of its export (Pin.OfVersion) and, for a recipe
 // keyed by the model's files (data: ImportedRecipe's), of those files: its folder vN-DATA ends in
 // data's first 8 digits (placeOf). A pin of an earlier release of the model is then passed by when
-// models.yaml names a new one, as a pin of an earlier version is.
+// models.yaml names a new one, as a pin of an earlier version is. A slot's pin (Pin.Export) applies
+// whatever the version: the export says what it is (its build record), and a run reads neither the
+// recipe nor the version it gives the target (docs/design/self-contained-exports.md); a build
+// with another version is re-pinned (bonsaiai-dev models pin).
 func pinApplies(pin Pin, v int, data string) bool {
+	if pin.Export != "" {
+		return true
+	}
 	if !pin.OfVersion(v) {
 		return false
 	}
@@ -201,6 +207,12 @@ func putConverted(p place, dir string, log io.Writer) {
 	}
 	e := p.entry
 	e.MadeBy = map[string]string{"host": hostName()}
+	if err := llm.RefreshBuild(dir); err != nil && log != nil {
+		fmt.Fprintf(log, "%s: %s: %v\n", filepath.Base(dir), llm.BuildFile, err)
+	}
+	if b, err := llm.ReadBuild(dir); err == nil {
+		e.Slot = b.Slot // models pin keys the pin by it
+	}
 	if _, err := shared.Describe(dir, e); err != nil {
 		if log != nil {
 			fmt.Fprintf(log, "%s: %s: %v\n", filepath.Base(dir), shared.EntryFile, err)
@@ -377,6 +389,17 @@ func sourceKey(m Model) map[string]string {
 	}
 	base, _, _ := strings.Cut(m.Repo, "@")
 	r := map[string]string{"source": base}
+	addModelFiles(r, m)
+	// and how it is made: the recipe's args (the formats), which change the export as the files do
+	r["args"] = strings.Join(rf.AMDKeyArgs(m.Recipe, AMDGeneration), " ")
+	return r
+}
+
+// addModelFiles adds to r what model m's files are as models.yaml names them, beside its
+// repository (source, which each key writes as it does): the file it reads, the SHA-256 it pins
+// and the repositories it reads with it. The keys of the shared layers and of Qualcomm's packages
+// stand on these names (TestAddModelFiles): a change of one makes every entry another.
+func addModelFiles(r map[string]string, m Model) {
 	if m.File != "" {
 		r["file"] = m.File
 	}
@@ -386,9 +409,6 @@ func sourceKey(m Model) map[string]string {
 	for role, repo := range m.With {
 		r["with:"+role] = repo
 	}
-	// and how it is made: the recipe's args (the formats), which change the export as the files do
-	r["args"] = strings.Join(rf.AMDKeyArgs(m.Recipe, AMDGeneration), " ")
-	return r
 }
 
 func hostName() string { h, _ := os.Hostname(); return h }
@@ -421,15 +441,7 @@ func ExportRecipe(ctx context.Context, m Model, tool string, args []string) map[
 	r := map[string]string{"model": m.Name, "target": cache.AMDTarget, "source": base, "commit": commit,
 		"tool": tool, "args": strings.Join(args, " "), "tools": hash}
 	addFormat(r)
-	if m.File != "" {
-		r["file"] = m.File
-	}
-	for f, d := range m.SHA256 {
-		r["sha256:"+f] = strings.ToLower(d)
-	}
-	for role, repo := range m.With {
-		r["with:"+role] = repo
-	}
+	addModelFiles(r, m)
 	return r
 }
 

@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"strings"
-	"sync"
 
 	"github.com/shibukawa/bonsaiai/ai/vision"
 	"github.com/shibukawa/bonsaiai/ai/vision/internal/bridge"
@@ -21,6 +20,7 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/llm/iron"
 	"github.com/shibukawa/bonsaiai/internal/milcpu"
 	"github.com/shibukawa/bonsaiai/internal/onnxrt"
+	"github.com/shibukawa/bonsaiai/internal/syncx"
 	"github.com/shibukawa/bonsaiai/internal/vision/face"
 )
 
@@ -73,9 +73,9 @@ func prepareFaces(e airole.PrepareEnv) (f airole.Files, err error) {
 	if err != nil {
 		return f, err
 	}
-	if device == "npu" && e.NPU.Vendor != "amd" && e.NPU.Vendor != "apple" && e.NPU.Vendor != "intel" {
-		// AMD's NPU has YuNet's graph (iron_yunet.py), Apple's and Intel's the ONNX graph
-		// converted; no graph of it for another NPU
+	if device == "npu" && e.NPU.Vendor != "amd" && !chat.ConvertedNPU(m, e.NPU.Vendor, flag) {
+		// AMD's NPU has YuNet's graph (iron_yunet.py), Apple's, Intel's and the Hexagon NPU the
+		// ONNX graph converted; no graph of it for another NPU
 		if flag == "npu" {
 			return f, fmt.Errorf("%s runs on AMD's, Apple's and Intel's NPU (this machine's NPU: %s); --device cpu runs it on the CPU", shown(m.Name), orNone(e.NPU.Vendor))
 		}
@@ -104,7 +104,13 @@ func prepareFaces(e airole.PrepareEnv) (f airole.Files, err error) {
 		f.Set("export", dir)
 		return f, nil
 	}
-	fetchONNX := func() (string, error) { return chat.Fetch(e.Ctx, m.Source(), imagedev.YuNetFile, e.Log) }
+	fetchONNX := func() (string, error) {
+		name, err := chat.RepoFile(m, "model")
+		if err != nil {
+			return "", err
+		}
+		return chat.Fetch(e.Ctx, m.Source(), name, e.Log)
+	}
 	if device == "cpu" && path == "" {
 		// the Core ML programs of every size made before (bonsaiai-dev models package
 		// YuNet/coreml), here or in the shared layers: run on bonsaiai's own executor even where
@@ -131,6 +137,23 @@ func prepareFaces(e airole.PrepareEnv) (f airole.Files, err error) {
 		}
 		f.Set("onnx", path)
 		f.Set("programs", dir)
+		return f, nil
+	}
+	if device == "npu" && path == "" && llm.HoldsParts(e.NPU.Format) {
+		// the Neural Engine: every size's Core AI program with its outputs' shapes, here or in the
+		// shared layers, runs without the ONNX file (downloaded only for a program converted here)
+		dir := chat.ModelDir(e.Base)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return f, err
+		}
+		if path, err = face.PreparePrograms(e.Ctx, e.NPU.Format, fetchONNX, dir, face.CPUSizes); err != nil {
+			return f, err
+		}
+		if path != "" {
+			f.Set("onnx", path)
+		}
+		f.Set("programs", dir)
+		f.SetValue("format", e.NPU.Format)
 		return f, nil
 	}
 	if path == "" {
@@ -204,9 +227,10 @@ func orNone(v string) string {
 	return v
 }
 
-// faceDetector is a face model of the engine (vision.FaceDetector's).
+// faceDetector is a face model of the engine (vision.FaceDetector's). It runs one request at a
+// time; others wait, told who is using it (bonsaiaid's clients that share it).
 type faceDetector struct {
-	mu         sync.Mutex
+	turn       syncx.Turn
 	d          *face.Detector
 	name       string
 	log        io.Writer
@@ -225,15 +249,21 @@ func (d *faceDetector) Where() string {
 }
 
 func (d *faceDetector) Warm(ctx context.Context) error {
-	d.mu.Lock()
-	defer d.mu.Unlock()
+	unlock, err := d.turn.LockFor(ctx, d.name, "compiling its programs")
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	// a bar for each size's program, which Warm loads (their first load compiles them)
 	return d.d.Warm(chain.WithLoadBars(ctx, console.LogOf(ctx, nil)))
 }
 
 func (d *faceDetector) DetectWith(ctx context.Context, img image.Image, o vision.FaceOptions) ([]vision.Face, error) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
+	unlock, err := d.turn.LockFor(ctx, d.name, "detecting faces")
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	if o.Size != [2]int{} && (o.Size[0] <= 0 || o.Size[1] <= 0 || o.Size[0]%32 != 0 || o.Size[1]%32 != 0) {
 		return nil, fmt.Errorf("vision: a face model's size %dx%d is not of multiples of 32", o.Size[0], o.Size[1])
 	}
@@ -270,7 +300,7 @@ func (d *faceDetector) DetectWith(ctx context.Context, img image.Image, o vision
 }
 
 func (d *faceDetector) Close() error {
-	d.mu.Lock()
-	defer d.mu.Unlock()
+	unlock, _ := d.turn.Lock(context.Background(), "", "closing", nil) // after the call running
+	defer unlock()
 	return d.d.Close()
 }

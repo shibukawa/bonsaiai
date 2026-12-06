@@ -168,6 +168,9 @@ func (h *Host) Run(ctx context.Context, spec ai.AppSpec, o ai.RunSpec, log func(
 		return nil, err
 	}
 	defer unlock()
+	// the client's, as the Runtime's calls are (Open): what a load of the preparing waits for
+	// (another process's Neural Engine, llm's lock) is said on its log
+	ctx = syncx.WithCaller(ctx, syncx.Caller{Who: h.client, Log: writer(log, false)})
 	plan := app.Plan
 	if o.Local {
 		plan = app.PlanHere // from what is here: no source asked for its parts either
@@ -221,6 +224,11 @@ func (h *Host) Open(ctx context.Context, spec ai.AppSpec, o ai.OpenSpec, log fun
 	// every call of the session's models from now on is a run's: on a machine that is no
 	// builder it reaches no source (a size first used, a program first compiled included)
 	h.s.WithContext(ai.RunContext)
+	// and is the client's: a model whose one copy another client is using says so on this
+	// client's log while the call waits (syncx.Turn.LockFor), rather than nothing at all
+	h.s.WithContext(func(ctx context.Context) context.Context {
+		return syncx.WithCaller(ctx, syncx.Caller{Who: h.client, Log: h.openLog})
+	})
 	return rt.Target(), nil
 }
 

@@ -9,6 +9,7 @@ import (
 
 	"github.com/shibukawa/bonsaiai"
 	"github.com/shibukawa/bonsaiai/internal/backend/openvino"
+	"github.com/shibukawa/bonsaiai/internal/npuspec"
 )
 
 // The program formats bonsaiai-dev convert writes (Options.Backend).
@@ -32,28 +33,13 @@ const BackendEnv = "BONSAIAI_BACKEND"
 // ProgramBackend is the program format a device backend runs (Options.Backend): coreml for Core
 // ML, intel for Level Zero and OpenVINO; "" for a backend that runs neither. A program format
 // is its own (what OpenDevice returns), so that a caller may pass either.
-func ProgramBackend(device string) string {
-	switch device {
-	case "coreml", "coreai":
-		return BackendCoreML
-	case "levelzero", "openvino", BackendIntel:
-		return BackendIntel
-	case BackendQNN:
-		return BackendQNN
-	}
-	return ""
-}
+func ProgramBackend(device string) string { return npuspec.ProgramFormat(device) }
 
 // deviceBackends are the device backends that run a program format, in the order they are
 // preferred when the device is not named.
 func deviceBackends(name string) ([]string, error) {
-	switch name {
-	case "":
-		return []string{"coreml", "levelzero", BackendQNN, "openvino"}, nil
-	case BackendIntel:
-		return []string{"levelzero", "openvino"}, nil
-	case "coreml", "coreai", "levelzero", "openvino", BackendQNN:
-		return []string{name}, nil
+	if want, ok := npuspec.DevicesFor(name); ok {
+		return want, nil
 	}
 	return nil, fmt.Errorf("llm: unknown backend %q (coreml, coreai, intel, levelzero, openvino or qnn)", name)
 }
@@ -97,11 +83,8 @@ func ProgramFormat(ctx context.Context, name string) (string, error) {
 	if name == "" {
 		name = strings.TrimSpace(os.Getenv(BackendEnv))
 	}
-	switch name {
-	case BackendCoreML, BackendIntel, BackendQNN:
-		return name, nil
-	case "levelzero", "openvino", "coreai":
-		return ProgramBackend(name), nil
+	if f := ProgramBackend(name); f != "" {
+		return f, nil
 	}
 	_, backend, err := FindDevice(ctx, name)
 	return backend, err
@@ -116,7 +99,7 @@ func OpenDevice(ctx context.Context, name, cacheDir string, opts ...bonsaiai.Opt
 	if err != nil {
 		return nil, "", err
 	}
-	if backend == BackendCoreML { // Core ML's and Core AI's devices: the Neural Engine
+	if d, _ := npuspec.DeviceOf(info.Backend); d.NeuralEngine { // Core ML's and Core AI's devices
 		if err := lockNPU(ctx); err != nil {
 			return nil, "", err
 		}
@@ -139,8 +122,7 @@ func DeviceBackend(name string) string {
 	if name == "" {
 		name = strings.TrimSpace(os.Getenv(BackendEnv))
 	}
-	switch name {
-	case "coreml", "coreai", "levelzero", "openvino", BackendQNN:
+	if _, ok := npuspec.DeviceOf(name); ok {
 		return name
 	}
 	return ""
@@ -149,8 +131,8 @@ func DeviceBackend(name string) string {
 // NativeFormat is ProgramFormat for a model that converts for Core AI too: coreai when the
 // device named (name, else BONSAIAI_BACKEND) is Core AI's, ProgramFormat's otherwise.
 func NativeFormat(ctx context.Context, name string) (string, error) {
-	if DeviceBackend(name) == BackendCoreAI {
-		return BackendCoreAI, nil
+	if d, ok := npuspec.DeviceOf(DeviceBackend(name)); ok && d.Native != d.Format {
+		return d.Native, nil
 	}
 	return ProgramFormat(ctx, name)
 }
@@ -159,8 +141,8 @@ func NativeFormat(ctx context.Context, name string) (string, error) {
 // a coreai export, QNN's for a qnn one, else the device a command names (name, else
 // BONSAIAI_BACKEND: coreai runs a Core ML export on Core AI), else Core ML's.
 func ExportDevice(format, name string) string {
-	if format == BackendCoreAI || format == BackendQNN {
-		return format
+	if f, _ := npuspec.FormatOf(format); f.Device != "" {
+		return f.Device
 	}
 	if b := DeviceBackend(name); b != "" {
 		return b
@@ -171,28 +153,23 @@ func ExportDevice(format, name string) string {
 // ProgramExt is the file name extension of a program of the program format backend: .aimodel
 // (coreai), .xml (intel, OpenVINO IR), else .mlpackage.
 func ProgramExt(backend string) string {
-	switch backend {
-	case BackendCoreAI:
-		return ".aimodel"
-	case BackendIntel:
-		return ".xml"
+	if f, ok := npuspec.FormatOf(backend); ok {
+		return f.Ext
 	}
 	return ".mlpackage"
 }
 
 // AppleFormat reports whether a program format runs on Apple's Neural Engine (coreml, coreai).
-func AppleFormat(format string) bool { return format == BackendCoreML || format == BackendCoreAI }
+func AppleFormat(format string) bool {
+	f, ok := npuspec.FormatOf(format)
+	return ok && f.Vendor == npuspec.VendorApple
+}
 
 // DeviceName is what logs call the device: the Neural Engine or the device's own name.
 func DeviceName(dev *bonsaiai.Device) string {
 	info := dev.Info()
-	switch info.Backend {
-	case "coreml":
-		return "the Neural Engine"
-	case "coreai":
-		return "the Neural Engine (Core AI)"
-	case BackendQNN:
-		return "the Hexagon NPU"
+	if d, _ := npuspec.DeviceOf(info.Backend); d.Display != "" {
+		return d.Display
 	}
 	return info.Name
 }

@@ -3,13 +3,13 @@ package engine
 import (
 	"context"
 	"io"
-	"sync"
 	"time"
 
 	"github.com/shibukawa/bonsaiai/ai/sound"
 	"github.com/shibukawa/bonsaiai/ai/sound/internal/bridge"
 	"github.com/shibukawa/bonsaiai/internal/airole"
 	"github.com/shibukawa/bonsaiai/internal/notes"
+	"github.com/shibukawa/bonsaiai/internal/syncx"
 )
 
 // The notes' models run as the converted models do (converted.go): the constant-Q transform
@@ -39,9 +39,9 @@ func loadNotes(ctx context.Context, f airole.Files, e airole.LoadEnv) (io.Closer
 }
 
 // noteTranscriber is a notes model of the engine (sound.NoteTranscriber's). It runs one request
-// at a time; others wait.
+// at a time; others wait, told who is using it (bonsaiaid's clients that share it).
 type noteTranscriber struct {
-	mu    sync.Mutex
+	turn  syncx.Turn
 	t     *notes.Transcriber
 	r     route
 	model string
@@ -74,8 +74,11 @@ func notesOptions(o sound.NotesOptions) notes.Options {
 }
 
 func (t *noteTranscriber) Transcribe(ctx context.Context, pcm []float32, o sound.NotesOptions) (sound.NoteList, error) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
+	unlock, err := t.turn.LockFor(ctx, t.model, "transcribing notes")
+	if err != nil {
+		return sound.NoteList{}, err
+	}
+	defer unlock()
 	t0 := time.Now()
 	a, err := t.t.Run(ctx, pcm)
 	if err != nil {
@@ -93,7 +96,7 @@ func (t *noteTranscriber) Transcribe(ctx context.Context, pcm []float32, o sound
 }
 
 func (t *noteTranscriber) Close() error {
-	t.mu.Lock()
-	defer t.mu.Unlock()
+	unlock, _ := t.turn.Lock(context.Background(), "", "closing", nil) // after the call running
+	defer unlock()
 	return t.t.Close()
 }

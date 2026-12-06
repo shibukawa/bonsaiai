@@ -2,8 +2,8 @@ package chat
 
 import (
 	"bytes"
-	"encoding/json"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -485,14 +485,10 @@ func archOf(model string) (string, error) {
 		return "qwen4moe", nil
 	case "GptOss":
 		return "gptoss", nil
-	case "Ouro":
-		return "ouro", nil
 	case "Qwen3":
 		return "qwen3", nil
 	case "Qwen2":
 		return "qwen2", nil
-	case "Lfm2Moe":
-		return "lfm2moe", nil
 	}
 	return "", fmt.Errorf("chat: no chat format for the IRON model %s", model)
 }

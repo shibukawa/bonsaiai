@@ -28,7 +28,6 @@ package flux2klein
 
 import (
 	"context"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -44,6 +43,7 @@ import (
 
 	"github.com/shibukawa/bonsaiai"
 	"github.com/shibukawa/bonsaiai/internal/imagegen/anima"
+	"github.com/shibukawa/bonsaiai/internal/imagegen/hostmath"
 	"github.com/shibukawa/bonsaiai/internal/llm/iron"
 	"github.com/shibukawa/bonsaiai/internal/llm/lfm3vl"
 	"github.com/shibukawa/bonsaiai/internal/tokenizer"
@@ -551,7 +551,7 @@ func (p *Pipeline) EncodeAll(ctx context.Context, prompts ...string) ([]Cond, er
 	xs := make([][]byte, len(prompts))
 	sels := make([][]byte, len(prompts))
 	ns := make([]int, len(prompts))
-	one := toBF16([]float32{1})
+	one := hostmath.ToBF16([]float32{1})
 	W := T.Heads * T.HeadDim
 	for k, pr := range prompts {
 		ids := p.Tokens(pr)
@@ -572,7 +572,7 @@ func (p *Pipeline) EncodeAll(ctx context.Context, prompts ...string) ([]Cond, er
 		xs[k], sels[k], ns[k] = x, sel, len(ids)
 		p.logf("text: %d tokens", len(ids))
 	}
-	angles := toBF16(halfRope(R, T.HeadDim, T.Theta))
+	angles := hostmath.ToBF16(halfRope(R, T.HeadDim, T.Theta))
 	g, err := p.open(ctx, "text", true, anima.PrefetchFits(p.vae, p.dir, []string{"text"}, "text"))
 	if err != nil {
 		return nil, fmt.Errorf("flux2klein: %w", err)
@@ -808,7 +808,7 @@ func (p *Pipeline) generateIRON(ctx context.Context, conds []Cond, refs, noises 
 	}
 	mods := make([][]byte, n)
 	for i := 0; i < n; i++ {
-		if err := run(ctx, mg, map[string][]byte{"tproj": toBF16(sinusoid(1000*sigmas[i], 256))}, nil); err != nil {
+		if err := run(ctx, mg, map[string][]byte{"tproj": hostmath.ToBF16(hostmath.Sinusoid(1000*sigmas[i], 256))}, nil); err != nil {
 			mg.Close()
 			return nil, fmt.Errorf("flux2klein: mods: %w", err)
 		}
@@ -853,10 +853,10 @@ func (p *Pipeline) generateIRON(ctx context.Context, conds []Cond, refs, noises 
 	if st.textFirst { // the text's rows first, the pads' positions zeros
 		pos = append(append(pos[len(pos)-T:len(pos):len(pos)], pos[:len(pos)-T]...), make([][4]float64, st.padded-rows)...)
 	}
-	angles := toBF16(p.ropeAngles(pos))
+	angles := hostmath.ToBF16(p.ropeAngles(pos))
 	var refRows []byte // the references' latents: the same rows every step
 	for _, r := range refs {
-		refRows = append(refRows, toBF16(r)...)
+		refRows = append(refRows, hostmath.ToBF16(r)...)
 	}
 	// dit_in's rows past the step's: zeros (x_embedder has no bias: their rows zeros)
 	refRows = append(refRows, make([]byte, 2*(st.padded-rows)*c.Latent)...)
@@ -898,7 +898,7 @@ func (p *Pipeline) generateIRON(ctx context.Context, conds []Cond, refs, noises 
 		m := mods[i]
 		row := func(a, b int) []byte { return m[2*a*E : 2*b*E] }
 		for k, x := range xs {
-			if err := run(ctx, in, map[string][]byte{"x": append(toBF16(x), refRows...)}, nil); err != nil {
+			if err := run(ctx, in, map[string][]byte{"x": append(hostmath.ToBF16(x), refRows...)}, nil); err != nil {
 				return nil, fmt.Errorf("flux2klein: step %d: %w", i, err)
 			}
 			h, err := output(in, 0)
@@ -931,7 +931,7 @@ func (p *Pipeline) generateIRON(ctx context.Context, conds []Cond, refs, noises 
 			if k == 0 {
 				p.dump(fmt.Sprintf("v_%d.bf16", i), vb)
 			}
-			v := fromBF16s(vb[:2*N*c.Latent])
+			v := hostmath.FromBF16s(vb[:2*N*c.Latent])
 			for j := range x {
 				x[j] += dt * v[j]
 			}
@@ -1072,36 +1072,6 @@ func halfRope(rows, dim int, theta float64) []float32 {
 			out[r*dim+2*k] = float32(math.Cos(a))
 			out[r*dim+2*k+1] = float32(math.Sin(a))
 		}
-	}
-	return out
-}
-
-// sinusoid is diffusers' get_timestep_embedding(t, dim, flip_sin_to_cos=True,
-// downscale_freq_shift=0): the cosines, then the sines.
-func sinusoid(t float64, dim int) []float32 {
-	half := dim / 2
-	out := make([]float32, dim)
-	for i := 0; i < half; i++ {
-		a := t * math.Exp(-math.Log(10000)*float64(i)/float64(half))
-		out[i] = float32(math.Cos(a))
-		out[half+i] = float32(math.Sin(a))
-	}
-	return out
-}
-
-func toBF16(xs []float32) []byte {
-	b := make([]byte, 2*len(xs))
-	for i, x := range xs {
-		u := math.Float32bits(x)
-		binary.LittleEndian.PutUint16(b[2*i:], uint16((u+0x7fff+(u>>16)&1)>>16))
-	}
-	return b
-}
-
-func fromBF16s(b []byte) []float32 {
-	out := make([]float32, len(b)/2)
-	for i := range out {
-		out[i] = math.Float32frombits(uint32(binary.LittleEndian.Uint16(b[2*i:])) << 16)
 	}
 	return out
 }

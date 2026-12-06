@@ -34,19 +34,19 @@ type Model struct {
 	banks    map[string]*bonsaiai.Buffer
 	decode   *version
 	prompt   *version
-	placed   *version  // a prompt chunk with the towers' soft tokens at their placeholders
-	verify   *version  // the check of drafts (verify.go), or nil
-	mtp      *version  // the multi-token prediction layer's drafts (mtp.go), or nil
+	placed   *version // a prompt chunk with the towers' soft tokens at their placeholders
+	verify   *version // the check of drafts (verify.go), or nil
+	mtp      *version // the multi-token prediction layer's drafts (mtp.go), or nil
 	// vkept: the last check's rows kept, whose recurrent states are in the spare slots
 	// (verifySlots), not yet in their checkpoint slots; vkept.n 0: none
-	vkept struct{ start, n int }
-	vision   *version  // the vision tower, or nil
-	audio    *version  // the audio tower, or nil
-	kv       []kvCache // caches, found once
-	joins    []kvJoin  // the layers whose decode step keeps keys and values in one array (rows.go)
-	stepped  [2]int    // the positions [from, to) decode steps wrote into those arrays alone
-	rings    bool      // some of those arrays are rings of the last positions (a sliding layer's window)
-	ringAt   int       // the rings hold the positions before it
+	vkept   struct{ start, n int }
+	vision  *version  // the vision tower, or nil
+	audio   *version  // the audio tower, or nil
+	kv      []kvCache // caches, found once
+	joins   []kvJoin  // the layers whose decode step keeps keys and values in one array (rows.go)
+	stepped [2]int    // the positions [from, to) decode steps wrote into those arrays alone
+	rings   bool      // some of those arrays are rings of the last positions (a sliding layer's window)
+	ringAt  int       // the rings hold the positions before it
 	// xclbins are the programs of the versions packaged as an xclbin per step, by file.
 	xclbins map[string]*bonsaiai.Program
 	dir     string            // the export's directory
@@ -80,6 +80,8 @@ type Model struct {
 	pool *expertPool
 	// router routes the decode step on the host (route.go), or nil
 	router *hostRouter
+	// guess guesses the next layer's experts of a decode step routed on the device (guess.go), or nil
+	guess *nextGuess
 
 	// ChunkDone, where set, is called after each prompt chunk has run (rows tokens from start),
 	// before the next: a caller reading what a chunk wrote (an image model's text encoder's
@@ -149,6 +151,10 @@ func Open(ctx context.Context, dev *bonsaiai.Device, dir string, logf func(strin
 		}
 	}
 	if err := m.openRouter(); err != nil {
+		m.Close()
+		return nil, err
+	}
+	if err := m.openGuess(); err != nil {
 		m.Close()
 		return nil, err
 	}
@@ -457,14 +463,15 @@ func (m *Model) Close() error {
 	m.closeHostTables()
 	m.closeContextRows()
 	if m.pool != nil {
+		m.waitGuesses()
 		if experts.DebugTime() {
 			p := m.pool
 			fmt.Fprintf(os.Stderr, "experts: %d places of %d: decode choices %d in a place, %d copied in (%.1f %%) in %.2f s (%.1f ms each); prompts %d copied in %.2f s\n",
 				p.P, p.E, p.hits, p.misses, 100*float64(p.misses)/float64(max(1, p.hits+p.misses)), p.copying.Seconds(),
 				p.copying.Seconds()*1000/float64(max(1, p.misses)), p.loads, p.loading.Seconds())
-			if r := m.router; r != nil && r.prefetchN > 0 {
-				fmt.Fprintf(os.Stderr, "experts: the next layer's %d guesses brought %d experts in, %d of them run (%.0f %%); waited %.2f s for them\n",
-					r.guess, r.prefetchN, r.prefetchU, 100*float64(r.prefetchU)/float64(r.prefetchN), p.waiting.Seconds())
+			if p.prefetchN > 0 {
+				fmt.Fprintf(os.Stderr, "experts: the next layer's guesses brought %d experts in, %d of them run (%.0f %%); waited %.2f s for them\n",
+					p.prefetchN, p.prefetchU, 100*float64(p.prefetchU)/float64(p.prefetchN), p.waiting.Seconds())
 			}
 		}
 		if _, ok := devenv.Get("iron.moe.check"); ok && !m.released && m.pool.filled {
