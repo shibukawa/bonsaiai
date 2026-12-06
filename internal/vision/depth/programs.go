@@ -219,7 +219,7 @@ func ConvertSizes(ctx context.Context, dir string, log io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if x.Format != "coreml" && x.Format != "coreai" && x.Format != "intel" {
+	if !ConvertedFormat(x.Format) {
 		return nil // AMD's graphs are whole in the export
 	}
 	for _, sz := range x.Sizes {
@@ -254,7 +254,7 @@ func ConvertSizes(ctx context.Context, dir string, log io.Writer) error {
 // Warm loads each size's programs once, converting what is missing: the first load of each
 // compiles it, so that a picture of any aspect does not wait. AMD's graphs need none of it.
 func (e *Estimator) Warm(ctx context.Context) error {
-	if e.Format != "coreml" && e.Format != "coreai" && e.Format != "intel" {
+	if !ConvertedFormat(e.Format) {
 		return nil
 	}
 	for _, sz := range e.Sizes {

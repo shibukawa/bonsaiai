@@ -70,20 +70,33 @@ func hereVendor() string {
 	return ""
 }
 
+// ConvertedNPU reports whether the NPU of vendor runs the programs bonsaiai converts of m (from
+// ONNX, or from a checkpoint by milpart: RTMDet, YuNet, EfficientSAM's encoder, ...): Apple's
+// and Intel's; the Hexagon NPU, which lowers their Core ML packages, those models.yaml says were
+// checked on it (device {qualcomm: npu}: SwiftF0, Basic Pitch, RTMDet, ...) or flag (a command's
+// --device) npu.
+func ConvertedNPU(m Model, vendor, flag string) bool {
+	if npuspec.ONNXForm(vendor) {
+		return true
+	}
+	if vendor == "qualcomm" {
+		_, listed := m.Device[vendor]
+		return listed || flag == "npu"
+	}
+	return false
+}
+
 // ConvertedDevice is where m, a model bonsaiai converts from ONNX for Core ML and OpenVINO (RTMDet,
 // RTMO, PP-OCR, SwiftF0, Basic Pitch), runs on a machine whose NPU is vendor's: ChooseDevice's
 // pick, except that an NPU with no converted form (AMD's, or none) runs it on the CPU with ONNX
 // Runtime unless --device npu (flag) asks for the NPU. models.yaml's npu for the vendor counts as
-// a form there: the Hexagon NPU lowers the Core ML packages of those checked on it (SwiftF0,
-// Basic Pitch: device {qualcomm: npu}), not yet the others.
+// a form there (ConvertedNPU).
 func ConvertedDevice(m Model, vendor, flag string) (device, why string, err error) {
 	device, why, err = ChooseDevice(m, vendor, flag)
 	if err != nil {
 		return "", "", err
 	}
-	_, listed := m.Device[vendor]
-	qualcomm := vendor == "qualcomm" && listed
-	if device == "npu" && flag != "npu" && !npuspec.ONNXForm(vendor) && !qualcomm {
+	if device == "npu" && flag != "npu" && !ConvertedNPU(m, vendor, "") {
 		v := vendor
 		if v == "" {
 			v = "none"

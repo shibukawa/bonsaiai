@@ -1104,7 +1104,7 @@ models:
       version: 4
       # (version 4: the export records what it is made with and what it is for, build.json and its slot: docs/design/self-contained-exports.md)
       # (version 3: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
-      code: [internal/vision/depth, "!internal/vision/depth/multi.go", internal/vision/depth/mil, internal/imagegen/milpart]
+      code: [internal/vision/depth, "!internal/vision/depth/multi.go", "!internal/vision/depth/backends.go", internal/vision/depth/mil, internal/imagegen/milpart]
       convert: {format: fp16}
       prebuild:
         # the ViT (DINOv2) from coreai-build's h14g program gives a wrong depth on the M2: DA3-BASE's
@@ -1143,7 +1143,7 @@ models:
       version: 5
       # (version 5: the export records what it is made with and what it is for, build.json and its slot: docs/design/self-contained-exports.md)
       # (version 4: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
-      code: [internal/vision/moge, internal/vision/moge/mil, internal/vision/depth/format.go, internal/vision/depth/mil, internal/imagegen/milpart]
+      code: [internal/vision/moge, "!internal/vision/moge/backends.go", internal/vision/moge/mil, internal/vision/depth/format.go, internal/vision/depth/mil, internal/imagegen/milpart]
       convert: {format: fp16}
       prebuild:
         # the dense head from coreai-build's h14g program draws a band across the depth on the M2
@@ -1179,7 +1179,7 @@ models:
       # (version 4: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
       # the tokenizer as its binary file (tokenizer.tok), which the runtime maps
       finish: [{tokenizer: [text/tokenizer.json]}]
-      code: [internal/vision/siglip, "!internal/vision/siglip/labels.go", internal/vision/siglip/mil, internal/imagegen/milpart]
+      code: [internal/vision/siglip, "!internal/vision/siglip/labels.go", "!internal/vision/siglip/backends.go", internal/vision/siglip/mil, internal/imagegen/milpart]
       prebuild:
         # the vision encoder's h14g prebuilt gives the same labels as the device's compile on the
         # M2 but loads slower (siglip2-base: 62 s against 18 s, 2026-11-28): nothing gained (the

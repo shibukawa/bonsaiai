@@ -16,6 +16,7 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/imagegen/milpart"
 	"github.com/shibukawa/bonsaiai/internal/llm"
 	"github.com/shibukawa/bonsaiai/internal/llm/runner"
+	"github.com/shibukawa/bonsaiai/internal/mlpackage"
 	"github.com/shibukawa/bonsaiai/internal/vision/depth"
 	"github.com/shibukawa/bonsaiai/internal/vision/moge/mil"
 )
@@ -118,6 +119,10 @@ func (e *Estimator) estimateProgram(ctx context.Context, s *sized, px []uint8, o
 	return r, nil
 }
 
+// vitArch is the architecture the ViT's metadata names by program format (backends.go), none
+// for the others.
+var vitArch = map[string]string{}
+
 // ConvertSize writes the programs of the MoGe-2 checkpoint (model.pt) for bw x bh patches into
 // d in format ("coreai": .aimodel; "coreml": vit.mlpackage and dense.mlpackage; "intel": vit.xml and dense.xml,
 // OpenVINO IR) and model.json; d.done, written last, says they are whole.
@@ -138,7 +143,11 @@ func ConvertSize(checkpoint, d string, bw, bh int, format, weights string) error
 		return err
 	}
 	for _, p := range []*milpart.Part{mil.Vit(c), mil.Dense(c)} {
-		if _, err := llm.WritePart(filepath.Join(d, p.Name+depth.ProgramExt(format)), p, wt, llm.Options{Backend: depth.ProgramBackend(format), Format: weights}, nil); err != nil {
+		var describe func(*mlpackage.Package)
+		if a := vitArch[depth.ProgramBackend(format)]; a != "" && p.Name == "vit" {
+			describe = func(pkg *mlpackage.Package) { pkg.Metadata[llm.MetaArch] = a }
+		}
+		if _, err := llm.WritePart(filepath.Join(d, p.Name+depth.ProgramExt(format)), p, wt, llm.Options{Backend: depth.ProgramBackend(format), Format: weights}, describe); err != nil {
 			return fmt.Errorf("moge: %s: %w", p.Name, err)
 		}
 	}

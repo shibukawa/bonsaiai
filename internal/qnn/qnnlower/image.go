@@ -17,7 +17,8 @@ import (
 // convolutions NHWC; a conv or an upsampling takes its input to NHWC and its output back.
 
 // imageOps are the operations only the image models' programs have (ImageRulesVersion).
-var imageOps = map[string]bool{"conv": true, "conv_transpose": true, "elu": true, "clip": true, "upsample_nearest_neighbor": true, "layer_norm": true, "gelu": true, "silu": true, "tile": true}
+var imageOps = map[string]bool{"conv": true, "conv_transpose": true, "elu": true, "clip": true, "upsample_nearest_neighbor": true, "layer_norm": true, "gelu": true, "silu": true, "tile": true,
+	"max_pool": true, "pixel_shuffle": true}
 
 func (l *lowerer) str(op *milspec.Operation, key, def string) string {
 	c := l.constOf(op, key)
@@ -268,6 +269,60 @@ func (l *lowerer) upsample(op *milspec.Operation, name string, shape []int, set 
 	xt, _ := l.nhwc(name, x)
 	y := l.tmp(name+"__y", []int{shape[0], shape[2], shape[3], shape[1]})
 	l.node("ResizeNearestNeighbor", []qnn.Param{l.g.ParamBool("align_corners", false), l.g.ParamBool("half_pixel_centers", false)}, []*qnn.Tensor{xt}, y)
+	l.nchw(name, y, shape, set)
+}
+
+// maxPool is MIL's 2 D max_pool, its padding custom, same or valid, as the HTP's PoolMax2d (NHWC):
+// RTMDet's and RTMO's SPPF (5 x 5 of stride 1), PP-OCR's stem.
+func (l *lowerer) maxPool(op *milspec.Operation, name string, shape []int, set func(*qnn.Tensor)) {
+	x := l.in(op, "x")
+	k := l.ints(op, "kernel_sizes")
+	strides := l.ints(op, "strides", 1, 1)
+	if len(k) != 2 || len(strides) != 2 || len(x.shape) != 4 {
+		l.fail("max_pool %s: kernel %v, strides %v, input %v (2 D only)", name, k, strides, x.shape)
+	}
+	var pad []int64
+	switch pt := l.str(op, "pad_type", "valid"); pt {
+	case "custom":
+		pad = l.ints(op, "pad")
+	case "valid":
+		pad = []int64{0, 0, 0, 0}
+	case "same":
+		ph := max(0, (int64(shape[2])-1)*strides[0]+k[0]-int64(x.shape[2]))
+		pw := max(0, (int64(shape[3])-1)*strides[1]+k[1]-int64(x.shape[3]))
+		pad = []int64{ph / 2, ph - ph/2, pw / 2, pw - pw/2}
+	default:
+		l.fail("max_pool %s: pad_type %s", name, pt)
+	}
+	xt, _ := l.nhwc(name, x)
+	fs, err := l.g.ParamU32s("filter_size", name+"__filter", []uint32{uint32(k[0]), uint32(k[1])})
+	l.check(err)
+	st, err := l.g.ParamU32s("stride", name+"__stride", []uint32{uint32(strides[0]), uint32(strides[1])})
+	l.check(err)
+	pd, err := l.g.ParamU32sShaped("pad_amount", name+"__pad", []uint32{2, 2}, []uint32{uint32(pad[0]), uint32(pad[1]), uint32(pad[2]), uint32(pad[3])})
+	l.check(err)
+	params := []qnn.Param{fs, st, pd}
+	if l.boolean(op, "ceil_mode") {
+		params = append(params, l.g.ParamU32("rounding_mode", 1))
+	}
+	y := l.tmp(name+"__y", []int{shape[0], shape[2], shape[3], shape[1]})
+	l.node("PoolMax2d", params, []*qnn.Tensor{xt}, y)
+	l.nchw(name, y, shape, set)
+}
+
+// pixelShuffle is MIL's pixel_shuffle (PyTorch's: the channel c r² + i r + j to (c, h r + i, w r +
+// j)) as the HTP's DepthToSpace of mode CRD (NHWC): DA3's and MoGe-2's heads, PP-OCR's detector.
+func (l *lowerer) pixelShuffle(op *milspec.Operation, name string, shape []int, set func(*qnn.Tensor)) {
+	x := l.in(op, "x")
+	r := l.ints(op, "upscale_factor")
+	if len(r) != 1 || len(x.shape) != 4 {
+		l.fail("pixel_shuffle %s: factor %v, input %v", name, r, x.shape)
+	}
+	xt, _ := l.nhwc(name, x)
+	bs, err := l.g.ParamU32s("block_size", name+"__block", []uint32{uint32(r[0]), uint32(r[0])})
+	l.check(err)
+	y := l.tmp(name+"__y", []int{shape[0], shape[2], shape[3], shape[1]})
+	l.node("DepthToSpace", []qnn.Param{bs, l.g.ParamU32("mode", 1)}, []*qnn.Tensor{xt}, y)
 	l.nchw(name, y, shape, set)
 }
 

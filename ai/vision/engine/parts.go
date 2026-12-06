@@ -262,9 +262,9 @@ func partsLabel(e airole.PrepareEnv) ([]airole.Part, error) {
 	case !e.NPU.AMD():
 		format = e.NPU.Format
 	}
-	switch format {
-	case llm.BackendCoreML, llm.BackendCoreAI:
-	case "":
+	switch {
+	case siglip.IsProgramFormat(format):
+	case format == "":
 		return chat.AMDNamedParts(e.Ctx, e.Base, chat.AMDPictureNames(e.Base, 0)), nil
 	default:
 		return nil, nil
@@ -429,7 +429,7 @@ func partsFaces(e airole.PrepareEnv) ([]airole.Part, error) {
 	if err != nil {
 		return nil, nil
 	}
-	if device == "npu" && e.NPU.Vendor != "amd" && e.NPU.Vendor != "apple" && e.NPU.Vendor != "intel" {
+	if device == "npu" && e.NPU.Vendor != "amd" && !chat.ConvertedNPU(m, e.NPU.Vendor, flag) {
 		device = "cpu"
 	}
 	if device == "npu" && e.NPU.AMD() {
