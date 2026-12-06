@@ -264,14 +264,15 @@ ANE の `silu` と `softplus` が長いプロンプトを壊していた (lut8 �
 
 ## Qwen4-MoE (`internal/llm/qwen4`)
 
-Qwen4-35B-A3B (`qwen4_moe`) を Qwen3.6-35B-A3B の代わりとして移植中。今あるのは config の読み込み、
+Qwen4-35B-A3B (`qwen4_moe`) は models.yaml で Qwen3.6-35B-A3B に代わった (2026-12-06。Qwen3.6 の項目は models.yaml と
+model-recipes.yaml から消し、コードは残す)。今あるのは config の読み込み、
 ホストでの n-gram 埋め込み、CPU インタプリタで確かめた Core AI のプログラム (`qwen4moe`、登録済み)、
-派生チェックポイント、チャットの書式、models.yaml (`develop: true`、メモリは見積もり)、AMD の書き出し
+派生チェックポイント、チャットの書式、models.yaml (メモリは見積もり)、AMD の書き出し
 (`iron_qwen4:Qwen4Moe`、下の「AMD」)。まだないもの: Neural Engine での実行、ソースへの n-gram 表 (各マシンが
 派生させる)、2051 トークンを超える indexer。
 実物のチェックポイントでの PyTorch との照合 (`bonsaiai-dev check`) はしない (リリースが 114 GB)。
-Qwen4 が両方のベンダーで合格するまで、Qwen3.6 は models.yaml に残す。トークンミキサは Qwen3.5 のものを `internal/llm/qwen4` に書き直したもので、
-共有しない (`internal/llm/qwen35` は Qwen3.6 のエクスポートのコードハッシュに入っている)。
+トークンミキサは Qwen3.5 のものを `internal/llm/qwen4` に書き直したもので、
+共有しない (`internal/llm/qwen35` は Qwen3.6 のエクスポートのコードハッシュに入っていた)。
 
 ### 構造 (`modeling_qwen4_moe.py`、transformers 5.26.0)
 
