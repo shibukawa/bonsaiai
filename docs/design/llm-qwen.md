@@ -527,6 +527,10 @@ Speed-ups since (M2 16 GB, `2bit`, 2026-12-06):
   the part for the next steps, and then with the next part for the steps whose experts are done,
   where the two took turns (the CPU at 2.8 cores of 8). A prompt of 3211 tokens read in 35.4 s
   against 44.0 (`BONSAIAI_DEV=moe.pipe=0` the old way), one of 31418 in 450.7 s against 603.7.
+  Batches of 1, 2, 4 and 8 steps: 39.4, 37.7, 37.7 and 38.9 s (a prompt of 3211 tokens, twice):
+  the stages' fill and drain are small, so stages overlapped across (`decode/wave.go`) would add
+  a few % at most. Experts wired or not while generating: 8.1-8.3 tokens/s either way (the
+  placement's moves of about 1 GB cost nothing seen).
 - **The host's indexer** (`hostindexer.go`): the groups' scores by NEON (4 heads of 128 in one pass
   over a group's key, `score_arm64.s`) and the budget's threshold by a selection, not a sort:
   `Choose` at 31K 2.48 → 0.22 ms a layer. Generating after 31418 tokens: 8.4 tokens/s against
