@@ -54,7 +54,7 @@ func (c *GenerateCmd) runSFX(ctx context.Context, st ai.Store) error {
 	if s := math.Round(o.Duration.Seconds()*10) / 10; s <= 0 || s > sound.EffectMaxSeconds {
 		return fmt.Errorf("--duration %v: more than 0, up to %ds", o.Duration, sound.EffectMaxSeconds)
 	}
-	if c.Steps <= 0 {
+	if c.Steps < 0 {
 		return fmt.Errorf("--steps %d: at least 1", c.Steps)
 	}
 	// faded out only when --fade is given, as a sound effect may end where it should
@@ -83,6 +83,9 @@ func (c *GenerateCmd) runSFX(ctx context.Context, st ai.Store) error {
 	if err != nil {
 		return err
 	}
+	if most := g.MaxSeconds(); math.Round(o.Duration.Seconds()*10)/10 > float64(most) {
+		return fmt.Errorf("--duration %v: %s makes up to %ds here", o.Duration, use.Name(), most)
+	}
 	var done func(string)
 	var bar *console.Bar
 	var t0 time.Time
@@ -99,6 +102,9 @@ func (c *GenerateCmd) runSFX(ctx context.Context, st ai.Store) error {
 			}
 		case sound.EffectLoading:
 			console.Preparing()
+			if o.Duration > sound.EffectWindowSeconds*time.Second {
+				logf("  a sound over %ds is made in a window of 60s: its first load compiles its programs (about 7 min on an M3)", sound.EffectWindowSeconds)
+			}
 			done = spinner(lw, fmt.Sprintf("loading %s (%s)", use.Name(), g.Programs()))
 		case sound.EffectLoaded:
 			done(fmt.Sprintf("in %s, %s", console.Duration(p.Took), p.Where))
