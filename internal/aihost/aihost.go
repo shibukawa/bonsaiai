@@ -168,6 +168,9 @@ func (h *Host) Run(ctx context.Context, spec ai.AppSpec, o ai.RunSpec, log func(
 		return nil, err
 	}
 	defer unlock()
+	// the client's, as the Runtime's calls are (Open): what a load of the preparing waits for
+	// (another process's Neural Engine, llm's lock) is said on its log
+	ctx = syncx.WithCaller(ctx, syncx.Caller{Who: h.client, Log: writer(log, false)})
 	plan := app.Plan
 	if o.Local {
 		plan = app.PlanHere // from what is here: no source asked for its parts either
