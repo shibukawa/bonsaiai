@@ -23,7 +23,6 @@ scalar times a row), so these are bonsaiai's:
 import argparse
 import functools
 import math
-from typing import ClassVar
 import sys
 from pathlib import Path
 
@@ -751,181 +750,6 @@ def inject_norm_operator(streams: int = STREAMS, split: int = 0):
     return HcInjectNorm
 
 
-@functools.cache
-def inject_gemv_operator(streams: int = STREAMS):
-    """``h, hn, y = HcInjectGEMV(W, res, weight, o, g)``: a decode step's HcInjectNorm and the q8
-    GEMV after it (the next gated residual's down projection, y = W hn) as one operator: the GEMV's
-    columns each make the whole hn row themselves, a stream at a time (kernels/hc.cc's
-    hc_inject_norm_at: a few microseconds a stream), into their x, and column 0 sends out h, column 1
-    hn. HcInjectNorm's own configuration of the array (about 0.1 ms, 80 a decode step) goes."""
-    import aie.dialects.index as index
-    from aie.dialects.aie import T
-    from aie.helpers.taplib import TensorAccessPattern as TAP
-    from aie.iron import Buffer, In, ObjectFifo, Out, Worker
-    from aie.iron.controlflow import range_
-    from aie.iron.kernel import ExternalFunction
-    from aie.utils.compile.jit.params import param, tunable, widths
-    from aie.utils.verify import Tolerance
-
-    import iron_q4
-    from iron.common import Built, Operator
-
-    B = iron_q4.FORMATS["q8"]
-    CB, KT = iron_q4.CB, iron_q4.K_TILE
-
-    class HcInjectGEMV(Operator):
-        """``h, hn, y = HcInjectGEMV(W, res, weight, o, g)``: HcInjectNorm's h and hn of one row,
-        and y = W hn, W q8 blocks of N out-features (inject_gemv_operator)."""
-
-        # column 0's shim: W, the four streams' four parts each, y, h: more than its 16 BDs at once
-        aiecc_flags: ClassVar[tuple[str, ...]] = ("--reclaim-runtime-bds",)
-
-        dim: int = param(array=True)
-        gates: int = param(array=True)
-        eps: float = param(array=True)
-        blocks: int = param(array=True)  # N / 64 * K / 256 * 2
-        one: int = param(default=1, init=False, array=True)
-        K: int = param(derive=lambda op: streams * op.dim, array=True)
-        N: int = param(derive=lambda op: op.blocks * CB // (2 * op.K // KT), array=True)
-        block_bytes: int = param(derive=lambda op: B, array=True)
-        aw: int = param(derive=lambda op: 3 * op.dim + op.gates, repr=False)
-        num_aie_columns: int = tunable(domain=widths)
-
-        W = In(blocks, block_bytes, dtype=np.uint8, obj_shape=(1, block_bytes), per=(num_aie_columns,))
-        res = In(K, obj_shape=(aw,), per=(num_aie_columns,))
-        weight = In(K, obj_shape=(aw,), per=(num_aie_columns,))  # on res's channel, after it
-        o = In(dim, obj_shape=(aw,), per=(num_aie_columns,))
-        g = In(gates, obj_shape=(aw,), per=(num_aie_columns,))
-        h = Out(K, obj_shape=(dim,), per=(one,))
-        hn = Out(K, obj_shape=(dim,), per=(one,))
-        y = Out(N, obj_shape=(CB,), per=(num_aie_columns,))
-
-        def validate(self):
-            if self.dim % 32 or self.gates % 16 or self.gates < streams:
-                raise ValueError(f"HcInjectGEMV: streams of {self.dim}, {self.gates} gates")
-
-        def resolve(self, dev):
-            # IRON's budget counts res, weight, o and g a channel each; they share one
-            cbs = self.N // CB
-            cols = self.num_aie_columns or next(c for c in range(COLUMNS, 1, -1) if cbs % c == 0)
-            return self.replace(num_aie_columns=cols)
-
-        def build(self) -> Built:
-            D, K, n = self.dim, self.K, self.num_aie_columns
-            cbs, kbs = self.N // CB // n, K // KT
-            begin, block, end = iron_q4._kernels("q8", K, CB)
-            a_t = np.ndarray[(self.aw,), np.dtype[bfloat16]]
-            x_t = np.ndarray[(K,), np.dtype[bfloat16]]
-            t = np.ndarray[(D,), np.dtype[bfloat16]]
-            common = _common("inject_at", [f"-DHC_D={D}", f"-DHC_EPS={self.eps!r}f", f"-DHC_G={self.gates}",
-                                           f"-DHC_N={streams}", "-DHC_XN=1"])
-            inject = ExternalFunction("hc_inject_norm_at", arg_types=[a_t, t, x_t, np.int32], **common)
-            copy = ExternalFunction("hc_copy_at", arg_types=[x_t, t, np.int32], **common)
-            wf = [ObjectFifo(self.W.obj_type, depth=2) for _ in range(n)]
-            af = [ObjectFifo(a_t, depth=1) for _ in range(n)]
-            yf = [ObjectFifo(self.y.obj_type, depth=2) for _ in range(n)]
-            hf, nf = ObjectFifo(t, depth=1), ObjectFifo(t, depth=1)
-
-            def core(w_f, a_f, y_f, out_f, x, hs, sums, acc, begin, block, end, inject, copy, col):
-                for k in range(streams):
-                    a = a_f.acquire(1)
-                    if col == 0:  # h straight into its object
-                        ho = out_f.acquire(1)
-                        inject(a, ho, x, k)
-                        out_f.release(1)
-                    else:
-                        inject(a, hs, x, k)
-                    a_f.release(1)
-                    if col == 1:
-                        no = out_f.acquire(1)
-                        copy(x, no, k)
-                        out_f.release(1)
-                begin(x, sums, acc)
-                for _ in range_(cbs):
-                    for kb in range_(kbs):
-                        kb32 = index.casts(T.i32(), kb)
-                        for hh in range(2):
-                            w = w_f.acquire(1)
-                            block(w, x, sums, acc, kb32, hh)
-                            w_f.release(1)
-                    y = y_f.acquire(1)
-                    end(acc, y)
-                    y_f.release(1)
-
-            workers = []
-            for c in range(n):
-                out = (hf.prod() if c == 0 else nf.prod() if c == 1 else None)
-                bufs = [Buffer(x_t), Buffer(t), Buffer(np.ndarray[(K // iron_q4.GROUP,), np.dtype[bfloat16]]),
-                        Buffer(np.ndarray[(CB,), np.dtype[np.float32]])]
-                if out is None:
-                    workers.append(Worker(
-                        lambda w_f, a_f, y_f, x, hs, sums, acc, b1, b2, b3, b4, b5, col=c: core(
-                            w_f, a_f, y_f, None, x, hs, sums, acc, b1, b2, b3, b4, b5, col),
-                        [wf[c].cons(), af[c].cons(), yf[c].prod(), *bufs, begin, block, end, inject, copy]))
-                else:
-                    workers.append(Worker(
-                        lambda w_f, a_f, y_f, out_f, x, hs, sums, acc, b1, b2, b3, b4, b5, col=c: core(
-                            w_f, a_f, y_f, out_f, x, hs, sums, acc, b1, b2, b3, b4, b5, col),
-                        [wf[c].cons(), af[c].cons(), yf[c].prod(), out, *bufs, begin, block, end, inject, copy]))
-            self.W.bind([f.prod() for f in wf])
-            for name in ("res", "weight", "o", "g"):
-                getattr(self, name).bind([f.prod() for f in af])
-            self.y.bind([f.cons() for f in yf])
-            self.h.bind([hf.cons()])
-            self.hn.bind([nf.cons()])
-            return Built(workers, [])
-
-        def sequence(self, rt):
-            D, G, K, N, n = self.dim, self.gates, self.K, self.N, self.num_aie_columns
-            rows = N // n
-            for lane in range(n):  # the lane's column blocks, 256 in-features at a time (QGEMV's order)
-                self.W.fill(TAP((self.blocks * B,), lane * (self.blocks // n) * B, [self.blocks // n * B], [1]),
-                            lane=lane, managed=False)
-            for lane in range(n):
-                for k in range(streams):  # a stream's object: its residual, its weight, o, the gates
-                    self.res.fill(TAP((K,), k * D, [D], [1]), lane=lane, managed=False)
-                    self.weight.fill(TAP((K,), k * D, [D], [1]), lane=lane, managed=False)
-                    self.o.fill(TAP((D,), 0, [D], [1]), lane=lane, managed=False)
-                    self.g.fill(TAP((G,), 0, [G], [1]), lane=lane, managed=False)
-            drains = [self.y.drain(TAP((N,), l * rows, [rows], [1]), lane=l, wait=True, managed=False)
-                      for l in range(n)]
-            drains.append(self.h.drain(TAP((K,), 0, [K], [1]), lane=0, wait=True, managed=False))
-            drains.append(self.hn.drain(TAP((K,), 0, [K], [1]), lane=0, wait=True, managed=False))
-            for d in drains:
-                d.await_()
-
-        def ops(self) -> int:
-            return 2 * self.N * self.K + 8 * self.K
-
-        def reference(self, W, res, weight, o, g):
-            h, hn = inject_norm_reference(np.asarray(res).reshape(1, -1), np.asarray(o).reshape(1, -1),
-                                          np.asarray(g).reshape(1, -1)[:, : self.gates], weight, self.eps, streams)
-            w = iron_q4.dequantize_fmt(W, self.N, self.K, "q8").astype(np.float64)
-            y = (w @ np.asarray(hn, np.float64).reshape(-1)).astype(bfloat16)
-            return h.reshape(-1), hn.reshape(-1), y
-
-        def tolerance(self) -> Tolerance:
-            return Tolerance.relative(0.05, 1e-2, note="HcInjectNorm's, then the q8 GEMV's partial sums in bf16")
-
-    return HcInjectGEMV
-
-
-def inject_gemv(res, o, g, weight, eps: float, q, n: int, streams: int = STREAMS):
-    """inject_norm of a decode step's row and q (the next down projection's q8 blocks, n
-    out-features) times its hn in one operator: (h, hn, y), h and hn (1, streams D), y (n,)."""
-    D = o.shape[-1]
-    W = q.reshape(-1, iron_q4_formats()["q8"])
-    return inject_gemv_operator(streams).step(W, res.reshape(streams * D), weight, o.reshape(D),
-                                              g.reshape(g.shape[-1]), dim=D, gates=g.shape[-1], eps=float(eps),
-                                              blocks=W.shape[0])
-
-
-def iron_q4_formats():
-    import iron_q4
-
-    return iron_q4.FORMATS
-
-
 class Rows:
     """Rows each at ``offset`` of a handle of its own (a check's experts' outputs, MoEExperts' y a row):
     HcInjectNorm reads them in place (inject_norm_operator's split); anything else takes them copied
@@ -1209,42 +1033,6 @@ def _check_upmix(args) -> int:
     return 0
 
 
-def _check_inject_gemv(args) -> int:
-    """HcInjectGEMV on random weights (q8, N out-features) against HcInjectNorm and the GEMV in numpy."""
-    import iron
-    import iron_q4
-    from iron_graph import bind_device, export_graph, write_check
-
-    bind_device("npu2", 8)
-    D, S, G, N = args.dim, STREAMS, GATES, args.n
-    rng = np.random.default_rng(9)
-    w = (rng.standard_normal((N, S * D)) * (2 / np.sqrt(S * D))).astype(np.float32)
-    q = iron.param(iron_q4.quantize8(w).reshape(-1))
-    weight = iron.param(bf16(rng.uniform(0.5, 1.5, S * D)))
-
-    class Graph(iron.Graph):
-        def body(self, res, o, g):
-            if args.apart:  # HcInjectNorm then QGEMV, to compare
-                h, hn = inject_norm(res, o, g, weight, 1e-6)
-                return h, hn, iron_q4.q_linear(hn.reshape(S * D), q, N, S * D, "q8")
-            return inject_gemv(res, o, g, weight, 1e-6, q, N)
-
-        def reference(self, res, o, g):
-            op = inject_gemv_operator(S)(dim=D, gates=G, eps=1e-6, blocks=N // iron_q4.CB * 2 * (S * D // iron_q4.K_TILE))
-            h, hn, y = op.reference(np.asarray(q).reshape(-1, iron_q4.FORMATS["q8"]), res, np.asarray(weight), o, g)
-            return h.reshape(1, -1), hn.reshape(1, -1), y
-
-    g = Graph()
-    cg = g.compile(res=(1, S * D), o=(1, D), g=(1, G))
-    m = export_graph(cg, args.out, "injectgemv", dict(dim=D))
-    print(cg.plan.report("injectgemv"))
-    write_check(g, m, args.out, dict(res=bf16(rng.standard_normal((1, S * D)) * 3),
-                                     o=bf16(rng.standard_normal((1, D)) * 5),
-                                     g=bf16(rng.standard_normal((1, G)) * 2)), None)
-    print(f"{args.out}: HcInjectGEMV of {S} x {D} into {N}")
-    return 0
-
-
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -1256,14 +1044,7 @@ def main(argv=None) -> int:
     u.add_argument("out", type=Path)
     u.add_argument("--dim", type=int, default=2048)
     u.add_argument("--rows", type=int, default=1)
-    j = sub.add_parser("injectgemv", help="export a graph of one HcInjectGEMV and its check")
-    j.add_argument("out", type=Path)
-    j.add_argument("--dim", type=int, default=2048)
-    j.add_argument("--n", type=int, default=320)
-    j.add_argument("--apart", action="store_true", help="HcInjectNorm and QGEMV apart, to compare")
     a = ap.parse_args(argv)
-    if a.cmd == "injectgemv":
-        return _check_inject_gemv(a)
     return _check_upmix(a) if a.cmd == "upmix" else _check(a)
 
 

@@ -572,8 +572,8 @@ models:
       version: 1
       code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", internal/chat/model.go, internal/llm/qwen4, "!internal/llm/qwen4/ngram.go", "!internal/llm/qwen4/ngramtable.go", "!internal/llm/qwen4/advise_unix.go", "!internal/llm/qwen4/advise_other.go", "!internal/llm/qwen4/derive.go", internal/mxfp4/encode.go, internal/llm/experts, "!internal/llm/experts/host.go", "!internal/llm/experts/prefill.go", "!internal/llm/experts/placement.go", "!internal/llm/experts/debug.go", "!internal/llm/experts/pack.go", "!internal/llm/experts/prefetch.go", "!internal/llm/experts/fetch.go", "!internal/llm/experts/runtimes.go", "!internal/llm/experts/usage.go", "!internal/llm/experts/wire_unix.go", "!internal/llm/experts/wire_other.go", "!internal/llm/experts/mxfp4file.go", "!internal/llm/experts/wire_windows.go"]
     amd:
-      # (version 2: the decode step's injection fused with the next down projection, the next
-      # layer's experts guessed into the places, router-guess.bin)
+      # (version 2: the next layer's experts guessed into the places, router-guess.bin; 16 GB in 3
+      # bits)
       version: 2
       # the tokenizer as its binary file (tokenizer.tok), which the runtime maps (iron_qwen4 puts
       # the release's tokenizer-compat/tokenizer.json in the export)

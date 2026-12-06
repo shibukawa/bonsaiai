@@ -568,7 +568,7 @@ the MXFP4 table), through `ironlm`.
     experts.bin out of the page cache first (`posix_fadvise` DONTNEED): 18.2 % copied in, 16.2 ms
     a step, 181 ms a step (5.5 tokens/s). The recipes: 16 GB the 2 bits in 48 places, 24 GB q3k in
     192, 48 GB q4 (with the check of drafts and MTP).
-- **16 GB in 3 bits, the places' guesses, the injection fused with the down** (2026-12-06):
+- **16 GB in 3 bits, the places' guesses** (2026-12-06):
   - The 16 GB recipe q3k in 40 places (about the memory of 2 bits in 48, the places' tables 1.9 GiB):
     rounded with the statistics 7.570 / 4.051 (the 2 bits 8.141 / 4.301), 179 ms a step (the 2 bits
     175), under a 12 GB cap with experts.bin out of the page cache 191 ms (181). With the check of
@@ -582,11 +582,6 @@ the MXFP4 table), through `ironlm`.
     (16), a step's copies 5.9 → 4.0 ms; from the page cache 175-184 → 172 ms a step, under the 12 GB cap
     197 → 191 ms (24 guesses 208 ms: the misses' reads and the guesses' share the disk). The guess on
     the critical path (the router reads 2 MiB a layer) made a step 178 ms, hence the goroutine.
-  - The decode step's injection and norm with the next down GEMV in one operator
-    (`iron_hc.inject_gemv`, HcInjectGEMV): each of the GEMV's columns makes the four streams' injection
-    and norm into its own x (`hc_inject_norm_at`, microseconds a stream), column 0 sends out h, column 1
-    hn. Alone HcInjectNorm and QGEMV 0.324 → 0.214 ms, 81 of them a step; the synthetic model's logits
-    the same as without (`QWEN4_FUSE_DOWN=0` turns it off).
   - The 2- and 3-bit rounding 128 rows at a time over threads (`iron_qwen35.quantize_experts`, the
     same bytes): 6 experts 1.2 → 0.31 s; the real q3k export's experts about 2 hours → 30 minutes.
 - Not yet: a 16 GB machine itself, the 24 GB variant measured, 24 GB as q4 in 128 places (the same
@@ -597,6 +592,12 @@ the MXFP4 table), through `ironlm`.
 
 ## Not adopted
 
+- Qwen4 on AMD, the decode step's injection and norm with the next down GEMV in one operator
+  (HcInjectGEMV: each of the GEMV's columns made the four streams' injection and norm into its own x,
+  column 0 sending out h, column 1 hn): alone HcInjectNorm and QGEMV 0.324 → 0.214 ms, 81 of them a
+  step, the perplexity the same (7.2568 / 3.9376), but the decode step the same (150-156 ms) and chat
+  with MTP the same (prose 6.4-6.7, code 7.7-8.0 tokens/s): in the step's command the operator alone's
+  saving does not show.
 - Qwen4 on AMD, the 2- and 3-bit kernels without the codes' conversion to bf16 (1 + q / 8's bits made
   straight, 0x3F80 | q << 4, the levels' offset 2 q - top through each sub block's sum of x into the
   scale): a 12800 × 2048 GEMV alone q2k 0.813 → 0.677 ms, q3k 0.995 → 0.932 ms, but the experts'
