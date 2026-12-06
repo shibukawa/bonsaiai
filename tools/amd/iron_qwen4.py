@@ -417,6 +417,7 @@ class Qwen4MTP(iron.Graph):
         self.fc_hidden = Linear(D, D, False, precision=c.precision)
         lc = dataclasses.replace(c, layer_types=tuple(c.layer_types) + ("full_attention",), num_hidden_layers=L + 1)
         self.layers = [Qwen4Layer(lc, L)]
+        self.layers[0].mlp.pooled = False  # its experts all held (not in experts.bin's places)
         self.hyper_connection_mixer = Hyper(c, False)
 
     def load_state_dict(self, tree, *, path: str = "") -> None:
@@ -675,7 +676,9 @@ def bonsaiai_model(a, name: str):
 
         cfg = json.loads((root / "config.json").read_text())
         layers = int(cfg.get("text_config", cfg)["num_hidden_layers"])
-        iron_qwen35.EXPERTS_FMT["plan"] = iron_qwen35.parse_experts_format(a.experts_format, layers)
+        iron_qwen35.EXPERTS_FMT["plan"] = plan = iron_qwen35.parse_experts_format(a.experts_format, layers)
+        if layers - 1 in plan:  # the MTP layer's experts (layer `layers`) as the last layer's
+            plan[layers] = plan[layers - 1]
         if getattr(a, "experts_stats", ""):
             st = np.load(a.experts_stats)
             iron_qwen35.EXPERTS_FMT["stats"] = {k: st[k] for k in ("In", "Act", "N")}

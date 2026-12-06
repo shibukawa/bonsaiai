@@ -679,7 +679,8 @@ class SparseMoe(iron.Graph):
         dn_t = iron_moe.quantize_experts(downs, self.fmt, imp[1] if imp else None)
         self.gu_bytes = gu_t.nbytes // (N + 1)
         self.down_bytes = dn_t.nbytes // (N + 1)
-        P = self.places = POOL["places"] or N
+        # the places (POOL), or every expert: a layer outside the pool (Qwen4's MTP layer, pooled False)
+        P = self.places = (POOL["places"] or N) if getattr(self, "pooled", True) else N
         if P < N:  # the places zeros (bonsaiai fills them), then the shared expert; every expert's in experts.bin
             gb, db = gu_t.reshape(-1).view(np.uint8), dn_t.reshape(-1).view(np.uint8)
             self.write_pool(gb[: N * self.gu_bytes], db[: N * self.down_bytes])
@@ -756,8 +757,6 @@ class SparseMoe(iron.Graph):
         step's (MoEExperts), the offsets those values."""
         R, E = hn.shape
         I = self.inter
-        if self.places != self.n:
-            raise SystemExit("--verify with --expert-places: a check's rows are routed by expert, not by place")
         # the router's bf16 GEMV of the decode step over the rows at once (its batches, one matrix;
         # a GEMM takes rows in 256s)
         from iron.operators.gemv import GEMV

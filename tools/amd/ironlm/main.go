@@ -401,7 +401,7 @@ func verifyCheck(ctx context.Context, m *iron.Model) {
 		cos, rel := compare(got[r], want[r])
 		g, w := argmax(got[r]), argmax(want[r])
 		fmt.Printf("row %d: cosine %.6f, largest error %.4f of the largest logit, top %d (decode %d)\n", r, cos, rel, g, w)
-		if cos < 0.99 {
+		if !(cos >= 0.99) { // NaN too
 			bad++
 		}
 	}
@@ -424,7 +424,7 @@ func verifyCheck(ctx context.Context, m *iron.Model) {
 		ref := steps(append(slices.Clone(check[:k]), next))
 		cos, rel := compare(l, ref[k])
 		fmt.Printf("keep %d, then a step: cosine %.6f, largest error %.4f, top %d (decode %d)\n", k, cos, rel, argmax(l), argmax(ref[k]))
-		if cos < 0.99 {
+		if !(cos >= 0.99) { // NaN too
 			bad++
 		}
 	}
@@ -451,7 +451,7 @@ func verifyCheck(ctx context.Context, m *iron.Model) {
 		ref := steps(append(slices.Clone(check[:k]), next[0]))
 		cos, rel := compare(got[0], ref[k])
 		fmt.Printf("keep %d, then a check: cosine %.6f, largest error %.4f, top %d (decode %d)\n", k, cos, rel, argmax(got[0]), argmax(ref[k]))
-		if cos < 0.99 {
+		if !(cos >= 0.99) { // NaN too
 			bad++
 		}
 	}
