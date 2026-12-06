@@ -39,3 +39,14 @@ func TestExpertsPlans(t *testing.T) {
 		t.Errorf("LowbitDir %s", d)
 	}
 }
+
+// Qwen4-35B-A3B's recipe lets it check a draft a call (routed_draft, read as Prepare reads it).
+func TestRoutedDraft(t *testing.T) {
+	m, ok := Lookup("Qwen4-35B-A3B")
+	if !ok {
+		t.Fatal("no Qwen4-35B-A3B")
+	}
+	if v := RecipeValue(m.Name, m.Source(), "coreai", "routed_draft"); v != "2" {
+		t.Errorf("routed_draft %q, want 2 (a string: RecipeValue reads strings)", v)
+	}
+}

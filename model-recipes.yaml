@@ -586,7 +586,7 @@ models:
       # the kept rows): prompt lookup's drafts 3.9-4.3 tokens/s on code that copies the prompt
       # against 2.4-3.3 with programs of 1, prose 2.7-3.3 against 2.6-3.0 (M2 16 GB short of
       # memory, in turn; docs/design/llm-qwen.md)
-      convert: {format: lut8, quant: kmeans-minmax, format_for: ["lm_head=lut6r"], routed_draft: 2}
+      convert: {format: lut8, quant: kmeans-minmax, format_for: ["lm_head=lut6r"], routed_draft: "2"}
       # the experts the host runs in internal/lowbit's 2 and 3 bit formats, by models.yaml's
       # experts (bonsaiai-dev lowbit -plan): 2bit after Unsloth's UD-IQ2_XXS of Qwen4-35B-A3B (the
       # down one step above the gate and up, the later layers higher) with the gate and up of
