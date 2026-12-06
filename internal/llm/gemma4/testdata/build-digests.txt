@@ -1,0 +1,25 @@
+# case	program weights features: written by go test -run TestBuildDigests -update-digests
+cache q1	228d70ee12ebd685 cde544545f9c6786 c27d32bf0428fed8
+cache q4	7cdfd18705ad0f3b cde544545f9c6786 2683667595d4155d
+cache q4 lastrow	639a3004cff5576f cde544545f9c6786 f137c30728e94bb8
+cache q4 layers 1..	72b57ffeb9cd1d27 32641706862f83c3 d71badad87805065
+cache q4 layers 1..2	2b223bad55b0649c d88ccb94d659fa56 4080e3f41d8b6de8
+cache q4 nohead	6d0e55c2edc02228 031c7db02246dc6c 455233db947be070
+cache q4 short	81e9dd6a8b20d5a9 cde544545f9c6786 ac1adcd1590b92b0
+layers 0..1 s6	d8f128f9b099686c 3950a3bc2d0c9895 6c61dd1388c4fad0
+layers 1.. s6	f2d25dff87f0ad4c 43743fcdcb4368b0 41865897c070a1a2
+paged q1 part 5..6	44f421e325925415 1223d3cb6d712497 20d902f079cfe5e8
+paged q4 part 0..2	b1196c6a0ae55828 001763ac7273435f c3ff9e2d0ad75f22
+paged q4 part 2..5	94ad5d1b2c9ac13d 094d2ef876fd64d6 ff0d49fdf754cfcc
+paged q4 part 5..6	426a745caa964b7b 1223d3cb6d712497 b810bbdf69bfcddc
+paged q4 part 5..6 lastrow	9d61f8e3c99f0d0b 1223d3cb6d712497 126bf9362b034865
+paged step inputs	2523fd16d0d13a0c55cde9c8f0dde64f
+shared cache q4 layers 0..3 lastrow	5530912d243c0c56 b6531a5bc693d166 7a95c14b942c6c90
+shared cache q4 layers 0..4 lastrow	6218a92c974391bc c3e64bce33e99301 7a95c14b942c6c90
+shared cache q4 layers 3.. lastrow	e986b55c2caac63b 43032075af0650ae 626914cf4d973373
+shared cache q4 layers 4.. lastrow	0713b5096b71a0fa 187d0f51b204c1e0 626914cf4d973373
+shared s6 layers 0..3	c9eccad67ee52c6a 3a176db3206add1c 6bc465f195ff2826
+shared s6 layers 3..	c9edc00067484a36 725d1884fe2887c7 2be701e24c3da3ae
+step inputs	102d24e65a915cfd73a91a4fc900a048
+whole s6 fp16	404c0a8635ee3d90 272cf263b09c642d c28021294d25dc06
+whole s6 lut4	b684cb3ea0460a3e cf6a805ad81e54b8 c28021294d25dc06
