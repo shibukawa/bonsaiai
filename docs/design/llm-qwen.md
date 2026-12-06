@@ -533,6 +533,21 @@ Speed-ups since (M2 16 GB, `2bit`, 2026-12-06):
   5.1, as after a short prompt. `Choose` is called a query a goroutine at once: its arrays are a
   call's own (a `sync.Pool`).
 
+- **Tried, not adopted** (M2 16 GB, `2bit`, 2026-12-06):
+  - *Checking a draft a call (q2), toward the MTP layer's drafts*: the programs of 2 tokens a call
+    for the drafts of the prompt (lookup): 6.0-8.3 tokens/s against q1's 7.7-9.3 (3 prompts of code
+    that copy the prompt, 3 of prose, twice), slower even where the drafts hit. Each call runs its
+    experts on 2 rows (a call without a draft too: the program of 2 has no `last`), the one row's
+    ways (the next layer's guess, the cold reads, `runRow`) are lost, and a draft refused runs the
+    call again (Qwen4's windows and recurrent state are replaced whole, no replay). The MTP layer
+    (its own 256 experts, the model's 4 streams before the mixer as its input) would need these
+    first, and the derived checkpoint and the packs again.
+  - *A prompt's hot experts on the Neural Engine with the experts in 2 and 3 bits* (the MXFP4
+    pack's `tryRunPrefillNPU`, each row of a lowbit matrix made int8 with a scale of the row): a
+    prompt of 3210 tokens read in 186 s against 36 on the CPU. Making a hot expert's whole
+    matrices int8 costs more than its rows on the CPU (`Rows4`), and with the experts in the
+    background the Neural Engine is the busier side already.
+
 Power and CPU (M2 16 GB, `2bit`; `powermetrics` every 0.5 s, the engine's CPU by `ps` every second,
 memwatch; 2026-12-06): idle 0.71 W; reading a prompt of 3194 tokens (46.6 s) the CPU 10.93 W, the
 Neural Engine 1.00 W, the engine 279 % of a core (the experts' rows on the CPU, the clusters 76 % (E)
