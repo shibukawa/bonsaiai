@@ -82,14 +82,16 @@ func IsIronExport(dir string) bool {
 		return false
 	}
 	var m ironModel
-	if json.Unmarshal(raw, &m) != nil || m.Kind != "moss-sfx" || m.Group <= 0 || DitLayers%m.Group != 0 {
+	if json.Unmarshal(raw, &m) != nil || m.Kind != "moss-sfx" || m.Group <= 0 || DitLayers%m.Group != 0 || m.check() != nil {
 		return false
 	}
 	need := []string{"text/manifest.json", "dit-context/manifest.json", "host/text.safetensors", "host/timing.safetensors",
 		"tokenizer/tokenizer.json", "text_encoder/config.json"}
-	for first := 0; first < DitLayers; first += m.Group {
-		rel, _ := filepath.Rel(dir, groupDir(dir, first, m.Pair))
-		need = append(need, filepath.Join(rel, "manifest.json"))
+	for _, frames := range m.lengths() {
+		for first := 0; first < DitLayers; first += m.Group {
+			rel, _ := filepath.Rel(dir, groupDirOf(dir, first, m.Pair, frames))
+			need = append(need, filepath.Join(rel, "manifest.json"))
+		}
 	}
 	if m.Pair {
 		need = append(need, "dit-textkv/manifest.json")
@@ -118,11 +120,45 @@ type ironModel struct {
 	// Pair: the DiT's groups run both branches of the guidance at once (dit-pair-N, the
 	// script's --cfg-pair) with the text's keys and values of dit-textkv
 	Pair bool `json:"pair"`
+	// Frames are the windows of the pair groups (the script's --frames: Frames, then longer
+	// ones of Lengths, dit-pair-fF-N); none: Frames alone (an export made before them)
+	Frames []int `json:"frames"`
+}
+
+// lengths are the windows of the export's groups (Frames alone for an export of none).
+func (m ironModel) lengths() []int {
+	if len(m.Frames) == 0 {
+		return []int{Frames}
+	}
+	return m.Frames
+}
+
+// check reports windows the runtime does not run: Frames first, the others Lengths of pair groups.
+func (m ironModel) check() error {
+	if len(m.Frames) == 0 {
+		return nil
+	}
+	if m.Frames[0] != Frames || (len(m.Frames) > 1 && !m.Pair) {
+		return fmt.Errorf("sfx: the windows %v of an export (pair %v): %d first, longer ones of pair groups", m.Frames, m.Pair, Frames)
+	}
+	for _, n := range m.Frames {
+		if !slices.Contains(Lengths, n) {
+			return fmt.Errorf("sfx: an export's window of %d frames, not one of %v", n, Lengths)
+		}
+	}
+	return nil
 }
 
 // groupDir is the directory of the DiT's group from first in an export (pair: its dit-pair-N).
-func groupDir(dir string, first int, pair bool) string {
-	if pair {
+func groupDir(dir string, first int, pair bool) string { return groupDirOf(dir, first, pair, Frames) }
+
+// groupDirOf is groupDir over a window of frames: dit-pair-fF-N for a pair group over a longer
+// one than Frames (tools/amd/iron_moss_sfx.py's pair_name).
+func groupDirOf(dir string, first int, pair bool, frames int) string {
+	switch {
+	case pair && frames != Frames:
+		return filepath.Join(dir, fmt.Sprintf("dit-pair-f%d-%d", frames, first))
+	case pair:
 		return filepath.Join(dir, fmt.Sprintf("dit-pair-%d", first))
 	}
 	return filepath.Join(dir, fmt.Sprintf("dit-blocks-%d", first))
@@ -141,6 +177,9 @@ func AMDPaths(dir string) (Paths, error) {
 	if m.Group <= 0 || DitLayers%m.Group != 0 {
 		return Paths{}, fmt.Errorf("sfx: %s/model.json: group %d does not divide the DiT's %d blocks", dir, m.Group, DitLayers)
 	}
+	if err := m.check(); err != nil {
+		return Paths{}, fmt.Errorf("%s: %w", dir, err)
+	}
 	p := Paths{Dir: dir, Text: []string{filepath.Join(dir, "text")}, Context: filepath.Join(dir, "dit-context"), AMD: true, Group: m.Group,
 		Host: map[string][]string{"": {filepath.Join(dir, "host", "text.safetensors")}, "dit.": {filepath.Join(dir, "host", "timing.safetensors")}}}
 	for first := 0; first < DitLayers; first += m.Group {
@@ -148,6 +187,15 @@ func AMDPaths(dir string) (Paths, error) {
 	}
 	if m.Pair {
 		p.TextKV = filepath.Join(dir, "dit-textkv")
+	}
+	if len(m.Frames) > 1 {
+		// the longer windows' groups, graphs of their own (Windows, as the Hexagon NPU's programs)
+		p.Frames, p.Windows = slices.Clone(m.Frames), map[int][]string{}
+		for _, n := range m.Frames[1:] {
+			for first := 0; first < DitLayers; first += m.Group {
+				p.Windows[n] = append(p.Windows[n], groupDirOf(dir, first, m.Pair, n))
+			}
+		}
 	}
 	for _, st := range DACStages() {
 		p.Stages = append(p.Stages, dacStage(dir, st.Index))
@@ -220,9 +268,9 @@ func PrepareAMD(ctx context.Context, m chat.Model, text string, log io.Writer) (
 	return AMDPaths(out)
 }
 
-// pairRows are the rows of a branch in a pair group's input and output (the frames padded to
-// the GEMMs' 512).
-const pairRows = 1536
+// pairRows are the rows of a branch in a pair group's input and output over frames: the frames
+// padded to the GEMMs' 512 (tools/amd/iron_moss_sfx.py's rows_of; 1536 for Frames).
+func pairRows(frames int) int { return (frames + 511) / 512 * 512 }
 
 // named is a program whose states the host writes (iron.GraphProgram).
 type stateful interface {
@@ -284,13 +332,15 @@ func putBF16(b []byte, xs []float32) {
 	}
 }
 
-// velocityPair is the conditional and the unconditional velocities at x in one pass of the pair
-// groups (TextKV set).
+// velocityPair is the conditional and the unconditional velocities at x (frames rows) in one
+// pass of the pair groups over frames (TextKV set).
 func (d *DiT) velocityPair(ctx context.Context, x []float32, timestep float64) (vp, vn []float32, err error) {
+	frames := len(x) / LatentDim
+	rows := pairRows(frames)
 	temb, tmod := d.Timing.Embed(timestep)
-	h := make([]float32, 2*pairRows*LatentDim)
+	h := make([]float32, 2*rows*LatentDim)
 	copy(h, x)
-	copy(h[pairRows*LatentDim:], x)
+	copy(h[rows*LatentDim:], x)
 	first := 0
 	for i, p := range d.Groups {
 		n := d.Sizes[i]
@@ -299,8 +349,8 @@ func (d *DiT) velocityPair(ctx context.Context, x []float32, timestep float64) (
 		}
 		first += n
 	}
-	if len(h) != 2*pairRows*LatentDim {
-		return nil, nil, fmt.Errorf("sfx: the pair DiT gave %d values", len(h))
+	if len(h) != 2*rows*LatentDim {
+		return nil, nil, fmt.Errorf("sfx: the pair DiT gave %d values, not 2 x %d x %d", len(h), rows, LatentDim)
 	}
-	return h[:Frames*LatentDim], h[pairRows*LatentDim : pairRows*LatentDim+Frames*LatentDim], nil
+	return h[:frames*LatentDim], h[rows*LatentDim : rows*LatentDim+frames*LatentDim], nil
 }

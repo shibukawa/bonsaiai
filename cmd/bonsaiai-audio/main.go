@@ -115,7 +115,7 @@ type GenerateCmd struct {
 	Model    string         `short:"m" default:"music" placeholder:"NAME" help:"The model: a name, a family or a use of models.yaml (music; sfx, moss-soundeffect; a family alone picks for the machine's memory, or for the memory a tag names: moss-soundeffect:8gb)."`
 	Out      string         `short:"o" placeholder:"FILE" help:"The file to write, in the format of its extension: .wav, .mp3, .flac, .ogg or .opus (Opus), .aac, .m4a, .webm (-: WAV to stdout); without it the sound plays through the speakers."`
 	Play     bool           `help:"Play through the speakers (music: as it is generated) besides writing --out."`
-	Duration *time.Duration `placeholder:"10s" help:"How long: 10s, 2m, 1m30s (default 10s; music with --notes: the MIDI file's length; sound effects up to 1m: over 30s from a longer window, whose first load compiles a while; 30s on AMD's and Intel's NPUs and the CPU)."`
+	Duration *time.Duration `placeholder:"10s" help:"How long: 10s, 2m, 1m30s (default 10s; music with --notes: the MIDI file's length; sound effects up to 1m: over 30s from a longer window, whose first load compiles a while; 30s on Intel's NPU, the CPU and an AMD export without the window)."`
 	Fade     *time.Duration `placeholder:"2s" help:"Fade out over the last part (music: 2s by default, 0 to stop where the generation does; sound effects: none by default)."`
 	Seed     uint64         `placeholder:"N" help:"The random seed (0: a new one)."`
 	CPU      bool           `name:"cpu" help:"Run the programs with the CPU interpreter instead of the NPU (slow)."`

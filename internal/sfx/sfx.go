@@ -168,7 +168,7 @@ type Paths struct {
 	// programs over Frames alone
 	Frames []int
 	// Windows are the DiT's groups over each of Frames but Frames itself, as programs of their
-	// own (windowPrograms); Blocks are those over Frames
+	// own (windowPrograms; AMD's graphs dit-pair-fF-N, AMDPaths); Blocks are those over Frames
 	Windows map[int][]string
 	Stages  []string // the decoder's stages
 	TextCfg *qwen3.Config
@@ -549,17 +549,13 @@ func Open(p Paths, dev *bonsaiai.Device) (*Generator, error) {
 
 // FramesFor is the latents a sound of seconds is denoised over: the shortest of the DiT's
 // lengths that holds it (LengthFor), Frames for programs over Frames alone (an export of
-// DitRevision 1, AMD's graphs, Core ML's and Intel's programs; the Hexagon NPU's have Windows).
-func (g *Generator) FramesFor(seconds float64) int {
-	if g.p.AMD {
-		return Frames
-	}
-	return LengthFor(g.p.Frames, seconds)
-}
+// DitRevision 1, AMD's graphs exported before their windows, Core ML's and Intel's programs; the
+// Hexagon NPU's and AMD's have Windows).
+func (g *Generator) FramesFor(seconds float64) int { return LengthFor(g.p.Frames, seconds) }
 
 // Lengths are the latents the DiT's programs run over (Paths.Frames, else Frames alone).
 func (g *Generator) Lengths() []int {
-	if len(g.p.Frames) == 0 || g.p.AMD {
+	if len(g.p.Frames) == 0 {
 		return []int{Frames}
 	}
 	return slices.Clone(g.p.Frames)
