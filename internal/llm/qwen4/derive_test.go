@@ -11,17 +11,35 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/shibukawa/bonsaiai/internal/llm"
 	"github.com/shibukawa/bonsaiai/internal/llm/qwen35"
 	"github.com/shibukawa/bonsaiai/internal/mxfp4"
 	"github.com/shibukawa/bonsaiai/internal/safetensors"
 )
 
 // tinyRelease writes the tiny model (tinyJSON) as its release would be: every tensor in bf16 in
-// two files with an index, the experts fused, the n-gram table in shards with its buffers, an
-// indexer's tensor and the vision encoder's and the MTP layer's, and the compatible tokenizer.
+// two files with an index, the experts fused, the n-gram table in shards with its buffers, the
+// vision encoder's and the MTP layer's tensors, and the compatible tokenizer.
 func tinyRelease(t *testing.T) (dir string, c *Config) {
 	t.Helper()
-	c, w := tiny(t)
+	return writeRelease(t, []byte(tinyJSON))
+}
+
+// writeRelease writes the model of config.json raw as its release would be (tinyRelease), its
+// weights synthetic (llm.NewSynthetic) in bf16.
+func writeRelease(t *testing.T, raw []byte) (dir string, c *Config) {
+	t.Helper()
+	c, err := ParseConfig(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := llm.NewSynthetic(c)
+	E, H, I := c.NumExperts, c.HiddenSize, c.MoEIntermediate
+	for l := range c.NumLayers {
+		x := c.layer(l) + "mlp.experts."
+		w[x+"gate_up_proj"] = []int{E, 2 * I, H}
+		w[x+"down_proj"] = []int{E, H, I}
+	}
 	g, err := c.NGram()
 	if err != nil {
 		t.Fatal(err)
@@ -29,11 +47,10 @@ func tinyRelease(t *testing.T) (dir string, c *Config) {
 	dim := c.NGramHeadDim()
 	p := c.layer(c.NGramLayer()) + "ple.ple_embedding."
 	extra := map[string][]int{
-		p + "ngram_embedding.shard_0.weight":                  {int(g.TableRows) / 2, dim},
-		p + "ngram_embedding.shard_1.weight":                  {int(g.TableRows) / 2, dim},
-		c.layer(3) + "self_attn.indexer.index_qk_proj.weight": {48, c.HiddenSize},
-		"model.visual.patch_embed.weight":                     {4, 4},
-		"mtp.fc_hidden.weight":                                {4, 4},
+		p + "ngram_embedding.shard_0.weight": {int(g.TableRows) / 2, dim},
+		p + "ngram_embedding.shard_1.weight": {int(g.TableRows) / 2, dim},
+		"model.visual.patch_embed.weight":    {4, 4},
+		"mtp.fc_hidden.weight":               {4, 4},
 	}
 	for k, v := range extra {
 		w[k] = v
@@ -74,7 +91,7 @@ func tinyRelease(t *testing.T) (dir string, c *Config) {
 	}
 	idx, _ := json.Marshal(map[string]any{"weight_map": wm})
 	os.WriteFile(filepath.Join(dir, "model.safetensors.index.json"), idx, 0o644)
-	os.WriteFile(filepath.Join(dir, "config.json"), []byte(tinyJSON), 0o644)
+	os.WriteFile(filepath.Join(dir, "config.json"), raw, 0o644)
 	os.MkdirAll(filepath.Join(dir, "tokenizer-compat"), 0o755)
 	os.WriteFile(filepath.Join(dir, "tokenizer-compat", "tokenizer.json"), []byte(`{"compat": true}`), 0o644)
 	return dir, c
@@ -105,7 +122,7 @@ func TestDeriveMXFP4(t *testing.T) {
 	b, _ := os.ReadFile(filepath.Join(out, "model.safetensors.index.json"))
 	json.Unmarshal(b, &ix)
 	for name := range ix.WeightMap {
-		if strings.Contains(name, "ple_embedding") || strings.Contains(name, "indexer") || strings.HasPrefix(name, "model.visual.") || strings.HasPrefix(name, "mtp.") {
+		if strings.Contains(name, "ple_embedding") || strings.HasPrefix(name, "model.visual.") || strings.HasPrefix(name, "mtp.") {
 			t.Errorf("%s was kept", name)
 		}
 	}

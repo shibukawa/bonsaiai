@@ -35,8 +35,9 @@ var chatRole = &airole.Role{
 	// model's scale of the values' weights (paged.Shape.OutScale: Qwen3's), which Prepare does;
 	// 2: Qwen3.5's too; 3: the tokenizer as its binary file (chat.PrepareTokenizer): a store
 	// prepared before named the checkpoint's tokenizer.json, which a checkpoint fetched since is
-	// without
-	Revision: 3,
+	// without; 4: the experts the host runs in a pack of 2 and 3 bits by the machine's memory
+	// (models.yaml's experts, Setup.Experts): a store prepared before named the MXFP4 pack's
+	Revision: 4,
 }
 
 // Message is a turn of a conversation.

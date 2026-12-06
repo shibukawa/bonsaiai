@@ -40,6 +40,7 @@ import (
 	"github.com/shibukawa/bonsaiai/cmd/bonsaiai-dev/generate"
 	"github.com/shibukawa/bonsaiai/cmd/bonsaiai-dev/info"
 	"github.com/shibukawa/bonsaiai/cmd/bonsaiai-dev/irdiff"
+	"github.com/shibukawa/bonsaiai/cmd/bonsaiai-dev/lowbit"
 	"github.com/shibukawa/bonsaiai/cmd/bonsaiai-dev/modelscmd"
 	"github.com/shibukawa/bonsaiai/cmd/bonsaiai-dev/mxfp4"
 	"github.com/shibukawa/bonsaiai/cmd/bonsaiai-dev/ngram"
@@ -68,6 +69,7 @@ type cli struct {
 	Prebuild   tool           `cmd:"" passthrough:"all" help:"Compile Core AI programs ahead of time with coreai-build, X.ARCH.aimodelc beside each X.aimodel of an export (macOS, Xcode 27's Metal Toolchain)."`
 	Report     tool           `cmd:"" passthrough:"all" help:"Check every NPU with bundled test models and print a report for an issue (was report)."`
 	Mxfp4      tool           `cmd:"" name:"mxfp4" passthrough:"all" help:"Write a Qwen3.5-MoE or Qwen4-MoE checkpoint (Qwen3.6-35B-A3B, Qwen4-35B-A3B and its n-gram table) with its experts in MXFP4, read a layer at a time from Hugging Face or a directory, for the experts the CPU runs."`
+	Lowbit     tool           `cmd:"" name:"lowbit" passthrough:"all" help:"Write a pack of a model's experts (Qwen4-35B-A3B's) with the layers a plan names in 2 and 3 bit K quants, from the bf16 release, weighted by the importance moe.stats measured, for the CPU on 16 GB."`
 	Ngram      tool           `cmd:"" name:"ngram" passthrough:"all" help:"Write the n-gram embedding table of a Qwen4-MoE checkpoint (Qwen4-35B-A3B) in 4 bit MXFP4 rows, read a piece at a time from Hugging Face or a directory, for the host to map."`
 	Xclbin     tool           `cmd:"" passthrough:"all" help:"Package an mlir-aie design into an xclbin without XRT, in place of xclbinutil (was bonsaiai-xclbin)."`
 	Models     modelscmd.Cmd  `cmd:"" help:"The models' conversions, MODEL/TARGET (amd-xdna2, coreai, coreai-ARCH), the same commands on every OS: fetch them here, package them (made here unless a source has them, and put in the sources), push what was made by hand, put them on Hugging Face (hf)."`
@@ -78,7 +80,7 @@ type cli struct {
 var mains = map[string]func(){
 	"check": check.Main, "convert": convert.Main, "generate": generate.Main, "formats": formats.Main,
 	"info": info.Main, "irdiff": irdiff.Main, "probe": probe.Main, "powerbench": powerbench.Main, "prebuild": prebuild.Main, "report": report.Main,
-	"xclbin": xclbin.Main, "mxfp4": mxfp4.Main, "ngram": ngram.Main,
+	"xclbin": xclbin.Main, "mxfp4": mxfp4.Main, "lowbit": lowbit.Main, "ngram": ngram.Main,
 }
 
 func main() {

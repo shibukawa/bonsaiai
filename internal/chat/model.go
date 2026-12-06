@@ -274,7 +274,10 @@ type Setup struct {
 	// FormatFor gives some tensors another format than Format (llm.Options.FormatFor,
 	// "SUBSTRING=FORMAT" entries, such as per_layer=lut8); the programs' names carry them.
 	FormatFor []string
-	Log       io.Writer
+	// Experts is the format of the experts the host runs (Run.Experts: a plan of the recipe's
+	// apple.experts in 2 and 3 bits, lowbitexperts.go), "" or ExpertsMXFP4 for the checkpoint's.
+	Experts string
+	Log     io.Writer
 }
 
 // TokenizerFiles are the files of an architecture's tokenizer in its checkpoint, the one
@@ -418,9 +421,15 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 			return c.Weights, nil
 		})
 	}
+	var lowbit *lowbitExperts
 	if hostExperts {
-		if err := prepareHostExperts(ctx, modelNamed(c.Name), s.Repo, model, checkpoint, s.Log); err != nil {
+		if lowbit, err = takeLowbit(ctx, s, modelNamed(c.Name)); err != nil {
 			return Config{}, err
+		}
+		if lowbit == nil || !lowbit.here { // the MXFP4 pack: run, or the lowbit pack made from it
+			if err := prepareHostExperts(ctx, modelNamed(c.Name), s.Repo, model, checkpoint, s.Log); err != nil {
+				return Config{}, err
+			}
 		}
 	}
 	// the exports models.yaml pins for what this run is (its slots: the definitions' settings,
@@ -480,6 +489,14 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 		if err := h.made(ctx, s, c); err != nil {
 			return Config{}, err
 		}
+	}
+	if lowbit != nil {
+		if !lowbit.here {
+			if err := makeLowbit(ctx, s, modelNamed(c.Name), model, c, lowbit); err != nil {
+				return Config{}, err
+			}
+		}
+		c.ExpertsPack = lowbit.pack
 	}
 	return c, nil
 }
@@ -1162,8 +1179,18 @@ func (p *chatPlan) exports() (model []string, mtp string) {
 func planChat(ctx context.Context, s Setup, c Config, a *llm.Arch, model llm.Model, backend, pdir string, lim chipLimits, checkpoint func() (string, error)) (*chatPlan, error) {
 	if _, routed := model.(llm.Routed); routed && s.Draft > 1 {
 		// a call's experts run row by row (llm.Routed): checking 7 drafts costs 8 rows of them,
-		// for the few a model accepts (LFM2-8B-A1B: 13 of 95, 2.3 tokens/s against 15)
-		s.Draft = 1
+		// for the few a model accepts (LFM2-8B-A1B: 13 of 95, 2.3 tokens/s against 15). A model
+		// whose experts the host runs may check a few, as its recipe's routed_draft says
+		// (apple.convert; none gives it now: Qwen4-35B-A3B's state the host replays,
+		// llm.StateReplayer, but its prose was slower): a call without a draft runs its experts on
+		// its row alone (chain's stepRows)
+		d := 1
+		if _, host := model.(llm.HostRouted); host {
+			if v, err := strconv.Atoi(RecipeValue(s.Name, s.Repo, backend, "routed_draft")); err == nil && v > 1 {
+				d = v
+			}
+		}
+		s.Draft = min(s.Draft, d)
 	}
 	p := &chatPlan{}
 	// the format: the definitions' (settings), else the recipe's (apple.convert or intel.convert:
@@ -1313,8 +1340,10 @@ func planChat(ctx context.Context, s Setup, c Config, a *llm.Arch, model llm.Mod
 		}
 		tiers = nil
 	}
-	if _, routed := model.(llm.Routed); routed {
-		// the experts are a file of the export, several GiB: one export, of one cache
+	_, routed := model.(llm.Routed)
+	if _, host := model.(llm.HostRouted); routed && !host {
+		// the experts are a file of the export, several GiB: one export, of one cache (the host's
+		// experts are a pack of their own, which every tier's programs share)
 		tiers = nil
 	}
 	if slices.Contains(tiers, TierAuto) {

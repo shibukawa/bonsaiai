@@ -14,8 +14,8 @@ import (
 // fakeHost is a Host of L layers of E experts in memory (no checkpoint), for the placement.
 func fakeHost(L, E int) *Host {
 	sh := Shape{Hidden: 256, Inter: 256, Experts: E, TopK: 2}
-	h := &Host{shape: sh, layers: map[int]*hostLayer{}}
 	H, I := sh.Hidden, sh.Inter
+	h := &Host{shape: sh, layers: map[int]*hostLayer{}, zeroGate: make([]float32, 2*I), zeroDown: make([]float32, H)}
 	for l := range L {
 		h.layers[l] = &hostLayer{gw: make([]byte, E*2*I*H/2), ge: make([]byte, E*2*I*H/32), dw: make([]byte, E*H*I/2), de: make([]byte, E*H*I/32)}
 	}

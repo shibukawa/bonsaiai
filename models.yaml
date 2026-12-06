@@ -70,6 +70,12 @@
 #                 largest. The table may name Apple's chips too (M1, M2, ...), where one differs
 #                 from the others (memory: {amd: 2.2, apple: 3.1, M1: 1.7})
 #   features      what it can do besides its kind (bonsaiai-chat models explains them)
+#   experts       of a mixture of experts whose experts the host runs: their format, a plan of its
+#                 recipe's apple.experts in 2 and 3 bits (model-recipes.yaml) or mxfp4 (the default:
+#                 the checkpoint's); a variant may change it (Qwen4-35B-A3B: 2bit on 16 GB, 3bit on 24)
+#   experts_prefetch  of a mixture of experts whose experts the host runs: how many of the next
+#                 layer's experts its guess brings in ahead (default: as many as a token picks);
+#                 fewer where the guess is often wrong (its wrong reads push out the pages in use)
 #   no_think      answers without thinking unless asked (its chat template's own default)
 #   prefill, format, context, paged, tier
 #                 how bonsaiai-chat runs a chat model when its flags (--prefill, --format, --context,
@@ -414,10 +420,15 @@ models:
     # sparse attention; 35B, 3B active; docs/design/llm-qwen.md). To replace Qwen3.6-35B-A3B.
     # Apple Core AI: as Qwen3.6, the experts on the CPU in MXFP4 from a checkpoint derived from the
     # release (bonsaiai-dev mxfp4), and the n-gram table in 4 bit MXFP4 rows beside it (10.9 GB,
-    # mapped). The programs up to 2051 tokens of context (past them the indexer is needed).
-    # Not measured yet: memory is an estimate, Qwen3.6's on Apple (3.2 GB) and the weights the
-    # gated residual and the n-gram embedding add (about 0.4 GB in lut8); the page cache's share of
-    # the experts and of the n-gram table is not counted, as Qwen3.6's experts are not
+    # mapped). The sparse attention's indexer in the programs past 2051 tokens (the KV caches in
+    # them, up to the Neural Engine's dimension limit).
+    # memory: measured on 16 GB with the experts in 2bit (12.3 GB; go run ./tools/memwatch, a prompt
+    # of 3194 tokens and 300 tokens of answer, M2 16 GB): the footprint 1.73-1.77 GB, the experts
+    # wired 3.91 GB and the Neural Engine's 2.64 GB, 7.95 GB at most together. The pack is under three quarters of the memory, where
+    # the host wires the experts in use up to a quarter of it (4 GB here; MXFP4's 17 GB was not
+    # wired), as they are run: 2.30 GB of them in a run of the 11.8 GB pack before, and given back
+    # when the system runs short. The page cache's share of the experts and of the n-gram table is
+    # not counted. Not measured on 24 and 32 GB
     # AMD (tools/amd/iron_qwen4.py, docs/design/llm-qwen.md): Qwen3.6's export with the gated
     # residual (its projections in q8, about 0.4 GB more) and the n-gram rows the host writes
     # before each call from its table (mapped, not pinned). Its experts in 2 bits on 16 GB (48 places
@@ -426,20 +437,43 @@ models:
     # (model-recipes.yaml). Its memory an estimate too: the 48 GB one's (Qwen3.6's and those
     # weights: 6.6 GB besides the experts) with the places' share of the experts' tables, and the
     # MTP layer's experts all held with the versions checking drafts (about 0.4 GB)
+    # Apple's memory from 24 GB is an estimate: the footprint 1.7 GB, the experts wired (a quarter
+    # of the memory, or all of them where they take under half of it) and the Neural Engine's 3.0 GB
+    # with the tier
     develop: true
     machine: 16
-    memory: {amd: 9.1, apple: 3.6}
-    variants:
-      24: {memory: {amd: 17.0, apple: 3.6}}
-      48: {memory: {amd: 26.7, apple: 3.6}}
+    memory: {amd: 9.1, apple: 8.0}
     family: qwen4
     tag: 35b-a3b
     kind: chat
     from: hf:Qwen/Qwen4-35B-A3B
     license: {id: apache-2.0, url: "https://huggingface.co/Qwen/Qwen4-35B-A3B/blob/main/LICENSE", class: open}
     features: [tools, thinking]
-    context: 2048
-    about: "Qwen's Qwen4-35B-A3B, a mixture of experts (35B, 3B active) with an n-gram embedding: in development, on a Mac with Core AI its experts on the CPU in 4 bit MXFP4 and its n-gram table in 4 bits mapped from the disk; it reasons first, at the effort asked (reasoning_effort: low, high, xhigh)"
+    # split at its attention, the host's cache in chunks and the indexer on the host: a needle at
+    # 10 % of 31413 tokens found, 4.2-4.7 tok/s after it (M2 16 GB, docs/design/llm-qwen.md)
+    context: 32768
+    # A tier of 2048 (programs of a cache of 2048 without the indexer while the conversation fits):
+    # an attention part 1.9 ms a token, not 6.0 (40 ms a token less), but the Neural Engine holds
+    # 3.01 GiB, not 2.52, and on an M2 16 GB with other apps (4.6 GB in the compressor) the page
+    # cache's share of the experts falls by as much: 4.2-5.3 tok/s against 4.4-5.4 without it.
+    # So none on 16 GB; from 24 GB (not measured there)
+    # The experts by the machine's memory (plans of model-recipes.yaml's apple.experts, each a pack
+    # of its own written from the release's bf16, weighted by the importance of the experts'
+    # columns measured over 17419 tokens): on 16 GB 2bit (12.3 GB: after Unsloth's UD-IQ2_XXS's
+    # split, the gate and up of 16 layers in 2 bits of a table of patterns, q2i, the rest in 3),
+    # 9.9-10.3 tokens/s (11.8 GB with 4 layers less in 3 bits: 7.7-10.0 against MXFP4's 7.1-8.2 (M2 16 GB, 6 prompts × 150 tokens, the two in turn;
+    # MXFP4's 5.2-5.9 of before was with 8 experts brought in ahead, ai/text/engine not passing
+    # experts_prefetch then), the perplexity of 6035 tokens of docs 11.00 against MXFP4's 11.10); on 24 GB 3bit (13.3 GB, every layer in
+    # 3 bits; not measured); from 32 GB MXFP4 (17.2 GB)
+    experts: 2bit
+    variants:
+      24: {memory: {amd: 17.0, apple: 10.4}, tier: "2048", experts: 3bit}
+      32: {memory: {amd: 17.0, apple: 12.6}, tier: "2048", experts: mxfp4}
+      48: {memory: {amd: 26.7, apple: 21.5}, tier: "2048", experts: mxfp4}
+    # the guess of the next layer's experts holds 59-65 % of them in its top 8: bringing in 8 made
+    # the generation 3.2-3.5 tok/s, 2 4.4-5.4, none 4.5-5.3 (M2 16 GB, 6 prompts × 150 tokens)
+    experts_prefetch: 2
+    about: "Qwen's Qwen4-35B-A3B, a mixture of experts (35B, 3B active) with an n-gram embedding: in development, on a Mac with Core AI its experts on the CPU, in 2 and 3 bits on 16 and 24 GB (weighted by their inputs' importance, from the release) and in 4 bit MXFP4 from 32 GB, and its n-gram table in 4 bits mapped from the disk; it reasons first, at the effort asked (reasoning_effort: low, high, xhigh)"
   plamo-3-translate-8b:
     # the 2B's structure in 8B (hidden 4096, 32 layers, 4 key and value heads). Apple: 4 bit
     # tables (the architecture's Format for the 8B), 3.81 GiB on the Neural Engine and the

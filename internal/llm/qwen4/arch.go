@@ -24,6 +24,9 @@ var Arch = &llm.Arch{
 	Format:        "lut8",
 	LastRow:       true,
 	LoadConfig:    llm.LoadModel(ParseConfig),
+	Params: []llm.Param{
+		{Name: "state-rows", Default: "0", Usage: "1: a program of several tokens a step with a KV cache also outputs st_rec_N_rows (each row's k, v, beta and decay of the Gated DeltaNet layer N) and its windows with the step's rows, so that the host keeps a beginning of a step's tokens without running them again (drafts checked, Config.ReplayState)"},
+	},
 }
 
 func init() { llm.Register(Arch) }
@@ -76,8 +79,6 @@ func (c *Config) hyperTensors(t map[string][]int, p string, combine bool) {
 //   - the routed experts (mlp.experts.*), which the host runs (HostExperts)
 //   - the n-gram embedding's table and its hashing buffers (ple.ple_embedding.*), which the host
 //     reads (NGramTable)
-//   - the sparse attention's indexer (self_attn.indexer.*): up to DenseContext tokens it chooses
-//     every token, and the programs are built for no more
 //   - the vision encoder (model.visual.) and the multi-token prediction layer (mtp.)
 func (c *Config) Tensors() map[string][]int {
 	d, hd, hc := c.HiddenSize, c.HeadDim, c.streams()
@@ -119,6 +120,11 @@ func (c *Config) Tensors() map[string][]int {
 			t[a+"o_proj.weight"] = []int{d, c.NumHeads * hd}
 			t[a+"q_norm.weight"] = []int{hd}
 			t[a+"k_norm.weight"] = []int{hd}
+			// the indexer, which a program reads past DenseContext (indexer.go)
+			x := a + "indexer."
+			t[x+"index_qk_proj.weight"] = []int{(c.IndexerHeads + c.IndexerKVHeads) * c.IndexerHeadDim, d}
+			t[x+"q_layernorm.weight"] = []int{c.IndexerHeadDim}
+			t[x+"k_layernorm.weight"] = []int{c.IndexerHeadDim}
 		}
 		m := p + "mlp."
 		t[m+"gate.weight"] = []int{c.NumExperts, d}
@@ -151,13 +157,16 @@ func (c *Config) Routing() experts.Routing { return experts.Routing{Score: "soft
 func (c *Config) ExpertNames(int) experts.Names { return experts.Names{} }
 
 // HostExperts are layer's experts in MXFP4, as a checkpoint derived from the release holds them
-// (the release's are bf16, as Qwen3.6's). No router is named for the host's guess of the next
-// layer's experts: their input is the gated residual's mix of the streams, not a norm of one.
+// (the release's are bf16, as Qwen3.6's), and the router, from which the host guesses the next
+// layer's experts: with no norm, the next router runs on this layer's input (moe_x_N, the gated
+// residual's mix, already normed), where Qwen3.6's guess turns one norm's into the next's.
 func (c *Config) HostExperts(layer int) experts.MXFP4 {
-	e := c.layer(layer) + "mlp.experts."
+	p := c.layer(layer) + "mlp."
+	e := p + "experts."
 	return experts.MXFP4{
 		GateUpBlocks: e + "gate_up_proj_blocks", GateUpScales: e + "gate_up_proj_scales",
 		DownBlocks: e + "down_proj_blocks", DownScales: e + "down_proj_scales",
+		Router: p + "gate.weight",
 	}
 }
 
@@ -192,6 +201,11 @@ func (c *Config) StepInputs(pos, valid, q, cache int) map[string][]float32 {
 	}
 	if c.NGramLayer() >= 0 && c.pleWindow() > 0 && q > 1 {
 		in["step_window_ple"] = pick(c.pleWindow())
+	}
+	if cache+q > c.DenseContext() {
+		for k, v := range c.idxInputs(pos, valid, q, cache) {
+			in[k] = v
+		}
 	}
 	return in
 }
