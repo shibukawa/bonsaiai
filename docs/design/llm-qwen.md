@@ -576,6 +576,16 @@ the MXFP4 table), through `ironlm`.
 
 ## Not adopted
 
+- Qwen4 on AMD, the 2- and 3-bit kernels without the codes' conversion to bf16 (1 + q / 8's bits made
+  straight, 0x3F80 | q << 4, the levels' offset 2 q - top through each sub block's sum of x into the
+  scale): a 12800 × 2048 GEMV alone q2k 0.813 → 0.677 ms, q3k 0.995 → 0.932 ms, but the experts'
+  operators the model runs the same (MoEExperts q2k 0.523 → 0.540 ms, the prompt's tiles and down
+  22.7 → 23.0 ms): the weights' stream bounds them, not the unpacking. The int8 matrix unit would
+  also quantize the activations, for the same nothing.
+- Qwen4 on AMD, a check's two rows' experts as their union in one operator: the 16 choices are 12.0
+  experts on average (`BONSAIAI_DEV=iron.union`), but IRON's DMA lengths are fixed at the export, so
+  the stream cannot follow the union's size; 16 fixed slots stream 17 experts' tables against
+  MoEExperts twice (18), about 2 % of a 214 ms check.
 - Qwen4 on AMD, the 2- and 3-bit experts: a weighted least squares' scale after each sub block's codes
   (llama.cpp's refinement): the error the same (0.3046 → 0.3043 weighted, q2k); the format's grid
   holds it. The gate-up in q2k and the down in q3k in one layer: the blocks share a stream, and
