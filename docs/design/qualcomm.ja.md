@@ -408,3 +408,23 @@ HTP に要ったもの:
 - HTP の Sigmoid (ドライバが高精度の形はないと言う) が RTMDet のスコアをずらした: ランダム入力で CPU インタープリターに対し rtmdet-m 44.6 %、s 38.8 %、tiny 9.7 %、tiny は人の絵で人を見つけなかった。`rtmdet` に `PreciseActivations` (12 節の 0.5 + 0.5 tanh(x / 2)): 0.50、0.96、0.44 %、m の 1 回 37 → 60 ms。MoGe-2 の ViT も厳密な GELU で同じ (3.7 → 0.61 %、139 → 193 ms)。書き出しがそれを名乗る (`moge.vitArch`: Hexagon NPU の書き出しの ViT のメタデータにだけ `moge-vit`)。DA3 の ViT は得がなく (どちらも 0.24 %、170 → 307 ms)、RTMO はシグモイドを `sigmoid` で書くので規則は触らない (0.86 %)
 - 道具: `TestProgramParts` は出力を全部比べる。`TestProgramIntermediates` はすべての値を出力にしてプログラムを CPU インタープリター (fp16 に丸め) と比べる (NaN の最初の値)。`TestProgramCuts` は数演算ごとに切ったプログラムの最後の値を、グラフを融合させたまま比べる (RTMDet の誤差は 1 つの演算でなく層とともに増えた: すべての値を出力にすると何も融合せず、ずれなかった)
 - まだのもの: EfficientSAM のデコーダーを HTP で (Intel のプログラムは持つ: `llm.HoldsParts`)、MoGe-2 の dense ヘッド (0.77 秒、1 回 3 GB のスピル)、PP-OCR の大きさごとの最初の絵のコンパイル
+
+### ほかの NPU との速さ (2026-12-06、最初の対応のあと)
+
+ネットワークの 1 回 (ホストの縮小や後処理を除く)。Snapdragon X2 Plus を docs/design/vision-models.md の数字と比べる:
+
+| | 前 | 今 | Apple | Ryzen AI 9 365 |
+|---|---|---|---|---|
+| RTMDet-m | 50 ms | 23.5 ms | M1 18 ms、M3 10 ms | 330 ms |
+| PP-OCR 検出器 (1280 × 736) | 48 ms | 23 ms | M1 13 ms | CPU |
+| PP-OCR 認識器 (8 × 320) | 1 回 69 ms | 38 ms (アプリの 2 回で 64) | M3 4〜5 ms | CPU |
+| EfficientSAM-Ti エンコーダー | 430 ms | 80 ms | M3 150〜190 ms | 340 ms |
+| DA3-BASE (504²) vit + head | 0.23 + 0.06 秒 | 0.06 + 0.04 秒 | M3 0.106 + 0.016 秒 | 0.43 秒 |
+| moge-2-vits vit | 0.17 秒 | 0.15 秒 | 全体で 0.3〜0.5 秒 | 全体で 2.7 秒 |
+
+- PP-OCR の認識器: ONNX の AveragePool (3 × 2、stride (3, 2)。`internal/onnx` は重み 1/6 の depthwise 畳み込みで書く) が `DepthWiseConv2d` で 69 ms のうち 32 ms (`PoolAvg2d` は 75 ms)。窓が重ならないので、NCHW のまま (N C Ho, kh, Wo, kw) の kh と kw の `ReduceMean` に
+- EfficientSAM の ViT: 厳密な GELU の erf (tanh 形の 6 演算) が 3 次元の (1, 4096, 768) で 1 ブロック 33 ms のうち 28 ms: erf と clip も行の形 (11 節) に。スコアのスケールはクエリーに (`findScaledScores`、`softmax(matmul(q, kᵀ) c)`。これだけで 430 → 407 ms)
+- DA3 の 1297 トークン (36 × 36 とクラストークン) は素数で、8 以上の a と b の行の形がなく、要素ごとの演算が全部 3 次元だった。(1, 1, R, C) で同じく速い (テストで ViT 196 → 115 ms、アプリの burst で 60 ms。CPU との差 0.31 → 0.68 %)。(1, R, 1, C) は遅い (539 ms)
+- `PreciseActivations` の SiLU を h (1 + tanh(h))、h = x / 2 の 4 演算に (5 演算から。RTMDet-m 60 → 54 ms)。厳密には同じ h + h tanh(h) は HTP で rtmdet-m が 50 % ずれた (融合)。tiny は正しかった
+- 採らなかったもの: 畳み込みの間の NCHW のテンソルを NHWC のまま流す (要素ごとの演算を NHWC で、NCHW は読むときに作る。RTMDet-m の Transpose 260 → 60): コンパイルは 35 秒が 6 秒に縮んだが実行は遅く、RTMDet-m 55 → 76 ms、認識器 38 → 54 ms。HTP のコンパイラがもともと Transpose を畳んでいる。まだ Apple に負けるもの: CNN (RTMDet、PP-OCR) が 2〜8 倍、EfficientSAM のデコーダーは CPU (0.26 秒。Intel のプログラムのように HTP に)、MoGe-2 の 400² と 800² のヘッド (0.8 秒)
+- `ImageRulesVersion` 3: 前にコンパイルした画像のモデルのコンテキストは作り直す (Anima も 1 度)

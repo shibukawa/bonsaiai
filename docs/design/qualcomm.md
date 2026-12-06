@@ -408,3 +408,23 @@ What the HTP needed:
 - The HTP's Sigmoid, which its driver says has no high precision form, took RTMDet's scores off: random inputs gave rtmdet-m 44.6 %, s 38.8 %, tiny 9.7 % off the CPU interpreter, and tiny found no person in a picture of one. `PreciseActivations` (0.5 + 0.5 tanh(x / 2), section 12's) for `rtmdet`: 0.50, 0.96, 0.44 %, a call 37 → 60 ms for m. MoGe-2's ViT took the same for its exact GELUs (3.7 → 0.61 %, 139 → 193 ms), its export naming it (`moge.vitArch`, `moge-vit` in the ViT's metadata on the Hexagon NPU alone). DA3's ViT gains nothing from it (0.24 % both, 170 → 307 ms) and RTMO writes its sigmoids as `sigmoid`, which the rule leaves (0.86 %)
 - Tools: `TestProgramParts` compares every output now; `TestProgramIntermediates` runs a program with every value an output against the CPU interpreter rounding to fp16 (the NaN's first value); `TestProgramCuts` compares the last value of the program cut after every few operations, the graph fused as it runs (RTMDet's error grew with the layers, not at one operation: with every value an output nothing fuses and nothing was off)
 - Not done: EfficientSAM's decoder on the HTP (Intel's program holds it, `llm.HoldsParts`), MoGe-2's dense head (0.77 s, 3 GB spilled a call), the compile of the first picture of each PP-OCR size
+
+### Speed against the other NPUs (2026-12-06, after the first pass)
+
+A call of the network (the host's resize and decoding apart), a Snapdragon X2 Plus against the figures of docs/design/vision-models.md:
+
+| | before | now | Apple | Ryzen AI 9 365 |
+|---|---|---|---|---|
+| RTMDet-m | 50 ms | 23.5 ms | M1 18 ms, M3 10 ms | 330 ms |
+| PP-OCR detector (1280 × 736) | 48 ms | 23 ms | M1 13 ms | CPU |
+| PP-OCR recognizer (8 × 320) | 69 ms a call | 38 ms (64 in the app's two calls) | M3 4–5 ms | CPU |
+| EfficientSAM-Ti encoder | 430 ms | 80 ms | M3 150–190 ms | 340 ms |
+| DA3-BASE (504²) vit + head | 0.23 + 0.06 s | 0.06 + 0.04 s | M3 0.106 + 0.016 s | 0.43 s |
+| moge-2-vits vit | 0.17 s | 0.15 s | 0.3–0.5 s the whole | 2.7 s the whole |
+
+- PP-OCR's recognizer: ONNX's AveragePool (3 × 2 of stride (3, 2), a depthwise convolution of weights 1/6 as `internal/onnx` writes it) took 32 of its 69 ms as `DepthWiseConv2d` (`PoolAvg2d` 75 ms); its windows do not overlap, so it is a `ReduceMean` of (N C Ho, kh, Wo, kw) over kh and kw, in NCHW
+- EfficientSAM's ViT: the exact GELU's erf (its tanh form, six operations) over (1, 4096, 768) in three dimensions took 28 of a block's 33 ms: erf and clip join the rows' form (section 11). The scores' scale goes on the queries (`findScaledScores`, `softmax(matmul(q, kᵀ) c)`: 430 → 407 ms alone)
+- DA3's 1297 tokens (36 × 36 and the class token) is prime: no rows' form of a and b from 8 each, every elementwise operation in three dimensions. (1, 1, R, C) is as fast (the ViT 196 → 115 ms in the test, 60 ms in the app at burst; 0.31 → 0.68 % off the CPU), (1, R, 1, C) slower (539 ms)
+- `PreciseActivations`' SiLU as h (1 + tanh(h)), h = x / 2, four operations for five (RTMDet-m 60 → 54 ms). h + h tanh(h), the same in exact arithmetic, gave rtmdet-m 50 % off on the HTP (a fusion), tiny right
+- Not taken: the convolutions' NCHW tensors kept in NHWC between them (the elementwise operations on the NHWC forms, each NCHW form made when read: RTMDet-m's Transposes 260 → 60): the HTP compiled in 6 s for 35 and ran slower, RTMDet-m 55 → 76 ms, the recognizer 38 → 54 ms; the HTP's compiler already folds those Transposes. Still behind Apple: the CNNs (RTMDet, PP-OCR) at 2–8 times; EfficientSAM's decoder on the CPU (0.26 s; on the HTP as Intel's program holds it), MoGe-2's heads at 400² and 800² (0.8 s)
+- `ImageRulesVersion` 3: the image models' contexts compiled before are built again (Anima's too, once)
