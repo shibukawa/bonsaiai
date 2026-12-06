@@ -227,7 +227,7 @@ models:
       finish: [{tokenizer: [text/tokenizer.json]}]
       # parts.go names the export for the parts a prepare plans, not converted: left out
       # (2026-12-01)
-      code: [internal/imagegen/flux2klein, "!internal/imagegen/flux2klein/parts.go", "!internal/imagegen/flux2klein/amd.go", internal/imagegen/flux2klein/mil, internal/imagegen/fluxvae, internal/imagegen/milpart]
+      code: [internal/imagegen/flux2klein, "!internal/imagegen/flux2klein/parts.go", "!internal/imagegen/flux2klein/amd.go", internal/imagegen/flux2klein/mil, internal/imagegen/fluxvae, internal/imagegen/milpart, internal/imagegen/hostmath, internal/imagegen/milweights]
       # lut8 both (moved from flux2klein's defaults, 2026-12-03): Qwen3-VL-8B's attention sink
       # came out NaN at int8 on the Neural Engine (qwenimage's), and Chroma's (FLUX.1's) DiT put
       # infinities in its later blocks at per-row int8 (docs/design/image-apple.md); the settings
@@ -933,7 +933,7 @@ models:
       prebuilt: false
       # the tokenizer as its binary file (tokenizer.tok), which the runtime maps
       finish: [{tokenizer: [text/tokenizer.json]}]
-      code: [internal/imagegen/flux3klein, "!internal/imagegen/flux3klein/amd.go", internal/imagegen/flux3klein/mil, internal/imagegen/flux2klein/mil, internal/imagegen/fluxvae, internal/imagegen/milpart]
+      code: [internal/imagegen/flux3klein, "!internal/imagegen/flux3klein/amd.go", internal/imagegen/flux3klein/mil, internal/imagegen/flux2klein/mil, internal/imagegen/fluxvae, internal/imagegen/milpart, internal/imagegen/hostmath, internal/imagegen/milweights]
       # lut8: Qwen3-VL's attention sinks came out NaN at int8 on the Neural Engine, and per-row
       # int8 overflows on large outputs; a program: 4 of Qwen3-VL's layers (0.4 GB at 8 bits), 5
       # single blocks (0.6 GB)
@@ -989,7 +989,7 @@ models:
       # the text encoder's experts run on the CPU from the derived checkpoint in the export
       # (internal/llm/experts' host); the derive, the programs and the host's weights are
       # internal/imagegen/ming's (not its AMD runtime: amd.go, ming.go, vision.go)
-      code: [internal/imagegen/ming, "!internal/imagegen/ming/tokenize.go", internal/imagegen/ming/mil, internal/imagegen/anima/mil, internal/imagegen/flux2klein/mil, internal/imagegen/milpart, internal/mxfp4, "!internal/mxfp4/matvec.go", "!internal/mxfp4/i8mm_windows.go", "!internal/imagegen/ming/pipeline.go", "!internal/imagegen/ming/encoder.go", "!internal/imagegen/ming/model.go", "!internal/imagegen/ming/timeembed.go", "!internal/imagegen/ming/preprocess.go", "!internal/imagegen/ming/amd.go", "!internal/imagegen/ming/ming.go", "!internal/imagegen/ming/vision.go"]
+      code: [internal/imagegen/ming, "!internal/imagegen/ming/tokenize.go", internal/imagegen/ming/mil, internal/imagegen/anima/mil, internal/imagegen/milpart, internal/imagegen/milweights, internal/mxfp4, "!internal/mxfp4/matvec.go", "!internal/mxfp4/i8mm_windows.go", "!internal/imagegen/ming/pipeline.go", "!internal/imagegen/ming/encoder.go", "!internal/imagegen/ming/model.go", "!internal/imagegen/ming/timeembed.go", "!internal/imagegen/ming/preprocess.go", "!internal/imagegen/ming/amd.go", "!internal/imagegen/ming/ming.go", "!internal/imagegen/ming/vision.go"]
   Anima-Aesthetic:
     apple: &anima-apple
       # 3: the VAE's residual blocks' silu in the exp form (export v6): coreai-build places
@@ -1009,7 +1009,7 @@ models:
       finish: [{tokenizer: [text/qwen_tokenizer.json, text/t5_tokenizer.json]}]
       # parts.go names the export for the parts a prepare plans, not converted: left out
       # (2026-12-01); backends.go, what other NPUs do differently (Qualcomm's: 2026-12-03)
-      code: [internal/imagegen/anima, "!internal/imagegen/anima/parts.go", "!internal/imagegen/anima/aspect.go", "!internal/imagegen/anima/recipe.go", "!internal/imagegen/anima/backends.go", internal/imagegen/anima/mil, internal/imagegen/milpart]
+      code: [internal/imagegen/anima, "!internal/imagegen/anima/parts.go", "!internal/imagegen/anima/aspect.go", "!internal/imagegen/anima/recipe.go", "!internal/imagegen/anima/backends.go", internal/imagegen/anima/mil, internal/imagegen/milpart, internal/imagegen/hostmath]
       # format_for (optional): ["SUBSTRING=FORMAT", ...], another format for the tensors whose names
       # contain SUBSTRING (qwen.layers.N., dit.llm_adapter.blocks.N., dit.blocks.N.,
       # dit.final_layer.), the last match winning; in the export's name (docs/model-recipes.md)

@@ -19,6 +19,7 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/console"
 	"github.com/shibukawa/bonsaiai/internal/imagegen/aspect"
 	"github.com/shibukawa/bonsaiai/internal/imagegen/flux3klein/mil"
+	"github.com/shibukawa/bonsaiai/internal/imagegen/hostmath"
 	"github.com/shibukawa/bonsaiai/internal/llm"
 )
 
@@ -363,7 +364,7 @@ func writeTextFiles(root, out string, w *mil.Weights, tc mil.Text) error {
 			return err
 		}
 		for i, x := range v {
-			binary.LittleEndian.PutUint16(buf[2*i:], bf16(x))
+			binary.LittleEndian.PutUint16(buf[2*i:], hostmath.BF16(x))
 		}
 		if _, err := f.Write(buf[:2*len(v)]); err != nil {
 			f.Close()

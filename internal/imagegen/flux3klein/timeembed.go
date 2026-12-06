@@ -1,14 +1,10 @@
 package flux3klein
 
 import (
-	"bytes"
-	"encoding/binary"
 	"fmt"
-	"math"
-	"runtime"
-	"sync"
 
 	"github.com/shibukawa/bonsaiai/internal/imagegen/flux3klein/mil"
+	"github.com/shibukawa/bonsaiai/internal/imagegen/hostmath"
 	"github.com/shibukawa/bonsaiai/internal/safetensors"
 )
 
@@ -31,8 +27,8 @@ var timeTensors = []string{
 }
 
 // timeEmbed is the timesteps' embeddings and the modulations on the host. The weights are the
-// file's bf16 values, mapped where the system maps files and decoded as they are multiplied: 305
-// MB that were 610 MB of float32 for each picture.
+// file's bf16 values, mapped where the system maps files and decoded as they are multiplied
+// (hostmath.LinearBF16): 305 MB that were 610 MB of float32 for each picture.
 type timeEmbed struct {
 	E, In int
 	w     [][]byte // bf16 rows, of f
@@ -55,7 +51,7 @@ func writeTimeFile(path string, w *mil.Weights) error {
 		if err != nil {
 			return err
 		}
-		outs = append(outs, safetensors.Out{Name: n, DType: "BF16", Shape: shape, Size: int64(2 * len(v)), Data: bfReader(v)})
+		outs = append(outs, safetensors.Out{Name: n, DType: "BF16", Shape: shape, Size: int64(2 * len(v)), Data: hostmath.BF16Reader(v)})
 	}
 	return safetensors.Write(path, outs, nil)
 }
@@ -99,8 +95,8 @@ func (e *timeEmbed) embed(t float64, target bool) []float32 {
 	if target {
 		i = 2
 	}
-	ts := roundBF16(roundBF16(float32(t)) * 1000)
-	return linear(e.w[i+1], silu(linear(e.w[i], sinusoid(float64(ts), e.In))))
+	ts := hostmath.RoundBF16(hostmath.RoundBF16(float32(t)) * 1000)
+	return hostmath.LinearBF16(e.w[i+1], nil, hostmath.SiLU(hostmath.LinearBF16(e.w[i], nil, hostmath.Sinusoid(float64(ts), e.In))))
 }
 
 // modulation is the modulation rows of a step from sigma to next (mil.ModRows x hidden, in
@@ -115,83 +111,10 @@ func (e *timeEmbed) modulation(sigma, next float64) []float32 {
 		img[i] += tgt[i]
 		zero[i] += tgt[i]
 	}
-	ai, az := silu(img), silu(zero)
+	ai, az := hostmath.SiLU(img), hostmath.SiLU(zero)
 	var out []float32
 	for i, a := range [][]float32{az, ai, az, ai, ai} {
-		out = append(out, linear(e.w[4+i], a)...)
-	}
-	return out
-}
-
-// linear is w (out, len(x)) of bf16 values times x, the rows in parallel, in float64.
-func linear(w []byte, x []float32) []float32 {
-	in := len(x)
-	out := make([]float32, len(w)/2/in)
-	var wg sync.WaitGroup
-	n := runtime.GOMAXPROCS(0)
-	per := (len(out) + n - 1) / n
-	for lo := 0; lo < len(out); lo += per {
-		hi := min(lo+per, len(out))
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for o := lo; o < hi; o++ {
-				row := w[2*o*in : 2*(o+1)*in]
-				s := 0.0
-				for i, v := range x {
-					s += float64(math.Float32frombits(uint32(binary.LittleEndian.Uint16(row[2*i:]))<<16)) * float64(v)
-				}
-				out[o] = float32(s)
-			}
-		}()
-	}
-	wg.Wait()
-	return out
-}
-
-func silu(x []float32) []float32 {
-	out := make([]float32, len(x))
-	for i, v := range x {
-		out[i] = float32(float64(v) / (1 + math.Exp(-float64(v))))
-	}
-	return out
-}
-
-// sinusoid is diffusers' get_timestep_embedding(t, dim, flip_sin_to_cos=True,
-// downscale_freq_shift=0): the cosines, then the sines.
-func sinusoid(t float64, dim int) []float32 {
-	half := dim / 2
-	out := make([]float32, dim)
-	for i := 0; i < half; i++ {
-		a := t * math.Exp(-math.Log(10000)*float64(i)/float64(half))
-		out[i] = float32(math.Cos(a))
-		out[half+i] = float32(math.Sin(a))
-	}
-	return out
-}
-
-// roundBF16 is x rounded to bf16 (to nearest, ties to even).
-func roundBF16(x float32) float32 {
-	return math.Float32frombits(uint32(bf16(x)) << 16)
-}
-
-func bf16(x float32) uint16 {
-	u := math.Float32bits(x)
-	return uint16((u + 0x7fff + (u>>16)&1) >> 16)
-}
-
-func bfReader(xs []float32) *bytes.Reader {
-	b := make([]byte, 2*len(xs))
-	for i, x := range xs {
-		binary.LittleEndian.PutUint16(b[2*i:], bf16(x))
-	}
-	return bytes.NewReader(b)
-}
-
-func fromBF16s(b []byte) []float32 {
-	out := make([]float32, len(b)/2)
-	for i := range out {
-		out[i] = math.Float32frombits(uint32(binary.LittleEndian.Uint16(b[2*i:])) << 16)
+		out = append(out, hostmath.LinearBF16(e.w[4+i], nil, a)...)
 	}
 	return out
 }

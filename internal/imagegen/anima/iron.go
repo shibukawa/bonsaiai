@@ -2,7 +2,6 @@ package anima
 
 import (
 	"context"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/shibukawa/bonsaiai"
+	"github.com/shibukawa/bonsaiai/internal/imagegen/hostmath"
 	"github.com/shibukawa/bonsaiai/internal/llm/iron"
 )
 
@@ -140,7 +140,7 @@ func openIron(ctx context.Context, dev *bonsaiai.Device, dir string, w, h int) (
 	}
 	for _, in := range ms["dit_blocks"].Graph.Inputs {
 		if in.Name == "angles" { // the RoPE an input (an export before it holds its own)
-			e.angles = toBF16(ropeAngles(dc, e.rows))
+			e.angles = hostmath.ToBF16(ropeAngles(dc, e.rows))
 		}
 	}
 	if e.angles == nil && e.rows != e.tokens {
@@ -211,22 +211,6 @@ func (e *ironEngine) openDiT(ctx context.Context) error {
 	return nil
 }
 
-func toBF16(xs []float32) []byte {
-	b := make([]byte, 2*len(xs))
-	for i, x := range xs {
-		binary.LittleEndian.PutUint16(b[2*i:], bf16(x))
-	}
-	return b
-}
-
-func fromBF16s(b []byte) []float32 {
-	out := make([]float32, len(b)/2)
-	for i := range out {
-		out[i] = fromBF16(binary.LittleEndian.Uint16(b[2*i:]))
-	}
-	return out
-}
-
 // text loads the text graph, runs it and releases it.
 func (e *ironEngine) text(ctx context.Context, qx, tx []float32, nq, nt int) ([]float32, error) {
 	g, err := iron.OpenGraph(ctx, e.dev, filepath.Join(e.dir, "text"))
@@ -234,10 +218,10 @@ func (e *ironEngine) text(ctx context.Context, qx, tx []float32, nq, nt int) ([]
 		return nil, err
 	}
 	defer g.Close()
-	if err := g.SetInput("qx", toBF16(qx)); err != nil {
+	if err := g.SetInput("qx", hostmath.ToBF16(qx)); err != nil {
 		return nil, err
 	}
-	if err := g.SetInput("tx", toBF16(tx)); err != nil {
+	if err := g.SetInput("tx", hostmath.ToBF16(tx)); err != nil {
 		return nil, err
 	}
 	if err := g.Run(ctx, map[string]int64{"nq": int64(nq), "nt": int64(nt)}); err != nil {
@@ -247,7 +231,7 @@ func (e *ironEngine) text(ctx context.Context, qx, tx []float32, nq, nt int) ([]
 	if err != nil {
 		return nil, err
 	}
-	return fromBF16s(out), nil // a copy: the graph's memory goes with Close
+	return hostmath.FromBF16s(out), nil // a copy: the graph's memory goes with Close
 }
 
 // velocity runs dit_in once (it does not read the conditioning), each group of dit_blocks on
@@ -257,14 +241,14 @@ func (e *ironEngine) velocity(ctx context.Context, patches, tproj []float32, con
 	if err := e.openDiT(ctx); err != nil {
 		return nil, err
 	}
-	pb := toBF16(patches)
+	pb := hostmath.ToBF16(patches)
 	if pad := 2 * 64 * e.rows; len(pb) < pad { // the pads' rows: zeros
 		pb = append(pb, make([]byte, pad-len(pb))...)
 	}
 	if err := e.ditIn.SetInput("patches", pb); err != nil {
 		return nil, err
 	}
-	if err := e.ditIn.SetInput("tproj", toBF16(tproj)); err != nil {
+	if err := e.ditIn.SetInput("tproj", hostmath.ToBF16(tproj)); err != nil {
 		return nil, err
 	}
 	if err := e.ditIn.Run(ctx, nil); err != nil {
@@ -310,7 +294,7 @@ func (e *ironEngine) velocity(ctx context.Context, patches, tproj []float32, con
 		}
 		for k, cond := range conds {
 			if len(e.ctxSet) == 0 || &e.ctxSet[0] != &cond[0] {
-				if err := e.ditBlocks.SetInput("ctx", toBF16(cond)); err != nil {
+				if err := e.ditBlocks.SetInput("ctx", hostmath.ToBF16(cond)); err != nil {
 					return nil, err
 				}
 				e.ctxSet = cond
@@ -340,7 +324,7 @@ func (e *ironEngine) velocity(ctx context.Context, patches, tproj []float32, con
 		if err != nil {
 			return nil, err
 		}
-		vs[k] = fromBF16s(v[:min(len(v), 2*64*e.tokens)]) // the patches' rows, not the pads'
+		vs[k] = hostmath.FromBF16s(v[:min(len(v), 2*64*e.tokens)]) // the patches' rows, not the pads'
 	}
 	return vs, nil
 }

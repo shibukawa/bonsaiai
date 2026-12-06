@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/shibukawa/bonsaiai/internal/imagegen/hostmath"
 	"github.com/shibukawa/bonsaiai/internal/llm/iron"
 	"github.com/shibukawa/bonsaiai/internal/pixels"
 )
@@ -193,7 +194,7 @@ func (p *Pipeline) SeeImage(ctx context.Context, img image.Image) (*Vision, erro
 		}
 	}
 	dir := filepath.Join(p.dir, p.parts["vision"])
-	h, err := p.runGraph(ctx, filepath.Join(dir, "vit_in"), false, map[string][]byte{"x": toBF16(x)})
+	h, err := p.runGraph(ctx, filepath.Join(dir, "vit_in"), false, map[string][]byte{"x": hostmath.ToBF16(x)})
 	if err != nil {
 		return nil, fmt.Errorf("ming: vit_in: %w", err)
 	}
@@ -201,7 +202,7 @@ func (p *Pipeline) SeeImage(ctx context.Context, img image.Image) (*Vision, erro
 	if err != nil {
 		return nil, fmt.Errorf("ming: vit_blocks: %w", err)
 	}
-	ang := toBF16(vitAngles(c, win))
+	ang := hostmath.ToBF16(vitAngles(c, win))
 	for gi := 0; gi < max(bg.Variants(), 1); gi++ {
 		if bg.Variants() > 0 {
 			if err = bg.Use(gi); err != nil {
@@ -223,7 +224,7 @@ func (p *Pipeline) SeeImage(ctx context.Context, img image.Image) (*Vision, erro
 	if err != nil {
 		return nil, fmt.Errorf("ming: vit_out: %w", err)
 	}
-	z := fromBF16(o)
+	z := hostmath.FromBF16s(o)
 	if len(z) < c.tokens()*c.Text {
 		return nil, fmt.Errorf("ming: vit_out gave %d values for %d x %d", len(z), c.tokens(), c.Text)
 	}

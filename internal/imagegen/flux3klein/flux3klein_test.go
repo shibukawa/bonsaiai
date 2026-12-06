@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/shibukawa/bonsaiai/internal/imagegen/flux3klein/mil"
+	"github.com/shibukawa/bonsaiai/internal/imagegen/hostmath"
 )
 
 // Sigmas are FlowMatchEulerDiscreteScheduler's with a static shift of 6.93 over linspace(1, 1/16,
@@ -27,10 +28,10 @@ func TestSigmas(t *testing.T) {
 
 // The bf16 rounding of the timestep the pipeline hands the embedders.
 func TestRoundBF16(t *testing.T) {
-	if r := roundBF16(0.9904717); r != 0.9921875 { // bf16's step is 1/256 below 1
+	if r := hostmath.RoundBF16(0.9904717); r != 0.9921875 { // bf16's step is 1/256 below 1
 		t.Errorf("bf16 of 0.9904717 = %v", r)
 	}
-	if r := roundBF16(roundBF16(0.9904717) * 1000); r != 992 { // 4 between 512 and 1024
+	if r := hostmath.RoundBF16(hostmath.RoundBF16(0.9904717) * 1000); r != 992 { // 4 between 512 and 1024
 		t.Errorf("bf16 of 992.1875 = %v", r)
 	}
 }

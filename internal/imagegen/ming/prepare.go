@@ -7,14 +7,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime/debug"
 	"strings"
-	"time"
 
-	"github.com/shibukawa/bonsaiai/internal/cache"
 	"github.com/shibukawa/bonsaiai/internal/chat"
 	"github.com/shibukawa/bonsaiai/internal/imagegen/aspect"
-	"github.com/shibukawa/bonsaiai/internal/llm"
+	"github.com/shibukawa/bonsaiai/internal/imagegen/exportprep"
 	"github.com/shibukawa/bonsaiai/internal/llm/qwen35"
 	"github.com/shibukawa/bonsaiai/internal/safetensors"
 )
@@ -183,80 +180,37 @@ type Setup struct {
 	Log io.Writer
 }
 
-// Prepare makes Ming-Image ready in s.Dir for Apple's Neural Engine: it downloads the
-// checkpoint's files that are missing, converts the export that is missing and returns its
-// directory. NAME.done, written last, says an export is whole. The export is the one models.yaml
-// pins for s.Slot; the recipe is read only to convert one (none pinned, or the pinned one in no
-// source), which records what it was made with in its build.json.
+// Prepare makes Ming-Image ready in s.Dir for Apple's Neural Engine (exportprep.Apple.Prepare):
+// the export models.yaml pins for s.Slot, else it downloads the checkpoint's files that are
+// missing and converts it. The recipe is read only to convert one (none pinned, or the pinned one
+// in no source), which records what it was made with in its build.json.
 func Prepare(ctx context.Context, s Setup) (string, error) {
-	log := s.Log
-	if log == nil {
-		log = io.Discard
-	}
-	name, pinned, err := exportName(ctx, s)
-	if err != nil {
-		return "", err
-	}
-	out := filepath.Join(s.Dir, name)
-	if llm.FetchExport(ctx, out, out+".done") {
-		return out, nil
-	}
-	// converted here: the formats and the programs' sizes the definitions leave out, the recipe's;
-	// the DiT's activation statistics (E[x^2] of each matrix's input, tools/ref/ref_ming_image.py
-	// dit --stats) the lut8 tables are fitted to (FitCodes) when models.yaml defines them
-	o, err := buildOptions(s)
-	if err != nil {
-		return "", err
-	}
-	if o.Image.Stats == chat.CalibrationRole {
-		if o.Image.Stats, err = chat.FetchCalibration(ctx, s.Name); err != nil {
-			return "", err
-		}
-	}
-	if pinned {
-		// the pinned export is in no source: the one this build makes, when it is here
-		out = filepath.Join(s.Dir, ExportName(s.Name, o))
-		if llm.FetchExport(ctx, out, out+".done") {
-			return out, nil
-		}
-	}
-	want, err := chat.RepoFiles(ctx, s.Name, "coreai")
-	if err != nil {
-		return "", err
-	}
-	if err := chat.FetchFiles(ctx, want, log); err != nil {
-		return "", err
-	}
-	if err := llm.MayConvert(ctx, out); err != nil {
-		return "", err
-	}
-	if err := os.MkdirAll(s.Dir, 0o755); err != nil {
-		return "", err
-	}
-	if err := os.RemoveAll(out); err != nil {
-		return "", err
-	}
-	fmt.Fprintf(log, "converting %s (Ling's experts to MXFP4, the programs): several minutes; the first load then compiles the programs for the NPU\n", filepath.Base(out))
-	t0 := time.Now()
-	// the model the build record is of (its slot): the family's folder names none (llm.Starting)
-	if llm.Starting != nil {
-		llm.Starting(ctx, out)
-	}
-	if err := Convert(chat.RepoDir(s.Repo), out, o, log); err != nil {
-		return "", err
-	}
-	fmt.Fprintf(log, "converted in %s\n", time.Since(t0).Round(time.Second))
-	debug.FreeOSMemory()
-	if err := recordBuild(out, o); err != nil {
-		return "", err
-	}
-	if err := cache.WriteDone(out+".done", out); err != nil {
-		return "", err
-	}
-	llm.ShareExport(ctx, out)
-	return out, nil
+	var o ConvertOptions
+	return exportprep.Apple{
+		Dir: s.Dir, Model: s.Name, Log: s.Log,
+		Name: func() (string, bool, error) { return exportName(ctx, s) },
+		Build: func() (string, error) {
+			// the formats and the programs' sizes the definitions leave out, the recipe's; the DiT's
+			// activation statistics (E[x^2] of each matrix's input, tools/ref/ref_ming_image.py dit
+			// --stats) the lut8 tables are fitted to (FitCodes) when models.yaml defines them
+			var err error
+			if o, err = buildOptions(s); err != nil {
+				return "", err
+			}
+			if o.Image.Stats == chat.CalibrationRole {
+				if o.Image.Stats, err = chat.FetchCalibration(ctx, s.Name); err != nil {
+					return "", err
+				}
+			}
+			return ExportName(s.Name, o), nil
+		},
+		Note: func(out string) string {
+			return fmt.Sprintf("converting %s (Ling's experts to MXFP4, the programs): several minutes; the first load then compiles the programs for the NPU", filepath.Base(out))
+		},
+		Convert: func(out string, log io.Writer) error { return Convert(chat.RepoDir(s.Repo), out, o, log) },
+		Record:  func(_ context.Context, out string) error { return recordBuild(out, o) },
+	}.Prepare(ctx)
 }
-
 func weightMap(index []byte) (map[string]string, error) {
 	var ix struct {
 		WeightMap map[string]string `json:"weight_map"`
