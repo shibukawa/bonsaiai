@@ -68,7 +68,7 @@ func loadRuntime() (*qnn.API, *qnn.Backend, error) {
 }
 
 // holdRuntime is loadRuntime's backend held as a device holds it until release is called: it is
-// not freed under a caller that uses it outside a device (ValidateContext, Prebuild).
+// not freed under a caller that uses it outside a device (ValidateContext).
 func holdRuntime() (b *qnn.Backend, release func(), err error) {
 	_, b, err = loadRuntime()
 	if err != nil {
@@ -262,7 +262,7 @@ func (d *device) Close() error {
 
 // Compile builds a Core ML program (.mlpackage) as a QNN graph, or reads its compiled context
 // from the compile cache. A prebuilt context (NAME.qnn with its description NAME.qnn.json beside
-// it: internal/chat's qnn-ARCH packages, Prebuild) is read as it is.
+// it: internal/chat's qnn-ARCH packages, internal/qnn/qnnprep) is read as it is.
 func (d *device) Compile(ctx context.Context, src types.GraphSource) (backend.Graph, error) {
 	if src.Format == types.GraphFormatNative && strings.HasSuffix(src.Path, ContextExt) && src.Function == "" {
 		m, err := loadContext(d.b, src.Path)

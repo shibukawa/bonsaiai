@@ -3,13 +3,10 @@
 package qnn
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"os"
 
-	"github.com/shibukawa/bonsaiai/internal/backend"
-	"github.com/shibukawa/bonsaiai/internal/cache"
 	"github.com/shibukawa/bonsaiai/internal/mapped"
 	"github.com/shibukawa/bonsaiai/internal/qnn"
 	"github.com/shibukawa/bonsaiai/internal/qnn/qnnlower"
@@ -68,64 +65,4 @@ func loadContext(b *qnn.Backend, path string) (*qnnlower.Model, error) {
 		return nil, fmt.Errorf("qnn: %s is not a context this driver takes (%w): BONSAIAI_QNN_PREBUILT=off converts and compiles the model here", path, err)
 	}
 	return qnnlower.LoadBinary(b, bin, meta)
-}
-
-// Prebuild compiles the Core ML program at pkg (.mlpackage) for this machine's HTP, as Compile
-// does and through the compile cache at cacheDir ("" for none), and writes the context at out
-// (NAME.qnn) with its description (NAME.qnn.json).
-func Prebuild(ctx context.Context, cacheDir, pkg, out string) error {
-	b, release, err := holdRuntime()
-	if err != nil {
-		return err
-	}
-	defer release()
-	api := rtAPI
-	qnnlower.Optimization = OptLevel() // as Open
-	d := &device{api: api, b: b, opts: backend.Options{CacheDir: cacheDir}}
-	var bin, raw []byte
-	var key string
-	if cacheDir != "" {
-		if key, err = d.cacheKey(pkg); err != nil {
-			return err
-		}
-		bp, ok1 := cache.Lookup(cacheDir, key, ContextExt)
-		mp, ok2 := cache.Lookup(cacheDir, key, MetaExt)
-		if ok1 && ok2 {
-			if bin, err = os.ReadFile(bp); err == nil {
-				raw, err = os.ReadFile(mp)
-			}
-			if err != nil || b.ValidateBinary(bin) != nil {
-				bin, raw = nil, nil
-			}
-		}
-	}
-	if bin == nil {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		var meta qnnlower.Meta
-		if bin, meta, err = d.build(pkg); err != nil {
-			return err
-		}
-		if raw, err = json.Marshal(meta); err != nil {
-			return err
-		}
-		if cacheDir != "" {
-			d.store(cacheDir, key, pkg, bin, meta)
-		}
-	}
-	if err := writeFile(out+".json", raw); err != nil {
-		return err
-	}
-	return writeFile(out, bin)
-}
-
-// writeFile writes b at path through path.part.
-func writeFile(path string, b []byte) error {
-	tmp := path + ".part"
-	if err := os.WriteFile(tmp, b, 0o644); err != nil {
-		os.Remove(tmp)
-		return err
-	}
-	return os.Rename(tmp, path)
 }

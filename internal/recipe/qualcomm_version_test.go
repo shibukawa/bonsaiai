@@ -88,6 +88,27 @@ func TestQualcommRecipe(t *testing.T) {
 	if _, err := Parse("bad", []byte("version: 1\nqualcomm:\n  calibration: {margin: 0.5}\n")); err == nil {
 		t.Error("a margin under 1 read")
 	}
+	// the packages are compiled for the Snapdragon X's and X2's HTPs, each with a version of QAIRT
+	if got := f.QualcommArchs(); len(got) != 2 || got[0] != "v73" || got[1] != "v81" {
+		t.Errorf("archs %v", got)
+	}
+	for _, a := range f.QualcommArchs() {
+		if p, ok := f.QualcommPrebuildOf(a); !ok || p.QAIRT == "" || p.VTCM == 0 {
+			t.Errorf("%s: %+v", a, p)
+		}
+	}
+	for _, bad := range []string{"x81: {qairt: 2.41.0.251128}", "v81: {vtcm: 8}", "v81: {qairt: 2.41.0.251128, vtcm: -1}"} {
+		if _, err := Parse("bad", []byte("version: 1\nqualcomm:\n  prebuild:\n    "+bad+"\n")); err == nil {
+			t.Errorf("%s read", bad)
+		}
+	}
+	other, err := Parse("other", []byte("version: 1\nqualcomm:\n  prebuild:\n    v81: {qairt: 2.40.0.251030, vtcm: 8}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if other.QualcommFingerprint("LFM3-1.7B") == (&File{}).QualcommFingerprint("LFM3-1.7B") {
+		t.Error("qualcomm.prebuild is not in the fingerprint")
+	}
 	l, err := DecodeLayer("mine", []byte("version: 1\nmodels:\n  LFM3-1.7B:\n    qualcomm:\n      convert: {format: fp16}\n"))
 	if err != nil {
 		t.Fatal(err)
