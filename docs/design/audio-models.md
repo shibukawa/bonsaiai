@@ -182,7 +182,8 @@ Numbers:
 ## MOSS-SoundEffect v2.0 (`internal/sfx`, `bonsaiai-audio generate -m sfx`)
 
 - Structure (OpenMOSS MOSS-TTS `moss_soundeffect_v2`): Qwen3-1.7B last hidden state (after final norm) as text encoder, Wan 2.1 1.3B DiT (30 blocks, width 1536, 12 heads, cross attention to 512 text rows), DAC VAE (128 latent channels, 50/s, 48 kHz mono, rates 8 5 4 3 2). Flow matching Euler, shift 5, card defaults 100 steps, CFG 4.
-- Negative prompt is empty → context all zeros, no text encoder pass. Always denoise 30 s (1500 frames) and cut the asked length; prompt gets " duration: 10.0s".
+- Negative prompt is empty → context all zeros, no text encoder pass. The reference always denoises 30 s (1500 frames) and cuts the asked length; prompt gets " duration: 10.0s".
+- Long sounds: the Core AI DiT has a function for each window in each block program (`sfx.Lengths`: 1500, 3000 frames = 30, 60 s, `fN`) and denoises over the shortest that holds the sound (`sfx.LengthFor`; up to 30 s it is cut from the 30 s window, as the reference does). The noise continues the seed's stream (`NoiseFrames`: its first 1500 frames are `Noise`, so a sound of up to 30 s is the same with more windows). Default steps follow the window: 100, 50 (`StepsFor`, about the same time). Weights once (`llm.WriteAIFunctions`). Export `bonsaiai-dit-r2-…` (`DitRevision` 2, build record `dit_frames`). r1 exports, AMD, Intel, Qualcomm and the CPU interpreter make up to 30 s (`Generator.MaxSeconds`). A change of window closes the previous window's programs before loading. models prepare (Warm) compiles the 30 s window only; 60 s compiles at its first use (7 min on an M3).
 - `.pth` read in Go (`internal/torchzip`: torch.save zip + pickle, only the opcodes torch.save writes). DAC weight norm folded to g·v/|v| at conversion.
 - Two models.yaml entries: `MOSS-SoundEffect-v2.0` (machine 16, text fp16) and `-lut8` (machine 8, `moss-soundeffect:8g`). `sfx.Formats`: ≥ 16 GB text fp16 / DiT lut8; else both lut8, with layers 0, 1, 2, 26, 27 of the text encoder in fp16 (`TextFP16`). Intel: int8 with the same 5 layers fp16.
 - CPU tables (token embeddings, final norm, DiT time embedding etc., 39 tensors) are cut to `sfx-tables.safetensors` (0.69 GB, `chat.WrittenTables`) and shared via the sources, so a run needs no checkpoint (11.5 GB). Checkpoints are fetched only to convert or to write the tables.
@@ -233,6 +234,8 @@ Numbers:
 
 | Machine | Result |
 |---|---|
+| M3 16 GB, Core AI, 16 GB setup, by window | 30 s (1500): 1.8 s a step, 3 min for 100 steps. 60 s (3000): 4.5 s a step, 3 m 44 s for 50 steps, decoding 20 s, first compile 7 min |
+| M3 16 GB, one block (lut8) by length | 250: 5.0 ms, 500: 8.2 ms, 1000: 17.9 ms, 1500: 29.8 ms (about linear; self-attention alone closer to quadratic). At 1500: self-attention 41 %, cross-attention 21 %, FFN 43 % (FFN compute-bound: 6.7 TFLOP/s, fp16 weights only 15 % slower). The self-attention core (12 x 1500 x 1500) takes 7.5 ms, 2 ms at the FFN's rate: the scores' memory and separate matmul / softmax |
 | M3 16 GB, Core AI, `:8gb`, 5 s, 30 steps | all on the NE; text encoder 1.6 s, load 0.1 s, 1.8 s a step, 55 s total (first run: text encoder 15 s, load 3 m 20 s); runs byte-identical |
 | M1, Core AI, 5 s, 30 steps, from tables | all on the NE; 1 m 31 s (fp16), 1 m 43 s (lut8); DAC 5 s latent in 4.1 s (rel. RMS 0.0085 vs CPU) |
 | Ryzen AI 9 365 | 1.24 s a velocity (41 ms a block), 2.8 s a CFG step; DAC 1.5 s for 5 s (CPU 5.7 s, SNR 34.5 dB); 5 s at 25 steps 1 m 06 s; peak 4.71 (fp16) / 4.75 (lut8) GiB at 10 s; IRON export 28 s |
@@ -279,6 +282,8 @@ Numbers:
 - Core ML on the Neural Engine for `bonsaiai-audio`: Core AI only on Macs.
 - Whisper lut6: WER 4.87 % vs 4.43 %, the encoder loses most. Whisper fp16 as default: 2 parts and about half the decode speed, same transcripts.
 - Whisper encoder `qchunk` 500: no speed gain. `LayerNormMax`: no change (not an fp16 overflow).
+- MOSS windows shorter than 30 s (functions of 250, 500, 1000 frames): a step drops to 0.3, 0.6, 1.1 s, but over a 10 s or 20 s window the model gives about 2 s of sound and silence after (-78 dB). The programs are right (the 30 s function gives r1's program's output on the same inputs); the model seems trained on 30 s windows. A longer window (60 s) gives sound all through.
+- MOSS over a 120 s window (6000 frames, 25 steps): silent from about 84 s to the end, and quieter where there is sound than over 60 s (-30 to -45 dB). First compile 1 h 46 min on an M3, 14–30 s a step.
 - MOSS text encoder plain int8 (inf on the NE), lut4 (127 %), kmeans-minmax lut8 (19 %). DiT lut6 (12.5 %).
 - Magenta one-hot embedding lookup on the NE: stalled the NE for the whole machine.
 - Magenta LM on AMD's NPU (`iron_magenta_lm.py`): temporal 34 ms and depth 58 ms a frame, same as the CPU, and it would compete with the decoder for the NPU. Its exporter was removed on 2026-12-05 (last in `54b6ab59`).

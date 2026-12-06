@@ -64,7 +64,7 @@ func TestDiTScaledQueries(t *testing.T) {
 		if backend == llm.BackendQNN {
 			format = cmp.Or(os.Getenv("BONSAIAI_TEST_SFX_DIT_FORMAT"), "fp16") // the recipe's int8 against fp16
 		}
-		if _, err := llm.WritePart(path, Blocks(0, 1), w, llm.Options{Backend: backend, Format: format}, nil); err != nil {
+		if _, err := llm.WritePart(path, Blocks(0, 1, Frames), w, llm.Options{Backend: backend, Format: format}, nil); err != nil {
 			t.Fatal(err)
 		}
 		p, err := runner.Open(ctx, nil, path)

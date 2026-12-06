@@ -40,7 +40,7 @@ func buildExport(part, text, dit string, rewrites map[string]string) string {
 	case PartText:
 		return fmt.Sprintf("bonsaiai-%s-r%d-%s", PartText, Revision, text)
 	case PartDit:
-		return fmt.Sprintf("bonsaiai-%s-r%d-%s", PartDit, Revision, dit)
+		return fmt.Sprintf("bonsaiai-%s-r%d-%s", PartDit, DitRevision, dit)
 	}
 	return fmt.Sprintf("bonsaiai-%s-r%d-fp16%s", PartDAC, DACRevision, recipe.Suffix(rewrites, DACOps...))
 }
@@ -109,11 +109,12 @@ func pinnedExport(ctx context.Context, s Setup, slot string) (string, bool) {
 }
 
 // built is what Prepare reads of its Core AI exports to run them: the text encoder's format (the
-// parts it is in and their options, TextSplit and TextOptions) and the DiT's blocks a program
-// holds. Of an export's build record (llm.Build, recorded by Prepare); of an export made before it
-// held one, the text encoder's format in its name, and the group of fallback (the recipe's: read
-// only then).
-func built(dir string, exports map[string]string, fallback func() (int, error)) (text string, group int, err error) {
+// parts it is in and their options, TextSplit and TextOptions), the DiT's blocks a program holds
+// and the lengths its programs' functions run over (Lengths; nil for an export of programs over
+// Frames alone, DitRevision 1). Of an export's build record (llm.Build, recorded by Prepare); of
+// an export made before it held one, the text encoder's format in its name, and the group of
+// fallback (the recipe's: read only then).
+func built(dir string, exports map[string]string, fallback func() (int, error)) (text string, group int, lengths []int, err error) {
 	at := func(part string) string { e, _ := llm.CoreAIExport(dir, exports[part]); return e }
 	b, err := llm.ReadBuild(at(PartText))
 	switch {
@@ -124,23 +125,24 @@ func built(dir string, exports map[string]string, fallback func() (int, error)) 
 			text = f
 		}
 	default:
-		return "", 0, err
+		return "", 0, nil, err
 	}
 	if text == "" {
-		return "", 0, fmt.Errorf("sfx: %s says no text encoder's format", exports[PartText])
+		return "", 0, nil, fmt.Errorf("sfx: %s says no text encoder's format", exports[PartText])
 	}
 	b, err = llm.ReadBuild(at(PartDit))
 	if err != nil && !errors.Is(err, llm.ErrNoBuild) {
-		return "", 0, err
+		return "", 0, nil, err
 	}
+	lengths = b.Ints("dit_frames")
 	if n, ok := b.Int("dit_group"); ok && n > 0 {
 		if DitLayers%n != 0 {
-			return "", 0, fmt.Errorf("sfx: %s: dit_group %d does not divide the DiT's %d blocks", exports[PartDit], n, DitLayers)
+			return "", 0, nil, fmt.Errorf("sfx: %s: dit_group %d does not divide the DiT's %d blocks", exports[PartDit], n, DitLayers)
 		}
-		return text, n, nil
+		return text, n, lengths, nil
 	}
 	group, err = fallback()
-	return text, group, err
+	return text, group, lengths, err
 }
 
 func init() {
@@ -179,9 +181,9 @@ func dacRewrites(rewrites map[string]string) map[string]string {
 
 // recordBuild records in the Core AI export of part, made now for slot, what Prepare made it
 // with (llm.AddBuild): its slot (MOSS-SoundEffect v2.0 and its -lut8 share a directory, which
-// does not tell whose an export is), its format, the DiT's group and its context's format, the
-// decoder's rewrites.
-func recordBuild(export, part, slot, text, dit string, group int, rewrites map[string]string) error {
+// does not tell whose an export is), its format, the DiT's group, the lengths of its functions
+// and its context's format, the decoder's rewrites.
+func recordBuild(export, part, slot, text, dit string, group int, lengths []int, rewrites map[string]string) error {
 	return llm.AddBuild(export, func(b *llm.Build) {
 		b.Slot = slot
 		switch part {
@@ -190,6 +192,9 @@ func recordBuild(export, part, slot, text, dit string, group int, rewrites map[s
 		case PartDit:
 			b.SetConvert("format", dit)
 			b.SetConvert("dit_group", group)
+			if len(lengths) > 0 {
+				b.SetConvert("dit_frames", lengths)
+			}
 			b.Parts = map[string]llm.BuildPart{"dit-context": {Format: "fp16"}}
 		default:
 			b.SetConvert("format", "fp16")

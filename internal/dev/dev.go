@@ -69,6 +69,7 @@ var Keys = map[string]string{
 	"iron.moe.direct":   "1 or 0: IRON's banks read the experts straight from the file or not (by the memory when not set)",
 	"cpu.f16":           "rounds the CPU interpreter's values to fp16, to find a program's overflows on the NPU",
 	"klein.decode":      "FLUX.2 klein decodes --noise as final latents (a check of the VAE alone)",
+	"sfx.frames":        "N: MOSS-SoundEffect denoises over the window of N frames (1500 or 3000) when the export has it and it holds the sound (sfx.LengthFor; to compare windows)",
 	// mixtures of experts
 	"moe.time":             "the experts' times",
 	"moe.prefetch":         "N of the next layer's guessed experts brought in (0: none)",

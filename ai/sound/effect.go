@@ -13,10 +13,14 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/soundwire"
 )
 
-// The sound effects' audio: 48 kHz mono, up to EffectMaxSeconds.
+// The sound effects' audio: 48 kHz mono, up to EffectMaxSeconds (a model's own limit:
+// EffectGenerator.MaxSeconds, 30 for one whose programs run over 30 seconds alone).
 const (
 	EffectRate       = soundwire.EffectRate
 	EffectMaxSeconds = soundwire.EffectMaxSeconds
+	// EffectWindowSeconds is the window a sound of up to it is made in and cut from, as the
+	// model was made; a longer sound is made in a longer window (60 seconds).
+	EffectWindowSeconds = soundwire.EffectWindowSeconds
 	// EffectPromptTokens are the tokens of a description the text encoder reads; the rest is
 	// cut.
 	EffectPromptTokens = soundwire.EffectPromptTokens
@@ -64,6 +68,7 @@ type effectGeneratorImpl interface {
 	Model() string
 	OnCPU() bool
 	Programs() string
+	MaxSeconds() int
 	Generate(ctx context.Context, description string, o EffectOptions) (EffectSound, error)
 	Warm(ctx context.Context) error
 	Close() error
@@ -84,12 +89,21 @@ func (g *EffectGenerator) Programs() string {
 	return airpc.ProxyValue(g.p, "Programs", effectGeneratorImpl.Programs)
 }
 
+// MaxSeconds is the longest sound the model makes (up to EffectMaxSeconds): 60 for
+// MOSS-SoundEffect's Core AI programs of several windows, 30 for programs over 30 seconds alone
+// (AMD's, Intel's, the CPU interpreter's, an export made before the windows).
+func (g *EffectGenerator) MaxSeconds() int {
+	return airpc.ProxyValue(g.p, "MaxSeconds", effectGeneratorImpl.MaxSeconds)
+}
+
 // EffectOptions are a sound effect's settings.
 type EffectOptions struct {
-	// Duration is how long the sound lasts, to a tenth of a second, up to EffectMaxSeconds (0:
-	// 10 seconds).
+	// Duration is how long the sound lasts, to a tenth of a second, up to the model's
+	// MaxSeconds (0: 10 seconds). Up to 30 seconds it is cut from a window of 30 seconds, as the
+	// model was made; longer, from one of 60 seconds, whose first load compiles a while.
 	Duration time.Duration
-	// Steps are the flow-matching steps (0: 100; each two calls of the DiT: fewer is faster and
+	// Steps are the flow-matching steps (0: 100 over the window of 30 seconds, 50 over 60,
+	// which take about as long; each two calls of the DiT: fewer is faster and
 	// rougher), CFG how strongly the description guides (0: 4) and Shift the sigma schedule's
 	// shift (0: 5).
 	Steps      int
