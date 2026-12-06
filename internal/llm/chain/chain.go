@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -874,7 +875,7 @@ func (t *tier) program(ctx context.Context) decode.Program {
 // any other output a later part takes, its experts' output) is kept by step and put back before
 // each later part runs for the step. The experts after a part then run once for all the steps'
 // rows (moe.runMany), where a part for a step at a time runs them for the step's alone.
-func (t *tier) runMany(ctx context.Context, i, n int, step func(c int) error, ran func(c int, inputs []string, last bool) error) error {
+func (t *tier) runMany(ctx context.Context, i, n int, step func(c int) error, ran func(c int, inputs []string, last bool) error) (err error) {
 	parts := t.stages[i]
 	// by step, what the stage's parts so far hand on: the buffers and their contents
 	type kept struct {
@@ -891,6 +892,42 @@ func (t *tier) runMany(ctx context.Context, i, n int, step func(c int) error, ra
 		}
 		inner[c] = append(inner[c], kept{b, slices.Clone(v)})
 	}
+	// The experts of a routed part run on the CPU in batches of pipe steps, on a goroutine of
+	// their own, while the Neural Engine goes on with the part for the next steps and then the
+	// next part for the steps whose experts are done: the two take turns no longer (pipeBatch).
+	pipe := pipeSteps()
+	type batch struct {
+		layer         int
+		xs, lgs, outs [][]byte
+		rows          []int
+		done          chan struct{}
+		err           error
+	}
+	var jobs chan *batch
+	var worker sync.WaitGroup
+	if pipe > 0 {
+		jobs = make(chan *batch, 64)
+		worker.Add(1)
+		go func() {
+			defer worker.Done()
+			for b := range jobs {
+				if ctx.Err() == nil {
+					b.err = t.moe.runMany(ctx, b.layer, b.xs, b.lgs, b.outs, b.rows)
+				} else {
+					b.err = ctx.Err()
+				}
+				close(b.done)
+			}
+		}()
+		defer func() {
+			close(jobs)
+			worker.Wait() // no batch left at the buffers after this returns
+		}()
+	}
+	// the routed part before's experts each step waits for: its batch and output
+	var pendOb *bonsaiai.Buffer
+	var pendOf []*batch
+	var pendOut [][]byte
 	for k, part := range parts {
 		last := k == len(parts)-1
 		names := t.partIn(part)
@@ -903,7 +940,17 @@ func (t *tier) runMany(ctx context.Context, i, n int, step func(c int) error, ra
 			xb, lb = t.outputs[fmt.Sprintf("moe_x_%d", layer)], t.outputs[fmt.Sprintf("moe_logits_%d", layer)]
 			ob = t.inputs[fmt.Sprintf("moe_o_%d", layer)]
 		}
+		var of []*batch // by step, its batch (pipe)
+		var cur *batch
 		for c := range n {
+			if pendOf != nil {
+				b := pendOf[c]
+				<-b.done
+				if b.err != nil {
+					return b.err
+				}
+				keep(c, pendOb, pendOut[c])
+			}
 			if err := step(c); err != nil {
 				return err
 			}
@@ -925,6 +972,18 @@ func (t *tier) runMany(ctx context.Context, i, n int, step func(c int) error, ra
 				if err := t.runExperts(ctx, layer); err != nil {
 					return err
 				}
+			case routed && pipe > 0:
+				if cur == nil {
+					cur = &batch{layer: layer, done: make(chan struct{})}
+				}
+				o := make([]byte, ob.Size())
+				cur.xs, cur.lgs = append(cur.xs, slices.Clone(xb.Bytes())), append(cur.lgs, slices.Clone(lb.Bytes()))
+				cur.outs, cur.rows = append(cur.outs, o), append(cur.rows, t.stepRows(layer))
+				outs, of = append(outs, o), append(of, cur)
+				if len(cur.xs) == pipe || c == n-1 {
+					jobs <- cur
+					cur = nil
+				}
 			case routed:
 				xs, lgs = append(xs, slices.Clone(xb.Bytes())), append(lgs, slices.Clone(lb.Bytes()))
 				outs, rows = append(outs, make([]byte, ob.Size())), append(rows, t.stepRows(layer))
@@ -936,7 +995,11 @@ func (t *tier) runMany(ctx context.Context, i, n int, step func(c int) error, ra
 				keep(c, b, b.Bytes())
 			}
 		}
-		if routed && !last {
+		pendOf, pendOb, pendOut = nil, nil, nil
+		switch {
+		case routed && !last && pipe > 0:
+			pendOf, pendOb, pendOut = of, ob, outs
+		case routed && !last:
 			if err := t.moe.runMany(ctx, layer, xs, lgs, outs, rows); err != nil {
 				return err
 			}
@@ -945,7 +1008,29 @@ func (t *tier) runMany(ctx context.Context, i, n int, step func(c int) error, ra
 			}
 		}
 	}
+	// (a stage's last part takes the experts before it: none left here)
+	for _, b := range pendOf {
+		<-b.done
+		if b.err != nil {
+			return b.err
+		}
+	}
 	return nil
+}
+
+// pipeBatch is the steps of a batch of a routed part's experts that run on the CPU while the
+// Neural Engine goes on (tier.runMany): 4 steps of 128 rows, the host's rows of a run
+// (hostRows). BONSAIAI_DEV's moe.pipe=N over it, 0 for the experts of all the steps after the
+// part, the Neural Engine waiting.
+const pipeBatch = 4
+
+func pipeSteps() int {
+	if v, ok := experts.DebugOpt("pipe"); ok {
+		if n, err := strconv.Atoi(v); err == nil && n >= 0 {
+			return n
+		}
+	}
+	return pipeBatch
 }
 
 // partIn names the model inputs part takes.
