@@ -10,7 +10,6 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/cache"
 	"github.com/shibukawa/bonsaiai/internal/chat"
 	"github.com/shibukawa/bonsaiai/internal/imagegen/anima"
-	"github.com/shibukawa/bonsaiai/internal/imagegen/aspect"
 	"github.com/shibukawa/bonsaiai/internal/recipe"
 )
 
@@ -39,7 +38,11 @@ func init() {
 	})})
 	Register(&Preparer{Name: "faces", Kinds: []chat.Kind{chat.KindFace}, Targets: amd, Prepare: onAMDNPU(func(e airole.PrepareEnv, f *airole.Files) error {
 		dir, err := handMade(e, "iron_yunet.py", func() (string, error) {
-			return chat.Fetch(e.Ctx, e.Model.Source(), "face_detection_yunet_2023mar.onnx", e.Log)
+			name, err := chat.RepoFile(e.Model, "model")
+			if err != nil {
+				return "", err
+			}
+			return chat.Fetch(e.Ctx, e.Model.Source(), name, e.Log)
 		}, nil)
 		f.Set("export", dir)
 		return err
@@ -47,11 +50,12 @@ func init() {
 }
 
 // imageHandMade is the export of every aspect ratio of Anima's model m for AMD's NPU
-// (tools/amd/iron_anima.py as its recipe says: {sizes} those of aspect.All, {dit} the model's
-// file).
+// (tools/amd/iron_anima.py as its recipe says: {sizes} those of models.yaml npu.amd.sizes,
+// anima.AspectsOf; {dit} the model's file).
 func imageHandMade(e airole.PrepareEnv) (string, error) {
+	as := anima.AspectsOf(e.Model, "amd")
 	var sizes []string
-	for _, a := range aspect.All {
+	for _, a := range as {
 		if a.Width == a.Height {
 			sizes = append(sizes, fmt.Sprint(a.Width))
 		} else {
@@ -63,7 +67,7 @@ func imageHandMade(e airole.PrepareEnv) (string, error) {
 	holds := func(sizesOf func(string) [][2]int) func(string) bool {
 		return func(dir string) bool {
 			have := sizesOf(dir)
-			for _, a := range aspect.All {
+			for _, a := range as {
 				if !slices.Contains(have, [2]int{a.Width, a.Height}) {
 					return false
 				}

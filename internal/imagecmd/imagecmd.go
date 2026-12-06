@@ -53,7 +53,7 @@ func List(w io.Writer, vendor string, kinds ...string) error {
 			}
 			return "exported on first run (IRON)"
 		}
-		if m.Kind == chat.KindSegment { // the encoder: converted on Apple's and Intel's, else the CPU
+		if m.Kind == chat.KindSegment { // the encoder: converted on Apple's, Intel's and Qualcomm's, else the CPU
 			if imagedev.ProgramDevice(m, vendor, "") {
 				return "converted on first run"
 			}
@@ -72,7 +72,10 @@ func List(w io.Writer, vendor string, kinds ...string) error {
 			strings.HasPrefix(m.Family, "ming-image")) && vendor == "amd" { // flux2klein, flux3klein and ming's PrepareAMD
 			return "exported on first run (IRON)"
 		}
-		if m.Kind == chat.KindLabel && strings.EqualFold(vendor, bonsaiai.VendorApple.String()) { // siglip.Prepare
+		if m.Kind == chat.KindLabel && (strings.EqualFold(vendor, bonsaiai.VendorApple.String()) || strings.EqualFold(vendor, bonsaiai.VendorQualcomm.String())) { // siglip.Prepare
+			return "converted on first run"
+		}
+		if (m.Kind == chat.KindDepth || m.Kind == chat.KindFace) && strings.EqualFold(vendor, bonsaiai.VendorQualcomm.String()) { // depth, moge and face's Prepare
 			return "converted on first run"
 		}
 		if m.Kind == chat.KindImage && convertedImage(m.Family, vendor) {

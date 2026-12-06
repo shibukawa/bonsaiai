@@ -64,6 +64,7 @@ Apple の Neural Engine (Core ML、Core AI)、Intel の NPU (Level Zero、OpenVI
 | [vision-models.ja.md](vision-models.ja.md) | 検出、姿勢、OCR、領域分割、深度、顔、SigLIP 2、ONNX だけのモデル |
 | [audio-models.ja.md](audio-models.ja.md) | Whisper、TTS、Magenta RT2、MOSS-SoundEffect、SwiftF0、Basic Pitch |
 | [distribution.ja.md](distribution.ja.md) | `models.yaml`、キャッシュの置き場、取得元 (フォルダ、WebDAV、S3)、ダウンロード、利用条件つきのリポジトリ、ライセンス、書き出し済みの配布、ディスクの共有 (clone / reflink)、掃除 |
+| [self-contained-exports.ja.md](self-contained-exports.ja.md) | 書き出しで完結する実行 (設計、一部実装): 動かすときは `models.yaml` と書き出しの `build.json` だけを読み、レシピは読まない。用途 (slot) と固定、書き出しに書くもの、版の違いへの強さ、移り方 |
 | [bonsaiaid.ja.md](bonsaiaid.ja.md) | bonsaiaid (設計、未実装): Mac と Linux で NPU とモデルをユーザーごとの 1 つのプロセスが持つ。モデルとキャッシュの管理、ソケット、監督役とエンジン、アプリをまたぐ割り振り、入れ方と配り方、署名 |
 | [variables.ja.md](variables.ja.md) | BonsaiAI の環境変数: 設定、機械のライブラリ、開発者のスイッチ (`BONSAIAI_DEV`)、テストのもの (`BONSAIAI_TEST_<群>_<役>`、`BONSAIAI_TEST_NPU`)、前の名前 |
 | [agent-memory.ja.md](agent-memory.ja.md) | `bonsaiai-chat agent` の会話をまたぐメモ (remember、凍結した中核、BM25) と畳み方。測定と採用しなかったもの |

@@ -27,6 +27,8 @@ const Env = "BONSAIAI_DEV"
 // Keys are the keys an item may have, with what each does.
 var Keys = map[string]string{
 	// conversions
+	"recipes":            "read the recipes (model-recipes.yaml) on a reader of AMD's or Apple's NPU too, which reads none (its runs take the exports models.yaml pins: chat.runsRecipes)",
+	"norecipe":           "tell each read of the recipes (model-recipes.yaml) with where it is: a run of pinned exports should read none (docs/design/self-contained-exports.md)",
 	"rewrite":            "OP:WAY[+OP:WAY]: this Mac's programs write OP so, over model-recipes.yaml's rewrite (sin:series, sin:native), in an export of their name (recipe.RewritesFor)",
 	"ailower.cut":        "N: ailower lowers only the first N operations, the last one's value the output",
 	"ailower.divide":     "lowers x / c as a divide (not times 1 / c), which Core AI's Neural Engine miscomputes (docs/handoff-coreai-vision.md 3)",
@@ -50,13 +52,16 @@ var Keys = map[string]string{
 	"qnn.poll":           "US: the longest the host polls the Hexagon NPU's RPC for a call's end with qnn.perf=poll, the default vote, in µs (4000)",
 	"qnn.opt":            "N: the HTP compiler's optimization level for the graphs QNN builds (3, the default, the most; 0 the driver's own; the compile cache keeps each level's)",
 	"timing":             "writes each graph's run time (submit and wait), its arguments' bytes and the time between runs, every 5 seconds, on any backend; IRON's graphs (internal/llm/iron.Graph) a run a command, with their loading, weight reads and copies as asides",
+	// bonsaiaid's engine
+	"engine.pprof":         "FILE: bonsaiaid's engine writes a CPU profile of its first engine.pprof.seconds (60) to FILE (go tool pprof): the host's time of a run, which timing shows between the graphs' runs",
+	"engine.pprof.seconds": "SECONDS: how long engine.pprof profiles (60)",
 	// decoding
 	"mtp.drafts":        "N: the multi-token prediction's drafts a step",
 	"mtp.draftscan":     "0: Core AI's qwen35-mtp scores a part of the vocabulary on the Neural Engine (dv2) in place of its hidden state scored on the CPU over all of it (DraftScan)",
 	"store.kvq":         "4, 5 or 6: the prompt store keeps its rows in that many bits a value (not exact; 0, the default, as they are)",
 	"iron.drafts":       "0 runs IRON's chat models without drafts",
 	"iron.lookup.cost":  "R: what a check of the prompt lookup's drafts costs on IRON, in decode steps (1.8): a check is made when the tokens it is expected to bring are more",
-	"iron.lookup.trace": "PATH: writes IRON's choice of checking the prompt lookup's drafts, a line a call (tools/amd/draft_analyze.py)",
+	"iron.lookup.trace": "PATH: writes IRON's choice of checking the prompt lookup's drafts, a line a call (tools/amd/probes/draft_analyze.py)",
 	"iron.sync":         "waits for each IRON command",
 	"iron.guess":        "N: an IRON export with places (Qwen4) guesses N of the next layer's experts and copies them in early (8; 0 none)",
 	"iron.mtp":          "0: an IRON export's multi-token prediction layer (Qwen4 --mtp) drafts nothing, the prompt's drafts alone",
@@ -68,6 +73,7 @@ var Keys = map[string]string{
 	"iron.moe.direct":   "1 or 0: IRON's banks read the experts straight from the file or not (by the memory when not set)",
 	"cpu.f16":           "rounds the CPU interpreter's values to fp16, to find a program's overflows on the NPU",
 	"klein.decode":      "FLUX.2 klein decodes --noise as final latents (a check of the VAE alone)",
+	"sfx.frames":        "N: MOSS-SoundEffect denoises over the window of N frames (1500 or 3000) when the export has it and it holds the sound (sfx.LengthFor; to compare windows)",
 	// mixtures of experts
 	"moe.time":             "the experts' times",
 	"moe.prefetch":         "N of the next layer's guessed experts brought in (0: none)",

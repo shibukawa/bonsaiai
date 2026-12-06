@@ -130,6 +130,7 @@ type Engine struct {
 	w     llm.Weights
 	model llm.Model
 	emb   map[int32][]float32 // tokens' rows (llm.TokenRow) read so far
+	ahead sync.Map            // tokens' rows a prompt's lookAhead read, int32 to []float32
 	// ctxRows computes the inputs of a token from the tokens before it as well
 	// (llm.ContextInputs: Qwen4's n-gram embedding), appended to its row; nil for none
 	ctxRows llm.ContextRows
@@ -1344,6 +1345,9 @@ func (e *Engine) prefill(ctx context.Context, prompt []int32, st *Stats) ([]floa
 	storeAt := func(before, fed int) bool {
 		return e.store != nil && fed < len(prompt) && fed/markEvery > before/markEvery
 	}
+	if len(prompt)-len(e.cur.fed) > e.sess.Q() {
+		defer e.lookAhead(prompt[len(e.cur.fed):])()
+	}
 	for len(e.cur.fed) < len(prompt) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -1723,6 +1727,43 @@ func (e *Engine) recordHidden(pos0 int) {
 	e.mtp.record(e.cur.fed, pos0, rows)
 }
 
+// lookAhead reads the rows of the prompt's tokens toks on another goroutine, in order, while the
+// NPU reads the chunks before them, for rows to take: looked up between the calls they kept the
+// NPU waiting (Gemma 4 E2B on a Snapdragon X2 Plus: its int8 per-layer table and its bf16
+// embeddings, 0.59 of a prompt's 2.07 s). The function it returns stops it and drops what it read
+// that rows did not take.
+func (e *Engine) lookAhead(toks []int32) (stop func()) {
+	if _, ok := e.sess.(tokenSession); ok {
+		return func() {} // an IRON session looks its rows up itself
+	}
+	done := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for _, t := range toks {
+			select {
+			case <-done:
+				return
+			default:
+			}
+			if _, found := e.ahead.Load(t); found || t < 0 {
+				continue
+			}
+			v, err := llm.TokenRow(e.w, e.model, t)
+			if err != nil {
+				return // rows meets it again and says so
+			}
+			e.ahead.Store(t, v)
+		}
+	}()
+	return func() {
+		close(done)
+		wg.Wait()
+		e.ahead.Clear()
+	}
+}
+
 // rows gathers the tokens' rows: the embeddings of the tokens and of the images (negative ids),
 // and with ctxRows each token's inputs computed from it and the tokens before (toks follow the
 // tokens fed).
@@ -1753,9 +1794,13 @@ func (e *Engine) rows(toks []int32) ([][]float32, error) {
 		}
 		v, ok := e.emb[t]
 		if !ok {
-			var err error
-			if v, err = llm.TokenRow(e.w, e.model, t); err != nil {
-				return nil, err
+			if a, found := e.ahead.Load(t); found {
+				v = a.([]float32)
+			} else {
+				var err error
+				if v, err = llm.TokenRow(e.w, e.model, t); err != nil {
+					return nil, err
+				}
 			}
 			// at most 32768 tokens of LFM3 (2048 values), fewer of a model with wider rows
 			if len(e.emb)*len(v) >= 1<<26 {

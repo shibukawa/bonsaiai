@@ -10,9 +10,9 @@ import (
 	"testing"
 
 	"github.com/shibukawa/bonsaiai/internal/llm"
-	"github.com/shibukawa/bonsaiai/internal/llm/bert"
 	"github.com/shibukawa/bonsaiai/internal/llm/check"
 	"github.com/shibukawa/bonsaiai/internal/llm/lfm3"
+	"github.com/shibukawa/bonsaiai/internal/llm/plamo"
 	"github.com/shibukawa/bonsaiai/internal/mlpackage"
 )
 
@@ -162,11 +162,12 @@ func TestCheckPackage(t *testing.T) {
 	}
 }
 
-// Encoders (BERT): a second input (the attention mask, fed ones) and hidden state outputs,
-// compared without argmax and KL.
+// Encoders (PLaMo's bidirectional one): a second input (the attention mask, fed ones) and hidden
+// state outputs, compared without argmax and KL.
 func TestCheckEncoder(t *testing.T) {
-	model, err := bert.ParseConfig([]byte(`{"model_type": "bert", "vocab_size": 40, "hidden_size": 32, "num_hidden_layers": 2,
-		"num_attention_heads": 4, "intermediate_size": 64, "max_position_embeddings": 16}`))
+	model, err := plamo.ParseConfig([]byte(`{"architectures": ["PlamoBiModel"], "model_type": "plamo", "vocab_size": 40,
+		"hidden_size": 32, "num_hidden_layers": 2, "num_attention_heads": 4, "num_key_value_heads": 1,
+		"hidden_size_per_head": 8, "intermediate_size": 64, "max_position_embeddings": 16}`))
 	if err != nil {
 		t.Fatal(err)
 	}

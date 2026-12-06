@@ -29,8 +29,8 @@ Core AI だけで動く ([apple-coreai.md](apple-coreai.md))。Go の変換器�
 | plamo-embedding-1b | `plamo-bi` | embedding (query) | lut8 + head-scale | int8 | — |
 | BERT の系列 (all-MiniLM-L6-v2 など) | `bert` | — (models.yaml にない) | 変換のみ、lut8 | 変換のみ、int8 | — |
 
-既定は `llm.Arch.Format` / `IntelFormat`、チェックポイントごとには `Config.Format()` / `IntelFormat()`
-(`llm.Formatter`、`llm.IntelFormatter`) から来る。`--format` と `--format-for SUBSTRING=FORMAT` (最後に合うものが勝ち、
+形式はモデルのレシピ ([model-recipes.yaml](../../model-recipes.yaml) の `convert.format`、`chat.RecipeValue` が読む) から来る。
+レシピのないモデルはアーキテクチャの既定 (`llm.Arch.DefaultFormatFor`)。`--format` と `--format-for SUBSTRING=FORMAT` (最後に合うものが勝ち、
 `-keep-fp16` がすべてに勝つ) で変えられる。
 
 ## LFM3 の系列
@@ -251,43 +251,6 @@ Core AI だけで動く ([apple-coreai.md](apple-coreai.md))。Go の変換器�
   下書きは当たらない (出力の言語がプロンプトと違う)。
 - トークナイザーのファイルはアーキテクチャで選ぶ (`tokenizer.jsonl`、`tokenizer_config.json`)。
 
-## Ouro (`internal/llm/ouro`、`tools/amd/iron_ouro.py`)
-
-- ByteDance のループ型の言語モデル (`OuroForCausalLM`、リモートコードの `modeling_ouro.py`。Apache 2.0)。層は Llama のものに
-  サンドイッチ norm を付けた形 (`input_layernorm`、注意、`input_layernorm_2`、残差。`post_attention_layernorm`、SwiGLU、
-  `post_attention_layernorm_2`、残差)。注意は素の多頭注意 (16 ヘッド、GQA なし)、RoPE θ 10⁶、bias なし、ヘッドごとの norm なし、
-  `lm_head` は埋め込みと別、語彙は 49152 (SmolLM のもの)。層の全体を 1 トークンにつき `total_ut_steps` (4) 回、同じ重みで回す。
-  回の終わりごとに `model.norm` を通し、次の回はその値から始める。出力層は最後の回の値を読む。KV は回ごと・層ごとに持つ。
-- BonsaiAI は回を層として扱う: `Layers()` は層 × 回 (1.4B は 24 × 4 = 96、2.6B は 48 × 4 = 192)。層 v は層 v mod 層数の重みを使い
-  (`llm.Looped`)、キャッシュは回ごとの `kv_k_v`。これでキャッシュ、部分への分割、`bonsaiai-dev check` が普通のデコーダーと同じに動く。
-  1 つのプログラムは、層の回をいくつ組み立てても、その層の重みを 1 度だけ持つ (ビルダーが定数を名前で覚えている。
-  `TestPassesShareWeights`)。`llm.EstimateBytes` は回ごとに数える (`llm.Looped`) ので、2 回以上を組み立てる部分では実際より大きく見積もる。
-  KV キャッシュは 24 層のモデルの 4 倍で、fp16 で 1 トークンあたり 1.4B は 768 KiB、2.6B は 1.5 MiB。
-- 早く抜けるゲート (`model.early_exit_gate`) は読まない: `early_exit_threshold` が 1.0 (チェックポイントの値) なら transformers は
-  最後の回を使う。1 未満の threshold と `early_exit_step` はエラーにする (トークンごとに抜けると、後の回のキャッシュにそのトークンの
-  鍵が入らない)。モデルカードにあるとおり、config.json の `total_ut_steps` を下げれば回を減らせる。
-- norm: 残差は最大 212 (1.4B)、行の RMS は最大 4.7 なので、残差を読む norm (`input_layernorm`、`post_attention_layernorm`、
-  `model.norm`) は入力を 1/4 にしてから二乗する。注意と MLP の後の norm は最大 54 と 25 だが、行の RMS が 0.0002 まで小さくなるので、
-  入力をそのまま使う (Qwen3 と同じ 1/64 にすると、そうした行の二乗が fp16 の下限を割る)。最初の層の norm は埋め込みをそのまま読む。
-- 照合 (1.4B-Thinking): 小さなモデル (3 層 × 3 回) で fp64 と 8e-7、1 層ずつ 6e-7、キャッシュ付きで部分に分けて 3.5e-4。回の間の norm を
-  外す、層のキャッシュを回の間で共有する、MLP の後の norm を外す、のどれでもテストが失敗する。`bonsaiai-dev check` (30 トークン): 欠け 0、
-  形の違い 0、余り 2 (ゲート)。fp32 で最悪の層 0.0004、argmax 30/30、KL 0.0000。`-f16` で最悪の層 0.0012、argmax 30/30、KL 0.0000。
-  参照値は transformers 4.54 での `tools/ref/ref_logits.py` (リモートコードは 5.x で動かない: `pad_token_id`、`create_causal_mask`)。
-  各層を回ごとに記録し、回の間の norm も記録する (`hook_passes`)。2.6B-Thinking (192 層、残差は最大 161): `-f16` で最悪の層 0.0020、argmax 30/30、KL 0.0000。
-- 形式 (CPU、`-f16`、モデル全体を HF の fp32 と比べる、30 トークン): lut8 KL 0.023 (argmax 25/30)、lut6 0.18 (23/30)、lut4 5.1 (3/30、
-  使えない)、int8 0.006 (29/30)。既定は lut8 (Intel は int8)。1 トークンに 4 回読む重みは、丸めの誤差が積み重なる。48 層で 192 回になる 2.6B はさらに失う: lut8 で KL 0.13
-  (argmax 27/30)、int8 で 0.067 (26/30)。models.yaml には入れていない。
-- AMD (`iron_export_lm.py iron_ouro:Ouro`): IRON の `SandwichLayer` に Ouro の norm の名前を付け替えて使う。`Ouro.layer` が `model.layers` を
-  回ごとに 1 度ずつ動かし (`self.layers` はそれを 4 回並べたもの)、2 回目以降には回ごとの `KVCache` を call 経由で渡し
-  (`passes.P.layers.L.cache.*`。ランタイムは名前の `.cache.` でキャッシュと見なす)、回の間に `model.norm` を入れる。MLP と head は q6 (ホストで丸めたときの KL は q4 0.130、q6 0.013)。NPU では
-  (`ironlm -forced` と `forced_logits.py`、64 行) q6 で KL 0.026 (1 位の一致 98.4 %)、bf16 で 0.0022 (98.4 %)。詳しくは [amd-llm.ja.md](amd-llm.ja.md)。
-- トークナイザー: SmolLM のもの (1 字ずつの `Digits` の後に GPT-2 のパターンの `ByteLevel`)。`internal/tokenizer` の `gpt2Digits`。
-  正解の id は tokenizers のライブラリで作る (`tokenizer_golden.py --tokenizers`): transformers 5 は GPT2Tokenizer 自身の
-  pre-tokenizer をファイルのものと入れ替え、Digits の段を落とす (" ①" が 1 つの断片になる)。
-- チャットの書式: `chat.Ouro` (下)。Thinking のモデルは既定で考える。ベースのモデル (Ouro-1.4B、2.6B) はチャットのテンプレートがない。
-- models.yaml には入れていない: NPU ではループ型は大きさのわりに遅く、キャッシュの増え方も大きい (評価の記録と、LFM3-1.7B などとの比較:
-  [model-estimation.ja.md](../model-estimation.ja.md)。再開するときのメモ: [not-adopted/ouro.md](../not-adopted/ouro.md))。
-
 ## PLaMo-Embedding-1B (`internal/llm/plamo`、アーキテクチャ `plamo-bi`)
 
 - `PlamoBiModel`: PLaMo のデコーダの注意を双方向にしたもの。pre-norm の 16 層 + 最終 RMSNorm。融合した `qkv_proj` (2304 = 2048 + 128 + 128)、
@@ -313,12 +276,6 @@ Core AI だけで動く ([apple-coreai.md](apple-coreai.md))。Go の変換器�
   - 長すぎる文は `context_length_exceeded`、`truncate: true` で切り詰め。`input_type` (`query` / `search_query`、`document` / `search_document` /
     `passage`。既定は文書)。`encoding_format: base64` は float32 のリトルエンディアン。
   - プログラムの名前に形式が入るので、古い lut4 の書き出しは使われない。
-
-## BERT の系列 (`internal/llm/bert`)
-
-- 符号器は移植済みで、lut8 (Apple) か int8 (Intel) に変換できる。all-MiniLM-L6-v2 の fp16 とのコサイン類似度は lut4 で 0.23、lut8 で 0.9988。
-- bonsaiai-chat からは使えない: WordPiece のトークナイザーがない (`tokenizer.Load` が拒否する)。models.yaml にない
-  ([not-adopted/bert.md](../not-adopted/bert.md))。
 
 ## トークナイザー (`internal/tokenizer`)
 
@@ -383,6 +340,9 @@ Core AI だけで動く ([apple-coreai.md](apple-coreai.md))。Go の変換器�
 - d1-omni-600M (LFM2 系、SigLIP2 と FastConformer): 対象外。
 - LFM3-Audio の生の ASR ("Perform live ASR." の交互の形)、チャットの返答を音声にすること (`<|mixed_start|>`、`<|audio_start|>` での切り替え)、
   音声の流し出し: 扱わない。動画の入力: 扱わない。
+- Ouro (ループ型のデコーダー。NPU では遅く、KV キャッシュが 4 倍、4 ビットにできない)、BERT の系列 (PLaMo-Embedding と用途が重なる)、
+  LFM2-8B-A1B (LFM2-MoE): 移植したが、コードごと消した (最後にあるのは `54b6ab59`。
+  [not-adopted/ouro.md](../not-adopted/ouro.md)、[bert.md](../not-adopted/bert.md)、[lfm2-moe.md](../not-adopted/lfm2-moe.md))。
 
 ## 未解決
 

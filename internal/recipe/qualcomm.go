@@ -5,6 +5,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"regexp"
 	"slices"
 )
 
@@ -16,10 +18,30 @@ import (
 //     every versioned model's packages (testdata/qualcomm-versions.txt)
 //   - Calibration: how the activations' ranges of the integer path (int8 weights, 16 bit
 //     activations) are measured on the CPU when the programs are converted (internal/llm/calib)
+//   - Prebuild: the architectures of the HTP the packages are compiled for (v73: Snapdragon X,
+//     v81: Snapdragon X2), each offline by QAIRT's compiler on the host (internal/qnn/qnnprep), as
+//     it says. A change of one is a change of every versioned model's packages
 type QualcommFile struct {
-	Code        Strings     `yaml:"code"`
-	Calibration Calibration `yaml:"calibration"`
+	Code        Strings                     `yaml:"code"`
+	Calibration Calibration                 `yaml:"calibration"`
+	Prebuild    map[string]QualcommPrebuild `yaml:"prebuild"`
 }
+
+// QualcommPrebuild is how the packages for an architecture of the HTP are compiled:
+//   - QAIRT: the version of QAIRT whose compiler compiles them (internal/qnn/qairt pins its
+//     files). It decides the drivers that read them: the version of the contexts' blob it writes
+//     (2.37 to 2.41: 3.3.3, which HNRD 2.41 reads; docs/design/qualcomm.md 10)
+//   - VTCM: the VTCM the graphs may use, in MB (the HTP's: a driver compiling for its own HTP
+//     takes it, the offline compiler a smaller default of its own)
+//   - SoC: the SoC (Qnn_SocModel_t) to compile for, 0 for the architecture's default
+type QualcommPrebuild struct {
+	QAIRT string `yaml:"qairt" json:"qairt"`
+	VTCM  int    `yaml:"vtcm" json:"vtcm,omitempty"`
+	SoC   int    `yaml:"soc" json:"soc,omitempty"`
+}
+
+// htpArch is an architecture of the HTP as the packages are named for it.
+var htpArch = regexp.MustCompile(`^v[0-9]+$`)
 
 // Calibration is how the ranges are measured: Tokens of each calibration text, the ranges times
 // Margin (for texts unlike them).
@@ -32,7 +54,25 @@ func (q QualcommFile) check(at string) error {
 	if q.Calibration.Tokens < 0 || q.Calibration.Margin < 0 || q.Calibration.Margin > 0 && q.Calibration.Margin < 1 {
 		return fmt.Errorf("%s.calibration: tokens %d, margin %v (tokens above 0, margin 1 or more)", at, q.Calibration.Tokens, q.Calibration.Margin)
 	}
+	for arch, p := range q.Prebuild {
+		if !htpArch.MatchString(arch) {
+			return fmt.Errorf("%s.prebuild: %q is not an architecture of the HTP (v73, v81)", at, arch)
+		}
+		if p.QAIRT == "" || p.VTCM < 0 || p.SoC < 0 {
+			return fmt.Errorf("%s.prebuild.%s: qairt %q, vtcm %d, soc %d (a version of QAIRT; vtcm and soc 0 or more)", at, arch, p.QAIRT, p.VTCM, p.SoC)
+		}
+	}
 	return nil
+}
+
+// QualcommArchs are the architectures of the HTP the packages are compiled for (qualcomm.prebuild),
+// sorted.
+func (f *File) QualcommArchs() []string { return slices.Sorted(maps.Keys(f.Qualcomm.Prebuild)) }
+
+// QualcommPrebuildOf is how the packages for arch are compiled, false when they are not.
+func (f *File) QualcommPrebuildOf(arch string) (QualcommPrebuild, bool) {
+	p, ok := f.Qualcomm.Prebuild[arch]
+	return p, ok
 }
 
 // Qualcomm is how a chat model is made for Qualcomm's Hexagon NPU:
@@ -109,13 +149,15 @@ func (f *File) QualcommCalibration() Calibration {
 	return c
 }
 
-// QualcommFingerprint is the SHA-256 (hex) of model's qualcomm.convert and the calibration: what
-// changes its packages' programs beside the code (QualcommCode).
+// QualcommFingerprint is the SHA-256 (hex) of model's qualcomm.convert, the calibration and how the
+// packages are compiled (qualcomm.prebuild): what changes its packages beside the code
+// (QualcommCode).
 func (f *File) QualcommFingerprint(model string) string {
 	b, _ := json.Marshal(struct {
 		Convert     Convert
 		Calibration Calibration
-	}{f.QualcommConvertOf(model), f.QualcommCalibration()})
+		Prebuild    map[string]QualcommPrebuild `json:",omitempty"`
+	}{f.QualcommConvertOf(model), f.QualcommCalibration(), f.Qualcomm.Prebuild})
 	h := sha256.Sum256(b)
 	return hex.EncodeToString(h[:])
 }

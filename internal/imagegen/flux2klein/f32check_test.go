@@ -25,6 +25,7 @@ import (
 	"github.com/shibukawa/bonsaiai"
 	"github.com/shibukawa/bonsaiai/internal/cache"
 	"github.com/shibukawa/bonsaiai/internal/imagegen/flux2klein/mil"
+	"github.com/shibukawa/bonsaiai/internal/imagegen/hostmath"
 	"github.com/shibukawa/bonsaiai/internal/llm"
 	"github.com/shibukawa/bonsaiai/internal/llm/runner"
 	"github.com/shibukawa/bonsaiai/internal/milcpu"
@@ -65,7 +66,7 @@ func TestF32Check(t *testing.T) {
 	}
 	c := m.Dit
 	E := c.Hidden
-	ctxRows := fromBF16s(must(os.ReadFile(filepath.Join(out, "dump/ctx.bf16"))))
+	ctxRows := hostmath.FromBF16s(must(os.ReadFile(filepath.Join(out, "dump/ctx.bf16"))))
 	for i := range ctxRows {
 		ctxRows[i] /= mil.DitScale
 	}

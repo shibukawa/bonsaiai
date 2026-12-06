@@ -28,9 +28,10 @@ func prepareEmbed(e airole.PrepareEnv) (f airole.Files, err error) {
 		if err != nil {
 			return f, err
 		}
-		// the checkpoint is what runs, not what a conversion reads: fetched as a file, also where
-		// no checkpoint is downloaded (a prepare on a machine that writes back to no source)
-		w, err := chat.Fetch(e.Ctx, m.Source(), "model.safetensors", e.Log)
+		// the checkpoint's table is what runs, not what a conversion reads: the entry of the
+		// sources (Hugging Face's original/ has no weights), else the file downloaded and kept as
+		// the entry (chat.PrepareStatic)
+		w, err := chat.PrepareStatic(e.Ctx, e.Base, e.Log)
 		if err != nil {
 			return f, err
 		}
@@ -57,6 +58,7 @@ func prepareEmbed(e airole.PrepareEnv) (f airole.Files, err error) {
 		f.Set("weights", cmp.Or(first(ps["weights"]), chat.WeightsIn(m)))
 		f.SetValue("name", e.Base.Name)
 		f.SetValue("backend", e.NPU.Device)
+		f.SetValue(chat.ValueGiven, "true") // not of the recipe: chat.CurrentRecipe leaves them
 		return f, nil
 	}
 	seqs, err := ints(e.Model.Settings["seqs"], chat.DefaultEmbedSeqs)
@@ -73,6 +75,7 @@ func prepareEmbed(e airole.PrepareEnv) (f airole.Files, err error) {
 	f.Set("tokenizer", c.Tokenizer)
 	f.SetValue("name", cmp.Or(c.Name, e.Base.Name))
 	f.SetValue("backend", c.Backend)
+	f.SetValue("recipe", chat.RecipeFingerprint(cmp.Or(c.Name, e.Base.Name), c.Backend)) // chat.CurrentRecipe
 	return f, nil
 }
 
@@ -115,7 +118,7 @@ func prepareDecide(e airole.PrepareEnv) (f airole.Files, err error) {
 	if e.NPU.AMD() && len(ps["packages"]) == 0 && !e.NPU.CPU(m) {
 		// AMD's NPU: an export of tools/amd/iron_export_lm.py iron_d1:D1Vl (its recipe, model-recipes.yaml),
 		// from the sources or made with IRON, as a chat model's
-		if len(m.AMDExport) == 0 {
+		if !chat.HasAMDForm(m) {
 			return f, noAMDForm(e)
 		}
 		dir, err := chat.AMDExportOf(e.Ctx, m, e.Log)

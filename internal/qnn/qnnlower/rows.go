@@ -1,4 +1,4 @@
-//go:build arm64
+//go:build arm64 || amd64
 
 package qnnlower
 
@@ -36,11 +36,11 @@ func (f *rowsForm) dims(shape []int) []int { return []int{1, f.a, f.b, shape[2]}
 // rowsFormOps are the MIL operations a rowsForm builds: elementwise, and over the last axis.
 var rowsFormOps = map[string]bool{"add": true, "sub": true, "mul": true, "real_div": true, "maximum": true, "minimum": true,
 	"exp": true, "sigmoid": true, "sin": true, "cos": true, "tanh": true, "relu": true, "sqrt": true, "abs": true,
-	"rsqrt": true, "silu": true, "gelu": true, "layer_norm": true, "softmax": true,
+	"rsqrt": true, "silu": true, "gelu": true, "layer_norm": true, "softmax": true, "erf": true, "clip": true,
 	"reduce_mean": true, "reduce_max": true, "reduce_sum": true}
 
 // rowsForm is the form op (of the MIL output name, shape) is built in, nil for its own shape: its
-// output is (1, R, C) of at least rowsFormRows rows, R is a x b with neither under 8, and each of
+// output is (1, R, C) of at least rowsFormRows rows, R is a x b with neither under 8 (else 1 x R), and each of
 // its tensor inputs is (1, R or 1, C or 1) or less (broadcast), an axis it takes the last.
 func (l *lowerer) rowsForm(op *milspec.Operation, typ, name string, shape []int) *rowsForm {
 	if !RowsForm || len(shape) != 3 || shape[0] != 1 || shape[1] < rowsFormRows {
@@ -174,7 +174,10 @@ func newRowsForm(R, C int) *rowsForm {
 		}
 	}
 	if a == 0 {
-		return nil
+		// R of no factor from 8 (DA3's 1297 tokens, 36 x 36 and the class token): (1, 1, R,
+		// C), still four dimensions. DA3-BASE's ViT 196 → 115 ms (0.31 → 0.68 % off the CPU
+		// interpreter); (1, R, 1, C) 539 ms
+		a = 1
 	}
 	return &rowsForm{R: R, C: C, a: a, b: R / a}
 }
@@ -239,7 +242,35 @@ func (l *lowerer) findAbsScaled(block *milspec.Block, producer map[string]*milsp
 		}
 		an := arg(rm, "x")
 		ab := producer[an]
-		if ab == nil || ab.GetType() != "abs" || arg(ab, "x") != x || len(users[an]) != 1 {
+		if ab == nil || len(users[an]) != 1 {
+			continue
+		}
+		// |x| as abs, or as maximum(x, x · -1) (MOSS-SoundEffect's DiT: its norms' guard over
+		// 1500 rows of 1536, 35 a group of 5 blocks)
+		negName := ""
+		switch ab.GetType() {
+		case "abs":
+			if arg(ab, "x") != x {
+				continue
+			}
+		case "maximum":
+			a1, a2 := arg(ab, "x"), arg(ab, "y")
+			if a2 == x {
+				a1, a2 = a2, a1
+			}
+			m := producer[a2]
+			if a1 != x || m == nil || m.GetType() != "mul" || len(users[a2]) != 1 {
+				continue
+			}
+			mx, my := arg(m, "x"), "y"
+			if mx != x {
+				mx, my = arg(m, "y"), "x"
+			}
+			if c := l.maybeConst(m, my); mx != x || c == nil || !l.isScalar(c, -1) {
+				continue
+			}
+			negName = a2
+		default:
 			continue
 		}
 		// every reader a norm over the last axis
@@ -260,6 +291,9 @@ func (l *lowerer) findAbsScaled(block *milspec.Block, producer map[string]*milsp
 		l.alias[name] = x
 		for _, n := range []string{an, rn, mn, name} {
 			l.skip[n] = true
+		}
+		if negName != "" {
+			l.skip[negName] = true
 		}
 		l.p.Ops["norms unscaled"]++
 		l.p.ImageRules = true

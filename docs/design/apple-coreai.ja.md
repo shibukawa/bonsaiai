@@ -46,7 +46,7 @@ Core AI にした理由:
 | `bonsaiai-io.json` / `bonsaiai-io-NAME.json` | 入出力。関数ごとに 1 つ |
 | `bonsaiai-meta.json` | 説明などのメタデータ (`llm.MetaFile`、`ReadMeta`) |
 
-- `internal/coreai/mlirbc` がバイトコードを書いて読み、`internal/coreai/ailower` が MIL をそれに下ろす。coreai-core の出力を `tools/coreai/bcdump` で読み戻して合わせた。属性と型は方言のテキストの形で書き、op の properties は方言の並び (必須は属性の番号、省略できるものは `番号 << 1 | 1`、無ければ 0)
+- `internal/coreai/mlirbc` がバイトコードを書いて読み、`internal/coreai/ailower` が MIL をそれに下ろす。coreai-core の出力を `tools/coreai/inspect/bcdump` で読み戻して合わせた。属性と型は方言のテキストの形で書き、op の properties は方言の並び (必須は属性の番号、省略できるものは `番号 << 1 | 1`、無ければ 0)
 - Python も Xcode の道具も要らないので、書き出しはどの OS (Linux も) でも作れる
 - `llm.WritePart` の `BackendCoreAI` は MIL を組んで `.aimodel` を直接書く。間に `.mlpackage` を置かない。バイト列は `.mlpackage` を下ろしたものと同じ (`TestCoreAIPartMatchesPackage`、fp16 と lut4) で、2 つの道は Core AI のキャッシュの項目を共有する
 - `ailower.FormatVersion` (今は 2) は共有する書き出しの鍵の一部。同じ名前の書き出しのプログラムが変わる変更では手で上げる
@@ -210,7 +210,7 @@ Core AI と `coreai-build` の未解決の問題、Apple への報告の番号�
 
 ## Core AI でモデルを確かめる
 
-`tools/coreai` の道具:
+`tools/coreai` の道具 (`aicheck` は直下、`caiload`、`lutscan`、`bcdump`、`llirtasks`、`partprobe` は `inspect/`、個別のモデルの立ち上げや一度きりの調べに使った `kleinonly` などは `archive/`):
 
 | 道具 | 使い方 |
 |---|---|
@@ -223,7 +223,7 @@ Core AI と `coreai-build` の未解決の問題、Apple への報告の番号�
 | `aicheck cycle [-rounds N] PKG…` | ほかのプログラムの後に呼ぶときの費用 |
 | `aicheck rules`、`limits`、`lint` | Neural Engine の数値の規則 (float32 と比べる)、上限 (呼び出しの下限、プログラムの数、形式)、書き出しの lint |
 | `caiload` (Swift) | Core AI だけで specialize、実行、`-cycle` で切り替えの費用 |
-| `lutfake`、`lutscan -tile 16`、`kleinonly`、`bcdump` | 合成の lut の層、隣り合う同じ表、FLUX.2 klein の準備と置き、バイトコードの読み出し |
+| `lutscan -tile 16`、`kleinonly`、`bcdump` | 隣り合う同じ表、FLUX.2 klein の準備と置き、バイトコードの読み出し |
 | `llirtasks [-task N [-around K]] [-check] X.mlir.bc` | prebuilt の LLIR (`X.aimodelc/…/binary_0.llir.bundle/…/X.mlir.bc`) の Neural Engine のタスクを順に並べ、それぞれの計算と読むカーネルを出す。端末の仕上げのサービスが失敗したときのタスク (os_log の `Convert 1/1 procedures of ANEHLO task N/M`) が何かを引く。`bcdump` も LLIR を読む `-check` は、読むカーネルの終わりより先の係数を読むタスクだけを出し、1 つでもあれば失敗する。M1 はそういうプログラムで止まるか、仕上げのサービスが落ちる (known-issues 16)。`bonsaiai-dev prebuild` も、コンパイルしたプログラムごとに同じ検査をする (`internal/coreai/llir`)。 |
 | `AICHECK_SENTINEL=PROGRAM aicheck run …` | 動くと分かっているプログラムを最初に動かし、失敗したプログラムの後はそれが動くまで待つ。Neural Engine をタイムアウトさせる prebuilt の後は、しばらく次のプログラムも失敗するので、その間は判定しない |
 | `aicheck locked CMD…` | Neural Engine のロックを持ったまま CMD を動かす。CMD が起動する BonsaiAI のプロセスは同じロックの下で動く (`BONSAIAI_NPU_LOCK_FD`) ので、その間にほかのセッションが Neural Engine を取らない。CMD が残したプロセスもロックを持ち続けるので、補助のプロセスには記述子 3 を閉じさせる |

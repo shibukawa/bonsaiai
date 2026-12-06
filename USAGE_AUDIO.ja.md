@@ -22,24 +22,25 @@ AMD の NPU (Ryzen AI 300 以降) では、どのモデルも IRON の書き出�
 
 初回はモデルの全部を準備します。曲調の音声の側と SpectroStream の符号化器 (`--continue` 用) もいっしょなので、あとで録音の曲調や続きを使うときに、ダウンロードも変換も要りません。
 
-AMD の NPU では、SpectroStream の復号器が `tools/amd/iron_magenta.py` のグラフで、言語モデルと MusicCoCa は CPU で動きます。初回は、取得元に書き出し (`magenta-realtime-2-small.amd-npu2`) がなければ IRON で復号器を書き出します (約 15 秒)。Ryzen AI 9 365 で実時間の約 0.3 倍 (4 秒を 13 秒。音楽の 1 秒あたり復号器 1.6 秒、言語モデル 1.6 秒。全部 CPU なら 28 秒)、約 2.7 GB です。
+AMD の NPU では、SpectroStream の復号器が `tools/amd/iron_magenta.py` のグラフで、言語モデルと MusicCoCa は CPU で動きます。初回は、取得元に書き出し (`magenta-realtime-2-small.amd-npu2`) がなければ IRON で復号器を書き出します (約 15 秒)。Ryzen AI 9 365 で実時間の約 0.9 倍 (12 秒を 12〜13 秒。CPU の言語モデルが 40 ms のフレームに 36 ms、その横で NPU の復号器)、約 2.6 GB (プロセス 1.9 GB、NPU 0.65 GB。8 秒の音楽) です。
 
 ## 効果音 (MOSS-SoundEffect)
 
-同じ `generate` に `-m sfx` を付けると MOSS-SoundEffect v2.0 (Apache-2.0) で、英語か中国語の説明から最長 30 秒の 48 kHz の効果音を作ります。文の符号器 (Qwen3-1.7B)、DiT (1.3B)、DAC の復号がすべて NPU で動き、M1 でカードの 100 ステップなら 10 秒の音に約 4 分です。マシンのメモリで、16 GB 以上は文の符号器が fp16 のモデル、8 GB は lut8 のモデルを選びます (`-m moss-soundeffect:8gb` や `:16G` で明示)。
+同じ `generate` に `-m sfx` を付けると MOSS-SoundEffect v2.0 (Apache-2.0) で、英語か中国語の説明から 48 kHz の効果音を作ります。Mac では最長 60 秒 (30 秒を超える音は 60 秒の窓で作り、ステップの既定は 50)、ほかの NPU と CPU では最長 30 秒です。文の符号器 (Qwen3-1.7B)、DiT (1.3B)、DAC の復号がすべて NPU で動き、M3 でカードの 100 ステップなら 30 秒以下の音に約 3 分、60 秒の音は 50 ステップで約 4 分です。60 秒の窓は、初めて使うときにプログラムをコンパイルします (M3 で約 7 分)。マシンのメモリで、16 GB 以上は文の符号器が fp16 のモデル、8 GB は lut8 のモデルを選びます (`-m moss-soundeffect:8gb` や `:16G` で明示)。
 
 ```bash
 go run ./cmd/bonsaiai-audio generate -m sfx "A dog barking loudly in a park."
 go run ./cmd/bonsaiai-audio generate -m sfx --duration 20s --steps 50 "Rain on a tin roof."   # --steps 50 で半分の時間
+go run ./cmd/bonsaiai-audio generate -m sfx --duration 1m "Waves on a beach."                  # 60 秒の窓、50 ステップ
 ```
 
-AMD の NPU では、文の符号器、DiT、DAC の復号器が `tools/amd/iron_moss_sfx.py` と `iron_moss_dac.py` のグラフで動きます (DiT の行列積は bfp16、文の符号器は bf16、`moss-soundeffect:8g` では 8 ビット。復号器の Snake は、Intel の NPU の版と同じく sin を級数で計算する float32 のカーネル)。初回は、取得元に書き出し (`moss-soundeffect-v2.0.amd-npu2`) がなければ IRON で書き出します (IRON のカーネルが揃っていれば約 30 秒)。Ryzen AI 9 365 で 1 ステップ 2.8 秒、復号器は 5 秒の音に 1.7 秒 (5 秒の音を 25 ステップで 1 分 06 秒、カードの 100 ステップなら約 4 分 40 秒)、約 5 GB です。
+AMD の NPU では、文の符号器、DiT、DAC の復号器が `tools/amd/iron_moss_sfx.py` と `iron_moss_dac.py` のグラフで動きます (DiT の行列積は bfp16、文の符号器は bf16、`moss-soundeffect:8g` では 8 ビット。復号器の Snake は、Intel の NPU の版と同じく sin を級数で計算する float32 のカーネル)。初回は、取得元に書き出し (`moss-soundeffect-v2.0.amd-npu2`) がなければ IRON で書き出します (IRON のカーネルが揃っていれば約 30 秒)。Ryzen AI 9 365 で 1 ステップ 2.1 秒、復号器は 5 秒の音に 1.7 秒 (5 秒の音を 8 ステップで 16 秒)、約 5 GB です。
 
 ## 読み上げ (LFM3-Audio-2B)
 
 `go run ./cmd/bonsaiai-audio tts --lang ja -o out.wav こんにちは` は LFM3-Audio-2B (`-m speech`) で文章を読み上げます。詳しくは [CHAT.ja.md](CHAT.ja.md) の 5 節にあります。
 
-AMD の NPU では `tools/amd/iron_lfm3speech.py` の書き出しで動きます。文のモデル (8 ビット、最後の隠れ状態を出す)、depthformer の MaskGIT の 1 回、codec の復号器がそれぞれ NPU のプログラムで、符号の抽選と逆 STFT はホストです。初回は、取得元に書き出し (`lfm3-audio-2b-tts.amd-npu2`) がなければ IRON で書き出します (IRON のカーネルが揃っていれば約 1 分)。Ryzen AI 9 365 で実時間の約 0.43 倍 (日本語の 5.1 秒を 11.8 秒。80 ms のフレームごとに文のモデル 107 ms、depthformer の 3 回で 72 ms)、約 2.8 GB です。
+AMD の NPU では `tools/amd/iron_lfm3speech.py` の書き出しで動きます。文のモデル (8 ビット、最後の隠れ状態を出す)、depthformer の MaskGIT の 1 回、codec の復号器がそれぞれ NPU のプログラムで、符号の抽選と逆 STFT はホストです。初回は、取得元に書き出し (`lfm3-audio-2b-tts.amd-npu2`) がなければ IRON で書き出します (IRON のカーネルが揃っていれば約 1 分)。Ryzen AI 9 365 で実時間の約 0.8 倍 (英語の 6.4 秒を 8.1 秒。80 ms のフレームごとに文のモデル 68 ms、depthformer の 3 回で 30 ms。書き出しの版 5 からは depthformer を CPU で動かす: `depth-cpu.mlpackage`)、約 2.8 GB です。
 
 ## 書き起こし (Whisper)
 

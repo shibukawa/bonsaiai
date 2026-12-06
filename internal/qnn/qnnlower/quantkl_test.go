@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -18,6 +17,7 @@ import (
 
 	"github.com/shibukawa/bonsaiai/internal/llm"
 	_ "github.com/shibukawa/bonsaiai/internal/llm/archs"
+	"github.com/shibukawa/bonsaiai/internal/llm/check"
 	"github.com/shibukawa/bonsaiai/internal/llm/decode"
 	"github.com/shibukawa/bonsaiai/internal/qnn/qnnlower"
 	"github.com/shibukawa/bonsaiai/internal/tokenizer"
@@ -40,27 +40,8 @@ func (s klStats) String() string {
 	return fmt.Sprintf("KL mean %.4f median %.4f p95 %.4f, top-1 %d/%d (%.1f %%)", sum/float64(n), k[n/2], k[n*95/100], s.top, n, 100*float64(s.top)/float64(n))
 }
 
-// kl is KL(p ‖ q) of two rows of logits, in float64.
-func kl(p, q []float32) float64 {
-	lse := func(x []float32) float64 {
-		m := float64(x[0])
-		for _, v := range x {
-			m = math.Max(m, float64(v))
-		}
-		var s float64
-		for _, v := range x {
-			s += math.Exp(float64(v) - m)
-		}
-		return m + math.Log(s)
-	}
-	lp, lq := lse(p), lse(q)
-	var d float64
-	for i := range p {
-		a := float64(p[i]) - lp
-		d += math.Exp(a) * (a - (float64(q[i]) - lq))
-	}
-	return d
-}
+// kl is KL(p ‖ q) of two rows of logits.
+var kl = check.KL
 
 // A whitelisted causal model (BONSAIAI_TEST_QNN_DIR) read one token a call over the first
 // BONSAIAI_TEST_QNN_N (256) tokens of each text (BONSAIAI_TEST_QNN_TEXTS, comma separated;

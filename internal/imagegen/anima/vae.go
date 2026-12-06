@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/shibukawa/bonsaiai"
+	"github.com/shibukawa/bonsaiai/internal/imagegen/hostmath"
 	"github.com/shibukawa/bonsaiai/internal/llm/iron"
 )
 
@@ -228,7 +229,7 @@ func (v *VAE) Decode(ctx context.Context, latents []float32) (*image.RGBA, error
 			o := 2 * 64 * (y*W + x)
 			px := [4]uint8{3: 255}
 			for c := 0; c < v.Channels; c++ {
-				px[c] = pixel(fromBF16(binary.LittleEndian.Uint16(out[o+2*c:])))
+				px[c] = pixel(hostmath.FromBF16(binary.LittleEndian.Uint16(out[o+2*c:])))
 			}
 			if v.Channels == 4 { // straight alpha into image.RGBA's premultiplied
 				for c := 0; c < 3; c++ {
@@ -254,7 +255,7 @@ func (v *VAE) Encode(ctx context.Context, px []float32) ([]float32, error) {
 	z := make([]float32, v.Latent*n)
 	for i := 0; i < n; i++ {
 		for c := 0; c < v.Latent; c++ {
-			z[c*n+i] = fromBF16(binary.LittleEndian.Uint16(out[2*(64*i+c):]))
+			z[c*n+i] = hostmath.FromBF16(binary.LittleEndian.Uint16(out[2*(64*i+c):]))
 		}
 	}
 	return z, nil
@@ -379,7 +380,7 @@ func (v *VAE) writeLatents(s *iron.Graph, latents []float32, channels int) error
 		for x := 0; x < g.W; x++ {
 			o := 2 * g.Pixel(y, x) * g.C
 			for c := 0; c < channels; c++ {
-				binary.LittleEndian.PutUint16(in[o+2*c:], bf16(latents[(c*g.H+y)*g.W+x]))
+				binary.LittleEndian.PutUint16(in[o+2*c:], hostmath.BF16(latents[(c*g.H+y)*g.W+x]))
 			}
 		}
 	}

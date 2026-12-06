@@ -21,6 +21,14 @@ func DecodeLatents(ctx context.Context, stages []Program, z []float32, frames, c
 	if len(stages) != len(st) {
 		return nil, fmt.Errorf("sfx: %d decoder stages, want %d", len(stages), len(st))
 	}
+	// the frames a call takes are the program's (DACStagesFor: a backend's own)
+	for i, p := range stages {
+		if in, ok := p.(interface{ Inputs() map[string][]int }); ok {
+			if sh := in.Inputs()["x"]; len(sh) == 4 {
+				st[i].In = sh[3]
+			}
+		}
+	}
 	if len(z) != LatentDim*frames {
 		return nil, fmt.Errorf("sfx: %d latent values for %d frames", len(z), frames)
 	}

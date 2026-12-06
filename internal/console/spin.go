@@ -36,11 +36,18 @@ func Spin(w io.Writer, label string) (stop func()) {
 		io.WriteString(w, label)
 		return func() {}
 	}
+	// the line is drawn holding the live lines' lock, which Log's own writes take (Above): a
+	// writer of Log is written to past it, else the first draw waits on itself (bonsaiai-audio's
+	// spinners hung on a terminal, and the call of bonsaiaid that waited for them)
+	out := w
+	if d, ok := w.(interface{ Direct() io.Writer }); ok {
+		out = d.Direct()
+	}
 	start := time.Now()
 	line := pushLine()
 	draw := func(i int) {
 		line.draw(func() {
-			io.WriteString(w, oneLine(w, fmt.Sprintf("\r%s %s %ds", label, spinFrames[i%len(spinFrames)], int(time.Since(start).Seconds()))))
+			io.WriteString(out, oneLine(w, fmt.Sprintf("\r%s %s %ds", label, spinFrames[i%len(spinFrames)], int(time.Since(start).Seconds()))))
 		})
 	}
 	draw(0)
@@ -61,6 +68,6 @@ func Spin(w io.Writer, label string) (stop func()) {
 	return func() {
 		close(done)
 		<-exited
-		line.end(func() { fmt.Fprintf(w, "\r%s\x1b[K", label) })
+		line.end(func() { fmt.Fprintf(out, "\r%s\x1b[K", label) })
 	}
 }

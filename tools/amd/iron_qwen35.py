@@ -52,13 +52,13 @@ from iron.operators.sigmoid import Sigmoid
 import iron_gdn
 import iron_moe
 import iron_verify
-import iron_moeprobe
+import iron_moe_ops
 import iron_moep
 
 COLUMNS = 8  # the columns GatedDeltaRule spreads over (npu2)
 # A decode step's Gated DeltaNet reads and writes the checkpoint slots itself (iron_gdn's slots);
 # its in_proj_z is one projection with in_proj, the attention's q, k, v and gate one, and a MoE
-# layer's experts one operator (iron_moeprobe's MoEExperts). A prompt chunk's Gated DeltaNet
+# layer's experts one operator (iron_moe_ops' MoEExperts). A prompt chunk's Gated DeltaNet
 # convolution and silu are one operator (iron_shortconv's GdnConvChunk) instead of IRON's
 # convolution (about 9 operators) and GdnSiLU. (QWEN35_SLOTS, _INZ, _QKVG, _EXPERTS, _CHUNK_CONV
 # and _STATE_CHANNELS, the switches for measuring these, were removed 2026-11-26.)
@@ -693,7 +693,7 @@ class SparseMoe(iron.Graph):
         self.precision = c.precision
         R = iron_verify.ROWS["rows"]
         if R:  # the version checking drafts (rows_body): each row's routing weights, its output
-            self.rows_w = iron.state((R, iron_moeprobe.WV), bfloat16)
+            self.rows_w = iron.state((R, iron_moe_ops.WV), bfloat16)
             self.rows_y = iron.state((R, E), bfloat16)
 
     def load_state_dict(self, tree, *, path: str = "") -> None:
@@ -702,8 +702,8 @@ class SparseMoe(iron.Graph):
         gu = np.asarray(self.experts.gate_up_proj, np.float32)
         down = np.asarray(self.experts.down_proj, np.float32)
         sh = self.shared_expert
-        tables = [iron_moeprobe.gu_table(gu[e, :I], gu[e, I:]) for e in range(N)]
-        tables.append(iron_moeprobe.gu_table(np.asarray(sh.gate_proj.weight, np.float32),
+        tables = [iron_moe_ops.gu_table(gu[e, :I], gu[e, I:]) for e in range(N)]
+        tables.append(iron_moe_ops.gu_table(np.asarray(sh.gate_proj.weight, np.float32),
                                              np.asarray(sh.up_proj.weight, np.float32)))
         self.fmt = expert_fmt(self.index)  # the tables' blocks (q4nx, or q2k / q3k)
         imp = expert_importance(self.index, N) if self.fmt != "q4" else None
@@ -791,14 +791,14 @@ class SparseMoe(iron.Graph):
         call.feedback.append((self.index, image.name))
         iron.on_host(lambda: None)  # command B: the experts, at the offsets the image holds
         e = call.experts[self.index]
-        # the two in one operator (iron_moeprobe's MoEExperts)
-        EX = iron_moeprobe.experts_operator(self.fmt)
+        # the two in one operator (iron_moe_ops' MoEExperts)
+        EX = iron_moe_ops.experts_operator(self.fmt)
         y = EX.step(self.gu, self.down, hn.reshape(E), w, h.reshape(E), grows=self.gu.shape[0],
                     drows=self.down.shape[0], K=E, NE=I, N=E, picked=self.index,
-                    **{f"e{i}": e[i] * self.gu_bytes for i in range(8)},
-                    **{f"d{i}": e[i] * self.down_bytes for i in range(8)})
+                    **{f"e{i}": e[i] * self.gu_bytes for i in range(min(len(e), iron_moe_ops.TOP))},
+                    **{f"d{i}": e[i] * self.down_bytes for i in range(min(len(e), iron_moe_ops.TOP))})
         iron.on_host(lambda: None)
-        A = (iron_moeprobe.TOP + 1) * I
+        A = (iron_moe_ops.TOP + 1) * I
         return y[A : A + E].reshape(1, E)
 
     def rows_body(self, hn, h, call):
@@ -816,8 +816,8 @@ class SparseMoe(iron.Graph):
         logits = GEMV.step(self.router.reshape(1, n, E), hn, M=n, K=E, num_batches=R, repeat=R)
         iron.on_host(MoEHost("moe_route_rows", self.index, self.n, R, None), logits, writes=(self.rows_w,))
         e = call.experts[self.index]
-        EX = iron_moeprobe.experts_operator(self.fmt)
-        A = (iron_moeprobe.TOP + 1) * I
+        EX = iron_moe_ops.experts_operator(self.fmt)
+        A = (iron_moe_ops.TOP + 1) * I
         ys = []
         for r in range(R):
             er = e[8 * r : 8 * r + 8]
@@ -885,8 +885,8 @@ class MoEHost:
         self.kind, self.layer, self.experts, self.C, self.states = kind, layer, experts, C, states
         self.bonsaiai = dict(kind=kind, layer=layer, experts=experts, top=iron_moep.TOP,
                           cap=iron_moep.CAP, tokens=C)
-        if kind == "moe_route_rows":  # C: the rows; the weights' rows of WV (iron_moeprobe)
-            self.bonsaiai.update(rows=C, wv=iron_moeprobe.WV)
+        if kind == "moe_route_rows":  # C: the rows; the weights' rows of WV (iron_moe_ops)
+            self.bonsaiai.update(rows=C, wv=iron_moe_ops.WV)
         if MOE_SB and kind == "moe_route":
             self.bonsaiai["sb"] = MOE_SB
         if POOL["places"] and POOL["places"] < experts:  # the places, filled between passes (pool.go)
@@ -915,7 +915,7 @@ class MoEHost:
         for r, row in enumerate(np.asarray(logits)):
             ids, wr = iron_moe.route_reference(row, self.experts, iron_moep.TOP)
             w[r] = wr
-            iron_moeprobe.PICKED[1000 * self.layer + r] = [int(i) for i in ids]
+            iron_moe_ops.PICKED[1000 * self.layer + r] = [int(i) for i in ids]
 
     def moe_combine(self, h, y, s, out):
         slot, w, sg = self.states.plans.pop(self.layer)

@@ -17,6 +17,7 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/console"
 	"github.com/shibukawa/bonsaiai/internal/imagegen/anima"
 	"github.com/shibukawa/bonsaiai/internal/imagegen/flux2klein/mil"
+	"github.com/shibukawa/bonsaiai/internal/imagegen/hostmath"
 	"github.com/shibukawa/bonsaiai/internal/llm"
 	"github.com/shibukawa/bonsaiai/internal/llm/runner"
 	"github.com/shibukawa/bonsaiai/internal/tokenizer"
@@ -160,9 +161,9 @@ type progEngine struct {
 	dev  *bonsaiai.Device
 	log  io.Writer
 	logf func(string, ...any)
-	// time is the time embedding's weights (TimeFile), read when a sigma's modulation rows are
-	// missing (modulations) and dropped once they are made: 0.7 GB of float32 that the VAE's
-	// stages need not share the memory with; mods are the rows of each sigma made so far
+	// time is the time embedding's weights (TimeFile), mapped when a sigma's modulation rows are
+	// missing (modulations) and let go once they are made: 0.35 GB of bf16 that the VAE's stages
+	// need not share the memory with; mods are the rows of each sigma made so far
 	time *timeEmbed
 	mods map[float64][]float32
 	// ropes are the DiT's rotary tables (cos, sin: its programs' inputs) of each step's
@@ -238,6 +239,7 @@ func (e *progEngine) modulations(sigmas []float64) error {
 		if te, err = readTimeFile(filepath.Join(e.dir, TimeFile), e.m.Dit.Hidden, 256); err != nil {
 			return err
 		}
+		defer te.close()
 	}
 	for _, s := range todo {
 		e.mods[s] = te.modulation(s)
@@ -621,7 +623,7 @@ func (p *Pipeline) embedRows(ids []int32) ([]float32, error) {
 		if _, err := p.embed.ReadAt(b, int64(id)*int64(2*E)); err != nil {
 			return nil, err
 		}
-		for j, v := range fromBF16s(b) {
+		for j, v := range hostmath.FromBF16s(b) {
 			x[i*E+j] = v * s
 		}
 	}
@@ -650,7 +652,7 @@ func (p *Pipeline) encodePrograms(ctx context.Context, prompts []string) ([]Cond
 		conds[k] = Cond{rows: rows[k], Tokens: ns[k]}
 	}
 	if p.Dump != "" && len(rows) > 0 {
-		p.dump("ctx.bf16", toBF16(scaled(rows[0], mil.DitScale)))
+		p.dump("ctx.bf16", hostmath.ToBF16(scaled(rows[0], mil.DitScale)))
 	}
 	return conds, nil
 }
@@ -705,7 +707,7 @@ func (p *Pipeline) generatePrograms(ctx context.Context, conds []Cond, refs, noi
 				return nil, fmt.Errorf("flux2klein: step %d: %d values of velocity for latents of %d", i, len(v), len(xs[k]))
 			}
 			if k == 0 {
-				p.dump(fmt.Sprintf("v_%d.bf16", i), toBF16(v))
+				p.dump(fmt.Sprintf("v_%d.bf16", i), hostmath.ToBF16(v))
 			}
 			for j := range v {
 				xs[k][j] += dt * v[j]

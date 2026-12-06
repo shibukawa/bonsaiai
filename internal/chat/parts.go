@@ -205,19 +205,19 @@ func ExportParts(ctx context.Context, out string) []airole.Part {
 }
 
 // plannedPrebuilt reports whether the program of the export at out (planned as p) would load
-// from a prebuilt program for arch, as the backend takes them (coreai.Prebuilt): the recipe of the
-// entry's model prebuilds it for arch (prebuiltTakenOf) and no rule leaves it to the device. The
-// sources are not asked whether they hold it: a recipe's prebuilds are put with the export. An
-// entry of no model known is not (the estimate of a compile is the larger).
+// from a prebuilt program for arch, as the backend takes them (coreai.Prebuilt): the export here
+// says it takes them for arch (its build record, prebuiltTaken). The sources are not asked
+// whether they hold it: an export's prebuilds are put with it. An export not here yet, or one of
+// before its build record, is not (the estimate of a compile is the larger): no recipe is read
+// to plan a run.
 func plannedPrebuilt(p ExportPlan, out, program, arch string) bool {
 	if arch == "" || program == "" || coreai.PrebuiltOff() || coreai.LeftToDevice(program) || p.Entry.Model == "" {
 		return false
 	}
-	m, ok := Lookup(p.Entry.Model)
-	if !ok {
+	if _, err := buildOfProgram(out, program); err != nil {
 		return false
 	}
-	return prebuiltTakenOf(m, out, program, arch, strings.EqualFold(strings.TrimSpace(os.Getenv(coreai.PrebuiltEnv)), "any"))
+	return prebuiltTaken(out, program, arch, strings.EqualFold(strings.TrimSpace(os.Getenv(coreai.PrebuiltEnv)), "any"))
 }
 
 // InputParts are files a conversion reads (airole.Part.Input), with their sizes as PlanFiles

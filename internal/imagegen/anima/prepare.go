@@ -6,13 +6,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"github.com/shibukawa/bonsaiai/internal/cache"
+	"github.com/shibukawa/bonsaiai/internal/imagegen/exportprep"
 	"io"
-	"os"
 	"path/filepath"
-	"runtime/debug"
 	"strings"
-	"time"
 
 	"github.com/shibukawa/bonsaiai/internal/chat"
 	"github.com/shibukawa/bonsaiai/internal/imagegen/anima/mil"
@@ -61,36 +58,40 @@ func exportVersion(o ConvertOptions) int {
 	return ExportVersion
 }
 
-// The Hugging Face repositories Prepare downloads from: the official split files (the diffusion
-// model and Qwen3-0.6B) and, of the Diffusers version, what Convert reads besides (the VAE and
-// its config, the two tokenizers).
-const (
-	RepoSplit     = "circlestone-labs/Anima"
-	RepoDiffusers = "circlestone-labs/Anima-Base-v1.0-Diffusers"
-)
-
 // File is a file Prepare downloads: Name of the Hugging Face repository Repo.
 type File struct{ Repo, Name string }
 
-// Files are the files Prepare downloads for the diffusion model dit (models.yaml pins their
-// sha256: the split files under the model's repository, the Diffusers ones under diffusers/).
-func Files(dit string) []File {
+// Files are the files Prepare downloads for o's diffusion model (Dit): of the official split
+// files (o.Repo, models.yaml's from) the diffusion model and Qwen3-0.6B, and of the Diffusers
+// version (o.Diffusers, models.yaml's with.diffusers) what Convert reads besides (the VAE and its
+// config, the two tokenizers). models.yaml pins their sha256 (the split files under the model's
+// repository, the Diffusers ones under diffusers/).
+func Files(o ConvertOptions) []File {
 	return []File{
-		{RepoSplit, "split_files/diffusion_models/" + dit},
-		{RepoSplit, "split_files/text_encoders/qwen_3_06b_base.safetensors"},
-		{RepoDiffusers, "vae/config.json"},
-		{RepoDiffusers, "vae/diffusion_pytorch_model.safetensors"},
-		{RepoDiffusers, "tokenizer/tokenizer.json"},
-		{RepoDiffusers, "t5_tokenizer/tokenizer.json"},
+		{o.Repo, "split_files/diffusion_models/" + o.Dit},
+		{o.Repo, "split_files/text_encoders/qwen_3_06b_base.safetensors"},
+		{o.Diffusers, "vae/config.json"},
+		{o.Diffusers, "vae/diffusion_pytorch_model.safetensors"},
+		{o.Diffusers, "tokenizer/tokenizer.json"},
+		{o.Diffusers, "t5_tokenizer/tokenizer.json"},
 	}
 }
 
 // Setup is what Prepare makes ready.
 type Setup struct {
-	// Dir holds the exports; the checkpoint is the repositories' files (RepoCheckpoint).
+	// Dir holds the exports; the checkpoint is the repositories' files (RepoCheckpoint of
+	// ConvertOptions' Repo and Diffusers).
 	Dir string
+	// Name, when set, is the model of the definitions whose recipe a build of a Core AI export
+	// fills what ConvertOptions leave out from (FromRecipe).
+	Name string
+	// Slot is a Core AI export's slot (imageslot.Image: AppleSetup): the export models.yaml pins
+	// for it is taken, of whatever formats and groups it was made with. "" (options of one's own)
+	// names the export as a build does.
+	Slot string
 	// ConvertOptions are the export's: Backend, the size, the diffusion model's file and the
-	// formats (empty: Formats), Group and QChunk. Only is not used.
+	// formats (empty: the recipe's for Core AI with Name, else Formats), Group and QChunk. Only is
+	// not used.
 	ConvertOptions
 	Log io.Writer
 }
@@ -164,66 +165,41 @@ func formatForTag(rules []string) string {
 	return "-f" + hex.EncodeToString(h[:4])
 }
 
-// Prepare makes Anima ready in s.Dir (its checkpoint: RepoCheckpoint), as bonsaiai-chat makes its models ready: it downloads the
-// checkpoint files that are missing, converts the export that is missing and returns its
-// directory. NAME.done, written last, says an export is whole; one cut off is converted again.
+// Prepare makes Anima ready in s.Dir (its checkpoint: RepoCheckpoint), as bonsaiai-chat makes its
+// models ready (exportprep.Apple.Prepare): a Core AI export is the one models.yaml pins for s.Slot,
+// else it downloads the checkpoint files that are missing and converts it. The recipe is read
+// only to convert one (none pinned, or the pinned one in no source), which records what it was
+// made with in its build.json.
 func Prepare(ctx context.Context, s Setup) (string, error) {
-	o := s.ConvertOptions
-	o.Only = nil
-	if o.Dit == "" {
+	if s.Dit == "" {
 		return "", fmt.Errorf("anima: no diffusion model (ConvertOptions.Dit): models.yaml's file of the model names it")
 	}
-	text, dit := Formats(o.Backend)
-	if o.TextFormat == "" {
-		o.TextFormat = text
-	}
-	if o.DitFormat == "" {
-		o.DitFormat = dit
-	}
-	if o.Group <= 0 {
-		o.Group = DefaultGroup(o.Backend, o.Width, o.Height)
-	}
-	log := s.Log
-	if log == nil {
-		log = io.Discard
-	}
-	out := filepath.Join(s.Dir, ExportName(o))
-	done := out + ".done"
-	if llm.FetchExport(ctx, out, done) { // here, or from the shared layers
-		return out, nil
-	}
-	if err := os.MkdirAll(s.Dir, 0o755); err != nil {
-		return "", err
-	}
-	var want []chat.File
-	for _, f := range Files(o.Dit) {
-		want = append(want, chat.File{Repo: f.Repo, Name: f.Name})
-	}
-	if err := chat.FetchFiles(ctx, want, log); err != nil {
-		return "", err
-	}
-	if err := llm.MayConvert(ctx, out); err != nil {
-		return "", err
-	}
-	if err := ctx.Err(); err != nil {
-		return "", err
-	}
-	// an export cut off is written again from nothing
-	if err := os.RemoveAll(out); err != nil {
-		return "", err
-	}
-	fmt.Fprintf(log, "converting %s (%s, text %s, DiT %s%s); this takes a minute or two\n", filepath.Base(out), aspect.Tag(o.sizes()), o.TextFormat, o.DitFormat, formatForNote(o.FormatFor))
-	t0 := time.Now()
-	if err := Convert(RepoCheckpoint(), out, o, log); err != nil {
-		return "", err
-	}
-	fmt.Fprintf(log, "converted in %.0f s\n", time.Since(t0).Seconds())
-	// what is left of the checkpoints read goes back to the OS before the programs load
-	debug.FreeOSMemory()
-	if err := cache.WriteDone(done, out); err != nil {
-		return "", err
-	}
-	// a Core AI export goes in the shared layers that are written (llm.SharedExports)
-	llm.ShareExport(ctx, out)
-	return out, nil
+	var o ConvertOptions
+	return exportprep.Apple{
+		Dir: s.Dir, Log: s.Log,
+		Name: func() (string, bool, error) { return exportName(ctx, s) },
+		Build: func() (string, error) {
+			// the options a build takes (the recipe's)
+			var err error
+			o, err = buildOptions(s)
+			return ExportName(o), err
+		},
+		Files: func() ([]chat.File, error) {
+			if o.Repo == "" || o.Diffusers == "" {
+				return nil, fmt.Errorf("anima: no repositories (ConvertOptions.Repo, Diffusers): models.yaml's from and with.diffusers of the model name them")
+			}
+			var want []chat.File
+			for _, f := range Files(o) {
+				want = append(want, chat.File{Repo: f.Repo, Name: f.Name})
+			}
+			return want, nil
+		},
+		Note: func(out string) string {
+			return fmt.Sprintf("converting %s (%s, text %s, DiT %s%s); this takes a minute or two", filepath.Base(out), aspect.Tag(o.sizes()), o.TextFormat, o.DitFormat, formatForNote(o.FormatFor))
+		},
+		Convert: func(out string, log io.Writer) error {
+			return Convert(RepoCheckpoint(o.Repo, o.Diffusers), out, o, log)
+		},
+		Record: func(_ context.Context, out string) error { return recordBuild(out, o) },
+	}.Prepare(ctx)
 }

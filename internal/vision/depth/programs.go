@@ -152,6 +152,11 @@ func ConvertSize(root, d string, w, h int, format, weights string) error {
 	if err := os.WriteFile(filepath.Join(d, "model.json"), append(b, '\n'), 0o644); err != nil {
 		return err
 	}
+	if format == llm.BackendCoreAI {
+		if err := llm.AddBuild(d, func(b *llm.Build) { b.Slot = Slot(w, h); b.SetConvert("format", weights) }); err != nil {
+			return err
+		}
+	}
 	return llm.FinishExport(d, d+".done")
 }
 
@@ -186,7 +191,7 @@ func Prepare(ctx context.Context, s Setup) (string, error) {
 	old := filepath.Join(s.Dir, fmt.Sprintf("%s-v%d.%s", strings.ToLower(s.Name), ExportVersion, format))
 	os.RemoveAll(old)
 	os.Remove(old + ".done")
-	out := filepath.Join(root, fmt.Sprintf("%s-v%d.%s", strings.ToLower(s.Name), ExportVersion, format))
+	out := filepath.Join(root, ExportFolder(s.Name, ExportVersion, s.Backend, Sizes))
 	x := Export{Name: s.Name, Kind: "depth", Metric: strings.Contains(strings.ToLower(s.Name), "metric"), MetricScale: 300,
 		Second: "sky", Format: format, Checkpoint: src, Repo: s.Repo, Version: ExportVersion}
 	if c.Dual {
@@ -214,7 +219,7 @@ func ConvertSizes(ctx context.Context, dir string, log io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if x.Format != "coreml" && x.Format != "coreai" && x.Format != "intel" {
+	if !ConvertedFormat(x.Format) {
 		return nil // AMD's graphs are whole in the export
 	}
 	for _, sz := range x.Sizes {
@@ -249,7 +254,7 @@ func ConvertSizes(ctx context.Context, dir string, log io.Writer) error {
 // Warm loads each size's programs once, converting what is missing: the first load of each
 // compiles it, so that a picture of any aspect does not wait. AMD's graphs need none of it.
 func (e *Estimator) Warm(ctx context.Context) error {
-	if e.Format != "coreml" && e.Format != "coreai" && e.Format != "intel" {
+	if !ConvertedFormat(e.Format) {
 		return nil
 	}
 	for _, sz := range e.Sizes {

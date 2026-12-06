@@ -67,10 +67,14 @@ func isExport(dir string) bool {
 	return err == nil
 }
 
-// FindAMDExport is the export of model m here: the one its recipe makes, else
-// NAME.amd-npu2-q4, else NAME.amd-npu2 (exports made by hand); "" when there is none.
+// FindAMDExport is the export of model m here: the one models.yaml pins for it (AMDRunName),
+// else the one its recipe makes, else NAME.amd-npu2-q4, else NAME.amd-npu2 (exports made by
+// hand); "" when there is none.
 func FindAMDExport(m Model) string {
 	var names []string
+	if n := AMDRunName(m); n != "" {
+		names = append(names, n)
+	}
 	if d := AMDExportDir(m); d != "" {
 		names = append(names, filepath.Base(d))
 	}
@@ -137,6 +141,13 @@ func AMDExport(ctx context.Context, use, backend string, log io.Writer) (string,
 // the ai package's uses pick it their own way): its export here, else in the sources, else made
 // by PrepareAMD.
 func AMDExportOf(ctx context.Context, m Model, log io.Writer) (string, error) {
+	// the export models.yaml pins for the memory m runs as, by its name and pin: no recipe read
+	// (docs/design/self-contained-exports.md); the recipe's below only when no source has it
+	if name := AMDRunName(m); name != "" {
+		if d, err := AMDPinned(ctx, m, name, isExport, log); d != "" || err != nil {
+			return d, err
+		}
+	}
 	if own := AMDExportDir(m); own != "" {
 		// the recipe's own export (for the memory m runs as) here; else from the sources before
 		// one made by hand under another name (the whole export where the recipe's is gpt-oss's

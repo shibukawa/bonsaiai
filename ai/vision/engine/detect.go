@@ -6,7 +6,6 @@ import (
 	"image"
 	"io"
 	"slices"
-	"sync"
 	"time"
 
 	"github.com/shibukawa/bonsaiai"
@@ -15,6 +14,7 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/airole"
 	"github.com/shibukawa/bonsaiai/internal/chat"
 	"github.com/shibukawa/bonsaiai/internal/imagedev"
+	"github.com/shibukawa/bonsaiai/internal/syncx"
 	"github.com/shibukawa/bonsaiai/internal/vision/detect"
 )
 
@@ -58,6 +58,8 @@ var detectCNN = cnn[*detect.Detector]{
 	onNPU:   (*detect.Detector).OnNPU,
 	program: detectProgram,
 	files:   detectFiles,
+	// its heads' names and scales are in the export (detect.ExportNPU's heads.json)
+	npuWhole: detect.NPUWhole,
 }
 
 func init() {
@@ -73,9 +75,10 @@ func init() {
 	}
 }
 
-// detector is a detection model of the engine (vision.Detector's).
+// detector is a detection model of the engine (vision.Detector's). It runs one request at a time;
+// others wait, told who is using it (bonsaiaid's clients that share it).
 type detector struct {
-	mu            sync.Mutex
+	turn          syncx.Turn
 	d             *detect.Detector
 	closeDev      func()
 	name          string
@@ -89,8 +92,11 @@ func (d *detector) Where() string     { return d.where }
 func (d *detector) Classes() []string { return slices.Clone(d.d.Classes) }
 
 func (d *detector) Detect(ctx context.Context, img image.Image, o vision.DetectOptions) (*vision.Objects, error) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
+	unlock, err := d.turn.LockFor(ctx, d.name, "detecting objects")
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	keep := map[string]bool{}
 	for _, c := range o.Classes {
 		if !slices.Contains(d.d.Classes, c) {
@@ -132,8 +138,8 @@ func add(b vision.Box, p image.Point) vision.Box {
 }
 
 func (d *detector) Close() error {
-	d.mu.Lock()
-	defer d.mu.Unlock()
+	unlock, _ := d.turn.Lock(context.Background(), "", "closing", nil) // after the call running
+	defer unlock()
 	err := d.d.Close()
 	d.closeDev()
 	return err

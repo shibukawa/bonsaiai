@@ -190,7 +190,7 @@ def _error(a) -> int:
 
 
 def _check_experts(a) -> int:
-    """MoEExperts (iron_moeprobe's) on tables of a.experts random experts and the shared one in a.fmt,
+    """MoEExperts (iron_moe_ops') on tables of a.experts random experts and the shared one in a.fmt,
     8 picked by per-call values, against its reference."""
     import iron
     from iron import Scratchpad
@@ -198,21 +198,21 @@ def _check_experts(a) -> int:
     from ml_dtypes import bfloat16
 
     import iron_moe
-    import iron_moeprobe
+    import iron_moe_ops
 
     bind_device("npu2", 8)
     E, K, NE, N = a.experts, 2048, 512, 2048
     rng = np.random.default_rng(1)
     s_in, s_dn = 1 / np.sqrt(K), 1 / np.sqrt(NE)
-    gus = [iron_moeprobe.gu_table(rng.standard_normal((NE, K)).astype(np.float32) * s_in,
+    gus = [iron_moe_ops.gu_table(rng.standard_normal((NE, K)).astype(np.float32) * s_in,
                                   rng.standard_normal((NE, K)).astype(np.float32) * s_in) for _ in range(E + 1)]
     dns = [rng.standard_normal((N, NE)).astype(np.float32) * s_dn for _ in range(E + 1)]
     gu = iron_moe.quantize_experts(gus, a.fmt)
     dn = iron_moe.quantize_experts(dns, a.fmt)
     gb, db = gu.nbytes // (E + 1), dn.nbytes // (E + 1)
-    EX = iron_moeprobe.experts_operator(a.fmt)
+    EX = iron_moe_ops.experts_operator(a.fmt)
     picks = [int(x) for x in rng.choice(E, 8, replace=False)]
-    WV = iron_moeprobe.WV
+    WV = iron_moe_ops.WV
 
     class Graph(iron.Graph):
         def __init__(self):

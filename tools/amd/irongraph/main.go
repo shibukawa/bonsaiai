@@ -4,7 +4,7 @@
 //	go run ./tools/amd/irongraph [-runs N] [-check=false] DIR
 //
 // With -check=false it only times the runs: check/ needs the inputs (in_NAME.bin) and the values
-// (values.json, optional), no outputs (tools/amd/anima_blockcuts.py's graphs of random weights).
+// (values.json, optional), no outputs (tools/amd/probes/anima_blockcuts.py's graphs of random weights).
 package main
 
 import (

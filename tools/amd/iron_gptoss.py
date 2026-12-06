@@ -44,7 +44,7 @@ from iron.operators.copy import Copy
 
 import iron_gptoss_moe as moe
 import iron_moe
-import iron_moeprobe
+import iron_moe_ops
 import iron_sinks
 
 HIDDEN, HP = 2880, 3072

@@ -394,6 +394,47 @@ func LUTRows16(acc *[16]float32, x []float32, idx []byte, rows *[16]int32, k0 in
 	lutRowsKernel(acc, &x[0], n, &idx[k0], rows, off, &table[0])
 }
 
+// HaveF16Panel is whether F16Panel32 runs: AVX2, F16C and FMA.
+var HaveF16Panel = haveF16Panel
+
+// F16Panel32 adds to each of 32 rows' sums the dot product of x with the row's fp16 values in a
+// panel laid out k-major (panel[2*(kk*32+l):] is row l's value at kk): for kk in order,
+// acc[l] = fma(x[kk], w, acc[l]), each a fused multiply-add as sgemm's kernels make (the sums of
+// LUTRows16 and of sgemm on the same float32 weights). panel holds at least 64*len(x) bytes. It
+// needs HaveF16Panel.
+func F16Panel32(acc *[32]float32, x []float32, panel []byte) {
+	n := len(x)
+	if !haveF16Panel {
+		panic("vecops: F16Panel32 without AVX2, F16C and FMA")
+	}
+	if n == 0 {
+		return
+	}
+	if len(panel) < 64*n {
+		panic("vecops: F16Panel32 panel too short")
+	}
+	f16PanelKernel(acc, &x[0], n, &panel[0])
+}
+
+// F16Panel32x2 is F16Panel32 for two rows of x of the same length over the same panel, which it
+// reads once: acc[:32] x0's sums, acc[32:] x1's.
+func F16Panel32x2(acc *[64]float32, x0, x1 []float32, panel []byte) {
+	n := len(x0)
+	if !haveF16Panel {
+		panic("vecops: F16Panel32x2 without AVX2, F16C and FMA")
+	}
+	if len(x1) != n {
+		panic("vecops: F16Panel32x2 rows of different lengths")
+	}
+	if n == 0 {
+		return
+	}
+	if len(panel) < 64*n {
+		panic("vecops: F16Panel32x2 panel too short")
+	}
+	f16Panel2Kernel(acc, &x0[0], &x1[0], n, &panel[0])
+}
+
 // DotI8 returns the exact int32 dot product of equal-length int8 slices a and b.
 func DotI8(a, b []int8) int32 {
 	n := min(len(a), len(b))

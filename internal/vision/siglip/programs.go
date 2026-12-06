@@ -38,8 +38,14 @@ const (
 	FormatCoreAI = llm.BackendCoreAI
 )
 
+// ownFormats are the program formats of the NPUs besides Apple's that take exports of their own
+// (backends.go): Core ML packages lowered as they load, which Apple's would open on Core AI.
+var ownFormats = map[string]bool{}
+
 // IsProgramFormat reports whether an export's Format is Prepare's (programs, not IRON's graphs).
-func IsProgramFormat(format string) bool { return format == FormatCoreML || format == FormatCoreAI }
+func IsProgramFormat(format string) bool {
+	return format == FormatCoreML || format == FormatCoreAI || ownFormats[format]
+}
 
 // Setup is what Prepare makes ready.
 type Setup struct {
@@ -65,8 +71,15 @@ func Prepare(ctx context.Context, s Setup) (string, error) {
 	// the export in the model's directory (as every model's); the one an
 	// earlier bonsaiai kept in the models' directory is removed when this one is made
 	old := filepath.Join(s.Dir, fmt.Sprintf("%s-v%d.%s", strings.ToLower(s.Name), ExportVersion, format))
-	out := filepath.Join(root, filepath.Base(old))
-	if llm.FetchExport(ctx, out, out+".done") { // here, or from the shared layers
+	built := filepath.Join(root, filepath.Base(old))
+	out := ExportDir(ctx, s.Dir, s.Name, format)
+	fetched := llm.FetchExport(ctx, out, out+".done") // here, or from the shared layers
+	if !fetched && out != built {
+		// a slot pinned to an export neither here nor in a source: made here, as a build names it
+		out = built
+		fetched = llm.FetchExport(ctx, out, out+".done")
+	}
+	if fetched {
 		os.RemoveAll(old)
 		os.Remove(old + ".done")
 		return out, nil
@@ -160,7 +173,42 @@ func Convert(root, out, format, weights string) error {
 	if err := os.WriteFile(filepath.Join(out, "model.json"), append(b, '\n'), 0o644); err != nil {
 		return err
 	}
+	if format == FormatCoreAI {
+		if err := llm.AddBuild(out, func(b *llm.Build) { b.Slot = Slot; b.SetConvert("format", weights) }); err != nil {
+			return err
+		}
+	}
 	return llm.FinishExport(out, out+".done")
+}
+
+// Slot is the slot of the Core AI export of Prepare (chat.Slots): the model's one export, both its
+// towers.
+const Slot = "model"
+
+// exportName is the export of Prepare of model name in format (NAME-vN.FORMAT), as a build names it.
+func exportName(name, format string) string {
+	return fmt.Sprintf("%s-v%d.%s", strings.ToLower(name), ExportVersion, format)
+}
+
+// ExportDir is the export Prepare makes of model name in format in the models' directory dir
+// (dir/NAME/NAME-vN.FORMAT): of Core AI the one models.yaml pins for Slot (chat.CoreAIStem), else
+// as a build names it.
+func ExportDir(ctx context.Context, dir, name, format string) string {
+	root := filepath.Join(dir, name)
+	if format != FormatCoreAI {
+		return filepath.Join(root, exportName(name, format))
+	}
+	stem, _ := chat.CoreAIStem(ctx, filepath.Join(root, exportName(name, format)), Slot, func() (string, error) {
+		return strings.TrimSuffix(exportName(name, format), ".coreai"), nil
+	})
+	return filepath.Join(root, stem+".coreai")
+}
+
+func init() {
+	// the Core AI export of SigLIP 2 by slot: its one, as a build names it
+	chat.RegisterSlots(chat.KindLabel, func(ctx context.Context, m chat.Model, chip string) (map[string]string, error) {
+		return map[string]string{Slot: exportName(m.Name, FormatCoreAI)}, nil
+	})
 }
 
 // writeEmbed writes the token embedding table as fp16 rows.

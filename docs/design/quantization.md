@@ -129,7 +129,7 @@ Mixture-of-experts models on a Mac run their experts on the CPU (see [MoE](moe.m
 
 ## Default per model family
 
-From the code (`Arch.Format`, `Config.Format()`, `defaultFormats`) and [models.yaml](../../models.yaml). bonsaiai-chat fits lut tables with `kmeans-minmax`; the plain converter's default is `uniform`.
+From the recipes ([model-recipes.yaml](../../model-recipes.yaml): `convert` for Apple, Intel and Qualcomm, `amd` args for AMD); a model with no recipe takes the architecture's default (`Arch.DefaultFormatFor`). An export records the formats it was made in ([self-contained-exports.md](self-contained-exports.md), design). bonsaiai-chat fits lut tables with `kmeans-minmax`; the plain converter's default is `uniform`.
 
 | Model | Apple (Neural Engine) | Intel | AMD (model-recipes.yaml `amd`) |
 |---|---|---|---|
@@ -191,7 +191,7 @@ What the sweeps found:
 - **Attention projections at 8 bits**: about 10 % of the weights but most of the error at 4 bits (AMD E2B KL 0.097 → 0.229 with `--attn q4`; bf16 0.091). +0.12 GB
 - MLP and output matrix at 4 bits on AMD; the head at 4 bits barely matters. Short convolutions at 8 bits
 - Sandwich-norm layers (Gemma 4, PLaMo 3) are weak at 4 bits; on the Neural Engine lut6 or more
-- **A larger size of the same structure can take fewer bits** (PLaMo 3 8B lut4). Decide per checkpoint (`llm.Formatter`); do not carry a small size's verdict to a large one
+- **A larger size of the same structure can take fewer bits** (PLaMo 3 8B lut4). Decide per checkpoint (the model's recipe, `convert.format`); do not carry a small size's verdict to a large one
 - **Small models (≤ 2B) can break in the MLP at 4 bits**: Qwen3.5-0.8B README 0.055 but GPL 0.34 (GPTQ 0.30), AMD q6 0.044. Always look at the GPL
 - **Keep a checkpoint already in 4 bits in its own format**: gpt-oss's MXFP4 rounded to q4nx added 6.6 % weight error, KL README 0.052 → 0.135, wiki-ja 0.043 → 0.107. MXFP4 fits q6 exactly and mx4 as is
 - Distilled 8-step DiTs are weak at 4 bits (Anima q4nx latent cosine 0.777, q8 0.961). A large DiT can hold (Qwen-Image-2.1 20B lut4 with kmeans-minmax 0.935–0.981). Large DiT: MLP at 6 bits, attention at 8 (Qwen-Image-2.1's 7B DiT q6 MLP: −1.21 GB, pictures kept)
@@ -206,8 +206,8 @@ Keep the format, choose the codes better. Try in order:
 |---|---|---|---|
 | 1 | Rounding (RTN) | `iron_q4.quantize_fmt`, `palette.QuantizeBits` | Baseline. Least weight error is not least output error |
 | 1b | **k-means keeping each block's min and max** (no data) | `-quant kmeans-minmax` (`palette.KMeansMinMax`) | Qwen-Image-2.1 DiT, 4 blocks vs fp16: uniform 4.9 % → 3.2 % (plain k-means 12.6 %: it clips outliers). bonsaiai-chat's and the music model's default |
-| 2 | **Tables weighted by E[x²]** of each input channel (Lloyd from the uniform levels) | `q4_gptq.py --lut-fit wkmeans`, `palette.QuantizeWeightedMinMax`, `tools/coreai/lutfit` | LFM3 lut6 0.050 → 0.038, lut4 0.66 → 0.33 (with GPTQ). FLUX.3 DiT lut8 latent cosine 0.964 → 0.998 |
-| 3 | **GPTQ** (each column's error pushed onto later columns, H = E[xxᵀ]) | `tools/amd/q4_gptq.py`, `qwen2_gptq.py`, `gptoss_gptq.py`, `anima_gptq.py` … | AMD wiki-ja: E2B 0.221 → 0.081, E4B 0.083 → 0.049, LFM3 0.071 → 0.038, PLaMo 3 0.058 → 0.040. Apple LFM3 lut6 0.074 → 0.050 |
+| 2 | **Tables weighted by E[x²]** of each input channel (Lloyd from the uniform levels) | `q4_gptq.py --lut-fit wkmeans`, `palette.QuantizeWeightedMinMax`, `tools/coreai/archive/lutfit` | LFM3 lut6 0.050 → 0.038, lut4 0.66 → 0.33 (with GPTQ). FLUX.3 DiT lut8 latent cosine 0.964 → 0.998 |
+| 3 | **GPTQ** (each column's error pushed onto later columns, H = E[xxᵀ]) | `tools/amd/gptq/q4_gptq.py`, `qwen2_gptq.py`, `gptoss_gptq.py`, `anima_gptq.py` … | AMD wiki-ja: E2B 0.221 → 0.081, E4B 0.083 → 0.049, LFM3 0.071 → 0.038, PLaMo 3 0.058 → 0.040. Apple LFM3 lut6 0.074 → 0.050 |
 | 4 | Rotation before lut (below) | `llm.Rotate`, `tools/quant/rotkl` | Qwen3.5 KL about half at every format |
 | 5 | AWQ-style scales folded into the previous op | Not written | When lut4 must go lower |
 | — | One format up (AMD q6) | `--mlp q6`, `q4_gptq.py --fmt-q4 q6` | When calibration does not fix it |
@@ -215,7 +215,7 @@ Keep the format, choose the codes better. Try in order:
 GPTQ settings that matter:
 
 - Damp H by **0.1 × the mean of its diagonal**. 0.01 fitted the calibration texts and made the GPL worse than rounding
-- Calibrate on general text: wikitext-2 and wiki40b-ja, 64 × 512 tokens (`tools/amd/calib_data.py`). The repository's documents alone overfit. Leave the BOS position out of H
+- Calibrate on general text: wikitext-2 and wiki40b-ja, 64 × 512 tokens (`tools/amd/gptq/calib_data.py`). The repository's documents alone overfit. Leave the BOS position out of H
 - Quantize earlier layers before collecting the next ones' H (a few layers a pass)
 - On Apple lutN the tables are fitted first (uniform or wkmeans) and stay fixed; GPTQ picks each weight's index. On q4nx the group's scale and min are refit to the weights as GPTQ reaches the group
 - `--q8 gptq` is needed to calibrate attention and convolution projections too (LFM3: 73 of 143 weights without it, 143 with; English KL 0.255 → 0.247)
@@ -249,7 +249,7 @@ Codes:
 - **Per-row int8 overflows on the Neural Engine** on large outputs: it seems to sum the integer products and apply the row scale last, so the middle passes fp16. Qwen3-VL's text encoder gave NaN at attention sinks (layer 6 `down_proj` row 0: 13120); Chroma's T5 `wo` and DiT gave infinities; SANA 1.5's int8 DiT broke. lut8 (tables turned back to fp16 before the sum) is clean. Use lut8 in large models
 - **Linear and conv outputs must stay under 2^15**, partial sums included (M2: Inf at 32768 even when the final sum is 0). See [Core AI](apple-coreai.md)
 - **Per-block tables and scales are silently wrong on the Neural Engine** (Core AI, macOS 27.2, M1): every row group uses its first column block's table or scale for all columns. Fully placed, same speed, wrong values (int4-g32 cosine 0.966–0.984; a 7B with 32-column GPTQ tables answered garbage). Core AI's CPU is right. `blocks.Graph.rowsOnly` refuses them for Core AI; whole-row tables only. Splitting a matrix (`MatrixSlice`) keeps whole-matrix tables, so codes still apply
-- **Adjacent lut tables must differ**: `coreai-build` (offline ANE compiler) treats identical neighbouring 16-row tables at the start of a 256-row block as a shared 32-row table and fails (`EmitGlobalBackedCoalescedLutTensor: ... not content-uniform`); it shows only in os_log. Uniform tables collide often. `mlpackage.DistinctNeighbours` (from `Builder.LUT`, every lut export) moves the largest-magnitude value of a duplicate table one fp16 step toward 0. `tools/coreai/lutscan -tile 16` finds duplicates; `tools/coreai/lutfake` goes through `Builder.LUT` and no longer reproduces it (docs/known-issues.md 2). Reported to Apple (FB25624151). The on-device compiler is not affected
+- **Adjacent lut tables must differ**: `coreai-build` (offline ANE compiler) treats identical neighbouring 16-row tables at the start of a 256-row block as a shared 32-row table and fails (`EmitGlobalBackedCoalescedLutTensor: ... not content-uniform`); it shows only in os_log. Uniform tables collide often. `mlpackage.DistinctNeighbours` (from `Builder.LUT`, every lut export) moves the largest-magnitude value of a duplicate table one fp16 step toward 0. `tools/coreai/inspect/lutscan -tile 16` finds duplicates (how to reproduce it: docs/known-issues.md 2). Reported to Apple (FB25624151). The on-device compiler is not affected
 - **k-means started from quantiles crushes large weights**: the top level lands at the 99.8 % point (FLUX.3 DiT lut8 latent cosine 0.56). Start from the uniform (min–max) levels. For wkmeans, starting from the least-weight-error k-means gave the worst KL
 - Final-layer outputs past fp16 (PLaMo-Embedding `down_proj` up to 5e4 → −Inf, cosine 0.9745): head-scale divides the last residual and the `down_proj` input by 64 (exact, a power of two; the final RMSNorm does not care) → 0.99986. Scaling the weights instead made Intel's int8 scales denormal
 - Dense AMD: the floor rounding mode (above). bfp16 is fine for GEMMs (errors average out) but not where a softmax follows

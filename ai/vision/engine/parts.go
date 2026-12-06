@@ -2,13 +2,14 @@ package engine
 
 // What preparing a vision model downloads and compiles, before it starts (airole.Role.Parts):
 // each role's programs where its Prepare would put them, found here or in a source, else the
-// files they are converted from. Read, never fetched nor converted. The names are made here from
-// the packages' exported constants, as their Prepare makes them, so that the packages hashed for
-// the exports' versions (model-recipes.yaml apple.code) stay as they are (2026-12-01).
+// files they are converted from. Read, never fetched nor converted. The names are the packages'
+// own, as their Prepare takes them: on Core AI the exports models.yaml pins for their slots
+// (chat.CoreAIStem), else as a build names them.
 
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -83,7 +84,13 @@ func (c cnn[T]) parts(e airole.PrepareEnv) ([]airole.Part, error) {
 			// imagedev.AMDCNNExport's: from a source, else made with IRON from the ONNX file
 			tool := "iron_onnxcnn.py"
 			dir := ironcnn.Dir(e.Base.Name)
-			parts := chat.AMDParts(e.Ctx, chat.ExportKind(tool), chat.PinnedRecipe(e.Base, tool, c.version), dir)
+			parts := chat.AMDPinnedParts(e.Ctx, e.Base, filepath.Base(dir), isDir) // models.yaml's pin: no recipe read
+			if parts != nil && c.npuWhole != nil {
+				return parts, nil // a pinned export holds what the run reads: no ONNX file
+			}
+			if parts == nil {
+				parts = chat.AMDParts(e.Ctx, chat.ExportKind(tool), chat.PinnedRecipe(e.Base, tool, c.version), dir)
+			}
 			if parts == nil {
 				parts = []airole.Part{amdBuilt(dir)}
 			}
@@ -126,12 +133,11 @@ func detectProgram(ctx context.Context, m, base chat.Model, backend string) (str
 		return "", err
 	}
 	dir := modelDir(base)
-	stem := strings.TrimSuffix(filepath.Base(file), filepath.Ext(file))
-	format, err := chat.ConvertFormat(ctx, filepath.Join(dir, detect.Arch), backend, "fp16")
+	name, _, err := detect.ProgramStem(ctx, dir, file, backend)
 	if err != nil {
 		return "", err
 	}
-	path, _, _ := llm.ProgramPath(dir, fmt.Sprintf("%s-%s-r%d-%s-%d", detect.Arch, stem, detect.Revision, format, detect.Size), backend)
+	path, _, _ := llm.ProgramPath(dir, name, backend)
 	return path, nil
 }
 
@@ -150,11 +156,11 @@ func detectFiles(m chat.Model) []chat.File {
 // poseProgram is where pose.Prepare puts RTMO's program for backend.
 func poseProgram(ctx context.Context, m, base chat.Model, backend string) (string, error) {
 	dir := modelDir(base)
-	format, err := chat.ConvertFormat(ctx, filepath.Join(dir, pose.Arch), backend, "fp16")
+	name, _, err := pose.ProgramStem(ctx, dir, backend)
 	if err != nil {
 		return "", err
 	}
-	path, _, _ := llm.ProgramPath(dir, fmt.Sprintf("%s-r%d-%s-%d", pose.Arch, pose.Revision, format, pose.Size), backend)
+	path, _, _ := llm.ProgramPath(dir, name, backend)
 	return path, nil
 }
 
@@ -168,22 +174,17 @@ func depthSizes(mg bool) [][2]int {
 	if !mg {
 		return depth.Sizes
 	}
-	var out [][2]int
-	for _, a := range moge.Aspects {
-		bw, bh := moge.BaseSize(moge.Tokens, a)
-		out = append(out, [2]int{14 * bw, 14 * bh})
-	}
-	return out
+	return moge.Sizes()
 }
 
 // depthExport is the export depth.Prepare or moge.Prepare makes of model name for backend: a
-// directory of a folder per size (NAME.coreai/504x504), each its own entry of the sources.
+// directory of a folder per size (NAME.coreai/504x504), each its own entry of the sources; on
+// Core AI the one models.yaml pins the sizes in.
 func depthExport(name string, mg bool, backend string) string {
-	v := depth.ExportVersion
 	if mg {
-		v = moge.ExportVersion
+		return moge.ExportDir(chat.ModelsDir(), name, backend)
 	}
-	return filepath.Join(chat.ModelsDir(), name, fmt.Sprintf("%s-v%d.%s", strings.ToLower(name), v, depth.ExportFormat(backend)))
+	return depth.ExportDir(chat.ModelsDir(), name, backend)
 }
 
 // partsDepth are DA3's and MoGe-2's parts: each size's programs (Prepare makes them all), here or
@@ -261,15 +262,15 @@ func partsLabel(e airole.PrepareEnv) ([]airole.Part, error) {
 	case !e.NPU.AMD():
 		format = e.NPU.Format
 	}
-	switch format {
-	case llm.BackendCoreML, llm.BackendCoreAI:
-	case "":
+	switch {
+	case siglip.IsProgramFormat(format):
+	case format == "":
 		return chat.AMDNamedParts(e.Ctx, e.Base, chat.AMDPictureNames(e.Base, 0)), nil
 	default:
 		return nil, nil
 	}
 	ctx := chat.WithModel(e.Ctx, m)
-	out := filepath.Join(chat.ModelsDir(), e.Base.Name, fmt.Sprintf("%s-v%d.%s", strings.ToLower(e.Base.Name), siglip.ExportVersion, format))
+	out := siglip.ExportDir(ctx, chat.ModelsDir(), e.Base.Name, format)
 	if parts := chat.ExportParts(ctx, out); parts != nil {
 		return lazy(parts), nil
 	}
@@ -278,29 +279,6 @@ func partsLabel(e airole.PrepareEnv) ([]airole.Part, error) {
 		files = append(files, chat.File{Repo: m.Source(), Name: f})
 	}
 	return chat.InputParts(ctx, files), nil
-}
-
-// ocrStem is the name ocr's Reader gives the program of graph name ("det", "rec") at shape (batch,
-// 3, height, width) in format (its stem).
-func ocrStem(name, format string, shape []int) string {
-	tag := fmt.Sprintf("%dx%d", shape[3], shape[2])
-	if shape[0] != 1 {
-		tag = fmt.Sprintf("%dx%dx%d", shape[0], shape[3], shape[2])
-	}
-	return fmt.Sprintf("%s-r%d-%s-%s", name, ocr.Revision, format, tag)
-}
-
-// ocrShapes are the shapes of the programs ocr's PreparePrograms makes: the detector's (det) at
-// each of ocr.Sizes, then the recognizer's (rec) at each of ocr.Widths, each at its batch.
-func ocrShapes() (names []string, shapes [][]int) {
-	for _, sz := range ocr.Sizes {
-		names, shapes = append(names, "det"), append(shapes, []int{1, 3, sz[1], sz[0]})
-	}
-	for _, w := range ocr.Widths {
-		b := max(1, min(ocr.Batch, ocr.Columns/w))
-		names, shapes = append(names, "rec"), append(shapes, []int{b, 3, ocr.Height, w})
-	}
-	return names, shapes
 }
 
 // ocrRepoDir is where ocr keeps the programs of a repository: dir/NAME.
@@ -334,7 +312,7 @@ func partsOCR(e airole.PrepareEnv) ([]airole.Part, error) {
 	} else if backend == "" {
 		return nil, nil
 	}
-	names, shapes := ocrShapes()
+	names, shapes := ocr.Shapes()
 	var parts []airole.Part
 	for i, n := range names {
 		src := s.Det
@@ -342,11 +320,11 @@ func partsOCR(e airole.PrepareEnv) ([]airole.Part, error) {
 			src = s.Rec
 		}
 		dir := ocrRepoDir(s.Dir, src.Repo)
-		format, err := chat.ConvertFormat(ctx, filepath.Join(dir, n), backend, "fp16")
+		stem, _, err := ocr.ProgramStem(ctx, dir, n, backend, shapes[i])
 		if err != nil {
 			return nil, err
 		}
-		path, _, _ := llm.ProgramPath(dir, ocrStem(n, format, shapes[i]), backend)
+		path, _, _ := llm.ProgramPath(dir, stem, backend)
 		if cpu {
 			// the CPU's Core ML packages: the reader takes the first detector's and recognizer's
 			// (their settings), the others as their pictures come
@@ -386,7 +364,13 @@ func partsSegment(e airole.PrepareEnv) ([]airole.Part, error) {
 		if device, _, err := chat.ChooseDevice(e.Base, "amd", flag); err == nil && device == "npu" {
 			tool := "iron_efficientsam.py"
 			dir := ironcnn.Dir(e.Base.Name)
-			parts := chat.AMDParts(ctx, chat.ExportKind(tool), chat.PinnedRecipe(e.Base, tool, segment.ExportVersion), dir)
+			parts := chat.AMDPinnedParts(ctx, e.Base, filepath.Base(dir), isDir) // models.yaml's pin: no recipe read
+			if parts != nil {
+				return parts, nil // a pinned export holds the decoder: no ONNX file
+			}
+			if parts == nil {
+				parts = chat.AMDParts(ctx, chat.ExportKind(tool), chat.PinnedRecipe(e.Base, tool, segment.ExportVersion), dir)
+			}
 			if parts == nil {
 				parts = []airole.Part{amdBuilt(dir)}
 			}
@@ -394,13 +378,12 @@ func partsSegment(e airole.PrepareEnv) ([]airole.Part, error) {
 		}
 	}
 	dir := modelDir(e.Base)
-	stem := strings.TrimSuffix(filepath.Base(s.Encoder), filepath.Ext(s.Encoder))
 	path := func(backend string) (string, error) {
-		format, err := chat.ConvertFormat(ctx, filepath.Join(dir, stem), backend, "fp16")
+		name, _, err := segment.EncoderName(ctx, backend, s.Encoder, dir)
 		if err != nil {
 			return "", err
 		}
-		p, _, _ := llm.ProgramPath(dir, fmt.Sprintf("%s-r%d-%s-%d", stem, segment.ProgramRevision, format, segment.Size), backend)
+		p, _, _ := llm.ProgramPath(dir, name, backend)
 		return p, nil
 	}
 	if !imagedev.ProgramDevice(m, e.NPU.Vendor, flag) {
@@ -421,7 +404,15 @@ func partsSegment(e airole.PrepareEnv) ([]airole.Part, error) {
 	if err != nil {
 		return nil, err
 	}
-	parts, _ := programParts(ctx, p, false)
+	parts, built := programParts(ctx, p, false)
+	if _, err := os.Stat(p); err == nil {
+		if _, err := os.Stat(segment.DecoderPart(p)); err != nil {
+			built = true // here, of before the decoder's part file: run with the ONNX files
+		}
+	}
+	if !built && llm.HoldsParts(e.NPU.Format) {
+		return parts, nil // the program holds the decoder (segment.PrepareProgram): no ONNX file
+	}
 	return append(parts, files...), nil
 }
 
@@ -438,23 +429,30 @@ func partsFaces(e airole.PrepareEnv) ([]airole.Part, error) {
 	if err != nil {
 		return nil, nil
 	}
-	if device == "npu" && e.NPU.Vendor != "amd" && e.NPU.Vendor != "apple" && e.NPU.Vendor != "intel" {
+	if device == "npu" && e.NPU.Vendor != "amd" && !chat.ConvertedNPU(m, e.NPU.Vendor, flag) {
 		device = "cpu"
 	}
 	if device == "npu" && e.NPU.AMD() {
 		return chat.AMDNamedParts(e.Ctx, e.Base, chat.AMDPictureNames(e.Base, 0)), nil
 	}
 	ctx := chat.WithModel(e.Ctx, m)
-	files := chat.InputParts(ctx, []chat.File{{Repo: m.Source(), Name: imagedev.YuNetFile}})
+	onnx, err := chat.RepoFile(m, "model")
+	if err != nil {
+		return nil, err
+	}
+	files := chat.InputParts(ctx, []chat.File{{Repo: m.Source(), Name: onnx}})
 	dir := modelDir(e.Base)
 	programs := func(backend string, cpu bool) (parts []airole.Part, built bool, err error) {
-		format, err := chat.ConvertFormat(ctx, filepath.Join(dir, "yunet"), backend, "fp16")
-		if err != nil {
-			return nil, false, err
-		}
 		for _, sz := range face.CPUSizes {
-			path, _, _ := llm.ProgramPath(dir, fmt.Sprintf("yunet-r%d-%s-%dx%d", face.ProgramRevision, format, sz[0], sz[1]), backend)
+			name, err := face.ProgramStem(ctx, dir, backend, sz[0], sz[1])
+			if err != nil {
+				return nil, false, err
+			}
+			path, _, _ := llm.ProgramPath(dir, name, backend)
 			p, b := programParts(ctx, path, cpu)
+			if _, err := os.Stat(path); err == nil && !face.HoldsShapes(path) {
+				b = true // here, of before its outputs' shapes: run with the ONNX file
+			}
 			parts, built = append(parts, p...), built || b
 		}
 		return parts, built, nil
@@ -475,9 +473,18 @@ func partsFaces(e airole.PrepareEnv) ([]airole.Part, error) {
 	if e.NPU.Format == "" {
 		return nil, nil
 	}
-	parts, _, err := programs(e.NPU.Format, false)
+	parts, built, err := programs(e.NPU.Format, false)
 	if err != nil {
 		return nil, err
 	}
+	if !built && llm.HoldsParts(e.NPU.Format) {
+		return parts, nil // the programs hold their outputs' shapes: no ONNX file
+	}
 	return append(parts, files...), nil
+}
+
+// isDir reports whether path is a directory (an export of ironcnn's, which holds its graphs).
+func isDir(path string) bool {
+	fi, err := os.Stat(path)
+	return err == nil && fi.IsDir()
 }

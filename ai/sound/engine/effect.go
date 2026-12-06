@@ -8,8 +8,8 @@ import (
 	"io"
 	"math"
 	"math/rand/v2"
+	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/shibukawa/bonsaiai"
@@ -22,6 +22,7 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/llm/chain"
 	"github.com/shibukawa/bonsaiai/internal/llm/runner"
 	"github.com/shibukawa/bonsaiai/internal/sfx"
+	"github.com/shibukawa/bonsaiai/internal/syncx"
 )
 
 // prepareEffect prepares a sound effects model (sound.Effect's settings).
@@ -50,6 +51,10 @@ func prepareEffect(e airole.PrepareEnv) (f airole.Files, err error) {
 	f.Set("text", p.Text...)
 	f.Set("context", p.Context)
 	f.Set("blocks", p.Blocks...)
+	if len(p.Frames) > 0 {
+		f.SetValue("frames", joinInts(p.Frames))
+	}
+	f.Set("textkv", p.TextKV)
 	f.Set("stages", p.Stages...)
 	f.Set("tables", p.Tables)
 	f.Set("tokenizer", p.Tokenizer)
@@ -63,9 +68,14 @@ func prepareEffect(e airole.PrepareEnv) (f airole.Files, err error) {
 
 func loadEffect(ctx context.Context, f airole.Files, e airole.LoadEnv) (io.Closer, error) {
 	p := sfx.Paths{Dir: f.Path("dir"), Text: f.Paths["text"], Context: f.Path("context"), Blocks: f.Paths["blocks"],
-		Stages: f.Paths["stages"], Tables: f.Path("tables"), Tokenizer: f.Path("tokenizer"), AMD: f.Values["amd"] == "true"}
+		Stages: f.Paths["stages"], Tables: f.Path("tables"), Tokenizer: f.Path("tokenizer"), AMD: f.Values["amd"] == "true",
+		TextKV: f.Path("textkv")}
 	if t, d := f.Paths["host-text"], f.Paths["host-dit"]; len(t) > 0 || len(d) > 0 {
 		p.Host = map[string][]string{"": t, "dit.": d}
+	}
+	var err error
+	if p.Frames, err = splitInts(f.Values["frames"]); err != nil {
+		return nil, err
 	}
 	cfg, err := sfx.TextConfig(p.Dir)
 	if err != nil {
@@ -91,14 +101,13 @@ func loadEffect(ctx context.Context, f airole.Files, e airole.LoadEnv) (io.Close
 }
 
 // effectGenerator is a sound effects model of the engine (sound.EffectGenerator's). It runs one
-// request at a time; others wait.
+// request at a time; others wait, told who is using it (bonsaiaid's clients that share it).
 type effectGenerator struct {
-	mu     sync.Mutex
-	g      *sfx.Generator
-	p      sfx.Paths
-	dev    *bonsaiai.Device
-	loaded bool // the DiT's and the decoder's programs
-	model  string
+	turn  syncx.Turn
+	g     *sfx.Generator
+	p     sfx.Paths
+	dev   *bonsaiai.Device
+	model string
 	// cpu: the model's device is cpu; allow: programs placed off the NPU are run
 	cpu, allow bool
 	log        io.Writer
@@ -168,20 +177,26 @@ func (g *effectGenerator) Generate(ctx context.Context, description string, o so
 	}
 	d := cmp.Or(o.Duration, 10*time.Second)
 	seconds := math.Round(d.Seconds()*10) / 10
-	if seconds <= 0 || seconds > sfx.MaxSeconds {
-		return sound.EffectSound{}, fmt.Errorf("sound: a duration of %v: more than 0, up to %ds", d, sfx.MaxSeconds)
+	if most := g.g.MaxSeconds(); seconds <= 0 || seconds > float64(most) {
+		return sound.EffectSound{}, fmt.Errorf("sound: a duration of %v: more than 0, up to %ds with %s", d, most, g.model)
 	}
 	if o.Steps < 0 {
 		return sound.EffectSound{}, fmt.Errorf("sound: %d steps", o.Steps)
 	}
-	steps := cmp.Or(o.Steps, sfx.DefaultSteps)
+	// over the shortest window that holds the sound (30 or 60 seconds), in fewer steps
+	// over a longer one when none are asked for (sfx.StepsFor)
+	frames := g.g.FramesFor(seconds)
+	steps := cmp.Or(o.Steps, sfx.StepsFor(frames))
 	tell := func(p sound.EffectProgress) {
 		if o.Progress != nil {
 			o.Progress(p)
 		}
 	}
-	g.mu.Lock()
-	defer g.mu.Unlock()
+	unlock, err := g.turn.LockFor(ctx, g.model, "generating a sound effect")
+	if err != nil {
+		return sound.EffectSound{}, err
+	}
+	defer unlock()
 	pl := &placement{cpu: g.cpu, dev: g.dev}
 	st := sound.EffectStats{Seconds: seconds, Steps: steps}
 	// the description first: the text encoder's programs are let go before the DiT's are loaded
@@ -196,10 +211,12 @@ func (g *effectGenerator) Generate(ctx context.Context, description string, o so
 	if err := g.check(pl); err != nil {
 		return sound.EffectSound{}, err
 	}
-	if !g.loaded {
+	// the DiT's programs of the length the sound is denoised over (sfx.LengthFor), those of
+	// another length let go
+	if !g.g.Loaded(frames) {
 		tell(sound.EffectProgress{Stage: sound.EffectLoading})
 		t0 = time.Now()
-		if err := g.g.Load(ctx, pl.note); err != nil {
+		if err := g.g.Load(ctx, frames, pl.note); err != nil {
 			return sound.EffectSound{}, err
 		}
 		st.Load = time.Since(t0)
@@ -207,7 +224,6 @@ func (g *effectGenerator) Generate(ctx context.Context, description string, o so
 		if err := g.check(pl); err != nil {
 			return sound.EffectSound{}, err
 		}
-		g.loaded = true
 	}
 	st.Seed = o.Seed
 	if st.Seed == 0 {
@@ -229,26 +245,52 @@ func (g *effectGenerator) Generate(ctx context.Context, description string, o so
 }
 
 func (g *effectGenerator) Warm(ctx context.Context) error {
-	g.mu.Lock()
-	defer g.mu.Unlock()
+	unlock, err := g.turn.LockFor(ctx, g.model, "compiling its programs")
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	// a bar for each program it loads (and so compiles), as ai.Plan's row of it shows them
 	ctx = chain.WithLoadBars(ctx, console.LogOf(ctx, nil))
 	if _, _, err := g.g.Encode(ctx, "rain", 1, nil); err != nil {
 		return err
 	}
-	if g.loaded {
-		return nil
+	// the window of up to 30 seconds' functions (the default duration's); the longer window's
+	// compile at their first load (sfx.Lengths: 7 min for 60 s on an M3), not here
+	return g.g.Load(ctx, g.g.FramesFor(10), nil)
+}
+
+// MaxSeconds is the longest sound the model's programs make (sfx: 60 with the Core AI
+// programs of several windows, 30 with programs over 30 seconds alone).
+func (g *effectGenerator) MaxSeconds() int { return g.g.MaxSeconds() }
+
+// joinInts and splitInts are a list of whole numbers as a value of airole.Files ("250,500").
+func joinInts(v []int) string {
+	s := make([]string, len(v))
+	for i, n := range v {
+		s[i] = strconv.Itoa(n)
 	}
-	if err := g.g.Load(ctx, nil); err != nil {
-		return err
+	return strings.Join(s, ",")
+}
+
+func splitInts(s string) ([]int, error) {
+	if s == "" {
+		return nil, nil
 	}
-	g.loaded = true
-	return nil
+	var out []int
+	for _, f := range strings.Split(s, ",") {
+		n, err := strconv.Atoi(f)
+		if err != nil {
+			return nil, fmt.Errorf("sfx: the lengths %q: %w", s, err)
+		}
+		out = append(out, n)
+	}
+	return out, nil
 }
 
 func (g *effectGenerator) Close() error {
-	g.mu.Lock()
-	defer g.mu.Unlock()
+	unlock, _ := g.turn.Lock(context.Background(), "", "closing", nil) // after the call running
+	defer unlock()
 	var err error
 	if g.g != nil {
 		err = g.g.Close()

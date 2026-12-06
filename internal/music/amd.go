@@ -25,8 +25,52 @@ import (
 const AMDTool = "iron_magenta.py"
 
 // AMDExportVersion is the version of PrepareAMD's exports (a key of the shared layers:
-// chat.PinnedRecipe), raised by hand when what PrepareAMD passes AMDTool changes.
-const AMDExportVersion = 1
+// chat.PinnedRecipe), raised by hand when what PrepareAMD passes AMDTool or writes beside its
+// export changes. 2: what the host reads of the repository in the export (writeAMDBundle), so that
+// a run reads none of its files (2026-12-04).
+const AMDExportVersion = 2
+
+// AMDWhole reports whether the export of PrepareAMD at dir holds what the host reads of the
+// repository (writeAMDBundle): a run reads none of its files.
+func AMDWhole(dir string) bool {
+	for _, f := range amdBundle(dir) {
+		if _, err := os.Stat(f); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
+// writeAMDBundle writes in the export out what the host reads of the repository at repo (its
+// directory), converted where it is converted on Core AI too: the checkpoint's tensors, MusicCoCa's
+// host models as part files, the SentencePiece model, the text encoder's table and the music
+// encoder's patches (written by building their programs, which are dropped).
+func writeAMDBundle(repo, checkpoint, out string) error {
+	at := func(f string) string { return filepath.Join(repo, filepath.FromSlash(f)) }
+	b := amdBundle(out)
+	if err := writeHost(at(checkpoint), b["host"]); err != nil {
+		return err
+	}
+	for key, f := range map[string]string{"mapper": TextFiles[1], "quantizer": TextFiles[2], "audio-preprocessor": AudioStyleFiles[0]} {
+		if err := writeHostPart(at(f), b[key]); err != nil {
+			return fmt.Errorf("music: %s: %w", f, err)
+		}
+	}
+	raw, err := os.ReadFile(at(TextFiles[3]))
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(b["spm"], raw, 0o644); err != nil {
+		return err
+	}
+	if _, err := textProgram(at(TextFiles[0]), b["text-table"]); err != nil {
+		return fmt.Errorf("music: the text encoder's table: %w", err)
+	}
+	if _, err := musicProgram(at(AudioStyleFiles[1]), b["music-patches"]); err != nil {
+		return fmt.Errorf("music: the music encoder's patches: %w", err)
+	}
+	return nil
+}
 
 // AMDExportName is the name of the export for AMD's NPU: NAME.amd-npu2 in lower case.
 func AMDExportName(name string) string { return strings.ToLower(name) + ".amd-npu2" }
@@ -76,6 +120,13 @@ func PrepareAMD(ctx context.Context, m chat.Model, log io.Writer) (string, error
 		chat.ShareMadeByHand(m, d, log)
 		return d, nil
 	}
+	// the export models.yaml pins, by its name and pin: no recipe read (the recipe's below only
+	// when no source has it, docs/design/self-contained-exports.md)
+	if d, err := chat.AMDPinned(ctx, m, name, IsIronExport, log); err != nil {
+		return "", err
+	} else if d != "" {
+		return d, nil
+	}
 	out := filepath.Join(chat.AMDRoot(), name)
 	imported := []chat.SharedRecipe{{Kind: chat.ImportKind, Recipe: chat.ImportedRecipe(m, cache.AMDTarget, name)}}
 	err := chat.SharedExportOr(ctx, chat.ExportKind(AMDTool), chat.PinnedRecipe(m, AMDTool, AMDExportVersion), imported, out, log, func() error {
@@ -85,10 +136,22 @@ func PrepareAMD(ctx context.Context, m chat.Model, log io.Writer) (string, error
 				m.Name, out, err, chat.IRONEnv)
 		}
 		fmt.Fprintf(log, "%s: no export of SpectroStream's decoder for AMD's NPU here or in the sources; exporting it with IRON\n", m.Name)
-		if err := chat.FetchFiles(ctx, []chat.File{{Repo: m.Repo, Name: Files[0]}}, log); err != nil {
+		// the checkpoint AMDTool reads, and what the host reads beside it (writeAMDBundle)
+		all := Setup{Name: m.Name, Text: true, AudioStyle: true, Encoder: true}
+		if all.Checkpoint() == "" {
+			return fmt.Errorf("music: models.yaml gives model %s no files: checkpoint (its checkpoint in %s)", m.Name, m.Repo)
+		}
+		var want []chat.File
+		for _, f := range all.files() {
+			want = append(want, chat.File{Repo: m.Repo, Name: f})
+		}
+		if err := chat.FetchFiles(ctx, want, log); err != nil {
 			return err
 		}
-		return chat.RunAMDRecipe(ctx, python, m, chat.InVar(chat.RepoDir(m.Repo)), out, log, AMDTool)
+		if err := chat.RunAMDRecipe(ctx, python, m, chat.InVar(chat.RepoDir(m.Repo)), out, log, AMDTool); err != nil {
+			return err
+		}
+		return writeAMDBundle(chat.RepoDir(m.Repo), all.Checkpoint(), out)
 	})
 	if err != nil {
 		return "", err
@@ -132,6 +195,11 @@ type ironDecoder struct {
 }
 
 func (d *ironDecoder) Close() error { return d.g.Close() }
+
+// chunk are the frames a call writes after the decodeContext: the graph's whole window, 32 a
+// call, not the Core ML program's 25 (its 41 padded to 48 did 1.9 times the frames' work, 1.5
+// now).
+func (d *ironDecoder) chunk() int { return max(DecodeFrames, d.m.Frames-decodeContext) }
 
 func (d *ironDecoder) run(in map[string][]float32) (map[string][]float32, error) {
 	x, mask := in["x"], in["mask"]

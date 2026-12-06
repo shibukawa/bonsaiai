@@ -196,7 +196,7 @@ Chroma1 (Flash、HD) は 2026-11-24 に外した。プログラム、形式、�
 
 ## Ming-Image-0.2-Design (作業中)
 
-`internal/imagegen/ming`。`bonsaiai-image generate -m Ming-Image-0.2-Design` (models.yaml、model-recipes.yaml。`ming.Prepare` が取得し、Ling を派生し、`npu.apple` の 8 つの大きさを 1 つの書き出しに変換する)。確認用に `tools/coreai/mingimage`、`tools/coreai/minghidden`。Apple だけ。部品:
+`internal/imagegen/ming`。`bonsaiai-image generate -m Ming-Image-0.2-Design` (models.yaml、model-recipes.yaml。`ming.Prepare` が取得し、Ling を派生し、`npu.apple` の 8 つの大きさを 1 つの書き出しに変換する)。確認用に `tools/coreai/archive/mingimage`、`tools/coreai/archive/minghidden`。Apple だけ。部品:
 
 | 部品 | 場所 | 形 |
 |---|---|---|

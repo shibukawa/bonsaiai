@@ -30,18 +30,8 @@
 #               A run takes its own chip's (BONSAIAI_DEV=rewrite=sin:series over it, to compare)
 #     code      the Go packages (directories of the module, or one .go file of one) every Core AI
 #               conversion writes its programs with: MIL, its lowering, the weights' writing
-#     chips     CHIP (M1, M2, ...: models.yaml's not_on): what its Neural Engine takes less of than
-#               the later chips', which changes what the chat models are converted into for it
-#               (a chip here has exports of its own, chat.ExportChips). A chip left out takes
-#               everything; the file's alone, not a model's:
-#                 hold_mib     the programs' weights loaded together (MiB) past which every
-#                              call slows down; the one that generates then reads the prompts
-#                              too (fewer programs)
-#                 whole        false: the chat models have no whole programs for short
-#                              conversations (slower there than those split at the attention)
-#                 gather_nd    false: no mixture of experts whose experts' program picks its
-#                              scales with gather_nd (refused before the checkpoint downloads)
-#               The chat models' fingerprints (apple-versions.txt) hold them
+#     (chips: what a chip's Neural Engine takes less of is models.yaml's chips, which a run reads
+#               too; the chat models' fingerprints (apple-versions.txt) hold them)
 #   amd         what every model's exports for AMD's NPU are made with, unless its own says:
 #     generations  the generations of the NPU they are made for: xdna1 (Phoenix, Hawk Point:
 #               IRON's npu1), xdna2 (Strix, Krackan: npu2). Each goes as its own target
@@ -69,6 +59,10 @@
 #               makes: internal/recipe/testdata/apple-versions.txt holds what each version is,
 #               and its test fails on a change under the same version. 1: the exports of
 #               before (2026-11-24), the same bytes, their names kept
+#     target    coreml: its Macs run Core ML packages in place of Core AI's exports (Supertonic:
+#               Core AI's lowering has no 1-D convolution), which go in the sources as its
+#               target coreml at the version (bonsaiai-dev models package MODEL/coreml); none:
+#               Core AI's (coreai)
 #     code      the Go packages that write its programs, after apple's code (a change of them
 #               is a change of the version, as amd's tools); !FILE leaves out a file of them
 #               only a run reads (experts' host.go, prefill.go, placement.go and debug.go, qwen35's replay.go, lfm3vl's preprocess.go):
@@ -77,8 +71,9 @@
 #     finish    what the build does to its Core AI exports once converted, as amd's finish
 #               (their tokenizer files made binary); a model without one leaves them as they are
 #     convert   the values its conversion is made with, by their names in its code
-#               (text_group, qchunk): what the code took as constants before. What a run reads
-#               too stays in models.yaml (npu.apple's sizes and formats)
+#               (text_group, qchunk): what the code took as constants before. A run reads them
+#               from the export (build.json), not from here; the picture sizes it chooses stay in
+#               models.yaml (npu.apple's sizes)
 #   amd:
 #     script    the script of tools/amd that makes the export
 #     args      its arguments; placeholders, each a whole argument, are put in by the code that
@@ -122,7 +117,10 @@
 #               its packages as v0-HASH
 #     convert   the values its programs for the Hexagon NPU are converted with, by apple.convert's
 #               names: format (int8: the HTP's integer path with the calibration's ranges; else
-#               the Hexagon NPU's graph format, fp16)
+#               the Hexagon NPU's graph format, fp16); draft (the tokens a call of the program
+#               that generates, for checking drafts, when neither the command nor the
+#               definitions say: 1 for none, where a model's drafts are rarely right and a call of
+#               more tokens costs more than a step; else 8)
 #     code      the Go packages that write them, after its apple.code and qualcomm's code
 version: 1
 
@@ -136,17 +134,6 @@ apple:
   # bytecode, and the writing of the weights and the parts
   # (a run's lowering of a package and reading of an asset, and the bytecode's reader, left out)
   code: [internal/mlpackage, internal/coreai/ailower, "!internal/coreai/ailower/run.go", internal/coreai/mlirbc, "!internal/coreai/mlirbc/read.go", internal/llm/manifest.go, internal/llm/convertai.go, internal/llm/weights.go]
-  chips:
-    M1:
-      # lut4 parts holding 2.86 GiB ran at their own times added up, 2.97 GiB at 828 against 72
-      # ms a token (bonsaiai-dev probe split, PROBE.md); the M2 (3.65 GiB at full speed), the M3 and
-      # the M4 have no such limit below the compile cache
-      hold_mib: 2867
-      # LFM3-1.7B with a whole program of 2048: 33.6 and 37.0 tokens/s, the split programs alone
-      # 39.9 and 43.6 (docs/design/apple-coreai.md)
-      whole: false
-      # the experts' program picks their scales with gather_nd (docs/design/apple-neural-engine.md)
-      gather_nd: false
   # the text encoders (text_*) are prebuilt for M3 and later, for the memory: on an M3 FLUX.2
   # klein's nine Qwen3 programs took 94 to 190 s from prebuilts against 46 s compiled on the
   # device, whose compiler (ANECompilerService) grew by 1.5 GB doing it against 0.5 GB for the
@@ -197,10 +184,18 @@ qualcomm:
   # the conversion's MIL and weights, the lowering to QNN's graphs (int8 linears on 16 bit
   # activations, gated MLPs on integers, DepthWiseConv2d), the calibration, the attention of one
   # chunk (paged.Single) and the compiler's optimization level (internal/backend/qnn/opt.go)
-  code: [internal/mlpackage, internal/llm/manifest.go, internal/llm/weights.go, internal/qnn/qnnlower, internal/llm/calib, internal/chat/qnncalib.go, internal/backend/qnn/opt.go]
+  code: [internal/mlpackage, internal/llm/manifest.go, internal/llm/weights.go, internal/qnn/qnnlower, internal/llm/calib, internal/chat/qnncalib.go, internal/backend/qnn/opt.go, internal/qnn/qnnprep]
   # 256 tokens of each text (English, Japanese and Go), the ranges times 2: KL 0.015 against the
   # CPU's fp32 on LFM3-1.7B (docs/design/quantization.md)
   calibration: {tokens: 256, margin: 2}
+  # the architectures of the HTP the packages are compiled for, offline by QAIRT's x86-64 compiler
+  # (bonsaiai-dev models package MODEL/qnn on any Windows; docs/design/qualcomm.md 10). QAIRT
+  # 2.41 writes the contexts' blob 3.3.3, which HNRD 2.41 (the Snapdragon X2's driver of
+  # 2026-12) reads, and older ones it is not known yet which. The VTCM is the HTP's 8 MB: left to
+  # the offline compiler's default, a token came 1.5 to 2 times slower (2026-12-05)
+  prebuild:
+    v73: {qairt: 2.41.0.251128, vtcm: 8}  # Snapdragon X (not run on one yet)
+    v81: {qairt: 2.41.0.251128, vtcm: 8}  # Snapdragon X2
 
 models:
   FLUX.2-klein-4B:
@@ -218,7 +213,8 @@ models:
       # functions share written once (export v8, PR #384), the VAE as version 5's; 7: the DiT's
       # rotary tables inputs and its sizes' and edits' functions of one program one (export v9:
       # 13 functions a group become 9, 10 the last, the first load's compile of the DiT shorter)
-      version: 8
+      version: 9
+      # (version 9: the export records what it is made with and what it is for, build.json and its slot: docs/design/self-contained-exports.md)
       # (version 8: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
       # not prebuilt, on any chip (2026-11-29): on an M3 the h15g programs of export v8 drew
       # bands every 112 rows at 512 x 512 and 768 x 1152 and one VAE stage (768 x 1024's vae_s9)
@@ -231,9 +227,13 @@ models:
       finish: [{tokenizer: [text/tokenizer.json]}]
       # parts.go names the export for the parts a prepare plans, not converted: left out
       # (2026-12-01)
-      code: [internal/imagegen/flux2klein, "!internal/imagegen/flux2klein/parts.go", "!internal/imagegen/flux2klein/amd.go", internal/imagegen/flux2klein/mil, internal/imagegen/fluxvae, internal/imagegen/milpart]
+      code: [internal/imagegen/flux2klein, "!internal/imagegen/flux2klein/parts.go", "!internal/imagegen/flux2klein/amd.go", internal/imagegen/flux2klein/mil, internal/imagegen/fluxvae, internal/imagegen/milpart, internal/imagegen/hostmath, internal/imagegen/milweights]
+      # lut8 both (moved from flux2klein's defaults, 2026-12-03): Qwen3-VL-8B's attention sink
+      # came out NaN at int8 on the Neural Engine (qwenimage's), and Chroma's (FLUX.1's) DiT put
+      # infinities in its later blocks at per-row int8 (docs/design/image-apple.md); the settings
+      # (text-format, dit-format) give others.
       # a program: 3 of Qwen3's layers (0.3 GB at 8 bits), 2 double blocks (0.5 GB), 2 single
-      # blocks (0.26 GB); the formats are models.yaml's npu.apple (a run reads them).
+      # blocks (0.26 GB).
       # single_group 2: with 5 a program, coreai-build left the edit at 1024 x 1024 from three
       # references of 512 (7680 rows) off the Neural Engine on h13g and h14g ("RegAlloc: failed to
       # allocate tensors with fixed L2 hint"), and h13g every size of 1152 x 768 and up (the M1
@@ -241,6 +241,8 @@ models:
       # passed with 2 a program on h13g (3 failed) and 3 on h14g (4 failed); 1152 x 768 and the edit
       # from one reference of 1024 passed with 3 on h13g (2026-11-24)
       convert:
+        text_format: lut8
+        dit_format: lut8
         text_group: 3
         double_group: 2
         single_group: 2
@@ -262,9 +264,14 @@ models:
           why: "tasks read past the kernel they load (llirtasks -check, docs/known-issues.md 16): the mid block's attention softmax exp reads 8 coefficient sets of a kernel sized for the residual blocks' SiLU exp (1 set), at 1024 x 1024 and 512 x 512"
           checked: 2026-11-27
   MOSS-SoundEffect-v2.0:
+    qualcomm:
+      # the DiT's linears in int8 (weights alone; fp16 activations), as Intel's
+      convert: {text_format: fp16, dit_format: int8}
     amd:
       # 3: no tokenizer/tokenizer_config.json (iron_moss_sfx.py: internal/sfx reads none)
-      version: 5
+      version: 6
+      # (version 6: the DiT blocks' GELU by GELUEven, the checkpoint's tanh form, and both branches of the
+      # guidance in one pass (--cfg-pair, dit-textkv): a step 2.7 -> 2.1 s, the same samples as one at a time, 2026-12-06)
       # (version 5: the text encoder's format written here, not chosen in the code by the
       # machine's memory (sfx.Formats), 2026-12-03; the same export as version 4's)
       # (version 4: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
@@ -272,14 +279,17 @@ models:
       finish: [{tokenizer: [tokenizer/tokenizer.json]}]
       # the text encoder in bf16 (its Core AI fp16) (a model's settings text-format makes one of its own)
       script: iron_moss_sfx.py
-      args: ["{in}", "{out}", --text, bf16]
+      # the DiT on both branches of the guidance at once, the text's keys and values once a generation
+      args: ["{in}", "{out}", --text, bf16, --cfg-pair]
     apple:
       # the text encoder's and the DiT's formats (moved from sfx.Formats, by the machine's memory: 2026-12-02)
-      convert: {text_format: fp16, dit_format: lut8}
+      # dit_group: the DiT's blocks a program (sfx.Prepare; an export for AMD's NPU says its own in model.json)
+      convert: {text_format: fp16, dit_format: lut8, dit_group: 5}
       # 2: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
-      version: 3
+      version: 4
+      # (version 4: the export records what it is made with and what it is for, build.json and its slot: docs/design/self-contained-exports.md)
       # (version 3: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
-      code: [internal/sfx, "!internal/sfx/amd.go"]
+      code: [internal/sfx, "!internal/sfx/amd.go", "!internal/sfx/backends.go"]
       rewrite:
         # coreai-build, each of the five decoder stages: with sin itself, h13g, h14g and h14c
         # split the stage in 8 or 9 regions of the Neural Engine (sin off it between them),
@@ -297,11 +307,17 @@ models:
           checked: 2026-11-19
 
     intel:
-      convert: {text_format: fp16, dit_format: int8}
+      convert: {text_format: fp16, dit_format: int8, dit_group: 5}
   MOSS-SoundEffect-v2.0-lut8:
+    qualcomm:
+      # as MOSS-SoundEffect-v2.0's (the text encoder in int8 not checked on the HTP; Snapdragon
+      # machines are Copilot+ PCs of 16 GB or more)
+      convert: {text_format: fp16, dit_format: int8}
     amd:
       # 3: no tokenizer/tokenizer_config.json (iron_moss_sfx.py: internal/sfx reads none)
-      version: 5
+      version: 6
+      # (version 6: the DiT blocks' GELU by GELUEven, the checkpoint's tanh form, and both branches of the
+      # guidance in one pass (--cfg-pair, dit-textkv): a step 2.7 -> 2.1 s, the same samples as one at a time, 2026-12-06)
       # (version 5: the text encoder's format written here, not chosen in the code by the
       # machine's memory (sfx.Formats), 2026-12-03; the same export as version 4's)
       # (version 4: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
@@ -309,14 +325,16 @@ models:
       finish: [{tokenizer: [tokenizer/tokenizer.json]}]
       # the text encoder in q8 (its Core AI lut8, for 8 GB) (a model's settings text-format makes one of its own)
       script: iron_moss_sfx.py
-      args: ["{in}", "{out}", --text, q8]
+      # the DiT on both branches of the guidance at once, the text's keys and values once a generation
+      args: ["{in}", "{out}", --text, q8, --cfg-pair]
     apple:
       # the text encoder's and the DiT's formats (moved from sfx.Formats, by the machine's memory: 2026-12-02)
-      convert: {text_format: lut8, dit_format: lut8}
+      convert: {text_format: lut8, dit_format: lut8, dit_group: 5}
       # 2: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
-      version: 3
+      version: 4
+      # (version 4: the export records what it is made with and what it is for, build.json and its slot: docs/design/self-contained-exports.md)
       # (version 3: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
-      code: [internal/sfx, "!internal/sfx/amd.go"]
+      code: [internal/sfx, "!internal/sfx/amd.go", "!internal/sfx/backends.go"]
       rewrite:
         # coreai-build, each of the five decoder stages: with sin itself, h13g, h14g and h14c
         # split the stage in 8 or 9 regions of the Neural Engine (sin off it between them),
@@ -334,7 +352,7 @@ models:
           checked: 2026-11-19
 
     intel:
-      convert: {text_format: int8, dit_format: int8}
+      convert: {text_format: int8, dit_format: int8, dit_group: 5}
 
   # the exports for AMD's NPU alone
 
@@ -353,7 +371,8 @@ models:
       # docs/design/distribution.md, Qualcomm packages)
       # 2: int8 weights on 16 bit activations with the calibration's ranges, the attention of one
       # chunk (paged.Single), the HTP's optimization level 3 (PR #484)
-      version: 2
+      # 3: compiled offline by QAIRT 2.41 for v73 and v81 (qualcomm.prebuild), not on a Snapdragon (2026-12-06)
+      version: 3
       # the HTP's integer path (moved from the code, llm.GraphNPU's formats of architectures)
       convert: {format: int8}
     apple:
@@ -361,7 +380,8 @@ models:
       convert: {format: lut6, quant: kmeans-minmax}
       # 2: the mass program and the activations' layout (the chat models' Core AI version 2, above)
       # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
-      version: 4
+      version: 5
+      # (version 5: the export records what it is made with and what it is for, build.json and its slot: docs/design/self-contained-exports.md)
       # (version 4: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
       # prebuilt for the M1 alone (2026-11-27, version 2's export, the attention left to the
       # device by apple's rule): the answers are those of the device's compile; the first load
@@ -390,12 +410,16 @@ models:
       # the HTP's integer path, as LFM3-1.7B (moved from the code, llm.GraphNPU's formats of
       # architectures); no version: its packages are not shared yet (v0-HASH)
       convert: {format: int8}
+      # 1: the first package for the HTP (qnn-v81, 2026-12-05), its encoders in it
+      # 2: compiled offline by QAIRT 2.41 for v73 and v81 (qualcomm.prebuild), not on a Snapdragon (2026-12-06)
+      version: 2
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
       convert: {format: lut8, quant: kmeans-minmax}
       # 2: the mass program and the activations' layout (the chat models' Core AI version 2, above)
       # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
-      version: 4
+      version: 5
+      # (version 5: the export records what it is made with and what it is for, build.json and its slot: docs/design/self-contained-exports.md)
       # (version 4: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
       # prebuilt for the M1 alone, as LFM3-1.7B (2026-11-27, version 2's export, the attention left
       # to the device by apple's rule): the answers with an image are those of the device's compile; the first load takes 3 min 44 s
@@ -421,12 +445,16 @@ models:
       # the HTP's integer path, as LFM3-1.7B (moved from the code, llm.GraphNPU's formats of
       # architectures); no version: its packages are not shared yet (v0-HASH)
       convert: {format: int8}
+      # 1: the first package for the HTP (qnn-v81, 2026-12-05), its encoders in it
+      # 2: compiled offline by QAIRT 2.41 for v73 and v81 (qualcomm.prebuild), not on a Snapdragon (2026-12-06)
+      version: 2
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
       convert: {format: lut8, quant: kmeans-minmax}
       # 2: the mass program and the activations' layout (the chat models' Core AI version 2, above)
       # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
-      version: 4
+      version: 5
+      # (version 5: the export records what it is made with and what it is for, build.json and its slot: docs/design/self-contained-exports.md)
       # (version 4: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
       # prebuilt for the M1 alone, as LFM3-1.7B (2026-11-27, version 2's export, the attention left
       # to the device by apple's rule): the answers with a clip are those of the device's compile; the first load takes 3 min 03 s
@@ -464,12 +492,16 @@ models:
       # the HTP's integer path, as LFM3-1.7B (moved from the code, llm.GraphNPU's formats of
       # architectures); no version: its packages are not shared yet (v0-HASH)
       convert: {format: int8}
+      # 1: the first package for the HTP (qnn-v81, 2026-12-05), its encoders in it
+      # 2: compiled offline by QAIRT 2.41 for v73 and v81 (qualcomm.prebuild), not on a Snapdragon (2026-12-06)
+      version: 2
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
       convert: {format: lut8, quant: kmeans-minmax}
       # 2: the mass program and the activations' layout (the chat models' Core AI version 2, above)
       # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
-      version: 4
+      version: 5
+      # (version 5: the export records what it is made with and what it is for, build.json and its slot: docs/design/self-contained-exports.md)
       # (version 4: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
       # prebuilt for the M1 alone, as LFM3-1.7B (2026-11-27, version 2's export, the attention left
       # to the device by apple's rule): the answers with an image and with a clip are those of the device's compile (the clip transcribed word for word); the first load takes 4 min 09 s to 4 min 32 s
@@ -503,12 +535,24 @@ models:
     intel:
       convert: {format: int8}
   gemma-4-E2B-it:
+    qualcomm:
+      # the HTP's integer path (int8 weights, 16 bit activations, 277 linears calibrated on the CPU
+      # in 12 min): 13.8 → 32.9 tokens/s on a Snapdragon X2 Plus, KL against the fp16 programs
+      # 0.049 (median 0.018, top-1 89 %; Apple's lut6 0.25, AMD's q4 0.15). No version: its
+      # packages are not shared yet (v0-HASH) (docs/design/qualcomm.md section 9, 2026-12-04).
+      # No drafts: 64 of 1157 were right on a story, and the program of 8 tokens a call takes
+      # 50 ms a step against 29 for 1 token (20.7 against 32.9 tokens/s)
+      convert: {format: int8, draft: 1}
+      # 1: the first package for the HTP (qnn-v81, 2026-12-05)
+      # 2: compiled offline by QAIRT 2.41 for v73 and v81 (qualcomm.prebuild), not on a Snapdragon (2026-12-06)
+      version: 2
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
       convert: {format: lut6, quant: kmeans-minmax}
       # 2: the mass program and the activations' layout (the chat models' Core AI version 2, above)
       # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
-      version: 4
+      version: 5
+      # (version 5: the export records what it is made with and what it is for, build.json and its slot: docs/design/self-contained-exports.md)
       # (version 4: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
       code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/gemma4]
       prebuild:
@@ -541,7 +585,8 @@ models:
       # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
       # 4: the norms scale each row by its largest value first (MaxAbsRMSNorm): the residual's rows
       #    past 4e4 overflowed fp16 when squared, and the model missed harmony's <|channel|>
-      version: 5
+      version: 6
+      # (version 6: the export records what it is made with and what it is for, build.json and its slot: docs/design/self-contained-exports.md)
       # (version 5: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
       code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/gptoss, internal/llm/experts, "!internal/llm/experts/host.go", "!internal/llm/experts/prefill.go", "!internal/llm/experts/placement.go", "!internal/llm/experts/debug.go", "!internal/llm/experts/pack.go", "!internal/llm/experts/prefetch.go", "!internal/llm/experts/fetch.go", "!internal/llm/experts/runtimes.go", "!internal/llm/experts/usage.go", "!internal/llm/experts/wire_unix.go", "!internal/llm/experts/wire_other.go", "!internal/llm/experts/mxfp4file.go", "!internal/llm/experts/wire_windows.go"]
     amd:
@@ -608,7 +653,8 @@ models:
       # 3: the Gated DeltaNet's state after a chunk through diag(decay) in the programs of several
       # chunks (q128), which the M3 finishes from h15g programs (docs/known-issues.md 12)
       # 4: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
-      version: 5
+      version: 6
+      # (version 6: the export records what it is made with and what it is for, build.json and its slot: docs/design/self-contained-exports.md)
       # (version 5: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
       code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/qwen35, internal/mxfp4/encode.go, internal/llm/experts, "!internal/llm/experts/host.go", "!internal/llm/experts/prefill.go", "!internal/llm/experts/placement.go", "!internal/llm/experts/debug.go", "!internal/llm/experts/pack.go", "!internal/llm/experts/prefetch.go", "!internal/llm/experts/fetch.go", "!internal/llm/experts/runtimes.go", "!internal/llm/experts/usage.go", "!internal/llm/experts/wire_unix.go", "!internal/llm/experts/wire_other.go", "!internal/llm/experts/mxfp4file.go", "!internal/llm/experts/wire_windows.go", "!internal/llm/qwen35/replay.go"]
     amd:
@@ -628,12 +674,30 @@ models:
     intel:
       convert: {format: int8}
   plamo-3-translate-8b:
+    qualcomm:
+      # the HTP's integer path (2026-12-05); 225 linears calibrated in 1 h 7 min on the CPU. One
+      # program, as models.yaml's prefill: off says: a prompt program does not fit beside it
+      # (its 128 tokens' 4096 × 4096 linears need 9 MiB of a VTCM of 8 on the integer path, and
+      # compiled on fp16 activations it does not load beside the other: QnnContext_createFromBinary
+      # MEM_ALLOC, the HTP keeping each program's 8 GB of weights). So that one program reads the
+      # prompts 8 tokens a call (draft: 8, its drafts rarely right): a prompt of 279 tokens 35.0 →
+      # 6.2 s, the answer 7.6 → 5.9 tokens/s (an M3 10 to 11), the translation of the two 71 →
+      # 53 s. 12 tokens a call compiled but answered noise: the HTP fused the keys' head norm and
+      # rotation wrong at 12 rows of 4 kv heads (NaN in a row of them, right with the values
+      # made outputs); from 16 the integer path does not compile. Its KL against fp16 not
+      # measured (int8 a row is finer than the 4 bit tables Apple's runs). No version: packages
+      # not shared yet (v0-HASH)
+      convert: {format: int8, draft: 8}
+      # 1: the first package for the HTP (qnn-v81, 2026-12-05)
+      # 2: compiled offline by QAIRT 2.41 for v73 and v81 (qualcomm.prebuild), not on a Snapdragon (2026-12-06)
+      version: 2
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
       convert: {format: lut4, quant: kmeans-minmax}
       # 2: the mass program and the activations' layout (the chat models' Core AI version 2, above)
       # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
-      version: 4
+      version: 5
+      # (version 5: the export records what it is made with and what it is for, build.json and its slot: docs/design/self-contained-exports.md)
       # (version 4: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
       code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/plamo3]
     amd:
@@ -649,12 +713,22 @@ models:
     intel:
       convert: {format: int4}
   plamo-3-translate-2b:
+    qualcomm:
+      # the HTP's integer path and no drafts, as the 0.8B (2026-12-05): 24.4 tokens/s (an M1 19.0);
+      # KL against the fp16 programs 0.0108 on the README (top-1 96 %), 0.0071 on GPL-3 (99 %).
+      # In fp16 its programs compiled in 30 min and the engine ended at the first call
+      # (0xc00000aa). No version: its packages are not shared yet (v0-HASH)
+      convert: {format: int8, draft: 1}
+      # 1: the first package for the HTP (qnn-v81, 2026-12-05)
+      # 2: compiled offline by QAIRT 2.41 for v73 and v81 (qualcomm.prebuild), not on a Snapdragon (2026-12-06)
+      version: 2
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
       convert: {format: lut8, quant: kmeans-minmax}
       # 2: the mass program and the activations' layout (the chat models' Core AI version 2, above)
       # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
-      version: 4
+      version: 5
+      # (version 5: the export records what it is made with and what it is for, build.json and its slot: docs/design/self-contained-exports.md)
       # (version 4: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
       code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/plamo3]
     amd:
@@ -670,12 +744,22 @@ models:
     intel:
       convert: {format: int8}
   plamo-3-translate-0.8b:
+    qualcomm:
+      # the HTP's integer path and no drafts (2026-12-04, a Snapdragon X2 Plus): 27.6 tokens/s in
+      # fp16 with drafts (0 of 14 right), 41.6 without, 66.2 in int8 without (an M1 38 to 44);
+      # KL against the fp16 programs 0.0175 on the README (top-1 94 %), 0.0098 on GPL-3 (98 %).
+      # No version: its packages are not shared yet (v0-HASH)
+      convert: {format: int8, draft: 1}
+      # 1: the first package for the HTP (qnn-v81, 2026-12-05)
+      # 2: compiled offline by QAIRT 2.41 for v73 and v81 (qualcomm.prebuild), not on a Snapdragon (2026-12-06)
+      version: 2
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
       convert: {format: lut8, quant: kmeans-minmax}
       # 2: the mass program and the activations' layout (the chat models' Core AI version 2, above)
       # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
-      version: 4
+      version: 5
+      # (version 5: the export records what it is made with and what it is for, build.json and its slot: docs/design/self-contained-exports.md)
       # (version 4: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
       code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/plamo3]
     amd:
@@ -694,13 +778,16 @@ models:
     qualcomm:
       # the HTP's integer path, as LFM3-1.7B (moved from the code, llm.GraphNPU's formats of
       # architectures); no version: its packages are not shared yet (v0-HASH)
-      convert: {format: int8}
+      convert: &d1-parts {format: int8, seqs: [512], vision_format: fp16, image: 512x512}
     apple:
-      # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
-      convert: {format: lut8, quant: kmeans-minmax}
+      # the weights' formats and the tables' fitting (moved from the code, 2026-12-02); the
+      # programs' prompt lengths, the vision encoder's format and picture size (moved from
+      # internal/systemone, 2026-12-03; the encoders in fp16 as before)
+      convert: {<<: *d1-parts, format: lut8, quant: kmeans-minmax}
       # 2: the mass program and the activations' layout (the chat models' Core AI version 2, above)
       # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
-      version: 4
+      version: 5
+      # (version 5: the export records what it is made with and what it is for, build.json and its slot: docs/design/self-contained-exports.md)
       # (version 4: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
       code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/lfm3, internal/llm/lfm3vl, "!internal/llm/lfm3vl/preprocess.go", internal/llm/lfm3audio, "!internal/llm/lfm3audio/features.go", internal/systemone, "!internal/systemone/amd.go", "!internal/systemone/answer.go", "!internal/systemone/labels.go", "!internal/systemone/model.go", "!internal/systemone/prompt.go", "!internal/systemone/request.go", "!internal/systemone/server.go"]
     amd:
@@ -714,18 +801,20 @@ models:
       args: [iron_d1:D1Vl, "{in}", "{out}", --max-seq-len, "1024", --prefill-chunk, "1024", --q4]
       extra: *lm-extra
     intel:
-      convert: {format: int8}
+      convert: {<<: *d1-parts, format: int8}
   d1-Omni-2B:
     qualcomm:
       # the HTP's integer path, as LFM3-1.7B (moved from the code, llm.GraphNPU's formats of
       # architectures); no version: its packages are not shared yet (v0-HASH)
-      convert: {format: int8}
+      convert: &d1omni-parts {format: int8, seqs: [512], vision_format: fp16, image: 512x512, audio_format: fp16, frames: 3000}
     apple:
-      # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
-      convert: {format: lut8, quant: kmeans-minmax}
+      # the weights' formats and the tables' fitting (moved from the code, 2026-12-02); as d1-2B's,
+      # and the audio encoder's format and frames
+      convert: {<<: *d1omni-parts, format: lut8, quant: kmeans-minmax}
       # 2: the mass program and the activations' layout (the chat models' Core AI version 2, above)
       # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
-      version: 4
+      version: 5
+      # (version 5: the export records what it is made with and what it is for, build.json and its slot: docs/design/self-contained-exports.md)
       # (version 4: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
       code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/lfm3, internal/llm/lfm3vl, "!internal/llm/lfm3vl/preprocess.go", internal/llm/lfm3audio, "!internal/llm/lfm3audio/features.go", internal/systemone, "!internal/systemone/amd.go", "!internal/systemone/answer.go", "!internal/systemone/labels.go", "!internal/systemone/model.go", "!internal/systemone/prompt.go", "!internal/systemone/request.go", "!internal/systemone/server.go"]
     amd:
@@ -739,13 +828,14 @@ models:
       args: [iron_d1:D1Omni, "{in}", "{out}", --max-seq-len, "1024", --prefill-chunk, "1024", --q4]
       extra: *lm-extra
     intel:
-      convert: {format: int8}
+      convert: {<<: *d1omni-parts, format: int8}
 
   whisper-large-v3-turbo:
     apple:
       # (no part split at its attention, so no mass program: the bytes of version 1)
       # 2: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
-      version: 3
+      version: 4
+      # (version 4: the export records what it is made with and what it is for, build.json and its slot: docs/design/self-contained-exports.md)
       # (version 3: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
       code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/whisper, "!internal/llm/whisper/features.go", internal/transcribe, "!internal/transcribe/transcribe.go", "!internal/transcribe/amd.go", "!internal/transcribe/iron.go", "!internal/transcribe/timestamps.go"]
       prebuild:
@@ -759,7 +849,8 @@ models:
       # a lut's values by k-means over the weights' range (the format is the architecture's, lut8)
       convert: {format: lut8, quant: kmeans-minmax}
     amd:
-      version: 3
+      version: 4
+      # (version 4: the encoder's weights packed in bfp16, GELUEven and ImageMHA: a window 839 -> 542 ms, 2026-12-05)
       # (version 3: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
       # the tokenizer as its binary file (tokenizer.tok), which the runtime maps
       finish: [{tokenizer: [tokenizer.json]}]
@@ -771,35 +862,49 @@ models:
     qualcomm:
       # the HTP's integer path, as LFM3-1.7B (moved from the code, llm.GraphNPU's formats of
       # architectures); no version: its packages are not shared yet (v0-HASH)
-      convert: {format: int8}
+      convert: &lfm3tts-parts {format: int8, cache: 2048, seqs: [1, 64], depth_format: fp16, codec_format: fp16, codec_frames: 64}
     apple:
-      # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
-      convert: {format: lut8, quant: kmeans-minmax}
+      # the weights' formats and the tables' fitting (moved from the code, 2026-12-02); the text
+      # model's KV cache (the TTS prompt and about two minutes of 80 ms frames), its programs'
+      # tokens per call, the depthformer's and the codec decoder's formats and the decoder's frames
+      # per call (moved from internal/speech, 2026-12-03)
+      convert: {<<: *lfm3tts-parts, format: lut8, quant: kmeans-minmax}
       # 2: the mass program and the activations' layout (the chat models' Core AI version 2, above)
       # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
-      version: 4
+      version: 5
+      # (version 5: the export records what it is made with and what it is for, build.json and its slot: docs/design/self-contained-exports.md)
       # (version 4: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
-      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/lfm3, internal/llm/lfm3audio, "!internal/llm/lfm3audio/features.go", internal/llm/lfm3gen, internal/speech, "!internal/speech/speech.go", "!internal/speech/amd.go", "!internal/speech/iron.go", "!internal/speech/istft.go"]
+      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/lfm3, internal/llm/lfm3audio, "!internal/llm/lfm3audio/features.go", internal/llm/lfm3gen, internal/speech, "!internal/speech/speech.go", "!internal/speech/amd.go", "!internal/speech/iron.go", "!internal/speech/istft.go", "!internal/speech/backends.go"]
     amd:
       # 3: text/ without the text model's copy of the tokenizer and the chat's format
-      version: 4
+      version: 5
+      # (version 5: the depthformer for the CPU beside the graphs, speech.DepthCPU: a MaskGIT pass 24 -> 9 ms, 2026-12-06)
       # (version 4: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
       # the tokenizer as its binary file (tokenizer.tok), which the runtime maps
       finish: [{tokenizer: [tokenizer.json]}]
       script: iron_lfm3speech.py
       args: ["{in}", "{out}"]
     intel:
-      convert: {format: int8}
+      convert: {<<: *lfm3tts-parts, format: int8}
   supertonic-3:
     apple:
+      # the programs' weights in fp16 (Core ML's packages; moved from internal/supertonic, 2026-12-03)
+      convert: {format: fp16}
       # 2: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
-      version: 3
+      version: 5
+      # (version 5: the export records what it is made with and what it is for, build.json and its slot: docs/design/self-contained-exports.md)
       # (version 3: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
+      # (version 4: its Macs' programs go in the sources as Core ML packages, target coreml: made once by bonsaiai-dev
+      # models package supertonic-3/coreml, not on each Mac from the graphs, which a run no longer downloads)
+      # Core AI's lowering has no 1-D convolution (the flow's and the vocoder's): the Neural Engine runs
+      # Core ML's packages (80 times real time on an M2)
+      target: coreml
       # parts.go names the export for the parts a prepare plans, not converted: left out
       # (2026-12-01)
       code: [internal/supertonic, "!internal/supertonic/parts.go", internal/onnx]
     amd:
-      version: 2
+      # (3: the text's tables, the indexer and the voices in the export (writeAMDBundle): a run reads no file of the repository, 2026-12-04)
+      version: 3
       # (version 2: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
       # {in} the repository's onnx/; the sizes of supertonic.Sizes (T x L)
       script: iron_supertonic.py
@@ -807,8 +912,11 @@ models:
   magenta-realtime-2-small:
     apple:
       # 2: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
-      version: 3
+      version: 5
+      # (version 5: the export records what it is made with and what it is for, build.json and its slot: docs/design/self-contained-exports.md)
       # (version 3: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
+      # (version 4: MusicCoCa's text and music exports hold the TensorFlow Lite models the host runs,
+      # its mapper, quantizer and audio preprocessor, which Hugging Face's original/ does not hold)
       # parts.go names the export for the parts a prepare plans, not converted: left out
       # (2026-12-01)
       code: [internal/music, "!internal/music/parts.go", "!internal/music/amd.go", "!internal/music/conditioning.go", "!internal/music/session.go", "!internal/music/resample.go", internal/onnx]
@@ -835,7 +943,8 @@ models:
           why: "coreai-build left the program off the Neural Engine (no compiled region): (ANEHostCompiler) Procedure compilation phase failed; MPSGraphANEUtils.mm: ANE compilation failed, full compile on GPU"
           checked: 2026-11-28
     amd:
-      version: 2
+      # (3: what the host reads of the repository in the export (writeAMDBundle): a run reads none of its files, 2026-12-04)
+      version: 3
       # (version 2: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
       # SpectroStream's decoder; the language model and MusicCoCa run on the CPU
       script: iron_magenta.py
@@ -848,7 +957,8 @@ models:
       # written once (export v2, PR #384), the VAE as version 2's; 4: models.yaml npu.apple's eight
       # sizes in one export (v3), the image's and the single blocks' rotary tables inputs and a
       # size and its transpose one function of the DiT's programs (5 and 10 functions, not 8 and 16)
-      version: 5
+      version: 6
+      # (version 6: the export records what it is made with and what it is for, build.json and its slot: docs/design/self-contained-exports.md)
       # (version 5: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
       # not prebuilt, on any chip (2026-11-29): on an M3 the h15g programs of export v8 drew
       # bands every 112 rows at 512 x 512 and 768 x 1152 and one VAE stage (768 x 1024's vae_s9)
@@ -858,7 +968,7 @@ models:
       prebuilt: false
       # the tokenizer as its binary file (tokenizer.tok), which the runtime maps
       finish: [{tokenizer: [text/tokenizer.json]}]
-      code: [internal/imagegen/flux3klein, "!internal/imagegen/flux3klein/amd.go", internal/imagegen/flux3klein/mil, internal/imagegen/flux2klein/mil, internal/imagegen/fluxvae, internal/imagegen/milpart]
+      code: [internal/imagegen/flux3klein, "!internal/imagegen/flux3klein/amd.go", internal/imagegen/flux3klein/mil, internal/imagegen/flux2klein/mil, internal/imagegen/fluxvae, internal/imagegen/milpart, internal/imagegen/hostmath, internal/imagegen/milweights]
       # lut8: Qwen3-VL's attention sinks came out NaN at int8 on the Neural Engine, and per-row
       # int8 overflows on large outputs; a program: 4 of Qwen3-VL's layers (0.4 GB at 8 bits), 5
       # single blocks (0.6 GB)
@@ -904,7 +1014,8 @@ models:
       # rows (export v4, 2026-12-01)
       # 6: Ling's tokenizer as its binary file (ling/tokenizer.tok), which the runtime maps
       # (tokenizer.Load reads it in place of tokenizer.json); the programs as version 5's
-      version: 6
+      version: 7
+      # (version 7: the export records what it is made with and what it is for, build.json and its slot: docs/design/self-contained-exports.md)
       # the text encoder's projections and experts (the experts on the Neural Engine, when they
       # run there), the DiT's projections, the VAE; the DiT's blocks a program (11 programs, two
       # held at a time) and the VAE attention's queries at a time (moved from the code, 2026-12-03)
@@ -913,7 +1024,7 @@ models:
       # the text encoder's experts run on the CPU from the derived checkpoint in the export
       # (internal/llm/experts' host); the derive, the programs and the host's weights are
       # internal/imagegen/ming's (not its AMD runtime: amd.go, ming.go, vision.go)
-      code: [internal/imagegen/ming, "!internal/imagegen/ming/tokenize.go", internal/imagegen/ming/mil, internal/imagegen/anima/mil, internal/imagegen/flux2klein/mil, internal/imagegen/milpart, internal/mxfp4, "!internal/mxfp4/matvec.go", "!internal/mxfp4/i8mm_windows.go", "!internal/imagegen/ming/pipeline.go", "!internal/imagegen/ming/encoder.go", "!internal/imagegen/ming/model.go", "!internal/imagegen/ming/timeembed.go", "!internal/imagegen/ming/preprocess.go", "!internal/imagegen/ming/amd.go", "!internal/imagegen/ming/ming.go", "!internal/imagegen/ming/vision.go"]
+      code: [internal/imagegen/ming, "!internal/imagegen/ming/tokenize.go", internal/imagegen/ming/mil, internal/imagegen/anima/mil, internal/imagegen/milpart, internal/imagegen/milweights, internal/mxfp4, "!internal/mxfp4/matvec.go", "!internal/mxfp4/i8mm_windows.go", "!internal/imagegen/ming/pipeline.go", "!internal/imagegen/ming/encoder.go", "!internal/imagegen/ming/model.go", "!internal/imagegen/ming/timeembed.go", "!internal/imagegen/ming/preprocess.go", "!internal/imagegen/ming/amd.go", "!internal/imagegen/ming/ming.go", "!internal/imagegen/ming/vision.go"]
   Anima-Aesthetic:
     apple: &anima-apple
       # 3: the VAE's residual blocks' silu in the exp form (export v6): coreai-build places
@@ -933,7 +1044,7 @@ models:
       finish: [{tokenizer: [text/qwen_tokenizer.json, text/t5_tokenizer.json]}]
       # parts.go names the export for the parts a prepare plans, not converted: left out
       # (2026-12-01); backends.go, what other NPUs do differently (Qualcomm's: 2026-12-03)
-      code: [internal/imagegen/anima, "!internal/imagegen/anima/parts.go", "!internal/imagegen/anima/aspect.go", "!internal/imagegen/anima/recipe.go", "!internal/imagegen/anima/backends.go", internal/imagegen/anima/mil, internal/imagegen/milpart]
+      code: [internal/imagegen/anima, "!internal/imagegen/anima/parts.go", "!internal/imagegen/anima/aspect.go", "!internal/imagegen/anima/recipe.go", "!internal/imagegen/anima/backends.go", internal/imagegen/anima/mil, internal/imagegen/milpart, internal/imagegen/hostmath]
       # format_for (optional): ["SUBSTRING=FORMAT", ...], another format for the tensors whose names
       # contain SUBSTRING (qwen.layers.N., dit.llm_adapter.blocks.N., dit.blocks.N.,
       # dit.final_layer.), the last match winning; in the export's name (docs/model-recipes.md)
@@ -1025,9 +1136,10 @@ models:
   DA3-BASE: &da3-amd
     apple:
       # 2: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
-      version: 3
+      version: 4
+      # (version 4: the export records what it is made with and what it is for, build.json and its slot: docs/design/self-contained-exports.md)
       # (version 3: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
-      code: [internal/vision/depth, "!internal/vision/depth/multi.go", internal/vision/depth/mil, internal/imagegen/milpart]
+      code: [internal/vision/depth, "!internal/vision/depth/multi.go", "!internal/vision/depth/backends.go", internal/vision/depth/mil, internal/imagegen/milpart]
       convert: {format: fp16}
       prebuild:
         # the ViT (DINOv2) from coreai-build's h14g program gives a wrong depth on the M2: DA3-BASE's
@@ -1063,9 +1175,10 @@ models:
       # 2: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
       # 3: version 2 in the sources took the exports of before (ailower.FormatVersion 2 kept their
       # key); made again with FormatVersion 3
-      version: 4
+      version: 5
+      # (version 5: the export records what it is made with and what it is for, build.json and its slot: docs/design/self-contained-exports.md)
       # (version 4: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
-      code: [internal/vision/moge, internal/vision/moge/mil, internal/vision/depth/format.go, internal/vision/depth/mil, internal/imagegen/milpart]
+      code: [internal/vision/moge, "!internal/vision/moge/backends.go", internal/vision/moge/mil, internal/vision/depth/format.go, internal/vision/depth/mil, internal/imagegen/milpart]
       convert: {format: fp16}
       prebuild:
         # the dense head from coreai-build's h14g program draws a band across the depth on the M2
@@ -1096,11 +1209,12 @@ models:
   siglip2-base-patch16-224: &siglip-amd
     apple:
       # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
-      version: 4
+      version: 5
+      # (version 5: the export records what it is made with and what it is for, build.json and its slot: docs/design/self-contained-exports.md)
       # (version 4: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
       # the tokenizer as its binary file (tokenizer.tok), which the runtime maps
       finish: [{tokenizer: [text/tokenizer.json]}]
-      code: [internal/vision/siglip, "!internal/vision/siglip/labels.go", internal/vision/siglip/mil, internal/imagegen/milpart]
+      code: [internal/vision/siglip, "!internal/vision/siglip/labels.go", "!internal/vision/siglip/backends.go", internal/vision/siglip/mil, internal/imagegen/milpart]
       prebuild:
         # the vision encoder's h14g prebuilt gives the same labels as the device's compile on the
         # M2 but loads slower (siglip2-base: 62 s against 18 s, 2026-11-28): nothing gained (the
@@ -1131,8 +1245,12 @@ models:
   YuNet:
     apple:
       # 2: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
-      version: 3
+      version: 6
+      # (version 6: the sources' v5 was rewritten from v3 (bonsaiai-dev sources rebrand), which lacks version 4's outputs' shapes: made again, 2026-12-04)
+      # (version 5: the export records what it is made with and what it is for, build.json and its slot: docs/design/self-contained-exports.md)
       # (version 3: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
+      # (version 4: the Core AI program holds its outputs' shapes in its metadata (bonsaiai.outshapes) as the Core ML package does, so that the
+      # Neural Engine's run reads no ONNX file, which Hugging Face's original/ does not hold)
       # prebuilt for the M2 (2026-11-28, version 2): the same faces as compiled on the device,
       # loaded in 0.3 s against 2.3 s. The other chips' are not checked yet
       prebuilt: true
@@ -1150,7 +1268,8 @@ models:
   RTMDet-tiny: &rtmdet-amd
     apple:
       # 2: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
-      version: 3
+      version: 4
+      # (version 4: the export records what it is made with and what it is for, build.json and its slot: docs/design/self-contained-exports.md)
       # (version 3: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
       code: [internal/vision/detect, internal/onnx]
       # fp16: the convolutions' outputs are near fp32's at fp16, and the programs are small
@@ -1179,8 +1298,11 @@ models:
   RTMO-s:
     apple:
       # 2: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
-      version: 3
+      version: 5
+      # (version 5: the export records what it is made with and what it is for, build.json and its slot: docs/design/self-contained-exports.md)
       # (version 3: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
+      # (version 4: the Core AI program holds the host's part file (host.onnxpart) as the Core ML package does, so that the
+      # Neural Engine's run reads no ONNX file, which Hugging Face's original/ does not hold)
       code: [internal/pose, internal/onnx]
       convert: {format: fp16}
       prebuild:
@@ -1190,7 +1312,8 @@ models:
           why: "coreai-build left the program off the Neural Engine (no compiled region) for h13g, h14g and h15g: (ANEHostCompiler) Procedure compilation phase failed; MPSGraphANEUtils.mm:403: ANE compilation failed, full compile on GPU"
           checked: 2026-11-28
     amd:
-      version: 2
+      # (3: the host's part of the graph in the export (pose.NPUHostPart): a run reads no ONNX file, 2026-12-04)
+      version: 3
       # (version 2: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
       # its pixels as they are (0 to 255), SiLU as an operator of its own (the GEMM epilogue's
       # vtanh is a few ulps off near 0) and bf16's products (HIGH) in place of bfp16's: at MEDIUM
@@ -1205,8 +1328,11 @@ models:
   EfficientSAM-Ti: &efficientsam-amd
     apple:
       # 2: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
-      version: 3
+      version: 5
+      # (version 5: the export records what it is made with and what it is for, build.json and its slot: docs/design/self-contained-exports.md)
       # (version 3: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
+      # (version 4: the Core AI program holds the decoder's part file (decoder.onnxpart) as the Core ML package does, so that the
+      # Neural Engine's run reads no ONNX file, which Hugging Face's original/ does not hold)
       # prebuilt for the M2 (2026-11-28, version 2): the same masks as compiled on the device; S
       # loaded in 7 s against 33 s, 0.28 against 0.71 GB at its peak; Ti 2 s against 19 s
       prebuilt: true
@@ -1214,7 +1340,8 @@ models:
       code: [internal/vision/segment, internal/onnx]
       convert: {format: fp16}
     amd:
-      version: 2
+      # (3: the decoder's part file in the export (segment.DecoderPart): a run reads no ONNX file, 2026-12-04)
+      version: 3
       # (version 2: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
       # {in} the encoder's ONNX file
       script: iron_efficientsam.py
@@ -1229,7 +1356,8 @@ models:
       convert: {format: lut8, quant: kmeans-minmax}
       # (no part split at its attention, so no mass program: the bytes of version 1)
       # 2: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
-      version: 3
+      version: 4
+      # (version 4: the export records what it is made with and what it is for, build.json and its slot: docs/design/self-contained-exports.md)
       # (version 3: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
       code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/plamo, internal/chat/embed.go]
     amd:
@@ -1243,8 +1371,11 @@ models:
   swift-f0:
     apple:
       # 2: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
-      version: 3
+      version: 5
+      # (version 5: the export records what it is made with and what it is for, build.json and its slot: docs/design/self-contained-exports.md)
       # (version 3: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
+      # (version 4: the Core AI program holds the front end's part file (front.onnxpart) as the Core ML package does, so that the
+      # Neural Engine's run reads no ONNX file, which Hugging Face's original/ does not hold)
       # prebuilt for the M2 (2026-11-28, version 2): the same pitches as compiled on the device,
       # loaded in 0.5 s against 10 s
       prebuilt: true
@@ -1257,8 +1388,11 @@ models:
   basic-pitch:
     apple:
       # 2: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
-      version: 3
+      version: 5
+      # (version 5: the export records what it is made with and what it is for, build.json and its slot: docs/design/self-contained-exports.md)
       # (version 3: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
+      # (version 4: the Core AI program holds the front end's part file (front.onnxpart) as the Core ML package does, so that the
+      # Neural Engine's run reads no ONNX file, which Hugging Face's original/ does not hold)
       code: [internal/notes, "!internal/notes/create.go", "!internal/notes/midi.go", "!internal/notes/midiread.go", internal/onnx]
       convert: {format: fp16}
       prebuild:
@@ -1273,8 +1407,11 @@ models:
   PP-OCRv6-small:
     apple:
       # 2: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
-      version: 3
+      version: 5
+      # (version 5: the export records what it is made with and what it is for, build.json and its slot: docs/design/self-contained-exports.md)
       # (version 3: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
+      # (version 4: the Core AI program holds the settings' part file (config.onnxpart) as the Core ML package does, so that the
+      # Neural Engine's run reads no ONNX file, which Hugging Face's original/ does not hold)
       code: [internal/vision/ocr, internal/onnx]
       convert: {format: fp16}
       prebuild:

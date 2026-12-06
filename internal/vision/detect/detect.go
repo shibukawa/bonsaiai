@@ -26,11 +26,13 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/shibukawa/bonsaiai"
 	"github.com/shibukawa/bonsaiai/internal/chat"
 	"github.com/shibukawa/bonsaiai/internal/console"
+	"github.com/shibukawa/bonsaiai/internal/imagedev"
 	"github.com/shibukawa/bonsaiai/internal/llm"
 	"github.com/shibukawa/bonsaiai/internal/llm/lfm3vl"
 	"github.com/shibukawa/bonsaiai/internal/llm/runner"
@@ -84,17 +86,25 @@ type Setup struct {
 // downloaded for it).
 func Prepare(ctx context.Context, s Setup) (model, program string, err error) {
 	log := cmp.Or[io.Writer](s.Log, io.Discard)
-	stem := filepath.Base(s.File)
-	stem = stem[:len(stem)-len(filepath.Ext(stem))]
 	// Core AI: NAME.coreai/model.aimodel; Core ML and Intel: NAME.mlpackage, NAME.xml
-	format, err := chat.ConvertFormat(ctx, filepath.Join(s.Dir, Arch), s.Backend, "fp16")
+	name, format, err := ProgramStem(ctx, s.Dir, s.File, s.Backend)
 	if err != nil {
 		return "", "", err
 	}
-	name := fmt.Sprintf("%s-%s-r%d-%s-%d", Arch, stem, Revision, format, Size)
 	program, done, export := llm.ProgramPath(s.Dir, name, s.Backend)
 	if llm.ProgramReady(ctx, s.Dir, name, done, export) {
 		return "", program, nil
+	}
+	if format == "" {
+		// a slot pinned to an export not here (fetched above when a source has it): converted
+		// here, as a build names it
+		if format, err = buildFormat(ctx, s.Dir, s.Backend); err != nil {
+			return "", "", err
+		}
+		name = programName(fileStem(s.File), format)
+		if program, done, export = llm.ProgramPath(s.Dir, name, s.Backend); llm.ProgramReady(ctx, s.Dir, name, done, export) {
+			return "", program, nil
+		}
 	}
 	if err := llm.MayConvert(ctx, program); err != nil {
 		return "", "", err // nothing converted now: the ONNX file is not downloaded either
@@ -119,12 +129,68 @@ func Prepare(ctx context.Context, s Setup) (model, program string, err error) {
 		pkg.Description = fmt.Sprintf("RTMDet from %s up to its head's convolutions, %dx%d, %s (bonsaiai)", s.Repo, Size, Size, format)
 		pkg.Metadata[llm.MetaArch] = Arch
 	})
+	if err == nil && s.Backend == llm.BackendCoreAI {
+		err = llm.AddBuild(export, func(b *llm.Build) { b.Slot = Slot(); b.SetConvert("format", format) })
+	}
 	if err != nil {
 		bar.Done("failed")
 		return "", "", err
 	}
 	bar.Done(console.Duration(bar.Elapsed()))
 	return model, program, llm.FinishProgram(ctx, s.Dir, name, done, export)
+}
+
+// Slot is the slot of the Core AI export of the program (chat.Slots): its picture's size.
+func Slot() string { return fmt.Sprintf("%dx%d", Size, Size) }
+
+// fileStem is the ONNX file's name without its extension (rtmdet-s-coco).
+func fileStem(file string) string {
+	return strings.TrimSuffix(filepath.Base(file), filepath.Ext(file))
+}
+
+// programName is the program of the ONNX file of stem in format (llm.ProgramPath's NAME), as a
+// build names it.
+func programName(stem, format string) string {
+	return fmt.Sprintf("%s-%s-r%d-%s-%d", Arch, stem, Revision, format, Size)
+}
+
+// buildFormat is the format a build converts the program in dir to for backend: the recipe's.
+func buildFormat(ctx context.Context, dir, backend string) (string, error) {
+	return chat.ConvertFormat(ctx, filepath.Join(dir, Arch), backend, "fp16")
+}
+
+// ProgramStem is the name (llm.ProgramPath's NAME) of the program of the ONNX file file for
+// backend in dir, and its format: on Core AI the export models.yaml pins for its Slot
+// (chat.CoreAIStem; format "", the export's own), else as a build names it, of the recipe's
+// format.
+func ProgramStem(ctx context.Context, dir, file, backend string) (name, format string, err error) {
+	build := func() (string, error) {
+		if format, err = buildFormat(ctx, dir, backend); err != nil {
+			return "", err
+		}
+		return programName(fileStem(file), format), nil
+	}
+	if backend != llm.BackendCoreAI {
+		name, err = build()
+		return name, format, err
+	}
+	name, err = chat.CoreAIStem(ctx, filepath.Join(dir, Arch), Slot(), build)
+	return name, format, err
+}
+
+func init() {
+	// the Core AI export of RTMDet by slot: its one program, as a build names it
+	chat.RegisterSlots(chat.KindDetect, func(ctx context.Context, m chat.Model, chip string) (map[string]string, error) {
+		file, err := imagedev.OnlyFile(m, ".onnx")
+		if err != nil {
+			return nil, err
+		}
+		format, err := chat.ConvertFormat(chat.WithModel(ctx, m), "", llm.BackendCoreAI, "fp16")
+		if err != nil {
+			return nil, err
+		}
+		return map[string]string{Slot(): programName(fileStem(file), format) + ".coreai"}, nil
+	})
 }
 
 // Fetch downloads the ONNX file (chat.RepoDir) unless it is there, checks its sha256 and returns its

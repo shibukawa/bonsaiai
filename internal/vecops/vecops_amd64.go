@@ -155,6 +155,22 @@ func lutRowsKernel(acc *[16]float32, x *float32, n int, idx *byte, rows *[16]int
 	lutRowsAVX2(acc, x, n, idx, rows, off, table)
 }
 
+var haveF16Panel = haveF16 && cpu.X86.HasFMA
+
+//go:noescape
+func f16PanelAVX2(acc *[32]float32, x *float32, n int, panel *byte)
+
+func f16PanelKernel(acc *[32]float32, x *float32, n int, panel *byte) {
+	f16PanelAVX2(acc, x, n, panel)
+}
+
+//go:noescape
+func f16Panel2AVX2(acc *[64]float32, x0, x1 *float32, n int, panel *byte)
+
+func f16Panel2Kernel(acc *[64]float32, x0, x1 *float32, n int, panel *byte) {
+	f16Panel2AVX2(acc, x0, x1, n, panel)
+}
+
 var haveDotI8 = haveKernels
 
 //go:noescape

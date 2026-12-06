@@ -7,7 +7,6 @@ import (
 	"io"
 	"math"
 	"path/filepath"
-	"sync"
 	"time"
 
 	"github.com/shibukawa/bonsaiai"
@@ -21,6 +20,7 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/llm"
 	"github.com/shibukawa/bonsaiai/internal/llm/chain"
 	"github.com/shibukawa/bonsaiai/internal/llm/iron"
+	"github.com/shibukawa/bonsaiai/internal/syncx"
 	"github.com/shibukawa/bonsaiai/internal/vision/depth"
 	"github.com/shibukawa/bonsaiai/internal/vision/moge"
 )
@@ -152,9 +152,10 @@ func loadDepth(ctx context.Context, f airole.Files, e airole.LoadEnv) (io.Closer
 	return bridge.Wrap["depth"](d), nil
 }
 
-// depthEstimator is a depth model of the engine (vision.DepthEstimator's).
+// depthEstimator is a depth model of the engine (vision.DepthEstimator's). It runs one request at a
+// time; others wait, told who is using it (bonsaiaid's clients that share it).
 type depthEstimator struct {
-	mu    sync.Mutex
+	turn  syncx.Turn
 	da    *depth.Estimator
 	mg    *moge.Estimator
 	mv    *depth.Multi
@@ -202,8 +203,11 @@ func (d *depthEstimator) Views() int {
 }
 
 func (d *depthEstimator) EstimateWith(ctx context.Context, img image.Image, o vision.DepthOptions) (*vision.DepthMap, error) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
+	unlock, err := d.turn.LockFor(ctx, d.name, "estimating depth")
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	ctx = chat.WithModel(ctx, d.model)
 	t0 := time.Now()
 	switch {
@@ -244,8 +248,11 @@ func (d *depthEstimator) EstimateWith(ctx context.Context, img image.Image, o vi
 }
 
 func (d *depthEstimator) EstimateViews(ctx context.Context, imgs []image.Image, o vision.ViewOptions) ([]*vision.DepthMap, error) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
+	unlock, err := d.turn.LockFor(ctx, d.name, "estimating depth")
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	if d.mv == nil {
 		return nil, fmt.Errorf("vision: %s is not a multi-view export", filepath.Base(d.dir))
 	}
@@ -268,8 +275,11 @@ func (d *depthEstimator) EstimateViews(ctx context.Context, imgs []image.Image, 
 }
 
 func (d *depthEstimator) Warm(ctx context.Context) error {
-	d.mu.Lock()
-	defer d.mu.Unlock()
+	unlock, err := d.turn.LockFor(ctx, d.name, "compiling its programs")
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	if d.da == nil {
 		return nil
 	}
@@ -279,8 +289,8 @@ func (d *depthEstimator) Warm(ctx context.Context) error {
 }
 
 func (d *depthEstimator) Close() error {
-	d.mu.Lock()
-	defer d.mu.Unlock()
+	unlock, _ := d.turn.Lock(context.Background(), "", "closing", nil) // after the call running
+	defer unlock()
 	var err error
 	if d.mg != nil {
 		err = d.mg.Close()

@@ -49,6 +49,9 @@ func StartExport(ctx context.Context, export string) error {
 	if err := MayConvert(ctx, export); err != nil {
 		return err
 	}
+	if Starting != nil {
+		Starting(ctx, export)
+	}
 	if err := os.RemoveAll(export); err != nil {
 		return err
 	}
@@ -157,16 +160,36 @@ func FetchFailed(export string) error {
 var SharedExports Sharer
 
 // FetchExport reports whether the export whose mark is done is whole: here, or made from the
-// shared layers (SharedExports), its mark then written.
+// shared layers (SharedExports), its mark then written. One fetch of an export at a time (the
+// roles of a model prepare it at once: FLUX.2's generator and editor): two into the same
+// NAME.part left the export of the later one's files alone, its mark written (2026-12-03).
 func FetchExport(ctx context.Context, export, done string) bool {
 	shared.ExportSeen(ctx, export)
 	if ExportDone(done) {
 		return true
 	}
-	if SharedExports == nil || !SharedExports.Fetch(ctx, export) {
+	if SharedExports == nil {
+		return false
+	}
+	unlock, err := LockFetch(ctx, export)
+	if err != nil {
+		return false
+	}
+	defer unlock()
+	if ExportDone(done) {
+		return true // fetched by the one waited for
+	}
+	if !SharedExports.Fetch(ctx, export) {
 		return false
 	}
 	return cache.WriteDone(done, export) == nil
+}
+
+// LockFetch takes the lock of fetching export from the shared layers, the one every fetch of it
+// holds (FetchExport, chat's converted): the caller looks at its mark again once it has it, as
+// the one it waited for may have fetched it.
+func LockFetch(ctx context.Context, export string) (func(), error) {
+	return cache.Lock(ctx, filepath.Clean(export)+":fetch", "the export "+filepath.Base(export), nil)
 }
 
 // ShareExport puts the export made here (FinishExport) in the shared layers that are written.
@@ -225,7 +248,23 @@ func StartProgram(ctx context.Context, program, export string) error {
 	if err := MayConvert(ctx, program); err != nil {
 		return err
 	}
+	if Starting != nil {
+		Starting(ctx, program)
+	}
 	return os.RemoveAll(program)
+}
+
+// Starting, when not nil, is told of an export or program a conversion starts (StartExport,
+// StartProgram) in ctx (internal/chat: the model ctx is for, which its build record is of when
+// models share a folder).
+var Starting func(ctx context.Context, path string)
+
+// HoldsParts reports whether the programs of backend are folders that hold the part files
+// (onnx.PartExt) of what a run reads besides the program: a Core ML package (NAME.mlpackage) and
+// a Core AI program (NAME.coreai/model.aimodel), which go in the sources with them, so that a
+// machine that takes them needs no ONNX file. Intel's IR (NAME.xml) is a file, and holds none.
+func HoldsParts(backend string) bool {
+	return backend == BackendCoreML || backend == BackendCoreAI
 }
 
 // DropStaleCoreML removes the Core ML package program (and its mark done) when it is whole but
@@ -253,10 +292,17 @@ func FinishProgram(ctx context.Context, dir, name, done, export string) error {
 		ShareExport(ctx, export)
 		return nil
 	}
+	pkg := strings.TrimSuffix(done, ".done")
+	if filepath.Ext(pkg) == ".mlpackage" {
+		// what it was made with (BuildFile), as an export's
+		if err := writeBuild(pkg); err != nil {
+			return err
+		}
+	}
 	if err := os.WriteFile(done, nil, 0o644); err != nil {
 		return err
 	}
-	if pkg := strings.TrimSuffix(done, ".done"); filepath.Ext(pkg) == ".mlpackage" {
+	if filepath.Ext(pkg) == ".mlpackage" {
 		ShareExport(ctx, pkg)
 	}
 	return nil

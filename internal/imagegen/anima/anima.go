@@ -37,6 +37,7 @@ import (
 	"time"
 
 	"github.com/shibukawa/bonsaiai"
+	"github.com/shibukawa/bonsaiai/internal/imagegen/hostmath"
 	"github.com/shibukawa/bonsaiai/internal/llm/runner"
 	"github.com/shibukawa/bonsaiai/internal/mapped"
 	"github.com/shibukawa/bonsaiai/internal/tokenizer"
@@ -126,7 +127,7 @@ func (p *Pipeline) dump(name string, xs []float32) {
 	}
 	b := make([]byte, 2*len(xs))
 	for i, x := range xs {
-		binary.LittleEndian.PutUint16(b[2*i:], bf16(x))
+		binary.LittleEndian.PutUint16(b[2*i:], hostmath.BF16(x))
 	}
 	if err := os.WriteFile(filepath.Join(p.Dump, name), b, 0o644); err != nil {
 		p.logf("dump %s: %v", name, err)
@@ -251,7 +252,7 @@ func (p *Pipeline) rows(table []byte, ids []int32) []float32 {
 	for i, id := range ids {
 		src := table[int(id)*2*E:][:2*E]
 		for j := 0; j < E; j++ {
-			out[i*E+j] = fromBF16(binary.LittleEndian.Uint16(src[2*j:]))
+			out[i*E+j] = hostmath.FromBF16(binary.LittleEndian.Uint16(src[2*j:]))
 		}
 	}
 	return out
@@ -402,7 +403,7 @@ func (p *Pipeline) Denoise(ctx context.Context, cond, uncond []float32, guidance
 				}
 			}
 		}
-		tproj := TimestepSinusoid(sigmas[i], c.Hidden)
+		tproj := hostmath.Sinusoid(sigmas[i], c.Hidden)
 		u := uncond
 		if !s.guided(sigmas[i]) {
 			u = nil
@@ -503,30 +504,6 @@ func (p *Pipeline) velocity(ctx context.Context, i int, cond, uncond []float32, 
 	}
 	return v, nil
 }
-
-// TimestepSinusoid is diffusers' Timesteps(dim, flip_sin_to_cos=True, downscale_freq_shift=0) of
-// t: the cosines, then the sines.
-func TimestepSinusoid(t float64, dim int) []float32 {
-	half := dim / 2
-	out := make([]float32, dim)
-	for i := 0; i < half; i++ {
-		a := t * math.Exp(-math.Log(10000)*float64(i)/float64(half))
-		out[i] = float32(math.Cos(a))
-		out[half+i] = float32(math.Sin(a))
-	}
-	return out
-}
-
-// bf16 rounds x to bfloat16 (to nearest, ties to even).
-func bf16(x float32) uint16 {
-	b := math.Float32bits(x)
-	if b&0x7fffffff > 0x7f800000 {
-		return uint16(b>>16) | 0x40
-	}
-	return uint16((b + 0x7fff + (b>>16)&1) >> 16)
-}
-
-func fromBF16(h uint16) float32 { return math.Float32frombits(uint32(h) << 16) }
 
 // DPM2M is one DPM-Solver++ 2M step (dpm2m) for the other image pipelines: x in place from sigma
 // s to t with the velocity v, d0 and d1 its data predictions kept between steps (nil at first),

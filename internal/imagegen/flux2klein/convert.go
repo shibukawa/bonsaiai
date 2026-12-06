@@ -17,6 +17,7 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/console"
 	"github.com/shibukawa/bonsaiai/internal/imagegen/aspect"
 	"github.com/shibukawa/bonsaiai/internal/imagegen/flux2klein/mil"
+	"github.com/shibukawa/bonsaiai/internal/imagegen/hostmath"
 	"github.com/shibukawa/bonsaiai/internal/llm"
 )
 
@@ -163,10 +164,12 @@ func (o ConvertOptions) sizes() [][2]int {
 // SizeFunction is the function of a program of several sizes that runs at w x h.
 func SizeFunction(w, h int) string { return fmt.Sprintf("s%dx%d", w, h) }
 
-// FromRecipe fills, for model name, the layers and blocks of a program o leaves out (text_group, double_group,
-// single_group) from model name's recipe (model-recipes.yaml apple.convert).
+// FromRecipe fills, for model name, the formats (text_format, dit_format) and the layers and blocks
+// of a program (text_group, double_group, single_group) o leaves out from model name's recipe
+// (model-recipes.yaml apple.convert).
 func (o *ConvertOptions) FromRecipe(name string) error {
-	if err := chat.FillConvert(name, map[string]*int{"text_group": &o.TextGroup, "double_group": &o.DoubleGroup, "single_group": &o.SingleGroup}, nil); err != nil {
+	if err := chat.FillConvert(name, map[string]*int{"text_group": &o.TextGroup, "double_group": &o.DoubleGroup, "single_group": &o.SingleGroup},
+		map[string]*string{"text_format": &o.TextFormat, "dit_format": &o.DitFormat}); err != nil {
 		return fmt.Errorf("flux2klein: %w", err)
 	}
 	return nil
@@ -174,16 +177,6 @@ func (o *ConvertOptions) FromRecipe(name string) error {
 
 // defaults fills what o leaves out (after FromRecipe).
 func (o *ConvertOptions) defaults() {
-	if o.TextFormat == "" {
-		// lut8: Qwen3-VL-8B's attention sink came out NaN at int8 on the Neural Engine
-		// (qwenimage's DefaultTextFormat, docs/design/image-apple.md)
-		o.TextFormat = "lut8"
-	}
-	if o.DitFormat == "" {
-		// lut8: Chroma's (FLUX.1's) DiT put infinities in its later blocks at per-row int8 (the
-		// Neural Engine's integer sums of large inputs, docs/design/image-apple.md)
-		o.DitFormat = "lut8"
-	}
 	if o.Width == 0 {
 		o.Width = 1024
 	}
@@ -205,8 +198,8 @@ const (
 // model.json and manifest.json.
 func Convert(root, out string, o ConvertOptions, log io.Writer) (err error) {
 	o.defaults()
-	if o.TextGroup <= 0 || o.DoubleGroup <= 0 || o.SingleGroup <= 0 {
-		return fmt.Errorf("flux2klein: no programs' groups (FromRecipe: model-recipes.yaml apple.convert)")
+	if o.TextGroup <= 0 || o.DoubleGroup <= 0 || o.SingleGroup <= 0 || o.TextFormat == "" || o.DitFormat == "" {
+		return fmt.Errorf("flux2klein: no programs' groups or formats (FromRecipe: model-recipes.yaml apple.convert)")
 	}
 	if log == nil {
 		log = io.Discard
@@ -593,7 +586,7 @@ func writeTextFiles(root, out string, w *mil.Weights, tc mil.Text) error {
 			return err
 		}
 		for i, x := range v {
-			binary.LittleEndian.PutUint16(buf[2*i:], bf16(x))
+			binary.LittleEndian.PutUint16(buf[2*i:], hostmath.BF16(x))
 		}
 		if _, err := f.Write(buf[:2*len(v)]); err != nil {
 			f.Close()
@@ -601,11 +594,6 @@ func writeTextFiles(root, out string, w *mil.Weights, tc mil.Text) error {
 		}
 	}
 	return f.Close()
-}
-
-func bf16(x float32) uint16 {
-	u := math.Float32bits(x)
-	return uint16((u + 0x7fff + (u>>16)&1) >> 16)
 }
 
 // IsRepository reports whether dir is a FLUX.2 klein repository (transformer/config.json of a

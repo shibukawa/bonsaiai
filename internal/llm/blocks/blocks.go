@@ -847,7 +847,7 @@ const GateWidth = 64
 // of 128: the M1 finished such a prebuilt program and never ended its first call (Qwen3.5's
 // Gated DeltaNet and LFM3's attention gate, docs/known-issues.md 16, 2026-11-27). Repeated to 64
 // values a row the gate is laid out as the Linear's output; a reshape to (rows, 1, 1, n) alone
-// left a gate of 16 values with its 8 sets. tools/coreai/llirtasks -check reads a prebuilt
+// left a gate of 16 values with its 8 sets. tools/coreai/inspect/llirtasks -check reads a prebuilt
 // program for such tasks, and bonsaiai-dev prebuild refuses a program that has one.
 func (g *Graph) WideAct(x *mlpackage.Var, act func(*mlpackage.Var) *mlpackage.Var) *mlpackage.Var {
 	if len(x.Shape) != 3 {

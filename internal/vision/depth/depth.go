@@ -191,7 +191,7 @@ func (e *Estimator) use(ctx context.Context, w, h int) (*sized, error) {
 		return nil, err
 	}
 	d := filepath.Join(e.dir, fmt.Sprintf("%dx%d", w, h))
-	if e.Format == "coreml" || e.Format == "coreai" || e.Format == "intel" {
+	if ConvertedFormat(e.Format) {
 		return e.useProgram(ctx, d, w, h)
 	}
 	b, err := os.ReadFile(filepath.Join(d, "model.json"))

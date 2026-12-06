@@ -96,7 +96,7 @@ func (s *Styler) host(m **tflite.Model, path string) (*tflite.Model, error) {
 		var err error
 		// the weights stay in the file, read by each node as it runs: not 5 to 6 times the
 		// file's size in float64 while the styler is kept
-		if *m, err = tflite.LoadLazy(path); err != nil {
+		if *m, err = loadHost(path); err != nil {
 			return nil, err
 		}
 	}
