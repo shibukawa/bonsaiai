@@ -463,6 +463,7 @@ func (m *Model) Close() error {
 	m.closeHostTables()
 	m.closeContextRows()
 	if m.pool != nil {
+		m.waitGuesses()
 		if experts.DebugTime() {
 			p := m.pool
 			fmt.Fprintf(os.Stderr, "experts: %d places of %d: decode choices %d in a place, %d copied in (%.1f %%) in %.2f s (%.1f ms each); prompts %d copied in %.2f s\n",

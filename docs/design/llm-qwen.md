@@ -568,10 +568,31 @@ the MXFP4 table), through `ironlm`.
     experts.bin out of the page cache first (`posix_fadvise` DONTNEED): 18.2 % copied in, 16.2 ms
     a step, 181 ms a step (5.5 tokens/s). The recipes: 16 GB the 2 bits in 48 places, 24 GB q3k in
     192, 48 GB q4 (with the check of drafts and MTP).
-- Not yet: the importance's statistics in the recipes (a source entry, as the Mac's), a 16 GB
-  machine itself, q4's 32 places under the same cap to compare, the 24 GB variant measured.
+- **16 GB in 3 bits, the places' guesses, the injection fused with the down** (2026-12-06):
+  - The 16 GB recipe q3k in 40 places (about the memory of 2 bits in 48, the places' tables 1.9 GiB):
+    rounded with the statistics 7.570 / 4.051 (the 2 bits 8.141 / 4.301), 179 ms a step (the 2 bits
+    175), under a 12 GB cap with experts.bin out of the page cache 191 ms (181). With the check of
+    drafts and MTP: Go code 5.8 → 6.9 tokens/s, prose 5.7 → 5.8; the check PASS (decode 165 ms, a check
+    of 2 rows 251 ms). 24 GB q3k in 192 places with the check and MTP too (not measured).
+  - The next layer's experts guessed (`internal/llm/iron/guess.go`, the export's `router-guess.bin`,
+    the manifest's `experts_pool.guess`): after layer l's choices have their places, layer l+1's router
+    runs on the CPU on layer l's normed input (in a goroutine, while the NPU runs layer l's experts)
+    and its top 8 (`BONSAIAI_DEV=iron.guess=N`) are copied into the places. Of layer l+1's choices the
+    top 16 hold 75 %, the top 8 58 % (256 tokens). Copied in 22.4 → 14.9 % of the choices (8), 11.3 %
+    (16), a step's copies 5.9 → 4.0 ms; from the page cache 175-184 → 172 ms a step, under the 12 GB cap
+    197 → 191 ms (24 guesses 208 ms: the misses' reads and the guesses' share the disk). The guess on
+    the critical path (the router reads 2 MiB a layer) made a step 178 ms, hence the goroutine.
+  - The decode step's injection and norm with the next down GEMV in one operator
+    (`iron_hc.inject_gemv`, HcInjectGEMV): each of the GEMV's columns makes the four streams' injection
+    and norm into its own x (`hc_inject_norm_at`, microseconds a stream), column 0 sends out h, column 1
+    hn. Alone HcInjectNorm and QGEMV 0.324 → 0.214 ms, 81 of them a step; the synthetic model's logits
+    the same as without (`QWEN4_FUSE_DOWN=0` turns it off).
+  - The 2- and 3-bit rounding 128 rows at a time over threads (`iron_qwen35.quantize_experts`, the
+    same bytes): 6 experts 1.2 → 0.31 s; the real q3k export's experts about 2 hours → 30 minutes.
+- Not yet: a 16 GB machine itself, the 24 GB variant measured, 24 GB as q4 in 128 places (the same
+  memory, perplexity 7.26).
 - Not yet: the export of 128 places and its speed, the check's attention layers' row copies,
-  the experts of a check's rows in one operator (MoEExperts twice now), fusing a prompt chunk's operators, fusing the n-gram convolution (IRON's CausalConv1d of 10 taps;
+  fusing a prompt chunk's operators, fusing the n-gram convolution (IRON's CausalConv1d of 10 taps;
   layer 1 alone, 2 % at most).
 
 ## Not adopted

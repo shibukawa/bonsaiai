@@ -57,9 +57,6 @@ type Manifest struct {
 	// ExpertsRoute, where not nil, says the decode step's experts are chosen on the host
 	// (gpt-oss's GPTOSS_HOST_ROUTE, and its 128 experts): route.go.
 	ExpertsRoute *ExpertsRoute `json:"experts_route,omitempty"`
-	// ExpertsGuess, where not nil (with ExpertsPool: Qwen3.6 and Qwen4 routed on the device),
-	// lets the host guess the next layer's experts and copy them in early (guess.go).
-	ExpertsGuess *ExpertsGuess `json:"experts_guess,omitempty"`
 }
 
 // ExpertsGuess is every layer's router for the host's guesses: by layer, in File at Offset, the
@@ -113,6 +110,9 @@ type ExpertsPool struct {
 	// prompt-only text encoder, whose prompt runs a layer at a time): an expert copied into a
 	// place leaves that place empty for every other layer. The decode step is not run.
 	SharedPlaces bool `json:"shared_places,omitempty"`
+	// Guess, where not nil (Qwen3.6 and Qwen4, routed on the device), lets the host guess the next
+	// layer's experts and copy them in early (guess.go).
+	Guess *ExpertsGuess `json:"guess,omitempty"`
 }
 
 // PoolLayer is a layer of ExpertsPool; one without experts (LFM2-MoE's first, dense ones) names

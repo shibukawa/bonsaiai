@@ -224,6 +224,7 @@ func (m *Model) prefetch(l int, vals []float32, n int) {
 
 // waitGuesses waits for every guess's copy (before the places are read whole or filled again).
 func (m *Model) waitGuesses() {
+	m.waitGuess()
 	if m.pool == nil {
 		return
 	}

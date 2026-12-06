@@ -58,7 +58,7 @@ var Keys = map[string]string{
 	"iron.lookup.cost":  "R: what a check of the prompt lookup's drafts costs on IRON, in decode steps (1.8): a check is made when the tokens it is expected to bring are more",
 	"iron.lookup.trace": "PATH: writes IRON's choice of checking the prompt lookup's drafts, a line a call (tools/amd/draft_analyze.py)",
 	"iron.sync":         "waits for each IRON command",
-	"iron.guess":        "N: an IRON export with places (Qwen4) guesses N of the next layer's experts and copies them in early (16; 0 none)",
+	"iron.guess":        "N: an IRON export with places (Qwen4) guesses N of the next layer's experts and copies them in early (8; 0 none)",
 	"iron.mtp":          "0: an IRON export's multi-token prediction layer (Qwen4 --mtp) drafts nothing, the prompt's drafts alone",
 	"iron.mtp.min":      "P: an IRON MTP draft is checked only when the layer gives it probability P or more (0)",
 	"iron.union":        "PATH: writes each IRON check's MoE layer's experts of its rows together, a line a layer (layer, experts, choices)",

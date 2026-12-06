@@ -425,6 +425,7 @@ func (p *expertPool) place(l, e, i int) {
 // the place of the expert least used lately and not chosen.
 func (m *Model) placeChoices(l int, ids []int32, places []int) ([]int, error) {
 	places = places[:0]
+	m.waitGuess() // a guess in the background changes the places
 	p := m.pool
 	if p == nil {
 		for _, id := range ids {

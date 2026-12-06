@@ -114,6 +114,33 @@ MOE_SB = 8
 EXPERTS_FMT = {"plan": {}, "stats": None}
 
 
+def quantize_experts(weights: list, fmt: str, importance=None) -> np.ndarray:
+    """iron_moe.quantize_experts, the 2- and 3-bit formats' rounding (iron_lowbit.quantize, row by
+    row) in chunks of 128 rows over threads: numpy lets go of the GIL, and a chunk's temporaries
+    stay in the cache (a whole expert at once is bound by memory bandwidth); the same bytes, 2.7
+    times as fast (a layer's tables 4.0 -> 1.5 s a 16 experts)."""
+    import iron_q4
+
+    if fmt not in iron_q4.KQ_BITS:
+        return iron_moe.quantize_experts(weights, fmt, importance)
+    import os
+    from concurrent.futures import ThreadPoolExecutor
+
+    import iron_lowbit
+
+    bits, C = iron_q4.KQ_BITS[fmt], 128
+    with ThreadPoolExecutor(min(16, os.cpu_count() or 1)) as ex:
+        out = []
+        for i, w in enumerate(weights):
+            w = np.asarray(w, np.float32)
+            imp = None if importance is None else importance[i]
+            parts = list(ex.map(lambda r: iron_lowbit.quantize(w[r : r + C], bits, imp, d_dtype=bfloat16),
+                                range(0, w.shape[0], C)))
+            q, d, k = (np.concatenate([p[j] for p in parts]) for j in range(3))
+            out.append(iron_lowbit.pack(q, d, k, bits).reshape(-1, iron_q4.FORMATS[fmt]))
+    return np.concatenate(out)
+
+
 def expert_importance(layer: int, n: int):
     """By expert (n of them, then the shared one), the gate-up's and the down's column weights from
     EXPERTS_FMT's stats: each expert's mean square input, the layer's mean for those it never saw
@@ -680,9 +707,9 @@ class SparseMoe(iron.Graph):
                                              np.asarray(sh.up_proj.weight, np.float32)))
         self.fmt = expert_fmt(self.index)  # the tables' blocks (q4nx, or q2k / q3k)
         imp = expert_importance(self.index, N) if self.fmt != "q4" else None
-        gu_t = iron_moe.quantize_experts(tables, self.fmt, imp[0] if imp else None)
+        gu_t = quantize_experts(tables, self.fmt, imp[0] if imp else None)
         downs = [down[e] for e in range(N)] + [np.asarray(sh.down_proj.weight, np.float32)]
-        dn_t = iron_moe.quantize_experts(downs, self.fmt, imp[1] if imp else None)
+        dn_t = quantize_experts(downs, self.fmt, imp[1] if imp else None)
         self.gu_bytes = gu_t.nbytes // (N + 1)
         self.down_bytes = dn_t.nbytes // (N + 1)
         # the places (POOL), or every expert: a layer outside the pool (Qwen4's MTP layer, pooled False)
@@ -1005,13 +1032,12 @@ class Qwen35Moe(Qwen35):
             raise SystemExit(f"experts.bin holds layers {sorted(POOL['layers'])} of {L}")
         return dict(file="experts.bin", experts=int(self.config.num_experts), places=int(POOL["places"]),
                     layers=[dict(gu=f"model.layers.{l}.mlp.gu", dn=f"model.layers.{l}.mlp.down", **POOL["layers"][l])
-                            for l in range(L)])
+                            for l in range(L)], guess=self._experts_guess())
 
-    def bonsaiai_experts_guess(self):
-        """The manifest's experts_guess with experts_pool: router-guess.bin and, by layer, the
-        decode step's buffer of its normed input and its router's offset in the file."""
-        if not POOL["layers"]:
-            return None
+    def _experts_guess(self):
+        """experts_pool's guess: router-guess.bin and, by layer, the decode step's buffer of its
+        normed input (the host's guesses of the next layer's experts, internal/llm/iron/guess.go)
+        and its router's offset in the file."""
         L = self.config.num_hidden_layers
         if sorted(GUESS["layers"]) != list(range(L)) or sorted(GUESS["names"]) != list(range(L)):
             raise SystemExit(f"router-guess.bin holds layers {sorted(GUESS['layers'])}, names {sorted(GUESS['names'])} of {L}")
