@@ -81,7 +81,7 @@ func lower(g *qnn.Graph, fn *milspec.Function, weights io.ReaderAt, ranges map[s
 		g: g, weights: weights, ranges: ranges, rootDivide: r.rootDivide, expFloor: r.expFloor, precise: r.precise, rootDiv: map[string]bool{}, mlp: map[string]gatedMLP{}, taps: map[string]convTaps{}, made: map[string]*value{},
 		vals: map[string]*value{}, consts: map[string]*milspec.Value{}, alias: map[string]string{}, formed: map[*qnn.Tensor]*value{},
 		outName: map[string]string{},
-		skip:    map[string]bool{}, silu: map[string]string{}, rms: map[string]rmsNorm{}, rmsGamma: map[string]rmsGamma{}, rotate: map[string]string{}, quant: map[string]*milspec.Operation{}, qw: map[string]*value{},
+		skip:    map[string]bool{}, silu: map[string]string{}, expSigmoid: map[string]expSigmoid{}, rms: map[string]rmsNorm{}, rmsGamma: map[string]rmsGamma{}, rotate: map[string]string{}, quant: map[string]*milspec.Operation{}, qw: map[string]*value{},
 		p: &Program{Inputs: map[string]*qnn.Tensor{}, Outputs: map[string]*qnn.Tensor{},
 			InShape: map[string][]int{}, OutShape: map[string][]int{}, Ops: map[string]int{}},
 	}
@@ -107,15 +107,17 @@ type value struct {
 type lowerer struct {
 	g       *qnn.Graph
 	weights io.ReaderAt
-	vals    map[string]*value             // MIL values built so far
-	consts  map[string]*milspec.Value     // MIL const operations, built when used as a tensor
-	alias   map[string]string             // identity outputs: the value they pass on
-	outName map[string]string             // MIL values that are the function's outputs: the output's name
-	skip    map[string]bool               // operations folded into another (silu)
-	silu    map[string]string             // real_div outputs that are x / (1 + exp(-x)): their x
-	quant   map[string]*milspec.Operation // constexpr_blockwise_shift_scale outputs: weights in int8 or int4
-	qw      map[string]*value             // quantized weights built
-	ranges  map[string]Range              // the linears' ranges by their weight (RangesFile)
+	vals    map[string]*value         // MIL values built so far
+	consts  map[string]*milspec.Value // MIL const operations, built when used as a tensor
+	alias   map[string]string         // identity outputs: the value they pass on
+	outName map[string]string         // MIL values that are the function's outputs: the output's name
+	skip    map[string]bool           // operations folded into another (silu)
+	silu    map[string]string         // real_div outputs that are x / (1 + exp(-x)): their x
+	// expSigmoid are the real_div outputs that are c / (1 + exp(z)) or x / (1 + exp(z)) (findSiLU)
+	expSigmoid map[string]expSigmoid
+	quant      map[string]*milspec.Operation // constexpr_blockwise_shift_scale outputs: weights in int8 or int4
+	qw         map[string]*value             // quantized weights built
+	ranges     map[string]Range              // the linears' ranges by their weight (RangesFile)
 	// rootDivide lowers the norms' guards' divisions by the root twice (RootDivide)
 	rootDivide bool
 	rootDiv    map[string]bool        // those divisions, by their MIL value
@@ -641,6 +643,25 @@ func (l *lowerer) op(op *milspec.Operation) {
 		l.rotateHalf(name, shape, x, set)
 		return
 	}
+	if e, ok := l.expSigmoid[name]; ok {
+		// c / (1 + exp(z)) as c sigmoid(-z), x / (1 + exp(z)) as x sigmoid(-z)
+		z := l.inForm(l.value(e.z))
+		n := l.tmp(name+"__neg", z.shape)
+		l.node("ElementWiseMultiply", nil, []*qnn.Tensor{z.t, l.tensor(name+"__m1", qnn.TensorStatic, ones(len(z.shape)), f16Bytes(-1))}, n)
+		precise := l.precise
+		l.precise = precise || e.precise
+		s := l.sigmoid(name, &value{t: n, shape: z.shape})
+		l.precise = precise
+		switch {
+		case e.x != "":
+			emit("ElementWiseMultiply", nil, l.inForm(l.value(e.x)).t, s)
+		case e.c == 1:
+			emit("Reshape", nil, s)
+		default:
+			emit("ElementWiseMultiply", nil, s, l.tensor(name+"__c", qnn.TensorStatic, ones(len(z.shape)), f16Bytes(e.c)))
+		}
+		return
+	}
 	if a, ok := l.silu[name]; ok {
 		// x / (1 + exp(-x)) as x times sigmoid(x): the HTP's exp is about 5% off past e^7
 		x := l.inForm(l.value(a))
@@ -700,6 +721,23 @@ func (l *lowerer) op(op *milspec.Operation) {
 		}
 		if l.form != nil {
 			axes = []uint32{uint32(len(x.shape) - 1)} // rowsForm took the last alone
+		}
+		if n := reduced(x.shape, axes); typ == "reduce_mean" && len(axes) > 1 && n > 4096 {
+			// a mean over many values an axis at a time: the HTP's ReduceMean over the 240 × 240
+			// pixels of PP-OCR's detector (a squeeze-and-excitation's) gave Inf where the mean
+			// was 4 (its sum past fp16's 65504)
+			h := x.t
+			sh := slices.Clone(x.shape)
+			for i, a := range slices.Backward(slices.Sorted(slices.Values(axes))) {
+				sh[a] = 1
+				o := l.tmp(fmt.Sprintf("%s__mean%d", name, i), slices.Clone(sh))
+				p, err := l.g.ParamU32s("axes", fmt.Sprintf("%s__axes%d", name, i), []uint32{a})
+				l.check(err)
+				l.node("ReduceMean", []qnn.Param{p, l.g.ParamBool("keep_dims", true)}, []*qnn.Tensor{h}, o)
+				h = o
+			}
+			emit("Reshape", nil, h)
+			return
 		}
 		p, err := l.g.ParamU32s("axes", name+"__axes", axes)
 		l.check(err)
@@ -899,6 +937,10 @@ func (l *lowerer) op(op *milspec.Operation) {
 		emit("ElementWiseMinimum", nil, m, hi)
 	case "upsample_nearest_neighbor":
 		l.upsample(op, name, shape, set)
+	case "max_pool":
+		l.maxPool(op, name, shape, set)
+	case "pixel_shuffle":
+		l.pixelShuffle(op, name, shape, set)
 	case "concat":
 		if l.boolean(op, "interleave") {
 			l.fail("concat %s: interleave is not supported", name)
@@ -1246,13 +1288,37 @@ func (l *lowerer) findSiLU(block *milspec.Block, producer map[string]*milspec.Op
 			continue
 		}
 		neg := producer[arg(exp, "x")]
-		if neg == nil || neg.GetType() != "mul" || uses[arg(exp, "x")] != 1 {
-			continue
+		silu := neg != nil && neg.GetType() == "mul" && uses[arg(exp, "x")] == 1
+		if silu {
+			switch {
+			case arg(neg, "x") == x && isConst(neg, "y", -1):
+			case arg(neg, "y") == x && isConst(neg, "x", -1):
+			default:
+				silu = false
+			}
 		}
-		switch {
-		case arg(neg, "x") == x && isConst(neg, "y", -1):
-		case arg(neg, "y") == x && isConst(neg, "x", -1):
-		default:
+		if !silu {
+			// x / (1 + exp(z)) of another z, x sigmoid(-z): the HTP's exp of a large z is Inf and
+			// its divide by 1 + Inf gave NaN, not 0 (SigLIP 2's tanh GELU, x / (1 + exp(-1.59577
+			// (x + 0.044715 x³))): every picture's embedding NaN; PP-OCR's detector's binarization,
+			// 1 / (1 + exp(-v)), ONNX's Sigmoid). Taking z at most 8 first left the exp Inf on the
+			// HTP, and the exp form was 30 % off besides. A constant c takes the sigmoid's tanh
+			// form (precise): ONNX's Sigmoids (SwiftF0's, Basic Pitch's, checked with the exp
+			// form) keep their precision
+			c, isC := l.consts[l.resolve(x)]
+			es := expSigmoid{z: arg(exp, "x"), x: x, c: 1}
+			if isC {
+				raw, shape := l.decode(c)
+				if numel(shape) != 1 || len(raw) != 2 {
+					continue
+				}
+				es = expSigmoid{z: es.z, c: vecops.F16Value(binary.LittleEndian.Uint16(raw)), precise: true}
+			}
+			l.p.ImageRules = true
+			l.expSigmoid[div.GetOutputs()[0].GetName()] = es
+			for _, op := range []*milspec.Operation{exp, add} {
+				l.skip[op.GetOutputs()[0].GetName()] = true
+			}
 			continue
 		}
 		l.silu[div.GetOutputs()[0].GetName()] = x
@@ -1796,4 +1862,22 @@ func (l *lowerer) dequantized(name string, op *milspec.Operation) *value {
 		binary.LittleEndian.PutUint16(raw[2*i:], vecops.F16Bits(float32(c)*s))
 	}
 	return &value{t: l.tensor(name, qnn.TensorStatic, shape, raw), shape: shape}
+}
+
+// reduced is how many values of shape a reduction over axes takes together.
+func reduced(shape []int, axes []uint32) int {
+	n := 1
+	for _, a := range axes {
+		if int(a) < len(shape) {
+			n *= shape[a]
+		}
+	}
+	return n
+}
+
+// expSigmoid is c / (1 + exp(z)), or x / (1 + exp(z)) of a value x: z's name, c, x's name.
+type expSigmoid struct {
+	z, x    string
+	c       float32
+	precise bool // the sigmoid's tanh form
 }

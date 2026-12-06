@@ -702,7 +702,8 @@ models:
     # AMD's NPU: an export of tools/amd/iron_onnxcnn.py (its transformer layer included, at
     # HIGH), made on the first run; the people and keypoints of ONNX Runtime's within 2 px
     # (docs/amd-npu-models.md 22)
-    device: {amd: npu}
+    # Qualcomm's Hexagon NPU: 30 ms a picture where the CPU takes 378, the same keypoints (2026-12-06)
+    device: {amd: npu, qualcomm: npu}
     machine: 8
     # AMD: 327 MiB pinned on the NPU and 215 MiB of the process (the ONNX graph for the host's part)
     # apple: memwatch on an M2 (bonsaiaid and its engine, plus the Neural Engine), the larger of a
@@ -729,7 +730,10 @@ models:
     # weights and biases cancel to outputs 50 times smaller, past MEDIUM's bfp16 (A and B) and the
     # GEMM's SiLU (vtanh): their scores moved by up to 0.2 and s lost objects; at HIGH tiny is
     # slower than the CPU (docs/amd-npu-models.md 21.4). The CPU there
-    device: {amd: cpu}
+    # Qualcomm's Hexagon NPU lowers the Core ML package, its SiLUs' sigmoids through tanh
+    # (qnnlower.PreciseActivations: the HTP's Sigmoid took tiny's and s's scores as far as the
+    # bfp16 of AMD's): the same objects as the CPU (2026-12-06)
+    device: {amd: cpu, qualcomm: npu}
     machine: 8
     # M1: a footprint of 56 MB and 11 MB on the Neural Engine; 7 ms a picture
     # apple: memwatch on an M2 (bonsaiaid and its engine, plus the Neural Engine), the larger of a
@@ -768,7 +772,8 @@ models:
     sha256: {rtmdet-m-coco.onnx: 07921f4ee8c477b00abfce3c3bfff53bbc528c41abfa0193f981afbafcff95d4}
     # AMD's NPU: exported with IRON on the first run (~/models/rtmdet-m.amd-npu2), 0.33 s and 1.9 J
     # a picture where the CPU (ONNX Runtime, 1 thread, balanced) takes 0.54 s and 8 to 11 J
-    device: {amd: npu}
+    # Qualcomm's Hexagon NPU: 60 ms a picture (the CPU 1.0 s), the same objects (2026-12-06)
+    device: {amd: npu, qualcomm: npu}
     machine: 16
     # M1: 141 MB and 56 MB on the Neural Engine; 18 ms a picture. AMD: 565 MiB on the NPU, 98 MiB
     # the process
@@ -817,7 +822,9 @@ models:
       detector/inference.yml: 193f435274bf9f0b5f71a929bbfbcf148282df7e633b34e7c373e8f44741b516
     # AMD's NPU has no form of it (bonsaiai converts it for Core AI and OpenVINO only): the CPU
     # there, with ONNX Runtime or bonsaiai's own executor (docs/amd-npu-models.md 19)
-    device: {amd: cpu}
+    # Qualcomm's Hexagon NPU lowers the Core ML packages: the detector 48 ms at 1280 x 736 (the CPU
+    # 526), the same lines and texts; each size compiles at its first picture, 30 s to 1 min (2026-12-06)
+    device: {amd: cpu, qualcomm: npu}
     machine: 8
     # M1: a footprint of 425 MB at most (the recognizer's programs of seven widths and their
     # outputs, 12 to 24 MB each); a page of 98 lines in 0.5 s
@@ -1647,7 +1654,8 @@ models:
     # AMD's NPU (IRON) switches its array for each operator: 29 ms and 127 mJ a picture at
     # 320 x 256, the CPU (onnxruntime, 1 thread) 2.7 ms and 7.7 mJ (docs/amd-npu-models.md 17).
     # Apple and Intel compile the whole graph: not measured yet, the NPU
-    device: {amd: cpu}
+    # Qualcomm's Hexagon NPU: 4.2 ms a picture at 640 x 480, the CPU 8.2 ms, the same faces (2026-12-06)
+    device: {amd: cpu, qualcomm: npu}
     sha256: {face_detection_yunet_2023mar.onnx: 8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4}
     machine: 8
     # apple: memwatch on an M2 (bonsaiaid and its engine, plus the Neural Engine), the larger of a
@@ -1721,7 +1729,9 @@ models:
         encoder: efficientsam_ti_encoder-r1-fp16-1024.mlpackage/v5 sha256:1adeb550311b9e68819958aa1933dbc2dc8335cc5445a5419c05d15b250309d2
     license: {id: apache-2.0, url: "https://github.com/yformer/EfficientSAM/blob/main/LICENSE", class: open}
     sha256: {efficientsam_ti_encoder.onnx: 84ed466ffcc5c1f8d08409bc34a23bb364ab2c15e402cb12d4335a42be0e0951, efficientsam_ti_decoder.onnx: a62f8fa5ea080447c0689418d69e58f1e83e0b7adf9c142e2bd9bcc8045c0b11}
-    device: {amd: npu}
+    # Qualcomm's Hexagon NPU lowers the encoder's Core ML package: 0.43 s a picture (Ti) where the
+    # CPU (bonsaiai's own executor) takes 13.4 s, the same mask (2026-12-06)
+    device: {amd: npu, qualcomm: npu}
     machine: 8
     # AMD: 118 MiB pinned on the NPU and 274 MiB of the process (the decoder in float64)
     # apple: memwatch on an M2 (bonsaiaid and its engine, plus the Neural Engine), the larger of a

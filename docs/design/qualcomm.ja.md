@@ -326,7 +326,7 @@ Ryzen AI 9 365 のベースライン (seed 1、同じプロンプト、1024 × 1
 
 ## 12. 音声のモデル (bonsaiai-audio、2026-12-05)
 
-`bonsaiai-audio` のモデルは Intel の NPU と同じ形で HTP で動く: 初回に端末で Core ML パッケージに変換し (`llm.GraphFormat`: Neural Engine 向けの参照表は fp16 に、レシピの int8 はそのまま。`llm.ProgramDir`: プログラムは `Dir/qnn` に)、読み込むときに下ろす。`ai/sound/engine` (音楽、効果音、ピッチ、音符) は Core AI と Intel に並べて形式 `qnn` を受け付ける。SwiftF0 と Basic Pitch は Snapdragon では既定で HTP で動く (models.yaml の `device: {qualcomm: npu}`。`chat.ConvertedDevice` はこれを Qualcomm に限って受け取る: ほかの変換するモデル、RTMDet、RTMO、PP-OCR は HTP で確かめておらず、CPU のまま)。
+`bonsaiai-audio` のモデルは Intel の NPU と同じ形で HTP で動く: 初回に端末で Core ML パッケージに変換し (`llm.GraphFormat`: Neural Engine 向けの参照表は fp16 に、レシピの int8 はそのまま。`llm.ProgramDir`: プログラムは `Dir/qnn` に)、読み込むときに下ろす。`ai/sound/engine` (音楽、効果音、ピッチ、音符) は Core AI と Intel に並べて形式 `qnn` を受け付ける。SwiftF0 と Basic Pitch は Snapdragon では既定で HTP で動く (models.yaml の `device: {qualcomm: npu}`。`chat.ConvertedDevice` はこれを Qualcomm に限って受け取る。`bonsaiai-image` の変換するモデルも続いた: 13 節)。
 
 | モデル | プログラム | 結果 (Snapdragon X2 Plus) | 初回 |
 |---|---|---|---|
@@ -365,3 +365,27 @@ Ryzen AI 9 365 のベースライン (seed 1、同じプロンプト、1024 × 1
 - MOSS の DiT: 注意のスケールをクエリーの正規化の重みに (`sfx.scaledQueries`。12 × 1500 × 1500 のスコアへの掛け算が自己注意 39 ms のうち 31 ms)、FFN の GELU を厳密形に (`sfx.exactGELU`。HTP の `Gelu` は線形層に融合し、tanh 形の 6 演算は 51 ms のうち 22 ms)、正規化の前の `max(x, −x)` を `abs` と同じく省く (`findAbsScaled`)、DiT を int8 に (`qualcomm.convert` の `dit_format`: 1 ブロックで fp16 との差 0.52 %、Neural Engine の lut8 程度)。`TestDiTScaledQueries` が Core ML のブロックと CPU で比べる (0.000136。スケールが打ち消し合っていた最初の試みを 0.238 で見つけた)
 - 採らなかったもの: MOSS の DiT の 16 ビット整数の活性化 (A16W8: 370 ms 対 342 ms。1500 行では線形層は計算律速)、Whisper のデコーダーの重みだけ int8 (1 ステップ 22 ms 対 12 ms: HTP が重みを展開する)、1500 行を 1536 行に (tanh の GELU なら FFN 51 → 40 ms、`Gelu` では差なし)。fp16 の線形層の上限は約 3.2〜3.5 TFLOPS (`TestFFNRows`)。Whisper のデコーダーを整数の経路にするには、実際の声で線形層の範囲を測る必要がある (cross の注意がエンコードした音声を読む) が、準備のときの機械にはその音声がない
 - 9 節とこの節の最初の表のクリップは Windows の既定の声 Microsoft Haruka (日本語) が話していた: Whisper は言語を日本語と判定し、LFM3-Audio は "room twelve" を "11" と聞いた。Microsoft Zira (en-US) なら Whisper は英語と判定し "room 12" と書く
+
+## 13. 画像のモデル (bonsaiai-image の認識、2026-12-06)
+
+`bonsaiai-image` の画像生成以外のモデルは、音声のモデル (12 節) と同じく Core ML パッケージを読み込むときに下ろして HTP で動く: bonsaiai が変換する ONNX のモデル (RTMDet、RTMO、PP-OCR、YuNet、EfficientSAM のエンコーダー) は CPU の実行器が動かすパッケージから、DA3 と MoGe-2 は自分の書き出し (`NAME-vN.qnn`、`depth.ownFormats`) から、SigLIP 2 も同じく (`siglip.ownFormats`: Format coreml の書き出しは Apple の Neural Engine を開く)。どの NPU がモデルの変換したプログラムを動かすかは `chat.ConvertedNPU`: Apple と Intel、Hexagon NPU は models.yaml が HTP で確かめたと書くモデル (`device: {…, qualcomm: npu}`: 今はここのもの全部) かコマンドの `--device npu`。
+
+| モデル | 結果 (Snapdragon X2 Plus、CPU との比較) | 1 枚 | 初回 |
+|---|---|---|---|
+| RTMDet-tiny / s / m | CPU と同じ物とスコア (差 0.02 以内。s は閾値ちょうどの 0.31 の suitcase が 1 つ落ちる) | 21 / 30 / 50 ms (CPU 300 / – / 1000) | 17〜43 秒 |
+| RTMO-s | CPU のキーポイントと 4 px 以内 | 30 ms (378) | 4 秒 |
+| PP-OCRv6 small | CPU と同じ行と文字列、スコアの差 1e-6 以内 | 検出器 1280 × 736 で 48 ms (526)、認識器 2 回で 186 ms (828) | 大きさごとに最初の絵で 30 秒〜1 分 |
+| YuNet | CPU と同じ顔、箱の差 0.1 px 以内 | 640 × 480 で 4.2 ms (8.2) | 3 秒 |
+| EfficientSAM-Ti / S | CPU と同じマスク (Ti 42014 対 42017 画素、S 44059 対 44058) | エンコーダー 0.43 秒 (bonsaiai の実行器で 13.4 秒)。デコーダーは CPU のまま (0.26 秒) | 70 秒 |
+| DA3 SMALL / BASE / MONO-LARGE / METRIC-LARGE | SMALL は CPU インタープリターに対し vit 0.24 %、head 0.11 % (ランダム入力) | 504 × 504 で 0.18 + 0.03 / 0.23 + 0.06 / 0.62 + 0.12 / 0.62 + 0.13 秒 | 50 秒〜5 分 |
+| moge-2 vits / vitb / vitl | vits は vit 0.61 %、dense 0.024 % | 700 × 700 で 0.17 + 0.77 / 0.52 + 0.78 / 1.70 + 0.83 秒 | 3 / 10 / 35 分 |
+| SigLIP 2 base / large | CPU と同じラベルの順、スコアの差 4 % 以内 | 22 / 51 ms (352 / 1439) | 20 秒 / 2 分 |
+
+HTP に要ったもの:
+
+- `max_pool` (`PoolMax2d`: RTMDet と RTMO の SPPF、PP-OCR の入口) と `pixel_shuffle` (モード CRD の `DepthToSpace`: DA3 と MoGe-2 のヘッド、PP-OCR の検出器)
+- 多くの値の `reduce_mean` は軸を 1 つずつ: PP-OCR の squeeze-and-excitation の 240 × 240 画素の平均が、値 4 のところ Inf になった (和が fp16 の 65504 を超える)
+- SiLU でない `x / (1 + exp(z))` (SigLIP 2 の exp で書いた tanh 形の GELU、PP-OCR の二値化 `1 / (1 + exp(-50 x))`、ONNX の Sigmoid): HTP の大きな z の exp は Inf で、1 + Inf での割り算が 0 でなく NaN を出し、SigLIP の埋め込みが全部 NaN になった。x sigmoid(−z) にする (`expSigmoid`)。定数の x はシグモイドの tanh 形 (精度の良い方。Basic Pitch と SwiftF0 のパッケージの CPU との差は前と同じ)。exp の前で z を 8 で頭打ちにしても HTP の exp は Inf のままで (融合)、exp の形は 30 % ずれもした
+- HTP の Sigmoid (ドライバが高精度の形はないと言う) が RTMDet のスコアをずらした: ランダム入力で CPU インタープリターに対し rtmdet-m 44.6 %、s 38.8 %、tiny 9.7 %、tiny は人の絵で人を見つけなかった。`rtmdet` に `PreciseActivations` (12 節の 0.5 + 0.5 tanh(x / 2)): 0.50、0.96、0.44 %、m の 1 回 37 → 60 ms。MoGe-2 の ViT も厳密な GELU で同じ (3.7 → 0.61 %、139 → 193 ms)。書き出しがそれを名乗る (`moge.vitArch`: Hexagon NPU の書き出しの ViT のメタデータにだけ `moge-vit`)。DA3 の ViT は得がなく (どちらも 0.24 %、170 → 307 ms)、RTMO はシグモイドを `sigmoid` で書くので規則は触らない (0.86 %)
+- 道具: `TestProgramParts` は出力を全部比べる。`TestProgramIntermediates` はすべての値を出力にしてプログラムを CPU インタープリター (fp16 に丸め) と比べる (NaN の最初の値)。`TestProgramCuts` は数演算ごとに切ったプログラムの最後の値を、グラフを融合させたまま比べる (RTMDet の誤差は 1 つの演算でなく層とともに増えた: すべての値を出力にすると何も融合せず、ずれなかった)
+- まだのもの: EfficientSAM のデコーダーを HTP で (Intel のプログラムは持つ: `llm.HoldsParts`)、MoGe-2 の dense ヘッド (0.77 秒、1 回 3 GB のスピル)、PP-OCR の大きさごとの最初の絵のコンパイル

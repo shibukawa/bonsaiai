@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"math/rand/v2"
 	"os"
@@ -20,6 +21,7 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/imagegen/milpart"
 	"github.com/shibukawa/bonsaiai/internal/llm"
 	"github.com/shibukawa/bonsaiai/internal/llm/runner"
+	"github.com/shibukawa/bonsaiai/internal/milcpu"
 	"github.com/shibukawa/bonsaiai/internal/mlpackage"
 	"github.com/shibukawa/bonsaiai/internal/qnn/qnnlower"
 )
@@ -71,8 +73,9 @@ func TestImageOps(t *testing.T) {
 
 // TestProgramParts runs the programs BONSAIAI_TEST_QNN_PARTS (paths, comma separated: the parts
 // of an image model's export, .mlpackage) on the HTP with random inputs (BONSAIAI_TEST_QNN_SCALE,
-// 1; an input named *bias zeros), timed over BONSAIAI_TEST_QNN_RUNS (3), and compares each with
-// the CPU interpreter unless BONSAIAI_TEST_QNN_NOCPU is set.
+// 1; an input named *bias zeros), timed over BONSAIAI_TEST_QNN_RUNS (3), and compares each output
+// with the CPU interpreter's unless BONSAIAI_TEST_QNN_NOCPU is set; BONSAIAI_TEST_QNN_PRECISE
+// lowers them with PreciseActivations' rules.
 func TestProgramParts(t *testing.T) {
 	paths := os.Getenv("BONSAIAI_TEST_QNN_PARTS")
 	if paths == "" {
@@ -86,6 +89,9 @@ func TestProgramParts(t *testing.T) {
 	runs := 3
 	if n, err := strconv.Atoi(os.Getenv("BONSAIAI_TEST_QNN_RUNS")); err == nil {
 		runs = n
+	}
+	if os.Getenv("BONSAIAI_TEST_QNN_PRECISE") != "" {
+		defer qnnlower.SetPrecise()()
 	}
 	for _, path := range strings.Split(paths, ",") {
 		start := time.Now()
@@ -106,7 +112,7 @@ func TestProgramParts(t *testing.T) {
 			}
 			in[name] = v
 		}
-		got := runHTP(t, m, in)
+		got := runHTPAll(t, m, in)
 		start = time.Now()
 		for range runs {
 			if err := m.Run(); err != nil {
@@ -116,8 +122,19 @@ func TestProgramParts(t *testing.T) {
 		per := time.Since(start) / time.Duration(max(runs, 1))
 		msg := ""
 		if os.Getenv("BONSAIAI_TEST_QNN_NOCPU") == "" {
-			want := runCPU(t, path, in)
-			msg = " relative error " + strconv.FormatFloat(relErr(got, want), 'g', 3, 64)
+			want := runCPUAll(t, path, in)
+			names := slices.Sorted(maps.Keys(got))
+			for _, name := range names {
+				e := relErr(got[name], want[name])
+				if len(names) == 1 {
+					msg += " relative error " + strconv.FormatFloat(e, 'g', 3, 64)
+					continue
+				}
+				msg += fmt.Sprintf(" %s %.3g", name, e)
+			}
+			if len(names) > 1 {
+				msg = " relative errors" + msg
+			}
 		}
 		if os.Getenv("BONSAIAI_TEST_QNN_RELOAD") != "" { // the binary read back, as from the compile cache
 			bin, err := m.Binary()
@@ -176,6 +193,57 @@ func runHTP(t *testing.T, m *qnnlower.Model, in map[string][]float32) []float32 
 		return out
 	}
 	return nil
+}
+
+// runHTPAll fills m's inputs from in and returns every output as float32, by name.
+func runHTPAll(t *testing.T, m *qnnlower.Model, in map[string][]float32) map[string][]float32 {
+	t.Helper()
+	for name, buf := range m.In() {
+		v, ok := in[name]
+		if !ok {
+			t.Fatalf("no input %s", name)
+		}
+		bonsaiai.EncodeF16(buf, v)
+	}
+	if err := m.Run(); err != nil {
+		t.Fatal(err)
+	}
+	outs := map[string][]float32{}
+	for name, buf := range m.Out() {
+		out := make([]float32, len(buf)/2)
+		bonsaiai.DecodeF16(out, buf)
+		for _, v := range out {
+			if math.IsNaN(float64(v)) || math.IsInf(float64(v), 0) {
+				t.Errorf("the HTP's output %s has %v", name, v)
+				break
+			}
+		}
+		outs[name] = out
+	}
+	return outs
+}
+
+// runCPUAll runs the program at path on the CPU interpreter and returns every output, by name.
+func runCPUAll(t *testing.T, path string, in map[string][]float32) map[string][]float32 {
+	t.Helper()
+	p, c, err := milcpu.OpenPackage(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	ins := map[string]milcpu.Tensor{}
+	for name, sh := range p.Inputs() {
+		ins[name] = milcpu.Tensor{Shape: sh, Data: in[name]}
+	}
+	outs, err := p.Run(ins, milcpu.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string][]float32{}
+	for name, o := range outs {
+		got[name] = o.Data
+	}
+	return got
 }
 
 func runCPU(t *testing.T, path string, in map[string][]float32) []float32 {

@@ -73,9 +73,9 @@ func prepareFaces(e airole.PrepareEnv) (f airole.Files, err error) {
 	if err != nil {
 		return f, err
 	}
-	if device == "npu" && e.NPU.Vendor != "amd" && e.NPU.Vendor != "apple" && e.NPU.Vendor != "intel" {
-		// AMD's NPU has YuNet's graph (iron_yunet.py), Apple's and Intel's the ONNX graph
-		// converted; no graph of it for another NPU
+	if device == "npu" && e.NPU.Vendor != "amd" && !chat.ConvertedNPU(m, e.NPU.Vendor, flag) {
+		// AMD's NPU has YuNet's graph (iron_yunet.py), Apple's, Intel's and the Hexagon NPU the
+		// ONNX graph converted; no graph of it for another NPU
 		if flag == "npu" {
 			return f, fmt.Errorf("%s runs on AMD's, Apple's and Intel's NPU (this machine's NPU: %s); --device cpu runs it on the CPU", shown(m.Name), orNone(e.NPU.Vendor))
 		}
