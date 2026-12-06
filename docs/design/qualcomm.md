@@ -345,7 +345,7 @@ Against the Ryzen AI 9 365's baseline (seed 1, the same prompt, 1024 × 1024, 8 
 
 ## 12. Audio models (bonsaiai-audio, 2026-12-05)
 
-`bonsaiai-audio`'s models run on the HTP as Intel's NPU runs them: Core ML packages converted on the machine's first run (`llm.GraphFormat`: the Neural Engine's lookup tables become fp16, a recipe's int8 stays; `llm.ProgramDir`: the programs in `Dir/qnn`), lowered as they load. `ai/sound/engine` (music, sound effects, pitch, notes) takes the format `qnn` beside Core AI's and Intel's. SwiftF0 and Basic Pitch run on the HTP by default on a Snapdragon (models.yaml `device: {qualcomm: npu}`, which `chat.ConvertedDevice` takes for Qualcomm alone: the other converted models, RTMDet, RTMO, PP-OCR, are not checked on it and stay on the CPU).
+`bonsaiai-audio`'s models run on the HTP as Intel's NPU runs them: Core ML packages converted on the machine's first run (`llm.GraphFormat`: the Neural Engine's lookup tables become fp16, a recipe's int8 stays; `llm.ProgramDir`: the programs in `Dir/qnn`), lowered as they load. `ai/sound/engine` (music, sound effects, pitch, notes) takes the format `qnn` beside Core AI's and Intel's. SwiftF0 and Basic Pitch run on the HTP by default on a Snapdragon (models.yaml `device: {qualcomm: npu}`, which `chat.ConvertedDevice` takes for Qualcomm alone; `bonsaiai-image`'s converted models followed: section 13).
 
 | Model | Programs | Result (Snapdragon X2 Plus) | First run |
 |---|---|---|---|
@@ -377,15 +377,61 @@ Against the other NPUs' figures (docs/design/audio-models.md), a Snapdragon X2 P
 | LFM3-Audio TTS | 1.3× real time | 2.9–3.2× | 1.6–1.7× | 0.43× |
 | Magenta RT2 | 1.9× real time | 2.7× | 2.1× | 0.3× |
 | MOSS-SoundEffect, a step | 6.5 s | 2.5 s | 1.8 s (lut8) | 2.8 s |
+| MOSS-SoundEffect, a step over the 60 s window | | 4.2 s (45 s of sound in 3 min 30 s, 50 steps) | 4.5 s (lut8) | 30 s at most |
 | Supertonic 3 | 10–13× | 19.9× | | 6.2× |
 
 - The audio models open the HTP at its highest clocks (`llm.AudioOptions`: the performance policy, burst, as Anima's). The default vote polls the RPC and leaves the clocks to the driver, which kept them low over these compute bound graphs: Whisper's encoder 870 → 375 ms, a group of MOSS's DiT 328 → 171 ms. The vote is the strongest of the devices open, so a chat beside an audio model runs at burst too while it is open
 - The TTS text model without its head (lfm3's `hidden-out` 2, `speech.hiddenOnly`, programs `…-h`): 128000 × 2048 int8 read a frame for logits the speech output does not read; 24.5 → 20 ms a frame at the default vote
 - MOSS's DiT: the attention's scale in the queries' norm weight (`sfx.scaledQueries`; the multiply of 12 × 1500 × 1500 scores was 31 of the self-attention's 39 ms), the feed-forward's GELU exact (`sfx.exactGELU`; the HTP's `Gelu` fuses into the linear, the tanh form's six operations were 22 of 51 ms), the norms' guard `max(x, −x)` unscaled as `abs` (`findAbsScaled`), the DiT in int8 (`qualcomm.convert` `dit_format`: a block 0.52 % off fp16's, about the Neural Engine's lut8). `TestDiTScaledQueries` checks the block against Core ML's on the CPU (0.000136; it caught a first try whose scale cancelled out, 0.238)
+- MOSS's sounds of up to 60 s (2026-12-06, after Core AI's PR #520): the HTP has no weights shared between graphs, so the 60 s window (3000 frames) is a program of its own for each group of the DiT (`windowPrograms`, `bonsaiai-dit-blocks-N-f3000-r1-int8`, 224 MB each beside the 30 s window's), compiled at its first load. A group of 5 blocks over 3000 frames compiles in 2 min 17 s (the 6 about 14 min) and runs in 362 ms against 171 ms over 1500, 0.00105 off the CPU interpreter (`TestWriteDiTGroup`, then qnnlower's `TestProgramParts`). 45 s of waves on a beach: 4.2 s a step, 3 min 30 s in 50 steps, sound all through (−31 to −34 dB a second)
 - Not taken: 16 bit integer activations (A16W8) for MOSS's DiT (370 against 342 ms: the linears are compute bound over 1500 rows), weight-only int8 for Whisper's decoder (22 against 12 ms a step: the HTP unpacks the weights), 1536 rows in place of 1500 (the feed-forward 51 → 40 ms with the tanh GELU, no gain with `Gelu`). fp16 linears top out at about 3.2–3.5 TFLOPS (`TestFFNRows`). Whisper's decoder on the integer path would need its linears' ranges measured over real speech (its cross attention reads an encoded clip), which a machine does not have when it prepares the model
 - The clips of section 9 and of this section's first table were spoken by Windows' default voice, Microsoft Haruka (Japanese): Whisper detected their language as Japanese and LFM3-Audio heard "room twelve" as "11". With Microsoft Zira (en-US) Whisper detects English and writes "room 12"
 
-## 13. FLUX.2 klein 4B (2026-12-06)
+## 13. Picture models (bonsaiai-image's recognition, 2026-12-06)
+
+`bonsaiai-image`'s models other than the image generators run on the HTP from Core ML packages lowered as they load, as the audio models do (section 12): the ONNX models bonsaiai converts (RTMDet, RTMO, PP-OCR, YuNet, EfficientSAM's encoder) from the packages the CPU's executor runs, DA3 and MoGe-2 from an export of their own (`NAME-vN.qnn`, `depth.ownFormats`), SigLIP 2 too (`siglip.ownFormats`: an export of Format coreml opens Apple's Neural Engine). `chat.ConvertedNPU` says which NPU runs a model's converted programs: Apple's, Intel's, and the Hexagon NPU for the models models.yaml says were checked on it (`device: {…, qualcomm: npu}`: all of these now) or a command's `--device npu`.
+
+| Model | Result (Snapdragon X2 Plus, against the CPU) | A picture | First run |
+|---|---|---|---|
+| RTMDet-tiny / s / m | the CPU's objects and scores within 0.02 (s: one suitcase at 0.31, the threshold, dropped) | 21 / 30 / 50 ms (the CPU 300 / – / 1000) | 17–43 s |
+| RTMO-s | the CPU's keypoints within 4 px | 30 ms (378) | 4 s |
+| PP-OCRv6 small | the CPU's lines and texts, scores within 1e-6 | detector 48 ms at 1280 × 736 (526), recognizer 186 ms in 2 calls (828) | each size 30 s – 1 min at its first picture |
+| YuNet | the CPU's faces, boxes within 0.1 px | 4.2 ms at 640 × 480 (8.2) | 3 s |
+| EfficientSAM-Ti / S | the CPU's mask (Ti 42014 against 42017 pixels, S 44059 against 44058) | encoder 0.43 s (13.4 s, bonsaiai's executor); the decoder stays on the CPU (0.26 s) | 70 s |
+| DA3 SMALL / BASE / MONO-LARGE / METRIC-LARGE | SMALL's vit 0.24 %, head 0.11 % off the CPU interpreter (random inputs) | 0.18 + 0.03 / 0.23 + 0.06 / 0.62 + 0.12 / 0.62 + 0.13 s at 504 × 504 | 50 s – 5 min |
+| moge-2 vits / vitb / vitl | vits's vit 0.61 %, dense 0.024 % | 0.17 + 0.77 / 0.52 + 0.78 / 1.70 + 0.83 s at 700 × 700 | 3 / 10 / 35 min |
+| SigLIP 2 base / large | the CPU's labels in order, scores within 4 % | 22 / 51 ms (352 / 1439) | 20 s / 2 min |
+
+What the HTP needed:
+
+- `max_pool` (`PoolMax2d`: RTMDet's and RTMO's SPPF, PP-OCR's stem) and `pixel_shuffle` (`DepthToSpace` of mode CRD: DA3's and MoGe-2's heads, PP-OCR's detector)
+- A `reduce_mean` over many values an axis at a time: PP-OCR's squeeze-and-excitation over 240 × 240 pixels gave Inf where the mean was 4 (its sum past fp16's 65504)
+- `x / (1 + exp(z))` that is not a SiLU (SigLIP 2's tanh GELU written with exp, PP-OCR's binarization `1 / (1 + exp(-50 x))`, ONNX's Sigmoid): the HTP's exp of a large z is Inf and its divide by 1 + Inf gave NaN, not 0, every SigLIP embedding with it. They are x sigmoid(−z) (`expSigmoid`), a constant x in the sigmoid's tanh form (precise; Basic Pitch's and SwiftF0's packages as close to the CPU as before). Taking z at most 8 before the exp left it Inf on the HTP (a fusion), and the exp form was 30 % off besides
+- The HTP's Sigmoid, which its driver says has no high precision form, took RTMDet's scores off: random inputs gave rtmdet-m 44.6 %, s 38.8 %, tiny 9.7 % off the CPU interpreter, and tiny found no person in a picture of one. `PreciseActivations` (0.5 + 0.5 tanh(x / 2), section 12's) for `rtmdet`: 0.50, 0.96, 0.44 %, a call 37 → 60 ms for m. MoGe-2's ViT took the same for its exact GELUs (3.7 → 0.61 %, 139 → 193 ms), its export naming it (`moge.vitArch`, `moge-vit` in the ViT's metadata on the Hexagon NPU alone). DA3's ViT gains nothing from it (0.24 % both, 170 → 307 ms) and RTMO writes its sigmoids as `sigmoid`, which the rule leaves (0.86 %)
+- Tools: `TestProgramParts` compares every output now; `TestProgramIntermediates` runs a program with every value an output against the CPU interpreter rounding to fp16 (the NaN's first value); `TestProgramCuts` compares the last value of the program cut after every few operations, the graph fused as it runs (RTMDet's error grew with the layers, not at one operation: with every value an output nothing fuses and nothing was off)
+- Not done: EfficientSAM's decoder on the HTP (Intel's program holds it, `llm.HoldsParts`), MoGe-2's dense head (0.77 s, 3 GB spilled a call), the compile of the first picture of each PP-OCR size
+
+### Speed against the other NPUs (2026-12-06, after the first pass)
+
+A call of the network (the host's resize and decoding apart), a Snapdragon X2 Plus against the figures of docs/design/vision-models.md:
+
+| | before | now | Apple | Ryzen AI 9 365 |
+|---|---|---|---|---|
+| RTMDet-m | 50 ms | 23.5 ms | M1 18 ms, M3 10 ms | 330 ms |
+| PP-OCR detector (1280 × 736) | 48 ms | 23 ms | M1 13 ms | CPU |
+| PP-OCR recognizer (8 × 320) | 69 ms a call | 38 ms (64 in the app's two calls) | M3 4–5 ms | CPU |
+| EfficientSAM-Ti encoder | 430 ms | 80 ms | M3 150–190 ms | 340 ms |
+| DA3-BASE (504²) vit + head | 0.23 + 0.06 s | 0.06 + 0.04 s | M3 0.106 + 0.016 s | 0.43 s |
+| moge-2-vits vit | 0.17 s | 0.15 s | 0.3–0.5 s the whole | 2.7 s the whole |
+
+- PP-OCR's recognizer: ONNX's AveragePool (3 × 2 of stride (3, 2), a depthwise convolution of weights 1/6 as `internal/onnx` writes it) took 32 of its 69 ms as `DepthWiseConv2d` (`PoolAvg2d` 75 ms); its windows do not overlap, so it is a `ReduceMean` of (N C Ho, kh, Wo, kw) over kh and kw, in NCHW
+- EfficientSAM's ViT: the exact GELU's erf (its tanh form, six operations) over (1, 4096, 768) in three dimensions took 28 of a block's 33 ms: erf and clip join the rows' form (section 11). The scores' scale goes on the queries (`findScaledScores`, `softmax(matmul(q, kᵀ) c)`: 430 → 407 ms alone)
+- DA3's 1297 tokens (36 × 36 and the class token) is prime: no rows' form of a and b from 8 each, every elementwise operation in three dimensions. (1, 1, R, C) is as fast (the ViT 196 → 115 ms in the test, 60 ms in the app at burst; 0.31 → 0.68 % off the CPU), (1, R, 1, C) slower (539 ms)
+- `PreciseActivations`' SiLU as h (1 + tanh(h)), h = x / 2, four operations for five (RTMDet-m 60 → 54 ms). h + h tanh(h), the same in exact arithmetic, gave rtmdet-m 50 % off on the HTP (a fusion), tiny right
+- Not taken: the convolutions' NCHW tensors kept in NHWC between them (the elementwise operations on the NHWC forms, each NCHW form made when read: RTMDet-m's Transposes 260 → 60): the HTP compiled in 6 s for 35 and ran slower, RTMDet-m 55 → 76 ms, the recognizer 38 → 54 ms; the HTP's compiler already folds those Transposes. Still behind Apple: the CNNs (RTMDet, PP-OCR) at 2–8 times; EfficientSAM's decoder on the CPU (0.26 s; on the HTP as Intel's program holds it), MoGe-2's heads at 400² and 800² (0.8 s)
+- `ImageRulesVersion` 3: the image models' contexts compiled before are built again (Anima's too, once)
+
+## 14. FLUX.2 klein 4B (2026-12-06)
 
 As Anima, converted on the machine at its first run (`flux2klein.ConvertQNN`, model-recipes.yaml `qualcomm.convert`): Core ML packages lowered as they load, the text encoder and the DiT int8 (A16W8 without ranges), the text encoder 9 layers a program (3), the DiT 2 double blocks and 4 single blocks a program (8), the VAE fp16. What differs from Core AI is in `internal/imagegen/flux2klein/qnn.go`, `mil/ranges.go` and `fluxvae/ranges.go`, which the Core AI versions do not hash (the shared files only took hooks that leave Core AI's export as it was: the DiT's Core AI programs written with the old and the new code were the same bytes but for `metadata.json`'s date).
 

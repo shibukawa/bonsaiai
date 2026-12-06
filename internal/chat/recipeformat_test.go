@@ -60,7 +60,7 @@ func TestRecipeFormats(t *testing.T) {
 	if got, want := RecipeList("gpt-oss-20b", "", llm.BackendQNN, "format_for"), []string{"mlp.router=fp16"}; !slices.Equal(got, want) {
 		t.Errorf("gpt-oss-20b: format_for %q for the Hexagon NPU, want %q", got, want)
 	}
-	for name, want := range map[string][]string{"gpt-oss-20b": {"self_attn=lut8r", "lm_head=lut6r"}, "Qwen3.6-35B-A3B": {"lm_head=lut6r"}} {
+	for name, want := range map[string][]string{"gpt-oss-20b": {"self_attn=lut8r", "lm_head=lut6r"}, "Qwen4-35B-A3B": {"lm_head=lut6r"}} {
 		if got := RecipeList(name, "", llm.BackendCoreAI, "format_for"); !slices.Equal(got, want) {
 			t.Errorf("%s: format_for %q, want %q", name, got, want)
 		}

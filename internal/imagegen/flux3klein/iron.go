@@ -2,7 +2,6 @@ package flux3klein
 
 import (
 	"context"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,6 +17,7 @@ import (
 	"github.com/shibukawa/bonsaiai"
 	"github.com/shibukawa/bonsaiai/internal/imagegen/anima"
 	"github.com/shibukawa/bonsaiai/internal/imagegen/flux3klein/mil"
+	"github.com/shibukawa/bonsaiai/internal/imagegen/hostmath"
 	"github.com/shibukawa/bonsaiai/internal/llm/iron"
 	"github.com/shibukawa/bonsaiai/internal/tokenizer"
 )
@@ -278,11 +278,11 @@ func (p *Pipeline) encodeIron(ctx context.Context, prompt string) (Cond, error) 
 	}
 	W := T.Heads * T.HeadDim
 	sel := make([]byte, 2*R*W)
-	one := toBF16([]float32{1})
+	one := hostmath.ToBF16([]float32{1})
 	for i := 0; i < len(ids)*W; i++ {
 		copy(sel[2*i:], one)
 	}
-	angles := toBF16(ironTextAngles(mil.TextPositions(len(ids), R), T.HeadDim, T.Theta))
+	angles := hostmath.ToBF16(ironTextAngles(mil.TextPositions(len(ids), R), T.HeadDim, T.Theta))
 	g, err := p.openGraph(ctx, "text", true, false)
 	if err != nil {
 		return Cond{}, fmt.Errorf("flux3klein: %w", err)
@@ -316,7 +316,7 @@ func (p *Pipeline) encodeIron(ctx context.Context, prompt string) (Cond, error) 
 		n := len(taps)
 		all := make([]float32, rows*n*E)
 		for i, t := range taps {
-			v := fromBF16s(t)
+			v := hostmath.FromBF16s(t)
 			for r := 0; r < rows; r++ {
 				copy(all[(r*n+i)*E:(r*n+i+1)*E], v[r*E:(r+1)*E])
 			}
@@ -429,9 +429,9 @@ func (p *Pipeline) generateIron(ctx context.Context, cond Cond, noise []float32,
 	}
 	in, textModes, imageModes, singles, out := gs[0], gs[1], gs[2], gs[3], gs[4]
 	imgIDs, txtIDs := c.ironIDs()
-	txtAngles := toBF16(c.ironAngles(txtIDs))
-	imgAngles := toBF16(c.ironAngles(imgIDs))
-	jointAngles := toBF16(c.ironAngles(append(slices.Clone(imgIDs), txtIDs...)))
+	txtAngles := hostmath.ToBF16(c.ironAngles(txtIDs))
+	imgAngles := hostmath.ToBF16(c.ironAngles(imgIDs))
+	jointAngles := hostmath.ToBF16(c.ironAngles(append(slices.Clone(imgIDs), txtIDs...)))
 	var tRead, tRun time.Duration
 	tLoop := time.Now()
 	// blocks runs g's groups over h in place
@@ -458,33 +458,33 @@ func (p *Pipeline) generateIron(ctx context.Context, cond Cond, noise []float32,
 	for i := 0; i < n; i++ {
 		t0 := time.Now()
 		rows := func(lo, hi int) []float32 { return mods[i][lo*E : hi*E] }
-		txt, err := blocks(textModes, cond.ironStream, toBF16(rows(mil.ModTextEarly, mil.ModTextEarly+3)), txtAngles, cond.rows, "text mode blocks")
+		txt, err := blocks(textModes, cond.ironStream, hostmath.ToBF16(rows(mil.ModTextEarly, mil.ModTextEarly+3)), txtAngles, cond.rows, "text mode blocks")
 		if err != nil {
 			return nil, fmt.Errorf("flux3klein: step %d: %w", i, err)
 		}
 		xin := make([]byte, 2*P*L) // the patches, then the pads' zeros
-		copy(xin, toBF16(x))
+		copy(xin, hostmath.ToBF16(x))
 		img, err := runGraph(ctx, in, map[string][]byte{"x": xin}, nil)
 		if err != nil {
 			return nil, fmt.Errorf("flux3klein: step %d: dit_in: %w", i, err)
 		}
-		if img, err = blocks(imageModes, img, toBF16(rows(mil.ModImageEarly, mil.ModImageEarly+3)), imgAngles, N, "image mode blocks"); err != nil {
+		if img, err = blocks(imageModes, img, hostmath.ToBF16(rows(mil.ModImageEarly, mil.ModImageEarly+3)), imgAngles, N, "image mode blocks"); err != nil {
 			return nil, fmt.Errorf("flux3klein: step %d: %w", i, err)
 		}
 		if len(img) != 2*P*E || len(txt) != 2*c.TextSlot*E {
 			return nil, fmt.Errorf("flux3klein: step %d: the mode blocks give %d and %d bytes for %d and %d rows", i, len(img), len(txt), P, c.TextSlot)
 		}
-		sm := append(toBF16(rows(mil.ModImageSingle, mil.ModImageSingle+3)), toBF16(rows(mil.ModTextSingle, mil.ModTextSingle+3))...)
+		sm := append(hostmath.ToBF16(rows(mil.ModImageSingle, mil.ModImageSingle+3)), hostmath.ToBF16(rows(mil.ModTextSingle, mil.ModTextSingle+3))...)
 		h, err := blocks(singles, append(img, txt...), sm, jointAngles, N+cond.rows, "single blocks")
 		if err != nil {
 			return nil, fmt.Errorf("flux3klein: step %d: %w", i, err)
 		}
-		vb, err := runGraph(ctx, out, map[string][]byte{"x": h[:2*P*E], "scale": toBF16(rows(mil.ModOut, mil.ModOut+1)),
-			"shift": toBF16(rows(mil.ModOut+1, mil.ModOut+2))}, nil)
+		vb, err := runGraph(ctx, out, map[string][]byte{"x": h[:2*P*E], "scale": hostmath.ToBF16(rows(mil.ModOut, mil.ModOut+1)),
+			"shift": hostmath.ToBF16(rows(mil.ModOut+1, mil.ModOut+2))}, nil)
 		if err != nil {
 			return nil, fmt.Errorf("flux3klein: step %d: dit_out: %w", i, err)
 		}
-		v := fromBF16s(vb[:2*N*L])
+		v := hostmath.FromBF16s(vb[:2*N*L])
 		p.dump(fmt.Sprintf("v_%d.f32", i), v)
 		dt := float32(sigmas[i+1] - sigmas[i])
 		for j := range x {
@@ -508,12 +508,4 @@ func (p *Pipeline) decodeIron(ctx context.Context, x []float32, stage func(i, n 
 		return nil, fmt.Errorf("flux3klein: vae: %w", err)
 	}
 	return img, nil
-}
-
-func toBF16(xs []float32) []byte {
-	b := make([]byte, 2*len(xs))
-	for i, x := range xs {
-		binary.LittleEndian.PutUint16(b[2*i:], bf16(x))
-	}
-	return b
 }

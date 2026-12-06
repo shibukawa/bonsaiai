@@ -148,10 +148,10 @@ func OnlyFile(m chat.Model, ext string) (string, error) {
 
 // ProgramDevice reports whether a model of ONNX files that is converted on Apple's and Intel's
 // NPU (EfficientSAM's encoder, YuNet) runs as a converted program on this machine's NPU
-// (vendor): on Apple's and Intel's, unless flag (a command's --device), BONSAIAI_DEVICE or
-// models.yaml says cpu.
+// (vendor): on one that runs them (chat.ConvertedNPU: Apple's, Intel's, the Hexagon NPU for
+// those checked on it), unless flag (a command's --device), BONSAIAI_DEVICE or models.yaml says cpu.
 func ProgramDevice(m chat.Model, vendor, flag string) bool {
-	if vendor != "apple" && vendor != "intel" {
+	if !chat.ConvertedNPU(m, vendor, flag) {
 		return false
 	}
 	d, _, err := chat.ChooseDevice(m, vendor, flag)

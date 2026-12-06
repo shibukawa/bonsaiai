@@ -17,6 +17,7 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/console"
 	"github.com/shibukawa/bonsaiai/internal/imagegen/aspect"
 	"github.com/shibukawa/bonsaiai/internal/imagegen/flux2klein/mil"
+	"github.com/shibukawa/bonsaiai/internal/imagegen/hostmath"
 	"github.com/shibukawa/bonsaiai/internal/llm"
 )
 
@@ -585,7 +586,7 @@ func writeTextFiles(root, out string, w *mil.Weights, tc mil.Text) error {
 			return err
 		}
 		for i, x := range v {
-			binary.LittleEndian.PutUint16(buf[2*i:], bf16(x))
+			binary.LittleEndian.PutUint16(buf[2*i:], hostmath.BF16(x))
 		}
 		if _, err := f.Write(buf[:2*len(v)]); err != nil {
 			f.Close()
@@ -593,11 +594,6 @@ func writeTextFiles(root, out string, w *mil.Weights, tc mil.Text) error {
 		}
 	}
 	return f.Close()
-}
-
-func bf16(x float32) uint16 {
-	u := math.Float32bits(x)
-	return uint16((u + 0x7fff + (u>>16)&1) >> 16)
 }
 
 // IsRepository reports whether dir is a FLUX.2 klein repository (transformer/config.json of a

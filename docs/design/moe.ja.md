@@ -240,7 +240,7 @@ NPU が読めるのは固定したバッファ (バンク) だけ。専門家の
   - 射影は 5504 バイトの q8x ブロック (mx4 のブロックと同じ大きさ)。プロンプトも同じ q8x の表を戻して使う (`Q8XDequant`) ので表は 1 つ。
   - 出力層は q4 の表をそのまま、5120 バイトずつ進む 5504 バイトの窓として読む。1 行の 2 つの部分和は BonsaiAI が足す (`logit_parts`)。
   - デコードの KV は 1 つの配列 (`cache.kv`)。BonsaiAI がプロンプトのキーと値の配列と行き来させる (`joinKV`、`splitKV`)。窓の層は 128 行の輪 (位置 % 128)、巻き戻しの後は `ringsTo` で入れ直す。`TestKVRingRewindOnDevice` で確かめる。
-  - 指数関数は 1 つの `gl_exp32` (32 レーン、2^k·p(f)、bf16 の 2 リム) で softmax、glu、経路の重みに。
+  - 指数関数は 1 つの `exp_limbs32` (`kernels/exp_limbs.h`、LFM3 と共有。32 レーン、2^k·p(f)、bf16 の 2 リム) で softmax、glu、経路の重みに。
 - **プロンプトの専門家** (`MX4GroupGateUp`、`MX4GroupDown`): 経路はホスト (`moeHostRouteMX4`)。ブロックを直接 bfp16ebs8 に組み (仮数 = 2·e2m1、指数 = E + 5。重みは正確、活性は 8 ビットの仮数に丸まる)、bfp16 の行列命令 `mac_8x8_8x8T` で掛ける。AIE2P の bf16 の `mmul<4,8,8>` は放送 mac の真似。
   - スロット: `SLOTS = 40`、`CAP = 56`。スロット e < 32 は専門家 e の最初の行、残りの 8 は行の多い専門家の続きの行 (位置は呼び出しごとの語、`slot<i>`)。重みの塊は 1 回だけコアに戻してスロットの行で使い回す。入らない塊は 2 パス。
 - ホストはロジットを AVX2 で読み (`vecops.BF16ToF32`、`f32.Axpy`)、トップ k は 256 個ずつの塊を飛ばす (`vecops.MinMax`)。

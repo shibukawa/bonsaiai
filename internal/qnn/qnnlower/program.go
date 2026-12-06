@@ -341,7 +341,11 @@ var ExpFloor = map[string]bool{"gptoss": true, "gemma4": true}
 // "room twelve" as "room 11"; with these 0.82 %; LFM3-VL's vision encoder 6.3 → 0.82 % on random
 // inputs, 2026-12-05). A language model's programs keep the HTP's Sigmoid: their SiLUs are in
 // every step, and the packages made with them stay.
-var PreciseActivations = map[string]bool{"lfm3-audio-encoder": true, "lfm3-vision": true}
+// The image models' too: RTMDet's (its SiLUs' sigmoids: rtmdet-m 44.6 → 0.50 % off the CPU
+// interpreter on random inputs, rtmdet-s 38.8 → 0.96, rtmdet-tiny 9.7 → 0.44, which found no
+// person in a picture of one; a run of rtmdet-m 37 → 60 ms) and MoGe-2's ViT (its exact GELUs:
+// moge-2-vits 3.7 → 0.61 %, 139 → 193 ms), 2026-12-06.
+var PreciseActivations = map[string]bool{"lfm3-audio-encoder": true, "lfm3-vision": true, "rtmdet": true, "moge-vit": true}
 
 // forcePrecise takes PreciseActivations for every program (a test's, whose parts name no
 // architecture).

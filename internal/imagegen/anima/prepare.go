@@ -6,13 +6,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"github.com/shibukawa/bonsaiai/internal/cache"
+	"github.com/shibukawa/bonsaiai/internal/imagegen/exportprep"
 	"io"
-	"os"
 	"path/filepath"
-	"runtime/debug"
 	"strings"
-	"time"
 
 	"github.com/shibukawa/bonsaiai/internal/chat"
 	"github.com/shibukawa/bonsaiai/internal/imagegen/anima/mil"
@@ -168,79 +165,41 @@ func formatForTag(rules []string) string {
 	return "-f" + hex.EncodeToString(h[:4])
 }
 
-// Prepare makes Anima ready in s.Dir (its checkpoint: RepoCheckpoint), as bonsaiai-chat makes its models ready: it downloads the
-// checkpoint files that are missing, converts the export that is missing and returns its
-// directory. NAME.done, written last, says an export is whole; one cut off is converted again.
-// A Core AI export is the one models.yaml pins for s.Slot; the recipe is read only to convert one
-// (none pinned, or the pinned one in no source), which records what it was made with in its
-// build.json.
+// Prepare makes Anima ready in s.Dir (its checkpoint: RepoCheckpoint), as bonsaiai-chat makes its
+// models ready (exportprep.Apple.Prepare): a Core AI export is the one models.yaml pins for s.Slot,
+// else it downloads the checkpoint files that are missing and converts it. The recipe is read
+// only to convert one (none pinned, or the pinned one in no source), which records what it was
+// made with in its build.json.
 func Prepare(ctx context.Context, s Setup) (string, error) {
 	if s.Dit == "" {
 		return "", fmt.Errorf("anima: no diffusion model (ConvertOptions.Dit): models.yaml's file of the model names it")
 	}
-	log := s.Log
-	if log == nil {
-		log = io.Discard
-	}
-	name, pinned, err := exportName(ctx, s)
-	if err != nil {
-		return "", err
-	}
-	out := filepath.Join(s.Dir, name)
-	done := out + ".done"
-	if llm.FetchExport(ctx, out, done) { // here, or from the shared layers
-		return out, nil
-	}
-	// converted here: the options a build takes (the recipe's)
-	o, err := buildOptions(s)
-	if err != nil {
-		return "", err
-	}
-	if pinned {
-		// the pinned export is in no source: the one this build makes, when it is here
-		out = filepath.Join(s.Dir, ExportName(o))
-		if done = out + ".done"; llm.FetchExport(ctx, out, done) {
-			return out, nil
-		}
-	}
-	if err := os.MkdirAll(s.Dir, 0o755); err != nil {
-		return "", err
-	}
-	if o.Repo == "" || o.Diffusers == "" {
-		return "", fmt.Errorf("anima: no repositories (ConvertOptions.Repo, Diffusers): models.yaml's from and with.diffusers of the model name them")
-	}
-	var want []chat.File
-	for _, f := range Files(o) {
-		want = append(want, chat.File{Repo: f.Repo, Name: f.Name})
-	}
-	if err := chat.FetchFiles(ctx, want, log); err != nil {
-		return "", err
-	}
-	if err := llm.MayConvert(ctx, out); err != nil {
-		return "", err
-	}
-	if err := ctx.Err(); err != nil {
-		return "", err
-	}
-	// an export cut off is written again from nothing
-	if err := os.RemoveAll(out); err != nil {
-		return "", err
-	}
-	fmt.Fprintf(log, "converting %s (%s, text %s, DiT %s%s); this takes a minute or two\n", filepath.Base(out), aspect.Tag(o.sizes()), o.TextFormat, o.DitFormat, formatForNote(o.FormatFor))
-	t0 := time.Now()
-	if err := Convert(RepoCheckpoint(o.Repo, o.Diffusers), out, o, log); err != nil {
-		return "", err
-	}
-	fmt.Fprintf(log, "converted in %.0f s\n", time.Since(t0).Seconds())
-	// what is left of the checkpoints read goes back to the OS before the programs load
-	debug.FreeOSMemory()
-	if err := recordBuild(out, o); err != nil {
-		return "", err
-	}
-	if err := cache.WriteDone(done, out); err != nil {
-		return "", err
-	}
-	// a Core AI export goes in the shared layers that are written (llm.SharedExports)
-	llm.ShareExport(ctx, out)
-	return out, nil
+	var o ConvertOptions
+	return exportprep.Apple{
+		Dir: s.Dir, Log: s.Log,
+		Name: func() (string, bool, error) { return exportName(ctx, s) },
+		Build: func() (string, error) {
+			// the options a build takes (the recipe's)
+			var err error
+			o, err = buildOptions(s)
+			return ExportName(o), err
+		},
+		Files: func() ([]chat.File, error) {
+			if o.Repo == "" || o.Diffusers == "" {
+				return nil, fmt.Errorf("anima: no repositories (ConvertOptions.Repo, Diffusers): models.yaml's from and with.diffusers of the model name them")
+			}
+			var want []chat.File
+			for _, f := range Files(o) {
+				want = append(want, chat.File{Repo: f.Repo, Name: f.Name})
+			}
+			return want, nil
+		},
+		Note: func(out string) string {
+			return fmt.Sprintf("converting %s (%s, text %s, DiT %s%s); this takes a minute or two", filepath.Base(out), aspect.Tag(o.sizes()), o.TextFormat, o.DitFormat, formatForNote(o.FormatFor))
+		},
+		Convert: func(out string, log io.Writer) error {
+			return Convert(RepoCheckpoint(o.Repo, o.Diffusers), out, o, log)
+		},
+		Record: func(_ context.Context, out string) error { return recordBuild(out, o) },
+	}.Prepare(ctx)
 }

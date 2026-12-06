@@ -206,7 +206,7 @@ Removed on 2026-11-24: the DiT, the text mask, the export and its numbers are in
 |---|---|
 | AIE2P's exp2 instruction | as fast as one limb, error 1.6× (FLUX.2 latent 0.9645 → 0.9629, 27.1 → 25.7 dB); 4× in Anima's MHA |
 | IRON's tanh GELU | the argument's bf16 products (0.4 % each) changed the clothes in a test picture |
-| x·sigmoid(2u) GELU with gpt-oss's `gl_exp32` | accurate to 2e-4 but as slow as the exact kernel (5.5 ms) |
+| x·sigmoid(2u) GELU with gpt-oss's exponential (`exp_limbs32`, formerly `gl_exp32`) | accurate to 2e-4 but as slow as the exact kernel (5.5 ms) |
 | `qkpv` for Anima | 1024² −5 % time, −12 % energy, but details moved further from the reference (chest's shape changed); every export would be remade |
 | Gate and residual (`x + y·g`) in one operator | 3 inputs exceed the core's 2 input DMA channels; a 2-core pipeline buys ~1 % |
 | adaLN folded into `dit_in` | ~1 % |

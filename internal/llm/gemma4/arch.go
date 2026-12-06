@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/shibukawa/bonsaiai/internal/llm"
-	"github.com/shibukawa/bonsaiai/internal/llm/blocks"
 	"github.com/shibukawa/bonsaiai/internal/llm/paged"
 	"github.com/shibukawa/bonsaiai/internal/mlpackage"
 )
@@ -133,69 +132,6 @@ func (c *Config) Build(b *mlpackage.Builder, w llm.Weights, opts llm.Options) (i
 // KV cache.
 func (c *Config) BuildCached(b *mlpackage.Builder, w llm.Weights, opts llm.Options) (ins, outs []mlpackage.Feature, err error) {
 	return Build(b, c, w, options(opts))
-}
-
-// StepInputs gives the masks and rotary tables of a step of valid tokens from pos (llm.Cached),
-// one of each per layer type. Query t (position pos+t) sees cached position j < pos and step
-// token u <= t, and in a sliding layer only those less than the window behind it. A sliding
-// layer's cache is a ring when the window is shorter than the cache: slot j holds the latest
-// position before pos congruent to j.
-func (c *Config) StepInputs(pos, valid, q, cache int) map[string][]float32 {
-	return c.stepInputs(pos, q, cache, false)
-}
-
-func (c *Config) stepInputs(pos, q, cache int, paged bool) map[string][]float32 {
-	out := map[string][]float32{}
-	for _, lt := range c.LayerTypes {
-		if _, done := out["rope_cos_"+lt]; done {
-			continue
-		}
-		if paged && lt == "full_attention" {
-			out["rope_cos_"+lt], out["rope_sin_"+lt] = blocks.RopeValues(c.RopeInvFreq(lt), pos, q, c.headDim(lt))
-			continue
-		}
-		window := 0
-		if lt == "sliding_attention" {
-			window = c.SlidingWindow
-		}
-		keys := c.cacheLen(lt, cache)
-		ring := keys < cache
-		mask := make([]float32, q*(keys+q))
-		for t := 0; t < q; t++ {
-			p := pos + t
-			row := mask[t*(keys+q):]
-			for j := 0; j < keys+q; j++ {
-				var key int
-				var visible bool
-				switch {
-				case j >= keys: // the step's own tokens
-					key = pos + j - keys
-					visible = j-keys <= t
-				case ring: // the latest position written to slot j, if any
-					key = pos - 1 - ((pos-1-j)%keys+keys)%keys
-					visible = key >= 0
-				default:
-					key = j
-					visible = j < pos
-				}
-				if window > 0 && p-key >= window {
-					visible = false
-				}
-				if !visible {
-					row[j] = -1e4
-				}
-			}
-		}
-		out["mask_"+lt] = mask
-		out["rope_cos_"+lt], out["rope_sin_"+lt] = blocks.RopeValues(c.RopeInvFreq(lt), pos, q, c.headDim(lt))
-	}
-	return out
-}
-
-// PagedStepInputs is StepInputs for a program split at its attention (llm.Paged): the full
-// attention layers' rotary tables without their mask, which the host's attention makes.
-func (c *Config) PagedStepInputs(pos, valid, q, cache int) map[string][]float32 {
-	return c.stepInputs(pos, q, cache, true)
 }
 
 // PagedLayers are the full attention layers: split at them (llm.Options.Paged), their attention

@@ -54,51 +54,14 @@ static inline aie::vector<int8_t, 8 * PR> q6_codes(const q6_block *A, int u) {
   return aie::sub(aie::vector_cast<int8_t>(u8), int8_t(32));
 }
 
-// c[0:MT] += dequantize(A) * B[0:KT], as q8_mv.cc's q8_accumulate.
-static inline void q6_accumulate(const q6_block *A, const bf16 *B, float *c) {
+// accumulate_one's cursor (mv_rows.h): 4 units at a time.
+struct q6_cursor {
+  const q6_block *A;
   int u = 0;
-  AIE_LOOP_RANGE(MT / PR, MT / PR)
-  for (int row = 0; row < MT; row += PR) {
-    aie::accum<accfloat, PR> c_accum;
-    c_accum.from_vector(aie::load_v<PR>(c + row));
-    const bf16 *it_B = B;
-    uint32_t scale_offset = row;
-    AIE_LOOP_RANGE(KT / 32, KT / 32)
-    for (int sub = 0; sub < KT / 32; sub++) {
-      aie::vector<bf16, 32> b_col = aie::load_v<32>(it_B);
-      it_B += 32;
-      aie::vector<bf16, PR> a_scales = aie::load_v<PR>(A->scales + scale_offset);
-      scale_offset += MT;
-      aie::vector<bf16, PR * 8> a_bf16[4];
-#pragma clang loop unroll(full)
-      for (int sv = 0; sv < 4; sv++) {
-        aie::vector<int8_t, PR * 8> a = q6_codes(A, u + sv);
-        aie::accum<accfloat, PR * 8> acc;
-        acc.from_vector(aie::to_float(a, 0));
-        a_bf16[sv] = acc.template to_vector<bf16>();
-      }
-      u += 4;
-      aie::accum<accfloat, PR> t = aie::mul(a_bf16[0].extract<PR>(0), b_col.get(0));
-#pragma clang loop unroll(full)
-      for (int sv = 0; sv < 4; sv++) {
-#pragma clang loop unroll(full)
-        for (int cc = 0; cc < 8; cc++) {
-          if (sv == 0 && cc == 0)
-            continue;
-          t = aie::mac(t, a_bf16[sv].extract<PR>(cc), b_col.get(sv * 8 + cc));
-        }
-      }
-      // the partial sum in two bf16 parts, as q8_accumulate (6 bits of code
-      // over 32 in-features also pass bf16's 8)
-      aie::vector<bf16, PR> hi = t.template to_vector<bf16>();
-      aie::vector<bf16, PR> lo =
-          aie::mac(t, hi, bf16(-1.0f)).template to_vector<bf16>();
-      c_accum = aie::mac(c_accum, hi, a_scales);
-      c_accum = aie::mac(c_accum, lo, a_scales);
-    }
-    aie::store_v(c + row, c_accum.template to_vector<float>());
-  }
-}
+  explicit q6_cursor(const q6_block *A) : A(A) {}
+  void step() { u += 4; }
+  aie::vector<int8_t, 8 * PR> operator()(int sv) { return q6_codes(A, u + sv); }
+};
 
 #include "mv_rows.h"
 
@@ -120,8 +83,7 @@ void q6_mv_block(const uint8_t *block, const bf16 *x, const bf16 *sums,
                  float *acc, int32_t kb, int32_t h) {
   aie::set_rounding(aie::rounding_mode::conv_even);
   (void)sums;
-  q6_accumulate(reinterpret_cast<const q6_block *>(block), x + KT * kb,
-                acc + MT * h);
+  accumulate_one<q6_cursor>(reinterpret_cast<const q6_block *>(block), x + KT * kb, acc + MT * h);
 }
 
 void q6_mv_end(float *acc, bf16 *y) {

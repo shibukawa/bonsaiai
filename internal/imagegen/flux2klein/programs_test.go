@@ -80,8 +80,8 @@ func TestEngineFlow(t *testing.T) {
 		}
 		return p, nil
 	}
-	te := &timeEmbed{E: E, w: [][]float32{make([]float32, E*4), make([]float32, E*E), make([]float32, 6*E*E),
-		make([]float32, 6*E*E), make([]float32, 3*E*E), make([]float32, 2*E*E)}, b: make([][]float32, 6)}
+	te := &timeEmbed{E: E, w: [][]byte{make([]byte, 2*E*4), make([]byte, 2*E*E), make([]byte, 2*6*E*E),
+		make([]byte, 2*6*E*E), make([]byte, 2*3*E*E), make([]byte, 2*2*E*E)}, b: make([][]float32, 6)}
 	e := &progEngine{m: m, loader: open, logf: func(string, ...any) {}, time: te}
 	xs := [][]float32{{1, 0, 0, 0, 0, 0, 0, 0}, {2, 0, 0, 0, 0, 0, 0, 0}}
 	rows, err := e.encode(context.Background(), xs, []int{2, 3})
@@ -178,8 +178,8 @@ func TestEngineEdit(t *testing.T) {
 		}
 		return p, nil
 	}
-	te := &timeEmbed{E: E, w: [][]float32{make([]float32, E*4), make([]float32, E*E), make([]float32, 6*E*E),
-		make([]float32, 6*E*E), make([]float32, 3*E*E), make([]float32, 2*E*E)}, b: make([][]float32, 6)}
+	te := &timeEmbed{E: E, w: [][]byte{make([]byte, 2*E*4), make([]byte, 2*E*E), make([]byte, 2*6*E*E),
+		make([]byte, 2*6*E*E), make([]byte, 2*3*E*E), make([]byte, 2*2*E*E)}, b: make([][]float32, 6)}
 	e := &progEngine{m: m, loader: open, logf: func(string, ...any) {}, time: te}
 	rows := [][]float32{make([]float32, c.TextRows*E)}
 	x := [][]float32{make([]float32, N*c.Latent)}

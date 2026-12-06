@@ -283,7 +283,374 @@ Japanese / English; Core ML CPU ~0.003). Fixes, now in `builder`:
 - Core ML compiled Qwen3.5's 128-token GDN parts very slowly (0.8B 15–26 min, every start when
   evicted from its ~3.5–4 GiB cache); Core AI keeps them (0.7 s second start).
 
+## Qwen4-MoE (`internal/llm/qwen4`)
+
+Qwen4-35B-A3B (`qwen4_moe`) replaces Qwen3.6-35B-A3B in models.yaml (2026-12-06: Qwen3.6's entries in
+models.yaml and model-recipes.yaml removed, its code kept). Done so far: the config,
+the n-gram embedding on the host, the Core AI programs (`qwen4moe`, registered) checked on the CPU
+interpreter, the derived checkpoint, the chat format, and models.yaml (its memory an
+estimate), the AMD export (`iron_qwen4:Qwen4Moe`, "AMD" below). Not yet: a run on the Neural Engine, the n-gram table in the sources (a machine
+derives it), the indexer past 2051 tokens. The comparison with PyTorch on the real checkpoint
+(`bonsaiai-dev check`) is not done: the release is 114 GB. The token mixers are Qwen3.5's written again
+in `internal/llm/qwen4`, not shared: `internal/llm/qwen35` was in Qwen3.6's exports' code hash.
+
+### Structure (`modeling_qwen4_moe.py`, transformers 5.26.0)
+
+Qwen3.5-MoE's layers (40: three Gated DeltaNet to one attention; 256 experts, 8 a token, a shared
+one; the router and the experts as Qwen3.6's) with:
+
+- **Gated residual**: the residual stream is `hc_count` (4) streams of 2048. Before each token
+  mixer and each MLP the streams are normed (a zero centered RMS norm a stream), mixed into one by
+  a sigmoid gate of rank `hc_lowrank` (256), and the block's output is added to each stream times
+  `2·sigmoid(w·x/4)` of its own. A last mixer makes one stream before the final norm. The host's
+  experts' cut (`llm.Routed`) then carries 8192 values and 4 weights, not 2048.
+- **N-gram embedding (PLE)** at layer 1 (`ple_layer_ids: [2]`, 1-based): below.
+- **Sparse attention**: an indexer (4 heads of 128 and one key, RoPE on 64) scores groups of 4
+  tokens (their keys averaged); the best `indexer_budget` (2048) tokens' groups and the unfinished
+  last group are attended to. Up to 2051 tokens every group is chosen and the attention is the
+  dense causal one (`Config.DenseContext`), so the first programs run without the indexer.
+- The Gated DeltaNet's output gate is `output_gate_type` (sigmoid; Qwen3.5's is silu).
+- `reasoning_effort` (xhigh, high, low, off) is only the chat template's: a system line and
+  `<think>` or `</think>` at the start of the answer. The programs are the same for every effort.
+- Stop tokens: `<|im_end|>` (248046) and `<|endoftext|>` (248044, the n-gram's end of text).
+
+### Programs (Core AI)
+
+As Qwen3.6's, the model is cut at every layer's experts (`llm.PlanRouted`): a part is one layer's
+step between two of the host's. The streams cross a cut as two outputs the next part takes by name
+(`internal/llm/chain`, as `attn_gate_N`): `hc_res_N` (1, seq, 8192), the streams the MLP's output is
+added to, and `hc_inj_N` (1, seq, 4), its weights; `y` is the shared expert's output, to which the
+next part adds the routed experts' `moe_o_N` before injecting. The router and the experts read the
+MLP's gated residual mix (`moe_x_N`); there is no post-attention norm. The n-gram embedding's rows
+are the input `ngram` (1, seq, 2048) of layer 1's part; its convolution's window is `win_ple_1`
+(9 rows of 8192), picked for a step of several tokens by `step_window_ple`. The programs are built
+up to `DenseContext` (2051) tokens; past it the indexer is needed, and they are refused.
+
+Tests (`internal/llm/qwen4/build_test.go`): the parts chained with a host's experts against a
+float64 forward written from `modeling_qwen4_moe.py`, relative error 3.1e-5 on the logits and under
+1e-4 on every layer's streams; steps of 3 tokens (the last padded) and of 1 token with the caches,
+windows and states the host keeps, 4.9e-5. Each of eight deliberate breaks (the injection's weight,
+the n-gram convolution, its dilation, its window's pick, the signed square root, the gate's
+activation, the mix's 1/hc, the window after a token) fails them.
+
+The chat engine adds the `ngram` rows to a token's row (`llm.ContextInputs`, `internal/llm/context.go`):
+computed from the token and the two fed before it, so a rewind or a speculative step needs no state
+of its own. The table is opened from `ngram.safetensors` beside config.json.
+
+### Derived checkpoint and chat format
+
+`bonsaiai-dev mxfp4 -o DIR hf:Qwen/Qwen4-35B-A3B` (`qwen4.DeriveMXFP4`, also `llm.HostDerived`)
+writes the n-gram table first (`ngram.safetensors`), then a file a layer with the experts in MXFP4
+as Qwen3.6's, leaving out the vision encoder, the MTP layer, the indexer and the table's shards, and
+the compatible tokenizer (`tokenizer-compat/tokenizer.json`) as `tokenizer.json`. Its reads go over
+HTTP/1.1 connections of their own (`qwen4.NewHTTPSource`). The chat engine opens the table beside
+config.json, or in the derived checkpoint of the release's (`derived/OWNER/NAME`), or beside the
+experts' pack.
+
+`chat.Qwen4` renders what `encoding_qwen4.py` (`Qwen4ChatEncoder`) does, checked against its output
+(`testdata/qwen4_template.json`): a system turn "Reasoning effort is set to E." first, the tools
+after it; every earlier answer with its thinking in a tight `<think>…</think>` (preserve_thinking,
+the encoder's default, always: the request's flag cannot say "not given"); tool results as turns of
+the role tool; the answer opened by `<think>`, or `<think></think>` for off. The effort is the
+request's `reasoning_effort` (`chat.Options.Effort`: none and minimal are off, medium is high), off
+when thinking is turned off unless low was asked, high by default.
+
+### N-gram embedding on the host
+
+A token's 16 rows (8 heads each for the bigram and the trigram) of a table of 160,003,584 rows of
+128 (41 GB in bf16): the token and the one or two before it, each times a multiplier, XORed, modulo
+a prime per head (`NGram.Rows`; the tokens before the last `<|endoftext|>` count as that token).
+The multipliers and the primes are computed from the config and checked against the checkpoint's
+buffers when the table is written and against the table's when it is opened.
+
+- **Format** (`ngram.safetensors`, `qwen4.WriteNGramTable`): the rows in MXFP4 (`internal/mxfp4`'s
+  encoding), a row 68 bytes (64 of 4 bit values, then 4 e8m0 scales), 10.88 GB. The rows begin the
+  data on a 16 KB boundary. 4 bit from the start; not compared with bf16.
+- **Reading** (`NGramTable.Embed`, `EmbedF16`): the file mapped, `MADV_RANDOM` so a fault reads only
+  its page; a token reads 16 rows. Nothing is wired; the page cache keeps what the texts touch.
+- **Writing** (`bonsaiai-dev ngram -o FILE hf:Qwen/Qwen4-35B-A3B`): the shards read in pieces of
+  16384 rows (4 MB), 12 at once, each over an HTTP/1.1 connection of its own (over HTTP/2 the reads
+  share one connection, about 3 MB/s from Hugging Face), encoded and written in place. `FILE.progress`
+  records the pieces written: a run cut off goes on where it stopped. Measured (M2 16 GB, 2026-12-04):
+  13.4 MB/s read (about 50 minutes for the 41 GB), 130-147 MB RSS.
+
+### AMD (IRON, `tools/amd/iron_qwen4.py`)
+
+Built on Qwen3.6's export (`iron_qwen35:Qwen35Moe`, [moe.md](moe.md)): two commands a layer in the
+decode step (A: the mixer and the routing, B: the experts), prompt chunks of 256 tokens routed on
+the host. The experts in q4, the mixers, the gated residual and the n-gram projections in q8, the
+places (`--expert-places`) as Qwen3.6's. A context of 2048 (an export past `DenseContext` is
+refused).
+
+- **Streams** (a row of 4 × 2048): IRON has no operator that mixes the streams nor one that
+  multiplies a row by a value of its own, so `tools/amd/iron_hc.py` (`kernels/hc.cc`) adds four:
+  - `HcNorm`: each stream's RMS norm times (1 + w), a core a stream (IRON's weighted RMSNorm
+    takes rows of at most 4096).
+  - `HcMix`: Σ sigmoid(u_k)·hn_k / 4, over 8 columns, each core 256 channels of every stream.
+  - `HcScale`: a row into the 4 streams by each stream's weight: 2·sigmoid(g_k) (the injection) or
+    g_k itself (the n-gram gate).
+  - `PleGate`: the n-gram embedding's gate of each stream, on one core (the dot product is the
+    whole row).
+  - The 1/4 (silu(down/4), inject/4) is in the projections' rows, and the injection's 4 rows ride
+    after the down projection's, padded to 64 (one projection of 256 + 64 rows, 5 q8 column
+    blocks). The first streams are the embeddings through HcScale(x, 0) (2·sigmoid(0) = 1).
+  - The experts add nothing: the residual the decode step's `MoEExperts` adds at its down exit and
+    the one of a prompt chunk's host combine are buffers of zeros. The experts' output is injected
+    in the next command, as the mixer's is.
+- **N-gram**: the host reads the rows of a call's tokens from the table (`ngram.safetensors`, the
+  same MXFP4 table as Apple's, mapped) into the device buffer `bonsaiai_ngram_rows` (256 × 2048
+  bf16, `internal/llm/iron/contextrows.go`). The rows come from the tokens recorded by position, so
+  rewinding and checking drafts work as they are; after a prompt restored from the store
+  (`ImportRows`) the chat engine's tokens fed (`Model.History`) give them. The table is looked for
+  in the export's directory, then the cache's `derived/*/*`, and checked against the config when
+  opened (`chat.OpenIronContextRows`). It is not in the export (10.9 GB, shared by the three
+  variants of places).
+  - The convolution (4 taps, 3 rows apart) is IRON's `CausalConv1d` of 10 taps (zeros between),
+    its state a slot per prompt-chunk boundary as the other recurrent states.
+- **Gated DeltaNet**: the gated norm takes sigmoid(z) (Qwen3.5's silu(z)). The decode step's
+  operator (`gdn.cc`'s `gdn_norm`) takes silu only, and its cores have 48 bytes of program memory to
+  spare (a sigmoid of its own overflowed them by 0.5 to 1 KB). So the operators are given, in place
+  of z, w with silu(w) = sigmoid(z) (`iron_hc.sigmoid_as_silu`, `kernels/sigmoid_silu.cc`: s =
+  sigmoid(z), the root of w σ(w) = s by 3 Newton steps from 2s (more gain nothing once w is rounded); w rounded once to bf16, so silu(w)
+  is s to bf16's precision). `gdn.cc` and `iron_gdn.py` are unchanged (Qwen3.5's and Qwen3.6's
+  export keys too). A prompt chunk's norm takes the float32 silu (`iron_silu`).
+- Tokenizer: the release's tokenizer.json is tiktoken's; `tokenizer-compat/tokenizer.json` is
+  copied into the export (`chat.checkpointFiles` fetches it).
+
+Checks: a checkpoint of the real shapes cut to 4 layers with random weights
+(`tools/ref/ref_qwen4.py synth`, a small n-gram table) against the same script's numpy float32
+reference (`ref_qwen4.py check`: build_test.go's float64 reference's formulas, the n-gram rows from
+the MXFP4 table), through `ironlm`.
+
+- Results (Ryzen AI 9 365, 2026-12-04): a prompt chunk of 24 tokens and 3 greedy steps, each at
+  cosine 0.9972-0.9974 (random weights magnify the rounding; the one top token that differs is a
+  near tie, 8.72 against 8.61). The prompt run a token at a time by decode steps: 0.9973-0.9974. A
+  reference that drops the n-gram's context is at 0.74, so the host's hashing and the device's
+  n-gram block are checked too. `iron_hc`'s operators match numpy at 1 and 256 rows (`iron_hc.py
+  check`, within one bf16 ulp).
+- Decode time (4 layers): a layer's A 3.2-3.7 ms (6.5 ms at layer 1, with the n-gram block), B 0.8
+  ms. About 180 ms a token over 40 layers (about 5.5 tokens/s with every expert), against Qwen3.6's
+  112 ms: the gated residual adds about 12 operators to A a layer.
+- Real weights (the export of 32 places, 2026-12-04): exported in 29.7 min at 31 GB of RSS at
+  most, 81 decode commands. Asked the capital of Japan it answers 「日本の首都は東京です。」; asked for a
+  Go function reversing a string by runes, correct code and explanation over 200 tokens (`ironlm
+  -format qwen4moe -prompt`). Decode 4.5-4.6 tokens/s (32 places, experts copied in from
+  experts.bin), a 34-token prompt in 3.5 s, 12 W while generating.
+  - Against the float32 reference (`ref_qwen4.py check`) the cosine is 0.96-0.98, under `ironlm`'s
+    0.99. Rounding the reference's streams to bf16 alone puts it at 0.974-0.979 of itself and makes
+    its first token the NPU's (as does a reference on the export's q4 / q8 weights, `--quant`): this
+    model's streams held in bf16 drift that much (the release is bf16 too). Qwen3.6 was at
+    0.989-0.995.
+- **Fused decode** (`HcInjectNorm`, `kernels/hc.cc`'s `hc_inject_norm`): the injection (HcScale),
+  the add and the next norm (HcNorm) are one operator, a core a stream: the
+  mixer's injection with the MLP's norm, the MLP's with the next layer's norm (not before the n-gram
+  layer) or the final mixer's, the first streams with layer 0's norm. 4 operators fewer a layer; a
+  prompt chunk keeps them apart. The same layers' A commands: 3.74 / 6.48 / 3.67 / 3.23 → 3.44 /
+  6.25 / 3.24 / 2.77 ms (about 9 %).
+- **`HcUpMix`** (`kernels/hc.cc`'s `hc_upmix_*`): the mixing gate's silu, up projection (q8) and HcMix
+  as one operator. The up projection's rows are permuted (`iron_hc.up_order`) so that column c's
+  1024 outputs are the 4 streams' 256 channels it mixes; the core runs `q8_mv.cc`'s calls a column
+  block at a time and adds σ(u)·hn in float as they come (`iron_q4` unchanged). A prompt chunk's
+  HcMix reads the permuted u (`permuted`). The same 4-layer checkpoint's A commands: 3.47 / 6.10 /
+  3.35 / 3.00 → 3.21 / 5.84 / 3.03 / 2.56 ms (about 0.3 ms a layer). The export of every expert:
+  decode 161-164 → 150-153 ms (6.2 → 6.6 tokens/s), the same logits.
+- The n-gram embedding's key and value projections as one (they read the same rows; a decode step
+  cuts one GEMV).
+- Measured: an operator's cost is not its count alone. Five copies of one operator in one design add
+  per copy: HcNorm 10 µs, SiLUF32 (256) 8 µs, HcMix 25 µs, the q8 GEMV (down 320 × 8192) 75 µs, (up
+  8192 × 256) 48 µs, SigmoidAsSilu (4096) 88 µs. The configuration of switching to another operator
+  is not in these.
+- A prompt chunk's n-gram rows are computed by 8 goroutines (`contextReaders`): a token's 16 random
+  reads of the table were page faults in turn where the page cache did not hold them. A 256-token
+  chunk: 4.37-4.40 → 4.09-4.12 s with the table out of the page cache, 4.01-4.06 s with it in
+  (the same).
+- The export of every expert (fused): 30.4 min, 55 GB of RSS at most, about 56 GB of free disk with
+  the banks' temporary files (32 GB ran short at the end). Decode 160 ms (6.2 tokens/s), a 16-token
+  prompt in 2.2 s. The same cosines against the float32 reference as unfused (the prompt's 0.96254,
+  the decode steps' top tokens). `bonsaiai-chat chat -m DIR` reasons, then answers
+  「日本で一番高い山は、標高約3776メートルの富士山です。」 (5.9 tokens/s).
+  - Pitfall: `bonsaiai-chat` asks the `bonsaiaid` that runs. An old daemon built from main
+    (`~/go/bin/bonsaiaid serve`) does not know Qwen4 and refuses with "needs Like, or Kind and From";
+    one of this branch (another socket, `BONSAIAI_DAEMON_SOCKET`) runs it.
+- **Prompt chunks** (256 tokens, every expert): 4.04-4.10 → 3.53-3.54 s, 16 tokens 2.18 → 1.94 s,
+  the same logits. Measured on the 4-layer checkpoint exported a command an operator
+  (`--command-per-step`), Qwen4's heavy operators were HcMix (5.04 ms at 256 rows, two a layer),
+  HcNorm (1.22 ms) and SigmoidAsSilu (2.5 ms).
+  - HcMix: 4 rows a DMA object, split at the memory tile a row a core, 2 cores a column
+    (`MIX_CORES`): 5.04 → 2.88 ms. With 4 the memory tiles lack DMA channels for its two inputs'
+    splits.
+  - HcNorm: the same, 4 cores a stream (`NORM_CORES`, the weight one object to the 4): 1.22 → 0.50 ms.
+  - SigmoidAsSilu: 6 → 3 Newton steps (from 3 on the error is w's bf16 rounding).
+  - What is left is mostly the experts (MoEGroupGateUp / Down, `iron_moep` shared with Qwen3.6) and
+    the q8 projections' QDequant + GEMM: of the real chunk's 3.74 s, the layers' expert commands are
+    about 1.3 s.
+  - Not adopted: a prompt HcInjectNorm (a core would take 3 inputs; it has 2 input channels).
+- **The real 40-layer chunk, a command an operator** (`--command-per-step`, the NPU's 3.52 s):
+  MoEGroupGateUp 27.0 %, MoEGroupDown 13.8 %, ProjectionGEMM 11.3 %, SigmoidAsSilu 10.8 %,
+  GatedDeltaRule 9.4 %, HcMix 6.1 %, QDequant 5.4 %.
+  - SigmoidAsSilu took 12.7 ms each in the real model (2.5 ms in the 4-layer one): IRON's SiLU
+    operator chose a poor layout. The same kernel on a fixed layout of 8 columns × 4 cores
+    (`GateSilu`, 3.39 ms at 256 × 4096): the chunk 3.38-3.45 → 3.10 s.
+  - The host steps (route, combine): a fresh 16 MB buffer a layer, its pages faulted in at 1.7 ms
+    a layer. Reused buffers and AVX2: 171 → about 120 ms a chunk (Go shared with Qwen3.6 and others).
+  - The experts (MoEGroupGateUp / Down): without the gate-up's arithmetic 29.3 → 24.2 ms (256
+    experts × 256 tokens), so a rewrite on the matrix instructions saves under a fifth; the DMA runs
+    at about 18 GB/s, under the bandwidth. Four rows an expansion: 29.3 → 31.2 ms (slower, not
+    adopted). What is left looks like a row an object's synchronization, not confirmed.
+  - The experts' gate-up on objects of 8 rows (`iron_moep.group_operators(sb=8)`, moe_rows.cc's
+    `moe_gu_tile` on `aie::mmul<4, 8, 8>`; the host's x stream by `rowsPassTiles`, each expert's rows
+    padded to 8, the stream's fixed rest read past by the cores, its count in the counts' word 257):
+    gate-up + down 29.9 → 23.9 ms (256 experts × 256 tokens; 4 rows 26.6 ms, 16 do not fit a core's
+    memory); the chunk 3.10 → 2.88-2.90 s, 895 tokens 11.5 s (78 tokens/s). The host step's `sb`
+    names the layout; exports without it keep the row-at-a-time one.
+- **Checking drafts and MTP drafts** (`--verify 2 --mtp`, 2026-12-05):
+  - The MTP layer (transformers' `MtpLayerHC`, `mtp.*` 0.86B): `fc_embedding(norm(embed(t+1)))`
+    added to `fc_hidden` of each of the model's last streams (group norm), Qwen4's decoder layer
+    (full attention, MoE, gated residuals), its own mixer, the model's head; one draft a step.
+    Acceptance before building (`tools/ref/ref_qwen4_mtp.py`, float32, greedy, 200 tokens of answers
+    the export wrote): Japanese prose 0.71, Go code 0.94; with its attention on the answer's rows
+    alone (no MTP cache of the prompt) 0.67 / 0.90, so the export keeps none for the prompt.
+  - The check of 2 rows (`iron_verify`, `verify_forward`): the decode step's operators over the rows.
+    Each MoE layer is routed on the host (host step `moe_route_rows`: the router's logits of the rows
+    read, each row's experts as the values `e<layer>_<8 row + k>`, MoEExperts a row at a time); the
+    router one batched GEMV (`num_batches`); HcInjectNorm and HcUpMix take the rows (`rows`), the gated
+    residual's down and injection one QGEMVRows read in place (`iron_hc.Within`); GatedDeltaRule
+    with `steps=2` reading its slot in place and writing every row's state into `rows_state` (one
+    copy of 2.2 MB to the slot where three were 0.36 ms each; `steps=2` fits a core only with its
+    own code unrolled none, `--Xopt=-unroll-threshold=0`); the head one q4 QGEMVRows
+    (`q4_mvr_*`, the codes expanded once for the rows: 12.2 → 7.2 ms, `iron_q4.Q4_ROWS`, Qwen4
+    alone). `Keep` also puts back the n-gram convolution's state from its window (`keepConv`).
+    A 4-layer model: 48.9 → 33.9 ms (2.08 → 1.44 decode steps). The real model: 260 ms against
+    168.8 ms a step (1.54), cosine 0.9996 / 0.9993 to decode steps, the same top tokens
+    (`ironlm -verify` PASS).
+  - The MTP version (`mtp_body`, `Model.MTP`): R ids, the model's last streams of the last call's rows
+    (`bonsaiai_mtp_h`: the decode step's row, a prompt chunk's last, a check's rows), every row's
+    logits; its KV cache by positions counted from where its drafting began (RoPE sees offsets
+    alone). 16.5 ms; cosine 0.987 to the float32 reference, the same top token (`ironlm -mtp`,
+    `ref_qwen4_mtp.py --device`).
+  - Chat (`internal/chat/iron.go`'s `mtpDraft`): after each call the MTP layer on its rows (2 rows
+    kept: row 1's guess; 1: row 0's), the prompt's draft where longer and agreeing; a step without a
+    draft runs the decode step. The check's control code (62 MB) does not fit the 64 MiB heap beside
+    the decode step's (49 MB): made for each call (under 1 ms), the heap's EAGAIN taken as ENOSPC.
+  - Measured (`bonsaiai-chat`, 200 tokens, `--no-think`, its default temperature): Japanese prose
+    6.4 → 6.3 tokens/s (64 % of 122 drafts kept), Go code 6.4 → 7.4 (88 % of 106). A cycle (check
+    and MTP) is about 260 ms.
+  - Then: the check's recurrent states in spare slots (`iron_verify.ROWS["slots"]`: the GDN
+    checkpoints get R slots more; a check writes its rows' states there and the next reads the one
+    kept in place, the call's value `verify_slot`; `iron.Model.flushVerify` puts it into its slot
+    before a decode step, a prompt chunk or a mark; Keep 3.5 → 0.02 ms), each row's experts' output
+    read in place by HcInjectNorm (`iron_hc.Rows`), and the MTP head on a draft vocabulary
+    (`draft_vocab`: dv2 and code's tokens led by a symbol, a tab or a newline; 88576 of 248320 rows,
+    98.9 % of the tokens of the Japanese and of the Go answer; `draft-vocab.json`). The check 260 →
+    214 ms (1.43 decode steps of 150), the MTP layer 16.5 → 10.9 ms. Chat: prose 6.4 → **6.8**
+    tokens/s (57 % of 127), Go code 6.4 → **8.1** (89 % of 106).
+- **The experts in 2 and 3 bits on 16 and 24 GB** (2026-12-06, `tools/amd/iron_lowbit.py`,
+  `kernels/kq.h`, `kq_mv.cc`, `--experts-format`):
+  - The Mac's K quants (`internal/lowbit`: each row's 256 values a super block with a scale d, each
+    16 a 4-bit k, odd levels) laid out as q4nx's blocks (32 out-features by 256 in-features, d in
+    bf16 by out-feature, the codes [k][16 m]; 3 bits' high bit a 128-bit mask a unit): q2k 2368 and
+    q3k 3392 bytes a block (2.31 and 3.31 bits a weight, q4nx 5). Relative RMS error on layer 20's
+    experts: q4nx 0.071, q3k 0.158, q2k 0.315 (the Mac's numbers).
+  - The NPU decodes more to multiply: a 12800 × 2048 GEMV q4 0.64 ms, q2k 0.90, q3k 1.06 (from 1.06
+    and 2.22: the high bit by `aie::select` on a mask, the scales once a block). MoEExperts (decode)
+    q4 0.56, q2k 0.67, q3k 0.77 ms; the prompt's gate-up tiles and down (256 × 256) 23.1, 30.0,
+    30.2 ms.
+  - A layer's tables take one format (the gate-up's and the down's blocks share MoEExperts' stream
+    and its objects' size), so the Mac's 16 GB plan (down in q3k) is a plan by layer here.
+  - Full model, a prompt of 256 tokens then 768 fed (`ironlm -forced` now prints the perplexity),
+    a Japanese design document / Go code: q4 7.257 / 3.938 (156 ms a step), q3k 7.530 / 3.982
+    (164.5 ms; a 895-token prompt 12.25 s against 11.5), 0-23:q2k,24-39:q3k 8.414 / 4.322
+    (162 ms), the same rounded with the columns' importance (`--experts-stats`,
+    `tools/ref/ref_qwen4_stats.py`: 4096 tokens of the repository's documents and code) 8.141 / 4.301.
+  - 48 places with the 2 bits (16 GB's recipe): the same perplexity as every expert held, 19.4 % of
+    the decode steps' choices copied in (7.9 ms a step, from the page cache on this machine), 175 ms
+    a step. Under a 12 GB memory cap (`systemd-run --user --scope -p MemoryMax=12G`) with
+    experts.bin out of the page cache first (`posix_fadvise` DONTNEED): 18.2 % copied in, 16.2 ms
+    a step, 181 ms a step (5.5 tokens/s). The recipes: 16 GB the 2 bits in 48 places, 24 GB q3k in
+    192, 48 GB q4 (with the check of drafts and MTP).
+- **16 GB in 3 bits, the places' guesses** (2026-12-06):
+  - q3k in 40 places (about the memory of 2 bits in 48, the places' tables 1.9 GiB): rounded with the
+    statistics 7.570 / 4.051 (the 2 bits 8.141 / 4.301), 179 ms a step (the 2 bits 175), under a 12 GB
+    cap with experts.bin out of the page cache 191 ms (181). With the check of drafts and MTP: Go code
+    5.8 → 6.9 tokens/s, prose 5.7 → 5.8; the check PASS (decode 165 ms, a check of 2 rows 251 ms). The
+    16 GB recipe stays 2 bits in 48 places (the speed on a 16 GB machine first), now with the check of
+    drafts and MTP, as 24 GB's q3k in 192 places (neither measured with them).
+  - The next layer's experts guessed (`internal/llm/iron/guess.go`, the export's `router-guess.bin`,
+    the manifest's `experts_pool.guess`): after layer l's choices have their places, layer l+1's router
+    runs on the CPU on layer l's normed input (in a goroutine, while the NPU runs layer l's experts)
+    and its top 8 (`BONSAIAI_DEV=iron.guess=N`) are copied into the places. Of layer l+1's choices the
+    top 16 hold 75 %, the top 8 58 % (256 tokens). Copied in 22.4 → 14.9 % of the choices (8), 11.3 %
+    (16), a step's copies 5.9 → 4.0 ms; from the page cache 175-184 → 172 ms a step, under the 12 GB cap
+    197 → 191 ms (24 guesses 208 ms: the misses' reads and the guesses' share the disk). The guess on
+    the critical path (the router reads 2 MiB a layer) made a step 178 ms, hence the goroutine.
+  - The 2- and 3-bit rounding 128 rows at a time over threads (`iron_qwen35.quantize_experts`, the
+    same bytes): 6 experts 1.2 → 0.31 s; the real q3k export's experts about 2 hours → 30 minutes.
+- Not yet: a 16 GB machine itself, the 24 GB variant measured, 24 GB as q4 in 128 places (the same
+  memory, perplexity 7.26).
+- Not yet: the export of 128 places and its speed, the check's attention layers' row copies,
+  fusing a prompt chunk's operators, fusing the n-gram convolution (IRON's CausalConv1d of 10 taps;
+  layer 1 alone, 2 % at most).
+
 ## Not adopted
+
+- Qwen4 on AMD, the decode step's injection and norm with the next down GEMV in one operator
+  (HcInjectGEMV: each of the GEMV's columns made the four streams' injection and norm into its own x,
+  column 0 sending out h, column 1 hn): alone HcInjectNorm and QGEMV 0.324 → 0.214 ms, 81 of them a
+  step, the perplexity the same (7.2568 / 3.9376), but the decode step the same (150-156 ms) and chat
+  with MTP the same (prose 6.4-6.7, code 7.7-8.0 tokens/s): in the step's command the operator alone's
+  saving does not show.
+- Qwen4 on AMD, the 2- and 3-bit kernels without the codes' conversion to bf16 (1 + q / 8's bits made
+  straight, 0x3F80 | q << 4, the levels' offset 2 q - top through each sub block's sum of x into the
+  scale): a 12800 × 2048 GEMV alone q2k 0.813 → 0.677 ms, q3k 0.995 → 0.932 ms, but the experts'
+  operators the model runs the same (MoEExperts q2k 0.523 → 0.540 ms, the prompt's tiles and down
+  22.7 → 23.0 ms): the weights' stream bounds them, not the unpacking. The int8 matrix unit would
+  also quantize the activations, for the same nothing.
+- Qwen4 on AMD, a check's two rows' experts as their union in one operator: the 16 choices are 12.0
+  experts on average (`BONSAIAI_DEV=iron.union`), but IRON's DMA lengths are fixed at the export, so
+  the stream cannot follow the union's size; 16 fixed slots stream 17 experts' tables against
+  MoEExperts twice (18), about 2 % of a 214 ms check.
+- Qwen4 on AMD, the 2- and 3-bit experts: a weighted least squares' scale after each sub block's codes
+  (llama.cpp's refinement): the error the same (0.3046 → 0.3043 weighted, q2k); the format's grid
+  holds it. The gate-up in q2k and the down in q3k in one layer: the blocks share a stream, and
+  q2k's padded to q3k's size would take q3k's memory.
+- Qwen4 on AMD: the mixers' projections in q4 (`--attn q4`, the gated residuals' kept q8): the decode
+  step's GDN layer 2.95 → 2.90 ms (the 2048 → 12800 GEMV alone: q8 0.64 ms, q4 0.58 ms on one core a
+  column, 0.48 ms on two: the cores' dequantization bounds it, not the bytes), while the 256-token
+  prompt's top token changed (cosine 0.962 to the q8 export's logits).
+- Qwen4's decode step a command an operator (`--command-per-step-decode`, a 4-layer model): a GDN
+  layer's command A is GatedDeltaRule 0.79 ms, the in-projection 0.68, the out-projection 0.34, the
+  gated residuals' operators 1.1 (down GEMV 0.21 and HcUpMix 0.27 each twice, HcInjectNorm 0.14),
+  GateSilu 0.23, the router 0.30 (each with about 0.06 ms of a command's own); the experts' command
+  B 0.72. No one operator holds most of it.
+
+- Qwen4 on AMD: prompt chunks of 512 tokens: long prompts only 7-8 % faster (1024 tokens 13.26 →
+  12.15 s), short ones slower (16 tokens 1.99 → 2.58 s, 256 tokens 3.20 → 3.72 s).
+- Qwen4 on AMD: checking drafts through a prompt chunk: its MoE layers stream every expert's weights
+  whatever the rows (the 16-token prompt's fixed 1.9 s). The check of drafts routes each row on the
+  host instead (above); routing on the device would take 16 words a row of command B's 32.
+- Qwen4 on AMD: leaving out MTP drafts the layer gives a low probability (`BONSAIAI_DEV=iron.mtp.min`,
+  after the check's spare slots): none 6.8 / 8.0-8.3 tokens/s (prose / code), 0.3 6.7 / 8.0, 0.5
+  6.0-6.3 / 7.2. (A first measurement had the key unregistered in `internal/dev.Keys`, which ignores
+  it: its differences were the sampling's.)
+- Qwen4 on AMD: a check's two rows' experts as one operator over their union: the rows choose 12.0
+  experts together on average (8 to 16; 5781 layers of two answers, `BONSAIAI_DEV=iron.union`), so
+  about 13 of the 18 expert passes (with the shared one once) a layer, perhaps 18 ms of a 225 ms
+  cycle; the union's size changes by the call, which MoEExperts' streams and loops do not. Not built.
+- Qwen4 on AMD: fusing the gated residual's operators further for the decode step (HcInjectNorm into
+  the down GEMV, the down GEMV into HcUpMix): in one ELF the chain is 0.51 ms, HcInjectNorm 0.09 of it,
+  so about 5-6 ms a token each (4 %); the check of drafts came first.
+- Qwen4 on AMD: SigmoidAsSilu as an epilogue of the Gated DeltaNet projection's GEMV (`GemvGate`, an
+  operator fewer): a GDN layer's A command 0.15 ms slower (3.21 → 3.35 ms). The 12800 × 2048 GEMV
+  went 520 → 778 µs: the Newton steps run in turn in the GEMV's 8 cores, slower than an operator of
+  their own (88 µs).
+- Qwen4 on AMD: the gated residual's down projection in q4 (about 2 ms a token): the reference with
+  that projection alone quantized is at cosine 0.9876 of float32 in q8, 0.9760 in q4 (twice the
+  error), and this model is sensitive to rounding (its streams in bf16 alone change the first
+  token). The up projection's 256 in-features cannot be q4 (multiples of 512).
+- Qwen4 on AMD: writing the n-gram rows during layer 0 of a decode step: the first command reads
+  them (`Copy`), and it would pay only where the page cache lacks a token's 16 rows.
+- Qwen4 on AMD with places: guessing the next layer's experts on the host (`--host-route`): the
+  router reads the gated residual's mix, which on the host is about 4.7M weights a layer.
 
 - lut6 for Qwen3.5-0.8B / 4B, lut4 for any Qwen3.5: accuracy (see Formats).
 - lut6 for Qwen3: KL 0.24 / 0.31.

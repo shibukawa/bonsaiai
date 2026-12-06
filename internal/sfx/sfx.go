@@ -13,13 +13,13 @@ package sfx
 import (
 	"cmp"
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"math"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -73,10 +73,12 @@ func HostTables() []string {
 // Revision counts the changes to the programs that call for converting them again (in their
 // names); DACRevision the decoder's stages' (2: sin, convolutions along the height, dilations as
 // rows, for Core AI's Neural Engine, docs/design/audio-models.md; 3: snake's sine by its series, and stage 3
-// over 4500 frames, for M1's, docs/design/audio-models.md).
+// over 4500 frames, for M1's, docs/design/audio-models.md); DitRevision the Core AI export of the
+// DiT's (2: a function each of Lengths in the blocks' programs).
 const (
 	Revision    = 1
 	DACRevision = 3
+	DitRevision = 2
 )
 
 // The defaults of the model card: 100 steps, guidance 4, shift 5.
@@ -84,8 +86,9 @@ const (
 	DefaultSteps = 100
 	DefaultCFG   = 4.0
 	DefaultShift = 5.0
-	// MaxSeconds is the longest sound (max_inference_seconds).
-	MaxSeconds = 30
+	// MaxSeconds is the longest sound of any program: the longest of Lengths. Programs over
+	// Frames alone (max_inference_seconds) make up to 30 seconds (Generator.MaxSeconds).
+	MaxSeconds = 60
 	// DefaultDitGroup is the DiT's blocks a program holds for a model of no recipe
 	// (model-recipes.yaml apple.convert or intel.convert dit_group); an export for AMD's NPU
 	// says its own (model.json group: AMDPaths).
@@ -160,6 +163,13 @@ type Paths struct {
 	Context string
 	Blocks  []string // the DiT's groups, Group blocks each
 	Group   int      // the DiT's blocks a program holds
+	// Frames are the lengths the groups' programs run over, a function each (Lengths: a Core AI
+	// export of DitRevision 2, PATH#LengthFunction) or programs of their own (Windows); nil for
+	// programs over Frames alone
+	Frames []int
+	// Windows are the DiT's groups over each of Frames but Frames itself, as programs of their
+	// own (windowPrograms; AMD's graphs dit-pair-fF-N, AMDPaths); Blocks are those over Frames
+	Windows map[int][]string
 	Stages  []string // the decoder's stages
 	TextCfg *qwen3.Config
 	Tables  string // TablesFile
@@ -247,7 +257,7 @@ func Prepare(ctx context.Context, s Setup) (Paths, error) {
 		if err != nil {
 			return p, err
 		}
-		if text, p.Group, err = built(s.Dir, exports, func() (int, error) { return ditGroup(s) }); err != nil {
+		if text, p.Group, p.Frames, err = built(s.Dir, exports, func() (int, error) { return ditGroup(s) }); err != nil {
 			return p, err
 		}
 	}
@@ -295,6 +305,16 @@ func Prepare(ctx context.Context, s Setup) (Paths, error) {
 	for first := 0; first < DitLayers; first += p.Group {
 		p.Blocks = append(p.Blocks, name(fmt.Sprintf("dit-blocks-%d", first), dit))
 	}
+	// the longer windows' groups as programs of their own (bonsaiai-dit-blocks-FIRST-fFRAMES-…)
+	windows := !coreai && windowPrograms[s.Backend]
+	if windows {
+		p.Frames, p.Windows = Lengths, map[int][]string{}
+		for _, n := range Lengths[1:] {
+			for first := 0; first < DitLayers; first += p.Group {
+				p.Windows[n] = append(p.Windows[n], name(windowKind(first, n), dit))
+			}
+		}
+	}
 	for _, st := range DACStagesFor(s.Backend) {
 		p.Stages = append(p.Stages, name(fmt.Sprintf("dac-%d", st.Index), "fp16"))
 	}
@@ -305,6 +325,10 @@ func Prepare(ctx context.Context, s Setup) (Paths, error) {
 		w            func() (*Weights, error)
 		opts         llm.Options
 		kind         string
+		// lengths: a Core AI program of the DiT's blocks with a function each (Lengths), the
+		// part of each made by blocks
+		lengths []int
+		blocks  func(frames int) llm.Model
 	}
 	var tw, dw, vw *Weights
 	defer func() {
@@ -354,15 +378,27 @@ func Prepare(ctx context.Context, s Setup) (Paths, error) {
 	for i, n := range TextSplit(text) {
 		o := TextOptions(text)
 		o.Seq, o.Start, o.Layers, o.NoHead = PromptRows, start, n, true
-		jobs = append(jobs, job{p.Text[i], text, cfg, textW, o, fmt.Sprintf("text-%d", i)})
+		jobs = append(jobs, job{path: p.Text[i], format: text, part: cfg, w: textW, opts: o, kind: fmt.Sprintf("text-%d", i)})
 		start += n
 	}
-	jobs = append(jobs, job{p.Context, "fp16", Context(), ditW, llm.Options{}, "dit-context"})
+	jobs = append(jobs, job{path: p.Context, format: "fp16", part: Context(), w: ditW, kind: "dit-context"})
 	for i, first := 0, 0; first < DitLayers; i, first = i+1, first+p.Group {
-		jobs = append(jobs, job{p.Blocks[i], dit, Blocks(first, p.Group), ditW, llm.Options{}, fmt.Sprintf("dit-blocks-%d", first)})
+		j := job{path: p.Blocks[i], format: dit, part: Blocks(first, p.Group, Frames), w: ditW, kind: fmt.Sprintf("dit-blocks-%d", first)}
+		if coreai {
+			first, group := first, p.Group
+			j.lengths, j.blocks = Lengths, func(frames int) llm.Model { return Blocks(first, group, frames) }
+		}
+		jobs = append(jobs, j)
+	}
+	if windows {
+		for _, n := range Lengths[1:] {
+			for i, first := 0, 0; first < DitLayers; i, first = i+1, first+p.Group {
+				jobs = append(jobs, job{path: p.Windows[n][i], format: dit, part: Blocks(first, p.Group, n), w: ditW, kind: windowKind(first, n)})
+			}
+		}
 	}
 	for i, st := range DACStagesFor(s.Backend) {
-		jobs = append(jobs, job{p.Stages[i], "fp16", st.Part(), vaeW, llm.Options{Rewrites: rewrites}, fmt.Sprintf("dac-%d", st.Index)})
+		jobs = append(jobs, job{path: p.Stages[i], format: "fp16", part: st.Part(), w: vaeW, opts: llm.Options{Rewrites: rewrites}, kind: fmt.Sprintf("dac-%d", st.Index)})
 	}
 	// what is missing: Core AI's exports not whole, the other programs without their .done
 	pending := map[string]string{} // the Core AI exports to write, and their marks
@@ -422,6 +458,16 @@ func Prepare(ctx context.Context, s Setup) (Paths, error) {
 		q.Add(filepath.Base(j.path), func() (string, error) {
 			opts := j.opts
 			opts.Backend, opts.Format = cmp.Or(s.Backend, llm.BackendCoreML), j.format
+			if len(j.lengths) > 0 {
+				var fns []llm.AIFunction
+				for _, n := range j.lengths {
+					fns = append(fns, llm.AIFunction{Name: LengthFunction(n), Model: j.blocks(n), Options: opts})
+				}
+				if _, err := llm.WriteAIFunctions(j.path, w, fns); err != nil {
+					return "", err
+				}
+				return fmt.Sprintf("%s, %d lengths", j.format, len(fns)), nil
+			}
 			if _, err := llm.WritePart(j.path, j.part, w, opts, nil); err != nil {
 				return "", err
 			}
@@ -438,7 +484,10 @@ func Prepare(ctx context.Context, s Setup) (Paths, error) {
 	}
 	for export, done := range pending {
 		part := exportPart[export]
-		if err := recordBuild(export, part, slots[part], text, dit, p.Group, rewrites); err != nil {
+		if part == PartDit {
+			p.Frames = Lengths // the DiT's export written now: its programs have the functions
+		}
+		if err := recordBuild(export, part, slots[part], text, dit, p.Group, p.Frames, rewrites); err != nil {
 			return p, err
 		}
 		if err := llm.FinishExport(export, done, filepath.Join(s.Dir, llm.BackendCoreAI)); err != nil {
@@ -460,6 +509,10 @@ type Generator struct {
 	dac   []Program
 	amd   *amdDAC // the decoder's stages on AMD's NPU
 	progs []runner.Program
+	// ditProgs are the DiT's groups' programs loaded, over ditFrames latents: those of another
+	// length are let go before it is loaded (Load)
+	ditProgs  []runner.Program
+	ditFrames int
 }
 
 // Open reads the tokenizer and host weights (p.Tables, p.Host, else the checkpoints); Load loads
@@ -494,25 +547,54 @@ func Open(p Paths, dev *bonsaiai.Device) (*Generator, error) {
 	return g, nil
 }
 
-// Load loads the DiT's and the decoder's programs on the device (nil: the CPU interpreter).
-// loaded is called after each.
-func (g *Generator) Load(ctx context.Context, loaded func(name string, p runner.Program, took time.Duration)) error {
-	open := func(path string) (runner.Program, error) {
+// FramesFor is the latents a sound of seconds is denoised over: the shortest of the DiT's
+// lengths that holds it (LengthFor), Frames for programs over Frames alone (an export of
+// DitRevision 1, AMD's graphs exported before their windows, Core ML's and Intel's programs; the
+// Hexagon NPU's and AMD's have Windows).
+func (g *Generator) FramesFor(seconds float64) int { return LengthFor(g.p.Frames, seconds) }
+
+// Lengths are the latents the DiT's programs run over (Paths.Frames, else Frames alone).
+func (g *Generator) Lengths() []int {
+	if len(g.p.Frames) == 0 {
+		return []int{Frames}
+	}
+	return slices.Clone(g.p.Frames)
+}
+
+// MaxSeconds is the longest sound the programs make: their longest length's.
+func (g *Generator) MaxSeconds() int { return slices.Max(g.Lengths()) / LatentRate }
+
+// Loaded says that the programs a generation over frames latents runs are loaded (Load).
+func (g *Generator) Loaded(frames int) bool { return g.dit.Ctx != nil && g.ditFrames == frames }
+
+// Load loads the DiT's groups over frames latents (FramesFor) on the device (nil: the CPU
+// interpreter), letting those of another length go first, and the first time the context's
+// program and the decoder's stages. loaded is called after each program.
+func (g *Generator) Load(ctx context.Context, frames int, loaded func(name string, p runner.Program, took time.Duration)) error {
+	if lengths := g.Lengths(); !slices.Contains(lengths, frames) {
+		return fmt.Errorf("sfx: the DiT's programs run over %v frames, not %d", lengths, frames)
+	}
+	open := func(path string, to *[]runner.Program) (runner.Program, error) {
 		t0 := time.Now()
 		pr, err := g.open(ctx, path)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", filepath.Base(path), err)
 		}
-		g.progs = append(g.progs, pr)
+		*to = append(*to, pr)
 		if loaded != nil {
 			loaded(filepath.Base(path), pr, time.Since(t0))
 		}
 		return pr, nil
 	}
-	var err error
-	if g.dit.Ctx, err = open(g.p.Context); err != nil {
-		return err
+	if g.dit.Ctx == nil {
+		if err := g.loadBase(ctx, open); err != nil {
+			return err
+		}
 	}
+	if g.ditFrames == frames {
+		return nil
+	}
+	g.closeDiT()
 	// the blocks a program holds: Paths.Group, else of the programs' count (their groups are
 	// alike: a load's Paths, of the files a prepare gave, has no group)
 	group := g.p.Group
@@ -522,31 +604,66 @@ func (g *Generator) Load(ctx context.Context, loaded func(name string, p runner.
 	if group <= 0 || group*len(g.p.Blocks) != DitLayers {
 		return fmt.Errorf("sfx: %d programs of the DiT's %d blocks, of %d each", len(g.p.Blocks), DitLayers, group)
 	}
-	for _, b := range g.p.Blocks {
-		pr, err := open(b)
+	if w := g.p.Windows; w != nil && frames != Frames && len(w[frames]) != len(g.p.Blocks) {
+		return fmt.Errorf("sfx: %d programs of the DiT over %d frames, not %d", len(w[frames]), frames, len(g.p.Blocks))
+	}
+	for i, b := range g.p.Blocks {
+		switch {
+		case g.p.Windows != nil:
+			if frames != Frames {
+				b = g.p.Windows[frames][i] // the window's programs of their own
+			}
+		case len(g.p.Frames) > 0:
+			b += "#" + LengthFunction(frames) // the function of the length (llm.SplitFunction)
+		}
+		pr, err := open(b, &g.ditProgs)
 		if err != nil {
+			g.closeDiT()
 			return err
 		}
 		g.dit.Groups = append(g.dit.Groups, pr)
 		g.dit.Sizes = append(g.dit.Sizes, group)
 	}
+	g.ditFrames = frames
+	return nil
+}
+
+// loadBase loads the programs of every length: the context's, AMD's text keys and values, and
+// the decoder's stages.
+func (g *Generator) loadBase(ctx context.Context, open func(string, *[]runner.Program) (runner.Program, error)) error {
+	c, err := open(g.p.Context, &g.progs)
+	if err != nil {
+		return err
+	}
 	if g.p.TextKV != "" {
-		if g.dit.TextKV, err = open(g.p.TextKV); err != nil {
+		if g.dit.TextKV, err = open(g.p.TextKV, &g.progs); err != nil {
 			return err
 		}
 	}
 	if g.p.AMD && len(g.p.Stages) > 0 && iron.IsGraph(g.p.Stages[0]) {
-		g.amd, err = openAMDDAC(ctx, g.dev, g.p.Stages)
-		return err
-	}
-	for _, s := range g.p.Stages {
-		pr, err := open(s)
-		if err != nil {
+		if g.amd, err = openAMDDAC(ctx, g.dev, g.p.Stages); err != nil {
 			return err
 		}
-		g.dac = append(g.dac, pr)
+	} else {
+		for _, s := range g.p.Stages {
+			pr, err := open(s, &g.progs)
+			if err != nil {
+				return err
+			}
+			g.dac = append(g.dac, pr)
+		}
 	}
+	g.dit.Ctx = c // last: Loaded says the base is whole
 	return nil
+}
+
+// closeDiT lets the DiT's groups go.
+func (g *Generator) closeDiT() {
+	for _, p := range g.ditProgs {
+		p.Close()
+	}
+	g.ditProgs, g.ditFrames = nil, 0
+	g.dit.Groups, g.dit.Sizes = nil, nil
 }
 
 // open loads a program: on AMD's NPU a graph (iron.GraphProgram), or a Core ML package on the
@@ -563,6 +680,7 @@ func (g *Generator) open(ctx context.Context, path string) (runner.Program, erro
 
 // Close lets the programs and the weights go.
 func (g *Generator) Close() error {
+	g.closeDiT()
 	for _, p := range g.progs {
 		p.Close()
 	}
@@ -606,9 +724,14 @@ func (g *Generator) Encode(ctx context.Context, prompt string, seconds float64, 
 }
 
 // Noise is the initial latents (Frames x 128, rows) of a seed: standard normal.
-func Noise(seed uint64) []float32 {
+func Noise(seed uint64) []float32 { return NoiseFrames(seed, Frames) }
+
+// NoiseFrames is the initial latents (frames x 128, rows) of a seed: the seed's stream of
+// Noise and on, so that its first Frames rows are Noise's (a sound of up to 30 seconds is the
+// same over a longer window's programs too).
+func NoiseFrames(seed uint64, frames int) []float32 {
 	r := rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15))
-	x := make([]float32, Frames*LatentDim)
+	x := make([]float32, frames*LatentDim)
 	for i := range x {
 		x[i] = float32(r.NormFloat64())
 	}
@@ -620,17 +743,24 @@ type Options struct {
 	Steps        int
 	CFG, Shift   float64
 	Seed         uint64
-	Noise        []float32 // in place of the seed's (Frames x 128, rows)
+	Noise        []float32 // in place of the seed's (NoiseFrames: at least the frames of FramesFor x 128, rows)
 	Step         func(i, steps int, took time.Duration)
 	DecodeLoaded func()
 }
 
 // Generate is the samples (48 kHz mono) of seconds of sound for the text encoder's output.
 func (g *Generator) Generate(ctx context.Context, text []float32, seconds float64, o Options) ([]float32, error) {
-	if seconds <= 0 || seconds > MaxSeconds {
-		return nil, fmt.Errorf("sfx: %.1f s: from 0 to %d seconds", seconds, MaxSeconds)
+	if most := g.MaxSeconds(); seconds <= 0 || seconds > float64(most) {
+		return nil, fmt.Errorf("sfx: %.1f s: from 0 to %d seconds", seconds, most)
 	}
-	o.Steps = cmp.Or(o.Steps, DefaultSteps)
+	// over the shortest window that holds the sound (FramesFor), its programs loaded
+	n := g.FramesFor(seconds)
+	if !g.Loaded(n) {
+		if err := g.Load(ctx, n, nil); err != nil {
+			return nil, err
+		}
+	}
+	o.Steps = cmp.Or(o.Steps, StepsFor(n))
 	if o.CFG == 0 {
 		o.CFG = DefaultCFG
 	}
@@ -649,11 +779,12 @@ func (g *Generator) Generate(ctx context.Context, text []float32, seconds float6
 	uncond = append([]float32(nil), uncond...)
 	x := o.Noise
 	if x == nil {
-		x = Noise(o.Seed)
+		x = NoiseFrames(o.Seed, n)
 	}
-	if len(x) != Frames*LatentDim {
-		return nil, errors.New("sfx: the noise is not 1500 x 128")
+	if len(x) < n*LatentDim {
+		return nil, fmt.Errorf("sfx: noise of %d values, not %d x %d", len(x), n, LatentDim)
 	}
+	x = x[:n*LatentDim]
 	x, err = g.dit.Denoise(ctx, x, cond, uncond, Sigmas(o.Steps, o.Shift), o.CFG, func(i int, took time.Duration) {
 		if o.Step != nil {
 			o.Step(i, o.Steps, took)
@@ -664,10 +795,10 @@ func (g *Generator) Generate(ctx context.Context, text []float32, seconds float6
 	}
 	samples := int(math.Round(seconds*10)) * SampleRate / 10
 	if g.amd != nil {
-		return g.amd.Decode(ctx, x, Frames, Frames, samples)
+		return g.amd.Decode(ctx, x, n, n, samples)
 	}
-	z := channels(x, Frames, LatentDim)
-	return DecodeLatents(ctx, g.dac, z, Frames, Frames, samples)
+	z := channels(x, n, LatentDim)
+	return DecodeLatents(ctx, g.dac, z, n, n, samples)
 }
 
 // channels is x (n rows of c) channel major (c x n).

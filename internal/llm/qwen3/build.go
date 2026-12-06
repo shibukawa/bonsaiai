@@ -16,27 +16,7 @@ type builder struct {
 	d    int
 	end  int // one past the last layer built
 
-	ins     map[string]*mlpackage.Var
-	inList  []mlpackage.Feature
-	outList []*mlpackage.Var
-
 	cos, sin, mask *mlpackage.Var
-}
-
-// input declares an fp16 program input once and returns it.
-func (m *builder) input(name string, shape ...int) *mlpackage.Var {
-	if v, ok := m.ins[name]; ok {
-		return v
-	}
-	v := m.B.Input(name, mlpackage.Float16, shape...)
-	m.ins[name] = v
-	m.inList = append(m.inList, mlpackage.Feature{Name: name, DType: mlpackage.Float16, Shape: shape})
-	return v
-}
-
-// output makes v a program output called name.
-func (m *builder) output(v *mlpackage.Var, name string) {
-	m.outList = append(m.outList, m.B.NamedOp("identity", name, map[string]any{"x": v}, mlpackage.Float16, v.Shape...))
 }
 
 // Build writes the program for the model into b and returns its inputs and outputs, x and y
@@ -69,10 +49,9 @@ func Build(b *mlpackage.Builder, cfg *Config, w llm.Weights, opts llm.Options) (
 		return nil, nil, fmt.Errorf("qwen3: the logits of the last row alone (LastRow) are of a program with a KV cache")
 	}
 	m := &builder{Graph: &blocks.Graph{Name: "qwen3", B: b, W: w, Opts: opts}, cfg: cfg, opts: opts, seq: opts.Seq, d: cfg.HiddenSize,
-		end: opts.Start + opts.Layers, ins: map[string]*mlpackage.Var{}}
+		end: opts.Start + opts.Layers}
 	err = blocks.Run(func() {
 		x := b.Input("x", mlpackage.Float16, 1, m.seq, m.d)
-		ins = []mlpackage.Feature{{Name: "x", DType: mlpackage.Float16, Shape: x.Shape}}
 		// Nothing comes between the embedding lookup and layer 0.
 		h := x
 		for i := opts.Start; i < m.end; i++ {
@@ -87,18 +66,14 @@ func Build(b *mlpackage.Builder, cfg *Config, w llm.Weights, opts llm.Options) (
 		}
 		var y *mlpackage.Var
 		if m.end < cfg.NumLayers || opts.NoHead {
-			y = b.NamedOp("identity", "y", map[string]any{"x": h}, mlpackage.Float16, h.Shape...)
+			y = m.IdentityY(h)
 		} else {
 			if opts.LastRow {
-				h = m.LastRow(h, m.input("last", 1, 1, m.seq))
+				h = m.LastRow(h, m.Input("last", 1, 1, m.seq))
 			}
 			y = m.head(h)
 		}
-		outs = []mlpackage.Feature{{Name: y.Name, DType: mlpackage.Float16, Shape: y.Shape}}
-		for _, v := range m.outList {
-			outs = append(outs, mlpackage.Feature{Name: v.Name, DType: mlpackage.Float16, Shape: v.Shape})
-		}
-		ins = append(ins, m.inList...)
+		ins, outs = m.Features(x, y)
 	})
 	return ins, outs, err
 }
@@ -121,23 +96,9 @@ func (m *builder) norm(x *mlpackage.Var, name string, n int) *mlpackage.Var {
 	return m.normScaled(x, name, n, normScale)
 }
 
-// normScaled is norm with the input scaled down by scale before its squares.
+// normScaled is norm with the input scaled down by scale before its squares (blocks.RMSNormScaled).
 func (m *builder) normScaled(x *mlpackage.Var, name string, n int, scale float64) *mlpackage.Var {
-	msShape := append(append([]int{}, x.Shape[:len(x.Shape)-1]...), 1)
-	xs := x
-	if scale != 1 {
-		xs = m.Op("mul", map[string]any{"x": x, "y": m.B.ScalarF16(float32(1 / scale))}, x.Shape...)
-	}
-	sq := m.Op("mul", map[string]any{"x": xs, "y": xs}, x.Shape...)
-	ms := m.Op("reduce_mean", map[string]any{"x": sq, "axes": m.B.Ints(-1), "keep_dims": m.B.ScalarBool(true)}, msShape...)
-	r := m.Op("rsqrt", map[string]any{"x": ms, "epsilon": m.B.ScalarF16(float32(m.cfg.NormEps / (scale * scale)))}, msShape...)
-	y := m.Op("mul", map[string]any{"x": xs, "y": r}, x.Shape...)
-	wshape := make([]int, len(x.Shape))
-	for i := range wshape {
-		wshape[i] = 1
-	}
-	wshape[len(wshape)-1] = n
-	return m.Op("mul", map[string]any{"x": y, "y": m.F16s(name, wshape, m.Get(name, n))}, x.Shape...)
+	return m.RMSNormScaled(x, name, m.Get(name, n), m.cfg.NormEps, scale)
 }
 
 // inputNorm is layer i's input_layernorm: on the token embeddings as they are before layer 0
@@ -166,9 +127,8 @@ func (m *builder) layer(i int, h *mlpackage.Var) *mlpackage.Var {
 // the queries attn_q_N and the step's keys and values kv_k_N_new and kv_v_N_new.
 func (m *builder) beforeAttention(i int, h *mlpackage.Var) {
 	q, k, v := m.qkv(i, m.inputNorm(i, h))
-	m.output(q, fmt.Sprintf("attn_q_%d", i))
-	m.output(k, fmt.Sprintf("kv_k_%d_new", i))
-	m.output(v, fmt.Sprintf("kv_v_%d_new", i))
+	m.Output(q, fmt.Sprintf("attn_q_%d", i))
+	m.OutputKV(i, k, v)
 }
 
 // afterAttention is the rest of layer i from its attention's output with the tokens first,
@@ -176,7 +136,7 @@ func (m *builder) beforeAttention(i int, h *mlpackage.Var) {
 // state entering the layer.
 func (m *builder) afterAttention(i int, x *mlpackage.Var) *mlpackage.Var {
 	c := m.cfg
-	o := m.input(fmt.Sprintf("attn_ot_%d", i), 1, m.seq, c.NumHeads, c.HeadDim)
+	o := m.Input(fmt.Sprintf("attn_ot_%d", i), 1, m.seq, c.NumHeads, c.HeadDim)
 	o = m.Op("reshape", map[string]any{"x": o, "shape": m.B.Ints(1, int32(m.seq), int32(c.NumHeads*c.HeadDim))}, 1, m.seq, c.NumHeads*c.HeadDim)
 	return m.layerRest(i, m.Linear(o, layerPrefix(i)+"self_attn.o_proj.weight", "", m.d), x)
 }
@@ -234,7 +194,7 @@ func (m *builder) ropeTables() (cos, sin *mlpackage.Var) {
 	if m.cos == nil {
 		hd := m.cfg.HeadDim
 		if m.opts.Cache > 0 {
-			m.cos, m.sin = m.input("rope_cos", 1, m.seq, 1, hd), m.input("rope_sin", 1, m.seq, 1, hd)
+			m.cos, m.sin = m.Input("rope_cos", 1, m.seq, 1, hd), m.Input("rope_sin", 1, m.seq, 1, hd)
 		} else {
 			m.cos, m.sin = m.RopeTables("rope", m.cfg.RopeInvFreq(), m.seq, hd)
 		}
@@ -247,7 +207,7 @@ func (m *builder) ropeTables() (cos, sin *mlpackage.Var) {
 func (m *builder) attnMask(keys int) *mlpackage.Var {
 	if m.mask == nil {
 		if m.opts.Cache > 0 {
-			m.mask = m.input("mask", 1, 1, m.seq, keys)
+			m.mask = m.Input("mask", 1, 1, m.seq, keys)
 		} else {
 			m.mask = m.CausalMask("mask", m.seq, 0)
 		}
@@ -261,7 +221,7 @@ func (m *builder) attnMask(keys int) *mlpackage.Var {
 func (m *builder) qkv(i int, h *mlpackage.Var) (q, k, v *mlpackage.Var) {
 	c := m.cfg
 	p := layerPrefix(i) + "self_attn."
-	hd, s := c.HeadDim, m.seq
+	hd := c.HeadDim
 	heads := func(name string, n int) *mlpackage.Var {
 		var t *mlpackage.Var
 		if c.qwen2 {
@@ -269,12 +229,9 @@ func (m *builder) qkv(i int, h *mlpackage.Var) (q, k, v *mlpackage.Var) {
 		} else {
 			t = m.Linear(h, p+name+"_proj.weight", "", n*hd)
 		}
-		return m.Op("reshape", map[string]any{"x": t, "shape": m.B.Ints(1, int32(s), int32(n), int32(hd))}, 1, s, n, hd)
+		return m.SplitHeads(t, n, hd)
 	}
-	toHeads := func(t *mlpackage.Var) *mlpackage.Var {
-		sh := t.Shape
-		return m.Op("transpose", map[string]any{"x": t, "perm": m.B.Ints(0, 2, 1, 3)}, sh[0], sh[2], sh[1], sh[3])
-	}
+	toHeads := m.ToHeads
 	cos, sin := m.ropeTables()
 	if c.qwen2 { // Qwen2Attention: the projections with their biases, no norms over the heads
 		q = toHeads(m.ApplyRope(heads("q", c.NumHeads), cos, sin))
@@ -290,22 +247,12 @@ func (m *builder) qkv(i int, h *mlpackage.Var) (q, k, v *mlpackage.Var) {
 // attention is Qwen3Attention: queries, keys and values, the cached keys and values before the
 // step's with a cache, grouped causal attention scaled by 1/sqrt(head_dim), and o_proj.
 func (m *builder) attention(i int, h *mlpackage.Var) *mlpackage.Var {
-	c := m.cfg
-	nh, nkv, hd, s := c.NumHeads, c.NumKVHeads, c.HeadDim, m.seq
 	q, k, v := m.qkv(i, h)
-	keys := s
+	keys := m.seq
 	if t := m.opts.Cache; t > 0 {
 		keys += t
-		m.output(k, fmt.Sprintf("kv_k_%d_new", i))
-		m.output(v, fmt.Sprintf("kv_v_%d_new", i))
-		cat := func(name string, x *mlpackage.Var) *mlpackage.Var {
-			in := m.input(name, 1, nkv, t, hd)
-			return m.Op("concat", map[string]any{"values": []*mlpackage.Var{in, x}, "axis": m.B.ScalarI32(2), "interleave": m.B.ScalarBool(false)}, 1, nkv, t+s, hd)
-		}
-		k, v = cat(fmt.Sprintf("kv_k_%d", i), k), cat(fmt.Sprintf("kv_v_%d", i), v)
+		k, v = m.AppendKV(i, k, v, t)
 	}
-	o := m.SDPAGrouped(q, k, v, c.scoreScale(), func() *mlpackage.Var { return m.attnMask(keys) })
-	o = m.Op("transpose", map[string]any{"x": o, "perm": m.B.Ints(0, 2, 1, 3)}, 1, s, nh, hd)
-	o = m.Op("reshape", map[string]any{"x": o, "shape": m.B.Ints(1, int32(s), int32(nh*hd))}, 1, s, nh*hd)
-	return m.Linear(o, layerPrefix(i)+"self_attn.o_proj.weight", "", m.d)
+	o := m.SDPAGrouped(q, k, v, m.cfg.scoreScale(), func() *mlpackage.Var { return m.attnMask(keys) })
+	return m.Linear(m.FromHeads(o), layerPrefix(i)+"self_attn.o_proj.weight", "", m.d)
 }

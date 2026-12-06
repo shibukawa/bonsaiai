@@ -1,6 +1,7 @@
 package iron
 
 import (
+	"encoding/binary"
 	"fmt"
 	"math"
 	"math/rand"
@@ -407,5 +408,55 @@ func TestImageRouter(t *testing.T) {
 	h.ImageAt = 12 // past the row
 	if _, err := newImageRouter(h, text, L, 0, func(int) bool { return false }); err == nil {
 		t.Fatal("an image router past the logits' row was taken")
+	}
+}
+
+// TestRowsPassTiles checks x's stream in objects of sb rows (iron_moep's stream_x_tiles): each
+// expert's rows by k-block and object, zeros past its count (over a stale buffer), gate then up,
+// and the counts' padding and tail words.
+func TestRowsPassTiles(t *testing.T) {
+	const K, top, sb, a = 2 * moeKT, 2, 4, 16
+	rows := make([]byte, 2*3*K) // 3 tokens, value t*K + i (as bf16 bits)
+	for i := 0; i < 3*K; i++ {
+		rows[2*i], rows[2*i+1] = byte(i), byte(i>>8)
+	}
+	groups := [][]int{{0, 2, 3, 5, 4}, nil, {1}} // choices: token = choice / top
+	buf := make([]byte, 1<<16)
+	for i := range buf {
+		buf[i] = 0xff
+	}
+	rt := &moeRoute{pass: make([]int32, 6), row: make([]int32, 6)}
+	objs := 2 * (K / moeKT) * 4 // the stream's
+	ps := rowsPass(rt, 0, groups, rows, a, K, top, moeTiles{sb: sb, objs: objs}, &buf)
+	word := func(e int) int { return int(int32(binary.LittleEndian.Uint32(ps.counts[4*e:]))) }
+	if word(0) != 5 || word(1) != 0 || word(2) != 1 || word(moePad) != a-6 || word(moeTail) != objs-2*2*3 {
+		t.Fatalf("counts %d %d %d pad %d tail %d", word(0), word(1), word(2), word(moePad), word(moeTail))
+	}
+	if rt.row[4] != 4 || rt.row[1] != 5 {
+		t.Fatalf("rows %v", rt.row)
+	}
+	val := func(x int) int { return int(binary.LittleEndian.Uint16(ps.xs[2*x:])) }
+	x := 0
+	for _, list := range groups {
+		n := (len(list) + sb - 1) / sb * sb
+		for g := 0; g < 2; g++ {
+			for kb := 0; kb < K/moeKT; kb++ {
+				for i := 0; i < n; i++ {
+					for j := 0; j < moeKT; j++ {
+						want := 0
+						if i < len(list) {
+							want = list[i]/top*K + kb*moeKT + j
+						}
+						if got := val(x); got != want {
+							t.Fatalf("x[%d] (row %d k-block %d) = %d, want %d", x, i, kb, got, want)
+						}
+						x++
+					}
+				}
+			}
+		}
+	}
+	if 2*x != len(ps.xs) {
+		t.Fatalf("stream of %d bytes, want %d", len(ps.xs), 2*x)
 	}
 }

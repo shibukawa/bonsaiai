@@ -175,7 +175,8 @@ AMD (`iron_lfm3speech.py`、書き出し `lfm3-audio-2b-tts.amd-npu2`):
 ## MOSS-SoundEffect v2.0 (`internal/sfx`、`bonsaiai-audio generate -m sfx`)
 
 - 構造 (OpenMOSS の MOSS-TTS の `moss_soundeffect_v2`): 文の符号器は Qwen3-1.7B の最後の隠れ状態 (最後の norm の後)、DiT は Wan 2.1 の 1.3B (30 ブロック、幅 1536、12 ヘッド、文の 512 行への交差注意)、VAE は DAC (潜在 128 チャネル、1 秒に 50、48 kHz モノラル、rates 8 5 4 3 2)。flow matching のオイラー法、shift 5、カードの既定は 100 ステップ、CFG 4
-- 負のプロンプトは空なので文脈はすべて 0、文の符号器は回さない。いつも 30 秒 (1500 フレーム) を消して欲しい長さを切り出す。プロンプトに「 duration: 10.0s」を付ける
+- 負のプロンプトは空なので文脈はすべて 0、文の符号器は回さない。参照は いつも 30 秒 (1500 フレーム) を消して欲しい長さを切り出す。プロンプトに「 duration: 10.0s」を付ける
+- 長い音: Core AI の DiT は窓ごとの関数 (`sfx.Lengths`: 1500、3000 フレーム = 30、60 秒、`fN`) を各ブロックのプログラムに持ち、音を覆う最短の窓で消す (`sfx.LengthFor`。30 秒以下は参照どおり 30 秒の窓から切り出す)。雑音は種の流れをそのまま延ばす (`NoiseFrames`: 最初の 1500 フレームは `Noise`、30 秒以下の音は窓が増えても同じ)。ステップの既定は窓に合わせて 100、50 (`StepsFor`、時間をそろえる)。重みは 1 回 (`llm.WriteAIFunctions`)。書き出しは `bonsaiai-dit-r2-…` (`DitRevision` 2、ビルドの記録 `dit_frames`)。Qualcomm の HTP はグラフの間で重みを共有できない (HNRD 2.41 で `QnnTensor_createContextTensor` が NOT_SUPPORTED) ので、60 秒の窓はグループごとに別のプログラムにする (`sfx.Paths.Windows`、`bonsaiai-dit-blocks-N-f3000-…`、files のキー `blocks-f3000`。`internal/sfx/backends.go` の `windowPrograms`)。重みはそれぞれに入る。前に作った store は sfx の役の `Revision` 4 で準備し直す。AMD の NPU は、書き出しの `model.json` の `frames` が窓で、60 秒の窓は別のグラフ `dit-pair-f3000-N` (`Windows` に入れる。重みは `dit-pair-N` のものを指す: `iron_dit.share_banks`。docs/amd-npu-models.md 27.4)。sfx の役の `Revision` 5 で準備し直す。r1 の書き出し、窓のない AMD の書き出し、Intel、CPU interpreter は 30 秒まで (`Generator.MaxSeconds`)。窓を替えるときは前の窓のプログラムを閉じてから開く。models prepare (Warm) は 30 秒の窓だけをコンパイルし、60 秒は初めて使うときにコンパイルする (M3 で 7 分)
 - `.pth` は Go で読む (`internal/torchzip`: torch.save の zip と pickle、torch.save が書く opcode だけ)。DAC の weight norm は変換のときに g·v/|v| に畳む
 - models.yaml は 2 つ: `MOSS-SoundEffect-v2.0` (machine 16、文は fp16) と `-lut8` (machine 8、`moss-soundeffect:8g`)。`sfx.Formats`: 16 GB 以上は文 fp16 / DiT lut8、それ未満はどちらも lut8 で、文の符号器の層 0、1、2、26、27 を fp16 に (`TextFP16`)。Intel は int8 で同じ 5 層を fp16
 - CPU が計算に使う表 (トークンの埋め込み、最後の norm、DiT の時刻の埋め込みなど 39 個) を `sfx-tables.safetensors` (0.69 GB、`chat.WrittenTables`) に切り出して取得元と共有するので、実行にチェックポイント (11.5 GB) は要らない。チェックポイントは変換と表を書くときだけ取る
@@ -226,6 +227,8 @@ AMD (`iron_lfm3speech.py`、書き出し `lfm3-audio-2b-tts.amd-npu2`):
 
 | 機械 | 結果 |
 |---|---|
+| M3 16 GB、Core AI、16 GB の構成、窓ごと | 30 秒 (1500): 1 ステップ 1.8 秒、100 ステップで 3 分。60 秒 (3000): 1 ステップ 4.5 秒、50 ステップで 3 分 44 秒、復号 20 秒、初回のコンパイル 7 分 |
+| M3 16 GB、1 ブロック (lut8) の長さごとの時間 | 250: 5.0 ms、500: 8.2 ms、1000: 17.9 ms、1500: 29.8 ms (ほぼ長さに比例、自己注意だけ 2 乗に近い)。1500 での内訳は自己注意 41 %、交差注意 21 %、FFN 43 % (FFN は計算で律速: 6.7 TFLOP/s、fp16 の重みでも 15 % 遅いだけ)。自己注意の核 (12 x 1500 x 1500) は 7.5 ms で FFN の速さなら 2 ms: スコアの読み書きと別々の matmul / softmax |
 | M3 16 GB、Core AI、`:8gb`、5 秒、30 ステップ | 全部 NE。文の符号器 1.6 秒、読み込み 0.1 秒、1 ステップ 1.8 秒、合わせて 55 秒 (初回は文の符号器 15 秒、読み込み 3 分 20 秒)。2 回の出力はバイト単位で同じ |
 | M1、Core AI、5 秒、30 ステップ、表から | 全部 NE。1 分 31 秒 (fp16)、1 分 43 秒 (lut8)。DAC は 5 秒の潜在を 4.1 秒 (CPU と相対 RMS 0.0085) |
 | Ryzen AI 9 365 | 速度 1 回 1.24 秒 (1 ブロック 41 ms)、CFG の 1 ステップ 2.8 秒。DAC は 5 秒に 1.5 秒 (CPU 5.7 秒、SNR 34.5 dB)。5 秒を 25 ステップで 1 分 06 秒。最大 4.71 (fp16) / 4.75 (lut8) GiB (10 秒)。IRON の書き出し 28 秒 |
@@ -272,6 +275,8 @@ AMD (`iron_lfm3speech.py`、書き出し `lfm3-audio-2b-tts.amd-npu2`):
 - `bonsaiai-audio` で Core ML を Neural Engine に使うこと: Mac では Core AI だけ
 - Whisper の lut6: WER 4.87 % (lut8 4.43 %)、主に符号器で落ちる。Whisper の fp16 を既定に: 2 部分で生成が半分ほどの速さ、書き起こしは同じ
 - Whisper の符号器の `qchunk` 500: 速くならない。`LayerNormMax`: 変わらない (fp16 のあふれではない)
+- MOSS の 30 秒より短い窓 (250、500、1000 フレームの関数): 1 ステップは 0.3、0.6、1.1 秒に縮むが、10 秒や 20 秒の窓ではモデルが最初の 2 秒ほどだけ音を出し、残りは無音 (-78 dB)。プログラムは正しい (30 秒の関数は r1 のプログラムと同じ入力で同じ出力)。モデルは 30 秒の窓で学習したらしい。長い窓 (60 秒) は最後まで音が出る
+- MOSS の 120 秒の窓 (6000 フレーム、25 ステップ): 84 秒目あたりから最後まで無音、音のあるところも 60 秒の窓より小さい (-30〜-45 dB)。初回のコンパイルが M3 で 1 時間 46 分、1 ステップ 14〜30 秒
 - MOSS の文の符号器の素の int8 (NE で inf)、lut4 (127 %)、kmeans-minmax の lut8 (19 %)。DiT の lut6 (12.5 %)
 - Magenta の one-hot の表引きを NE で: 機械の NE 全体が止まった
 - Magenta の言語モデルを AMD の NPU に (`iron_magenta_lm.py`): 1 フレームに temporal 34 ms と depth 58 ms で CPU と同じ速さ、しかも復号器と NPU を取り合う。書き出しは 2026-12-05 に消した (最後にあるのは `54b6ab59`)

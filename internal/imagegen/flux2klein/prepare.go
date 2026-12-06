@@ -6,12 +6,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime/debug"
-	"time"
 
-	"github.com/shibukawa/bonsaiai/internal/cache"
 	"github.com/shibukawa/bonsaiai/internal/chat"
-	"github.com/shibukawa/bonsaiai/internal/llm"
+	"github.com/shibukawa/bonsaiai/internal/imagegen/exportprep"
 )
 
 // Setup is what Prepare makes ready.
@@ -32,75 +29,42 @@ type Setup struct {
 }
 
 // Prepare makes FLUX.2 klein ready in s.Dir for Apple's Neural Engine, as bonsaiai-chat makes its
-// models ready: it downloads the checkpoint files that are missing, converts the export that is
-// missing and returns its directory. NAME.done, written last, says an export is whole; one cut
-// off is converted again. The export is the one models.yaml pins for s.Slot; the recipe is read
-// only to convert one (none pinned, or the pinned one in no source), which records what it was
-// made with in its build.json.
+// models ready (exportprep.Apple.Prepare): the export models.yaml pins for s.Slot, else it
+// downloads the checkpoint files that are missing and converts it, with its DeviceExport when it
+// has one. The recipe is read only to convert one (none pinned, or the pinned one in no source),
+// which records what it was made with in its build.json.
 func Prepare(ctx context.Context, s Setup) (string, error) {
-	log := s.Log
-	if log == nil {
-		log = io.Discard
-	}
-	name, pinned, err := exportName(ctx, s)
-	if err != nil {
-		return "", err
-	}
-	out := filepath.Join(s.Dir, name)
-	if llm.FetchExport(ctx, out, out+".done") { // here, or from the shared layers
-		return out, nil
-	}
-	// converted here: the options and the name a build gives them (the recipe's)
-	o, err := buildOptions(s)
-	if err != nil {
-		return "", err
-	}
-	if pinned {
-		// the pinned export is in no source: the one this build makes, when it is here
-		out = filepath.Join(s.Dir, ExportName(s.Name, o))
-		if llm.FetchExport(ctx, out, out+".done") {
-			return out, nil
-		}
-	}
-	if err := fetchCheckpoint(ctx, s.Name, out, log); err != nil {
-		return "", err
-	}
-	if err := os.MkdirAll(s.Dir, 0o755); err != nil {
-		return "", err
-	}
-	dout := DeviceExport(out)
-	for _, d := range []string{out, dout} {
-		if err := os.RemoveAll(d); err != nil {
-			return "", err
-		}
-	}
-	fmt.Fprintf(log, "converting %s (%dx%d, Qwen3 %s, DiT %s): a few minutes; the first load then compiles the programs for the NPU\n",
-		filepath.Base(out), o.Width, o.Height, o.TextFormat, o.DitFormat)
-	t0 := time.Now()
-	if err := Convert(chat.RepoDir(s.Repo), out, o, log); err != nil {
-		return "", err
-	}
-	fmt.Fprintf(log, "converted in %s\n", time.Since(t0).Round(time.Second))
-	debug.FreeOSMemory()
-	// the DeviceExport, when the export has one, is whole too (converted with it)
-	if _, err := os.Stat(filepath.Join(dout, "manifest.json")); err == nil {
-		if err := recordBuild(dout, o, true); err != nil {
-			return "", err
-		}
-		if err := cache.WriteDone(dout+".done", dout); err != nil {
-			return "", err
-		}
-		llm.ShareExport(ctx, dout)
-	}
-	if err := recordBuild(out, o, false); err != nil {
-		return "", err
-	}
-	if err := cache.WriteDone(out+".done", out); err != nil {
-		return "", err
-	}
-	// a Core AI export goes in the shared layers that are written (llm.SharedExports)
-	llm.ShareExport(ctx, out)
-	return out, nil
+	var o ConvertOptions
+	return exportprep.Apple{
+		Dir: s.Dir, Model: s.Name, Log: s.Log,
+		Name: func() (string, bool, error) { return exportName(ctx, s) },
+		Build: func() (string, error) {
+			// the options and the name a build gives them (the recipe's)
+			var err error
+			o, err = buildOptions(s)
+			return ExportName(s.Name, o), err
+		},
+		Clear: func(out string) []string { return []string{out, DeviceExport(out)} },
+		Note: func(out string) string {
+			return fmt.Sprintf("converting %s (%dx%d, Qwen3 %s, DiT %s): a few minutes; the first load then compiles the programs for the NPU",
+				filepath.Base(out), o.Width, o.Height, o.TextFormat, o.DitFormat)
+		},
+		Convert: func(out string, log io.Writer) error { return Convert(chat.RepoDir(s.Repo), out, o, log) },
+		Record: func(ctx context.Context, out string) error {
+			// the DeviceExport, when the export has one, is whole too (converted with it)
+			if dout := DeviceExport(out); fileExists(filepath.Join(dout, "manifest.json")) {
+				if err := exportprep.Finish(ctx, dout, func(d string) error { return recordBuild(d, o, true) }); err != nil {
+					return err
+				}
+			}
+			return recordBuild(out, o, false)
+		},
+	}.Prepare(ctx)
+}
+
+func fileExists(p string) bool {
+	_, err := os.Stat(p)
+	return err == nil
 }
 
 // fetchCheckpoint downloads the files of model name's repository Convert reads (models.yaml
@@ -111,11 +75,5 @@ func fetchCheckpoint(ctx context.Context, name, out string, log io.Writer) error
 	if err != nil {
 		return err
 	}
-	if err := chat.FetchFiles(ctx, want, log); err != nil {
-		return err
-	}
-	if err := llm.MayConvert(ctx, out); err != nil {
-		return err
-	}
-	return ctx.Err()
+	return exportprep.FetchCheckpoint(ctx, want, out, log)
 }

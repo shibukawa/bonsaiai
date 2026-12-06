@@ -16,4 +16,7 @@ const FormatVersion = 2
 // 1: Anima on the Hexagon NPU (2026-12-03). 2: a head norm's weight in its RmsNorm's gamma, the
 // RoPE's turned halves as a 1 x 1 Conv2d (findHeadRules). (Linears of 8 bit activations were tried
 // as 3 and 4 and taken out: docs/design/qualcomm.md section 11; their contexts are built again.)
-const ImageRulesVersion = 2
+// 3: bonsaiai-image's recognition models faster (section 13): erf and clip in the rows' form, the
+// rows' form of a prime number of rows as 1 x R, an average pool of windows apart as a mean, the
+// scores' scale on the queries, PreciseActivations' SiLU in four operations (2026-12-06).
+const ImageRulesVersion = 3

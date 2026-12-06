@@ -1305,7 +1305,7 @@ go run ./cmd/bonsaiai-audio tts --lang ja -o out.wav こんにちは   # 初回�
 
 ## 27. MOSS-SoundEffect v2.0: 効果音 (`bonsaiai-audio generate -m sfx`、2026-11-19)
 
-OpenMOSS の MOSS-SoundEffect v2.0 (Apache-2.0) で、英語か中国語の説明から最長 30 秒の 48 kHz の効果音を作る。設計の記録は design.md 16.255。
+OpenMOSS の MOSS-SoundEffect v2.0 (Apache-2.0) で、英語か中国語の説明から最長 60 秒の 48 kHz の効果音を作る (30 秒を超える音は 60 秒の窓、27.4)。設計の記録は design.md 16.255。
 
 ### 27.1 構成 (`tools/amd/iron_moss_sfx.py`)
 
@@ -1314,6 +1314,8 @@ OpenMOSS の MOSS-SoundEffect v2.0 (Apache-2.0) で、英語か中国語の説�
 | `text/` | Qwen3-1.7B の 28 層 (256 行、因果)。入力はホストが引いたトークンの埋め込み、出力は最後の層の隠れ状態 (最後の norm はホスト)。`--text bf16` か `q8` |
 | `dit-context/` | text_embedder (512 行の文の符号器の出力 → 1536) |
 | `dit-blocks-N/` | DiT のブロック N..N+4 (1536 行、鍵は 1500): 自己注意 (RoPE)、512 行の文への cross、FFN。最初の組は patch_embedding、最後の組は head。入力 `x`、`ctx`、`mod` (変調の行、平ら) |
+| `dit-textkv/`、`dit-pair-N/` | `--cfg-pair` (レシピの既定): CFG の 2 つの分岐を 1 回で回す組 (分岐ごとに 1536 行) と、文の K/V を生成ごとに 1 回だけ作るグラフ (組の state に書く) |
+| `dit-pair-f3000-N/` | `--frames 1500 3000`: 60 秒の窓 (3000 フレーム、分岐ごとに 3072 行) の組。重みは `dit-pair-N/` のもの (27.4) |
 | `host/` | ホストの表: トークンの埋め込みと最後の norm (bf16)、時刻の埋め込みと scale_shift_table (float32) |
 | `dac-N/` | DAC の復号器の 5 段 (`tools/amd/iron_moss_dac.py`)。時間が行、チャネルが列。畳み込みは im2col と GEMM (HIGHEST)、Snake は float32 のカーネル (`kernels/snake_f32.cc`) |
 
@@ -1348,6 +1350,14 @@ go run ./tools/amd/irongraph ~/models/moss-soundeffect-v2.0.amd-npu2/dit-blocks-
 BONSAIAI_TEST_SFX_AMD_EXPORT=~/models/moss-soundeffect-v2.0.amd-npu2 BONSAIAI_TEST_SFX_CPU_DAC_DIR=DIR_OF_MLPACKAGES go test ./internal/sfx -run TestAMDDAC -v
 go run ./cmd/bonsaiai-audio generate -m sfx --duration 5s "A dog barking loudly in a park."
 ```
+
+### 27.4 60 秒の窓 (`--frames 1500 3000`、レシピの版 7、2026-12-06)
+
+Core AI と同じく、30 秒を超える音は 60 秒 (3000 フレーム) の窓で作る (`sfx.LengthFor`、既定のステップは 50)。
+
+- **重みは 1 回**: `dit-pair-f3000-N/` は `dit-pair-N/` と同じ param の bank を持つので、`iron_dit.share_banks` で `../dit-pair-N/` の像を指す (書き出しは 6.4 GB のまま)。そのため RoPE の角度の param は書き出しのいちばん長い窓の行 (3072) で両方に持ち、分岐ごとに先頭の行 (`angles[0:R]`) で回す (以前は 2 つの分岐の分を縦に並べた表で 1 回)。30 秒の組の出力は版 6 のグラフとビット単位で同じ (irongraph の check の出力で比べた)
+- **ホスト**: `model.json` の `frames` が窓 (`sfx.Paths.Frames`)。窓を替えるときは前の窓の組を閉じてから開く (`sfx.Generator.Load`)。分岐の行は窓のフレームを 512 に切り上げたもの (`pairRows`)
+- **測定** (Ryzen AI 9 365): 組 1 つ 324 → 657 ms、1 ステップ 2.0 → 4.3〜4.5 秒。45 秒・50 ステップで 3 分 34 秒、60 秒・50 ステップで 3 分 39 秒。音は最後まで出ている (1 秒ごとの音量: 45 秒の波 -38〜-39 dB、60 秒の雨 -30〜-31 dB、40 秒の犬は吠え声と -75 dB の間が最後まで交互)。コンパイルはない (Core AI の 60 秒の窓は初回に M3 で約 7 分)。書き出しは 60 秒の組の分 1 分ほど延びる
 
 ## 28. Magenta RealTime 2 の SpectroStream の復号器 (`bonsaiai-audio generate`、2026-11-19)
 

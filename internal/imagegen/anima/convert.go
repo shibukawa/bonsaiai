@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/shibukawa/bonsaiai/internal/chat"
+	"github.com/shibukawa/bonsaiai/internal/imagegen/hostmath"
 	"io"
 	"maps"
 	"os"
@@ -308,7 +309,7 @@ func writeTextFiles(ck Checkpoint, out string, w *mil.Weights) error {
 		}
 		b := make([]byte, 2*len(v))
 		for i, x := range v {
-			binary.LittleEndian.PutUint16(b[2*i:], bf16(x))
+			binary.LittleEndian.PutUint16(b[2*i:], hostmath.BF16(x))
 		}
 		if err := os.WriteFile(filepath.Join(out, "text", t.file), b, 0o644); err != nil {
 			return err

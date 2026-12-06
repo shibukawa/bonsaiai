@@ -3,9 +3,8 @@ package ming
 import (
 	"fmt"
 	"math"
-	"runtime"
-	"sync"
 
+	"github.com/shibukawa/bonsaiai/internal/imagegen/hostmath"
 	"github.com/shibukawa/bonsaiai/internal/imagegen/ming/mil"
 )
 
@@ -46,30 +45,6 @@ func readTimeEmbed(root string, c mil.Dit) (*timeEmbed, error) {
 	return te, err
 }
 
-// linear is w (out x in) times x plus b, in float64 sums.
-func linear(w, b, x []float32) []float32 {
-	in := len(x)
-	out := make([]float32, len(w)/in)
-	var wg sync.WaitGroup
-	n := runtime.NumCPU()
-	for k := range n {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for o := k; o < len(out); o += n {
-				s := float64(b[o])
-				row := w[o*in : (o+1)*in]
-				for i, v := range x {
-					s += float64(row[i]) * float64(v)
-				}
-				out[o] = float32(s)
-			}
-		}()
-	}
-	wg.Wait()
-	return out
-}
-
 // mods is a step's modulation rows at the model's time t (1 - sigma; times t_scale): every
 // modulated block's 1 + scale_msa, tanh(gate_msa), 1 + scale_mlp, tanh(gate_mlp), then the final
 // layer's 1 + scale, each hidden wide.
@@ -83,15 +58,15 @@ func (te *timeEmbed) mods(c mil.Dit, t float64) []float32 {
 		a := float64(float32(t) * fr)
 		f[k], f[half+k] = float32(math.Cos(a)), float32(math.Sin(a))
 	}
-	h := linear(te.w0, te.b0, f)
+	h := hostmath.Linear(te.w0, te.b0, f)
 	for i, v := range h {
 		h[i] = v / (1 + float32(math.Exp(-float64(v))))
 	}
-	emb := linear(te.w2, te.b2, h)
+	emb := hostmath.Linear(te.w2, te.b2, h)
 	E := c.Hidden
 	var out []float32
 	for _, b := range te.blocks {
-		m := linear(b[0], b[1], emb)
+		m := hostmath.Linear(b[0], b[1], emb)
 		for j := range E {
 			m[j] += 1                                        // 1 + scale_msa
 			m[E+j] = float32(math.Tanh(float64(m[E+j])))     // gate_msa
@@ -104,7 +79,7 @@ func (te *timeEmbed) mods(c mil.Dit, t float64) []float32 {
 	for i, v := range emb {
 		se[i] = v / (1 + float32(math.Exp(-float64(v))))
 	}
-	fm := linear(te.fw, te.fb, se)
+	fm := hostmath.Linear(te.fw, te.fb, se)
 	for j := range fm {
 		fm[j] += 1
 	}

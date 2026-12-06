@@ -27,7 +27,7 @@ macOS では `go run ./cmd/bonsaiai-dev powerbench` で、Core ML モデルの�
 - LFM3 (d1-2B などの判定モデルを含む)、LFM3-VL の視覚エンコーダ、LFM3-Audio / LFM3-Omni の音声エンコーダと音声出力
 - Gemma 4 (gemma-4-E2B-it)
 - Qwen3.5 (Qwen3.5-4B などのテキスト部分。CPU での照合のみ)、Qwen3 (Qwen3-0.6B と 1.7B。`bonsaiai-chat -m qwen3`)
-- Qwen3.5-MoE / Qwen3.6 (`qwen3_5_moe`: Qwen3.6-35B-A3B。Core AI のみ。専門家は `bonsaiai-dev mxfp4` が書くチェックポイントの MXFP4 のまま CPU で回す。`bonsaiai-chat -m Qwen3.6-35B-A3B` なら初回にそれを書く)
+- Qwen3.5-MoE / Qwen3.6 (`qwen3_5_moe`: Qwen3.6-35B-A3B。Core AI のみ。専門家は `bonsaiai-dev mxfp4` が書くチェックポイントの MXFP4 のまま CPU で回す。カタログからは外れ、Qwen4-35B-A3B (`qwen4_moe`) に代わった)
 - BERT 系エンコーダ、PLaMo-Embedding-1B
 - PLaMo 3 (PLaMo 3 Translate 2B。CPU と OpenVINO の CPU での照合のみ。`bonsaiai-chat -m plamo-3-translate-2b` で翻訳)
 - Whisper (whisper-large-v3-turbo。音声エンコーダは `-arch whisper-encoder`、クロス注意のキーと値は `-arch whisper-cross`)
