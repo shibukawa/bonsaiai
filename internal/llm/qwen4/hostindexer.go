@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"sync"
 
 	"github.com/shibukawa/bonsaiai/internal/llm"
 	"github.com/shibukawa/bonsaiai/internal/llm/blocks"
@@ -51,8 +52,11 @@ type hostIndexer struct {
 	keys                            []float32 // groups × d
 	done                            int       // the complete groups whose keys are made
 	row                             []float32 // a raw key, decoded
-	qs, scores, sel                 []float32 // Choose's, kept for the next query
+	scratch                         sync.Pool // *chooseBufs: Choose's (called a query a goroutine at once)
 }
+
+// chooseBufs are a Choose's arrays, kept for the next.
+type chooseBufs struct{ qs, scores, sel []float32 }
 
 func newHostIndexer(c *Config, w []float32) *hostIndexer {
 	norm := make([]float32, len(w))
@@ -113,17 +117,23 @@ func (x *hostIndexer) Choose(q []byte, count int, keep []bool) bool {
 	}
 	d, g := x.d, x.g
 	complete := min(count/g, x.done)
-	x.qs = grow(x.qs, x.heads*d)
-	vecops.F16ToF32(x.qs, q[:2*len(x.qs)])
-	x.scores = grow(x.scores, complete)
-	scores := x.scores
+	bufs, _ := x.scratch.Get().(*chooseBufs)
+	if bufs == nil {
+		bufs = &chooseBufs{}
+	}
+	defer x.scratch.Put(bufs)
+	bufs.qs = grow(bufs.qs, x.heads*d)
+	qs := bufs.qs
+	vecops.F16ToF32(qs, q[:2*len(qs)])
+	bufs.scores = grow(bufs.scores, complete)
+	scores := bufs.scores
 	scale := float32(1 / math.Sqrt(float64(d)))
-	if !scoreKernel(scores, x.keys, x.qs, x.heads, d, scale) {
+	if !scoreKernel(scores, x.keys, qs, x.heads, d, scale) {
 		for k := range complete {
 			key := x.keys[k*d : (k+1)*d]
 			var sum float32
 			for h := range x.heads {
-				if v := dot(x.qs[h*d:(h+1)*d], key); v > 0 {
+				if v := dot(qs[h*d:(h+1)*d], key); v > 0 {
 					sum += v
 				}
 			}
@@ -135,8 +145,8 @@ func (x *hostIndexer) Choose(q []byte, count int, keep []bool) bool {
 	thr := float32(math.Inf(-1))
 	if complete > n {
 		// the budget's last, and the groups tied with it (as the program): the n-th largest
-		x.sel = append(x.sel[:0], scores...)
-		thr = nthLargest(x.sel, n-1)
+		bufs.sel = append(bufs.sel[:0], scores...)
+		thr = nthLargest(bufs.sel, n-1)
 	}
 	for k, s := range scores {
 		if s >= thr {
@@ -158,8 +168,14 @@ func grow(b []float32, n int) []float32 {
 	return b[:n]
 }
 
-// nthLargest is the k-th largest (from 0) of v, which it reorders: a quickselect.
+// nthLargest is the k-th largest (from 0) of v, which it reorders: a quickselect (a NaN taken
+// for the least).
 func nthLargest(v []float32, k int) float32 {
+	for i, x := range v {
+		if x != x {
+			v[i] = float32(math.Inf(-1))
+		}
+	}
 	lo, hi := 0, len(v)-1
 	for lo < hi {
 		p := v[lo+(hi-lo)/2]

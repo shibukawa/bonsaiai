@@ -1,6 +1,9 @@
 package qwen4
 
 import (
+	"sync"
+
+	"github.com/shibukawa/bonsaiai/internal/vecops"
 	"math"
 	"math/rand/v2"
 	"slices"
@@ -46,6 +49,44 @@ func TestScoresAndSelect(t *testing.T) {
 			if got := nthLargest(slices.Clone(v), k); got != s[k] {
 				t.Errorf("%d values, k %d: %v, want %v", size, k, got, s[k])
 			}
+		}
+	}
+}
+
+// Choose is called a query a goroutine at once (decode's indexChoose): the same choices as
+// alone (go test -race finds a shared array).
+func TestChooseConcurrent(t *testing.T) {
+	x := &hostIndexer{d: 128, heads: 4, g: 4, budget: 64, dense: 16}
+	r := rand.New(rand.NewPCG(5, 6))
+	const groups = 200
+	x.keys = make([]float32, groups*128)
+	for i := range x.keys {
+		x.keys[i] = float32(r.NormFloat64())
+	}
+	x.done = groups
+	qs := make([][]byte, 32)
+	want := make([][]bool, len(qs))
+	for i := range qs {
+		q := make([]float32, 4*128)
+		for j := range q {
+			q[j] = float32(r.NormFloat64())
+		}
+		qs[i] = make([]byte, 2*len(q))
+		vecops.F32ToF16(qs[i], q)
+		want[i] = make([]bool, groups*4)
+		x.Choose(qs[i], groups*4, want[i])
+	}
+	got := make([][]bool, len(qs))
+	var wg sync.WaitGroup
+	for i := range qs {
+		got[i] = make([]bool, groups*4)
+		wg.Add(1)
+		go func(i int) { defer wg.Done(); x.Choose(qs[i], groups*4, got[i]) }(i)
+	}
+	wg.Wait()
+	for i := range qs {
+		if !slices.Equal(got[i], want[i]) {
+			t.Fatalf("query %d: other choices at once than alone", i)
 		}
 	}
 }
