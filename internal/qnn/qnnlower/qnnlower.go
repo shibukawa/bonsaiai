@@ -81,7 +81,7 @@ func lower(g *qnn.Graph, fn *milspec.Function, weights io.ReaderAt, ranges map[s
 		g: g, weights: weights, ranges: ranges, rootDivide: r.rootDivide, expFloor: r.expFloor, precise: r.precise, rootDiv: map[string]bool{}, mlp: map[string]gatedMLP{}, taps: map[string]convTaps{}, made: map[string]*value{},
 		vals: map[string]*value{}, consts: map[string]*milspec.Value{}, alias: map[string]string{}, formed: map[*qnn.Tensor]*value{},
 		outName: map[string]string{},
-		skip:    map[string]bool{}, silu: map[string]string{}, expSigmoid: map[string]expSigmoid{}, rms: map[string]rmsNorm{}, rmsGamma: map[string]rmsGamma{}, rotate: map[string]string{}, quant: map[string]*milspec.Operation{}, qw: map[string]*value{},
+		skip:    map[string]bool{}, silu: map[string]string{}, scoreScale: map[string]float32{}, expSigmoid: map[string]expSigmoid{}, rms: map[string]rmsNorm{}, rmsGamma: map[string]rmsGamma{}, rotate: map[string]string{}, quant: map[string]*milspec.Operation{}, qw: map[string]*value{},
 		p: &Program{Inputs: map[string]*qnn.Tensor{}, Outputs: map[string]*qnn.Tensor{},
 			InShape: map[string][]int{}, OutShape: map[string][]int{}, Ops: map[string]int{}},
 	}
@@ -113,6 +113,9 @@ type lowerer struct {
 	outName map[string]string         // MIL values that are the function's outputs: the output's name
 	skip    map[string]bool           // operations folded into another (silu)
 	silu    map[string]string         // real_div outputs that are x / (1 + exp(-x)): their x
+	// scoreScale are the matmuls whose scores a constant scales before their softmax: the
+	// constant, put on x (findScaledScores)
+	scoreScale map[string]float32
 	// expSigmoid are the real_div outputs that are c / (1 + exp(z)) or x / (1 + exp(z)) (findSiLU)
 	expSigmoid map[string]expSigmoid
 	quant      map[string]*milspec.Operation // constexpr_blockwise_shift_scale outputs: weights in int8 or int4
@@ -183,6 +186,7 @@ func (l *lowerer) lower(fn *milspec.Function, block *milspec.Block, extra []stri
 	l.findConvTaps(block, producer)
 	l.findAbsScaled(block, producer)
 	l.findHeadRules(block, producer)
+	l.findScaledScores(block, producer)
 	var extras []string
 	for _, e := range extra {
 		if op := producer[e]; op != nil && op.GetType() != "const" && op.GetType() != "identity" && l.outName[e] == "" && !l.skip[e] {
@@ -664,8 +668,7 @@ func (l *lowerer) op(op *milspec.Operation) {
 	}
 	if a, ok := l.silu[name]; ok {
 		// x / (1 + exp(-x)) as x times sigmoid(x): the HTP's exp is about 5% off past e^7
-		x := l.inForm(l.value(a))
-		emit("ElementWiseMultiply", nil, x.t, l.sigmoid(name, x))
+		l.siluOf(name, l.inForm(l.value(a)), emit)
 		return
 	}
 	switch typ {
@@ -743,6 +746,15 @@ func (l *lowerer) op(op *milspec.Operation) {
 		l.check(err)
 		emit(reduceOps[typ], []qnn.Param{p, l.g.ParamBool("keep_dims", l.boolean(op, "keep_dims"))}, x.t)
 	case "matmul":
+		if c, ok := l.scoreScale[name]; ok {
+			// softmax(x yᵀ c) as softmax((x c) yᵀ)
+			x := l.in(op, "x")
+			xs := l.tmp(name+"__xscaled", x.shape)
+			l.node("ElementWiseMultiply", nil, []*qnn.Tensor{x.t, l.tensor(name+"__scale", qnn.TensorStatic, ones(len(x.shape)), f16Bytes(c))}, xs)
+			params := []qnn.Param{l.g.ParamBool("transpose_in0", l.boolean(op, "transpose_x")), l.g.ParamBool("transpose_in1", l.boolean(op, "transpose_y"))}
+			emit("MatMul", params, xs, l.in(op, "y").t)
+			return
+		}
 		params := []qnn.Param{l.g.ParamBool("transpose_in0", l.boolean(op, "transpose_x")), l.g.ParamBool("transpose_in1", l.boolean(op, "transpose_y"))}
 		if yc := l.maybeConst(op, "y"); yc != nil && l.form == nil && !keepBatchedConst {
 			if raw, ys := l.decode(yc); len(ys) == 4 && ys[0] > 1 && ys[1] > 1 && len(shape) == 4 {
@@ -802,8 +814,7 @@ func (l *lowerer) op(op *milspec.Operation) {
 		l.slice(op, name, shape, set)
 	case "silu":
 		// x times sigmoid(x), as blocks.SiLU's exp form is built (the HTP's exp is off past e^7)
-		x := l.in(op, "x")
-		emit("ElementWiseMultiply", nil, x.t, l.sigmoid(name, x))
+		l.siluOf(name, l.in(op, "x"), emit)
 	case "elu":
 		// max(x, 0) + alpha (exp(min(x, 0)) - 1), the exp's input floored at -30 (e^-30 is under
 		// fp16's smallest value, and the HTP's exp gives NaN or Inf for x of about -1e4 and below:
@@ -953,6 +964,25 @@ func (l *lowerer) op(op *milspec.Operation) {
 	default:
 		l.fail("operation %s (%s) is not supported", typ, name)
 	}
+}
+
+// siluOf is x sigmoid(x) for an operation name; under PreciseActivations h + h tanh(h) of h = x / 2,
+// the same as x (0.5 + 0.5 tanh(x / 2)) in four operations, not five (RTMDet-m's 112 SiLUs: a
+// call 60 → 54 ms; h + h tanh(h) gave rtmdet-m 50 % off on the HTP, h (1 + tanh(h)) is right).
+func (l *lowerer) siluOf(name string, x *value, emit func(string, []qnn.Param, ...*qnn.Tensor)) {
+	if !l.precise {
+		emit("ElementWiseMultiply", nil, x.t, l.sigmoid(name, x))
+		return
+	}
+	half := l.tensor(name+"__half", qnn.TensorStatic, ones(len(x.shape)), f16Bytes(0.5))
+	h := l.tmp(name+"__h", x.shape)
+	l.node("ElementWiseMultiply", nil, []*qnn.Tensor{x.t, half}, h)
+	th := l.tmp(name+"__tanh", x.shape)
+	l.node("Tanh", nil, []*qnn.Tensor{h}, th)
+	one := l.tensor(name+"__one", qnn.TensorStatic, ones(len(x.shape)), f16Bytes(1))
+	th1 := l.tmp(name+"__tanh1", x.shape)
+	l.node("ElementWiseAdd", nil, []*qnn.Tensor{th, one}, th1)
+	emit("ElementWiseMultiply", nil, h, th1)
 }
 
 // sigmoid is sigmoid(x) for an operation name: the HTP's Sigmoid, else, under PreciseActivations,
@@ -1880,4 +1910,73 @@ type expSigmoid struct {
 	z, x    string
 	c       float32
 	precise bool // the sigmoid's tanh form
+}
+
+// ScaledScores, when false, leaves the scores' scale where the program has it (TestImageRulesLeaveOthers).
+var ScaledScores = true
+
+// findScaledScores finds softmax(mul(matmul(x, y), c)) of a constant c, whose multiply nothing
+// else reads, to put c on x (scoreScale): the multiply of EfficientSAM's encoder's 3 × 4096 × 4096
+// scores, 430 → 407 ms the encoder (the queries' 3 × 4096 × 64 cost nothing) (MOSS-SoundEffect's DiT
+// took the same in its builder, sfx.scaledQueries). An image model's rule.
+func (l *lowerer) findScaledScores(block *milspec.Block, producer map[string]*milspec.Operation) {
+	if !ScaledScores {
+		return
+	}
+	uses := map[string]int{}
+	for _, op := range block.GetOperations() {
+		for _, a := range op.GetInputs() {
+			for _, b := range a.GetArguments() {
+				if n := b.GetName(); n != "" {
+					uses[n]++
+				}
+			}
+		}
+	}
+	for _, o := range block.GetOutputs() {
+		uses[o]++
+	}
+	arg := func(op *milspec.Operation, key string) string {
+		a := op.GetInputs()[key]
+		if a == nil || len(a.GetArguments()) != 1 {
+			return ""
+		}
+		return a.GetArguments()[0].GetName()
+	}
+	scalar := func(name string) (float32, bool) {
+		c, ok := l.consts[l.resolve(name)]
+		if !ok {
+			return 0, false
+		}
+		raw, shape := l.decode(c)
+		if numel(shape) != 1 || len(raw) != 2 {
+			return 0, false
+		}
+		return vecops.F16Value(binary.LittleEndian.Uint16(raw)), true
+	}
+	for _, sm := range block.GetOperations() {
+		if sm.GetType() != "softmax" {
+			continue
+		}
+		in := arg(sm, "x")
+		mul := producer[in]
+		if mul == nil || mul.GetType() != "mul" || uses[in] != 1 || l.outName[in] != "" {
+			continue
+		}
+		v, c, ok := arg(mul, "x"), float32(0), false
+		if c, ok = scalar(arg(mul, "y")); !ok {
+			v = arg(mul, "y")
+			if c, ok = scalar(arg(mul, "x")); !ok {
+				continue
+			}
+		}
+		mm := producer[v]
+		if mm == nil || mm.GetType() != "matmul" || uses[v] != 1 || l.outName[v] != "" {
+			continue
+		}
+		l.p.ImageRules = true
+		l.scoreScale[v] = c
+		l.alias[in] = v
+		l.skip[in] = true
+	}
 }

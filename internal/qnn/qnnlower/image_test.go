@@ -601,6 +601,7 @@ func TestImageRulesLeaveOthers(t *testing.T) {
 	b := backend(t)
 	set := func(on bool) {
 		qnnlower.RowsForm, qnnlower.NormUnscaled, qnnlower.CopyInputs, qnnlower.LinearConv, qnnlower.HeadRules = on, on, on, on, on
+		qnnlower.ScaledScores = on
 	}
 	defer set(true)
 	for _, p := range strings.Split(paths, ",") {

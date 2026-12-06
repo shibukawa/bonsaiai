@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math"
+	"slices"
 
 	"github.com/shibukawa/bonsaiai/internal/milspec"
 	"github.com/shibukawa/bonsaiai/internal/qnn"
@@ -115,6 +116,25 @@ func (l *lowerer) conv(op *milspec.Operation, name string, shape []int, set func
 	}
 	cout, cg, kh, kw := ws[0], ws[1], ws[2], ws[3]
 	groups := int(l.ints(op, "groups", 1)[0])
+	if !oneD && groups == x.shape[1] && cg == 1 && cout == groups && !l.has(op, "bias") && uniform(raw, 1/float32(kh*kw)) &&
+		l.str(op, "pad_type", "valid") != "same" && slices.Max(l.ints(op, "pad", 0, 0, 0, 0)) == 0 && dil[0] == 1 && dil[1] == 1 {
+		// a depthwise convolution of weights 1 / (kh kw) unpadded, an average pool (ONNX's
+		// AveragePool, internal/onnx avgPool), whose windows do not overlap: the mean of
+		// (N C Ho, kh, Wo, kw) over kh and kw, in NCHW. PP-OCR's recognizer's 3 x 2 of stride
+		// (3, 2) over (8, 384, 3, 80) took 32 of its 69 ms as DepthWiseConv2d (PoolAvg2d 75)
+		if int(strides[0]) == kh && int(strides[1]) == kw && x.shape[2]%kh == 0 && x.shape[3]%kw == 0 {
+			r := l.tmp(name+"__win", []int{x.shape[0] * x.shape[1] * shape[2], kh, shape[3], kw})
+			l.node("Reshape", nil, []*qnn.Tensor{x.t}, r)
+			p, err := l.g.ParamU32s("axes", name+"__axes", []uint32{1, 3})
+			l.check(err)
+			m := l.tmp(name+"__mean", []int{x.shape[0] * x.shape[1] * shape[2], 1, shape[3], 1})
+			l.node("ReduceMean", []qnn.Param{p, l.g.ParamBool("keep_dims", true)}, []*qnn.Tensor{r}, m)
+			t := l.out(name, shape)
+			l.node("Reshape", nil, []*qnn.Tensor{m}, t)
+			set(t)
+			return
+		}
+	}
 	var pad []int64
 	switch pt := l.str(op, "pad_type", "valid"); pt {
 	case "custom":
@@ -360,4 +380,15 @@ func (l *lowerer) gelu(op *milspec.Operation, name string, shape []int, emit fun
 	a2 := l.tmp(name+"__a2", x.shape)
 	l.node("ElementWiseMultiply", nil, []*qnn.Tensor{a, c(float32(2 * math.Sqrt(2/math.Pi)))}, a2)
 	emit("ElementWiseMultiply", nil, x.t, l.sigmoid(name, &value{t: a2, shape: x.shape}))
+}
+
+// uniform reports whether the fp16 values raw are all v (to fp16's precision).
+func uniform(raw []byte, v float32) bool {
+	want := vecops.F16Bits(v)
+	for i := 0; i+1 < len(raw); i += 2 {
+		if binary.LittleEndian.Uint16(raw[i:]) != want {
+			return false
+		}
+	}
+	return len(raw) > 0
 }
