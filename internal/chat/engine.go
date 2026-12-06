@@ -21,6 +21,7 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/cache"
 	"github.com/shibukawa/bonsaiai/internal/chatwire"
 	"github.com/shibukawa/bonsaiai/internal/console"
+	devenv "github.com/shibukawa/bonsaiai/internal/dev"
 	"github.com/shibukawa/bonsaiai/internal/llm"
 	_ "github.com/shibukawa/bonsaiai/internal/llm/archs"
 	"github.com/shibukawa/bonsaiai/internal/llm/chain"
@@ -371,6 +372,7 @@ func Load(ctx context.Context, c Config) (*Engine, error) {
 	t0, allOnNPU := time.Now(), true
 	for ti, pkgs := range tiers {
 		t := tier{w: e.w}
+		release := func() {}
 		for i, pkg := range pkgs {
 			loaded++
 			// the package first (c262144-q8, of c262144-q8.parts.json), as a prepare's parts name
@@ -394,6 +396,11 @@ func Load(ctx context.Context, c Config) (*Engine, error) {
 				return nil, err
 			}
 			t.chains = append(t.chains, ch)
+			if i == 0 && len(pkgs) > 1 && e.dev.Info().Backend == "qnn" {
+				// room for the cache's chunks in the NPU's process domain of the first chain's
+				// attention, which the chains after it would fill (chain.Reserve)
+				release = ch.Reserve(int64(devenv.Int("qnn.reserve", 512)) << 20)
+			}
 			t.progs = append(t.progs, ch.Program(context.WithoutCancel(ctx)))
 			where := "all on the NPU"
 			if !ch.OnNPU() {
@@ -414,6 +421,7 @@ func Load(ctx context.Context, c Config) (*Engine, error) {
 			}
 			bar.Done(fmt.Sprintf("%s, %s%s, %s", console.Duration(bar.Elapsed()), perCall, parts, where))
 		}
+		release()
 		commonSmaller(t.progs)
 		s, err := t.session(cm)
 		if err != nil {

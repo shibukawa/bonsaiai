@@ -107,6 +107,9 @@ func (m *Model) ioBytes() int {
 type Meta struct {
 	Inputs, Outputs []TensorMeta
 	Ops             map[string]int
+	// ImageRules is the ImageRulesVersion the graph was built with when it took an image
+	// model's rules (Program.ImageRules), 0 when it took none.
+	ImageRules int `json:",omitempty"`
 }
 
 // TensorMeta is one application tensor of the graph.
@@ -119,6 +122,9 @@ type TensorMeta struct {
 // Meta returns the description of the model's inputs and outputs.
 func (m *Model) Meta() Meta {
 	md := Meta{Ops: m.Program.Ops}
+	if m.Program.ImageRules {
+		md.ImageRules = ImageRulesVersion
+	}
 	for name, t := range m.Program.Inputs {
 		md.Inputs = append(md.Inputs, TensorMeta{Name: name, ID: t.V2.ID, Dims: m.Program.InShape[name]})
 	}

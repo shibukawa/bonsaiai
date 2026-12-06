@@ -85,6 +85,8 @@ type hostLayer struct {
 	cb     []float32 // the bias of the choice (MXFP4.ChoiceBias), nil for none
 	// the same four tensors in their file, for reading an expert's ranges whole (Host.readIn)
 	src [4]io.ReaderAt
+	// nocache mirrors src via F_NOCACHE file descriptors (darwin) for cold expert reads
+	nocache [4]io.ReaderAt
 	// seen is, by expert, when its ranges were last found in memory or read (Host.fresh), in
 	// nanoseconds; made on first use
 	seen     []atomic.Int64
@@ -137,6 +139,7 @@ type Host struct {
 	shape   Shape
 	act     Act
 	files   []*safetensors.File
+	ncFiles []*os.File // F_NOCACHE descriptors mirroring files (darwin), closed by Close
 	layers  map[int]*hostLayer
 	warm    sync.WaitGroup
 	stop    chan struct{}
@@ -154,11 +157,15 @@ type Host struct {
 	zeroGate, zeroDown []float32
 	// runRow's arrays (*rowBufs), kept for the next token: made anew they were 217 KB a layer of
 	// gpt-oss-20b, and the collector's clearing and returning of them 16 % of the experts' CPU
-	rowBufs syncx.Pool[rowBufs]
+	rowBufs  syncx.Pool[rowBufs]
+	coldBufs syncx.Pool[[]byte] // per-expert scratch buffers for F_NOCACHE cold reads
 	// npu runs hot multi-row prefill experts on the Neural Engine (EnablePrefillNPU), nil otherwise
 	npu *hostPrefill
 	// minRatio (BONSAIAI_DEV=moe.min-ratio=R, default 0) skips trailing experts whose weight < R*w[0]
 	minRatio float32
+	// noCacheMax (BONSAIAI_DEV=moe.nocache=N, default 2, 0 disables) reads cold experts whose
+	// layer usage count <= N via F_NOCACHE into scratch buffers to avoid polluting page cache.
+	noCacheMax uint32
 
 	// for BONSAIAI_DEV's moe.time: the bytes of the experts a row ran, and those of them not in memory
 	// when it chose them (read from the disk for it)
@@ -179,11 +186,12 @@ func OpenHost(rec *HostRecord, sh Shape) (*Host, error) { return OpenHostWith(re
 
 // OpenHostWith maps the experts of rec, wiring them as p says when they do not all fit.
 func OpenHostWith(rec *HostRecord, sh Shape, p Placement) (*Host, error) {
-	h := &Host{shape: sh, act: rec.Act, layers: map[int]*hostLayer{}, debug: DebugTime()}
+	h := &Host{shape: sh, act: rec.Act, layers: map[int]*hostLayer{}, debug: DebugTime(), noCacheMax: 2}
 	if rec.Act.Kind != ActGptOss && rec.Act.Kind != ActSiLU {
 		return nil, fmt.Errorf("experts: the gated unit %q is not one the host runs", rec.Act.Kind)
 	}
 	files := map[string]*safetensors.File{}
+	ncFiles := map[string]*os.File{}
 	open := func(name string) (*safetensors.File, error) {
 		path, err := shardOf(rec.Checkpoint, name)
 		if err != nil {
@@ -198,22 +206,36 @@ func OpenHostWith(rec *HostRecord, sh Shape, p Placement) (*Host, error) {
 		}
 		files[path] = f
 		h.files = append(h.files, f)
+		if ncf, ncErr := openNoCache(path); ncErr == nil && ncf != nil {
+			ncFiles[path] = ncf
+			h.ncFiles = append(h.ncFiles, ncf)
+		}
 		return f, nil
 	}
-	mapped := func(name string, want int) ([]byte, io.ReaderAt, error) {
+	mapped := func(name string, want int) ([]byte, io.ReaderAt, io.ReaderAt, error) {
 		f, err := open(name)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		b, err := f.Map(name)
 		if err == nil && len(b) != want {
 			err = fmt.Errorf("experts: %s has %d bytes, want %d", name, len(b), want)
 		}
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		sec, _, err := f.Section(name)
-		return b, sec, err
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		var nc io.ReaderAt
+		if path, pErr := shardOf(rec.Checkpoint, name); pErr == nil {
+			if ncf := ncFiles[path]; ncf != nil && sec != nil {
+				_, off, sz := sec.Outer()
+				nc = io.NewSectionReader(ncf, off, sz)
+			}
+		}
+		return b, sec, nc, nil
 	}
 	floats := func(name string, want int) ([]float32, error) {
 		if name == "" {
@@ -287,7 +309,7 @@ func OpenHostWith(rec *HostRecord, sh Shape, p Placement) (*Host, error) {
 			if hl.sz[i] == 0 {
 				continue // a lowbit format's scales are in its rows
 			}
-			if *t.b, hl.src[i], err = mapped(t.name, E*hl.sz[i]); err != nil {
+			if *t.b, hl.src[i], hl.nocache[i], err = mapped(t.name, E*hl.sz[i]); err != nil {
 				h.Close()
 				return nil, err
 			}
@@ -315,7 +337,7 @@ func OpenHostWith(rec *HostRecord, sh Shape, p Placement) (*Host, error) {
 	h.first, h.usage, h.usageTo = first, NewUsage(n, sh.Experts), p.Usage
 	h.zeroGate, h.zeroDown = make([]float32, 2*I), make([]float32, H)
 	all, budget := h.wiring()
-	if v, _ := DebugOpt("wire"); p.Unwired || v == "0" {
+	if v, _ := DebugOpt("wire"); p.Unwired || v == "0" { // BONSAIAI_DEV=moe.wire=0: none wired (for measuring)
 		all, budget = false, 0
 	}
 	h.reads = !all
@@ -367,6 +389,13 @@ func OpenHostWith(rec *HostRecord, sh Shape, p Placement) (*Host, error) {
 	if mr, ok := DebugOpt("min-ratio"); ok && mr != "" {
 		if f, err := strconv.ParseFloat(mr, 32); err == nil && f > 0 && f < 1 {
 			h.minRatio = float32(f)
+		}
+	}
+	if nc, ok := DebugOpt("nocache"); ok {
+		if nc == "0" || nc == "off" || nc == "false" {
+			h.noCacheMax = 0
+		} else if n, err := strconv.ParseUint(nc, 10, 32); err == nil {
+			h.noCacheMax = uint32(n)
 		}
 	}
 	if pf, _ := DebugOpt("prefault"); pf == "wait" { // for measuring: every page in before the first run
@@ -556,6 +585,10 @@ func (h *Host) Close() {
 		f.Close()
 	}
 	h.files = nil
+	for _, f := range h.ncFiles {
+		_ = f.Close()
+	}
+	h.ncFiles = nil
 }
 
 // gateBias and downBias are expert e's biases of the gate and up products (2 inter) and of the
@@ -598,7 +631,7 @@ var oneRow = true
 // efficiency) 8 cores were no faster than 4 (0.49 and 0.46 ms back to back, 1.20 and 0.88 with
 // 1.2 ms between the layers), a core of efficiency or one that woke late holding a whole expert.
 // The values are Run's (the same kernel a row, the experts added in the same order).
-func (h *Host) runRow(hl *hostLayer, x []float32, idx []int, w []float32, out []float32) {
+func (h *Host) runRow(hl *hostLayer, x []float32, idx []int, w []float32, out []float32, cold [][]byte) {
 	H, I := h.shape.Hidden, h.shape.Inter
 	K := len(idx)
 	bufs := h.rowBufs.Get()
@@ -630,7 +663,13 @@ func (h *Host) runRow(hl *hostLayer, x []float32, idx []int, w []float32, out []
 	left.Store(int32(K * (piecesG + piecesD)))
 	gate := func(k, p int) {
 		e, x := idx[k], &ex[k]
-		gw, gs := hl.gw[e*gb:(e+1)*gb], hl.ge[e*ge:(e+1)*ge]
+		var gw, gs []byte
+		if cold != nil && cold[k] != nil {
+			cb := cold[k]
+			gw, gs = cb[:gb], cb[gb:gb+ge]
+		} else {
+			gw, gs = hl.gw[e*gb:(e+1)*gb], hl.ge[e*ge:(e+1)*ge]
+		}
 		bias := h.gateBias(hl, e)
 		lo, hi := p*rowsG, min((p+1)*rowsG, 2*I)
 		if f := hl.gf; f != nil {
@@ -652,7 +691,13 @@ func (h *Host) runRow(hl *hostLayer, x []float32, idx []int, w []float32, out []
 	}
 	down := func(k, p int) {
 		e, x := idx[k], &ex[k]
-		dw, ds := hl.dw[e*db:(e+1)*db], hl.de[e*de:(e+1)*de]
+		var dw, ds []byte
+		if cold != nil && cold[k] != nil {
+			cb := cold[k]
+			dw, ds = cb[gb+ge:gb+ge+db], cb[gb+ge+db:gb+ge+db+de]
+		} else {
+			dw, ds = hl.dw[e*db:(e+1)*db], hl.de[e*de:(e+1)*de]
+		}
 		lo, hi := p*rowsD, min((p+1)*rowsD, H)
 		if f := hl.df; f != nil {
 			rb := f.RowBytes(I)
@@ -806,6 +851,94 @@ func (h *Host) readRange(l, e, array int) (n int64, ok bool) {
 
 // readers are the reads of readChosen at once.
 const chosenReaders = 8
+
+// readColdNoCache reads infrequently used, non-resident experts directly via F_NOCACHE into
+// pooled scratch buffers so they do not evict hot experts from the OS page cache.
+// Any expert successfully read is cleared from byExpert so readChosen skips it.
+func (h *Host) readColdNoCache(layer int, hl *hostLayer, idx []int, byExpert [][]int) [][]byte {
+	E := h.shape.Experts
+	sz := hl.sizes(h.shape) // an expert's bytes of each array (a lowbit format's scales none)
+	gb, ge, db, de := sz[0], sz[1], sz[2], sz[3]
+	total := gb + ge + db + de
+	sizes := [4]int{gb, ge, db, de}
+	offs := [4]int{0, gb, gb + ge, gb + ge + db}
+	arrs := hl.arrays(h.shape)
+	now := time.Now().UnixNano()
+
+	type task struct {
+		k, e int
+	}
+	var tasks []task
+	for k, e := range idx {
+		if h.place != nil && h.place.on[layer*E+e].Load() {
+			continue
+		}
+		if hl.fresh(e, now) {
+			continue
+		}
+		if h.usage != nil && h.usage.Count(layer, e) > h.noCacheMax {
+			continue
+		}
+		// Only bypass page cache when the expert's main blocks are not already resident.
+		if in, ok := mem.Probe(arrs[0].b[e*gb:(e+1)*gb], 2); ok && in {
+			continue
+		}
+		tasks = append(tasks, task{k: k, e: e})
+	}
+	if len(tasks) == 0 {
+		return nil
+	}
+	cold := make([][]byte, len(idx))
+	var wg sync.WaitGroup
+	for _, t := range tasks {
+		bp := h.coldBufs.Get()
+		var buf []byte
+		if bp != nil && cap(*bp) >= total {
+			buf = (*bp)[:total]
+		} else {
+			buf = make([]byte, total)
+		}
+		cold[t.k] = buf
+		wg.Add(1)
+		go func(k, e int, dst []byte) {
+			defer wg.Done()
+			var readBytes int64
+			for a := range 4 {
+				if sizes[a] == 0 {
+					continue
+				}
+				n, err := hl.nocache[a].ReadAt(dst[offs[a]:offs[a]+sizes[a]], int64(e*sizes[a]))
+				readBytes += int64(n)
+				if err != nil && err != io.EOF || n != sizes[a] {
+					cold[k] = nil
+					return
+				}
+			}
+			h.dbgRead.Add(readBytes)
+		}(t.k, t.e, buf)
+	}
+	wg.Wait()
+	anyOK := false
+	for _, t := range tasks {
+		if cold[t.k] != nil {
+			byExpert[t.e] = nil
+			anyOK = true
+		}
+	}
+	if !anyOK {
+		return nil
+	}
+	return cold
+}
+
+func (h *Host) putColdBufs(cold [][]byte) {
+	for _, b := range cold {
+		if b != nil {
+			buf := b
+			h.coldBufs.Put(&buf)
+		}
+	}
+}
 
 // readChosen reads the experts a run chose (the rows of each in byExpert) that are neither wired
 // nor in memory, several ranges at once, before the cores run them. Those found there or read
@@ -978,12 +1111,19 @@ func (h *Host) Run(layer int, rows [][]float32, idx [][]int, w [][]float32, out 
 			byK[e] = append(byK[e], k)
 		}
 	}
+	var cold [][]byte
+	if len(rows) == 1 && oneRow && h.reads && h.noCacheMax > 0 && hl.nocache[0] != nil {
+		cold = h.readColdNoCache(layer, hl, idx[0], byExpert)
+		if cold != nil {
+			defer h.putColdBufs(cold)
+		}
+	}
 	if h.reads {
 		h.readChosen(layer, byExpert)
 	}
 	if h.stats != nil { // a row at a time, where runRow sums them
 		for r := range rows {
-			h.runRow(hl, rows[r], idx[r], w[r], out[r])
+			h.runRow(hl, rows[r], idx[r], w[r], out[r], nil)
 		}
 		return nil
 	}
@@ -991,7 +1131,7 @@ func (h *Host) Run(layer int, rows [][]float32, idx [][]int, w [][]float32, out 
 		if h.npu != nil {
 			h.npu.releaseSlots()
 		}
-		h.runRow(hl, rows[0], idx[0], w[0], out[0])
+		h.runRow(hl, rows[0], idx[0], w[0], out[0], cold)
 		return nil
 	}
 	if h.npu != nil && hl.gf == nil && hl.df == nil { // (the Neural Engine's program unpacks MXFP4)

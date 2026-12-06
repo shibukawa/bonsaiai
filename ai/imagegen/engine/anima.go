@@ -23,9 +23,10 @@ import (
 // Anima (circlestone-labs/Anima): Qwen3-0.6B and Anima's LLM adapter read the prompt, the
 // Cosmos-Predict2 2B DiT denoises the latents in flow-matching steps and the Qwen-Image VAE
 // decodes them. AMD's NPU runs the export of tools/amd/iron_anima.py (NAME.amd-npu2 of the eight
-// aspect ratios, here or in the sources); Apple's Neural Engine and Intel's NPU an export
-// converted from the checkpoint (Core AI's of the eight aspect ratios; OpenVINO IR of the size of
-// the setting size); a model of device cpu a Core ML export on the CPU interpreter.
+// aspect ratios, here or in the sources); Apple's Neural Engine, Intel's NPU and Qualcomm's Hexagon
+// NPU an export converted from the checkpoint (Core AI's of the eight aspect ratios; OpenVINO IR,
+// or Core ML packages lowered to QNN as they load, of the size of the setting size); a model of
+// device cpu a Core ML export on the CPU interpreter.
 
 // animaTool is the script that exports Anima for AMD's NPU.
 const animaTool = "tools/amd/iron_anima.py"
@@ -117,9 +118,15 @@ func animaOptions(m chat.Model, backend string) (anima.ConvertOptions, error) {
 		o.Sizes = aspect.SizesOf(aspect.All)
 		return o, anima.FromRecipe(m.Name, &o)
 	}
-	// Intel's NPU: what the recipe's intel.convert gives, the code's for the rest
+	// Intel's NPU: what the recipe's intel.convert gives, the code's for the rest; Qualcomm's
+	// Hexagon NPU: its qualcomm.convert, where the DiT over fixed rows (dit_rows) draws every
+	// aspect ratio from one export too
 	if err := anima.FromRecipe(m.Name, &o); err != nil {
 		return o, err
+	}
+	if len(o.DitRows) > 0 {
+		o.Sizes = aspect.SizesOf(aspect.All)
+		o.Width, o.Height = 1024, 1024 // the manifest's own: the default 1:1
 	}
 	if o.QChunk == 0 {
 		o.QChunk = 512 // M3: 25 % faster than 1024 at 1024 x 1024
@@ -159,7 +166,7 @@ func prepareAnima(e airole.PrepareEnv) (f airole.Files, err error) {
 		backend = llm.BackendCoreML // the CPU interpreter runs Core ML exports
 	}
 	if backend == "" {
-		return f, fmt.Errorf("ai/imagegen: no NPU here converts %s (Apple's Neural Engine, Intel's NPU)", m.Name)
+		return f, fmt.Errorf("ai/imagegen: no NPU here converts %s (Apple's Neural Engine, Intel's NPU, Qualcomm's Hexagon NPU)", m.Name)
 	}
 	o, err := animaOptions(m, backend)
 	if err != nil {
@@ -214,6 +221,12 @@ func loadAnima(ctx context.Context, g *generator, f airole.Files, e airole.LoadE
 				opts = append(opts, bonsaiai.WithBackend(exportDevice(man.Backend, e.NPU)))
 			} else if e.NPU.Device != "" {
 				opts = append(opts, bonsaiai.WithBackend(e.NPU.Device))
+				if e.NPU.Device == llm.BackendQNN {
+					// the Hexagon NPU at its highest clocks while the model is open (a chat's
+					// default polls the RPC and leaves the clocks to the driver): a DiT block of
+					// 1024 x 1024 took 133 ms so, 159 with the chat's vote
+					opts = append(opts, bonsaiai.WithPowerPolicy(bonsaiai.PowerPerformance))
+				}
 			}
 			if g.dev, err = bonsaiai.Open(ctx, opts...); err != nil {
 				return nil, err
@@ -236,21 +249,31 @@ func loadAnima(ctx context.Context, g *generator, f airole.Files, e airole.LoadE
 	if len(g.sizes) == 0 {
 		g.sizes = []image.Point{{}}
 	}
-	p, err := a.open(ctx, g.sizes[0])
-	if err != nil {
-		return nil, err
+	var checkpoint string
+	if man, err := anima.ReadProgramManifest(a.dir); err == nil && man.Rows > 0 && a.sized {
+		// a DiT over fixed rows (QNN's) opens at the size of its first picture, not the
+		// export's first only to open again (at 512 x 512 the DiT of 4096 rows loaded for
+		// nothing: 6 s)
+		checkpoint = man.Dit
+	} else {
+		p, err := a.open(ctx, g.sizes[0])
+		if err != nil {
+			return nil, err
+		}
+		checkpoint = p.Checkpoint
+		if !a.sized {
+			g.sizes = []image.Point{{p.Dit.Width, p.Dit.Height}}
+			a.at = g.sizes[0]
+		}
 	}
-	m := checkpointModel(g.model, p.Checkpoint)
+	m := checkpointModel(g.model, checkpoint)
+	var err error
 	if a.defaults, err = animaDefaults(m); err != nil {
-		p.Close()
+		a.close()
 		return nil, err
 	}
 	if m.Name != g.model.Name {
-		g.logf("the export is of %s (%s): drawing with its settings", m.Name, p.Checkpoint)
-	}
-	if !a.sized {
-		g.sizes = []image.Point{{p.Dit.Width, p.Dit.Height}}
-		a.at = g.sizes[0]
+		g.logf("the export is of %s (%s): drawing with its settings", m.Name, checkpoint)
 	}
 	return a, nil
 }
@@ -259,16 +282,14 @@ func (a *animaGen) open(ctx context.Context, size image.Point) (*anima.Pipeline,
 	if a.p != nil && a.at == size {
 		return a.p, nil
 	}
-	if a.p != nil {
-		a.p.Close()
-		a.p = nil
-	}
+	prev := a.p // its programs the new size runs too are taken over (anima.Reopen)
+	a.p = nil
 	w, h := 0, 0
 	if a.sized {
 		w, h = size.X, size.Y // an export of several sizes draws at the size (one of a size alone at its own)
 	}
 	t0 := time.Now()
-	p, err := anima.OpenAt(ctx, a.g.dev, a.dir, w, h, a.g.log)
+	p, err := anima.Reopen(ctx, a.g.dev, a.dir, w, h, a.g.log, prev)
 	if err != nil {
 		return nil, err
 	}

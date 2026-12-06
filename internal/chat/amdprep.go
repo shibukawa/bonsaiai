@@ -189,7 +189,9 @@ func amdExports() []string {
 // export, besides the weights (FetchWeights); config.json is the only one every repository has.
 var checkpointFiles = []string{"tokenizer.json", "tokenizer.jsonl", "tokenizer_config.json", "special_tokens_map.json",
 	"chat_template.jinja", "generation_config.json", "processor_config.json", "preprocessor_config.json",
-	"calibration.json"} // a d1 model's temperature (internal/systemone)
+	"calibration.json", // a d1 model's temperature (internal/systemone)
+	// Qwen4's tokenizer.json (its own is tiktoken's; tools/amd/iron_qwen4.py puts this one in the export)
+	"tokenizer-compat/tokenizer.json", "tokenizer-compat/chat_template.jinja"}
 
 // noteHandOverPin says on log that the export at dir, made by hand in ~/models (no entry.json:
 // its bytes are not known), runs in place of the one models.yaml pins under its name: ~/models

@@ -134,6 +134,18 @@ func f16ToF32Kernel(dst []float32, src []byte) int {
 	return n
 }
 
+//go:noescape
+func addF16F16C(acc *float32, src *byte, n int)
+
+// addF16Kernel runs 32 values at a time.
+func addF16Kernel(acc []float32, src []byte) int {
+	n := len(acc) &^ 31
+	if n > 0 {
+		addF16F16C(&acc[0], &src[0], n)
+	}
+	return n
+}
+
 var haveLUTRows = haveKernels && cpu.X86.HasFMA
 
 //go:noescape

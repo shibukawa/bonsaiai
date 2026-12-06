@@ -169,6 +169,10 @@ class FusedMLP(GatedMLP):
         self.gate_up_proj = Linear(c.hidden_size, 2 * c.intermediate_size, False, precision=c.precision)
 
     def body(self, x):
+        if getattr(self, "gu", None) is not None:
+            import iron_q4
+
+            return self.down_proj(iron_q4.glu_linear(x, self.gu))
         M = self.down_proj.in_features
         gate, up = self.gate_up_proj.split(x, M, M)
         return self.down_proj(self.act(gate) * up)
@@ -230,19 +234,169 @@ class Plamo3(CausalLM):
         def q(lin, fmt):
             lin.weight = iron_q4.q_param(np.asarray(lin.weight, np.float32), fmt)
 
+        c = self.config
+        q_per_kv = c.num_attention_heads // c.num_key_value_heads
+        q_chunks = 1 if q_per_kv == 2 else -(-q_per_kv // 4)
+        fuse = (
+            attn in ("q4", "q8")
+            and c.hidden_size % 512 == 0
+            and c.intermediate_size % 512 == 0
+            and c.head_dim == 128
+            and c.num_key_value_heads in (2, 4, 8)
+            and q_chunks * c.max_seq_len <= 8192
+            and all(l.cache.ring is None for l in self.model.layers)
+        )
+        if fuse:
+            iron_q4.install_glu()
         for layer in self.model.layers:
             if attn != "bf16":
                 q(layer.self_attn.qkv_proj, attn)
                 q(layer.self_attn.o_proj, attn)
-            q(layer.mlp.gate_up_proj, "q4")
+            if fuse:
+                w = np.asarray(layer.mlp.gate_up_proj.weight, np.float32)
+                M = layer.mlp.down_proj.in_features
+                layer.mlp.gu = iron_q4.glu_param(w[:M], w[M:], "q4")
+                layer.mlp.gate_up_proj = None
+            else:
+                q(layer.mlp.gate_up_proj, "q4")
             q(layer.mlp.down_proj, "q4")
-        q(self.lm_head, "q4")
-        c, m = self.config, self.model
+        if fuse:
+            w = np.asarray(self.lm_head.weight, np.float32)
+            pad = -len(w) % 512
+            self.lm_head.weight = iron_q4.q_param(np.pad(w, ((0, pad), (0, 0))), "q4")
+        else:
+            q(self.lm_head, "q4")
+        m = self.model
         embed = np.asarray(m.embed_tokens.weight).astype(bfloat16)
         iron_hostple._TABLES.setdefault(id(self), {})[iron_hostple.EMBED] = embed
         m.embed_tokens.weight = iron.param(np.zeros((1, c.hidden_size), bfloat16))  # no longer read
         self.embed_rows = iron.state((c.prefill_chunk, c.hidden_size), bfloat16, name=iron_hostple.EMBED)
         self.host_embed = True
+
+    @property
+    def bonsaiai_no_step_barrier(self) -> bool:
+        return self._resident_eligible()
+
+    def _resident_eligible(self) -> bool:
+        c = self.config
+        if not _QUANT["on"] or _QUANT["attn"] not in ("q4", "q8"):
+            return False
+        if c.hidden_size % 512 != 0 or c.intermediate_size % 512 != 0 or c.head_dim != 128:
+            return False
+        if c.num_key_value_heads not in (2, 4, 8):
+            return False
+        return (
+            all(getattr(l.mlp, "gu", None) is not None for l in self.layers)
+            and all(l.cache.ring is None for l in self.layers)
+            and all(
+                n.eps == c.eps
+                for l in self.layers
+                for n in (l.input_layernorm, l.post_attention_layernorm, l.pre_feedforward_layernorm, l.post_feedforward_layernorm)
+            )
+            and self.model.norm.eps == c.eps
+        )
+
+    def draw(self, logits, call):
+        from aie.iron.kernels.sample import ROW_WORDS
+        from iron.operators.sample import Sample
+
+        c, n = self.config, int(np.prod(logits.shape))
+        if n == c.vocab_size + c.vocab_size % 2:
+            return super().draw(logits, call)
+        _, drawn = Sample.step(logits.reshape(n), self.draws, self.drawn, row=call.position * ROW_WORDS,
+                               at=call.position, drawable=c.vocab_size)
+        return logits, iron.carry(token=drawn, position=call.position + 1)
+
+    def forward(self, x, call):
+        if not call.prompt and x.shape[0] == 1 and self._resident_eligible():
+            return self.resident(x, call)
+        return super().forward(x, call)
+
+    def resident(self, x, call):
+        import iron_dense_layer as dl
+
+        dl.unexpanded_loads()
+        c, layers = self.config, self.layers
+        af, mf, hf = _QUANT["attn"], "q4", "q4"
+        ab, mb, hb = dl.FMT_BYTES[af], dl.FMT_BYTES[mf], dl.FMT_BYTES[hf]
+        vocab_pad = -(-c.vocab_size // 512) * 512
+        win = (c.window - 1) if c.window else 0
+        Step = dl.dense_step_operator(
+            c.hidden_size,
+            c.intermediate_size,
+            c.num_attention_heads,
+            c.num_key_value_heads,
+            c.head_dim,
+            vocab_pad,
+            attn_fmt=af,
+            mlp_fmt=mf,
+            head_fmt=hf,
+            head_norms=True,
+            qkv_bias=False,
+            sandwich=True,
+            win=win,
+            cut=0,
+            max_seq=c.max_seq_len,
+        )
+        call.embeddings = x
+        pos = call.position
+        row = c.num_key_value_heads * c.head_dim
+        head_w = self.lm_head.weight.reshape(-1, hb)
+        dummy_b = iron.param(np.zeros((c.num_attention_heads * c.head_dim + 2 * c.num_key_value_heads * c.head_dim,), bfloat16))
+        common = dict(
+            eps=c.eps,
+            kw=pos * row,
+            apos=pos * c.head_dim,
+            nkv_full_1=iron.clamp(pos - 1, lo=0) // dl.TOK,
+            ntok=pos + 1,
+        )
+        if win > 0:
+            common["kfirst_slide"] = iron.clamp(pos - win, lo=0) * row
+            common["nkv_slide_1"] = iron.clamp(iron.clamp(pos, hi=win) - 1, lo=0) // dl.TOK
+        r_cur = x.reshape(c.hidden_size)
+        h_cur = r_cur
+        wpost_prev = layers[0].input_layernorm.weight
+        yh = None
+        for l, layer in enumerate(layers):
+            a, mlp = layer.self_attn, layer.mlp
+            kvn = int(np.prod(layer.cache.keys.shape))
+            angn = int(np.prod(layer.rope.table.shape))
+            phases = dl.PH_QKV | dl.PH_ATT | dl.PH_OUT | dl.PH_GLU | dl.PH_DOWN
+            if l == len(layers) - 1:
+                phases |= dl.PH_H
+            outs = Step.step(
+                a.qkv_proj.weight.reshape(-1, ab),
+                a.o_proj.weight.reshape(-1, ab),
+                mlp.gu.reshape(-1, mb),
+                mlp.down_proj.weight.reshape(-1, mb),
+                mlp.down_proj.weight.reshape(-1, mb),
+                head_w,
+                h_cur,
+                r_cur,
+                wpost_prev,
+                layer.input_layernorm.weight,
+                layer.post_attention_layernorm.weight,
+                layer.pre_feedforward_layernorm.weight,
+                layer.post_feedforward_layernorm.weight,
+                self.model.norm.weight,
+                dummy_b,
+                a.q_norm.weight,
+                a.k_norm.weight,
+                layer.rope.table.reshape(angn),
+                layer.cache.keys.reshape(kvn),
+                layer.cache.values.reshape(kvn),
+                kvn=kvn,
+                angn=angn,
+                phases=phases,
+                embed_only=(l == 0),
+                sliding=(not c.full(l)),
+                **common,
+            )
+            r_cur = outs[6]
+            h_cur = outs[8]
+            yh = outs[9]
+            wpost_prev = layer.post_feedforward_layernorm.weight
+        return self.draw(yh, call)
 
     def lookup(self, ids):
         # The embeddings from embed_rows, which the host filled with the call's tokens in order.

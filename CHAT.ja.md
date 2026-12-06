@@ -22,6 +22,7 @@ go run ./cmd/bonsaiai-chat models
 | `gemma-4-E4B-it` | chat | `tools`、`thinking` | 対話する (1 節) | `/v1/chat/completions` |
 | `Qwen3.5-4B` | chat | `tools`、`thinking` | 対話する (1 節) | `/v1/chat/completions` |
 | `plamo-embedding-1b` | embedding | `query` | 埋め込みで文を検索する (4 節) | `/v1/embeddings` |
+| `bekko-static-embedding-v1` | embedding | | CPU で埋め込みを作って文を検索する、40 言語 (4 節) | `/v1/embeddings` |
 
 機能は、用途のほかにそのモデルができることです (名前は Ollama の capabilities に合わせています)。
 
@@ -231,6 +232,19 @@ curl -s localhost:8080/v1/embeddings -H 'Content-Type: application/json' -d '{"m
 - 埋め込みは、文そのもののトークン (BOS と前置きを除く) の最終隠れ状態の平均を、長さ 1 に揃えたものです。2 つの埋め込みの内積がそのままコサイン類似度になります
 - 文は、変換した長さのうち収まる最も短いものに詰め物をして動かします。最も長いもの (既定 1024 トークン) を超える文は、リクエストに `"truncate": true` がなければエラー (`context_length_exceeded`) にします。ターミナルでは切り詰めて、その旨を表示します。モデル自体は 4096 トークンまで読めます。`--embed-seq 128,1024,4096` でその長さも変換できます (4096 トークンの注意を Neural Engine で動かすのは未確認)
 - 要求は 1 つずつ、文も 1 つずつ処理します。チャットのモデルと埋め込みモデルは互いに独立に動きます
+
+### bekko-static-embedding-v1 (静的な埋め込み、CPU で動かす)
+
+```bash
+go run ./cmd/bonsaiai-chat search -m bekko-static-embedding-v1
+```
+
+[hotchpotch/bekko-static-embedding-v1](https://huggingface.co/hotchpotch/bekko-static-embedding-v1) (MIT) には層がありません。文の埋め込みは、文のトークン (WordPiece、20 万語彙、40 言語) ごとに表の行を引いて平均し、長さ 1 に揃えたものです。どの機械でも CPU で動かします。表はチェックポイント (`model.safetensors` 410 MB) をそのまま使い、トークナイザーは他のモデルと同じくバイナリのファイル (`tokenizer.tok`) を写して使います。`tokenizer.tok` は取得元から取り、なければ書き戻し先のない機械でも初回に `tokenizer.json` から数ミリ秒で作ります。書き戻す取得元があればそこにも置きます (`bonsaiai-dev sources tokenizers` で前もって置けます)。ほかに変換するものはありません。数十トークンの文で、Ryzen AI 9 365 で 1 文 20 µs ほどです。行の足し算は amd64 では AVX2 (F16C)、arm64 では NEON を使います。検索の精度は Transformer のモデルより低めです (モデルカードの比較)。クエリと文書を区別しません (`input_type` は効きません)。
+
+- 埋め込みは Sentence Transformers の出力 (`normalize_embeddings=True`) とコサイン 0.9999999 以上で一致し、トークンは tokenizers ライブラリとすべてのコードポイントで一致します (`tools/ref/static_embed_golden.py`)
+- 埋め込みは 1024 次元です。このモデルを拡張する自分の定義で `settings: {dim: "512"}` (256、128、64、32 も可) を指定すると、先頭の次元だけを使います。モデルはこの次元数でも学習されています (Matryoshka)。索引は小さくなり、検索の精度は少し下がります
+- 表はファイルを読み込まずにメモリに割り当てるので、出てきたトークンの行だけがメモリに載ります (多言語の文を数百件埋め込んで約 45 MB)
+- 文は 32768 トークンまで読めます (トークナイザーの上限)
 
 ## 5. 自分で変換したプログラムを使う
 

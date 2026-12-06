@@ -19,6 +19,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -29,6 +30,7 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/llm"
 	"github.com/shibukawa/bonsaiai/internal/llm/decode"
 	"github.com/shibukawa/bonsaiai/internal/llm/experts"
+	"github.com/shibukawa/bonsaiai/internal/mxfp4"
 )
 
 // Part is one loaded part.
@@ -37,10 +39,12 @@ type Part struct {
 	Placement bonsaiai.PlacementReport
 	Cached    bool // compiled from the device's cache
 
-	g   *bonsaiai.Graph
-	req *bonsaiai.Request
+	g     *bonsaiai.Graph
+	req   *bonsaiai.Request
+	emaNs int64 // smoothed NPU execution duration (ns) for pre-waking CPU MoE workers
 	// the part's buffers that a stage of a model split at its attention syncs around it
 	ins, outs []*bonsaiai.Buffer
+	head      *borrowedHead // run as another chain's last part (Share), with no graph of its own
 }
 
 // tier is one loaded set of parts with its buffers.
@@ -74,6 +78,7 @@ type attention struct {
 	req        *bonsaiai.Request
 	k, v, mask int // the arguments bound per call
 	q, o, m, l *bonsaiai.Buffer
+	sink       *bonsaiai.Buffer // the heads' sinks, of a program that takes them (paged.BuildSingleSink)
 	bufs       []*bonsaiai.Buffer
 	dev        *bonsaiai.Device
 	placement  bonsaiai.PlacementReport
@@ -126,6 +131,7 @@ type Chain struct {
 	cur   *tier // never nil after Open
 
 	sharing bool              // made by Share: its cache buffers belong to another chain, so it cannot grow
+	borrow  *Chain            // the chain Share made it from, whose head its last part may run (borrowedHead)
 	meta    map[string]string // the parts' metadata (llm.ReadMeta), nil when unread
 
 	mu    sync.Mutex
@@ -163,6 +169,8 @@ type Options struct {
 	// ExpertsPack, when set, is the pack of experts (experts.WritePack's, or bonsaiai-dev lowbit's)
 	// the host runs in place of the one the manifest names: for comparing packs of a model.
 	ExpertsPack string
+
+	borrow *Chain // Share's: the chain whose head the last part may run
 }
 
 // OpenWith is Open with o.
@@ -208,7 +216,7 @@ func (c *Chain) Share(ctx context.Context, dev *bonsaiai.Device, path string) (_
 			shared[name] = b
 		}
 	}
-	return open(ctx, dev, man, shared, c.cur.moe, Options{})
+	return open(ctx, dev, man, shared, c.cur.moe, Options{borrow: c})
 }
 
 // open loads the model of man; shared are cache buffers of another chain (Share) and sharedMoE
@@ -219,7 +227,7 @@ func open(ctx context.Context, dev *bonsaiai.Device, man *llm.Manifest, shared m
 	if err != nil {
 		return nil, err
 	}
-	c := &Chain{dev: dev, gr: gr, tiers: man.Tiered(), sharing: shared != nil, units: units}
+	c := &Chain{dev: dev, gr: gr, tiers: man.Tiered(), sharing: shared != nil, units: units, borrow: o.borrow}
 	c.meta, _ = llm.ReadMeta(man) // conversions from before the metadata have none
 	if c.cur, err = c.load(ctx, c.tiers[0].Parts, shared); err != nil {
 		return nil, err
@@ -284,10 +292,10 @@ func (t *tier) loadPaged(ctx context.Context, c *Chain, man *llm.Manifest) error
 	for i, p := range t.parts {
 		cur = append(cur, p)
 		layer := -1
-		for _, a := range p.g.Args() {
-			if a.Kind == bonsaiai.ArgOutput && strings.HasPrefix(a.Name, "attn_q_") {
-				if _, err := fmt.Sscanf(a.Name, "attn_q_%d", &layer); err != nil {
-					return fmt.Errorf("chain: part %d: output %s", i, a.Name)
+		for _, n := range p.outNames() {
+			if strings.HasPrefix(n, "attn_q_") {
+				if _, err := fmt.Sscanf(n, "attn_q_%d", &layer); err != nil {
+					return fmt.Errorf("chain: part %d: output %s", i, n)
 				}
 			}
 		}
@@ -334,6 +342,9 @@ func (t *tier) loadPaged(ctx context.Context, c *Chain, man *llm.Manifest) error
 			if sa != nil {
 				sa.close()
 			}
+			// told: a long prompt then runs over the longer chunks (the HTP's process domain full
+			// at the load: gpt-oss-20b's shorter chunks' programs did not map)
+			fmt.Fprintf(os.Stderr, "chain: the attention over chunks of %d left out: %v\n", r.Chunk(), err)
 			continue
 		}
 		sa.chunk = r.Chunk()
@@ -400,6 +411,8 @@ func loadAttention(ctx context.Context, c *Chain, path string) (*attention, erro
 			a.m = b
 		case "l":
 			a.l = b
+		case "sink":
+			a.sink = b
 		}
 	}
 	if a.q == nil || a.o == nil || a.m == nil || a.l == nil {
@@ -462,9 +475,13 @@ func loadMass(ctx context.Context, c *Chain, path string) (*mass, error) {
 // program is the attention as decode takes it, run under ctx (that of the tier's program, not
 // the load's: bonsaiai-chat cancels the context it loads under once the model is up).
 func (a *attention) program(ctx context.Context, chunk int) *decode.Attention {
+	var sink []byte
+	if a.sink != nil {
+		sink = a.sink.Bytes()
+	}
 	return &decode.Attention{
 		Chunk: chunk,
-		Q:     a.q.Bytes(), O: a.o.Bytes(), M: a.m.Bytes(), L: a.l.Bytes(),
+		Q:     a.q.Bytes(), O: a.o.Bytes(), M: a.m.Bytes(), L: a.l.Bytes(), Sink: sink,
 		NewBuf: func(n int) (decode.Buf, error) { return a.newBuf(n) },
 		Run: func(k, v, mask decode.Buf) error {
 			for _, x := range []struct {
@@ -481,6 +498,9 @@ func (a *attention) program(ctx context.Context, chunk int) *decode.Attention {
 				}
 			}
 			a.q.SyncToDevice(0, a.q.Size())
+			if a.sink != nil {
+				a.sink.SyncToDevice(0, a.sink.Size())
+			}
 			if err := a.req.Run(ctx); err != nil {
 				return err
 			}
@@ -560,6 +580,18 @@ func (c *Chain) load(ctx context.Context, list []llm.PartRecord, shared map[stri
 	t := &tier{inputs: map[string]*bonsaiai.Buffer{}, outputs: map[string]*bonsaiai.Buffer{}, inShape: map[string][]int{}, outShape: map[string][]int{}, passed: map[string]bool{}}
 	var err error
 	for i, lp := range list {
+		if i == len(list)-1 && i > 0 {
+			hp, err := c.borrowHead(t, lp, i)
+			if err != nil {
+				t.close()
+				return nil, err
+			}
+			if hp != nil {
+				t.parts = append(t.parts, hp)
+				t.out = hp.outs[0]
+				continue
+			}
+		}
 		p := &Part{PartRecord: lp}
 		// the load's bar goes by the parts loaded and the time of the ones before
 		loaded := console.LoadingPart(llm.PartBytes(lp.Path))
@@ -638,9 +670,13 @@ func (c *Chain) load(ctx context.Context, list []llm.PartRecord, shared map[stri
 		t.out = out
 	}
 	t.outputs["y"] = t.out
-	for _, a := range t.parts[len(t.parts)-1].g.Args() {
-		if a.Kind == bonsaiai.ArgOutput && a.Name == "y" {
-			t.outShape["y"] = a.Dims
+	if lp := t.parts[len(t.parts)-1]; lp.head != nil {
+		t.outShape["y"] = lp.Output.Shape
+	} else {
+		for _, a := range lp.g.Args() {
+			if a.Kind == bonsaiai.ArgOutput && a.Name == "y" {
+				t.outShape["y"] = a.Dims
+			}
 		}
 	}
 	t.loadTime = time.Since(start)
@@ -675,13 +711,75 @@ func (t *tier) close() {
 	t.parts, t.bufs = nil, nil
 }
 
+// canOverlapNext reports whether next is an independent NPU part (e.g. a split shared expert)
+// that does not consume layer's routed expert output (moe_o_<layer>), so CPU routed experts
+// can run concurrently with next on the NPU.
+func (t *tier) canOverlapNext(next *Part, layer int) bool {
+	if t.moe == nil || t.moe.host == nil || next == nil {
+		return false
+	}
+	if _, hasMoE := t.moeAt[next]; hasMoE {
+		return false
+	}
+	ob := t.inputs[fmt.Sprintf("moe_o_%d", layer)]
+	if ob == nil {
+		return false
+	}
+	return !slices.Contains(next.ins, ob)
+}
+
+// runPartNPU runs the part; when hasMoE and BONSAIAI_DEV=mxfp4.prewake=US is set,
+// schedules a one-shot timer to wake CPU mxfp4 workers US microseconds before the part's
+// smoothed duration elapses.
+func (t *tier) runPartNPU(ctx context.Context, p *Part, hasMoE bool) error {
+	if !hasMoE || t.moe == nil || t.moe.host == nil {
+		return p.run(ctx)
+	}
+	us := mxfp4.PrewakeUS()
+	if us <= 0 {
+		return p.run(ctx)
+	}
+	leadNs := int64(us) * 1000
+	var timer *time.Timer
+	if p.emaNs > leadNs+100_000 {
+		timer = time.AfterFunc(time.Duration(p.emaNs-leadNs), mxfp4.Wake)
+	}
+	start := time.Now()
+	runErr := p.run(ctx)
+	if timer != nil {
+		timer.Stop()
+	}
+	dur := time.Since(start).Nanoseconds()
+	if p.emaNs == 0 {
+		p.emaNs = dur
+	} else {
+		p.emaNs = (p.emaNs*7 + dur) / 8
+	}
+	return runErr
+}
+
 func (t *tier) run(ctx context.Context) error {
-	for i, p := range t.parts {
-		if err := p.req.Run(ctx); err != nil {
+	for i := 0; i < len(t.parts); i++ {
+		p := t.parts[i]
+		layer, hasMoE := t.moeAt[p]
+		if err := t.runPartNPU(ctx, p, hasMoE); err != nil {
 			return fmt.Errorf("chain: part %d: %w", i, err)
 		}
-		if layer, ok := t.moeAt[p]; ok {
-			if err := t.runExperts(ctx, layer); err != nil {
+		if hasMoE {
+			if i+1 < len(t.parts) && t.canOverlapNext(t.parts[i+1], layer) {
+				next := t.parts[i+1]
+				i++
+				expErrCh := make(chan error, 1)
+				go func() { expErrCh <- t.runExperts(ctx, layer) }()
+				partErr := next.run(ctx)
+				expErr := <-expErrCh
+				if partErr != nil {
+					return fmt.Errorf("chain: part %d: %w", i, partErr)
+				}
+				if expErr != nil {
+					return expErr
+				}
+			} else if err := t.runExperts(ctx, layer); err != nil {
 				return err
 			}
 		}
@@ -711,18 +809,42 @@ func (t *tier) program(ctx context.Context) decode.Program {
 			return t.runMany(ctx, i, n, step, ran)
 		}
 		p.RunPart = func(i int) error {
-			for _, part := range t.stages[i] {
+			stage := t.stages[i]
+			for j := 0; j < len(stage); j++ {
+				part := stage[j]
 				for _, b := range part.ins {
 					b.SyncToDevice(0, b.Size())
 				}
-				if err := part.req.Run(ctx); err != nil {
+				layer, hasMoE := t.moeAt[part]
+				if err := t.runPartNPU(ctx, part, hasMoE); err != nil {
 					return fmt.Errorf("chain: %s: %w", part.Path, err)
 				}
 				for _, b := range part.outs {
 					b.SyncFromDevice(0, b.Size())
 				}
-				if layer, ok := t.moeAt[part]; ok {
-					if err := t.runExperts(ctx, layer); err != nil {
+				if hasMoE {
+					if j+1 < len(stage) && t.canOverlapNext(stage[j+1], layer) {
+						next := stage[j+1]
+						j++
+						expErrCh := make(chan error, 1)
+						go func() { expErrCh <- t.runExperts(ctx, layer) }()
+						for _, b := range next.ins {
+							b.SyncToDevice(0, b.Size())
+						}
+						partErr := next.run(ctx)
+						if partErr == nil {
+							for _, b := range next.outs {
+								b.SyncFromDevice(0, b.Size())
+							}
+						}
+						expErr := <-expErrCh
+						if partErr != nil {
+							return fmt.Errorf("chain: %s: %w", next.Path, partErr)
+						}
+						if expErr != nil {
+							return expErr
+						}
+					} else if err := t.runExperts(ctx, layer); err != nil {
 						return err
 					}
 				}
@@ -791,7 +913,7 @@ func (t *tier) runMany(ctx context.Context, i, n int, step func(c int) error, ra
 			for _, b := range part.ins {
 				b.SyncToDevice(0, b.Size())
 			}
-			if err := part.req.Run(ctx); err != nil {
+			if err := part.run(ctx); err != nil {
 				return fmt.Errorf("chain: %s: %w", part.Path, err)
 			}
 			for _, b := range part.outs {

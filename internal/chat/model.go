@@ -445,6 +445,9 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 	// for some tensors ahead of those asked for (Setup.FormatFor, in the names)
 	quant, recipeFor := RecipeValue(s.Name, s.Repo, backend, "quant"), RecipeList(s.Name, s.Repo, backend, "format_for")
 	kind := a.Name + a.Rev() + "-" + format
+	if devenv.On("moe.parallel-shared") && a.Name == "qwen35moe" {
+		kind += "-ps"
+	}
 	if attn := a.Param(llm.Options{}, "attn"); attn != "" {
 		kind += "-" + attn
 	}

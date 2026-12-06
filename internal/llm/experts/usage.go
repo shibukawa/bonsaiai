@@ -49,6 +49,17 @@ func (u *Usage) Add(layer int, idx [][]int) {
 	u.mu.Unlock()
 }
 
+// Count returns the recorded count for expert in layer.
+func (u *Usage) Count(layer, expert int) uint32 {
+	if u == nil || layer < 0 || layer >= u.Layers || expert < 0 || expert >= u.Experts {
+		return 0
+	}
+	u.mu.Lock()
+	c := u.Counts[layer*u.Experts+expert]
+	u.mu.Unlock()
+	return c
+}
+
 // AddIDs counts the experts ids (any rows' choices, flat) of layer.
 func (u *Usage) AddIDs(layer int, ids []int32) {
 	if layer < 0 || layer >= u.Layers {

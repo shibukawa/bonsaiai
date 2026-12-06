@@ -146,10 +146,41 @@ func qwenRepo(t *testing.T, template string, specials map[string]int, card map[s
 	}}
 }
 
+// qwen3Base is a definitions file of a model of qwen3's structure for the repository the tests'
+// cards name as their base: the built-in definitions have none since their Qwen3 models were
+// dropped (b6d98e88), and the tests should not depend on what the catalog holds.
+const qwen3Base = `version: 1
+models:
+  Qwen3-0.6B:
+    family: qwen3
+    tag: 0.6b
+    kind: chat
+    from: hf:Qwen/Qwen3-0.6B
+    license: {id: apache-2.0, url: "https://huggingface.co/Qwen/Qwen3-0.6B/blob/main/LICENSE", class: open}
+    machine: 8
+    memory: 1.3
+    features: [tools, thinking]
+    about: "a model of qwen3's structure for the tests"
+`
+
+// withQwen3Base loads the definitions with qwen3Base as the user's file (isolated first).
+func withQwen3Base(t *testing.T) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "qwen3.yaml")
+	if err := os.WriteFile(path, []byte(qwen3Base), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(chat.ModelsEnv, path)
+	if err := chat.LoadModels(nil, true, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // A repository of a structure bonsaiai runs, as the model of the definitions its card names:
 // a definition is enough, and that model is the likest; written and read back, then verified.
 func TestInspectNewVerify(t *testing.T) {
 	isolated(t)
+	withQwen3Base(t)
 	specials := map[string]int{"<|im_start|>": 0, "<|im_end|>": 1}
 	tpl := "{% for m in messages %}<|im_start|>{{ m.role }}\n{{ m.content }}<|im_end|>\n{% endfor %}"
 	h := fakeHub(t, map[string]repo{

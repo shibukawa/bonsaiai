@@ -1,4 +1,4 @@
-//go:build arm64 && !windows
+//go:build (arm64 || amd64) && !windows
 
 package qnn
 

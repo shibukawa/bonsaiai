@@ -748,7 +748,7 @@ func (m *Model) poolRowPasses(h *HostStep, rt *moeRoute, ids []int32, rows []byt
 		}
 	}
 	for q := range groups {
-		ps := rowsPass(rt, q, byPlace[q], rows, top*h.Tokens, K, top)
+		ps := rowsPass(rt, q, byPlace[q], rows, top*h.Tokens, K, top, h.tiles(), m.xsBuffer(q))
 		ps.loads = loads[q]
 		rt.passes = append(rt.passes, ps)
 	}

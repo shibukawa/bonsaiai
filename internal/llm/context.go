@@ -18,7 +18,8 @@ type ContextInputs interface {
 // ContextRows computes the ContextInputs' values of a token.
 type ContextRows interface {
 	// Row appends to dst the inputs' values of the last token of history, the sequence from its
-	// start up to and including that token (only its end is read), and returns dst.
+	// start up to and including that token (only its end is read), and returns dst. It may run in
+	// several goroutines at once (a prompt chunk's rows are computed in parallel).
 	Row(dst []float32, history []int32) []float32
 	Close() error
 }

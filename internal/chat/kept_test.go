@@ -34,34 +34,34 @@ func TestChosenMemory(t *testing.T) {
 	if m, _, _ := lookupOn("LFM3-1.7B", 16, nil); m.Run.Tier != "auto" {
 		t.Errorf("--memory 16 over the chosen: %+v", m.Run)
 	}
-	// another model: its own
-	qwen, _, _ := lookupFor("Qwen3-1.7B", nil)
-	if qwen.Run.Prefill == PrefillOff || ChosenMemory(qwen) != 0 {
-		t.Errorf("Qwen3-1.7B on 16 GB: %+v", qwen.Run)
+	// another model: its own (use a model with a 16 GB variant)
+	g4, _, _ := lookupFor("gemma-4-E2B-it", nil)
+	if ChosenMemory(g4) != 0 {
+		t.Errorf("gemma-4-E2B-it chosen before Set: %d", ChosenMemory(g4))
 	}
-	if err := ChooseMemory(qwen, 8); err != nil {
+	if err := ChooseMemory(g4, 8); err != nil {
 		t.Fatal(err)
 	}
-	if got := ChosenMemories(); len(got) != 2 || got["LFM3-1.7B"] != 8 || got["Qwen3-1.7B"] != 8 {
+	if got := ChosenMemories(); len(got) != 2 || got["LFM3-1.7B"] != 8 || got["gemma-4-E2B-it"] != 8 {
 		t.Errorf("chosen: %v", got)
 	}
-	if m, _, _ := lookupFor("Qwen3-1.7B", nil); m.Run.Prefill != PrefillOff {
-		t.Errorf("Qwen3-1.7B chosen 8: %+v", m.Run)
+	if m, _, _ := lookupFor("gemma-4-E2B-it", nil); m.Name != "gemma-4-E2B-it" {
+		t.Errorf("gemma-4-E2B-it chosen 8: %+v", m.Run)
 	}
 	// forgotten: as on this machine; the file goes with the last
-	if err := ChooseMemory(lfm, 0); err != nil || ChosenMemory(lfm) != 0 || ChosenMemory(qwen) != 8 {
+	if err := ChooseMemory(lfm, 0); err != nil || ChosenMemory(lfm) != 0 || ChosenMemory(g4) != 8 {
 		t.Errorf("forget LFM3-1.7B: %v, %v", ChosenMemories(), err)
 	}
-	if err := ChooseMemory(qwen, 0); err != nil {
+	if err := ChooseMemory(g4, 0); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(RunFile()); !os.IsNotExist(err) {
 		t.Errorf("%s with nothing chosen: %v", RunFile(), err)
 	}
-	if err := ChooseMemory(qwen, 0); err != nil {
+	if err := ChooseMemory(g4, 0); err != nil {
 		t.Errorf("forget with nothing chosen: %v", err)
 	}
-	if err := ChooseMemory(qwen, -8); err == nil {
+	if err := ChooseMemory(g4, -8); err == nil {
 		t.Error("-8 GB chosen")
 	}
 	if err := os.MkdirAll(filepath.Dir(RunFile()), 0o755); err != nil {

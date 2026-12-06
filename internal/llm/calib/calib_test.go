@@ -60,12 +60,13 @@ func TestMeasure(t *testing.T) {
 }
 
 // TestMeasureRouted calibrates a mixture of experts checkpoint (BONSAIAI_TEST_CALIB_DIR) with its
-// experts in MXFP4 from the conversion's file (BONSAIAI_TEST_CALIB_EXPERTS: llm.ConvertRoutedGraph's),
-// int8 but the routers (feed_forward.gate=fp16), BONSAIAI_TEST_CALIB_TOKENS of each text (256).
+// experts in MXFP4 from the conversion's file (BONSAIAI_TEST_CALIB_EXPERTS: llm.ConvertRoutedGraph's)
+// or the checkpoint's own (llm.HostRouted: gpt-oss), int8 but the routers, BONSAIAI_TEST_CALIB_TOKENS
+// of each text (256).
 func TestMeasureRouted(t *testing.T) {
 	dir, ex := os.Getenv("BONSAIAI_TEST_CALIB_DIR"), os.Getenv("BONSAIAI_TEST_CALIB_EXPERTS")
-	if dir == "" || ex == "" {
-		t.Skip("BONSAIAI_TEST_CALIB_DIR or BONSAIAI_TEST_CALIB_EXPERTS not set")
+	if dir == "" {
+		t.Skip("BONSAIAI_TEST_CALIB_DIR not set")
 	}
 	a, mdl, err := llm.LoadConfig(filepath.Join(dir, "config.json"), "")
 	if err != nil {
@@ -97,10 +98,21 @@ func TestMeasureRouted(t *testing.T) {
 		t.Fatal(err)
 	}
 	host := &experts.HostRecord{Checkpoint: ex, Layers: map[int]experts.MXFP4{}, Act: experts.Act{Kind: experts.ActSiLU}}
-	for _, l := range rm.RoutedLayers() {
-		host.Layers[l] = experts.MXFP4Names(l, rm.ExpertNames(l).Bias != "")
+	formatFor := []string{"feed_forward.gate=fp16"}
+	if hm, ok := mdl.(llm.HostRouted); ok { // the checkpoint's own MXFP4 (gpt-oss)
+		host.Checkpoint, host.Act, formatFor = weights, hm.ExpertAct(), []string{"mlp.router=fp16"}
+		for _, l := range rm.RoutedLayers() {
+			host.Layers[l] = hm.HostExperts(l)
+		}
+	} else {
+		if ex == "" {
+			t.Skip("BONSAIAI_TEST_CALIB_EXPERTS not set")
+		}
+		for _, l := range rm.RoutedLayers() {
+			host.Layers[l] = experts.MXFP4Names(l, rm.ExpertNames(l).Bias != "")
+		}
 	}
-	r, err := MeasureRouted(context.Background(), mdl, w, llm.Options{Format: "int8", FormatFor: []string{"feed_forward.gate=fp16"}, Params: map[string]string{}}, host, seqs, 2, os.Stderr)
+	r, err := MeasureRouted(context.Background(), mdl, w, llm.Options{Format: "int8", FormatFor: formatFor, Params: map[string]string{}}, host, seqs, 2, os.Stderr)
 	if err != nil {
 		t.Fatal(err)
 	}

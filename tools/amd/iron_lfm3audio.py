@@ -414,6 +414,14 @@ class Lfm3Audio(Multimodal):
         text = Lfm3(config, weights.lfm)
         super().__init__(text, towers)
 
+    @property
+    def bonsaiai_logit_parts(self):
+        return getattr(self.text, "bonsaiai_logit_parts", 0)
+
+    @property
+    def bonsaiai_no_step_barrier(self):
+        return getattr(self.text, "bonsaiai_no_step_barrier", False)
+
 
 def multimodal(model):
     """iron_export_lm.py's bonsaiai_multimodal of LFM3-Audio: the audio encoder, its input the

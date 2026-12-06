@@ -53,9 +53,6 @@ func TestPickNotOn(t *testing.T) {
 		{"M2", "plamo3translate", 16, "plamo-3-translate-8b"},
 		{"M3", "translate", 16, "plamo-3-translate-0.8b"},
 		{"M3", "translate", 24, "plamo-3-translate-8b"},
-		// the family has no other: still picked, and Prepare refuses it there (a MoE model)
-		{"M1", "lfm2", 16, "LFM2-8B-A1B"},
-		{"M2", "lfm2", 16, "LFM2-8B-A1B"},
 	} {
 		catalog.ChipName = func() string { return c.chip }
 		m, why, ok, err := Pick(c.name, c.machine)

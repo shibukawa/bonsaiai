@@ -38,7 +38,7 @@ func TestParseJobs(t *testing.T) {
 	// which models are prebuilt is the recipe's (apple.prebuilt: the image generators stopped on
 	// 2026-11-29), not written here; some of these are, so that --prebuilt is tried
 	models := []string{"FLUX.2-klein-4B", "flux-3-image-klein", "Anima-Turbo", "Anima-Aesthetic",
-		"LFM3-1.7B", "Qwen3.5-0.8B", "Qwen3-0.6B", "whisper-large-v3-turbo", "MOSS-SoundEffect-v2.0", "DA3-BASE"}
+		"LFM3-1.7B", "plamo-3-translate-0.8b", "whisper-large-v3-turbo", "MOSS-SoundEffect-v2.0", "DA3-BASE"}
 	if !slices.ContainsFunc(models, func(m string) bool { return recipes.AppleOf(m).Prebuilt }) {
 		t.Fatal("none of the models is prebuilt by its recipe: --prebuilt is not tried")
 	}
@@ -180,7 +180,8 @@ func TestParse(t *testing.T) {
 
 // Every model that has Core AI exports (a preparer or a role makes them) has a version of them in
 // model-recipes.yaml (apple.version), so that a change of what makes them is seen
-// (testdata/apple-versions.txt); its Targets carry it to the sources (vN).
+// (testdata/apple-versions.txt); its Targets carry it to the sources (vN). A static embedding
+// model has none: it runs its checkpoint on the CPU.
 func TestAppleVersionsOfEveryModel(t *testing.T) {
 	recipes, err := recipe.Builtin()
 	if err != nil {
@@ -188,7 +189,7 @@ func TestAppleVersionsOfEveryModel(t *testing.T) {
 	}
 	n := 0
 	for _, m := range chat.Catalog {
-		if prep.For(m, cache.CoreAITarget) == nil && airole.For(m) == nil {
+		if prep.For(m, cache.CoreAITarget) == nil && airole.For(m) == nil || m.Static() {
 			continue
 		}
 		n++

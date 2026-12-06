@@ -293,6 +293,21 @@ func F16ToF32(dst []float32, src []byte) {
 	}
 }
 
+// AddF16 adds little endian IEEE half precision values from src to acc, one by one: acc[i] +=
+// the value of src[2i:2i+2]; src must hold 2*len(acc) bytes. Each sum is rounded once, as in Go,
+// so the kernels give the fallback's sums bit for bit (a NaN's payload aside): the rows of a
+// table of embeddings summed for their mean.
+func AddF16(acc []float32, src []byte) {
+	_ = src[:2*len(acc)]
+	done := 0
+	if haveF16 {
+		done = addF16Kernel(acc, src)
+	}
+	for i := done; i < len(acc); i++ {
+		acc[i] += F16Value(uint16(src[2*i]) | uint16(src[2*i+1])<<8)
+	}
+}
+
 // F16Bits is one value of F32ToF16.
 func F16Bits(f float32) uint16 {
 	x := math.Float32bits(f)

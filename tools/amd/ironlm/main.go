@@ -88,9 +88,11 @@ func main() {
 	steps := flag.Int("steps", 16, "decode steps timed after the check")
 	stepsOnly := flag.Bool("decode-only", false, "run the prompt one decode step at a time")
 	nan := flag.Bool("nan", false, "after one decode step, list the buffers holding NaN")
-	prompt := flag.String("prompt", "", "generate greedily after this user message (Gemma 4's chat format)")
+	prompt := flag.String("prompt", "", "generate greedily after this user message (in -format's chat format)")
 	tokPath := flag.String("tokenizer", "", "tokenizer.json for -prompt")
 	maxTokens := flag.Int("max", 200, "tokens to generate for -prompt")
+	format := flag.String("format", "gemma4", "the chat format of -prompt (chat.TemplateFor's names: gemma4, qwen4moe, ...)")
+	think := flag.Bool("think", false, "let -prompt's answer think first (a format that thinks)")
 	verify := flag.Bool("verify", false, "check the version checking drafts (--verify) against decode steps, Keep after fewer rows, and time it")
 	bench := flag.Bool("bench", false, "time a decode step against prompt calls of a few tokens (what checking drafts costs)")
 	depth := flag.Bool("depth", false, "time a whole prompt chunk and a decode step at each chunk boundary up to the context (an amdxdna command is cut off after 2 s)")
@@ -101,6 +103,7 @@ func main() {
 	record := flag.String("record", "", "write a check (check.json and the logits) into this directory from this export's own logits: a prompt of -record-tokens tokens of -text (tokenized with -tokenizer), then -record-calls greedy steps; another export's run on it compares the two")
 	text := flag.String("text", "", "the text file -record reads its prompt from")
 	recordTokens := flag.Int("record-tokens", 2600, "the prompt's tokens for -record")
+	mtpDir := flag.String("mtp", "", "a prompt of -record-tokens tokens of -text, its next token, then the MTP layer on it: its row 0's logits and the ids into this directory (mtp.json), for tools/ref/ref_qwen4_mtp.py check-device")
 	recordCalls := flag.Int("record-calls", 4, "the calls -record writes: the prompt's, then greedy decode steps")
 	flag.Parse()
 	dir := flag.Arg(0)
@@ -116,6 +119,10 @@ func main() {
 		log.Fatal(err)
 	}
 	defer m.Close()
+	// Qwen4's n-gram rows: its table (in the export, or a checkpoint derived in the cache)
+	if err := chat.OpenIronContextRows(m, dir); err != nil {
+		log.Fatal(err)
+	}
 	log.Printf("loaded in %.1f s", time.Since(t0).Seconds())
 	if *verify {
 		verifyCheck(ctx, m)
@@ -129,12 +136,20 @@ func main() {
 		benchDepth(ctx, m)
 		return
 	}
+	if *mtpDir != "" {
+		mtpCheck(ctx, m, dir, *mtpDir, *text, *tokPath, *recordTokens)
+		return
+	}
 	if *record != "" {
 		recordCheck(ctx, m, *record, *text, *tokPath, *recordTokens, *recordCalls)
 		return
 	}
 	if *prompt != "" {
-		generate(ctx, m, *prompt, *tokPath, *maxTokens)
+		tmpl, err := chat.TemplateFor(*format)
+		if err != nil {
+			log.Fatal(err)
+		}
+		generate(ctx, m, tmpl, *prompt, *tokPath, *maxTokens, !*think)
 		return
 	}
 	if *forced != "" {
@@ -260,18 +275,18 @@ func main() {
 	fmt.Println("PASS")
 }
 
-func generate(ctx context.Context, m *iron.Model, text, tokPath string, maxTokens int) {
+func generate(ctx context.Context, m *iron.Model, tmpl chat.Template, text, tokPath string, maxTokens int, noThink bool) {
 	tok, err := tokenizer.Load(tokPath)
 	if err != nil {
 		log.Fatal(err)
 	}
-	p, _, err := chat.Gemma4.Render([]chat.Message{{Role: "user", Content: chat.Content{Text: text}}}, nil, chat.Options{NoThink: true})
+	p, _, err := tmpl.Render([]chat.Message{{Role: "user", Content: chat.Content{Text: text}}}, nil, chat.Options{NoThink: noThink})
 	if err != nil {
 		log.Fatal(err)
 	}
 	ids := tok.Encode(p)
 	stops := map[int32]bool{}
-	for _, s := range chat.Gemma4.Stops() {
+	for _, s := range tmpl.Stops() {
 		if id, ok := tok.ID(s); ok {
 			stops[id] = true
 		}
@@ -409,6 +424,33 @@ func verifyCheck(ctx context.Context, m *iron.Model) {
 		ref := steps(append(slices.Clone(check[:k]), next))
 		cos, rel := compare(l, ref[k])
 		fmt.Printf("keep %d, then a step: cosine %.6f, largest error %.4f, top %d (decode %d)\n", k, cos, rel, argmax(l), argmax(ref[k]))
+		if cos < 0.99 {
+			bad++
+		}
+	}
+	// keep k rows, then a check from there (a check's states read where the last left them): its
+	// first row as k rows then that token by decode steps
+	for k := 1; k <= R; k++ {
+		if err := m.SetStateAt(at, saved); err != nil {
+			log.Fatal(err)
+		}
+		if _, err := m.Verify(ctx, check, at); err != nil {
+			log.Fatal(err)
+		}
+		if err := m.Keep(at, k); err != nil {
+			log.Fatal(err)
+		}
+		next := make([]int32, R)
+		for i := range next {
+			next[i] = int32(5151 + 3*k + i)
+		}
+		got, err := m.Verify(ctx, next, at+k)
+		if err != nil {
+			log.Fatal(err)
+		}
+		ref := steps(append(slices.Clone(check[:k]), next[0]))
+		cos, rel := compare(got[0], ref[k])
+		fmt.Printf("keep %d, then a check: cosine %.6f, largest error %.4f, top %d (decode %d)\n", k, cos, rel, argmax(got[0]), argmax(ref[k]))
 		if cos < 0.99 {
 			bad++
 		}
@@ -580,6 +622,78 @@ func recordCheck(ctx context.Context, m *iron.Model, dir, textPath, tokPath stri
 		log.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "check.json"), append(j, '\n'), 0o644); err != nil {
+		log.Fatal(err)
+	}
+}
+
+// mtpCheck runs a prompt of n tokens of textPath, picks its next token, and runs the MTP layer on
+// it from its own position 0 (its cache empty: row 0 attends to itself alone), writing row 0's
+// logits and the ids into dir.
+func mtpCheck(ctx context.Context, m *iron.Model, export, dir, textPath, tokPath string, n int) {
+	tok, err := tokenizer.Load(tokPath)
+	if err != nil {
+		log.Fatal(err)
+	}
+	b, err := os.ReadFile(textPath)
+	if err != nil {
+		log.Fatal(err)
+	}
+	var ids []int32
+	for len(ids) < n {
+		ids = append(ids, tok.Encode(string(b))...)
+	}
+	ids = ids[:n]
+	logits, err := m.Prompt(ctx, ids, 0)
+	if err != nil {
+		log.Fatal(err)
+	}
+	next := argmax(logits)
+	R := m.MTPRows()
+	in := make([]int32, R)
+	for i := range in {
+		in[i] = next
+	}
+	t := time.Now()
+	rows, err := m.MTP(ctx, in, 0)
+	if err != nil {
+		log.Fatal(err)
+	}
+	// a head on the draft vocabulary (draft-vocab.json): its logits back at their tokens, the rest
+	// far below
+	if b, err := os.ReadFile(filepath.Join(export, "draft-vocab.json")); err == nil {
+		var ids []int32
+		if err := json.Unmarshal(b, &ids); err != nil {
+			log.Fatal(err)
+		}
+		for r, row := range rows {
+			full := make([]float32, m.Manifest.Config.VocabSize)
+			for i := range full {
+				full[i] = -1e30
+			}
+			for i, id := range ids {
+				full[id] = row[i]
+			}
+			rows[r] = full
+		}
+	}
+	fmt.Printf("mtp: %.1f ms, next %d, draft %d\n", time.Since(t).Seconds()*1000, next, argmax(rows[0]))
+	t = time.Now()
+	if _, err := m.MTP(ctx, in, 0); err != nil {
+		log.Fatal(err)
+	}
+	fmt.Printf("mtp again: %.1f ms\n", time.Since(t).Seconds()*1000)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		log.Fatal(err)
+	}
+	out := make([]byte, 4*len(rows[0]))
+	for i, v := range rows[0] {
+		binary.LittleEndian.PutUint32(out[4*i:], math.Float32bits(v))
+	}
+	if err := os.WriteFile(filepath.Join(dir, "mtp_0.bin"), out, 0o644); err != nil {
+		log.Fatal(err)
+	}
+	j, _ := json.Marshal(map[string]any{"prompt": ids, "next": next, "logits": "mtp_0.bin"})
+	if err := os.WriteFile(filepath.Join(dir, "mtp.json"), append(j, '\n'), 0o644); err != nil {
 		log.Fatal(err)
 	}
 }

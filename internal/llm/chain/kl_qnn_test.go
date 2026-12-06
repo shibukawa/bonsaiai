@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"net"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -23,6 +25,7 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/llm/calib"
 	"github.com/shibukawa/bonsaiai/internal/llm/chain"
 	"github.com/shibukawa/bonsaiai/internal/llm/decode"
+	"github.com/shibukawa/bonsaiai/internal/qnn"
 	"github.com/shibukawa/bonsaiai/internal/tokenizer"
 	"github.com/shibukawa/bonsaiai/internal/vecops"
 )
@@ -315,6 +318,7 @@ func TestQNNGreedy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Logf("waves (several steps a stage at a time): %v", s.Waves())
 	ids := tok.Encode(text)
 	var l []float32
 	var rows [][]float32
@@ -332,10 +336,12 @@ func TestQNNGreedy(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if batch {
-		if l, err = s.Step(rows); err != nil {
+	for len(rows) > 0 { // in calls of up to the program's tokens
+		n := min(len(rows), p.InShape["x"][1])
+		if l, err = s.Step(rows[:n]); err != nil {
 			t.Fatal(err)
 		}
+		rows = rows[n:]
 	}
 	var out []int32
 	for range n {
@@ -360,7 +366,10 @@ func TestQNNGreedy(t *testing.T) {
 
 // TestQNNLoadMany loads every program of the manifests (BONSAIAI_TEST_QNN_LOAD, comma separated:
 // their parts, attention and mass programs) on the Hexagon NPU one after another and shows the
-// process's private memory after each, to find what the NPU's process runs out of.
+// process's private memory after each, to find what the NPU's process runs out of. _SKIP leaves
+// out the programs whose file names have one of its comma separated strings (q128-last.part37:
+// the prompt's head), _SMALLER=1 loads the attention programs over shorter chunks too, _RUN=1 runs each once, and _SHARED=1 then registers the attention program's k (shared memory, as a
+// session's cache chunks) until the HTP takes no more: the room the loaded programs leave.
 func TestQNNLoadMany(t *testing.T) {
 	spec := os.Getenv("BONSAIAI_TEST_QNN_LOAD")
 	if spec == "" {
@@ -380,30 +389,173 @@ func TestQNNLoadMany(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var total int64
-	for _, mp := range strings.Split(spec, ",") {
-		man, err := llm.ReadManifest(mp)
-		if err != nil {
-			t.Fatal(err)
-		}
-		recs := slices.Clone(man.Parts)
-		if man.Attention != nil {
-			recs = append(recs, *man.Attention)
-		}
-		if man.Mass != nil {
-			recs = append(recs, *man.Mass)
-		}
-		for _, r := range recs {
-			g, err := gr.Compile(ctx, bonsaiai.GraphSource{Path: r.Path})
-			total += r.WeightBytes
+	rounds, _ := strconv.Atoi(cmp.Or(os.Getenv("BONSAIAI_TEST_QNN_LOAD_ROUNDS"), "1"))
+	for round := 1; round <= rounds; round++ {
+		// every program loaded, then closed before the next round: whether closing gives the
+		// HTP's mappings back
+		var total int64
+		var graphs []*bonsaiai.Graph
+		failed := false
+		for _, mp := range strings.Split(spec, ",") {
+			man, err := llm.ReadManifest(mp)
 			if err != nil {
-				t.Logf("%s: %v (weights so far %.2f GiB, private %.2f GiB)", filepath.Base(r.Path), err, float64(total)/(1<<30), privateGiB())
+				t.Fatal(err)
+			}
+			recs := slices.Clone(man.Parts)
+			if man.Attention != nil {
+				recs = append(recs, *man.Attention)
+			}
+			if man.Mass != nil {
+				recs = append(recs, *man.Mass)
+			}
+			if os.Getenv("BONSAIAI_TEST_QNN_LOAD_SMALLER") != "" && man.Attention != nil {
+				// the attention programs over shorter chunks too, as the chain loads them
+				sm := man.Smaller
+				if llm.HasSinks(man) {
+					if sm, err = llm.ReadSinkSmaller(man.Attention.Path); err != nil {
+						t.Fatal(err)
+					}
+				}
+				recs = append(recs, sm...)
+			}
+			for _, r := range recs {
+				skip := false
+				for _, x := range strings.Split(os.Getenv("BONSAIAI_TEST_QNN_LOAD_SKIP"), ",") {
+					skip = skip || (x != "" && strings.Contains(filepath.Base(r.Path), x))
+				}
+				if skip {
+					continue
+				}
+				g, err := gr.Compile(ctx, bonsaiai.GraphSource{Path: r.Path})
+				total += r.WeightBytes
+				if err != nil {
+					t.Logf("round %d: %s: %v (weights so far %.2f GiB, private %.2f GiB)", round, filepath.Base(r.Path), err, float64(total)/(1<<30), privateGiB())
+					failed = true
+					break
+				}
+				graphs = append(graphs, g)
+			}
+			if failed {
+				break
+			}
+		}
+		t.Logf("round %d: %d programs, %.2f GiB of weights, private %.2f GiB, all loaded: %v", round, len(graphs), float64(total)/(1<<30), privateGiB(), !failed)
+		if os.Getenv("BONSAIAI_TEST_QNN_LOAD_RUN") != "" {
+			// every program run once (zeros in): what a run maps besides the load
+			var keep []*bonsaiai.Buffer
+			ran := 0
+			for _, g := range graphs {
+				req, err := g.NewRequest()
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, a := range g.Args() {
+					var b *bonsaiai.Buffer
+					if a.Kind == bonsaiai.ArgOutput {
+						b, err = g.AllocOutput(a.Index)
+					} else {
+						b, err = g.AllocInput(a.Index)
+					}
+					if err != nil {
+						t.Fatal(err)
+					}
+					keep = append(keep, b)
+					req.Bind(a.Index, b)
+				}
+				if err := req.Run(ctx); err != nil {
+					t.Logf("round %d: run %d: %v", round, ran, err)
+					break
+				}
+				ran++
+				req.Close()
+			}
+			t.Logf("round %d: %d programs ran", round, ran)
+			defer func() {
+				for _, b := range keep {
+					b.Close()
+				}
+			}()
+		}
+		if os.Getenv("BONSAIAI_TEST_QNN_LOAD_SHARED") != "" && len(graphs) > 0 {
+			// the last attention program's k registered again and again until the HTP refuses
+			var bufs []*bonsaiai.Buffer
+			var got int64
+			for _, g := range slices.Backward(graphs) {
+				k := -1
+				for _, a := range g.Args() {
+					if a.Name == "k" {
+						k = a.Index
+					}
+				}
+				if k < 0 {
+					continue
+				}
+				for len(bufs) < 4000 {
+					before, _ := qnn.SharedLive()
+					b, err := g.AllocInput(k)
+					if after, _ := qnn.SharedLive(); err != nil || b == nil || after == before { // not registered: a copied buffer
+						if b != nil {
+							b.Close()
+						}
+						break
+					}
+					bufs, got = append(bufs, b), got+int64(b.Size())
+				}
+				break
+			}
+			t.Logf("round %d: %d buffers of shared memory registered, %.0f MiB", round, len(bufs), float64(got)/(1<<20))
+			conn := echoConn(t)
+			for _, b := range bufs {
+				b.Close()
+			}
+			if _, err := conn.Write([]byte("ping")); err != nil {
+				t.Errorf("round %d: a connection after the buffers closed: %v", round, err)
+			} else if _, err := conn.Read(make([]byte, 4)); err != nil {
+				t.Errorf("round %d: a connection after the buffers closed: %v", round, err)
+			}
+			conn.Close()
+		}
+		for _, g := range graphs {
+			g.Close()
+		}
+		t.Logf("round %d: closed, private %.2f GiB", round, privateGiB())
+		debug.FreeOSMemory() // the heap given back: what stays is not Go's
+		t.Logf("round %d: closed, Go's heap given back, private %.2f GiB", round, privateGiB())
+	}
+}
+
+// echoConn is a connection over a Unix socket to an echo server of the test's.
+func echoConn(t *testing.T) net.Conn {
+	sock := filepath.Join(t.TempDir(), "echo.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
 				return
 			}
-			defer g.Close()
-			t.Logf("%-50s weights so far %.2f GiB, private %.2f GiB", filepath.Base(r.Path), float64(total)/(1<<30), privateGiB())
+			go func() {
+				buf := make([]byte, 64)
+				for {
+					n, err := c.Read(buf)
+					if err != nil {
+						c.Close()
+						return
+					}
+					c.Write(buf[:n])
+				}
+			}()
 		}
+	}()
+	c, err := net.Dial("unix", sock)
+	if err != nil {
+		t.Fatal(err)
 	}
+	return c
 }
 
 // privateGiB is the process's private bytes (PROCESS_MEMORY_COUNTERS_EX.PrivateUsage), in GiB.

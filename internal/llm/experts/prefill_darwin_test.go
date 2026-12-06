@@ -189,3 +189,119 @@ func TestHostMinRatio(t *testing.T) {
 		}
 	}
 }
+
+func TestHostColdNoCache(t *testing.T) {
+	sh := Shape{Hidden: 128, Inter: 64, Experts: 8, TopK: 4}
+	rec := writeHost(t, sh, 1, Act{Kind: ActSiLU}, false)
+
+	hNC, err := OpenHostWith(rec, sh, Placement{Unwired: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hNC.Close()
+	if hNC.layers[0].nocache[0] == nil {
+		t.Fatal("expected F_NOCACHE reader to be initialized on darwin")
+	}
+
+	hRef, err := OpenHost(rec, sh)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hRef.Close()
+
+	x := [][]float32{make([]float32, sh.Hidden)}
+	for j := range sh.Hidden {
+		x[0][j] = float32(j%11-5) * 0.15
+	}
+	idx := [][]int{{0, 2, 5, 7}}
+	w := [][]float32{{0.4, 0.3, 0.2, 0.1}}
+	outNC := [][]float32{make([]float32, sh.Hidden)}
+	outRef := [][]float32{make([]float32, sh.Hidden)}
+
+	if err := hNC.Run(0, x, idx, w, outNC); err != nil {
+		t.Fatal(err)
+	}
+	if err := hRef.Run(0, x, idx, w, outRef); err != nil {
+		t.Fatal(err)
+	}
+	for j := range sh.Hidden {
+		if outNC[0][j] != outRef[0][j] {
+			t.Fatalf("cold F_NOCACHE mismatch at %d: got %g, want %g", j, outNC[0][j], outRef[0][j])
+		}
+	}
+}
+
+func BenchmarkHostPrefillNPU(b *testing.B) {
+	ctx := context.Background()
+	cacheDir := b.TempDir()
+	b.Setenv("BONSAIAI_CACHE", cacheDir)
+	dev, err := bonsaiai.Open(ctx, bonsaiai.WithBackend("coreai"), bonsaiai.WithCacheDir(cacheDir))
+	if err != nil {
+		b.Skipf("Core AI unavailable: %v", err)
+	}
+	defer dev.Close()
+	gr, err := dev.Graph()
+	if err != nil {
+		b.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name  string
+		sh    Shape
+		nrows int
+	}{
+		{"qwen_like_2048x1024_r512", Shape{Hidden: 2048, Inter: 1024, Experts: 32, TopK: 4}, 512},
+		{"gptoss_like_2880x2880_r512", Shape{Hidden: 2880, Inter: 2880, Experts: 16, TopK: 4}, 512},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			rec := writeHost(b, tc.sh, 1, Act{Kind: ActSiLU}, false)
+			h, err := OpenHost(rec, tc.sh)
+			if err != nil {
+				b.Fatal(err)
+			}
+			defer h.Close()
+			h.warm.Wait()
+			h.EnablePrefillNPU(gr, "")
+			if !h.HasPrefillNPU() {
+				b.Fatal("expected HasPrefillNPU to be true")
+			}
+
+			r := rand.New(rand.NewPCG(42, 43))
+			rows := make([][]float32, tc.nrows)
+			idx := make([][]int, tc.nrows)
+			w := make([][]float32, tc.nrows)
+			out := make([][]float32, tc.nrows)
+			for i := range tc.nrows {
+				rows[i] = make([]float32, tc.sh.Hidden)
+				out[i] = make([]float32, tc.sh.Hidden)
+				for j := range tc.sh.Hidden {
+					rows[i][j] = float32(r.NormFloat64()) * 0.5
+				}
+				var chosen []int
+				for len(chosen) < tc.sh.TopK {
+					e := int(float64(tc.sh.Experts) * math.Pow(r.Float64(), 1.8))
+					if !slices.Contains(chosen, e) {
+						chosen = append(chosen, e)
+					}
+				}
+				idx[i] = chosen
+				w[i] = []float32{0.45, 0.25, 0.20, 0.10}
+			}
+
+			// Warmup (compile + alloc slots).
+			if err := h.Run(0, rows, idx, w, out); err != nil {
+				b.Fatal(err)
+			}
+			if h.npu.g == nil {
+				b.Skip("placed off NPU")
+			}
+
+			b.ResetTimer()
+			for range b.N {
+				if err := h.Run(0, rows, idx, w, out); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}

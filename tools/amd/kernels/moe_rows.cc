@@ -137,6 +137,73 @@ inline void q4nx_strip(const q4nx_block<M, N> *A, int h, const bf16 *const *B, f
     aie::store_v(c[i] + row, acc[i].template to_vector<float>());
 }
 
+#ifdef MOE_SB
+// Strip h of the block (its out-features 16 h .. 16 h + 15) times an object of MOE_SB rows of x
+// (rows KT apart, a k-block each), added to acc's rows (ST apart) on AIE2P's matrix unit: each 8
+// in-features' codes decoded once to the bf16 weight q scale + min (the group's) and split into two
+// 8 x 8 tiles, which multiply 4-row tiles of x (moe_mx4_rows.cc's mx4_rows_mm). The products sum in
+// float32 over the block; rows of zeros (an expert's rows padded to MOE_SB) add nothing.
+constexpr int SB = MOE_SB;
+static_assert(SB % 4 == 0, "rows in tiles of 4");
+using MM = aie::mmul<4, 8, 8, bfloat16, bfloat16>;
+
+static inline aie::vector<bf16, 128> rep8(aie::vector<bf16, 16> v) {
+  aie::vector<bf16, 32> v2 = aie::concat(v, v);
+  aie::vector<bf16, 64> v4 = aie::concat(v2, v2);
+  return aie::concat(v4, v4);
+}
+
+__attribute__((noinline)) static void q4nx_tile(const block_t *A, int h, const bf16 *x, float *acc) {
+  constexpr int pr = 16, G = SB / 4;
+  const uint4 *qs_ptr = A->qs + h * (KT / 32) * 4 * (pr * 4);
+  MM c[G][2];
+#pragma clang loop unroll(full)
+  for (int g = 0; g < G; g++) {
+    c[g][0] = MM();
+    c[g][1] = MM();
+  }
+  uint32_t sm = h * pr;
+  for (int sub = 0; sub < KT / 32; sub++) {
+    const aie::vector<bf16, 128> S = rep8(aie::load_v<pr>(A->scales + sm));
+    const aie::vector<bf16, 128> Mn = rep8(aie::load_v<pr>(A->mins + sm));
+    sm += MT;
+    for (int sv = 0; sv < 4; sv++) {
+      aie::vector<uint4, pr * 8> q = aie::load_v<pr * 8>(qs_ptr);
+      qs_ptr += pr * 4;
+      aie::accum<accfloat, pr * 8> f;
+      f.from_vector(aie::to_float(q, 0));
+      aie::accum<accfloat, pr * 8> m;
+      m.from_vector(Mn);
+      // [k][16 m]: the codes q times the group's scale plus its minimum, rounded once to bf16
+      aie::vector<bf16, pr * 8> w = aie::mac(m, f.template to_vector<bf16>(), S).template to_vector<bf16>();
+      // two [k][8 m] tiles: the 8-wide chunks alternate between them
+      auto [b0, b1] = aie::interleave_unzip(w.template extract<64>(0), w.template extract<64>(1), 8);
+      const int j = sub * 4 + sv; // the 8 in-features' place in the k-block
+#pragma clang loop unroll(full)
+      for (int g = 0; g < G; g++) {
+        const bf16 *xr = x + (4 * g) * KT + 8 * j;
+        aie::vector<bf16, 32> a = aie::concat(aie::load_v<8>(xr), aie::load_v<8>(xr + KT),
+                                              aie::load_v<8>(xr + 2 * KT), aie::load_v<8>(xr + 3 * KT));
+        c[g][0].mac(a, b0);
+        c[g][1].mac(a, b1);
+      }
+    }
+  }
+#pragma clang loop unroll(full)
+  for (int g = 0; g < G; g++) {
+#pragma clang loop unroll(full)
+    for (int t = 0; t < 2; t++) {
+      aie::vector<float, 32> v = c[g][t].template to_vector<float>();
+#pragma clang loop unroll(disable)
+      for (int r = 0; r < 4; r++) {
+        float *dst = acc + (4 * g + r) * 16 + 8 * t;
+        aie::store_v(dst, aie::add(aie::load_v<8>(dst), v.template extract<8>(r)));
+      }
+    }
+  }
+}
+#endif
+
 // sums[g] = x[32 g] + ... + x[32 g + 31] for one k-block of x (q4nx's minimums).
 inline void tile_sums(const bf16 *x, bf16 *sums) {
   for (int l = 0; l < KT / 32; l++)
@@ -183,6 +250,15 @@ void moe_gu_acc2(const uint8_t *blk, const bf16 *x0, const bf16 *x1, float *acc,
   float *cs[2] = {acc + r * ST - h * ST, acc + (r + 1) * ST - h * ST};
   q4nx_strip<2>(reinterpret_cast<const block_t *>(blk), h, xs, cs, ss);
 }
+
+#ifdef MOE_SB
+// Rows r .. r + MOE_SB - 1 of an expert (an object of x, its padding rows zeros): acc[r..] += strip
+// h of the block times them (q4nx_tile).
+void moe_gu_tile(const uint8_t *blk, const bf16 *x, float *acc, int32_t r, int32_t h) {
+  aie::set_rounding(aie::rounding_mode::conv_even);
+  q4nx_tile(reinterpret_cast<const block_t *>(blk), h, x, acc + r * ST);
+}
+#endif
 
 // y = silu(g[r]) u[r] (the strip's 16 out-features), then g[r] and u[r] back to zero.
 void moe_gu_glu(float *g, float *u, int32_t r, bf16 *y) {

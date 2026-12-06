@@ -3,6 +3,7 @@ package hfcmd
 import (
 	"fmt"
 	"os"
+	"path"
 	"slices"
 	"strings"
 	"text/tabwriter"
@@ -60,6 +61,9 @@ func (s SizesCmd) Run(d *devopt.Defs) error {
 		var lack []string
 		for _, r := range rows(ctx, ls, sel.layer, m, true) {
 			v := vendorOf[r.group]
+			if qnnGroup(r.group) {
+				v = "qualcomm"
+			}
 			if v == "" {
 				continue // the CPU's Core ML packages: of no vendor's NPU (models.yaml's disk is by vendor)
 			}
@@ -73,6 +77,13 @@ func (s SizesCmd) Run(d *devopt.Defs) error {
 				if ws, err := amdWants(ctx, m); err == nil && len(ws) > 0 {
 					imp, _ := amdImported(m, ws[0])
 					ents = slices.DeleteFunc(slices.Clone(ents), func(f found) bool { return f.want.Path != ws[0].Path && f.want.Path != imp.Path })
+				}
+			}
+			// an HTP's: the package a run takes with models.yaml's settings (chat), not those of
+			// other settings beside it
+			if qnnGroup(r.group) {
+				if def := slices.DeleteFunc(slices.Clone(ents), func(f found) bool { return path.Base(path.Dir(f.want.Path)) != "chat" }); len(def) > 0 {
+					ents = def
 				}
 			}
 			var d, dl int64

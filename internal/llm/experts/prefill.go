@@ -37,10 +37,12 @@ type hostPrefill struct {
 }
 
 type prefillSlot struct {
-	req                    *bonsaiai.Request
-	x, gu, dn, rw, gb, db *bonsaiai.Buffer
-	y                      *bonsaiai.Buffer
-	all                    []*bonsaiai.Buffer
+	req                            *bonsaiai.Request
+	x, gu, dn, gs, ds, rw, gb, db *bonsaiai.Buffer
+	y                              *bonsaiai.Buffer
+	all                            []*bonsaiai.Buffer
+	lastLayer                      *hostLayer
+	lastExp                        []int
 }
 
 func (s *prefillSlot) close() {
@@ -172,7 +174,7 @@ func (p *hostPrefill) ensureReady(ctx context.Context, sh Shape, act Act) (bool,
 	}
 	for i := range p.slots {
 		if p.slots[i] == nil {
-			sl, err := newPrefillSlot(p.g, p.hasBias)
+			sl, err := newPrefillSlot(p.g, p.G, p.hasBias)
 			if err != nil {
 				for j := range p.slots {
 					if p.slots[j] != nil {
@@ -188,12 +190,16 @@ func (p *hostPrefill) ensureReady(ctx context.Context, sh Shape, act Act) (bool,
 	return true, nil
 }
 
-func newPrefillSlot(g *bonsaiai.Graph, hasBias bool) (*prefillSlot, error) {
+func newPrefillSlot(g *bonsaiai.Graph, G int, hasBias bool) (*prefillSlot, error) {
 	req, err := g.NewRequest()
 	if err != nil {
 		return nil, err
 	}
-	sl := &prefillSlot{req: req}
+	lastExp := make([]int, G)
+	for i := range lastExp {
+		lastExp[i] = -1
+	}
+	sl := &prefillSlot{req: req, lastExp: lastExp}
 	bindIn := func(name string) (*bonsaiai.Buffer, error) {
 		a, ok := g.Arg(name)
 		if !ok {
@@ -215,6 +221,14 @@ func newPrefillSlot(g *bonsaiai.Graph, hasBias bool) (*prefillSlot, error) {
 		return nil, err
 	}
 	if sl.dn, err = bindIn("dn"); err != nil {
+		sl.close()
+		return nil, err
+	}
+	if sl.gs, err = bindIn("gs"); err != nil {
+		sl.close()
+		return nil, err
+	}
+	if sl.ds, err = bindIn("ds"); err != nil {
 		sl.close()
 		return nil, err
 	}
@@ -258,11 +272,13 @@ func buildGroupedPrefillPkg(path string, G, M, H, I int, act Act, hasBias bool) 
 	m := &milBuilder{b: b}
 
 	x := m.input("x", mlpackage.Float16, 1, G, M, H)
-	gu := m.input("gu", mlpackage.Float16, 1, G, 2*I, H)
-	dn := m.input("dn", mlpackage.Float16, 1, G, H, I)
+	gu := m.input("gu", mlpackage.Int8, 1, G, 2*I, H)
+	dn := m.input("dn", mlpackage.Int8, 1, G, H, I)
+	gs := m.input("gs", mlpackage.Float16, 1, G, 1, 2*I)
+	ds := m.input("ds", mlpackage.Float16, 1, G, 1, H)
 	rw := m.input("rw", mlpackage.Float16, 1, G, M, 1)
 
-	h := m.matmul(x, gu, true, 1, G, M, 2*I)
+	h := m.mul(m.matmul(x, m.castF16(gu), true, 1, G, M, 2*I), gs, 1, G, M, 2*I)
 	if hasBias {
 		gb := m.input("gb", mlpackage.Float16, 1, G, 1, 2*I)
 		h = m.add(h, gb, 1, G, M, 2*I)
@@ -280,7 +296,7 @@ func buildGroupedPrefillPkg(path string, G, M, H, I int, act Act, hasBias bool) 
 	} else {
 		a = m.mul(m.silu(gate), up)
 	}
-	d := m.matmul(a, dn, true, 1, G, M, H)
+	d := m.mul(m.matmul(a, m.castF16(dn), true, 1, G, M, H), ds, 1, G, M, H)
 	if hasBias {
 		db := m.input("db", mlpackage.Float16, 1, G, 1, H)
 		d = m.add(d, db, 1, G, M, H)
@@ -289,10 +305,9 @@ func buildGroupedPrefillPkg(path string, G, M, H, I int, act Act, hasBias bool) 
 	return pkg.Finish(b.Finish(y), 9, ins, outs)
 }
 
-func unpackRowsF16(dst, w, e []byte, rows, cols int, deinterleave bool) {
+func unpackRowsInt8(dst []byte, scales []float32, w, e []byte, rows, cols int, deinterleave bool) {
 	nb := cols / 32
 	half := rows / 2
-	rowBytes := cols * 2
 	for r := range rows {
 		dr := r
 		if deinterleave {
@@ -302,7 +317,7 @@ func unpackRowsF16(dst, w, e []byte, rows, cols int, deinterleave bool) {
 				dr = half + (r >> 1)
 			}
 		}
-		mxfp4.DequantizeF16(dst[dr*rowBytes:(dr+1)*rowBytes], w[r*nb*16:(r+1)*nb*16], e[r*nb:(r+1)*nb])
+		scales[dr] = mxfp4.DequantizeInt8(dst[dr*cols:(dr+1)*cols], w[r*nb*16:(r+1)*nb*16], e[r*nb:(r+1)*nb])
 	}
 }
 
@@ -373,11 +388,38 @@ func (h *Host) tryRunPrefillNPU(hl *hostLayer, rows [][]float32, byExpert, byK [
 		xBuf := s.x.Bytes()
 		guBuf := s.gu.Bytes()
 		dnBuf := s.dn.Bytes()
+		gsBuf := s.gs.Bytes()
+		dsBuf := s.ds.Bytes()
 		rwBuf := s.rw.Bytes()
 		var gbBuf, dbBuf []byte
 		if p.hasBias {
 			gbBuf, dbBuf = s.gb.Bytes(), s.db.Bytes()
 		}
+		sameLayer := s.lastLayer == hl
+		// Identify unique experts needing unpack in this batch; duplicate lanes copy after unpack.
+		firstLane := make(map[int]int, G)
+		var unpackLanes []int
+		var copyLanes []struct{ dst, src int }
+		for g := range G {
+			if base+g >= len(sjobs) {
+				clear(xBuf[g*M*2*H : (g+1)*M*2*H])
+				continue
+			}
+			e := sjobs[base+g].e
+			if sameLayer && s.lastExp[g] == e {
+				if _, ok := firstLane[e]; !ok {
+					firstLane[e] = g
+				}
+				continue
+			}
+			if src, ok := firstLane[e]; ok {
+				copyLanes = append(copyLanes, struct{ dst, src int }{dst: g, src: src})
+			} else {
+				firstLane[e] = g
+				unpackLanes = append(unpackLanes, g)
+			}
+		}
+
 		rws := make([]float32, G*M)
 		workers := min(G, max(runtime.GOMAXPROCS(0)/2, 2))
 		var wg sync.WaitGroup
@@ -385,13 +427,8 @@ func (h *Host) tryRunPrefillNPU(hl *hostLayer, rows [][]float32, byExpert, byK [
 			wg.Add(1)
 			go func(wk int) {
 				defer wg.Done()
-				var gbDeint []float32
-				if p.hasBias {
-					gbDeint = make([]float32, 2*I)
-				}
 				for g := wk; g < G; g += workers {
 					if base+g >= len(sjobs) {
-						clear(xBuf[g*M*2*H : (g+1)*M*2*H])
 						continue
 					}
 					sj := sjobs[base+g]
@@ -402,39 +439,108 @@ func (h *Host) tryRunPrefillNPU(hl *hostLayer, rows [][]float32, byExpert, byK [
 					for j := len(sj.rs); j < M; j++ {
 						copy(xBuf[(g*M+j)*2*H:(g*M+j+1)*2*H], xBuf[g*M*2*H:(g*M+1)*2*H])
 					}
-					e := sj.e
-					unpackRowsF16(guBuf[g*2*I*H*2:(g+1)*2*I*H*2], hl.gw[e*gbSz:(e+1)*gbSz], hl.ge[e*geSz:(e+1)*geSz], 2*I, H, true)
-					unpackRowsF16(dnBuf[g*H*I*2:(g+1)*H*I*2], hl.dw[e*dbSz:(e+1)*dbSz], hl.de[e*deSz:(e+1)*deSz], H, I, false)
-					if p.hasBias {
-						gb := h.gateBias(hl, e)
-						for j := range I {
-							gbDeint[j] = gb[2*j]
-							gbDeint[I+j] = gb[2*j+1]
-						}
-						vecops.F32ToF16(gbBuf[g*2*I*2:(g+1)*2*I*2], gbDeint)
-						vecops.F32ToF16(dbBuf[g*H*2:(g+1)*H*2], h.downBias(hl, e))
-					}
 				}
 			}(wk)
 		}
+		if len(unpackLanes) > 0 {
+			uWorkers := min(len(unpackLanes), max(runtime.GOMAXPROCS(0)/2, 2))
+			for wk := range uWorkers {
+				wg.Add(1)
+				go func(wk int) {
+					defer wg.Done()
+					gScales := make([]float32, 2*I)
+					dScales := make([]float32, H)
+					var gbDeint []float32
+					if p.hasBias {
+						gbDeint = make([]float32, 2*I)
+					}
+					for idx := wk; idx < len(unpackLanes); idx += uWorkers {
+						g := unpackLanes[idx]
+						e := sjobs[base+g].e
+						unpackRowsInt8(guBuf[g*2*I*H:(g+1)*2*I*H], gScales, hl.gw[e*gbSz:(e+1)*gbSz], hl.ge[e*geSz:(e+1)*geSz], 2*I, H, true)
+						unpackRowsInt8(dnBuf[g*H*I:(g+1)*H*I], dScales, hl.dw[e*dbSz:(e+1)*dbSz], hl.de[e*deSz:(e+1)*deSz], H, I, false)
+						vecops.F32ToF16(gsBuf[g*2*I*2:(g+1)*2*I*2], gScales)
+						vecops.F32ToF16(dsBuf[g*H*2:(g+1)*H*2], dScales)
+						if p.hasBias {
+							gb := h.gateBias(hl, e)
+							for j := range I {
+								gbDeint[j] = gb[2*j]
+								gbDeint[I+j] = gb[2*j+1]
+							}
+							vecops.F32ToF16(gbBuf[g*2*I*2:(g+1)*2*I*2], gbDeint)
+							vecops.F32ToF16(dbBuf[g*H*2:(g+1)*H*2], h.downBias(hl, e))
+						}
+						s.lastExp[g] = e
+					}
+				}(wk)
+			}
+		}
 		wg.Wait()
+		for _, cl := range copyLanes {
+			d, src := cl.dst, cl.src
+			copy(guBuf[d*2*I*H:(d+1)*2*I*H], guBuf[src*2*I*H:(src+1)*2*I*H])
+			copy(dnBuf[d*H*I:(d+1)*H*I], dnBuf[src*H*I:(src+1)*H*I])
+			copy(gsBuf[d*2*I*2:(d+1)*2*I*2], gsBuf[src*2*I*2:(src+1)*2*I*2])
+			copy(dsBuf[d*H*2:(d+1)*H*2], dsBuf[src*H*2:(src+1)*H*2])
+			if p.hasBias {
+				copy(gbBuf[d*2*I*2:(d+1)*2*I*2], gbBuf[src*2*I*2:(src+1)*2*I*2])
+				copy(dbBuf[d*H*2:(d+1)*H*2], dbBuf[src*H*2:(src+1)*H*2])
+			}
+			s.lastExp[d] = sjobs[base+d].e
+		}
+		s.lastLayer = hl
 		vecops.F32ToF16(rwBuf, rws)
-		for _, bf := range []*bonsaiai.Buffer{s.x, s.gu, s.dn, s.rw, s.gb, s.db} {
+		for _, bf := range []*bonsaiai.Buffer{s.x, s.gu, s.dn, s.gs, s.ds, s.rw, s.gb, s.db} {
 			if bf != nil {
 				_ = bf.SyncToDevice(0, bf.Size())
 			}
 		}
 	}
 
-	yRowF32 := make([]float32, H)
 	p.mu.Lock()
 	slots := p.slots
 	p.mu.Unlock()
 
+	// Dedicated writer goroutine overlaps F16ToF32 + Axpy writeback with the next batch's ANE run.
+	type writeJob struct {
+		slot  *prefillSlot
+		batch int
+		done  chan struct{}
+	}
+	writeCh := make(chan writeJob, 2)
+	var writeWG sync.WaitGroup
+	writeWG.Add(1)
+	go func() {
+		defer writeWG.Done()
+		yRowF32 := make([]float32, H)
+		for wj := range writeCh {
+			yBuf := wj.slot.y.Bytes()
+			base := wj.batch * G
+			for g := range G {
+				if base+g >= len(sjobs) {
+					break
+				}
+				sj := sjobs[base+g]
+				for j, ri := range sj.rs {
+					off := (g*M + j) * 2 * H
+					vecops.F16ToF32(yRowF32, yBuf[off:off+2*H])
+					f32.Axpy(out[ri], 1, yRowF32)
+				}
+			}
+			close(wj.done)
+		}
+	}()
+
 	fillSlot(slots[0], 0)
 	var runErr error
+	var slotWriteDone [2]chan struct{}
 	for b := range nbatches {
-		cur := slots[b%2]
+		idx := b % 2
+		cur := slots[idx]
+		if slotWriteDone[idx] != nil {
+			<-slotWriteDone[idx]
+			slotWriteDone[idx] = nil
+		}
 		done := make(chan error, 1)
 		go func(s *prefillSlot) {
 			err := s.req.Run(ctx)
@@ -452,20 +558,12 @@ func (h *Host) tryRunPrefillNPU(hl *hostLayer, rows [][]float32, byExpert, byK [
 		if runErr != nil {
 			continue
 		}
-		yBuf := cur.y.Bytes()
-		base := b * G
-		for g := range G {
-			if base+g >= len(sjobs) {
-				break
-			}
-			sj := sjobs[base+g]
-			for j, ri := range sj.rs {
-				off := (g*M + j) * 2 * H
-				vecops.F16ToF32(yRowF32, yBuf[off:off+2*H])
-				f32.Axpy(out[ri], 1, yRowF32)
-			}
-		}
+		wd := make(chan struct{})
+		slotWriteDone[idx] = wd
+		writeCh <- writeJob{slot: cur, batch: b, done: wd}
 	}
+	close(writeCh)
+	writeWG.Wait()
 	cpuWG.Wait()
 	if runErr != nil {
 		return false, runErr

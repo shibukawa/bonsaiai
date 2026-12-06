@@ -38,6 +38,10 @@ Snapdragon の NPU で動かすために調べて分かったことの入口。�
 | 演算ごとのプロファイル (詳細の段階) | `QNN_GRAPH_ERROR_SET_PROFILE`。グラフ全体の時間だけ取れる |
 | 性能の投票: burst と RPC のポーリング | 効く。powersaver、balanced、high は何も変えない |
 | `MatMul` の重みを [in, out] で | 一度だけ 129 GB/s を見たが再現せず、既定にしない |
+| グラフの入力 (4 MiB 以上) を後ろの方で足す。Anima の残差 (1, 4096, 2048) をブロックの終わりで足す | finalize で `MEM_ALLOC`。入力の Reshape や Cast は畳まれて同じく落ちる。先に 1 を掛けると通る (`qnnlower` の `copyInputBytes`) |
+| Anima の 1024² の VAE の段の context を 3 つ同時に (1 つ約 0.94 GB) | 読み戻しで "Failed to find available PD"、err 14001。2 つなら通る |
+| context のテンソル (`QnnTensor_createContextTensor`: 1 つの context のグラフが共有する重み) | `NOT_SUPPORTED`。1 つの context の 2 つのグラフが同じ重みを読むと 2 重に持つ (重み 64 MB で binary 128 MB)。画像のモデルの大きさごとのグラフで重みを共有できない (`TestShareWeights`) |
+| context の読み戻し | Anima の DiT の組 305 MB (int8) で約 1.1 秒、567 MB (fp16) で 1.5 秒。うち NPU 側 0.63 秒、ホスト側 0.45 秒 (`TestLoadProfile`)。4 つ同時で順に読む時間の 0.6〜0.85 |
 | context の保存と読み戻し | 通る (context blob 3.3.3)。読むときに `QnnContext_validateBinary` で確かめ、通らなければコンパイルし直す |
 
 - コンパイルしたばかりの context をそのまま走らせると、あとのグラフの重みが割り当てられないことがある ("Could not allocate persistent weights buffer"、そのあと `GRAPH_DOES_NOT_EXIST`)。コンパイルしたら binary から読み戻してから走らせる。それでもモデルをコンパイルする間は `Failed to map buffer` がログに出る (読み戻すと動く)
@@ -49,6 +53,7 @@ Snapdragon の NPU で動かすために調べて分かったことの入口。�
 - 整数の経路 (16 ビットの活性化) は、範囲の大きい活性化に弱い。Qwen3-0.6B には 6388 があり KL 0.12 / 0.61 で落ちるので fp16 のまま。LFM3 の系統だけ int8 (model-recipes.yaml の `qualcomm.convert`)
 - LFM3-1.7B は 4 ビットの重みを保たない。MLP を行ごとの int4 で KL 1.99、g128 でも 0.68、1 層でも 0.08。重みが既にガウスに近く、Hadamard 回転も効かない。出力層だけ int4 でも KL 0.015 → 0.035 で速くならない
 - 1 層の誤差は fp16 で 2e-4、int8 と int4 で 3.5e-4 (符号ではなく HTP の演算の誤差)
+- HTP の `LayerNorm` と `RmsNorm` は値 8500 までの行でも誤差が変わらない (float64 に対して 2e-4、`TestLayerNormRange`)。Neural Engine の fp16 の 2 乗と違い、行の最大の絶対値で先に割らなくてよい
 
 - gpt-oss-20b の残差は 41540 に達する (プロンプトの最初のトークンで、層 6 の専門家の出力)。そのとき HTP の fp16 の演算が 2 つ壊れる。部品ごとに CPU のインタプリタと比べて見つけた (`TestPartsAgainstCPU`: `BONSAIAI_TEST_QNN_PARTS_OUTLIER`、`_QK`、`_CAUSAL`、中の値は `_EXTRA`):
   - ノルムの前の x / (max|x| + c): HTP は 128 行を逆数で割り、1/41536 は fp16 の正規数を下回って行が NaN になった (約 2 万から。1 トークンのプログラムの 1 行は保った)。x · rsqrt(d) · rsqrt(d) に下ろす
@@ -77,6 +82,10 @@ Snapdragon の NPU で動かすために調べて分かったことの入口。�
 | 同じ入力の線形層の `Quantize` を 1 つに | 変わらない | コンパイラが既にまとめている |
 | 呼び出しの終わりの通知 (ポーリングなし) | 約 1.5 ms 遅れる (attn512 がポーリングで 0.35 ms、なしで 2.26) | 1 歩の呼び出しの数を減らすか、ポーリングする |
 | 入出力の写し | 8 MB で約 0.27 ms | 元々安い。共有メモリで 0.57 → 0.30 ms |
+| 線形層の後の GELU、(1, 4096, 8192) | 3 次元のままで 366 ms。(1, 64, 64, 8192) にすると線形層に融合 (2 つで 23 ms) | 行の多い要素ごとの演算は 4 次元で (5 節) |
+| fp16 の線形層 4096 × 2048 → 2048 (8 層) | `FullyConnected` 37 ms、`MatMul` 29 (毎秒 7.4〜9.5 TFLOP)。A16W8 31 ms | 行が多いと演算律速で、整数にしても得にならない |
+| `LayerNorm`、(1, 4096, 2048) | 1.7 ms。行の最大の絶対値で先に割ると 5.4 | 3 節 |
+| 自己注意 16 ヘッド × 4096 パッチ × 128 | 問い合わせ 512 ずつで 37 ms。256〜4096 で同じ | |
 
 - 量子化の重みが得になるのは、コンパイラの最適化の段階 3 のときだけ (fp16 の活性化のとき)。整数の経路は段階 3 でさらに速くなる (LFM3-1.7B の短い答え 36.4 → 42.9〜44.1 トークン/秒)
 - 1 つのプログラムが大きな塊の注意を 1 回で読むより、短い塊のプログラムを並べるほうが速い。いちばん短い塊は 512 (`GraphNPU.ShortestChunk`: 8192 だけで 11.1、512 から 15.3 トークン/秒。256 も同じ)
@@ -95,7 +104,7 @@ Snapdragon の NPU で動かすために調べて分かったことの入口。�
 | 入力、int8、fp16 の活性化 | — | — | 16 行で finalize に 13 分 |
 | 全専門家をグラフに持ち `Gather` で選ぶ (16 ビットの活性化) | 4.63 ms | 5.94 ms | 入力より遅い |
 | 同じく fp16 の活性化 | 3.96 秒 | 63 秒 | HTP でない経路に落ちる |
-| CPU、MXFP4 (`experts.Host`、NEON、8 コア以上) | 0.29〜0.40 ms | | 22 層で 1 トークン 6.3〜8.9 ms。128 行の 1 層は I8MM (SMMLA) で 10.5〜11.9 ms、なしで 21〜27 (`TestHostTimeLFM2`) |
+| CPU、MXFP4 (`experts.Host`、NEON、8 コア以上) | 0.29〜0.40 ms | | 22 層で 1 トークン 6.3〜8.9 ms。128 行の 1 層は I8MM (SMMLA) で 10.5〜11.9 ms、なしで 21〜27 (`TestHostTimeLFM2` で計測。テストからは外した。e5a23aa6 にある) |
 
 グラフに持った E 個から 1 個を選ぶ: 候補の出力を、専門家の番号 (入力) との `ElementWiseEqual` と `ElementWiseSelect` で選ぶ。
 
@@ -124,6 +133,38 @@ Snapdragon の NPU で動かすために調べて分かったことの入口。�
 - 公開されている Hexagon の速い混合専門家 (EStream arXiv 2609.06551、llama.cpp の Hexagon バックエンドの gpt-oss-20b 18.4 トークン/秒、MixMoMo、BigMoMo) は、どれも自前の DSP コード (FastRPC の skel。専門家の番地を DSP で計算し、タイルを DMA で VTCM へ) で動く。HNRD はそれを受け付けず、Windows では test signing が要る。EStream 自身の比較対象「専門家ごとの QNN グラフを実行時に切り替える」は EStream の 6〜21 倍遅い
 - このため専門家は CPU で MXFP4 (`llm.ConvertRoutedGraph`、`experts.WriteMXFP4File`)、部品 (畳み込み、注意、ルーター) は HTP で動かす
 
+### gpt-oss-20b の残りの時間、測ったもの (2026-12-04)
+
+1 チャンクの注意のプログラム、HTP の 1 回 (`TestPartsAgainstCPU` の `_TIME`、因果マスク): 短いチャンクのモデルの grouped 形 (sink のための m と l つき) と `paged.Single`:
+
+| チャンク | 1 行、grouped | 1 行、Single | 128 行、grouped | 128 行、Single |
+|---|---|---|---|---|
+| 512 | 0.23 ms | 0.23 ms | 9.5 ms | 0.69 ms |
+| 1024 | 0.39 ms | 0.36 ms | 19.9 ms | 1.17 ms |
+| 2048 | 0.67 ms | 0.44 ms | 50.6 ms | 4.3 ms |
+| 4096 | 1.10 ms | 0.83 ms | 103.6 ms | 8.6 ms |
+| 8192 | 2.61 ms (モデルのプログラム) | 1.50 ms | 112.6 ms | 22.8 ms |
+
+- プロンプトの注意は grouped 形で Single の 10〜14 倍 (ReduceMax のため)。5534 トークンでは 128 トークンの 1 回 2.2 秒のうち 12 層で約 1.35 秒。ヘッドの sink を中に取る Single (スコアの横に 1 列足してから 1 回の Softmax) なら Single の時間で済む。生成は 2048 キー以上で 1 層 0.1〜0.3 ms
+- gpt-oss-20b のホストの専門家だけ (`TestHostRowsTime`、固定、ランダムな選択): 128 行で 1 層 1 行 0.166 ms、512 行 0.179〜0.202、1024 行 0.179〜0.182。重みの読みでなく計算で決まるので、数回分の行をまとめても (波。gpt-oss は窓の層のリングがプログラムの入力なので `decode` の `waves` が無効) 速くならない。チェーンの中 (間に NPU の呼び出し) ではテストのプロセスで 0.24 ms、エンジンで 0.33
+- エンジンの優先度: 測ったシェルが BelowNormal で、bonsaiaid とエンジンが引き継いでいた。Normal と BelowNormal を交互に: 1363 トークン 13.0〜13.2 秒 対 13.4〜14.4、生成 18.0〜18.2 対 13.1〜17.7 トークン/秒
+- プロンプトの専門家は層ごとに配列を確保する (`runExpertsCPU`、128 行で 1 層約 18 MB)。0.166 ms にもこれは入っている
+- SME (`IsProcessorFeaturePresent` の 70。ID_AA64PFR1_EL1 の SME 欄 1、SME2 ではない) は Go から動く (命令は WORD で): ストリーミングのベクトルは 64 バイト。SMOPA (int8 → int32) 3.3〜3.6 TMAC/s、演算器はコアで 1 つ (2 や 6 スレッドでも増えない)。FMOPA (fp16 → fp32) 0.74 TFMA/s。NEON の専門家は 6 コアで約 0.6 TMAC/s。MXFP4 の 32 個ごとのスケール (重みと int8 の活性化の両方) は SMOPA の k の和に合わない。fp16 の FMOPA を NEON のコアと並べれば最大 2 倍程度
+
+- Single の中に sink (`paged.BuildSingleSink`、2026-12-04): sink を 1 つのキーにする (クエリ `[q·scale | sink | 0...]`、キー `[k | 0...]` と最後に `[0... | 1 | 0...]`、その値は 0)。スコアは積から c+1 の幅で出る。128 行: 512 / 2048 / 8192 キーで 1.44 / 3.91 / 22.4 ms、Single と同じ (grouped 形は 9.5 / 50.6 / 112.6)。採らなかったもの: sink をスコアに列として concat して後で slice する形 (2048 キー 16〜18 ms、8192 キー 138〜148: concat が HTP のマスク・Softmax・積の融合を切る。1 列でなく 32 列でも同じ)。1 回 1 行では毎回キーを写す分が勝つ (2048 キー 1.29 ms 対 grouped 形 0.67) ので、1 トークンのプログラムは grouped 形のまま。ファイルは `*.attnN-sinksingle3.mlpackage` (プロンプトのプログラム) と `*.attnN-sinks.mlpackage` (1 トークンの)、`*.sinks.json` に並べる
+- これを使った gpt-oss-20b、デーモンは Normal の優先度: 1363 トークン 8.7〜9.4 秒 (前は 12.9〜13.2)、5534 トークン 59.0 秒 (98.9)。`qnn.shared=0` では 51.6 秒
+- クライアントが何回か替わるとエンジンが落ちていた: クライアントのセッションが終わるたびにモデルを手放し、次のクライアントが読み直していたが、同じエンジンのプロセスでは gpt-oss-20b の 2 回目の読み込みが fp16 の重みを写せなかった ("Failed to map buffer"、"Could not allocate persistent weights buffer"、エンジンが 0xc00000aa で終わる)。短い会話を 5 回続けると 2 回目で落ちた。原因でなかったもの: 共有メモリ (`qnn.shared=0` でも長いプロンプト 2 回の後に落ちる。登録の上限も効かない)、専門家の固定 (`BONSAIAI_DEV=moe.wire=0`: 1 回目の "Failed to map" は 44 → 1 件、2 回目は同じ)、解放と次の読み込みの重なり。今 (2026-12-04):
+  - bonsaiaid は最後のクライアントが手放したモデルを `ai.Linger` (5 分、`BONSAIAI_DEV=ai.linger=秒`) 持ち続け、次のクライアントはそのまま使う: 5 回の会話で読み込みは 1 回、残りは 0.1 秒で準備完了。ほかのモデルの読み込みやキャッシュを消すコマンドの前には手放す (`ai.EvictLingering`)
+  - 文脈を閉じればすべて戻る: 残って見えた private 2.2 GB は、コンパイル済みの文脈を Go のヒープに読んだ分だった。今はファイルを写す (Windows の `internal/mapped`): 78 本の読み込みで private 0.27 GiB (前は 2.25)
+  - 部品を int8 と 16 ビットの活性化に (重みが半分。較正は注意で分けて CPU で、`calib.MeasureRouted`): 1 回目の読み込みの "Failed to map" は約 244 → 34 件、読み込み 15 秒
+  - HTP のプロセス領域 (PD) は約 2.8 GB ("Current PD has ~2811 MB in use" と登録の失敗のときに出る)。gpt-oss-20b は読み込みでほぼ埋める: プロンプトのプログラムと 1 トークンのプログラムがそれぞれ重みを持つ (37 部品で 1.14 GB ずつ、うち頭が 553 MB)。長いプロンプトのキャッシュの塊は登録できず (`QnnMem_register` 0x1f43) 写して渡す: それでも 5534 トークンは 55 秒
+  - 文脈をすべて閉じても領域は全部は戻らない。同じエンジンでの 2 回目の読み込み (ほかのクライアントの設定: `--prompt-cache off` は読み込みの設定。ほかの共有のモデル) のあと、長いプロンプトが `QnnGraph_execute` 1003 で落ちた。今は最後のデバイスとグラフが閉じたら backend (とその領域) を解放し、次の読み込みで作り直す (`BONSAIAI_DEV=qnn.renew=off` で持ち続ける)。同じ流れ (短い会話、読み直し、1363 トークン、5534 を 2 回、読み直して短い会話 2 回): 作り直すと全部通り、作り直さないと 5534 トークンが落ちる
+  - ほかのグラフへの登録に失敗した (nil として写す) バッファを閉じると panic していた (長いプロンプトでセッションの塊を長くするとき): エンジンが終わる ("the session has ended")。直した。閉じたバッファはグラフの一覧からも外す。`BONSAIAI_DEV=qnn.live` で共有メモリの登録数とバイト数を出す: ここでは最大 736 件 122 MiB で、共有メモリそのものではない
+  - HTP のプロセス領域は 1 つではない: 文脈は空きのある最初の領域に入り、埋まると次の領域 (pdId 2 など) に入る ("Failed to map" は前の領域で断られた跡で、読み込みは通る)。共有メモリの登録は、その文脈の領域に写す。`TestQNNLoadMany` (`_SMALLER`、`_RUN`、`_SHARED`、`_SKIP`): gpt-oss-20b の 87 本を読んで 1 回ずつ走らせたあと、最後の注意のプログラム (別の領域) にはさらに 2120 MiB 登録できる。一方、最初の領域 (約 2.8 GB) の文脈には 1 つも登録できない。エンジンでは 1 トークンのチェーンの注意が最初の領域にあり、プロンプトのチェーンの部品がそこを埋めていた
+  - 試したこと: (1) 注意のプログラムを全部品のあとに読む (別の領域へ): 登録の失敗は 0 になったが、1 トークンが部品と注意で領域をまたぎ、20 → 5 トークン/秒 (またぐ 1 回 約 3 ms)。採らない。(2) プロンプトのチェーンの最後の部品 (頭 553 MB) を持たず、1 トークンのチェーンの最後の部品を `last` の行に走らせる (`chain` の `borrowedHead`、HTP だけ、`BONSAIAI_DEV=chain.borrowhead=off`): 貪欲の出力は 3 つとも同じ。これだけでは最初の領域は埋まったまま (先にプロンプトの部品がもっと入るだけ)。プロンプトの部品の読み込みは 1 つ減る。(3) 1 トークンのチェーンを読んだらすぐ、その注意のプログラムに 512 MiB の共有メモリを登録して持ち (`chain.Reserve`、`BONSAIAI_DEV=qnn.reserve=MB`)、プロンプトのチェーンを読んだら放す: 最初の領域に KV の塊の場所が残る
+  - (2) と (3) で: 登録の失敗 190 → 0、読み込みの "Failed to map" 20〜36 → 0。1363 トークンのあと 120 トークン 21.1 → 23.5 トークン/秒、5534 トークンのあと 13.6 → 15.2 (`qnn.reserve=0` との比較、同じバイナリ)。プロンプトは 1363 トークン 8.0 秒、5534 トークン 51.0 秒。貪欲の出力は (2) だけのときと同じ。読み込みは 22〜25 秒 (前は 15〜18)
+  - まれにクライアントの接続がエンジンの側から切れる ("forcibly closed by the remote host"、"the session has ended"、エンジンは生きている)。予約の前の計測でも 1 度出ている。短い会話 12 回ずつ 4 組 (予約あり 2 組、なし 2 組) では 0 件。原因は分かっていない
+
 ## 5. 下ろし方の決まり (`internal/qnn/qnnlower`)
 
 | 決まり | どこ | なぜ |
@@ -135,6 +176,11 @@ Snapdragon の NPU で動かすために調べて分かったことの入口。�
 | 列の全部を持つ 1 つの塊の注意は Softmax 1 つ (m 0、l 1)、スコアは kv ヘッドごと | `paged.Single`、`GraphNPU.SmallerForm` | `ReduceMax` を避ける |
 | 複数の塊にまたがる歩はモデルのプログラム (grouped) | `decode` の `Program.Attn` | Single は 1 つの塊だけのもの |
 | SiLU は x · Sigmoid、RMSNorm は `RmsNorm` | `blocks.SiLU`、qnnlower | 3 節の精度 |
+| (1, R, C) で R が 256 以上の要素ごとの演算、最後の軸の norm、reduce、softmax は (1, a, b, C) (a × b = R) で回す | `rowsForm` (`RowsForm`) | 4 節: Anima の DiT の 1 ブロック 527 → 215 ms (投票なし)。言語モデルの行 (8、128) のプログラムは変わらない (`TestImageRulesLeaveOthers`) |
+| 行の最大の絶対値で割った x の norm (`milpart.AbsScaled`) は x の norm で | `findAbsScaled` (`NormUnscaled`) | 3 節: norm 1 つで 4 パス少ない (DiT の 1 ブロック 158 → 156 ms) |
+| add か sub が読む 4 MiB 以上の入力は、行の形で先に 1 を掛ける | `copyInputBytes`、`copyInput` | 2 節の `MEM_ALLOC`。(1, 4096, 2048) のままの掛け算が、DiT の 1 ブロックの norm と変調と残差の 52 ms のほとんどだった (行の形で 5 ms) |
+| R が 256 以上の (1, R, K) の fp16 か int8 の重みの線形層は、(1, a, b, K) の 1 × 1 `Conv2d` で | `convLinear` (`LinearConv`) | 4096 × 2048 → 8192: 16 ms、`FullyConnected` 26、`MatMul` 39。int8 の重みでも fp16 と 6 % 以内 (`TestLinearForms`) |
+| MIL の conv と upsample_nearest_neighbor は NHWC の `Conv2d` と `ResizeNearestNeighbor` で、前後に転置。`layer_norm` は `LayerNorm`、gelu は `Gelu` | `image.go` | 画像のモデルのプログラム |
 
 - lowering を変えたら `qnnlower.FormatVersion` を上げる (コンパイルのキャッシュとパッケージの鍵に入る)。パッケージの中身が変わったら `models.NAME.qualcomm.version` も (`TestQualcommVersions` が見る)
 
@@ -142,10 +188,10 @@ Snapdragon の NPU で動かすために調べて分かったことの入口。�
 
 | 設定 | 既定 | 変える | 分かったこと |
 |---|---|---|---|
-| 性能の投票 | RPC を最長 4 ms ポーリング、クロックはドライバ任せ (`qnn.PerfPoll`、`PollMicros`)。`PowerPerformance` は burst | `BONSAIAI_DEV=qnn.perf=burst\|poll\|burst-nopoll`、`qnn.poll=US` | burst の効き目の大半はポーリング (クロックだけでは 21.3 → 23.4)。ポーリングは CPU のコアを 1 つ回す (3〜4 W) が、1 トークンのエネルギーはばらつきの中 |
+| 性能の投票 | RPC を最長 4 ms ポーリング、クロックはドライバ任せ (`qnn.PerfPoll`、`PollMicros`)。`PowerPerformance` は burst | `BONSAIAI_DEV=qnn.perf=burst\|poll\|burst-nopoll`、`qnn.poll=US` | burst の効き目の大半はポーリング (クロックだけでは 21.3 → 23.4)。ポーリングは CPU のコアを 1 つ回す (3〜4 W) が、1 トークンのエネルギーはばらつきの中。バックエンドは開いているデバイスの投票の一番強いものを掛け、閉じたら掛け直す (`votes`): Anima はデバイスを `PowerPerformance` (burst) で開き (DiT の 1 ブロック 159 → 133 ms)、横のチャットは Anima が閉じればポーリングに戻る |
 | コンパイラの最適化の段階 | 3 (`qnnbackend.OptLevel`、`DefaultOpt`)。端末のコンパイルと `Prebuild` で同じ | `BONSAIAI_DEV=qnn.opt=N` (0 はドライバ任せ) | 初回のコンパイルが長い (2 つのプログラムで 1 分 37 秒) |
 | 共有メモリ | 入出力を HTP と共有 (`qnn.Shared`: ドライバの `libcdsprpc.dll` の `rpcmem_alloc` (heap 25、flags 1) と `rpcmem_to_fd` を `QnnMem_register` で ION として)。使うグラフのコンテキストすべてに登録 (`Shared.Register`) | `BONSAIAI_DEV=qnn.shared=0` で写す | 写しは元々安い。注意の塊を生成用とプロンプト用の両方が写さずに読む: 128 行の注意 60 → 52 ms |
-| コンパイルのキャッシュ | context binary (`.qnn`、`.qnn.json`)。鍵は `bonsaiai-qnn-v1`、`FormatVersion`、プログラムの digest (`qnn-ranges.json` を含む)、窓口の build id、HNRD、HTP のアーキテクチャ、最適化の段階 | | LFM3-1.7B の起動 1 分 06 秒 → 12 秒 |
+| コンパイルのキャッシュ | context binary (`.qnn`、`.qnn.json`。ドライバが受けたものには `.qnn.valid` を、コンパイルしたときか最初に確かめたときに書き、`QnnContext_validateBinary` は 1 度だけ: 画像のモデルの VAE の段の読み込みで毎回約 1 秒かかっていた)。鍵は `bonsaiai-qnn-v1`、`FormatVersion`、プログラムの digest (`qnn-ranges.json` を含む)、窓口の build id、HNRD、HTP のアーキテクチャ、最適化の段階 | | LFM3-1.7B の起動 1 分 06 秒 → 12 秒 |
 
 - 2 つのプログラム (生成とプロンプト) は重みを二重に持つ (LFM3-1.7B で 3.4 GB ずつ)。まだ共有していない
 - 短い会話を 1 本のプログラム (cache を中に持つ 1 パート) にすると投票なしでは速い (21.3 → 31.9) が、ポーリングありでは分けたプログラムのほうが速い (37.4)。採らず、切り替えのコードも消した
@@ -163,8 +209,9 @@ Snapdragon の NPU で動かすために調べて分かったことの入口。�
 | `BONSAIAI_DEV=timing` | 1 歩のパート、注意の呼び出し、呼び出しの間のホストの時間 (バックエンド共通) |
 | `BONSAIAI_PROFILE=1` | decode の 1 歩の内訳 (Mac と同じ物差し) |
 | `qnnlower.CutOps`、`TestCutTimes` | プログラムを N 個の演算で切った時間 (演算ごとのプロファイルの代わり) |
-| `internal/qnn` のテスト (`BONSAIAI_TEST_NPU=1`) | `TestWeightBandwidth`、`TestQuantBandwidth`、`TestQuantVariants` (`QV_ROWS`、`QV_OPT`、`QV_PERF`、`QV_ONLY`)、`TestA16Weights`、`TestMLPPaths`、`TestAttentionParts`、`TestElementwiseShapes`、`TestShared`、`TestMatMulHNRD` |
+| `internal/qnn` のテスト (`BONSAIAI_TEST_NPU=1`) | `TestWeightBandwidth`、`TestQuantBandwidth`、`TestQuantVariants` (`QV_ROWS`、`QV_OPT`、`QV_PERF`、`QV_ONLY`)、`TestA16Weights`、`TestMLPPaths`、`TestAttentionParts`、`TestElementwiseShapes`、`TestShared`、`TestMatMulHNRD`、`TestLinearForms` (`QV_FORMS`: 行の多い線形層の fp16、int8、A8W8)、`TestBroadcastMul`、`TestShareWeights`、`TestLoadProfile` (`BONSAIAI_TEST_QNN_BIN`) |
 | `internal/qnn/qnnlower` のテスト | `TestA16KL`、`TestQuantKL` (HTP の fp16 に対する KL)、`TestGatedMLPSame`、`TestAttentionSpeed`、`TestOpList` |
+| `internal/qnn/qnnlower` の画像のモデルのテスト | `TestImageOps`、`TestProgramParts` (`BONSAIAI_TEST_QNN_PARTS`: 任意のプログラムを HTP で回し CPU のインタプリタと比べ、時間も)、`TestGeluSpeed`、`TestImageAttention`、`TestImageHeads`、`TestLayerNormRange`、`TestLoadBinaryTime`、`TestImageRulesLeaveOthers` |
 
 ## 9. 今の数字 (LFM3-1.7B、2026-12-02)
 
@@ -188,3 +235,50 @@ LFM2-8B-A1B (混合専門家、専門家は CPU: [moe.md](moe.ja.md)): 短い答
 - 短い塊の注意を CPU で: bonsaiaid の中では NPU が動く間 CPU のクロックが下がり、1 回 1.5〜3.6 ms
 - 要素ごとの演算を全部 `[1, 行, 1, n]` に: パートが速くならない
 - まだ: 32K より長い文脈、2 つのプログラムの重みの共有、Snapdragon X (V73)、Linux、Snapdragon X2 Elite の省電力コア
+- ほかの HTP (qnn-v73) の文脈はここでは作れない: HNRD は `QnnGraph_finalize` で自分の載っている HTP 向けにコンパイルする。V73 と X Elite の SoC (60) と書き換えたプラットフォーム情報でデバイスを作っても、できた文脈とこの機械のものとの差は 12 バイトで、自分のものを 2 回コンパイルしたときと同じ。V81 のドライバーもそのまま受け付けた (2026-12-04。実験のプロセスの終わりに "SSR Triggered while sending exit packet" が出たので、実験のコードは残していない)。V73 のパッケージは、HNRD のドライバーのある Snapdragon X の機械で作るか、QAIRT の prepare ライブラリでその SoC 向けにオフラインで作る (未試行。そうした文脈を HNRD が受け付けるかは分からない)
+- どのドライバーがパッケージを読めるかは、文脈の blob の版で決まる (2026-12-04): HNRD 2.41 が書くのは blob 3.3.3 (自分でコンパイルした文脈を QnnSystem で読んだ)、読めるのは 3.3.x までで、新しいもの (QAIRT 2.52 の 4.0) は断る。ここで作った `qnn-v81` のパッケージは、HNRD 2.41 では読め、新しい HNRD でもおそらく読める (古い blob は読めるはず。未確認)。blob より古い HNRD では読めない。その機械でも止まりはしない: `readQNNPackage` は一番小さい文脈をドライバーに確かめさせ (`QnnContext_validateBinary`)、断られたらパッケージがないときと同じくその場で変換してコンパイルする (チェックポイントのダウンロードと初回のコンパイル: LFM3-1.7B で約 1 分)。この切り替えは古いドライバーの機械では試していない。パッケージは、利用者の一番古いドライバーが読める道具で作るのがよい (古い SDK、または古いドライバーの機械の HNRD)。キーにドライバーや blob の版は入っていない (`qnnPlace`) ので、新旧のドライバー向けを並べて置くことはまだできない: キーかフォルダーに blob の版を入れれば置ける
+- QAIRT 2.52 の SDK で試した (2026-12-04。`internal/qnn` の `TestOfflineCompile` と `TestOfflineRun`、`qnn.API.NewOfflineBackend`: カスタム設定の ARCH と SOC でデバイスを作る): arm64 の `QnnHtp.dll` は組み込んでいるものと同じファイルで、`QnnHtpV*Stub.dll` を置いても置かなくても HNRD に行き、自分の HTP 向けにコンパイルする (v81 と v73 で同じバイト)。x86-64 の `QnnHtp.dll` (`HtpPrepare.dll` と) を windows/amd64 のビルドで Prism のエミュレーションで読むと、頼んだアーキテクチャ向けにホストで prepare する (v81 と v73 で中身が違う。小さなグラフで 0.2 秒): x86-64 の Windows から、同じライブラリなら Linux (x86_64-linux-clang) からもオフラインで作れる (`internal/qnn` は amd64 でもビルドできるようにした)。ただし HNRD 2.41 はその文脈を断る: "Can't read future blob. Newest blob version supported: 3.3.x. Current blob version: 4.0.x"。HNRD の読める blob の SDK (HNRD と同じ版、QAIRT 2.41 あたり) が要り、まず v81 で往復を確かめる
+
+## 11. 画像のモデル (Anima-Turbo、2026-12-03)
+
+Anima は Intel の NPU と同じく、初回に端末で変換する: model-recipes.yaml の `qualcomm.convert` の値 (文と DiT の重みは int8、1 プログラム 4 ブロック、注意の問い合わせは 512 ずつ、VAE の 10 段は 2 本のプログラム: `vae_split: [5]`、DiT は行を固定: `dit_rows: [1024, 4096]`) で Core ML パッケージ (`anima.Convert` のバックエンド `qnn`)、DiT の注意はヘッドをまとめた形 (`QChunkAttention`)、`aspect.All` のどの縦横比も 1 つの書き出しで。
+
+### どの縦横比も (`dit_rows`)
+
+HTP はグラフの間で重みを共有できない (2 節) ので、大きさごとの DiT は 2.3 GB と 45 分のコンパイルを 8 回持つことになる。DiT のブロック、時刻、最後の層は自己注意のほかは行ごとに働き、位置は RoPE の表だけが持つ: 行を固定し、表とキーのマスクを入力にして書けば (`mil.BlocksRows`、`FinalRows`)、1 組のプログラムがパッチの入るどの大きさも回す。ホストはパッチより後ろの行を 0 で埋め、その大きさの表 (`RopeValues`、後ろは 0) とそのキーに -10000 を渡し、出力のパッチの行を取る (`progEngine.rowsInputs`)。
+
+| 大きさ | パッチ | DiT の行 |
+|---|---|---|
+| 1:1 (1024²) | 4096 | 4096 |
+| 2:3、3:2 (832 × 1248) | 4056 | 4096 |
+| 3:4、4:3 (880 × 1168) | 4015 | 4096 |
+| 9:16、16:9 (752 × 1360) | 3995 | 4096 |
+| 1:1s (512²) | 1024 | 1024 |
+
+- マスクはただ: 16 ヘッド × 4096 キーの注意がなしで 17.18 ms、ありで 17.19 (最適化 3。Softmax に融合する)。880 × 1168 の 4015 パッチを 4096 行で回した組は、その大きさ専用のプログラムと 1.5e-4〜2.1e-4 違う (fp16 の丸め)
+- VAE (畳み込みと、全画素への中央の注意) は大きさごと: それぞれ 2 本 (`vae_split`)、1 つの大きさで fp16 約 0.25 GB。manifest の `Sizes` に、大きさごとの行 (`Rows`)、その行の DiT のプログラム、VAE を書く
+- 大きさの VAE と 1024 行の DiT は、その大きさを初めて描くときにコンパイルする (段 1 本約 3 分、最適化 0)。準備のときにはしない
+- 同じ行の別の大きさは、開いているプログラムを引き継ぐ (`anima.Reopen`: 文、時刻、DiT の組、最後の層): 1024² → 832 × 1248 の読み込みは 6 秒でなく 1.1 秒。行を持つ書き出しのモデルは、最初の絵の大きさで開く (前は 512² でも 4096 行の DiT を無駄に読んでいた: 1 枚 18.3 → 11.0 秒)この NPU での違いは `internal/imagegen/anima/backends.go` にあり、Core AI の版はハッシュしない。
+
+Ryzen AI 9 365 のベースライン (seed 1、同じプロンプト、1024 × 1024、8 ステップ、1 枚ごとにデーモンを起動) に対して:
+
+| | Ryzen AI 9 365 | Snapdragon X2 Plus、最適化 3 | 最適化 0 |
+|---|---|---|---|
+| 1 枚 | 32.2 秒 | 36.0 秒 | 38.9 秒 |
+| 読み込み | 0.5 秒 | 5.9 秒 | 6.1 秒 |
+| DiT の 1 ステップ (2 ステップ目から) | 3.27 秒 | 3.2 秒 | 3.6〜3.7 秒 |
+| DiT の 1 ブロック | 113 ms | 112 ms | 133 ms |
+| VAE | 4.17 秒 | 2.8 秒 | 2.5 秒 |
+| メモリの最大 | 1.31 GiB | 5.0 GB (エンジンのワーキングセット。プライベート 3.2) | |
+| 初回 (変換とコンパイル) | | 49 分 46 秒 | 19 分 |
+
+- 残る差は読み込み: ドライバは何をしても context を 1 つ約 1.1 秒で作り (2 節)、12 本でどう並べても約 6 秒。Ryzen の実行系は重みを使いながら読む
+- DiT の 1 ブロック (投票なし、最適化 0) は書いたままで 527 ms。下げたもの: 行の多い要素ごとの演算を 4 次元で (527 → 215)、残差の入力の写しもその形で (投票ありで 174 → 131)、Anima を開いている間は burst (159 → 133)、最適化 3 (133 → 112)。GELU は線形層に融合、norm の前の割り算をなくす (158 → 156)、線形層を 1 × 1 の Conv2d に (ブロックでは変わらない。int8 の重みが fp16 の速さで動く)
+- 131 ms のときのブロックの部分を 1 つずつ抜いた差 (最適化 0、burst): 自己注意 62 ms (うち注意の本体 18。Ryzen は 58.5)、交差注意 21、MLP 32、norm と変調と残差 5。線形層は HTP の fp16 の上限 (毎秒約 8.6 TFLOP。Ryzen の bfp16 は 12〜18)
+- 読み込み: 全部を先に読んで確かめると 23 秒だった。キャッシュの確かめを 1 度に (`.qnn.valid`)、DiT の組は裏で 3 本ずつ、VAE の段は起動時に開かない、プログラムの解放は裏で
+- VAE: 1 段の実行は 0.1〜0.5 秒、読み込みと解放は 1〜2.5 秒。段を先に読み裏で解放して (同時に 2 段まで。3 段で HTP のメモリが足りなくなった) 15 → 5.6 秒、5 段ずつ 2 本のプログラムで 2.5 秒
+- メモリ: fp16 で 8.9 GB (文 1.1 GB、DiT の組 0.66 GB × 7、1024² の VAE の段 1.2 GB × 2)。int8 と、文をプロンプトの後に閉じて 5.0 GB
+- 採らなかったもの: DiT の組を 7 か 14 ブロックに (読み込み 8.1 → 6.7 / 6.3 秒、コンパイルは 1 組 2 → 3.5 / 8 分)、交差注意のキー 512 を 1 回で、GELU の tanh の形、問い合わせの塊を 512 以外に、VAE の 10 段を全部持つ (6.9 GB)
+- その後 (2026-12-03): VAE の 2 本は 1 ステップ目のあとに裏で読んで持つ (VAE 2.9 → 0.9 秒。読み込みと重なるステップが約 0.6 秒延びる: ドライバの context 作りは NPU でも働く)、頭の norm の重みを RmsNorm の gamma に、RoPE の入れ替えを 1 つの 1 × 1 Conv2d に (`findHeadRules`: 最適化 0 で 1 ブロック 134.7 → 131.2 ms)、DiT を 7 ブロックずつに (context 4 つ: 読み込み 5.5〜6.3 → 5.0〜5.7 秒。1MP 級の 1 枚 34 → 32〜34 秒、512² 8.6 → 9.2 秒)。最適化 3 で 1:1 33〜34 秒、3:4 32 秒、512² 9.2 秒 (Ryzen は 32.2 と 9.9)、1 枚のシステムのレール 485〜517 J
+- A8W8 は試して外した: 線形層の入力は ±557、出力は ±694 に達し (512² の 8 ステップを 4 枚、すべての線形層の入出力を出すグラフで較正)、HNRD は 8 ビット入力に 8 ビット出力しか受けない (16 ビット出力は `MEM_ALLOC`)。テンソル全体の範囲の 8 ビットでは絵がノイズになり、512² で 1 ステップ 0.6〜0.7 秒 (int8 は 0.7)。外れ値を重みに移し (SmoothQuant)、敏感な線形層を fp16 に残しても、残る得は 1 枚 1〜2 秒の見込み
+- まだ: HTP での Anima-Aesthetic、初回のための prebuilt パッケージ (`qnn-ARCH`)
