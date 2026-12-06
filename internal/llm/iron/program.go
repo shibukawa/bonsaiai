@@ -99,6 +99,12 @@ func (p *GraphProgram) Metadata() map[string]string { return nil }
 func (p *GraphProgram) OnNPU() bool                 { return true }
 func (p *GraphProgram) Close() error                { return p.g.Close() }
 
+// Named is the graph's Graph.Named: the host view of a state the export named, which the host
+// writes once for many calls (MOSS's text keys and values, sfx.DiT.SetTextKV).
+func (p *GraphProgram) Named(name string) (b []byte, fromDevice, toDevice func() error, err error) {
+	return p.g.Named(name)
+}
+
 func (p *GraphProgram) Run(ctx context.Context, in map[string][]float32) ([]float32, error) {
 	for name, shape := range p.ins {
 		x, ok := in[name]

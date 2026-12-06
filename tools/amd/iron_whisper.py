@@ -59,6 +59,33 @@ DEC_FMT = "q8"
 # (packed: at most 4 on 8 columns, dividing the 20 heads). Its default, 1, took a layer's cross
 # attention over the 1500 frames 1 ms
 MHA_PIPELINES = 4
+
+
+@dataclasses.dataclass
+class EncoderFormats:
+    """The encoder's operators (set from the command line; measured on a Ryzen AI 9 365, a block
+    of 1536 rows: 26 -> 17.8 ms, a 30 second window 839 -> 542 ms, LibriSpeech dummy WER 4.17 ->
+    3.91 %).
+
+    ``weights``: "bfp16" (packed once on the host as flm.ProjectionGEMM reads B, iron_q4.bfp16_pack:
+    the rounding Precision.MEDIUM makes in every call, done once; the GEMMs 9.1 -> 8.3 ms a block)
+    or "medium" (bf16 weights, rounded in every call).
+    ``gelu``: "even" (iron_gelu.GELUEven, the tanh form with its argument in float32: 5.0 -> 1.7 ms
+    a block) or "erf" (IRON's exact GELU).
+    ``mha``: "image" (iron_mha.ImageMHA: 64-key blocks, QK^T through bfp16 with P*V on two cores
+    of its own) or "mha" (IRON's MHA, bf16 products): 10.1 -> 7.0 ms a block, 5.8 with ``exp``
+    "instruction" (AIE2P's exp2) against "mid" (kernels/exp2_mid.h).
+    """
+
+    weights: str = "bfp16"
+    gelu: str = "even"
+    mha: str = "image"
+    exp: str = "instruction"
+
+
+ENC = EncoderFormats()
+# --profile: a command after each of a block's operators (for timing them with irongraph)
+PROFILE = {"on": False}
 FRAMES = 3000  # a window's mel frames (30 s at 10 ms)
 VOCAB_ALIGN = 1024
 
@@ -143,13 +170,26 @@ class Norm:
         return F.layer_norm(x, (c.hidden,), self.w, self.b, eps=1e-5)
 
 
+def enc_gelu(x):
+    if ENC.gelu == "even":
+        import iron_gelu
+
+        return iron_gelu.gelu(x)
+    return F.gelu(x)
+
+
+def enc_weight(w):
+    """An encoder linear's weight by ENC.weights."""
+    return weight(w, "bfp16" if ENC.weights == "bfp16" else "bf16")
+
+
 class MLP:
     def __init__(self, w, p: str, fmt: str = "bf16"):
         self.f1, self.f1b = weight(w[p + "fc1.weight"], fmt), iron.param(bf(w[p + "fc1.bias"]))
         self.f2, self.f2b = weight(w[p + "fc2.weight"], fmt), iron.param(bf(w[p + "fc2.bias"]))
 
     def __call__(self, h):
-        return F.linear(F.gelu(F.linear(h, self.f1, self.f1b, precision=ENC_PREC)), self.f2, self.f2b, precision=ENC_PREC)
+        return F.linear(enc_gelu(F.linear(h, self.f1, self.f1b, precision=ENC_PREC)), self.f2, self.f2b, precision=ENC_PREC)
 
 
 class EncoderBlock(iron.Graph):
@@ -157,20 +197,43 @@ class EncoderBlock(iron.Graph):
         self.c = c
         p = f"model.encoder.layers.{i}."
         self.n1, self.n2 = Norm(w, p + "self_attn_layer_norm"), Norm(w, p + "final_layer_norm")
-        self.attn = Attention(w, p + "self_attn.")
-        self.mlp = MLP(w, p)
+        fmt = "bfp16" if ENC.weights == "bfp16" else "bf16"
+        self.attn = Attention(w, p + "self_attn.", fmt)
+        self.mlp = MLP(w, p, fmt)
 
     def body(self, x, nk):
         c, a = self.c, self.attn
         R, H, D = c.rows, c.heads, c.head_dim
+        cut = command_boundary if PROFILE["on"] else (lambda: None)
         h = self.n1(x, c)
+        cut()
         q = F.linear(h, a.q, a.qb, precision=ENC_PREC).reshape(R, H, D)
         k = F.linear(h, a.k, precision=ENC_PREC).reshape(R, H, D)
         v = F.linear(h, a.v, a.vb, precision=ENC_PREC).reshape(R, H, D)
-        o = MHA.step(q, k[:nk], v[:nk], heads_interleaved=True, kv_interleaved=True, causal=False, d=D,
-                     num_pipelines=8)
+        cut()
+        if ENC.mha == "image":
+            from iron_mha import ImageMHA
+
+            # B_q 32 and P*V on two cores (QK^T's object bfp16 alone): 7.0 ms; B_q 64, P*V bfp16
+            # too or one P*V core 6.6-7.1; 4 pipelines (20 heads by 5) 12.9
+            o = ImageMHA.step(q, k[:nk], v[:nk], heads_interleaved=True, kv_interleaved=True, causal=False,
+                              num_pipelines=8, B_q=32, pv_cores=2, qk_bfp16=True, pv_bfp16=False, exp=ENC.exp)
+        else:
+            o = MHA.step(q, k[:nk], v[:nk], heads_interleaved=True, kv_interleaved=True, causal=False, d=D,
+                         num_pipelines=8)
+        cut()
         x = x + F.linear(o.reshape(R, c.hidden), a.o, a.ob, precision=ENC_PREC)
-        return x + self.mlp(self.n2(x, c))
+        cut()
+        h = self.n2(x, c)
+        cut()
+        m = self.mlp
+        h = F.linear(h, m.f1, m.f1b, precision=ENC_PREC)
+        cut()
+        h = enc_gelu(h)
+        cut()
+        h = F.linear(h, m.f2, m.f2b, precision=ENC_PREC)
+        cut()
+        return x + h
 
 
 class Encoder(iron.Graph):
@@ -200,18 +263,18 @@ class Encoder(iron.Graph):
         self.cross = []
         for i in range(c.dec_layers):
             q = f"model.decoder.layers.{i}.encoder_attn."
-            self.cross.append((iron.param(bf(w[q + "k_proj.weight"])), iron.param(bf(w[q + "v_proj.weight"])),
+            self.cross.append((enc_weight(w[q + "k_proj.weight"]), enc_weight(w[q + "v_proj.weight"]),
                                iron.param(bf(w[q + "v_proj.bias"]))))
 
     def body(self, x, *, nk: Scratchpad[np.int32]):
         c = self.c
         R = c.rows
-        g = F.gelu(F.linear(x, self.c1, self.c1b, precision=ENC_PREC))
+        g = enc_gelu(F.linear(x, self.c1, self.c1b, precision=ENC_PREC))
         even, odd = g[0:R], g[R : 2 * R]
         # conv2's tap 0 reads frame 2t - 1: the odd half's row t - 1
         self.shifted[1:R] = F.linear(odd, self.c2[0], precision=ENC_PREC)[0 : R - 1]
         y = F.linear(even, self.c2[1], precision=ENC_PREC) + F.linear(odd, self.c2[2], self.c2b, precision=ENC_PREC)
-        x = F.gelu(y + self.shifted[0:R]) + self.pos
+        x = enc_gelu(y + self.shifted[0:R]) + self.pos
         for i, b in enumerate(self.blocks):
             if i % c.split == 0:
                 command_boundary()
@@ -268,15 +331,32 @@ class DecoderLayer(iron.Graph):
         c, a, b, m = self.c, self.self_attn, self.cross, self.mlp
         H, D, E = c.heads, c.head_dim, c.hidden
         kw = dict(heads_interleaved=True, kv_interleaved=True, d=D, num_pipelines=MHA_PIPELINES)
-        qkv = linear_add(self.n1(x, c), self.qkv, self.qkv_b).reshape(3, H, D)
+        cut = command_boundary if PROFILE["on"] else (lambda: None)
+        h = self.n1(x, c)
+        cut()
+        qkv = linear_add(h, self.qkv, self.qkv_b).reshape(3, H, D)
+        cut()
         self.keys[pos] = qkv[1]
         self.values[pos] = qkv[2]
+        cut()
         o = MHA.step(qkv[0:1], self.keys[:n], self.values[:n], **kw)
+        cut()
         x = linear_add(o.reshape(1, E), a.o, a.ob, x.reshape(E)).reshape(1, E)
-        q = F.linear(self.n2(x, c), b.q, b.qb, precision=ENC_PREC)
+        cut()
+        h = self.n2(x, c)
+        cut()
+        q = F.linear(h, b.q, b.qb, precision=ENC_PREC)
+        cut()
         o = MHA.step(q.reshape(1, H, D), self.xk[:nk], self.xv[:nk], causal=False, **kw)
+        cut()
         x = linear_add(o.reshape(1, E), b.o, b.ob, x.reshape(E)).reshape(1, E)
-        h = F.gelu(F.linear(self.n3(x, c), m.f1, m.f1b, precision=ENC_PREC))
+        cut()
+        h = self.n3(x, c)
+        cut()
+        h = F.linear(h, m.f1, m.f1b, precision=ENC_PREC)
+        cut()
+        h = F.gelu(h)
+        cut()
         return linear_add(h, m.f2, m.f2b, x.reshape(E)).reshape(1, E)
 
 
@@ -332,6 +412,11 @@ def main(argv=None) -> int:
     ap.add_argument("--precision", choices=["MEDIUM", "HIGHEST"], default="MEDIUM",
                     help="the encoder's GEMMs: MEDIUM (bfp16 activations) or HIGHEST (bf16)")
     ap.add_argument("--decoder", choices=["q8", "bf16"], default="q8", help="the decoder's weights")
+    ap.add_argument("--enc-weights", choices=["bfp16", "medium"], default=ENC.weights, help="the encoder's linear weights (EncoderFormats)")
+    ap.add_argument("--enc-gelu", choices=["even", "erf"], default=ENC.gelu)
+    ap.add_argument("--enc-mha", choices=["image", "mha"], default=ENC.mha)
+    ap.add_argument("--enc-exp", choices=["instruction", "mid", "exact"], default=ENC.exp, help="ImageMHA's softmax exponential")
+    ap.add_argument("--profile", action="store_true", help="a command per operator of a block (timing only)")
     ap.add_argument("--random", action="store_true")
     ap.add_argument("--enc-layers", type=int, default=0, help="keep only the encoder's first N blocks (a check of where it drifts)")
     ap.add_argument("--check", action="store_true")
@@ -341,6 +426,8 @@ def main(argv=None) -> int:
     global ENC_PREC, DEC_FMT
     ENC_PREC = getattr(Precision, a.precision)
     DEC_FMT = a.decoder
+    PROFILE["on"] = a.profile
+    ENC.weights, ENC.gelu, ENC.mha, ENC.exp = a.enc_weights, a.enc_gelu, a.enc_mha, a.enc_exp
     install_linear()
     bind_device(a.device, a.cols)
     c = Config.of(a.root)
@@ -355,7 +442,9 @@ def main(argv=None) -> int:
         cg = g.compile(x=(2 * c.rows, c.conv_in))
         m = export_graph(cg, a.out / "encoder", "encoder", meta)
         print(f"encoder: compiled in {time.time() - t0:.0f} s; {m['graph']['plan']}", flush=True)
-        if a.check:
+        if a.check and ENC.weights == "bfp16":
+            print("encoder: no check (IRON's reference of flm.ProjectionGEMM takes no packed B; --enc-weights medium for one)", flush=True)
+        elif a.check:
             mel = rng.uniform(-1, 1, (c.mels, FRAMES)).astype(np.float32)
             write_check(g, m, a.out / "encoder", dict(x=bf(conv_rows(mel, c))), dict(nk=c.positions))
     if "decoder" in a.only:

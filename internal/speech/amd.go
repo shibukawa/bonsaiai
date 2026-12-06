@@ -11,6 +11,7 @@ import (
 
 	"github.com/shibukawa/bonsaiai/internal/cache"
 	"github.com/shibukawa/bonsaiai/internal/chat"
+	"github.com/shibukawa/bonsaiai/internal/llm/lfm3gen"
 )
 
 // AMDTool is the IRON exporter of LFM3-Audio's speech (tools/amd, built into bonsaiai): the text
@@ -19,8 +20,18 @@ import (
 const AMDTool = "iron_lfm3speech.py"
 
 // AMDExportVersion is the version of PrepareAMD's exports (a key of the shared layers:
-// chat.PinnedRecipe), raised by hand when what PrepareAMD passes AMDTool changes.
-const AMDExportVersion = 1
+// chat.PinnedRecipe), raised by hand when what PrepareAMD passes AMDTool or writes beside its
+// export changes. 2: the depthformer for the CPU (DepthCPU) beside the graphs (2026-12-06).
+const AMDExportVersion = 2
+
+// DepthCPU is the depthformer's Core ML package (lut8, lfm3gen.DepthArch) in an export, which
+// IronConfig runs on the CPU interpreter in place of its graph depth/: on a Ryzen AI 9 365 a
+// MaskGIT pass takes 9 ms there (milcpu's fp16 panels) against the graph's 24 ms, which its
+// operators' reconfigurations bound (64 rows of which 12 are codebooks, 70 operators).
+const DepthCPU = "depth-cpu.mlpackage"
+
+// DepthCPUFormat is DepthCPU's weight format: Apple's depthformer's (DefaultPartFormat).
+const DepthCPUFormat = "lut8"
 
 // AMDFiles are the repository's files AMDTool reads.
 var AMDFiles = []string{"config.json", "generation_config.json", "tokenizer.json", "model.safetensors",
@@ -55,10 +66,23 @@ func IsIronExport(dir string) bool {
 	return true
 }
 
-// IronConfig is the Config of the export dir of tools/amd/iron_lfm3speech.py.
+// IronConfig is the Config of the export dir of tools/amd/iron_lfm3speech.py: its depthformer
+// DepthCPU when the export has it, else its graph.
 func IronConfig(dir string) Config {
+	depth := filepath.Join(dir, "depth")
+	if _, err := os.Stat(filepath.Join(dir, DepthCPU, "Manifest.json")); err == nil {
+		depth = filepath.Join(dir, DepthCPU)
+	}
 	return Config{Dir: dir, Weights: filepath.Join(dir, "tables.safetensors"), IronText: filepath.Join(dir, "text"),
-		Depth: filepath.Join(dir, "depth"), Codec: filepath.Join(dir, "codec")}
+		Depth: depth, Codec: filepath.Join(dir, "codec")}
+}
+
+// WriteDepthCPU writes DepthCPU into the export out from the repository at repo (its
+// config.json and model.safetensors), unless it is there.
+func WriteDepthCPU(ctx context.Context, repo, out string, log io.Writer) error {
+	_, err := chat.ConvertProgram(ctx, filepath.Join(repo, "config.json"), filepath.Join(repo, "model.safetensors"),
+		filepath.Join(out, DepthCPU), chat.Program{Arch: lfm3gen.DepthArch.Name, Format: DepthCPUFormat}, log)
+	return err
 }
 
 // PrepareAMD makes the export of LFM3-Audio's speech (m) for AMD's NPU ready and returns its
@@ -101,7 +125,10 @@ func PrepareAMD(ctx context.Context, m chat.Model, log io.Writer) (Config, error
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		return chat.RunAMDRecipe(ctx, python, m, chat.InVar(chat.RepoDir(m.Repo)), out, log, AMDTool)
+		if err := chat.RunAMDRecipe(ctx, python, m, chat.InVar(chat.RepoDir(m.Repo)), out, log, AMDTool); err != nil {
+			return err
+		}
+		return WriteDepthCPU(ctx, chat.RepoDir(m.Repo), out, log)
 	})
 	if err != nil {
 		return Config{}, err

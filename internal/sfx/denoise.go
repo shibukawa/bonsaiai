@@ -152,6 +152,11 @@ type DiT struct {
 	Ctx    Program   // Context
 	Groups []Program // Blocks, in order
 	Sizes  []int     // the blocks of each
+	// TextKV, when set, is the graph of every block's text keys and values of a context
+	// (tools/amd/iron_moss_sfx.py's dit-textkv); the groups are then its dit-pair-N, which run
+	// both branches of the guidance at once (pairRows rows each) and read those keys and values
+	// from their states (SetTextKV): a step is one pass of the groups, not two
+	TextKV Program
 }
 
 // Context is the context of a text encoder's output (TextRows x 2048): TextRows x 1536.
@@ -182,14 +187,23 @@ func (d *DiT) Velocity(ctx context.Context, x []float32, timestep float64, c []f
 // context that of the empty prompt (all zeros). step is called after each step.
 func (d *DiT) Denoise(ctx context.Context, x, cond, uncond []float32, sigmas []float64, cfg float64, step func(i int, took time.Duration)) ([]float32, error) {
 	x = append([]float32(nil), x...)
-	for i, s := range sigmas {
-		t0 := time.Now()
-		vp, err := d.Velocity(ctx, x, s*1000, cond)
-		if err != nil {
+	if d.TextKV != nil {
+		if err := d.SetTextKV(ctx, cond, uncond); err != nil {
 			return nil, err
 		}
-		vp = append([]float32(nil), vp...)
-		vn, err := d.Velocity(ctx, x, s*1000, uncond)
+	}
+	for i, s := range sigmas {
+		t0 := time.Now()
+		var vp, vn []float32
+		var err error
+		if d.TextKV != nil {
+			vp, vn, err = d.velocityPair(ctx, x, s*1000)
+		} else {
+			if vp, err = d.Velocity(ctx, x, s*1000, cond); err == nil {
+				vp = append([]float32(nil), vp...)
+				vn, err = d.Velocity(ctx, x, s*1000, uncond)
+			}
+		}
 		if err != nil {
 			return nil, err
 		}
