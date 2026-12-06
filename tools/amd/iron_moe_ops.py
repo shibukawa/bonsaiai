@@ -33,6 +33,10 @@ def rand_q4(rng, n: int, k: int, count: int, std: float, fmt: str = "q4") -> np.
         sc = (std / 4.6 * rng.uniform(0.8, 1.2, (blocks, groups))).astype(bfloat16)
         q[:, : 2 * groups] = sc.view(np.uint8).reshape(blocks, -1)
         q[:, 2 * groups : 4 * groups] = (-7.5 * sc.astype(np.float32)).astype(bfloat16).view(np.uint8).reshape(blocks, -1)
+    elif fmt in ("q2k", "q3k"):  # d (32 bf16 a block) so that a level times d k is about std
+        top = 3 if fmt == "q2k" else 7
+        d = (std / (8 * top) * rng.uniform(0.8, 1.2, (blocks, M_TILE))).astype(bfloat16)
+        q[:, : 2 * M_TILE] = d.view(np.uint8).reshape(blocks, -1)
     else:
         sc = (std / 73 * rng.uniform(0.8, 1.2, (blocks, groups))).astype(bfloat16)
         q[:, : 2 * groups] = sc.view(np.uint8).reshape(blocks, -1)
@@ -66,7 +70,7 @@ def silu(v):
     return v / (1 + np.exp(-v))
 
 
-def experts_operator():
+def experts_operator(fmt: str = "q4"):
     """MoEExperts: MoEGateUp then MoEDown as one operator (one core program, one weight stream
     and one x stream a column), the activations through DRAM between the phases, as gpt-oss's
     MX4Experts (iron_gptoss_moe.py): each operator paid the start and end of its streams.
@@ -74,8 +78,9 @@ def experts_operator():
     ``y = [a, r + sum_e D_e a_e]``, a the 8 experts' and the shared one's silu(G x) (U x) w (a
     MoEGateUp's output), the second part a MoEDown's. Phase 1 reads x's object as x then the
     routing weights (and x again as padding, to the object's length); phase 2 reads it as the
-    activations (y's first part, after phase 1's drains) then the column's residual."""
-    return _experts_operator()
+    activations (y's first part, after phase 1's drains) then the column's residual. ``fmt`` the
+    tables' blocks: q4 (q4nx), or q2k / q3k (iron_lowbit's, kernels/kq.h)."""
+    return _experts_operator(fmt)
 
 
 import functools  # noqa: E402
@@ -85,7 +90,7 @@ AHEAD = 2  # MoEExperts: the down runs a column queues before phase 2's x
 
 
 @functools.cache
-def _experts_operator():
+def _experts_operator(fmt: str = "q4"):
     import aie.dialects.index as index
     from aie.dialects.aie import T
     from aie.helpers.taplib import TensorAccessPattern as TAP
@@ -98,7 +103,13 @@ def _experts_operator():
     from aie.utils.verify import Tolerance
 
     from iron.common import Built, Operator
-    from iron_q4 import BLOCK_BYTES as B, CB, K_TILE, dequantize
+    from iron_q4 import CB, FORMATS, K_TILE, KQ_BITS, dequantize_fmt
+
+    B = FORMATS[fmt]
+    table_fmt = fmt  # MoEExperts' param of the same name hides fmt in its body
+
+    def dequantize(q, n, k):
+        return dequantize_fmt(q, n, k, table_fmt)
 
     MT = CB // 2
     blk_t = np.ndarray[(B,), np.dtype[np.uint8]]
@@ -112,8 +123,9 @@ def _experts_operator():
         sums = np.ndarray[(xo // 32,), np.dtype[bfloat16]]
         common = dict(source_file=str(here / "moe_mv.cc"),
                       include_dirs=[str(kdir / "flm_gemma4"), str(kdir), config.cxx_header_path()],
-                      compile_flags=[f"-DMOE_K={xo // 512 * 512}", f"-DMOE_PAIRS={pairs}"],
-                      object_file_name=f"moe_mv_x{xo}_{pairs}.o")
+                      compile_flags=[f"-DMOE_K={xo // 512 * 512}", f"-DMOE_PAIRS={pairs}"]
+                      + ([f"-DKQ_BITS={KQ_BITS[fmt]}"] if fmt in KQ_BITS else []),
+                      object_file_name=f"moe_mv_x{xo}_{pairs}" + ("" if fmt == "q4" else f"_{fmt}") + ".o")
         f = lambda name, args: ExternalFunction(name, arg_types=args, **common)  # noqa: E731
         return dict(
             sums=f("moe_sums_n", [x, sums, np.int32]),
@@ -145,6 +157,7 @@ def _experts_operator():
         XO: int = param(derive=lambda op: (TOP + 1) * op.NE + op.N // TOP, array=True)
         YN: int = param(derive=lambda op: (TOP + 1) * op.NE + op.N, array=True)
         picked: int = param(default=-1, repr=False)
+        fmt: str = param(default=table_fmt, init=False, array=True)  # the tables' blocks (a design of its own)
         num_aie_columns: int = tunable(domain=widths)
 
         Wg = In(grows, B, dtype=np.uint8, obj_shape=(2, B), per=(num_aie_columns,))

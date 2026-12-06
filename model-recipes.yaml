@@ -610,6 +610,41 @@ models:
       # the routers in fp16. Half the fp16 weights (4.5 GB of the two programs): the HTP maps
       # them where fp16 was at the edge of what it maps. No version: its packages are not made yet
       convert: {format: int8, format_for: [mlp.router=fp16]}
+  Qwen4-35B-A3B:
+    apple:
+      # the weights' formats and the tables' fitting: Qwen3.6-35B-A3B's
+      convert: {format: lut8, quant: kmeans-minmax, format_for: ["lm_head=lut6r"]}
+      version: 1
+      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", internal/chat/model.go, internal/llm/qwen4, "!internal/llm/qwen4/ngram.go", "!internal/llm/qwen4/ngramtable.go", "!internal/llm/qwen4/advise_unix.go", "!internal/llm/qwen4/advise_other.go", "!internal/llm/qwen4/derive.go", internal/mxfp4/encode.go, internal/llm/experts, "!internal/llm/experts/host.go", "!internal/llm/experts/prefill.go", "!internal/llm/experts/placement.go", "!internal/llm/experts/debug.go", "!internal/llm/experts/pack.go", "!internal/llm/experts/prefetch.go", "!internal/llm/experts/fetch.go", "!internal/llm/experts/runtimes.go", "!internal/llm/experts/usage.go", "!internal/llm/experts/wire_unix.go", "!internal/llm/experts/wire_other.go", "!internal/llm/experts/mxfp4file.go", "!internal/llm/experts/wire_windows.go"]
+    amd:
+      # (version 2: the next layer's experts guessed into the places, router-guess.bin; the checks
+      # of drafts on 16 and 24 GB)
+      version: 2
+      # the tokenizer as its binary file (tokenizer.tok), which the runtime maps (iron_qwen4 puts
+      # the release's tokenizer-compat/tokenizer.json in the export)
+      finish: [{tokenizer: [tokenizer.json]}, {remove: [tokenizer_config.json]}]
+      # Qwen3.6's layout (docs/design/moe.md) with its experts in fewer bits on less memory
+      # (iron_lowbit's K quants, --experts-format): on 16 GB 2 bits (layers 0-23 q2k, 24-39 q3k:
+      # 10.9 GB of experts) in 48 places a layer, on 24 GB 3 bits (q3k, 13.3 GB) in 192, every
+      # expert in q4 from 48 GB. Perplexity of a Japanese text / Go code: q4 7.26 / 3.94, the 2
+      # bits 8.14 / 4.30, rounded with the experts' statistics where the checkpoint has them
+      # (experts-stats.safetensors, which bonsaiai puts there from the cache's
+      # experts-stats/Qwen/Qwen4-35B-A3B/stats.safetensors, the Mac's or tools/ref/ref_qwen4_stats.py's;
+      # q3k in 40 places, about the same memory, 7.57 / 4.05 but under a 12 GB cap 191 ms a step
+      # against 181: docs/design/llm-qwen.md); a context of 2048 (past 2051 tokens the sparse
+      # attention's indexer chooses among them, which is not built). The n-gram table is the
+      # host's (ngram.safetensors of a checkpoint derived from the release, docs/design/llm-qwen.md),
+      # not in the export. Each also checks drafts of the MTP layer (--verify 2 --mtp, its rows
+      # routed by expert: Go code 5.8 -> 6.9 tokens/s and prose 5.7 -> 5.8 with q3k in 40 places;
+      # 48 GB 6.4 -> 8.1 and 6.4 -> 6.8).
+      script: iron_export_lm.py
+      args: [iron_qwen4:Qwen4Moe, "{in}", "{out}", --max-seq-len, "2048", --prefill-chunk, "256", --q4, --expert-places, "48", --mha-pipelines, "1", --experts-format, "0-23:q2k,24-39:q3k", --experts-stats, experts-stats.safetensors, --verify, "2", --mtp]
+      variants:
+        24: [iron_qwen4:Qwen4Moe, "{in}", "{out}", --max-seq-len, "2048", --prefill-chunk, "256", --q4, --expert-places, "192", --mha-pipelines, "1", --experts-format, q3k, --experts-stats, experts-stats.safetensors, --verify, "2", --mtp]
+        48: [iron_qwen4:Qwen4Moe, "{in}", "{out}", --max-seq-len, "2048", --prefill-chunk, "256", --q4, --mha-pipelines, "1", --verify, "2", --mtp]
+      extra: *lm-extra
+    intel:
+      convert: {format: int8}
   Qwen3.6-35B-A3B:
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)

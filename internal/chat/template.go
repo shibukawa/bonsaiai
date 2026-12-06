@@ -206,6 +206,8 @@ func TemplateFor(arch string) (Template, error) {
 		return Qwen35, nil
 	case "qwen36":
 		return Qwen36, nil
+	case "qwen4moe":
+		return Qwen4, nil
 	case "plamo3":
 		return Plamo3, nil
 	case "gptoss":
@@ -222,6 +224,9 @@ type Options struct {
 	// KeepThinking keeps the thinking of assistant messages before the last user message
 	// (the template's preserve_thinking).
 	KeepThinking bool
+	// Effort is the request's reasoning_effort ("" for none), for a model whose prompt states it
+	// (Qwen4's); the others take NoThink alone.
+	Effort string
 	// Translation is what a translation model (PLaMo 3's) is asked besides the texts; nil: the
 	// target language by the text, the rest the model's choice. Other models ignore it.
 	Translation *Translation

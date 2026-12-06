@@ -242,7 +242,9 @@ def gdn_operator(n: int = 8, hc: int = 2, conv: int = 0, norm: float = 0.0, pair
     state of that many slots, read at the per-call element offset ``read_at``, and ``final`` the
     same buffer (an InOut) written at ``write_at``, in place of copies of the slot in and out
     around the operator (two Copy steps of 2.2 MB a Qwen3.6 layer). The two may be one slot: a
-    column reads each object of its run before it writes it back."""
+    column reads each object of its run before it writes it back. With ``steps``, ``state`` is
+    read so (``read_at``) and the ``steps`` states go into ``final`` (the same buffer) from slot
+    ``rows_at`` on: spare slots after the checkpoints', which the next check reads in place."""
     import aie.dialects.index as index
     from aie.dialects.aie import T
     from aie.extras.dialects import arith
@@ -259,8 +261,8 @@ def gdn_operator(n: int = 8, hc: int = 2, conv: int = 0, norm: float = 0.0, pair
 
     cores = 2 * n
     GATHER_V = [None]  # a decode step's gather of the v slice alone (kernels: conv and norm)
-    if slots and not (conv and norm and not steps):
-        raise ValueError("gdn_operator: slots are a decode step's, with conv and norm")
+    if slots and not (conv and norm):
+        raise ValueError("gdn_operator: slots are a decode step's (or a check of drafts'), with conv and norm")
 
     def kernels(R: int, blocks: int, dk: int, seg: int, dv: int, zw: int):
         flags = [f"-DGDR_SEG={seg}", f"-DGDR_CONV={conv}"] if conv else []
@@ -323,7 +325,10 @@ def gdn_operator(n: int = 8, hc: int = 2, conv: int = 0, norm: float = 0.0, pair
         applied), the state in the operator's layout (module docstring)."""
 
         # 2 * heads / cores slices' runs of drains a column for a prompt chunk
-        aiecc_flags: ClassVar[tuple[str, ...]] = ("--reclaim-runtime-bds",)
+        # steps: the cores' own code unrolled none (2 steps' passed a core's 16 KB of program
+        # memory by 768 bytes where 3 steps' fit: the loops the compiler unrolled differ)
+        aiecc_flags: ClassVar[tuple[str, ...]] = ("--reclaim-runtime-bds",) + (
+            ("--Xopt=-unroll-threshold=0",) if steps else ())
 
         rows: int = param(array=True)
         columns: int = param(default=n, init=False, array=True)
@@ -354,7 +359,14 @@ def gdn_operator(n: int = 8, hc: int = 2, conv: int = 0, norm: float = 0.0, pair
             z = In(rows, hv, obj_shape=(zw,), per=(columns,))
         if conv:
             taps = In(conv, twidth, obj_shape=(seg,), per=(columns,))  # x's channel, after the row
-        if slots:  # the checkpoint state, each slot ``states`` long: read and written in place
+        if slots and steps:  # the checkpoint state read in place, the steps' states into its slots from rows_at
+            total: int = param(derive=lambda op: slots * op.states, repr=False)
+            rows_at: int = param(default=0, array=True)  # elements: the first slot of the steps' states
+            state = In(total, dtype=np.float32, obj_shape=(pair,), per=(columns,), depth=1)
+            y = Out(rows, hv, obj_shape=(ypair,), per=(columns,))
+            final = InOut(total, dtype=np.float32, obj_shape=(pair,), per=(columns,), depth=1)
+            read_at = per_call(derive=lambda op: 0)  # elements: the slot read
+        elif slots:  # the checkpoint state, each slot ``states`` long: read and written in place
             total: int = param(derive=lambda op: slots * op.states, repr=False)
             state = In(total, dtype=np.float32, obj_shape=(pair,), per=(columns,), depth=1)
             y = Out(rows, hv, obj_shape=(ypair,), per=(columns,))
@@ -615,17 +627,20 @@ def gdn_operator(n: int = 8, hc: int = 2, conv: int = 0, norm: float = 0.0, pair
             H, KH, dk, dv, hc, S, R, blocks = self.geometry()
             M, seg, HV, zw, TW, st = steps, self.seg, self.hv, self.zw, self.twidth, self.states
             run = (hc * S + 1) * self.pair
+            size = self.total if slots else st
+            rd = (self.read_at if self.read_at.per_call else None) if slots else None
             for c in range(n):
-                self.state.fill(TAP((st,), c * run, [run], [1]), lane=c, managed=False)
+                self.state.fill(TAP((size,), c * run, [run], [1]), lane=c, offset_parameter=rd, managed=False)
                 self.x.fill(TAP((M, TW), c * seg, [M, seg], [TW, 1]), lane=c, managed=False)
                 self.z.fill(TAP((M, HV), c * zw, [M, zw], [HV, 1]), lane=c, managed=False)
                 self.taps.fill(TAP((conv, TW), c * seg, [conv, seg], [TW, 1]), lane=c, managed=False)
             drains = []
+            fsize, f0 = (self.total, self.rows_at) if slots else (M * st, 0)
             for c in range(n):
-                drains.append(self.final.drain(TAP((M * st,), c * run, [M, self.pair], [st, 1]), lane=c,
+                drains.append(self.final.drain(TAP((fsize,), f0 + c * run, [M, self.pair], [st, 1]), lane=c,
                                                wait=True, managed=False))
                 drains.append(self.final.drain(
-                    TAP((M * st,), c * run + self.pair, [hc * S, M, self.pair], [self.pair, st, 1]),
+                    TAP((fsize,), f0 + c * run + self.pair, [hc * S, M, self.pair], [self.pair, st, 1]),
                     lane=c, wait=True, managed=False))
                 h0 = c * 2 * hc  # (head, row, core, value): core 1's heads from h0 + hc
                 drains.append(self.y.drain(TAP((M, HV), h0 * dv, [hc, M, 2, dv], [dv, HV, hc * dv, 1]),
@@ -637,11 +652,13 @@ def gdn_operator(n: int = 8, hc: int = 2, conv: int = 0, norm: float = 0.0, pair
             return 6 * self.rows * self.heads * self.key_dim * self.value_dim
 
         if steps:
-            def reference(self, x, z, taps, state):
+            def reference(self, x, z, taps, state, final=None, *, read_at=0):
                 shape = dict(heads=self.heads, key_heads=self.key_heads, key_dim=self.key_dim,
                              value_dim=self.value_dim, n=n)
                 H, dv = self.heads, self.value_dim
                 st, ys, finals = np.asarray(state, np.float32), [], []
+                if slots:
+                    st = st.reshape(-1)[int(read_at) : int(read_at) + self.states]
                 for m in range(steps):
                     u, rest, put = conv_reference(np.asarray(x)[m : m + 1], taps, st, **shape)
                     y, final = gdn_reference(u, rest, self.words, **shape, valid=1)
@@ -835,13 +852,34 @@ def _check(args) -> int:
     words = head_words(dt_bias, A)
     K = args.conv
     eps = 1e-6 if args.norm else 0.0
-    G = gdn_operator(n, H // (2 * n), K, eps, presilu=args.presilu)
+    G = gdn_operator(n, H // (2 * n), K, eps, presilu=args.presilu, steps=args.steps)
     S = silu_operator(n) if args.presilu else None
     seg = column_widths(H, KH, dk, dv, n)
     zw = H // n * dv if args.norm else 0
     W = n * seg
     rows = args.rows
     shape = dict(heads=H, key_heads=KH, key_dim=dk, value_dim=dv)
+    if K and args.steps:  # timing only (irongraph -check=false): the version checking drafts' rows
+        states = H * dk * dv + n * 2 * dk * SLICE
+        R = args.steps
+
+        class Steps(iron.Graph):
+            def body(self, x, z, taps, state):
+                return G.step(x, z, taps, state, **shape, words=words)
+
+            def reference(self, x, z, taps, state):
+                return np.zeros((R, H * dv), bfloat16), np.zeros(R * states, np.float32)
+
+        g = Steps()
+        cg = g.compile(x=(R, W), z=(R, H * dv), taps=(K, W), state=((states,), np.float32))
+        m = export_graph(cg, args.out, "gdn", dict(rows=R, heads=H, key_heads=KH, conv=K))
+        x = (rng.standard_normal((R, W)) * 1.5).astype(bfloat16)
+        z = (rng.standard_normal((R, H * dv)) * 1.5).astype(bfloat16)
+        taps = (rng.standard_normal((K, W)) * 0.5).astype(bfloat16)
+        state = (rng.standard_normal(states) * 0.3).astype(np.float32)
+        write_check(g, m, args.out, dict(x=x, z=z, taps=taps, state=state), None)
+        print(f"{args.out}: GatedDeltaRule of {R} steps (timing only: no reference)")
+        return 0
     if K:
         states = H * dk * dv + n * 2 * dk * SLICE
 
@@ -920,6 +958,8 @@ def main(argv=None) -> int:
     c.add_argument("--conv", type=int, default=0, help="the convolution's taps in the operator (decode)")
     c.add_argument("--norm", action="store_true", help="with --conv: the gated norm in the operator too")
     c.add_argument("--presilu", action="store_true", help="silu before the operator (GdnSiLU), a prompt chunk's")
+    c.add_argument("--steps", type=int, default=0,
+                   help="with --conv and --norm: the version checking drafts' rows as steps (timing only)")
     c.add_argument("--plus", type=int, default=0,
                    help="with --conv: the operator N + 1 times on the same inputs, y + y after each (a second "
                         "design: the array reconfigured 2 (N + 1) times, to count and time its configuration)")

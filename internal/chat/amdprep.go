@@ -200,7 +200,9 @@ func amdExports() []string {
 // export, besides the weights (FetchWeights); config.json is the only one every repository has.
 var checkpointFiles = []string{"tokenizer.json", "tokenizer.jsonl", "tokenizer_config.json", "special_tokens_map.json",
 	"chat_template.jinja", "generation_config.json", "processor_config.json", "preprocessor_config.json",
-	"calibration.json"} // a d1 model's temperature (internal/systemone)
+	"calibration.json", // a d1 model's temperature (internal/systemone)
+	// Qwen4's tokenizer.json (its own is tiktoken's; tools/amd/iron_qwen4.py puts this one in the export)
+	"tokenizer-compat/tokenizer.json", "tokenizer-compat/chat_template.jinja"}
 
 // noteHandOverPin says on log that the export at dir, made by hand in ~/models (no entry.json:
 // its bytes are not known), runs in place of the one models.yaml pins under its name: ~/models
@@ -291,12 +293,39 @@ func exportAMD(ctx context.Context, python []string, m Model, out string, logf f
 	// the recipe's (model-recipes.yaml) for the machine m runs as (Model.On), and the extra
 	// arguments of this generation
 	args := append([]string{m.AMDExport[0], ck, ExportOut}, m.AMDExport[1:]...)
+	placeExpertsStats(m, ck, args, logf)
 	var steps []recipe.Step
 	if f, err := recipe.Get(); err == nil {
 		args = append(args, f.AMDExtra(m.Recipe, AMDGeneration)...)
 		steps = f.AMDFinish(m.Recipe)
 	}
 	return RunIRON(ctx, python, m.Name, LMTool, args, out, log, steps)
+}
+
+// placeExpertsStats puts the importance of the experts' columns (internal/llm/experts' Stats file,
+// as the Mac's 2- and 3-bit experts measure it or tools/ref/ref_qwen4_stats.py writes it: the
+// cache's experts-stats/OWNER/NAME/stats.safetensors) into checkpoint ck under the name args give
+// after --experts-stats (tools/amd/iron_qwen4.py rounds the experts' 2- and 3-bit rows with it;
+// without it, alike).
+func placeExpertsStats(m Model, ck string, args []string, logf func(string, ...any)) {
+	i := slices.Index(args, "--experts-stats")
+	if i < 0 || i+1 >= len(args) || filepath.IsAbs(args[i+1]) {
+		return
+	}
+	dst := filepath.Join(ck, args[i+1])
+	if _, err := os.Stat(dst); err == nil {
+		return
+	}
+	base, _, _ := strings.Cut(m.Source(), "@")
+	base = strings.TrimPrefix(base, "hf:")
+	src := cache.Sub("experts-stats", filepath.FromSlash(base), "stats.safetensors")
+	if _, err := os.Stat(src); err != nil {
+		logf("%s: no statistics of the experts (%s): its 2- and 3-bit experts are rounded alike", m.Name, src)
+		return
+	}
+	if err := os.Symlink(src, dst); err != nil {
+		logf("%s: the experts' statistics: %v", m.Name, err)
+	}
 }
 
 // ExportOut stands in RunIRON's args for the directory the exporter writes.

@@ -15,6 +15,8 @@ verify program is in [amd-llm.md](amd-llm.md). The cache and the split are in
 | `--mtp` | `auto` | also draft from the checkpoint's MTP layer when it has one (Qwen3.5); `off`: prompt only |
 | `BONSAIAI_DEV=mtp.drafts` | 2 (`mtpDrafts`) | MTP drafts in a row |
 | `BONSAIAI_DEV=iron.drafts=0` | | AMD: do not use the verify program |
+| `BONSAIAI_DEV=iron.mtp=0` | | AMD: prompt drafts only, where the export has an MTP version (Qwen4 `--mtp`) |
+| `BONSAIAI_DEV=iron.mtp.min=P` | 0 | AMD: check an MTP draft only when the layer gives it probability P or more |
 | `--think` / `--no-think` | on, unless the model's `no_think` | let the model think first |
 | `--think-budget N` | 1024 | thinking tokens before it is made to answer; 0: no limit |
 | `--rep` | 1.05 | repetition penalty on the answer's tokens |
@@ -221,7 +223,8 @@ time and more. "Seen once before" overlaps (0.50–0.92 in loops, 0.58 in a norm
 
 ## Open
 
-- MTP drafts on AMD (needs the model's hidden state out and an MTP program) and on Intel.
+- MTP drafts on Intel. AMD has them for Qwen4 (an export's `mtp` version, `internal/chat/iron.go`'s
+  `mtpDraft`, one draft a check: [llm-qwen.md](llm-qwen.md)).
 - Time to the first MTP draft after a long prompt (up to 64 calls).
 - argmax over fp16 logits to skip converting 248320 values.
 - Drafts at temperature 0 vs 0.1 on agent tasks; acceptance on OpenCode's long XML turns.
