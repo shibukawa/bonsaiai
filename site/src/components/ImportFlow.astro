@@ -1,0 +1,111 @@
+---
+// The cycle of bonsaiai-dev models for a model added by a definition alone (docs/design/model-import.md):
+// inspect -> new -> check -> verify -> package -> run, inspect's other two verdicts, and the steps
+// not built yet.
+interface Props {
+  lang?: "en" | "ja";
+}
+const { lang = "en" } = Astro.props;
+
+const L = {
+  en: {
+    title: "Adding a model by a definition: the bonsaiai-dev models steps",
+    steps: [
+      ["inspect", "is a definition", "enough?"],
+      ["new", "writes the entry", "in models.yaml"],
+      ["check", "shows it merged", "with its recipe"],
+      ["verify", "tokenizer, chat", "format, tensors"],
+      ["package", "converts it for", "this NPU"],
+      ["run it", "-m NAME, in any", "command or app"],
+    ],
+    ok: "exit 0",
+    code: ["exit 2: code needed", "port the architecture,", "then inspect again"],
+    diff: ["exit 3: format differs", "look at the difference,", "or new --force"],
+    planned: "not built yet",
+    try: ["try", "accuracy, memory,", "speed on the NPU"],
+    pack: ["pack", "a folder to hand", "to others"],
+  },
+  ja: {
+    title: "定義だけでモデルを足す: bonsaiai-dev models の段",
+    steps: [
+      ["inspect", "定義だけで", "よいか"],
+      ["new", "項目を", "models.yaml に"],
+      ["check", "合成した定義", "を見る"],
+      ["verify", "トークナイザ、", "形式、テンソル"],
+      ["package", "この NPU", "向けに変換"],
+      ["動かす", "-m NAME で", "どのコマンドでも"],
+    ],
+    ok: "終了 0",
+    code: ["終了 2: コードが要る", "アーキテクチャを移植し、", "もう一度 inspect"],
+    diff: ["終了 3: 形式が違う", "違いを見る、または", "new --force"],
+    planned: "まだできていない",
+    try: ["try", "NPU での精度、", "メモリ、速さ"],
+    pack: ["pack", "ほかの人に渡す", "フォルダー"],
+  },
+}[lang];
+
+const W = 116, H = 62, Y = 30;
+const X = (i: number) => 6 + i * 126;
+const line = (x: number, y: number, t: string[], titleMono = true) =>
+  t.map((l, i) => ({ l, x, y: y + 22 + i * 16, cls: i === 0 ? (titleMono ? "title mono" : "title") : "text" }));
+const code = { x: 6, y: 150, w: 196, h: 64 };
+const diff = { x: 216, y: 150, w: 196, h: 64 };
+const tryB = { x: 470, y: 150, w: 130, h: 64 };
+const packB = { x: 616, y: 150, w: 130, h: 64 };
+---
+
+<figure class="bz-import not-content">
+  <svg viewBox="0 0 760 228" role="img" aria-labelledby="if-title">
+    <title id="if-title">{L.title}</title>
+    <defs>
+      <marker id="if-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path d="M0 0 L10 5 L0 10 z" class="arrowhead" />
+      </marker>
+    </defs>
+
+    {L.steps.map((s, i) => (
+      <g>
+        <rect class={`node ${i === 5 ? "done" : "step"}`} x={X(i)} y={Y} width={W} height={H} rx="10" />
+        {line(X(i) + W / 2, Y, s, i !== 5).map((t) => <text class={t.cls} x={t.x} y={t.y} text-anchor="middle">{t.l}</text>)}
+        {i < 5 && <line class="edge" x1={X(i) + W} y1={Y + H / 2} x2={X(i + 1)} y2={Y + H / 2} marker-end="url(#if-arrow)" />}
+      </g>
+    ))}
+    <text class="small" x={X(0) + W + 5} y={Y - 6} text-anchor="middle">{L.ok}</text>
+
+    <!-- inspect's other verdicts -->
+    <path class="edge" d={`M ${X(0) + 40} ${Y + H} L ${X(0) + 40} ${code.y}`} marker-end="url(#if-arrow)" />
+    <path class="edge" d={`M ${X(0) + 80} ${Y + H} L ${X(0) + 80} ${Y + H + 24} L ${diff.x + 110} ${Y + H + 24} L ${diff.x + 110} ${diff.y}`} marker-end="url(#if-arrow)" />
+    <rect class="node warn" x={code.x} y={code.y} width={code.w} height={code.h} rx="10" />
+    {line(code.x + code.w / 2, code.y, L.code, false).map((t) => <text class={t.cls} x={t.x} y={t.y - 2} text-anchor="middle">{t.l}</text>)}
+    <rect class="node warn" x={diff.x} y={diff.y} width={diff.w} height={diff.h} rx="10" />
+    {line(diff.x + diff.w / 2, diff.y, L.diff, false).map((t) => <text class={t.cls} x={t.x} y={t.y - 2} text-anchor="middle">{t.l}</text>)}
+    <line class="edge dashed" x1={diff.x + 16} y1={diff.y} x2={diff.x + 16} y2={Y + H} marker-end="url(#if-arrow)" />
+
+    <!-- not built yet -->
+    <text class="small" x="470" y="143">{L.planned}</text>
+    <path class="edge dashed" d={`M ${X(4) + W / 2} ${Y + H} L ${X(4) + W / 2} ${tryB.y}`} marker-end="url(#if-arrow)" />
+    <rect class="node planned" x={tryB.x} y={tryB.y} width={tryB.w} height={tryB.h} rx="10" />
+    {line(tryB.x + tryB.w / 2, tryB.y, L.try).map((t) => <text class={t.cls} x={t.x} y={t.y - 2} text-anchor="middle">{t.l}</text>)}
+    <line class="edge dashed" x1={tryB.x + tryB.w} y1={tryB.y + 32} x2={packB.x} y2={packB.y + 32} marker-end="url(#if-arrow)" />
+    <rect class="node planned" x={packB.x} y={packB.y} width={packB.w} height={packB.h} rx="10" />
+    {line(packB.x + packB.w / 2, packB.y, L.pack).map((t) => <text class={t.cls} x={t.x} y={t.y - 2} text-anchor="middle">{t.l}</text>)}
+  </svg>
+</figure>
+
+<style>
+  .bz-import { border: 1px solid var(--sl-color-hairline); border-radius: 10px; padding: 12px; margin: 1rem 0; }
+  svg { width: 100%; height: auto; display: block; }
+  .node { stroke-width: 1.2; }
+  .node.step { fill: var(--sl-color-accent-low); stroke: var(--sl-color-accent); }
+  .node.done { fill: var(--sl-color-accent-low); stroke: var(--sl-color-accent); stroke-width: 2.4; }
+  .node.warn { fill: var(--sl-color-bg); stroke: var(--sl-color-orange); }
+  .node.planned { fill: var(--sl-color-bg); stroke: var(--sl-color-gray-4); stroke-dasharray: 5 4; }
+  .planned-area { fill: none; stroke: none; }
+  .title { fill: var(--sl-color-white); font-size: 13px; font-weight: 700; }
+  .mono { font-family: var(--__sl-font-mono); }
+  .text { fill: var(--sl-color-gray-2); font-size: 11px; }
+  .small, .reads { fill: var(--sl-color-gray-3); font-size: 10.5px; }
+  .edge { stroke: var(--sl-color-gray-3); stroke-width: 1.3; fill: none; }
+  .edge.dashed { stroke-dasharray: 5 4; }
+  .arrowhead { fill: var(--sl-color-gray-3); }
+</style>

@@ -1,0 +1,156 @@
+---
+// Memory over time while FLUX.2 klein 4B draws one 512 x 512 picture on AMD's NPU, measured, against
+// loading everything at once in bf16. src/data/flux2-512-amd.json: samples [s, NPU GB, host GB] every
+// 50 ms (bonsaiaid's engine: drm-total-memory of its NPU device, and RssAnon + RssShmem), and when
+// each group of weights was read and run (a temporary trace in iron.Graph). The NPU's memory and the
+// host's are stacked; under them, the lanes of the runs and the reads, a read ahead being one made
+// while the NPU runs something else.
+// Under the curve, two lanes: what runs on the NPU, and what is read, the reads ahead marked.
+import data from "../data/flux2-512-amd.json";
+
+interface Props {
+  lang?: "en" | "ja";
+}
+const { lang = "en" } = Astro.props;
+const schematic = Boolean((data as { schematic?: boolean }).schematic);
+const d = data as typeof data & { peakNPU?: number; peakHost?: number };
+
+const t = {
+  en: {
+    title: "Memory while drawing one 512 × 512 picture with FLUX.2 klein 4B",
+    desc: `Loading every part at once takes 16 GB for the whole run. Bonsai AI Engine reads the text encoder, then the DiT a group of blocks at a time for each of the 4 steps, then the VAE a stage at a time; its memory peaks at ${data.peakGB} GB (measured on a Ryzen AI 9 365). While a group runs, the next one is read.`,
+    allAtOnce: "All at once (bf16): 16 GB",
+    peak: `Bonsai AI Engine: ${data.peakGB} GB at most`,
+    running: "Running",
+    reading: "Reading",
+    ahead: "read ahead, while the group before runs",
+    waited: "read while the NPU waits",
+    phases: { text: "Text encoder", dit: "DiT × 4 steps", vae: "VAE" } as Record<string, string>,
+    legendRef: "Everything loaded at once (bf16 weights)",
+    legendBonsai: schematic
+      ? `Bonsai AI Engine (schematic timing; the ${data.peakGB} GB peak and the ${data.seconds} s are measured on a Ryzen AI 9 365)`
+      : `Bonsai AI Engine's NPU memory (${d.peakNPU} GB at most)`,
+    legendHost: `host memory (${d.peakHost} GB at most)`,
+    zoom: "up close, 0 to 2 GB: the NPU's memory and the host's",
+    measured: `Measured on a Ryzen AI 9 365 while drawing one picture (${data.seconds} s).`,
+    seconds: "s",
+  },
+  ja: {
+    title: "FLUX.2 klein 4B で 512 × 512 の絵を 1 枚描くあいだのメモリ",
+    desc: `全部を一度に載せると、最初から最後まで 16 GB。Bonsai AI Engine は文の符号器、次に 4 ステップのそれぞれで DiT を数ブロックずつ、最後に VAE を 1 段ずつ読み込みます。Ryzen AI 9 365 での実測で、メモリは最大 ${data.peakGB} GB。組が動いている間に次の組を読みます。`,
+    allAtOnce: "全部を一度に (bf16): 16 GB",
+    peak: `Bonsai AI Engine: 最大 ${data.peakGB} GB`,
+    running: "実行",
+    reading: "読み込み",
+    ahead: "先読み (前の組の実行中に読む)",
+    waited: "NPU を待たせて読む",
+    phases: { text: "文の符号器", dit: "DiT × 4 ステップ", vae: "VAE" } as Record<string, string>,
+    legendRef: "全部を一度に載せる (bf16 の重み)",
+    legendBonsai: schematic
+      ? `Bonsai AI Engine (時間の配分は模式図。最大 ${data.peakGB} GB と ${data.seconds} 秒は Ryzen AI 9 365 での実測)`
+      : `Bonsai AI Engine の NPU のメモリ (最大 ${d.peakNPU} GB)`,
+    legendHost: `ホストのメモリ (最大 ${d.peakHost} GB)`,
+    zoom: "拡大 (0〜2 GB): NPU のメモリとホストのメモリ",
+    measured: `Ryzen AI 9 365 で 1 枚描くあいだの実測 (${data.seconds} 秒)。`,
+    seconds: "秒",
+  },
+}[lang];
+
+// plot area
+const X0 = 60, X1 = 740, Y0 = 26, Y1 = 150; // memory plot, 0 to 17 GB
+const Z0 = 170, Z1 = 250, ZMAX = 2; // the same up close, 0 to 2 GB
+const LANE_RUN = 264, LANE_READ = 286, LANE_H = 14; // lanes
+const BAND = 312; // phases
+const T = data.seconds;
+const x = (s: number) => X0 + (s / T) * (X1 - X0);
+const yMax = 17;
+const y = (gb: number) => Y1 - (gb / yMax) * (Y1 - Y0);
+const f = (n: number) => n.toFixed(1);
+
+// samples: [s, total] (schematic) or [s, NPU, host] (measured)
+const raw = data.samples as number[][];
+const pts = raw.map((r) => (r.length > 2 ? [r[0], r[1], r[2]] : [r[0], r[1], 0]));
+const pathOf = (vals: [number, number][]) => vals.map(([s, gb], i) => `${i ? "L" : "M"}${f(x(s))} ${f(y(gb))}`).join(" ");
+const band = (lo: (p: number[]) => number, hi: (p: number[]) => number) =>
+  `M${f(x(pts[0][0]))} ${f(y(lo(pts[0])))} ` + pts.map((p) => `L${f(x(p[0]))} ${f(y(hi(p)))}`).join(" ") +
+  " " + [...pts].reverse().map((p) => `L${f(x(p[0]))} ${f(y(lo(p)))}`).join(" ") + " Z";
+const npuArea = band(() => 0, (p) => p[1]);
+const z = (gb: number) => Z1 - (Math.min(gb, ZMAX) / ZMAX) * (Z1 - Z0);
+const zband = (lo: (p: number[]) => number, hi: (p: number[]) => number) =>
+  `M${f(x(pts[0][0]))} ${f(z(lo(pts[0])))} ` + pts.map((p) => `L${f(x(p[0]))} ${f(z(hi(p)))}`).join(" ") +
+  " " + [...pts].reverse().map((p) => `L${f(x(p[0]))} ${f(z(lo(p)))}`).join(" ") + " Z";
+const zNpu = zband(() => 0, (p) => p[1]);
+const zHost = zband((p) => p[1], (p) => p[1] + p[2]);
+const hostArea = band((p) => p[1], (p) => p[1] + p[2]);
+const line = pathOf(pts.map((p) => [p[0], p[1] + p[2]]));
+const peakAt = pts.map((p) => [p[0], p[1] + p[2]]).reduce((a, b) => (b[1] > a[1] ? b : a));
+const ticks = [0, 4, 8, 12, 16];
+const secTicks: number[] = [];
+for (let s = 0; s <= T; s += T > 20 ? 5 : 2) secTicks.push(s);
+---
+
+<figure class="bz-fig not-content">
+  <svg viewBox="0 0 760 350" role="img" aria-labelledby="bz-fig-title bz-fig-desc">
+    <title id="bz-fig-title">{t.title}</title>
+    <desc id="bz-fig-desc">{t.desc}</desc>
+    {ticks.map((g) => (
+      <g>
+        <line class="grid" x1={X0} x2={X1} y1={y(g)} y2={y(g)} />
+        <text class="t-axis" x={X0 - 8} y={y(g) + 4} text-anchor="end">{g === 16 ? "16 GB" : g}</text>
+      </g>
+    ))}
+    <g>
+      <title>{t.allAtOnce}</title>
+      <line class="ref" x1={X0} x2={X1} y1={y(16)} y2={y(16)} />
+      <text class="t-label" x={X1} y={y(16) - 8} text-anchor="end">{t.allAtOnce}</text>
+    </g>
+    <g>
+      <title>{t.legendBonsai}</title>
+      <path class="area" d={npuArea} />
+      {!schematic && <path class="host" d={hostArea} />}
+      <path class="edge" d={line} />
+      <circle class="peak" cx={x(peakAt[0])} cy={y(peakAt[1])} r="4" />
+      <text class="t-label" x={x(peakAt[0]) < (X0 + X1) / 2 ? x(peakAt[0]) + 8 : x(peakAt[0]) - 8} y={y(peakAt[1]) - 10} text-anchor={x(peakAt[0]) < (X0 + X1) / 2 ? "start" : "end"}>{t.peak}</text>
+    </g>
+
+    {!schematic && (
+      <g>
+        <title>{t.zoom}</title>
+        {[0, 1, 2].map((g) => (
+          <g>
+            <line class="grid" x1={X0} x2={X1} y1={z(g)} y2={z(g)} />
+            <text class="t-axis" x={X0 - 8} y={z(g) + 4} text-anchor="end">{g === 2 ? "2 GB" : g}</text>
+          </g>
+        ))}
+        <path class="area" d={zNpu} />
+        <path class="host" d={zHost} />
+        <text class="zoom-label" x={X1} y={Z0 - 4} text-anchor="end">{t.zoom}</text>
+      </g>
+    )}
+    <text class="lane-label" x={X0 - 8} y={LANE_RUN + 11} text-anchor="end">{t.running}</text>
+    <text class="lane-label" x={X0 - 8} y={LANE_READ + 11} text-anchor="end">{t.reading}</text>
+    {data.runs.map(([a, b, name]) => (
+      <rect class="run" x={x(a)} y={LANE_RUN} width={Math.max(1, x(b) - x(a))} height={LANE_H} rx="2"><title>{name}: {f(b - a)} {t.seconds}</title></rect>
+    ))}
+    {data.reads.map(([a, b, name, ahead]) => (
+      <rect class:list={["read", { ahead }]} x={x(a)} y={LANE_READ} width={Math.max(1, x(b) - x(a))} height={LANE_H} rx="2"><title>{name}: {f(b - a)} {t.seconds} {ahead ? `(${t.ahead})` : `(${t.waited})`}</title></rect>
+    ))}
+
+    {data.phases.map(([a, b, key]) => (
+      <g>
+        <rect class="band" x={x(a) + 1} y={BAND} width={Math.max(2, x(b) - x(a) - 2)} height="20" rx="4" />
+        {x(b) - x(a) > 40 && <text class="band-text" x={(x(a) + x(b)) / 2} y={BAND + 14} text-anchor="middle">{t.phases[key] ?? key}</text>}
+      </g>
+    ))}
+    {secTicks.map((s) => <text class="t-axis" x={x(s)} y={BAND + 31} text-anchor="middle">{s}{s === secTicks[secTicks.length - 1] ? ` ${t.seconds}` : ""}</text>)}
+  </svg>
+  {!schematic && <p class="bz-measured">{t.measured}</p>}
+  <figcaption class="bz-legend">
+    <span><i class="ref"></i>{t.legendRef}</span>
+    <span><i class="bonsai"></i>{t.legendBonsai}</span>
+    {!schematic && <span><i class="host"></i>{t.legendHost}</span>}
+    <span><i class="lane run"></i>{t.running}</span>
+    <span><i class="lane ahead"></i>{t.ahead}</span>
+    <span><i class="lane read"></i>{t.waited}</span>
+  </figcaption>
+</figure>

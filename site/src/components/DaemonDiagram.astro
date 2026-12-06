@@ -1,0 +1,106 @@
+---
+// bonsaiaid: the commands and apps are clients over a socket; the supervisor keeps the socket and
+// the models' management and never touches the NPU; one engine holds every client's models and
+// passes the NPU from one program call to the next. Source: docs/design/bonsaiaid.md.
+interface Props {
+  lang?: "en" | "ja";
+}
+const { lang = "en" } = Astro.props;
+
+const L = {
+  en: {
+    title: "bonsaiaid: one process for the NPU and the models, shared by every program",
+    clients: ["bonsaiai-chat", "bonsaiai-image", "bonsaiai-server", "your app (ai)"],
+    socket: "local socket",
+    started: "started by launchd / systemd at the first connection",
+    sup: ["Supervisor", "keeps the socket and the queue", "downloads, prepares, removes", "restarts the engine if it dies", "never touches the NPU"],
+    eng: ["Engine (one)", "holds every app's models", "one copy of a model for all", "exits when idle: NPU memory", "given back"],
+    cache: ["One cache", "the models, the compiled", "programs, the licenses"],
+    npu: ["NPU"],
+    lanes: "the NPU, call by call",
+    a: "chat: a token's calls",
+    b: "transcribe: its calls",
+    note: "two apps at once: their calls take turns on the NPU (schematic)",
+  },
+  ja: {
+    title: "bonsaiaid: NPU とモデルを受け持つ 1 つのプロセスを、すべてのプログラムで共有",
+    clients: ["bonsaiai-chat", "bonsaiai-image", "bonsaiai-server", "自分のアプリ (ai)"],
+    socket: "ローカルのソケット",
+    started: "最初の接続で launchd / systemd が起動",
+    sup: ["スーパーバイザー", "ソケットと待ち行列を持つ", "ダウンロード、準備、削除", "エンジンが落ちたら起動し直す", "NPU には触らない"],
+    eng: ["エンジン (1 つ)", "全アプリのモデルを持つ", "同じモデルは 1 つを共有", "使われないと終わり、NPU", "のメモリを返す"],
+    cache: ["1 つのキャッシュ", "モデル、コンパイルした", "プログラム、ライセンス"],
+    npu: ["NPU"],
+    lanes: "NPU の呼び出しの並び",
+    a: "チャット: 1 トークンの呼び出し",
+    b: "書き起こし: その呼び出し",
+    note: "2 つのアプリが同時に使うと、呼び出しが交互に NPU に入る (模式図)",
+  },
+}[lang];
+
+// the lane below: a chat's calls and a transcription's, interleaved
+const lane: ("a" | "b")[] = ["a", "a", "a", "b", "a", "b", "a", "b", "a", "a", "b", "a", "b", "a", "a", "a"];
+---
+
+<figure class="bz-daemon not-content">
+  <svg viewBox="0 0 760 300" role="img" aria-labelledby="dd-title">
+    <title id="dd-title">{L.title}</title>
+    <defs>
+      <marker id="dd-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path d="M0 0 L10 5 L0 10 z" class="arrowhead" />
+      </marker>
+    </defs>
+    {L.clients.map((c, i) => (
+      <g>
+        <rect class="node client" x="8" y={20 + i * 44} width="150" height="34" rx="8" />
+        <text class="node-title mono" x="83" y={41 + i * 44} text-anchor="middle">{c}</text>
+        <line class="edge" x1="158" y1={37 + i * 44} x2="226" y2="96" marker-end="url(#dd-arrow)" />
+      </g>
+    ))}
+    <text class="small" x="192" y="200" text-anchor="middle">{L.socket}</text>
+
+    <rect class="node sup" x="228" y="20" width="210" height="150" rx="10" />
+    {L.sup.map((l, i) => <text class={i ? "node-text" : "node-title"} x="333" y={44 + i * 26} text-anchor="middle">{l}</text>)}
+    <text class="small" x="333" y="186" text-anchor="middle">{L.started}</text>
+
+    <line class="edge" x1="438" y1="95" x2="470" y2="95" marker-end="url(#dd-arrow)" />
+    <rect class="node eng" x="472" y="20" width="190" height="150" rx="10" />
+    {L.eng.map((l, i) => <text class={i ? "node-text" : "node-title"} x="567" y={44 + i * 26} text-anchor="middle">{l}</text>)}
+
+    <line class="edge" x1="662" y1="95" x2="690" y2="95" marker-end="url(#dd-arrow)" />
+    <rect class="node npu" x="692" y="60" width="62" height="70" rx="10" />
+    <text class="node-title" x="723" y="100" text-anchor="middle">{L.npu[0]}</text>
+
+    <rect class="node cache" x="300" y="198" width="210" height="54" rx="8" />
+    {L.cache.map((l, i) => <text class={i ? "node-text" : "node-title"} x="405" y={216 + i * 15} text-anchor="middle">{l}</text>)}
+    <line class="edge" x1="425" y1="170" x2="425" y2="198" marker-end="url(#dd-arrow)" />
+    <line class="edge" x1="567" y1="170" x2="470" y2="198" marker-end="url(#dd-arrow)" />
+
+    <text class="small" x="540" y="232">{L.lanes}</text>
+    {lane.map((k, i) => <rect class={`call ${k}`} x={540 + i * 13.5} y="240" width="11" height="14" rx="2" />)}
+    <rect class="call a" x="540" y="264" width="11" height="10" rx="2" /><text class="small" x="556" y="273">{L.a}</text>
+    <rect class="call b" x="540" y="280" width="11" height="10" rx="2" /><text class="small" x="556" y="289">{L.b}</text>
+  </svg>
+  <figcaption>{L.note}</figcaption>
+</figure>
+
+<style>
+  .bz-daemon { border: 1px solid var(--sl-color-hairline); border-radius: 10px; padding: 12px; margin: 1rem 0; }
+  svg { width: 100%; height: auto; display: block; }
+  figcaption { font-size: var(--sl-text-xs); color: var(--sl-color-gray-3); }
+  .node { stroke-width: 1.2; }
+  .node.client { fill: var(--sl-color-bg); stroke: var(--sl-color-gray-4); }
+  .node.sup { fill: var(--sl-color-bg); stroke: var(--sl-color-gray-3); }
+  .node.eng { fill: var(--sl-color-accent-low); stroke: var(--sl-color-accent); }
+  .node.npu { fill: var(--sl-color-accent); stroke: var(--sl-color-accent); }
+  .node.npu + text { fill: var(--sl-color-black); }
+  .node.cache { fill: var(--sl-color-accent-low); stroke: var(--sl-color-accent); }
+  .node-title { fill: var(--sl-color-white); font-size: 12.5px; font-weight: 600; }
+  .mono { font-family: var(--__sl-font-mono); font-size: 11.5px; font-weight: 500; }
+  .node-text { fill: var(--sl-color-gray-2); font-size: 11px; }
+  .small { fill: var(--sl-color-gray-3); font-size: 10.5px; }
+  .edge { stroke: var(--sl-color-gray-3); stroke-width: 1.3; fill: none; }
+  .arrowhead { fill: var(--sl-color-gray-3); }
+  .call.a { fill: var(--bz-series-bonsai); }
+  .call.b { fill: var(--bz-ahead); }
+</style>
