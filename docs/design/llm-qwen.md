@@ -535,13 +535,15 @@ Speed-ups since (M2 16 GB, `2bit`, 2026-12-06):
 
 - **Tried, not adopted** (M2 16 GB, `2bit`, 2026-12-06):
   - *Checking a draft a call (q2), toward the MTP layer's drafts*: the programs of 2 tokens a call
-    for the drafts of the prompt (lookup): 6.0-8.3 tokens/s against q1's 7.7-9.3 (3 prompts of code
-    that copy the prompt, 3 of prose, twice), slower even where the drafts hit. Each call runs its
-    experts on 2 rows (a call without a draft too: the program of 2 has no `last`), the one row's
-    ways (the next layer's guess, the cold reads, `runRow`) are lost, and a draft refused runs the
-    call again (Qwen4's windows and recurrent state are replaced whole, no replay). The MTP layer
-    (its own 256 experts, the model's 4 streams before the mixer as its input) would need these
-    first, and the derived checkpoint and the packs again.
+    for the drafts of the prompt (lookup), at first 6.0-8.3 tokens/s against q1's 7.7-9.3: each call
+    ran its experts on 2 rows and a draft refused ran the call again. Then a call without a draft
+    runs its experts on its row (chain's `stepRows` counts `step_valid`), and the program of 2 tokens
+    outputs the Gated DeltaNet's rows and its windows with the step's rows (`state-rows`), from which
+    the host brings the state to the rows it keeps (`ReplayState`, as Qwen3.5's): code that copies
+    the prompt 9.1 tokens/s against 8.3, prose 7.8 against 8.7 (twice in turn). No better on the
+    whole, so Qwen4's recipe gives no `routed_draft`; the means stay for the MTP layer's drafts,
+    which would need its own 256 experts, the model's 4 streams before the mixer as its input, and
+    the derived checkpoint and the packs again.
   - *A prompt's hot experts on the Neural Engine with the experts in 2 and 3 bits* (the MXFP4
     pack's `tryRunPrefillNPU`, each row of a lowbit matrix made int8 with a scale of the row): a
     prompt of 3210 tokens read in 186 s against 36 on the CPU. Making a hot expert's whole
