@@ -10,6 +10,7 @@ import (
 
 	"github.com/shibukawa/bonsaiai"
 	"github.com/shibukawa/bonsaiai/internal/llm"
+	"github.com/shibukawa/bonsaiai/internal/npuspec"
 )
 
 // ChooseDevice is where m runs on a machine whose NPU is vendor's: flag (a command's --device)
@@ -50,20 +51,15 @@ func DefinedDevice(m Model) string {
 	return d
 }
 
-// HereVendor is the vendor of this machine's NPU ("amd", "apple", "intel"), "" without one.
-// BONSAIAI_BACKEND naming a backend of Intel's programs (intel, levelzero, openvino) makes it
-// "intel", and coreml or coreai "apple": with openvino, a machine without Intel's NPU runs the commands'
+// HereVendor is the vendor of this machine's NPU ("amd", "apple", "intel", "qualcomm"), "" without
+// one. BONSAIAI_BACKEND naming a device backend or a program format makes it that one's vendor
+// (npuspec.VendorOf): intel, levelzero and openvino "intel", coreml and coreai "apple": with openvino, a machine without Intel's NPU runs the commands'
 // Intel path on OpenVINO's CPU, the IR it converts included.
 var HereVendor = sync.OnceValue(hereVendor)
 
 func hereVendor() string {
-	switch b := strings.TrimSpace(os.Getenv(llm.BackendEnv)); {
-	case b == llm.BackendIntel || llm.ProgramBackend(b) == llm.BackendIntel:
-		return "intel"
-	case llm.ProgramBackend(b) == llm.BackendCoreML: // coreml, coreai
-		return "apple"
-	case b == llm.BackendQNN:
-		return "qualcomm"
+	if v := npuspec.VendorOf(strings.TrimSpace(os.Getenv(llm.BackendEnv))); v != "" {
+		return v
 	}
 	infos, _ := bonsaiai.Enumerate(context.Background())
 	for _, info := range infos {
@@ -87,7 +83,7 @@ func ConvertedDevice(m Model, vendor, flag string) (device, why string, err erro
 	}
 	_, listed := m.Device[vendor]
 	qualcomm := vendor == "qualcomm" && listed
-	if device == "npu" && flag != "npu" && vendor != "apple" && vendor != "intel" && !qualcomm {
+	if device == "npu" && flag != "npu" && !npuspec.ONNXForm(vendor) && !qualcomm {
 		v := vendor
 		if v == "" {
 			v = "none"

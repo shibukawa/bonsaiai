@@ -10,6 +10,7 @@ import (
 
 	"github.com/shibukawa/bonsaiai"
 	"github.com/shibukawa/bonsaiai/internal/llm/paged"
+	"github.com/shibukawa/bonsaiai/internal/npuspec"
 )
 
 // The NPUs whose drivers compile whole graphs (Intel's, Qualcomm's Hexagon NPU) differ from the
@@ -24,7 +25,7 @@ import (
 // GraphNPU is how the programs for an NPU that compiles whole graphs differ from the Neural
 // Engine's.
 type GraphNPU struct {
-	// Name is what logs call it.
+	// Name is what logs call it (npuspec.Format's Display).
 	Name string
 	// Format is the weight format a model is converted in when none is asked for, "" for the
 	// architecture's (Arch.DefaultFormatFor).
@@ -51,7 +52,7 @@ var graphNPUs = []struct {
 	backend string
 	npu     GraphNPU
 }{
-	{BackendIntel, GraphNPU{Name: "Intel's NPU", CheckFormats: checkIntelFormats,
+	{BackendIntel, GraphNPU{CheckFormats: checkIntelFormats,
 		Target: Target{Name: "intel", Backend: BackendIntel, MaxBytes: 2 << 30, Note: "assumed; the NPU shares the system memory, so the driver compiler's time and memory are the likelier limit. To be measured with bonsaiai-dev probe limit"}}},
 	// fp16 but for the architectures checked on the HTP's integer path: int8 weights with 16 bit
 	// activations, their ranges measured when converted (internal/llm/calib). LFM3-1.7B on a
@@ -60,12 +61,14 @@ var graphNPUs = []struct {
 	// The attention from chunks of 512 (each call copied its chunk's keys and values in, as client
 	// buffers, at first: LFM3-1.7B answering 120 tokens took 11.1 tokens a second over 8192 alone,
 	// 14.5 from 1024, 15.3 from 512 and from 256)
-	{BackendQNN, GraphNPU{Name: "the Hexagon NPU", Format: "fp16", ShortestChunk: 512, SmallerForm: paged.Single, CheckFormats: checkQNNFormats,
+	{BackendQNN, GraphNPU{Format: "fp16", ShortestChunk: 512, SmallerForm: paged.Single, CheckFormats: checkQNNFormats,
 		Target: Target{Name: "qnn", Backend: BackendQNN, MaxBytes: 2 << 30, Note: "assumed: the Hexagon NPU Runtime Driver compiles and runs one graph of LFM3-1.7B's 3.4 GB of fp16 weights (1m38s on a Snapdragon X2 Plus) and of its 1.8 GB in int8; a part a call costs a call's fixed time (0.3 to 2 ms by the power vote)"}}},
 }
 
 func init() {
 	for i, g := range graphNPUs {
+		f, _ := npuspec.FormatOf(g.backend)
+		graphNPUs[i].npu.Name = f.Display
 		Targets = append(Targets, g.npu.Target)
 		if g.backend == BackendQNN {
 			// the experts on the CPU in MXFP4, one file beside the programs for all of them
@@ -170,11 +173,8 @@ func ProgramDir(dir, backend string) (string, error) {
 
 // TargetName is what logs call backend's NPU: the Neural Engine, or the graph NPU's name.
 func TargetName(backend string) string {
-	if g, ok := GraphNPUOf(backend); ok {
-		return g.Name
-	}
-	if backend == BackendCoreAI {
-		return "the Neural Engine (Core AI)"
+	if f, ok := npuspec.FormatOf(backend); ok {
+		return f.Display
 	}
 	return "the Neural Engine"
 }

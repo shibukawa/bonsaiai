@@ -13,6 +13,7 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/airpc"
 	"github.com/shibukawa/bonsaiai/internal/cache"
 	"github.com/shibukawa/bonsaiai/internal/catalog"
+	"github.com/shibukawa/bonsaiai/internal/npuspec"
 )
 
 // Role is a kind of use: what its models are, how one is made ready and how it is loaded.
@@ -222,7 +223,7 @@ func (f Files) Path(name string) string {
 
 // NPU is this machine's NPU as the models are prepared for it and run on it.
 type NPU struct {
-	// Vendor is amd, apple or intel; "" without an NPU.
+	// Vendor is amd, apple, intel or qualcomm (npuspec's vendors); "" without an NPU.
 	Vendor string
 	// Target names what the programs are for, as the shared layers name it: coreai, intel or
 	// amd-xdna2 (cache.AMDTarget); "" when no NPU runs here (the programs are converted, not
@@ -245,9 +246,6 @@ func (n NPU) AMD() bool { return n.Target == cache.AMDTarget }
 // (BONSAIAI_BACKEND, else the NPU found): the engine's (internal/chat sets it), which a client of
 // bonsaiaid does not have; NPU{} (no NPU) without it.
 var Here = func(ctx context.Context) NPU { return NPU{} }
-
-// coreAI is the device backend and the program format of Core AI (llm.BackendCoreAI).
-const coreAI = "coreai"
 
 // registered are the roles of the packages of models, in the order they were registered.
 var registered []*Role
@@ -302,21 +300,11 @@ func For(m catalog.Model) *Role {
 
 // ForTarget is the NPU of a target as the shared layers name it (amd-xdna2, coreai), to prepare
 // a model for it on any machine: the programs are converted and put in the layers, not loaded,
-// so no device of the target needs to be here.
+// so no device of the target needs to be here. The target of an architecture (qnn-v81: the chat
+// models' packages compiled for an HTP, internal/chat qnnprebuilt.go) is its NPU's (qnn).
 func ForTarget(target string) (NPU, error) {
-	switch target {
-	case cache.AMDTarget:
-		return NPU{Vendor: "amd", Target: cache.AMDTarget}, nil
-	case cache.CoreAITarget:
-		return NPU{Vendor: "apple", Target: cache.CoreAITarget, Device: coreAI, Format: coreAI}, nil
-	case cache.CoreMLTarget:
-		// the Core ML packages bonsaiai's own executor runs on the CPU, of no NPU
-		return NPU{Target: cache.CoreMLTarget, Format: "coreml"}, nil
-	}
-	if strings.HasPrefix(target, cache.QNNTarget+"-") {
-		// the Hexagon NPU's programs (Core ML's), which the chat models' packages compile for an
-		// architecture of its HTP (internal/chat, qnnprebuilt.go)
-		return NPU{Vendor: "qualcomm", Target: cache.QNNTarget, Device: cache.QNNTarget, Format: cache.QNNTarget}, nil
+	if t, ok := npuspec.TargetOf(target); ok {
+		return NPU{Vendor: t.Vendor, Target: t.Name, Device: t.Device, Format: t.Format}, nil
 	}
 	return NPU{}, fmt.Errorf("ai: no target %q to prepare models for (%s, %s, %s, %s-ARCH)", target, cache.AMDTarget, cache.CoreAITarget, cache.CoreMLTarget, cache.QNNTarget)
 }
