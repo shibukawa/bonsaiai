@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 
+	"github.com/shibukawa/bonsaiai/internal/imagegen/hostmath"
 	"github.com/shibukawa/bonsaiai/internal/llm/iron"
 )
 
@@ -51,8 +52,8 @@ func (n HostNorm) Coefficients(stats, row []byte) error {
 	cg := C / G
 	count := float64(n.Pixels * cg)
 	limbs := func(at int, v float64) {
-		hi := bf16(float32(v))
-		lo := bf16(float32(v - float64(fromBF16(hi))))
+		hi := hostmath.BF16(float32(v))
+		lo := hostmath.BF16(float32(v - float64(hostmath.FromBF16(hi))))
 		binary.LittleEndian.PutUint16(row[2*at:], hi)
 		binary.LittleEndian.PutUint16(row[2*(C+at):], lo)
 	}

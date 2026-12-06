@@ -4,6 +4,8 @@ import (
 	"encoding/binary"
 	"math"
 	"testing"
+
+	"github.com/shibukawa/bonsaiai/internal/imagegen/hostmath"
 )
 
 // The host's GroupNorm coefficients against the definition, from lines of sums as the device
@@ -38,7 +40,7 @@ func TestHostNormCoefficients(t *testing.T) {
 		t.Fatal(err)
 	}
 	limb := func(at int) float64 {
-		return float64(fromBF16(binary.LittleEndian.Uint16(row[2*at:]))) + float64(fromBF16(binary.LittleEndian.Uint16(row[2*(C+at):])))
+		return float64(hostmath.FromBF16(binary.LittleEndian.Uint16(row[2*at:]))) + float64(hostmath.FromBF16(binary.LittleEndian.Uint16(row[2*(C+at):])))
 	}
 	cg := C / G
 	for g := 0; g < G; g++ {

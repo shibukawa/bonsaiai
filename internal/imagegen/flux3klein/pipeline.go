@@ -22,6 +22,7 @@ import (
 	"github.com/shibukawa/bonsaiai"
 	"github.com/shibukawa/bonsaiai/internal/console"
 	"github.com/shibukawa/bonsaiai/internal/imagegen/flux3klein/mil"
+	"github.com/shibukawa/bonsaiai/internal/imagegen/hostmath"
 	"github.com/shibukawa/bonsaiai/internal/llm"
 	"github.com/shibukawa/bonsaiai/internal/llm/runner"
 	"github.com/shibukawa/bonsaiai/internal/tokenizer"
@@ -385,7 +386,7 @@ func (p *Pipeline) embedRows(ids []int32, rows int) ([]float32, error) {
 		if _, err := p.emb.ReadAt(b, int64(id)*int64(2*E)); err != nil {
 			return nil, err
 		}
-		for j, v := range fromBF16s(b) {
+		for j, v := range hostmath.FromBF16s(b) {
 			x[i*E+j] = v * s
 		}
 	}

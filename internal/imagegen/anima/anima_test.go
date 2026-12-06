@@ -23,18 +23,6 @@ func TestSigmas(t *testing.T) {
 	}
 }
 
-// TestTimestepSinusoid compares with diffusers' Timesteps(2048, flip_sin_to_cos=True) at 0.7.
-func TestTimestepSinusoid(t *testing.T) {
-	e := TimestepSinusoid(0.7, 2048)
-	want := map[int]float64{0: 0.7648421872844885, 1: 0.7688650293233295, 500: 0.9999695971789181, 1023: 0.9999999975055283,
-		1024: 0.644217687237691, 1500: 0.009676454577983338, 2047: 7.063245308017101e-05}
-	for i, w := range want {
-		if math.Abs(float64(e[i])-w) > 1e-6 {
-			t.Errorf("element %d: %v, want %v", i, e[i], w)
-		}
-	}
-}
-
 // TestGridShape checks the padded grid against iron_anima.GridShape at the sizes of a 1024 x
 // 1024 image's decoder.
 func TestGridShape(t *testing.T) {
