@@ -50,8 +50,9 @@ var effectRole = &airole.Role{
 	// (chat.PrepareTokenizer) in the files, as "tokenizer": a store prepared before named none,
 	// and Load then read the checkpoint's tokenizer.json, which a checkpoint fetched since is
 	// without; 3: on AMD's NPU the DiT's pair groups and the text's keys and values (sfx.Paths.TextKV,
-	// "textkv") of an export made with them
-	Revision: 3,
+	// "textkv") of an export made with them; 4: on AMD's NPU the windows of an export made with
+	// them (sfx.Paths.Frames, "frames": its graphs over 60 seconds)
+	Revision: 4,
 }
 
 // EffectGenerator makes sound effects (MOSS-SoundEffect): the text encoder reads the
@@ -90,8 +91,9 @@ func (g *EffectGenerator) Programs() string {
 }
 
 // MaxSeconds is the longest sound the model makes (up to EffectMaxSeconds): 60 for
-// MOSS-SoundEffect's Core AI programs of several windows, 30 for programs over 30 seconds alone
-// (AMD's, Intel's, the CPU interpreter's, an export made before the windows).
+// MOSS-SoundEffect's Core AI programs of several windows and AMD's export of them (model.json
+// frames), 30 for programs over 30 seconds alone (Intel's, the CPU interpreter's, an export made
+// before the windows).
 func (g *EffectGenerator) MaxSeconds() int {
 	return airpc.ProxyValue(g.p, "MaxSeconds", effectGeneratorImpl.MaxSeconds)
 }
@@ -136,6 +138,9 @@ type EffectProgress struct {
 	// Where says where the programs just loaded run: "all on the NPU", "NOT all on the NPU",
 	// "placement not known" or "on the CPU interpreter".
 	Where string
+	// Compiles (EffectLoading) says that the programs to load may compile a while at their first
+	// load: a Mac's window of 60 seconds (AMD's graphs over it compile nothing).
+	Compiles bool
 }
 
 // EffectSound is a sound effect made.

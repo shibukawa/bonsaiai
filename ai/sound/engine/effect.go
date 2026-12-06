@@ -214,7 +214,8 @@ func (g *effectGenerator) Generate(ctx context.Context, description string, o so
 	// the DiT's programs of the length the sound is denoised over (sfx.LengthFor), those of
 	// another length let go
 	if !g.g.Loaded(frames) {
-		tell(sound.EffectProgress{Stage: sound.EffectLoading})
+		// a Mac's longer window compiles at its first load; AMD's graphs, the CPU interpreter none
+		tell(sound.EffectProgress{Stage: sound.EffectLoading, Compiles: frames != sfx.Frames && !g.p.AMD && !g.cpu})
 		t0 = time.Now()
 		if err := g.g.Load(ctx, frames, pl.note); err != nil {
 			return sound.EffectSound{}, err

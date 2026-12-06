@@ -26,7 +26,7 @@ AMD の NPU では、SpectroStream の復号器が `tools/amd/iron_magenta.py` �
 
 ## 効果音 (MOSS-SoundEffect)
 
-同じ `generate` に `-m sfx` を付けると MOSS-SoundEffect v2.0 (Apache-2.0) で、英語か中国語の説明から 48 kHz の効果音を作ります。Mac では最長 60 秒 (30 秒を超える音は 60 秒の窓で作り、ステップの既定は 50)、ほかの NPU と CPU では最長 30 秒です。文の符号器 (Qwen3-1.7B)、DiT (1.3B)、DAC の復号がすべて NPU で動き、M3 でカードの 100 ステップなら 30 秒以下の音に約 3 分、60 秒の音は 50 ステップで約 4 分です。60 秒の窓は、初めて使うときにプログラムをコンパイルします (M3 で約 7 分)。マシンのメモリで、16 GB 以上は文の符号器が fp16 のモデル、8 GB は lut8 のモデルを選びます (`-m moss-soundeffect:8gb` や `:16G` で明示)。
+同じ `generate` に `-m sfx` を付けると MOSS-SoundEffect v2.0 (Apache-2.0) で、英語か中国語の説明から 48 kHz の効果音を作ります。Mac と AMD の NPU では最長 60 秒 (30 秒を超える音は 60 秒の窓で作り、ステップの既定は 50)、ほかの NPU と CPU では最長 30 秒です。文の符号器 (Qwen3-1.7B)、DiT (1.3B)、DAC の復号がすべて NPU で動き、M3 でカードの 100 ステップなら 30 秒以下の音に約 3 分、60 秒の音は 50 ステップで約 4 分です。Mac では、60 秒の窓は初めて使うときにプログラムをコンパイルします (M3 で約 7 分)。マシンのメモリで、16 GB 以上は文の符号器が fp16 のモデル、8 GB は lut8 のモデルを選びます (`-m moss-soundeffect:8gb` や `:16G` で明示)。
 
 ```bash
 go run ./cmd/bonsaiai-audio generate -m sfx "A dog barking loudly in a park."
@@ -34,7 +34,7 @@ go run ./cmd/bonsaiai-audio generate -m sfx --duration 20s --steps 50 "Rain on a
 go run ./cmd/bonsaiai-audio generate -m sfx --duration 1m "Waves on a beach."                  # 60 秒の窓、50 ステップ
 ```
 
-AMD の NPU では、文の符号器、DiT、DAC の復号器が `tools/amd/iron_moss_sfx.py` と `iron_moss_dac.py` のグラフで動きます (DiT の行列積は bfp16、文の符号器は bf16、`moss-soundeffect:8g` では 8 ビット。復号器の Snake は、Intel の NPU の版と同じく sin を級数で計算する float32 のカーネル)。初回は、取得元に書き出し (`moss-soundeffect-v2.0.amd-npu2`) がなければ IRON で書き出します (IRON のカーネルが揃っていれば約 30 秒)。Ryzen AI 9 365 で 1 ステップ 2.1 秒、復号器は 5 秒の音に 1.7 秒 (5 秒の音を 8 ステップで 16 秒)、約 5 GB です。
+AMD の NPU では、文の符号器、DiT、DAC の復号器が `tools/amd/iron_moss_sfx.py` と `iron_moss_dac.py` のグラフで動きます (DiT の行列積は bfp16、文の符号器は bf16、`moss-soundeffect:8g` では 8 ビット。復号器の Snake は、Intel の NPU の版と同じく sin を級数で計算する float32 のカーネル)。初回は、取得元に書き出し (`moss-soundeffect-v2.0.amd-npu2`) がなければ IRON で書き出します (IRON のカーネルが揃っていれば約 30 秒)。Ryzen AI 9 365 で 1 ステップ 2.1 秒、復号器は 5 秒の音に 1.7 秒 (5 秒の音を 8 ステップで 16 秒)、約 5 GB です。60 秒の窓を持つ書き出し (`--frames 1500 3000`) なら最長 60 秒で、1 ステップ 4.3 秒 (60 秒の音を 50 ステップで約 3 分半)、初めて使うときのコンパイルはありません。
 
 ## 読み上げ (LFM3-Audio-2B)
 
