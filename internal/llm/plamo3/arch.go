@@ -121,35 +121,7 @@ func (c *Config) stepInputs(pos, q, cache int, paged bool) map[string][]float32 
 		if !full {
 			window = c.Window
 		}
-		keys := c.cacheLen(full, cache)
-		ring := keys < cache
-		mask := make([]float32, q*(keys+q))
-		for t := 0; t < q; t++ {
-			p := pos + t
-			row := mask[t*(keys+q):]
-			for j := 0; j < keys+q; j++ {
-				var key int
-				var visible bool
-				switch {
-				case j >= keys: // the step's own tokens
-					key = pos + j - keys
-					visible = j-keys <= t
-				case ring: // the latest position written to slot j, if any
-					key = pos - 1 - ((pos-1-j)%keys+keys)%keys
-					visible = key >= 0
-				default:
-					key = j
-					visible = j < pos
-				}
-				if window > 0 && p-key >= window {
-					visible = false
-				}
-				if !visible {
-					row[j] = -1e4
-				}
-			}
-		}
-		out["mask_"+lt] = mask
+		out["mask_"+lt] = blocks.StepMask(pos, q, cache, window)
 	}
 	return out
 }

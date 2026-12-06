@@ -116,16 +116,7 @@ func (c *Config) BuildCached(b *mlpackage.Builder, w llm.Weights, opts llm.Optio
 // (llm.Cached): query t (position pos+t) sees cached position j < pos and step token u <= t.
 func (c *Config) StepInputs(pos, valid, q, cache int) map[string][]float32 {
 	out := c.PagedStepInputs(pos, valid, q, cache)
-	mask := make([]float32, q*(cache+q))
-	for t := 0; t < q; t++ {
-		row := mask[t*(cache+q):]
-		for j := 0; j < cache+q; j++ {
-			if (j < cache && j >= pos) || (j >= cache && j-cache > t) {
-				row[j] = -1e4
-			}
-		}
-	}
-	out["mask"] = mask
+	out["mask"] = blocks.StepMask(pos, q, cache, 0)
 	return out
 }
 
