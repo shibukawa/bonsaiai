@@ -1,6 +1,7 @@
 package plamo3
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/shibukawa/bonsaiai/internal/llm"
@@ -14,7 +15,9 @@ func TestBuildDigests(t *testing.T) {
 	c := tinyConfig(t)
 	w := llm.NewSynthetic(c)
 	got := map[string]string{}
-	cs := blockstest.Cases(c.NumLayers, c.PagedLayers())
+	cs := slices.DeleteFunc(blockstest.Cases(c.NumLayers, c.PagedLayers()), func(k blockstest.Case) bool {
+		return k.Opts.Format == "lut4r" // not a format PLaMo 3 takes
+	})
 	for i := range cs {
 		if cs[i].Opts.Format == "" {
 			cs[i].Opts.Format = "fp16" // the tiny vocabulary of 40 is no multiple of lut4's group

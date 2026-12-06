@@ -154,6 +154,16 @@ func Cases(n int, paged []int) []Case {
 		{"cache q4 short", llm.Options{Seq: 4, Cache: 2}},
 		{"cache q4 layers 1..2", llm.Options{Seq: 4, Cache: 8, Start: 1, Layers: 1}},
 		{"cache q4 layers 1..", llm.Options{Seq: 4, Cache: 8, Start: 1}},
+		// the weight formats besides lut4 and fp16 (no head: a tiny vocabulary need not fit their groups)
+		{"cache q4 nohead lut8", llm.Options{Seq: 4, Cache: 8, NoHead: true, Format: "lut8"}},
+		{"cache q4 nohead int8", llm.Options{Seq: 4, Cache: 8, NoHead: true, Format: "int8"}},
+		{"cache q4 nohead lut4r", llm.Options{Seq: 4, Cache: 8, NoHead: true, Format: "lut4r"}},
+		// the other program formats (llm.Options.Backend) the same Build writes
+		{"coreai cache q4", llm.Options{Seq: 4, Cache: 8, Backend: llm.BackendCoreAI, Format: "fp16"}},
+		{"coreai cache q4 nohead lut4", llm.Options{Seq: 4, Cache: 8, NoHead: true, Backend: llm.BackendCoreAI, Format: "lut4"}},
+		{"intel cache q4", llm.Options{Seq: 4, Cache: 8, Backend: llm.BackendIntel, Format: "fp16"}},
+		{"intel whole s6", llm.Options{Seq: 6, Backend: llm.BackendIntel, Format: "fp16"}},
+		{"qnn cache q4", llm.Options{Seq: 4, Cache: 8, Backend: llm.BackendQNN, Format: "fp16"}},
 	}
 	if len(paged) == 0 {
 		return cs
@@ -165,6 +175,11 @@ func Cases(n int, paged []int) []Case {
 			o.Layers = llm.NoLayers
 		}
 		cs = append(cs, Case{fmt.Sprintf("paged q4 part %d..%d", p[0], p[1]), o})
+		for _, b := range []string{llm.BackendIntel, llm.BackendQNN} {
+			ob := o
+			ob.Backend, ob.Format = b, "fp16"
+			cs = append(cs, Case{fmt.Sprintf("%s paged q4 part %d..%d", b, p[0], p[1]), ob})
+		}
 		if j == len(parts)-1 {
 			o.LastRow = true
 			cs = append(cs, Case{fmt.Sprintf("paged q4 part %d..%d lastrow", p[0], p[1]), o})
