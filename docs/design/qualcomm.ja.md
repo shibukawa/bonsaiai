@@ -377,11 +377,13 @@ Ryzen AI 9 365 のベースライン (seed 1、同じプロンプト、1024 × 1
 | LFM3-Audio TTS | 実時間の 1.3 倍 | 2.9〜3.2 倍 | 1.6〜1.7 倍 | 0.43 倍 |
 | Magenta RT2 | 実時間の 1.9 倍 | 2.7 倍 | 2.1 倍 | 0.3 倍 |
 | MOSS-SoundEffect、1 ステップ | 6.5 秒 | 2.5 秒 | 1.8 秒 (lut8) | 2.8 秒 |
+| MOSS-SoundEffect、60 秒の窓の 1 ステップ | | 4.2 秒 (45 秒の音を 50 ステップで 3 分 30 秒) | 4.5 秒 (lut8) | 30 秒まで |
 | Supertonic 3 | 10〜13 倍 | 19.9 倍 | | 6.2 倍 |
 
 - 音声のモデルは HTP を最高のクロックで開く (`llm.AudioOptions`: 性能優先の方針、burst。Anima と同じ)。既定の投票は RPC をポーリングしてクロックはドライバー任せで、計算律速のこれらのグラフではクロックが低いままだった: Whisper のエンコーダー 870 → 375 ms、MOSS の DiT の 1 組 328 → 171 ms。投票は開いているデバイスの最も強いものなので、音声のモデルを開いている間は横のチャットも burst になる
 - TTS の文のモデルからヘッドを外した (lfm3 の `hidden-out` 2、`speech.hiddenOnly`、プログラム `…-h`): 128000 × 2048 の int8 を、音声の出力が読まないロジットのために毎フレーム読んでいた。既定の投票で 1 フレーム 24.5 → 20 ms
 - MOSS の DiT: 注意のスケールをクエリーの正規化の重みに (`sfx.scaledQueries`。12 × 1500 × 1500 のスコアへの掛け算が自己注意 39 ms のうち 31 ms)、FFN の GELU を厳密形に (`sfx.exactGELU`。HTP の `Gelu` は線形層に融合し、tanh 形の 6 演算は 51 ms のうち 22 ms)、正規化の前の `max(x, −x)` を `abs` と同じく省く (`findAbsScaled`)、DiT を int8 に (`qualcomm.convert` の `dit_format`: 1 ブロックで fp16 との差 0.52 %、Neural Engine の lut8 程度)。`TestDiTScaledQueries` が Core ML のブロックと CPU で比べる (0.000136。スケールが打ち消し合っていた最初の試みを 0.238 で見つけた)
+- MOSS の最長 60 秒の音 (2026-12-06、Core AI の PR #520 のあと): HTP はグラフの間で重みを共有できないので、60 秒の窓 (3000 フレーム) は DiT のグループごとに別のプログラムにする (`windowPrograms`、`bonsaiai-dit-blocks-N-f3000-r1-int8`、30 秒の窓のものとは別に各 224 MB)。初めて読み込むときにコンパイルする。3000 フレームの 5 ブロックの 1 組はコンパイル 2 分 17 秒 (6 組で約 14 分)、実行 362 ms (1500 フレームは 171 ms)、CPU のインタープリターとの差 0.00105 (`TestWriteDiTGroup` のあと qnnlower の `TestProgramParts`)。浜辺の波 45 秒: 1 ステップ 4.2 秒、50 ステップで 3 分 30 秒、最後まで音が出る (1 秒ごとに −31〜−34 dB)
 - 採らなかったもの: MOSS の DiT の 16 ビット整数の活性化 (A16W8: 370 ms 対 342 ms。1500 行では線形層は計算律速)、Whisper のデコーダーの重みだけ int8 (1 ステップ 22 ms 対 12 ms: HTP が重みを展開する)、1500 行を 1536 行に (tanh の GELU なら FFN 51 → 40 ms、`Gelu` では差なし)。fp16 の線形層の上限は約 3.2〜3.5 TFLOPS (`TestFFNRows`)。Whisper のデコーダーを整数の経路にするには、実際の声で線形層の範囲を測る必要がある (cross の注意がエンコードした音声を読む) が、準備のときの機械にはその音声がない
 - 9 節とこの節の最初の表のクリップは Windows の既定の声 Microsoft Haruka (日本語) が話していた: Whisper は言語を日本語と判定し、LFM3-Audio は "room twelve" を "11" と聞いた。Microsoft Zira (en-US) なら Whisper は英語と判定し "room 12" と書く
 

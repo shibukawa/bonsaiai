@@ -152,6 +152,18 @@ func (m ironModel) check() error {
 // groupDir is the directory of the DiT's group from first in an export (pair: its dit-pair-N).
 func groupDir(dir string, first int, pair bool) string { return groupDirOf(dir, first, pair, Frames) }
 
+// groupDirOf is groupDir over a window of frames: dit-pair-fF-N for a pair group over a longer
+// one than Frames (tools/amd/iron_moss_sfx.py's pair_name).
+func groupDirOf(dir string, first int, pair bool, frames int) string {
+	switch {
+	case pair && frames != Frames:
+		return filepath.Join(dir, fmt.Sprintf("dit-pair-f%d-%d", frames, first))
+	case pair:
+		return filepath.Join(dir, fmt.Sprintf("dit-pair-%d", first))
+	}
+	return filepath.Join(dir, fmt.Sprintf("dit-blocks-%d", first))
+}
+
 // AMDPaths are the Paths of an export for AMD's NPU.
 func AMDPaths(dir string) (Paths, error) {
 	var m ironModel
@@ -177,7 +189,13 @@ func AMDPaths(dir string) (Paths, error) {
 		p.TextKV = filepath.Join(dir, "dit-textkv")
 	}
 	if len(m.Frames) > 1 {
-		p.Frames = slices.Clone(m.Frames) // the groups of the others beside Blocks' (groupDirOf)
+		// the longer windows' groups, graphs of their own (Windows, as the Hexagon NPU's programs)
+		p.Frames, p.Windows = slices.Clone(m.Frames), map[int][]string{}
+		for _, n := range m.Frames[1:] {
+			for first := 0; first < DitLayers; first += m.Group {
+				p.Windows[n] = append(p.Windows[n], groupDirOf(dir, first, m.Pair, n))
+			}
+		}
 	}
 	for _, st := range DACStages() {
 		p.Stages = append(p.Stages, dacStage(dir, st.Index))

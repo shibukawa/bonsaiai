@@ -163,11 +163,13 @@ type Paths struct {
 	Context string
 	Blocks  []string // the DiT's groups, Group blocks each
 	Group   int      // the DiT's blocks a program holds
-	// Frames are the lengths the groups' programs run over (Lengths): a function each of a Core
-	// AI export of DitRevision 2 (PATH#LengthFunction), or on AMD's NPU Blocks over Frames and
-	// graphs of their own beside them over the others (groupDirOf); nil for programs over Frames
-	// alone
-	Frames  []int
+	// Frames are the lengths the groups' programs run over, a function each (Lengths: a Core AI
+	// export of DitRevision 2, PATH#LengthFunction) or programs of their own (Windows); nil for
+	// programs over Frames alone
+	Frames []int
+	// Windows are the DiT's groups over each of Frames but Frames itself, as programs of their
+	// own (windowPrograms; AMD's graphs dit-pair-fF-N, AMDPaths); Blocks are those over Frames
+	Windows map[int][]string
 	Stages  []string // the decoder's stages
 	TextCfg *qwen3.Config
 	Tables  string // TablesFile
@@ -303,6 +305,16 @@ func Prepare(ctx context.Context, s Setup) (Paths, error) {
 	for first := 0; first < DitLayers; first += p.Group {
 		p.Blocks = append(p.Blocks, name(fmt.Sprintf("dit-blocks-%d", first), dit))
 	}
+	// the longer windows' groups as programs of their own (bonsaiai-dit-blocks-FIRST-fFRAMES-…)
+	windows := !coreai && windowPrograms[s.Backend]
+	if windows {
+		p.Frames, p.Windows = Lengths, map[int][]string{}
+		for _, n := range Lengths[1:] {
+			for first := 0; first < DitLayers; first += p.Group {
+				p.Windows[n] = append(p.Windows[n], name(windowKind(first, n), dit))
+			}
+		}
+	}
 	for _, st := range DACStagesFor(s.Backend) {
 		p.Stages = append(p.Stages, name(fmt.Sprintf("dac-%d", st.Index), "fp16"))
 	}
@@ -377,6 +389,13 @@ func Prepare(ctx context.Context, s Setup) (Paths, error) {
 			j.lengths, j.blocks = Lengths, func(frames int) llm.Model { return Blocks(first, group, frames) }
 		}
 		jobs = append(jobs, j)
+	}
+	if windows {
+		for _, n := range Lengths[1:] {
+			for i, first := 0, 0; first < DitLayers; i, first = i+1, first+p.Group {
+				jobs = append(jobs, job{path: p.Windows[n][i], format: dit, part: Blocks(first, p.Group, n), w: ditW, kind: windowKind(first, n)})
+			}
+		}
 	}
 	for i, st := range DACStagesFor(s.Backend) {
 		jobs = append(jobs, job{path: p.Stages[i], format: "fp16", part: st.Part(), w: vaeW, opts: llm.Options{Rewrites: rewrites}, kind: fmt.Sprintf("dac-%d", st.Index)})
@@ -530,7 +549,8 @@ func Open(p Paths, dev *bonsaiai.Device) (*Generator, error) {
 
 // FramesFor is the latents a sound of seconds is denoised over: the shortest of the DiT's
 // lengths that holds it (LengthFor), Frames for programs over Frames alone (an export of
-// DitRevision 1, AMD's graphs exported before their windows, Core ML's and Intel's programs).
+// DitRevision 1, AMD's graphs exported before their windows, Core ML's and Intel's programs; the
+// Hexagon NPU's and AMD's have Windows).
 func (g *Generator) FramesFor(seconds float64) int { return LengthFor(g.p.Frames, seconds) }
 
 // Lengths are the latents the DiT's programs run over (Paths.Frames, else Frames alone).
@@ -584,11 +604,16 @@ func (g *Generator) Load(ctx context.Context, frames int, loaded func(name strin
 	if group <= 0 || group*len(g.p.Blocks) != DitLayers {
 		return fmt.Errorf("sfx: %d programs of the DiT's %d blocks, of %d each", len(g.p.Blocks), DitLayers, group)
 	}
+	if w := g.p.Windows; w != nil && frames != Frames && len(w[frames]) != len(g.p.Blocks) {
+		return fmt.Errorf("sfx: %d programs of the DiT over %d frames, not %d", len(w[frames]), frames, len(g.p.Blocks))
+	}
 	for i, b := range g.p.Blocks {
 		switch {
-		case g.p.AMD && frames != Frames:
-			b = groupDirOf(filepath.Dir(b), i*group, g.p.TextKV != "", frames) // the graph of the length
-		case len(g.p.Frames) > 0 && !g.p.AMD:
+		case g.p.Windows != nil:
+			if frames != Frames {
+				b = g.p.Windows[frames][i] // the window's programs of their own
+			}
+		case len(g.p.Frames) > 0:
 			b += "#" + LengthFunction(frames) // the function of the length (llm.SplitFunction)
 		}
 		pr, err := open(b, &g.ditProgs)
@@ -639,20 +664,6 @@ func (g *Generator) closeDiT() {
 	}
 	g.ditProgs, g.ditFrames = nil, 0
 	g.dit.Groups, g.dit.Sizes = nil, nil
-}
-
-// groupDirOf is the directory of the DiT's group from first over a window of frames in an export
-// for AMD's NPU (pair: of the pair groups, dit-pair-N, or dit-pair-fF-N over a longer window than
-// Frames: tools/amd/iron_moss_sfx.py's pair_name). Here, not in amd.go: Load opens the groups of a
-// longer window by it.
-func groupDirOf(dir string, first int, pair bool, frames int) string {
-	switch {
-	case pair && frames != Frames:
-		return filepath.Join(dir, fmt.Sprintf("dit-pair-f%d-%d", frames, first))
-	case pair:
-		return filepath.Join(dir, fmt.Sprintf("dit-pair-%d", first))
-	}
-	return filepath.Join(dir, fmt.Sprintf("dit-blocks-%d", first))
 }
 
 // open loads a program: on AMD's NPU a graph (iron.GraphProgram), or a Core ML package on the

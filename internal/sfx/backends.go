@@ -24,4 +24,8 @@ func init() {
 	// tanh form's six operations over 1500 x 8960 took 22 ms of the feed-forward's 51 (qnnlower's
 	// TestFFNRows: 28.7 ms with Gelu)
 	exactGELU[llm.BackendQNN] = true
+	// sounds of up to 60 seconds over the window of 60 (Lengths), its groups programs of their
+	// own: the HTP's context has no tensors shared between graphs (QnnTensor_createContextTensor
+	// is NOT_SUPPORTED on HNRD 2.41), so the weights are in each; they compile at their first load
+	windowPrograms[llm.BackendQNN] = true
 }

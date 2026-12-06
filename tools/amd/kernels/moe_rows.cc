@@ -28,6 +28,12 @@ constexpr int CAP = MOE_CAP;
 
 using block_t = q4nx_block<MT, KT>;
 
+#ifdef KQ_BITS
+// the experts' tables in q2k or q3k (kq.h) in place of q4nx: the down's strips and the gate-up's
+// tiles (MOE_SB) take kq's; the rows' own forms (moe_gu_acc, moe_rows_down) are q4nx's alone
+#include "kq.h"
+#endif
+
 namespace {
 // q4nx_accumulate (q4nx.h) for two rows of x at once: the codes are expanded to bf16 once and
 // multiply both, in the same order as two calls would (the same sums, the same roundings).
@@ -137,6 +143,110 @@ inline void q4nx_strip(const q4nx_block<M, N> *A, int h, const bf16 *const *B, f
     aie::store_v(c[i] + row, acc[i].template to_vector<float>());
 }
 
+#ifdef MOE_SB
+// Strip h of the block (its out-features 16 h .. 16 h + 15) times an object of MOE_SB rows of x
+// (rows KT apart, a k-block each), added to acc's rows (ST apart) on AIE2P's matrix unit: each 8
+// in-features' codes decoded once to the bf16 weight q scale + min (the group's) and split into two
+// 8 x 8 tiles, which multiply 4-row tiles of x (moe_mx4_rows.cc's mx4_rows_mm). The products sum in
+// float32 over the block; rows of zeros (an expert's rows padded to MOE_SB) add nothing.
+constexpr int SB = MOE_SB;
+static_assert(SB % 4 == 0, "rows in tiles of 4");
+using MM = aie::mmul<4, 8, 8, bfloat16, bfloat16>;
+
+static inline aie::vector<bf16, 128> rep8(aie::vector<bf16, 16> v) {
+  aie::vector<bf16, 32> v2 = aie::concat(v, v);
+  aie::vector<bf16, 64> v4 = aie::concat(v2, v2);
+  return aie::concat(v4, v4);
+}
+
+#ifdef KQ_BITS
+// q4nx_tile on a q2k or q3k block: each unit's weights (kq_weights) into the same two 8 x 8 tiles.
+__attribute__((noinline)) static void kq_tile(const kq::kq_block *A, int h, const bf16 *x, float *acc) {
+  constexpr int G = SB / 4;
+  MM c[G][2];
+#pragma clang loop unroll(full)
+  for (int g = 0; g < G; g++) {
+    c[g][0] = MM();
+    c[g][1] = MM();
+  }
+  for (int j = 0; j < KT / 8; j++) {
+    const aie::vector<bf16, 128> w = kq::kq_weights(A, h, j);
+    auto [b0, b1] = aie::interleave_unzip(w.template extract<64>(0), w.template extract<64>(1), 8);
+#pragma clang loop unroll(full)
+    for (int g = 0; g < G; g++) {
+      const bf16 *xr = x + (4 * g) * KT + 8 * j;
+      aie::vector<bf16, 32> a = aie::concat(aie::load_v<8>(xr), aie::load_v<8>(xr + KT),
+                                            aie::load_v<8>(xr + 2 * KT), aie::load_v<8>(xr + 3 * KT));
+      c[g][0].mac(a, b0);
+      c[g][1].mac(a, b1);
+    }
+  }
+#pragma clang loop unroll(full)
+  for (int g = 0; g < G; g++) {
+#pragma clang loop unroll(full)
+    for (int t = 0; t < 2; t++) {
+      aie::vector<float, 32> v = c[g][t].template to_vector<float>();
+#pragma clang loop unroll(disable)
+      for (int r = 0; r < 4; r++) {
+        float *dst = acc + (4 * g + r) * 16 + 8 * t;
+        aie::store_v(dst, aie::add(aie::load_v<8>(dst), v.template extract<8>(r)));
+      }
+    }
+  }
+}
+#endif
+
+__attribute__((noinline)) static void q4nx_tile(const block_t *A, int h, const bf16 *x, float *acc) {
+  constexpr int pr = 16, G = SB / 4;
+  const uint4 *qs_ptr = A->qs + h * (KT / 32) * 4 * (pr * 4);
+  MM c[G][2];
+#pragma clang loop unroll(full)
+  for (int g = 0; g < G; g++) {
+    c[g][0] = MM();
+    c[g][1] = MM();
+  }
+  uint32_t sm = h * pr;
+  for (int sub = 0; sub < KT / 32; sub++) {
+    const aie::vector<bf16, 128> S = rep8(aie::load_v<pr>(A->scales + sm));
+    const aie::vector<bf16, 128> Mn = rep8(aie::load_v<pr>(A->mins + sm));
+    sm += MT;
+    for (int sv = 0; sv < 4; sv++) {
+      aie::vector<uint4, pr * 8> q = aie::load_v<pr * 8>(qs_ptr);
+      qs_ptr += pr * 4;
+      aie::accum<accfloat, pr * 8> f;
+      f.from_vector(aie::to_float(q, 0));
+      aie::accum<accfloat, pr * 8> m;
+      m.from_vector(Mn);
+      // [k][16 m]: the codes q times the group's scale plus its minimum, rounded once to bf16
+      aie::vector<bf16, pr * 8> w = aie::mac(m, f.template to_vector<bf16>(), S).template to_vector<bf16>();
+      // two [k][8 m] tiles: the 8-wide chunks alternate between them
+      auto [b0, b1] = aie::interleave_unzip(w.template extract<64>(0), w.template extract<64>(1), 8);
+      const int j = sub * 4 + sv; // the 8 in-features' place in the k-block
+#pragma clang loop unroll(full)
+      for (int g = 0; g < G; g++) {
+        const bf16 *xr = x + (4 * g) * KT + 8 * j;
+        aie::vector<bf16, 32> a = aie::concat(aie::load_v<8>(xr), aie::load_v<8>(xr + KT),
+                                              aie::load_v<8>(xr + 2 * KT), aie::load_v<8>(xr + 3 * KT));
+        c[g][0].mac(a, b0);
+        c[g][1].mac(a, b1);
+      }
+    }
+  }
+#pragma clang loop unroll(full)
+  for (int g = 0; g < G; g++) {
+#pragma clang loop unroll(full)
+    for (int t = 0; t < 2; t++) {
+      aie::vector<float, 32> v = c[g][t].template to_vector<float>();
+#pragma clang loop unroll(disable)
+      for (int r = 0; r < 4; r++) {
+        float *dst = acc + (4 * g + r) * 16 + 8 * t;
+        aie::store_v(dst, aie::add(aie::load_v<8>(dst), v.template extract<8>(r)));
+      }
+    }
+  }
+}
+#endif
+
 // sums[g] = x[32 g] + ... + x[32 g + 31] for one k-block of x (q4nx's minimums).
 inline void tile_sums(const bf16 *x, bf16 *sums) {
   for (int l = 0; l < KT / 32; l++)
@@ -184,6 +294,19 @@ void moe_gu_acc2(const uint8_t *blk, const bf16 *x0, const bf16 *x1, float *acc,
   q4nx_strip<2>(reinterpret_cast<const block_t *>(blk), h, xs, cs, ss);
 }
 
+#ifdef MOE_SB
+// Rows r .. r + MOE_SB - 1 of an expert (an object of x, its padding rows zeros): acc[r..] += strip
+// h of the block times them (q4nx_tile).
+void moe_gu_tile(const uint8_t *blk, const bf16 *x, float *acc, int32_t r, int32_t h) {
+  aie::set_rounding(aie::rounding_mode::conv_even);
+#ifdef KQ_BITS
+  kq_tile(reinterpret_cast<const kq::kq_block *>(blk), h, x, acc + r * ST);
+#else
+  q4nx_tile(reinterpret_cast<const block_t *>(blk), h, x, acc + r * ST);
+#endif
+}
+#endif
+
 // y = silu(g[r]) u[r] (the strip's 16 out-features), then g[r] and u[r] back to zero.
 void moe_gu_glu(float *g, float *u, int32_t r, bf16 *y) {
   float *gr = g + r * ST, *ur = u + r * ST;
@@ -210,8 +333,16 @@ void moe_dn(const uint8_t *b0, const uint8_t *b1, const bf16 *x, bf16 *y, int32_
   tile_sums(x + KT, sums + KT / 32);
   const bf16 *x0[1] = {x}, *x1[1] = {x + KT}, *s0[1] = {sums}, *s1[1] = {sums + KT / 32};
   float *c[1] = {acc};
+#ifdef KQ_BITS
+  aie::set_rounding(aie::rounding_mode::conv_even);
+  (void)s0;
+  (void)s1;
+  kq::kq_strip<1>(reinterpret_cast<const kq::kq_block *>(b0), h, x0, c);
+  kq::kq_strip<1>(reinterpret_cast<const kq::kq_block *>(b1), h, x1, c);
+#else
   q4nx_strip<1>(reinterpret_cast<const block_t *>(b0), h, x0, c, s0);
   q4nx_strip<1>(reinterpret_cast<const block_t *>(b1), h, x1, c, s1);
+#endif
   narrow_to_bf16<ST>(y, acc + h * ST);
 }
 
@@ -228,8 +359,16 @@ void moe_dn2(const uint8_t *b0, const uint8_t *b1, const bf16 *xa, const bf16 *x
   const bf16 *x0[2] = {xa, xb}, *x1[2] = {xa + KT, xb + KT};
   const bf16 *s0[2] = {sa, sb}, *s1[2] = {sa + KT / 32, sb + KT / 32};
   float *c[2] = {a0, a1};
+#ifdef KQ_BITS
+  aie::set_rounding(aie::rounding_mode::conv_even);
+  (void)s0;
+  (void)s1;
+  kq::kq_strip<2>(reinterpret_cast<const kq::kq_block *>(b0), h, x0, c);
+  kq::kq_strip<2>(reinterpret_cast<const kq::kq_block *>(b1), h, x1, c);
+#else
   q4nx_strip<2>(reinterpret_cast<const block_t *>(b0), h, x0, c, s0);
   q4nx_strip<2>(reinterpret_cast<const block_t *>(b1), h, x1, c, s1);
+#endif
   narrow_to_bf16<ST>(ya, a0 + h * ST);
   narrow_to_bf16<ST>(yb, a1 + h * ST);
 }

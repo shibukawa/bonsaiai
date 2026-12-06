@@ -1,5 +1,7 @@
 //===- moe_mv.cc - a mixture of experts' decode GEMVs on q4nx ----*- C++ -*-===//
 //
+// (With -DKQ_BITS=2 or 3 the tables are q2k or q3k blocks, kq.h, in place of q4nx.)
+//
 // The GEMVs of a mixture-of-experts layer for one token on q4nx weights
 // (q4_mv.cc's blocks and q4nx_accumulate), with the element-wise work around
 // them done as the outputs leave the core (tools/amd/iron_moeprobe.py):
@@ -35,6 +37,11 @@ static_assert(K % 512 == 0, "K must be a multiple of 512");
 
 using block_t = q4nx_block<MT, KT>;
 
+#ifdef KQ_BITS
+// the experts' tables in q2k or q3k (kq.h): no minima, so the sums go unread
+#include "kq.h"
+#endif
+
 extern "C" {
 
 // sums[g] = x[32 g] + ... + x[32 g + 31]: each minimum becomes one MAC.
@@ -49,8 +56,14 @@ void moe_zero(float *acc) { zero_256<float, MT>(acc); }
 // acc += the block's 32 rows times x[256 kb .. 256 kb + 255].
 void moe_block(const uint8_t *block, const bf16 *x, const bf16 *sums,
                float *acc, int32_t kb) {
+#ifdef KQ_BITS
+  aie::set_rounding(aie::rounding_mode::conv_even);
+  (void)sums;
+  kq::kq_accumulate(reinterpret_cast<const kq::kq_block *>(block), x + KT * kb, acc);
+#else
   q4nx_accumulate<MT, KT>(reinterpret_cast<const block_t *>(block),
                           x + KT * kb, acc, sums + (KT / 32) * kb);
+#endif
 }
 
 // The same for expert e's k-block kh of a down whose experts sit side by side.

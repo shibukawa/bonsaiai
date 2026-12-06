@@ -87,8 +87,9 @@ func TestAMDWindows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(p.Frames, []int{1500, 3000}) || p.TextKV == "" || filepath.Base(p.Blocks[1]) != "dit-pair-5" {
-		t.Errorf("AMDPaths: frames %v, textkv %q, blocks %v", p.Frames, p.TextKV, p.Blocks)
+	if !slices.Equal(p.Frames, []int{1500, 3000}) || p.TextKV == "" || filepath.Base(p.Blocks[1]) != "dit-pair-5" ||
+		len(p.Windows[3000]) != 6 || filepath.Base(p.Windows[3000][5]) != "dit-pair-f3000-25" {
+		t.Errorf("AMDPaths: frames %v, textkv %q, blocks %v, windows %v", p.Frames, p.TextKV, p.Blocks, p.Windows)
 	}
 	if g := (&Generator{p: p}); g.MaxSeconds() != 60 || g.FramesFor(45) != 3000 || g.FramesFor(30) != 1500 {
 		t.Errorf("Generator: max %d s, 45 s over %d frames, 30 s over %d", g.MaxSeconds(), g.FramesFor(45), g.FramesFor(30))

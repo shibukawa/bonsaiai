@@ -353,7 +353,8 @@ func (m *Model) ImportRows(from int, rows []byte) error {
 	if from < 0 || from+n > m.Manifest.Config.MaxSeqLen {
 		return fmt.Errorf("iron: %d rows from %d past %d positions", n, from, m.Manifest.Config.MaxSeqLen)
 	}
-	if m.rings { // the decode steps' rows before from, which a ring is filled with again
+	m.known = min(m.known, from) // the rows' tokens: History's
+	if m.rings {                 // the decode steps' rows before from, which a ring is filled with again
 		if err := m.splitKV(); err != nil {
 			return err
 		}
@@ -415,6 +416,9 @@ func (m *Model) StateAt(pos int) ([]byte, error) {
 	if m.released {
 		return nil, errReleased
 	}
+	if err := m.flushVerify(); err != nil {
+		return nil, err
+	}
 	var out []byte
 	for _, c := range m.Manifest.Checkpoints {
 		p, ok := m.decode.m.Buffers[c.Buffer]
@@ -437,6 +441,7 @@ func (m *Model) SetStateAt(pos int, state []byte) error {
 	if m.released {
 		return errReleased
 	}
+	m.vkept.n = 0 // the states are these now
 	o := 0
 	for _, c := range m.Manifest.Checkpoints {
 		p, ok := m.decode.m.Buffers[c.Buffer]

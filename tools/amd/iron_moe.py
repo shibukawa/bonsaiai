@@ -138,12 +138,20 @@ def route_operator():
     return MoERoute
 
 
-def quantize_experts(weights: list, fmt: str = "q4") -> np.ndarray:
-    """Experts' (n, k) weights, each in iron_q4's blocks, one after another: an expert table."""
+def quantize_experts(weights: list, fmt: str = "q4", importance=None) -> np.ndarray:
+    """Experts' (n, k) weights, each in iron_q4's blocks, one after another: an expert table.
+    importance: by expert, its columns' weights (k,) for q2k and q3k's rounding (iron_lowbit)."""
     import iron_q4
 
-    return np.concatenate([iron_q4.quantize_fmt(np.asarray(w, np.float32), fmt).reshape(-1, iron_q4.FORMATS[fmt])
-                           for w in weights])
+    def one(i, w):
+        w = np.asarray(w, np.float32)
+        if importance is not None and fmt in iron_q4.KQ_BITS:
+            import iron_lowbit
+
+            return iron_lowbit.quantize_blocks(w, iron_q4.KQ_BITS[fmt], importance[i])
+        return iron_q4.quantize_fmt(w, fmt)
+
+    return np.concatenate([one(i, w).reshape(-1, iron_q4.FORMATS[fmt]) for i, w in enumerate(weights)])
 
 
 def _check(args) -> int:

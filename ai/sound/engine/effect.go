@@ -54,6 +54,9 @@ func prepareEffect(e airole.PrepareEnv) (f airole.Files, err error) {
 	if len(p.Frames) > 0 {
 		f.SetValue("frames", joinInts(p.Frames))
 	}
+	for n, blocks := range p.Windows { // the longer windows' programs of their own (QNN's)
+		f.Set(windowKey(n), blocks...)
+	}
 	f.Set("textkv", p.TextKV)
 	f.Set("stages", p.Stages...)
 	f.Set("tables", p.Tables)
@@ -66,6 +69,10 @@ func prepareEffect(e airole.PrepareEnv) (f airole.Files, err error) {
 	return f, nil
 }
 
+// windowKey is the files' key of the DiT's programs over frames latents, a window of their own
+// (sfx.Paths.Windows).
+func windowKey(frames int) string { return "blocks-" + sfx.LengthFunction(frames) }
+
 func loadEffect(ctx context.Context, f airole.Files, e airole.LoadEnv) (io.Closer, error) {
 	p := sfx.Paths{Dir: f.Path("dir"), Text: f.Paths["text"], Context: f.Path("context"), Blocks: f.Paths["blocks"],
 		Stages: f.Paths["stages"], Tables: f.Path("tables"), Tokenizer: f.Path("tokenizer"), AMD: f.Values["amd"] == "true",
@@ -76,6 +83,14 @@ func loadEffect(ctx context.Context, f airole.Files, e airole.LoadEnv) (io.Close
 	var err error
 	if p.Frames, err = splitInts(f.Values["frames"]); err != nil {
 		return nil, err
+	}
+	for _, n := range p.Frames {
+		if blocks := f.Paths[windowKey(n)]; len(blocks) > 0 {
+			if p.Windows == nil {
+				p.Windows = map[int][]string{}
+			}
+			p.Windows[n] = blocks
+		}
 	}
 	cfg, err := sfx.TextConfig(p.Dir)
 	if err != nil {
@@ -214,7 +229,7 @@ func (g *effectGenerator) Generate(ctx context.Context, description string, o so
 	// the DiT's programs of the length the sound is denoised over (sfx.LengthFor), those of
 	// another length let go
 	if !g.g.Loaded(frames) {
-		// a Mac's longer window compiles at its first load; AMD's graphs, the CPU interpreter none
+		// a Mac's and the Hexagon NPU's longer window compiles at its first load; AMD's graphs, the CPU interpreter none
 		tell(sound.EffectProgress{Stage: sound.EffectLoading, Compiles: frames != sfx.Frames && !g.p.AMD && !g.cpu})
 		t0 = time.Now()
 		if err := g.g.Load(ctx, frames, pl.note); err != nil {
@@ -262,7 +277,7 @@ func (g *effectGenerator) Warm(ctx context.Context) error {
 }
 
 // MaxSeconds is the longest sound the model's programs make (sfx: 60 with the Core AI
-// programs of several windows, 30 with programs over 30 seconds alone).
+// programs of several windows or the Hexagon NPU's programs of a window each, 30 with programs over 30 seconds alone).
 func (g *effectGenerator) MaxSeconds() int { return g.g.MaxSeconds() }
 
 // joinInts and splitInts are a list of whole numbers as a value of airole.Files ("250,500").

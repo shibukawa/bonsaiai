@@ -14,6 +14,8 @@
 | `--mtp` | `auto` | チェックポイントに MTP の層があれば (Qwen3.5) それからも下書き。`off` はプロンプトだけ |
 | `BONSAIAI_DEV=mtp.drafts` | 2 (`mtpDrafts`) | MTP の下書きを続けていくつ |
 | `BONSAIAI_DEV=iron.drafts=0` | | AMD: 確かめる版を使わない |
+| `BONSAIAI_DEV=iron.mtp=0` | | AMD: 書き出しに MTP の版があっても (Qwen4 の `--mtp`)、プロンプトからの下書きだけ |
+| `BONSAIAI_DEV=iron.mtp.min=P` | 0 | AMD: MTP の層の確率が P 以上の下書きだけ確かめる |
 | `--think` / `--no-think` | 考える (モデルの `no_think` があればそれ) | 答える前に考えさせる |
 | `--think-budget N` | 1024 | 答えに移らせるまでの思考のトークン数。0 で無制限 |
 | `--rep` | 1.05 | 答えのトークンへの繰り返しの罰 |
@@ -203,7 +205,8 @@ M1 16 GB、Core ML、`--prefill off`、温度 0、トークン/秒 (採用 / 下
 
 ## 未解決
 
-- AMD (本体の隠れ状態を出し、MTP の層の版が要る) と Intel での MTP の下書き
+- Intel での MTP の下書き。AMD は Qwen4 で対応した (書き出しの `mtp` 版、`internal/chat/iron.go` の
+  `mtpDraft`、確認 1 回に下書き 1 つ: [llm-qwen.ja.md](llm-qwen.ja.md))
 - 長いプロンプトの後の最初の MTP の下書きまでの時間 (最大 64 回)
 - ロジットを fp16 のまま argmax して 248320 個の変換を省く
 - エージェントの課題で温度 0 と 0.1 の下書きの比較。OpenCode の長い XML の往復での採用率

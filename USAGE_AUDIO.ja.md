@@ -26,7 +26,7 @@ AMD の NPU では、SpectroStream の復号器が `tools/amd/iron_magenta.py` �
 
 ## 効果音 (MOSS-SoundEffect)
 
-同じ `generate` に `-m sfx` を付けると MOSS-SoundEffect v2.0 (Apache-2.0) で、英語か中国語の説明から 48 kHz の効果音を作ります。Mac と AMD の NPU では最長 60 秒 (30 秒を超える音は 60 秒の窓で作り、ステップの既定は 50)、ほかの NPU と CPU では最長 30 秒です。文の符号器 (Qwen3-1.7B)、DiT (1.3B)、DAC の復号がすべて NPU で動き、M3 でカードの 100 ステップなら 30 秒以下の音に約 3 分、60 秒の音は 50 ステップで約 4 分です。Mac では、60 秒の窓は初めて使うときにプログラムをコンパイルします (M3 で約 7 分)。マシンのメモリで、16 GB 以上は文の符号器が fp16 のモデル、8 GB は lut8 のモデルを選びます (`-m moss-soundeffect:8gb` や `:16G` で明示)。
+同じ `generate` に `-m sfx` を付けると MOSS-SoundEffect v2.0 (Apache-2.0) で、英語か中国語の説明から 48 kHz の効果音を作ります。Mac、Snapdragon 機、AMD の NPU では最長 60 秒 (30 秒を超える音は 60 秒の窓で作り、ステップの既定は 50)、Intel の NPU と CPU では最長 30 秒です。文の符号器 (Qwen3-1.7B)、DiT (1.3B)、DAC の復号がすべて NPU で動き、M3 でカードの 100 ステップなら 30 秒以下の音に約 3 分、60 秒の音は 50 ステップで約 4 分です。Mac と Snapdragon 機では、60 秒の窓は初めて使うときにプログラムをコンパイルします (M3 で約 7 分、Snapdragon X2 Plus で約 14 分。X2 Plus では 45 秒の音が 50 ステップで 3 分 30 秒)。マシンのメモリで、16 GB 以上は文の符号器が fp16 のモデル、8 GB は lut8 のモデルを選びます (`-m moss-soundeffect:8gb` や `:16G` で明示)。
 
 ```bash
 go run ./cmd/bonsaiai-audio generate -m sfx "A dog barking loudly in a park."
