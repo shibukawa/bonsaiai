@@ -333,7 +333,7 @@ models:
     family: qwen4
     tag: 35b-a3b
     kind: chat
-    from: hf:Qwen/Qwen4-35B-A3B
+    from: hf:Qwen/Qwen4-35B-A3B@849378c8db0d4537b7c6731738147378729d8920
     license: {id: apache-2.0, url: "https://huggingface.co/Qwen/Qwen4-35B-A3B/blob/main/LICENSE", class: open}
     features: [tools, thinking]
     context: 2048
@@ -464,7 +464,7 @@ models:
     from: hf:openai/whisper-large-v3-turbo@41f01f3fe87f28c78e2fbf8b568835947dd65ed9
     exports:
       amd-xdna2:
-        whisper-large-v3-turbo.amd-npu2: v3 sha256:50e59f16c35ca0d55a12f1466e96ccbcea79a318e156bc00c8691cae2f45d46d
+        whisper-large-v3-turbo.amd-npu2: v4 sha256:3b4a5c7c7c1640dacdd672cab1b471abb8ae8f08d6b42e1186710ee82914b6bd
       coreai:
         model: whisper-r0.0.0-lut8-c448.coreai/v4 sha256:1fab9747de0b132df22679c42b47230b9900f84f1f32bf4fd1a4c0af5079ab13
     # MIT by the model card (the repository has no license file; large-v3's card says apache-2.0)
@@ -491,7 +491,7 @@ models:
     from: hf:LiquidAI/LFM3-Audio-2B@2d6c1f99c129b3ef07a8d168bc0ff08e2bdb93f1
     exports:
       amd-xdna2:
-        lfm3-audio-2b-tts.amd-npu2: v4 sha256:482fff9222102f42b41cd0b1156c8e99ca2fc577c19dde07a93d9489ec9d2a07
+        lfm3-audio-2b-tts.amd-npu2: v5 sha256:240a0f7dca8a5ffa88002883e53c5f1a53e149cd8b19e2c41e3153de3efdc3ea
       coreai:
         codec: tts-lfm3-codec-fp16-f64.coreai/v5 sha256:9210d4fa51cb879b6d72fdd4af71c0be5e3e25eb08144d184f8f664fd62cf839
         depth: tts-lfm3-depthformer-fp16.coreai/v5 sha256:a110cb2527c255e5d6f88ccdd53e7914722085b5ee1f513327b326ef6b6bf0d8
@@ -836,7 +836,7 @@ models:
     from: hf:OpenMOSS-Team/MOSS-SoundEffect-v2.0@e35df4d82fbe87fcd5d14e5d100e349c0c3c076d
     exports:
       amd-xdna2:
-        moss-soundeffect-v2.0.amd-npu2: v5 sha256:3dbe46b7ea67cda2e8fd69760485bad4a6d2b32b59943cef72a2b13e2f86cd07
+        moss-soundeffect-v2.0.amd-npu2: v7 sha256:4d1d5076118d3da1f97bfdc54a2d0e2dbbee0c718440f1bf09d14391072f38c2
       coreai:
         dac/h13c: bonsaiai-dac-r3-fp16.coreai/v4 sha256:c99e631dde5c631796bace4241062c4278cb5c028496755ea7f61e06ef5255f7
         dac/h13d: bonsaiai-dac-r3-fp16.coreai/v4 sha256:c99e631dde5c631796bace4241062c4278cb5c028496755ea7f61e06ef5255f7
@@ -881,7 +881,7 @@ models:
   MOSS-SoundEffect-v2.0-lut8:
     exports:
       amd-xdna2:
-        moss-soundeffect-v2.0-lut8.amd-npu2: v5 sha256:11917e71375d999d2751b7ba263e26a7aa4c35e0e2b671ad89b1af40716254ed
+        moss-soundeffect-v2.0-lut8.amd-npu2: v7 sha256:14db21b2e476276c62910c99e66c382651e2b89b04e34f2c8af896c536f325cf
       coreai:
         dac/h13c: bonsaiai-dac-r3-fp16.coreai/v4 sha256:6eafad8f29589f55958e53408cf6e8041e6c1df399ce5f645d944460f0c24896
         dac/h13d: bonsaiai-dac-r3-fp16.coreai/v4 sha256:6eafad8f29589f55958e53408cf6e8041e6c1df399ce5f645d944460f0c24896
