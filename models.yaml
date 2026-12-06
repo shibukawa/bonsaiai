@@ -345,8 +345,8 @@ models:
     # mapped). The sparse attention's indexer in the programs past 2051 tokens (the KV caches in
     # them, up to the Neural Engine's dimension limit).
     # memory: measured on 16 GB with the experts in 2bit (12.3 GB; go run ./tools/memwatch, a prompt
-    # of 3194 tokens and 300 tokens of answer, M2 16 GB): the footprint 1.73 GB, the experts wired
-    # 3.91 GB and the Neural Engine's 2.64 GB. The pack is under three quarters of the memory, where
+    # of 3194 tokens and 300 tokens of answer, M2 16 GB): the footprint 1.73-1.77 GB, the experts
+    # wired 3.91 GB and the Neural Engine's 2.64 GB, 7.95 GB at most together. The pack is under three quarters of the memory, where
     # the host wires the experts in use up to a quarter of it (4 GB here; MXFP4's 17 GB was not
     # wired), as they are run: 2.30 GB of them in a run of the 11.8 GB pack before, and given back
     # when the system runs short. The page cache's share of the experts and of the n-gram table is
@@ -360,7 +360,7 @@ models:
     # with the tier
     develop: true
     machine: 16
-    memory: {amd: 8.6, apple: 7.8}
+    memory: {amd: 8.6, apple: 8.0}
     family: qwen4
     tag: 35b-a3b
     kind: chat

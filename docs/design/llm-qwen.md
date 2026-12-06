@@ -521,6 +521,13 @@ plans in `model-recipes.yaml`'s `apple.experts`): `2bit` on 16 GB, `3bit` on 24 
   model's own answers 2bit is 10 % above MXFP4, on the docs 3.7 %: what is left is the formats',
   which a codebook (llama.cpp's i-quants, Unsloth's IQ2_XXS) or more bits would narrow.
 
+Power and CPU (M2 16 GB, `2bit`; `powermetrics` every 0.5 s, the engine's CPU by `ps` every second,
+memwatch; 2026-12-06): idle 0.71 W; reading a prompt of 3194 tokens (46.6 s) the CPU 10.93 W, the
+Neural Engine 1.00 W, the engine 279 % of a core (the experts' rows on the CPU, the clusters 76 % (E)
+and 86 % (P) active), 164 mJ a prompt token over idle; generating (8.4-8.7 tokens/s) the CPU 4.59 W,
+the Neural Engine 2.03 W, the engine 164 %, 696 mJ a token over idle. The GPU 0 W throughout. The
+memory at most 7.95 GB: the footprint 1.77 GB, the experts wired 3.91 GB, the Neural Engine 2.64 GB.
+
 The plan of now raises the gate and up of layers 16-23 to q3k as well (`0-3:q2i/q3k,4-7:q3k/q3k,
 8-15:q2i/q3k,16-27:q3k/q3k,28-31:q2i/q3k,32-39:q3k/q3k`, 12.31 GB): the model's own answers 2.53 and
 the docs 11.00 (16-19 alone, 12.04 GB: 2.57 and 11.02), generating at 9.9-10.3 tokens/s as the plan
