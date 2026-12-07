@@ -379,8 +379,13 @@ func prepareEngine(e airole.PrepareEnv) (f airole.Files, err error) {
 	}
 	// the tokens a call of the program that generates, for checking drafts: the command's or the
 	// definitions', else the model's recipe for this NPU (Gemma 4 E2B on the Hexagon NPU: 1, its
-	// drafts rarely right and a call of 8 tokens 1.7 times one of 1), else 8
-	draft, err := intSetting(set, "draft", chat.RecipeInt(e.Base.Name, m.Source(), e.NPU.Format, "draft", 8))
+	// drafts rarely right and a call of 8 tokens 1.7 times one of 1), else 8. Not the recipe for
+	// the Neural Engine's pinned exports: a run of them reads none, and apple.convert has no draft
+	defDraft := 8
+	if !chat.ApplePinned(e.Base.Name, m.Source(), e.NPU.Format) {
+		defDraft = chat.RecipeInt(e.Base.Name, m.Source(), e.NPU.Format, "draft", 8)
+	}
+	draft, err := intSetting(set, "draft", defDraft)
 	if err != nil {
 		return f, err
 	}
