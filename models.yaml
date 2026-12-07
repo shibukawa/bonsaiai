@@ -333,7 +333,11 @@ models:
     family: qwen4
     tag: 35b-a3b
     kind: chat
-    from: hf:Qwen/Qwen4-35B-A3B
+    from: hf:Qwen/Qwen4-35B-A3B@849378c8db0d4537b7c6731738147378729d8920
+    exports:
+      coreai:
+        chat/M1: qwen4moe-lut8-c2048-q1-q128-last.coreai/v1 sha256:bd07ee80b5a97cdd90d61ae1ccbbcbb9797d97d1af383aceca9a8fa05718838d
+        chat/M2: qwen4moe-lut8-c2048-q1-q128-last.coreai/v1 sha256:bd07ee80b5a97cdd90d61ae1ccbbcbb9797d97d1af383aceca9a8fa05718838d
     license: {id: apache-2.0, url: "https://huggingface.co/Qwen/Qwen4-35B-A3B/blob/main/LICENSE", class: open}
     features: [tools, thinking]
     context: 2048
