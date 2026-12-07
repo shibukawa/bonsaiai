@@ -616,7 +616,11 @@ models:
       # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
       # 4: the norms scale each row by its largest value first (MaxAbsRMSNorm): the residual's rows
       #    past 4e4 overflowed fp16 when squared, and the model missed harmony's <|channel|>
-      version: 6
+      # 7: the attention over a chunk scales the values' weights by 64, not 1024 (gptoss
+      #    pagedOutScale): values past 32 overflowed the Neural Engine's 2^15 and put inf in the
+      #    attention's output, stray tokens in the answers ("headed" amid Go code); q1's mass
+      #    program sums its 8 rows with reduce_sum (paged.MassName), on the Neural Engine, not the GPU
+      version: 7
       # (version 6: the export records what it is made with and what it is for, build.json and its slot: docs/design/self-contained-exports.md)
       # (version 5: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
       code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/gptoss, internal/llm/experts, "!internal/llm/experts/host.go", "!internal/llm/experts/prefill.go", "!internal/llm/experts/placement.go", "!internal/llm/experts/debug.go", "!internal/llm/experts/pack.go", "!internal/llm/experts/prefetch.go", "!internal/llm/experts/fetch.go", "!internal/llm/experts/runtimes.go", "!internal/llm/experts/usage.go", "!internal/llm/experts/wire_unix.go", "!internal/llm/experts/wire_other.go", "!internal/llm/experts/mxfp4file.go", "!internal/llm/experts/wire_windows.go"]
