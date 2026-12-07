@@ -278,7 +278,9 @@ Neural Engine の持てる量を超え、呼び出しのたびに読み直して
 1.6 ms、32 以上で 12 ms。パート 1 つだけなら 1.5 ms)。重みではない: lut6 (2.12 GiB) も lut4 (1.62 GiB、8 トークン/秒の
 Qwen3.6 の 1.98 より少ない) も 0.6〜0.8 のまま。models.yaml の `hold_mib` (M1 は 2867) は重みだけを数える。32 行なら
 9.1 トークン/秒、840 トークンのプロンプトを 24 秒 (64 行は 8.7 と 26 秒、プロンプトのプログラムなしは 8.7 だがプロンプトが
-1 秒 5 トークン)、lut8 のまま。まだないもの: M2 以降での実行 (同じ書き出し)、2051 トークンを超える indexer。
+1 秒 5 トークン)、lut8 のまま。`internal/llm/qwen4` の `TestBenchExportPartOnNeuralEngine` (`BONSAIAI_TEST_QWEN4_PARTS`:
+書き出しの `PART.aimodel#q1` をカンマ区切り) がパートを載せて先頭 N 個を順に呼び、この段差を数分で見せる。
+`TestBenchPiecesOnNeuralEngine` はパートの部品を 1 つずつ測る。まだないもの: M2 以降での実行 (同じ書き出し)、2051 トークンを超える indexer。
 実物のチェックポイントでの PyTorch との照合 (`bonsaiai-dev check`) はしない (リリースが 114 GB)。
 トークンミキサは Qwen3.5 のものを `internal/llm/qwen4` に書き直したもので、
 共有しない (`internal/llm/qwen35` は Qwen3.6 のエクスポートのコードハッシュに入っていた)。
