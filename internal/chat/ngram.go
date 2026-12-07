@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/shibukawa/bonsaiai/internal/cache"
@@ -70,6 +71,20 @@ func PrepareContextTables(ctx context.Context, m Model, log io.Writer) error {
 	repo := m.Source()
 	out := ContextTablesDir(repo)
 	if haveTables(out, tables) && llm.ExportDone(out+".done") {
+		return nil
+	}
+	// the derived checkpoint here has them (a machine that converted the model): linked, not
+	// fetched again (10.9 GB), and put in the sources written back to as the entry
+	if all := !slices.ContainsFunc(tables, func(t string) bool { return derivedTable(repo, t) == "" }); all {
+		for _, t := range tables {
+			if err := linkOrCopy(derivedTable(repo, t), filepath.Join(out, t), "the derived checkpoint", log); err != nil {
+				return fmt.Errorf("chat: %s: its n-gram table: %w", m.Name, err)
+			}
+		}
+		if r := ngramRecipe(ctx, m); r != nil {
+			putConverted(sharedPlace(NGramKind, r, out), out, log)
+		}
+		os.WriteFile(out+".done", nil, 0o644)
 		return nil
 	}
 	build := func() error {

@@ -1277,8 +1277,11 @@ func planChat(ctx context.Context, s Setup, c Config, a *llm.Arch, model llm.Mod
 	pre := chatProg{seq: prefillSeq, lastRow: a.LastRow && backend != llm.BackendIntel}
 	if _, routed := model.(llm.Routed); routed {
 		// a prompt's call reads each expert its rows chose once (experts.BuildRows), whatever
-		// the rows: more rows a call, fewer reads a token
-		pre.seq = pagedPrefillSeq
+		// the rows: more rows a call, fewer reads a token. The recipe's prompt_rows gives fewer
+		// (Qwen4-35B-A3B: 32): its programs with a function of 128 rows beside the one that
+		// generates held more of an M1's Neural Engine than it keeps, and every call reloaded
+		// them (0.6 tokens/s; 32 rows: 9.1 and 840 tokens of prompt in 24 s, 64 rows no faster)
+		pre.seq = RecipeInt(s.Name, s.Repo, backend, "prompt_rows", pagedPrefillSeq)
 	}
 	if chunk > 0 && backend != llm.BackendIntel {
 		pre.seq = min(pagedPrefillSeq, chunk) // a call's tokens fit in a chunk
