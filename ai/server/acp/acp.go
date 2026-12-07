@@ -476,8 +476,8 @@ func (a *Agent) SetSessionMode(ctx context.Context, p sdk.SetSessionModeRequest)
 // earlier answer allowed it for the session: a command alike, edit or write any file.
 func (a *Agent) permit(ctx context.Context, s *session, c coding.Call) bool {
 	key, always := c.Name, "Always allow "+c.Name
-	if c.Name == "bash" {
-		key, always = "bash\x00"+c.What, "Always allow this command"
+	if c.Name == "bash" || c.Name == "check" {
+		key, always = c.Name+"\x00"+c.What, "Always allow this command"
 	}
 	if !s.asks(c) {
 		return true // the tool call was in progress from the start
@@ -530,7 +530,7 @@ func kind(tool string) sdk.ToolKind {
 		return sdk.ToolKindRead
 	case "edit", "write":
 		return sdk.ToolKindEdit
-	case "bash":
+	case "bash", "check":
 		return sdk.ToolKindExecute
 	case "search":
 		return sdk.ToolKindSearch
@@ -545,6 +545,8 @@ func (s *session) title(c coding.Call) string {
 	switch {
 	case c.Name == "bash":
 		return c.What
+	case c.Name == "check":
+		return "check: " + c.What
 	case c.Path != "":
 		return c.Name + " " + s.rel(c.Path)
 	}

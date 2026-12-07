@@ -170,9 +170,10 @@ Pi (pi.dev) のループを Go で書き、エンジンを `ai/text` の `Chatte
 | read | 1 回 200 行 / 8 KB で切り、`[Lines a-b of n. Use offset=b+1 to read on.]`。行番号は付けない (edit の `old` に写される) |
 | edit | `old` がちょうど 1 回一致したら置き換え。0 回は「read して正確に写せ」、2 回以上は「周りの行を足せ」。`old` の前後の空行は無視 (パーサーが値の前後の改行を 1 つ落とす) |
 | write | 親ディレクトリを作る |
-| bash | `sh -c`、プロセスグループごと kill、既定 60 秒、末尾 100 行 / 8 KB (Pi の 2000 行 / 50 KB は 16K には大きすぎる) |
+| bash | `sh -c`、プロセスグループごと kill、既定 60 秒、末尾 100 行 / 8 KB (Pi の 2000 行 / 50 KB は 16K には大きすぎる)。失敗したコマンドは切った部分の最初のエラー行 3 つまでを末尾の前に出す (parmanu から) |
 | search | `Searcher`: Wikipedia (MediaWiki API、鍵なし、上位の記事の冒頭 2 文)、SearXNG (JSON)、Brave (`BRAVE_API_KEY`)。`--search` で選ぶ |
 | fetch | ページを文章にして先頭 `FetchChars` (6000) 文字。`<main>` (なければ `<article>`) の中だけ、script、style、head、nav、footer、aside、コメントを落とす |
+| check | 課題の確認コマンドを登録してすぐ走らせる (既定では出さない。`--tools ...,check`)。これか `--check CMD` (`Config.Check`) があると、ファイルを変えた往復のたびに確認を走らせ (末尾 40 行 / 3 KB)、その往復の最後の道具の結果に足す。失敗したままの答えは 1 度だけ差し戻す (「直すか、確認が間違っているならそう言え」)。課題ごとに `--check` のコマンドに戻る (parmanu の set_check から) |
 
 ガード (1.7B のモデルには規則よりガードが効く):
 

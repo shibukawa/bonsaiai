@@ -12,7 +12,9 @@
 //
 // A small model needs guards more than rules: edit and write want the file read first, the
 // thinking is closed at a budget, a call made again is not run, and an answer repeated is the
-// end of the task.
+// end of the task. A check (Config.Check, or a command the model registers with the tool
+// check) runs after every round that changed a file, its result goes with that round's, and an
+// answer while it fails is sent back once (after parmanu, github.com/dadwritestech/parmanu).
 package coding
 
 import (
@@ -91,6 +93,11 @@ type Config struct {
 	ReadLines, ReadBytes, TailLines, TailBytes int
 	// Timeout is the default time a command may take. Default 60 seconds.
 	Timeout time.Duration
+	// Check is a command that tells whether the work is right, such as go test ./...: it runs
+	// after every round of calls that changed a file, and its result goes with theirs. An answer
+	// while it fails is sent back once, to fix the code or say why the check is wrong. The
+	// tool check lets the model register its own for a task. Default: none.
+	Check string
 	// Allow is asked before a tool that writes or runs anything runs, with the call; nil allows
 	// everything. ctx is the task's: it ends when the task is stopped.
 	Allow func(ctx context.Context, c Call) bool
@@ -233,6 +240,9 @@ type Session struct {
 	core   []memory.Note   // the notes in the system prompt
 	task   string          // the task at hand, whose words pick the lines a fold keeps
 	seen   map[string]bool // files read (or written) in this conversation, by absolute path
+	check  string          // the task's check command ("" for none)
+	failed string          // the check's last result when it failed ("" when it passed or has not run)
+	change bool            // a call of the round changed a file
 	start  time.Time
 	n      int // requests, for Dump
 	calls  int // tool calls run, for Call.ID
@@ -345,6 +355,8 @@ func (s *Session) Run(ctx context.Context, task string, ev Events) (string, erro
 	same := 0                                     // rounds the call has been made in a row
 	first := s.cfg.SearchFirst && s.has("search") // the round to come must be a search
 	searches := 0                                 // searches run in this task
+	s.check, s.failed = s.cfg.Check, ""
+	sentBack := false // an answer while the check failed has been sent back
 	for range s.cfg.Steps {
 		if err := s.fit(ctx); err != nil {
 			return "", err
@@ -386,6 +398,16 @@ func (s *Session) Run(ctx context.Context, task string, ev Events) (string, erro
 			if c.Finish == "length" {
 				return c.Text, ErrCut
 			}
+			if s.failed != "" && !sentBack {
+				// a small model says that its change works without reading the check's result
+				sentBack = true
+				if ev.Note != nil {
+					ev.Note("the check still fails; the answer is sent back")
+				}
+				s.msgs = append(s.msgs, text.Message{Role: "user", Text: fmt.Sprintf(stillFails, s.check)})
+				prev = ""
+				continue
+			}
 			return c.Text, nil
 		}
 		prev = c.Text
@@ -395,6 +417,7 @@ func (s *Session) Run(ctx context.Context, task string, ev Events) (string, erro
 			prevCall, same = sig, 0
 		}
 		refused := false // a search past the limit
+		s.change = false
 		for _, tc := range c.ToolCalls {
 			if ctx.Err() != nil {
 				s.msgs = s.msgs[:start]
@@ -412,6 +435,9 @@ func (s *Session) Run(ctx context.Context, task string, ev Events) (string, erro
 				}
 			}
 			s.msgs = append(s.msgs, text.Message{Role: "tool", Name: tc.Name, ToolCallID: tc.ID, Text: out})
+		}
+		if s.change && s.check != "" && ctx.Err() == nil {
+			s.msgs[len(s.msgs)-1].Text += "\n\n" + s.runCheck(ctx, ev)
 		}
 		if same >= 2 {
 			return s.close(ctx, ev, closing, ErrLoop)
@@ -541,7 +567,7 @@ func (s *Session) call(ctx context.Context, tc text.ToolCall, ev Events) string 
 		ev.Call(c)
 	}
 	ask := t.Writes && s.cfg.Allow != nil
-	if t.Name == "bash" && Allowed(c.What, s.cfg.AllowList) {
+	if (t.Name == "bash" || t.Name == "check") && Allowed(c.What, s.cfg.AllowList) {
 		ask = false
 	}
 	var out Outcome
@@ -553,6 +579,7 @@ func (s *Session) call(ctx context.Context, tc text.ToolCall, ev Events) string 
 	if ev.Result != nil {
 		ev.Result(c, out)
 	}
+	s.change = s.change || out.Change != nil
 	return out.Text
 }
 

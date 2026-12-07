@@ -192,9 +192,10 @@ mature Go agent library fit. System prompt and 4 tool declarations: 629 tokens (
 | read | 200 lines / 8 KB per call, then `[Lines a-b of n. Use offset=b+1 to read on.]`; no line numbers (they get copied into edit's `old`) |
 | edit | Replace when `old` matches exactly once; 0 matches: "read and copy exactly"; 2+: "add surrounding lines". Blank lines at the ends of `old` are ignored (the parser drops one newline around values) |
 | write | Creates parent directories |
-| bash | `sh -c`, kills the process group, 60 s default, last 100 lines / 8 KB (Pi's 2000 lines / 50 KB is too big for 16K) |
+| bash | `sh -c`, kills the process group, 60 s default, last 100 lines / 8 KB (Pi's 2000 lines / 50 KB is too big for 16K); a failed command's first 3 error lines among the cut ones go above the tail (after parmanu) |
 | search | `Searcher`: Wikipedia (MediaWiki API, no key, first 2 sentences of top articles), SearXNG (JSON), Brave (`BRAVE_API_KEY`). `--search` picks one |
 | fetch | Page as text, first `FetchChars` (6000) chars; inside `<main>` (else `<article>`), drops script, style, head, nav, footer, aside, comments |
+| check | Registers the task's check command (opt-in, `--tools ...,check`); it runs at once. With it or `--check CMD` (`Config.Check`), the check runs after every round that changed a file (last 40 lines / 3 KB), its result appended to that round's last tool result; an answer while it fails is sent back once ("fix it, or say why the check is wrong"). A task starts with `--check`'s command again (after parmanu's set_check) |
 
 Guards (a 1.7B model needs guards more than rules):
 

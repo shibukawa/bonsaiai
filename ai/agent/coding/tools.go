@@ -18,9 +18,9 @@ import (
 	"github.com/shibukawa/bonsaiai/ai/text"
 )
 
-// Names are the tools, in the order they are offered: read, edit, write, bash, search, fetch.
-// With Config.Memory, remember and forget follow them.
-var Names = []string{"read", "edit", "write", "bash", "search", "fetch"}
+// Names are the tools, in the order they are offered: read, edit, write, bash, search, fetch,
+// check. With Config.Memory, remember and forget follow them.
+var Names = []string{"read", "edit", "write", "bash", "search", "fetch", "check"}
 
 // DefaultTools are the tools offered when Config.Tools names none: the four coding tools.
 // search (the web, or Wikipedia) and fetch (a page) are offered when named.
@@ -215,6 +215,18 @@ func (s *Session) tool(name string) *Tool {
   "required": ["url"]}}`, c.FetchChars)),
 			Describe: func(args map[string]any) string { return str(args, "url") },
 			Run:      func(ctx context.Context, args map[string]any) Outcome { return c.fetch(ctx, args) },
+		}
+	case "check":
+		return &Tool{
+			Name:   "check",
+			Rule:   "When you change code, register with check a command that tests it (go test ./..., a build); it runs again after every edit and write, and you see its result.",
+			Writes: true,
+			Decl: decl(`{"name": "check", "description": "Register the command that checks the task, such as a test or a build. It runs now, and again after every edit and write; you see its result. Exit status 0 means it passes.",
+ "parameters": {"type": "object", "properties": {
+  "command": {"type": "string", "description": "The command, run in the working directory"}},
+  "required": ["command"]}}`),
+			Describe: func(args map[string]any) string { return str(args, "command") },
+			Run:      func(ctx context.Context, args map[string]any) Outcome { return s.setCheck(ctx, args) },
 		}
 	case "remember":
 		return &Tool{
@@ -444,9 +456,20 @@ func (s *Session) edit(ctx context.Context, args map[string]any) Outcome {
 }
 
 func (c *Config) bash(ctx context.Context, args map[string]any) Outcome {
-	command := str(args, "command")
+	timeout := c.Timeout
+	if n := intArg(args, "timeout", 0); n > 0 {
+		timeout = time.Duration(n) * time.Second
+	}
+	out, _ := c.command(ctx, str(args, "command"), timeout, c.TailLines, c.TailBytes)
+	return out
+}
+
+// command runs a command of bash or check, confined, and returns the last lines of its output
+// (with the first errors of the rest when it failed) and how it ended; ran is false for a
+// command not run (empty, or refused by the guards), whose Outcome says why.
+func (c *Config) command(ctx context.Context, command string, timeout time.Duration, maxLines, maxBytes int) (o Outcome, ran bool) {
 	if strings.TrimSpace(command) == "" {
-		return failed("command is required.")
+		return failed("command is required."), false
 	}
 	if m := cdRe.FindStringSubmatch(command); m != nil {
 		// a small model writes cd /tmp && go run main.go for a directory it has not seen
@@ -455,17 +478,13 @@ func (c *Config) bash(ctx context.Context, args map[string]any) Outcome {
 			dir = home + dir[1:]
 		}
 		if abs := c.resolve(dir, false); !c.inside(abs) {
-			return failed(fmt.Sprintf("Commands run in the current directory, where the files are; do not cd to %s. Run: %s", m[2], strings.TrimSpace(command[len(m[0]):])))
+			return failed(fmt.Sprintf("Commands run in the current directory, where the files are; do not cd to %s. Run: %s", m[2], strings.TrimSpace(command[len(m[0]):]))), false
 		}
 	}
 	if !c.Unconfined {
 		if why := c.outsideChange(command, !Sandboxed()); why != "" {
-			return failed(why)
+			return failed(why), false
 		}
-	}
-	timeout := c.Timeout
-	if n := intArg(args, "timeout", 0); n > 0 {
-		timeout = time.Duration(n) * time.Second
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -484,9 +503,14 @@ func (c *Config) bash(ctx context.Context, args map[string]any) Outcome {
 		err = c.runConfined(cmd)
 	}
 	// the directory's absolute path is long and a small model copies it wrong: it is "."
-	out, omitted := tail(strings.ReplaceAll(buf.String(), c.Dir, "."), c.TailLines, c.TailBytes)
+	full := strings.ReplaceAll(buf.String(), c.Dir, ".")
+	out, omitted := tail(full, maxLines, maxBytes)
 	if omitted > 0 {
-		out = fmt.Sprintf("[... %d lines omitted]\n", omitted) + out
+		head := fmt.Sprintf("[... %d lines omitted]\n", omitted)
+		if errs := firstErrors(full, omitted); err != nil && len(errs) > 0 {
+			head = fmt.Sprintf("[... %d lines omitted; the first errors in them:]\n%s\n[...]\n", omitted, strings.Join(errs, "\n"))
+		}
+		out = head + out
 	}
 	if strings.TrimSpace(out) == "" {
 		out = "(no output)"
@@ -500,7 +524,7 @@ func (c *Config) bash(ctx context.Context, args map[string]any) Outcome {
 	case err != nil:
 		out += fmt.Sprintf("\n[%v]", err)
 	}
-	return Outcome{Text: out, Failed: err != nil}
+	return Outcome{Text: out, Failed: err != nil}, true
 }
 
 // missing says that a file does not exist, and what the working directory holds.
@@ -584,6 +608,29 @@ func tail(s string, maxLines, maxBytes int) (string, int) {
 		out = "…" + out[len(out)-maxBytes:]
 	}
 	return out, len(lines) - keep
+}
+
+// errorRe matches a line of a compiler's or a test runner's error: gcc, clang, rustc, tsc
+// (error: and error[E0425]:), go (file.go:3:5: undefined: x), javac, a Python traceback's last
+// line.
+var errorRe = regexp.MustCompile(`(?i)\berror(\[\w+\])?:|^\S+\.go:\d+:\d+: |cannot find symbol|undefined reference|^\s*\w*(Syntax|Indentation|Type|Name|Attribute|Import)Error\b|^panic: |^--- FAIL: `)
+
+// firstErrors picks up to three error lines from the first omitted lines of a command's
+// output, which tail drops: a build prints the error that caused the others first, and a
+// small model fixes the last one it sees (after parmanu's outputHeader).
+func firstErrors(output string, omitted int) []string {
+	lines := strings.Split(strings.TrimRight(output, "\n"), "\n")
+	var out []string
+	for _, l := range lines[:min(omitted, len(lines))] {
+		l = strings.TrimSpace(l)
+		if l == "" || len(l) > 300 || !errorRe.MatchString(l) || slices.Contains(out, l) {
+			continue
+		}
+		if out = append(out, l); len(out) == 3 {
+			break
+		}
+	}
+	return out
 }
 
 // search runs the search tool: the results formatted for the model, or what went wrong.

@@ -317,6 +317,14 @@ func TestBash(t *testing.T) {
 	if got := bash(map[string]any{"command": "printf 'a\\nb\\nc\\nd\\n'"}); got != "[... 2 lines omitted]\nc\nd" {
 		t.Errorf("tail: %q", got)
 	}
+	// a failing command's first errors, cut by the tail, come before it; a passing one's do not
+	want := "[... 3 lines omitted; the first errors in them:]\nmain.go:3:5: undefined: x\n[...]\nc\nd\n[exit status 1]"
+	if got := bash(map[string]any{"command": "printf 'main.go:3:5: undefined: x\\nb\\nmain.go:3:5: undefined: x\\nc\\nd\\n'; exit 1"}); got != want {
+		t.Errorf("first errors: %q", got)
+	}
+	if got := bash(map[string]any{"command": "printf 'error: x\\nb\\nc\\nd\\n'"}); got != "[... 2 lines omitted]\nc\nd" {
+		t.Errorf("first errors of a command that passed: %q", got)
+	}
 	if got := bash(map[string]any{"command": "echo oops >&2; exit 3"}); got != "oops\n[exit status 3]" {
 		t.Errorf("exit: %q", got)
 	}
@@ -385,13 +393,13 @@ func TestBudget(t *testing.T) {
 	read := func(limit int) text.Answer {
 		return calls(call("read", map[string]any{"path": "f.txt", "limit": limit}))
 	}
-	// system (about 200 tokens) + 3 whole results (177) is over 320; folding 2 brings it under
-	m := &script{context: 420, answers: []text.Answer{read(100), read(101), read(102), said("ok")}}
+	// system (about 270 tokens) + 3 whole results (177) is over 390; folding 2 brings it under
+	m := &script{context: 490, answers: []text.Answer{read(100), read(101), read(102), said("ok")}}
 	s, err := New(m, Config{Dir: dir, Reserve: 100, Keep: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n, _ := s.Count(context.Background()); n > 220 {
+	if n, _ := s.Count(context.Background()); n > 290 {
 		t.Fatalf("the system prompt takes %d tokens", n)
 	}
 	if _, err := s.Run(context.Background(), "read it", Events{}); err != nil {
@@ -414,7 +422,7 @@ func TestBudget(t *testing.T) {
 	if !strings.HasPrefix(tools[2], long[:50]) {
 		t.Errorf("the latest result was folded: %q", tools[2])
 	}
-	if n, _ := s.Count(context.Background()); n > 320 {
+	if n, _ := s.Count(context.Background()); n > 390 {
 		t.Errorf("%d tokens after folding", n)
 	}
 

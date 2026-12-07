@@ -51,7 +51,8 @@ type AgentCmd struct {
 // agentFlags are the coding agent's model and how it works (agent, acp).
 type agentFlags struct {
 	Model       string `short:"m" default:"LFM3-1.7B" placeholder:"NAME|EXPORT" help:"The chat model, one with tool calls: a name of bonsaiai-chat models, chat for the one recommended for the machine's memory, a family with or without a tag (gemma4, gemma4:e4b), a Hugging Face repository OWNER/NAME, or an export's directory (AMD)."`
-	Tools       string `default:"read,edit,write,bash" help:"The tools to offer, comma separated: read, edit, write, bash, search, fetch (search alone makes an assistant that looks facts up); remember and forget follow them unless --no-notes."`
+	Tools       string `default:"read,edit,write,bash" help:"The tools to offer, comma separated: read, edit, write, bash, search, fetch, check (search alone makes an assistant that looks facts up; check lets the model register a command that runs after every change); remember and forget follow them unless --no-notes."`
+	Check       string `placeholder:"COMMAND" help:"A command that checks the work, such as \"go test ./...\": it runs after every round that changes a file and the model sees its result; an answer while it fails is sent back once."`
 	Search      string `default:"wikipedia" help:"What the search tool searches: wikipedia, brave (the key in BRAVE_API_KEY), or the URL of a SearXNG instance such as http://localhost:8888."`
 	SearchFirst bool   `help:"Search before the model answers each task, with a query it writes for the task, so that the facts are in front of it (search must be among --tools)."`
 	System      string `type:"existingfile" placeholder:"FILE" help:"A file whose text replaces the opening of the system prompt."`
@@ -242,7 +243,7 @@ func (f *agentFlags) config(e *text.Chatter, work string) (coding.Config, error)
 		Dir: work, Tools: split(f.Tools), System: opening, Instructions: instructions,
 		Think: f.think(e), KeepThinking: f.Keep, ThinkBudget: budget, Sampling: f.sampling(),
 		MaxTokens: f.N, Reserve: f.N, Steps: f.Steps, Dump: f.Dump, Log: os.Stderr,
-		Search: searcher, SearchFirst: f.SearchFirst, AllowList: split(f.Allow),
+		Search: searcher, SearchFirst: f.SearchFirst, AllowList: split(f.Allow), Check: f.Check,
 		CoreChars: f.CoreChars, Unconfined: f.Unconfined, Writable: split(f.Writable), Found: f.Found, FoldMatches: f.FoldMatches,
 	}, nil
 }
@@ -271,9 +272,12 @@ func runTask(s *coding.Session, task string) error {
 			if thought || answered {
 				fmt.Println()
 			}
-			if c.Name == "bash" {
+			switch c.Name {
+			case "bash":
 				fmt.Printf("%s$ %s%s\n", bold, c.What, reset)
-			} else {
+			case "check":
+				fmt.Printf("%scheck $ %s%s\n", bold, c.What, reset)
+			default:
 				fmt.Printf("%s%s %s%s\n", bold, c.Name, c.What, reset)
 			}
 		},

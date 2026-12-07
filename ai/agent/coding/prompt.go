@@ -27,9 +27,10 @@ const MaxFiles = 40
 // tools' own declarations are not in it; the chat template adds them.
 func Prompt(cfg Config, tools []*Tool) string {
 	var sb strings.Builder
-	coding := false // a tool that works on the directory is offered
+	coding, bash := false, false // a tool that works on the directory is offered; bash is
 	for _, t := range tools {
-		coding = coding || t.Name == "read" || t.Name == "edit" || t.Name == "write" || t.Name == "bash"
+		coding = coding || t.Name == "read" || t.Name == "edit" || t.Name == "write" || t.Name == "bash" || t.Name == "check"
+		bash = bash || t.Name == "bash"
 	}
 	switch {
 	case cfg.System != "":
@@ -46,13 +47,23 @@ func Prompt(cfg Config, tools []*Tool) string {
 	if coding {
 		sb.WriteString("- Paths are relative to the current directory (main.go, src/app.go); do not use absolute paths.\n")
 	}
+	if c := strings.TrimSpace(cfg.Check); c != "" {
+		sb.WriteString("- After every edit and write, the check (" + c + ") runs and you see its result. Do not stop while it fails.\n")
+	}
 	for _, t := range tools {
 		if t.Rule != "" {
 			sb.WriteString("- " + t.Rule + "\n")
 		}
 	}
 	if coding {
-		sb.WriteString("- When the task is done, stop calling tools and answer with a short summary of what you did.")
+		// these three after parmanu's (github.com/dadwritestech/parmanu), a harness for small
+		// local models: a small model reruns a failing command, edits the test instead of the
+		// code, and says that its change works without having run it
+		if bash {
+			sb.WriteString("- When a command fails, read the error and fix its cause; do not run it again unchanged.\n")
+		}
+		sb.WriteString("- Make the smallest change the task needs, in the style of the code around it. Do not change tests to make them pass.\n")
+		sb.WriteString("- When the task is done, stop calling tools and answer with a short summary of what you did. Say that it works only if you saw it work.")
 	} else {
 		sb.WriteString("- When the results answer the question, stop calling tools and answer, in the language of the question.")
 	}
