@@ -462,9 +462,8 @@ func packQNN(ctx context.Context, s Setup, c Config, arch string) error {
 	if err := os.WriteFile(filepath.Join(tmp, qnnPackageFile), append(raw, '\n'), 0o644); err != nil {
 		return err
 	}
-	os.RemoveAll(dir)
-	if err := os.Rename(tmp, dir); err != nil {
-		return err
+	if err := replaceDir(tmp, dir); err != nil {
+		return fmt.Errorf("chat: %s for the HTP %s: %w", c.Name, arch, err)
 	}
 	ok = true
 	// described here too, so that this machine takes it (qnnPrebuilt) with no source to put it in
@@ -479,4 +478,24 @@ func packQNN(ctx context.Context, s Setup, c Config, arch string) error {
 	}
 	putConverted(p, dir, labelLog{log, filepath.Base(dir), c.Name + " (compiled for " + arch + ")"})
 	return nil
+}
+
+// replaceDir puts the folder tmp in place of dir. The package before it may not go: on Windows a
+// file another process holds open (an engine running the model, a writeback still putting the
+// package in a source) is neither removed nor moved, and RemoveAll leaves the rest behind. It is
+// moved aside (dir.old-N, removed by a later replace) when only its removal fails; else the error
+// says what holds it, not the rename's "Access is denied".
+func replaceDir(tmp, dir string) error {
+	olds, _ := filepath.Glob(dir + ".old-*")
+	for _, old := range olds {
+		os.RemoveAll(old)
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		old := fmt.Sprintf("%s.old-%d", dir, os.Getpid())
+		if rerr := os.Rename(dir, old); rerr != nil {
+			return fmt.Errorf("the package before it (%s) cannot be removed, a process holds it (an engine running the model: stop bonsaiaid; a writeback putting it in a source: let it end), then package again: %w", dir, err)
+		}
+		os.RemoveAll(old)
+	}
+	return os.Rename(tmp, dir)
 }
