@@ -230,7 +230,7 @@ models:
     from: hf:google/gemma-4-E2B-it@4adf15748de9e1a0097b6274cee9c15836c41c37
     exports:
       amd-xdna2:
-        gemma-4-E2B-it.amd-npu2-q4: v5 sha256:48dcb74d4509b885f83bb150b946ff1a5bed04bf79a71f7f64a2d3ed13c983ee
+        gemma-4-E2B-it.amd-npu2-q4: v6 sha256:e9ef5e766556e727ccdd71d6dd4b5053dedaf11f17040b2587446f54153bbcff
       coreai:
         chat/M1: gemma4-r1-lut6-p8192-c131072-q8-q128-kv.coreai/v5 sha256:36f121dd2dd2389a4275cf87f5783371528344aa9fefb027df4676d872e7ae8a
         chat/M2: gemma4-r1-lut6-p8192-c131072-q8-q128-kv.coreai/v5 sha256:36f121dd2dd2389a4275cf87f5783371528344aa9fefb027df4676d872e7ae8a
@@ -241,8 +241,8 @@ models:
     # embedding table in int8), packed to 4.78 GB. Apple (an M2, 2026-11-17): the converted Core AI
     # export (1.73 GB) and the tables (3.17 GB, the per-layer embeddings in int8), 4.94 GB with the tokenizer
     memory: {amd: 2.4, apple: 2.3}
-    bytes: {amd: 4.78e9, apple: 4.91e9}
-    disk: {amd: 5.08e9, apple: 4.89e9}
+    bytes: {amd: 4.81e9, apple: 4.91e9}
+    disk: {amd: 7.59e9, apple: 4.89e9}
     features: [tools, thinking]
     about: "Google's Gemma 4 E2B, instruction tuned: its text model in 6 bit tables (the download has the vision and audio parts too, which are not converted)"
   gpt-oss-20b:
@@ -332,8 +332,8 @@ models:
     machine: 16
     memory: {amd: 9.1, apple: 3.6}
     variants:
-      24: {memory: {amd: 17.0, apple: 3.6}}
-      48: {memory: {amd: 26.7, apple: 3.6}}
+      24: {memory: {amd: 17.0, apple: 3.6}, export: {amd-xdna2: Qwen4-35B-A3B.amd-npu2-q4-p192}}
+      48: {memory: {amd: 26.7, apple: 3.6}, export: {amd-xdna2: Qwen4-35B-A3B.amd-npu2-q4}}
     family: qwen4
     tag: 35b-a3b
     kind: chat
@@ -342,9 +342,18 @@ models:
       coreai:
         chat/M2: qwen4moe-lut8-c2048-q1-q32-last.coreai/v2 sha256:af8bcc50b1fd1272dd8e3be8700e4fbe83d0d8a24706cd25fd4b6502ee9256d7
         chat/M1: qwen4moe-lut8-c2048-q1-q32-last.coreai/v2 sha256:af8bcc50b1fd1272dd8e3be8700e4fbe83d0d8a24706cd25fd4b6502ee9256d7
+      amd-xdna2:
+        Qwen4-35B-A3B.amd-npu2-q4: v2 sha256:19a6dfd94bcad55959c40ff8cfa96dee936532c372a991dddeb86d5bc2345b2c
+        Qwen4-35B-A3B.amd-npu2-q4-p192: v2 sha256:e1bf48011067af61b211888d8809e3dbc31e90c625a69fd3402b1b0bb2a69d07
+        Qwen4-35B-A3B.amd-npu2-q4-p48: v2 sha256:2d19ea58632f29b4ff4cb8a76f877b72452ec944905e338663ab381b864195ae
+    # 2 and 3 bit experts in 48 places on 16 GB, q3k in 192 on 24, every expert in q4 from 48
+    export: {amd-xdna2: Qwen4-35B-A3B.amd-npu2-q4-p48}
     license: {id: apache-2.0, url: "https://huggingface.co/Qwen/Qwen4-35B-A3B/blob/main/LICENSE", class: open}
     features: [tools, thinking]
     context: 2048
+    # AMD: the 16 GB export and the n-gram table (10.9 GB); Apple: the export, the experts and the table
+    bytes: {amd: 25.60e9, apple: 32.26e9}
+    disk: {amd: 29.01e9, apple: 32.29e9}
     about: "Qwen's Qwen4-35B-A3B, a mixture of experts (35B, 3B active) with an n-gram embedding: on AMD's NPU its experts in 2 bits on 16 GB (48 of each layer's 256 in its memory, the others read from the disk when chosen), 3 bits on 24 GB and 4 bits from 48 GB; on a Mac with Core AI its experts on the CPU in 4 bit MXFP4 and its n-gram table in 4 bits mapped from the disk; a context of 2048; it reasons first, at the effort asked (reasoning_effort: low, high, xhigh)"
   plamo-3-translate-8b:
     # the 2B's structure in 8B (hidden 4096, 32 layers, 4 key and value heads). Apple: 4 bit
@@ -472,7 +481,7 @@ models:
     from: hf:openai/whisper-large-v3-turbo@41f01f3fe87f28c78e2fbf8b568835947dd65ed9
     exports:
       amd-xdna2:
-        whisper-large-v3-turbo.amd-npu2: v3 sha256:50e59f16c35ca0d55a12f1466e96ccbcea79a318e156bc00c8691cae2f45d46d
+        whisper-large-v3-turbo.amd-npu2: v4 sha256:3b4a5c7c7c1640dacdd672cab1b471abb8ae8f08d6b42e1186710ee82914b6bd
       coreai:
         model: whisper-r0.0.0-lut8-c448.coreai/v4 sha256:1fab9747de0b132df22679c42b47230b9900f84f1f32bf4fd1a4c0af5079ab13
     # MIT by the model card (the repository has no license file; large-v3's card says apache-2.0)
@@ -489,8 +498,8 @@ models:
     # run from the h14g prebuilt programs and one compiled on the device (2026-11-28, PR #384)
     memory: {amd: 2.2, apple: 1.2}
     # AMD: the export for the NPU as the sources hold it (packed, files.tar.zst)
-    bytes: {amd: 1.53e9, apple: 0.92e9}
-    disk: {amd: 1.66e9, apple: 0.97e9}
+    bytes: {amd: 1.02e9, apple: 0.92e9}
+    disk: {amd: 1.11e9, apple: 0.97e9}
     about: "OpenAI's Whisper large-v3-turbo: transcription of 99 languages, with timestamps, in 8 bit tables"
   LFM3-Audio-2B-TTS:
     family: lfm3-audio-tts
@@ -499,7 +508,7 @@ models:
     from: hf:LiquidAI/LFM3-Audio-2B@2d6c1f99c129b3ef07a8d168bc0ff08e2bdb93f1
     exports:
       amd-xdna2:
-        lfm3-audio-2b-tts.amd-npu2: v4 sha256:482fff9222102f42b41cd0b1156c8e99ca2fc577c19dde07a93d9489ec9d2a07
+        lfm3-audio-2b-tts.amd-npu2: v5 sha256:240a0f7dca8a5ffa88002883e53c5f1a53e149cd8b19e2c41e3153de3efdc3ea
       coreai:
         codec: tts-lfm3-codec-fp16-f64.coreai/v5 sha256:9210d4fa51cb879b6d72fdd4af71c0be5e3e25eb08144d184f8f664fd62cf839
         depth: tts-lfm3-depthformer-fp16.coreai/v5 sha256:a110cb2527c255e5d6f88ccdd53e7914722085b5ee1f513327b326ef6b6bf0d8
@@ -517,8 +526,8 @@ models:
     # AMD's: the NPU's pinned memory and the process's speaking 5 s (a Ryzen AI 9 365, 2026-11-19)
     memory: {amd: 2.9, apple: 2.4}
     # AMD: the export for the NPU as the sources hold it (packed, files.tar.zst)
-    bytes: {amd: 2.75e9, apple: 2.66e9}
-    disk: {amd: 3.12e9, apple: 2.67e9}
+    bytes: {amd: 2.86e9, apple: 2.66e9}
+    disk: {amd: 3.20e9, apple: 2.67e9}
     about: "LFM3-Audio-2B speaking a text (24 kHz WAV): its text model in 8 bit tables, the depthformer and the codec decoder in fp16; shares LFM3-Audio-2B's download"
   supertonic-3:
     family: supertonic
@@ -844,7 +853,7 @@ models:
     from: hf:OpenMOSS-Team/MOSS-SoundEffect-v2.0@e35df4d82fbe87fcd5d14e5d100e349c0c3c076d
     exports:
       amd-xdna2:
-        moss-soundeffect-v2.0.amd-npu2: v5 sha256:3dbe46b7ea67cda2e8fd69760485bad4a6d2b32b59943cef72a2b13e2f86cd07
+        moss-soundeffect-v2.0.amd-npu2: v7 sha256:4d1d5076118d3da1f97bfdc54a2d0e2dbbee0c718440f1bf09d14391072f38c2
       coreai:
         dac/h13c: bonsaiai-dac-r3-fp16.coreai/v4 sha256:c99e631dde5c631796bace4241062c4278cb5c028496755ea7f61e06ef5255f7
         dac/h13d: bonsaiai-dac-r3-fp16.coreai/v4 sha256:c99e631dde5c631796bace4241062c4278cb5c028496755ea7f61e06ef5255f7
@@ -883,13 +892,13 @@ models:
     # run from the h14g prebuilt programs and one compiled on the device (2026-11-28, PR #384)
     memory: {amd: 5.0, apple: 3.0}
     # AMD: the export for the NPU as the sources hold it (packed, files.tar.zst)
-    bytes: {amd: 6.42e9, apple: 5.08e9}
-    disk: {amd: 6.69e9, apple: 5.10e9}
+    bytes: {amd: 6.43e9, apple: 5.08e9}
+    disk: {amd: 6.83e9, apple: 5.10e9}
     about: "MOSS-SoundEffect v2.0 (1.3B DiT, Qwen3-1.7B text encoder in fp16, DAC VAE): up to 30 s of 48 kHz mono sound effects from a text; Apache-2.0"
   MOSS-SoundEffect-v2.0-lut8:
     exports:
       amd-xdna2:
-        moss-soundeffect-v2.0-lut8.amd-npu2: v5 sha256:11917e71375d999d2751b7ba263e26a7aa4c35e0e2b671ad89b1af40716254ed
+        moss-soundeffect-v2.0-lut8.amd-npu2: v7 sha256:14db21b2e476276c62910c99e66c382651e2b89b04e34f2c8af896c536f325cf
       coreai:
         dac/h13c: bonsaiai-dac-r3-fp16.coreai/v4 sha256:6eafad8f29589f55958e53408cf6e8041e6c1df399ce5f645d944460f0c24896
         dac/h13d: bonsaiai-dac-r3-fp16.coreai/v4 sha256:6eafad8f29589f55958e53408cf6e8041e6c1df399ce5f645d944460f0c24896
@@ -917,7 +926,7 @@ models:
         text: bonsaiai-text-r1-lut8.coreai/v4 sha256:5311af6af3808b3cbab4c337f932c03ca4b155124589a046d0b28b53f6db2f72
     extends: MOSS-SoundEffect-v2.0
     bytes: {amd: 5.34e9, apple: 3.93e9}
-    disk: {amd: 5.61e9, apple: 3.96e9}
+    disk: {amd: 5.75e9, apple: 3.96e9}
     tag: v2.0-lut8
     # the same files as MOSS-SoundEffect-v2.0's (extends does not take sha256): the key of its export
     # for AMD's NPU
