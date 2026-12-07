@@ -41,10 +41,19 @@ func Vae(w, h, i, qchunk int) *Part {
 	})
 }
 
+// NormScaled are the program formats whose chanNorm divides x by a value first (the norm is the
+// same): those of an NPU that squares it in fp16 (Qualcomm's Hexagon NPU, set in qnn.go: an
+// edit's encoder's mid block reached 394, whose square is past fp16's largest, then NaN). The
+// Core AI versions do not hash the file that sets them.
+var NormScaled = map[string]float32{}
+
 // chanNorm is the VAE's RMS_norm over the channels (anima/mil's): x / rms(x) * gamma.
 func chanNorm(g *graph, x *mlpackage.Var, gamma string) *mlpackage.Var {
 	C, H, W := x.Shape[1], x.Shape[2], x.Shape[3]
 	gm := g.F16s(gamma, []int{1, C, 1, 1}, g.Get(gamma))
+	if k := NormScaled[g.Opts.Backend]; k > 0 {
+		x = g.Scale(x, 1/k)
+	}
 	ms := g.Op("reduce_mean", map[string]any{"x": g.Mul(x, x), "axes": g.B.Ints(1), "keep_dims": g.B.ScalarBool(true)}, 1, 1, H, W)
 	r := g.Op("rsqrt", map[string]any{"x": ms, "epsilon": g.B.ScalarF16(1e-6)}, 1, 1, H, W)
 	return g.Mul(g.Mul(x, r), gm)

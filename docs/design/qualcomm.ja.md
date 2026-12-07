@@ -472,3 +472,35 @@ HTP はグラフの間で重みを共有できない (2 節)。Core AI のよう
 - 512² を 1024 行の組で: 1 ステップ 4.9 秒が約 1/4 になるが、DiT をもう一組 (3.7 GB)
 - AMD の 1024² 約 29 秒に対して 45 秒。文 (17 秒) は毎回 3 本を読み直している (3.6 GB を DiT と一緒に持てるかは未確認)
 - `qnn-ARCH` のパッケージ
+
+## 15. Ming-Image-0.2-Design (2026-12-07)
+
+FLUX.2 klein と同じ型で、初回に端末で変換する (`ming.ConvertQNN`、model-recipes.yaml の `qualcomm.convert`)。書き出しは Apple のものと同じ並び (`ling/`、`text/`、`image/` とそのマニフェスト) で、Apple のプログラムの関数ひとつずつが QNN では別のプログラム (`NAME_FN.mlpackage`) になる。名前は Apple のまま (`NAME.mlpackage#FN`) で、実行側 (`NEPipeline.open`) が `image/qnn.json` を読んで読み替える。Ling の専門家は Apple と同じく CPU (導いた MXFP4)、ほかの部分は行のバケツ (512、1088) ごとのプログラム。QNN との違いは `internal/imagegen/ming/qnn.go` (Core AI の版はハッシュしない) と実行側のファイル (もともとハッシュしない) にあり、変換側には Core AI の書き出しを変えないフックだけ (`mil/dit.go` の `Fixed`、`QChunk`、`text.go` の Core AI 以外の経路。DiT の最初と最後の組と caption の Core AI のプログラムを新旧のコードで書き、`metadata.json` の日付のほかバイト単位で同じ)。
+
+- DiT (6.15B) は画像の行を固定する (`mil.Dit` の `Fixed`): 4096 行 (caption 512) で 8 つの大きさの生成、8192 行 (caption 1024) で全部の大きさの編集 (絵と同じ大きさの参照 1 枚)。フレームの後ろの行と caption の空きのキーはマスクで外し (noise refiner はフレームの行だけ)、注意はヘッドをまとめて問い合わせ 512 ずつ。行を詰めるのは `qnnDitProgram`。CPU のインタプリタで、固定の行の組が行を詰めないものと相対誤差 1.6e-7 (`TestDitFixedRows`)
+- 大きさは Apple の 8 つ (DiT のパッチが 32 の倍数: AMD の 880 × 1168 などは通らない)
+- 書き出し: 文 (Ling の非専門家の部分 2 バケツ)、DiT 2 組 (int8 で 1 組約 6 GB)、connector、vision tower、VAE (段を 3 本: 0〜4、5〜8、4 チャンネルの頭。最適化 1)
+
+### HTP で直したこと
+
+- **caption のプログラムが NaN**: Neural Engine の形 (ヘッドひとつずつ、exp と最大と割り算で組む softmax) は、HTP の exp が -1e4 あたり (空きのマスク) で NaN になる。QNN では caption もヘッドをまとめた形 (QNN の Softmax) に (`TestDitCapHeadsTogether`: 2.4e-7)
+- **DiT の注意の出力の射影が fp16 を超えた**: noise refiner の最初のブロックで、入力の最大 410 に対し出力が 65504 を超えて 4096 個 Inf、そこから全部 NaN (実際の入力を `TestPartsAgainstCPU` の `_INPUTS` で与え、`_EXTRA` で中の値を見て見つけた)。その出力は倍率の効かない norm (`attention_norm2`) に入るので、ヘッドをまとめた形では射影を 1/64 で出す (`HeadsOutScale`。feed-forward の下りの射影も: 1/16 では 17808 に達した)。最初の組の HTP と CPU の差は 0.92 %
+- **編集の参照の VAE の符号器が NaN**: 符号器の最後の段 (mid block) で活性化が 394 に達し、チャンネルの norm (`chanNorm`: 2 乗の平均) の 2 乗が fp16 を超えた (Anima の復号器は 8 未満で済んでいた)。HTP では 2 乗の前に 1/64 にする (`mil.NormScaled`、norm は同じ)。最後の段の HTP と CPU の差は 0.15 %
+- **DiT の 11 組を全部は持てない**: 8 組 (int8 で 1 組約 0.55 GB) を持つと 9 組目の context が作れない (`QnnContext_createFromBinary` の MEM_ALLOC)。1 枚のステップの間、最初の 7 組を持ち、残りを毎ステップ読む (`QNNHeldGroups`。1 組約 1.6 秒)。編集の 8192 行の組は 4 組で 5 組目が作れず、3 組 (`QNNHeldEditGroups`)
+
+### 速さ (Snapdragon X2 Plus、コンパイル済み)
+
+| | 時間 |
+|---|---|
+| 1024 × 1024 の 1 枚 | 3 分 30〜45 秒: プロンプト 25〜27 秒 (Ling 17〜19 秒、connector 8 秒)、11 ステップ (1 ステップ 16〜17.5 秒。うち後ろの 4 組の読み込み約 5 秒)、VAE 10 秒 |
+| 512 × 512 | 3 分 33 秒 (4096 行の組で回す) |
+| 参照 1 枚の編集 (1024 × 1024) | 14 分 26 秒: 画像とプロンプト (625 行) 2 分 39 秒、1 ステップ 60〜130 秒 (8192 行。持てる組が 3 つで、残りの 8 組を毎ステップ読む)、VAE 24 秒 |
+| 初回 | 変換 9.5 分 (Ling の専門家の MXFP4 を含む)、Ling のプログラム約 2 分、connector 2 分、4096 行の DiT 約 1 時間 (1 組 5〜7.5 分)、大きさごとの VAE 2〜5 分、編集の 8192 行の DiT 約 11 時間 (最適化 3 で 1 組 14 分〜2 時間 16 分。後ろの組ほど VTCM の割り当てが長い。最適化 1 にすれば短くなるが、利用者の判断で 3 のまま)、vision tower 15 分 |
+
+M1 は 1024² で約 3 分、AMD は約 2 分。
+
+### まだ
+
+- 編集のステップの大半は 8 組の読み込み (1 組 5〜7 秒)。8192 行の組を小さくして持てる数を増やすか、次の組を裏で読む
+- 後ろの組を毎ステップ読む約 5 秒: 組を大きくして context を減らすか、次の組を裏で読む
+- connector の int8 は HTP で CPU と 3.7 % 違う (ランダムな入力)。絵は崩れていないが、fp16 にするかは比べていない

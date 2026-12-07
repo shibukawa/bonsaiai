@@ -472,3 +472,35 @@ The compile cache is keyed by the package's digest, and `Manifest.json`'s identi
 - 512² on a set of 1024 rows: a quarter of the 4.9 s step, for another 3.7 GB of DiT
 - 45 s against AMD's 29 s at 1024²; the text encoder's three programs are loaded again each prompt (whether its 3.6 GB fits beside the DiT is not checked)
 - `qnn-ARCH` packages
+
+## 15. Ming-Image-0.2-Design (2026-12-07)
+
+As FLUX.2 klein, converted on the machine at its first run (`ming.ConvertQNN`, model-recipes.yaml `qualcomm.convert`). The export is laid out as Apple's (`ling/`, `text/`, `image/` and their manifests), each function of Apple's programs a program of its own here (`NAME_FN.mlpackage`). The names stay Apple's (`NAME.mlpackage#FN`), and the runtime (`NEPipeline.open`) maps them by `image/qnn.json`. Ling's experts run on the CPU as on Apple's (the derived MXFP4), its other parts a program a row bucket (512, 1088). What differs is in `internal/imagegen/ming/qnn.go` (which the Core AI versions do not hash) and in the runtime's files (never hashed); the converter only took hooks that leave Core AI's export as it was (`mil/dit.go` `Fixed`, `QChunk`; `text.go`'s path for what is not Core AI: the DiT's first and last groups and the caption's Core AI programs written with the old and the new code were the same bytes but for `metadata.json`'s date).
+
+- The DiT (6.15B) takes fixed image rows (`mil.Dit` `Fixed`): 4096 rows (a caption of 512) for the eight sizes' text to image, 8192 (a caption of 1024) for every size's edit (one reference of the picture's size). The keys of the rows past the frames and of the caption's pads are masked out (the noise refiner's over the frames alone), the attention with the heads together, 512 queries at a time; `qnnDitProgram` lays out the rows. On the CPU interpreter the groups over fixed rows are 1.6e-7 off those without the padding (`TestDitFixedRows`)
+- The sizes are Apple's eight (the DiT's patches a multiple of 32: AMD's 880 x 1168 and the like do not pass)
+- The export: the text (Ling's other parts, two buckets), the DiT's two sets (about 6 GB each at int8), the connector, the vision tower, the VAE (its stages as 3 programs: 0 to 4, 5 to 8, the 4-channel head; optimization 1)
+
+### What the HTP needed
+
+- **The caption's program gave NaN**: the Neural Engine's form (a head at a time, its softmax of exp, max and divide) meets the HTP's exp of about -1e4 (the pads' mask), which is NaN. On QNN the caption's attention keeps the heads together too (QNN's Softmax; `TestDitCapHeadsTogether`: 2.4e-7)
+- **The DiT's attention output projection overflowed fp16**: in the first noise refiner block its input was at most 410 and its output past 65504 in 4096 values, then NaN everywhere (found with a run's inputs through `TestPartsAgainstCPU`'s `_INPUTS` and the values inside through `_EXTRA`). It goes into a norm the scale does not change (`attention_norm2`), so with the heads together the projection gives 1/64 of it (`HeadsOutScale`; the feed-forward's down projection too: at 1/16 it reached 17808). The first group is 0.92 % off the CPU
+- **An edit's reference through the VAE's encoder gave NaN**: in the encoder's last stage (the mid block) the activations reached 394, and its channel norm's squares (`chanNorm`: the mean of the squares) went past fp16 (Anima's decoder stays under 8). On the HTP x is divided by 64 before the squares (`mil.NormScaled`; the same norm). The last stage is 0.15 % off the CPU
+- **The DiT's 11 groups do not all fit**: with 8 held (about 0.55 GB each at int8) the ninth's context failed (`QnnContext_createFromBinary` MEM_ALLOC). For a picture's steps the first 7 are held and the others loaded each step (`QNNHeldGroups`; about 1.6 s a group). An edit's groups over 8192 rows failed at the fifth with four held: 3 there (`QNNHeldEditGroups`)
+
+### Speed (Snapdragon X2 Plus, compiled)
+
+| | time |
+|---|---|
+| a picture at 1024 x 1024 | 3 min 30–45 s: the prompt 25–27 s (Ling 17–19 s, the connector 8 s), 11 steps (16–17.5 s a step, about 5 s of it loading the last four groups), the VAE 10 s |
+| 512 x 512 | 3 min 33 s (on the 4096 set) |
+| an edit from one reference (1024 x 1024) | 14 min 26 s: the image and the prompt (625 rows) 2 min 39 s, a step 60–130 s (8192 rows: 3 groups held, the other 8 loaded each step), the VAE 24 s |
+| first run | converting 9.5 min (Ling's experts to MXFP4 among it), Ling's programs about 2 min, the connector 2 min, the 4096 DiT about 1 h (5–7.5 min a group), each size's VAE 2–5 min, an edit's 8192 DiT about 11 h (at optimization 3, 14 min to 2 h 16 min a group, the later ones the longer in their VTCM allocation; optimization 1 would be shorter, kept at 3 by the user's choice), the vision tower 15 min |
+
+An M1 takes about 3 min at 1024², AMD about 2.
+
+### Not yet
+
+- Most of an edit's step is loading 8 groups (5–7 s each): smaller groups over 8192 rows to hold more, or the next group loaded in the background
+- The last groups loaded each step, about 5 s: larger groups (fewer contexts), or the next group loaded in the background
+- The connector at int8 is 3.7 % off the CPU on the HTP (random inputs); the pictures are fine, fp16 not compared

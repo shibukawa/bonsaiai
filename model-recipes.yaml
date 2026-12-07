@@ -1026,7 +1026,32 @@ models:
       # the text encoder's experts run on the CPU from the derived checkpoint in the export
       # (internal/llm/experts' host); the derive, the programs and the host's weights are
       # internal/imagegen/ming's (not its AMD runtime: amd.go, ming.go, vision.go)
-      code: [internal/imagegen/ming, "!internal/imagegen/ming/tokenize.go", internal/imagegen/ming/mil, internal/imagegen/anima/mil, internal/imagegen/milpart, internal/imagegen/milweights, internal/mxfp4, "!internal/mxfp4/matvec.go", "!internal/mxfp4/i8mm_windows.go", "!internal/imagegen/ming/pipeline.go", "!internal/imagegen/ming/encoder.go", "!internal/imagegen/ming/model.go", "!internal/imagegen/ming/timeembed.go", "!internal/imagegen/ming/preprocess.go", "!internal/imagegen/ming/amd.go", "!internal/imagegen/ming/ming.go", "!internal/imagegen/ming/vision.go"]
+      code: [internal/imagegen/ming, "!internal/imagegen/ming/tokenize.go", internal/imagegen/ming/mil, internal/imagegen/anima/mil, internal/imagegen/milpart, internal/imagegen/milweights, internal/mxfp4, "!internal/mxfp4/matvec.go", "!internal/mxfp4/i8mm_windows.go", "!internal/imagegen/ming/pipeline.go", "!internal/imagegen/ming/encoder.go", "!internal/imagegen/ming/model.go", "!internal/imagegen/ming/timeembed.go", "!internal/imagegen/ming/preprocess.go", "!internal/imagegen/ming/amd.go", "!internal/imagegen/ming/ming.go", "!internal/imagegen/ming/vision.go", "!internal/imagegen/ming/qnn.go"]
+    # Qualcomm's Hexagon NPU (converted on the machine, ming.ConvertQNN): Core ML packages that
+    # qnnlower lowers as they load, a program each of Apple's functions; Ling's experts on the CPU
+    # (the derived MXFP4, as on Apple's)
+    qualcomm:
+      convert:
+        text_format: int8
+        dit_format: int8
+        vae_format: fp16
+        # Ling's parts a row bucket: a prompt with the learned queries (512), an edit's with the
+        # reference's image rows (1088)
+        text_rows: [512, 1088]
+        group: 3
+        qchunk: 512
+        # the DiT over fixed frame rows, the rows past the frames masked out (the Hexagon NPU's
+        # graphs cannot share a weight): 4096 for every size's text to image (a caption of 512),
+        # 8192 for every size's edit (the picture's rows and its reference's, a caption of 1024)
+        dit_rows: [4096]
+        edit_rows: [8192]
+        # the edit's groups (8192 rows) compile at the device's optimization 3 as the others,
+        # though each takes 14 to 70 minutes or more on a Snapdragon X2 Plus (at 1 they would be
+        # quicker, their steps slower: kept at 3, 2026-12-07)
+        # the VAE's decoder in 3 programs (stages 0 to 4, 5 to the last but one, the 4-channel
+        # head), at the HTP compiler's optimization 1 (FLUX.2 klein's: 22 minutes at 3)
+        vae_split: [5]
+        vae_opt: 1
   Anima-Aesthetic:
     apple: &anima-apple
       # 3: the VAE's residual blocks' silu in the exp form (export v6): coreai-build places

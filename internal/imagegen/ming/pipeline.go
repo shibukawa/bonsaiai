@@ -38,6 +38,9 @@ type NEPipeline struct {
 	// of 5.0 GB (the Neural Engine's 2.45 against 3.82 GB) and a step 2.6 s longer, the group's
 	// load not hidden (512 x 512: 5.4 -> 8.0 s, 1024 x 1024: 16.6 -> 19.2 s, 2026-11-30)
 	DitAhead bool
+	// qnn, for an export for Qualcomm's Hexagon NPU (qnn.go), names its programs: a function a
+	// program, the DiT's groups over fixed rows
+	qnn *QNNInfo
 }
 
 // OpenImage opens the export dir of ConvertImage for Ming-Image's folder root, on dev (nil: the
@@ -48,6 +51,9 @@ func OpenImage(dev *bonsaiai.Device, dir, root string, log io.Writer) (*NEPipeli
 		return nil, err
 	}
 	p := &NEPipeline{m: m, dir: dir, root: root, dev: dev, log: log, logf: func(string, ...any) {}}
+	if p.qnn, _, err = ReadQNNInfo(dir); err != nil {
+		return nil, err
+	}
 	if log != nil {
 		p.logf = func(f string, a ...any) { fmt.Fprintf(log, f+"\n", a...) }
 	}
@@ -59,6 +65,13 @@ func OpenImage(dev *bonsaiai.Device, dir, root string, log io.Writer) (*NEPipeli
 }
 
 func (p *NEPipeline) open(ctx context.Context, name string) (runner.Program, error) {
+	dit := false
+	if p.qnn != nil {
+		var err error
+		if name, dit, err = p.qnn.file(name); err != nil {
+			return nil, err
+		}
+	}
 	path := filepath.Join(p.dir, name)
 	var bar *console.Bar
 	if p.log != nil {
@@ -68,6 +81,15 @@ func (p *NEPipeline) open(ctx context.Context, name string) (runner.Program, err
 	if err == nil && p.dev != nil && !prog.OnNPU() {
 		prog.Close()
 		prog, err = nil, fmt.Errorf("%s does not run on the NPU alone", name)
+	}
+	if err == nil && dit {
+		var q *qnnDitProgram
+		if q, err = newQNNDitProgram(prog); err != nil {
+			prog.Close()
+			prog, err = nil, fmt.Errorf("%s: %w", name, err)
+		} else {
+			prog = q
+		}
 	}
 	if bar != nil {
 		if err != nil {
@@ -239,7 +261,35 @@ func (p *NEPipeline) GenerateEdit(ctx context.Context, cond NECond, w, h int, no
 	// what Ling's run left of the Go heap goes back to the system before the DiT's two groups
 	// take the Neural Engine: the peak of a picture is in the DiT's steps
 	debug.FreeOSMemory()
-	ring := runner.NewRing(names, p.DitAhead, p.open)
+	openDit := p.open
+	if p.qnn != nil {
+		// the Hexagon NPU makes a context in a second or more (Core AI loads a program from its
+		// cache in 20 ms): the first QNNHeldGroups groups are held for the picture's steps, the
+		// others loaded each step in turn (all 11 did not fit: the ninth's context failed,
+		// MEM_ALLOC)
+		held := map[string]runner.Program{}
+		hold := QNNHeldGroups
+		if ref != nil {
+			hold = QNNHeldEditGroups
+		}
+		openDit = func(ctx context.Context, name string) (runner.Program, error) {
+			if h, ok := held[name]; ok {
+				return heldProgram{h}, nil
+			}
+			prog, err := p.open(ctx, name)
+			if err != nil || slices.Index(names, name) >= hold {
+				return prog, err
+			}
+			held[name] = prog
+			return heldProgram{prog}, nil
+		}
+		defer func() {
+			for _, h := range held {
+				h.Close()
+			}
+		}()
+	}
+	ring := runner.NewRing(names, p.DitAhead, openDit)
 	defer ring.Close()
 	lat := append([]float32(nil), noise...)
 	t1 := time.Now()
