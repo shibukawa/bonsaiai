@@ -35,7 +35,7 @@ func OpenIronContextRows(m *iron.Model, dir string) error {
 	var ci llm.ContextInputs = c
 	inputs := ci.ContextInputs()
 	dirs := []string{dir}
-	for _, pat := range []string{cache.Sub("derived", "*", "*")} {
+	for _, pat := range []string{cache.Sub("context", "*", "*", ngramExport), cache.Sub("derived", "*", "*")} {
 		more, _ := filepath.Glob(pat)
 		dirs = append(dirs, more...)
 	}

@@ -493,6 +493,7 @@ func rows(ctx context.Context, ls []shared.Source, only int, m chat.Model, loose
 	// of its derived checkpoint) and the tokenizer's binary file, so that a Mac runs the model
 	// from these entries without its checkpoint (Qwen3.6's release: 72 GB)
 	derived, packed := false, false
+	var ngram []found // the n-gram table (Qwen4's): both NPUs' runs read it
 	for _, dir := range slices.Sorted(mapKeys(held["any"])) {
 		_, e, err := readEntry(ctx, ls[held["any"][dir]], dir)
 		if err != nil {
@@ -505,8 +506,23 @@ func rows(ctx context.Context, ls []shared.Source, only int, m chat.Model, loose
 		}
 		if f, ok := lookup(ctx, ls, only, want, held["any"], loose); ok {
 			seen[want.Path] = true
+			if want.Kind == chat.NGramKind {
+				ngram = append(ngram, f)
+				continue
+			}
 			tables = append(tables, f)
 			packed = packed || want.Kind == chat.ExpertsKind
+		}
+	}
+	if len(chat.ContextTables(m)) > 0 {
+		for _, r := range []*row{amd, apple} {
+			switch {
+			case len(r.entries) == 0:
+			case len(ngram) == 0:
+				r.why = append(r.why, fmt.Sprintf("bonsaiai models prepare %s on a machine that writes back to a source: its n-gram table (any/ngram) goes in the sources", m.Name))
+			default:
+				r.entries = append(r.entries, ngram...)
+			}
 		}
 	}
 	if derived && !packed && len(apple.entries) > 0 {

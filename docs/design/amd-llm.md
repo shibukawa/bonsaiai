@@ -25,7 +25,7 @@ The current export lines are the `args` of `iron_export_lm.py` in [model-recipes
 | Model | `iron_export_lm.py`'s args (but `{in}` `{out}`) |
 |---|---|
 | LFM3-1.7B / VL / Audio / Omni | `lfm3 / lfm3vl / lfm3audio / lfm3omni --max-seq-len 12288 --q4` |
-| Gemma 4 E2B, E4B | `gemma4 --max-seq-len 4096 --q4` (text only; the towers are not converted for the catalog) |
+| Gemma 4 E2B, E4B | `gemma4 --max-seq-len 131072 --q4` (E2B; text only; the towers are not converted for the catalog) |
 | PLaMo 3 Translate 0.8B / 2B / 8B | `plamo3 --max-seq-len 8192 --q4` |
 | d1-2B / d1-Omni-2B | `d1 / d1omni --max-seq-len 1024 --prefill-chunk 1024 --q4` (a question is one chunk from position 0) |
 | Qwen3.5-0.8B, 2B | `qwen35 --max-seq-len 4096 --q4 --mlp q6 --head q6 --verify 3` |
@@ -147,7 +147,7 @@ Current decode (q4 exports unless noted):
 |---|---|---|---|
 | LFM3-1.7B q4 | 226 | 16.8–16.9 tok/s | 1.64 GiB |
 | LFM3-VL-2B q4 | 226 | 15.6 tok/s (before the slots form) | 2.0–2.4 GiB (VL/Audio/Omni) |
-| Gemma 4 E2B q4 | 672 | 9.3 tok/s (107 ms) | 1775 MiB |
+| Gemma 4 E2B q4 | 507 | 11.0 tok/s (91.2 ms; 128K context) | 4103 MiB |
 | Gemma 4 E4B q4 | not rebuilt | 5.6 tok/s | 3.53 GB |
 | PLaMo 3 2B q4 GPTQ | | 89 ms (11.2 tok/s), under CPU load | 2.16 GiB |
 | PLaMo 3 0.8B q4 | | 40–48 ms (about 22 tok/s) | 599 MiB |
@@ -265,7 +265,7 @@ KL(HF ‖ NPU) over 400 rows each of README / GPL-3 / wiki40b-ja (`ironlm -force
 | Qwen3.5-2B bf16 / q6 | 0.0009 / 0.0047 | 0.0017 / 0.019 | 0.0007 / 0.0062 |
 | Qwen3.5-4B q4 / q6 | 0.023 / 0.004 | 0.042 / 0.005 | 0.046 / 0.040 |
 
-Current fused exports, mean / median / p95 over 320 rows after 256 tokens: LFM3-1.7B q4 0.0643 / 0.0494 / 0.171 (top-1 86.6 %); LFM3-VL-2B q4 (text) 0.1188 / 0.0589 / 0.511; Qwen3.5-0.8B q6 0.0084 / 0.0074 / 0.020 (94.1 %); Gemma 4 E2B q4 0.1539 / 0.0684 / 0.600 (82.2 %).
+Current fused exports, mean / median / p95 over 320 rows after 256 tokens: LFM3-1.7B q4 0.0643 / 0.0494 / 0.171 (top-1 86.6 %); LFM3-VL-2B q4 (text) 0.1188 / 0.0589 / 0.511; Qwen3.5-0.8B q6 0.0084 / 0.0074 / 0.020 (94.1 %); Gemma 4 E2B q4 (128K, fused) 0.0909 / 0.0125 / 0.383 (top-1 89.7 %, README.md).
 
 - PLaMo 3 translation at q4: KL on the translation side 0.007–0.009; 36 of 44 sentences the same as bf16, the rest correct rewordings. PLaMo 3 0.8B GPTQ: 20/20 sentences as bf16.
 - LFM3 at q4: most error is the 4-bit MLP (0.031); attention and conv at q8 are nearly lossless (0.0004).
