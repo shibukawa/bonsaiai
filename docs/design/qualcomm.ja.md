@@ -472,3 +472,26 @@ HTP はグラフの間で重みを共有できない (2 節)。Core AI のよう
 - 512² を 1024 行の組で: 1 ステップ 4.9 秒が約 1/4 になるが、DiT をもう一組 (3.7 GB)
 - AMD の 1024² 約 29 秒に対して 45 秒。文 (17 秒) は毎回 3 本を読み直している (3.6 GB を DiT と一緒に持てるかは未確認)
 - `qnn-ARCH` のパッケージ
+
+## 16. FLUX.3 klein (2026-12-08)
+
+FLUX.2 klein と同じ型で、初回に端末で変換する (`flux3klein.ConvertQNN`、model-recipes.yaml の `qualcomm.convert`)。他のチップと同じく文からの生成だけ。QNN との違いは `internal/imagegen/flux3klein/qnn.go` にあり (Core AI の版はハッシュしない)、共有のファイル (`mil/config.go`、`mil/dit.go`、`pipeline.go`) には Core AI の書き出しを変えないフックだけ (DiT のテキストと画像の mode ブロック、最初と最後の single の組の Core AI のプログラムを新旧のコードで書き、`metadata.json` の日付のほかバイト単位で同じ)。
+
+- Core AI はテキストの長さ (80、160) と大きさごとの関数を持つ。HTP ではそれぞれ重みを持つことになるので、プログラムは行を固定する: テキストはいちばん長い 160 行 (`QNNTextRows`。Qwen3-VL、context_embedder、テキストの mode ブロック、single ブロック)、画像は 4096 行 (`dit_rows`、`mil.Dit` の `Fixed`)。80 行のプロンプトは 80 行目から後ろのテキストのキーを、絵のパッチの後ろの画像のキーをマスクで外す (`QChunk` の入力 `mask`)。Qwen3-VL は因果で、空きはプロンプトしか見ないので、80 行の関数と同じ計算になる。行を詰めるのは `qnnProgram`。マニフェストは大きさとテキストの長さの全部の組を持ち、プログラムは同じファイル
+- CPU のインタプリタで、固定の行のプログラムが diffusers の参照と相対誤差 3.3e-4 (行を詰めないものと同じ。`TestDitFixedRows`)
+- 書き出し 9.3 GB (34 本): Qwen3-VL (int8、4 層ずつ 8 本)、DiT (int8、テキストと画像の mode ブロック、single 4 ブロックずつ 7 本)、VAE (FLUX.2 の。大きさごとに 2 本、最適化 1)
+- FLUX.2 klein と Ming で出た fp16 のあふれ (注意の射影、norm の 2 乗) は出なかった: FLUX.3 の射影は既に 1/32 で出す (`DitScale`)
+
+### 速さ (Snapdragon X2 Plus、コンパイル済み)
+
+| | 時間 |
+|---|---|
+| 1024 × 1024 の 1 枚 | 4 分 10 秒: 文 18 秒、16 ステップ 3 分 46 秒 (1 ステップ 14.2 秒)、VAE 23 秒 |
+| 初回 | 変換 40 秒、Qwen3-VL 約 5 分、DiT 約 40 分 (1 本 3〜7 分)、1024² の VAE 10 分 |
+
+AMD は 1024² で約 1 分 45 秒、M3 は約 2 分。
+
+### まだ
+
+- DiT の 9 本のうち 6 本を持ち、残りを毎ステップ読む (`QNNHeldGroups`): 1 ステップの読み込みを減らす
+- 編集 (他のチップにもまだない)、`qnn-ARCH` のパッケージ

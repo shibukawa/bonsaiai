@@ -978,7 +978,7 @@ models:
       prebuilt: false
       # the tokenizer as its binary file (tokenizer.tok), which the runtime maps
       finish: [{tokenizer: [text/tokenizer.json]}]
-      code: [internal/imagegen/flux3klein, "!internal/imagegen/flux3klein/amd.go", internal/imagegen/flux3klein/mil, internal/imagegen/flux2klein/mil, "!internal/imagegen/flux2klein/mil/ranges.go", internal/imagegen/fluxvae, "!internal/imagegen/fluxvae/ranges.go", internal/imagegen/milpart, internal/imagegen/hostmath, internal/imagegen/milweights]
+      code: [internal/imagegen/flux3klein, "!internal/imagegen/flux3klein/amd.go", "!internal/imagegen/flux3klein/qnn.go", internal/imagegen/flux3klein/mil, internal/imagegen/flux2klein/mil, "!internal/imagegen/flux2klein/mil/ranges.go", internal/imagegen/fluxvae, "!internal/imagegen/fluxvae/ranges.go", internal/imagegen/milpart, internal/imagegen/hostmath, internal/imagegen/milweights]
       # lut8: Qwen3-VL's attention sinks came out NaN at int8 on the Neural Engine, and per-row
       # int8 overflows on large outputs; a program: 4 of Qwen3-VL's layers (0.4 GB at 8 bits), 5
       # single blocks (0.6 GB)
@@ -1003,6 +1003,23 @@ models:
       finish: [{tokenizer: [text/tokenizer.json]}]
       script: iron_flux3klein.py
       args: ["{in}", "{out}", --size, "{sizes}"]
+    # Qualcomm's Hexagon NPU (converted on the machine, flux3klein.ConvertQNN): Core ML packages
+    # that qnnlower lowers as they load; text to image only, as on the others
+    qualcomm:
+      convert:
+        text_format: int8
+        dit_format: int8
+        # a program: 4 of Qwen3-VL's layers (a tap each), 4 single blocks (0.5 GB at int8)
+        text_group: 4
+        single_group: 4
+        qchunk: 512
+        # the DiT over fixed rows (the Hexagon NPU's graphs cannot share a weight): the text's 160
+        # (flux3klein.QNNTextRows: a prompt of 80 masks the rows past it) and the image's 4096, every
+        # size of about a megapixel and 512 x 512
+        dit_rows: [4096]
+        # the VAE's 10 stages as 2 programs, at the HTP compiler's optimization 1 (FLUX.2 klein's)
+        vae_split: [5]
+        vae_opt: 1
   Ming-Image-0.2-Design:
     amd:
       # 2: the blocks over a caption slot of 512 rows too (blocks_c512: prompts of up to 256 tokens)
