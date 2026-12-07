@@ -8,6 +8,7 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/airole"
 	"github.com/shibukawa/bonsaiai/internal/llm"
 	"github.com/shibukawa/bonsaiai/internal/recipe"
+	"github.com/shibukawa/bonsaiai/internal/recipe/recipetest"
 )
 
 // TestRecipeFormats: every model the converters of the chat architectures write (chat, decision,
@@ -142,5 +143,44 @@ func TestCurrentRecipe(t *testing.T) {
 		if err := CurrentRecipe(rec("LFM3-1.7B", llm.BackendQNN)); err != nil {
 			t.Errorf("qualcomm.convert %v of Gemma 4: LFM3-1.7B's record: %v", c, err)
 		}
+	}
+}
+
+// TestApplePinnedReadsNoRecipe: a chat model's record for the Neural Engine, of a model whose
+// Core AI exports models.yaml pins, is made and checked from its pins, reading no recipe (a run
+// of pinned exports reads none: docs/design/self-contained-exports.md); another pin makes the
+// record of before not usable. A model of no pins for it still takes its recipe's fingerprint.
+func TestApplePinnedReadsNoRecipe(t *testing.T) {
+	const name = "LFM3-1.7B"
+	if !ApplePinned(name, "", llm.BackendCoreAI) {
+		t.Fatalf("%s pins no Core AI export", name)
+	}
+	var made airole.Files
+	recipetest.NoReads(t, "a pinned model's record", func() {
+		made.SetValue("name", name)
+		made.SetValue("backend", llm.BackendCoreAI)
+		made.SetValue("recipe", RecipeFingerprint(name, llm.BackendCoreAI))
+		if err := CurrentRecipe(made); err != nil {
+			t.Errorf("its own record: %v", err)
+		}
+	})
+	if !strings.HasPrefix(made.Values["recipe"], "pins:") {
+		t.Errorf("fingerprint %q is not its pins'", made.Values["recipe"])
+	}
+	if ApplePinned(name, "", llm.BackendQNN) || ApplePinned(name, "", llm.BackendIntel) {
+		t.Error("the pins of the Neural Engine's taken for a graph NPU")
+	}
+
+	i := slices.IndexFunc(Catalog, func(m Model) bool { return m.Name == name })
+	saved := Catalog[i]
+	t.Cleanup(func() { Catalog[i] = saved })
+	moved := map[string]map[string]Pin{CoreAITarget: {}}
+	for slot, p := range saved.Slots[CoreAITarget] {
+		p.Digest = "sha256:" + strings.Repeat("0", 64)
+		moved[CoreAITarget][slot] = p
+	}
+	Catalog[i].Slots = moved
+	if CurrentRecipe(made) == nil {
+		t.Error("the record of before its pins moved is usable")
 	}
 }
