@@ -272,6 +272,10 @@ func prepareAMD(ctx context.Context, m Model, log io.Writer, byHand string) (str
 	if err != nil {
 		return "", err
 	}
+	// the host's tables beside the export (Qwen4's n-gram table: not in it, NGramKind)
+	if err := PrepareContextTables(ctx, m, log); err != nil {
+		return "", err
+	}
 	return out, nil
 }
 

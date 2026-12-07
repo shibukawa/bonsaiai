@@ -83,7 +83,8 @@ func TablesWant(ctx context.Context, m Model, got shared.Entry) (shared.Entry, b
 // if made now, of what a Mac takes beside the Core AI export to run the model from the sources
 // alone: the pack of the experts the CPU runs (ExpertsKind: gpt-oss's, Qwen3.6's of its derived
 // checkpoint), so that the checkpoint (Qwen3.6's derived one, its release 72 GB) is not read,
-// and the tokenizer's binary file (TokbinKind). false for another kind, a tokenizer of another
+// the tokenizer's binary file (TokbinKind), and the table of rows the host computes from the
+// tokens (NGramKind: Qwen4's n-gram table, which AMD's NPU reads too). false for another kind, a tokenizer of another
 // model's repository, or when the commit of the model's files is not known.
 func HostWant(ctx context.Context, m Model, got shared.Entry) (shared.Entry, bool) {
 	repo := m.Source()
@@ -116,6 +117,12 @@ func HostWant(ctx context.Context, m Model, got shared.Entry) (shared.Entry, boo
 		}
 		r["kind"] = StaticKind
 		p = placeOf(StaticKind, m, "any", filepath.Base(StaticOut(repo)), r)
+	case NGramKind:
+		if r = ngramRecipe(ctx, m); r == nil {
+			return shared.Entry{}, false
+		}
+		r["kind"] = NGramKind
+		p = placeOf(NGramKind, m, "any", ngramExport, r)
 	default:
 		return shared.Entry{}, false
 	}

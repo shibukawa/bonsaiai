@@ -1908,7 +1908,7 @@ func contextDir(modelConfig string, inputs []llm.TokenInput) string {
 			if more, _ := filepath.Glob(cache.Sub("derived", owner, name+"@*")); len(more) > 0 {
 				dirs = append(dirs, more...)
 			}
-			dirs = append(dirs, cache.Sub("experts", owner, name))
+			dirs = append(dirs, cache.Sub("experts", owner, name), ContextTablesDir(owner+"/"+name))
 		}
 	}
 	for _, d := range dirs {
