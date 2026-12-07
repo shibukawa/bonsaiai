@@ -272,7 +272,9 @@ model-recipes.yaml から消し、コードは残す)。今あるのは config �
 M1 で作成、2026-12-07)、n-gram 表のエントリ (`converted/MODEL/any/ngram`、`chat.NGramKind`: 派生チェックポイントの
 `ngram.safetensors` だけ。鍵はリリースのコミットと派生の版)。Mac と AMD の NPU の用意はソースからキャッシュの
 `context/OWNER/NAME/ngram` に取る (`chat.PrepareContextTables`) ので、何も変換しない機械はリリースも派生
-チェックポイントも読まない。まだないもの: Neural Engine での実行、2051 トークンを超える indexer。
+チェックポイントも読まない。M1 (2026-12-07、ソースだけから用意) では答えは正しいが 0.6 トークン/秒: Neural Engine に
+2.66〜2.86 GiB で、M1 が全速で持てる量を超える (パートの呼び出しが中央値 11 ms、Qwen3.6 は約 2、1 割が 136〜540 ms)。
+そのため `not_on: [M1]` とし、`chat/M2` に固定する。まだないもの: M2 以降での実行、2051 トークンを超える indexer。
 実物のチェックポイントでの PyTorch との照合 (`bonsaiai-dev check`) はしない (リリースが 114 GB)。
 トークンミキサは Qwen3.5 のものを `internal/llm/qwen4` に書き直したもので、
 共有しない (`internal/llm/qwen35` は Qwen3.6 のエクスポートのコードハッシュに入っていた)。

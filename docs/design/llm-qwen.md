@@ -295,8 +295,11 @@ an entry of its own (`converted/MODEL/any/ngram`, `chat.NGramKind`: the derived 
 `ngram.safetensors` alone, keyed by the release's commit and the derived checkpoint's version),
 which a prepare on a Mac and on AMD's NPU takes from the sources into the cache's
 `context/OWNER/NAME/ngram` (`chat.PrepareContextTables`), so that a machine that converts nothing
-reads neither the release nor the derived checkpoint. Not yet: a run on the Neural Engine, the
-indexer past 2051 tokens. The comparison with PyTorch on the real checkpoint
+reads neither the release nor the derived checkpoint. On an M1 (2026-12-07, prepared from the
+sources alone) it answers right but at 0.6 tokens/s: 2.66–2.86 GiB on the Neural Engine, over what
+an M1 runs at full speed (the parts' calls 11 ms, median, against Qwen3.6's about 2, and one in ten
+136–540 ms), so it is `not_on: [M1]` and pinned for `chat/M2`. Not yet: a run on an M2 or later,
+the indexer past 2051 tokens. The comparison with PyTorch on the real checkpoint
 (`bonsaiai-dev check`) is not done: the release is 114 GB. The token mixers are Qwen3.5's written again
 in `internal/llm/qwen4`, not shared: `internal/llm/qwen35` was in Qwen3.6's exports' code hash.
 
