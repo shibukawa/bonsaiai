@@ -119,6 +119,8 @@ How BonsaiAI runs mixture-of-experts (MoE) models: gpt-oss-20b, Qwen3.6-35B-A3B 
 
 - Parts: attention with sinks, YaRN, the router with its bias. The experts run between parts with the kernels above.
 - Accuracy (Neural Engine, KL vs float32 transformers on 5 texts): attention lut8 (one table per 16 rows) 0.284, `lut8r` 0.069, fp16 0.033. Projection rows differ up to 6600× in magnitude, so 16-row tables starve small rows; `lut8r` divides each row by its max (fp16 ≤ 1) and multiplies back before the bias. Head `lut6r` against lut8: about +0.004 mean KL, 10.2 → 8.1 ms a step. `--format-for=self_attn=fp16` gives the best answers.
+- Values of the full attention layers reach 57 (layer 15) and 37 (layer 23) over a short request for Go code, past the 32 that the attention over a chunk's default scale of the values' weights (`paged.OutScale` 1024) keeps under the Neural Engine's 2^15. A step whose weights fell on such a value got an inf in `attn_o`; `o_proj` spread it over half the residual stream (1365 of 2880 values) and the step's logits gave stray tokens ("headed", "taste" amid Go code, 26 in 400 tokens, every time; the experts' file, the head and the sampler were not the cause, nor a conversion made here from the checkpoint). The model's scale is 64 (`gptoss.pagedOutScale`, as Qwen3's), version 7: no inf left in any part's inputs or outputs, the same request without them (M3 16 GB, 2026-12-07).
+- q1's mass program (8 rows: 64 heads on 8 kv heads, one token) ran on the GPU: Core AI takes no Neural Engine program of the sum over fewer than 16 rows as a product with ones. They are summed with `reduce_sum` (`paged.MassName`: `q1.mass1.aimodel`; `AddMass` writes an older one again at prepare), and both programs are on the Neural Engine (`TestMassOnNeuralEngine`).
 
 ### LFM2-8B-A1B on the Neural Engine
 
@@ -146,6 +148,8 @@ How BonsaiAI runs mixture-of-experts (MoE) models: gpt-oss-20b, Qwen3.6-35B-A3B 
 | Qwen3.6-35B-A3B, M3 16 GB (MacBook Air 15, macOS 27.2) | 10.9–11.0 tok/s (8 prompts × 150 tokens) | 2602 tokens 21.0–21.5 s; 621 tokens 8.1 s | process 0.75 GB + Neural Engine 1.94 GB = 2.69 GB, plus 6–7 GB of page cache |
 | gpt-oss-20b, M3 16 GB, quiet | all wired 17.0–18.1; budget 4.3 GB 17.5–18.1 | 3914 tokens 33–38 s | process 0.5 + budget + Neural Engine 1.44 GiB |
 | gpt-oss-20b, M3 16 GB, busy page cache | 12.2–12.4 → 14.1 tok/s with the CPU changes of the generation section | 707 tokens over 8 prompts 14.2–14.5 s | |
+| gpt-oss-20b, M3 16 GB, after a restart (Spotlight still indexing, load 3–4; no swap) | 12.2–14.4 tok/s: a layer 0.80 ms with its experts in memory, 7 % of a row's layers reading (5–8 ms, 39 % of the time), 8.6 of 10.2 GB of experts in memory (2026-12-08) | 74–79 tokens 1.8–2.8 s; 1439 tokens 24.7 s, 5158 71–87 s, 10389 183 s (57–72 tok/s: the experts on the CPU 82 %, 0.51 ms a row's layer; 113 s for 5158 without the hot experts on the Neural Engine; the engine of 12-02 the same) | |
+| gpt-oss-20b, M3 16 GB, other apps busy (swap 1.4–3 GB, WindowServer and WebKit 70 % of a core) | 5.9–7.4 tok/s: a layer 3.66 ms, 16 % of a row's layers reading experts (9–11 ms, half the time), budget 4.3 → 3.7 GB (2026-12-07; the engine of 12-02 on the same machine 7.7–8.7) | 74–79 tokens 2.9–3.6 s | |
 | gpt-oss-20b, M4 32 GB | wired 17.4–18.0 | 2157 tokens 26.7–30.5 s | |
 | gpt-oss-20b, M2 16 GB (MacBook Air), memory to spare | default budget (ceiling 3.1 GB) 13.9; all wired 14.2–14.4; unwired 13.6–13.7 | — | |
 | gpt-oss-20b, M2 16 GB, other apps as usual | budgets of 3–6 GB with prefetch 12.4–12.6 | — | |

@@ -388,15 +388,24 @@ func convertPaged(a *Arch, model Model, w Weights, out, targetName string, opts 
 // writeMass writes the mass program of a model split at its attention, base.mass.mlpackage, or
 // for Intel's NPU (ext .xml) base.mass.xml.
 func writeMass(base, ext string, sh paged.Shape, form string, seq, chunk int, title string) (*PartRecord, error) {
-	path := base + ".mass" + ext
+	return writeMassAt(base+".mass"+ext, sh, form, seq, chunk, title)
+}
+
+// writeMassAt writes the mass program at path, by its extension a package (.mlpackage), IR for
+// Intel's NPU (.xml) or a Core AI program (.aimodel).
+func writeMassAt(path string, sh paged.Shape, form string, seq, chunk int, title string) (*PartRecord, error) {
 	desc := fmt.Sprintf("%s weights of a chunk of %d bucket summaries, %d per call, %s (bonsaiai-dev convert)", title, chunk, seq, form)
+	build := func(b *mlpackage.Builder) ([]mlpackage.Feature, []mlpackage.Feature, error) {
+		return paged.BuildMass(b, sh, form, seq, chunk)
+	}
 	var ins, outs []mlpackage.Feature
 	var err error
-	if ext == ".xml" {
-		_, ins, outs, err = writeIR(path, &mlpackage.Package{Description: desc}, func(b *mlpackage.Builder) ([]mlpackage.Feature, []mlpackage.Feature, error) {
-			return paged.BuildMass(b, sh, form, seq, chunk)
-		})
-	} else {
+	switch filepath.Ext(path) {
+	case ".xml":
+		_, ins, outs, err = writeIR(path, &mlpackage.Package{Description: desc}, build)
+	case ".aimodel":
+		_, ins, outs, err = writeAI(path, map[string]string{MetaDescription: desc}, build)
+	default:
 		ins, outs, err = paged.WriteMass(path, sh, form, seq, chunk, desc)
 	}
 	if err != nil {
@@ -409,14 +418,16 @@ func writeMass(base, ext string, sh paged.Shape, form string, seq, chunk int, ti
 // its attention converted before there was one: it has no weights, so it is written from the
 // attention program's shape, next to it, in the attention's form (grouped, Build),
 // with the model's score scale (paged.Shape.Scale: 0 for 1/sqrt(head_dim), 1 for Gemma 4), as IR
-// for a manifest of Intel's NPU. It does nothing for a manifest that has it, or that is not split
-// at its attention.
+// for a manifest of Intel's NPU. A mass program whose name is not paged.MassName's (one of fewer
+// rows than the Neural Engine took in its earlier form: gpt-oss-20b's q1, on the GPU) is written
+// again, in its backend's form. It does nothing for a manifest that has a current one, or that is
+// not split at its attention.
 func AddMass(path, form string, scale float64) error {
 	man, err := readManifest(path)
 	if err != nil {
 		return err
 	}
-	if man.Paged == 0 || man.Attention == nil || man.Mass != nil {
+	if man.Paged == 0 || man.Attention == nil {
 		return nil
 	}
 	var q, k []int
@@ -431,11 +442,31 @@ func AddMass(path, form string, scale float64) error {
 	if len(q) != 4 || len(k) != 4 {
 		return fmt.Errorf("llm: %s: the attention program has no q and k of 4 dimensions", path)
 	}
+	name := paged.MassName(q[1], k[1], q[2])
+	sh := paged.Shape{Heads: q[1], KVHeads: k[1], HeadDim: q[3], Scale: scale}
+	if man.Mass != nil {
+		ext := filepath.Ext(man.Mass.Path)
+		stem := strings.TrimSuffix(man.Mass.Path, ext)
+		if strings.HasSuffix(stem, name) {
+			return nil
+		}
+		base := strings.TrimSuffix(path, ".parts.json")
+		if i := strings.LastIndex(stem, ".mass"); i >= 0 {
+			base = stem[:i]
+		}
+		rec, err := writeMassAt(base+name+ext, sh, form, q[2], k[2], man.Model)
+		if err != nil {
+			return err
+		}
+		os.RemoveAll(man.Mass.Path)
+		man.Mass = rec
+		return WriteManifest(path, man)
+	}
 	base, ext := strings.TrimSuffix(path, ".parts.json"), ".mlpackage"
 	if man.Backend == BackendIntel {
 		ext = ".xml"
 	}
-	if man.Mass, err = writeMass(base, ext, paged.Shape{Heads: q[1], KVHeads: k[1], HeadDim: q[3], Scale: scale}, form, q[2], k[2], man.Model); err != nil {
+	if man.Mass, err = writeMass(base, ext, sh, form, q[2], k[2], man.Model); err != nil {
 		return err
 	}
 	return WriteManifest(path, man)

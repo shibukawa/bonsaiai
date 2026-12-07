@@ -53,8 +53,10 @@ func prepareFlux3(e airole.PrepareEnv) (f airole.Files, err error) {
 		if dir, err = flux3klein.Prepare(ctx, s); err != nil {
 			return f, err
 		}
+	case e.NPU.Format == llm.BackendQNN:
+		return prepareFlux3QNN(e)
 	default:
-		return f, fmt.Errorf("ai/imagegen: %s runs on AMD's NPU and Apple's Neural Engine; not yet on %s", m.Name, e.NPU.Format)
+		return f, fmt.Errorf("ai/imagegen: %s runs on AMD's NPU, Apple's Neural Engine and Qualcomm's Hexagon NPU; not yet on %s", m.Name, e.NPU.Format)
 	}
 	f.Set("export", dir)
 	return f, nil
@@ -102,17 +104,25 @@ func loadFlux3(ctx context.Context, g *generator, f airole.Files, e airole.LoadE
 		}
 		iron.ShareExport(x.dir, logfOf(e.Log))
 	} else {
-		as, err := flux2klein.NPUAspects(g.model, "apple", flux2klein.NPUGeneration("apple"))
-		if err != nil {
-			return nil, err
-		}
-		g.parse = func(spec string) (int, int, error) { return aspect.ParseOrSideIn(spec, as, 16) }
 		man, err := flux3klein.ReadProgramManifest(x.dir)
 		if err != nil {
 			return nil, err
 		}
+		vendor := "apple"
+		if man.Backend == llm.BackendQNN {
+			vendor = "qualcomm"
+		}
+		as, err := flux2klein.NPUAspects(g.model, vendor, flux2klein.NPUGeneration(vendor))
+		if err != nil {
+			return nil, err
+		}
+		g.parse = func(spec string) (int, int, error) { return aspect.ParseOrSideIn(spec, as, 16) }
 		g.sizes = points(man.Sizes())
-		if g.dev, _, err = llm.OpenDevice(ctx, llm.BackendCoreAI, e.Cache, placement(e)); err != nil {
+		if man.Backend == llm.BackendQNN {
+			if g.dev, err = openQNN(ctx, e); err != nil {
+				return nil, err
+			}
+		} else if g.dev, _, err = llm.OpenDevice(ctx, llm.BackendCoreAI, e.Cache, placement(e)); err != nil {
 			return nil, err
 		}
 	}
@@ -123,7 +133,7 @@ func loadFlux3(ctx context.Context, g *generator, f airole.Files, e airole.LoadE
 	if err != nil {
 		return nil, err
 	}
-	if !p.Manifest().FittedTables {
+	if !p.Manifest().FittedTables && p.Manifest().Backend != llm.BackendQNN { // lut8's tables
 		g.logf("note: the export's DiT tables are spaced evenly (no activation statistics when it was converted): fine detail may change")
 	}
 	return x, nil

@@ -139,8 +139,20 @@ func AMDExport(ctx context.Context, use, backend string, log io.Writer) (string,
 
 // AMDExportOf is AMDExport for a model already resolved (for the memory it runs as, Model.On:
 // the ai package's uses pick it their own way): its export here, else in the sources, else made
-// by PrepareAMD.
+// by PrepareAMD; with the host's tables beside it (Qwen4's n-gram table, NGramKind), whichever
+// way the export came: the pinned one a reader takes too.
 func AMDExportOf(ctx context.Context, m Model, log io.Writer) (string, error) {
+	d, err := amdExportOf(ctx, m, log)
+	if err != nil || d == "" {
+		return d, err
+	}
+	if err := PrepareContextTables(ctx, m, log); err != nil {
+		return "", err
+	}
+	return d, nil
+}
+
+func amdExportOf(ctx context.Context, m Model, log io.Writer) (string, error) {
 	// the export models.yaml pins for the memory m runs as, by its name and pin: no recipe read
 	// (docs/design/self-contained-exports.md); the recipe's below only when no source has it
 	if name := AMDRunName(m); name != "" {
