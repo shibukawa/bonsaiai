@@ -289,8 +289,17 @@ Qwen4-35B-A3B (`qwen4_moe`) replaces Qwen3.6-35B-A3B in models.yaml (2026-12-06:
 models.yaml and model-recipes.yaml removed, its code kept). Done so far: the config,
 the n-gram embedding on the host, the Core AI programs (`qwen4moe`, registered) checked on the CPU
 interpreter, the derived checkpoint, the chat format, and models.yaml (its memory an
-estimate), the AMD export (`iron_qwen4:Qwen4Moe`, "AMD" below). Not yet: a run on the Neural Engine, the n-gram table in the sources (a machine
-derives it), the indexer past 2051 tokens. The comparison with PyTorch on the real checkpoint
+estimate), the AMD export (`iron_qwen4:Qwen4Moe`, "AMD" below), the Core AI export pinned
+(`qwen4moe-lut8-c2048-q1-q128-last.coreai/v1`, made on an M1, 2026-12-07) and the n-gram table as
+an entry of its own (`converted/MODEL/any/ngram`, `chat.NGramKind`: the derived checkpoint's
+`ngram.safetensors` alone, keyed by the release's commit and the derived checkpoint's version),
+which a prepare on a Mac and on AMD's NPU takes from the sources into the cache's
+`context/OWNER/NAME/ngram` (`chat.PrepareContextTables`), so that a machine that converts nothing
+reads neither the release nor the derived checkpoint. On an M1 (2026-12-07, prepared from the
+sources alone) it answers right but at 0.6 tokens/s: 2.66–2.86 GiB on the Neural Engine, over what
+an M1 runs at full speed (the parts' calls 11 ms, median, against Qwen3.6's about 2, and one in ten
+136–540 ms), so it is `not_on: [M1]` and pinned for `chat/M2`. Not yet: a run on an M2 or later,
+the indexer past 2051 tokens. The comparison with PyTorch on the real checkpoint
 (`bonsaiai-dev check`) is not done: the release is 114 GB. The token mixers are Qwen3.5's written again
 in `internal/llm/qwen4`, not shared: `internal/llm/qwen35` was in Qwen3.6's exports' code hash.
 

@@ -105,10 +105,17 @@ func RecipeInt(name, repo, backend, key string, def int) int {
 // calibration, intel.convert, or apple.convert with what else Apple's takes
 // (recipe.File.QualcommFingerprint, AppleFingerprint). "" for no backend (AMD's exports, keyed
 // by their versions) and a model of no recipe. A store's record keeps it (the value recipe), and
-// CurrentRecipe refuses a record whose model's recipe has changed since.
+// CurrentRecipe refuses a record whose model's recipe has changed since. For the Neural Engine's
+// programs of a model models.yaml pins them for, the hash of those pins instead (applePins): a
+// run of pinned exports reads no recipe, and what it takes changes with them.
 func RecipeFingerprint(name, backend string) string {
 	if backend == "" {
 		return ""
+	}
+	if pins, ok := applePins(name, "", backend); ok {
+		b, _ := json.Marshal(pins) // a map's keys in order
+		h := sha256.Sum256(b)
+		return "pins:" + hex.EncodeToString(h[:])
 	}
 	f, err := recipe.Get()
 	if err != nil {
@@ -130,6 +137,30 @@ func RecipeFingerprint(name, backend string) string {
 		return f.AppleFingerprint(by)
 	}
 	return ""
+}
+
+// ApplePinned reports whether backend is the Neural Engine's and models.yaml pins exports for it
+// of the model named name (else of repository repo): its run reads no recipe
+// (docs/design/self-contained-exports.md).
+func ApplePinned(name, repo, backend string) bool {
+	_, ok := applePins(name, repo, backend)
+	return ok
+}
+
+// applePins are the Core AI and Core ML pins by slot of the model named name (else the one of
+// repository repo) when backend is the Neural Engine's and models.yaml pins any for it.
+func applePins(name, repo, backend string) (map[string]map[string]Pin, bool) {
+	if !llm.NeuralEngine(backend) {
+		return nil, false
+	}
+	m, ok := Lookup(name)
+	if !ok && repo != "" {
+		m, ok = Lookup(repo)
+	}
+	if !ok || len(m.Slots[CoreAITarget])+len(m.Slots[CoreMLTarget]) == 0 {
+		return nil, false
+	}
+	return map[string]map[string]Pin{CoreAITarget: m.Slots[CoreAITarget], CoreMLTarget: m.Slots[CoreMLTarget]}, true
 }
 
 // ValueGiven is the store's value that says a language model's programs are the definitions'

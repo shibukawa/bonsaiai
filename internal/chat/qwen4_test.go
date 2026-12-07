@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -95,5 +96,40 @@ func TestContextDir(t *testing.T) {
 	os.WriteFile(filepath.Join(orig, "ngram.safetensors"), nil, 0o644)
 	if got := contextDir(cfg, in); got != orig {
 		t.Errorf("%s, want config.json's directory first", got)
+	}
+}
+
+// The n-gram table of the sources' entry (NGramKind, ContextTablesDir) is found as the derived
+// checkpoint's is, by a run on a Mac (contextDir) with no derived checkpoint here. The entry is
+// Qwen4's alone and goes under converted/MODEL/any/ngram.
+func TestContextTablesEntry(t *testing.T) {
+	root := t.TempDir()
+	cache.SetRoot(root)
+	t.Cleanup(func() { cache.SetRoot("") })
+	orig := filepath.Join(root, "original", "Qwen", "Qwen4-35B-A3B")
+	os.MkdirAll(orig, 0o755)
+	m, ok := Lookup("Qwen4-35B-A3B")
+	if !ok {
+		t.Fatal("no Qwen4-35B-A3B")
+	}
+	if got := ContextTables(m); !slices.Equal(got, []string{"ngram.safetensors"}) {
+		t.Errorf("Qwen4's tables %v", got)
+	}
+	if l, _ := Lookup("LFM3-1.7B"); ContextTables(l) != nil {
+		t.Error("LFM3-1.7B has tables of rows computed from the tokens")
+	}
+	dir := ContextTablesDir(m.Source())
+	if want := filepath.Join(root, "context", "Qwen", "Qwen4-35B-A3B", "ngram"); dir != want {
+		t.Errorf("ContextTablesDir %s, want %s", dir, want)
+	}
+	os.MkdirAll(dir, 0o755)
+	os.WriteFile(filepath.Join(dir, "ngram.safetensors"), nil, 0o644)
+	in := []llm.TokenInput{{Input: "ngram", Table: "ngram.safetensors"}}
+	if got := contextDir(filepath.Join(orig, "config.json"), in); got != dir {
+		t.Errorf("%s, want the entry's %s", got, dir)
+	}
+	r := map[string]string{"model": m.Name, "source": "Qwen/Qwen4-35B-A3B", "commit": "849378c8", "derived": "1", "target": "any", "files": "ngram.safetensors", "kind": NGramKind}
+	if p := placeOf(NGramKind, m, "any", ngramExport, r); !strings.HasPrefix(p.entry.Path, "converted/Qwen4-35B-A3B/any/ngram/v0-") {
+		t.Errorf("the entry at %s", p.entry.Path)
 	}
 }

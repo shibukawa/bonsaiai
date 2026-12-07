@@ -314,7 +314,7 @@ models:
     # Apple Core AI: as Qwen3.6, the experts on the CPU in MXFP4 from a checkpoint derived from the
     # release (bonsaiai-dev mxfp4), and the n-gram table in 4 bit MXFP4 rows beside it (10.9 GB,
     # mapped). The programs up to 2051 tokens of context (past them the indexer is needed).
-    # Not measured yet: memory is an estimate, Qwen3.6's on Apple (3.2 GB) and the weights the
+    # Memory an estimate (an M2 or later not measured): Qwen3.6's on Apple (3.2 GB) and the weights the
     # gated residual and the n-gram embedding add (about 0.4 GB in lut8); the page cache's share of
     # the experts and of the n-gram table is not counted, as Qwen3.6's experts are not
     # AMD (tools/amd/iron_qwen4.py, docs/design/llm-qwen.md): Qwen3.6's export with the gated
@@ -325,7 +325,13 @@ models:
     # (model-recipes.yaml). Its memory an estimate too: the 48 GB one's (Qwen3.6's and those
     # weights: 6.6 GB besides the experts) with the places' share of the experts' tables, and the
     # MTP layer's experts all held with the versions checking drafts (about 0.4 GB)
+    # Apple, measured on an M1 (2026-12-07, prepared from the sources alone: the export, the
+    # experts' pack and the n-gram table's entry): right answers, 2.66–2.86 GiB on the Neural Engine
+    # and the engine's footprint 0.58 GB, but 0.6 tokens/s: its 41 parts' calls 11 ms (median, against
+    # Qwen3.6's about 2) and one in ten 136–540 ms, as when an M1 holds more than it runs at full
+    # speed (about 2.8 GiB, docs/design/llm-qwen.md's Qwen2.5-Coder). Hence not on the M1
     machine: 16
+    not_on: [M1]
     memory: {amd: 9.1, apple: 3.6}
     variants:
       24: {memory: {amd: 17.0, apple: 3.6}}
@@ -333,7 +339,10 @@ models:
     family: qwen4
     tag: 35b-a3b
     kind: chat
-    from: hf:Qwen/Qwen4-35B-A3B
+    from: hf:Qwen/Qwen4-35B-A3B@849378c8db0d4537b7c6731738147378729d8920
+    exports:
+      coreai:
+        chat/M2: qwen4moe-lut8-c2048-q1-q128-last.coreai/v1 sha256:bd07ee80b5a97cdd90d61ae1ccbbcbb9797d97d1af383aceca9a8fa05718838d
     license: {id: apache-2.0, url: "https://huggingface.co/Qwen/Qwen4-35B-A3B/blob/main/LICENSE", class: open}
     features: [tools, thinking]
     context: 2048
@@ -1512,6 +1521,7 @@ models:
         504x322: da3metric-large-v1.coreai/504x322/v4 sha256:34804f81ffdc8380177f03d6225f15423b5e7237d2ab13d76791d60739c328c4
         504x336: da3metric-large-v1.coreai/504x336/v4 sha256:e2c342ac0f8270718c16dc28da4b50c30e4b04f458d82f99c89ff405c7b1684d
         504x378: da3metric-large-v1.coreai/504x378/v4 sha256:edab9907f5db56002246a2c06eea070d3661b07c322012589d43b8eacf1eea9d
+        504x504: da3metric-large-v1.coreai/504x504/v4 sha256:2d12668d1762289425de6e53a9bf97c1c8a0fd12c0b3f4ac5e8cf275427352cd
     license: {id: apache-2.0, url: "https://huggingface.co/depth-anything/DA3METRIC-LARGE", class: open}
     machine: 8
     # apple: memwatch on an M2 (bonsaiaid and its engine, plus the Neural Engine), the larger of a

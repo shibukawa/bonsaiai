@@ -178,11 +178,9 @@ class Gemma4MultimodalFull(Gemma4Multimodal):
 
 
 def bonsaiai_arguments(ap, name: str) -> None:
-    ap.add_argument("--q4", action="store_true",
-                    help="the MLP's projections and the head in 4 bits (q4nx, iron_q4), the token embeddings on "
-                         "the host; the attention's in --attn")
-    ap.add_argument("--attn", choices=("q8", "q4", "bf16"), default="q8",
-                    help="with --q4, the attention's projections: q8 (8.5 bits a weight), q4 or bf16")
+    import iron_q4
+
+    iron_q4.format_arguments(ap, mlp_head=False)
     ap.add_argument("--device-ple", action="store_true",
                     help="keep the per-layer token table on the device (IRON's own gathers) instead of on the "
                          "host (iron_gemma4ple: 4.4 GiB less pinned memory for E2B)")

@@ -35,6 +35,7 @@ from ml_dtypes import bfloat16
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import iron_fused_object  # noqa: E402
 import iron_q8x  # noqa: E402
 from iron_q8x import q8x_table  # noqa: E402, F401  (iron_lfm3.py's)
 
@@ -695,33 +696,7 @@ def step_operator():
                     for ph in range_(words[self.n_ph]):
                         plan(cnt, i32(ph), words[self.kinds], words[self.ntok], words[self.nslide], words[self.ph_flags])
                         for _ in range_(cnt[8]):
-                            x = x_f.acquire(1)
-                            begin(x, st, cnt)
-                            for o in range_(cnt[1]):
-                                for b in range_(cnt[2]):
-                                    blk = w_f.acquire(1)
-                                    block(blk, x, st, cnt, i32(o), i32(b))
-                                    w_f.release(1)
-                                for _ in range_(cnt[11]):
-                                    ptx = tx_f.acquire(1)
-                                    peer_tx(st, cnt, i32(o), ptx)
-                                    tx_f.release(1)
-                                    prx = rx_f.acquire(1)
-                                    peer_rx(st, cnt, i32(o), prx)
-                                    rx_f.release(1)
-                                for q in range_(cnt[3]):
-                                    y = y_f.acquire(1)
-                                    emit(st, x, cnt, i32(o), i32(q), y)
-                                    y_f.release(1)
-                            x_f.release(1)
-                            for b in range_(cnt[4]):
-                                xb = x_f.acquire(1)
-                                xblock(xb, st, cnt, i32(b))
-                                x_f.release(1)
-                            for q in range_(cnt[5]):
-                                y = y_f.acquire(1)
-                                tail(st, cnt, i32(q), y)
-                                y_f.release(1)
+                            iron_fused_object.run_object(x_f, w_f, y_f, tx_f, rx_f, st, cnt, i32, begin, block, emit, xblock, tail, peer_tx, peer_rx)
             else:
                 def core(w_f, x_f, y_f, tx_f, rx_f, rtp, st, cnt, plan, begin, block, emit, xblock, tail, peer_tx, peer_rx, pre_x):
                     words = rtp.read()
@@ -732,33 +707,7 @@ def step_operator():
                                 px = x_f.acquire(1)
                                 pre_x(px, st, cnt, i32(px_i))
                                 x_f.release(1)
-                            x = x_f.acquire(1)
-                            begin(x, st, cnt)
-                            for o in range_(cnt[1]):
-                                for b in range_(cnt[2]):
-                                    blk = w_f.acquire(1)
-                                    block(blk, x, st, cnt, i32(o), i32(b))
-                                    w_f.release(1)
-                                for _ in range_(cnt[11]):
-                                    ptx = tx_f.acquire(1)
-                                    peer_tx(st, cnt, i32(o), ptx)
-                                    tx_f.release(1)
-                                    prx = rx_f.acquire(1)
-                                    peer_rx(st, cnt, i32(o), prx)
-                                    rx_f.release(1)
-                                for q in range_(cnt[3]):
-                                    y = y_f.acquire(1)
-                                    emit(st, x, cnt, i32(o), i32(q), y)
-                                    y_f.release(1)
-                            x_f.release(1)
-                            for b in range_(cnt[4]):
-                                xb = x_f.acquire(1)
-                                xblock(xb, st, cnt, i32(b))
-                                x_f.release(1)
-                            for q in range_(cnt[5]):
-                                y = y_f.acquire(1)
-                                tail(st, cnt, i32(q), y)
-                                y_f.release(1)
+                            iron_fused_object.run_object(x_f, w_f, y_f, tx_f, rx_f, st, cnt, i32, begin, block, emit, xblock, tail, peer_tx, peer_rx)
 
             workers, rtps = [], []
             for i in range(n):

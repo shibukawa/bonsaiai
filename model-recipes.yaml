@@ -597,13 +597,14 @@ models:
           checked: 2026-11-27
     amd:
       # 3: tokenizer_config.json removed (the binary tokenizer holds what bonsaiai reads of it)
-      version: 5
+      # 6: 128K context (--max-seq-len 131072) and Gemma 4 decode operator fusions
+      version: 6
       # (version 5: iron_export_lm.py names no model: the model is MODULE:NAME, its own defaults written in the args, 2026-12-02)
       # (version 4: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
       # the tokenizer as its binary file (tokenizer.tok), which the runtime maps
       finish: [{tokenizer: [tokenizer.json]}, {remove: [tokenizer_config.json]}]
       script: iron_export_lm.py
-      args: [iron_gemma4:Gemma4Tail, "{in}", "{out}", --max-seq-len, "4096", --q4]
+      args: [iron_gemma4:Gemma4Tail, "{in}", "{out}", --max-seq-len, "131072", --q4]
       extra: *lm-extra
     intel:
       convert: {format: int8}

@@ -238,7 +238,7 @@ type Embedder struct {
 	w      llm.Weights
 	model  llm.Model
 	bos    int32
-	prefix int // tokens of QueryPrefix
+	prefix []int32 // QueryPrefix's tokens alone
 
 	mu     sync.Mutex
 	closed bool        // by Close
@@ -324,7 +324,7 @@ func newEmbedder(tok *tokenizer.SentencePiece, model llm.Model) (*Embedder, erro
 	if !ok {
 		return nil, errors.New("chat: the tokenizer has no <|startoftext|>")
 	}
-	return &Embedder{Tok: tok, model: model, bos: bos, prefix: len(tok.Encode(QueryPrefix))}, nil
+	return &Embedder{Tok: tok, model: model, bos: bos, prefix: tok.Encode(QueryPrefix)}, nil
 }
 
 // add checks a program (x (1, seq, hidden) and mask (1, seq) to y (1, seq, hidden)) and adds it.
@@ -389,10 +389,18 @@ func (e *Embedder) MaxTokens() int {
 
 // Tokens returns the tokens the model reads for a text, and how many of them at the start are
 // left out of the mean: the BOS, and for a query the instruction QueryPrefix. A document is
-// what is searched, and also any text that is not a search query.
+// what is searched, and also any text that is not a search query. The instruction and the text
+// are tokenized together (PLaMo-Embedding's encode_query), and the instruction's last token may
+// take the text's first (its closing space and an English word: " capital"): only the tokens the
+// instruction has alone at the start are left out, the joined one is the text's.
 func (e *Embedder) Tokens(text string, query bool) (ids []int32, skip int) {
 	if query {
-		return append([]int32{e.bos}, e.Tok.Encode(QueryPrefix+text)...), 1 + e.prefix
+		joint := e.Tok.Encode(QueryPrefix + text)
+		n := 0
+		for n < len(joint) && n < len(e.prefix) && joint[n] == e.prefix[n] {
+			n++
+		}
+		return append([]int32{e.bos}, joint...), 1 + n
 	}
 	return append([]int32{e.bos}, e.Tok.Encode(text)...), 1
 }
