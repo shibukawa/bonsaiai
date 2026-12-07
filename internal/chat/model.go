@@ -423,6 +423,11 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 			return Config{}, err
 		}
 	}
+	// the tables of rows the host computes from the tokens (Qwen4's n-gram table): an entry of
+	// their own, not the derived checkpoint (NGramKind)
+	if err := PrepareContextTables(ctx, modelNamed(c.Name), s.Log); err != nil {
+		return Config{}, err
+	}
 	// the exports models.yaml pins for what this run is (its slots: the definitions' settings,
 	// this machine's kind of chip), taken as they are, their programs read from them and not
 	// computed from the recipe (takePinned); else built as the recipe says (buildChat)
