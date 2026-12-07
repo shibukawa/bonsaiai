@@ -648,8 +648,15 @@ models:
   Qwen4-35B-A3B:
     apple:
       # the weights' formats and the tables' fitting: those Qwen3.6-35B-A3B had (out of the catalog since 2026-12-06)
-      convert: {format: lut8, quant: kmeans-minmax, format_for: ["lm_head=lut6r"]}
-      version: 1
+      # prompt_rows: the program that reads prompts takes 32 tokens a call, not 128 (chat's
+      # pagedPrefillSeq). On an M1 the 41 parts with a function of 128 rows beside the one that
+      # generates held more than its Neural Engine keeps loaded (in turn, 30 of them ran at 1.6 ms
+      # a call, 32 and more at 12 ms; lut4 weights moved it to 38 only), every call reloaded them:
+      # 0.6 tokens/s. With 32 rows 9.1 tokens/s and 840 tokens of prompt in 24 s; 64 rows 8.7 and
+      # 26 s; no prompt program 8.7 but 5 tokens of prompt a second (2026-12-08)
+      convert: {format: lut8, quant: kmeans-minmax, format_for: ["lm_head=lut6r"], prompt_rows: 32}
+      # 2: the prompt's program of 32 rows (prompt_rows)
+      version: 2
       code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", internal/chat/model.go, internal/llm/qwen4, "!internal/llm/qwen4/ngram.go", "!internal/llm/qwen4/ngramtable.go", "!internal/llm/qwen4/advise_unix.go", "!internal/llm/qwen4/advise_other.go", "!internal/llm/qwen4/derive.go", internal/mxfp4/encode.go, internal/llm/experts, "!internal/llm/experts/host.go", "!internal/llm/experts/prefill.go", "!internal/llm/experts/placement.go", "!internal/llm/experts/debug.go", "!internal/llm/experts/pack.go", "!internal/llm/experts/prefetch.go", "!internal/llm/experts/fetch.go", "!internal/llm/experts/runtimes.go", "!internal/llm/experts/usage.go", "!internal/llm/experts/wire_unix.go", "!internal/llm/experts/wire_other.go", "!internal/llm/experts/mxfp4file.go", "!internal/llm/experts/wire_windows.go"]
     amd:
       # (version 2: the next layer's experts guessed into the places, router-guess.bin; the checks
@@ -975,7 +982,7 @@ models:
       prebuilt: false
       # the tokenizer as its binary file (tokenizer.tok), which the runtime maps
       finish: [{tokenizer: [text/tokenizer.json]}]
-      code: [internal/imagegen/flux3klein, "!internal/imagegen/flux3klein/amd.go", internal/imagegen/flux3klein/mil, internal/imagegen/flux2klein/mil, "!internal/imagegen/flux2klein/mil/ranges.go", internal/imagegen/fluxvae, "!internal/imagegen/fluxvae/ranges.go", internal/imagegen/milpart, internal/imagegen/hostmath, internal/imagegen/milweights]
+      code: [internal/imagegen/flux3klein, "!internal/imagegen/flux3klein/amd.go", "!internal/imagegen/flux3klein/qnn.go", internal/imagegen/flux3klein/mil, internal/imagegen/flux2klein/mil, "!internal/imagegen/flux2klein/mil/ranges.go", internal/imagegen/fluxvae, "!internal/imagegen/fluxvae/ranges.go", internal/imagegen/milpart, internal/imagegen/hostmath, internal/imagegen/milweights]
       # lut8: Qwen3-VL's attention sinks came out NaN at int8 on the Neural Engine, and per-row
       # int8 overflows on large outputs; a program: 4 of Qwen3-VL's layers (0.4 GB at 8 bits), 5
       # single blocks (0.6 GB)
@@ -1000,6 +1007,23 @@ models:
       finish: [{tokenizer: [text/tokenizer.json]}]
       script: iron_flux3klein.py
       args: ["{in}", "{out}", --size, "{sizes}"]
+    # Qualcomm's Hexagon NPU (converted on the machine, flux3klein.ConvertQNN): Core ML packages
+    # that qnnlower lowers as they load; text to image only, as on the others
+    qualcomm:
+      convert:
+        text_format: int8
+        dit_format: int8
+        # a program: 4 of Qwen3-VL's layers (a tap each), 4 single blocks (0.5 GB at int8)
+        text_group: 4
+        single_group: 4
+        qchunk: 512
+        # the DiT over fixed rows (the Hexagon NPU's graphs cannot share a weight): the text's 160
+        # (flux3klein.QNNTextRows: a prompt of 80 masks the rows past it) and the image's 4096, every
+        # size of about a megapixel and 512 x 512
+        dit_rows: [4096]
+        # the VAE's 10 stages as 2 programs, at the HTP compiler's optimization 1 (FLUX.2 klein's)
+        vae_split: [5]
+        vae_opt: 1
   Ming-Image-0.2-Design:
     amd:
       # 2: the blocks over a caption slot of 512 rows too (blocks_c512: prompts of up to 256 tokens)

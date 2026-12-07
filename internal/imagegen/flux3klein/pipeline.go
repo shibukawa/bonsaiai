@@ -218,8 +218,10 @@ type Pipeline struct {
 	// to check against tools/ref/ref_flux3klein.py.
 	Dump  string
 	ahead bool
-	// loader, when set, loads the programs in place of runner.Open (tests)
-	loader runner.OpenFunc
+	// loader, when set, loads the programs in place of runner.Open (tests, loaders); release, when
+	// set, closes what it holds when the pipeline closes
+	loader  runner.OpenFunc
+	release func() error
 	// checked are the programs loaded once (the first load compiles them) and seen on the NPU
 	checked map[string]bool
 	// iron runs an IRON export (AMD's NPU); nil for one of Convert
@@ -254,6 +256,9 @@ func Open(ctx context.Context, dev *bonsaiai.Device, dir string, w, h int, log i
 		return nil, fmt.Errorf("flux3klein: the manifest has %d and %d batch-norm statistics for %d channels", len(m.BNMean), len(m.BNStd), m.Dit.Latent)
 	}
 	p := &Pipeline{W: w, H: h, m: m, dir: dir, dev: dev, log: log, ahead: runner.Ahead(dev), checked: map[string]bool{}}
+	if f := loaders[m.Backend]; f != nil {
+		p.loader, p.release = f(p)
+	}
 	if p.tok, err = tokenizer.Load(filepath.Join(dir, TokenizerFile)); err != nil {
 		return nil, fmt.Errorf("flux3klein: %w", err)
 	}
@@ -263,8 +268,15 @@ func Open(ctx context.Context, dev *bonsaiai.Device, dir string, w, h int, log i
 	return p, nil
 }
 
+// loaders make the loader of an export of another NPU's program format (its file: qnn.go), which
+// the Core AI versions do not hash.
+var loaders = map[string]func(p *Pipeline) (runner.OpenFunc, func() error){}
+
 // Close releases the pipeline's files.
 func (p *Pipeline) Close() error {
+	if p.release != nil {
+		p.release()
+	}
 	if p.emb != nil {
 		return p.emb.Close()
 	}

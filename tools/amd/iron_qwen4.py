@@ -697,6 +697,20 @@ def bonsaiai_model(a, name: str):
         if not (root / f).exists() and (compat / f).exists():
             Path(a.out).mkdir(parents=True, exist_ok=True)
             shutil.copyfile(compat / f, Path(a.out) / f)
+    # IRON's Model.from_checkpoint opens the checkpoint's own tokenizer.json, which the release
+    # has only in tokenizer-compat/: read that one in its place (the checkpoint left as it is)
+    import iron.lm.model as lm_model
+
+    if not (root / "tokenizer.json").exists() and (compat / "tokenizer.json").exists():
+        tokenizer_json = lm_model.TokenizerJson
+
+        def compat_tokenizer(path):
+            path = Path(path)
+            if not path.exists() and (path.parent / "tokenizer-compat" / path.name).exists():
+                path = path.parent / "tokenizer-compat" / path.name
+            return tokenizer_json(path)
+
+        lm_model.TokenizerJson = compat_tokenizer
     import iron_verify
 
     if getattr(a, "experts_format", ""):

@@ -9,6 +9,7 @@ import (
 	"text/tabwriter"
 
 	"github.com/shibukawa/bonsaiai/cmd/bonsaiai-dev/devopt"
+	"github.com/shibukawa/bonsaiai/internal/cache"
 	"github.com/shibukawa/bonsaiai/internal/chat"
 	shared "github.com/shibukawa/bonsaiai/internal/store"
 )
@@ -71,12 +72,17 @@ func (s SizesCmd) Run(d *devopt.Defs) error {
 				lack = append(lack, v)
 				continue
 			}
-			// AMD: the export of the model as it is, not its variants' (as bytes)
+			// AMD: the export of the model as it is, not its variants' (as bytes), whatever folder
+			// of it is pinned (vN, or the recipe's v0-HASH), and the entries beside the exports
+			// (any/: Qwen4's n-gram table)
 			ents := r.entries
 			if r.group == groupAMD {
 				if ws, err := amdWants(ctx, m); err == nil && len(ws) > 0 {
 					imp, _ := amdImported(m, ws[0])
-					ents = slices.DeleteFunc(slices.Clone(ents), func(f found) bool { return f.want.Path != ws[0].Path && f.want.Path != imp.Path })
+					ents = slices.DeleteFunc(slices.Clone(ents), func(f found) bool {
+						dir := path.Dir(f.want.Path)
+						return path.Base(path.Dir(dir)) == cache.AMDTarget && dir != path.Dir(ws[0].Path) && dir != path.Dir(imp.Path)
+					})
 				}
 			}
 			// an HTP's: the package a run takes with models.yaml's settings (chat), not those of

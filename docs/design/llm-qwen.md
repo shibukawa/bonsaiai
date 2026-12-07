@@ -295,11 +295,19 @@ an entry of its own (`converted/MODEL/any/ngram`, `chat.NGramKind`: the derived 
 `ngram.safetensors` alone, keyed by the release's commit and the derived checkpoint's version),
 which a prepare on a Mac and on AMD's NPU takes from the sources into the cache's
 `context/OWNER/NAME/ngram` (`chat.PrepareContextTables`), so that a machine that converts nothing
-reads neither the release nor the derived checkpoint. On an M1 (2026-12-07, prepared from the
-sources alone) it answers right but at 0.6 tokens/s: 2.66–2.86 GiB on the Neural Engine, over what
-an M1 runs at full speed (the parts' calls 11 ms, median, against Qwen3.6's about 2, and one in ten
-136–540 ms), so it is `not_on: [M1]` and pinned for `chat/M2`. Not yet: a run on an M2 or later,
-the indexer past 2051 tokens. The comparison with PyTorch on the real checkpoint
+reads neither the release nor the derived checkpoint. The program that reads prompts takes 32
+tokens a call (model-recipes.yaml `prompt_rows`, version 2), not the 128 of the other models split
+at their experts: on an M1 (2026-12-08) the 41 parts with a function of 128 rows beside the one
+that generates were more than its Neural Engine keeps loaded, and every call reloaded them (0.6
+tokens/s; called in turn, 30 parts ran at 1.6 ms a call and 32 or more at 12 ms; a part alone 1.5
+ms). The weights were not it: lut6 (2.12 GiB) and lut4 (1.62 GiB, less than Qwen3.6's 1.98, which
+runs at 8 tokens/s) stayed at 0.6–0.8, and models.yaml's `hold_mib` (2867 for the M1) counts the
+weights alone. With 32 rows: 9.1 tokens/s and 840 tokens of prompt in 24 s (64 rows: 8.7 and 26 s;
+no prompt program: 8.7 but 5 tokens of prompt a second), in lut8. `internal/llm/qwen4`'s
+`TestBenchExportPartOnNeuralEngine` (`BONSAIAI_TEST_QWEN4_PARTS`: an export's `PART.aimodel#q1`, comma
+separated) loads the parts and calls the first N in turn, which shows such a step in minutes;
+`TestBenchPiecesOnNeuralEngine` times a part's pieces alone. Not yet: a run on an M2 or later (the
+same export), the indexer past 2051 tokens. The comparison with PyTorch on the real checkpoint
 (`bonsaiai-dev check`) is not done: the release is 114 GB. The token mixers are Qwen3.5's written again
 in `internal/llm/qwen4`, not shared: `internal/llm/qwen35` was in Qwen3.6's exports' code hash.
 

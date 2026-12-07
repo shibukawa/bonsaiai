@@ -472,3 +472,26 @@ The compile cache is keyed by the package's digest, and `Manifest.json`'s identi
 - 512² on a set of 1024 rows: a quarter of the 4.9 s step, for another 3.7 GB of DiT
 - 45 s against AMD's 29 s at 1024²; the text encoder's three programs are loaded again each prompt (whether its 3.6 GB fits beside the DiT is not checked)
 - `qnn-ARCH` packages
+
+## 16. FLUX.3 klein (2026-12-08)
+
+As FLUX.2 klein, converted on the machine at its first run (`flux3klein.ConvertQNN`, model-recipes.yaml `qualcomm.convert`); text to image only, as on the other chips. What differs is in `internal/imagegen/flux3klein/qnn.go` (which the Core AI versions do not hash); the shared files (`mil/config.go`, `mil/dit.go`, `pipeline.go`) only took hooks that leave Core AI's export as it was (the DiT's text and image mode blocks and its first and last single groups written as Core AI programs with the old and the new code were the same bytes but for `metadata.json`'s date).
+
+- Core AI has a function a text length (80, 160) and a size, which on the HTP would each hold their weights. The programs take fixed rows instead: the text's longest, 160 (`QNNTextRows`: Qwen3-VL, context_embedder, the text's mode blocks, the single blocks), and the image's 4096 (`dit_rows`, `mil.Dit` `Fixed`). A prompt of 80 rows masks the text's keys from row 80 on and the image's past the picture's patches (`QChunk`'s input `mask`); Qwen3-VL is causal and its pads see the prompt alone, so it is the computation of the 80-row function. `qnnProgram` lays the rows out; the manifest has every size and text length, their programs the same files
+- On the CPU interpreter the programs over fixed rows are 3.3e-4 off diffusers' (as those without the padding: `TestDitFixedRows`)
+- The export is 9.3 GB (34 programs): Qwen3-VL (int8, 8 programs of 4 layers), the DiT (int8: the text and image mode blocks, 7 programs of 4 single blocks), the VAE (FLUX.2's: 2 programs a size, optimization 1)
+- The fp16 overflows of FLUX.2 klein and Ming (the attention's projection, a norm's squares) did not appear: FLUX.3's projections give 1/32 already (`DitScale`)
+
+### Speed (Snapdragon X2 Plus, compiled)
+
+| | time |
+|---|---|
+| a picture at 1024 x 1024 | 4 min 10 s: text 18 s, 16 steps 3 min 46 s (14.2 s a step), VAE 23 s |
+| first run | converting 40 s, Qwen3-VL about 5 min, the DiT about 40 min (3–7 min a program), the VAE at 1024² 10 min |
+
+AMD takes about 1 min 45 s at 1024², an M3 about 2 min.
+
+### Not yet
+
+- 6 of the DiT's 9 programs held, the others loaded each step (`QNNHeldGroups`): fewer loads a step
+- Edits (on no chip yet), `qnn-ARCH` packages
