@@ -303,8 +303,11 @@ tokens/s; called in turn, 30 parts ran at 1.6 ms a call and 32 or more at 12 ms;
 ms). The weights were not it: lut6 (2.12 GiB) and lut4 (1.62 GiB, less than Qwen3.6's 1.98, which
 runs at 8 tokens/s) stayed at 0.6–0.8, and models.yaml's `hold_mib` (2867 for the M1) counts the
 weights alone. With 32 rows: 9.1 tokens/s and 840 tokens of prompt in 24 s (64 rows: 8.7 and 26 s;
-no prompt program: 8.7 but 5 tokens of prompt a second), in lut8. Not yet: a run on an M2 or
-later (the same export), the indexer past 2051 tokens. The comparison with PyTorch on the real checkpoint
+no prompt program: 8.7 but 5 tokens of prompt a second), in lut8. `internal/llm/qwen4`'s
+`TestBenchExportPartOnNeuralEngine` (`BONSAIAI_TEST_QWEN4_PARTS`: an export's `PART.aimodel#q1`, comma
+separated) loads the parts and calls the first N in turn, which shows such a step in minutes;
+`TestBenchPiecesOnNeuralEngine` times a part's pieces alone. Not yet: a run on an M2 or later (the
+same export), the indexer past 2051 tokens. The comparison with PyTorch on the real checkpoint
 (`bonsaiai-dev check`) is not done: the release is 114 GB. The token mixers are Qwen3.5's written again
 in `internal/llm/qwen4`, not shared: `internal/llm/qwen35` was in Qwen3.6's exports' code hash.
 
