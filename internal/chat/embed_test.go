@@ -349,4 +349,12 @@ func TestPlamoQueryTokens(t *testing.T) {
 	if !strings.HasPrefix(tok.Decode(ids[1:skip], false), strings.TrimSpace(QueryPrefix)) {
 		t.Errorf("the tokens left out are %q, want the instruction", tok.Decode(ids[1:skip], false))
 	}
+	// an English query: the instruction's closing space and its first word are one token, which
+	// is the text's (left out, a query of one word had no tokens of its own: ErrEmpty)
+	for _, q := range []string{"capital", "What is the capital?"} {
+		ids, skip := e.Tokens(q, true)
+		if got := strings.TrimSpace(tok.Decode(ids[skip:], false)); got != q {
+			t.Errorf("%q: the mean starts at %q, want the whole text", q, got)
+		}
+	}
 }
