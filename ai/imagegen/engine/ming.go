@@ -227,8 +227,11 @@ func prepareMingNE(e airole.PrepareEnv) (f airole.Files, err error) {
 		f.Set("export", dir)
 		return f, nil
 	}
+	if e.NPU.Format == llm.BackendQNN {
+		return prepareMingQNN(e)
+	}
 	if e.NPU.Format != llm.BackendCoreAI {
-		return f, fmt.Errorf("ai/imagegen: %s runs on Apple's Neural Engine alone; not yet on %s", m.Name, e.NPU.Format)
+		return f, fmt.Errorf("ai/imagegen: %s runs on AMD's NPU, Apple's Neural Engine and Qualcomm's Hexagon NPU; not yet on %s", m.Name, e.NPU.Format)
 	}
 	ctx := chat.WithModel(e.Ctx, base)
 	// every size and edit of models.yaml npu.apple: the export pinned for its slot unless a setting
@@ -250,12 +253,24 @@ func prepareMingNE(e airole.PrepareEnv) (f airole.Files, err error) {
 type mingNEFam struct {
 	g *generator
 	m *ming.NEModel
+	// qnn is an export for Qualcomm's Hexagon NPU, whose programs compile as they first load:
+	// Warm draws text to image (an edit's programs compile at its first picture)
+	qnn bool
 }
 
 func loadMingNE(ctx context.Context, g *generator, f airole.Files, e airole.LoadEnv) (family, error) {
 	dir := f.Path("export")
-	var err error
-	if g.dev, _, err = llm.OpenDevice(ctx, llm.BackendCoreAI, e.Cache, placement(e)); err != nil {
+	_, qnn, err := ming.ReadQNNInfo(filepath.Join(dir, ming.ImageDir))
+	if err != nil {
+		return nil, err
+	}
+	vendor := "apple"
+	if qnn {
+		vendor = "qualcomm"
+		if g.dev, err = openQNN(ctx, e); err != nil {
+			return nil, err
+		}
+	} else if g.dev, _, err = llm.OpenDevice(ctx, llm.BackendCoreAI, e.Cache, placement(e)); err != nil {
 		return nil, err
 	}
 	m, err := ming.OpenNE(g.dev, dir, g.log)
@@ -270,7 +285,7 @@ func loadMingNE(ctx context.Context, g *generator, f airole.Files, e airole.Load
 	default:
 		return nil, fmt.Errorf("ai/imagegen: %s's setting %s is on or off, not %q", g.name, imagegen.SettingDitAhead, v)
 	}
-	as, err := flux2klein.NPUAspects(g.model, "apple", flux2klein.NPUGeneration("apple"))
+	as, err := flux2klein.NPUAspects(g.model, vendor, flux2klein.NPUGeneration(vendor))
 	if err != nil {
 		return nil, err
 	}
@@ -284,10 +299,13 @@ func loadMingNE(ctx context.Context, g *generator, f airole.Files, e airole.Load
 			g.editRefs[s] = [][]int{{1}}
 		}
 	}
-	return &mingNEFam{g: g, m: m}, nil
+	return &mingNEFam{g: g, m: m, qnn: qnn}, nil
 }
 
 func (x *mingNEFam) warm(ctx context.Context, r *run) error {
+	if x.qnn {
+		r.o.References = nil
+	}
 	sig := ming.Sigmas(ming.Steps, (r.size.X/16)*(r.size.Y/16))
 	return x.drawSteps(ctx, r, 1, sig)
 }
