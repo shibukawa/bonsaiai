@@ -325,13 +325,11 @@ models:
     # (model-recipes.yaml). Its memory an estimate too: the 48 GB one's (Qwen3.6's and those
     # weights: 6.6 GB besides the experts) with the places' share of the experts' tables, and the
     # MTP layer's experts all held with the versions checking drafts (about 0.4 GB)
-    # Apple, measured on an M1 (2026-12-07, prepared from the sources alone: the export, the
-    # experts' pack and the n-gram table's entry): right answers, 2.66–2.86 GiB on the Neural Engine
-    # and the engine's footprint 0.58 GB, but 0.6 tokens/s: its 41 parts' calls 11 ms (median, against
-    # Qwen3.6's about 2) and one in ten 136–540 ms, as when an M1 holds more than it runs at full
-    # speed (about 2.8 GiB, docs/design/llm-qwen.md's Qwen2.5-Coder). Hence not on the M1
+    # Apple, measured on an M1 (2026-12-08, from the sources alone: the export, the experts' pack
+    # and the n-gram table's entry): 9.1 tokens/s, 840 tokens of prompt in 24 s, with the prompt's
+    # program of 32 rows (model-recipes.yaml prompt_rows); with 128 rows the M1 reloaded its parts
+    # every call (0.6 tokens/s)
     machine: 16
-    not_on: [M1]
     memory: {amd: 9.1, apple: 3.6}
     variants:
       24: {memory: {amd: 17.0, apple: 3.6}}
@@ -342,7 +340,8 @@ models:
     from: hf:Qwen/Qwen4-35B-A3B@849378c8db0d4537b7c6731738147378729d8920
     exports:
       coreai:
-        chat/M2: qwen4moe-lut8-c2048-q1-q128-last.coreai/v1 sha256:bd07ee80b5a97cdd90d61ae1ccbbcbb9797d97d1af383aceca9a8fa05718838d
+        chat/M2: qwen4moe-lut8-c2048-q1-q32-last.coreai/v2 sha256:af8bcc50b1fd1272dd8e3be8700e4fbe83d0d8a24706cd25fd4b6502ee9256d7
+        chat/M1: qwen4moe-lut8-c2048-q1-q32-last.coreai/v2 sha256:af8bcc50b1fd1272dd8e3be8700e4fbe83d0d8a24706cd25fd4b6502ee9256d7
     license: {id: apache-2.0, url: "https://huggingface.co/Qwen/Qwen4-35B-A3B/blob/main/LICENSE", class: open}
     features: [tools, thinking]
     context: 2048
