@@ -56,6 +56,13 @@ type Dit struct {
 	TimeIn        int // the timesteps' sinusoid (256)
 	// TextRows is the text's rows the DiT takes: a multiple of TextPad.
 	TextRows int
+	// QChunk, when not 0, gives the programs an input mask (1, 1, 1, rows) added to their
+	// attention's scores, which they score QChunk queries at a time with the heads together: the
+	// programs of an NPU whose graphs share no weight (Qualcomm's Hexagon NPU, qnn.go), one set for
+	// every size and text length whose rows they hold, the keys past those masked out. Fixed, when
+	// not 0, is then the image's rows whatever the picture (the host fills the rows past its patches
+	// with zeros); the last group of single blocks gives all of them.
+	Fixed, QChunk int
 }
 
 // ImageRopeScale scales the image's row and column position ids (the model was trained with them
@@ -72,7 +79,15 @@ func (c Dit) GW() int { return c.Width / 16 }
 func (c Dit) Tokens() int { return c.GH() * c.GW() }
 
 // Rows is the single blocks' rows: the text's, then the image's.
-func (c Dit) Rows() int { return c.TextRows + c.Tokens() }
+func (c Dit) Rows() int { return c.TextRows + c.imageRows() }
+
+// imageRows is the image stream's rows the programs take: Fixed, else the picture's patches.
+func (c Dit) imageRows() int {
+	if c.Fixed > 0 {
+		return c.Fixed
+	}
+	return c.Tokens()
+}
 
 // The modulation rows the host gives the programs, a step's (each stream's are the same for all
 // its rows): the text mode blocks' (shift, scale, gate), the image mode blocks', the single

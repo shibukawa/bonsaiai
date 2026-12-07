@@ -79,6 +79,7 @@ type ditGraph struct {
 	c        Dit
 	cos, sin *mlpackage.Var // (1, rows, 1, head_dim) of the program's rows
 	m        *mlpackage.Var // (1, mods, hidden): the program's modulation rows
+	mask     *mlpackage.Var // (1, 1, 1, rows): the input mask of a Dit of QChunk, else nil
 }
 
 // newDitGraph is a program's blocks over rows rows. The text's rotary tables are constants (the
@@ -97,6 +98,9 @@ func newDitGraph(g *graph, c Dit, rows int, text bool, mods int) *ditGraph {
 		d.sin = g.Input("sin", 1, rows, 1, c.HeadDim)
 	}
 	d.m = g.Input("mods", 1, mods, c.Hidden)
+	if c.QChunk > 0 {
+		d.mask = g.Input("mask", 1, 1, 1, rows)
+	}
 	return d
 }
 
@@ -134,6 +138,9 @@ func (d *ditGraph) qkv(p string, h *mlpackage.Var) (q, k, v *mlpackage.Var) {
 // keys' scores in two tensors there (the text's and the image's).
 func (d *ditGraph) attend(q, k, v *mlpackage.Var, split int) *mlpackage.Var {
 	t := func(x *mlpackage.Var) *mlpackage.Var { return d.Transpose(x, 0, 2, 1, 3) }
+	if d.mask != nil {
+		return d.Merge(d.QChunkAttention(t(q), t(k), t(v), 1, d.mask, d.c.QChunk))
+	}
 	return d.Merge(d.HeadAttention(t(q), t(k), t(v), milpart.HeadOptions{Chunk: HeadChunk, Split: split}))
 }
 
@@ -185,7 +192,7 @@ func (d *ditGraph) single(i int, x *mlpackage.Var) *mlpackage.Var {
 // input x (1, text rows, hidden), Ctx's output or the group before's, divided by TextStreamScale; mods
 // (1, 3, hidden) the text's early modulation rows (shift, scale, gate). Output the text's stream.
 func TextModes(c Dit, first, count int) *Part {
-	return part(fmt.Sprintf("dit_text_%d", first), func(g *graph) {
+	return part(fmt.Sprintf("dit_text_%d%s", first, fixedSuffix(c, false)), func(g *graph) {
 		x := g.Input("x", 1, c.TextRows, c.Hidden)
 		d := newDitGraph(g, c, c.TextRows, true, 3)
 		for j := first; j < first+count; j++ {
@@ -201,8 +208,8 @@ func TextModes(c Dit, first, count int) *Part {
 // rows' rotary tables (RopeValues of ImageIDs); mods (1, 3, hidden) the image's early modulation
 // rows. Output the image's stream.
 func ImageModes(c Dit, first, count int) *Part {
-	return part(fmt.Sprintf("dit_image_%d", first), func(g *graph) {
-		N, E := c.Tokens(), c.Hidden
+	return part(fmt.Sprintf("dit_image_%d%s", first, fixedSuffix(c, true)), func(g *graph) {
+		N, E := c.imageRows(), c.Hidden
 		var x *mlpackage.Var
 		if first == 0 {
 			x = g.LinearS(g.Input("x", 1, N, c.Latent), "dit.x_embedders.image.weight", "", E, 1.0/DitScale)
@@ -225,7 +232,7 @@ func ImageModes(c Dit, first, count int) *Part {
 // with norm_out and proj_out of the image's rows, its mods 2 rows more (norm_out's scale and shift):
 // output (1, tokens, 128), the velocity of the patches. Else the output is the streams.
 func Singles(c Dit, first, count int) *Part {
-	return part(fmt.Sprintf("dit_single_%d", first), func(g *graph) {
+	return part(fmt.Sprintf("dit_single_%d%s", first, fixedSuffix(c, true)), func(g *graph) {
 		last := first+count == c.Singles
 		mods := 6
 		if last {
@@ -246,6 +253,18 @@ func Singles(c Dit, first, count int) *Part {
 
 // ImageKey is what ImageModes' program depends on of c: the image's rows. Two sizes of one key
 // (768 x 1152 and 1152 x 768) have the same program, their positions told by cos and sin.
+// fixedSuffix ends the names of the programs of a Dit of QChunk: the text's rows (_t160) and,
+// with image, the image's (_f4096); "" for the others.
+func fixedSuffix(c Dit, image bool) string {
+	if c.QChunk == 0 {
+		return ""
+	}
+	if image {
+		return fmt.Sprintf("_t%d_f%d", c.TextRows, c.imageRows())
+	}
+	return fmt.Sprintf("_t%d", c.TextRows)
+}
+
 func ImageKey(c Dit) string { return fmt.Sprintf("i%d", c.Tokens()) }
 
 // JointKey is what Singles' programs depend on of c: the image's rows and the text's (the last
