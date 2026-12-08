@@ -87,7 +87,7 @@ func TestCommands(t *testing.T) {
 	if err := Download(ctx, app, PrepareOptions{Confirm: no, Out: io.Discard, Log: io.Discard}); !errors.Is(err, ErrDeclined) {
 		t.Fatalf("download declined: %v", err)
 	}
-	if len(need.Models) != 1 || need.Models[0] != "whisper-large-v3-turbo" || need.DownloadBytes <= 0 || need.FreeBytes != need.DownloadBytes+need.DiskBytes {
+	if len(need.Models) != 1 || need.Models[0] != "cohere-transcribe-2.0-nano" || need.DownloadBytes <= 0 || need.FreeBytes != need.DownloadBytes+need.DiskBytes {
 		t.Errorf("the need asked about: %+v", need)
 	}
 	if p, err := app.Plan(ctx); err != nil || p.Ready() {
@@ -98,10 +98,10 @@ func TestCommands(t *testing.T) {
 		t.Fatalf("download: %v", err)
 	}
 	// off a terminal the sizes are shown, not asked about
-	if !strings.Contains(log.String(), "Not here yet:\n  whisper-large-v3-turbo  about "+down+" to download") || strings.Contains(log.String(), "[y/N]") {
+	if !strings.Contains(log.String(), "Not here yet:\n  cohere-transcribe-2.0-nano  about "+down+" to download") || strings.Contains(log.String(), "[y/N]") {
 		t.Errorf("the sizes before the download:\n%s", log.String())
 	}
-	if !strings.Contains(log.String(), "transcribe (whisper-large-v3-turbo): downloading\n") || !strings.Contains(out.String(), "prepared, not compiled") {
+	if !strings.Contains(log.String(), "transcribe (cohere-transcribe-2.0-nano): downloading\n") || !strings.Contains(out.String(), "prepared, not compiled") {
 		t.Errorf("download wrote:\n%s\n%s", log.String(), out.String())
 	}
 	if s := list(); !strings.Contains(s, "prepared, not compiled") || !strings.Contains(s, "All here, not compiled") {
@@ -110,7 +110,7 @@ func TestCommands(t *testing.T) {
 	if err := Prepare(ctx, app, PrepareOptions{Quiet: true, Out: io.Discard, Log: io.Discard}); err != nil {
 		t.Fatalf("prepare: %v", err)
 	}
-	if s := list(); !strings.Contains(s, "whisper-large-v3-turbo  compiled") || !strings.Contains(s, "All here and compiled") {
+	if s := list(); !strings.Contains(s, "cohere-transcribe-2.0-nano  compiled") || !strings.Contains(s, "All here and compiled") {
 		t.Errorf("the list after prepare:\n%s", s)
 	}
 	var j bytes.Buffer
@@ -127,7 +127,7 @@ func TestEnsureOwn(t *testing.T) {
 	ctx := context.Background()
 	var np *aiensure.NotPreparedError
 	if err := Ensure(ctx, app, PrepareOptions{Log: io.Discard}); !errors.As(err, &np) || np.Err != nil ||
-		!slices.Equal(np.Models, []string{"whisper-large-v3-turbo"}) || !slices.Equal(np.Prepare, []string{"whisper-large-v3-turbo"}) {
+		!slices.Equal(np.Models, []string{"cohere-transcribe-2.0-nano"}) || !slices.Equal(np.Prepare, []string{"cohere-transcribe-2.0-nano"}) {
 		t.Fatalf("a model of the definitions that is not here: %v (%+v)", err, np)
 	}
 

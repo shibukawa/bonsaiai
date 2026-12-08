@@ -192,10 +192,10 @@ func TestThroughBonsaiaid(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.Ready() || len(p.Items) != 1 || p.Target() != "intel" || p.Items[0].Model != "whisper-large-v3-turbo" || p.MachineGB() != 8 {
+	if p.Ready() || len(p.Items) != 1 || p.Target() != "intel" || p.Items[0].Model != "cohere-transcribe-2.0-nano" || p.MachineGB() != 8 {
 		t.Fatalf("plan through bonsaiaid for %q: %+v", p.Target(), p.Items)
 	}
-	if ls := p.Licenses(); len(ls) != 1 || ls[0].Model != "whisper-large-v3-turbo" {
+	if ls := p.Licenses(); len(ls) != 1 || ls[0].Model != "cohere-transcribe-2.0-nano" {
 		t.Errorf("licenses %+v", ls)
 	}
 	if counts.prepared.Load() != 0 {
@@ -230,10 +230,10 @@ func TestThroughBonsaiaid(t *testing.T) {
 	if !slices.ContainsFunc(details, func(d string) bool { return strings.Contains(d, "loading program.xml") }) {
 		t.Errorf("the compile's load bar is not told through bonsaiaid: %q", details)
 	}
-	if len(lines) == 0 || lines[0] != "converting whisper-large-v3-turbo" {
+	if len(lines) == 0 || lines[0] != "converting cohere-transcribe-2.0-nano" {
 		t.Errorf("lines %q", lines)
 	}
-	if !strings.Contains(log.String(), "converting whisper-large-v3-turbo") || !strings.Contains(log.String(), ": compiling") {
+	if !strings.Contains(log.String(), "converting cohere-transcribe-2.0-nano") || !strings.Contains(log.String(), ": compiling") {
 		t.Errorf("the run's log here: %q", log.String())
 	}
 	if !p.Ready() || !p.Compiled() {
@@ -262,10 +262,10 @@ func TestThroughBonsaiaid(t *testing.T) {
 	if again, _ := use.Get(ctx, rt); again != m {
 		t.Error("a second Get loaded again")
 	}
-	if ls := rt.Loaded(); len(ls) != 1 || ls[0].Model != "whisper-large-v3-turbo" {
+	if ls := rt.Loaded(); len(ls) != 1 || ls[0].Model != "cohere-transcribe-2.0-nano" {
 		t.Errorf("loaded %+v", ls)
 	}
-	if !strings.Contains(loadLog.String(), "loading whisper-large-v3-turbo") {
+	if !strings.Contains(loadLog.String(), "loading cohere-transcribe-2.0-nano") {
 		t.Errorf("the load's log here: %q", loadLog.String())
 	}
 	var words []string
@@ -276,7 +276,7 @@ func TestThroughBonsaiaid(t *testing.T) {
 	if _, err := m.Echo(ctx, "", nil); !errors.Is(err, ai.ErrNotPrepared) {
 		t.Errorf("a sentinel through bonsaiaid: %v", err)
 	}
-	if m.Name() != "whisper-large-v3-turbo" {
+	if m.Name() != "cohere-transcribe-2.0-nano" {
 		t.Errorf("Name %q", m.Name())
 	}
 	// Release unloads it in bonsaiaid; the next Get loads it again

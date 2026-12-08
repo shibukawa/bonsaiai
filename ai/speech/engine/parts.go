@@ -24,7 +24,8 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/transcribe"
 )
 
-// partsTranscribe are the parts of Whisper: on AMD's NPU the export of transcribe.PrepareAMD, on
+// partsTranscribe are the parts of Whisper: on AMD's NPU the export of transcribe.PrepareAMD (and
+// Cohere Transcribe's, of its recipe's exporter: transcribe.AMDToolOf), on
 // Apple's Neural Engine the Core AI export of its three programs (its name has the checkpoint's
 // max_target_positions: not known before its config.json is here, nil then), on the CPU and
 // Core ML the packages made here. The checkpoint's files when they are to be converted.
@@ -35,7 +36,7 @@ func partsTranscribe(e airole.PrepareEnv) ([]airole.Part, error) {
 	}
 	cpu := e.NPU.CPU(m)
 	if e.NPU.AMD() && !cpu {
-		return amdParts(e.Ctx, e.Base, transcribe.AMDExportName(e.Base.Name), transcribe.AMDTool, transcribe.AMDRecipe(e.Base), transcribe.IsIronExport, transcribe.AMDFiles), nil
+		return amdParts(e.Ctx, e.Base, transcribe.AMDExportName(e.Base.Name), transcribe.AMDToolOf(e.Base), transcribe.AMDRecipe(e.Base), transcribe.IsIronExport, transcribe.AMDFiles), nil
 	}
 	backend := e.NPU.Format
 	if cpu {

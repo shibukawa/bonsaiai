@@ -141,7 +141,7 @@ func TestPlanRunOpen(t *testing.T) {
 	}
 	// the two download together: their conversions are in the order the downloads end
 	slices.Sort(lines)
-	if len(lines) != 2 || lines[0] != "converting plamo-3-translate-0.8b" || lines[1] != "converting whisper-large-v3-turbo" {
+	if len(lines) != 2 || lines[0] != "converting cohere-transcribe-2.0-nano" || lines[1] != "converting plamo-3-translate-0.8b" {
 		t.Errorf("progress lines %q", lines)
 	}
 	if !p.Ready() || p.Compiled() {
@@ -243,13 +243,13 @@ func TestPlanRunOpen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if b, _ := stt.Get(ctx, rt); a != b || f.loads != 1 || a.name != "whisper-large-v3-turbo" {
+	if b, _ := stt.Get(ctx, rt); a != b || f.loads != 1 || a.name != "cohere-transcribe-2.0-nano" {
 		t.Errorf("loaded %d times (%p, %p), want once", f.loads, a, b)
 	}
 	if _, err := tts.Get(ctx, rt); err == nil || !strings.Contains(err.Error(), "not one of test's models") {
 		t.Errorf("a use the app did not register: %v", err)
 	}
-	if l := rt.Loaded(); len(l) != 1 || l[0].Use != "transcribe" || l[0].Model != "whisper-large-v3-turbo" || l[0].MemoryGB <= 0 {
+	if l := rt.Loaded(); len(l) != 1 || l[0].Use != "transcribe" || l[0].Model != "cohere-transcribe-2.0-nano" || l[0].MemoryGB <= 0 {
 		t.Errorf("loaded %+v", l)
 	}
 	// released and loaded again

@@ -22,7 +22,7 @@ import (
 // --language says it, and the text is greedy (internal/transcribe).
 type TranscribeCmd struct {
 	Files      []string `arg:"" type:"existingfile" name:"FILE" help:"The audio files of speech: WAV, MP3, FLAC, Ogg (Vorbis, Opus), WebM, M4A, AAC."`
-	Model      string   `short:"m" default:"transcribe" placeholder:"NAME" help:"The Whisper model: a name, a use or a family of models.yaml (transcribe, whisper:large-v3-turbo), a Hugging Face repository OWNER/NAME, or on AMD's NPU an export's directory (tools/amd/iron_whisper.py)."`
+	Model      string   `short:"m" default:"transcribe" placeholder:"NAME" help:"The transcription model: a name, a use or a family of models.yaml (transcribe, whisper:large-v3-turbo), a Hugging Face repository OWNER/NAME, or on AMD's NPU an export's directory (tools/amd/iron_whisper.py or iron_cohere_asr.py)."`
 	Language   string   `short:"l" placeholder:"CODE" help:"The language of the speech (ja, en, ...); none: detected in each 30 seconds."`
 	Translate  bool     `help:"Turn the speech into English text instead of its own language's."`
 	Timestamps bool     `help:"Print each segment with its start and end."`
@@ -104,8 +104,9 @@ func (c *TranscribeCmd) Run(ctx context.Context) error {
 func (c *TranscribeCmd) use(st ai.Store) (ai.Use[*speech.Transcriber], []ai.Definition, error) {
 	var d ai.Definition
 	name := c.Model
-	if dir := expandHome(c.Model); speechwire.IsWhisperExport(dir) {
-		// an export of tools/amd/iron_whisper.py, for AMD's NPU: a model like the definitions' own
+	if dir := expandHome(c.Model); speechwire.IsTranscribeExport(dir) {
+		// an export of tools/amd/iron_whisper.py or iron_cohere_asr.py, for AMD's NPU: a model like
+		// the definitions' own
 		d.Programs = map[string][]string{"iron": {absolute(dir)}}
 		name = "transcribe"
 	}

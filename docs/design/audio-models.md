@@ -8,8 +8,8 @@ All audio models run through one command, `bonsaiai-audio` (`generate`, `tts`, `
 
 | Model (models.yaml) | Use | Apple (Core AI) | Intel | AMD (IRON) | Memory (models.yaml) |
 |---|---|---|---|---|---|
-| `cohere-transcribe-2.0` (2B, Apache-2.0) | transcription (default from 16 GB) | lut8, all on the NE | IR (int8), not checked | see below (in progress) | estimate 2.6 GB (NE 2.04 GiB) |
-| `cohere-transcribe-2.0-nano` (450M, Apache-2.0) | transcription (default on 8 GB) | lut8, all on the NE | IR (int8), not checked | see below (in progress) | estimate 0.8 GB (NE 0.77 GiB) |
+| `cohere-transcribe-2.0` (2B, Apache-2.0) | transcription (default from 16 GB) | lut8, all on the NE | IR (int8), not checked | encoder + decoder graphs, subsampler on the host, decoder q8 (not yet run) | estimate 2.6 GB (NE 2.04 GiB) |
+| `cohere-transcribe-2.0-nano` (450M, Apache-2.0) | transcription (default on 8 GB) | lut8, all on the NE | IR (int8), not checked | as the 2B (not yet run) | estimate 0.8 GB (NE 0.77 GiB) |
 | `whisper-large-v3-turbo` (MIT) | transcription | lut8, all on the NE | IR (int8), checked on OpenVINO CPU only | encoder + decoder graphs, decoder q8 | apple 1.9 / amd 2.2 GB |
 | `LFM3-Audio-2B-TTS` (LFM Open 1.0) | speech | text model lut8, depthformer and codec fp16 | IR (int8), CPU only | text model q8, depthformer and codec graphs | apple 2.4 / amd 2.9 GB |
 | `magenta-realtime-2-small` (CC-BY 4.0) | music | all on the NE | IR, CPU only | SpectroStream decoder graph; LM, MusicCoCa, encoder on the CPU | apple 1.0 / amd 2.7 GB |
@@ -34,7 +34,7 @@ All audio models run through one command, `bonsaiai-audio` (`generate`, `tts`, `
 
 ### AMD: IRON graphs per model
 
-- The converter does not write AMD programs; each model has an IRON export in `tools/amd` (`iron_whisper.py`, `iron_lfm3speech.py`, `iron_moss_sfx.py` + `iron_moss_dac.py`, `iron_magenta.py`, `iron_supertonic.py`). Details in `../amd-npu-models.md`; shared IRON pieces in [amd.md](amd.md).
+- The converter does not write AMD programs; each model has an IRON export in `tools/amd` (`iron_whisper.py`, `iron_cohere_asr.py`, `iron_lfm3speech.py`, `iron_moss_sfx.py` + `iron_moss_dac.py`, `iron_magenta.py`, `iron_supertonic.py`). Details in `../amd-npu-models.md`; shared IRON pieces in [amd.md](amd.md).
 - `bonsaiai-audio` uses AMD when an AMD NPU is present and `BONSAIAI_BACKEND` is empty or `amd`/`xdna`/`iron` (`onAMD`). `PrepareAMD` (per package) takes the export from here, else from the sources, else exports with IRON and writes back. The key needs pinned sha256 in models.yaml (`chat.PinnedRecipe`); `extends` does not inherit sha256, so `MOSS-SoundEffect-v2.0-lut8` lists them again.
 - `iron.GraphProgram` turns a graph export into a `runner.Program`: meta `program` gives the program's shape; padded rows/columns are filled with 0 on input and cut on output. So the host code (sampling, MaskGIT, CFG, chunking) is shared with Apple/Intel.
 - Models without an AMD export (pitch, notes) fall to the CPU (`chat.ConvertedDevice`).
@@ -106,6 +106,15 @@ All audio models run through one command, `bonsaiai-audio` (`generate`, `tts`, `
 | `cohere-asr` | decoder, GQA (8 heads on 4) with per-head QK RMSNorm and RoPE, cross attention over the clip's positions (`xmask`, kept across steps with `SetInputF16` as the cross K/V), KV cache 512 (generation_config's max_length), tied logits |
 
 - `audio-frames` (3500, 35 s) is the encoder's window; `norm-scale` (`max`) how the RMSNorms' inputs are scaled before their squares. The 2B encoder's residual stream reaches 6948 (block 7 on: an outlier channel) while its first blocks and the decoder's embeddings stay under 6, and the query and key projections are under 0.5: squares overflow fp16 past 256 and underflow under 2.4e-4. `max` divides each row by its largest magnitude (`residualNorm`, `headNorm`: abs, reduce_max, real_div; the rsqrt's epsilon 2^-23, not `blocks.MaxAbsRMSNorm`'s 2^-14, which is 1.3 % of 1/1280). A fixed power of two (16) passed nano but NaN'd 2B block 11 (heads of queries under the fp16 subnormals).
+
+### AMD (`iron_cohere_asr.py`, 2026-12-08: written, not yet run on an NPU)
+
+- Host: the features and the subsampler (`cohereasr.Subsampler`, `subsample.go`: the three stride 2 convolutions in float32, the first and the pointwise ones as sgemm products; about 90 ms for 35 s on an M3) over the clip's frames alone (each stage's masked length is then its own, so nothing is masked), its output (positions, 4096) channel major; weights in the export's `subsampler.safetensors`. Matches transformers' input of `pre_encode.out` within 4e-7 (a 10 s English FLEURS clip, nano).
+- `encoder` graph: input (512, 4096) (438 positions padded to MHA's 512) and `mask` (512, width) (ones for the clip's positions); `pre_encode.out`, the blocks (2 a command, `--split`), the final norm, the projector and every decoder layer's cross K (`k_norm`) and V as outputs `out{2i}`, `out{2i+1}`. Keys bounded by the per-call `nk`; the convolution module's input times `mask`.
+- Heads of 96 (nano) and 160 (2B) padded to 128 and 192 (`--head-pad`) for IRON's MHA: [x0..x(d/2−1), 0, x(d/2)..x(d−1), 0] so that IRON's RoPE (column i with i + pad/2) pairs i with i + d/2, the angles past d/2 zero, the head norms' weights times sqrt(d/pad) and their epsilon times d/pad, V [v, 0] and o_proj's columns to match, MHA's scale d^−0.5. The depthwise convolution (9 taps) is nine row-broadcast products of a state holding the GLU's rows between 4 zero rows each side (`iron_dwconv1d.py` takes up to 7 taps and 128, 256, 512 or 1024 channels); the batch norm folded into the taps, the feed forwards' ½ into down_proj.
+- `decoder` graph: one token, inputs `x` (its embedding, `decoder/embed.bin`) and `angles` (its position's RoPE angles, cos and sin interleaved, computed by the host); self K/V cache 512 in states `k{i}`/`v{i}`, cross `xk{i}`/`xv{i}` (copied from the encoder's outputs a chunk), q8 GEMVs (q, k and v one; gate and up one; o_proj, the cross o_proj and down_proj add the residual), tied logits (16384).
+- A numpy mirror of the two graphs on the exporter's prepared weights against transformers (float32, a random clip of 225 positions): encoder output 2.1e-5 (nano) and 1.5e-4 (2B, pad 192 or 256) relative, cross K/V alike, decoder logits 8e-7 / 9e-6 with the same argmax. With bf16 rounding at the graphs' operators the random clip's encoder output drifts 7 % (nano) and 28 % (2B), less than transformers' own bf16 against its float32 on the same input (13 %, 42 %): the 2B's bf16 residual stream (6948 at most, a step of 32 there) is the open risk. On the bundled FLEURS clips with the same rounding and greedy decoding the mirror gives transformers' text for nano 8 of 10 (de en fr ja zh; one comma, one word) and 2B 5 of 6 (de en ja; one comma).
+- To check on the machine: `python tools/amd/iron_cohere_asr.py CHECKPOINT OUT --enc-weights medium --check`, `go run ./tools/amd/irongraph OUT/encoder` and `OUT/decoder`. If IRON's MHA does not take heads of 192, `--head-pad 256` (the mirror agrees as well).
 
 ### Host
 

@@ -50,6 +50,8 @@ On AMD's NPU it runs the export of `tools/amd/iron_lfm3speech.py`: the text mode
 
 On AMD's NPU (Ryzen AI 300 and later) Whisper runs the two graphs of `tools/amd/iron_whisper.py`, the encoder of a window and the decoder of one token, which keeps its KV cache on the NPU. The first run downloads the checkpoint and exports it with IRON (about 20 seconds once IRON's kernels are built; IRON's environment as [INSTALL_AMD.md](INSTALL_AMD.md) says, `BONSAIAI_IRON_ENV`), unless a source has the export (`whisper-large-v3-turbo.amd-npu2`). On a Ryzen AI 9 365 a window's encoder takes 0.84 seconds and the decoder 51 tokens a second: 88 seconds of English speech in 9 seconds, at about 2.1 GB (the NPU's pinned memory and the process's). `-m DIR` runs an export's directory.
 
+Cohere Transcribe runs there as the two graphs of `tools/amd/iron_cohere_asr.py` in the same way, its encoder's first convolutions (the subsampler) on the CPU; it has not been measured on an NPU yet (`cohere-transcribe-2.0-nano.amd-npu2`, `cohere-transcribe-2.0.amd-npu2`).
+
 ## Pitch and notes (SwiftF0, Basic Pitch)
 
 `go run ./cmd/bonsaiai-audio pitch voice.wav` gives the pitch of a voice or instrument every 16 ms with SwiftF0, and `go run ./cmd/bonsaiai-audio notes --midi song.mid song.wav` writes notes to MIDI with Basic Pitch. Both models are distributed as ONNX, and `internal/onnx` turns their static parts into NPU programs. On AMD machines they run on the CPU (as in the object detection section of [USAGE_IMAGE.md](USAGE_IMAGE.md), ONNX Runtime is used when it is installed).

@@ -28,8 +28,12 @@ func TestSpeechwireExports(t *testing.T) {
 		"codec/manifest.json": "{}", "tables.safetensors": "", "audio_tokenizer/config.json": "{}"}
 	whisper := map[string]string{"model.json": `{"kind":"whisper","rows":1500,"config":{"hidden":384}}`,
 		"decoder/manifest.json": "{}", "encoder/manifest.json": "{}"}
+	cohere := map[string]string{"model.json": `{"kind":"cohere_asr","rows":512,"config":{"hidden":768,"eps":2.3e-10}}`,
+		"decoder/manifest.json": "{}", "encoder/manifest.json": "{}", "subsampler.safetensors": "", "decoder/embed.bin": "",
+		"config.json": "{}", "tokenizer.json": "{}"}
 	dirs := map[string]map[string]string{
-		"speech": speech, "whisper": whisper, "empty": {},
+		"speech": speech, "whisper": whisper, "cohere": cohere, "empty": {},
+		"cohere-part":  {"model.json": `{"kind":"cohere_asr"}`, "decoder/manifest.json": "{}", "encoder/manifest.json": "{}"},
 		"speech-part":  {"model.json": `{"kind":"lfm3speech"}`, "text/manifest.json": "{}"},
 		"whisper-bad":  {"model.json": `{"kind":"whisper","rows":"x"}`, "decoder/manifest.json": "{}", "encoder/manifest.json": "{}"},
 		"whisper-part": {"model.json": `{"kind":"whisper"}`, "decoder/manifest.json": "{}"},
@@ -43,11 +47,12 @@ func TestSpeechwireExports(t *testing.T) {
 		if got, want := speechwire.IsSpeechExport(dir), isp.IsIronExport(dir); got != want {
 			t.Errorf("%s: speechwire.IsSpeechExport %v, speech.IsIronExport %v", name, got, want)
 		}
-		if got, want := speechwire.IsWhisperExport(dir), transcribe.IsIronExport(dir); got != want {
-			t.Errorf("%s: speechwire.IsWhisperExport %v, transcribe.IsIronExport %v", name, got, want)
+		if got, want := speechwire.IsTranscribeExport(dir), transcribe.IsIronExport(dir); got != want {
+			t.Errorf("%s: speechwire.IsTranscribeExport %v, transcribe.IsIronExport %v", name, got, want)
 		}
 	}
-	if !speechwire.IsSpeechExport(filepath.Join(root, "speech")) || !speechwire.IsWhisperExport(filepath.Join(root, "whisper")) {
+	if !speechwire.IsSpeechExport(filepath.Join(root, "speech")) || !speechwire.IsTranscribeExport(filepath.Join(root, "whisper")) ||
+		!speechwire.IsTranscribeExport(filepath.Join(root, "cohere")) {
 		t.Error("an export is not told")
 	}
 }

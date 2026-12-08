@@ -8,8 +8,8 @@
 
 | モデル (models.yaml) | 用途 | Apple (Core AI) | Intel | AMD (IRON) | メモリ (models.yaml) |
 |---|---|---|---|---|---|
-| `cohere-transcribe-2.0` (2B、Apache-2.0) | 書き起こし (16 GB からの既定) | lut8、全部 NE | IR (int8)、未確認 | 下を参照 (作業中) | 見積もり 2.6 GB (NE 2.04 GiB) |
-| `cohere-transcribe-2.0-nano` (450M、Apache-2.0) | 書き起こし (8 GB の既定) | lut8、全部 NE | IR (int8)、未確認 | 下を参照 (作業中) | 見積もり 0.8 GB (NE 0.77 GiB) |
+| `cohere-transcribe-2.0` (2B、Apache-2.0) | 書き起こし (16 GB からの既定) | lut8、全部 NE | IR (int8)、未確認 | 符号器と復号器のグラフ、サブサンプラはホスト、復号器は q8 (未実行) | 見積もり 2.6 GB (NE 2.04 GiB) |
+| `cohere-transcribe-2.0-nano` (450M、Apache-2.0) | 書き起こし (8 GB の既定) | lut8、全部 NE | IR (int8)、未確認 | 2B と同じ (未実行) | 見積もり 0.8 GB (NE 0.77 GiB) |
 | `whisper-large-v3-turbo` (MIT) | 書き起こし | lut8、全部 NE | IR (int8)、OpenVINO の CPU でだけ確認 | 符号器と復号器のグラフ、復号器は q8 | apple 1.9 / amd 2.2 GB |
 | `LFM3-Audio-2B-TTS` (LFM Open 1.0) | 読み上げ | 文のモデル lut8、depthformer と codec は fp16 | IR (int8)、CPU でだけ | 文のモデル q8、depthformer と codec はグラフ | apple 2.4 / amd 2.9 GB |
 | `magenta-realtime-2-small` (CC-BY 4.0) | 音楽 | 全部 NE | IR、CPU でだけ | SpectroStream の復号器のグラフ。言語モデル、MusicCoCa、符号器は CPU | apple 1.0 / amd 2.7 GB |
@@ -34,7 +34,7 @@
 
 ### AMD: モデルごとの IRON のグラフ
 
-- 変換器は AMD のプログラムを書かないので、モデルごとに `tools/amd` の IRON の書き出しがある (`iron_whisper.py`、`iron_lfm3speech.py`、`iron_moss_sfx.py` と `iron_moss_dac.py`、`iron_magenta.py`、`iron_supertonic.py`)。詳細は `../amd-npu-models.md`、共通の IRON の部品は [amd.md](amd.md)
+- 変換器は AMD のプログラムを書かないので、モデルごとに `tools/amd` の IRON の書き出しがある (`iron_whisper.py`、`iron_cohere_asr.py`、`iron_lfm3speech.py`、`iron_moss_sfx.py` と `iron_moss_dac.py`、`iron_magenta.py`、`iron_supertonic.py`)。詳細は `../amd-npu-models.md`、共通の IRON の部品は [amd.md](amd.md)
 - AMD の NPU があり `BONSAIAI_BACKEND` が空か `amd`/`xdna`/`iron` なら AMD で動く (`onAMD`)。パッケージごとの `PrepareAMD` が、手元、取得元、なければ IRON で書き出して取得元へ書き戻す。鍵には models.yaml の sha256 の固定が要る (`chat.PinnedRecipe`)。`extends` は sha256 を引き継がないので、`MOSS-SoundEffect-v2.0-lut8` にも同じものを書いた
 - `iron.GraphProgram` がグラフの書き出しを `runner.Program` にする: meta の `program` がプログラムの形を言い、詰めた行と列は入れるときに 0 で埋め、出すときに外す。そのためホストの道 (抽選、MaskGIT、CFG、チャンク) は Apple と Intel と同じ
 - AMD の書き出しのないモデル (pitch、notes) は CPU になる (`chat.ConvertedDevice`)
@@ -104,6 +104,15 @@
 | `cohere-asr` | 復号器。GQA (4 つに 8 ヘッド)、ヘッドごとの QK RMSNorm と RoPE、音声の位置の上のクロス注意 (`xmask` はクロスの K/V と同じく `SetInputF16` でステップをまたいで持つ)、KV キャッシュ 512 (generation_config の max_length)、出力層は埋め込みと共有 |
 
 - `audio-frames` (3500、35 秒) は符号器の窓。`norm-scale` (`max`) は RMSNorm の入力を 2 乗する前にどう縮めるか。2B の符号器の残差は 6948 に達する (ブロック 7 から、外れ値のチャネル) 一方で、最初のブロックと復号器の埋め込みは 6 未満、query と key の射影は 0.5 未満。fp16 の 2 乗は 256 を超えるとあふれ、2.4e-4 未満で 0 になる。`max` は行ごとに最大の絶対値で割る (`residualNorm`、`headNorm`: abs、reduce_max、real_div。rsqrt の epsilon は 2^-23。`blocks.MaxAbsRMSNorm` の 2^-14 は 1/1280 の 1.3 %)。固定の 2 のべき (16) は nano では通ったが、2B のブロック 11 で NaN になった (query のヘッドが fp16 の非正規化数より小さい)
+
+### AMD (`iron_cohere_asr.py`、2026-12-08: 書いたが NPU ではまだ動かしていない)
+
+- ホスト: 特徴とサブサンプラ (`cohereasr.Subsampler`、`subsample.go`: ストライド 2 の畳み込み 3 つを float32 で。1 つ目と点ごとのものは sgemm の積。M3 で 35 秒に約 90 ms) を音声のフレームだけで計算する (段ごとのマスクした長さがそのまま自分の長さになるので、何もマスクしない)。出力 (位置, 4096) はチャネル優先。重みは書き出しの `subsampler.safetensors`。transformers の `pre_encode.out` の入力と 4e-7 以内 (英語の FLEURS 10 秒、nano)
+- `encoder` のグラフ: 入力 (512, 4096) (438 の位置を MHA の 512 まで詰める) と `mask` (512, 幅) (音声の位置は 1)。`pre_encode.out`、ブロック (1 コマンドに 2 つ、`--split`)、最後の norm、projector、復号器の全層のクロスの K (`k_norm`) と V を出力 `out{2i}`、`out{2i+1}` に。キーは呼び出しごとの `nk` まで。畳み込みモジュールの入力には `mask` を掛ける
+- 96 (nano) と 160 (2B) のヘッドは、IRON の MHA のために 128 と 192 に広げる (`--head-pad`): [x0..x(d/2−1), 0, x(d/2)..x(d−1), 0] と並べ、IRON の RoPE (列 i と i + pad/2 を組にする) が i と i + d/2 を組にするように。d/2 より後ろの角度は 0、ヘッドの norm の重みは sqrt(d/pad) 倍で epsilon は d/pad 倍、V は [v, 0] で o_proj の列もそれに合わせ、MHA のスケールは d^−0.5。深さ方向の畳み込み (9 タップ) は、GLU の行の前後に 0 の行を 4 つずつ置いた状態から、行を放送した積 9 つで (`iron_dwconv1d.py` は 7 タップまでで、チャネルは 128、256、512、1024)。batch norm はタップに、フィードフォワードの ½ は down_proj に畳み込む
+- `decoder` のグラフ: 1 トークン。入力は `x` (その埋め込み、`decoder/embed.bin`) と `angles` (その位置の RoPE の角度、cos と sin を交互に、ホストが計算)。自分の K/V キャッシュ 512 は状態 `k{i}`/`v{i}`、クロスは `xk{i}`/`xv{i}` (チャンクごとに符号器の出力から写す)。q8 の GEMV (q、k、v を 1 つに、gate と up を 1 つに。o_proj、クロスの o_proj、down_proj は残差を足す)。出力層は埋め込みと共有 (16384)
+- 書き出しが用意した重みで 2 つのグラフを numpy で写し、transformers と比べた (float32、225 位置の乱数の音声): 符号器の出力は相対 2.1e-5 (nano) と 1.5e-4 (2B、192 でも 256 でも)、クロスの K/V も同じくらい、復号器の logits は 8e-7 / 9e-6 で argmax は同じ。グラフの演算ごとに bf16 に丸めると、乱数の音声の符号器の出力は 7 % (nano) と 28 % (2B) ずれる。同じ入力で transformers 自身の bf16 が float32 からずれる量 (13 %、42 %) よりは小さい。2B の bf16 の残差 (最大 6948、そこでのきざみは 32) が残る心配。同梱の FLEURS で同じ丸めと貪欲な復号をすると、nano は 10 本中 8 本 (de en fr ja zh。読点 1 つ、単語 1 つ)、2B は 6 本中 5 本 (de en ja。読点 1 つ) が transformers と同じ文
+- 実機での確かめ方: `python tools/amd/iron_cohere_asr.py CHECKPOINT OUT --enc-weights medium --check`、`go run ./tools/amd/irongraph OUT/encoder` と `OUT/decoder`。IRON の MHA が 192 のヘッドを取らなければ `--head-pad 256` (numpy の写しはこれでも合う)
 
 ### ホスト
 

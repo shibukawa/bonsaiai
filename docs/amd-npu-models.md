@@ -1504,3 +1504,31 @@ PlamoBiModel (前後両方を見る PLaMo の encoder)。それまで AMD の書
 - 精度 (Hugging Face の modeling_plamo.py を numpy の float32 で書き直した参照と、同じ語で): 行ごとの cosine 0.9993 以上、平均を取った埋め込みの cosine 0.99972〜0.99977 (Core ML の lut8 は 0.998)。文どうしの類似度は小数第 2〜3 位まで同じ
 - Ryzen AI 9 365 で: 128 のグラフ 176 ms (9 語の文)、1024 のグラフ 945 ms (482 語)。書き出し 20 秒。固定 1.89 GiB とプロセスの 0.08 GiB (models.yaml の memory を 1.3 から 2.1 に)
 - 未: 重みを q8 にする (固定とダウンロードは半分になる見込み。埋め込みの精度を確かめてから)、短い文が 128 のグラフ全体を回すこと (IRON の GEMM は塊の全行を回す)
+
+## 32. Cohere Transcribe 2: 書き起こし (`bonsaiai-audio transcribe`、2026-12-08、NPU ではまだ動かしていない)
+
+CohereLabs の cohere-transcribe-2.0 (2B) と -nano (450M) (Apache 2.0、14 の言語)。符号器は FastConformer (nano: 幅 768、24 ブロック、頭 8 (96 ずつ)。2B: 幅 1280、48 ブロック、頭 8 (160 ずつ))、復号器は幅 1024 (2B 8 層、nano 4 層、GQA 8 / 4、頭 128)。Apple の側の設計は design/audio-models.md の Cohere Transcribe 2。
+
+### 32.1 構成 (`tools/amd/iron_cohere_asr.py`)
+
+| 部分 | 中身 |
+|---|---|
+| ホスト | メル (`cohereasr.Features`) と subsampler (`cohereasr.Subsampler`: stride 2 の 3x3 の畳み込み 3 つ。最初のものと pointwise は sgemm、depthwise は 9 タップ。M3 で 35 秒に 90 ms)。クリップのフレームだけで回すと各段の長さが畳み込みの出力そのものになり、マスクで消すものがない。出力は位置 × 4096 (チャネルが先) で、重みは書き出しの `subsampler.safetensors` |
+| `encoder` | 入力 x (512, 4096) (438 位置を 512 に詰め、クリップの後はゼロ) と mask (512, 幅) (クリップの位置は 1)。`pre_encode.out`、ブロック (2 つずつ 1 コマンド、`--split`)、最後の RMSNorm、射影 (`encoder_bridge`)、復号器の各層の cross の鍵 (`k_norm` 後) と値。出力 out0.. は層 i の鍵 (2i) と値 (2i + 1)。注意の鍵は `nk` まで、畳み込みの入力は mask を掛ける |
+| `decoder` | 1 トークン: 入力 x (トークンの埋め込み、ホストが `decoder/embed.bin` から引く) と angles (その位置の RoPE の角度、cos と sin を交互に、ホストが計算)。自己注意は状態 `k{i}`、`v{i}` (512 × 4 × 128) の `pos` に書いて `n` まで、cross は状態 `xk{i}`、`xv{i}` を `nk` まで。q8 の GEMV (q、k、v は 1 つ、gate と up も 1 つ、o_proj、cross の o_proj、down_proj は残差を足す)、logits は埋め込みと共有 (16384) |
+
+- 頭の 96 と 160 は IRON の MHA (64 の倍数) のため 128 と 192 にゼロで詰める (`--head-pad`)。並びは [x0..x(d/2−1), 0, x(d/2)..x(d−1), 0] で、IRON の RoPE (列 i と i + pad/2) が本物の頭の i と i + d/2 を組にする。d/2 から先の角度は 0。頭の RMSNorm は重みに sqrt(d/pad)、epsilon に d/pad を掛けて本物の頭の norm にする。V は [v, 0]、o_proj の列も合わせ、MHA の scale は d^−0.5
+- depthwise の畳み込み (9 タップ、padding 4) は、GLU の行を前後 4 行ゼロの状態に書き、タップごとに行をずらして読んで (列ごとの重みを行に掛けて) 足す。`iron_dwconv1d.py` は 7 タップまでで、チャネルが 128、256、512、1024 のどれかでないと 8 列に分けられない。batch norm はタップとバイアスに、feed forward の ½ は down_proj に畳む
+- 残差は bf16 (2B の符号器で 6948 に達し、その辺りの刻みは 32)。numpy で 2 つのグラフを書き出しの重みのまま写したものは transformers (float32) と符号器の出力で 2.1e-5 (nano)、1.5e-4 (2B、詰め 192 と 256 とも) 合い、logits の argmax は同じ。演算ごとに bf16 に丸めると乱数の入力で 7 % と 28 % ずれる (transformers 自身の bf16 は同じ入力で 13 % と 42 %)。同じ丸めで同梱の FLEURS の音声を貪欲に復号すると、transformers の文と nano 10 本中 8 本 (de en fr ja zh。読点 1 つと語 1 つ)、2B 6 本中 5 本 (de en ja。読点 1 つ) が同じ
+
+### 32.2 手順
+
+```bash
+python tools/amd/iron_cohere_asr.py ~/models/cohere-transcribe-2.0-nano ~/models/cohere-transcribe-2.0-nano.amd-npu2
+python tools/amd/iron_cohere_asr.py ~/models/cohere-transcribe-2.0-nano /tmp/cohere-check --enc-weights medium --check   # IRON の参照と比べる書き出し
+go run ./tools/amd/irongraph /tmp/cohere-check/encoder
+go run ./tools/amd/irongraph /tmp/cohere-check/decoder
+go run ./cmd/bonsaiai-audio transcribe -m cohere-transcribe-2.0-nano -l ja speech.wav   # 書き出しは取得元から、なければ IRON で
+```
+
+2B で IRON の MHA が 192 の頭を取らないときは `--head-pad 256`。

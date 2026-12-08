@@ -50,6 +50,8 @@ AMD の NPU では `tools/amd/iron_lfm3speech.py` の書き出しで動きます
 
 AMD の NPU (Ryzen AI 300 以降) では、Whisper は `tools/amd/iron_whisper.py` の 2 つのグラフ (窓ごとの符号器と、1 トークンずつの復号器。復号器の KV キャッシュは NPU に置きます) で動きます。初回は、取得元に書き出し (`whisper-large-v3-turbo.amd-npu2`) がなければ、チェックポイントを落として IRON で書き出します (IRON のカーネルが揃っていれば約 20 秒。IRON の環境は [INSTALL_AMD.ja.md](INSTALL_AMD.ja.md) のとおり、`BONSAIAI_IRON_ENV`)。Ryzen AI 9 365 で、30 秒の窓の符号器が 0.84 秒、復号が 1 秒に 51 トークンで、88 秒の英語を 9 秒で書き起こしました (NPU の固定メモリとプロセスで約 2.1 GB)。`-m DIR` で書き出したディレクトリを動かせます。
 
+Cohere Transcribe も同じように `tools/amd/iron_cohere_asr.py` の 2 つのグラフで動きます。符号器の最初の畳み込み (subsampler) は CPU で回します。NPU ではまだ測っていません (`cohere-transcribe-2.0-nano.amd-npu2`、`cohere-transcribe-2.0.amd-npu2`)。
+
 ## 音高と音符 (SwiftF0、Basic Pitch)
 
 `go run ./cmd/bonsaiai-audio pitch voice.wav` は SwiftF0 で声や楽器の音高を 16 ms ごとに、`go run ./cmd/bonsaiai-audio notes --midi song.mid song.wav` は Basic Pitch で音符を MIDI に出します。どちらも ONNX で配られるモデルで、`internal/onnx` が静的な部分を NPU のプログラムにします。AMD の機械では CPU で動きます ([USAGE_IMAGE.ja.md](USAGE_IMAGE.ja.md) の物の検出の節と同じく、ONNX Runtime があればそれを使います)。
