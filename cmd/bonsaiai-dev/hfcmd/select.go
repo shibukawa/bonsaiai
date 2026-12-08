@@ -588,15 +588,11 @@ func (r *row) layerLabel() string {
 	return strings.Join(s, "+")
 }
 
-// bytes is the size of what goes to Hugging Face of the row (packed as the layers hold it).
+// bytes is the size of what goes to Hugging Face of the row: the entries' files (unpacked, stage).
 func (r *row) bytes() int64 {
 	var n int64
 	for _, f := range slices.Concat(r.entries, r.prebuilt) {
-		if f.got.Pack != nil {
-			n += f.got.Pack.Size
-		} else {
-			n += f.got.Bytes()
-		}
+		n += f.got.Bytes()
 	}
 	return n
 }

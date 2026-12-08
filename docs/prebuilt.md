@@ -27,7 +27,7 @@
 実装で決めたこと (設計に足したもの):
 
 - **道具だけが違うエントリも `vN` として上げる** (`bonsaiai-dev models hf push` だけ。`plan -v` に「made with other tools」と出す)。`vN` を読む BonsaiAI は道具の hash を見ないので、同じことになる。2026-11-21 の NAS の AMD の書き出しは、どれも今の `tools/amd` より前の道具で作られている (鍵は違うが、道具の hash のほかは同じ)。上げる前に、その書き出しで今のコードが動くかを確かめる。実行時のほうは、同じ鍵 (同じバイト) のときだけ `v0-HASH` を読む
-- 上げるときの `entry.json` は取得元のものをそのまま置く。`v0-HASH` から上げるものだけは、版と場所を書き換えて書き直す (中のファイルと詰めたものは同じバイト)
+- 上げるときの `entry.json` は取得元のものをそのまま置く (詰めてあったものは `pack` を除いて書き直す。2 節)。`v0-HASH` から上げるものだけは、版と場所を書き換えて書き直す (中のファイルは同じバイト)
 - 候補の行は状態の順 (上げられるもの、上げ済み、足りないもの)、その中は名前の順
 - **Core AI の書き出しは版 (`vN`) のエントリだけを上げる** (2026-11-21 に決めた)。取得元には、今のコードがもう作らない名前の書き出しが、今の鍵のまま残っている (Anima の大きさごとの書き出しと、全部の大きさを 1 つにした書き出し。LFM3-1.7B では合わせて 17 GB、FLUX.2 klein では 65 GB)。名前だけではどれが今のものか分からないので、版を書いたあと `bonsaiai-dev models package MODEL/coreai` を実行する (Linux でも Mac でも。Mac でそのモデルを一度動かすのと同じ)。今のコードが探す名前だけが、同じ鍵の `v0-HASH` から取られて `vN` として取得元に書き戻される (作り直しは要らない)。AMD の書き出しはレシピから名前が決まるので、`v0-HASH` からも上げる
 - **表 (`any`) は Apple の行にだけ付ける**。表を読むのは Core AI の準備で、AMD の書き出しは自分の中に表を持っている
@@ -66,22 +66,24 @@ README.md                                  モデルカード (3 節)
 LICENSE                                    元のライセンスの写し (NOTICE があればそれも)
 config.json                                目録: 置いた entry の一覧。bonsaiai が取る前に 1 回読む (名前は 3 節のダウンロード数のため)
 amd-xdna2/Qwen3.5-0.8B.amd-npu2-q6/v1/
-  entry.json                               取得元のものをそのまま
-  files.tar.zst                            取得元のものをそのまま
-coreai/Qwen3.5-0.8B.coreai/v1/{entry.json,files.tar.zst}
+  entry.json                               取得元のものから pack を除いたもの
+  manifest.json, *.bin, ...                書き出しのファイルそのまま (取得元の files.tar.zst を展開したもの)
+coreai/Qwen3.5-0.8B.coreai/v1/{entry.json,*.aimodel/...}
 coreai-h14g/flux.2-klein-4b-...-v1.coreai/v0-1a2b3c4d/{entry.json,prebuilt.tar.zst}
 any/tables.safetensors/v0-5e6f7a8b/{entry.json,tables.safetensors}
-any/tokenizer/v0-b841e97e/{entry.json,files.tar.zst}             tokenizer の binary (Mac が tokenizer.json を元から取らない)
-any/Qwen3.6-35B-A3B/v0-207ccf5b/{entry.json,files.tar.zst}       CPU が回す専門家の pack (gpt-oss、Qwen3.6。Mac が checkpoint を読まない)
+any/tokenizer/v0-b841e97e/{entry.json,...}             tokenizer の binary (Mac が tokenizer.json を元から取らない)
+any/Qwen3.6-35B-A3B/v0-207ccf5b/{entry.json,...}       CPU が回す専門家の pack (gpt-oss、Qwen3.6。Mac が checkpoint を読まない)
 ```
 
 - 中は取得元の `converted/MODEL/` の下と同じ並び。HF のパス `TARGET/EXPORT/VERSION/FILE` = 取得元の `converted/MODEL/TARGET/EXPORT/VERSION/FILE`
-- **取得元のエントリをバイトのまま置く。** AMD と Core AI の書き出しは取得元で既に 1 つに詰めてある (`files.tar.zst`、`store.Packs`)。prebuilt も 1 つ (`coreai.BundleFile`)、表は 1 ファイル。だから HF でも 1 エントリはほぼ「`entry.json` と 1 ファイル」になる
-  - FLUX.2 klein の AMD の書き出しも、NAS では詰めてある (673 ファイル、16.0 GB → 12.5 GB の 1 ファイル)。ばらなのは手元のキャッシュ (使うために展開したもの) だけ
-  - 上げるときに展開も書き直しもしない。読む側は取得元から読むのと同じ道 (詰めたものを落とし、sha256 を見て展開する) を通る
-  - ファイルの数が少ないので、匿名のダウンロードの要求の数の制限に当たりにくい。上げるのも簡単
-  - 失うもの: 版の間の Xet の重複除去 (zstd の出力は、中の 1 ファイルが変わるとその後ろが変わる)。公開のリポジトリは容量が無料なので受け入れる
-- **大きさ**: 一番大きい詰めたものは Qwen3.6-35B-A3B の `-q4-p128` で 22.65 GB (中身 34.8 GB)。HF の 1 ファイルの上限は 50 GB で、推奨は 20 GB。20 GB を超えるものは、詰めたものを 16 GiB ごとに切って置く (`files.tar.zst.000`、`.001`、... `entry.json` の `pack` に部分の大きさと sha256 の並び)。読む側はつないで 1 本として読む (zstd の流れのまま展開できる)。取得元でも同じ形にしてよい (S3 の 1 オブジェクトの上限 5 TB には関係ないが、WebDAV の NAS の 1 ファイルの上限が低いものにも効く)
+- **HF には詰めずに、ファイルのまま置く** (2026-12-08 に変えた。それまでは取得元の `files.tar.zst` をそのまま上げていた)。HF にはモデルを zstd で詰めて置く習慣がなく、Xet がファイルを塊に分けて重複を除くので、詰めると損をする
+  - 取得元 (NAS) では今までどおり詰める (`store.Packs`: AMD、Core AI、Core ML、QNN の書き出し)。WebDAV ではファイルごとに PUT と MOVE がかかり、AMD の ELF は 60 分の 1 に縮むので
+  - 上げるとき (`stage`) に取得元の詰めたものを作業場所に落とし、`store.Unpack` で展開して (ファイルごとに entry.json の sha256 と照らす) 置く。`entry.json` は `pack` を除いて書き直す。`files`、`recipe`、`key` は同じなので `Digest` も `takes` も変わらない
+  - 読む側は `entry.json` に `pack` がなければファイルを 1 つずつ (`FetchStreams` 本並べて) 落とす (`store.materialize`)。HF から取って書き戻す取得元 (NAS) に置くときは `PutEntry` がまた詰める。前の push の詰めたままのエントリも `pack` を見てそのまま読める
+  - 得るもの: 版の間の Xet の重複除去 (変わらない bank や ELF は送り直さず、落とし直しも塊の分だけ)。HF のページでファイルが見える。20 GB を超える詰めたものを切る仕組みも要らない
+  - 失うもの: 落とす量が詰めた分だけ増える (FLUX.2 klein の AMD で 12.5 GB → 16.0 GB)、ファイルの数 (同じく 673)。HF の推奨 (1 フォルダ 1 万、1 リポジトリ 10 万ファイル) には収まる
+  - prebuilt (`coreai.BundleFile`、`prebuilt.tar.zst`) は entry の `files` の 1 つで、Mac が読む形そのものなので、これまでどおり詰めたまま
+- **大きさ**: HF の 1 ファイルの上限は 50 GB で、推奨は 20 GB。詰めていたときは Qwen3.6-35B-A3B の `-q4-p128` の詰めたもの (22.65 GB) が推奨を超えたが、ファイルのままなら 1 つ 1 つは書き出しの中のファイル (bank ごと) の大きさになる
 - **版のフォルダは一度置いたら変えない。** 同じ `vN` に別の中身を上げようとしたら、道具はエラーにする (版を上げる)
 - **履歴を消さない。** 各リリースは HF のコミットを固定して読む (5.1 節) ので、古いコミットが残っていれば古いリリースは動き続ける。新しいコミットで古い版のフォルダを消してもよい (消したコミットより前を固定したリリースは読める)。`super_squash_history` (履歴をまとめて古いコミットを消す) は使わない
 - ブランチは `main` だけ。staging は持たない (確かめてから上げるので。4.3 節)
@@ -210,8 +212,8 @@ candidate                           license         pinned  version  chips  hf  
 
 ### 4.4 上げる
 
-1. **置き場所を作る**: `cache.Root()/work/hf/<モデル>/`。取得元の `entry.json` と詰めたもの (`files.tar.zst`) を、そのまま落として置く (展開しない)。sha256 は `entry.json` の `pack` と照らす。`file://` の取得元ならハードリンク。20 GB を超えるものは 2 節のとおり切る
-2. **`entry.json` はそのまま** (`Path` は取得元の中のパスで、HF では前に `converted/MODEL/` を付けたものと読む)。`files`、`recipe`、`made_by` が同じなので、読む側の `takes` が取得元と同じに働く
+1. **置き場所を作る**: `cache.Root()/work/hf/<モデル>/`。取得元の詰めたもの (`files.tar.zst`) は `cache.Root()/work/hf-pack/` に落とし (sha256 は `entry.json` の `pack` と照らす)、置き場所に展開する (2 節)。詰めていないエントリはファイルをそのまま落とす
+2. **`entry.json` は `pack` を除くほかはそのまま** (`Path` は取得元の中のパスで、HF では前に `converted/MODEL/` を付けたものと読む)。`files`、`recipe`、`made_by` が同じなので、読む側の `takes` が取得元と同じに働く
 3. **README.md、LICENSE、目録 (`config.json`) を作る** (3 節)。LICENSE は元のリポジトリから取る (`license.url` が別のページならカードにリンクだけ)
 4. **HF に上げる**: `hf upload-large-folder <上げる先> <置き場所> --repo-type model` (huggingface_hub と hf_xet。トークンは 4.6 節で得たものを子のプロセスの `HF_TOKEN` にだけ渡す)。リポジトリがなければ、確かめてから (端末で y/N) 公開で作る
    - Go で Xet のプロトコルを書かない。上げるのは開発者の機械だけなので、Python の `hf` に任せる (`uv tool install huggingface_hub`)。`hf` がなければ入れ方を出して止める
@@ -454,7 +456,7 @@ samples が既定で使うモデルを先に配る。samples を試す人がチ�
 - 1 モデル 1 リポジトリ、中は対象のフォルダ (`amd-xdna2`、`coreai`、`coreai-<チップ>`、`any`)。名前はコードの対象のまま
 - AMD は OS で分けない (Linux と Windows で同じファイル)
 - Apple の汎用版は `coreai`。チップ別 (`coreai-<チップ>`) は重みなしの差分で、ないチップは汎用版で動く
-- HF には取得元のエントリをバイトのまま (詰めた `files.tar.zst` のまま) 置く。20 GB を超えるものは切る。版のフォルダは変えない。ブランチは `main` だけ。履歴は消さない
+- HF には取得元のエントリのファイルを詰めずに置く (2026-12-08 に変えた。2 節)。取得元 (NAS) では詰める。版のフォルダは変えない。ブランチは `main` だけ。履歴は消さない
 - 各リリースは models.yaml の `hub` の、**対象ごとの** HF のコミットを固定して読む (`amd-xdna2`、`apple`、例外に `coreai-<チップ>`。のちの対象も同じ形で足す)。`bonsaiai-dev models hf push` が上げたあとに、上げた対象の行まで書き換える。これがロックファイルで、新旧のリリースが同じリポジトリで動く
 - `bonsaiai-dev models hf check` (足りないもの、版の上げ忘れ、固定の書き忘れ) と、ネットのいらない `go test` の検査を持つ
 - 上げるのは版 (`vN`) のあるものだけ (prebuilt と表は中身の鍵の `v0-HASH` でよい)。元のコミットの固定が必須
@@ -471,11 +473,10 @@ samples が既定で使うモデルを先に配る。samples を試す人がチ�
 
 - 書くための device flow (今はトークンを貼るか `HF_TOKEN` / `hf auth login`)。BonsaiAI の OAuth アプリに `write-repos` を足すか
 - gated で断られたときに止める (今は手元の変換に進む)
-- 20 GB を超える書き出しを切る形 (`files.tar.zst.000` ...) と、それを読む側
+- 1 つで 50 GB を超えるファイルができたときの扱い (詰めずに置くようにしたので、詰めたものを切る形は要らなくなった)
 
 - Intel (OpenVINO IR) を配るか。今は取得元でも共有していない
 - 確かめた結果の形 (`--checked` の JSON) と、それを作る手順 (`bonsaiai-dev check` の出力から作れるか)
 - 目録 (`config.json`) の形 (BonsaiAI が取る前に 1 回読む。ダウンロード数の条件にも使う)
 - huggingface.js の一覧に `bonsaiai` を足す PR を出す時期 (3 節)
-- 詰めたものを切る大きさ (16 GiB) と、取得元でも同じ形にするか
 - 古い版を消す基準 (どのリリースまで支えるか)
