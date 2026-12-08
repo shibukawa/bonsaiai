@@ -20,6 +20,7 @@
 | `bonsaiai-dev models package MODEL[/TARGET]` (どの OS でも、その対象向けに用意して書き戻す) | `cmd/bonsaiai-dev/modelscmd`、`airole.For` / `ForTarget`、`chat.ActAsChip` | 済み (2026-11-21)。アプリの初回と同じ `airole.Role.Prepare` を、対象の NPU として呼ぶ (読み込まない)。AMD のチャットのモデルは今までの IRON の書き出し (変種ごと)。Core AI は M1 と M2 (それ以降の代表) の 2 通り: M1 だけ書き出しが違う (`wholeSlower`、`neuralEngineHold`)。Linux で M1 として作った Qwen3-0.6B の鍵は、NAS にある Mac の書き出しと同じだった |
 | `bonsaiai-dev models fetch MODEL[/TARGET]` (変換せずに、チェックポイントと取得元にある変換を手元へ) | `modelscmd/fetch.go`、`llm.WithFetchOnly` / `MayConvert` | 済み (2026-11-21)。export と同じ準備を変換なしで走らせ、取得元にないものは一覧に出す。HF から落としたものは書き戻す取得元にも入る |
 | `bonsaiai-dev models hf plan / push / check` | `cmd/bonsaiai-dev/hfcmd` | 済み (下の 4 節)。手元の 1 回の走りで、取得元から選ぶ、置き場所を作る、prebuilt を書き出しのプログラムで照らす、カード・LICENSE・`config.json` を作る、`hf upload-large-folder`、models.yaml の固定、上がったかの確かめ |
+| `bonsaiai-dev models hf card` | `hfcmd/cardcmd.go` | 済み (2026-12-08)。上げるものがないときに、カード (`README.md`) だけを作り直して上げる。固定は動かさない (3 節) |
 | 書く権限の確かめ (`whoami-v2`) とトークンを貼る | `hfcmd/api.go`、`console.ReadSecret` | 済み。**書くための device flow はまだ** (トークンを貼るか `HF_TOKEN` / `hf auth login`) |
 | 20 GB を超える書き出しを切る | | まだ (今の最大は Qwen3.6 の 22.65 GB) |
 | `bonsaiai-dev models hf check --remake`、gated の同意の文と欄の写し (`extra_gated_fields`) | | まだ (同意の文は BonsaiAI が書いた一文) |
@@ -40,7 +41,9 @@
 | `amd-xdna2` | IRON の書き出し (ELF、xclbin、バンク、manifest)。`iron_export_lm.py` のレシピの版 (`variants` で増える `-p16`、`-p128` など) ごと | AMD の XDNA2 (Strix Point ほか)。**Linux と Windows で同じもの** | model-recipes.yaml に `amd` のレシピのあるモデル |
 | `coreai` | Core AI の `.aimodel` (端末によらない MLIR バイトコードと重み) | macOS 27 以降のどの Mac も。初回はその Mac で ANE 向けにコンパイルする | Core AI の書き出しのあるモデル全部 |
 | `coreai-<チップ>` (`coreai-h14g` など) | `coreai-build` の結果。重みなし (`coreai` の `main.mlirb` から組み立てる)。1 つ数十 MB | そのチップの Mac。初回のコンパイルが短くなる | 効く画像のモデルだけ (FLUX.2 klein、Anima)。チャットは配らない (初回が遅くなる: distribution.md) |
-| `any` | 埋め込みの表 (`tables`) | どれも | 表のあるモデル。これがあればチェックポイントを落とさずに済む |
+| `qnn-<HTP>` (`qnn-v73`、`qnn-v81`) | QAIRT でオフラインにコンパイルしたパッケージ (コンテキスト、表、config.json、トークナイザー) | その HTP の Snapdragon の Windows on Arm (v73 = Snapdragon X、v81 = Snapdragon X2)。チェックポイントも何も落とさず、コンパイルもしない | model-recipes.yaml の `qualcomm.prebuild` のあるモデル |
+| `coreml` | CPU のプログラム (Core ML のパッケージと `.onnxpart`。BonsaiAI の実行器がどの OS でも動かす) | NPU で動かさない機械 | CPU で動くモデル (YuNet など) |
+| `any` | どの NPU も読むもの (埋め込みの表 `tables`、トークナイザー、CPU が回す専門家の pack) | どれも | 表のあるモデル。これがあればチェックポイントを落とさずに済む |
 
 - **AMD は OS で分けない。** Windows は XRT (xrtshim) を通るが、読むファイルは Linux と同じバイト ([design/amd.md](design/amd.md))。`linux-xdna2` のような名前にはせず、Windows はモデルカードに「未確認」と書く。世代を分ける日 (XDNA1) が来ても、対象の名前 (`amd-xdna1`) で分かれる
 - **Apple の汎用版は `coreai`。** `coreai-build` が落ちるチップ (M1 Pro / Max / Ultra、M2 Pro / Ultra、M3 Pro / Ultra、h15m、A18) と M6 は、`coreai-<チップ>` がないので `coreai` だけを落としてその Mac でコンパイルする。今の仕組みが既にそう動く (`coreai.FetchPrebuilt` がなければ端末でコンパイル)。汎用版を別に作る必要はない
@@ -90,7 +93,9 @@ any/Qwen3.6-35B-A3B/v0-207ccf5b/{entry.json,...}       CPU が回す専門家の
 
 ## 3. モデルカード (`README.md`)
 
-道具が models.yaml と entry.json から作る。手で書き足す欄 (確かめた結果の補足) は `<!-- bonsaiai:keep -->` から下に書き、作り直しても残す。
+道具 (`card`、`cmd/bonsaiai-dev/hfcmd/stage.go`) が models.yaml と目録 (`config.json`) から作る。モデルごとの原稿は持たない: 変わるのは models.yaml の値 (名前、`from`、`license`、`about`、`content`、`machine`、`memory`、`bytes`、`kind` と `features`) と、置いたエントリだけ。手で書き足す欄 (確かめた結果の補足) は HF のカードの `<!-- bonsaiai:keep -->` から下に書く。`push` は HF の今の README.md のその下を読み、作り直したカードの最後に付ける (2026-12-08 に実装)。
+
+カードは `push` のたびに (上げるエントリが 1 つでもあれば) 作り直す。上げるものがないときにカードだけを直すのは `bonsaiai-dev models hf card [MODEL...]` (2026-12-08): カードの型や models.yaml の `about`、`memory`、`bytes`、`license` を変えたとき。HF の `main` の `config.json` (目録) と models.yaml から `push` と同じカードを作り、HF の今のものと違えば `README.md` だけを `hf upload` で上げる (keep の欄は残す)。`config.json` もエントリも変えず、models.yaml の固定 (コミット) も動かさない (実行はカードを読まないので、固定したコミットのままでよい)。`--dry-run` は変わるカードを出すだけ。モデルを書かなければ、`hub` が名前空間のリポジトリを書いたモデル全部 (聞いてから。`--all` で聞かない)
 
 ```yaml
 ---
@@ -98,9 +103,13 @@ license: apache-2.0              # models.yaml の license.id。HF にない ID 
 base_model: Qwen/Qwen3.5-0.8B
 base_model_relation: quantized   # 元のモデルのページの「量子化」に並ぶ
 library_name: bonsaiai
-tags: [bonsaiai, npu, amd-xdna2, coreai, apple-neural-engine]
+pipeline_tag: text-generation    # kind と features から (下)。合うものがなければ書かない
+tags: [bonsaiai, npu, amd-xdna2, ryzen-ai, coreai, apple-neural-engine]   # 置いたフォルダから。content: [nsfw] は not-for-all-audiences
 ---
 ```
+
+- `pipeline_tag` は HF のタスクで、タスクの絞り込みに並ぶ。chat は text-generation (`features` に vision は image-text-to-text、audio は audio-text-to-text、両方は any-to-any、translation は translation)、embedding は feature-extraction、transcribe は automatic-speech-recognition、speech は text-to-speech、image は text-to-image、depth は depth-estimation、face-detect と detect は object-detection、pose は keypoint-detection、ocr は image-to-text、label は zero-shot-image-classification、segment は mask-generation、music と sfx は text-to-audio。decision、pitch、notes は書かない
+- tags: `bonsaiai`、`npu` と、置いたフォルダの種類ごとに `amd-xdna2` `ryzen-ai` / `coreai` `apple-neural-engine` / `qnn` `qualcomm-hexagon` / `coreml` `cpu`
 
 **元のモデルから「量子化」として見せる**: HF の model tree。カードの `base_model` と `base_model_relation: quantized` で、元のモデルのページの横の欄 (Model tree の Quantizations) に並ぶ。
 
@@ -117,13 +126,18 @@ tags: [bonsaiai, npu, amd-xdna2, coreai, apple-neural-engine]
 - 詰めたもの (`files.tar.zst`) を数える条件にはしない。1 回の取得で対象やファイルの数だけ数えてしまう
 - 中身は `{"bonsaiai": {"format": 1, "model": ..., "entries": [...]}}` だけにし、`model_type` や `architectures` は書かない。transformers の設定ファイルと同じ名前なので、HF のページや `AutoConfig` が読みに来たときに妙に見えることがある。最初の 1 モデルで、HF のページの見え方 (タグ、ウィジェット) とダウンロード数が増えることを確かめる。困る見え方になったら名前を変える (数えるのを諦めるか、登録を急ぐ)
 
-本文:
+本文 (この順):
 
-- 使い方: `bonsaiai-chat -m Qwen3.5-0.8B` だけ (BonsaiAI が自分で探して落とす)。自分の分だけ手で落とすなら `hf download bonsaiai/Qwen3.5-0.8B --include "amd-xdna2/*"`
-- 対象ごとの表: フォルダ、形式 (q6、lut8)、大きさ、作った BonsaiAI のコミット、確かめた機械 (`entry.json` の `made_by` と、上げるときに付けた検証の結果)
-- チップの対応表 (`coreai-h14g` = M2 など)。prebuilt のないチップは `coreai` で動くこと
-- 元のモデル (リポジトリとコミット)、ライセンス、条件 (`license.terms`)。表示の義務のあるもの (CC-BY の Magenta RT 2 の帰属など)
-- Windows (XRT) は未確認
+1. 題 `<モデル> for NPUs (bonsaiai)` と、**BonsaiAI でしか動かない**ことの注記 (transformers、llama.cpp、ONNX のモデルではなく、`config.json` は transformers の設定でなく BonsaiAI の目録)。`config.json` の名前で transformers のモデルに見えないように
+2. models.yaml の `about` (何のモデルか、一文)
+3. 元のモデル (リポジトリとコミット)。性能や使い方は元のカードに任せる
+4. ライセンスと条件 (`license.terms`)。PLaMo は「Built with PLaMo」と商用の登録。`content: [nsfw]` は、NSFW の絵を作ることがあり、許すまで BonsaiAI が動かさないこと
+5. 使い方: `<コマンド> -m <モデル>` だけ (BonsaiAI が自分で探して落とす。コマンドは `kind` から: `bonsaiai-image generate`、`bonsaiai-audio transcribe` など)。自分の分だけ手で落とすなら `hf download bonsaiai/<モデル> --include "amd-xdna2/*"`
+6. **Runs on** (NPU 向けであることの表): 置いたフォルダの種類ごとに 1 行。NPU (世代)、OS (AMD の Linux は確認済み、Windows (XRT) は未確認)、フォルダ、models.yaml のその vendor の `machine` (推す機械のメモリ)、`memory` (動かして使う量)、`bytes` (落とす量)。Core AI があればチップの対応表 (`coreai-h14g` = M2 など) と、prebuilt のないチップは `coreai` を初回にコンパイルすること
+7. **What is here**: エントリごとのフォルダ、中身、大きさ、作った日 (`entry.json` の `made`)。続けてフォルダの種類ごとの説明 (置いたものだけ) と `original/OWNER/NAME`、`config.json`
+8. `<!-- bonsaiai:keep -->` と、その下の手で書いた分
+
+まだのもの: 作った BonsaiAI のコミットと確かめた機械の列 (entry.json に持っていない)、表示の義務のあるものの帰属 (CC-BY の Magenta RT 2 など。今は `license.terms` に書く)。
 
 ## 4. 上げる道具: `bonsaiai-dev models hf push`
 
@@ -132,6 +146,7 @@ bonsaiai-dev models hf plan [SEL...]           何を上げるかを出すだけ
 bonsaiai-dev models hf sizes [N:MODEL...] [--write models.yaml]   ダウンロード量と、ディスクに残る量 (models.yaml の disk)
 bonsaiai-dev models hf push [SEL...] [--dry-run] [--all]
 bonsaiai-dev models hf check [MODEL...] [--remake]
+bonsaiai-dev models hf card [MODEL...] [--dry-run] [--all]   カードだけを作り直して上げる (3 節)
 
 SEL = [N:]MODEL[/TARGET]
   plamo-3-translate-2b                全部の対象、それぞれ一番前の層から
@@ -234,6 +249,7 @@ candidate                           license         pinned  version  chips  hf  
 
 ```
 bonsaiai-dev models hf check [MODEL...] [--remake]
+bonsaiai-dev models hf card [MODEL...] [--dry-run] [--all]   カードだけを作り直して上げる (3 節)
 ```
 
 `hub` のあるモデルごとに `chat.Plan` (4.1 節) の place を出し、models.yaml が固定した HF のコミットで次を見る。1 つでもあれば 0 以外で終わる。リリースの前と、`bonsaiai-dev models hf push` のあとに走らせる。
