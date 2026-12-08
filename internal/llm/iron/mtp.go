@@ -21,6 +21,14 @@ func (m *Model) MTPRows() int {
 	return m.mtp.m.Inputs[0].Shape[0]
 }
 
+// MTPCache is the positions the MTP layer's cache holds: its rows in the manifest, else the context.
+func (m *Model) MTPCache() int {
+	if r := m.Manifest.CacheRows["mtp.layers.0.cache.keys"]; r > 0 {
+		return r
+	}
+	return m.Manifest.Config.MaxSeqLen
+}
+
 // MTP runs the MTP layer on ids (MTPRows of them) at its own positions from start, right after the
 // model's call whose rows it reads, and returns each row's logits.
 func (m *Model) MTP(ctx context.Context, ids []int32, start int) ([][]float32, error) {
@@ -35,8 +43,8 @@ func (m *Model) MTP(ctx context.Context, ids []int32, start int) ([][]float32, e
 	if len(ids) != R {
 		return nil, fmt.Errorf("iron: %d tokens for the MTP layer, the version takes %d", len(ids), R)
 	}
-	if start < 0 || start+R > m.Manifest.Config.MaxSeqLen {
-		return nil, fmt.Errorf("iron: MTP rows from %d past its cache of %d", start, m.Manifest.Config.MaxSeqLen)
+	if start < 0 || start+R > m.MTPCache() {
+		return nil, fmt.Errorf("iron: MTP rows from %d past its cache of %d", start, m.MTPCache())
 	}
 	values, err := m.complete(v, callValues(ids[R-1], start+R-1, start, R))
 	if err != nil {

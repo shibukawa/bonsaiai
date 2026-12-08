@@ -358,9 +358,9 @@ models:
     from: hf:Qwen/Qwen4-35B-A3B@849378c8db0d4537b7c6731738147378729d8920
     exports:
       amd-xdna2:
-        Qwen4-35B-A3B.amd-npu2-q4: v2 sha256:19a6dfd94bcad55959c40ff8cfa96dee936532c372a991dddeb86d5bc2345b2c
-        Qwen4-35B-A3B.amd-npu2-q4-p192: v2 sha256:e1bf48011067af61b211888d8809e3dbc31e90c625a69fd3402b1b0bb2a69d07
-        Qwen4-35B-A3B.amd-npu2-q4-p48: v2 sha256:2d19ea58632f29b4ff4cb8a76f877b72452ec944905e338663ab381b864195ae
+        Qwen4-35B-A3B.amd-npu2-q4: v3 sha256:e6b10dcfe3ca6d85a0257283794261be4677e33e7a2a24ea5e17d49607e4f403
+        Qwen4-35B-A3B.amd-npu2-q4-p192: v3 sha256:4f85e80f4b2cc0c7f6439e0b29d1652f49dab7fe0c52db739d3b8e608574981e
+        Qwen4-35B-A3B.amd-npu2-q4-p48: v3 sha256:09b4181f52771e9aaa3dc271fbc36cb121675bd875455c3c0a438ce43fa7d1c1
       coreai:
         chat/M1: qwen4moe-lut8-p8192-c131072-q1-q32-last.coreai/v13 sha256:66c399ada57b8d485142b4dee7d9fc0986440b1a41554edcd6cc1afe4e27f223
         chat/M1/24g: qwen4moe-lut8-p8192-c2048-q1-c2048-q64-last-c131072-q1-c131072-q32-last.coreai/v13 sha256:a7bb7faf9f9049cff67e37335c10b11e095e3efae646694a910b95bc4a413be1
@@ -410,7 +410,7 @@ models:
     # and its export with the tier take 3.3 GB more, the MXFP4 experts from 48 GB 7.1 more
     bytes: {amd: 25.60e9, apple: 26.48e9}
     disk: {amd: 29.01e9, apple: 26.50e9}
-    about: "Qwen's Qwen4-35B-A3B, a mixture of experts (35B, 3B active) with an n-gram embedding: on AMD's NPU its experts in 2 bits on 16 GB (48 of each layer's 256 in its memory, the others read from the disk when chosen), 3 bits on 24 GB and 4 bits from 48 GB, a context of 2048; on a Mac with Core AI its experts on the CPU, in 2 bits on 16 GB and 3 bits on 24 and 32 GB (weighted by their inputs' importance, from the release) and in 4 bit MXFP4 from 48 GB, and its n-gram table in 4 bits mapped from the disk, a context of 131072 (its caches in 4 bits on 16 GB, 8 on 24); it reasons first, at the effort asked (reasoning_effort: low, high, xhigh)"
+    about: "Qwen's Qwen4-35B-A3B, a mixture of experts (35B, 3B active) with an n-gram embedding: on AMD's NPU its experts in 2 bits on 16 GB (48 of each layer's 256 in its memory, the others read from the disk when chosen), 3 bits on 24 GB and 4 bits from 48 GB, a context of 131072 (its sparse attention's indexer and attention on the CPU, the keys and values in 4 bits on 16 GB, 8 on 24); on a Mac with Core AI its experts on the CPU, in 2 bits on 16 GB and 3 bits on 24 and 32 GB (weighted by their inputs' importance, from the release) and in 4 bit MXFP4 from 48 GB, and its n-gram table in 4 bits mapped from the disk, a context of 131072 (its caches in 4 bits on 16 GB, 8 on 24); it reasons first, at the effort asked (reasoning_effort: low, high, xhigh)"
   plamo-3-translate-8b:
     # the 2B's structure in 8B (hidden 4096, 32 layers, 4 key and value heads). Apple: 4 bit
     # tables (the architecture's Format for the 8B), 3.81 GiB on the Neural Engine and the

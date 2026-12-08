@@ -341,7 +341,7 @@ func (s *ironSession) mtpDraft(seq []int32, k int) []int32 {
 	if s.mtpOff || k < 1 || n < 1 || n > R || len(seq) != start+n+1 || start+n != s.pos {
 		return look
 	}
-	if s.mtpBase < 0 || start < s.mtpBase || start-s.mtpBase+R > s.Cache() {
+	if s.mtpBase < 0 || start < s.mtpBase || start-s.mtpBase+R > s.m.MTPCache() {
 		s.mtpBase = start
 	}
 	ids := slices.Clone(seq[start+1 : start+n+1])
@@ -543,6 +543,11 @@ func loadIRON(ctx context.Context, c Config) (*Engine, error) {
 		return fail(err)
 	}
 	m.History = func() []int32 { return e.cur.fed }
+	// the sparse attention's keys and values on the host (Qwen4): models.yaml's kv (the variant's,
+	// or BONSAIAI_DEV's kv=), else by the machine's memory: bf16 from 48 GB, int8 from 24, int4 below
+	m.KVFormat = ironKV(kvFormat(c.KV))
+	// the marks' recurrent states in bf16 where the keys and values are rounded too (under 48 GB)
+	m.StateBF16 = m.KVFormat != iron.KVBF16
 	// a mixture of experts with fewer places than experts: the core experts and this
 	// application's most used in them first (experts.Placement, as the Mac's wired experts)
 	if err := m.PlaceExperts(c.Experts); err != nil {
@@ -666,4 +671,18 @@ func shortPath(path string) string {
 		return filepath.Join("~", rel)
 	}
 	return path
+}
+
+// ironKV is an IRON export's format of the sparse attention's keys and values for f (Config.KV):
+// f16 is the device's bf16; none (KVChunks) the machine's memory's (iron.KVFormatFor).
+func ironKV(f decode.KVFormat) iron.KVFormat {
+	switch f {
+	case decode.KVF16:
+		return iron.KVBF16
+	case decode.KVInt8:
+		return iron.KVInt8
+	case decode.KVInt4:
+		return iron.KVInt4
+	}
+	return iron.KVFormatFor(MachineMemory())
 }

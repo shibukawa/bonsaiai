@@ -82,6 +82,19 @@ type Model struct {
 	router *hostRouter
 	// guess guesses the next layer's experts of a decode step routed on the device (guess.go), or nil
 	guess *nextGuess
+	// qsa is the sparse attention's groups' keys by layer and its buffers (qsa.go)
+	qsa        map[int]*qsaState
+	qsaScratch qsaScratch
+	// KVFormat is how the host keeps the sparse attention's keys and values (qsakv.go); set it
+	// before the first call (BONSAIAI_DEV=iron.kv=bf16|int8|int4 overrides it at Open)
+	KVFormat KVFormat
+	// StateBF16 rounds the float32 recurrent states StateAt gives to bf16 (the chat engine's marks
+	// in half the memory; SetStateAt widens them back)
+	StateBF16 bool
+	// ring is the recurrent states' ring of slots (ring.go), 0 for a slot per boundary; held the
+	// chunk each slot holds
+	ring int
+	held []int
 
 	// ChunkDone, where set, is called after each prompt chunk has run (rows tokens from start),
 	// before the next: a caller reading what a chunk wrote (an image model's text encoder's
@@ -236,6 +249,9 @@ func (m *Model) load(ctx context.Context, dev *bonsaiai.Device) error {
 	}
 	if _, err := m.caches(); err != nil {
 		return err
+	}
+	if m.held == nil {
+		m.openRing()
 	}
 	if m.decode.m.ELF != "" {
 		if err := m.decodeRuns(); err != nil {
@@ -642,7 +658,12 @@ func (m *Model) Step(ctx context.Context, token int32, position int) ([]float32,
 		return nil, errors.New("iron: the export's experts share their places between layers (a prompt-only text encoder): no decode step")
 	}
 	v := m.decode
-	values, err := m.complete(v, callValues(token, position, 0, 1))
+	if err := m.ringCheck(position); err != nil {
+		return nil, err
+	}
+	own := callValues(token, position, 0, 1)
+	m.ringValues(own, position, position)
+	values, err := m.complete(v, own)
 	if err != nil {
 		return nil, err
 	}
@@ -659,6 +680,7 @@ func (m *Model) Step(ctx context.Context, token int32, position int) ([]float32,
 		if err := m.runSteps(ctx, v, values); err != nil {
 			return nil, err
 		}
+		m.ringWrote(position)
 		return m.logits(v)
 	}
 	if v.run == nil { // dropped for a tower's control code (dropDecode)
@@ -700,6 +722,7 @@ func (m *Model) Step(ctx context.Context, token int32, position int) ([]float32,
 		if err := m.stepAt(position); err != nil {
 			return nil, err
 		}
+		m.ringWrote(position)
 		return m.logits(v)
 	}
 	if err := writeWords(v.run.Scratchpad(), v.m.Kernels[0].Parameters, values); err != nil {
@@ -708,7 +731,26 @@ func (m *Model) Step(ctx context.Context, token int32, position int) ([]float32,
 	if err := v.run.Run(ctx); err != nil {
 		return nil, err
 	}
+	m.ringWrote(position)
 	return m.logits(v)
+}
+
+// decodeHost runs the decode step's host steps before its command k: qsa (Qwen4's sparse
+// attention) of the step's row at its position.
+func (m *Model) decodeHost(v *version, k int, values map[string]int64) error {
+	for i := range v.m.Host {
+		h := &v.m.Host[i]
+		if h.Command != k {
+			continue
+		}
+		if h.Kind != "qsa" {
+			return fmt.Errorf("iron: a host step %s before decode command %d", h.Kind, k)
+		}
+		if err := m.qsaStep(v, h, int(values["position"]), 1); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // hostStep is v's host step of kind for layer, or nil.
@@ -806,8 +848,14 @@ func (m *Model) runCommands(ctx context.Context, v *version, values map[string]i
 	// BONSAIAI_DEV=iron.sync=1: each command waited for as with places, to measure what that costs
 	hosted := m.router != nil && v == m.decode
 	verifyHost := (v == m.verify || v == m.mtp) && len(v.m.Host) > 0 // moe_route_rows: reads the command before's output
-	syncEach := routed != nil || hosted || verifyHost || devenv.On("iron.sync")
+	decodeHost := v == m.decode && len(v.m.Host) > 0                 // qsa: reads the command before's output
+	syncEach := routed != nil || hosted || verifyHost || decodeHost || devenv.On("iron.sync")
 	for k, run := range v.runs {
+		if decodeHost {
+			if err = m.decodeHost(v, k, values); err != nil {
+				break
+			}
+		}
 		if verifyHost {
 			if err = m.verifyHost(v, k, values); err != nil {
 				break
@@ -942,7 +990,12 @@ func (m *Model) chunkOn(ctx context.Context, v *version, ids []int32, start int,
 		return nil, err
 	}
 	tHost := time.Now()
-	values, err := m.complete(v, callValues(ids[rows-1], start+rows-1, start, rows))
+	if err := m.ringCheck(start); err != nil {
+		return nil, err
+	}
+	own := callValues(ids[rows-1], start+rows-1, start, rows)
+	m.ringValues(own, start, start+rows-1)
+	values, err := m.complete(v, own)
 	if err != nil {
 		return nil, err
 	}
@@ -987,6 +1040,7 @@ func (m *Model) chunkOn(ctx context.Context, v *version, ids []int32, start int,
 		if err := m.runSteps(ctx, v, values); err != nil {
 			return nil, err
 		}
+		m.ringWrote(start + rows - 1)
 		return m.logits(v)
 	}
 	if err := m.convPairsIn(v, start); err != nil {
@@ -1075,6 +1129,10 @@ func (m *Model) chunkOn(ctx context.Context, v *version, ids []int32, start int,
 					return nil, err
 				}
 				delete(routes, h.Layer)
+			case "qsa":
+				if err := m.qsaStep(v, h, start, rows); err != nil {
+					return nil, err
+				}
 			case "moe_gather_combine":
 				if rowPlans[h.Layer] != nil { // the rows form made the layer's output
 					delete(rowPlans, h.Layer)
@@ -1151,6 +1209,7 @@ func (m *Model) chunkOn(ctx context.Context, v *version, ids []int32, start int,
 			return nil, err
 		}
 	}
+	m.ringWrote(start + rows - 1)
 	tLogits := time.Now()
 	logits, err := m.logits(v)
 	if timing {
