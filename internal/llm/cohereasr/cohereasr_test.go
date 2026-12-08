@@ -486,7 +486,7 @@ var params = map[string]string{"audio-frames": fmt.Sprint(frames)}
 // and what follows the last block (Start = Layers) the final norm. Only the clip's positions are
 // compared: those after it are padding.
 func TestEncoderAgainstReference(t *testing.T) {
-	for _, scale := range []string{"1", "16"} {
+	for _, scale := range []string{"1", "16", "max"} {
 		t.Run("norm-scale "+scale, func(t *testing.T) {
 			c := tinyConfig(t, "")
 			e := &Encoder{c}
@@ -658,7 +658,7 @@ func embed(t *testing.T, w llm.Weights, d *Decoder, ids []int32) []float32 {
 // (xmask), with norm-scale and without; one layer at a time gives each layer's output, and what
 // follows the last layer the logits.
 func TestDecoderAgainstReference(t *testing.T) {
-	for _, scale := range []string{"1", "16"} {
+	for _, scale := range []string{"1", "16", "max"} {
 		t.Run("norm-scale "+scale, func(t *testing.T) {
 			c := tinyConfig(t, "")
 			dec := &Decoder{c}
@@ -794,7 +794,7 @@ func TestConfig(t *testing.T) {
 	if _, _, err := (&Encoder{c}).Build(b, w, llm.Options{Cache: 8}); err == nil {
 		t.Error("an encoder with a KV cache was built")
 	}
-	for _, p := range []map[string]string{{"audio-frames": "4"}, {"norm-scale": "3"}, {"norm-scale": "0.5"}} {
+	for _, p := range []map[string]string{{"audio-frames": "4"}, {"norm-scale": "3"}, {"norm-scale": "0.5"}, {"norm-scale": "min"}} {
 		if _, _, err := (&Encoder{c}).Build(b, w, llm.Options{Params: p}); err == nil {
 			t.Errorf("%v accepted", p)
 		}

@@ -17,7 +17,7 @@ var EncoderArch = &llm.Arch{
 	Title: "Cohere Transcribe audio encoder",
 	Params: []llm.Param{
 		{Name: "audio-frames", Default: "3500", Usage: "mel frames (10 ms each) of the encoder's program: the longest clip it takes (35 s, the feature extractor's max_audio_clip_s)"},
-		{Name: "norm-scale", Default: "16", Usage: "Cohere Transcribe encoder: power of two each RMSNorm's input is divided by before its squares, which overflow fp16 past 256: the residual stream of cohere-transcribe-2.0-nano reaches 738 in its last blocks; 1 disables"},
+		{Name: "norm-scale", Default: "max", Usage: normScaleUsage},
 	},
 	Format:     "lut8",
 	LoadConfig: func(raw []byte) (llm.Model, error) { return ParseEncoderConfig(raw) },
@@ -122,15 +122,6 @@ func Frames(param string) (int, error) {
 	return n, nil
 }
 
-// NormScale parses the norm-scale parameter: a power of two of 1 or more.
-func NormScale(param string) (float64, error) {
-	s, err := strconv.ParseFloat(param, 64)
-	if err != nil || s < 1 || math.Exp2(math.Round(math.Log2(s))) != s {
-		return 0, fmt.Errorf("cohereasr: norm-scale %q is not a power of two of 1 or more", param)
-	}
-	return s, nil
-}
-
 type encoder struct {
 	*blocks.Graph
 	cfg       *EncoderConfig
@@ -204,11 +195,10 @@ func (e *Encoder) Build(b *mlpackage.Builder, w llm.Weights, opts llm.Options) (
 	return ins, out, err
 }
 
-// norm is CohereAsrV2RMSNorm of the residual stream over the last axis (n wide), its input divided by norm-scale before
-// the squares (blocks.RMSNormScaled). Its eps (2^-32) is under fp16's smallest subnormal and adds
-// nothing in fp16.
+// norm is CohereAsrV2RMSNorm of the residual stream over the last axis (n wide), its input
+// scaled by norm-scale (residualNorm).
 func (m *encoder) norm(x *mlpackage.Var, name string, n int) *mlpackage.Var {
-	return m.RMSNormScaled(x, name, m.Get(name, n), m.cfg.RMSNormEps, m.normScale)
+	return residualNorm(m.Graph, x, name, m.Get(name, n), m.cfg.RMSNormEps, m.normScale)
 }
 
 // strided is a stride 2 Conv2d with a 3x3 kernel and padding 1 over (time, mel) of x (1, T, F,
@@ -321,9 +311,7 @@ func (m *encoder) attention(p string, x *mlpackage.Var) *mlpackage.Var {
 	proj := func(name, norm string) *mlpackage.Var {
 		t := m.SplitHeads(linear(m.Graph, x, p+name, c.AttentionBias, nh*hd), nh, hd)
 		if norm != "" {
-			// the projections are small (|q| under 0.5 in cohere-transcribe-2.0-nano): their squares
-			// are taken as they are, which norm-scale would push under fp16's subnormals
-			t = m.ApplyRope(m.RMSNorm(t, p+norm+".weight", hd, c.RMSNormEps, 1), m.cos, m.sin)
+			t = m.ApplyRope(headNorm(m.Graph, t, p+norm+".weight", hd, c.RMSNormEps, m.normScale), m.cos, m.sin)
 		}
 		return m.ToHeads(t)
 	}

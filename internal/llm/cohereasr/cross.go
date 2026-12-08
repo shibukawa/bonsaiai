@@ -14,6 +14,7 @@ var CrossArch = &llm.Arch{
 	Name:  "cohere-asr-cross",
 	Title: "Cohere Transcribe cross attention keys and values",
 	Params: []llm.Param{
+		{Name: "norm-scale", Default: "max", Usage: normScaleUsage},
 		{Name: "audio-frames", Default: "3500", Usage: "mel frames of the encoder's program, whose positions (Tokens) the program reads"},
 	},
 	Format:     "lut8",
@@ -88,6 +89,10 @@ func (c *Cross) Build(b *mlpackage.Builder, w llm.Weights, opts llm.Options) (in
 	if opts.Format == "" {
 		opts.Format = CrossArch.Format
 	}
+	normScale, err := NormScale(CrossArch.Param(opts, "norm-scale"))
+	if err != nil {
+		return nil, out, err
+	}
 	g := &blocks.Graph{Name: "cohereasr", B: b, W: w, Opts: opts}
 	dc := &c.Dec
 	n, nh, hd := Tokens(frames), dc.NumHeads, dc.HeadDim
@@ -99,7 +104,7 @@ func (c *Cross) Build(b *mlpackage.Builder, w llm.Weights, opts llm.Options) (in
 		for i := 0; i < dc.NumLayers; i++ {
 			p := decLayer(i) + "cross_attention."
 			k := g.SplitHeads(linear(g, enc, p+"k_proj", dc.AttentionBias, nh*hd), nh, hd)
-			k = g.RMSNorm(k, p+"k_norm.weight", hd, dc.RMSNormEps, 1)
+			k = headNorm(g, k, p+"k_norm.weight", hd, dc.RMSNormEps, normScale)
 			v := g.SplitHeads(linear(g, enc, p+"v_proj", dc.AttentionBias, nh*hd), nh, hd)
 			parts = append(parts, g.ToHeads(k), g.ToHeads(v))
 		}

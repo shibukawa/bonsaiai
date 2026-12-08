@@ -22,6 +22,7 @@ import (
 
 	"github.com/shibukawa/bonsaiai"
 	"github.com/shibukawa/bonsaiai/internal/llm"
+	"github.com/shibukawa/bonsaiai/internal/llm/cohereasr"
 	"github.com/shibukawa/bonsaiai/internal/llm/decode"
 	"github.com/shibukawa/bonsaiai/internal/llm/runner"
 	"github.com/shibukawa/bonsaiai/internal/llm/whisper"
@@ -40,8 +41,10 @@ type generation struct {
 	EOS                 int32            `json:"eos_token_id"`
 }
 
-// Transcriber holds the loaded programs of a Whisper checkpoint.
+// Transcriber holds the loaded programs of a Whisper checkpoint, or of a Cohere Transcribe one
+// (co, cohere.go).
 type Transcriber struct {
+	co    *cohereModel
 	cfg   *whisper.Config
 	gen   generation
 	tok   *tokenizer.Tokenizer
@@ -84,6 +87,9 @@ func Load(ctx context.Context, dev *bonsaiai.Device, c Config) (*Transcriber, er
 	raw, err := os.ReadFile(filepath.Join(c.Dir, "config.json"))
 	if err != nil {
 		return nil, err
+	}
+	if modelType(raw) == cohereasr.Arch.ModelTypes[0] {
+		return loadCohere(ctx, dev, c, raw)
 	}
 	dec, err := whisper.ParseDecoderConfig(raw)
 	if err != nil {
@@ -148,10 +154,18 @@ func newTranscriber(dir, tok string, cfg *whisper.Config) (*Transcriber, error) 
 }
 
 // OnNPU reports whether the encoder (and the cross program) run on the NPU.
-func (t *Transcriber) OnNPU() bool { return t.p.onNPU() }
+func (t *Transcriber) OnNPU() bool {
+	if t.co != nil {
+		return t.co.onNPU()
+	}
+	return t.p.onNPU()
+}
 
 // Close releases the programs.
 func (t *Transcriber) Close() error {
+	if t.co != nil {
+		return t.co.Close()
+	}
 	if t.p == nil {
 		return nil
 	}
@@ -221,6 +235,9 @@ type Options struct {
 	Translate bool
 	// MaxTokens is the most tokens of text per window (0: as many as the decoder holds).
 	MaxTokens int
+	// Clean leaves out disfluencies such as fillers and repetitions (Cohere Transcribe's
+	// transcript_mode clean; verbatim when not set). Whisper does not have it.
+	Clean bool
 }
 
 // Window is one window of up to 30 seconds and what came of it.
@@ -248,6 +265,9 @@ type Result struct {
 // window's last complete segment ends (the speech after it is read again there), or after the
 // whole window when its last segment is left open.
 func (t *Transcriber) Transcribe(ctx context.Context, samples []float32, o Options) (Result, error) {
+	if t.co != nil {
+		return t.co.transcribe(ctx, samples, o)
+	}
 	var res Result
 	mels, window := t.cfg.MelBins, whisper.ClipSamples/hop
 	if len(samples) <= whisper.ClipSamples {
@@ -295,7 +315,12 @@ func (t *Transcriber) Transcribe(ctx context.Context, samples []float32, o Optio
 const hop = whisper.SampleRate / 100
 
 // SegmentText decodes a segment's tokens.
-func (t *Transcriber) SegmentText(s Segment) string { return t.tok.Decode(s.Tokens, true) }
+func (t *Transcriber) SegmentText(s Segment) string {
+	if t.co != nil {
+		return strings.TrimSpace(t.co.vocab.Decode(s.Tokens, true))
+	}
+	return t.tok.Decode(s.Tokens, true)
+}
 
 // window decodes one window of 30 seconds of mel frames, with timestamps or without.
 func (t *Transcriber) window(ctx context.Context, mel []float32, o Options, timestamps bool) (Window, error) {

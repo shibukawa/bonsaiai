@@ -844,6 +844,15 @@ models:
     intel:
       convert: {<<: *d1omni-parts, format: int8}
 
+  cohere-transcribe-2.0: &cohere-transcribe
+    apple:
+      version: 1
+      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/cohereasr, "!internal/llm/cohereasr/features.go", "!internal/llm/cohereasr/vocab.go", internal/transcribe, "!internal/transcribe/transcribe.go", "!internal/transcribe/cohere.go", "!internal/transcribe/amd.go", "!internal/transcribe/iron.go", "!internal/transcribe/timestamps.go"]
+      # a lut's values by k-means over the weights' range (the format is the architecture's, lut8)
+      convert: {format: lut8, quant: kmeans-minmax}
+    intel:
+      convert: {format: int8}
+  cohere-transcribe-2.0-nano: *cohere-transcribe
   whisper-large-v3-turbo:
     apple:
       # (no part split at its attention, so no mass program: the bytes of version 1)

@@ -16,7 +16,7 @@ var Arch = &llm.Arch{
 	Architectures: []string{"CohereAsrV2ForConditionalGeneration", "CohereAsrV2Model"},
 	Params: []llm.Param{
 		{Name: "audio-frames", Default: "3500", Usage: "mel frames of the encoder's program, whose positions (Tokens) the cross attention reads"},
-		{Name: "norm-scale", Default: "16", Usage: "Cohere Transcribe decoder: power of two the input of each RMSNorm of the residual stream is divided by before its squares, but layer 0's first, which reads the token embeddings (under 0.1): the stream of cohere-transcribe-2.0-nano reaches 916 after layer 0; 1 disables"},
+		{Name: "norm-scale", Default: "max", Usage: normScaleUsage},
 	},
 	Format:     "lut8",
 	LoadConfig: func(raw []byte) (llm.Model, error) { return ParseDecoderConfig(raw) },
@@ -193,8 +193,8 @@ func (m *decoder) layer(i int, h *mlpackage.Var) *mlpackage.Var {
 		return m.Op("add", map[string]any{"x": x, "y": y}, x.Shape...)
 	}
 	first := m.normScale
-	if i == 0 {
-		first = 1 // the token embeddings, whose squares norm-scale would push under fp16's normals
+	if i == 0 && first > 0 {
+		first = 1 // the token embeddings (under 0.1), whose squares a power of two would push under fp16's normals
 	}
 	h = add(h, m.selfAttention(i, m.norm(h, p+"self_norm.weight", first)))
 	h = add(h, m.crossAttention(i, m.norm(h, p+"cross_norm.weight", m.normScale)))
@@ -205,10 +205,10 @@ func (m *decoder) layer(i int, h *mlpackage.Var) *mlpackage.Var {
 	return add(h, f)
 }
 
-// norm is CohereAsrV2RMSNorm of the residual stream, its input divided by scale before the
-// squares (blocks.RMSNormScaled).
+// norm is CohereAsrV2RMSNorm of the residual stream, its input scaled as NormScale says
+// (residualNorm).
 func (m *decoder) norm(x *mlpackage.Var, name string, scale float64) *mlpackage.Var {
-	return m.RMSNormScaled(x, name, m.Get(name, m.cfg.HiddenSize), m.cfg.RMSNormEps, scale)
+	return residualNorm(m.Graph, x, name, m.Get(name, m.cfg.HiddenSize), m.cfg.RMSNormEps, scale)
 }
 
 // rope returns the rotary tables (1, seq, 1, head_dim): constants for positions 0..seq-1, or
@@ -247,9 +247,9 @@ func (m *decoder) selfAttention(i int, x *mlpackage.Var) *mlpackage.Var {
 	hd := c.HeadDim
 	cos, sin := m.rope()
 	q := m.SplitHeads(linear(m.Graph, x, p+"q_proj", c.AttentionBias, c.NumHeads*hd), c.NumHeads, hd)
-	q = m.ToHeads(m.ApplyRope(m.RMSNorm(q, p+"q_norm.weight", hd, c.RMSNormEps, 1), cos, sin))
+	q = m.ToHeads(m.ApplyRope(headNorm(m.Graph, q, p+"q_norm.weight", hd, c.RMSNormEps, m.normScale), cos, sin))
 	k := m.SplitHeads(linear(m.Graph, x, p+"k_proj", c.AttentionBias, c.NumKVHeads*hd), c.NumKVHeads, hd)
-	k = m.ToHeads(m.ApplyRope(m.RMSNorm(k, p+"k_norm.weight", hd, c.RMSNormEps, 1), cos, sin))
+	k = m.ToHeads(m.ApplyRope(headNorm(m.Graph, k, p+"k_norm.weight", hd, c.RMSNormEps, m.normScale), cos, sin))
 	v := m.ToHeads(m.SplitHeads(linear(m.Graph, x, p+"v_proj", c.AttentionBias, c.NumKVHeads*hd), c.NumKVHeads, hd))
 	keys := m.seq
 	if t := m.opts.Cache; t > 0 {
@@ -268,7 +268,7 @@ func (m *decoder) crossAttention(i int, x *mlpackage.Var) *mlpackage.Var {
 	p := decLayer(i) + "cross_attention."
 	nh, hd := c.NumHeads, c.HeadDim
 	q := m.SplitHeads(linear(m.Graph, x, p+"q_proj", c.AttentionBias, nh*hd), nh, hd)
-	q = m.ToHeads(m.RMSNorm(q, p+"q_norm.weight", hd, c.RMSNormEps, 1))
+	q = m.ToHeads(headNorm(m.Graph, q, p+"q_norm.weight", hd, c.RMSNormEps, m.normScale))
 	k := m.Input(fmt.Sprintf("xk_%d", i), 1, nh, m.n, hd)
 	v := m.Input(fmt.Sprintf("xv_%d", i), 1, nh, m.n, hd)
 	o := m.SDPA(q, k, v, func() *mlpackage.Var { return m.xbias })

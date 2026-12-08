@@ -501,6 +501,40 @@ models:
     bytes: {amd: 1.02e9, apple: 0.92e9}
     disk: {amd: 1.11e9, apple: 0.97e9}
     about: "OpenAI's Whisper large-v3-turbo: transcription of 99 languages, with timestamps, in 8 bit tables"
+  cohere-transcribe-2.0:
+    family: cohere-transcribe
+    tag: "2.0"
+    kind: transcribe
+    from: hf:CohereLabs/cohere-transcribe-2.0@48365bd792a8542f8a833ee468c261106a9dc80d
+    # in development until it is measured on each NPU (memory, bytes and disk are estimates:
+    # the 2B weights in 8 bit tables, docs/design/audio-models.md)
+    develop: true
+    license: {id: apache-2.0, url: "https://huggingface.co/CohereLabs/cohere-transcribe-2.0", class: open}
+    sha256:
+      config.json: ef82fbeab78cb16d616784ca68a0b718c1fefde75bb22de1703fb7a9fa006a68
+      generation_config.json: 66f1c7bee7c16a0ec29b660a9c178693aa3aebc527b5b49491eae5485f947bf4
+      tokenizer.json: e1d0e811976d86979b8d4320d26b52c626b45588b1d9bb39846613bdb054fee5
+      model.safetensors: fa297096a0ca09110b7d21c89a8987ed5e8bfbd377809221dd45f0da11319e30
+    machine: 16
+    memory: 2.6
+    bytes: 2.2e9
+    about: "Cohere Transcribe 2.0 (2B): transcription of 14 languages (Japanese CER 2.3 on FLEURS), no translation nor timestamps, in 8 bit tables"
+  cohere-transcribe-2.0-nano:
+    family: cohere-transcribe
+    tag: "2.0-nano"
+    kind: transcribe
+    from: hf:CohereLabs/cohere-transcribe-2.0-nano@5c711e69110b7a9759876fe2e1ad4d831ab7bdc8
+    develop: true
+    license: {id: apache-2.0, url: "https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano", class: open}
+    sha256:
+      config.json: 257e3681520efc671c34dc065cb04efdb93cb0688ace7654ea2662e5ee506d95
+      generation_config.json: 66f1c7bee7c16a0ec29b660a9c178693aa3aebc527b5b49491eae5485f947bf4
+      tokenizer.json: e1d0e811976d86979b8d4320d26b52c626b45588b1d9bb39846613bdb054fee5
+      model.safetensors: 4b59b6cec716eb988ac7e2e519293d42c5ddd6c615f58914849508f6d2bedc14
+    machine: 8
+    memory: 0.8
+    bytes: 0.5e9
+    about: "Cohere Transcribe 2.0 nano (450M): transcription of 14 languages (Japanese CER 4.2 on FLEURS), no translation nor timestamps, in 8 bit tables"
   LFM3-Audio-2B-TTS:
     family: lfm3-audio-tts
     tag: 2b
@@ -1787,7 +1821,8 @@ categories:
     aliases: [transcription, asr]
     about: speech to text (bonsaiai-audio transcribe)
     picks:
-      - {machine: 8, model: whisper-large-v3-turbo}
+      - {machine: 8, model: cohere-transcribe-2.0-nano}
+      - {machine: 16, model: cohere-transcribe-2.0}
   speech:
     aliases: [tts]
     about: text to speech (bonsaiai-audio tts)
