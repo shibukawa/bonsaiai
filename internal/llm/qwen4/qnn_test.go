@@ -10,6 +10,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -116,6 +117,29 @@ func TestQNNPaged(t *testing.T) {
 			t.Fatal(err)
 		}
 		want = append(want, append([]float32(nil), l...))
+	}
+	// the same with each part opened for its run alone (calib.Reopen: a large model's
+	// calibration, whose parts' weights do not fit in memory together)
+	calib.Reopen = true
+	lean, leanDone, err := calib.RoutedCPU(c, w, llm.Options{Format: "fp16", Params: map[string]string{}}, man.Experts.Host, cache)
+	calib.Reopen = false
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer leanDone()
+	lr, err := decode.New(lean, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lr.Close()
+	for i := range 8 {
+		l, err := lr.Step([][]float32{row(i)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(l, want[i]) {
+			t.Fatalf("position %d: the parts opened for each run give other logits", i+1)
+		}
 	}
 	argmax := func(v []float32) int {
 		best := 0

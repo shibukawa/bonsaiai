@@ -222,11 +222,37 @@ type program struct {
 
 // cpuProgram is the CPU interpreter's prog as a decode.Program (fp16 bytes in and out).
 func cpuProgram(path string, prog *milcpu.Program) (*program, error) {
+	return cpuProgramOf(path, prog.Inputs(), func() (*milcpu.Program, func(), error) { return prog, func() {}, nil })
+}
+
+// cpuProgramReopened is cpuProgram of the program at path opened for each run and closed after
+// it: the interpreter keeps a program's weights as float32 once it has run, which for every part
+// of a large model at once is more than the machine has (Qwen4-35B-A3B's 2.4 billion weights
+// outside its experts: 21 GB of the process with Go's collector, on 32 GB beside the experts).
+func cpuProgramReopened(path string) (*program, error) {
+	prog, f, err := milcpu.OpenPackage(path)
+	if err != nil {
+		return nil, err
+	}
+	shapes := prog.Inputs()
+	f.Close()
+	return cpuProgramOf(path, shapes, func() (*milcpu.Program, func(), error) {
+		prog, f, err := milcpu.OpenPackage(path)
+		if err != nil {
+			return nil, nil, err
+		}
+		return prog, func() { f.Close() }, nil
+	})
+}
+
+// cpuProgramOf is cpuProgram of the program open gives for a run, of inputs shapes, and what
+// releases it after the run.
+func cpuProgramOf(path string, shapes map[string][]int, open func() (*milcpu.Program, func(), error)) (*program, error) {
 	m, err := mlpackage.ReadModel(path)
 	if err != nil {
 		return nil, err
 	}
-	p := &program{Program: decode.Program{In: map[string][]byte{}, Out: map[string][]byte{}, InShape: prog.Inputs(), OutShape: map[string][]int{}}}
+	p := &program{Program: decode.Program{In: map[string][]byte{}, Out: map[string][]byte{}, InShape: shapes, OutShape: map[string][]int{}}}
 	for name, sh := range p.InShape {
 		p.In[name] = make([]byte, 2*numel(sh))
 	}
@@ -248,7 +274,12 @@ func cpuProgram(path string, prog *milcpu.Program) (*program, error) {
 			}
 			in[name] = milcpu.Tensor{Shape: sh, Data: v}
 		}
+		prog, done, err := open()
+		if err != nil {
+			return err
+		}
 		res, err := prog.Run(in, opts)
+		done()
 		for name, o := range res {
 			b := p.Out[name]
 			for i, x := range o.Data {

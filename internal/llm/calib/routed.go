@@ -14,6 +14,7 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/llm/decode"
 	"github.com/shibukawa/bonsaiai/internal/llm/experts"
 	"github.com/shibukawa/bonsaiai/internal/llm/paged"
+	"github.com/shibukawa/bonsaiai/internal/mem"
 	"github.com/shibukawa/bonsaiai/internal/milcpu"
 	"github.com/shibukawa/bonsaiai/internal/vecops"
 )
@@ -146,6 +147,14 @@ func routedCPU(model llm.Model, w llm.Weights, opts llm.Options, host *experts.H
 		closeAll()
 		return decode.Program{}, nil, nil, err
 	}
+	// every part held open keeps its weights as float32 after its first run: with more of them
+	// than a quarter of the memory, each part is opened for its run alone (cpuProgramReopened)
+	pre, layerBytes, post := llm.EstimateBytes(model, o)
+	weights := pre + post
+	for _, b := range layerBytes {
+		weights += b
+	}
+	lean := Reopen || leanFloats(o.Format)*weights > mem.Physical()/4 && mem.Physical() > 0
 	var lins []linear
 	whole := decode.Program{In: map[string][]byte{}, Out: map[string][]byte{}, InShape: map[string][]int{}, OutShape: map[string][]int{}}
 	for i, pp := range plan {
@@ -155,13 +164,19 @@ func routedCPU(model llm.Model, w llm.Weights, opts llm.Options, host *experts.H
 		if _, err := llm.WritePart(path, model, w, po, nil); err != nil {
 			return fail(err)
 		}
-		prog, f, err := milcpu.OpenPackage(path)
-		if err != nil {
-			return fail(err)
+		var p *program
+		var f io.Closer = noClose{}
+		if lean {
+			p, err = cpuProgramReopened(path)
+		} else {
+			var prog *milcpu.Program
+			if prog, f, err = milcpu.OpenPackage(path); err == nil {
+				if p, err = cpuProgram(path, prog); err != nil {
+					f.Close()
+				}
+			}
 		}
-		p, err := cpuProgram(path, prog)
 		if err != nil {
-			f.Close()
 			return fail(err)
 		}
 		l, err := linears(path)
@@ -349,4 +364,25 @@ func pagedChunk(model llm.Model, cache int) int {
 func RoutedCPU(model llm.Model, w llm.Weights, opts llm.Options, host *experts.HostRecord, cache int) (decode.Program, func(), error) {
 	p, _, done, err := routedCPU(model, w, opts, host, 1, cache, nil)
 	return p, done, err
+}
+
+// Reopen has every part opened for each of its runs whatever the memory (a test's: the runs
+// give the same values either way).
+var Reopen bool
+
+// noClose closes nothing: a part opened for each run has nothing held between them.
+type noClose struct{}
+
+func (noClose) Close() error { return nil }
+
+// leanFloats is how many times a program's weights in format take as the interpreter's float32:
+// 2 for fp16, 4 for 8 bits, 8 for 4 bits (and for a format not known, the most).
+func leanFloats(format string) int64 {
+	switch {
+	case format == "fp16":
+		return 2
+	case strings.HasSuffix(format, "8"):
+		return 4
+	}
+	return 8
 }
