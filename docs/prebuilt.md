@@ -19,7 +19,7 @@
 | `vN` がなければ同じ鍵の `v0-HASH` を読み、`vN` として書き戻す | `internal/chat/sharedexport.go` (`fetchFrom`) | 済み。版を書いても取得元の今の書き出しが無駄にならない |
 | `bonsaiai-dev models package MODEL[/TARGET]` (どの OS でも、その対象向けに用意して書き戻す) | `cmd/bonsaiai-dev/modelscmd`、`airole.For` / `ForTarget`、`chat.ActAsChip` | 済み (2026-11-21)。アプリの初回と同じ `airole.Role.Prepare` を、対象の NPU として呼ぶ (読み込まない)。AMD のチャットのモデルは今までの IRON の書き出し (変種ごと)。Core AI は M1 と M2 (それ以降の代表) の 2 通り: M1 だけ書き出しが違う (`wholeSlower`、`neuralEngineHold`)。Linux で M1 として作った Qwen3-0.6B の鍵は、NAS にある Mac の書き出しと同じだった |
 | `bonsaiai-dev models fetch MODEL[/TARGET]` (変換せずに、チェックポイントと取得元にある変換を手元へ) | `modelscmd/fetch.go`、`llm.WithFetchOnly` / `MayConvert` | 済み (2026-11-21)。export と同じ準備を変換なしで走らせ、取得元にないものは一覧に出す。HF から落としたものは書き戻す取得元にも入る |
-| `bonsaiai-dev models hf plan / push / check` | `cmd/bonsaiai-dev/hfcmd` | 済み (下の 4 節)。手元の 1 回の走りで、取得元から選ぶ、置き場所を作る、prebuilt を書き出しのプログラムで照らす、カード・LICENSE・`config.json` を作る、`hf upload-large-folder`、models.yaml の固定、上がったかの確かめ |
+| `bonsaiai-dev models hf plan / push / check` | `cmd/bonsaiai-dev/hfcmd` | 済み (下の 4 節)。手元の 1 回の走りで、取得元から選ぶ、置き場所を作る、prebuilt を書き出しのプログラムで照らす、カード・LICENSE・`config.json` を作る、`hf upload` (huggingface_hub 2 から。それより前は `hf upload-large-folder`)、models.yaml の固定、上がったかの確かめ |
 | `bonsaiai-dev models hf card` | `hfcmd/cardcmd.go` | 済み (2026-12-08)。上げるものがないときに、カード (`README.md`) だけを作り直して上げる。固定は動かさない (3 節) |
 | 書く権限の確かめ (`whoami-v2`) とトークンを貼る | `hfcmd/api.go`、`console.ReadSecret` | 済み。**書くための device flow はまだ** (トークンを貼るか `HF_TOKEN` / `hf auth login`) |
 | 20 GB を超える書き出しを切る | | まだ (今の最大は Qwen3.6 の 22.65 GB) |
@@ -230,9 +230,9 @@ candidate                           license         pinned  version  chips  hf  
 1. **置き場所を作る**: `cache.Root()/work/hf/<モデル>/`。取得元の詰めたもの (`files.tar.zst`) は `cache.Root()/work/hf-pack/` に落とし (sha256 は `entry.json` の `pack` と照らす)、置き場所に展開する (2 節)。詰めていないエントリはファイルをそのまま落とす
 2. **`entry.json` は `pack` を除くほかはそのまま** (`Path` は取得元の中のパスで、HF では前に `converted/MODEL/` を付けたものと読む)。`files`、`recipe`、`made_by` が同じなので、読む側の `takes` が取得元と同じに働く
 3. **README.md、LICENSE、目録 (`config.json`) を作る** (3 節)。LICENSE は元のリポジトリから取る (`license.url` が別のページならカードにリンクだけ)
-4. **HF に上げる**: `hf upload-large-folder <上げる先> <置き場所> --repo-type model` (huggingface_hub と hf_xet。トークンは 4.6 節で得たものを子のプロセスの `HF_TOKEN` にだけ渡す)。リポジトリがなければ、確かめてから (端末で y/N) 公開で作る
+4. **HF に上げる**: `hf upload <上げる先> <置き場所> . --repo-type model` (huggingface_hub 2 から。2 で `upload-large-folder` がなくなり、`upload` が大きなフォルダをコミットに分け、続きから上げるようになった。それより前の huggingface_hub では `hf upload-large-folder <上げる先> <置き場所> --repo-type model`。hf_xet と。トークンは 4.6 節で得たものを子のプロセスの `HF_TOKEN` にだけ渡す)。リポジトリがなければ、確かめてから (端末で y/N) 公開で作る
    - Go で Xet のプロトコルを書かない。上げるのは開発者の機械だけなので、Python の `hf` に任せる (`uv tool install huggingface_hub`)。`hf` がなければ入れ方を出して止める
-   - `upload-large-folder` は途中から再開でき、コミットを分け、既にあるチャンクは送らない
+   - どちらも途中から再開でき、コミットを分け、既にあるチャンクは送らない
    - コミットの説明: `bonsaiai <コミット>: amd-xdna2/…/v1, coreai/…/v1`
 5. **models.yaml を書き換える** (`bonsaiai-dev models hf push` の続きで必ず行う): 上がった HF のコミットを、そのモデルの `hub` の、上げた先のリポジトリの**上げた対象の鍵** (`amd-xdna2`、`apple`、`coreai-<チップ>` だけを選んだら その鍵) に書く (5.1 節)。上げなかった対象の鍵は変えない
    - 書くファイルは 4.6 節 (上げる先を決めたファイル。組み込みの `bonsaiai` ならソースの木の `models.yaml`)。見つからなければ書かずに、書く行を出して 0 以外で終わる
@@ -293,7 +293,7 @@ bonsaiai-dev models hf card [MODEL...] [--dry-run] [--all]   カードだけを�
    ```
    - device flow は 5.2 節と同じ BonsaiAI の OAuth アプリで、読むときより広い範囲 (`write-repos`、リポジトリを作るなら `manage-repos`) を `bonsaiai-dev models hf push` のときだけ求める。組織に書くには、同意の画面でその組織を許してもらう必要がある (device flow でも組織を選べるかは実装のときに確かめる。だめならトークンを貼る方だけにする)
    - 貼るトークンは、書く範囲がその名前空間に限られた fine-grained のトークンを勧める
-   - 得たトークンも 2 でもう一度確かめる。トークンはメモリにだけ置き、`hf upload-large-folder` には子のプロセスの環境変数 (`HF_TOKEN`) で渡す。ファイルには書かない
+   - 得たトークンも 2 でもう一度確かめる。トークンはメモリにだけ置き、`hf` には子のプロセスの環境変数 (`HF_TOKEN`) で渡す。ファイルには書かない
    - 端末がないときは聞かずにエラー (何が足りないか、トークンの作り方、`hf auth login`)
 4. **リポジトリがなければ作る**: 上げる先と公開になることを出して y/N (`--all` でも飛ばさない)。gated にするものは作るときに設定する (5.2 節)
 

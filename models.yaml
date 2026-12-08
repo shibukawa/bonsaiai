@@ -1707,6 +1707,11 @@ models:
     tag: 2023mar
     kind: face-detect
     from: hf:opencv/face_detection_yunet
+    hub:
+      bonsaiai/YuNet:
+        amd-xdna2: 16cef0005c89d2cca126ed47ab2fb147306839ad
+        apple: 16cef0005c89d2cca126ed47ab2fb147306839ad
+        coreml: 16cef0005c89d2cca126ed47ab2fb147306839ad
     # the ONNX file of the repository the code converts (a new release: its name here)
     files: {model: [face_detection_yunet_2023mar.onnx]}
     exports:
