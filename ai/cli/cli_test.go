@@ -87,7 +87,7 @@ func TestCommands(t *testing.T) {
 	if err := Download(ctx, app, PrepareOptions{Confirm: no, Out: io.Discard, Log: io.Discard}); !errors.Is(err, ErrDeclined) {
 		t.Fatalf("download declined: %v", err)
 	}
-	if len(need.Models) != 1 || need.Models[0] != "cohere-transcribe-2.0-nano" || need.DownloadBytes <= 0 || need.FreeBytes != need.DownloadBytes+need.DiskBytes {
+	if len(need.Models) != 1 || need.Models[0] != "cohere-transcribe-2.0-nano" || need.DownloadBytes <= 0 || need.FreeBytes != max(need.DownloadBytes, need.DiskBytes) {
 		t.Errorf("the need asked about: %+v", need)
 	}
 	if p, err := app.Plan(ctx); err != nil || p.Ready() {
