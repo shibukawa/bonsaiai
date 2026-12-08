@@ -16,7 +16,7 @@
 
 | | 持つもの | 読むもの |
 |---|---|---|
-| `models.yaml` | 選ぶ: `kind`、`family`/`tag`、`machine`、`memory`、`bytes`、`disk`、`variants`、`not_on`、`license`、`content`。取る: `from`、`sha256`、`exports` (固定。Core AI と Core ML は slot ごと)、`hub`、`targets` (版)。利用者が変える動かし方: `context`、`prefill`、`tier`、`paged`、それに書き出しのどれを選ぶかとしての `format` | 動かすときと作るとき |
+| `models.yaml` | 選ぶ: `kind`、`family`/`tag`、`machine`、`memory`、`bytes`、`variants`、`not_on`、`license`、`content`。取る: `from`、`sha256`、`exports` (固定。Core AI と Core ML は slot ごと)、`hub`、`targets` (版)。利用者が変える動かし方: `context`、`prefill`、`tier`、`paged`、それに書き出しのどれを選ぶかとしての `format` | 動かすときと作るとき |
 | `model-recipes.yaml` | 作る: `convert` (`format`、`quant`、`format_for`、`mtp_format`、`group`、`qchunk` …)、`amd` のスクリプトと引数、`finish`、`archs`、`prebuilt`、端末に回す規則 (`do: device`)、置き換え、`jobs`、道具の版 | 作るときだけ |
 | 書き出し (`build.json`、manifest、`entry.json`) | 何であるか: slot、変換に使った値、部品の形式、プリビルドを取るチップとチップごとに端末に回すプログラム、組み込んだ置き換え、記録の版 | 動かすとき (作るときも確かめに読む) |
 
@@ -116,4 +116,4 @@ Apple で今あるもの (2026-12-03): `recipe.Reads` がレシピを読んだ�
 - **レシピのファイルの写しを書き出しに入れて、動かすときに読む。** 動かす側がレシピの形 (モデル、世代、`variants`、チップごとの規則) を解釈し続けることになり、それはコードと一緒に変わってしまう。`build.json` は、その書き出しを作った値だけを、その書き出しについて決まった形で、自分の版をつけて持つ。
 - **記録をそれぞれの manifest (`llm.Manifest`、画像と音声の manifest) に入れる。** manifest の形はモデルの種類の数だけあり、manifest のない書き出しもある。書き出し (か部品) ごとに一つのファイルなら、どの種類でも同じに読める。
 - **量子化を `models.yaml` に書く。** `models.yaml` が 2 つ目のレシピになり、選んだものと作ったものの食い違いが戻ってくる。`models.yaml` は書き出しの中から選び、書き出しは自分が何であるかを言う。
-- **書き出しが `build.json` を持てば固定 (pin) を外す。** 固定は「このリリースがどの書き出しを取って信じるか」を、`build.json` は「手元の書き出しが何か」を言う。固定がなければ、動かすときにまたレシピから名前を作るか、同じ `build.json` の書き出し (別の版の道具で作ったもの、作り直したもの) から選ぶことになり、新しいものが置かれると試していないバイトに黙って乗り換える。書き換えられた `vN` のフォルダを外すのも digest で、書き出しの中にある `build.json` にはできない。`memory`、`bytes`、`disk` も固定した書き出しを測った値である。`build.json` で要らなくなるのは、動かすときに名前を作ることと、動かすときに `targets` を読むこと (作るときには残る)。固定のフォルダは手がかりになり、決めるのは digest。固定しないのは、`develop: true` のモデルとこの機械が変換したものだけ。
+- **書き出しが `build.json` を持てば固定 (pin) を外す。** 固定は「このリリースがどの書き出しを取って信じるか」を、`build.json` は「手元の書き出しが何か」を言う。固定がなければ、動かすときにまたレシピから名前を作るか、同じ `build.json` の書き出し (別の版の道具で作ったもの、作り直したもの) から選ぶことになり、新しいものが置かれると試していないバイトに黙って乗り換える。書き換えられた `vN` のフォルダを外すのも digest で、書き出しの中にある `build.json` にはできない。`memory`、`bytes` も固定した書き出しを測った値である。`build.json` で要らなくなるのは、動かすときに名前を作ることと、動かすときに `targets` を読むこと (作るときには残る)。固定のフォルダは手がかりになり、決めるのは digest。固定しないのは、`develop: true` のモデルとこの機械が変換したものだけ。

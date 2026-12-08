@@ -119,7 +119,7 @@ func TestPlanRunOpen(t *testing.T) {
 	if p.DownloadBytes() <= 0 || p.MemoryGB() <= 0 {
 		t.Errorf("download %d bytes, %.1f GB running: the definitions have both", p.DownloadBytes(), p.MemoryGB())
 	}
-	if n := p.Need(); len(n.Models) != 2 || n.DownloadBytes != p.DownloadBytes() || n.FreeBytes != n.DownloadBytes+n.DiskBytes {
+	if n := p.Need(); len(n.Models) != 2 || n.DownloadBytes != p.DownloadBytes() || n.FreeBytes != max(n.DownloadBytes, n.DiskBytes) {
 		t.Errorf("need of an empty store: %+v", n)
 	}
 	if ls := p.Licenses(); len(ls) != 2 || !strings.HasPrefix(ls[0].URL, "https://huggingface.co/") || !ls[0].Accepted {
@@ -935,7 +935,8 @@ func TestPlanDownloadWithCheckpoint(t *testing.T) {
 	}
 }
 
-// TestNeed: Need counts the models that are not here, a model two uses pick once.
+// TestNeed: Need counts the models that are not here, a model two uses pick once; of each, the
+// larger of its download and what it keeps is free at once.
 func TestNeed(t *testing.T) {
 	p := &Plan{Items: []Item{
 		{Use: "a", Model: "m1", Download: 100, Disk: 50},
@@ -944,7 +945,7 @@ func TestNeed(t *testing.T) {
 		{Use: "d", Model: "m3", Disk: 30},
 	}}
 	n := p.Need()
-	if len(n.Models) != 2 || n.Models[0] != "m1" || n.Models[1] != "m3" || n.DownloadBytes != 100 || n.DiskBytes != 80 || n.FreeBytes != 180 {
+	if len(n.Models) != 2 || n.Models[0] != "m1" || n.Models[1] != "m3" || n.DownloadBytes != 100 || n.DiskBytes != 80 || n.FreeBytes != 130 {
 		t.Errorf("need %+v", n)
 	}
 	if p.DownloadBytes() != 100 || p.DiskBytes() != 87 {

@@ -228,10 +228,9 @@ type modelEntry struct {
 	Arch    *string    `yaml:"arch"`
 	Machine *PerVendor `yaml:"machine"`
 	Memory  *PerVendor `yaml:"memory"`
-	Bytes   *PerVendor `yaml:"bytes"`
-	// Disk is what the model keeps in the cache to run: its conversion unpacked and its tables
-	// (not the checkpoint, which only converting reads), by vendor as Bytes.
-	Disk     *PerVendor `yaml:"disk"`
+	// Bytes is the size of the download and of what the model keeps in the cache to run: its
+	// conversion unpacked (as Hugging Face holds it) and its tables, not the checkpoint.
+	Bytes    *PerVendor `yaml:"bytes"`
 	Features *[]string  `yaml:"features"`
 	// SHA256 pins the repository's files by name (config.json, model.safetensors, ...): a file
 	// fetched from any source must have it (docs/model-table.md 5.3).
@@ -601,7 +600,7 @@ func (t *table) addModel(file, name string, e *modelEntry, builtin bool) error {
 // merge sets the fields of dst that src gives.
 func merge(dst, src *modelEntry) {
 	// memory and bytes: a table changes the vendors it names
-	for _, f := range []struct{ d, s **PerVendor }{{&dst.Machine, &src.Machine}, {&dst.Memory, &src.Memory}, {&dst.Bytes, &src.Bytes}, {&dst.Disk, &src.Disk}} {
+	for _, f := range []struct{ d, s **PerVendor }{{&dst.Machine, &src.Machine}, {&dst.Memory, &src.Memory}, {&dst.Bytes, &src.Bytes}} {
 		if *f.s != nil && *f.d != nil {
 			m := (**f.d).Over(**f.s)
 			defer func(d **PerVendor) { *d = &m }(f.d)
@@ -854,7 +853,7 @@ func (t *table) resolve(name string, seen []string) (*modelEntry, error) {
 		out.Variants = &vs
 	}
 	merge(&out, &modelEntry{Family: e.Family, Tag: e.Tag, Kind: e.Kind, From: e.From, Arch: e.Arch, Machine: e.Machine,
-		Memory: e.Memory, Bytes: e.Bytes, Disk: e.Disk, Features: e.Features, NoThink: e.NoThink, About: e.About, SHA256: e.SHA256, Device: e.Device, ExpertsCore: e.ExpertsCore, ExpertsPrefetch: e.ExpertsPrefetch, File: e.File, Files: e.Files, With: e.With,
+		Memory: e.Memory, Bytes: e.Bytes, Features: e.Features, NoThink: e.NoThink, About: e.About, SHA256: e.SHA256, Device: e.Device, ExpertsCore: e.ExpertsCore, ExpertsPrefetch: e.ExpertsPrefetch, File: e.File, Files: e.Files, With: e.With,
 		License: e.License, Content: e.Content, RunEntry: e.RunEntry, Variants: e.Variants, NotOn: e.NotOn,
 		Settings: e.Settings, Programs: e.Programs})
 	return &out, nil
@@ -972,9 +971,6 @@ func toModel(name string, e *modelEntry) (Model, error) {
 	}
 	if e.Bytes != nil {
 		m.BytesBy, m.Bytes = maps.Clone(*e.Bytes), e.Bytes.For("")
-	}
-	if e.Disk != nil {
-		m.DiskBy = maps.Clone(*e.Disk)
 	}
 	if e.NoThink != nil {
 		m.NoThink = *e.NoThink

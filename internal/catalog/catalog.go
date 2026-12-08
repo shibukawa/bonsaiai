@@ -101,12 +101,10 @@ type Model struct {
 	// Files are the definition files that wrote the model (ModelFiles).
 	Files []string
 	Bytes float64 // the size of the download (0: unknown), for a vendor BytesBy does not name (BytesFor)
-	// BytesBy is the size of the download by the NPU's vendor (PerVendor).
+	// BytesBy is the size of the download, and of what the model keeps in the cache to run, by
+	// the NPU's vendor (PerVendor).
 	BytesBy PerVendor
-	// DiskBy is what the model keeps in the cache to run, by the NPU's vendor (DiskFor): its
-	// conversion unpacked and its tables, not the checkpoint (models.yaml's disk).
-	DiskBy PerVendor
-	About  string
+	About   string
 	// NoThink is the model's own default of answering without thinking first, which -think
 	// given on the command line, reasoning_effort or enable_thinking override (Qwen3.5's 0.8B
 	// and 2B: their chat templates think only when asked, and the 0.8B thinks to the budget on
@@ -311,25 +309,9 @@ func (m Model) MachineFor(vendor string) int {
 // MemoryFor is what m takes running on a machine whose NPU is vendor's, in GB (0: unknown).
 func (m Model) MemoryFor(vendor string) float64 { return m.MemoryBy.For(vendor) }
 
-// BytesFor is the size of m's download on a machine whose NPU is vendor's (0: unknown).
+// BytesFor is the size of m's download on a machine whose NPU is vendor's, which is also what it
+// keeps in the cache to run (its conversion unpacked, as Hugging Face holds it; 0: unknown).
 func (m Model) BytesFor(vendor string) float64 { return m.BytesBy.For(vendor) }
-
-// DiskFor is what m keeps in the cache to run on a machine whose NPU is vendor's (0: unknown):
-// its conversion unpacked and its tables. Preparing it takes the download and this at once for
-// a while (a packed export is unpacked beside its pack). Unlike memory and bytes, a vendor the
-// table leaves out is not known (0), not the largest: the sizes come from what the sources hold,
-// and a vendor's may not be there yet.
-func (m Model) DiskFor(vendor string) float64 {
-	if v, ok := m.DiskBy[""]; ok {
-		return v
-	}
-	if vendor == "apple" {
-		if v, ok := m.DiskBy[ChipName()]; ok {
-			return v
-		}
-	}
-	return m.DiskBy[vendor]
-}
 
 // HubRepo is a repository of a model's conversions on Hugging Face (models.yaml's hub).
 type HubRepo struct {
