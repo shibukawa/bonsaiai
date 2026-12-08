@@ -13,6 +13,7 @@
 //	bonsaiai-dev sources                         # the cache's root and the sources
 //	bonsaiai-dev models fetch MODEL/coreai       # bring a model's conversions here, converting nothing
 //	bonsaiai-dev models package MODEL/coreai     # make them (any OS); MODEL/coreai-h14g compiles (macOS)
+//	bonsaiai-dev agentbench run -m MODEL      # the coding agent on Exercism's exercises, scored
 //	bonsaiai-dev xclbin ...                     # xclbinutil's arguments, as aiecc passes them
 //	bonsaiai-dev mxfp4 -o DIR hf:Qwen/Qwen3.6-35B-A3B  # a Qwen3.5-MoE checkpoint with MXFP4 experts
 //	bonsaiai-dev check -h                       # each tool's flags
@@ -32,6 +33,7 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/console"
 	shared "github.com/shibukawa/bonsaiai/internal/store"
 
+	"github.com/shibukawa/bonsaiai/cmd/bonsaiai-dev/agentbench"
 	"github.com/shibukawa/bonsaiai/cmd/bonsaiai-dev/check"
 	"github.com/shibukawa/bonsaiai/cmd/bonsaiai-dev/convert"
 	"github.com/shibukawa/bonsaiai/cmd/bonsaiai-dev/daemoncmd"
@@ -72,6 +74,7 @@ type cli struct {
 	Xclbin     tool           `cmd:"" passthrough:"all" help:"Package an mlir-aie design into an xclbin without XRT, in place of xclbinutil (was bonsaiai-xclbin)."`
 	Models     modelscmd.Cmd  `cmd:"" help:"The models' conversions, MODEL/TARGET (amd-xdna2, coreai, coreai-ARCH), the same commands on every OS: fetch them here, package them (made here unless a source has them, and put in the sources), push what was made by hand, put them on Hugging Face (hf)."`
 	Sources    sourcescmd.Cmd `cmd:"" help:"The upkeep of the sources (BONSAIAI_MODEL_SOURCE): which are in effect, what they hold, putting folders made by hand in them, moving locks to a new commit, checking and removing entries."`
+	Agentbench agentbench.Cmd `cmd:"" help:"Measure the coding agent (bonsaiai-chat agent) on practice exercises of Exercism with a model: fetch the tracks, verify the problems, run a split and report what was solved, the false claims and the context used."`
 	Daemon     daemoncmd.Cmd  `cmd:"" help:"Build bonsaiaid from this checkout and serve on a socket of its own, beside the installed one: the commands are its clients, so a worktree's code is tried through it (bonsaiai-dev daemon -- go run ./cmd/bonsaiai-chat chat -m lfm3 hi)."`
 }
 
