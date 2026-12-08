@@ -15,7 +15,7 @@ import (
 // output is kept for the test to compare with a two-level attention computed directly.
 
 const (
-	fH, fG, fD = 4, 2, 8 // heads, kv heads, head size
+	fH, fG, fD = 4, 2, 32 // heads, kv heads, head size
 	fChunk     = 64
 )
 

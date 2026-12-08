@@ -111,7 +111,7 @@ type storedMark struct {
 }
 
 var (
-	markEvery = 512  // tokens between the marks of an entry
+	markEvery = 512  // tokens between the marks of an entry, more past 16 of them (nextMark)
 	minStored = 1024 // shorter sequences are not kept: they read in a second
 	maxStored = 4    // entries per model; the least recently used goes
 
@@ -433,4 +433,20 @@ func copyFile(from, to string) error {
 func (st *store) remove(e *entry) {
 	os.RemoveAll(e.dir)
 	st.entries = slices.DeleteFunc(st.entries, func(o *entry) bool { return o == e })
+}
+
+// nextMark is the first position past pos the prompt store marks a reading at: every markEvery
+// tokens up to 16 of them (8192), every 8 markEvery up to 64 (32768), then every 32 (16384). A
+// mark holds the recurrent states and the logits (Qwen4-35B-A3B's 31 MB), which a reading keeps
+// in memory until it is stored: 27 of them for 131072 tokens rather than 255. Each is a multiple
+// of the steps after it, so the points are the same however the reading goes.
+func nextMark(pos int) int {
+	step := markEvery
+	switch {
+	case pos >= 64*markEvery:
+		step = 32 * markEvery
+	case pos >= 16*markEvery:
+		step = 8 * markEvery
+	}
+	return (pos/step + 1) * step
 }

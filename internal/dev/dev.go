@@ -56,6 +56,7 @@ var Keys = map[string]string{
 	"engine.pprof":         "FILE: bonsaiaid's engine writes a CPU profile of its first engine.pprof.seconds (60) to FILE (go tool pprof): the host's time of a run, which timing shows between the graphs' runs",
 	"engine.pprof.seconds": "SECONDS: how long engine.pprof profiles (60)",
 	// decoding
+	"kv":                "f16, int8 or int4: the format a model with an indexer (llm.Indexed: Qwen4's) holds its caches in on the host, over models.yaml's kv (decode.Session.SetKVFormat)",
 	"idx.gather":        "0: a token's attention that an indexer narrows (llm.Indexed: Qwen4's) reads the whole cache masked, not its chosen positions gathered into one call",
 	"mtp.drafts":        "N: the multi-token prediction's drafts a step",
 	"mtp.draftscan":     "0: Core AI's qwen35-mtp scores a part of the vocabulary on the Neural Engine (dv2) in place of its hidden state scored on the CPU over all of it (DraftScan)",

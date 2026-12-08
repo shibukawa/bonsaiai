@@ -415,7 +415,7 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 		checkpoint = sync.OnceValues(func() (string, error) {
 			// from the sources, else derived here and put in those written back to
 			derive := func() error { return hd.Derive(ctx, s.Repo, dir, s.Log) }
-			if err := SharedExport(ctx, DerivedKind, derivedRecipe(ctx, modelNamed(c.Name), s.Repo), dir, s.Log, derive); err != nil {
+			if err := SharedExport(ctx, DerivedKind, derivedKey(ctx, hd, modelNamed(c.Name), s.Repo), dir, s.Log, derive); err != nil {
 				return "", err
 			}
 			return c.Weights, nil
@@ -1056,6 +1056,18 @@ const DerivedKind = "derived"
 // MXFP4), part of the derived checkpoint's key: bumped by hand when what it writes changes.
 const derivedVersion = 1
 
+// derivedKey is the key of the checkpoint itself derived from model m's release repo: derivedRecipe
+// and the version of the model's own derivation (llm.DeriveVersioned), which the keys made from
+// derivedRecipe (the experts' packs, the n-gram table) do not take, as what they are made from is
+// the same.
+func derivedKey(ctx context.Context, hd llm.HostDerived, m Model, repo string) map[string]string {
+	r := derivedRecipe(ctx, m, repo)
+	if dv, ok := hd.(llm.DeriveVersioned); ok && r != nil && dv.DeriveVersion() > 0 {
+		r["derive"] = fmt.Sprint(dv.DeriveVersion())
+	}
+	return r
+}
+
 // derivedRecipe is the key of the checkpoint derived from model m's release repo: the model, the
 // release's repository and commit (and the SHA-256 the definitions pin) and derivedVersion. nil
 // when the commit is not known (nothing is looked for: it is derived here).
@@ -1311,7 +1323,11 @@ func planChat(ctx context.Context, s Setup, c Config, a *llm.Arch, model llm.Mod
 		pre.seq = RecipeInt(s.Name, s.Repo, backend, "prompt_rows", pagedPrefillSeq)
 	}
 	if chunk > 0 && backend != llm.BackendIntel {
-		pre.seq = min(pagedPrefillSeq, chunk) // a call's tokens fit in a chunk
+		seq := pagedPrefillSeq
+		if _, routed := model.(llm.Routed); routed {
+			seq = pre.seq // the recipe's prompt_rows (Qwen4-35B-A3B's 32), split at its attention too
+		}
+		pre.seq = min(seq, chunk) // a call's tokens fit in a chunk
 		if cw, ok := model.(llm.CacheWriters); ok && cw.CacheLayers() < model.Layers() {
 			pre.lastRow, pre.kvOnly = false, true
 		}

@@ -128,6 +128,11 @@ type Session struct {
 	// indexers are the host's indexers of the layers whose attention they narrow (llm.Indexed,
 	// SetIndexers), by layer
 	indexers map[int]llm.Indexer
+	keepBufs [][]bool // the rows' choices of indexChoose, by row
+	// of a session that holds its long caches on the host (SetKVFormat): their format and, by
+	// the cache's output, their rows
+	kvf   KVFormat
+	store map[string]*rowStore
 
 	softcap float64 // the soft cap the host applies to the program's logits, 0 for none
 	raw     bool    // return the logits before it (SetRawLogits)
@@ -183,7 +188,8 @@ type step struct {
 	// into, by the chunk of the attention program they fit (attendGathered)
 	imasks []Buf
 	gather map[int][3]Buf
-	carry  int // the most bytes a stage hands on (Program.Carry), 0 until asked
+	sel    []int32 // the positions a layer's call gathers from the host's rows (attendStore)
+	carry  int     // the most bytes a stage hands on (Program.Carry), 0 until asked
 }
 
 // New checks the program's inputs and outputs and starts an empty sequence.
@@ -355,6 +361,10 @@ func (s *Session) fit(n int) error {
 	for i := range s.kv {
 		c := &s.kv[i]
 		if c.chunk == 0 {
+			continue
+		}
+		if s.store[c.out] != nil { // the host's rows: no chunks to move
+			c.chunk = want
 			continue
 		}
 		old := s.chunks[c.out]
@@ -769,6 +779,9 @@ func (s *Session) migratePaged(np Program) error {
 			s.kv[i].chunk = s.chunk
 		}
 	}
+	if err := s.makeStores(); err != nil {
+		return err
+	}
 	for i := range s.kv {
 		nc := &s.kv[i]
 		var c *kvCache
@@ -804,16 +817,17 @@ func (s *Session) migratePaged(np Program) error {
 			if !nc.long {
 				np2 %= nc.total
 			}
-			nj, nslot := nc.locate(np2)
-			var to []byte
 			if nc.chunk > 0 {
-				if to, err = s.part(nc, nj, true); err != nil {
-					return err
+				for h := 0; h < c.heads; h++ {
+					o := (h*L + slot) * 2 * c.d
+					if err := s.putRow(nc, np2, h, from[o:o+2*c.d]); err != nil {
+						return err
+					}
 				}
-			} else {
-				to = np.In[nc.parts[nj]]
+				continue
 			}
-			nL := nc.span(nj)
+			nj, nslot := nc.locate(np2)
+			to, nL := np.In[nc.parts[nj]], nc.span(nj)
 			for h := 0; h < c.heads; h++ {
 				o, no := (h*L+slot)*2*c.d, (h*nL+nslot)*2*c.d
 				copy(to[no:no+2*c.d], from[o:o+2*c.d])
@@ -951,7 +965,7 @@ func (s *Session) migrateSplit(np Program) error {
 // they are no longer what they were at the mark: the sequence has gone round a ring since.
 func (s *Session) Remark(m *Mark) *Mark {
 	in := s.progs[0].p.In
-	nm := &Mark{pos: m.pos, bufs: map[string][]byte{}, rows: m.rows}
+	nm := &Mark{pos: m.pos, bufs: map[string][]byte{}, rows: m.rows, held: m.held}
 	for name, b := range in {
 		if llm.HeldInput(name) {
 			old, ok := m.bufs[name]
@@ -1058,7 +1072,7 @@ func (s *Session) HeldBytes() int64 {
 			n += int64(len(b.Bytes()))
 		}
 	}
-	return n
+	return n + s.storeBytes()
 }
 
 // Close frees the chunks of the cache the session holds and the masks of its steps. The session
@@ -1071,7 +1085,7 @@ func (s *Session) Close() error {
 			}
 		}
 	}
-	s.chunks = nil
+	s.chunks, s.store = nil, nil
 	if s.sparse != nil {
 		for _, b := range s.sparse.bufs() {
 			b.Close()
@@ -1141,7 +1155,8 @@ func (s *Session) Reset() {
 type Mark struct {
 	pos  int
 	bufs map[string][]byte
-	rows []byte // of Save: ExportRows(0, pos)
+	rows []byte   // of Save: ExportRows(0, pos)
+	held heldRows // of Save by a session that holds its rows on the host: them, in its format
 }
 
 // Pos is the position of the mark.
@@ -1241,8 +1256,21 @@ func (s *Session) putRing(name string, dst, b []byte) error {
 // It holds what the sequence uses, not the whole cache.
 func (s *Session) Save() *Mark {
 	m := s.Mark()
+	if s.store != nil {
+		m.held = s.saveStore(s.pos)
+		return m
+	}
 	m.rows, _ = s.ExportRows(0, s.pos)
 	return m
+}
+
+// Bytes is the memory the mark holds: its buffers, and the rows of a mark from Save.
+func (m *Mark) Bytes() int64 {
+	n := int64(len(m.rows)) + m.held.bytes()
+	for _, b := range m.bufs {
+		n += int64(len(b))
+	}
+	return n
 }
 
 // Rewind goes back to a mark of this session. For a mark from Mark, the rows of the longest
@@ -1252,6 +1280,9 @@ func (s *Session) Save() *Mark {
 func (s *Session) Rewind(m *Mark) {
 	if m.rows != nil {
 		s.ImportRows(0, m.rows)
+	}
+	if m.held != nil {
+		s.restoreStore(m.held, m.pos)
 	}
 	for name, b := range m.bufs {
 		if err := s.putRing(name, s.progs[0].p.In[name], b); err != nil {
@@ -1547,6 +1578,13 @@ func (s *Session) attend(st *step, att *Attention, i, rows, valid, used int, one
 			}
 		}
 	}
+	if s.store != nil {
+		var keeps [][]bool
+		if ix := s.indexers[layer]; ix != nil {
+			keeps = s.indexChoose(st, ix, layer, rows, valid)
+		}
+		return s.attendStore(st, layer, kc, vc, rows, valid, keeps)
+	}
 	var imasks []Buf // the layer's masks narrowed by its indexer, nil when every position is seen
 	if ix := s.indexers[layer]; ix != nil {
 		if keeps := s.indexChoose(st, ix, layer, rows, valid); keeps != nil {
@@ -1834,6 +1872,14 @@ func (st *step) stepMasks(pos, valid, q, used int) error {
 // writeRows writes the first n of the q rows of a step output (1, heads, q, d) into the cache at
 // positions from pos on.
 func (s *Session) writeRows(c *kvCache, out []byte, q, pos, n int) error {
+	if r := s.store[c.out]; r != nil {
+		for i := 0; i < n; i++ {
+			for h := 0; h < c.heads; h++ {
+				r.put(pos+i, h, out[2*(h*q+i)*c.d:2*(h*q+i+1)*c.d])
+			}
+		}
+		return nil
+	}
 	for i := 0; i < n; i++ {
 		j, slot := c.locate(pos + i)
 		in, err := s.part(c, j, true)
@@ -2044,6 +2090,19 @@ func (s *Session) ExportRows(from, to int) ([]byte, error) {
 		return nil, fmt.Errorf("decode: rows %d to %d of a cache of %d", from, to, s.t)
 	}
 	out := make([]byte, 0, (to-from)*s.RowBytes())
+	if s.store != nil {
+		out = out[:(to-from)*s.RowBytes()]
+		off := 0
+		for pos := from; pos < to; pos++ {
+			for _, c := range s.longCaches() {
+				for h := 0; h < c.heads; h++ {
+					s.getRow(out[off:off+2*c.d], c, pos, h)
+					off += 2 * c.d
+				}
+			}
+		}
+		return out, nil
+	}
 	for pos := from; pos < to; pos++ {
 		for _, c := range s.longCaches() {
 			j, slot := c.locate(pos)
@@ -2077,7 +2136,17 @@ func (s *Session) ImportRows(from int, rows []byte) error {
 	}
 	s.sparseTouch(from)
 	off := 0
-	for pos := from; pos < from+n; pos++ {
+	for pos := from; pos < from+n && s.store != nil; pos++ {
+		for _, c := range s.longCaches() {
+			for h := 0; h < c.heads; h++ {
+				if err := s.putRow(c, pos, h, rows[off:off+2*c.d]); err != nil {
+					return err
+				}
+				off += 2 * c.d
+			}
+		}
+	}
+	for pos := from; pos < from+n && s.store == nil; pos++ {
 		for _, c := range s.longCaches() {
 			j, slot := c.locate(pos)
 			in, err := s.part(c, j, true)
@@ -2164,6 +2233,13 @@ func logitsShape(y []int, q, vocab int) bool {
 // cacheRow gives the row of position pos of a cache of one head the session holds (kv_idx_N), as
 // an indexer reads it.
 func (s *Session) cacheRow(c *kvCache) func(pos int) []byte {
+	if s.store[c.out] != nil {
+		buf := make([]byte, 2*c.d) // the indexer reads a row before it asks for the next
+		return func(pos int) []byte {
+			s.getRow(buf, c, pos, 0)
+			return buf
+		}
+	}
 	return func(pos int) []byte {
 		j, slot := c.locate(pos)
 		in, _ := s.part(c, j, false)
@@ -2219,12 +2295,23 @@ func (s *Session) indexChoose(st *step, ix llm.Indexer, layer, rows, valid int) 
 		return nil
 	}
 	keeps := make([][]bool, n)
+	// each row's choice in a buffer of the session's, used again by the next layer and step (a
+	// row of 131072 positions is 128 KiB, 40 MiB a call of 32 rows and 10 layers otherwise)
+	for len(s.keepBufs) < n {
+		s.keepBufs = append(s.keepBufs, nil)
+	}
 	var wg sync.WaitGroup
 	for t := range n {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			keep := make([]bool, s.pos+t+1)
+			b := s.keepBufs[t]
+			if cap(b) < s.pos+t+1 {
+				b = make([]bool, s.pos+t+1, max(s.pos+t+1, 2*cap(b)))
+				s.keepBufs[t] = b
+			}
+			keep := b[:s.pos+t+1]
+			clear(keep)
 			if ix.Choose(qb[t*row:(t+1)*row], s.pos+t+1, keep) {
 				keeps[t] = keep
 			}

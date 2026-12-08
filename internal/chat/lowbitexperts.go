@@ -45,22 +45,26 @@ func LowbitDir(repo, name string) string {
 	return cache.Sub("experts-lowbit", filepath.FromSlash(base), name)
 }
 
-// lowbitPlan is the plan of s's experts (Setup.Experts: a name of the recipe's apple.experts), ""
-// for the checkpoint's MXFP4.
+// lowbitPlan is the plan of s's experts (Setup.Experts: a name of models.yaml's experts_plans,
+// else of the recipe's apple.experts), "" for the checkpoint's MXFP4. A Mac that takes pinned
+// exports reads no recipe: models.yaml's plans are what it finds its pack by.
 func lowbitPlan(s Setup) (string, error) {
 	if s.Experts == "" || s.Experts == ExpertsMXFP4 {
 		return "", nil
-	}
-	f, err := recipe.Get()
-	if err != nil {
-		return "", err
 	}
 	m, ok := Lookup(s.Name)
 	if !ok {
 		m, ok = Lookup(s.Repo)
 	}
 	by := cmp.Or(m.Recipe, m.Name, s.Name)
-	p, ok := f.ExpertsPlan(by, s.Experts)
+	p, ok := m.ExpertsPlans[s.Experts]
+	if !ok {
+		f, err := recipe.Get()
+		if err != nil {
+			return "", err
+		}
+		p, ok = f.ExpertsPlan(by, s.Experts)
+	}
 	if !ok {
 		return "", fmt.Errorf("chat: %s's experts %q: no such plan in its recipe's apple.experts", by, s.Experts)
 	}

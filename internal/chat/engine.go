@@ -85,6 +85,10 @@ type Config struct {
 	// ExpertsPack is the pack of the experts the host runs in place of the one the programs name
 	// (chain.Options.ExpertsPack: one in internal/lowbit's formats, LowbitDir), "" for theirs.
 	ExpertsPack string
+	// KV is the format a model split at its attention with an indexer (llm.Indexed) holds its
+	// long caches in on the host (decode.Session.SetKVFormat; models.yaml's kv), KVChunks for the
+	// attention programs' chunks. BONSAIAI_DEV's kv=FORMAT overrides it.
+	KV decode.KVFormat
 	// Idle, when above zero, releases an IRON model's device memory after this long without a
 	// request, and loads it again for the next one (idle.go).
 	Idle time.Duration
@@ -233,9 +237,10 @@ type tier struct {
 	chains []*chain.Chain
 	progs  []decode.Program
 	cache  int
-	sparse decode.Sparse // the two-level attention of its sessions, a Bucket of 0 for none
-	limit  int           // the longest sequence of its sessions split at their attention, 0 for theirs (decode.Session.Limit)
-	w      llm.Weights   // the host's tables, from which a session's indexers read (llm.Indexed)
+	sparse decode.Sparse   // the two-level attention of its sessions, a Bucket of 0 for none
+	limit  int             // the longest sequence of its sessions split at their attention, 0 for theirs (decode.Session.Limit)
+	w      llm.Weights     // the host's tables, from which a session's indexers read (llm.Indexed)
+	kv     decode.KVFormat // the format its sessions of a model with an indexer hold their caches in
 }
 
 var (
@@ -372,7 +377,7 @@ func Load(ctx context.Context, c Config) (*Engine, error) {
 	}
 	t0, allOnNPU := time.Now(), true
 	for ti, pkgs := range tiers {
-		t := tier{w: e.w}
+		t := tier{w: e.w, kv: kvFormat(c.KV)}
 		release := func() {}
 		for i, pkg := range pkgs {
 			loaded++
@@ -431,7 +436,9 @@ func Load(ctx context.Context, c Config) (*Engine, error) {
 			return nil, err
 		}
 		// (the two-level attention is the last tier's: it begins far past a short context)
-		if !c.Dense && ti == len(tiers)-1 && t.chains[0].Paged() > 0 && t.chains[0].HasMass() {
+		// (none for a session that holds its caches on the host, of a model with an indexer: the
+		// indexer narrows what a call reads, gathered from those rows, decode.Session.SetKVFormat)
+		if !c.Dense && ti == len(tiers)-1 && t.chains[0].Paged() > 0 && t.chains[0].HasMass() && s.KVFormat() == decode.KVChunks {
 			if sp := decode.DefaultSparse(); s.SetSparse(sp) != nil {
 				logf("no two-level attention: %v", s.SetSparse(sp))
 			} else {
@@ -581,7 +588,7 @@ const memoryShare = 4
 // so the context is the model's longest unless the cache at that length would not fit. It
 // returns what the ready line says of it.
 func (e *Engine) fitMemory(ds *decode.Session, physical int64, logf func(string, ...any)) string {
-	row := int64(ds.RowBytes())
+	row := int64(ds.HeldRowBytes())
 	if sp := ds.Sparse(); sp.Bucket > 0 {
 		row += row / int64(sp.Bucket) // the two-level attention's summaries
 	}
@@ -681,7 +688,24 @@ func (t *tier) session(cm llm.Cached) (*decode.Session, error) {
 		}
 		s.SetIndexers(ix)
 	}
+	if _, ok := cm.(llm.Indexed); ok && t.kv != decode.KVChunks {
+		// a whole program's session takes it for the one split at its attention it moves to
+		if err := s.SetKVFormat(t.kv); err != nil {
+			s.Close()
+			return nil, err
+		}
+	}
 	return s, nil
+}
+
+// kvFormat is f, or BONSAIAI_DEV's kv=FORMAT.
+func kvFormat(f decode.KVFormat) decode.KVFormat {
+	if v := devenv.Value("kv"); v != "" {
+		if g, err := decode.ParseKVFormat(v); err == nil {
+			return g
+		}
+	}
+	return f
 }
 
 // paged gives a session of the tier, or one moved to it, the tier's two-level attention and
@@ -1337,7 +1361,7 @@ func (e *Engine) prefill(ctx context.Context, prompt []int32, st *Stats) ([]floa
 			// Snap stateful/hybrid prefill onto deterministic markEvery grid boundaries whenever
 			// more prompt follows, so store marks land on exact grid multiples and subsequent
 			// prefill chunks match a cold read's chunk alignment (preventing recurrent fp16 drift).
-			if grid := (fed/markEvery + 1) * markEvery; grid > fed && grid < fed+k {
+			if grid := nextMark(fed); grid > fed && grid < fed+k {
 				k = grid - fed
 			}
 		}
@@ -1356,7 +1380,7 @@ func (e *Engine) prefill(ctx context.Context, prompt []int32, st *Stats) ([]floa
 	// learned divergence signature, and for the store
 	cutAt := func(fed int) bool { return fed == cut && cut < len(prompt) }
 	storeAt := func(before, fed int) bool {
-		return e.store != nil && fed < len(prompt) && fed/markEvery > before/markEvery
+		return e.store != nil && markEvery > 0 && fed < len(prompt) && nextMark(before) <= fed
 	}
 	if len(prompt)-len(e.cur.fed) > e.sess.Q() {
 		defer e.lookAhead(prompt[len(e.cur.fed):])()
@@ -1489,15 +1513,34 @@ func (e *Engine) putAside() {
 	if len(e.cur.fed) < minSaved {
 		return
 	}
+	// the sequences put aside hold their caches' rows in memory: at most savedShare of it
+	// (a conversation of 131072 tokens of Qwen4-35B-A3B's is 0.9 to 2.8 GB), the oldest going
+	// first; the prompt store keeps them on the disk
+	budget := mem.Physical() / savedShare
+	if ds, ok := e.sess.(*decode.Session); ok && budget > 0 && int64(ds.HeldRowBytes())*int64(len(e.cur.fed)) > budget {
+		return
+	}
 	all := e.sess.Save()
 	if all == nil {
 		return
 	}
 	q := seq{fed: slices.Clone(e.cur.fed), last: e.cur.last, marks: slices.Clone(e.cur.marks), prevPrompt: e.cur.prevPrompt}
 	e.saved = append(e.saved, saved{q, all, e.ti})
-	if len(e.saved) > maxSaved {
+	for len(e.saved) > maxSaved || len(e.saved) > 1 && budget > 0 && savedBytes(e.saved) > budget {
 		e.saved = e.saved[1:]
 	}
+}
+
+// savedShare is the part of the machine's memory the sequences put aside may hold.
+const savedShare = 16
+
+// savedBytes is the memory of the caches' rows the sequences put aside hold.
+func savedBytes(ss []saved) int64 {
+	var n int64
+	for _, s := range ss {
+		n += s.all.Bytes()
+	}
+	return n
 }
 
 // Images reports whether the engine reads images.

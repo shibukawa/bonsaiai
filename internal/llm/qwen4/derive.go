@@ -45,6 +45,12 @@ var deriveFiles = map[string]string{
 
 // dropped are what DeriveMXFP4 leaves out of the text model: the n-gram table and its buffers
 // (written to NGramFile instead).
+//
+// DeriveVersion is that of what DeriveMXFP4 writes (llm.DeriveVersioned): 2 keeps the sparse
+// attention's indexer (self_attn.indexer.*, the programs split at their attention compute its
+// queries and keys, the host its choice), which 1 left out.
+func (c *Config) DeriveVersion() int { return 2 }
+
 var dropped = regexp.MustCompile(`\.ple\.ple_embedding\.`)
 
 // DeriveMXFP4 writes into out a checkpoint of a Qwen4-MoE model whose experts are MXFP4, as

@@ -249,6 +249,8 @@ type modelEntry struct {
 	// the pages it reads for nothing push out those in use (Qwen4-35B-A3B's 2). 0: as many as a
 	// token picks.
 	ExpertsPrefetch *int `yaml:"experts_prefetch"`
+	// ExpertsPlans are the plans of the experts in 2 and 3 bits by name (Model.ExpertsPlans).
+	ExpertsPlans *map[string]string `yaml:"experts_plans"`
 	// File is the model's checkpoint file in a repository that holds several models (Anima's
 	// split_files/diffusion_models/anima-turbo-v1.2.safetensors: the file's name).
 	File *string `yaml:"file"`
@@ -872,6 +874,9 @@ func toModel(name string, e *modelEntry) (Model, error) {
 	}
 	if e.ExpertsPrefetch != nil {
 		m.ExpertsPrefetch = *e.ExpertsPrefetch
+	}
+	if e.ExpertsPlans != nil {
+		m.ExpertsPlans = maps.Clone(*e.ExpertsPlans)
 	}
 	if e.Files != nil {
 		m.RepoFiles = maps.Clone(*e.Files)

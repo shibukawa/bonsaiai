@@ -441,6 +441,67 @@ out of the page cache), 4.2-4.7 tok/s from the prompt store with the gathered at
 masked: at this length the experts set the speed, not the attention. The host's cache 0.70 GiB at
 32K.
 
+### Context 131072: the host's cache in a format of its own (Mac)
+
+The context is 131072 (models.yaml). On the Mac the Gated DeltaNet's state is one input of the
+session, without the slots every 256 tokens of the AMD export. What grows to 128K is the host's
+cache, 22.5 KiB a position (the keys and values of the 10 attention layers 20 KiB, the indexer's
+raw keys 2.5 KiB), 2.81 GiB in fp16. So the session holds it in a format of the host's
+(`decode.Session.SetKVFormat`, `internal/llm/decode/kvstore.go`):
+
+- **Formats** (models.yaml's `kv`, by the machine's memory): `f16`, `int8`, `int4`. The integer ones
+  give each 32 values an fp16 scale (the largest magnitude / 127, / 7) and symmetric integers, a row
+  (position × head) at a time, so a step writes its own rows alone. The indexer's raw keys are
+  `int8` with `int4` too (the choice of groups kept). At 128K `int4` holds 0.87 GiB, `int8` 1.49 and
+  `f16` 2.81 (the indexer's group keys 0.16 besides). 16 GB runs `int4`, 24 GB `int8`, 48 GB `f16`.
+- **Attention** (`attendStore`): for each layer's call, the positions some query of the step sees
+  (up to its own; those the indexer keeps where it narrows) are gathered, back in fp16, into the
+  buffers of the shortest attention program that holds them, or of the longest in several calls,
+  merged. The mask is each query's positions and its indexer's choice. Within the dense context
+  (2051) every position; past it a step of one token reads the budget's 2048 alone, and a chunk of
+  the prompt the union of its 32 rows' choices (the chunked cache read every chunk, masked).
+- **Decoding**: NEON (`kvstore_arm64.s`): the integers to float32, times the scale, rounded to fp16
+  once (bit for bit Go's `decodeI8Go` / `decodeI4Go`). A row of 256 values in 61 ns (int8) and
+  56 ns (int4) on an M1: about 5 ms a token for 2048 positions × 10 layers × keys and values.
+- **Prompt store and putting aside**: `ExportRows` gives fp16 (the store's files as before). `Save`
+  (a conversation put aside for another) keeps the rows in the session's format (0.87 GiB at 128K in
+  `int4`), and the chat engine keeps those it puts aside within a sixteenth of the memory
+  (`putAside`).
+- **The store's marks**: the recurrent states and the logits, about 31 MB each, held in memory until
+  the reading is stored: every 512 tokens made about 8 GB at 128K. Now every 512 up to 8192, every
+  4096 up to 32768 and every 16384 after (`nextMark`, 27 at 128K).
+- Test (`TestKVFormatSessions`): with an attention program in Go, the chunks and `f16`, `int8` and
+  `int4` give the reference over keys and values through the format to fp16's precision (a prompt
+  in calls of 4 over several chunks, the indexer narrowing past 40, a layer of the last row alone,
+  then a token at a time), and import, export and a `Save` come back. Taking the indexer's mask
+  out, or gathering the wrong positions, fails it.
+
+On the real weights (`TestKVFormatsOnQwen4`, `BONSAIAI_TEST_QWEN4_KV`): M1 16 GB, the experts in `2bit`, 8192
+tokens of the design documents (7936 in calls of 32, the last 255 one at a time), the logits
+against `f16`'s (2026-12-08):
+
+| Format | Prompt | Generation | Perplexity | Same top token | KL mean / worst | Held at 8K |
+|---|---|---|---|---|---|---|
+| `f16` (host) | 35.8 tokens/s | 8.45 tokens/s | 11.42 | — | — | 180 MiB |
+| chunks (before) | 30.5 | 8.00 | 11.40 | 245 / 255 | 0.019 / 0.30 | 180 MiB |
+| `int8` | 32.8 | 8.16 | 11.14 | 236 / 255 | 0.021 / 0.41 | 96 MiB |
+| `int4` | 33.7 | 8.25 | 11.56 | 230 / 255 | 0.042 / 0.68 | 56 MiB |
+
+The same fp16 values in the chunks and on the host already differ by a KL of 0.019 (the order of
+the sums, the recurrent states' fp16 drift). `int8` is within it, `int4` about twice it (perplexity
++1.2 %). 16 GB takes `int4` for the memory (`kv: int8` in models.yaml goes back). Held on the host,
+prompts read faster too (the union of the choices alone).
+
+A needle at 120K (M1 16 GB, `int4`, the daemon and `bonsaiai-chat` under `tools/memwatch`,
+2026-12-08): a pass phrase at a tenth of 120,136 tokens of the repository's documents and code.
+Read in 2338 s (51 tokens/s), the phrase answered (the 10 tokens after it at 2.7 tokens/s: the read
+pushes the experts out of the page cache). The same text with another question read 5,468 tokens
+alone from the prompt store's mark at 114,688 in 142 s, then 5.1 tokens/s at 120K, the phrase
+right again. The process's footprint went from 5.7 to 9.3 GB over the read (the host's cache 0.85,
+the store's marks 0.84, the indexer's group keys 0.15 GB and the Go heap's slack), 11.6 GB for a
+moment while the store was written (12.6 with the Neural Engine), the free memory 28 % at least;
+the prompt store 3.5 GB. Since, the indexer's choices reuse their arrays (40 MiB new a call).
+
 ### Derived checkpoint and chat format
 
 `bonsaiai-dev mxfp4 -o DIR hf:Qwen/Qwen4-35B-A3B` (`qwen4.DeriveMXFP4`, also `llm.HostDerived`)

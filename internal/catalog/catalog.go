@@ -150,6 +150,10 @@ type Model struct {
 	// ExpertsPrefetch is how many of the next layer's guessed experts the host brings in ahead
 	// (models.yaml's experts_prefetch; 0: as many as a token picks).
 	ExpertsPrefetch int
+	// ExpertsPlans are the plans of the experts the host runs in internal/lowbit's formats by
+	// name (models.yaml's experts_plans, which Run.Experts names): the recipe's apple.experts
+	// written where a run reads them, as a Mac that takes pinned exports reads no recipe.
+	ExpertsPlans map[string]string
 	// File is the model's checkpoint file in a repository that holds several models (Anima's
 	// diffusion models: anima-turbo-v1.2.safetensors), "" when the repository is the one model.
 	File string
@@ -424,13 +428,17 @@ type Run struct {
 	// recipe's apple.experts (a plan of internal/lowbit's 2 and 3 bit formats: Qwen4-35B-A3B's on
 	// 16 and 24 GB), or mxfp4 (also for ""), the pack of the checkpoint's MXFP4.
 	Experts string
+	// KV is the format a model split at its attention with an indexer (llm.Indexed: Qwen4-35B-A3B)
+	// holds its long caches in on the host (decode.ParseKVFormat: f16, int8 or int4; "" for the
+	// attention programs' chunks): int8 and int4 for a long context in less memory.
+	KV string
 }
 
 // over is r with the fields o gives.
 func (r Run) Over(o Run) Run {
 	return Run{Prefill: cmp.Or(o.Prefill, r.Prefill), Format: cmp.Or(o.Format, r.Format),
 		Context: cmp.Or(o.Context, r.Context), Paged: cmp.Or(o.Paged, r.Paged), Tier: cmp.Or(o.Tier, r.Tier),
-		Codes: cmp.Or(o.Codes, r.Codes), Experts: cmp.Or(o.Experts, r.Experts)}
+		Codes: cmp.Or(o.Codes, r.Codes), Experts: cmp.Or(o.Experts, r.Experts), KV: cmp.Or(o.KV, r.KV)}
 }
 
 // zero reports whether r gives nothing.

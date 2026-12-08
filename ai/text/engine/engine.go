@@ -21,6 +21,7 @@ import (
 	"github.com/shibukawa/bonsaiai/ai/text/internal/bridge"
 	"github.com/shibukawa/bonsaiai/internal/airole"
 	"github.com/shibukawa/bonsaiai/internal/chat"
+	"github.com/shibukawa/bonsaiai/internal/llm/decode"
 	"github.com/shibukawa/bonsaiai/internal/llm/experts"
 	"github.com/shibukawa/bonsaiai/internal/mem"
 	"github.com/shibukawa/bonsaiai/internal/staticembed"
@@ -335,6 +336,8 @@ func (e kindError) Unwrap() []error { return []error{e.kind, e.err} }
 //	experts_key  the name of the app's counts of the experts a mixture of experts runs (default:
 //	             the role's name; off: none)
 //	sparse       off reads the whole cache on every call of a model split at its attention
+//	kv           the format a model with an indexer (Qwen4-35B-A3B) holds its caches in on the
+//	             host: f16, int8 or int4 (default: models.yaml's kv for the memory it runs as)
 
 // prepareEngine makes a chat model ready as bonsaiai-chat does on its first run, with the same
 // programs for the same NPU, so that what one prepared the other uses.
@@ -419,6 +422,9 @@ func prepareEngine(e airole.PrepareEnv) (f airole.Files, err error) {
 	if c.ExpertsPack != "" {
 		f.Set("experts_pack", c.ExpertsPack)
 	}
+	if m.Run.KV != "" {
+		f.SetValue("kv", m.Run.KV) // the format of its caches on the host, for the memory it runs as
+	}
 	f.SetValue("recipe", chat.RecipeFingerprint(cmp.Or(c.Name, e.Base.Name), c.Backend)) // chat.CurrentRecipe
 	if c.Rotated {
 		f.SetValue("rotated", "true")
@@ -444,6 +450,11 @@ func loadEngine(ctx context.Context, f airole.Files, e airole.LoadEnv, role stri
 		Name: f.Values["name"], Backend: f.Values["backend"], CacheDir: e.Cache, Log: e.Log,
 		PromptDir: chat.PromptStore(set["prompt_cache"], e.Cache), Idle: idle, Dense: set["sparse"] == "off",
 		ExpertsPack: f.Path("experts_pack")}
+	kv, err := decode.ParseKVFormat(cmp.Or(set["kv"], f.Values["kv"]))
+	if err != nil {
+		return nil, fmt.Errorf("text: kv: %w", err)
+	}
+	c.KV = kv
 	n, _ := strconv.Atoi(f.Values["tiers"])
 	for i := range n {
 		c.Tiers = append(c.Tiers, f.Paths["tier"+strconv.Itoa(i)])
