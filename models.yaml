@@ -267,8 +267,8 @@ models:
         gpt-oss-20b.amd-npu2: v5 sha256:250161057a6d54a68b1895df366cffee23698cdc48b494a31ee3b5adcdd4992e
         gpt-oss-20b.amd-npu2-p16: v5 sha256:05432997c79416e782db2f36caf79d5be86a71d4b771e2ce6a2d1f4064d90e1a
       coreai:
-        chat/M1: gptoss-r4-lut8-p8192-c131072-q1-q128-last.coreai/v6 sha256:f928215b97b00930f446494c20a9a7ef5af4b1821a4129134f887edaa0199d4e
-        chat/M2: gptoss-r4-lut8-p8192-c131072-q1-q128-last.coreai/v6 sha256:f928215b97b00930f446494c20a9a7ef5af4b1821a4129134f887edaa0199d4e
+        chat/M1: gptoss-r4-lut8-p8192-c131072-q1-q128-last.coreai/v7 sha256:49ad428927edda29a99f4b60f7b344bc6a4f56aa80f8f0020a224ff1203b07b9
+        chat/M2: gptoss-r4-lut8-p8192-c131072-q1-q128-last.coreai/v7 sha256:49ad428927edda29a99f4b60f7b344bc6a4f56aa80f8f0020a224ff1203b07b9
     # 16 of each layer's experts on the NPU on 16 GB, every one from 24
     export: {amd-xdna2: gpt-oss-20b.amd-npu2-p16}
     license: {id: apache-2.0, url: "https://huggingface.co/openai/gpt-oss-20b/blob/main/LICENSE", class: open}
@@ -562,8 +562,12 @@ models:
     tag: "2.0"
     kind: transcribe
     from: hf:CohereLabs/cohere-transcribe-2.0@48365bd792a8542f8a833ee468c261106a9dc80d
-    # in development until it is measured on each NPU (Apple's and Intel's memory and Apple's
-    # bytes are estimates: the 2B weights in 8 bit tables, docs/design/audio-models.md). AMD:
+    exports:
+      coreai:
+        model: cohere-asr-r0.0.0-lut8-c512.coreai/v1 sha256:6cf5c1df25da88c6d4fb3f5a0b7d896f1775bc47a96311de8350b2260a82d819
+    # Intel's memory is an estimate (the 2B weights in 8 bit tables, docs/design/audio-models.md).
+    # Apple: memwatch on an M1 16 GB (bonsaiaid and its engine, plus the Neural Engine), the peak of
+    # 104 s of English speech from the compiled programs (2.40 GB; nano 0.97), 2026-12-08. AMD:
     # the NPU's pinned memory (2.41 GiB) and the process's (0.77 GB) of 70 s of speech (a Ryzen
     # AI 9 365, 2026-12-08), disk the export as tools/amd/iron_cohere_asr.py writes it (not
     # packed). Qualcomm: measured on a
@@ -571,7 +575,6 @@ models:
     # converted and compiled on the device: the engine's peak working set over 73 s of speech
     # loaded from the compiled contexts (2.3 GB after loading; fp16's 5.3 and 4.2), the
     # checkpoint's download, the programs (2.1 GB) and their compiled contexts (2.3 GB)
-    develop: true
     license: {id: apache-2.0, url: "https://huggingface.co/CohereLabs/cohere-transcribe-2.0", class: open}
     sha256:
       config.json: ef82fbeab78cb16d616784ca68a0b718c1fefde75bb22de1703fb7a9fa006a68
@@ -579,18 +582,20 @@ models:
       tokenizer.json: e1d0e811976d86979b8d4320d26b52c626b45588b1d9bb39846613bdb054fee5
       model.safetensors: fa297096a0ca09110b7d21c89a8987ed5e8bfbd377809221dd45f0da11319e30
     machine: 16
-    memory: {amd: 3.4, apple: 2.6, intel: 2.6, qualcomm: 2.7}
+    memory: {amd: 3.4, apple: 2.4, intel: 2.6, qualcomm: 2.7}
     bytes: {apple: 2.2e9, qualcomm: 4.29e9}
-    disk: {amd: 2.71e9, qualcomm: 4.5e9}
+    disk: {amd: 2.71e9, apple: 2.21e9, qualcomm: 4.5e9}
     about: "Cohere Transcribe 2.0 (2B): transcription of 14 languages (Japanese CER 2.3 on FLEURS), no translation nor timestamps, in 8 bit tables"
   cohere-transcribe-2.0-nano:
     family: cohere-transcribe
     tag: "2.0-nano"
     kind: transcribe
     from: hf:CohereLabs/cohere-transcribe-2.0-nano@5c711e69110b7a9759876fe2e1ad4d831ab7bdc8
+    exports:
+      coreai:
+        model: cohere-asr-r0.0.0-lut8-c512.coreai/v1 sha256:4a40d5d9e7ef72f80fde9d7f74d702aa4a937f6564e4eb14f03ca9bb8bb4f302
     # Qualcomm: measured as the 2B's (0.6 GB after loading, fp16's 1.0; programs 0.45 GB,
     # contexts 0.50 GB)
-    develop: true
     license: {id: apache-2.0, url: "https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano", class: open}
     sha256:
       config.json: 257e3681520efc671c34dc065cb04efdb93cb0688ace7654ea2662e5ee506d95
@@ -600,9 +605,9 @@ models:
     machine: 8
     # AMD's: the NPU's pinned memory (0.59 GiB) and the process's (0.62 GB) of 70 s of speech (a
     # Ryzen AI 9 365, 2026-12-08); its export packed 0.52 GB in the sources
-    memory: {amd: 1.3, apple: 0.8, intel: 0.8, qualcomm: 0.9}
-    bytes: {amd: 0.52e9, apple: 0.5e9, qualcomm: 0.91e9}
-    disk: {amd: 0.66e9, qualcomm: 0.98e9}
+    memory: {amd: 1.3, apple: 1.0, intel: 0.8, qualcomm: 0.9}
+    bytes: {amd: 0.52e9, apple: 0.49e9, qualcomm: 0.91e9}
+    disk: {amd: 0.66e9, apple: 0.49e9, qualcomm: 0.98e9}
     about: "Cohere Transcribe 2.0 nano (450M): transcription of 14 languages (Japanese CER 4.2 on FLEURS), no translation nor timestamps, in 8 bit tables"
   LFM3-Audio-2B-TTS:
     family: lfm3-audio-tts
