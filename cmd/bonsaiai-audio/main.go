@@ -12,14 +12,14 @@
 //	bonsaiai-audio generate -m sfx "A dog barking loudly in a park."       # a sound effect
 //	bonsaiai-audio generate -m moss-soundeffect:8gb -o rain.wav "Heavy rain on a tin roof"
 //	bonsaiai-audio tts --lang ja -o out.wav こんにちは                       # speech (LFM3-Audio-2B)
-//	bonsaiai-audio transcribe speech.wav                                    # text (Whisper)
+//	bonsaiai-audio transcribe speech.wav                                    # text (Cohere Transcribe 2)
 //	bonsaiai-audio transcribe -l ja --timestamps a.wav b.wav
 //	bonsaiai-audio pitch voice.wav                                          # CSV: the pitch every 16 ms (SwiftF0)
 //	bonsaiai-audio notes --midi song.mid song.wav                           # CSV and MIDI: the notes (Basic Pitch)
 //	bonsaiai-audio models [music|sfx|speech|transcribe|pitch|notes]
 //
 // --model takes a name, a family or a use of models.yaml (music, magenta-realtime-2; sfx,
-// moss-soundeffect; speech; transcribe, whisper:large-v3-turbo; pitch; notes): a family alone
+// moss-soundeffect; speech; transcribe, cohere-transcribe:2.0-nano, whisper; pitch; notes): a family alone
 // picks for the machine's memory as bonsaiai-chat's --model, a tag of memory (moss-soundeffect:8gb, 16G)
 // for that machine's. Each model is downloaded and converted the first time. Without -o, generate
 // plays the sound.
@@ -70,7 +70,7 @@ import (
 type cli struct {
 	Generate   GenerateCmd   `cmd:"" help:"Make music from styles (Magenta RealTime 2), or a sound effect from a description (-m sfx: MOSS-SoundEffect v2.0)."`
 	TTS        TTSCmd        `cmd:"" name:"tts" help:"Speak a text into a WAV file (LFM3-Audio-2B; Apple's Neural Engine)."`
-	Transcribe TranscribeCmd `cmd:"" help:"Turn speech in WAV files into text (Whisper)."`
+	Transcribe TranscribeCmd `cmd:"" help:"Turn speech in WAV files into text (Cohere Transcribe 2, or Whisper by name)."`
 	Pitch      PitchCmd      `cmd:"" help:"The pitch (F0) of a voice or an instrument every 16 ms, as CSV (SwiftF0)."`
 	Notes      NotesCmd      `cmd:"" help:"The notes of music, as CSV and MIDI (Basic Pitch)."`
 	Models     ModelsCmd     `cmd:"" help:"The models: the required one and the optional ones (models), made ready ahead of their runs: prepare [MODEL...] takes them from the sources and compiles them for this machine's NPU (download [MODEL...]: without compiling), the required one when none is named; a run needs no network after, and a model not prepared is an error."`
@@ -115,7 +115,7 @@ type GenerateCmd struct {
 	Model    string         `short:"m" default:"music" placeholder:"NAME" help:"The model: a name, a family or a use of models.yaml (music; sfx, moss-soundeffect; a family alone picks for the machine's memory, or for the memory a tag names: moss-soundeffect:8gb)."`
 	Out      string         `short:"o" placeholder:"FILE" help:"The file to write, in the format of its extension: .wav, .mp3, .flac, .ogg or .opus (Opus), .aac, .m4a, .webm (-: WAV to stdout); without it the sound plays through the speakers."`
 	Play     bool           `help:"Play through the speakers (music: as it is generated) besides writing --out."`
-	Duration *time.Duration `placeholder:"10s" help:"How long: 10s, 2m, 1m30s (default 10s; music with --notes: the MIDI file's length; sound effects up to 30s)."`
+	Duration *time.Duration `placeholder:"10s" help:"How long: 10s, 2m, 1m30s (default 10s; music with --notes: the MIDI file's length; sound effects up to 1m: over 30s from a longer window, whose first load compiles a while; 30s on Intel's NPU, the CPU and an AMD export without the window)."`
 	Fade     *time.Duration `placeholder:"2s" help:"Fade out over the last part (music: 2s by default, 0 to stop where the generation does; sound effects: none by default)."`
 	Seed     uint64         `placeholder:"N" help:"The random seed (0: a new one)."`
 	CPU      bool           `name:"cpu" help:"Run the programs with the CPU interpreter instead of the NPU (slow)."`
@@ -135,7 +135,7 @@ type GenerateCmd struct {
 	CFGDrums    float64 `group:"Music" name:"cfg-drums" default:"1" help:"How strongly the drums setting guides (-1 to 7)."`
 	Format      string  `group:"Music" placeholder:"FORMAT" help:"The language model's weight format (lut8 by default; fp16, lut6)."`
 
-	Steps      int     `group:"Sound effects" default:"100" help:"Flow-matching steps (each two calls of the DiT; fewer is faster and rougher)."`
+	Steps      int     `group:"Sound effects" placeholder:"N" help:"Flow-matching steps (default 100 up to 30s, 50 up to 1m, which take about as long; each two calls of the DiT: fewer is faster and rougher)."`
 	CFG        float64 `group:"Sound effects" name:"cfg" default:"4" help:"How strongly the description guides (classifier-free guidance)."`
 	Shift      float64 `group:"Sound effects" default:"5" help:"The sigma schedule's shift."`
 	TextFormat string  `group:"Sound effects" placeholder:"FORMAT" help:"The text encoder's weight format, fp16 or lut8 (default: the model's, by its machine)."`

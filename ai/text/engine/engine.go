@@ -15,15 +15,17 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/shibukawa/bonsaiai/ai/text"
 	"github.com/shibukawa/bonsaiai/ai/text/internal/bridge"
 	"github.com/shibukawa/bonsaiai/internal/airole"
 	"github.com/shibukawa/bonsaiai/internal/chat"
+	"github.com/shibukawa/bonsaiai/internal/llm/decode"
 	"github.com/shibukawa/bonsaiai/internal/llm/experts"
 	"github.com/shibukawa/bonsaiai/internal/mem"
+	"github.com/shibukawa/bonsaiai/internal/staticembed"
+	"github.com/shibukawa/bonsaiai/internal/syncx"
 	"github.com/shibukawa/bonsaiai/internal/systemone"
 )
 
@@ -38,9 +40,9 @@ func init() {
 	for name, r := range bridge.Roles {
 		switch name {
 		case "chat", "translate":
-			r.Prepare, r.FetchInputs = prepareEngine, fetchWeights
+			r.Prepare, r.FetchInputs, r.Usable = prepareEngine, fetchWeights, chat.CurrentRecipe
 		case "embed":
-			r.Prepare, r.FetchInputs = prepareEmbed, fetchWeights
+			r.Prepare, r.FetchInputs, r.Usable = prepareEmbed, fetchWeights, chat.CurrentRecipe
 		case "decide":
 			r.Prepare = prepareDecide
 		}
@@ -64,9 +66,9 @@ func init() {
 }
 
 // chatter is a chat model of the engine (text.Chatter's). It runs one request at a time; others
-// wait.
+// wait, told who is using it (bonsaiaid's clients that share it).
 type chatter struct {
-	mu    sync.Mutex
+	turn  syncx.Turn
 	e     *chat.Engine
 	model string
 	def   chat.Model
@@ -89,8 +91,11 @@ func (c *chatter) Reply(ctx context.Context, msgs []text.Message, o text.ChatOpt
 		if err != nil {
 			return text.Answer{}, err
 		}
-		c.mu.Lock()
-		defer c.mu.Unlock()
+		unlock, err := c.turn.LockFor(ctx, c.model, "replying")
+		if err != nil {
+			return text.Answer{}, err
+		}
+		defer unlock()
 		a, err := generateRaw(ctx, c.e, prompt, request(o.Sampling, text.DefaultSampling, o.MaxTokens, o.Seed), o.Stop, fn)
 		if err == nil && o.Format != nil {
 			var t string
@@ -119,8 +124,11 @@ func (c *chatter) Reply(ctx context.Context, msgs []text.Message, o text.ChatOpt
 	if o.Translation != nil {
 		opts.Translation = translation(o.Translation)
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
+	unlock, err := c.turn.LockFor(ctx, c.model, "replying")
+	if err != nil {
+		return text.Answer{}, err
+	}
+	defer unlock()
 	a, err := generate(ctx, c.e, in, tools, opts, request(o.Sampling, text.DefaultSampling, o.MaxTokens, o.Seed), thinkBudget(o.ThinkBudget), o.Stop, fn)
 	if err == nil && o.Format != nil {
 		var t string
@@ -137,8 +145,11 @@ func (c *chatter) Count(ctx context.Context, msgs []text.Message, o text.ChatOpt
 		if err != nil {
 			return 0, err
 		}
-		c.mu.Lock()
-		defer c.mu.Unlock()
+		unlock, err := c.turn.LockFor(ctx, c.model, "counting tokens")
+		if err != nil {
+			return 0, err
+		}
+		defer unlock()
 		ids, err := c.e.Tokens(ctx, chat.Begin(c.e.Template)+prompt, nil)
 		return len(ids), err
 	}
@@ -154,14 +165,17 @@ func (c *chatter) Count(ctx context.Context, msgs []text.Message, o text.ChatOpt
 	if o.Think != nil {
 		think = *o.Think
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
+	unlock, err := c.turn.LockFor(ctx, c.model, "counting tokens")
+	if err != nil {
+		return 0, err
+	}
+	defer unlock()
 	return c.e.Count(ctx, in, tools, chat.Options{NoThink: !think, KeepThinking: o.KeepThinking})
 }
 
 func (c *chatter) Close() error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+	unlock, _ := c.turn.Lock(context.Background(), "", "closing", nil) // after the call running
+	defer unlock()
 	return c.e.Close()
 }
 
@@ -186,9 +200,10 @@ func translation(o *text.TranslateOptions) *chat.Translation {
 	return tr
 }
 
-// translator is a translation model of the engine (text.Translator's).
+// translator is a translation model of the engine (text.Translator's). It runs one request at a
+// time; others wait, told who is using it (bonsaiaid's clients that share it).
 type translator struct {
-	mu    sync.Mutex
+	turn  syncx.Turn
 	e     *chat.Engine
 	model string
 }
@@ -203,15 +218,18 @@ func (t *translator) Reply(ctx context.Context, s string, o text.TranslateOption
 			chat.Message{Role: "assistant", Content: chat.Content{Text: p.Target}})
 	}
 	msgs = append(msgs, chat.Message{Role: "user", Content: chat.Content{Text: s}})
-	t.mu.Lock()
-	defer t.mu.Unlock()
+	unlock, err := t.turn.LockFor(ctx, t.model, "replying")
+	if err != nil {
+		return text.Translation{}, err
+	}
+	defer unlock()
 	a, err := generate(ctx, t.e, msgs, nil, chat.Options{Translation: translation(&o)}, request(o.Sampling, text.Sampling{}, o.MaxTokens, o.Seed), 0, nil, fn)
 	return text.Translation{Text: a.Text, Stats: a.Stats}, err
 }
 
 func (t *translator) Close() error {
-	t.mu.Lock()
-	defer t.mu.Unlock()
+	unlock, _ := t.turn.Lock(context.Background(), "", "closing", nil) // after the call running
+	defer unlock()
 	return t.e.Close()
 }
 
@@ -229,6 +247,27 @@ func (e *embedder) Close() error   { return e.e.Close() }
 
 func (e *embedder) Embed(ctx context.Context, s string, o text.EmbedOptions) (text.Embedding, error) {
 	r, err := e.e.Embed(ctx, s, o.Query, o.Truncate)
+	return text.Embedding{Vector: r.Vector, Tokens: r.Tokens, Truncated: r.Truncated, Took: r.Time}, err
+}
+
+// staticEmbedder is a static embedding model of the engine (text.Embedder's): a query and a
+// document are embedded alike.
+type staticEmbedder struct {
+	m           *staticembed.Model
+	name, model string
+}
+
+func (e *staticEmbedder) Model() string  { return e.model }
+func (e *staticEmbedder) Name() string   { return e.name }
+func (e *staticEmbedder) Dim() int       { return e.m.Dim() }
+func (e *staticEmbedder) MaxTokens() int { return e.m.MaxTokens() }
+func (e *staticEmbedder) Close() error   { return e.m.Close() }
+
+func (e *staticEmbedder) Embed(ctx context.Context, s string, o text.EmbedOptions) (text.Embedding, error) {
+	if err := ctx.Err(); err != nil {
+		return text.Embedding{}, err
+	}
+	r, err := e.m.Embed(s, o.Truncate)
 	return text.Embedding{Vector: r.Vector, Tokens: r.Tokens, Truncated: r.Truncated, Took: r.Time}, err
 }
 
@@ -297,6 +336,8 @@ func (e kindError) Unwrap() []error { return []error{e.kind, e.err} }
 //	experts_key  the name of the app's counts of the experts a mixture of experts runs (default:
 //	             the role's name; off: none)
 //	sparse       off reads the whole cache on every call of a model split at its attention
+//	kv           the format a model with an indexer (Qwen4-35B-A3B) holds its caches in on the
+//	             host: f16, int8 or int4 (default: models.yaml's kv for the memory it runs as)
 
 // prepareEngine makes a chat model ready as bonsaiai-chat does on its first run, with the same
 // programs for the same NPU, so that what one prepared the other uses.
@@ -319,6 +360,7 @@ func prepareEngine(e airole.PrepareEnv) (f airole.Files, err error) {
 		f.Set("audio", ps["audio"]...)
 		f.SetValue("name", e.Base.Name)
 		f.SetValue("backend", e.NPU.Device)
+		f.SetValue(chat.ValueGiven, "true") // not of the recipe: chat.CurrentRecipe leaves them
 		return f, nil
 	}
 	if e.NPU.AMD() {
@@ -338,7 +380,15 @@ func prepareEngine(e airole.PrepareEnv) (f airole.Files, err error) {
 	if err != nil {
 		return f, fmt.Errorf("tier %q: %w", m.Run.Tier, err)
 	}
-	draft, err := intSetting(set, "draft", 8)
+	// the tokens a call of the program that generates, for checking drafts: the command's or the
+	// definitions', else the model's recipe for this NPU (Gemma 4 E2B on the Hexagon NPU: 1, its
+	// drafts rarely right and a call of 8 tokens 1.7 times one of 1), else 8. Not the recipe for
+	// the Neural Engine's pinned exports: a run of them reads none, and apple.convert has no draft
+	defDraft := 8
+	if !chat.ApplePinned(e.Base.Name, m.Source(), e.NPU.Format) {
+		defDraft = chat.RecipeInt(e.Base.Name, m.Source(), e.NPU.Format, "draft", 8)
+	}
+	draft, err := intSetting(set, "draft", defDraft)
 	if err != nil {
 		return f, err
 	}
@@ -349,7 +399,7 @@ func prepareEngine(e airole.PrepareEnv) (f airole.Files, err error) {
 	c, err := chat.Prepare(e.Ctx, chat.Setup{Dir: e.Dir, Repo: m.Source(), Arch: m.Arch, Name: e.Base.Name,
 		Context: m.Run.Context, Paged: m.Run.Paged, Shortest: shortest, Prefill: m.Run.Prefill, Format: m.Run.Format,
 		Codes: set["codes"], CodesHash: m.Run.Codes, FormatFor: split(set["format_for"]),
-		Draft: draft, MTP: cmp.Or(set["mtp"], chat.MTPAuto), Tiers: tiers, Backend: e.NPU.Device, Log: e.Log})
+		Draft: draft, MTP: cmp.Or(set["mtp"], chat.MTPAuto), Tiers: tiers, Backend: e.NPU.Device, Experts: m.Run.Experts, Log: e.Log})
 	if err != nil {
 		return f, err
 	}
@@ -369,6 +419,13 @@ func prepareEngine(e airole.PrepareEnv) (f airole.Files, err error) {
 	}
 	f.SetValue("name", cmp.Or(c.Name, e.Base.Name))
 	f.SetValue("backend", c.Backend)
+	if c.ExpertsPack != "" {
+		f.Set("experts_pack", c.ExpertsPack)
+	}
+	if m.Run.KV != "" {
+		f.SetValue("kv", m.Run.KV) // the format of its caches on the host, for the memory it runs as
+	}
+	f.SetValue("recipe", chat.RecipeFingerprint(cmp.Or(c.Name, e.Base.Name), c.Backend)) // chat.CurrentRecipe
 	if c.Rotated {
 		f.SetValue("rotated", "true")
 	}
@@ -391,7 +448,13 @@ func loadEngine(ctx context.Context, f airole.Files, e airole.LoadEnv, role stri
 		Vision: f.Paths["vision"], Audio: f.Paths["audio"], Rotated: f.Values["rotated"] == "true",
 		ModelConfig: f.Path("config"), Weights: f.Path("weights"), Tokenizer: f.Path("tokenizer"),
 		Name: f.Values["name"], Backend: f.Values["backend"], CacheDir: e.Cache, Log: e.Log,
-		PromptDir: chat.PromptStore(set["prompt_cache"], e.Cache), Idle: idle, Dense: set["sparse"] == "off"}
+		PromptDir: chat.PromptStore(set["prompt_cache"], e.Cache), Idle: idle, Dense: set["sparse"] == "off",
+		ExpertsPack: f.Path("experts_pack")}
+	kv, err := decode.ParseKVFormat(cmp.Or(set["kv"], f.Values["kv"]))
+	if err != nil {
+		return nil, fmt.Errorf("text: kv: %w", err)
+	}
+	c.KV = kv
 	n, _ := strconv.Atoi(f.Values["tiers"])
 	for i := range n {
 		c.Tiers = append(c.Tiers, f.Paths["tier"+strconv.Itoa(i)])
@@ -418,7 +481,7 @@ func expertsPlacement(m chat.Model, idle time.Duration, key string) experts.Plac
 	if idle <= 0 {
 		idle = -1 // never
 	}
-	p := experts.Placement{Core: m.ExpertsCore, Idle: idle, Ceiling: filepath.Join(chat.ModelDir(m), "experts-usage", "ceiling")}
+	p := experts.Placement{Core: m.ExpertsCore, Prefetch: m.ExpertsPrefetch, Idle: idle, Ceiling: filepath.Join(chat.ModelDir(m), "experts-usage", "ceiling")}
 	if key != "off" {
 		p.Usage = chat.ExpertsUsage(chat.ModelDir(m), key)
 	}

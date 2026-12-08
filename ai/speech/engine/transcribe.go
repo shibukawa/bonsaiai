@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/shibukawa/bonsaiai"
@@ -15,6 +14,7 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/llm"
 	"github.com/shibukawa/bonsaiai/internal/llm/chain"
 	"github.com/shibukawa/bonsaiai/internal/llm/iron"
+	"github.com/shibukawa/bonsaiai/internal/syncx"
 	"github.com/shibukawa/bonsaiai/internal/transcribe"
 )
 
@@ -23,13 +23,14 @@ func prepareTranscribe(e airole.PrepareEnv) (f airole.Files, err error) {
 	cpu := e.NPU.CPU(e.Model)
 	if dir := first(e.Model.Programs["iron"]); dir != "" {
 		if !transcribe.IsIronExport(dir) {
-			return f, fmt.Errorf("%s is not an export of tools/amd/iron_whisper.py", dir)
+			return f, fmt.Errorf("%s is not an export of tools/amd/iron_whisper.py nor of iron_cohere_asr.py", dir)
 		}
 		f.Set("iron", dir)
 		return f, nil
 	}
 	if e.NPU.AMD() && !cpu {
-		// AMD's NPU runs the graphs of tools/amd/iron_whisper.py
+		// AMD's NPU runs the graphs of tools/amd/iron_whisper.py, or of iron_cohere_asr.py for
+		// Cohere Transcribe (its recipe's script: transcribe.AMDToolOf)
 		dir, err := transcribe.PrepareAMD(e.Ctx, e.Base, e.Log)
 		if err != nil {
 			return f, err
@@ -42,7 +43,7 @@ func prepareTranscribe(e airole.PrepareEnv) (f airole.Files, err error) {
 	if cpu {
 		backend = llm.BackendCoreML // what the CPU interpreter runs
 	}
-	c, err := transcribe.Prepare(e.Ctx, transcribe.Setup{Dir: e.Dir, Repo: e.Model.Source(), Format: e.Model.Settings["format"], Backend: backend, Log: e.Log})
+	c, err := transcribe.Prepare(e.Ctx, transcribe.Setup{Name: e.Model.Name, Dir: e.Dir, Repo: e.Model.Source(), Format: e.Model.Settings["format"], Backend: backend, Log: e.Log})
 	if err != nil {
 		return f, err
 	}
@@ -72,7 +73,7 @@ func loadTranscribe(ctx context.Context, f airole.Files, e airole.LoadEnv) (io.C
 		t, err = transcribe.LoadIron(ctx, dev, dir)
 	} else {
 		if !cpu {
-			if dev, _, err = llm.OpenDevice(ctx, e.NPU.Device, e.Cache); err != nil {
+			if dev, _, err = llm.OpenDevice(ctx, e.NPU.Device, e.Cache, llm.AudioOptions(e.NPU.Device)...); err != nil {
 				return nil, err
 			}
 		}
@@ -89,9 +90,9 @@ func loadTranscribe(ctx context.Context, f airole.Files, e airole.LoadEnv) (io.C
 }
 
 // transcriber is a transcription model of the engine (speech.Transcriber's). It runs one request
-// at a time; others wait.
+// at a time; others wait, told who is using it (bonsaiaid's clients that share it).
 type transcriber struct {
-	mu    sync.Mutex
+	turn  syncx.Turn
 	t     *transcribe.Transcriber
 	dev   *bonsaiai.Device
 	model string
@@ -103,8 +104,11 @@ func (t *transcriber) Model() string { return t.model }
 func (t *transcriber) OnNPU() bool   { return t.t.OnNPU() }
 
 func (t *transcriber) Transcribe(ctx context.Context, pcm []float32, o speech.TranscribeOptions) (speech.Transcript, error) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
+	unlock, err := t.turn.LockFor(ctx, t.model, "transcribing")
+	if err != nil {
+		return speech.Transcript{}, err
+	}
+	defer unlock()
 	t0 := time.Now()
 	res, err := t.t.Transcribe(ctx, pcm, transcribe.Options{Language: o.Language, Translate: o.Translate, MaxTokens: o.MaxTokens})
 	if err != nil {
@@ -128,8 +132,8 @@ func (t *transcriber) Transcribe(ctx context.Context, pcm []float32, o speech.Tr
 }
 
 func (t *transcriber) Close() error {
-	t.mu.Lock()
-	defer t.mu.Unlock()
+	unlock, _ := t.turn.Lock(context.Background(), "", "closing", nil) // after the call running
+	defer unlock()
 	err := t.t.Close()
 	if t.dev != nil {
 		if e := t.dev.Close(); err == nil {

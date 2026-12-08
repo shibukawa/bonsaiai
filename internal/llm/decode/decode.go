@@ -16,12 +16,15 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unsafe"
 
 	"github.com/shibukawa/bonsaiai"
+	devenv "github.com/shibukawa/bonsaiai/internal/dev"
 	"github.com/shibukawa/bonsaiai/internal/llm"
 	"github.com/shibukawa/bonsaiai/internal/llm/paged"
+	"github.com/shibukawa/bonsaiai/internal/vecops"
 )
 
 // Program is the loaded program: its fp16 input and output buffers by name and their shapes.
@@ -88,6 +91,10 @@ type Attention struct {
 	Chunk int
 	// Q is the program's input q, and O, M and L its outputs (fp16, internal/llm/paged).
 	Q, O, M, L []byte
+	// Sink, when not nil, is the program's input sink (paged.BuildSingleSink: each head's sink, a
+	// row's head's, fp16): o then is the attention with the heads' sinks, which the session
+	// writes before a call and does not add again.
+	Sink []byte
 	// NewBuf allocates a buffer of n bytes of zeros that Run can take, in the memory of the
 	// device: the chunks of every program of the session come from the first program's.
 	NewBuf func(n int) (Buf, error)
@@ -118,6 +125,14 @@ type Session struct {
 	chunks map[string][]Buf
 	chunk  int     // the positions of those chunks now (Program.Smaller)
 	sparse *sparse // the two-level attention (SetSparse), nil when off
+	// indexers are the host's indexers of the layers whose attention they narrow (llm.Indexed,
+	// SetIndexers), by layer
+	indexers map[int]llm.Indexer
+	keepBufs [][]bool // the rows' choices of indexChoose, by row
+	// of a session that holds its long caches on the host (SetKVFormat): their format and, by
+	// the cache's output, their rows
+	kvf   KVFormat
+	store map[string]*rowStore
 
 	softcap float64 // the soft cap the host applies to the program's logits, 0 for none
 	raw     bool    // return the logits before it (SetRawLogits)
@@ -168,7 +183,13 @@ type step struct {
 	res   []float32    // the merged attention
 	sp    *sparseStep  // of the two-level attention, made on its first call
 	hide  []byte       // a mask's row that hides every position of a chunk (stepMasks)
-	carry int          // the most bytes a stage hands on (Program.Carry), 0 until asked
+	// imasks are a layer's masks by chunk, narrowed by its indexer (indexMasks), made again for
+	// each such layer; gather the keys, values and mask a token's chosen positions are gathered
+	// into, by the chunk of the attention program they fit (attendGathered)
+	imasks []Buf
+	gather map[int][3]Buf
+	sel    []int32 // the positions a layer's call gathers from the host's rows (attendStore)
+	carry  int     // the most bytes a stage hands on (Program.Carry), 0 until asked
 }
 
 // New checks the program's inputs and outputs and starts an empty sequence.
@@ -189,6 +210,10 @@ func New(p Program, m llm.Cached) (*Session, error) {
 	s.softcap = llm.HostSoftcap(p.Meta)
 	if l, ok := m.(llm.TokenInputs); ok {
 		s.lookups = l.TokenInputs()
+	}
+	if l, ok := m.(llm.ContextInputs); ok {
+		// rows the caller computes from the tokens before as well, written as the lookups are
+		s.lookups = append(s.lookups, l.ContextInputs()...)
 	}
 	if err := s.checkLookups(p); err != nil {
 		return nil, err
@@ -233,7 +258,9 @@ func (st *step) checkPaged(s *Session) error {
 		switch {
 		case a == nil || a.Run == nil:
 			return fmt.Errorf("decode: attention program %d of the shorter chunks is missing", i)
-		case a.Chunk < st.q || a.Chunk >= next.Chunk || next.Chunk%a.Chunk != 0:
+		// the last may be of Attn's chunk: the program for the sequence in one chunk
+		// (paged.Single), Attn the one over several
+		case a.Chunk < st.q || a.Chunk > next.Chunk || a.Chunk == next.Chunk && next != p.Attn || next.Chunk%a.Chunk != 0:
 			return fmt.Errorf("decode: a shorter chunk of %d before %d, for %d tokens per step: each must divide the next and hold a step", a.Chunk, next.Chunk, st.q)
 		case len(a.Q) != len(p.Attn.Q) || len(a.O) != len(p.Attn.O) || len(a.M) != len(p.Attn.M) || len(a.L) != len(p.Attn.L):
 			return fmt.Errorf("decode: the attention program over chunks of %d does not take the queries of the one over %d", a.Chunk, p.Attn.Chunk)
@@ -285,12 +312,12 @@ func (st *step) checkPaged(s *Session) error {
 
 // setChunk makes the step's masks for chunks of c positions.
 func (st *step) setChunk(c int) error {
-	for _, b := range append(append([]Buf{st.zero}, st.spare...), slices.Collect(maps.Values(st.masks))...) {
+	for _, b := range st.ownBufs() {
 		if b != nil {
 			b.Close()
 		}
 	}
-	st.spare, st.masks, st.zero, st.chunk = nil, map[int]Buf{}, nil, c
+	st.spare, st.masks, st.zero, st.chunk, st.imasks, st.gather = nil, map[int]Buf{}, nil, c, nil, nil
 	var err error
 	st.zero, err = st.p.Attn.NewBuf(2 * st.q * c)
 	return err
@@ -334,6 +361,10 @@ func (s *Session) fit(n int) error {
 	for i := range s.kv {
 		c := &s.kv[i]
 		if c.chunk == 0 {
+			continue
+		}
+		if s.store[c.out] != nil { // the host's rows: no chunks to move
+			c.chunk = want
 			continue
 		}
 		old := s.chunks[c.out]
@@ -748,6 +779,9 @@ func (s *Session) migratePaged(np Program) error {
 			s.kv[i].chunk = s.chunk
 		}
 	}
+	if err := s.makeStores(); err != nil {
+		return err
+	}
 	for i := range s.kv {
 		nc := &s.kv[i]
 		var c *kvCache
@@ -783,16 +817,17 @@ func (s *Session) migratePaged(np Program) error {
 			if !nc.long {
 				np2 %= nc.total
 			}
-			nj, nslot := nc.locate(np2)
-			var to []byte
 			if nc.chunk > 0 {
-				if to, err = s.part(nc, nj, true); err != nil {
-					return err
+				for h := 0; h < c.heads; h++ {
+					o := (h*L + slot) * 2 * c.d
+					if err := s.putRow(nc, np2, h, from[o:o+2*c.d]); err != nil {
+						return err
+					}
 				}
-			} else {
-				to = np.In[nc.parts[nj]]
+				continue
 			}
-			nL := nc.span(nj)
+			nj, nslot := nc.locate(np2)
+			to, nL := np.In[nc.parts[nj]], nc.span(nj)
 			for h := 0; h < c.heads; h++ {
 				o, no := (h*L+slot)*2*c.d, (h*nL+nslot)*2*c.d
 				copy(to[no:no+2*c.d], from[o:o+2*c.d])
@@ -899,7 +934,7 @@ func (s *Session) migrateSplit(np Program) error {
 	// the old programs' masks, and the two-level attention's buffers
 	for i := range s.progs {
 		st := &s.progs[i]
-		bufs := append(append([]Buf{st.zero}, st.spare...), slices.Collect(maps.Values(st.masks))...)
+		bufs := st.ownBufs()
 		if st.sp != nil {
 			bufs = append(bufs, st.sp.bufs()...)
 		}
@@ -930,7 +965,7 @@ func (s *Session) migrateSplit(np Program) error {
 // they are no longer what they were at the mark: the sequence has gone round a ring since.
 func (s *Session) Remark(m *Mark) *Mark {
 	in := s.progs[0].p.In
-	nm := &Mark{pos: m.pos, bufs: map[string][]byte{}, rows: m.rows}
+	nm := &Mark{pos: m.pos, bufs: map[string][]byte{}, rows: m.rows, held: m.held}
 	for name, b := range in {
 		if llm.HeldInput(name) {
 			old, ok := m.bufs[name]
@@ -1037,7 +1072,7 @@ func (s *Session) HeldBytes() int64 {
 			n += int64(len(b.Bytes()))
 		}
 	}
-	return n
+	return n + s.storeBytes()
 }
 
 // Close frees the chunks of the cache the session holds and the masks of its steps. The session
@@ -1050,7 +1085,7 @@ func (s *Session) Close() error {
 			}
 		}
 	}
-	s.chunks = nil
+	s.chunks, s.store = nil, nil
 	if s.sparse != nil {
 		for _, b := range s.sparse.bufs() {
 			b.Close()
@@ -1059,7 +1094,7 @@ func (s *Session) Close() error {
 	}
 	for i := range s.progs {
 		st := &s.progs[i]
-		bufs := append(append([]Buf{st.zero}, st.spare...), slices.Collect(maps.Values(st.masks))...)
+		bufs := st.ownBufs()
 		if st.sp != nil {
 			bufs = append(bufs, st.sp.bufs()...)
 			st.sp = nil
@@ -1069,7 +1104,7 @@ func (s *Session) Close() error {
 				b.Close()
 			}
 		}
-		st.zero, st.spare, st.masks = nil, nil, nil
+		st.zero, st.spare, st.masks, st.imasks, st.gather = nil, nil, nil, nil, nil
 	}
 	return nil
 }
@@ -1120,7 +1155,8 @@ func (s *Session) Reset() {
 type Mark struct {
 	pos  int
 	bufs map[string][]byte
-	rows []byte // of Save: ExportRows(0, pos)
+	rows []byte   // of Save: ExportRows(0, pos)
+	held heldRows // of Save by a session that holds its rows on the host: them, in its format
 }
 
 // Pos is the position of the mark.
@@ -1220,8 +1256,21 @@ func (s *Session) putRing(name string, dst, b []byte) error {
 // It holds what the sequence uses, not the whole cache.
 func (s *Session) Save() *Mark {
 	m := s.Mark()
+	if s.store != nil {
+		m.held = s.saveStore(s.pos)
+		return m
+	}
 	m.rows, _ = s.ExportRows(0, s.pos)
 	return m
+}
+
+// Bytes is the memory the mark holds: its buffers, and the rows of a mark from Save.
+func (m *Mark) Bytes() int64 {
+	n := int64(len(m.rows)) + m.held.bytes()
+	for _, b := range m.bufs {
+		n += int64(len(b))
+	}
+	return n
 }
 
 // Rewind goes back to a mark of this session. For a mark from Mark, the rows of the longest
@@ -1231,6 +1280,9 @@ func (s *Session) Save() *Mark {
 func (s *Session) Rewind(m *Mark) {
 	if m.rows != nil {
 		s.ImportRows(0, m.rows)
+	}
+	if m.held != nil {
+		s.restoreStore(m.held, m.pos)
 	}
 	for name, b := range m.bufs {
 		if err := s.putRing(name, s.progs[0].p.In[name], b); err != nil {
@@ -1474,6 +1526,9 @@ func (s *Session) runPaged(st *step, valid int) error {
 	}
 	att := p.attention(s.chunk)
 	used := (s.pos + rows + att.Chunk - 1) / att.Chunk
+	if used > 1 {
+		att = p.Attn // a shorter chunk's program, of the model's chunk too, holds one (paged.Single)
+	}
 	if err := st.stepMasks(s.pos, rows, q, used); err != nil {
 		return err
 	}
@@ -1523,11 +1578,35 @@ func (s *Session) attend(st *step, att *Attention, i, rows, valid, used int, one
 			}
 		}
 	}
-	if s.oneRow(p, layer) {
+	if s.store != nil {
+		var keeps [][]bool
+		if ix := s.indexers[layer]; ix != nil {
+			keeps = s.indexChoose(st, ix, layer, rows, valid)
+		}
+		return s.attendStore(st, layer, kc, vc, rows, valid, keeps)
+	}
+	var imasks []Buf // the layer's masks narrowed by its indexer, nil when every position is seen
+	if ix := s.indexers[layer]; ix != nil {
+		if keeps := s.indexChoose(st, ix, layer, rows, valid); keeps != nil {
+			if st.q == 1 && !devenv.IsOff("idx.gather") {
+				// a token: its chosen positions gathered, one call of the attention however long
+				// the sequence
+				done, err := s.attendGathered(st, layer, kc, vc, keeps[0])
+				if err != nil || done {
+					return err
+				}
+			}
+			var err error
+			if imasks, err = s.indexMasks(st, keeps, used); err != nil {
+				return err
+			}
+		}
+	}
+	if imasks == nil && s.oneRow(p, layer) {
 		return s.attendOne(st, layer, kc, vc, valid, oneMasks)
 	}
 	copy(att.Q, p.Out[fmt.Sprintf("attn_q_%d", layer)])
-	if s.sparse != nil && att == p.Attn {
+	if s.sparse != nil && att == p.Attn && imasks == nil {
 		done, err := s.attendSparse(st, layer, kc, vc, s.pos, rows, min(valid, rows), used)
 		if err != nil {
 			return err
@@ -1537,11 +1616,38 @@ func (s *Session) attend(st *step, att *Attention, i, rows, valid, used int, one
 			return nil
 		}
 	}
+	if used == 1 && (s.sinks[layer] == nil || att.Sink != nil) {
+		// one chunk: its output is the attention, which the merge would give back as it is; the
+		// heads' sinks, when the program takes them, inside it
+		if att.Sink != nil {
+			s.putSinks(att, layer)
+		}
+		mask := st.zero
+		if m, ok := st.masks[0]; ok {
+			mask = m
+		}
+		if imasks != nil {
+			mask = imasks[0]
+		}
+		if err := att.Run(s.chunks[kc.out][0], s.chunks[vc.out][0], mask); err != nil {
+			return fmt.Errorf("decode: attention of layer %d: %w", layer, err)
+		}
+		if b, ok := p.In[fmt.Sprintf("attn_o_%d", layer)]; ok && len(b) == len(att.O) {
+			copy(b, att.O)
+			return nil
+		}
+		bonsaiai.DecodeF16(st.res, att.O)
+		putAttnOut(p, layer, st.res)
+		return nil
+	}
 	st.merge.Reset()
 	for j := 0; j < used; j++ {
 		mask := st.zero
 		if m, ok := st.masks[j]; ok {
 			mask = m
+		}
+		if imasks != nil {
+			mask = imasks[j]
 		}
 		if err := att.Run(s.chunks[kc.out][j], s.chunks[vc.out][j], mask); err != nil {
 			return fmt.Errorf("decode: attention of layer %d over chunk %d: %w", layer, j, err)
@@ -1555,6 +1661,24 @@ func (s *Session) attend(st *step, att *Attention, i, rows, valid, used int, one
 	st.merge.Result(st.res)
 	putAttnOut(p, layer, st.res)
 	return nil
+}
+
+// putSinks writes layer's sinks into the program's input sink (paged.BuildSingleSink: the queries'
+// columns beside their head_dim): for each row (head after head, as m's) its head's sink in the
+// first column, zeros in the others; -1e4 (weighing nothing) when the layer has none.
+func (s *Session) putSinks(att *Attention, layer int) {
+	v := make([]float32, len(att.Sink)/2)
+	rows := len(att.M) / 2
+	width := len(v) / rows
+	sk := s.sinks[layer]
+	for r := range rows {
+		x := float32(-1e4)
+		if len(sk) > 0 {
+			x = sk[r/(rows/len(sk))]
+		}
+		v[r*width] = x
+	}
+	bonsaiai.EncodeF16(att.Sink, v)
 }
 
 // addSink adds layer's sinks to m (paged.Merge.AddSink) when the programs output them,
@@ -1635,6 +1759,9 @@ func (s *Session) attendOne(st *step, layer int, kc, vc *kvCache, valid int, mas
 	a := sm.p.attention(s.chunk)
 	pos := s.pos + valid - 1
 	used := pos/a.Chunk + 1 // the chunks the token sees
+	if used > 1 {
+		a = sm.p.Attn
+	}
 	if !*masks {
 		if err := sm.stepMasks(pos, 1, sm.q, used); err != nil {
 			return err
@@ -1745,6 +1872,14 @@ func (st *step) stepMasks(pos, valid, q, used int) error {
 // writeRows writes the first n of the q rows of a step output (1, heads, q, d) into the cache at
 // positions from pos on.
 func (s *Session) writeRows(c *kvCache, out []byte, q, pos, n int) error {
+	if r := s.store[c.out]; r != nil {
+		for i := 0; i < n; i++ {
+			for h := 0; h < c.heads; h++ {
+				r.put(pos+i, h, out[2*(h*q+i)*c.d:2*(h*q+i+1)*c.d])
+			}
+		}
+		return nil
+	}
 	for i := 0; i < n; i++ {
 		j, slot := c.locate(pos + i)
 		in, err := s.part(c, j, true)
@@ -1955,6 +2090,19 @@ func (s *Session) ExportRows(from, to int) ([]byte, error) {
 		return nil, fmt.Errorf("decode: rows %d to %d of a cache of %d", from, to, s.t)
 	}
 	out := make([]byte, 0, (to-from)*s.RowBytes())
+	if s.store != nil {
+		out = out[:(to-from)*s.RowBytes()]
+		off := 0
+		for pos := from; pos < to; pos++ {
+			for _, c := range s.longCaches() {
+				for h := 0; h < c.heads; h++ {
+					s.getRow(out[off:off+2*c.d], c, pos, h)
+					off += 2 * c.d
+				}
+			}
+		}
+		return out, nil
+	}
 	for pos := from; pos < to; pos++ {
 		for _, c := range s.longCaches() {
 			j, slot := c.locate(pos)
@@ -1988,7 +2136,17 @@ func (s *Session) ImportRows(from int, rows []byte) error {
 	}
 	s.sparseTouch(from)
 	off := 0
-	for pos := from; pos < from+n; pos++ {
+	for pos := from; pos < from+n && s.store != nil; pos++ {
+		for _, c := range s.longCaches() {
+			for h := 0; h < c.heads; h++ {
+				if err := s.putRow(c, pos, h, rows[off:off+2*c.d]); err != nil {
+					return err
+				}
+				off += 2 * c.d
+			}
+		}
+	}
+	for pos := from; pos < from+n && s.store == nil; pos++ {
 		for _, c := range s.longCaches() {
 			j, slot := c.locate(pos)
 			in, err := s.part(c, j, true)
@@ -2002,6 +2160,7 @@ func (s *Session) ImportRows(from int, rows []byte) error {
 			}
 		}
 	}
+	s.indexersFrom(from, from+n)
 	return nil
 }
 
@@ -2069,4 +2228,207 @@ func logitsShape(y []int, q, vocab int) bool {
 		return y[0] == 1 && y[1] == q && y[2]*y[3] == vocab
 	}
 	return false
+}
+
+// cacheRow gives the row of position pos of a cache of one head the session holds (kv_idx_N), as
+// an indexer reads it.
+func (s *Session) cacheRow(c *kvCache) func(pos int) []byte {
+	if s.store[c.out] != nil {
+		buf := make([]byte, 2*c.d) // the indexer reads a row before it asks for the next
+		return func(pos int) []byte {
+			s.getRow(buf, c, pos, 0)
+			return buf
+		}
+	}
+	return func(pos int) []byte {
+		j, slot := c.locate(pos)
+		in, _ := s.part(c, j, false)
+		if in == nil {
+			return make([]byte, 2*c.d)
+		}
+		return in[2*slot*c.d : 2*(slot+1)*c.d]
+	}
+}
+
+// indexersFrom has the indexers take the raw keys of the positions from..to, written into their
+// caches other than by a step (ImportRows).
+func (s *Session) indexersFrom(from, to int) {
+	for layer, ix := range s.indexers {
+		if ic := s.cache(fmt.Sprintf("kv_idx_%d_new", layer)); ic != nil {
+			ix.Update(s.cacheRow(ic), from, to)
+		}
+	}
+}
+
+// SetIndexers gives the session the host's indexers of the layers whose attention they narrow
+// (llm.Indexed), by layer; nil for none. What they make of the raw keys (the caches kv_idx_N) is
+// made again as positions are written (a step, ImportRows).
+func (s *Session) SetIndexers(ix map[int]llm.Indexer) { s.indexers = ix }
+
+// ownBufs are the step's buffers of masks and gathers, for freeing them.
+func (st *step) ownBufs() []Buf {
+	bufs := append(append(append([]Buf{st.zero}, st.spare...), slices.Collect(maps.Values(st.masks))...), st.imasks...)
+	for _, g := range st.gather {
+		bufs = append(bufs, g[:]...)
+	}
+	return bufs
+}
+
+// indexChoose writes the step's raw keys of layer's indexer into their cache (kv_idx_N, rows of
+// them from s.pos), has the indexer take them, and has it choose the positions each valid query
+// attends to (idx_q_N): by query, the positions kept, nil for a query that sees every position;
+// nil when none is narrowed (within the model's dense context).
+func (s *Session) indexChoose(st *step, ix llm.Indexer, layer, rows, valid int) [][]bool {
+	p, q := st.p, st.q
+	ic := s.cache(fmt.Sprintf("kv_idx_%d_new", layer))
+	if ic == nil {
+		return nil
+	}
+	if err := s.writeRows(ic, p.Out[ic.out], q, s.pos, rows); err != nil {
+		return nil
+	}
+	ix.Update(s.cacheRow(ic), s.pos, s.pos+rows)
+	qb := p.Out[fmt.Sprintf("idx_q_%d", layer)]
+	row := len(qb) / q
+	n := min(valid, rows)
+	if n <= 0 {
+		return nil
+	}
+	keeps := make([][]bool, n)
+	// each row's choice in a buffer of the session's, used again by the next layer and step (a
+	// row of 131072 positions is 128 KiB, 40 MiB a call of 32 rows and 10 layers otherwise)
+	for len(s.keepBufs) < n {
+		s.keepBufs = append(s.keepBufs, nil)
+	}
+	var wg sync.WaitGroup
+	for t := range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			b := s.keepBufs[t]
+			if cap(b) < s.pos+t+1 {
+				b = make([]bool, s.pos+t+1, max(s.pos+t+1, 2*cap(b)))
+				s.keepBufs[t] = b
+			}
+			keep := b[:s.pos+t+1]
+			clear(keep)
+			if ix.Choose(qb[t*row:(t+1)*row], s.pos+t+1, keep) {
+				keeps[t] = keep
+			}
+		}()
+	}
+	wg.Wait()
+	if !slices.ContainsFunc(keeps, func(k []bool) bool { return k != nil }) {
+		return nil
+	}
+	return keeps
+}
+
+// indexMasks are the layer's masks of the used chunks from the queries' choices (indexChoose): a
+// position the query sees (the causal rule, as stepMasks) and its indexer keeps.
+func (s *Session) indexMasks(st *step, keeps [][]bool, used int) ([]Buf, error) {
+	q, n, c := st.q, len(keeps), st.chunk
+	for len(st.imasks) < used {
+		b, err := st.p.Attn.NewBuf(2 * q * c)
+		if err != nil {
+			return nil, err
+		}
+		st.imasks = append(st.imasks, b)
+	}
+	hide := vecops.F16Bits(-1e4)
+	for j := range used {
+		m := st.imasks[j].Bytes()
+		for t := range q {
+			tt := min(t, n-1) // padding rows as the last valid one (stepMasks)
+			count, keep := s.pos+tt+1, keeps[tt]
+			r := m[2*t*c : 2*(t+1)*c]
+			for k := range c {
+				at := j*c + k
+				var v uint16
+				if at >= count || keep != nil && !keep[at] {
+					v = hide
+				}
+				r[2*k], r[2*k+1] = byte(v), byte(v>>8)
+			}
+		}
+	}
+	return st.imasks[:used], nil
+}
+
+// attendGathered runs layer's attention for a step of one token over the positions its indexer
+// keeps alone: their keys and values gathered from the cache's chunks into those of the shortest
+// attention program that holds them, in one call (the budget's 2048 positions whatever the
+// sequence). It reports false, doing nothing, when no program holds them.
+func (s *Session) attendGathered(st *step, layer int, kc, vc *kvCache, keep []bool) (bool, error) {
+	p := st.p
+	n := 0
+	for _, k := range keep {
+		if k {
+			n++
+		}
+	}
+	att := p.Attn
+	for _, a := range p.Smaller {
+		if a.Chunk >= n && a.Chunk < att.Chunk {
+			att = a
+		}
+	}
+	if n == 0 || att.Chunk < n {
+		return false, nil
+	}
+	c, gc, heads, row := kc.chunk, att.Chunk, kc.heads, 2*kc.d
+	if st.gather == nil {
+		st.gather = map[int][3]Buf{}
+	}
+	g, ok := st.gather[gc]
+	if !ok {
+		for i := range 3 {
+			size := 2 * heads * gc * kc.d
+			if i == 2 {
+				size = 2 * gc // the mask, of the one token
+			}
+			b, err := p.Attn.NewBuf(size)
+			if err != nil {
+				return false, err
+			}
+			g[i] = b
+		}
+		st.gather[gc] = g
+	}
+	for ci, cache := range []*kvCache{kc, vc} {
+		dst := g[ci].Bytes()
+		chunks := s.chunks[cache.out]
+		for h := range heads {
+			i := 0
+			for at, k := range keep {
+				if !k {
+					continue
+				}
+				src := chunks[at/c].Bytes()
+				o := ((h * c) + at%c) * row
+				copy(dst[((h*gc)+i)*row:((h*gc)+i+1)*row], src[o:o+row])
+				i++
+			}
+		}
+	}
+	m := g[2].Bytes()
+	hide := vecops.F16Bits(-1e4)
+	for k := range gc {
+		var v uint16
+		if k >= n {
+			v = hide
+		}
+		m[2*k], m[2*k+1] = byte(v), byte(v>>8)
+	}
+	copy(att.Q, p.Out[fmt.Sprintf("attn_q_%d", layer)])
+	if err := att.Run(g[0], g[1], g[2]); err != nil {
+		return false, fmt.Errorf("decode: attention of layer %d over its chosen positions: %w", layer, err)
+	}
+	if b, ok := p.In[fmt.Sprintf("attn_o_%d", layer)]; ok && len(b) == len(att.O) {
+		copy(b, att.O)
+		return true, nil
+	}
+	bonsaiai.DecodeF16(st.res, att.O)
+	putAttnOut(p, layer, st.res)
+	return true, nil
 }

@@ -106,8 +106,7 @@ type Item struct {
 	// when no source has it).
 	Download int64 `json:"download_bytes"`
 	// Disk is about how many bytes the model keeps on the disk to run (its conversion unpacked
-	// and its tables), from the definitions (0: not known). Preparing it needs about Download
-	// and Disk at once.
+	// and its tables), from the definitions' bytes (0: not known).
 	Disk int64 `json:"disk_bytes"`
 	// MemoryGB is what the model takes running, from the definitions (0: not known).
 	MemoryGB float64 `json:"memory_gb"`
@@ -254,7 +253,7 @@ func (a *App) plan(ctx context.Context, reqs []requirement, here bool) (*Plan, e
 			return nil, err
 		}
 		it := Item{Use: r.name, Role: r.role.Name, Why: why, model: m, req: r,
-			Model: m.Name, Repo: m.Source(), About: m.About, MemoryGB: m.MemoryFor(p.npu.Vendor), Disk: int64(m.DiskFor(p.npu.Vendor))}
+			Model: m.Name, Repo: m.Source(), About: m.About, MemoryGB: m.MemoryFor(p.npu.Vendor), Disk: int64(m.BytesFor(p.npu.Vendor))}
 		loc, err := a.Store.find(r.key(), p.npu, m, r.role.Revision, r.role.Usable)
 		switch {
 		case err == nil:
@@ -458,8 +457,8 @@ func (p *Plan) Compiled() bool {
 	return true
 }
 
-// DiskBytes is about how many bytes the plan's models keep on the disk to run (DownloadBytes
-// more for a while as they are prepared). A model two uses pick counts once.
+// DiskBytes is about how many bytes the plan's models keep on the disk to run (the definitions'
+// bytes). A model two uses pick counts once.
 func (p *Plan) DiskBytes() int64 {
 	var n int64
 	for _, it := range p.models() {
@@ -502,8 +501,9 @@ type Need struct {
 	DownloadBytes int64 `json:"download_bytes"`
 	// DiskBytes is about how many bytes the models keep on the disk once they are ready.
 	DiskBytes int64 `json:"disk_bytes"`
-	// FreeBytes is about how many bytes of the disk Run needs free at once: the downloads and
-	// what is made of them, until the downloads are let go.
+	// FreeBytes is about how many bytes of the disk Run needs free at once: of each model the
+	// larger of its download and what it keeps (a conversion downloaded is put in place as it
+	// comes, unpacked; one made here from its checkpoint keeps the conversion, not the download).
 	FreeBytes int64 `json:"free_bytes"`
 }
 
@@ -518,8 +518,8 @@ func (p *Plan) Need() Need {
 		n.Models = append(n.Models, it.Model)
 		n.DownloadBytes += it.Download
 		n.DiskBytes += it.Disk
+		n.FreeBytes += max(it.Download, it.Disk)
 	}
-	n.FreeBytes = n.DownloadBytes + n.DiskBytes
 	return n
 }
 

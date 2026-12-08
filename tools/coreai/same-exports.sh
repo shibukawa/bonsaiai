@@ -27,7 +27,9 @@ trap 'git -C "$root" worktree remove --force "$work/src-base" 2>/dev/null || tru
 (cd "$work/src-base" && go build -o "$work/bin-base/" ./cmd/bonsaiai-dev)
 (cd "$root" && go build -o "$work/bin-new/" ./cmd/bonsaiai-dev)
 
-unset BONSAIAI_MODEL_SOURCE
+# set and empty, not unset: ~/.config/bonsaiai/.env sets what the environment does not
+# (envfile.LoadFile), and the exports would come from its sources instead of being made
+export BONSAIAI_MODEL_SOURCE= BONSAIAI_MODEL_HUB=false
 # originals missing here come from Hugging Face into this machine's original/ (linked)
 for side in base new; do
 	export BONSAIAI_CACHE="$work/cache-$side"

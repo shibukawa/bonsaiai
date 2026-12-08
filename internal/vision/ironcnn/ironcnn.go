@@ -248,6 +248,12 @@ func FirstRunExport(ctx context.Context, m chat.Model, tool string, version int,
 		chat.ShareMadeHere(m, dir, chat.ExportKind(tool), chat.PinnedRecipe(m, tool, version), log)
 		return dir, nil
 	}
+	// the export models.yaml pins, by its name and pin: no recipe read
+	if d, err := chat.AMDPinned(ctx, m, filepath.Base(dir), func(d string) bool { return have(d) == nil }, log); err != nil {
+		return "", err
+	} else if d != "" {
+		return d, nil
+	}
 	var noIRON error
 	err := chat.SharedExport(ctx, chat.ExportKind(tool), chat.PinnedRecipe(m, tool, version), dir, log, func() error {
 		python, err := chat.IRONPython(ctx)

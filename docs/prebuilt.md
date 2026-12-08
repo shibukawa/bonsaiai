@@ -13,8 +13,8 @@
 
 | 部分 | どこ | 状態 |
 |---|---|---|
-| models.yaml の `hub.push` と、モデルの `hub` (リポジトリ × 対象のコミット) | `internal/chat/table.go`、`hubpins.go` | 済み。後から読んだファイルのリポジトリが先、同じリポジトリは対象ごとに上書き、`like` は引き継がない |
-| 読む層 (取得元と同梱の後、元の HF の前) | `internal/store/hub.go`、`store.Sources` | 済み。`BONSAIAI_MODEL_HUB=false` で止まる。`hub` のないモデルと `original/` にはネットに出ない |
+| models.yaml の `hub.push` と、モデルの `hub` (リポジトリ × 対象のコミット) | `internal/chat/table.go`、`hubpins.go` | 済み。後から読んだファイルのリポジトリが先、同じリポジトリは対象ごとに上書き、`extends` は引き継がない |
+| 読む層 (取得元と同梱の後、元の HF の前) | `internal/store/hub.go`、`store.Sources` | 済み。`BONSAIAI_MODEL_HUB=false` で止まる。`hub` のないモデルにはネットに出ない。`original/` は、`hub` のあるモデルの元のリポジトリの小さいファイルだけ (下の 5.4 節、2026-12-02) |
 | 断られたときの取り方 (gated は元の HF と同じ `gate`、非公開は `HF_TOKEN` か `hf auth login`) | `internal/chat/hubpins.go` (`hubAuth`) | 済み。gated でないリポジトリにはトークンを送らない。**断られたら手元の変換に進む** (エラーで止めるのはまだ) |
 | `vN` がなければ同じ鍵の `v0-HASH` を読み、`vN` として書き戻す | `internal/chat/sharedexport.go` (`fetchFrom`) | 済み。版を書いても取得元の今の書き出しが無駄にならない |
 | `bonsaiai-dev models package MODEL[/TARGET]` (どの OS でも、その対象向けに用意して書き戻す) | `cmd/bonsaiai-dev/modelscmd`、`airole.For` / `ForTarget`、`chat.ActAsChip` | 済み (2026-11-21)。アプリの初回と同じ `airole.Role.Prepare` を、対象の NPU として呼ぶ (読み込まない)。AMD のチャットのモデルは今までの IRON の書き出し (変種ごと)。Core AI は M1 と M2 (それ以降の代表) の 2 通り: M1 だけ書き出しが違う (`wholeSlower`、`neuralEngineHold`)。Linux で M1 として作った Qwen3-0.6B の鍵は、NAS にある Mac の書き出しと同じだった |
@@ -27,11 +27,11 @@
 実装で決めたこと (設計に足したもの):
 
 - **道具だけが違うエントリも `vN` として上げる** (`bonsaiai-dev models hf push` だけ。`plan -v` に「made with other tools」と出す)。`vN` を読む BonsaiAI は道具の hash を見ないので、同じことになる。2026-11-21 の NAS の AMD の書き出しは、どれも今の `tools/amd` より前の道具で作られている (鍵は違うが、道具の hash のほかは同じ)。上げる前に、その書き出しで今のコードが動くかを確かめる。実行時のほうは、同じ鍵 (同じバイト) のときだけ `v0-HASH` を読む
-- 上げるときの `entry.json` は取得元のものをそのまま置く。`v0-HASH` から上げるものだけは、版と場所を書き換えて書き直す (中のファイルと詰めたものは同じバイト)
+- 上げるときの `entry.json` は取得元のものをそのまま置く (詰めてあったものは `pack` を除いて書き直す。2 節)。`v0-HASH` から上げるものだけは、版と場所を書き換えて書き直す (中のファイルは同じバイト)
 - 候補の行は状態の順 (上げられるもの、上げ済み、足りないもの)、その中は名前の順
 - **Core AI の書き出しは版 (`vN`) のエントリだけを上げる** (2026-11-21 に決めた)。取得元には、今のコードがもう作らない名前の書き出しが、今の鍵のまま残っている (Anima の大きさごとの書き出しと、全部の大きさを 1 つにした書き出し。LFM3-1.7B では合わせて 17 GB、FLUX.2 klein では 65 GB)。名前だけではどれが今のものか分からないので、版を書いたあと `bonsaiai-dev models package MODEL/coreai` を実行する (Linux でも Mac でも。Mac でそのモデルを一度動かすのと同じ)。今のコードが探す名前だけが、同じ鍵の `v0-HASH` から取られて `vN` として取得元に書き戻される (作り直しは要らない)。AMD の書き出しはレシピから名前が決まるので、`v0-HASH` からも上げる
 - **表 (`any`) は Apple の行にだけ付ける**。表を読むのは Core AI の準備で、AMD の書き出しは自分の中に表を持っている
-- **models.yaml の `disk`** (動かすのにキャッシュに残る量): `bonsaiai-dev models hf sizes [--write models.yaml]` が取得元から出す。AMD はそのモデル自身の書き出し (変種のものでない。`bytes` と同じ)、Core AI は版のエントリだけ。表にない種類は不明 (一番大きい値にしない)。2026-11-21 に AMD の 20 モデルを書いた。AMD のダウンロード量は 20 モデルとも `bytes` と一致した
+- **models.yaml の `bytes`** (ダウンロード量で、動かすのにキャッシュに残る量。HF が展開して置くので同じ。2026-12-08 に `disk` をまとめた): `bonsaiai-dev models hf sizes [--write models.yaml]` が取得元から出す。AMD はそのモデル自身の書き出し (変種のものでない)、Core AI は版のエントリだけ。取得元に何もない種類やチップ (Intel のチェックポイント、M1) は今の値のまま
 
 ## 1. 何を配るか
 
@@ -45,7 +45,7 @@
 - **AMD は OS で分けない。** Windows は XRT (xrtshim) を通るが、読むファイルは Linux と同じバイト ([design/amd.md](design/amd.md))。`linux-xdna2` のような名前にはせず、Windows はモデルカードに「未確認」と書く。世代を分ける日 (XDNA1) が来ても、対象の名前 (`amd-xdna1`) で分かれる
 - **Apple の汎用版は `coreai`。** `coreai-build` が落ちるチップ (M1 Pro / Max / Ultra、M2 Pro / Ultra、M3 Pro / Ultra、h15m、A18) と M6 は、`coreai-<チップ>` がないので `coreai` だけを落としてその Mac でコンパイルする。今の仕組みが既にそう動く (`coreai.FetchPrebuilt` がなければ端末でコンパイル)。汎用版を別に作る必要はない
 - フォルダの名前は**コードの対象の名前のまま**にする (`ane-h14g` ではなく `coreai-h14g`)。取得元の並びと 1 対 1 にしておけば、読む層は前に `converted/MODEL/` を足すだけで済む。人向けの対応表 (h14g = M2 など、[design/apple-coreai.md](design/apple-coreai.md) の表) はモデルカードに書く
-- 配らないもの: 元のチェックポイント (トークナイザーや config などの小さいファイルは、今どおり元のリポジトリから取る。元のライセンスへの同意もそこで済む)、GPTQ の符号 (変換し直すときにしか要らない)、Core ML と OpenVINO のプログラム (今も取得元で共有していない)、機械に縛られるコンパイルの結果
+- 配らないもの: 元のチェックポイントの重み (トークナイザーや config などの小さいファイルは、変換物の横に `original/` として置く: 5.4 節。2026-12-01 までは元のリポジトリから取っていた)、GPTQ の符号 (変換し直すときにしか要らない)、Core ML と OpenVINO のプログラム (今も取得元で共有していない)、機械に縛られるコンパイルの結果
 
 ## 2. リポジトリの形
 
@@ -66,20 +66,24 @@ README.md                                  モデルカード (3 節)
 LICENSE                                    元のライセンスの写し (NOTICE があればそれも)
 config.json                                目録: 置いた entry の一覧。bonsaiai が取る前に 1 回読む (名前は 3 節のダウンロード数のため)
 amd-xdna2/Qwen3.5-0.8B.amd-npu2-q6/v1/
-  entry.json                               取得元のものをそのまま
-  files.tar.zst                            取得元のものをそのまま
-coreai/Qwen3.5-0.8B.coreai/v1/{entry.json,files.tar.zst}
+  entry.json                               取得元のものから pack を除いたもの
+  manifest.json, *.bin, ...                書き出しのファイルそのまま (取得元の files.tar.zst を展開したもの)
+coreai/Qwen3.5-0.8B.coreai/v1/{entry.json,*.aimodel/...}
 coreai-h14g/flux.2-klein-4b-...-v1.coreai/v0-1a2b3c4d/{entry.json,prebuilt.tar.zst}
 any/tables.safetensors/v0-5e6f7a8b/{entry.json,tables.safetensors}
+any/tokenizer/v0-b841e97e/{entry.json,...}             tokenizer の binary (Mac が tokenizer.json を元から取らない)
+any/Qwen3.6-35B-A3B/v0-207ccf5b/{entry.json,...}       CPU が回す専門家の pack (gpt-oss、Qwen3.6。Mac が checkpoint を読まない)
 ```
 
 - 中は取得元の `converted/MODEL/` の下と同じ並び。HF のパス `TARGET/EXPORT/VERSION/FILE` = 取得元の `converted/MODEL/TARGET/EXPORT/VERSION/FILE`
-- **取得元のエントリをバイトのまま置く。** AMD と Core AI の書き出しは取得元で既に 1 つに詰めてある (`files.tar.zst`、`store.Packs`)。prebuilt も 1 つ (`coreai.BundleFile`)、表は 1 ファイル。だから HF でも 1 エントリはほぼ「`entry.json` と 1 ファイル」になる
-  - FLUX.2 klein の AMD の書き出しも、NAS では詰めてある (673 ファイル、16.0 GB → 12.5 GB の 1 ファイル)。ばらなのは手元のキャッシュ (使うために展開したもの) だけ
-  - 上げるときに展開も書き直しもしない。読む側は取得元から読むのと同じ道 (詰めたものを落とし、sha256 を見て展開する) を通る
-  - ファイルの数が少ないので、匿名のダウンロードの要求の数の制限に当たりにくい。上げるのも簡単
-  - 失うもの: 版の間の Xet の重複除去 (zstd の出力は、中の 1 ファイルが変わるとその後ろが変わる)。公開のリポジトリは容量が無料なので受け入れる
-- **大きさ**: 一番大きい詰めたものは Qwen3.6-35B-A3B の `-q4-p128` で 22.65 GB (中身 34.8 GB)。HF の 1 ファイルの上限は 50 GB で、推奨は 20 GB。20 GB を超えるものは、詰めたものを 16 GiB ごとに切って置く (`files.tar.zst.000`、`.001`、... `entry.json` の `pack` に部分の大きさと sha256 の並び)。読む側はつないで 1 本として読む (zstd の流れのまま展開できる)。取得元でも同じ形にしてよい (S3 の 1 オブジェクトの上限 5 TB には関係ないが、WebDAV の NAS の 1 ファイルの上限が低いものにも効く)
+- **HF には詰めずに、ファイルのまま置く** (2026-12-08 に変えた。それまでは取得元の `files.tar.zst` をそのまま上げていた)。HF にはモデルを zstd で詰めて置く習慣がなく、Xet がファイルを塊に分けて重複を除くので、詰めると損をする
+  - 取得元 (NAS) では今までどおり詰める (`store.Packs`: AMD、Core AI、Core ML、QNN の書き出し)。WebDAV ではファイルごとに PUT と MOVE がかかり、AMD の ELF は 60 分の 1 に縮むので
+  - 上げるとき (`stage`) に取得元の詰めたものを作業場所に落とし、`store.Unpack` で展開して (ファイルごとに entry.json の sha256 と照らす) 置く。`entry.json` は `pack` を除いて書き直す。`files`、`recipe`、`key` は同じなので `Digest` も `takes` も変わらない
+  - 読む側は `entry.json` に `pack` がなければファイルを 1 つずつ (`FetchStreams` 本並べて) 落とす (`store.materialize`)。HF から取って書き戻す取得元 (NAS) に置くときは `PutEntry` がまた詰める。前の push の詰めたままのエントリも `pack` を見てそのまま読める
+  - 得るもの: 版の間の Xet の重複除去 (変わらない bank や ELF は送り直さず、落とし直しも塊の分だけ)。HF のページでファイルが見える。20 GB を超える詰めたものを切る仕組みも要らない
+  - 失うもの: 落とす量が詰めた分だけ増える (FLUX.2 klein の AMD で 12.5 GB → 16.0 GB)、ファイルの数 (同じく 673)。HF の推奨 (1 フォルダ 1 万、1 リポジトリ 10 万ファイル) には収まる
+  - prebuilt (`coreai.BundleFile`、`prebuilt.tar.zst`) は entry の `files` の 1 つで、Mac が読む形そのものなので、これまでどおり詰めたまま
+- **大きさ**: HF の 1 ファイルの上限は 50 GB で、推奨は 20 GB。詰めていたときは Qwen3.6-35B-A3B の `-q4-p128` の詰めたもの (22.65 GB) が推奨を超えたが、ファイルのままなら 1 つ 1 つは書き出しの中のファイル (bank ごと) の大きさになる
 - **版のフォルダは一度置いたら変えない。** 同じ `vN` に別の中身を上げようとしたら、道具はエラーにする (版を上げる)
 - **履歴を消さない。** 各リリースは HF のコミットを固定して読む (5.1 節) ので、古いコミットが残っていれば古いリリースは動き続ける。新しいコミットで古い版のフォルダを消してもよい (消したコミットより前を固定したリリースは読める)。`super_squash_history` (履歴をまとめて古いコミットを消す) は使わない
 - ブランチは `main` だけ。staging は持たない (確かめてから上げるので。4.3 節)
@@ -139,7 +143,7 @@ SEL = [N:]MODEL[/TARGET]
 
 **どこから上げるか**: 読むときと同じ層の並び (`bonsaiai-dev sources` の番号: 0 がこの機械のキャッシュ、1 から `BONSAIAI_MODEL_SOURCE`、`_1`、...) を前から順に見て、place の entry を最初に持つ層から取る。今の `store.FetchEntry` の chain of responsibility をそのまま使い、HF 用の別の置き場所は持たない。層を決めたいときは `N:` を付ける (`--source` のフラグは持たない)。今の環境では 1 番の NAS だけ。
 
-**対象の選び方**: `/TARGET` は `amd-xdna2`、`coreai` (汎用だけ)、`coreai-<チップ>`、`apple` (`coreai` と全部の `coreai-<チップ>`)、`coreml` (CPU で動かす Core ML パッケージ。どの OS でも同じもの。版のあるモデルにだけ行がある: [cache-sharing-design.md](cache-sharing-design.md) 7.11 節)。表 (`any`) はどの対象を選んでも付く (どちらの NPU も読むので)。`--target` のフラグは持たない。prebuilt は汎用の `coreai` がないと使えない (重みをそこから組み立てる) ので、`coreai-<チップ>` だけを選んで HF に汎用のものがなければエラーにする。
+**対象の選び方**: `/TARGET` は `amd-xdna2`、`coreai` (汎用だけ)、`coreai-<チップ>`、`apple` (`coreai` と全部の `coreai-<チップ>`)、`coreml` (CPU で動かす Core ML パッケージ。どの OS でも同じもの。版のあるモデルにだけ行がある: [cache-sharing-design.md](cache-sharing-design.md) 7.11 節)。`qnn-<HTP>` (Qualcomm の Hexagon NPU のチャットのパッケージ。`qnn-v81` は Snapdragon X2。`models.NAME.qualcomm.version` のあるモデルにだけ行があり、その版 (`vN`) のフォルダーのものが上がる。パッケージは文脈・表・config.json・トークナイザーを全部持つので、ほかのエントリは付かない)。表 (`any`) はどの対象を選んでも付く (どちらの NPU も読むので)。静的な埋め込み (`settings.static`、bekko-static-embedding) は NPU を使わないので、行は `NAME/any` の 1 つだけ。チェックポイントの `model.safetensors` (F16 のまま mmap される) を `converted/NAME/any/NAME/` のエントリとして上げる (HF の original/ は重みを持たないので、これがないと上流から取ることになる。2026-12-05)。`--target` のフラグは持たない。prebuilt は汎用の `coreai` がないと使えない (重みをそこから組み立てる) ので、`coreai-<チップ>` だけを選んで HF に汎用のものがなければエラーにする。
 
 **名指さないとき**: 層の一覧と、候補を出す。行の頭の `N:MODEL/TARGET` を、そのまま `bonsaiai-dev models hf push` に渡せる。
 
@@ -208,8 +212,8 @@ candidate                           license         pinned  version  chips  hf  
 
 ### 4.4 上げる
 
-1. **置き場所を作る**: `cache.Root()/work/hf/<モデル>/`。取得元の `entry.json` と詰めたもの (`files.tar.zst`) を、そのまま落として置く (展開しない)。sha256 は `entry.json` の `pack` と照らす。`file://` の取得元ならハードリンク。20 GB を超えるものは 2 節のとおり切る
-2. **`entry.json` はそのまま** (`Path` は取得元の中のパスで、HF では前に `converted/MODEL/` を付けたものと読む)。`files`、`recipe`、`made_by` が同じなので、読む側の `takes` が取得元と同じに働く
+1. **置き場所を作る**: `cache.Root()/work/hf/<モデル>/`。取得元の詰めたもの (`files.tar.zst`) は `cache.Root()/work/hf-pack/` に落とし (sha256 は `entry.json` の `pack` と照らす)、置き場所に展開する (2 節)。詰めていないエントリはファイルをそのまま落とす
+2. **`entry.json` は `pack` を除くほかはそのまま** (`Path` は取得元の中のパスで、HF では前に `converted/MODEL/` を付けたものと読む)。`files`、`recipe`、`made_by` が同じなので、読む側の `takes` が取得元と同じに働く
 3. **README.md、LICENSE、目録 (`config.json`) を作る** (3 節)。LICENSE は元のリポジトリから取る (`license.url` が別のページならカードにリンクだけ)
 4. **HF に上げる**: `hf upload-large-folder <上げる先> <置き場所> --repo-type model` (huggingface_hub と hf_xet。トークンは 4.6 節で得たものを子のプロセスの `HF_TOKEN` にだけ渡す)。リポジトリがなければ、確かめてから (端末で y/N) 公開で作る
    - Go で Xet のプロトコルを書かない。上げるのは開発者の機械だけなので、Python の `hf` に任せる (`uv tool install huggingface_hub`)。`hf` がなければ入れ方を出して止める
@@ -288,7 +292,7 @@ bonsaiai-dev models hf check [MODEL...] [--remake]
 1. BONSAIAI_MODEL_SOURCE, _1, ...      チームの NAS など
 2. 同梱のモデル
 3. bonsaiai の Hugging Face (新)        hub のあるモデルだけ。読むだけ
-4. 元の Hugging Face                 チェックポイントと小さいファイル
+4. 元の Hugging Face                 チェックポイント (3 番にない小さいファイルも)
    どこにもなければ手元で作る
 ```
 
@@ -319,7 +323,7 @@ models:
 - **固定はリポジトリに付く**: コミットはそのリポジトリの中でしか意味がないので、リポジトリの名前の下に書く。別の名前空間に上げた人の固定 (4.6 節) は、別のリポジトリの行として並ぶ。混ざらない
 - **読む順**: モデルの `hub` に並んだリポジトリのうち、自分の対象の鍵のあるものを、後から読んだファイルのものから順に (利用者のファイル → 組み込み)。最初に当たったものを使う。自分のチームで変換したものを先に、なければ公式のもの、と重ねられる
 
-- **鍵は対象の名前**: `amd-xdna2`、`apple`、`coreai-<チップ>`、`coreml` (CPU の Core ML パッケージ。どの機械でも同じ鍵を読む、2026-11-28)。のちの `amd-xdna1` や `intel-npu4` も同じ形で足す。Mac は `coreai-<自分のチップ>` があればそれ、なければ `apple`。広い名前が既定で狭い名前が例外、という対象の決まり ([cache-sharing-design.md](cache-sharing-design.md) 3.1 節) と同じ
+- **鍵は対象の名前**: `amd-xdna2`、`apple`、`coreai-<チップ>`、`coreml` (CPU の Core ML パッケージ。どの機械でも同じ鍵を読む、2026-11-28)。`qnn-<HTP>` (Qualcomm の Hexagon NPU のパッケージ。その HTP の機械が読む、2026-12-04)。`any` (どの機械も同じものを読む、静的な埋め込みの表: apple や amd-xdna2 の固定がなければこれを読む)。のちの `amd-xdna1` や `intel-npu4` も同じ形で足す。Mac は `coreai-<自分のチップ>` があればそれ、なければ `apple`。広い名前が既定で狭い名前が例外、という対象の決まり ([cache-sharing-design.md](cache-sharing-design.md) 3.1 節) と同じ
 - **対象を別々に進められる**: Apple のチップの prebuilt を後から足したら `apple` だけを進める。AMD の機械が読むコミットは変わらないので、AMD の利用者は何も取り直さない (中身が同じなので取り直さないのは 1 本の固定でも同じだが、AMD の分を確かめ直す必要もなくなる)。チップを 1 つだけ試しに足すなら `coreai-<チップ>` に書く
 - **表 (`any`)**: その対象のコミットにあるものを読む。HF の履歴は 1 本なので、表を上げたあとのコミットにはどれも入っている。`bonsaiai-dev models hf check` は、対象ごとのコミットにその対象と表の place が全部あることを見る
 - 利用者のファイルは名指したリポジトリの名指した鍵だけを変える (`targets` と同じ)。リポジトリを足すだけなら組み込みの固定は残る
@@ -381,10 +385,21 @@ bonsaiai/flux-3-image-klein on Hugging Face asks you to agree to its terms befor
 - **アプリは固定した書き出しを、レシピ (鍵) によらず取る**: `placeOf` が固定を見て、取得元でも、HF のリポジトリでも、手元でも、そのフォルダにあって digest の合うものだけを取る。レシピが作れないとき (元のコミットが分からない) も、名前で探す道 (`ImportedRecipe`) に固定が効く
 - 固定に合わないときは今までどおり (鍵の同じもの、なければ手元で作る)。手元で作ったものは `vN` でなく、そのレシピの `v0-HASH` に置く (固定したフォルダは誰も書き換えない)。手元で同じレシピから作ったものは、手元ではそのまま使う
 - **形式の番号** (`chat.AMDExportFormat`): 固定すると、BonsaiAI の読み方が変わっても古い書き出しが自動では外れなくなる。読み方を変えて前の書き出しが使えなくなったら番号を上げる。2 からはレシピに `format` が入り、固定した書き出しの番号が違えば取らない (作り直して固定し直す)。Core AI は今までどおり `lowering` の番号と名前で分かれる
-- `bonsaiai-dev models pin [MODEL[/amd-xdna2]...] [--layer N] [--write FILE] [--dry-run]`: 取得元にある各書き出しの一番新しいエントリ (読める形式のもの) を固定して models.yaml に書く。今は `amd-xdna2` だけ (Core AI は取得元に今のコードが作らない名前が残っているので、名前の選び方を決めてから)
+- `bonsaiai-dev models pin [MODEL[/TARGET]...] [--layer N] [--write FILE] [--dry-run]`: 取得元にある各書き出しの一番新しいエントリ (読める形式のもの) を固定して models.yaml に書く。`TARGET` は `amd-xdna2`、`coreai`、`coreml` (Mac で Core ML のパッケージを動かすモデル)
+- **Core AI と Core ML は用途 (slot) で固定する**: `exports.coreai` (`exports.coreml`) の鍵は書き出しの名前でなく slot (`PART[/CHIP][/FORM][/SIZE]`: `640x480`、`chat/M1/16g`)、値は `EXPORT/vN sha256:DIGEST`。slot は動かすときに定義と機械だけから作れるので、動かすときは書き出しの名前を固定から取り、レシピから作らない。固定するのは今の版のエントリで、slot は書き出しの `build.json` と `entry.json` にある。設計は [design/self-contained-exports.ja.md](design/self-contained-exports.ja.md)。今 slot を持つのは YuNet と Supertonic で、ほかの種類は `chat.RegisterSlots` を書いてから固定する
 - `bonsaiai-dev models hf plan / push / check`: 固定のある AMD の行は、その固定だけを見る (`targets.amd-xdna2.version` も元のコミットの固定も要らない)。上げるのは固定したフォルダを entry.json ごとそのまま
 - `bonsaiai-dev sources gc` は固定したフォルダを消さない (`--pinned` で消す)
+- **作るものが変わらないまま版を上げたとき** (レシピを書き直しただけで、書き出しはバイトまで同じ): 固定は版の違うフォルダを取らないので (`TestPinsOfVersion`)、取得元の `vN` を中身はそのまま `vN+1` に置き直し、models.yaml の固定のフォルダだけを書き換える。digest はパスと中身だけなので変わらない。パックは取得元の中でコピーし (WebDAV の `COPY`)、`entry.json` を新しい版で書く (2026-12-02、レシピを抜き出したときの AMD の 24 個と MOSS の 2 個)。大きいパック (6 GB から) の `COPY` は NAS が 5 分を超えて返し、`PutEntry` の `copyPack` は待ちきれず一時ファイル (`.put-*`) が残るので、時間の限りのない `curl -X COPY` でした
 - 署名 (GPG など) はしない。models.yaml はバイナリに埋め込まれるので、信頼の起点はバイナリ。利用者の models.yaml の固定はその人のもの
+
+### 5.4 元のリポジトリの小さいファイル (`original/`、2026-12-02)
+
+変換物だけで動かすとき、実行時には変換物のほかに、元のリポジトリの小さいファイルを読む (`config.json`、`chat_template.jinja` など。Mac のどのモデルでも `config.json` を読む)。前は、HF を読む層が `converted/` のキーしか扱わず、これらを元のリポジトリから取っていた。今は変換物のリポジトリにも置く。
+
+- **置くもの** (`bonsaiai-dev models hf push`、`hfcmd/originals.go`): モデルの元のリポジトリ (自分のものと `with` のもの: `chat.OriginalRepos`) のうち、層 (手元と取得元) の `bonsaiai-lock.json` にあるファイルで、重みでないもの (`.safetensors`、`.bin`、`.gguf` などの拡張子でない) かつ 48 MiB 以下のもの。それらだけを挙げた `bonsaiai-lock.json` (元のコミットと sha256) と一緒に、`original/OWNER/NAME/` に置く。取得元と同じ形。自分のリポジトリの分は、models.yaml が固定したコミットのものだけを取る。取得元にないファイルは置かない (その分は今どおり元のリポジトリから取る)
+- **読み方** (`store.Hub`): `original/OWNER/NAME/...` のキーは、`OWNER/NAME` から変換するモデル (`hub` のあるもの) のリポジトリを、そのモデルの順に読む (`store.SetHubOriginals`)。読むコミットは、その機械が変換物に読むもの (`any`: Mac は `coreai-ARCH`、なければ `apple`。AMD は `amd-xdna2`)。ファイルの確かめは取得元と同じで、ロックのコミット (models.yaml の固定) と sha256 が合うものだけを取る
+- 取得元 (NAS) にあれば、今までどおりそちらが先。HF のこの層は、取得元のない機械のためのもの
+- まだ: `bonsaiai-dev models hf check` は `original/` を見ない
 
 ## 6. ライセンス
 
@@ -441,7 +456,7 @@ samples が既定で使うモデルを先に配る。samples を試す人がチ�
 - 1 モデル 1 リポジトリ、中は対象のフォルダ (`amd-xdna2`、`coreai`、`coreai-<チップ>`、`any`)。名前はコードの対象のまま
 - AMD は OS で分けない (Linux と Windows で同じファイル)
 - Apple の汎用版は `coreai`。チップ別 (`coreai-<チップ>`) は重みなしの差分で、ないチップは汎用版で動く
-- HF には取得元のエントリをバイトのまま (詰めた `files.tar.zst` のまま) 置く。20 GB を超えるものは切る。版のフォルダは変えない。ブランチは `main` だけ。履歴は消さない
+- HF には取得元のエントリのファイルを詰めずに置く (2026-12-08 に変えた。2 節)。取得元 (NAS) では詰める。版のフォルダは変えない。ブランチは `main` だけ。履歴は消さない
 - 各リリースは models.yaml の `hub` の、**対象ごとの** HF のコミットを固定して読む (`amd-xdna2`、`apple`、例外に `coreai-<チップ>`。のちの対象も同じ形で足す)。`bonsaiai-dev models hf push` が上げたあとに、上げた対象の行まで書き換える。これがロックファイルで、新旧のリリースが同じリポジトリで動く
 - `bonsaiai-dev models hf check` (足りないもの、版の上げ忘れ、固定の書き忘れ) と、ネットのいらない `go test` の検査を持つ
 - 上げるのは版 (`vN`) のあるものだけ (prebuilt と表は中身の鍵の `v0-HASH` でよい)。元のコミットの固定が必須
@@ -458,11 +473,10 @@ samples が既定で使うモデルを先に配る。samples を試す人がチ�
 
 - 書くための device flow (今はトークンを貼るか `HF_TOKEN` / `hf auth login`)。BonsaiAI の OAuth アプリに `write-repos` を足すか
 - gated で断られたときに止める (今は手元の変換に進む)
-- 20 GB を超える書き出しを切る形 (`files.tar.zst.000` ...) と、それを読む側
+- 1 つで 50 GB を超えるファイルができたときの扱い (詰めずに置くようにしたので、詰めたものを切る形は要らなくなった)
 
 - Intel (OpenVINO IR) を配るか。今は取得元でも共有していない
 - 確かめた結果の形 (`--checked` の JSON) と、それを作る手順 (`bonsaiai-dev check` の出力から作れるか)
 - 目録 (`config.json`) の形 (BonsaiAI が取る前に 1 回読む。ダウンロード数の条件にも使う)
 - huggingface.js の一覧に `bonsaiai` を足す PR を出す時期 (3 節)
-- 詰めたものを切る大きさ (16 GiB) と、取得元でも同じ形にするか
 - 古い版を消す基準 (どのリリースまで支えるか)

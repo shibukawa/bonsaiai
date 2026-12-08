@@ -17,10 +17,8 @@ AMD XDNA 2 (Ryzen AI、NPU2) で IRON を通して動かす密な言語モデル
 | `lfm3vl`、`lfm3audio`、`lfm3omni` | `iron_lfm3vl`、`iron_lfm3audio`、`iron_lfm3omni` | LFM3-VL-2B、LFM3-Audio-2B、LFM3-Omni-2B |
 | `plamo3` | `iron_plamo3.Plamo3` (BonsaiAI のもの) | PLaMo 3 Translate 0.8B、2B、8B |
 | `d1`、`d1omni` | `iron_d1.D1Vl`、`iron_d1.D1Omni` (BonsaiAI の) | d1-2B、d1-Omni-2B (System One の判断モデル): LFM3-VL / Omni の full attention の層をプロンプトの塊で双方向にし、最終の隠れ状態を出す ([amd-npu-models.md](../amd-npu-models.md) 29 節) |
-| `ouro` | `iron_ouro.Ouro` (BonsaiAI のもの。IRON にはない) | Ouro-1.4B-Thinking (評価のみで models.yaml にはない。[model-estimation.ja.md](../model-estimation.ja.md))。2.6B は書き出していない |
 | `qwen35` | `iron_qwen35.Qwen35` (GDN は `iron_gdn.py`) | Qwen3.5-0.8B、2B、4B |
 | `qwen3`、`qwen2` | `iron_qwen3.Qwen3`、`iron_qwen3.Qwen2` (BonsaiAI のもの。IRON にはない) | Qwen3-0.6B、1.7B、Qwen2.5-Coder-7B-Instruct |
-| `lfm2moe` | `iron_lfm2moe.Lfm2Moe` (BonsaiAI のもの) | LFM2-8B-A1B (32 の専門家のうち 4) |
 
 今の書き出しの指定は [model-recipes.yaml](../../model-recipes.yaml) の `iron_export_lm.py` の `args`:
 
@@ -34,7 +32,6 @@ AMD XDNA 2 (Ryzen AI、NPU2) で IRON を通して動かす密な言語モデル
 | Qwen3.5-4B | `qwen35 --max-seq-len 4096 --q4` |
 | Qwen3-0.6B、1.7B | `qwen3 --max-seq-len 4096 --q4 --mlp q8 --head q8 --verify 3` |
 | Qwen2.5-Coder-7B-Instruct | `qwen2 --max-seq-len 4096 --q4 --mlp q4 --head q4` |
-| LFM2-8B-A1B | `lfm2moe --max-seq-len 4096 --q4 --mlp q8 --head q8` (専門家は q4nx) |
 
 書き出しの名前は `~/models/NAME.amd-npu2-q4` (または `NAME.amd-npu2`)。AMD の NPU だけの機械では `bonsaiai-chat -m NAME` がそれを選ぶ。`bonsaiai-chat -iron DIR` と `bonsaiai-agent -iron DIR` は書き出しのディレクトリを読み、トークナイザー (`tokenizer.json`、PLaMo は `tokenizer.jsonl`) とチャットの書式もそこから取る。`NoThink` などカタログの指定は `-iron DIR` には効かない (要求で `enable_thinking: false` を渡す)。
 
@@ -157,11 +154,9 @@ AMD のデコードは重みのバイト数ではなく演算の数で決まる:
 | Qwen3.5-0.8B q6 | | 70.9 ms (14.1 tok/s) | 1069 MiB |
 | Qwen3.5-2B q6 | | 約 120 ms (GDN の 0 の塊の修正の前) | 1862 MiB |
 | Qwen3.5-4B q4 | | 157〜162 ms (6.2 tok/s) | 3727 MiB |
-| Ouro-1.4B-Thinking q6 | | 268〜357 ms (3.7〜2.8 tok/s。1 トークンに 96 層ぶん) | 2.79 GiB |
 | Qwen3-0.6B q8 | 下の融合の前は 314 | 41.6 ms (bonsaiai-chat で 23 tok/s) | 1166 MiB |
 | Qwen3-1.7B q8 | | 68 ms (14.5 tok/s) | 2350 MiB |
 | Qwen2.5-Coder-7B q4 | | 169 ms (5.8 tok/s。重みの読み出し) | 4989 MiB |
-| LFM2-8B-A1B (専門家 q4、ほか q8) | コマンド 45 | 53.8 ms (bonsaiai-chat で 19.1 tok/s) | 5445 MiB |
 
 電力量: E2B q4 1.46 J/トークン、LFM3-1.7B q4 1.05 J/トークン (まとめる前)。
 
@@ -278,7 +273,7 @@ KL(HF ‖ NPU)、README / GPL-3 / wiki40b-ja の 400 行ずつ (`ironlm -forced`
 
 ## Qwen3、Qwen2、LFM2-MoE (2026-11-28)
 
-`iron_qwen3.py` は Qwen3 (q と k をヘッドごとに正規化) と Qwen2 (q、k、v にバイアス) の両方を持ちます。`iron_lfm2moe.py` はその注意 (LFM2 の `q_layernorm`、`k_layernorm`) と LFM3 の短い畳み込みを使います。
+`iron_qwen3.py` は Qwen3 (q と k をヘッドごとに正規化) と Qwen2 (q、k、v にバイアス) の両方を持ちます。`iron_lfm2moe.py` はその注意 (LFM2 の `q_layernorm`、`k_layernorm`) と LFM3 の短い畳み込みを使っていました。LFM2-8B-A1B とその書き出しは後で消しました ([not-adopted/lfm2-moe.md](../not-adopted/lfm2-moe.md))。下の覚え書きは、NPU の MoE について分かったこととして残します。
 
 - **演算子で決まるモデルでの q8 と q6。** Qwen3-0.6B のデコードの 1 ステップは q6 で 63 ms、q8 で 50 ms (1.7B は 92 ms 対 68 ms)、GPL の KL は 0.099 対 0.023 (1.7B は 0.081 対 0.019) でした。q6 の GEMV はブロックごとに 2 つの面をほどくので、ステップが演算子の切り替えで決まるあいだは、少ないバイトで得る分より高くつきます。MLP を q4 にすると Qwen3-1.7B は崩れました (KL 1.31)。Qwen3.5-0.8B と 2B (q6) も同じく得をするかもしれません (未計測)。
 - **出力の行を 8 列に。** Qwen3 の語彙 151936 は 64 のブロック 2374 個 (2 × 1187) で、その QGEMV は 2 列で動いていました。量子化した出力は 512 の倍数まで 0 の行で埋め (`HEAD_ALIGN`)、Sample は語彙の行から引き (`Qwen3.draw`)、BonsaiAI は出力の `vocab_size` 個を読みます。`iron_verify` は最後の行に出力そのものの幅を使います。
@@ -302,9 +297,8 @@ KL(HF ‖ NPU)、README / GPL-3 / wiki40b-ja の 400 行ずつ (`ironlm -forced`
 ## 移植の覚え書き
 
 - **LFM3** (`iron_lfm3.py`): 畳み込みの層は `in_proj` を B、C、x に分け、B·x を `CausalConv1d` (幅 7、状態は `Checkpoints`) に通し、C を掛けて `out_proj`。全注意の層は q と k をヘッドごとに RMSNorm、RoPE は周波数の後ろ半分を 0 (「zero-tail」)、ヘッドごとの sigmoid のゲートは `gate_proj` の行をヘッドの列数だけ繰り返して要素ごとの積に。スライディング窓の層は窓 256、θ 10000。sandwich norm、SwiGLU、最後の `embedding_norm`、頭は埋め込み
-- **PLaMo 3** (`iron_plamo3.py`、照合は `iron_plamo3_check.py`): RMSNorm は `(offset + w)·x` で offset は norm ごと (1、注意の後 1/5、MLP の後 1/5^1.5)。float32 で重みに足して bf16 に丸める。8 層に 1 層 (7、15、23) が全体、ほかは窓 2048。窓の RoPE は θ 10000、全体の層は θ 10⁶ の YaRN (倍率 256、元の文脈 4096、beta 32 と 1。config.json の `rope_parameters` ではなく `rope_scaling_factor` と `initial_context_length` から作る)、`rope_attention_scaling` は 0.1 ln 256 + 1。`lm_head` は tie なし、埋め込みの尺度なし。トークナイザーと PFML3 のチャットの書式は [LLM のモデル](llm-models.ja.md)
-- **Ouro** (`iron_ouro.py`): ループ型のデコーダーで、24 層を 1 トークンにつき同じ重みで 4 回回す ([LLM のモデル](llm-models.ja.md))。IRON の `SandwichLayer` に Ouro の norm の名前を付け替える (`input_layernorm_2` → `post_attention_layernorm`、`post_attention_layernorm` → `pre_feedforward_layernorm`、`post_attention_layernorm_2` → `post_feedforward_layernorm`)。`self.layers` は `model.layers` を 4 回並べたもの。`Ouro.layer` が 2 回目以降の回に、その回の `KVCache` を call 経由で渡し (`call.ouro_cache`。バッファは `passes.P.layers.L.cache.keys` で、ランタイムは名前の `.cache.` で KV キャッシュと見なす)、回の最後の層の後に `model.norm` を通す。重みはバンクに 1 度だけ置かれる (IRON の `walk` は同じモジュールを 1 度しか取らない)。チェックポイントの `model.early_exit_gate` は木から外す (IRON は余った重みをエラーにする)。MLP と head は q6 で、gate と up を 1 つの表にする (`QGEMVGlu`、`BONSAIAI_OURO_FUSE_GLU=0` で外す)。注意は q8。ホストで丸めたときの KL (5 つの評価の文の平均、`q4_gptq.py ouro --method rtn`、transformers 4.54) は q4 0.130、q6 0.013、q8 0.0012。文脈 2048: キャッシュは 96 層 × 1 位置 8 KiB (2048 で 1.6 GB)、バンクは 2.86 GB。書き出しは 43〜48 秒、RSS のピーク 7.7 GB。プロンプトの塊のコマンドは 12 層ごとに切る (`install_cuts`、`BONSAIAI_OURO_LAYERS_PER_COMMAND`): 4 回とも同じ重みを読むので IRON の切れ目 (コマンドのスクラッチパッドの語の数による) が来ず、塊が 1 つのコマンドで命令列が 233 MB (bf16 で 160 MB) になり、64 MiB のデバイスのヒープに入らなかった (`control code buffer: CREATE_BO: resource temporarily unavailable`。ほかの書き出しで最大のコマンドは 37 MB)。いまは約 29 MB のコマンドが 8 つ。デコードは 1 つのまま (36 MB)。Ryzen AI 9 365 で (2026-11-22): Hugging Face と比べて (`ironlm -forced` で readme.md の 256 + 64 トークン、transformers 4.54 の `forced_logits.py`) q6 は KL 0.026 / 中央値 0.0036 / 95 パーセンタイル 0.108、1 位の一致 98.4 %。bf16 は KL 0.0022、98.4 %。q6 のデコードは 300 で 1 トークン 268 ms (3.6〜3.7 トークン/秒)、1024 で 312 ms、2047 で 357 ms。bf16 は 321 ms。1024 の塊は 0 から 2.50 秒、1024 から 3.11 秒 (409 / 329 トークン/秒。どのコマンドも 2 秒の制限より十分短い)。固定されるメモリ 2.79 GiB (`drm-total-memory`)、プロセス 0.82 GB、読み込み 1.1 秒。bonsaiai-chat で動く (貪欲に 3.6 トークン/秒)。
-- **Gemma 4**: IRON のアプリケーション。BonsaiAI はプロンプトの forward を差し替え (`Gemma4Tail`)、PLE と埋め込みをホストに移す (`iron_hostple`)。モデル名は `Gemma4` のまま (`bonsaiai_name`。チャットの書式はこれで決まる)
+- **PLaMo 3** (`iron_plamo3.py`、照合は `probes/iron_plamo3_check.py`): RMSNorm は `(offset + w)·x` で offset は norm ごと (1、注意の後 1/5、MLP の後 1/5^1.5)。float32 で重みに足して bf16 に丸める。8 層に 1 層 (7、15、23) が全体、ほかは窓 2048。窓の RoPE は θ 10000、全体の層は θ 10⁶ の YaRN (倍率 256、元の文脈 4096、beta 32 と 1。config.json の `rope_parameters` ではなく `rope_scaling_factor` と `initial_context_length` から作る)、`rope_attention_scaling` は 0.1 ln 256 + 1。`lm_head` は tie なし、埋め込みの尺度なし。トークナイザーと PFML3 のチャットの書式は [LLM のモデル](llm-models.ja.md)
+- **Gemma 4**: IRON のアプリケーション。BonsaiAI はプロンプトの forward を差し替え (`Gemma4Tail`)、PLE (`iron_gemma4ple`) と埋め込み (`iron_hostple`) をホストに移す。モデル名は `Gemma4` のまま (`bonsaiai_name`。チャットの書式はこれで決まる)
 - **密な Qwen3.5**: モデルは [Qwen](llm-qwen.ja.md)。GDN の演算子は Qwen3.6 と共通 ([MoE](moe.ja.md))
 
 ## 移植の照合

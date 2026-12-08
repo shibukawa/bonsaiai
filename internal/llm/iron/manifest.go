@@ -59,6 +59,22 @@ type Manifest struct {
 	ExpertsRoute *ExpertsRoute `json:"experts_route,omitempty"`
 }
 
+// ExpertsGuess is every layer's router for the host's guesses: by layer, in File at Offset, the
+// router's weight transposed (Hidden, Experts) float32, and the decode step's buffer of the
+// layer's normed input that its router reads (X, Hidden bf16).
+type ExpertsGuess struct {
+	File    string       `json:"file"`
+	Experts int          `json:"experts"`
+	Hidden  int          `json:"hidden"`
+	Layers  []GuessLayer `json:"layers"`
+}
+
+// GuessLayer is a layer of ExpertsGuess.
+type GuessLayer struct {
+	X      string `json:"x"`
+	Offset int64  `json:"offset"`
+}
+
 // ExpertsRoute is the router of a decode step routed on the host: by layer, in File at Offset,
 // the router's weight transposed (Hidden, Experts) and its bias (Experts), float32; the layer's
 // residual after its attention (YO, Hidden bf16 of the decode step's), its norm's weight (Norm)
@@ -94,6 +110,9 @@ type ExpertsPool struct {
 	// prompt-only text encoder, whose prompt runs a layer at a time): an expert copied into a
 	// place leaves that place empty for every other layer. The decode step is not run.
 	SharedPlaces bool `json:"shared_places,omitempty"`
+	// Guess, where not nil (Qwen3.6 and Qwen4, routed on the device), lets the host guess the next
+	// layer's experts and copy them in early (guess.go).
+	Guess *ExpertsGuess `json:"guess,omitempty"`
 }
 
 // PoolLayer is a layer of ExpertsPool; one without experts (LFM2-MoE's first, dense ones) names
@@ -111,6 +130,8 @@ type Checkpoint struct {
 	Buffer string `json:"buffer"`
 	Slots  int    `json:"slots"`
 	Chunk  int    `json:"chunk"`
+	// Ring, where above 0, is the slots after slot 0 the states take in turn (ring.go)
+	Ring int `json:"-"`
 }
 
 // Multimodal is what the host needs to run a model's towers: the tokens around and in an

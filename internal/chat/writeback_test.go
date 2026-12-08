@@ -565,8 +565,9 @@ func TestFindExportPinned(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// a pin of the recipe's version (one of another version is not taken: pinApplies)
 	defs := func(digest string) string {
-		return "version: 1\nmodels:\n  LFM3-1.7B:\n    machine: 8\n    exports:\n      amd-xdna2:\n        " + name + ": v0-12345678 " + digest + "\n"
+		return "version: 1\nmodels:\n  LFM3-1.7B:\n    machine: 8\n    exports:\n      amd-xdna2:\n        " + name + ": " + lfm3RecipeDir(t) + "-12345678 " + digest + "\n"
 	}
 	if _, err := withSources(t, nil, defs(e.Digest())); err != nil {
 		t.Fatal(err)

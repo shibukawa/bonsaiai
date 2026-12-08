@@ -42,6 +42,7 @@ func withSources(t *testing.T, urls []string, contents ...string) (string, error
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("LOCALAPPDATA", t.TempDir())
 	t.Setenv(ModelsEnv, "")
+	t.Setenv(RecipesEnv, "")
 	t.Setenv(PolicyEnv, "")
 	if os.Getenv("BONSAIAI_CACHE") == "" {
 		t.Setenv("BONSAIAI_CACHE", t.TempDir())
@@ -97,7 +98,7 @@ func TestBuiltinModels(t *testing.T) {
 			byName(p.Model) // panics for a model not in the catalog
 		}
 	}
-	for name, want := range map[string]string{"transcribe": "whisper-large-v3-turbo", "tts": "LFM3-Audio-2B-TTS", "decision": "d1-2B"} {
+	for name, want := range map[string]string{"transcribe": "cohere-transcribe-2.0", "tts": "LFM3-Audio-2B-TTS", "decision": "d1-2B"} {
 		if m, _, ok, err := Pick(name, 16); !ok || err != nil || m.Name != want {
 			t.Errorf("%s: %s, %v, %v; want %s", name, m.Name, ok, err, want)
 		}
@@ -143,8 +144,11 @@ categories:
 	if p, _, _, _ := Pick("translate", 8); p.Name != "plamo-3-translate-2b" {
 		t.Errorf("translate on 8 GB: %s", p.Name)
 	}
-	if p, _, _, _ := Pick("translate", 16); p.Name != "plamo-3-translate-8b" {
-		t.Errorf("translate on 16 GB: %s", p.Name)
+	if p, _, _, _ := Pick("translate", 16); p.Name != "plamo-3-translate-2b" {
+		t.Errorf("translate on 16 GB: %s (the replaced 8 GB column, up to the 24 GB one)", p.Name)
+	}
+	if p, _, _, _ := Pick("translate", 24); p.Name != "plamo-3-translate-8b" {
+		t.Errorf("translate on 24 GB: %s", p.Name)
 	}
 	// the 24 GB column dropped: 16 GB's pick from there up
 	if p, _, _, _ := Pick("chat", 64); p.Name != "gemma-4-E2B-it" {
@@ -156,7 +160,7 @@ func TestLikeAndAlias(t *testing.T) {
 	warn, err := userFiles(t, `version: 1
 models:
   plamo-distill-0.8b:
-    like: plamo-3-translate-0.8b
+    extends: plamo-3-translate-0.8b
     from: hf:example/plamo-distill-0.8b@abc123
     arch: plamo3
 aliases:
@@ -231,7 +235,7 @@ func TestUserErrors(t *testing.T) {
 		{"target version", "version: 1\nmodels:\n  LFM3-1.7B:\n    targets: {coreai: {version: 0}}\n", "version of 1 or more"},
 		{"bad digest", "version: 1\nmodels:\n  LFM3-1.7B:\n    sha256: {config.json: abc}\n", "64 hex"},
 		{"bad feature", "version: 1\nmodels:\n  x:\n    from: hf:a/b\n    kind: chat\n    features: [flying]\n", "flying"},
-		{"like nothing", "version: 1\nmodels:\n  x:\n    like: nothing\n", "no such model"},
+		{"like nothing", "version: 1\nmodels:\n  x:\n    extends: nothing\n", "no such model"},
 		{"with not hf", "version: 1\nmodels:\n  x:\n    from: hf:a/b\n    kind: ocr\n    with: {detector: \"s3:a/b\"}\n", "not hf:OWNER/NAME"},
 		{"with escapes", "version: 1\nmodels:\n  x:\n    from: hf:a/b\n    kind: ocr\n    with: {detector: \"hf:../b\"}\n", "not hf:OWNER/NAME"},
 		{"generation_edits chip", "version: 1\nmodels:\n  x:\n    from: hf:a/b\n    kind: image\n    npu: {apple: {sizes: {\"1:1\": 1024x1024}, edits: {\"1:1\": [\"1\"]}, generation_edits: {M9: {\"1:1\": [\"1@half\"]}}}}\n", "M9"},
@@ -290,7 +294,7 @@ func TestWith(t *testing.T) {
 	if len(m.SHA256["detector/inference.onnx"]) != 64 || len(m.SHA256["inference.onnx"]) != 64 {
 		t.Errorf("sha256 %v", m.SHA256)
 	}
-	if _, err := userFiles(t, "version: 1\nmodels:\n  my-ocr:\n    like: PP-OCRv6-small\n    tag: mine\n"); err != nil {
+	if _, err := userFiles(t, "version: 1\nmodels:\n  my-ocr:\n    extends: PP-OCRv6-small\n    tag: mine\n"); err != nil {
 		t.Fatal(err)
 	}
 	if m, _ := Lookup("my-ocr"); m.With["detector"] == "" {
@@ -314,8 +318,13 @@ func TestNewerVersion(t *testing.T) {
 }
 
 func TestResolveForKind(t *testing.T) {
-	if m, err := ResolveFor("transcribe", KindTranscribe, nil); err != nil || m.Name != "whisper-large-v3-turbo" {
-		t.Errorf("transcribe: %+v, %v", m, err)
+	for name, want := range map[string]string{"whisper": "whisper-large-v3-turbo", "cohere-transcribe:2.0-nano": "cohere-transcribe-2.0-nano"} {
+		if m, err := ResolveFor(name, KindTranscribe, nil); err != nil || m.Name != want {
+			t.Errorf("%s: %s, %v; want %s", name, m.Name, err, want)
+		}
+	}
+	if m, _, ok, err := Pick("transcribe", 8); !ok || err != nil || m.Name != "cohere-transcribe-2.0-nano" {
+		t.Errorf("transcribe on 8 GB: %s, %v, %v", m.Name, ok, err)
 	}
 	if _, err := ResolveFor("LFM3-1.7B", KindTranscribe, nil); err == nil || !strings.Contains(err.Error(), "bonsaiai-chat") {
 		t.Errorf("a chat model for transcription: %v", err)
@@ -329,6 +338,7 @@ func TestResolveForKind(t *testing.T) {
 func TestUserModelsFileEnv(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", dir)
+	t.Setenv("LOCALAPPDATA", os.Getenv("XDG_CONFIG_HOME")) // the folder of settings on Windows
 	if got, want := UserModelsFile(), filepath.Join(dir, "bonsaiai", "models.yaml"); got != want && os.Getenv("LOCALAPPDATA") == "" {
 		t.Errorf("%s, want %s", got, want)
 	}
@@ -340,7 +350,7 @@ func TestUserModelsFileEnv(t *testing.T) {
 func TestExportsPins(t *testing.T) {
 	d1, d2 := "sha256:"+strings.Repeat("1", 64), "sha256:"+strings.Repeat("2", 64)
 	base := "version: 1\nmodels:\n  LFM3-1.7B:\n    machine: 8\n    exports:\n      amd-xdna2:\n        a.amd-npu2: v0-11111111 " + d1 + "\n        b.amd-npu2: v1 " + d1 + "\n"
-	over := "version: 1\nmodels:\n  LFM3-1.7B:\n    exports:\n      amd-xdna2:\n        b.amd-npu2: v2 " + d2 + "\n  mine:\n    like: LFM3-1.7B\n"
+	over := "version: 1\nmodels:\n  LFM3-1.7B:\n    exports:\n      amd-xdna2:\n        b.amd-npu2: v2 " + d2 + "\n  mine:\n    extends: LFM3-1.7B\n"
 	if _, err := withSources(t, nil, base, over); err != nil {
 		t.Fatal(err)
 	}

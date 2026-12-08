@@ -33,7 +33,8 @@ func TestAMDNamed(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := modelNamed("LFM3-1.7B")
-	t.Setenv("HOME", t.TempDir()) // ~/models
+	t.Setenv("HOME", t.TempDir())              // ~/models
+	t.Setenv("USERPROFILE", os.Getenv("HOME")) // the home on Windows
 	names := []string{"lfm3-1.7b.amd-npu2", "lfm3-1.7b-1024.amd-npu2"}
 	isDir := func(d string) bool { fi, err := os.Stat(d); return err == nil && fi.IsDir() }
 

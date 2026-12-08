@@ -1,7 +1,9 @@
 package iron
 
 import (
+	"encoding/binary"
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 )
@@ -30,7 +32,9 @@ func (m *Model) caches() ([]kvCache, error) {
 			continue
 		}
 		for name, p := range v.m.Buffers {
-			if !strings.Contains(name, ".cache.") {
+			if !strings.Contains(name, ".cache.") || strings.HasPrefix(name, "mtp.") {
+				// (the MTP layer's cache is by its own positions, from where it began drafting
+				// (mtp.go): not the sequence's state)
 				continue
 			}
 			if q, ok := placed[name]; ok && q != p {
@@ -261,7 +265,7 @@ func (m *Model) RowBytes() int {
 	for _, c := range cs {
 		n += c.row
 	}
-	return n
+	return n + m.qsaRowBytes() // the sparse attention's rows the host keeps (qsakv.go)
 }
 
 // RowFormat returns the common element dtype ("bf16" or "f16") and a guaranteed power-of-two head
@@ -333,6 +337,7 @@ func (m *Model) ExportRows(from, to int) ([]byte, error) {
 		}
 		o += c.row
 	}
+	m.qsaExport(out, rb, o, from, to)
 	return out, nil
 }
 
@@ -353,7 +358,8 @@ func (m *Model) ImportRows(from int, rows []byte) error {
 	if from < 0 || from+n > m.Manifest.Config.MaxSeqLen {
 		return fmt.Errorf("iron: %d rows from %d past %d positions", n, from, m.Manifest.Config.MaxSeqLen)
 	}
-	if m.rings { // the decode steps' rows before from, which a ring is filled with again
+	m.known = min(m.known, from) // the rows' tokens: History's
+	if m.rings {                 // the decode steps' rows before from, which a ring is filled with again
 		if err := m.splitKV(); err != nil {
 			return err
 		}
@@ -370,6 +376,7 @@ func (m *Model) ImportRows(from int, rows []byte) error {
 		}
 		o += c.row
 	}
+	m.qsaImport(rows, rb, o, from, n) // the sparse attention's rows, its groups from them on
 	return m.joinKV(from, from+n)
 }
 
@@ -404,16 +411,26 @@ func stateSlot(c Checkpoint, pos int) int {
 	if pos == 0 {
 		return 0
 	}
+	if c.Ring > 0 { // the ring of the states (ring.go)
+		return ((pos-1)/c.Chunk)%c.Ring + 1
+	}
 	return (pos-1)/c.Chunk + 1
 }
 
 // StateAt copies what a call starting at pos reads of the recurrent states, in their manifest
 // order: with the rows before pos, it is the whole state of the sequence there. It is good while
 // the positions before pos are not run again; the calls after pos change only that slot and
-// later ones. Empty for a model without recurrent states.
+// later ones. Empty for a model without recurrent states. With StateBF16, a float32 state's
+// values are rounded to bf16 (half the bytes; SetStateAt widens them back).
 func (m *Model) StateAt(pos int) ([]byte, error) {
 	if m.released {
 		return nil, errReleased
+	}
+	if err := m.flushVerify(); err != nil {
+		return nil, err
+	}
+	if err := m.ringCheck(pos); err != nil {
+		return nil, err
 	}
 	var out []byte
 	for _, c := range m.Manifest.Checkpoints {
@@ -427,9 +444,67 @@ func (m *Model) StateAt(pos int) ([]byte, error) {
 		if err := buf.SyncFromDevice(off, size); err != nil {
 			return nil, err
 		}
-		out = append(out, buf.Bytes()[off:off+size]...)
+		src := buf.Bytes()[off : off+size]
+		if m.StateBF16 && isF32(p.DType) {
+			raw := m.rawWords(c.Buffer)
+			for i := 0; i+4 <= len(src); i += 4 {
+				if raw(i) {
+					out = append(out, src[i:i+4]...)
+					continue
+				}
+				h := bf16(math.Float32frombits(binary.LittleEndian.Uint32(src[i:])))
+				out = append(out, byte(h), byte(h>>8))
+			}
+			continue
+		}
+		out = append(out, src...)
 	}
 	return out, nil
+}
+
+// isF32 says whether a buffer's dtype is float32.
+func isF32(dt string) bool { return dt == "float32" || dt == "f32" }
+
+// rawWords says which 4-byte words of a slot of the float32 state buffer are not float32 values,
+// kept as they are by StateBF16: a folded Gated DeltaNet's convolution rows, bf16 pairs at the
+// start of each column's run (ConvPair).
+func (m *Model) rawWords(buffer string) func(i int) bool {
+	for _, e := range m.Manifest.ConvPairs {
+		if e.State == buffer && e.Run > 0 {
+			run, pair := 4*e.Run, 4*e.Pair
+			return func(i int) bool { return i%run < pair }
+		}
+	}
+	return func(int) bool { return false }
+}
+
+// packedBytes is the bytes of a slot of size bytes of buffer as StateAt gives it.
+func (m *Model) packedBytes(buffer, dtype string, size int) int {
+	if !m.StateBF16 || !isF32(dtype) {
+		return size
+	}
+	raw, n := m.rawWords(buffer), 0
+	for i := 0; i+4 <= size; i += 4 {
+		if raw(i) {
+			n += 4
+		} else {
+			n += 2
+		}
+	}
+	return n
+}
+
+// StateBytes is the bytes StateAt gives.
+func (m *Model) StateBytes() int {
+	n := 0
+	for _, c := range m.Manifest.Checkpoints {
+		p, ok := m.decode.m.Buffers[c.Buffer]
+		if !ok || c.Slots < 1 {
+			continue
+		}
+		n += m.packedBytes(c.Buffer, p.DType, p.Bytes/c.Slots)
+	}
+	return n
 }
 
 // SetStateAt writes back what StateAt copied at pos, so that the next call can start there.
@@ -437,6 +512,7 @@ func (m *Model) SetStateAt(pos int, state []byte) error {
 	if m.released {
 		return errReleased
 	}
+	m.vkept.n = 0 // the states are these now
 	o := 0
 	for _, c := range m.Manifest.Checkpoints {
 		p, ok := m.decode.m.Buffers[c.Buffer]
@@ -444,19 +520,36 @@ func (m *Model) SetStateAt(pos int, state []byte) error {
 			return fmt.Errorf("iron: no buffer %s of a recurrent state", c.Buffer)
 		}
 		size := p.Bytes / c.Slots
-		if o+size > len(state) {
+		packed := m.StateBF16 && isF32(p.DType)
+		in := m.packedBytes(c.Buffer, p.DType, size)
+		if o+in > len(state) {
 			return fmt.Errorf("iron: %d bytes of state, the recurrent states take more", len(state))
 		}
 		off := p.Offset + stateSlot(c, pos)*size
 		buf := m.buffer(m.decode, p.Argument)
-		copy(buf.Bytes()[off:off+size], state[o:o+size])
+		dst := buf.Bytes()[off : off+size]
+		if packed {
+			raw, j := m.rawWords(c.Buffer), o
+			for i := 0; i+4 <= size; i += 4 {
+				if raw(i) {
+					copy(dst[i:i+4], state[j:j+4])
+					j += 4
+					continue
+				}
+				binary.LittleEndian.PutUint32(dst[i:], uint32(state[j])<<16|uint32(state[j+1])<<24)
+				j += 2
+			}
+		} else {
+			copy(dst, state[o:o+size])
+		}
 		if err := buf.SyncToDevice(off, size); err != nil {
 			return err
 		}
-		o += size
+		o += in
 	}
 	if o != len(state) {
 		return fmt.Errorf("iron: %d bytes of state, the recurrent states take %d", len(state), o)
 	}
+	m.ringWrote(pos - 1)
 	return nil
 }

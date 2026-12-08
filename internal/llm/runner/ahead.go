@@ -73,6 +73,18 @@ func NewRing(names []string, ahead bool, open OpenFunc) *Ring {
 func (r *Ring) Take(ctx context.Context, i int) (Program, error) { return r.take(ctx, i, true) }
 
 func (r *Ring) take(ctx context.Context, i int, more bool) (Program, error) {
+	p, err := r.get(ctx, i)
+	if err != nil {
+		return nil, err
+	}
+	if more {
+		r.loadAhead(ctx, i+1)
+	}
+	return p, nil
+}
+
+// get gives the program i loaded: the load ahead if it is of i, else a load now.
+func (r *Ring) get(ctx context.Context, i int) (Program, error) {
 	var l loaded
 	if r.next != nil && r.at == i {
 		l = <-r.next
@@ -86,19 +98,21 @@ func (r *Ring) take(ctx context.Context, i int, more bool) (Program, error) {
 		r.Close() // a load ahead of another program
 		l.p, l.err = r.open(ctx, r.names[i])
 	}
-	if l.err != nil {
-		return nil, l.err
+	return l.p, l.err
+}
+
+// loadAhead, with ahead, starts loading the program i (the first, past the last).
+func (r *Ring) loadAhead(ctx context.Context, i int) {
+	if !r.ahead || len(r.names) < 2 {
+		return
 	}
-	if r.ahead && more && len(r.names) > 1 {
-		ch := make(chan loaded, 1)
-		r.next, r.at = ch, (i+1)%len(r.names)
-		name := r.names[r.at]
-		go func() {
-			p, err := r.open(ctx, name)
-			ch <- loaded{p, err}
-		}()
-	}
-	return l.p, nil
+	ch := make(chan loaded, 1)
+	r.next, r.at = ch, i%len(r.names)
+	name := r.names[r.at]
+	go func() {
+		p, err := r.open(ctx, name)
+		ch <- loaded{p, err}
+	}()
 }
 
 // Close waits for the load under way, if any, and closes its program.

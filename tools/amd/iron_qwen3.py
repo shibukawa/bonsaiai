@@ -2,7 +2,7 @@
 on IRON's shared decoder (``iron.lm``).
 
 An application of amd/IRON kept in bonsaiai (IRON has none for Qwen3 or Qwen2), exported by
-``iron_export_lm.py qwen3`` (``qwen2``). Its shape is read from the checkpoint's ``config.json``;
+``iron_export_lm.py iron_qwen3:Qwen3`` (``qwen2``). Its shape is read from the checkpoint's ``config.json``;
 the structure follows transformers' modeling_qwen3.py and modeling_qwen2.py:
 
 - Every layer is pre-normed attention then a SwiGLU MLP (IRON's ``DecoderLayer``), RMSNorm by
@@ -19,14 +19,13 @@ residual adds and the norms are made in the GEMVs that read the norms (iron_q4.s
 without a post norm: the qkv projection, the MLP's gate and up, the head), as LFM3's sandwiches
 (iron_lfm3.py); Qwen2's biased qkv takes its norm alone and down_proj adds its residual.
 
-With install() (``iron_export_lm.py qwen3 --q4``) the attention's projections are in ``attn`` (q8 by
+With install() (``iron_export_lm.py iron_qwen3:Qwen3 --q4``) the attention's projections are in ``attn`` (q8 by
 default), the MLP's in ``mlp`` and the head in ``head`` (iron_q4's formats); the MLP's gate and up
 are one table (QGEMVGlu), the head's rows padded to whole blocks of the 8 columns, and the token
 embeddings go to the host (iron_hostple's embed.bin, as Qwen3.5's).
 """
 
 import dataclasses
-import functools
 import os
 
 import numpy as np
@@ -37,7 +36,7 @@ from iron import Precision, lm
 from iron.lm import Attention, CausalLM, DecoderConfig, DecoderLayer, Linear
 
 import iron_verify
-from iron.operators.copy import Copy
+from iron_hostembed import HostEmbed
 
 # A q6 or q8 MLP's gate and up as one table (iron_q4's glu_param), as iron_qwen35.FUSE_GLU.
 FUSE_GLU = True
@@ -334,7 +333,7 @@ class Qwen3Layer(DecoderLayer):
         return x, ("pending", self.ffn(None, g=g))
 
 
-class Qwen3(CausalLM):
+class Qwen3(HostEmbed, CausalLM):
     """Qwen3 (or Qwen2) on ``config``'s shape and a checkpoint's ``weights``."""
 
     config = Qwen3Config
@@ -350,6 +349,121 @@ class Qwen3(CausalLM):
         if QUANT:
             self.quantize(QUANT)
             self.embed_on_host()
+
+    @property
+    def bonsaiai_no_step_barrier(self) -> bool:
+        return self._resident_eligible()
+
+    def _resident_eligible(self) -> bool:
+        c = self.config
+        if not QUANT or not FUSE_GLU:
+            return False
+        if any(QUANT.get(k) not in ("q4", "q6", "q8") for k in ("attn", "mlp", "head")):
+            return False
+        if c.hidden_size % 512 != 0 or c.intermediate_size % 512 != 0 or c.head_dim != 128:
+            return False
+        if c.num_key_value_heads not in (2, 4, 8):
+            return False
+        return (
+            all(getattr(l.mlp, "gu", None) is not None for l in self.layers)
+            and all(n.eps == c.eps for l in self.layers for n in (l.input_layernorm, l.post_attention_layernorm))
+            and self.model.norm.eps == c.eps
+        )
+
+    def forward(self, x, call):
+        if not call.prompt and x.shape[0] == 1 and self._resident_eligible():
+            return self.resident(x, call)
+        return super().forward(x, call)
+
+    def resident(self, x, call):
+        import iron_dense_layer as dl
+
+        dl.unexpanded_loads()
+        c, layers = self.config, self.layers
+        af, mf, hf = QUANT["attn"], QUANT["mlp"], QUANT["head"]
+        ab, mb, hb = dl.FMT_BYTES[af], dl.FMT_BYTES[mf], dl.FMT_BYTES[hf]
+        vocab_pad = -(-c.vocab_size // HEAD_ALIGN) * HEAD_ALIGN
+        I = c.intermediate_size
+        cut = (I // 2 // 512 * 512) if I > GLU_PIECE else 0
+        Step = dl.dense_step_operator(
+            c.hidden_size,
+            I,
+            c.num_attention_heads,
+            c.num_key_value_heads,
+            c.head_dim,
+            vocab_pad,
+            attn_fmt=af,
+            mlp_fmt=mf,
+            head_fmt=hf,
+            head_norms=c.head_norms,
+            qkv_bias=c.qkv_bias,
+            sandwich=False,
+            win=0,
+            cut=cut,
+            max_seq=c.max_seq_len,
+        )
+        call.embeddings = x
+        pos = call.position
+        row = c.num_key_value_heads * c.head_dim
+        kvn = int(np.prod(layers[0].cache.keys.shape))
+        angn = int(np.prod(layers[0].rope.table.shape))
+        head_w = self.lm_head.weight.reshape(-1, hb)
+        dummy_d = iron.param(np.zeros((c.head_dim,), bfloat16))
+        dummy_b = iron.param(np.zeros((c.num_attention_heads * c.head_dim + 2 * c.num_key_value_heads * c.head_dim,), bfloat16))
+        common = dict(
+            kvn=kvn,
+            angn=angn,
+            eps=c.eps,
+            kw=pos * row,
+            apos=pos * c.head_dim,
+            nkv_full_1=iron.clamp(pos - 1, lo=0) // dl.TOK,
+            ntok=pos + 1,
+        )
+        r_cur = x.reshape(c.hidden_size)
+        h_cur = r_cur
+        yh = None
+        for l, layer in enumerate(layers):
+            a, mlp = layer.self_attn, layer.mlp
+            pieces = getattr(mlp, "pieces", None)
+            if pieces is not None:
+                dn0 = pieces[0][2].reshape(-1, mb)
+                dn1 = pieces[1][2].reshape(-1, mb)
+            else:
+                dn0 = mlp.down_proj.weight.reshape(-1, mb)
+                dn1 = dn0
+            phases = dl.PH_QKV | dl.PH_ATT | dl.PH_OUT | dl.PH_GLU | dl.PH_DOWN
+            if l == len(layers) - 1:
+                phases |= dl.PH_H
+            outs = Step.step(
+                a.qkv.weight.reshape(-1, ab),
+                a.o_proj.weight.reshape(-1, ab),
+                mlp.gu.reshape(-1, mb),
+                dn0,
+                dn1,
+                head_w,
+                h_cur,
+                r_cur,
+                layer.input_layernorm.weight,
+                layer.input_layernorm.weight,
+                layer.post_attention_layernorm.weight,
+                layer.post_attention_layernorm.weight,
+                layer.post_attention_layernorm.weight,
+                self.model.norm.weight,
+                a.qkv.bias.reshape(-1) if a.qkv.bias is not None else dummy_b,
+                a.q_norm.weight if a.q_norm is not None else dummy_d,
+                a.k_norm.weight if a.k_norm is not None else dummy_d,
+                layer.rope.table.reshape(angn),
+                layer.cache.keys.reshape(kvn),
+                layer.cache.values.reshape(kvn),
+                phases=phases,
+                embed_only=(l == 0),
+                sliding=False,
+                **common,
+            )
+            r_cur = outs[6]
+            h_cur = outs[8]
+            yh = outs[9]
+        return self.draw(yh, call)
 
     def fused(self, call, x) -> bool:
         """Whether this call's layers run fused_body (a decode step's row, quantized, gate and up
@@ -435,33 +549,7 @@ class Qwen3(CausalLM):
             pad = -len(w) % HEAD_ALIGN
             self.lm_head.weight = iron_q4.q_param(np.pad(w, ((0, pad), (0, 0))), fmts["head"])
 
-    def embed_on_host(self) -> None:
-        """The token embeddings to the host (iron_hostple's embed.bin)."""
-        import iron_hostple
 
-        c, m = self.config, self.model
-        embed = np.asarray(m.embed_tokens.weight).astype(bfloat16)
-        iron_hostple._TABLES.setdefault(id(self), {})[iron_hostple.EMBED] = embed
-        m.embed_tokens.weight = iron.param(np.zeros((1, c.hidden_size), bfloat16))  # no longer read
-        self.embed_rows = iron.state((c.prefill_chunk, c.hidden_size), bfloat16, name=iron_hostple.EMBED)
-        self.host_embed = True
-
-    def lookup(self, ids):
-        # The embeddings from embed_rows, which the host filled with the call's tokens in order.
-        if not self.host_embed:
-            return super().lookup(ids)
-        shape = getattr(ids, "shape", ())
-        if len(shape) == 0:
-            return Copy.step(self.embed_rows[:1])
-        bound = getattr(ids, "valid", None) or {}
-        return Copy.step(self.embed_rows[: bound[0]] if 0 in bound else self.embed_rows[: shape[0]])
-
-    @functools.wraps(CausalLM.body)
-    def body(self, ids=None, **values):
-        if ids is not None and self.host_embed:
-            # a version's input must be read, and no table is left to gather from (iron_hostple)
-            Copy.step(ids, dtype=np.int32)
-        return super().body(ids, **values)
 
 
 class Qwen2(Qwen3):
@@ -472,3 +560,25 @@ class Qwen2(Qwen3):
 
 if __name__ == "__main__":
     lm.main(Qwen3)
+
+
+# --- iron_export_lm.py's hooks (its module protocol: docs in iron_export_lm.py) --------------
+# What its models' exports take beyond a CausalLM's is here, not in iron_export_lm.py, which
+# every language model's export reads: a change to them changes the keys of this module's exports
+# alone (amdtools.LMHash).
+
+
+def bonsaiai_arguments(ap, name: str) -> None:
+    import iron_q4
+
+    iron_q4.format_arguments(ap)
+
+
+def bonsaiai_model(a, name: str):
+    if a.q4:
+        install(attn=a.attn, mlp=a.mlp, head=a.head)
+    install_cuts()
+    models = {"Qwen3": Qwen3, "Qwen2": Qwen2}
+    if name not in models:
+        raise SystemExit(f"{__name__} makes Qwen3, Qwen2, not {name}")
+    return models[name]

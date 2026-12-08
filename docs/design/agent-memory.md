@@ -2,7 +2,7 @@
 
 [日本語](agent-memory.ja.md)
 
-How `bonsaiai-chat agent` (`ai/agent/coding`) keeps notes between conversations and keeps a long task
+How `bonsaiai-agent` (`ai/agent/coding`) keeps notes between conversations and keeps a long task
 within a small context. The design started from a survey of long-term memory designs for agents (one
 proposal in nine parts, after Codex, Claude Code, OpenClaw, Hermes Agent, Zep/Graphiti and Sleep-time
 Compute). Each part was weighed against this tool's limits, and the parts adopted were measured on
@@ -26,7 +26,7 @@ LFM3-1.7B. Using the agent is covered in [CHAT.md](../../CHAT.md) section 7; the
 | Part | How it works |
 |---|---|
 | Where notes are kept (`ai/agent/memory`) | A `Store` interface (`Notes`, `Add`, `Forget`, each with a context, so a database or a server can implement it) and `Sets`, named sets of them (`Names`, `Open`). The package's own `File` is JSON lines, only ever appended to: a note per line (`id`, `text`, `time`), and to forget a note, a line `{"id": N, "forgotten": true}`. Two processes writing at once lose nothing, and a line cut by a crash is skipped. `Dir` is a directory of such files, one per set. A note is one sentence of up to 300 characters, and a note that repeats a live one is not added again. |
-| `bonsaiai-chat agent`: on by default, a set per directory | The sets are in the user's settings, `~/.config/bonsaiai/memory/NAME.jsonl` (`%LOCALAPPDATA%\bonsaiai\memory` on Windows), so clearing the cache does not remove them. The set of a working directory is named after the directory. `/session NAME` switches to another set, made when it is new, and starts a new conversation; `sessions.json` there records the choice for the directory. `/session` alone lists the sets. `--session NAME` picks a set for one run, and `--no-notes` runs without notes. |
+| `bonsaiai-agent`: on by default, a set per directory | The sets are in the user's settings, `~/.config/bonsaiai/memory/NAME.jsonl` (`%LOCALAPPDATA%\bonsaiai\memory` on Windows), so clearing the cache does not remove them. The set of a working directory is named after the directory. `/session NAME` switches to another set, made when it is new, and starts a new conversation; `sessions.json` there records the choice for the directory. `/session` alone lists the sets. `--session NAME` picks a set for one run, and `--no-notes` runs without notes. |
 | `/memory` | `/memory` shows the notes of the set, `*` marking those in this conversation's system prompt. `/memory add TEXT` keeps a note without the model, and `/memory forget N` drops one. These follow Gemini CLI's `/memory show`/`add`; Claude Code keeps its memory per project the same way. |
 | Explicit writes (`remember`, `forget`) | Two tools, offered whenever there are notes. The note is in the store as soon as the call returns, and no other model is asked. |
 | `ai/agent`: opt in | `Config.Memory` takes the app's `Store`, so the app chooses where notes are kept (a file of its own, a set of a `Dir`, a server). With it, the agent offers remember and forget, puts their rules and the core notes in the system prompt, and adds the found notes to each request, the same as below. Without it nothing changes. |
@@ -49,7 +49,7 @@ The cost in the prompt, measured with LFM3-1.7B on AMD:
 
 All on aix1 (Ryzen AI 9 365), LFM3-1.7B at q4 on the NPU, `--no-think`, a fresh project for each
 run, with the scripts in the session's scratch space. Each row is one condition. Each task is one
-`bonsaiai-chat agent` process, so the next task starts a new session, the way a user's next conversation
+`bonsaiai-agent` process, so the next task starts a new session, the way a user's next conversation
 would.
 
 ### Does the model keep a note when asked?
@@ -188,7 +188,7 @@ command runs confined by Landlock ([cli.md](cli.md), the agent's guards). The ta
   asks for a note that is not wanted. It has not been seen yet.
 - Notes and tasks in different languages do not meet in BM25 (the miss above). Options: ask for notes
   in the language of the project, or index each note with a translation of its keywords.
-- With notes on by default, every request of `bonsaiai-chat agent` carries the declarations of remember
+- With notes on by default, every request of `bonsaiai-agent` carries the declarations of remember
   and forget (+177 tokens) and the core notes (up to about 400 tokens).
 - A set is named after the directory's base name, so two directories of the same name share a set
   until `/session` gives one of them another.

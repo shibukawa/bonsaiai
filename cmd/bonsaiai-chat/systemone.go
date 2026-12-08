@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/shibukawa/bonsaiai/internal/chatcli"
+
 	"github.com/shibukawa/bonsaiai/ai"
 	"github.com/shibukawa/bonsaiai/ai/server/systemone"
 	"github.com/shibukawa/bonsaiai/ai/text"
@@ -74,12 +76,12 @@ type SystemOneCmd struct {
 
 // Run answers the request or serves.
 func (c *SystemOneCmd) Run(ctx context.Context, stop context.CancelFunc) error {
-	lw := logw()
+	lw := chatcli.Logw()
 	if c.Listen != "" && c.Request != "" {
 		return errors.New("--listen serves; it takes no request")
 	}
-	lf := loadFlags{Models: c.Models}
-	st, cat, err := lf.prepare(ctx)
+	lf := chatcli.LoadFlags{Models: c.Models}
+	st, cat, err := lf.Prepare(ctx)
 	if err != nil {
 		return err
 	}
@@ -90,7 +92,7 @@ func (c *SystemOneCmd) Run(ctx context.Context, stop context.CancelFunc) error {
 	st.Definitions = defs
 	app := ai.NewApp("bonsaiai-chat", u)
 	app.Store = st
-	rt, err := open(ctx, app)
+	rt, err := chatcli.Open(ctx, app)
 	if err != nil {
 		return err
 	}
@@ -109,16 +111,16 @@ func (c *SystemOneCmd) Run(ctx context.Context, stop context.CancelFunc) error {
 // use is the use of the decision model --model names, as the flags make it: a model of its own
 // for --seq, --format, --cpu and the programs converted by hand.
 func (c *SystemOneCmd) use(st ai.Store, cat *ai.Catalog) (ai.Use[*text.Decider], []ai.Definition, error) {
-	u, defs, err := useFor(st, cat, text.Decide(c.Model))
+	u, defs, err := chatcli.UseFor(st, cat, text.Decide(c.Model))
 	if err != nil {
 		return u, nil, err
 	}
-	if _, err := parseInts(c.Seq); err != nil {
+	if _, err := chatcli.ParseInts(c.Seq); err != nil {
 		return u, nil, fmt.Errorf("--seq: %w", err)
 	}
-	d := ai.Definition{Like: u.Name()}
+	d := ai.Definition{Extends: u.Name()}
 	set, ps := map[string]string{}, map[string][]string{}
-	if c.Seq != ints(defaultSystemSeqs) {
+	if c.Seq != chatcli.Ints(chatcli.DefaultSystemSeqs) {
 		set["seqs"] = c.Seq
 	}
 	if c.Format != "" {
@@ -138,18 +140,18 @@ func (c *SystemOneCmd) use(st ai.Store, cat *ai.Catalog) (ai.Use[*text.Decider],
 		if weights == "" {
 			weights = filepath.Join(c.Checkpoint, "model.safetensors")
 		}
-		ps["packages"], ps["config"], ps["weights"] = absolutes(c.Package), []string{absolute(config)}, []string{absolute(weights)}
+		ps["packages"], ps["config"], ps["weights"] = chatcli.Absolutes(c.Package), []string{chatcli.Absolute(config)}, []string{chatcli.Absolute(weights)}
 	}
 	for name, v := range map[string]string{"tokenizer": c.Tokenizer, "calibration": c.Calibration} {
 		if v != "" {
-			ps[name] = []string{absolute(v)}
+			ps[name] = []string{chatcli.Absolute(v)}
 		}
 	}
 	if c.Vision != "" {
-		ps["vision"] = absolutes(c.Vision)
+		ps["vision"] = chatcli.Absolutes(c.Vision)
 	}
 	if c.Audio != "" {
-		ps["audio"] = absolutes(c.Audio)
+		ps["audio"] = chatcli.Absolutes(c.Audio)
 	}
 	if len(set) > 0 {
 		d.Settings = set

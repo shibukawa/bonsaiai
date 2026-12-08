@@ -88,6 +88,7 @@ type ditGraph struct {
 	c        Dit
 	cos, sin *mlpackage.Var // (1, rows, 1, head_dim): the inputs cos and sin (RopeValues)
 	m        *mlpackage.Var // (1, mods, hidden): the program's modulation rows
+	mask     *mlpackage.Var // (1, 1, 1, rows): the input mask of a Dit of Fixed rows, else nil
 }
 
 func newDitGraph(g *graph, c Dit, mods int) *ditGraph {
@@ -100,6 +101,9 @@ func newDitGraph(g *graph, c Dit, mods int) *ditGraph {
 	d.cos = g.Input("cos", 1, R, 1, c.HeadDim)
 	d.sin = g.Input("sin", 1, R, 1, c.HeadDim)
 	d.m = g.Input("mods", 1, mods, c.Hidden)
+	if c.Fixed > 0 {
+		d.mask = g.Input("mask", 1, 1, 1, R)
+	}
 	return d
 }
 
@@ -141,6 +145,9 @@ func (d *ditGraph) qkv(s stream, h *mlpackage.Var, lo int) (q, k, v *mlpackage.V
 // image stream's keys and the text's as score tensors of their own (docs/design/image-apple.md).
 func (d *ditGraph) attend(q, k, v *mlpackage.Var) *mlpackage.Var {
 	t := func(x *mlpackage.Var) *mlpackage.Var { return d.Transpose(x, 0, 2, 1, 3) }
+	if d.mask != nil {
+		return d.Merge(d.QChunkAttention(t(q), t(k), t(v), 1, d.mask, d.c.QChunk))
+	}
 	return d.Merge(d.HeadAttention(t(q), t(k), t(v), milpart.HeadOptions{Chunk: headChunk(q.Shape[1]), Split: d.c.ImageRows(), DivideParts: true}))
 }
 
@@ -253,7 +260,11 @@ func Singles(c Dit, first, count int) *Part {
 			x = d.single(first+j, x, 0)
 		}
 		if last {
-			h := d.modulate(g.Slice(x, 1, 0, c.Tokens()), d.mod(4), d.mod(3))
+			n := c.Tokens()
+			if c.Fixed > 0 {
+				n = c.Fixed
+			}
+			h := d.modulate(g.Slice(x, 1, 0, n), d.mod(4), d.mod(3))
 			x = g.Linear(h, "dit.proj_out.weight", "", c.Latent)
 		}
 		g.Output(x)
@@ -275,6 +286,9 @@ func DitKey(c Dit, last bool) string {
 
 // refsSuffix is the end of the name of a program of c's references: "" without any.
 func refsSuffix(c Dit) string {
+	if c.Fixed > 0 {
+		return fmt.Sprintf("_r%d", c.Fixed)
+	}
 	if n := RefsName(c.Refs); n != "" {
 		return "_" + n
 	}

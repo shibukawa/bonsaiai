@@ -70,6 +70,8 @@ BonsaiAI が乗るベンダーのスタック、コードの分け方、cgo を�
 
 ### Qualcomm
 
+HTP の仕様と調べて分かった特性 (通る演算、速さ、数値、設定、電力、道具) は [qualcomm.ja.md](qualcomm.ja.md) にまとめる。
+
 ```
 アプリ (Go, purego)
   └─ QnnHtp.dll                     QNN の HTP の窓口 (QAIRT、4.5 MB): BonsaiAI が持ち込むのはこの 1 つだけ
@@ -308,12 +310,10 @@ forward を手で移したもので、`nn.Module` 1 つを Go のメソッド 1 
 |---|---|
 | `lfm3` | LFM3 (`lfm3`、`lfm3_vl`、`lfm3_omni`、`lfm3_audio` のテキストモデル) |
 | `lfm3vl`、`lfm3audio`、`lfm3gen` | LFM3-VL の画像エンコーダ、LFM3-Audio のエンコーダ、LFM3-Audio / Omni の音声出力 |
-| `lfm2moe` | LFM2 MoE |
 | `gemma4` | Gemma 4 のテキストモデル |
 | `qwen3`、`qwen35` | Qwen3 の密なモデル。Qwen3.5 のテキストモデル |
 | `gptoss` | gpt-oss |
 | `plamo`、`plamo3` | PLaMo の双方向エンコーダ (PLaMo-Embedding)。PLaMo 3 |
-| `bert` | BERT 系エンコーダ (all-MiniLM-L6-v2 など) |
 | `whisper` | Whisper |
 
 モデルの一族は [llm-models.ja.md](llm-models.ja.md)、[llm-qwen.ja.md](llm-qwen.ja.md)、

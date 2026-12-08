@@ -51,7 +51,7 @@ from iron.operators.sigmoid import Sigmoid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import iron_silu  # noqa: E402
-from iron_anima import RandomWeights, Safetensors, bf  # noqa: E402
+from iron_shared import RandomWeights, Safetensors, bf  # noqa: E402
 from iron_graph import bind_device, export_graph, write_check  # noqa: E402
 
 PREC = Precision.HIGHEST

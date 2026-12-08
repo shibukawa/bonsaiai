@@ -15,6 +15,8 @@ var Arch = &llm.Arch{
 	Architectures: []string{"GptOssForCausalLM"},
 	LoadConfig:    llm.LoadModel(ParseConfig),
 	LastRow:       true,
+	// for a conversion of no recipe; the models' formats are their recipes' (model-recipes.yaml)
+	Format: "lut8",
 	// 1: the attention's projections fp16 (build), 2026-11-19
 	// 2: fp16 for the first 8 layers, int8 for the rest, 2026-11-19
 	// 3: the attention lut8r (defaultFormats), 2026-11-19
@@ -28,7 +30,6 @@ var (
 	_ llm.HostRouted = (*Config)(nil)
 	_ llm.Paged      = (*Config)(nil)
 	_ llm.Windowed   = (*Config)(nil)
-	_ llm.Formatter  = (*Config)(nil)
 )
 
 // Hidden is the hidden size.

@@ -8,7 +8,7 @@ Japanese: [MODEL.ja.md](MODEL.ja.md)
 
 The columns are the memory installed in the machine. The second header row is roughly what is left for models after the OS and everyday applications. NPU buffers are pinned and cannot be swapped out: going over that amount pushes other applications to swap.
 
-bonsaiai-chat and bonsaiai-chat agent pick from this table themselves: the name under each use (`-m translate`, `-m chat`) runs the model of the machine's column, downloading only that one. A family picks the same way (`-m plamo3translate`, `-m gemma4`), and a tag chooses one whatever the memory, like a Docker image's: a model's (`-m plamo3translate:2b`, `-m chat:e4b`) or a column's (`-m chat:24g`, `-m plamo3translate:8g`: what a machine of that memory runs). `bonsaiai-chat models` shows what each name picks on the machine; `BONSAIAI_MEMORY=24` picks as a machine of 24 GB would. bonsaiai-audio transcribe (`-m transcribe`), bonsaiai-audio tts (`-m speech`) and bonsaiai-chat systemone (`-m decision`) pick the same way. The table comes from [models.yaml](models.yaml) (its `categories` and the models' `machine`), which BonsaiAI embeds; a file of your own adds models, replaces a column's model or points a model to another (aliases), written as differences only: see [docs/model-table.md](docs/model-table.md).
+bonsaiai-chat and bonsaiai-agent pick from this table themselves: the name under each use (`-m translate`, `-m chat`) runs the model of the machine's column, downloading only that one. A family picks the same way (`-m plamo3translate`, `-m gemma4`), and a tag chooses one whatever the memory, like a Docker image's: a model's (`-m plamo3translate:2b`, `-m chat:e4b`) or a column's (`-m chat:24g`, `-m plamo3translate:8g`: what a machine of that memory runs). `bonsaiai-chat models` shows what each name picks on the machine; `BONSAIAI_MEMORY=24` picks as a machine of 24 GB would. bonsaiai-audio transcribe (`-m transcribe`), bonsaiai-audio tts (`-m speech`) and bonsaiai-chat systemone (`-m decision`) pick the same way. The table comes from [models.yaml](models.yaml) (its `categories` and the models' `machine`), which BonsaiAI embeds; a file of your own adds models, replaces a column's model or points a model to another (aliases), written as differences only: see [docs/model-table.md](docs/model-table.md).
 
 <table>
 <thead>
@@ -32,11 +32,11 @@ bonsaiai-chat and bonsaiai-chat agent pick from this table themselves: the name 
 </thead>
 <tbody>
 <tr>
-<th>Chat, coding<br><sub>bonsaiai-chat, bonsaiai-chat agent <code>-m chat</code></sub></th>
+<th>Chat, coding<br><sub>bonsaiai-chat, bonsaiai-agent <code>-m chat</code></sub></th>
 <td><b>LFM3-1.7B</b> (1.7 GB on Apple, 2.2 GB on AMD)<br>fast, for agents<br><b>Gemma 4 E2B</b> (2.4 GB on AMD, 2.3 GB on Apple)<br>a size larger, 5B with its per-layer embeddings<br><b>Qwen3.5-2B</b> (<code>-m qwen3.5</code>, 2.2 to 2.4 GB)<br>writes code too<br><b>Qwen3-1.7B</b> (<code>-m qwen3</code>, 2.1 GB on Apple, 2.5 GB on AMD)<br>in one program, slower to read long prompts (<code>--prefill on</code> for faster, +0.3 GB)<br><b>Qwen3-0.6B</b> (<code>-m qwen3:0.6b</code>, 1.1 GB on an M1, 1.6 GB on an M2 or later, 1.3 GB on AMD, 1.5 GB download)<br>the smallest download, weak at facts</td>
 <td><b>Gemma 4 E2B</b> (2.4 GB on AMD, 2.3 GB on Apple)<br>with a long context too (+0.8 GB at 131072)<br><b>Gemma 4 E4B</b> (4.3 GB on AMD, 4.0 GB on Apple)<br>for short conversations<br><b>Qwen3-1.7B</b> (<code>-m qwen3</code>, 2.3 GB)<br>with a program of its own to read prompts, 5 times faster at it</td>
 <td colspan="2"><b>Gemma 4 E4B</b> (4.3 GB on AMD, 4.0 GB on Apple)<br>with a long context too (+2.1 GB at 131072)</td>
-<td colspan="2"><b>Gemma 4 E4B</b> (4.3 GB on AMD, 4.0 GB on Apple)<br><i>by name on Apple (from 16 GB) and AMD (from 16 GB, fewer experts in place below 48 GB): Qwen3.6-35B-A3B (MoE, <code>-m Qwen3.6-35B-A3B</code>; 10.9–11 tokens/s on a 16 GB M3, 8.8–8.9 on a Ryzen AI 9 365; not picked by a use)</i></td>
+<td colspan="2"><b>Gemma 4 E4B</b> (4.3 GB on AMD, 4.0 GB on Apple)<br><i>by name on Apple (from 16 GB) and AMD (from 16 GB, its experts in fewer bits below 48 GB): Qwen4-35B-A3B (MoE, <code>-m Qwen4-35B-A3B</code>; 5.5 tokens/s with 16 GB's 2 bits on a Ryzen AI 9 365, 6.4–8.0 with every expert; not run on the Neural Engine yet; not picked by a use)</i></td>
 </tr>
 <tr>
 <th>Reading images<br><sub>bonsaiai-chat <code>-m vision</code> (<code>image_url</code>, <code>/image</code>)</sub></th>
@@ -45,7 +45,8 @@ bonsaiai-chat and bonsaiai-chat agent pick from this table themselves: the name 
 </tr>
 <tr>
 <th>Transcription<br><sub>bonsaiai-audio transcribe</sub></th>
-<td colspan="6"><b>Whisper large-v3-turbo</b> (about 1.9 GB)<br>99 languages, with timestamps, 30 seconds read in 0.6 s</td>
+<td><b>Cohere Transcribe 2.0 nano</b> (about 0.8 GB)<br>14 languages, Japanese and English among them; 59 times real time on an M3</td>
+<td colspan="5"><b>Cohere Transcribe 2.0</b> (2B, about 2.6 GB)<br>14 languages, half the nano's errors on Japanese; 29 times real time on an M3<br><i>by name: Whisper large-v3-turbo (<code>-m whisper</code>, about 1.9 GB) for 99 languages, timestamps and <code>--translate</code></i></td>
 </tr>
 <tr>
 <th>Pitch (F0)<br><sub>bonsaiai-audio pitch</sub></th>
@@ -84,8 +85,8 @@ bonsaiai-chat and bonsaiai-chat agent pick from this table themselves: the name 
 </tr>
 <tr>
 <th>Translation<br><sub>bonsaiai-chat <code>-m translate</code></sub></th>
-<td><b>PLaMo 3 Translate 0.8B</b> (1.0 GB)<br>3 times as fast as the 2B, translations differing from it by rewordings</td>
-<td colspan="5"><b>PLaMo 3 Translate 8B</b> (8.2 GB on Apple, about 6.5 GB on AMD)<br>more apt wording than the 2B; 10 to 11 tokens/s on an M3 (loading in 4 s), 9 to 10 on an M2 (35 to 41 s every start)<br>on an M1 <b>PLaMo 3 Translate 2B</b> (3.2 GB) instead: the 8B is 0.8 tokens/s there (<code>-m plamo3translate:8b</code> still runs it)</td>
+<td colspan="2"><b>PLaMo 3 Translate 0.8B</b> (1.0 GB)<br>3 times as fast as the 2B, translations differing from it by rewordings</td>
+<td colspan="4"><b>PLaMo 3 Translate 8B</b> (8.2 GB on Apple, about 6.5 GB on AMD)<br>more apt wording than the 2B; 10 to 11 tokens/s on an M3 (loading in 4 s), 9 to 10 on an M2 (35 to 41 s every start)<br>on an M1 <b>PLaMo 3 Translate 2B</b> (3.2 GB) instead: the 8B is 0.8 tokens/s there (<code>-m plamo3translate:8b</code> still runs it)</td>
 </tr>
 <tr>
 <th>Image generation<br><sub>bonsaiai-image</sub></th>
@@ -97,7 +98,7 @@ bonsaiai-chat and bonsaiai-chat agent pick from this table themselves: the name 
 </tr>
 <tr>
 <th>Sentence embeddings, search<br><sub>bonsaiai-chat <code>-m embedding</code> (<code>/v1/embeddings</code>)</sub></th>
-<td colspan="6"><b>PLaMo-Embedding-1B</b> (1.2 to 1.3 GB)</td>
+<td colspan="6"><b>PLaMo-Embedding-1B</b> (1.2 to 1.3 GB)<br><b>bekko-static-embedding-v1</b> (<code>-m bekko-static-embedding-v1</code>, about 0.1 GB, on the CPU)<br>40 languages, about 100 times as fast, less accurate</td>
 </tr>
 <tr>
 <th>Decisions on a state<br><sub>bonsaiai-chat systemone</sub></th>
@@ -138,6 +139,8 @@ bonsaiai-chat and bonsaiai-chat agent pick from this table themselves: the name 
 | PP-OCRv6 small | Text (OCR) | about 0.45 GB (M1: a footprint of 425 MB at most, the recognizer's programs of seven widths loaded) | none (an image at a time) | measured on an M1 |
 | Magenta RealTime 2 small | Music generation | about 1.0 GB (M1 footprints: a text style 0.97 GB, a recording's style 0.55 GB, going on from a clip 0.96 GB, 0.42 GB with the codes given by `-codes`) | none (a window of the last 41 frames) | measured on an M1 |
 | MOSS-SoundEffect v2.0 | Sound effects | about 2.3 GB (M1: a peak footprint of 2.34 GB with the text encoder in fp16, 2.17 GB in lut8; the text encoder's programs, 2.8 GB in fp16 or 1.7 GB in lut8, run first and are let go, then the DiT's 1.4 GB in lut8 and the decoder's 0.2 GB) | none (30 seconds of latents at a time) | measured on an M1 |
+| Cohere Transcribe 2.0 nano | Transcription (any length, 35 seconds at a time) | about 0.8 GB (M3: 0.77 GiB on the Neural Engine; the process not measured) | none (up to 512 tokens every 35 seconds) | Neural Engine measured on an M3 |
+| Cohere Transcribe 2.0 | Transcription (any length, 35 seconds at a time) | about 2.6 GB (M3: 2.04 GiB on the Neural Engine; the process not measured) | none (up to 512 tokens every 35 seconds) | Neural Engine measured on an M3 |
 | Whisper large-v3-turbo | Transcription (any length, 30 seconds at a time) | about 1.9 GB (M3: 0.78 GiB on the Neural Engine and 1.1 GB of the process) | none (up to 448 tokens every 30 seconds) | measured on an M3 |
 | LFM3-Audio-2B | Audio (clips up to 30 seconds) | 2.6 GB (M1: 2.18 GiB on the Neural Engine and 0.21 GiB of the process answering about a clip; 2.4 GB with text alone) | 12 KiB/token | measured (AMD and an M1) |
 | LFM3-Omni-2B | Images and audio | 3.0 GB on AMD (2.2 GB until an image or audio arrives), 3.1 GB on Apple (M1: 2.63 GiB on the Neural Engine and 0.25 GiB of the process with a picture and a clip; both encoders are loaded from the start, 2.8 GB with text alone) | 12 KiB/token | measured (AMD and an M1) |
@@ -145,6 +148,7 @@ bonsaiai-chat and bonsaiai-chat agent pick from this table themselves: the name 
 | PLaMo 3 Translate 8B | Translation | about 8.2 GB on Apple (M1: 3.81 GiB on the Neural Engine in 4 bit tables and the process's 4.1 GB at its peak); about 6.5 GB on AMD (q4, estimated from the weights) | 9 KiB/token (2.25 GiB at 262144) | measured on an M1, M2 and M3 (Apple); AMD not run |
 | PLaMo 3 Translate 0.8B | Translation | 1.0 GB (M1: 0.82 GiB on the Neural Engine and 0.12 GiB of the process) | 1 KiB/token (0.28 GiB at 262144) | measured (AMD and an M1) |
 | PLaMo-Embedding-1B | Sentence embeddings | 1.3 GB on AMD, 1.2 GB on Apple (M1: 1.05 GiB on the Neural Engine and 0.03 GiB of the process) | none | AMD estimated from the weights; Apple measured on an M1 |
+| bekko-static-embedding-v1 | Sentence embeddings (on the CPU) | about 0.05 GB (the tokenizer, and the table's rows of the tokens met: the 410 MB table is mapped from the file, not read) | none | measured on AMD (Ryzen AI 9 365) |
 | MoGe-2 ViT-S / B / L (AMD) | Metric depth, points, normals (bonsaiai-image depth) | 1.9 GB (S), 2.1 GB (B), 2.6 GB (L) | none | measured |
 | Depth Anything 3 Mono / Metric Large, Small, Base (AMD) | Depth estimation (bonsaiai-image depth) | 1.4 GB (Large), 0.75 GB (Base), 0.5 GB (Small) | none | measured |
 | FLUX.2 klein 4B (1024 × 1024, AMD) | Image generation, editing reference images (bonsaiai-image generate `-m flux2-klein`, `--image`) | 3.9 GB (the NPU's 3.4 GiB peak, in the VAE's stages, and the process's 0.2 GiB; the same for an edit; 1.9 GB at 512 × 512; the text encoder and the DiT are read a group at a time) | none | measured |
@@ -154,7 +158,7 @@ bonsaiai-chat and bonsaiai-chat agent pick from this table themselves: the name 
 | DA3-SMALL, DA3MONO-LARGE, MoGe-2 ViT-S (Apple) | Depth estimation (bonsaiai-image depth) | the programs of one size (fp16), converted for each aspect on first use | none | not measured |
 | SigLIP 2 Base / Large (Apple) | Labels, embeddings of pictures and texts (bonsaiai-image label, embed) | About 0.9 / 3.3 GB (M3: a footprint of 0.45 / 1.8 GB at most, and 0.36 / 1.24 GB on the Neural Engine; 0.48 / 1.56 GB with Core AI) | none (a picture, 8 texts at a time) | Measured on an M3 |
 | EfficientSAM-Ti / S (Apple) | The cutout a point or a box picks (bonsaiai-image segment) | A footprint of about 0.22 / 0.25 GB (M3; the encoder on the Neural Engine, the decoder on the CPU) | none (a picture at a time) | Measured on an M3 |
-| Anima-Turbo, Anima-Aesthetic (1024 × 1024) | Image generation (opt-in, `+nsfw`) | 3.5 GB on AMD (the NPU's 2.4 GiB peak in the VAE's stages and the process's 0.9 GiB); 4.8 GB on Apple (M1: 3.1 GiB of the process and 1.4 GiB on the Neural Engine) | none | measured (AMD and an M1) |
+| Anima-Turbo, Anima-Aesthetic (1024 × 1024) | Image generation (opt-in, `+nsfw`) | 3.5 GB on AMD (the NPU's 2.4 GiB peak in the VAE's stages and the process's 0.9 GiB); 4.8 GB on Apple (M1: 3.1 GiB of the process and 1.4 GiB on the Neural Engine); 5.6 GB on Qualcomm (the engine's working set, int8) | none | measured (AMD, an M1 and a Snapdragon X2 Plus) |
 | LFM3-Audio-2B (speech) | Speech | about 2.4 GB | 12 KiB/token | estimated from the weights |
 | d1-2B, d1-Omni-2B | Decisions on a state | about 2.4 GB, about 2.8 GB | short inputs only | estimated from the weights |
 | Qwen3-0.6B | Chat (weak at facts) | 1.1 GB on an M1 (0.65 GiB on the Neural Engine and 0.35 GiB of the process), 1.6 GB on an M2 or later (with the program of short conversations 1.23 GiB and 0.26 GiB) | 126 KiB/token (4.9 GiB at its context of 40960; a machine of 16 GB cuts it to 32768, 3.9 GiB) | measured on an M1 (an M2's programs with `--tier 1024`); AMD: 1.3 GB (8 bits, 23 tokens/s) |
@@ -163,8 +167,7 @@ bonsaiai-chat and bonsaiai-chat agent pick from this table themselves: the name 
 | Qwen3.5-2B | Chat, code | 2.4 GB on AMD (6-bit MLP), 2.2 GB on Apple (M1: 1.67 GiB on the Neural Engine in 6 bit tables and 0.39 GiB of the process) | 14 KiB/token (3.38 GiB at 262144) | measured (AMD and an M1) |
 | Qwen3.5-4B | Chat, code | about 4.2 GB (3.9 GiB of 8 bit weights) | 32 KiB/token (8 GiB at 262144; 114688 tokens on 16 GB) | runs on an M3's Neural Engine; memory estimated from the weights |
 | Qwen2.5-Coder-7B-Instruct | Code, chat | AMD: 5.4 GB (4 bits, 5.8 tokens/s). Apple: about 4.4 GB (M1: 4.0 GB on the Neural Engine in 4 bit tables chosen by GPTQ and the process's 0.35 GB) | 63 KiB/token (1.97 GiB at 32768) | measured on an M1 (0.8 tokens/s there, over its Neural Engine's 2.8 GiB: not picked on an M1); the M2 and later not measured |
-| Qwen3.6-35B-A3B | Chat, code, reasoning (Apple only, Core AI) | 2.7 GB on a 16 GB M3 (1.81 GiB on the Neural Engine in 8 and 6 bit tables, 0.75 GB of the process), beside the page cache's share of the experts: their 17.1 GB in 4 bit MXFP4 are mapped and run on the CPU, none wired on 16 GB, what fits kept by the system (6–7 GB, which it counts as free) and a token's experts that are not there read whole from the disk; 10.9–11.0 tokens/s, a prompt of 2602 tokens in 21.5 s. The first run reads the 72 GB release over the network a layer at a time and writes 22 GB (about 40 min at 40 MB/s) | 22 KiB/token (3.87 GiB at 180224, the context on 16 GB) | measured on an M3 (16 GB) |
-| Qwen3.6-35B-A3B (AMD) | Chat, code, reasoning | 16 GB machines and up, by its experts in place (models.yaml's variants). From 48 GB every expert: 26.3 GB (24,188 MiB on the NPU), 8.8–8.9 tokens/s. On 16 GB: 32 of each layer's 256 experts in place, the others read from the disk when chosen (O_DIRECT), 7.6 GiB at its peak (6.8 GB pinned and the process's); from 24 GB 128 in place, 16.0 GiB. 32 places 5.8–6.0 tokens/s, 128 places 7.5–7.6 ([docs/design/moe.md](docs/design/moe.md)) | 30 of its 40 layers recurrent (a fixed state); its context 4096 on AMD | measured on a Ryzen AI 9 365 (the 16 and 24 GB cases reading the experts as those machines do); not picked by a use |
+| Qwen4-35B-A3B | Chat, code, reasoning | Estimated. AMD, by its experts (models.yaml's variants): 9.1 GB on 16 GB (2 bits, 48 of each layer's 256 in place, the others read from the disk when chosen), 17.0 GB from 24 GB (3 bits, 192 in place), 26.7 GB from 48 GB (every expert in 4 bits). Apple 3.6 GB, beside the page cache's share of the experts (4 bit MXFP4 on the CPU, derived from the release) and of the n-gram table (10.9 GB in 4 bits, mapped). AMD 5.5 tokens/s with 16 GB's 2 bits (under a 12 GB cap), 6.4–8.0 with every expert and the drafts checked ([docs/design/llm-qwen.md](docs/design/llm-qwen.md)) | 30 of its 40 layers recurrent (a fixed state); its context 2048 | estimated (the AMD speeds measured on a Ryzen AI 9 365; not run on the Neural Engine yet); not picked by a use |
 | gpt-oss-20b | Chat, code, reasoning | 16 GB machines and up (not 8 GB). AMD on 16 GB: 8.3 GB (6.90 GiB pinned for the NPU: 16 of each layer's 32 experts in place, the others read from the disk when chosen, the next layer's read ahead; 0.8 GB of the process); 14.4 tokens/s. AMD from 24 GB: 14.5 GB (13.0 GiB pinned: every expert, MXFP4 as it is, 8-bit attention, 4-bit head); 19–20 tokens/s. Apple (Core AI, M2 and later) on 16 GB: about 6.4 GB (about 4.3 GB of the experts wired, the others mapped from the checkpoint; 1.44 GiB on the Neural Engine in 8 and 6 bit tables; 0.5 GB of the process; estimated from the parts); from 24 GB 12.2 GB (every expert wired); 17–19 tokens/s on a 16 GB M3 | AMD 48 KiB/token (0.38 GiB at its 8192); Apple 27 KiB/token (3.38 GiB at 131072) | measured on a Ryzen AI 9 365 and an M3 (16 GB) |
 
 - The weights mix 4 and 8 bits (the MLP and output matrices at 4 bits, the attention projections at 8; for image generation, the DiT at 8 bits). Qwen3.5-0.8B and 2B fall apart on long English text at 4 bits, so their MLP and output matrices are at 6 bits

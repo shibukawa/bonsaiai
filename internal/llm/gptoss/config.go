@@ -198,10 +198,20 @@ func (c *Config) PagedLayers() []int {
 	return llm.LayersWhere(c.LayerTypes, func(i int, _ string) bool { return !c.IsSliding(i) })
 }
 
-// PagedShape is the attention's heads, kv heads and head size, its scores scaled by 1/sqrt(head_dim).
+// PagedShape is the attention's heads, kv heads and head size, its scores scaled by
+// 1/sqrt(head_dim), and the values' weights scaled by pagedOutScale.
 func (c *Config) PagedShape() paged.Shape {
-	return paged.Shape{Heads: c.NumHeads, KVHeads: c.NumKVHeads, HeadDim: c.HeadDim}
+	return paged.Shape{Heads: c.NumHeads, KVHeads: c.NumKVHeads, HeadDim: c.HeadDim, OutScale: pagedOutScale}
 }
+
+// pagedOutScale is the scale of the values' weights in the attention over a chunk
+// (paged.Shape.OutScale). gpt-oss's values are not normed: over a short request for Go code the
+// largest of the full attention layers reach 57 (layer 15) and 37 (layer 23), past the 32 that
+// paged.OutScale (1024) keeps under the Neural Engine's 2^15. A step whose weights fell on such
+// a value got an inf in its attention output, which the output projection spread over half the
+// residual stream, and the logits of that step put stray tokens in the answer ("headed",
+// "taste" amid Go code; M3, 2026-12-07). 64 keeps values up to 512, as Qwen3's.
+const pagedOutScale = 64
 
 // PagedKV is the layer itself.
 func (c *Config) PagedKV(layer int) int { return layer }
@@ -211,9 +221,6 @@ func (c *Config) MaxContext() int { return c.MaxPositions }
 
 // RingWindow is the sliding layers' window, the length of their rings (llm.Windowed).
 func (c *Config) RingWindow() int { return c.SlidingWindow }
-
-// Format is lut8: the attention, the router and the head; the experts are the checkpoint's.
-func (c *Config) Format() string { return "lut8" }
 
 // cacheLen is a layer's cache in a program of Options.Cache: the window for a sliding layer.
 func (c *Config) cacheLen(i, cache int) int {

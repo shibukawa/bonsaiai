@@ -29,7 +29,8 @@ type ImageOptions struct {
 	CapRows []int
 	// DitFormat is the DiT's projections' format (lut8 when empty); VaeFormat the VAE's (fp16).
 	DitFormat, VaeFormat string
-	// Group is the DiT's layers a program (5 when 0).
+	// Group is the DiT's blocks a program, the first group's noise refiners among them
+	// (mil.DitGroups; 3 when 0: 11 programs, of which the pipeline holds two at a time).
 	Group int
 	// QChunk is the VAE attention's queries at a time (512 when 0).
 	QChunk int
@@ -156,7 +157,7 @@ func ConvertImage(root, out string, o ImageOptions, log io.Writer) error {
 	}
 	group, qchunk := o.Group, o.QChunk
 	if group <= 0 {
-		group = 5
+		group = 3
 	}
 	if qchunk <= 0 {
 		qchunk = 512

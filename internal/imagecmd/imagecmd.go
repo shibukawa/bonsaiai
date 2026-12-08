@@ -53,7 +53,7 @@ func List(w io.Writer, vendor string, kinds ...string) error {
 			}
 			return "exported on first run (IRON)"
 		}
-		if m.Kind == chat.KindSegment { // the encoder: converted on Apple's and Intel's, else the CPU
+		if m.Kind == chat.KindSegment { // the encoder: converted on Apple's, Intel's and Qualcomm's, else the CPU
 			if imagedev.ProgramDevice(m, vendor, "") {
 				return "converted on first run"
 			}
@@ -72,7 +72,10 @@ func List(w io.Writer, vendor string, kinds ...string) error {
 			strings.HasPrefix(m.Family, "ming-image")) && vendor == "amd" { // flux2klein, flux3klein and ming's PrepareAMD
 			return "exported on first run (IRON)"
 		}
-		if m.Kind == chat.KindLabel && strings.EqualFold(vendor, bonsaiai.VendorApple.String()) { // siglip.Prepare
+		if m.Kind == chat.KindLabel && (strings.EqualFold(vendor, bonsaiai.VendorApple.String()) || strings.EqualFold(vendor, bonsaiai.VendorQualcomm.String())) { // siglip.Prepare
+			return "converted on first run"
+		}
+		if (m.Kind == chat.KindDepth || m.Kind == chat.KindFace) && strings.EqualFold(vendor, bonsaiai.VendorQualcomm.String()) { // depth, moge and face's Prepare
 			return "converted on first run"
 		}
 		if m.Kind == chat.KindImage && convertedImage(m.Family, vendor) {
@@ -84,12 +87,13 @@ func List(w io.Writer, vendor string, kinds ...string) error {
 }
 
 // convertedImage reports whether the image family converts for this machine's NPU (vendor, as
-// bonsaiai.Vendor's String) on its first run: Anima on Apple's (Core AI) and Intel's, FLUX.2 and
-// FLUX.3 klein on Apple's.
+// bonsaiai.Vendor's String) on its first run: Anima on Apple's (Core AI), Intel's and Qualcomm's,
+// FLUX.2 and FLUX.3 klein on Apple's.
 func convertedImage(family, vendor string) bool {
 	switch v := strings.ToLower(vendor); {
 	case strings.HasPrefix(family, "anima"):
-		return v == strings.ToLower(bonsaiai.VendorApple.String()) || v == strings.ToLower(bonsaiai.VendorIntel.String())
+		return v == strings.ToLower(bonsaiai.VendorApple.String()) || v == strings.ToLower(bonsaiai.VendorIntel.String()) ||
+			v == strings.ToLower(bonsaiai.VendorQualcomm.String())
 	case strings.HasPrefix(family, "flux2-klein"), strings.HasPrefix(family, "flux3-klein"):
 		return v == strings.ToLower(bonsaiai.VendorApple.String())
 	}
@@ -125,8 +129,18 @@ func Convert(c imagewire.Convert, log io.Writer) error {
 	if err != nil {
 		return err
 	}
+	if c.Dit == "" { // Anima-Turbo's, as models.yaml's file of it names it
+		if err := definitions(); err != nil {
+			return err
+		}
+		m, ok := chat.Lookup("Anima-Turbo")
+		if !ok || m.File == "" {
+			return fmt.Errorf("imagecmd: the definitions have no Anima-Turbo with a file: give --dit")
+		}
+		c.Dit = m.File
+	}
 	o := anima.ConvertOptions{Backend: cmp.Or(c.Backend, llm.BackendCoreAI), Width: w, Height: h, Dit: c.Dit,
-		TextFormat: c.TextFormat, DitFormat: c.DitFormat, Group: c.Group, QChunk: c.QChunk}
+		TextFormat: c.TextFormat, DitFormat: c.DitFormat, FormatFor: c.FormatFor, Group: c.Group, QChunk: c.QChunk}
 	text, dit := anima.Formats(o.Backend)
 	o.TextFormat, o.DitFormat = cmp.Or(o.TextFormat, text), cmp.Or(o.DitFormat, dit)
 	if !filepath.IsAbs(c.Dir) || !filepath.IsAbs(c.Out) {

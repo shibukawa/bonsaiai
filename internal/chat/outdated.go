@@ -115,7 +115,7 @@ func checkExport(ctx context.Context, dir string, sources bool) (cache.ExportSta
 		m := modelNamed(e.Model)
 		var r map[string]string
 		if e.Kind == ExpertsKind {
-			r = expertsRecipe(ctx, m, repo)
+			r = expertsRecipe(ctx, m, repo, e.Recipe["derived"] != "")
 		} else {
 			r = derivedRecipe(ctx, m, repo)
 		}
@@ -130,11 +130,22 @@ func checkExport(ctx context.Context, dir string, sources bool) (cache.ExportSta
 		return unknown(s, "a model the definitions do not have"), true
 	}
 	s.Want = p.entry.Version
-	if p.takes(e) {
+	if p.pin != nil {
+		// pinned: the place is v0-HASH of the recipe (what is made here); the version is the
+		// definitions'
+		s.Want = modelNamed(e.Model).Targets[e.Target]
+	}
+	// of the key alone (a pin's place), an export of an earlier version is taken: a run fetches the
+	// pinned one in its place (staleExport), and so it is outdated here
+	if p.takes(e) && (p.takesPinned(e) || !staleExport(dir)) {
 		s.State = cache.ExportCurrent
 		return s, true
 	}
-	s.State, s.Why = cache.ExportOutdated, entryDiff(e, p.entry)
+	want := p.entry
+	if p.pin != nil {
+		want.Version = s.Want
+	}
+	s.State, s.Why = cache.ExportOutdated, entryDiff(e, want)
 	if sources {
 		for _, src := range shared.Sources() {
 			if got, err := shared.ReadEntryAt(ctx, src, p.entry.Path); err == nil && p.takes(got) {

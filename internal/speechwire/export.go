@@ -7,8 +7,8 @@ import (
 )
 
 // The exports for AMD's NPU that a command's --model may name by their directory. IsSpeechExport
-// and IsWhisperExport are copies of speech.IsIronExport and transcribe.IsIronExport (the models'
-// code, model-recipes.yaml); ai/speech/engine's tests check that they give the same.
+// and IsTranscribeExport are copies of speech.IsIronExport and transcribe.IsIronExport (the
+// models' code, model-recipes.yaml); ai/speech/engine's tests check that they give the same.
 
 // IsSpeechExport reports whether dir is an export of tools/amd/iron_lfm3speech.py.
 func IsSpeechExport(dir string) bool {
@@ -30,7 +30,9 @@ func IsSpeechExport(dir string) bool {
 	return true
 }
 
-// whisperMeta is model.json of an export of tools/amd/iron_whisper.py (transcribe.IronMeta).
+// whisperMeta is model.json of an export of tools/amd/iron_whisper.py (transcribe.IronMeta), or
+// of tools/amd/iron_cohere_asr.py (kind cohere_asr), whose fields of the same names are of the
+// same types.
 type whisperMeta struct {
 	Kind   string `json:"kind"`
 	Rows   int    `json:"rows"`
@@ -47,17 +49,22 @@ type whisperMeta struct {
 	} `json:"config"`
 }
 
-// IsWhisperExport reports whether dir is an export of tools/amd/iron_whisper.py.
-func IsWhisperExport(dir string) bool {
+// IsTranscribeExport reports whether dir is an export of tools/amd/iron_whisper.py or
+// tools/amd/iron_cohere_asr.py.
+func IsTranscribeExport(dir string) bool {
 	raw, err := os.ReadFile(filepath.Join(dir, "model.json"))
 	if err != nil {
 		return false
 	}
 	var m whisperMeta
-	if json.Unmarshal(raw, &m) != nil || m.Kind != "whisper" {
+	if json.Unmarshal(raw, &m) != nil || m.Kind != "whisper" && m.Kind != "cohere_asr" {
 		return false
 	}
-	for _, f := range []string{"decoder/manifest.json", "encoder/manifest.json"} {
+	need := []string{"decoder/manifest.json", "encoder/manifest.json"}
+	if m.Kind == "cohere_asr" {
+		need = append(need, "subsampler.safetensors", "decoder/embed.bin", "config.json", "vocab.json")
+	}
+	for _, f := range need {
 		if _, err := os.Stat(filepath.Join(dir, f)); err != nil {
 			return false
 		}

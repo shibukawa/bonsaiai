@@ -2,7 +2,7 @@
 
 [English](moe.md)
 
-BonsaiAI が専門家の混合 (MoE) のモデルをどう動かすか: Apple の gpt-oss-20b、Qwen3.6-35B-A3B、LFM2-8B-A1B と、AMD の NPU の gpt-oss-20b、Qwen3.6-35B-A3B。経路の選択と専門家をどこで回すか、専門家をメモリにどう置くか、今の値と、何がそれを決めているかを書く。
+BonsaiAI が専門家の混合 (MoE) のモデルをどう動かすか: Apple の gpt-oss-20b、Qwen3.6-35B-A3B、LFM2-8B-A1B 、AMD の NPU の gpt-oss-20b、Qwen3.6-35B-A3B、Qualcomm の Hexagon NPU の LFM2-8B-A1B。経路の選択と専門家をどこで回すか、専門家をメモリにどう置くか、今の値と、何がそれを決めているかを書く。
 
 ## モデルと動く場所
 
@@ -107,6 +107,7 @@ BonsaiAI が専門家の混合 (MoE) のモデルをどう動かすか: Apple �
   - Hugging Face から Range 要求で層ごとに読む (`HTTPSource`、4 本並び): 1 層 45〜70 秒、M3 で 39 分。層ごとのファイルなので続きから書ける。config.json の `bonsaiai_mxfp4` は最後に書く。
   - bonsaiai-chat (`llm.HostDerived`) は配布物を落とさず、キャッシュの `derived/Qwen/Qwen3.6-35B-A3B` に書く (`chat.DerivedDir`)。`bonsaiai-dev convert` は専門家の MXFP4 が無いチェックポイントを、`bonsaiai-dev mxfp4` を案内して断る。
   - 取得元のエントリにもなる (`chat.DerivedKind`、`converted/Qwen3.6-35B-A3B/any/Qwen3.6-35B-A3B/`。鍵は配布物のコミットと `derivedVersion`): 機械はそこから取り、自分では作らない。作った機械は書き戻す取得元に置く (`bonsaiai-dev models package Qwen3.6-35B-A3B/coreai`、2026-11-22)。AMD は使わない (専門家は IRON の書き出しで NPU)
+  - 動かすときに読むのは専門家だけで、gpt-oss と同じくその pack から読む (`chat.ExpertsKind`、`experts/Qwen/Qwen3.6-35B-A3B/experts.safetensors`、17 GB。派生のチェックポイントの MXFP4 の tensor と router、norm をバイトのまま。レシピに `derived` を残す)。Mac は pack、Core AI の書き出し、表、tokenizer を取得元 (か Hugging Face。`bonsaiai-dev models hf plan` は pack と tokenizer を `apple` の組に入れる) から取り、配布物も派生のチェックポイントも読まない (合わせて約 20 GB。72 GB ではない)。派生のチェックポイントを取るか作るのは、変換するときと pack を作るときだけ (`chat.prepareHostExperts`)。書き出しが名指す派生のパスは `llm.localCheckpoint` が pack に読み替える (2026-12-02)
 - **対応しない設定**は `ParseMoE` が断る: `mlp_only_layers`、`decoder_sparse_step` > 1、`norm_topk_prob` false、32 の倍数でない大きさ。
 - **Neural Engine が内側の次元 1 の matmul を誤る**: Gated DeltaNet の出力 o = (QKᵀ ⊙ E) U + Γ Q S0 で、塊が 1 行だと `matmul (1×1)·(1×128)` になり、Neural Engine が誤る (値 40〜70 に対して 8 ほど)。1 トークンの生成が同じトークンを繰り返した。塊が 1 行のときは broadcast の mul にする (`deltaRuleChunks`)。密な Qwen3.5 の 1 トークンのプログラムも同じ変更 (Revision 2)。
 - **畳み込みの窓の出力** (Revision 2): GDN の窓 `win_conv_N_new` はホストが使う 3 行だけを出す (1 トークンのプログラムは slice、128 トークンのプログラムは入力 `step_window` (1, 3, 131) との matmul。`PagedStepInputs` がステップの有効なトークンから作る)。64 MB 減る。この形はステップの途中までを残せない (下書きの一部だけの採用) ので、そのときは走らせ直す (`wholeWindow`)。密な Qwen3.5 は変えていない。
@@ -118,6 +119,8 @@ BonsaiAI が専門家の混合 (MoE) のモデルをどう動かすか: Apple �
 
 - 部品: sink つきの注意、YaRN、bias つきの router。部品の間で上のカーネルが専門家を回す。
 - 精度 (Neural Engine、float32 の transformers との KL、5 つの文): 注意が lut8 (16 行ごとに 1 つの表) 0.284、`lut8r` 0.069、fp16 0.033。射影の行の大きさは最大 6600 倍違うので、16 行の表では小さい行の段が足りない。`lut8r` は行ごとに最大値 (fp16、1 以下) で割り、bias の前に掛け戻す。出力層の `lut6r` は lut8 に対して平均 KL 約 +0.004、1 ステップ 10.2 → 8.1 ms。答えが最も良いのは `--format-for=self_attn=fp16`。
+- 全注意の層の値は、Go のコードを頼む短い問いで 57 (15 層) と 37 (23 層) に達し、塊の注意の値の重みの既定の倍率 (`paged.OutScale` 1024) が Neural Engine の 2^15 の下に収める 32 を超える。重みがその値に寄ったステップで `attn_o` に inf が入り、`o_proj` が残差の半分 (2880 のうち 1365) に広げ、そのステップのロジットが余計なトークンを出していた (Go のコードに "headed"、"taste"。400 トークンで 26 個、毎回同じ。専門家のファイル、出力層、サンプラーは原因でなく、ここでチェックポイントから変換しても同じ)。モデルの倍率を 64 にした (`gptoss.pagedOutScale`、Qwen3 と同じ)。版 7。どの部品の入出力にも inf は残らず、同じ問いに余計なトークンは出ない (M3 16 GB、2026-12-07)。
+- q1 の mass のプログラム (8 行: 64 ヘッドを 8 の kv ヘッドで、1 トークン) は GPU で動いていた。16 行未満の和を 1 との積にすると、Core AI は Neural Engine のプログラムにしない。`reduce_sum` で足す (`paged.MassName`: `q1.mass1.aimodel`。準備のときに `AddMass` が古いものを書き直す)。両方のプログラムが Neural Engine に載る (`TestMassOnNeuralEngine`)。
 
 ### Neural Engine の LFM2-8B-A1B
 
@@ -128,7 +131,7 @@ BonsaiAI が専門家の混合 (MoE) のモデルをどう動かすか: Apple �
 
 ### テキストエンコーダとしての Ming-Image の Ling (Apple)
 
-- チャットのモデルではない: `internal/imagegen/ming` がプロンプトの行を 1 回通し、隠れ状態 5、12、20 を返す (Ming の `selected_hidden_states_layers`、最後は最終の正規化の後)。カタログにもレシピにもまだない。コネクタ、DiT、VAE は移していない。`tools/coreai/minghidden` が派生、変換、実行をする。
+- チャットのモデルではない: `internal/imagegen/ming` がプロンプトの行を 1 回通し、隠れ状態 5、12、20 を返す (Ming の `selected_hidden_states_layers`、最後は最終の正規化の後)。カタログにもレシピにもまだない。コネクタ、DiT、VAE は移していない。`tools/coreai/archive/minghidden` が派生、変換、実行をする。
 - **派生チェックポイント** (`ming.DeriveMXFP4`、`minghidden derive`): Ming の `mllm/` (34 GB、専門家の 3 つの射影がそれぞれ bf16 のテンソル) → 8.8 GB。専門家は Qwen3.6 の派生と同じ形 (gate と up を交互、gate が偶数行)、ほかはそのまま Ling 自身の名前で (`model.model.` → `model.`)。視覚のタワー、`linear_proj`、音声の経路、ヘッド (0.6 GB) は除く。画像の経路 (`image_gate`) は学習済みのクエリの行のために残す (派生の版 2)。M1 で手元のコピーから 4 分、ピーク 1.7 GB。Hugging Face から 1 層ずつ読むこともできる (`hf:`)。
 - **プログラム** (`mil.TextPart`): MoE の層ごとに 1 つ (19)。注意、共有の専門家 (lut8)、経路のロジット (fp16) を専門家の入力と並べて 1 つの出力にする。最初のものは密な層 0 を含む。各プログラムはプロンプトの長さごとに関数を持ち (`r128`、`r512`、`r2048`、重みは 1 回)、プロンプトは収まる最短のもので回り、後ろは詰め物の行 (因果)。注意は 512 クエリずつ、各塊はその最後の行までのキーだけ。部分 RoPE (128 のうち 64)。`video_rope` はテキストの行では普通の RoPE。
 - プログラムの間の**ホストの段**: グループを限った経路 (`mil.Ling.Choose`、BailingMoeV2Gate のもの)、`experts.Host` の専門家、残差の加算、最終の正規化を float32 で。専門家はマップするだけで固定しない (`experts.Placement.Unwired`): 46 トークンのプロンプトでも層の専門家の大半が回り、絵 1 枚に 1 回の段のために 8 GB を固定すると取られたままになる。
@@ -136,7 +139,7 @@ BonsaiAI が専門家の混合 (MoE) のモデルをどう動かすか: Apple �
 - 精度: Ming の `modeling_bailing_moe_v2.py` に沿った numpy の float32 の参照 (`tools/ref/ref_ming_ling.py`) に対して、PR #397 と同じ指標 (3 つの隠れ状態の Ming の `proj_directvlm`、参照の平均を引いた行での相対誤差)、46 / 49 / 197 / 1407 トークン: Neural Engine 0.077 / 0.081 / 0.090 / 0.115。専門家を MXFP4 から戻した同じ参照で 0.078 / 0.080 / 0.088 / 0.110。誤差は専門家の 4 ビットで、Neural Engine はほぼ何も足さない (197 トークンまでは MXFP4 の参照に対して 0.032〜0.041、CPU インタプリタの float32 で 0.020〜0.030。残りはホストのカーネルの int8 の活性と経路の入れ替わり)。1407 トークン (`r2048` の関数) では Neural Engine の分が増える: MXFP4 の参照に対して 0.070、最悪の行のコサイン 0.90 (MXFP4 の参照だけなら 0.94)。原因は調べていない (未解決)。AMD (注意 q8、専門家 q4nx): 0.078〜0.113。1407 トークンのプロンプトは 1 段落の繰り返し。
 - M1 16 GB (macOS 27.2)、ページキャッシュに載った状態: 46 / 197 / 1407 トークンで 0.5 / 0.9 / 5.1 s (プログラム 0.27 / 0.32 / 0.97 s、残りは専門家)。プロセスのピーク 0.5 GB と、ページキャッシュの専門家。初回はデバイスが 19 のプログラムを (関数をまとめて) 約 136 s でコンパイルする。専門家 (8.1 GB) を冷えた状態から読む時間は測っていない。
 
-- **Neural Engine での lut4 の専門家 (試し、2026-11-29、M1)**。専門家の射影の bf16 に対する重みの誤差: MXFP4 0.112、16 行ごとの表の lut4 で一様 0.15〜0.20、最小最大からの k-means 0.13〜0.16 (`minghidden lut4`)。専門家を lut4 k-means にした Ming の条件 (`ref_ming_ling.py --lut4`): 0.098 / 0.098 / 0.102 / 0.135、MXFP4 は 0.078 / 0.080 / 0.088 / 0.110。Neural Engine の DiT を通した絵は同じ (両者の差 26 dB、参照に対して 21.1 → 19.2 dB)。1 層の 256 専門家を 1 本のプログラムの定数に (`mil.ExpertsPart`、`tools/coreai/mingexperts`): 0.40 GB。専門家をまとめた batched matmul はコンパイラが落ちる ("Dram legalizer internal error")。専門家ごとの 2 つの linear ならコンパイルでき (枠の大きさ 4 つで 81 s)、Neural Engine で動く: 1 回の呼び出しは専門家あたり 8 / 16 / 32 / 64 行で 11 / 14 / 19 / 37 ms。読み込み 0.03〜0.06 s (ほかのプログラム 4 GB の後でも)。19 層で 7.6 GB、M1 が持てる約 3 GB を超えるので、プロンプトごとに順に読み込む。選べるようにつないだ (`TextOptions.Experts`、`minghidden convert -experts`: 層ごとにテキストの部品の後にプログラム 1 本、プロンプトの長さで枠 16 行か 64 行、専門家の行が残る間は呼び出しを重ねる。`TextEncoder.HostExperts` で CPU に固定): M1 でテキストエンコーダは 6.7 s、CPU の MXFP4 なら 3.5 s (46 トークンとクエリ 256 行、温まった状態。19 本を初めて読むときは 67 s)。`proj_directvlm` の参照からの誤差は 0.102 と 0.070、絵は同じ (両者の差 24.9 dB)。なので M1 では CPU が既定のまま。Neural Engine のプログラムをもっと持てる Mac は測っていない。
+- **Neural Engine での lut4 の専門家 (試し、2026-11-29、M1)**。専門家の射影の bf16 に対する重みの誤差: MXFP4 0.112、16 行ごとの表の lut4 で一様 0.15〜0.20、最小最大からの k-means 0.13〜0.16 (`minghidden lut4`)。専門家を lut4 k-means にした Ming の条件 (`ref_ming_ling.py --lut4`): 0.098 / 0.098 / 0.102 / 0.135、MXFP4 は 0.078 / 0.080 / 0.088 / 0.110。Neural Engine の DiT を通した絵は同じ (両者の差 26 dB、参照に対して 21.1 → 19.2 dB)。1 層の 256 専門家を 1 本のプログラムの定数に (`mil.ExpertsPart`、`tools/coreai/archive/mingexperts`): 0.40 GB。専門家をまとめた batched matmul はコンパイラが落ちる ("Dram legalizer internal error")。専門家ごとの 2 つの linear ならコンパイルでき (枠の大きさ 4 つで 81 s)、Neural Engine で動く: 1 回の呼び出しは専門家あたり 8 / 16 / 32 / 64 行で 11 / 14 / 19 / 37 ms。読み込み 0.03〜0.06 s (ほかのプログラム 4 GB の後でも)。19 層で 7.6 GB、M1 が持てる約 3 GB を超えるので、プロンプトごとに順に読み込む。選べるようにつないだ (`TextOptions.Experts`、`minghidden convert -experts`: 層ごとにテキストの部品の後にプログラム 1 本、プロンプトの長さで枠 16 行か 64 行、専門家の行が残る間は呼び出しを重ねる。`TextEncoder.HostExperts` で CPU に固定): M1 でテキストエンコーダは 6.7 s、CPU の MXFP4 なら 3.5 s (46 トークンとクエリ 256 行、温まった状態。19 本を初めて読むときは 67 s)。`proj_directvlm` の参照からの誤差は 0.102 と 0.070、絵は同じ (両者の差 24.9 dB)。なので M1 では CPU が既定のまま。Neural Engine のプログラムをもっと持てる Mac は測っていない。
 
 ### 値 (Apple)
 
@@ -145,6 +148,8 @@ BonsaiAI が専門家の混合 (MoE) のモデルをどう動かすか: Apple �
 | Qwen3.6-35B-A3B、M3 16 GB (MacBook Air 15、macOS 27.2) | 10.9〜11.0 トークン/秒 (8 問 × 150 トークン) | 2602 トークン 21.0〜21.5 秒、621 トークン 8.1 秒 | プロセス 0.75 GB + Neural Engine 1.94 GB = 2.69 GB、ほかにページキャッシュ 6〜7 GB |
 | gpt-oss-20b、M3 16 GB、静かな状態 | 全部固定 17.0〜18.1、予算 4.3 GB 17.5〜18.1 | 3914 トークン 33〜38 秒 | プロセス 0.5 + 予算 + Neural Engine 1.44 GiB |
 | gpt-oss-20b、M3 16 GB、ページキャッシュが埋まった状態 | 生成の節の CPU の変更で 12.2〜12.4 → 14.1 トークン/秒 | 8 問で 707 トークン 14.2〜14.5 秒 | |
+| gpt-oss-20b、M3 16 GB、再起動の後 (Spotlight の索引作りが残り、負荷 3〜4。スワップなし) | 12.2〜14.4 トークン/秒: 専門家がメモリにある層 0.80 ms、行の層の 7 % が読む (5〜8 ms、時間の 39 %)、専門家 10.2 GB のうち 8.6 GB がメモリに (2026-12-08) | 74〜79 トークン 1.8〜2.8 秒。1439 トークン 24.7 秒、5158 で 71〜87 秒、10389 で 183 秒 (57〜72 トークン/秒: CPU の専門家が 82 %、行の層 0.51 ms。よく使う専門家を Neural Engine に回さないと 5158 で 113 秒。12-02 のエンジンも同じ) | |
+| gpt-oss-20b、M3 16 GB、ほかのアプリが忙しい状態 (スワップ 1.4〜3 GB、WindowServer と WebKit でコア 0.7 個分) | 5.9〜7.4 トークン/秒: 1 層 3.66 ms、行の層の 16 % が専門家を読む (9〜11 ms、時間の半分)、予算 4.3 → 3.7 GB (2026-12-07。同じ機械で 12-02 のエンジンは 7.7〜8.7) | 74〜79 トークン 2.9〜3.6 秒 | |
 | gpt-oss-20b、M4 32 GB | 固定 17.4〜18.0 | 2157 トークン 26.7〜30.5 秒 | |
 | gpt-oss-20b、M2 16 GB (MacBook Air)、メモリに余裕 | 既定の予算 (上限 3.1 GB) 13.9、全部固定 14.2〜14.4、固定なし 13.6〜13.7 | — | |
 | gpt-oss-20b、M2 16 GB、ほかのアプリはふだんどおり | 先読みありで予算 3〜6 GB のどれも 12.4〜12.6 | — | |
@@ -158,6 +163,47 @@ BonsaiAI が専門家の混合 (MoE) のモデルをどう動かすか: Apple �
 - gpt-oss-20b の M2 の先読み (ほかのアプリはふだんどおり): 6 GB で +2 %、4 GB で +4 %。先読みがあれば 3 GB でも 6 GB と同じ速さ。外れの予測のぶん page-ins が 1 回 2〜3 GB 増える。
 - gpt-oss-20b の M2 の `reader.need` (メモリが苦しい状態、`moe.need=0` と比べて): 英語 9.3 → 10.1、コード 7.9 → 8.8 トークン/秒。メモリに無い専門家に当たった層 18.5 → 8.6 ms。77〜89 トークンのプロンプト 4.8〜6.8 → 2.3〜3.3 秒。速さはメモリに無い専門家の数で決まる (英語は層の 4.6〜4.8 %、コードは 7.2〜7.8 %)。
 - 電力 (M2 16 GB、gpt-oss-20b): 固定によらず約 7.0 W。メモリに余裕があれば 1 トークン 0.50 J、専門家をディスクから読んでいる間は 0.71 J。M3 は 8.96 W、0.52 J。
+
+## Qualcomm: 部品は HTP、専門家は CPU (LFM2-8B-A1B)
+
+- 標準のドライバ (HNRD 2.41) 経由の Hexagon NPU は、どの方法でも実行時の専門家の重みをグラフに持った重みの速さで読めない。共有メモリの入力、`Gather`、predication、switched ops を測った ([qualcomm.md](qualcomm.ja.md) の 4 節)。公開されている速い方法 (EStream、llama.cpp の Hexagon バックエンド) は自前の DSP コードで動き、HNRD はそれを受け付けない
+- そこで部品 (畳み込み、注意、ルーター、密な層) は Core ML のプログラムを QNN のグラフに下ろして HTP で動かし、Core AI と同じく MoE 層と注意の層ごとに切る (`llm.PlanRouted`。LFM2-8B-A1B は 29 部品)。専門家は Mac の gpt-oss と Qwen3.6 と同じく CPU で、`experts.Host` が MXFP4 で回す
+- 専門家は変換のときにチェックポイントの bf16 から書く (`experts.WriteMXFP4File`、`llm.ConvertRoutedGraph`)。`qnn/lfm2moe-experts-mxfp4.safetensors`、3.83 GiB を 94 秒、2 つのプログラムで 1 ファイル。派生のチェックポイントは作らない。`ConvertTiers` は MoE のモデルをバックエンドの `GraphNPU.ConvertRouted` に渡す (`internal/llm/backends.go`)
+- LFM2-MoE の `expert_bias` (選ぶときのバイアス) も一緒に読む (`MXFP4.ChoiceBias`、`Host.ChoiceBias`)。CPU の経路はこれまで渡していなかった
+- Windows: `safetensors.File.Map` は Unix と同じくファイルを写す (`MapViewOfFile`)。ヒープに読むと専門家の 4.1 GB のせいで、長いプロンプトの間に GC がエンジンを private 16 GB (ピーク 20.5 GB) まで育てた。写すと private 0.94 GB。Windows でも I8MM (SMMLA) を見つける (`IsProcessorFeaturePresent` の 66)。128 行の 1 層 21〜27 → 10.5〜11.9 ms
+
+| LFM2-8B-A1B、Snapdragon X2 Plus (2026-12-03) | |
+|---|---|
+| 短い答え (400 トークン) | 42.7〜48.1 トークン/秒 (部品 fp16: 30.9〜32.7) |
+| 5753 トークンのプロンプト | 17.5〜17.9 秒 (部品 fp16 16.3〜16.5。I8MM なし 26.0〜26.3) |
+| その後 | 32.7〜35.3 トークン/秒 (部品 fp16 27.0〜27.3) |
+| 1 歩 (q 1) | 36.9 ms: CPU の専門家 22 × 0.48 ms、HTP の部品 29 回と注意 6 回 |
+| 長いプロンプトの後のエンジン | private 0.94 GB、ワーキングセット 2.7 GB、ピーク 9.3 GB (専門家のファイルのページ) |
+| 初回の準備 | 3 分 48 秒 (変換、専門家のファイル、コンパイル 1 分 44 秒)。2 回目からの読み込み 12〜14 秒 |
+
+- 部品は int8 と 16 ビットの活性化 (model-recipes.yaml の `qualcomm.convert`)、ルーター (`feed_forward.gate`) は fp16。範囲は、専門家で切った部品 (キャッシュは中) を CPU で回し、間で専門家を回して測る (`calib.MeasureRouted`): 線形層 89 個すべて、1 分 38 秒
+- 2 つの文章 (README、Go) の 128 トークンの 1 トークンあたりの KL。同じ MXFP4 の専門家を使う CPU の float32 に対して (`calib.RoutedCPU`、`TestQNNKL`): HTP fp16 0.199 / 0.049 (1 位の一致 81 / 94 %)、int8 0.150 / 0.069 (82 / 92 %)。int8 と fp16 どうしでは 0.23 / 0.09 で、線形層の種類を 1 つずつ fp16 に残しても (埋め込みと出力層、`conv.in_proj`、`conv.out_proj`、密な MLP、注意) 変わらない: 行が選ぶ専門家が小さな差で入れ替わる (fp16 どうしをもう一度: 0)
+- プロンプトの専門家を HTP で: 測ったが採らない ([qualcomm.md](qualcomm.ja.md) の 4 節)
+- まだのもの: 1 歩の呼び出しを減らす (部品 29 回と注意 6 回)、qnn-ARCH のパッケージ (MoE のモデルを断る)
+
+### Qualcomm の gpt-oss-20b (2026-12-04)
+
+- 同じ形: HTP の部品 37 個 (fp16)、専門家は Apple と同じくチェックポイントの MXFP4 のまま CPU で (`HostRouted`、書き出しなし。取得元の専門家のパック)。読み込み 24〜27 秒
+- HTP の fp16 の不具合を 2 つ直して、英語と日本語で正しく答える (思考のあと final channel) ([qualcomm.md](qualcomm.ja.md) の 3 節)
+- はじめ 12.1〜12.4 トークン/秒: 1 歩 84 ms、専門家 24 × 約 1.0 ms (単体で続けて回すと 0.70: NPU の呼び出しの間にワーカーが眠る)、全体の注意 12 × 1.6〜2.0 ms を 8192 のチャンクで (Hexagon NPU の短いチャンクの形 `paged.Single` は m と l を返さず sink を足せない)、出力層 11.9 ms (fp16、1.16 GB)
+- sink のあるモデルにはモデルの形で 512〜4096 の短いチャンク (`*.attnN-sinks.mlpackage`、manifest の横の `*.sinks.json` に、`llm.ReadSinkSmaller`。manifest の項目は Core AI の版がハッシュする): 17.7〜18.3 トークン/秒、79 トークンのプロンプト 1.2〜1.4 秒
+- `BONSAIAI_DEV=mxfp4.spin=US`: 手の空いたワーカーが眠る前にその間待つ。3000 で 20.1〜20.2 トークン/秒 (専門家の p99 10 → 3 ms)、1000 で 18.5〜20.0。電力を測っていないので既定にはしていない
+
+| gpt-oss-20b、Snapdragon X2 Plus (2026-12-04) | |
+|---|---|
+| 生成、短い会話 | 17.7〜18.3 トークン/秒 (`mxfp4.spin=3000` で 20.1〜20.2) |
+| 5534 トークンの後の生成 | 14.5 トークン/秒 |
+| 1363 トークンのプロンプト | 12.9 秒 (106 トークン/秒): 128 トークンの 1 回 1122 ms、専門家は 1 行 1 層 約 0.33 ms (M2: 0.139)、注意 12 × 19 ms |
+| 5534 トークンのプロンプト | 98.9 秒 (56 トークン/秒) |
+
+- 5534 トークンのあと 2 つ目の長いプロンプトで読み込みに失敗した: "Failed to map buffer"、"Could not allocate persistent weights buffer"、エンジンが終了 (0xc00000aa)。未解決
+- Windows: `mem.Physical` が 0 だった (今は `GlobalMemoryStatusEx`) ので専門家を固定していなかった: 1 層 2.0 ms、p99 10 ms。固定 (`VirtualLock` と最小ワーキングセットの引き上げ) で 1.0 ms
+- まだ: 長い会話の後の NPU への割り当て (上)、プロンプトの専門家 (Mac の波のように数回分の行をまとめる、Oryon の I8MM)、長い文脈の注意、出力層の int8、部品の較正 (gpt-oss は注意で分けないとキャッシュ付きで組めず、CPU の参照が作れない)、機械ごとのメモリ
 
 ## AMD: IRON (Ryzen AI 9 365)
 
@@ -198,7 +244,7 @@ NPU が読めるのは固定したバッファ (バンク) だけ。専門家の
   - 射影は 5504 バイトの q8x ブロック (mx4 のブロックと同じ大きさ)。プロンプトも同じ q8x の表を戻して使う (`Q8XDequant`) ので表は 1 つ。
   - 出力層は q4 の表をそのまま、5120 バイトずつ進む 5504 バイトの窓として読む。1 行の 2 つの部分和は BonsaiAI が足す (`logit_parts`)。
   - デコードの KV は 1 つの配列 (`cache.kv`)。BonsaiAI がプロンプトのキーと値の配列と行き来させる (`joinKV`、`splitKV`)。窓の層は 128 行の輪 (位置 % 128)、巻き戻しの後は `ringsTo` で入れ直す。`TestKVRingRewindOnDevice` で確かめる。
-  - 指数関数は 1 つの `gl_exp32` (32 レーン、2^k·p(f)、bf16 の 2 リム) で softmax、glu、経路の重みに。
+  - 指数関数は 1 つの `exp_limbs32` (`kernels/exp_limbs.h`、LFM3 と共有。32 レーン、2^k·p(f)、bf16 の 2 リム) で softmax、glu、経路の重みに。
 - **プロンプトの専門家** (`MX4GroupGateUp`、`MX4GroupDown`): 経路はホスト (`moeHostRouteMX4`)。ブロックを直接 bfp16ebs8 に組み (仮数 = 2·e2m1、指数 = E + 5。重みは正確、活性は 8 ビットの仮数に丸まる)、bfp16 の行列命令 `mac_8x8_8x8T` で掛ける。AIE2P の bf16 の `mmul<4,8,8>` は放送 mac の真似。
   - スロット: `SLOTS = 40`、`CAP = 56`。スロット e < 32 は専門家 e の最初の行、残りの 8 は行の多い専門家の続きの行 (位置は呼び出しごとの語、`slot<i>`)。重みの塊は 1 回だけコアに戻してスロットの行で使い回す。入らない塊は 2 パス。
 - ホストはロジットを AVX2 で読み (`vecops.BF16ToF32`、`f32.Axpy`)、トップ k は 256 個ずつの塊を飛ばす (`vecops.MinMax`)。
@@ -258,7 +304,7 @@ NPU が読めるのは固定したバッファ (バンク) だけ。専門家の
 
 - **Neural Engine**: `matmul (1×1)·(1×N)` (内側の次元 1) を M3 の Core AI で誤る: broadcast の mul にする。
 - **IRON の領域の割り当てはホストの手順の読み出しを使用に数えない**: ホストが読むバッファが後の演算に上書きされうる。ホストが読むのは、ホストの手順の直前の演算の出力か、状態に写したものだけにする。hn の上書き (NaN、後のパスの共有の専門家の破損) と、gpt-oss の hn が 2 層では正しく 24 層で崩れた件の原因。
-- **シムのチャネルのタスクキューは 4 段**: チャネルごとに積むのは 3 本まで。続けて 2 回止めると SMU が戻らず (`aie2_smu_init: Access power failed`)、再起動が要った。`MoEExperts` は down の 9 本の流れを先に積んで止まった: `iron_moeprobe.AHEAD` = 2。
+- **シムのチャネルのタスクキューは 4 段**: チャネルごとに積むのは 3 本まで。続けて 2 回止めると SMU が戻らず (`aie2_smu_init: Access power failed`)、再起動が要った。`MoEExperts` は down の 9 本の流れを先に積んで止まった: `iron_moe_ops.AHEAD` = 2。
 - DMA: 1 次元の大きさは 1023 語まで、記述子の繰り返しは 64 回まで、コマンドのスクラッチパッドは 32 語まで。スクラッチパッドの読み込みは runtime sequence の先頭に巻き上げられる (コマンドの途中でデバイスが書いた語は読まれない)。
 - 層によって違う値を配列の鍵の引数にすると (gpt-oss の `kvn`)、別の配列になってコマンドごとに読み込み直す (1 層 1.80 → 4.27 ms)。照合は通るので時間を見る。
 - コアのプログラムメモリは 16 KB、データメモリもあふれる。読み込むベクトルは 64 バイト境界に。実行時の添字の `vector.extract<8>` は違う値を返す。llvm-aie はある種のループや配置で落ちる。
@@ -290,7 +336,7 @@ AMD:
 - gpt-oss を 1 トークン 1 コマンドに: デバイスが書いたスクラッチパッドの語はコマンドの中で読み直されない (コサイン 0.877)。`ERT_CMD_CHAIN`: 同じかやや遅い (19.3〜19.6 対 19.6〜19.7 トークン/秒)。
 - gpt-oss: 専門家のコアのプログラムを小さく (IRON が ObjectFifo の深さで展開する)、KV への書き込みを GEMV / RoPE / `QGEMVQKV` から直接 (切り替えが 1 回増える)、norm の重みを表に畳む (q8 の誤差で最上位が変わる)、glu を tanh で (PDI が 6 KB 減るだけで bf16 の精度)、router の GEMV を `MoERoute` に (切り替えと同じくらいかかる)、`MX4Experts` を列 2 コアに (計算で 2.39 ms)、x を memtile に 1 回置く (`repeat_count`) や出力を 8 行の物に (効かない)、注意のスコアを bfp16 に (誤差 3.6 %)、bf16 だけの指数関数 (経路の重みが 1.3 % ずれる)、キャッシュを続けて読む形 (止まった)。
 - 置き場 32 の Qwen3.6 に芯を置く: コピーが 34.4 → 36.7 % に増えた。置き場の半分を超える芯は外し、models.yaml の Qwen3.6 の芯は Mac 用。
-- **gpt-oss-120b を models.yaml に**: NPU に 32 GiB を固定し、SSD の帯域で約 10 トークン/秒に留まる。このサイズは GPU 向き。80 TOPS を超える NPU とメモリが安くなってから考える。書き出しは `iron_export_lm.py gptoss CKPT OUT --max-seq-len 8192 --prefill-chunk 256 --expert-places 56`。
+- **gpt-oss-120b を models.yaml に**: NPU に 32 GiB を固定し、SSD の帯域で約 10 トークン/秒に留まる。このサイズは GPU 向き。80 TOPS を超える NPU とメモリが安くなってから考える。書き出しは `iron_export_lm.py iron_gptoss_lm:GptOss CKPT OUT --max-seq-len 8192 --prefill-chunk 256 --expert-places 56`。
 - `not_on` に NPU の会社を書く仕組み: 取り込んでいない (catalog とぶつかる)。Qwen3.6 が Apple でも動くので要らなくなった。
 
 Apple:
@@ -306,6 +352,10 @@ Apple:
 - 生成で芯の専門家を定数の `lut4` で Neural Engine に常駐させ、外れだけ CPU と並べて回す (M1): 続けて呼べば CPU 時間は 1.18〜1.34 分の 1 になるが、部品の 1.2 ms の間が入ると Core AI の呼び出しの立ち上がりで壁時計が `gpt-oss` 1.52 → 3.79〜7.05 ms、`Qwen3.6` 0.33 → 2.66〜3.39 ms (CPU 時間も悪化) になり、コサインも 0.9916〜0.9934 に下がり、1.4〜1.9 GB の wired メモリと層ごとのプログラム数を食う。生成は CPU のままにする。
 - プロンプトの専門家を Accelerate の `cblas_sgemm` (AMX) で回す (M1): 単一スレッド AMX で `gpt-oss` 512 行 596.7 ms (CPU 時間 600.4 ms) となり、上の Neural Engine オフロード (160.1 ms、CPU 時間 484〜522 ms) に速さでも CPU 時間でも劣る。
 - 経路の下位の専門家を比率で切る (`BONSAIAI_DEV=moe.min-ratio=R`): 固定で 1 個落とすより KL は大幅に小さい (`R=0.12` で平均 KL 0.00077 対 0.034 / 0.0022、削減 6.6〜7.3 %) が、出力が変わるため既定では切らない。
+- プロンプトの動的ウェイトの `int8 + cast` 化・重複展開排除・書き戻し並列化 (`internal/llm/experts/prefill.go`, `internal/mxfp4.DequantizeInt8` NEON カーネル): MXFP4 の 32 要素ブロックを行ごとの `int8`（`[-96, 96]`）＋行スケールに展開し、動的ウェイトのメモリと DRAM 転送量を半減した。さらに同一スロット／同一バッチ内の重複展開排除と `F16ToF32` + `Axpy` 書き戻しの別 goroutine 並列化を加えた結果、Apple M2 の `BenchmarkHostPrefillNPU`（512 行）で Qwen 相当 (`2048×1024`) が 46.30 → 36.25 ms (**-21.7 %**、276 → 353 tok/s)、gpt-oss 相当 (`2880×2880`) が 87.63 → 81.99 ms (**-6.4 %**、243 → 260 tok/s)、`Dequantize` 単体も 98.5 → 74.5 µs (**-24.4 %**) に短縮された。`gpt-oss-20b` 実モデル（M2 / 16 GB、203 トークン）でも出力は CPU 基準と完全一致し、Prefill 26.0 → 27.1 tok/s、Decode 3.3 tok/s を確認した。
+- コールド専門家への `F_NOCACHE` 直接読み (`internal/llm/experts/host.go`, `nocache_darwin.go`, `BONSAIAI_DEV=moe.nocache=N` 既定 `2`, `0` で無効): 1 トークン生成時にメモリ非駐在かつ使用回数 `<= N` のコールド専門家を `F_NOCACHE` 付き fd からプール済みスクラッチバッファへ直接読み、`runRow` に渡すことでホットな専門家のページキャッシュ追い出しを抑える。`TestHostColdNoCache` で通常 mmap 読みとのビット完全一致を確認済み。
+- Shared Expert（ANE）と Routed Experts（CPU）の並列実行 (`internal/llm/chain/chain.go` の `canOverlapNext`, `internal/llm/qwen35/moe.go`, `BONSAIAI_DEV=moe.parallel-shared=1` 既定オフ): `moe_o_<layer>` に依存しない独立 ANE パート（切り出した Shared Expert）を CPU の `runExperts` と並列実行する仕組みを実装した。Apple M2 / 16 GB の `Qwen3.6-35B-A3B`（67 トークン Prefill + 64 トークン Decode）で実測したところ、出力は通常版と完全一致した一方、通常版（51 parts）の Prefill 19.7 tok/s・Decode 7.2〜8.6 tok/s に対し、並列版（91 parts）は Prefill 18.1 tok/s・Decode 5.7 tok/s となった。`Qwen3.6-35B-A3B` の Shared Expert は `H=2048, I=512`（約 3.1M/層）と極小のため、+40 回の ANE ディスパッチ固定費・同期・帯域競合が隠蔽効果を上回る。Shared Expert が大きいモデル（Llama 4、Qwen2-57B-A14B、DeepSeek-V2/V3 等、1 層あたり 15〜20 MB 以上）では有効なため、機能自体はスイッチ付きで残し既定オフとする。
+- CPU ワーカーの P コア数限定・ANE 完了直前の先行起床 (`BONSAIAI_DEV=mxfp4.workers=N`, `mxfp4.prewake=US` 既定オフ): Apple M2 / 16 GB の `Qwen3.6-35B-A3B`（67 トークン Prefill + 64 トークン Decode）で実測したところ、既定（8 ワーカー・prewake なし）5.1 tok/s に対し、`workers=4` は 5.0 tok/s、`prewake=200` は 5.1 tok/s、`workers=4+prewake=200` は 4.9 tok/s となり改善しなかった。`runRow` は既に動的ワークスティーリングかつ未起床ワーカーを待たない設計のため E コア除外の利点がなく、空の先行起床も実効速度を押し上げないため既定オフとする。
 
 ## 未解決
 

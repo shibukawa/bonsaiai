@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -17,7 +18,6 @@ import (
 	"github.com/shibukawa/bonsaiai/cmd/bonsaiai-dev/sourcescmd"
 	"github.com/shibukawa/bonsaiai/internal/airole"
 	"github.com/shibukawa/bonsaiai/internal/backend/coreai"
-	qnnbackend "github.com/shibukawa/bonsaiai/internal/backend/qnn"
 	"github.com/shibukawa/bonsaiai/internal/cache"
 	"github.com/shibukawa/bonsaiai/internal/chat"
 	"github.com/shibukawa/bonsaiai/internal/console"
@@ -33,7 +33,7 @@ import (
 // then compiled for that architecture of the Neural Engine with coreai-build (compile, macOS).
 // What is made goes in the sources written back to, as the first run's does.
 type PackageCmd struct {
-	Sel    []string `arg:"" name:"MODEL[/TARGET]" help:"Models of the definitions, each for a target (amd-xdna2; coreai, the generic exports; coreai-ARCH, those compiled for an architecture of the Neural Engine, h14g..., coreai-all for every one; coreml, the Core ML packages bonsaiai's own executor runs on the CPU in place of the ONNX file, of the models the definitions put on the CPU; qnn-ARCH, a chat model compiled for this Snapdragon's HTP, v81..., as one package that runs it alone) or for the targets its definition gives versions for (targets), else what its recipe makes (model-recipes.yaml: the Core AI exports prebuilt for its architectures). A Core AI export folder or program (DIR[/coreai-ARCH]) is compiled alone, for the architectures of its model's recipe when none is named."`
+	Sel    []string `arg:"" name:"MODEL[/TARGET]" help:"Models of the definitions, each for a target (amd-xdna2; coreai, the generic exports; coreai-ARCH, those compiled for an architecture of the Neural Engine, h14g..., coreai-all for every one; coreml, the Core ML packages bonsaiai's own executor runs on the CPU in place of the ONNX file, of the models the definitions put on the CPU; qnn-ARCH, a chat model compiled offline for an architecture of Qualcomm's HTP, v73 or v81, as one package that runs it alone, qnn for every one model-recipes.yaml compiles for: on any Windows, QAIRT's compiler taken from Qualcomm) or for the targets its definition gives versions for (targets), else what its recipe makes (model-recipes.yaml: the Core AI exports prebuilt for its architectures, a chat model's packages for every HTP of qualcomm.prebuild when it gives them a version). A Core AI export folder or program (DIR[/coreai-ARCH]) is compiled alone, for the architectures of its model's recipe when none is named."`
 	Memory []int    `help:"Only the forms of machines of these GB (bonsaiai-chat --memory); every form the definitions give when left out." placeholder:"GB"`
 	Chip   []string `help:"For coreai, only the exports of Macs of these chips (M1, M2, ...); one of each kind of chip whose exports differ when left out (chat.ExportChips: M1, M2 for the later ones)." placeholder:"CHIP"`
 	// Prebuilt is opt-in (the user, 2026-11-29): the devices' compiles are preferred while
@@ -187,18 +187,13 @@ func parseJobs(sel []string, prebuilt bool) ([]job, error) {
 				return nil, fmt.Errorf("%s: %w", s, err)
 			}
 			ts = []string{cache.CoreAITarget}
-		case strings.HasPrefix(target, cache.QNNTarget+"-"):
-			// a chat model compiled for an architecture of the Hexagon NPU's HTP: on a Snapdragon
-			// of it, whose driver compiles (internal/chat, qnnprebuilt.go)
-			if m.Kind != chat.KindChat {
-				return nil, fmt.Errorf("%s: only chat models are compiled for the Hexagon NPU (%s)", s, target)
+		case target == cache.QNNTarget || strings.HasPrefix(target, cache.QNNTarget+"-"):
+			// a chat model compiled offline for an architecture of the Hexagon NPU's HTP, or for
+			// every one the recipes compile for (internal/chat, qnnprebuilt.go)
+			var err error
+			if ts, err = qnnTargets(m, target); err != nil {
+				return nil, fmt.Errorf("%s: %w", s, err)
 			}
-			if here := qnnbackend.HTPArch(); here == "" {
-				return nil, fmt.Errorf("%s: no Hexagon NPU here to compile on (BONSAIAI_QNN_LIB names QnnHtp.dll on a Snapdragon with Windows)", s)
-			} else if target != cache.QNNTarget+"-"+here {
-				return nil, fmt.Errorf("%s: this machine's HTP is %s: %s/%s-%s", s, here, m.Name, cache.QNNTarget, here)
-			}
-			ts = []string{target}
 		case recipe.GenerationOf(target) != "":
 			// an export for AMD's NPU of a generation: one its recipe makes, and bonsaiai runs
 			if err := amdGeneration(m, recipe.GenerationOf(target)); err != nil {
@@ -213,18 +208,29 @@ func parseJobs(sel []string, prebuilt bool) ([]job, error) {
 		default:
 			for _, t := range targets {
 				// (AMD's from its recipe, below, which gives its version too)
-				// (the Core ML packages only of a model the definitions put on the CPU: the others'
-				// CPU runs them only when asked, MODEL/coreml makes them)
-				if t == cache.CoreMLTarget && !slices.Contains(slices.Collect(maps.Values(m.Device)), "cpu") {
+				// (the Core ML packages only of a model the definitions put on the CPU, or whose Macs
+				// run them in place of Core AI's exports (apple.target coreml: no coreai target): the
+				// others' CPU runs them only when asked, MODEL/coreml makes them)
+				_, coreai := m.Targets[cache.CoreAITarget]
+				if t == cache.CoreMLTarget && coreai && !slices.Contains(slices.Collect(maps.Values(m.Device)), "cpu") {
 					continue
 				}
 				if _, ok := m.Targets[t]; ok && recipe.GenerationOf(t) == "" {
 					ts = append(ts, t)
 				}
 			}
-			recipes, err := recipe.Builtin()
+			recipes, err := recipe.Get()
 			if err != nil {
 				return nil, err
+			}
+			// a chat model's packages for every HTP, when its recipe gives them a version (on
+			// Windows, which runs QAIRT's compiler)
+			if m.Targets[cache.QNNTarget] > 0 && m.Kind == chat.KindChat {
+				if err := canCompileQNN(); err != nil {
+					fmt.Fprintf(os.Stderr, "%s: its packages for the Hexagon NPU (%s/%s): %v: skipped here\n", m.Name, m.Name, cache.QNNTarget, err)
+				} else if qts, err := qnnTargets(m, cache.QNNTarget); err == nil {
+					ts = append(ts, qts...)
+				}
 			}
 			// and what its recipe makes: the exports for AMD's NPU of its generations (but
 			// on a Mac, which has no IRON)
@@ -362,8 +368,8 @@ func prepare(ctx context.Context, jobs []job, memory []int, chips []string, miss
 				fmt.Fprintf(os.Stderr, "%s: %s for %s%s\n", m.Name, name, what, formNote(m, j.model))
 				undo := chat.ActAsChip(chip)
 				mctx := chat.WithModel(ctx, m)
-				if strings.HasPrefix(j.target, cache.QNNTarget+"-") {
-					mctx = chat.WithQNNPackage(mctx) // converted, compiled here and put as one package
+				if arch, ok := strings.CutPrefix(j.target, cache.QNNTarget+"-"); ok {
+					mctx = chat.WithQNNPackage(mctx, arch) // converted, compiled offline and put as one package
 				}
 				f, err := makeReady(airole.PrepareEnv{Ctx: mctx, Model: m, Base: m, Dir: chat.ModelDir(m), NPU: npu, Log: log})
 				undo()
@@ -385,11 +391,47 @@ func prepare(ctx context.Context, jobs []job, memory []int, chips []string, miss
 	return out, ctx.Err()
 }
 
+// qnnTargets are the targets of model m's packages for the Hexagon NPU target asks for: qnn-ARCH,
+// or qnn for every architecture model-recipes.yaml compiles for (qualcomm.prebuild).
+func qnnTargets(m chat.Model, target string) ([]string, error) {
+	if m.Kind != chat.KindChat {
+		return nil, fmt.Errorf("only chat models are compiled for the Hexagon NPU (%s)", target)
+	}
+	if err := canCompileQNN(); err != nil {
+		return nil, err
+	}
+	recipes, err := recipe.Get()
+	if err != nil {
+		return nil, err
+	}
+	archs := recipes.QualcommArchs()
+	if target == cache.QNNTarget {
+		var ts []string
+		for _, a := range archs {
+			ts = append(ts, cache.QNNTarget+"-"+a)
+		}
+		return ts, nil
+	}
+	if a := strings.TrimPrefix(target, cache.QNNTarget+"-"); !slices.Contains(archs, a) {
+		return nil, fmt.Errorf("model-recipes.yaml compiles for no HTP %s (qualcomm.prebuild: %s)", a, strings.Join(archs, ", "))
+	}
+	return []string{target}, nil
+}
+
+// canCompileQNN is why QAIRT's compiler does not run here: it is Windows' (x86-64, or on Arm
+// under its emulation, internal/qnn/qnnprep).
+func canCompileQNN() error {
+	if runtime.GOOS != "windows" {
+		return fmt.Errorf("QAIRT's compiler runs on Windows, not %s", runtime.GOOS)
+	}
+	return nil
+}
+
 // amdGeneration is why model m's export for generation gen of AMD's NPU is not made: its recipe
 // skips gen (model-recipes.yaml skip), or bonsaiai does not run that generation's exports yet
 // (recipe.Built); nil when it is made.
 func amdGeneration(m chat.Model, gen string) error {
-	recipes, err := recipe.Builtin()
+	recipes, err := recipe.Get()
 	if err != nil {
 		return err
 	}

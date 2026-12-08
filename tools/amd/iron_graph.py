@@ -24,7 +24,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from iron_export import bind_device  # noqa: E402,F401  (re-exported for the applications)
-from iron_export_lm import version_manifest, write_banks  # noqa: E402
+from iron_manifest import version_manifest, write_banks  # noqa: E402
 
 MANIFEST_VERSION = 1
 

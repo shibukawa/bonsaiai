@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"runtime/debug"
 	"slices"
+	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/shibukawa/bonsaiai/internal/chat"
@@ -48,19 +50,32 @@ type Config struct {
 	Name string
 }
 
-// DefaultSeqs are the prompt lengths of the programs Prepare converts: one call reads a whole
-// prompt, on the shortest program that holds it.
-var DefaultSeqs = []int{512}
+// What Prepare converts for a model whose recipe (model-recipes.yaml apple.convert,
+// intel.convert, qualcomm.convert: seqs, vision_format, image, audio_format, frames) does not
+// say: the prompt lengths of the programs (one call reads a whole prompt, on the shortest program
+// that holds it), the vision encoder's format and picture size, the audio encoder's format and
+// frames.
+var (
+	DefaultSeqs       = []int{512}
+	DefaultImage      = "512x512"
+	DefaultFrames     = 3000
+	DefaultPartFormat = "fp16"
+)
 
 // Setup says what Prepare downloads and converts.
 type Setup struct {
 	// Dir is where the checkpoint and the programs are kept; Repo is the Hugging Face repository
 	// it is downloaded from when it is not there (OWNER/NAME, or OWNER/NAME@REVISION).
 	Dir, Repo string
-	// Seqs are the prompt lengths of the programs (none: DefaultSeqs).
+	// Name is the model of the definitions whose recipe (model-recipes.yaml apple.convert,
+	// intel.convert, qualcomm.convert: format, quant) the d1 model's programs are converted by.
+	Name string
+	// Seqs are the prompt lengths of the programs (none: the recipe's seqs, else DefaultSeqs).
 	Seqs []int
-	// Format is the weight format of the d1 model's programs (empty: lut8; the d1 models answer
-	// worse in 4 bit tables; int8 on Intel's NPU). The encoders stay in fp16.
+	// Format is the weight format of the d1 model's programs (empty: the recipe's, else lut8 for
+	// a d1 model of no recipe, as the d1 models answer worse in 4 bit tables; int8 on Intel's NPU,
+	// the graph NPU's own on the Hexagon NPU). The encoders' are the recipe's vision_format and
+	// audio_format (fp16).
 	Format string
 	// Backend is the program format (llm.Options.Backend): Core ML packages (the default, also
 	// what the CPU interpreter runs), OpenVINO IR for Intel's NPU, kept in Dir/intel, or Core AI's
@@ -116,17 +131,63 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 	if c.Tokenizer, err = chat.PrepareTokenizer(ctx, s.Repo, "tokenizer.json", log); err != nil {
 		return Config{}, err
 	}
-	format := cmp.Or(s.Format, "lut8")
-	if s.Backend == llm.BackendIntel {
-		format = llm.IntelFormat(format)
+	// on Core AI, the exports models.yaml pins for the slots of the run (Slots) when a source has
+	// them, their names the pins' and not computed from the recipe; else as a build names them
+	m, _ := chat.Lookup(s.Name)
+	// pinned is the stem of the export models.yaml pins for slot when it is here or in a source
+	// (converted: taken as it is, no recipe read), ok false else
+	pinned := func(slot string) (string, bool) {
+		if s.Backend != llm.BackendCoreAI || m.Kind != chat.KindDecision {
+			return "", false
+		}
+		name, ok := chat.PinnedExport(m, slot)
+		stem := strings.TrimSuffix(name, ".coreai")
+		if !ok || strings.Contains(name, "/") {
+			return "", false
+		}
+		if out, err := chat.ProgramFile(s.Dir, stem, s.Backend); err == nil && chat.Converted(ctx, out) {
+			return stem, true
+		}
+		return "", false
 	}
+	// the format of a build: the definitions', else the recipe's, else lut8 on the Neural Engine
+	// and Intel's NPU (int8 there), the graph NPU's own on another; read only for a program
+	// converted (a pinned export holds its own)
+	recipeFormat := sync.OnceValues(func() (string, string) {
+		fallback := "lut8"
+		if g, ok := llm.GraphNPUOf(s.Backend); ok && s.Backend != llm.BackendIntel {
+			fallback = g.Format
+		}
+		format := cmp.Or(s.Format, chat.RecipeValue(s.Name, s.Repo, s.Backend, "format"), fallback)
+		if s.Backend == llm.BackendIntel {
+			format = llm.IntelFormat(format)
+		}
+		return format, chat.RecipeValue(s.Name, s.Repo, s.Backend, "quant")
+	})
+	// the prompts' lengths: the run's, else those models.yaml pins (Slot), else the recipe's,
+	// else DefaultSeqs
 	seqs := slices.Clone(s.Seqs)
+	if len(seqs) == 0 && s.Format == "" && s.Backend == llm.BackendCoreAI {
+		seqs = pinnedSeqs(m)
+	}
+	if len(seqs) == 0 {
+		seqs = chat.RecipeInts(s.Name, s.Repo, s.Backend, "seqs")
+	}
 	if len(seqs) == 0 {
 		seqs = slices.Clone(DefaultSeqs)
 	}
 	slices.Sort(seqs)
 	for _, seq := range slices.Compact(seqs) {
-		path, err := convert(fmt.Sprintf("d1-%s%s-%s-s%d", a.Name, a.Rev(), format, seq), chat.Program{Format: format, Seq: seq})
+		var path string
+		var err error
+		if stem, ok := pinned(Slot(seq)); ok && s.Format == "" {
+			// the pin holds the format: one the user sets converts it so (the build's)
+			path, err = convert(stem, chat.Program{Seq: seq, Slot: Slot(seq)})
+		} else {
+			format, quant := recipeFormat()
+			path, err = convert(programName(a, format, seq), chat.Program{Format: format, Quant: quant, Seq: seq,
+				Record: map[string]any{"format": format, "seq": seq}, Slot: Slot(seq)})
+		}
 		if err != nil {
 			return Config{}, err
 		}
@@ -136,14 +197,33 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 		if _, err := chat.Fetch(ctx, s.Repo, "processor_config.json", log); err != nil && !chat.NotFound(err) {
 			return Config{}, err
 		}
-		path, err := convert(lfm3vl.Arch.Name+lfm3vl.Arch.Rev()+"-512x512", chat.Program{Arch: lfm3vl.Arch.Name, Format: "fp16", Params: map[string]string{"image": "512x512"}})
+		var path string
+		var err error
+		if stem, ok := pinned(VisionSlot); ok {
+			path, err = convert(stem, chat.Program{Arch: lfm3vl.Arch.Name, Slot: VisionSlot})
+		} else {
+			image := cmp.Or(chat.RecipeValue(s.Name, s.Repo, s.Backend, "image"), DefaultImage)
+			vf := cmp.Or(chat.RecipeValue(s.Name, s.Repo, s.Backend, "vision_format"), DefaultPartFormat)
+			path, err = convert(visionName(image), chat.Program{Arch: lfm3vl.Arch.Name, Format: vf, Params: map[string]string{"image": image},
+				Record: map[string]any{"format": vf, "image": image}, Slot: VisionSlot})
+		}
 		if err != nil {
 			return Config{}, err
 		}
 		c.Vision = []string{path}
 	}
 	if _, _, err := llm.LoadConfig(config, lfm3audio.Arch.Name); err == nil {
-		path, err := convert(lfm3audio.Arch.Name+lfm3audio.Arch.Rev()+"-3000", chat.Program{Arch: lfm3audio.Arch.Name, Format: "fp16", Params: map[string]string{"frames": "3000"}})
+		var path string
+		var err error
+		if stem, ok := pinned(AudioSlot); ok {
+			path, err = convert(stem, chat.Program{Arch: lfm3audio.Arch.Name, Slot: AudioSlot})
+		} else {
+			n := cmp.Or(chat.RecipeInt(s.Name, s.Repo, s.Backend, "frames", 0), DefaultFrames)
+			frames := strconv.Itoa(n)
+			af := cmp.Or(chat.RecipeValue(s.Name, s.Repo, s.Backend, "audio_format"), DefaultPartFormat)
+			path, err = convert(audioName(frames), chat.Program{Arch: lfm3audio.Arch.Name, Format: af, Params: map[string]string{"frames": frames},
+				Record: map[string]any{"format": af, "frames": n}, Slot: AudioSlot})
+		}
 		if err != nil {
 			return Config{}, err
 		}
@@ -157,4 +237,73 @@ func Prepare(ctx context.Context, s Setup) (Config, error) {
 	// a conversion reads the checkpoint into memory: give it back now
 	debug.FreeOSMemory()
 	return c, nil
+}
+
+// The slots of a d1 model's Core AI exports (chat.Slots): d1/sSEQ of its program of each prompt
+// length, VisionSlot and AudioSlot of its encoders. A pinned export is taken as it is: the
+// encoders' picture size and frames, and the programs' format, are the export's (the programs
+// record them), not the recipe's. The d1 programs' pins apply to a run of no format of its own
+// (Setup.Format); the prompt lengths are the run's (Setup.Seqs), each its slot.
+const (
+	VisionSlot = "vision"
+	AudioSlot  = "audio"
+)
+
+// Slot is the slot of the d1 program of seq tokens.
+func Slot(seq int) string { return fmt.Sprintf("d1/s%d", seq) }
+
+// pinnedSeqs are the prompts' lengths of the programs models.yaml pins for model m (its slots
+// d1/sSEQ), fewest first; nil for none.
+func pinnedSeqs(m chat.Model) []int {
+	var out []int
+	for slot := range m.Slots[chat.CoreAITarget] {
+		var seq int
+		if n, err := fmt.Sscanf(slot, "d1/s%d", &seq); err == nil && n == 1 && Slot(seq) == slot {
+			out = append(out, seq)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// programName is the name of the d1 program of arch a in format of seq tokens, as a build names
+// it.
+func programName(a *llm.Arch, format string, seq int) string {
+	return fmt.Sprintf("d1-%s%s-%s-s%d", a.Name, a.Rev(), format, seq)
+}
+
+// visionName and audioName are the encoders' programs' names, as a build names them, for
+// pictures of image and clips of frames.
+func visionName(image string) string { return lfm3vl.Arch.Name + lfm3vl.Arch.Rev() + "-" + image }
+
+func audioName(frames string) string {
+	return lfm3audio.Arch.Name + lfm3audio.Arch.Rev() + "-" + frames
+}
+
+func init() {
+	// the Core AI exports of a d1 model by slot, as a build names them: its programs of
+	// DefaultSeqs and of its recipe's seqs, and its encoders
+	chat.RegisterSlots(chat.KindDecision, func(ctx context.Context, m chat.Model, chip string) (map[string]string, error) {
+		config, err := chat.Fetch(ctx, m.Source(), "config.json", nil)
+		if err != nil {
+			return nil, nil
+		}
+		a, _, err := llm.LoadConfig(config, "")
+		if err != nil {
+			return nil, nil
+		}
+		backend := llm.BackendCoreAI
+		format := cmp.Or(chat.RecipeValue(m.Name, m.Source(), backend, "format"), "lut8")
+		out := map[string]string{}
+		for _, seq := range append(slices.Clone(DefaultSeqs), chat.RecipeInts(m.Name, m.Source(), backend, "seqs")...) {
+			out[Slot(seq)] = programName(a, format, seq) + ".coreai"
+		}
+		if _, _, err := llm.LoadConfig(config, lfm3vl.Arch.Name); err == nil {
+			out[VisionSlot] = visionName(cmp.Or(chat.RecipeValue(m.Name, m.Source(), backend, "image"), DefaultImage)) + ".coreai"
+		}
+		if _, _, err := llm.LoadConfig(config, lfm3audio.Arch.Name); err == nil {
+			out[AudioSlot] = audioName(strconv.Itoa(cmp.Or(chat.RecipeInt(m.Name, m.Source(), backend, "frames", 0), DefaultFrames))) + ".coreai"
+		}
+		return out, nil
+	})
 }

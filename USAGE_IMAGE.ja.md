@@ -11,14 +11,14 @@
 `go run ./cmd/bonsaiai-image` は、Anima (circlestone-labs/Anima、Cosmos-Predict2 2B の DiT と Qwen3-0.6B、Qwen-Image の VAE) でプロンプトから絵を描きます。テキストの符号化、DiT のステップ、VAE の復号はすべて NPU の上の IRON のグラフで、ホストはトークン化、埋め込みの行の取り出し、パッチの並べ替え、Euler のステップ、PNG を受け持ちます。書き出しは拡散モデルごとで、BonsaiAI の `tools/amd/iron_anima.py` が作ります。`--size` の 8 つのアスペクト比を 1 つの書き出しに持ちます (5.8 GB。重みは 1 回だけで、DiT のブロックの重みは 8 ビット)。
 
 ```bash
-python tools/amd/iron_anima.py ~/models/Anima ~/models/anima-turbo.amd-npu2 --size 1024 512 832x1248 880x1168 752x1360 1248x832 1168x880 1360x752
+python tools/amd/iron_anima.py ~/models/Anima ~/models/anima-turbo.amd-npu2 --size 1024 512 832x1248 880x1168 752x1360 1248x832 1168x880 1360x752 --dit anima-turbo-v1.2.safetensors --text-encoder qwen_3_06b_base.safetensors
 go run ./cmd/bonsaiai-image generate -m anima-turbo "masterpiece, best quality, score_7, safe, 1girl, cherry blossoms"
 ```
 
 Anima の拡散モデルは 2 つです。`-m anima-turbo` は Anima-Turbo で、8 ステップ、CFG なしで描きます。`-m anima` は Anima-Aesthetic (質の高い絵で調整したもの) で、CFG 4 (`--guidance`、モデルカードの勧めは 4〜5) です。既定は DPM-Solver++ 2M の 25 ステップ、CFG は雑音の多い 17 ステップだけです (`--sampler euler --steps 30 --cfg-sigmas 0,1` でモデルカードのとおり 30 ステップ全部に CFG)。DiT を 1 枚に 42 回走らせるので Turbo の約 4.5 倍の時間がかかります。負のプロンプトは `--negative` です (既定は空。モデルカードの勧めは `"worst quality, low quality, score_1, score_2, score_3, artist name, blurry, jpeg artifacts, chromatic aberration"` で、Aesthetic では score タグを入れない)。Turbo に `--guidance` なしで `--negative` を付けると、弱い CFG 1.5 で走ります (1 ステップに DiT を 2 回)。書き出しは `--dit` で拡散モデルを選びます。
 
 ```bash
-python tools/amd/iron_anima.py ~/models/Anima ~/models/anima-aesthetic.amd-npu2 --size 1024 512 832x1248 880x1168 752x1360 1248x832 1168x880 1360x752 --dit anima-aesthetic-v1.1.safetensors
+python tools/amd/iron_anima.py ~/models/Anima ~/models/anima-aesthetic.amd-npu2 --size 1024 512 832x1248 880x1168 752x1360 1248x832 1168x880 1360x752 --dit anima-aesthetic-v1.1.safetensors --text-encoder qwen_3_06b_base.safetensors
 go run ./cmd/bonsaiai-image generate -m anima "masterpiece, best quality, safe, 1girl, cherry blossoms" --negative "worst quality, low quality"
 ```
 
@@ -26,13 +26,13 @@ AMD の NPU では、`-m` の名前で `~/models/NAME.amd-npu2` (`anima-turbo.am
 
 Ryzen AI 9 365 で、1024 × 1024 の 1 枚が Anima-Turbo の 8 ステップで約 44 秒 (DiT 1 ステップ 4.6 秒)、Anima-Aesthetic (CFG 4) で約 3 分 20 秒 (1 枚 3.8 kJ。Turbo は 715 J) です。Anima-Aesthetic は、モデルカードのオイラー法 30 ステップの代わりに DPM-Solver++ 2M の 25 ステップで、CFG は雑音の多いステップだけにかけます (絵は同じで、30 ステップのときは 4 分 40 秒、4.8 kJ。`--sampler euler --steps 30 --cfg-sigmas 0,1` で戻せます)。NPU に固定されるメモリは最大 2.4 GiB (VAE の段) で、どのモデルでも同じです。`~/models/Anima` の置き方と、精度の測定は [docs/amd-npu-models.md](docs/amd-npu-models.md) の 11 節にあります。
 
-Mac の Neural Engine と Intel の NPU では、bonsaiai-chat と同じく、初回の起動でチェックポイントを Hugging Face から落とし (約 5.4 GB)、Go だけで Core AI のプログラム (Mac、macOS 27) か OpenVINO IR に書き出します (Python は要りません)。置き場所は bonsaiai-chat と同じユーザーのキャッシュディレクトリで、チェックポイントは `bonsaiai/original`、書き出しは `bonsaiai/models/Anima` です (`BONSAIAI_CACHE` で移せます)。書き出しは画像の大きさ (`--size`) と重みの形式ごとです。初回は読み込みのときに NPU 向けのコンパイルもあり、1024 × 1024 で数分かかります。
+Mac の Neural Engine、Intel の NPU、Qualcomm の Hexagon NPU (Snapdragon X2) では、bonsaiai-chat と同じく、初回の起動でチェックポイントを Hugging Face から落とし (約 5.4 GB)、Go だけで Core AI のプログラム (Mac、macOS 27)、OpenVINO IR、または BonsaiAI が Hexagon NPU 向けに下ろす Core ML パッケージに書き出します (Python は要りません)。置き場所は bonsaiai-chat と同じユーザーのキャッシュディレクトリで、チェックポイントは `bonsaiai/original`、書き出しは `bonsaiai/models/Anima` です (`BONSAIAI_CACHE` で移せます)。書き出しは画像の大きさ (`--size`) と重みの形式ごとです。初回は読み込みのときに NPU 向けのコンパイルもあり、1024 × 1024 で数分かかります。
 
 ```bash
 go run ./cmd/bonsaiai-image generate "masterpiece, best quality, score_7, safe, 1girl, cherry blossoms" -o out.png
 ```
 
-M3 (16 GB) の Neural Engine で、1024 × 1024 の 1 枚が 8 ステップで約 40 秒、プロセスのメモリは最大 3.8 GB です (読み込み 3 秒、DiT 1 ステップ 4.2〜4.4 秒、VAE 3.7 秒。既定の重みはテキストも DiT も int8)。M1 (16 GB) では Anima-Turbo が 1 枚約 49 秒、Anima-Aesthetic が約 4 分 (DiT 1 回 5.7 秒。DiT の組を順に読み込んで閉じるので、Neural Engine が抱えるのは 0.6〜0.8 GiB、プロセスのメモリは最大 3.3 GB) です。Neural Engine を使う BonsaiAI のコマンドがほかに動いている間は、それが終わるのを待ちます。記録は [docs/design/image-apple.ja.md](docs/design/image-apple.ja.md)、[docs/design/image-models.ja.md](docs/design/image-models.ja.md) にあります。Intel の NPU では未確認です ([docs/design/intel.ja.md](docs/design/intel.ja.md))。手で書き出すときは `bonsaiai-image convert DIR --model OUT` (DIR は `~/models/Anima` と同じ置き方) を使います。
+M3 (16 GB) の Neural Engine で、1024 × 1024 の 1 枚が 8 ステップで約 40 秒、プロセスのメモリは最大 3.8 GB です (読み込み 3 秒、DiT 1 ステップ 4.2〜4.4 秒、VAE 3.7 秒。既定の重みはテキストも DiT も int8)。M1 (16 GB) では Anima-Turbo が 1 枚約 49 秒、Anima-Aesthetic が約 4 分 (DiT 1 回 5.7 秒。DiT の組を順に読み込んで閉じるので、Neural Engine が抱えるのは 0.6〜0.8 GiB、プロセスのメモリは最大 3.3 GB) です。Neural Engine を使う BonsaiAI のコマンドがほかに動いている間は、それが終わるのを待ちます。記録は [docs/design/image-apple.ja.md](docs/design/image-apple.ja.md)、[docs/design/image-models.ja.md](docs/design/image-models.ja.md) にあります。Intel の NPU では未確認です ([docs/design/intel.ja.md](docs/design/intel.ja.md))。Snapdragon X2 Plus (32 GB) では Anima-Turbo の 1024 × 1024 が、起動したばかりのデーモンから 1 枚約 33 秒です (DiT 1 ステップ 3.2〜3.8 秒、VAE 0.9 秒、読み込み 6 秒。エンジンのワーキングセットは最大 5.6 GB、重みは int8。`--size` はどれも使え、512 × 512 は約 9 秒)。初回は変換とコンパイルに約 50 分かかり、ほかの大きさは最初の 1 枚でその VAE (512 × 512 は DiT も) のコンパイルに数分かかります ([docs/design/qualcomm.ja.md](docs/design/qualcomm.ja.md) 11 節)。手で書き出すときは `bonsaiai-image convert DIR --model OUT` (DIR は `~/models/Anima` と同じ置き方) を使います。
 
 ## 画像生成と編集 (FLUX.2 klein)
 
@@ -45,6 +45,7 @@ bonsaiai-image generate -m flux2-klein --image fox.png "Change the season to aut
 
 - AMD の NPU では、初回に `tools/amd/iron_flux2klein.py` の書き出しを用意します。`--size` の 8 つのアスペクト比を 1 つに持ちます (キャッシュの `entries/amd-xdna2` か `~/models` の `flux.2-klein-4b.amd-npu2`)。`BONSAIAI_MODEL_SOURCE` の取得元にあればそれを取り (12.4 GB。チェックポイントは落としません)、なければチェックポイント (16 GB) を落として IRON の環境 (`BONSAIAI_IRON_ENV`。bonsaiai-chat のモデルと同じ: [INSTALL_AMD.ja.md](INSTALL_AMD.ja.md)) で書き出し (Ryzen AI 9 365 で約 30 分)、書き戻す取得元に置きます ([docs/amd-npu-models.md](docs/amd-npu-models.md) の 24 節)
 - Apple の Neural Engine (Core AI、macOS 27) では、初回にチェックポイント (16 GB) を落として Core AI のプログラムに変換し (`--size` の 8 つのアスペクト比を 1 つの書き出しに。重みは 1 回)、各プログラムを Neural Engine 用にコンパイルします (1024 × 1024 の初回で約 40 分。512 × 512 も一緒にコンパイルされます)。Qwen3-4B と DiT は lut8、VAE は fp16 で、時刻の埋め込みだけホストで計算します。M1 (16 GB) で、2 回目以降は 512 × 512 の 1 枚が約 11 秒、1024 × 1024 が約 41 秒で、プロセスのメモリは 1024 × 1024 で最大 4.1 GB (512 × 512 で 1.4 GB)、Neural Engine が 1.5 GiB です。プロンプトが複数なら 4 枚ずつまとめて描きます (`--batch`、512 × 512 で 1 枚 9 秒)。編集 (`--image`) は専用のプログラムで動き、最初の編集で変換します。形は 5 つで、絵は参照の大きい方の大きさです: 参照に `FILE` があれば 1024 × 1024 (`FILE@half` を 2 枚まで足せる)、なければ 512 × 512 で `FILE@half` 1〜2 枚をその大きさで読みます。編集では `--size` は使いません。Mac で全部の形を描いて確かめるのはまだです
+- Qualcomm の Hexagon NPU (Snapdragon X2) では、初回にチェックポイント (16 GB) を落として Hexagon NPU 向けの Core ML パッケージに変換し (約 3 分。`--size` の 8 つのアスペクト比と編集を 1 つの書き出しに、13 GB)、各プログラムを最初に読むときにコンパイルします (1024 × 1024 の文からの生成で約 50 分、最初の編集でさらに約 2.5 時間、ほかの大きさは最初の 1 枚で 1〜20 分)。Snapdragon X2 Plus (32 GB) で、2 回目以降は 1024 × 1024 の 1 枚が約 45 秒 (2 枚まとめて 1 枚 37 秒)、参照 1 枚の編集が 1 ステップ約 13 秒です。参照は 1MP の絵で同じ大きさ 1 枚か `@half` 4 枚まで、512 × 512 で 4 枚までです ([docs/design/qualcomm.ja.md](docs/design/qualcomm.ja.md) 14 節)
 - Ryzen AI 9 365 で、1024 × 1024 の 1 枚が約 29 秒、参照 1 枚の編集が約 1 分です。512 × 512 の書き出しでは 11 秒と 15 秒です。メモリのピークは 1024 × 1024 で 3.9 GB (512 × 512 で 1.9 GB) です。プロンプトが複数なら、AMD の NPU でもステップを 4 枚ずつまとめて回します (`--batch`。絵は同じ。512 × 512 の 4 枚が 40 秒から 37 秒、1024 × 1024 は 3 % 短い。組の重みはどちらでも先に読まれているため。VAE は 1 枚ずつ)
 - 参照を `-i FILE@half` と書くと、その参照だけ絵の半分の辺で読みます。1024 × 1024 の参照 1 枚の編集が約 37 秒になり、その参照の細部は少し減ります。何も付けなければ絵と同じ大きさで読みます
 - M1 では、1024 × 1024 の絵の参照が 1 枚のとき、何も付けなくても半分の辺 (512 × 512) で読みます。M1 の Neural Engine では、1024 の参照からの編集のプリビルトのプログラムが正しく動かないので、M1 の書き出しには入れていません (models.yaml の `generation_edits`。ログに `reference 1 at 512x512` と出ます)。出来上がる絵は 1024 × 1024 のままです

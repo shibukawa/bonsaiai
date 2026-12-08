@@ -30,32 +30,12 @@ type builder struct {
 	opts Options
 	seq  int
 	d    int
-	// With a KV cache (opts.Cache): the inputs and outputs besides x and y.
-	ins     map[string]*mlpackage.Var
-	inList  []mlpackage.Feature
-	outList []*mlpackage.Var
 	// padBias is the additive padding mask of a d1 model's bidirectional layers, made once.
 	padBias *mlpackage.Var
 }
 
 func newBuilder(b *mlpackage.Builder, cfg *Config, w llm.Weights, opts Options) *builder {
-	return &builder{Graph: &blocks.Graph{Name: "lfm3", B: b, W: w, Opts: opts.Options}, cfg: cfg, opts: opts, seq: opts.Seq, d: cfg.HiddenSize, ins: map[string]*mlpackage.Var{}}
-}
-
-// input declares an fp16 program input once and returns it.
-func (m *builder) input(name string, shape ...int) *mlpackage.Var {
-	if v, ok := m.ins[name]; ok {
-		return v
-	}
-	v := m.B.Input(name, mlpackage.Float16, shape...)
-	m.ins[name] = v
-	m.inList = append(m.inList, mlpackage.Feature{Name: name, DType: mlpackage.Float16, Shape: shape})
-	return v
-}
-
-// output makes v a program output called name.
-func (m *builder) output(v *mlpackage.Var, name string) {
-	m.outList = append(m.outList, m.B.NamedOp("identity", name, map[string]any{"x": v}, mlpackage.Float16, v.Shape...))
+	return &builder{Graph: &blocks.Graph{Name: "lfm3", B: b, W: w, Opts: opts.Options}, cfg: cfg, opts: opts, seq: opts.Seq, d: cfg.HiddenSize}
 }
 
 // Build writes the program for the model into b. The program's input is x, the fp16 token
@@ -110,7 +90,6 @@ func BuildCached(b *mlpackage.Builder, cfg *Config, w llm.Weights, opts Options)
 	m := newBuilder(b, cfg, w, opts)
 	err = blocks.Run(func() {
 		x := b.Input("x", mlpackage.Float16, 1, m.seq, m.d)
-		ins = []mlpackage.Feature{{Name: "x", DType: mlpackage.Float16, Shape: x.Shape}}
 		h := x
 		for i := opts.Start; i < opts.Start+opts.Layers; i++ {
 			if i == opts.Start && i > 0 && m.paged(i) {
@@ -125,26 +104,25 @@ func BuildCached(b *mlpackage.Builder, cfg *Config, w llm.Weights, opts Options)
 		var y *mlpackage.Var
 		switch {
 		case opts.Start+opts.Layers < cfg.NumLayers || opts.NoHead:
-			y = b.NamedOp("identity", "y", map[string]any{"x": h}, mlpackage.Float16, h.Shape...)
+			y = m.IdentityY(h)
 		default:
 			if opts.LastRow {
-				h = m.LastRow(h, m.input("last", 1, 1, m.seq))
+				h = m.LastRow(h, m.Input("last", 1, 1, m.seq))
 			}
 			h = m.rmsNorm(h, cfg.prefix()+"embedding_norm.weight", m.d)
 			if opts.Hidden {
-				y = b.NamedOp("identity", "y", map[string]any{"x": h}, mlpackage.Float16, h.Shape...)
+				y = m.IdentityY(h)
+				if opts.HiddenOut && opts.Cache > 0 {
+					m.Output(h, "h") // hidden-out 2: no head, h as with the logits
+				}
 			} else {
 				y = m.Linear(h, cfg.Head(), "y", cfg.VocabSize)
 				if opts.HiddenOut && opts.Cache > 0 {
-					m.output(h, "h")
+					m.Output(h, "h")
 				}
 			}
 		}
-		outs = []mlpackage.Feature{{Name: y.Name, DType: mlpackage.Float16, Shape: y.Shape}}
-		for _, v := range m.outList {
-			outs = append(outs, mlpackage.Feature{Name: v.Name, DType: mlpackage.Float16, Shape: v.Shape})
-		}
-		ins = append(ins, m.inList...)
+		ins, outs = m.Features(x, y)
 	})
 	return ins, outs, err
 }
@@ -182,18 +160,17 @@ func (m *builder) beforeAttention(i int, h *mlpackage.Var) {
 	p := fmt.Sprintf("%slayers.%d.", m.cfg.prefix(), i)
 	h = m.rmsNorm(h, p+"operator_norm.weight", m.d)
 	q, k, v := m.qkv(i, h)
-	m.output(q, fmt.Sprintf("attn_q_%d", i))
-	m.output(k, fmt.Sprintf("kv_k_%d_new", i))
-	m.output(v, fmt.Sprintf("kv_v_%d_new", i))
-	m.output(m.gate(i, h), fmt.Sprintf("attn_gate_%d", i))
+	m.Output(q, fmt.Sprintf("attn_q_%d", i))
+	m.OutputKV(i, k, v)
+	m.Output(m.gate(i, h), fmt.Sprintf("attn_gate_%d", i))
 }
 
 // afterAttention is the rest of layer i from its attention's output, attn_o_N (1, heads, seq,
 // head_dim), with the gate the part before output and x the hidden state entering the layer.
 func (m *builder) afterAttention(i int, x *mlpackage.Var) *mlpackage.Var {
 	s, nh, hd := m.seq, m.cfg.NumHeads, m.cfg.HeadDim
-	o := m.input(fmt.Sprintf("attn_o_%d", i), 1, nh, s, hd)
-	gate := m.input(fmt.Sprintf("attn_gate_%d", i), 1, s, nh, 1)
+	o := m.Input(fmt.Sprintf("attn_o_%d", i), 1, nh, s, hd)
+	gate := m.Input(fmt.Sprintf("attn_gate_%d", i), 1, s, nh, 1)
 	return m.layerRest(i, m.attnOutput(i, o, gate), x)
 }
 
@@ -235,9 +212,9 @@ func (m *builder) shortConv(i int, h *mlpackage.Var) *mlpackage.Var {
 	var padded *mlpackage.Var
 	if m.opts.Cache > 0 {
 		// the last k-1 rows of B*x before the step instead of zeros
-		win := m.input(fmt.Sprintf("win_conv_%d", i), 1, k-1, d)
+		win := m.Input(fmt.Sprintf("win_conv_%d", i), 1, k-1, d)
 		padded = m.Op("concat", map[string]any{"values": []*mlpackage.Var{win, bx}, "axis": m.B.ScalarI32(1), "interleave": m.B.ScalarBool(false)}, 1, s+k-1, d)
-		m.output(padded, fmt.Sprintf("win_conv_%d_new", i))
+		m.Output(padded, fmt.Sprintf("win_conv_%d_new", i))
 	} else {
 		// pad the sequence axis on the left; pad covers the last two axes
 		padded = m.Op("pad", map[string]any{"x": bx, "pad": m.B.Ints(int32(k-1), 0, 0, 0), "mode": m.Str("constant"), "constant_val": m.B.ScalarF16(0)}, 1, s+k-1, d)
@@ -285,31 +262,26 @@ func (m *builder) attention(i int, h *mlpackage.Var) *mlpackage.Var {
 		// the cached keys and values, then the step's own. A sliding layer only ever sees the
 		// last SlidingWindow positions, so its cache is a ring of that many (cacheLen).
 		t := m.cfg.cacheLen(layerType, m.opts.Cache)
-		m.output(k, fmt.Sprintf("kv_k_%d_new", i))
-		m.output(v, fmt.Sprintf("kv_v_%d_new", i))
 		if lens, chunked := llm.CacheChunks(t); chunked {
+			m.OutputKV(i, k, v)
 			// a cache over the Neural Engine's dimension limit: in chunks, each attended on
 			// its own, then the step's tokens with a mask of their own
 			var ks, vs, masks []*mlpackage.Var
 			for j, l := range lens {
-				ks = append(ks, m.input(fmt.Sprintf("kv_k_%d_c%d", i, j), 1, nkv, l, hd))
-				vs = append(vs, m.input(fmt.Sprintf("kv_v_%d_c%d", i, j), 1, nkv, l, hd))
-				masks = append(masks, m.input(fmt.Sprintf("mask_%s_c%d", layerType, j), 1, 1, s, l))
+				ks = append(ks, m.Input(fmt.Sprintf("kv_k_%d_c%d", i, j), 1, nkv, l, hd))
+				vs = append(vs, m.Input(fmt.Sprintf("kv_v_%d_c%d", i, j), 1, nkv, l, hd))
+				masks = append(masks, m.Input(fmt.Sprintf("mask_%s_c%d", layerType, j), 1, 1, s, l))
 			}
-			masks = append(masks, m.input("mask_"+layerType+"_self", 1, 1, s, s))
+			masks = append(masks, m.Input("mask_"+layerType+"_self", 1, 1, s, s))
 			o = m.ChunkedSDPAGrouped(q, append(ks, k), append(vs, v), masks)
 		} else {
-			cat := func(name string, x *mlpackage.Var) *mlpackage.Var {
-				c := m.input(name, 1, nkv, t, hd)
-				return m.Op("concat", map[string]any{"values": []*mlpackage.Var{c, x}, "axis": m.B.ScalarI32(2), "interleave": m.B.ScalarBool(false)}, 1, nkv, t+s, hd)
-			}
-			k, v = cat(fmt.Sprintf("kv_k_%d", i), k), cat(fmt.Sprintf("kv_v_%d", i), v)
-			mask := m.input("mask_"+layerType, 1, 1, s, t+s)
+			k, v = m.AppendKV(i, k, v, t)
+			mask := m.Input("mask_"+layerType, 1, 1, s, t+s)
 			o = m.SDPAGrouped(q, k, v, 1/math.Sqrt(float64(hd)), func() *mlpackage.Var { return mask })
 		}
 	} else if m.cfg.D1 && layerType == "full_attention" {
 		if m.padBias == nil {
-			m.padBias = m.MaskBias(m.input("mask", 1, s))
+			m.padBias = m.MaskBias(m.Input("mask", 1, s))
 		}
 		o = m.SDPA(q, k, v, func() *mlpackage.Var { return m.padBias })
 	} else {
@@ -330,26 +302,16 @@ func (m *builder) qkv(i int, h *mlpackage.Var) (q, k, v *mlpackage.Var) {
 	layerType := m.cfg.LayerTypes[i]
 	var cos, sin *mlpackage.Var
 	if m.opts.Cache > 0 {
-		cos, sin = m.input("rope_cos_"+layerType, 1, s, 1, hd), m.input("rope_sin_"+layerType, 1, s, 1, hd)
+		cos, sin = m.Input("rope_cos_"+layerType, 1, s, 1, hd), m.Input("rope_sin_"+layerType, 1, s, 1, hd)
 	} else {
 		cos, sin = m.RopeTables(layerType, m.cfg.RopeInvFreq(layerType), s, hd)
 	}
 
-	q = m.Linear(h, p+"q_proj.weight", "", nh*hd)
-	q = m.Op("reshape", map[string]any{"x": q, "shape": m.B.Ints(1, int32(s), int32(nh), int32(hd))}, 1, s, nh, hd)
-	q = m.rmsNorm(q, p+"q_norm.weight", hd)
-	q = m.ApplyRope(q, cos, sin)
-	q = m.Op("transpose", map[string]any{"x": q, "perm": m.B.Ints(0, 2, 1, 3)}, 1, nh, s, hd)
-
-	k = m.Linear(h, p+"k_proj.weight", "", nkv*hd)
-	k = m.Op("reshape", map[string]any{"x": k, "shape": m.B.Ints(1, int32(s), int32(nkv), int32(hd))}, 1, s, nkv, hd)
-	k = m.rmsNorm(k, p+"k_norm.weight", hd)
-	k = m.ApplyRope(k, cos, sin)
-	k = m.Op("transpose", map[string]any{"x": k, "perm": m.B.Ints(0, 2, 1, 3)}, 1, nkv, s, hd)
-
-	v = m.Linear(h, p+"v_proj.weight", "", nkv*hd)
-	v = m.Op("reshape", map[string]any{"x": v, "shape": m.B.Ints(1, int32(s), int32(nkv), int32(hd))}, 1, s, nkv, hd)
-	v = m.Op("transpose", map[string]any{"x": v, "perm": m.B.Ints(0, 2, 1, 3)}, 1, nkv, s, hd)
+	q = m.SplitHeads(m.Linear(h, p+"q_proj.weight", "", nh*hd), nh, hd)
+	q = m.ToHeads(m.ApplyRope(m.rmsNorm(q, p+"q_norm.weight", hd), cos, sin))
+	k = m.SplitHeads(m.Linear(h, p+"k_proj.weight", "", nkv*hd), nkv, hd)
+	k = m.ToHeads(m.ApplyRope(m.rmsNorm(k, p+"k_norm.weight", hd), cos, sin))
+	v = m.ToHeads(m.SplitHeads(m.Linear(h, p+"v_proj.weight", "", nkv*hd), nkv, hd))
 	return q, k, v
 }
 
@@ -380,84 +342,4 @@ func (c *Config) cacheLen(layerType string, cache int) int {
 		return c.SlidingWindow
 	}
 	return cache
-}
-
-// StepInputs gives the masks and rotary tables of a step of valid tokens from pos (llm.Cached).
-// Query t (position pos+t) sees cached position j < pos and step token u <= t, and in a sliding
-// layer only those less than the window behind it. A sliding layer's cache is a ring when the
-// window is shorter than the cache: slot j holds the latest position before pos congruent to j.
-// A cache in chunks (llm.CacheChunks) has the mask in parts: mask_TYPE_cJ over each chunk and
-// mask_TYPE_self over the step's tokens.
-func (c *Config) StepInputs(pos, valid, q, cache int) map[string][]float32 {
-	return c.stepInputs(pos, q, cache, false)
-}
-
-// PagedStepInputs is StepInputs for a program split at its attention (llm.Paged): the full
-// attention layers' rotary tables without their masks, which the host's attention makes.
-func (c *Config) PagedStepInputs(pos, valid, q, cache int) map[string][]float32 {
-	return c.stepInputs(pos, q, cache, true)
-}
-
-func (c *Config) stepInputs(pos, q, cache int, paged bool) map[string][]float32 {
-	out := map[string][]float32{}
-	for _, lt := range c.LayerTypes {
-		if _, done := out["rope_cos_"+lt]; done || lt == "conv" {
-			continue
-		}
-		if paged && lt == "full_attention" {
-			out["rope_cos_"+lt], out["rope_sin_"+lt] = blocks.RopeValues(c.RopeInvFreq(lt), pos, q, c.HeadDim)
-			continue
-		}
-		window := 0
-		if lt == "sliding_attention" {
-			window = c.SlidingWindow
-		}
-		keys := c.cacheLen(lt, cache)
-		ring := keys < cache
-		mask := make([]float32, q*(keys+q))
-		for t := 0; t < q; t++ {
-			p := pos + t
-			row := mask[t*(keys+q):]
-			for j := 0; j < keys+q; j++ {
-				var key int
-				var visible bool
-				switch {
-				case j >= keys: // the step's own tokens
-					key = pos + j - keys
-					visible = j-keys <= t
-				case ring: // the latest position written to slot j, if any
-					key = pos - 1 - ((pos-1-j)%keys+keys)%keys
-					visible = key >= 0
-				default:
-					key = j
-					visible = j < pos
-				}
-				if window > 0 && p-key >= window {
-					visible = false
-				}
-				if !visible {
-					row[j] = -1e4
-				}
-			}
-		}
-		if lens, chunked := llm.CacheChunks(keys); chunked {
-			part := func(name string, from, n int) {
-				v := make([]float32, 0, q*n)
-				for t := 0; t < q; t++ {
-					v = append(v, mask[t*(keys+q)+from:t*(keys+q)+from+n]...)
-				}
-				out[name] = v
-			}
-			off := 0
-			for j, l := range lens {
-				part(fmt.Sprintf("mask_%s_c%d", lt, j), off, l)
-				off += l
-			}
-			part("mask_"+lt+"_self", keys, q)
-		} else {
-			out["mask_"+lt] = mask
-		}
-		out["rope_cos_"+lt], out["rope_sin_"+lt] = blocks.RopeValues(c.RopeInvFreq(lt), pos, q, c.HeadDim)
-	}
-	return out
 }

@@ -27,7 +27,7 @@ macOS では `go run ./cmd/bonsaiai-dev powerbench` で、Core ML モデルの�
 - LFM3 (d1-2B などの判定モデルを含む)、LFM3-VL の視覚エンコーダ、LFM3-Audio / LFM3-Omni の音声エンコーダと音声出力
 - Gemma 4 (gemma-4-E2B-it)
 - Qwen3.5 (Qwen3.5-4B などのテキスト部分。CPU での照合のみ)、Qwen3 (Qwen3-0.6B と 1.7B。`bonsaiai-chat -m qwen3`)
-- Qwen3.5-MoE / Qwen3.6 (`qwen3_5_moe`: Qwen3.6-35B-A3B。Core AI のみ。専門家は `bonsaiai-dev mxfp4` が書くチェックポイントの MXFP4 のまま CPU で回す。`bonsaiai-chat -m Qwen3.6-35B-A3B` なら初回にそれを書く)
+- Qwen3.5-MoE / Qwen3.6 (`qwen3_5_moe`: Qwen3.6-35B-A3B。Core AI のみ。専門家は `bonsaiai-dev mxfp4` が書くチェックポイントの MXFP4 のまま CPU で回す。カタログからは外れ、Qwen4-35B-A3B (`qwen4_moe`) に代わった)
 - BERT 系エンコーダ、PLaMo-Embedding-1B
 - PLaMo 3 (PLaMo 3 Translate 2B。CPU と OpenVINO の CPU での照合のみ。`bonsaiai-chat -m plamo-3-translate-2b` で翻訳)
 - Whisper (whisper-large-v3-turbo。音声エンコーダは `-arch whisper-encoder`、クロス注意のキーと値は `-arch whisper-cross`)
@@ -54,6 +54,29 @@ Go の入っていない Windows 機で試すときは、Go のある機械で�
 ```bash
 GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -o bonsaiai-dev.exe ./cmd/bonsaiai-dev
 ```
+
+## コーディングエージェントを測る (agentbench)
+
+`bonsaiai-dev agentbench` は、`bonsaiai-agent` に Exercism の練習問題 (MIT ライセンス) を解かせて採点します。エージェントのループやプロンプトを変えたときに、同じ問題で前後を比べるためのものです。モデルと NPU が要り、1 回に数十分から数時間かかるので、`go test` には入れていません。方式は [parmanu](https://github.com/dadwritestech/parmanu) の評価にならいました。
+
+```sh
+go build -o bonsaiai-agent ./cmd/bonsaiai-agent        # 測りたいチェックアウトのもの
+go run ./cmd/bonsaiai-dev agentbench fetch             # Go と Python のトラックを固定したコミットで取る (agentbench/tracks)
+go run ./cmd/bonsaiai-dev agentbench verify            # モデルなしで問題を確かめる
+go run ./cmd/bonsaiai-dev agentbench run -m gemma-4-E2B-it --agent ./bonsaiai-agent
+go run ./cmd/bonsaiai-dev agentbench report
+```
+
+- 問題は 130 問で、一覧は `cmd/bonsaiai-dev/agentbench/problems.txt` に固定してあります。Go と Python のそれぞれについて、易しい順の 60 問 (`easy`) と、Aider の polyglot ベンチマークに入っている 5 問 (`polyglot`) です。polyglot は最上位のモデルでも 5〜50 % になるよう選ばれた問題なので、上限の目安として混ぜています
+- 問題は固定の分け方で、開発用 (`dev`、言語と段ごとに 3 分の 1、計 44 問) と、調整に使わない 86 問 (`heldout`) に分かれます。`run` の既定は `dev` で、`--split heldout` は dev の数字が固まってから 1 度だけ使います。`list` で一覧と分け方が出ます
+- `verify` は、問題ごとに、テストが雛形で落ち、トラックの模範解答で通ることを確かめます。言語の版が違って通らない問題がある機械では、その問題で測れません (Go 1.27 と Python 3.15 で 130 問とも通ります)
+- エージェントは模範解答と説明を除いた問題のコピーの中で働きます。課題は問題の説明に Aider のベンチマークと同じ結びを足したもので、テストのコマンドは `AGENTS.md` に書いてあります。採点は、エージェントのコピーから解答ファイルだけを新しいコピーに移してテストを走らせます。エージェントがテストやビルドのファイルを書き換えても、結果には効きません
+- `--config` でエージェントの動かし方を選びます。`check` (既定) は `--check` にテストのコマンドを渡し、`plain` は道具 4 つだけで確認なし (`--no-check`。付けないとエージェントがディレクトリから確認を見つけます)、`tool` は道具 `check` を足してモデルに登録させます (これも `--no-check`)。`--agent-arg=--no-think` のように `bonsaiai-agent` のフラグを足せます (結果の鍵には入らないので、フラグを変えたら `--out` を分けてください)
+- 結果は 1 問 1 行で `agentbench/results.jsonl` に足していきます。同じモデルと config の結果がある問題は飛ばすので、途中で止めても続きから走ります。行を消すか `--rerun` を付けるとやり直します。問題ごとのファイルは `agentbench/work/CONFIG/MODEL/LANG/NAME` に残ります (エージェントのコピー `repo`、出力 `agent.log`、要求の記録 `dump`、採点したコピー `score`)
+- 1 問の制限時間は `--wall-min` (既定 10 分) で、過ぎるとエージェントを止めて、そこまでの解答を採点します
+- `report` は、モデルと config ごとに 2 つの表を出します。1 つ目は解けた数 (95 % の Wilson 区間つき)、段ごとの数、「できた」と答えたのにテストが落ちた数 (false claims)、テストを書き換えた数です。2 つ目は平均の時間・往復・生成トークン、会話が達した最大のトークン数、古い結果を畳んだ回、答えが切れたか文脈に入らなかった回、ループか往復の上限で終わった回、時間切れの回、答えが空だった回、確認が落ちたままの答えを差し戻した回、確認が落ちたまま終わった回 (エージェントは終了コード 1 で知らせます) です
+- `rescore` は、モデルを動かさずに、残っているファイルから結果を読み直して採点し直します。「できた」と答えたかどうかの読み方など、実行器の側を変えたときに使います
+- エージェントは `--yes` で動きます。Linux ではコマンドが作業ディレクトリに閉じ込められますが (Landlock)、macOS と Windows では外のファイルを変えるコマンドを止めるガードだけです
 
 ## 診断
 

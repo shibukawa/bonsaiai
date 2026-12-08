@@ -13,10 +13,14 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/soundwire"
 )
 
-// The sound effects' audio: 48 kHz mono, up to EffectMaxSeconds.
+// The sound effects' audio: 48 kHz mono, up to EffectMaxSeconds (a model's own limit:
+// EffectGenerator.MaxSeconds, 30 for one whose programs run over 30 seconds alone).
 const (
 	EffectRate       = soundwire.EffectRate
 	EffectMaxSeconds = soundwire.EffectMaxSeconds
+	// EffectWindowSeconds is the window a sound of up to it is made in and cut from, as the
+	// model was made; a longer sound is made in a longer window (60 seconds).
+	EffectWindowSeconds = soundwire.EffectWindowSeconds
 	// EffectPromptTokens are the tokens of a description the text encoder reads; the rest is
 	// cut.
 	EffectPromptTokens = soundwire.EffectPromptTokens
@@ -45,8 +49,12 @@ var effectRole = &airole.Role{
 	// M3 and later), not the one prepared before; 2: the tokenizer as its binary file
 	// (chat.PrepareTokenizer) in the files, as "tokenizer": a store prepared before named none,
 	// and Load then read the checkpoint's tokenizer.json, which a checkpoint fetched since is
-	// without
-	Revision: 2,
+	// without; 3: on AMD's NPU the DiT's pair groups and the text's keys and values (sfx.Paths.TextKV,
+	// "textkv") of an export made with them; 4: on the Hexagon NPU the DiT's programs over the
+	// window of 60 seconds (sfx.Paths.Windows, "blocks-f3000"), which a store prepared before
+	// is without (it made up to 30 seconds); 5: on AMD's NPU the same of an export made with
+	// them (its graphs over 60 seconds, model.json frames)
+	Revision: 5,
 }
 
 // EffectGenerator makes sound effects (MOSS-SoundEffect): the text encoder reads the
@@ -63,6 +71,7 @@ type effectGeneratorImpl interface {
 	Model() string
 	OnCPU() bool
 	Programs() string
+	MaxSeconds() int
 	Generate(ctx context.Context, description string, o EffectOptions) (EffectSound, error)
 	Warm(ctx context.Context) error
 	Close() error
@@ -83,12 +92,22 @@ func (g *EffectGenerator) Programs() string {
 	return airpc.ProxyValue(g.p, "Programs", effectGeneratorImpl.Programs)
 }
 
+// MaxSeconds is the longest sound the model makes (up to EffectMaxSeconds): 60 for
+// MOSS-SoundEffect's Core AI programs of several windows, the Hexagon NPU's and AMD's export of
+// them (model.json frames), 30 for programs over 30 seconds alone (Intel's, the CPU interpreter's, an export made
+// before the windows).
+func (g *EffectGenerator) MaxSeconds() int {
+	return airpc.ProxyValue(g.p, "MaxSeconds", effectGeneratorImpl.MaxSeconds)
+}
+
 // EffectOptions are a sound effect's settings.
 type EffectOptions struct {
-	// Duration is how long the sound lasts, to a tenth of a second, up to EffectMaxSeconds (0:
-	// 10 seconds).
+	// Duration is how long the sound lasts, to a tenth of a second, up to the model's
+	// MaxSeconds (0: 10 seconds). Up to 30 seconds it is cut from a window of 30 seconds, as the
+	// model was made; longer, from one of 60 seconds, whose first load compiles a while.
 	Duration time.Duration
-	// Steps are the flow-matching steps (0: 100; each two calls of the DiT: fewer is faster and
+	// Steps are the flow-matching steps (0: 100 over the window of 30 seconds, 50 over 60,
+	// which take about as long; each two calls of the DiT: fewer is faster and
 	// rougher), CFG how strongly the description guides (0: 4) and Shift the sigma schedule's
 	// shift (0: 5).
 	Steps      int
@@ -121,6 +140,9 @@ type EffectProgress struct {
 	// Where says where the programs just loaded run: "all on the NPU", "NOT all on the NPU",
 	// "placement not known" or "on the CPU interpreter".
 	Where string
+	// Compiles (EffectLoading) says that the programs to load may compile a while at their first
+	// load: a Mac's or the Hexagon NPU's window of 60 seconds (AMD's graphs over it compile nothing).
+	Compiles bool
 }
 
 // EffectSound is a sound effect made.

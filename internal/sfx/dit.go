@@ -3,7 +3,9 @@ package sfx
 import (
 	"fmt"
 	"math"
+	"slices"
 
+	devenv "github.com/shibukawa/bonsaiai/internal/dev"
 	"github.com/shibukawa/bonsaiai/internal/mlpackage"
 )
 
@@ -19,11 +21,62 @@ const (
 	// TextRows is the prompter's text_len: the context the cross-attention reads, the prompt's
 	// rows and the rows of zeros after them.
 	TextRows = 512
-	// Frames are the latents the pipeline denoises, 30 seconds (max_inference_seconds) whatever
-	// the duration asked for; the samples are cut from the decoded 30 seconds.
+	// Frames are the latents the reference pipeline denoises, 30 seconds (max_inference_seconds)
+	// whatever the duration asked for, the samples cut from the decoded 30 seconds. A shorter
+	// window does not work: over 10 or 20 seconds the model gives about 2 seconds of sound and
+	// silence after (docs/design/audio-models.md). A longer sound is denoised over a longer
+	// window (Lengths).
 	Frames = 30 * LatentRate
 	ditEps = 1e-6
 )
+
+// Lengths are the frames of the DiT's functions in a Core AI export of several (30 and 60
+// seconds, LengthFunction): a sound is denoised over the shortest that holds it, 30 seconds for
+// one of up to 30 as the reference does. 60 seconds over 3000 frames gives sound all through
+// (4.5 s a step on an M3 against 1.8, its first load compiling 7 min); 120 seconds went silent
+// after about 84 (docs/design/audio-models.md), and took 1 h 46 min to compile. One program a
+// group of blocks holds them all, the weights once (llm.WriteAIFunctions).
+var Lengths = []int{Frames, 2 * Frames}
+
+// windowPrograms are the backends (program formats) whose DiT runs over Lengths in programs of
+// their own, a group's program a length (Paths.Windows): their programs hold one function, the
+// weights in each.
+var windowPrograms = map[string]bool{}
+
+// LengthFunction is the function of a DiT's program of several lengths that runs over frames.
+func LengthFunction(frames int) string { return fmt.Sprintf("f%d", frames) }
+
+// windowKind is the kind of the program of the DiT's group from block first over frames
+// latents, a window of its own (windowPrograms).
+func windowKind(first, frames int) string {
+	return fmt.Sprintf("dit-blocks-%d-%s", first, LengthFunction(frames))
+}
+
+// LengthFor is the frames of lengths (the DiT's functions; none: Frames alone) a sound of seconds
+// is denoised over: the shortest that holds it, at least Frames. BONSAIAI_DEV=sfx.frames=N takes
+// the length N when it is one of them and holds the sound.
+func LengthFor(lengths []int, seconds float64) int {
+	if len(lengths) == 0 {
+		return Frames
+	}
+	need := max(int(math.Ceil(seconds*LatentRate)), Frames)
+	if n := devenv.Int("sfx.frames", 0); n >= need && slices.Contains(lengths, n) {
+		return n
+	}
+	for _, n := range lengths {
+		if n >= need {
+			return n
+		}
+	}
+	return lengths[len(lengths)-1]
+}
+
+// StepsFor are the steps a sound over frames latents takes when none are asked for: the card's
+// 100 over 30 seconds, fewer over a longer window so that it takes about as long (50 over 60
+// seconds).
+func StepsFor(frames int) int {
+	return max(DefaultSteps*Frames/max(frames, Frames), 1)
+}
 
 // DitScale is what the residual stream is divided by in the block programs: its largest value
 // measured is 1.4e4 (the last block's feed-forward, the first step of the reference's dog
@@ -54,15 +107,16 @@ func ModRows(first, count int) int {
 	return n
 }
 
-// Blocks is the DiT's blocks first to first + count - 1: inputs x, for the first group the
-// latents (1, Frames, 128) as rows (the patch embedding, a 1x1 convolution, is its head),
-// for the others the residual stream divided by DitScale (1, Frames, 1536); ctx (1, 512, 1536),
-// Context's output; mod (1, ModRows, 1536). Output y, the residual stream after them, or for the
-// last group the velocity (1, Frames, 128) as rows.
-func Blocks(first, count int) *Part {
+// Blocks is the DiT's blocks first to first + count - 1 over frames latents (Frames, or one of
+// Lengths): inputs x, for the first group the latents (1, frames, 128) as rows (the patch
+// embedding, a 1x1 convolution, is its head), for the others the residual stream divided by
+// DitScale (1, frames, 1536); ctx (1, 512, 1536), Context's output; mod (1, ModRows, 1536).
+// Output y, the residual stream after them, or for the last group the velocity (1, frames, 128)
+// as rows.
+func Blocks(first, count, frames int) *Part {
 	return &Part{Name: fmt.Sprintf("dit_blocks_%d", first), build: func(g *graph) {
 		d := &dit{graph: g}
-		F := Frames
+		F := frames
 		var x *mlpackage.Var
 		if first == 0 {
 			x = d.linear(g.input("x", 1, F, LatentDim), "dit.patch_embedding", DitDim, 1/DitScale)
@@ -141,6 +195,20 @@ func ropeOrder(v []float32, rowLen int) []float32 {
 // projection is a query or key projection and its RMSNorm (over all 1536 features), with the
 // features in ropeOrder when rope.
 func (d *dit) projection(x *mlpackage.Var, p, which string, rope bool) *mlpackage.Var {
+	return d.projectionScaled(x, p, which, rope, 1)
+}
+
+// scaledQueries are the backends (program formats) whose attention takes the queries scaled by
+// 1/sqrt(head dim), the scale in their norm's weight, instead of its scores scaled: backends.go
+// fills it.
+var scaledQueries = map[string]bool{}
+
+// exactGELU are the backends whose feed-forward takes the exact GELU for the checkpoint's tanh
+// form (the two within about 1e-3): backends.go fills it.
+var exactGELU = map[string]bool{}
+
+// projectionScaled is projection with its output times s (in the norm's weight).
+func (d *dit) projectionScaled(x *mlpackage.Var, p, which string, rope bool, s float32) *mlpackage.Var {
 	w := d.Get(p + "to_" + which + ".weight")
 	b := d.Get(p+"to_"+which+".bias", DitDim)
 	nw := d.Get(p+"norm_"+which+".weight", DitDim)
@@ -148,6 +216,12 @@ func (d *dit) projection(x *mlpackage.Var, p, which string, rope bool) *mlpackag
 		w, b, nw = ropeOrder(w, DitDim), ropeOrder(b, 1), ropeOrder(nw, 1)
 	}
 	y := d.linearW(x, p+"to_"+which, w, b, DitDim, 1)
+	if s != 1 {
+		nw = slices.Clone(nw)
+		for i := range nw {
+			nw[i] *= s
+		}
+	}
 	return d.RMSNormWith(d.maxScaled(y, -1), p+"norm_"+which+".weight", nw, ditEps, 1)
 }
 
@@ -167,10 +241,14 @@ func (d *dit) block(i int, x, ctx, cos, sin *mlpackage.Var, mod func(int) *mlpac
 	p := fmt.Sprintf("dit.blocks.%d.", i)
 	n := x.Shape[1]
 	sc := 1 / math.Sqrt(ditHeadDim)
+	qs := float32(1) // the queries' scale (scaledQueries), sc then off the scores
+	if scaledQueries[d.Opts.Backend] {
+		qs, sc = float32(sc), 1
+	}
 	// self-attention
 	h := d.add(d.mul(d.layerNorm(x), mod(1)), mod(0))
 	a := p + "attn1."
-	q := d.reshape(d.projection(h, a, "q", true), 1, n, ditHeads, ditHeadDim)
+	q := d.reshape(d.projectionScaled(h, a, "q", true, qs), 1, n, ditHeads, ditHeadDim)
 	k := d.reshape(d.projection(h, a, "k", true), 1, n, ditHeads, ditHeadDim)
 	q = d.transpose(d.ApplyRope(q, cos, sin), 0, 2, 1, 3)
 	k = d.transpose(d.ApplyRope(k, cos, sin), 0, 2, 1, 3)
@@ -182,14 +260,18 @@ func (d *dit) block(i int, x, ctx, cos, sin *mlpackage.Var, mod func(int) *mlpac
 	nb := d.Get(p+"norm2.bias", DitDim)
 	h = d.add(d.mul(d.layerNorm(x), d.F16s(p+"norm2.weight", []int{DitDim}, nw)), d.F16s(p+"norm2.bias", []int{DitDim}, nb))
 	a = p + "attn2."
-	q = d.heads(d.projection(h, a, "q", false))
+	q = d.heads(d.projectionScaled(h, a, "q", false, qs))
 	k = d.heads(d.projection(ctx, a, "k", false))
 	v = d.heads(d.linear(ctx, a+"to_v", DitDim, 1))
 	o = d.linear(d.merge(d.SDPAScale(q, k, v, sc, nil)), a+"to_out.0", DitDim, 1/DitScale)
 	x = d.add(x, o)
 	// feed-forward
 	h = d.add(d.mul(d.layerNorm(x), mod(4)), mod(3))
-	f := d.Activation(d.linear(h, p+"ffn.net.0.proj", ditFFN, 1), "gelu_pytorch_tanh")
+	act := "gelu_pytorch_tanh"
+	if exactGELU[d.Opts.Backend] {
+		act = "gelu"
+	}
+	f := d.Activation(d.linear(h, p+"ffn.net.0.proj", ditFFN, 1), act)
 	f = d.linear(f, p+"ffn.net.2", DitDim, 1)
 	return d.add(x, d.mul(f, mod(5)))
 }

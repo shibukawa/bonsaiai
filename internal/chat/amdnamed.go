@@ -10,6 +10,7 @@ import (
 
 	"github.com/shibukawa/bonsaiai/internal/cache"
 	"github.com/shibukawa/bonsaiai/internal/finish"
+	"github.com/shibukawa/bonsaiai/internal/llm/iron"
 	"github.com/shibukawa/bonsaiai/internal/recipe"
 	shared "github.com/shibukawa/bonsaiai/internal/store"
 )
@@ -27,6 +28,12 @@ func AMDNamed(ctx context.Context, m Model, names []string, have func(dir string
 	for _, n := range names {
 		if d := cache.FindExport(n, have); d != "" {
 			ShareMadeByHand(m, d, log)
+			return d
+		}
+	}
+	// the one models.yaml pins, by its name and pin: no recipe read
+	for _, n := range names {
+		if d, err := AMDPinned(ctx, m, n, have, log); d != "" && err == nil {
 			return d
 		}
 	}
@@ -68,6 +75,10 @@ func fetchImported(ctx context.Context, m Model, out string, log io.Writer) bool
 // left as it is). Only exports in AMDRoot: ~/models is read, not written (bonsaiai-dev sources import
 // puts one from there).
 func ShareMadeByHand(m Model, dir string, log io.Writer) {
+	// fetched or made by a first run (entry.json), or nowhere to put it: no recipe to read for its key
+	if _, err := os.Stat(filepath.Join(dir, shared.EntryFile)); err == nil || len(shared.Writebacks()) == 0 {
+		return
+	}
 	name := filepath.Base(dir)
 	ShareMadeHere(m, dir, ImportKind, ImportedRecipe(m, cache.AMDTarget, name), log)
 }
@@ -117,12 +128,18 @@ func ShareMadeHere(m Model, dir, kind string, recipe map[string]string, log io.W
 // the machine that made it). tool is the script that writes it, for the error when there is
 // none.
 func AMDPictureExport(ctx context.Context, m Model, tool string, size int, log io.Writer) (string, error) {
+	return AMDPictureExportOf(ctx, m, tool, size, isDirectory, log)
+}
+
+// AMDPictureExportOf is AMDPictureExport of an export have takes (an export that holds what the
+// caller needs; one have refuses is neither run nor put in the sources).
+func AMDPictureExportOf(ctx context.Context, m Model, tool string, size int, have func(dir string) bool, log io.Writer) (string, error) {
 	names := AMDPictureNames(m, size)
-	if d := AMDNamed(ctx, m, names, isDirectory, log); d != "" {
+	if d := AMDNamed(ctx, m, names, have, log); d != "" {
 		return d, nil
 	}
 	how := ""
-	if f, err := recipe.Builtin(); err == nil {
+	if f, err := recipe.Get(); err == nil {
 		if r, ok := f.AMDOf(m.Recipe); ok {
 			how = fmt.Sprintf(" (model-recipes.yaml: %s %s)", r.Script, strings.Join(r.Args, " "))
 		}
@@ -152,6 +169,15 @@ func AMDPictureExportHere(m Model) string {
 		}
 	}
 	return ""
+}
+
+// OfModelFile reports whether the IRON graph at graph (an export's dit_blocks) was exported from
+// model m's file (models.yaml file), by the checkpoint its meta names (iron.GraphCheckpoint): an
+// export made by hand from a release of the model before is not, though it has its name. True
+// when either names none.
+func OfModelFile(m Model, graph string) bool {
+	ck := iron.GraphCheckpoint(graph)
+	return m.File == "" || ck == "" || ck == m.File
 }
 
 func isDirectory(path string) bool {

@@ -38,7 +38,7 @@ func TestGenerateOnDevice(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := g.Load(ctx, nil); err != nil {
+	if err := g.Load(ctx, Frames, nil); err != nil {
 		t.Fatal(err)
 	}
 	noise := rows(readF32(t, ref+".noise.bin"), LatentDim, Frames)

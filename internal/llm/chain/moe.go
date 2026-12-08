@@ -411,15 +411,15 @@ func (m *moe) run(ctx context.Context, layer int, xs, logits, out []byte, rows i
 func (t *tier) moeHooks() (map[*Part]int, error) {
 	hooks := map[*Part]int{}
 	for i, p := range t.parts {
-		for _, a := range p.g.Args() {
-			if a.Kind == bonsaiai.ArgOutput && strings.HasPrefix(a.Name, "moe_logits_") {
+		for _, name := range p.outNames() {
+			if strings.HasPrefix(name, "moe_logits_") {
 				var layer int
-				if _, err := fmt.Sscanf(a.Name, "moe_logits_%d", &layer); err != nil {
-					return nil, fmt.Errorf("chain: part %d: output %s", i, a.Name)
+				if _, err := fmt.Sscanf(name, "moe_logits_%d", &layer); err != nil {
+					return nil, fmt.Errorf("chain: part %d: output %s", i, name)
 				}
 				for _, n := range []string{fmt.Sprintf("moe_x_%d", layer), fmt.Sprintf("moe_o_%d", layer)} {
 					if t.outputs[n] == nil && t.inputs[n] == nil {
-						return nil, fmt.Errorf("chain: part %d outputs %s but no part has %s", i, a.Name, n)
+						return nil, fmt.Errorf("chain: part %d outputs %s but no part has %s", i, name, n)
 					}
 				}
 				hooks[p] = layer
@@ -446,12 +446,23 @@ func (t *tier) runExperts(ctx context.Context, layer int) error {
 // the one the input last picks (the program that reads prompts), else all.
 func (t *tier) stepRows(layer int) int {
 	rows := t.outShape[fmt.Sprintf("moe_x_%d", layer)][1]
-	if last := t.inputs["last"]; last != nil {
-		b := last.Bytes()
+	// the valid rows: up to the one last marks, else (a program of several tokens checking
+	// drafts, every row's logits: no last) those step_valid marks, so that a call without a draft
+	// runs its experts on its one row
+	in := t.inputs["last"]
+	if in == nil {
+		in = t.inputs["step_valid"]
+	}
+	if in != nil {
+		b := in.Bytes()
+		n := 0
 		for j := 0; 2*j+1 < len(b); j++ {
 			if b[2*j] != 0 || b[2*j+1] != 0 {
-				rows = j + 1
+				n = j + 1
 			}
+		}
+		if n > 0 && n <= rows {
+			rows = n
 		}
 	}
 	return rows
@@ -514,7 +525,7 @@ func (m *moe) runMany(ctx context.Context, layer int, xs, logits, out [][]byte, 
 	for c := range xs {
 		clear(out[c])
 		for r := range rows[c] {
-			xr, yr, ir, wr := m.decodeHostRow(xs[c], logits[c], r, lg)
+			xr, yr, ir, wr := m.decodeHostRow(xs[c], logits[c], r, lg, m.host.ChoiceBias(layer))
 			from, x, y, idx, w = append(from, at{c, r}), append(x, xr), append(y, yr), append(idx, ir), append(w, wr)
 			if len(from) == maxBatch {
 				if err := flush(); err != nil {
@@ -589,13 +600,13 @@ func (m *moe) runRows(ctx context.Context, mr *moeRows, ml *moeLayer, xs, logits
 }
 
 // decodeHostRow unpacks row r's hidden input and router logits from fp16 and selects its top-k experts.
-func (m *moe) decodeHostRow(xs, logits []byte, r int, lg []float32) (xr, yr []float32, ir []int, wr []float32) {
+func (m *moe) decodeHostRow(xs, logits []byte, r int, lg, bias []float32) (xr, yr []float32, ir []int, wr []float32) {
 	H, E, K := m.shape.Hidden, m.shape.Experts, m.shape.TopK
 	xr, yr = make([]float32, H), make([]float32, H)
 	vecops.F16ToF32(xr, xs[2*r*H:2*(r+1)*H])
 	vecops.F16ToF32(lg, logits[2*r*E:2*(r+1)*E])
 	ir, wr = make([]int, K), make([]float32, K)
-	m.routing.Choose(lg, nil, ir, wr)
+	m.routing.Choose(lg, bias, ir, wr)
 	return xr, yr, ir, wr
 }
 
@@ -611,7 +622,7 @@ func (m *moe) runHost(layer int, xs, logits, out []byte, rows int) error {
 	y := make([][]float32, rows)
 	lg := make([]float32, E)
 	for r := range rows {
-		x[r], y[r], idx[r], w[r] = m.decodeHostRow(xs, logits, r, lg)
+		x[r], y[r], idx[r], w[r] = m.decodeHostRow(xs, logits, r, lg, m.host.ChoiceBias(layer))
 	}
 	if err := m.host.Run(layer, x, idx, w, y); err != nil {
 		return fmt.Errorf("chain: layer %d's experts: %w", layer, err)

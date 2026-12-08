@@ -40,17 +40,17 @@ func TestRecipesNameModels(t *testing.T) {
 	}
 }
 
-// A model like another is made by its recipe: the same arguments of iron_export_lm.py, of its
+// A model that extends another without a recipe of its own is made by the other's recipe: the same arguments of iron_export_lm.py, of its
 // variants too.
-func TestRecipeOfLike(t *testing.T) {
-	if _, err := userFiles(t, "version: 1\nmodels:\n  my-gptoss:\n    like: gpt-oss-20b\n    tag: mine\n"); err != nil {
+func TestRecipeOfExtends(t *testing.T) {
+	if _, err := userFiles(t, "version: 1\nmodels:\n  my-gptoss:\n    extends: gpt-oss-20b\n    tag: mine\n"); err != nil {
 		t.Fatal(err)
 	}
 	base, _ := Lookup("gpt-oss-20b")
 	m, ok := Lookup("my-gptoss")
 	if !ok || m.Recipe != "gpt-oss-20b" || !slices.Equal(m.AMDExport, base.AMDExport) ||
 		!slices.Equal(m.On(24).AMDExport, base.On(24).AMDExport) || slices.Equal(m.On(24).AMDExport, m.AMDExport) {
-		t.Errorf("like gpt-oss-20b: recipe %q, %v, on 24 GB %v", m.Recipe, m.AMDExport, m.On(24).AMDExport)
+		t.Errorf("extends gpt-oss-20b: recipe %q, %v, on 24 GB %v", m.Recipe, m.AMDExport, m.On(24).AMDExport)
 	}
 }
 
@@ -105,8 +105,8 @@ func TestPinsOfVersion(t *testing.T) {
 
 // A pin of the version before a raise is not taken: the version's export is made or fetched.
 func TestPinOfOldVersionNotTaken(t *testing.T) {
-	base, _ := Lookup("Qwen3.5-0.8B")
-	export := "Qwen3.5-0.8B.amd-npu2-q6"
+	base, _ := Lookup("gemma-4-E2B-it")
+	export := "gemma-4-E2B-it.amd-npu2-q4"
 	base.Pins = map[string]map[string]Pin{cache.AMDTarget: {export: {At: fmt.Sprintf("v%d", base.Targets[cache.AMDTarget]), Digest: "sha256:" + strings.Repeat("0", 64)}}}
 	p := placeOf("iron-lm", base, cache.AMDTarget, export, map[string]string{"model": base.Name})
 	if p.pin == nil || p.pin.At != base.Pins[cache.AMDTarget][export].At {

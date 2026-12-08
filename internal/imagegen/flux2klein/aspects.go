@@ -21,20 +21,16 @@ func NPUGeneration(vendor string) string {
 }
 
 // NPUAspects are the picture sizes of m's export for vendor's NPU on generation gen: models.yaml
-// npu's sizes, with the generation's overrides, in the order of aspect.All.
+// npu's sizes, with the generation's overrides, by their aspect ratios' names, in the exports'
+// order (aspect.Sorted: the eight of aspect.All first, then a model's others, 1:2 or 21:9).
 func NPUAspects(m chat.Model, vendor, gen string) ([]aspect.Aspect, error) {
 	spec, ok := m.NPU[vendor]
 	if !ok {
 		return nil, fmt.Errorf("%s has no %s sizes in models.yaml (npu)", m.Name, vendor)
 	}
-	sizes := spec.SizesOn(gen)
-	out := make([]aspect.Aspect, 0, len(aspect.All))
-	for _, a := range aspect.All {
-		wh, ok := sizes[a.Name]
-		if !ok {
-			return nil, fmt.Errorf("%s: no %s size for %s in models.yaml (npu)", m.Name, vendor, a.Name)
-		}
-		out = append(out, aspect.Aspect{Name: a.Name, Width: wh[0], Height: wh[1]})
+	out := aspect.Sorted(spec.SizesOn(gen))
+	if len(out) == 0 {
+		return nil, fmt.Errorf("%s has no %s sizes in models.yaml (npu)", m.Name, vendor)
 	}
 	return out, nil
 }

@@ -1,7 +1,7 @@
 """gpt-oss (``gpt_oss``: openai/gpt-oss-20b) on IRON's shared decoder (``iron.lm``).
 
 An application of amd/IRON kept in bonsaiai (IRON has none for gpt-oss), exported by
-``iron_export_lm.py gptoss``. The structure follows transformers' modeling_gpt_oss.py (checked
+``iron_export_lm.py iron_gptoss_lm:GptOss``. The structure follows transformers' modeling_gpt_oss.py (checked
 against it in tools/ref/ref_gptoss.py):
 
 - 24 layers, ``sliding_attention`` (a window of 128 positions, its own included) and
@@ -44,7 +44,7 @@ from iron.operators.copy import Copy
 
 import iron_gptoss_moe as moe
 import iron_moe
-import iron_moeprobe
+import iron_moe_ops
 import iron_sinks
 
 HIDDEN, HP = 2880, 3072
@@ -659,13 +659,9 @@ class GptOss(CausalLM):
     def embed_on_host(self) -> None:
         """The token embeddings to the host (iron_hostple's embed.bin, a call's rows in
         embed_rows), as Qwen3.5's: 201088 x 3072 bf16 is 1.2 GB the device would pin."""
-        import iron_hostple
+        import iron_hostembed
 
-        c, m = self.config, self.model
-        embed = np.asarray(m.embed_tokens.weight).astype(bfloat16)
-        iron_hostple._TABLES.setdefault(id(self), {})[iron_hostple.EMBED] = embed
-        m.embed_tokens.weight = iron.param(np.zeros((1, c.hidden_size), bfloat16))
-        self.embed_rows = iron.state((c.prefill_chunk, c.hidden_size), bfloat16, name=iron_hostple.EMBED)
+        iron_hostembed.embed_on_host(self)
 
     def lookup(self, ids):
         shape = getattr(ids, "shape", ())

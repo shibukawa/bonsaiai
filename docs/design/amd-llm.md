@@ -17,24 +17,21 @@ All numbers are from a Ryzen AI 9 365 (Strix Point) unless noted.
 | `lfm3vl`, `lfm3audio`, `lfm3omni` | `iron_lfm3vl`, `iron_lfm3audio`, `iron_lfm3omni` | LFM3-VL-2B, LFM3-Audio-2B, LFM3-Omni-2B |
 | `plamo3` | `iron_plamo3.Plamo3` (BonsaiAI's) | PLaMo 3 Translate 0.8B, 2B, 8B |
 | `d1`, `d1omni` | `iron_d1.D1Vl`, `iron_d1.D1Omni` (BonsaiAI's) | d1-2B, d1-Omni-2B (System One decision models): LFM3-VL / Omni with the full attention layers bidirectional in the prompt chunk and the final hidden state out ([amd-npu-models.md](../amd-npu-models.md) 29) |
-| `ouro` | `iron_ouro.Ouro` (BonsaiAI's; IRON has none) | Ouro-1.4B-Thinking, evaluated, not in models.yaml ([model-estimation.md](../model-estimation.md)); 2.6B not exported |
 | `qwen35` | `iron_qwen35.Qwen35` (GDN: `iron_gdn.py`) | Qwen3.5-0.8B, 2B, 4B |
 | `qwen3`, `qwen2` | `iron_qwen3.Qwen3`, `iron_qwen3.Qwen2` (BonsaiAI's; IRON has none) | Qwen3-0.6B, 1.7B; Qwen2.5-Coder-7B-Instruct |
-| `lfm2moe` | `iron_lfm2moe.Lfm2Moe` (BonsaiAI's) | LFM2-8B-A1B (4 of 32 experts) |
 
 The current export lines are the `args` of `iron_export_lm.py` in [model-recipes.yaml](../../model-recipes.yaml):
 
 | Model | `iron_export_lm.py`'s args (but `{in}` `{out}`) |
 |---|---|
 | LFM3-1.7B / VL / Audio / Omni | `lfm3 / lfm3vl / lfm3audio / lfm3omni --max-seq-len 12288 --q4` |
-| Gemma 4 E2B, E4B | `gemma4 --max-seq-len 4096 --q4` (text only; the towers are not converted for the catalog) |
+| Gemma 4 E2B, E4B | `gemma4 --max-seq-len 131072 --q4` (E2B; text only; the towers are not converted for the catalog) |
 | PLaMo 3 Translate 0.8B / 2B / 8B | `plamo3 --max-seq-len 8192 --q4` |
 | d1-2B / d1-Omni-2B | `d1 / d1omni --max-seq-len 1024 --prefill-chunk 1024 --q4` (a question is one chunk from position 0) |
 | Qwen3.5-0.8B, 2B | `qwen35 --max-seq-len 4096 --q4 --mlp q6 --head q6 --verify 3` |
 | Qwen3.5-4B | `qwen35 --max-seq-len 4096 --q4` |
 | Qwen3-0.6B, 1.7B | `qwen3 --max-seq-len 4096 --q4 --mlp q8 --head q8 --verify 3` |
 | Qwen2.5-Coder-7B-Instruct | `qwen2 --max-seq-len 4096 --q4 --mlp q4 --head q4` |
-| LFM2-8B-A1B | `lfm2moe --max-seq-len 4096 --q4 --mlp q8 --head q8` (the experts q4nx) |
 
 Export names: `~/models/NAME.amd-npu2-q4` (or `NAME.amd-npu2`). On a machine with only AMD's NPU, `bonsaiai-chat -m NAME` picks it. `bonsaiai-chat -iron DIR` and `bonsaiai-agent -iron DIR` load an export directory; the tokenizer (`tokenizer.json`, PLaMo's `tokenizer.jsonl`) and the chat format come from it. Catalog flags such as `NoThink` do not apply to `-iron DIR` (pass `enable_thinking: false` in the request).
 
@@ -150,18 +147,16 @@ Current decode (q4 exports unless noted):
 |---|---|---|---|
 | LFM3-1.7B q4 | 226 | 16.8–16.9 tok/s | 1.64 GiB |
 | LFM3-VL-2B q4 | 226 | 15.6 tok/s (before the slots form) | 2.0–2.4 GiB (VL/Audio/Omni) |
-| Gemma 4 E2B q4 | 672 | 9.3 tok/s (107 ms) | 1775 MiB |
+| Gemma 4 E2B q4 | 507 | 11.0 tok/s (91.2 ms; 128K context) | 4103 MiB |
 | Gemma 4 E4B q4 | not rebuilt | 5.6 tok/s | 3.53 GB |
 | PLaMo 3 2B q4 GPTQ | | 89 ms (11.2 tok/s), under CPU load | 2.16 GiB |
 | PLaMo 3 0.8B q4 | | 40–48 ms (about 22 tok/s) | 599 MiB |
 | Qwen3.5-0.8B q6 | | 70.9 ms (14.1 tok/s) | 1069 MiB |
 | Qwen3.5-2B q6 | | about 120 ms (before the GDN zero-blob fix) | 1862 MiB |
 | Qwen3.5-4B q4 | | 157–162 ms (6.2 tok/s) | 3727 MiB |
-| Ouro-1.4B-Thinking q6 | | 268–357 ms (3.7–2.8 tok/s; 96 layer runs a token) | 2.79 GiB |
 | Qwen3-0.6B q8 | 314 before the fusions below | 41.6 ms (23 tok/s in bonsaiai-chat) | 1166 MiB |
 | Qwen3-1.7B q8 | | 68 ms (14.5 tok/s) | 2350 MiB |
 | Qwen2.5-Coder-7B q4 | | 169 ms (5.8 tok/s; its weights' reads) | 4989 MiB |
-| LFM2-8B-A1B (experts q4, the rest q8) | 45 commands | 53.8 ms (19.1 tok/s in bonsaiai-chat) | 5445 MiB |
 
 Energy: E2B q4 1.46 J/token, LFM3-1.7B q4 1.05 J/token (before the fusions).
 
@@ -270,7 +265,7 @@ KL(HF ‖ NPU) over 400 rows each of README / GPL-3 / wiki40b-ja (`ironlm -force
 | Qwen3.5-2B bf16 / q6 | 0.0009 / 0.0047 | 0.0017 / 0.019 | 0.0007 / 0.0062 |
 | Qwen3.5-4B q4 / q6 | 0.023 / 0.004 | 0.042 / 0.005 | 0.046 / 0.040 |
 
-Current fused exports, mean / median / p95 over 320 rows after 256 tokens: LFM3-1.7B q4 0.0643 / 0.0494 / 0.171 (top-1 86.6 %); LFM3-VL-2B q4 (text) 0.1188 / 0.0589 / 0.511; Qwen3.5-0.8B q6 0.0084 / 0.0074 / 0.020 (94.1 %); Gemma 4 E2B q4 0.1539 / 0.0684 / 0.600 (82.2 %).
+Current fused exports, mean / median / p95 over 320 rows after 256 tokens: LFM3-1.7B q4 0.0643 / 0.0494 / 0.171 (top-1 86.6 %); LFM3-VL-2B q4 (text) 0.1188 / 0.0589 / 0.511; Qwen3.5-0.8B q6 0.0084 / 0.0074 / 0.020 (94.1 %); Gemma 4 E2B q4 (128K, fused) 0.0909 / 0.0125 / 0.383 (top-1 89.7 %, README.md).
 
 - PLaMo 3 translation at q4: KL on the translation side 0.007–0.009; 36 of 44 sentences the same as bf16, the rest correct rewordings. PLaMo 3 0.8B GPTQ: 20/20 sentences as bf16.
 - LFM3 at q4: most error is the 4-bit MLP (0.031); attention and conv at q8 are nearly lossless (0.0004).
@@ -278,7 +273,7 @@ Current fused exports, mean / median / p95 over 320 rows after 256 tokens: LFM3-
 
 ## Qwen3, Qwen2 and LFM2-MoE (2026-11-28)
 
-`iron_qwen3.py` holds Qwen3 (q and k normed per head) and Qwen2 (q, k and v biased); `iron_lfm2moe.py` reuses its attention (LFM2's `q_layernorm`, `k_layernorm`) and LFM3's short convolution.
+`iron_qwen3.py` holds Qwen3 (q and k normed per head) and Qwen2 (q, k and v biased); `iron_lfm2moe.py` reused its attention (LFM2's `q_layernorm`, `k_layernorm`) and LFM3's short convolution. LFM2-8B-A1B and its exporter were removed later ([not-adopted/lfm2-moe.md](../not-adopted/lfm2-moe.md)); the notes on it below stay for what they found about MoE on the NPU.
 
 - **q8 against q6 on op-bound models.** Qwen3-0.6B's decode step was 63 ms at q6 and 50 ms at q8 (1.7B: 92 against 68 ms), and the GPL's KL 0.099 against 0.023 (1.7B: 0.081 against 0.019). q6's GEMV unpacks two planes a block and costs more than its fewer bytes save while a step is bound by operator switches. A q4 MLP broke Qwen3-1.7B (KL 1.31). Qwen3.5-0.8B and 2B (q6) may gain the same way: not measured yet.
 - **The head's rows on 8 columns.** Qwen3's vocabulary, 151936, is 2374 blocks of 64 (2 × 1187), so its QGEMV ran on 2 columns. The quantized head is padded with zero rows to a multiple of 512 (`HEAD_ALIGN`), Sample draws from the vocabulary's rows (`Qwen3.draw`), and BonsaiAI reads `vocab_size` of the output. `iron_verify` takes the head's own width for the last row.
@@ -302,9 +297,8 @@ Current fused exports, mean / median / p95 over 320 rows after 256 tokens: LFM3-
 ## Porting notes
 
 - **LFM3** (`iron_lfm3.py`): conv layer = `in_proj` split B, C, x; `CausalConv1d` (width 7) on B·x with state in `Checkpoints`; × C; `out_proj`. Full attention: per-head q/k RMSNorm, RoPE with the back half of frequencies zero ("zero-tail"), per-head sigmoid gate as `gate_proj` rows repeated per head column and an elementwise product. Sliding layers: window 256, θ 10000. Sandwich norm, SwiGLU, final `embedding_norm`, tied head.
-- **PLaMo 3** (`iron_plamo3.py`, check: `iron_plamo3_check.py`): RMSNorm `(offset + w)·x` with per-norm offsets (1; after attention 1/5; after MLP 1/5^1.5) added into the weights in float32 then rounded to bf16. One layer in 8 global (7, 15, 23), others a 2048 window. Window RoPE θ 10000; global θ 10⁶ with YaRN (factor 256, original 4096, beta 32/1; built from `rope_scaling_factor` and `initial_context_length`, not config.json's `rope_parameters`), `rope_attention_scaling` 0.1 ln 256 + 1. Untied `lm_head`, no embedding scale. Tokenizer and PFML3 chat format: [LLM models](llm-models.md).
-- **Ouro** (`iron_ouro.py`): a looped decoder, its 24 layers run four times a token with the same weights ([LLM models](llm-models.md)). IRON's `SandwichLayer` with Ouro's norms renamed (`input_layernorm_2` → `post_attention_layernorm`, `post_attention_layernorm` → `pre_feedforward_layernorm`, `post_attention_layernorm_2` → `post_feedforward_layernorm`). `self.layers` is `model.layers` four times; `Ouro.layer` gives a pass after the first its own `KVCache` through the call (`call.ouro_cache`, buffers `passes.P.layers.L.cache.keys`, which the runtime reads as KV caches by `.cache.`) and runs `model.norm` after a pass's last layer. The weights stay in the banks once (IRON's `walk` takes a module once). The checkpoint's `model.early_exit_gate` is taken out of the tree (IRON refuses extra weights). q6 MLP and head with gate and up as one table (`QGEMVGlu`, `BONSAIAI_OURO_FUSE_GLU=0`), q8 attention: host rounding KL over the five evaluation texts (`q4_gptq.py ouro --method rtn`, transformers 4.54) q4 0.130, q6 0.013, q8 0.0012. Context 2048: the caches are 96 layers × 8 KiB a position (1.6 GB at 2048), the banks 2.86 GB; export 43–48 s, peak RSS 7.7 GB. A prompt chunk's command starts every 12 layer runs (`install_cuts`, `BONSAIAI_OURO_LAYERS_PER_COMMAND`): the passes read the same weights, so IRON's cuts (by a command's scratchpad words) never came, and a chunk was one command of 233 MB of control code (160 MB in bf16), which the 64 MiB device heap refused (`control code buffer: CREATE_BO: resource temporarily unavailable`; other exports' largest command is 37 MB). Now 8 commands of about 29 MB; the decode step stays one (36 MB). On a Ryzen AI 9 365 (2026-11-22): against Hugging Face (`ironlm -forced` on readme.md, 256 + 64 tokens, `forced_logits.py` with transformers 4.54) q6 KL 0.026 / median 0.0036 / p95 0.108, top-1 98.4 %; bf16 KL 0.0022, 98.4 %. q6 decode 268 ms a token at 300 (3.6–3.7 tokens/s), 312 ms at 1024, 357 ms at 2047; bf16 321 ms. A chunk of 1024 2.50 s from 0, 3.11 s from 1024 (409 / 329 tokens/s; each command well under the 2 s limit). Pinned 2.79 GiB (`drm-total-memory`), process 0.82 GB, load 1.1 s. bonsaiai-chat runs it (3.6 tokens/s greedy).
-- **Gemma 4**: IRON's application; BonsaiAI replaces the prompt forward (`Gemma4Tail`) and moves PLE and embeddings to the host (`iron_hostple`). Model name stays `Gemma4` (`bonsaiai_name`), which picks the chat format.
+- **PLaMo 3** (`iron_plamo3.py`, check: `probes/iron_plamo3_check.py`): RMSNorm `(offset + w)·x` with per-norm offsets (1; after attention 1/5; after MLP 1/5^1.5) added into the weights in float32 then rounded to bf16. One layer in 8 global (7, 15, 23), others a 2048 window. Window RoPE θ 10000; global θ 10⁶ with YaRN (factor 256, original 4096, beta 32/1; built from `rope_scaling_factor` and `initial_context_length`, not config.json's `rope_parameters`), `rope_attention_scaling` 0.1 ln 256 + 1. Untied `lm_head`, no embedding scale. Tokenizer and PFML3 chat format: [LLM models](llm-models.md).
+- **Gemma 4**: IRON's application; BonsaiAI replaces the prompt forward (`Gemma4Tail`) and moves PLE (`iron_gemma4ple`) and embeddings (`iron_hostple`) to the host. Model name stays `Gemma4` (`bonsaiai_name`), which picks the chat format.
 - **Qwen3.5 dense**: see [Qwen](llm-qwen.md) for the model; GDN operator details are shared with Qwen3.6 ([MoE](moe.md)).
 
 ## Checking a port

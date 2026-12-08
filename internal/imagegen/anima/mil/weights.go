@@ -80,6 +80,20 @@ func (w *Weights) find(name string) (*source, string, error) {
 	return nil, "", fmt.Errorf("anima: no checkpoint holds %s", name)
 }
 
+// Names are the names of every tensor w reads, as Get takes them (dit.blocks.0.mlp.layer1.weight,
+// qwen.layers.0.mlp.up_proj.weight, vae....).
+func (w *Weights) Names() []string {
+	var out []string
+	for _, s := range w.files {
+		for _, n := range s.f.Names() {
+			if rest, ok := strings.CutPrefix(n, s.strip); ok {
+				out = append(out, s.prefix+rest)
+			}
+		}
+	}
+	return out
+}
+
 // Get returns a tensor as float32 and its shape.
 func (w *Weights) Get(name string) ([]float32, []int, error) {
 	s, full, err := w.find(name)

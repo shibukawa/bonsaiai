@@ -15,10 +15,10 @@ import (
 )
 
 // AppleConvert is the apple.convert of model name's recipe (model-recipes.yaml: its own, or
-// that of the model it is like) and the recipe's model, which errors of its values name: what
+// that of the model it extends) and the recipe's model, which errors of its values name: what
 // its Core AI conversion is made with. It fails when the model has no recipe.
 func AppleConvert(name string) (recipe.Convert, string, error) {
-	f, err := recipe.Builtin()
+	f, err := recipe.Get()
 	if err != nil {
 		return nil, "", err
 	}
@@ -50,6 +50,10 @@ func staleExport(export string) bool {
 	}
 	m, ok := Lookup(e.Model)
 	if !ok {
+		return false
+	}
+	if pin, ok := PinOfEntry(e); ok && pin.Export != "" && pin.Digest == e.Digest() {
+		// the export a slot's pin names: the pin decides, not the version the recipe gives now
 		return false
 	}
 	want := m.Targets[cache.CoreAITarget]
@@ -116,12 +120,64 @@ func ConvertInt(ctx context.Context, path, key string) (int, error) {
 	return c.Int(by, key)
 }
 
-// ConvertFormat is the weight format (apple.convert's format) a conversion into path for
-// backend writes, of the model ctx is for (ConvertOf): the recipe's for Core AI, else code's
-// (what other backends write).
+// ConvertFormat is the weight format a conversion into path for backend writes, of the model ctx
+// is for (ConvertOf): the recipe's format, apple.convert's for Core AI and intel.convert's for
+// Intel's NPU, else code's (Core ML's, and Intel's of a model whose recipe gives none).
 func ConvertFormat(ctx context.Context, path, backend, code string) (string, error) {
-	if backend != CoreAITarget {
-		return code, nil
+	switch backend {
+	case CoreAITarget:
+		return ConvertString(ctx, path, "format")
+	case llm.BackendIntel:
+		c, by, err := IntelConvertOf(ctx, path)
+		if err != nil {
+			return "", err
+		}
+		if _, ok := c["format"]; !ok {
+			return code, nil
+		}
+		return c.String(by, "format")
 	}
-	return ConvertString(ctx, path, "format")
+	return code, nil
+}
+
+// IntelConvert is the intel.convert of model name's recipe (its own, or that of the model it is
+// like) and the recipe's model, which errors of its values name: what its conversion for Intel's
+// NPU is made with. Empty (no error) when the recipe gives none: the code's values then.
+func IntelConvert(name string) (recipe.Convert, string, error) {
+	f, err := recipe.Get()
+	if err != nil {
+		return nil, "", err
+	}
+	by := name
+	if m, ok := Lookup(name); ok && m.Recipe != "" {
+		by = m.Recipe
+	}
+	return f.IntelConvertOf(by), by, nil
+}
+
+// QualcommConvert is the qualcomm.convert of model name's recipe (its own, or the one models.yaml's
+// recipe names), and the recipe's name; empty when it has none.
+func QualcommConvert(name string) (recipe.Convert, string, error) {
+	f, err := recipe.Get()
+	if err != nil {
+		return nil, "", err
+	}
+	by := name
+	if m, ok := Lookup(name); ok && m.Recipe != "" {
+		by = m.Recipe
+	}
+	return f.QualcommConvertOf(by), by, nil
+}
+
+// IntelConvertOf is IntelConvert of the model ctx is for, as ConvertOf finds it; empty for a
+// conversion of no model known (one by hand).
+func IntelConvertOf(ctx context.Context, path string) (recipe.Convert, string, error) {
+	m, ok := ctx.Value(modelKey{}).(Model)
+	if !ok && path != "" {
+		m, _, ok = modelOfDir(path)
+	}
+	if !ok {
+		return recipe.Convert{}, "", nil
+	}
+	return IntelConvert(cmp.Or(m.Recipe, m.Name))
 }

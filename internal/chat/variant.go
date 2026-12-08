@@ -5,6 +5,9 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/shibukawa/bonsaiai/internal/catalog"
+	"github.com/shibukawa/bonsaiai/internal/llm/decode"
 )
 
 // RunEntry is a model's or a variant's fields of Run in a definition file.
@@ -15,12 +18,31 @@ type RunEntry struct {
 	Paged   *int    `yaml:"paged"`
 	Tier    *string `yaml:"tier"`
 	Codes   *string `yaml:"codes"`
+	Experts *string `yaml:"experts"`
+	KV      *string `yaml:"kv"`
 }
 
 // variantEntry is a variant in a definition file: variants: {16: {memory: 2.3, prefill: auto}}.
 type variantEntry struct {
 	Memory   *PerVendor `yaml:"memory"`
 	RunEntry `yaml:",inline"`
+	// Export is the pinned export the variant runs, by target (the model's export).
+	Export map[string]string `yaml:"export"`
+	// Settings change the model's settings (Variant.Settings): any kind of model, a value or a
+	// table by vendor (settings: {format: {qualcomm: fp16}}).
+	Settings map[string]catalog.Setting `yaml:"settings"`
+}
+
+// toRunExports checks a model's or a variant's export: each a target's export the model pins.
+func toRunExports(pins map[string]map[string]Pin, raw map[string]string) (map[string]string, error) {
+	out := map[string]string{}
+	for target, name := range raw {
+		if _, ok := pins[target][name]; !ok {
+			return nil, fmt.Errorf("%s: %s is not an export the model pins (exports.%s)", target, name, target)
+		}
+		out[target] = name
+	}
+	return out, nil
 }
 
 // toRun checks a definition's fields of Run.
@@ -50,6 +72,17 @@ func toRun(e RunEntry) (Run, error) {
 		r.Codes = strings.TrimSpace(*e.Codes)
 		if _, err := hex.DecodeString(r.Codes); err != nil || len(r.Codes) != 8 {
 			return r, fmt.Errorf("codes %q is not the 8 hex digits of a codes directory's hash", r.Codes)
+		}
+	}
+	if e.Experts != nil {
+		if r.Experts = strings.TrimSpace(*e.Experts); r.Experts == "" {
+			return r, fmt.Errorf("experts is empty (mxfp4 for the checkpoint's)")
+		}
+	}
+	if e.KV != nil {
+		r.KV = strings.TrimSpace(*e.KV)
+		if f, err := decode.ParseKVFormat(r.KV); err != nil || f == decode.KVChunks {
+			return r, fmt.Errorf("kv %q is not f16, int8 or int4", r.KV)
 		}
 	}
 	if e.Tier != nil {
@@ -91,7 +124,18 @@ func toVariants(m Model, es map[int]*variantEntry) (map[int]Variant, error) {
 		if e.Memory != nil {
 			v.Memory = *e.Memory
 		}
-		if v.Memory == nil && r.Zero() {
+		if e.Export != nil {
+			if v.RunExports, err = toRunExports(m.Pins, e.Export); err != nil {
+				return nil, fmt.Errorf("variant of %d GB: export: %w", gb, err)
+			}
+		}
+		for k, set := range e.Settings {
+			if k == "" || len(set) == 0 {
+				return nil, fmt.Errorf("variant of %d GB: settings %q gives nothing", gb, k)
+			}
+		}
+		v.Settings = e.Settings
+		if v.Memory == nil && r.Zero() && v.RunExports == nil && v.Settings == nil {
 			return nil, fmt.Errorf("variant of %d GB gives nothing", gb)
 		}
 		out[gb] = v

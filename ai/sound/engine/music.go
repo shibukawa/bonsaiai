@@ -9,7 +9,6 @@ import (
 	"math/rand/v2"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/shibukawa/bonsaiai"
@@ -22,12 +21,13 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/llm/chain"
 	"github.com/shibukawa/bonsaiai/internal/music"
 	"github.com/shibukawa/bonsaiai/internal/notes"
+	"github.com/shibukawa/bonsaiai/internal/syncx"
 )
 
 // musicGenerator is a music model of the engine (sound.MusicGenerator's). It runs one request
-// at a time; others wait.
+// at a time; others wait, told who is using it (bonsaiaid's clients that share it).
 type musicGenerator struct {
-	mu   sync.Mutex
+	turn syncx.Turn
 	g    *music.Generator
 	p    music.Paths
 	dev  *bonsaiai.Device // the generator's (AMD's NPU: its decoder's)
@@ -50,23 +50,30 @@ func prepareMusic(e airole.PrepareEnv) (f airole.Files, err error) {
 	cpu := e.NPU.CPU(e.Model)
 	amd := e.NPU.AMD() && !cpu
 	backend := llm.BackendCoreML // what the CPU interpreter runs, the language model's on AMD's NPU
-	if !cpu && !amd {
+	// (and the Core ML packages bonsaiai-dev models package makes for those: NPU.Format coreml)
+	if !cpu && !amd && e.NPU.Format != llm.BackendCoreML {
 		if backend, err = programFormat(e.NPU); err != nil {
 			return f, err
 		}
 	}
-	p, err := music.Prepare(e.Ctx, music.Setup{Dir: e.Dir, Repo: e.Model.Source(), Format: e.Model.Settings["format"],
-		Backend: backend, Log: e.Log, Text: true, AudioStyle: true, Encoder: true})
+	var iron, bundle string
+	if amd {
+		// the export is the model's of the definitions: a weight format of the language
+		// model does not change the decoder. It holds what the host reads of the repository
+		// (music.AMDWhole): none of its files downloaded then
+		if iron, err = music.PrepareAMD(chat.WithModel(e.Ctx, e.Base), e.Base, e.Log); err != nil {
+			return f, err
+		}
+		if music.AMDWhole(iron) {
+			bundle = iron
+		}
+	}
+	p, err := music.Prepare(e.Ctx, music.Setup{Name: e.Model.Name, Dir: e.Dir, Repo: e.Model.Source(), Format: e.Model.Settings["format"],
+		Backend: backend, Log: e.Log, Text: true, AudioStyle: true, Encoder: true, Bundle: bundle})
 	if err != nil {
 		return f, err
 	}
-	if amd {
-		// the export is the model's of the definitions: a weight format of the language
-		// model does not change the decoder
-		if p.IronDecoder, err = music.PrepareAMD(chat.WithModel(e.Ctx, e.Base), e.Base, e.Log); err != nil {
-			return f, err
-		}
-	}
+	p.IronDecoder = iron
 	for name, path := range musicPaths(&p) {
 		f.Set(name, *path)
 	}
@@ -123,8 +130,8 @@ func musicPaths(p *music.Paths) map[string]*string {
 }
 
 func (m *musicGenerator) Where() string {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	unlock, _ := m.turn.Lock(context.Background(), "", "reading where it runs", nil) // after the call running
+	defer unlock()
 	g := m.g
 	switch {
 	case m.cpu:
@@ -168,8 +175,11 @@ func (m *musicGenerator) Style(ctx context.Context, parts ...sound.Style) (sound
 	if len(parts) == 0 {
 		return sound.StyleResult{}, errors.New("sound: a style of no parts")
 	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	unlock, err := m.turn.LockFor(ctx, m.model, "reading a style")
+	if err != nil {
+		return sound.StyleResult{}, err
+	}
+	defer unlock()
 	t0 := time.Now()
 	if m.st == nil {
 		st, err := music.OpenStyler(ctx, m.side, m.p)
@@ -346,8 +356,11 @@ func (m *musicGenerator) generate(ctx context.Context, o sound.MusicOptions, sta
 			o.Progress(pr)
 		}
 	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	unlock, err := m.turn.LockFor(ctx, m.model, "generating music")
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	g := m.g
 	r := rand.New(rand.NewPCG(o.Seed, o.Seed^0x9e3779b97f4a7c15))
 	base := music.NewConditioning(codes, music.Guidance(*o.Guidance), drum)
@@ -469,8 +482,8 @@ func (m *musicGenerator) generate(ctx context.Context, o sound.MusicOptions, sta
 }
 
 func (m *musicGenerator) Close() error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	unlock, _ := m.turn.Lock(context.Background(), "", "closing", nil) // after the call running
+	defer unlock()
 	if m.st != nil {
 		m.st.Close()
 		m.st = nil

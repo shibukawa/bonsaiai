@@ -116,6 +116,16 @@ func LinearFormat(f string) (bits, block int, ok bool) {
 // NoLayers in Options.Layers builds no layer (the part before layer 0's attention, PlanPaged).
 const NoLayers = -1
 
+// SharedExpert in Options.Layers builds only layer Start's shared expert as an independent part
+// so the NPU can overlap it with the CPU's routed experts (BONSAIAI_DEV=moe.parallel-shared=1).
+const SharedExpert = -2
+
+// SharedRouted is implemented by a Routed model whose layers have a shared expert that can be
+// split into an independent NPU part (SharedExpert) overlapping CPU routed experts.
+type SharedRouted interface {
+	HasSharedExpert() bool
+}
+
 // Options select what to build. They are common to all architectures; settings that only one
 // architecture has go in Params.
 type Options struct {
@@ -177,7 +187,7 @@ type Options struct {
 	// "uniform" scales each block by its largest weight.
 	Quant string
 	// Codes is a directory of lookup tables and indices chosen against the activations
-	// (tools/amd/q4_gptq.py's GPTQ, internal/palette.Codes): the lutN weights it names take
+	// (tools/amd/gptq/q4_gptq.py's GPTQ, internal/palette.Codes): the lutN weights it names take
 	// them instead of Quant's fitting; the others are fitted as usual. Empty: none.
 	Codes string
 	// Backend is the runtime the program is written for: "coreml" (the default, an .mlpackage)

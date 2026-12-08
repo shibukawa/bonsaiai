@@ -76,3 +76,52 @@ func BenchmarkDequantizeF16(b *testing.B) {
 		DequantizeF16(dst, w, e)
 	}
 }
+
+func TestDequantizeInt8(t *testing.T) {
+	w := make([]byte, 16*16)
+	for i := range w {
+		w[i] = byte(i)
+	}
+	// Mix exponent differences d = 0..10 including d >= 7 (zeroed)
+	e := []byte{130, 129, 128, 127, 126, 125, 124, 123, 120, 130, 128, 127, 126, 125, 124, 122}
+	dst := make([]byte, 16*32)
+	wantF32 := make([]float32, 16*32)
+
+	rowScale := DequantizeInt8(dst, w, e)
+	Dequantize(wantF32, w, e)
+
+	var dot, na, nb float64
+	for i, wf := range wantF32 {
+		got := float32(int8(dst[i])) * rowScale
+		dot += float64(got) * float64(wf)
+		na += float64(got) * float64(got)
+		nb += float64(wf) * float64(wf)
+	}
+	cos := dot / math.Sqrt(na*nb)
+	if cos < 0.9998 {
+		t.Fatalf("DequantizeInt8 cosine = %.6f, want >= 0.9998", cos)
+	}
+
+	// Verify d >= 7 blocks are zeroed.
+	for i := 7 * 32; i < 9*32; i++ {
+		if dst[i] != 0 {
+			t.Fatalf("expected zero for d>=7 at %d, got %d", i, int8(dst[i]))
+		}
+	}
+}
+
+func BenchmarkDequantizeInt8(b *testing.B) {
+	const rows, cols = 1024, 2048
+	nb := rows * (cols / 32)
+	w := make([]byte, nb*16)
+	e := make([]byte, nb)
+	for i := range e {
+		e[i] = 121
+	}
+	dst := make([]byte, rows*cols)
+	b.SetBytes(int64(len(dst)))
+	b.ResetTimer()
+	for range b.N {
+		DequantizeInt8(dst, w, e)
+	}
+}

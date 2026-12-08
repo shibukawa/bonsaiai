@@ -1,5 +1,5 @@
 // Package ming draws pictures with inclusionAI's Ming-Image-0.2-Design on AMD's NPU: its language
-// model (Ling, the export of tools/amd/iron_export_lm.py bailing in text/) as the text encoder, its
+// model (Ling, the export of tools/amd/iron_export_lm.py iron_bailing:Bailing in text/) as the text encoder, its
 // DiT and VAE (tools/amd/iron_ming_dit.py) in the same export.
 //
 // A picture: the prompt in Ming's chat template through Ling, hidden states 5, 12 and 20 of its
@@ -28,6 +28,7 @@ import (
 
 	"github.com/shibukawa/bonsaiai"
 	"github.com/shibukawa/bonsaiai/internal/imagegen/anima"
+	"github.com/shibukawa/bonsaiai/internal/imagegen/hostmath"
 	"github.com/shibukawa/bonsaiai/internal/llm/iron"
 	"github.com/shibukawa/bonsaiai/internal/pixels"
 	"github.com/shibukawa/bonsaiai/internal/tokenizer"
@@ -346,7 +347,7 @@ func (p *Pipeline) imageRows(m *iron.Model, ids []int32, first int, v *Vision) e
 		if 2*rows*ropeWidth > rp.Bytes {
 			return fmt.Errorf("ming: %d RoPE rows for %s of %d bytes", rows, ropeRowsBuffer, rp.Bytes)
 		}
-		if err := m.WriteBuffer("prompt", ropeRowsBuffer, 0, toBF16(ang[start*ropeWidth:(start+rows)*ropeWidth])); err != nil {
+		if err := m.WriteBuffer("prompt", ropeRowsBuffer, 0, hostmath.ToBF16(ang[start*ropeWidth:(start+rows)*ropeWidth])); err != nil {
 			return err
 		}
 		if v == nil {
@@ -357,7 +358,7 @@ func (p *Pipeline) imageRows(m *iron.Model, ids []int32, first int, v *Vision) e
 		if a >= b {
 			return nil
 		}
-		return m.WriteBuffer("prompt", iron.EmbedTable, 2*(a-start)*E, toBF16(v.rows[(a-first)*E:(b-first)*E]))
+		return m.WriteBuffer("prompt", iron.EmbedTable, 2*(a-start)*E, hostmath.ToBF16(v.rows[(a-first)*E:(b-first)*E]))
 	}
 	return nil
 }
@@ -512,7 +513,7 @@ func (p *Pipeline) generate(ctx context.Context, cond Cond, x, ref []float32, si
 	if err != nil {
 		return nil, fmt.Errorf("ming: %w", err)
 	}
-	capRows, err := run(ctx, cg, map[string][]byte{"conn": toBF16(p.conn), "h": toBF16(h), "angles": toBF16(c.angles(capPos))},
+	capRows, err := run(ctx, cg, map[string][]byte{"conn": hostmath.ToBF16(p.conn), "h": hostmath.ToBF16(h), "angles": hostmath.ToBF16(c.angles(capPos))},
 		map[string]int64{"nk": int64(nCap)})
 	cg.Close()
 	if err != nil {
@@ -563,8 +564,8 @@ func (p *Pipeline) generate(ctx context.Context, cond Cond, x, ref []float32, si
 		}
 		return g.Reload()
 	}
-	imgAng := toBF16(c.angles(imgPos))
-	jointAng := toBF16(c.angles(append(append([][3]float64{}, imgPos...), capPos...)))
+	imgAng := hostmath.ToBF16(c.angles(imgPos))
+	jointAng := hostmath.ToBF16(c.angles(append(append([][3]float64{}, imgPos...), capPos...)))
 	steps, nb := p.m.Time.Mods[0], p.m.Time.Mods[1]
 	var tUse, tRun time.Duration
 	group := func(g *iron.Graph, h []byte, first, n int, ang []byte, nk, i int) ([]byte, error) {
@@ -583,7 +584,7 @@ func (p *Pipeline) generate(ctx context.Context, cond Cond, x, ref []float32, si
 			}
 			var err error
 			t := time.Now()
-			if h, err = run(ctx, g, map[string][]byte{"x": h, "mods": toBF16(m), "angles": ang}, map[string]int64{"nk": int64(nk)}); err != nil {
+			if h, err = run(ctx, g, map[string][]byte{"x": h, "mods": hostmath.ToBF16(m), "angles": ang}, map[string]int64{"nk": int64(nk)}); err != nil {
 				return nil, err
 			}
 			tRun += time.Since(t)
@@ -605,7 +606,7 @@ func (p *Pipeline) generate(ctx context.Context, cond Cond, x, ref []float32, si
 			rows = append(rows[:N*L], c.patchify(ref)[:N*L]...)
 			rows = append(rows, make([]float32, (ce.ImageRows-2*N)*L)...)
 		}
-		img, err := run(ctx, in, map[string][]byte{"x": toBF16(rows)}, nil)
+		img, err := run(ctx, in, map[string][]byte{"x": hostmath.ToBF16(rows)}, nil)
 		if err != nil {
 			return nil, fmt.Errorf("ming: step %d: dit_in: %w", i, err)
 		}
@@ -624,11 +625,11 @@ func (p *Pipeline) generate(ctx context.Context, cond Cond, x, ref []float32, si
 		if err := reload(out); err != nil {
 			return nil, fmt.Errorf("ming: step %d: %w", i, err)
 		}
-		vb, err := run(ctx, out, map[string][]byte{"x": joint[:2*P*E], "scale": toBF16(p.time[fo : fo+E])}, nil)
+		vb, err := run(ctx, out, map[string][]byte{"x": joint[:2*P*E], "scale": hostmath.ToBF16(p.time[fo : fo+E])}, nil)
 		if err != nil {
 			return nil, fmt.Errorf("ming: step %d: dit_out: %w", i, err)
 		}
-		c.unpatchify(fromBF16(vb[:2*N*L]), v)
+		c.unpatchify(hostmath.FromBF16s(vb[:2*N*L]), v)
 		dt := float32(sig[i+1] - sig[i])
 		for j := range x { // Ming's pipeline's step on minus the DiT's output
 			x[j] -= dt * v[j]
@@ -789,26 +790,4 @@ func readF32(path string) ([]float32, error) {
 		out[i] = math.Float32frombits(binary.LittleEndian.Uint32(b[4*i:]))
 	}
 	return out, nil
-}
-
-func bf16(x float32) uint16 {
-	b := math.Float32bits(x)
-	if b&0x7fffffff > 0x7f800000 {
-		return uint16(b>>16) | 0x40
-	}
-	return uint16((b + 0x7fff + (b>>16)&1) >> 16)
-}
-
-func toBF16(xs []float32) []byte {
-	b := make([]byte, 2*len(xs))
-	for i, x := range xs {
-		binary.LittleEndian.PutUint16(b[2*i:], bf16(x))
-	}
-	return b
-}
-
-func fromBF16(b []byte) []float32 {
-	out := make([]float32, len(b)/2)
-	vecops.BF16ToF32(out, b)
-	return out
 }

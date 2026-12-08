@@ -12,7 +12,10 @@
 //
 // A small model needs guards more than rules: edit and write want the file read first, the
 // thinking is closed at a budget, a call made again is not run, and an answer repeated is the
-// end of the task.
+// end of the task. A check (Config.Check, or a command the model registers with the tool
+// check) runs after every round that changed a file, its result goes with that round's, an
+// answer while it fails is sent back once (after parmanu, github.com/dadwritestech/parmanu),
+// and a task that ends while it fails says so (ErrCheck).
 package coding
 
 import (
@@ -91,6 +94,16 @@ type Config struct {
 	ReadLines, ReadBytes, TailLines, TailBytes int
 	// Timeout is the default time a command may take. Default 60 seconds.
 	Timeout time.Duration
+	// Check is a command that tells whether the work is right, such as go test ./...: it runs
+	// after every round of calls that changed a file, and its result goes with theirs. An answer
+	// while it fails is sent back once, to fix the code or say why the check is wrong. A task
+	// that ends while it fails returns ErrCheck with the answer. The tool check lets the model
+	// register its own for a task. Default: none.
+	Check string
+	// CheckFound says that nobody gave Check: it was found for the directory (DetectCheck).
+	// Allow is then asked before its first run, as before a command of bash, and a check that
+	// is not allowed, or does not finish in Timeout, is not run again in the session.
+	CheckFound bool
 	// Allow is asked before a tool that writes or runs anything runs, with the call; nil allows
 	// everything. ctx is the task's: it ends when the task is stopped.
 	Allow func(ctx context.Context, c Call) bool
@@ -119,7 +132,8 @@ type Config struct {
 	CoreChars int
 	// Found is the most notes found for a task. Default 3; negative for none.
 	Found int
-	// Dump is a directory where each request is written as JSON ("" for none).
+	// Dump is a directory where each request is written as JSON ("" for none), made when it
+	// is not there.
 	Dump string
 	// Log receives warnings (nil for none).
 	Log io.Writer
@@ -206,6 +220,10 @@ var (
 	ErrLoop = errors.New("coding: the model repeats the same call")
 	// ErrSearches says that the task used all its searches without an answer.
 	ErrSearches = errors.New("coding: the model kept searching")
+	// ErrCheck says that the task ended while its check failed (Config.Check, or the one the
+	// model registered): the answer is returned with it, and is not to be believed where it
+	// says that the work is done.
+	ErrCheck = errors.New("coding: the check still fails")
 )
 
 // nudge is the result of a call the model just made, the second time.
@@ -224,18 +242,23 @@ const searchesUp = "No more searches in this task. Answer from the results above
 // Session is a conversation with the agent: a task and the tasks after it share it until
 // Reset.
 type Session struct {
-	cfg    Config
-	m      Model
-	tools  []*Tool
-	decls  []text.Tool
-	msgs   []text.Message
-	folded map[int]bool    // tool messages shortened to fit the context
-	core   []memory.Note   // the notes in the system prompt
-	task   string          // the task at hand, whose words pick the lines a fold keeps
-	seen   map[string]bool // files read (or written) in this conversation, by absolute path
-	start  time.Time
-	n      int // requests, for Dump
-	calls  int // tool calls run, for Call.ID
+	cfg     Config
+	m       Model
+	tools   []*Tool
+	decls   []text.Tool
+	msgs    []text.Message
+	folded  map[int]bool    // tool messages shortened to fit the context
+	core    []memory.Note   // the notes in the system prompt
+	task    string          // the task at hand, whose words pick the lines a fold keeps
+	seen    map[string]bool // files read (or written) in this conversation, by absolute path
+	check   string          // the task's check command ("" for none)
+	failed  string          // the check's last result when it failed ("" when it passed or has not run)
+	asked   bool            // Allow has been asked for the found check (Config.CheckFound)
+	dropped bool            // the found check does not run in this session any more
+	change  bool            // a call of the round changed a file
+	start   time.Time
+	n       int // requests, for Dump
+	calls   int // tool calls run, for Call.ID
 }
 
 // New makes a session of the model with the config.
@@ -345,6 +368,11 @@ func (s *Session) Run(ctx context.Context, task string, ev Events) (string, erro
 	same := 0                                     // rounds the call has been made in a row
 	first := s.cfg.SearchFirst && s.has("search") // the round to come must be a search
 	searches := 0                                 // searches run in this task
+	s.check, s.failed = s.cfg.Check, ""
+	if s.dropped {
+		s.check = ""
+	}
+	sentBack := false // an answer while the check failed has been sent back
 	for range s.cfg.Steps {
 		if err := s.fit(ctx); err != nil {
 			return "", err
@@ -379,14 +407,27 @@ func (s *Session) Run(ctx context.Context, task string, ev Events) (string, erro
 		if len(c.ToolCalls) > 0 && similar(c.Text, prev) {
 			msg.ToolCalls = nil // the answer is final; the calls are a habit
 			s.msgs = append(s.msgs, msg)
-			return c.Text, nil
+			return s.end(c.Text)
 		}
 		s.msgs = append(s.msgs, msg)
 		if len(c.ToolCalls) == 0 {
 			if c.Finish == "length" {
 				return c.Text, ErrCut
 			}
-			return c.Text, nil
+			if s.failed != "" && !sentBack {
+				// a small model says that its change works without reading the check's result.
+				// Sent back once: allowed again after each change (3 times at most), Gemma 4
+				// E2B was sent back a second time in 1 of 13 tasks and came to a passing check
+				// in 1 of them, no more than with one (2 of 9).
+				sentBack = true
+				if ev.Note != nil {
+					ev.Note("the check still fails; the answer is sent back")
+				}
+				s.msgs = append(s.msgs, text.Message{Role: "user", Text: fmt.Sprintf(stillFails, s.check)})
+				prev = ""
+				continue
+			}
+			return s.end(c.Text)
 		}
 		prev = c.Text
 		if sig := signature(c.ToolCalls); sig == prevCall {
@@ -395,6 +436,7 @@ func (s *Session) Run(ctx context.Context, task string, ev Events) (string, erro
 			prevCall, same = sig, 0
 		}
 		refused := false // a search past the limit
+		s.change = false
 		for _, tc := range c.ToolCalls {
 			if ctx.Err() != nil {
 				s.msgs = s.msgs[:start]
@@ -412,6 +454,9 @@ func (s *Session) Run(ctx context.Context, task string, ev Events) (string, erro
 				}
 			}
 			s.msgs = append(s.msgs, text.Message{Role: "tool", Name: tc.Name, ToolCallID: tc.ID, Text: out})
+		}
+		if s.change && s.check != "" && ctx.Err() == nil {
+			s.msgs[len(s.msgs)-1].Text += "\n\n" + s.runCheck(ctx, ev)
 		}
 		if same >= 2 {
 			return s.close(ctx, ev, closing, ErrLoop)
@@ -460,7 +505,15 @@ func (s *Session) close(ctx context.Context, ev Events, ask string, cause error)
 	if strings.TrimSpace(c.Text) == "" {
 		return "", cause
 	}
-	return c.Text, nil
+	return s.end(c.Text)
+}
+
+// end is what Run returns with the task's answer: ErrCheck while the check fails.
+func (s *Session) end(answer string) (string, error) {
+	if s.failed != "" {
+		return answer, fmt.Errorf("%w (%s)", ErrCheck, s.check)
+	}
+	return answer, nil
 }
 
 // options are the request's: the tools, the thinking and its budget, the sampling and the
@@ -541,7 +594,7 @@ func (s *Session) call(ctx context.Context, tc text.ToolCall, ev Events) string 
 		ev.Call(c)
 	}
 	ask := t.Writes && s.cfg.Allow != nil
-	if t.Name == "bash" && Allowed(c.What, s.cfg.AllowList) {
+	if (t.Name == "bash" || t.Name == "check") && Allowed(c.What, s.cfg.AllowList) {
 		ask = false
 	}
 	var out Outcome
@@ -553,6 +606,7 @@ func (s *Session) call(ctx context.Context, tc text.ToolCall, ev Events) string 
 	if ev.Result != nil {
 		ev.Result(c, out)
 	}
+	s.change = s.change || out.Change != nil
 	return out.Text
 }
 
@@ -646,7 +700,11 @@ func (s *Session) dump(c text.Answer) {
 	s.n++
 	b, _ := json.MarshalIndent(map[string]any{"messages": s.msgs, "prompt": c.Prompt, "generated": c.Raw, "stats": c.Stats}, "", " ")
 	name := filepath.Join(s.cfg.Dump, fmt.Sprintf("agent-%d-%03d.json", s.start.Unix(), s.n))
-	if err := os.WriteFile(name, b, 0o644); err != nil && s.cfg.Log != nil {
+	err := os.MkdirAll(s.cfg.Dump, 0o755)
+	if err == nil {
+		err = os.WriteFile(name, b, 0o644)
+	}
+	if err != nil && s.cfg.Log != nil {
 		fmt.Fprintln(s.cfg.Log, "coding:", err)
 	}
 }

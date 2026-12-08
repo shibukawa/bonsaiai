@@ -758,7 +758,7 @@ func (w *WebDAV) Copy(ctx context.Context, from, to string) error {
 // Put uploads the file in one request (a server may bound its size: nginx's
 // client_max_body_size, IIS's maxAllowedContentLength).
 func (w *WebDAV) Put(ctx context.Context, key, src string) error {
-	f, err := os.Open(src)
+	f, err := openSource(src)
 	if err != nil {
 		return err
 	}

@@ -3,11 +3,14 @@ package chat
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -39,6 +42,12 @@ type ironSession struct {
 	// run as decode steps when they cost less than a chunk (Qwen3.6's chunk takes 2.2 s however
 	// short, a step 0.17 s), once both have been seen.
 	step, chunk time.Duration
+	// the MTP layer's drafts (mtpDraft): the positions of the last call whose streams it left for
+	// the MTP layer (rows 0 .. n-1 from start; n 0: none), and its own position 0 (-1: not begun)
+	mtpStart, mtpN, mtpBase int
+	mtpOff                  bool    // an error turned it off
+	mtpMin                  float64 // the least probability of its guess a draft is checked at
+	mtpVocab                []int32 // the tokens of its logits (the export's draft-vocab.json), nil: all
 }
 
 var _ session = (*ironSession)(nil)
@@ -102,7 +111,7 @@ func (s *ironSession) RewindPoint(n int) *decode.Mark {
 	}
 	return decode.NewMark(b, map[string][]byte{savedState: state})
 }
-func (s *ironSession) Reset() { s.pos = 0 }
+func (s *ironSession) Reset() { s.pos, s.mtpN, s.mtpBase = 0, 0, -1 }
 
 // savedRows is the key of a saved sequence's rows in its mark's buffers, savedState that of the
 // recurrent states' slot at its position.
@@ -139,6 +148,7 @@ func (s *ironSession) Save() *decode.Mark {
 
 // Rewind goes back to a mark of this sequence, or brings back a saved one.
 func (s *ironSession) Rewind(m *decode.Mark) {
+	s.mtpN = 0 // the MTP layer's rows are of the calls before
 	if err := s.restore(m); err != nil {
 		s.pos = 0 // the next prompt is read from the start
 		return
@@ -187,6 +197,7 @@ func (s *ironSession) Add(decode.Program) error {
 // Resume brings an empty sequence to a point of the prompt store: the rows of the positions
 // before the mark.
 func (s *ironSession) Resume(rows []byte, m *decode.Mark) error {
+	s.mtpN = 0
 	rb := s.m.RowBytes()
 	if rb == 0 || len(rows) != m.Pos()*rb {
 		return fmt.Errorf("chat: %d bytes of rows for a mark at %d (%d a row)", len(rows), m.Pos(), rb)
@@ -211,9 +222,9 @@ func (s *ironSession) Speculate([][]float32, func(func(int) []float32) int) ([]f
 
 // SpeculateTokens checks toks (the next token, then drafts) in one call of the version checking
 // drafts (iron.Model.Verify), padded to its rows with the last token (rows past the drafts are
-// never read, and Keep drops their states), and keeps the rows accept says. A check that would
-// cross a prompt-chunk boundary (the recurrent states' slot is a chunk's) runs decode steps
-// instead, one for each row accept reads.
+// never read, and Keep drops their states), and keeps the rows accept says. A token without
+// drafts, or a check that would cross a prompt-chunk boundary (the recurrent states' slot is a
+// chunk's), runs decode steps instead, one for each row accept reads.
 func (s *ironSession) SpeculateTokens(toks []int32, accept func(row func(i int) []float32) int) ([]float32, int, error) {
 	ctx := context.Background()
 	R := s.m.VerifyRows()
@@ -227,7 +238,9 @@ func (s *ironSession) SpeculateTokens(toks []int32, accept func(row func(i int) 
 	if slices.ContainsFunc(toks, func(t int32) bool { return t < 0 }) {
 		return nil, 0, errors.New("chat: drafts of an image's soft tokens")
 	}
-	if len(s.m.Manifest.Checkpoints) > 0 && s.pos%C+R > C {
+	// a token without drafts, or a check that would cross a prompt-chunk boundary: decode steps.
+	// (Qwen4's check of 2 rows costs 1.5 steps: a draft-less call on it would only be slower.)
+	if len(toks) == 1 || len(s.m.Manifest.Checkpoints) > 0 && s.pos%C+R > C {
 		var rows [][]float32
 		var err error
 		row := func(i int) []float32 {
@@ -249,6 +262,7 @@ func (s *ironSession) SpeculateTokens(toks []int32, accept func(row func(i int) 
 		if kept != len(rows) {
 			return nil, 0, fmt.Errorf("chat: %d rows kept of %d run", kept, len(rows))
 		}
+		s.mtpStart, s.mtpN = s.pos+kept-1, 1 // the last step's row
 		s.pos += kept
 		return rows[kept-1], kept, nil
 	}
@@ -267,6 +281,7 @@ func (s *ironSession) SpeculateTokens(toks []int32, accept func(row func(i int) 
 	if err := s.m.Keep(s.pos, kept); err != nil {
 		return nil, 0, err
 	}
+	s.mtpStart, s.mtpN = s.pos, kept // the check's rows' streams, for the MTP layer
 	s.pos += kept
 	return logits[kept-1], kept, nil
 }
@@ -303,7 +318,70 @@ func (s *ironSession) StepTokens(toks []int32) ([]float32, error) {
 		return nil, err
 	}
 	s.pos += len(toks)
+	s.mtpStart, s.mtpN = s.pos-1, 1 // a decode step's row, or a prompt chunk's last
 	return logits, nil
+}
+
+// mtpMinProb is the MTP layer's least probability of its guess for a draft to be checked: none
+// by default. Qwen4 at its default temperature (a 200-token answer, Japanese prose / Go code): none
+// 6.3 / 7.4 tokens/s, 0.5 5.8 / 7.0, 0.75 5.6 / 6.8. The probability told the drafts kept little
+// better (64 % of those checked, 65 % at 0.5), and a step left out of a check runs the decode step,
+// whose runs the check's (62 MB of control code) put out of the device heap.
+const mtpMinProb = 0.0
+
+// mtpDraft guesses the token after seq (the tokens fed and the one just picked) with the MTP layer
+// (iron.Model.MTP) on the last call's rows, the prompt's guess where that agrees with it and goes
+// further (LookupDraft). Its positions are its own from the first it read (mtpBase), begun again
+// where the session went back before them.
+func (s *ironSession) mtpDraft(seq []int32, k int) []int32 {
+	look := LookupDraft(seq, k)
+	n, start := s.mtpN, s.mtpStart
+	s.mtpN = 0
+	R := s.m.MTPRows()
+	if s.mtpOff || k < 1 || n < 1 || n > R || len(seq) != start+n+1 || start+n != s.pos {
+		return look
+	}
+	if s.mtpBase < 0 || start < s.mtpBase || start-s.mtpBase+R > s.m.MTPCache() {
+		s.mtpBase = start
+	}
+	ids := slices.Clone(seq[start+1 : start+n+1])
+	for len(ids) < R {
+		ids = append(ids, ids[len(ids)-1])
+	}
+	rows, err := s.m.MTP(context.Background(), ids, start-s.mtpBase)
+	if err != nil {
+		s.mtpOff = true
+		return look
+	}
+	row := rows[n-1]
+	i := argmax(row)
+	d := i
+	if s.mtpVocab != nil {
+		if int(i) >= len(s.mtpVocab) {
+			s.mtpOff = true
+			return look
+		}
+		d = s.mtpVocab[i]
+	}
+	if len(look) > 1 && look[0] == d {
+		return look
+	}
+	// a check costs about 1.6 decode steps (Qwen4): a draft pays when it is kept more often than
+	// about 0.6; BONSAIAI_DEV=iron.mtp.min leaves out those the MTP layer gives less (mtpMinProb)
+	if p := topProb(row, i); p < s.mtpMin {
+		return look
+	}
+	return []int32{d}
+}
+
+// topProb is the softmax probability of logits[i].
+func topProb(logits []float32, i int32) float64 {
+	top := float64(logits[i])
+	var sum float64
+	for _, v := range logits {
+		sum += math.Exp(float64(v) - top)
+	}
+	return 1 / sum
 }
 
 // stepMedia runs tokens holding soft tokens, in pieces of at most one image and one clip: each
@@ -403,16 +481,14 @@ func archOf(model string) (string, error) {
 		return "plamo3", nil
 	case "Qwen35", "Qwen35Moe":
 		return "qwen35", nil
+	case "Qwen4Moe":
+		return "qwen4moe", nil
 	case "GptOss":
 		return "gptoss", nil
-	case "Ouro":
-		return "ouro", nil
 	case "Qwen3":
 		return "qwen3", nil
 	case "Qwen2":
 		return "qwen2", nil
-	case "Lfm2Moe":
-		return "lfm2moe", nil
 	}
 	return "", fmt.Errorf("chat: no chat format for the IRON model %s", model)
 }
@@ -461,6 +537,17 @@ func loadIRON(ctx context.Context, c Config) (*Engine, error) {
 		e.Close()
 		return nil, err
 	}
+	// rows the host computes from the tokens (Qwen4's n-gram embedding): its table, and the
+	// sequence's tokens for those the model has not run itself (a prompt restored from the store)
+	if err := OpenIronContextRows(m, c.IRON); err != nil {
+		return fail(err)
+	}
+	m.History = func() []int32 { return e.cur.fed }
+	// the sparse attention's keys and values on the host (Qwen4): models.yaml's kv (the variant's,
+	// or BONSAIAI_DEV's kv=), else by the machine's memory: bf16 from 48 GB, int8 from 24, int4 below
+	m.KVFormat = ironKV(kvFormat(c.KV))
+	// the marks' recurrent states in bf16 where the keys and values are rounded too (under 48 GB)
+	m.StateBF16 = m.KVFormat != iron.KVBF16
 	// a mixture of experts with fewer places than experts: the core experts and this
 	// application's most used in them first (experts.Placement, as the Mac's wired experts)
 	if err := m.PlaceExperts(c.Experts); err != nil {
@@ -541,7 +628,24 @@ func loadIRON(ctx context.Context, c Config) (*Engine, error) {
 		// and only the drafts that pay: this check costs more than a decode step
 		e.drafter = LookupDraft
 		e.policy = newDraftPolicy()
-		logf("ready: context %d tokens, up to %d tokens per call, drafts of %d checked per call", e.Context(), e.sess.Q(), d)
+		how := ""
+		if s, ok := e.sess.(*ironSession); ok && m.MTPRows() > 0 && !devenv.IsOff("iron.mtp") {
+			// the MTP layer's draft every call (BONSAIAI_DEV=iron.mtp=0: the prompt's alone)
+			s.mtpBase, s.mtpMin = -1, mtpMinProb
+			if b, err := os.ReadFile(filepath.Join(c.IRON, draftVocabFile)); err == nil {
+				// its head on a part of the vocabulary (tools/amd/iron_qwen4.py's draft_vocab)
+				if err := json.Unmarshal(b, &s.mtpVocab); err != nil {
+					e.Close()
+					return nil, fmt.Errorf("chat: %s: %w", draftVocabFile, err)
+				}
+			}
+			if v, err := strconv.ParseFloat(devenv.Value("iron.mtp.min"), 64); err == nil {
+				s.mtpMin = v
+			}
+			e.drafter, e.policy = s.mtpDraft, nil
+			how = " (the multi-token prediction layer's, or the prompt's)"
+		}
+		logf("ready: context %d tokens, up to %d tokens per call, drafts of %d checked per call%s", e.Context(), e.sess.Q(), d, how)
 	} else {
 		logf("ready: context %d tokens, up to %d tokens per call", e.Context(), e.sess.Q())
 	}
@@ -567,4 +671,18 @@ func shortPath(path string) string {
 		return filepath.Join("~", rel)
 	}
 	return path
+}
+
+// ironKV is an IRON export's format of the sparse attention's keys and values for f (Config.KV):
+// f16 is the device's bf16; none (KVChunks) the machine's memory's (iron.KVFormatFor).
+func ironKV(f decode.KVFormat) iron.KVFormat {
+	switch f {
+	case decode.KVF16:
+		return iron.KVBF16
+	case decode.KVInt8:
+		return iron.KVInt8
+	case decode.KVInt4:
+		return iron.KVInt4
+	}
+	return iron.KVFormatFor(MachineMemory())
 }

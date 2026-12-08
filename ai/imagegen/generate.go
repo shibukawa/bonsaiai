@@ -44,6 +44,16 @@ func Edit(name string) ai.Use[*Generator] {
 //	          dit          Anima: the diffusion model, a file of split_files/diffusion_models/
 //	          dit-group    Anima: the DiT's blocks a program holds
 //	          qchunk       Anima: the queries an attention scores at a time (default 512)
+//	          steps        Anima: the steps a draw that gives none takes (default 25)
+//	          guidance     Anima: the classifier-free guidance's scale (default 4; 1 runs none,
+//	                       a distilled model's)
+//	          sampler      Anima: the solver, euler or dpm2m (default dpm2m)
+//	          cfg-sigmas   Anima: LO,HI, the sigmas at which the guidance runs (default 0.6,1;
+//	                       none: every step)
+//	          negative-guidance  Anima: the scale a negative prompt runs the guidance at on a
+//	                       model of guidance 1 (none: the draw gives --guidance)
+//	                       These five are the model's, as its model card says: a model's
+//	                       checkpoint name says nothing (anima.Defaults)
 //	          dit-ahead    Ming-Image on Apple's Neural Engine: off holds one of the DiT's groups
 //	                       at a time in place of two (the next loading while one runs): about
 //	                       1.4 GB less at the peak, 2.6 s more a step on an M1
@@ -60,7 +70,14 @@ const (
 	SettingDitGroup   = "dit-group"
 	SettingQChunk     = "qchunk"
 	SettingDitAhead   = "dit-ahead"
-	ProgramExport     = "export"
+
+	SettingSteps            = "steps"
+	SettingGuidance         = "guidance"
+	SettingSampler          = "sampler"
+	SettingCFGSigmas        = "cfg-sigmas"
+	SettingNegativeGuidance = "negative-guidance"
+
+	ProgramExport = "export"
 )
 
 var (
@@ -109,7 +126,7 @@ func Export(dir string) (ai.Definition, error) {
 	if like == "" {
 		return ai.Definition{}, fmt.Errorf("ai/imagegen: %s is no export of a picture model (FLUX.2 klein, FLUX.3 klein, Anima, Ming-Image)", dir)
 	}
-	return ai.Definition{Like: like, Programs: map[string][]string{ProgramExport: {abs}}}, nil
+	return ai.Definition{Extends: like, Programs: map[string][]string{ProgramExport: {abs}}}, nil
 }
 
 // Generator draws pictures. It draws one at a time; others wait.

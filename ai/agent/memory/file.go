@@ -129,7 +129,7 @@ func (f *File) append(l line) error {
 // Dir is Sets in a directory: the set NAME is the File NAME.jsonl.
 type Dir string
 
-// DefaultDir is where bonsaiai-chat agent keeps its sets: memory in the user's settings
+// DefaultDir is where bonsaiai-agent keeps its sets: memory in the user's settings
 // (~/.config/bonsaiai/memory, %LOCALAPPDATA%\bonsaiai\memory on Windows), which clearing the cache
 // does not touch.
 func DefaultDir() Dir {

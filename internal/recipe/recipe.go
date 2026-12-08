@@ -6,12 +6,17 @@ package recipe
 import (
 	"fmt"
 	"maps"
+	"os"
 	"path"
+	"path/filepath"
+	"reflect"
 	"regexp"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/goccy/go-yaml"
 
@@ -21,11 +26,12 @@ import (
 
 // File is a recipes file.
 type File struct {
-	Version int              `yaml:"version"`
-	Tools   Tools            `yaml:"tools"`
-	Apple   Apple            `yaml:"apple"`
-	AMD     AMD              `yaml:"amd"`
-	Models  map[string]Model `yaml:"models"`
+	Version  int              `yaml:"version"`
+	Tools    Tools            `yaml:"tools"`
+	Apple    Apple            `yaml:"apple"`
+	AMD      AMD              `yaml:"amd"`
+	Qualcomm QualcommFile     `yaml:"qualcomm"`
+	Models   map[string]Model `yaml:"models"`
 }
 
 // Tools are the versions of the tools the conversions were checked with.
@@ -53,15 +59,26 @@ type Apple struct {
 	Prebuild []Rule    `yaml:"prebuild"`
 	Rewrite  []Rewrite `yaml:"rewrite"`
 	Version  int       `yaml:"version"`
-	Code     Strings   `yaml:"code"`
-	Convert  Convert   `yaml:"convert"`
-	Finish   []Step    `yaml:"finish"`
-	// Chips are what some chips' Neural Engines take less of (the file's alone).
-	Chips map[string]Chip `yaml:"chips"`
+	// Target is the target its conversion for the Macs goes in the sources as (a model's alone):
+	// "" or coreai, Core AI's exports; coreml, Core ML packages, which the Neural Engine runs
+	// through Core ML where Core AI's lowering lacks an operation the model needs (Supertonic's
+	// 1-D convolutions). Its version is the version.
+	Target  string  `yaml:"target"`
+	Code    Strings `yaml:"code"`
+	Convert Convert `yaml:"convert"`
+	Finish  []Step  `yaml:"finish"`
+	// Experts are plans of the experts the host runs in internal/lowbit's formats by name
+	// (experts.ParseLowbitPlan's: "0-23:q2k/q3k,24-39:q3k/q3k"), which models.yaml's experts
+	// picks by the machine's memory.
+	Experts map[string]string `yaml:"experts"`
+	// Chips are what some chips' Neural Engines take less of: models.yaml's chips (a run reads
+	// them too), set by Builtin from the embedded models.yaml and by internal/chat from the
+	// definitions read; not a field of a recipes file.
+	Chips map[string]Chip `yaml:"-"`
 }
 
 // Chip is what a chip's Neural Engine takes less of than the later chips', which changes what the
-// chat models are converted into for it (model-recipes.yaml apple.chips).
+// chat models are converted into for it and how a run loads them (models.yaml chips).
 type Chip struct {
 	// HoldMiB is the programs' weights loaded together past which every call slows down, 0 for
 	// no such limit.
@@ -81,6 +98,18 @@ func (c Chip) WholePrograms() bool { return c.Whole == nil || *c.Whole }
 
 // TakesGatherND reports whether the chip's Neural Engine takes gather_nd.
 func (c Chip) TakesGatherND() bool { return c.GatherND == nil || *c.GatherND }
+
+// ModelsChips are the chips of a definitions file (models.yaml's chips), the chips' entries of
+// apple.chips a build reads.
+func ModelsChips(raw []byte) (map[string]Chip, error) {
+	var f struct {
+		Chips map[string]Chip `yaml:"chips"`
+	}
+	if err := yaml.Unmarshal(raw, &f); err != nil {
+		return nil, fmt.Errorf("recipe: models.yaml chips: %w", err)
+	}
+	return f.Chips, nil
+}
 
 // ChipOf is chip's entry of apple.chips, the zero Chip (everything taken) for one not there.
 func (f *File) ChipOf(chip string) Chip { return f.Apple.Chips[chip] }
@@ -113,21 +142,25 @@ type Model struct {
 	Apple    *Apple    `yaml:"apple"`
 	AMD      *AMDModel `yaml:"amd"`
 	Qualcomm *Qualcomm `yaml:"qualcomm"`
+	Intel    *Intel    `yaml:"intel"`
 }
 
-// Qualcomm is how a chat model is made for Qualcomm's Hexagon NPU: Version, the version of its
-// packages compiled for an HTP (the sources keep them as vN: converted/MODEL/qnn-v81/chat/v1),
-// raised by hand when what they hold changes. A model without one has its packages as v0-HASH.
-type Qualcomm struct {
-	Version int `yaml:"version"`
+// Intel is how a model's programs for Intel's NPU (OpenVINO IR) are written: Convert, the values
+// its conversion is made with, by the same names as apple.convert (format; Anima's text_format,
+// dit_format, qchunk, format_for). The IR is converted on each machine at its first run and not
+// put in the sources, so it has no version: the values that change the programs are in the
+// exports' names (a format, Anima's formats and group), and another value makes another export.
+// A model without one is converted as its code says.
+type Intel struct {
+	Convert Convert `yaml:"convert"`
 }
 
-// QualcommVersion is model's qualcomm.version, 0 when it has none.
-func (f *File) QualcommVersion(model string) int {
-	if m, ok := f.Models[model]; ok && m.Qualcomm != nil {
-		return m.Qualcomm.Version
+// IntelConvertOf is model's intel.convert (empty when it has none).
+func (f *File) IntelConvertOf(model string) Convert {
+	if m, ok := f.Models[model]; ok && m.Intel != nil && m.Intel.Convert != nil {
+		return m.Intel.Convert
 	}
-	return 0
+	return Convert{}
 }
 
 // Rule is what becomes of some programs of some exports for some architectures.
@@ -182,6 +215,19 @@ var day = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
 
 // Parse reads a recipes file named name and checks it.
 func Parse(name string, raw []byte) (*File, error) {
+	f, err := Decode(name, raw)
+	if err != nil {
+		return nil, err
+	}
+	if err := f.Check(name); err != nil {
+		return nil, err
+	}
+	return f, nil
+}
+
+// Decode reads a recipes file named name without checking its models: a layer over the built-in
+// one (DecodeLayer) writes some fields of a model, which are checked once merged (Check).
+func Decode(name string, raw []byte) (*File, error) {
 	var f File
 	if err := yaml.UnmarshalWithOptions(raw, &f, yaml.DisallowUnknownField()); err != nil {
 		return nil, fmt.Errorf("recipe: %s: %s", name, yaml.FormatError(err, false, true))
@@ -189,45 +235,79 @@ func Parse(name string, raw []byte) (*File, error) {
 	if f.Version != 1 {
 		return nil, fmt.Errorf("recipe: %s: version %d (1 is read)", name, f.Version)
 	}
+	return &f, nil
+}
+
+// DecodeLayer reads a recipes file of the machine's or the user's (Layers), which writes models
+// alone: the tools, apple and amd of every model are the built-in file's.
+func DecodeLayer(name string, raw []byte) (*File, error) {
+	f, err := Decode(name, raw)
+	if err != nil {
+		return nil, err
+	}
+	if f.Tools.CoreAIBuild != "" || !reflect.ValueOf(f.Apple).IsZero() || !reflect.ValueOf(f.AMD).IsZero() || !reflect.ValueOf(f.Qualcomm).IsZero() {
+		return nil, fmt.Errorf("recipe: %s: tools, apple, amd and qualcomm are the built-in recipes' (write a model's under models.NAME)", name)
+	}
+	return f, nil
+}
+
+// Check checks the recipes of f, a file named name or the files merged.
+func (f *File) Check(name string) error {
 	if err := f.Apple.check("apple"); err != nil {
-		return nil, fmt.Errorf("recipe: %s: %w", name, err)
+		return fmt.Errorf("recipe: %s: %w", name, err)
 	}
 	for _, m := range f.sortedModels() {
 		if a := f.Models[m].Apple; a != nil && a.Chips != nil {
-			return nil, fmt.Errorf("recipe: %s: models.%s.apple.chips: the chips are the file's (apple.chips)", name, m)
+			return fmt.Errorf("recipe: %s: models.%s.apple.chips: the chips are the file's (apple.chips)", name, m)
 		}
 	}
-	if f.Apple.Version != 0 || f.Apple.Convert != nil || f.Apple.Finish != nil || f.Apple.Prebuilt {
-		return nil, fmt.Errorf("recipe: %s: apple: version, convert, finish and prebuilt are a model's (models.NAME.apple)", name)
+	if f.Apple.Version != 0 || f.Apple.Convert != nil || f.Apple.Finish != nil || f.Apple.Prebuilt || f.Apple.Target != "" {
+		return fmt.Errorf("recipe: %s: apple: version, target, convert, finish and prebuilt are a model's (models.NAME.apple)", name)
 	}
 	if err := f.AMD.check("amd"); err != nil {
-		return nil, fmt.Errorf("recipe: %s: %w", name, err)
+		return fmt.Errorf("recipe: %s: %w", name, err)
+	}
+	if err := f.Qualcomm.check("qualcomm"); err != nil {
+		return fmt.Errorf("recipe: %s: %w", name, err)
 	}
 	for _, m := range f.sortedModels() {
 		if a := f.Models[m].Apple; a != nil {
 			if err := a.check("models." + m + ".apple"); err != nil {
-				return nil, fmt.Errorf("recipe: %s: %w", name, err)
+				return fmt.Errorf("recipe: %s: %w", name, err)
 			}
 			if a.Version < 1 {
-				return nil, fmt.Errorf("recipe: %s: models.%s.apple.version: %d (the version of what it makes, from 1)", name, m, a.Version)
+				return fmt.Errorf("recipe: %s: models.%s.apple.version: %d (the version of what it makes, from 1)", name, m, a.Version)
+			}
+			if a.Target != "" && a.Target != TargetCoreAI && a.Target != TargetCoreML {
+				return fmt.Errorf("recipe: %s: models.%s.apple.target: %q (%s or %s)", name, m, a.Target, TargetCoreAI, TargetCoreML)
 			}
 			if err := a.Convert.check("models." + m + ".apple.convert"); err != nil {
-				return nil, fmt.Errorf("recipe: %s: %w", name, err)
+				return fmt.Errorf("recipe: %s: %w", name, err)
 			}
 			if err := checkFinish("models."+m+".apple.finish", a.Finish); err != nil {
-				return nil, fmt.Errorf("recipe: %s: %w", name, err)
+				return fmt.Errorf("recipe: %s: %w", name, err)
+			}
+		}
+		if q := f.Models[m].Qualcomm; q != nil {
+			if err := q.check("models." + m + ".qualcomm"); err != nil {
+				return fmt.Errorf("recipe: %s: %w", name, err)
+			}
+		}
+		if i := f.Models[m].Intel; i != nil {
+			if err := i.Convert.check("models." + m + ".intel.convert"); err != nil {
+				return fmt.Errorf("recipe: %s: %w", name, err)
 			}
 		}
 		if a := f.Models[m].AMD; a != nil {
 			if err := a.check("models." + m + ".amd"); err != nil {
-				return nil, fmt.Errorf("recipe: %s: %w", name, err)
+				return fmt.Errorf("recipe: %s: %w", name, err)
 			}
 			if err := checkFinish("models."+m+".amd.finish", a.Finish); err != nil {
-				return nil, fmt.Errorf("recipe: %s: %w", name, err)
+				return fmt.Errorf("recipe: %s: %w", name, err)
 			}
 		}
 	}
-	return &f, nil
+	return nil
 }
 
 func (a Apple) check(at string) error {
@@ -305,8 +385,52 @@ var (
 
 // Builtin is the embedded model-recipes.yaml.
 func Builtin() (*File, error) {
-	builtinOnce.Do(func() { builtin, builtinErr = Parse("model-recipes.yaml", bonsaiai.RecipesYAML) })
+	builtinOnce.Do(func() {
+		if devenv.On("norecipe") {
+			// the built-in file parsed: a reader of pinned exports parses none (chat.runsRecipes)
+			fmt.Fprintf(os.Stderr, "%s norecipe: the recipes read at\n%s", devenv.Env, callers())
+		}
+		if builtin, builtinErr = Parse("model-recipes.yaml", bonsaiai.RecipesYAML); builtinErr == nil {
+			builtin.Apple.Chips, builtinErr = ModelsChips(bonsaiai.ModelsYAML)
+		}
+	})
 	return builtin, builtinErr
+}
+
+// current is the recipes the definitions were read with (Set), nil for the built-in ones.
+var current atomic.Pointer[File]
+
+// Get is the recipes bonsaiai builds and runs the models with: those the definitions were read
+// with (the built-in file, the machine's and the user's, and models.yaml's recipe: of each
+// model, internal/chat.LoadModels sets them), else the built-in file.
+func Get() (*File, error) {
+	reads.Add(1)
+	if devenv.On("norecipe") {
+		// a run of pinned exports reads no recipe (docs/design/self-contained-exports.md): each
+		// read is told with where it is, to find the run's paths that still do
+		fmt.Fprintf(os.Stderr, "%s norecipe: the recipes read at\n%s", devenv.Env, callers())
+	}
+	if f := current.Load(); f != nil {
+		return f, nil
+	}
+	return Builtin()
+}
+
+// Set makes f the recipes Get gives; nil for the built-in ones.
+func Set(f *File) { current.Store(f) }
+
+// Over is a copy of f with the models of layer merged over its own (MergeModel); f is left as it
+// is. It is not checked (Check, once every layer is merged).
+func (f *File) Over(layer *File) *File {
+	out := *f
+	out.Models = maps.Clone(f.Models)
+	if out.Models == nil {
+		out.Models = map[string]Model{}
+	}
+	for _, name := range layer.sortedModels() {
+		out.Models[name] = MergeModel(out.Models[name], layer.Models[name])
+	}
+	return &out
 }
 
 // AppleOf is how model's Core AI exports are built: the file's apple, with the model's archs and
@@ -414,11 +538,11 @@ func Suggest(model, program, arch, why, today string) string {
 	return fmt.Sprintf("models:\n  %s:\n    apple:\n      prebuild:\n        - arch: %s\n          programs: [%s]\n          do: device\n          why: \"%s\"\n          checked: %s\n", model, arch, program, why, today)
 }
 
-// RewritesFor are the rewrites of model's programs for arch (Apple.Rewrites of the built-in
-// recipes); for this Mac's (here), with the developers' rewrite items over them (BONSAIAI_DEV=rewrite=sin:series),
+// RewritesFor are the rewrites of model's programs for arch (Apple.Rewrites of the recipes,
+// Get); for this Mac's (here), with the developers' rewrite items over them (BONSAIAI_DEV=rewrite=sin:series),
 // to compare the ways on one chip.
 func RewritesFor(model, arch string, here bool) (map[string]string, error) {
-	f, err := Builtin()
+	f, err := Get()
 	if err != nil {
 		return nil, err
 	}
@@ -441,3 +565,27 @@ func RewritesFor(model, arch string, here bool) (map[string]string, error) {
 	}
 	return rw, nil
 }
+
+// callers is the call stack of Get's caller, the frames of bonsaiai's packages, one a line.
+func callers() string {
+	pcs := make([]uintptr, 32)
+	n := runtime.Callers(3, pcs)
+	frames := runtime.CallersFrames(pcs[:n])
+	var b strings.Builder
+	for {
+		f, more := frames.Next()
+		if strings.Contains(f.Function, "shibukawa/bonsaiai") && !strings.Contains(f.Function, "/internal/recipe.") {
+			fmt.Fprintf(&b, "  %s (%s:%d)\n", strings.TrimPrefix(f.Function, "github.com/shibukawa/bonsaiai/"), filepath.Base(f.File), f.Line)
+		}
+		if !more {
+			return b.String()
+		}
+	}
+}
+
+// reads counts Get's calls (Reads).
+var reads atomic.Int64
+
+// Reads is how many times the recipes were read (Get) in this process: a test of a run's path
+// takes it before and after (recipetest.NoReads).
+func Reads() int64 { return reads.Load() }

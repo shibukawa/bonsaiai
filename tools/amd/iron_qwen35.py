@@ -1,7 +1,7 @@
 """Qwen3.5 / Qwen3.6 text models (``qwen3_5``, ``qwen3_5_moe``) on IRON's shared decoder (``iron.lm``).
 
 An application of amd/IRON kept in bonsaiai (IRON has none for Qwen3.5), exported by
-``iron_export_lm.py qwen35``. Its shape is read from the checkpoint's ``config.json`` (the
+``iron_export_lm.py iron_qwen35:Qwen35``. Its shape is read from the checkpoint's ``config.json`` (the
 root, or its ``text_config``); the structure follows transformers' modeling_qwen3_5.py:
 
 - ``layer_types``: ``linear_attention`` layers are Gated DeltaNet (``GatedDeltaNet``),
@@ -27,7 +27,6 @@ root, or its ``text_config``); the structure follows transformers' modeling_qwen
 """
 
 import dataclasses
-import functools
 
 import numpy as np
 from ml_dtypes import bfloat16
@@ -50,15 +49,16 @@ from iron.operators.copy import Copy
 from iron.operators.sigmoid import Sigmoid
 
 import iron_gdn
+from iron_hostembed import HostEmbed
 import iron_moe
 import iron_verify
-import iron_moeprobe
+import iron_moe_ops
 import iron_moep
 
 COLUMNS = 8  # the columns GatedDeltaRule spreads over (npu2)
 # A decode step's Gated DeltaNet reads and writes the checkpoint slots itself (iron_gdn's slots);
 # its in_proj_z is one projection with in_proj, the attention's q, k, v and gate one, and a MoE
-# layer's experts one operator (iron_moeprobe's MoEExperts). A prompt chunk's Gated DeltaNet
+# layer's experts one operator (iron_moe_ops' MoEExperts). A prompt chunk's Gated DeltaNet
 # convolution and silu are one operator (iron_shortconv's GdnConvChunk) instead of IRON's
 # convolution (about 9 operators) and GdnSiLU. (QWEN35_SLOTS, _INZ, _QKVG, _EXPERTS, _CHUNK_CONV
 # and _STATE_CHANNELS, the switches for measuring these, were removed 2026-11-26.)
@@ -97,6 +97,88 @@ QUANT: dict[str, str] = {}
 # then the down ones), from which bonsaiai copies an expert into a place when it is chosen
 # (internal/llm/iron/pool.go, as gpt-oss's GPTOSS_EXPERT_PLACES).
 POOL = dict(out=None, places=0, layers={})
+# with places: every layer's router for the host's guesses of the next layer's experts
+# (router-guess.bin, float32 (hidden, experts) a layer) and the decode step's buffer of each
+# layer's normed input (the manifest's experts_guess)
+GUESS = dict(layers={}, names={})
+
+# A prompt chunk's MoEGroupGateUp takes x in objects of MOE_SB rows on the matrix unit
+# (iron_moep.group_operators' sb, stream_x_tiles; the host step's "sb"): 256 tokens' gate-up and down
+# 23.9 ms where the rows one or two at a time took 29.9 (iron_moep.py check --experts 256).
+MOE_SB = 8
+
+# The experts' tables' format by layer (install's experts): q4 (q4nx), or q2k / q3k (iron_lowbit's K
+# quants of 2 and 3 bits: Qwen4-35B-A3B on 16 and 24 GB machines); "plan" by layer index, "q4" past it.
+# "stats": the columns' importance (tools/ref/ref_qwen4_stats.py's npz: In, Act and N by layer and
+# expert), the weights q2k and q3k round each expert's rows with (llama.cpp's imatrix); None: alike.
+EXPERTS_FMT = {"plan": {}, "stats": None}
+
+
+def quantize_experts(weights: list, fmt: str, importance=None) -> np.ndarray:
+    """iron_moe.quantize_experts, the 2- and 3-bit formats' rounding (iron_lowbit.quantize, row by
+    row) in chunks of 128 rows over threads: numpy lets go of the GIL, and a chunk's temporaries
+    stay in the cache (a whole expert at once is bound by memory bandwidth); the same bytes, 2.7
+    times as fast (a layer's tables 4.0 -> 1.5 s a 16 experts)."""
+    import iron_q4
+
+    if fmt not in iron_q4.KQ_BITS:
+        return iron_moe.quantize_experts(weights, fmt, importance)
+    import os
+    from concurrent.futures import ThreadPoolExecutor
+
+    import iron_lowbit
+
+    bits, C = iron_q4.KQ_BITS[fmt], 128
+    with ThreadPoolExecutor(min(16, os.cpu_count() or 1)) as ex:
+        out = []
+        for i, w in enumerate(weights):
+            w = np.asarray(w, np.float32)
+            imp = None if importance is None else importance[i]
+            parts = list(ex.map(lambda r: iron_lowbit.quantize(w[r : r + C], bits, imp, d_dtype=bfloat16),
+                                range(0, w.shape[0], C)))
+            q, d, k = (np.concatenate([p[j] for p in parts]) for j in range(3))
+            out.append(iron_lowbit.pack(q, d, k, bits).reshape(-1, iron_q4.FORMATS[fmt]))
+    return np.concatenate(out)
+
+
+def expert_importance(layer: int, n: int):
+    """By expert (n of them, then the shared one), the gate-up's and the down's column weights from
+    EXPERTS_FMT's stats: each expert's mean square input, the layer's mean for those it never saw
+    (and for the shared one, which every row runs); None without stats, or for a layer they do not
+    hold (Qwen4's MTP layer)."""
+    st = EXPERTS_FMT["stats"]
+    if st is None or layer >= len(st["N"]):
+        return None
+    N = st["N"][layer].astype(np.float64)
+    seen = N > 0
+    out = []
+    for key in ("In", "Act"):
+        s = st[key][layer].astype(np.float64)
+        mean = s[seen].sum(0) / max(N[seen].sum(), 1)
+        rows = [s[e] / N[e] if seen[e] else mean for e in range(n)] + [mean]
+        out.append([np.maximum(r, 1e-8 * r.max()).astype(np.float32) for r in rows])
+    return out
+
+
+def parse_experts_format(plan: str, layers: int) -> dict:
+    """An --experts-format: a format for every layer (q2k), or ranges of them ("0-23:q2k,24-39:q3k")."""
+    out = {}
+    for part in plan.split(","):
+        part = part.strip()
+        if ":" not in part:
+            out.update({l: part for l in range(layers)})
+            continue
+        span, fmt = part.split(":")
+        lo, _, hi = span.partition("-")
+        out.update({l: fmt for l in range(int(lo), int(hi or lo) + 1)})
+    bad = sorted(set(out.values()) - {"q4", "q2k", "q3k"})
+    if bad:
+        raise SystemExit(f"--experts-format {plan}: no format {bad} (q4, q2k, q3k)")
+    return out
+
+
+def expert_fmt(layer: int) -> str:
+    return EXPERTS_FMT["plan"].get(layer, "q4")
 
 
 def install(attn: str = "q8", mlp: str = "q4", head: str = "q4", places: int = 0, out=None) -> None:
@@ -114,6 +196,7 @@ def install(attn: str = "q8", mlp: str = "q4", head: str = "q4", places: int = 0
     iron_q4.install_linear()
     QUANT.update(attn=attn, mlp=mlp, head=head)
     POOL.update(out=out, places=int(places or 0), layers={})
+    GUESS.update(layers={}, names={})
 
 
 @dataclasses.dataclass(frozen=True)
@@ -225,10 +308,20 @@ class GatedDeltaNet(iron.Graph):
         self.state = Checkpoints.of((H * dk * dv + extra,), c.max_seq_len, c.prefill_chunk, np.float32)
         self.words = None
         R = iron_verify.ROWS["rows"]
-        if R and fold:
-            # the version checking drafts (iron_verify): the state after each of its rows but the
-            # last, from which the host puts back the one after the last draft kept
-            self.rows_state = iron.state((R - 1, H * dk * dv + extra), np.float32)
+        self.verify_base = 0
+        if R and fold and iron_verify.ROWS["slots"]:
+            # the version checking drafts (iron_verify) with their states in R spare slots after the
+            # checkpoints': a check writes the state after each of its rows there and the next one
+            # reads the one after the last row kept in place (the call's verify_slot); the host puts
+            # it into its checkpoint slot only before another kind of call (iron.Model's flush)
+            n = (c.max_seq_len - 1) // c.prefill_chunk + 2
+            self.state = Checkpoints(iron.state((n + R, H * dk * dv + extra), np.float32), c.prefill_chunk)
+            self.verify_base = n
+        elif R and fold:
+            # the version checking drafts (iron_verify): the state after each of its rows, from
+            # which the host puts back the one after the last draft kept (the last's also into
+            # the slot)
+            self.rows_state = iron.state((R, H * dk * dv + extra), np.float32)
 
     def load_state_dict(self, tree, *, path: str = "") -> None:
         super().load_state_dict(tree, path=path)
@@ -292,7 +385,7 @@ class GatedDeltaNet(iron.Graph):
             zf = lambda: self.in_proj_z(x)  # noqa: E731
         read, write = self.state.at(call)
         if iron_verify.is_rows(x) and self.fold:
-            return self.rows_body(x, p, zf(), read, write, shape)
+            return self.rows_body(x, p, zf(), write, shape, call)
         if call.prompt:  # silu once before the operator, which reads each row once a slice
             GDR = iron_gdn.gdn_operator(COLUMNS, H // (2 * COLUMNS), pairs=self.fold, presilu=True)
             raw = iron_gdn.silu_raw(H, KH, dk, dv, COLUMNS)
@@ -329,19 +422,30 @@ class GatedDeltaNet(iron.Graph):
         Copy.step(final, write, dtype=np.float32)
         return self.out_proj(self.norm(y, zf()))
 
-    def rows_body(self, x, p, z, read, write, shape):
+    def rows_body(self, x, p, z, write, shape, call):
         """The version checking drafts: the decode step's operator over its few rows in one call
-        (iron_gdn's steps), each row run as a decode step's, the state after each kept: the last
-        row's to the slot, the others' to rows_state."""
+        (iron_gdn's steps), each row run as a decode step's, the state after each kept: each row's
+        to rows_state, the last row's also to the slot."""
         c = self.config
         H, KH, dk, dv = self.shape
         R = x.shape[0]
+        slots = self.state.slots
+        if self.verify_base:  # the slot verify_slot read in place, the rows' states into the spare slots
+            n, size = slots.shape[0], slots.shape[1]
+            GDR = iron_gdn.gdn_operator(COLUMNS, H // (2 * COLUMNS), c.linear_conv_kernel_dim, float(c.eps),
+                                        steps=R, slots=n)
+            whole = slots.reshape(n * size)
+            y, _ = GDR.step(p, z, self.taps, whole, whole, read_at=call.verify_slot * size,
+                            rows_at=self.verify_base * size, **shape)
+            return self.out_proj(y)
+        # the slot read in place (read_at) and the rows' states straight into rows_state: one copy
+        # of 2.2 MB (Qwen4's), the last row's into the slot, where three were 0.36 ms each
+        n, size = slots.shape[0], slots.shape[1]
         GDR = iron_gdn.gdn_operator(COLUMNS, H // (2 * COLUMNS), c.linear_conv_kernel_dim, float(c.eps),
-                                    steps=R)
-        y, finals = GDR.step(p, z, self.taps, Copy.step(read, dtype=np.float32), **shape)
-        size = finals.shape[0] // R
+                                    steps=R, slots=n)
+        y, finals = GDR.step(p, z, self.taps, slots.reshape(n * size), self.rows_state.reshape(R * size),
+                             read_at=((call.start - 1) // self.state.chunk + 1) * size, **shape)
         Copy.step(finals[(R - 1) * size :], write, dtype=np.float32)
-        Copy.step(finals[: (R - 1) * size], self.rows_state.reshape((R - 1) * size), dtype=np.float32)
         return self.out_proj(y)
 
 
@@ -455,7 +559,7 @@ class Qwen35Layer(DecoderLayer):
         return y if st["used"] else h + y
 
 
-class Qwen35(CausalLM):
+class Qwen35(HostEmbed, CausalLM):
     """Qwen3.5 on ``config``'s shape and a checkpoint's ``weights``."""
 
     config = Qwen35Config
@@ -485,34 +589,7 @@ class Qwen35(CausalLM):
             if self.host_tables:
                 self.embed_on_host()
 
-    def embed_on_host(self) -> None:
-        """The token embeddings to the host (iron_hostple's embed.bin); the head (tied to them)
-        keeps the quantized copy quantize made."""
-        import iron_hostple
 
-        c, m = self.config, self.model
-        embed = np.asarray(m.embed_tokens.weight).astype(bfloat16)
-        iron_hostple._TABLES.setdefault(id(self), {})[iron_hostple.EMBED] = embed
-        m.embed_tokens.weight = iron.param(np.zeros((1, c.hidden_size), bfloat16))  # no longer read
-        self.embed_rows = iron.state((c.prefill_chunk, c.hidden_size), bfloat16, name=iron_hostple.EMBED)
-        self.host_embed = True
-
-    def lookup(self, ids):
-        # The embeddings from embed_rows, which the host filled with the call's tokens in order.
-        if not self.host_embed:
-            return super().lookup(ids)
-        shape = getattr(ids, "shape", ())
-        if len(shape) == 0:
-            return Copy.step(self.embed_rows[:1])
-        bound = getattr(ids, "valid", None) or {}
-        return Copy.step(self.embed_rows[: bound[0]] if 0 in bound else self.embed_rows[: shape[0]])
-
-    @functools.wraps(CausalLM.body)
-    def body(self, ids=None, **values):
-        if ids is not None and self.host_embed:
-            # a version's input must be read, and no table is left to gather from (iron_hostple)
-            Copy.step(ids, dtype=np.int32)
-        return super().body(ids, **values)
 
     def bonsaiai_conv_pairs(self) -> list:
         """For bonsaiai: each folded Gated DeltaNet layer's two homes of the convolution's rows
@@ -587,6 +664,10 @@ class SparseMoe(iron.Graph):
             setattr(self.shared_expert, name, Linear(shape[1], shape[0], False, precision=c.precision))
         self.shared_expert_gate = Linear(E, 1, False, precision=c.precision)
         self.precision = c.precision
+        R = iron_verify.ROWS["rows"]
+        if R:  # the version checking drafts (rows_body): each row's routing weights, its output
+            self.rows_w = iron.state((R, iron_moe_ops.WV), bfloat16)
+            self.rows_y = iron.state((R, E), bfloat16)
 
     def load_state_dict(self, tree, *, path: str = "") -> None:
         super().load_state_dict(tree, path=path)
@@ -594,18 +675,22 @@ class SparseMoe(iron.Graph):
         gu = np.asarray(self.experts.gate_up_proj, np.float32)
         down = np.asarray(self.experts.down_proj, np.float32)
         sh = self.shared_expert
-        tables = [iron_moeprobe.gu_table(gu[e, :I], gu[e, I:]) for e in range(N)]
-        tables.append(iron_moeprobe.gu_table(np.asarray(sh.gate_proj.weight, np.float32),
+        tables = [iron_moe_ops.gu_table(gu[e, :I], gu[e, I:]) for e in range(N)]
+        tables.append(iron_moe_ops.gu_table(np.asarray(sh.gate_proj.weight, np.float32),
                                              np.asarray(sh.up_proj.weight, np.float32)))
-        gu_t = iron_moe.quantize_experts(tables)
+        self.fmt = expert_fmt(self.index)  # the tables' blocks (q4nx, or q2k / q3k)
+        imp = expert_importance(self.index, N) if self.fmt != "q4" else None
+        gu_t = quantize_experts(tables, self.fmt, imp[0] if imp else None)
         downs = [down[e] for e in range(N)] + [np.asarray(sh.down_proj.weight, np.float32)]
-        dn_t = iron_moe.quantize_experts(downs)
+        dn_t = quantize_experts(downs, self.fmt, imp[1] if imp else None)
         self.gu_bytes = gu_t.nbytes // (N + 1)
         self.down_bytes = dn_t.nbytes // (N + 1)
-        P = self.places = POOL["places"] or N
+        # the places (POOL), or every expert: a layer outside the pool (Qwen4's MTP layer, pooled False)
+        P = self.places = (POOL["places"] or N) if getattr(self, "pooled", True) else N
         if P < N:  # the places zeros (bonsaiai fills them), then the shared expert; every expert's in experts.bin
             gb, db = gu_t.reshape(-1).view(np.uint8), dn_t.reshape(-1).view(np.uint8)
             self.write_pool(gb[: N * self.gu_bytes], db[: N * self.down_bytes])
+            self.write_guess(np.asarray(self.gate.weight, np.float32))
             g = np.zeros(((P + 1) * self.gu_bytes,), np.uint8)
             g[P * self.gu_bytes :] = gb[N * self.gu_bytes :]
             d = np.zeros(((P + 1) * self.down_bytes,), np.uint8)
@@ -629,7 +714,8 @@ class SparseMoe(iron.Graph):
         self.gate = self.experts = self.shared_expert = self.shared_expert_gate = None
 
     def write_pool(self, gu, dn):
-        """Layer index's every expert's tables into experts.bin at index × the layer's bytes."""
+        """Layer index's every expert's tables into experts.bin after the layers before it (their
+        sizes differ by their format: EXPERTS_FMT)."""
         from pathlib import Path
 
         out = Path(POOL["out"])
@@ -638,17 +724,39 @@ class SparseMoe(iron.Graph):
         if not POOL["layers"] and f.exists():
             f.unlink()  # an earlier export's
         layer = gu.size + dn.size
+        if sorted(POOL["layers"]) != list(range(self.index)):
+            raise SystemExit(f"experts.bin: layer {self.index} after layers {sorted(POOL['layers'])}")
+        offset = sum(e["bytes"] for e in POOL["layers"].values())
         with open(f, "r+b" if f.exists() else "w+b") as fh:
-            fh.seek(self.index * layer)
+            fh.seek(offset)
             fh.write(np.ascontiguousarray(gu).tobytes())
             fh.write(np.ascontiguousarray(dn).tobytes())
-        POOL["layers"][self.index] = dict(offset=self.index * layer, gu_bytes=int(self.gu_bytes),
-                                          dn_bytes=int(self.down_bytes))
+        POOL["layers"][self.index] = dict(offset=offset, gu_bytes=int(self.gu_bytes),
+                                          dn_bytes=int(self.down_bytes), bytes=int(layer))
+
+    def write_guess(self, router):
+        """Layer index's router (experts, hidden) into router-guess.bin, transposed, after the
+        layers before it."""
+        from pathlib import Path
+
+        f = Path(POOL["out"]) / "router-guess.bin"
+        if not GUESS["layers"] and f.exists():
+            f.unlink()  # an earlier export's
+        if sorted(GUESS["layers"]) != list(range(self.index)):
+            raise SystemExit(f"router-guess.bin: layer {self.index} after layers {sorted(GUESS['layers'])}")
+        b = np.ascontiguousarray(router.T, "<f4").tobytes()
+        with open(f, "ab") as fh:
+            GUESS["layers"][self.index] = fh.tell()
+            fh.write(b)
 
     def body(self, hn, h, call):
+        if iron_verify.is_rows(hn):
+            return self.rows_body(hn, h, call)
         if call.prompt:
             return self.prompt_body(hn, h, call)
         E, I = self.hidden, self.inter
+        if self.places < self.n:
+            GUESS["names"][self.index] = hn.name
         Route = iron_moe.route_operator()
         logits = F.linear(hn, self.router, precision=self.precision)
         n = self.router.shape[0]
@@ -656,15 +764,48 @@ class SparseMoe(iron.Graph):
         call.feedback.append((self.index, image.name))
         iron.on_host(lambda: None)  # command B: the experts, at the offsets the image holds
         e = call.experts[self.index]
-        # the two in one operator (iron_moeprobe's MoEExperts)
-        EX = iron_moeprobe.experts_operator()
+        # the two in one operator (iron_moe_ops' MoEExperts)
+        EX = iron_moe_ops.experts_operator(self.fmt)
         y = EX.step(self.gu, self.down, hn.reshape(E), w, h.reshape(E), grows=self.gu.shape[0],
                     drows=self.down.shape[0], K=E, NE=I, N=E, picked=self.index,
-                    **{f"e{i}": e[i] * self.gu_bytes for i in range(len(e))},
-                    **{f"d{i}": e[i] * self.down_bytes for i in range(len(e))})
+                    **{f"e{i}": e[i] * self.gu_bytes for i in range(min(len(e), iron_moe_ops.TOP))},
+                    **{f"d{i}": e[i] * self.down_bytes for i in range(min(len(e), iron_moe_ops.TOP))})
         iron.on_host(lambda: None)
-        A = (iron_moeprobe.TOP + 1) * I
+        A = (iron_moe_ops.TOP + 1) * I
         return y[A : A + E].reshape(1, E)
+
+    def rows_body(self, hn, h, call):
+        """The version checking drafts (iron_verify): the router's logits of its few rows, the
+        host's routing of each (MoEHost's moe_route_rows: the experts as the call's values
+        e<layer>_<8 row + i>, the weights into rows_w), then each row's experts as the decode
+        step's (MoEExperts), the offsets those values."""
+        R, E = hn.shape
+        I = self.inter
+        # the router's bf16 GEMV of the decode step over the rows at once (its batches, one matrix;
+        # a GEMM takes rows in 256s)
+        from iron.operators.gemv import GEMV
+
+        n = self.router.shape[0]
+        logits = GEMV.step(self.router.reshape(1, n, E), hn, M=n, K=E, num_batches=R, repeat=R)
+        iron.on_host(MoEHost("moe_route_rows", self.index, self.n, R, None), logits, writes=(self.rows_w,))
+        e = call.experts[self.index]
+        EX = iron_moe_ops.experts_operator(self.fmt)
+        A = (iron_moe_ops.TOP + 1) * I
+        ys = []
+        for r in range(R):
+            er = e[8 * r : 8 * r + 8]
+            ys.append(EX.step(self.gu, self.down, hn[r].reshape(E), self.rows_w[r],
+                              h[r].reshape(E), grows=self.gu.shape[0], drows=self.down.shape[0],
+                              K=E, NE=I, N=E, **{f"e{i}": er[i] * self.gu_bytes for i in range(8)},
+                              **{f"d{i}": er[i] * self.down_bytes for i in range(8)}))
+        iron.on_host(lambda: None)
+        if iron_verify.ROWS["slots"]:  # Qwen4: its HcInjectNorm reads each row in place (iron_hc.Rows)
+            import iron_hc
+
+            return iron_hc.Rows(ys, A, E, self.rows_y)
+        for r, y in enumerate(ys):
+            self.rows_y[r : r + 1] = y[A : A + E].reshape(1, E)
+        return self.rows_y
 
     def prompt_body(self, hn, h, call):
         """A prompt chunk's experts, the host routing them (iron_moep.py): the router's logits
@@ -681,10 +822,10 @@ class SparseMoe(iron.Graph):
                      writes=(moe.counts, moe.xs))
         g, u, d = self.shared
         Copy.step(d(F.silu(g(hn)) * u(hn)), moe.s)
-        GU, D = iron_moep.group_operators(self.places)  # the places' (all the experts, or fewer)
+        GU, D = iron_moep.group_operators(self.places, sb=MOE_SB, fmt=self.fmt)  # the places' (all the experts, or fewer)
         A = iron_moep.TOP * C
         a = GU.step(self.gu, moe.counts, moe.xs, rows=self.gu.shape[0], A=A, K=E, NE=I)
-        y = D.step(self.down, moe.counts, a, rows=self.down.shape[0], A=A, KE=I, N=E)
+        y = D.step(self.down, moe.counts[: 2 * iron_moep.COUNTS], a, rows=self.down.shape[0], A=A, KE=I, N=E)
         iron.on_host(MoEHost("moe_combine", self.index, self.n, C, moe), moe.h, y, moe.s,
                      writes=(moe.out,))
         return moe.out[: call.rows]
@@ -692,12 +833,17 @@ class SparseMoe(iron.Graph):
 
 class MoEStates:
     """A prompt chunk's states the host writes for every layer's experts (one set: the layers
-    run in turn): the counts and x's stream (route), the layer's output (combine)."""
+    run in turn): the counts and x's stream (route), the layer's output (combine). With MOE_SB
+    the counts are an object of x (MOE_SB k-blocks of a row, MoEGroupDown reading their first
+    words) and x's stream is stream_x_tiles' for ``places`` experts."""
 
-    def __init__(self, C: int, E: int):
+    def __init__(self, C: int, E: int, places: int):
         A = iron_moep.TOP * C
-        self.counts = iron.state((2 * iron_moep.COUNTS,), bfloat16, name="moe_counts")
-        self.xs = iron.state((2 * A * E,), bfloat16, name="moe_xs")
+        sb = MOE_SB
+        cw = sb * iron_moep.KT if sb else 2 * iron_moep.COUNTS
+        self.counts = iron.state((cw,), bfloat16, name="moe_counts")
+        xn = 2 * (E // iron_moep.KT) * iron_moep.tile_capacity(A, places, sb) * sb * iron_moep.KT if sb else 2 * A * E
+        self.xs = iron.state((xn,), bfloat16, name="moe_xs")
         self.out = iron.state((C, E), bfloat16, name="moe_out")
         self.h = iron.state((C, E), bfloat16, name="moe_h")  # the residual, for combine
         self.s = iron.state((C, E), bfloat16, name="moe_s")  # the shared expert's output
@@ -712,6 +858,10 @@ class MoEHost:
         self.kind, self.layer, self.experts, self.C, self.states = kind, layer, experts, C, states
         self.bonsaiai = dict(kind=kind, layer=layer, experts=experts, top=iron_moep.TOP,
                           cap=iron_moep.CAP, tokens=C)
+        if kind == "moe_route_rows":  # C: the rows; the weights' rows of WV (iron_moe_ops)
+            self.bonsaiai.update(rows=C, wv=iron_moe_ops.WV)
+        if MOE_SB and kind == "moe_route":
+            self.bonsaiai["sb"] = MOE_SB
         if POOL["places"] and POOL["places"] < experts:  # the places, filled between passes (pool.go)
             self.bonsaiai["places"] = POOL["places"]
 
@@ -722,9 +872,23 @@ class MoEHost:
         n, C = len(logits), self.C
         ids, w, sg = iron_moep.route_chunk(logits, self.experts)
         rows, slot, cnt = iron_moep.plan(ids, self.experts, C)  # the rows past the call's: padding
-        counts[:] = iron_moep.counts_words(cnt)
-        xs[:] = iron_moep.stream_x(hn, rows, cnt)
+        if MOE_SB:
+            P = POOL["places"] or self.experts
+            if P < self.experts:
+                raise NotImplementedError("the host reference of fewer places than experts")
+            xs[:] = iron_moep.stream_x_tiles(hn, rows, cnt, MOE_SB, iron_moep.TOP * C, P)
+            counts[:] = 0
+            counts[: 2 * iron_moep.COUNTS] = iron_moep.counts_words(cnt)
+        else:
+            counts[:] = iron_moep.counts_words(cnt)
+            xs[:] = iron_moep.stream_x(hn, rows, cnt)
         self.states.plans[self.layer] = (slot, w, sg)
+
+    def moe_route_rows(self, logits, w):
+        for r, row in enumerate(np.asarray(logits)):
+            ids, wr = iron_moe.route_reference(row, self.experts, iron_moep.TOP)
+            w[r] = wr
+            iron_moe_ops.PICKED[1000 * self.layer + r] = [int(i) for i in ids]
 
     def moe_combine(self, h, y, s, out):
         slot, w, sg = self.states.plans.pop(self.layer)
@@ -783,6 +947,8 @@ class Qwen35Moe(Qwen35):
         from iron.lm.checkpoint import weights_file
 
         layers = cls.default_config(weights_file(path)).num_hidden_layers
+        if iron_verify.ROWS["mtp"]:  # the MTP layer's experts: values of a layer after the last
+            layers += 1
         return moe_class(cls, layers).from_checkpoint(path, **kwargs)
 
     def shapes(self):
@@ -804,7 +970,11 @@ class Qwen35Moe(Qwen35):
         return recording
 
     def moe_body(self, values, **standard):
-        experts = [[values[f"e{l}_{i}"] for i in range(8)] for l in range(self.config.num_hidden_layers)]
+        per = 8 * max(1, iron_verify.ROWS["rows"])  # the version checking drafts: 8 a row
+        L = self.config.num_hidden_layers + (1 if iron_verify.ROWS["mtp"] else 0)
+        experts = [[values[f"e{l}_{i}"] for i in range(per)] for l in range(L)]
+        mtp_ids = standard.pop("mtp_ids", None)
+        verify_slot = values.get("verify_slot")
         import iron.lm.causal as causal
 
         made = causal.Call
@@ -812,12 +982,15 @@ class Qwen35Moe(Qwen35):
         def call(**kw):
             c = made(**kw)
             c.experts, c.feedback = experts, self._fed
+            c.verify_slot = verify_slot
             if c.prompt:
                 c.moe = self._moe_states()
             return c
 
         causal.Call = call
         try:
+            if mtp_ids is not None:  # the MTP layer's version (iron_qwen4's mtp_body)
+                return self.mtp_body(mtp_ids, **standard)
             return CausalLM.body(self, **standard)
         finally:
             causal.Call = made
@@ -832,11 +1005,22 @@ class Qwen35Moe(Qwen35):
             raise SystemExit(f"experts.bin holds layers {sorted(POOL['layers'])} of {L}")
         return dict(file="experts.bin", experts=int(self.config.num_experts), places=int(POOL["places"]),
                     layers=[dict(gu=f"model.layers.{l}.mlp.gu", dn=f"model.layers.{l}.mlp.down", **POOL["layers"][l])
-                            for l in range(L)])
+                            for l in range(L)], guess=self._experts_guess())
+
+    def _experts_guess(self):
+        """experts_pool's guess: router-guess.bin and, by layer, the decode step's buffer of its
+        normed input (the host's guesses of the next layer's experts, internal/llm/iron/guess.go)
+        and its router's offset in the file."""
+        L = self.config.num_hidden_layers
+        if sorted(GUESS["layers"]) != list(range(L)) or sorted(GUESS["names"]) != list(range(L)):
+            raise SystemExit(f"router-guess.bin holds layers {sorted(GUESS['layers'])}, names {sorted(GUESS['names'])} of {L}")
+        return dict(file="router-guess.bin", experts=int(self.config.num_experts), hidden=int(self.config.hidden_size),
+                    layers=[dict(x=GUESS["names"][l], offset=int(GUESS["layers"][l])) for l in range(L)])
 
     def _moe_states(self) -> "MoEStates":
         if getattr(self, "_moe", None) is None:
-            self._moe = MoEStates(self.config.prefill_chunk, self.config.hidden_size)
+            self._moe = MoEStates(self.config.prefill_chunk, self.config.hidden_size,
+                                  POOL["places"] or int(self.config.num_experts))
         return self._moe
 
     def program_rows(self, kernels) -> list:
@@ -872,14 +1056,16 @@ def moe_class(base, layers: int):
     """``base`` whose body takes the 8 offsets of each of ``layers`` layers as scratchpad values."""
     from iron import Carried, Scratchpad
 
-    names = [f"e{l}_{i}" for l in range(layers) for i in range(8)]
+    names = [f"e{l}_{i}" for l in range(layers) for i in range(8 * max(1, iron_verify.ROWS["rows"]))]
+    if iron_verify.ROWS["slots"]:  # the slot a check's recurrent states are read from (rows_body)
+        names.append("verify_slot")
     params = ", ".join(f"{n}: Scratchpad[np.int32] = np.int32(0)" for n in names)
     src = (
-        "def body(self, ids=None, *, token: Carried[np.int32], position: Carried[np.int32], "
+        "def body(self, ids=None, mtp_ids=None, *, token: Carried[np.int32], position: Carried[np.int32], "
         "start: Scratchpad[np.int32] = np.int32(0), rows: Scratchpad[np.int32] = np.int32(1), "
         f"rope_start: Scratchpad[np.int32] = np.int32(0), {params}):\n"
         "    values = dict(" + ", ".join(f"{n}={n}" for n in names) + ")\n"
-        "    return self.moe_body(values, ids=ids, token=token, position=position, start=start, "
+        "    return self.moe_body(values, ids=ids, mtp_ids=mtp_ids, token=token, position=position, start=start, "
         "rows=rows, rope_start=rope_start)\n"
     )
     ns = dict(Carried=Carried, Scratchpad=Scratchpad, np=np)
@@ -890,3 +1076,30 @@ def moe_class(base, layers: int):
 if __name__ == "__main__":
     lm.main(Qwen35)
 
+
+# --- iron_export_lm.py's hooks (its module protocol: docs in iron_export_lm.py) --------------
+# What its models' exports take beyond a CausalLM's is here, not in iron_export_lm.py, which
+# every language model's export reads: a change to them changes the keys of this module's exports
+# alone (amdtools.LMHash).
+
+
+def bonsaiai_arguments(ap, name: str) -> None:
+    import iron_q4
+
+    iron_q4.format_arguments(ap)
+    ap.add_argument("--expert-places", type=int, default=None, metavar="N",
+                    help="with --q4, N places of an expert's tables a layer (Qwen3.6: at most its 256; iron_qwen35.POOL), the experts in experts.bin "
+                         "and copied into a place when chosen (bonsaiai's pool.go)")
+
+
+def bonsaiai_model(a, name: str):
+    if a.expert_places is not None and not (name == "Qwen35Moe" and a.q4):
+        raise SystemExit("--expert-places: Qwen35Moe with --q4")
+    if a.q4:
+        install(attn=a.attn, mlp=a.mlp, head=a.head, places=a.expert_places or 0, out=a.out)
+    if name == "Qwen35":
+        install_dense()
+    models = {"Qwen35": Qwen35, "Qwen35Moe": Qwen35Moe}
+    if name not in models:
+        raise SystemExit(f"{__name__} makes Qwen35, Qwen35Moe, not {name}")
+    return models[name]

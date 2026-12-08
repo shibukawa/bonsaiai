@@ -14,12 +14,8 @@ func TestPrebuiltTaken(t *testing.T) {
 		model, arch string
 		want        bool
 	}{
-		{"Qwen3.5-0.8B", "h13g", true},
-		{"Qwen3.5-0.8B", "h15g", true},
-		{"Qwen3.5-0.8B", "h14g", false},
 		{"LFM3-1.7B", "h13g", true},
 		{"LFM3-1.7B", "h15g", false},
-		{"Qwen3-0.6B", "h13g", false},
 		{"plamo-3-translate-2b", "h13g", false},
 		{"gemma-4-E2B-it", "h13g", false},
 	} {
@@ -33,7 +29,7 @@ func TestPrebuiltTaken(t *testing.T) {
 		}
 	}
 	// a program its rules leave to the device is not taken, with any too; any takes the others
-	m, _ := Lookup("Qwen3.5-0.8B")
+	m, _ := Lookup("LFM3-1.7B")
 	export := filepath.Join(dir, m.DirName(), "x.coreai")
 	if prebuiltTaken(export, "q128-last.attn1024.aimodel", "h13g", true) {
 		t.Error("the attention on h13g: taken")

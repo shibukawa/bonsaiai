@@ -68,6 +68,12 @@ func PrepareEmbedderAMD(ctx context.Context, m Model, log io.Writer) (string, er
 	if d := FindEmbedAMDExport(m); d != "" {
 		return d, nil
 	}
+	// the export models.yaml pins, by its name and pin: no recipe read (the recipe's below only
+	// when no source has it)
+	isEmbed := func(d string) bool { _, err := readEmbedAMD(d); return err == nil }
+	if d, err := AMDPinned(ctx, m, filepath.Base(out), isEmbed, log); d != "" || err != nil {
+		return d, err
+	}
 	var recipe map[string]string
 	if len(shared.Sources()) > 0 {
 		recipe = ExportRecipe(ctx, m, EmbedAMDTool, nil)

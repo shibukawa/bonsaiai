@@ -32,8 +32,13 @@ func TestSettings(t *testing.T) {
 	if shown(m.Name) != "RTMDet-tiny" || shown("YuNet") != "YuNet" {
 		t.Errorf("shown %q", shown(m.Name))
 	}
-	// a device for every NPU is chosen as --device is; one of models.yaml for one NPU is not
-	if d := imagedev.DeviceFlag(chat.Model{Device: map[string]string{"amd": "cpu", "apple": "cpu", "intel": "cpu"}}); d != "cpu" {
+	// a device for every NPU (chat.Vendors, as ai.Definition makes it) is chosen as --device is;
+	// one of models.yaml for one NPU is not
+	every := map[string]string{}
+	for _, v := range chat.Vendors {
+		every[v] = "cpu"
+	}
+	if d := imagedev.DeviceFlag(chat.Model{Device: every}); d != "cpu" {
 		t.Errorf("a definition's device for every NPU: %q", d)
 	}
 	if d := imagedev.DeviceFlag(chat.Model{Device: map[string]string{"amd": "cpu"}}); d != "" {

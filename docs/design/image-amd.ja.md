@@ -6,7 +6,7 @@
 
 ## グラフの書き出し
 
-- 画像のモデルは、入力から出力への IRON のグラフとして書き出す (`tools/amd/iron_graph.py`、Go の `iron.Graph`、`internal/llm/iron/graph.go`)。言語モデルの decode と prompt のプログラムとは別。書き出しの道具: `tools/amd/iron_anima.py`、`iron_flux2klein.py`、`iron_flux3klein.py`。共通の部分は `iron_dit.py` (`Checkpoint`、`qparam`、`head_perm`、`rope_angles`、`share_banks`、`VaeStage`、`timestep_sinusoid`、`text_linear`) と、FLUX.1 の VAE の `iron_chroma_parts.py` (`FluxVaeStage`。残りの T5 は外した Chroma1 のもの: [not-adopted/chroma1.md](../not-adopted/chroma1.md))。書き出しのディレクトリは `NAME.amd-npu2` で、`model.json` とマニフェストを持つ。
+- 画像のモデルは、入力から出力への IRON のグラフとして書き出す (`tools/amd/iron_graph.py`、Go の `iron.Graph`、`internal/llm/iron/graph.go`)。言語モデルの decode と prompt のプログラムとは別。書き出しの道具: `tools/amd/iron_anima.py`、`iron_flux2klein.py`、`iron_flux3klein.py`。共通の部分は `iron_dit.py` (`Checkpoint`、`qparam`、`head_perm`、`rope_angles`、`share_banks`、`VaeStage`、`timestep_sinusoid`、`text_linear`) と、FLUX.1 の VAE の `iron_flux_vae.py` (`FluxVaeStage`、FLUX の VAE。もとは Chroma1 の `iron_chroma_parts.py` の一部で、T5 の部分は消した: [not-adopted/chroma1.md](../not-adopted/chroma1.md))。書き出しのディレクトリは `NAME.amd-npu2` で、`model.json` とマニフェストを持つ。
 - **重みのバンク** (`variants`): 1 つの ELF がバンクを何組も持つ。DiT のブロックは数ブロックのグラフ 1 つと、組ごとのバンク (Anima: 28 ブロック = 4 ブロックのグラフ × 7 組)。
 - **`SwapVariants`** (既定): バンクを 1 組だけ確保し、組を回す前にその組の像をバンクに読む (arena は重みを先に、作業領域を後ろに置き、1 回の呼び出しの後に作業領域に残すものはない)。Anima 1024²: 固定の最大 3445 → 1236 MiB、時間 +2 %、バイト単位で同じ。常にこの形 (全部の組を常駐させる `--resident-dit` は 2026-11-26 に削除: NPU の機械はメモリが少ない)。文の符号器 (Qwen3、T5、Qwen3-VL) も同じく組にする。
 - **先読み** (`iron.GraphOptions.Prefetch`): 2 つ目のバンクを持ち、`Use(i)` の後に組 i+1 を裏で読み、次の `Use` はバンクを入れ替えるだけ。DiT の段に 2 つ目のバンクと 384 MiB の余裕 (`anima.prefetchMargin`: プログラムと制御コードも固定する) を足した量が、VAE のピーク以下か `anima.PrefetchFloor` (2 GiB) 以下のときだけ。Anima は 1 ステップ 0.5 秒の読み直しのうち 0.1 秒しか隠れない: 読み込みと NPU が同じメモリ帯域を使う。
@@ -36,6 +36,8 @@
 ## DiT のブロック
 
 Anima の 4 ブロックのグラフ (1024²、下の変更の前) の内訳: 注意 48 %、GEMM 29 %、要素ごとの演算 30 % (ほぼ帯域、約 58 GB/s)、adaLN 1 %。要素ごとの演算は 4096 × 2048 で 1 つ 0.6〜0.8 ms で、IRON の厳密な GELU の 5.2 ms が目立った。
+
+今 (2026-12-03、段ごとに切ったブロック、`tools/amd/probes/anima_blockcuts.py`。1024²、1 ブロック 113 ms、623 GFLOP、5.5 TFLOPS): 自己注意 58.5 ms (52 %、2.35 TFLOPS)、射影と MLP (その gate と残差を含む) 35.3 (31 %。GEMM は 12〜18 TFLOPS: q、k、v で 5.6、MLP 7.5 と 11.2)、正規化と要素ごとの演算 15.6 (14 %。4096 × 8192 の GELU が 6.2)、交差注意 3.9 (3 %)。段の和はブロック全体と 0.6 ms 以内で合う。
 
 - **重みを bfp16 でホストで詰める** (`iron_q4.bfp16_pack`、`bfp16_linear`、形式 `bfp16`。どの DiT のブロックも既定): MEDIUM の GEMM は bf16 の重みを毎回 bfp16 に丸め、q8 はさらに毎ステップ展開する。書き出しのときに `flm.ProjectionGEMM` が読む `bfp16ebs8` の並びにしておけば、どちらもなくなる。MLP 1 つで q8 25.9、bf16 23.0、bfp16 18.5 ms、誤差は bf16 と同じ。1 重み 9 ビット (q8 は 8.5)。詰める側と GEMM に同じ `pack_b` の tile_n 64、k のタイル 512 (K が倍数でなければ 384、256、128)、ct_k 128 を渡す。違うと黙って並びが狂う。block 型の重みとして登録する (`bfp16_operand`)。払うもの: 書き出しの時間 (Anima の DiT 45 秒 → 3 分 18 秒、`bfp.encode` が直列)、`graph.reference()` は詰めた B を読めないので `--check` は `--proj bf16` の書き出しで。埋め込み、adaLN、最後の層は bf16。
 - **GELU** (`iron_gelu.GELUEven`、`kernels/gelu_even.cc`、`--dit-gelu even`): IRON の tanh の表で、引数を float32 で作り (x² は正確、係数は bf16 の limb 2 本)、最近接偶数で丸める。厳密なカーネルの 5.2 ms に対して 1.76 ms。Chroma1 (tanh 近似の GELU で学習。外した) も使っていた。
@@ -97,7 +99,8 @@ Anima の 4 ブロックのグラフ (1024²、下の変更の前) の内訳: �
 | Turbo 長方形 | 31〜32 秒 | 2.04〜2.11 GiB |
 | Aesthetic 1024²、25 ステップ、CFG | 2 分 22〜23 秒、2.71 kJ | 2.14 GiB |
 
-- 電力量: Turbo 1024² 572〜615 J (パッケージ全体、`BONSAIAI_ENERGY`)。精度 (Turbo 1024²、diffusers の fp32): 潜在のコサイン約 0.975〜0.98。
+- 1 ステップ (1024²、2026-12-03、`BONSAIAI_DEV=timing`): 3.27 秒。うち `dit_blocks` の 7 コマンドが 3.19 秒 (1 回 455 ms、97 %)、`dit_in` 2.4 ms、`dit_out` 3.0 ms、ホストが約 80 ms (写しは 1 回 2 ms)。組の重み (333.5 MB) は毎回読み直す (ページキャッシュから 18 ms、同期 4 ms) が、前の組の裏で済む (先読み): `Use` の待ちは 0.01 ms。律速は NPU の計算で、メモリ帯域ではない (重みは 0.7 GB/s)。文 0.91 秒 (読み込み 0.35、5 コマンド 0.44)、VAE 4.17 秒 (コマンド 2.41、段の読み込みと解放 1.0)。
+- 電力量: Turbo 1024² 572〜615 J (パッケージ全体、`BONSAIAI_ENERGY`)。2026-12-03 は PPT を 20 ms ごとに読んで 565 J、うち DiT が 18.7 W で 500 J (待機 4.6 W)。同じ日のメモリ: NPU は 1126 MiB (文)、1138 (DiT: 組のバンク 485 MB を先読みのために 2 つ)、1237 (VAE)、プロセスは最大 183 MiB、和の最大 1.31 GiB。精度 (Turbo 1024²、diffusers の fp32): 潜在のコサイン約 0.975〜0.98。
 - models.yaml の AMD のメモリは 3.5 GB (NPU の最大 2.4 GiB は VAE の段、プロセス 0.9 GiB)。
 
 ### Chroma1-Flash、Chroma1-HD (外した)
@@ -114,7 +117,7 @@ Anima の 4 ブロックのグラフ (1024²、下の変更の前) の内訳: �
 | dit_in | x_embedder (絵と参照の行) | 1 ステップ 1 回 |
 | doubles、singles | double 1 つ × 5 組、single 2 つ × 10 組 | 1 ステップ 15 組 |
 | dit_out | norm_out と proj_out (絵の行) | 1 ステップ 1 回 |
-| vae/s0..s9 | 復号器 (`iron_chroma_parts.FluxVaeStage`。s0 の 1 × 1 が post_quant_conv) | 1 枚 1 回 |
+| vae/s0..s9 | 復号器 (`iron_flux_vae.FluxVaeStage`。s0 の 1 × 1 が post_quant_conv) | 1 枚 1 回 |
 | vae_enc/s0..s5 | 符号器。conv_out と quant_conv は 1 つの畳み込みに畳み、平均の 32 チャネルだけ出す | 参照 1 枚に 1 回 |
 
 - DiT: 幅 3072、24 ヘッド × 128、バイアスなし、MLP は SwiGLU (3 倍)、変調の 3 つの線形はどのブロックも同じ行を使う。RoPE は 4 軸 × 32 (参照の番号、行、列、文の位置)、theta 2000。
@@ -151,7 +154,7 @@ Anima の 4 ブロックのグラフ (1024²、下の変更の前) の内訳: �
 
 ### Ming-Image-0.2-Design
 
-- 書き出しは一つ (`tools/amd/iron_ming_dit.py`、`internal/imagegen/ming`)。`text/` に文の符号器 (Ming の言語モデル Ling、16B の専門家混合: `iron_export_lm.py bailing` 経由の `iron_bailing.py`)、DiT (Z-Image の S3-DiT の形、6.15B、幅 3840、128 の頭 30)、VAE (出力 4 チャネルの Qwen-Image の復号器: iron_anima のもので、頭をチェックポイントの幅にした)。
+- 書き出しは一つ (`tools/amd/iron_ming_dit.py`、`internal/imagegen/ming`)。`text/` に文の符号器 (Ming の言語モデル Ling、16B の専門家混合: `iron_export_lm.py iron_bailing:Bailing` 経由の `iron_bailing.py`)、DiT (Z-Image の S3-DiT の形、6.15B、幅 3840、128 の頭 30)、VAE (出力 4 チャネルの Qwen-Image の復号器: iron_anima のもので、頭をチェックポイントの幅にした)。
 - 文の符号器: プロンプトを Ming のチャットの型に入れ、そのトークンの隠れ状態 5、12、20 をチャンクごとに読む (`iron.Model.ChunkDone`、`bonsaiai_hidden<i>`)。出力層はない (ゼロの 512 行)。専門家は q4nx で、全層が共有する 4 つの置き場 (`--expert-places 4 --shared-places`: プロンプトは層を一つずつ進むので、層の置き場は一回分の枠があればよい。デコードは断る)、q、k、v は q8、o_proj と層 0 の MLP は q4。NPU 472 MiB、プロセス 0.2 GB。専門家 (8.9 GiB) は選ばれたときに O_DIRECT で読む。[moe](moe.ja.md)。
 - コネクタ: Ming のコネクタ (学習したクエリ行に Qwen2.5-1.5B) はどのプロンプトでもほぼ同じ 256 行を出す (差は 1〜1.5 %)。ほかのプロンプトの行で描いても同じ絵になる。固定の行を書き出し器と一緒に置き (`tools/amd/data/ming_connector.bf16`、4 プロンプトの平均)、クエリ行もコネクタも動かさない。
 - DiT のグラフ: `caption` (一枚に一回: コネクタの行の cap_embedder、隠れ状態の proj_directvlm (幅 6144 の RMSNorm の重みは Linear に畳み込む)、context refiner 2 つ。1024 行の枠で、256 + プロンプト 768 トークンまで)、`dit_in`、`noise` (noise refiner 2 つ)、`blocks` (30 ブロック、2 つで 1 バンク、[画像の行、キャプションの枠] の上、キーは FLUX.3 klein の singles と同じ詰め方)、`dit_out`。ブロックの 4 つの RMSNorm は重みを入力で受ける: ホストが渡す行はノルムの重みに (1 + scale) または tanh(gate) を掛けたもので、`time.f32` にある。
@@ -163,7 +166,7 @@ Anima の 4 ブロックのグラフ (1024²、下の変更の前) の内訳: �
 - 編集 (参照 1 枚、約 1 MP のサイズ): 参照は Ming と同じく二通りに使う。(1) VAE の符号器 (`vae_enc`、Qwen-Image の符号器を段に分けたもの) で潜在にし、毎ステップ画像の行の 2 枚目のフレームにする (`edit_dit_in`、`edit_noise`、`edit_blocks`: 画像の行 8192、同じバンク)。(2) Ming のビジョンタワー (Qwen2.5-VL の ViT、32 ブロック、bf16、`vision/`) で画像トークンにし、文の符号器が指示文の前に読む。(2) がないと文の符号器は言葉だけから絵を推し量る: 背景色を変える編集で題字と写真の色まで変わった。(2) があれば Ming 自身と同じくそれらは残る。
 - ビジョンタワー: `vit_in` (パッチの Linear)、`vit_blocks` (8 ブロックで 1 バンクの版: 7 つは 112 ピクセルの窓 (64 行) の中で注意し、8 つ目は全パッチで)、`vit_out` (merger と linear_proj。出力 2560 以下に分ける: 最高精度の GEMM は出力が約 2048 を超えると shim タイルのバッファ記述子が足りない)。80 の頭は 128 に詰める (IRON の MHA は 64 の倍数)。rotate_half の組 (i, i + 40) を IRON の RoPE の組 (i, i + 64) に置く。ホストは Ming のプロセッサと同じく絵を縮め (896 にしてからグリッドへ、bicubic)、パッチを窓の順に並べる。出たトークンは元の順に戻し、L2 正規化する。1024² で 3.6 秒。Ming の float32 の出力とのコサインは平均 0.991 (Ming 自身の bf16 では 0.987)。0.8 を下回るのは 576 トークン中 6 つで、Ming の bf16 とほぼ同じ数。
 - グリッド: Ming のプロセッサは約 451584 ピクセルを 28 の倍数で作る。ここでは各辺を 112 ピクセルの窓の倍数にし、描く大きさの縦横比に一番近いものを選ぶ: 1:1 は 48 × 48 パッチ (576 トークン)、2:3 は 64 × 40 (640 トークン。指示文は約 80 トークンまで)、3:4 は 56 × 40 (560)、9:16 は 64 × 32 (512)。描く大きさと縦横比の違う参照は、VAE の入力と同じくその比に引き伸ばす。各サイズのビジョンのグラフは最初のサイズのバンクを使う (1.3 GB を一回だけ)。
-- 文の符号器の画像トークン (`iron_export_lm.py bailing --images`): ルーターのロジットは文のルーターの後に Ming の `image_gate` のもの (512 列)。ホストは画像トークンを後者とそのバイアスで割り振る (`HostStep.ImageBias`、`iron.Model.ImageRows`)。ホストはパッチトークンの埋め込みの代わりに画像トークンの行を埋め込みの状態に書く (`iron.Model.ChunkStart`、`WriteBuffer`)。チャンクの RoPE の行はホストが書く (`bonsaiai_rope_rows`): Ming の video_rope は画像トークンに (時間、高さ、幅) の位置を与え、周波数ごとにどれか一つの軸を使う。画像の後の文は画像の時間 + 1 から続く (get_t_scale_rope_index)。隠れ状態を Ming のもの (CPU、float32、同じ 613 トークンの編集) と比べると、5 / 12 / 20 で画像の前 0.998 / 0.999 / 0.987、画像のトークン 0.991 / 0.983 / 0.945、画像の後 0.998 / 0.995 / 0.990。文だけのプロンプトは前とバイトまで同じ絵になる (RoPE の行が同じで、文のルーターの列を使う)。
+- 文の符号器の画像トークン (`iron_export_lm.py iron_bailing:Bailing --images`): ルーターのロジットは文のルーターの後に Ming の `image_gate` のもの (512 列)。ホストは画像トークンを後者とそのバイアスで割り振る (`HostStep.ImageBias`、`iron.Model.ImageRows`)。ホストはパッチトークンの埋め込みの代わりに画像トークンの行を埋め込みの状態に書く (`iron.Model.ChunkStart`、`WriteBuffer`)。チャンクの RoPE の行はホストが書く (`bonsaiai_rope_rows`): Ming の video_rope は画像トークンに (時間、高さ、幅) の位置を与え、周波数ごとにどれか一つの軸を使う。画像の後の文は画像の時間 + 1 から続く (get_t_scale_rope_index)。隠れ状態を Ming のもの (CPU、float32、同じ 613 トークンの編集) と比べると、5 / 12 / 20 で画像の前 0.998 / 0.999 / 0.987、画像のトークン 0.991 / 0.983 / 0.945、画像の後 0.998 / 0.995 / 0.990。文だけのプロンプトは前とバイトまで同じ絵になる (RoPE の行が同じで、文のルーターの列を使う)。
 
 | | 時間 | NPU の最大 |
 |---|---|---|
@@ -178,13 +181,15 @@ Anima の 4 ブロックのグラフ (1024²、下の変更の前) の内訳: �
 
 - 最大メモリ: 0.1 秒ごとに `/proc/PID/fdinfo` の accel の fd の `drm-total-memory` (amdxdna のバッファ) と `RssAnon + RssShmem` を読み、和の最大。
 - 電力量: `BONSAIAI_ENERGY=10 bonsaiai-image …` (段ごとのパッケージの J、待機を引いたものも)。[memory-and-power.ja.md](memory-and-power.ja.md)。
+- 時間: `BONSAIAI_DEV=timing` は 5 秒ごとに、IRON のコマンドごとの時間 (`グラフ:N`) と、その外のこと (aside) を足して書く。aside はグラフの読み込み、重みの読み (ページキャッシュからの `bank read`、`bank sync`)、`Use` の待ち、写し (`sync in`、`sync out`) で、GB/s も出す。between runs はホストの時間。bonsaiaid はクライアントの `BONSAIAI_DEV` を受けないので、それを付けた自分の bonsaiaid を動かす (`BONSAIAI_DAEMON_SOCKET=/tmp/x.sock BONSAIAI_DEV=timing bonsaiaid serve`、bonsaiai-image も同じソケットで)。和はその標準エラーに出る。
+- ブロックの中の演算: `tools/amd/probes/anima_blockcuts.py OUT` (IRON の環境で) が、DiT のブロックを段ごとに切ったグラフを書き出す (乱数の重み、形式は書き出しと同じ)。`irongraph -runs 10 -check=false OUT/cutK` でそれぞれを測り、差が段の時間。
 - `/dev/accel` を使うほかのものがないこと (別のセッションで 1 層 52 → 500 ms になった)。冷えた起動を測るのでなければ、ページキャッシュに載った状態で。
 
 ## 未解決
 
 - Anima の mid の指数を float32 と比べる (どちらが近いかわかっていない)。
 - Anima: 交差注意の K/V をステップの外へ (演算の 0.7 %)、同じ形の VAE の段を 1 つのグラフに (`up_blocks.3` の ResBlock 3 つ。VAE は Turbo の約 12 %)。
-- 自己注意: P·V (bf16) と softmax の釣り合い。その後に max の固定の上限。
+- 自己注意 (ブロックの 52 %、2.35 TFLOPS): P·V (bf16) と softmax の釣り合い。その後に max の固定の上限。
 - 射影と MLP の GEMM と正規化 (ブロックの約 6 割): カーネルの作業。
 - `bfp.encode` を並列に (書き出しの時間)。
 - FLUX.2 の参照: 形を変えずに切り出す読み方、`@quarter` (実行は長さで判定する。符号器と指定がまだ)。
@@ -197,7 +202,7 @@ Anima の 4 ブロックのグラフ (1024²、下の変更の前) の内訳: �
 |---|---|
 | AIE2P の exp2 命令 | 速さは limb 1 本と同じで誤差が 1.6 倍 (FLUX.2 の潜在 0.9645 → 0.9629、27.1 → 25.7 dB)。Anima の MHA では 4 倍 |
 | IRON の tanh の GELU | 引数を bf16 の積 (それぞれ 0.4 %) で作るので、試験の絵で服が変わった |
-| gpt-oss の `gl_exp32` で x·sigmoid(2u) の GELU | 2e-4 以内で正確だが、厳密なカーネルと同じ遅さ (5.5 ms) |
+| gpt-oss の指数関数 (`exp_limbs32`、当時の `gl_exp32`) で x·sigmoid(2u) の GELU | 2e-4 以内で正確だが、厳密なカーネルと同じ遅さ (5.5 ms) |
 | Anima の `qkpv` | 1024² で時間 −5 %、電力量 −12 % だが、細部が参照から離れた (胸元の形が変わる)。全部の書き出しを作り直すことになる |
 | gate と残差 (`x + y·g`) を 1 つの演算子に | 入力 3 つがコアの入力 DMA チャネル 2 本に入らない。2 コアのパイプラインでも約 1 % |
 | adaLN を `dit_in` にまとめる | 約 1 % |

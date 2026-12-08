@@ -30,10 +30,10 @@ __pycache__/
 /ironlm.exe
 /ironbench
 /ironbench.exe
-/tools/amd/ctxbench/ctxbench
-/tools/amd/ctxbench/ctxbench.exe
-/tools/amd/gemvbench/gemvbench
-/tools/amd/gemvbench/gemvbench.exe
+/tools/amd/dev/ctxbench/ctxbench
+/tools/amd/dev/ctxbench/ctxbench.exe
+/tools/amd/dev/gemvbench/gemvbench
+/tools/amd/dev/gemvbench/gemvbench.exe
 /tools/amd/ironcheck/ironcheck
 /tools/amd/ironcheck/ironcheck.exe
 /tools/amd/irongraph/irongraph
@@ -45,3 +45,5 @@ __pycache__/
 # go test -c
 *.test
 *.test.exe
+# bonsaiai-dev agentbench: the tracks, the work and the results
+/agentbench/

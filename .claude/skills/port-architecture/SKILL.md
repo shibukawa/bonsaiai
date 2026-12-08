@@ -8,7 +8,7 @@ description: Hugging Face のモデル構造（modeling_*.py）を Go に移し�
 bonsaiai-dev convert が扱うモデルはホワイトリストで、各アーキテクチャは `modeling_*.py` の forward を手で Go に移したものです（llama.cpp と同じ方式。理由は [docs/design/architecture.md](../../../docs/design/architecture.md)）。実例は 2 つあります。手順に迷ったらまずこれを読んでください。
 
 - `internal/llm/lfm3`：因果 LM。畳み込み層と注意層が混在し、Neural Engine 向けの書き換え（`post-scale`、`conv`）が入っている
-- `internal/llm/bert`：エンコーダ。埋め込み段、attention mask の入力、隠れ状態の出力がある。`bert_test.go` の fp64 の正解実装が、テストの書き方の手本
+- `internal/llm/plamo`：エンコーダ（PLaMo の双方向モデル、`plamo-bi`）。埋め込み段、attention mask の入力、隠れ状態の出力がある。`plamo_test.go` の fp64 の正解実装が、テストの書き方の手本
 
 移植の後の検証 (Neural Engine の上限と配置、AMD の形、量子化の形式と GPTQ などの校正、メモリと速さ) は [docs/design/new-model-checklist.ja.md](../../../docs/design/new-model-checklist.ja.md) (英語版は [docs/design/new-model-checklist.md](../../../docs/design/new-model-checklist.md)) の順に進めてください。
 
@@ -63,7 +63,7 @@ bonsaiai-dev convert が扱うモデルはホワイトリストで、各アー�
 
 ### 5. テストを書く
 
-`internal/llm/bert/bert_test.go` を手本にする。
+`internal/llm/plamo/plamo_test.go` を手本にする。
 
 - 小さな config を JSON で書く。lut4 を試すなら、重みの行数を 16 の倍数にする
 - 重みは `llm.NewSynthetic(cfg)` で作る

@@ -11,6 +11,8 @@ import (
 	"text/tabwriter"
 	"unicode/utf8"
 
+	"github.com/shibukawa/bonsaiai/internal/chatcli"
+
 	"github.com/shibukawa/bonsaiai/ai"
 	"github.com/shibukawa/bonsaiai/ai/text"
 	"github.com/shibukawa/bonsaiai/internal/cache"
@@ -62,10 +64,10 @@ func shortSize(n int64) string {
 // choices are the chat models of the definitions, each planned as /model would load it.
 func (t *talker) choices(ctx context.Context) []modelChoice {
 	var out []modelChoice
-	var cms []chatModel
+	var cms []chatcli.ChatModel
 	for _, info := range t.cat.OfKind(string(catalog.KindChat)) {
 		cf, ef := t.cmd.flagsFor(info.Name)
-		cm, err := chatModelOf(t.st, t.cat, info.Name, cf, ef)
+		cm, err := chatcli.ChatModelOf(t.st, t.cat, info.Name, cf, ef)
 		out, cms = append(out, modelChoice{info: info, err: err}), append(cms, cm)
 	}
 	// one plan of them all; when a model fails it (a policy that refuses one), one of each
@@ -76,7 +78,7 @@ func (t *talker) choices(ctx context.Context) []modelChoice {
 		if out[i].err != nil {
 			continue
 		}
-		uses, defs, of = append(uses, cm.use()), append(defs, cm.defs...), append(of, i)
+		uses, defs, of = append(uses, cm.Use()), append(defs, cm.Defs...), append(of, i)
 	}
 	all := ai.NewApp("bonsaiai-chat", uses...)
 	all.Store = t.st
@@ -88,7 +90,7 @@ func (t *talker) choices(ctx context.Context) []modelChoice {
 		return out
 	}
 	for _, i := range of {
-		p, err := cms[i].app().Plan(ctx)
+		p, err := cms[i].App().Plan(ctx)
 		switch {
 		case err != nil:
 			out[i].err = err
@@ -252,7 +254,7 @@ func (t *talker) model(arg string) {
 		console.Notef("[stopped]\n")
 		return
 	case len(cs) == 0:
-		printError(errors.New("the definitions have no chat model"))
+		chatcli.PrintError(errors.New("the definitions have no chat model"))
 		return
 	}
 	colors := console.Colors(os.Stdout)
@@ -286,7 +288,7 @@ var errNotFetched = errors.New("not downloaded")
 // ask says what the models of the plan that are not here take, and asks whether to go on: on a
 // terminal, where a download of gigabytes is not started by a slip of the keys.
 func (t *talker) ask(p *ai.Plan) error {
-	lines := toFetch(p)
+	lines := chatcli.ToFetch(p)
 	if len(lines) == 0 {
 		return nil
 	}
@@ -317,22 +319,22 @@ func (t *talker) ask(p *ai.Plan) error {
 // goes on with the new model, unless one of the two is a translation model or the conversation
 // has images or clips the new one does not read: then it starts again.
 func (t *talker) change(ctx context.Context, name string) {
-	if !isPath(name) {
+	if !chatcli.IsPath(name) {
 		// a name the definitions do not have: said in a line (the command line's lists them all)
 		var none *ai.NoModelError
 		if _, _, err := ai.Normalize(t.cat, text.Chat(name)); errors.As(err, &none) {
-			printError(fmt.Errorf("no chat model, family or use %q (/model alone lists them)", name))
+			chatcli.PrintError(fmt.Errorf("no chat model, family or use %q (/model alone lists them)", name))
 			return
 		}
 	}
 	cf, ef := t.cmd.flagsFor(name)
-	cm, err := chatModelOf(t.st, t.cat, name, cf, ef)
+	cm, err := chatcli.ChatModelOf(t.st, t.cat, name, cf, ef)
 	if err != nil {
-		printError(err)
+		chatcli.PrintError(err)
 		return
 	}
 	old := t.run
-	if old != nil && cm.chat.Name() == old.cm.chat.Name() && (cm.translate == nil) == (old.cm.translate == nil) {
+	if old != nil && cm.Chat.Name() == old.cm.Chat.Name() && (cm.Translate == nil) == (old.cm.Translate == nil) {
 		console.Notef("[already %s]\n", t.name())
 		return
 	}
@@ -349,7 +351,7 @@ func (t *talker) change(ctx context.Context, name string) {
 		case errors.Is(err, context.Canceled):
 			console.Notef("[stopped]\n")
 		default:
-			printError(err)
+			chatcli.PrintError(err)
 		}
 		if !released || old == nil {
 			return
@@ -357,9 +359,9 @@ func (t *talker) change(ctx context.Context, name string) {
 		// the model before it again, whatever stopped the new one
 		back, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 		defer stop()
-		run, err = t.cmd.start(back, old.cm, said, nil)
+		run, err = t.cmd.start(back, old.cm, chatcli.Said, nil)
 		if err != nil {
-			printError(fmt.Errorf("%s is not loaded again either: %w (/model NAME loads one)", old.cm.base, err))
+			chatcli.PrintError(fmt.Errorf("%s is not loaded again either: %w (/model NAME loads one)", old.cm.Base, err))
 			return
 		}
 		t.use(run)
@@ -368,7 +370,7 @@ func (t *talker) change(ctx context.Context, name string) {
 	}
 	wasTranslator := old != nil && old.tl != nil
 	t.use(run)
-	cm.keep(ctx)
+	cm.Keep(ctx)
 	kept := "the conversation goes on"
 	switch {
 	case wasTranslator || t.tl != nil:

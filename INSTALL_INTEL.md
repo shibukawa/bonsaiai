@@ -2,7 +2,7 @@
 
 This guide prepares an Intel Core Ultra machine (Meteor Lake, Arrow Lake, Lunar Lake, Panther Lake, Wildcat Lake) so that BonsaiAI can use its NPU, and shows how to check the result.
 
-> **Status.** The Intel backend has been tested against a simulated Level Zero driver only, and bonsaiai-chat and bonsaiai-chat agent with the same programs on OpenVINO's CPU. Running `bonsaiai-dev report` on real hardware (step 4) and the chat (step 6), and sending the results back, is the most useful help right now.
+> **Status.** The Intel backend has been tested against a simulated Level Zero driver only, and bonsaiai-chat and bonsaiai-agent with the same programs on OpenVINO's CPU. Running `bonsaiai-dev report` on real hardware (step 4) and the chat (step 6), and sending the results back, is the most useful help right now.
 
 Japanese: [INSTALL_INTEL.ja.md](INSTALL_INTEL.ja.md)
 
@@ -177,13 +177,13 @@ g, err := gr.Compile(ctx, bonsaiai.GraphSource{Path: "model.xml"})
 
 A model with an operation the NPU compiler does not support fails with `bonsaiai.ErrNotOnNPU`; the error lists the operations and includes the compiler log.
 
-## 6. bonsaiai-chat and bonsaiai-chat agent
+## 6. bonsaiai-chat and bonsaiai-agent
 
 The chat and the agent run on Intel's NPU with the same commands as on a Mac (not yet tried on the hardware; see "What to check" below).
 
 ```bash
 go run github.com/shibukawa/bonsaiai/cmd/bonsaiai-chat@latest        # talk in the terminal
-go run github.com/shibukawa/bonsaiai/cmd/bonsaiai-chat@latest agent "summarize the README"
+go run github.com/shibukawa/bonsaiai/cmd/bonsaiai-agent@latest "summarize the README"
 ```
 
 The first run:
@@ -211,7 +211,7 @@ bonsaiai-chat --paged -1 --tier none --context 4096
 1. Whether `bonsaiai-chat --paged -1 --tier none --context 4096` gets to `ready:`. If it stops, please send the message (it includes the compiler's log).
 2. Whether it answers questions correctly, and the tokens per second shown after each answer.
 3. Whether the defaults (`bonsaiai-chat` alone) load, how long the compilation takes, and whether memory suffices.
-4. Whether `bonsaiai-chat agent` calls its tools.
+4. Whether `bonsaiai-agent` calls its tools.
 5. The accuracy and speed of int8, int4-g128 and int4 with `bonsaiai-dev formats` (next section).
 
 ### Comparing weight formats (bonsaiai-dev formats)
@@ -246,7 +246,7 @@ The programs stay in `intel/formats/` of the model's directory, so later runs sk
 | int4-g128 | 0.83 | 80% | 4.28 |
 | int4 | 0.81 | 76% | 4.89 |
 
-To use a format in bonsaiai-chat and bonsaiai-chat agent, pass it as `--format int4-g128`.
+To use a format in bonsaiai-chat and bonsaiai-agent, pass it as `--format int4-g128`.
 
 ### Telling problems apart with OpenVINO
 
@@ -269,7 +269,7 @@ The commands without `--backend` (bonsaiai-image, bonsaiai-audio) run on OpenVIN
 powershell -ExecutionPolicy Bypass -File .\tools\intel\bonsaiai-intel-check.ps1 -Level quick
 ```
 
-`-Level quick` (about 30 minutes) checks the device, `bonsaiai-dev report` and a small LFM3-1.7B chat. `standard` (the default, a few hours and about 25 GB of downloads) adds LFM3-1.7B with its defaults, bonsaiai-chat agent, bonsaiai-dev formats, PLaMo 3 Translate, PLaMo-Embedding, Gemma 4 E2B and Anima at 512 x 512. `full` adds images and audio in the chat, Qwen3.5, Qwen3, Anima at 1024 x 1024, bonsaiai-dev probe and the models not yet run on an Intel machine (OCR, RTMDet, RTMO, YuNet, DA3, MoGe-2, SwiftF0, Basic Pitch, Whisper, LFM3-Audio's speech, Magenta RealTime 2, MOSS-SoundEffect: about 19 GB more of downloads, 11 GB less with `-Skip sfx`). `-List` shows the tests, `-Only` and `-Skip` choose them.
+`-Level quick` (about 30 minutes) checks the device, `bonsaiai-dev report` and a small LFM3-1.7B chat. `standard` (the default, a few hours and about 25 GB of downloads) adds LFM3-1.7B with its defaults, bonsaiai-agent, bonsaiai-dev formats, PLaMo 3 Translate, PLaMo-Embedding, Gemma 4 E2B and Anima at 512 x 512. `full` adds images and audio in the chat, Qwen3.5, Qwen3, Anima at 1024 x 1024, bonsaiai-dev probe and the models not yet run on an Intel machine (OCR, RTMDet, RTMO, YuNet, DA3, MoGe-2, SwiftF0, Basic Pitch, Whisper, LFM3-Audio's speech, Magenta RealTime 2, MOSS-SoundEffect: about 19 GB more of downloads, 11 GB less with `-Skip sfx`). `-List` shows the tests, `-Only` and `-Skip` choose them.
 
 ## Troubleshooting
 

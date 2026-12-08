@@ -35,7 +35,7 @@ BonsaiAI は NPU だけで動かして消費電力を下げる。手法は次の
 
 - **1 トークンの時間 (ANE)** ≈ 重みのバイト ÷ 62〜65 GB/s + (長い容量に注意を計算する層の数) × 0.22 ms × 容量 / 1K + 3 ms
   - KV の共有は注意の回数を減らさない (メモリだけ)。窓、短い畳み込み、Mamba2、GDN の層は容量に依らない
-- **1 トークンの時間 (AMD)**: 重みのバイトでなく演算子の切り替えの数で決まる。切り替えのたびに配列の設定を書き直し、1 回約 85〜100 µs (`tools/amd/elfconfigs` で数える)。今 (Ryzen AI 9 365): Qwen3.5-0.8B q6 18.7 tok/s、LFM3-1.7B q4 約 17、Gemma 4 E2B q4 9.7、Qwen3.6-35B-A3B 8.9、gpt-oss-20b 20.2 ([amd-llm.md](amd-llm.md))。層の数と入れ済みのモデルから見積もる
+- **1 トークンの時間 (AMD)**: 重みのバイトでなく演算子の切り替えの数で決まる。切り替えのたびに配列の設定を書き直し、1 回約 85〜100 µs (`tools/amd/dev/elfconfigs` で数える)。今 (Ryzen AI 9 365): Qwen3.5-0.8B q6 18.7 tok/s、LFM3-1.7B q4 約 17、Gemma 4 E2B q4 9.7、Qwen3.6-35B-A3B 8.9、gpt-oss-20b 20.2 ([amd-llm.md](amd-llm.md))。層の数と入れ済みのモデルから見積もる
 - **重み**: lut4 0.5 B、lut6 0.75 B、lut8 1 B / 重み。M3 16 GB で常駐は 3 GiB まで。AMD は 4 ビット (q4nx 5 ビット + 注意 q8) で bf16 の 1/2〜1/5 の固定。**M1 16 GB では、順に回す部分の重みのうち Neural Engine が抱える合計を約 2.9 GiB 未満に**: 超えると 1 回ごとに約 12 倍遅い (Qwen3.5-4B は 2.97 GiB で 1.1 tok/s、1.99 GiB で 10.9)。M2 と M4 は 3.62 GiB でも全速 ([apple-neural-engine.ja.md](apple-neural-engine.ja.md))
 - **語彙**: 出力層は語彙 × 隠れ次元。linear は ANE で 262144 の軸を取れるが、その後の要素ごとの演算は CPU に落ちる。単調な演算 (ソフトキャップ) はホストに任せる
 - **使えない構造**: 学習した疎な注意、可変の形。MoE: AMD は経路の選択をデバイス (かホスト) で。Mac は Core AI でホストが専門家を選んで回す (`llm.Routed`) か、CPU で MXFP4 で回す (`llm.HostRouted`) ([moe.md](moe.md))。全層の専門家を Mac のメモリと比べ、経路つきの層は動く重みの約 3 倍の時間と見る
@@ -139,7 +139,7 @@ Mac がないと何も決まらない。ないときは引き継ぎ (`docs/hando
 
 3.1〜3.4 を通った部分も Core AI で落ちることがある。M1 でも確かめる (M3 のコンパイラが通して M1 のが落とす部分がある)。詳しくは [apple-coreai.md](apple-coreai.md)。
 
-- **どの演算にも下ろし方が要る。** `aicheck lower OUT PKG` は最初の欠けで止まる。新しいものは coreai-torch と同じに書く: 小さな torch のモジュールを coreai-torch で変換し、プログラムを出し、バイトコードを `tools/coreai/bcdump` で読む
+- **どの演算にも下ろし方が要る。** `aicheck lower OUT PKG` は最初の欠けで止まる。新しいものは coreai-torch と同じに書く: 小さな torch のモジュールを coreai-torch で変換し、プログラムを出し、バイトコードを `tools/coreai/inspect/bcdump` で読む
 - **各部分を Core AI と Core ML の CPU インタプリタと比べる**: `aicheck run -cpu PKG...` と `aicheck run -cpu -coreml PKG...`。全部 NE に載る部分が Core AI でだけ誤ることがある (PP-OCR の検出器 0.05 に対し 0.9999)
 - **`BONSAIAI_DEV=ailower.cut=N aicheck run -cpu PKG` で演算を探す** (`AICHECK_WORST=1`)。誤差の大きさや最大の場所だけでなく、何の誤りかを見る (入力と出力の間に直線を当てると、NE が割るべきところで掛けていた)。小さな写しでなく本物の部分で確かめる
 - **下ろし方の誤りと NE の誤りを `BONSAIAI_DEV=coreai.units=cpu` で分ける。** 罠: Core AI の CPU は和が fp16 を超える `reduce_mean` であふれる。CPU インタプリタは実装したものしか参照にならない (`elu` は alpha 1 だけ)。`runner` は `BONSAIAI_DEV=cpu.f16` でなければ fp32、aicheck は fp16 の丸めつき: 参照の精度を先に決める
@@ -289,7 +289,7 @@ Core ML のプログラム (MIL) を `qnnlower` で QNN のグラフに下ろす
 |---|---|---|---|
 | 1 | 丸め (RTN)。q4nx は 9 つの候補から誤差の最小を選ぶ | `iron_q4.quantize_fmt`、`palette.QuantizeBits` | 基準。重みの誤差の最小は出力の誤差の最小ではない |
 | 1b | **ブロックの最小と最大を残す k-means の表** (lut4、データなし) | `-quant kmeans-minmax` | lut4 の既定。ただの k-means は外れ値を切る |
-| 2 | **GPTQ** | `tools/amd/q4_gptq.py` → AMD `--q4-codes`、Apple `bonsaiai-dev convert -codes`、`bonsaiai-chat --codes`、models.yaml の `codes:` | 減衰は H の対角の平均の 0.1 倍 (0.01 は過学習)。一般の文で校正 (wikitext-2 + wiki40b-ja、64 × 512)。H から BOS を除く。前の層から量子化する。全部の射影を校正するには `--q8 gptq` |
+| 2 | **GPTQ** | `tools/amd/gptq/q4_gptq.py` → AMD `--q4-codes`、Apple `bonsaiai-dev convert -codes`、`bonsaiai-chat --codes`、models.yaml の `codes:` | 減衰は H の対角の平均の 0.1 倍 (0.01 は過学習)。一般の文で校正 (wikitext-2 + wiki40b-ja、64 × 512)。H から BOS を除く。前の層から量子化する。全部の射影を校正するには `--q8 gptq` |
 | 3 | Apple の lut の表を合わせる: E[x²] で重みづけた k-means | `q4_gptq.py --lut-fit wkmeans` | 一様な表から始める |
 | 4 | lut の前の回転 (`llm.Rotate`) | `tools/quant/rotkl` | Qwen3.5 の KL が半分 (NE の lut6 で 0.054 → 0.029)。lut6 の書き出しの既定 |
 | — | 形式を 1 つ上げる (AMD の q6) | `--mlp q6` | 校正で直らないとき |
@@ -343,7 +343,7 @@ Core ML のプログラム (MIL) を `qnnlower` で QNN のグラフに下ろす
 | 1 回の呼び出し | `TestCallTimes` (`BONSAIAI_CALL_PKGS`) |
 | 生成、プロンプト、起動 (2 回目) | `bonsaiai-dev generate`、`bonsaiai-chat` のログ |
 | 形式の比較 | `bonsaiai-dev formats` |
-| AMD の GEMV、電力 | `tools/amd/gemvbench`、`bonsaiai-dev powerbench` |
+| AMD の GEMV、電力 | `tools/amd/dev/gemvbench`、`bonsaiai-dev powerbench` |
 | 1 回の実行の段階ごとの電力量 | `BONSAIAI_ENERGY=10 bonsaiai-image ...` (chat、audio も) |
 | 1 歩の内訳 | `BONSAIAI_PROFILE=1` |
 
@@ -389,7 +389,7 @@ KL だけで決めない。用途での答えを bf16 / fp16 と並べる:
 
 | 用途 | 確かめ方 |
 |---|---|
-| チャット | 4 つの問い (富士山、17 × 23、『こころ』、信濃川) と `bonsaiai-chat agent` の課題 (`go test` が通るか)。小さなモデルが誤るときは fp16 に同じことを聞く: 同じに誤るならモデルの限界 |
+| チャット | 4 つの問い (富士山、17 × 23、『こころ』、信濃川) と `bonsaiai-agent` の課題 (`go test` が通るか)。小さなモデルが誤るときは fp16 に同じことを聞く: 同じに誤るならモデルの限界 |
 | 翻訳 | **訳のトークンだけ**で KL と一致。44 の文のうち bf16 と一字一句同じ数。`bonsaiai-dev formats` のパープレキシティは意味がない |
 | 画像の説明、TTS | 同じ画像と音声で。TTS の出力は ASR に戻す |
 | 書き起こし | LibriSpeech の検証の 73 本、`say` の 4 つの声で日本語 12 文。HF の fp32 と同じ本数、WER / CER。30 秒を超える音声も |
@@ -436,8 +436,7 @@ KL だけで決めない。用途での答えを bf16 / fp16 と並べる:
 
 | 欄 | 何 | どう測る | 落とし穴 |
 |---|---|---|---|
-| `bytes` | ダウンロード | 取るファイルの HF の `lfs.size` の和。AMD の NPU で、準備がチェックポイントでなく取得元の書き出しを取るものは、取得元に置かれた書き出しの大きさを NPU の種類ごとの表に (`{amd: 12.50e9, apple: 1.6e10}`)。エントリが圧縮されていれば (`files.tar.zst`) `entry.json` の `pack.size`、そうでなければ `files` の和 (`bonsaiai-dev sources ls` が出すのは展開後の大きさ) | GB は 10⁹。`du -h` は GiB を出す。ディスクの上の書き出しはダウンロードの量ではない: 圧縮されたものはもっと小さい (FLUX.2 klein はディスクで 16.0 GB、圧縮で 12.5 GB)。ファイルのまま置かれた画像の書き出しは、大きさごとのプログラムが重みごと入り、チェックポイントの数倍になる (DA3MONO-LARGE は 1.4 GB に対して 6.59 GB)。表にない種類は一番大きい値になる |
-| `disk` | 動かすのにディスクに残る量 | 展開した変換結果と表の和を NPU の種類ごとに (`{amd: 2.28e9}`)。エントリの `files` の和。`bonsaiai-dev models hf sizes --write models.yaml` が取得元から書く (AMD はそのモデル自身の書き出しで、変種のものではない。Core AI はモデルの版のエントリだけなので、Mac で一度動かしたあと) | チェックポイント (変換するときだけ読む) と、Mac で Core AI が作るコンパイル結果 (BonsaiAI のキャッシュの外) は入れない。表にない種類は不明 (`bonsaiai-chat models` で `-`) で、一番大きい値にはならない。準備のあいだは `bytes` と `disk` を同時に使う |
+| `bytes` | ダウンロード量で、動かすのにディスクに残る量 (HF は変換結果を展開して置くので同じ) | 取るファイルの HF の `lfs.size` の和。準備がチェックポイントでなく変換結果を取るもの (AMD の NPU、Apple の Core AI、Qualcomm のパッケージ) は、展開した変換結果と表の和を NPU の種類ごとに (`{amd: 16.00e9, apple: 7.87e9}`)。エントリの `files` の和。`bonsaiai-dev models hf sizes --write models.yaml` が取得元から書く (AMD はそのモデル自身の書き出しで、変種のものではない。Core AI はモデルの版のエントリだけなので、Mac で一度動かしたあと)。取得元に何もない種類やチップは今の値のまま | GB は 10⁹。`du -h` は GiB を出す。圧縮されたエントリ (`files.tar.zst`) の `pack.size` ではない (圧縮するのは取得元だけで、HF はしない)。変換結果を取るときのチェックポイントと、Mac で Core AI が作るコンパイル結果 (BonsaiAI のキャッシュの外) は入れない。ファイルのまま置かれた画像の書き出しは、大きさごとのプログラムが重みごと入り、チェックポイントの数倍になる (DA3MONO-LARGE は 1.4 GB に対して 6.59 GB)。表にない種類は一番大きい値になる |
 | `memory` | 動いている間の最大 | 1 回の実行の全体を 0.1 秒ごとに (`tools/memwatch`。AMD は accel の割り付け + RSS) | 読み込みの直後でなく実行の最大 (文の段、VAE) |
 | `machine` | ファミリーがそのモデルを勧める最小の機械のメモリ | `memory` + OS とアプリの余裕 | 同じ大きさのモデルは揃える |
 | `file` | 1 つのリポジトリに何本もあるときのチェックポイントのファイル | ファイルの一覧 | テンソルの名前の頭が違うことがある |

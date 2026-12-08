@@ -35,9 +35,16 @@ func TestParseJobs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// which models are prebuilt is the recipe's (apple.prebuilt: the image generators stopped on
+	// 2026-11-29), not written here; some of these are, so that --prebuilt is tried
+	models := []string{"FLUX.2-klein-4B", "flux-3-image-klein", "Anima-Turbo", "Anima-Aesthetic",
+		"LFM3-1.7B", "plamo-3-translate-0.8b", "whisper-large-v3-turbo", "MOSS-SoundEffect-v2.0", "DA3-BASE"}
+	if !slices.ContainsFunc(models, func(m string) bool { return recipes.AppleOf(m).Prebuilt }) {
+		t.Fatal("none of the models is prebuilt by its recipe: --prebuilt is not tried")
+	}
 	for _, opt := range []bool{false, true} {
-		for model, prebuilt := range map[string]bool{"FLUX.2-klein-4B": true, "flux-3-image-klein": true, "Anima-Turbo": true, "Anima-Aesthetic": true,
-			"LFM3-1.7B": true, "Qwen3.5-0.8B": true, "Qwen3-0.6B": false, "whisper-large-v3-turbo": false, "MOSS-SoundEffect-v2.0": false, "DA3-BASE": false} {
+		for _, model := range models {
+			prebuilt := recipes.AppleOf(model).Prebuilt
 			jobs, err := parseJobs([]string{model}, opt)
 			if err != nil {
 				t.Errorf("%s: %v", model, err)
@@ -164,7 +171,7 @@ func TestParse(t *testing.T) {
 	if k.Command() != "models package <MODEL[/TARGET]>" || c.Models.Models != "x.yaml" || !slices.Equal(c.Models.Package.Memory, []int{16}) {
 		t.Errorf("parsed %q %+v", k.Command(), c.Models)
 	}
-	for _, args := range [][]string{{"models", "push", "LFM3-1.7B"}, {"models", "hf", "plan"}, {"models", "fetch", "Qwen3-0.6B/coreai", "--no-checkpoint", "--chip", "M1"}, {"models", "package", "x.coreai/coreai-all", "-j", "2", "--no-push"}, {"models", "fetch", "LFM3-1.7B/coreai-h14g"}} {
+	for _, args := range [][]string{{"models", "push", "LFM3-1.7B"}, {"models", "hf", "plan"}, {"models", "fetch", "LFM3-1.7B/coreai", "--no-checkpoint", "--chip", "M1"}, {"models", "package", "x.coreai/coreai-all", "-j", "2", "--no-push"}, {"models", "fetch", "LFM3-1.7B/coreai-h14g"}} {
 		if _, err := p.Parse(args); err != nil {
 			t.Errorf("%v: %v", args, err)
 		}
@@ -173,7 +180,9 @@ func TestParse(t *testing.T) {
 
 // Every model that has Core AI exports (a preparer or a role makes them) has a version of them in
 // model-recipes.yaml (apple.version), so that a change of what makes them is seen
-// (testdata/apple-versions.txt); its Targets carry it to the sources (vN).
+// (testdata/apple-versions.txt); its Targets carry it to the sources (vN): as coreai, or as coreml
+// alone for a model whose Macs run Core ML packages (apple.target coreml). A static embedding
+// model has none: it runs its checkpoint on the CPU.
 func TestAppleVersionsOfEveryModel(t *testing.T) {
 	recipes, err := recipe.Builtin()
 	if err != nil {
@@ -181,15 +190,22 @@ func TestAppleVersionsOfEveryModel(t *testing.T) {
 	}
 	n := 0
 	for _, m := range chat.Catalog {
-		if prep.For(m, cache.CoreAITarget) == nil && airole.For(m) == nil {
+		if prep.For(m, cache.CoreAITarget) == nil && airole.For(m) == nil || m.Static() {
 			continue
 		}
 		n++
 		v := recipes.AppleVersion(m.Recipe)
+		target := cache.CoreAITarget
+		if recipes.AppleTarget(m.Recipe) == recipe.TargetCoreML {
+			target = cache.CoreMLTarget
+			if _, ok := m.Targets[cache.CoreAITarget]; ok {
+				t.Errorf("%s: a target coreai beside apple.target coreml", m.Name)
+			}
+		}
 		if v == 0 {
 			t.Errorf("%s: no apple.version in model-recipes.yaml (models.%s.apple)", m.Name, m.Name)
-		} else if m.Targets[cache.CoreAITarget] != v {
-			t.Errorf("%s: Targets[coreai] %d, its recipe's version %d", m.Name, m.Targets[cache.CoreAITarget], v)
+		} else if m.Targets[target] != v {
+			t.Errorf("%s: Targets[%s] %d, its recipe's version %d", m.Name, target, m.Targets[target], v)
 		}
 	}
 	if n < 40 {

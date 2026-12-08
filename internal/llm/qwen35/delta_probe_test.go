@@ -78,7 +78,7 @@ func TestDeltaChunkRealWeights(t *testing.T) {
 // mul (times the up projection), down (the whole MLP), the forms of the silu (silu4d, sigmoid,
 // silu-op, tanh), and share and share-flat: two activations that share kernels. share at
 // 1024x256 is the smallest program found whose h13g program has tasks that read past the kernel
-// they load (tools/coreai/llirtasks -check: 2 of 16 tasks; docs/known-issues.md 16), share-flat
+// they load (tools/coreai/inspect/llirtasks -check: 2 of 16 tasks; docs/known-issues.md 16), share-flat
 // the same without them.
 func TestWriteMLPProbe(t *testing.T) {
 	path := os.Getenv("BONSAIAI_TEST_QWEN35_MLP_PROBE")

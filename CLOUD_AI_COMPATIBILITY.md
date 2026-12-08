@@ -31,7 +31,7 @@ The NPUs:
 
 | Feature | In the cloud | BonsaiAI | Models | Apple | Intel | AMD |
 |---|---|---|---|---|---|---|
-| Chat, coding | OpenAI Chat Completions, Gemini, Bedrock | `bonsaiai-chat`, `agent`, `serve` (`/v1/chat/completions`) | LFM3, Gemma 4, Qwen3.5 and others | ◎ | ○ | ◎ (model-recipes.yaml's `amd`) |
+| Chat, coding | OpenAI Chat Completions, Gemini, Bedrock | `bonsaiai-chat`, `bonsaiai-agent`, `bonsaiai-server` (`/v1/chat/completions`) | LFM3, Gemma 4, Qwen3.5 and others | ◎ | ○ | ◎ (model-recipes.yaml's `amd`) |
 | Questions about images | GPT's image input, Gemini | `bonsaiai-chat -m vision` | LFM3-VL-2B, Gemma 4 E2B with images and audio | ◎ | ○ | ◎ |
 | Questions about audio | GPT's audio input, Gemini | `bonsaiai-chat -m audio` | LFM3-Audio / Omni, Gemma 4 E2B | ◎ | ○ | ◎ |
 | Translation | Cloud Translation, Azure Translator, DeepL | `bonsaiai-chat -m translate` | PLaMo 3 Translate 0.8B / 2B | ◎ | ○ | ◎ |

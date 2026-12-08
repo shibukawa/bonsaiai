@@ -38,7 +38,7 @@ models:
       bonsaiai/whisper-large-v3-turbo: {apple: `+commitC+`}
       myorg/whisper-large-v3-turbo: {amd-xdna2: `+commitC+`, coreai-h14g: main}
   whisper-like:
-    like: whisper-large-v3-turbo
+    extends: whisper-large-v3-turbo
     from: hf:openai/whisper-large-v3-turbo@41f01f3fe87f28c78e2fbf8b568835947dd65ed9
 `)
 	if err != nil {
@@ -195,19 +195,5 @@ func TestHubTargetCoreML(t *testing.T) {
 	}
 	if _, err := toHub(map[string]map[string]string{"bonsaiai/YuNet": {"coreml": "main", "apple": "main"}}, nil); err != nil {
 		t.Errorf("a hub of coreml: %v", err)
-	}
-}
-
-// disk is read by vendor; a vendor it leaves out is not known (not the largest, as bytes).
-func TestDisk(t *testing.T) {
-	if _, err := userFiles(t, "version: 1\nmodels:\n  Qwen2.5-Coder-7B-Instruct:\n    disk: {amd: 2.28e9}\n  Qwen3-0.6B:\n    disk: 1.5e9\n"); err != nil {
-		t.Fatal(err)
-	}
-	m, _ := Lookup("Qwen2.5-Coder-7B-Instruct")
-	if m.DiskFor("amd") != 2.28e9 || m.DiskFor("apple") != 0 || m.BytesFor("amd") == 0 {
-		t.Errorf("amd %v apple %v", m.DiskFor("amd"), m.DiskFor("apple"))
-	}
-	if q, _ := Lookup("Qwen3-0.6B"); q.DiskFor("apple") != 1.5e9 {
-		t.Errorf("one value for every vendor: %v", q.DiskFor("apple"))
 	}
 }

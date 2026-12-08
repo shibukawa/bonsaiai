@@ -62,14 +62,11 @@ constexpr int GL_OK = 4096;   // o_proj's in-features (zero to 4160)
 constexpr int GL_RES = 12288; // o_proj: the residual's slice in x's object
 constexpr int GL_R = 384;     // a column's out-features of the residual
 
-struct q8x_blk_t {
-  bf16 scales[GL_QKT / 32 * MT]; // [group][out-feature]
-  int8_t qs[MT * GL_QKT];        // [strip of 16 out-features][in-feature][16]
-  bf16 bias[MT];                 // the first k-block's
-};
+#include "q8x.h"
+static_assert(Q8X_KT == GL_QKT && Q8X_MT == MT, "q8x's block");
 static_assert(sizeof(q8x_blk_t) == sizeof(mx4_blk_t), "one weight object for every phase");
 
-// acc += a block's 32 rows times B, a group of 32 in-features at a time (q8_mv.cc's q8_accumulate
+// acc += a block's 32 rows times B, a group of 32 in-features at a time (mv_rows.h's accumulate_one
 // and q4nx.h's q4nx_accumulate as one loop: a core's program holds one). q8x: int8 codes (128 a
 // load), the partial sum in two bf16 parts times the scales. q4 (mins given): 4-bit codes (64
 // bytes a load), the partial sum as one bf16 times the scales, and the group's minimum times
@@ -150,47 +147,10 @@ static inline void gl_bias(const bf16 *bias, float *acc) {
   }
 }
 
-// e^d of 32 values (outside -80 .. 80 as the end): 2^k p(f) with t = d log2(e) = k + f, |f| <=
-// 1/2 (aie_kernels' exp2_bf16.h's exp2_f32_32: the 1.5 * 2^23 rounding, a quartic by Horner's
-// rule on f's and p's two bf16 limbs, within 3e-6 of 2^f, k added into the exponent field). t
-// is from d's two limbs and log2(e)'s (their three larger products: 1e-5 of t, so e^d within
-// 1e-4 for |d| below 10). exp_f32 (exact in float32, on three limbs, 16 values a call) took 7 of
-// the 10 us an object of the attention computed: 33 calls. One copy for the softmax, the glu and
-// the routing.
-__attribute__((noinline)) static aie::vector<float, 32> gl_exp32(aie::vector<float, 32> d) {
-  using acc_t = aie::accum<accfloat, 32>;
-  using bf_t = aie::vector<bf16, 32>;
-  auto acc = [](float c) { return acc_t(aie::broadcast<float, 32>(c)); };
-  const acc_t da(aie::min(aie::max(d, aie::broadcast<float, 32>(-80.0f)), aie::broadcast<float, 32>(80.0f)));
-  const bf_t hi = da.template to_vector<bf16>();
-  const bf_t lo = aie::msc(da, hi, bf16(1.0f)).template to_vector<bf16>();
-  // log2(e) = 1.4375 + 0.00519504 (the first exact in bf16), smallest product first
-  acc_t t = aie::mul(lo, bf16(1.4375f));
-  t = aie::mac(t, hi, bf16(0.00519504f));
-  t = aie::mac(t, hi, bf16(1.4375f));
-  const aie::vector<float, 32> magic = aie::broadcast<float, 32>(12582912.0f);
-  const aie::vector<float, 32> tm = aie::add(t.template to_vector<float>(), magic);
-  const bf_t k = acc_t(aie::sub(tm, magic)).template to_vector<bf16>(); // an integer: exact
-  const acc_t f = aie::msc(t, k, bf16(1.0f));
-  const bf_t f_hi = f.template to_vector<bf16>();
-  const bf_t f_lo = aie::msc(f, f_hi, bf16(1.0f)).template to_vector<bf16>();
-  acc_t p = aie::mac(acc(0.0559063815f), f_hi, bf16(0.009582519f));
-#pragma clang loop unroll(disable)
-  for (int i = 0; i < 3; i++) {
-    static const float c[3] = {0.240241051f, 0.693124175f, 1.0f};
-    const bf_t p_hi = p.template to_vector<bf16>();
-    const bf_t p_lo = aie::msc(p, p_hi, bf16(1.0f)).template to_vector<bf16>();
-    acc_t q = aie::mac(acc(c[i]), p_hi, f_hi);
-    q = aie::mac(q, p_hi, f_lo);
-    p = aie::mac(q, p_lo, f_hi);
-  }
-  const aie::vector<int32_t, 32> ki = aie::sub(tm.template cast_to<int32_t>(), aie::broadcast<int32_t, 32>(0x4b400000));
-  return aie::add(p.template to_vector<float>().template cast_to<int32_t>(),
-                  aie::mul(ki, int32_t(1 << 23)).template to_vector<int32_t>())
-      .template cast_to<float>();
-}
+#include "exp_limbs.h"
+
 static inline aie::vector<float, 16> gl_exp(aie::vector<float, 16> d) {
-  return gl_exp32(aie::concat(d, d)).template extract<16>(0);
+  return exp_limbs32(aie::concat(d, d)).template extract<16>(0);
 }
 
 // y = (clamp(u, -L, L) + 1) * g' / (1 + exp(-1.702 g')), g' = min(g, L) (moe_mx4.cc's mx4_glu).
@@ -202,7 +162,7 @@ static inline void gl_glu(const float *g, const float *u, bf16 *y) {
   const auto one = aie::broadcast<float, MT>(1.0f);
   aie::vector<float, MT> gv = aie::min(aie::load_v<MT>(g), lim);
   aie::vector<float, MT> uv = aie::max(aie::min(aie::load_v<MT>(u), lim), nlim);
-  aie::vector<float, MT> e = gl_exp32(aie::mul(gv, -1.702f).template to_vector<float>());
+  aie::vector<float, MT> e = exp_limbs32(aie::mul(gv, -1.702f).template to_vector<float>());
   aie::vector<float, MT> s = aie::inv(aie::add(e, one));
   aie::vector<float, MT> p = aie::mul(gv, s).template to_vector<float>();
   aie::store_v(out, aie::mul(p, aie::add(uv, one)).template to_vector<float>());
@@ -351,7 +311,7 @@ GL_COLD static void gl_attend(const bf16 *kv, gl_state *st, int n) {
 #pragma clang loop unroll(disable)
   for (int tt = 0; tt < TILES; tt++) {
     aie::accum<accfloat, L> e;
-    e.from_vector(gl_exp32(aie::sub(aie::load_v<L>(s[tt]), m2)));
+    e.from_vector(exp_limbs32(aie::sub(aie::load_v<L>(s[tt]), m2)));
     const aie::vector<bf16, L> pv = e.template to_vector<bf16>();
     psum = aie::mac(psum, pv, bf16(1.0f));
     aie::store_v(pb[tt], pv);

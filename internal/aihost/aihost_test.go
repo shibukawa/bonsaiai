@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -115,25 +116,44 @@ func init() {
 	airole.Register(localRole)
 }
 
+// shortDir is a directory whose sockets' paths fit in sun_path (104 bytes on a Mac, where
+// t.TempDir under a long test's name is longer), as internal/daemon's tests make them.
+func shortDir(t *testing.T) string {
+	t.Helper()
+	root := "/tmp"
+	if runtime.GOOS == "windows" {
+		root = "" // the user's temporary directory: Windows has no /tmp
+	}
+	d, err := os.MkdirTemp(root, "bonsaiaid")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(d) })
+	return d
+}
+
 // serve runs an engine's routes of bonsaiaid for the ai package (hello and the sessions) on a socket
 // of the test's, and points the app's end at it (BONSAIAI_DAEMON=on).
 func serve(t *testing.T) *strings.Builder {
 	t.Helper()
 	dir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", dir)
+	t.Setenv("LOCALAPPDATA", os.Getenv("XDG_CONFIG_HOME")) // the folder of settings on Windows
 	t.Setenv(chat.ModelsEnv, "")
 	t.Setenv(chat.PolicyEnv, "")
 	t.Setenv(chat.MemoryEnv, "")
 	t.Setenv(chat.LicenseEnv, "")
 	t.Setenv(llm.BackendEnv, llm.BackendIntel) // programs planned for Intel's NPU need no device
-	saved := chat.SystemModelsFile
+	saved, linger := chat.SystemModelsFile, ai.Linger
 	chat.SystemModelsFile = func() string { return "" }
+	ai.Linger = 0 // a model let go of is unloaded at once (TestLinger keeps it)
 	t.Cleanup(func() {
+		ai.Linger = linger
 		chat.SystemModelsFile = saved
 		cache.SetRoot("")
 		chat.LoadModels(nil, false, nil)
 	})
-	sock := filepath.Join(dir, "bonsaiaid.sock")
+	sock := filepath.Join(shortDir(t), "bonsaiaid.sock")
 	ln, err := net.Listen("unix", sock)
 	if err != nil {
 		t.Fatal(err)
@@ -172,10 +192,10 @@ func TestThroughBonsaiaid(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.Ready() || len(p.Items) != 1 || p.Target() != "intel" || p.Items[0].Model != "whisper-large-v3-turbo" || p.MachineGB() != 8 {
+	if p.Ready() || len(p.Items) != 1 || p.Target() != "intel" || p.Items[0].Model != "cohere-transcribe-2.0-nano" || p.MachineGB() != 8 {
 		t.Fatalf("plan through bonsaiaid for %q: %+v", p.Target(), p.Items)
 	}
-	if ls := p.Licenses(); len(ls) != 1 || ls[0].Model != "whisper-large-v3-turbo" {
+	if ls := p.Licenses(); len(ls) != 1 || ls[0].Model != "cohere-transcribe-2.0-nano" {
 		t.Errorf("licenses %+v", ls)
 	}
 	if counts.prepared.Load() != 0 {
@@ -210,10 +230,10 @@ func TestThroughBonsaiaid(t *testing.T) {
 	if !slices.ContainsFunc(details, func(d string) bool { return strings.Contains(d, "loading program.xml") }) {
 		t.Errorf("the compile's load bar is not told through bonsaiaid: %q", details)
 	}
-	if len(lines) == 0 || lines[0] != "converting whisper-large-v3-turbo" {
+	if len(lines) == 0 || lines[0] != "converting cohere-transcribe-2.0-nano" {
 		t.Errorf("lines %q", lines)
 	}
-	if !strings.Contains(log.String(), "converting whisper-large-v3-turbo") || !strings.Contains(log.String(), ": compiling") {
+	if !strings.Contains(log.String(), "converting cohere-transcribe-2.0-nano") || !strings.Contains(log.String(), ": compiling") {
 		t.Errorf("the run's log here: %q", log.String())
 	}
 	if !p.Ready() || !p.Compiled() {
@@ -242,10 +262,10 @@ func TestThroughBonsaiaid(t *testing.T) {
 	if again, _ := use.Get(ctx, rt); again != m {
 		t.Error("a second Get loaded again")
 	}
-	if ls := rt.Loaded(); len(ls) != 1 || ls[0].Model != "whisper-large-v3-turbo" {
+	if ls := rt.Loaded(); len(ls) != 1 || ls[0].Model != "cohere-transcribe-2.0-nano" {
 		t.Errorf("loaded %+v", ls)
 	}
-	if !strings.Contains(loadLog.String(), "loading whisper-large-v3-turbo") {
+	if !strings.Contains(loadLog.String(), "loading cohere-transcribe-2.0-nano") {
 		t.Errorf("the load's log here: %q", loadLog.String())
 	}
 	var words []string
@@ -256,7 +276,7 @@ func TestThroughBonsaiaid(t *testing.T) {
 	if _, err := m.Echo(ctx, "", nil); !errors.Is(err, ai.ErrNotPrepared) {
 		t.Errorf("a sentinel through bonsaiaid: %v", err)
 	}
-	if m.Name() != "whisper-large-v3-turbo" {
+	if m.Name() != "cohere-transcribe-2.0-nano" {
 		t.Errorf("Name %q", m.Name())
 	}
 	// Release unloads it in bonsaiaid; the next Get loads it again
@@ -280,7 +300,7 @@ func TestThroughBonsaiaid(t *testing.T) {
 	}
 
 	// a use not prepared is ErrNotPrepared as it is here; the app's definitions go to bonsaiaid
-	d := ai.Definition{Like: "whisper-large-v3-turbo", Settings: map[string]string{"format": "lut4"}}
+	d := ai.Definition{Extends: "whisper-large-v3-turbo", Settings: map[string]string{"format": "lut4"}}
 	other := ai.Define[*fakeModel](fakeRole, d.ID())
 	app2 := ai.NewApp("other", other)
 	app2.Store = app.Store

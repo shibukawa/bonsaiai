@@ -67,26 +67,20 @@ func init() {
 		dir, err := ironcnn.FirstRunExport(e.Ctx, m, "iron_efficientsam.py", segment.ExportVersion, have,
 			func() (string, error) { enc, _, err := segment.Fetch(e.Ctx, setup); return enc, err },
 			func(python []string, model, dir string) error {
-				return segment.ExportNPU(e.Ctx, python, m.Name, model, dir, e.Log)
+				_, dec, err := segment.Fetch(e.Ctx, setup)
+				if err != nil {
+					return err
+				}
+				return segment.ExportNPU(e.Ctx, python, m.Name, model, dec, dir, e.Log)
 			}, e.Log)
 		f.Set("export", dir)
 		return err
 	})})
 	Register(&Preparer{Name: "sfx", Kinds: []chat.Kind{chat.KindSFX}, Targets: amd, Prepare: amdOnly(func(e airole.PrepareEnv, f *airole.Files) error {
-		// the text encoder's format of a machine of each memory (sfx.Formats)
-		machines := []int{e.Model.Machine}
-		if e.Model.Machine == 0 {
-			machines = []int{8, 16}
-		}
-		for _, gb := range machines {
-			text, _ := sfx.Formats(gb)
-			p, err := sfx.PrepareAMD(chat.WithModel(e.Ctx, e.Model), e.Model, text, e.Log)
-			if err != nil {
-				return err
-			}
-			f.Set(fmt.Sprintf("dir-%dg", gb), p.Dir)
-		}
-		return nil
+		// the text encoder in its recipe's format (model-recipes.yaml models.NAME.amd.args)
+		p, err := sfx.PrepareAMD(chat.WithModel(e.Ctx, e.Model), e.Model, "", e.Log)
+		f.Set("dir", p.Dir)
+		return err
 	})})
 	Register(&Preparer{Name: "music", Kinds: []chat.Kind{chat.KindMusic}, Targets: amd, Prepare: amdOnly(func(e airole.PrepareEnv, f *airole.Files) error {
 		// SpectroStream's decoder; the language model and MusicCoCa run on the CPU interpreter
@@ -127,8 +121,8 @@ func init() {
 		return err
 	})})
 	Register(&Preparer{Name: "decision", Kinds: []chat.Kind{chat.KindDecision}, Targets: amd, Prepare: amdOnly(func(e airole.PrepareEnv, f *airole.Files) error {
-		// d1: an export of tools/amd/iron_export_lm.py d1 (its recipe, model-recipes.yaml), as a chat model's
-		if len(e.Model.AMDExport) == 0 {
+		// d1: an export of tools/amd/iron_export_lm.py iron_d1:D1Vl (its recipe, model-recipes.yaml), as a chat model's
+		if !chat.HasAMDForm(e.Model) {
 			fmt.Fprintf(e.Log, "%s: no recipe of iron_export_lm.py: nothing to make for AMD's NPU\n", e.Model.Name)
 			return nil
 		}

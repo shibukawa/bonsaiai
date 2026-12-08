@@ -110,6 +110,94 @@ void q4_dequant(const uint8_t *block, bf16 *out, int32_t h) {
   q4_dequant_block(reinterpret_cast<const block_t *>(block), out + MT * KT * h);
 }
 
+#ifdef Q_ROWS
+// The GEMV of Q_ROWS rows (QGEMVRows, a call checking drafts): x a k-block of every row (the rows
+// KT apart), a core's accumulators 64 floats a row. Each row's sums and roundings are the one-row
+// GEMV's (the group sums of the k-block computed here as q4_mv_begin computes them); the block's
+// codes are expanded once for all the rows (q4_accumulate_rows).
+constexpr int ROWS = Q_ROWS, ACC_ROW = 2 * MT;
+
+// q4nx_accumulate (flm_gemma4/q4nx.h) for ROWS rows: each 32 in-features' codes expanded to bf16
+// once, then each row's MAC chain, scale and minimum in the one-row order (the same sums).
+static inline void q4_accumulate_rows(const block_t *A, const bf16 *x, float *c,
+                                      const bf16 (*sums)[KT / 32]) {
+  constexpr int pr = 16;
+  const uint4 *qs_ptr = A->qs;
+  AIE_LOOP_RANGE(MT / pr, MT / pr)
+  for (int row = 0; row < MT; row += pr) {
+    aie::accum<accfloat, pr> ca[ROWS];
+#pragma clang loop unroll(full)
+    for (int r = 0; r < ROWS; r++)
+      ca[r].from_vector(aie::load_v<pr>(c + r * ACC_ROW + row));
+    uint32_t so = row;
+    AIE_LOOP_RANGE(KT / 32, KT / 32)
+    for (int sub = 0; sub < KT / 32; sub++) {
+      aie::vector<bf16, pr> a_scales = aie::load_v<pr>(A->scales + so);
+      aie::vector<bf16, pr> a_mins = aie::load_v<pr>(A->mins + so);
+      so += MT;
+      aie::vector<bf16, pr * 8> a_bf[4];
+#pragma clang loop unroll(full)
+      for (int sv = 0; sv < 4; sv++) {
+        aie::vector<uint4, pr * 8> a_cc = aie::load_v<pr * 8>(qs_ptr);
+        qs_ptr += pr * 4;
+        aie::accum<accfloat, pr * 8> acc;
+        acc.from_vector(aie::to_float(a_cc, 0));
+        a_bf[sv] = acc.template to_vector<bf16>();
+      }
+#pragma clang loop unroll(full)
+      for (int r = 0; r < ROWS; r++) {
+        aie::vector<bf16, 32> b_col = aie::load_v<32>(x + r * KT + 32 * sub);
+        aie::accum<accfloat, pr> t = aie::mul(a_bf[0].template extract<pr>(0), b_col.get(0));
+#pragma clang loop unroll(full)
+        for (int sv = 0; sv < 4; sv++) {
+#pragma clang loop unroll(full)
+          for (int cc = 0; cc < 8; cc++) {
+            if (sv == 0 && cc == 0)
+              continue;
+            t = aie::mac(t, a_bf[sv].template extract<pr>(cc), b_col.get(sv * 8 + cc));
+          }
+        }
+        ca[r] = aie::mac(ca[r], t.template to_vector<bf16>(), a_scales);
+        ca[r] = aie::mac(ca[r], a_mins, sums[r][sub]);
+      }
+    }
+#pragma clang loop unroll(full)
+    for (int r = 0; r < ROWS; r++)
+      aie::store_v(c + r * ACC_ROW + row, ca[r].template to_vector<float>());
+  }
+}
+
+void q4_mvr_begin(const bf16 *x, bf16 *sums, float *acc) {
+  aie::set_rounding(aie::rounding_mode::conv_even);
+  (void)x;
+  (void)sums;
+  for (int r = 0; r < ROWS; r++)
+    zero_256<float, OUT>(acc + r * ACC_ROW);
+}
+
+void q4_mvr_block(const uint8_t *block, const bf16 *x, const bf16 *sums, float *acc, int32_t kb,
+                  int32_t h) {
+  aie::set_rounding(aie::rounding_mode::conv_even);
+  (void)sums;
+  if (kb == 0 && h == 0) // a column block's first: no begin call a block
+    for (int r = 0; r < ROWS; r++)
+      zero_256<float, 2 * MT>(acc + r * ACC_ROW);
+  alignas(32) bf16 s[ROWS][KT / 32];
+  for (int r = 0; r < ROWS; r++)
+    for (int l = 0; l < KT / 32; l++)
+      s[r][l] = bf16(aie::reduce_add(aie::load_v<32>(x + r * KT + 32 * l)));
+  q4_accumulate_rows(reinterpret_cast<const block_t *>(block), x, acc + MT * h, s);
+}
+
+void q4_mvr_end(float *acc, bf16 *y) {
+  aie::set_rounding(aie::rounding_mode::conv_even);
+  for (int r = 0; r < ROWS; r++) {
+    narrow_to_bf16<OUT>(y + r * OUT, acc + r * ACC_ROW);
+    zero_256<float, OUT>(acc + r * ACC_ROW);
+  }
+}
+#endif
+
 } // extern "C"
 
 #define MV_FMT q4

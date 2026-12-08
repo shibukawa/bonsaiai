@@ -1,4 +1,4 @@
-//go:build arm64
+//go:build arm64 || amd64
 
 package qnn
 
@@ -34,9 +34,17 @@ const (
 	fnGraphFinalize           = 19
 	fnGraphRetrieve           = 20
 	fnGraphExecute            = 21
+	fnTensorCreateContext     = 23
 	fnTensorCreateGraphTensor = 24
 	fnLogCreate               = 25
 	fnLogFree                 = 27
+	fnProfileCreate           = 28
+	fnProfileGetEvents        = 30
+	fnProfileGetSubEvents     = 31
+	fnProfileGetEventData     = 32
+	fnProfileFree             = 34
+	fnMemRegister             = 35
+	fnMemDeRegister           = 36
 	fnDeviceGetPlatformInfo   = 37
 	fnDeviceFreePlatformInfo  = 38
 	fnDeviceCreate            = 40
@@ -90,6 +98,7 @@ type API struct {
 	graphRetrieve           func(ctx uintptr, name *byte, graph *uintptr) uint64
 	graphExecute            func(graph uintptr, in *Tensor, nIn uint32, out *Tensor, nOut uint32, profile, signal uintptr) uint64
 	tensorCreateGraphTensor func(graph uintptr, t *Tensor) uint64
+	tensorCreateContext     func(ctx uintptr, t *Tensor) uint64
 	deviceGetPlatformInfo   func(logger uintptr, info *unsafe.Pointer) uint64
 	deviceFreePlatformInfo  func(logger uintptr, info unsafe.Pointer) uint64
 	deviceGetInfrastructure func(infra *unsafe.Pointer) uint64
@@ -100,6 +109,13 @@ type API struct {
 	logCreate               func(cb uintptr, level uint32, logger *uintptr) uint64
 	logFree                 func(logger uintptr) uint64
 	errorGetMessage         func(h uint64, msg **byte) uint64
+	profileCreate           func(backend uintptr, level uint32, profile *uintptr) uint64
+	profileGetEvents        func(profile uintptr, events **uint64, n *uint32) uint64
+	profileGetSubEvents     func(event uint64, events **uint64, n *uint32) uint64
+	profileGetEventData     func(event uint64, data *profileEventData) uint64
+	profileFree             func(profile uintptr) uint64
+	memRegister             func(ctx uintptr, desc *memDescriptor, n uint32, handles *unsafe.Pointer) uint64
+	memDeRegister           func(handles *unsafe.Pointer, n uint32) uint64
 }
 
 // Load opens the QnnHtp front end (path, or $BONSAIAI_QNN_LIB when path is empty, or the one
@@ -179,6 +195,7 @@ func (a *API) bind(table unsafe.Pointer) error {
 		{fnGraphRetrieve, &a.graphRetrieve},
 		{fnGraphExecute, &a.graphExecute},
 		{fnTensorCreateGraphTensor, &a.tensorCreateGraphTensor},
+		{fnTensorCreateContext, &a.tensorCreateContext},
 		{fnDeviceGetPlatformInfo, &a.deviceGetPlatformInfo},
 		{fnDeviceFreePlatformInfo, &a.deviceFreePlatformInfo},
 		{fnDeviceInfrastructure, &a.deviceGetInfrastructure},
@@ -187,6 +204,13 @@ func (a *API) bind(table unsafe.Pointer) error {
 		{fnLogCreate, &a.logCreate},
 		{fnLogFree, &a.logFree},
 		{fnErrorGetMessage, &a.errorGetMessage},
+		{fnProfileCreate, &a.profileCreate},
+		{fnProfileGetEvents, &a.profileGetEvents},
+		{fnProfileGetSubEvents, &a.profileGetSubEvents},
+		{fnProfileGetEventData, &a.profileGetEventData},
+		{fnProfileFree, &a.profileFree},
+		{fnMemRegister, &a.memRegister},
+		{fnMemDeRegister, &a.memDeRegister},
 	}
 	entries := unsafe.Slice((*uintptr)(table), numEntries)
 	for _, f := range fns {
@@ -263,6 +287,58 @@ func (a *API) NewBackend(level uint32) (*Backend, error) {
 	return b, nil
 }
 
+// customConfigUnionAt returns the word at which QnnHtpDevice_CustomConfig_t's union lies for
+// HTP API v: 2 (offset 8) when the union holds a pointer, else 1 (offset 4). From the headers
+// of QAIRT 2.32 to 2.52 (HTP API 5.32 to 5.52; QAIRT 2.42's is 5.41): 5.34 held useCustomSetting
+// (a void*), 5.47 and 5.48 htpExtension (a void*), and from 5.50 useDynamicPartitioning holds
+// rsmHandle; the others hold 32-bit fields only.
+func customConfigUnionAt(v Version) int {
+	if v.Major > 5 || v.Major == 5 && (v.Minor >= 50 || v.Minor == 34 || v.Minor == 47 || v.Minor == 48) {
+		return 2
+	}
+	return 1
+}
+
+// NewOfflineBackend makes a backend whose device is an HTP of architecture arch (QnnHtpDevice_Arch_t:
+// 73, 81) and SoC soc (Qnn_SocModel_t; 0 for none) as the custom configs say, not the one
+// this machine has: a front end that prepares graphs on the host (QAIRT's QnnHtp with
+// QnnHtpPrepare) compiles its graphs for that HTP, to be written as binaries (Context.Binary)
+// and run where it is.
+func (a *API) NewOfflineBackend(arch, soc uint32) (*Backend, error) {
+	b := &Backend{api: a}
+	if err := a.check("QnnBackend_create", a.backendCreate(0, 0, &b.h)); err != nil {
+		return nil, err
+	}
+	// QnnHtpDevice_CustomConfig_t: the option, then its union (QnnHtpDevice_Minimum_Arch_t:
+	// deviceId, arch; or socModel), at 4 or 8 as the version says (customConfigUnionAt). Written
+	// at the wrong place, QAIRT 2.41 read the arch as none and compiled for its default HTP, and
+	// the SoC as 0.
+	type htpDeviceConfig [6]uint32
+	u := customConfigUnionAt(a.Version.Backend)
+	arc := &htpDeviceConfig{}
+	arc[0], arc[u], arc[u+1] = 1, 0, arch
+	custom := []*htpDeviceConfig{arc}
+	if soc != 0 {
+		c := &htpDeviceConfig{}
+		c[0], c[u] = 0, soc
+		custom = append(custom, c)
+	}
+	var cfgs []*deviceConfig
+	for _, c := range custom {
+		cfgs = append(cfgs, &deviceConfig{Option: 0, Info: unsafe.Pointer(c)})
+	}
+	cfgs = append(cfgs, nil)
+	err := a.check("QnnDevice_create", a.deviceCreate(0, &cfgs[0], &b.device))
+	runtime.KeepAlive(custom)
+	runtime.KeepAlive(cfgs)
+	if err != nil {
+		b.Close()
+		return nil, err
+	}
+	b.Info = []DeviceInfo{{Arch: arch, SocModel: soc}}
+	return b, nil
+}
+
 // Close frees the backend and its logger.
 func (b *Backend) Close() error {
 	var err error
@@ -283,8 +359,9 @@ func (b *Backend) Close() error {
 
 // Context is a QNN context.
 type Context struct {
-	b *Backend
-	h uintptr
+	b    *Backend
+	h    uintptr
+	keep []any // what the context tensors point to until their graphs finalize
 }
 
 // NewContext creates an empty context for building graphs.
@@ -315,6 +392,18 @@ func (b *Backend) LoadContext(bin []byte) (*Context, error) {
 	c := &Context{b: b}
 	err := b.api.check("QnnContext_createFromBinary",
 		b.api.contextCreateFromBinary(b.h, b.device, 0, unsafe.Pointer(&bin[0]), uint64(len(bin)), &c.h, 0))
+	runtime.KeepAlive(bin)
+	if err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+// LoadContextProfiled is LoadContext reporting to the profile p what the read back took.
+func (b *Backend) LoadContextProfiled(bin []byte, p *Profile) (*Context, error) {
+	c := &Context{b: b}
+	err := b.api.check("QnnContext_createFromBinary",
+		b.api.contextCreateFromBinary(b.h, b.device, 0, unsafe.Pointer(&bin[0]), uint64(len(bin)), &c.h, p.h))
 	runtime.KeepAlive(bin)
 	if err != nil {
 		return nil, err
@@ -399,6 +488,17 @@ func (g *Graph) Tensor(s TensorSpec) (*Tensor, error) {
 	t, keep := newTensor(s)
 	g.keep = append(g.keep, keep...)
 	if err := g.c.b.api.check("QnnTensor_createGraphTensor("+s.Name+")", g.c.b.api.tensorCreateGraphTensor(g.h, t)); err != nil {
+		return nil, err
+	}
+	return t, nil
+}
+
+// Tensor creates a context tensor (a static one: a weight every graph of the context may read)
+// and returns it with its assigned id.
+func (c *Context) Tensor(s TensorSpec) (*Tensor, error) {
+	t, keep := newTensor(s)
+	c.keep = append(c.keep, keep...)
+	if err := c.b.api.check("QnnTensor_createContextTensor("+s.Name+")", c.b.api.tensorCreateContext(c.h, t)); err != nil {
 		return nil, err
 	}
 	return t, nil
@@ -572,6 +672,11 @@ func (g *Graph) ParamTensor(name string, t *Tensor) Param {
 // ParamU32s is a tensor parameter of uint32 values, made a static tensor named tensorName.
 func (g *Graph) ParamU32s(name, tensorName string, v []uint32) (Param, error) {
 	return g.paramInts(name, tensorName, DataTypeUint32, []uint32{uint32(len(v))}, u32Bytes(v))
+}
+
+// ParamU32sShaped is ParamU32s of a tensor of the dimensions given (pad_amount's [2, 2]).
+func (g *Graph) ParamU32sShaped(name, tensorName string, dims, v []uint32) (Param, error) {
+	return g.paramInts(name, tensorName, DataTypeUint32, dims, u32Bytes(v))
 }
 
 // ParamI32s is a tensor parameter of int32 values of the given shape, made a static tensor.

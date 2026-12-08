@@ -211,7 +211,7 @@ func (s *Server) completions(w http.ResponseWriter, r *http.Request) {
 		req.Tools = nil
 	}
 	think := s.thinks(e, &req)
-	prompt, thinking, err := e.Template.Render(req.Messages, req.Tools, Options{NoThink: !think, KeepThinking: req.ChatTemplateKwargs.PreserveThinking, Translation: &req.ChatTemplateKwargs.Translation})
+	prompt, thinking, err := e.Template.Render(req.Messages, req.Tools, Options{NoThink: !think, KeepThinking: req.ChatTemplateKwargs.PreserveThinking, Effort: req.ReasoningEffort, Translation: &req.ChatTemplateKwargs.Translation})
 	if err != nil {
 		apiError(w, http.StatusBadRequest, "invalid_request_error", "", err.Error())
 		return
@@ -236,7 +236,7 @@ func (s *Server) completions(w http.ResponseWriter, r *http.Request) {
 		apiError(w, code, typ, "", err.Error())
 		return
 	}
-	g := Request{Prompt: ids, MaxTokens: req.MaxTokens, Sampling: s.Defaults, Seed: req.Seed, Think: e.ThinkLimit(s.ThinkBudget, thinking)}
+	g := Request{Prompt: ids, MaxTokens: req.MaxTokens, Sampling: s.Defaults, Seed: req.Seed, Think: e.ThinkLimit(s.ThinkBudget, thinking, len(req.Tools) > 0)}
 	if g.Seed == 0 {
 		g.Seed = rand.Uint64() // drawn here so that the response and the log tell it
 	}

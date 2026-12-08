@@ -18,14 +18,14 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/chat"
 	"github.com/shibukawa/bonsaiai/internal/llm"
 	"github.com/shibukawa/bonsaiai/internal/llm/lfm3"
-	"github.com/shibukawa/bonsaiai/internal/llm/lfm3gen"
 	"github.com/shibukawa/bonsaiai/internal/llm/whisper"
 	isp "github.com/shibukawa/bonsaiai/internal/speech"
 	"github.com/shibukawa/bonsaiai/internal/supertonic"
 	"github.com/shibukawa/bonsaiai/internal/transcribe"
 )
 
-// partsTranscribe are the parts of Whisper: on AMD's NPU the export of transcribe.PrepareAMD, on
+// partsTranscribe are the parts of Whisper: on AMD's NPU the export of transcribe.PrepareAMD (and
+// Cohere Transcribe's, of its recipe's exporter: transcribe.AMDToolOf), on
 // Apple's Neural Engine the Core AI export of its three programs (its name has the checkpoint's
 // max_target_positions: not known before its config.json is here, nil then), on the CPU and
 // Core ML the packages made here. The checkpoint's files when they are to be converted.
@@ -36,7 +36,7 @@ func partsTranscribe(e airole.PrepareEnv) ([]airole.Part, error) {
 	}
 	cpu := e.NPU.CPU(m)
 	if e.NPU.AMD() && !cpu {
-		return amdParts(e.Ctx, e.Base, transcribe.AMDExportName(e.Base.Name), transcribe.AMDTool, transcribe.AMDRecipe(e.Base), transcribe.IsIronExport, transcribe.AMDFiles), nil
+		return amdParts(e.Ctx, e.Base, transcribe.AMDExportName(e.Base.Name), transcribe.AMDToolOf(e.Base), transcribe.AMDRecipe(e.Base), transcribe.IsIronExport, transcribe.AMDFiles), nil
 	}
 	backend := e.NPU.Format
 	if cpu {
@@ -56,7 +56,7 @@ func partsTranscribe(e airole.PrepareEnv) ([]airole.Part, error) {
 	format := m.Settings["format"]
 	switch backend {
 	case llm.BackendCoreAI:
-		if parts := chat.ExportParts(e.Ctx, whisperExport(e.Dir, format, wc.TargetPositions)); parts != nil {
+		if parts := chat.ExportParts(e.Ctx, whisperExport(e.Ctx, transcribe.Setup{Name: m.Name, Dir: e.Dir, Repo: m.Source(), Format: format}, wc.TargetPositions)); parts != nil {
 			return parts, nil
 		}
 		return inputs(), nil
@@ -76,11 +76,11 @@ func partsTranscribe(e airole.PrepareEnv) ([]airole.Part, error) {
 	return nil, nil
 }
 
-// whisperExport is the Core AI export of transcribe.Prepare in dir, of weight format (""
-// the architectures') and a decoder of positions positions.
-func whisperExport(dir, format string, positions int) string {
-	export, _ := llm.CoreAIExport(dir, fmt.Sprintf("whisper-r%d.%d.%d-%s-c%d", whisper.EncoderArch.Revision,
-		whisper.CrossArch.Revision, whisper.Arch.Revision, cmp.Or(format, whisper.Arch.Format), positions))
+// whisperExport is the Core AI export transcribe.Prepare looks for in s.Dir with a decoder of
+// positions positions (transcribe.ExportStem): the one models.yaml pins, else as a build names it
+// (in the definitions' format, else the recipe's, else the architecture's).
+func whisperExport(ctx context.Context, s transcribe.Setup, positions int) string {
+	export, _ := llm.CoreAIExport(s.Dir, transcribe.ExportStem(ctx, s, positions))
 	return export
 }
 
@@ -136,12 +136,37 @@ func partsSpeak(e airole.PrepareEnv) ([]airole.Part, error) {
 	if backend != llm.BackendCoreAI && backend != "" && backend != llm.BackendCoreML {
 		return nil, nil // Intel's: not planned yet
 	}
-	a, tm, err := llm.LoadConfig(filepath.Join(chat.RepoDir(m.Source()), "config.json"), lfm3.Arch.Name)
-	if err != nil {
-		return nil, nil // the programs' names wait for config.json: the definitions' estimate
+	// the exports models.yaml pins for the parts' slots (speech.Prepare's), else as a build names
+	// them from the recipe
+	pinned := func(slot string) string {
+		if backend != llm.BackendCoreAI {
+			return ""
+		}
+		if n, ok := chat.PinnedExport(e.Base, slot); ok && !strings.Contains(n, "/") {
+			return filepath.Join(e.Dir, n)
+		}
+		return ""
 	}
-	format := cmp.Or(m.Settings["format"], a.DefaultFormatFor(tm, backend))
-	text, depth, codec := speakPrograms(e.Dir, format, a.Rev(), isp.DefaultCache, backend)
+	text, depth, codec := []string{pinned(isp.TextSlot)}, pinned(isp.DepthSlot), pinned(isp.CodecSlot)
+	if m.Settings["format"] != "" {
+		text = []string{""} // a format of the user's: the text model's export as a build names it
+	}
+	if text[0] == "" || depth == "" || codec == "" {
+		a, tm, err := llm.LoadConfig(filepath.Join(chat.RepoDir(m.Source()), "config.json"), lfm3.Arch.Name)
+		if err != nil {
+			return nil, nil // the programs' names wait for config.json: the definitions' estimate
+		}
+		format := cmp.Or(m.Settings["format"], chat.RecipeValue(m.Name, m.Repo, backend, "format"), a.DefaultFormatFor(tm, backend))
+		pp, err := isp.ProgramsOf(m.Name, m.Repo, backend, 0)
+		if err != nil {
+			return nil, err
+		}
+		bt, bd, bc := speakPrograms(e.Dir, format, a.Rev(), pp, backend)
+		if text[0] == "" {
+			text = bt
+		}
+		depth, codec = cmp.Or(depth, bd), cmp.Or(codec, bc)
+	}
 	var parts []airole.Part
 	var checkpoint, codecFiles bool
 	for i, out := range append(text, depth, codec) {
@@ -179,20 +204,24 @@ func partsSpeak(e airole.PrepareEnv) ([]airole.Part, error) {
 // speakPrograms are the programs speech.Prepare makes in dir for backend (Core AI or Core ML),
 // the text model's of weight format format, revision rev (lfm3's Arch.Rev) and a KV cache of
 // cache: Core AI's text model is one export of its two programs, Core ML's two packages.
-func speakPrograms(dir, format, rev string, cache int, backend string) (text []string, depth, codec string) {
+func speakPrograms(dir, format, rev string, pp isp.Programs, backend string) (text []string, depth, codec string) {
 	ext := llm.ProgramExt(llm.BackendCoreML)
 	if backend == llm.BackendCoreAI {
 		ext = ".coreai"
 	}
-	base := fmt.Sprintf("tts-%s%s-%s-c%d", lfm3.Arch.Name, rev, format, cache)
 	if backend == llm.BackendCoreAI {
-		text = []string{filepath.Join(dir, base+"-q1-q64"+ext)}
+		base := strings.TrimSuffix(pp.TextName(rev, format, pp.Seqs[0]), fmt.Sprintf("-q%d", pp.Seqs[0]))
+		for _, seq := range pp.Seqs {
+			base += fmt.Sprintf("-q%d", seq)
+		}
+		text = []string{filepath.Join(dir, base+ext)}
 	} else {
-		text = []string{filepath.Join(dir, base+"-q1"+ext), filepath.Join(dir, base+"-q64"+ext)}
+		for _, seq := range pp.Seqs {
+			text = append(text, filepath.Join(dir, pp.TextName(rev, format, seq)+ext))
+		}
 	}
-	d, c := lfm3gen.DepthArch, lfm3gen.CodecArch
-	depth = filepath.Join(dir, "tts-"+d.Name+d.Rev()+"-fp16"+ext)
-	codec = filepath.Join(dir, "tts-"+c.Name+c.Rev()+"-fp16-f64"+ext)
+	depth = filepath.Join(dir, pp.DepthName()+ext)
+	codec = filepath.Join(dir, pp.CodecName()+ext)
 	return text, depth, codec
 }
 
@@ -212,6 +241,10 @@ func partsSupertonic(e airole.PrepareEnv) ([]airole.Part, error) {
 	case cpu:
 		return parts, nil
 	case e.NPU.AMD():
+		// a pinned export holds what the run reads of the repository: no file of it downloaded
+		if pinned := chat.AMDPinnedParts(e.Ctx, e.Base, supertonic.AMDExportName(e.Base.Name), supertonic.IsIronExport); pinned != nil {
+			return pinned, nil
+		}
 		return append(parts, amdParts(e.Ctx, e.Base, supertonic.AMDExportName(e.Base.Name), supertonic.AMDTool,
 			chat.PinnedRecipe(e.Base, supertonic.AMDTool, supertonic.AMDExportVersion), supertonic.IsIronExport, nil)...), nil
 	case !llm.AppleFormat(e.NPU.Format):
@@ -219,7 +252,7 @@ func partsSupertonic(e airole.PrepareEnv) ([]airole.Part, error) {
 	}
 	// Core ML's packages on Core AI too (prepareSupertonic: Core AI's lowering has no 1-D
 	// convolution)
-	for _, name := range supertonic.ProgramNames() {
+	for _, name := range supertonic.PackageNames(e.Base) {
 		pkg := filepath.Join(e.Dir, name+llm.ProgramExt(llm.BackendCoreML))
 		if got := chat.CoreMLParts(e.Ctx, pkg, false); got != nil {
 			parts = append(parts, got...)
@@ -239,6 +272,10 @@ func amdParts(ctx context.Context, m chat.Model, name, tool string, recipe map[s
 		if d := filepath.Join(root, name); have(d) && !cache.ExportStale(d) {
 			return []airole.Part{{Name: name, Of: name, Bytes: llm.PartBytes(d), Here: true}}
 		}
+	}
+	// the one models.yaml pins, by its name and pin: no recipe read
+	if parts := chat.AMDPinnedParts(ctx, m, name, have); parts != nil {
+		return parts
 	}
 	if parts := chat.AMDParts(ctx, chat.ExportKind(tool), recipe, filepath.Join(chat.AMDRoot(), name)); parts != nil {
 		return parts

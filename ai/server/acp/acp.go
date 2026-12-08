@@ -1,6 +1,6 @@
 // Package acp serves the coding agent (ai/agent/coding) with the Agent Client Protocol
 // (agentclientprotocol.com), as an editor such as Zed runs an agent: the editor starts the
-// program and talks JSON-RPC on its standard input and output (bonsaiai-chat acp uses it).
+// program and talks JSON-RPC on its standard input and output (bonsaiai-agent acp uses it).
 //
 // Each session/new is a coding.Session working in the session's cwd, all on one chat model.
 // A prompt is a task: the model's thinking and answer are streamed as agent_thought_chunk and
@@ -46,6 +46,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -304,7 +305,7 @@ func (a *Agent) Prompt(ctx context.Context, p sdk.PromptRequest) (sdk.PromptResp
 		return sdk.PromptResponse{StopReason: sdk.StopReasonMaxTokens}, nil
 	case errors.Is(err, coding.ErrSteps):
 		return sdk.PromptResponse{StopReason: sdk.StopReasonMaxTurnRequests}, nil
-	case errors.Is(err, coding.ErrLoop), errors.Is(err, coding.ErrSearches):
+	case errors.Is(err, coding.ErrLoop), errors.Is(err, coding.ErrSearches), errors.Is(err, coding.ErrCheck):
 		a.send(ctx, s, sdk.UpdateAgentMessageText("\n\n("+err.Error()+")"))
 		return sdk.PromptResponse{StopReason: sdk.StopReasonEndTurn}, nil
 	case err != nil:
@@ -475,8 +476,8 @@ func (a *Agent) SetSessionMode(ctx context.Context, p sdk.SetSessionModeRequest)
 // earlier answer allowed it for the session: a command alike, edit or write any file.
 func (a *Agent) permit(ctx context.Context, s *session, c coding.Call) bool {
 	key, always := c.Name, "Always allow "+c.Name
-	if c.Name == "bash" {
-		key, always = "bash\x00"+c.What, "Always allow this command"
+	if c.Name == "bash" || c.Name == "check" {
+		key, always = c.Name+"\x00"+c.What, "Always allow this command"
 	}
 	if !s.asks(c) {
 		return true // the tool call was in progress from the start
@@ -529,7 +530,7 @@ func kind(tool string) sdk.ToolKind {
 		return sdk.ToolKindRead
 	case "edit", "write":
 		return sdk.ToolKindEdit
-	case "bash":
+	case "bash", "check":
 		return sdk.ToolKindExecute
 	case "search":
 		return sdk.ToolKindSearch
@@ -544,6 +545,8 @@ func (s *session) title(c coding.Call) string {
 	switch {
 	case c.Name == "bash":
 		return c.What
+	case c.Name == "check":
+		return "check: " + c.What
 	case c.Path != "":
 		return c.Name + " " + s.rel(c.Path)
 	}
@@ -578,14 +581,22 @@ func (s *session) task(blocks []sdk.ContentBlock) string {
 	return sb.String() + after.String()
 }
 
-// path is a file:// URI as a path relative to the session's directory (inside it), any other
-// URI as it is.
+// path is a file:// URI as a path relative to the session's directory (inside it, with / as the
+// coding agent's tools take on every system), any other URI as it is.
 func (s *session) path(uri string) string {
 	u, err := url.Parse(uri)
 	if err != nil || u.Scheme != "file" {
 		return uri
 	}
-	return s.rel(filepath.FromSlash(u.Path))
+	p := u.Path
+	if runtime.GOOS == "windows" && len(p) > 2 && p[0] == '/' && p[2] == ':' {
+		p = p[1:] // file:///C:/x
+	}
+	r := s.rel(filepath.FromSlash(p))
+	if !filepath.IsAbs(r) {
+		r = filepath.ToSlash(r)
+	}
+	return r
 }
 
 // oneLine is s on one line of at most n characters, for the log.

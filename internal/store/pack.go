@@ -91,6 +91,12 @@ func packTo(ctx context.Context, dir string, e Entry, out string) (File, error) 
 	return File{Path: PackFile, Size: cw.n, SHA256: hex.EncodeToString(h.Sum(nil))}, nil
 }
 
+// Unpack writes the files of e's pack at file into dir (unpack): bonsaiai-dev models hf push,
+// which puts an entry on Hugging Face as its files, not as the pack a source holds.
+func Unpack(ctx context.Context, file string, e Entry, dir string) error {
+	return unpack(ctx, file, e, dir, nil)
+}
+
 // unpack writes the files of the pack at file into dir: only e's files, each checked against its
 // size and SHA-256, every one of them. progress, if any, is told the bytes written so far.
 func unpack(ctx context.Context, file string, e Entry, dir string, progress func(int64)) error {

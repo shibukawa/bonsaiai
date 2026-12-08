@@ -37,9 +37,10 @@ func parts(edit bool) func(e airole.PrepareEnv) ([]airole.Part, error) {
 	}
 }
 
-// partsFlux3 are the parts of FLUX.3 klein's Core AI export: its name has "x2" when the DiT's
-// tables are fitted to the activations' statistics, which Prepare fetches when a source has
-// them; both names are looked for, the one with them first.
+// partsFlux3 are the parts of FLUX.3 klein's Core AI export: the one models.yaml pins for its
+// slot, else as a build names it, with "x2" when the DiT's tables are fitted to the activations'
+// statistics, which Prepare fetches when a source has them; both names are looked for, the one
+// with them first.
 func partsFlux3(e airole.PrepareEnv) ([]airole.Part, error) {
 	m := e.Model
 	if dir := first(m.Programs[imagegen.ProgramExport]); dir != "" {
@@ -52,17 +53,22 @@ func partsFlux3(e airole.PrepareEnv) ([]airole.Part, error) {
 		return nil, nil
 	}
 	ctx := chat.WithModel(e.Ctx, e.Base)
-	dir := filepath.Join(chat.ModelsDir(), "FLUX.3-klein")
-	o := flux3klein.ConvertOptions{TextFormat: m.Settings[imagegen.SettingTextFormat], DitFormat: m.Settings[imagegen.SettingDitFormat]}
-	for _, stats := range []string{flux3klein.StatsFile, ""} {
-		o.Stats = stats
-		if parts := chat.ExportParts(ctx, filepath.Join(dir, flux3klein.ExportName(e.Base.Name, o))); parts != nil {
-			return parts, nil
-		}
+	s, err := flux3Setup(e)
+	if err != nil {
+		return nil, err
 	}
-	var files []chat.File
-	for _, name := range flux3klein.Files {
-		files = append(files, chat.File{Repo: e.Base.Repo, Name: name})
+	// the export models.yaml pins, else the one a build names (its statistics as models.yaml
+	// defines them): here or in a source, else converted here from the checkpoint
+	out, _, err := flux3klein.ExportPath(ctx, s)
+	if err != nil {
+		return nil, err
+	}
+	if parts := chat.ExportParts(ctx, out); parts != nil {
+		return parts, nil
+	}
+	files, err := chat.RepoFiles(ctx, e.Base.Name, "coreai")
+	if err != nil {
+		return nil, err
 	}
 	return chat.InputParts(ctx, files), nil
 }
@@ -85,16 +91,24 @@ func partsAnima(e airole.PrepareEnv) ([]airole.Part, error) {
 	if backend == "" {
 		return nil, nil
 	}
-	o, err := animaOptions(m, backend)
+	s, err := animaSetup(e, backend)
 	if err != nil {
 		return nil, err
 	}
-	out, o := anima.ExportPath(anima.Setup{Dir: filepath.Join(chat.ModelsDir(), "Anima"), ConvertOptions: o})
+	out, err := anima.ExportPath(chat.WithModel(e.Ctx, e.Base), s)
+	if err != nil {
+		return nil, err
+	}
 	if parts := chat.ExportParts(e.Ctx, out); parts != nil {
 		return parts, nil
 	}
+	// converted here: the files of the options a build converts with (the recipe's)
+	o, err := anima.BuildOptions(s)
+	if err != nil {
+		return nil, err
+	}
 	var files []chat.File
-	for _, f := range anima.Files(o.Dit) {
+	for _, f := range anima.Files(o) {
 		files = append(files, chat.File{Repo: f.Repo, Name: f.Name})
 	}
 	return chat.InputParts(e.Ctx, files), nil
@@ -114,6 +128,9 @@ func partsKleinAMD(e airole.PrepareEnv) ([]airole.Part, error) {
 	sizes := aspect.SizesOf(as)
 	name := flux2klein.AMDExportName(e.Base.Name)
 	draws := func(d string) bool { return slices.Contains(flux2klein.IronSizes(d), sizes[0]) }
+	if parts := chat.AMDPinnedParts(e.Ctx, e.Base, name, draws); parts != nil { // models.yaml's pin: no recipe read
+		return parts, nil
+	}
 	return chat.AMDExportParts(chat.WithModel(e.Ctx, e.Base), filepath.Join(chat.AMDRoot(), name), draws,
 		chat.ExportKind(flux2klein.AMDTool), flux2klein.AMDRecipe(e.Base, sizes...), importedAMD(e.Base, name)), nil
 }
@@ -129,6 +146,9 @@ func partsFlux3AMD(e airole.PrepareEnv) ([]airole.Part, error) {
 	draws := func(d string) bool {
 		return flux3klein.IsIronExport(d) && slices.Contains(flux3klein.IronSizes(d), sizes[0])
 	}
+	if parts := chat.AMDPinnedParts(e.Ctx, e.Base, name, draws); parts != nil { // models.yaml's pin: no recipe read
+		return parts, nil
+	}
 	return chat.AMDExportParts(chat.WithModel(e.Ctx, e.Base), filepath.Join(chat.AMDRoot(), name), draws,
 		chat.ExportKind(flux3klein.AMDTool), flux3klein.AMDRecipe(e.Base, sizes), importedAMD(e.Base, name)), nil
 }
@@ -138,6 +158,9 @@ func partsFlux3AMD(e airole.PrepareEnv) ([]airole.Part, error) {
 func partsAnimaAMD(e airole.PrepareEnv) []airole.Part {
 	name := strings.ToLower(e.Base.Name) + ".amd-npu2"
 	draws := func(d string) bool { return isDir(d) && slices.Contains(anima.IronSizes(d), [2]int{1024, 1024}) }
+	if parts := chat.AMDPinnedParts(e.Ctx, e.Base, name, draws); parts != nil { // models.yaml's pin: no recipe read
+		return parts
+	}
 	return chat.AMDExportParts(e.Ctx, filepath.Join(chat.AMDRoot(), name), draws, "", nil, importedAMD(e.Base, name))
 }
 

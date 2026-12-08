@@ -15,7 +15,6 @@ import (
 	"os"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/shibukawa/bonsaiai"
@@ -23,6 +22,7 @@ import (
 	"github.com/shibukawa/bonsaiai/ai/imagegen/internal/bridge"
 	"github.com/shibukawa/bonsaiai/internal/airole"
 	"github.com/shibukawa/bonsaiai/internal/chat"
+	"github.com/shibukawa/bonsaiai/internal/syncx"
 )
 
 // The families of the models the generator draws with (chat.Model's Family's prefix).
@@ -137,9 +137,9 @@ type family interface {
 }
 
 // generator draws pictures in this process (imagegen.Generator's). It draws one at a time; others
-// wait.
+// wait, told who is using it (bonsaiaid's clients that share it).
 type generator struct {
-	mu     sync.Mutex
+	turn   syncx.Turn
 	dev    *bonsaiai.Device // nil on the CPU interpreter
 	name   string
 	model  chat.Model // the model of the definitions it was made from
@@ -245,8 +245,11 @@ func (g *generator) Warm(ctx context.Context) error {
 	if !g.warmAll {
 		sizes = sizes[:1]
 	}
-	g.mu.Lock()
-	defer g.mu.Unlock()
+	unlock, err := g.turn.LockFor(ctx, g.name, "compiling its programs")
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	for _, s := range sizes {
 		o := imagegen.Options{Width: s.X, Height: s.Y, Steps: 1, Seed: 1}
 		if at, _, err := g.editFor(s.X, s.Y, 1); g.edits && err == nil && at == s {
@@ -268,8 +271,11 @@ func (g *generator) Warm(ctx context.Context) error {
 }
 
 func (g *generator) GenerateAll(ctx context.Context, prompts []string, o imagegen.Options) (*imagegen.Pictures, error) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
+	unlock, err := g.turn.LockFor(ctx, g.name, "drawing")
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	if len(o.References) > 0 && !g.edits {
 		if g.family == famKlein {
 			return nil, fmt.Errorf("ai/imagegen: %s draws from references on Apple's Neural Engine with the edit's programs: use imagegen.Edit in place of imagegen.Generate", g.name)
@@ -284,8 +290,8 @@ func (g *generator) GenerateAll(ctx context.Context, prompts []string, o imagege
 }
 
 func (g *generator) Close() error {
-	g.mu.Lock()
-	defer g.mu.Unlock()
+	unlock, _ := g.turn.Lock(context.Background(), "", "closing", nil) // after the call running
+	defer unlock()
 	var err error
 	if g.p != nil {
 		err = g.p.close()

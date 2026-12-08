@@ -50,6 +50,7 @@ Apple の Neural Engine (Core ML、Core AI)、Intel の NPU (Level Zero、OpenVI
 | [apple-coreml.ja.md](apple-coreml.ja.md) | Core ML のバックエンド (ベストエフォート): 使っているところ、大きさとキャッシュの上限、層ごとの分割、いくつかの数値 |
 | [apple-coreai.ja.md](apple-coreai.ja.md) | Core AI のバックエンド (macOS 27): MIL から `.aimodel`、関数 2 つの `.aimodel`、キャッシュ、Apple の書き出し済みプログラム、NE のコンパイル、Core AI の落とし穴 |
 | [intel.ja.md](intel.ja.md) | Intel の NPU: Level Zero、OpenVINO IR、上限、常駐 |
+| [qualcomm.ja.md](qualcomm.ja.md) | Qualcomm の Hexagon NPU (QNN、HTP): HNRD が通すものと通さないもの、HTP の速い演算と遅い演算、数値の落とし穴、下ろし方の決まり、実行時の設定、電力、測り方の道具 |
 | [amd.ja.md](amd.ja.md) | AMD XDNA: amdxdna ドライバ、ioctl、ERT、xrtshim と Windows、NPU1、全モデルが共有する IRON の基盤とカーネル、電力 |
 | [amd-llm.ja.md](amd-llm.ja.md) | IRON による AMD の NPU の言語モデル: 密なモデル、多モーダルの塔、プロンプトとデコードのプログラム、AMD の重み形式 |
 | [llm-engine.ja.md](llm-engine.ja.md) | KV キャッシュと段、注意の分割 (paged)、疎な注意、プリフィル、最後の行のロジット、プロンプトの保存、長い文脈 |
@@ -63,13 +64,15 @@ Apple の Neural Engine (Core ML、Core AI)、Intel の NPU (Level Zero、OpenVI
 | [vision-models.ja.md](vision-models.ja.md) | 検出、姿勢、OCR、領域分割、深度、顔、SigLIP 2、ONNX だけのモデル |
 | [audio-models.ja.md](audio-models.ja.md) | Whisper、TTS、Magenta RT2、MOSS-SoundEffect、SwiftF0、Basic Pitch |
 | [distribution.ja.md](distribution.ja.md) | `models.yaml`、キャッシュの置き場、取得元 (フォルダ、WebDAV、S3)、ダウンロード、利用条件つきのリポジトリ、ライセンス、書き出し済みの配布、ディスクの共有 (clone / reflink)、掃除 |
+| [self-contained-exports.ja.md](self-contained-exports.ja.md) | 書き出しで完結する実行 (設計、一部実装): 動かすときは `models.yaml` と書き出しの `build.json` だけを読み、レシピは読まない。用途 (slot) と固定、書き出しに書くもの、版の違いへの強さ、移り方 |
 | [bonsaiaid.ja.md](bonsaiaid.ja.md) | bonsaiaid (設計、未実装): Mac と Linux で NPU とモデルをユーザーごとの 1 つのプロセスが持つ。モデルとキャッシュの管理、ソケット、監督役とエンジン、アプリをまたぐ割り振り、入れ方と配り方、署名 |
 | [variables.ja.md](variables.ja.md) | BonsaiAI の環境変数: 設定、機械のライブラリ、開発者のスイッチ (`BONSAIAI_DEV`)、テストのもの (`BONSAIAI_TEST_<群>_<役>`、`BONSAIAI_TEST_NPU`)、前の名前 |
-| [agent-memory.ja.md](agent-memory.ja.md) | `bonsaiai-chat agent` の会話をまたぐメモ (remember、凍結した中核、BM25) と畳み方。測定と採用しなかったもの |
+| [agent-memory.ja.md](agent-memory.ja.md) | `bonsaiai-agent` の会話をまたぐメモ (remember、凍結した中核、BM25) と畳み方。測定と採用しなかったもの |
 | [cli.ja.md](cli.ja.md) | コマンド (`bonsaiai`、`bonsaiai-chat`、`bonsaiai-image`、`bonsaiai-audio`、`bonsaiai-dev` …)、OpenAI の API、OpenCode、端末の表示、Ctrl+C |
 | [memory-and-power.ja.md](memory-and-power.ja.md) | エネルギーの測り方、電力ポリシー、メモリの測り方、機械のメモリの区分、常駐 |
 | [quantization.ja.md](quantization.ja.md) | 重みの形式 (lut4/6/8、int8、q4/q6/q8、mxfp4)、GPTQ、回転、モデルごとの選択 |
 | [new-model-checklist.ja.md](new-model-checklist.ja.md) | 新しいモデルを入れるときのチェックリスト |
+| [model-import.ja.md](model-import.ja.md) | bonsaiai が動かせる構造のモデルを定義だけで取り込む: `bonsaiai-dev models` の inspect、new、verify、build、try、pack |
 | [performance.ja.md](performance.ja.md) | 各改善で得たもの、組み合わせるときの注意、速さの上限、まだ確かめていないこと |
 
 ## これらのファイルの直し方

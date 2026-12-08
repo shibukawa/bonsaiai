@@ -66,10 +66,10 @@ from iron import Precision, Scratchpad
 from iron.operators.copy import Copy
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import iron_anima  # noqa: E402
+import iron_shared  # noqa: E402
 import iron_dit  # noqa: E402
 import iron_flux2klein as k2  # noqa: E402
-from iron_anima import bf, command_boundary, variant_bank  # noqa: E402
+from iron_shared import bf, command_boundary, variant_bank  # noqa: E402
 from iron_graph import bind_device, export_graph, write_check  # noqa: E402
 
 ROUND = 512  # the attention's rows in whole rounds
@@ -192,7 +192,7 @@ def block(s, x, n1, g1, n2, g2, c: MingConfig, ang, ks, vs, nk, n: int, out, key
     for to, at, rows in keys or ((0, 0, n),):
         ks[to : to + rows] = k[at : at + rows]
         vs[to : to + rows] = v[at : at + rows]
-    o = iron_anima.dit_attention(q.reshape(n, H, D), ks[:nk], vs[:nk]).reshape(n, E)
+    o = iron_shared.dit_attention(q.reshape(n, H, D), ks[:nk], vs[:nk]).reshape(n, E)
     x = x + F.rms_norm(F.linear(o, s.o, precision=PREC), (E,), weight=g1, eps=c.eps)
     h = F.rms_norm(x, (E,), weight=n2, eps=c.eps)
     f = F.linear(k2.swiglu(s, h), s.down, precision=PREC)
@@ -340,7 +340,7 @@ def dit_weights(root: Path):
 
 
 def mlp_weights(root: Path):
-    cls = iron_anima.RandomWeights if ARGS.random else iron_anima.Safetensors
+    cls = iron_shared.RandomWeights if ARGS.random else iron_shared.Safetensors
     return cls(root / "mlp" / "model.safetensors")
 
 
@@ -451,12 +451,12 @@ def export_dit(root: Path, out: Path, c: MingConfig, check: bool, first: MingCon
 
 def export_vae(root: Path, out: Path, width: int, height: int, check: bool, only: list | None, name: str) -> None:
     """iron_anima's Qwen-Image decoder of Ming's VAE (4-channel head), in stages."""
-    cls = iron_anima.RandomWeights if ARGS.random else iron_anima.Safetensors
+    cls = iron_shared.RandomWeights if ARGS.random else iron_shared.Safetensors
     w = cls(root / "vae" / "diffusion_pytorch_model.safetensors")
     cfg = json.loads((root / "vae" / "config.json").read_text())
     z, sf = cfg["z_dim"], cfg["scaling_factor"]
     cfg = dict(cfg, latents_mean=[float(cfg.get("shift_factor") or 0.0)] * z, latents_std=[1.0 / sf] * z)
-    stages = iron_anima.vae_stages(width, height)
+    stages = iron_shared.vae_stages(width, height)
     d = out / name
     d.mkdir(parents=True, exist_ok=True)
     rng = np.random.default_rng(0)
@@ -464,11 +464,11 @@ def export_vae(root: Path, out: Path, width: int, height: int, check: bool, only
         if only and i not in only:
             continue
         t0 = time.time()
-        st = iron_anima.VaeStage(ops, g, w, cfg)
+        st = iron_shared.VaeStage(ops, g, w, cfg)
         cg = st.compile(x=(g.rows, g.C))
         go = st.g_out if ops[-1][0] != "head" else None
         meta = dict(stage=i, ops=[list(o) for o in ops], grid_in=dataclasses.asdict(g),
-                    grid_out=None if go is None else dataclasses.asdict(go), pad=iron_anima.VAE_PAD,
+                    grid_out=None if go is None else dataclasses.asdict(go), pad=iron_shared.VAE_PAD,
                     width=width, height=height, latents_mean=cfg["latents_mean"], latents_std=cfg["latents_std"])
         m = export_graph(cg, d / f"s{i}", f"vae_s{i}", meta)
         print(f"{name} s{i}: compiled in {time.time() - t0:.0f} s; {m['graph']['plan']}", flush=True)
@@ -479,12 +479,12 @@ def export_vae(root: Path, out: Path, width: int, height: int, check: bool, only
             if ops[0][0] == "in":
                 x[:, 16:] = 0
             write_check(st, m, d / f"s{i}", dict(x=bf(x)))
-    (d / "manifest.json").write_text(json.dumps(dict(stages=len(stages), width=width, height=height, pad=iron_anima.VAE_PAD,
+    (d / "manifest.json").write_text(json.dumps(dict(stages=len(stages), width=width, height=height, pad=iron_shared.VAE_PAD,
                                                      channels=4, latents_mean=cfg["latents_mean"],
                                                      latents_std=cfg["latents_std"]), indent=1) + "\n")
 
 
-# The text encoder (iron_bailing.py through iron_export_lm.py bailing, in text/): q4nx experts in 4
+# The text encoder (iron_bailing.py through iron_export_lm.py iron_bailing:Bailing, in text/): q4nx experts in 4
 # places every layer shares (a prompt runs a layer at a time), q, k and v in q8, o_proj and layer 0's
 # MLP in q4, no head, hidden states 5, 12 and 20 out; a context of 1024 (the caption slot takes up
 # to 768 tokens of the prompt). On Ming's prompts its NPU buffers peak at 472 MiB.
@@ -493,7 +493,7 @@ TEXT_ARGS = ["--q4", "--attn", "q8", "--attn-o", "q4", "--mlp", "q4", "--expert-
 
 
 def export_text(root: Path, out: Path, c: MingConfig) -> None:
-    """text/: Ming's language model exported by iron_export_lm.py bailing (TEXT_ARGS) from a
+    """text/: Ming's language model exported by iron_export_lm.py iron_bailing:Bailing (TEXT_ARGS) from a
     checkpoint folder of mllm/ (ming_ling_checkpoint.py), in a process of its own (IRON's installs
     are global)."""
     import subprocess
@@ -504,7 +504,7 @@ def export_text(root: Path, out: Path, c: MingConfig) -> None:
     if c.max_text > 1024:
         raise SystemExit(f"the caption slot's {c.max_text} tokens pass the text encoder's context of 1024")
     t0 = time.time()
-    subprocess.run([sys.executable, str(here / "iron_export_lm.py"), "bailing", str(ckpt), str(out / "text"), *TEXT_ARGS,
+    subprocess.run([sys.executable, str(here / "iron_export_lm.py"), "iron_bailing:Bailing", str(ckpt), str(out / "text"), *TEXT_ARGS,
                     "--device", ARGS.device, "--cols", str(ARGS.cols)], check=True)
     import shutil
 
@@ -632,7 +632,7 @@ class VitBlocks(iron.Graph):
 
     def body(self, x, angles):
         import iron_mha
-        from iron_anima import tap
+        from iron_shared import tap
 
         c = self.c
         N, E, H, P = c.rows, c.hidden, c.heads, VIT_PAD_DIM
@@ -809,16 +809,16 @@ def export_vit(ckpt: Path, out: Path, c: VitConfig, check: bool, name: str, firs
 
 
 def make_enc_stage():
-    """The Qwen-Image VAE's encoder in stages (iron_anima.VaeStage's grids, norms and causal
+    """The Qwen-Image VAE's encoder in stages (iron_shared.VaeStage's grids, norms and causal
     convolutions' last temporal tap), for an edit's reference: ("enc_in",) conv_in of the RGBA
     pixels (in a grid of 64 channels); ("res", path, cin, cout); ("attn", path) (the mid block's);
     ("down", path, c) a resample's 3 x 3 convolution of stride 2 padded on the right and below
     (iron_flux2klein's Downsample2D; a frame's resample, so its time_conv is not run);
     ("enc_head",) norm_out, SiLU, conv_out and quant_conv folded: the latents' means times the
     scaling factor (Ming's pipeline takes the mode), the first 16 of 64 channels."""
-    from iron_anima import GridShape, attn_rows, tap
+    from iron_shared import GridShape, attn_rows, tap
 
-    class QwenEncStage(iron_anima.VaeStage):
+    class QwenEncStage(iron_shared.VaeStage):
         def __init__(self, ops: list, g, w, vae_cfg: dict):
             self.ops, self.g_in = ops, g
             self.params, self._index, self.states = [], {}, []
@@ -920,7 +920,7 @@ def make_enc_stage():
 def enc_stages(width: int, height: int) -> list:
     """The encoder in stages each under amdxdna's 2 s at ~1 MP (a residual block a stage at the
     full size, as the decoder's), with each one's input grid."""
-    from iron_anima import GridShape
+    from iron_shared import GridShape
 
     e = "encoder.down_blocks"
     h, w = height, width
@@ -938,7 +938,7 @@ def enc_stages(width: int, height: int) -> list:
 
 def export_encoder(root: Path, out: Path, width: int, height: int, check: bool, only: list | None, name: str) -> None:
     """vae_enc/s*: the encoder's stages; its manifest's channels 4 (RGBA) and latent 16."""
-    cls = iron_anima.RandomWeights if ARGS.random else iron_anima.Safetensors
+    cls = iron_shared.RandomWeights if ARGS.random else iron_shared.Safetensors
     w = cls(root / "vae" / "diffusion_pytorch_model.safetensors")
     cfg = json.loads((root / "vae" / "config.json").read_text())
     Stage = make_enc_stage()
@@ -954,7 +954,7 @@ def export_encoder(root: Path, out: Path, width: int, height: int, check: bool, 
         cg = st.compile(x=(g.rows, g.C))
         go = st.g_out if ops[-1][0] != "enc_head" else None
         meta = dict(stage=i, ops=[list(o) for o in ops], grid_in=dataclasses.asdict(g),
-                    grid_out=None if go is None else dataclasses.asdict(go), pad=iron_anima.VAE_PAD, width=width, height=height)
+                    grid_out=None if go is None else dataclasses.asdict(go), pad=iron_shared.VAE_PAD, width=width, height=height)
         m = export_graph(cg, d / f"s{i}", f"vae_enc_s{i}", meta)
         print(f"{name} s{i}: compiled in {time.time() - t0:.0f} s; {m['graph']['plan']}", flush=True)
         if check:
@@ -964,7 +964,7 @@ def export_encoder(root: Path, out: Path, width: int, height: int, check: bool, 
             if ops[0][0] == "enc_in":
                 x[:, 4:] = 0
             write_check(st, m, d / f"s{i}", dict(x=bf(x)))
-    (d / "manifest.json").write_text(json.dumps(dict(stages=len(stages), width=width, height=height, pad=iron_anima.VAE_PAD,
+    (d / "manifest.json").write_text(json.dumps(dict(stages=len(stages), width=width, height=height, pad=iron_shared.VAE_PAD,
                                                      channels=4, latent=16), indent=1) + "\n")
 
 
@@ -1009,7 +1009,7 @@ def main(argv=None) -> int:
     FMT.proj, FMT.mha, FMT.mlp = a.proj, a.mha, a.mlp
     k2.FMT.proj, k2.FMT.mha = a.proj, a.mha
     k2.ARGS = argparse.Namespace(random=a.random, one_group=a.one_group, parts=a.parts)
-    iron_anima.DIT_FMT.mha = a.mha
+    iron_shared.DIT_FMT.mha = a.mha
     import iron_mha
 
     iron_mha.EXP[0] = a.exp
@@ -1026,10 +1026,10 @@ def main(argv=None) -> int:
     for i, s in enumerate(sizes):
         c = MingConfig(width=s[0], height=s[1])
         export_dit(a.root, a.out, c, a.check, None if i == 0 else first, size_dir(*s))
-    iron_anima.VAE_TILE_N[0] = True
-    import iron_chroma_parts
+    iron_shared.VAE_TILE_N[0] = True
+    import iron_flux_vae
 
-    iron_chroma_parts.HOST_NORM[0] = True
+    iron_flux_vae.HOST_NORM[0] = True
     if "vision" in a.parts or "edit" in a.parts:  # an edit's reference for the text encoder: each ~1 MP size's grid
         firsts = None
         for i, (w, h) in enumerate(sizes):

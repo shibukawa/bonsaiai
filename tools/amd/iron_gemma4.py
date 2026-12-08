@@ -1,7 +1,7 @@
 """Gemma 4 whose prompt chunks skip the KV-shared layers for every row but the last.
 
 An application kept in bonsaiai over amd/IRON's Gemma 4 (``iron.applications.gemma4``),
-exported by ``iron_export_lm.py gemma4`` and ``gemma4mm``.
+exported by ``iron_export_lm.py iron_gemma4:Gemma4Tail`` and ``gemma4mm``.
 
 Gemma 4's last ``num_kv_shared_layers`` layers (20 of E2B's 35) write no keys or
 values: they attend over the cache of the last earlier layer of their kind. A prompt
@@ -159,3 +159,135 @@ class Gemma4TailMultimodal(Gemma4Multimodal):
         }
         Multimodal.__init__(self, Gemma4Tail(config, weights), towers)
 
+
+class Gemma4Full(Gemma4):
+    """IRON's own Gemma4, every row of a prompt chunk through every layer (iron_export_lm.py's
+    MODEL iron_gemma4:Gemma4Full)."""
+
+    bonsaiai_name = "Gemma4"
+
+
+class Gemma4MultimodalFull(Gemma4Multimodal):
+    """IRON's own Gemma4Multimodal (iron_gemma4:Gemma4MultimodalFull)."""
+
+
+# --- iron_export_lm.py's hooks (its module protocol: docs in iron_export_lm.py) --------------
+# What its models' exports take beyond a CausalLM's is here, not in iron_export_lm.py, which
+# every language model's export reads: a change to them changes the keys of this module's exports
+# alone (amdtools.LMHash).
+
+
+def bonsaiai_arguments(ap, name: str) -> None:
+    import iron_q4
+
+    iron_q4.format_arguments(ap, mlp_head=False)
+    ap.add_argument("--device-ple", action="store_true",
+                    help="keep the per-layer token table on the device (IRON's own gathers) instead of on the "
+                         "host (iron_gemma4ple: 4.4 GiB less pinned memory for E2B)")
+    ap.add_argument("--ple", choices=("int8", "bf16"), default="int8",
+                    help="how ple.bin stores the per-layer token table on the host: int8 with an fp16 scale "
+                         "a layer's slice of a row (half the file: E2B 4.4 -> 2.2 GiB, KL 0.00005 from bf16; "
+                         "docs/design/performance.md), or bf16 as the checkpoint has it")
+
+
+def bonsaiai_model(a, name: str):
+    models = {"Gemma4Tail": Gemma4Tail, "Gemma4TailMultimodal": Gemma4TailMultimodal,
+              "Gemma4Full": Gemma4Full, "Gemma4MultimodalFull": Gemma4MultimodalFull}
+    if name not in models:
+        raise SystemExit(f"{__name__} makes {', '.join(models)}, not {name}")
+    if not a.device_ple:
+        import iron_gemma4ple
+
+        if name.endswith("Full"):
+            iron_gemma4ple.install(q4=a.q4, attn=a.attn, ple=a.ple)
+        else:
+            iron_gemma4ple.install(q4=a.q4, attn=a.attn, words=SCRATCHPAD_WORDS, ple=a.ple)
+            install_tail_boundary()
+    elif a.q4:
+        raise SystemExit(f"--q4: not built for {name} with --device-ple")
+    return models[name]
+
+
+def multimodal(model):
+    """iron_export_lm.py's bonsaiai_multimodal of Gemma 4 with its vision and audio towers."""
+    mc = model.config
+    v, au = mc.vision, mc.audio
+    text = model.text
+    mm = dict(
+        image_token_id=int(mc.image_token_id), audio_token_id=int(mc.audio_token_id),
+        boi_token_id=int(mc.boi_token_id), eoi_token_id=int(mc.eoi_token_id),
+        boa_token_id=int(mc.boa_token_id), eoa_token_id=int(mc.eoa_token_id),
+        placeholders=[int(t) for t in model.at],  # the order of the placed version's before
+        vision=dict(
+            pooling_kernel_size=int(v.pooling_kernel_size), patch_size=int(v.patch_size),
+            image_tokens=int(v.image_tokens), patches=int(v.patches), largest=[int(x) for x in v.largest],
+            chunk=int(v.chunk),
+            image_chunks=int(model.towers[mc.image_token_id].processor.resample.image_chunks),
+            groups=[[int(g[0]), int(g[1])] for g in model.towers[mc.image_token_id].groups],
+        ),
+        audio=dict(sample_rate=int(au.sample_rate), frame=int(au.frame), hop=int(au.hop),
+                   max_samples=int(au.max_samples), max_tokens=int(au.max_tokens)),
+        tower_values={str(t): [f"{model.tower_inputs[t]}_{x}" for x in model.tower_values[t]] for t in model.towers},
+    )
+    # the text model's name, which picks bonsaiai's chat format (Gemma4Tail is Gemma4)
+    return mm, text, getattr(text, "bonsaiai_name", type(text).__name__)
+
+
+def grids(model) -> dict:
+    """iron_export_lm.py's bonsaiai_grids of Gemma 4's towers: the vision tower's, then the audio
+    tower's."""
+    it, at = model.config.image_token_id, model.config.audio_token_id
+    vt, vn = model.towers[it], model.tower_inputs[it]
+    au, an = model.towers[at], model.tower_inputs[at]
+    return {vn: lambda compiled: _vision_grid(compiled, vt, vn), an: lambda compiled: _audio_grid(compiled, au, an)}
+
+
+def _vision_grid(compiled, tower, name) -> dict:
+    """Every scratchpad word of the vision tower for each image size it can run at, as bonsaiai
+    feeds it: the image resized on the host to the processor's size (out_height by
+    out_width, hk by wk blocks of pool * patch pixels, hk * wk soft tokens at most the
+    budget), so the tower's own resampling is 1:1. Keyed by (hk, wk)."""
+    c = tower.config
+    side = c.pooling_kernel_size * c.patch_size
+    addr = set(compiled.recording.addresses)
+    # Words of a buffer's address are computed at run time from their forms.
+    gridded = [w for w in compiled.words if not (w.form is not None and w.form.value.name in addr)]
+    pairs, values = [], {w.symbol: [] for w in gridded}
+    zero = {x.name: 0 for x in compiled.recording.values}
+    for hk in range(1, c.image_tokens + 1):
+        for wk in range(1, c.image_tokens // hk + 1):
+            oh, ow = hk * side, wk * side
+            v = dict(zero)
+            own = dict(n=oh // c.patch_size * (ow // c.patch_size), hk=hk, wk=wk, walked=tower.walked(hk, wk),
+                       height=oh, width=ow, out_height=oh, out_width=ow)
+            v.update({f"{name}_{k}": x for k, x in own.items()})
+            pairs.append([hk, wk])
+            for w in gridded:
+                values[w.symbol].append(int(w(v)))
+    return dict(side=side, pairs=pairs, values=values)
+
+
+def _audio_grid(compiled, tower, name) -> dict:
+    """Every scratchpad word of the audio tower for each count of valid feature frames, which
+    the clip's length decides and n and tokens follow from. Keyed by frames."""
+    c = tower.config
+    addr = set(compiled.recording.addresses)
+    gridded = [w for w in compiled.words if not (w.form is not None and w.form.value.name in addr)]
+    keys, values = [], {w.symbol: [] for w in gridded}
+    zero = {x.name: 0 for x in compiled.recording.values}
+    for frames in range(1, 4 * c.max_tokens + 1):
+        tokens = c.tokens(frames)
+        if tokens > c.max_tokens:
+            break
+        v = dict(zero)
+        v.update({f"{name}_n": -(-frames // 2), f"{name}_frames": frames, f"{name}_tokens": tokens})
+        keys.append(frames)
+        for w in gridded:
+            values[w.symbol].append(int(w(v)))
+    return dict(frames=keys, values=values)
+
+
+Gemma4TailMultimodal.bonsaiai_multimodal = multimodal
+Gemma4TailMultimodal.bonsaiai_grids = grids
+Gemma4MultimodalFull.bonsaiai_multimodal = multimodal
+Gemma4MultimodalFull.bonsaiai_grids = grids

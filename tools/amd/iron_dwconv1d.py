@@ -8,7 +8,10 @@ object TILE output rows and the (K - 1) d rows of halo after them (a sliding win
 buffer descriptor a row: 33 for 5 taps of dilation 8, past a channel's 16).
 
 IRON's DepthwiseConv1d is 5 causal taps without a bias or dilation; Supertonic's ConvNeXt blocks
-(iron_supertonic.py) take 5 taps of dilation 1, 2, 4, 8 and 7 of 1, 2, 4.
+(iron_supertonic.py) take 5 taps of dilation 1, 2, 4, 8 and 7 of 1, 2, 4, Cohere Transcribe's
+Conformer blocks (iron_cohere_asr.py) 9 of 1 over 768 and 1280 channels: channels that do not cut
+into blocks of BLOCK over the columns (6 and 10 blocks of 128) take a block of channels / columns
+(96, 160) a column.
 
     python tools/amd/iron_dwconv1d.py check OUT [--rows 128] [--taps 5] [--dilation 8]
     go run ./tools/amd/irongraph OUT
@@ -25,9 +28,22 @@ from ml_dtypes import bfloat16
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 COLUMNS = 8
-MAX_K = 7
+MAX_K = 9
 BLOCK = 128  # a core's channels (all of them, fewer)
 TILE = 16  # a core's output rows an object
+MAX_BLOCK = 256  # a core's channels at most (block_of)
+
+
+def block_of(channels: int, n: int = COLUMNS) -> int:
+    """A core's channels: all of them up to BLOCK, else BLOCK where the blocks split over the n
+    columns, else channels / n (whole 32-lane vectors, at most MAX_BLOCK): one block a column."""
+    if channels <= BLOCK:
+        return channels
+    if channels % BLOCK == 0 and n % (channels // BLOCK) == 0:
+        return BLOCK
+    if channels % n == 0 and (channels // n) % 32 == 0 and channels // n <= MAX_BLOCK:
+        return channels // n
+    return BLOCK
 
 
 def reference(x, w, rows: int, taps: int, dilation: int) -> np.ndarray:
@@ -64,10 +80,10 @@ def operator(n: int = COLUMNS):
         rows_in: int = param(array=True)
         kp: int = param(derive=lambda op: op.taps + 1, repr=False)
         columns: int = param(default=n, init=False, array=True)
-        blk: int = param(derive=lambda op: min(BLOCK, op.channels), array=True)
-        xo: int = param(derive=lambda op: (TILE + (op.taps - 1) * op.dilation) * min(BLOCK, op.channels), repr=False)
-        wo: int = param(derive=lambda op: (op.taps + 1) * min(BLOCK, op.channels), repr=False)
-        yo: int = param(derive=lambda op: TILE * min(BLOCK, op.channels), repr=False)
+        blk: int = param(derive=lambda op: block_of(op.channels, n), array=True)
+        xo: int = param(derive=lambda op: (TILE + (op.taps - 1) * op.dilation) * block_of(op.channels, n), repr=False)
+        wo: int = param(derive=lambda op: (op.taps + 1) * block_of(op.channels, n), repr=False)
+        yo: int = param(derive=lambda op: TILE * block_of(op.channels, n), repr=False)
 
         x = In(rows_in, channels, obj_shape=(xo,), per=(columns,))
         w = In(kp, channels, obj_shape=(wo,), per=(columns,))
@@ -77,7 +93,7 @@ def operator(n: int = COLUMNS):
             return n // (self.channels // self.blk)
 
         def validate(self):
-            C, B = self.channels, min(BLOCK, self.channels)
+            C, B = self.channels, self.blk
             if C % B or B % 32 or n % (C // B) or not 1 <= self.taps <= MAX_K or self.rows % (TILE * (n // (C // B))):
                 raise ValueError(f"DWConv1d: {C} channels (blocks of {B} over {n} columns), {self.taps} "
                                  f"taps (1 to {MAX_K}), {self.rows} rows (tiles of {TILE} in each part)")

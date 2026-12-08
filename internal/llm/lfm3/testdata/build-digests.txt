@@ -1,0 +1,35 @@
+# case	program weights features: written by go test -run TestBuildDigests -update-digests
+cache q1	b9cfac169bd27480 73cfcd9cfa5f247a a068cb6ac1cb0074
+cache q4	77c63b71d6b66d04 73cfcd9cfa5f247a 5d744dec7d1ef78b
+cache q4 lastrow	f5a2dde1d7cc9f73 73cfcd9cfa5f247a 188244be741bc277
+cache q4 layers 1..	f5d9fd6bdace8b6f 3ed035db41f4d7f2 4608ad27e52c2caf
+cache q4 layers 1..2	a9d3a5efe4b3ca40 bbc14b2a177b45ff d236838854fa4e21
+cache q4 nohead	a74429cd3f6b93ff 1aed01499bc2fb20 066d9e9a6a881994
+cache q4 nohead int8	7bcb1c2c372dbd12 7726ca8c35da628e 066d9e9a6a881994
+cache q4 nohead lut4r	df02324315028a2d 19b2a13a8d7fdbf5 066d9e9a6a881994
+cache q4 nohead lut8	b0ebe42a69ffc14a 0de0037cd69a8fbb 066d9e9a6a881994
+cache q4 short	b751d265227f3499 73cfcd9cfa5f247a 9aa3f947bd8f68de
+chunked cache q2	88865dca76e4cc52 a97d6368bc7c6fb2 b073f841221a90b8
+coreai cache q4	3c66cdb62cee5bc8 f45d709fc912c7d4 5d744dec7d1ef78b
+coreai cache q4 nohead lut4	a74429cd3f6b93ff 1aed01499bc2fb20 066d9e9a6a881994
+d1 s6	8831ee548022f55d 1aed01499bc2fb20 953f07efc99568f3
+hidden-out cache q4	6578d0e3fea4f9e0 73cfcd9cfa5f247a 3353f52cd05b71f1
+hidden-out hidden cache q4	71540a5dae349f2e 1aed01499bc2fb20 0c9cd14f28814b07
+intel cache q4	3c66cdb62cee5bc8 f45d709fc912c7d4 5d744dec7d1ef78b
+intel paged q4 part 0..1	4d4bcf44e329b8b2 fbafac7cb325d80f ce6d7c56d36d7202
+intel paged q4 part 1..3	be8f4508212bf750 c50eabd52ba74c1c 848f22ad77f04c45
+intel whole s6	38952ce0b5ad699b f45d709fc912c7d4 b209f58aba4deccf
+layers 0..1 s6	2a1e02f76e492774 d461cb77f73216eb f7753c113c697555
+layers 1.. s6	a90d488fe8cdfc67 1d09fa5033045ad3 b209f58aba4deccf
+paged q1 part 1..3	be3330d6e5e45256 ca78e7ef65f5a3b7 8d7c3bed9de22169
+paged q4 part 0..1	7d7b14a855b58c71 58902b303da8ac89 ce6d7c56d36d7202
+paged q4 part 1..3	15eabee4f8697d55 ca78e7ef65f5a3b7 848f22ad77f04c45
+paged q4 part 1..3 lastrow	a57003e3bb225525 ca78e7ef65f5a3b7 c20c33fddc4b33ba
+paged step inputs	62808ae0b0a416338242721196027537
+post-scale cache q4	6bba0a234accc25b dd95be76f7675d22 5d744dec7d1ef78b
+qnn cache q4	3c66cdb62cee5bc8 f45d709fc912c7d4 5d744dec7d1ef78b
+qnn paged q4 part 0..1	4d4bcf44e329b8b2 fbafac7cb325d80f ce6d7c56d36d7202
+qnn paged q4 part 1..3	be8f4508212bf750 c50eabd52ba74c1c 848f22ad77f04c45
+step inputs	75fcce76cdea97531580a0dd156ebfa2
+whole s6 fp16	38952ce0b5ad699b f45d709fc912c7d4 b209f58aba4deccf
+whole s6 lut4	e39f5692563427d7 73cfcd9cfa5f247a b209f58aba4deccf

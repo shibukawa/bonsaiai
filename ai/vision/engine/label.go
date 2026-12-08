@@ -6,7 +6,6 @@ import (
 	"image"
 	"io"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/shibukawa/bonsaiai"
@@ -18,6 +17,7 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/imagedev"
 	"github.com/shibukawa/bonsaiai/internal/llm"
 	"github.com/shibukawa/bonsaiai/internal/llm/iron"
+	"github.com/shibukawa/bonsaiai/internal/syncx"
 	"github.com/shibukawa/bonsaiai/internal/vision/siglip"
 )
 
@@ -38,13 +38,13 @@ func prepareLabel(e airole.PrepareEnv) (f airole.Files, err error) {
 		case !e.NPU.AMD():
 			format = e.NPU.Format
 		}
-		switch format {
-		case llm.BackendCoreML, llm.BackendCoreAI:
+		switch {
+		case siglip.IsProgramFormat(format):
 			dir, err = siglip.Prepare(chat.WithModel(e.Ctx, m), siglip.Setup{Dir: chat.ModelsDir(), Repo: m.Source(), Name: e.Base.Name, Format: format, Log: e.Log})
-		case "":
+		case format == "":
 			dir, err = chat.AMDPictureExport(e.Ctx, e.Base, "tools/amd/iron_siglip2.py", 0, e.Log)
 		default:
-			err = fmt.Errorf("SigLIP 2 runs on AMD's NPU and Apple's Neural Engine so far (this machine's NPU takes %s programs)", format)
+			err = fmt.Errorf("SigLIP 2 runs on AMD's NPU, Apple's Neural Engine and Qualcomm's Hexagon NPU so far (this machine's NPU takes %s programs)", format)
 		}
 		if err != nil {
 			return f, err
@@ -90,9 +90,10 @@ func loadLabel(ctx context.Context, f airole.Files, e airole.LoadEnv) (io.Closer
 	return bridge.Wrap["label"](&labeler{m: m, dev: dev, name: e.Model, dir: dir}), nil
 }
 
-// labeler is a label model of the engine (vision.Labeler's).
+// labeler is a label model of the engine (vision.Labeler's). It runs one request at a time; others
+// wait, told who is using it (bonsaiaid's clients that share it).
 type labeler struct {
-	mu   sync.Mutex
+	turn syncx.Turn
 	m    *siglip.Model
 	dev  *bonsaiai.Device
 	name string
@@ -105,8 +106,11 @@ func (l *labeler) ImageSize() int { return l.m.Config.Image }
 func (l *labeler) Dim() int       { return l.m.Dim() }
 
 func (l *labeler) EmbedPicture(ctx context.Context, img image.Image) (*vision.PictureEmbedding, error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
+	unlock, err := l.turn.LockFor(ctx, l.name, "reading a picture")
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	t0 := time.Now()
 	e, err := l.m.Image(ctx, img)
 	if err != nil {
@@ -120,8 +124,11 @@ func (l *labeler) EmbedTexts(ctx context.Context, texts []string) (*vision.TextE
 }
 
 func (l *labeler) texts(ctx context.Context, texts []string, keep string) (*vision.TextEmbeddings, error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
+	unlock, err := l.turn.LockFor(ctx, l.name, "reading texts")
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	t0 := time.Now()
 	l.m.Times = [3]time.Duration{}
 	es, err := l.m.CachedTexts(ctx, texts, keep)
@@ -178,8 +185,8 @@ func (l *labeler) Probability(picture, text vision.Embedding) float64 {
 }
 
 func (l *labeler) Close() error {
-	l.mu.Lock()
-	defer l.mu.Unlock()
+	unlock, _ := l.turn.Lock(context.Background(), "", "closing", nil) // after the call running
+	defer unlock()
 	err := l.m.Close()
 	if l.dev != nil {
 		l.dev.Close()

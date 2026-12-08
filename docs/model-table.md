@@ -4,7 +4,7 @@
 
 ## 0. 実装したもの (2026-11-09)
 
-- 直下の `models.yaml` (`bonsaiai.ModelsYAML` で組み込み) から `chat.Catalog`、`chat.Categories`、`chat.Aliases` を作る (`internal/chat/table.go`)。`models`、`categories`、`aliases` と、モデルの `family`、`tag`、`kind`、`from` (`hf:` だけ、`@REVISION` 可)、`arch`、`machine`、`memory`、`bytes`、`features`、`no_think`、`about`、`like`、`remove`
+- 直下の `models.yaml` (`bonsaiai.ModelsYAML` で組み込み) から `chat.Catalog`、`chat.Categories`、`chat.Aliases` を作る (`internal/chat/table.go`)。`models`、`categories`、`aliases` と、モデルの `family`、`tag`、`kind`、`from` (`hf:` だけ、`@REVISION` 可)、`arch`、`machine`、`memory`、`bytes`、`features`、`no_think`、`about`、`extends`、`recipe`、`remove`
 - ユーザーのファイル (`~/.config/bonsaiai/models.yaml`、Windows は `%LOCALAPPDATA%\bonsaiai\models.yaml`)、`BONSAIAI_MODELS`、`-models` を差分として重ねる。用途の `picks` は列ごと。版の扱いは 13 節のとおり (組み込みは厳しく、ユーザーの知らないモデルへの上書きと新しい版の知らないキーは警告)。`sources`、`npus`、`builds`、`cache` は、ユーザーのファイルにあれば「まだ読まない」と警告して飛ばす
 - `bonsaiai-chat models` と `-list` (bonsaiai-transcribe、bonsaiai-tts、bonsaiai-systemone) に、そのコマンドの種類のモデル、エイリアス、読んだファイル
 - bonsaiai-transcribe、bonsaiai-tts、bonsaiai-systemone が `-use` (`transcribe`、`speech`、`decision`、ファミリー、タグ、`OWNER/NAME`) で選ぶ。bonsaiai-tts と bonsaiai-systemone は自動で落として変換する (`speech.Prepare`、`systemone.Prepare`)。手で変換したものを渡す今までの形も残す
@@ -13,13 +13,15 @@
   - 確かめたこと: テスト (共有フォルダを先に、なければ HF。`hf` のない探索順は HF に出ない。sha256 の違う写しを飛ばす。固定したリビジョンのフォルダを先に。`SOURCE:NAME` のモデル。偽の aws で S3 の URL、endpoint、profile、no_sign と、ないもの。aws がないときのエラー)。sha256 の確認と探索順を壊すとテストが落ちる。M3 で、whisper-large-v3-turbo の写しを置いたフォルダだけを探索順にして (`search: [share]`)、空のモデルのフォルダから取得、変換、表、書き起こしまで通った (HF への通信なし)
 - 同じリポジトリのモデルはダウンロードを共有する (`Model.DirName`: リポジトリの名前。LFM3-Audio-2B と LFM3-Audio-2B-TTS)
 - 別のリポジトリでも、同じ SHA-256 を `sha256` に書いたファイルは 1 度だけ落とす (2026-11-11): `fetch` は落とす前に、同じ SHA-256 のファイルをモデルの置き場所のほかのモデルのディレクトリに探し、あればハードリンク (できなければ写し) にして SHA-256 を確かめる。違えば消して取得元から。Qwen3-1.7B の 2 つのファイルと MOSS-SoundEffect v2.0 の `text_encoder/` (4.1 GB)
-- 2 つのリポジトリを読むモデル (OCR の検出器と認識器) は、`from` に主のリポジトリ、`with: {役割: hf:OWNER/NAME@REV}` にほかのリポジトリを書く (`Model.With`、2026-11-11)。`with` のリポジトリのファイルの `sha256` は `役割/ファイル名` のキーで書く。`like` は `with` を引き継ぐ
+- 2 つのリポジトリを読むモデル (OCR の検出器と認識器) は、`from` に主のリポジトリ、`with: {役割: hf:OWNER/NAME@REV}` にほかのリポジトリを書く (`Model.With`、2026-11-11)。`with` のリポジトリのファイルの `sha256` は `役割/ファイル名` のキーで書く。`extends` は `with` を引き継ぐ
 - 確かめたこと (M3、2026-11-09):
   - bonsaiai-transcribe: 表を書いて書き起こし、チェックポイントを退けても同じ結果
   - bonsaiai-tts: 初回にダウンロード (4 GB、6 分半)、変換 4 本、表 (0.67 GB) まで自動で通った。「こんにちは」(1.6 秒) と「今日はいい天気ですね。散歩に行きましょう。」(5.0 秒を 3.3 秒で生成) を bonsaiai-transcribe で書き起こすと、どちらも元の文。チェックポイント (本体とコーデック) を退けても読み上げ、読み込み 3.2 秒
   - bonsaiai-systemone: d1-2B の変換 (lut8、512 トークン、2 部分) と視覚エンコーダ、表 (0.52 GB) まで自動で通った。「二重に請求された、返事がない、怒っている」問い合わせに、担当 billing (0.98)、怒っているか 0.996、緊急度 1 (やや緊急、0.45)。チェックポイントを退けても同じ答え、読み込み 1.1 秒
 - 画像を読む用途は `vision` だけにし、`image` は別名にしない (画像生成の用途 `image` のために空けておく)
 - チャットのモデルの動かし方 (`prefill`、`format`、`context`、`paged`) と、機械のメモリごとの違い (`variants`) (2026-11-11、6.2 節)。bonsaiai-chat のフラグ (`--prefill` など) を与えなければ、モデルのこの欄が既定になる
+- `like` を `extends` に改名した (2026-12-02)。利用者のファイルの `like:` は警告して `extends:` として読む。組み込みのファイルとアプリの定義 (`ai.Definition.Extends`、`Like` は Deprecated) は `extends`。アプリの定義の名前 (`MODEL+HASH`) の HASH は前と同じ
+- モデルの `recipe:` に model-recipes.yaml の `models.NAME` と同じものを書ける。レシピのファイルも同じ層で重ねる (`BONSAIAI_RECIPES`)。`extends` はレシピも引き継ぐ ([model-recipes.md](model-recipes.md) 8 節)。合成した結果は `bonsaiai-dev models check MODEL`
 
 
 モデルの選び方、取得元、NPU ごとのビルド設定を、コードから 1 つの YAML に移す。既定のファイルはバイナリに組み込み、利用者はユーザーフォルダに置いたファイルで上書きする。
@@ -52,7 +54,7 @@
 
 1. 組み込みの既定: リポジトリの直下の `models.yaml` (MODEL.md の隣。PR を出す人が見つけやすいように)。直下のパッケージ `bonsaiai` が `go:embed` で組み込む
 2. ユーザー: macOS と Linux は `~/.config/bonsaiai/models.yaml` (`$XDG_CONFIG_HOME` があればその下。macOS でも同じ場所にする。`os.UserConfigDir` の `~/Library/Application Support` は手で置くには深い)、Windows は `%LOCALAPPDATA%\bonsaiai\models.yaml` (共有フォルダのドライブ文字や `aws` のプロファイルなど機械ごとの値が入るので、ローミングしない方に置く)
-3. 環境変数 `BONSAIAI_MODELS` (`:` 区切り、Windows では `;`) と、bonsaiai-chat / bonsaiai-chat agent の `--models FILE` (何度でも指定できる)
+3. 環境変数 `BONSAIAI_MODELS` (`:` 区切り、Windows では `;`) と、bonsaiai-chat / bonsaiai-agent の `--models FILE` (何度でも指定できる)
 
 重ね方: ユーザーのファイルには**差分だけ**を書き、既定と合成する。既定のファイルを写して直す必要はない。
 
@@ -70,7 +72,7 @@ version: 1
 sources:
   lab-s3: {type: s3, bucket: models, endpoint: http://rustfs.lab:9000, profile: rustfs}
 models:
-  plamo-distill-0.8b: {like: plamo-3-translate-0.8b, from: lab-s3:plamo-distill-0.8b}
+  plamo-distill-0.8b: {extends: plamo-3-translate-0.8b, from: lab-s3:plamo-distill-0.8b}
 aliases:
   plamo-3-translate-0.8b: plamo-distill-0.8b
 builds:
@@ -124,6 +126,24 @@ models:
     sha256:
       inference.onnx: 5435fd74...
       detector/inference.onnx: d73e0058...   # with のリポジトリのファイルは 役割/ファイル名
+  FLUX.2-klein-4B:
+    from: hf:black-forest-labs/FLUX.2-klein-4B
+    # コードが名前で読むリポジトリのファイル。変換の対象 (coreai, amd) か、コードの言う役割
+    # (checkpoint: magenta、model: YuNet と SwiftF0 の ONNX) ごと。新しいリリースや大きさ (別の
+    # シャード、別のチェックポイント) はここを変えるだけ。どの変換の鍵にも入らない (file は入る)。
+    # 利用者のファイルは名指した対象と役割だけを変える
+    files:
+      coreai: [transformer/config.json, transformer/diffusion_pytorch_model.safetensors, ...]
+      amd: [..., model_index.json]
+  flux-3-image-klein:
+    # DiT の lut8 の表を合わせる活性の統計 (tools/ref の --stats)。bonsaiai のリポジトリ (取得元だけ、
+    # Hugging Face にはない) を with に、ファイルを files に、その SHA-256 を sha256 に、役割 calibration
+    # で書く。定義があれば作るときに取り、書き出しの名前に x2 が付く (この機械にあるかによらない)
+    with: {calibration: "hf:bonsaiai/flux-3-image-klein-calibration"}
+    files: {calibration: [flux3-klein.x2.safetensors]}
+    sha256: {calibration/flux3-klein.x2.safetensors: 5cfe6955...}
+    # 蒸留したチェックポイントの描き方 (ステップ数とシグマのずらし)。別のステップに蒸留したものはここを変える
+    settings: {steps: "16", shift: "6.93"}
   # ...
 
 # 用途ごとのおすすめ (MODEL.md の行)。machine は MODEL.md の列 (GB)
@@ -206,7 +226,7 @@ models:
 # (b) 別のモデルを足し、エイリアスで差し替える
 models:
   plamo-distill-0.8b:
-    like: plamo-3-translate-0.8b       # tag と size 以外の欄 (family、kind、features、about ...) を引き継ぐ
+    extends: plamo-3-translate-0.8b       # tag と size 以外の欄 (family、kind、features、about ...) を引き継ぐ
     from: team-share:plamo-distill-0.8b
 aliases:
   plamo-3-translate-0.8b: plamo-distill-0.8b
@@ -216,7 +236,7 @@ aliases:
 - エイリアスは 1 段だけ (右の名前をさらに置き換えない)。左右に知らない名前があればエラー
 - `-list` と起動のログには「plamo-3-translate-0.8b → plamo-distill-0.8b (~/.config/bonsaiai/models.yaml)」と出す
 - 読み込むときにも 10.1 節のうち安いもの (アーキテクチャ、config、トークナイザー、会話の型、特別なトークンの id) を確かめ、合わなければ何が違うかを出して止める。黙って崩れた答えを返さないため
-- `like` で足したモデルは `tag` を持たないので、ファミリーのタグの選択には出ない (エイリアスか名前で選ぶ)。`tag` を書けば出る
+- `extends` で足したモデルは `tag` を持たないので、ファミリーのタグの選択には出ない (エイリアスか名前で選ぶ)。`tag` を書けば出る
 
 ファミリーと大きさが同じなら、`builds` のルールもそのまま当たる。
 
@@ -332,7 +352,7 @@ search: [team-share, lab-s3, hf]      # 全体の探索順。既定は [hf]
   - 表を除くのは、形式が効くのが NPU の重みだけだから。Gemma 4 E2B は表を入れると約 5B だが、NPU の重みは約 2B で、名前の「E2B」とも合う
   - 視覚や音声のエンコーダは、それぞれのプログラムの大きさとして別に数える (今は fp16 で固定なので使わない)
 - **書いた値が先**: `models` の `size` があればそれを使う。ルールを読む人が名前と同じ数で考えられるようにするため。既定のファイルには全モデルの `size` を書き、数えた値との差が 2 割を超えたら `go test` で落とす (書き間違いに気づくため)
-- **書いていなければ数える**: ユーザーが足したモデル、`OWNER/NAME` で直接指定した HF のリポジトリ、蒸留モデル。`like` は `size` を引き継がない (蒸留で大きさが変わるため)
+- **書いていなければ数える**: ユーザーが足したモデル、`OWNER/NAME` で直接指定した HF のリポジトリ、蒸留モデル。`extends` は `size` を引き継がない (蒸留で大きさが変わるため)
 - **当てはめ**: `size: 2` は 2 の前後 1 割 (1.8〜2.2)。`"<=2"`、`">4"`、`"1-3"` は範囲。どれも数えた値と書いた値のどちらでも同じに扱う
 
 コードにある大きさの判断 (`qwen35.Config.Format` の「hidden が 2048 なら lut6」) は、この `size` のルールに移す。
@@ -352,9 +372,10 @@ search: [team-share, lab-s3, hf]      # 全体の探索順。既定は [hf]
 
 - 動かし方の欄は `prefill` (auto、on、off)、`format` (重みの形式)、`context` (トークン)、`paged` (塊のトークン、-1 は分けない)、`tier` (会話の短いうちに使う短いキャッシュ。auto、none、長さの並び。LFM3-1.7B は 8 GB で `none`、16 GB から `auto`: 短い会話用の 1 本は重みをもう 1 組持ち、8 GB の機械の目安を越える)。bonsaiai-chat の同じ名前のフラグの既定になり、フラグを与えればフラグが勝つ。チャットのモデルだけが持てる
 - `variants` のキーは機械のメモリ (GB)。機械が持つ最大のキーの差分を 1 つだけ、モデルの欄の上に重ねる (16 と 32 があれば、32 GB の機械では 32 の差分だけ)。差分が書けるのは `memory` と動かし方の 5 つで、書いた欄だけが変わる。AMD の書き出しの引数の差分は model-recipes.yaml の `variants` (同じ GB のキー) に書き、それで AMD の書き出しが別になる (gpt-oss-20b: 16 GB は専門家の置き場 16 個の `--expert-places 16 --host-route`、書き出しの名前は `-p16` つき。24 GB 以上は全部置く書き出し)。キーは `machine` より大きくなければならない (`machine` の欄がモデル自身)
+- `settings` (役が読む設定。書き起こしや音声のモデルの `format`、画像のモデルの `steps` など) も差分に書け、チャット以外のモデルでも使える。`settings` の値は、`memory` と同じく 1 つの値か NPU の会社 (と Apple のチップ) ごとの表で、この機械の NPU の会社のものを読む。表にない会社には設定がない (レシピやアーキテクチャの既定のまま)。たとえば Snapdragon で 16 GB は int8、32 GB からは fp16 にするなら、int8 を model-recipes.yaml の `qualcomm.convert` に、32 GB を `32: {memory: {qualcomm: 5.8}, settings: {format: {qualcomm: fp16}}}` と書く (Cohere Transcribe 2 は int8 で質が変わらなかったので、どの機械も int8)。設定は準備の記録の鍵に入るので、変われば準備し直す
 - どの機械の差分か: 名前で選んだとき (`-m Qwen3-1.7B`) はこの機械のメモリ (`BONSAIAI_MEMORY` で上書き)、ファミリーと用途では選ぶときの機械 (`qwen3:16g` なら 16 GB)。ファミリーで同じ列の候補を比べる `memory` も、その機械の差分のもの (8 GB で、Qwen3-0.6B の 1.6 GB と Qwen3-1.7B の 2.1 GB から 1.7B)
 - `bonsaiai-chat models list` の MEMORY はこの機械の差分のもの。`chat.Lookup` と `chat.Catalog` は差分を当てる前のモデル、`Model.On(machine)` が当てたもの
-- ユーザーのファイルは、名前を書いた差分だけを替え、ほかは残す (`device` と同じ)。`like` は動かし方と差分を引き継ぐ
+- ユーザーのファイルは、名前を書いた差分だけを替え、ほかは残す (`device` と同じ)。`extends` は動かし方と差分を引き継ぐ
 - `builds` (6 節) を実装するときは、`builds` の欄がモデルの欄と差分より先に来る (NPU ごとの事情の方が具体的)。今は NPU で分ける必要がない (Qwen3-1.7B は Apple だけ)
 
 ## 7. ほかの部分とのつながり
@@ -363,7 +384,7 @@ search: [team-share, lab-s3, hf]      # 全体の探索順。既定は [hf]
 
 | コマンド | 今 | 要る作業 | 段 |
 |---|---|---|---|
-| bonsaiai-chat、bonsaiai-chat agent (埋め込みを含む) | `-m` で名前、用途、タグ。自動で落として変換 | 定義ファイルから読むだけ | 1 |
+| bonsaiai-chat、bonsaiai-agent (埋め込みを含む) | `-m` で名前、用途、タグ。自動で落として変換 | 定義ファイルから読むだけ | 1 |
 | bonsaiai-transcribe | `-use OWNER/NAME` (既定 whisper-large-v3-turbo)。自動で落として変換 (`transcribe.Prepare`) | `-use` を同じ解決 (用途 `transcribe`、ファミリー `whisper`) に。kotoba-whisper (Apache-2.0) を日本語のタグに。表の書き出し (T5) と、チェックポイントを遅れて落とす仕組みを chat と揃える | 1 の続き |
 | bonsaiai-tts | `-model DIR` に手で変換したものを渡す (CHAT.md 7 節の手順) | 自動の準備 (`speech.Prepare`: テキスト部、depthformer、コーデックの変換) を作り、`-use` に。T5 (テキストの埋め込み、depth の表) も。用途 `speech` | 3 のあと |
 | bonsaiai-systemone | `-model DIR` に手で変換したもの | 自動の準備 (d1 の本体、視覚と音声のエンコーダ) と `-use`。T5 (埋め込み、ラベルの行)。用途 `decision` | 3 のあと |
@@ -383,12 +404,12 @@ search: [team-share, lab-s3, hf]      # 全体の探索順。既定は [hf]
 |---|---|---|
 | 1 | `models.yaml` を組み込み、`models` と `categories` を移す。ユーザーのファイルと `-models` を差分として重ね、`aliases` を入れる。`-list` に出どころ | Go の `Catalog` と `Categories` が YAML から作られる |
 | 2 | `builds` と `npus` を入れ、2 節の既定を移す。AMD と Intel の世代を見分ける。`-explain` | `DefaultFormatFor`、`autoTiers`、`neuralEngineHold`、`-draft` の既定がルールになる |
-| 3 | `sources` (path、s3) と `like`、`source.json`、コミットと sha256 の固定 (5.3 節) | 蒸留モデル、共有フォルダ、S3。上流の更新で黙って変わらない |
+| 3 | `sources` (path、s3) と `extends`、`source.json`、コミットと sha256 の固定 (5.3 節) | 蒸留モデル、共有フォルダ、S3。上流の更新で黙って変わらない |
 | 3.5 | 変換済みの並び (`bonsaiai.json`) と `prebuilt` を読み、5.2 節の順で探す。`-prebuilt` | docs/prebuilt.md の配布が始まれば、ダウンロードと読み込みだけになる |
 | 4 | bonsaiai-dev convert と配布の `targets` を同じルールに | 7 節 |
 | 4.5 | ロック、オフライン、キャッシュの削除、Windows の置き場所 (11 節)。bonsaiai-tts と bonsaiai-systemone の自動の準備と `-use` (7 節) | 1 段のあとならいつでも。ロックは 3 段 (取得元を足す) より前に |
 | 5 | ビルド・アップロードツール (`cmd/bonsaiai-build`) | 9 節。aix1 の CI がこれを呼ぶ |
-| 6 | 定義ファイルを作る skill | 10 節。`-explain` (2 段) と `like` (3 段) が要る |
+| 6 | 定義ファイルを作る skill | 10 節。`-explain` (2 段) と `extends` (3 段) が要る |
 | 7 | 素直なデコーダの型 `decoder` (12.2 節)。Anima の Qwen3 を取り出し、Qwen3-0.6B で確かめ、ChatML の会話の型を足す | 1 段のあとならいつでも。Llama 型の蒸留モデルが定義ファイルだけで使える |
 
 依存: YAML は `github.com/goccy/go-yaml` (依存なし、保守されている。`gopkg.in/yaml.v3` はアーカイブ済み)。厳しく読む設定 (`yaml.Strict()`、`DisallowUnknownField`) で読む。
@@ -427,7 +448,7 @@ search: [team-share, lab-s3, hf]      # 全体の探索順。既定は [hf]
    - 5 種の文で、校正に使わない GPL を必ず見る。蒸留モデルは元のモデルより量子化に弱いことがある (小さいモデルほど 4 ビットで崩れる)
 4. 届かなければ校正 (GPTQ、表の当てはめ) を試す (5.3 節)。符号の置き場所は `codes` に、取得元と同じ書き方で書く
 5. メモリ: 決めた形式で読み込み、Neural Engine が抱える分とプロセスの分を測る (6 節)。M1 の 2.8 GiB、コンパイルのキャッシュ 3.5 GiB を超えないか。超えるなら `prefill` か形式を変える
-6. 差分を書く: `models` (`like`、`from`、`size`、`memory`)、必要なら `aliases` と `builds`。**測った値をコメントに残す** (KL、一致率、メモリ、測った機械と日付)。`-explain` で、書いたとおりに当たるかを確かめる
+6. 差分を書く: `models` (`extends`、`from`、`size`、`memory`)、必要なら `aliases` と `builds`。**測った値をコメントに残す** (KL、一致率、メモリ、測った機械と日付)。`-explain` で、書いたとおりに当たるかを確かめる
 
 ### 10.3 書き先: 手元か、このプロジェクトへの PR か
 
@@ -548,7 +569,7 @@ cache:
 ```yaml
 models:
   my-distill-1b:
-    like: LFM3-1.7B
+    extends: LFM3-1.7B
     arch: lfm3              # 構造の型。省けば config.json の model_type と architectures から判別 (今の llm.Detect)
     from: team-share:my-distill-1b
 ```

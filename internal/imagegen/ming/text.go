@@ -1,6 +1,7 @@
 package ming
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -18,12 +19,16 @@ import (
 const TextKind = "ming-text"
 
 // TextVersion is the layout of ConvertText's export: raised when its programs change (2: the
-// rotary embedding an input, the image router's logits an output).
-const TextVersion = 2
+// rotary embedding an input, the image router's logits an output; 3: DefaultRows' longest 1088).
+const TextVersion = 3
 
 // DefaultRows are the prompt lengths a part has a function for: a prompt runs at the shortest
-// that holds it (Ming's prompts of text are 38 rows and longer, its system prompt included).
-var DefaultRows = []int{128, 512, 2048}
+// that holds it (Ming's prompts of text are 38 rows and longer, its system prompt included). Ling
+// reads the prompt, the image's start token, the learned queries and the end token: at most 256
+// text rows of a picture's caption (DefaultCapRows) + 258, an edit's 768 (EditCapRows) + 258 =
+// 1026. Not 2048: on an M2 the Neural Engine's compiler fails a MoE layer's function of 2048 rows
+// (ANECCompile() FAILED), and with it the program's other functions.
+var DefaultRows = []int{128, 512, 1088}
 
 // TextOptions select what ConvertText writes.
 type TextOptions struct {
@@ -39,6 +44,11 @@ type TextOptions struct {
 	// layer's into a program of the Neural Engine in lut4 (mil.ExpertsPart, a function each of
 	// ExpertRows): the text encoder then runs them there in place of the CPU's MXFP4.
 	Experts Source
+	// ExpertsFormat, ExpertsGroup and ExpertsQuant are the experts' programs' weight format, its
+	// group and the tables' fitting (lut4, 16, kmeans-minmax when empty; the recipe's: FromRecipe).
+	ExpertsFormat string
+	ExpertsGroup  int
+	ExpertsQuant  string
 }
 
 // ExpertRows are the slot sizes of the experts' programs: an expert's rows a call.
@@ -73,7 +83,7 @@ func RowsFunction(rows int) string { return fmt.Sprintf("r%d", rows) }
 
 // Program is the file (with its function) of part p over rows rows.
 func (m *TextManifest) Program(p TextPart, rows int) string {
-	if m.Backend == llm.BackendCoreML {
+	if m.Backend != llm.BackendCoreAI {
 		return fmt.Sprintf("%s_%s.mlpackage", strings.TrimSuffix(p.Name, filepath.Ext(p.Name)), RowsFunction(rows))
 	}
 	return p.Name + "#" + RowsFunction(rows)
@@ -121,10 +131,8 @@ func ConvertText(derived, out string, o TextOptions, log io.Writer) error {
 		rows = slices.Clone(DefaultRows)
 	}
 	slices.Sort(rows)
-	format := o.Format
-	if format == "" {
-		format = "lut8"
-	}
+	format := cmp.Or(o.Format, "lut8")
+	expertsFormat, expertsGroup, expertsQuant := cmp.Or(o.ExpertsFormat, "lut4"), cmp.Or(o.ExpertsGroup, 16), cmp.Or(o.ExpertsQuant, "kmeans-minmax")
 	raw, err := os.ReadFile(filepath.Join(derived, "config.json"))
 	if err != nil {
 		return err
@@ -151,11 +159,17 @@ func ConvertText(derived, out string, o TextOptions, log io.Writer) error {
 		name := mil.PartName(layer) + ".aimodel"
 		tp := TextPart{Layer: layer, Name: name}
 		m.Parts = append(m.Parts, tp)
-		if backend == llm.BackendCoreML {
+		if backend != llm.BackendCoreAI {
+			// a program a bucket (Core ML packages, which hold one function; those of another NPU,
+			// whose graphs cannot share a weight)
+			opts := llm.Options{Format: format}
+			if backend != llm.BackendCoreML {
+				opts.Backend = backend
+			}
 			for _, r := range rows {
 				file, p := m.Program(tp, r), mil.TextPart(l, layer, r)
 				jobs.Add(file, func() (string, error) {
-					if _, err := llm.WritePart(filepath.Join(out, file), p, w, llm.Options{Format: format}, nil); err != nil {
+					if _, err := llm.WritePart(filepath.Join(out, file), p, w, opts, nil); err != nil {
 						return "", fmt.Errorf("ming: %s: %w", file, err)
 					}
 					return format, nil
@@ -176,12 +190,12 @@ func ConvertText(derived, out string, o TextOptions, log io.Writer) error {
 				var fns []llm.AIFunction
 				for _, r := range ExpertRows {
 					fns = append(fns, llm.AIFunction{Name: RowsFunction(r), Model: mil.ExpertsPart(l, layer, r, gu, dn),
-						Options: llm.Options{Backend: llm.BackendCoreAI, Format: "lut4", Group: 16, Quant: "kmeans-minmax"}})
+						Options: llm.Options{Backend: llm.BackendCoreAI, Format: expertsFormat, Group: expertsGroup, Quant: expertsQuant}})
 				}
 				if _, err := llm.WriteAIFunctions(filepath.Join(out, ename), w, fns); err != nil {
 					return "", fmt.Errorf("ming: %s: %w", ename, err)
 				}
-				return fmt.Sprintf("lut4, %d functions", len(fns)), nil
+				return fmt.Sprintf("%s, %d functions", expertsFormat, len(fns)), nil
 			})
 		}
 		var fns []llm.AIFunction

@@ -16,9 +16,9 @@ BonsaiAI が動かす画像生成のモデル (`bonsaiai-image generate`) と、
 
 | 名前 (family:tag) | 部品 | ステップ / ガイダンス | ライセンス、内容 | `machine` | メモリ AMD / Apple (GB) | NPU、時間 |
 |---|---|---|---|---|---|---|
-| **FLUX.2-klein-4B** (`flux2-klein:4b`) | FLUX の形の 3.9B の DiT (double 5、single 20)、Qwen3-4B、FLUX.2 の VAE | オイラー法 4、なし | Apache-2.0、安全 | 8 | 3.9 / 4.9 | AMD 1024² 約 29 秒、512² 約 10 秒。編集は AMD 1 分、参照を半分で 37 秒、Apple M3 1024² 89 秒、512² 39 秒 (編集のプログラム)。Apple M1 1024² 約 41 秒、512² 11 秒 |
+| **FLUX.2-klein-4B** (`flux2-klein:4b`) | FLUX の形の 3.9B の DiT (double 5、single 20)、Qwen3-4B、FLUX.2 の VAE | オイラー法 4、なし | Apache-2.0、安全 | 8 | 3.9 / 4.9 | AMD 1024² 約 29 秒、512² 約 10 秒。編集は AMD 1 分、参照を半分で 37 秒、Apple M3 1024² 89 秒、512² 39 秒 (編集のプログラム)。Apple M1 1024² 約 41 秒、512² 11 秒。Qualcomm (Snapdragon X2 Plus) 1024² 約 45 秒、編集 1 ステップ 13 秒 ([qualcomm.ja.md](qualcomm.ja.md) 14 節) |
 | flux-3-image-klein (`flux3-klein`) | 5.5B の DiT (流れごとの mode ブロックのあと single ブロック)、Qwen3-VL-4B、FLUX.2 の VAE | flow-map 16 ステップ、なし | FLUX Kommunity (非商用、gated。初回に聞く) | 16 | 3.9 / 5.5 (Apple は見積もり) | AMD 1024² 約 1 分 45 秒、512² 32 秒。Apple M3 1024² 約 2 分 (lut8)。文からの生成だけ |
-| Anima-Turbo (`anima-turbo:v1.1`) | Cosmos-Predict2 2B の DiT、Qwen3-0.6B と LLM アダプタ、Qwen-Image の VAE | オイラー法 8、なし (蒸留) | 重みは非商用 (絵は商用可。初回に聞く)、nsfw | 8 | 3.5 / 4.8 | AMD 1024² 約 32 秒。Apple M1 48 秒。Intel の形があるのはこれだけ |
+| Anima-Turbo (`anima-turbo:v1.2`) | Cosmos-Predict2 2B の DiT、Qwen3-0.6B と LLM アダプタ、Qwen-Image の VAE | オイラー法 8、なし (蒸留) | 重みは非商用 (絵は商用可。初回に聞く)、nsfw | 8 | 3.5 / 4.8 | AMD 1024² 約 32 秒。Apple M1 48 秒。Intel の形があるのはこれだけ |
 | Anima-Aesthetic (`anima:aesthetic`、ファミリーの既定) | Anima-Turbo のプログラムに別の重み | DPM-Solver++ 2M 25、CFG 4 は σ ≥ 0.6 | Anima-Turbo と同じ、nsfw | 8 | 3.5 / 4.8 | Anima-Turbo の約 4.5 倍。AMD 1024² 2 分 22 秒、2.71 kJ |
 
 - Anima の VAE、トークナイザー、設定は `circlestone-labs/Anima-Base-v1.0-Diffusers` から (`with: diffusers`)。欄 `file` はリポジトリのどのチェックポイントがそのモデルかを選ぶ (`--dit` の既定)。Anima-Base のチェックポイントは名前の頭が `net.` (`model.diffusion_model.` でない) で、`iron_anima.py`、`ref_anima.py`、`mil.OpenWeights` は今も見分ける。
@@ -42,6 +42,8 @@ BonsaiAI が動かす画像生成のモデル (`bonsaiai-image generate`) と、
 | Anima-Aesthetic | DPM-Solver++ 2M 25、CFG 4 は σ ≥ 0.6 (25 のうち 17 ステップ) | モデルカードのとおり: `--sampler euler --steps 30 --cfg-sigmas 0,1` |
 | FLUX.2 klein | オイラー法 4 | — |
 | FLUX.3 klein | flow-map 16 ステップ (`flux3klein.Steps`) | — |
+
+Anima の既定 (ステップ数、ガイダンス、解き方、CFG の σ、`--negative` のときのガイダンス) は、models.yaml のモデルの `settings` が決める (`steps`、`guidance`、`sampler`、`cfg-sigmas`、`negative-guidance`)。チェックポイントの名前からは推し量らない。書かないものは蒸留していない Anima の既定 (`anima.BaseDefaults`: 上の Aesthetic の行)。`-m` で書き出しのディレクトリを渡したときは、書き出しのチェックポイント (manifest の `dit`) を `file` に持つモデルの settings で描く。蒸留モデルを足すときは、その `settings` を書く。
 
 **DPM-Solver++ 2M** (`--sampler dpm2m`、`anima.Sampling`): diffusers の DPMSolverMultistep をフローの σ で。データの予測 D = x − σv、λ = log((1 − σ)/σ)、h = λ_t − λ_s として x_t = (σ_t/σ_s) x_s + (1 − σ_t)(1 − e^−h) D。2 次は前のステップの D と r = h_前/h で (1 + 1/2r) D_0 − (1/2r) D_1。最初のステップ (σ = 1 から) と最後 (0 へ) は 1 次で、オイラー法と同じ。DiT の呼び出しはオイラー法と同じ 1 ステップ 1 回。`TestDPM2M` が正規分布のデータの厳密な速度場で確かめる。
 
@@ -134,8 +136,8 @@ BonsaiAI が動かす画像生成のモデル (`bonsaiai-image generate`) と、
 
 | もの | 理由 |
 |---|---|
-| Sana 600M、SANA 1.5 1.6B (外した) | Qwen-Image と一緒にやめた。8 GB の枠は FLUX.2 klein に。`internal/imagegen/sana`、`iron_sana.py`、`iron_dwconv.py` は消し、Anima と FLUX (と、のちに外した Chroma1) が借りていた部分は `tools/amd/iron_dit.py` に移した。`kernels/dwconv3.cc` などのカーネルは残す: チャットの書き出しの鍵が全部のカーネルを含む (`amdtools.LMHash`) ([メモ](../not-adopted/sana.md)) |
-| Chroma1-Flash、Chroma1-HD (外した) | M1 のコンパイラが DiT の 8 サイズのプリビルドで落ちる (そのたびに端末で 1 部品 2 時間ほどコンパイルする)。用途は FLUX.2 klein で足り、軽くて速い。`internal/imagegen/chroma`、`iron_chroma.py` は消し、FLUX.1 の VAE は `internal/imagegen/fluxvae` に移した。`iron_chroma_parts.py` は FLUX の AMD の VAE が使うので残す ([メモ](../not-adopted/chroma1.md)) |
+| Sana 600M、SANA 1.5 1.6B (外した) | Qwen-Image と一緒にやめた。8 GB の枠は FLUX.2 klein に。`internal/imagegen/sana`、`iron_sana.py`、`iron_dwconv.py` は消し、Anima と FLUX (と、のちに外した Chroma1) が借りていた部分は `tools/amd/iron_dit.py` に移した。`kernels/dwconv3.cc` などのカーネルは残した: チャットの書き出しの鍵が全部のカーネルを含んでいた (`amdtools.LMHash`)。鍵が名指しされたカーネルだけを見るようになったので、どこからも使わない `dwconv3.cc` は消した (2026-12-02) ([メモ](../not-adopted/sana.md)) |
+| Chroma1-Flash、Chroma1-HD (外した) | M1 のコンパイラが DiT の 8 サイズのプリビルドで落ちる (そのたびに端末で 1 部品 2 時間ほどコンパイルする)。用途は FLUX.2 klein で足り、軽くて速い。`internal/imagegen/chroma`、`iron_chroma.py` は消し、FLUX.1 の VAE は `internal/imagegen/fluxvae` に移した。FLUX の AMD の VAE は `iron_chroma_parts.py` から `iron_flux_vae.py` に移し、T5 は消した ([メモ](../not-adopted/chroma1.md)) |
 | Qwen-Image-2.1、-Turbo (外した) | 7B の DiT と Qwen3-VL-8B: NPU で使うにはパラメータが多すぎる (プログラム 17 GB は Neural Engine のコンパイルのキャッシュを超える。AMD でも 1024² で速くて約 1.5 分) ([メモ](../not-adopted/qwen-image.md)) |
 | Sana-Sprint 0.6B / 1.6B (外した) | 2 ステップで速い (1024² で 12〜32 秒) が、絵の質が Sana よりかなり低い。書き出しの道具は `guidance_embeds` のチェックポイントを断る ([メモ](../not-adopted/sana.md)) |
 | Anima-Base v1.0 (外した) | 取り柄は LoRA の学習のもとになること。BonsaiAI は LoRA を読まない。同じ構造・同じ時間の Anima-Aesthetic で足りる。`-m anima:base` は断る (`TestImageMemoryTags`)。`iron_anima.py --dit anima-base-v1.0.safetensors` は今も書き出せる |

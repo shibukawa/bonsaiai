@@ -151,7 +151,9 @@ Q8_BLOCK_BYTES = 2 * (M_TILE * K_TILE // GROUP) + M_TILE * K_TILE  # 8704
 # (code 32 j + i of the 128 in bits 2 j and 2 j + 1 of byte i). 6.5 bits a weight.
 Q6_BLOCK_BYTES = 2 * (M_TILE * K_TILE // GROUP) + M_TILE * K_TILE * 3 // 4  # 6656
 Q6_UNIT = 128  # codes a high-bit run covers (kernels/q6_mv.cc's load)
-FORMATS = {"q4": BLOCK_BYTES, "q6": Q6_BLOCK_BYTES, "q8": Q8_BLOCK_BYTES}
+# q2k and q3k: llama.cpp's K quants of 2 and 3 bits in q4nx's blocks (iron_lowbit.py, kernels/kq_mv.cc)
+FORMATS = {"q4": BLOCK_BYTES, "q6": Q6_BLOCK_BYTES, "q8": Q8_BLOCK_BYTES, "q2k": 2368, "q3k": 3392}
+KQ_BITS = {"q2k": 2, "q3k": 3}
 
 
 def quantize8(w) -> np.ndarray:
@@ -285,10 +287,18 @@ def quantize_fmt(w, fmt: str) -> np.ndarray:
                 raise ValueError(f"codes {hit[1]}: {q.shape} for a ({n}, {k}) weight in {fmt}")
             return q
         CODES_USED["miss"] += 1
+    if fmt in KQ_BITS:
+        import iron_lowbit
+
+        return iron_lowbit.quantize_blocks(w, KQ_BITS[fmt])
     return {"q4": quantize, "q6": quantize6, "q8": quantize8}[fmt](w)
 
 
 def dequantize_fmt(q, n: int, k: int, fmt: str) -> np.ndarray:
+    if fmt in KQ_BITS:
+        import iron_lowbit
+
+        return iron_lowbit.unpack(q, n, k, KQ_BITS[fmt])
     return {"q4": dequantize, "q6": dequantize6, "q8": dequantize8}[fmt](q, n, k)
 
 
@@ -297,7 +307,7 @@ def dequantize_fmt(q, n: int, k: int, fmt: str) -> np.ndarray:
 
 def _kernels(fmt: str, k: int, out: int, rows: int = 0):
     """The GEMV's begin, block and end calls for fmt at k in-features, out out-features a core.
-    rows > 0: the calls of a GEMV of that many rows (``{fmt}_mvr_*``, q8 and q6)."""
+    rows > 0: the calls of a GEMV of that many rows (``{fmt}_mvr_*``, q8, q6 and q4)."""
     from aie.iron.kernel import ExternalFunction
     from aie.utils import config
 
@@ -315,6 +325,9 @@ def _kernels(fmt: str, k: int, out: int, rows: int = 0):
         include_dirs=[str(kernels / "flm_gemma4"), str(kernels), config.cxx_header_path()],
         compile_flags=flags,
     )
+    if fmt in KQ_BITS:  # kq_mv.cc of 2 or 3 bits
+        common["source_file"] = str(here / "kq_mv.cc")
+        common["compile_flags"] = [f"-DKQ_K={k}", f"-DKQ_BITS={KQ_BITS[fmt]}", f"-DQ_OUT={out}"]
     name = f"{fmt}_mvr" if rows else f"{fmt}_mv"
     obj = f"{fmt}_mvr{rows}_{k}_{out}.o" if rows else f"{fmt}_mv_{k}_{out}.o"
     begin = ExternalFunction(f"{name}_begin", arg_types=[x, sums, acc], object_file_name=obj, **common)
@@ -831,8 +844,8 @@ def _rows_operator():
         def validate(self):
             if self.K % 512:
                 raise ValueError(f"QGEMVRows: K ({self.K}) must be a multiple of 512")
-            if self.fmt not in ("q8", "q6"):
-                raise ValueError(f"QGEMVRows: {self.fmt} (q8 and q6 only)")
+            if self.fmt not in ("q8", "q6", "q4"):
+                raise ValueError(f"QGEMVRows: {self.fmt} (q8, q6 and q4 only)")
             if self.cores not in (1, 2):
                 raise ValueError(f"QGEMVRows: {self.cores} cores a column (1 or 2)")
 
@@ -953,6 +966,12 @@ Q_CORES_UP_TO = 16384
 GLU_CORES = 2
 
 
+# Whether a few rows of a q4nx linear (a call checking drafts) run QGEMVRows (q4_mv.cc's q4_mvr_*)
+# rather than a prompt chunk's dequantization and GEMM: on for Qwen4 (iron_qwen4's head), the
+# other models' checks as they were.
+Q4_ROWS = {"on": False}
+
+
 def q_linear(x, q, n: int, k: int, fmt: str = "q4", cores: int = None, adds=()):
     """``x @ W.T`` for x (k,), (1, k) or (rows, k) and q, W's blocks in fmt as a 1-D iron.param.
 
@@ -986,7 +1005,7 @@ def q_linear(x, q, n: int, k: int, fmt: str = "q4", cores: int = None, adds=()):
 
     if fmt == "bfp16":
         return bfp16_linear(x, q, n, k)
-    if x.shape[0] <= ROWS_GEMV and fmt in ("q6", "q8"):
+    if x.shape[0] <= ROWS_GEMV and (fmt in ("q6", "q8") or fmt == "q4" and Q4_ROWS["on"]):
         # a few rows (a call checking drafts): the weights stream once through all of them
         R = x.shape[0]
         return rows_operator().step(q.reshape(-1, FORMATS[fmt]), x.reshape(R * k), fmt=fmt, K=k, rows=R,
@@ -1902,3 +1921,20 @@ def sandwich_linear(h, r, w_post, w_pre, eps: float, weight, scale=None):
     got = op.step(*(given[nm] for nm in names), **kw)
     outs = dict(zip([m.name for m in op.declaration.members if m.name in ("y", "res", "nrm")], got))
     return outs["y"], outs["res"].reshape(h.shape), outs["nrm"].reshape(h.shape)
+
+
+# --- the language models' flags of these formats (their modules' bonsaiai_arguments) -----------
+
+
+def format_arguments(ap, mlp_head: bool = True) -> None:
+    """--q4 and --attn on ap (iron_export_lm.py's parser), and with mlp_head --mlp and --head."""
+    ap.add_argument("--q4", action="store_true",
+                    help="the MLP's projections and the head in 4 bits (q4nx, iron_q4), the token embeddings on "
+                         "the host; the attention's in --attn")
+    ap.add_argument("--attn", choices=("q8", "q4", "bf16"), default="q8",
+                    help="with --q4, the attention's projections: q8 (8.5 bits a weight), q4 or bf16")
+    if mlp_head:
+        ap.add_argument("--mlp", choices=("q4", "q6", "q8"), default="q4",
+                        help="with --q4, the MLP: q4nx, or q6 (6.5 bits a weight), q8")
+        ap.add_argument("--head", choices=("q4", "q6", "q8", "bf16"), default="q4",
+                        help="with --q4, the head")

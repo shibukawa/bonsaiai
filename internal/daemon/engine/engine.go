@@ -360,6 +360,9 @@ func (e *Engine) loadAny(ctx context.Context, req daemon.LoadRequest, log io.Wri
 		e.relay.set(log, req.Terminal)
 		defer e.relay.set(nil, false)
 	}
+	// the client's: what the load waits for (another process's Neural Engine, llm's lock) is
+	// said on its log too
+	ctx = syncx.WithCaller(ctx, syncx.Caller{Who: who, Log: log})
 	m, ce, iron, err := loadChat(ctx, req, &e.relay, func(name string) *held {
 		e.mu.Lock()
 		defer e.mu.Unlock()
@@ -510,7 +513,7 @@ func loadChat(ctx context.Context, req daemon.LoadRequest, log io.Writer, holdin
 	}
 	c, err := chat.Prepare(ctx, chat.Setup{Dir: chat.ModelDir(m), Repo: m.Source(), Arch: m.Arch, Name: m.Name,
 		Context: run.Context, Paged: run.Paged, Prefill: run.Prefill, Format: run.Format, Draft: 8, MTP: chat.MTPAuto,
-		Tiers: tiers, Backend: backend, CodesHash: run.Codes, Log: log})
+		Tiers: tiers, Backend: backend, CodesHash: run.Codes, Experts: run.Experts, Log: log})
 	if err != nil {
 		return m, nil, false, err
 	}
@@ -527,6 +530,6 @@ func loadChat(ctx context.Context, req daemon.LoadRequest, log io.Writer, holdin
 // placement is how a mixture of experts' experts are placed: the model's core first, then by
 // bonsaiaid's own counts of the experts it runs.
 func placement(m chat.Model) experts.Placement {
-	return experts.Placement{Core: m.ExpertsCore, Idle: daemon.DefaultIdle, Ceiling: filepath.Join(chat.ModelDir(m), "experts-usage", "ceiling"),
+	return experts.Placement{Core: m.ExpertsCore, Prefetch: m.ExpertsPrefetch, Idle: daemon.DefaultIdle, Ceiling: filepath.Join(chat.ModelDir(m), "experts-usage", "ceiling"),
 		Usage: chat.ExpertsUsage(chat.ModelDir(m), "bonsaiaid")}
 }

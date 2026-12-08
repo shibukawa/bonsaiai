@@ -47,6 +47,7 @@ func TestWire(t *testing.T) {
 		{"NotesRate", soundwire.NotesRate, notes.SampleRate},
 		{"EffectRate", soundwire.EffectRate, sfx.SampleRate},
 		{"EffectMaxSeconds", soundwire.EffectMaxSeconds, sfx.MaxSeconds},
+		{"EffectWindowSeconds", soundwire.EffectWindowSeconds, sfx.Frames / sfx.LatentRate},
 		{"EffectPromptTokens", soundwire.EffectPromptTokens, sfx.PromptRows},
 		{"MusicRate", soundwire.MusicRate, music.SampleRate},
 		{"MusicFrameRate", soundwire.MusicFrameRate, music.FrameRate},
@@ -256,7 +257,7 @@ func TestMono(t *testing.T) {
 }
 
 func TestEffectOptions(t *testing.T) {
-	g := &effectGenerator{}
+	g := &effectGenerator{g: &sfx.Generator{}} // programs over 30 seconds alone: up to 30
 	ctx := context.Background()
 	for _, c := range []struct {
 		desc string
@@ -264,6 +265,7 @@ func TestEffectOptions(t *testing.T) {
 	}{
 		{" ", sound.EffectOptions{}},
 		{"rain", sound.EffectOptions{Duration: 31 * time.Second}},
+		{"rain", sound.EffectOptions{Duration: 61 * time.Second}},
 		{"rain", sound.EffectOptions{Duration: 40 * time.Millisecond}}, // 0.0 s to a tenth
 		{"rain", sound.EffectOptions{Steps: -1}},
 	} {
@@ -319,8 +321,13 @@ func TestConvertedRoute(t *testing.T) {
 	if r.device != "cpu" || r.runtime != "bonsaiai" || r.threads != 3 || !strings.Contains(r.line, "no converted form") {
 		t.Errorf("on AMD's NPU: %+v", r)
 	}
-	// the app's Definition.Device, which is for every NPU, is chosen as --device is
-	r, _ = convertedRoute(chat.Model{Device: map[string]string{"amd": "cpu", "apple": "cpu", "intel": "cpu"}}, "swift-f0", n)
+	// the app's Definition.Device, which is for every NPU (chat.Vendors, as ai.Definition makes
+	// it), is chosen as --device is
+	every := map[string]string{}
+	for _, v := range chat.Vendors {
+		every[v] = "cpu"
+	}
+	r, _ = convertedRoute(chat.Model{Device: every}, "swift-f0", n)
 	if r.device != "cpu" || r.threads != 1 || !strings.Contains(r.line, "(--device;") {
 		t.Errorf("device cpu: %+v", r)
 	}

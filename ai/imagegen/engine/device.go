@@ -15,11 +15,11 @@ import (
 	hcache "github.com/shibukawa/bonsaiai/internal/cache"
 	"github.com/shibukawa/bonsaiai/internal/chat"
 	"github.com/shibukawa/bonsaiai/internal/imagegen/anima"
-	"github.com/shibukawa/bonsaiai/internal/imagegen/aspect"
 	"github.com/shibukawa/bonsaiai/internal/imagegen/flux2klein"
 	"github.com/shibukawa/bonsaiai/internal/imagegen/flux3klein"
 	"github.com/shibukawa/bonsaiai/internal/imagegen/ming"
 	"github.com/shibukawa/bonsaiai/internal/llm"
+	"github.com/shibukawa/bonsaiai/internal/recipe"
 )
 
 // exportFamily is the family of the export dir, "" for none.
@@ -88,24 +88,33 @@ func aspectsAMD(ctx context.Context, m chat.Model, w, h int, tool string, sizes 
 	return "", noAMDExport(m, w, h, tool)
 }
 
-// noAMDExport is the error of no export of model m for AMD's NPU that draws w x h: how to make one.
+// noAMDExport is the error of no export of model m for AMD's NPU that draws w x h: how to make one,
+// as its recipe says (model-recipes.yaml: the script and its arguments, {sizes} every aspect
+// ratio, {dit} models.yaml's file), so that no file or argument of the model is written here.
 func noAMDExport(m chat.Model, w, h int, tool string) error {
 	name := strings.ToLower(m.Name) + ".amd-npu2"
-	flags := ""
-	if m.File != "" {
-		flags = " --dit " + m.File
-	}
-	var args []string
-	for _, a := range aspect.All {
+	var sizes []string
+	for _, a := range anima.AspectsOf(m, "amd") {
 		if a.Width == a.Height {
-			args = append(args, fmt.Sprint(a.Width))
+			sizes = append(sizes, fmt.Sprint(a.Width))
 		} else {
-			args = append(args, fmt.Sprintf("%dx%d", a.Width, a.Height))
+			sizes = append(sizes, fmt.Sprintf("%dx%d", a.Width, a.Height))
 		}
 	}
-	return fmt.Errorf("AMD's NPU runs exports of %s, and neither this machine (%s) nor the sources have one of %s that draws %dx%d: download %s and run\n  python %s ~/models/%s %s --size %s%s\n(one export of all eight aspect ratios; its first run here puts it in the sources written back to; see docs/amd-npu-models.md)",
-		tool, strings.Join(hcache.ExportRoots(), ", "), m.Name, w, h, strings.TrimPrefix(m.Source(), "hf:"), tool, filepath.Base(m.Repo),
-		shortHome(filepath.Join(chat.AMDRoot(), name)), strings.Join(args, " "), flags)
+	out := shortHome(filepath.Join(chat.AMDRoot(), name))
+	how := ""
+	vars := map[string][]string{recipe.In: {"~/models/" + filepath.Base(m.Repo)}, recipe.Sizes: sizes, recipe.DiT: {m.File}}
+	if c, err := chat.AMDCommand(m, vars, filepath.Base(tool)); err == nil {
+		args := slices.Clone(c.Args)
+		for i, a := range args {
+			if a == chat.ExportOut {
+				args[i] = out
+			}
+		}
+		how = fmt.Sprintf(", or download %s and run\n  python tools/amd/%s %s", strings.TrimPrefix(m.Source(), "hf:"), c.Script, strings.Join(args, " "))
+	}
+	return fmt.Errorf("AMD's NPU runs exports of %s, and neither this machine (%s) nor the sources have one of %s that draws %dx%d: make it as its recipe says with\n  bonsaiai-dev models package %s/%s\n(which puts it in the sources written back to)%s\n(one export of all eight aspect ratios; see docs/amd-npu-models.md)",
+		tool, strings.Join(hcache.ExportRoots(), ", "), m.Name, w, h, m.Name, hcache.AMDTarget, how)
 }
 
 // shortHome is path with the home directory written ~.

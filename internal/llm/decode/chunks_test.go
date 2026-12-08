@@ -138,10 +138,52 @@ func TestSmallerChunksRows(t *testing.T) {
 func TestSmallerChunksChecked(t *testing.T) {
 	tab := newTables(64, 15)
 	var out []float32
-	for _, chunks := range [][]int{{24}, {32, 16}, {2}, {64}} {
+	for _, chunks := range [][]int{{24}, {32, 16}, {2}, {64, 64}, {128}} {
 		if _, err := New(smaller(fakeProgram(4, 64, &tab, &out, false), 4, chunks...), fakeModel{}); err == nil {
 			t.Errorf("shorter chunks %v of 64 for 4 tokens a step taken", chunks)
 		}
+	}
+}
+
+// The last shorter chunk may be of the attention program's chunk (paged.Single: a program for
+// the sequence in that one chunk, whose m and l are not the chunk's): a sequence over several
+// chunks attends on Program.Attn, exactly.
+func TestSingleChunkProgram(t *testing.T) {
+	const n, q = 300, 4
+	tab := newTables(n, 16)
+	var out []float32
+	p := smaller(fakeProgram(q, n, &tab, &out, true), q, 16, 32)
+	one := fakeAttentionOf(q, 64, false)
+	run := one.Run
+	used := 0
+	one.Run = func(k, v, mask Buf) error {
+		used++
+		if err := run(k, v, mask); err != nil {
+			return err
+		}
+		clear(one.M) // m 0
+		for i := 0; i < len(one.L); i += 2 {
+			one.L[i], one.L[i+1] = 0x00, 0x3c // l 1
+		}
+		return nil
+	}
+	p.Smaller = append(p.Smaller, one)
+	s, err := New(p, fakeModel{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetSparse(testSparse()); err != nil {
+		t.Fatal(err)
+	}
+	pick, _ := s.layout(testSparse(), q, false)
+	steps(t, s, tab, &out, 0, 64, q, 0, pick)
+	if used == 0 || s.chunk != 64 {
+		t.Fatalf("the program of the one chunk of 64 ran %d times, chunks of %d", used, s.chunk)
+	}
+	before := used
+	steps(t, s, tab, &out, s.Pos(), 200, q, 0, pick)
+	if used != before {
+		t.Errorf("the program of one chunk ran over several (%d times)", used-before)
 	}
 }
 

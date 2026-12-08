@@ -17,10 +17,12 @@ const (
 	PitchHop  = 256
 	// NotesRate is Basic Pitch's (internal/notes).
 	NotesRate = 22050
-	// EffectRate, EffectMaxSeconds and EffectPromptTokens are MOSS-SoundEffect's (internal/sfx).
-	EffectRate         = 48000
-	EffectMaxSeconds   = 30
-	EffectPromptTokens = 256
+	// EffectRate, EffectMaxSeconds, EffectWindowSeconds and EffectPromptTokens are
+	// MOSS-SoundEffect's (internal/sfx).
+	EffectRate          = 48000
+	EffectMaxSeconds    = 60
+	EffectWindowSeconds = 30
+	EffectPromptTokens  = 256
 	// MusicRate, MusicFrameRate and StyleCodes are Magenta RealTime's (internal/music).
 	MusicRate      = 48000
 	MusicFrameRate = 25

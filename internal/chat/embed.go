@@ -10,6 +10,8 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -67,13 +69,79 @@ func PrepareEmbedder(ctx context.Context, s EmbedSetup) (EmbedConfig, error) {
 	if err != nil {
 		return EmbedConfig{}, err
 	}
-	// the format is in the name, so that a program of an earlier default (lut4 before lut8) is
-	// converted again rather than loaded
-	format := a.DefaultFormatFor(model, backend)
 	// the checkpoint is downloaded only to write a program or the tables from it (tables.go)
 	checkpoint := sync.OnceValues(func() (string, error) {
 		return FetchWeights(ctx, s.Repo, s.Log)
 	})
+	if backend == llm.BackendCoreAI {
+		// the export models.yaml pins for the slot embed, its programs as it holds them
+		pkgs, err := pinnedEmbed(ctx, s, pdir)
+		if err != nil {
+			return EmbedConfig{}, err
+		}
+		c.Packages = pkgs
+	}
+	if c.Packages == nil {
+		if err := buildEmbedder(ctx, &c, s, a, model, backend, pdir, checkpoint); err != nil {
+			return EmbedConfig{}, err
+		}
+	}
+	shareOnce(pdir, s.Log)
+	if c.Weights, err = writeTables(ctx, s.Dir, a, model, checkpoint, s.Log, false); err != nil {
+		return EmbedConfig{}, err
+	}
+	return c, nil
+}
+
+// EmbedSlot is the slot of the Core AI export of an embedding model's programs (Slots): its
+// programs of DefaultEmbedSeqs, the lengths the definitions run it with.
+const EmbedSlot = "embed"
+
+// pinnedEmbed are the programs (their manifests) of the export models.yaml pins for the slot
+// embed of s's model, by their sequence lengths, when s is of DefaultEmbedSeqs and a source has
+// the export; nil else (the run builds, buildEmbedder).
+func pinnedEmbed(ctx context.Context, s EmbedSetup, pdir string) ([]string, error) {
+	m := modelNamed(s.Name)
+	if m.Kind != KindEmbed || !slices.Equal(s.Seqs, DefaultEmbedSeqs) {
+		return nil, nil
+	}
+	name, ok := PinnedExport(m, EmbedSlot)
+	if !ok {
+		return nil, nil
+	}
+	out, err := pinnedHere(ctx, pdir, name)
+	if out == "" || err != nil {
+		return nil, err
+	}
+	return seqPrograms(out)
+}
+
+// seqPrograms are the programs of a Core AI export of one per sequence length (their manifests
+// sSEQ.parts.json), the shortest first: what the export holds.
+func seqPrograms(export string) ([]string, error) {
+	paths, err := filepath.Glob(filepath.Join(export, "s*.parts.json"))
+	if err != nil {
+		return nil, err
+	}
+	seq := func(p string) int {
+		n, _ := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(filepath.Base(p), "s"), ".parts.json"))
+		return n
+	}
+	paths = slices.DeleteFunc(paths, func(p string) bool { return seq(p) <= 0 })
+	if len(paths) == 0 {
+		return nil, fmt.Errorf("chat: %s holds no programs of sequence lengths (sSEQ.parts.json)", export)
+	}
+	slices.SortFunc(paths, func(a, b string) int { return seq(a) - seq(b) })
+	return paths, nil
+}
+
+// buildEmbedder converts the embedding model's programs for s.Seqs into pdir as the recipe says
+// (its format and quant), or takes them from the shared layers, and sets c's Packages.
+func buildEmbedder(ctx context.Context, c *EmbedConfig, s EmbedSetup, a *llm.Arch, model llm.Model, backend, pdir string, checkpoint func() (string, error)) error {
+	var err error
+	// the format is in the name, so that a program of an earlier default (lut4 before lut8) is
+	// converted again rather than loaded
+	format := cmp.Or(RecipeValue(s.Name, s.Repo, backend, "format"), a.DefaultFormatFor(model, backend))
 	var outs, names []string
 	var ps []program
 	missing := false
@@ -85,7 +153,10 @@ func PrepareEmbedder(ctx context.Context, s EmbedSetup) (EmbedConfig, error) {
 		}
 		name := fmt.Sprintf("s%d", seq)
 		outs, names, base = append(outs, out), append(names, name), base+"-"+name
-		ps = append(ps, program{backend: backend, seq: seq, format: format})
+		ps = append(ps, program{backend: backend, seq: seq, format: format, quant: RecipeValue(s.Name, s.Repo, backend, "quant")})
+	}
+	if len(ps) > 0 && slices.Equal(s.Seqs, DefaultEmbedSeqs) {
+		ps[0].record, ps[0].slot = map[string]any{"format": format, "seqs": slices.Clone(s.Seqs)}, EmbedSlot
 	}
 	if backend == llm.BackendCoreAI {
 		missing = !converted(ctx, base+programExt(backend))
@@ -93,31 +164,48 @@ func PrepareEmbedder(ctx context.Context, s EmbedSetup) (EmbedConfig, error) {
 	if missing {
 		// nothing converted now (bonsaiai-dev models fetch): no checkpoint either
 		if err := llm.MayConvert(ctx, base+programExt(backend)); err != nil {
-			return EmbedConfig{}, err
+			return err
 		}
 		if _, err := checkpoint(); err != nil {
-			return EmbedConfig{}, err
+			return err
 		}
 	}
 	if backend == llm.BackendCoreAI {
 		// the lengths as the functions of one Core AI program, the weights once
 		if c.Packages, err = convertShared(ctx, c.ModelConfig, c.Weights, base, names, ps, s.Log); err != nil {
-			return EmbedConfig{}, err
+			return err
 		}
-	} else {
-		for i, p := range ps {
-			path, err := convert(ctx, c.ModelConfig, c.Weights, outs[i]+programExt(backend), p, s.Log)
-			if err != nil {
-				return EmbedConfig{}, err
-			}
-			c.Packages = append(c.Packages, path)
+		return nil
+	}
+	for i, p := range ps {
+		path, err := convert(ctx, c.ModelConfig, c.Weights, outs[i]+programExt(backend), p, s.Log)
+		if err != nil {
+			return err
 		}
+		c.Packages = append(c.Packages, path)
 	}
-	shareOnce(pdir, s.Log)
-	if c.Weights, err = writeTables(ctx, s.Dir, a, model, checkpoint, s.Log, false); err != nil {
-		return EmbedConfig{}, err
-	}
-	return c, nil
+	return nil
+}
+
+func init() {
+	// the Core AI export of an embedding model by slot: its programs of DefaultEmbedSeqs, as a
+	// build names it (buildEmbedder)
+	RegisterSlots(KindEmbed, func(ctx context.Context, m Model, chip string) (map[string]string, error) {
+		config, err := fetch(ctx, m.Source(), "config.json", nil)
+		if err != nil {
+			return nil, nil
+		}
+		a, model, err := llm.LoadConfig(config, "")
+		if err != nil {
+			return nil, nil // not an architecture PrepareEmbedder converts
+		}
+		format := cmp.Or(RecipeValue(m.Name, m.Source(), llm.BackendCoreAI, "format"), a.DefaultFormatFor(model, llm.BackendCoreAI))
+		name := fmt.Sprintf("embed%s-%s", a.Rev(), format)
+		for _, seq := range DefaultEmbedSeqs {
+			name += fmt.Sprintf("-s%d", seq)
+		}
+		return map[string]string{EmbedSlot: name + programExt(llm.BackendCoreAI)}, nil
+	})
 }
 
 // EmbedConfig says where the embedding model is.
@@ -150,7 +238,7 @@ type Embedder struct {
 	w      llm.Weights
 	model  llm.Model
 	bos    int32
-	prefix int // tokens of QueryPrefix
+	prefix []int32 // QueryPrefix's tokens alone
 
 	mu     sync.Mutex
 	closed bool        // by Close
@@ -236,7 +324,7 @@ func newEmbedder(tok *tokenizer.SentencePiece, model llm.Model) (*Embedder, erro
 	if !ok {
 		return nil, errors.New("chat: the tokenizer has no <|startoftext|>")
 	}
-	return &Embedder{Tok: tok, model: model, bos: bos, prefix: len(tok.Encode(QueryPrefix))}, nil
+	return &Embedder{Tok: tok, model: model, bos: bos, prefix: tok.Encode(QueryPrefix)}, nil
 }
 
 // add checks a program (x (1, seq, hidden) and mask (1, seq) to y (1, seq, hidden)) and adds it.
@@ -301,10 +389,18 @@ func (e *Embedder) MaxTokens() int {
 
 // Tokens returns the tokens the model reads for a text, and how many of them at the start are
 // left out of the mean: the BOS, and for a query the instruction QueryPrefix. A document is
-// what is searched, and also any text that is not a search query.
+// what is searched, and also any text that is not a search query. The instruction and the text
+// are tokenized together (PLaMo-Embedding's encode_query), and the instruction's last token may
+// take the text's first (its closing space and an English word: " capital"): only the tokens the
+// instruction has alone at the start are left out, the joined one is the text's.
 func (e *Embedder) Tokens(text string, query bool) (ids []int32, skip int) {
 	if query {
-		return append([]int32{e.bos}, e.Tok.Encode(QueryPrefix+text)...), 1 + e.prefix
+		joint := e.Tok.Encode(QueryPrefix + text)
+		n := 0
+		for n < len(joint) && n < len(e.prefix) && joint[n] == e.prefix[n] {
+			n++
+		}
+		return append([]int32{e.bos}, joint...), 1 + n
 	}
 	return append([]int32{e.bos}, e.Tok.Encode(text)...), 1
 }

@@ -26,7 +26,7 @@ func TestCatalogAndNormalize(t *testing.T) {
 	}
 	// a use is made the model's name
 	u, def, err := Normalize(cat, stt)
-	if err != nil || def != nil || u.Name() != "whisper-large-v3-turbo" {
+	if err != nil || def != nil || u.Name() != "cohere-transcribe-2.0" {
 		t.Errorf("transcribe: %q, %v, %v", u.Name(), def, err)
 	}
 	// a name of none lists the role's models
@@ -64,11 +64,11 @@ func TestDefinitionPreparedApart(t *testing.T) {
 	if err := os.WriteFile(prog, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	d := Definition{Like: "whisper-large-v3-turbo", Device: "cpu", Settings: map[string]string{"format": "lut4"}, Programs: map[string][]string{"encoder": {prog}}}
-	if d.ID() != (Definition{Like: d.Like, Device: "cpu", Settings: map[string]string{"format": "lut4"}, Programs: d.Programs}).ID() {
+	d := Definition{Extends: "whisper-large-v3-turbo", Device: "cpu", Settings: map[string]string{"format": "lut4"}, Programs: map[string][]string{"encoder": {prog}}}
+	if d.ID() != (Definition{Extends: d.Extends, Device: "cpu", Settings: map[string]string{"format": "lut4"}, Programs: d.Programs}).ID() {
 		t.Error("the same definition has two IDs")
 	}
-	if d.ID() == (Definition{Like: d.Like, Settings: map[string]string{"format": "lut6"}}).ID() {
+	if d.ID() == (Definition{Extends: d.Extends, Settings: map[string]string{"format": "lut6"}}).ID() {
 		t.Error("two definitions have one ID")
 	}
 	base := Define[*fakeModel](role, "whisper-large-v3-turbo")
@@ -102,7 +102,7 @@ func TestDefinitionPreparedApart(t *testing.T) {
 		t.Error("the family whisper picks the app's definition")
 	}
 	// another definition under the same use is prepared again
-	app2 := NewApp("test", Define[*fakeModel](role, d.ID())).Define(Definition{Name: d.ID(), Like: d.Like, Settings: map[string]string{"format": "lut8"}})
+	app2 := NewApp("test", Define[*fakeModel](role, d.ID())).Define(Definition{Name: d.ID(), Extends: d.Extends, Settings: map[string]string{"format": "lut8"}})
 	app2.Store.Models = st.Models
 	if p, err := app2.Plan(ctx); err != nil || p.Ready() {
 		t.Errorf("the same name with other settings is ready: %v", err)

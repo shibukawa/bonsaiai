@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"os"
 	"path/filepath"
 
 	"github.com/shibukawa/bonsaiai"
@@ -167,10 +168,10 @@ func OpenNPU(ctx context.Context, dev *bonsaiai.Device, cpu Stages, c Config) (S
 	}
 	s := &npuStages{cpu: cpu}
 	var err error
-	if s.dpRows, err = table(filepath.Join(c.Dir, "onnx", Graphs.Duration), dpTable, dpWidth); err != nil {
+	if s.dpRows, err = tableOf(c.Durations[0], filepath.Join(c.Dir, "onnx", Graphs.Duration), dpTable, dpWidth); err != nil {
 		return nil, err
 	}
-	if s.encRows, err = table(filepath.Join(c.Dir, "onnx", Graphs.Encoder), encTable, TextDim); err != nil {
+	if s.encRows, err = tableOf(c.Encoders[0], filepath.Join(c.Dir, "onnx", Graphs.Encoder), encTable, TextDim); err != nil {
 		return nil, err
 	}
 	fail := func(err error) (Stages, error) {
@@ -226,6 +227,47 @@ func OpenNPU(ctx context.Context, dev *bonsaiai.Device, cpu Stages, c Config) (S
 }
 
 // table is the embedding table name of an ONNX graph, rows of width.
+// TablePart is the part file (onnx.PartExt) in a program of the duration's or the text
+// encoder's (a Core ML package, a Core AI program): the characters' embedding table the host
+// reads, which tableOf takes in place of the graph's.
+func TablePart(program string) string { return filepath.Join(program, "table"+onnx.PartExt) }
+
+func hasTablePart(program string) bool {
+	_, err := os.Stat(TablePart(program))
+	return err == nil
+}
+
+// writeTablePart writes the table name of g (width columns) in program's TablePart.
+func writeTablePart(program string, g *onnx.Graph, name string, width int) error {
+	t := g.Init[name]
+	if t == nil || len(t.Shape) != 2 || t.Shape[1] != width {
+		return fmt.Errorf("supertonic: no table %s of %d columns: not the graph of models.yaml's revision", name, width)
+	}
+	return onnx.WritePart(TablePart(program), onnx.Part{Tensors: map[string]*onnx.Tensor{name: t}})
+}
+
+// tableOf is the table name of width columns: from program's TablePart when it has one, else
+// from the graph at path.
+func tableOf(program, path, name string, width int) ([]float32, error) {
+	if !hasTablePart(program) {
+		return table(path, name, width)
+	}
+	p, err := onnx.ReadPart(TablePart(program))
+	if err != nil {
+		return nil, err
+	}
+	t := p.Tensors[name]
+	if t == nil || len(t.Shape) != 2 || t.Shape[1] != width {
+		return nil, fmt.Errorf("supertonic: %s has no table %s of %d columns", TablePart(program), name, width)
+	}
+	v := t.Values()
+	out := make([]float32, len(v))
+	for i, x := range v {
+		out[i] = float32(x)
+	}
+	return out, nil
+}
+
 func table(path, name string, width int) ([]float32, error) {
 	g, err := onnx.Load(path)
 	if err != nil {

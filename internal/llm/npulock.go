@@ -3,6 +3,7 @@ package llm
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/shibukawa/bonsaiai/internal/cache"
 	"github.com/shibukawa/bonsaiai/internal/mem"
+	"github.com/shibukawa/bonsaiai/internal/syncx"
 )
 
 // The Neural Engine is used by one bonsaiai process at a time: two at once have frozen a Mac (M1:
@@ -52,6 +54,18 @@ func npuLockFile(test bool) string {
 	return filepath.Join(d, "bonsaiai", name)
 }
 
+// tellWait says what the lock waits for on the process's standard error (bonsaiaid's log, in the
+// engine) and to ctx's caller (syncx.Caller: the client of bonsaiaid the model is loaded for), so
+// that a command whose model waits for another process's Neural Engine does not sit without a
+// word.
+func tellWait(ctx context.Context, format string, args ...any) {
+	msg := fmt.Sprintf(format, args...)
+	io.WriteString(os.Stderr, msg)
+	if w := syncx.CallerOf(ctx).Log; w != nil {
+		io.WriteString(w, msg)
+	}
+}
+
 // lockNPU takes the lock unless this process has it, waiting until ctx ends.
 func lockNPU(ctx context.Context) error {
 	npuLock.Lock()
@@ -87,7 +101,7 @@ func lockNPU(ctx context.Context) error {
 			if who == "" {
 				who = "another process"
 			}
-			fmt.Fprintf(os.Stderr, "waiting for the %s: %s is using it\n", npuName(), who)
+			tellWait(ctx, "waiting for the %s: %s is using it\n", npuName(), who)
 			told = true
 		}
 		select {
@@ -105,7 +119,7 @@ func lockNPU(ctx context.Context) error {
 	f.WriteAt([]byte(who), 0)
 	npuLock.f = f
 	if left, _, ok := settle(ctx, mem.NPUWired, lockBase(before), npuPoll, func(over int64) {
-		fmt.Fprintf(os.Stderr, "waiting for the Neural Engine: %.1f GiB of the process before are still on it\n", float64(over)/(1<<30))
+		tellWait(ctx, "waiting for the Neural Engine: %.1f GiB of the process before are still on it\n", float64(over)/(1<<30))
 	}); ok {
 		f.WriteAt([]byte(who+lockBaseKey+strconv.FormatInt(left, 10)+"\n"), 0)
 	}

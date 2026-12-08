@@ -363,7 +363,7 @@ RPC は `ai` のパッケージの用途の粒度のモデルの呼び出し: `T
   終われば止める (`BONSAIAI_DEV` などシェルの変数もその bonsaiaid に渡る)
 - `BONSAIAI_DAEMON_SOCKET` は別のソケットを指す。worktree でビルドした bonsaiaid を、入れてあるものの横で試すため
 - 最初のメッセージ (`hello`) で、プロトコルの版、ビルド、組み込んだモデルの定義とレシピのハッシュ
-  (`definitions`: models.yaml と model-recipes.yaml。書き出しとモデルの動かし方を決める)、役割ごとに受け取る設定
+  (`definitions`: models.yaml と model-recipes.yaml。書き出しとモデルの動かし方を決める。動かすときにレシピを読まなくなれば ([self-contained-exports.ja.md](self-contained-exports.ja.md))、レシピは bonsaiai が作るものにだけ効く)、役割ごとに受け取る設定
   (`roles`: `ai.LoadSettings` の名前、`airole.Role.LoadSettings`) を伝える。2026-11-27 に足した: 11-24 の
   bonsaiaid が入ったままで、新しいクライアントのモデルを自分の定義で動かし、知らない設定 (`reserve_moe_memory`) を
   黙って捨てていた

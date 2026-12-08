@@ -14,6 +14,7 @@ import (
 	"github.com/shibukawa/bonsaiai/cmd/bonsaiai-dev/sourcescmd"
 	"github.com/shibukawa/bonsaiai/internal/cache"
 	"github.com/shibukawa/bonsaiai/internal/chat"
+	"github.com/shibukawa/bonsaiai/internal/recipe"
 	"github.com/shibukawa/bonsaiai/internal/speech"
 	shared "github.com/shibukawa/bonsaiai/internal/store"
 	"github.com/shibukawa/bonsaiai/internal/supertonic"
@@ -23,13 +24,33 @@ import (
 
 // The groups of a model's conversions on Hugging Face, each a row of bonsaiai-dev models hf plan and a
 // target of models.yaml's hub: the exports for AMD's NPU, the Macs' (the Core AI exports with
-// their prebuilt programs and the tables they read), and the Core ML packages the CPU runs on
-// every OS (of a model whose definitions give them a version: chat.CoreMLKinds).
+// their prebuilt programs and the tables they read), the Core ML packages the CPU runs on
+// every OS (of a model whose definitions give them a version: chat.CoreMLKinds), and the
+// packages of a chat model for Qualcomm's Hexagon NPU, a group for each HTP (qnn-v81: qnnGroup).
 const (
 	groupAMD    = "amd-xdna2"
 	groupApple  = "apple"
 	groupCoreML = "coreml"
+	// groupAny is a model that runs on the CPU of every machine from what it holds as it is (a
+	// static embedding: chat.Model.Static): its entries of any (the tokenizer's binary file, the
+	// table of token vectors), which every machine reads at models.yaml's hub any
+	groupAny = "any"
 )
+
+// qnnArchs are the architectures of the HTP the packages for Qualcomm's Hexagon NPU are made for:
+// model-recipes.yaml's qualcomm.prebuild (v73, a Snapdragon X; v81, a Snapdragon X2), compiled
+// offline on one machine (bonsaiai-dev models package MODEL/qnn).
+func qnnArchs() []string {
+	f, err := recipe.Get()
+	if err != nil {
+		return nil
+	}
+	return f.QualcommArchs()
+}
+
+// qnnGroup reports whether a group is the packages for an HTP (qnn-ARCH): the target of their
+// entries, and of models.yaml's hub.
+func qnnGroup(g string) bool { return strings.HasPrefix(g, cache.QNNTarget+"-") }
 
 // found is an entry of the sources that a model's conversions have now.
 type found struct {
@@ -145,6 +166,21 @@ func lookupPinned(ctx context.Context, ls []shared.Source, only int, m chat.Mode
 	return found{}, false
 }
 
+// pinnedEntries are the entries of the exports models.yaml pins for model m's target (each
+// once, of whichever slots name it), the layers (only that one, when >= 0) hold; why gets those
+// in no layer.
+func pinnedEntries(ctx context.Context, ls []shared.Source, only int, m chat.Model, target string, why []string) ([]found, []string) {
+	var out []found
+	for _, export := range slices.Sorted(mapKeys(m.Pins[target])) {
+		if f, ok := lookupPinned(ctx, ls, only, m, target, export); ok {
+			out = append(out, f)
+		} else {
+			why = append(why, fmt.Sprintf("%s: the pinned %s is in no layer (bonsaiai-dev models pin)", export, m.Pins[target][export].At))
+		}
+	}
+	return out, why
+}
+
 // butTools reports whether two recipes are the same but for the tools' hash.
 func butTools(a, b map[string]string) bool {
 	if len(a) != len(b) {
@@ -196,7 +232,7 @@ func amdWants(ctx context.Context, m chat.Model) ([]shared.Entry, error) {
 		}
 		return out, nil
 	case m.Kind == chat.KindTranscribe:
-		return out, pinned(transcribe.AMDRecipe(m), transcribe.AMDTool, transcribe.AMDExportName(m.Name))
+		return out, pinned(transcribe.AMDRecipe(m), transcribe.AMDToolOf(m), transcribe.AMDExportName(m.Name))
 	case m.Kind == chat.KindSpeech && supertonic.IsModel(m):
 		return out, pinned(chat.PinnedRecipe(m, supertonic.AMDTool, supertonic.AMDExportVersion), supertonic.AMDTool, supertonic.AMDExportName(m.Name))
 	case m.Kind == chat.KindSpeech:
@@ -270,9 +306,22 @@ func rows(ctx context.Context, ls []shared.Source, only int, m chat.Model, loose
 	if m.Develop {
 		common = append(common, "drop develop: true")
 	}
+	if m.Static() {
+		return []*row{anyRow(ctx, ls, only, m, common)}
+	}
 	amd := &row{model: m, group: groupAMD, why: slices.Clone(common)}
 	apple := &row{model: m, group: groupApple, why: slices.Clone(common)}
-	out := []*row{amd, apple}
+	var out []*row
+	// AMD's: none for a model that runs on the CPU beside AMD's NPU (models.yaml device: {amd:
+	// cpu}: swift-f0, PP-OCR, RTMDet-tiny and -s, its Core ML packages, the coreml row) and pins
+	// no export for it; a recipe of the NPU's (RTMDet's, shared with RTMDet-m) is for --device npu
+	if len(m.Pins[cache.AMDTarget]) > 0 || m.DeviceFor("amd") != "cpu" {
+		out = append(out, amd)
+	}
+	if m.Targets[chat.CoreAITarget] > 0 || m.Targets[chat.CoreMLTarget] == 0 {
+		// (none for a model whose Macs run its Core ML packages: apple.target coreml)
+		out = append(out, apple)
+	}
 	var coreml *row
 	if m.Targets[chat.CoreMLTarget] > 0 {
 		coreml = &row{model: m, group: groupCoreML, why: slices.Clone(common)}
@@ -291,10 +340,42 @@ func rows(ctx context.Context, ls []shared.Source, only int, m chat.Model, loose
 			}
 		}
 	}
+	// Qualcomm's Hexagon NPU: a group for each HTP, of a model whose recipe gives its packages a
+	// version (models.NAME.qualcomm.version)
+	var qnn []*row
+	if m.Targets[cache.QNNTarget] > 0 {
+		for _, a := range qnnArchs() {
+			r := &row{model: m, group: cache.QNNTarget + "-" + a, why: slices.Clone(common)}
+			qnn = append(qnn, r)
+			out = append(out, r)
+		}
+	}
 	if len(common) > 0 && !loose {
 		return out // the keys need the commit: no lookups
 	}
 	held := listed(ctx, ls, only, m)
+
+	// the packages for an HTP at the model's version (vN): what the commands take now, since
+	// a change of what makes them raises it (TestQualcommVersions). Each holds what a run reads
+	// (the contexts, the tables, config.json, the tokenizer): no other entry goes with it
+	for _, r := range qnn {
+		at := fmt.Sprintf("v%d", m.Targets[cache.QNNTarget])
+		for _, dir := range slices.Sorted(mapKeys(held[r.group])) {
+			if path.Base(dir) != at {
+				continue
+			}
+			raw, e, err := readEntry(ctx, ls[held[r.group][dir]], dir)
+			if err != nil || e.Kind != chat.QNNPrebuiltKind || e.Develop {
+				continue
+			}
+			want := e
+			want.Path = dir
+			r.entries = append(r.entries, found{want: want, got: e, raw: raw, layer: held[r.group][dir], from: dir})
+		}
+		if len(r.entries) == 0 {
+			r.why = append(r.why, fmt.Sprintf("bonsaiai-dev models package %s/%s (on Windows): its packages go in the sources as %s", m.Name, r.group, at))
+		}
+	}
 
 	// AMD: the exports the commands look for
 	if pinnedAMD {
@@ -331,6 +412,13 @@ func rows(ctx context.Context, ls []shared.Source, only int, m chat.Model, loose
 			exports[e] = true
 		}
 	}
+	pinnedApple := len(m.Pins[chat.CoreAITarget]) > 0
+	if pinnedApple {
+		// the exports models.yaml pins by their slots: their folders and digests (a pinned
+		// model's recipe place is v0-HASH, what a Mac makes beside them)
+		apple.entries, apple.why = pinnedEntries(ctx, ls, only, m, chat.CoreAITarget, apple.why)
+		exports = nil
+	}
 	for _, e := range slices.Sorted(func(yield func(string) bool) {
 		for k := range exports {
 			if !yield(k) {
@@ -352,7 +440,7 @@ func rows(ctx context.Context, ls []shared.Source, only int, m chat.Model, loose
 			apple.entries = append(apple.entries, f)
 		}
 	}
-	if len(apple.entries) == 0 && m.Targets[chat.CoreAITarget] > 0 {
+	if len(apple.entries) == 0 && m.Targets[chat.CoreAITarget] > 0 && !pinnedApple {
 		apple.why = append(apple.why, fmt.Sprintf("bonsaiai-dev models package %s/coreai (on any machine): its Core AI exports go in the sources as v%d", m.Name, m.Targets[chat.CoreAITarget]))
 	}
 	// their prebuilt programs: checked against the export's programs when pushed
@@ -401,12 +489,54 @@ func rows(ctx context.Context, ls []shared.Source, only int, m chat.Model, loose
 			tables = append(tables, f)
 		}
 	}
+	// what the host reads beside them: the pack of the experts the CPU runs (gpt-oss's, Qwen3.6's
+	// of its derived checkpoint) and the tokenizer's binary file, so that a Mac runs the model
+	// from these entries without its checkpoint (Qwen3.6's release: 72 GB)
+	derived, packed := false, false
+	var ngram []found // the n-gram table (Qwen4's): both NPUs' runs read it
+	for _, dir := range slices.Sorted(mapKeys(held["any"])) {
+		_, e, err := readEntry(ctx, ls[held["any"][dir]], dir)
+		if err != nil {
+			continue
+		}
+		derived = derived || e.Kind == chat.DerivedKind
+		want, ok := chat.HostWant(ctx, m, e)
+		if !ok || seen[want.Path] {
+			continue
+		}
+		if f, ok := lookup(ctx, ls, only, want, held["any"], loose); ok {
+			seen[want.Path] = true
+			if want.Kind == chat.NGramKind {
+				ngram = append(ngram, f)
+				continue
+			}
+			tables = append(tables, f)
+			packed = packed || want.Kind == chat.ExpertsKind
+		}
+	}
+	if len(chat.ContextTables(m)) > 0 {
+		for _, r := range []*row{amd, apple} {
+			switch {
+			case len(r.entries) == 0:
+			case len(ngram) == 0:
+				r.why = append(r.why, fmt.Sprintf("bonsaiai models prepare %s on a machine that writes back to a source: its n-gram table (any/ngram) goes in the sources", m.Name))
+			default:
+				r.entries = append(r.entries, ngram...)
+			}
+		}
+	}
+	if derived && !packed && len(apple.entries) > 0 {
+		// without it a Mac derives the checkpoint from the release (Qwen3.6: 72 GB read)
+		apple.why = append(apple.why, fmt.Sprintf("bonsaiai-dev models package %s/coreai: the pack of its experts (from its derived checkpoint) goes in the sources", m.Name))
+	}
 	if len(apple.entries) > 0 {
 		apple.entries = append(apple.entries, tables...)
 	}
 
 	// the CPU's Core ML packages the sources hold at their version (what this bonsaiai makes now)
-	if coreml != nil {
+	if coreml != nil && len(m.Pins[chat.CoreMLTarget]) > 0 {
+		coreml.entries, coreml.why = pinnedEntries(ctx, ls, only, m, chat.CoreMLTarget, coreml.why)
+	} else if coreml != nil {
 		for _, dir := range slices.Sorted(mapKeys(held[chat.CoreMLTarget])) {
 			e := exportOf(dir)
 			if e == "" {
@@ -458,15 +588,40 @@ func (r *row) layerLabel() string {
 	return strings.Join(s, "+")
 }
 
-// bytes is the size of what goes to Hugging Face of the row (packed as the layers hold it).
+// bytes is the size of what goes to Hugging Face of the row: the entries' files (unpacked, stage).
 func (r *row) bytes() int64 {
 	var n int64
 	for _, f := range slices.Concat(r.entries, r.prebuilt) {
-		if f.got.Pack != nil {
-			n += f.got.Pack.Size
-		} else {
-			n += f.got.Bytes()
-		}
+		n += f.got.Bytes()
 	}
 	return n
+}
+
+// anyRow is the row of model m that runs on the CPU from what it holds (groupAny): the entries of
+// any the layers hold that are what this bonsaiai takes now (chat.HostWant: the tokenizer's binary
+// file, the table of token vectors).
+func anyRow(ctx context.Context, ls []shared.Source, only int, m chat.Model, common []string) *row {
+	r := &row{model: m, group: groupAny, why: slices.Clone(common)}
+	held := listed(ctx, ls, only, m)
+	seen := map[string]bool{}
+	kinds := map[string]bool{}
+	for _, dir := range slices.Sorted(mapKeys(held["any"])) {
+		_, e, err := readEntry(ctx, ls[held["any"][dir]], dir)
+		if err != nil {
+			continue
+		}
+		want, ok := chat.HostWant(ctx, m, e)
+		if !ok || seen[want.Path] {
+			continue
+		}
+		if f, ok := lookup(ctx, ls, only, want, held["any"], false); ok {
+			seen[want.Path] = true
+			kinds[want.Kind] = true
+			r.entries = append(r.entries, f)
+		}
+	}
+	if !kinds[chat.StaticKind] {
+		r.why = append(r.why, fmt.Sprintf("bonsaiai models prepare %s on a machine that writes back to a source: its table of token vectors goes in the sources", m.Name))
+	}
+	return r
 }

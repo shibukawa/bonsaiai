@@ -193,7 +193,7 @@ func (c *GenerateCmd) use(ctx context.Context, st ai.Store) (ai.Use[*imagegen.Ge
 		if d, err = imageExport(ctx, expandHome(c.Model)); err != nil {
 			return ai.Use[*imagegen.Generator]{}, nil, err
 		}
-		name = d.Like
+		name = d.Base()
 	}
 	cat, err := st.Catalog()
 	if err != nil {
@@ -238,7 +238,7 @@ func (c *GenerateCmd) use(ctx context.Context, st ai.Store) (ai.Use[*imagegen.Ge
 	if d.Programs == nil && d.Settings == nil && d.Device == "" {
 		return use, defs, nil
 	}
-	d.Like = use.Name()
+	d.Extends = use.Name()
 	return mk(d.ID()), append(defs, d), nil
 }
 

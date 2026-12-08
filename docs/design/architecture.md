@@ -70,6 +70,8 @@ official path, for reference: C++ app ─ libxrt_coreutil.so.2 + xrt_plugin.*-am
 
 ### Qualcomm
 
+The HTP's specifications and what we learned of it (operations taken, speeds, numerics, settings, power, tools) are gathered in [qualcomm.md](qualcomm.md).
+
 ```
 App (Go, purego)
   └─ QnnHtp.dll                     QNN HTP front end (QAIRT, 4.5 MB): the one file BonsaiAI brings
@@ -316,12 +318,10 @@ trusted. Steps and pass conditions are in `.claude/skills/port-architecture` and
 |---|---|
 | `lfm3` | LFM3 (`lfm3`, `lfm3_vl`, `lfm3_omni`, `lfm3_audio` text models) |
 | `lfm3vl`, `lfm3audio`, `lfm3gen` | LFM3-VL vision encoder, LFM3-Audio encoder, LFM3-Audio / Omni speech output |
-| `lfm2moe` | LFM2 MoE |
 | `gemma4` | Gemma 4 text model |
 | `qwen3`, `qwen35` | Qwen3 dense; Qwen3.5 text model |
 | `gptoss` | gpt-oss |
 | `plamo`, `plamo3` | PLaMo bidirectional encoder (PLaMo-Embedding); PLaMo 3 |
-| `bert` | BERT encoders (e.g. all-MiniLM-L6-v2) |
 | `whisper` | Whisper |
 
 Model families are described in [llm-models.md](llm-models.md), [llm-qwen.md](llm-qwen.md),

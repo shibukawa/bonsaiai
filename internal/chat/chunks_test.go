@@ -173,6 +173,12 @@ func hybridPaths(t *testing.T, backend string) (cfg *lfm3.Config, w llm.Weights,
 // at their attention (decode.Session.Migrate) and goes on to 50, against a session split from the
 // start, and returns the largest relative error of its logits.
 func checkMigrate(t *testing.T, dev *bonsaiai.Device, backend string) float64 {
+	return checkMigrateKV(t, dev, backend, decode.KVChunks)
+}
+
+// checkMigrateKV is checkMigrate with the sequence's caches held on the host in kv after the
+// move (decode.Session.SetKVFormat, set on the whole program's session).
+func checkMigrateKV(t *testing.T, dev *bonsaiai.Device, backend string, kv decode.KVFormat) float64 {
 	t.Helper()
 	ctx := context.Background()
 	cfg, w, whole, split := hybridPaths(t, backend)
@@ -181,6 +187,9 @@ func checkMigrate(t *testing.T, dev *bonsaiai.Device, backend string) float64 {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { c1.Close() })
+	if err := sess.SetKVFormat(kv); err != nil {
+		t.Fatal(err)
+	}
 	ref, c2, err := runner.OpenSession(ctx, dev, split, cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -224,6 +233,9 @@ func checkMigrate(t *testing.T, dev *bonsaiai.Device, backend string) float64 {
 	if sess.Pos() != 50 || sess.Paged() != 32 {
 		t.Fatalf("at %d, chunks of %d: want 50 and 32", sess.Pos(), sess.Paged())
 	}
+	if sess.KVFormat() != kv {
+		t.Fatalf("the session holds its caches in %s after the move, not %s", sess.KVFormat(), kv)
+	}
 	return worst
 }
 
@@ -232,5 +244,9 @@ func checkMigrate(t *testing.T, dev *bonsaiai.Device, backend string) float64 {
 func TestMigrateToPaged(t *testing.T) {
 	if worst := checkMigrate(t, nil, ""); worst > 2e-2 {
 		t.Errorf("relative error %g against the programs split from the start", worst)
+	}
+	// the caches on the host from the move on (Qwen4-35B-A3B's tier of 2048 on 24 GB)
+	if worst := checkMigrateKV(t, nil, "", decode.KVF16); worst > 2e-2 {
+		t.Errorf("host's f16: relative error %g against the programs split from the start", worst)
 	}
 }

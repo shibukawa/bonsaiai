@@ -59,6 +59,13 @@ type Dit struct {
 	// the picture's size, 2: half its sides): their rows follow the picture's in the image
 	// stream, the first position axis 10, 20, ... (none: text to image).
 	Refs []int
+	// Fixed, when not 0, is the image stream's rows whatever the picture and its references: the
+	// programs of an NPU whose graphs share no weight (Qualcomm's Hexagon NPU, qnn.go), one set
+	// for every size and edit whose patches it holds. The host fills the rows past the patches with
+	// zeros, their rotary tables too, and the input mask (1, 1, 1, rows) takes their keys out of
+	// the attention, which scores QChunk queries at a time with the heads together. The last group
+	// of single blocks gives all of them. Width, Height and Refs are then not read.
+	Fixed, QChunk int
 }
 
 // GH is the patches' rows (16 x 16 pixels a patch).
@@ -80,7 +87,12 @@ func (c Dit) RefTokens() int {
 }
 
 // ImageRows is the image stream's rows: the picture's, then the references'.
-func (c Dit) ImageRows() int { return c.Tokens() + c.RefTokens() }
+func (c Dit) ImageRows() int {
+	if c.Fixed > 0 {
+		return c.Fixed
+	}
+	return c.Tokens() + c.RefTokens()
+}
 
 // Rows is the DiT's rows: the image stream's, then the text's.
 func (c Dit) Rows() int { return c.ImageRows() + c.TextRows }

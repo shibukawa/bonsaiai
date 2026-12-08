@@ -13,85 +13,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/shibukawa/bonsaiai/internal/chatcli"
+
 	"github.com/shibukawa/bonsaiai/ai"
 	"github.com/shibukawa/bonsaiai/ai/text"
 )
-
-// A line calls a command when it starts with / and a name in lowercase letters; a path does not.
-func TestCommandOf(t *testing.T) {
-	for _, c := range []struct {
-		line, name, arg string
-		ok              bool
-	}{
-		{"/model", "model", "", true},
-		{"/model  gemma4:e4b ", "model", "gemma4:e4b", true},
-		{"/system You are terse.\nAnswer in a line.", "system", "You are terse.\nAnswer in a line.", true},
-		{"/?", "?", "", true},
-		{"/tmp is full", "tmp", "is full", true}, // a name: do sends it as a message, not being near a command
-		{"/usr/bin/env is a path", "", "", false},
-		{"/Users/me/x.go has a bug", "", "", false},
-		{"/", "", "", false},
-		{"/ model", "", "", false},
-		{"/モデル", "", "", false},
-		{"hello /model", "", "", false},
-	} {
-		name, arg, ok := commandOf(c.line)
-		if name != c.name || arg != c.arg || ok != c.ok {
-			t.Errorf("%q: %q %q %v, want %q %q %v", c.line, name, arg, ok, c.name, c.arg, c.ok)
-		}
-	}
-}
-
-// do runs the command of any of its names, says so for a slip of the keys and for a command
-// that is not for the model, and leaves every other line as a message.
-func TestCommandsDo(t *testing.T) {
-	var ran []string
-	not := ""
-	cs := commands{
-		{names: []string{"model", "models"}, args: "[NAME]", run: func(arg string) bool { ran = append(ran, "model "+arg); return false }},
-		{names: []string{"reset", "clear", "new"}, run: func(string) bool { ran = append(ran, "reset"); return false }},
-		{names: []string{"to"}, unless: func() string { return not }, run: func(arg string) bool { ran = append(ran, "to "+arg); return false }},
-		quitCommand(),
-	}
-	for _, c := range []struct {
-		line          string
-		handled, quit bool
-		ran           string
-	}{
-		{"/model", true, false, "model "},
-		{"/models qwen3.5", true, false, "model qwen3.5"},
-		{"/clear", true, false, "reset"},
-		{"/new", true, false, "reset"},
-		{"/to en", true, false, "to en"},
-		{"/exit", true, true, ""},
-		{"/quit", true, true, ""},
-		{"/bye", true, true, ""},
-		{"/help", true, false, ""},
-		{"/?", true, false, ""},
-		{"/modle", true, false, ""},  // a slip of /model: not sent to the model
-		{"/rest", true, false, ""},   // of /reset
-		{"/hlep", true, false, ""},   // of /help
-		{"/exti", true, false, ""},   // of /exit
-		{"/hello", false, false, ""}, // two from /help: a message
-		{"/static", false, false, ""},
-		{"/tmp is full", false, false, ""},
-		{"/dev/null", false, false, ""},
-		{"/sys", false, false, ""},
-		{"/etc", false, false, ""},
-		{"hello", false, false, ""},
-	} {
-		ran = nil
-		handled, quit := cs.do(c.line)
-		if handled != c.handled || quit != c.quit || strings.Join(ran, ",") != c.ran {
-			t.Errorf("%q: handled %v, quit %v, ran %q; want %v, %v, %q", c.line, handled, quit, ran, c.handled, c.quit, c.ran)
-		}
-	}
-	// a command that is not for the model at hand is said so, and not run
-	not, ran = "not a translation model", nil
-	if handled, _ := cs.do("/to en"); !handled || ran != nil {
-		t.Errorf("/to for a model that does not translate: handled %v, ran %q", handled, ran)
-	}
-}
 
 // fakeChat is a chat model that answers each conversation with the number of its messages.
 type fakeChat struct {
@@ -200,7 +126,7 @@ func TestFetchSize(t *testing.T) {
 		{ai.Item{Model: "m", Disk: 2_300_000_000}, "m is not here yet: its checkpoint is here; 2.3 GB kept on the disk once it is made ready", "0", "2.3G"},
 		{ai.Item{Model: "m"}, "m is not here yet", "0", "-"},
 	} {
-		lines := toFetch(&ai.Plan{Items: []ai.Item{c.it, c.it}}) // a model of two uses is said once
+		lines := chatcli.ToFetch(&ai.Plan{Items: []ai.Item{c.it, c.it}}) // a model of two uses is said once
 		if got := strings.Join(lines, "|"); got != c.line {
 			t.Errorf("%+v: %q, want %q", c.it, got, c.line)
 		}
@@ -220,7 +146,7 @@ func TestFetchSize(t *testing.T) {
 // terminal of colors the features are tags, each in its color: with a background and a space on
 // each side where there is room for those, else as words.
 func TestModelTable(t *testing.T) {
-	tk := &talker{run: &chatRun{cm: chatModel{base: "LFM3-Omni-2B"}}}
+	tk := &talker{run: &chatRun{cm: chatcli.ChatModel{Base: "LFM3-Omni-2B"}}}
 	cs := []modelChoice{
 		{info: ai.ModelInfo{Name: "Qwen2.5-Coder-7B-Instruct", Features: []string{"tools"}}, item: ai.Item{MemoryGB: 4.4, Download: 15_200_000_000}},
 		{info: ai.ModelInfo{Name: "Qwen3.6-35B-A3B", Features: []string{"tools", "thinking"}}, item: ai.Item{MemoryGB: 26.3, Download: 22_600_000_000, Disk: 27_110_000_000}},
@@ -334,13 +260,13 @@ func TestMediaCommands(t *testing.T) {
 	cs := tk.commands()
 	last := func() text.Message { msgs := f.got[len(f.got)-1]; return msgs[len(msgs)-1] }
 
-	if handled, _ := cs.do("/image " + photo + " what is in it?"); !handled || len(f.got) != 1 {
+	if handled, _ := cs.Do("/image " + photo + " what is in it?"); !handled || len(f.got) != 1 {
 		t.Fatalf("/image: handled %v, %d messages sent", handled, len(f.got))
 	}
 	if m := last(); m.Text != "what is in it?" || len(m.Media) != 1 || m.Media[0].Audio || !bytes.Equal(m.Media[0].Data, pic.Bytes()) {
 		t.Errorf("/image sent %q with %d media", m.Text, len(m.Media))
 	}
-	cs.do("/audio " + clip)
+	cs.Do("/audio " + clip)
 	if m := last(); len(f.got) != 2 || m.Text != "" || len(m.Media) != 1 || !m.Media[0].Audio {
 		t.Errorf("/audio sent %q with %d media (%d messages)", m.Text, len(m.Media), len(f.got))
 	}
@@ -350,7 +276,7 @@ func TestMediaCommands(t *testing.T) {
 		t.Errorf("/retry after /audio: %d messages, %d media", len(f.got), len(m.Media))
 	}
 	for _, line := range []string{"/image", "/image " + filepath.Join(dir, "none.png") + " hello", "/image " + note + " hello"} {
-		if handled, _ := cs.do(line); !handled || len(f.got) != 3 {
+		if handled, _ := cs.Do(line); !handled || len(f.got) != 3 {
 			t.Errorf("%q: handled %v, %d messages sent", line, handled, len(f.got))
 		}
 	}
@@ -358,7 +284,7 @@ func TestMediaCommands(t *testing.T) {
 	g := &fakeChat{}
 	tk.c = g
 	for _, line := range []string{"/image " + photo + " hello", "/audio " + clip} {
-		if handled, _ := cs.do(line); !handled || len(g.got) != 0 {
+		if handled, _ := cs.Do(line); !handled || len(g.got) != 0 {
 			t.Errorf("%q to a model that reads no media: handled %v, %d messages sent", line, handled, len(g.got))
 		}
 	}

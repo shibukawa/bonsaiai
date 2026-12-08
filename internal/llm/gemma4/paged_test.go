@@ -177,12 +177,20 @@ func TestPagedSparse(t *testing.T) {
 	if man.Mass == nil {
 		t.Fatal("the conversion wrote no mass program")
 	}
+	var opened []io.Closer
+	closeAll := func() { // the programs' files: Windows removes none held open (AddMass)
+		for _, cl := range opened {
+			cl.Close()
+		}
+		opened = nil
+	}
+	t.Cleanup(closeAll)
 	open := func(sparse bool) *decode.Session {
 		s, cl, err := runner.OpenSession(context.Background(), nil, paths, c)
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { cl.Close() })
+		opened = append(opened, cl)
 		if sparse {
 			if err := s.SetSparse(decode.Sparse{Bucket: 4, Sinks: 1, Window: 4, Exact: 3, Refresh: 1}); err != nil {
 				t.Fatal(err)
@@ -219,6 +227,7 @@ func TestPagedSparse(t *testing.T) {
 	}
 	t.Logf("worst relative error %.2g, %d calls of the two-level attention", worst, sparse.AttentionCalls())
 
+	closeAll()
 	old := *man
 	old.Mass = nil
 	if err := llm.WriteManifest(paths[0], &old); err != nil {

@@ -4,6 +4,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -16,6 +17,9 @@ func write(t *testing.T, path, v string) {
 }
 
 func TestRAPL(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("RAPL is Linux's sysfs: its names (intel-rapl:0) are not files' on Windows")
+	}
 	root := t.TempDir()
 	write(t, filepath.Join(root, "intel-rapl:0:0", "name"), "core")
 	write(t, filepath.Join(root, "intel-rapl:0:0", "energy_uj"), "1")

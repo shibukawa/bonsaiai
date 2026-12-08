@@ -25,7 +25,7 @@ type VaeStage struct {
 }
 
 // VaeStages is the decoder of a w x h picture in stages, each a program of its own (as
-// tools/amd/iron_chroma_parts.py's vae_stages): the mid block, the first two up blocks whole, then
+// tools/amd/iron_flux_vae.py's vae_stages): the mid block, the first two up blocks whole, then
 // a residual block a stage, the upsampler with the last of its block.
 func VaeStages(v Vae, w, h int) []VaeStage {
 	H, W := h/8, w/8
@@ -124,7 +124,7 @@ func conv(g *graph, x *mlpackage.Var, path string, cout, k int) *mlpackage.Var {
 // Engine places an operation on a wider axis on the CPU), they are divided by their largest
 // magnitude (so that the squares fit fp16), less their mean, then divided by the root of their
 // mean square: the mean is taken out before the squares, as a group's |mean| / std reaches 6.3
-// in this decoder (tools/amd/iron_chroma_parts.py).
+// in this decoder (tools/amd/iron_flux_vae.py).
 func GroupNorm(g *graph, x *mlpackage.Var, path string, groups int, eps float64) *mlpackage.Var {
 	C, H, W := x.Shape[1], x.Shape[2], x.Shape[3]
 	cg := C / groups

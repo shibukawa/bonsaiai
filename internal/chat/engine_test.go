@@ -342,6 +342,134 @@ func btoi(b bool) int {
 	return 0
 }
 
+// A thinking cut where the program that reads prompts gives no logits (llm.Options.KVOnly, Gemma
+// 4's on the Neural Engine) picks the token after End from logits: End's last tokens go through
+// the program that generates, as a prompt's do. (Read whole by the other, there were none, and
+// the token picked was 0: Gemma 4's <pad>.)
+func TestThinkBudgetKVOnly(t *testing.T) {
+	cfg, err := lfm3.ParseConfig([]byte(tinyLFM3))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := llm.NewSynthetic(cfg)
+	const cache = 40
+	short, long := cpuProgram(t, cfg, w, 1, cache), cpuProgram(t, cfg, w, 4, cache)
+	for name := range long.In {
+		if strings.HasPrefix(name, "kv_") || strings.HasPrefix(name, "win_") {
+			long.In[name] = short.In[name]
+		}
+	}
+	long.NoLogits = true
+	sess, err := decode.New(short, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sess.Add(long); err != nil {
+		t.Fatal(err)
+	}
+	e := &Engine{sess: sess, w: w, model: cfg, emb: map[int32][]float32{}, Stops: map[int32]bool{},
+		tiers: []tier{{progs: []decode.Program{short, long}, cache: cache}}}
+	if g := e.logitsQ(); g != 1 {
+		t.Fatalf("logitsQ %d, want 1", g)
+	}
+	prompt := []int32{3, 1, 4, 1, 5, 9, 2, 6}
+	// with the token before it, End fills the program that gives no logits
+	think := ThinkLimit{Budget: 3, Open: 40, Close: 41, End: []int32{44, 45, 41}, Inside: true}
+	var gen []int32
+	st, err := e.Generate(context.Background(), Request{Prompt: prompt, MaxTokens: 12, Think: think}, func(g []int32) (bool, error) {
+		gen = slices.Clone(g)
+		return false, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	after := think.Budget + len(think.End) // the token after End
+	if !st.ThinkCut || len(gen) <= after || !slices.Equal(gen[think.Budget:after], think.End) {
+		t.Fatalf("thinking not cut after %d tokens: cut %v, %v", think.Budget, st.ThinkCut, gen)
+	}
+	ref, err := decode.New(cpuProgram(t, cfg, w, 1, cache), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var logits []float32
+	for _, tok := range append(slices.Clone(prompt), gen[:after]...) {
+		v, _ := llm.Embed(w, cfg, []int32{tok})
+		if logits, err = ref.Step([][]float32{v}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := argmax(logits)
+	if want == 0 {
+		t.Fatalf("the token after End is 0 with logits too: the test tells nothing (%v)", gen)
+	}
+	if gen[after] != want {
+		t.Errorf("the token after the thinking was cut is %d, reading the sequence from the start gives %d: %v", gen[after], want, gen)
+	}
+}
+
+// Generate picks no token where the session gave no logits: it fails. (It picked 0, and went on.)
+// The engine here does not know that its longer program gives none (no tiers), so it reads the
+// tokens that end the thinking through it.
+func TestGenerateNoLogits(t *testing.T) {
+	cfg, err := lfm3.ParseConfig([]byte(tinyLFM3))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := llm.NewSynthetic(cfg)
+	const cache = 40
+	short, long := cpuProgram(t, cfg, w, 1, cache), cpuProgram(t, cfg, w, 4, cache)
+	for name := range long.In {
+		if strings.HasPrefix(name, "kv_") || strings.HasPrefix(name, "win_") {
+			long.In[name] = short.In[name]
+		}
+	}
+	long.NoLogits = true
+	sess, err := decode.New(short, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sess.Add(long); err != nil {
+		t.Fatal(err)
+	}
+	e := &Engine{sess: sess, w: w, model: cfg, emb: map[int32][]float32{}, Stops: map[int32]bool{}}
+	// a prompt of one token is read by the program that generates
+	think := ThinkLimit{Budget: 3, Open: 40, Close: 41, End: []int32{44, 45, 41}, Inside: true}
+	var gen []int32
+	_, err = e.Generate(context.Background(), Request{Prompt: []int32{3}, MaxTokens: 12, Think: think}, func(g []int32) (bool, error) {
+		gen = slices.Clone(g)
+		return false, nil
+	})
+	if !errors.Is(err, errEmptyLogits) {
+		t.Fatalf("error %v, want errEmptyLogits; generated %v", err, gen)
+	}
+	if len(gen) != think.Budget+len(think.End) {
+		t.Errorf("generated %v: want the thinking, its end and no more", gen)
+	}
+}
+
+// The sentence that ends thinking at its budget is, for a request with tools, the one that says
+// to call a tool or answer: every template that thinks ends its thinking with thinkOver, which
+// ThinkLimit replaces.
+func TestThinkOverTools(t *testing.T) {
+	n := 0
+	for _, tm := range []Template{LFM3, Gemma4, Qwen3, Qwen25, Qwen35, Qwen36, Qwen4, Plamo3, GptOss} {
+		_, close, end := tm.Think()
+		if end == "" {
+			continue
+		}
+		n++
+		if !strings.HasPrefix(end, thinkOver) || !strings.Contains(end, close) {
+			t.Errorf("%T: the thinking ends with %q, want thinkOver and then %q", tm, end, close)
+		}
+		if got := strings.Replace(end, thinkOver, thinkOverTools, 1); !strings.Contains(got, "call a tool") || strings.Contains(got, "must answer now") {
+			t.Errorf("%T: with tools %q", tm, got)
+		}
+	}
+	if n < 4 {
+		t.Errorf("%d templates with thinking", n)
+	}
+}
+
 // Speculative decoding generates what plain decoding generates: drafts that are right are kept
 // in one call, a wrong draft is dropped with those after it, and the cache holds the sequence as
 // if read one token at a time.

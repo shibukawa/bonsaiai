@@ -58,16 +58,19 @@ from ml_dtypes import bfloat16
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import iron_gptoss_moe as moe  # noqa: E402
+import iron_q8x  # noqa: E402
+from iron_q8x import q8x_dequant, q8x_table  # noqa: E402, F401  (q8x_table: iron_gptoss.py's)
 
 CORES, COLS = moe.CORES, 8
 BLOCK, MT, TOP, WV = moe.BLOCK, moe.MT, moe.TOP, moe.WV
+assert (BLOCK, MT, CORES, COLS) == (iron_q8x.BLOCK, iron_q8x.MT, iron_q8x.CORES, iron_q8x.COLS)  # one weight object
 HP = 3072  # the residual stream (padded)
 D, G, H = 64, 8, 64  # the head dimension, the key-value groups, the heads
 TOK = 128  # the attention: tokens an object (a key and a value each); a descriptor runs 64 times: 8192 rows
 XO = TOK * 2 * D  # x's object: 16384 (the experts' need 12688)
 ROW = 2 * G * D  # a cache row: the groups' keys, then their values
 NW_AT, ANG_AT, RES_AT, SINK_AT = 6144, 9216, 12288, 13312  # kernels/gptoss_layer.cc's GL_NW, GL_ANG, GL_RES, GL_SINK
-QKT = 160  # q8x's in-features a block
+QKT = iron_q8x.QKT  # q8x's in-features a block
 RKT = 80  # the router's in-features a block
 RKO = 3  # its objects a column: a block each for the column's last two cores (the first two: nothing)
 RKB = COLS * RKO * CORES  # its blocks: 48 of them k-blocks (39 real)
@@ -117,46 +120,6 @@ def router_dequant(t, K: int):
     blk = np.stack([all_[router_slot(kb)] for kb in range(nk)])
     w = blk[:, : RKT * MT * 2].copy().view(bfloat16).astype(np.float32).reshape(nk, RKT, MT).transpose(2, 0, 1).reshape(MT, -1)
     return w[:, :K], blk[0, BLOCK - 2 * MT :].copy().view(bfloat16).astype(np.float32)
-
-
-def q8x_table(w, bias):
-    """w (N, K) and bias (N,) as q8x blocks (uint8 (blocks, BLOCK)), [column][out-block][k-block]
-    [core]: quantize8's codes and scales (K padded to whole blocks with zeros)."""
-    w = np.asarray(w, np.float32)
-    N, K = w.shape
-    KP = -(-K // QKT) * QKT
-    wp = np.zeros((N, KP), np.float32)
-    wp[:, :K] = w
-    g = wp.reshape(N, KP // 32, 32)
-    scale = (np.abs(g).max(-1) / 127).astype(bfloat16).astype(np.float32)
-    safe = np.where(scale > 0, scale, 1)
-    codes = np.clip(np.rint(g / safe[..., None]), -127, 127).astype(np.int8).reshape(N, KP)
-    nb, kb = N // MT, KP // QKT
-    sc = scale.reshape(nb, MT, kb, QKT // 32).transpose(0, 2, 3, 1).astype(bfloat16)
-    c = codes.reshape(nb, MT // 16, 16, kb, QKT).transpose(0, 3, 1, 4, 2)
-    blk = np.zeros((nb, kb, BLOCK), np.uint8)
-    blk[..., :320] = np.ascontiguousarray(sc).reshape(nb, kb, -1).view(np.uint8)
-    blk[..., 320:5440] = np.ascontiguousarray(c).reshape(nb, kb, -1).view(np.uint8)
-    b = np.zeros((nb, kb, MT), bfloat16)
-    b[:, 0] = np.asarray(bias, np.float32).reshape(nb, MT)
-    blk[..., 5440:] = b.view(np.uint8)
-    per = nb // COLS // CORES
-    blk = blk.reshape(COLS, per, CORES, kb, BLOCK).transpose(0, 1, 3, 2, 4)
-    return np.ascontiguousarray(blk.reshape(-1, BLOCK))
-
-
-def q8x_dequant(t, N: int, K: int):
-    """q8x_table's weights (N, K) float32 and bias (N,)."""
-    KP = -(-K // QKT) * QKT
-    nb, kb = N // MT, KP // QKT
-    per = nb // COLS // CORES
-    blk = np.asarray(t, np.uint8).reshape(COLS, per, kb, CORES, BLOCK).transpose(0, 1, 3, 2, 4).reshape(nb, kb, BLOCK)
-    sc = blk[..., :320].copy().view(bfloat16).astype(np.float32).reshape(nb, kb, QKT // 32, MT)
-    c = blk[..., 320:5440].copy().view(np.int8).reshape(nb, kb, MT // 16, QKT, 16)
-    codes = c.transpose(0, 2, 4, 1, 3).reshape(N, KP).astype(np.float32)
-    scale = sc.transpose(0, 3, 1, 2).reshape(N, KP // 32)
-    bias = blk[:, 0, 5440:].copy().view(bfloat16).astype(np.float32).reshape(N)
-    return (codes * np.repeat(scale, 32, 1))[:, :K], bias
 
 
 def rms_norm(x, g, eps: float):
@@ -221,7 +184,7 @@ def step_operator():
 
     from iron.common import Built, Operator, Rtp
 
-    import iron_moeprobe
+    import iron_moe_ops
 
     IPAD, NPAD, KT = moe.IPAD, moe.NPAD, moe.KT
     K, KD = moe.HIDDEN, moe.INTER
@@ -286,7 +249,7 @@ def step_operator():
         att: int = param(default=1, array=True)
         phases: int = param(default=PH_E)  # the step's phases: its sequence, not the array's
         sliding: bool = param(default=False)  # A: the layer's attention reads its window's keys
-        picked: int = param(default=-1, repr=False)  # E: the reference's experts (iron_moeprobe.PICKED's key)
+        picked: int = param(default=-1, repr=False)  # E: the reference's experts (iron_moe_ops.PICKED's key)
         routed: int = param(default=-1, repr=False)  # T: the key the reference's routing is kept under
         fed_at: int = param(default=FED_AT)  # T: the first of the next command's words the routing writes
         num_aie_columns: int = tunable(domain=widths)
@@ -625,8 +588,8 @@ def step_operator():
                 ge, de = self.gu_bytes(), self.dn_bytes()
                 acts, out = [], hv.copy()
                 wv = np.asarray(rw, np.float64).reshape(-1)
-                for i, (ga, da) in enumerate(zip(iron_moeprobe.picked_offsets(self, [e0, e1, e2, e3], ge),
-                                                 iron_moeprobe.picked_offsets(self, [d0, d1, d2, d3], de))):
+                for i, (ga, da) in enumerate(zip(iron_moe_ops.picked_offsets(self, [e0, e1, e2, e3], ge),
+                                                 iron_moe_ops.picked_offsets(self, [d0, d1, d2, d3], de))):
                     gw, uw, gb, ub = moe.unpack_gate_up(fg[int(ga) : int(ga) + ge], K_)
                     a = np.zeros(IPAD, np.float64)
                     a[: gw.shape[0]] = moe.glu(gw @ hn + gb, uw @ hn + ub)
@@ -673,7 +636,7 @@ def step_operator():
                 words = np.where(p[:, 0] < 0, p[:, 2], ids[np.clip(p[:, 0], 0, TOP - 1)] * p[:, 1] + p[:, 2]) << p[:, 3]
                 image[2 * self.fed_at : 2 * (self.fed_at + FED)] = words.astype(np.int32).view(bfloat16)
                 if self.routed >= 0:
-                    iron_moeprobe.PICKED[self.routed] = [int(i) for i in ids]
+                    iron_moe_ops.PICKED[self.routed] = [int(i) for i in ids]
             yh = np.zeros(self.logits, bfloat16)
             if ph & PH_H:
                 import iron_q4

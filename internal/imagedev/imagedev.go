@@ -148,10 +148,10 @@ func OnlyFile(m chat.Model, ext string) (string, error) {
 
 // ProgramDevice reports whether a model of ONNX files that is converted on Apple's and Intel's
 // NPU (EfficientSAM's encoder, YuNet) runs as a converted program on this machine's NPU
-// (vendor): on Apple's and Intel's, unless flag (a command's --device), BONSAIAI_DEVICE or
-// models.yaml says cpu.
+// (vendor): on one that runs them (chat.ConvertedNPU: Apple's, Intel's, the Hexagon NPU for
+// those checked on it), unless flag (a command's --device), BONSAIAI_DEVICE or models.yaml says cpu.
 func ProgramDevice(m chat.Model, vendor, flag string) bool {
-	if vendor != "apple" && vendor != "intel" {
+	if !chat.ConvertedNPU(m, vendor, flag) {
 		return false
 	}
 	d, _, err := chat.ChooseDevice(m, vendor, flag)
@@ -214,6 +214,10 @@ func AMDFirstRunExport(ctx context.Context, m chat.Model, flag string, interp bo
 		chat.ShareMadeHere(m, dir, chat.ExportKind(tool), chat.PinnedRecipe(m, tool, version), log)
 		return dir
 	}
+	// the export models.yaml pins, by its name and pin: no recipe read
+	if d, err := chat.AMDPinned(ctx, m, filepath.Base(dir), func(d string) bool { return have(d) == nil }, log); err == nil && d != "" {
+		return d
+	}
 	// none here: from the shared layers, else made as bonsaiai-chat makes its models'
 	// (chat.PrepareAMD), with IRON
 	errNoIRON := errors.New("no IRON")
@@ -245,6 +249,3 @@ func AMDFirstRunExport(ctx context.Context, m chat.Model, flag string, interp bo
 // does (chat.DefinedDevice): what the roles of pictures pass as a command's --device. "" when it
 // gives none, or not for every NPU.
 func DeviceFlag(m chat.Model) string { return chat.DefinedDevice(m) }
-
-// YuNetFile is the ONNX file of YuNet's repository (opencv/face_detection_yunet).
-const YuNetFile = "face_detection_yunet_2023mar.onnx"

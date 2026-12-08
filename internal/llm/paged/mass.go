@@ -21,6 +21,27 @@ import (
 // of exps over all the summaries (-1e4 for a row not counted). Its output w (1, kv_heads, 1,
 // chunk) is each summary's softmax summed over the rows of its kv head.
 
+// MassVersion is the form of the mass program of fewer than massMatmulRows rows, in its file's
+// name (MassName) so that one written before it is written again (llm.AddMass). 1: the rows
+// summed with reduce_sum, which keeps gpt-oss-20b's q1 on the Neural Engine.
+const MassVersion = 1
+
+// MassName is the name the mass program of tokens query rows over heads on kvHeads takes after its
+// manifest's base, before its extension: ".mass", or with MassVersion (".mass1") when it has fewer
+// rows than massMatmulRows, whose form changed with it.
+func MassName(heads, kvHeads, tokens int) string {
+	if kvHeads > 0 && heads/kvHeads*tokens < massMatmulRows {
+		return fmt.Sprintf(".mass%d", MassVersion)
+	}
+	return ".mass"
+}
+
+// massMatmulRows is the fewest rows (query heads of a kv head times tokens) the sum over the rows
+// is a matrix product with ones for: with fewer, Core AI's Neural Engine compiler takes no
+// program of it and the whole program runs on the GPU (gpt-oss-20b's q1: 8 rows; 16 and more
+// stay on the Neural Engine, M3, 2026-12-07), so they are summed with reduce_sum.
+const massMatmulRows = 16
+
 // BuildMass writes the mass program for tokens query rows over a chunk of summaries into b and
 // returns its inputs and outputs. The form is the attention program's (Build), grouped for Heads.
 func BuildMass(b *mlpackage.Builder, sh Shape, form string, tokens, chunk int) (ins, outs []mlpackage.Feature, err error) {
@@ -56,18 +77,6 @@ func BuildMass(b *mlpackage.Builder, sh Shape, form string, tokens, chunk int) (
 	k := input("k", 1, nkv, c, d)
 	mask := input("mask", 1, 1, s, c)
 	r := input("r", 1, nh, s, 1)
-	ones := make([]float32, nkv*rep*s)
-	for i := range ones {
-		ones[i] = 1
-	}
-	// the sum over the rows is a matrix product with ones, as the attention program's sum of exps,
-	// the ones on the right (e transposed times a column): with them on the left, the M1 could not
-	// finish coreai-build's h13g program ("Kernel evaluation failed" on the ones, failedToSpecialize;
-	// the same speed either way on the device, 2026-11-26)
-	one, err := b.F16s("ones", []int{rep * s, 1}, ones[:rep*s])
-	if err != nil {
-		return nil, nil, err
-	}
 	scale := b.ScalarF16(float32(1 / math.Sqrt(float64(d))))
 	if sh.Scale != 0 {
 		scale = b.ScalarF16(float32(sh.Scale))
@@ -80,7 +89,24 @@ func BuildMass(b *mlpackage.Builder, sh Shape, form string, tokens, chunk int) (
 	}
 	sc = op("add", map[string]any{"x": op("mul", map[string]any{"x": sc, "y": scale}, 1, nh, s, c), "y": mask}, 1, nh, s, c)
 	e := op("exp", map[string]any{"x": op("add", map[string]any{"x": sc, "y": r}, 1, nh, s, c)}, 1, nh, s, c)
-	w := reshape(op("matmul", map[string]any{"x": reshape(e, 1, nkv, rep*s, c), "y": one, "transpose_x": b.ScalarBool(true), "transpose_y": b.ScalarBool(false)}, 1, nkv, c, 1), 1, nkv, 1, c)
+	var w *mlpackage.Var
+	if rep*s < massMatmulRows {
+		w = op("reduce_sum", map[string]any{"x": reshape(e, 1, nkv, rep*s, c), "axes": b.Ints(2), "keep_dims": b.ScalarBool(true)}, 1, nkv, 1, c)
+	} else {
+		ones := make([]float32, rep*s)
+		for i := range ones {
+			ones[i] = 1
+		}
+		// the sum over the rows is a matrix product with ones, as the attention program's sum of exps,
+		// the ones on the right (e transposed times a column): with them on the left, the M1 could not
+		// finish coreai-build's h13g program ("Kernel evaluation failed" on the ones, failedToSpecialize;
+		// the same speed either way on the device, 2026-11-26)
+		one, err := b.F16s("ones", []int{rep * s, 1}, ones)
+		if err != nil {
+			return nil, nil, err
+		}
+		w = reshape(op("matmul", map[string]any{"x": reshape(e, 1, nkv, rep*s, c), "y": one, "transpose_x": b.ScalarBool(true), "transpose_y": b.ScalarBool(false)}, 1, nkv, c, 1), 1, nkv, 1, c)
+	}
 	out := b.NamedOp("identity", "w", map[string]any{"x": w}, mlpackage.Float16, w.Shape...)
 	outs = append(outs, mlpackage.Feature{Name: out.Name, DType: mlpackage.Float16, Shape: out.Shape})
 	return ins, outs, nil

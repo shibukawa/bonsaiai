@@ -64,7 +64,12 @@ func loadMing(ctx context.Context, g *generator, f airole.Files, e airole.LoadEn
 		return nil, fmt.Errorf("ai/imagegen: %s is no export of tools/amd/%s with its text encoder", x.dir, ming.AMDTool)
 	}
 	g.amd = true
-	g.parse = func(spec string) (int, int, error) { return aspect.ParseOrSide(spec, 16) }
+	// the aspect ratios' names of models.yaml npu.amd.sizes (any of the export's sizes as WxH too)
+	as, aerr := flux2klein.NPUAspects(e.Def, "amd", flux2klein.NPUGeneration("amd"))
+	if aerr != nil {
+		as = aspect.All
+	}
+	g.parse = func(spec string) (int, int, error) { return aspect.ParseOrSideIn(spec, as, 16) }
 	g.sizes = points(ming.Sizes(x.dir))
 	if es := ming.EditSizes(x.dir); len(es) > 0 { // the ~1 MP sizes: an edit of one reference
 		g.edits, g.editSizes = true, points(es)
@@ -222,21 +227,21 @@ func prepareMingNE(e airole.PrepareEnv) (f airole.Files, err error) {
 		f.Set("export", dir)
 		return f, nil
 	}
+	if e.NPU.Format == llm.BackendQNN {
+		return prepareMingQNN(e)
+	}
 	if e.NPU.Format != llm.BackendCoreAI {
-		return f, fmt.Errorf("ai/imagegen: %s runs on Apple's Neural Engine alone; not yet on %s", m.Name, e.NPU.Format)
+		return f, fmt.Errorf("ai/imagegen: %s runs on AMD's NPU, Apple's Neural Engine and Qualcomm's Hexagon NPU; not yet on %s", m.Name, e.NPU.Format)
 	}
 	ctx := chat.WithModel(e.Ctx, base)
-	as, err := flux2klein.NPUAspects(m, "apple", flux2klein.NPUGeneration("apple"))
+	// every size and edit of models.yaml npu.apple: the export pinned for its slot unless a setting
+	// names the DiT's format, which a build makes
+	s, err := ming.AppleSlotSetup(m, flux2klein.NPUGeneration("apple"), filepath.Join(chat.ModelsDir(), "Ming-Image"), m.Settings[imagegen.SettingDitFormat])
 	if err != nil {
-		return f, err
+		return f, fmt.Errorf("ai/imagegen: %w", err)
 	}
-	sizes := aspect.SizesOf(as)
-	edits, err := mingEdits(m)
-	if err != nil {
-		return f, err
-	}
-	dir, err := ming.Prepare(ctx, ming.Setup{Dir: filepath.Join(chat.ModelsDir(), "Ming-Image"), Repo: base.Repo, Name: base.Name,
-		ConvertOptions: ming.ConvertOptions{Image: ming.ImageOptions{DitFormat: m.Settings[imagegen.SettingDitFormat], Sizes: sizes, Edits: edits}}, Log: e.Log})
+	s.Repo, s.Name, s.Log = base.Repo, base.Name, e.Log
+	dir, err := ming.Prepare(ctx, s)
 	if err != nil {
 		return f, err
 	}
@@ -244,33 +249,28 @@ func prepareMingNE(e airole.PrepareEnv) (f airole.Files, err error) {
 	return f, nil
 }
 
-// mingEdits are the sizes of m's edits on Apple's (models.yaml npu.apple edits): Ming edits from
-// one reference of the picture's size ("1") alone.
-func mingEdits(m chat.Model) ([][2]int, error) {
-	es, err := flux2klein.NPUEdits(m, "apple", flux2klein.NPUGeneration("apple"))
-	if err != nil {
-		return nil, err
-	}
-	var out [][2]int
-	for _, e := range es {
-		if len(e.Refs) != 1 || len(e.Refs[0]) != 1 || e.Refs[0][0] != 1 {
-			return nil, fmt.Errorf("ai/imagegen: %s edits from one reference of the picture's size (\"1\"); models.yaml npu.apple edits names %v at %d x %d", m.Name, e.Refs, e.Width, e.Height)
-		}
-		out = append(out, [2]int{e.Width, e.Height})
-	}
-	return out, nil
-}
-
 // mingNEFam draws with Ming-Image.
 type mingNEFam struct {
 	g *generator
 	m *ming.NEModel
+	// qnn is an export for Qualcomm's Hexagon NPU, whose programs compile as they first load:
+	// Warm draws text to image (an edit's programs compile at its first picture)
+	qnn bool
 }
 
 func loadMingNE(ctx context.Context, g *generator, f airole.Files, e airole.LoadEnv) (family, error) {
 	dir := f.Path("export")
-	var err error
-	if g.dev, _, err = llm.OpenDevice(ctx, llm.BackendCoreAI, e.Cache, placement(e)); err != nil {
+	_, qnn, err := ming.ReadQNNInfo(filepath.Join(dir, ming.ImageDir))
+	if err != nil {
+		return nil, err
+	}
+	vendor := "apple"
+	if qnn {
+		vendor = "qualcomm"
+		if g.dev, err = openQNN(ctx, e); err != nil {
+			return nil, err
+		}
+	} else if g.dev, _, err = llm.OpenDevice(ctx, llm.BackendCoreAI, e.Cache, placement(e)); err != nil {
 		return nil, err
 	}
 	m, err := ming.OpenNE(g.dev, dir, g.log)
@@ -285,7 +285,7 @@ func loadMingNE(ctx context.Context, g *generator, f airole.Files, e airole.Load
 	default:
 		return nil, fmt.Errorf("ai/imagegen: %s's setting %s is on or off, not %q", g.name, imagegen.SettingDitAhead, v)
 	}
-	as, err := flux2klein.NPUAspects(g.model, "apple", flux2klein.NPUGeneration("apple"))
+	as, err := flux2klein.NPUAspects(g.model, vendor, flux2klein.NPUGeneration(vendor))
 	if err != nil {
 		return nil, err
 	}
@@ -299,10 +299,13 @@ func loadMingNE(ctx context.Context, g *generator, f airole.Files, e airole.Load
 			g.editRefs[s] = [][]int{{1}}
 		}
 	}
-	return &mingNEFam{g: g, m: m}, nil
+	return &mingNEFam{g: g, m: m, qnn: qnn}, nil
 }
 
 func (x *mingNEFam) warm(ctx context.Context, r *run) error {
+	if x.qnn {
+		r.o.References = nil
+	}
 	sig := ming.Sigmas(ming.Steps, (r.size.X/16)*(r.size.Y/16))
 	return x.drawSteps(ctx, r, 1, sig)
 }

@@ -13,6 +13,56 @@ import "math"
 // doubled are Values times 2, integers.
 var doubled = [16]int8{0, 1, 2, 3, 4, 6, 8, 12, 0, -1, -2, -3, -4, -6, -8, -12}
 
+// int8ShiftLUT[d][nib] holds round(doubled[nib] * 8 / 2^d) as a signed int8 stored in byte,
+// for block exponent difference d = eMax - e[b] in [0, 6]. Values for d <= 3 are exact.
+var int8ShiftLUT = [7][16]byte{
+	{0, 8, 16, 24, 32, 48, 64, 96, 0, 248, 240, 232, 224, 208, 192, 160},
+	{0, 4, 8, 12, 16, 24, 32, 48, 0, 252, 248, 244, 240, 232, 224, 208},
+	{0, 2, 4, 6, 8, 12, 16, 24, 0, 254, 252, 250, 248, 244, 240, 232},
+	{0, 1, 2, 3, 4, 6, 8, 12, 0, 255, 254, 253, 252, 250, 248, 244},
+	{0, 1, 1, 2, 2, 3, 4, 6, 0, 255, 255, 254, 254, 253, 252, 250},
+	{0, 0, 1, 1, 1, 2, 2, 3, 0, 0, 255, 255, 255, 254, 254, 253},
+	{0, 0, 0, 0, 1, 1, 1, 2, 0, 0, 0, 0, 255, 255, 255, 254},
+}
+
+// DequantizeInt8 converts a row's MXFP4 blocks w (16 bytes/block) and scales e (1 byte/block)
+// into per-row signed int8 values in dst (32 bytes/block) and returns the row scale such that
+// int8(dst[i]) * rowScale approximates the row's float32 values.
+func DequantizeInt8(dst, w, e []byte) float32 {
+	nb := len(e)
+	if nb == 0 {
+		return 0
+	}
+	var eMax byte
+	for _, eb := range e {
+		if eb > eMax {
+			eMax = eb
+		}
+	}
+	if eMax == 0 {
+		clear(dst[:nb*Block])
+		return 0
+	}
+	if haveKernel && dequantInt8Kernel(dst, w, e, eMax) {
+		return scale(eMax) * (1.0 / 16.0)
+	}
+	for b, eb := range e {
+		d := int(eMax) - int(eb)
+		out := dst[b*Block : (b+1)*Block]
+		if d >= len(int8ShiftLUT) {
+			clear(out)
+			continue
+		}
+		lut := &int8ShiftLUT[d]
+		blk := w[b*16 : (b+1)*16]
+		for j, by := range blk {
+			out[2*j] = lut[by&15]
+			out[2*j+1] = lut[by>>4]
+		}
+	}
+	return scale(eMax) * (1.0 / 16.0)
+}
+
 // Vec is a vector quantized for Dot: int8 values by blocks, each block's 16 even values then its
 // 16 odd ones (the order of a block's low and high nibbles), and each block's scale.
 type Vec struct {

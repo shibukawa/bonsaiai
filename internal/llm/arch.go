@@ -66,23 +66,11 @@ type Param struct {
 	Name, Default, Usage string
 }
 
-// Formatter is a Model whose weight format, when none is given, depends on the checkpoint rather
-// than the architecture alone; an empty Format takes the architecture's.
-type Formatter interface {
-	Format() string
-}
-
-// IntelFormatter is a Model whose weight format for Intel's NPU, when none is given, depends on
-// the checkpoint; an empty IntelFormat takes the architecture's.
-type IntelFormatter interface {
-	IntelFormat() string
-}
-
-// DefaultFormat is the weight format to use for m when none is given.
+// DefaultFormat is the weight format to use for m when none is given: the architecture's. A
+// model of the definitions takes its recipe's (model-recipes.yaml apple.convert format,
+// chat.RecipeValue), which say what each model's weights take; this is for a conversion of no
+// recipe (by hand, or a checkpoint of no model of the definitions).
 func (a *Arch) DefaultFormat(m Model) string {
-	if f, ok := m.(Formatter); ok && f.Format() != "" {
-		return f.Format()
-	}
 	if a.Format == "" {
 		return "lut4"
 	}
@@ -96,9 +84,6 @@ func (a *Arch) DefaultFormatFor(m Model, backend string) string {
 	}
 	if backend != "intel" {
 		return a.DefaultFormat(m)
-	}
-	if f, ok := m.(IntelFormatter); ok && f.IntelFormat() != "" {
-		return f.IntelFormat()
 	}
 	if a.IntelFormat != "" {
 		return a.IntelFormat
@@ -299,6 +284,13 @@ type HostDerived interface {
 	// Derive writes the derived checkpoint of the Hugging Face repository repo (OWNER/NAME)
 	// into dir, unless dir has it whole.
 	Derive(ctx context.Context, repo, dir string, log io.Writer) error
+}
+
+// DeriveVersioned is a HostDerived model whose derived checkpoint has changed since its first
+// (Qwen4-35B-A3B's 2: the sparse attention's indexer kept): DeriveVersion is in the checkpoint's
+// key, not in those of what is made from it (the experts' packs, the n-gram table).
+type DeriveVersioned interface {
+	DeriveVersion() int
 }
 
 // CheckpointPath is Weights read from a file on disk: its path (a safetensors file, or a sharded

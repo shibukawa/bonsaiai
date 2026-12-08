@@ -2,8 +2,10 @@ package chat
 
 import (
 	"context"
+	amdtools "github.com/shibukawa/bonsaiai/tools/amd"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -30,27 +32,28 @@ func TestAMDSuffix(t *testing.T) {
 // The built-in definitions' amd_export: an exporter's model first, and the export names the
 // exports made by hand have (Qwen3.5's small models in q6, the others in q4).
 func TestAMDExportRecipes(t *testing.T) {
-	models := map[string]bool{"lfm3": true, "lfm3vl": true, "lfm3audio": true, "lfm3omni": true, "gemma4": true,
-		"plamo3": true, "qwen35": true, "qwen35moe": true, "gptoss": true, "ouro": true, "d1": true, "d1omni": true, "qwen3": true, "qwen2": true, "lfm2moe": true}
-	want := map[string]string{"LFM3-1.7B": "-q4", "Qwen3.5-0.8B": "-q6", "Qwen3.5-2B": "-q6", "Qwen3.5-4B": "-q4",
+	want := map[string]string{"LFM3-1.7B": "-q4",
 		"plamo-3-translate-2b": "-q4", "gemma-4-E2B-it": "-q4", "gpt-oss-20b": "-p16",
-		"Qwen3.6-35B-A3B": "-q4-p32"}
+		"Qwen4-35B-A3B": "-q4-p48"}
 	for _, m := range Catalog {
 		if len(m.AMDExport) == 0 {
 			continue
 		}
-		if !models[m.AMDExport[0]] {
-			t.Errorf("%s: amd_export starts with %q, not a model of iron_export_lm.py", m.Name, m.AMDExport[0])
+		// MODULE:NAME, a module of tools/amd whose hooks make NAME (iron_export_lm.py's protocol)
+		module, name, _ := strings.Cut(m.AMDExport[0], ":")
+		src, err := amdtools.Read(module + ".py")
+		if err != nil || name == "" || !strings.Contains(string(src), "def bonsaiai_model(") || !strings.Contains(string(src), `"`+name+`"`) {
+			t.Errorf("%s: amd_export starts with %q, no MODULE:NAME of tools/amd whose bonsaiai_model makes NAME", m.Name, m.AMDExport[0])
 		}
 		if w, ok := want[m.Name]; ok && !strings.HasSuffix(AMDExportDir(m), m.Name+".amd-npu2"+w) {
 			t.Errorf("%s: export %s, want the suffix %s", m.Name, AMDExportDir(m), w)
 		}
 	}
 	// gpt-oss-20b: 16 places a layer on 16 GB (an export of its own), every expert from 24 GB
-	if m, _ := Lookup("Qwen3.6-35B-A3B"); !strings.HasSuffix(AMDExportDir(m.On(16)), "Qwen3.6-35B-A3B.amd-npu2-q4-p32") ||
-		!strings.HasSuffix(AMDExportDir(m.On(24)), "Qwen3.6-35B-A3B.amd-npu2-q4-p128") ||
-		!strings.HasSuffix(AMDExportDir(m.On(64)), "Qwen3.6-35B-A3B.amd-npu2-q4") || m.Machine != 16 {
-		t.Errorf("Qwen3.6-35B-A3B: machine %d, on 16 GB %s, on 24 GB %s, on 64 GB %s", m.Machine, AMDExportDir(m.On(16)),
+	if m, _ := Lookup("Qwen4-35B-A3B"); !strings.HasSuffix(AMDExportDir(m.On(16)), "Qwen4-35B-A3B.amd-npu2-q4-p48") ||
+		!strings.HasSuffix(AMDExportDir(m.On(24)), "Qwen4-35B-A3B.amd-npu2-q4-p192") ||
+		!strings.HasSuffix(AMDExportDir(m.On(64)), "Qwen4-35B-A3B.amd-npu2-q4") || m.Machine != 16 {
+		t.Errorf("Qwen4-35B-A3B: machine %d, on 16 GB %s, on 24 GB %s, on 64 GB %s", m.Machine, AMDExportDir(m.On(16)),
 			AMDExportDir(m.On(24)), AMDExportDir(m.On(64)))
 	}
 	if m, _ := Lookup("gpt-oss-20b"); !strings.HasSuffix(AMDExportDir(m.On(16)), "gpt-oss-20b.amd-npu2-p16") ||
@@ -67,6 +70,7 @@ func TestAMDExportRecipes(t *testing.T) {
 func TestFindAMDExport(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home) // the home on Windows
 	m := Model{Name: "X", AMDExport: []string{"lfm3", "--q4", "--mlp", "q6"}}
 	if d := FindAMDExport(m); d != "" {
 		t.Fatalf("none: %s", d)
@@ -120,7 +124,11 @@ func TestRunIRONStaleDone(t *testing.T) {
 	os.WriteFile(filepath.Join(out, "f"), []byte("old"), 0o644)
 	os.WriteFile(out+".done", nil, 0o644)
 	// "python" writes the export: $1 is the script, $2 the directory it writes
-	python := []string{"/bin/sh", "-c", `mkdir -p "$2" && printf new > "$2/f"`, "sh"}
+	sh, err := exec.LookPath("sh") // /bin/sh; Git's on Windows
+	if err != nil {
+		t.Skip("no sh")
+	}
+	python := []string{sh, "-c", `mkdir -p "$2" && printf new > "$2/f"`, "sh"}
 	if err := RunIRON(context.Background(), python, "m", "iron_export_lm.py", []string{ExportOut}, out, io.Discard, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -140,6 +148,7 @@ func TestAMDExportOfSourcesFirst(t *testing.T) {
 	ctx := context.Background()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home) // the home on Windows
 	t.Setenv(IRONEnv, filepath.Join(t.TempDir(), "no-iron"))
 	share := t.TempDir()
 	if _, err := withSources(t, []string{"file://" + filepath.ToSlash(share) + "?writeback=true"}); err != nil {

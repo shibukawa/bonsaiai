@@ -15,6 +15,7 @@ import (
 	"github.com/shibukawa/bonsaiai/ai/flow"
 	"github.com/shibukawa/bonsaiai/internal/airole"
 	"github.com/shibukawa/bonsaiai/internal/cache"
+	"github.com/shibukawa/bonsaiai/internal/catalog"
 	"github.com/shibukawa/bonsaiai/internal/chat"
 	"github.com/shibukawa/bonsaiai/internal/llm"
 	"github.com/shibukawa/bonsaiai/modelstore"
@@ -67,7 +68,9 @@ func (f *fakes) role(name, feature string, kinds ...chat.Kind) *airole.Role {
 
 // ownDefinitions keeps the machine's and the user's definition files, memory choices, model
 // policy and accepted licenses out of a test, and makes the NPU Intel's whatever the machine
-// has: its programs need no device to be planned for.
+// has: its programs need no device to be planned for. The machine is no Mac of Apple's chips
+// either, so that no model is left out for this Mac's chip (models.yaml not_on: an M1 picks no
+// plamo-3-translate-8b).
 func ownDefinitions(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", dir)
@@ -77,10 +80,11 @@ func ownDefinitions(t *testing.T) {
 	t.Setenv(chat.MemoryEnv, "")
 	t.Setenv(chat.LicenseEnv, "")
 	t.Setenv(llm.BackendEnv, llm.BackendIntel)
-	saved := chat.SystemModelsFile
+	saved, chip := chat.SystemModelsFile, catalog.ChipName
 	chat.SystemModelsFile = func() string { return "" }
+	catalog.ChipName = func() string { return "" }
 	t.Cleanup(func() {
-		chat.SystemModelsFile = saved
+		chat.SystemModelsFile, catalog.ChipName = saved, chip
 		cache.SetRoot("")
 		chat.LoadModels(nil, false, nil)
 	})
@@ -115,7 +119,7 @@ func TestPlanRunOpen(t *testing.T) {
 	if p.DownloadBytes() <= 0 || p.MemoryGB() <= 0 {
 		t.Errorf("download %d bytes, %.1f GB running: the definitions have both", p.DownloadBytes(), p.MemoryGB())
 	}
-	if n := p.Need(); len(n.Models) != 2 || n.DownloadBytes != p.DownloadBytes() || n.FreeBytes != n.DownloadBytes+n.DiskBytes {
+	if n := p.Need(); len(n.Models) != 2 || n.DownloadBytes != p.DownloadBytes() || n.FreeBytes != max(n.DownloadBytes, n.DiskBytes) {
 		t.Errorf("need of an empty store: %+v", n)
 	}
 	if ls := p.Licenses(); len(ls) != 2 || !strings.HasPrefix(ls[0].URL, "https://huggingface.co/") || !ls[0].Accepted {
@@ -137,7 +141,7 @@ func TestPlanRunOpen(t *testing.T) {
 	}
 	// the two download together: their conversions are in the order the downloads end
 	slices.Sort(lines)
-	if len(lines) != 2 || lines[0] != "converting plamo-3-translate-0.8b" || lines[1] != "converting whisper-large-v3-turbo" {
+	if len(lines) != 2 || lines[0] != "converting cohere-transcribe-2.0-nano" || lines[1] != "converting plamo-3-translate-0.8b" {
 		t.Errorf("progress lines %q", lines)
 	}
 	if !p.Ready() || p.Compiled() {
@@ -182,8 +186,8 @@ func TestPlanRunOpen(t *testing.T) {
 	if p3, err := app.Plan(ctx); err != nil || !p3.Compiled() {
 		t.Errorf("third plan: %v, %+v", err, p3)
 	}
-	// a plan for 16 GB picks a larger translation model: to prepare
-	if p, err := NewApp("big", tr).Memory(16).withStore(app.Store).Plan(ctx); err != nil || p.Ready() || p.Items[0].Model == "plamo-3-translate-0.8b" {
+	// a plan for 24 GB picks a larger translation model: to prepare
+	if p, err := NewApp("big", tr).Memory(24).withStore(app.Store).Plan(ctx); err != nil || p.Ready() || p.Items[0].Model == "plamo-3-translate-0.8b" {
 		t.Errorf("plan for 16 GB: %v, %+v", err, p)
 	}
 	// a role whose Prepare now makes more (its Revision) prepares again what an earlier one made
@@ -239,13 +243,13 @@ func TestPlanRunOpen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if b, _ := stt.Get(ctx, rt); a != b || f.loads != 1 || a.name != "whisper-large-v3-turbo" {
+	if b, _ := stt.Get(ctx, rt); a != b || f.loads != 1 || a.name != "cohere-transcribe-2.0-nano" {
 		t.Errorf("loaded %d times (%p, %p), want once", f.loads, a, b)
 	}
 	if _, err := tts.Get(ctx, rt); err == nil || !strings.Contains(err.Error(), "not one of test's models") {
 		t.Errorf("a use the app did not register: %v", err)
 	}
-	if l := rt.Loaded(); len(l) != 1 || l[0].Use != "transcribe" || l[0].Model != "whisper-large-v3-turbo" || l[0].MemoryGB <= 0 {
+	if l := rt.Loaded(); len(l) != 1 || l[0].Use != "transcribe" || l[0].Model != "cohere-transcribe-2.0-nano" || l[0].MemoryGB <= 0 {
 		t.Errorf("loaded %+v", l)
 	}
 	// released and loaded again
@@ -553,8 +557,8 @@ func TestLineUpByMemory(t *testing.T) {
 			t.Errorf("on %d GB: %s as %s, want %s as translate", machine, it.Model, it.Use, want)
 		}
 	}
-	if it := model(Define[*fakeModel](role, "translate"), 16); it.Model != "plamo-3-translate-8b" {
-		t.Errorf("the use alone on 16 GB: %s, want the definitions' pick (the 8B)", it.Model)
+	if it := model(Define[*fakeModel](role, "translate"), 24); it.Model != "plamo-3-translate-8b" {
+		t.Errorf("the use alone on 24 GB: %s, want the definitions' pick (the 8B)", it.Model)
 	}
 	if why := model(tr, 16).Why; !strings.Contains(why, "plamo3translate:2b on machines of 16 GB and up, by the app") {
 		t.Errorf("why on 16 GB: %q", why)
@@ -615,17 +619,19 @@ func TestUsableMemory(t *testing.T) {
 	}
 	ownDefinitions(t)
 	var f fakes
-	stt := Define[*fakeModel](f.role("transcribe", "", chat.KindTranscribe), "transcribe")
+	// the transcriber nano: the 16 GB pick, Cohere Transcribe's 2B, takes 3.4 GB on AMD's NPU, and
+	// with the 2B translator and the speech it is over the 9 GB there is (as on such a machine)
+	stt := Define[*fakeModel](f.role("transcribe", "", chat.KindTranscribe), "transcribe").At(16, "cohere-transcribe:2.0-nano")
 	tr := Define[*fakeModel](f.role("translate", "translation", chat.KindChat), "translate")
 	tts := Define[*fakeModel](f.role("speak", "", chat.KindSpeech), "speech")
 	store := testStore(t)
-	// on 16 GB the translator alone is the 8B: with the other two, over the 9 GB there is
-	alone, err := NewApp("alone", stt, tr, tts).Memory(16).withStore(store).Plan(context.Background())
+	// on 16 GB the 8B translator with the other two is over the 9 GB there is
+	alone, err := NewApp("alone", stt, tr.At(16, "plamo3translate:8b"), tts).Memory(16).withStore(store).Plan(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if alone.UsableGB() != 9 || alone.Fits() {
-		t.Errorf("the uses' own picks on 16 GB: %.1f GB of %.0f, fits %v; want over", alone.MemoryGB(), alone.UsableGB(), alone.Fits())
+		t.Errorf("the 8B with the others on 16 GB: %.1f GB of %.0f, fits %v; want over", alone.MemoryGB(), alone.UsableGB(), alone.Fits())
 	}
 	lined, err := NewApp("lined", stt, tr.At(16, "plamo3translate:2b"), tts).Memory(16).withStore(store).Plan(context.Background())
 	if err != nil {
@@ -929,7 +935,8 @@ func TestPlanDownloadWithCheckpoint(t *testing.T) {
 	}
 }
 
-// TestNeed: Need counts the models that are not here, a model two uses pick once.
+// TestNeed: Need counts the models that are not here, a model two uses pick once; of each, the
+// larger of its download and what it keeps is free at once.
 func TestNeed(t *testing.T) {
 	p := &Plan{Items: []Item{
 		{Use: "a", Model: "m1", Download: 100, Disk: 50},
@@ -938,7 +945,7 @@ func TestNeed(t *testing.T) {
 		{Use: "d", Model: "m3", Disk: 30},
 	}}
 	n := p.Need()
-	if len(n.Models) != 2 || n.Models[0] != "m1" || n.Models[1] != "m3" || n.DownloadBytes != 100 || n.DiskBytes != 80 || n.FreeBytes != 180 {
+	if len(n.Models) != 2 || n.Models[0] != "m1" || n.Models[1] != "m3" || n.DownloadBytes != 100 || n.DiskBytes != 80 || n.FreeBytes != 130 {
 		t.Errorf("need %+v", n)
 	}
 	if p.DownloadBytes() != 100 || p.DiskBytes() != 87 {

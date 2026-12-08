@@ -20,24 +20,20 @@ func TestPick(t *testing.T) {
 		{"PLaMo-3-Translate", 4, "plamo-3-translate-0.8b"}, // folded: case, '-'
 		{"plamo3translate:2B", 4, "plamo-3-translate-2b"},  // a tag wins over the memory
 		{"plamo3translate:0.8b", 64, "plamo-3-translate-0.8b"},
-		{"translate", 16, "plamo-3-translate-8b"},
+		{"translate", 16, "plamo-3-translate-0.8b"},
+		{"translate", 24, "plamo-3-translate-8b"},
 		{"translate:0.8b", 16, "plamo-3-translate-0.8b"},
 		{"translation", 4, "plamo-3-translate-0.8b"},
 		{"chat", 8, "LFM3-1.7B"},
 		{"chat", 16, "gemma-4-E2B-it"},
-		{"chat", 24, "gemma-4-E4B-it"},
-		{"chat", 128, "gemma-4-E4B-it"},
+		{"chat", 24, "gemma-4-E2B-it"},
+		{"chat", 128, "gemma-4-E2B-it"},
 		{"chat", 4, "LFM3-1.7B"}, // none fits: the smallest
-		{"chat:e4b", 8, "gemma-4-E4B-it"},
-		{"gemma4", 16, "gemma-4-E2B-it"}, // MODEL.md: E4B from 24 GB
-		{"gemma4", 24, "gemma-4-E4B-it"},
+		{"gemma4", 16, "gemma-4-E2B-it"},
+		{"gemma4", 24, "gemma-4-E2B-it"},
 		{"audio", 8, "LFM3-Audio-2B"},
 		{"audio", 16, "LFM3-Omni-2B"},
 		{"embed", 16, "plamo-embedding-1b"},
-		{"qwen3.5", 8, "Qwen3.5-2B"}, // 2.2 GB: for 8 GB too (the 0.8B by its tag)
-		{"qwen3.5", 16, "Qwen3.5-2B"},
-		{"qwen3.5", 24, "Qwen3.5-4B"},
-		{"qwen35:4b", 16, "Qwen3.5-4B"},
 		// memory tags: MODEL.md's columns, whatever this machine has
 		{"plamo3translate:8g", 64, "plamo-3-translate-0.8b"},
 		{"plamo3translate:16g", 8, "plamo-3-translate-8b"},
@@ -45,7 +41,7 @@ func TestPick(t *testing.T) {
 		{"plamo3translate:8b", 8, "plamo-3-translate-8b"},
 		{"plamo3translate:4g", 64, "plamo-3-translate-0.8b"},
 		{"chat:16GB", 8, "gemma-4-E2B-it"},
-		{"chat:24g", 8, "gemma-4-E4B-it"},
+		{"chat:24g", 8, "gemma-4-E2B-it"},
 		{"gemma4:8g", 64, "gemma-4-E2B-it"},
 	} {
 		m, why, ok, err := Pick(c.name, c.machine)
@@ -101,7 +97,7 @@ func TestMachineMemory(t *testing.T) {
 }
 
 func TestRouteByFamily(t *testing.T) {
-	t.Setenv(MemoryEnv, "16")
+	t.Setenv(MemoryEnv, "24") // translate picks the 8B from 24 GB
 	names := []string{"LFM3-1.7B", "plamo-3-translate-8b"}
 	if i, _, msg := route("translate", names, nil, KindChat, ""); i != 1 {
 		t.Errorf("translate: %d %s", i, msg)

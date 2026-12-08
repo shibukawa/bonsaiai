@@ -47,7 +47,7 @@ func TestClone(t *testing.T) {
 	if got, _ := os.ReadFile(b); !bytes.Equal(got, data) {
 		t.Fatal("the clone's bytes changed")
 	}
-	if fi, _ := os.Stat(b); fi.Mode().Perm() != 0o600 || !fi.ModTime().Equal(old) {
+	if fi, _ := os.Stat(b); (fi.Mode().Perm() != 0o600 && runtime.GOOS != "windows") || !fi.ModTime().Equal(old) {
 		t.Errorf("the clone's mode is %v and time %v, want 0600 and %v", fi.Mode().Perm(), fi.ModTime(), old)
 	}
 	if left, _ := filepath.Glob(filepath.Join(dir, ".*")); len(left) > 0 {

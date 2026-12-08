@@ -6,7 +6,7 @@ How the DiTs, VAEs and text encoders of the image models run on AMD XDNA 2 throu
 
 ## Graph exports
 
-- An image model is exported as IRON graphs, input to output (`tools/amd/iron_graph.py`, Go `iron.Graph` in `internal/llm/iron/graph.go`), not as the LLMs' decode/prompt programs. Exporters: `tools/amd/iron_anima.py`, `iron_flux2klein.py`, `iron_flux3klein.py`; shared pieces in `iron_dit.py` (`Checkpoint`, `qparam`, `head_perm`, `rope_angles`, `share_banks`, `VaeStage`, `timestep_sinusoid`, `text_linear`) and FLUX.1's VAE in `iron_chroma_parts.py` (`FluxVaeStage`; the rest of it, T5, was Chroma1's, removed: [not-adopted/chroma1.md](../not-adopted/chroma1.md)). The export directory is `NAME.amd-npu2` with `model.json` and a manifest.
+- An image model is exported as IRON graphs, input to output (`tools/amd/iron_graph.py`, Go `iron.Graph` in `internal/llm/iron/graph.go`), not as the LLMs' decode/prompt programs. Exporters: `tools/amd/iron_anima.py`, `iron_flux2klein.py`, `iron_flux3klein.py`; shared pieces in `iron_dit.py` (`Checkpoint`, `qparam`, `head_perm`, `rope_angles`, `share_banks`, `VaeStage`, `timestep_sinusoid`, `text_linear`) and FLUX.1's VAE in `iron_flux_vae.py` (`FluxVaeStage`, FLUX's VAE; once part of Chroma1's `iron_chroma_parts.py`, whose T5 was removed: [not-adopted/chroma1.md](../not-adopted/chroma1.md)). The export directory is `NAME.amd-npu2` with `model.json` and a manifest.
 - **Weight banks** (`variants`): one ELF holds several banks; a DiT's blocks are one graph of a few blocks and one bank per group (Anima: 28 blocks = a 4-block graph × 7 banks).
 - **`SwapVariants`** (default): one bank is allocated and each group's image is read into it before the group runs (the arena puts weights first, scratch after; nothing in scratch survives a call). Anima 1024²: pinned peak 3445 → 1236 MiB for +2 % time, the same bytes. Always on (`--resident-dit`, every bank kept, was removed 2026-11-26: NPU machines are short of memory). The text encoders (Qwen3, T5, Qwen3-VL) are grouped the same way.
 - **Prefetch** (`iron.GraphOptions.Prefetch`): a second bank; after `Use(i)` group i+1 is read in the background, and the next `Use` swaps banks. Used when the DiT stage plus the second bank plus a 384 MiB margin (`anima.prefetchMargin`: programs and control code pin memory too) stays under the VAE's peak, or under `anima.PrefetchFloor` (2 GiB). Anima hides only 0.1 of 0.5 s a step: the read and the NPU share the memory bandwidth.
@@ -36,6 +36,8 @@ How the DiTs, VAEs and text encoders of the image models run on AMD XDNA 2 throu
 ## DiT blocks
 
 Measured on Anima's 4-block graph (1024², before the changes below): attention 48 %, GEMMs 29 %, elementwise 30 % (mostly bandwidth, ~58 GB/s), adaLN 1 %. Elementwise ops cost 0.6–0.8 ms each at 4096 × 2048; IRON's exact GELU 5.2 ms stood out.
+
+Now (2026-12-03, a block cut after each stage, `tools/amd/probes/anima_blockcuts.py`; 1024², one block 113 ms, 623 GFLOP, 5.5 TFLOPS): the self-attention 58.5 ms (52 %, 2.35 TFLOPS), the projections and MLP with their gates and residuals 35.3 (31 %; the GEMMs 12–18 TFLOPS: q, k, v 5.6, MLP 7.5 and 11.2), norms and elementwise 15.6 (14 %; GELU over 4096 × 8192 6.2), the cross-attention 3.9 (3 %). The sum of the stages is the whole block's within 0.6 ms.
 
 - **Weights packed as bfp16 on the host** (`iron_q4.bfp16_pack`, `bfp16_linear`, format `bfp16`; default for every DiT's blocks): MEDIUM GEMMs round bf16 weights to bfp16 on every call, and q8 also dequantizes each step; packing at export into the `bfp16ebs8` layout `flm.ProjectionGEMM` reads removes both. One MLP: q8 25.9, bf16 23.0, bfp16 18.5 ms; error as bf16's. 9 bits a weight (q8 8.5). The packer and the GEMM must get the same `pack_b` tile_n 64, k tile 512 (384/256/128 when K is not a multiple), ct_k 128, or the order silently breaks. Registered as block-typed weights (`bfp16_operand`). Costs: export time (Anima DiT 45 s → 3 min 18 s; `bfp.encode` serial); `graph.reference()` cannot read packed B, so `--check` needs an export with `--proj bf16`. Embeddings, adaLN and the final layer stay bf16.
 - **GELU** (`iron_gelu.GELUEven`, `kernels/gelu_even.cc`, `--dit-gelu even`): IRON's tanh table with the argument in float32 (x² exact, the coefficient as two bf16 limbs), rounded to nearest even: 1.76 ms vs the exact kernel's 5.2. Chroma1 (trained on tanh GELU, removed) used it too.
@@ -97,7 +99,8 @@ Padding changes nothing: a 2:3 FLUX.2 picture at 4608 and 5120 rows is byte-iden
 | Turbo rectangles | 31–32 s | 2.04–2.11 GiB |
 | Aesthetic 1024², 25 steps, CFG | 2 min 22–23 s, 2.71 kJ | 2.14 GiB |
 
-- Energy: Turbo 1024² 572–615 J (package, `BONSAIAI_ENERGY`). Accuracy (Turbo 1024², diffusers fp32): latent cosine about 0.975–0.98.
+- A step (1024², 2026-12-03, `BONSAIAI_DEV=timing`): 3.27 s, of which the seven `dit_blocks` commands 3.19 s (455 ms each, 97 %), `dit_in` 2.4 ms, `dit_out` 3.0 ms, the host about 80 ms (copies 2 ms a call). A group's weights (333.5 MB) are read again each call, 18 ms from the page cache and 4 ms of sync, behind the group before (prefetch): `Use` waits 0.01 ms. The NPU's computation bounds it, not memory bandwidth (the weights 0.7 GB/s). Text 0.91 s (load 0.35, five commands 0.44), VAE 4.17 s (commands 2.41, the stages' loads and closes 1.0).
+- Energy: Turbo 1024² 572–615 J (package, `BONSAIAI_ENERGY`); 2026-12-03 565 J by PPT sampled every 20 ms, the DiT 500 J at 18.7 W (idle 4.6 W). Memory the same day: NPU 1126 MiB (text), 1138 (DiT: the group bank 485 MB twice for the prefetch), 1237 (VAE), the process 183 MiB at most, the sum 1.31 GiB. Accuracy (Turbo 1024², diffusers fp32): latent cosine about 0.975–0.98.
 - models.yaml's AMD memory 3.5 GB (NPU peak 2.4 GiB in the VAE + process 0.9 GiB).
 
 ### Chroma1-Flash, Chroma1-HD (removed)
@@ -114,7 +117,7 @@ Removed on 2026-11-24: the DiT, the text mask, the export and its numbers are in
 | dit_in | x_embedder (picture and reference rows) | 1 a step |
 | doubles, singles | 1 double × 5 groups, 2 singles × 10 groups | 15 groups a step |
 | dit_out | norm_out, proj_out (picture rows) | 1 a step |
-| vae/s0..s9 | decoder (`iron_chroma_parts.FluxVaeStage`; s0's 1 × 1 is post_quant_conv) | 1 a picture |
+| vae/s0..s9 | decoder (`iron_flux_vae.FluxVaeStage`; s0's 1 × 1 is post_quant_conv) | 1 a picture |
 | vae_enc/s0..s5 | encoder; conv_out and quant_conv folded into one conv, the mean's 32 channels only | 1 a reference |
 
 - DiT: width 3072, 24 heads × 128, no biases, SwiGLU MLP (3×), three modulation linears shared by every block; RoPE 4 axes × 32 (reference index, row, column, text position), theta 2000.
@@ -155,7 +158,7 @@ Removed on 2026-11-24: the DiT, the text mask, the export and its numbers are in
 
 ### Ming-Image-0.2-Design
 
-- One export (`tools/amd/iron_ming_dit.py`, `internal/imagegen/ming`): the text encoder in `text/` (Ming's language model Ling, a 16B mixture of experts: `iron_bailing.py` through `iron_export_lm.py bailing`), the DiT (Z-Image's S3-DiT shape, 6.15B, 3840 wide, 30 heads of 128) and the VAE (Qwen-Image's decoder with a 4-channel head: iron_anima's, its head as wide as the checkpoint's).
+- One export (`tools/amd/iron_ming_dit.py`, `internal/imagegen/ming`): the text encoder in `text/` (Ming's language model Ling, a 16B mixture of experts: `iron_bailing.py` through `iron_export_lm.py iron_bailing:Bailing`), the DiT (Z-Image's S3-DiT shape, 6.15B, 3840 wide, 30 heads of 128) and the VAE (Qwen-Image's decoder with a 4-channel head: iron_anima's, its head as wide as the checkpoint's).
 - Text encoder: the prompt in Ming's chat template; hidden states 5, 12 and 20 of its tokens read after each chunk (`iron.Model.ChunkDone`, `bonsaiai_hidden<i>`). No head (512 zero rows). Experts q4nx in 4 places every layer shares (`--expert-places 4 --shared-places`: a prompt runs a layer at a time, so a layer's places need hold only a pass's slots; the decode step is refused), q, k, v q8, o_proj and layer 0's MLP q4. NPU 472 MiB, process 0.2 GB; the experts (8.9 GiB) read with O_DIRECT when chosen. See [moe](moe.md).
 - Connector: Ming's connector (Qwen2.5-1.5B over learned query rows) gives nearly the same 256 rows for every prompt (1–1.5 % apart); a picture drawn with another prompt's rows is the same picture. Fixed rows ship with the exporter (`tools/amd/data/ming_connector.bf16`, the mean over four prompts), so neither the query rows nor the connector run.
 - DiT graphs: `caption` (once a picture: cap_embedder of the connector rows, proj_directvlm of the hidden states with its 6144-wide RMSNorm's weight folded into the Linear, the two context refiners; a slot of 1024 rows, 256 + up to 768 prompt tokens), `dit_in`, `noise` (two noise refiners), `blocks` (30 blocks, two a bank, over [image rows, caption slot], keys packed as FLUX.3 klein's singles), `dit_out`. A block's four RMSNorms take their weights as inputs: the host's rows are the norms' weights times (1 + scale) or tanh(gate), from `time.f32`.
@@ -167,7 +170,7 @@ Removed on 2026-11-24: the DiT, the text mask, the export and its numbers are in
 - Edits (one reference, the ~1 MP sizes): the reference goes two ways, as in Ming. (1) The VAE's encoder (`vae_enc`, Qwen-Image's encoder stages) makes its latents, the second frame of the image rows every step (`edit_dit_in`, `edit_noise`, `edit_blocks`: 8192 image rows, on the same banks). (2) Ming's vision tower (Qwen2.5-VL's ViT, 32 blocks, bf16, `vision/`) makes its image tokens, which the text encoder reads before the instruction. Without (2) the text encoder guesses the picture from the words: a background-colour edit recoloured the title and the photo too. With it the edit keeps them, as Ming's own does.
 - Vision tower: `vit_in` (the patch Linear), `vit_blocks` (8 blocks a bank variant: 7 attend within each 112-pixel window, 64 rows; the 8th over every patch) and `vit_out` (the merger and linear_proj in pieces of at most 2560 out-features: a full-precision GEMM wider than about 2048 runs out of a shim tile's buffer descriptors). Heads of 80 are padded to 128 (IRON's MHA takes multiples of 64), with rotate_half's pairs (i, i + 40) at IRON's RoPE pairs (i, i + 64). The host resizes the picture as Ming's processor does (to 896 then to the grid, bicubic) and puts the patches in window order, then the tokens back in order and L2-normalized. 3.6 s at 1024². Cosine against Ming's float32 output: 0.991 on average (Ming's own bf16 run: 0.987); 6 of 576 tokens fall below 0.8, about as many as in Ming's bf16 run.
 - Grids: Ming's processor makes about 451584 pixels in whole 28s. Here each side is whole windows of 112 pixels, nearest the drawn size's aspect: 48 × 48 patches at 1:1 (576 tokens), 64 × 40 at 2:3 (640 tokens, so the instruction gets about 80 tokens), 56 × 40 at 3:4 (560), 64 × 32 at 9:16 (512). A reference whose aspect differs from the size drawn is stretched to it, as the VAE's input is. Each size's vision graphs sit on the first size's banks (1.3 GB once).
-- Image tokens in the text encoder (`iron_export_lm.py bailing --images`): the router's logits are the text router's, then Ming's `image_gate`'s (512 columns). The host routes an image token by the second, with its own bias (`HostStep.ImageBias`, `iron.Model.ImageRows`). The host writes the tokens' rows into the embeddings' state in place of the patch tokens' (`iron.Model.ChunkStart`, `WriteBuffer`). A chunk's RoPE rows come from the host (`bonsaiai_rope_rows`): Ming's video_rope gives an image token (time, height, width) positions, each frequency taking one axis, and the text after the image goes on from the image's time + 1 (get_t_scale_rope_index). Hidden states against Ming's (CPU, float32, the same 613-token edit): 5 / 12 / 20 at 0.998 / 0.999 / 0.987 before the image, 0.991 / 0.983 / 0.945 on its tokens, 0.998 / 0.995 / 0.990 after. A text-only prompt gives the same picture to the byte as before (the same RoPE rows, the text router's columns).
+- Image tokens in the text encoder (`iron_export_lm.py iron_bailing:Bailing --images`): the router's logits are the text router's, then Ming's `image_gate`'s (512 columns). The host routes an image token by the second, with its own bias (`HostStep.ImageBias`, `iron.Model.ImageRows`). The host writes the tokens' rows into the embeddings' state in place of the patch tokens' (`iron.Model.ChunkStart`, `WriteBuffer`). A chunk's RoPE rows come from the host (`bonsaiai_rope_rows`): Ming's video_rope gives an image token (time, height, width) positions, each frequency taking one axis, and the text after the image goes on from the image's time + 1 (get_t_scale_rope_index). Hidden states against Ming's (CPU, float32, the same 613-token edit): 5 / 12 / 20 at 0.998 / 0.999 / 0.987 before the image, 0.991 / 0.983 / 0.945 on its tokens, 0.998 / 0.995 / 0.990 after. A text-only prompt gives the same picture to the byte as before (the same RoPE rows, the text router's columns).
 
 | | Time | NPU peak |
 |---|---|---|
@@ -182,13 +185,15 @@ Removed on 2026-11-24: the DiT, the text mask, the export and its numbers are in
 
 - Peak memory: every 0.1 s, `drm-total-memory` of the accel fd in `/proc/PID/fdinfo` (amdxdna's buffers) plus `RssAnon + RssShmem`; the max of the sum.
 - Energy: `BONSAIAI_ENERGY=10 bonsaiai-image …` (package joules by phase, idle subtracted). See [memory-and-power.md](memory-and-power.md).
+- Times: `BONSAIAI_DEV=timing` sums every 5 s each IRON command's run (`GRAPH:N`) and, as asides, the graphs' loads, weight reads (`bank read` from the page cache, `bank sync`), `Use`'s wait and the copies (`sync in`, `sync out`) with their GB/s; between runs is the host's time. bonsaiaid takes no client's `BONSAIAI_DEV`: run a bonsaiaid of your own with it (`BONSAIAI_DAEMON_SOCKET=/tmp/x.sock BONSAIAI_DEV=timing bonsaiaid serve`, and the same socket for bonsaiai-image); its standard error has the sums.
+- A block's operations: `tools/amd/probes/anima_blockcuts.py OUT` (in IRON's environment) exports a DiT block cut after each stage, random weights in the export's formats; `irongraph -runs 10 -check=false OUT/cutK` times each, the differences are the stages'.
 - No other user of `/dev/accel` (another session made a layer 52 → 500 ms). Measure with the page cache warm unless testing cold starts.
 
 ## Open
 
 - Anima's mid exponent against float32 (which is closer is unknown).
 - Anima: the cross-attention's K/V out of the step loop (0.7 % of the work), same-shaped VAE stages in one graph (`up_blocks.3`'s three ResBlocks; the VAE is ~12 % of Turbo).
-- The self-attention: P·V (bf16) and softmax balance; then a fixed max bound.
+- The self-attention (52 % of a block, 2.35 TFLOPS): P·V (bf16) and softmax balance; then a fixed max bound.
 - The projections' and MLP's GEMMs and norms (about 60 % of a block): kernel work.
 - `bfp.encode` in parallel (export time).
 - FLUX.2 references: cropping without reshaping, `@quarter` (the run handles it by length; encoder and flag missing).
@@ -201,7 +206,7 @@ Removed on 2026-11-24: the DiT, the text mask, the export and its numbers are in
 |---|---|
 | AIE2P's exp2 instruction | as fast as one limb, error 1.6× (FLUX.2 latent 0.9645 → 0.9629, 27.1 → 25.7 dB); 4× in Anima's MHA |
 | IRON's tanh GELU | the argument's bf16 products (0.4 % each) changed the clothes in a test picture |
-| x·sigmoid(2u) GELU with gpt-oss's `gl_exp32` | accurate to 2e-4 but as slow as the exact kernel (5.5 ms) |
+| x·sigmoid(2u) GELU with gpt-oss's exponential (`exp_limbs32`, formerly `gl_exp32`) | accurate to 2e-4 but as slow as the exact kernel (5.5 ms) |
 | `qkpv` for Anima | 1024² −5 % time, −12 % energy, but details moved further from the reference (chest's shape changed); every export would be remade |
 | Gate and residual (`x + y·g`) in one operator | 3 inputs exceed the core's 2 input DMA channels; a 2-core pipeline buys ~1 % |
 | adaLN folded into `dit_in` | ~1 % |

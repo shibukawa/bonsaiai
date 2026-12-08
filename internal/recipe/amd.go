@@ -36,7 +36,16 @@ type AMDModel struct {
 	Skip        []Skip              `yaml:"skip"`
 	// Finish is what the build does to the export once the script has made it, in order.
 	Finish []Step `yaml:"finish" json:",omitempty"`
+	// Key is what keys the export in the sources besides its model, target and name: "" for
+	// nothing more (the exports made by hand, by their name alone), KeySource for the model's
+	// files too (models.yaml's repository, file, with and sha256), as Core AI's exports are keyed.
+	Key string `yaml:"key" json:",omitempty"`
 }
+
+// KeySource is the Key of a recipe whose exports are keyed by the model's files: another file or
+// digest in models.yaml (a model's new release swapped in) is another export, made or fetched
+// anew, with no change of the recipe or of tools/amd (so no new version).
+const KeySource = "source"
 
 // Skip is a generation a model's export is not made for: Why it is not (what was seen), Checked
 // the day (YYYY-MM-DD).
@@ -69,19 +78,18 @@ func GenerationOf(target string) string {
 // The placeholders of a recipe's args, each a whole argument, put in by the code that runs the
 // script: In what it prepared for it (the checkpoint's folder, the ONNX file), Out the export's
 // folder (left as it is: chat.ExportOut), and values of the model's kind (Sizes, the sizes of
-// models.yaml's npu.amd or of the code; Size; Outputs, the ONNX outputs the code chose; Text,
-// the text encoder's format; DiT, the DiT's file). Sizes and Outputs are lists.
+// models.yaml's npu.amd or of the code; Size; Outputs, the ONNX outputs the code chose; DiT,
+// the DiT's file). Sizes and Outputs are lists.
 const (
 	In      = "{in}"
 	Out     = "{out}"
 	Sizes   = "{sizes}"
 	Size    = "{size}"
 	Outputs = "{outputs}"
-	Text    = "{text}"
 	DiT     = "{dit}"
 )
 
-var placeholders = []string{In, Out, Sizes, Size, Outputs, Text, DiT}
+var placeholders = []string{In, Out, Sizes, Size, Outputs, DiT}
 
 // isPlaceholder reports whether arg is written as one ({...}).
 func isPlaceholder(arg string) bool {
@@ -135,6 +143,9 @@ func (m AMDModel) check(at string) error {
 	if m.Version < 0 {
 		return fmt.Errorf("%s.version: %d", at, m.Version)
 	}
+	if m.Key != "" && m.Key != KeySource {
+		return fmt.Errorf("%s.key: %q (none, or %s: the model's files)", at, m.Key, KeySource)
+	}
 	if err := checkGenerations(at+".generations", m.Generations); err != nil {
 		return err
 	}
@@ -178,6 +189,24 @@ func (f *File) AMDOf(model string) (AMDModel, bool) {
 		return AMDModel{}, false
 	}
 	return *m.AMD, true
+}
+
+// AMDKeysSource reports whether model's exports for AMD's NPU are keyed by its files (KeySource).
+func (f *File) AMDKeysSource(model string) bool {
+	m, ok := f.AMDOf(model)
+	return ok && m.Key == KeySource
+}
+
+// AMDKeyArgs are the arguments that key model's exports for generation gen when its recipe is
+// keyed by its files (KeySource): its args as the recipe writes them (the placeholders not put
+// in: the code's values, {sizes}, are not of the recipe), then the generation's extra ones; nil
+// for another recipe.
+func (f *File) AMDKeyArgs(model, gen string) []string {
+	m, ok := f.AMDOf(model)
+	if !ok || m.Key != KeySource {
+		return nil
+	}
+	return append(slices.Clone([]string(m.Args)), f.AMDExtra(model, gen)...)
 }
 
 // AMDGenerations are the generations model's export is made for: its own, else the file's,
@@ -303,9 +332,15 @@ func (m AMDModel) ToolsHash() (string, error) {
 }
 
 // Fingerprint is what the version of a model's recipe stands for: the SHA-256 of all of it but
-// the version, in hex (testdata/amd-versions.txt).
+// the version, in hex (testdata/amd-versions.txt). A recipe keyed by its model's files
+// (KeySource) leaves its args out: they key its exports too (AMDKeyArgs), so that changing them
+// asks for no new version.
 func (m AMDModel) Fingerprint() string {
 	m.Version = 0
+	if m.Key == KeySource {
+		// the args are in the exports' key (AMDKeyArgs): another format is another export
+		m.Args, m.Variants, m.Extra = nil, nil, nil
+	}
 	b, _ := json.Marshal(m) // a map's keys in order
 	if v := finishVersions(m.Finish); v != nil {
 		b, _ = json.Marshal(struct {

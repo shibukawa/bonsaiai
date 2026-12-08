@@ -188,3 +188,61 @@ func TestRefreshAttention(t *testing.T) {
 		}
 	})
 }
+
+// AddMass writes a Core AI mass program of fewer rows than its matrix product's form took on the
+// Neural Engine again, under paged.MassName's name (gpt-oss-20b's q1: 8 rows, on the GPU before),
+// and leaves alone one of more rows and one written already.
+func TestAddMassWritesFewRowsAgain(t *testing.T) {
+	conv := func(t *testing.T, sh paged.Shape, tokens int) string {
+		t.Helper()
+		dir := t.TempDir()
+		path := filepath.Join(dir, "m.parts.json")
+		base := filepath.Join(dir, "m")
+		attn, err := writeAttention(base+".attn", BackendCoreAI, sh, "grouped", tokens, 32, "test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		// as convertai's writeAIPaged writes it: base.mass.aimodel
+		var ins, outs []mlpackage.Feature
+		if _, ins, outs, err = writeAI(base+".mass.aimodel", nil, func(b *mlpackage.Builder) ([]mlpackage.Feature, []mlpackage.Feature, error) {
+			return paged.BuildMass(b, sh, "grouped", tokens, 32)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		man := &Manifest{Model: "test", Format: "fp16", Seq: tokens, Cache: 64, Paged: 32, Attention: attn, Backend: BackendCoreAI, AttnVersion: paged.Version,
+			Mass:  &PartRecord{Path: base + ".mass.aimodel", Inputs: records(ins...), Output: records(outs[0])[0]},
+			Parts: []PartRecord{{Path: filepath.Join(dir, "m.part1")}}}
+		if err := WriteManifest(path, man); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	massOf := func(t *testing.T, path string) string {
+		t.Helper()
+		if err := AddMass(path, "grouped", 0); err != nil {
+			t.Fatal(err)
+		}
+		man, err := ReadManifest(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(man.Mass.Path); err != nil {
+			t.Fatal(err)
+		}
+		return filepath.Base(man.Mass.Path)
+	}
+	few := conv(t, paged.Shape{Heads: 16, KVHeads: 2, HeadDim: 8}, 1) // 8 rows
+	if got := massOf(t, few); got != "m.mass1.aimodel" {
+		t.Errorf("8 rows: the mass program is %s, want m.mass1.aimodel", got)
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(few), "m.mass.aimodel")); !os.IsNotExist(err) {
+		t.Errorf("the earlier mass program is kept: %v", err)
+	}
+	if got := massOf(t, few); got != "m.mass1.aimodel" {
+		t.Errorf("written again: %s", got)
+	}
+	many := conv(t, paged.Shape{Heads: 16, KVHeads: 2, HeadDim: 8}, 2) // 16 rows
+	if got := massOf(t, many); got != "m.mass.aimodel" {
+		t.Errorf("16 rows: the mass program is %s, want m.mass.aimodel as it was", got)
+	}
+}

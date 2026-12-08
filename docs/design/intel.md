@@ -7,7 +7,7 @@ Intel's NPU through Level Zero and its graph extension (`internal/ze`, `internal
 ## State
 
 - Real hardware: HP EliteBook 630 G11, Core Ultra 5 135U (Meteor Lake, NPU 3720), 32 GB, Windows 11 25H2, NPU driver 32.0.100.5540 (Level Zero 1.16, `ZE_extension_graph` 1.18, compiler 8.3). Run with `tools/intel/bonsaiai-intel-check.ps1` (levels standard / full).
-- Runs on it, all on the NPU: `report`, LFM3-1.7B (`--paged=-1 --context 4096`, and the default 262144 context in 7 parts; 17–25 tok/s with drafts), thinking answers, `bonsaiai-chat agent` read and write, PLaMo 3 Translate 0.8B (ja→en and en→ja, 25–31 tok/s).
+- Runs on it, all on the NPU: `report`, LFM3-1.7B (`--paged=-1 --context 4096`, and the default 262144 context in 7 parts; 17–25 tok/s with drafts), thinking answers, `bonsaiai-agent` read and write, PLaMo 3 Translate 0.8B (ja→en and en→ja, 25–31 tok/s).
 - Everything else (the vision, audio and image commands, Gemma 4, Qwen3, Qwen3.5, Whisper) is checked only on OpenVINO's CPU (below). Whether the NPU compiler accepts those graphs, their speed and their memory are open.
 
 ## Loading the library

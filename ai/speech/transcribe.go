@@ -37,7 +37,9 @@ var transcribeRole = &airole.Role{
 	// 1: the tokenizer as its binary file (chat.PrepareTokenizer) in the files, as "tokenizer":
 	// a store prepared before named none, and Load then read the checkpoint's tokenizer.json, which
 	// a checkpoint fetched since is without
-	Revision: 1,
+	// 2: Cohere Transcribe 2 on the Hexagon NPU in int8 (model-recipes.yaml qualcomm.convert): a
+	// store prepared before holds its fp16 programs (a recipe's change is not in the record)
+	Revision: 2,
 }
 
 // TranscribeOptions are how speech is transcribed.

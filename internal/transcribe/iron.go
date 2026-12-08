@@ -20,11 +20,20 @@ import (
 // decoder/, model.json, and the checkpoint's config.json, generation_config.json and
 // tokenizer.json): the encoder of a window, which gives the decoder's cross attention keys and
 // values, and the decoder of one token, which holds its KV cache in the graph's states and
-// gives the logits.
+// gives the logits. Cohere Transcribe's (tools/amd/iron_cohere_asr.py, model.json's kind
+// cohere_asr) are the same two graphs and the host's subsampler: iron_cohere.go.
 
-// IronMeta is model.json of an export of tools/amd/iron_whisper.py.
+// Kinds of model.json of the exports for AMD's NPU: tools/amd/iron_whisper.py's and
+// tools/amd/iron_cohere_asr.py's.
+const (
+	kindWhisper = "whisper"
+	kindCohere  = "cohere_asr"
+)
+
+// IronMeta is model.json of an export of tools/amd/iron_whisper.py (its Kind, which
+// iron_cohere_asr.py's has too).
 type IronMeta struct {
-	Kind   string `json:"kind"` // whisper
+	Kind   string `json:"kind"` // whisper, or cohere_asr
 	Rows   int    `json:"rows"` // the encoder's rows: its frames padded
 	ConvIn int    `json:"conv_in"`
 	Vocab  int    `json:"vocab_pad"`
@@ -39,11 +48,23 @@ type IronMeta struct {
 	} `json:"config"`
 }
 
-// IsIronExport reports whether dir is an export of tools/amd/iron_whisper.py.
+// IsIronExport reports whether dir is a whole export of tools/amd/iron_whisper.py or
+// tools/amd/iron_cohere_asr.py.
 func IsIronExport(dir string) bool {
 	m, err := readIronMeta(dir)
-	return err == nil && m.Kind == "whisper" && fileExists(filepath.Join(dir, "decoder", "manifest.json")) &&
-		fileExists(filepath.Join(dir, "encoder", "manifest.json"))
+	if err != nil || m.Kind != kindWhisper && m.Kind != kindCohere {
+		return false
+	}
+	need := []string{"decoder/manifest.json", "encoder/manifest.json"}
+	if m.Kind == kindCohere {
+		need = append(need, cohereIronFiles...)
+	}
+	for _, f := range need {
+		if !fileExists(filepath.Join(dir, filepath.FromSlash(f))) {
+			return false
+		}
+	}
+	return true
 }
 
 func readIronMeta(dir string) (*IronMeta, error) {
@@ -58,14 +79,19 @@ func readIronMeta(dir string) (*IronMeta, error) {
 	return &m, nil
 }
 
-// LoadIron loads the export of tools/amd/iron_whisper.py in dir on dev, AMD's NPU.
+// LoadIron loads the export of tools/amd/iron_whisper.py or tools/amd/iron_cohere_asr.py in dir
+// on dev, AMD's NPU, as model.json's kind says.
 func LoadIron(ctx context.Context, dev *bonsaiai.Device, dir string) (*Transcriber, error) {
 	m, err := readIronMeta(dir)
 	if err != nil {
 		return nil, err
 	}
-	if m.Kind != "whisper" {
-		return nil, fmt.Errorf("transcribe: %s is no export of tools/amd/iron_whisper.py", dir)
+	switch m.Kind {
+	case kindCohere:
+		return loadIronCohere(ctx, dev, dir)
+	case kindWhisper:
+	default:
+		return nil, fmt.Errorf("transcribe: %s is no export of tools/amd/iron_whisper.py nor of iron_cohere_asr.py (model.json's kind %q)", dir, m.Kind)
 	}
 	raw, err := os.ReadFile(filepath.Join(dir, "config.json"))
 	if err != nil {

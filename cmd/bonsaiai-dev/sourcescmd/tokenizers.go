@@ -29,6 +29,10 @@ func tokenizerFile(ctx context.Context, m chat.Model) (string, error) {
 		return "tokenizer.json", nil
 	case chat.KindSFX:
 		return "tokenizer/tokenizer.json", nil
+	case chat.KindEmbed:
+		if m.Static() { // PLaMo-Embedding's tokenizer.model is converted with it
+			return "tokenizer.json", nil
+		}
 	case chat.KindChat, chat.KindDecision:
 		cfg, err := chat.Fetch(ctx, m.Source(), "config.json", console.Log(os.Stderr))
 		if err != nil {

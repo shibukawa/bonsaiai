@@ -8,7 +8,7 @@ English: [MODEL.md](MODEL.md)
 
 列は機械に積んだメモリの量です。OS とふだんのアプリの分を引いて、モデルに使える量の目安を 2 行目に書きました。NPU のバッファは固定されたメモリで、スワップに逃がせません。目安を超えると、ほかのアプリがスワップに追い出されます。
 
-bonsaiai-chat と bonsaiai-chat agent は、この表から自分でモデルを選びます。用途の欄の名前 (`-m translate`、`-m chat`) で、機械のメモリの列のモデルを動かし、ダウンロードもそのモデルの分だけです。ファミリーの名前でも同じように選びます (`-m plamo3translate`、`-m gemma4`)。Docker のイメージのようにタグを付けると、メモリによらずそのモデルです。タグはモデルの大きさ (`-m plamo3translate:2b`、`-m chat:e4b`) か、表の列 (`-m chat:24g`、`-m plamo3translate:8g`。そのメモリの機械で動かすもの) です。この機械でどれが選ばれるかは `bonsaiai-chat models` に出ます。`BONSAIAI_MEMORY=24` で 24 GB の機械と同じに選びます。bonsaiai-audio transcribe (`-m transcribe`)、bonsaiai-audio tts (`-m speech`)、bonsaiai-chat systemone (`-m decision`) も同じように選びます。表は [models.yaml](models.yaml) (`categories` と、各モデルの `machine`) から来ていて、BonsaiAI に組み込まれています。自分のファイルで、モデルを足す、列のモデルを替える、あるモデルを別のモデルに差し替える (エイリアス) ができます。書くのは差分だけです ([docs/model-table.md](docs/model-table.md))。
+bonsaiai-chat と bonsaiai-agent は、この表から自分でモデルを選びます。用途の欄の名前 (`-m translate`、`-m chat`) で、機械のメモリの列のモデルを動かし、ダウンロードもそのモデルの分だけです。ファミリーの名前でも同じように選びます (`-m plamo3translate`、`-m gemma4`)。Docker のイメージのようにタグを付けると、メモリによらずそのモデルです。タグはモデルの大きさ (`-m plamo3translate:2b`、`-m chat:e4b`) か、表の列 (`-m chat:24g`、`-m plamo3translate:8g`。そのメモリの機械で動かすもの) です。この機械でどれが選ばれるかは `bonsaiai-chat models` に出ます。`BONSAIAI_MEMORY=24` で 24 GB の機械と同じに選びます。bonsaiai-audio transcribe (`-m transcribe`)、bonsaiai-audio tts (`-m speech`)、bonsaiai-chat systemone (`-m decision`) も同じように選びます。表は [models.yaml](models.yaml) (`categories` と、各モデルの `machine`) から来ていて、BonsaiAI に組み込まれています。自分のファイルで、モデルを足す、列のモデルを替える、あるモデルを別のモデルに差し替える (エイリアス) ができます。書くのは差分だけです ([docs/model-table.md](docs/model-table.md))。
 
 <table>
 <thead>
@@ -32,11 +32,11 @@ bonsaiai-chat と bonsaiai-chat agent は、この表から自分でモデルを
 </thead>
 <tbody>
 <tr>
-<th>チャット、コーディング<br><sub>bonsaiai-chat、bonsaiai-chat agent <code>-m chat</code></sub></th>
+<th>チャット、コーディング<br><sub>bonsaiai-chat、bonsaiai-agent <code>-m chat</code></sub></th>
 <td><b>LFM3-1.7B</b> (Apple 1.7 GB、AMD 2.2 GB)<br>速く、エージェント向け<br><b>Gemma 4 E2B</b> (AMD 2.4 GB、Apple 2.3 GB)<br>層ごとの埋め込みを含めて 5B の、ひと回り大きなモデル<br><b>Qwen3.5-2B</b> (<code>-m qwen3.5</code>、2.2〜2.4 GB)<br>コードも書く<br><b>Qwen3-1.7B</b> (<code>-m qwen3</code>、Apple 2.1 GB、AMD 2.5 GB)<br>プログラム 1 本で、長いプロンプトを読むのは遅い (<code>--prefill on</code> で速く、+0.3 GB)<br><b>Qwen3-0.6B</b> (<code>-m qwen3:0.6b</code>、M1 で 1.1 GB、M2 以降 1.6 GB、AMD 1.3 GB、ダウンロード 1.5 GB)<br>一番小さなダウンロード。事実に弱い</td>
 <td><b>Gemma 4 E2B</b> (AMD 2.4 GB、Apple 2.3 GB)<br>長い文脈 (131072 で +0.8 GB) も<br><b>Gemma 4 E4B</b> (AMD 4.3 GB、Apple 4.0 GB)<br>短い会話なら<br><b>Qwen3-1.7B</b> (<code>-m qwen3</code>、2.3 GB)<br>プロンプトを読むプログラムを別に持ち、読むのが 5 倍速い</td>
 <td colspan="2"><b>Gemma 4 E4B</b> (AMD 4.3 GB、Apple 4.0 GB)<br>長い文脈 (131072 で +2.1 GB) も</td>
-<td colspan="2"><b>Gemma 4 E4B</b> (AMD 4.3 GB、Apple 4.0 GB)<br><i>Apple (16 GB から) と AMD (16 GB から。48 GB 未満は置く専門家を減らして) では名前で動く: Qwen3.6-35B-A3B (MoE、<code>-m Qwen3.6-35B-A3B</code>。16 GB の M3 で 10.9〜11、Ryzen AI 9 365 で 8.8〜8.9 トークン/秒。用途からは選ばれない)</i></td>
+<td colspan="2"><b>Gemma 4 E4B</b> (AMD 4.3 GB、Apple 4.0 GB)<br><i>Apple (16 GB から) と AMD (16 GB から。48 GB 未満は専門家のビットを減らして) では名前で動く: Qwen4-35B-A3B (MoE、<code>-m Qwen4-35B-A3B</code>。Ryzen AI 9 365 で 16 GB の 2 ビットは 5.5、全部の専門家で 6.4〜8.0 トークン/秒。Neural Engine ではまだ動かしていない。用途からは選ばれない)</i></td>
 </tr>
 <tr>
 <th>画像を読む<br><sub>bonsaiai-chat <code>-m vision</code> (<code>image_url</code>、<code>/image</code>)</sub></th>
@@ -45,7 +45,8 @@ bonsaiai-chat と bonsaiai-chat agent は、この表から自分でモデルを
 </tr>
 <tr>
 <th>文字起こし<br><sub>bonsaiai-audio transcribe</sub></th>
-<td colspan="6"><b>Whisper large-v3-turbo</b> (約 1.9 GB)<br>99 言語、タイムスタンプつき、30 秒を 0.6 秒で読む</td>
+<td><b>Cohere Transcribe 2.0 nano</b> (約 0.8 GB)<br>日本語と英語を含む 14 言語、M3 で実時間の 59 倍</td>
+<td colspan="5"><b>Cohere Transcribe 2.0</b> (2B、約 2.6 GB)<br>14 言語、日本語の誤りは nano の約半分、M3 で実時間の 29 倍<br><i>名前で: Whisper large-v3-turbo (<code>-m whisper</code>、約 1.9 GB) は 99 言語、タイムスタンプ、<code>--translate</code></i></td>
 </tr>
 <tr>
 <th>音高 (F0)<br><sub>bonsaiai-audio pitch</sub></th>
@@ -84,8 +85,8 @@ bonsaiai-chat と bonsaiai-chat agent は、この表から自分でモデルを
 </tr>
 <tr>
 <th>翻訳<br><sub>bonsaiai-chat <code>-m translate</code></sub></th>
-<td><b>PLaMo 3 Translate 0.8B</b> (1.0 GB)<br>2B の 3 倍速、訳は 2B の言い換え程度の違い</td>
-<td colspan="5"><b>PLaMo 3 Translate 8B</b> (Apple で 8.2 GB、AMD で約 6.5 GB)<br>訳語が 2B より的確。M3 で 10〜11 トークン/秒 (読み込み 4 秒)、M2 で 9〜10 (起動のたびに 35〜41 秒)<br>M1 では <b>PLaMo 3 Translate 2B</b> (3.2 GB) を選ぶ: 8B は 0.8 トークン/秒 (<code>-m plamo3translate:8b</code> なら 8B)</td>
+<td colspan="2"><b>PLaMo 3 Translate 0.8B</b> (1.0 GB)<br>2B の 3 倍速、訳は 2B の言い換え程度の違い</td>
+<td colspan="4"><b>PLaMo 3 Translate 8B</b> (Apple で 8.2 GB、AMD で約 6.5 GB)<br>訳語が 2B より的確。M3 で 10〜11 トークン/秒 (読み込み 4 秒)、M2 で 9〜10 (起動のたびに 35〜41 秒)<br>M1 では <b>PLaMo 3 Translate 2B</b> (3.2 GB) を選ぶ: 8B は 0.8 トークン/秒 (<code>-m plamo3translate:8b</code> なら 8B)</td>
 </tr>
 <tr>
 <th>画像生成<br><sub>bonsaiai-image</sub></th>
@@ -97,7 +98,7 @@ bonsaiai-chat と bonsaiai-chat agent は、この表から自分でモデルを
 </tr>
 <tr>
 <th>文の埋め込み、検索<br><sub>bonsaiai-chat <code>-m embedding</code> (<code>/v1/embeddings</code>)</sub></th>
-<td colspan="6"><b>PLaMo-Embedding-1B</b> (1.2〜1.3 GB)</td>
+<td colspan="6"><b>PLaMo-Embedding-1B</b> (1.2〜1.3 GB)<br><b>bekko-static-embedding-v1</b> (<code>-m bekko-static-embedding-v1</code>、約 0.1 GB、CPU)<br>40 言語、約 100 倍速い、精度は低め</td>
 </tr>
 <tr>
 <th>状態の判定<br><sub>bonsaiai-chat systemone</sub></th>
@@ -138,6 +139,8 @@ bonsaiai-chat と bonsaiai-chat agent は、この表から自分でモデルを
 | PP-OCRv6 small | 文字 (OCR) | 約 0.45 GB (M1: footprint 最大 425 MB。認識器の 7 つの幅のプログラムを読み込んだとき) | なし (1 枚ずつ) | M1 で実測 |
 | Magenta RealTime 2 small | 音楽生成 | 約 1.0 GB (M1 の footprint: 文の曲調 0.97 GB、録音の曲調 0.55 GB、録音の続き 0.96 GB、符号を `-codes` で渡せば 0.42 GB) | なし (直前の 41 フレームの窓) | M1 で実測 |
 | MOSS-SoundEffect v2.0 | 効果音 | 約 2.3 GB (M1 の footprint の最大は文の符号器が fp16 で 2.34 GB、lut8 で 2.17 GB。文の符号器のプログラム、fp16 で 2.8 GB か lut8 で 1.7 GB を先に動かして手放し、次に DiT の 1.4 GB (lut8) と復号の 0.2 GB) | なし (30 秒の潜在をまとめて) | M1 で実測 |
+| Cohere Transcribe 2.0 nano | 文字起こし (長さの上限なし、35 秒ずつ) | 約 0.8 GB (M3: Neural Engine に 0.77 GiB。プロセスは未測定) | なし (35 秒ごとに 512 トークンまで) | Neural Engine は M3 で測定 |
+| Cohere Transcribe 2.0 | 文字起こし (長さの上限なし、35 秒ずつ) | 約 2.6 GB (M3: Neural Engine に 2.04 GiB。プロセスは未測定) | なし (35 秒ごとに 512 トークンまで) | Neural Engine は M3 で測定 |
 | Whisper large-v3-turbo | 文字起こし (長さの上限なし、30 秒ずつ) | 約 1.9 GB (M3: Neural Engine に 0.78 GiB とプロセスの 1.1 GB) | なし (30 秒ごとに 448 トークンまで) | M3 で実測 |
 | LFM3-Audio-2B | 音声 (1 本 30 秒まで) | 2.6 GB (M1: 音声を読んで Neural Engine に 2.18 GiB とプロセスの 0.21 GiB。文だけなら 2.4 GB) | 12 KiB/トークン | 実測 (AMD と M1) |
 | LFM3-Omni-2B | 画像と音声 | AMD 3.0 GB (画像か音声が来るまでは 2.2 GB)、Apple 3.1 GB (M1: 画像と音声を読んで Neural Engine に 2.63 GiB とプロセスの 0.25 GiB。2 つの符号器は初めから載り、文だけでも 2.8 GB) | 12 KiB/トークン | 実測 (AMD と M1) |
@@ -145,6 +148,7 @@ bonsaiai-chat と bonsaiai-chat agent は、この表から自分でモデルを
 | PLaMo 3 Translate 8B | 翻訳 | Apple で約 8.2 GB (M1: 4 ビットの表で Neural Engine に 3.81 GiB とプロセスの最大 4.1 GB)。AMD で約 6.5 GB (q4、重みからの見積もり) | 9 KiB/トークン (262144 で 2.25 GiB) | M1、M2、M3 で実測 (Apple)、AMD は未実行 |
 | PLaMo 3 Translate 0.8B | 翻訳 | 1.0 GB (M1: Neural Engine に 0.82 GiB とプロセスの 0.12 GiB) | 1 KiB/トークン (262144 で 0.28 GiB) | 実測 (AMD と M1) |
 | PLaMo-Embedding-1B | 文の埋め込み | AMD 1.3 GB、Apple 1.2 GB (M1: Neural Engine に 1.05 GiB とプロセスの 0.03 GiB) | なし | AMD は重みから見込み、Apple は M1 で実測 |
+| bekko-static-embedding-v1 | 文の埋め込み (CPU) | 約 0.05 GB (トークナイザーと、出てきたトークンの表の行。410 MB の表はファイルを読み込まずにメモリに割り当てる) | なし | AMD (Ryzen AI 9 365) で実測 |
 | MoGe-2 ViT-S / B / L (AMD) | メートルの深度、点群、法線 (bonsaiai-image depth) | 1.9 GB (S)、2.1 GB (B)、2.6 GB (L) | なし | 実測 |
 | Depth Anything 3 Mono / Metric Large、Small、Base (AMD) | 深度推定 (bonsaiai-image depth) | 1.4 GB (Large)、0.75 GB (Base)、0.5 GB (Small) | なし | 実測 |
 | FLUX.2 klein 4B (1024 × 1024、AMD) | 画像生成、参照画像の編集 (bonsaiai-image generate `-m flux2-klein`、`--image`) | 3.9 GB (NPU の最大 3.4 GiB は VAE の段、それにプロセスの 0.2 GiB。編集でも同じ。512 × 512 では 1.9 GB。文の符号器と DiT は 1 組ずつ読む) | なし | 実測 |
@@ -154,7 +158,7 @@ bonsaiai-chat と bonsaiai-chat agent は、この表から自分でモデルを
 | DA3-SMALL、DA3MONO-LARGE、MoGe-2 ViT-S (Apple) | 深度推定 (bonsaiai-image depth) | 1 つの大きさのプログラム (fp16)。縦横比ごとに初めて使うときに変換 | なし | 未測定 |
 | SigLIP 2 Base / Large (Apple) | ラベル付け、画像と文の埋め込み (bonsaiai-image label、embed) | 約 0.9 / 3.3 GB (M3: プロセスの footprint 最大 0.45 / 1.8 GB と、Neural Engine に 0.36 / 1.24 GB。Core AI では 0.48 / 1.56 GB) | なし (1 枚、文 8 つずつ) | M3 で実測 |
 | EfficientSAM-Ti / S (Apple) | 点や箱で指定する切り抜き (bonsaiai-image segment) | プロセスの footprint 約 0.22 / 0.25 GB (M3。符号器は Neural Engine、復号器は CPU) | なし (1 枚ずつ) | M3 で実測 |
-| Anima-Turbo、Anima-Aesthetic (1024 × 1024) | 画像生成 (オプトイン、`+nsfw`) | AMD 3.5 GB (NPU は VAE の段で最大 2.4 GiB、プロセス 0.9 GiB)、Apple 4.8 GB (M1: プロセス 3.1 GiB、Neural Engine 1.4 GiB) | なし | 実測 (AMD と M1) |
+| Anima-Turbo、Anima-Aesthetic (1024 × 1024) | 画像生成 (オプトイン、`+nsfw`) | AMD 3.5 GB (NPU は VAE の段で最大 2.4 GiB、プロセス 0.9 GiB)、Apple 4.8 GB (M1: プロセス 3.1 GiB、Neural Engine 1.4 GiB)、Qualcomm 5.6 GB (エンジンのワーキングセット、int8) | なし | 実測 (AMD、M1、Snapdragon X2 Plus) |
 | LFM3-Audio-2B (読み上げ) | 読み上げ | 約 2.4 GB | 12 KiB/トークン | 重みから見込み |
 | d1-2B、d1-Omni-2B | 状態の判定 | 約 2.4 GB、約 2.8 GB | 短い入力のみ | 重みから見込み |
 | Qwen3-0.6B | チャット (事実に弱い) | M1 で 1.1 GB (Neural Engine に 0.65 GiB とプロセスの 0.35 GiB)、M2 以降は 1.6 GB (短い会話用の 1 本を足して 1.23 GiB と 0.26 GiB) | 126 KiB/トークン (文脈 40960 で 4.9 GiB。16 GB の機械では 32768 に縮めて 3.9 GiB) | M1 で実測 (M2 以降の形は `--tier 1024` で)。AMD: 1.3 GB (8 ビット、23 トークン/秒) |
@@ -163,8 +167,7 @@ bonsaiai-chat と bonsaiai-chat agent は、この表から自分でモデルを
 | Qwen3.5-2B | チャット、コード | AMD 2.4 GB (MLP は 6 ビット)、Apple 2.2 GB (M1: 6 ビットの表で Neural Engine に 1.67 GiB とプロセスの 0.39 GiB) | 14 KiB/トークン (262144 で 3.38 GiB) | 実測 (AMD と M1) |
 | Qwen3.5-4B | チャット、コード | 約 4.2 GB (8 ビットの重み 3.9 GiB) | 32 KiB/トークン (262144 で 8 GiB。16 GB では 114688 トークン) | M3 の Neural Engine で動作を確認。メモリは重みから見込み |
 | Qwen2.5-Coder-7B-Instruct | コード、チャット | AMD: 5.4 GB (4 ビット、5.8 トークン/秒)。Apple: 約 4.4 GB (M1: GPTQ で選んだ 4 ビットの表で Neural Engine に 4.0 GB、プロセスに 0.35 GB) | 63 KiB/トークン (32768 で 1.97 GiB) | M1 で測定 (0.8 トークン/秒: Neural Engine の 2.8 GiB を超えるので M1 では選ばない)。M2 以降は未測定 |
-| Qwen3.6-35B-A3B | チャット、コード、推論 (Apple のみ、Core AI) | 16 GB の M3 で 2.7 GB (Neural Engine に 8 と 6 ビットの表で 1.81 GiB、プロセス 0.75 GB)。これとは別に専門家のページキャッシュ: 17.1 GB を 4 ビットの MXFP4 で割り付けて CPU で回し、16 GB では固定せず、載る分 (6〜7 GB、システムは空きに数える) をシステムが持ち、無いものはトークンが選んだときにディスクからまるごと読む。10.9〜11.0 トークン/秒、2602 トークンのプロンプトは 21.5 秒。初回は 72 GB の配布物を層ごとにネットワークから読んで 22 GB を書く (40 MB/s で約 40 分) | 22 KiB/トークン (16 GB の文脈 180224 で 3.87 GiB) | M3 (16 GB) で測定 |
-| Qwen3.6-35B-A3B (AMD) | チャット、コード、推論 | 16 GB 以上の機械、置く専門家の数で (models.yaml の variants)。48 GB から全部: 26.3 GB (NPU に 24,188 MiB)、8.8〜8.9 トークン/秒。16 GB では各層の 256 個のうち 32 個を置き、ほかは選ばれたときにディスクから読む (O_DIRECT): 最大 7.6 GiB (固定 6.8 GB とプロセス)。24 GB から 128 個で 16.0 GiB。置き場 32 で 5.8〜6.0 トークン/秒、128 で 7.5〜7.6 ([docs/design/moe.ja.md](docs/design/moe.ja.md)) | 40 層のうち 30 層は再帰 (状態は一定)、AMD の文脈は 4096 | Ryzen AI 9 365 で測った (16 GB と 24 GB は、その機械と同じ読み方で)。用途からは選ばれない |
+| Qwen4-35B-A3B | チャット、コード、推論 | 見積もり。AMD は専門家の持ち方で (models.yaml の variants): 16 GB で 9.1 GB (2 ビット、各層の 256 個のうち 48 個を置き、ほかは選ばれたときにディスクから読む)、24 GB から 17.0 GB (3 ビット、置き場 192)、48 GB から 26.7 GB (全部の専門家を 4 ビットで)。Apple は 3.6 GB。これとは別に専門家 (配布物から作る 4 ビットの MXFP4、CPU で回す) と n-gram の表 (4 ビットで 10.9 GB、割り付け) のページキャッシュ。AMD は 16 GB の 2 ビットで 5.5 トークン/秒 (12 GB の上限の下で)、全部の専門家と下書きの確認で 6.4〜8.0 ([docs/design/llm-qwen.ja.md](docs/design/llm-qwen.ja.md)) | 40 層のうち 30 層は再帰 (状態は一定)、文脈は 2048 | 見積もり (AMD の速さは Ryzen AI 9 365 で測った。Neural Engine ではまだ動かしていない)。用途からは選ばれない |
 | gpt-oss-20b | チャット、コード、推論 | 16 GB 以上の機械 (8 GB は不可)。AMD の 16 GB: 8.3 GB (NPU に 6.90 GiB を固定: 層の 32 専門家のうち 16 個を置き、ほかは選ばれたときにディスクから読む、次の層は先読み。プロセス 0.8 GB)。14.4 トークン/秒。AMD の 24 GB 以上: 14.5 GB (NPU に 13.0 GiB を固定: 専門家は全部で MXFP4 のまま、注意は 8 ビット、出力層は 4 ビット)。19〜20 トークン/秒。Apple (Core AI、M2 以降) の 16 GB: 約 6.4 GB (専門家のうち約 4.3 GB を固定し、ほかはチェックポイントを割り付け。Neural Engine に 8 と 6 ビットの表で 1.44 GiB、プロセス 0.5 GB。部品からの見積もり)。24 GB 以上は 12.2 GB (専門家を全部固定)。16 GB の M3 で 17〜19 トークン/秒 | AMD 48 KiB/トークン (8192 で 0.38 GiB)、Apple 27 KiB/トークン (131072 で 3.38 GiB) | Ryzen AI 9 365 と M3 (16 GB) で測定 |
 
 - 重みは 4 ビットと 8 ビットを混ぜた形です (MLP と出力の行列が 4 ビット、注意の射影が 8 ビット。画像生成は DiT が 8 ビット)。Qwen3.5-0.8B と 2B は 4 ビットでは長い英文で崩れるので、MLP と出力の行列を 6 ビットにします

@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -21,6 +22,7 @@ import (
 	"github.com/shibukawa/bonsaiai"
 	"github.com/shibukawa/bonsaiai/internal/console"
 	"github.com/shibukawa/bonsaiai/internal/imagegen/flux3klein/mil"
+	"github.com/shibukawa/bonsaiai/internal/imagegen/hostmath"
 	"github.com/shibukawa/bonsaiai/internal/llm"
 	"github.com/shibukawa/bonsaiai/internal/llm/runner"
 	"github.com/shibukawa/bonsaiai/internal/tokenizer"
@@ -36,12 +38,27 @@ const Template = "<|im_start|>user\n{}<|im_end|>\n<|im_start|>assistant\n"
 // PadID is the tokenizer's pad (<|endoftext|>): the text's rows past the prompt.
 const PadID = 151643
 
-// Steps, Shift: the distilled checkpoint's 16 flow-map steps, its sigmas linspace(1, 1/16) shifted
-// by 6.93 (Flux3SetTimestepsStep).
-const (
-	Steps = 16
-	Shift = 6.93
-)
+// Schedule is how a distilled checkpoint draws: its flow-map steps and the shift of its sigmas
+// (Flux3SetTimestepsStep), as models.yaml's settings give them (steps, shift: ScheduleOf). The
+// release's: 16 steps, shifted by 6.93; a checkpoint distilled to other steps says its own.
+type Schedule struct {
+	Steps int
+	Shift float64
+}
+
+// ScheduleOf is the Schedule settings give (models.yaml settings: steps, shift), an error when
+// they give neither or one that is not a number: the code names no checkpoint's.
+func ScheduleOf(settings map[string]string) (Schedule, error) {
+	steps, err := strconv.Atoi(settings["steps"])
+	if err != nil || steps < 2 {
+		return Schedule{}, fmt.Errorf("flux3klein: models.yaml settings give no steps of 2 or more (%q): the steps the checkpoint is distilled for", settings["steps"])
+	}
+	shift, err := strconv.ParseFloat(settings["shift"], 64)
+	if err != nil || shift <= 0 {
+		return Schedule{}, fmt.Errorf("flux3klein: models.yaml settings give no shift above 0 (%q): its sigmas' shift", settings["shift"])
+	}
+	return Schedule{Steps: steps, Shift: shift}, nil
+}
 
 // Group is a program of the DiT's single blocks: blocks First..First+Count-1.
 type Group struct {
@@ -201,8 +218,10 @@ type Pipeline struct {
 	// to check against tools/ref/ref_flux3klein.py.
 	Dump  string
 	ahead bool
-	// loader, when set, loads the programs in place of runner.Open (tests)
-	loader runner.OpenFunc
+	// loader, when set, loads the programs in place of runner.Open (tests, loaders); release, when
+	// set, closes what it holds when the pipeline closes
+	loader  runner.OpenFunc
+	release func() error
 	// checked are the programs loaded once (the first load compiles them) and seen on the NPU
 	checked map[string]bool
 	// iron runs an IRON export (AMD's NPU); nil for one of Convert
@@ -237,6 +256,9 @@ func Open(ctx context.Context, dev *bonsaiai.Device, dir string, w, h int, log i
 		return nil, fmt.Errorf("flux3klein: the manifest has %d and %d batch-norm statistics for %d channels", len(m.BNMean), len(m.BNStd), m.Dit.Latent)
 	}
 	p := &Pipeline{W: w, H: h, m: m, dir: dir, dev: dev, log: log, ahead: runner.Ahead(dev), checked: map[string]bool{}}
+	if f := loaders[m.Backend]; f != nil {
+		p.loader, p.release = f(p)
+	}
 	if p.tok, err = tokenizer.Load(filepath.Join(dir, TokenizerFile)); err != nil {
 		return nil, fmt.Errorf("flux3klein: %w", err)
 	}
@@ -246,8 +268,15 @@ func Open(ctx context.Context, dev *bonsaiai.Device, dir string, w, h int, log i
 	return p, nil
 }
 
+// loaders make the loader of an export of another NPU's program format (its file: qnn.go), which
+// the Core AI versions do not hash.
+var loaders = map[string]func(p *Pipeline) (runner.OpenFunc, func() error){}
+
 // Close releases the pipeline's files.
 func (p *Pipeline) Close() error {
+	if p.release != nil {
+		p.release()
+	}
 	if p.emb != nil {
 		return p.emb.Close()
 	}
@@ -281,13 +310,14 @@ func (p *Pipeline) Tokens(prompt string) []int32 {
 	return p.tok.Encode(strings.Replace(Template, "{}", prompt, 1))
 }
 
-// Sigmas are the steps' noise levels: linspace(1, 1/16, 16) shifted by Shift, then 0
+// Sigmas are the steps' noise levels: linspace(1, 1/Steps, Steps) shifted by Shift, then 0
 // (FlowMatchEulerDiscreteScheduler with a static shift).
-func Sigmas() []float64 {
-	s := make([]float64, Steps+1)
-	for i := 0; i < Steps; i++ {
-		t := 1 - float64(i)*(1-1.0/Steps)/(Steps-1)
-		s[i] = float64(float32(Shift * t / (1 + (Shift-1)*t)))
+func (c Schedule) Sigmas() []float64 {
+	n := c.Steps
+	s := make([]float64, n+1)
+	for i := 0; i < n; i++ {
+		t := 1 - float64(i)*(1-1.0/float64(n))/float64(n-1)
+		s[i] = float64(float32(c.Shift * t / (1 + (c.Shift-1)*t)))
 	}
 	return s
 }
@@ -368,7 +398,7 @@ func (p *Pipeline) embedRows(ids []int32, rows int) ([]float32, error) {
 		if _, err := p.emb.ReadAt(b, int64(id)*int64(2*E)); err != nil {
 			return nil, err
 		}
-		for j, v := range fromBF16s(b) {
+		for j, v := range hostmath.FromBF16s(b) {
 			x[i*E+j] = v * s
 		}
 	}

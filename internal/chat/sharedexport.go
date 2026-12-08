@@ -12,6 +12,7 @@ import (
 
 	"github.com/shibukawa/bonsaiai/internal/cache"
 	"github.com/shibukawa/bonsaiai/internal/llm"
+	"github.com/shibukawa/bonsaiai/internal/recipe"
 	shared "github.com/shibukawa/bonsaiai/internal/store"
 	amdtools "github.com/shibukawa/bonsaiai/tools/amd"
 )
@@ -30,7 +31,9 @@ type place struct {
 
 // placeOf is the place of the conversion of kind of model m for target that recipe r describes,
 // named export here. VERSION is vN for the version the definitions give the target (targets),
-// vN-HASH for a model in development, v0-HASH for one with no version.
+// vN-HASH for a model in development, v0-HASH for one with no version; vN-DATA for a version
+// whose recipe is keyed by the model's files (r's data: ImportedRecipe), so that the exports of
+// two releases of the model (models.yaml's file and sha256) are each in a folder of its own.
 func placeOf(kind string, m Model, target, export string, r map[string]string) place {
 	if target == "" {
 		target = "any"
@@ -38,21 +41,43 @@ func placeOf(kind string, m Model, target, export string, r map[string]string) p
 	key := shared.Fingerprint(r)
 	v := m.Targets[target]
 	pin, pinned := PinOf(m, target, export)
-	if pinned && !pin.OfVersion(v) {
-		// a pin of another version (made before the recipe's version was raised): not taken,
-		// the version's export is made or fetched (bonsaiai-dev models pin pins it then)
+	if pinned && !pinApplies(pin, v, r["data"]) {
+		// a pin of another version (made before the recipe's version was raised), or of another
+		// release of the model's files: not taken, the export is made or fetched (bonsaiai-dev
+		// models pin pins it then)
 		pinned = false
 	}
 	if pinned {
 		v = 0 // what is made here goes beside the pinned one, as v0-HASH of its recipe
 	}
-	rel := shared.EntryPath(m.Name, target, export, shared.VersionDir(v, m.Develop, key))
+	dir := shared.VersionDir(v, m.Develop, key)
+	if d := r["data"]; d != "" && v > 0 && !m.Develop {
+		dir += "-" + d[:min(8, len(d))]
+	}
+	rel := shared.EntryPath(m.Name, target, export, dir)
 	p := place{entry: shared.Entry{Key: key, Kind: kind, Scope: shared.ScopePortable, Model: m.Name, Target: target,
 		Version: v, Develop: m.Develop, Path: rel, Recipe: r}}
 	if pinned {
 		p.pin, p.pinned = &pin, PinnedPath(m.Name, target, export, pin)
 	}
 	return p
+}
+
+// pinApplies reports whether pin is of version v of its export (Pin.OfVersion) and, for a recipe
+// keyed by the model's files (data: ImportedRecipe's), of those files: its folder vN-DATA ends in
+// data's first 8 digits (placeOf). A pin of an earlier release of the model is then passed by when
+// models.yaml names a new one, as a pin of an earlier version is. A slot's pin (Pin.Export) applies
+// whatever the version: the export says what it is (its build record), and a run reads neither the
+// recipe nor the version it gives the target (docs/design/self-contained-exports.md); a build
+// with another version is re-pinned (bonsaiai-dev models pin).
+func pinApplies(pin Pin, v int, data string) bool {
+	if pin.Export != "" {
+		return true
+	}
+	if !pin.OfVersion(v) {
+		return false
+	}
+	return data == "" || strings.HasSuffix(pin.At, "-"+data[:min(8, len(data))])
 }
 
 // takesPinned reports whether e is the pinned export (any place with a pin: its digest).
@@ -182,6 +207,12 @@ func putConverted(p place, dir string, log io.Writer) {
 	}
 	e := p.entry
 	e.MadeBy = map[string]string{"host": hostName()}
+	if err := llm.RefreshBuild(dir); err != nil && log != nil {
+		fmt.Fprintf(log, "%s: %s: %v\n", filepath.Base(dir), llm.BuildFile, err)
+	}
+	if b, err := llm.ReadBuild(dir); err == nil {
+		e.Slot = b.Slot // models pin keys the pin by it
+	}
 	if _, err := shared.Describe(dir, e); err != nil {
 		if log != nil {
 			fmt.Fprintf(log, "%s: %s: %v\n", filepath.Base(dir), shared.EntryFile, err)
@@ -326,11 +357,58 @@ func sharedPlace(kind string, recipe map[string]string, out string) place {
 const ImportKind = "iron-import"
 
 // ImportedRecipe is the recipe bonsaiai-dev sources import describes an export made by hand with
-// (ImportKind): its model, target and name alone, so that a command finds one under the name it
+// (ImportKind): its model, target and name, so that a command finds one under the name it
 // would make the export with. Its "made" names the command as it was called when the first
 // entries were put (bonsaiai-dev cache import): it is in the key, so it stays.
+//
+// For a model whose recipe for AMD's NPU is keyed by its files (model-recipes.yaml amd.key:
+// source), the model's files too, as Core AI's exports are keyed (modelRecipe): its repository,
+// file, the repositories it reads with it and the SHA-256 models.yaml pins, and data, the digest
+// of them all (in the folder's name: placeOf). A new release of the model in models.yaml is then
+// another export, fetched or made anew, and the one of before here is stale (staleDefined).
 func ImportedRecipe(m Model, target, export string) map[string]string {
-	return map[string]string{"model": m.Name, "target": target, "export": export, "made": "by hand (bonsaiai-dev cache import)"}
+	r := map[string]string{"model": m.Name, "target": target, "export": export, "made": "by hand (bonsaiai-dev cache import)"}
+	if src := sourceKey(m); src != nil {
+		maps.Copy(r, src)
+		r["data"] = shared.Fingerprint(src)
+	}
+	return r
+}
+
+// sourceKey is the part of model m's files in the key of its exports for AMD's NPU when its recipe
+// is keyed by them (recipe.KeySource), nil otherwise: its repository, file, the repositories it
+// reads with it and the SHA-256 models.yaml pins (checked to be there: TestSourceKeyedPinned),
+// and the recipe's args (recipe.File.AMDKeyArgs).
+func sourceKey(m Model) map[string]string {
+	if m.Recipe == "" {
+		return nil
+	}
+	rf, err := recipe.Get()
+	if err != nil || !rf.AMDKeysSource(m.Recipe) {
+		return nil
+	}
+	base, _, _ := strings.Cut(m.Repo, "@")
+	r := map[string]string{"source": base}
+	addModelFiles(r, m)
+	// and how it is made: the recipe's args (the formats), which change the export as the files do
+	r["args"] = strings.Join(rf.AMDKeyArgs(m.Recipe, AMDGeneration), " ")
+	return r
+}
+
+// addModelFiles adds to r what model m's files are as models.yaml names them, beside its
+// repository (source, which each key writes as it does): the file it reads, the SHA-256 it pins
+// and the repositories it reads with it. The keys of the shared layers and of Qualcomm's packages
+// stand on these names (TestAddModelFiles): a change of one makes every entry another.
+func addModelFiles(r map[string]string, m Model) {
+	if m.File != "" {
+		r["file"] = m.File
+	}
+	for f, d := range m.SHA256 {
+		r["sha256:"+f] = strings.ToLower(d)
+	}
+	for role, repo := range m.With {
+		r["with:"+role] = repo
+	}
 }
 
 func hostName() string { h, _ := os.Hostname(); return h }
@@ -363,15 +441,7 @@ func ExportRecipe(ctx context.Context, m Model, tool string, args []string) map[
 	r := map[string]string{"model": m.Name, "target": cache.AMDTarget, "source": base, "commit": commit,
 		"tool": tool, "args": strings.Join(args, " "), "tools": hash}
 	addFormat(r)
-	if m.File != "" {
-		r["file"] = m.File
-	}
-	for f, d := range m.SHA256 {
-		r["sha256:"+f] = strings.ToLower(d)
-	}
-	for role, repo := range m.With {
-		r["with:"+role] = repo
-	}
+	addModelFiles(r, m)
 	return r
 }
 

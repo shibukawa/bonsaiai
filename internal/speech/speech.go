@@ -163,7 +163,7 @@ func Load(ctx context.Context, c Config) (*Synth, error) {
 		}
 	default:
 		if !c.CPU {
-			if s.dev, _, err = llm.OpenDevice(ctx, c.Device, c.CacheDir); err != nil {
+			if s.dev, _, err = llm.OpenDevice(ctx, c.Device, c.CacheDir, llm.AudioOptions(c.Device)...); err != nil {
 				s.Close()
 				return nil, err
 			}

@@ -70,7 +70,13 @@ func TestCommands(t *testing.T) {
 		}
 		return b.String()
 	}
-	if s := list(); !strings.Contains(s, "demo's models, for this machine's NPU (intel)") || !strings.Contains(s, "missing") || !strings.Contains(s, "1.6 GB to download") ||
+	// the download's size as the plan has it (models.yaml's bytes), not a number written here
+	before, err := app.Plan(ctx)
+	if err != nil || before.DownloadBytes() <= 0 {
+		t.Fatalf("the plan before anything: %v", err)
+	}
+	down := size(before.DownloadBytes())
+	if s := list(); !strings.Contains(s, "demo's models, for this machine's NPU (intel)") || !strings.Contains(s, "missing") || !strings.Contains(s, down+" to download") ||
 		!strings.Contains(s, "bonsaiai counts on about 3 GB for models on a machine of 8 GB") ||
 		!strings.Contains(s, "Next:\n  demo models download   download and convert the models") || strings.Contains(s, "model-name") || strings.Contains(s, "models list") {
 		t.Errorf("the list before anything:\n%s", s)
@@ -81,7 +87,7 @@ func TestCommands(t *testing.T) {
 	if err := Download(ctx, app, PrepareOptions{Confirm: no, Out: io.Discard, Log: io.Discard}); !errors.Is(err, ErrDeclined) {
 		t.Fatalf("download declined: %v", err)
 	}
-	if len(need.Models) != 1 || need.Models[0] != "whisper-large-v3-turbo" || need.DownloadBytes <= 0 || need.FreeBytes != need.DownloadBytes+need.DiskBytes {
+	if len(need.Models) != 1 || need.Models[0] != "cohere-transcribe-2.0-nano" || need.DownloadBytes <= 0 || need.FreeBytes != max(need.DownloadBytes, need.DiskBytes) {
 		t.Errorf("the need asked about: %+v", need)
 	}
 	if p, err := app.Plan(ctx); err != nil || p.Ready() {
@@ -92,10 +98,10 @@ func TestCommands(t *testing.T) {
 		t.Fatalf("download: %v", err)
 	}
 	// off a terminal the sizes are shown, not asked about
-	if !strings.Contains(log.String(), "Not here yet:\n  whisper-large-v3-turbo  about 1.6 GB to download") || strings.Contains(log.String(), "[y/N]") {
+	if !strings.Contains(log.String(), "Not here yet:\n  cohere-transcribe-2.0-nano  about "+down+" to download") || strings.Contains(log.String(), "[y/N]") {
 		t.Errorf("the sizes before the download:\n%s", log.String())
 	}
-	if !strings.Contains(log.String(), "transcribe (whisper-large-v3-turbo): downloading\n") || !strings.Contains(out.String(), "prepared, not compiled") {
+	if !strings.Contains(log.String(), "transcribe (cohere-transcribe-2.0-nano): downloading\n") || !strings.Contains(out.String(), "prepared, not compiled") {
 		t.Errorf("download wrote:\n%s\n%s", log.String(), out.String())
 	}
 	if s := list(); !strings.Contains(s, "prepared, not compiled") || !strings.Contains(s, "All here, not compiled") {
@@ -104,7 +110,7 @@ func TestCommands(t *testing.T) {
 	if err := Prepare(ctx, app, PrepareOptions{Quiet: true, Out: io.Discard, Log: io.Discard}); err != nil {
 		t.Fatalf("prepare: %v", err)
 	}
-	if s := list(); !strings.Contains(s, "whisper-large-v3-turbo  compiled") || !strings.Contains(s, "All here and compiled") {
+	if s := list(); !strings.Contains(s, "cohere-transcribe-2.0-nano  compiled") || !strings.Contains(s, "All here and compiled") {
 		t.Errorf("the list after prepare:\n%s", s)
 	}
 	var j bytes.Buffer
@@ -121,7 +127,7 @@ func TestEnsureOwn(t *testing.T) {
 	ctx := context.Background()
 	var np *aiensure.NotPreparedError
 	if err := Ensure(ctx, app, PrepareOptions{Log: io.Discard}); !errors.As(err, &np) || np.Err != nil ||
-		!slices.Equal(np.Models, []string{"whisper-large-v3-turbo"}) || !slices.Equal(np.Prepare, []string{"whisper-large-v3-turbo"}) {
+		!slices.Equal(np.Models, []string{"cohere-transcribe-2.0-nano"}) || !slices.Equal(np.Prepare, []string{"cohere-transcribe-2.0-nano"}) {
 		t.Fatalf("a model of the definitions that is not here: %v (%+v)", err, np)
 	}
 
@@ -153,7 +159,7 @@ func TestEnsureOwn(t *testing.T) {
 			return f, os.WriteFile(p, nil, 0o644)
 		},
 		Load: func(context.Context, airole.Files, airole.LoadEnv) (io.Closer, error) { return fakeModel{}, nil }}
-	d := ai.Definition{Like: "whisper-large-v3-turbo", Settings: map[string]string{"threads": "2"}}
+	d := ai.Definition{Extends: "whisper-large-v3-turbo", Settings: map[string]string{"threads": "2"}}
 	own := ai.NewApp("demo", ai.Define[fakeModel](role, d.ID()))
 	own.Store = app.Store
 	own.Store.Definitions = []ai.Definition{d}

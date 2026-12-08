@@ -1,4 +1,4 @@
-//go:build !linux && !darwin
+//go:build !linux && !darwin && !windows
 
 package console
 
@@ -7,7 +7,7 @@ import (
 	"os"
 )
 
-// makeRaw is not implemented here (Windows): the editor reads lines as they come.
+// makeRaw is not implemented here: the editor reads lines as they come.
 func makeRaw(int) (func(), error) { return nil, errors.New("console: no raw mode on this system") }
 
 func columns(*os.File) int { return 80 }

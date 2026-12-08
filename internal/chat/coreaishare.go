@@ -80,7 +80,7 @@ func FinishCoreAI(ctx context.Context, export string) error {
 	}
 	var steps []recipe.Step
 	if ok {
-		f, err := recipe.Builtin()
+		f, err := recipe.Get()
 		if err != nil {
 			return err
 		}
@@ -203,6 +203,13 @@ func prebuiltTaken(export, program, arch string, any bool) bool {
 		return v
 	}
 	taken := true
+	if b, err := buildOfProgram(export, program); err == nil {
+		// what the export says of itself (docs/design/self-contained-exports.md)
+		taken = b.Prebuilt.Taken(strings.TrimSuffix(program, ".aimodel"), arch, any)
+		takenPrebuilt.Store(key, taken)
+		return taken
+	}
+	// an export of before its build record: its model's recipe, as it was read before
 	var m Model
 	ok := false
 	if e, err := shared.ReadEntry(export); err == nil && e.Model != "" {
@@ -218,10 +225,32 @@ func prebuiltTaken(export, program, arch string, any bool) bool {
 	return taken
 }
 
+// buildOfProgram is the Build of program (its folder's name) of export: the export's, else the
+// one of a folder of it put in the sources on its own that holds the program (DA3's sizes).
+func buildOfProgram(export, program string) (*llm.Build, error) {
+	b, err := llm.ReadBuild(export)
+	if !errors.Is(err, llm.ErrNoBuild) {
+		return b, err
+	}
+	pattern := filepath.Join(export, "*", strings.TrimSuffix(program, ".aimodel")+".aimodel")
+	if program == "" {
+		// the export as a whole: one of its folders' (its sizes are made alike)
+		pattern = filepath.Join(export, "*", llm.BuildFile)
+	}
+	matches, _ := filepath.Glob(pattern)
+	slices.Sort(matches)
+	for _, m := range matches {
+		if b, err := llm.ReadBuild(filepath.Dir(m)); !errors.Is(err, llm.ErrNoBuild) {
+			return b, err
+		}
+	}
+	return nil, llm.ErrNoBuild
+}
+
 // prebuiltTakenOf is prebuiltTaken for the export of model m (true when the recipes cannot be
 // read).
 func prebuiltTakenOf(m Model, export, program, arch string, any bool) bool {
-	f, err := recipe.Builtin()
+	f, err := recipe.Get()
 	if err != nil {
 		return true
 	}
@@ -367,15 +396,7 @@ func modelRecipe(ctx context.Context, path string) (Model, map[string]string) {
 	}
 	base, _, _ := strings.Cut(m.Repo, "@")
 	r := map[string]string{"source": base}
-	if m.File != "" {
-		r["file"] = m.File
-	}
-	for f, d := range m.SHA256 {
-		r["sha256:"+f] = strings.ToLower(d)
-	}
-	for role, repo := range m.With {
-		r["with:"+role] = repo
-	}
+	addModelFiles(r, m)
 	if len(m.SHA256) == 0 {
 		commit := commitOf(ctx, m)
 		if commit == "" {
@@ -401,7 +422,7 @@ func commitOf(ctx context.Context, m Model) string {
 // modelOfDir is the model of the catalog whose directory (Model.DirName) holds path, among its
 // parents up to three levels (an export, or a directory in one), and that directory. Of several
 // models of one directory, the one whose file (Model.File, its extension left out) the name of
-// path, or of a directory it is in, starts with (Anima-Turbo's anima-turbo-v1.1-...coreai, not
+// path, or of a directory it is in, starts with (Anima-Turbo's anima-turbo-v1.2-...coreai, not
 // Anima-Aesthetic's), else the first by name: the key is the same from every one.
 func modelOfDir(path string) (Model, string, bool) {
 	d := filepath.Dir(path)

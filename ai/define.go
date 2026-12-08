@@ -18,37 +18,42 @@ import (
 )
 
 // Definition is a model an app makes as it runs, as a definition file would (models.yaml): most
-// often another model of the definitions (Like) with settings of its own, a weight format, the
+// often another model of the definitions (Extends) with settings of its own, a weight format, the
 // CPU, or programs converted beforehand. It is a model of its own name, prepared and kept apart
-// from the one it is like, so that a model always runs as its definition says. A command makes
+// from the one it extends, so that a model always runs as its definition says. A command makes
 // one from its flags (--format, --cpu, the files of programs converted by hand) and runs it by
 // its name:
 //
-//	d := ai.Definition{Like: "whisper-large-v3-turbo", Settings: map[string]string{"format": "lut4"}}
+//	d := ai.Definition{Extends: "whisper-large-v3-turbo", Settings: map[string]string{"format": "lut4"}}
 //	app := ai.NewApp("transcriber").Define(d)
 //	stt := speech.Transcribe(d.ID())
 type Definition struct {
-	// Name is the model's name; "" makes one from Like and the rest (ID).
+	// Name is the model's name; "" makes one from Extends and the rest (ID).
 	Name string
-	// Like is the model of the definitions whose fields this one takes (models.yaml's like): its
-	// name, not a family or a use (Catalog.Find gives the name a family or a use picks).
+	// Extends is the model of the definitions whose fields this one takes (models.yaml's
+	// extends): its name, not a family or a use (Catalog.Find gives the name a family or a use
+	// picks).
+	Extends string
+	// Like is Extends' old name, read when Extends is "".
+	//
+	// Deprecated: use Extends.
 	Like string
 	// Kind is what the model is (chat, transcribe, speech, ...), and From where it is downloaded
-	// from: hf:OWNER/NAME or hf:OWNER/NAME@REVISION. Both are Like's when "".
+	// from: hf:OWNER/NAME or hf:OWNER/NAME@REVISION. Both are Extends' when "".
 	Kind, From string
-	// Arch is the structure (bonsaiai-dev convert -archs), "" for Like's or config.json's.
+	// Arch is the structure (bonsaiai-dev convert -archs), "" for Extends' or config.json's.
 	Arch string
 	// About says what it is, for the lists.
 	About string
 	// Device is where it runs: npu, or cpu (bonsaiai's CPU interpreter or the CPU's runtime, as its
-	// role runs it), on every NPU; "" for Like's.
+	// role runs it), on every NPU; "" for Extends'.
 	Device string
 	// Format, Context, Paged, Prefill and Tier are how a chat model runs (models.yaml's format,
-	// context, paged, prefill, tier); the zero value for Like's.
+	// context, paged, prefill, tier); the zero value for Extends'.
 	Format         string
 	Context, Paged int
 	Prefill, Tier  string
-	// MemoryGB is what it takes running, 0 for Like's.
+	// MemoryGB is what it takes running, 0 for Extends'.
 	MemoryGB float64
 	// Settings are how its role prepares and runs it beyond the fields above, by name (models.yaml's
 	// settings): each role says the names it reads (the speech models' format, a chat model's
@@ -59,7 +64,7 @@ type Definition struct {
 }
 
 // ExportSetting is the setting of a model run from an export the definitions pin for the model
-// it is like by name (PinnedExport), for a role that takes it (airole.Role.NamedExports).
+// it extends by name (PinnedExport), for a role that takes it (airole.Role.NamedExports).
 const ExportSetting = "export"
 
 // PinnedExport is the model that runs model's export the definitions pin under the name export
@@ -67,24 +72,29 @@ const ExportSetting = "export"
 // several views). A command runs it by the export's name, and "models prepare" with that name
 // prepares this same model (ModelsApp), so that the run finds it prepared.
 func PinnedExport(model, export string) Definition {
-	return Definition{Like: model, Settings: map[string]string{ExportSetting: export}}
+	return Definition{Extends: model, Settings: map[string]string{ExportSetting: export}}
 }
 
-// ID is the model's name: Name, else Like with a hash of the rest (whisper-large-v3-turbo+3f2a9c1d),
+// Base is the model d extends: Extends, else Like.
+func (d Definition) Base() string { return cmp.Or(d.Extends, d.Like) }
+
+// ID is the model's name: Name, else Base with a hash of the rest (whisper-large-v3-turbo+3f2a9c1d),
 // the same for the same definition, so that a command run again with the same flags finds the
-// model it prepared before.
+// model it prepared before. The hash is of the definition as it was written before extends was
+// like's name, so that the models prepared then are found.
 func (d Definition) ID() string {
 	if d.Name != "" {
 		return d.Name
 	}
-	raw, _ := d.yaml("")
+	raw, _ := d.yaml("", true)
 	sum := sha256.Sum256(raw)
-	return cmp.Or(d.Like, "model") + "+" + hex.EncodeToString(sum[:4])
+	return cmp.Or(d.Base(), "model") + "+" + hex.EncodeToString(sum[:4])
 }
 
 // entry is the model as a definition file writes it.
 type entry struct {
-	Like     string              `yaml:"like,omitempty"`
+	Like     string              `yaml:"like,omitempty"` // in ID's hash alone
+	Extends  string              `yaml:"extends,omitempty"`
 	Family   *string             `yaml:"family,omitempty"`
 	Kind     string              `yaml:"kind,omitempty"`
 	From     string              `yaml:"from,omitempty"`
@@ -101,13 +111,19 @@ type entry struct {
 	Programs map[string][]string `yaml:"programs,omitempty"`
 }
 
-// yaml is the definition as a definition file of its own, the model named name.
-func (d Definition) yaml(name string) ([]byte, error) {
-	e := entry{Like: d.Like, Kind: d.Kind, From: d.From, Arch: d.Arch, About: d.About, Memory: d.MemoryGB,
+// yaml is the definition as a definition file of its own, the model named name; for ID's hash
+// (hash), with the model it extends written as like, as before extends.
+func (d Definition) yaml(name string, hash bool) ([]byte, error) {
+	e := entry{Kind: d.Kind, From: d.From, Arch: d.Arch, About: d.About, Memory: d.MemoryGB,
 		Format: d.Format, Context: d.Context, Paged: d.Paged, Prefill: d.Prefill, Tier: d.Tier,
 		Settings: maps.Clone(d.Settings), Programs: maps.Clone(d.Programs)}
-	if d.Like != "" {
-		// not of Like's family: a family, or a use, never picks a model an app made
+	if hash {
+		e.Like = d.Base()
+	} else {
+		e.Extends = d.Base()
+	}
+	if d.Base() != "" {
+		// not of its family: a family, or a use, never picks a model an app made
 		none := ""
 		e.Family = &none
 	}
@@ -140,14 +156,14 @@ func definitions(defs []Definition) ([]modelstore.Definitions, error) {
 		if strings.ContainsAny(id, ":/\\ ") {
 			return nil, fmt.Errorf("ai: a defined model's name %q has a colon, a slash or a space", id)
 		}
-		if d.Like == "" && (d.Kind == "" || d.From == "") {
-			return nil, fmt.Errorf("ai: the defined model %s needs Like, or Kind and From", id)
+		if d.Base() == "" && (d.Kind == "" || d.From == "") {
+			return nil, fmt.Errorf("ai: the defined model %s needs Extends, or Kind and From", id)
 		}
 		if seen[id] {
 			continue
 		}
 		seen[id] = true
-		raw, err := d.yaml(id)
+		raw, err := d.yaml(id, false)
 		if err != nil {
 			return nil, fmt.Errorf("ai: %s: %w", id, err)
 		}
@@ -186,15 +202,15 @@ func spec(m catalog.Model) string {
 	return strings.Join(parts, ";")
 }
 
-// base is the model of the definitions m was made from by the app (Definition.Like, through the
+// base is the model of the definitions m was made from by the app (Definition.Extends, through the
 // app's definitions made from others), m itself for one it did not make.
 func (s Store) base(m catalog.Model) catalog.Model {
 	for range len(s.Definitions) + 1 {
 		i := slices.IndexFunc(s.Definitions, func(d Definition) bool { return d.ID() == m.Name })
-		if i < 0 || s.Definitions[i].Like == "" {
+		if i < 0 || s.Definitions[i].Base() == "" {
 			return m
 		}
-		b, ok := aieng.Must().Lookup(s.Definitions[i].Like)
+		b, ok := aieng.Must().Lookup(s.Definitions[i].Base())
 		if !ok {
 			return m
 		}

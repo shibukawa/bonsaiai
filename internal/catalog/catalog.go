@@ -10,6 +10,7 @@ import (
 	"maps"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -36,17 +37,14 @@ const (
 	KindSFX        Kind = "sfx"         // sound effects from a text: bonsaiai-audio generate -m sfx
 )
 
-// NPUSpec is a model's export for one NPU vendor (models.yaml's npu): the weight formats it is
-// made in (Text for the text encoder, Dit for the DiT; "" for the defaults), the picture sizes
-// that are the default on every generation of the vendor's NPU (Sizes: the aspect ratio's name,
+// NPUSpec is a model's export for one NPU vendor (models.yaml's npu): the picture sizes that are the default on every generation of the vendor's NPU (Sizes: the aspect ratio's name,
 // then width and height), the sizes a generation overrides (ByGen: by generation, a chip on
 // Apple, xdna1 or xdna2 on AMD), and the edits the export holds programs for (Edits: by aspect
 // ratio, the references of each as bonsaiai-image names them: "1", "2@half", "1+2@half", ...).
 type NPUSpec struct {
-	Text, Dit string
-	Sizes     map[string][2]int
-	ByGen     map[string]map[string][2]int
-	Edits     map[string][]string
+	Sizes map[string][2]int
+	ByGen map[string]map[string][2]int
+	Edits map[string][]string
 	// EditsByGen are a generation's edits where they are not Edits' (npu's generation_edits), by
 	// aspect ratio: an export of its own for that generation, as its other sizes make one.
 	EditsByGen map[string]map[string][]string
@@ -82,8 +80,17 @@ type Model struct {
 	Targets map[string]int
 	// Develop marks a model in development (models.yaml's develop).
 	Develop bool
-	// Pins are the conversions models.yaml's exports pin: by target, then export.
+	// Pins are the conversions models.yaml's exports pin: by target, then export (a slot's pin
+	// by its export's name too).
 	Pins map[string]map[string]Pin
+	// Slots are the pins of models.yaml's exports keyed by what the export is for, not by its
+	// name (a Core AI export's slot: llm.Build.Slot): by target, then slot. A run finds its export
+	// by the slot it computes without the recipes (docs/design/self-contained-exports.md).
+	Slots map[string]map[string]Pin
+	// RunExports are the exports of Pins the model runs, by target, where a target pins several
+	// (models.yaml's export; a variant's over it: On): a run takes the export by its name and pin,
+	// reading no recipe.
+	RunExports map[string]string
 	// Hub are the repositories of the model's conversions on Hugging Face (models.yaml's hub),
 	// in the order they are read: those of the files read last first.
 	Hub []HubRepo
@@ -94,12 +101,10 @@ type Model struct {
 	// Files are the definition files that wrote the model (ModelFiles).
 	Files []string
 	Bytes float64 // the size of the download (0: unknown), for a vendor BytesBy does not name (BytesFor)
-	// BytesBy is the size of the download by the NPU's vendor (PerVendor).
+	// BytesBy is the size of the download, and of what the model keeps in the cache to run, by
+	// the NPU's vendor (PerVendor).
 	BytesBy PerVendor
-	// DiskBy is what the model keeps in the cache to run, by the NPU's vendor (DiskFor): its
-	// conversion unpacked and its tables, not the checkpoint (models.yaml's disk).
-	DiskBy PerVendor
-	About  string
+	About   string
 	// NoThink is the model's own default of answering without thinking first, which -think
 	// given on the command line, reasoning_effort or enable_thinking override (Qwen3.5's 0.8B
 	// and 2B: their chat templates think only when asked, and the 0.8B thinks to the budget on
@@ -140,9 +145,19 @@ type Model struct {
 	// ExpertsCore are the experts of each layer that every kind of text runs (models.yaml's
 	// experts_core), wired from the first run when the experts do not all fit (Config.Experts).
 	ExpertsCore [][]int
+	// ExpertsPrefetch is how many of the next layer's guessed experts the host brings in ahead
+	// (models.yaml's experts_prefetch; 0: as many as a token picks).
+	ExpertsPrefetch int
+	// ExpertsPlans are the plans of the experts the host runs in internal/lowbit's formats by
+	// name (models.yaml's experts_plans, which Run.Experts names): the recipe's apple.experts
+	// written where a run reads them, as a Mac that takes pinned exports reads no recipe.
+	ExpertsPlans map[string]string
 	// File is the model's checkpoint file in a repository that holds several models (Anima's
-	// diffusion models: anima-turbo-v1.1.safetensors), "" when the repository is the one model.
+	// diffusion models: anima-turbo-v1.2.safetensors), "" when the repository is the one model.
 	File string
+	// RepoFiles are the files of its repository the code reads by name, by target or role
+	// (models.yaml files: coreai, amd; checkpoint, model): FilesFor.
+	RepoFiles map[string][]string
 	// With are the other repositories the model reads, by role (an OCR's detector): OWNER/NAME
 	// or OWNER/NAME@REVISION as fetch takes them. Their files' sha256 are SHA256's ROLE/FILE.
 	With map[string]string
@@ -159,14 +174,25 @@ type Model struct {
 	// Content is what the model may make that the policy refuses unless allowed (Contents: nsfw).
 	Content []string
 	// Settings are how the model's role prepares and runs it beyond the fields above (models.yaml's
-	// settings: a speech model's format), and Programs files converted beforehand that the role
-	// uses as they are, by the name it reads them as (models.yaml's programs).
+	// settings: a speech model's format; a setting by vendor, Setting, as this machine's NPU's
+	// vendor has it, HereVendor), and Programs files converted beforehand that the role uses as
+	// they are, by the name it reads them as (models.yaml's programs).
 	Settings map[string]string
 	Programs map[string][]string
 }
 
 // DirName is the model's directory in the models' directory: its repository's name, so that
 // models of one repository (LFM3-Audio-2B and its speech) share the download.
+// FilesFor are the files of the model's repository of target or role (models.yaml files), an
+// error naming the model when the definitions give none: a new release or size of a model
+// changes them there, not in the code.
+func (m Model) FilesFor(target string) ([]string, error) {
+	if fs := m.RepoFiles[target]; len(fs) > 0 {
+		return fs, nil
+	}
+	return nil, fmt.Errorf("model %s: models.yaml gives no files: %s (the files of its repository the code reads for %s)", m.Name, target, target)
+}
+
 func (m Model) DirName() string {
 	if m.Repo == "" {
 		return m.Name
@@ -180,6 +206,13 @@ func (m Model) Source() string {
 		return m.Repo + "@" + m.Revision
 	}
 	return m.Repo
+}
+
+// Static reports whether m is a static embedding model (models.yaml's settings: static), run on
+// the CPU from its checkpoint as it is (internal/staticembed): nothing is converted for it.
+func (m Model) Static() bool {
+	v, _ := strconv.ParseBool(m.Settings["static"])
+	return v
 }
 
 // DeviceFor is where m runs on a machine whose NPU is vendor's: its definition's Device, "npu"
@@ -243,6 +276,14 @@ func (p *PerVendor) UnmarshalYAML(unmarshal func(any) error) error {
 	return nil
 }
 
+// MarshalYAML writes p as UnmarshalYAML reads it: a number for every vendor, else the table.
+func (p PerVendor) MarshalYAML() (any, error) {
+	if v, ok := p[""]; ok && len(p) == 1 {
+		return v, nil
+	}
+	return map[string]float64(p), nil
+}
+
 // over is p with q written over it: q's number replaces p, q's table changes the vendors it
 // names.
 func (p PerVendor) Over(q PerVendor) PerVendor {
@@ -268,25 +309,9 @@ func (m Model) MachineFor(vendor string) int {
 // MemoryFor is what m takes running on a machine whose NPU is vendor's, in GB (0: unknown).
 func (m Model) MemoryFor(vendor string) float64 { return m.MemoryBy.For(vendor) }
 
-// BytesFor is the size of m's download on a machine whose NPU is vendor's (0: unknown).
+// BytesFor is the size of m's download on a machine whose NPU is vendor's, which is also what it
+// keeps in the cache to run (its conversion unpacked, as Hugging Face holds it; 0: unknown).
 func (m Model) BytesFor(vendor string) float64 { return m.BytesBy.For(vendor) }
-
-// DiskFor is what m keeps in the cache to run on a machine whose NPU is vendor's (0: unknown):
-// its conversion unpacked and its tables. Preparing it takes the download and this at once for
-// a while (a packed export is unpacked beside its pack). Unlike memory and bytes, a vendor the
-// table leaves out is not known (0), not the largest: the sizes come from what the sources hold,
-// and a vendor's may not be there yet.
-func (m Model) DiskFor(vendor string) float64 {
-	if v, ok := m.DiskBy[""]; ok {
-		return v
-	}
-	if vendor == "apple" {
-		if v, ok := m.DiskBy[ChipName()]; ok {
-			return v
-		}
-	}
-	return m.DiskBy[vendor]
-}
 
 // HubRepo is a repository of a model's conversions on Hugging Face (models.yaml's hub).
 type HubRepo struct {
@@ -330,11 +355,19 @@ type License struct {
 // that digest, whatever its recipe (the tools that made it): what changes the pinned exports'
 // bytes changes the pin.
 type Pin struct {
+	// Export is the export's name of a pin of a slot (Slots): its folder in a source is
+	// converted/MODEL/TARGET/EXPORT/At. "" for a pin keyed by the export's name.
+	Export string
 	At     string
 	Digest string
 }
 
-func (p Pin) String() string { return p.At + " " + p.Digest }
+func (p Pin) String() string {
+	if p.Export != "" {
+		return p.Export + "/" + p.At + " " + p.Digest
+	}
+	return p.At + " " + p.Digest
+}
 
 // Version is the version of the pin's folder (N of vN or vN-HASH; 0 of v0-HASH).
 func (p Pin) Version() int {
@@ -374,13 +407,21 @@ type Run struct {
 	// programs are converted with (Setup.CodesHash): Qwen2.5-Coder's 4 bit tables, which
 	// rounding alone leaves far from the model (docs/design/llm-qwen.md).
 	Codes string
+	// Experts is the format of the experts the host runs (llm.HostRouted): a name of the model's
+	// recipe's apple.experts (a plan of internal/lowbit's 2 and 3 bit formats: Qwen4-35B-A3B's on
+	// 16 and 24 GB), or mxfp4 (also for ""), the pack of the checkpoint's MXFP4.
+	Experts string
+	// KV is the format a model split at its attention with an indexer (llm.Indexed: Qwen4-35B-A3B)
+	// holds its long caches in on the host (decode.ParseKVFormat: f16, int8 or int4; "" for the
+	// attention programs' chunks): int8 and int4 for a long context in less memory.
+	KV string
 }
 
 // over is r with the fields o gives.
 func (r Run) Over(o Run) Run {
 	return Run{Prefill: cmp.Or(o.Prefill, r.Prefill), Format: cmp.Or(o.Format, r.Format),
 		Context: cmp.Or(o.Context, r.Context), Paged: cmp.Or(o.Paged, r.Paged), Tier: cmp.Or(o.Tier, r.Tier),
-		Codes: cmp.Or(o.Codes, r.Codes)}
+		Codes: cmp.Or(o.Codes, r.Codes), Experts: cmp.Or(o.Experts, r.Experts), KV: cmp.Or(o.KV, r.KV)}
 }
 
 // zero reports whether r gives nothing.
@@ -396,6 +437,12 @@ type Variant struct {
 	// AMDExport replaces the model's (nil: the model's), from its recipe's variant of the same
 	// GB: gpt-oss-20b keeps 16 of its 32 experts a layer on AMD's NPU on 16 GB, all of them from 24 GB
 	AMDExport []string
+	// RunExports replace the model's of the targets they name (models.yaml's variant export).
+	RunExports map[string]string
+	// Settings change the model's settings they name, for the vendors they name (models.yaml's
+	// variant settings, a table by vendor as the model's: {format: {qualcomm: fp16}}): any kind of
+	// model, where Run is a chat model's.
+	Settings map[string]Setting
 }
 
 // On is the model as a machine of machine GB runs it: with the variant of the largest memory the
@@ -418,6 +465,22 @@ func (m Model) On(machine int) Model {
 	m.Run = m.Run.Over(v.Run)
 	if v.AMDExport != nil {
 		m.AMDExport = v.AMDExport
+	}
+	if set := SettingsFor(v.Settings, HereVendor); set != nil {
+		settings := maps.Clone(m.Settings)
+		if settings == nil {
+			settings = map[string]string{}
+		}
+		maps.Copy(settings, set)
+		m.Settings = settings
+	}
+	if v.RunExports != nil {
+		run := maps.Clone(m.RunExports)
+		if run == nil {
+			run = map[string]string{}
+		}
+		maps.Copy(run, v.RunExports)
+		m.RunExports = run
 	}
 	return m
 }

@@ -474,7 +474,7 @@ One process makes some limits shared by every app:
   installed one.
 - The first message (`hello`) gives the protocol version, the build, the hash of the model
   definitions and recipes built in (`definitions`: models.yaml and model-recipes.yaml, which decide
-  the exports and how the models run) and the settings each role takes (`roles`, the names of
+  the exports and how the models run; once runs stop reading recipes ([self-contained-exports.md](self-contained-exports.md)), the recipes matter only to what a bonsaiai builds) and the settings each role takes (`roles`, the names of
   `ai.LoadSettings`; `airole.Role.LoadSettings`). Added 2026-11-27, after an installed bonsaiaid of
   11-24 ran newer clients' models by its own definitions and dropped a setting it did not know
   (`reserve_moe_memory`) without a word.

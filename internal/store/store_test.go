@@ -9,6 +9,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -485,10 +486,16 @@ func TestGC(t *testing.T) {
 
 // TestParseSource reads the URLs of the sources and their order in the environment.
 func TestParseSource(t *testing.T) {
+	// a whole path of a folder here: on a drive on Windows, where file://host/x is a share
+	vol, share := "", []string{"file://relative/x", "", "share of Windows"}
+	if runtime.GOOS == "windows" {
+		vol, share = "C:", []string{"file://nas/x", `folder \\nas\x`, ""}
+	}
 	for _, c := range []struct{ url, want, err string }{
-		{"file:///mnt/llm/bonsaiai?writeback=true", "folder /mnt/llm/bonsaiai", ""},
+		{"file:///" + vol + "/mnt/llm/bonsaiai?writeback=true", "folder " + filepath.FromSlash(vol+"/mnt/llm/bonsaiai"), ""},
+		{"file://" + vol + "/mnt/llm/bonsaiai", "folder " + filepath.FromSlash(vol+"/mnt/llm/bonsaiai"), ""},
 		{"file:///mnt/x?writeback=nope", "", "not true or false"},
-		{"file://relative/x", "", "share of Windows"},
+		{share[0], share[1], share[2]},
 		{"https://me:secret@nas:5006/bonsaiai", "https://nas:5006/bonsaiai/, read only", ""},
 		{"http://nas/dav?writeback=1", "webdav http://nas/dav/", ""},
 		{"s3://bucket/pre?endpoint=http://h:9100&path_style=true&no_sign=true", "s3://bucket/pre/ at http://h:9100", ""},
@@ -507,9 +514,9 @@ func TestParseSource(t *testing.T) {
 			t.Errorf("%s: %v %v, want %q", c.url, s, err, c.want)
 		}
 	}
-	t.Setenv(SourceEnv+"_10", "file:///ten")
-	t.Setenv(SourceEnv+"_2", "file:///two?writeback=true")
-	t.Setenv(SourceEnv, "file:///first")
+	t.Setenv(SourceEnv+"_10", "file:///"+vol+"/ten")
+	t.Setenv(SourceEnv+"_2", "file:///"+vol+"/two?writeback=true")
+	t.Setenv(SourceEnv, "file:///"+vol+"/first")
 	t.Setenv(SourceEnv+"S", "file:///another-variable")
 	t.Setenv(HuggingFaceEnv, "false")
 	ss, hf, err := FromEnv()
@@ -520,7 +527,7 @@ func TestParseSource(t *testing.T) {
 	for _, s := range ss {
 		got = append(got, s.Store.(Dir).Root)
 	}
-	if strings.Join(got, " ") != "/first /two /ten" || !ss[1].Writeback || ss[0].Writeback || ss[2].From != SourceEnv+"_10" {
+	if strings.Join(got, " ") != filepath.FromSlash(vol+"/first "+vol+"/two "+vol+"/ten") || !ss[1].Writeback || ss[0].Writeback || ss[2].From != SourceEnv+"_10" {
 		t.Errorf("order %v", got)
 	}
 	t.Setenv(SourceEnv+"_x", "file:///x")

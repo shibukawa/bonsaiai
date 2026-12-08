@@ -176,6 +176,21 @@ func fetch(ctx context.Context, repo, name string, log io.Writer) (string, error
 		return io.MultiWriter(ws...)
 	}
 	err = fetchHFTee(ctx, from, name, path, log, tee)
+	if errors.Is(err, errNotFound) && commit != "" && pinnedSum {
+		// a file models.yaml pins that the lock's commit does not have: a release of the model
+		// added to its repository after (Anima-Turbo v1.2 beside v1.1). It is taken from the
+		// commit the revision has now when its SHA-256 there is the pinned one, and the machine's
+		// lock follows that commit (the sources' moves with bonsaiai-dev sources update).
+		if sum, hc := hubFile(ctx, repo, name); hc != "" && sum == want {
+			if log != nil {
+				fmt.Fprintf(log, "%s of %s is not in %s: taken from %s, which has the SHA-256 the definitions pin\n", name, base, short(commit), short(hc))
+			}
+			from = base + "@" + hc
+			if err = fetchHFTee(ctx, from, name, path, log, tee); err == nil {
+				noteLockCommit(repo, hc)
+			}
+		}
+	}
 	teed := map[string]bool{}
 	for _, t := range tees {
 		if t.Finish(ctx, want, err) {

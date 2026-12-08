@@ -125,8 +125,8 @@ func ConvertAI(a *Arch, model Model, w Weights, base, targetName string, progs [
 	type member struct{ prog, part int }
 	type key struct {
 		start int
-		some  bool // the part has layers
-		whole int  // the cache of a program not split at its attention, beside one that is
+		kind  int // 0 for layer parts, NoLayers (-1), SharedExpert (-2)
+		whole int // the cache of a program not split at its attention, beside one that is
 	}
 	var starts []key
 	groups := map[key][]member{}
@@ -136,7 +136,11 @@ func ConvertAI(a *Arch, model Model, w Weights, base, targetName string, progs [
 	}
 	for i, plan := range plans {
 		for j, p := range plan {
-			k := key{p.Start, p.Layers != NoLayers, 0}
+			kind := 0
+			if p.Layers < 0 {
+				kind = p.Layers
+			}
+			k := key{p.Start, kind, 0}
 			if paged && progs[i].Options.Paged == 0 {
 				k.whole = progs[i].Options.Cache
 			}
@@ -153,13 +157,7 @@ func ConvertAI(a *Arch, model Model, w Weights, base, targetName string, progs [
 		if x.start != y.start {
 			return x.start - y.start
 		}
-		if x.some == y.some {
-			return 0
-		}
-		if y.some {
-			return -1
-		}
-		return 1
+		return x.kind - y.kind
 	})
 	recs := make([][]PartRecord, len(progs))
 	for i := range progs {

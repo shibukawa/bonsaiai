@@ -317,6 +317,14 @@ func TestBash(t *testing.T) {
 	if got := bash(map[string]any{"command": "printf 'a\\nb\\nc\\nd\\n'"}); got != "[... 2 lines omitted]\nc\nd" {
 		t.Errorf("tail: %q", got)
 	}
+	// a failing command's first errors, cut by the tail, come before it; a passing one's do not
+	want := "[... 3 lines omitted; the first errors in them:]\nmain.go:3:5: undefined: x\n[...]\nc\nd\n[exit status 1]"
+	if got := bash(map[string]any{"command": "printf 'main.go:3:5: undefined: x\\nb\\nmain.go:3:5: undefined: x\\nc\\nd\\n'; exit 1"}); got != want {
+		t.Errorf("first errors: %q", got)
+	}
+	if got := bash(map[string]any{"command": "printf 'error: x\\nb\\nc\\nd\\n'"}); got != "[... 2 lines omitted]\nc\nd" {
+		t.Errorf("first errors of a command that passed: %q", got)
+	}
 	if got := bash(map[string]any{"command": "echo oops >&2; exit 3"}); got != "oops\n[exit status 3]" {
 		t.Errorf("exit: %q", got)
 	}
@@ -385,13 +393,13 @@ func TestBudget(t *testing.T) {
 	read := func(limit int) text.Answer {
 		return calls(call("read", map[string]any{"path": "f.txt", "limit": limit}))
 	}
-	// system (about 200 tokens) + 3 whole results (177) is over 320; folding 2 brings it under
-	m := &script{context: 420, answers: []text.Answer{read(100), read(101), read(102), said("ok")}}
+	// system (about 270 tokens) + 3 whole results (177) is over 390; folding 2 brings it under
+	m := &script{context: 490, answers: []text.Answer{read(100), read(101), read(102), said("ok")}}
 	s, err := New(m, Config{Dir: dir, Reserve: 100, Keep: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n, _ := s.Count(context.Background()); n > 220 {
+	if n, _ := s.Count(context.Background()); n > 290 {
 		t.Fatalf("the system prompt takes %d tokens", n)
 	}
 	if _, err := s.Run(context.Background(), "read it", Events{}); err != nil {
@@ -414,7 +422,7 @@ func TestBudget(t *testing.T) {
 	if !strings.HasPrefix(tools[2], long[:50]) {
 		t.Errorf("the latest result was folded: %q", tools[2])
 	}
-	if n, _ := s.Count(context.Background()); n > 320 {
+	if n, _ := s.Count(context.Background()); n > 390 {
 		t.Errorf("%d tokens after folding", n)
 	}
 
@@ -583,6 +591,37 @@ func TestCut(t *testing.T) {
 	}
 	if got, err := s.Run(context.Background(), "task", Events{}); !errors.Is(err, ErrCut) || got != "half an" {
 		t.Errorf("Run = %q, %v", got, err)
+	}
+}
+
+// write and edit say that a Go file does not parse as it is now, with the first errors; other
+// files and Go that parses get no such line.
+func TestSyntax(t *testing.T) {
+	dir := t.TempDir()
+	m := &script{answers: []text.Answer{
+		calls(call("write", map[string]any{"path": "a.go", "content": "type T int\n"})),
+		calls(call("edit", map[string]any{"path": "a.go", "old": "type T int", "new": "package a\n\nx := 1"})),
+		calls(call("edit", map[string]any{"path": "a.go", "old": "x := 1", "new": "var x = 1"})),
+		calls(call("write", map[string]any{"path": "a.txt", "content": "type T int\n"})),
+		said("done"),
+	}}
+	s, err := New(m, Config{Dir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Run(context.Background(), "task", Events{}); err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []string{
+		"Wrote a.go (11 bytes).\nThe file is not valid Go now; fix it before anything else:\na.go:1:1: expected 'package', found 'type'",
+		"Edited a.go at line 1.\nThe file is not valid Go now; fix it before anything else:\na.go:3:1: expected declaration, found x",
+		"Edited a.go at line 3.",
+		"Wrote a.txt (11 bytes).",
+	} {
+		msgs := m.seen[i+1]
+		if got := msgs[len(msgs)-1].Text; got != want {
+			t.Errorf("result %d: %q, want %q", i, got, want)
+		}
 	}
 }
 

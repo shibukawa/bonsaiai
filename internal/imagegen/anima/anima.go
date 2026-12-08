@@ -19,7 +19,7 @@
 // The export is for one image size and one diffusion model: Anima-Turbo wants about 8 steps and
 // no classifier-free guidance (CFG 1); Anima-Aesthetic 30 to 50 Euler steps at CFG
 // 4 to 5 (circlestone-labs/Anima's model card), each step the DiT twice, or as many in fewer with
-// DPM-Solver++ 2M and the guidance at the noisier steps only (DefaultSampling).
+// DPM-Solver++ 2M and the guidance at the noisier steps only (Defaults, from the settings of models.yaml).
 package anima
 
 import (
@@ -37,6 +37,8 @@ import (
 	"time"
 
 	"github.com/shibukawa/bonsaiai"
+	"github.com/shibukawa/bonsaiai/internal/imagegen/hostmath"
+	"github.com/shibukawa/bonsaiai/internal/llm/runner"
 	"github.com/shibukawa/bonsaiai/internal/mapped"
 	"github.com/shibukawa/bonsaiai/internal/tokenizer"
 	"github.com/shibukawa/bonsaiai/internal/types"
@@ -99,7 +101,7 @@ type engine interface {
 type Pipeline struct {
 	Dit  DitConfig
 	Text TextConfig
-	// Checkpoint is the diffusion model the export was made from (anima-turbo-v1.1.safetensors),
+	// Checkpoint is the diffusion model the export was made from (anima-turbo-v1.2.safetensors),
 	// "" for exports made before it was written down, which are all Anima-Turbo's.
 	Checkpoint string
 
@@ -125,7 +127,7 @@ func (p *Pipeline) dump(name string, xs []float32) {
 	}
 	b := make([]byte, 2*len(xs))
 	for i, x := range xs {
-		binary.LittleEndian.PutUint16(b[2*i:], bf16(x))
+		binary.LittleEndian.PutUint16(b[2*i:], hostmath.BF16(x))
 	}
 	if err := os.WriteFile(filepath.Join(p.Dump, name), b, 0o644); err != nil {
 		p.logf("dump %s: %v", name, err)
@@ -149,6 +151,21 @@ func Open(ctx context.Context, dev *bonsaiai.Device, dir string, log io.Writer) 
 // ProgramManifest.SizeList); 0 x 0 is the export's own (an IRON export's first size, an export of
 // bonsaiai-image convert's Width x Height).
 func OpenAt(ctx context.Context, dev *bonsaiai.Device, dir string, w, h int, log io.Writer) (*Pipeline, error) {
+	return Reopen(ctx, dev, dir, w, h, log, nil)
+}
+
+// Reopen is OpenAt in place of prev (nil: none), which it closes: of an export whose DiT runs
+// over fixed rows on a device that loads its programs in the background (QNN's), the programs
+// both sizes run (the text encoder, the time, the DiT's groups of the same rows, the final layer)
+// are prev's, not loaded again (the sizes of about a megapixel share them: about 6 s each time).
+func Reopen(ctx context.Context, dev *bonsaiai.Device, dir string, w, h int, log io.Writer, prev *Pipeline) (*Pipeline, error) {
+	var reuse map[string]runner.Program
+	if prev != nil {
+		if pe, ok := prev.eng.(*progEngine); ok && prev.dir == dir {
+			reuse = pe.handOver()
+		}
+		prev.Close()
+	}
 	p := &Pipeline{dir: dir}
 	fail := func(err error) (*Pipeline, error) {
 		p.Close()
@@ -157,7 +174,7 @@ func OpenAt(ctx context.Context, dev *bonsaiai.Device, dir string, w, h int, log
 	var err error
 	if IsProgramExport(dir) {
 		var pe *progEngine
-		pe, p.Dit, p.Text, err = openPrograms(ctx, dev, dir, w, h, log)
+		pe, p.Dit, p.Text, err = openPrograms(ctx, dev, dir, w, h, log, reuse)
 		if pe != nil {
 			p.eng, p.Checkpoint = pe, pe.checkpoint
 		}
@@ -235,7 +252,7 @@ func (p *Pipeline) rows(table []byte, ids []int32) []float32 {
 	for i, id := range ids {
 		src := table[int(id)*2*E:][:2*E]
 		for j := 0; j < E; j++ {
-			out[i*E+j] = fromBF16(binary.LittleEndian.Uint16(src[2*j:]))
+			out[i*E+j] = hostmath.FromBF16(binary.LittleEndian.Uint16(src[2*j:]))
 		}
 	}
 	return out
@@ -275,40 +292,28 @@ func (p *Pipeline) EncodeNegative(ctx context.Context, prompt string) ([]float32
 	return cond, nil
 }
 
-// Distilled reports whether the export's diffusion model is Anima-Turbo, distilled to run
-// without classifier-free guidance in few steps.
-func (p *Pipeline) Distilled() bool {
-	return p.Checkpoint == "" || strings.Contains(strings.ToLower(p.Checkpoint), "turbo")
+// Defaults are what a picture is drawn with when the draw gives none: its model's, which
+// models.yaml's settings of the model give (ai/imagegen: steps, guidance, sampler, cfg-sigmas,
+// negative-guidance), not the checkpoint's name.
+type Defaults struct {
+	// Steps are the denoising steps.
+	Steps int
+	// Guidance is the classifier-free guidance's scale; 1 runs none (a distilled model).
+	Guidance float64
+	// Sampling is the solver and the sigmas at which the guidance runs.
+	Sampling Sampling
+	// NegativeGuidance is the scale a negative prompt runs the guidance at when Guidance is 1
+	// (weak on a distilled model, which burns at the others' 4); 0 asks the draw for one.
+	NegativeGuidance float64
 }
 
-// DefaultSteps, DefaultGuidance and DefaultSampling are the export's model's: for Anima-Turbo the
-// model card's 8 Euler steps without guidance (8 to 12 at CFG 1); for the others CFG 4 (the card's
-// 4 to 5) with DPM-Solver++ 2M in 25 steps and the guidance only at sigmas from 0.6, which on
-// 512 x 512 lands nearer 100 Euler steps than the card's 30 Euler steps with the guidance at
-// every step (latent cosine 0.984 against 0.982 over 6 pictures, the same pictures) in 72 % of
-// the time (docs/design/image-models.md).
-func (p *Pipeline) DefaultSteps() int {
-	if p.Distilled() {
-		return 8
-	}
-	return 25
-}
-
-// DefaultSampling is the solver and the steps that run the guidance; see DefaultSteps.
-func (p *Pipeline) DefaultSampling() Sampling {
-	if p.Distilled() {
-		return Sampling{Solver: "euler"}
-	}
-	return Sampling{Solver: "dpm2m", CFGMin: 0.6, CFGMax: 1}
-}
-
-// DefaultGuidance is the guidance scale (1: none); see DefaultSteps.
-func (p *Pipeline) DefaultGuidance() float64 {
-	if p.Distilled() {
-		return 1
-	}
-	return 4
-}
+// BaseDefaults are Defaults of a model whose settings give none: Anima's own (not distilled),
+// CFG 4 (the model card's 4 to 5) with DPM-Solver++ 2M in 25 steps and the guidance only at
+// sigmas from 0.6, which on 512 x 512 lands nearer 100 Euler steps than the card's 30 Euler steps
+// with the guidance at every step (latent cosine 0.984 against 0.982 over 6 pictures, the same
+// pictures) in 72 % of the time (docs/design/image-models.md). A distilled model's settings say
+// its own (Anima-Turbo: the model card's 8 Euler steps without guidance).
+var BaseDefaults = Defaults{Steps: 25, Guidance: 4, Sampling: Sampling{Solver: "dpm2m", CFGMin: 0.6, CFGMax: 1}}
 
 // Sigmas are the flow-matching sigmas of steps Euler steps: linspace(1, 1/steps) shifted by
 // shift (FlowMatchEulerDiscreteScheduler's shift, 3 for Anima), then 0.
@@ -398,7 +403,7 @@ func (p *Pipeline) Denoise(ctx context.Context, cond, uncond []float32, guidance
 				}
 			}
 		}
-		tproj := TimestepSinusoid(sigmas[i], c.Hidden)
+		tproj := hostmath.Sinusoid(sigmas[i], c.Hidden)
 		u := uncond
 		if !s.guided(sigmas[i]) {
 			u = nil
@@ -499,30 +504,6 @@ func (p *Pipeline) velocity(ctx context.Context, i int, cond, uncond []float32, 
 	}
 	return v, nil
 }
-
-// TimestepSinusoid is diffusers' Timesteps(dim, flip_sin_to_cos=True, downscale_freq_shift=0) of
-// t: the cosines, then the sines.
-func TimestepSinusoid(t float64, dim int) []float32 {
-	half := dim / 2
-	out := make([]float32, dim)
-	for i := 0; i < half; i++ {
-		a := t * math.Exp(-math.Log(10000)*float64(i)/float64(half))
-		out[i] = float32(math.Cos(a))
-		out[half+i] = float32(math.Sin(a))
-	}
-	return out
-}
-
-// bf16 rounds x to bfloat16 (to nearest, ties to even).
-func bf16(x float32) uint16 {
-	b := math.Float32bits(x)
-	if b&0x7fffffff > 0x7f800000 {
-		return uint16(b>>16) | 0x40
-	}
-	return uint16((b + 0x7fff + (b>>16)&1) >> 16)
-}
-
-func fromBF16(h uint16) float32 { return math.Float32frombits(uint32(h) << 16) }
 
 // DPM2M is one DPM-Solver++ 2M step (dpm2m) for the other image pipelines: x in place from sigma
 // s to t with the velocity v, d0 and d1 its data predictions kept between steps (nil at first),

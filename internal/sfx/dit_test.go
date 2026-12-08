@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -84,7 +85,7 @@ func TestVelocityOnDevice(t *testing.T) {
 	}
 	d := &DiT{Timing: timing, Ctx: open(Context(), "fp16")}
 	for first := 0; first < DitLayers; first += group {
-		d.Groups = append(d.Groups, open(Blocks(first, group), format))
+		d.Groups = append(d.Groups, open(Blocks(first, group, Frames), format))
 		d.Sizes = append(d.Sizes, group)
 	}
 	cond, err := d.Context(ctx, readF32(t, ctxPath))
@@ -192,5 +193,42 @@ func TestGroupsOnDevice(t *testing.T) {
 			want = scale(readF32(t, fmt.Sprintf("%s.h%d.bin", hid, first+group)), 1.0/DitScale)
 		}
 		t.Logf("blocks %d to %d: %.3g off the reference", first, first+group-1, relRMS(y, want))
+	}
+}
+
+// TestLengthFor: a sound of up to 30 seconds is made in the window of 30 (as the model was made),
+// a longer one in the shortest window that holds it, in fewer steps by default; programs of one
+// window make up to 30 seconds.
+func TestLengthFor(t *testing.T) {
+	for _, c := range []struct {
+		lengths       []int
+		seconds       float64
+		frames, steps int
+	}{
+		{nil, 10, 1500, 100}, {nil, 30, 1500, 100},
+		{Lengths, 0.5, 1500, 100}, {Lengths, 10, 1500, 100}, {Lengths, 30, 1500, 100},
+		{Lengths, 30.1, 3000, 50}, {Lengths, 60, 3000, 50},
+	} {
+		n := LengthFor(c.lengths, c.seconds)
+		if n != c.frames || StepsFor(n) != c.steps {
+			t.Errorf("%v, %.1f s: %d frames, %d steps (want %d, %d)", c.lengths, c.seconds, n, StepsFor(n), c.frames, c.steps)
+		}
+	}
+	t.Setenv("BONSAIAI_DEV", "sfx.frames=3000")
+	if n := LengthFor(Lengths, 10); n != 3000 {
+		t.Errorf("sfx.frames=3000, 10 s: %d frames", n)
+	}
+	t.Setenv("BONSAIAI_DEV", "sfx.frames=1500")
+	if n := LengthFor(Lengths, 45); n != 3000 {
+		t.Errorf("sfx.frames=1500, 45 s: %d frames (a window that does not hold it is not taken)", n)
+	}
+}
+
+// TestNoiseFrames: a longer window's noise starts with the 30 seconds' of the seed, so that a
+// sound of up to 30 seconds is the same.
+func TestNoiseFrames(t *testing.T) {
+	a, b := Noise(7), NoiseFrames(7, 3000)
+	if len(b) != 3000*LatentDim || !slices.Equal(a, b[:len(a)]) {
+		t.Fatalf("NoiseFrames(7, 3000) does not start with Noise(7)")
 	}
 }

@@ -4,7 +4,7 @@ as the text encoder of an image model: a prompt chunk writes the hidden states t
 reads, and the memory it takes is kept small.
 
 An application of amd/IRON kept in bonsaiai (IRON has none for Ling), exported by
-``iron_export_lm.py bailing``. Its shape is read from the checkpoint's ``config.json`` (Ming's
+``iron_export_lm.py iron_bailing:Bailing``. Its shape is read from the checkpoint's ``config.json`` (Ming's
 ``mllm/config.json`` holds it as ``llm_config``: tools/amd/ming_ling_checkpoint.py writes a
 checkpoint folder of it); the structure follows Ming's modeling_bailing_moe_v2.py:
 
@@ -30,9 +30,9 @@ the tables' last (as Qwen3.6's, iron_qwen35.SparseMoe, whose experts have Ling's
 - A decode step's MoE layer is two commands, as Qwen3.6's (iron_moe.py): A ends with the router's
   GEMV and MoERouteSigmoid (kernels/moe_route_sigmoid.cc with the groups and the shared
   expert's weight), which writes the routing weights and command B's scratchpad; B is
-  iron_moeprobe's MoEExperts (the 8 experts and the shared one, read in place).
+  iron_moe_ops' MoEExperts (the 8 experts and the shared one, read in place).
 - A prompt chunk's MoE layer gathers each expert's rows into slots of SLOT_ROWS rows, an expert a
-  slot, as LFM2-MoE's gathered form (iron_lfm2moe.SparseMoe.gather_body, dequant_at): the host
+  slot, LFM2-MoE's gathered form (iron_moe_slots: SLOT_ROWS, dequant_at): the host
   routes the chunk (bonsaiai's moe_gather), writes the slots' rows and runs one command of
   GATHER_SLOTS slots once for every such slots, the slots' experts per-call offsets in the
   tables; the shared expert is one more expert whose slots take every row, so its weights are
@@ -60,7 +60,7 @@ ROPE_ROWS, which the host fills for every chunk: Ming's video_rope gives an imag
 positions (time, height, width), frequency f < 24 of the height where even, else of the width, the
 others of the time (BailingMoeV2's apply_rotary_pos_emb), so no table holds them.
 
-With install() (``iron_export_lm.py bailing --q4``) the attention's projections are in ``attn``,
+With install() (``iron_export_lm.py iron_bailing:Bailing --q4``) the attention's projections are in ``attn``,
 the dense MLP's in ``mlp`` (q4 by default); the experts are q4nx whatever install says; the
 token embeddings go to the host (iron_hostple's embed.bin).
 """
@@ -81,13 +81,14 @@ from iron import Precision, lm  # noqa: E402
 from iron.lm import CausalLM, DecoderConfig, DecoderLayer, Linear  # noqa: E402
 from iron.operators.copy import Copy  # noqa: E402
 
-import iron_lfm2moe  # noqa: E402
+import iron_moe_slots  # noqa: E402
+from iron_hostembed import HostEmbed  # noqa: E402
 import iron_moe  # noqa: E402
-import iron_moeprobe  # noqa: E402
+import iron_moe_ops  # noqa: E402
 import iron_qwen3  # noqa: E402
 
-TOP = iron_moeprobe.TOP  # experts a token: MoEExperts' 8
-WV = iron_moeprobe.WV  # routing weights MoEExperts reads: the 8 chosen, the shared expert's, zeros
+TOP = iron_moe_ops.TOP  # experts a token: MoEExperts' 8
+WV = iron_moe_ops.WV  # routing weights MoEExperts reads: the 8 chosen, the shared expert's, zeros
 SLOTS = iron_moe.SLOTS  # command B's scratchpad words (the route's image)
 EPS = 1e-20  # BailingMoeV2Gate's: the chosen scores' sum's
 
@@ -95,15 +96,15 @@ EPS = 1e-20  # BailingMoeV2Gate's: the chosen scores' sum's
 QUANT: dict[str, str] = {}
 
 # A prompt chunk's command: IRON cuts one when its scratchpad words would pass this (as
-# iron_lfm2moe's); each MoE layer also ends one (its host combine).
+# LFM2-MoE's was); each MoE layer also ends one (its host combine).
 SCRATCHPAD_WORDS = 24
 
 # A prompt chunk's experts: each expert's rows in slots of SLOT_ROWS rows (the GEMM's rows are
-# whole 256s), GATHER_SLOTS slots a command (iron_lfm2moe's). An expert's slot dequantizes its
+# whole 256s), GATHER_SLOTS slots a command (iron_moe_slots'). An expert's slot dequantizes its
 # three tables (2 MB of q4nx, 6 MB of bf16 out) and runs its GEMMs on its rows.
-SLOT_ROWS = iron_lfm2moe.SLOT_ROWS
-GATHER_SLOTS = iron_lfm2moe.GATHER_SLOTS
-GATHER_VALUES = iron_lfm2moe.GATHER_VALUES
+SLOT_ROWS = iron_moe_slots.SLOT_ROWS
+GATHER_SLOTS = iron_moe_slots.GATHER_SLOTS
+GATHER_VALUES = iron_moe_slots.GATHER_VALUES
 
 # The hidden states a prompt chunk writes out (Ming's selected_hidden_states_layers): hidden
 # state i is layer i's input (0 the embeddings), the last (num_hidden_layers) the final norm's
@@ -259,7 +260,7 @@ def route_reference(logits, bias, experts: int, groups: int, group_top: int, top
 @functools.cache
 def route_operator():
     """MoERouteSigmoid (kernels/moe_route_sigmoid.cc) with Ling's groups, epsilon and shared
-    expert: iron_lfm2moe's operator built with ROUTE_GROUPS, ROUTE_GROUP_TOP, ROUTE_EPS and
+    expert: LFM2-MoE's operator (iron_lfm2moe.py, removed) built with ROUTE_GROUPS, ROUTE_GROUP_TOP, ROUTE_EPS and
     ROUTE_SHARED."""
     from aie.iron import In, ObjectFifo, Out, TaskGroup, Worker
     from aie.iron.kernel import ExternalFunction
@@ -340,7 +341,7 @@ def route_operator():
             ids, w = route_reference(logits, bias, self.experts, self.groups, self.group_top, self.top,
                                      float(self.scale))
             if self.picked >= 0:
-                iron_moeprobe.PICKED[self.picked] = [int(i) for i in ids]
+                iron_moe_ops.PICKED[self.picked] = [int(i) for i in ids]
             p = prog[: 4 * self.slots].astype(np.int64).reshape(self.slots, 4)
             img = np.where(p[:, 0] < 0, p[:, 2], ids[np.clip(p[:, 0], 0, self.top - 1)] * p[:, 1] + p[:, 2])
             return w, (img << p[:, 3]).astype(np.int32)
@@ -409,9 +410,9 @@ class SparseMoe(iron.Graph):
         super().load_state_dict(tree, path=path)
         E, I, N = self.hidden, self.inter, self.n
         sh = self.shared_experts
-        tables = [iron_moeprobe.gu_table(np.asarray(ex.gate_proj.weight, np.float32),
+        tables = [iron_moe_ops.gu_table(np.asarray(ex.gate_proj.weight, np.float32),
                                          np.asarray(ex.up_proj.weight, np.float32)) for ex in self.experts]
-        tables.append(iron_moeprobe.gu_table(np.asarray(sh.gate_proj.weight, np.float32),
+        tables.append(iron_moe_ops.gu_table(np.asarray(sh.gate_proj.weight, np.float32),
                                              np.asarray(sh.up_proj.weight, np.float32)))
         gu_t = iron_moe.quantize_experts(tables)
         del tables
@@ -495,7 +496,7 @@ class SparseMoe(iron.Graph):
         call.feedback.append((self.index, image.name))
         iron.on_host(lambda: None)  # command B: the experts, at the offsets the image holds
         e = call.experts[self.index]
-        EX = iron_moeprobe.experts_operator()
+        EX = iron_moe_ops.experts_operator()
         y = EX.step(self.tables.gu, self.tables.down, hn.reshape(E), w, h.reshape(E), grows=self.tables.gu.shape[0],
                     drows=self.tables.down.shape[0], K=E, NE=I, N=E, picked=self.index,
                     **{f"e{i}": e[i] * self.gu_bytes for i in range(len(e))},
@@ -508,11 +509,11 @@ class SparseMoe(iron.Graph):
         """A prompt chunk's experts, GATHER_SLOTS slots a pass: slot j is SLOT_ROWS rows of
         ``moe.gx`` that the host filled with the rows of one expert, ``mg<j>`` (bonsaiai's
         moe_gather; the shared expert's place for a slot of the shared expert), and its output
-        the same rows of ``moe.gy`` (iron_lfm2moe.SparseMoe.gather_body)."""
+        the same rows of ``moe.gy`` (LFM2-MoE's gathered form, iron_moe_slots)."""
         import iron_q4
 
         moe, E, I, R = call.moe, self.hidden, self.inter, SLOT_ROWS
-        DG, DD = iron_lfm2moe.dequant_at(True), iron_lfm2moe.dequant_at(False)
+        DG, DD = iron_moe_slots.dequant_at(True), iron_moe_slots.dequant_at(False)
         linear = iron_q4._BASE.get("linear", F.linear)  # IRON's own, on the bf16 weights
         P = Precision.MEDIUM
         es = call.mslots
@@ -527,7 +528,7 @@ class SparseMoe(iron.Graph):
                       at=e * self.down_bytes) for e in es]
         y = [linear(v, w, precision=P) for v, w in zip(a, wd)]
         # a Copy into the slot's rows: the GEMM writing the state's view hung the next chunk
-        # (iron_lfm2moe's)
+        # (LFM2-MoE's)
         for j, v in enumerate(y):
             Copy.step(v, moe.gy[j * R : (j + 1) * R])
 
@@ -564,9 +565,9 @@ class MoEStates:
 def _bonsaiai_route(moe: SparseMoe, C: int) -> dict:
     """The routing a host step of moe's layer takes (bonsaiai's sigmoid router with groups)."""
     return dict(layer=moe.index, experts=moe.n, top=TOP, tokens=C, score="sigmoid",
-                bias=iron_lfm2moe._bias16(moe._bias), scale=float(moe.scale), groups=int(moe.groups),
+                bias=iron_moe_slots.bias16(moe._bias), scale=float(moe.scale), groups=int(moe.groups),
                 group_top=int(moe.group_top), eps=EPS,
-                **(dict(image_bias=iron_lfm2moe._bias16(moe._image_bias), image_at=ROUTER_ROWS) if moe._image_bias is not None else {}),
+                **(dict(image_bias=iron_moe_slots.bias16(moe._image_bias), image_at=ROUTER_ROWS) if moe._image_bias is not None else {}),
                 **(dict(shared_expert=True) if POOL.get("shared") else dict(shared=int(moe.places))))
 
 
@@ -612,7 +613,7 @@ class MoECombineHost:
         def expert(e, xs):
             t = iron_q4.dequantize(gu[e * m.gu_bytes : (e + 1) * m.gu_bytes], 2 * I, E)
             t = t.reshape(I // iron_q4.CB, 2, iron_q4.CB, E)
-            a = iron_moeprobe.silu(xs @ t[:, 0].reshape(I, E).T) * (xs @ t[:, 1].reshape(I, E).T)
+            a = iron_moe_ops.silu(xs @ t[:, 0].reshape(I, E).T) * (xs @ t[:, 1].reshape(I, E).T)
             d = iron_q4.dequantize(down[e * m.down_bytes : (e + 1) * m.down_bytes], E, I)
             return (a.astype(np.float32) @ d.T).astype(bfloat16).astype(np.float32)
 
@@ -646,7 +647,7 @@ class BailingLayer(DecoderLayer):
         return h + self.mlp(self.post_attention_layernorm(h))
 
 
-class Bailing(CausalLM):
+class Bailing(HostEmbed, CausalLM):
     """Ling on ``config``'s shape and a checkpoint's ``weights`` (tools/amd/ming_ling_checkpoint.py's
     folder of Ming's language model).
 
@@ -760,10 +761,7 @@ class Bailing(CausalLM):
             causal.Call = made
 
     def plain_body(self, ids=None, **values):
-        if ids is not None and self.host_embed:
-            # a version's input must be read, and no table is left to gather from (iron_hostple)
-            Copy.step(ids, dtype=np.int32)
-        return CausalLM.body(self, ids, **values)
+        return HostEmbed.body(self, ids, **values)  # CausalLM's, the ids read (iron_hostembed)
 
     def _moe_states(self) -> MoEStates:
         if getattr(self, "_moe", None) is None:
@@ -793,7 +791,7 @@ class Bailing(CausalLM):
 
     def program_rows(self, kernels) -> list:
         """Fill each MoE layer's MoERouteGroups program from the decode step's commands
-        (iron_lfm2moe's, for TOP experts)."""
+        (as LFM2-MoE's did, for TOP experts)."""
         images = dict(self._fed)
         fed = []
         for layer in self.layers:
@@ -845,31 +843,12 @@ class Bailing(CausalLM):
         if not HEAD["headless"]:
             q(self.lm_head, fmts["head"])
 
-    def embed_on_host(self) -> None:
-        """The token embeddings to the host (iron_hostple's embed.bin)."""
-        import iron_hostple
 
-        c, m = self.config, self.model
-        embed = np.asarray(m.embed_tokens.weight).astype(bfloat16)
-        iron_hostple._TABLES.setdefault(id(self), {})[iron_hostple.EMBED] = embed
-        m.embed_tokens.weight = iron.param(np.zeros((1, c.hidden_size), bfloat16))  # no longer read
-        self.embed_rows = iron.state((c.prefill_chunk, c.hidden_size), bfloat16, name=iron_hostple.EMBED)
-        self.host_embed = True
-
-    def lookup(self, ids):
-        # The embeddings from embed_rows, which the host filled with the call's tokens in order.
-        if not self.host_embed:
-            return super().lookup(ids)
-        shape = getattr(ids, "shape", ())
-        if len(shape) == 0:
-            return Copy.step(self.embed_rows[:1])
-        bound = getattr(ids, "valid", None) or {}
-        return Copy.step(self.embed_rows[: bound[0]] if 0 in bound else self.embed_rows[: shape[0]])
 
 
 def moe_class(base, layers: list):
     """``base`` whose body takes the TOP experts of each MoE layer of ``layers`` as scratchpad
-    values, then a prompt chunk's slots' experts (iron_lfm2moe.moe_class's)."""
+    values, then a prompt chunk's slots' experts (as LFM2-MoE's moe_class did)."""
     from iron import Carried, Scratchpad
 
     names = [f"e{l}_{i}" for l in layers for i in range(TOP)] + GATHER_VALUES
@@ -890,3 +869,42 @@ def moe_class(base, layers: list):
 
 if __name__ == "__main__":
     lm.main(Bailing)
+
+
+# --- iron_export_lm.py's hooks (its module protocol: docs in iron_export_lm.py) --------------
+# What its models' exports take beyond a CausalLM's is here, not in iron_export_lm.py, which
+# every language model's export reads: a change to them changes the keys of this module's exports
+# alone (amdtools.LMHash).
+
+
+def bonsaiai_arguments(ap, name: str) -> None:
+    import iron_q4
+
+    iron_q4.format_arguments(ap)
+    ap.add_argument("--expert-places", type=int, default=None, metavar="N",
+                    help="with --q4, N places of an expert's tables a layer (8 to its 256; iron_bailing.POOL), the experts in experts.bin "
+                         "and copied into a place when chosen (bonsaiai's pool.go)")
+    ap.add_argument("--images", action="store_true",
+                    help="with --shared-places: the prompt takes an image's rows (Ming's edits: the image router, "
+                         "RoPE rows from the host): iron_bailing.IMAGES")
+    ap.add_argument("--shared-places", action="store_true",
+                    help="every MoE layer's places one set of tables (a prompt-only text encoder: no decode "
+                         "step; --expert-places from 4): iron_bailing.SHARED_TABLES")
+    ap.add_argument("--attn-o", choices=("q8", "q4", "bf16"), default=None,
+                    help="with --q4: o_proj's format where not --attn's")
+
+
+def bonsaiai_model(a, name: str):
+    if a.expert_places is not None and not a.q4:
+        raise SystemExit("--expert-places: with --q4")
+    if (a.shared_places or a.attn_o) and not a.q4:
+        raise SystemExit("--shared-places, --attn-o: with --q4")
+    if a.images and not a.shared_places:
+        raise SystemExit("--images: with --shared-places")
+    if a.q4:
+        install(attn=a.attn, mlp=a.mlp, head=a.head, places=a.expert_places or 0, out=a.out,
+                shared_places=a.shared_places, attn_o=a.attn_o, images=a.images)
+    models = {"Bailing": Bailing}
+    if name not in models:
+        raise SystemExit(f"{__name__} makes Bailing, not {name}")
+    return models[name]

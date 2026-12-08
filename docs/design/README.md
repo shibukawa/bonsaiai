@@ -52,6 +52,7 @@ decisions. History stays in git.
 | [apple-coreml.md](apple-coreml.md) | The Core ML backend (best effort): where it is used, the size and cache limits, splitting by layers, a few numbers |
 | [apple-coreai.md](apple-coreai.md) | The Core AI backend (macOS 27): MIL to `.aimodel`, two-function `.aimodel`, cache, prebuilt programs on Apple, NE compile, Core AI pitfalls |
 | [intel.md](intel.md) | Intel's NPU: Level Zero, OpenVINO IR, limits, residency |
+| [qualcomm.md](qualcomm.md) | Qualcomm's Hexagon NPU (QNN, HTP): what HNRD takes and refuses, the HTP's fast and slow operations, numerical traps, the lowering's rules, runtime settings, power, measuring tools |
 | [amd.md](amd.md) | AMD XDNA: the amdxdna driver, ioctl, ERT, xrtshim and Windows, NPU1, the IRON infrastructure and kernels all models share, power |
 | [amd-llm.md](amd-llm.md) | Language models on AMD's NPU through IRON: dense models, multimodal towers, prompt and decode programs, AMD weight formats |
 | [llm-engine.md](llm-engine.md) | KV cache and tiers, attention split (paged), sparse attention, prefill, last-row logits, prompt store, long context |
@@ -65,13 +66,15 @@ decisions. History stays in git.
 | [vision-models.md](vision-models.md) | Detection, pose, OCR, segmentation, depth, face, SigLIP 2, ONNX-only models |
 | [audio-models.md](audio-models.md) | Whisper, TTS, Magenta RT2, MOSS-SoundEffect, SwiftF0, Basic Pitch |
 | [distribution.md](distribution.md) | `models.yaml`, the cache root, sources (folder, WebDAV, S3), downloads, gated repositories, licenses, prebuilt distribution, disk sharing (clone / reflink), cleanup |
+| [self-contained-exports.md](self-contained-exports.md) | Self-contained exports (design, partly built): a run reads `models.yaml` and the export's `build.json`, never the recipes; slots and pins, what the export records, version tolerance, moving there |
 | [bonsaiaid.md](bonsaiaid.md) | bonsaiaid (design, not built): one per-user process on the Mac and Linux owns the NPU and the models; model and cache management, socket, supervisor and engine, scheduling across apps, installing and distributing, signing |
 | [variables.md](variables.md) | BonsaiAI's environment variables: the settings, the machine's libraries, the developers' switches (`BONSAIAI_DEV`) and the tests' (`BONSAIAI_TEST_<GROUP>_<ROLE>`, `BONSAIAI_TEST_NPU`), with the names before |
-| [agent-memory.md](agent-memory.md) | `bonsaiai-chat agent`'s notes between conversations (remember, frozen core, BM25) and folding, with measurements and what was not adopted |
+| [agent-memory.md](agent-memory.md) | `bonsaiai-agent`'s notes between conversations (remember, frozen core, BM25) and folding, with measurements and what was not adopted |
 | [cli.md](cli.md) | The commands (`bonsaiai`, `bonsaiai-chat`, `bonsaiai-image`, `bonsaiai-audio`, `bonsaiai-dev` …), the OpenAI API, OpenCode, terminal display, Ctrl+C |
 | [memory-and-power.md](memory-and-power.md) | Energy measurement, power policy, memory measurement, machine memory classes, residency |
 | [quantization.md](quantization.md) | Weight formats (lut4/6/8, int8, q4/q6/q8, mxfp4), GPTQ, rotation, per-model choices |
 | [new-model-checklist.md](new-model-checklist.md) | The checklist for bringing in a new model |
+| [model-import.md](model-import.md) | Bringing in a model of a structure bonsaiai runs by a definition alone: `bonsaiai-dev models` inspect, new, verify, build, try, pack |
 | [performance.md](performance.md) | What each improvement bought, caveats when combining them, the speed ceiling, what is not verified yet |
 
 ## Updating these files

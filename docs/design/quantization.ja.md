@@ -35,7 +35,7 @@ NPU ごとの重みの形式、形式と校正の方法の選び方、モデル�
 
 ### Qualcomm の Hexagon NPU (QNN、HTP)
 
-プログラムは Core ML の MIL を QNN のグラフに下ろしたもの (`internal/qnn/qnnlower`)。今は fp16 だけ (`checkQNNFormats`)。fp16 の活性化で HTP の `FullyConnected` が取る重みは Snapdragon X2 Plus (HNRD 2.41、窓口 2.52) で次のとおり。どれも対称で、値ひとつに int8 の器ひとつ:
+プログラムは Core ML の MIL を QNN のグラフに下ろしたもの (`internal/qnn/qnnlower`)。fp16、int8、int4 (`checkQNNFormats`)。int8 と 16 ビットの活性化は下の節。fp16 の活性化で HTP の `FullyConnected` が取る重みは Snapdragon X2 Plus (HNRD 2.41、窓口 2.52) で次のとおり。どれも対称で、値ひとつに int8 の器ひとつ:
 
 | 重み | QNN の符号化 | HNRD 2.41 で |
 |---|---|---|
@@ -73,6 +73,33 @@ int8 は保つ。丸めの int4 は 0.6B のモデルでは使えない (ほか�
 
 量子化した重みが得になるのはコンパイラの最高の最適化 (`QNN_HTP_GRAPH_OPTIMIZATION_TYPE_FINALIZE_OPTIMIZATION_FLAG` 3) のときだけで、既定では fp16 より遅い。burst の fp16 (13.1 ms) は 1.2 GB の読みの下限ぐらいなので、バイトを減らせばまだ得はあるが、HTP の展開がその大半を取り返す: MLP を int8 にして 10 % 速い。
 
+#### int8 の重みと 16 ビットの活性化 (A16W8、LFM3 の既定)
+
+HTP の速い経路は整数: 入力と出力が `UFIXED_POINT_16` (テンソルに scale と offset 1 つ) で重みが int8 (行ごとの scale) の `FullyConnected`。線形層ごとに `Quantize` → `FullyConnected` → `Dequantize` で組み、ほかは fp16 のまま。2048 → 7680 → 2048 の 8 層 (`internal/qnn` の `TestA16Weights`、`TestQuantVariants`、burst)、ms:
+
+| | 1 行 | 8 行 |
+|---|---|---|
+| fp16 | 2.62 | 2.92 |
+| int8、fp16 の活性化、最適化 3 | 2.13 | 2.32 |
+| int8、fp16 の活性化、既定のコンパイル | (8 × 4096²: 2.00) | (8 × 4096²: 7.29、fp16 より遅い) |
+| **int8、16 ビットの活性化** | **1.32** (95 GB/s: 読みの下限) | **1.33** |
+| int4、16 ビットの活性化 | 0.69 | 0.70 |
+
+- 整数の経路は既定のコンパイルでも速く、コンパイルも速い。入力が 16 ビットで出力が fp16 の `FullyConnected` は通らない (`QnnGraph_finalize` が `MEM_ALLOC`) ので、出力にも範囲が要る。
+- 範囲はプログラムを変換するとき (prebuild のとき、`internal/llm/calib`) に測る: プログラムと同じ重みの形式で 1 本のプログラムに変換し、CPU (`internal/milcpu` の `Trace`) でプロジェクト自身の 3 つの文 (英語、日本語、Go。256 トークンずつ) を読み、線形層ごとの入力と出力の大きさの最大を 2 倍して m·2^e (m は 1、1.25、1.5、1.75: どの機械でも同じ値) に切り上げ、重みの MIL の名前ごとに各プログラムの中の `qnn-ranges.json` に置く (`chat.calibrateQNN`。モデルのほかのプログラム用に横に `qnn/calib-HASH.json`)。`qnnlower` は範囲のある int8 の重みの線形層を整数の経路で組む。ファイルはプログラムの digest に入るので、コンパイルのキャッシュも追従する。LFM3-1.7B: 154 個中 154 個、Snapdragon X2 Plus の CPU で 1 分 42 秒。
+- LFM3-1.7B は scale をどう取っても int4 を保たない: fp16 に対する KL (64 位置、README) は MLP を行ごとの int4 で 1.99、`int4-g128` (fp16 に展開するので HTP の演算ではない) で 0.68、1 層の MLP だけでも 0.08。入力側の Hadamard 回転も効かない: 重みが既にガウスに近い (行ごとの int4 の誤差 0.12〜0.135、回転して 0.113 = 15 段のガウスの下限)。
+- `BLOCKWISE_EXPANSION` (LPBQ) も HNRD 2.41 では `NOT_SUPPORTED`。
+
+LFM3-1.7B、1 回 1 トークン、HTP 上の fp16 のプログラムに対する KL (`internal/qnn/qnnlower` の `TestA16KL`、範囲は `calib`):
+
+| | README の KL 平均 / 中央値 / p95、top-1 | GPL-3 の KL 平均 / p95、top-1 | 1 回 |
+|---|---|---|---|
+| fp16 | | | 36.2 ms |
+| int8、fp16 の活性化 | 0.0079 (MLP だけ) | | 73 ms (既定のコンパイル) |
+| int8、16 ビットの活性化 | 0.017 / 0.013 / 0.040、92 % | 0.016 / 0.045、98 % | 20.3 ms |
+
+Qwen3-0.6B は活性化に 6388 があり整数の経路で落ちる (KL 0.12 / 0.61、fp16 の活性化では 0.010 / 0.033) ので fp16 のまま (`llm.Arch.QNNFormat` は LFM3 だけ)。
+
 ### AMD の XDNA (IRON)
 
 | 形式 | 1 重みのビット | 並び | 使う所 |
@@ -102,7 +129,7 @@ Mac の専門家混合のモデルは専門家を CPU で回す ([MoE](moe.md) �
 
 ## モデルの系統ごとの既定
 
-コード (`Arch.Format`、`Config.Format()`、`defaultFormats`) と [models.yaml](../../models.yaml) から。bonsaiai-chat は lut の表を `kmeans-minmax` で当てはめる。変換器だけの既定は `uniform`。
+レシピ ([model-recipes.yaml](../../model-recipes.yaml): Apple、Intel、Qualcomm は `convert`、AMD は `amd` の引数) から。レシピのないモデルはアーキテクチャの既定 (`Arch.DefaultFormatFor`)。書き出しは、作ったときの形式を自分に書く ([self-contained-exports.ja.md](self-contained-exports.ja.md)、設計)。bonsaiai-chat は lut の表を `kmeans-minmax` で当てはめる。変換器だけの既定は `uniform`。
 
 | モデル | Apple (Neural Engine) | Intel | AMD (model-recipes.yaml `amd`) |
 |---|---|---|---|
@@ -164,7 +191,7 @@ LLM の既定の理由 (断りがなければ float の参照に対する KL):
 - **注意の射影は 8 ビット**: 重みの 1 割ほどだが 4 ビットでは誤差の大半 (AMD の E2B の KL 0.097 → `--attn q4` で 0.229。bf16 は 0.091)。+0.12 GB
 - AMD では MLP と出力層は 4 ビット。出力層の 4 ビットはほとんど効かない。短い畳み込みは 8 ビット
 - サンドイッチ norm の層 (Gemma 4、PLaMo 3) は 4 ビットに弱い。Neural Engine では lut6 以上
-- **同じ構造の大きなサイズは少ないビットで済むことがある** (PLaMo 3 8B の lut4)。チェックポイントごとに決める (`llm.Formatter`)。小さなサイズの判断を大きなものに持ち込まない
+- **同じ構造の大きなサイズは少ないビットで済むことがある** (PLaMo 3 8B の lut4)。チェックポイントごとに決める (モデルのレシピの `convert.format`)。小さなサイズの判断を大きなものに持ち込まない
 - **小さなモデル (2B 以下) は MLP が 4 ビットで崩れることがある**: Qwen3.5-0.8B は README 0.055 だが GPL 0.34 (GPTQ で 0.30)、AMD の q6 で 0.044。いつも GPL を見る
 - **すでに 4 ビットのチェックポイントは自分の形式のまま**: gpt-oss の MXFP4 を q4nx に丸め直すと重みの誤差が 6.6 % 増え、KL は README 0.052 → 0.135、wiki-ja 0.043 → 0.107。MXFP4 は q6 にそのまま入り、mx4 ならそのまま
 - 蒸留した 8 ステップの DiT は 4 ビットに弱い (Anima の q4nx は潜在のコサイン 0.777、q8 は 0.961)。大きな DiT は持ちこたえることがある (Qwen-Image-2.1 20B の lut4 + kmeans-minmax で 0.935〜0.981)。大きな DiT は MLP を 6 ビット、注意を 8 ビットに (Qwen-Image-2.1 の 7B の DiT の MLP q6: −1.21 GB、絵は同じ)
@@ -179,8 +206,8 @@ LLM の既定の理由 (断りがなければ float の参照に対する KL):
 |---|---|---|---|
 | 1 | 丸め (RTN) | `iron_q4.quantize_fmt`、`palette.QuantizeBits` | 基準。重みの誤差の最小は出力の誤差の最小ではない |
 | 1b | **ブロックの最小と最大を残す k-means** (データ不要) | `-quant kmeans-minmax` (`palette.KMeansMinMax`) | Qwen-Image-2.1 の DiT、4 ブロックを fp16 と比べて: 一様 4.9 % → 3.2 % (ただの k-means は 12.6 %: 外れ値を切る)。bonsaiai-chat と音楽のモデルの既定 |
-| 2 | **入力のチャネルごとの E[x²] で重みづけした表** (一様な段から Lloyd) | `q4_gptq.py --lut-fit wkmeans`、`palette.QuantizeWeightedMinMax`、`tools/coreai/lutfit` | LFM3 の lut6 0.050 → 0.038、lut4 0.66 → 0.33 (GPTQ と)。FLUX.3 の DiT の lut8 は潜在のコサイン 0.964 → 0.998 |
-| 3 | **GPTQ** (各列の誤差を後の列に送る、H = E[xxᵀ]) | `tools/amd/q4_gptq.py`、`qwen2_gptq.py`、`gptoss_gptq.py`、`anima_gptq.py` … | AMD の wiki-ja: E2B 0.221 → 0.081、E4B 0.083 → 0.049、LFM3 0.071 → 0.038、PLaMo 3 0.058 → 0.040。Apple の LFM3 の lut6 0.074 → 0.050 |
+| 2 | **入力のチャネルごとの E[x²] で重みづけした表** (一様な段から Lloyd) | `q4_gptq.py --lut-fit wkmeans`、`palette.QuantizeWeightedMinMax`、`tools/coreai/archive/lutfit` | LFM3 の lut6 0.050 → 0.038、lut4 0.66 → 0.33 (GPTQ と)。FLUX.3 の DiT の lut8 は潜在のコサイン 0.964 → 0.998 |
+| 3 | **GPTQ** (各列の誤差を後の列に送る、H = E[xxᵀ]) | `tools/amd/gptq/q4_gptq.py`、`qwen2_gptq.py`、`gptoss_gptq.py`、`anima_gptq.py` … | AMD の wiki-ja: E2B 0.221 → 0.081、E4B 0.083 → 0.049、LFM3 0.071 → 0.038、PLaMo 3 0.058 → 0.040。Apple の LFM3 の lut6 0.074 → 0.050 |
 | 4 | lut の前に回転 (下) | `llm.Rotate`、`tools/quant/rotkl` | Qwen3.5 でどの形式も KL が約半分 |
 | 5 | AWQ 風の scale を前の演算に畳む | 書いていない | lut4 をさらに下げるとき |
 | — | 形式を 1 つ上に (AMD の q6) | `--mlp q6`、`q4_gptq.py --fmt-q4 q6` | 校正で直らないとき |
@@ -188,7 +215,7 @@ LLM の既定の理由 (断りがなければ float の参照に対する KL):
 効く GPTQ の設定:
 
 - H を **対角の平均の 0.1 倍** で減衰させる。0.01 は校正の文に合わせすぎ、GPL が丸めより悪くなった
-- 一般の文で校正する: wikitext-2 と wiki40b-ja を 64 × 512 トークン (`tools/amd/calib_data.py`)。repo の文書だけでは合わせすぎる。BOS の位置は H から外す
+- 一般の文で校正する: wikitext-2 と wiki40b-ja を 64 × 512 トークン (`tools/amd/gptq/calib_data.py`)。repo の文書だけでは合わせすぎる。BOS の位置は H から外す
 - 前の層を量子化してから次の層の H を集める (1 回に数層)
 - Apple の lutN では表を先に当てはめて (一様か wkmeans) 固定し、GPTQ は各重みの添字を選ぶ。q4nx では GPTQ がその群に着いたときの重みに群の scale と min を合わせ直す
 - 注意と畳み込みの射影も校正するには `--q8 gptq` が要る (LFM3: なしで 143 のうち 73、ありで 143。英文の KL 0.255 → 0.247)
@@ -222,7 +249,7 @@ codes:
 - **行ごとの int8 は Neural Engine で大きな出力があふれる**: 整数の積を足してから最後に行の scale を掛けるらしく、途中が fp16 を超える。Qwen3-VL のテキストのエンコーダは attention sink で NaN (層 6 の `down_proj` の行 0 で 13120)、Chroma の T5 の `wo` と DiT は無限大、SANA 1.5 の int8 の DiT は崩れた。lut8 (表を fp16 に戻してから足す) は問題ない。大きなモデルは lut8 に
 - **linear と conv の出力は 2^15 未満に**、途中の和も (M2: 最後の和が 0 でも途中が 32768 で Inf)。[Core AI](apple-coreai.md) を参照
 - **列のブロックごとの表と scale を Neural Engine が黙って誤る** (Core AI、macOS 27.2、M1): 行の組がどの列にも最初の列のブロックの表か scale を使う。全部載り、速さも同じで、値が違う (int4-g32 のコサイン 0.966〜0.984。32 列ごとの表の GPTQ の 7B は答えが壊れた)。Core AI の CPU は正しい。`blocks.Graph.rowsOnly` が Core AI で断る。行全体の表だけ。行列を分けても (`MatrixSlice`) 表は行列全体のものなので、codes もそのまま使える
-- **隣り合う lut の表は違わなければならない**: `coreai-build` (オフラインの ANE のコンパイラ) は、256 行の区切りの先頭で隣の 16 行の表が同じだと 32 行で共有する表とみなして落ちる (`EmitGlobalBackedCoalescedLutTensor: ... not content-uniform`)。os_log にしか出ない。一様な表はよく重なる。`mlpackage.DistinctNeighbours` (`Builder.LUT` から、すべての lut の書き出し) が重なった表の絶対値の最大の値を fp16 で 1 単位 0 に寄せる。`tools/coreai/lutscan -tile 16` で探し、`tools/coreai/lutfake` は `Builder.LUT` を通るので今は再現しない (docs/known-issues.md 2)。Apple に報告済み (FB25624151)。端末のコンパイラには関係ない
+- **隣り合う lut の表は違わなければならない**: `coreai-build` (オフラインの ANE のコンパイラ) は、256 行の区切りの先頭で隣の 16 行の表が同じだと 32 行で共有する表とみなして落ちる (`EmitGlobalBackedCoalescedLutTensor: ... not content-uniform`)。os_log にしか出ない。一様な表はよく重なる。`mlpackage.DistinctNeighbours` (`Builder.LUT` から、すべての lut の書き出し) が重なった表の絶対値の最大の値を fp16 で 1 単位 0 に寄せる。`tools/coreai/inspect/lutscan -tile 16` で探す (再現の仕方は docs/known-issues.md 2)。Apple に報告済み (FB25624151)。端末のコンパイラには関係ない
 - **分位点から始めた k-means は大きな重みを潰す**: 一番上の段が 99.8 % 点に来る (FLUX.3 の DiT の lut8 で潜在のコサイン 0.56)。一様な (最小と最大の) 段から始める。wkmeans も、重みの誤差の最小の k-means から始めると KL が一番悪い
 - 最終層の出力が fp16 を超える (PLaMo-Embedding の `down_proj` が最大 5e4 で −Inf、コサイン 0.9745): head-scale が最後の残差と `down_proj` の入力を 1/64 にする (2 の冪で正確。最終の RMSNorm は倍率に依らない) → 0.99986。重みの方を縮めると Intel の int8 の scale が非正規化数になった
 - AMD: 切り捨ての丸め (上)。bfp16 は GEMM には良い (誤差が平均される) が、softmax が続く所には使わない

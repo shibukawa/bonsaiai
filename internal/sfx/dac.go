@@ -92,6 +92,22 @@ func (s DACStage) Part() *Part {
 	}}
 }
 
+// dacFrames are the frames a call of each stage takes on a backend (its program format), in place
+// of DACStages' (sized for the Neural Engine's 16384 of a dimension): backends.go fills it.
+var dacFrames = map[string][]int{}
+
+// DACStagesFor is DACStages with the frames a call takes on backend (dacFrames). The decoder
+// reads a stage's frames from its program (DecodeLatents).
+func DACStagesFor(backend string) []DACStage {
+	st := DACStages()
+	if f, ok := dacFrames[backend]; ok {
+		for i := range st {
+			st[i].In = f[i]
+		}
+	}
+	return st
+}
+
 type dac struct {
 	*graph
 	prefix string
@@ -259,7 +275,7 @@ const Magic = 1536
 // by range reduction and its series (the default: M1's Neural Engine has no sin), or the
 // operation itself. SinNativeClipped is the operation after the clip, as DACRevision 2 wrote it:
 // no recipe takes it, it is the program coreai-build puts on the GPU where the M3 runs it on the
-// Neural Engine (tools/coreai/fbrepro dac, docs/apple-feedback/offline-stricter-than-device.md).
+// Neural Engine (tools/coreai/archive/fbrepro dac, docs/apple-feedback/offline-stricter-than-device.md).
 const (
 	SinSeries        = "series"
 	SinNative        = "native"

@@ -216,6 +216,8 @@ func (rt *Runtime) get(ctx context.Context, r requirement) (io.Closer, error) {
 			rt.loaded[r.key()] = &loadedModel{value: v, closer: c, info: Loaded{Use: r.name, Role: r.role.Name, Model: loc.Model, MemoryGB: loc.MemoryGB, At: t0}}
 			return v, nil
 		}
+		// the models kept after their last client (Linger) give their room to this one
+		EvictLingering()
 	}
 	log := rt.o.log // compiled (find): the load takes its programs from the compiler's cache
 	tell := func(Stage, string) {}
@@ -252,7 +254,8 @@ func (rt *Runtime) get(ctx context.Context, r requirement) (io.Closer, error) {
 		tell(StageDone, "")
 		return nil, fmt.Errorf("ai: loading %s (%s): %w", r.name, loc.Model, err)
 	}
-	took := time.Since(t0)
+	// at least 1µs: Windows' clock ticks coarsely, and a load measured as 0 is not one not known
+	took := max(time.Since(t0), time.Microsecond)
 	loaded.Store(true)
 	tell(StageDone, "")
 	if !loc.bundle && rt.npu.Target != "" && !loc.compiled() {

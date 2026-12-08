@@ -10,6 +10,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"time"
 
@@ -37,6 +38,9 @@ type NEPipeline struct {
 	// of 5.0 GB (the Neural Engine's 2.45 against 3.82 GB) and a step 2.6 s longer, the group's
 	// load not hidden (512 x 512: 5.4 -> 8.0 s, 1024 x 1024: 16.6 -> 19.2 s, 2026-11-30)
 	DitAhead bool
+	// qnn, for an export for Qualcomm's Hexagon NPU (qnn.go), names its programs: a function a
+	// program, the DiT's groups over fixed rows
+	qnn *QNNInfo
 }
 
 // OpenImage opens the export dir of ConvertImage for Ming-Image's folder root, on dev (nil: the
@@ -47,6 +51,9 @@ func OpenImage(dev *bonsaiai.Device, dir, root string, log io.Writer) (*NEPipeli
 		return nil, err
 	}
 	p := &NEPipeline{m: m, dir: dir, root: root, dev: dev, log: log, logf: func(string, ...any) {}}
+	if p.qnn, _, err = ReadQNNInfo(dir); err != nil {
+		return nil, err
+	}
 	if log != nil {
 		p.logf = func(f string, a ...any) { fmt.Fprintf(log, f+"\n", a...) }
 	}
@@ -58,6 +65,13 @@ func OpenImage(dev *bonsaiai.Device, dir, root string, log io.Writer) (*NEPipeli
 }
 
 func (p *NEPipeline) open(ctx context.Context, name string) (runner.Program, error) {
+	dit := false
+	if p.qnn != nil {
+		var err error
+		if name, dit, err = p.qnn.file(name); err != nil {
+			return nil, err
+		}
+	}
 	path := filepath.Join(p.dir, name)
 	var bar *console.Bar
 	if p.log != nil {
@@ -67,6 +81,15 @@ func (p *NEPipeline) open(ctx context.Context, name string) (runner.Program, err
 	if err == nil && p.dev != nil && !prog.OnNPU() {
 		prog.Close()
 		prog, err = nil, fmt.Errorf("%s does not run on the NPU alone", name)
+	}
+	if err == nil && dit {
+		var q *qnnDitProgram
+		if q, err = newQNNDitProgram(prog); err != nil {
+			prog.Close()
+			prog, err = nil, fmt.Errorf("%s: %w", name, err)
+		} else {
+			prog = q
+		}
 	}
 	if bar != nil {
 		if err != nil {
@@ -235,7 +258,38 @@ func (p *NEPipeline) GenerateEdit(ctx context.Context, cond NECond, w, h int, no
 	for i, g := range p.m.Dit {
 		names[i] = g.Name + "#" + fn
 	}
-	ring := runner.NewRing(names, p.DitAhead, p.open)
+	// what Ling's run left of the Go heap goes back to the system before the DiT's two groups
+	// take the Neural Engine: the peak of a picture is in the DiT's steps
+	debug.FreeOSMemory()
+	openDit := p.open
+	if p.qnn != nil {
+		// the Hexagon NPU makes a context in a second or more (Core AI loads a program from its
+		// cache in 20 ms): the first QNNHeldGroups groups are held for the picture's steps, the
+		// others loaded each step in turn (all 11 did not fit: the ninth's context failed,
+		// MEM_ALLOC)
+		held := map[string]runner.Program{}
+		hold := QNNHeldGroups
+		if ref != nil {
+			hold = QNNHeldEditGroups
+		}
+		openDit = func(ctx context.Context, name string) (runner.Program, error) {
+			if h, ok := held[name]; ok {
+				return heldProgram{h}, nil
+			}
+			prog, err := p.open(ctx, name)
+			if err != nil || slices.Index(names, name) >= hold {
+				return prog, err
+			}
+			held[name] = prog
+			return heldProgram{prog}, nil
+		}
+		defer func() {
+			for _, h := range held {
+				h.Close()
+			}
+		}()
+	}
+	ring := runner.NewRing(names, p.DitAhead, openDit)
 	defer ring.Close()
 	lat := append([]float32(nil), noise...)
 	t1 := time.Now()
@@ -250,9 +304,14 @@ func (p *NEPipeline) GenerateEdit(ctx context.Context, cond NECond, w, h int, no
 			if err != nil {
 				return nil, err
 			}
-			in := map[string][]float32{"x": x, "cos": cos, "sin": sin, "kbias": kb, "mods": groupMods(c, mods[i], g)}
+			in := map[string][]float32{"x": x, "cos": cos, "sin": sin, "mods": groupMods(c, mods[i], g)}
 			if g.First == 0 {
 				in["cap"] = capOut
+			}
+			for name := range prog.Inputs() {
+				if mil.KeyBiasInput(name) { // kbias, and the later layers' own (export v4)
+					in[name] = kb
+				}
 			}
 			x, err = prog.Run(ctx, in)
 			prog.Close() // Ring.Take's: the caller closes it (held, each step's would pile up past what the Neural Engine holds)
@@ -337,14 +396,12 @@ func (p *NEPipeline) Decode(ctx context.Context, lat []float32, w, h int) ([]flo
 	for i, s := range p.m.Vae {
 		names[i] = s + "#" + SizeFunction(w, h)
 	}
-	ys, err := runner.Stages(ctx, names, p.ahead, p.open, [][]float32{lat}, runner.StageBudget,
-		func(_ int, prog runner.Program, x []float32) ([]float32, error) {
-			return prog.Run(ctx, map[string][]float32{"x": x})
-		}, nil)
+	// one picture: the values between the stages stay fp16 in the programs' buffers (at 1024 x
+	// 1024 a wide stage's output is 1.2 GB in float32)
+	y, err := runner.Chain(ctx, names, p.ahead, p.open, lat)
 	if err != nil {
 		return nil, err
 	}
-	y := ys[0]
 	for i, v := range y {
 		y[i] = max(-1, min(1, v))
 	}
@@ -429,14 +486,7 @@ func (p *NEPipeline) EncodeRef(ctx context.Context, px []float32, w, h int) ([]f
 	for i, s := range p.m.VaeEnc {
 		names[i] = s + "#" + SizeFunction(w, h)
 	}
-	ys, err := runner.Stages(ctx, names, p.ahead, p.open, [][]float32{px}, runner.StageBudget,
-		func(_ int, prog runner.Program, x []float32) ([]float32, error) {
-			return prog.Run(ctx, map[string][]float32{"x": x})
-		}, nil)
-	if err != nil {
-		return nil, err
-	}
-	return ys[0], nil
+	return runner.Chain(ctx, names, p.ahead, p.open, px)
 }
 
 func writeF32(path string, v []float32) {

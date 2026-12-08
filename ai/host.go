@@ -6,12 +6,15 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/shibukawa/bonsaiai/internal/aieng"
 	"github.com/shibukawa/bonsaiai/internal/airole"
 	"github.com/shibukawa/bonsaiai/internal/catalog"
+	devenv "github.com/shibukawa/bonsaiai/internal/dev"
 )
 
 // What bonsaiaid's engine (internal/aihost) does with the app a client sends: it makes the app
@@ -115,6 +118,45 @@ type sharedModel struct {
 	refs             int
 	paths            []string
 	log              *relay
+	// linger, when not nil, closes the model once Linger passed with no Runtime holding it
+	// (refs 0): the next client's load of it takes it as it is
+	linger *time.Timer
+}
+
+// Linger is how long bonsaiaid keeps a model no Runtime holds any more (its last client exited)
+// before it unloads it (BONSAIAI_DEV=ai.linger=SECONDS overrides it; 0 unloads at once): the next
+// client that loads it alike takes it as it is, and a load of another model unloads the ones kept
+// first (EvictLingering). A client of a chat model was one bonsaiai-chat, each loading the model
+// again: gpt-oss-20b's second load in one engine on a Snapdragon X2 Plus mapped no room for its
+// weights ("Failed to map buffer") and the engine ended; each load also took 30 to 50 s.
+var Linger = 5 * time.Minute
+
+func lingerFor() time.Duration {
+	if v, ok := devenv.Get("ai.linger"); ok {
+		if n, err := strconv.Atoi(v); err == nil {
+			return time.Duration(n) * time.Second
+		}
+	}
+	return Linger
+}
+
+// EvictLingering unloads the models no Runtime holds that Linger keeps, before a load of another
+// model needs their room.
+func EvictLingering() {
+	sharing.Lock()
+	var closing []*sharedModel
+	for k, s := range sharing.m {
+		if s.refs == 0 && s.linger != nil {
+			s.linger.Stop()
+			s.linger = nil
+			delete(sharing.m, k)
+			closing = append(closing, s)
+		}
+	}
+	sharing.Unlock()
+	for _, s := range closing {
+		s.value.Close()
+	}
 }
 
 // shareKey is what makes two loads of a use the same model: its role, its model and files, how
@@ -132,6 +174,10 @@ func shareHit(key string, log io.Writer) (io.Closer, io.Closer, bool) {
 	s, ok := sharing.m[key]
 	if !ok {
 		return nil, nil, false
+	}
+	if s.linger != nil { // kept after its last client (Linger): taken again
+		s.linger.Stop()
+		s.linger = nil
 	}
 	s.refs++
 	return s.value, &shareRef{s: s, detach: s.log.attach(log)}, true
@@ -170,7 +216,24 @@ func (h *shareRef) Close() error {
 		h.s.refs--
 		last := h.s.refs == 0
 		if last {
-			delete(sharing.m, h.s.key)
+			if d := lingerFor(); d > 0 {
+				// kept a while for the next client (Linger)
+				s := h.s
+				s.linger = time.AfterFunc(d, func() {
+					sharing.Lock()
+					if s.refs != 0 || s.linger == nil || sharing.m[s.key] != s {
+						sharing.Unlock()
+						return
+					}
+					s.linger = nil
+					delete(sharing.m, s.key)
+					sharing.Unlock()
+					s.value.Close()
+				})
+				last = false
+			} else {
+				delete(sharing.m, h.s.key)
+			}
 		}
 		sharing.Unlock()
 		if last {
@@ -249,6 +312,9 @@ func Held() []HeldModel {
 	defer sharing.Unlock()
 	var out []HeldModel
 	for _, s := range sharing.m {
+		if s.refs == 0 {
+			continue // kept after its last client (Linger), let go of: EvictLingering unloads it
+		}
 		out = append(out, HeldModel{Role: s.role, Model: s.model, Uses: s.refs, Paths: slices.Clone(s.paths)})
 	}
 	slices.SortFunc(out, func(a, b HeldModel) int { return strings.Compare(a.Model, b.Model) })

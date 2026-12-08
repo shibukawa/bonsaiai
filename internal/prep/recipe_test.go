@@ -21,7 +21,7 @@ import (
 // The scripts of tools/amd whose exports bonsaiai reads, by kind: a model of the kind with an
 // export for AMD's NPU must have a recipe of one.
 var amdScripts = map[chat.Kind][]string{
-	chat.KindTranscribe: {transcribe.AMDTool},
+	chat.KindTranscribe: {transcribe.AMDTool, transcribe.CohereAMDTool},
 	chat.KindSpeech:     {speech.AMDTool, supertonic.AMDTool},
 	chat.KindMusic:      {music.AMDTool},
 	chat.KindSFX:        {sfx.AMDTool},
@@ -37,7 +37,7 @@ var amdScripts = map[chat.Kind][]string{
 
 // every value a kind's code gives a recipe's placeholders, for the check
 var allVars = map[string][]string{recipe.In: {"/in"}, recipe.Sizes: {"1024"}, recipe.Size: {"640x640"},
-	recipe.Outputs: {"a"}, recipe.Text: {"fp16"}, recipe.DiT: {"dit.safetensors"}}
+	recipe.Outputs: {"a"}, recipe.DiT: {"dit.safetensors"}}
 
 // Every model of the definitions that bonsaiai makes an export for AMD's NPU of has a recipe of a
 // script its code reads, and the recipe's placeholders are values its code gives.
@@ -73,8 +73,9 @@ func TestAMDRecipesAsBefore(t *testing.T) {
 	}{
 		"RTMDet-m":                   {map[string][]string{recipe.In: {"m.onnx"}, recipe.Size: {"640x640"}, recipe.Outputs: {"a", "b"}}, "m.onnx {out} --size 640x640 --outputs a b"},
 		"RTMO-s":                     {map[string][]string{recipe.In: {"m.onnx"}, recipe.Size: {"640x640"}, recipe.Outputs: {"a"}}, "m.onnx {out} --size 640x640 --mean 0 0 0 --std 1 1 1 --silu op --precision HIGH --dw-precision HIGH --outputs a"},
-		"MOSS-SoundEffect-v2.0-lut8": {map[string][]string{recipe.In: {"/r"}, recipe.Text: {"lut8"}}, "/r {out} --text lut8"},
-		"Anima-Turbo":                {map[string][]string{recipe.In: {"/root"}, recipe.Sizes: {"1024", "832x1248"}, recipe.DiT: {"d.safetensors"}}, "/root {out} --size 1024 832x1248 --dit d.safetensors"},
+		"MOSS-SoundEffect-v2.0":      {chat.InVar("/r"), "/r {out} --text bf16 --cfg-pair --frames 1500 3000"},                                                                                                                                                                                                                                                                                                                                          // sfx.Formats(16): fp16, AMDTextFormat bf16 (version 4); both branches at once (version 6); the 60 s window too (version 7)
+		"MOSS-SoundEffect-v2.0-lut8": {chat.InVar("/r"), "/r {out} --text q8 --cfg-pair --frames 1500 3000"},                                                                                                                                                                                                                                                                                                                                            // sfx.Formats(8): lut8, AMDTextFormat q8 (version 4); both branches at once (version 6); the 60 s window too (version 7)
+		"Anima-Turbo":                {map[string][]string{recipe.In: {"/root"}, recipe.Sizes: {"1024", "832x1248"}, recipe.DiT: {"d.safetensors"}}, "/root {out} --size 1024 832x1248 --dit d.safetensors --text-encoder qwen_3_06b_base.safetensors --group 4 --text-precision highest --dit-precision medium --vae-precision medium --dit-attn bfp16 --dit-mlp bfp16 --dit-mha qk --dit-exp exact --dit-gelu even --dit-cross trim --vae-conv grid"}, // the file iron_anima.py read by itself and its defaults, written out (version 4)
 		"supertonic-3":               {map[string][]string{recipe.In: {"/r/onnx"}, recipe.Sizes: {"64x32"}}, "/r/onnx {out} --sizes 64x32"},
 		"DA3-SMALL":                  {chat.InVar("/r"), "/r {out}"},
 		"moge-2-vitl":                {chat.InVar("/r"), "/r {out}"},

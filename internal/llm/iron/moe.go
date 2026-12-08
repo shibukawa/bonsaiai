@@ -8,9 +8,12 @@ import (
 	"runtime"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	devenv "github.com/shibukawa/bonsaiai/internal/dev"
+	"github.com/shibukawa/bonsaiai/internal/f32"
+	"github.com/shibukawa/bonsaiai/internal/vecops"
 )
 
 // HostStep is a host step of a version that bonsaiai runs itself, before command Command
@@ -29,6 +32,14 @@ type HostStep struct {
 	Top     int    `json:"top"`
 	Cap     int    `json:"cap"`
 	Tokens  int    `json:"tokens"`
+	// SB, where above 0, is moe_route's x stream in objects of SB rows (iron_moep's stream_x_tiles:
+	// MoEGroupGateUp on the matrix unit), the tail objects' count in the counts' word moeTail
+	SB int `json:"sb,omitempty"`
+	// moe_route_rows (the version checking drafts, iron_qwen35.SparseMoe.rows_body): Rows rows of
+	// the router's logits read; each row's Top experts become the values e<Layer>_<Top row + k>,
+	// its weights (and the shared expert's sigmoid after them) a row of WV bf16 written
+	Rows int `json:"rows,omitempty"`
+	WV   int `json:"wv,omitempty"`
 	// moe_route_mx4: the in-features of x's stream and of its k-blocks (iron_gptoss_moe's
 	// HIDDEN, KT)
 	InFeatures int `json:"in_features,omitempty"`
@@ -42,7 +53,8 @@ type HostStep struct {
 	// fixed slot i is place i (moe_route: the counts and x by place), and the experts not in a
 	// place are copied in between passes
 	Places int `json:"places,omitempty"`
-	// LFM2-MoE's prompt chunk (tools/amd/iron_lfm2moe.py: moe_rows_plan, moe_gather and
+	// LFM2-MoE's prompt chunk (tools/amd/iron_lfm2moe.py until it was removed, docs/not-adopted/lfm2-moe.md;
+	// now Ling's, tools/amd/iron_bailing.py: moe_gather and
 	// moe_gather_combine): the experts' scores (sigmoid: each logit's sigmoid, the top Top of
 	// score + Bias chosen and weighted by score over the chosen's sum, times Scale)
 	Score string    `json:"score,omitempty"`
@@ -64,7 +76,7 @@ type HostStep struct {
 	// model's ImageRows marks takes it (moe_gather alone)
 	ImageBias []float32 `json:"image_bias,omitempty"`
 	ImageAt   int       `json:"image_at,omitempty"`
-	// moe_rows_plan (LFM2-MoE's, iron_lfm2moe's MoERowsHost), ahead of the command that runs a
+	// moe_rows_plan (LFM2-MoE's MoERowsHost, removed with it: no export now writes it), ahead of the command that runs a
 	// prompt chunk's experts a row at a time: a chunk of up to RowMax rows takes that form
 	// (moeRowsPlan), the command run once for every RowTokens rows with the rows' indices in the
 	// values RowValues and their experts in ExpertValues; the weights' rows are of Stride
@@ -74,14 +86,18 @@ type HostStep struct {
 	Stride       int        `json:"stride,omitempty"`
 	RowValues    []string   `json:"row_values,omitempty"`
 	ExpertValues [][]string `json:"expert_values,omitempty"`
-	// moe_gather (iron_lfm2moe's MoEGatherHost), ahead of the command that runs Slots slots of
+	// moe_gather (iron_bailing's MoEGatherHost, LFM2-MoE's before), ahead of the command that runs Slots slots of
 	// SlotRows rows, a slot the rows of one expert (the graph's value SlotValues[i]): each
 	// expert's rows of the chunk are gathered into slots (moeGatherPlan) and the command run once
 	// for every Slots slots (runMoEGather); left out with its command where the rows form ran.
 	// moe_gather_combine then adds each row's experts' rows to the residual.
-	SlotRows int      `json:"slot_rows,omitempty"`
-	Reads    []Region `json:"reads"`
-	Writes   []Region `json:"writes"`
+	SlotRows int `json:"slot_rows,omitempty"`
+	// qsa (Qwen4's sparse attention, qsa.go): the attention of a full attention layer, its
+	// reads q, the indexer's queries, the keys, the values and the indexer's keys, its write
+	// the heads' output
+	QSA    *QSA     `json:"qsa,omitempty"`
+	Reads  []Region `json:"reads"`
+	Writes []Region `json:"writes"`
 }
 
 // Region is a buffer's place in an argument, and the tensor it holds.
@@ -99,6 +115,7 @@ type Region struct {
 const (
 	moeCounts = 512
 	moePad    = 256
+	moeTail   = 257
 	moeKT     = 256
 )
 
@@ -396,44 +413,147 @@ func (m *Model) moeHostRoute(v *version, h *HostStep, n int) (*moeRoute, error) 
 	for p, tokens := range passTokens {
 		// rows by expert: the pass's tokens' choices (a pass's tokens are consecutive)
 		lo, hi := tokens[0]*top, (tokens[len(tokens)-1]+1)*top
-		rt.passes = append(rt.passes, rowsPass(rt, p, byExpert(ids[lo:hi], moePad, lo), rows, top*C, K, top))
+		rt.passes = append(rt.passes, rowsPass(rt, p, byExpert(ids[lo:hi], moePad, lo), rows, top*C, K, top, h.tiles(), m.xsBuffer(p)))
 	}
 	return rt, nil
+}
+
+// xsBuffer is pass p's buffer of x's stream, kept from layer to layer: a 256-token chunk's is 16 MB,
+// whose new pages a fresh one faults in each time (1.7 ms a layer). A pass's stream is written to
+// the device before the next layer's route.
+func (m *Model) xsBuffer(p int) *[]byte {
+	for len(m.xsBufs) <= p {
+		m.xsBufs = append(m.xsBufs, new([]byte))
+	}
+	return m.xsBufs[p]
+}
+
+// moeTiles is a moe_route's x stream in objects of sb rows (HostStep.SB), objs of them in all.
+type moeTiles struct{ sb, objs int }
+
+func (h *HostStep) tiles() moeTiles {
+	if h.SB <= 0 {
+		return moeTiles{}
+	}
+	return moeTiles{sb: h.SB, objs: h.Writes[1].Bytes / (2 * h.SB * moeKT)}
 }
 
 // rowsPass is pass p of a moe_route step whose choices (token*top+k) are by the table's expert
 // (or place) in groups: the counts, x's stream, and each choice's row of the output (rt's), the
 // padding rows filling the a rows after them (x zero, output zero and unread; the cores read
-// their x past without computing).
-func rowsPass(rt *moeRoute, p int, groups [][]int, rows []byte, a, K, top int) moePass {
+// their x past without computing). tl.sb > 0: x in objects of tl.sb rows (rowsPassTiles).
+func rowsPass(rt *moeRoute, p int, groups [][]int, rows []byte, a, K, top int, tl moeTiles, buf *[]byte) moePass {
 	real := 0
 	for _, list := range groups {
 		real += len(list)
 	}
+	if tl.sb > 0 {
+		return rowsPassTiles(rt, p, groups, rows, a, K, top, tl, real, buf)
+	}
 	// the cores read the padding rows' x past, so only the real rows' (the first ones, the
 	// padding group last) are written: a 32-token chunk's 1/8 of the A rows'
-	ps := moePass{counts: make([]byte, 4*moeCounts), xs: make([]byte, 2*2*real*K), rows: real, outRows: real}
+	n := 2 * 2 * real * K
+	if cap(*buf) < n {
+		*buf = make([]byte, n)
+	}
+	ps := moePass{counts: make([]byte, 4*moeCounts), xs: (*buf)[:n], rows: real, outRows: real}
 	putCount := func(e, c int) {
 		ps.counts[4*e], ps.counts[4*e+1], ps.counts[4*e+2], ps.counts[4*e+3] = byte(c), byte(c>>8), byte(c>>16), byte(c>>24)
 	}
-	at, x := 0, 0
+	at := 0
+	starts := make([]int, len(groups)) // each expert's first value of x's stream
 	for e, list := range groups {
 		putCount(e, len(list))
 		for r, choice := range list {
 			rt.pass[choice], rt.row[choice] = int32(p), int32(at+r)
 		}
+		starts[e] = 2 * at * K
 		at += len(list)
-		for g := 0; g < 2; g++ { // the gate's pass over the k-blocks, then the up's
-			for kb := 0; kb < K/moeKT; kb++ {
-				for _, choice := range list {
-					t := choice / top
-					copy(ps.xs[2*x:2*(x+moeKT)], rows[2*(t*K+kb*moeKT):2*(t*K+(kb+1)*moeKT)])
-					x += moeKT
+	}
+	// x's stream, an expert's part at a time, the parts split among the CPUs (a 256-token chunk's
+	// is 16 MB: 2.6 ms on one)
+	var next atomic.Int64
+	var wg sync.WaitGroup
+	for range min(runtime.GOMAXPROCS(0), max(len(groups), 1)) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for e := int(next.Add(1) - 1); e < len(groups); e = int(next.Add(1) - 1) {
+				list, x := groups[e], starts[e]
+				for g := 0; g < 2; g++ { // the gate's pass over the k-blocks, then the up's
+					for kb := 0; kb < K/moeKT; kb++ {
+						for _, choice := range list {
+							t := choice / top
+							copy(ps.xs[2*x:2*(x+moeKT)], rows[2*(t*K+kb*moeKT):2*(t*K+(kb+1)*moeKT)])
+							x += moeKT
+						}
+					}
 				}
 			}
-		}
+		}()
 	}
+	wg.Wait()
 	putCount(moePad, a-real) // the padding rows: last, their x unwritten
+	return ps
+}
+
+// putCount sets word e of the counts.
+func putCount(counts []byte, e, c int) {
+	counts[4*e], counts[4*e+1], counts[4*e+2], counts[4*e+3] = byte(c), byte(c>>8), byte(c>>16), byte(c>>24)
+}
+
+// rowsPassTiles is rowsPass with x in iron_moep's stream_x_tiles layout: each expert's rows in
+// objects of tl.sb rows (zeros past its count), [gate, up][k-block][object][row][kt]; the objects
+// after them up to the stream's tl.objs are read past (their count in moeTail) and not written.
+func rowsPassTiles(rt *moeRoute, p int, groups [][]int, rows []byte, a, K, top int, tl moeTiles, real int, buf *[]byte) moePass {
+	sb, kbs := tl.sb, K/moeKT
+	starts := make([]int, len(groups)) // each expert's first value of x's stream
+	at, x, objs := 0, 0, 0
+	ps := moePass{counts: make([]byte, 4*moeCounts), rows: real, outRows: real}
+	for e, list := range groups {
+		putCount(ps.counts, e, len(list))
+		for r, choice := range list {
+			rt.pass[choice], rt.row[choice] = int32(p), int32(at+r)
+		}
+		at += len(list)
+		starts[e] = x
+		t := (len(list) + sb - 1) / sb
+		objs += 2 * kbs * t
+		x += 2 * kbs * t * sb * moeKT
+	}
+	putCount(ps.counts, moePad, a-real)
+	putCount(ps.counts, moeTail, tl.objs-objs)
+	if cap(*buf) < 2*x {
+		*buf = make([]byte, 2*x)
+	}
+	ps.xs = (*buf)[:2*x]
+	var next atomic.Int64
+	var wg sync.WaitGroup
+	for range min(runtime.GOMAXPROCS(0), max(len(groups), 1)) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for e := int(next.Add(1) - 1); e < len(groups); e = int(next.Add(1) - 1) {
+				list, x := groups[e], starts[e]
+				t := (len(list) + sb - 1) / sb
+				for g := 0; g < 2; g++ { // the gate's pass over the k-blocks, then the up's
+					for kb := 0; kb < K/moeKT; kb++ {
+						for i := 0; i < t*sb; i++ {
+							dst := ps.xs[2*x : 2*(x+moeKT)]
+							if i < len(list) {
+								tok := list[i] / top
+								copy(dst, rows[2*(tok*K+kb*moeKT):2*(tok*K+(kb+1)*moeKT)])
+							} else {
+								clear(dst) // the buffer is the last layer's
+							}
+							x += moeKT
+						}
+					}
+				}
+			}
+		}()
+	}
+	wg.Wait()
 	return ps
 }
 
@@ -446,11 +566,10 @@ func (m *Model) moeHostCombine(v *version, h *HostStep, rt *moeRoute, n int) err
 	}
 	hr, out := h.Reads[0], h.Writes[0]
 	K, top := hr.Shape[1], h.Top
-	res, err := m.readRegion(v, hr, 2*n*K)
+	resid, err := m.readRegion(v, hr, 2*n*K)
 	if err != nil {
 		return err
 	}
-	resid := append([]byte(nil), res...)
 	sh := make([]byte, 2*n*K) // no shared expert (gpt-oss): its gate is 0 too
 	if len(h.Reads) == 3 {
 		if sh, err = m.readRegion(v, h.Reads[2], 2*n*K); err != nil {
@@ -468,7 +587,8 @@ func (m *Model) moeHostCombine(v *version, h *HostStep, rt *moeRoute, n int) err
 // combineRows writes into out, for each of the first n rows of K bf16 values, the residual's
 // row plus (where shared is not nil) gate × the shared expert's row plus each choice's weight ×
 // its expert's output row (row(c) for choice c = row × top + rank, K bf16 values), summed in
-// float32 in that order and rounded to bf16 once (iron_moep's and iron_lfm2moe's combine). The
+// float32 in that order (each product and add fused where the CPU has FMA) and rounded to bf16
+// once (iron_moep's combine, and LFM2-MoE's). The
 // rows split among the CPUs, each row's sums in the same order as one loop's.
 func combineRows(out, resid, shared []byte, gate, w []float32, n, K, top int, row func(c int) []byte) {
 	workers := min(runtime.GOMAXPROCS(0), max(n, 1))
@@ -477,25 +597,19 @@ func combineRows(out, resid, shared []byte, gate, w []float32, n, K, top int, ro
 		wg.Add(1)
 		go func(lo, hi int) {
 			defer wg.Done()
-			acc := make([]float32, K)
+			acc, tmp := make([]float32, K), make([]float32, K)
 			for t := lo; t < hi; t++ {
-				rr := resid[2*t*K : 2*(t+1)*K]
+				// a row decoded at once and added with AVX2's FMA (f32.Axpy): the scalar loops took
+				// 1.6 ms a layer of a 256-token chunk
+				vecops.BF16ToF32(acc, resid[2*t*K:2*(t+1)*K])
 				if shared != nil {
-					g, sr := gate[t], shared[2*t*K:2*(t+1)*K]
-					for i := range acc {
-						acc[i] = bf16At(rr, i) + g*bf16At(sr, i)
-					}
-				} else {
-					for i := range acc {
-						acc[i] = bf16At(rr, i)
-					}
+					vecops.BF16ToF32(tmp, shared[2*t*K:2*(t+1)*K])
+					f32.Axpy(acc, gate[t], tmp)
 				}
 				for k := 0; k < top; k++ {
 					c := t*top + k
-					y, wk := row(c), w[c]
-					for i := range acc {
-						acc[i] += wk * bf16At(y, i)
-					}
+					vecops.BF16ToF32(tmp, row(c))
+					f32.Axpy(acc, w[c], tmp)
 				}
 				ot := out[2*t*K : 2*(t+1)*K]
 				for i, x := range acc {
@@ -892,7 +1006,7 @@ func (m *Model) runMoEGather(ctx context.Context, v *version, k int, h, combine 
 
 // moeGatherCombine runs a moe_gather_combine step after the gathered form: for the chunk's n
 // rows, out = h (its second read) + each chosen expert's weight times its row of the slots'
-// output, summed in float32 in the order chosen (iron_lfm2moe's MoECombineHost). The output's
+// output, summed in float32 in the order chosen (LFM2-MoE's MoECombineHost, iron_bailing's now). The output's
 // rows past n keep what they held: no row of the chunk reads them.
 func (m *Model) moeGatherCombine(v *version, h *HostStep, g *moeGather, n int) error {
 	if len(h.Reads) < 4 || len(h.Writes) != 1 || g == nil || g.n != n || len(h.Reads[1].Shape) != 2 {
@@ -971,13 +1085,26 @@ func (m *Model) runMoECommand(ctx context.Context, v *version, rt *moeRoute, rou
 			}
 			continue
 		}
-		y, err := m.readRegion(v, yr, min(yr.Bytes, 2*p.outRows*K)) // the real rows; the padding rows' are zero
+		y, err := m.viewRegion(v, yr, min(yr.Bytes, 2*p.outRows*K)) // the real rows; the padding rows' are zero
 		if err != nil {
 			return err
 		}
-		rt.outs = append(rt.outs, append([]byte(nil), y...))
+		// into the pass's buffer, kept from layer to layer (xsBuffer's): the combine reads it before
+		// the next layer's route
+		buf := m.ysBuffer(len(rt.outs))
+		*buf = append((*buf)[:0], y...)
+		rt.outs = append(rt.outs, *buf)
 	}
 	return nil
+}
+
+// ysBuffer is pass p's buffer of the experts' output rows, kept from layer to layer (8 MB a
+// 256-token chunk's pass).
+func (m *Model) ysBuffer(p int) *[]byte {
+	for len(m.ysBufs) <= p {
+		m.ysBufs = append(m.ysBufs, new([]byte))
+	}
+	return m.ysBufs[p]
 }
 
 // writeCopies writes x's rows into r's region in place (the other rows left as they are: past a
