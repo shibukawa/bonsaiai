@@ -48,8 +48,8 @@ Most print JSON lines; `--draw` also writes the picture with the results drawn. 
 | | Mac (Core AI) | AMD | Snapdragon X | Intel |
 |---|---|---|---|---|
 | FLUX.2 klein | draw and edit | draw and edit | draw and edit | untested |
-| FLUX.3 klein | 1:1 and 1:1s | all 8 sizes | all 8 sizes | – |
-| Ming-Image | draw and edit | draw | draw and edit | – |
+| FLUX.3 klein | all 8 sizes (checked: 1:1, 1:1s) | all 8 sizes | all 8 sizes | – |
+| Ming-Image | draw and edit | draw and edit | draw and edit | – |
 | Depth, labels, cutouts | NPU | NPU | NPU (cutouts' decoder on the CPU) | depth and cutouts (untested) |
 | Faces | NPU | CPU (faster there) | NPU | CPU |
 | Objects, poses, OCR | NPU | RTMDet-m, poses on the NPU; the rest on the CPU | NPU | NPU (untested) |

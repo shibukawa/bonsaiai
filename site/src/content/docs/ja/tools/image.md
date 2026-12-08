@@ -48,8 +48,8 @@ bonsaiai-image segment --box 280,40,500,385 photo.jpg      # マスクと切り�
 | | Mac (Core AI) | AMD | Snapdragon X | Intel |
 |---|---|---|---|---|
 | FLUX.2 klein | 描く、編集 | 描く、編集 | 描く、編集 | 未確認 |
-| FLUX.3 klein | 1:1 と 1:1s | 8 つの大きさ全部 | 8 つの大きさ全部 | – |
-| Ming-Image | 描く、編集 | 描く | 描く、編集 | – |
+| FLUX.3 klein | 8 つの大きさ全部 (確認は 1:1、1:1s) | 8 つの大きさ全部 | 8 つの大きさ全部 | – |
+| Ming-Image | 描く、編集 | 描く、編集 | 描く、編集 | – |
 | 深度、ラベル、切り抜き | NPU | NPU | NPU (切り抜きのデコーダーは CPU) | 深度と切り抜き (未確認) |
 | 顔 | NPU | CPU (その方が速い) | NPU | CPU |
 | 物体、姿勢、OCR | NPU | RTMDet-m と姿勢は NPU、ほかは CPU | NPU | NPU (未確認) |
