@@ -149,7 +149,12 @@ func TestPartsAgainstCPU(t *testing.T) {
 				in[name] = milcpu.Tensor{Shape: sh, Data: v}
 				copy(m.In()[name], h)
 			}
-			want, err := cpu.Run(in, milcpu.Options{})
+			inside := map[string][]float32{} // the extra values on the CPU
+			want, err := cpu.Run(in, milcpu.Options{Value: func(name string, data []float32) {
+				if slices.Contains(extra, name) {
+					inside[name] = append([]float32(nil), data...)
+				}
+			}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -181,7 +186,16 @@ func TestPartsAgainstCPU(t *testing.T) {
 						mx = max(mx, math.Abs(float64(x)))
 					}
 				}
-				t.Logf("inside %-16s %d values, %d Inf or NaN, largest finite %g", n, len(got), bad, mx)
+				rel := math.NaN()
+				if w, ok := inside[n]; ok && len(w) == len(got) {
+					var num, den float64
+					for i := range w {
+						d := float64(got[i]) - float64(w[i])
+						num, den = num+d*d, den+float64(w[i])*float64(w[i])
+					}
+					rel = math.Sqrt(num / max(den, 1e-30))
+				}
+				t.Logf("inside %-16s %d values, %d Inf or NaN, largest finite %g, rel %.4f against the CPU", n, len(got), bad, mx, rel)
 			}
 			names := make([]string, 0, len(want))
 			for n := range want {

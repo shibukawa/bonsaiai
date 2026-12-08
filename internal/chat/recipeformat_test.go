@@ -15,9 +15,9 @@ import (
 // embedding, transcribe, and the speech of LFM3-Audio's TTS) has its formats in its recipe, for
 // the Neural Engine and for Intel's NPU, so that none takes the architecture's fallback; the
 // rules of formats some take ride along (gpt-oss's attention and head, Qwen3.6's head). The Hexagon
-// NPU's is the recipe's qualcomm.convert for the models of LFM3, d1, gpt-oss-20b, Gemma 4 E2B and
-// PLaMo 3 Translate (int8: the HTP's integer path; gpt-oss-20b's routers fp16) and of Cohere
-// Transcribe 2 (int8 weights on fp16 activations: half the memory at fp16's text), else its
+// NPU's is the recipe's qualcomm.convert for the models of LFM3, d1, gpt-oss-20b, Gemma 4 E2B,
+// PLaMo 3 Translate and Qwen4-35B-A3B (int8: the HTP's integer path; gpt-oss-20b's routers fp16)
+// and of Cohere Transcribe 2 (int8 weights on fp16 activations: half the memory at fp16's text), else its
 // GraphNPU's (fp16), none in a recipe; the draft there is 1 (no drafts) for Gemma 4 E2B and PLaMo 3
 // Translate 0.8B and 2B, 8 for the 8B (its one program reads the prompts 8 tokens a call), the
 // default for the others. A static embedding model is converted for none.
@@ -40,7 +40,7 @@ func TestRecipeFormats(t *testing.T) {
 		}
 		want := ""
 		if strings.HasPrefix(m.Name, "LFM3-") || strings.HasPrefix(m.Name, "d1-") || m.Name == "gpt-oss-20b" || m.Name == "gemma-4-E2B-it" || strings.HasPrefix(m.Name, "plamo-3-translate-") ||
-			m.Family == "cohere-transcribe" {
+			m.Name == "Qwen4-35B-A3B" || m.Family == "cohere-transcribe" {
 			want = "int8"
 		}
 		if got := RecipeValue(m.Name, m.Repo, llm.BackendQNN, "format"); got != want {

@@ -112,7 +112,7 @@ func TestMeasureRouted(t *testing.T) {
 			host.Layers[l] = experts.MXFP4Names(l, rm.ExpertNames(l).Bias != "")
 		}
 	}
-	r, err := MeasureRouted(context.Background(), mdl, w, llm.Options{Format: "int8", FormatFor: formatFor, Params: map[string]string{}}, host, seqs, 2, os.Stderr)
+	r, err := MeasureRouted(context.Background(), mdl, w, llm.Options{Format: "int8", FormatFor: formatFor, Params: map[string]string{}}, host, nil, seqs, 2, os.Stderr)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -736,6 +736,15 @@ models:
       extra: *lm-extra
     intel:
       convert: {format: int8}
+    qualcomm:
+      # split at its experts and at its attention (the host attends, its indexer choosing the
+      # keys past 2051 tokens): the parts on the HTP's integer path (int8 weights, 16 bit
+      # activations; the routers, the shared expert's gate and the streams' injection in fp16 by
+      # the program), their ranges measured on the CPU with the experts between and the n-gram
+      # rows after each token (calib.MeasureRouted); the experts on the CPU as models.yaml's
+      # experts give them by memory (2 bit on 16 GB, MXFP4 from 32). No version: its packages
+      # are not made yet
+      convert: {format: int8}
   plamo-3-translate-8b:
     qualcomm:
       # the HTP's integer path (2026-12-05); 225 linears calibrated in 1 h 7 min on the CPU. One

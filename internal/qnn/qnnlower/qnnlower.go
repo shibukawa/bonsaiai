@@ -702,6 +702,17 @@ func (l *lowerer) op(op *milspec.Operation) {
 			return
 		}
 		emit(unaryOps[typ], nil, x.t)
+	case "log":
+		// log(x + epsilon) (Qwen4's softplus, written out by its builder)
+		x := l.in(op, "x")
+		if eps := l.float(op, "epsilon", 0); eps != 0 {
+			e := l.tensor(name+"__eps", qnn.TensorStatic, ones(len(shape)), f16Bytes(eps))
+			s := l.tmp(name+"__x", shape)
+			l.node("ElementWiseAdd", nil, []*qnn.Tensor{x.t, e}, s)
+			emit("ElementWiseLog", nil, s)
+			return
+		}
+		emit("ElementWiseLog", nil, x.t)
 	case "rsqrt":
 		// 1 / sqrt(x + epsilon)
 		x := l.in(op, "x")
