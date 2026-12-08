@@ -1677,7 +1677,7 @@ models:
     # bonsaiai-dev models hf sizes, 2026-12-04); a Mac that converts it reads the repository's files
     # (mllm/, transformer/, connector/, vae/, mlp/: 52 GB) instead
     bytes: {amd: 21.31e9, apple: 18.37e9}
-    about: "Ming-Image-0.2-Design (inclusionAI: a 6.15B DiT of Z-Image's shape, its 16B mixture-of-experts language model Ling reads the prompt, a Qwen-Image VAE with alpha): 11 steps without guidance, on AMD's NPU text to image (about 2 min at 1024 x 1024, 54 s at 512 x 512), its text encoder's experts in 4 bits read from disk as chosen; on Apple's Neural Engine text to image and edits of a picture (Ling's experts on the CPU; on an M1 about 1 min at 512 x 512 and 3 min at 1024 x 1024, an edit 2 and 8 min); MIT"
+    about: "Ming-Image-0.2-Design (inclusionAI: a 6.15B DiT of Z-Image's shape, its 16B mixture-of-experts language model Ling reads the prompt, a Qwen-Image VAE with alpha): 11 steps without guidance, on AMD's NPU text to image and edits of a picture (about 2 min at 1024 x 1024, 54 s at 512 x 512, an edit 4 min 35 s at 1024 x 1024), its text encoder's experts in 4 bits read from disk as chosen; on Apple's Neural Engine text to image and edits (Ling's experts on the CPU; on an M1 about 1 min at 512 x 512 and 3 min at 1024 x 1024, an edit 2 and 8 min); on Qualcomm's Hexagon NPU text to image and edits (on a Snapdragon X2 Plus about 3.5 min at 1024 x 1024, an edit 14 min); MIT"
   DA3MONO-LARGE:
     family: da3
     tag: mono-large

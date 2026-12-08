@@ -9,21 +9,26 @@ Commands, written in Go without cgo, that run the NPU built into the CPU (a Go l
 
 | Platform | Backend | Status |
 |---|---|---|
-| macOS (Apple Silicon) | Core ML (and Core AI on macOS 27; bonsaiai-image and bonsaiai-audio run on Core AI alone) | Done. Checked on M1 and M3 |
+| macOS (Apple Silicon) | Core AI on macOS 27 (bonsaiai-chat, -image and -audio run on Core AI alone); Core ML for packages of your own | Done. Checked on M1, M2 and M3 |
 | Linux / Windows (Intel Core Ultra) | Level Zero (OpenVINO IR) | Done. Only some models run on the hardware so far |
 | Linux (AMD Ryzen AI) | amdxdna ioctl (exports from IRON / mlir-aie) | Done. Checked on a Ryzen AI 9 365 (Strix Point) |
 | Windows (AMD Ryzen AI) | XRT (xrtshim) | Done. Untested on Windows |
+| Windows on Arm (Qualcomm Snapdragon X) | QNN (its front end built in; the NPU driver's runtime) | Done. Checked on a Snapdragon X2 Plus: chat, translation, image generation, speech, transcription, vision ([docs/design/qualcomm.md](docs/design/qualcomm.md)) |
 | WSL2 | none | Not supported (the NPU is not visible) |
 
 ## Try it
 
 ```bash
-go run ./cmd/bonsaiai-chat "What is the capital of Japan?"   # the first run downloads the model and converts it for the NPU
-go run ./cmd/bonsaiai-chat models                             # the models, and which one this machine picks
-go run ./cmd/bonsaiai-dev report -o report.md                 # check that bonsaiai runs this machine's NPU
+go install ./cmd/...                              # the commands, into ~/go/bin
+bonsaiai service install                          # macOS and Linux: bonsaiaid, which the commands run their models in
+bonsaiai-chat "What is the capital of Japan?"     # the first run downloads the model for the NPU
+bonsaiai-chat models                              # the models, and which one this machine picks
+bonsaiai-dev report -o report.md                  # check that bonsaiai runs this machine's NPU
 ```
 
-Setup: [Apple](INSTALL_APPLE.md), [Intel](INSTALL_INTEL.md), [AMD](INSTALL_AMD.md).
+The commands run their models in bonsaiaid ([docs/design/bonsaiaid.md](docs/design/bonsaiaid.md)); without it they stop and say what to do. Windows has no service yet: run `bonsaiaid serve` beside them, or set `BONSAIAI_DAEMON=off` to run a command's models in its own process.
+
+Setup: [Apple](INSTALL_APPLE.md), [Intel](INSTALL_INTEL.md), [AMD](INSTALL_AMD.md), [Qualcomm](docs/design/qualcomm.md).
 
 ## Commands
 
@@ -39,7 +44,7 @@ Setup: [Apple](INSTALL_APPLE.md), [Intel](INSTALL_INTEL.md), [AMD](INSTALL_AMD.m
 
 `-m` takes a model's name (`-m gemma-4-E2B-it`), a family (`-m gemma4`) or a use (`-m translate`); a family or a use picks the model that fits the machine's memory. The models come from the embedded [models.yaml](models.yaml), and a file of your own adds or replaces them ([docs/model-table.md](docs/model-table.md)). To run a model beside other programs on a machine of more memory, `bonsaiai memory LFM3-1.7B 8` runs it the 8 GB way in every command.
 
-When a command fails, `go run ./cmd/bonsaiai issue` writes a draft issue about it: the command, its error, the end of its log and this machine's NPU (`bonsaiai status`). The home folder, the user's and the machine's names, the sources' addresses and tokens are hidden, and a prompt given on the command line is replaced by its length. It opens GitHub's page of a new issue with the draft filled in; nothing is sent until you press the button there.
+When a command fails, `bonsaiai issue` writes a draft issue about it: the command, its error, the end of its log and this machine's NPU (`bonsaiai status`). The home folder, the user's and the machine's names, the sources' addresses and tokens are hidden, and a prompt given on the command line is replaced by its length. It opens GitHub's page of a new issue with the draft filled in; nothing is sent until you press the button there.
 
 ## As a library (planned)
 

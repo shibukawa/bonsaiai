@@ -1,6 +1,6 @@
 package openai
 
-// The audio endpoints, on the transcription models (Whisper, speech.Transcribe) and the speech
+// The audio endpoints, on the transcription models (Cohere Transcribe, Whisper: speech.Transcribe) and the speech
 // models (speech.Speak):
 //
 // POST /v1/audio/transcriptions and /v1/audio/translations (English text whatever the speech's

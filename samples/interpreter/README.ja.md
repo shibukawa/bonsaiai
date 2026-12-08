@@ -8,13 +8,13 @@
 mic → vad → transcribe → heard → commands → translate → said → speech → out
 ```
 
-`transcribe`、`translate`、`speech` は NPU で動くモデルです (Whisper large-v3-turbo、PLaMo 3 Translate、LFM3-Audio の読み上げ)。ほかはプログラムの処理です。`vad` は音量で音を発話に区切り、`heard` と `said` は通るものを表示し、`commands` は話した命令を訳さずに受け取ります。読み上げはほかの後ろで動くので、1 つの発話を読み上げている間に、次の発話の文字起こしと翻訳が進みます。
+`transcribe`、`translate`、`speech` は NPU で動くモデルです (Cohere Transcribe 2.0、PLaMo 3 Translate、LFM3-Audio の読み上げ)。ほかはプログラムの処理です。`vad` は音量で音を発話に区切り、`heard` と `said` は通るものを表示し、`commands` は話した命令を訳さずに受け取ります。読み上げはほかの後ろで動くので、1 つの発話を読み上げている間に、次の発話の文字起こしと翻訳が進みます。
 
 ## 動かし方
 
 ```bash
 cd samples
-go run ./interpreter models prepare            # 最初にモデルのダウンロード、変換、コンパイル (約 11 GB。済むまでコマンドは動きません)
+go run ./interpreter models prepare            # 最初にモデルのダウンロード、変換、コンパイル (約 9 GB。済むまでコマンドは動きません)
 go run ./interpreter run talk.wav                  # 録音: 日本語の音声を英語の音声にしてスピーカーで
 go run ./interpreter run --mic                     # マイク: Ctrl-C か「終わり」まで
 go run ./interpreter say こんにちは              # 文を訳して読み上げる
@@ -45,17 +45,17 @@ go run ./interpreter run talk.wav -o english.wav   # スピーカーの代わり
 
 | モデル | Apple | AMD |
 |---|---|---|
-| Whisper large-v3-turbo (文字起こし) | 1.6 GB | 1.5 GB |
-| PLaMo 3 Translate 2B (翻訳) | 5.8 GB | 2.4 GB |
-| LFM3-Audio 2B TTS (読み上げ) | 4.0 GB | 2.8 GB |
-| **合計** | **11.4 GB** | **6.6 GB** |
+| Cohere Transcribe 2.0 (文字起こし) | 2.2 GB | 2.7 GB |
+| PLaMo 3 Translate 2B (翻訳) | 3.2 GB | 3.0 GB |
+| LFM3-Audio 2B TTS (読み上げ) | 2.7 GB | 3.2 GB |
+| **合計** | **8.1 GB** | **8.9 GB** |
 
-16 GB の機械の場合です。この機械の量は `interpreter models` が出します。Mac ではチェックポイントを落としてここで変換し、AMD では NPU 向けの書き出しを落とします。
+16 GB の機械の場合です (8 GB では文字起こしは Cohere Transcribe 2.0 nano)。この機械の量は `interpreter models` が出します。大きさは各モデルの NPU 向けの変換のものです (models.yaml の `bytes`)。
 
 ## 要るもの
 
-- メモリ: 一緒に動かして約 7.5 GB。翻訳は 16 GB 以上の機械で PLaMo 3 Translate 2B です (理由は `interpreter models` が出します)。
-- 速さ: M3 で、5 秒の日本語の文が 5.3 秒で 4.9 秒の英語の音声になりました (録音から、モデルは読み込み済み)。
+- メモリ: 一緒に動かして Mac で約 8 GB、AMD で約 9 GB (models.yaml の値)。翻訳は 16 GB 以上の機械で PLaMo 3 Translate 2B です (理由は `interpreter models` が出します)。
+- 速さ: M3 で、5 秒の日本語の文が 5.3 秒で 4.9 秒の英語の音声になりました (録音から、モデルは読み込み済み。文字起こしが Whisper だったときの測定)。
 - Mac ではターミナルのアプリにマイクの許可が要ります。最初の `--mic` で macOS が聞いてきます。
 
 ネットワークは [main.go](main.go) で `ai/flow` を使って宣言しています。[docs/developer-guide.ja.md](../../docs/developer-guide.ja.md) に解説があります。

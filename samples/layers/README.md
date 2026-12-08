@@ -35,15 +35,15 @@ go run ./layers split picture.png --layers 4 --png parts/
 
 | Model | Apple | AMD |
 |---|---|---|
-| Depth Anything 3 Base (depth) | 0.5 GB | 2.4 GB |
-| FLUX.2 klein 4B (what a layer hid) | 16 GB | 12.5 GB |
-| **Total** | **16.5 GB** | **14.9 GB** |
+| Depth Anything 3 Base (depth) | 2.0 GB | 2.4 GB |
+| FLUX.2 klein 4B (what a layer hid) | 7.9 GB | 16.0 GB |
+| **Total** | **9.9 GB** | **18.4 GB** |
 
-For a machine of 16 GB; `layers models` prints this machine's. On a Mac FLUX.2 klein is its checkpoint, converted here into two exports (7.5 GB, and 4.1 GB of the edit's programs) that stay on the disk beside it.
+For a machine of 16 GB; `layers models` prints this machine's. The sizes are each model's conversion for the NPU (models.yaml's `bytes`).
 
 ## What it takes
 
-- Models: Depth Anything 3 Base (0.5 GB) and FLUX.2 klein 4B.
+- Models: Depth Anything 3 Base and FLUX.2 klein 4B.
 - A layer's drawing: about a minute at 1024×1024 on AMD's NPU (three layers, two drawings: 2 to 3.5 minutes); on an M3, 39 s at 512×512 and 89 s at 1024×1024.
 - On Apple's Neural Engine drawing from a reference needs FLUX.2 klein's edit programs, converted from the checkpoint (a 16 GB download) and compiled at the first edit (up to an hour; prebuilt programs are to take this off).
 - The picture is drawn at the model's size nearest its shape and stretched back. The PSD is 8-bit RGB with layers of the document's size.

@@ -1,0 +1,160 @@
+---
+title: Small AI on the NPU you already have
+description: Bonsai AI Engine runs chat, image, audio and vision models on the NPU of Apple Silicon, AMD Ryzen AI and Intel Core Ultra, with little power and little memory.
+template: splash
+hero:
+  title: Small AI on the NPU you already have
+  tagline: Bonsai AI Engine runs chat, image, audio and vision models on the NPU built into Apple Silicon, AMD Ryzen AI, Intel Core Ultra and Qualcomm Snapdragon X. Little power, little memory, fast enough to use. Written in Go without cgo; no Python on the user's machine.
+  image:
+    file: ../../assets/bonsai-hero.png
+    alt: A pine bonsai in a pot glazed like yohen tenmoku, its foliage pads green circuit boards covered with chips
+  actions:
+    - text: Get started
+      link: /bonsaiai/install/
+      icon: right-arrow
+    - text: GitHub
+      link: https://github.com/shibukawa/bonsaiai
+      icon: external
+      variant: minimal
+heroCredit:
+  label: "Drawn on the NPU with Bonsai AI Engine"
+  model: "Ming-Image-0.2-Design · AMD Ryzen AI 9 365 NPU · 1024 × 1024, seed 21, 1 min 53 s"
+  prompt: "A Japanese pine bonsai in a shallow ceramic pot whose outer surface is glazed like the inside of a yohen tenmoku tea bowl: deep glossy black glaze scattered with clusters of iridescent spots, each ringed by shimmering halos of electric blue, indigo and violet, like stars in a night sky. Instead of leaves, each cloud-shaped foliage pad is a vivid emerald green printed circuit board densely covered with tiny black integrated circuit chips with shiny gold pins; bright gold circuit traces flow from the pads down the gnarled reddish-brown trunk like veins, with fresh bright green pine needle tufts. Vivid saturated colors, crisp, elegant, plain white background, soft light, centered."
+  note: "The white backdrop was made transparent afterwards; nothing else was edited."
+---
+
+import { Card, CardGrid, LinkCard, Tabs, TabItem } from "@astrojs/starlight/components";
+import MemoryFigure from "../../components/MemoryFigure.astro";
+
+<CardGrid>
+  <Card title="Low power" icon="star">
+    The NPU does the same work with about a quarter of the CPU's energy (M3: 1 TFLOP per joule against 0.25). Gemma 4 E2B answers at 1.9 J a token on a Ryzen AI laptop.
+  </Card>
+  <Card title="Small memory" icon="puzzle">
+    Each use picks the model that fits the machine, from 8 GB laptops up. Large models run a piece at a time, so they fit where they "should not".
+  </Card>
+  <Card title="Fast enough" icon="rocket">
+    A 512 × 512 picture in 11 s (Ryzen AI 9 365, M1), 1024 × 1024 in about 45 s on a Snapdragon X2. LFM3-1.7B chats at about 40 tokens/s on an M1, about 45 on a Snapdragon X2, 17 on a Ryzen AI. Speech is transcribed at 29 to 59 times real time (M3).
+  </Card>
+  <Card title="NPU or nothing" icon="approve-check">
+    A model that does not run on the NPU is an error before it runs. Nothing falls back to the CPU or the GPU behind your back.
+  </Card>
+</CardGrid>
+
+## How a 16 GB model draws in under 2 GB
+
+FLUX.2 klein 4B is 16 GB of weights in bf16: a text encoder (Qwen3-4B), the diffusion transformer (DiT) and a VAE. The usual way loads all of it into GPU memory at once. Bonsai AI Engine never holds it all, and reads the next part while the current one runs, so the swapping costs little time.
+
+<MemoryFigure />
+
+| | Usual GPU setup | Bonsai AI Engine |
+|---|:---:|:---:|
+| **Shrink**: weights in 8 bits, or 4 and 6 bit lookup tables | <span class="bz-check">✓</span> | <span class="bz-check">✓</span> |
+| **Split**: the model cut into groups of a few blocks, each a program of its own | <span class="bz-dash">–</span> | <span class="bz-check">✓</span> |
+| **Let go**: the text encoder released once the prompt is read; the VAE run a stage at a time | <span class="bz-dash">–</span> | <span class="bz-check">✓</span> |
+| **Read ahead**: the next group loads while this one runs, so at most two are in memory and the steps do not wait | <span class="bz-dash">–</span> | <span class="bz-check">✓</span> |
+
+A GPU can also move parts out to the CPU's memory (diffusers' offloading), at the cost of copying them back every step; the usual setup keeps it all on the GPU. Language models with many experts (mixture of experts) work the same way on Bonsai AI Engine: the experts a token picks are read from the disk, the rest stay there.
+
+<div class="bz-stats">
+  <div class="bz-stat">
+    <div class="label">FLUX.2 klein 4B, 512 × 512</div>
+    <div class="value">1.9 GB <small>of 16 GB</small></div>
+    <div class="sub">11 s a picture on AMD; 3.1 GB, 11 s on an M1</div>
+  </div>
+  <div class="bz-stat">
+    <div class="label">FLUX.3 klein (5.5B DiT + Qwen3-VL-4B), 512 × 512</div>
+    <div class="value">2.7 GB <small>of 20 GB</small></div>
+    <div class="sub">a "24 GB GPU" model; 32 s on AMD</div>
+  </div>
+  <div class="bz-stat">
+    <div class="label">LFM3-1.7B chat</div>
+    <div class="value">1.7 GB</div>
+    <div class="sub">on Apple (2.2 GB on AMD); about 40 tokens/s on an M1</div>
+  </div>
+  <div class="bz-stat">
+    <div class="label">Qwen4-35B-A3B on a 16 GB machine</div>
+    <div class="value">9.1 GB <small>estimated</small></div>
+    <div class="sub">35B MoE: 48 of a layer's 256 experts in memory, the rest read from the disk; 5.5 tokens/s on AMD</div>
+  </div>
+</div>
+
+## Many ways to use it
+
+<Tabs syncKey="use">
+<TabItem label="CLI tools">
+
+Ready-made commands for chat, coding agents, translation, pictures, speech and more. Each picks its model by use and the machine's memory.
+
+```sh
+git clone https://github.com/shibukawa/bonsaiai && cd bonsaiai
+go install ./cmd/... && bonsaiai service install
+bonsaiai-dev report -o report.md                # can Bonsai AI Engine run this machine's NPU?
+bonsaiai-chat "What is the capital of Japan?"   # the first run downloads and converts the model
+bonsaiai-image generate "A red fox in a snowy forest at dawn"
+```
+
+[Tools](/bonsaiai/tools/) · set up the NPU first: [Install](/bonsaiai/install/)
+
+</TabItem>
+<TabItem label="OpenAI compatible API server">
+
+`bonsaiai-server` serves the models with the OpenAI API: chat completions (streamed, tools, JSON), responses, embeddings, transcription, speech and images. Existing clients and SDKs work by pointing their base URL at it; models load when first asked for.
+
+```sh
+bonsaiai-server                      # 127.0.0.1:8080
+curl -s localhost:8080/v1/chat/completions -H 'Content-Type: application/json' \
+  -d '{"model":"chat","messages":[{"role":"user","content":"Hello!"}]}'
+```
+
+```python
+from openai import OpenAI
+client = OpenAI(base_url="http://localhost:8080/v1", api_key="none")
+```
+
+[bonsaiai-server](/bonsaiai/tools/server/)
+
+</TabItem>
+<TabItem label="Go library">
+
+The `ai` package puts the models into your own Go program: declare the models it uses, prepare them ahead, and join them into a pipeline. No cgo, no Python.
+
+```go
+var (
+	stt = speech.Transcribe("transcribe")
+	tr  = text.Translate("translate")
+	app = ai.NewApp("subtitles", stt, tr)
+)
+
+rt, _ := app.Open(ctx) // after app.Plan(ctx) and plan.Run(ctx, ...) prepared them
+t, _ := stt.Get(ctx, rt)
+res, _ := t.Transcribe(ctx, pcm16k, speech.TranscribeOptions{Language: "ja"})
+```
+
+[Library](/bonsaiai/library/) · [Samples](/bonsaiai/samples/)
+
+</TabItem>
+</Tabs>
+
+## Where it runs
+
+| Machine | OS | Status |
+|---|---|---|
+| Apple Silicon (M1 and later) | macOS 27 (Core AI) | <span class="bz-yes">Works</span>: checked on M1, M2, M3 |
+| AMD Ryzen AI (XDNA2: Strix Point and later) | Linux | <span class="bz-yes">Works</span>: checked on a Ryzen AI 9 365 |
+| AMD Ryzen AI | Windows | <span class="bz-part">Written, untested</span> |
+| Intel Core Ultra | Linux, Windows | <span class="bz-part">Some models</span> run on the hardware so far; a test machine would help: [sponsor](https://github.com/sponsors/shibukawa) |
+| Qualcomm Snapdragon X | Windows on Arm | <span class="bz-yes">Works</span>: most models (chat, translation, image generation, speech, transcription, vision); checked on a Snapdragon X2 Plus |
+| NVIDIA | Linux, Windows | <span class="bz-no">Not started</span>: hardware to develop on is needed, [sponsor](https://github.com/sponsors/shibukawa) |
+| WSL2 | | <span class="bz-no">No</span> (the NPU is not visible) |
+
+What each NPU is good at, and what does not work yet: [NPUs](/bonsaiai/npus/).
+
+## What is here
+
+<CardGrid>
+  <LinkCard title="Models" href="/bonsaiai/models/" description="Chat, translation, image generation, speech, transcription, depth, OCR and more, chosen by your machine's memory." />
+  <LinkCard title="Tools" href="/bonsaiai/tools/" description="bonsaiai-chat, bonsaiai-image, bonsaiai-audio, an OpenAI compatible server and more." />
+  <LinkCard title="Library" href="/bonsaiai/library/" description="The Go package ai: declare the models an app needs, prepare them, join them into a pipeline." />
+  <LinkCard title="Samples" href="/bonsaiai/samples/" description="A speech interpreter, a voice assistant, a picture that turns with your head, depth layers to Photoshop." />
+</CardGrid>

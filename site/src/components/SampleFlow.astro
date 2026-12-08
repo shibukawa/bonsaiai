@@ -1,0 +1,97 @@
+---
+// A sample's flow (src/data/sampleFlows.ts): models on the NPU, the program's own steps, inputs and outputs.
+import { flows, type FlowNode } from "../data/sampleFlows";
+
+interface Props {
+  name: string;
+  lang?: "en" | "ja";
+}
+const { name, lang = "en" } = Astro.props;
+const f = flows[name];
+const H = 46;
+const W = 130;
+const byId = new Map(f.nodes.map((n) => [n.id, n]));
+const width = (n: FlowNode) => n.w ?? W;
+function port(n: FlowNode, side: "r" | "l" | "t" | "b"): [number, number] {
+  const w = width(n);
+  switch (side) {
+    case "r": return [n.x + w, n.y + H / 2];
+    case "l": return [n.x, n.y + H / 2];
+    case "t": return [n.x + w / 2, n.y];
+    case "b": return [n.x + w / 2, n.y + H];
+  }
+}
+const edges = f.edges.map((e) => {
+  const a = byId.get(e.a)!, b = byId.get(e.b)!;
+  let p0 = port(a, e.from ?? "r");
+  let p1 = port(b, e.to ?? "l");
+  const via = e.via ?? [];
+  // a vertical first or last leg keeps the via's x
+  if (via.length && (e.from === "t" || e.from === "b")) p0 = [via[0][0], p0[1]];
+  if (via.length && (e.to === "t" || e.to === "b")) p1 = [via[via.length - 1][0], p1[1]];
+  const pts = [p0, ...via, p1];
+  return { e, d: pts.map(([x, y], i) => `${i ? "L" : "M"}${x} ${y}`).join(" ") };
+});
+const legend = {
+  en: { model: "a model on the NPU", step: "the program's own step", io: "in or out" },
+  ja: { model: "NPU で動くモデル", step: "プログラムの処理", io: "入力・出力" },
+}[lang];
+---
+
+<figure class="bz-sflow not-content">
+  <svg viewBox={`0 0 760 ${f.height}`} role="img" aria-label={f.title[lang]}>
+    <title>{f.title[lang]}</title>
+    <defs>
+      <marker id={`sf-arrow-${name}`} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path d="M0 0 L10 5 L0 10 z" class="arrowhead" />
+      </marker>
+    </defs>
+    {f.lanes?.map((l) => (
+      <g>
+        <rect class="lane" x="4" y={l.y} width="752" height={l.h} rx="8" />
+        <text class="lane-label" x="12" y={l.y + 16}>{l.label[lang]}</text>
+      </g>
+    ))}
+    {edges.map(({ e, d }) => (
+      <path class:list={["edge", { dashed: e.dashed }]} d={d} marker-end={`url(#sf-arrow-${name})`} marker-start={e.both ? `url(#sf-arrow-${name})` : undefined} />
+    ))}
+    {f.edges.filter((e) => e.label).map((e) => (
+      <text class="edge-label" x={e.labelAt![0]} y={e.labelAt![1]} text-anchor={e.anchor ?? (e.labelAt![0] > 690 ? "start" : "middle")}>{e.label![lang]}</text>
+    ))}
+    {f.nodes.map((n) => (
+      <g>
+        <rect class={`node ${n.kind}`} x={n.x} y={n.y} width={width(n)} height={H} rx={n.kind === "io" ? 23 : 8} />
+        <text class="label" x={n.x + width(n) / 2} y={n.y + (n.sub ? 19 : 28)} text-anchor="middle">{n.label[lang]}</text>
+        {n.sub && <text class="sub" x={n.x + width(n) / 2} y={n.y + 35} text-anchor="middle">{n.sub[lang]}</text>}
+      </g>
+    ))}
+  </svg>
+  <figcaption>
+    <span><i class="model"></i>{legend.model}</span>
+    <span><i class="step"></i>{legend.step}</span>
+    <span><i class="io"></i>{legend.io}</span>
+  </figcaption>
+</figure>
+
+<style>
+  .bz-sflow { border: 1px solid var(--sl-color-hairline); border-radius: 10px; padding: 12px; margin: 1rem 0; }
+  svg { width: 100%; height: auto; display: block; }
+  .lane { fill: var(--bz-band); opacity: 0.5; }
+  .lane-label { fill: var(--sl-color-gray-3); font-size: 10.5px; }
+  .node { stroke-width: 1.2; }
+  .node.model { fill: var(--sl-color-accent-low); stroke: var(--sl-color-accent); }
+  .node.step { fill: var(--sl-color-bg); stroke: var(--sl-color-gray-3); }
+  .node.io { fill: var(--bz-band); stroke: var(--sl-color-gray-4); }
+  .label { fill: var(--sl-color-white); font-size: 12.5px; font-weight: 600; }
+  .sub { fill: var(--sl-color-gray-2); font-size: 10.5px; }
+  .edge { stroke: var(--sl-color-gray-3); stroke-width: 1.3; fill: none; }
+  .edge.dashed { stroke-dasharray: 5 4; }
+  .edge-label { fill: var(--sl-color-gray-3); font-size: 10.5px; }
+  .arrowhead { fill: var(--sl-color-gray-3); }
+  figcaption { display: flex; gap: 16px; flex-wrap: wrap; font-size: var(--sl-text-xs); color: var(--sl-color-gray-3); margin-top: 4px; }
+  figcaption span { display: inline-flex; align-items: center; gap: 6px; }
+  figcaption i { display: inline-block; width: 16px; height: 10px; border-radius: 3px; border: 1px solid; }
+  figcaption i.model { background: var(--sl-color-accent-low); border-color: var(--sl-color-accent); }
+  figcaption i.step { background: var(--sl-color-bg); border-color: var(--sl-color-gray-3); }
+  figcaption i.io { background: var(--bz-band); border-color: var(--sl-color-gray-4); border-radius: 6px; }
+</style>

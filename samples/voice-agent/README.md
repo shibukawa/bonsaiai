@@ -9,7 +9,7 @@ mic → vad → transcribe → name? → shortcut (time, timers) ─────
                                 └→ chat model ⇄ tools → sentences ─┘
 ```
 
-The models run on the NPU: Whisper large-v3-turbo (transcription), LFM3-1.7B (chat with tools) and Supertonic 3 (speech, OpenRAIL-M).
+The models run on the NPU: Cohere Transcribe 2.0 (transcription; its nano model on 8 GB), LFM3-1.7B (chat with tools) and Supertonic 3 (speech, OpenRAIL-M).
 
 What is general is in the library: the conversation with its tool calls is [`ai/agent`](../../ai/agent), hearing, speaking and answering soon [`ai/agent/voice`](../../ai/agent/voice). The sample has its own system prompt and what it knows of the user (prompt.go), its tools (tools.go, timers.go), the requests answered without the model (shortcut.go) and its commands (main.go): another voice assistant is the same packages with other tools and another prompt.
 
@@ -17,7 +17,7 @@ What is general is in the library: the conversation with its tool calls is [`ai/
 
 ```bash
 cd samples
-go run ./voice-agent models prepare          # once: download (about 7.5 GB), convert, compile
+go run ./voice-agent models prepare          # once: download (about 6 GB), convert, compile
 go run ./voice-agent                         # listen to the microphone until Ctrl-C
 go run ./voice-agent --place 大阪 --user 太郎さん --about "経済のニュースに関心がある"
 go run ./voice-agent run talk.wav            # a recording, at a microphone's pace
@@ -35,7 +35,7 @@ go run ./voice-agent ask --text 今日のニュース # answered in text (the ch
 
 What happens is in `Listener` of `ai/agent/voice`:
 
-1. A pause of 250 ms (`--pause`) starts the transcription, before the VAD ends the utterance (after 700 ms of silence). When the speaker does not go on, that transcript is the utterance's, and most of Whisper's time is gone.
+1. A pause of 250 ms (`--pause`) starts the transcription, before the VAD ends the utterance (after 700 ms of silence). When the speaker does not go on, that transcript is the utterance's, and most of the transcriber's time is gone.
 2. The chat model starts on it too (`--speculate`, on by default). Nothing is said and no tool runs before the utterance has ended. When the speaker goes on, the turn is cancelled and the conversation is as it was.
 3. The time, the date and timers need no model.
 4. The answer is spoken a piece at a time as the chat model writes it, the first piece cut short at a comma. Supertonic 3 speaks at about 80 times real time on the Neural Engine (under 0.1 s a sentence), so making the speech is hardly a wait.
@@ -48,5 +48,5 @@ The log tells how long after the end of the speech the transcript came and the a
 
 - Supertonic 3 is under OpenRAIL-M: its use restrictions (the model card's) hold for what is made with it too.
 - By default the microphone is not heard while the assistant speaks, nor for 0.3 s after. With `--barge-in` it is, and its name stops it, but without headphones it hears itself, which also slows its speech.
-- The name is found in the transcripts: every utterance heard goes through Whisper.
+- The name is found in the transcripts: every utterance heard goes through the transcriber.
 - The weather and the news come from services on the network: Open-Meteo's geocoding finds the place (with 市, 都, 府 or 県 added, the most populous place), and the news comes from the RSS feed of `--feed`.

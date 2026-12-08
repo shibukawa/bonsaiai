@@ -1,0 +1,53 @@
+---
+title: bonsaiai-agent
+description: A coding agent on a chat model on the NPU — in the terminal, in an editor over ACP, or OpenCode on the models.
+sidebar:
+  order: 2
+---
+
+A coding agent with four tools (read, edit, write, bash) and a short system prompt, so that a 1.7B model can drive it: about 630 tokens of prompt where OpenCode's first request takes about 7.4K, leaving the context for the task. It runs on the same engine as bonsaiai-chat, with no HTTP in between.
+
+## In the terminal
+
+```sh
+bonsaiai-agent "fix the bug in the add function of main.go"     # run one task and exit
+bonsaiai-agent -C ~/src/demo --allow "go *,ls*" "add a mul function"
+bonsaiai-agent                                                  # take tasks in the terminal
+```
+
+- It works in `-C` (the current directory) and writes no file outside it; on Linux its commands are confined with Landlock to that directory.
+- It asks before each command or change to a file. `--allow` lets matching commands run without asking, `-y` asks nothing.
+- A check runs after every round that changes a file (`go test ./...` for a `go.mod`, `cargo test`, `npm test`, pytest, `make test`, or `--check COMMAND`); a task that ends while it fails exits with status 1.
+- It keeps notes between conversations, per folder: say "remember that the tests run with make check" and it does (`/memory` shows them, `--no-notes` turns them off).
+- `--tools search` makes an assistant that looks facts up (Wikipedia, Brave or SearXNG) instead of recalling them.
+
+## In an editor (ACP)
+
+`bonsaiai-agent acp` is the same agent for editors that speak the Agent Client Protocol (Zed and others). In Zed's `settings.json`:
+
+```json
+{ "agent_servers": { "bonsaiai": { "command": "bonsaiai-agent", "args": ["acp", "-m", "LFM3-1.7B"] } } }
+```
+
+Each session works in the editor's directory and has a mode chosen there: `ask` (the default), `edit` (changes files without asking) or `yes`. Edits show as diffs, files open in the editor are read with their unsaved changes, and the MCP servers the editor passes become tools. Sessions are kept and can be opened again.
+
+## OpenCode
+
+```sh
+bonsaiai-agent opencode                     # serve the chat models and run OpenCode on them
+bonsaiai-agent opencode -- run "fix the bug in main.go"
+```
+
+## Useful flags
+
+| Flag | What it does |
+|---|---|
+| `-m NAME` | The chat model (one with tool calls): `chat`, a family, a name |
+| `-C DIR` | The working directory |
+| `-y`, `--allow PATTERNS` | Run without asking; commands allowed without asking |
+| `--check COMMAND`, `--no-check` | The command that checks the work |
+| `--tools LIST` | `read,edit,write,bash` by default; `search`, `fetch`, `check` too |
+| `--steps N`, `-n N` | Most rounds of a task (30), tokens of an answer (2048) |
+| `--yes-download` | Download a model that is not here without asking |
+
+Everything else: [CHAT.md](https://github.com/shibukawa/bonsaiai/blob/main/CHAT.md), sections 6 to 8

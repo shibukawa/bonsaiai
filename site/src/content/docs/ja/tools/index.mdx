@@ -1,0 +1,75 @@
+---
+title: ツール
+description: Bonsai AI Engine のコマンド — チャットとエージェント、OpenAI 互換のサーバー、画像と音声のツール、NPU の状態。
+sidebar:
+  label: 概要
+  order: 0
+---
+
+import { Card, CardGrid } from "@astrojs/starlight/components";
+
+すぐ使えるコマンドです。どれも用途とメモリでモデルを選び、初めて落とす前に必要な量を見せます。
+
+<CardGrid>
+<Card title="bonsaiai-chat" icon="comment">
+チャット、翻訳、絵や音声についての質問、埋め込み検索、型の決まった判断。[詳しく](/bonsaiai/ja/tools/chat/)
+
+```sh
+bonsaiai-chat "Go について俳句を詠んで"
+bonsaiai-chat -m translate "The cherry blossoms are in full bloom."
+bonsaiai-chat -m vision --image cat.jpg "これは何？"
+```
+</Card>
+<Card title="bonsaiai-agent" icon="pencil">
+小さなモデル向けのコーディングエージェント: ターミナルで、エディターで (ACP)、OpenCode で。[詳しく](/bonsaiai/ja/tools/agent/)
+
+```sh
+bonsaiai-agent "go test が通るようにして"
+bonsaiai-agent acp
+bonsaiai-agent opencode
+```
+</Card>
+<Card title="bonsaiai-server" icon="laptop">
+OpenAI 互換の API: chat completions、responses、埋め込み、書き起こし、音声合成、画像。モデルは頼まれたときに読み込みます。[詳しく](/bonsaiai/ja/tools/server/)
+
+```sh
+bonsaiai-server            # 127.0.0.1:8080
+curl localhost:8080/v1/models
+```
+</Card>
+<Card title="bonsaiai-image" icon="seti:image">
+プロンプトからの絵、参照画像からの編集、深度、顔、物体、姿勢、OCR、ラベル、切り抜き。[詳しく](/bonsaiai/ja/tools/image/)
+
+```sh
+bonsaiai-image generate "A red fox at dawn"
+bonsaiai-image generate -i fox.png "Change the season to autumn"
+bonsaiai-image ocr --text scan.png
+```
+</Card>
+<Card title="bonsaiai-audio" icon="seti:audio">
+書き起こし、音声合成、文からの音楽と効果音、音高と音符 (MIDI)。[詳しく](/bonsaiai/ja/tools/audio/)
+
+```sh
+bonsaiai-audio transcribe talk.wav
+bonsaiai-audio tts --lang ja -o hello.wav "こんにちは"
+bonsaiai-audio generate "calm piano, rain"
+```
+</Card>
+<Card title="bonsaiai" icon="setting">
+NPU の状態と使っているもの、モデルのキャッシュとディスク、モデルをどのメモリの形で動かすか、失敗したコマンドの issue の下書き。[詳しく](/bonsaiai/ja/tools/bonsaiai/)
+
+```sh
+bonsaiai status
+bonsaiai cache
+bonsaiai issue
+```
+</Card>
+</CardGrid>
+
+開発者向けの `bonsaiai-dev` (変換、測定) は [AI の開発者へ](/bonsaiai/ja/ai-dev/bonsaiai-dev/) にあります。インストールの確認に使う `report` もそこで説明しています。
+
+## どのコマンドでも同じこと
+
+- `-m` には用途 (`chat`)、系統 (`gemma4`)、モデルの名前、Docker のイメージのようなタグ (`plamo3translate:2b`、`chat:24g`) を書けます。
+- `コマンド models` で、モデルの一覧と、この機械で各名前が何を選ぶかが出ます。
+- 落とす前に大きさを見せて確かめます。`-y` (bonsaiai-chat、bonsaiai-agent、bonsaiai-server では `--yes-download`) で聞かずに進みます。

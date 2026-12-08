@@ -1,0 +1,104 @@
+---
+title: bonsaiai
+description: NPU の状態、モデルのキャッシュ、モデルを動かすメモリ、設定、bonsaiaid のサービス、失敗したコマンドの issue の下書き。
+sidebar:
+  order: 6
+---
+
+身の回りを整えるコマンドです。NPU が何をしているか、キャッシュに何があるか、この機械でモデルをどう動かすか、失敗したときの手助け。
+
+## 状態
+
+```sh
+bonsaiai status            # NPU、ドライバー、どれだけ忙しいか、何が使っているか、キャッシュ
+bonsaiai status -w 2s      # Ctrl-C まで 2 秒ごとに出し直す
+```
+
+## キャッシュ
+
+```sh
+bonsaiai cache                        # 場所、中身、ディスクの空き
+bonsaiai cache ls                     # モデルごと、最近使っていない順
+bonsaiai cache prune --max-size 100GB # 最近使っていないものから、この大きさまで消す
+bonsaiai cache prune --older-than 30d -n   # 消すものを見せるだけ
+bonsaiai cache clear 'gpt-oss*'       # これらのモデルを消す (Core AI のコンパイル済みのものも)
+```
+
+## モデル
+
+```sh
+bonsaiai models list                  # 全コマンドの全モデルと、ここで各用途が選ぶもの
+bonsaiai models prepare LFM3-1.7B     # いま落としてコンパイルし、あとはネットワークなしで動かす
+bonsaiai models outdated              # この Bonsai AI Engine なら作り直す変換
+```
+
+## モデルを動かすメモリ
+
+```sh
+bonsaiai memory LFM3-1.7B 8           # どのコマンドでも 8 GB の形で動かす (ほかのプログラムと並べるとき)
+bonsaiai memory LFM3-1.7B             # いまの設定を見る
+bonsaiai memory LFM3-1.7B --forget    # この機械のメモリに戻す
+```
+
+## 設定
+
+```sh
+bonsaiai config list                  # いま効いている設定と、それぞれの出どころ
+bonsaiai config keys                  # キーの一覧
+bonsaiai config add model-source file:///mnt/nas/bonsaiai
+bonsaiai config set cache-max-size 200GB
+```
+
+| キー | |
+|---|---|
+| `model-source` | Hugging Face より先にモデルを探す場所: フォルダー、WebDAV、HTTP、S3 |
+| `model-allowlist`、`model-denylist` | 使ってよいモデルと断るモデルを、ライセンスで (下) |
+| `cache`、`cache-max-size`、`cache-min-free` | モデルの置き場所と、使ってよい量 |
+| `memory` | モデルを選ぶときのメモリ |
+| `hf-token` | Hugging Face のトークン (同意が要るモデル用) |
+
+### モデルを絞る
+
+ライセンスで断るなら `model-denylist` (断る方が許すより強い):
+
+```sh
+bonsaiai config add model-denylist license:non-commercial   # 重みが非商用のモデルは使わない
+bonsaiai config add model-denylist license:conditional      # 条件つき (年商の上限、登録) も使わない
+bonsaiai config add model-denylist license:lfm-open-1.0     # ライセンスを id で 1 つ
+```
+
+`model-allowlist` は逆で、`license:open` を入れると open のライセンスのモデルだけが動きます。各モデルのライセンスは [モデル](/bonsaiai/ja/models/) の表にあります。
+
+モデルを名前で外すなら (その機械には大きすぎるモデルなど)、自分の `models.yaml` (`~/.config/bonsaiai/models.yaml`、変えるところだけ書く) で:
+
+```yaml
+version: 1
+models:
+  Qwen4-35B-A3B:
+    remove: true   # この機械ではメモリが足りない: 用途、系統、名前のどれでも選ばれない
+```
+
+用途は、自分のモデルが断られたり外されたりすると次の候補を選びます。`-m` で名前を指したときは、理由つきのエラーになります。このファイルでできるほかのことは [docs/model-table.md](https://github.com/shibukawa/bonsaiai/blob/main/docs/model-table.md) に。
+
+## サービス (bonsaiaid)
+
+モデルは `bonsaiaid` という小さなデーモンの中で動きます。モデルを読み込み、NPU をプログラムどうしで分け合い、Apple のコンパイル済みのプログラムを 1 つのキャッシュにまとめます。
+
+```sh
+bonsaiai service install     # Mac は LaunchAgent、Linux は systemd のユーザーユニット
+bonsaiai service status
+bonsaiai service restart
+```
+
+Windows にはまだサービスがありません: コマンドを使うあいだ、別のターミナルで `bonsaiaid serve` を動かすか、`BONSAIAI_DAEMON=off` で各コマンドのプロセスの中でモデルを動かします。
+
+## 失敗したとき
+
+```sh
+bonsaiai issue               # 最後に失敗したコマンドの GitHub の issue を下書きする
+bonsaiai issue --print       # ブラウザーを開かずに下書きをここに出す
+```
+
+下書きには、コマンド、エラー、ログの最後、この機械の NPU が入ります。ホームのフォルダー、ユーザー名や機械の名前、取得元のアドレス、トークンは伏せられ、プロンプトはその長さに置き換わります。GitHub のページでボタンを押すまで何も送られません。
+
+設計のメモ: [docs/cache-sharing.ja.md](https://github.com/shibukawa/bonsaiai/blob/main/docs/cache-sharing.ja.md)

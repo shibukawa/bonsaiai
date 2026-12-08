@@ -43,16 +43,16 @@ go run ./parallax render picture.png -o deep.gif   # 窓なし: 頭が一回り�
 
 | モデル | Apple | AMD |
 |---|---|---|
-| YuNet (顔) | 0.2 MB | 0.2 MB |
-| Depth Anything 3 Base (深度) | 0.5 GB | 2.4 GB |
-| FLUX.2 klein 4B (層が隠していた部分) | 16 GB | 12.5 GB |
-| **合計** | **16.5 GB** | **14.9 GB** |
+| YuNet (顔) | 0.3 MB | 0.8 MB |
+| Depth Anything 3 Base (深度) | 2.0 GB | 2.4 GB |
+| FLUX.2 klein 4B (層が隠していた部分) | 7.9 GB | 16.0 GB |
+| **合計** | **9.9 GB** | **18.4 GB** |
 
-16 GB の機械の場合です。この機械の量は `parallax models` が出します。Mac では FLUX.2 klein はチェックポイントで、ここで 2 つの書き出し (7.5 GB と、編集のプログラムの 4.1 GB) に変換し、どちらもその横に残ります。
+16 GB の機械の場合です。この機械の量は `parallax models` が出します。大きさは各モデルの NPU 向けの変換のものです (models.yaml の `bytes`)。
 
 ## 要るもの
 
-- モデル: YuNet (顔、0.2 MB)、Depth Anything 3 Base (0.5 GB)、FLUX.2 klein 4B (層)。
+- モデル: YuNet (顔、1 MB 未満)、Depth Anything 3 Base、FLUX.2 klein 4B (層)。
 - 深度は 1 秒未満、顔は 1 フレーム数ミリ秒。層に分けるのは AMD の NPU で 1 層 1 分ほど、M3 で 512×512 が 39 秒、1024×1024 が 89 秒。
 - Apple の Neural Engine で層に分けるには、FLUX.2 klein の編集のプログラムが要ります。チェックポイント (16 GB のダウンロード) から変換し、最初の編集でコンパイルします (最大 1 時間ほど。prebuilt でなくす予定)。`--layers 1` ならどれも要りません。
 - Mac ではターミナルのアプリにカメラの許可が要ります。最初の実行で macOS が聞いてきます。画面や Ebitengine のライブラリのない機械では `-tags headless` でビルドします (`render` と `track` は動きます)。
