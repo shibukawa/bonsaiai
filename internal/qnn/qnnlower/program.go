@@ -337,6 +337,14 @@ var RootDivide = map[string]bool{"gptoss": true}
 // Other architectures' are lowered as they were, their compiled programs unchanged.
 var ExpFloor = map[string]bool{"gptoss": true, "gemma4": true, "qwen4moe": true}
 
+// StreamsBroadcast are the architectures whose copies of a value times a weight per copy
+// (findStreamCopies: Qwen4-MoE's gated residual adding a block's output to its 4 streams) are
+// built as a broadcast, not a concat of the copies: after a linear, HNRD 2.41's compile crashed
+// (an access violation in QnnGraph_finalize) on the concat's form at 128 rows, the broadcast's
+// compiled and is right (TestStreamsInject, 2026-12-08). Every part of Qwen4-35B-A3B's prompt
+// program but those before the attention crashed so.
+var StreamsBroadcast = map[string]bool{"qwen4moe": true}
+
 // PreciseActivations are the architectures whose sigmoids go through Tanh and whose exact GELUs
 // take the tanh form (lowerer.sigmoid, gelu): the vision and audio encoders of LFM3's models,
 // which the HTP's Sigmoid and Gelu took far past fp16's own error (on a clip's features
@@ -376,6 +384,9 @@ func RulesKey(path string) string {
 	}
 	if r := rulesOf(m); r.precise {
 		key += "+preciseact"
+	}
+	if r := rulesOf(m); r.streams {
+		key += "+streams"
 	}
 	if v := m.GetDescription().GetMetadata().GetUserDefined()[MetaOptimization]; v != "" {
 		key += "+opt" + v
@@ -418,5 +429,5 @@ func rulesOf(m *mlspec.Model) rules {
 			}
 		}
 	}
-	return rules{rootDivide: RootDivide[arch], expFloor: ExpFloor[arch], precise: PreciseActivations[arch] || forcePrecise}
+	return rules{rootDivide: RootDivide[arch], expFloor: ExpFloor[arch], precise: PreciseActivations[arch] || forcePrecise, streams: StreamsBroadcast[arch]}
 }
