@@ -1,65 +1,72 @@
 package hfcmd
 
 import (
-	"archive/tar"
-	"io/fs"
+	"context"
+	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
-	"github.com/klauspost/compress/zstd"
-
-	"github.com/shibukawa/bonsaiai/internal/backend/coreai"
+	"github.com/shibukawa/bonsaiai/internal/cache"
 	shared "github.com/shibukawa/bonsaiai/internal/store"
 )
 
-// The digest of a Core AI export's programs read from its pack is coreai.ProgramsDigest's of
-// the export unpacked: the programs of the export, not those in prebuilt ones or in programs.
-func TestProgramsDigestOfPack(t *testing.T) {
-	export := filepath.Join(t.TempDir(), "x.coreai")
-	for p, b := range map[string]string{
-		"decoder.aimodel/main.mlirb":                 "code",
-		"decoder.aimodel/main.hash":                  "h1",
-		"enc/encoder_0.aimodel/main.mlirb":           "code2",
-		"enc/encoder_0.aimodel/main.hash":            "h2",
-		"enc-b.aimodel/main.mlirb":                   "code3",
-		"enc-b.aimodel/main.hash":                    "h3",
-		"empty.aimodel/main.mlirb":                   "",
-		"empty.aimodel/main.hash":                    "h4",
-		"decoder.h14g.aimodelc/x.aimodel/main.hash":  "h5",
-		"decoder.h14g.aimodelc/x.aimodel/main.mlirb": "code5",
-		"tables.safetensors":                         "t",
-	} {
-		f := filepath.Join(export, filepath.FromSlash(p))
+// An entry a source holds packed (files.tar.zst) is staged for Hugging Face as its files, each
+// checked, with its entry.json without the pack: a machine downloads them as they are, and one
+// that writes back to a source packs them again there.
+func TestStageUnpacks(t *testing.T) {
+	ctx := context.Background()
+	t.Setenv(cache.RootEnv, t.TempDir())
+	exp := filepath.Join(t.TempDir(), "m.amd-npu2")
+	files := map[string]string{"manifest.json": `{"version":1}`, "bank.bin": strings.Repeat("weights", 1000), "sub/x.bin": "check"}
+	for p, b := range files {
+		f := filepath.Join(exp, filepath.FromSlash(p))
 		os.MkdirAll(filepath.Dir(f), 0o755)
 		os.WriteFile(f, []byte(b), 0o644)
 	}
-	want := coreai.ProgramsDigest(export)
-	if want == "" {
-		t.Fatal("no programs")
+	rel := shared.EntryPath("m", cache.AMDTarget, "m.amd-npu2", "v1")
+	e, err := shared.Describe(exp, shared.Entry{Kind: "iron-test", Scope: shared.ScopePortable, Target: cache.AMDTarget, Path: rel, Recipe: map[string]string{"model": "m"}})
+	if err != nil {
+		t.Fatal(err)
 	}
-	stageDir := t.TempDir()
-	f := found{want: shared.Entry{Path: "converted/m/coreai/x.coreai/v1"}, got: shared.Entry{Pack: &shared.File{Path: shared.PackFile}}}
-	out := filepath.Join(stageDir, "coreai/x.coreai/v1")
-	os.MkdirAll(out, 0o755)
-	pf, _ := os.Create(filepath.Join(out, shared.PackFile))
-	zw, _ := zstd.NewWriter(pf)
-	tw := tar.NewWriter(zw)
-	filepath.WalkDir(export, func(p string, d fs.DirEntry, err error) error {
-		if d.IsDir() {
-			return nil
+	src := shared.Source{Store: shared.Dir{Name: "nas", Root: t.TempDir()}, Writeback: true}
+	if err := shared.PutEntry(ctx, src, exp); err != nil {
+		t.Fatal(err)
+	}
+	raw, got, err := readEntry(ctx, src, rel)
+	if err != nil || got.Pack == nil {
+		t.Fatalf("the source's entry: %+v %v", got, err)
+	}
+	f := found{want: e, got: got, raw: raw, layer: 0, from: rel}
+	dir := t.TempDir()
+	for range 2 { // again: staged before
+		if err := stage(ctx, []shared.Source{src}, f, dir, io.Discard); err != nil {
+			t.Fatal(err)
 		}
-		rel, _ := filepath.Rel(export, p)
-		b, _ := os.ReadFile(p)
-		tw.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: filepath.ToSlash(rel), Mode: 0o644, Size: int64(len(b))})
-		tw.Write(b)
-		return nil
-	})
-	tw.Close()
-	zw.Close()
-	pf.Close()
-	got, err := programsDigest(f, stageDir)
-	if err != nil || got != want {
-		t.Errorf("%s %v, want %s", got, err, want)
+	}
+	out := filepath.Join(dir, filepath.FromSlash(f.rel()))
+	for p, want := range files {
+		if b, err := os.ReadFile(filepath.Join(out, filepath.FromSlash(p))); err != nil || string(b) != want {
+			t.Errorf("%s: %q %v", p, b, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(out, shared.PackFile)); err == nil {
+		t.Error("the pack was staged")
+	}
+	b, _ := os.ReadFile(filepath.Join(out, shared.EntryFile))
+	var staged shared.Entry
+	if err := json.Unmarshal(b, &staged); err != nil || staged.Pack != nil || staged.Digest() != e.Digest() || staged.Key != e.Key {
+		t.Errorf("staged entry.json: %s %v", b, err)
+	}
+	// read back as a source holds it unpacked, then put in a source that packs it again
+	hub := shared.Source{Store: shared.Dir{Name: "hub", Root: dir}}
+	back := filepath.Join(t.TempDir(), "m.amd-npu2")
+	if _, err := shared.FetchEntry(ctx, []shared.Source{hub}, f.rel(), func(shared.Entry) bool { return true }, back, nil); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(filepath.Join(back, "bank.bin")); err != nil || string(b) != files["bank.bin"] {
+		t.Errorf("fetched bank.bin: %v", err)
 	}
 }

@@ -11,7 +11,6 @@ import (
 	"github.com/shibukawa/bonsaiai/cmd/bonsaiai-dev/devopt"
 	"github.com/shibukawa/bonsaiai/internal/cache"
 	"github.com/shibukawa/bonsaiai/internal/chat"
-	shared "github.com/shibukawa/bonsaiai/internal/store"
 )
 
 // SizesCmd is bonsaiai-dev models hf sizes: what each model downloads and keeps on the disk, by the NPU's
@@ -95,7 +94,7 @@ func (s SizesCmd) Run(d *devopt.Defs) error {
 			var d, dl int64
 			for _, f := range ents {
 				d += f.got.Bytes()
-				dl += packed(f.got)
+				dl += f.got.Bytes() // Hugging Face holds the files, not the pack (stage)
 			}
 			disk[v] = float64(d)
 			note := ""
@@ -108,7 +107,7 @@ func (s SizesCmd) Run(d *devopt.Defs) error {
 				gb(m.BytesFor(v)), gb(m.DiskFor(v)), note)
 			if s.Verbose {
 				for _, f := range ents {
-					fmt.Fprintf(tw, "\t\t%.2f\t%.2f\t%s (%d bytes)\t\n", float64(packed(f.got))/1e9, float64(f.got.Bytes())/1e9, f.from, packed(f.got))
+					fmt.Fprintf(tw, "\t\t%.2f\t%.2f\t%s (%d bytes)\t\n", float64(f.got.Bytes())/1e9, float64(f.got.Bytes())/1e9, f.from, f.got.Bytes())
 				}
 			}
 		}
@@ -149,12 +148,4 @@ func gb(n float64) string {
 		return "-"
 	}
 	return fmt.Sprintf("%.2f", n/1e9)
-}
-
-// packed is the size of entry e as a source holds it (its pack, or its files).
-func packed(e shared.Entry) int64 {
-	if e.Pack != nil {
-		return e.Pack.Size
-	}
-	return e.Bytes()
 }

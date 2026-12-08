@@ -8,8 +8,8 @@
 
 | モデル (models.yaml) | 用途 | Apple (Core AI) | Intel | AMD (IRON) | メモリ (models.yaml) |
 |---|---|---|---|---|---|
-| `cohere-transcribe-2.0` (2B、Apache-2.0) | 書き起こし (16 GB からの既定) | lut8、全部 NE | IR (int8)、未確認 | 符号器と復号器のグラフ、サブサンプラはホスト、復号器は q8 | amd 3.4 GB、apple は見積もり 2.6 GB (NE 2.04 GiB) |
-| `cohere-transcribe-2.0-nano` (450M、Apache-2.0) | 書き起こし (8 GB の既定) | lut8、全部 NE | IR (int8)、未確認 | 2B と同じ | amd 1.3 GB、apple は見積もり 0.8 GB (NE 0.77 GiB) |
+| `cohere-transcribe-2.0` (2B、Apache-2.0) | 書き起こし (16 GB からの既定) | lut8、全部 NE | IR (int8)、未確認 | 符号器と復号器のグラフ、サブサンプラはホスト、復号器は q8 | amd 3.4 GB、apple 2.4 GB (M1、NE 2.2 GB) |
+| `cohere-transcribe-2.0-nano` (450M、Apache-2.0) | 書き起こし (8 GB の既定) | lut8、全部 NE | IR (int8)、未確認 | 2B と同じ | amd 1.3 GB、apple 1.0 GB (M1、NE 0.84 GB) |
 | `whisper-large-v3-turbo` (MIT) | 書き起こし | lut8、全部 NE | IR (int8)、OpenVINO の CPU でだけ確認 | 符号器と復号器のグラフ、復号器は q8 | apple 1.9 / amd 2.2 GB |
 | `LFM3-Audio-2B-TTS` (LFM Open 1.0) | 読み上げ | 文のモデル lut8、depthformer と codec は fp16 | IR (int8)、CPU でだけ | 文のモデル q8、depthformer と codec はグラフ | apple 2.4 / amd 2.9 GB |
 | `magenta-realtime-2-small` (CC-BY 4.0) | 音楽 | 全部 NE | IR、CPU でだけ | SpectroStream の復号器のグラフ。言語モデル、MusicCoCa、符号器は CPU | apple 1.0 / amd 2.7 GB |

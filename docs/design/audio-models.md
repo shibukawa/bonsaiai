@@ -8,8 +8,8 @@ All audio models run through one command, `bonsaiai-audio` (`generate`, `tts`, `
 
 | Model (models.yaml) | Use | Apple (Core AI) | Intel | AMD (IRON) | Memory (models.yaml) |
 |---|---|---|---|---|---|
-| `cohere-transcribe-2.0` (2B, Apache-2.0) | transcription (default from 16 GB) | lut8, all on the NE | IR (int8), not checked | encoder + decoder graphs, subsampler on the host, decoder q8 | amd 3.4 GB; apple estimate 2.6 GB (NE 2.04 GiB) |
-| `cohere-transcribe-2.0-nano` (450M, Apache-2.0) | transcription (default on 8 GB) | lut8, all on the NE | IR (int8), not checked | as the 2B | amd 1.3 GB; apple estimate 0.8 GB (NE 0.77 GiB) |
+| `cohere-transcribe-2.0` (2B, Apache-2.0) | transcription (default from 16 GB) | lut8, all on the NE | IR (int8), not checked | encoder + decoder graphs, subsampler on the host, decoder q8 | amd 3.4 GB; apple 2.4 GB (M1, NE 2.2 GB) |
+| `cohere-transcribe-2.0-nano` (450M, Apache-2.0) | transcription (default on 8 GB) | lut8, all on the NE | IR (int8), not checked | as the 2B | amd 1.3 GB; apple 1.0 GB (M1, NE 0.84 GB) |
 | `whisper-large-v3-turbo` (MIT) | transcription | lut8, all on the NE | IR (int8), checked on OpenVINO CPU only | encoder + decoder graphs, decoder q8 | apple 1.9 / amd 2.2 GB |
 | `LFM3-Audio-2B-TTS` (LFM Open 1.0) | speech | text model lut8, depthformer and codec fp16 | IR (int8), CPU only | text model q8, depthformer and codec graphs | apple 2.4 / amd 2.9 GB |
 | `magenta-realtime-2-small` (CC-BY 4.0) | music | all on the NE | IR, CPU only | SpectroStream decoder graph; LM, MusicCoCa, encoder on the CPU | apple 1.0 / amd 2.7 GB |

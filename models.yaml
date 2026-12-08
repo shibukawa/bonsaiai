@@ -571,9 +571,11 @@ models:
         cohere-transcribe-2.0.amd-npu2: v2 sha256:25bdde417b9d66da290c687c0cbd26737ae3d63308ebe9f95423f6333e5ae24a
       coreai:
         model: cohere-asr-r0.0.0-lut8-c512.coreai/v1 sha256:6cf5c1df25da88c6d4fb3f5a0b7d896f1775bc47a96311de8350b2260a82d819
-    # Apple's and Intel's memory are estimates (the 2B weights in 8 bit tables,
-    # docs/design/audio-models.md); AMD's and Apple's bytes and disk the pinned exports as the
-    # sources hold them (bonsaiai-dev models hf sizes, 2026-12-08). AMD:
+    # Intel's memory is an estimate (the 2B weights in 8 bit tables, docs/design/audio-models.md).
+    # Apple: memwatch on an M1 16 GB (bonsaiaid and its engine, plus the Neural Engine), the peak of
+    # 104 s of English speech from the compiled programs (2.40 GB; nano 0.97), 2026-12-08. AMD's
+    # and Apple's bytes and disk: the pinned exports as the sources hold them (bonsaiai-dev models
+    # hf sizes, 2026-12-08). AMD:
     # the NPU's pinned memory (2.41 GiB) and the process's (0.77 GB) of 70 s of speech (a Ryzen
     # AI 9 365, 2026-12-08), disk the export as tools/amd/iron_cohere_asr.py writes it (not
     # packed). Qualcomm: measured on a
@@ -588,7 +590,7 @@ models:
       tokenizer.json: e1d0e811976d86979b8d4320d26b52c626b45588b1d9bb39846613bdb054fee5
       model.safetensors: fa297096a0ca09110b7d21c89a8987ed5e8bfbd377809221dd45f0da11319e30
     machine: 16
-    memory: {amd: 3.4, apple: 2.6, intel: 2.6, qualcomm: 2.7}
+    memory: {amd: 3.4, apple: 2.4, intel: 2.6, qualcomm: 2.7}
     bytes: {amd: 2.40e9, apple: 2.20e9, qualcomm: 4.29e9}
     disk: {amd: 2.69e9, apple: 2.21e9, qualcomm: 4.5e9}
     about: "Cohere Transcribe 2.0 (2B): transcription of 14 languages (Japanese CER 2.3 on FLEURS), no translation nor timestamps, in 8 bit tables"
@@ -613,7 +615,7 @@ models:
     machine: 8
     # AMD's: the NPU's pinned memory (0.59 GiB) and the process's (0.62 GB) of 70 s of speech (a
     # Ryzen AI 9 365, 2026-12-08); its export packed 0.52 GB in the sources
-    memory: {amd: 1.3, apple: 0.8, intel: 0.8, qualcomm: 0.9}
+    memory: {amd: 1.3, apple: 1.0, intel: 0.8, qualcomm: 0.9}
     bytes: {amd: 0.52e9, apple: 0.49e9, qualcomm: 0.91e9}
     disk: {amd: 0.65e9, apple: 0.49e9, qualcomm: 0.98e9}
     about: "Cohere Transcribe 2.0 nano (450M): transcription of 14 languages (Japanese CER 4.2 on FLEURS), no translation nor timestamps, in 8 bit tables"
