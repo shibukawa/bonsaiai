@@ -127,6 +127,7 @@ All audio models run through one command, `bonsaiai-audio` (`generate`, `tts`, `
 
 - `bonsaiai-dev check` fp16 (`-f16`), nano and 2B, a 24.7 s Japanese FLEURS clip: every encoder block and decoder layer under 0.001 relative RMS; decoder argmax 70/70 (nano) and 100/100 (2B), KL 0.0000; cross program cosine 1.000000. The 2B encoder end to end drifts to cosine 0.9962 in fp16 (0.9996 with fp16 weights and fp32 arithmetic): 48 blocks around the outlier channel; the text is unchanged.
 - The 28 FLEURS clips bundled with the checkpoints (2 per language), lut8 on an M3, against transformers' transcripts in `tests/samples.json` (fp32, dither on): nano 26/28 identical (2 characters of 5097 differ), 2B 25/28 (12 of 5086: a comma, "p.n.e." for "p.n. erą", "(RockTiv, 2002)"). A 59.5 s clip cut in 2 chunks gives transformers' text.
+- The same 28 clips on a Snapdragon X2 Plus's HTP (fp16, converted and compiled on the first run as Whisper is), against each repository's `tests/samples.json`: nano 28/28, 2B 25/28 the same (the M3's 3: two commas and "(RockTiv, 2002)"). 73 s of English is cut in 3 (0, 34.8, 65.2 s), the text running on
 
 ### Numbers
 
@@ -134,6 +135,8 @@ All audio models run through one command, `bonsaiai-audio` (`generate`, `tts`, `
 |---|---|
 | M3 16 GB, Core AI, nano | convert 3 s, first load 44 s (compile), then 0.3 s; 24.7 s Japanese in 0.37 s (encoder + cross 99 ms, 441 tok/s); the 28 clips, 488 s, in 8.3 s (59×); NE 0.77 GiB |
 | M3 16 GB, Core AI, 2B | convert 12 s, first load 1 m 43 s (the encoder in parts), then 0.1 s; 24.7 s in 0.81 s (encoder + cross 377 ms, 258 tok/s); 488 s in 16.7 s (29×); NE 2.04 GiB |
+| Snapdragon X2 Plus, QNN (fp16), nano | convert 1 m 49 s (with the download), first load 3 m 24 s (the encoder's compile 3 m 15 s), then 14 s from the compiled contexts (0 s while the daemon holds it); 24.7 s Japanese in 0.60 s, 25 s in 0.86–0.90 s (encoder + cross 240 ms, 230–330 tok/s); the 28 clips, 488 s, in 14.7 s (33×, a process each); 73 s in 1.49 s (49×); the engine's working set 1.0 GB (peak 1.53 GB) |
+| Snapdragon X2 Plus, QNN (fp16), 2B | first load 33 m 46 s (33 min the encoder's 2 parts), then 21 s from the compiled contexts; 25 s in 1.30–1.45 s (encoder + cross 550 ms, 190–210 tok/s); 73 s in 5.5 s (13×); the engine's working set 4.1 GB (peak 5.77 GB), compiled contexts 4.4 GB |
 
 ## LFM3-Audio
 

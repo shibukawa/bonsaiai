@@ -350,6 +350,7 @@ Against the Ryzen AI 9 365's baseline (seed 1, the same prompt, 1024 × 1024, 8 
 | Model | Programs | Result (Snapdragon X2 Plus) | First run |
 |---|---|---|---|
 | Whisper large-v3-turbo | fp16 | an 8.4 s clip right ("Room 12"), 1.1 s (7.7× real time) | 14 min (the encoder's compile) |
+| Cohere Transcribe 2 nano / 2B (2026-12-08) | fp16 | of the 28 FLEURS clips, 28 / 25 the same text as transformers (the 2B's 3 differ as on the M3); 25 s in 0.9 / 1.4 s (28× / 17×) | 3 min 24 s / 34 min (the encoder's compile; the 2B's encoder in 2 parts, 3.6 and 2.6 GB spilled to DDR) |
 | LFM3-Audio-2B-TTS | text int8 (calibrated), depthformer and codec fp16 | English and Japanese right (Whisper reads them back), 1.3× real time (the text model 26 ms a frame) | 15 min |
 | Magenta RT2 small | fp16 | 10 s of music in 5.3 s (1.9× real time; the decoder 2.8 s of it), style 0.3 s | 2 min |
 | SwiftF0 | fp16 | 3.5 s in 0.07 s; against the CPU interpreter 0.09 cent at most, the voicing the same | 18 s |
