@@ -19,7 +19,7 @@ Commands, written in Go without cgo, that run the NPU built into the CPU (a Go l
 ## Try it
 
 ```bash
-go install ./cmd/...                              # the commands, into ~/go/bin
+go install github.com/shibukawa/bonsaiai/cmd/...@latest   # the commands, into ~/go/bin
 bonsaiai service install                          # macOS and Linux: bonsaiaid, which the commands run their models in
 bonsaiai-chat "What is the capital of Japan?"     # the first run downloads the model for the NPU
 bonsaiai-chat models                              # the models, and which one this machine picks
