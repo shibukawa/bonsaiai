@@ -13,6 +13,7 @@
 //	bonsaiai-dev sources                         # the cache's root and the sources
 //	bonsaiai-dev models fetch MODEL/coreai       # bring a model's conversions here, converting nothing
 //	bonsaiai-dev models package MODEL/coreai     # make them (any OS); MODEL/coreai-h14g compiles (macOS)
+//	bonsaiai-dev agentbench run -m MODEL      # the coding agent on Exercism's exercises, scored
 //	bonsaiai-dev xclbin ...                     # xclbinutil's arguments, as aiecc passes them
 //	bonsaiai-dev mxfp4 -o DIR hf:Qwen/Qwen3.6-35B-A3B  # a Qwen3.5-MoE checkpoint with MXFP4 experts
 //	bonsaiai-dev check -h                       # each tool's flags
@@ -32,6 +33,7 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/console"
 	shared "github.com/shibukawa/bonsaiai/internal/store"
 
+	"github.com/shibukawa/bonsaiai/cmd/bonsaiai-dev/agentbench"
 	"github.com/shibukawa/bonsaiai/cmd/bonsaiai-dev/check"
 	"github.com/shibukawa/bonsaiai/cmd/bonsaiai-dev/convert"
 	"github.com/shibukawa/bonsaiai/cmd/bonsaiai-dev/daemoncmd"
@@ -40,6 +42,7 @@ import (
 	"github.com/shibukawa/bonsaiai/cmd/bonsaiai-dev/generate"
 	"github.com/shibukawa/bonsaiai/cmd/bonsaiai-dev/info"
 	"github.com/shibukawa/bonsaiai/cmd/bonsaiai-dev/irdiff"
+	"github.com/shibukawa/bonsaiai/cmd/bonsaiai-dev/lowbit"
 	"github.com/shibukawa/bonsaiai/cmd/bonsaiai-dev/modelscmd"
 	"github.com/shibukawa/bonsaiai/cmd/bonsaiai-dev/mxfp4"
 	"github.com/shibukawa/bonsaiai/cmd/bonsaiai-dev/ngram"
@@ -68,17 +71,19 @@ type cli struct {
 	Prebuild   tool           `cmd:"" passthrough:"all" help:"Compile Core AI programs ahead of time with coreai-build, X.ARCH.aimodelc beside each X.aimodel of an export (macOS, Xcode 27's Metal Toolchain)."`
 	Report     tool           `cmd:"" passthrough:"all" help:"Check every NPU with bundled test models and print a report for an issue (was report)."`
 	Mxfp4      tool           `cmd:"" name:"mxfp4" passthrough:"all" help:"Write a Qwen3.5-MoE or Qwen4-MoE checkpoint (Qwen3.6-35B-A3B, Qwen4-35B-A3B and its n-gram table) with its experts in MXFP4, read a layer at a time from Hugging Face or a directory, for the experts the CPU runs."`
+	Lowbit     tool           `cmd:"" name:"lowbit" passthrough:"all" help:"Write a pack of a model's experts (Qwen4-35B-A3B's) with the layers a plan names in 2 and 3 bit K quants, from the bf16 release, weighted by the importance moe.stats measured, for the CPU on 16 GB."`
 	Ngram      tool           `cmd:"" name:"ngram" passthrough:"all" help:"Write the n-gram embedding table of a Qwen4-MoE checkpoint (Qwen4-35B-A3B) in 4 bit MXFP4 rows, read a piece at a time from Hugging Face or a directory, for the host to map."`
 	Xclbin     tool           `cmd:"" passthrough:"all" help:"Package an mlir-aie design into an xclbin without XRT, in place of xclbinutil (was bonsaiai-xclbin)."`
 	Models     modelscmd.Cmd  `cmd:"" help:"The models' conversions, MODEL/TARGET (amd-xdna2, coreai, coreai-ARCH), the same commands on every OS: fetch them here, package them (made here unless a source has them, and put in the sources), push what was made by hand, put them on Hugging Face (hf)."`
 	Sources    sourcescmd.Cmd `cmd:"" help:"The upkeep of the sources (BONSAIAI_MODEL_SOURCE): which are in effect, what they hold, putting folders made by hand in them, moving locks to a new commit, checking and removing entries."`
+	Agentbench agentbench.Cmd `cmd:"" help:"Measure the coding agent (bonsaiai-agent) on practice exercises of Exercism with a model: fetch the tracks, verify the problems, run a split and report what was solved, the false claims and the context used."`
 	Daemon     daemoncmd.Cmd  `cmd:"" help:"Build bonsaiaid from this checkout and serve on a socket of its own, beside the installed one: the commands are its clients, so a worktree's code is tried through it (bonsaiai-dev daemon -- go run ./cmd/bonsaiai-chat chat -m lfm3 hi)."`
 }
 
 var mains = map[string]func(){
 	"check": check.Main, "convert": convert.Main, "generate": generate.Main, "formats": formats.Main,
 	"info": info.Main, "irdiff": irdiff.Main, "probe": probe.Main, "powerbench": powerbench.Main, "prebuild": prebuild.Main, "report": report.Main,
-	"xclbin": xclbin.Main, "mxfp4": mxfp4.Main, "ngram": ngram.Main,
+	"xclbin": xclbin.Main, "mxfp4": mxfp4.Main, "lowbit": lowbit.Main, "ngram": ngram.Main,
 }
 
 func main() {

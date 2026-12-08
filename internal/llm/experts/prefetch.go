@@ -46,7 +46,7 @@ type prefRow struct {
 }
 
 // router is a layer's router (experts, hidden) with its bias (experts, nil for none) and the ffn
-// norm's weight (hidden). The weight is float32 (w), or the checkpoint's bf16 mapped (raw).
+// norm's weight (hidden; nil for none: the guess then runs the next router on moe_x_l itself). The weight is float32 (w), or the checkpoint's bf16 mapped (raw).
 type router struct {
 	w, b, norm []float32
 	raw        []byte
@@ -84,7 +84,7 @@ func hostRouters(rec *HostRecord, sh Shape, floats func(string, int) ([]float32,
 			r.w, err = floats(n.Router, sh.Experts*sh.Hidden)
 		}
 		if err == nil {
-			if r.b, err = floats(n.RouterBias, sh.Experts); err == nil {
+			if r.b, err = floats(n.RouterBias, sh.Experts); err == nil && n.Norm != "" {
 				r.norm, err = floats(n.Norm, sh.Hidden)
 			}
 		}
@@ -234,10 +234,13 @@ func (p *prefetcher) guessNext(r prefRow) {
 	if cur == nil || next == nil {
 		return
 	}
-	y := make([]float32, H)
-	for i, v := range x {
-		if w := cur.norm[i]; w > 1e-6 || w < -1e-6 {
-			y[i] = v / w * next.norm[i]
+	y := x // without norms (Qwen4's routers read the gated residual's mix): moe_x_l itself
+	if cur.norm != nil && next.norm != nil {
+		y = make([]float32, H)
+		for i, v := range x {
+			if w := cur.norm[i]; w > 1e-6 || w < -1e-6 {
+				y[i] = v / w * next.norm[i]
+			}
 		}
 	}
 	logits := make([]float32, E)

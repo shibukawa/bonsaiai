@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/shibukawa/bonsaiai/internal/llm/decode"
 )
 
 // RunEntry is a model's or a variant's fields of Run in a definition file.
@@ -15,6 +17,8 @@ type RunEntry struct {
 	Paged   *int    `yaml:"paged"`
 	Tier    *string `yaml:"tier"`
 	Codes   *string `yaml:"codes"`
+	Experts *string `yaml:"experts"`
+	KV      *string `yaml:"kv"`
 }
 
 // variantEntry is a variant in a definition file: variants: {16: {memory: 2.3, prefill: auto}}.
@@ -64,6 +68,17 @@ func toRun(e RunEntry) (Run, error) {
 		r.Codes = strings.TrimSpace(*e.Codes)
 		if _, err := hex.DecodeString(r.Codes); err != nil || len(r.Codes) != 8 {
 			return r, fmt.Errorf("codes %q is not the 8 hex digits of a codes directory's hash", r.Codes)
+		}
+	}
+	if e.Experts != nil {
+		if r.Experts = strings.TrimSpace(*e.Experts); r.Experts == "" {
+			return r, fmt.Errorf("experts is empty (mxfp4 for the checkpoint's)")
+		}
+	}
+	if e.KV != nil {
+		r.KV = strings.TrimSpace(*e.KV)
+		if f, err := decode.ParseKVFormat(r.KV); err != nil || f == decode.KVChunks {
+			return r, fmt.Errorf("kv %q is not f16, int8 or int4", r.KV)
 		}
 	}
 	if e.Tier != nil {

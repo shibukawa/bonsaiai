@@ -83,7 +83,7 @@ func RowsFunction(rows int) string { return fmt.Sprintf("r%d", rows) }
 
 // Program is the file (with its function) of part p over rows rows.
 func (m *TextManifest) Program(p TextPart, rows int) string {
-	if m.Backend == llm.BackendCoreML {
+	if m.Backend != llm.BackendCoreAI {
 		return fmt.Sprintf("%s_%s.mlpackage", strings.TrimSuffix(p.Name, filepath.Ext(p.Name)), RowsFunction(rows))
 	}
 	return p.Name + "#" + RowsFunction(rows)
@@ -159,11 +159,17 @@ func ConvertText(derived, out string, o TextOptions, log io.Writer) error {
 		name := mil.PartName(layer) + ".aimodel"
 		tp := TextPart{Layer: layer, Name: name}
 		m.Parts = append(m.Parts, tp)
-		if backend == llm.BackendCoreML {
+		if backend != llm.BackendCoreAI {
+			// a program a bucket (Core ML packages, which hold one function; those of another NPU,
+			// whose graphs cannot share a weight)
+			opts := llm.Options{Format: format}
+			if backend != llm.BackendCoreML {
+				opts.Backend = backend
+			}
 			for _, r := range rows {
 				file, p := m.Program(tp, r), mil.TextPart(l, layer, r)
 				jobs.Add(file, func() (string, error) {
-					if _, err := llm.WritePart(filepath.Join(out, file), p, w, llm.Options{Format: format}, nil); err != nil {
+					if _, err := llm.WritePart(filepath.Join(out, file), p, w, opts, nil); err != nil {
 						return "", fmt.Errorf("ming: %s: %w", file, err)
 					}
 					return format, nil

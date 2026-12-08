@@ -12,6 +12,7 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/llm"
 	"github.com/shibukawa/bonsaiai/internal/milcpu"
 	"github.com/shibukawa/bonsaiai/internal/mlpackage"
+	"github.com/shibukawa/bonsaiai/internal/vecops"
 )
 
 // tinyJSON is a small Qwen4-MoE as its checkpoint describes it (Qwen4-35B-A3B's config shrunk):
@@ -276,6 +277,7 @@ func (r ref) forward(x [][]float64, ngram [][]float64) (streams [][][]float64, l
 				}
 			}
 			scale := 1 / math.Sqrt(float64(hd))
+			chosen := r.indexer(a+"indexer.", mixed, ropeAt)
 			mix = make([][]float64, s)
 			for i := range s {
 				o := make([]float64, nh*hd)
@@ -284,6 +286,10 @@ func (r ref) forward(x [][]float64, ngram [][]float64) (streams [][][]float64, l
 					sc := make([]float64, i+1)
 					top := math.Inf(-1)
 					for j := 0; j <= i; j++ {
+						if !chosen[i][j] {
+							sc[j] = math.Inf(-1)
+							continue
+						}
 						for e := range hd {
 							sc[j] += q[i][hh][e] * k[j][kvh][e]
 						}
@@ -292,7 +298,7 @@ func (r ref) forward(x [][]float64, ngram [][]float64) (streams [][][]float64, l
 					}
 					var sum float64
 					for j := range sc {
-						sc[j] = math.Exp(sc[j] - top)
+						sc[j] = math.Exp(sc[j] - top) // (0 for a token not chosen)
 						sum += sc[j]
 					}
 					for j := range sc {
@@ -324,6 +330,78 @@ func (r ref) forward(x [][]float64, ngram [][]float64) (streams [][][]float64, l
 		logits = append(logits, matvec(head, c.VocabSize, f))
 	}
 	return streams, logits
+}
+
+// indexer is Qwen4MoeTextQSAIndexer with select_compression_indices over the rows hn from position
+// 0: for each query, which keys it attends to. A group of compress tokens is complete for a query
+// whose count (its position + 1) reaches its end; its key is the mean of its raw keys through
+// k_layernorm, rotated at its first position; its score the heads' relu(q·k) summed over
+// sqrt(D); the top budget/compress complete groups (and the groups tied with the last of them)
+// and the unfinished group's tokens up to the query are chosen.
+func (r ref) indexer(p string, hn [][]float64, ropeAt func([]float64, int)) [][]bool {
+	c := r.c
+	s, nh, D, g := len(hn), c.IndexerHeads, c.IndexerHeadDim, c.IndexerCompress
+	w := f16(r.t, r.w, p+"index_qk_proj.weight")
+	qn, kn := r.onePlus(p+"q_layernorm.weight"), r.onePlus(p+"k_layernorm.weight")
+	q := make([][][]float64, s)
+	raw := make([][]float64, s)
+	for i := range s {
+		qk := matvec(w, (nh+1)*D, hn[i])
+		for h := range nh {
+			v := rms(qk[h*D:(h+1)*D], qn, c.NormEps)
+			ropeAt(v, i)
+			q[i] = append(q[i], v)
+		}
+		raw[i] = qk[nh*D:]
+	}
+	keys := make([][]float64, s/g) // the groups' keys
+	for k := range keys {
+		mean := make([]float64, D)
+		for j := range g {
+			for e := range D {
+				mean[e] += raw[k*g+j][e] / float64(g)
+			}
+		}
+		keys[k] = rms(mean, kn, c.NormEps)
+		ropeAt(keys[k], k*g)
+	}
+	out := make([][]bool, s)
+	for i := range s {
+		count := i + 1
+		complete := count / g
+		type gs struct {
+			k int
+			s float64
+		}
+		var scores []gs
+		for k := range complete {
+			var sum float64
+			for h := range nh {
+				var dot float64
+				for e := range D {
+					dot += q[i][h][e] * keys[k][e]
+				}
+				sum += math.Max(dot, 0)
+			}
+			scores = append(scores, gs{k, sum / math.Sqrt(float64(D))})
+		}
+		sort.SliceStable(scores, func(a, b int) bool { return scores[a].s > scores[b].s })
+		out[i] = make([]bool, count)
+		for n, x := range scores {
+			// the budget's groups, and those tied with the last of them: the program takes every
+			// group at the threshold (indexer.go), where torch.topk takes some of them
+			if b := c.IndexerBudget / g; n >= b && x.s < scores[b-1].s {
+				break
+			}
+			for j := range g {
+				out[i][x.k*g+j] = true
+			}
+		}
+		for j := complete * g; j < count; j++ {
+			out[i][j] = true
+		}
+	}
+	return out
 }
 
 // gatedDeltaNet is Qwen4MoeTextGatedDeltaNet over the rows hn from a zero state.
@@ -699,18 +777,48 @@ func TestAgainstFP64(t *testing.T) {
 // Gated DeltaNet's state), the last step padded, and steps of a token, give the logits of the
 // whole sequence at once.
 func TestCachedSteps(t *testing.T) {
+	// longer than the n-gram embedding's window (9 rows), so that every row of it is read
+	ids := []int32{3, 1, 4, 1, 5, 9, 2, 6, 5, 3, 5, 8, 9, 7}
 	for _, q := range []int{3, 1} {
-		t.Run(fmt.Sprint(q), func(t *testing.T) { testCachedSteps(t, q) })
+		t.Run(fmt.Sprint(q), func(t *testing.T) { testCachedSteps(t, ids, q, 16) })
 	}
 }
 
-func testCachedSteps(t *testing.T, q int) {
+// longIDs are past the tiny model's dense context (35): its indexer chooses 8 groups of 4.
+func longIDs() []int32 {
+	ids := make([]int32, 48)
+	for i := range ids {
+		ids[i] = int32((i*7 + 3) % 47)
+	}
+	return ids
+}
+
+// Past the dense context the program's indexer chooses what the reference's does: a whole
+// sequence at once, and steps with the indexer's keys in their cache (kv_idx_N).
+func TestSparseAgainstFP64(t *testing.T) {
 	c, w := tiny(t)
-	// longer than the n-gram embedding's window (9 rows), so that every row of it is read
-	ids := []int32{3, 1, 4, 1, 5, 9, 2, 6, 5, 3, 5, 8, 9, 7}
+	ids := longIDs()
 	x, ngram := inputs16(t, c, w, ids)
 	_, want := ref{t, c, w}.forward(rows64(x, c.HiddenSize), rows64(ngram, c.PLEEmbedDim))
-	const cache = 16
+	parts := partsOf(t, c, w, llm.Options{Seq: len(ids), Format: "fp16", FormatFor: []string{"lm_head=fp16"}})
+	got, _, _ := chain(t, c, w, parts, x, map[string][]float32{"ngram": ngram}, len(ids))
+	e := relErr64(got, want, c.VocabSize)
+	if e > 1e-4 {
+		t.Errorf("logits: relative error %g against the reference", e)
+	}
+	t.Logf("logits: relative error %.2g", e)
+}
+
+func TestSparseCachedSteps(t *testing.T) {
+	for _, q := range []int{3, 1} {
+		t.Run(fmt.Sprint(q), func(t *testing.T) { testCachedSteps(t, longIDs(), q, 52) })
+	}
+}
+
+func testCachedSteps(t *testing.T, ids []int32, q, cache int) {
+	c, w := tiny(t)
+	x, ngram := inputs16(t, c, w, ids)
+	_, want := ref{t, c, w}.forward(rows64(x, c.HiddenSize), rows64(ngram, c.PLEEmbedDim))
 	parts := partsOf(t, c, w, llm.Options{Seq: q, Cache: cache, Format: "fp16", FormatFor: []string{"lm_head=fp16"}})
 	d, pe := c.HiddenSize, c.PLEEmbedDim
 	state := map[string][]float32{}
@@ -767,13 +875,12 @@ func testCachedSteps(t *testing.T, q int) {
 	t.Logf("relative error %.2g", e)
 }
 
-// Past the dense context the indexer would choose among the tokens: such a program is not built,
-// nor one split at its attention.
+// A program split at its attention is not built, nor one past the dense context whose cache is not
+// of the indexer's whole groups.
 func TestBuildRejects(t *testing.T) {
 	c, w := tiny(t)
 	for _, opts := range []llm.Options{
-		{Seq: 1, Cache: c.DenseContext() + 1, Start: 1, Layers: 1},
-		{Seq: c.DenseContext() + 1, Start: 1, Layers: 1},
+		{Seq: 1, Cache: c.DenseContext() + 2, Start: 1, Layers: 1},
 		{Seq: 1, Cache: 16, Paged: 8, Start: 1, Layers: 1},
 		{Seq: 4, Start: 1, Layers: 2},
 	} {
@@ -782,4 +889,247 @@ func TestBuildRejects(t *testing.T) {
 			t.Errorf("%+v: built", opts)
 		}
 	}
+}
+
+// A conversation that begins on a program within the dense context (no indexer, its cache of 32)
+// and moves to one past it (a cache of 52, the indexer) with what the first wrote (a tier): the
+// indexer's keys of the positions before are in the cache, as the attention's keys are.
+func TestTierMove(t *testing.T) {
+	c, w := tiny(t)
+	ids := longIDs()
+	x, ngram := inputs16(t, c, w, ids)
+	_, want := ref{t, c, w}.forward(rows64(x, c.HiddenSize), rows64(ngram, c.PLEEmbedDim))
+	d, pe := c.HiddenSize, c.PLEEmbedDim
+	opts := func(cache int) llm.Options {
+		return llm.Options{Seq: 1, Cache: cache, Format: "fp16", FormatFor: []string{"lm_head=fp16"}}
+	}
+	short, long := partsOf(t, c, w, opts(32)), partsOf(t, c, w, opts(52))
+	state := func(parts []part) (map[string][]float32, map[string][]int) {
+		st, sh := map[string][]float32{}, map[string][]int{}
+		for _, pt := range parts {
+			for _, f := range pt.ins {
+				if llm.CacheInput(f.Name) {
+					n := 1
+					for _, v := range f.Shape {
+						n *= v
+					}
+					st[f.Name], sh[f.Name] = make([]float32, n), f.Shape
+				}
+			}
+		}
+		return st, sh
+	}
+	st, sh := state(short)
+	cache := 32
+	parts := short
+	var got []float32
+	for pos := range len(ids) {
+		if pos == 20 {
+			// to the longer cache: the caches' rows at their positions, the rest as they are
+			lst, lsh := state(long)
+			for name, v := range lst {
+				old, ok := st[name]
+				if !ok {
+					t.Fatalf("the short cache's programs have no %s", name)
+				}
+				if strings.HasPrefix(name, "kv_") {
+					heads, hd := lsh[name][1], lsh[name][3]
+					for hh := range heads {
+						copy(v[hh*52*hd:(hh*52+pos)*hd], old[hh*32*hd:(hh*32+pos)*hd])
+					}
+				} else {
+					copy(v, old)
+				}
+			}
+			st, sh, cache, parts = lst, lsh, 52, long
+		}
+		vals := map[string][]float32{"ngram": ngram[pos*pe : (pos+1)*pe]}
+		for k, v := range c.StepInputs(pos, 1, 1, cache) {
+			vals[k] = v
+		}
+		for k, v := range st {
+			vals[k] = v
+		}
+		y, outs, _ := chain(t, c, w, parts, x[pos*d:(pos+1)*d], vals, 1)
+		got = append(got, y[:c.VocabSize]...)
+		for name, v := range st {
+			nv := outs[name+"_new"]
+			if strings.HasPrefix(name, "kv_") {
+				heads, hd := sh[name][1], sh[name][3]
+				for hh := range heads {
+					copy(v[(hh*cache+pos)*hd:(hh*cache+pos+1)*hd], nv[hh*hd:(hh+1)*hd])
+				}
+			} else {
+				copy(v, nv)
+			}
+		}
+	}
+	e := relErr64(got, want, c.VocabSize)
+	if e > 1e-4 {
+		t.Errorf("relative error %g against the reference", e)
+	}
+	t.Logf("relative error %.2g", e)
+}
+
+// Split at the attention (llm.Paged), the parts with the test's host between them: the attention
+// over its own caches of every position, narrowed past the dense context by the model's host
+// indexers (llm.Indexed: hostIndexer, fed the parts' idx_k_N and asked with their idx_q_N), in
+// steps of 3 and of 1 past the tiny model's dense context, give the reference's logits.
+func TestPagedSteps(t *testing.T) {
+	for _, q := range []int{3, 1} {
+		t.Run(fmt.Sprint(q), func(t *testing.T) { testPagedSteps(t, q) })
+	}
+}
+
+func testPagedSteps(t *testing.T, q int) {
+	c, w := tiny(t)
+	ids := longIDs()
+	x, ngram := inputs16(t, c, w, ids)
+	_, want := ref{t, c, w}.forward(rows64(x, c.HiddenSize), rows64(ngram, c.PLEEmbedDim))
+	const cache = 52
+	parts := partsOf(t, c, w, llm.Options{Seq: q, Cache: cache, Paged: 16, Format: "fp16", FormatFor: []string{"lm_head=fp16"}})
+	idx, err := c.Indexers(w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, pe := c.HiddenSize, c.PLEEmbedDim
+	nh, nkv, hd := c.NumHeads, c.NumKVHeads, c.HeadDim
+	D, ih := c.IndexerHeadDim, c.IndexerHeads
+	state := map[string][]float32{}
+	for _, pt := range parts {
+		for _, f := range pt.ins {
+			if llm.CacheInput(f.Name) {
+				n := 1
+				for _, v := range f.Shape {
+					n *= v
+				}
+				state[f.Name] = make([]float32, n)
+			}
+		}
+	}
+	kc, vc := map[int][]float32{}, map[int][]float32{} // (nkv, cache, hd) by layer
+	ic := map[int][]byte{}                             // the indexer's raw keys, fp16 (cache, D)
+	for _, l := range c.FullLayers() {
+		kc[l], vc[l] = make([]float32, nkv*cache*hd), make([]float32, nkv*cache*hd)
+		ic[l] = make([]byte, 2*cache*D)
+	}
+	f16 := func(v []float32) []byte {
+		b := make([]byte, 2*len(v))
+		vecops.F32ToF16(b, v)
+		return b
+	}
+	var got []float32
+	for pos := 0; pos < len(ids); pos += q {
+		valid := min(q, len(ids)-pos)
+		xs, ng := make([]float32, q*d), make([]float32, q*pe)
+		copy(xs, x[pos*d:(pos+valid)*d])
+		copy(ng, ngram[pos*pe:(pos+valid)*pe])
+		vals := map[string][]float32{"ngram": ng}
+		for k, v := range c.PagedStepInputs(pos, valid, q, cache) {
+			vals[k] = v
+		}
+		for k, v := range state {
+			vals[k] = v
+		}
+		// the host's attention of layer l after the part that outputs its queries
+		attend := func(l int, outs map[string][]float32) {
+			kn, vn := outs[fmt.Sprintf("kv_k_%d_new", l)], outs[fmt.Sprintf("kv_v_%d_new", l)]
+			for h := range nkv {
+				for r := range valid {
+					copy(kc[l][(h*cache+pos+r)*hd:(h*cache+pos+r+1)*hd], kn[(h*q+r)*hd:(h*q+r+1)*hd])
+					copy(vc[l][(h*cache+pos+r)*hd:(h*cache+pos+r+1)*hd], vn[(h*q+r)*hd:(h*q+r+1)*hd])
+				}
+			}
+			copy(ic[l][2*pos*D:], f16(outs[fmt.Sprintf("kv_idx_%d_new", l)][:valid*D]))
+			idx[l].Update(func(p int) []byte { return ic[l][2*p*D : 2*(p+1)*D] }, pos, pos+valid)
+			qa, iq := outs[fmt.Sprintf("attn_q_%d", l)], outs[fmt.Sprintf("idx_q_%d", l)]
+			o := make([]float32, nh*q*hd)
+			keep := make([]bool, pos+q)
+			for r := range valid {
+				count := pos + r + 1
+				narrowed := idx[l].Choose(f16(iq[r*ih*D:(r+1)*ih*D]), count, keep)
+				for hh := range nh {
+					kvh := hh / (nh / nkv)
+					sc := make([]float64, count)
+					top := math.Inf(-1)
+					for j := range count {
+						if narrowed && !keep[j] {
+							sc[j] = math.Inf(-1)
+							continue
+						}
+						for e := range hd {
+							sc[j] += float64(qa[(hh*q+r)*hd+e]) * float64(kc[l][(kvh*cache+j)*hd+e])
+						}
+						sc[j] /= math.Sqrt(float64(hd))
+						top = math.Max(top, sc[j])
+					}
+					var sum float64
+					for j := range sc {
+						sc[j] = math.Exp(sc[j] - top)
+						sum += sc[j]
+					}
+					for j := range sc {
+						for e := range hd {
+							o[(hh*q+r)*hd+e] += float32(sc[j] / sum * float64(vc[l][(kvh*cache+j)*hd+e]))
+						}
+					}
+				}
+			}
+			outs[fmt.Sprintf("attn_o_%d", l)] = o
+		}
+		y, outs := chainHost(t, c, w, parts, xs, vals, q, attend)
+		got = append(got, y[:valid*c.VocabSize]...)
+		for name, v := range state {
+			copy(v, outs[name+"_new"])
+		}
+	}
+	e := relErr64(got, want, c.VocabSize)
+	if e > 1e-4 {
+		t.Errorf("relative error %g against the reference", e)
+	}
+	t.Logf("relative error %.2g", e)
+}
+
+// chainHost is chain with the host's attention: after a part that outputs attn_q_N, attend
+// adds attn_o_N to the outputs.
+func chainHost(t *testing.T, c *Config, w llm.Weights, parts []part, x []float32, vals map[string][]float32, rows int, attend func(int, map[string][]float32)) (y []float32, outs map[string][]float32) {
+	t.Helper()
+	outs = map[string][]float32{}
+	cur := x
+	for _, pt := range parts {
+		in := map[string]milcpu.Tensor{}
+		for _, f := range pt.ins {
+			v := cur
+			if f.Name != "x" {
+				var ok bool
+				if v, ok = outs[f.Name]; !ok {
+					if v, ok = vals[f.Name]; !ok {
+						t.Fatalf("part %+v: no value for its input %s", pt.plan, f.Name)
+					}
+				}
+			}
+			in[f.Name] = milcpu.Tensor{Shape: f.Shape, Data: v}
+		}
+		res, err := pt.p.Run(in, milcpu.Options{})
+		if err != nil {
+			t.Fatalf("part %+v: %v", pt.plan, err)
+		}
+		for _, f := range pt.outs[1:] {
+			outs[f.Name] = res[f.Name].Data
+		}
+		cur = res[pt.outs[0].Name].Data
+		for _, f := range pt.outs {
+			if n, ok := strings.CutPrefix(f.Name, "moe_logits_"); ok {
+				var l int
+				fmt.Sscan(n, &l)
+				outs["moe_o_"+n] = host(t, c, w, l, outs["moe_x_"+n], outs[f.Name], rows)
+			}
+			if n, ok := strings.CutPrefix(f.Name, "attn_q_"); ok {
+				var l int
+				fmt.Sscan(n, &l)
+				attend(l, outs)
+			}
+		}
+	}
+	return cur, outs
 }

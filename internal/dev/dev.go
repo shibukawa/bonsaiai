@@ -56,6 +56,8 @@ var Keys = map[string]string{
 	"engine.pprof":         "FILE: bonsaiaid's engine writes a CPU profile of its first engine.pprof.seconds (60) to FILE (go tool pprof): the host's time of a run, which timing shows between the graphs' runs",
 	"engine.pprof.seconds": "SECONDS: how long engine.pprof profiles (60)",
 	// decoding
+	"kv":                "f16, int8 or int4: the format a model with an indexer (llm.Indexed: Qwen4's) holds its caches in on the host, over models.yaml's kv (decode.Session.SetKVFormat)",
+	"idx.gather":        "0: a token's attention that an indexer narrows (llm.Indexed: Qwen4's) reads the whole cache masked, not its chosen positions gathered into one call",
 	"mtp.drafts":        "N: the multi-token prediction's drafts a step",
 	"mtp.draftscan":     "0: Core AI's qwen35-mtp scores a part of the vocabulary on the Neural Engine (dv2) in place of its hidden state scored on the CPU over all of it (DraftScan)",
 	"store.kvq":         "4, 5 or 6: the prompt store keeps its rows in that many bits a value (not exact; 0, the default, as they are)",
@@ -80,6 +82,9 @@ var Keys = map[string]string{
 	"moe.prefetch":         "N of the next layer's guessed experts brought in (0: none)",
 	"moe.usage":            "PATH: writes the experts a run used (tools/moeusage)",
 	"moe.trace":            "PATH: writes the experts each token ran (tools/moeusage/place.py)",
+	"moe.pack":             "PATH: runs a host's experts from this pack (bonsaiai-dev lowbit's) in place of the model's",
+	"moe.stats":            "PATH: adds the importance of the experts' columns to PATH (bonsaiai-dev lowbit -stats), every row run on the CPU",
+	"moe.pipe":             "N: steps of a batch of a routed part's experts run on the CPU while the Neural Engine goes on in a prompt (4; 0: all after the part, the Neural Engine waiting)",
 	"moe.wire":             "0: a host's experts not wired whatever the memory (for measuring)",
 	"moe.prefault":         "wait: a host's experts wired with every page in before the first run (for measuring)",
 	"moe.prefill":          "0 or cpu: keeps a host's multi-row prefill experts on the CPU instead of offloading hot ones to the Neural Engine",

@@ -367,19 +367,3 @@ func TestEngineStoreDeterministicGrid(t *testing.T) {
 		t.Errorf("relative error %g against cold read", d)
 	}
 }
-
-// TestMarksEvery: marks of a large recurrent state are taken further apart, at most half the rows'
-// bytes; a model of small states keeps markEvery.
-func TestMarksEvery(t *testing.T) {
-	for _, c := range []struct{ mark, row, want int }{
-		{0, 18 << 10, 512},         // no recurrent state
-		{2 << 20, 18 << 10, 512},   // a small one
-		{33 << 20, 23 << 10, 3072}, // Qwen4's in bf16
-		{66 << 20, 23 << 10, 6144}, // and in float32
-		{33 << 20, 0, 512},         // no rows
-	} {
-		if got := marksEvery(c.mark, c.row); got != c.want {
-			t.Errorf("marks of %d bytes, rows of %d: every %d, want %d", c.mark, c.row, got, c.want)
-		}
-	}
-}

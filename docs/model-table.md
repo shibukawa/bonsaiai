@@ -54,7 +54,7 @@
 
 1. 組み込みの既定: リポジトリの直下の `models.yaml` (MODEL.md の隣。PR を出す人が見つけやすいように)。直下のパッケージ `bonsaiai` が `go:embed` で組み込む
 2. ユーザー: macOS と Linux は `~/.config/bonsaiai/models.yaml` (`$XDG_CONFIG_HOME` があればその下。macOS でも同じ場所にする。`os.UserConfigDir` の `~/Library/Application Support` は手で置くには深い)、Windows は `%LOCALAPPDATA%\bonsaiai\models.yaml` (共有フォルダのドライブ文字や `aws` のプロファイルなど機械ごとの値が入るので、ローミングしない方に置く)
-3. 環境変数 `BONSAIAI_MODELS` (`:` 区切り、Windows では `;`) と、bonsaiai-chat / bonsaiai-chat agent の `--models FILE` (何度でも指定できる)
+3. 環境変数 `BONSAIAI_MODELS` (`:` 区切り、Windows では `;`) と、bonsaiai-chat / bonsaiai-agent の `--models FILE` (何度でも指定できる)
 
 重ね方: ユーザーのファイルには**差分だけ**を書き、既定と合成する。既定のファイルを写して直す必要はない。
 
@@ -383,7 +383,7 @@ search: [team-share, lab-s3, hf]      # 全体の探索順。既定は [hf]
 
 | コマンド | 今 | 要る作業 | 段 |
 |---|---|---|---|
-| bonsaiai-chat、bonsaiai-chat agent (埋め込みを含む) | `-m` で名前、用途、タグ。自動で落として変換 | 定義ファイルから読むだけ | 1 |
+| bonsaiai-chat、bonsaiai-agent (埋め込みを含む) | `-m` で名前、用途、タグ。自動で落として変換 | 定義ファイルから読むだけ | 1 |
 | bonsaiai-transcribe | `-use OWNER/NAME` (既定 whisper-large-v3-turbo)。自動で落として変換 (`transcribe.Prepare`) | `-use` を同じ解決 (用途 `transcribe`、ファミリー `whisper`) に。kotoba-whisper (Apache-2.0) を日本語のタグに。表の書き出し (T5) と、チェックポイントを遅れて落とす仕組みを chat と揃える | 1 の続き |
 | bonsaiai-tts | `-model DIR` に手で変換したものを渡す (CHAT.md 7 節の手順) | 自動の準備 (`speech.Prepare`: テキスト部、depthformer、コーデックの変換) を作り、`-use` に。T5 (テキストの埋め込み、depth の表) も。用途 `speech` | 3 のあと |
 | bonsaiai-systemone | `-model DIR` に手で変換したもの | 自動の準備 (d1 の本体、視覚と音声のエンコーダ) と `-use`。T5 (埋め込み、ラベルの行)。用途 `decision` | 3 のあと |

@@ -236,7 +236,7 @@ func (s *Server) completions(w http.ResponseWriter, r *http.Request) {
 		apiError(w, code, typ, "", err.Error())
 		return
 	}
-	g := Request{Prompt: ids, MaxTokens: req.MaxTokens, Sampling: s.Defaults, Seed: req.Seed, Think: e.ThinkLimit(s.ThinkBudget, thinking)}
+	g := Request{Prompt: ids, MaxTokens: req.MaxTokens, Sampling: s.Defaults, Seed: req.Seed, Think: e.ThinkLimit(s.ThinkBudget, thinking, len(req.Tools) > 0)}
 	if g.Seed == 0 {
 		g.Seed = rand.Uint64() // drawn here so that the response and the log tell it
 	}

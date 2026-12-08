@@ -45,3 +45,5 @@ __pycache__/
 # go test -c
 *.test
 *.test.exe
+# bonsaiai-dev agentbench: the tracks, the work and the results
+/agentbench/

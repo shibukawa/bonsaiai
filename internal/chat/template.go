@@ -191,6 +191,12 @@ func (lfm3Format) Think() (open, close, end string) {
 // answers from what it has thought so far.
 const thinkOver = "\n\nI have no more time to think and must answer now.\n"
 
+// thinkOverTools is thinkOver for a request that offers tools. After "must answer now" a small
+// model answers in words that its work is done, in the middle of it: Gemma 4 E2B as a coding
+// agent ended half of the rounds whose thinking was cut with such an answer (23 of 45), against
+// 13 % of the others (31 of 244), and 13 of the 16 tasks that ended so had failing tests.
+const thinkOverTools = "\n\nI have no more time to think. I must call a tool now, or answer if the work is done.\n"
+
 // TemplateFor returns the chat format of an architecture (llm.Arch's Name).
 func TemplateFor(arch string) (Template, error) {
 	switch arch {

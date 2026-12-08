@@ -7,7 +7,7 @@ Intel の NPU を Level Zero とその graph 拡張で使う (`internal/ze`、`i
 ## 現状
 
 - 実機: HP EliteBook 630 G11、Core Ultra 5 135U (Meteor Lake、NPU 3720)、32 GB、Windows 11 25H2、NPU ドライバ 32.0.100.5540 (Level Zero 1.16、`ZE_extension_graph` 1.18、コンパイラ 8.3)。`tools/intel/bonsaiai-intel-check.ps1` (standard / full の段階) で回す。
-- この機械で通ったもの (全部 NPU): `report`、LFM3-1.7B (`--paged=-1 --context 4096` と、既定の文脈 262144 の 7 部分。下書きつきで 17〜25 tok/s)、考える答え、`bonsaiai-chat agent` の read と write、PLaMo 3 Translate 0.8B (ja→en と en→ja、25〜31 tok/s)。
+- この機械で通ったもの (全部 NPU): `report`、LFM3-1.7B (`--paged=-1 --context 4096` と、既定の文脈 262144 の 7 部分。下書きつきで 17〜25 tok/s)、考える答え、`bonsaiai-agent` の read と write、PLaMo 3 Translate 0.8B (ja→en と en→ja、25〜31 tok/s)。
 - それ以外 (画像・音・絵のコマンド、Gemma 4、Qwen3、Qwen3.5、Whisper) は OpenVINO の CPU でだけ確かめた (下)。NPU のコンパイラがそのグラフを受け付けるか、速さ、メモリは未解決。
 
 ## ライブラリの読み込み

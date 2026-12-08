@@ -543,8 +543,9 @@ func loadIRON(ctx context.Context, c Config) (*Engine, error) {
 		return fail(err)
 	}
 	m.History = func() []int32 { return e.cur.fed }
-	// the sparse attention's keys and values on the host (Qwen4): bf16 from 48 GB, int8 from 24, int4 below
-	m.KVFormat = iron.KVFormatFor(MachineMemory())
+	// the sparse attention's keys and values on the host (Qwen4): models.yaml's kv (the variant's,
+	// or BONSAIAI_DEV's kv=), else by the machine's memory: bf16 from 48 GB, int8 from 24, int4 below
+	m.KVFormat = ironKV(kvFormat(c.KV))
 	// the marks' recurrent states in bf16 where the keys and values are rounded too (under 48 GB)
 	m.StateBF16 = m.KVFormat != iron.KVBF16
 	// a mixture of experts with fewer places than experts: the core experts and this
@@ -619,8 +620,7 @@ func loadIRON(ctx context.Context, c Config) (*Engine, error) {
 			logf("prompt store: %v (prompts will not be kept)", err)
 			e.store = nil
 		} else {
-			e.markEvery = marksEvery(m.StateBytes(), m.RowBytes())
-			logf("prompt store: %s, %d prompts kept, a mark every %d tokens", dir, len(e.store.entries), e.markEvery)
+			logf("prompt store: %s, %d prompts kept", dir, len(e.store.entries))
 		}
 	}
 	if d := e.Draft(); d > 0 {
@@ -671,4 +671,18 @@ func shortPath(path string) string {
 		return filepath.Join("~", rel)
 	}
 	return path
+}
+
+// ironKV is an IRON export's format of the sparse attention's keys and values for f (Config.KV):
+// f16 is the device's bf16; none (KVChunks) the machine's memory's (iron.KVFormatFor).
+func ironKV(f decode.KVFormat) iron.KVFormat {
+	switch f {
+	case decode.KVF16:
+		return iron.KVBF16
+	case decode.KVInt8:
+		return iron.KVInt8
+	case decode.KVInt4:
+		return iron.KVInt4
+	}
+	return iron.KVFormatFor(MachineMemory())
 }

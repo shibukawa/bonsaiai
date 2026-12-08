@@ -14,7 +14,8 @@
 | 実行ファイル | サブコマンド | 備考 |
 |---|---|---|
 | `bonsaiai` | `status`、`issue`、`cache` (`ls`、`prune`、`clear`、`clean`)、`memory` | 機械の手入れ: NPU、キャッシュ、メモリの区分、不具合の報告 |
-| `bonsaiai-chat` | `chat` (既定)、`agent`、`search`、`serve`、`opencode`、`systemone`、`list` | 言語モデル: チャット、コーディングエージェント、埋め込み、OpenAI 互換 API、d1 の判定 |
+| `bonsaiai-chat` | `chat` (既定)、`search`、`systemone`、`models` | 言語モデル: チャット、埋め込み、d1 の判定 |
+| `bonsaiai-agent` | `run` (既定)、`acp`、`opencode`、`models` | チャットモデルの上のコーディングエージェント: 端末、エディタ、モデルの上の OpenCode |
 | `bonsaiai-image` | `generate`、`depth`、`face-detect`、`pose`、`detect`、`ocr`、`label`、`embed`、`segment`、`convert`、`list` | 画像の生成と視覚のモデル |
 | `bonsaiai-audio` | `generate` (音楽。`-m sfx` で効果音)、`tts`、`transcribe`、`pitch`、`notes`、`list` | `list` は music、sfx、speech、transcribe、pitch、notes |
 | `bonsaiaid` | `serve` (既定)、`install`、`uninstall`、`status`、`stop` | NPU とモデルを持つユーザーごとのプロセス。`bonsaiai-chat` と `ai` のパッケージを使うコマンドとアプリは既定でこれを通る (`BONSAIAI_DAEMON=off` はエンジンを読むプロセスで。チェックアウトの bonsaiaid は `bonsaiai-dev daemon`) ([bonsaiaid](bonsaiaid.ja.md)) |
@@ -169,10 +170,11 @@ Pi (pi.dev) のループを Go で書き、エンジンを `ai/text` の `Chatte
 |---|---|
 | read | 1 回 200 行 / 8 KB で切り、`[Lines a-b of n. Use offset=b+1 to read on.]`。行番号は付けない (edit の `old` に写される) |
 | edit | `old` がちょうど 1 回一致したら置き換え。0 回は「read して正確に写せ」、2 回以上は「周りの行を足せ」。`old` の前後の空行は無視 (パーサーが値の前後の改行を 1 つ落とす) |
-| write | 親ディレクトリを作る |
-| bash | `sh -c`、プロセスグループごと kill、既定 60 秒、末尾 100 行 / 8 KB (Pi の 2000 行 / 50 KB は 16K には大きすぎる) |
+| write | 親ディレクトリを作る。write と edit は、Go のファイルが構文として読めなくなったら最初のエラーを結果に足す (`go/parser`)。小さなモデルは package 行を落としたまま「できた」と言う |
+| bash | `sh -c`、プロセスグループごと kill、既定 60 秒、末尾 100 行 / 8 KB (Pi の 2000 行 / 50 KB は 16K には大きすぎる)。失敗したコマンドは切った部分の最初のエラー行 3 つまでを末尾の前に出す (parmanu から) |
 | search | `Searcher`: Wikipedia (MediaWiki API、鍵なし、上位の記事の冒頭 2 文)、SearXNG (JSON)、Brave (`BRAVE_API_KEY`)。`--search` で選ぶ |
 | fetch | ページを文章にして先頭 `FetchChars` (6000) 文字。`<main>` (なければ `<article>`) の中だけ、script、style、head、nav、footer、aside、コメントを落とす |
+| check | 課題の確認コマンドを登録してすぐ走らせる (既定では出さない。`--tools ...,check`)。これか `Config.Check` があると、ファイルを変えた往復のたびに確認を走らせ (末尾 40 行 / 3 KB)、その往復の最後の道具の結果に足す。失敗したままの答えは 1 度だけ差し戻す (「直すか、確認が間違っているならそう言え」)。失敗したまま終わった課題は答えと一緒に `ErrCheck` を返す (終了コード 1。ACP では答えのあとに 1 行)。課題ごとに `Config.Check` に戻る (parmanu の set_check から)。`Config.Check` は `--check CMD`、なければ `coding.DetectCheck` がディレクトリから見つけたコマンド (go.mod、Cargo.toml、package.json の test スクリプト、Python のテストファイル、Makefile の test。プログラムが PATH にあること)。`--no-check` のときと、道具に edit も write もないときは見つけない。既定で有効なのは、テストが落ちているのに成功と答える課題が 44 問中 14 問から 0 問に減り、合格数は変わらなかったから (Gemma 4 E2B、Exercism)。見つけた確認 (`Config.CheckFound`) は bash と同じく最初に走らせる前に `Allow` に尋ね、断られたときと `Timeout` (60 秒) で終わらなかったときはそのセッションでは走らせない。誰も選んでいないコマンドであり、大きなリポジトリの `go test ./...` はそうしないと毎回課題を失敗にする |
 
 ガード (1.7B のモデルには規則よりガードが効く):
 

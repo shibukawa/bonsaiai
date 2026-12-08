@@ -46,6 +46,14 @@ type Dit struct {
 	// as further frames (Ming's patchify_and_embed of image_ref), each a step on the first
 	// position axis, attended to and refined as the picture's; the output is the picture's alone.
 	Refs int
+	// Fixed, when not 0, is the frames' rows whatever the picture and its reference: the programs
+	// of an NPU whose graphs share no weight (Qualcomm's Hexagon NPU, qnn.go), one set for every
+	// size (and edit) whose rows it holds. The host fills the rows past the frames with zeros,
+	// their rotary tables too, and the input mask (1, 1, 1, Fixed + CapRows) takes their keys and
+	// the caption's pads out of the attention (the noise refiner's its first Fixed), which scores
+	// QChunk queries at a time with the heads together. The last group gives every fixed row.
+	// Width, Height and Refs are then not read by the groups.
+	Fixed, QChunk int
 }
 
 // GH and GW are the patches' rows and columns; ImageRows their count; Rows every row.
@@ -55,7 +63,12 @@ func (c Dit) ImageRows() int { return c.GH() * c.GW() }
 func (c Dit) Rows() int      { return c.FrameRows() + c.CapRows }
 
 // FrameRows is the rows of the picture and its references' frames.
-func (c Dit) FrameRows() int { return c.ImageRows() * (1 + c.Refs) }
+func (c Dit) FrameRows() int {
+	if c.Fixed > 0 {
+		return c.Fixed
+	}
+	return c.ImageRows() * (1 + c.Refs)
+}
 
 // TextRows is the most rows of the second caption (the text's) the bucket holds.
 func (c Dit) TextRows() int { return c.CapRows - CapQueries }
@@ -123,6 +136,14 @@ func ReadDit(root string, w, h, capRows int) (Dit, error) {
 // 1 + scale_mlp, tanh(gate_mlp) (the host's, from the timestep).
 const ModsPerBlock = 4
 
+// HeadsOutScale scales the attention's output projection and the feed-forward's down projection
+// of the programs with the heads together (QChunk: the Hexagon NPU's): their outputs go into a
+// norm (attention_norm2, ffn_norm2) that the scale does not change, and at 1 the attention's
+// projection overflowed fp16 on the HTP (the first noise refiner block at 512 x 512: its input at
+// most 410, its output past 65504 in 4096 values, then NaN everywhere; at 1/16 the feed-forward's
+// reached 17808).
+const HeadsOutScale = 1.0 / 64
+
 // HeadChunk is the queries the attention takes at a time, a head at a time.
 const HeadChunk = 1024
 
@@ -143,6 +164,7 @@ type ditGraph struct {
 	cos, sin *mlpackage.Var // (1, rows, 1, head_dim): the rows' rotary embedding, RopePerm's order
 	kbias    *mlpackage.Var // (1, 1, 1, caption rows): 0 for a key, -10000 for a pad
 	m        *mlpackage.Var // (1, mods, hidden)
+	mask     *mlpackage.Var // (1, 1, 1, rows): a Dit of Fixed rows' input mask, else nil
 	// layerBias gives each block after the first a kbias input of its own (KeyBiasInput): on
 	// an M2 the Neural Engine's compiler fails a program at 1024 x 1024 whose blocks after the
 	// first add one input to their scores ("Compiler internal error: Spiller: symbol not
@@ -200,6 +222,20 @@ func (d *ditGraph) attention(p string, h *mlpackage.Var, lo, capAt int) *mlpacka
 	q := head("to_q", "norm_q", float32(1/math.Sqrt(float64(D))))
 	k := head("to_k", "norm_k", 1)
 	v := head("to_v", "", 1)
+	if d.mask != nil {
+		m := d.mask
+		if capAt < 0 { // the noise refiner over the frames' rows alone
+			m = d.Slice(d.mask, 3, 0, n)
+		}
+		return d.LinearS(d.Merge(d.QChunkAttention(q, k, v, 1, m, c.QChunk)), p+"attention.to_out.0.weight", "", E, HeadsOutScale)
+	}
+	if c.QChunk > 0 && capAt <= 0 { // the heads together (DitCap's on the Hexagon NPU), the caption's pads masked
+		var m *mlpackage.Var
+		if capAt == 0 {
+			m = d.keyBias()
+		}
+		return d.LinearS(d.Merge(d.QChunkAttention(q, k, v, 1, m, c.QChunk)), p+"attention.to_out.0.weight", "", E, HeadsOutScale)
+	}
 	o := milpart.HeadOptions{Chunk: headChunk(n), DivideParts: true}
 	if capAt >= 0 {
 		o.Split, o.Bias = capAt, d.keyBias()
@@ -224,7 +260,11 @@ func (d *ditGraph) block(p string, x *mlpackage.Var, lo, capAt, r int) *mlpackag
 	if mod {
 		h = d.Mul(h, d.mod(r+2))
 	}
-	f := d.SwiGLU(h, p+"feed_forward.w1.weight", p+"feed_forward.w3.weight", p+"feed_forward.w2.weight", d.c.MLP, d.c.Hidden, 1)
+	down := float32(1)
+	if d.c.QChunk > 0 {
+		down = HeadsOutScale
+	}
+	f := d.SwiGLU(h, p+"feed_forward.w1.weight", p+"feed_forward.w3.weight", p+"feed_forward.w2.weight", d.c.MLP, d.c.Hidden, down)
 	f = d.norm(f, p+"ffn_norm2.weight", 1.0/DitScale)
 	if mod {
 		f = d.Mul(f, d.mod(r+3))
@@ -236,7 +276,11 @@ func newDitGraph(g *graph, c Dit, rows, mods int) *ditGraph {
 	d := &ditGraph{graph: g, c: c}
 	d.cos = g.Input("cos", 1, rows, 1, c.HeadDim)
 	d.sin = g.Input("sin", 1, rows, 1, c.HeadDim)
-	d.kbias = g.Input("kbias", 1, 1, 1, c.CapRows)
+	if c.Fixed > 0 {
+		d.mask = g.Input("mask", 1, 1, 1, rows)
+	} else {
+		d.kbias = g.Input("kbias", 1, 1, 1, c.CapRows)
+	}
 	if mods > 0 {
 		d.m = g.Input("mods", 1, mods, c.Hidden)
 	}
@@ -302,7 +346,9 @@ func DitMods(c Dit, first, count int) int {
 // ImageRows, Latent), the DiT's output for the patches; else the residual stream.
 func DitGroup(c Dit, first, count int) *Part {
 	name := fmt.Sprintf("dit_%02d_c%d", first, c.CapRows)
-	if c.Refs > 0 {
+	if c.Fixed > 0 {
+		name = fmt.Sprintf("dit_%02d_f%d_c%d", first, c.Fixed, c.CapRows)
+	} else if c.Refs > 0 {
 		name += fmt.Sprintf("_r%d", c.Refs)
 	}
 	return part(name, func(g *graph) {
@@ -328,6 +374,9 @@ func DitGroup(c Dit, first, count int) *Part {
 			r += ModsPerBlock
 		}
 		if first+count == c.Layers {
+			if c.Fixed > 0 {
+				N = c.Fixed
+			}
 			h := g.Mul(g.AbsScaledLayerNorm(g.Slice(x, 1, 0, N), 1e-6), d.mod(r))
 			x = g.LinearBias(h, "dit.all_final_layer.2-1.linear.weight", "dit.all_final_layer.2-1.linear.bias", "", c.Latent)
 		}

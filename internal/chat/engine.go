@@ -82,6 +82,13 @@ type Config struct {
 	// Experts says which of a mixture of experts' experts the host keeps wired when they do not
 	// all fit: Model.ExpertsCore and this application's counts (ExpertsUsage).
 	Experts experts.Placement
+	// ExpertsPack is the pack of the experts the host runs in place of the one the programs name
+	// (chain.Options.ExpertsPack: one in internal/lowbit's formats, LowbitDir), "" for theirs.
+	ExpertsPack string
+	// KV is the format a model split at its attention with an indexer (llm.Indexed) holds its
+	// long caches in on the host (decode.Session.SetKVFormat; models.yaml's kv), KVChunks for the
+	// attention programs' chunks. BONSAIAI_DEV's kv=FORMAT overrides it.
+	KV decode.KVFormat
 	// Idle, when above zero, releases an IRON model's device memory after this long without a
 	// request, and loads it again for the next one (idle.go).
 	Idle time.Duration
@@ -108,10 +115,6 @@ func programName(path string) string {
 // conversations in turn (an agent's, and the title or the summary its client asks for on the
 // side) do not read each other's prompts again.
 type Engine struct {
-	// markEvery is the tokens between the prompt store's marks, 0 for the package's markEvery (a
-	// model with large recurrent states takes them further apart: loadIRON)
-	markEvery int
-
 	Tok      *tokenizer.Tokenizer
 	Template Template       // the model's chat format
 	Stops    map[int32]bool // tokens that end an answer
@@ -234,8 +237,10 @@ type tier struct {
 	chains []*chain.Chain
 	progs  []decode.Program
 	cache  int
-	sparse decode.Sparse // the two-level attention of its sessions, a Bucket of 0 for none
-	limit  int           // the longest sequence of its sessions split at their attention, 0 for theirs (decode.Session.Limit)
+	sparse decode.Sparse   // the two-level attention of its sessions, a Bucket of 0 for none
+	limit  int             // the longest sequence of its sessions split at their attention, 0 for theirs (decode.Session.Limit)
+	w      llm.Weights     // the host's tables, from which a session's indexers read (llm.Indexed)
+	kv     decode.KVFormat // the format its sessions of a model with an indexer hold their caches in
 }
 
 var (
@@ -372,7 +377,7 @@ func Load(ctx context.Context, c Config) (*Engine, error) {
 	}
 	t0, allOnNPU := time.Now(), true
 	for ti, pkgs := range tiers {
-		var t tier
+		t := tier{w: e.w, kv: kvFormat(c.KV)}
 		release := func() {}
 		for i, pkg := range pkgs {
 			loaded++
@@ -386,7 +391,7 @@ func Load(ctx context.Context, c Config) (*Engine, error) {
 			bar := console.NewLoadBar(c.Log, fmt.Sprintf("  [%d/%d] %s", loaded, total, label), llm.ProgramBytes(pkg))
 			var ch *chain.Chain
 			if i == 0 {
-				ch, err = chain.OpenWith(ctx, e.dev, pkg, chain.Options{Experts: c.Experts})
+				ch, err = chain.OpenWith(ctx, e.dev, pkg, chain.Options{Experts: c.Experts, ExpertsPack: c.ExpertsPack})
 			} else {
 				ch, err = t.chains[0].Share(ctx, e.dev, pkg)
 			}
@@ -431,7 +436,9 @@ func Load(ctx context.Context, c Config) (*Engine, error) {
 			return nil, err
 		}
 		// (the two-level attention is the last tier's: it begins far past a short context)
-		if !c.Dense && ti == len(tiers)-1 && t.chains[0].Paged() > 0 && t.chains[0].HasMass() {
+		// (none for a session that holds its caches on the host, of a model with an indexer: the
+		// indexer narrows what a call reads, gathered from those rows, decode.Session.SetKVFormat)
+		if !c.Dense && ti == len(tiers)-1 && t.chains[0].Paged() > 0 && t.chains[0].HasMass() && s.KVFormat() == decode.KVChunks {
 			if sp := decode.DefaultSparse(); s.SetSparse(sp) != nil {
 				logf("no two-level attention: %v", s.SetSparse(sp))
 			} else {
@@ -581,7 +588,7 @@ const memoryShare = 4
 // so the context is the model's longest unless the cache at that length would not fit. It
 // returns what the ready line says of it.
 func (e *Engine) fitMemory(ds *decode.Session, physical int64, logf func(string, ...any)) string {
-	row := int64(ds.RowBytes())
+	row := int64(ds.HeldRowBytes())
 	if sp := ds.Sparse(); sp.Bucket > 0 {
 		row += row / int64(sp.Bucket) // the two-level attention's summaries
 	}
@@ -672,7 +679,33 @@ func (t *tier) session(cm llm.Cached) (*decode.Session, error) {
 		s.Close()
 		return nil, err
 	}
+	if im, ok := cm.(llm.Indexed); ok && t.progs[0].RunPart != nil && t.w != nil {
+		// the host's indexers of the session's attention, split at it (their keys the session's)
+		ix, err := im.Indexers(t.w)
+		if err != nil {
+			s.Close()
+			return nil, err
+		}
+		s.SetIndexers(ix)
+	}
+	if _, ok := cm.(llm.Indexed); ok && t.kv != decode.KVChunks {
+		// a whole program's session takes it for the one split at its attention it moves to
+		if err := s.SetKVFormat(t.kv); err != nil {
+			s.Close()
+			return nil, err
+		}
+	}
 	return s, nil
+}
+
+// kvFormat is f, or BONSAIAI_DEV's kv=FORMAT.
+func kvFormat(f decode.KVFormat) decode.KVFormat {
+	if v := devenv.Value("kv"); v != "" {
+		if g, err := decode.ParseKVFormat(v); err == nil {
+			return g
+		}
+	}
+	return f
 }
 
 // paged gives a session of the tier, or one moved to it, the tier's two-level attention and
@@ -887,13 +920,17 @@ type ThinkLimit struct {
 
 // ThinkLimit bounds the thinking of a request to budget tokens (0, or a model without thinking
 // tokens: none), with the template's tokens; inside says the prompt ends inside the thinking
-// (Template.Render).
-func (e *Engine) ThinkLimit(budget int, inside bool) ThinkLimit {
+// (Template.Render), and tools that the request offers tools: the sentence that ends the thinking
+// then says to call one or answer (thinkOverTools).
+func (e *Engine) ThinkLimit(budget int, inside, tools bool) ThinkLimit {
 	o, c, ok := e.thinkTokens()
 	if budget <= 0 || !ok {
 		return ThinkLimit{}
 	}
 	_, _, end := e.Template.Think()
+	if tools {
+		end = strings.Replace(end, thinkOver, thinkOverTools, 1)
+	}
 	return ThinkLimit{Budget: budget, Open: o, Close: c, End: e.Tok.Encode(end), Inside: inside}
 }
 
@@ -962,6 +999,9 @@ func (e *Engine) Generate(ctx context.Context, r Request, emit func(gen []int32)
 	logits, err := e.prefill(ctx, r.Prompt, &st)
 	if err != nil {
 		return st, err
+	}
+	if len(logits) == 0 {
+		return st, fmt.Errorf("%w after the prompt", errEmptyLogits)
 	}
 	st.Prefill = time.Since(t0)
 	seed := cmp.Or(r.Seed, rand.Uint64())
@@ -1113,8 +1153,14 @@ func (e *Engine) Generate(ctx context.Context, r Request, emit func(gen []int32)
 		if len(drafts) == 0 {
 			single := len(toks) == 1
 			t0 := time.Now()
+			g := e.logitsQ()
 			for len(toks) > 0 {
 				n := min(len(toks), e.sess.Q())
+				if g > 0 && len(toks) > g {
+					// the program that reads prompts gives no logits: the last tokens (of
+					// think.End) go through the one that generates, as a prompt's do (prefill)
+					n = min(len(toks)-g, e.sess.Q())
+				}
 				if logits, err = e.step(toks[:n]); err != nil {
 					return st, err
 				}
@@ -1124,6 +1170,9 @@ func (e *Engine) Generate(ctx context.Context, r Request, emit func(gen []int32)
 			if pol != nil && single {
 				pol.stepped(time.Since(t0))
 			}
+			if len(logits) == 0 {
+				return st, fmt.Errorf("%w after %d tokens generated", errEmptyLogits, len(gen))
+			}
 			next = r.pick(own(logits), gen, rng)
 			continue
 		}
@@ -1131,21 +1180,29 @@ func (e *Engine) Generate(ctx context.Context, r Request, emit func(gen []int32)
 		// before it, and the token picked where they part (or after the last) is the next
 		st.Drafted += len(drafts)
 		var picked int32
+		empty := false
 		t0 := time.Now()
 		kept, err := e.speculate(append(toks, drafts...), func(row func(i int) []float32) int {
 			seen := gen
-			for i, d := range drafts {
-				picked = r.pick(row(i), seen, rng)
-				if picked != d {
+			for i := range len(drafts) + 1 {
+				l := row(i)
+				if len(l) == 0 {
+					empty = true
 					return i + 1
 				}
-				seen = append(seen, d)
+				picked = r.pick(l, seen, rng)
+				if i == len(drafts) || picked != drafts[i] {
+					return i + 1
+				}
+				seen = append(seen, drafts[i])
 			}
-			picked = r.pick(row(len(drafts)), seen, rng)
 			return len(drafts) + 1
 		})
 		if err != nil {
 			return st, err
+		}
+		if empty {
+			return st, fmt.Errorf("%w after %d tokens generated (a check of drafts)", errEmptyLogits, len(gen))
 		}
 		st.Calls++
 		st.Accepted += kept - 1
@@ -1166,6 +1223,11 @@ func (e *Engine) Generate(ctx context.Context, r Request, emit func(gen []int32)
 		next = picked
 	}
 }
+
+// errEmptyLogits is Generate's refusal to pick a token where the session gave no logits: a step
+// read by a program that gives none (llm.Options.KVOnly) was the last before a pick. Picked from
+// none, the token was 0 (Gemma 4's <pad>), and the answer went on from it as if the model's.
+var errEmptyLogits = errors.New("chat: no logits to pick the next token from")
 
 // logitsQ is, when the tier's program that reads prompts gives no logits (llm.Options.KVOnly),
 // the most tokens a call of those that do reads; otherwise 0.
@@ -1324,11 +1386,11 @@ func (e *Engine) prefill(ctx context.Context, prompt []int32, st *Stats) ([]floa
 			// that generates, which does
 			k = min(rest-g, e.sess.Q())
 		}
-		if markEvery := e.storeEvery(); e.store != nil && !e.self && markEvery > 0 && rest > k {
+		if e.store != nil && !e.self && markEvery > 0 && rest > k {
 			// Snap stateful/hybrid prefill onto deterministic markEvery grid boundaries whenever
 			// more prompt follows, so store marks land on exact grid multiples and subsequent
 			// prefill chunks match a cold read's chunk alignment (preventing recurrent fp16 drift).
-			if grid := (fed/markEvery + 1) * markEvery; grid > fed && grid < fed+k {
+			if grid := nextMark(fed); grid > fed && grid < fed+k {
 				k = grid - fed
 			}
 		}
@@ -1347,8 +1409,7 @@ func (e *Engine) prefill(ctx context.Context, prompt []int32, st *Stats) ([]floa
 	// learned divergence signature, and for the store
 	cutAt := func(fed int) bool { return fed == cut && cut < len(prompt) }
 	storeAt := func(before, fed int) bool {
-		every := e.storeEvery()
-		return e.store != nil && fed < len(prompt) && fed/every > before/every
+		return e.store != nil && markEvery > 0 && fed < len(prompt) && nextMark(before) <= fed
 	}
 	if len(prompt)-len(e.cur.fed) > e.sess.Q() {
 		defer e.lookAhead(prompt[len(e.cur.fed):])()
@@ -1481,15 +1542,34 @@ func (e *Engine) putAside() {
 	if len(e.cur.fed) < minSaved {
 		return
 	}
+	// the sequences put aside hold their caches' rows in memory: at most savedShare of it
+	// (a conversation of 131072 tokens of Qwen4-35B-A3B's is 0.9 to 2.8 GB), the oldest going
+	// first; the prompt store keeps them on the disk
+	budget := mem.Physical() / savedShare
+	if ds, ok := e.sess.(*decode.Session); ok && budget > 0 && int64(ds.HeldRowBytes())*int64(len(e.cur.fed)) > budget {
+		return
+	}
 	all := e.sess.Save()
 	if all == nil {
 		return
 	}
 	q := seq{fed: slices.Clone(e.cur.fed), last: e.cur.last, marks: slices.Clone(e.cur.marks), prevPrompt: e.cur.prevPrompt}
 	e.saved = append(e.saved, saved{q, all, e.ti})
-	if len(e.saved) > maxSaved {
+	for len(e.saved) > maxSaved || len(e.saved) > 1 && budget > 0 && savedBytes(e.saved) > budget {
 		e.saved = e.saved[1:]
 	}
+}
+
+// savedShare is the part of the machine's memory the sequences put aside may hold.
+const savedShare = 16
+
+// savedBytes is the memory of the caches' rows the sequences put aside hold.
+func savedBytes(ss []saved) int64 {
+	var n int64
+	for _, s := range ss {
+		n += s.all.Bytes()
+	}
+	return n
 }
 
 // Images reports whether the engine reads images.
@@ -1928,26 +2008,4 @@ func contextDir(modelConfig string, inputs []llm.TokenInput) string {
 		}
 	}
 	return dir
-}
-
-// storeEvery is the tokens between the prompt store's marks.
-func (e *Engine) storeEvery() int {
-	if e.markEvery > 0 {
-		return e.markEvery
-	}
-	return markEvery
-}
-
-// marksEvery is the tokens between the prompt store's marks for a mark of markBytes and rows of
-// rowBytes a token: markEvery, or the next multiple of it at which the marks take at most half the
-// rows' bytes (Qwen4's 33 MiB of recurrent state in bf16 against 23 KB a position: 3072).
-func marksEvery(markBytes, rowBytes int) int {
-	every := markEvery
-	if rowBytes <= 0 {
-		return every
-	}
-	for 2*markBytes > every*rowBytes {
-		every += markEvery
-	}
-	return every
 }

@@ -1,0 +1,143 @@
+# The problems of bonsaiai-dev agentbench: LANG/NAME TIER DIFFICULTY, practice exercises of
+# Exercism's tracks (MIT) at the commits agentbench pins (Tracks in exercise.go).
+#
+# easy: of each track's exercises that are not deprecated, not in Aider's polyglot benchmark
+# and have one solution file and one example, the 60 of the least difficulty (the track's own,
+# 1 to 10: the tracks do not share a scale), ties by a hash of the ID (not the split's).
+# polyglot: 5 of each language's exercises of Aider's polyglot benchmark
+# (github.com/Aider-AI/polyglot-benchmark at 7e0611e7), by the same hash; chosen there as those
+# the largest models solve 5 to 50 % of, here as a ceiling.
+#
+# Every one fails its tests on the stub and passes them on the example with go 1.27 and
+# Python 3.15 (agentbench verify). A problem added or removed may move others of its language
+# and tier between the splits: results before and after it are not of the same split.
+go/two-fer easy 1
+go/raindrops easy 1
+go/hello-world easy 1
+go/reverse-string easy 2
+go/luhn easy 2
+go/collatz-conjecture easy 2
+go/pangram easy 2
+go/darts easy 2
+go/micro-blog easy 2
+go/isogram easy 2
+go/nucleotide-count easy 2
+go/resistor-color easy 2
+go/rna-transcription easy 2
+go/hamming easy 2
+go/space-age easy 2
+go/scrabble-score easy 2
+go/leap easy 2
+go/difference-of-squares easy 2
+go/triangle easy 3
+go/square-root easy 3
+go/sum-of-multiples easy 3
+go/acronym easy 3
+go/proverb easy 3
+go/series easy 3
+go/list-ops easy 3
+go/complex-numbers easy 3
+go/sieve easy 3
+go/line-up easy 3
+go/phone-number easy 3
+go/roman-numerals easy 3
+go/bob easy 3
+go/eliuds-eggs easy 3
+go/prime-factors easy 3
+go/armstrong-numbers easy 3
+go/nth-prime easy 3
+go/largest-series-product easy 3
+go/resistor-color-duo easy 3
+go/atbash-cipher easy 3
+go/anagram easy 3
+go/etl easy 3
+go/simple-cipher easy 3
+go/high-scores easy 3
+go/isbn-verifier easy 3
+go/word-count easy 3
+go/grains easy 3
+go/clock easy 3
+go/gigasecond easy 3
+go/twelve-days easy 3
+go/rotational-cipher easy 3
+go/saddle-points easy 4
+go/diamond easy 4
+go/robot-name easy 4
+go/diffie-hellman easy 4
+go/flower-field easy 4
+go/pascals-triangle easy 4
+go/run-length-encoding easy 4
+go/meetup easy 4
+go/binary-search easy 4
+go/rational-numbers easy 4
+go/secret-handshake easy 4
+go/alphametics polyglot 8
+go/book-store polyglot 9
+go/pov polyglot 6
+go/palindrome-products polyglot 8
+go/simple-linked-list polyglot 4
+python/line-up easy 1
+python/triangle easy 1
+python/raindrops easy 1
+python/rna-transcription easy 1
+python/resistor-color-trio easy 1
+python/grains easy 1
+python/difference-of-squares easy 1
+python/bob easy 1
+python/space-age easy 1
+python/rotational-cipher easy 1
+python/two-fer easy 1
+python/resistor-color easy 1
+python/hello-world easy 1
+python/isogram easy 1
+python/darts easy 1
+python/reverse-string easy 1
+python/secret-handshake easy 1
+python/flatten-array easy 1
+python/gigasecond easy 1
+python/anagram easy 1
+python/resistor-color-expert easy 1
+python/resistor-color-duo easy 1
+python/collatz-conjecture easy 1
+python/armstrong-numbers easy 1
+python/pangram easy 1
+python/house easy 1
+python/sum-of-multiples easy 1
+python/leap easy 1
+python/perfect-numbers easy 1
+python/hamming easy 1
+python/binary-search easy 1
+python/isbn-verifier easy 1
+python/etl easy 1
+python/eliuds-eggs easy 2
+python/diamond easy 2
+python/atbash-cipher easy 2
+python/yacht easy 2
+python/square-root easy 2
+python/dnd-character easy 2
+python/nth-prime easy 2
+python/luhn easy 2
+python/word-count easy 2
+python/acronym easy 2
+python/run-length-encoding easy 2
+python/series easy 2
+python/roman-numerals easy 2
+python/prime-factors easy 2
+python/protein-translation easy 2
+python/sublist easy 2
+python/scrabble-score easy 2
+python/twelve-days easy 2
+python/say easy 2
+python/queen-attack easy 2
+python/matching-brackets easy 2
+python/rectangles easy 3
+python/allergies easy 3
+python/pythagorean-triplet easy 3
+python/ocr-numbers easy 3
+python/crypto-square easy 3
+python/circular-buffer easy 3
+python/pig-latin polyglot 2
+python/food-chain polyglot 4
+python/tree-building polyglot 3
+python/poker polyglot 3
+python/grade-school polyglot 3
