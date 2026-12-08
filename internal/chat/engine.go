@@ -82,6 +82,9 @@ type Config struct {
 	// Experts says which of a mixture of experts' experts the host keeps wired when they do not
 	// all fit: Model.ExpertsCore and this application's counts (ExpertsUsage).
 	Experts experts.Placement
+	// ExpertsPack is the pack of the experts the host runs in place of the one the programs name
+	// (chain.Options.ExpertsPack: one in internal/lowbit's formats, LowbitDir), "" for theirs.
+	ExpertsPack string
 	// Idle, when above zero, releases an IRON model's device memory after this long without a
 	// request, and loads it again for the next one (idle.go).
 	Idle time.Duration
@@ -232,6 +235,7 @@ type tier struct {
 	cache  int
 	sparse decode.Sparse // the two-level attention of its sessions, a Bucket of 0 for none
 	limit  int           // the longest sequence of its sessions split at their attention, 0 for theirs (decode.Session.Limit)
+	w      llm.Weights   // the host's tables, from which a session's indexers read (llm.Indexed)
 }
 
 var (
@@ -368,7 +372,7 @@ func Load(ctx context.Context, c Config) (*Engine, error) {
 	}
 	t0, allOnNPU := time.Now(), true
 	for ti, pkgs := range tiers {
-		var t tier
+		t := tier{w: e.w}
 		release := func() {}
 		for i, pkg := range pkgs {
 			loaded++
@@ -382,7 +386,7 @@ func Load(ctx context.Context, c Config) (*Engine, error) {
 			bar := console.NewLoadBar(c.Log, fmt.Sprintf("  [%d/%d] %s", loaded, total, label), llm.ProgramBytes(pkg))
 			var ch *chain.Chain
 			if i == 0 {
-				ch, err = chain.OpenWith(ctx, e.dev, pkg, chain.Options{Experts: c.Experts})
+				ch, err = chain.OpenWith(ctx, e.dev, pkg, chain.Options{Experts: c.Experts, ExpertsPack: c.ExpertsPack})
 			} else {
 				ch, err = t.chains[0].Share(ctx, e.dev, pkg)
 			}
@@ -667,6 +671,15 @@ func (t *tier) session(cm llm.Cached) (*decode.Session, error) {
 	if err := t.paged(s); err != nil {
 		s.Close()
 		return nil, err
+	}
+	if im, ok := cm.(llm.Indexed); ok && t.progs[0].RunPart != nil && t.w != nil {
+		// the host's indexers of the session's attention, split at it (their keys the session's)
+		ix, err := im.Indexers(t.w)
+		if err != nil {
+			s.Close()
+			return nil, err
+		}
+		s.SetIndexers(ix)
 	}
 	return s, nil
 }

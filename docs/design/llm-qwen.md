@@ -307,7 +307,9 @@ no prompt program: 8.7 but 5 tokens of prompt a second), in lut8. `internal/llm/
 `TestBenchExportPartOnNeuralEngine` (`BONSAIAI_TEST_QWEN4_PARTS`: an export's `PART.aimodel#q1`, comma
 separated) loads the parts and calls the first N in turn, which shows such a step in minutes;
 `TestBenchPiecesOnNeuralEngine` times a part's pieces alone. Not yet: a run on an M2 or later (the
-same export), the indexer past 2051 tokens. The comparison with PyTorch on the real checkpoint
+same export). The sparse attention's indexer past 2051 tokens runs on the host with the programs
+split at their attention ("Split at the attention, the indexer on the host" below; PR #502 had not
+reached main and was merged in version 13). The comparison with PyTorch on the real checkpoint
 (`bonsaiai-dev check`) is not done: the release is 114 GB. The token mixers are Qwen3.5's written again
 in `internal/llm/qwen4`, not shared: `internal/llm/qwen35` was in Qwen3.6's exports' code hash.
 
@@ -325,7 +327,7 @@ one; the router and the experts as Qwen3.6's) with:
 - **Sparse attention**: an indexer (4 heads of 128 and one key, RoPE on 64) scores groups of 4
   tokens (their keys averaged); the best `indexer_budget` (2048) tokens' groups and the unfinished
   last group are attended to. Up to 2051 tokens every group is chosen and the attention is the
-  dense causal one (`Config.DenseContext`), so the first programs run without the indexer.
+  dense causal one (`Config.DenseContext`): a program of no more positions has no indexer.
 - The Gated DeltaNet's output gate is `output_gate_type` (sigmoid; Qwen3.5's is silu).
 - `reasoning_effort` (xhigh, high, low, off) is only the chat template's: a system line and
   `<think>` or `</think>` at the start of the answer. The programs are the same for every effort.
@@ -340,8 +342,29 @@ added to, and `hc_inj_N` (1, seq, 4), its weights; `y` is the shared expert's ou
 next part adds the routed experts' `moe_o_N` before injecting. The router and the experts read the
 MLP's gated residual mix (`moe_x_N`); there is no post-attention norm. The n-gram embedding's rows
 are the input `ngram` (1, seq, 2048) of layer 1's part; its convolution's window is `win_ple_1`
-(9 rows of 8192), picked for a step of several tokens by `step_window_ple`. The programs are built
-up to `DenseContext` (2051) tokens; past it the indexer is needed, and they are refused.
+(9 rows of 8192), picked for a step of several tokens by `step_window_ple`.
+
+The indexer is in a program whose cache and step pass `DenseContext` (`indexer.go`): its raw keys
+in a cache as the attention's (`kv_idx_N`, 128 a position), the groups' keys made each step (the
+cache's groups of four rows, rotated by constant tables; the group the step begins in from up to
+three of the cache's rows and the step's, which the host's `idx_pick`, `idx_align`, `idx_back` and
+`idx_rope_*` place by position), a score a token (its group's), and the attention's mask from them.
+The Neural Engine has no top-k and the programs' lowering no comparison (`internal/coreai/ailower`,
+in every Core AI export's code hash), so the budget's threshold is found by 20 halvings: the
+tokens at least θ counted as `clip((s - θ)·4096 + 1, 0, 1)` and summed, kept against
+`budget - 1/2`; the selection is the tokens at least 1/4096 under the last θ that kept it (the
+count takes a token just under θ in part, where the halving can settle). Groups tied with the
+budget's last are all taken (torch.topk takes some): with a tiny model's random weights several
+groups score 0 (every head's relu) at the threshold, and the reference without that rule was 2-4 %
+off on those rows. Masks of the eligible tokens (complete groups) and of the tail come from the
+host by position (`mask_idx_eligible`, `mask_idx_tail`). Checked against the float64 reference with
+the same tie rule past the tiny model's dense context (35): 2.3e-5 at once, 3.5e-5 in steps of 3
+and of 1; each of nine deliberate breaks fails it. models.yaml's context is 8192, the caches in the
+programs. On the Neural Engine (M2 16 GB, `TestFullSizeOnNeuralEngine`: Qwen4-35B-A3B's sizes but
+4 layers, 8 experts and a vocabulary of 4096, lut8, synthetic weights): the programs of a cache of
+8192 with the indexer load in 2 min 8 s (compiled), and after 2000 tokens their logits are 0.0023
+(relative) from those of a cache of 2048 without it; past 2051 tokens a step of a token takes 13 ms
+for the 4 layers.
 
 Tests (`internal/llm/qwen4/build_test.go`): the parts chained with a host's experts against a
 float64 forward written from `modeling_qwen4_moe.py`, relative error 3.1e-5 on the logits and under
@@ -353,6 +376,70 @@ activation, the mix's 1/hc, the window after a token) fails them.
 The chat engine adds the `ngram` rows to a token's row (`llm.ContextInputs`, `internal/llm/context.go`):
 computed from the token and the two fed before it, so a rewind or a speculative step needs no state
 of its own. The table is opened from `ngram.safetensors` beside config.json.
+
+### Measured (M2 16 GB, macOS 27.2, 2026-12-05)
+
+The real model, `bonsaiai-dev models package Qwen4-35B-A3B/coreai` (derived over HTTP/1.1 from
+Hugging Face at 3-13 MB/s: 5 h 18 min), lut8, a cache of 8192 in the programs, 41 parts all on the
+Neural Engine (2.52 GiB there; Qwen3.6's 1.81). The first load compiles them in 22 min. Answers
+are right (Japanese, English, French, code; thinking and answer apart), and a prompt of 5310 tokens
+(past the dense context) gave a sound summary.
+
+| Same machine, 6 prompts × 150 tokens, warm | Generation | Prompt of ~35 tokens |
+|---|---|---|
+| Qwen4-35B-A3B | 3.3-3.9 tok/s | 3.1-3.8 s |
+| Qwen3.6-35B-A3B | 5.7-6.8 tok/s | 2.0-2.9 s |
+
+Prompt of 5310 tokens: 278 s. A token (about 278 ms): the experts about 140 ms (a layer 3.0-3.9 ms,
+16-23 % of the experts chosen not in memory, the page cache holding 2.0-2.7 of their 17.1 GB;
+Qwen3.6's 1.85 ms, 10 %, 4.3 GB), the Neural Engine about 118 ms (a Gated DeltaNet part 1.6-1.9 ms,
+an attention part 5.7-6.5 ms reading its cache of 8192, 18.5 MB a call; the head 7 ms).
+
+The host's guess of the next layer's experts runs the next router on this layer's `moe_x` as it is
+(no norm before Qwen4's routers; `HostExperts` names them, the pack holds them): 59-65 % of the
+experts run in its top 8 (Qwen3.6's 81 %). Bringing in its top 8 (as many as a token picks, the
+default) reads so many wrong experts that they push out those in use: 3.2-3.5 tok/s; 2
+(`experts_prefetch: 2` in models.yaml, `experts.Placement.Prefetch`) 4.4-5.4; none 4.5-5.3.
+
+A tier of 2048 (`Prepare` keeps the tiers of models whose experts the host runs; its programs
+without the indexer while the conversation fits): an attention part 1.9 ms a token, not 6.0, but
+the Neural Engine holds 3.01 GiB, not 2.52, and on this M2 with other apps (4.6 GB in the
+compressor) the experts' share of the page cache falls by as much: 4.2-5.3 tok/s. So the tier is
+models.yaml's from 24 GB (`variants`), not measured there.
+
+### Split at the attention, the indexer on the host
+
+With Core AI the model runs split at its attention (`llm.Paged`): the part before an attention
+layer outputs its queries, keys and values, the output gate, the injection's weights (`hc_inja_N`)
+and the indexer's queries and raw keys (`idx_q_N`, `idx_k_N`); the host attends over its cache in
+chunks (1024 to 8192), and the next part injects the attention's output into the streams. The
+indexer is the host's (`llm.Indexed`, `qwen4.hostIndexer`, `decode.Session.indexMasks`): the raw
+keys of every position, the groups' keys made as they complete (the mean through `k_layernorm`,
+which the host's tables hold, `llm.HostTensors`), and past `DenseContext` each query's groups by
+their scores (the program's rule for ties), narrowed into the layer's masks of the chunks. Within
+the dense context it does nothing. Checked on the CPU interpreter with the test as the host
+(`TestPagedSteps`): 3.5e-5 from the reference in steps of 3 and of 1 past the tiny model's dense
+context; five deliberate breaks of the host indexer fail it.
+
+M2 16 GB, the same 6 prompts × 150 tokens: 4.4-5.0 tok/s. A prompt of 5310 tokens 82 s (278 s with
+the cache in the programs), then 4.3 tok/s with the indexer narrowing every attention layer; the
+answer sound. The first load compiles in 4 min 35 s (22 min before); the Neural Engine holds
+2.11 GiB.
+
+The indexer's raw keys are a cache the session holds (`kv_idx_N_new`, 128 values a position):
+the prompt store keeps them with the attention's keys and values, and the indexer makes its groups'
+keys again from what `ImportRows` writes. A token whose attention the indexer narrows has its
+chosen positions' keys and values gathered into one chunk of the shortest attention program that
+holds them (4096 for the budget's 2048), one call a layer however long the sequence
+(`attendGathered`; `BONSAIAI_DEV=idx.gather=0` reads the whole cache masked instead). The host's
+choice is 2.6 ms a layer at 31K tokens (`BenchmarkChoose31K`).
+
+Context 32768 (models.yaml), M2 16 GB, a document of 31413 tokens with a pass phrase at 10 %:
+read in 617.7 s (51 tok/s); the phrase found every time, after a fresh read and after the prompt
+store's restore. Generating after it: 2.6 tok/s right after the read (the read pushed the experts
+out of the page cache), 4.2-4.7 tok/s from the prompt store with the gathered attention and 4.3
+masked: at this length the experts set the speed, not the attention. The host's cache 0.70 GiB at
+32K.
 
 ### Derived checkpoint and chat format
 
@@ -390,6 +477,130 @@ buffers when the table is written and against the table's when it is opened.
   share one connection, about 3 MB/s from Hugging Face), encoded and written in place. `FILE.progress`
   records the pieces written: a run cut off goes on where it stopped. Measured (M2 16 GB, 2026-12-04):
   13.4 MB/s read (about 50 minutes for the 41 GB), 130-147 MB RSS.
+
+### Experts in 2 and 3 bits by the machine's memory
+
+The experts in MXFP4 are 17.15 GB, which a machine of 16 GB does not hold: about 19 % of the
+experts a token picks were read from the disk. The host also runs them in `internal/lowbit`'s
+formats, after llama.cpp's K quants, chosen by the machine's memory (`models.yaml`'s `experts`, the
+plans in `model-recipes.yaml`'s `apple.experts`): `2bit` on 16 GB, `3bit` on 24 GB, MXFP4 from 32 GB.
+
+- **Formats** (`internal/lowbit`): super blocks of 256 values with an fp16 `d`, sub blocks of 16
+  with a 4 bit `k`, each value an odd level times `d·k` (q2k: ±1, ±3, 2.31 bits a value; q3k: ±1 …
+  ±7, 3.31 bits). The bytes are laid out for NEON: two blocks of 32 share 16 bytes, so that a mask
+  and three shifts give 16 codes in the order of the host's input vector (`at`), and Q3's high
+  bits sit where a shift and `BIT` insert them. A dot product is a TBL for the levels, one for each
+  block's `k`, `MUL`, two `SDOT`s and an `FMLA` by the block's scale: an expert's gate and up
+  (1024 rows of 2048) in 69 µs (q2k) and 84 µs (q3k) on a core of an M2, against MXFP4's 49 µs. Four vectors at once (`Rows4`, a prompt's rows), the rows unpacked once: a prompt of 3199 tokens read in 44.5 s against 58 s a vector at a time (MXFP4: 47.5 s, with its hot experts on the Neural Engine).
+- **Plans** (`experts.ParseLowbitPlan`): `2bit` after Unsloth's UD-IQ2_XXS split of the model (the
+  down projection one step above the gate and up, the later layers higher), with the gate and up of
+  layers 4-7 in q3k and of 28-31 in q2k (`0-3:q2k/q3k,4-7:q3k/q3k,8-23:q2k/q3k,24-27:q3k/q3k,
+  28-31:q2k/q3k,32-39:q3k/q3k`), 11.77 GB; `3bit` every layer in q3k, 13.3 GB. Each group of 4
+  layers' gate and up tried in the other format (`bonsaiai-dev lowbit -reuse`: the packs' matrices
+  copied, a plan in a minute), the perplexity of 12 of the model's own answers against Unsloth's
+  split's 2.70: raised to q3k, layers 0-3 2.66, 4-7 2.63, 8-11 2.66, 12-15 2.65, 16-19 2.63, 20-23
+  2.64; lowered to q2k, 24-27 2.74, 28-31 2.72, 32-35 2.78, 36-39 2.80. The swap of 4-7 and 28-31:
+  2.66, and the docs 11.36 against 11.49 (a second swap, 16-19 and 24-27, no better).
+- **q2i** (`internal/lowbit/q2i.go`, after llama.cpp's IQ2_XS): a group of 8 values (in the
+  vector's order) a pattern of 8 magnitudes (1, 3 or 5) of a table of 512, the ones this model's
+  experts' rows most often round to (`internal/lowbit/gengrid`), its index (9 bits) and 7 signs
+  (the 8th's makes the negatives even) 16 bits; a sub block of 16 a 4 bit `k`, a super block of 256
+  an fp16 `d`: q2k's 74 bytes. On the gate and up of layers 5 and 20, the error weighted by the
+  importance 14-19 % less than q2k's (1024 patterns, 2.44 bits: 30 % less; 256, 2.19 bits: as q2k).
+  Its NEON kernel loads each group's pattern and signs by their index: an expert's gate and up
+  127 µs (q2k 69), four vectors at once 183 µs (q2k 150). `2bit` with q2i for q2k: the perplexity
+  of the model's own answers 2.61 (q2k 2.66), of the docs 11.08 (q2k 11.36, MXFP4 11.10). Encoding
+  is slower (about 50 s a layer's gate and up, q2k 13 s). A pack names its formats (its metadata's
+  plan), which tells q2i from q2k.
+- **Neural Engine's weights** (tried, not adopted): the Gated DeltaNet's `in_proj_qkv` and
+  `in_proj_z` in lut6 or lut4 (Unsloth's Q4_K for them), 0.18 and 0.36 GiB less: the programs
+  of 8 tokens a call 10 % and 16 % slower on the Neural Engine (248.5 and 262.0 ms a call against
+  225.9), the smaller tables' lookups costing more than the bytes save. The parts' time is about
+  0.2 ms a call and the weights at 39 GB/s (GDN 46.5 MB 1.40 ms, the attention's 24.5 MB 0.90 ms
+  and 16.9 MB 0.64 ms): 51 calls a token, one each side of the CPU's experts, cannot be merged.
+- **Weights** (llama.cpp's imatrix): `experts.Stats` sums, per expert, the squares of each column
+  of the inputs of its gate and up and of its down products as the model runs
+  (`Placement.Stats`, `BONSAIAI_DEV=moe.stats=FILE`); a row's error is weighted by the means, with
+  8 rows of the layer's mean added to each expert's. The texts are `experts.CalibTexts`, 17419
+  tokens of this project's English and Japanese docs and Go code.
+- **Making** (`chat.makeLowbit`, a builder): after the programs, the statistics measured with the
+  model prepared with the MXFP4 pack (about 35 minutes on an M2 16 GB), then the release's bf16
+  experts (`llm.HostLowbit`, `qwen4.ReleaseExperts`: the release's directory in the cache, else
+  Hugging Face) encoded a layer at a time (`experts.WriteLowbitPack`, about 13 minutes). Both are
+  entries of the sources (`experts-stats`, `experts-lowbit`): another machine takes the pack
+  alone, without the MXFP4 pack. By hand: `bonsaiai-dev lowbit`.
+
+- **Tried and not adopted** (M2 16 GB, 2026-12-05): each sub block's scale refined by least
+  squares on its codes and `d` searched over a few (llama.cpp's make_qkx): the weighted error of
+  layers 5, 20 and 35 0.2 % less, not worth the encoding's time. The importance measured over 12
+  answers of the model to varied prompts (dialogue, code, arithmetic, translation, 4370 tokens) as
+  well: the perplexity of 12 other answers and the docs 6.18 against 6.20 (MXFP4 5.62). The
+  importance itself counts: without it the weighted error is 8 % (q2k) and 20 % (q3k) more. On the
+  model's own answers 2bit is 10 % above MXFP4, on the docs 3.7 %: what is left is the formats',
+  which a codebook (llama.cpp's i-quants, Unsloth's IQ2_XXS) or more bits would narrow.
+
+Speed-ups since (M2 16 GB, `2bit`, 2026-12-06):
+- **A prompt's experts in the background** (`chain`'s `tier.runMany`): a routed part's experts run
+  on a goroutine of their own in batches of 4 steps (512 rows) while the Neural Engine goes on with
+  the part for the next steps, and then with the next part for the steps whose experts are done,
+  where the two took turns (the CPU at 2.8 cores of 8). A prompt of 3211 tokens read in 35.4 s
+  against 44.0 (`BONSAIAI_DEV=moe.pipe=0` the old way), one of 31418 in 450.7 s against 603.7.
+  Batches of 1, 2, 4 and 8 steps: 39.4, 37.7, 37.7 and 38.9 s (a prompt of 3211 tokens, twice):
+  the stages' fill and drain are small, so stages overlapped across (`decode/wave.go`) would add
+  a few % at most. Experts wired or not while generating: 8.1-8.3 tokens/s either way (the
+  placement's moves of about 1 GB cost nothing seen).
+- **The host's indexer** (`hostindexer.go`): the groups' scores by NEON (4 heads of 128 in one pass
+  over a group's key, `score_arm64.s`) and the budget's threshold by a selection, not a sort:
+  `Choose` at 31K 2.48 → 0.22 ms a layer. Generating after 31418 tokens: 8.4 tokens/s against
+  5.1, as after a short prompt. `Choose` is called a query a goroutine at once: its arrays are a
+  call's own (a `sync.Pool`).
+
+- **Tried, not adopted** (M2 16 GB, `2bit`, 2026-12-06):
+  - *Checking a draft a call (q2), toward the MTP layer's drafts*: the programs of 2 tokens a call
+    for the drafts of the prompt (lookup), at first 6.0-8.3 tokens/s against q1's 7.7-9.3: each call
+    ran its experts on 2 rows and a draft refused ran the call again. Then a call without a draft
+    runs its experts on its row (chain's `stepRows` counts `step_valid`), and the program of 2 tokens
+    outputs the Gated DeltaNet's rows and its windows with the step's rows (`state-rows`), from which
+    the host brings the state to the rows it keeps (`ReplayState`, as Qwen3.5's): code that copies
+    the prompt 9.1 tokens/s against 8.3, prose 7.8 against 8.7 (twice in turn). No better on the
+    whole, so Qwen4's recipe gives no `routed_draft`; the means stay for the MTP layer's drafts,
+    which would need its own 256 experts, the model's 4 streams before the mixer as its input, and
+    the derived checkpoint and the packs again.
+  - *The experts of small weight skipped* (`BONSAIAI_DEV=moe.min-ratio=R`: those under R of the
+    top's weight, the others' weights scaled to the same sum), `2bit`: the perplexity of the model's
+    answers and the docs 2.51 and 11.02 (none skipped), 2.52 and 11.09 (R 0.1), 2.60 and 11.37
+    (0.2), 2.87 and 11.92 (0.3); generating 9.15, 8.98, 9.17 and 9.45 tokens/s. A layer's experts
+    run over the cores, and those skipped are the less used: the time hardly falls.
+  - *A prompt's hot experts on the Neural Engine with the experts in 2 and 3 bits* (the MXFP4
+    pack's `tryRunPrefillNPU`, each row of a lowbit matrix made int8 with a scale of the row): a
+    prompt of 3210 tokens read in 186 s against 36 on the CPU. Making a hot expert's whole
+    matrices int8 costs more than its rows on the CPU (`Rows4`), and with the experts in the
+    background the Neural Engine is the busier side already.
+
+Power and CPU (M2 16 GB, `2bit`; `powermetrics` every 0.5 s, the engine's CPU by `ps` every second,
+memwatch; 2026-12-06): idle 0.71 W; reading a prompt of 3194 tokens (46.6 s) the CPU 10.93 W, the
+Neural Engine 1.00 W, the engine 279 % of a core (the experts' rows on the CPU, the clusters 76 % (E)
+and 86 % (P) active), 164 mJ a prompt token over idle; generating (8.4-8.7 tokens/s) the CPU 4.59 W,
+the Neural Engine 2.03 W, the engine 164 %, 696 mJ a token over idle. The GPU 0 W throughout. The
+memory at most 7.95 GB: the footprint 1.77 GB, the experts wired 3.91 GB, the Neural Engine 2.64 GB.
+
+The plan of now raises the gate and up of layers 16-23 to q3k as well (`0-3:q2i/q3k,4-7:q3k/q3k,
+8-15:q2i/q3k,16-27:q3k/q3k,28-31:q2i/q3k,32-39:q3k/q3k`, 12.31 GB): the model's own answers 2.53 and
+the docs 11.00 (16-19 alone, 12.04 GB: 2.57 and 11.02), generating at 9.9-10.3 tokens/s as the plan
+of 11.77 GB did (10.0-10.4, in turn on an M2 16 GB). A needle at 10 % of 31422 tokens found with the
+experts in 2bit (the prompt read in 603.7 s, 5.1 tokens/s after it).
+
+With q2i and the bits moved (11.77 GB), against MXFP4 in turn on the same M2 16 GB: 7.7-10.0
+tokens/s against 7.1-8.2 (6 prompts × 150 tokens). MXFP4's 5.2-5.9 below was with 8 experts brought
+in ahead (`ai/text/engine` did not pass `experts_prefetch` then), and q2k's numbers likewise.
+
+Measured (M2 16 GB, the Neural Engine's programs in lut8 for all):
+
+| experts | size | perplexity (6035 tokens of other text) | generation (6 prompts × 150 tokens) |
+|---|---|---|---|
+| MXFP4 | 17.15 GB | 11.10 | 5.2-5.9 tokens/s |
+| 2bit | 11.77 GB | 11.51 | 7.4-8.3 tokens/s (the first kernel) |
+| q2k/q3k in every layer | 10.70 GB | 11.88 | 9.1-10.0 tokens/s |
 
 ### AMD (IRON, `tools/amd/iron_qwen4.py`)
 
