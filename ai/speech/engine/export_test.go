@@ -30,7 +30,7 @@ func TestSpeechwireExports(t *testing.T) {
 		"decoder/manifest.json": "{}", "encoder/manifest.json": "{}"}
 	cohere := map[string]string{"model.json": `{"kind":"cohere_asr","rows":512,"config":{"hidden":768,"eps":2.3e-10}}`,
 		"decoder/manifest.json": "{}", "encoder/manifest.json": "{}", "subsampler.safetensors": "", "decoder/embed.bin": "",
-		"config.json": "{}", "tokenizer.json": "{}"}
+		"config.json": "{}", "vocab.json": "{}"}
 	dirs := map[string]map[string]string{
 		"speech": speech, "whisper": whisper, "cohere": cohere, "empty": {},
 		"cohere-part":  {"model.json": `{"kind":"cohere_asr"}`, "decoder/manifest.json": "{}", "encoder/manifest.json": "{}"},

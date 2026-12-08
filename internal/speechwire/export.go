@@ -62,7 +62,7 @@ func IsTranscribeExport(dir string) bool {
 	}
 	need := []string{"decoder/manifest.json", "encoder/manifest.json"}
 	if m.Kind == "cohere_asr" {
-		need = append(need, "subsampler.safetensors", "decoder/embed.bin", "config.json", "tokenizer.json")
+		need = append(need, "subsampler.safetensors", "decoder/embed.bin", "config.json", "vocab.json")
 	}
 	for _, f := range need {
 		if _, err := os.Stat(filepath.Join(dir, f)); err != nil {
