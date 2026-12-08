@@ -13,7 +13,8 @@ import (
 )
 
 // HostTables names the tables whose rows the host looks up while it runs m (llm.TokenRow): the
-// token embedding and the tables of the model's TokenInputs (Gemma 4's per-layer embeddings).
+// token embedding and the tables of the model's TokenInputs (Gemma 4's per-layer embeddings), and
+// the tensors of its HostTensors.
 // With them written apart (WriteTables), running a converted model does not need the checkpoint.
 func HostTables(m Model) []string {
 	var names []string
@@ -24,6 +25,9 @@ func HostTables(m Model) []string {
 		for _, lk := range l.TokenInputs() {
 			names = append(names, lk.Table)
 		}
+	}
+	if h, ok := m.(HostTensors); ok {
+		names = append(names, h.HostTensors()...)
 	}
 	slices.Sort(names)
 	return slices.Compact(names)

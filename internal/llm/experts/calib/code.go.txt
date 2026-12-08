@@ -1,0 +1,511 @@
+// Package decode runs a causal model built with a KV cache (llm.Cached, Options.Cache) one step
+// at a time. The cache lives in the program's own input buffers: after each step the new keys,
+// values and convolution windows the program outputs are written into the inputs they belong to,
+// so the next step reads them where they are. The buffers are plain fp16 bytes, so the same code
+// drives Core ML buffers (internal/llm/chain) and the CPU interpreter in tests.
+//
+// A session may drive several programs of the same model that take different numbers of tokens
+// per step and share the cache buffers (Add): a long step to read a prompt, a short one to
+// generate. It can go back to an earlier point of the sequence (Mark, Rewind), so that a prompt
+// sharing a beginning with the last one only reads the rest.
+package decode
+
+import (
+	"fmt"
+	"maps"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+	"unsafe"
+
+	"github.com/shibukawa/bonsaiai"
+	devenv "github.com/shibukawa/bonsaiai/internal/dev"
+	"github.com/shibukawa/bonsaiai/internal/llm"
+	"github.com/shibukawa/bonsaiai/internal/llm/paged"
+	"github.com/shibukawa/bonsaiai/internal/vecops"
+)
+
+// Program is the loaded program: its fp16 input and output buffers by name and their shapes.
+type Program struct {
+	In, Out           map[string][]byte
+	InShape, OutShape map[string][]int
+	// Run computes the outputs from the inputs. Before it, the inputs have been written; after
+	// it, the outputs are read. Sync hooks for device buffers belong in Run.
+	Run func() error
+
+	// A program split at its attention (llm.Paged) has RunPart instead of Run: RunPart(i) runs
+	// part i, its inputs written and its outputs read as Run's. Between part i and i+1 the session
+	// attends for layer Attend[i]: it writes the step's keys and values (kv_k_N_new, kv_v_N_new)
+	// into its own cache, attends attn_q_N over it with Attn and writes the result to the input
+	// attn_o_N. A layer that reuses an earlier layer's keys and values (llm.Paged.PagedKV) attends
+	// over that layer's cache. Context is the longest sequence that cache holds.
+	RunPart func(i int) error
+	Attend  []int
+	Attn    *Attention
+	// Smaller are attention programs over shorter chunks than Attn's, shortest first, each
+	// chunk dividing the next's and Attn's. The session holds its cache in the shortest chunk
+	// that covers the sequence and moves the rows into the next as the sequence passes it: a call
+	// costs a fixed part and a part in proportion to its chunk (on an M3's Neural Engine, with
+	// LFM3-1.7B, 0.50 ms a layer over 1024 positions, 0.63 over 2048, 0.93 over 4096, 1.49 over
+	// 8192), so one chunk that just covers the sequence costs less than one longer and than
+	// several shorter. The two-level attention runs on Attn alone.
+	Smaller []*Attention
+	Context int
+	// NoLogits marks a program that only reads tokens into the caches (llm.Options.KVOnly): its
+	// y is not logits, and a step on it returns none. Its last part computes the keys and values
+	// of layers it does not attend for, which the session writes into its cache.
+	NoLogits bool
+	// Meta is the metadata of the program's parts (llm.ReadMeta), from which the session learns
+	// whether the host applies the logits' soft cap (llm.HostSoftcap).
+	Meta map[string]string
+
+	// Carry and StageIn, of a program split at its attention, let the session run several steps
+	// a stage at a time (Session.Steps). Carry(i) is the inputs that hold what the parts up to
+	// part i, and the attention after it, hand to the parts after for the step's tokens: the
+	// hidden state, the attention's output and whatever else a later part takes from an earlier
+	// one. StageIn(i) names the inputs (In) the programs of part i take.
+	Carry   func(i int) [][]byte
+	StageIn func(i int) []string
+	// RunMany, when not nil, is RunPart(i) for the n steps of a wave: before each run of one of
+	// part i's programs for step c it calls step(c), which writes the step's inputs, and after
+	// it ran(c, inputs, last) with the model inputs that program takes, whose state the session
+	// keeps, and last for the part's last program, when the part's outputs are step c's. It may
+	// run each of the part's programs for every step before the next (each for the steps in
+	// order), which RunPart for a step at a time cannot.
+	RunMany func(i, n int, step func(c int) error, ran func(c int, inputs []string, last bool) error) error
+}
+
+// Buf is a buffer the attention program can be bound to: a chunk of keys or values of the
+// session's cache, or a mask.
+type Buf interface {
+	Bytes() []byte
+	Close() error
+}
+
+// Attention is the program without weights that attends over one chunk of a long cache the
+// session holds (internal/llm/paged), for the tokens per step of the Program it belongs to.
+type Attention struct {
+	// Chunk is the positions of a chunk.
+	Chunk int
+	// Q is the program's input q, and O, M and L its outputs (fp16, internal/llm/paged).
+	Q, O, M, L []byte
+	// NewBuf allocates a buffer of n bytes of zeros that Run can take, in the memory of the
+	// device: the chunks of every program of the session come from the first program's.
+	NewBuf func(n int) (Buf, error)
+	// Run attends Q over the keys k and values v (1, kv_heads, Chunk, head_dim) with the mask
+	// (1, 1, tokens, Chunk), writing O, M and L.
+	Run func(k, v, mask Buf) error
+	// Mass, when not nil, weighs chunks of summaries for the two-level attention (Sparse).
+	Mass *Mass
+}
+
+// Session is the state of one sequence.
+type Session struct {
+	progs   []step            // by tokens per step, shortest first
+	sinks   map[int][]float32 // the attention layers' sinks, by layer (noteSinks)
+	m       llm.Cached
+	kv      []kvCache
+	t       int // cache length
+	hidden  int
+	vocab   int
+	pos     int
+	lookups []llm.TokenInput // the model's inputs looked up per token besides x
+	last    []float32        // h after the last step, if the program outputs it
+	// lastRows is h of each kept token of the last step, when the program outputs it per row
+	lastRows [][]float32
+
+	// of a program split at its attention: the chunks of each long cache the session holds,
+	// by the cache's output (kv_NAME_new), allocated as the sequence reaches them
+	chunks map[string][]Buf
+	chunk  int     // the positions of those chunks now (Program.Smaller)
+	sparse *sparse // the two-level attention (SetSparse), nil when off
+	// indexers are the host's indexers of the layers whose attention they narrow (llm.Indexed,
+	// SetIndexers), by layer
+	indexers map[int]llm.Indexer
+
+	softcap float64 // the soft cap the host applies to the program's logits, 0 for none
+	raw     bool    // return the logits before it (SetRawLogits)
+}
+
+// kvCache is one cache of keys or values: an input kv_NAME, or the chunks kv_NAME_cJ that hold
+// its positions in order (llm.CacheChunks), or chunks the session holds itself (paged).
+type kvCache struct {
+	out      string   // the step's rows, kv_NAME_new
+	parts    []string // the inputs
+	lens     []int
+	total    int
+	long     bool // holds every position of the sequence (not a ring)
+	chunk    int  // of a cache the session holds: the positions of a chunk; 0 otherwise
+	heads, d int
+}
+
+// kvBase gives the cache an input belongs to, kv_NAME for kv_NAME and its chunks kv_NAME_cJ, and
+// the chunk's number (-1 for a cache in one piece).
+func kvBase(name string) (string, int) {
+	if i := strings.LastIndex(name, "_c"); i > 0 {
+		if j, err := strconv.Atoi(name[i+2:]); err == nil {
+			return name[:i], j
+		}
+	}
+	return name, -1
+}
+
+// newOutput is the output that gives the step's rows of a cache input.
+func newOutput(name string) string {
+	if strings.HasPrefix(name, "kv_") {
+		base, _ := kvBase(name)
+		return base + "_new"
+	}
+	return name + "_new"
+}
+
+type step struct {
+	p Program
+	q int
+	// of a program split at its attention: the masks of the step's chunks and the merge
+	merge *paged.Merge
+	zero  Buf          // a mask that hides nothing, for the chunks before the step
+	chunk int          // the positions of the masks' chunks (setChunk)
+	masks map[int]Buf  // by chunk, those the step's tokens fall in
+	spare []Buf        // allocated masks not in use this step
+	o     [3][]float32 // the attention's outputs o, m, l, decoded
+	res   []float32    // the merged attention
+	sp    *sparseStep  // of the two-level attention, made on its first call
+	hide  []byte       // a mask's row that hides every position of a chunk (stepMasks)
+	// imasks are a layer's masks by chunk, narrowed by its indexer (indexMasks), made again for
+	// each such layer; gather the keys, values and mask a token's chosen positions are gathered
+	// into, by the chunk of the attention program they fit (attendGathered)
+	imasks []Buf
+	gather map[int][3]Buf
+	carry  int // the most bytes a stage hands on (Program.Carry), 0 until asked
+}
+
+// New checks the program's inputs and outputs and starts an empty sequence.
+func New(p Program, m llm.Cached) (*Session, error) {
+	x, ok := p.InShape["x"]
+	if !ok || len(x) != 3 {
+		return nil, fmt.Errorf("decode: no input x (1, q, hidden)")
+	}
+	y, ok := p.OutShape["y"]
+	if !ok || len(y) < 3 || len(y) > 4 || y[1] != rows(p) || p.NoLogits {
+		return nil, fmt.Errorf("decode: no output y (1, q, vocab)")
+	}
+	vocab := y[2]
+	if len(y) == 4 {
+		vocab *= y[3] // folded into rows (logitsShape)
+	}
+	s := &Session{progs: []step{{p: p, q: x[1]}}, m: m, hidden: x[2], vocab: vocab}
+	s.softcap = llm.HostSoftcap(p.Meta)
+	if l, ok := m.(llm.TokenInputs); ok {
+		s.lookups = l.TokenInputs()
+	}
+	if l, ok := m.(llm.ContextInputs); ok {
+		// rows the caller computes from the tokens before as well, written as the lookups are
+		s.lookups = append(s.lookups, l.ContextInputs()...)
+	}
+	if err := s.checkLookups(p); err != nil {
+		return nil, err
+	}
+	var err error
+	if s.kv, s.t, err = caches(p); err != nil {
+		return nil, err
+	}
+	if p.RunPart != nil {
+		if _, ok := m.(llm.Paged); !ok {
+			return nil, fmt.Errorf("decode: the program is split at its attention, the model cannot be")
+		}
+		s.chunks = map[string][]Buf{}
+		s.chunk = s.chunkFor(0)
+		for i := range s.kv {
+			if s.kv[i].chunk > 0 {
+				s.kv[i].chunk = s.chunk
+			}
+		}
+		if err := s.progs[0].checkPaged(s); err != nil {
+			return nil, err
+		}
+	}
+	s.Reset()
+	return s, nil
+}
+
+// checkPaged checks a program split at its attention and makes its step's buffers.
+func (st *step) checkPaged(s *Session) error {
+	p := st.p
+	if p.Attn == nil || p.Attn.NewBuf == nil || p.Attn.Run == nil || p.Attn.Chunk <= 0 {
+		return fmt.Errorf("decode: a program split at its attention has no attention program")
+	}
+	if p.Attn.Chunk < st.q {
+		return fmt.Errorf("decode: chunks of %d for %d tokens per step", p.Attn.Chunk, st.q)
+	}
+	for i, a := range p.Smaller {
+		next := p.Attn
+		if i+1 < len(p.Smaller) {
+			next = p.Smaller[i+1]
+		}
+		switch {
+		case a == nil || a.Run == nil:
+			return fmt.Errorf("decode: attention program %d of the shorter chunks is missing", i)
+		// the last may be of Attn's chunk: the program for the sequence in one chunk
+		// (paged.Single), Attn the one over several
+		case a.Chunk < st.q || a.Chunk > next.Chunk || a.Chunk == next.Chunk && next != p.Attn || next.Chunk%a.Chunk != 0:
+			return fmt.Errorf("decode: a shorter chunk of %d before %d, for %d tokens per step: each must divide the next and hold a step", a.Chunk, next.Chunk, st.q)
+		case len(a.Q) != len(p.Attn.Q) || len(a.O) != len(p.Attn.O) || len(a.M) != len(p.Attn.M) || len(a.L) != len(p.Attn.L):
+			return fmt.Errorf("decode: the attention program over chunks of %d does not take the queries of the one over %d", a.Chunk, p.Attn.Chunk)
+		}
+	}
+	var heads, d int
+	one := false
+	for _, layer := range p.Attend {
+		src := s.kvLayer(layer)
+		if src != layer && !slices.Contains(p.Attend, src) || src > layer {
+			return fmt.Errorf("decode: layer %d attends over the cache of layer %d, which the program does not attend for before it", layer, src)
+		}
+		for _, name := range []string{fmt.Sprintf("kv_k_%d_new", src), fmt.Sprintf("kv_v_%d_new", src)} {
+			c := s.cache(name)
+			if c == nil || c.chunk == 0 {
+				return fmt.Errorf("decode: the program attends for layer %d but has no output %s", layer, name)
+			}
+		}
+		qs, ok := p.OutShape[fmt.Sprintf("attn_q_%d", layer)]
+		if !ok || len(qs) != 4 || qs[2] != st.q && (qs[2] != 1 || rows(p) != 1) {
+			// 1 row: a layer after which only the last token's row is needed (llm.Options.LastRow)
+			return fmt.Errorf("decode: no output attn_q_%d (1, heads, %d, head_dim)", layer, st.q)
+		}
+		if ts, ok := p.InShape[fmt.Sprintf("attn_ot_%d", layer)]; ok {
+			if want := []int{1, qs[2], qs[1], qs[3]}; !slices.Equal(ts, want) {
+				return fmt.Errorf("decode: input attn_ot_%d has shape %v, want %v", layer, ts, want)
+			}
+		} else if os := p.InShape[fmt.Sprintf("attn_o_%d", layer)]; !slices.Equal(os, qs) {
+			return fmt.Errorf("decode: input attn_o_%d has shape %v, want %v", layer, os, qs)
+		}
+		heads, d = qs[1], qs[3]
+		if qs[2] < st.q {
+			one = true
+		} else if one {
+			return fmt.Errorf("decode: layer %d attends for every row after a layer of the last row alone", layer)
+		}
+	}
+	if len(p.Attend) == 0 && !p.NoLogits {
+		return fmt.Errorf("decode: a program split at its attention attends for no layer")
+	}
+	if len(p.Attend) > 0 && (2*heads*st.q*d != len(p.Attn.Q) || len(p.Attn.O) != len(p.Attn.Q) || 2*heads*st.q != len(p.Attn.M) || len(p.Attn.L) != len(p.Attn.M)) {
+		return fmt.Errorf("decode: the attention program does not take %d heads of %d for %d tokens", heads, d, st.q)
+	}
+	st.merge = paged.NewMerge(heads*st.q, d)
+	st.o = [3][]float32{make([]float32, heads*st.q*d), make([]float32, heads*st.q), make([]float32, heads*st.q)}
+	st.res = make([]float32, heads*st.q*d)
+	return st.setChunk(s.chunk)
+}
+
+// setChunk makes the step's masks for chunks of c positions.
+func (st *step) setChunk(c int) error {
+	for _, b := range st.ownBufs() {
+		if b != nil {
+			b.Close()
+		}
+	}
+	st.spare, st.masks, st.zero, st.chunk, st.imasks, st.gather = nil, map[int]Buf{}, nil, c, nil, nil
+	var err error
+	st.zero, err = st.p.Attn.NewBuf(2 * st.q * c)
+	return err
+}
+
+// attention is the program's attention program over chunks of c positions.
+func (p Program) attention(c int) *Attention {
+	for _, a := range p.Smaller {
+		if a.Chunk == c {
+			return a
+		}
+	}
+	return p.Attn
+}
+
+// chunkFor is the shortest chunk of the session's attention programs that holds n positions, or
+// the longest.
+func (s *Session) chunkFor(n int) int {
+	p := s.progs[0].p
+	for _, a := range p.Smaller {
+		if a.Chunk >= n {
+			return a.Chunk
+		}
+	}
+	return p.Attn.Chunk
+}
+
+// fit moves the cache the session holds into the shortest chunk of its attention programs
+// (Program.Smaller) that holds the sequence's n positions, before a step or rows written up to
+// n: a longer one as the sequence grows, a shorter one after it went back (Reset, Rewind,
+// Truncate). The rows keep their positions; when the chunks get shorter only those before n
+// move, which are all a step after it reads.
+func (s *Session) fit(n int) error {
+	if s.chunks == nil {
+		return nil
+	}
+	want := s.chunkFor(n)
+	if want == s.chunk {
+		return nil
+	}
+	for i := range s.kv {
+		c := &s.kv[i]
+		if c.chunk == 0 {
+			continue
+		}
+		old := s.chunks[c.out]
+		end := len(old) * c.chunk // every row held, into longer chunks
+		if want < c.chunk {
+			end = min(end, n) // within the first chunk
+		}
+		var moved []Buf
+		row := 2 * c.d
+		for pos := 0; pos < end; {
+			j, k := pos/c.chunk, pos/want
+			run := min(c.chunk-pos%c.chunk, want-pos%want, end-pos)
+			if j < len(old) && old[j] != nil {
+				for len(moved) <= k {
+					moved = append(moved, nil)
+				}
+				if moved[k] == nil {
+					b, err := s.progs[0].p.Attn.NewBuf(2 * c.heads * want * c.d)
+					if err != nil {
+						return fmt.Errorf("decode: a chunk of the cache: %w", err)
+					}
+					moved[k] = b
+				}
+				src, dst := old[j].Bytes(), moved[k].Bytes()
+				so, do := pos%c.chunk, pos%want
+				for h := range c.heads {
+					copy(dst[(h*want+do)*row:(h*want+do+run)*row], src[(h*c.chunk+so)*row:(h*c.chunk+so+run)*row])
+				}
+			}
+			pos += run
+		}
+		for _, b := range old {
+			if b != nil {
+				b.Close()
+			}
+		}
+		s.chunks[c.out] = moved
+		c.chunk = want
+	}
+	return s.setChunk(want)
+}
+
+// setChunk records the chunk of the cache the session holds and makes its steps' masks for it.
+func (s *Session) setChunk(c int) error {
+	s.chunk = c
+	for i := range s.kv {
+		if s.kv[i].chunk > 0 {
+			s.kv[i].chunk = c
+		}
+	}
+	for i := range s.progs {
+		if s.progs[i].p.RunPart != nil {
+			if err := s.progs[i].setChunk(c); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// kvLayer is the layer whose cache the attention of layer attends over (llm.Paged.PagedKV).
+func (s *Session) kvLayer(layer int) int {
+	return s.m.(llm.Paged).PagedKV(layer)
+}
+
+// cache returns the cache whose step rows are the output out, or nil.
+func (s *Session) cache(out string) *kvCache {
+	for i := range s.kv {
+		if s.kv[i].out == out {
+			return &s.kv[i]
+		}
+	}
+	return nil
+}
+
+// caches gathers the program's KV cache inputs into caches, and gives the longest's length. For
+// a program split at its attention, the step outputs kv_NAME_new without an input are caches the
+// session holds (in chunks of Attn.Chunk), and the length is Context.
+func caches(p Program) ([]kvCache, int, error) {
+	var kv []kvCache
+	t := 0
+	chunks := map[string]map[int]string{}
+	for name, sh := range p.InShape {
+		if strings.HasPrefix(name, "kv_") {
+			if len(sh) != 4 {
+				return nil, 0, fmt.Errorf("decode: %s has shape %v, want (1, heads, cache, head_dim)", name, sh)
+			}
+			base, j := kvBase(name)
+			if chunks[base] == nil {
+				chunks[base] = map[int]string{}
+			}
+			chunks[base][j] = name
+		}
+		if cacheInput(name) {
+			if _, ok := p.OutShape[newOutput(name)]; !ok {
+				return nil, 0, fmt.Errorf("decode: input %s has no output %s", name, newOutput(name))
+			}
+		}
+	}
+	for base, parts := range chunks {
+		c := kvCache{out: base + "_new"}
+		names := []string{parts[-1]}
+		if _, whole := parts[-1]; !whole {
+			names = names[:0]
+			for j := range len(parts) {
+				if parts[j] == "" {
+					return nil, 0, fmt.Errorf("decode: the chunks of %s are not %s_c0 to %s_c%d", base, base, base, len(parts)-1)
+				}
+				names = append(names, parts[j])
+			}
+		} else if len(parts) > 1 {
+			return nil, 0, fmt.Errorf("decode: %s is both whole and in chunks", base)
+		}
+		for _, name := range names {
+			c.parts = append(c.parts, name)
+			c.lens = append(c.lens, p.InShape[name][2])
+			c.total += p.InShape[name][2]
+		}
+		sh := p.InShape[names[0]]
+		c.heads, c.d = sh[1], sh[3]
+		kv = append(kv, c)
+		t = max(t, c.total) // the longest cache; shorter ones are rings
+	}
+	if p.RunPart != nil {
+		if p.Attn == nil || p.Context <= 0 {
+			return nil, 0, fmt.Errorf("decode: a program split at its attention needs its attention program and its context")
+		}
+		t = p.Context
+		for name, sh := range p.OutShape {
+			base, ok := strings.CutSuffix(name, "_new")
+			if !ok || !strings.HasPrefix(name, "kv_") || chunks[base] != nil {
+				continue
+			}
+			if len(sh) != 4 {
+				return nil, 0, fmt.Errorf("decode: %s has shape %v, want (1, heads, q, head_dim)", name, sh)
+			}
+			kv = append(kv, kvCache{out: name, total: t, long: true, chunk: p.Attn.Chunk, heads: sh[1], d: sh[3]})
+		}
+	}
+	if t == 0 {
+		return nil, 0, fmt.Errorf("decode: the program has no KV cache inputs (kv_*)")
+	}
+	for i := range kv {
+		if kv[i].chunk == 0 && kv[i].total == t {
+			kv[i].long = true
+		}
+	}
+	slices.SortFunc(kv, func(a, b kvCache) int { return strings.Compare(a.out, b.out) })
+	return kv, t, nil
+}
+
+// SetInputF16 copies b, fp16 values, into the input name of every program of the session that
+// has it: an input the session neither holds (llm.CacheInput) nor writes each step (x, the token
+// lookups, last and StepInputs'), which then stays as set across steps, marks and rewinds, until
+// set again. Whisper's decoder takes its cross attention's keys and values of a clip this way.
+func (s *Session) SetInputF16(name string, b []byte) error {
+	if name == "x" || name == "last" || cacheInput(name) {
+		return fmt.Errorf("decode: th

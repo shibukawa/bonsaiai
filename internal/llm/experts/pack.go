@@ -32,7 +32,12 @@ const PackAlign = 16384
 
 // WritePack writes the pack of rec (its layers' tensors, read from rec.Checkpoint) into dir as
 // PackFile, through a temporary file, so that one cut off is never taken for whole.
-func WritePack(rec *HostRecord, dir string) error {
+func WritePack(rec *HostRecord, dir string) error { return writePack(rec, dir, nil, nil) }
+
+// writePack is WritePack with the tensors replace gives (ok) in place of the checkpoint's, a
+// layer's tensors of the names it returns ("" for none) when it is not nil, and meta added to the
+// pack's metadata.
+func writePack(rec *HostRecord, dir string, replace func(l int, name string) (out safetensors.Out, ok bool, err error), meta map[string]string) error {
 	files := map[string]*safetensors.File{}
 	defer func() {
 		for _, f := range files {
@@ -45,6 +50,18 @@ func WritePack(rec *HostRecord, dir string) error {
 		for _, name := range []string{n.GateUpBlocks, n.GateUpScales, n.DownBlocks, n.DownScales, n.GateUpBias, n.DownBias, n.Router, n.RouterBias, n.Norm} {
 			if name == "" {
 				continue
+			}
+			if replace != nil {
+				o, ok, err := replace(l, name)
+				if err != nil {
+					return err
+				}
+				if ok {
+					if o.Name != "" {
+						out = append(out, o)
+					}
+					continue
+				}
 			}
 			path, err := shardOf(rec.Checkpoint, name)
 			if err != nil {
@@ -70,6 +87,7 @@ func WritePack(rec *HostRecord, dir string) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	meta := map[string]string{"format": "bonsaiai-experts", "version": fmt.Sprint(PackVersion), "act": rec.Act.Kind}
-	return safetensors.WriteAligned(filepath.Join(dir, PackFile), out, meta, PackAlign)
+	m := map[string]string{"format": "bonsaiai-experts", "version": fmt.Sprint(PackVersion), "act": rec.Act.Kind}
+	maps.Copy(m, meta)
+	return safetensors.WriteAligned(filepath.Join(dir, PackFile), out, m, PackAlign)
 }

@@ -21,6 +21,7 @@ import (
 	"github.com/shibukawa/bonsaiai/ai/text/internal/bridge"
 	"github.com/shibukawa/bonsaiai/internal/airole"
 	"github.com/shibukawa/bonsaiai/internal/chat"
+	"github.com/shibukawa/bonsaiai/internal/llm/decode"
 	"github.com/shibukawa/bonsaiai/internal/llm/experts"
 	"github.com/shibukawa/bonsaiai/internal/mem"
 	"github.com/shibukawa/bonsaiai/internal/staticembed"
@@ -335,6 +336,8 @@ func (e kindError) Unwrap() []error { return []error{e.kind, e.err} }
 //	experts_key  the name of the app's counts of the experts a mixture of experts runs (default:
 //	             the role's name; off: none)
 //	sparse       off reads the whole cache on every call of a model split at its attention
+//	kv           the format a model with an indexer (Qwen4-35B-A3B) holds its caches in on the
+//	             host: f16, int8 or int4 (default: models.yaml's kv for the memory it runs as)
 
 // prepareEngine makes a chat model ready as bonsaiai-chat does on its first run, with the same
 // programs for the same NPU, so that what one prepared the other uses.
@@ -396,7 +399,7 @@ func prepareEngine(e airole.PrepareEnv) (f airole.Files, err error) {
 	c, err := chat.Prepare(e.Ctx, chat.Setup{Dir: e.Dir, Repo: m.Source(), Arch: m.Arch, Name: e.Base.Name,
 		Context: m.Run.Context, Paged: m.Run.Paged, Shortest: shortest, Prefill: m.Run.Prefill, Format: m.Run.Format,
 		Codes: set["codes"], CodesHash: m.Run.Codes, FormatFor: split(set["format_for"]),
-		Draft: draft, MTP: cmp.Or(set["mtp"], chat.MTPAuto), Tiers: tiers, Backend: e.NPU.Device, Log: e.Log})
+		Draft: draft, MTP: cmp.Or(set["mtp"], chat.MTPAuto), Tiers: tiers, Backend: e.NPU.Device, Experts: m.Run.Experts, Log: e.Log})
 	if err != nil {
 		return f, err
 	}
@@ -416,6 +419,12 @@ func prepareEngine(e airole.PrepareEnv) (f airole.Files, err error) {
 	}
 	f.SetValue("name", cmp.Or(c.Name, e.Base.Name))
 	f.SetValue("backend", c.Backend)
+	if c.ExpertsPack != "" {
+		f.Set("experts_pack", c.ExpertsPack)
+	}
+	if m.Run.KV != "" {
+		f.SetValue("kv", m.Run.KV) // the format of its caches on the host, for the memory it runs as
+	}
 	f.SetValue("recipe", chat.RecipeFingerprint(cmp.Or(c.Name, e.Base.Name), c.Backend)) // chat.CurrentRecipe
 	if c.Rotated {
 		f.SetValue("rotated", "true")
@@ -439,7 +448,13 @@ func loadEngine(ctx context.Context, f airole.Files, e airole.LoadEnv, role stri
 		Vision: f.Paths["vision"], Audio: f.Paths["audio"], Rotated: f.Values["rotated"] == "true",
 		ModelConfig: f.Path("config"), Weights: f.Path("weights"), Tokenizer: f.Path("tokenizer"),
 		Name: f.Values["name"], Backend: f.Values["backend"], CacheDir: e.Cache, Log: e.Log,
-		PromptDir: chat.PromptStore(set["prompt_cache"], e.Cache), Idle: idle, Dense: set["sparse"] == "off"}
+		PromptDir: chat.PromptStore(set["prompt_cache"], e.Cache), Idle: idle, Dense: set["sparse"] == "off",
+		ExpertsPack: f.Path("experts_pack")}
+	kv, err := decode.ParseKVFormat(cmp.Or(set["kv"], f.Values["kv"]))
+	if err != nil {
+		return nil, fmt.Errorf("text: kv: %w", err)
+	}
+	c.KV = kv
 	n, _ := strconv.Atoi(f.Values["tiers"])
 	for i := range n {
 		c.Tiers = append(c.Tiers, f.Paths["tier"+strconv.Itoa(i)])
@@ -466,7 +481,7 @@ func expertsPlacement(m chat.Model, idle time.Duration, key string) experts.Plac
 	if idle <= 0 {
 		idle = -1 // never
 	}
-	p := experts.Placement{Core: m.ExpertsCore, Idle: idle, Ceiling: filepath.Join(chat.ModelDir(m), "experts-usage", "ceiling")}
+	p := experts.Placement{Core: m.ExpertsCore, Prefetch: m.ExpertsPrefetch, Idle: idle, Ceiling: filepath.Join(chat.ModelDir(m), "experts-usage", "ceiling")}
 	if key != "off" {
 		p.Usage = chat.ExpertsUsage(chat.ModelDir(m), key)
 	}

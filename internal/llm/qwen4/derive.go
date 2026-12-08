@@ -44,15 +44,20 @@ var deriveFiles = map[string]string{
 }
 
 // dropped are what DeriveMXFP4 leaves out of the text model: the n-gram table and its buffers
-// (written to NGramFile instead), and the sparse attention's indexer, which the programs do not
-// read (Config.Tensors).
-var dropped = regexp.MustCompile(`\.ple\.ple_embedding\.|\.self_attn\.indexer\.`)
+// (written to NGramFile instead).
+//
+// DeriveVersion is that of what DeriveMXFP4 writes (llm.DeriveVersioned): 2 keeps the sparse
+// attention's indexer (self_attn.indexer.*, the programs split at their attention compute its
+// queries and keys, the host its choice), which 1 left out.
+func (c *Config) DeriveVersion() int { return 2 }
+
+var dropped = regexp.MustCompile(`\.ple\.ple_embedding\.`)
 
 // DeriveMXFP4 writes into out a checkpoint of a Qwen4-MoE model whose experts are MXFP4, as
 // Qwen3.6's (internal/llm/qwen35's DeriveMXFP4: a layer's gate_up_proj and down_proj become
 // gpt-oss's tensors, the gate's and the up projection's rows interleaved), and the n-gram table
-// beside it (NGramFile, WriteNGramTable). The vision encoder, the multi-token prediction layer,
-// the indexer and the n-gram table's shards are left out: of the release's 114 GB, the experts'
+// beside it (NGramFile, WriteNGramTable). The vision encoder, the multi-token prediction layer
+// and the n-gram table's shards are left out: of the release's 114 GB, the experts'
 // 64 GB become 17 and the table's 41 become 10.9.
 //
 // It writes a file a layer and one of the rest, each whole or not at all, skips the files there
@@ -184,7 +189,7 @@ func DeriveMXFP4(src qwen35.Source, from, out string, log io.Writer) error {
 		return err
 	}
 	cfg[DeriveKey] = map[string]any{"from": from, "experts": "mxfp4 (gate and up interleaved, the gate the even rows; bonsaiai-dev mxfp4)",
-		"dropped": []string{"model.visual.", "mtp.", "ple.ple_embedding. (in " + NGramFile + ")", "self_attn.indexer."}}
+		"dropped": []string{"model.visual.", "mtp.", "ple.ple_embedding. (in " + NGramFile + ")"}}
 	cb, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
 		return err
