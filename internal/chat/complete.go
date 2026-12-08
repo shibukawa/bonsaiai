@@ -28,7 +28,7 @@ func (e *Engine) Complete(ctx context.Context, msgs []Message, tools []Tool, o O
 		return c, err
 	}
 	var gen []int32
-	req := Request{Prompt: ids, MaxTokens: maxTokens, Sampling: s, Think: e.ThinkLimit(thinkBudget, thinking)}
+	req := Request{Prompt: ids, MaxTokens: maxTokens, Sampling: s, Think: e.ThinkLimit(thinkBudget, thinking, len(tools) > 0)}
 	c.Stats, err = e.Generate(ctx, req, func(sofar []int32) (bool, error) {
 		gen = sofar
 		if emit != nil {

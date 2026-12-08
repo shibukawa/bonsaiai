@@ -883,13 +883,17 @@ type ThinkLimit struct {
 
 // ThinkLimit bounds the thinking of a request to budget tokens (0, or a model without thinking
 // tokens: none), with the template's tokens; inside says the prompt ends inside the thinking
-// (Template.Render).
-func (e *Engine) ThinkLimit(budget int, inside bool) ThinkLimit {
+// (Template.Render), and tools that the request offers tools: the sentence that ends the thinking
+// then says to call one or answer (thinkOverTools).
+func (e *Engine) ThinkLimit(budget int, inside, tools bool) ThinkLimit {
 	o, c, ok := e.thinkTokens()
 	if budget <= 0 || !ok {
 		return ThinkLimit{}
 	}
 	_, _, end := e.Template.Think()
+	if tools {
+		end = strings.Replace(end, thinkOver, thinkOverTools, 1)
+	}
 	return ThinkLimit{Budget: budget, Open: o, Close: c, End: e.Tok.Encode(end), Inside: inside}
 }
 
@@ -958,6 +962,9 @@ func (e *Engine) Generate(ctx context.Context, r Request, emit func(gen []int32)
 	logits, err := e.prefill(ctx, r.Prompt, &st)
 	if err != nil {
 		return st, err
+	}
+	if len(logits) == 0 {
+		return st, fmt.Errorf("%w after the prompt", errEmptyLogits)
 	}
 	st.Prefill = time.Since(t0)
 	seed := cmp.Or(r.Seed, rand.Uint64())
@@ -1109,8 +1116,14 @@ func (e *Engine) Generate(ctx context.Context, r Request, emit func(gen []int32)
 		if len(drafts) == 0 {
 			single := len(toks) == 1
 			t0 := time.Now()
+			g := e.logitsQ()
 			for len(toks) > 0 {
 				n := min(len(toks), e.sess.Q())
+				if g > 0 && len(toks) > g {
+					// the program that reads prompts gives no logits: the last tokens (of
+					// think.End) go through the one that generates, as a prompt's do (prefill)
+					n = min(len(toks)-g, e.sess.Q())
+				}
 				if logits, err = e.step(toks[:n]); err != nil {
 					return st, err
 				}
@@ -1120,6 +1133,9 @@ func (e *Engine) Generate(ctx context.Context, r Request, emit func(gen []int32)
 			if pol != nil && single {
 				pol.stepped(time.Since(t0))
 			}
+			if len(logits) == 0 {
+				return st, fmt.Errorf("%w after %d tokens generated", errEmptyLogits, len(gen))
+			}
 			next = r.pick(own(logits), gen, rng)
 			continue
 		}
@@ -1127,21 +1143,29 @@ func (e *Engine) Generate(ctx context.Context, r Request, emit func(gen []int32)
 		// before it, and the token picked where they part (or after the last) is the next
 		st.Drafted += len(drafts)
 		var picked int32
+		empty := false
 		t0 := time.Now()
 		kept, err := e.speculate(append(toks, drafts...), func(row func(i int) []float32) int {
 			seen := gen
-			for i, d := range drafts {
-				picked = r.pick(row(i), seen, rng)
-				if picked != d {
+			for i := range len(drafts) + 1 {
+				l := row(i)
+				if len(l) == 0 {
+					empty = true
 					return i + 1
 				}
-				seen = append(seen, d)
+				picked = r.pick(l, seen, rng)
+				if i == len(drafts) || picked != drafts[i] {
+					return i + 1
+				}
+				seen = append(seen, drafts[i])
 			}
-			picked = r.pick(row(len(drafts)), seen, rng)
 			return len(drafts) + 1
 		})
 		if err != nil {
 			return st, err
+		}
+		if empty {
+			return st, fmt.Errorf("%w after %d tokens generated (a check of drafts)", errEmptyLogits, len(gen))
 		}
 		st.Calls++
 		st.Accepted += kept - 1
@@ -1162,6 +1186,11 @@ func (e *Engine) Generate(ctx context.Context, r Request, emit func(gen []int32)
 		next = picked
 	}
 }
+
+// errEmptyLogits is Generate's refusal to pick a token where the session gave no logits: a step
+// read by a program that gives none (llm.Options.KVOnly) was the last before a pick. Picked from
+// none, the token was 0 (Gemma 4's <pad>), and the answer went on from it as if the model's.
+var errEmptyLogits = errors.New("chat: no logits to pick the next token from")
 
 // logitsQ is, when the tier's program that reads prompts gives no logits (llm.Options.KVOnly),
 // the most tokens a call of those that do reads; otherwise 0.

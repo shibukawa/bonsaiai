@@ -161,7 +161,11 @@ M1 16 GB, Core ML, `--prefill off`, temp 0, tokens/s (accepted / drafted), with 
   the thinking), after `Budget` tokens without closing, the template's `End` (a "no more time"
   sentence plus the close mark; `Template.Think`; LFM3 `</think>`, Gemma 4 `<channel|>`) is fed as
   if the model generated it, Q tokens per `step`. The fed tokens go to `emit`, so streams see the
-  close.
+  close. A request that offers tools gets a sentence that says to call one or answer: after "must
+  answer now" a small model says in words that its work is done, in the middle of it.
+- Where the program that reads prompts gives no logits (`-kv`), the last tokens of `End` go
+  through the one that generates, as a prompt's do: the token after `End` needs logits.
+  `Generate` fails rather than pick a token from none (it picked 0, Gemma 4's `<pad>`).
 - If the model opens `<think>` by itself in no-think mode, the same budget counts from the open
   mark.
 - Why: an OpenCode title request (587 tokens, no tools) thought 3440 tokens for 226 s while the
