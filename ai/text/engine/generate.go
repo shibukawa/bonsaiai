@@ -59,7 +59,7 @@ func generate(ctx context.Context, e *chat.Engine, msgs []chat.Message, tools []
 	if err != nil {
 		return a, err
 	}
-	req.Prompt, req.Think = ids, e.ThinkLimit(budget, thinking)
+	req.Prompt, req.Think = ids, e.ThinkLimit(budget, thinking, len(tools) > 0)
 	hold := 0 // the text held back while it may become a stop text
 	for _, st := range stops {
 		hold = max(hold, len(st)-1)
