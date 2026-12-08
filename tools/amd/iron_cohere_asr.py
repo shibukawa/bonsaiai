@@ -564,17 +564,35 @@ def write_safetensors(path: Path, tensors: dict) -> None:
             f.write(b)
 
 
+VOCAB = "vocab.json"
+
+
+def write_vocab(src: Path, dst: Path) -> None:
+    """The part of tokenizer.json the host decodes with (cohereasr.LoadVocab): the model's type,
+    vocab and byte_fallback, the added tokens and the decoder. Not the merges nor the normalizer
+    (encoding, which the host does not do: its prompt is special tokens), nor the name
+    tokenizer.json, which an export may not hold as text (internal/finish), and which
+    internal/tokenizer could not make binary (its SentencePiece Precompiled normalizer)."""
+    t = json.loads(src.read_text(encoding="utf-8"))
+    m = t["model"]
+    v = dict(model=dict(type=m["type"], vocab=m["vocab"], byte_fallback=m.get("byte_fallback", False)),
+             added_tokens=[dict(id=a["id"], content=a["content"], special=a.get("special", False)) for a in t.get("added_tokens", [])],
+             decoder=t["decoder"])
+    dst.write_text(json.dumps(v, ensure_ascii=False, separators=(",", ":"), sort_keys=True) + "\n", encoding="utf-8")
+
+
 def write_tables(out: Path, w, root: Path) -> None:
     """decoder/embed.bin (the token embeddings, bf16 rows, which the host looks up),
-    subsampler.safetensors (the host's convolutions) and the files the host reads of the
-    checkpoint."""
+    subsampler.safetensors (the host's convolutions), vocab.json (write_vocab) and the
+    checkpoint's settings the host reads."""
     e = w[DEC_P + "embedding.token_embedding.weight"]
     with open(out / "decoder" / "embed.bin", "wb") as fh:
         for r in range(0, e.shape[0], 8192):
             fh.write(bf(e[r : r + 8192]).tobytes())
     write_safetensors(out / "subsampler.safetensors", {n: f32(w[n]) for n in SUBSAMPLER})
-    for f in ("config.json", "generation_config.json", "tokenizer.json"):
+    for f in ("config.json", "generation_config.json"):
         shutil.copyfile(root / f, out / f)
+    write_vocab(root / "tokenizer.json", out / VOCAB)
 
 
 def encoder_inputs(c: Config, rng, nk: int) -> dict:

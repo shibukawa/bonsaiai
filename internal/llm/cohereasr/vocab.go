@@ -17,7 +17,9 @@ type Vocab struct {
 	ids     map[string]int32
 }
 
-// LoadVocab reads tokenizer.json.
+// LoadVocab reads tokenizer.json, or the part of it an export for AMD's NPU holds (vocab.json of
+// tools/amd/iron_cohere_asr.py: the model's type, vocab and byte_fallback, the added tokens and
+// the decoder).
 func LoadVocab(path string) (*Vocab, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {

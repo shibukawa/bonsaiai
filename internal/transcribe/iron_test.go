@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/shibukawa/bonsaiai/internal/chat"
+	"github.com/shibukawa/bonsaiai/internal/recipe"
 )
 
 // TestConvRows checks the encoder's input of tools/amd/iron_whisper.py: conv1's im2col (bin-major,
@@ -69,5 +70,17 @@ func TestAMDToolOf(t *testing.T) {
 	}
 	if got := AMDToolOf(chat.Model{Name: "x", Repo: "CohereLabs/cohere-transcribe-2.0-nano"}); got != CohereAMDTool {
 		t.Errorf("a Cohere Transcribe checkpoint by its repository: %s", got)
+	}
+}
+
+// An export of iron_cohere_asr.py holds no tokenizer file (recipe.IsTokenizerFile): the build
+// stops at one its recipe's finish does not make binary (internal/finish), and Cohere's
+// tokenizer.json cannot be made binary (its Precompiled normalizer), so the export holds the part
+// the host decodes with as vocab.json.
+func TestCohereIronFilesNoTokenizer(t *testing.T) {
+	for _, f := range cohereIronFiles {
+		if recipe.IsTokenizerFile(f) {
+			t.Errorf("%s is a tokenizer file, which an export may not hold", f)
+		}
 	}
 }

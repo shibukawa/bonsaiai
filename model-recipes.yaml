@@ -879,8 +879,9 @@ models:
       convert: {format: lut8, quant: kmeans-minmax}
     amd:
       # the encoder (its subsampler on the host: internal/llm/cohereasr/subsample.go) and the
-      # decoder of one token, as Whisper's; tokenizer.json stays as it is (cohereasr.LoadVocab
-      # reads it)
+      # decoder of one token, as Whisper's; no finish: the export holds vocab.json, the part of
+      # tokenizer.json the host decodes with (cohereasr.LoadVocab), not tokenizer.json, whose
+      # Precompiled normalizer internal/tokenizer cannot make binary
       version: 1
       script: iron_cohere_asr.py
       args: ["{in}", "{out}"]

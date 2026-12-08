@@ -18,18 +18,22 @@ import (
 )
 
 // Cohere Transcribe on AMD's NPU: the export of tools/amd/iron_cohere_asr.py (NAME.amd-npu2:
-// encoder/, decoder/, subsampler.safetensors, model.json of kind cohere_asr, and the checkpoint's
-// config.json, generation_config.json and tokenizer.json). The host computes a chunk's log mel
-// frames and the encoder's subsampler (cohereasr.Subsampler: the three stride 2 convolutions,
-// whose weights subsampler.safetensors holds), the encoder graph the rest of the encoder and the
-// decoder's cross attention keys and values, which the host copies into the decoder graph's
-// states once a chunk; the decoder graph reads one token's embedding (decoder/embed.bin, looked
-// up here) and its position's rotary angles a call, holds its KV cache in its states and gives
-// the logits. cohere.go's chunking, prompt and decoding run over it as over the converted
-// programs.
+// encoder/, decoder/, subsampler.safetensors, model.json of kind cohere_asr, vocab.json (the part
+// of the checkpoint's tokenizer.json cohereasr.LoadVocab decodes with: an export holds no
+// tokenizer.json, internal/finish) and the checkpoint's config.json and generation_config.json).
+// The host computes a chunk's log mel frames and the encoder's subsampler (cohereasr.Subsampler:
+// the three stride 2 convolutions, whose weights subsampler.safetensors holds), the encoder graph
+// the rest of the encoder and the decoder's cross attention keys and values, which the host
+// copies into the decoder graph's states once a chunk; the decoder graph reads one token's
+// embedding (decoder/embed.bin, looked up here) and its position's rotary angles a call, holds
+// its KV cache in its states and gives the logits. cohere.go's chunking, prompt and decoding run
+// over it as over the converted programs.
 
 // cohereIronFiles are the files of the export besides the graphs' manifests.
-var cohereIronFiles = []string{"subsampler.safetensors", "decoder/embed.bin", "config.json", "tokenizer.json"}
+var cohereIronFiles = []string{"subsampler.safetensors", "decoder/embed.bin", "config.json", cohereVocab}
+
+// cohereVocab is the export's vocabulary (tools/amd/iron_cohere_asr.py's write_vocab).
+const cohereVocab = "vocab.json"
 
 // cohereIronMeta is model.json of an export of tools/amd/iron_cohere_asr.py.
 type cohereIronMeta struct {
@@ -76,7 +80,7 @@ func loadIronCohere(ctx context.Context, dev *bonsaiai.Device, dir string) (*Tra
 	if err != nil {
 		return nil, err
 	}
-	m, err := newCohereModel(cfgRaw, filepath.Join(dir, "tokenizer.json"))
+	m, err := newCohereModel(cfgRaw, filepath.Join(dir, cohereVocab))
 	if err != nil {
 		return nil, err
 	}
