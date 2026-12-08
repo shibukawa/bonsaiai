@@ -91,9 +91,13 @@ type HostStep struct {
 	// expert's rows of the chunk are gathered into slots (moeGatherPlan) and the command run once
 	// for every Slots slots (runMoEGather); left out with its command where the rows form ran.
 	// moe_gather_combine then adds each row's experts' rows to the residual.
-	SlotRows int      `json:"slot_rows,omitempty"`
-	Reads    []Region `json:"reads"`
-	Writes   []Region `json:"writes"`
+	SlotRows int `json:"slot_rows,omitempty"`
+	// qsa (Qwen4's sparse attention, qsa.go): the attention of a full attention layer, its
+	// reads q, the indexer's queries, the keys, the values and the indexer's keys, its write
+	// the heads' output
+	QSA    *QSA     `json:"qsa,omitempty"`
+	Reads  []Region `json:"reads"`
+	Writes []Region `json:"writes"`
 }
 
 // Region is a buffer's place in an argument, and the tensor it holds.

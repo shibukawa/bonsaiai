@@ -21,9 +21,23 @@ of which 8 a token routed on the device, a shared one), with what Qwen4 adds
   sigmoid(signed sqrt(key . q / sqrt(D))) (PleGate) weighing the value, plus silu of a causal
   convolution of their norm whose 4 taps are ``ngram_size`` rows apart: IRON's CausalConv1d of 10
   taps with zeros between (its state a slot per prompt-chunk boundary, as every recurrent state).
-- **Sparse attention**: up to ``indexer_budget + indexer_compress_ratio - 1`` tokens the indexer
-  chooses every token and the attention is the dense causal one, so the export is built for no
-  more (--max-seq-len) and has no indexer.
+- **Sparse attention** (``IndexedAttention``, the full attention layers): the device projects q
+  (normed, turned), k and v as Qwen3.6's gated attention does and the indexer's queries and key
+  (``index_qk_proj``, q8), a call's rows into states (``QSAStates``); the layer has no cache on the
+  device: the host keeps the keys, the values and the indexer's keys (bf16, int8 or int4, in memory
+  it may page). The host (bonsaiai's internal/llm/iron/qsa.go, the step ``qsa``) groups
+  the indexer's keys by ``indexer_compress_ratio``, scores the complete groups for each row, and
+  attends over the ``indexer_budget`` tokens of the best ones and the unfinished group's; up to
+  ``indexer_budget + indexer_compress_ratio - 1`` tokens it chooses all of them (the dense causal
+  attention). The heads' output comes back in a state the gate and o_proj read. The MTP layer's
+  attention stays the device's dense one (drafts only).
+- **State ring** (``--state-ring K``): the recurrent states (the Gated DeltaNet's, its prompt
+  convolution's, the n-gram convolution's) keep K + 1 slots, not one per prompt-chunk boundary
+  (Qwen3.5's ``Checkpoints``: 66 MiB a boundary, 33 GB at 128K): slot 0 the zeros before the
+  sequence, the chunk k's in slot (k - 1) % K + 1. The host gives each call the slots it reads and
+  writes (the values ``ckpt_read``, ``ckpt_write``), which the layers turn into the start and
+  position Qwen3.5's slot formulas take (``ring_call``); it goes back only to the boundaries the
+  ring still holds, or to a mark of its own (the chat engine's).
 - The Gated DeltaNet's gated norm takes sigmoid(z) (``output_gate_type``), where Qwen3.5's takes
   silu(z): its operators are given w with silu(w) = sigmoid(z) (iron_hc's SigmoidAsSilu).
 
@@ -32,6 +46,7 @@ MoEExperts adds one at its down exit, a prompt chunk's host combine one) is a bu
 the experts' output is injected into the streams as the token mixer's is.
 """
 
+import copy
 import dataclasses
 from pathlib import Path
 
@@ -39,14 +54,14 @@ import numpy as np
 from ml_dtypes import bfloat16
 
 import iron
-from iron.lm import CausalConv1d, Linear
+from iron.lm import CausalConv1d, Checkpoints, Linear
 from iron.lm.causal import Decoder
 from iron.operators.copy import Copy
 
 import iron_hc
 import iron_qwen35
 import iron_silu
-from iron_qwen35 import GatedDeltaNet, GatedNorm, Qwen35Config, Qwen35Moe, Qwen35MoeLayer
+from iron_qwen35 import GatedAttention, GatedDeltaNet, GatedNorm, Qwen35Config, Qwen35Moe, Qwen35MoeLayer
 
 NGRAM = "bonsaiai_ngram_rows"  # the device buffer of a call's n-gram rows, which the host fills
 GATES = iron_hc.GATES  # a row of the injection's logits: N used, padded to a column block
@@ -54,6 +69,36 @@ MTP_H = "bonsaiai_mtp_h"  # the model's last streams of the last call's rows, th
 DRAFT_VOCAB = "draft-vocab.json"  # the MTP head's rows (draft_vocab), next to the export's manifest
 # The MTP layer's head: the rows of these tokens (draft_vocab), set by bonsaiai_model; none: all
 MTP_VOCAB = {"ids": None}
+# The recurrent states' ring (--state-ring): K slots after slot 0; 0: a slot per boundary
+RING = {"slots": 0}
+# The MTP layer's cache: its rows, by the positions the host counts from where it began drafting
+# (bonsaiai's chat begins them again past it); at most the context's
+MTP_CACHE = 4096
+
+
+def ring_slots(n: int) -> int:
+    """The slots of a recurrent state: the ring's K + 1, or n (a slot per boundary and slot 0)."""
+    return RING["slots"] + 1 if RING["slots"] else n
+
+
+def ring_state(state: Checkpoints, spare: int = 0) -> Checkpoints:
+    """state with the ring's slots (and spare after them), or state itself without a ring."""
+    if not RING["slots"]:
+        return state
+    shape = tuple(state.slots.shape)
+    return Checkpoints(iron.state((ring_slots(shape[0]) + spare, *shape[1:]), state.slots.dtype), state.chunk)
+
+
+def ring_call(call, chunk: int):
+    """call as a recurrent layer reads it under the ring: start and position such that Qwen3.5's
+    slot formulas ((start - 1) // chunk + 1, position // chunk + 1) give the slots the host chose
+    (ckpt_read, ckpt_write); call itself without a ring."""
+    if not RING["slots"]:
+        return call
+    c = copy.copy(call)
+    c.start = (call.ckpt_read - 1) * chunk + 1
+    c.position = (call.ckpt_write - 1) * chunk
+    return c
 
 
 def draft_vocab(tokenizer_json, n: int, multiple: int = 512) -> list[int]:
@@ -108,6 +153,8 @@ class Qwen4Config(Qwen35Config):
     output_gate_type: str = dataclasses.field(default="silu", kw_only=True)
     indexer_budget: int = dataclasses.field(default=2048, kw_only=True)
     indexer_compress_ratio: int = dataclasses.field(default=4, kw_only=True)
+    indexer_n_heads: int = dataclasses.field(default=4, kw_only=True)
+    indexer_head_dim: int = dataclasses.field(default=256, kw_only=True)
 
     @classmethod
     def from_json(cls, data: dict, source="config.json") -> "Qwen4Config":
@@ -141,6 +188,8 @@ class Qwen4Config(Qwen35Config):
             raise ValueError(f"{source}: output_gate_type {text.get('output_gate_type')!r}")
         if text.get("norm_topk_prob") is False:
             raise ValueError(f"{source}: the chosen experts' weights not renormalized are not built here")
+        if text.get("indexer_kv_heads", 1) != 1:
+            raise ValueError(f"{source}: indexer_kv_heads {text.get('indexer_kv_heads')} (Qwen4's QSA has one)")
         text = {**text, "intermediate_size": text["moe_intermediate_size"],
                 "ple_embed_dim": text.get("ple_embed_dim") or text["hidden_size"],
                 "output_gate_type": text.get("output_gate_type") or text.get("hidden_act", "silu")}
@@ -153,11 +202,11 @@ class Qwen4Config(Qwen35Config):
         super().__post_init__()
         if self.hc_lowrank % 64:
             raise ValueError(f"Qwen4Config: hc_lowrank {self.hc_lowrank} is no whole column blocks")
-
-    @property
-    def dense_context(self) -> int:
-        """The longest context whose attention is the dense causal one (bonsaiai's Config.DenseContext)."""
-        return self.indexer_budget + self.indexer_compress_ratio - 1
+        if self.indexer_budget % self.indexer_compress_ratio:
+            raise ValueError(f"Qwen4Config: indexer_budget {self.indexer_budget} is no whole groups of "
+                             f"{self.indexer_compress_ratio}")
+        if (self.rotary_dim or self.head_dim) > self.indexer_head_dim:
+            raise ValueError(f"Qwen4Config: RoPE on {self.rotary_dim} of the indexer's heads of {self.indexer_head_dim}")
 
     @property
     def ngram_layer(self) -> int:
@@ -279,6 +328,7 @@ class Ple(iron.Graph):
         taps = np.zeros((N * D, 1, T), w.dtype)
         taps[:, 0, ::dil] = w[:, 0, :]
         self.conv = CausalConv1d(c, N * D, T)
+        self.conv.state = ring_state(self.conv.state)
         self.conv._bound = True
         self.conv.weight = iron.param(np.ascontiguousarray(taps))
         self.conv.taps = iron.param(np.ascontiguousarray(taps.reshape(N * D, T).T))
@@ -299,8 +349,116 @@ class Ple(iron.Graph):
         key = iron_hc.norm(key, self.nk, eps, N)
         gates = iron_hc.gate(key, iron_hc.norm(h, self.nq, eps, N), N)
         gv = iron_hc.scale(val, gates, N, raw=True)
-        s = iron_silu.silu(self.conv(iron_hc.norm(gv, self.nc, eps, N), call))
+        s = iron_silu.silu(self.conv(iron_hc.norm(gv, self.nc, eps, N), ring_call(call, c.prefill_chunk)))
         return h + (gv + s)
+
+
+class Indexer(iron.Graph):
+    """Qwen4MoeTextQSAIndexer's weights: ``index_qk_proj`` (the queries' heads, then the key) as two
+    projections, the norms' weights (1 + w) for the host (QSAHost)."""
+
+    def __init__(self, c: Qwen4Config):
+        IH, ID = c.indexer_n_heads, c.indexer_head_dim
+        self.config = c
+        self.index_qk_proj = Linear(c.hidden_size, (IH + 1) * ID, False, precision=c.precision)
+        self.q_layernorm = _norm_holder(ID)
+        self.k_layernorm = _norm_holder(ID)
+
+    def load_state_dict(self, tree, *, path: str = "") -> None:
+        super().load_state_dict(tree, path=path)
+        c = self.config
+        IH, ID = c.indexer_n_heads, c.indexer_head_dim
+        w = _weight(self.index_qk_proj)
+        self.q_proj, self.k_proj = (Linear(c.hidden_size, n, False, precision=c.precision) for n in (IH * ID, ID))
+        for lin, rows in ((self.q_proj, w[: IH * ID]), (self.k_proj, w[IH * ID :])):
+            lin._bound = True
+            lin.weight = iron.param(np.ascontiguousarray(rows).astype(bfloat16))
+        self.q_norm = [float(v) for v in _weight(self.q_layernorm) + 1]
+        self.k_norm = [float(v) for v in _weight(self.k_layernorm) + 1]
+        self.index_qk_proj = self.q_layernorm = self.k_layernorm = None
+
+
+class QSAStates:
+    """The states a full attention layer's host step reads and writes (one set: the layers run in
+    turn): the call's rows of q, of the indexer's queries, of k, of v and of the indexer's key, and
+    the heads' output."""
+
+    def __init__(self, c: Qwen4Config):
+        C, HD = c.prefill_chunk, c.num_attention_heads * c.head_dim
+        KV = c.num_key_value_heads * c.head_dim
+        self.q = iron.state((C, HD), bfloat16, name="qsa_q")
+        self.iq = iron.state((C, c.indexer_n_heads * c.indexer_head_dim), bfloat16, name="qsa_iq")
+        self.k = iron.state((C, KV), bfloat16, name="qsa_k")
+        self.v = iron.state((C, KV), bfloat16, name="qsa_v")
+        self.ik = iron.state((C, c.indexer_head_dim), bfloat16, name="qsa_ik")
+        self.o = iron.state((C, HD), bfloat16, name="qsa_o")
+
+
+class HostKV(iron.Graph):
+    """An indexed layer's cache: none on the device (the host keeps its rows); ``chunk`` as
+    KVCache's, ``attend`` IndexedAttention's for the call."""
+
+    def __init__(self, c: Qwen4Config):
+        self.chunk = c.prefill_chunk
+
+
+class QSAHost:
+    """The host step of a full attention layer (module docstring): ``bonsaiai`` names it for bonsaiai,
+    which runs it in Go (internal/llm/iron/qsa.go) with the call's positions."""
+
+    def __init__(self, c: Qwen4Config, layer: int, indexer: Indexer, scale: float):
+        self.bonsaiai = dict(kind="qsa", layer=layer, qsa=dict(
+            heads=c.num_attention_heads, kv_heads=c.num_key_value_heads, head_dim=c.head_dim,
+            index_heads=c.indexer_n_heads, index_dim=c.indexer_head_dim, budget=c.indexer_budget,
+            compress=c.indexer_compress_ratio, rotary=c.rotary_dim or c.head_dim, theta=float(c.rope_theta),
+            eps=float(c.eps), scale=float(scale), q_norm=indexer.q_norm, k_norm=indexer.k_norm))
+
+    def __call__(self, *args):
+        raise NotImplementedError("qsa runs in bonsaiai (internal/llm/iron/qsa.go), not in IRON's host steps")
+
+
+class IndexedAttention(GatedAttention):
+    """A full attention layer's gated attention whose attention is the sparse one (module
+    docstring): the indexer's projections of x, then GatedAttention's body with the cache's attend
+    replaced by ``_attend`` for the call."""
+
+    def __init__(self, c: Qwen4Config, i: int):
+        super().__init__(c, i)
+        self.indexer = Indexer(c)
+        self.layer_index = i
+        self.qsa_config = c
+
+    def body(self, x, cache, call, angles=None):
+        ind = self.indexer
+        iq, ik = ind.q_proj(x), ind.k_proj(x)
+
+        def attend(call, q, k, v, scale=None):
+            return self._attend(cache, call, q, k, v, iq, ik)
+
+        object.__setattr__(cache, "attend", attend)
+        try:
+            return super().body(x, cache, call, angles)
+        finally:
+            object.__delattr__(cache, "attend")
+
+    def _attend(self, cache, call, q, k, v, iq, ik):
+        """The call's rows of q, k, v and the indexer's queries iq and key ik into the states the
+        host reads; the host's output (rows, heads head_dim)."""
+        import iron_verify
+
+        c = self.qsa_config
+        n, H, D = q.shape
+        G = c.num_key_value_heads
+        st = call.qsa
+        rows = call.prompt and 1 < n <= iron_verify.MAX_ROWS and q.valid.get(0) is None  # a check's
+        for x, dst, w in ((q, st.q, H * D), (k, st.k, G * D), (v, st.v, G * D), (iq, st.iq, None), (ik, st.ik, None)):
+            Copy.step(x if w is None else x.reshape(n, w), dst[:n])
+        scale = self.scaling if self.scaling is not None else D**-0.5
+        iron.on_host(QSAHost(c, self.layer_index, self.indexer, scale), st.q, st.iq, st.k, st.v, st.ik,
+                     writes=(st.o,))
+        if call.prompt and not rows:
+            return st.o[: call.rows]
+        return st.o[:n]
 
 
 class GatedNormSiLUF32(GatedNorm):
@@ -324,13 +482,26 @@ class Qwen4GatedDeltaNet(GatedDeltaNet):
 
     def __init__(self, c: Qwen4Config, fold: bool = False, prompt: bool = False):
         super().__init__(c, fold, prompt)
+        if RING["slots"]:  # the ring's slots, the check's spare ones after them (iron_qwen35's)
+            shape = tuple(self.state.slots.shape)
+            spare = shape[0] - self.verify_base if self.verify_base else 0
+            n = ring_slots(shape[0])
+            self.state = Checkpoints(iron.state((n + spare, *shape[1:]), np.float32), self.state.chunk)
+            if self.verify_base:
+                self.verify_base = n
         self.sigmoid = c.output_gate_type == "sigmoid"
         if self.sigmoid:
             self.norm = GatedNormSiLUF32(c.linear_value_head_dim, c.eps)
 
+    def load_state_dict(self, tree, *, path: str = "") -> None:
+        super().load_state_dict(tree, path=path)
+        if getattr(self, "conv", None) is not None:  # the prompt chunk's convolution (Qwen3.5's)
+            self.conv.state = ring_state(self.conv.state)
+
     def body(self, x, call):
         import iron_verify
 
+        call = ring_call(call, self.state.chunk)
         if not self.sigmoid:
             return super().body(x, call)
         lin = self.in_proj
@@ -351,11 +522,14 @@ class Qwen4Layer(Qwen35MoeLayer):
     """Layer ``i`` on the streams: the n-gram embedding at its layer, then the token mixer and the
     MoE block, each between its gated residual's mix and injection (module docstring)."""
 
-    def __init__(self, c: Qwen4Config, i: int):
+    def __init__(self, c: Qwen4Config, i: int, indexed: bool = True):
         super().__init__(c, i)
         del self.input_layernorm, self.post_attention_layernorm  # the gated residuals norm
         if self.linear_attn is not None:
             self.linear_attn = Qwen4GatedDeltaNet(c, self.fold, self.fold and self.prompt)
+        elif indexed:  # the sparse attention (IndexedAttention), its rows kept by the host
+            self.self_attn = IndexedAttention(c, i)
+            self.cache = HostKV(c)
         self.attn_hyper_connection = Hyper(c, True)
         self.mlp_hyper_connection = Hyper(c, True)
         self.ple = Ple(c) if i == c.ngram_layer else None
@@ -415,8 +589,10 @@ class Qwen4MTP(iron.Graph):
         self.pre_fc_norm_hidden = _norm_holder(N * D)
         self.fc_embedding = Linear(D, D, False, precision=c.precision)
         self.fc_hidden = Linear(D, D, False, precision=c.precision)
-        lc = dataclasses.replace(c, layer_types=tuple(c.layer_types) + ("full_attention",), num_hidden_layers=L + 1)
-        self.layers = [Qwen4Layer(lc, L)]
+        # its cache of MTP_CACHE rows at most: the positions it counts from where drafting began
+        lc = dataclasses.replace(c, layer_types=tuple(c.layer_types) + ("full_attention",), num_hidden_layers=L + 1,
+                                 max_seq_len=min(c.max_seq_len, MTP_CACHE))
+        self.layers = [Qwen4Layer(lc, L, indexed=False)]  # its attention the dense one (drafts)
         self.layers[0].mlp.pooled = False  # its experts all held (not in experts.bin's places)
         self.hyper_connection_mixer = Hyper(c, False)
 
@@ -453,23 +629,47 @@ class Qwen4Moe(Qwen35Moe):
     decoder_class = Qwen4Decoder
     bonsaiai_name = "Qwen4Moe"
 
+    @classmethod
+    def from_checkpoint(cls, path, **kwargs):
+        """Qwen35Moe's, whose body takes the experts' values, and with the state ring the slots'
+        (ckpt_read, ckpt_write: iron_qwen35.moe_class's names and these two)."""
+        if not RING["slots"] or "ckpt_read" in getattr(cls, "_values_made", ()):
+            return super().from_checkpoint(path, **kwargs)
+        from iron.lm.checkpoint import weights_file
+
+        import iron_verify
+
+        layers = cls.default_config(weights_file(path)).num_hidden_layers + (1 if iron_verify.ROWS["mtp"] else 0)
+        made = iron_qwen35.moe_class(cls, layers)
+        names = sorted(made._values_made) + ["ckpt_read", "ckpt_write"]
+        from iron import Carried, Scratchpad
+
+        params = ", ".join(f"{n}: Scratchpad[np.int32] = np.int32(0)" for n in names)
+        src = (
+            "def body(self, ids=None, mtp_ids=None, *, token: Carried[np.int32], position: Carried[np.int32], "
+            "start: Scratchpad[np.int32] = np.int32(0), rows: Scratchpad[np.int32] = np.int32(1), "
+            f"rope_start: Scratchpad[np.int32] = np.int32(0), {params}):\n"
+            "    values = dict(" + ", ".join(f"{n}={n}" for n in names) + ")\n"
+            "    return self.moe_body(values, ids=ids, mtp_ids=mtp_ids, token=token, position=position, start=start, "
+            "rows=rows, rope_start=rope_start)\n"
+        )
+        ns = dict(Carried=Carried, Scratchpad=Scratchpad, np=np)
+        exec(src, ns)
+        ring = type(cls.__name__, (cls,), dict(body=ns["body"], _values_made=frozenset(names)))
+        return ring.from_checkpoint(path, **kwargs)
+
     def __init__(self, config: Qwen4Config, weights):
-        if config.max_seq_len > config.dense_context:
-            raise ValueError(f"Qwen4Moe: max_seq_len {config.max_seq_len}: past {config.dense_context} tokens "
-                             "the sparse attention's indexer chooses among them, which is not built")
-        # left out: the n-gram table and its hashing buffers (the host's), the indexers (dense up to
-        # the context built), besides Qwen35's vision tower and MTP layer
+        # left out: the n-gram table and its hashing buffers (the host's), besides Qwen35's vision
+        # tower and MTP layer
         m = getattr(weights, "model", None)
         text = getattr(m, "language_model", None) if m is not None else None
         for layer in getattr(text, "layers", ()) or ():
             if hasattr(layer, "ple"):
                 vars(layer.ple).pop("ple_embedding", None)
-            if hasattr(layer, "self_attn"):
-                vars(layer.self_attn).pop("indexer", None)
         import iron_verify
 
         mtp_tree = getattr(weights, "mtp", None) if iron_verify.ROWS["mtp"] else None
-        if mtp_tree is not None:  # its indexer as the model's: dense up to the context built
+        if mtp_tree is not None:  # its indexer left out: its attention is the dense one (drafts)
             layers = mtp_tree.layers
             first = layers[0] if isinstance(layers, (list, tuple)) else getattr(layers, "0")
             vars(first.self_attn).pop("indexer", None)
@@ -480,6 +680,7 @@ class Qwen4Moe(Qwen35Moe):
         self.zeros = iron.state((C, E), bfloat16, name="hc_zeros")
         self.zero_gates = iron.state((C, GATES), bfloat16, name="hc_zero_gates")
         self.zero_streams = iron.state((1, N * E), bfloat16, name="hc_zero_streams")
+        self.qsa = QSAStates(config)
         import iron_verify
 
         R = iron_verify.ROWS["rows"]
@@ -539,6 +740,9 @@ class Qwen4Moe(Qwen35Moe):
             hypers += [layer.attn_hyper_connection, layer.mlp_hyper_connection]
             if layer.ple is not None:
                 q(layer.ple.kv)
+            if isinstance(getattr(layer, "self_attn", None), IndexedAttention):
+                q(layer.self_attn.indexer.q_proj)
+                q(layer.self_attn.indexer.k_proj)
         for h in hypers:
             q(h.down)
             q(h.up)
@@ -550,7 +754,8 @@ class Qwen4Moe(Qwen35Moe):
 
         def call(**kw):
             c = made(**kw)
-            c.zeros = self.zeros
+            c.zeros, c.qsa = self.zeros, self.qsa
+            c.ckpt_read, c.ckpt_write = values.get("ckpt_read"), values.get("ckpt_write")  # the state ring's
             return c
 
         causal.Call = call
@@ -683,6 +888,9 @@ def bonsaiai_arguments(ap, name: str) -> None:
                          "npz), the weights their 2- and 3-bit rows are rounded with")
     ap.add_argument("--mtp", action="store_true",
                     help="with --verify: the multi-token prediction layer as a version of its own (drafts)")
+    ap.add_argument("--state-ring", type=int, default=0, metavar="K",
+                    help="the recurrent states in a ring of K slots (and slot 0), not one per prompt-chunk "
+                         "boundary: their memory bounded at any --max-seq-len (module docstring)")
 
 
 def bonsaiai_model(a, name: str):
@@ -731,6 +939,10 @@ def bonsaiai_model(a, name: str):
             else:
                 print(f"experts' importance: no {path}: the 2- and 3-bit experts rounded alike")
     iron_verify.ROWS["slots"] = True  # a check's GDN states in spare slots (iron_qwen35's rows_body)
+    if getattr(a, "state_ring", 0):
+        if a.state_ring < 2:
+            raise SystemExit("--state-ring: at least 2 slots (a boundary's and the chunk's after it)")
+        RING["slots"] = a.state_ring
     if getattr(a, "mtp", False):
         import json
 

@@ -17,6 +17,7 @@ import (
 	"slices"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/shibukawa/bonsaiai"
@@ -88,7 +89,7 @@ func main() {
 	steps := flag.Int("steps", 16, "decode steps timed after the check")
 	stepsOnly := flag.Bool("decode-only", false, "run the prompt one decode step at a time")
 	nan := flag.Bool("nan", false, "after one decode step, list the buffers holding NaN")
-	prompt := flag.String("prompt", "", "generate greedily after this user message (in -format's chat format)")
+	prompt := flag.String("prompt", "", "generate greedily after this user message (in -format's chat format); @FILE reads it from FILE")
 	tokPath := flag.String("tokenizer", "", "tokenizer.json for -prompt")
 	maxTokens := flag.Int("max", 200, "tokens to generate for -prompt")
 	format := flag.String("format", "gemma4", "the chat format of -prompt (chat.TemplateFor's names: gemma4, qwen4moe, ...)")
@@ -105,6 +106,8 @@ func main() {
 	recordTokens := flag.Int("record-tokens", 2600, "the prompt's tokens for -record")
 	mtpDir := flag.String("mtp", "", "a prompt of -record-tokens tokens of -text, its next token, then the MTP layer on it: its row 0's logits and the ids into this directory (mtp.json), for tools/ref/ref_qwen4_mtp.py check-device")
 	recordCalls := flag.Int("record-calls", 4, "the calls -record writes: the prompt's, then greedy decode steps")
+	stateBF16 := flag.Bool("state-bf16", false, "marks' recurrent states in bf16 (iron.Model.StateBF16, the chat engine's under 48 GB)")
+	ring := flag.Bool("ring", false, "check going back in the recurrent states' ring (--state-ring) on check/'s prompt: the last boundary read again, the first one refused once dropped, a mark taken and put back")
 	flag.Parse()
 	dir := flag.Arg(0)
 	ctx := context.Background()
@@ -119,6 +122,7 @@ func main() {
 		log.Fatal(err)
 	}
 	defer m.Close()
+	m.StateBF16 = *stateBF16
 	// Qwen4's n-gram rows: its table (in the export, or a checkpoint derived in the cache)
 	if err := chat.OpenIronContextRows(m, dir); err != nil {
 		log.Fatal(err)
@@ -126,6 +130,10 @@ func main() {
 	log.Printf("loaded in %.1f s", time.Since(t0).Seconds())
 	if *verify {
 		verifyCheck(ctx, m)
+		return
+	}
+	if *ring {
+		ringCheck(ctx, m, dir)
 		return
 	}
 	if *bench {
@@ -145,6 +153,13 @@ func main() {
 		return
 	}
 	if *prompt != "" {
+		if path, ok := strings.CutPrefix(*prompt, "@"); ok {
+			b, err := os.ReadFile(path)
+			if err != nil {
+				log.Fatal(err)
+			}
+			*prompt = string(b)
+		}
 		tmpl, err := chat.TemplateFor(*format)
 		if err != nil {
 			log.Fatal(err)
@@ -711,4 +726,83 @@ func mtpCheck(ctx context.Context, m *iron.Model, export, dir, textPath, tokPath
 	if err := os.WriteFile(filepath.Join(dir, "mtp.json"), append(j, '\n'), 0o644); err != nil {
 		log.Fatal(err)
 	}
+}
+
+// ringCheck goes back in the recurrent states' ring: check/'s prompt read, then read again from its
+// last chunk boundary (the same logits), its first boundary refused once the ring has dropped it,
+// and a mark at its end (StateAt) put back after decode steps (the same step's logits).
+func ringCheck(ctx context.Context, m *iron.Model, dir string) {
+	b, err := os.ReadFile(filepath.Join(dir, "check", "check.json"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	var c check
+	if err := json.Unmarshal(b, &c); err != nil {
+		log.Fatal(err)
+	}
+	P, C := c.Prompt, m.Manifest.Config.PrefillChunk
+	if len(P) <= 4*C {
+		log.Fatalf("-ring: a prompt of %d tokens: more than 4 chunks of %d, to go round a ring", len(P), C)
+	}
+	full, err := m.Prompt(ctx, P, 0)
+	if err != nil {
+		log.Fatal(err)
+	}
+	ok := true
+	last := (len(P) - 1) / C * C
+	if _, err := m.StateAt(last); err != nil {
+		fmt.Printf("the state at the last boundary %d: %v\n", last, err)
+		ok = false
+	}
+	if _, err := m.StateAt(C); err == nil {
+		fmt.Printf("the state at the first boundary %d still read (no ring, or one of more chunks than the prompt's)\n", C)
+	} else {
+		fmt.Printf("the first boundary %d: %v (as it should)\n", C, err)
+	}
+	if _, err := m.Prompt(ctx, P[C:], C); err == nil {
+		fmt.Println("a prompt from the dropped boundary was read")
+		ok = false
+	}
+	again, err := m.Prompt(ctx, P[last:], last)
+	if err != nil {
+		log.Fatalf("read again from %d: %v", last, err)
+	}
+	cos, rel := compare(again, full)
+	fmt.Printf("read again from %d: cosine %.6f, worst difference %.4f\n", last, cos, rel)
+	if cos < 0.9999 {
+		ok = false
+	}
+	// a mark at the end, decode steps past it, then back to it
+	n := len(P)
+	mark, err := m.StateAt(n)
+	if err != nil {
+		log.Fatal(err)
+	}
+	tok := argmax(again)
+	first, err := m.Step(ctx, tok, n)
+	if err != nil {
+		log.Fatal(err)
+	}
+	for i := 1; i < 2*C; i++ { // past the next boundary: the ring's slots move on
+		if _, err := m.Step(ctx, argmax(first), n+i); err != nil {
+			log.Fatal(err)
+		}
+	}
+	if err := m.SetStateAt(n, mark); err != nil {
+		log.Fatal(err)
+	}
+	back, err := m.Step(ctx, tok, n)
+	if err != nil {
+		log.Fatal(err)
+	}
+	cos, rel = compare(back, first)
+	fmt.Printf("back to the mark at %d after %d steps: cosine %.6f, worst difference %.4f\n", n, 2*C, cos, rel)
+	if want := 0.9999; cos < want && !m.StateBF16 || cos < 0.99 { // a mark in bf16 is not exact
+		ok = false
+	}
+	if !ok {
+		fmt.Println("FAIL")
+		os.Exit(1)
+	}
+	fmt.Println("PASS")
 }

@@ -85,6 +85,7 @@ QUANT = {
     "q_proj.weight": "q8", "k_proj.weight": "q8", "v_proj.weight": "q8", "o_proj.weight": "q8",
     "input_mix_weight_down.weight": "q8", "input_mix_weight_up.weight": "q8",
     "block_inject_weight.weight": "q8", "key_proj.weight": "q8", "value_proj.weight": "q8",
+    "index_qk_proj.weight": "q8",
 }
 
 
@@ -336,7 +337,7 @@ class Qwen4:
         cos = np.concatenate([np.cos(ang), np.cos(ang)], -1).astype(np.float32)[:, None, :]
         sin = np.concatenate([np.sin(ang), np.sin(ang)], -1).astype(np.float32)[:, None, :]
 
-        def rope(t):
+        def rope(t, cos=cos, sin=sin):
             r, rest = t[..., :rot], t[..., rot:]
             half = rot // 2
             rh = np.concatenate([-r[..., half:], r[..., :half]], -1)
@@ -346,11 +347,43 @@ class Qwen4:
         k = np.repeat(k, H // G, axis=1)
         v = np.repeat(v, H // G, axis=1)
         s = np.einsum("thd,shd->hts", q, k) / math.sqrt(hd)
-        s = s + np.triu(np.full((T, T), -np.inf, np.float32), 1)[None]
+        s = s + self.qsa_mask(x, p, rms, rope, cos, sin)[None]
         s = np.exp(s - s.max(-1, keepdims=True))
         s /= s.sum(-1, keepdims=True)
         o = np.einsum("hts,shd->thd", s, v) * sigmoid(gate)
         return o.reshape(T, -1) @ self.g(p + "o_proj.weight").T
+
+    def qsa_mask(self, x, p, rms, rope, cos, sin):
+        """The sparse attention's additive mask (T, T) (Qwen4MoeTextQSAIndexer, select_compression_
+        indices): each row's best indexer_budget / indexer_compress_ratio complete groups (a stable
+        sort's, ties to the lower group) and the unfinished group up to it; the causal mask where
+        every complete group is chosen, or where the checkpoint has no indexer."""
+        c = self.c
+        T = x.shape[0]
+        causal = np.triu(np.full((T, T), -np.inf, np.float32), 1)
+        ind = p + "indexer."
+        if ind + "index_qk_proj.weight" not in self.w:
+            return causal
+        IH, ID = c["indexer_n_heads"], c["indexer_head_dim"]
+        C, B = c.get("indexer_compress_ratio", 4), c.get("indexer_budget", 2048)
+        qk = x @ self.g(ind + "index_qk_proj.weight").T
+        iq = rope(rms(qk[:, : IH * ID].reshape(T, IH, ID), ind + "q_layernorm.weight"))
+        ik = qk[:, IH * ID :]
+        n = T // C
+        kg = rms(ik[: n * C].reshape(n, C, ID).mean(1), ind + "k_layernorm.weight")
+        kg = rope(kg, cos[::C][:n, 0], sin[::C][:n, 0])
+        scores = np.maximum(np.einsum("thd,gd->thg", iq, kg), 0).sum(1) / math.sqrt(ID)
+        mask = np.full((T, T), -np.inf, np.float32)
+        for t in range(T):
+            cg = (t + 1) // C
+            if cg <= B // C:
+                mask[t, : t + 1] = 0
+                continue
+            best = np.argsort(-scores[t, :cg], kind="stable")[: B // C]
+            for g in best:
+                mask[t, g * C : g * C + C] = 0
+            mask[t, cg * C : t + 1] = 0
+        return mask
 
     def moe(self, f, p):
         c = self.c
@@ -438,6 +471,8 @@ def synth(a) -> None:
     t["ngram_vocab_size_base"] = a.ngram_base
     t["make_ngram_vocab_size_divisible_by"] = 512
     t["split_ngram_parts"] = a.shards
+    if a.indexer_budget:  # a budget of a few groups: a short prompt runs the sparse attention
+        t["indexer_budget"] = a.indexer_budget
     cfg = {k: v for k, v in real.items() if k != "vision_config"}
     cfg["text_config"] = t
     out = Path(a.out)
@@ -492,6 +527,10 @@ def synth(a) -> None:
             tensors[a_ + "o_proj.weight"] = lin(D, H * hd)
             tensors[a_ + "q_norm.weight"] = vec(hd)
             tensors[a_ + "k_norm.weight"] = vec(hd)
+            IH, ID = t["indexer_n_heads"], t["indexer_head_dim"]
+            tensors[a_ + "indexer.index_qk_proj.weight"] = lin((IH + 1) * ID, D, 2.0)
+            tensors[a_ + "indexer.q_layernorm.weight"] = vec(ID)
+            tensors[a_ + "indexer.k_layernorm.weight"] = vec(ID)
         m = p + "mlp."
         tensors[m + "gate.weight"] = lin(E, D, 4.0)
         tensors[m + "experts.gate_up_proj"] = (rng.standard_normal((E, 2 * I, D), np.float32) / math.sqrt(D)).astype(bfloat16)
@@ -589,6 +628,8 @@ def main():
     s.add_argument("--shards", type=int, default=4)
     s.add_argument("--seed", type=int, default=0)
     s.add_argument("--mtp", action="store_true", help="with the multi-token prediction layer (mtp.)")
+    s.add_argument("--indexer-budget", type=int, default=0,
+                   help="the sparse attention's budget in tokens (indexer_budget; 0: the config's)")
     c = sub.add_parser("check")
     c.add_argument("checkpoint")
     c.add_argument("export")

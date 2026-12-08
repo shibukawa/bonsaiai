@@ -130,6 +130,8 @@ type Checkpoint struct {
 	Buffer string `json:"buffer"`
 	Slots  int    `json:"slots"`
 	Chunk  int    `json:"chunk"`
+	// Ring, where above 0, is the slots after slot 0 the states take in turn (ring.go)
+	Ring int `json:"-"`
 }
 
 // Multimodal is what the host needs to run a model's towers: the tokens around and in an

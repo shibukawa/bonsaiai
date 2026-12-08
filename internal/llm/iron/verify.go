@@ -65,7 +65,14 @@ func (m *Model) Verify(ctx context.Context, ids []int32, start int) ([][]float32
 	if len(m.Manifest.Checkpoints) > 0 && start%C+R > C {
 		return nil, fmt.Errorf("iron: a check from %d crosses the chunk boundary at %d", start, (start/C+1)*C)
 	}
-	values, err := m.complete(v, callValues(ids[R-1], start+R-1, start, R))
+	if !m.verifySlots() {
+		if err := m.ringCheck(start); err != nil {
+			return nil, err
+		}
+	}
+	own := callValues(ids[R-1], start+R-1, start, R)
+	m.ringValues(own, start, start+R-1)
+	values, err := m.complete(v, own)
 	if err != nil {
 		return nil, err
 	}
@@ -74,6 +81,9 @@ func (m *Model) Verify(ctx context.Context, ids []int32, start int) ([][]float32
 		// one goes on from its rows kept, else (put back first) from their checkpoint slot
 		if m.vkept.n == 0 || start != m.vkept.start+m.vkept.n {
 			if err := m.flushVerify(); err != nil {
+				return nil, err
+			}
+			if err := m.ringCheck(start); err != nil {
 				return nil, err
 			}
 		}
@@ -109,6 +119,7 @@ func (m *Model) Verify(ctx context.Context, ids []int32, start int) ([][]float32
 	if err := m.runRows(ctx, v, values, "verify"); err != nil {
 		return nil, err
 	}
+	m.ringWrote(start + R - 1) // the n-gram convolution's state (its slot; the GDN's in the spare ones)
 	return m.rowLogits(v, R)
 }
 
@@ -179,18 +190,25 @@ func (m *Model) runRows(ctx context.Context, v *version, values map[string]int64
 }
 
 // verifyHost runs the version's host steps before its command k: moe_route_rows (Qwen4's
-// experts, routed on the host for each row: iron_qwen35.SparseMoe.rows_body).
+// experts, routed on the host for each row: iron_qwen35.SparseMoe.rows_body) and qsa (its
+// sparse attention).
 func (m *Model) verifyHost(v *version, k int, values map[string]int64) error {
 	for i := range v.m.Host {
 		h := &v.m.Host[i]
 		if h.Command != k {
 			continue
 		}
-		if h.Kind != "moe_route_rows" {
+		switch h.Kind {
+		case "moe_route_rows":
+			if err := m.moeRouteRows(v, h, values); err != nil {
+				return err
+			}
+		case "qsa": // the call's rows from start (Qwen4's sparse attention, qsa.go)
+			if err := m.qsaStep(v, h, int(values["start"]), int(values["rows"])); err != nil {
+				return err
+			}
+		default:
 			return fmt.Errorf("iron: a host step %s before verify command %d", h.Kind, k)
-		}
-		if err := m.moeRouteRows(v, h, values); err != nil {
-			return err
 		}
 	}
 	return nil
@@ -329,6 +347,7 @@ func (m *Model) Keep(start, kept int) error {
 	if kept == R {
 		return nil
 	}
+	m.ringWrote(start + kept - 1) // the slots now hold the state after the rows kept
 	v := m.verify
 	spare := m.verifySlots()
 	for _, c := range m.Manifest.Checkpoints {
@@ -367,7 +386,7 @@ func (m *Model) Keep(start, kept int) error {
 		}
 		// the slot the call wrote: its last position's (IRON's Checkpoints.at)
 		dst := m.buffer(m.decode, p.Argument)
-		do := p.Offset + ((start+R-1)/c.Chunk+1)*size
+		do := p.Offset + stateSlot(c, start+R)*size
 		copy(dst.Bytes()[do:do+size], src.Bytes()[so:so+size])
 		if err := dst.SyncToDevice(do, size); err != nil {
 			return err
@@ -398,7 +417,7 @@ func (m *Model) keepConv(v *version, c Checkpoint, layer string, win Placement, 
 		return err
 	}
 	dst := m.buffer(m.decode, p.Argument)
-	do := p.Offset + ((start+R-1)/c.Chunk+1)*size
+	do := p.Offset + stateSlot(c, start+R)*size
 	copy(dst.Bytes()[do:do+size], src.Bytes()[so:so+size])
 	return dst.SyncToDevice(do, size)
 }
@@ -438,6 +457,7 @@ func (m *Model) flushVerify() error {
 	R := m.VerifyRows()
 	start, kept := m.vkept.start, m.vkept.n
 	m.vkept.n = 0
+	m.ringWrote(start + kept - 1)
 	for _, c := range m.Manifest.Checkpoints {
 		if strings.Contains(c.Buffer, ".conv.") {
 			continue
@@ -449,7 +469,7 @@ func (m *Model) flushVerify() error {
 		size := p.Bytes / c.Slots
 		buf := m.buffer(m.decode, p.Argument)
 		so := p.Offset + (c.Slots-R+kept-1)*size
-		do := p.Offset + ((start+kept-1)/c.Chunk+1)*size
+		do := p.Offset + stateSlot(c, start+kept)*size
 		if err := buf.SyncFromDevice(so, size); err != nil {
 			return err
 		}

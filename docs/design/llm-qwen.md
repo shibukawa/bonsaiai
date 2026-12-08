@@ -307,7 +307,7 @@ no prompt program: 8.7 but 5 tokens of prompt a second), in lut8. `internal/llm/
 `TestBenchExportPartOnNeuralEngine` (`BONSAIAI_TEST_QWEN4_PARTS`: an export's `PART.aimodel#q1`, comma
 separated) loads the parts and calls the first N in turn, which shows such a step in minutes;
 `TestBenchPiecesOnNeuralEngine` times a part's pieces alone. Not yet: a run on an M2 or later (the
-same export), the indexer past 2051 tokens. The comparison with PyTorch on the real checkpoint
+same export), the indexer past 2051 tokens (AMD has it: below). The comparison with PyTorch on the real checkpoint
 (`bonsaiai-dev check`) is not done: the release is 114 GB. The token mixers are Qwen3.5's written again
 in `internal/llm/qwen4`, not shared: `internal/llm/qwen35` was in Qwen3.6's exports' code hash.
 
@@ -396,8 +396,91 @@ buffers when the table is written and against the table's when it is opened.
 Built on Qwen3.6's export (`iron_qwen35:Qwen35Moe`, [moe.md](moe.md)): two commands a layer in the
 decode step (A: the mixer and the routing, B: the experts), prompt chunks of 256 tokens routed on
 the host. The experts in q4, the mixers, the gated residual and the n-gram projections in q8, the
-places (`--expert-places`) as Qwen3.6's. A context of 2048 (an export past `DenseContext` is
-refused).
+places (`--expert-places`) as Qwen3.6's. The context is `--max-seq-len`'s: past 2051 tokens the
+sparse attention's indexer chooses the keys, on the host (below).
+
+- **Sparse attention** (`IndexedAttention`, the 10 full attention layers; the host step `qsa`,
+  `internal/llm/iron/qsa.go`): the device projects q, k and v as Qwen3.6's gated attention does
+  (q normed and turned) and the indexer's queries and key (`index_qk_proj` as two q8
+  projections), a call's rows into the states `qsa_q`, `qsa_k`, `qsa_v`, `qsa_iq`, `qsa_ik`. These
+  layers have neither a KV cache nor an MHA on the device. Between two commands the host:
+  - keeps each layer's keys, values and indexer keys by position (`qsakv.go`, pages of 1024
+    positions in memory the system may page, not pinned) as `KVFormat` says: bf16, int8 (a scale a
+    head) or int4 (a scale every 32 values), read back rounded to bf16. The chat engine picks it by
+    the machine's memory (`KVFormatFor`: bf16 from 48 GB, int8 from 24, int4 below);
+    `BONSAIAI_DEV=iron.kv=bf16|int8|int4` overrides it. ExportRows / ImportRows carry them as bf16
+    after the device caches' rows (the prompt store's format is unchanged);
+  - keeps each layer's groups' keys (4 positions' indexer keys averaged, rounded to bf16, normed,
+    turned to the group's first position), computing those a call completes; a call from `start`
+    (or ImportRows from its first row) forgets those reaching it;
+  - for a row at position p past 2050, scores the complete groups (ReLU of each indexer head's
+    q·k, summed, / √128; the queries normed and turned at p), keeps the best 512 (ties to the
+    lower group: transformers' `topk` leaves them unspecified) and the unfinished group up to p;
+    up to 2050 every position up to p;
+  - attends each row over its positions (`sgemm` on blocks of up to 16 rows whose positions
+    together are at most 8192, a KV head at a time, in f32 from the bf16 cache) and writes the
+    heads' output into `qsa_o`, which the gate and o_proj read.
+  - The MTP layer keeps the device's dense attention (its drafts are checked).
+- Checked: `tools/ref/ref_qwen4.py`'s attention takes the selection's mask (`qsa_mask`); against
+  transformers' `Qwen4MoeTextAttention` (a tiny random layer, eager) it is the same to 3e-7 when
+  dense, and past the budget differs only in rows where groups tie at a score of exactly 0.
+  `TestQSAAgainstReference` checks the Go step against a float64 reference (chunks, steps, a
+  check of 3 rows, a rewind). A 4-layer synthetic checkpoint with `indexer_budget` 16 (sparse
+  from position 19; `ref_qwen4.py synth --indexer-budget 16`), `--max-seq-len 512`: a prompt of
+  300 tokens and 3 steps at cosine 0.99985-0.99994 against the reference (the same top token;
+  the dense reference is at 0.9987 of the sparse one), a prompt run by decode steps 0.99995, the
+  check of drafts (`ironlm -verify`) 0.99993-0.99996 of the decode steps (2026-12-08). With the
+  rows on the host: bf16 the same; int8 0.99985-0.99992 (the check of drafts 0.99886-0.99996: one
+  row's choice of groups tipped by the rounding, random weights' near ties); int4 0.99906-0.99990,
+  the last step's top token another (the reference's margin 7.88 against 7.75). Real weights'
+  KL over a long text is still to measure.
+- Host time a full attention layer (`BenchmarkQSA`, Ryzen AI 9 365, random data, int8 rows): a
+  256-row chunk 27 ms within 2048, 156 ms at 32K, 306 ms at 128K; a decode step 3.7 ms at 32K, 5.8
+  ms at 128K. Ten layers at 128K: +3.1 s a chunk, +58 ms a token. The keys and values a call reads
+  are decoded to f32 once (their union, up to 32K positions, `qsaMaxUnion`), past it a block of
+  rows at a time (random data's rows choose apart; a real text's overlap more).
+- **State ring** (`--state-ring K`, `iron_qwen4.RING`; `internal/llm/iron/ring.go`): the recurrent
+  states (each Gated DeltaNet's, its prompt convolution's, the n-gram convolution's) take K + 1
+  slots, not one per 256 positions (66 MiB each over the 30 layers: 33 GB at 128K): slot 0 the
+  zeros, chunk k's in slot (k - 1) % K + 1. The host gives each call the slot it reads and the one
+  it writes (the values `ckpt_read`, `ckpt_write`, which `ring_call` turns into the start and
+  position `iron_qwen35`'s slot formulas take: that file and `iron_export_lm.py` unchanged, so the
+  other models' exports keep their keys) and keeps the position each slot's state follows: a call
+  or `StateAt` from a position whose state the ring dropped is refused. The chat engine goes back
+  past the ring to its marks (up to 8 in memory: turns, prompt ends, learned points of
+  divergence) or to the prompt store. Checked (`ironlm -ring`, the 4-layer checkpoint, a ring of
+  3 and 4 under a prompt of 1200 tokens): read again from the last boundary the same logits, the
+  first boundary refused, a mark at the end put back after 512 steps the same step.
+- The MTP layer's cache is `MTP_CACHE` (4096) rows: its positions are its own from where it began
+  drafting (`chat.ironSession.mtpDraft` begins them again past `Model.MTPCache`), not the
+  sequence's, and ExportRows leaves it out.
+- Marks: `Model.StateBF16` (the chat engine's under 48 GB) gives the float32 states in bf16 (half
+  of 66 MiB; the folded Gated DeltaNet's convolution rows, bf16 pairs inside its float32 buffer,
+  kept as they are: `conv_pairs`), back at cosine 0.99995 (int8 rows; 0.998 with int4). The prompt
+  store takes a mark every `marksEvery` tokens: 512, or further apart where a mark is more than
+  half the rows' bytes of 512 positions (Qwen4: 3072 in bf16).
+- An export of `--max-seq-len 131072 --state-ring 4` of the 4-layer checkpoint: its banks 4.12 GiB,
+  against 4.08 at 512 (the RoPE tables): nothing on the device grows with the context.
+- **Real weights** (2026-12-08, the 16 GB variant's arguments with `--max-seq-len 131072
+  --state-ring 4`, from the release in the cache): exported in 30.6 min, 46 GB at most; banks 6.06
+  GiB against 6.30 GiB of the 2048 export of the same places (its states 454 against 716 MiB).
+  Short questions answer as before (「日本の首都は東京です。」, the Go function reversing by runes),
+  5.4 tokens/s.
+  - At a depth of 32K (`ironlm -forced`, a 32,768-token prompt of the repository's Japanese
+    design notes and Go code, then 128 tokens fed), against the keys and values in bf16: int8 KL
+    0.030 (median 0.013, p95 0.149), top-1 92.2 %; int4 KL 0.044 (0.026, 0.136), 90.6 %. Two bf16
+    runs are the same to the bit (KL 0), so this is the rounding's. Perplexity over the 128 tokens
+    8.96 / 9.18 / 8.62.
+  - A passphrase a tenth of the way into 32K, 64K and 128K tokens of Japanese notes, asked at the
+    end (int4): answered every time (「みかん色のペンギン 7413」).
+  - Prompt: 51 tokens/s at 32K, 49 at 64K, 46 at 128K (128K in 47 min); decode 200-216 ms a step at
+    32K (about 180 within 2048), 4.4 tokens/s at 128K. Host RSS 13.5 / 15.0 / 17.7 GB at 32K / 64K
+    / 128K, the mapped experts.bin and n-gram table counted.
+- Memory at 128K (the real model, estimated): pinned, the states' 4 + 1 slots and 2 spare (about
+  0.46 GB, under the 0.73 GB of today's 2048 export's 11) and the MTP cache (8 MB); on the host
+  (pageable), 23 KB a position in bf16, 11.6 KB in int8, 6.6 KB in int4 (3.0 / 1.5 / 0.85 GB), the
+  groups' keys (0.17 GB), up to 128 MB of a call's f32 keys and values, the marks (33 MiB each in
+  bf16).
 
 - **Streams** (a row of 4 × 2048): IRON has no operator that mixes the streams nor one that
   multiplies a row by a value of its own, so `tools/amd/iron_hc.py` (`kernels/hc.cc`) adds four:

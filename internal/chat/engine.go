@@ -108,6 +108,10 @@ func programName(path string) string {
 // conversations in turn (an agent's, and the title or the summary its client asks for on the
 // side) do not read each other's prompts again.
 type Engine struct {
+	// markEvery is the tokens between the prompt store's marks, 0 for the package's markEvery (a
+	// model with large recurrent states takes them further apart: loadIRON)
+	markEvery int
+
 	Tok      *tokenizer.Tokenizer
 	Template Template       // the model's chat format
 	Stops    map[int32]bool // tokens that end an answer
@@ -1320,7 +1324,7 @@ func (e *Engine) prefill(ctx context.Context, prompt []int32, st *Stats) ([]floa
 			// that generates, which does
 			k = min(rest-g, e.sess.Q())
 		}
-		if e.store != nil && !e.self && markEvery > 0 && rest > k {
+		if markEvery := e.storeEvery(); e.store != nil && !e.self && markEvery > 0 && rest > k {
 			// Snap stateful/hybrid prefill onto deterministic markEvery grid boundaries whenever
 			// more prompt follows, so store marks land on exact grid multiples and subsequent
 			// prefill chunks match a cold read's chunk alignment (preventing recurrent fp16 drift).
@@ -1343,7 +1347,8 @@ func (e *Engine) prefill(ctx context.Context, prompt []int32, st *Stats) ([]floa
 	// learned divergence signature, and for the store
 	cutAt := func(fed int) bool { return fed == cut && cut < len(prompt) }
 	storeAt := func(before, fed int) bool {
-		return e.store != nil && fed < len(prompt) && fed/markEvery > before/markEvery
+		every := e.storeEvery()
+		return e.store != nil && fed < len(prompt) && fed/every > before/every
 	}
 	if len(prompt)-len(e.cur.fed) > e.sess.Q() {
 		defer e.lookAhead(prompt[len(e.cur.fed):])()
@@ -1923,4 +1928,26 @@ func contextDir(modelConfig string, inputs []llm.TokenInput) string {
 		}
 	}
 	return dir
+}
+
+// storeEvery is the tokens between the prompt store's marks.
+func (e *Engine) storeEvery() int {
+	if e.markEvery > 0 {
+		return e.markEvery
+	}
+	return markEvery
+}
+
+// marksEvery is the tokens between the prompt store's marks for a mark of markBytes and rows of
+// rowBytes a token: markEvery, or the next multiple of it at which the marks take at most half the
+// rows' bytes (Qwen4's 33 MiB of recurrent state in bf16 against 23 KB a position: 3072).
+func marksEvery(markBytes, rowBytes int) int {
+	every := markEvery
+	if rowBytes <= 0 {
+		return every
+	}
+	for 2*markBytes > every*rowBytes {
+		every += markEvery
+	}
+	return every
 }

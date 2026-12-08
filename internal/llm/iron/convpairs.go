@@ -43,7 +43,7 @@ func (m *Model) slotBytes(v *version, name string, s int) ([]byte, Region, error
 // convolution reads them.
 func (m *Model) convPairsIn(v *version, start int) error {
 	for _, e := range m.Manifest.ConvPairs {
-		s := stateSlot(Checkpoint{Chunk: m.Manifest.Config.PrefillChunk}, start)
+		s := stateSlot(Checkpoint{Chunk: m.Manifest.Config.PrefillChunk, Ring: m.ring}, start)
 		st, _, err := m.slotBytes(v, e.State, s)
 		if err != nil {
 			return err
@@ -74,7 +74,7 @@ func (m *Model) convPairsIn(v *version, start int) error {
 // decode step's operator reads them: both halves of each column's pair, zero past the rows.
 func (m *Model) convPairsOut(v *version, start, rows int) error {
 	for _, e := range m.Manifest.ConvPairs {
-		s := (start+rows-1)/m.Manifest.Config.PrefillChunk + 1
+		s := stateSlot(Checkpoint{Chunk: m.Manifest.Config.PrefillChunk, Ring: m.ring}, start+rows)
 		cv, _, err := m.slotBytes(v, e.Conv, s)
 		if err != nil {
 			return err

@@ -68,6 +68,7 @@ var Keys = map[string]string{
 	"iron.mtp.min":      "P: an IRON MTP draft is checked only when the layer gives it probability P or more (0)",
 	"iron.union":        "PATH: writes each IRON check's MoE layer's experts of its rows together, a line a layer (layer, experts, choices)",
 	"iron.barrier":      "1 or 0: a step barrier in IRON's runs over the manifest's choice (for measuring)",
+	"iron.kv":           "bf16, int8 or int4: how the host keeps Qwen4's sparse attention keys and values, over the machine memory's choice",
 	"iron.timing":       "times IRON's commands",
 	"iron.moe.check":    "checks IRON's experts' results against the CPU's",
 	"iron.moe.direct":   "1 or 0: IRON's banks read the experts straight from the file or not (by the memory when not set)",
