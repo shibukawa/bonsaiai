@@ -286,6 +286,13 @@ type HostDerived interface {
 	Derive(ctx context.Context, repo, dir string, log io.Writer) error
 }
 
+// DeriveVersioned is a HostDerived model whose derived checkpoint has changed since its first
+// (Qwen4-35B-A3B's 2: the sparse attention's indexer kept): DeriveVersion is in the checkpoint's
+// key, not in those of what is made from it (the experts' packs, the n-gram table).
+type DeriveVersioned interface {
+	DeriveVersion() int
+}
+
 // CheckpointPath is Weights read from a file on disk: its path (a safetensors file, or a sharded
 // checkpoint's index).
 type CheckpointPath interface {

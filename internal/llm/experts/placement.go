@@ -28,6 +28,10 @@ type Placement struct {
 	// Core are each layer's experts wired from the start (models.yaml's experts_core: the
 	// experts every kind of text runs, tools/moeusage).
 	Core [][]int
+	// Prefetch is how many of the next layer's experts the guess brings in ahead (models.yaml's
+	// experts_prefetch), 0 for as many as a token picks (prefetchN); BONSAIAI_DEV's moe.prefetch
+	// is over it.
+	Prefetch int
 	// Usage is this application's counts of the experts each layer ran (Usage), read when the
 	// experts open and added to when they close: the model's experts-usage/KEY.bin. When it is
 	// missing, the other files of its directory together stand for it.
@@ -45,6 +49,9 @@ type Placement struct {
 	// ahead: for experts run once in a while, for a prompt each (Ming-Image's text encoder,
 	// internal/imagegen/ming), whose pages wired would stay taken between the runs.
 	Unwired bool
+	// Stats, when set, sums the importance of the experts' columns as they run (CollectStats),
+	// every call run a row at a time on the CPU: a calibration's (chat's lowbit packs).
+	Stats *Stats
 }
 
 // timeNow is time.Now, a test's own.
@@ -306,6 +313,9 @@ func (h *Host) bytes() int64 {
 
 // expertBytes is the size of one expert's weights.
 func (h *Host) expertBytes() int64 {
+	if h.eb > 0 {
+		return h.eb // the largest of its layers' (their formats may differ)
+	}
 	H, I := h.shape.Hidden, h.shape.Inter
 	return int64(2*I*H/2 + 2*I*H/32 + H*I/2 + H*I/32)
 }
@@ -318,13 +328,16 @@ func (h *Host) spans(l, e int) [][]byte {
 	if hl == nil {
 		return nil
 	}
-	H, I := h.shape.Hidden, h.shape.Inter
 	page := os.Getpagesize()
+	sz := hl.sizes(h.shape)
 	var out [][]byte
 	for _, t := range []struct {
 		b []byte
 		n int
-	}{{hl.gw, 2 * I * H / 2}, {hl.ge, 2 * I * H / 32}, {hl.dw, H * I / 2}, {hl.de, H * I / 32}} {
+	}{{hl.gw, sz[0]}, {hl.ge, sz[1]}, {hl.dw, sz[2]}, {hl.de, sz[3]}} {
+		if t.n == 0 {
+			continue
+		}
 		b := t.b[e*t.n : (e+1)*t.n]
 		addr := uintptr(unsafe.Pointer(unsafe.SliceData(b)))
 		lo := (page - int(addr%uintptr(page))) % page            // to the first whole page

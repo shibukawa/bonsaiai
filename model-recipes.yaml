@@ -623,7 +623,7 @@ models:
       version: 7
       # (version 6: the export records what it is made with and what it is for, build.json and its slot: docs/design/self-contained-exports.md)
       # (version 5: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
-      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/gptoss, internal/llm/experts, "!internal/llm/experts/host.go", "!internal/llm/experts/prefill.go", "!internal/llm/experts/placement.go", "!internal/llm/experts/debug.go", "!internal/llm/experts/pack.go", "!internal/llm/experts/prefetch.go", "!internal/llm/experts/fetch.go", "!internal/llm/experts/runtimes.go", "!internal/llm/experts/usage.go", "!internal/llm/experts/wire_unix.go", "!internal/llm/experts/wire_other.go", "!internal/llm/experts/mxfp4file.go", "!internal/llm/experts/wire_windows.go"]
+      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/gptoss, internal/llm/experts, "!internal/llm/experts/host.go", "!internal/llm/experts/prefill.go", "!internal/llm/experts/placement.go", "!internal/llm/experts/debug.go", "!internal/llm/experts/pack.go", "!internal/llm/experts/prefetch.go", "!internal/llm/experts/fetch.go", "!internal/llm/experts/runtimes.go", "!internal/llm/experts/usage.go", "!internal/llm/experts/wire_unix.go", "!internal/llm/experts/wire_other.go", "!internal/llm/experts/mxfp4file.go", "!internal/llm/experts/wire_windows.go", "!internal/llm/experts/stats.go", "!internal/llm/experts/lowbitpack.go"]
     amd:
       # 3: tokenizer_config.json removed (the binary tokenizer holds what bonsaiai reads of it)
       version: 5
@@ -653,11 +653,38 @@ models:
       # generates held more than its Neural Engine keeps loaded (in turn, 30 of them ran at 1.6 ms
       # a call, 32 and more at 12 ms; lut4 weights moved it to 38 only), every call reloaded them:
       # 0.6 tokens/s. With 32 rows 9.1 tokens/s and 840 tokens of prompt in 24 s; 64 rows 8.7 and
-      # 26 s; no prompt program 8.7 but 5 tokens of prompt a second (2026-12-08)
+      # 26 s; no prompt program 8.7 but 5 tokens of prompt a second (2026-12-08).
+      # No draft checked a call (routed_draft 2, programs of 2 tokens with state-rows, the host
+      # replaying the kept rows' state): prompt lookup's drafts made code that copies the prompt
+      # 9.1 tokens/s against 8.3 with programs of 1, prose 7.8 against 8.7 (M2 16 GB, twice in turn)
       convert: {format: lut8, quant: kmeans-minmax, format_for: ["lm_head=lut6r"], prompt_rows: 32}
-      # 2: the prompt's program of 32 rows (prompt_rows)
-      version: 2
-      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", internal/chat/model.go, internal/llm/qwen4, "!internal/llm/qwen4/ngram.go", "!internal/llm/qwen4/ngramtable.go", "!internal/llm/qwen4/advise_unix.go", "!internal/llm/qwen4/advise_other.go", "!internal/llm/qwen4/derive.go", internal/mxfp4/encode.go, internal/llm/experts, "!internal/llm/experts/host.go", "!internal/llm/experts/prefill.go", "!internal/llm/experts/placement.go", "!internal/llm/experts/debug.go", "!internal/llm/experts/pack.go", "!internal/llm/experts/prefetch.go", "!internal/llm/experts/fetch.go", "!internal/llm/experts/runtimes.go", "!internal/llm/experts/usage.go", "!internal/llm/experts/wire_unix.go", "!internal/llm/experts/wire_other.go", "!internal/llm/experts/mxfp4file.go", "!internal/llm/experts/wire_windows.go"]
+      # the experts the host runs in internal/lowbit's 2 and 3 bit formats, by models.yaml's
+      # experts (bonsaiai-dev lowbit -plan): 2bit after Unsloth's UD-IQ2_XXS of Qwen4-35B-A3B (the
+      # down one step above the gate and up, the later layers higher) with the gate and up of
+      # layers 4-7 in 3 bits and of 28-31 in 2 (the same size): of 4 layers' gate and up raised
+      # to 3 bits, 4-7 lowered the perplexity most, of those lowered to 2, 28-31 raised it least
+      # (the model's own answers 2.70 to 2.66, the docs 11.49 to 11.36; docs/design/llm-qwen.md),
+      # their 2 bits q2i (a pattern of a table a group of 8, after llama.cpp's IQ2_XS; q2k's size):
+      # 2.61 and 11.08 (MXFP4's docs 11.10); with the gate and up of 16-23 in 3 bits too (12.3 GB,
+      # 0.54 more, generating as fast on an M2 16 GB): 2.53 and 11.00. 3bit every layer in 3 bits
+      experts:
+        2bit: "0-3:q2i/q3k,4-7:q3k/q3k,8-15:q2i/q3k,16-27:q3k/q3k,28-31:q2i/q3k,32-39:q3k/q3k"
+        3bit: "0-39:q3k/q3k"
+      version: 13
+      # 13: main's program that reads prompts in 32 rows (prompt_rows, main's version 2) merged with the
+      #     sparse attention's branch (PR #502, versions 2-12 below, which had not reached main)
+      # 12: q1 again (no routed_draft: prose slower with the drafts)
+      # (11: a draft checked a call (routed_draft 2): the generating program of 2 tokens with state-rows (sr-q2) in place of q1)
+      # (10: the host's indexer out of paged.go into hostindexer.go, out of the programs' code; the programs the same)
+      # 9: main's code that writes the programs merged (blocks/routed.go, paged/singlesink.go, split.go, convertai.go)
+      # (8: internal/chat/model.go's Prepare takes the experts' format of the machine's memory; the programs the same)
+      # 7: the indexer's raw keys a cache the session holds (kv_idx_N_new)
+      # 6: split at its attention (llm.Paged), the host attending with its indexer (llm.Indexed)
+      # (5: internal/chat/model.go's Prepare keeps the tiers of models whose experts the host runs; the programs the same)
+      # 4: the indexer's keys written by the programs without it too (a tier of 2048 moving to 8192)
+      # 3: the routers in the manifest's experts, for the host's guess of the next layer's
+      # 2: the sparse attention's indexer past 2051 tokens (internal/llm/qwen4/indexer.go)
+      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", internal/chat/model.go, internal/llm/qwen4, "!internal/llm/qwen4/ngram.go", "!internal/llm/qwen4/ngramtable.go", "!internal/llm/qwen4/advise_unix.go", "!internal/llm/qwen4/advise_other.go", "!internal/llm/qwen4/derive.go", "!internal/llm/qwen4/lowbit.go", "!internal/llm/qwen4/hostindexer.go", "!internal/llm/qwen4/score_arm64.go", "!internal/llm/qwen4/score_arm64.s", "!internal/llm/qwen4/score_other.go", "!internal/llm/qwen4/replay.go", internal/mxfp4/encode.go, internal/llm/experts, "!internal/llm/experts/host.go", "!internal/llm/experts/prefill.go", "!internal/llm/experts/placement.go", "!internal/llm/experts/debug.go", "!internal/llm/experts/pack.go", "!internal/llm/experts/prefetch.go", "!internal/llm/experts/fetch.go", "!internal/llm/experts/runtimes.go", "!internal/llm/experts/usage.go", "!internal/llm/experts/wire_unix.go", "!internal/llm/experts/wire_other.go", "!internal/llm/experts/mxfp4file.go", "!internal/llm/experts/wire_windows.go", "!internal/llm/experts/stats.go", "!internal/llm/experts/lowbitpack.go"]
     amd:
       # (version 2: the next layer's experts guessed into the places, router-guess.bin; the checks
       # of drafts on 16 and 24 GB)

@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-func releaseConfig(t *testing.T) []byte {
+func releaseConfig(t testing.TB) []byte {
 	t.Helper()
 	raw, err := os.ReadFile("testdata/qwen4-35b-a3b-config.json")
 	if err != nil {
