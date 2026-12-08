@@ -886,6 +886,13 @@ models:
       args: ["{in}", "{out}"]
     intel:
       convert: {format: int8}
+    qualcomm:
+      # int8 weights on fp16 activations (no ranges: the HTP's integer path is not used), half
+      # fp16's memory at the same text and speed on a Snapdragon X2 Plus (2026-12-08: FLEURS'
+      # 28 clips 25/28 as transformers for the 2B as fp16's, 27/28 for nano against fp16's 28/28,
+      # a Chinese full stop a comma; docs/design/audio-models.md). No version: compiled on the
+      # device, not packaged
+      convert: {format: int8}
   cohere-transcribe-2.0-nano: *cohere-transcribe
   whisper-large-v3-turbo:
     apple:

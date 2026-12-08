@@ -81,10 +81,16 @@
 #                 how bonsaiai-chat runs a chat model when its flags (--prefill, --format, --context,
 #                 --paged, --tier) do not say: auto, on or off; a weight format (lut8); tokens; a
 #                 chunk of tokens or -1; auto, none or a list of caches
+#   settings      how the model's role prepares and runs it beyond these fields, by name (a
+#                 transcription or speech model's format, an image model's steps): what a command's
+#                 flags give. A value, or a table by the NPU's vendor and Apple's chip read for this
+#                 machine's (settings: {format: {qualcomm: int8}}); a vendor it leaves out has none
+#                 (the recipe's or the architecture's default)
 #   variants      the model on machines of more memory than machine, by the least memory in GB:
-#                 each changes the memory and the five above that it gives, on machines of that
-#                 much or more (variants: {16: {memory: 2.3, prefill: auto}}); a file of your own
-#                 changes the variants it names. How the exports for AMD's NPU are made (of a
+#                 each changes the memory, the five above and the settings that it gives, on
+#                 machines of that much or more (variants: {16: {memory: 2.3, prefill: auto}};
+#                 by vendor: {32: {memory: {qualcomm: 5.8}, settings: {format: {qualcomm: fp16}}}});
+#                 a file of your own changes the variants it names. How the exports for AMD's NPU are made (of a
 #                 variant too) is in model-recipes.yaml (docs/model-recipes.md)
 #   not_on        chips (M1, M2, M3, M4, M5; an M1 Pro is an M1) a family or a use does not pick
 #                 the model on: the family's next is picked there (the 2B for PLaMo 3 Translate
@@ -558,10 +564,11 @@ models:
     from: hf:CohereLabs/cohere-transcribe-2.0@48365bd792a8542f8a833ee468c261106a9dc80d
     # in development until it is measured on each NPU (Apple's and Intel's memory and Apple's
     # bytes are estimates: the 2B weights in 8 bit tables, docs/design/audio-models.md; AMD's
-    # bf16 takes the largest). Qualcomm: measured on a
-    # Snapdragon X2 Plus (2026-12-08), fp16 programs converted and compiled on the device: the
-    # engine's peak working set over 73 s of speech (4.1 GB after loading), the checkpoint's
-    # download, the programs (4.0 GB) and their compiled contexts (4.4 GB)
+    # bf16 takes the largest of the table). Qualcomm: measured on a
+    # Snapdragon X2 Plus (2026-12-08), int8 programs (model-recipes.yaml qualcomm.convert)
+    # converted and compiled on the device: the engine's peak working set over 73 s of speech
+    # loaded from the compiled contexts (2.3 GB after loading; fp16's 5.3 and 4.2), the
+    # checkpoint's download, the programs (2.1 GB) and their compiled contexts (2.3 GB)
     develop: true
     license: {id: apache-2.0, url: "https://huggingface.co/CohereLabs/cohere-transcribe-2.0", class: open}
     sha256:
@@ -570,16 +577,17 @@ models:
       tokenizer.json: e1d0e811976d86979b8d4320d26b52c626b45588b1d9bb39846613bdb054fee5
       model.safetensors: fa297096a0ca09110b7d21c89a8987ed5e8bfbd377809221dd45f0da11319e30
     machine: 16
-    memory: {apple: 2.6, intel: 2.6, qualcomm: 5.8}
+    memory: {apple: 2.6, intel: 2.6, qualcomm: 2.7}
     bytes: {apple: 2.2e9, qualcomm: 4.29e9}
-    disk: {qualcomm: 8.4e9}
+    disk: {qualcomm: 4.5e9}
     about: "Cohere Transcribe 2.0 (2B): transcription of 14 languages (Japanese CER 2.3 on FLEURS), no translation nor timestamps, in 8 bit tables"
   cohere-transcribe-2.0-nano:
     family: cohere-transcribe
     tag: "2.0-nano"
     kind: transcribe
     from: hf:CohereLabs/cohere-transcribe-2.0-nano@5c711e69110b7a9759876fe2e1ad4d831ab7bdc8
-    # Qualcomm: measured as the 2B's (1.0 GB after loading; programs 0.88 GB, contexts 0.94 GB)
+    # Qualcomm: measured as the 2B's (0.6 GB after loading, fp16's 1.0; programs 0.45 GB,
+    # contexts 0.50 GB)
     develop: true
     license: {id: apache-2.0, url: "https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano", class: open}
     sha256:
@@ -588,9 +596,9 @@ models:
       tokenizer.json: e1d0e811976d86979b8d4320d26b52c626b45588b1d9bb39846613bdb054fee5
       model.safetensors: 4b59b6cec716eb988ac7e2e519293d42c5ddd6c615f58914849508f6d2bedc14
     machine: 8
-    memory: {apple: 0.8, intel: 0.8, qualcomm: 1.6}
+    memory: {apple: 0.8, intel: 0.8, qualcomm: 0.9}
     bytes: {apple: 0.5e9, qualcomm: 0.91e9}
-    disk: {qualcomm: 1.82e9}
+    disk: {qualcomm: 0.98e9}
     about: "Cohere Transcribe 2.0 nano (450M): transcription of 14 languages (Japanese CER 4.2 on FLEURS), no translation nor timestamps, in 8 bit tables"
   LFM3-Audio-2B-TTS:
     family: lfm3-audio-tts
