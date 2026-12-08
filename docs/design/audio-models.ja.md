@@ -8,6 +8,8 @@
 
 | モデル (models.yaml) | 用途 | Apple (Core AI) | Intel | AMD (IRON) | メモリ (models.yaml) |
 |---|---|---|---|---|---|
+| `cohere-transcribe-2.0` (2B、Apache-2.0) | 書き起こし (16 GB からの既定) | lut8、全部 NE | IR (int8)、未確認 | 下を参照 (作業中) | 見積もり 2.6 GB (NE 2.04 GiB) |
+| `cohere-transcribe-2.0-nano` (450M、Apache-2.0) | 書き起こし (8 GB の既定) | lut8、全部 NE | IR (int8)、未確認 | 下を参照 (作業中) | 見積もり 0.8 GB (NE 0.77 GiB) |
 | `whisper-large-v3-turbo` (MIT) | 書き起こし | lut8、全部 NE | IR (int8)、OpenVINO の CPU でだけ確認 | 符号器と復号器のグラフ、復号器は q8 | apple 1.9 / amd 2.2 GB |
 | `LFM3-Audio-2B-TTS` (LFM Open 1.0) | 読み上げ | 文のモデル lut8、depthformer と codec は fp16 | IR (int8)、CPU でだけ | 文のモデル q8、depthformer と codec はグラフ | apple 2.4 / amd 2.9 GB |
 | `magenta-realtime-2-small` (CC-BY 4.0) | 音楽 | 全部 NE | IR、CPU でだけ | SpectroStream の復号器のグラフ。言語モデル、MusicCoCa、符号器は CPU | apple 1.0 / amd 2.7 GB |
@@ -87,6 +89,40 @@
 |---|---|
 | M3 16 GB、Core AI | 初回 1 分 44 秒 (ダウンロード 33 秒、変換とコンパイル 1 分 06 秒)、2 回目から読み込み 0.1 秒。30 秒の窓 (符号器と交差) 0.53〜0.56 秒。生成 1 秒 244〜258 トークン。英語の `say` の音声: 5.6 秒を 0.70 秒 (実時間の 8 倍)、71.8 秒を 2.95 秒 (24 倍)。NE に 0.78 GiB |
 | Ryzen AI 9 365 | 復号器 1 トークン 13 ms (78 トークン/秒)。符号器 1 窓 0.84 秒。88.3 秒の英語を 6.8 秒。最大 2.0 GiB。IRON の書き出し 19 秒 |
+
+## Cohere Transcribe 2 (`internal/llm/cohereasr`、`internal/transcribe/cohere.go`)
+
+- `CohereLabs/cohere-transcribe-2.0` (2B) と `-nano` (450M)。Apache-2.0、14 言語 (ar de el en es fr it ja ko nl pl pt vi zh)。`transcribe` の既定 (models.yaml: 8 GB は nano、16 GB から 2B)。Whisper は、ほかの言語と `--translate` のために名前で選べるまま残す。翻訳とタイムスタンプはない (単語のタイムスタンプの頭部 `aux_ctc` は変換しない)。話者分離はどちらのモデルにもない
+- transformers の `modeling_cohere_asr_v2.py` (コミット `4d3c8dcf9064055d92f5ff36b6b5e25706cb79c0`、2026-12-07 の main。まだリリースにない) から移した。チェックポイントのテンソルは NeMo の名前のまま (`encoder.pre_encode`、`transf_decoder._decoder`) で、transformers は読み込むときに名前だけを変える (`conversion_mapping.py`)。プログラムはそのままの名前で読む
+
+### プログラム (Apple、Intel、Qualcomm)
+
+| arch | 中身 |
+|---|---|
+| `cohere-asr-encoder` | mel (1, 3500, 128) と `mask` (1, 3500) → (時間, メル) 上のストライド 2 の 3x3 の畳み込み 3 つをそれぞれ 9 タップで (2 つ目と 3 つ目は深さ方向と点ごと)、SiLU、段ごとに音声の後ろを 0 に → チャネル優先で平らに (4096) → Linear → macaron の Conformer ブロック (½ SwiGLU、ヘッドごとの QK RMSNorm と RoPE の注意を `pmask` の位置の上で、batch norm を深さ方向のタップに畳み込んだ畳み込みモジュール、½ SwiGLU) → RMSNorm → (1, 438, 幅)。`pmask` (1, 438) はどの部分も入力に持つので、2B の符号器はブロックの境目で分けられる |
+| `cohere-asr-cross` | projector (`encoder_bridge`) と、復号器の全層のクロスの K (`k_norm` の後) と V を一度に |
+| `cohere-asr` | 復号器。GQA (4 つに 8 ヘッド)、ヘッドごとの QK RMSNorm と RoPE、音声の位置の上のクロス注意 (`xmask` はクロスの K/V と同じく `SetInputF16` でステップをまたいで持つ)、KV キャッシュ 512 (generation_config の max_length)、出力層は埋め込みと共有 |
+
+- `audio-frames` (3500、35 秒) は符号器の窓。`norm-scale` (`max`) は RMSNorm の入力を 2 乗する前にどう縮めるか。2B の符号器の残差は 6948 に達する (ブロック 7 から、外れ値のチャネル) 一方で、最初のブロックと復号器の埋め込みは 6 未満、query と key の射影は 0.5 未満。fp16 の 2 乗は 256 を超えるとあふれ、2.4e-4 未満で 0 になる。`max` は行ごとに最大の絶対値で割る (`residualNorm`、`headNorm`: abs、reduce_max、real_div。rsqrt の epsilon は 2^-23。`blocks.MaxAbsRMSNorm` の 2^-14 は 1/1280 の 1.3 %)。固定の 2 のべき (16) は nano では通ったが、2B のブロック 11 で NaN になった (query のヘッドが fp16 の非正規化数より小さい)
+
+### ホスト
+
+- 特徴 (`cohereasr.Features`) は dither を切った CohereAsrFeatureExtractor と 7.4e-5 以内: プリエンファシス 0.97、400 標本の対称 Hann 窓を 512 の中央に置いた中心化 STFT、Slaney のメル、ln(x + 2^-24)、ビンごとに音声のフレームで正規化 (n − 1)。transformers は推論でも種つきの 1e-5 のガウスの dither を足すが、こちらは足さない
+- 長い音声は特徴抽出と同じに切る: 30 秒まではそのまま、それより長いものは 35 秒ごとに、その最後の 5 秒のうち一番静かな 0.1 秒 (RMS、0.1 秒きざみ) で切る (`cohereChunks`)。つなぐときは空白をはさむ。ja と zh (言語を指定しないときは、文字の大半が漢字かかななら) ははさまない
+- トークナイザー: `cohereasr.Vocab` は復号だけ (バイトフォールバック、▁ を空白に、先頭の空白 1 つを除く)。`internal/tokenizer` は SentencePiece の `Precompiled` の normalizer を読めず、プロンプトは特殊トークンを ID で引けば足りる
+- プロンプトは `▁ <|startofcontext|> <|startoftranscript|> <|pnc|> <|verbatim|> <|ja|>` (言語を指定しないときは `<|unklang|>`。そのときモデルはどの言語だったかを言わない)。`Options.Clean` で `<|clean|>`。フラグはまだない
+
+### 精度
+
+- `bonsaiai-dev check` の fp16 (`-f16`)、nano と 2B、24.7 秒の日本語の FLEURS: 符号器の各ブロックと復号器の各層は相対 RMS 0.001 未満。復号器の argmax は 70/70 (nano) と 100/100 (2B)、KL 0.0000。クロスのプログラムは cosine 1.000000。2B の符号器を通しで流すと fp16 で cosine 0.9962 までずれる (fp16 の重みと fp32 の計算で 0.9996): 外れ値のチャネルのまわりの 48 ブロック。文は変わらない
+- チェックポイントについている FLEURS の 28 本 (各言語 2 本) を M3 の lut8 で、`tests/samples.json` の transformers の書き起こし (fp32、dither あり) と比べた: nano は 26/28 が同じ (5097 字のうち 2 字が違う)、2B は 25/28 (5086 字のうち 12 字: 読点、"p.n. erą" が "p.n.e."、"(RockTiv, 2002)")。59.5 秒を 2 つに切った音声も transformers と同じ文
+
+### 数字
+
+| 機械 | 結果 |
+|---|---|
+| M3 16 GB、Core AI、nano | 変換 3 秒、初回の読み込み 44 秒 (コンパイル)、それからは 0.3 秒。24.7 秒の日本語を 0.37 秒 (符号器とクロス 99 ms、441 トークン/秒)。28 本 488 秒を 8.3 秒 (59 倍)。NE 0.77 GiB |
+| M3 16 GB、Core AI、2B | 変換 12 秒、初回の読み込み 1 分 43 秒 (符号器は部分に分かれる)、それからは 0.1 秒。24.7 秒を 0.81 秒 (符号器とクロス 377 ms、258 トークン/秒)。488 秒を 16.7 秒 (29 倍)。NE 2.04 GiB |
 
 ## LFM3-Audio
 

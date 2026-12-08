@@ -8,6 +8,8 @@ All audio models run through one command, `bonsaiai-audio` (`generate`, `tts`, `
 
 | Model (models.yaml) | Use | Apple (Core AI) | Intel | AMD (IRON) | Memory (models.yaml) |
 |---|---|---|---|---|---|
+| `cohere-transcribe-2.0` (2B, Apache-2.0) | transcription (default from 16 GB) | lut8, all on the NE | IR (int8), not checked | see below (in progress) | estimate 2.6 GB (NE 2.04 GiB) |
+| `cohere-transcribe-2.0-nano` (450M, Apache-2.0) | transcription (default on 8 GB) | lut8, all on the NE | IR (int8), not checked | see below (in progress) | estimate 0.8 GB (NE 0.77 GiB) |
 | `whisper-large-v3-turbo` (MIT) | transcription | lut8, all on the NE | IR (int8), checked on OpenVINO CPU only | encoder + decoder graphs, decoder q8 | apple 1.9 / amd 2.2 GB |
 | `LFM3-Audio-2B-TTS` (LFM Open 1.0) | speech | text model lut8, depthformer and codec fp16 | IR (int8), CPU only | text model q8, depthformer and codec graphs | apple 2.4 / amd 2.9 GB |
 | `magenta-realtime-2-small` (CC-BY 4.0) | music | all on the NE | IR, CPU only | SpectroStream decoder graph; LM, MusicCoCa, encoder on the CPU | apple 1.0 / amd 2.7 GB |
@@ -89,6 +91,40 @@ All audio models run through one command, `bonsaiai-audio` (`generate`, `tts`, `
 | M3 16 GB, Core AI | first run 1 m 44 s (download 33 s, convert and compile 1 m 06 s), then load 0.1 s; 30 s window (encoder + cross) 0.53–0.56 s; decoding 244–258 tok/s; English `say` clips: 5.6 s in 0.70 s (8× real time), 71.8 s in 2.95 s (24×); NE 0.78 GiB |
 | Ryzen AI 9 365 | decoder 13 ms/token (78 tok/s); encoder 0.84 s a window; 88.3 s English in 6.8 s; peak 2.0 GiB; IRON export 19 s |
 | Ryzen AI 9 365 (2026-12-05, `EncoderFormats`) | encoder 0.54–0.55 s a window; decoder 11.7 ms/token (85 tok/s); LibriSpeech dummy WER 3.91 % |
+
+## Cohere Transcribe 2 (`internal/llm/cohereasr`, `internal/transcribe/cohere.go`)
+
+- `CohereLabs/cohere-transcribe-2.0` (2B) and `-nano` (450M), Apache-2.0, 14 languages (ar de el en es fr it ja ko nl pl pt vi zh). The default of `transcribe` (models.yaml: nano on 8 GB, 2B from 16 GB); Whisper stays, by name, for the other languages and `--translate`. No translation, no timestamps (the word timestamp heads, `aux_ctc`, are not converted), no diarization in either model.
+- Ported from transformers' `modeling_cohere_asr_v2.py` at commit `4d3c8dcf9064055d92f5ff36b6b5e25706cb79c0` (main, 2026-12-07; not in a release yet). The checkpoint's tensors keep NeMo's names (`encoder.pre_encode`, `transf_decoder._decoder`), which transformers renames as it loads them (`conversion_mapping.py`, renames only); the programs read them as they are.
+
+### Programs (Apple / Intel / Qualcomm)
+
+| Arch | What |
+|---|---|
+| `cohere-asr-encoder` | mel (1, 3500, 128) and `mask` (1, 3500) → three stride 2 3x3 convolutions over (time, mel) as nine taps each (the 2nd and 3rd depthwise + pointwise), SiLU, each stage's output past the clip zeroed → flatten channel major (4096) → Linear → macaron Conformer blocks (½ SwiGLU, attention with per-head QK RMSNorm and RoPE over `pmask`'s positions, the convolution module with the batch norm folded into the depthwise taps, ½ SwiGLU) → RMSNorm → (1, 438, width). `pmask` (1, 438) is an input of every part, so the 2B encoder splits at block boundaries |
+| `cohere-asr-cross` | the projector (`encoder_bridge`) and every decoder layer's cross K (after `k_norm`) and V at once |
+| `cohere-asr` | decoder, GQA (8 heads on 4) with per-head QK RMSNorm and RoPE, cross attention over the clip's positions (`xmask`, kept across steps with `SetInputF16` as the cross K/V), KV cache 512 (generation_config's max_length), tied logits |
+
+- `audio-frames` (3500, 35 s) is the encoder's window; `norm-scale` (`max`) how the RMSNorms' inputs are scaled before their squares. The 2B encoder's residual stream reaches 6948 (block 7 on: an outlier channel) while its first blocks and the decoder's embeddings stay under 6, and the query and key projections are under 0.5: squares overflow fp16 past 256 and underflow under 2.4e-4. `max` divides each row by its largest magnitude (`residualNorm`, `headNorm`: abs, reduce_max, real_div; the rsqrt's epsilon 2^-23, not `blocks.MaxAbsRMSNorm`'s 2^-14, which is 1.3 % of 1/1280). A fixed power of two (16) passed nano but NaN'd 2B block 11 (heads of queries under the fp16 subnormals).
+
+### Host
+
+- Features (`cohereasr.Features`) match CohereAsrFeatureExtractor with its dither off within 7.4e-5: pre-emphasis 0.97, a centered STFT of 512 with a 400 sample symmetric Hann window, Slaney mels, ln(x + 2^-24), each bin normalized over the clip's frames (n − 1). transformers adds seeded Gaussian dither of 1e-5 at inference; we do not.
+- Chunking as the feature extractor: up to 30 s whole; longer cut at the quietest 0.1 s (RMS, 0.1 s steps) of each 35 s chunk's last 5 s (`cohereChunks`). Texts joined with a space, without one for ja and zh (or, with no language, when most letters are CJK).
+- Tokenizer: `cohereasr.Vocab` decodes only (byte fallback, ▁ to a space, the first space stripped); `internal/tokenizer` does not read the SentencePiece `Precompiled` normalizer, and the prompt is special tokens looked up by ID.
+- Prompt `▁ <|startofcontext|> <|startoftranscript|> <|pnc|> <|verbatim|> <|ja|>` (`<|unklang|>` with no language: the model then does not say which it heard). `Options.Clean` gives `<|clean|>`; not yet a flag.
+
+### Accuracy
+
+- `bonsaiai-dev check` fp16 (`-f16`), nano and 2B, a 24.7 s Japanese FLEURS clip: every encoder block and decoder layer under 0.001 relative RMS; decoder argmax 70/70 (nano) and 100/100 (2B), KL 0.0000; cross program cosine 1.000000. The 2B encoder end to end drifts to cosine 0.9962 in fp16 (0.9996 with fp16 weights and fp32 arithmetic): 48 blocks around the outlier channel; the text is unchanged.
+- The 28 FLEURS clips bundled with the checkpoints (2 per language), lut8 on an M3, against transformers' transcripts in `tests/samples.json` (fp32, dither on): nano 26/28 identical (2 characters of 5097 differ), 2B 25/28 (12 of 5086: a comma, "p.n.e." for "p.n. erą", "(RockTiv, 2002)"). A 59.5 s clip cut in 2 chunks gives transformers' text.
+
+### Numbers
+
+| Machine | Result |
+|---|---|
+| M3 16 GB, Core AI, nano | convert 3 s, first load 44 s (compile), then 0.3 s; 24.7 s Japanese in 0.37 s (encoder + cross 99 ms, 441 tok/s); the 28 clips, 488 s, in 8.3 s (59×); NE 0.77 GiB |
+| M3 16 GB, Core AI, 2B | convert 12 s, first load 1 m 43 s (the encoder in parts), then 0.1 s; 24.7 s in 0.81 s (encoder + cross 377 ms, 258 tok/s); 488 s in 16.7 s (29×); NE 2.04 GiB |
 
 ## LFM3-Audio
 

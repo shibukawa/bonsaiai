@@ -45,7 +45,8 @@ bonsaiai-chat と bonsaiai-chat agent は、この表から自分でモデルを
 </tr>
 <tr>
 <th>文字起こし<br><sub>bonsaiai-audio transcribe</sub></th>
-<td colspan="6"><b>Whisper large-v3-turbo</b> (約 1.9 GB)<br>99 言語、タイムスタンプつき、30 秒を 0.6 秒で読む</td>
+<td><b>Cohere Transcribe 2.0 nano</b> (約 0.8 GB)<br>日本語と英語を含む 14 言語、M3 で実時間の 59 倍</td>
+<td colspan="5"><b>Cohere Transcribe 2.0</b> (2B、約 2.6 GB)<br>14 言語、日本語の誤りは nano の約半分、M3 で実時間の 29 倍<br><i>名前で: Whisper large-v3-turbo (<code>-m whisper</code>、約 1.9 GB) は 99 言語、タイムスタンプ、<code>--translate</code></i></td>
 </tr>
 <tr>
 <th>音高 (F0)<br><sub>bonsaiai-audio pitch</sub></th>
@@ -138,6 +139,8 @@ bonsaiai-chat と bonsaiai-chat agent は、この表から自分でモデルを
 | PP-OCRv6 small | 文字 (OCR) | 約 0.45 GB (M1: footprint 最大 425 MB。認識器の 7 つの幅のプログラムを読み込んだとき) | なし (1 枚ずつ) | M1 で実測 |
 | Magenta RealTime 2 small | 音楽生成 | 約 1.0 GB (M1 の footprint: 文の曲調 0.97 GB、録音の曲調 0.55 GB、録音の続き 0.96 GB、符号を `-codes` で渡せば 0.42 GB) | なし (直前の 41 フレームの窓) | M1 で実測 |
 | MOSS-SoundEffect v2.0 | 効果音 | 約 2.3 GB (M1 の footprint の最大は文の符号器が fp16 で 2.34 GB、lut8 で 2.17 GB。文の符号器のプログラム、fp16 で 2.8 GB か lut8 で 1.7 GB を先に動かして手放し、次に DiT の 1.4 GB (lut8) と復号の 0.2 GB) | なし (30 秒の潜在をまとめて) | M1 で実測 |
+| Cohere Transcribe 2.0 nano | 文字起こし (長さの上限なし、35 秒ずつ) | 約 0.8 GB (M3: Neural Engine に 0.77 GiB。プロセスは未測定) | なし (35 秒ごとに 512 トークンまで) | Neural Engine は M3 で測定 |
+| Cohere Transcribe 2.0 | 文字起こし (長さの上限なし、35 秒ずつ) | 約 2.6 GB (M3: Neural Engine に 2.04 GiB。プロセスは未測定) | なし (35 秒ごとに 512 トークンまで) | Neural Engine は M3 で測定 |
 | Whisper large-v3-turbo | 文字起こし (長さの上限なし、30 秒ずつ) | 約 1.9 GB (M3: Neural Engine に 0.78 GiB とプロセスの 1.1 GB) | なし (30 秒ごとに 448 トークンまで) | M3 で実測 |
 | LFM3-Audio-2B | 音声 (1 本 30 秒まで) | 2.6 GB (M1: 音声を読んで Neural Engine に 2.18 GiB とプロセスの 0.21 GiB。文だけなら 2.4 GB) | 12 KiB/トークン | 実測 (AMD と M1) |
 | LFM3-Omni-2B | 画像と音声 | AMD 3.0 GB (画像か音声が来るまでは 2.2 GB)、Apple 3.1 GB (M1: 画像と音声を読んで Neural Engine に 2.63 GiB とプロセスの 0.25 GiB。2 つの符号器は初めから載り、文だけでも 2.8 GB) | 12 KiB/トークン | 実測 (AMD と M1) |

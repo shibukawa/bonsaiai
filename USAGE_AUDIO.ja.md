@@ -42,11 +42,13 @@ AMD の NPU では、文の符号器、DiT、DAC の復号器が `tools/amd/iron
 
 AMD の NPU では `tools/amd/iron_lfm3speech.py` の書き出しで動きます。文のモデル (8 ビット、最後の隠れ状態を出す)、depthformer の MaskGIT の 1 回、codec の復号器がそれぞれ NPU のプログラムで、符号の抽選と逆 STFT はホストです。初回は、取得元に書き出し (`lfm3-audio-2b-tts.amd-npu2`) がなければ IRON で書き出します (IRON のカーネルが揃っていれば約 1 分)。Ryzen AI 9 365 で実時間の約 0.8 倍 (英語の 6.4 秒を 8.1 秒。80 ms のフレームごとに文のモデル 68 ms、depthformer の 3 回で 30 ms。書き出しの版 5 からは depthformer を CPU で動かす: `depth-cpu.mlpackage`)、約 2.8 GB です。
 
-## 書き起こし (Whisper)
+## 書き起こし (Cohere Transcribe 2、Whisper)
 
-`go run ./cmd/bonsaiai-audio transcribe speech.wav` は Whisper large-v3-turbo で音声を書き起こします。初回にチェックポイントを落として変換します。M3 で 30 秒の窓を 0.6 秒で読み、65 秒の日本語を 4 秒で書き起こしました。`-l ja`、`--translate`、`--timestamps` が使えます。
+`go run ./cmd/bonsaiai-audio transcribe speech.wav` は Cohere Transcribe 2.0 (Apache-2.0) で音声を書き起こします。16 GB からは 2B のモデル、8 GB では 450M の nano です (`-m cohere-transcribe:2.0-nano` や `-m cohere-transcribe:2.0` で選べます)。初回にチェックポイントを落として変換します。14 言語 (アラビア語、中国語、オランダ語、英語、フランス語、ドイツ語、ギリシャ語、イタリア語、日本語、韓国語、ポーランド語、ポルトガル語、スペイン語、ベトナム語) を扱い、`-l ja` で言語を指定します (指定しなければモデルに任せます)。M3 で 2B は 24.7 秒の日本語を 0.8 秒、nano は 0.4 秒で書き起こしました。30 秒を超える音声は静かなところで 35 秒以下に切ります。翻訳とタイムスタンプはありません。
 
-AMD の NPU (Ryzen AI 300 以降) では、`tools/amd/iron_whisper.py` の 2 つのグラフ (窓ごとの符号器と、1 トークンずつの復号器。復号器の KV キャッシュは NPU に置きます) で動きます。初回は、取得元に書き出し (`whisper-large-v3-turbo.amd-npu2`) がなければ、チェックポイントを落として IRON で書き出します (IRON のカーネルが揃っていれば約 20 秒。IRON の環境は [INSTALL_AMD.ja.md](INSTALL_AMD.ja.md) のとおり、`BONSAIAI_IRON_ENV`)。Ryzen AI 9 365 で、30 秒の窓の符号器が 0.84 秒、復号が 1 秒に 51 トークンで、88 秒の英語を 9 秒で書き起こしました (NPU の固定メモリとプロセスで約 2.1 GB)。`-m DIR` で書き出したディレクトリを動かせます。
+`-m whisper` で Whisper large-v3-turbo を使います。99 言語、`--translate` (英語へ)、`--timestamps` が使えます。初回にチェックポイントを落として変換します。M3 で 30 秒の窓を 0.6 秒で読み、65 秒の日本語を 4 秒で書き起こしました。`-l ja`、`--translate`、`--timestamps` が使えます。
+
+AMD の NPU (Ryzen AI 300 以降) では、Whisper は `tools/amd/iron_whisper.py` の 2 つのグラフ (窓ごとの符号器と、1 トークンずつの復号器。復号器の KV キャッシュは NPU に置きます) で動きます。初回は、取得元に書き出し (`whisper-large-v3-turbo.amd-npu2`) がなければ、チェックポイントを落として IRON で書き出します (IRON のカーネルが揃っていれば約 20 秒。IRON の環境は [INSTALL_AMD.ja.md](INSTALL_AMD.ja.md) のとおり、`BONSAIAI_IRON_ENV`)。Ryzen AI 9 365 で、30 秒の窓の符号器が 0.84 秒、復号が 1 秒に 51 トークンで、88 秒の英語を 9 秒で書き起こしました (NPU の固定メモリとプロセスで約 2.1 GB)。`-m DIR` で書き出したディレクトリを動かせます。
 
 ## 音高と音符 (SwiftF0、Basic Pitch)
 
