@@ -55,6 +55,29 @@ To try it on a Windows machine without Go, take along an executable built on a m
 GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -o bonsaiai-dev.exe ./cmd/bonsaiai-dev
 ```
 
+## Measuring the coding agent (agentbench)
+
+`bonsaiai-dev agentbench` has `bonsaiai-chat agent` solve practice exercises of Exercism (MIT license) and scores them. It is for comparing the agent on the same problems before and after a change to its loop or its prompt. It needs a model and an NPU and takes from tens of minutes to hours, so it is not part of `go test`. The method follows the evaluation of [parmanu](https://github.com/dadwritestech/parmanu).
+
+```sh
+go build -o bonsaiai-chat ./cmd/bonsaiai-chat          # of the checkout to measure
+go run ./cmd/bonsaiai-dev agentbench fetch             # the Go and Python tracks at pinned commits (agentbench/tracks)
+go run ./cmd/bonsaiai-dev agentbench verify            # check the problems without a model
+go run ./cmd/bonsaiai-dev agentbench run -m gemma-4-E2B-it --chat ./bonsaiai-chat
+go run ./cmd/bonsaiai-dev agentbench report
+```
+
+- There are 130 problems, fixed in `cmd/bonsaiai-dev/agentbench/problems.txt`: for each of Go and Python, the 60 easiest (`easy`) and 5 that are in Aider's polyglot benchmark (`polyglot`). The polyglot ones were chosen there as problems the largest models solve 5 to 50 % of, and are here as a ceiling
+- A fixed split divides them into a dev split (`dev`, a third of each language's problems of each tier, 44 in all) and 86 that are not tuned on (`heldout`). `run` takes `dev` by default; `--split heldout` is for once, when the dev numbers are final. `list` shows the problems and their split
+- `verify` checks for each problem that its tests fail on the stub and pass on the track's example solution. On a machine where a problem does not pass because of another version of the language, that problem cannot be measured with (all 130 pass with Go 1.27 and Python 3.15)
+- The agent works in a copy of the exercise without the example solution and the instructions. The task is the exercise's instructions with the closing words of Aider's benchmark, and the test command is in `AGENTS.md`. Scoring moves only the solution files from the agent's copy into a fresh copy and runs the tests there, so tests or build files the agent changed do not affect the result
+- `--config` chooses how the agent runs: `check` (the default) gives the test command to `--check`, `plain` has the four tools alone and no check (`--no-check`: the agent finds one for the directory otherwise), and `tool` adds the tool `check` for the model to register the command (`--no-check` too). Flags of `bonsaiai-chat agent` are added as `--agent-arg=--no-think` (they are not in a result's key, so use another `--out` for other flags)
+- A result is one line for a problem, added to `agentbench/results.jsonl`. Problems that have a result for the model and the config are skipped, so a run that was stopped goes on where it stopped; removing a line, or `--rerun`, runs a problem again. Each problem's files stay in `agentbench/work/CONFIG/MODEL/LANG/NAME` (the agent's copy `repo`, its output `agent.log`, its requests `dump`, the copy that was scored `score`)
+- A problem has `--wall-min` minutes (10 by default); after them the agent is stopped and what it has written is scored
+- `report` prints two tables by model and config. The first has the problems solved (with a 95 % Wilson interval), the count by tier, the answers that said the work was done while the tests failed (false claims), and the runs that changed a test file. The second has the mean time, rounds and tokens generated, the most tokens the conversation reached, and the runs in which old results were folded, the answer was cut or the conversation did not fit, the task ended in a loop or at the limit of rounds, the time ran out, the answer was empty, an answer was sent back while the check failed, and the task ended with the check still failing (which the agent reports with exit status 1)
+- `rescore` reads the results again from the files that were kept and scores them again, without running the model. It is for a change on the side of the runner, such as how it reads whether an answer says the work is done
+- The agent runs with `--yes`. On Linux its commands are confined to the working directory (Landlock); on macOS and Windows there are only the guards that refuse commands that change files outside it
+
 ## Diagnostics
 
 ```bash

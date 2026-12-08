@@ -30,6 +30,10 @@ import (
 // the terminal, unless --yes or the command matches --allow (e.g. --allow "go *,ls*"); without a
 // terminal and without --yes it runs nothing else.
 //
+// After every round that changes a file a check runs, and the model sees its result: --check's
+// command, else the one found for the directory (go test ./... for a go.mod, ...; asked for
+// before its first run), unless --no-check. A task that ends while it fails exits with 1.
+//
 // The model must read a file before edit or write changes it, its thinking is closed at
 // --think-budget tokens so that it answers, a call it makes twice is not run again, and an answer
 // it repeats ends the task.
@@ -51,7 +55,9 @@ type AgentCmd struct {
 // agentFlags are the coding agent's model and how it works (agent, acp).
 type agentFlags struct {
 	Model       string `short:"m" default:"LFM3-1.7B" placeholder:"NAME|EXPORT" help:"The chat model, one with tool calls: a name of bonsaiai-chat models, chat for the one recommended for the machine's memory, a family with or without a tag (gemma4, gemma4:e4b), a Hugging Face repository OWNER/NAME, or an export's directory (AMD)."`
-	Tools       string `default:"read,edit,write,bash" help:"The tools to offer, comma separated: read, edit, write, bash, search, fetch (search alone makes an assistant that looks facts up); remember and forget follow them unless --no-notes."`
+	Tools       string `default:"read,edit,write,bash" help:"The tools to offer, comma separated: read, edit, write, bash, search, fetch, check (search alone makes an assistant that looks facts up; check lets the model register a command that runs after every change); remember and forget follow them unless --no-notes."`
+	Check       string `placeholder:"COMMAND" xor:"check" help:"The command that checks the work, such as \"go test ./...\": it runs after every round that changes a file and the model sees its result; an answer while it fails is sent back once, and a task that ends while it fails is an error. Without it, the command is found for the working directory: go test ./... (go.mod), cargo test (Cargo.toml), npm test (a test script in package.json), Python's unittest or pytest (test_*.py, *_test.py), make test (a Makefile's test); that one is asked for before its first run (not with --yes or --allow) and dropped when it does not finish in time."`
+	NoCheck     bool   `name:"no-check" xor:"check" help:"Run no check found for the working directory."`
 	Search      string `default:"wikipedia" help:"What the search tool searches: wikipedia, brave (the key in BRAVE_API_KEY), or the URL of a SearXNG instance such as http://localhost:8888."`
 	SearchFirst bool   `help:"Search before the model answers each task, with a query it writes for the task, so that the facts are in front of it (search must be among --tools)."`
 	System      string `type:"existingfile" placeholder:"FILE" help:"A file whose text replaces the opening of the system prompt."`
@@ -215,6 +221,18 @@ func (f *agentFlags) load(ctx context.Context) (*text.Chatter, *ai.Runtime, erro
 	return e, rt, nil
 }
 
+// checkOf is the command that checks the work in the directory work: --check's, else the one
+// found for the directory, with the file it was found by (coding.DetectCheck), unless --no-check
+// or the tools change no file. A check cuts the answers that say the work is done while it is
+// not, so it is on without being asked for.
+func (f *agentFlags) checkOf(work string) (command, from string) {
+	tools := split(f.Tools)
+	if f.Check != "" || f.NoCheck || !slices.Contains(tools, "edit") && !slices.Contains(tools, "write") {
+		return f.Check, ""
+	}
+	return coding.DetectCheck(work)
+}
+
 // config is the agent's config for the working directory work: its AGENTS.md, the flags; no
 // Allow and no Memory.
 func (f *agentFlags) config(e *text.Chatter, work string) (coding.Config, error) {
@@ -238,11 +256,15 @@ func (f *agentFlags) config(e *text.Chatter, work string) (coding.Config, error)
 	if budget <= 0 {
 		budget = -1 // no limit
 	}
+	check, from := f.checkOf(work)
+	if from != "" {
+		fmt.Fprintf(logw(), "check after every change: %s (found %s; --check COMMAND for another, --no-check for none)\n", check, from)
+	}
 	return coding.Config{
 		Dir: work, Tools: split(f.Tools), System: opening, Instructions: instructions,
 		Think: f.think(e), KeepThinking: f.Keep, ThinkBudget: budget, Sampling: f.sampling(),
 		MaxTokens: f.N, Reserve: f.N, Steps: f.Steps, Dump: f.Dump, Log: os.Stderr,
-		Search: searcher, SearchFirst: f.SearchFirst, AllowList: split(f.Allow),
+		Search: searcher, SearchFirst: f.SearchFirst, AllowList: split(f.Allow), Check: check, CheckFound: from != "",
 		CoreChars: f.CoreChars, Unconfined: f.Unconfined, Writable: split(f.Writable), Found: f.Found, FoldMatches: f.FoldMatches,
 	}, nil
 }
@@ -271,9 +293,12 @@ func runTask(s *coding.Session, task string) error {
 			if thought || answered {
 				fmt.Println()
 			}
-			if c.Name == "bash" {
+			switch c.Name {
+			case "bash":
 				fmt.Printf("%s$ %s%s\n", bold, c.What, reset)
-			} else {
+			case "check":
+				fmt.Printf("%scheck $ %s%s\n", bold, c.What, reset)
+			default:
 				fmt.Printf("%s%s %s%s\n", bold, c.Name, c.What, reset)
 			}
 		},
@@ -320,6 +345,8 @@ func runTask(s *coding.Session, task string) error {
 		return fmt.Errorf("%w; -n allows longer answers", err)
 	case errors.Is(err, coding.ErrLoop):
 		return fmt.Errorf("%w; what it answered so far is above", err)
+	case errors.Is(err, coding.ErrCheck):
+		return fmt.Errorf("%w; the answer above may say otherwise", err)
 	}
 	return err
 }

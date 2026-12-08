@@ -30,7 +30,7 @@ func TestPrompt(t *testing.T) {
 	if strings.Contains(p, dir) {
 		t.Errorf("the prompt names the directory:\n%s", p)
 	}
-	for _, want := range []string{"Files in the current directory: go.mod, main.go, pkg/\n", "relative to the current directory", "Read a file before", "Use edit", "Use write", "Use bash", "stop calling tools"} {
+	for _, want := range []string{"Files in the current directory: go.mod, main.go, pkg/\n", "relative to the current directory", "Read a file before", "Use edit", "Use write", "Use bash", "stop calling tools", "When a command fails", "Do not change tests", "only if you saw it work"} {
 		if !strings.Contains(p, want) {
 			t.Errorf("the prompt lacks %q:\n%s", want, p)
 		}
@@ -55,6 +55,14 @@ func TestPrompt(t *testing.T) {
 	}
 	if tools := s.Tools(); len(tools) != 2 || tools[0].Name != "read" || tools[1].Name != "bash" {
 		t.Errorf("tools %v", tools)
+	}
+
+	s, err = New(&script{}, Config{Dir: "/work", Tools: []string{"read", "edit"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p = s.System(); strings.Contains(p, "When a command fails") || !strings.Contains(p, "Do not change tests") {
+		t.Errorf("rules without bash:\n%s", p)
 	}
 
 	s, err = New(&script{}, Config{Dir: "/work", System: "You fix Go code."})
