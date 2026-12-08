@@ -176,8 +176,9 @@ type Model struct {
 	// Content is what the model may make that the policy refuses unless allowed (Contents: nsfw).
 	Content []string
 	// Settings are how the model's role prepares and runs it beyond the fields above (models.yaml's
-	// settings: a speech model's format), and Programs files converted beforehand that the role
-	// uses as they are, by the name it reads them as (models.yaml's programs).
+	// settings: a speech model's format; a setting by vendor, Setting, as this machine's NPU's
+	// vendor has it, HereVendor), and Programs files converted beforehand that the role uses as
+	// they are, by the name it reads them as (models.yaml's programs).
 	Settings map[string]string
 	Programs map[string][]string
 }
@@ -456,6 +457,10 @@ type Variant struct {
 	AMDExport []string
 	// RunExports replace the model's of the targets they name (models.yaml's variant export).
 	RunExports map[string]string
+	// Settings change the model's settings they name, for the vendors they name (models.yaml's
+	// variant settings, a table by vendor as the model's: {format: {qualcomm: fp16}}): any kind of
+	// model, where Run is a chat model's.
+	Settings map[string]Setting
 }
 
 // On is the model as a machine of machine GB runs it: with the variant of the largest memory the
@@ -478,6 +483,14 @@ func (m Model) On(machine int) Model {
 	m.Run = m.Run.Over(v.Run)
 	if v.AMDExport != nil {
 		m.AMDExport = v.AMDExport
+	}
+	if set := SettingsFor(v.Settings, HereVendor); set != nil {
+		settings := maps.Clone(m.Settings)
+		if settings == nil {
+			settings = map[string]string{}
+		}
+		maps.Copy(settings, set)
+		m.Settings = settings
 	}
 	if v.RunExports != nil {
 		run := maps.Clone(m.RunExports)
