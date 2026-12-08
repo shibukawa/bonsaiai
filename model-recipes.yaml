@@ -882,7 +882,9 @@ models:
       # decoder of one token, as Whisper's; no finish: the export holds vocab.json, the part of
       # tokenizer.json the host decodes with (cohereasr.LoadVocab), not tokenizer.json, whose
       # Precompiled normalizer internal/tokenizer cannot make binary
-      version: 1
+      # (version 2: the decoder's residual adds and norms in its GEMVs, the encoder's convolution
+      # one DWConv1d, IRON's SiLU; version 1, put in the NAS on 2026-12-08, made by hand only)
+      version: 2
       script: iron_cohere_asr.py
       args: ["{in}", "{out}"]
     intel:

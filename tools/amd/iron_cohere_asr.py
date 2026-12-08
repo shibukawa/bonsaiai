@@ -38,11 +38,11 @@ the padded head sees the zeros in its mean: its weight is scaled by sqrt(d / pad
 by d / pad, which gives the real head's norm. The values are [v0 .. v(d-1), zeros] and the output
 projection reads the first d columns of each head; MHA's scale is the real head's, d^-0.5.
 
-The depthwise convolution (kernel 9, padding 4) is nine products of a state holding the GLU's
-rows with 4 zero rows before and after them (rows 4 .. rows + 3 written each block; the others
-never) by the folded taps, a row per tap broadcast over the positions, and their sum: tools/amd's
-DWConv1d (iron_dwconv1d.py) takes up to 7 taps and channels in 1, 2, 4 or 8 blocks of 128 over the
-8 columns, neither of which the 768 or 1280 channels and 9 taps here are.
+The depthwise convolution (kernel 9, padding 4) is DWConv1d (iron_dwconv1d.py: the taps and the
+bias, the batch norm folded into them, one operator; a channel block of 96 or 160 a column) over a
+state holding the GLU's rows with 4 zero rows before and after them (rows 4 .. rows + 3 written
+each block; the others never). As nine products and their sum it was 17 operators, 2.1 ms of a
+nano block's ~29 (profiled); DWConv1d takes 0.25 ms.
 
 The rows past the chunk: the host zeroes the subsampler's output there (as transformers masks
 each stage), the attention's keys are bounded to ``nk`` (MHA's per-call valid keys), and the
@@ -77,8 +77,10 @@ from iron.operators.sigmoid import Sigmoid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import iron_silu  # noqa: E402
+from iron_dwconv1d import dwconv  # noqa: E402
 from iron_shared import RandomWeights, Safetensors, bf, command_boundary  # noqa: E402
 from iron_graph import bind_device, export_graph, write_check  # noqa: E402
+import iron_q4  # noqa: E402
 from iron_q4 import install_linear, linear_add, q_param  # noqa: E402
 
 # The encoder's GEMMs' precision (--precision): MEDIUM (bfp16 activations), as Whisper's encoder
@@ -87,6 +89,10 @@ from iron_q4 import install_linear, linear_add, q_param  # noqa: E402
 ENC_PREC = Precision.MEDIUM
 # The decoder's weights (--decoder): q8 (iron_q4's 8.5 bits a weight, its GEMV) or bf16
 DEC_FMT = "q8"
+# The decoder's residual adds and norms (--dec-fused): made in the GEMVs that read the norms
+# (iron_q4.sandwich_linear without a post norm, as iron_qwen3.py's fused_body), the MLP one GLU
+# GEMV (iron_q4.glu_param): 14 operators a layer instead of 19. Off: an add, a norm and a GEMV each
+DEC_FUSED = {"on": True}
 # The cross attention of one query: MHA packs a head a block and runs this many pipelines (4 on
 # 8 columns, as Whisper's decoder)
 MHA_PIPELINES = 4
@@ -425,7 +431,8 @@ class EncoderBlock(iron.Graph):
         v = p["conv"]
         self.value, self.value_b = enc_weight(v["value"]), vec(v["value_b"])
         self.gate, self.gate_b = enc_weight(v["gate"]), vec(v["gate_b"])
-        self.taps, self.dw_b = iron.param(bf(v["taps"])), iron.param(bf(v["bias"]))
+        # the taps and then the bias, as DWConv1d reads them (K + 1, width)
+        self.dw = iron.param(bf(np.concatenate([v["taps"], v["bias"][None, :]])))
         self.pw2, self.pw2_b = enc_weight(v["out"]), vec(v["out_b"])
         self.padded = padded
 
@@ -446,11 +453,7 @@ class EncoderBlock(iron.Graph):
         g = linear(h, self.value, self.value_b) * Sigmoid.step(linear(h, self.gate, self.gate_b))
         half = K // 2
         self.padded[half : half + R] = g * mask
-        y = None
-        for j in range(K):
-            t = self.padded[j : j + R] * self.taps[j]
-            y = t if y is None else y + t
-        y = enc_silu(y + self.dw_b)
+        y = enc_silu(dwconv(self.padded, self.dw, R, K, 1))
         x = x + linear(y, self.pw2, self.pw2_b)
         return x + self.ff2(F.rms_norm(x, (E,), self.n_ff2, eps))
 
@@ -504,7 +507,13 @@ class DecoderLayer(iron.Graph):
         self.qn, self.kn = iron.param(bf(p["q_norm"])), iron.param(bf(p["k_norm"]))
         self.cq, self.co = weight(p["cq"], f), weight(p["co"], f)
         self.cqn = iron.param(bf(p["cq_norm"]))
-        self.gu, self.down = weight(p["gu"], f), weight(p["down"], f)
+        self.fused = DEC_FUSED["on"] and f != "bf16"
+        if self.fused:
+            I = c.dec_ffn
+            self.gu = iron_q4.glu_param(p["gu"][:I], p["gu"][I:], f)
+        else:
+            self.gu = weight(p["gu"], f)
+        self.down = weight(p["down"], f)
         G, H, D = c.dec_kv_heads, c.dec_heads, c.dec_head_dim
         self.keys, self.values = iron.state((c.cache, G, D), name=f"k{i}"), iron.state((c.cache, G, D), name=f"v{i}")
         self.xk, self.xv = iron.state((c.rows, H, D), name=f"xk{i}"), iron.state((c.rows, H, D), name=f"xv{i}")
@@ -515,6 +524,45 @@ class DecoderLayer(iron.Graph):
         if DEC_FMT != "bf16":
             return linear_add(x, w, r.reshape(E)).reshape(1, E)
         return r + F.linear(x, w, precision=ENC_PREC)
+
+    def attend(self, qkv, angles, pos, n):
+        """The self attention of the layer's qkv (H + 2 G, D): q and k normed per head and turned,
+        k and v written at pos, q over the n positions; the heads' output (1, H D)."""
+        c = self.c
+        H, G, D, eps = c.dec_heads, c.dec_kv_heads, c.dec_head_dim, c.dec_eps
+        q = F.rope(F.rms_norm(qkv[0:H], (D,), self.qn, eps), angles)
+        self.keys[pos] = F.rope(F.rms_norm(qkv[H : H + G], (D,), self.kn, eps), angles)
+        self.values[pos] = qkv[H + G : H + 2 * G]
+        o = MHA.step(q.reshape(1, H, D), self.keys[:n], self.values[:n], heads_interleaved=True, kv_interleaved=True,
+                     scale=D**-0.5)
+        return o.reshape(1, H * D)
+
+    def cross(self, q, nk):
+        """The cross attention of the cross q projection's output q (1, H D) over the chunk."""
+        c = self.c
+        H, D = c.dec_heads, c.dec_head_dim
+        q = F.rms_norm(q.reshape(H, D), (D,), self.cqn, c.dec_eps)
+        o = MHA.step(q.reshape(1, H, D), self.xk[:nk], self.xv[:nk], heads_interleaved=True, kv_interleaved=True,
+                     causal=False, d=D, scale=D**-0.5, num_pipelines=MHA_PIPELINES)
+        return o.reshape(1, c.dec_hidden)
+
+    def fused_body(self, x, pend, angles, pos, n, nk):
+        """A step's layer on the residual x and ``pend``, the last layer's down_proj output not yet
+        added (None for the first layer): each residual add and the norm after it made in the GEMV
+        that reads the norm (sandwich_linear), the MLP's gate and up one GLU GEMV. Returns the
+        residual and this layer's down_proj output (the next pend)."""
+        c = self.c
+        H, G, D, E, eps = c.dec_heads, c.dec_kv_heads, c.dec_head_dim, c.dec_hidden, c.dec_eps
+        if pend is None:
+            qkv = F.linear(F.rms_norm(x, (E,), self.n1, eps), self.qkv, precision=ENC_PREC)
+        else:
+            qkv, x, _ = iron_q4.sandwich_linear(pend, x, None, self.n1, eps, self.qkv)
+        o = self.attend(qkv.reshape(H + 2 * G, D), angles, pos, n)
+        h = F.linear(o, self.o, precision=ENC_PREC)
+        q, x, _ = iron_q4.sandwich_linear(h, x, None, self.n2, eps, self.cq)
+        h = F.linear(self.cross(q, nk), self.co, precision=ENC_PREC)
+        g, x, _ = iron_q4.sandwich_linear(h, x, None, self.n3, eps, self.gu)
+        return x.reshape(1, E), F.linear(g.reshape(1, c.dec_ffn), self.down, precision=ENC_PREC)
 
     def body(self, x, angles, pos, n, nk):
         c = self.c
@@ -549,9 +597,17 @@ class Decoder(iron.Graph):
         self.head = weight(f32(w[DEC_P + "embedding.token_embedding.weight"]), DEC_FMT)
 
     def body(self, x, angles, *, pos: Scratchpad[np.int32], n: Scratchpad[np.int32], nk: Scratchpad[np.int32]):
+        c = self.c
+        if self.layers[0].fused:
+            pend = None
+            for layer in self.layers:
+                x, pend = layer.fused_body(x, pend, angles, pos, n, nk)
+            # the last layer's residual and the final norm made in the head's GEMV
+            logits, _, _ = iron_q4.sandwich_linear(pend, x, None, self.norm, c.dec_eps, self.head)
+            return logits.reshape(1, c.vocab)
         for layer in self.layers:
             x = layer(x, angles, pos, n, nk)
-        return F.linear(F.rms_norm(x, (self.c.dec_hidden,), self.norm, self.c.dec_eps), self.head, precision=ENC_PREC)
+        return F.linear(F.rms_norm(x, (c.dec_hidden,), self.norm, c.dec_eps), self.head, precision=ENC_PREC)
 
 
 # --- the host's tables and the export ---------------------------------------------------------
@@ -624,6 +680,7 @@ def main(argv=None) -> int:
     ap.add_argument("--precision", choices=["MEDIUM", "HIGHEST"], default="MEDIUM",
                     help="the encoder's GEMMs: MEDIUM (bfp16 activations) or HIGHEST (bf16)")
     ap.add_argument("--decoder", choices=["q8", "bf16"], default="q8", help="the decoder's weights")
+    ap.add_argument("--dec-fused", choices=["on", "off"], default="on", help="the decoder's adds and norms in its GEMVs (DEC_FUSED)")
     ap.add_argument("--enc-weights", choices=["bfp16", "medium"], default=ENC.weights, help="the encoder's linear weights (EncoderFormats)")
     ap.add_argument("--enc-mha", choices=["mha", "image"], default=ENC.mha, help="the encoder's attention (EncoderFormats)")
     ap.add_argument("--enc-silu", choices=["f32", "iron"], default=ENC.silu, help="the encoder's SiLUs (EncoderFormats)")
@@ -638,6 +695,7 @@ def main(argv=None) -> int:
     global ENC_PREC, DEC_FMT
     ENC_PREC = getattr(Precision, a.precision)
     DEC_FMT = a.decoder
+    DEC_FUSED["on"] = a.dec_fused == "on"
     ENC.weights, ENC.mha, ENC.silu = a.enc_weights, a.enc_mha, a.enc_silu
     install_linear()
     bind_device(a.device, a.cols)
@@ -646,7 +704,7 @@ def main(argv=None) -> int:
         c = dataclasses.replace(c, layers=a.enc_layers)
     w = (RandomWeights if a.random else Safetensors)(a.root / "model.safetensors")
     rng = np.random.default_rng(0)
-    meta = dict(config=dataclasses.asdict(c), decoder_weights=DEC_FMT, encoder_weights=ENC.weights, encoder_silu=ENC.silu, rows=c.rows,
+    meta = dict(config=dataclasses.asdict(c), decoder_weights=DEC_FMT, decoder_fused=DEC_FUSED["on"] and DEC_FMT != "bf16", encoder_weights=ENC.weights, encoder_silu=ENC.silu, rows=c.rows,
                 frames=c.frames, positions=c.positions, flat=c.flat, pad=c.pad, cache=c.cache)
     a.out.mkdir(parents=True, exist_ok=True)
     if "encoder" in a.only:
