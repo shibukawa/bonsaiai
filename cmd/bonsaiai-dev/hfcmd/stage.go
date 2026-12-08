@@ -1,23 +1,16 @@
 package hfcmd
 
 import (
-	"archive/tar"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
-	"path"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 	"time"
-
-	"github.com/klauspost/compress/zstd"
 
 	"github.com/shibukawa/bonsaiai/internal/backend/coreai"
 	"github.com/shibukawa/bonsaiai/internal/cache"
@@ -25,52 +18,30 @@ import (
 	shared "github.com/shibukawa/bonsaiai/internal/store"
 )
 
-// stage puts f's files in dir (the folder of the repository being made: dir/TARGET/EXPORT/VERSION)
-// as its layer holds them (packed or not), checked against its entry.json, and its entry.json.
+// stage puts f's files in dir (the folder of the repository being made: dir/TARGET/EXPORT/VERSION),
+// checked against its entry.json, and its entry.json. They go as files, not as the pack a source
+// holds (files.tar.zst): Hugging Face keeps files as they are (Xet removes what two versions
+// share, which a zstd stream hides), and a machine downloads them as they are; a machine that
+// writes back to a source (a NAS) packs them again as it puts them there (store.PutEntry).
 func stage(ctx context.Context, ls []shared.Source, f found, dir string, log io.Writer) error {
 	s := ls[f.layer]
 	out := filepath.Join(dir, filepath.FromSlash(f.rel()))
 	if err := os.MkdirAll(out, 0o755); err != nil {
 		return err
 	}
-	files := f.got.Files
+	raw := f.raw
 	if f.got.Pack != nil {
-		files = []shared.File{*f.got.Pack}
-	}
-	var need int64
-	for _, x := range files {
-		need += x.Size
-	}
-	if err := cache.Room(need, out, nil); err != nil {
+		if err := stageUnpacked(ctx, s, f, out, log); err != nil {
+			return err
+		}
+		raw = nil // its entry.json without the pack
+	} else if err := stageFiles(ctx, s, f, out, log); err != nil {
 		return err
 	}
-	for _, x := range files {
-		dst := filepath.Join(out, filepath.FromSlash(x.Path))
-		if fi, err := os.Stat(dst); err == nil && fi.Size() == x.Size {
-			if sum, err := shared.FileSHA256(dst); err == nil && sum == x.SHA256 {
-				continue // staged before
-			}
-		}
-		t0 := time.Now()
-		fmt.Fprintf(log, "  %s/%s (%.2f GB) from %s\n", f.rel(), x.Path, float64(x.Size)/1e9, s)
-		if _, err := s.Store.Get(ctx, f.from+"/"+x.Path, dst, nil); err != nil {
-			return err
-		}
-		sum, err := shared.FileSHA256(dst)
-		if err != nil {
-			return err
-		}
-		if sum != x.SHA256 {
-			os.Remove(dst)
-			return fmt.Errorf("%s/%s: SHA-256 %s, not the %s of its entry.json", f.from, x.Path, sum, x.SHA256)
-		}
-		if d := time.Since(t0); d > 2*time.Second {
-			fmt.Fprintf(log, "    %.1f MB/s\n", float64(x.Size)/1e6/d.Seconds())
-		}
-	}
-	raw := f.raw
 	if raw == nil {
-		b, err := json.MarshalIndent(f.got, "", "  ")
+		e := f.got
+		e.Pack = nil
+		b, err := json.MarshalIndent(e, "", "  ")
 		if err != nil {
 			return err
 		}
@@ -79,83 +50,111 @@ func stage(ctx context.Context, ls []shared.Source, f found, dir string, log io.
 	return os.WriteFile(filepath.Join(out, shared.EntryFile), raw, 0o644)
 }
 
-// programsDigest is coreai.ProgramsDigest of the Core AI export f staged in dir: read from its
-// pack without unpacking it, or from its files.
-func programsDigest(f found, dir string) (string, error) {
-	out := filepath.Join(dir, filepath.FromSlash(f.rel()))
-	if f.got.Pack == nil {
-		return coreai.ProgramsDigest(out), nil
-	}
-	file, err := os.Open(filepath.Join(out, f.got.Pack.Path))
-	if err != nil {
-		return "", err
-	}
-	defer file.Close()
-	zr, err := zstd.NewReader(file)
-	if err != nil {
-		return "", err
-	}
-	defer zr.Close()
-	hashes := map[string][]byte{} // by the program's folder
-	bytecode := map[string]bool{}
-	tr := tar.NewReader(zr)
-	for {
-		h, err := tr.Next()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return "", err
-		}
-		d, name := path.Split(h.Name)
-		d = strings.TrimSuffix(d, "/")
-		switch name {
-		case "main.hash":
-			b, err := io.ReadAll(io.LimitReader(tr, 1<<20))
-			if err != nil {
-				return "", err
-			}
-			hashes[d] = b
-		case "main.mlirb":
-			bytecode[d] = h.Size > 0
+// staged reports whether out holds f's files (staged before), each of its size and SHA-256.
+func staged(f found, out string) bool {
+	for _, x := range f.got.Files {
+		if !sameFile(filepath.Join(out, filepath.FromSlash(x.Path)), x) {
+			return false
 		}
 	}
-	return digestOf(hashes, bytecode), nil
+	return true
 }
 
-// digestOf is coreai.ProgramsDigest of the programs whose folders (in the export) hold
-// main.hash (hashes) and main.mlirb (bytecode, true when not empty): the folders NAME.aimodel
-// that have both and are in no program, prebuilt program or other such folder.
-func digestOf(hashes map[string][]byte, bytecode map[string]bool) string {
-	var assets []string
-	for d := range hashes {
-		if !strings.EqualFold(path.Ext(d), ".aimodel") || !bytecode[d] {
-			continue
+// sameFile reports whether p is x: of its size and SHA-256.
+func sameFile(p string, x shared.File) bool {
+	fi, err := os.Stat(p)
+	if err != nil || fi.Size() != x.Size {
+		return false
+	}
+	sum, err := shared.FileSHA256(p)
+	return err == nil && sum == x.SHA256
+}
+
+// stageFiles downloads f's files from s into out, as s holds them (not packed).
+func stageFiles(ctx context.Context, s shared.Source, f found, out string, log io.Writer) error {
+	var need int64
+	for _, x := range f.got.Files {
+		need += x.Size
+	}
+	if err := cache.Room(need, out, nil); err != nil {
+		return err
+	}
+	for _, x := range f.got.Files {
+		dst := filepath.Join(out, filepath.FromSlash(x.Path))
+		if sameFile(dst, x) {
+			continue // staged before
 		}
-		assets = append(assets, d)
-	}
-	var keep []string
-	for _, d := range assets {
-		inside := false
-		for p := path.Dir(d); p != "." && p != "/" && p != ""; p = path.Dir(p) {
-			if strings.HasSuffix(p, ".aimodelc") || strings.HasSuffix(p, coreai.PackedSuffix) || slices.Contains(assets, p) {
-				inside = true
-				break
-			}
+		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+			return err
 		}
-		if !inside {
-			keep = append(keep, d)
+		if err := download(ctx, s, f.from+"/"+x.Path, f.rel()+"/"+x.Path, x, dst, log); err != nil {
+			return err
 		}
 	}
-	if len(keep) == 0 {
-		return ""
+	return nil
+}
+
+// stageUnpacked downloads f's pack from s into the work folder and unpacks it into out, each
+// file checked against f's entry.json (store.Unpack); the pack goes.
+func stageUnpacked(ctx context.Context, s shared.Source, f found, out string, log io.Writer) error {
+	os.Remove(filepath.Join(out, f.got.Pack.Path)) // staged packed before
+	if staged(f, out) {
+		return nil
 	}
-	sort.Strings(keep)
-	h := sha256.New()
-	for _, d := range keep {
-		fmt.Fprintf(h, "%s\x00%x\n", d, hashes[d])
+	pack := cache.Sub("work", "hf-pack", cache.Key([]byte(s.String()), []byte(f.from))+".tar.zst")
+	have := sameFile(pack, *f.got.Pack) // downloaded before, then cut off while it was unpacked
+	need := f.got.Bytes()
+	if !have {
+		need += f.got.Pack.Size
 	}
-	return hex.EncodeToString(h.Sum(nil))
+	if err := cache.Room(need, out, nil); err != nil {
+		return err
+	}
+	if !have {
+		if err := os.MkdirAll(filepath.Dir(pack), 0o755); err != nil {
+			return err
+		}
+		if err := download(ctx, s, f.from+"/"+f.got.Pack.Path, f.rel()+"/"+f.got.Pack.Path, *f.got.Pack, pack, log); err != nil {
+			return err
+		}
+	}
+	t0 := time.Now()
+	fmt.Fprintf(log, "  %s: unpacking %d files (%.2f GB)\n", f.rel(), len(f.got.Files), float64(f.got.Bytes())/1e9)
+	if err := shared.Unpack(ctx, pack, f.got, out); err != nil {
+		os.Remove(pack) // a pack that does not unpack is downloaded again
+		return fmt.Errorf("%s/%s: %w", f.from, f.got.Pack.Path, err)
+	}
+	os.Remove(pack)
+	if d := time.Since(t0); d > 2*time.Second {
+		fmt.Fprintf(log, "    %.1f MB/s\n", float64(f.got.Bytes())/1e6/d.Seconds())
+	}
+	return nil
+}
+
+// download gets key of s (name: what the log calls it) to dst and checks it against x.
+func download(ctx context.Context, s shared.Source, key, name string, x shared.File, dst string, log io.Writer) error {
+	t0 := time.Now()
+	fmt.Fprintf(log, "  %s (%.2f GB) from %s\n", name, float64(x.Size)/1e9, s)
+	if _, err := s.Store.Get(ctx, key, dst, nil); err != nil {
+		return err
+	}
+	sum, err := shared.FileSHA256(dst)
+	if err != nil {
+		return err
+	}
+	if sum != x.SHA256 {
+		os.Remove(dst)
+		return fmt.Errorf("%s: SHA-256 %s, not the %s of its entry.json", key, sum, x.SHA256)
+	}
+	if d := time.Since(t0); d > 2*time.Second {
+		fmt.Fprintf(log, "    %.1f MB/s\n", float64(x.Size)/1e6/d.Seconds())
+	}
+	return nil
+}
+
+// programsDigest is coreai.ProgramsDigest of the Core AI export f staged in dir (unpacked).
+func programsDigest(f found, dir string) string {
+	return coreai.ProgramsDigest(filepath.Join(dir, filepath.FromSlash(f.rel())))
 }
 
 // manifest is the repository's config.json: what bonsaiai-dev models hf push put there (bonsaiai reads it
@@ -180,7 +179,7 @@ type manifestEntry struct {
 	Target  string `json:"target"`
 	Key     string `json:"key"`
 	Version int    `json:"version,omitempty"`
-	Bytes   int64  `json:"bytes"` // as stored (packed)
+	Bytes   int64  `json:"bytes"` // of its files (as on Hugging Face; packed in an older push)
 	Made    string `json:"made,omitempty"`
 }
 
@@ -197,12 +196,8 @@ func merged(old *manifest, m chat.Model, commit string, fs []found) manifest {
 		byPath[e.Path] = e
 	}
 	for _, f := range fs {
-		n := f.got.Bytes()
-		if f.got.Pack != nil {
-			n = f.got.Pack.Size
-		}
 		byPath[f.rel()] = manifestEntry{Path: f.rel(), Kind: f.got.Kind, Target: f.got.Target, Key: f.got.Key,
-			Version: f.got.Version, Bytes: n, Made: f.got.Made.UTC().Format(time.RFC3339)}
+			Version: f.got.Version, Bytes: f.got.Bytes(), Made: f.got.Made.UTC().Format(time.RFC3339)}
 	}
 	out.Bonsaiai.Entries = nil
 	for _, p := range slices.Sorted(mapKeys(byPath)) {

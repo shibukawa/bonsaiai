@@ -167,14 +167,19 @@ func TestPush(t *testing.T) {
 	}
 	b, _ := os.ReadFile(filepath.Join(hub.dir, "me/whisper-large-v3-turbo/amd-xdna2/whisper-large-v3-turbo.amd-npu2/"+v+"/entry.json"))
 	var e shared.Entry
-	if err := json.Unmarshal(b, &e); err != nil || e.Version != rm.Version || e.Pack == nil {
-		t.Fatalf("on the hub: %s %v", b, err)
+	if err := json.Unmarshal(b, &e); err != nil || e.Version != rm.Version || e.Pack != nil || len(e.Files) != 1 {
+		t.Fatalf("on the hub (its files, not a pack): %s %v", b, err)
 	}
-	for _, f := range []string{"config.json", "README.md", e.Pack.Path} {
-		if _, err := os.Stat(filepath.Join(hub.dir, "me/whisper-large-v3-turbo", "amd-xdna2/whisper-large-v3-turbo.amd-npu2/"+v, f)); err != nil && f == e.Pack.Path {
-			t.Error(err)
-		}
-		if _, err := os.Stat(filepath.Join(hub.dir, "me/whisper-large-v3-turbo", f)); err != nil && f != e.Pack.Path {
+	// the export's files as they are, not the source's pack
+	expDir := filepath.Join(hub.dir, "me/whisper-large-v3-turbo", "amd-xdna2/whisper-large-v3-turbo.amd-npu2/"+v)
+	if b, err := os.ReadFile(filepath.Join(expDir, "manifest.json")); err != nil || string(b) != `{"kind":"whisper"}` {
+		t.Errorf("manifest.json on the hub: %q %v", b, err)
+	}
+	if _, err := os.Stat(filepath.Join(expDir, shared.PackFile)); err == nil {
+		t.Error("the pack went to the hub")
+	}
+	for _, f := range []string{"config.json", "README.md"} {
+		if _, err := os.Stat(filepath.Join(hub.dir, "me/whisper-large-v3-turbo", f)); err != nil {
 			t.Error(err)
 		}
 	}

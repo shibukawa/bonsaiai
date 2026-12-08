@@ -833,11 +833,7 @@ func stageModel(ctx context.Context, rs []*row, dir string, log io.Writer) (all 
 		digests := map[string]string{}
 		for _, f := range r.entries {
 			if f.got.Kind == chat.CoreAIKind {
-				d, err := programsDigest(f, dir)
-				if err != nil {
-					return nil, nil, "", fmt.Errorf("%s: its programs: %w", f.rel(), err)
-				}
-				digests[f.got.Recipe["export"]] = d
+				digests[f.got.Recipe["export"]] = programsDigest(f, dir)
 			}
 		}
 		for _, f := range r.prebuilt {
