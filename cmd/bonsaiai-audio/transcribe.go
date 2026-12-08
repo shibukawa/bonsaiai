@@ -14,20 +14,21 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/speechwire"
 )
 
-// TranscribeCmd is "bonsaiai-audio transcribe": speech to text with Whisper on the Neural Engine.
-// The first run downloads the checkpoint (1.6 GB for whisper-large-v3-turbo) and
-// converts its three programs (the encoder, the cross attention's keys and values, the decoder),
-// in 8 bit tables by default. A WAV of any rate and channels is read (averaged to mono and
-// resampled to 16 kHz), 30 seconds at a time; each window's language is detected unless
-// --language says it, and the text is greedy (internal/transcribe).
+// TranscribeCmd is "bonsaiai-audio transcribe": speech to text on the NPU with Cohere Transcribe 2
+// (the default) or Whisper. The first run downloads the checkpoint (0.9 GB for
+// cohere-transcribe-2.0-nano, 4.3 GB for the 2B, 1.6 GB for whisper-large-v3-turbo) and converts its
+// three programs (the encoder, the cross attention's keys and values, the decoder), in 8 bit
+// tables by default. A WAV of any rate and channels is read (averaged to mono and resampled to
+// 16 kHz), in windows of 35 seconds (Cohere) or 30 (Whisper); the language is left to the model
+// unless --language says it, and the text is greedy (internal/transcribe).
 type TranscribeCmd struct {
 	Files      []string `arg:"" type:"existingfile" name:"FILE" help:"The audio files of speech: WAV, MP3, FLAC, Ogg (Vorbis, Opus), WebM, M4A, AAC."`
-	Model      string   `short:"m" default:"transcribe" placeholder:"NAME" help:"The transcription model: a name, a use or a family of models.yaml (transcribe, whisper:large-v3-turbo), a Hugging Face repository OWNER/NAME, or on AMD's NPU an export's directory (tools/amd/iron_whisper.py or iron_cohere_asr.py)."`
-	Language   string   `short:"l" placeholder:"CODE" help:"The language of the speech (ja, en, ...); none: detected in each 30 seconds."`
-	Translate  bool     `help:"Turn the speech into English text instead of its own language's."`
-	Timestamps bool     `help:"Print each segment with its start and end."`
+	Model      string   `short:"m" default:"transcribe" placeholder:"NAME" help:"The transcription model: a name, a use or a family of models.yaml (transcribe, cohere-transcribe:2.0-nano, whisper), a Hugging Face repository OWNER/NAME, or on AMD's NPU an export's directory (tools/amd/iron_whisper.py or iron_cohere_asr.py)."`
+	Language   string   `short:"l" placeholder:"CODE" help:"The language of the speech (ja, en, ...; Cohere Transcribe knows 14); none: left to the model."`
+	Translate  bool     `help:"Turn the speech into English text instead of its own language's (Whisper only)."`
+	Timestamps bool     `help:"Print each segment with its start and end (Whisper; Cohere Transcribe's segments are its windows)."`
 	Format     string   `placeholder:"FORMAT" help:"Weight format of the programs: lut8 (default), lut6, lut4 or fp16."`
-	MaxTokens  int      `name:"max-tokens" placeholder:"N" help:"Most tokens of text per 30 seconds (0: as many as the decoder holds, 444)."`
+	MaxTokens  int      `name:"max-tokens" placeholder:"N" help:"Most tokens of text per window (0: as many as the decoder holds: 506 for Cohere Transcribe, 444 for Whisper)."`
 	Verbose    bool     `short:"v" help:"Log each window's language and times."`
 	Models     string   `placeholder:"FILES" help:"${models_usage}."`
 	CPU        bool     `name:"cpu" help:"Run on the CPU interpreter instead of the Neural Engine (slow)."`

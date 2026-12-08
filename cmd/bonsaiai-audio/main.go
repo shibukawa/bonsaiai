@@ -12,14 +12,14 @@
 //	bonsaiai-audio generate -m sfx "A dog barking loudly in a park."       # a sound effect
 //	bonsaiai-audio generate -m moss-soundeffect:8gb -o rain.wav "Heavy rain on a tin roof"
 //	bonsaiai-audio tts --lang ja -o out.wav こんにちは                       # speech (LFM3-Audio-2B)
-//	bonsaiai-audio transcribe speech.wav                                    # text (Whisper)
+//	bonsaiai-audio transcribe speech.wav                                    # text (Cohere Transcribe 2)
 //	bonsaiai-audio transcribe -l ja --timestamps a.wav b.wav
 //	bonsaiai-audio pitch voice.wav                                          # CSV: the pitch every 16 ms (SwiftF0)
 //	bonsaiai-audio notes --midi song.mid song.wav                           # CSV and MIDI: the notes (Basic Pitch)
 //	bonsaiai-audio models [music|sfx|speech|transcribe|pitch|notes]
 //
 // --model takes a name, a family or a use of models.yaml (music, magenta-realtime-2; sfx,
-// moss-soundeffect; speech; transcribe, whisper:large-v3-turbo; pitch; notes): a family alone
+// moss-soundeffect; speech; transcribe, cohere-transcribe:2.0-nano, whisper; pitch; notes): a family alone
 // picks for the machine's memory as bonsaiai-chat's --model, a tag of memory (moss-soundeffect:8gb, 16G)
 // for that machine's. Each model is downloaded and converted the first time. Without -o, generate
 // plays the sound.
@@ -70,7 +70,7 @@ import (
 type cli struct {
 	Generate   GenerateCmd   `cmd:"" help:"Make music from styles (Magenta RealTime 2), or a sound effect from a description (-m sfx: MOSS-SoundEffect v2.0)."`
 	TTS        TTSCmd        `cmd:"" name:"tts" help:"Speak a text into a WAV file (LFM3-Audio-2B; Apple's Neural Engine)."`
-	Transcribe TranscribeCmd `cmd:"" help:"Turn speech in WAV files into text (Whisper)."`
+	Transcribe TranscribeCmd `cmd:"" help:"Turn speech in WAV files into text (Cohere Transcribe 2, or Whisper by name)."`
 	Pitch      PitchCmd      `cmd:"" help:"The pitch (F0) of a voice or an instrument every 16 ms, as CSV (SwiftF0)."`
 	Notes      NotesCmd      `cmd:"" help:"The notes of music, as CSV and MIDI (Basic Pitch)."`
 	Models     ModelsCmd     `cmd:"" help:"The models: the required one and the optional ones (models), made ready ahead of their runs: prepare [MODEL...] takes them from the sources and compiles them for this machine's NPU (download [MODEL...]: without compiling), the required one when none is named; a run needs no network after, and a model not prepared is an error."`
