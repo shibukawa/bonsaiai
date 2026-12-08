@@ -21,7 +21,7 @@ import (
 // The scripts of tools/amd whose exports bonsaiai reads, by kind: a model of the kind with an
 // export for AMD's NPU must have a recipe of one.
 var amdScripts = map[chat.Kind][]string{
-	chat.KindTranscribe: {transcribe.AMDTool},
+	chat.KindTranscribe: {transcribe.AMDTool, transcribe.CohereAMDTool},
 	chat.KindSpeech:     {speech.AMDTool, supertonic.AMDTool},
 	chat.KindMusic:      {music.AMDTool},
 	chat.KindSFX:        {sfx.AMDTool},

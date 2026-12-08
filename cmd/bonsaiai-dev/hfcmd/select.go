@@ -232,7 +232,7 @@ func amdWants(ctx context.Context, m chat.Model) ([]shared.Entry, error) {
 		}
 		return out, nil
 	case m.Kind == chat.KindTranscribe:
-		return out, pinned(transcribe.AMDRecipe(m), transcribe.AMDTool, transcribe.AMDExportName(m.Name))
+		return out, pinned(transcribe.AMDRecipe(m), transcribe.AMDToolOf(m), transcribe.AMDExportName(m.Name))
 	case m.Kind == chat.KindSpeech && supertonic.IsModel(m):
 		return out, pinned(chat.PinnedRecipe(m, supertonic.AMDTool, supertonic.AMDExportVersion), supertonic.AMDTool, supertonic.AMDExportName(m.Name))
 	case m.Kind == chat.KindSpeech:

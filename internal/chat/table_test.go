@@ -98,7 +98,7 @@ func TestBuiltinModels(t *testing.T) {
 			byName(p.Model) // panics for a model not in the catalog
 		}
 	}
-	for name, want := range map[string]string{"transcribe": "whisper-large-v3-turbo", "tts": "LFM3-Audio-2B-TTS", "decision": "d1-2B"} {
+	for name, want := range map[string]string{"transcribe": "cohere-transcribe-2.0", "tts": "LFM3-Audio-2B-TTS", "decision": "d1-2B"} {
 		if m, _, ok, err := Pick(name, 16); !ok || err != nil || m.Name != want {
 			t.Errorf("%s: %s, %v, %v; want %s", name, m.Name, ok, err, want)
 		}
@@ -318,8 +318,13 @@ func TestNewerVersion(t *testing.T) {
 }
 
 func TestResolveForKind(t *testing.T) {
-	if m, err := ResolveFor("transcribe", KindTranscribe, nil); err != nil || m.Name != "whisper-large-v3-turbo" {
-		t.Errorf("transcribe: %+v, %v", m, err)
+	for name, want := range map[string]string{"whisper": "whisper-large-v3-turbo", "cohere-transcribe:2.0-nano": "cohere-transcribe-2.0-nano"} {
+		if m, err := ResolveFor(name, KindTranscribe, nil); err != nil || m.Name != want {
+			t.Errorf("%s: %s, %v; want %s", name, m.Name, err, want)
+		}
+	}
+	if m, _, ok, err := Pick("transcribe", 8); !ok || err != nil || m.Name != "cohere-transcribe-2.0-nano" {
+		t.Errorf("transcribe on 8 GB: %s, %v, %v", m.Name, ok, err)
 	}
 	if _, err := ResolveFor("LFM3-1.7B", KindTranscribe, nil); err == nil || !strings.Contains(err.Error(), "bonsaiai-chat") {
 		t.Errorf("a chat model for transcription: %v", err)

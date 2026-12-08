@@ -8,6 +8,8 @@
 
 | モデル (models.yaml) | 用途 | Apple (Core AI) | Intel | AMD (IRON) | メモリ (models.yaml) |
 |---|---|---|---|---|---|
+| `cohere-transcribe-2.0` (2B、Apache-2.0) | 書き起こし (16 GB からの既定) | lut8、全部 NE | IR (int8)、未確認 | 符号器と復号器のグラフ、サブサンプラはホスト、復号器は q8 | amd 3.4 GB、apple は見積もり 2.6 GB (NE 2.04 GiB) |
+| `cohere-transcribe-2.0-nano` (450M、Apache-2.0) | 書き起こし (8 GB の既定) | lut8、全部 NE | IR (int8)、未確認 | 2B と同じ | amd 1.3 GB、apple は見積もり 0.8 GB (NE 0.77 GiB) |
 | `whisper-large-v3-turbo` (MIT) | 書き起こし | lut8、全部 NE | IR (int8)、OpenVINO の CPU でだけ確認 | 符号器と復号器のグラフ、復号器は q8 | apple 1.9 / amd 2.2 GB |
 | `LFM3-Audio-2B-TTS` (LFM Open 1.0) | 読み上げ | 文のモデル lut8、depthformer と codec は fp16 | IR (int8)、CPU でだけ | 文のモデル q8、depthformer と codec はグラフ | apple 2.4 / amd 2.9 GB |
 | `magenta-realtime-2-small` (CC-BY 4.0) | 音楽 | 全部 NE | IR、CPU でだけ | SpectroStream の復号器のグラフ。言語モデル、MusicCoCa、符号器は CPU | apple 1.0 / amd 2.7 GB |
@@ -32,7 +34,7 @@
 
 ### AMD: モデルごとの IRON のグラフ
 
-- 変換器は AMD のプログラムを書かないので、モデルごとに `tools/amd` の IRON の書き出しがある (`iron_whisper.py`、`iron_lfm3speech.py`、`iron_moss_sfx.py` と `iron_moss_dac.py`、`iron_magenta.py`、`iron_supertonic.py`)。詳細は `../amd-npu-models.md`、共通の IRON の部品は [amd.md](amd.md)
+- 変換器は AMD のプログラムを書かないので、モデルごとに `tools/amd` の IRON の書き出しがある (`iron_whisper.py`、`iron_cohere_asr.py`、`iron_lfm3speech.py`、`iron_moss_sfx.py` と `iron_moss_dac.py`、`iron_magenta.py`、`iron_supertonic.py`)。詳細は `../amd-npu-models.md`、共通の IRON の部品は [amd.md](amd.md)
 - AMD の NPU があり `BONSAIAI_BACKEND` が空か `amd`/`xdna`/`iron` なら AMD で動く (`onAMD`)。パッケージごとの `PrepareAMD` が、手元、取得元、なければ IRON で書き出して取得元へ書き戻す。鍵には models.yaml の sha256 の固定が要る (`chat.PinnedRecipe`)。`extends` は sha256 を引き継がないので、`MOSS-SoundEffect-v2.0-lut8` にも同じものを書いた
 - `iron.GraphProgram` がグラフの書き出しを `runner.Program` にする: meta の `program` がプログラムの形を言い、詰めた行と列は入れるときに 0 で埋め、出すときに外す。そのためホストの道 (抽選、MaskGIT、CFG、チャンク) は Apple と Intel と同じ
 - AMD の書き出しのないモデル (pitch、notes) は CPU になる (`chat.ConvertedDevice`)
@@ -87,6 +89,61 @@
 |---|---|
 | M3 16 GB、Core AI | 初回 1 分 44 秒 (ダウンロード 33 秒、変換とコンパイル 1 分 06 秒)、2 回目から読み込み 0.1 秒。30 秒の窓 (符号器と交差) 0.53〜0.56 秒。生成 1 秒 244〜258 トークン。英語の `say` の音声: 5.6 秒を 0.70 秒 (実時間の 8 倍)、71.8 秒を 2.95 秒 (24 倍)。NE に 0.78 GiB |
 | Ryzen AI 9 365 | 復号器 1 トークン 13 ms (78 トークン/秒)。符号器 1 窓 0.84 秒。88.3 秒の英語を 6.8 秒。最大 2.0 GiB。IRON の書き出し 19 秒 |
+
+## Cohere Transcribe 2 (`internal/llm/cohereasr`、`internal/transcribe/cohere.go`)
+
+- `CohereLabs/cohere-transcribe-2.0` (2B) と `-nano` (450M)。Apache-2.0、14 言語 (ar de el en es fr it ja ko nl pl pt vi zh)。`transcribe` の既定 (models.yaml: 8 GB は nano、16 GB から 2B)。Whisper は、ほかの言語と `--translate` のために名前で選べるまま残す。翻訳とタイムスタンプはない (単語のタイムスタンプの頭部 `aux_ctc` は変換しない)。話者分離はどちらのモデルにもない
+- transformers の `modeling_cohere_asr_v2.py` (コミット `4d3c8dcf9064055d92f5ff36b6b5e25706cb79c0`、2026-12-07 の main。まだリリースにない) から移した。チェックポイントのテンソルは NeMo の名前のまま (`encoder.pre_encode`、`transf_decoder._decoder`) で、transformers は読み込むときに名前だけを変える (`conversion_mapping.py`)。プログラムはそのままの名前で読む
+
+### プログラム (Apple、Intel、Qualcomm)
+
+| arch | 中身 |
+|---|---|
+| `cohere-asr-encoder` | mel (1, 3500, 128) と `mask` (1, 3500) → (時間, メル) 上のストライド 2 の 3x3 の畳み込み 3 つをそれぞれ 9 タップで (2 つ目と 3 つ目は深さ方向と点ごと)、SiLU、段ごとに音声の後ろを 0 に → チャネル優先で平らに (4096) → Linear → macaron の Conformer ブロック (½ SwiGLU、ヘッドごとの QK RMSNorm と RoPE の注意を `pmask` の位置の上で、batch norm を深さ方向のタップに畳み込んだ畳み込みモジュール、½ SwiGLU) → RMSNorm → (1, 438, 幅)。`pmask` (1, 438) はどの部分も入力に持つので、2B の符号器はブロックの境目で分けられる |
+| `cohere-asr-cross` | projector (`encoder_bridge`) と、復号器の全層のクロスの K (`k_norm` の後) と V を一度に |
+| `cohere-asr` | 復号器。GQA (4 つに 8 ヘッド)、ヘッドごとの QK RMSNorm と RoPE、音声の位置の上のクロス注意 (`xmask` はクロスの K/V と同じく `SetInputF16` でステップをまたいで持つ)、KV キャッシュ 512 (generation_config の max_length)、出力層は埋め込みと共有 |
+
+- `audio-frames` (3500、35 秒) は符号器の窓。`norm-scale` (`max`) は RMSNorm の入力を 2 乗する前にどう縮めるか。2B の符号器の残差は 6948 に達する (ブロック 7 から、外れ値のチャネル) 一方で、最初のブロックと復号器の埋め込みは 6 未満、query と key の射影は 0.5 未満。fp16 の 2 乗は 256 を超えるとあふれ、2.4e-4 未満で 0 になる。`max` は行ごとに最大の絶対値で割る (`residualNorm`、`headNorm`: abs、reduce_max、real_div。rsqrt の epsilon は 2^-23。`blocks.MaxAbsRMSNorm` の 2^-14 は 1/1280 の 1.3 %)。固定の 2 のべき (16) は nano では通ったが、2B のブロック 11 で NaN になった (query のヘッドが fp16 の非正規化数より小さい)
+
+### AMD (`iron_cohere_asr.py`)
+
+- ホスト: 特徴とサブサンプラ (`cohereasr.Subsampler`、`subsample.go`: ストライド 2 の畳み込み 3 つを float32 で。1 つ目と点ごとのものは sgemm の積。M3 で 35 秒に約 90 ms) を音声のフレームだけで計算する (段ごとのマスクした長さがそのまま自分の長さになるので、何もマスクしない)。出力 (位置, 4096) はチャネル優先。重みは書き出しの `subsampler.safetensors`。transformers の `pre_encode.out` の入力と 4e-7 以内 (英語の FLEURS 10 秒、nano)
+- `encoder` のグラフ: 入力 (512, 4096) (438 の位置を MHA の 512 まで詰める) と `mask` (512, 幅) (音声の位置は 1)。`pre_encode.out`、ブロック (1 コマンドに 2 つ、`--split`)、最後の norm、projector、復号器の全層のクロスの K (`k_norm`) と V を出力 `out{2i}`、`out{2i+1}` に。キーは呼び出しごとの `nk` まで。畳み込みモジュールの入力には `mask` を掛ける
+- 96 (nano) と 160 (2B) のヘッドは、IRON の MHA のために 128 と 192 に広げる (`--head-pad`): [x0..x(d/2−1), 0, x(d/2)..x(d−1), 0] と並べ、IRON の RoPE (列 i と i + pad/2 を組にする) が i と i + d/2 を組にするように。d/2 より後ろの角度は 0、ヘッドの norm の重みは sqrt(d/pad) 倍で epsilon は d/pad 倍、V は [v, 0] で o_proj の列もそれに合わせ、MHA のスケールは d^−0.5。深さ方向の畳み込み (9 タップ) は、GLU の行の前後に 0 の行を 4 つずつ置いた状態から、行を放送した積 9 つで (`iron_dwconv1d.py` は 7 タップまでで、チャネルは 128、256、512、1024)。batch norm はタップに、フィードフォワードの ½ は down_proj に畳み込む
+- `decoder` のグラフ: 1 トークン。入力は `x` (その埋め込み、`decoder/embed.bin`) と `angles` (その位置の RoPE の角度、cos と sin を交互に、ホストが計算)。自分の K/V キャッシュ 512 は状態 `k{i}`/`v{i}`、クロスは `xk{i}`/`xv{i}` (チャンクごとに符号器の出力から写す)。q8 の GEMV (q、k、v を 1 つに、gate と up を 1 つに。o_proj、クロスの o_proj、down_proj は残差を足す)。出力層は埋め込みと共有 (16384)
+- 書き出しが用意した重みで 2 つのグラフを numpy で写し、transformers と比べた (float32、225 位置の乱数の音声): 符号器の出力は相対 2.1e-5 (nano) と 1.5e-4 (2B、192 でも 256 でも)、クロスの K/V も同じくらい、復号器の logits は 8e-7 / 9e-6 で argmax は同じ。グラフの演算ごとに bf16 に丸めると、乱数の音声の符号器の出力は 7 % (nano) と 28 % (2B) ずれる。同じ入力で transformers 自身の bf16 が float32 からずれる量 (13 %、42 %) よりは小さい。2B の bf16 の残差 (最大 6948、そこでのきざみは 32) が残る心配。同梱の FLEURS で同じ丸めと貪欲な復号をすると、nano は 10 本中 8 本 (de en fr ja zh。読点 1 つ、単語 1 つ)、2B は 6 本中 5 本 (de en ja。読点 1 つ) が transformers と同じ文
+- 書き出しは `tokenizer.json` ではなく `vocab.json` を持つ: そのうち `cohereasr.LoadVocab` が復号に使う部分 (model の type、vocab、byte_fallback、added_tokens、decoder)。書き出しはトークナイザーのファイルをテキストのまま持てず (`internal/finish` がビルドを止める)、このファイルは `internal/tokenizer` がバイナリにできない (SentencePiece の `Precompiled` の normalizer)
+- 実機での確かめ方: `python tools/amd/iron_cohere_asr.py CHECKPOINT OUT --enc-weights medium --check`、`go run ./tools/amd/irongraph OUT/encoder` と `OUT/decoder`。IRON の MHA は 2B の 192 のヘッドを取る (`--head-pad 256` は要らない)
+- Ryzen AI 9 365 で (2026-12-08): IRON の参照 (乱数の入力、`--enc-weights medium`) と比べると、復号器は合格 (cosine nano 0.99998、2B 0.99995)。符号器の出力は cosine 0.9986〜0.9992 (nano) と 0.75〜0.93 (2B) で、numpy の写しが乱数の入力で予想した bf16 のずれ。実際の音声では M3 と同じ文: 同梱の 28 本で transformers の書き起こしと一字一句同じものが nano 26 本 (読点 1 つ、「avec」が「à bec」)、2B 25 本 (読点、大文字、「(RockTiv, 2002)」が「Eroctive 2002.」)。符号器を低ビット (q4、q6 の GEMM: `DequantBFP`、`QDequant`) にするには入力の幅が 512 の倍数でないといけないが、2B の 1280 と 3840 (nano の 768) はそうではない
+- 速さで試して採らなかったもの (nano の符号器 1 回 555 ms): `--enc-mha image` 549 ms (2B の 192 のヘッドはタイルのメモリに入らない)。256 行のグラフ 414 ms (128 行は flm.ProjectionGEMM の M が 256 の倍数でないといけず作れない)。行を半分にしても 25 % しか縮まないので、長さ別のグラフ (2B では 2 GB の重みの共有が要る) は見送り。深さ方向の畳み込みを 9 タップでなく 1 タップに (計測だけ) すると 478 ms (約 17 %)。符号器は計算ではなく演算の数で決まる (2 ブロックの 1 コマンドが約 126 ステップ、1 ステップ 0.3 ms)。M3 と比べて符号器は 4〜6 倍、復号器は 5 倍遅い
+- 効いたもの: 演算ごとにコマンドを切った書き出し (1 ブロック) で、iron_silu の float32 の SiLU が nano のブロック約 29 ms (計測時) のうち 2.89 ms、IRON の bf16 の SiLU は 0.27 ms。`EncoderFormats.silu` の "iron" を既定に (符号器 nano 567 → 427 ms、2B 1456 → 943 ms。28 本で一字一句同じは nano 25、2B 26。上の書き起こしの数は "f32" のもの)。残りはブロックの約 60 の演算に散らばる (GEMM 0.5〜0.8 ms、注意 1.5 ms、9 タップの畳み込み 2.1 ms、ほかは 0.1〜0.3 ms ずつ)。復号器は 1 層に約 19 の演算で 0.1〜0.3 ms ずつ。`iron_q4.qkv_linear` (norm、射影、RoPE を 1 つの GEMV に) は合わない: 重みのあるヘッドごとの q/k の RMSNorm が射影と RoPE の間にあり、カーネルの RoPE は 64 幅のヘッドの交互のペア
+- AMD の版 2 (2026-12-08。版 1 は NAS に置かれた): 符号器の SiLU を IRON のものに (上)。深さ方向の畳み込みを `DWConv1d` 1 つに (iron_dwconv1d.py は 9 タップまで、128 のブロックが 8 列に分けられないときは 1 列にチャネル / 8 のブロック: 96、160。17 の演算の 2.1 ms が 0.25 ms。Supertonic の書き出しはバイトまで同じ)。復号器の残差の足し算とその後の norm を、norm を読む GEMV の中に (`iron_q4.sandwich_linear` の post norm なし、Qwen3 の復号と同じ)、MLP は GLU の GEMV 1 つ (`glu_param`): 1 層 19 の演算が 14 に、nano の 1 ステップ 10.0 → 9.25 ms (IRON の参照と cosine 0.999985)。28 本で一字一句同じは nano 27、2B 27。演算は中身によらず 1 つ約 0.15 ms: 残りはヘッドごとの q/k の norm、RoPE、キャッシュへの書き込み (1 層 6 つ) と、符号器の 1 ブロック約 45
+
+### ホスト
+
+- 特徴 (`cohereasr.Features`) は dither を切った CohereAsrFeatureExtractor と 7.4e-5 以内: プリエンファシス 0.97、400 標本の対称 Hann 窓を 512 の中央に置いた中心化 STFT、Slaney のメル、ln(x + 2^-24)、ビンごとに音声のフレームで正規化 (n − 1)。transformers は推論でも種つきの 1e-5 のガウスの dither を足すが、こちらは足さない
+- 長い音声は特徴抽出と同じに切る: 30 秒まではそのまま、それより長いものは 35 秒ごとに、その最後の 5 秒のうち一番静かな 0.1 秒 (RMS、0.1 秒きざみ) で切る (`cohereChunks`)。つなぐときは空白をはさむ。ja と zh (言語を指定しないときは、文字の大半が漢字かかななら) ははさまない
+- トークナイザー: `cohereasr.Vocab` は復号だけ (バイトフォールバック、▁ を空白に、先頭の空白 1 つを除く)。`internal/tokenizer` は SentencePiece の `Precompiled` の normalizer を読めず、プロンプトは特殊トークンを ID で引けば足りる
+- プロンプトは `▁ <|startofcontext|> <|startoftranscript|> <|pnc|> <|verbatim|> <|ja|>` (言語を指定しないときは `<|unklang|>`。そのときモデルはどの言語だったかを言わない)。`Options.Clean` で `<|clean|>`。フラグはまだない
+
+### 精度
+
+- `bonsaiai-dev check` の fp16 (`-f16`)、nano と 2B、24.7 秒の日本語の FLEURS: 符号器の各ブロックと復号器の各層は相対 RMS 0.001 未満。復号器の argmax は 70/70 (nano) と 100/100 (2B)、KL 0.0000。クロスのプログラムは cosine 1.000000。2B の符号器を通しで流すと fp16 で cosine 0.9962 までずれる (fp16 の重みと fp32 の計算で 0.9996): 外れ値のチャネルのまわりの 48 ブロック。文は変わらない
+- チェックポイントについている FLEURS の 28 本 (各言語 2 本) を M3 の lut8 で、`tests/samples.json` の transformers の書き起こし (fp32、dither あり) と比べた: nano は 26/28 が同じ (5097 字のうち 2 字が違う)、2B は 25/28 (5086 字のうち 12 字: 読点、"p.n. erą" が "p.n.e."、"(RockTiv, 2002)")。59.5 秒を 2 つに切った音声も transformers と同じ文
+- 同じ 28 本を Snapdragon X2 Plus の HTP (Whisper と同じく初回に変換してコンパイル) で、それぞれのリポジトリの `tests/samples.json` と比べた。既定は int8 (重みだけ。活性化は fp16 で、HTP の整数の経路は使わない。model-recipes.yaml `qualcomm.convert`): nano は 27/28 (中国語の句点 1 つが読点)、2B は 25/28 (アラビア語の読点、"(RockTiv, 2002)"、ポーランド語の "p.n. erą" が "przed naszą erą")。fp16 では nano 28/28、2B 25/28 (M3 と同じ 3 本)。int8 でメモリは半分、文と速さは fp16 と同じなので、どの機械も int8 (16 GB と 32 GB で分ける案は、models.yaml の `variants` の `settings` で vendor ごとに書ける)。73 秒の英語は 3 つに切れ (0、34.8、65.2 秒)、文は続いている
+
+### 数字
+
+| 機械 | 結果 |
+|---|---|
+| M3 16 GB、Core AI、nano | 変換 3 秒、初回の読み込み 44 秒 (コンパイル)、それからは 0.3 秒。24.7 秒の日本語を 0.37 秒 (符号器とクロス 99 ms、441 トークン/秒)。28 本 488 秒を 8.3 秒 (59 倍)。NE 0.77 GiB |
+| M3 16 GB、Core AI、2B | 変換 12 秒、初回の読み込み 1 分 43 秒 (符号器は部分に分かれる)、それからは 0.1 秒。24.7 秒を 0.81 秒 (符号器とクロス 377 ms、258 トークン/秒)。488 秒を 16.7 秒 (29 倍)。NE 2.04 GiB |
+| Ryzen AI 9 365、nano | IRON の書き出し 15〜24 秒 (初回のコンパイル 21〜46 秒)。符号器 1 チャンク 0.36 秒、復号器 1 トークン 9.7 ms (103 トークン/秒)。28 本 488 秒を 31 秒 (16.0 倍。AMD の版 1 は 0.57 秒、11.2 ms、12.4 倍)。NPU の固定 0.59 GiB、プロセス 0.62 GB (70 秒の音声) |
+| Ryzen AI 9 365、2B | IRON の書き出し約 1.5 分 (コンパイル 62〜207 秒)。符号器 1 チャンク 0.82 秒、復号器 1 トークン 19.0 ms (53 トークン/秒)。488 秒を 62 秒 (7.8 倍。版 1 は 1.46 秒、21.4 ms、5.8 倍)。NPU の固定 2.41 GiB、プロセス 0.77 GB |
+| Snapdragon X2 Plus、QNN (int8、既定)、nano | 初回の読み込み 15 分 (符号器のコンパイル。fp16 より長い)、それからは 3.0 秒。24.7 秒の日本語を 0.52〜0.56 秒、73 秒を 1.44 秒 (51 倍)、復号 450 トークン/秒。エンジンの作業セット 0.60 GB (最大 0.86 GB)、コンパイル済みの文脈 0.50 GB |
+| Snapdragon X2 Plus、QNN (int8、既定)、2B | 初回の読み込み 12 分 42 秒 (符号器は 2 つの部分)、それからは 6.5〜8 秒。24.7 秒を 1.02 秒、73 秒を 2.69 秒 (27 倍、符号器とクロス 570 ms、250 トークン/秒)。エンジンの作業セット 2.30 GB (最大 2.62 GB)、コンパイル済みの文脈 2.34 GB |
+| Snapdragon X2 Plus、QNN (fp16)、nano | 変換 1 分 49 秒 (ダウンロードこみ)、初回の読み込み 3 分 24 秒 (符号器のコンパイル 3 分 15 秒)、それからは 14 秒 (コンパイル済みの文脈から。デーモンが持っている間は 0 秒)。24.7 秒の日本語を 0.60 秒、25 秒を 0.86〜0.90 秒 (符号器とクロス 240 ms、230〜330 トークン/秒)。28 本 488 秒を 14.7 秒 (33 倍、1 本ずつ起動)。73 秒を 1.49 秒 (49 倍)。エンジンの作業セット 1.0 GB (最大 1.53 GB) |
+| Snapdragon X2 Plus、QNN (fp16)、2B | 初回の読み込み 33 分 46 秒 (符号器の 2 つの部分で 33 分)、それからは 21 秒 (コンパイル済みの文脈から)。25 秒を 1.30〜1.45 秒 (符号器とクロス 550 ms、190〜210 トークン/秒)。73 秒を 5.5 秒 (13 倍)。エンジンの作業セット 4.2 GB (最大 5.30 GB。コンパイル済みから読み込んで)、コンパイル済みの文脈 4.4 GB |
 
 ## LFM3-Audio
 

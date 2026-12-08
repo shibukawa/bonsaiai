@@ -12,14 +12,14 @@ import (
 )
 
 // A model prepared for a role under one use's name is ready for another use of the same model
-// (bonsaiai-audio's whisper-large-v3-turbo, interpreter's transcribe).
+// (cohere-transcribe-2.0 by its name, interpreter's transcribe).
 func TestPreparedUnderAnotherName(t *testing.T) {
 	ownDefinitions(t)
 	var f fakes
 	role := f.role("transcribe", "", chat.KindTranscribe)
 	ctx := context.Background()
 	st := testStore(t)
-	if err := NewApp("one", Define[*fakeModel](role, "whisper-large-v3-turbo")).withStore(st).Prepare(ctx, nil); err != nil {
+	if err := NewApp("one", Define[*fakeModel](role, "cohere-transcribe-2.0")).withStore(st).Prepare(ctx, nil); err != nil {
 		t.Fatal(err)
 	}
 	p, err := NewApp("two", Define[*fakeModel](role, "transcribe")).withStore(st).Plan(ctx)
@@ -39,7 +39,7 @@ func TestPreparedUnderAnotherName(t *testing.T) {
 	} else if p.NoCompile = true; p.Run(ctx, nil) != nil {
 		t.Fatal("download")
 	}
-	if err := NewApp("one", Define[*fakeModel](r2, "whisper-large-v3-turbo")).withStore(st2).Prepare(ctx, nil); err != nil {
+	if err := NewApp("one", Define[*fakeModel](r2, "cohere-transcribe-2.0")).withStore(st2).Prepare(ctx, nil); err != nil {
 		t.Fatal(err)
 	}
 	if p, err := two.Plan(ctx); err != nil || !p.Compiled() {

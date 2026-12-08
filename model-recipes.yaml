@@ -871,6 +871,32 @@ models:
     intel:
       convert: {<<: *d1omni-parts, format: int8}
 
+  cohere-transcribe-2.0: &cohere-transcribe
+    apple:
+      version: 1
+      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/cohereasr, "!internal/llm/cohereasr/features.go", "!internal/llm/cohereasr/vocab.go", "!internal/llm/cohereasr/subsample.go", internal/transcribe, "!internal/transcribe/transcribe.go", "!internal/transcribe/cohere.go", "!internal/transcribe/amd.go", "!internal/transcribe/iron.go", "!internal/transcribe/iron_cohere.go", "!internal/transcribe/timestamps.go"]
+      # a lut's values by k-means over the weights' range (the format is the architecture's, lut8)
+      convert: {format: lut8, quant: kmeans-minmax}
+    amd:
+      # the encoder (its subsampler on the host: internal/llm/cohereasr/subsample.go) and the
+      # decoder of one token, as Whisper's; no finish: the export holds vocab.json, the part of
+      # tokenizer.json the host decodes with (cohereasr.LoadVocab), not tokenizer.json, whose
+      # Precompiled normalizer internal/tokenizer cannot make binary
+      # (version 2: the decoder's residual adds and norms in its GEMVs, the encoder's convolution
+      # one DWConv1d, IRON's SiLU; version 1, put in the NAS on 2026-12-08, made by hand only)
+      version: 2
+      script: iron_cohere_asr.py
+      args: ["{in}", "{out}"]
+    intel:
+      convert: {format: int8}
+    qualcomm:
+      # int8 weights on fp16 activations (no ranges: the HTP's integer path is not used), half
+      # fp16's memory at the same text and speed on a Snapdragon X2 Plus (2026-12-08: FLEURS'
+      # 28 clips 25/28 as transformers for the 2B as fp16's, 27/28 for nano against fp16's 28/28,
+      # a Chinese full stop a comma; docs/design/audio-models.md). No version: compiled on the
+      # device, not packaged
+      convert: {format: int8}
+  cohere-transcribe-2.0-nano: *cohere-transcribe
   whisper-large-v3-turbo:
     apple:
       # (no part split at its attention, so no mass program: the bytes of version 1)
@@ -878,7 +904,7 @@ models:
       version: 4
       # (version 4: the export records what it is made with and what it is for, build.json and its slot: docs/design/self-contained-exports.md)
       # (version 3: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
-      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/whisper, "!internal/llm/whisper/features.go", internal/transcribe, "!internal/transcribe/transcribe.go", "!internal/transcribe/amd.go", "!internal/transcribe/iron.go", "!internal/transcribe/timestamps.go"]
+      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/whisper, "!internal/llm/whisper/features.go", internal/transcribe, "!internal/transcribe/transcribe.go", "!internal/transcribe/cohere.go", "!internal/transcribe/amd.go", "!internal/transcribe/iron.go", "!internal/transcribe/iron_cohere.go", "!internal/transcribe/timestamps.go"]
       prebuild:
         # the h14g prebuilts give the same text as the device's compile on the M2 but load 4 to 5
         # times slower (372 s against 78 s, the same memory at its peak, 2026-11-28): nothing gained

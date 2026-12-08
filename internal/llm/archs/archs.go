@@ -3,6 +3,7 @@
 package archs
 
 import (
+	_ "github.com/shibukawa/bonsaiai/internal/llm/cohereasr"
 	_ "github.com/shibukawa/bonsaiai/internal/llm/gemma4"
 	_ "github.com/shibukawa/bonsaiai/internal/llm/gptoss"
 	_ "github.com/shibukawa/bonsaiai/internal/llm/lfm3"

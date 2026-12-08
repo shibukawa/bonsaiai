@@ -149,7 +149,7 @@ func TestCacheThroughBonsaiaid(t *testing.T) {
 	if err := app.Prepare(ctx, nil); err != nil {
 		t.Fatal(err)
 	}
-	dir := filepath.Join(root, "models", "whisper-large-v3-turbo")
+	dir := filepath.Join(root, "models", "cohere-transcribe-2.0-nano")
 	if _, err := os.Stat(dir); err != nil {
 		t.Fatal(err)
 	}
@@ -163,7 +163,7 @@ func TestCacheThroughBonsaiaid(t *testing.T) {
 	if err := (cachecmd.LsCmd{}).Run(ctx); err != nil {
 		t.Errorf("ls: %v", err)
 	}
-	clear := cachecmd.ClearCmd{Patterns: []string{"whisper-large-v3-turbo"}, Yes: true}
+	clear := cachecmd.ClearCmd{Patterns: []string{"cohere-transcribe-2.0-nano"}, Yes: true}
 	if err := clear.Run(ctx); err != nil {
 		t.Fatal(err)
 	}

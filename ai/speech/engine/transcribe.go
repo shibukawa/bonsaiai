@@ -23,13 +23,14 @@ func prepareTranscribe(e airole.PrepareEnv) (f airole.Files, err error) {
 	cpu := e.NPU.CPU(e.Model)
 	if dir := first(e.Model.Programs["iron"]); dir != "" {
 		if !transcribe.IsIronExport(dir) {
-			return f, fmt.Errorf("%s is not an export of tools/amd/iron_whisper.py", dir)
+			return f, fmt.Errorf("%s is not an export of tools/amd/iron_whisper.py nor of iron_cohere_asr.py", dir)
 		}
 		f.Set("iron", dir)
 		return f, nil
 	}
 	if e.NPU.AMD() && !cpu {
-		// AMD's NPU runs the graphs of tools/amd/iron_whisper.py
+		// AMD's NPU runs the graphs of tools/amd/iron_whisper.py, or of iron_cohere_asr.py for
+		// Cohere Transcribe (its recipe's script: transcribe.AMDToolOf)
 		dir, err := transcribe.PrepareAMD(e.Ctx, e.Base, e.Log)
 		if err != nil {
 			return f, err

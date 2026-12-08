@@ -307,8 +307,9 @@ type modelEntry struct {
 	About  *string            `yaml:"about"`
 	// Settings are how the model's role prepares and runs it, by name, beyond the fields above
 	// (a speech model's format, a chat model's draft): what a command's flags give, written as a
-	// model of its own (ai.Definition). Each role reads the names it knows.
-	Settings *map[string]string `yaml:"settings"`
+	// model of its own (ai.Definition). Each role reads the names it knows. A value may be a
+	// table by vendor (catalog.Setting: format: {qualcomm: int8}), read for this machine's NPU.
+	Settings *map[string]catalog.Setting `yaml:"settings"`
 	// Programs are files converted beforehand (by hand, bonsaiai-dev convert, or an export of
 	// IRON), by the name the model's role reads them as: the role uses them as they are and
 	// converts nothing of them.
@@ -1083,7 +1084,7 @@ func toModel(name string, e *modelEntry) (Model, error) {
 		}
 	}
 	if e.Settings != nil {
-		m.Settings = maps.Clone(*e.Settings)
+		m.Settings = catalog.SettingsFor(*e.Settings, catalog.HereVendor)
 	}
 	if e.Programs != nil {
 		m.Programs = map[string][]string{}

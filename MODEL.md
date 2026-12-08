@@ -45,7 +45,8 @@ bonsaiai-chat and bonsaiai-agent pick from this table themselves: the name under
 </tr>
 <tr>
 <th>Transcription<br><sub>bonsaiai-audio transcribe</sub></th>
-<td colspan="6"><b>Whisper large-v3-turbo</b> (about 1.9 GB)<br>99 languages, with timestamps, 30 seconds read in 0.6 s</td>
+<td><b>Cohere Transcribe 2.0 nano</b> (about 0.8 GB)<br>14 languages, Japanese and English among them; 59 times real time on an M3</td>
+<td colspan="5"><b>Cohere Transcribe 2.0</b> (2B, about 2.6 GB)<br>14 languages, half the nano's errors on Japanese; 29 times real time on an M3<br><i>by name: Whisper large-v3-turbo (<code>-m whisper</code>, about 1.9 GB) for 99 languages, timestamps and <code>--translate</code></i></td>
 </tr>
 <tr>
 <th>Pitch (F0)<br><sub>bonsaiai-audio pitch</sub></th>
@@ -138,6 +139,8 @@ bonsaiai-chat and bonsaiai-agent pick from this table themselves: the name under
 | PP-OCRv6 small | Text (OCR) | about 0.45 GB (M1: a footprint of 425 MB at most, the recognizer's programs of seven widths loaded) | none (an image at a time) | measured on an M1 |
 | Magenta RealTime 2 small | Music generation | about 1.0 GB (M1 footprints: a text style 0.97 GB, a recording's style 0.55 GB, going on from a clip 0.96 GB, 0.42 GB with the codes given by `-codes`) | none (a window of the last 41 frames) | measured on an M1 |
 | MOSS-SoundEffect v2.0 | Sound effects | about 2.3 GB (M1: a peak footprint of 2.34 GB with the text encoder in fp16, 2.17 GB in lut8; the text encoder's programs, 2.8 GB in fp16 or 1.7 GB in lut8, run first and are let go, then the DiT's 1.4 GB in lut8 and the decoder's 0.2 GB) | none (30 seconds of latents at a time) | measured on an M1 |
+| Cohere Transcribe 2.0 nano | Transcription (any length, 35 seconds at a time) | about 0.8 GB (M3: 0.77 GiB on the Neural Engine; the process not measured) | none (up to 512 tokens every 35 seconds) | Neural Engine measured on an M3 |
+| Cohere Transcribe 2.0 | Transcription (any length, 35 seconds at a time) | about 2.6 GB (M3: 2.04 GiB on the Neural Engine; the process not measured) | none (up to 512 tokens every 35 seconds) | Neural Engine measured on an M3 |
 | Whisper large-v3-turbo | Transcription (any length, 30 seconds at a time) | about 1.9 GB (M3: 0.78 GiB on the Neural Engine and 1.1 GB of the process) | none (up to 448 tokens every 30 seconds) | measured on an M3 |
 | LFM3-Audio-2B | Audio (clips up to 30 seconds) | 2.6 GB (M1: 2.18 GiB on the Neural Engine and 0.21 GiB of the process answering about a clip; 2.4 GB with text alone) | 12 KiB/token | measured (AMD and an M1) |
 | LFM3-Omni-2B | Images and audio | 3.0 GB on AMD (2.2 GB until an image or audio arrives), 3.1 GB on Apple (M1: 2.63 GiB on the Neural Engine and 0.25 GiB of the process with a picture and a clip; both encoders are loaded from the start, 2.8 GB with text alone) | 12 KiB/token | measured (AMD and an M1) |
