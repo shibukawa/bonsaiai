@@ -1505,7 +1505,7 @@ PlamoBiModel (前後両方を見る PLaMo の encoder)。それまで AMD の書
 - Ryzen AI 9 365 で: 128 のグラフ 176 ms (9 語の文)、1024 のグラフ 945 ms (482 語)。書き出し 20 秒。固定 1.89 GiB とプロセスの 0.08 GiB (models.yaml の memory を 1.3 から 2.1 に)
 - 未: 重みを q8 にする (固定とダウンロードは半分になる見込み。埋め込みの精度を確かめてから)、短い文が 128 のグラフ全体を回すこと (IRON の GEMM は塊の全行を回す)
 
-## 32. Cohere Transcribe 2: 書き起こし (`bonsaiai-audio transcribe`、2026-12-08、NPU ではまだ動かしていない)
+## 32. Cohere Transcribe 2: 書き起こし (`bonsaiai-audio transcribe`、2026-12-08)
 
 CohereLabs の cohere-transcribe-2.0 (2B) と -nano (450M) (Apache 2.0、14 の言語)。符号器は FastConformer (nano: 幅 768、24 ブロック、頭 8 (96 ずつ)。2B: 幅 1280、48 ブロック、頭 8 (160 ずつ))、復号器は幅 1024 (2B 8 層、nano 4 層、GQA 8 / 4、頭 128)。Apple の側の設計は design/audio-models.md の Cohere Transcribe 2。
 
@@ -1531,4 +1531,13 @@ go run ./tools/amd/irongraph /tmp/cohere-check/decoder
 go run ./cmd/bonsaiai-audio transcribe -m cohere-transcribe-2.0-nano -l ja speech.wav   # 書き出しは取得元から、なければ IRON で
 ```
 
-2B で IRON の MHA が 192 の頭を取らないときは `--head-pad 256`。
+IRON の MHA は 2B の 192 の頭を取る (`--head-pad 256` は要らない)。
+
+### 32.3 Ryzen AI 9 365 で (2026-12-08)
+
+- 書き出しは tokenizer.json ではなく `vocab.json` (復号に要る部分: model の type・vocab・byte_fallback、added_tokens、decoder) を持つ。書き出しにトークナイザーのテキストがあるとビルド (`internal/finish`) が止まり、Cohere の tokenizer.json は Precompiled の normalizer のため `internal/tokenizer` がバイナリにできない
+- IRON の参照 (乱数の入力、`--enc-weights medium --check`): 復号器は合格 (cosine nano 0.99998、2B 0.99995)。符号器は cosine 0.9986〜0.9992 (nano)、0.75〜0.93 (2B)。32.1 の numpy の写しが予想した bf16 のずれ (乱数の入力で 7 % と 28 %)
+- 同梱の FLEURS 28 本 (14 言語)、transformers の書き起こしと一字一句同じもの: nano 26 本、2B 25 本 (M3 と同じ数。違いは読点、大文字、固有名詞 1 つ)
+- 速さ: nano は符号器 1 チャンク (35 秒) 0.57 秒、復号器 1 トークン 11.2 ms、488 秒を 39 秒 (12.4 倍)。2B は 1.46 秒、21.4 ms、85 秒 (5.8 倍)
+- メモリ (70 秒の音声): NPU の固定 (Unevictable の増え) nano 0.59 GiB、2B 2.41 GiB。プロセス (memwatch) 0.62 GB、0.77 GB。models.yaml の amd は 1.3 GB と 3.4 GB
+- 符号器の重みを q4 / q6 にする (DequantBFP、QDequant の q6) には入力の幅が 512 の倍数でないといけない。2B の 1280・3840 (nano の 768) は違うので、残差を 1536 に詰めるなどが要る
