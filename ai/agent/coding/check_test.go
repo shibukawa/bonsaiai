@@ -2,6 +2,7 @@ package coding
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -82,7 +83,7 @@ func TestCheck(t *testing.T) {
 		t.Errorf("after the fix: %q", r)
 	}
 
-	// sent back once: the second answer while it fails ends the task
+	// sent back once: the second answer while it fails ends the task, with ErrCheck
 	if err := os.WriteFile(filepath.Join(dir, "f.txt"), []byte("bad\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +96,7 @@ func TestCheck(t *testing.T) {
 	if s, err = New(m, Config{Dir: dir, Check: check}); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := s.Run(context.Background(), "make f.txt worse", Events{}); err != nil || got != "the check wants good, the task says worse" {
+	if got, err := s.Run(context.Background(), "make f.txt worse", Events{}); !errors.Is(err, ErrCheck) || got != "the check wants good, the task says worse" {
 		t.Errorf("Run = %q, %v", got, err)
 	}
 }

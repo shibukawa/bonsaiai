@@ -594,6 +594,37 @@ func TestCut(t *testing.T) {
 	}
 }
 
+// write and edit say that a Go file does not parse as it is now, with the first errors; other
+// files and Go that parses get no such line.
+func TestSyntax(t *testing.T) {
+	dir := t.TempDir()
+	m := &script{answers: []text.Answer{
+		calls(call("write", map[string]any{"path": "a.go", "content": "type T int\n"})),
+		calls(call("edit", map[string]any{"path": "a.go", "old": "type T int", "new": "package a\n\nx := 1"})),
+		calls(call("edit", map[string]any{"path": "a.go", "old": "x := 1", "new": "var x = 1"})),
+		calls(call("write", map[string]any{"path": "a.txt", "content": "type T int\n"})),
+		said("done"),
+	}}
+	s, err := New(m, Config{Dir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Run(context.Background(), "task", Events{}); err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []string{
+		"Wrote a.go (11 bytes).\nThe file is not valid Go now; fix it before anything else:\na.go:1:1: expected 'package', found 'type'",
+		"Edited a.go at line 1.\nThe file is not valid Go now; fix it before anything else:\na.go:3:1: expected declaration, found x",
+		"Edited a.go at line 3.",
+		"Wrote a.txt (11 bytes).",
+	} {
+		msgs := m.seen[i+1]
+		if got := msgs[len(msgs)-1].Text; got != want {
+			t.Errorf("result %d: %q, want %q", i, got, want)
+		}
+	}
+}
+
 // cut is a script whose answers end by the token limit.
 type cut struct{ script }
 

@@ -6,6 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go/parser"
+	"go/scanner"
+	"go/token"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -401,9 +404,33 @@ func (s *Session) write(ctx context.Context, args map[string]any) Outcome {
 	s.seen[abs] = true
 	change := &Change{Path: abs, Old: string(old), New: content, Created: !existed}
 	if existed {
-		return Outcome{Text: fmt.Sprintf("Replaced %s (%d bytes).", path, len(content)), Change: change}
+		return Outcome{Text: fmt.Sprintf("Replaced %s (%d bytes).", path, len(content)) + syntax(path, content), Change: change}
 	}
-	return Outcome{Text: fmt.Sprintf("Wrote %s (%d bytes).", path, len(content)), Change: change}
+	return Outcome{Text: fmt.Sprintf("Wrote %s (%d bytes).", path, len(content)) + syntax(path, content), Change: change}
+}
+
+// syntax says, for a result of write and edit, that the file as it is now does not parse, with
+// its first errors ("" when it does, or is of a language not known here: Go alone). A small
+// model writes a Go file without its package line, or a statement outside a function, and
+// says that the work is done: 3 of Gemma 4 E2B's 9 tasks that ended with a file that did not
+// build. Without a check (Config.Check) nothing else tells it.
+func syntax(path, content string) string {
+	if filepath.Ext(path) != ".go" {
+		return ""
+	}
+	_, err := parser.ParseFile(token.NewFileSet(), filepath.Base(path), content, parser.SkipObjectResolution)
+	if err == nil {
+		return ""
+	}
+	var lines []string
+	if list, ok := err.(scanner.ErrorList); ok {
+		for _, e := range list[:min(len(list), 3)] {
+			lines = append(lines, e.Error())
+		}
+	} else {
+		lines = []string{err.Error()}
+	}
+	return "\nThe file is not valid Go now; fix it before anything else:\n" + strings.Join(lines, "\n")
 }
 
 func (s *Session) edit(ctx context.Context, args map[string]any) Outcome {
@@ -452,7 +479,7 @@ func (s *Session) edit(ctx context.Context, args map[string]any) Outcome {
 	if err := s.files().WriteFile(ctx, abs, []byte(after), info.Mode().Perm()); err != nil {
 		return failed(err.Error())
 	}
-	return Outcome{Text: fmt.Sprintf("Edited %s at line %d.", path, line), Change: &Change{Path: abs, Old: text, New: after}}
+	return Outcome{Text: fmt.Sprintf("Edited %s at line %d.", path, line) + syntax(path, after), Change: &Change{Path: abs, Old: text, New: after}}
 }
 
 func (c *Config) bash(ctx context.Context, args map[string]any) Outcome {

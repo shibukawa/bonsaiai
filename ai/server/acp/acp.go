@@ -305,7 +305,7 @@ func (a *Agent) Prompt(ctx context.Context, p sdk.PromptRequest) (sdk.PromptResp
 		return sdk.PromptResponse{StopReason: sdk.StopReasonMaxTokens}, nil
 	case errors.Is(err, coding.ErrSteps):
 		return sdk.PromptResponse{StopReason: sdk.StopReasonMaxTurnRequests}, nil
-	case errors.Is(err, coding.ErrLoop), errors.Is(err, coding.ErrSearches):
+	case errors.Is(err, coding.ErrLoop), errors.Is(err, coding.ErrSearches), errors.Is(err, coding.ErrCheck):
 		a.send(ctx, s, sdk.UpdateAgentMessageText("\n\n("+err.Error()+")"))
 		return sdk.PromptResponse{StopReason: sdk.StopReasonEndTurn}, nil
 	case err != nil:

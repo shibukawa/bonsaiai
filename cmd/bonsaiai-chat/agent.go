@@ -52,7 +52,7 @@ type AgentCmd struct {
 type agentFlags struct {
 	Model       string `short:"m" default:"LFM3-1.7B" placeholder:"NAME|EXPORT" help:"The chat model, one with tool calls: a name of bonsaiai-chat models, chat for the one recommended for the machine's memory, a family with or without a tag (gemma4, gemma4:e4b), a Hugging Face repository OWNER/NAME, or an export's directory (AMD)."`
 	Tools       string `default:"read,edit,write,bash" help:"The tools to offer, comma separated: read, edit, write, bash, search, fetch, check (search alone makes an assistant that looks facts up; check lets the model register a command that runs after every change); remember and forget follow them unless --no-notes."`
-	Check       string `placeholder:"COMMAND" help:"A command that checks the work, such as \"go test ./...\": it runs after every round that changes a file and the model sees its result; an answer while it fails is sent back once."`
+	Check       string `placeholder:"COMMAND" help:"A command that checks the work, such as \"go test ./...\": it runs after every round that changes a file and the model sees its result; an answer while it fails is sent back once, and a task that ends while it fails is an error."`
 	Search      string `default:"wikipedia" help:"What the search tool searches: wikipedia, brave (the key in BRAVE_API_KEY), or the URL of a SearXNG instance such as http://localhost:8888."`
 	SearchFirst bool   `help:"Search before the model answers each task, with a query it writes for the task, so that the facts are in front of it (search must be among --tools)."`
 	System      string `type:"existingfile" placeholder:"FILE" help:"A file whose text replaces the opening of the system prompt."`
@@ -324,6 +324,8 @@ func runTask(s *coding.Session, task string) error {
 		return fmt.Errorf("%w; -n allows longer answers", err)
 	case errors.Is(err, coding.ErrLoop):
 		return fmt.Errorf("%w; what it answered so far is above", err)
+	case errors.Is(err, coding.ErrCheck):
+		return fmt.Errorf("%w; the answer above may say otherwise", err)
 	}
 	return err
 }
