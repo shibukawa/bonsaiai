@@ -105,10 +105,22 @@ class EncoderFormats:
     ``mha``: "mha" (IRON's MHA, bf16 products) or "image" (iron_mha.ImageMHA: 64-key blocks,
     QK^T through bfp16, P*V on two cores of its own; checked at heads of 64 and 128 only, by
     Whisper and the image models).
+    ``silu``: the SiLUs of the feed forwards and the convolution module: "iron" (IRON's, a bf16
+    table's sigmoid) or "f32" (iron_silu's, its sigmoid in float32, which language models' large
+    SwiGLU channels need). IRON's is about ten times as fast (0.27 against 2.89 ms over nano's
+    (512, 2304): a third of a block's time; the encoder 567 -> 427 ms nano, 1456 -> 943 ms 2B) and
+    gives the same text (the 28 bundled clips word for word as transformers': nano 25 against 26,
+    2B 26 against 25, the differences a period, a comma, an article).
     """
 
     weights: str = "bfp16"
     mha: str = "mha"
+    silu: str = "iron"
+
+
+def enc_silu(x):
+    """The encoder's SiLU (EncoderFormats.silu)."""
+    return F.silu(x) if ENC.silu == "iron" else iron_silu.silu(x)
 
 
 ENC = EncoderFormats()
@@ -393,7 +405,7 @@ class FeedForward:
         self.down, self.down_b = enc_weight(p["down"]), vec(p["down_b"])
 
     def __call__(self, h):
-        g = iron_silu.silu(linear(h, self.gate, self.gate_b))
+        g = enc_silu(linear(h, self.gate, self.gate_b))
         return linear(g * linear(h, self.up, self.up_b), self.down, self.down_b)
 
 
@@ -438,7 +450,7 @@ class EncoderBlock(iron.Graph):
         for j in range(K):
             t = self.padded[j : j + R] * self.taps[j]
             y = t if y is None else y + t
-        y = iron_silu.silu(y + self.dw_b)
+        y = enc_silu(y + self.dw_b)
         x = x + linear(y, self.pw2, self.pw2_b)
         return x + self.ff2(F.rms_norm(x, (E,), self.n_ff2, eps))
 
@@ -614,6 +626,7 @@ def main(argv=None) -> int:
     ap.add_argument("--decoder", choices=["q8", "bf16"], default="q8", help="the decoder's weights")
     ap.add_argument("--enc-weights", choices=["bfp16", "medium"], default=ENC.weights, help="the encoder's linear weights (EncoderFormats)")
     ap.add_argument("--enc-mha", choices=["mha", "image"], default=ENC.mha, help="the encoder's attention (EncoderFormats)")
+    ap.add_argument("--enc-silu", choices=["f32", "iron"], default=ENC.silu, help="the encoder's SiLUs (EncoderFormats)")
     ap.add_argument("--head-pad", type=int, default=0, help="the encoder's heads padded to (a multiple of 64; 0: the next one)")
     ap.add_argument("--split", type=int, default=SPLIT, help="encoder blocks a command runs")
     ap.add_argument("--random", action="store_true")
@@ -625,7 +638,7 @@ def main(argv=None) -> int:
     global ENC_PREC, DEC_FMT
     ENC_PREC = getattr(Precision, a.precision)
     DEC_FMT = a.decoder
-    ENC.weights, ENC.mha = a.enc_weights, a.enc_mha
+    ENC.weights, ENC.mha, ENC.silu = a.enc_weights, a.enc_mha, a.enc_silu
     install_linear()
     bind_device(a.device, a.cols)
     c = dataclasses.replace(Config.of(a.root), head_pad=a.head_pad, split=max(1, a.split)).checked()
@@ -633,7 +646,7 @@ def main(argv=None) -> int:
         c = dataclasses.replace(c, layers=a.enc_layers)
     w = (RandomWeights if a.random else Safetensors)(a.root / "model.safetensors")
     rng = np.random.default_rng(0)
-    meta = dict(config=dataclasses.asdict(c), decoder_weights=DEC_FMT, encoder_weights=ENC.weights, rows=c.rows,
+    meta = dict(config=dataclasses.asdict(c), decoder_weights=DEC_FMT, encoder_weights=ENC.weights, encoder_silu=ENC.silu, rows=c.rows,
                 frames=c.frames, positions=c.positions, flat=c.flat, pad=c.pad, cache=c.cache)
     a.out.mkdir(parents=True, exist_ok=True)
     if "encoder" in a.only:
