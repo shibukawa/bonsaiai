@@ -71,12 +71,11 @@ type Report struct {
 	// Files are the checkpoint's files, Params their parameters.
 	Files  []RepoFile `json:"files,omitempty"`
 	Params int64      `json:"params,omitempty"`
-	// BaseParams are Base's parameters (0: not read); Memory, Bytes and Disk Base's scaled by
+	// BaseParams are Base's parameters (0: not read); Memory and Bytes Base's scaled by
 	// Params over them.
 	BaseParams int64             `json:"base_params,omitempty"`
 	Memory     catalog.PerVendor `json:"memory,omitempty"`
 	Bytes      catalog.PerVendor `json:"bytes,omitempty"`
-	Disk       catalog.PerVendor `json:"disk,omitempty"`
 }
 
 // Options are what Inspect compares with.
@@ -314,7 +313,7 @@ func estimate(ctx context.Context, h *Hub, r *Report, base chat.Model) {
 		}
 		return out
 	}
-	r.Memory, r.Bytes, r.Disk = scale(base.MemoryBy, 0.1), scale(base.BytesBy, 1e7), scale(base.DiskBy, 1e7)
+	r.Memory, r.Bytes = scale(base.MemoryBy, 0.1), scale(base.BytesBy, 1e7)
 }
 
 // SimilarSize reports whether the parameters are within 5% of Base's.

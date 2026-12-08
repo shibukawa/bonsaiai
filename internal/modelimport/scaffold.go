@@ -109,9 +109,6 @@ func Scaffold(r *Report, o ScaffoldOptions) (entry, name string, err error) {
 		if len(r.Bytes) > 0 {
 			line(4, "bytes: %s  # estimated, as memory", flow(r.Bytes))
 		}
-		if len(r.Disk) > 0 {
-			line(4, "disk: %s  # estimated, as memory", flow(r.Disk))
-		}
 	}
 	line(4, "about: %s", quote(fmt.Sprintf("%s (extends %s)", r.Ref.Repo, r.Base)))
 	return b.String(), name, nil
