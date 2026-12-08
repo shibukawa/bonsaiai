@@ -10,6 +10,7 @@ import (
 
 	"github.com/alecthomas/kong"
 	"github.com/shibukawa/bonsaiai/internal/catalog"
+	"github.com/shibukawa/bonsaiai/internal/chatcli"
 	"github.com/shibukawa/bonsaiai/internal/console"
 )
 
@@ -24,16 +25,16 @@ func TestPreview(t *testing.T) {
 
 func TestRead(t *testing.T) {
 	in := console.NewPlainEditor(strings.NewReader("one \\\n two\n\nlast"), io.Discard)
-	if got, ok := read(in); !ok || got != "one \n two" {
+	if got, ok := chatcli.Read(in); !ok || got != "one \n two" {
 		t.Errorf("continued: %q, %v", got, ok)
 	}
-	if got, ok := read(in); !ok || got != "" {
+	if got, ok := chatcli.Read(in); !ok || got != "" {
 		t.Errorf("empty: %q, %v", got, ok)
 	}
-	if got, ok := read(in); !ok || got != "last" {
+	if got, ok := chatcli.Read(in); !ok || got != "last" {
 		t.Errorf("no newline: %q, %v", got, ok)
 	}
-	if _, ok := read(in); ok {
+	if _, ok := chatcli.Read(in); ok {
 		t.Error("read past the end")
 	}
 }
@@ -59,8 +60,8 @@ func TestCheckOf(t *testing.T) {
 		{[]string{"--tools", "read,write"}, "go test ./...", "go.mod"},
 	}
 	for _, tt := range tests {
-		c, _ := parse(t, append([]string{"agent"}, tt.args...)...)
-		if command, from := c.Agent.checkOf(dir); command != tt.command || from != tt.from {
+		c, _ := parse(t, append([]string{"run"}, tt.args...)...)
+		if command, from := c.Task.checkOf(dir); command != tt.command || from != tt.from {
 			t.Errorf("%v: %q found by %q, want %q by %q", tt.args, command, from, tt.command, tt.from)
 		}
 		c, _ = parse(t, append([]string{"acp"}, tt.args...)...)
@@ -72,11 +73,11 @@ func TestCheckOf(t *testing.T) {
 		t.Errorf("an empty directory: %q found by %q", command, from)
 	}
 	var c cli
-	p, err := kong.New(&c, kong.Vars{"models_usage": catalog.ModelsUsage, "embed_seqs": ints(defaultEmbedSeqs), "mtp": mtpAuto})
+	p, err := kong.New(&c, kong.Vars{"models_usage": catalog.ModelsUsage, "embed_seqs": chatcli.Ints(chatcli.DefaultEmbedSeqs), "mtp": chatcli.MTPAuto})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := p.Parse([]string{"agent", "--check", "go vet", "--no-check"}); err == nil {
+	if _, err := p.Parse([]string{"run", "--check", "go vet", "--no-check"}); err == nil {
 		t.Error("--check with --no-check parsed")
 	}
 }

@@ -64,5 +64,5 @@ curl -s localhost:8080/v1/chat/completions -H 'Content-Type: application/json' -
 | `--idle DURATION` | `5m` | AMD's NPU: give the NPU's memory back after this long without a request |
 | `--models FILES` | none | more definition files (models.yaml's form) |
 
-How a chat model is converted (`--context`, `--paged`, `--package`, ...) is bonsaiai-chat's: convert it there first (`bonsaiai-chat -m NAME --context ...`), or write a definition of your own in a `--models` file. `bonsaiai-chat serve`, which served this API before, is gone; `bonsaiai-chat opencode` still runs the server for OpenCode by itself.
+How a chat model is converted (`--context`, `--paged`, `--package`, ...) is bonsaiai-chat's: convert it there first (`bonsaiai-chat -m NAME --context ...`), or write a definition of your own in a `--models` file. `bonsaiai-chat serve`, which served this API before, is gone; `bonsaiai-agent opencode` still runs the server for OpenCode by itself.
 

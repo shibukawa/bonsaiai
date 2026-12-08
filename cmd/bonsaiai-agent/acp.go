@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/shibukawa/bonsaiai/internal/chatcli"
+
 	"github.com/shibukawa/bonsaiai/ai"
 	"github.com/shibukawa/bonsaiai/ai/agent/coding"
 	"github.com/shibukawa/bonsaiai/ai/agent/memory"
@@ -14,11 +16,11 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/envfile"
 )
 
-// AcpCmd is "bonsaiai-chat acp": the coding agent of AgentCmd for an editor, with the Agent Client
+// AcpCmd is "bonsaiai-agent acp": the coding agent of AgentCmd for an editor, with the Agent Client
 // Protocol (agentclientprotocol.com) on standard input and output (ai/server/acp). The editor
 // starts it, as Zed's agent_servers do:
 //
-//	"agent_servers": {"bonsaiai": {"command": "bonsaiai-chat", "args": ["acp", "-m", "LFM3-1.7B"]}}
+//	"agent_servers": {"bonsaiai": {"command": "bonsaiai-agent", "args": ["acp", "-m", "LFM3-1.7B"]}}
 //
 // Each session works in the directory the editor gives it (its AGENTS.md, its notes), with the
 // tools of the MCP servers it passes (stdio; ai/agent/mcp), all on one chat model, loaded while
@@ -75,7 +77,7 @@ func (c *AcpCmd) Run(ctx context.Context) error {
 		store = filepath.Join(d, "sessions")
 	}
 	a := &acp.Agent{
-		Name: "bonsaiai-chat", Yes: c.Yes, Log: logw(), Store: store,
+		Name: chatcli.Name, Yes: c.Yes, Log: chatcli.Logw(), Store: store,
 		Model: func(ctx context.Context) (coding.Model, error) {
 			e, err := model(ctx)
 			if err != nil {
@@ -102,7 +104,7 @@ func (c *AcpCmd) Run(ctx context.Context) error {
 			return cfg, nil
 		},
 	}
-	console.Notef("bonsaiai-chat acp: the Agent Client Protocol on standard input and output\n")
+	console.Notef("bonsaiai-agent acp: the Agent Client Protocol on standard input and output\n")
 	err := a.Serve(ctx, os.Stdin, out)
 	if ctx.Err() != nil {
 		return nil // the editor or Ctrl-C ended it

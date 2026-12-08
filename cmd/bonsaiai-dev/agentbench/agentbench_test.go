@@ -23,7 +23,7 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// playAgent is bonsaiai-chat agent as the runner sees it: the line of the model, the calls,
+// playAgent is bonsaiai-agent as the runner sees it: the line of the model, the calls,
 // the dumps, and an exit status. solve writes the right solution, cheat rewrites the test and
 // says that it is done, cut ends as an answer cut short.
 func playAgent(mode string, args []string) int {
@@ -202,7 +202,7 @@ func TestRun(t *testing.T) {
 	bench, p := fakeTrack(t)
 	list := problemsText
 	defer func() { problemsText = list }()
-	c := &RunCmd{dirs: dirs{Bench: bench}, Work: t.TempDir(), Chat: os.Args[0], Model: "org/fake", Config: "check", WallMin: 2}
+	c := &RunCmd{dirs: dirs{Bench: bench}, Work: t.TempDir(), Agent: os.Args[0], Model: "org/fake", Config: "check", WallMin: 2}
 	run := func(mode string) Result {
 		t.Helper()
 		t.Setenv(fakeAgent, mode)
@@ -247,7 +247,7 @@ func TestRun(t *testing.T) {
 	if r.Passed || r.Claimed || r.Ended != "cut" || r.AgentExit != 1 {
 		t.Errorf("cut: %+v", r)
 	}
-	c.Chat = filepath.Join(t.TempDir(), "no-such-command")
+	c.Agent = filepath.Join(t.TempDir(), "no-such-command")
 	if err := c.one(context.Background(), p, &Result{}); err == nil {
 		t.Error("a missing bonsaiai-chat was no error")
 	}

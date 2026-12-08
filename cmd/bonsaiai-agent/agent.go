@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/shibukawa/bonsaiai/internal/chatcli"
+
 	"github.com/shibukawa/bonsaiai/ai"
 	"github.com/shibukawa/bonsaiai/ai/agent/coding"
 	"github.com/shibukawa/bonsaiai/ai/agent/memory"
@@ -17,7 +19,7 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/console"
 )
 
-// AgentCmd is "bonsaiai-chat agent": a coding agent, a chat model with four tools, read, edit, write
+// AgentCmd is "bonsaiai-agent [run]": a coding agent, a chat model with four tools, read, edit, write
 // and bash, in the loop of Pi (pi.dev) written in Go on the chat engine. Its system prompt and
 // tool declarations take well under 1K tokens (OpenCode's take 7.4K), and it makes no side
 // requests, so a task starts at once.
@@ -44,7 +46,7 @@ import (
 // to its judgment. --search picks Wikipedia (no key), the Brave Search API (BRAVE_API_KEY) or a
 // SearXNG instance for the web, and fetch reads a page of the results as text.
 //
-//	bonsaiai-chat agent --tools search,fetch --search-first --no-think
+//	bonsaiai-agent --tools search,fetch --search-first --no-think
 type AgentCmd struct {
 	Task    []string `arg:"" optional:"" help:"The task; without it, tasks are taken in the terminal."`
 	WorkDir string   `short:"C" name:"C" default:"." type:"existingdir" placeholder:"DIR" help:"The working directory of the agent."`
@@ -54,7 +56,7 @@ type AgentCmd struct {
 
 // agentFlags are the coding agent's model and how it works (agent, acp).
 type agentFlags struct {
-	Model       string `short:"m" default:"LFM3-1.7B" placeholder:"NAME|EXPORT" help:"The chat model, one with tool calls: a name of bonsaiai-chat models, chat for the one recommended for the machine's memory, a family with or without a tag (gemma4, gemma4:e4b), a Hugging Face repository OWNER/NAME, or an export's directory (AMD)."`
+	Model       string `short:"m" default:"LFM3-1.7B" placeholder:"NAME|EXPORT" help:"The chat model, one with tool calls: a name of bonsaiai-agent models, chat for the one recommended for the machine's memory, a family with or without a tag (gemma4, gemma4:e4b), a Hugging Face repository OWNER/NAME, or an export's directory (AMD)."`
 	Tools       string `default:"read,edit,write,bash" help:"The tools to offer, comma separated: read, edit, write, bash, search, fetch, check (search alone makes an assistant that looks facts up; check lets the model register a command that runs after every change); remember and forget follow them unless --no-notes."`
 	Check       string `placeholder:"COMMAND" xor:"check" help:"The command that checks the work, such as \"go test ./...\": it runs after every round that changes a file and the model sees its result; an answer while it fails is sent back once, and a task that ends while it fails is an error. Without it, the command is found for the working directory: go test ./... (go.mod), cargo test (Cargo.toml), npm test (a test script in package.json), Python's unittest or pytest (test_*.py, *_test.py), make test (a Makefile's test); that one is asked for before its first run (not with --yes or --allow) and dropped when it does not finish in time."`
 	NoCheck     bool   `name:"no-check" xor:"check" help:"Run no check found for the working directory."`
@@ -73,9 +75,9 @@ type agentFlags struct {
 	CoreChars   int    `default:"1200" placeholder:"CHARS" help:"Most characters of notes in the system prompt."`
 	Found       int    `default:"3" placeholder:"N" help:"Most notes found for each task besides those of the system prompt (-1 for none)."`
 	FoldMatches int    `default:"3" placeholder:"N" help:"Most lines of an old tool result kept when it is folded to fit the context, besides its first: those that share the most words with the task (-1 for none)."`
-	loadFlags
-	convertFlags
-	samplingFlags
+	chatcli.LoadFlags
+	chatcli.ConvertFlags
+	chatcli.SamplingFlags
 }
 
 // Run loads the model and runs the task, or takes tasks in the terminal.
@@ -126,15 +128,15 @@ func (c *AgentCmd) Run(ctx context.Context, stop context.CancelFunc) error {
 		return err
 	}
 	if n, err := s.Count(context.Background()); err == nil {
-		fmt.Fprintf(logw(), "%s, context %d tokens, %d for the system prompt and the tools\n", e.Name(), e.Context(), n)
+		fmt.Fprintf(chatcli.Logw(), "%s, context %d tokens, %d for the system prompt and the tools\n", e.Name(), e.Context(), n)
 	}
 	switch {
 	case c.Unconfined:
-		fmt.Fprintf(logw(), "commands may write anywhere (--unconfined)\n")
+		fmt.Fprintf(chatcli.Logw(), "commands may write anywhere (--unconfined)\n")
 	case coding.Sandboxed():
-		fmt.Fprintf(logw(), "commands write in %s alone (Landlock)\n", work)
+		fmt.Fprintf(chatcli.Logw(), "commands write in %s alone (Landlock)\n", work)
 	default:
-		fmt.Fprintf(logw(), "commands that name files outside %s to change are not run (no sandbox on this system)\n", work)
+		fmt.Fprintf(chatcli.Logw(), "commands that name files outside %s to change are not run (no sandbox on this system)\n", work)
 	}
 	if task := strings.TrimSpace(strings.Join(c.Task, " ")); task != "" {
 		return runTask(s, task)
@@ -144,8 +146,8 @@ func (c *AgentCmd) Run(ctx context.Context, stop context.CancelFunc) error {
 		all, _ := store.Notes(ctx)
 		console.Notef("notes: session %s, %d notes (/memory shows them, /session switches)\n", ns.name, len(all))
 	}
-	cs := commands{
-		{names: []string{"reset", "clear", "new"}, about: "start a new conversation", run: func(string) bool {
+	cs := chatcli.Commands{
+		{Names: []string{"reset", "clear", "new"}, About: "start a new conversation", Run: func(string) bool {
 			s.Reset()
 			console.Notef("[conversation cleared]\n")
 			return false
@@ -154,35 +156,35 @@ func (c *AgentCmd) Run(ctx context.Context, stop context.CancelFunc) error {
 	if ns != nil {
 		cs = append(cs, ns.commands(s)...)
 	}
-	cs = append(cs, quitCommand())
+	cs = append(cs, chatcli.QuitCommand())
 	for {
-		text, ok := read(ed)
+		text, ok := chatcli.Read(ed)
 		if !ok {
 			return nil
 		}
 		if text == "" {
 			continue
 		}
-		if handled, quit := cs.do(text); handled {
+		if handled, quit := cs.Do(text); handled {
 			if quit {
 				return nil
 			}
 			continue
 		}
 		if err := runTask(s, text); err != nil {
-			printError(err)
+			chatcli.PrintError(err)
 		}
 	}
 }
 
 // check checks the flags before the model is loaded.
 func (f *agentFlags) check() error {
-	for _, t := range split(f.Tools) {
+	for _, t := range chatcli.Split(f.Tools) {
 		if !slices.Contains(coding.Names, t) {
 			return fmt.Errorf("--tools: no tool %q (%s)", t, strings.Join(coding.Names, ", "))
 		}
 	}
-	if f.SearchFirst && !slices.Contains(split(f.Tools), "search") {
+	if f.SearchFirst && !slices.Contains(chatcli.Split(f.Tools), "search") {
 		return errors.New("--search-first needs search among --tools")
 	}
 	_, err := coding.NewSearcher(f.Search, os.Getenv("BRAVE_API_KEY"))
@@ -192,31 +194,31 @@ func (f *agentFlags) check() error {
 // load loads the chat model (one with tool calls), on the Runtime returned, which the caller
 // closes.
 func (f *agentFlags) load(ctx context.Context) (*text.Chatter, *ai.Runtime, error) {
-	st, cat, err := f.loadFlags.prepare(ctx)
+	st, cat, err := f.LoadFlags.Prepare(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
-	cm, err := chatModelOf(st, cat, f.Model, &f.convertFlags, nil)
+	cm, err := chatcli.ChatModelOf(st, cat, f.Model, &f.ConvertFlags, nil)
 	if err != nil {
 		return nil, nil, err
 	}
-	st.Definitions = cm.defs
-	app := ai.NewApp("bonsaiai-chat", cm.chat)
+	st.Definitions = cm.Defs
+	app := ai.NewApp(chatcli.Name, cm.Chat)
 	app.Store = st
-	rt, err := open(ctx, app, options(&f.loadFlags, &f.convertFlags, "agent")...)
+	rt, err := chatcli.Open(ctx, app, chatcli.Options(&f.LoadFlags, &f.ConvertFlags, "agent")...)
 	if err != nil {
 		return nil, nil, err
 	}
-	e, err := cm.chat.Get(ctx, rt)
+	e, err := cm.Chat.Get(ctx, rt)
 	if err != nil {
 		rt.Close()
 		return nil, nil, err
 	}
-	prepared(rt)
-	cm.keep(ctx)
+	chatcli.Prepared(rt)
+	cm.Keep(ctx)
 	if f := e.Features(); len(f) > 0 && !slices.Contains(f, "tools") {
 		rt.Close()
-		return nil, nil, fmt.Errorf("%s has no tool calls; the agent needs a model with the tools feature (bonsaiai-chat models)", cm.base)
+		return nil, nil, fmt.Errorf("%s has no tool calls; the agent needs a model with the tools feature (bonsaiai-agent models)", cm.Base)
 	}
 	return e, rt, nil
 }
@@ -226,7 +228,7 @@ func (f *agentFlags) load(ctx context.Context) (*text.Chatter, *ai.Runtime, erro
 // or the tools change no file. A check cuts the answers that say the work is done while it is
 // not, so it is on without being asked for.
 func (f *agentFlags) checkOf(work string) (command, from string) {
-	tools := split(f.Tools)
+	tools := chatcli.Split(f.Tools)
 	if f.Check != "" || f.NoCheck || !slices.Contains(tools, "edit") && !slices.Contains(tools, "write") {
 		return f.Check, ""
 	}
@@ -258,14 +260,14 @@ func (f *agentFlags) config(e *text.Chatter, work string) (coding.Config, error)
 	}
 	check, from := f.checkOf(work)
 	if from != "" {
-		fmt.Fprintf(logw(), "check after every change: %s (found %s; --check COMMAND for another, --no-check for none)\n", check, from)
+		fmt.Fprintf(chatcli.Logw(), "check after every change: %s (found %s; --check COMMAND for another, --no-check for none)\n", check, from)
 	}
 	return coding.Config{
-		Dir: work, Tools: split(f.Tools), System: opening, Instructions: instructions,
-		Think: f.think(e), KeepThinking: f.Keep, ThinkBudget: budget, Sampling: f.sampling(),
+		Dir: work, Tools: chatcli.Split(f.Tools), System: opening, Instructions: instructions,
+		Think: f.Thinks(e), KeepThinking: f.Keep, ThinkBudget: budget, Sampling: f.Sampling(),
 		MaxTokens: f.N, Reserve: f.N, Steps: f.Steps, Dump: f.Dump, Log: os.Stderr,
-		Search: searcher, SearchFirst: f.SearchFirst, AllowList: split(f.Allow), Check: check, CheckFound: from != "",
-		CoreChars: f.CoreChars, Unconfined: f.Unconfined, Writable: split(f.Writable), Found: f.Found, FoldMatches: f.FoldMatches,
+		Search: searcher, SearchFirst: f.SearchFirst, AllowList: chatcli.Split(f.Allow), Check: check, CheckFound: from != "",
+		CoreChars: f.CoreChars, Unconfined: f.Unconfined, Writable: chatcli.Split(f.Writable), Found: f.Found, FoldMatches: f.FoldMatches,
 	}, nil
 }
 
@@ -278,7 +280,7 @@ func runTask(s *coding.Session, task string) error {
 	ev := coding.Events{
 		Delta: func(dr, dc string) {
 			if dr != "" {
-				fmt.Fprint(os.Stderr, dimmed(dr))
+				fmt.Fprint(os.Stderr, chatcli.Dimmed(dr))
 				thought = true
 			}
 			if dc != "" {
@@ -303,7 +305,7 @@ func runTask(s *coding.Session, task string) error {
 			}
 		},
 		Result: func(_ coding.Call, o coding.Outcome) {
-			fmt.Fprintln(os.Stderr, dimmed(preview(o.Text, 5)))
+			fmt.Fprintln(os.Stderr, chatcli.Dimmed(preview(o.Text, 5)))
 			thought, answered = false, false
 		},
 		Note: func(text string) {

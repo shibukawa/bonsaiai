@@ -69,7 +69,7 @@ decisions. History stays in git.
 | [self-contained-exports.md](self-contained-exports.md) | Self-contained exports (design, partly built): a run reads `models.yaml` and the export's `build.json`, never the recipes; slots and pins, what the export records, version tolerance, moving there |
 | [bonsaiaid.md](bonsaiaid.md) | bonsaiaid (design, not built): one per-user process on the Mac and Linux owns the NPU and the models; model and cache management, socket, supervisor and engine, scheduling across apps, installing and distributing, signing |
 | [variables.md](variables.md) | BonsaiAI's environment variables: the settings, the machine's libraries, the developers' switches (`BONSAIAI_DEV`) and the tests' (`BONSAIAI_TEST_<GROUP>_<ROLE>`, `BONSAIAI_TEST_NPU`), with the names before |
-| [agent-memory.md](agent-memory.md) | `bonsaiai-chat agent`'s notes between conversations (remember, frozen core, BM25) and folding, with measurements and what was not adopted |
+| [agent-memory.md](agent-memory.md) | `bonsaiai-agent`'s notes between conversations (remember, frozen core, BM25) and folding, with measurements and what was not adopted |
 | [cli.md](cli.md) | The commands (`bonsaiai`, `bonsaiai-chat`, `bonsaiai-image`, `bonsaiai-audio`, `bonsaiai-dev` …), the OpenAI API, OpenCode, terminal display, Ctrl+C |
 | [memory-and-power.md](memory-and-power.md) | Energy measurement, power policy, memory measurement, machine memory classes, residency |
 | [quantization.md](quantization.md) | Weight formats (lut4/6/8, int8, q4/q6/q8, mxfp4), GPTQ, rotation, per-model choices |

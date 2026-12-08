@@ -265,7 +265,7 @@ Cross-cutting speed ideas measured and left out (model-bringing ones are in [new
 - The NE's memory beyond the weights (KV, intermediates) is not told apart
 - The M4 and later: limits (`bonsaiai-dev probe limit`, `probe split`), and whether a larger default part pays
 - `blocks.SiLU` in the towers and multimodal models (VL descriptions, TTS) not compared with before
-- `bonsaiai-chat agent` with Gemma 4 / Qwen3.5 on Apple; Gemma 4 and the prompt store
+- `bonsaiai-agent` with Gemma 4 / Qwen3.5 on Apple; Gemma 4 and the prompt store
 - d1-Omni-2B's team answer differs from its README (HF reads 16 questions together); LFM3-Audio TTS against llama.cpp's audio; PLaMo-Embedding long texts; BERT on the ANE with real weights
 - GPTQ codes in the answers (KL falls on the NE; 12 questions do not tell); lut4 + wkmeans on the NE
 - Qwen3.5-2B lut6 against HF's bf16 (only against lut8 so far); Whisper's formats on real recordings

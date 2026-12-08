@@ -21,9 +21,9 @@ BonsaiAI は、NPU で AI のモデルを動かす Go のライブラリの集�
 | `bonsaiai/ai/text` | 翻訳 (`Translate`)、チャット (`Chat`: ツール、画像と音声、JSON の形)、埋め込み (`Embed`)、判断 (`Decide`: d1) | v0 |
 | `bonsaiai/ai/agent` | 道具を呼ぶ会話 (`Agent`: 1 つの頼みに道具の往復と答え、短く保つ履歴、確定まで答えを止める `Gate`、`Prime`、オプトインのメモ `Config.Memory`)、道具 (`Tool`、`Args`) | v0 |
 | `bonsaiai/ai/agent/memory` | 会話をまたぐメモ: 置き場所のインタフェース (`Store`、名前付きの組 `Sets`)、JSON lines のファイル (`File`)、その組のディレクトリ (`Dir`、`DefaultDir`)、順位付け (`Core`、`Search`: BM25) | v0 |
-| `bonsaiai/ai/agent/coding` | コーディングのエージェント (`Session`: read、edit、write、bash と search、fetch の道具、Pi のループ、古い結果を畳んで文脈に収める)。`bonsaiai-chat agent` が使う | v0 |
+| `bonsaiai/ai/agent/coding` | コーディングのエージェント (`Session`: read、edit、write、bash と search、fetch の道具、Pi のループ、古い結果を畳んで文脈に収める)。`bonsaiai-agent` が使う | v0 |
 | `bonsaiai/ai/agent/voice` | 声のアシスタント: 名前で呼ばれた頼みを聞いて答える (`Listener`: 間で先に書き起こしてエージェントを始める、ショートカット)、読み上げ (`Voice`: 文ごと、決まった言葉のキャッシュ、合図の音)、呼び名 (`Wake`)、`Splitter` | v0 |
-| `bonsaiai/ai/server/openai` | OpenAI 互換の口 (`/v1/models`、`/v1/chat/completions`、`/v1/embeddings`) の `http.Handler`。`bonsaiai-server` が出し、`bonsaiai-chat opencode` も使う (`/v1/responses`、`/v1/completions` もある) | v0 |
+| `bonsaiai/ai/server/openai` | OpenAI 互換の口 (`/v1/models`、`/v1/chat/completions`、`/v1/embeddings`) の `http.Handler`。`bonsaiai-server` が出し、`bonsaiai-agent opencode` も使う (`/v1/responses`、`/v1/completions` もある) | v0 |
 | `bonsaiai/ai/server/systemone` | llama.cpp の System One API (`/v1/systemone`) の `http.Handler`。`bonsaiai-chat systemone --listen` が使う | v0 |
 | `bonsaiai/ai/cli` | アプリのコマンドラインに足すサブコマンド: `models` (一覧、ダウンロード、コンパイル)、`status`。コマンドラインのライブラリに依存しない | v0 |
 | `bonsaiai/ai/cli/konghelper` | そのサブコマンドの kong 用のアダプタ | v0 |
@@ -333,7 +333,7 @@ bonsaiai-dev bundle -target coreai -use transcribe,translate,speech,vad -memory 
 
 ## 8. ローカルサーバー (`github.com/shibukawa/bonsaiai/ai/server`)
 
-> この節は計画。できているのは `ai/server/openai` の文のための 3 つの口 (`openai.Server`、`openai.Load(ctx, rt, chats, embedders)`、`bonsaiai-server` と `bonsaiai-chat opencode` が使う) と `ai/server/systemone` だけ。共通の `ai/server` (`server.New`、`Mount`、トークン、許すディレクトリ) と音声の口はまだない。
+> この節は計画。できているのは `ai/server/openai` の文のための 3 つの口 (`openai.Server`、`openai.Load(ctx, rt, chats, embedders)`、`bonsaiai-server` と `bonsaiai-agent opencode` が使う) と `ai/server/systemone` だけ。共通の `ai/server` (`server.New`、`Mount`、トークン、許すディレクトリ) と音声の口はまだない。
 
 `http.Handler` として作り、アプリが自分のサーバーに組み込める。`bonsaiai-server` もこれを使う。**既存のサービスの API との互換は、サービスごとに下のパッケージに分ける**。共通の部分 (仕事の置き場、認証、読み書きしてよいディレクトリ、ストリーム) は `ai/server` に置き、互換のパッケージはそれぞれの形の要求を `ai` の呼び出しに直す薄い層にする。
 
@@ -363,7 +363,7 @@ http.ListenAndServe("127.0.0.1:8080", h)
 
 ### 8.1 エージェント向けの口: 重い仕事を下請けする
 
-**考え方**: 計画を立てる頭脳は、クラウドの高性能なモデルか、ツール呼び出しのできる手元のモデル (`bonsaiai-chat agent`) が受け持つ。BonsaiAI はその下請けとして、NPU で安く、手元で、電力を抑えて済む仕事を引き受ける。たとえば次のようなもの。
+**考え方**: 計画を立てる頭脳は、クラウドの高性能なモデルか、ツール呼び出しのできる手元のモデル (`bonsaiai-agent`) が受け持つ。BonsaiAI はその下請けとして、NPU で安く、手元で、電力を抑えて済む仕事を引き受ける。たとえば次のようなもの。
 
 - 会議の録音の書き起こし、フォルダの画像の OCR やラベル付け、写真の埋め込みと検索
 - 画像の生成、レイヤー分割、読み上げ、長い文書の翻訳
@@ -418,7 +418,7 @@ http.ListenAndServe("127.0.0.1:8080", h)
 
 A2A と MCP のどちらも、同じ仕事の置き場と待ち行列の上の薄い層にする。どちらから頼んだ仕事も、同じ順番で NPU に載る。
 
-**手元のモデルを頭脳にするとき**: `bonsaiai-chat agent` は、同じ仕事の種類を HTTP なしで道具として呼ぶ (同じ JSON Schema)。
+**手元のモデルを頭脳にするとき**: `bonsaiai-agent` は、同じ仕事の種類を HTTP なしで道具として呼ぶ (同じ JSON Schema)。
 
 **前提として足りないもの**: 決まった形で答える生成 (JSON Schema に沿うよう文法で縛ったデコード、`response_format`)。[architecture](design/architecture.md) にもあるとおり、今の `chat` にはない。小さなモデルに分類や抜き出しを頼むとき、壊れた JSON を返さないために要る。
 

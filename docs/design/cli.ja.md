@@ -14,7 +14,8 @@
 | 実行ファイル | サブコマンド | 備考 |
 |---|---|---|
 | `bonsaiai` | `status`、`issue`、`cache` (`ls`、`prune`、`clear`、`clean`)、`memory` | 機械の手入れ: NPU、キャッシュ、メモリの区分、不具合の報告 |
-| `bonsaiai-chat` | `chat` (既定)、`agent`、`search`、`serve`、`opencode`、`systemone`、`list` | 言語モデル: チャット、コーディングエージェント、埋め込み、OpenAI 互換 API、d1 の判定 |
+| `bonsaiai-chat` | `chat` (既定)、`search`、`systemone`、`models` | 言語モデル: チャット、埋め込み、d1 の判定 |
+| `bonsaiai-agent` | `run` (既定)、`acp`、`opencode`、`models` | チャットモデルの上のコーディングエージェント: 端末、エディタ、モデルの上の OpenCode |
 | `bonsaiai-image` | `generate`、`depth`、`face-detect`、`pose`、`detect`、`ocr`、`label`、`embed`、`segment`、`convert`、`list` | 画像の生成と視覚のモデル |
 | `bonsaiai-audio` | `generate` (音楽。`-m sfx` で効果音)、`tts`、`transcribe`、`pitch`、`notes`、`list` | `list` は music、sfx、speech、transcribe、pitch、notes |
 | `bonsaiaid` | `serve` (既定)、`install`、`uninstall`、`status`、`stop` | NPU とモデルを持つユーザーごとのプロセス。`bonsaiai-chat` と `ai` のパッケージを使うコマンドとアプリは既定でこれを通る (`BONSAIAI_DAEMON=off` はエンジンを読むプロセスで。チェックアウトの bonsaiaid は `bonsaiai-dev daemon`) ([bonsaiaid](bonsaiaid.ja.md)) |

@@ -6,7 +6,7 @@ LFM3-1.7B と PLaMo-Embedding-1B を Apple の Neural Engine だけで動かし�
 
 同じコマンドが Intel の NPU (Core Ultra) でも動きます。モデルは OpenVINO IR に変換され、NPU のドライバがコンパイルします。実機ではまだ試していません。[INSTALL_INTEL.ja.md](INSTALL_INTEL.ja.md) の 6 節を見てください。
 
-bonsaiai-chat はサブコマンドで使い分けます。`chat` (省略したときのもの。`bonsaiai-chat` だけなら端末で対話、`bonsaiai-chat "..."` ならその質問に答えて終わる)、`agent` (7 節)、`search` (4 節)、`opencode` (6 節)、`acp` (8 節)、`list` です。使うモデルは `-m` (`--model`) に名前で指定します。選べるモデルの名前と用途は `list` で出ます。
+bonsaiai-chat はサブコマンドで使い分けます。`chat` (省略したときのもの。`bonsaiai-chat` だけなら端末で対話、`bonsaiai-chat "..."` ならその質問に答えて終わる)、`search` (4 節)、`list` です。コーディングエージェントは別のコマンド bonsaiai-agent です。`bonsaiai-agent "..."` で課題を実行し (7 節)、`bonsaiai-agent opencode` はモデルの上で OpenCode を動かし (6 節)、`bonsaiai-agent acp` はエディタ用のエージェントです (8 節)。`-m` とモデルは bonsaiai-chat と同じです。使うモデルは `-m` (`--model`) に名前で指定します。選べるモデルの名前と用途は `list` で出ます。
 
 ```bash
 go run ./cmd/bonsaiai-chat models
@@ -79,7 +79,7 @@ go run ./cmd/bonsaiai-chat -m translate "桜が満開です。"
 - 起動のとき、手元にないモデルは、ダウンロードを始める前に大きさを出します (`gemma-4-E4B-it is not here yet: about 7.5 GB to download, 8.1 GB kept on the disk`。全部のモデルの大きさは `bonsaiai-chat models list` に出ます)。用意している間は、この 2 つが同時にディスクに載ります
 - 入力はシェルのように編集できます: ↑ ↓ (Ctrl-P、Ctrl-N) で前に打ったものを出し (`~/Library/Caches/bonsaiai/history/chat` に 1000 件まで残り、次の起動でも出せる)、← → と Home、End、Ctrl-A、Ctrl-E、Ctrl-K、Ctrl-U、Ctrl-W が使えます。日本語は 2 桁幅で扱います。貼り付けた複数行はそのまま 1 つの入力になり、改行は `⏎` と表示します。入力中の Ctrl-C は行を消し、空の行での Ctrl-C は終了です
 - AMD の NPU では、書き出しが手元になければ、ほかの NPU と同じく初回に用意します: チェックポイントを落とし、IRON で書き出します (`tools/amd/iron_export_lm.py`、書き出し方は model-recipes.yaml の `amd`)。行き先は `~/models/NAME.amd-npu2-q4`。IRON の環境 (INSTALL_AMD.ja.md の 2) が要り、`BONSAIAI_IRON_ENV` (仮想環境か、それを整えるスクリプト) か PATH の python3 で探します。なければ、何を入れればよいかを言って止まります。`bonsaiai-chat models list` の RUNS FROM の列に、モデルごとの書き出しが出ます
-- 読み込みの表示や説明は灰色で出し、Neural Engine に全部載ったら `all on the NPU` を緑、載らなかったら `NOT all on the NPU` を赤で出します。端末でないときと `NO_COLOR` を設定したときは色を付けません (`bonsaiai-chat agent` も同じ)。AMD の NPU でも書き出しの部分 (`decode`、`prompt`) ごとに `all on the NPU` と出し、ホストで動くステップ (Qwen3.6 のプロンプトの専門家) があれば `NOT all on the NPU` と出します
+- 読み込みの表示や説明は灰色で出し、Neural Engine に全部載ったら `all on the NPU` を緑、載らなかったら `NOT all on the NPU` を赤で出します。端末でないときと `NO_COLOR` を設定したときは色を付けません (`bonsaiai-agent` も同じ)。AMD の NPU でも書き出しの部分 (`decode`、`prompt`) ごとに `all on the NPU` と出し、ホストで動くステップ (Qwen3.6 のプロンプトの専門家) があれば `NOT all on the NPU` と出します
 - 答えは標準出力に、それ以外 (読み込み、考えた内容、統計) は標準エラー出力に出すので、`bonsaiai-chat "..." > answer.txt` なら答えだけが残ります
 - 会話の 2 回目以降は、前回からの差分だけを読みます
 - 答えのあとに、読んだトークン数と生成の速さ (M3 で約 15 tokens/s) を出します
@@ -200,7 +200,7 @@ curl -s localhost:8080/v1/chat/completions -H 'Content-Type: application/json' -
 
 ## 3. OpenAI 互換のサーバー
 
-OpenAI 互換の API (`/v1/chat/completions`、`/v1/responses`、`/v1/completions`、`/v1/embeddings`) は `bonsaiai-server` が出します。[SERVER.ja.md](SERVER.ja.md) を見てください。`bonsaiai-chat opencode` (6 節) は同じサーバーを OpenCode のために自分で立てます。
+OpenAI 互換の API (`/v1/chat/completions`、`/v1/responses`、`/v1/completions`、`/v1/embeddings`) は `bonsaiai-server` が出します。[SERVER.ja.md](SERVER.ja.md) を見てください。`bonsaiai-agent opencode` (6 節) は同じサーバーを OpenCode のために自分で立てます。
 
 ## 4. 埋め込み (PLaMo-Embedding-1B)
 
@@ -307,13 +307,13 @@ go run ./cmd/bonsaiai-audio tts --checkpoint DIR --text DIR/tts-q1.parts.json --
 プロジェクトのディレクトリで次のように起動すると、サーバーと OpenCode をまとめて動かします。
 
 ```bash
-go run ./cmd/bonsaiai-chat opencode
+go run ./cmd/bonsaiai-agent opencode
 ```
 
 - モデルを読み込んだあと、30000〜49151 番の空いたポート (macOS が外向きの接続に使う 49152 番以降は避けます) でサーバーを開き、そのサーバーを使う OpenCode の設定を `~/Library/Caches/bonsaiai/opencode/opencode.json` に書いて、環境変数 `OPENCODE_CONFIG` で OpenCode に渡します。プロジェクトのファイルには何も書きません
 - OpenCode はこの端末の標準入力、出力、エラーをそのまま受け継ぐので、画面の描画、マウス、キー操作は単独で起動したときと同じです。サーバーのログは `~/Library/Caches/bonsaiai/opencode/server.log` に書き、画面を乱しません
 - OpenCode を終えるとサーバーも止まり、OpenCode の終了コードで終わります
-- `--` のあとの引数は OpenCode に渡します (例: `bonsaiai-chat opencode -- --continue`、`bonsaiai-chat opencode -- run "main.go のバグを直して"`)。`--listen` を付けるとそのアドレスで開き、`--bin` で OpenCode のコマンドを変えられます
+- `--` のあとの引数は OpenCode に渡します (例: `bonsaiai-agent opencode -- --continue`、`bonsaiai-agent opencode -- run "main.go のバグを直して"`)。`--listen` を付けるとそのアドレスで開き、`--bin` で OpenCode のコマンドを変えられます
 - `opencode run` は標準入力が閉じるまで待つので、スクリプトから使うときは `< /dev/null` を付けます
 - OpenCode はプロジェクトの `opencode.json` を `OPENCODE_CONFIG` より優先します。プロジェクトに別の `bonsaiai` プロバイダーを書いてあると、そちらのアドレスが使われます
 
@@ -348,14 +348,14 @@ go run ./cmd/bonsaiai-chat opencode
 - 1.7B のモデルは見当違いのコマンドを作ることがあります。`bash` は許すコマンドを絞っておくと安全です
 - M3 での例: 「main.go の add 関数のバグを直して」で、ファイルを読み、`a - b` を `a + b` に直し、`go run` で確かめるまでを 12 往復で行いました。最初の要求は 7.4K トークンを 13 秒で読み、2 回目以降はプロンプトの 99% を再利用して 0.1〜0.5 秒で読みます。生成は 1 トークン約 64 ms (約 15 tokens/s) です
 
-## 7. `bonsaiai-chat agent`: エンジンを直接呼ぶコーディングエージェント
+## 7. `bonsaiai-agent`: エンジンを直接呼ぶコーディングエージェント
 
-`bonsaiai-chat agent` は、read、edit、write、bash の 4 つの道具を持つコーディングエージェントです。[Pi](https://pi.dev) のループを Go で書き、bonsaiai-chat と同じエンジンを HTTP を挟まずに呼びます。OpenCode の最初の要求は system prompt と 10 個の道具で約 7.4K トークンですが、エージェントの system prompt と 4 つの宣言は約 630 トークンで、文脈 (LFM3-1.7B は 262144) のほぼ全部を課題に使えます。脇の要求 (OpenCode は最初に題名を頼みます) もないので、課題がすぐ始まります。
+`bonsaiai-agent` は、read、edit、write、bash の 4 つの道具を持つコーディングエージェントです。[Pi](https://pi.dev) のループを Go で書き、bonsaiai-chat と同じエンジンを HTTP を挟まずに呼びます。OpenCode の最初の要求は system prompt と 10 個の道具で約 7.4K トークンですが、エージェントの system prompt と 4 つの宣言は約 630 トークンで、文脈 (LFM3-1.7B は 262144) のほぼ全部を課題に使えます。脇の要求 (OpenCode は最初に題名を頼みます) もないので、課題がすぐ始まります。
 
 ```bash
-go run ./cmd/bonsaiai-chat agent "main.go の add 関数のバグを直して"
-go run ./cmd/bonsaiai-chat agent -C ~/src/demo --yes "mul 関数を足して mul(2, 3) を表示して"
-go run ./cmd/bonsaiai-chat agent
+go run ./cmd/bonsaiai-agent "main.go の add 関数のバグを直して"
+go run ./cmd/bonsaiai-agent -C ~/src/demo --yes "mul 関数を足して mul(2, 3) を表示して"
+go run ./cmd/bonsaiai-agent
 ```
 
 - コマンドラインに課題を書くとそれを行って終わります (モデルが答えたら 0、それ以外は 1)。書かなければ端末で課題を受け付け、1 つの会話として続きます (`/reset` か `/clear` でやり直し、`/exit` か `/quit` で終了、`/help` でコマンドの一覧、Ctrl-C で今の課題を止めます)
@@ -370,14 +370,14 @@ go run ./cmd/bonsaiai-chat agent
 - 1.7B のモデルには規則より強制が効きます (Pi を小さなモデル向けに調整した little-coder の知見)。会話の中で read していないファイルへの `edit` と `write` は断り、先に読むよう促します。思考は `--think-budget` トークン (1024、bonsaiai-chat と同じ) で閉じ、考えた分から答えさせます。最終回答を書いたあとに道具の呼び出しを付けることを繰り返すときは 2 回目の回答で課題を終え、同じ呼び出しが 2 回続いたら実行せずに止めるよう促し、3 回目と往復切れのときは道具なしの要求を 1 回出して要約を書かせます。`main.go` のつもりで書く `/main.go` のようなパスは相対として扱い、見たことのないディレクトリへの `cd` は断って残りのコマンドを示し、作業ディレクトリの長い絶対パスは `.` にして見せます
 - M3 での例、「main.go の add 関数のバグを直して」(`a - b` → `a + b`): 8 要求、53 秒 (モデルがコンパイル済みのとき。読み込みはそのとき約 15 秒、初回は Core ML のコンパイルで約 3 分。今の bonsaiai-chat は Core AI で動く)。最初の要求は 629 トークンを 1.3 秒で読み、以後は新しいメッセージの分だけ (0.1〜0.4 秒)、生成は 15〜16 tokens/s でした。ファイルを読み、edit で 1 行を直し、読み直し、`cd /tmp` を試して断られ、`go run main.go` で 5 を見て、要約を書いて終わりました。前の形の prompt では 1.7B のモデルの弱さが見えます。system prompt に作業ディレクトリの絶対パスを書くと 30 往復写し間違え続け、`/main.go` を「外」と断るとまた 30 往復、最終回答のあとに `echo done` を付け続けて止まりませんでした。詳しくは [docs/design/cli.ja.md](docs/design/cli.ja.md) にあります
 
-## 8. `bonsaiai-chat acp`: エディタの中のエージェント (Agent Client Protocol)
+## 8. `bonsaiai-agent acp`: エディタの中のエージェント (Agent Client Protocol)
 
-`bonsaiai-chat acp` は 7 節のエージェントを、[Agent Client Protocol](https://agentclientprotocol.com) でエージェントを動かすエディタ (Zed など、この規約を話すもの) から使うためのものです。エディタがこれを起動し、標準入出力で JSON-RPC を話します。Zed なら `settings.json` に:
+`bonsaiai-agent acp` は 7 節のエージェントを、[Agent Client Protocol](https://agentclientprotocol.com) でエージェントを動かすエディタ (Zed など、この規約を話すもの) から使うためのものです。エディタがこれを起動し、標準入出力で JSON-RPC を話します。Zed なら `settings.json` に:
 
 ```json
 {
   "agent_servers": {
-    "bonsaiai": { "command": "bonsaiai-chat", "args": ["acp", "-m", "LFM3-1.7B"] }
+    "bonsaiai": { "command": "bonsaiai-agent", "args": ["acp", "-m", "LFM3-1.7B"] }
   }
 }
 ```

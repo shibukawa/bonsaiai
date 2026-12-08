@@ -74,7 +74,7 @@ type cli struct {
 	Xclbin     tool           `cmd:"" passthrough:"all" help:"Package an mlir-aie design into an xclbin without XRT, in place of xclbinutil (was bonsaiai-xclbin)."`
 	Models     modelscmd.Cmd  `cmd:"" help:"The models' conversions, MODEL/TARGET (amd-xdna2, coreai, coreai-ARCH), the same commands on every OS: fetch them here, package them (made here unless a source has them, and put in the sources), push what was made by hand, put them on Hugging Face (hf)."`
 	Sources    sourcescmd.Cmd `cmd:"" help:"The upkeep of the sources (BONSAIAI_MODEL_SOURCE): which are in effect, what they hold, putting folders made by hand in them, moving locks to a new commit, checking and removing entries."`
-	Agentbench agentbench.Cmd `cmd:"" help:"Measure the coding agent (bonsaiai-chat agent) on practice exercises of Exercism with a model: fetch the tracks, verify the problems, run a split and report what was solved, the false claims and the context used."`
+	Agentbench agentbench.Cmd `cmd:"" help:"Measure the coding agent (bonsaiai-agent) on practice exercises of Exercism with a model: fetch the tracks, verify the problems, run a split and report what was solved, the false claims and the context used."`
 	Daemon     daemoncmd.Cmd  `cmd:"" help:"Build bonsaiaid from this checkout and serve on a socket of its own, beside the installed one: the commands are its clients, so a worktree's code is tried through it (bonsaiai-dev daemon -- go run ./cmd/bonsaiai-chat chat -m lfm3 hi)."`
 }
 

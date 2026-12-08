@@ -389,7 +389,7 @@ Do not decide by KL alone. Put answers next to bf16 / fp16 for the model's use:
 
 | Use | How to check |
 |---|---|
-| Chat | Four questions (Mt. Fuji, 17 × 23, *Kokoro*, the Shinano River) and `bonsaiai-chat agent`'s task (does `go test` pass?). When a small model errs, ask fp16: if it errs alike, it is the model's limit |
+| Chat | Four questions (Mt. Fuji, 17 × 23, *Kokoro*, the Shinano River) and `bonsaiai-agent`'s task (does `go test` pass?). When a small model errs, ask fp16: if it errs alike, it is the model's limit |
 | Translation | KL and agreement **on the translation's tokens only**; how many of 44 texts match bf16 word for word. `bonsaiai-dev formats` perplexity means nothing here |
 | Image descriptions, TTS | The same images / audio; TTS output back through ASR |
 | Transcription | LibriSpeech's 73 validation clips; 12 Japanese texts in four `say` voices; clips matching HF fp32, WER / CER; audio over 30 s |

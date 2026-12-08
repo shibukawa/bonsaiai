@@ -74,7 +74,7 @@ func Main() {
 	backend := flag.String("backend", "", "the NPU (as bonsaiai-chat's --backend; default: BONSAIAI_BACKEND, else the NPU found)")
 	refBackend := flag.String("ref-backend", "", "where the reference runs (default: -backend), e.g. openvino to compute it on OpenVINO's CPU")
 	cache := flag.Int("cache", 4096, "KV cache of the programs (bonsaiai-chat runs short conversations on 4096)")
-	seq := flag.Int("seq", 8, "tokens per call (bonsaiai-chat and its agent generate with 8: a token and 7 drafts)")
+	seq := flag.Int("seq", 8, "tokens per call (bonsaiai-chat and bonsaiai-agent generate with 8: a token and 7 drafts)")
 	cacheDir := flag.String("cache-dir", "", "compile cache (default: bonsaiai in the user cache directory, as bonsaiai-chat's --cache)")
 	jsonOut := flag.String("json", "", "also write the results to this file")
 	modelFiles := flag.String("models", "", chat.ModelsUsage)

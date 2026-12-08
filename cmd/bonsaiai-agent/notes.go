@@ -12,12 +12,14 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/shibukawa/bonsaiai/internal/chatcli"
+
 	"github.com/shibukawa/bonsaiai/ai/agent/coding"
 	"github.com/shibukawa/bonsaiai/ai/agent/memory"
 	"github.com/shibukawa/bonsaiai/internal/console"
 )
 
-// notes are bonsaiai-chat agent's sets of notes (docs/design/agent-memory.md): files in the user's
+// notes are bonsaiai-agent's sets of notes (docs/design/agent-memory.md): files in the user's
 // settings (memory.DefaultDir), a set for each working directory, its name the directory's
 // unless /session chose another, which sessions.json there remembers.
 type notes struct {
@@ -70,11 +72,11 @@ func (n *notes) choose(name string) error {
 }
 
 // commands are /memory and /session.
-func (n *notes) commands(s *coding.Session) commands {
+func (n *notes) commands(s *coding.Session) chatcli.Commands {
 	ctx := context.Background()
-	return commands{
-		{names: []string{"memory", "notes"}, args: "[add TEXT|forget N]", about: "show the notes of this session (* in the system prompt), add one, or forget one by its number",
-			run: func(arg string) bool {
+	return chatcli.Commands{
+		{Names: []string{"memory", "notes"}, Args: "[add TEXT|forget N]", About: "show the notes of this session (* in the system prompt), add one, or forget one by its number",
+			Run: func(arg string) bool {
 				verb, rest, _ := strings.Cut(arg, " ")
 				rest = strings.TrimSpace(rest)
 				switch verb {
@@ -85,17 +87,17 @@ func (n *notes) commands(s *coding.Session) commands {
 				case "forget", "remove", "rm":
 					id, err := strconv.Atoi(strings.Trim(rest, "[]"))
 					if err != nil {
-						printError(fmt.Errorf("/memory forget N: %q is not a note's number", rest))
+						chatcli.PrintError(fmt.Errorf("/memory forget N: %q is not a note's number", rest))
 						return false
 					}
 					console.Notef("[%s]\n", memory.Forget(ctx, s.Memory(), id))
 				default:
-					printError(fmt.Errorf("/memory: %q is not add or forget", verb))
+					chatcli.PrintError(fmt.Errorf("/memory: %q is not add or forget", verb))
 				}
 				return false
 			}},
-		{names: []string{"session", "sessions"}, args: "[NAME]", about: "list the sets of notes, or switch to NAME (made when new) for this directory and start a new conversation",
-			run: func(arg string) bool {
+		{Names: []string{"session", "sessions"}, Args: "[NAME]", About: "list the sets of notes, or switch to NAME (made when new) for this directory and start a new conversation",
+			Run: func(arg string) bool {
 				if arg == "" {
 					n.list(ctx)
 					return false
@@ -108,7 +110,7 @@ func (n *notes) commands(s *coding.Session) commands {
 					err = s.SetMemory(st)
 				}
 				if err != nil {
-					printError(err)
+					chatcli.PrintError(err)
 					return false
 				}
 				n.name = arg
@@ -123,7 +125,7 @@ func (n *notes) commands(s *coding.Session) commands {
 func (n *notes) show(ctx context.Context, s *coding.Session) {
 	all, err := s.Memory().Notes(ctx)
 	if err != nil {
-		printError(err)
+		chatcli.PrintError(err)
 		return
 	}
 	if len(all) == 0 {
@@ -146,7 +148,7 @@ func (n *notes) show(ctx context.Context, s *coding.Session) {
 func (n *notes) list(ctx context.Context) {
 	names, err := n.dir.Names(ctx)
 	if err != nil {
-		printError(err)
+		chatcli.PrintError(err)
 		return
 	}
 	if !slices.Contains(names, n.name) {
