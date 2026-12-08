@@ -111,7 +111,10 @@ func routedCPU(model llm.Model, w llm.Weights, opts llm.Options, host *experts.H
 	if err != nil {
 		return decode.Program{}, nil, nil, err
 	}
-	h, err := experts.OpenHostWith(host, rm.ExpertShape(), experts.Placement{Unwired: true})
+	// the experts placed as a run places them by the memory (wired when they fit): unwired, on
+	// Windows (no mem.Probe there) the calibration of Qwen4-35B-A3B read its 17 GB of experts a
+	// page fault at a time over and over, about 250 MB/s for more than an hour (2026-12-08)
+	h, err := experts.OpenHostWith(host, rm.ExpertShape(), experts.Placement{})
 	if err != nil {
 		return decode.Program{}, nil, nil, err
 	}

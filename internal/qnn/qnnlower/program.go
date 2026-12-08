@@ -331,8 +331,11 @@ var RootDivide = map[string]bool{"gptoss": true}
 // large. gpt-oss's did (q and k of 4 and 20, BONSAIAI_TEST_QNN_PARTS_QK), and Gemma 4's, whose
 // scores are not scaled (its queries and keys normed instead): a row's l and o NaN, and the
 // answer with them (internal/llm/gemma4 TestQNNPaged, internal/qnn/qnnlower TestPartsAgainstCPU with BONSAIAI_TEST_QNN_PARTS_INPUTS).
+// Qwen4-MoE's too: its Gated DeltaNet's decay exp(G), G of layer 1 down to -112.9 on a token,
+// came out Inf in a head, and the recurrent state and the answer with it (TestPartsAgainstCPU,
+// 2026-12-08).
 // Other architectures' are lowered as they were, their compiled programs unchanged.
-var ExpFloor = map[string]bool{"gptoss": true, "gemma4": true}
+var ExpFloor = map[string]bool{"gptoss": true, "gemma4": true, "qwen4moe": true}
 
 // PreciseActivations are the architectures whose sigmoids go through Tanh and whose exact GELUs
 // take the tanh form (lowerer.sigmoid, gelu): the vision and audio encoders of LFM3's models,

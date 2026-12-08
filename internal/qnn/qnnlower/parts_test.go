@@ -4,6 +4,7 @@ package qnnlower_test
 
 import (
 	"fmt"
+	"maps"
 	"math"
 	"math/rand/v2"
 	"os"
@@ -66,6 +67,11 @@ func TestPartsAgainstCPU(t *testing.T) {
 		}
 		maskV = float32(f)
 	}
+	if v, err := strconv.Atoi(os.Getenv("BONSAIAI_TEST_QNN_PARTS_OPT")); err == nil {
+		// the HTP compiler's optimization level (the engine's 3; 0 the driver's own)
+		defer func(o int) { qnnlower.Optimization = o }(qnnlower.Optimization)
+		qnnlower.Optimization = v
+	}
 	b := backend(t)
 	for _, path := range paths {
 		t.Run(filepath.Base(path), func(t *testing.T) {
@@ -85,7 +91,9 @@ func TestPartsAgainstCPU(t *testing.T) {
 			defer m.Close()
 			rng := rand.New(rand.NewPCG(1, 2))
 			in := map[string]milcpu.Tensor{}
-			for name, sh := range cpu.Inputs() {
+			// the inputs in the order of their names: the same values every run
+			for _, name := range slices.Sorted(maps.Keys(cpu.Inputs())) {
+				sh := cpu.Inputs()[name]
 				n := 1
 				for _, d := range sh {
 					n *= d
@@ -95,6 +103,12 @@ func TestPartsAgainstCPU(t *testing.T) {
 				switch {
 				case os.Getenv("BONSAIAI_TEST_QNN_PARTS_INPUTS") != "" && err == nil && len(recorded) == 2*n:
 					vecops.F16ToF32(v, recorded)
+				case name == "step_valid":
+					// every row a token (a random value flips the sign of the Gated DeltaNet's
+					// decay, whose exp then overflows)
+					for i := range v {
+						v[i] = 1
+					}
 				case strings.Contains(name, "cos") || strings.Contains(name, "sin"):
 					for i := range v {
 						a := rng.Float64() * 2 * math.Pi
@@ -160,6 +174,39 @@ func TestPartsAgainstCPU(t *testing.T) {
 			}
 			if err := m.Run(); err != nil {
 				t.Fatal(err)
+			}
+			if n, _ := strconv.Atoi(os.Getenv("BONSAIAI_TEST_QNN_PARTS_REPEAT")); n > 0 {
+				// the same compiled graph called n more times on the same inputs: how many calls'
+				// outputs hold Inf or NaN, and how many differ from the first call's at all
+				first := map[string][]byte{}
+				for name, b := range m.Out() {
+					first[name] = append([]byte(nil), b...)
+				}
+				bad, differ := 0, 0
+				for range n {
+					if err := m.Run(); err != nil {
+						t.Fatal(err)
+					}
+					nan, diff := false, false
+					for name, b := range m.Out() {
+						v := make([]float32, len(b)/2)
+						vecops.F16ToF32(v, b)
+						for _, x := range v {
+							if x != x || math.IsInf(float64(x), 0) {
+								nan = true
+								break
+							}
+						}
+						diff = diff || !slices.Equal(b, first[name])
+					}
+					if nan {
+						bad++
+					}
+					if diff {
+						differ++
+					}
+				}
+				t.Logf("%d more calls: %d with Inf or NaN, %d differ from the first", n, bad, differ)
 			}
 			if n, _ := strconv.Atoi(os.Getenv("BONSAIAI_TEST_QNN_PARTS_TIME")); n > 0 {
 				// a call's time on the HTP, over n calls after the first
