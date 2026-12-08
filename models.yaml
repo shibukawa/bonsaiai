@@ -143,6 +143,12 @@ models:
     tag: 1.7b
     kind: chat
     from: hf:LiquidAI/LFM3-1.7B@1da06bec6a819da10b54c67e5c90972b46d81871
+    hub:
+      bonsaiai/LFM3-1.7B:
+        amd-xdna2: c147545efa2d70fda603ff0fdb2549466402b229
+        apple: c147545efa2d70fda603ff0fdb2549466402b229
+        qnn-v73: c147545efa2d70fda603ff0fdb2549466402b229
+        qnn-v81: c147545efa2d70fda603ff0fdb2549466402b229
     exports:
       coreai:
         chat/M1: lfm3-r1-lut6-grouped-p8192-c262144-q8-q128-last.coreai/v5 sha256:79a2ade51ea28a3ae2e34d8a1e40f9664544635f5f02b45757b6829534f6e6d5
@@ -171,6 +177,12 @@ models:
     tag: 2b
     kind: chat
     from: hf:LiquidAI/LFM3-VL-2B@23387beda43c60310348e83e25f78f33c3140d3a
+    hub:
+      bonsaiai/LFM3-VL-2B:
+        amd-xdna2: e9714abf6b45ddc108cfdfba7c05d1c3e1655ef4
+        apple: e9714abf6b45ddc108cfdfba7c05d1c3e1655ef4
+        qnn-v73: e9714abf6b45ddc108cfdfba7c05d1c3e1655ef4
+        qnn-v81: e9714abf6b45ddc108cfdfba7c05d1c3e1655ef4
     exports:
       coreai:
         chat/M1: lfm3-r1-lut8-grouped-p8192-c128000-q8-q128-last.coreai/v5 sha256:64ffdf58c70da1112921e5126c7a67ebf66b5b2602fe9ec7264d997072059e33
