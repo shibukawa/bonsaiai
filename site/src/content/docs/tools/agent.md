@@ -5,6 +5,17 @@ sidebar:
   order: 2
 ---
 
+:::note[Before the first run]
+This command runs its models in **bonsaiaid**, a per-user service shared by every Bonsai AI Engine command. Install the commands and the service once:
+
+```sh
+go install github.com/shibukawa/bonsaiai/cmd/...@latest
+bonsaiai service install      # macOS and Linux
+```
+
+Windows has no service yet: run `bonsaiaid serve` beside the command, or set `BONSAIAI_DAEMON=off` to run the models in the command's own process. The NPU's driver: [Install](/bonsaiai/install/).
+:::
+
 A coding agent with four tools (read, edit, write, bash) and a short system prompt, so that a 1.7B model can drive it: about 630 tokens of prompt where OpenCode's first request takes about 7.4K, leaving the context for the task. It runs on the same engine as bonsaiai-chat, with no HTTP in between.
 
 ## In the terminal

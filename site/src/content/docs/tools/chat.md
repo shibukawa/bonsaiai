@@ -5,6 +5,17 @@ sidebar:
   order: 1
 ---
 
+:::note[Before the first run]
+This command runs its models in **bonsaiaid**, a per-user service shared by every Bonsai AI Engine command. Install the commands and the service once:
+
+```sh
+go install github.com/shibukawa/bonsaiai/cmd/...@latest
+bonsaiai service install      # macOS and Linux
+```
+
+Windows has no service yet: run `bonsaiaid serve` beside the command, or set `BONSAIAI_DAEMON=off` to run the models in the command's own process. The NPU's driver: [Install](/bonsaiai/install/).
+:::
+
 Language models in the terminal: talk, translate, ask about a picture or a clip, or search texts by their embeddings. `-m` picks the model by use and the machine's memory (`chat`, `translate`, `vision`, `audio`, `embedding`). The coding agent is a command of its own: [bonsaiai-agent](/bonsaiai/tools/agent/).
 
 ## Chat
