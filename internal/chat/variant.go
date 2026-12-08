@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/shibukawa/bonsaiai/internal/catalog"
 	"github.com/shibukawa/bonsaiai/internal/llm/decode"
 )
 
@@ -27,6 +28,9 @@ type variantEntry struct {
 	RunEntry `yaml:",inline"`
 	// Export is the pinned export the variant runs, by target (the model's export).
 	Export map[string]string `yaml:"export"`
+	// Settings change the model's settings (Variant.Settings): any kind of model, a value or a
+	// table by vendor (settings: {format: {qualcomm: fp16}}).
+	Settings map[string]catalog.Setting `yaml:"settings"`
 }
 
 // toRunExports checks a model's or a variant's export: each a target's export the model pins.
@@ -125,7 +129,13 @@ func toVariants(m Model, es map[int]*variantEntry) (map[int]Variant, error) {
 				return nil, fmt.Errorf("variant of %d GB: export: %w", gb, err)
 			}
 		}
-		if v.Memory == nil && r.Zero() && v.RunExports == nil {
+		for k, set := range e.Settings {
+			if k == "" || len(set) == 0 {
+				return nil, fmt.Errorf("variant of %d GB: settings %q gives nothing", gb, k)
+			}
+		}
+		v.Settings = e.Settings
+		if v.Memory == nil && r.Zero() && v.RunExports == nil && v.Settings == nil {
 			return nil, fmt.Errorf("variant of %d GB gives nothing", gb)
 		}
 		out[gb] = v

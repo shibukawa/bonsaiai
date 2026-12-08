@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/shibukawa/bonsaiai"
+	"github.com/shibukawa/bonsaiai/internal/catalog"
 	"github.com/shibukawa/bonsaiai/internal/llm"
 	"github.com/shibukawa/bonsaiai/internal/npuspec"
 )
@@ -56,6 +57,9 @@ func DefinedDevice(m Model) string {
 // (npuspec.VendorOf): intel, levelzero and openvino "intel", coreml and coreai "apple": with openvino, a machine without Intel's NPU runs the commands'
 // Intel path on OpenVINO's CPU, the IR it converts included.
 var HereVendor = sync.OnceValue(hereVendor)
+
+// the definitions' settings by vendor (catalog.Setting) are read for this machine's NPU
+func init() { catalog.HereVendor = func() string { return HereVendor() } }
 
 func hereVendor() string {
 	if v := npuspec.VendorOf(strings.TrimSpace(os.Getenv(llm.BackendEnv))); v != "" {

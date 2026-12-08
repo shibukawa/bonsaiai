@@ -132,6 +132,7 @@ All audio models run through one command, `bonsaiai-audio` (`generate`, `tts`, `
 
 - `bonsaiai-dev check` fp16 (`-f16`), nano and 2B, a 24.7 s Japanese FLEURS clip: every encoder block and decoder layer under 0.001 relative RMS; decoder argmax 70/70 (nano) and 100/100 (2B), KL 0.0000; cross program cosine 1.000000. The 2B encoder end to end drifts to cosine 0.9962 in fp16 (0.9996 with fp16 weights and fp32 arithmetic): 48 blocks around the outlier channel; the text is unchanged.
 - The 28 FLEURS clips bundled with the checkpoints (2 per language), lut8 on an M3, against transformers' transcripts in `tests/samples.json` (fp32, dither on): nano 26/28 identical (2 characters of 5097 differ), 2B 25/28 (12 of 5086: a comma, "p.n.e." for "p.n. erą", "(RockTiv, 2002)"). A 59.5 s clip cut in 2 chunks gives transformers' text.
+- The same 28 clips on a Snapdragon X2 Plus's HTP (converted and compiled on the first run as Whisper is), against each repository's `tests/samples.json`. The default is int8 (the weights alone, on fp16 activations: not the HTP's integer path; model-recipes.yaml `qualcomm.convert`): nano 27/28 (a Chinese full stop a comma), 2B 25/28 (Arabic commas, "(RockTiv, 2002)", Polish "p.n. erą" as "przed naszą erą"). fp16 gave nano 28/28, 2B 25/28 (the M3's 3). int8 takes half the memory at fp16's text and speed, so every machine runs int8 (16 GB in int8 and 32 GB in fp16 could be written by vendor in models.yaml's `variants` `settings`). 73 s of English is cut in 3 (0, 34.8, 65.2 s), the text running on
 
 ### Numbers
 
@@ -141,6 +142,10 @@ All audio models run through one command, `bonsaiai-audio` (`generate`, `tts`, `
 | M3 16 GB, Core AI, 2B | convert 12 s, first load 1 m 43 s (the encoder in parts), then 0.1 s; 24.7 s in 0.81 s (encoder + cross 377 ms, 258 tok/s); 488 s in 16.7 s (29×); NE 2.04 GiB |
 | Ryzen AI 9 365, nano | IRON export 15–24 s (compile 21–46 s the first time); encoder 0.36 s a chunk, decoder 9.7 ms/token (103 tok/s); the 28 clips, 488 s, in 31 s (16.0×; AMD version 1: 0.57 s, 11.2 ms, 12.4×); NPU pinned 0.59 GiB, process 0.62 GB (70 s of speech) |
 | Ryzen AI 9 365, 2B | IRON export about 1.5 min (compile 62–207 s); encoder 0.82 s a chunk, decoder 19.0 ms/token (53 tok/s); 488 s in 62 s (7.8×; version 1: 1.46 s, 21.4 ms, 5.8×); NPU pinned 2.41 GiB, process 0.77 GB |
+| Snapdragon X2 Plus, QNN (int8, the default), nano | first load 15 min (the encoder's compile, longer than fp16's), then 3.0 s; 24.7 s Japanese in 0.52–0.56 s, 73 s in 1.44 s (51×), decoding 450 tok/s; the engine's working set 0.60 GB (peak 0.86 GB), compiled contexts 0.50 GB |
+| Snapdragon X2 Plus, QNN (int8, the default), 2B | first load 12 m 42 s (the encoder in 2 parts), then 6.5–8 s; 24.7 s in 1.02 s, 73 s in 2.69 s (27×; encoder + cross 570 ms, 250 tok/s); the engine's working set 2.30 GB (peak 2.62 GB), compiled contexts 2.34 GB |
+| Snapdragon X2 Plus, QNN (fp16), nano | convert 1 m 49 s (with the download), first load 3 m 24 s (the encoder's compile 3 m 15 s), then 14 s from the compiled contexts (0 s while the daemon holds it); 24.7 s Japanese in 0.60 s, 25 s in 0.86–0.90 s (encoder + cross 240 ms, 230–330 tok/s); the 28 clips, 488 s, in 14.7 s (33×, a process each); 73 s in 1.49 s (49×); the engine's working set 1.0 GB (peak 1.53 GB) |
+| Snapdragon X2 Plus, QNN (fp16), 2B | first load 33 m 46 s (33 min the encoder's 2 parts), then 21 s from the compiled contexts; 25 s in 1.30–1.45 s (encoder + cross 550 ms, 190–210 tok/s); 73 s in 5.5 s (13×); the engine's working set 4.2 GB (peak 5.30 GB, loaded from the compiled contexts), compiled contexts 4.4 GB |
 
 ## LFM3-Audio
 

@@ -253,3 +253,61 @@ models:
 		}
 	}
 }
+
+// TestSettingsByVendor: a model's settings and its variants' are a value or a table by vendor,
+// read for the machine's NPU (catalog.HereVendor); a variant's settings are for any kind of model.
+func TestSettingsByVendor(t *testing.T) {
+	saved := catalog.HereVendor
+	t.Cleanup(func() { catalog.HereVendor = saved })
+	const file = `version: 1
+models:
+  my-asr:
+    kind: transcribe
+    from: hf:test/asr
+    machine: 16
+    settings: {format: {qualcomm: int8, apple: lut8}, steps: "4"}
+    variants:
+      32: {memory: {qualcomm: 5.8}, settings: {format: {qualcomm: fp16}}}
+`
+	for _, tc := range []struct {
+		vendor     string
+		on16, on32 string // format
+	}{
+		{"qualcomm", "int8", "fp16"},
+		{"apple", "lut8", "lut8"},
+		{"intel", "", ""},
+	} {
+		catalog.HereVendor = func() string { return tc.vendor }
+		if _, err := userFiles(t, file); err != nil {
+			t.Fatal(err)
+		}
+		m, ok := Lookup("my-asr")
+		if !ok {
+			t.Fatal("no my-asr")
+		}
+		if m.Settings["steps"] != "4" {
+			t.Errorf("%s: steps %q", tc.vendor, m.Settings["steps"])
+		}
+		for gb, want := range map[int]string{16: tc.on16, 32: tc.on32} {
+			got, set := m.On(gb).Settings["format"]
+			if got != want || set != (want != "") {
+				t.Errorf("%s on %d GB: format %q (%v), want %q", tc.vendor, gb, got, set, want)
+			}
+		}
+		if m.Settings["format"] != tc.on16 {
+			t.Errorf("%s: On changed the model's settings: %v", tc.vendor, m.Settings)
+		}
+	}
+	base := "version: 1\nmodels:\n  x:\n    from: hf:a/b\n    kind: transcribe\n    machine: 8\n"
+	for _, tc := range []struct{ name, more, want string }{
+		{"vendor", "    settings: {format: {qualcom: int8}}\n", "qualcom"},
+		{"variant vendor", "    variants:\n      16: {settings: {format: {nvidia: fp16}}}\n", "nvidia"},
+		{"variant empty", "    variants:\n      16: {settings: {format: {}}}\n", "gives nothing"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := userFiles(t, base+tc.more); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("got %v, want an error with %q", err, tc.want)
+			}
+		})
+	}
+}
