@@ -23,6 +23,7 @@ func TestPinnedAppleRows(t *testing.T) {
 	t.Setenv(shared.SourceEnv, "file://"+filepath.ToSlash(share))
 	t.Setenv(chat.ModelsEnv, "")
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv(shared.HubEnv, "false") // the source only: not what models.yaml pins on Hugging Face
 	// the sources are taken from the environment as the definitions load
 	if err := chat.LoadModels(nil, true, nil); err != nil {
 		t.Fatal(err)

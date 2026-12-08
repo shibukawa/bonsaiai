@@ -131,7 +131,7 @@ tags: [bonsaiai, npu, amd-xdna2, ryzen-ai, coreai, apple-neural-engine]   # 置�
 1. 題 `<モデル> for NPUs (bonsaiai)` と、**BonsaiAI でしか動かない**ことの注記 (transformers、llama.cpp、ONNX のモデルではなく、`config.json` は transformers の設定でなく BonsaiAI の目録)。`config.json` の名前で transformers のモデルに見えないように
 2. models.yaml の `about` (何のモデルか、一文)
 3. 元のモデル (リポジトリとコミット)。性能や使い方は元のカードに任せる
-4. ライセンスと条件 (`license.terms`)。PLaMo は「Built with PLaMo」と商用の登録。`content: [nsfw]` は、NSFW の絵を作ることがあり、許すまで BonsaiAI が動かさないこと
+4. ライセンスと条件 (`license.terms`)。PLaMo は「Built with PLaMo」と商用の登録 (`content: [nsfw]` は本文に書かず、tags の `not-for-all-audiences` だけ)
 5. 使い方: `<コマンド> -m <モデル>` だけ (BonsaiAI が自分で探して落とす。コマンドは `kind` から: `bonsaiai-image generate`、`bonsaiai-audio transcribe` など)。自分の分だけ手で落とすなら `hf download bonsaiai/<モデル> --include "amd-xdna2/*"`
 6. **Runs on** (NPU 向けであることの表): 置いたフォルダの種類ごとに 1 行。NPU (世代)、OS (AMD の Linux は確認済み、Windows (XRT) は未確認)、フォルダ、models.yaml のその vendor の `machine` (推す機械のメモリ)、`memory` (動かして使う量)、`bytes` (落とす量)。Core AI があればチップの対応表 (`coreai-h14g` = M2 など) と、prebuilt のないチップは `coreai` を初回にコンパイルすること
 7. **What is here**: エントリごとのフォルダ、中身、大きさ、作った日 (`entry.json` の `made`)。続けてフォルダの種類ごとの説明 (置いたものだけ) と `original/OWNER/NAME`、`config.json`

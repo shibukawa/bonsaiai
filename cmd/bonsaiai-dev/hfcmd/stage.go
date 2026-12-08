@@ -389,9 +389,6 @@ func card(m chat.Model, commit string, man manifest, gated, keep string) string 
 	if strings.HasPrefix(m.License.ID, "plamo") {
 		b.WriteString("\nBuilt with PLaMo. Commercial use needs PFN's registration first (see the license).\n")
 	}
-	if slices.Contains(m.Content, "nsfw") {
-		b.WriteString("\nThe model may make NSFW pictures even when the prompt asks for safe ones; bonsaiai refuses to run it unless its policy allows them (`+nsfw` in `BONSAIAI_MODEL_ALLOWLIST`).\n")
-	}
 
 	fmt.Fprintf(&b, "\n## Use\n\n```\n%s -m %s\n```\n\nbonsaiai finds this repository by itself (models.yaml names it) and downloads only what the machine's NPU runs. To fetch a part by hand: `hf download %s --include \"amd-xdna2/*\"`.\n\n", command(m), m.Name, HubRepoName(m))
 

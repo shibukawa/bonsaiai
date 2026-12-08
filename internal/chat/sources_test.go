@@ -299,6 +299,7 @@ func TestS3Source(t *testing.T) {
 // linked from there instead of downloaded (MOSS-SoundEffect's text encoder is Qwen3-1.7B), and
 // that a copy that differs is not taken.
 func TestSameFile(t *testing.T) {
+	t.Setenv(shared.HubEnv, "false") // not the hub of the built-in models.yaml's pins
 	cacheHere(t)
 	weights := "the weights"
 	n := hub(t, map[string]string{

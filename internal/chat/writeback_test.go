@@ -69,6 +69,7 @@ func fakeHub(t *testing.T, files map[string]string, gated ...string) map[string]
 // written back to, with its lock, and is read from there next with no request to the hub; a
 // gated repository's files go too.
 func TestWriteback(t *testing.T) {
+	t.Setenv(shared.HubEnv, "false") // not the hub of the built-in models.yaml's pins
 	t.Setenv(cache.RootEnv, t.TempDir())
 	counts := fakeHub(t, map[string]string{
 		"lab/m/resolve/main/config.json":       `{"a":1}`,

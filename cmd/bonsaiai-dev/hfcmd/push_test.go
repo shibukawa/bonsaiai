@@ -205,8 +205,8 @@ func TestPush(t *testing.T) {
 		t.Fatalf("not pinned:\n%s", pinned)
 	}
 
-	// hf check: whole at the pinned commit
-	if err := (CheckCmd{}).Run(c); err != nil {
+	// hf check: whole at the pinned commit (this model only: the built-in ones pin bonsaiai's)
+	if err := (CheckCmd{Model: []string{"whisper-large-v3-turbo"}}).Run(c); err != nil {
 		t.Errorf("check: %v", err)
 	}
 	// pushed again: nothing to put
