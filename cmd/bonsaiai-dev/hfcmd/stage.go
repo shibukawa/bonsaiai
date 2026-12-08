@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -209,9 +211,116 @@ func merged(old *manifest, m chat.Model, commit string, fs []found) manifest {
 // hfLicenses are the licenses Hugging Face knows by these ids (the rest are other).
 var hfLicenses = map[string]bool{"apache-2.0": true, "mit": true, "cc-by-4.0": true, "cc-by-nc-4.0": true, "bsd-3-clause": true, "openrail": true}
 
-// card is the repository's README.md: what it holds and where it comes from, the model's own
-// license (docs/prebuilt.md 3, 6).
-func card(m chat.Model, commit string, man manifest, gated string) string {
+// keepMark starts the part of a card written by hand: a push keeps what follows it in the card
+// on Hugging Face (docs/prebuilt.md 3).
+const keepMark = "<!-- bonsaiai:keep -->"
+
+// kept is what follows keepMark in readme (the repository's README.md now), "" when it has none.
+func kept(readme []byte) string {
+	_, rest, ok := strings.Cut(string(readme), keepMark)
+	if !ok {
+		return ""
+	}
+	return strings.TrimSpace(rest)
+}
+
+// platform is a kind of machine a repository's folders run on: its row in the card's table.
+type platform struct {
+	npu, os, folders string
+	vendor           string // the vendor of models.yaml's machine, memory and bytes ("": none)
+}
+
+// platforms are the rows of the card's table for the targets of the repository's entries.
+func platforms(targets map[string]bool) []platform {
+	var out []platform
+	if targets["amd-xdna2"] {
+		out = append(out, platform{"AMD Ryzen AI NPU (XDNA2: Strix Point and later)", "Linux (checked); Windows through XRT (not checked yet)", "`amd-xdna2`", "amd"})
+	}
+	if targets["coreai"] {
+		out = append(out, platform{"Apple Neural Engine (every Mac with Core AI)", "macOS 27 and later", "`coreai`, `coreai-<chip>`", "apple"})
+	}
+	var qnn []string
+	for t := range targets {
+		if qnnGroup(t) {
+			qnn = append(qnn, "`"+t+"`")
+		}
+	}
+	if len(qnn) > 0 {
+		slices.Sort(qnn)
+		out = append(out, platform{"Qualcomm Hexagon NPU (qnn-v73: Snapdragon X, qnn-v81: Snapdragon X2)", "Windows on Arm", strings.Join(qnn, ", "), "qualcomm"})
+	}
+	if targets["coreml"] {
+		out = append(out, platform{"the CPU (where no NPU runs the model)", "every OS bonsaiai runs on", "`coreml`", ""})
+	}
+	return out
+}
+
+// byVendor is p's value for vendor: its own, else the one for every vendor, else def. Unlike
+// PerVendor.For it does not read this machine's chip: the card is the same wherever it is made.
+func byVendor(p chat.PerVendor, vendor string, def float64) float64 {
+	if v, ok := p[vendor]; ok {
+		return v
+	}
+	if v, ok := p[""]; ok {
+		return v
+	}
+	return def
+}
+
+// gbCell is v GB for the card's table, "—" for 0 (not known).
+func gbCell(v float64) string {
+	if v <= 0 {
+		return "—"
+	}
+	return strconv.FormatFloat(v, 'f', -1, 64) + " GB"
+}
+
+// pipelineTag is the Hugging Face task of model m (its pipeline_tag), "" for none that fits.
+func pipelineTag(m chat.Model) string {
+	has := func(f string) bool { return slices.Contains(m.Features, f) }
+	switch m.Kind {
+	case chat.KindChat:
+		switch {
+		case has("vision") && has("audio"):
+			return "any-to-any"
+		case has("vision"):
+			return "image-text-to-text"
+		case has("audio"):
+			return "audio-text-to-text"
+		case has("translation"):
+			return "translation"
+		}
+		return "text-generation"
+	case chat.KindEmbed:
+		return "feature-extraction"
+	case chat.KindTranscribe:
+		return "automatic-speech-recognition"
+	case chat.KindSpeech:
+		return "text-to-speech"
+	case chat.KindImage:
+		return "text-to-image"
+	case chat.KindDepth:
+		return "depth-estimation"
+	case chat.KindFace, chat.KindDetect:
+		return "object-detection"
+	case chat.KindPose:
+		return "keypoint-detection"
+	case chat.KindOCR:
+		return "image-to-text"
+	case chat.KindLabel:
+		return "zero-shot-image-classification"
+	case chat.KindSegment:
+		return "mask-generation"
+	case chat.KindMusic, chat.KindSFX:
+		return "text-to-audio"
+	}
+	return ""
+}
+
+// card is the repository's README.md: what it holds and where it comes from, what runs it, the
+// model's own license (docs/prebuilt.md 3, 6), and keep, the part written by hand that the
+// card on Hugging Face has after keepMark.
+func card(m chat.Model, commit string, man manifest, gated, keep string) string {
 	var b strings.Builder
 	b.WriteString("---\n")
 	if hfLicenses[m.License.ID] {
@@ -223,6 +332,9 @@ func card(m chat.Model, commit string, man manifest, gated string) string {
 		}
 	}
 	fmt.Fprintf(&b, "base_model: %s\nbase_model_relation: quantized\nlibrary_name: bonsaiai\n", m.Repo)
+	if t := pipelineTag(m); t != "" {
+		fmt.Fprintf(&b, "pipeline_tag: %s\n", t)
+	}
 	tags := []string{"bonsaiai", "npu"}
 	targets := map[string]bool{}
 	for _, e := range man.Bonsaiai.Entries {
@@ -245,18 +357,26 @@ func card(m chat.Model, commit string, man manifest, gated string) string {
 	if qnn {
 		tags = append(tags, "qnn", "qualcomm-hexagon")
 	}
+	if slices.Contains(m.Content, "nsfw") {
+		tags = append(tags, "not-for-all-audiences")
+	}
 	fmt.Fprintf(&b, "tags: [%s]\n", strings.Join(tags, ", "))
 	if gated != "" {
 		fmt.Fprintf(&b, "extra_gated_prompt: \"%s is gated as %s is: agree to its license (%s) to download it.\"\n", m.Name, m.Repo, m.License.ID)
 	}
 	b.WriteString("---\n\n")
+
 	fmt.Fprintf(&b, "# %s for NPUs (bonsaiai)\n\n", m.Name)
+	b.WriteString("> These files run only with [bonsaiai](https://github.com/shibukawa/bonsaiai). They are not a transformers, llama.cpp or ONNX model, and `config.json` is bonsaiai's list of what is here, not a transformers config.\n\n")
+	if m.About != "" {
+		fmt.Fprintf(&b, "%s.\n\n", strings.TrimSuffix(m.About, "."))
+	}
 	src := "https://huggingface.co/" + m.Repo
 	fmt.Fprintf(&b, "[%s](%s)", m.Repo, src)
 	if commit != "" {
 		fmt.Fprintf(&b, " (commit `%s`)", commit)
 	}
-	b.WriteString(" converted for the NPUs [bonsaiai](https://github.com/shibukawa/bonsaiai) runs it on. For what the model does and how well, read its own card; this repository holds only what bonsaiai needs to run it on an NPU without converting it first.\n\n")
+	b.WriteString(" converted for the NPUs bonsaiai runs it on. For what the model does and how well, read its own card; this repository holds only what bonsaiai needs to run it on an NPU without converting it first.\n\n")
 	fmt.Fprintf(&b, "**License**: the model's own, %s", m.License.ID)
 	if m.License.URL != "" {
 		fmt.Fprintf(&b, " ([%s](%s))", m.License.URL, m.License.URL)
@@ -269,21 +389,61 @@ func card(m chat.Model, commit string, man manifest, gated string) string {
 	if strings.HasPrefix(m.License.ID, "plamo") {
 		b.WriteString("\nBuilt with PLaMo. Commercial use needs PFN's registration first (see the license).\n")
 	}
-	fmt.Fprintf(&b, "\n## Use\n\n```\n%s -m %s\n```\n\nbonsaiai finds this repository by itself (models.yaml names it) and downloads only what the machine's NPU runs. To fetch a part by hand: `hf download %s --include \"amd-xdna2/*\"`.\n\n", command(m), m.Name, HubRepoName(m))
-	b.WriteString("## What is here\n\n| folder | what | size |\n|---|---|---|\n")
-	for _, e := range man.Bonsaiai.Entries {
-		fmt.Fprintf(&b, "| `%s` | %s | %.2f GB |\n", e.Path, what(e), float64(e.Bytes)/1e9)
+	if slices.Contains(m.Content, "nsfw") {
+		b.WriteString("\nThe model may make NSFW pictures even when the prompt asks for safe ones; bonsaiai refuses to run it unless its policy allows them (`+nsfw` in `BONSAIAI_MODEL_ALLOWLIST`).\n")
 	}
-	b.WriteString("\n- `amd-xdna2`: AMD's Ryzen AI NPU (XDNA2: Strix Point and later). The same files on Linux (checked) and on Windows through XRT (not checked yet).\n")
-	b.WriteString("- `coreai`: every Mac with Core AI (macOS 27): compiled on the Mac the first time. `coreai-<chip>`: compiled ahead of time for that Neural Engine (h13g M1, h14g M2, h15g M3, h16g M4, h17g M5, and their c/s/d variants); a Mac without one uses `coreai`.\n")
+
+	fmt.Fprintf(&b, "\n## Use\n\n```\n%s -m %s\n```\n\nbonsaiai finds this repository by itself (models.yaml names it) and downloads only what the machine's NPU runs. To fetch a part by hand: `hf download %s --include \"amd-xdna2/*\"`.\n\n", command(m), m.Name, HubRepoName(m))
+
+	if ps := platforms(targets); len(ps) > 0 {
+		b.WriteString("## Runs on\n\n| NPU | OS | folders | machine | memory | download |\n|---|---|---|---|---|---|\n")
+		for _, p := range ps {
+			machine, memory, bytes := "—", "—", "—"
+			if p.vendor != "" {
+				machine = gbCell(byVendor(m.MachineBy, p.vendor, float64(m.Machine)))
+				memory = gbCell(byVendor(m.MemoryBy, p.vendor, m.Memory))
+				bytes = gbCell(math.Round(byVendor(m.BytesBy, p.vendor, m.Bytes)/1e7) / 100)
+			}
+			fmt.Fprintf(&b, "| %s | %s | %s | %s | %s | %s |\n", p.npu, p.os, p.folders, machine, memory, bytes)
+		}
+		b.WriteString("\n- machine: the least memory of a machine bonsaiai picks the model for. memory: what it takes running. download: what the machine downloads and keeps (the conversion as it is here).\n")
+		if targets["coreai"] {
+			b.WriteString("- Apple's chips by the names of `coreai-<chip>`: h13g M1, h14g M2, h15g M3, h16g M4, h17g M5, and their c/s/d variants. A Mac without a folder of its chip compiles `coreai` the first time.\n")
+		}
+		b.WriteString("\n")
+	}
+
+	b.WriteString("## What is here\n\n| folder | what | size | made |\n|---|---|---|---|\n")
+	for _, e := range man.Bonsaiai.Entries {
+		made := "—"
+		if t, err := time.Parse(time.RFC3339, e.Made); err == nil {
+			made = t.Format("2006-01-02")
+		}
+		fmt.Fprintf(&b, "| `%s` | %s | %.2f GB | %s |\n", e.Path, what(e), float64(e.Bytes)/1e9, made)
+	}
+	b.WriteString("\n")
+	if targets["amd-xdna2"] {
+		b.WriteString("- `amd-xdna2`: the IRON export of the model for AMD's NPU: the same files on Linux and on Windows.\n")
+	}
+	if targets["coreai"] {
+		b.WriteString("- `coreai`: the Core AI export (the same on every Mac), compiled on the Mac the first time. `coreai-<chip>`: compiled ahead of time for that Neural Engine.\n")
+	}
 	if qnn {
-		b.WriteString("- `qnn-<arch>`: Qualcomm's Hexagon NPU of that HTP (v81: Snapdragon X2), on Windows on Arm: the contexts its driver compiled, with the tables, config.json and the tokenizer, so that the machine downloads neither the checkpoint nor anything else and compiles nothing. A driver that does not take them makes the model itself.\n")
+		b.WriteString("- `qnn-<arch>`: the contexts the driver of that HTP compiled, with the tables, config.json and the tokenizer, so that the machine downloads neither the checkpoint nor anything else and compiles nothing. A driver that does not take them makes the model itself.\n")
 	}
 	if targets["coreml"] {
 		b.WriteString("- `coreml`: the CPU's programs (Core ML packages, run by bonsaiai's own executor on every OS) with what the run reads beside them (`.onnxpart` files): a machine that runs the model on the CPU needs neither the ONNX file nor its conversion.\n")
 	}
-	b.WriteString("- `any`: tables read on every NPU (the embeddings), so that the checkpoint is not downloaded.\n")
-	b.WriteString("- `config.json`: bonsaiai's list of what is here (not a transformers config).\n")
+	if targets["any"] {
+		b.WriteString("- `any`: what every NPU reads (the embeddings' tables, the tokenizer), so that the checkpoint is not downloaded.\n")
+	}
+	b.WriteString("- `original/OWNER/NAME`: the small files of the model's own repositories a run reads (configurations, tokenizers), not their weights.\n")
+	b.WriteString("- `config.json`: bonsaiai's list of what is here.\n")
+
+	b.WriteString("\n" + keepMark + "\n")
+	if keep != "" {
+		b.WriteString("\n" + keep + "\n")
+	}
 	return b.String()
 }
 
@@ -305,19 +465,39 @@ func what(e manifestEntry) string {
 	return e.Kind
 }
 
-// command is the command that runs model m.
+// command is the command that runs model m (bonsaiai-chat's chat is its default).
 func command(m chat.Model) string {
 	switch m.Kind {
-	case chat.KindChat, chat.KindEmbed, chat.KindDecision:
+	case chat.KindChat, chat.KindEmbed:
 		return "bonsaiai-chat"
+	case chat.KindDecision:
+		return "bonsaiai-chat systemone"
 	case chat.KindTranscribe:
 		return "bonsaiai-audio transcribe"
 	case chat.KindSpeech:
 		return "bonsaiai-audio tts"
-	case chat.KindMusic, chat.KindSFX, chat.KindPitch, chat.KindNotes:
-		return "bonsaiai-audio"
+	case chat.KindMusic, chat.KindSFX:
+		return "bonsaiai-audio generate"
+	case chat.KindPitch:
+		return "bonsaiai-audio pitch"
+	case chat.KindNotes:
+		return "bonsaiai-audio notes"
+	case chat.KindDepth:
+		return "bonsaiai-image depth"
+	case chat.KindFace:
+		return "bonsaiai-image face-detect"
+	case chat.KindPose:
+		return "bonsaiai-image pose"
+	case chat.KindDetect:
+		return "bonsaiai-image detect"
+	case chat.KindOCR:
+		return "bonsaiai-image ocr"
+	case chat.KindLabel:
+		return "bonsaiai-image label"
+	case chat.KindSegment:
+		return "bonsaiai-image segment"
 	}
-	return "bonsaiai-image"
+	return "bonsaiai-image generate"
 }
 
 // license fetches the model's license file at commit into dir/LICENSE: the file license.url
