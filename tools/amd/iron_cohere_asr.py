@@ -27,7 +27,8 @@ Two graphs, each exported by iron_graph.py, and the host's part:
            at the call's ``pos``, attended up to ``n`` = pos + 1), its cross attention over the
            chunk's keys and values (the states xk{i} and xv{i}, which the host copies from the
            encoder's outputs once a chunk, attended up to ``nk``), the SwiGLU MLP, the final
-           RMSNorm and the logits (the token embeddings, tied)
+           RMSNorm and the logits (the token embeddings, tied); each residual add and the norm
+           after it made in the GEMV that reads the norm, the MLP one GLU GEMV (DEC_FUSED)
 
 Heads. IRON's MHA takes heads of a multiple of 64 columns; the encoder's are 96 (nano) and 160
 (2B). Each is held padded with zeros to ``--head-pad`` (the next multiple of 64 by default: 128

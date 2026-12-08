@@ -1538,7 +1538,8 @@ IRON の MHA は 2B の 192 の頭を取る (`--head-pad 256` は要らない)�
 - 書き出しは tokenizer.json ではなく `vocab.json` (復号に要る部分: model の type・vocab・byte_fallback、added_tokens、decoder) を持つ。書き出しにトークナイザーのテキストがあるとビルド (`internal/finish`) が止まり、Cohere の tokenizer.json は Precompiled の normalizer のため `internal/tokenizer` がバイナリにできない
 - IRON の参照 (乱数の入力、`--enc-weights medium --check`): 復号器は合格 (cosine nano 0.99998、2B 0.99995)。符号器は cosine 0.9986〜0.9992 (nano)、0.75〜0.93 (2B)。32.1 の numpy の写しが予想した bf16 のずれ (乱数の入力で 7 % と 28 %)
 - 同梱の FLEURS 28 本 (14 言語)、transformers の書き起こしと一字一句同じもの: nano 26 本、2B 25 本 (M3 と同じ数。違いは読点、大文字、固有名詞 1 つ)
-- 速さ: nano は符号器 1 チャンク (35 秒) 0.43 秒、復号器 1 トークン 11.3 ms、488 秒を 35 秒 (13.8 倍)。2B は 0.94 秒、20.8 ms、69 秒 (7.0 倍)。符号器の SiLU を IRON の bf16 のもの (`--enc-silu iron`、既定) にした後。float32 の SiLU (`--enc-silu f32`) では 0.57 秒と 1.46 秒、12.4 倍と 5.8 倍。28 本の一致は nano 25 本、2B 26 本 (f32 では 26 本と 25 本)
+- 速さ (版 2): nano は符号器 1 チャンク (35 秒) 0.36 秒、復号器 1 トークン 9.7 ms、488 秒を 31 秒 (16.0 倍)。2B は 0.82 秒、19.0 ms、62 秒 (7.8 倍)。28 本の一致は nano 27 本、2B 27 本。版 1 (NAS にある) は 0.57 秒と 1.46 秒、12.4 倍と 5.8 倍
+- 版 2 の変更: 符号器の SiLU を IRON の bf16 のもの (`--enc-silu`、iron_silu の float32 は 10 倍遅い)、深さ方向の畳み込みを `DWConv1d` 1 つ (9 タップ、1 列に 96 / 160 チャネル。Supertonic の書き出しはバイトまで同じ)、復号器の残差と norm を GEMV の中に・MLP を GLU の GEMV に (`--dec-fused`、1 層 19 → 14 の演算)
 - メモリ (70 秒の音声): NPU の固定 (Unevictable の増え) nano 0.59 GiB、2B 2.41 GiB。プロセス (memwatch) 0.62 GB、0.77 GB。models.yaml の amd は 1.3 GB と 3.4 GB
 - 符号器の重みを q4 / q6 にする (DequantBFP、QDequant の q6) には入力の幅が 512 の倍数でないといけない。2B の 1280・3840 (nano の 768) は違うので、残差を 1536 に詰めるなどが要る
 - 速さで試して採らなかったもの (nano の符号器 1 回 555 ms に対して): `--enc-mha image` 549 ms (2B の 192 の頭はタイルのメモリに入らずコンパイルできない)。行を 256 にしたグラフ (128 は flm.ProjectionGEMM の M が 256 の倍数でないといけず作れない) 414 ms。行を半分にしても 25 % しか縮まないので、長さ別のグラフ (2B では重み 2 GB を共有する仕組みが要る) は見送り。9 タップの畳み込みを 1 タップにする (計測だけ) と 478 ms で、畳み込みは約 17 %
