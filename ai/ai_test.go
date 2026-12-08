@@ -619,7 +619,9 @@ func TestUsableMemory(t *testing.T) {
 	}
 	ownDefinitions(t)
 	var f fakes
-	stt := Define[*fakeModel](f.role("transcribe", "", chat.KindTranscribe), "transcribe")
+	// the transcriber nano: the 16 GB pick, Cohere Transcribe's 2B, takes 3.4 GB on AMD's NPU, and
+	// with the 2B translator and the speech it is over the 9 GB there is (as on such a machine)
+	stt := Define[*fakeModel](f.role("transcribe", "", chat.KindTranscribe), "transcribe").At(16, "cohere-transcribe:2.0-nano")
 	tr := Define[*fakeModel](f.role("translate", "translation", chat.KindChat), "translate")
 	tts := Define[*fakeModel](f.role("speak", "", chat.KindSpeech), "speech")
 	store := testStore(t)

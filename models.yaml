@@ -556,7 +556,7 @@ models:
     tag: "2.0"
     kind: transcribe
     from: hf:CohereLabs/cohere-transcribe-2.0@48365bd792a8542f8a833ee468c261106a9dc80d
-    # in development until it is measured on each NPU (memory, bytes and disk are estimates:
+    # in development until it is measured on each NPU (Apple's memory and bytes are estimates:
     # the 2B weights in 8 bit tables, docs/design/audio-models.md)
     develop: true
     license: {id: apache-2.0, url: "https://huggingface.co/CohereLabs/cohere-transcribe-2.0", class: open}
@@ -566,8 +566,12 @@ models:
       tokenizer.json: e1d0e811976d86979b8d4320d26b52c626b45588b1d9bb39846613bdb054fee5
       model.safetensors: fa297096a0ca09110b7d21c89a8987ed5e8bfbd377809221dd45f0da11319e30
     machine: 16
-    memory: 2.6
+    # AMD's: the NPU's pinned memory (2.41 GiB) and the process's (0.77 GB) of 70 s of speech (a
+    # Ryzen AI 9 365, 2026-12-08); Apple's an estimate
+    memory: {amd: 3.4, apple: 2.6}
     bytes: 2.2e9
+    # AMD: the export as tools/amd/iron_cohere_asr.py writes it (not packed)
+    disk: {amd: 2.71e9}
     about: "Cohere Transcribe 2.0 (2B): transcription of 14 languages (Japanese CER 2.3 on FLEURS), no translation nor timestamps, in 8 bit tables"
   cohere-transcribe-2.0-nano:
     family: cohere-transcribe
@@ -582,8 +586,11 @@ models:
       tokenizer.json: e1d0e811976d86979b8d4320d26b52c626b45588b1d9bb39846613bdb054fee5
       model.safetensors: 4b59b6cec716eb988ac7e2e519293d42c5ddd6c615f58914849508f6d2bedc14
     machine: 8
-    memory: 0.8
+    # AMD's: the NPU's pinned memory (0.59 GiB) and the process's (0.62 GB) of 70 s of speech (a
+    # Ryzen AI 9 365, 2026-12-08); Apple's an estimate
+    memory: {amd: 1.3, apple: 0.8}
     bytes: 0.5e9
+    disk: {amd: 0.66e9}
     about: "Cohere Transcribe 2.0 nano (450M): transcription of 14 languages (Japanese CER 4.2 on FLEURS), no translation nor timestamps, in 8 bit tables"
   LFM3-Audio-2B-TTS:
     family: lfm3-audio-tts
