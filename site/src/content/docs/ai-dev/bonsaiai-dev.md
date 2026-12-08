@@ -34,7 +34,7 @@ bonsaiai-dev check -config build/lfm3/config.json -weights build/lfm3/model.safe
 bonsaiai-dev formats                 # compare weight formats: agreement, perplexity, time
 ```
 
-`convert` builds a known architecture's graph in Go from its `config.json` (LFM3, Gemma 4, Qwen3, Qwen3.5, PLaMo 3, BERT, Whisper, …) and writes a Core ML package, or OpenVINO IR with `-backend intel`. `check` runs it on the CPU layer by layer against the reference, so the first wrong layer stands out; no Mac is needed.
+`convert` builds a known architecture's graph in Go from its `config.json` (LFM3, Gemma 4, gpt-oss, Qwen4-MoE, PLaMo 3, Cohere Transcribe, Whisper, …; `convert -archs` lists them) and writes a Core ML package, or OpenVINO IR with `-backend intel`. `check` runs it on the CPU layer by layer against the reference, so the first wrong layer stands out; no Mac is needed.
 
 ## Commands
 
@@ -46,7 +46,8 @@ bonsaiai-dev formats                 # compare weight formats: agreement, perple
 | `powerbench` | Mac: the energy of Core ML models |
 | `convert`, `check`, `generate`, `formats` | Convert a checkpoint, check it, write text with it, compare formats |
 | `prebuild` | Mac: compile Core AI programs ahead of time |
-| `mxfp4` | Write Qwen3.6-35B-A3B's experts in MXFP4, a layer at a time |
+| `mxfp4`, `lowbit`, `ngram` | Mixture-of-experts checkpoints (Qwen4-35B-A3B): experts in MXFP4, or 2 and 3 bit packs; the n-gram embedding table |
+| `agentbench` | Measure the coding agent on Exercism's exercises with a model |
 | `models inspect`, `models new`, `models verify`, `models check` | Add a model from Hugging Face by a definition alone ([Add a model](/bonsaiai/ai-dev/add-a-model/)); see the definitions merged ([Model definitions](/bonsaiai/ai-dev/definitions/)) |
 | `models fetch`, `models package` | Bring or make models' conversions for an NPU, on any machine |
 | `sources list`, `sources ls`, `sources import` | The shared places models are read from and written to |

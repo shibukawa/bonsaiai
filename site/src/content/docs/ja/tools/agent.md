@@ -1,0 +1,53 @@
+---
+title: bonsaiai-agent
+description: NPU のチャットのモデルで動くコーディングエージェント — ターミナルで、ACP でエディターから、OpenCode で。
+sidebar:
+  order: 2
+---
+
+道具は 4 つ (read、edit、write、bash) で、システムプロンプトも短いので、1.7B のモデルでも動かせるコーディングエージェントです。OpenCode の最初のリクエストが約 7.4K トークンなのに対して約 630 トークンなので、文脈のほとんどを作業に使えます。bonsaiai-chat と同じエンジンの上で、間に HTTP を挟まずに動きます。
+
+## ターミナルで
+
+```sh
+bonsaiai-agent "main.go の add 関数のバグを直して"         # 1 つの作業をして終わる
+bonsaiai-agent -C ~/src/demo --allow "go *,ls*" "mul 関数を足して"
+bonsaiai-agent                                            # ターミナルで作業を受け付ける
+```
+
+- 作業するのは `-C` (今のディレクトリ) の中で、その外にはファイルを書きません。Linux ではコマンドを Landlock でそのディレクトリに閉じ込めます。
+- コマンドやファイルの変更の前に聞きます。`--allow` に合うコマンドは聞かずに動かし、`-y` は何も聞きません。
+- ファイルを変えた回のあとに確認のコマンドを動かします (`go.mod` なら `go test ./...`、`cargo test`、`npm test`、pytest、`make test`、または `--check COMMAND`)。失敗したまま終わった作業は終了ステータス 1 です。
+- 会話をまたぐメモをフォルダーごとに残します。「テストは make check で動くと覚えておいて」と言えば覚えます (`/memory` で見る、`--no-notes` で止める)。
+- `--tools search` で、思い出す代わりに調べる (Wikipedia、Brave、SearXNG) アシスタントになります。
+
+## エディターで (ACP)
+
+`bonsaiai-agent acp` は同じエージェントを、Agent Client Protocol を話すエディター (Zed など) 向けにしたものです。Zed の `settings.json` に:
+
+```json
+{ "agent_servers": { "bonsaiai": { "command": "bonsaiai-agent", "args": ["acp", "-m", "LFM3-1.7B"] } } }
+```
+
+セッションはエディターのディレクトリで動き、モードはエディターで選びます: `ask` (既定)、`edit` (ファイルは聞かずに変える)、`yes`。変更は差分で見え、エディターで開いているファイルは保存前の内容で読み、エディターが渡す MCP のサーバーは道具になります。セッションは残り、あとで開き直せます。
+
+## OpenCode
+
+```sh
+bonsaiai-agent opencode                     # チャットのモデルを出し、その上で OpenCode を動かす
+bonsaiai-agent opencode -- run "main.go のバグを直して"
+```
+
+## よく使うフラグ
+
+| フラグ | すること |
+|---|---|
+| `-m NAME` | チャットのモデル (ツールを呼べるもの): `chat`、系統、名前 |
+| `-C DIR` | 作業ディレクトリ |
+| `-y`、`--allow PATTERNS` | 聞かずに実行、聞かずに動かすコマンド |
+| `--check COMMAND`、`--no-check` | 作業を確かめるコマンド |
+| `--tools LIST` | 既定は `read,edit,write,bash`。`search`、`fetch`、`check` も |
+| `--steps N`、`-n N` | 1 つの作業の最大の回数 (30)、答えのトークン数 (2048) |
+| `--yes-download` | ないモデルを聞かずに落とす |
+
+ほかのすべて: [CHAT.ja.md](https://github.com/shibukawa/bonsaiai/blob/main/CHAT.ja.md) の 6〜8 節

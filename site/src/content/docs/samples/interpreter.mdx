@@ -17,18 +17,18 @@ Interprets speech into another language, as speech: from the microphone or from 
 
 | Model | Apple | AMD |
 |---|---|---|
-| Whisper large-v3-turbo (transcribe) | 1.6 GB | 1.5 GB |
-| PLaMo 3 Translate 2B (translate) | 5.8 GB | 2.4 GB |
-| LFM3-Audio 2B TTS (speech) | 4.0 GB | 2.8 GB |
-| **Download** | **11.4 GB** | **6.6 GB** |
+| Cohere Transcribe 2.0 (transcribe) | 2.2 GB | 2.7 GB |
+| PLaMo 3 Translate 2B (translate) | 3.2 GB | 3.0 GB |
+| LFM3-Audio 2B TTS (speech) | 2.7 GB | 3.2 GB |
+| **Download** | **8.1 GB** | **8.9 GB** |
 
-For a 16 GB machine; `interpreter models` prints this machine's. About 7.5 GB of memory running together. On an M3, a 5-second Japanese sentence became 4.9 s of English speech in 5.3 s.
+For a 16 GB machine, from `models.yaml`; `interpreter models` prints this machine's. About 8 to 9 GB of memory running together. Cohere Transcribe hears 14 languages (Japanese, English, Chinese, Korean, European languages, Arabic, Vietnamese); on an 8 GB machine its nano model and Supertonic 3 take the place of the larger ones.
 
 ## Run
 
 ```sh
 cd samples
-go run ./interpreter models prepare              # download, convert and compile first (about 11 GB)
+go run ./interpreter models prepare              # download, convert and compile first (about 8 GB)
 go run ./interpreter run talk.wav                # a recording, Japanese to English, on the speaker
 go run ./interpreter run --mic                   # the microphone, until Ctrl-C or "終わり"
 go run ./interpreter say こんにちは               # one text, translated and spoken

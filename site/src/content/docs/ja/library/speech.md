@@ -1,6 +1,6 @@
 ---
 title: 音声
-description: ai/speech — Whisper の書き起こし、LFM3-Audio の音声合成、発話の検出 (VAD)、WAV の読み書き。
+description: ai/speech — Cohere Transcribe か Whisper の書き起こし、Supertonic か LFM3-Audio の音声合成、発話の検出 (VAD)、WAV の読み書き。
 sidebar:
   order: 3
 ---
@@ -9,8 +9,10 @@ sidebar:
 
 | 用途 | 関数 | 返すもの | 既定のモデル |
 |---|---|---|---|
-| 書き起こし | `speech.Transcribe("transcribe")` | `*speech.Transcriber` | Whisper large-v3-turbo |
-| 音声合成 | `speech.Speak("speech")` | `*speech.Speaker` | LFM3-Audio-2B |
+| 書き起こし | `speech.Transcribe("transcribe")` | `*speech.Transcriber` | Cohere Transcribe 2.0 (8 GB では nano) |
+| 音声合成 | `speech.Speak("speech")` | `*speech.Speaker` | 8 GB では Supertonic 3、16 GB から LFM3-Audio-2B |
+
+Cohere のモデルにできないこと (99 言語、時刻つきの区切り、英語への翻訳) には、名前で Whisper large-v3-turbo を使えます (`speech.Transcribe("whisper")`)。
 
 ## 書き起こす
 
@@ -30,11 +32,11 @@ for _, s := range res.Segments { ... } // 時刻つきの区切り
 
 | `TranscribeOptions` のフィールド | すること |
 |---|---|
-| `Language` | `ja`、`en` など。空なら 30 秒ごとに判定 |
-| `Translate` | 言語によらず英語で書く (Whisper の translate) |
-| `MaxTokens` | 30 秒あたりの最大トークン |
+| `Language` | `ja`、`en` など。空ならモデルが判断。Cohere Transcribe は 14 言語 (ar、de、el、en、es、fr、it、ja、ko、nl、pl、pt、vi、zh) で、それ以外はエラー |
+| `Translate` | 言語によらず英語で書く: Whisper だけ (Cohere のモデルは断る。書き起こしてから翻訳する) |
+| `MaxTokens` | 1 つの窓あたりの最大トークン |
 
-長さに制限はなく、30 秒ずつ読みます (M3 で 1 回 0.6 秒)。
+長さに制限はありません。Whisper は 30 秒ずつ、Cohere Transcribe は長い音声を一番静かなところで最大 35 秒に切って読みます。
 
 ## 話す
 

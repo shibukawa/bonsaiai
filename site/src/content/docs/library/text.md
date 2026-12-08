@@ -11,7 +11,7 @@ sidebar:
 |---|---|---|---|
 | Chat | `text.Chat("chat")` | `*text.Chatter` | LFM3-1.7B / Gemma 4, by memory |
 | Translation | `text.Translate("translate")` | `*text.Translator` | PLaMo 3 Translate |
-| Embeddings | `text.Embed("embedding")` | `*text.Embedder` | PLaMo-Embedding-1B |
+| Embeddings | `text.Embed("embedding")` | `*text.Embedder` | PLaMo-Embedding-1B; `bekko-static-embedding-v1` by name, on the CPU, about 100 times as fast and less accurate |
 | Decisions | `text.Decide("decision")` | `*text.Decider` | d1-2B |
 
 The name can also be a family (`gemma4`), a model (`gemma-4-E2B-it`) or a tag (`chat:e4b`), as in [the commands](/bonsaiai/models/).

@@ -1,11 +1,11 @@
 ---
 title: bonsaiai-chat
-description: NPU で動くチャット、翻訳、コーディングエージェント、エディター向けのエージェント、埋め込み検索。
+description: NPU で動くチャット、翻訳、絵や音声についての質問、埋め込み検索、型の決まった判断。
 sidebar:
   order: 1
 ---
 
-ターミナルで言語モデルを使います。話す、翻訳する、小さなコーディングエージェントにフォルダーで作業させる、文を埋め込みで検索する。`-m` は用途と機械のメモリでモデルを選びます (`chat`、`translate`、`vision`、`embedding`)。
+ターミナルで言語モデルを使います。話す、翻訳する、絵や音声について聞く、文を埋め込みで検索する。`-m` は用途と機械のメモリでモデルを選びます (`chat`、`translate`、`vision`、`audio`、`embedding`)。コーディングエージェントは別のコマンドです: [bonsaiai-agent](/bonsaiai/ja/tools/agent/)。
 
 ## チャット
 
@@ -19,29 +19,11 @@ bonsaiai-chat models                            # モデルと、この機械で
 
 ターミナルでは `/` で始まるコマンドが使えます: `/model` でモデルを切り替え (それぞれに必要なものも出ます)、`/reset` で会話を消す、`/retry` で答え直す、`/think on|off`、`/image FILE`、`/audio FILE.wav`、`/help`。答えは標準出力、それ以外は標準エラーに出るので、`bonsaiai-chat "..." > answer.txt` で答えだけが残ります。
 
-## コーディングエージェント
-
-```sh
-bonsaiai-chat agent "main.go の add 関数のバグを直して"
-bonsaiai-chat agent -C ~/src/demo --allow "go *,ls*" "mul 関数を足して"
-```
-
-道具は 4 つ (read、edit、write、bash) で、システムプロンプトも短いので、1.7B のモデルでも動かせます。コマンドやファイルの変更の前に聞き、書くのはフォルダー (`-C`) の中だけ。Linux ではコマンドを Landlock で閉じ込めます。会話をまたぐメモをフォルダーごとに残します。
-
-## エディターで (ACP)
-
-`bonsaiai-chat acp` は同じエージェントを、Agent Client Protocol を話すエディター向けにしたものです。Zed の `settings.json` に:
-
-```json
-{ "agent_servers": { "bonsaiai": { "command": "bonsaiai-chat", "args": ["acp", "-m", "LFM3-1.7B"] } } }
-```
-
-`bonsaiai-chat opencode` は、サーバーとその上の [OpenCode](https://opencode.ai) をいっしょに起動します。
-
 ## 検索と判断
 
 ```sh
 bonsaiai-chat search -m embedding    # 打った行を覚え、"? 質問" で探す
+bonsaiai-chat search -m bekko-static-embedding-v1  # CPU で動く静的な埋め込み、40 言語
 bonsaiai-chat systemone              # d1 モデルで型の決まった判断 (llama.cpp の System One API)
 ```
 
@@ -57,13 +39,13 @@ bonsaiai-chat systemone              # d1 モデルで型の決まった判断 (
 | `--context N` | プロンプトと答えを合わせたトークン数 (小さいとメモリが減る) |
 | `--memory GB` | そのメモリの機械のように動かす (`bonsaiai memory` で残せる) |
 | `--idle 5m` | AMD: リクエストがこれだけ来ないと NPU のメモリを返す |
-| `-C DIR`、`-y`、`--allow PATTERNS` | エージェント: 作業フォルダー、聞かずに実行、聞かずに動かすコマンド |
+| `--yes-download` | ないモデルを聞かずに落とす |
 
 ## NPU ごと
 
 - **Mac**: macOS 27 (Core AI)。初回にモデルを変換してコンパイルします (LFM3-1.7B で数分)。
-- **AMD**: 取得元に変換済みのものがなければ、初回に IRON で変換します (`BONSAIAI_IRON_ENV`)。チャットのモデルは 4 ビットです。
+- **AMD**: 取得元に変換済みのものがなければ、初回に IRON で変換します (`BONSAIAI_IRON_ENV`)。チャットのモデルは 4 ビットです。Qwen4-35B-A3B は 16 GB では各層 256 の専門家のうち 48 をメモリに置き、ほかはディスクから読みます。
 - **Intel**: 同じコマンドで、モデルは OpenVINO IR。実機での確認はわずかです。
-- **Snapdragon**: 試験的。チャットのモデルだけ。
+- **Snapdragon X**: チャット、翻訳、絵や音声を読むモデル (LFM3-VL、LFM3-Audio、LFM3-Omni)、埋め込み、判断のモデルが Hexagon NPU で動きます。重みは int8、活性化は 16 ビット。HTP 向けに先にコンパイルしたパッケージが取得元にあればそれを、なければ初回に変換、較正、コンパイルします。Snapdragon X2 Plus で LFM3-1.7B は毎秒約 46 トークン、Gemma 4 E2B は 31 (Gemma 4 の画像と音声は HTP では動きません)。
 
 ほかのすべて: [CHAT.ja.md](https://github.com/shibukawa/bonsaiai/blob/main/CHAT.ja.md)

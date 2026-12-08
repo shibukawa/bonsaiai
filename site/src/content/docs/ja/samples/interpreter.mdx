@@ -17,18 +17,18 @@ import SampleFlow from "../../../../components/SampleFlow.astro";
 
 | モデル | Apple | AMD |
 |---|---|---|
-| Whisper large-v3-turbo (書き起こし) | 1.6 GB | 1.5 GB |
-| PLaMo 3 Translate 2B (翻訳) | 5.8 GB | 2.4 GB |
-| LFM3-Audio 2B TTS (音声合成) | 4.0 GB | 2.8 GB |
-| **ダウンロード** | **11.4 GB** | **6.6 GB** |
+| Cohere Transcribe 2.0 (書き起こし) | 2.2 GB | 2.7 GB |
+| PLaMo 3 Translate 2B (翻訳) | 3.2 GB | 3.0 GB |
+| LFM3-Audio 2B TTS (音声合成) | 2.7 GB | 3.2 GB |
+| **ダウンロード** | **8.1 GB** | **8.9 GB** |
 
-16 GB の機械の場合です (`interpreter models` でこの機械の値が出ます)。いっしょに動かすと約 7.5 GB。M3 では、5 秒の日本語の文が 5.3 秒で 4.9 秒の英語の音声になりました。
+16 GB の機械の場合で、`models.yaml` の値です (`interpreter models` でこの機械の値が出ます)。いっしょに動かすと約 8〜9 GB。Cohere Transcribe が聞き取れるのは 14 言語 (日本語、英語、中国語、韓国語、ヨーロッパの言語、アラビア語、ベトナム語) です。8 GB の機械では、その nano と Supertonic 3 が大きいものの代わりになります。
 
 ## 動かす
 
 ```sh
 cd samples
-go run ./interpreter models prepare              # 先に落として、変換して、コンパイルする (約 11 GB)
+go run ./interpreter models prepare              # 先に落として、変換して、コンパイルする (約 8 GB)
 go run ./interpreter run talk.wav                # 録音を日本語から英語へ、スピーカーで
 go run ./interpreter run --mic                   # マイク。Ctrl-C か「終わり」まで
 go run ./interpreter say こんにちは               # 1 つの文を翻訳して話す

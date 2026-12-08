@@ -7,10 +7,10 @@ NPU はそれぞれ違います。何で計算するか、どの圧縮した重�
 
 | | Apple Neural Engine | AMD XDNA | Intel NPU | Qualcomm Hexagon |
 |---|---|---|---|---|
-| 計算の型 | fp16 | int8、int16、bf16。XDNA2 は BFP16 も | fp16 (量子化モデルは int8) | fp16 |
-| Bonsai AI Engine が使う重み | 4・6・8 ビットの表、int8 | 4・6・8 ビット、MXFP4、BFP16 | int4、int8 | fp16、int8、int4 |
-| Bonsai AI Engine が渡すもの | Go で書いた Core AI のプログラム | AMD の IRON で作ったカーネル | Go で書いた OpenVINO IR | QNN のグラフ |
-| コンパイル | Mac の上で、初回の読み込み時 | 前もって、変換する機械で | ドライバーが、初回の読み込み時 | ドライバーが、初回の読み込み時 |
+| 計算の型 | fp16 | int8、int16、bf16。XDNA2 は BFP16 も | fp16 (量子化モデルは int8) | fp16。16 ビットの活性化に int8 の重み |
+| Bonsai AI Engine が使う重み | 4・6・8 ビットの表、int8 | 4・6・8 ビット、MXFP4、BFP16 | int4、int8 | int8、fp16 |
+| Bonsai AI Engine が渡すもの | Go で書いた Core AI のプログラム | AMD の IRON で作ったカーネル | Go で書いた OpenVINO IR | Go で下ろした QNN のグラフ |
+| コンパイル | Mac の上で、初回の読み込み時 | 前もって、変換する機械で | ドライバーが、初回の読み込み時 | ドライバーが初回の読み込み時。チャットのモデルは前もって |
 
 ## Apple (M1 以降)
 
@@ -18,11 +18,11 @@ NPU はそれぞれ違います。何で計算するか、どの圧縮した重�
 
 | モデル | 形式 |
 |---|---|
-| LFM3-1.7B、Gemma 4、Qwen3.5-2B | lut6 |
-| LFM3-VL/Audio/Omni、PLaMo 3 Translate 0.8B と 2B、Qwen3、埋め込み | lut8 (4 ビットでは答えや埋め込みが崩れる) |
+| LFM3-1.7B、Gemma 4 E2B | lut6 |
+| LFM3-VL/Audio/Omni、PLaMo 3 Translate 0.8B と 2B、埋め込み、Cohere Transcribe 2.0、Whisper | lut8 (4 ビットでは答えや埋め込みが崩れる) |
 | PLaMo 3 Translate 8B | lut4 |
 | FLUX.2 / FLUX.3 klein | 文の符号器と DiT は lut8、VAE は fp16 |
-| MoE の専門家 (gpt-oss-20b、Qwen3.6-35B-A3B) | MXFP4 で CPU。ほかは Neural Engine |
+| MoE の専門家: gpt-oss-20b (MXFP4)、Qwen4-35B-A3B (16 GB で 2 ビット、24 と 32 GB で 3、48 GB から MXFP4) | CPU で。ほかは Neural Engine |
 
 **ヒント**
 - Neural Engine のメモリはドライバーのもので、アクティビティモニタのプロセスには出ません。コマンドが読み込みのあとに表示します。
@@ -40,17 +40,16 @@ Apple に報告した問題と回避策: [docs/known-issues.md](https://github.c
 
 ## AMD Ryzen AI (XDNA)
 
-**重み。** チャットのモデルは既定で `q4`: MLP と出力の行列が 4 ビット、attention が 8 ビット。Qwen3.5 0.8B と 2B は `q6` (4 ビットでは長い英文が崩れる)。gpt-oss-20b は MXFP4 の専門家をそのまま使います。Anima の DiT は 8 ビット、FLUX.3 klein の DiT は BFP16。
+**重み。** チャットのモデルは既定で `q4`: MLP と出力の行列が 4 ビット、attention が 8 ビット。gpt-oss-20b は MXFP4 の専門家をそのまま使い、Qwen4-35B-A3B の専門家は 16 GB で 2 ビット、24 GB で 3、48 GB から 4 ビットです。Anima の DiT は 8 ビット、FLUX.3 klein の DiT は BFP16。
 
 **ヒント**
 - バッファーは固定され、スワップできません。チャットのコマンドとサーバーは、リクエストが `--idle` (5 分) 来ないと NPU のメモリを返し、次のリクエストで 1〜2 秒かけて読み直します。
-- MoE のモデルは専門家の一部だけを NPU に置き (`--expert-places`)、選ばれたほかの専門家はディスクから読みます。gpt-oss-20b は 12.2 GiB のところ 6.9 GiB で動きます。
+- MoE のモデルは専門家の一部だけを NPU に置き (`--expert-places`)、選ばれたほかの専門家はディスクから読みます。gpt-oss-20b は 12.2 GiB のところ 6.9 GiB で動き、Qwen4-35B-A3B は 16 GB では各層 256 のうち 48 を置きます。
 - この NPU は演算の切り替えが重いので、ごく小さなモデルは CPU の方が速く、顔検出、小さな物体検出、OCR、音高、音符は CPU で動かします。ONNX Runtime があれば (`BONSAIAI_ONNXRUNTIME`) さらに速くなります。
 
 **まだうまくいかないこと**
 - モデルは Hugging Face の Bonsai AI Engine のリポジトリから変換済みで来ます。変換済みが公開されていないモデルはその機械で変換し、AMD の IRON (Python、mlir-aie) が一度要ります。結果はネットワーク内のキャッシュ (`BONSAIAI_MODEL_SOURCE`) で分け合ってください。
 - 確認したのは Strix Point (XDNA2) だけです。Phoenix と Hawk Point (XDNA1)、Windows は実装済みですが未確認です。
-- AMD では文脈が 4096 のチャットのモデルがあります (Qwen3、Qwen3.6-35B-A3B)。
 - Linux 本体のドライバーには NPU の電力のセンサーがなく、電力はパッケージ全体で測ります。
 
 ## Intel Core Ultra
@@ -65,13 +64,18 @@ Apple に報告した問題と回避策: [docs/known-issues.md](https://github.c
 
 ## Qualcomm Snapdragon X (Windows on Arm)
 
-**重み。** fp16 のプログラム。1 行に 1 つのスケールの int8 と int4。int4 は小さなモデル (Qwen3-0.6B) には粗すぎます。
+**重み。** HTP が受け付けるのは、1 行に 1 つのスケールの int8 と int4 の重み (ブロックごとのスケールは不可)。チャット、翻訳、音声合成の文のモデル、画像生成の文の符号器と DiT は、16 ビットの活性化に int8 の重みで、活性化の範囲は変換のときに較正します。Cohere Transcribe は重みだけ int8。画像認識、音声の符号器、VAE、音楽、音高、音符、効果音は fp16 です。int4 は小さなモデルには粗すぎます。
 
 **ヒント**
-- コンパイルした context を保存するので、起動は 1 分から 12 秒になります。
+- チャットのモデルは HTP ごとに前もってコンパイルしたパッケージ (`qnn-v81`、`qnn-v73`) で来ます。取得元にあれば、その機械ではコンパイルしません。ほかのモデルは初回の読み込みでコンパイルし、結果を残します。
+- チャットが速い: Snapdragon X2 Plus で LFM3-1.7B は毎秒約 46 トークン、Gemma 4 E2B は 31、PLaMo 3 Translate 0.8B は 57〜66 で、M1 より速く答えます。
+- HTP はグラフどうしで重みを分け合えません: 画像の大きさの組、編集の組、効果音の 60 秒の窓がそれぞれ別のプログラムになり、書き出しは Mac より大きくなります。
 
 **まだうまくいかないこと**
-- 対応を進めています。今動くのはチャット、Windows on Arm だけ (Linux には Qualcomm のランタイム一式が要ります)。
+- Windows on Arm だけ (Linux には Qualcomm のランタイム一式が要ります)。Windows には `bonsaiaid` のサービスがまだなく、`bonsaiaid serve` を手で動かします。
+- 確かめたのは Snapdragon X2 Plus (V81)。最初の Snapdragon X (V73) ではまだ動かしていません。
+- 画像生成は初回のコンパイルが長く (FLUX.2 klein は約 45 分、編集はさらに約 2 時間半。Ming-Image は約 1 時間、編集は約 11 時間)、AMD より遅い (1024 × 1024 の FLUX.2 klein で 45 秒、AMD は 29 秒)。
+- Gemma 4 の画像と音声は HTP では動きません。32K トークンを超える会話はまだです。
 
 ## どこでも
 

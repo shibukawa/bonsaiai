@@ -2,7 +2,7 @@
 title: bonsaiai
 description: NPU の状態、モデルのキャッシュ、モデルを動かすメモリ、設定、bonsaiaid のサービス、失敗したコマンドの issue の下書き。
 sidebar:
-  order: 5
+  order: 6
 ---
 
 身の回りを整えるコマンドです。NPU が何をしているか、キャッシュに何があるか、この機械でモデルをどう動かすか、失敗したときの手助け。
@@ -21,7 +21,7 @@ bonsaiai cache                        # 場所、中身、ディスクの空き
 bonsaiai cache ls                     # モデルごと、最近使っていない順
 bonsaiai cache prune --max-size 100GB # 最近使っていないものから、この大きさまで消す
 bonsaiai cache prune --older-than 30d -n   # 消すものを見せるだけ
-bonsaiai cache clear 'Qwen*'          # これらのモデルを消す (Core AI のコンパイル済みのものも)
+bonsaiai cache clear 'gpt-oss*'       # これらのモデルを消す (Core AI のコンパイル済みのものも)
 ```
 
 ## モデル
@@ -74,7 +74,7 @@ bonsaiai config add model-denylist license:lfm-open-1.0     # ライセンスを
 ```yaml
 version: 1
 models:
-  Qwen3.6-35B-A3B:
+  Qwen4-35B-A3B:
     remove: true   # この機械ではメモリが足りない: 用途、系統、名前のどれでも選ばれない
 ```
 
@@ -89,6 +89,8 @@ bonsaiai service install     # Mac は LaunchAgent、Linux は systemd のユー
 bonsaiai service status
 bonsaiai service restart
 ```
+
+Windows にはまだサービスがありません: コマンドを使うあいだ、別のターミナルで `bonsaiaid serve` を動かすか、`BONSAIAI_DAEMON=off` で各コマンドのプロセスの中でモデルを動かします。
 
 ## 失敗したとき
 

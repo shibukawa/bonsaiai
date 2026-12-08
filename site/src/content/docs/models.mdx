@@ -22,7 +22,7 @@ Pick a use, your machine's memory and its NPU. The list comes from [models.yaml]
 
 ## Several at once
 
-A machine with more memory runs several side by side: on 16 GB, Gemma 4 E2B, PLaMo-Embedding-1B and PLaMo 3 Translate 2B together take 6.3–6.7 GB. Past 32 GB there is no bigger model yet; the room goes to combinations and long contexts.
+A machine with more memory runs several side by side: on 16 GB, Gemma 4 E2B, PLaMo-Embedding-1B and PLaMo 3 Translate 2B together take 6.3–6.7 GB. The uses pick nothing larger past 24 GB; there the room goes to combinations and long contexts, and to Qwen4-35B-A3B (named with `-m`), which keeps more of its experts in memory, in more bits, on machines of 24 and 48 GB.
 
 ## Good to know
 

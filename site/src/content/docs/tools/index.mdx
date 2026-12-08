@@ -12,12 +12,21 @@ Ready-made commands. Each picks its model by use and memory, and before its firs
 
 <CardGrid>
 <Card title="bonsaiai-chat" icon="comment">
-Chat, translation, a coding agent, an agent for editors (ACP), embedding search, typed decisions. [More](/bonsaiai/tools/chat/)
+Chat, translation, questions about pictures and clips, embedding search, typed decisions. [More](/bonsaiai/tools/chat/)
 
 ```sh
 bonsaiai-chat "Write a haiku about Go"
-bonsaiai-chat agent "Make go test pass"
+bonsaiai-chat -m translate "桜が満開です。"
 bonsaiai-chat -m vision --image cat.jpg "What is this?"
+```
+</Card>
+<Card title="bonsaiai-agent" icon="pencil">
+A coding agent for a small model: in the terminal, in an editor (ACP), or OpenCode on the models. [More](/bonsaiai/tools/agent/)
+
+```sh
+bonsaiai-agent "Make go test pass"
+bonsaiai-agent acp
+bonsaiai-agent opencode
 ```
 </Card>
 <Card title="bonsaiai-server" icon="laptop">
@@ -61,6 +70,6 @@ Developers' tool `bonsaiai-dev` (conversion, measurements) is under [For AI deve
 
 ## Shared habits
 
-- `-m` takes a use (`chat`), a family (`gemma4`), a model's name, or a tag like a Docker image's (`chat:e4b`, `chat:24g`).
+- `-m` takes a use (`chat`), a family (`gemma4`), a model's name, or a tag like a Docker image's (`plamo3translate:2b`, `chat:24g`).
 - `COMMAND models` lists the models and what each name picks on this machine.
-- Before a download the command shows its size and asks; `-y` (`--yes-download` in bonsaiai-chat) goes on without asking.
+- Before a download the command shows its size and asks; `-y` (`--yes-download` in bonsaiai-chat, bonsaiai-agent and bonsaiai-server) goes on without asking.

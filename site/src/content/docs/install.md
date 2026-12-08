@@ -1,6 +1,6 @@
 ---
 title: Install
-description: Set up the NPU of a Mac, an AMD Ryzen AI or an Intel Core Ultra machine for Bonsai AI Engine, and check it.
+description: Set up the NPU of a Mac, an AMD Ryzen AI, an Intel Core Ultra or a Snapdragon X machine for Bonsai AI Engine, and check it.
 ---
 
 Bonsai AI Engine is Go code you run from a checkout. What differs between machines is the NPU's driver: pick yours below, then check it with the report.
@@ -16,7 +16,7 @@ go install ./cmd/...            # the commands, into ~/go/bin (put it on your PA
 bonsaiai service install        # macOS and Linux: the bonsaiaid service the commands run their models in
 ```
 
-On macOS and Linux the commands run their models in `bonsaiaid`, a per-user service that starts when a command connects and exits when idle (a LaunchAgent on the Mac, systemd user units on Linux). Without it they stop and say so; `BONSAIAI_DAEMON=off` runs a command on its own instead. After `go install` replaces the binaries, the next start runs the new ones.
+On macOS and Linux the commands run their models in `bonsaiaid`, a per-user service that starts when a command connects and exits when idle (a LaunchAgent on the Mac, systemd user units on Linux). Without it they stop and say so; `BONSAIAI_DAEMON=off` runs a command on its own instead. Windows has no service yet (see Snapdragon X below). After `go install` replaces the binaries, the next start runs the new ones.
 
 ## Mac (Apple Silicon)
 
@@ -52,7 +52,13 @@ Details: [INSTALL_INTEL.md](https://github.com/shibukawa/bonsaiai/blob/main/INST
 
 ## Snapdragon X (Windows on Arm)
 
-In progress. The stock NPU driver is enough: Bonsai AI Engine brings the one QNN file it needs. Chat models run (LFM3-1.7B at 23–27 tokens/s on a Snapdragon X2 Plus).
+- Windows 11 on Arm with the machine's own NPU driver: its Hexagon NPU Runtime Driver is all it needs. Qualcomm's QNN front end is built into the commands (windows/arm64), so there is nothing else to install.
+- Build on the machine itself (`go install ./cmd/...`, Go for windows/arm64).
+- Windows has no service for `bonsaiaid` yet: run `bonsaiaid serve` in a terminal of its own while you use the commands, or set `BONSAIAI_DAEMON=off`.
+- Checked on a Snapdragon X2 Plus (Hexagon V81). The chat models' packages are also made for the first Snapdragon X (V73), which has not been run yet.
+- Most models run there: chat, translation, picture and audio reading, image generation, speech, transcription, music and sound effects, and the vision models. The first run of a model compiles it for the HTP (minutes; an hour or more for the image generators), unless a package compiled ahead is in a source.
+
+Details: [docs/design/qualcomm.md](https://github.com/shibukawa/bonsaiai/blob/main/docs/design/qualcomm.md)
 
 ## Check it
 

@@ -2,7 +2,7 @@
 title: bonsaiai-image
 description: プロンプトからの絵と参照画像からの編集、そして深度、顔、物体、姿勢、OCR、ラベル、切り抜き。
 sidebar:
-  order: 3
+  order: 4
 ---
 
 画像の生成と編集、それに絵を読むモデル。どのサブコマンドも機械のメモリでモデルを選びます。`bonsaiai-image models` で一覧が出ます。
@@ -16,11 +16,11 @@ bonsaiai-image generate -i fox.png "Change the season to autumn. Keep the fox as
 bonsaiai-image generate -i fox.png -i room.png@half "The fox from image 1 sits on the sofa in image 2."
 ```
 
-既定は FLUX.2 klein 4B (Apache-2.0、4 ステップ) で、1024 × 1024 が Ryzen AI 9 365 で約 29 秒、M1 で 41 秒。`-m flux3-klein` は FLUX.3 klein (非商用ライセンス。一度だけ同意を聞きます)。Anima は `BONSAIAI_MODEL_ALLOWLIST=+nsfw` で選んだときだけ動きます。プロンプトは英語で書きます。
+既定は FLUX.2 klein 4B (Apache-2.0、4 ステップ) で、1024 × 1024 が Ryzen AI 9 365 で約 29 秒、M1 で 41 秒、Snapdragon X2 Plus で 45 秒。`-m flux3-klein` は FLUX.3 klein (非商用ライセンス。一度だけ同意を聞きます)、`-m ming-image` は Ming-Image-0.2-Design (MIT、11 ステップ)。Anima は `BONSAIAI_MODEL_ALLOWLIST=+nsfw` で選んだときだけ動きます。プロンプトは英語で書きます。
 
 | フラグ | すること |
 |---|---|
-| `-m NAME` | `flux2-klein` (既定)、`flux3-klein`、`anima-turbo`、`anima` |
+| `-m NAME` | `flux2-klein` (既定)、`flux3-klein`、`ming-image`、`anima-turbo`、`anima` |
 | `-o FILE` | 書く PNG (既定は `image.png`、ビューアーで開く) |
 | `--size RATIO` | `1:1` (1024²)、`1:1s` (512²)、`2:3`、`3:4`、`9:16`、`3:2`、`4:3`、`16:9` |
 | `-i FILE[@half]` | 参照画像、最大 4 枚。`@half` で半分の大きさで読む (速い) |
@@ -45,14 +45,15 @@ bonsaiai-image segment --box 280,40,500,385 photo.jpg      # マスクと切り�
 
 ## NPU ごと
 
-| | Mac (Core AI) | AMD | Intel |
-|---|---|---|---|
-| FLUX.2 klein | 描く、編集 | 描く、編集 | 未確認 |
-| FLUX.3 klein | 1:1 と 1:1s | 8 つの大きさ全部 | – |
-| 深度、ラベル、切り抜き | NPU | NPU | 深度と切り抜き (未確認) |
-| 顔 | NPU | CPU (その方が速い) | CPU |
-| 物体、姿勢、OCR | NPU | RTMDet-m と姿勢は NPU、ほかは CPU | NPU (未確認) |
+| | Mac (Core AI) | AMD | Snapdragon X | Intel |
+|---|---|---|---|---|
+| FLUX.2 klein | 描く、編集 | 描く、編集 | 描く、編集 | 未確認 |
+| FLUX.3 klein | 1:1 と 1:1s | 8 つの大きさ全部 | 8 つの大きさ全部 | – |
+| Ming-Image | 描く、編集 | 描く | 描く、編集 | – |
+| 深度、ラベル、切り抜き | NPU | NPU | NPU (切り抜きのデコーダーは CPU) | 深度と切り抜き (未確認) |
+| 顔 | NPU | CPU (その方が速い) | NPU | CPU |
+| 物体、姿勢、OCR | NPU | RTMDet-m と姿勢は NPU、ほかは CPU | NPU | NPU (未確認) |
 
-CPU では、`BONSAIAI_ONNXRUNTIME` で [ONNX Runtime](https://github.com/microsoft/onnxruntime/releases) のライブラリを指すと速くなります。Mac では FLUX.2 / FLUX.3 klein の初回に 40〜50 分のコンパイルがかかります。
+CPU では、`BONSAIAI_ONNXRUNTIME` で [ONNX Runtime](https://github.com/microsoft/onnxruntime/releases) のライブラリを指すと速くなります。画像のモデルは、Mac と Snapdragon では初回にコンパイルします: Mac で FLUX.2 / FLUX.3 klein は 40〜50 分。Snapdragon X2 Plus で FLUX.2 klein は約 45 分 (編集はさらに約 2 時間半)、Ming-Image と FLUX.3 klein は約 1 時間。
 
 ほかのすべて: [USAGE_IMAGE.ja.md](https://github.com/shibukawa/bonsaiai/blob/main/USAGE_IMAGE.ja.md)

@@ -40,7 +40,7 @@ s, err := g.Generate(ctx, "Rain on a tin roof.", sound.EffectOptions{Duration: 1
 // s.Samples, s.Rate
 ```
 
-Up to 30 seconds from an English or Chinese description. `Steps` (default 100) trades quality for time: 50 takes half.
+From an English or Chinese description, up to `g.MaxSeconds()`: 60 seconds on a Mac, AMD's NPU and Snapdragon (made in a window of 60 seconds, whose first load compiles a while), 30 elsewhere. `Steps` (default 100 over 30 seconds, 50 over 60) trades quality for time.
 
 ## Pitch and notes
 

@@ -28,7 +28,7 @@ The conversation is kept short for quick prompts: it is forgotten after a while 
 
 | Package | What it adds |
 |---|---|
-| `ai/agent/coding` | A coding agent of four tools (read, edit, write, bash), plus web or Wikipedia search; old tool results are folded to stay in the context. `bonsaiai-chat agent` runs it |
+| `ai/agent/coding` | A coding agent of four tools (read, edit, write, bash), plus web or Wikipedia search; old tool results are folded to stay in the context. `bonsaiai-agent` runs it |
 | `ai/agent/mcp` | Tools from Model Context Protocol servers over stdio, for the coding agent |
 | `ai/agent/memory` | Notes kept between conversations ("remember that…") in a store of the app's: a file, a database |
 | `ai/agent/voice` | A voice assistant called by its name: listen, answer aloud as soon as it can (the [voice-agent](/bonsaiai/samples/voice-agent/) sample) |
@@ -38,7 +38,7 @@ The conversation is kept short for quick prompts: it is forgotten after a while 
 | Package | Serves | Used by |
 |---|---|---|
 | `ai/server/openai` | OpenAI's API: models, chat completions (streamed, tools, `response_format`), responses, embeddings, audio, images | `bonsaiai-server` |
-| `ai/server/acp` | The Agent Client Protocol, for editors such as Zed to run the coding agent | `bonsaiai-chat acp` |
+| `ai/server/acp` | The Agent Client Protocol, for editors such as Zed to run the coding agent | `bonsaiai-agent acp` |
 | `ai/server/systemone` | llama.cpp server's System One API for decision models | `bonsaiai-chat systemone --listen` |
 | `ai/server` | What they share: API keys, CORS, `GET /health` | |
 

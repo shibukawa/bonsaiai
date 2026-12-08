@@ -2,7 +2,7 @@
 title: bonsaiai-image
 description: Pictures from a prompt and edits from reference pictures, plus depth, faces, objects, poses, OCR, labels and cutouts.
 sidebar:
-  order: 3
+  order: 4
 ---
 
 Image generation and editing, and the vision models that read pictures. Each subcommand picks its model by the machine's memory; `bonsaiai-image models` shows them.
@@ -16,11 +16,11 @@ bonsaiai-image generate -i fox.png "Change the season to autumn. Keep the fox as
 bonsaiai-image generate -i fox.png -i room.png@half "The fox from image 1 sits on the sofa in image 2."
 ```
 
-The default is FLUX.2 klein 4B (Apache-2.0, 4 steps): about 29 s for 1024 × 1024 on a Ryzen AI 9 365, 41 s on an M1. `-m flux3-klein` draws with FLUX.3 klein (non-commercial license, asks once to accept it). Anima runs only after opting in with `BONSAIAI_MODEL_ALLOWLIST=+nsfw`. Prompts are expected in English.
+The default is FLUX.2 klein 4B (Apache-2.0, 4 steps): about 29 s for 1024 × 1024 on a Ryzen AI 9 365, 41 s on an M1, 45 s on a Snapdragon X2 Plus. `-m flux3-klein` draws with FLUX.3 klein (non-commercial license, asks once to accept it), `-m ming-image` with Ming-Image-0.2-Design (MIT, 11 steps). Anima runs only after opting in with `BONSAIAI_MODEL_ALLOWLIST=+nsfw`. Prompts are expected in English.
 
 | Flag | What it does |
 |---|---|
-| `-m NAME` | `flux2-klein` (default), `flux3-klein`, `anima-turbo`, `anima` |
+| `-m NAME` | `flux2-klein` (default), `flux3-klein`, `ming-image`, `anima-turbo`, `anima` |
 | `-o FILE` | The PNG (default `image.png`, opened in the viewer) |
 | `--size RATIO` | `1:1` (1024²), `1:1s` (512²), `2:3`, `3:4`, `9:16`, `3:2`, `4:3`, `16:9` |
 | `-i FILE[@half]` | A reference picture, up to 4; `@half` reads it at half size (faster) |
@@ -45,14 +45,15 @@ Most print JSON lines; `--draw` also writes the picture with the results drawn. 
 
 ## By NPU
 
-| | Mac (Core AI) | AMD | Intel |
-|---|---|---|---|
-| FLUX.2 klein | draw and edit | draw and edit | untested |
-| FLUX.3 klein | 1:1 and 1:1s | all 8 sizes | – |
-| Depth, labels, cutouts | NPU | NPU | depth and cutouts (untested) |
-| Faces | NPU | CPU (faster there) | CPU |
-| Objects, poses, OCR | NPU | RTMDet-m, poses on the NPU; the rest on the CPU | NPU (untested) |
+| | Mac (Core AI) | AMD | Snapdragon X | Intel |
+|---|---|---|---|---|
+| FLUX.2 klein | draw and edit | draw and edit | draw and edit | untested |
+| FLUX.3 klein | 1:1 and 1:1s | all 8 sizes | all 8 sizes | – |
+| Ming-Image | draw and edit | draw | draw and edit | – |
+| Depth, labels, cutouts | NPU | NPU | NPU (cutouts' decoder on the CPU) | depth and cutouts (untested) |
+| Faces | NPU | CPU (faster there) | NPU | CPU |
+| Objects, poses, OCR | NPU | RTMDet-m, poses on the NPU; the rest on the CPU | NPU | NPU (untested) |
 
-On the CPU, [ONNX Runtime](https://github.com/microsoft/onnxruntime/releases) makes them faster when `BONSAIAI_ONNXRUNTIME` points to its library. On a Mac the first run of FLUX.2 or FLUX.3 klein compiles for 40–50 minutes.
+On the CPU, [ONNX Runtime](https://github.com/microsoft/onnxruntime/releases) makes them faster when `BONSAIAI_ONNXRUNTIME` points to its library. The first run of an image model compiles it on a Mac and a Snapdragon machine: 40–50 minutes for FLUX.2 or FLUX.3 klein on a Mac; on a Snapdragon X2 Plus about 45 minutes for FLUX.2 klein (its edits about 2.5 hours more) and about an hour for Ming-Image or FLUX.3 klein.
 
 Everything else: [USAGE_IMAGE.md](https://github.com/shibukawa/bonsaiai/blob/main/USAGE_IMAGE.md)

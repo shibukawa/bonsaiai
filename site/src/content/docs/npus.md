@@ -7,10 +7,10 @@ Every NPU is different: what it computes in, which compressed weights it reads a
 
 | | Apple Neural Engine | AMD XDNA | Intel NPU | Qualcomm Hexagon |
 |---|---|---|---|---|
-| Computes in | fp16 | int8, int16, bf16; BFP16 on XDNA2 | fp16 (int8 for quantized models) | fp16 |
-| Weights Bonsai AI Engine uses | 4, 6, 8 bit lookup tables; int8 | 4, 6, 8 bit; MXFP4; BFP16 | int4, int8 | fp16; int8, int4 |
-| What Bonsai AI Engine hands it | Core AI programs, written in Go | Kernels built with AMD's IRON | OpenVINO IR, written in Go | QNN graphs |
-| Compiled | on the Mac, at first load | ahead, on the exporting machine | by the driver, at first load | by the driver, at first load |
+| Computes in | fp16 | int8, int16, bf16; BFP16 on XDNA2 | fp16 (int8 for quantized models) | fp16; int8 weights on 16 bit activations |
+| Weights Bonsai AI Engine uses | 4, 6, 8 bit lookup tables; int8 | 4, 6, 8 bit; MXFP4; BFP16 | int4, int8 | int8; fp16 |
+| What Bonsai AI Engine hands it | Core AI programs, written in Go | Kernels built with AMD's IRON | OpenVINO IR, written in Go | QNN graphs, lowered in Go |
+| Compiled | on the Mac, at first load | ahead, on the exporting machine | by the driver, at first load | by the driver at first load; chat models ahead |
 
 ## Apple (M1 and later)
 
@@ -18,11 +18,11 @@ Every NPU is different: what it computes in, which compressed weights it reads a
 
 | Model | Format |
 |---|---|
-| LFM3-1.7B, Gemma 4, Qwen3.5-2B | lut6 |
-| LFM3-VL/Audio/Omni, PLaMo 3 Translate 0.8B and 2B, Qwen3, embeddings | lut8 (4 bits spoil their answers or embeddings) |
+| LFM3-1.7B, Gemma 4 E2B | lut6 |
+| LFM3-VL/Audio/Omni, PLaMo 3 Translate 0.8B and 2B, embeddings, Cohere Transcribe 2.0, Whisper | lut8 (4 bits spoil their answers or embeddings) |
 | PLaMo 3 Translate 8B | lut4 |
 | FLUX.2 / FLUX.3 klein | lut8 for the text encoder and the DiT, fp16 for the VAE |
-| Experts of MoE models (gpt-oss-20b, Qwen3.6-35B-A3B) | MXFP4 on the CPU; the rest on the Neural Engine |
+| Experts of MoE models: gpt-oss-20b (MXFP4), Qwen4-35B-A3B (2 bits on 16 GB, 3 on 24 and 32 GB, MXFP4 from 48 GB) | on the CPU; the rest on the Neural Engine |
 
 **Tips**
 - The Neural Engine's memory belongs to its driver: Activity Monitor does not show it in the process. The commands print it after loading.
@@ -40,17 +40,16 @@ The issues reported to Apple and their workarounds: [docs/known-issues.md](https
 
 ## AMD Ryzen AI (XDNA)
 
-**Weights.** Chat models are `q4` by default: the MLP and output matrices in 4 bits, the attention in 8. Qwen3.5 0.8B and 2B use `q6` (4 bits break long English text). gpt-oss-20b keeps its MXFP4 experts as they are. Anima's DiT is 8 bit; FLUX.3 klein's DiT is BFP16.
+**Weights.** Chat models are `q4` by default: the MLP and output matrices in 4 bits, the attention in 8. gpt-oss-20b keeps its MXFP4 experts as they are; Qwen4-35B-A3B's experts are 2 bits on 16 GB, 3 on 24 GB and 4 from 48 GB. Anima's DiT is 8 bit; FLUX.3 klein's DiT is BFP16.
 
 **Tips**
 - Buffers are pinned and cannot be swapped out. The chat commands and the server give them back after `--idle` (5 minutes) without a request; the next one loads again in 1–2 s.
-- MoE models keep only some experts on the NPU (`--expert-places`) and read the others from the disk when chosen: gpt-oss-20b in 6.9 GiB instead of 12.2.
+- MoE models keep only some experts on the NPU (`--expert-places`) and read the others from the disk when chosen: gpt-oss-20b in 6.9 GiB instead of 12.2; Qwen4-35B-A3B keeps 48 of each layer's 256 on 16 GB.
 - Switching between operations is costly on this NPU, so tiny models are faster on the CPU: face detection, small object detection, OCR, pitch and notes run there. ONNX Runtime, if installed (`BONSAIAI_ONNXRUNTIME`), makes them faster.
 
 **Not good yet**
 - Models come converted from Bonsai AI Engine's repositories on Hugging Face. A model with no published conversion is converted on the machine, which needs AMD's IRON (Python, mlir-aie) once; share the result with a cache in your network (`BONSAIAI_MODEL_SOURCE`).
 - Checked on Strix Point (XDNA2) only. Phoenix and Hawk Point (XDNA1) and Windows are written but untested.
-- Some chat models have a context of 4096 on AMD (Qwen3, Qwen3.6-35B-A3B).
 - Linux's in-tree driver has no NPU power sensor: energy is read for the whole package.
 
 ## Intel Core Ultra
@@ -65,13 +64,18 @@ The issues reported to Apple and their workarounds: [docs/known-issues.md](https
 
 ## Qualcomm Snapdragon X (Windows on Arm)
 
-**Weights.** fp16 programs; int8 and int4 with one scale a row. int4 is too coarse for small models (Qwen3-0.6B).
+**Weights.** The HTP takes int8 and int4 weights with one scale a row (not scales by block). Chat, translation, speech's text model and the image generators' text encoders and DiTs are int8 weights on 16 bit activations, their ranges calibrated at the conversion; Cohere Transcribe is int8 weights alone; the vision models, the audio encoders, the VAEs, music, pitch, notes and sound effects are fp16. int4 is too coarse for small models.
 
 **Tips**
-- The compiled context is kept, so a start takes 12 s instead of a minute.
+- The chat models come as packages compiled ahead for each HTP (`qnn-v81`, `qnn-v73`): with one in a source, no compile on the machine. Other models compile at their first load, and the compiled contexts are kept.
+- Fast for chat: on a Snapdragon X2 Plus LFM3-1.7B answers at about 46 tokens/s, Gemma 4 E2B at 31 and PLaMo 3 Translate 0.8B at 57–66, ahead of an M1.
+- The HTP shares no weights between graphs: each image size set, each edit set and the sound effects' 60-second window is a program of its own, so the exports are larger than on a Mac.
 
 **Not good yet**
-- In progress: chat runs so far, on Windows on Arm only (Linux would need Qualcomm's whole runtime).
+- Windows on Arm only (Linux would need Qualcomm's whole runtime), and no service for `bonsaiaid` on Windows yet: run `bonsaiaid serve` by hand.
+- Checked on a Snapdragon X2 Plus (V81); the first Snapdragon X (V73) has not run.
+- Image generation compiles for long on the first run (FLUX.2 klein about 45 minutes, its edits about 2.5 hours more; Ming-Image about an hour, its edits about 11 hours) and is slower than on AMD (FLUX.2 klein 45 s at 1024 × 1024 against 29 s).
+- Gemma 4's images and audio do not run on the HTP; conversations past 32K tokens are not done yet.
 
 ## Everywhere
 

@@ -28,7 +28,7 @@ answer, err := a.Turn(ctx, "今日は何曜日？", agent.TurnOptions{Text: func
 
 | パッケージ | 足すもの |
 |---|---|
-| `ai/agent/coding` | 4 つのツール (read、edit、write、bash) とウェブや Wikipedia の検索で動くコーディングエージェント。古いツールの結果は畳んで文脈に収める。`bonsaiai-chat agent` が使う |
+| `ai/agent/coding` | 4 つのツール (read、edit、write、bash) とウェブや Wikipedia の検索で動くコーディングエージェント。古いツールの結果は畳んで文脈に収める。`bonsaiai-agent` が使う |
 | `ai/agent/mcp` | stdio の Model Context Protocol のサーバーのツールを、コーディングエージェントに |
 | `ai/agent/memory` | 会話をまたいで残すメモ (「〜を覚えておいて」)。置き場所はアプリのもの (ファイル、データベース) |
 | `ai/agent/voice` | 名前で呼ぶ音声アシスタント。聞いて、できるだけ早く声で答える ([voice-agent](/bonsaiai/ja/samples/voice-agent/) のサンプル) |
@@ -38,7 +38,7 @@ answer, err := a.Turn(ctx, "今日は何曜日？", agent.TurnOptions{Text: func
 | パッケージ | 出すもの | 使っているもの |
 |---|---|---|
 | `ai/server/openai` | OpenAI の API: models、chat completions (ストリーム、ツール、`response_format`)、responses、埋め込み、音声、画像 | `bonsaiai-server` |
-| `ai/server/acp` | Agent Client Protocol。Zed などのエディターからコーディングエージェントを動かす | `bonsaiai-chat acp` |
+| `ai/server/acp` | Agent Client Protocol。Zed などのエディターからコーディングエージェントを動かす | `bonsaiai-agent acp` |
 | `ai/server/systemone` | 判断のモデル向けの、llama.cpp のサーバーの System One API | `bonsaiai-chat systemone --listen` |
 | `ai/server` | 共通部分: API キー、CORS、`GET /health` | |
 

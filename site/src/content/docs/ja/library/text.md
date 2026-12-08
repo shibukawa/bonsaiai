@@ -11,7 +11,7 @@ sidebar:
 |---|---|---|---|
 | チャット | `text.Chat("chat")` | `*text.Chatter` | LFM3-1.7B / Gemma 4 (メモリで選ぶ) |
 | 翻訳 | `text.Translate("translate")` | `*text.Translator` | PLaMo 3 Translate |
-| 埋め込み | `text.Embed("embedding")` | `*text.Embedder` | PLaMo-Embedding-1B |
+| 埋め込み | `text.Embed("embedding")` | `*text.Embedder` | PLaMo-Embedding-1B。名前で `bekko-static-embedding-v1` (CPU で約 100 倍速く、精度は下がる) |
 | 判断 | `text.Decide("decision")` | `*text.Decider` | d1-2B |
 
 名前には系統 (`gemma4`)、モデル (`gemma-4-E2B-it`)、タグ (`chat:e4b`) も書けます ([コマンド](/bonsaiai/ja/models/) と同じ)。

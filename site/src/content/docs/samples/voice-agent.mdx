@@ -15,11 +15,11 @@ A small voice assistant that answers aloud when called by its name, 「コダマ
 
 | Model | Use |
 |---|---|
-| Whisper large-v3-turbo | transcription |
+| Cohere Transcribe 2.0 | transcription |
 | LFM3-1.7B | chat with tool calls |
 | Supertonic 3 | speech (OpenRAIL-M) |
 
-About 7.5 GB to download on a Mac. The sample has been run on Apple's Neural Engine; the samples' table lists no AMD download for it.
+About 6 GB to download on a Mac (16 GB machine, from `models.yaml`). The sample has been run on Apple's Neural Engine; the samples' table lists no AMD download for it.
 
 ## Run
 
@@ -66,7 +66,7 @@ a.agent = agent.New(chat, agent.Config{
 
 - Supertonic 3 is under OpenRAIL-M: its use restrictions hold for what you make with it.
 - The microphone is muted while it speaks. `--barge-in` lets its name stop it, but without headphones it hears itself.
-- Every utterance goes through Whisper: the name is found in the transcripts.
+- Every utterance is transcribed: the name is found in the transcripts.
 - The weather and the news need the network.
 
 [README](https://github.com/shibukawa/bonsaiai/blob/main/samples/voice-agent/README.md) · [source](https://github.com/shibukawa/bonsaiai/tree/main/samples/voice-agent)

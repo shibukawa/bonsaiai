@@ -34,7 +34,7 @@ import MemoryFigure from "../../../components/MemoryFigure.astro";
     用途ごとに、その機械のメモリに合うモデルを選びます。8 GB のノートから。大きなモデルは少しずつ動かすので、本来は入らないところに入ります。
   </Card>
   <Card title="そこそこ速い" icon="rocket">
-    512 × 512 の絵が 11 秒 (Ryzen AI 9 365、M1)。LFM3-1.7B のチャットは M1 で毎秒約 40 トークン、Snapdragon X2 で 23〜27、Ryzen AI で 17。30 秒の音声の書き起こしが 0.6 秒。
+    512 × 512 の絵が 11 秒 (Ryzen AI 9 365、M1)、1024 × 1024 が Snapdragon X2 で約 45 秒。LFM3-1.7B のチャットは M1 で毎秒約 40 トークン、Snapdragon X2 で約 45、Ryzen AI で 17。音声の書き起こしは実時間の 29〜59 倍の速さ (M3)。
   </Card>
   <Card title="NPU だけで動かす" icon="approve-check">
     NPU で動かないモデルは、動かす前にエラーになります。知らないうちに CPU や GPU に回ることはありません。
@@ -73,9 +73,9 @@ GPU でも一部を CPU のメモリに逃がせます (diffusers の offload) �
     <div class="sub">Apple で (AMD では 2.2 GB)。M1 で毎秒約 40 トークン</div>
   </div>
   <div class="bz-stat">
-    <div class="label">Qwen3.6-35B-A3B を 16 GB の機械で</div>
-    <div class="value">7.6 GiB <small>最大</small></div>
-    <div class="sub">配布は 72 GB。16 GB の M3 で毎秒 11 トークン</div>
+    <div class="label">Qwen4-35B-A3B を 16 GB の機械で</div>
+    <div class="value">9.1 GB <small>見積もり</small></div>
+    <div class="sub">35B の MoE: 各層 256 の専門家のうち 48 をメモリに、ほかはディスクから。AMD で毎秒 5.5 トークン</div>
   </div>
 </div>
 
@@ -144,7 +144,7 @@ res, _ := t.Transcribe(ctx, pcm16k, speech.TranscribeOptions{Language: "ja"})
 | AMD Ryzen AI (XDNA2: Strix Point 以降) | Linux | <span class="bz-yes">動く</span>: Ryzen AI 9 365 で確認 |
 | AMD Ryzen AI | Windows | <span class="bz-part">実装済み、未確認</span> |
 | Intel Core Ultra | Linux、Windows | 実機で動いたのは<span class="bz-part">一部のモデル</span>。試す機械があると進みます: [スポンサー](https://github.com/sponsors/shibukawa) |
-| Qualcomm Snapdragon X | Windows on Arm | <span class="bz-part">対応中</span>: チャットが動く (LFM3-1.7B、X2 Plus で毎秒 23〜27 トークン) |
+| Qualcomm Snapdragon X | Windows on Arm | <span class="bz-yes">動く</span>: ほとんどのモデル (チャット、翻訳、画像生成、音声合成、書き起こし、画像認識)。Snapdragon X2 Plus で確認 |
 | NVIDIA | Linux、Windows | <span class="bz-no">未着手</span>: 開発する機械が要ります。[スポンサー](https://github.com/sponsors/shibukawa) |
 | WSL2 | | <span class="bz-no">不可</span> (NPU が見えない) |
 

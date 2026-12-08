@@ -1,11 +1,11 @@
 ---
 title: bonsaiai-chat
-description: Chat, translation, a coding agent, an agent for editors and embedding search, on the NPU.
+description: Chat, translation, reading pictures and audio, embedding search and typed decisions, on the NPU.
 sidebar:
   order: 1
 ---
 
-Language models in the terminal: talk, translate, let a small coding agent work in a folder, or search texts by their embeddings. `-m` picks the model by use and the machine's memory (`chat`, `translate`, `vision`, `embedding`).
+Language models in the terminal: talk, translate, ask about a picture or a clip, or search texts by their embeddings. `-m` picks the model by use and the machine's memory (`chat`, `translate`, `vision`, `audio`, `embedding`). The coding agent is a command of its own: [bonsaiai-agent](/bonsaiai/tools/agent/).
 
 ## Chat
 
@@ -19,29 +19,11 @@ bonsaiai-chat models                            # the models, and what each name
 
 In the terminal, commands start with `/`: `/model` switches models (with what each takes), `/reset` clears the conversation, `/retry` answers again, `/think on|off`, `/image FILE`, `/audio FILE.wav`, `/help`. The answer goes to standard output and everything else to standard error, so `bonsaiai-chat "..." > answer.txt` keeps the answer alone.
 
-## Coding agent
-
-```sh
-bonsaiai-chat agent "fix the bug in the add function of main.go"
-bonsaiai-chat agent -C ~/src/demo --allow "go *,ls*" "add a mul function"
-```
-
-Four tools (read, edit, write, bash) and a short system prompt, so a 1.7B model can drive it. It asks before each command or change; it writes only inside its folder (`-C`), and on Linux its commands are confined with Landlock. It keeps notes between conversations, per folder.
-
-## In an editor (ACP)
-
-`bonsaiai-chat acp` is the same agent for editors that speak the Agent Client Protocol. In Zed's `settings.json`:
-
-```json
-{ "agent_servers": { "bonsaiai": { "command": "bonsaiai-chat", "args": ["acp", "-m", "LFM3-1.7B"] } } }
-```
-
-`bonsaiai-chat opencode` starts the server and [OpenCode](https://opencode.ai) on it together.
-
 ## Search and decisions
 
 ```sh
 bonsaiai-chat search -m embedding    # type lines to keep; "? question" searches them
+bonsaiai-chat search -m bekko-static-embedding-v1  # static embeddings on the CPU, 40 languages
 bonsaiai-chat systemone              # typed decisions with a d1 model (llama.cpp's System One API)
 ```
 
@@ -57,13 +39,13 @@ bonsaiai-chat systemone              # typed decisions with a d1 model (llama.cp
 | `--context N` | Tokens of the prompt and answer together (smaller saves memory) |
 | `--memory GB` | Run the model as on a machine of that memory (`bonsaiai memory` keeps it) |
 | `--idle 5m` | AMD: give the NPU's memory back after this long without a request |
-| `-C DIR`, `-y`, `--allow PATTERNS` | Agent: its folder, run without asking, commands allowed without asking |
+| `--yes-download` | Download a model that is not here without asking |
 
 ## By NPU
 
 - **Mac**: macOS 27 (Core AI). The first run converts and compiles the model (a few minutes for LFM3-1.7B).
-- **AMD**: the first run exports the model with IRON (`BONSAIAI_IRON_ENV`) unless a model source has it. Chat models are 4 bit there.
+- **AMD**: the first run exports the model with IRON (`BONSAIAI_IRON_ENV`) unless a model source has it. Chat models are 4 bit there; Qwen4-35B-A3B keeps 48 of each layer's 256 experts in memory on 16 GB and reads the others from the disk.
 - **Intel**: the same commands, with the models as OpenVINO IR; little tested on the hardware.
-- **Snapdragon**: experimental, chat models only.
+- **Snapdragon X**: the chat, translation, picture and audio reading (LFM3-VL, LFM3-Audio, LFM3-Omni), embedding and decision models run on the Hexagon NPU, in int8 weights with 16 bit activations. A package compiled ahead for the HTP is taken from a source when there is one; else the first run converts, calibrates and compiles. LFM3-1.7B answers at about 46 tokens/s and Gemma 4 E2B at 31 on a Snapdragon X2 Plus (Gemma 4's images and audio are not on the HTP).
 
 Everything else: [CHAT.md](https://github.com/shibukawa/bonsaiai/blob/main/CHAT.md)

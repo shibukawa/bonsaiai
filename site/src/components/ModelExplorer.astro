@@ -26,15 +26,21 @@ for (const [name, m] of Object.entries(doc.models)) {
   models[name] = { ...base, ...m };
 }
 
-const vendors = ["apple", "amd"] as const;
+const vendors = ["apple", "amd", "intel", "qualcomm"] as const;
 type Vendor = (typeof vendors)[number];
 
 // A number, or a table by vendor (and Apple's chips): a vendor left out takes the largest.
-function forVendor(v: ByVendor | undefined, vendor: Vendor): number | undefined {
+// numbers may be written as strings ("29.01e9")
+const num = (x: unknown): number | undefined => {
+  const n = typeof x === "number" ? x : typeof x === "string" ? Number(x) : NaN;
+  return Number.isFinite(n) ? n : undefined;
+};
+function forVendor(v: ByVendor | string | undefined, vendor: Vendor): number | undefined {
   if (v === undefined || v === null) return undefined;
-  if (typeof v === "number") return v;
-  if (typeof v[vendor] === "number") return v[vendor];
-  const nums = Object.values(v).filter((x): x is number => typeof x === "number");
+  if (typeof v !== "object") return num(v);
+  const own = num((v as Record<string, unknown>)[vendor]);
+  if (own !== undefined) return own;
+  const nums = Object.values(v).map(num).filter((x): x is number => x !== undefined);
   return nums.length ? Math.max(...nums) : undefined;
 }
 
@@ -94,18 +100,19 @@ const t = {
     open: "open", conditional: "conditional", "non-commercial": "non-commercial",
     model: "Model", running: "Memory", download: "Download", from: "From", lic: "License",
     pick: "default", count: "models", none: "No model matches.",
-    note: "Memory is what the model takes running (the NPU's buffers and the process). A machine of 8 GB has about 3 GB for models, 16 GB about 9 GB. “default” marks what the use picks on a machine of that memory (-m USE).",
+    note: "Memory is what the model takes running (the NPU's buffers and the process). A machine of 8 GB has about 3 GB for models, 16 GB about 9 GB. “default” marks what the use picks on a machine of that memory (-m USE). Where a model gives no figure for an NPU, the largest of its figures is shown, as Bonsai AI Engine itself counts it.",
   },
   ja: {
     use: "用途", all: "すべて", memory: "機械のメモリ", any: "指定なし", npu: "NPU", license: "ライセンス",
     open: "open", conditional: "conditional", "non-commercial": "non-commercial",
     model: "モデル", running: "メモリ", download: "ダウンロード", from: "最小の機械", lic: "ライセンス",
     pick: "既定", count: "モデル", none: "条件に合うモデルはありません。",
-    note: "メモリは動いているあいだにモデルが使う量 (NPU のバッファーとプロセス)。8 GB の機械でモデルに回せるのは約 3 GB、16 GB なら約 9 GB。「既定」は、そのメモリの機械でその用途 (-m 用途) が選ぶモデルです。",
+    note: "メモリは動いているあいだにモデルが使う量 (NPU のバッファーとプロセス)。8 GB の機械でモデルに回せるのは約 3 GB、16 GB なら約 9 GB。「既定」は、そのメモリの機械でその用途 (-m 用途) が選ぶモデルです。その NPU の値がないモデルは、値のうち一番大きいものを出します (Bonsai AI Engine 自身もそう数えます)。",
   },
 }[lang];
 
-const gb = (n: number | undefined) => (n === undefined ? "–" : `${n >= 10 ? Math.round(n) : Math.round(n * 10) / 10} GB`);
+const gb = (n: number | undefined) =>
+  n === undefined ? "–" : n < 0.05 ? "<0.1 GB" : `${n >= 10 ? Math.round(n) : Math.round(n * 10) / 10} GB`;
 const bytesGB = (n: number | undefined) => (n === undefined ? "–" : gb(n / 1e9));
 
 const order = new Map(uses.map((u, i) => [u, i]));
@@ -173,6 +180,8 @@ const rows = Object.entries(models)
       <div class="seg">
         <label><input type="radio" name="vendor" value="apple" checked /><span>Apple</span></label>
         <label><input type="radio" name="vendor" value="amd" /><span>AMD</span></label>
+        <label><input type="radio" name="vendor" value="intel" /><span>Intel</span></label>
+        <label><input type="radio" name="vendor" value="qualcomm" /><span>Qualcomm</span></label>
       </div>
     </fieldset>
     <fieldset>

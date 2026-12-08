@@ -34,7 +34,7 @@ bonsaiai-dev check -config build/lfm3/config.json -weights build/lfm3/model.safe
 bonsaiai-dev formats                 # 重みの形式を比べる: 一致、パープレキシティ、時間
 ```
 
-`convert` は既知のアーキテクチャ (LFM3、Gemma 4、Qwen3、Qwen3.5、PLaMo 3、BERT、Whisper など) のグラフを `config.json` から Go で組み立て、Core ML のパッケージを書きます (`-backend intel` で OpenVINO IR)。`check` はそれを CPU で層ごとに参照と比べるので、最初にずれた層がすぐ分かります。Mac は要りません。
+`convert` は既知のアーキテクチャ (LFM3、Gemma 4、gpt-oss、Qwen4-MoE、PLaMo 3、Cohere Transcribe、Whisper など。`convert -archs` で一覧) のグラフを `config.json` から Go で組み立て、Core ML のパッケージを書きます (`-backend intel` で OpenVINO IR)。`check` はそれを CPU で層ごとに参照と比べるので、最初にずれた層がすぐ分かります。Mac は要りません。
 
 ## コマンド
 
@@ -46,7 +46,8 @@ bonsaiai-dev formats                 # 重みの形式を比べる: 一致、パ
 | `powerbench` | Mac: Core ML のモデルのエネルギー |
 | `convert`、`check`、`generate`、`formats` | チェックポイントの変換、確かめ、文の生成、形式の比較 |
 | `prebuild` | Mac: Core AI のプログラムを前もってコンパイル |
-| `mxfp4` | Qwen3.6-35B-A3B の専門家を 1 層ずつ MXFP4 で書く |
+| `mxfp4`、`lowbit`、`ngram` | MoE のチェックポイント (Qwen4-35B-A3B): 専門家を MXFP4 か 2・3 ビットのパックに、n-gram の埋め込みの表 |
+| `agentbench` | コーディングエージェントを、モデルを決めて Exercism の問題で測る |
 | `models inspect`、`models new`、`models verify`、`models check` | Hugging Face のモデルを定義だけで足す ([モデルを足す](/bonsaiai/ja/ai-dev/add-a-model/))。合成した定義を見る ([モデルの定義](/bonsaiai/ja/ai-dev/definitions/)) |
 | `models fetch`、`models package` | どの機械でも、NPU 向けのモデルの変換を持ってくる・作る |
 | `sources list`、`sources ls`、`sources import` | モデルを読み書きする共有の場所 |

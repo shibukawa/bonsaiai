@@ -10,12 +10,12 @@ sidebar:
 
 | サンプル | すること | モデル | ダウンロード (Apple / AMD) |
 |---|---|---|---|
-| [interpreter](/bonsaiai/ja/samples/interpreter/) | マイクか録音の音声を、別の言語の音声に通訳する | Whisper、PLaMo 3 Translate、LFM3-Audio | 11.4 GB / 6.6 GB |
-| [voice-agent](/bonsaiai/ja/samples/voice-agent/) | 名前で呼ぶ日本語の音声アシスタント: 時刻、タイマー、天気、ニュース、Wikipedia | Whisper、LFM3-1.7B (ツールつき)、Supertonic 3 | 7.5 GB / – |
-| [parallax](/bonsaiai/ja/samples/parallax/) | カメラの前で頭を動かすと、奥行きがあるように回る絵 | Depth Anything 3、YuNet、FLUX.2 klein | 16.5 GB / 14.9 GB |
-| [layers](/bonsaiai/ja/samples/layers/) | 絵を深度でレイヤーに分け、隠れていた部分を描き足して PSD に書く | Depth Anything 3、FLUX.2 klein | 16.5 GB / 14.9 GB |
+| [interpreter](/bonsaiai/ja/samples/interpreter/) | マイクか録音の音声を、別の言語の音声に通訳する | Cohere Transcribe、PLaMo 3 Translate、LFM3-Audio | 8.1 GB / 8.9 GB |
+| [voice-agent](/bonsaiai/ja/samples/voice-agent/) | 名前で呼ぶ日本語の音声アシスタント: 時刻、タイマー、天気、ニュース、Wikipedia | Cohere Transcribe、LFM3-1.7B (ツールつき)、Supertonic 3 | 6.0 GB / – |
+| [parallax](/bonsaiai/ja/samples/parallax/) | カメラの前で頭を動かすと、奥行きがあるように回る絵 | Depth Anything 3、YuNet、FLUX.2 klein | 9.9 GB / 18.4 GB |
+| [layers](/bonsaiai/ja/samples/layers/) | 絵を深度でレイヤーに分け、隠れていた部分を描き足して PSD に書く | Depth Anything 3、FLUX.2 klein | 9.9 GB / 18.4 GB |
 
-大きさは 16 GB の機械のものです。モデルは一度落とせば、サンプルとコマンドで共有されます。parallax と layers は両方動かしても 1 つ分しか落としません。
+大きさは 16 GB の機械のもので、`models.yaml` の値 (落とす変換済みのもの) です。モデルは一度落とせば、サンプルとコマンドで共有されます。parallax と layers は両方動かしても 1 つ分しか落としません。
 
 ## 動かす
 

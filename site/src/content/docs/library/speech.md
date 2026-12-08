@@ -1,6 +1,6 @@
 ---
 title: Speech
-description: ai/speech — transcription with Whisper, speech with LFM3-Audio, a voice activity detector, WAV in and out.
+description: ai/speech — transcription with Cohere Transcribe or Whisper, speech with Supertonic or LFM3-Audio, a voice activity detector, WAV in and out.
 sidebar:
   order: 3
 ---
@@ -9,8 +9,10 @@ sidebar:
 
 | Use | Function | Returns | Default model |
 |---|---|---|---|
-| Transcription | `speech.Transcribe("transcribe")` | `*speech.Transcriber` | Whisper large-v3-turbo |
-| Speech | `speech.Speak("speech")` | `*speech.Speaker` | LFM3-Audio-2B |
+| Transcription | `speech.Transcribe("transcribe")` | `*speech.Transcriber` | Cohere Transcribe 2.0 (nano on 8 GB) |
+| Speech | `speech.Speak("speech")` | `*speech.Speaker` | Supertonic 3 on 8 GB, LFM3-Audio-2B from 16 GB |
+
+Whisper large-v3-turbo is there by name (`speech.Transcribe("whisper")`) for what Cohere's model does not do: 99 languages, timestamps, translation into English.
 
 ## Transcribe
 
@@ -30,11 +32,11 @@ for _, s := range res.Segments { ... } // pieces with their times
 
 | `TranscribeOptions` field | What it does |
 |---|---|
-| `Language` | `ja`, `en`, …; empty finds it in each 30 seconds |
-| `Translate` | Write English whatever the language (Whisper's translate task) |
-| `MaxTokens` | Most tokens per 30 seconds |
+| `Language` | `ja`, `en`, …; empty lets the model tell. Cohere Transcribe takes 14 (ar, de, el, en, es, fr, it, ja, ko, nl, pl, pt, vi, zh) and another is an error |
+| `Translate` | Write English whatever the language: Whisper only (Cohere's model refuses it; transcribe, then translate) |
+| `MaxTokens` | Most tokens per window |
 
-Any length works: it is read 30 seconds at a time (0.6 s a window on an M3).
+Any length works: Whisper reads 30 seconds at a time, Cohere Transcribe cuts long audio at its quietest points into pieces of up to 35 seconds.
 
 ## Speak
 

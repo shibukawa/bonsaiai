@@ -16,7 +16,7 @@ This part is for people who add models to Bonsai AI Engine or tune how they run:
 |---|---|---|
 | 1. On paper | Will it fit and be fast? Weight bytes, the memory each NPU has, the KV cache | [model-fit.md](https://github.com/shibukawa/bonsaiai/blob/main/docs/model-fit.md) |
 | 2. Structure | Port the architecture to Go and check it against Hugging Face's, layer by layer, on the CPU | [MODEL_ARCHITECTURE.md](https://github.com/shibukawa/bonsaiai/blob/main/MODEL_ARCHITECTURE.md), [`bonsaiai-dev`](/bonsaiai/ai-dev/bonsaiai-dev/) `convert`, `check` |
-| 3. Each NPU | Apple: Core AI programs written in Go. AMD: kernels built with IRON (`tools/amd`). Intel: OpenVINO IR written in Go | [amd-npu-models.md](https://github.com/shibukawa/bonsaiai/blob/main/docs/amd-npu-models.md), [intel-npu-models.md](https://github.com/shibukawa/bonsaiai/blob/main/docs/intel-npu-models.md) |
+| 3. Each NPU | Apple: Core AI programs written in Go. AMD: kernels built with IRON (`tools/amd`). Intel: OpenVINO IR written in Go. Qualcomm: the same programs lowered to QNN graphs in Go | [amd-npu-models.md](https://github.com/shibukawa/bonsaiai/blob/main/docs/amd-npu-models.md), [intel-npu-models.md](https://github.com/shibukawa/bonsaiai/blob/main/docs/intel-npu-models.md) |
 | 4. Quantization | The format each NPU reads fastest, chosen by what the answers lose, not by weight error | [NPUs](/bonsaiai/npus/), `bonsaiai-dev formats` |
 | 5. Measure | Memory (pinned and resident), speed, energy | `bonsaiai-dev probe`, `powerbench`, `BONSAIAI_ENERGY` |
 | 6. Catalog | An entry in `models.yaml` (use, machine, memory, license), a recipe in `model-recipes.yaml`, the conversion put in the sources and pinned | [Model definitions](/bonsaiai/ai-dev/definitions/) |

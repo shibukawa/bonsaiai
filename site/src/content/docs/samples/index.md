@@ -10,12 +10,12 @@ Small apps that join a few models with a little code of their own. They run on A
 
 | Sample | What it does | Models | Download (Apple / AMD) |
 |---|---|---|---|
-| [interpreter](/bonsaiai/samples/interpreter/) | Speech in, speech out in another language, from the microphone or a recording | Whisper, PLaMo 3 Translate, LFM3-Audio | 11.4 GB / 6.6 GB |
-| [voice-agent](/bonsaiai/samples/voice-agent/) | A Japanese voice assistant called by its name: time, timers, weather, news, Wikipedia | Whisper, LFM3-1.7B with tools, Supertonic 3 | 7.5 GB / – |
-| [parallax](/bonsaiai/samples/parallax/) | A picture that looks deep, turning with your head before the camera | Depth Anything 3, YuNet, FLUX.2 klein | 16.5 GB / 14.9 GB |
-| [layers](/bonsaiai/samples/layers/) | Parts a picture into layers by depth, draws what each hid, writes a PSD | Depth Anything 3, FLUX.2 klein | 16.5 GB / 14.9 GB |
+| [interpreter](/bonsaiai/samples/interpreter/) | Speech in, speech out in another language, from the microphone or a recording | Cohere Transcribe, PLaMo 3 Translate, LFM3-Audio | 8.1 GB / 8.9 GB |
+| [voice-agent](/bonsaiai/samples/voice-agent/) | A Japanese voice assistant called by its name: time, timers, weather, news, Wikipedia | Cohere Transcribe, LFM3-1.7B with tools, Supertonic 3 | 6.0 GB / – |
+| [parallax](/bonsaiai/samples/parallax/) | A picture that looks deep, turning with your head before the camera | Depth Anything 3, YuNet, FLUX.2 klein | 9.9 GB / 18.4 GB |
+| [layers](/bonsaiai/samples/layers/) | Parts a picture into layers by depth, draws what each hid, writes a PSD | Depth Anything 3, FLUX.2 klein | 9.9 GB / 18.4 GB |
 
-The sizes are for a 16 GB machine. Models are downloaded once and shared by the samples and the commands: parallax and layers together download no more than one of them.
+The sizes are for a 16 GB machine, from `models.yaml` (the conversions as they are downloaded). Models are downloaded once and shared by the samples and the commands: parallax and layers together download no more than one of them.
 
 ## Run one
 

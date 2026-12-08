@@ -30,7 +30,7 @@ models:
   # Bonsai AI Engine's own models: one field changed, or one removed
   LFM3-1.7B:
     memory: 9.5
-  Qwen3.6-35B-A3B:
+  Qwen4-35B-A3B:
     remove: true                  # no use, family or name picks it here
 
 categories:                       # what a use picks, by the machine's memory

@@ -16,7 +16,7 @@ sidebar:
 |---|---|---|
 | 1. 机上 | 入るか、速いか。重みのバイト数、各 NPU のメモリ、KV キャッシュ | [model-fit.md](https://github.com/shibukawa/bonsaiai/blob/main/docs/model-fit.md) |
 | 2. 構造 | 構造を Go に移し、Hugging Face の実装と層ごとに CPU で照らし合わせる | [MODEL_ARCHITECTURE.ja.md](https://github.com/shibukawa/bonsaiai/blob/main/MODEL_ARCHITECTURE.ja.md)、[`bonsaiai-dev`](/bonsaiai/ja/ai-dev/bonsaiai-dev/) の `convert`、`check` |
-| 3. NPU ごと | Apple: Go で書く Core AI のプログラム。AMD: IRON で作るカーネル (`tools/amd`)。Intel: Go で書く OpenVINO IR | [amd-npu-models.md](https://github.com/shibukawa/bonsaiai/blob/main/docs/amd-npu-models.md)、[intel-npu-models.md](https://github.com/shibukawa/bonsaiai/blob/main/docs/intel-npu-models.md) |
+| 3. NPU ごと | Apple: Go で書く Core AI のプログラム。AMD: IRON で作るカーネル (`tools/amd`)。Intel: Go で書く OpenVINO IR。Qualcomm: 同じプログラムを Go で QNN のグラフに下ろす | [amd-npu-models.md](https://github.com/shibukawa/bonsaiai/blob/main/docs/amd-npu-models.md)、[intel-npu-models.md](https://github.com/shibukawa/bonsaiai/blob/main/docs/intel-npu-models.md) |
 | 4. 量子化 | NPU ごとに一番速く読める形式を、重みの誤差ではなく答えの崩れ方で選ぶ | [NPU ごとの注意](/bonsaiai/ja/npus/)、`bonsaiai-dev formats` |
 | 5. 測る | メモリ (固定と常駐)、速さ、エネルギー | `bonsaiai-dev probe`、`powerbench`、`BONSAIAI_ENERGY` |
 | 6. カタログ | `models.yaml` の項目 (用途、機械、メモリ、ライセンス)、`model-recipes.yaml` のレシピ、変換したものを取得元に置いて固定 | [モデルの定義](/bonsaiai/ja/ai-dev/definitions/) |

@@ -40,7 +40,7 @@ s, err := g.Generate(ctx, "Rain on a tin roof.", sound.EffectOptions{Duration: 1
 // s.Samples、s.Rate
 ```
 
-英語か中国語の説明から最大 30 秒。`Steps` (既定 100) で質と時間を引き換えにでき、50 なら半分の時間です。
+英語か中国語の説明から、最大 `g.MaxSeconds()` 秒: Mac、AMD の NPU、Snapdragon では 60 秒 (60 秒の窓で作り、その初回の読み込みはしばらくコンパイル)、ほかは 30 秒。`Steps` (既定は 30 秒まで 100、60 秒で 50) で質と時間を引き換えにできます。
 
 ## 音高と音符
 

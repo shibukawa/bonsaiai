@@ -2,7 +2,7 @@
 title: bonsaiai-server
 description: NPU のモデルを OpenAI 互換の API で — チャット、responses、埋め込み、書き起こし、音声合成、画像。
 sidebar:
-  order: 2
+  order: 3
 ---
 
 NPU のモデルを OpenAI の API で出すので、OpenAI 向けに書かれたプログラムがそのまま動きます。チャット、埋め込み、書き起こし、音声合成、画像のモデルを全部並べ、リクエストで名指しされたものを読み込みます。
@@ -23,7 +23,7 @@ curl -s localhost:8080/v1/chat/completions -H 'Content-Type: application/json' \
 | `POST /v1/responses` | Responses API (Codex CLI、OpenAI Agents SDK) |
 | `POST /v1/completions` | プロンプトをそのまま続ける |
 | `POST /v1/embeddings` | `input_type` (`query`/`document`) と `truncate` も |
-| `POST /v1/audio/transcriptions`、`/translations` | Whisper。WAV、MP3、FLAC、Ogg、ブラウザーやスマホの形式 |
+| `POST /v1/audio/transcriptions`、`/translations` | Cohere Transcribe 2.0 か Whisper (translations は Whisper)。WAV、MP3、FLAC、Ogg、ブラウザーやスマホの形式 |
 | `POST /v1/audio/speech` | MP3、WAV、FLAC の音声 (Opus、AAC は OS のコーデックで) |
 | `POST /v1/images/generations`、`/edits` | FLUX.2 klein ほか。最大 4 枚の絵からの編集 |
 

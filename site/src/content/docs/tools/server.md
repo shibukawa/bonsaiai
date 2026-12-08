@@ -2,7 +2,7 @@
 title: bonsaiai-server
 description: The OpenAI compatible API for the NPU's models — chat, responses, embeddings, transcription, speech and images.
 sidebar:
-  order: 2
+  order: 3
 ---
 
 Serves the NPU's models with OpenAI's API, so programs written for it work as they are. It lists every chat, embedding, transcription, speech and picture model, and loads one when a request names it.
@@ -23,7 +23,7 @@ curl -s localhost:8080/v1/chat/completions -H 'Content-Type: application/json' \
 | `POST /v1/responses` | The Responses API (Codex CLI, OpenAI Agents SDK) |
 | `POST /v1/completions` | Continue a prompt as it is |
 | `POST /v1/embeddings` | Plus `input_type` (`query`/`document`) and `truncate` |
-| `POST /v1/audio/transcriptions`, `/translations` | Whisper; WAV, MP3, FLAC, Ogg, and the browsers' and phones' formats |
+| `POST /v1/audio/transcriptions`, `/translations` | Cohere Transcribe 2.0 or Whisper (translations: Whisper); WAV, MP3, FLAC, Ogg, and the browsers' and phones' formats |
 | `POST /v1/audio/speech` | Speech as MP3, WAV, FLAC (Opus, AAC with the platform's codecs) |
 | `POST /v1/images/generations`, `/edits` | FLUX.2 klein and the other picture models; edits from up to 4 pictures |
 

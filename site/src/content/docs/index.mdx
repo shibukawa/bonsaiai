@@ -34,7 +34,7 @@ import MemoryFigure from "../../components/MemoryFigure.astro";
     Each use picks the model that fits the machine, from 8 GB laptops up. Large models run a piece at a time, so they fit where they "should not".
   </Card>
   <Card title="Fast enough" icon="rocket">
-    A 512 × 512 picture in 11 s (Ryzen AI 9 365, M1). LFM3-1.7B chats at about 40 tokens/s on an M1, 23–27 on a Snapdragon X2, 17 on a Ryzen AI. 30 s of speech transcribed in 0.6 s.
+    A 512 × 512 picture in 11 s (Ryzen AI 9 365, M1), 1024 × 1024 in about 45 s on a Snapdragon X2. LFM3-1.7B chats at about 40 tokens/s on an M1, about 45 on a Snapdragon X2, 17 on a Ryzen AI. Speech is transcribed at 29 to 59 times real time (M3).
   </Card>
   <Card title="NPU or nothing" icon="approve-check">
     A model that does not run on the NPU is an error before it runs. Nothing falls back to the CPU or the GPU behind your back.
@@ -73,9 +73,9 @@ A GPU can also move parts out to the CPU's memory (diffusers' offloading), at th
     <div class="sub">on Apple (2.2 GB on AMD); about 40 tokens/s on an M1</div>
   </div>
   <div class="bz-stat">
-    <div class="label">Qwen3.6-35B-A3B on a 16 GB machine</div>
-    <div class="value">7.6 GiB <small>peak</small></div>
-    <div class="sub">72 GB release; 11 tokens/s on a 16 GB M3</div>
+    <div class="label">Qwen4-35B-A3B on a 16 GB machine</div>
+    <div class="value">9.1 GB <small>estimated</small></div>
+    <div class="sub">35B MoE: 48 of a layer's 256 experts in memory, the rest read from the disk; 5.5 tokens/s on AMD</div>
   </div>
 </div>
 
@@ -144,7 +144,7 @@ res, _ := t.Transcribe(ctx, pcm16k, speech.TranscribeOptions{Language: "ja"})
 | AMD Ryzen AI (XDNA2: Strix Point and later) | Linux | <span class="bz-yes">Works</span>: checked on a Ryzen AI 9 365 |
 | AMD Ryzen AI | Windows | <span class="bz-part">Written, untested</span> |
 | Intel Core Ultra | Linux, Windows | <span class="bz-part">Some models</span> run on the hardware so far; a test machine would help: [sponsor](https://github.com/sponsors/shibukawa) |
-| Qualcomm Snapdragon X | Windows on Arm | <span class="bz-part">In progress</span>: chat runs (LFM3-1.7B, 23–27 tokens/s on an X2 Plus) |
+| Qualcomm Snapdragon X | Windows on Arm | <span class="bz-yes">Works</span>: most models (chat, translation, image generation, speech, transcription, vision); checked on a Snapdragon X2 Plus |
 | NVIDIA | Linux, Windows | <span class="bz-no">Not started</span>: hardware to develop on is needed, [sponsor](https://github.com/sponsors/shibukawa) |
 | WSL2 | | <span class="bz-no">No</span> (the NPU is not visible) |
 

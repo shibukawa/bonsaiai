@@ -30,7 +30,7 @@ models:
   # Bonsai AI Engine 自身のモデル: 欄を 1 つ変える、または消す
   LFM3-1.7B:
     memory: 9.5
-  Qwen3.6-35B-A3B:
+  Qwen4-35B-A3B:
     remove: true                  # この機械では、用途、ファミリー、名前のどれでも選ばれない
 
 categories:                       # 用途が機械のメモリごとに選ぶもの

@@ -1,6 +1,6 @@
 ---
 title: インストール
-description: Mac、AMD Ryzen AI、Intel Core Ultra の NPU を Bonsai AI Engine で使えるようにして、確かめる。
+description: Mac、AMD Ryzen AI、Intel Core Ultra、Snapdragon X の NPU を Bonsai AI Engine で使えるようにして、確かめる。
 ---
 
 Bonsai AI Engine はリポジトリから動かす Go のコードです。機械ごとに違うのは NPU のドライバーだけ。自分の機械の節を読んで、最後にレポートで確かめます。
@@ -16,7 +16,7 @@ go install ./cmd/...            # コマンドを ~/go/bin に (PATH に入れ�
 bonsaiai service install        # macOS と Linux: コマンドがモデルを動かす bonsaiaid のサービス
 ```
 
-macOS と Linux では、コマンドは `bonsaiaid` の中でモデルを動かします。ユーザーごとのサービスで、コマンドがつなぐと起動し、使われなくなると終わります (Mac は LaunchAgent、Linux は systemd のユーザーユニット)。入れていないとコマンドはそう言って止まります。`BONSAIAI_DAEMON=off` ならコマンド単体で動きます。`go install` でバイナリーを入れ替えると、次の起動から新しいものが動きます。
+macOS と Linux では、コマンドは `bonsaiaid` の中でモデルを動かします。ユーザーごとのサービスで、コマンドがつなぐと起動し、使われなくなると終わります (Mac は LaunchAgent、Linux は systemd のユーザーユニット)。入れていないとコマンドはそう言って止まります。`BONSAIAI_DAEMON=off` ならコマンド単体で動きます。Windows にはまだサービスがありません (下の Snapdragon X を見てください)。`go install` でバイナリーを入れ替えると、次の起動から新しいものが動きます。
 
 ## Mac (Apple Silicon)
 
@@ -52,7 +52,13 @@ macOS と Linux では、コマンドは `bonsaiaid` の中でモデルを動か
 
 ## Snapdragon X (Windows on Arm)
 
-対応を進めています。標準の NPU ドライバーだけで動きます (必要な QNN のファイル 1 つは Bonsai AI Engine が持っています)。動くのはチャットのモデル (Snapdragon X2 Plus で LFM3-1.7B が毎秒 23〜27 トークン)。
+- Windows 11 on Arm と、その機械の NPU ドライバー (中の Hexagon NPU Runtime Driver) だけで動きます。Qualcomm の QNN のフロントエンドはコマンドに組み込んであるので (windows/arm64)、ほかに入れるものはありません。
+- その機械でビルドします (`go install ./cmd/...`、windows/arm64 の Go)。
+- Windows には `bonsaiaid` のサービスがまだありません: コマンドを使うあいだ別のターミナルで `bonsaiaid serve` を動かすか、`BONSAIAI_DAEMON=off` にします。
+- 確かめたのは Snapdragon X2 Plus (Hexagon V81)。チャットのモデルのパッケージは最初の Snapdragon X (V73) 向けにも作っていますが、まだ動かしていません。
+- ほとんどのモデルが動きます: チャット、翻訳、絵や音声を読むモデル、画像生成、音声合成、書き起こし、音楽、効果音、画像認識のモデル。モデルの初回は HTP 向けにコンパイルします (数分。画像生成は 1 時間以上)。先にコンパイルしたパッケージが取得元にあれば、それを使います。
+
+詳しくは [docs/design/qualcomm.ja.md](https://github.com/shibukawa/bonsaiai/blob/main/docs/design/qualcomm.ja.md)
 
 ## 確かめる
 

@@ -47,7 +47,7 @@ export const flows: Record<string, Flow> = {
     nodes: [
       { id: "mic", x: 6, y: 24, kind: "io", label: t("mic", "マイク"), sub: t("or a recording", "または録音") },
       { id: "vad", x: 156, y: 24, kind: "step", label: t("vad", "vad"), sub: t("cut into utterances", "発話に切る") },
-      { id: "hear", x: 306, y: 24, kind: "model", label: t("transcribe", "transcribe"), sub: t("Whisper", "Whisper") },
+      { id: "hear", x: 306, y: 24, kind: "model", label: t("transcribe", "transcribe"), sub: t("Cohere Transcribe", "Cohere Transcribe") },
       { id: "heard", x: 456, y: 24, kind: "step", label: t("heard", "heard"), sub: t("print what was said", "聞いたものを表示") },
       { id: "cmd", x: 606, y: 24, kind: "step", label: t("commands", "commands"), sub: t("catch spoken commands", "話したコマンドを拾う") },
       { id: "trans", x: 156, y: 128, kind: "model", label: t("translate", "translate"), sub: t("PLaMo 3 Translate", "PLaMo 3 Translate") },
@@ -72,7 +72,7 @@ export const flows: Record<string, Flow> = {
     nodes: [
       { id: "mic", x: 6, y: 24, w: 96, kind: "io", label: t("mic", "マイク") },
       { id: "vad", x: 114, y: 24, w: 96, kind: "step", label: t("vad", "vad"), sub: t("utterances", "発話に切る") },
-      { id: "hear", x: 222, y: 24, w: 100, kind: "model", label: t("transcribe", "transcribe"), sub: t("Whisper", "Whisper") },
+      { id: "hear", x: 222, y: 24, w: 100, kind: "model", label: t("transcribe", "transcribe"), sub: t("Cohere Transcribe", "Cohere Transcribe") },
       { id: "name", x: 334, y: 24, w: 100, kind: "step", label: t("name?", "名前?"), sub: t("called by name?", "名前で呼ばれた?") },
       { id: "short", x: 446, y: 24, w: 108, kind: "step", label: t("shortcut", "ショートカット"), sub: t("time, timers", "時刻、タイマー") },
       { id: "say", x: 566, y: 24, w: 90, kind: "model", label: t("speech", "speech"), sub: t("Supertonic 3", "Supertonic 3") },

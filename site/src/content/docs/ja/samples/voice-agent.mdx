@@ -15,11 +15,11 @@ import SampleFlow from "../../../../components/SampleFlow.astro";
 
 | モデル | 用途 |
 |---|---|
-| Whisper large-v3-turbo | 書き起こし |
+| Cohere Transcribe 2.0 | 書き起こし |
 | LFM3-1.7B | ツールを呼ぶチャット |
 | Supertonic 3 | 音声合成 (OpenRAIL-M) |
 
-Mac でのダウンロードは約 7.5 GB。Apple の Neural Engine で動かしたサンプルです (サンプルの表に AMD のダウンロード量はありません)。
+Mac でのダウンロードは約 6 GB (16 GB の機械、`models.yaml` の値)。Apple の Neural Engine で動かしたサンプルです (サンプルの表に AMD のダウンロード量はありません)。
 
 ## 動かす
 
@@ -66,7 +66,7 @@ a.agent = agent.New(chat, agent.Config{
 
 - Supertonic 3 は OpenRAIL-M です。その使用制限は、作ったものにも及びます。
 - 話しているあいだはマイクを聞きません。`--barge-in` で名前を呼べば止められますが、ヘッドホンなしでは自分の声を聞いてしまいます。
-- 発話はすべて Whisper を通ります (名前は書き起こしから探します)。
+- 発話はすべて書き起こします (名前は書き起こしから探します)。
 - 天気とニュースにはネットワークが要ります。
 
 [README](https://github.com/shibukawa/bonsaiai/blob/main/samples/voice-agent/README.ja.md) · [ソース](https://github.com/shibukawa/bonsaiai/tree/main/samples/voice-agent)

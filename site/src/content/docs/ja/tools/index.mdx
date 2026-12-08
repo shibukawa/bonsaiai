@@ -12,12 +12,21 @@ import { Card, CardGrid } from "@astrojs/starlight/components";
 
 <CardGrid>
 <Card title="bonsaiai-chat" icon="comment">
-チャット、翻訳、コーディングエージェント、エディター向けのエージェント (ACP)、埋め込み検索、型の決まった判断。[詳しく](/bonsaiai/ja/tools/chat/)
+チャット、翻訳、絵や音声についての質問、埋め込み検索、型の決まった判断。[詳しく](/bonsaiai/ja/tools/chat/)
 
 ```sh
 bonsaiai-chat "Go について俳句を詠んで"
-bonsaiai-chat agent "go test が通るようにして"
+bonsaiai-chat -m translate "The cherry blossoms are in full bloom."
 bonsaiai-chat -m vision --image cat.jpg "これは何？"
+```
+</Card>
+<Card title="bonsaiai-agent" icon="pencil">
+小さなモデル向けのコーディングエージェント: ターミナルで、エディターで (ACP)、OpenCode で。[詳しく](/bonsaiai/ja/tools/agent/)
+
+```sh
+bonsaiai-agent "go test が通るようにして"
+bonsaiai-agent acp
+bonsaiai-agent opencode
 ```
 </Card>
 <Card title="bonsaiai-server" icon="laptop">
@@ -61,6 +70,6 @@ bonsaiai issue
 
 ## どのコマンドでも同じこと
 
-- `-m` には用途 (`chat`)、系統 (`gemma4`)、モデルの名前、Docker のイメージのようなタグ (`chat:e4b`、`chat:24g`) を書けます。
+- `-m` には用途 (`chat`)、系統 (`gemma4`)、モデルの名前、Docker のイメージのようなタグ (`plamo3translate:2b`、`chat:24g`) を書けます。
 - `コマンド models` で、モデルの一覧と、この機械で各名前が何を選ぶかが出ます。
-- 落とす前に大きさを見せて確かめます。`-y` (bonsaiai-chat では `--yes-download`) で聞かずに進みます。
+- 落とす前に大きさを見せて確かめます。`-y` (bonsaiai-chat、bonsaiai-agent、bonsaiai-server では `--yes-download`) で聞かずに進みます。

@@ -2,7 +2,7 @@
 title: bonsaiai
 description: The NPU's status, the model cache, the memory a model runs as, settings, the bonsaiaid service and a draft issue for a failed command.
 sidebar:
-  order: 5
+  order: 6
 ---
 
 The housekeeping command: what the NPU is doing, what the cache holds, how models are run on this machine, and help when something fails.
@@ -21,7 +21,7 @@ bonsaiai cache                        # where it is, what it holds, the disk's f
 bonsaiai cache ls                     # by model, least recently used first
 bonsaiai cache prune --max-size 100GB # remove the least recently used down to this size
 bonsaiai cache prune --older-than 30d -n   # show what would go, remove nothing
-bonsaiai cache clear 'Qwen*'          # remove these models (and Core AI's compiled programs of them)
+bonsaiai cache clear 'gpt-oss*'       # remove these models (and Core AI's compiled programs of them)
 ```
 
 ## Models
@@ -74,7 +74,7 @@ A model by name, for example a model too large for the machine, is removed in yo
 ```yaml
 version: 1
 models:
-  Qwen3.6-35B-A3B:
+  Qwen4-35B-A3B:
     remove: true   # takes too much memory here: no use, family or name picks it
 ```
 
@@ -89,6 +89,8 @@ bonsaiai service install     # a LaunchAgent on the Mac, systemd user units on L
 bonsaiai service status
 bonsaiai service restart
 ```
+
+Windows has no service yet: run `bonsaiaid serve` in a terminal of its own while you use the commands, or set `BONSAIAI_DAEMON=off` to run the models in each command's own process.
 
 ## When something fails
 
