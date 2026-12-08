@@ -503,7 +503,12 @@ func (p PushCmd) pushModel(ctx context.Context, tok string, who whoami, ns, hfCL
 	if !license(ctx, m, commit, dir) {
 		fmt.Fprintf(log, "%s: no license file in %s; the card links %s\n", m.Name, m.Repo, m.License.URL)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte(card(m, commit, man, upstream.gated())), 0o644); err != nil {
+	// the part of the card written by hand on Hugging Face stays
+	var keep string
+	if b, err := shared.HubRead(ctx, repo, "main", "README.md"); err == nil {
+		keep = kept(b)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte(card(m, commit, man, upstream.gated(), keep)), 0o644); err != nil {
 		return err
 	}
 
