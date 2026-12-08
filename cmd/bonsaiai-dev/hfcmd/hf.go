@@ -816,7 +816,7 @@ func checkPin(ctx context.Context, w io.Writer, m chat.Model, repo, target, pin 
 		var want shared.Entry
 		var ok bool
 		switch e.Kind {
-		case chat.TokbinKind, chat.StaticKind, chat.ExpertsKind, chat.NGramKind:
+		case chat.TokbinKind, chat.StaticKind, chat.ExpertsKind, chat.LowbitKind, chat.NGramKind:
 			want, ok = chat.HostWant(ctx, m, e)
 		case chat.CoreAIKind:
 			want, ok = chat.CoreAIWant(ctx, m, e.Recipe["export"])
