@@ -35,15 +35,15 @@ go run ./layers split picture.png --layers 4 --png parts/
 
 | モデル | Apple | AMD |
 |---|---|---|
-| Depth Anything 3 Base (深度) | 0.5 GB | 2.4 GB |
-| FLUX.2 klein 4B (層が隠していた部分) | 16 GB | 12.5 GB |
-| **合計** | **16.5 GB** | **14.9 GB** |
+| Depth Anything 3 Base (深度) | 2.0 GB | 2.4 GB |
+| FLUX.2 klein 4B (層が隠していた部分) | 7.9 GB | 16.0 GB |
+| **合計** | **9.9 GB** | **18.4 GB** |
 
-16 GB の機械の場合です。この機械の量は `layers models` が出します。Mac では FLUX.2 klein はチェックポイントで、ここで 2 つの書き出し (7.5 GB と、編集のプログラムの 4.1 GB) に変換し、どちらもその横に残ります。
+16 GB の機械の場合です。この機械の量は `layers models` が出します。大きさは各モデルの NPU 向けの変換のものです (models.yaml の `bytes`)。
 
 ## 要るもの
 
-- モデル: Depth Anything 3 Base (0.5 GB) と FLUX.2 klein 4B。
+- モデル: Depth Anything 3 Base と FLUX.2 klein 4B。
 - 1 層の描き足し: AMD の NPU で 1024×1024 が約 1 分 (3 層で 2 回描いて 2〜3 分半)、M3 で 512×512 が 39 秒、1024×1024 が 89 秒。
 - Apple の Neural Engine で参照から描くには、FLUX.2 klein の編集のプログラムが要ります。チェックポイント (16 GB のダウンロード) から変換し、最初の編集でコンパイルします (最大 1 時間ほど。prebuilt でなくす予定)。
 - 絵はモデルの大きさのうち形の一番近いもので描き、伸ばし戻します。PSD は層が文書と同じ大きさの 8 ビット RGB です。

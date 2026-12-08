@@ -17,8 +17,9 @@ import (
 // TranscribeRate is the samples a second Transcriber reads.
 const TranscribeRate = speechwire.TranscribeRate
 
-// Transcribe is the use of a model of speech to text (Whisper) for an app: a model, a family or
-// a use of the definitions ("transcribe", "whisper:large-v3-turbo").
+// Transcribe is the use of a model of speech to text (Cohere Transcribe, Whisper) for an app: a
+// model, a family or a use of the definitions ("transcribe", which picks Cohere Transcribe 2.0, or
+// "whisper:large-v3-turbo").
 func Transcribe(name string) ai.Use[*Transcriber] {
 	return ai.Define[*Transcriber](transcribeRole, name)
 }
@@ -44,11 +45,14 @@ var transcribeRole = &airole.Role{
 
 // TranscribeOptions are how speech is transcribed.
 type TranscribeOptions struct {
-	// Language is the speech's language code (ja, en, ...); "" finds it in each 30 seconds.
+	// Language is the speech's language code (ja, en, ...); "" lets the model find it (Whisper: in
+	// each 30 seconds). Cohere Transcribe takes its 14 languages and refuses another.
 	Language string
-	// Translate writes English text whatever the speech's language (Whisper's translate task).
+	// Translate writes English text whatever the speech's language (Whisper's translate task;
+	// Cohere Transcribe refuses it).
 	Translate bool
-	// MaxTokens is the most tokens of text per 30 seconds (0: as many as the model holds).
+	// MaxTokens is the most tokens of text per window (Whisper's 30 seconds, Cohere Transcribe's up
+	// to 35; 0: as many as the model holds).
 	MaxTokens int
 }
 
@@ -83,7 +87,8 @@ type Segment struct {
 	Text       string
 }
 
-// Transcriber turns speech into text (Whisper). It runs one request at a time; others wait.
+// Transcriber turns speech into text (Cohere Transcribe or Whisper). It runs one request at a
+// time; others wait.
 type Transcriber struct {
 	p airpc.Proxy[transcriberImpl]
 }

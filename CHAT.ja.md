@@ -6,7 +6,7 @@ LFM3-1.7B と PLaMo-Embedding-1B を Apple の Neural Engine だけで動かし�
 
 同じコマンドが Intel の NPU (Core Ultra) でも動きます。モデルは OpenVINO IR に変換され、NPU のドライバがコンパイルします。実機ではまだ試していません。[INSTALL_INTEL.ja.md](INSTALL_INTEL.ja.md) の 6 節を見てください。
 
-bonsaiai-chat はサブコマンドで使い分けます。`chat` (省略したときのもの。`bonsaiai-chat` だけなら端末で対話、`bonsaiai-chat "..."` ならその質問に答えて終わる)、`search` (4 節)、`list` です。コーディングエージェントは別のコマンド bonsaiai-agent です。`bonsaiai-agent "..."` で課題を実行し (7 節)、`bonsaiai-agent opencode` はモデルの上で OpenCode を動かし (6 節)、`bonsaiai-agent acp` はエディタ用のエージェントです (8 節)。`-m` とモデルは bonsaiai-chat と同じです。使うモデルは `-m` (`--model`) に名前で指定します。選べるモデルの名前と用途は `list` で出ます。
+bonsaiai-chat はサブコマンドで使い分けます。`chat` (省略したときのもの。`bonsaiai-chat` だけなら端末で対話、`bonsaiai-chat "..."` ならその質問に答えて終わる)、`search` (4 節)、`models` (`models list`、`models prepare`、`models download`) です。コーディングエージェントは別のコマンド bonsaiai-agent です。`bonsaiai-agent "..."` で課題を実行し (7 節)、`bonsaiai-agent opencode` はモデルの上で OpenCode を動かし (6 節)、`bonsaiai-agent acp` はエディタ用のエージェントです (8 節)。`-m` とモデルは bonsaiai-chat と同じです。使うモデルは `-m` (`--model`) に名前で指定します。選べるモデルの名前と用途は `models list` で出ます。
 
 ```bash
 go run ./cmd/bonsaiai-chat models
@@ -19,8 +19,8 @@ go run ./cmd/bonsaiai-chat models
 | `LFM3-Audio-2B` | chat | `tools`、`thinking`、`audio` | 音声を交えて対話する (1 節) | `/v1/chat/completions` |
 | `LFM3-Omni-2B` | chat | `tools`、`thinking`、`vision`、`audio` | 画像と音声を交えて対話する (1 節) | `/v1/chat/completions` |
 | `gemma-4-E2B-it` | chat | `tools`、`thinking` | 対話する (1 節) | `/v1/chat/completions` |
-| `gemma-4-E4B-it` | chat | `tools`、`thinking` | 対話する (1 節) | `/v1/chat/completions` |
-| `Qwen3.5-4B` | chat | `tools`、`thinking` | 対話する (1 節) | `/v1/chat/completions` |
+| `gpt-oss-20b` | chat | `tools`、`thinking` | 対話する (1 節) | `/v1/chat/completions` |
+| `Qwen4-35B-A3B` | chat | `tools`、`thinking` | 対話する (1 節) | `/v1/chat/completions` |
 | `plamo-embedding-1b` | embedding | `query` | 埋め込みで文を検索する (4 節) | `/v1/embeddings` |
 | `bekko-static-embedding-v1` | embedding | | CPU で埋め込みを作って文を検索する、40 言語 (4 節) | `/v1/embeddings` |
 
@@ -29,13 +29,13 @@ go run ./cmd/bonsaiai-chat models
 | 機能 | |
 |---|---|
 | `tools` | リクエストが示す道具を呼び出す (`tools`、`tool_calls`)。OpenCode のようなエージェントから動かせる (6 節)。LFM3-1.7B はテキストだけだが、小さく速いのでエージェントの裏で動かしやすい |
-| `thinking` | 答える前に考える (`reasoning_content`)。`--think` と `reasoning_effort` で切り替える |
+| `thinking` | 答える前に考える (`reasoning_content`)。`--[no-]think` と `reasoning_effort` で切り替える |
 | `query` | 検索の問いと検索される文書とを別々に埋め込む (`input_type`、4 節) |
 | `vision` | ユーザーのメッセージの画像 (`image_url`) を読む。対話では `/image FILE` |
 | `audio` | ユーザーのメッセージの音声 (`input_audio`、WAV) を読む。対話では `/audio FILE.wav` |
 
-- ターミナルで動かすのは `-m` に指定した 1 つのモデルです。チャットのモデルは `chat` と `agent`、埋め込みモデルは `search` で使います。`bonsaiai-server` はいくつでも動かせ (例 `-m LFM3-1.7B,plamo-embedding-1b`)、ほかのモデルも一覧に出します ([SERVER.ja.md](SERVER.ja.md))
-- 用途かファミリーの名前を書くと、機械のメモリに合うモデルを [MODEL.ja.md](MODEL.ja.md) の表のとおりに選びます。`-m translate` は 8 GB の機械で PLaMo 3 Translate 0.8B、16 GB 以上で 8B です (M1 では 8B が遅すぎるので 2B)。`-m chat` は 8 GB で LFM3-1.7B、16 GB で Gemma 4 E2B、24 GB 以上で E4B です。Docker のイメージのようにタグで決めることもできます。タグはモデルの大きさ (`-m plamo3translate:2b`、`-m gemma4:e4b`、`-m chat:e4b`) か、機械のメモリ、つまり MODEL.ja.md の表の列 (`-m chat:24g` は 24 GB の機械で動かすもの、`-m plamo3translate:8g`) です。用途は `chat` (`code`、`agent`)、`vision`、`audio`、`translate`、`embedding` (`embed`、`search`) です。ファミリーとタグ、この機械でどれが選ばれるかは `bonsaiai-chat models list` に出ます。ダウンロードと変換は選ばれたモデルの分だけです。`BONSAIAI_MEMORY=24` で 24 GB の機械と同じに選びます。API のリクエストの `model` も同じ書き方ができます
+- ターミナルで動かすのは `-m` に指定した 1 つのモデルです。チャットのモデルは `chat` (と `bonsaiai-agent`)、埋め込みモデルは `search` で使います。`bonsaiai-server` はいくつでも動かせ (例 `-m LFM3-1.7B,plamo-embedding-1b`)、ほかのモデルも一覧に出します ([SERVER.ja.md](SERVER.ja.md))
+- 用途かファミリーの名前を書くと、機械のメモリに合うモデルを [MODEL.ja.md](MODEL.ja.md) の表のとおりに選びます。`-m translate` は 8 GB と 16 GB の機械で PLaMo 3 Translate 0.8B、24 GB 以上で 8B です (M1 では 8B が遅すぎるので 2B)。`-m chat` は 8 GB で LFM3-1.7B、16 GB 以上で Gemma 4 E2B です。Docker のイメージのようにタグで決めることもできます。タグはモデルの大きさ (`-m plamo3translate:2b`、`-m gemma4:e2b`、`-m chat:e2b`) か、機械のメモリ、つまり MODEL.ja.md の表の列 (`-m chat:24g` は 24 GB の機械で動かすもの、`-m plamo3translate:8g`) です。用途は `chat` (`code`、`agent`)、`vision`、`audio`、`translate`、`embedding` (`embed`、`search`) です。ファミリーとタグ、この機械でどれが選ばれるかは `bonsaiai-chat models list` に出ます。ダウンロードと変換は選ばれたモデルの分だけです。`BONSAIAI_MEMORY=24` で 24 GB の機械と同じに選びます。API のリクエストの `model` も同じ書き方ができます
 - モデル、用途、選ばれるモデルは、BonsaiAI に組み込まれた [models.yaml](models.yaml) から来ます。自分のファイル `~/.config/bonsaiai/models.yaml` (Windows は `%LOCALAPPDATA%\bonsaiai\models.yaml`。`BONSAIAI_MODELS` と `--models FILE` も) に差分だけを書くと、それに重ねて読みます。自分のモデル (`extends:` で別のモデルの欄を引き継ぐ、`from: hf:OWNER/NAME@REVISION`)、用途の列 (`categories: translate: picks: [{machine: 8, model: ...}]`)、あるモデルが選ばれるところで別のモデルを動かすエイリアス (`aliases: plamo-3-translate-0.8b: my-distill`) が書けます。読んだファイルとエイリアスは `bonsaiai-chat models list` に出ます (docs/model-table.md)
 - 取得元: Hugging Face より先に (または代わりに) 共有の場所からモデルを取れます。環境変数か `.env` (カレントディレクトリ、`~/.config/bonsaiai/`、`/etc/bonsaiai/`) に URL で書きます: `BONSAIAI_MODEL_SOURCE=file:///mnt/nas/bonsaiai?writeback=true` (マウントしたフォルダ)、`BONSAIAI_MODEL_SOURCE_1=https://USER:PASSWORD@nas:5006/bonsaiai` (WebDAV。読むだけならどの HTTP サーバーでも)、`BONSAIAI_MODEL_SOURCE_2=s3://models/bonsaiai?endpoint=http://rustfs.lab:9000&profile=rustfs`。番号の順に探します。`?writeback=true` を付けると、手元で落としたものと変換したものをそこへ置き、次の機械はどちらも要りません。`BONSAIAI_MODEL_HUGGING_FACE=false` で Hugging Face に出ません。取得元には `original/OWNER/NAME/` (コミットとファイルの sha256 を書いた `bonsaiai-lock.json` と一緒に) と `converted/` があり、`bonsaiai-dev sources update` で Hugging Face の新しいコミットに移します (docs/cache-sharing-design.md 7 節)。`sha256: {config.json: ...}` を書くと、どこから取ってもそのファイルを確かめます
 - 名前の大文字と小文字は区別せず、一覧のリポジトリ名でも指定できます。一覧にない Hugging Face のリポジトリも `-m OWNER/NAME` で指定でき、bonsaiai-chat が動かせる構造 (チャットは LFM3、埋め込みは PLaMo のエンコーダ) なら `config.json` から用途を判断します
@@ -67,7 +67,7 @@ go run ./cmd/bonsaiai-chat -m translate "桜が満開です。"
   | コマンド | すること |
   |---|---|
   | `/model` | チャットのモデルの一覧から選びます (↑ ↓ と Enter。Esc は今のモデルのまま)。1 モデル 1 行で、80 桁の端末に収まります: 動かすときのメモリ (`MEM`)、読み込む前にダウンロードする大きさ (`DL`。手元にあれば `ready`、なければ `7.5G` のような大きさ)、ディスクに置く大きさ (`DISK`)、機能。色の出る端末では、機能を色分けしたタグにします (`vision` は緑、`audio` は黄)。87 桁以上なら背景色つき、それより狭ければ色つきの語です |
-  | `/model NAME` | NAME を読み込みます。名前は `--model` と同じ書き方です (`/model gemma4:e4b`、`/model translate`) |
+  | `/model NAME` | NAME を読み込みます。名前は `--model` と同じ書き方です (`/model gemma4:e2b`、`/model translate`) |
   | `/reset` (`/clear`、`/new`) | 会話を消します |
   | `/retry` (`/regen`) | 最後のメッセージにもう一度答えます。`/model` の後なら、替えたモデルが答えます |
   | `/system [TEXT]` | システムメッセージを表示します。TEXT を書くとそれに替えて会話を消します (`/system none` でなしにします) |
@@ -76,7 +76,7 @@ go run ./cmd/bonsaiai-chat -m translate "桜が満開です。"
   | `/exit` (`/quit`、`/bye`) | 終わります |
 
   `/model` は、新しいモデルの用意ができてから、読み込む前に今のモデルを手放します。2 つが同時にメモリに載ることはありません。手元にないモデルは、大きさを出して `Download it? [y/N]` と聞いてからダウンロードします。新しいモデルを読み込めなかったときは、前のモデルを読み込み直します。会話は新しいモデルで続きます。どちらかが翻訳のモデルのときと、新しいモデルが読めない画像や音声が会話にあるときは、会話を始め直します。コマンドラインのフラグ (`--context`、`--memory` など) は替えたモデルにも効きます。最初のモデルのために手で作ったファイル (`--package`、`--tokenizer` など) は効きません。コマンドの打ち間違い (`/modle`) は、そう伝えるだけでモデルには送りません。それ以外の行はメッセージです。パスで始まる行 (`/tmp is full`) もメッセージです
-- 起動のとき、手元にないモデルは、ダウンロードを始める前に大きさを出します (`gemma-4-E4B-it is not here yet: about 7.5 GB to download, 8.1 GB kept on the disk`。全部のモデルの大きさは `bonsaiai-chat models list` に出ます)。用意している間は、この 2 つが同時にディスクに載ります
+- 起動のとき、手元にないモデルは、ダウンロードを始める前に大きさを出します (全部のモデルの大きさは `bonsaiai-chat models list` に出ます)。用意している間は、この 2 つが同時にディスクに載ります
 - 入力はシェルのように編集できます: ↑ ↓ (Ctrl-P、Ctrl-N) で前に打ったものを出し (`~/Library/Caches/bonsaiai/history/chat` に 1000 件まで残り、次の起動でも出せる)、← → と Home、End、Ctrl-A、Ctrl-E、Ctrl-K、Ctrl-U、Ctrl-W が使えます。日本語は 2 桁幅で扱います。貼り付けた複数行はそのまま 1 つの入力になり、改行は `⏎` と表示します。入力中の Ctrl-C は行を消し、空の行での Ctrl-C は終了です
 - AMD の NPU では、書き出しが手元になければ、ほかの NPU と同じく初回に用意します: チェックポイントを落とし、IRON で書き出します (`tools/amd/iron_export_lm.py`、書き出し方は model-recipes.yaml の `amd`)。行き先は `~/models/NAME.amd-npu2-q4`。IRON の環境 (INSTALL_AMD.ja.md の 2) が要り、`BONSAIAI_IRON_ENV` (仮想環境か、それを整えるスクリプト) か PATH の python3 で探します。なければ、何を入れればよいかを言って止まります。`bonsaiai-chat models list` の RUNS FROM の列に、モデルごとの書き出しが出ます
 - 読み込みの表示や説明は灰色で出し、Neural Engine に全部載ったら `all on the NPU` を緑、載らなかったら `NOT all on the NPU` を赤で出します。端末でないときと `NO_COLOR` を設定したときは色を付けません (`bonsaiai-agent` も同じ)。AMD の NPU でも書き出しの部分 (`decode`、`prompt`) ごとに `all on the NPU` と出し、ホストで動くステップ (Qwen3.6 のプロンプトの専門家) があれば `NOT all on the NPU` と出します
@@ -98,7 +98,7 @@ go run ./cmd/bonsaiai-chat -m LFM3-VL-2B
 - 返答は文字です。LFM3-Audio の音声出力は `bonsaiai-audio tts` (5 節)
 - ほかの画像の大きさやクリップの長さを使うには、エンコーダを自分で変換して `--package`、`--vision`、`--audio-encoder` で渡します (5 節)
 
-### Gemma 4 E2B と E4B を使う
+### Gemma 4 E2B を使う
 
 `-m gemma-4-E2B-it` で Google の Gemma 4 E2B (指示調整版) を使えます。手順は同じで、`~/Library/Caches/bonsaiai/original/google/gemma-4-E2B-it` に `model.safetensors` (10.2 GB。音声と画像の部分も入っているが、変換するのはテキストだけ) を落とし (変換したものを持つ取得元 (docs/cache-sharing.ja.md) があれば、代わりに書き出しと表の 4.9 GB を落とし、変換はしません)、8 トークンと 64 トークンのプログラムを 6 ビットの表 (lut6) で、LFM3-1.7B と同じく全注意の層の前後で分けて変換します (`gemma4-lut6-p8192-c131072-q8.parts.json` と `-q128-last`。それぞれ 8 部分で約 1.6 GiB と、重みのない注意のプログラム 1 つ。プロンプトは 1 回 128 トークンで読み、KV を共有する後ろの 20 層は最後のトークンの行だけを計算するので、16K で 27.8 → 13 秒、64K で 205 → 95 秒 ([docs/design/apple-neural-engine.ja.md](docs/design/apple-neural-engine.ja.md))。11 月 6 日までの `-q64` は消して構いません)。初回の変換は M3 で約 3 分、コンパイルも約 3 分で、2 回目からの起動は 2 秒ほどです (分けない 2 部分のプログラムは、Neural Engine のコンパイルのキャッシュに残らず毎回 50〜100 秒かかっていました。[docs/design/llm-models.ja.md](docs/design/llm-models.ja.md)、[docs/design/apple-coreml.ja.md](docs/design/apple-coreml.ja.md)、[docs/design/llm-engine.ja.md](docs/design/llm-engine.ja.md))。2026 年 11 月 4 日までの `gemma4-lut6-c16320-*` と、それより前の `gemma4-c16320-*` はもう読まれないので消して構いません。
 
@@ -110,7 +110,6 @@ go run ./cmd/bonsaiai-chat -m gemma-4-E2B-it
 - 層ごとの埋め込みの表 (4.7 GB) はホストに置き、トークンごとに 1 行 (17.5 KB) を読みます
 - 文脈はモデルの上限の 131072 トークンです。全注意の 7 層のうち 4 層は層 14 の鍵と値を使うので、bonsaiai-chat が持つキャッシュは 3 層分で、1 トークン 6 KiB (131072 で 0.75 GiB) ずつ会話とともに増えます。M3 の実測 ([docs/design/llm-engine.ja.md](docs/design/llm-engine.ja.md)): 短い質問の生成は 23.6〜36.0 tokens/s (分けない文脈 16320 のプログラムは同じ答えで 13.3〜28.2)。81,691 トークンのプロンプトを 299 秒 (273 tokens/s) で読み、先頭に置いた合言葉を正しく答え、その長さで 1 トークン 96.7 ms。そのときのプロセスのメモリ (footprint) は 1.1 GB。16K、64K、125K でも合言葉を正しく答え、読み込みは 27 秒、224 秒、709 秒、その長さでの生成は 23.9、82.4、119.5 ms/token、メモリは 0.7、1.2、2.4 GB。これは全部の鍵を読んだときで、2 段の注意 (`--sparse`、既定) では 64K と 125K の読み込みが 204 秒と 521 秒、生成が 73.9 と 92.4 ms/token で、どちらも正しく答えました ([docs/design/llm-engine.ja.md](docs/design/llm-engine.ja.md))
 - Gemma 4 は 4 ビットの表 (lut4) では損失が大きく (富士山の高さや『こころ』の作者を誤る)、6 ビットを既定にしています。`--package` で自分で変換したものを使うときは `bonsaiai-dev convert` の `-format` を省けば lut6 になります。詳細は [docs/design/llm-models.ja.md](docs/design/llm-models.ja.md)
-- `-m gemma-4-E4B-it` で一回り大きい E4B (ダウンロード 16.0 GB、変換したものを持つ取得元からなら 7.7 GB、幅 2560 の 42 層) を同じ手順で使えます。E2B より遅くなります。文脈は同じく 131072 で、キャッシュは 1 トークン 16 KiB (131072 で 2 GiB)。生成用と読み込み用のプログラム 2 本 (6.5 GiB) は Neural Engine のコンパイルのキャッシュ (約 4 GiB) に収まらないので、生成用の 1 本 (1 回 8 トークン) だけを変換して読み込み、プロンプトもそれで読みます (`--prefill auto`)。M3 で 2 回目からの起動は 4 秒ほど、短い質問の生成は 13〜16 tokens/s。代わりに長いプロンプトの読み込みは 2 本のときの 4.4 倍かかります (16K で 183 秒、2 本なら 42 秒)。`--prefill on` で 2 本にできますが、起動は毎回 80 秒前後、質問ごとに 1〜3 秒の切り替えがかかります。125K の合言葉は (2 本で) 正しく答えましたが、スワップが 14 GB に達しました ([docs/design/llm-engine.ja.md](docs/design/llm-engine.ja.md))。1 本で 2 段の注意 (既定) のときも 64K と 125K の合言葉を答え、その長さの 1 回の呼び出しは 217 ms と 276 ms ですが、読み込みは 21 分と 56 分かかります。16 GB の機械では E2B を勧めます。12B 以上の Gemma 4 は別のアーキテクチャで、bonsaiai-chat では動きません
 
 ### PLaMo 3 Translate で訳す
 
@@ -141,12 +140,12 @@ curl -s localhost:8080/v1/chat/completions -H 'Content-Type: application/json' -
 | `-m`、`--model NAME` | `LFM3-1.7B` (`search` は `embedding`) | 動かすモデル: `bonsaiai-chat models` の名前、用途やファミリー (`translate`、`plamo3translate`、`plamo3translate:2b`)、リポジトリ `OWNER/NAME`、書き出したディレクトリ (`/`、`.`、`~` で始まるもの。AMD の NPU では `tools/amd/iron_export_lm.py` の書き出し)。`opencode` はカンマ区切りでいくつでも |
 | `--listen ADDR` | 30000 番からの空きポート | `opencode`: 立てるサーバーのアドレス |
 | `--image FILE`、`--audio FILE.wav` | なし | 引数に質問を書いた `chat`: 一緒に送る画像か音声 |
-| `--think` | `true` | 答える前に考えさせる |
+| `--[no-]think` | `true` | 答える前に考えさせる |
 | `--think-budget N` | `1024` | 考えるトークン数の上限。超えたら答えに移らせる (0 は無制限) |
-| `--tier A,B` | モデルの定義、なければ `auto` | `--context` より短いキャッシュ。会話はプロンプトが収まる最も短いもので始まり、伸びたら長いものへ移る (1 ステップの費用は、使った量ではなくキャッシュの容量に比例する)。空で無し。`auto` は 4 ビットの表のモデルなら `4096`、6 と 8 ビットなら無し: Neural Engine はコンパイルしたプログラムを約 4 GiB の独自のキャッシュに持ち、lut6 の LFM3-1.7B のプログラム 4 本 (4.8 GiB) は互いに追い出し合って起動のたびにどれかをコンパイルし直す (4 回続けて起動して 110、92、77、62 秒)。2 本の 2.4 GiB なら残り、起動は 3 秒。Core AI (macOS 27) で注意で分けるモデル (`--paged`) の `auto` は別で、重みの 2 倍が 2.5 GiB に収まるモデル (LFM3-1.7B、Qwen3-0.6B) は、会話の短いうちだけ注意をプログラムの中に持つ 1 本 (LFM3-1.7B はキャッシュ 2048) で動く (M3 で 8 % 速い)。M1 ではその 1 本の方が遅いので持たない (LFM3-1.7B 33.6 → 39.9 トークン/秒、[docs/design/apple-coreai.ja.md](docs/design/apple-coreai.ja.md))。8 GB の機械では、LFM3-1.7B と Qwen3.5-0.8B は既定でこの 1 本を持たない (models.yaml の `tier: none`。重みをもう 1 組持つので、LFM3-1.7B は 1.7 GB が 3.1 GB になる。`--tier auto` で持つ。[memory-and-power](docs/design/memory-and-power.ja.md))。窓の長いモデル (PLaMo 3: 窓 2048) は、代わりに文脈 512 のプログラムで始め、512 トークンを越えたらモデルの文脈のプログラムに移る (PLaMo 3 Translate 2B は M1 で 12.9 → 19.0 トークン/秒、訳文は同じ。[llm-engine](docs/design/llm-engine.ja.md))。`none` で無し |
-| `--draft N` | `8` | 生成するプログラムの 1 回のトークン数: 本物 1 つと推測 N-1 個をまとめて確かめる (投機的デコード、3 節)。`0` か `1` で 1 回 1 トークン。AMD の NPU では、`--verify 3` で書き出したものは 1 回に推測 2 つを確かめる (今は Qwen3.5) が、当たりそうな推測だけ確かめる。`BONSAIAI_DEV=iron.lookup.cost` で確認の費用を設定し、`BONSAIAI_DEV=iron.lookup.trace=FILE` で判断を記録する。`BONSAIAI_DEV=iron.drafts=0` で下書きを使わない |
-| `--mtp auto\|off` | `auto` | `auto`: チェックポイントに複数トークン予測の層 (Qwen3.5 の `mtp.`) があれば、その層の推測も使う (多くて 2 つ、`BONSAIAI_DEV=mtp.drafts` で変えられる)。`off`: プロンプトからの推測だけ |
-| `--prefill auto` | `auto` | 生成用のほかに、1 回 64 トークンでプロンプトを読むプログラムを持つか。`auto` は持つが、2 本の重みが Neural Engine のコンパイルのキャッシュ (約 4 GiB) を超えるなら持たず (Gemma 4 E4B)、生成用のプログラムがプロンプトも読む (長いプロンプトは遅い)。`on` で常に持ち、`off` で持たない |
+| `--tier A,B` | モデルの定義、なければ `auto` | `--context` より短いキャッシュ。会話はプロンプトが収まる最も短いもので始まり、伸びたら長いものへ移る (1 ステップの費用は、使った量ではなくキャッシュの容量に比例する)。空で無し。`auto` は 4 ビットの表のモデルなら `4096`、6 と 8 ビットなら無し: Neural Engine はコンパイルしたプログラムを約 4 GiB の独自のキャッシュに持ち、lut6 の LFM3-1.7B のプログラム 4 本 (4.8 GiB) は互いに追い出し合って起動のたびにどれかをコンパイルし直す (4 回続けて起動して 110、92、77、62 秒)。2 本の 2.4 GiB なら残り、起動は 3 秒。Core AI (macOS 27) で注意で分けるモデル (`--paged`) の `auto` は別で、重みの 2 倍が 2.5 GiB に収まるモデル (LFM3-1.7B) は、会話の短いうちだけ注意をプログラムの中に持つ 1 本 (LFM3-1.7B はキャッシュ 2048) で動く (M3 で 8 % 速い)。M1 ではその 1 本の方が遅いので持たない (LFM3-1.7B 33.6 → 39.9 トークン/秒、[docs/design/apple-coreai.ja.md](docs/design/apple-coreai.ja.md))。8 GB の機械では、LFM3-1.7B は既定でこの 1 本を持たない (models.yaml の `tier: none`。重みをもう 1 組持つので、LFM3-1.7B は 1.7 GB が 3.1 GB になる。`--tier auto` で持つ。[memory-and-power](docs/design/memory-and-power.ja.md))。窓の長いモデル (PLaMo 3: 窓 2048) は、代わりに文脈 512 のプログラムで始め、512 トークンを越えたらモデルの文脈のプログラムに移る (PLaMo 3 Translate 2B は M1 で 12.9 → 19.0 トークン/秒、訳文は同じ。[llm-engine](docs/design/llm-engine.ja.md))。`none` で無し |
+| `--draft N` | `8` | 生成するプログラムの 1 回のトークン数: 本物 1 つと推測 N-1 個をまとめて確かめる (投機的デコード、3 節)。`0` か `1` で 1 回 1 トークン。AMD の NPU では、`--verify 3` で書き出したものは 1 回に推測 2 つを確かめる が、当たりそうな推測だけ確かめる。`BONSAIAI_DEV=iron.lookup.cost` で確認の費用を設定し、`BONSAIAI_DEV=iron.lookup.trace=FILE` で判断を記録する。`BONSAIAI_DEV=iron.drafts=0` で下書きを使わない |
+| `--mtp auto\|off` | `auto` | `auto`: チェックポイントに複数トークン予測の層 (Qwen4 の `mtp.`) があれば、その層の推測も使う (多くて 2 つ、`BONSAIAI_DEV=mtp.drafts` で変えられる)。`off`: プロンプトからの推測だけ |
+| `--prefill auto` | `auto` | 生成用のほかに、1 回 64 トークンでプロンプトを読むプログラムを持つか。`auto` は持つが、2 本の重みが Neural Engine のコンパイルのキャッシュ (約 4 GiB) を超えるなら持たず、生成用のプログラムがプロンプトも読む (長いプロンプトは遅い)。`on` で常に持ち、`off` で持たない |
 | `--memory GB` | 選んだメモリ (`bonsaiai memory`)、なければ `BONSAIAI_MEMORY`、なければ機械のメモリ | モデルを、メモリ GB の機械のように動かす (下の「メモリの小さい形で動かす」)。16 GB の Mac で `--memory 8` なら、ほかのプログラムと一緒に動かせるよう 8 GB の形で動かす。そのモデルのメモリとして残り、どのコマンドも守る |
 | `--prompt-cache DIR` | コンパイルキャッシュの `prompts` | 読んだプロンプトをディスクに残し、起動し直した後も、先頭が同じプロンプト (エージェントの system と道具) を読み直さない (3 節)。`off` で無し |
 | `--system TEXT` | なし | 対話の system メッセージ (翻訳モデルでは参考文脈) |
@@ -156,8 +155,8 @@ curl -s localhost:8080/v1/chat/completions -H 'Content-Type: application/json' -
 | `-n N` | `0` | 1 つの答えの最大トークン数 (0 は文脈が尽きるまで) |
 | `--temp`、`--top-k`、`--top-p`、`--rep` | `0.1`、`50`、`0`、`1.05` | サンプリング (温度、上位 k、上位 p、答えの中の繰り返しの罰則) |
 | `--seed` | `0` | サンプリングの seed。どの答えにも同じものを使う。0 なら答えごとに引き、答えの後に (`seed N`) と出す |
-| `--context N` | `0` | プロンプトと答えを合わせた最大トークン数。`0` は、注意で分けたモデル (`--paged`) ならモデルの上限 (LFM3-1.7B と Qwen3.5 は 262144、LFM3-VL、Audio、Omni は 128000、Gemma 4 は 131072)、それ以外は 16320。変えると、その長さで変換し直す。分けないモデルで 16320 を超えるとキャッシュを塊に分ける |
-| `--paged N` | `0` | 全注意の層でモデルを分け、bonsaiai-chat が持つキャッシュに対して N トークンの塊ごとに注意を計算する。1 ステップの費用が `--context` ではなく会話の長さに比例し、キャッシュのメモリも会話とともに増える (LFM3-1.7B で 1 トークン 12 KiB、262144 で 3 GiB。メモリの 4 分の 1 を超えるなら文脈を縮める)。`0` はモデルが許すとき 8192 (LFM3 とその VL、Audio、Omni、Gemma 4、Qwen3.5。Neural Engine でも Intel の NPU でも)、`-1` で分けない (そのとき `--tier` が効く) |
+| `--context N` | `0` | プロンプトと答えを合わせた最大トークン数。`0` は、注意で分けたモデル (`--paged`) ならモデルの上限 (LFM3-1.7B は 262144、LFM3-VL、Audio、Omni は 128000、Gemma 4 は 131072)、それ以外は 16320。変えると、その長さで変換し直す。分けないモデルで 16320 を超えるとキャッシュを塊に分ける |
+| `--paged N` | `0` | 全注意の層でモデルを分け、bonsaiai-chat が持つキャッシュに対して N トークンの塊ごとに注意を計算する。1 ステップの費用が `--context` ではなく会話の長さに比例し、キャッシュのメモリも会話とともに増える (LFM3-1.7B で 1 トークン 12 KiB、262144 で 3 GiB。メモリの 4 分の 1 を超えるなら文脈を縮める)。`0` はモデルが許すとき 8192 (LFM3 とその VL、Audio、Omni、Gemma 4。Neural Engine でも Intel の NPU でも)、`-1` で分けない (そのとき `--tier` が効く) |
 | `--sparse` | `true` | 注意で分けたモデル (`--paged`) で会話が約 48K を超えたら、1 回の呼び出しで鍵 16384 (プロンプトを読むときは 32768) だけを正確に読み (その呼び出しにとって重い 8 トークンのバケット、最後の 512、最初の 4)、ほかのバケットは鍵と値の平均 1 つで読む。128K 以上で呼び出しが数分の 1 になる ([docs/design/llm-engine.ja.md](docs/design/llm-engine.ja.md))。`false` で毎回キャッシュ全体を読む |
 | `--package A,B` | なし | `bonsaiai-dev convert` で自分で変換したチャットのプログラムを使う (5 節) |
 | `--dump DIR` | なし | サーバーで、要求、プロンプト、生成した文を要求ごとに保存する |
@@ -166,7 +165,7 @@ curl -s localhost:8080/v1/chat/completions -H 'Content-Type: application/json' -
 
 `--think` から `--context` まで、`--package`、`--config`、`--weights`、`--tokenizer` はチャットのモデルの、`--embed-` で始まるものは埋め込みモデルのフラグです。`--package` とその仲間 (と `--embed-package`) は、`-m` にその用途のモデルが 1 つのときだけ使えます。
 
-**メモリの小さい形で動かす**: モデルをメモリいくつの機械でどう動かすか (短い会話用の 1 本を持つか、プロンプト用のプログラムを持つか) は、調べた結果として models.yaml に書いてあり (`variants`)、bonsaiai-chat は機械のメモリで選びます。8 GB の機械では、LFM3-1.7B と Qwen3.5-0.8B は短い会話用の 1 本を持たず (`tier: none`)、Qwen3-1.7B は生成のプログラムがプロンプトも読みます (`prefill: off`)。
+**メモリの小さい形で動かす**: モデルをメモリいくつの機械でどう動かすか (短い会話用の 1 本を持つか、プロンプト用のプログラムを持つか) は、調べた結果として models.yaml に書いてあり (`variants`)、bonsaiai-chat は機械のメモリで選びます。8 GB の機械では、LFM3-1.7B は短い会話用の 1 本を持ちません (`tier: none`)。
 
 - メモリの多い機械でも、ほかのプログラムと一緒に動かしたいときは `--memory 8` (またはメモリのタグ: `lfm3:8g`) で 8 GB の形で動かせます。モデルの用意ができた時点で、そのメモリがモデル管理の設定 (`~/.config/bonsaiai/run.json`) に残り、次からはフラグなしでも、bonsaiai-chat 以外のコマンドでも 8 GB の形で動きます (起動のときに `LFM3-1.7B: runs as on a machine of 8 GB, as chosen …` と出ます)。`bonsaiai memory LFM3-1.7B 8` でも同じで、`bonsaiai memory` で見て、`bonsaiai memory LFM3-1.7B --forget` で忘れます ([docs/cache-sharing-design.md](docs/cache-sharing-design.md) 7.8)
 - 優先の順は、その実行のメモリのタグか `--memory`、選んだメモリ、`BONSAIAI_MEMORY`、機械のメモリです
@@ -382,7 +381,7 @@ go run ./cmd/bonsaiai-agent
 }
 ```
 
-- フラグは `agent` と同じです (課題、`-C`、`--session` を除く)。セッションはエディタが渡すディレクトリの中で働き、そのディレクトリの `AGENTS.md` とメモを使います。どのセッションも 1 つのチャットモデルで動き、モデルはエディタの起動中に読み込みます。最初のセッションはそれを待ちます。手元にないモデルは確認せずにダウンロードし (標準入力はエディタのものなので)、何が要るかはログに書きます
+- フラグは `bonsaiai-agent` と同じです (課題、`-C`、`--session` を除く)。セッションはエディタが渡すディレクトリの中で働き、そのディレクトリの `AGENTS.md` とメモを使います。どのセッションも 1 つのチャットモデルで動き、モデルはエディタの起動中に読み込みます。最初のセッションはそれを待ちます。手元にないモデルは確認せずにダウンロードし (標準入力はエディタのものなので)、何が要るかはログに書きます
 - モデルの思考と答えはエディタのパネルに流れ、道具の呼び出しはそれぞれ種類 (read、edit、execute、search、fetch) とファイル付きの tool call として出て、モデルに伝えた結果とともに completed か failed で終わります。edit と write は差分を見せます
 - セッションごとにモードがあり、エディタで選びます。`ask` (既定) はコマンドの実行とファイルの変更の前に毎回確認します (許可、常に許可 (そのセッションの間。コマンドならそのコマンド、edit と write ならどのファイルでも)、拒否)。`edit` はファイルの変更を確認せず、コマンドの前だけ確認します。`yes` は何も確認しません (`--yes` で既定にする)。`--allow` に合うコマンドはどのモードでも確認せずに実行し、7 節の閉じ込めはどのモードでも効きます
 - エディタで止めると (session/cancel) 課題が止まり、会話はプロンプトの前に戻ります

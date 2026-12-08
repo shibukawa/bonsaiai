@@ -6,10 +6,10 @@ Small apps built on BonsaiAI's [`ai`](../USAGE_LIBRARY.md) package: each declare
 
 | Sample | What it does | Models | Download (Apple / AMD) |
 |---|---|---|---|
-| [interpreter](interpreter/README.md) | Interprets speech, from the microphone or a recording, into speech in another language | Whisper, PLaMo 3 Translate, LFM3-Audio TTS | 11.4 GB / 6.6 GB |
-| [voice-agent](voice-agent/README.md) | A small voice assistant called by its name: the time, timers, the weather, the news, Wikipedia | Whisper, LFM3-1.7B, LFM3-Audio TTS | 7.5 GB / - |
-| [parallax](parallax/README.md) | Shows a picture as if it were deep, turning with your head before the camera | Depth Anything 3, YuNet, FLUX.2 klein | 16.5 GB / 14.9 GB |
-| [layers](layers/README.md) | Parts a picture into layers by depth, draws what each layer hid, and writes a Photoshop document | Depth Anything 3, FLUX.2 klein | 16.5 GB / 14.9 GB |
+| [interpreter](interpreter/README.md) | Interprets speech, from the microphone or a recording, into speech in another language | Cohere Transcribe 2.0, PLaMo 3 Translate, LFM3-Audio TTS | 8.1 GB / 8.9 GB |
+| [voice-agent](voice-agent/README.md) | A small voice assistant called by its name: the time, timers, the weather, the news, Wikipedia | Cohere Transcribe 2.0, LFM3-1.7B, Supertonic 3 | 6.0 GB / - |
+| [parallax](parallax/README.md) | Shows a picture as if it were deep, turning with your head before the camera | Depth Anything 3, YuNet, FLUX.2 klein | 9.9 GB / 18.4 GB |
+| [layers](layers/README.md) | Parts a picture into layers by depth, draws what each layer hid, and writes a Photoshop document | Depth Anything 3, FLUX.2 klein | 9.9 GB / 18.4 GB |
 
 The downloads are for a machine of 16 GB (the models are picked by the machine's memory) and are made once: the models stay in BonsaiAI's cache, shared by the samples and the commands. `go run ./SAMPLE models` prints what this machine would download. parallax and layers share their models: running both downloads no more than one.
 

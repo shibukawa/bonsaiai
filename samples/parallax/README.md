@@ -43,16 +43,16 @@ Pictures with clear layers work best: a figure before a landscape, things at sev
 
 | Model | Apple | AMD |
 |---|---|---|
-| YuNet (faces) | 0.2 MB | 0.2 MB |
-| Depth Anything 3 Base (depth) | 0.5 GB | 2.4 GB |
-| FLUX.2 klein 4B (what a layer hid) | 16 GB | 12.5 GB |
-| **Total** | **16.5 GB** | **14.9 GB** |
+| YuNet (faces) | 0.3 MB | 0.8 MB |
+| Depth Anything 3 Base (depth) | 2.0 GB | 2.4 GB |
+| FLUX.2 klein 4B (what a layer hid) | 7.9 GB | 16.0 GB |
+| **Total** | **9.9 GB** | **18.4 GB** |
 
-For a machine of 16 GB; `parallax models` prints this machine's. On a Mac FLUX.2 klein is its checkpoint, converted here into two exports (7.5 GB, and 4.1 GB of the edit's programs) that stay on the disk beside it.
+For a machine of 16 GB; `parallax models` prints this machine's. The sizes are each model's conversion for the NPU (models.yaml's `bytes`).
 
 ## What it takes
 
-- Models: YuNet (faces, 0.2 MB), Depth Anything 3 Base (0.5 GB), FLUX.2 klein 4B (the layers).
+- Models: YuNet (faces, under 1 MB), Depth Anything 3 Base, FLUX.2 klein 4B (the layers).
 - The depth takes a fraction of a second, a face a few milliseconds a frame. Parting into layers takes about a minute a layer on AMD's NPU; on an M3, 39 s at 512×512 and 89 s at 1024×1024.
 - On Apple's Neural Engine the layers need FLUX.2 klein's edit programs, converted from the checkpoint (a 16 GB download) and compiled at the first edit (up to an hour; prebuilt programs are to take this off). `--layers 1` needs none of this.
 - On a Mac the terminal app needs camera permission; macOS asks at the first run. A machine without a display or Ebitengine's libraries builds with `-tags headless` (`render` and `track` work).
