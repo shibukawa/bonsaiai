@@ -26,7 +26,7 @@ import (
 
 // fakeHub is Hugging Face as bonsaiai-dev models hf push uses it: the API (whoami, a model's
 // information, making a repository) and each repository's files (resolve) at its last commit,
-// which the fake hf command (upload-large-folder) copies a folder into.
+// which the fake hf command (upload, as huggingface_hub 2 has it) copies a folder or a file into.
 type fakeHub struct {
 	dir  string // REPO/... : the files of each repository
 	mu   sync.Mutex
@@ -109,9 +109,8 @@ func TestPush(t *testing.T) {
 	defer func(e string) { shared.HubEndpoint = e }(shared.HubEndpoint)
 	shared.HubEndpoint = srv.URL
 	cli := filepath.Join(work, "hf")
-	os.WriteFile(cli, []byte("#!/bin/sh\n[ \"$HF_TOKEN\" = tok ] || exit 2\ncase \"$1\" in\n"+
-		"upload-large-folder) mkdir -p \""+hub.dir+"/$2\" && cp -R \"$3\"/. \""+hub.dir+"/$2/\" ;;\n"+
-		"upload) cp \"$3\" \""+hub.dir+"/$2/$4\" ;;\n*) exit 2 ;;\nesac\n"), 0o755)
+	os.WriteFile(cli, []byte("#!/bin/sh\n[ \"$HF_TOKEN\" = tok ] && [ \"$1\" = upload ] || exit 2\n"+
+		"mkdir -p \""+hub.dir+"/$2\"\nif [ -d \"$3\" ]; then cp -R \"$3\"/. \""+hub.dir+"/$2/$4/\"; else cp \"$3\" \""+hub.dir+"/$2/$4\"; fi\n"), 0o755)
 	t.Setenv("BONSAIAI_HF_CLI", cli)
 	t.Setenv("HF_TOKEN", "tok")
 	t.Setenv("HF_HOME", filepath.Join(work, "hfhome"))
@@ -206,9 +205,15 @@ func TestPush(t *testing.T) {
 		t.Fatalf("not pinned:\n%s", pinned)
 	}
 
-	// hf check: whole at the pinned commit
-	if err := (CheckCmd{}).Run(c); err != nil {
-		t.Errorf("check: %v", err)
+	// hf check: whole at the pinned commit (this repository only: the built-in models.yaml pins
+	// bonsaiai's too, which the fake hub has not)
+	if err := chat.LoadModels([]string{defs}, true, nil); err != nil {
+		t.Fatal(err)
+	}
+	m, _ = chat.Lookup("whisper-large-v3-turbo")
+	var report strings.Builder
+	if n, err := checkPin(ctx, &report, m, "me/whisper-large-v3-turbo", "amd-xdna2", commit); n > 0 || err != nil {
+		t.Errorf("check: %d problems, %v\n%s", n, err, report.String())
 	}
 	// pushed again: nothing to put
 	if err := (PushCmd{Sel: []string{"whisper-large-v3-turbo/amd-xdna2"}, Write: defs}).Run(c); err == nil {

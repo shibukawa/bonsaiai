@@ -90,9 +90,16 @@ func TestBuiltinHub(t *testing.T) {
 		}
 		for _, r := range m.Hub {
 			for target := range r.Pins {
+				// the conversion a row reads (bonsaiai-dev models hf check): any (the CPU's,
+				// of no version) has none
 				conv := "coreai"
-				if target == "amd-xdna2" {
+				switch {
+				case target == "any":
+					continue
+				case target == "amd-xdna2", target == "coreml":
 					conv = target
+				case strings.HasPrefix(target, "qnn-"):
+					conv = "qnn"
 				}
 				if m.Targets[conv] == 0 {
 					t.Errorf("%s: hub %s pins %s, but targets has no version of %s", m.Name, r.Repo, target, conv)

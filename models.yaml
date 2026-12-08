@@ -143,6 +143,12 @@ models:
     tag: 1.7b
     kind: chat
     from: hf:LiquidAI/LFM3-1.7B@1da06bec6a819da10b54c67e5c90972b46d81871
+    hub:
+      bonsaiai/LFM3-1.7B:
+        amd-xdna2: c147545efa2d70fda603ff0fdb2549466402b229
+        apple: c147545efa2d70fda603ff0fdb2549466402b229
+        qnn-v73: c147545efa2d70fda603ff0fdb2549466402b229
+        qnn-v81: c147545efa2d70fda603ff0fdb2549466402b229
     exports:
       coreai:
         chat/M1: lfm3-r1-lut6-grouped-p8192-c262144-q8-q128-last.coreai/v5 sha256:79a2ade51ea28a3ae2e34d8a1e40f9664544635f5f02b45757b6829534f6e6d5
@@ -171,6 +177,12 @@ models:
     tag: 2b
     kind: chat
     from: hf:LiquidAI/LFM3-VL-2B@23387beda43c60310348e83e25f78f33c3140d3a
+    hub:
+      bonsaiai/LFM3-VL-2B:
+        amd-xdna2: e9714abf6b45ddc108cfdfba7c05d1c3e1655ef4
+        apple: e9714abf6b45ddc108cfdfba7c05d1c3e1655ef4
+        qnn-v73: e9714abf6b45ddc108cfdfba7c05d1c3e1655ef4
+        qnn-v81: e9714abf6b45ddc108cfdfba7c05d1c3e1655ef4
     exports:
       coreai:
         chat/M1: lfm3-r1-lut8-grouped-p8192-c128000-q8-q128-last.coreai/v5 sha256:64ffdf58c70da1112921e5126c7a67ebf66b5b2602fe9ec7264d997072059e33
@@ -192,6 +204,12 @@ models:
     tag: 2b
     kind: chat
     from: hf:LiquidAI/LFM3-Audio-2B@2d6c1f99c129b3ef07a8d168bc0ff08e2bdb93f1
+    hub:
+      bonsaiai/LFM3-Audio-2B:
+        amd-xdna2: e6eb17879a8e49cd0d4cb09d0a04b6f007667763
+        apple: e6eb17879a8e49cd0d4cb09d0a04b6f007667763
+        qnn-v73: e6eb17879a8e49cd0d4cb09d0a04b6f007667763
+        qnn-v81: e6eb17879a8e49cd0d4cb09d0a04b6f007667763
     exports:
       coreai:
         audio: lfm3-audio-encoder-r1-3000.coreai/v5 sha256:5877f67a6d6585f2d85fe4d8fd86113d260ae5cdd72dd671146c3ee4039af331
@@ -212,6 +230,12 @@ models:
     tag: 2b
     kind: chat
     from: hf:LiquidAI/LFM3-Omni-2B@21d75123f86c1f7ffb4bef1ea202710c4e7ebe67
+    hub:
+      bonsaiai/LFM3-Omni-2B:
+        amd-xdna2: 61e8b173e9f79c3df374d2fa83af008135c2c3a3
+        apple: 61e8b173e9f79c3df374d2fa83af008135c2c3a3
+        qnn-v73: 61e8b173e9f79c3df374d2fa83af008135c2c3a3
+        qnn-v81: 61e8b173e9f79c3df374d2fa83af008135c2c3a3
     exports:
       coreai:
         audio: lfm3-audio-encoder-r1-3000.coreai/v5 sha256:7b62257401b61e8c4ababdc6d43953a698b14eb77d219d7cbafe09b3be67efdf
@@ -234,6 +258,12 @@ models:
     tag: e2b
     kind: chat
     from: hf:google/gemma-4-E2B-it@4adf15748de9e1a0097b6274cee9c15836c41c37
+    hub:
+      bonsaiai/gemma-4-E2B-it:
+        amd-xdna2: f15abdce8a75c31f747e8e7ff44f21fdd3dba199
+        apple: f15abdce8a75c31f747e8e7ff44f21fdd3dba199
+        qnn-v73: f15abdce8a75c31f747e8e7ff44f21fdd3dba199
+        qnn-v81: f15abdce8a75c31f747e8e7ff44f21fdd3dba199
     exports:
       amd-xdna2:
         gemma-4-E2B-it.amd-npu2-q4: v6 sha256:e9ef5e766556e727ccdd71d6dd4b5053dedaf11f17040b2587446f54153bbcff
@@ -255,6 +285,10 @@ models:
     tag: 20b
     kind: chat
     from: hf:openai/gpt-oss-20b@6cee5e81ee83917806bbde320786a8fb61efebee
+    hub:
+      bonsaiai/gpt-oss-20b:
+        amd-xdna2: afb66c8d5b7a7cc87451e19a663c90c761743c1e
+        apple: afb66c8d5b7a7cc87451e19a663c90c761743c1e
     exports:
       amd-xdna2:
         gpt-oss-20b.amd-npu2: v5 sha256:250161057a6d54a68b1895df366cffee23698cdc48b494a31ee3b5adcdd4992e
@@ -352,6 +386,10 @@ models:
     tag: 35b-a3b
     kind: chat
     from: hf:Qwen/Qwen4-35B-A3B@849378c8db0d4537b7c6731738147378729d8920
+    hub:
+      bonsaiai/Qwen4-35B-A3B:
+        amd-xdna2: 41ae3b93f42792030a063a3c5216471104e1e95c
+        apple: 41ae3b93f42792030a063a3c5216471104e1e95c
     exports:
       amd-xdna2:
         Qwen4-35B-A3B.amd-npu2-q4: v3 sha256:e6b10dcfe3ca6d85a0257283794261be4677e33e7a2a24ea5e17d49607e4f403
@@ -420,6 +458,12 @@ models:
     tag: 8b
     kind: chat
     from: hf:pfnet/plamo-3-translate-8b@cc265d585980c39436db5b9c136cd6644f446807
+    hub:
+      bonsaiai/plamo-3-translate-8b:
+        amd-xdna2: 6d9bace5d1edeeae9baead706c2f9dee6c949df1
+        apple: 6d9bace5d1edeeae9baead706c2f9dee6c949df1
+        qnn-v73: 6d9bace5d1edeeae9baead706c2f9dee6c949df1
+        qnn-v81: 6d9bace5d1edeeae9baead706c2f9dee6c949df1
     exports:
       coreai:
         chat/M1: plamo3-r1-lut4-p8192-c512-q8-c262144-q8.coreai/v5 sha256:818e2b084488025e3b13b2c04da799b53d9f7ea0a494faa7b8178d5be749aadf
@@ -445,6 +489,12 @@ models:
     tag: 2b
     kind: chat
     from: hf:pfnet/plamo-3-translate-2b@cf66d22fbe6202c56b8e5d283691aa1da53d05af
+    hub:
+      bonsaiai/plamo-3-translate-2b:
+        amd-xdna2: 201720d5a3f1722f747ca993bccad735d7c7aacf
+        apple: 201720d5a3f1722f747ca993bccad735d7c7aacf
+        qnn-v73: 201720d5a3f1722f747ca993bccad735d7c7aacf
+        qnn-v81: 201720d5a3f1722f747ca993bccad735d7c7aacf
     exports:
       coreai:
         chat/M1: plamo3-r1-lut8-p8192-c512-q8-c512-q128-last-c262144-q8-c262144-q128-last.coreai/v5 sha256:b3458cc07bb54f9c1ac1f72ba951c9c43336505f5e07f7861c831c497b9c8342
@@ -465,6 +515,12 @@ models:
     tag: 0.8b
     kind: chat
     from: hf:pfnet/plamo-3-translate-0.8b@8b4d42855622093e610ba9b90c2d2b59f8d5c15d
+    hub:
+      bonsaiai/plamo-3-translate-0.8b:
+        amd-xdna2: f45353a72c5cf49236baff1bf6a2e648a3a71182
+        apple: f45353a72c5cf49236baff1bf6a2e648a3a71182
+        qnn-v73: f45353a72c5cf49236baff1bf6a2e648a3a71182
+        qnn-v81: f45353a72c5cf49236baff1bf6a2e648a3a71182
     exports:
       coreai:
         chat/M1: plamo3-r1-lut8-p8192-c512-q8-c512-q128-last-c262144-q8-c262144-q128-last.coreai/v5 sha256:6f2343d29fe31d15adf2bb1ddde45eb33d479d1d1bf5a47fa9462b14497f95c3
@@ -484,6 +540,10 @@ models:
     tag: 1b
     kind: embedding
     from: hf:pfnet/plamo-embedding-1b@51507f82e5884f7a9f2306038cfd4104b56748de
+    hub:
+      bonsaiai/plamo-embedding-1b:
+        amd-xdna2: 93908b1e9161b05d6bafd94420f6ab072f137eaf
+        apple: 93908b1e9161b05d6bafd94420f6ab072f137eaf
     exports:
       amd-xdna2:
         plamo-embedding-1b.amd-npu2: v2 sha256:bf1b0ea10b3d3aed6150cf09e25909665bf7262923bda8d5e991a3e7452cab1c
@@ -509,6 +569,9 @@ models:
     # adding rows, less than waking an NPU would cost, and the Neural Engine looks rows up on the
     # CPU anyway (docs/design/new-model-checklist.md 3.1)
     from: hf:hotchpotch/bekko-static-embedding-v1@c18167b8f244c1bc6de21ce9b710bac8a29c4615
+    hub:
+      bonsaiai/bekko-static-embedding-v1:
+        any: 488beb6a527cba165315ea6a272faaa774e629c6
     license: {id: mit, url: "https://huggingface.co/hotchpotch/bekko-static-embedding-v1", class: open}
     sha256:
       model.safetensors: 586e165a868f306822174e8110020fa8759577cc62a537a702941747732858f8
@@ -526,6 +589,10 @@ models:
     tag: large-v3-turbo
     kind: transcribe
     from: hf:openai/whisper-large-v3-turbo@41f01f3fe87f28c78e2fbf8b568835947dd65ed9
+    hub:
+      bonsaiai/whisper-large-v3-turbo:
+        amd-xdna2: 762ddb70b64a254a3fcbca5e9b20c87bd76f2585
+        apple: 762ddb70b64a254a3fcbca5e9b20c87bd76f2585
     exports:
       amd-xdna2:
         whisper-large-v3-turbo.amd-npu2: v4 sha256:3b4a5c7c7c1640dacdd672cab1b471abb8ae8f08d6b42e1186710ee82914b6bd
@@ -552,6 +619,10 @@ models:
     tag: "2.0"
     kind: transcribe
     from: hf:CohereLabs/cohere-transcribe-2.0@48365bd792a8542f8a833ee468c261106a9dc80d
+    hub:
+      bonsaiai/cohere-transcribe-2.0:
+        amd-xdna2: 1317b16b082b3f6f091631f917a3dfc0f3ccedb3
+        apple: 1317b16b082b3f6f091631f917a3dfc0f3ccedb3
     exports:
       amd-xdna2:
         cohere-transcribe-2.0.amd-npu2: v2 sha256:25bdde417b9d66da290c687c0cbd26737ae3d63308ebe9f95423f6333e5ae24a
@@ -583,6 +654,10 @@ models:
     tag: "2.0-nano"
     kind: transcribe
     from: hf:CohereLabs/cohere-transcribe-2.0-nano@5c711e69110b7a9759876fe2e1ad4d831ab7bdc8
+    hub:
+      bonsaiai/cohere-transcribe-2.0-nano:
+        amd-xdna2: 3958625da534b57bed761f29d524f3ba2f54d0a1
+        apple: 3958625da534b57bed761f29d524f3ba2f54d0a1
     exports:
       amd-xdna2:
         cohere-transcribe-2.0-nano.amd-npu2: v2 sha256:22f3f85c7d872048e1067884010aa5947f81e2c74809d1e10458424873a09cdb
@@ -607,6 +682,10 @@ models:
     tag: 2b
     kind: speech
     from: hf:LiquidAI/LFM3-Audio-2B@2d6c1f99c129b3ef07a8d168bc0ff08e2bdb93f1
+    hub:
+      bonsaiai/LFM3-Audio-2B-TTS:
+        amd-xdna2: 5871b8b84917663774ce5a0366af8dbcc8546810
+        apple: 5871b8b84917663774ce5a0366af8dbcc8546810
     exports:
       amd-xdna2:
         lfm3-audio-2b-tts.amd-npu2: v5 sha256:240a0f7dca8a5ffa88002883e53c5f1a53e149cd8b19e2c41e3153de3efdc3ea
@@ -638,6 +717,10 @@ models:
     # on Apple all on the Neural Engine; on AMD IRON graphs (tools/amd/iron_supertonic.py), the
     # text graphs' windowed relative attention on the host
     from: hf:Supertone/supertonic-3@3cadd1ee6394adea1bd021217a0e650ede09a323
+    hub:
+      bonsaiai/supertonic-3:
+        amd-xdna2: eefc15a5f73d04476486cd8296e3524af4476a4a
+        coreml: eefc15a5f73d04476486cd8296e3524af4476a4a
     exports:
       amd-xdna2:
         supertonic-3.amd-npu2: v3 sha256:ddce17c1ce3d894b1e0d8566c9b065cd527641387c09080ef3bf39715bb1d029
@@ -673,6 +756,10 @@ models:
     tag: 2b
     kind: decision
     from: hf:LiquidAI/d1-2B@a6bce774e6dde338dcc3036ceb5d91f78bf4c19e
+    hub:
+      bonsaiai/d1-2B:
+        amd-xdna2: f3fbfd5496d0c2d3f89b7c1df66366bb78fc1bd2
+        apple: f3fbfd5496d0c2d3f89b7c1df66366bb78fc1bd2
     exports:
       coreai:
         d1/s512: d1-lfm3-r1-lut8-s512.coreai/v5 sha256:546abafdcbdc4a813cd50ff2605fe7d7cdf601b455b1d6eb8e3a8fff73b4a5f1
@@ -691,6 +778,10 @@ models:
     tag: 2b
     kind: decision
     from: hf:LiquidAI/d1-Omni-2B@51918b53052eacfd24062f99f13556c3c56fcf63
+    hub:
+      bonsaiai/d1-Omni-2B:
+        amd-xdna2: 1dfceef2152ff81f759f75fdb9dcef1360c8da58
+        apple: 1dfceef2152ff81f759f75fdb9dcef1360c8da58
     exports:
       coreai:
         audio: lfm3-audio-encoder-r1-3000.coreai/v5 sha256:185e169e82ce66109912d47db60df8459746d7bf2be12c08ecaaa10ae0ed0587
@@ -710,6 +801,10 @@ models:
     # lars76/swift-f0 0.3.0's swift_f0/model.onnx (MIT), byte for byte (sha256), from a mirror on
     # Hugging Face: the project publishes it on GitHub and PyPI only
     from: hf:aaatmy/swift-f0-onnx@7877fbaad8ea5dbe0fac0edc4b2703cbea381c14
+    hub:
+      bonsaiai/swift-f0:
+        apple: 5ee571ae1ae9a4c683fce6636d2c3149c063ce4a
+        coreml: 5ee571ae1ae9a4c683fce6636d2c3149c063ce4a
     # the ONNX file the code converts (sha256 below pins the graph whose initializers the code names)
     files: {model: [model.onnx]}
     exports:
@@ -733,6 +828,11 @@ models:
     kind: pose
     # OpenMMLab MMPose's RTMO-s (Apache-2.0), the ONNX export Transformers.js reads
     from: hf:Xenova/RTMO-s@d8c526187f341d287753831c9c8b1ecc4855bba1
+    hub:
+      bonsaiai/RTMO-s:
+        amd-xdna2: 3280f8e0c7c354412b72380526bfcdea94fa98d9
+        apple: 3280f8e0c7c354412b72380526bfcdea94fa98d9
+        coreml: 3280f8e0c7c354412b72380526bfcdea94fa98d9
     exports:
       amd-xdna2:
         rtmo-s.amd-npu2: v3 sha256:4c891ed44c2d922dc4532b5f105b0d324451b5f8c9f0ed2d1f8817c0d6afa390
@@ -761,6 +861,10 @@ models:
     tag: tiny
     kind: detect
     from: hf:bukuroo/RTMDet-ONNX@aa91dbccc283db36b2c250a1d91ba9518db553da
+    hub:
+      bonsaiai/RTMDet-tiny:
+        apple: 948b01f82992b3ebbd5d480a5e0c49ca064f116e
+        coreml: 948b01f82992b3ebbd5d480a5e0c49ca064f116e
     exports:
       coreai:
         640x640: rtmdet-rtmdet-tiny-coco-r1-fp16-640.coreai/v4 sha256:fc9e685401eee552143d71029aedc25179ee4a6ef6ffbef586e4f4a62af9c236
@@ -784,6 +888,10 @@ models:
     bytes: {amd: 2.2e7, apple: 0.01e9}
     about: "RTMDet-tiny: the objects in an image, boxes and COCO's 80 labels (41.1 box AP); 4.8M parameters, images fit into 640x640"
   RTMDet-s:
+    hub:
+      bonsaiai/RTMDet-s:
+        apple: 325b97843ed8a2822de0a4384b61ad7a427736a7
+        coreml: 325b97843ed8a2822de0a4384b61ad7a427736a7
     exports:
       coreai:
         640x640: rtmdet-rtmdet-s-coco-r1-fp16-640.coreai/v4 sha256:a17cc58bbf3c5c7e9cb6a48fe481639e13773f7fde281b6a82e8ddfbda969d46
@@ -800,6 +908,11 @@ models:
     bytes: {amd: 4.0e7, apple: 0.02e9}
     about: "RTMDet-s: the objects in an image, boxes and COCO's 80 labels (44.6 box AP); 8.9M parameters, images fit into 640x640"
   RTMDet-m:
+    hub:
+      bonsaiai/RTMDet-m:
+        amd-xdna2: 3d22ac01b883e0f76e70971ecd87f0ea6141d463
+        apple: 3d22ac01b883e0f76e70971ecd87f0ea6141d463
+        coreml: 3d22ac01b883e0f76e70971ecd87f0ea6141d463
     exports:
       amd-xdna2:
         rtmdet-m.amd-npu2: v2 sha256:b8d05f61a992eae5d4c520b4ac626035aef3706e7e0f0313bda2fd2fb68e37ff
@@ -829,6 +942,10 @@ models:
     tag: small
     kind: ocr
     from: hf:PaddlePaddle/PP-OCRv6_small_rec_onnx@b8f84f0b80c529de40b4fbb3544b84fa7233a513
+    hub:
+      bonsaiai/PP-OCRv6-small:
+        apple: ec7155a1c3b0cd08701fb5dea86511a5f1a18874
+        coreml: ec7155a1c3b0cd08701fb5dea86511a5f1a18874
     exports:
       coreai:
         det/1280x736: det-r1-fp16-1280x736.coreai/v5 sha256:6b179bad145d3bd8567590601e16c0fe98046c5609a1ee95475b941499bdbf7c
@@ -877,6 +994,10 @@ models:
     # spotify/basic-pitch's basic_pitch/saved_models/icassp_2022/nmp.onnx (Apache-2.0), byte for
     # byte (sha256), from a mirror on Hugging Face: Spotify's repository there holds no weights
     from: hf:AEmotionStudio/basic-pitch-onnx-models@327fd8ccd2f0bb84cbe56b4a0e9d318398ddf763
+    hub:
+      bonsaiai/basic-pitch:
+        apple: 27cb5ba722ab4483412809dccfe0165ded80bf56
+        coreml: 27cb5ba722ab4483412809dccfe0165ded80bf56
     exports:
       coreai:
         model: basic-pitch-r2-fp16.coreai/v5 sha256:793c2b0169db7a150959f43530bab0c02278765658f974726bb0e063166848da
@@ -901,6 +1022,11 @@ models:
     # Google DeepMind's Magenta RealTime 2 (code Apache-2.0, weights CC-BY 4.0: credit "Magenta
     # RealTime 2 by Google DeepMind" where the music is used)
     from: hf:google/magenta-realtime-2@010aa0dcb0dfd27b24f0ad07b4dad63e8f9521cc
+    hub:
+      bonsaiai/magenta-realtime-2-small:
+        amd-xdna2: 94396f921dde7c8582bde22ceb4eaef16315cd0b
+        apple: 94396f921dde7c8582bde22ceb4eaef16315cd0b
+        coreml: 94396f921dde7c8582bde22ceb4eaef16315cd0b
     # its checkpoint (the depthformer of its size, SpectroStream's decoder and quantizer); MusicCoCa and SpectroStream's encoder are every size's
     files: {checkpoint: [checkpoints/mrt2_small.safetensors]}
     exports:
@@ -940,6 +1066,10 @@ models:
     # picks the text encoder's format (sfx.Formats): fp16 here, lut8 with 5 layers in fp16 in
     # the -lut8 one (moss-soundeffect:8g)
     from: hf:OpenMOSS-Team/MOSS-SoundEffect-v2.0@e35df4d82fbe87fcd5d14e5d100e349c0c3c076d
+    hub:
+      bonsaiai/MOSS-SoundEffect-v2.0:
+        amd-xdna2: b2b905eeff5745fb6d14916a54978fdbce6539fe
+        apple: b2b905eeff5745fb6d14916a54978fdbce6539fe
     exports:
       amd-xdna2:
         moss-soundeffect-v2.0.amd-npu2: v7 sha256:4d1d5076118d3da1f97bfdc54a2d0e2dbbee0c718440f1bf09d14391072f38c2
@@ -984,6 +1114,10 @@ models:
     bytes: {amd: 6.83e9, apple: 5.10e9}
     about: "MOSS-SoundEffect v2.0 (1.3B DiT, Qwen3-1.7B text encoder in fp16, DAC VAE): up to 30 s of 48 kHz mono sound effects from a text; Apache-2.0"
   MOSS-SoundEffect-v2.0-lut8:
+    hub:
+      bonsaiai/MOSS-SoundEffect-v2.0-lut8:
+        amd-xdna2: ce060e9dbe8f9d2e16eb6fe8214b5b28a4af111e
+        apple: ce060e9dbe8f9d2e16eb6fe8214b5b28a4af111e
     exports:
       amd-xdna2:
         moss-soundeffect-v2.0-lut8.amd-npu2: v7 sha256:14db21b2e476276c62910c99e66c382651e2b89b04e34f2c8af896c536f325cf
@@ -1038,6 +1172,10 @@ models:
     tag: v1.2
     kind: image
     from: hf:circlestone-labs/Anima
+    hub:
+      bonsaiai/Anima-Turbo:
+        amd-xdna2: 32267cd407936c18cbd72f94ef5d955a20fd033b
+        apple: 32267cd407936c18cbd72f94ef5d955a20fd033b
     exports:
       amd-xdna2:
         anima-turbo.amd-npu2: v4-11308638 sha256:3e05bd34fb8f54d5b8f627d2accba7c2cf229a8970cc8e71e2928940bfc78bc3
@@ -1096,6 +1234,10 @@ models:
     tag: aesthetic
     kind: image
     from: hf:circlestone-labs/Anima
+    hub:
+      bonsaiai/Anima-Aesthetic:
+        amd-xdna2: 1de3a848932db2471e3a5491fdb9cabc7c6e5ef6
+        apple: 1de3a848932db2471e3a5491fdb9cabc7c6e5ef6
     exports:
       amd-xdna2:
         anima-aesthetic.amd-npu2: v4-13ec4745 sha256:5ef3affd55b536b2e53454e57e5b6bc186f42a754c6deffee0558f9193312766
@@ -1131,6 +1273,10 @@ models:
     tag: 4b
     kind: image
     from: hf:black-forest-labs/FLUX.2-klein-4B
+    hub:
+      bonsaiai/FLUX.2-klein-4B:
+        amd-xdna2: bbbe78c38be5bb02bd98624b619a228bf62d735f
+        apple: bbbe78c38be5bb02bd98624b619a228bf62d735f
     # the files of the repository a conversion reads, by target (the code names none: a new release changes them here)
     files:
       coreai:
@@ -1263,6 +1409,10 @@ models:
     tag: klein
     kind: image
     from: hf:black-forest-labs/flux-3-image-klein
+    hub:
+      bonsaiai/flux-3-image-klein:
+        amd-xdna2: bf5d14add6fb83652a3272f0845d3bc2dd74d0bc
+        apple: bf5d14add6fb83652a3272f0845d3bc2dd74d0bc
     # the DiT's activation statistics a conversion fits its lut8 tables to (tools/ref/ref_flux3klein.py
     # --stats, 4 prompts at 512x512): a repository of bonsaiai's in the sources, not on Hugging Face
     # (chat.CalibrationRole: with, files and sha256 of calibration). A run of the pinned export
@@ -1375,6 +1525,10 @@ models:
     tag: 0.2-design
     kind: image
     from: hf:inclusionAI/Ming-Image-0.2-Design@3538f4c311cf8f5256d631ddb7f47793f741aa2e
+    hub:
+      bonsaiai/Ming-Image-0.2-Design:
+        amd-xdna2: 2187ddd7e7db9b02e8f2b2dcd2efb8c45ffe81ec
+        apple: 2187ddd7e7db9b02e8f2b2dcd2efb8c45ffe81ec
     # the files of the repository a conversion reads, by target (the code names none: a new release changes them here)
     files:
       coreai:
@@ -1529,6 +1683,10 @@ models:
     tag: mono-large
     kind: depth
     from: hf:depth-anything/DA3MONO-LARGE@f465978e618db8cc79c83b8bbf24964857db1875
+    hub:
+      bonsaiai/DA3MONO-LARGE:
+        amd-xdna2: 1cd4a35359289172ba9bab3b310ee30ba1fced38
+        apple: 1cd4a35359289172ba9bab3b310ee30ba1fced38
     exports:
       amd-xdna2:
         da3mono-large.amd-npu2: v2 sha256:2db0b574b9a04314b4fceabf4ea69412bf554fcf46eae6a8f7023d4af3217ce4
@@ -1556,6 +1714,10 @@ models:
     tag: base
     kind: depth
     from: hf:depth-anything/DA3-BASE@f4a6c9b3c95e41c82048423d3493a81ec3fa810e
+    hub:
+      bonsaiai/DA3-BASE:
+        amd-xdna2: 60b123a9f88f6fb4ecde2d890b78c23c18669f44
+        apple: 60b123a9f88f6fb4ecde2d890b78c23c18669f44
     exports:
       amd-xdna2:
         da3-base.amd-npu2: v2 sha256:f6828def85885f562a9d17b334e5a29b37e9183ffd9432f1e55355eb2e532d4a
@@ -1581,6 +1743,10 @@ models:
     tag: small
     kind: depth
     from: hf:depth-anything/DA3-SMALL@e08cab65ca0ec38e7826075418411ab90cab4da3
+    hub:
+      bonsaiai/DA3-SMALL:
+        amd-xdna2: ba65e51382e131d2a28ce933bbba01aa7735e556
+        apple: ba65e51382e131d2a28ce933bbba01aa7735e556
     exports:
       amd-xdna2:
         da3-small-mv3.amd-npu2: v2 sha256:5ca2a9ab513577ece04c82e4b5ac9a9bbbf28f45305e65a40820a91ae88a6f78
@@ -1607,6 +1773,10 @@ models:
     tag: large
     kind: depth
     from: hf:depth-anything/DA3METRIC-LARGE@4010e39f3634a45bc60553321fb49fb760bd594e
+    hub:
+      bonsaiai/DA3METRIC-LARGE:
+        amd-xdna2: 066b06348be7afe4794ddf9f4f6e3eade07f555f
+        apple: 066b06348be7afe4794ddf9f4f6e3eade07f555f
     exports:
       amd-xdna2:
         da3metric-large.amd-npu2: v2 sha256:cf62176aaf6d0d85f4150b4ca78de63071cba6b3de4cd64dc6a75aa5ff347e1c
@@ -1632,6 +1802,10 @@ models:
     tag: vitl
     kind: depth
     from: hf:Ruicheng/moge-2-vitl-normal@cb0e8bbd6b1e243589717c78e750b1ba4c093acf
+    hub:
+      bonsaiai/moge-2-vitl:
+        amd-xdna2: 8331c647a96619fb29fd2be37b9202378a766032
+        apple: 8331c647a96619fb29fd2be37b9202378a766032
     exports:
       amd-xdna2:
         moge-2-vitl.amd-npu2: v2 sha256:30aea38f6f875a976d231a91e03bf6d5618a13db78797c057e20e1fe6dcf6936
@@ -1657,6 +1831,10 @@ models:
     tag: vitb
     kind: depth
     from: hf:Ruicheng/moge-2-vitb-normal@ca5f0e07ff01d3e5a364c1d954ed12ee1814b368
+    hub:
+      bonsaiai/moge-2-vitb:
+        amd-xdna2: c9886820b7af6e4e4fcc4f551d1d021445568784
+        apple: c9886820b7af6e4e4fcc4f551d1d021445568784
     exports:
       amd-xdna2:
         moge-2-vitb.amd-npu2: v2 sha256:aa02e7395122ae16bb610791a4c8afc1f843fa4efe6f8bf8de7752a050425582
@@ -1682,6 +1860,10 @@ models:
     tag: vits
     kind: depth
     from: hf:Ruicheng/moge-2-vits-normal@26b477f41595707c5db6770294c0d1721e8ed4ed
+    hub:
+      bonsaiai/moge-2-vits:
+        amd-xdna2: b373a22caa0cec28e5eeaa7b34cf11508745bfcc
+        apple: b373a22caa0cec28e5eeaa7b34cf11508745bfcc
     exports:
       amd-xdna2:
         moge-2-vits.amd-npu2: v2 sha256:50bca72460bcf4684aa5c32709237f349aa48fda53eb3d80815b154ac62ee4ef
@@ -1707,6 +1889,11 @@ models:
     tag: 2023mar
     kind: face-detect
     from: hf:opencv/face_detection_yunet
+    hub:
+      bonsaiai/YuNet:
+        amd-xdna2: 16cef0005c89d2cca126ed47ab2fb147306839ad
+        apple: 16cef0005c89d2cca126ed47ab2fb147306839ad
+        coreml: 16cef0005c89d2cca126ed47ab2fb147306839ad
     # the ONNX file of the repository the code converts (a new release: its name here)
     files: {model: [face_detection_yunet_2023mar.onnx]}
     exports:
@@ -1740,6 +1927,10 @@ models:
     tag: base
     kind: label
     from: hf:google/siglip2-base-patch16-224@75de2d55ec2d0b4efc50b3e9ad70dba96a7b2fa2
+    hub:
+      bonsaiai/siglip2-base-patch16-224:
+        amd-xdna2: 3c2759ba92596c99de961e7469451229e85d4c9c
+        apple: 3c2759ba92596c99de961e7469451229e85d4c9c
     exports:
       amd-xdna2:
         siglip2-base-patch16-224.amd-npu2: v3 sha256:286b26b78b6299e73ef9382cb9b382334762dad57e3f5dd27509212fefcfee42
@@ -1760,6 +1951,10 @@ models:
     tag: large
     kind: label
     from: hf:google/siglip2-large-patch16-256@787800c8990e6f058423089178e718139608408c
+    hub:
+      bonsaiai/siglip2-large-patch16-256:
+        amd-xdna2: b1de0b7a0a1900965bb9eb248aafc5cdf425a6d5
+        apple: b1de0b7a0a1900965bb9eb248aafc5cdf425a6d5
     exports:
       amd-xdna2:
         siglip2-large-patch16-256.amd-npu2: v3 sha256:3afb238d10678c545f6e4707988f1a1579264c1a7cbbc2a8cd664036524c094b
@@ -1785,6 +1980,11 @@ models:
     tag: ti
     kind: segment
     from: hf:yunyangx/EfficientSAM@1cf49585c39567bfc49e991ab8eb31f491ad4877
+    hub:
+      bonsaiai/EfficientSAM-Ti:
+        amd-xdna2: e6b61fc2c5cf2fc0927f40b0307d94ef97a56474
+        apple: e6b61fc2c5cf2fc0927f40b0307d94ef97a56474
+        coreml: e6b61fc2c5cf2fc0927f40b0307d94ef97a56474
     exports:
       amd-xdna2:
         efficientsam-ti.amd-npu2: v3 sha256:4b03a73907a458cb9935840adc20ed7b37ae36b860eb63c72b9588f234e4277a
@@ -1805,6 +2005,11 @@ models:
     bytes: {amd: 0.03e9, apple: 0.03e9}
     about: "EfficientSAM-Ti: the mask of the thing a point or a box picks in a picture (Segment Anything's prompts); a ViT-Tiny at 1024 x 1024, 10M parameters"
   EfficientSAM-S:
+    hub:
+      bonsaiai/EfficientSAM-S:
+        amd-xdna2: 1a272698a4d927b17cf23faec3bb82c175ffd382
+        apple: 1a272698a4d927b17cf23faec3bb82c175ffd382
+        coreml: 1a272698a4d927b17cf23faec3bb82c175ffd382
     exports:
       amd-xdna2:
         efficientsam-s.amd-npu2: v3 sha256:f6d7158b9da9cd6b528a83fdbb2f0c5d736c41b61bc8d3a247574f5a62b59dcf

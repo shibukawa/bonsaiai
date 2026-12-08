@@ -417,6 +417,17 @@ func hfCommand() (string, error) {
 	return p, nil
 }
 
+// uploadArgs are the arguments of hf that put folder dir in repo, resuming where an earlier run
+// stopped: upload-large-folder of huggingface_hub before 2 (its upload makes one commit, from
+// the start each time), upload from 2 on, which dropped upload-large-folder and commits a large
+// folder in batches and resumes by itself.
+func uploadArgs(ctx context.Context, hfCLI, repo, dir string) []string {
+	if exec.CommandContext(ctx, hfCLI, "upload-large-folder", "--help").Run() == nil {
+		return []string{"upload-large-folder", repo, dir, "--repo-type", "model"}
+	}
+	return []string{"upload", repo, dir, ".", "--repo-type", "model", "--commit-message", "bonsaiai-dev models hf push"}
+}
+
 // pinFile is the definition file the commits are pinned in.
 func (p PushCmd) pinFile() string {
 	if p.Write != "" {
@@ -522,13 +533,14 @@ func (p PushCmd) pushModel(ctx context.Context, tok string, who whoami, ns, hfCL
 		return err
 	}
 
-	// up: hf upload-large-folder goes on where it stopped and sends only what Hugging Face lacks
-	cmd := exec.CommandContext(ctx, hfCLI, "upload-large-folder", repo, dir, "--repo-type", "model")
+	// up: goes on where it stopped and sends only what Hugging Face lacks
+	args := uploadArgs(ctx, hfCLI, repo, dir)
+	cmd := exec.CommandContext(ctx, hfCLI, args...)
 	cmd.Env = append(os.Environ(), "HF_TOKEN="+tok)
 	cmd.Stdout, cmd.Stderr = log, log
-	fmt.Fprintf(log, "%s: %s upload-large-folder %s %s\n", m.Name, hfCLI, repo, dir)
+	fmt.Fprintf(log, "%s: %s %s\n", m.Name, hfCLI, strings.Join(args, " "))
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("hf upload-large-folder: %w", err)
+		return fmt.Errorf("hf %s: %w", args[0], err)
 	}
 	after, _, err := modelInfo(ctx, tok, repo, "main")
 	if err != nil || len(after.SHA) != 40 {
@@ -782,9 +794,30 @@ func checkPin(ctx context.Context, w io.Writer, m chat.Model, repo, target, pin 
 			report(me.Path, "listed in config.json but missing", true)
 			continue
 		}
+		// a model whose Core AI exports or Core ML packages models.yaml pins by their slots: the
+		// pinned folders and digests are what the commands take (its recipe's place is v0-HASH,
+		// what a Mac makes beside them), as push puts them (pinnedEntries)
+		if pins := m.Pins[e.Target]; (e.Kind == chat.CoreAIKind || e.Kind == chat.CoreMLKind) && len(pins) > 0 {
+			state, bad := "another version (kept for the bonsaiai that reads it); models.yaml pins others", false
+			for export, pin := range pins {
+				if hubRel(chat.PinnedPath(m.Name, e.Target, export, pin)) != me.Path {
+					continue
+				}
+				if e.Digest() == pin.Digest {
+					state = "ok"
+					current++
+				} else {
+					state, bad = "not the pinned digest "+pin.Digest, true
+				}
+			}
+			report(me.Path, state, bad)
+			continue
+		}
 		var want shared.Entry
 		var ok bool
 		switch e.Kind {
+		case chat.TokbinKind, chat.StaticKind, chat.ExpertsKind, chat.NGramKind:
+			want, ok = chat.HostWant(ctx, m, e)
 		case chat.CoreAIKind:
 			want, ok = chat.CoreAIWant(ctx, m, e.Recipe["export"])
 		case chat.CoreMLKind:
