@@ -205,9 +205,15 @@ func TestPush(t *testing.T) {
 		t.Fatalf("not pinned:\n%s", pinned)
 	}
 
-	// hf check: whole at the pinned commit (this model only: the built-in ones pin bonsaiai's)
-	if err := (CheckCmd{Model: []string{"whisper-large-v3-turbo"}}).Run(c); err != nil {
-		t.Errorf("check: %v", err)
+	// hf check: whole at the pinned commit (this repository only: the built-in models.yaml pins
+	// bonsaiai's too, which the fake hub has not)
+	if err := chat.LoadModels([]string{defs}, true, nil); err != nil {
+		t.Fatal(err)
+	}
+	m, _ = chat.Lookup("whisper-large-v3-turbo")
+	var report strings.Builder
+	if n, err := checkPin(ctx, &report, m, "me/whisper-large-v3-turbo", "amd-xdna2", commit); n > 0 || err != nil {
+		t.Errorf("check: %d problems, %v\n%s", n, err, report.String())
 	}
 	// pushed again: nothing to put
 	if err := (PushCmd{Sel: []string{"whisper-large-v3-turbo/amd-xdna2"}, Write: defs}).Run(c); err == nil {

@@ -794,9 +794,30 @@ func checkPin(ctx context.Context, w io.Writer, m chat.Model, repo, target, pin 
 			report(me.Path, "listed in config.json but missing", true)
 			continue
 		}
+		// a model whose Core AI exports or Core ML packages models.yaml pins by their slots: the
+		// pinned folders and digests are what the commands take (its recipe's place is v0-HASH,
+		// what a Mac makes beside them), as push puts them (pinnedEntries)
+		if pins := m.Pins[e.Target]; (e.Kind == chat.CoreAIKind || e.Kind == chat.CoreMLKind) && len(pins) > 0 {
+			state, bad := "another version (kept for the bonsaiai that reads it); models.yaml pins others", false
+			for export, pin := range pins {
+				if hubRel(chat.PinnedPath(m.Name, e.Target, export, pin)) != me.Path {
+					continue
+				}
+				if e.Digest() == pin.Digest {
+					state = "ok"
+					current++
+				} else {
+					state, bad = "not the pinned digest "+pin.Digest, true
+				}
+			}
+			report(me.Path, state, bad)
+			continue
+		}
 		var want shared.Entry
 		var ok bool
 		switch e.Kind {
+		case chat.TokbinKind, chat.StaticKind, chat.ExpertsKind, chat.NGramKind:
+			want, ok = chat.HostWant(ctx, m, e)
 		case chat.CoreAIKind:
 			want, ok = chat.CoreAIWant(ctx, m, e.Recipe["export"])
 		case chat.CoreMLKind:
