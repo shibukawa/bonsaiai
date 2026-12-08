@@ -268,7 +268,7 @@ models:
         gpt-oss-20b.amd-npu2-p16: v5 sha256:05432997c79416e782db2f36caf79d5be86a71d4b771e2ce6a2d1f4064d90e1a
       coreai:
         chat/M1: gptoss-r4-lut8-p8192-c131072-q1-q128-last.coreai/v7 sha256:49ad428927edda29a99f4b60f7b344bc6a4f56aa80f8f0020a224ff1203b07b9
-        chat/M2: gptoss-r4-lut8-p8192-c131072-q1-q128-last.coreai/v6 sha256:f928215b97b00930f446494c20a9a7ef5af4b1821a4129134f887edaa0199d4e
+        chat/M2: gptoss-r4-lut8-p8192-c131072-q1-q128-last.coreai/v7 sha256:49ad428927edda29a99f4b60f7b344bc6a4f56aa80f8f0020a224ff1203b07b9
     # 16 of each layer's experts on the NPU on 16 GB, every one from 24
     export: {amd-xdna2: gpt-oss-20b.amd-npu2-p16}
     license: {id: apache-2.0, url: "https://huggingface.co/openai/gpt-oss-20b/blob/main/LICENSE", class: open}
@@ -282,6 +282,10 @@ models:
     # 6.24 GB on the CPU: their fp16 buffers; over a 2059-token prompt the CPU's time 180 -> 113 s,
     # the prefill 38 -> 42 s; the answer parts from the CPU's after about 30 tokens, fp16's sums)
     machine: 16
+    # no shorter cache tier: Prepare keeps the tiers of models whose experts the host runs (for
+    # Qwen4-35B-A3B, #502), which gave the M2 and later an export with a tier of 2048 that was
+    # never made nor measured; the M1's export is the one the Macs ran and was pinned
+    tier: none
     memory: {amd: 8.3, apple: 6.7}
     variants:
       24: {memory: {amd: 14.6, apple: 12.2}, export: {amd-xdna2: gpt-oss-20b.amd-npu2}}
@@ -567,8 +571,9 @@ models:
         cohere-transcribe-2.0.amd-npu2: v2 sha256:25bdde417b9d66da290c687c0cbd26737ae3d63308ebe9f95423f6333e5ae24a
       coreai:
         model: cohere-asr-r0.0.0-lut8-c512.coreai/v1 sha256:6cf5c1df25da88c6d4fb3f5a0b7d896f1775bc47a96311de8350b2260a82d819
-    # Apple's and Intel's memory and Apple's bytes are estimates (the 2B weights in 8 bit
-    # tables, docs/design/audio-models.md). AMD:
+    # Apple's and Intel's memory are estimates (the 2B weights in 8 bit tables,
+    # docs/design/audio-models.md); AMD's and Apple's bytes and disk the pinned exports as the
+    # sources hold them (bonsaiai-dev models hf sizes, 2026-12-08). AMD:
     # the NPU's pinned memory (2.41 GiB) and the process's (0.77 GB) of 70 s of speech (a Ryzen
     # AI 9 365, 2026-12-08), disk the export as tools/amd/iron_cohere_asr.py writes it (not
     # packed). Qualcomm: measured on a
@@ -584,8 +589,8 @@ models:
       model.safetensors: fa297096a0ca09110b7d21c89a8987ed5e8bfbd377809221dd45f0da11319e30
     machine: 16
     memory: {amd: 3.4, apple: 2.6, intel: 2.6, qualcomm: 2.7}
-    bytes: {apple: 2.2e9, qualcomm: 4.29e9}
-    disk: {amd: 2.71e9, qualcomm: 4.5e9}
+    bytes: {amd: 2.40e9, apple: 2.20e9, qualcomm: 4.29e9}
+    disk: {amd: 2.69e9, apple: 2.21e9, qualcomm: 4.5e9}
     about: "Cohere Transcribe 2.0 (2B): transcription of 14 languages (Japanese CER 2.3 on FLEURS), no translation nor timestamps, in 8 bit tables"
   cohere-transcribe-2.0-nano:
     family: cohere-transcribe
@@ -609,8 +614,8 @@ models:
     # AMD's: the NPU's pinned memory (0.59 GiB) and the process's (0.62 GB) of 70 s of speech (a
     # Ryzen AI 9 365, 2026-12-08); its export packed 0.52 GB in the sources
     memory: {amd: 1.3, apple: 0.8, intel: 0.8, qualcomm: 0.9}
-    bytes: {amd: 0.52e9, apple: 0.5e9, qualcomm: 0.91e9}
-    disk: {amd: 0.66e9, qualcomm: 0.98e9}
+    bytes: {amd: 0.52e9, apple: 0.49e9, qualcomm: 0.91e9}
+    disk: {amd: 0.65e9, apple: 0.49e9, qualcomm: 0.98e9}
     about: "Cohere Transcribe 2.0 nano (450M): transcription of 14 languages (Japanese CER 4.2 on FLEURS), no translation nor timestamps, in 8 bit tables"
   LFM3-Audio-2B-TTS:
     family: lfm3-audio-tts
