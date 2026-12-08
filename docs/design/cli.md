@@ -15,7 +15,8 @@ were removed without wrappers.
 | Binary | Subcommands | Notes |
 |---|---|---|
 | `bonsaiai` | `status`, `issue`, `cache` (`ls`, `prune`, `clear`, `clean`), `memory` | Looks after the machine: the NPU, the cache, the memory class, bug reports |
-| `bonsaiai-chat` | `chat` (default), `agent`, `search`, `serve`, `opencode`, `systemone`, `list` | Language models: chat, coding agent, embeddings, OpenAI-compatible API, d1 decisions |
+| `bonsaiai-chat` | `chat` (default), `search`, `systemone`, `models` | Language models: chat, embeddings, d1 decisions |
+| `bonsaiai-agent` | `run` (default), `acp`, `opencode`, `models` | The coding agent on a chat model: in the terminal, for an editor, OpenCode on the models served |
 | `bonsaiai-image` | `generate`, `depth`, `face-detect`, `pose`, `detect`, `ocr`, `label`, `embed`, `segment`, `convert`, `list` | Image generation and vision models |
 | `bonsaiai-audio` | `generate` (music; `-m sfx` sound effects), `tts`, `transcribe`, `pitch`, `notes`, `list` | `list` covers music, sfx, speech, transcribe, pitch, notes |
 | `bonsaiaid` | `serve` (default), `install`, `uninstall`, `status`, `stop` | The per-user process that owns the NPU and the models; `bonsaiai-chat` and the commands and apps of the `ai` package go through it by default (`BONSAIAI_DAEMON=off` runs them in a process that imports the engine; a checkout's own bonsaiaid: `bonsaiai-dev daemon`) ([bonsaiaid](bonsaiaid.md)) |

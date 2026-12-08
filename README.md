@@ -29,7 +29,8 @@ Setup: [Apple](INSTALL_APPLE.md), [Intel](INSTALL_INTEL.md), [AMD](INSTALL_AMD.m
 
 | Command | What it does | Guide |
 |---|---|---|
-| `bonsaiai-chat` | Chat, translation, a coding agent (`agent`, and `acp` for an editor), embedding search (`search`), typed judgments (`systemone`) | [CHAT.md](CHAT.md); AMD: [USAGE_LLM_AMD.md](USAGE_LLM_AMD.md) |
+| `bonsaiai-chat` | Chat, translation, embedding search (`search`), typed judgments (`systemone`) | [CHAT.md](CHAT.md); AMD: [USAGE_LLM_AMD.md](USAGE_LLM_AMD.md) |
+| `bonsaiai-agent` | A coding agent in the terminal, for an editor (`acp`), and OpenCode on the models (`opencode`) | [CHAT.md](CHAT.md) (sections 6 to 8) |
 | `bonsaiai-server` | The OpenAI compatible API (chat completions, responses, completions, embeddings, audio transcriptions and speech, images), listing every model of those kinds and loading them when asked for | [SERVER.md](SERVER.md) |
 | `bonsaiai-image` | Image generation (FLUX.2 klein, FLUX.3 klein, Anima) and editing (FLUX.2 klein), depth, faces, objects, poses, text (OCR), labels, cutouts | [USAGE_IMAGE.md](USAGE_IMAGE.md) |
 | `bonsaiai-audio` | Music and sound effects, speech, transcription, pitch, notes | [USAGE_AUDIO.md](USAGE_AUDIO.md) |

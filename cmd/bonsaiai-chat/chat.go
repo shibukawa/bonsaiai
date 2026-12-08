@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/shibukawa/bonsaiai/internal/chatcli"
+
 	"github.com/shibukawa/bonsaiai/ai"
 	"github.com/shibukawa/bonsaiai/ai/text"
 	"github.com/shibukawa/bonsaiai/internal/catalog"
@@ -32,10 +34,10 @@ type ChatCmd struct {
 	To     string   `placeholder:"LANG" help:"The language a translation model (PLaMo 3 Translate) translates into, a lowercase code: en, ja, zh-hans, ko, ja(easy)... (default: English for a text with Japanese characters, else Japanese)."`
 	From   string   `placeholder:"LANG" help:"The language of the texts a translation model translates (default: the model finds it)."`
 	Form   string   `enum:"polite,plain," default:"" help:"polite or plain: the style of a translation into Japanese."`
-	loadFlags
-	convertFlags
-	samplingFlags
-	encoderFlags
+	chatcli.LoadFlags
+	chatcli.ConvertFlags
+	chatcli.SamplingFlags
+	chatcli.EncoderFlags
 }
 
 // Run loads the model and answers the prompt, or talks.
@@ -43,11 +45,11 @@ func (c *ChatCmd) Run(ctx context.Context, stop context.CancelFunc) error {
 	if c.Prompt == "" && (len(c.Image) > 0 || len(c.Audio) > 0) {
 		return errors.New("--image and --audio go with a prompt (in the terminal: /image FILE, /audio FILE.wav)")
 	}
-	st, cat, err := c.loadFlags.prepare(ctx)
+	st, cat, err := c.LoadFlags.Prepare(ctx)
 	if err != nil {
 		return err
 	}
-	cm, err := chatModelOf(st, cat, c.Model, &c.convertFlags, &c.encoderFlags)
+	cm, err := chatcli.ChatModelOf(st, cat, c.Model, &c.ConvertFlags, &c.EncoderFlags)
 	if err != nil {
 		return err
 	}
@@ -55,12 +57,12 @@ func (c *ChatCmd) Run(ctx context.Context, stop context.CancelFunc) error {
 	if err != nil {
 		return err
 	}
-	t := &talker{cmd: c, st: st, cat: cat, maxNew: c.N, s: c.sampling(), seed: c.Seed, thinkGiven: c.Think, thinkBudget: c.ThinkBudget,
+	t := &talker{cmd: c, st: st, cat: cat, maxNew: c.N, s: c.Sampling(), seed: c.Seed, thinkGiven: c.Think, thinkBudget: c.ThinkBudget,
 		system: c.System, tr: text.TranslateOptions{To: c.To, From: c.From, Form: c.Form}}
 	t.use(run)
 	defer func() { t.run.close() }() // the model at the end, which /model may have changed
-	prepared(run.rt)
-	cm.keep(ctx)
+	chatcli.Prepared(run.rt)
+	cm.Keep(ctx)
 	stop() // Ctrl-C stops an answer, not the chat
 	return c.converse(t)
 }
@@ -68,7 +70,7 @@ func (c *ChatCmd) Run(ctx context.Context, stop context.CancelFunc) error {
 // chatRun is a chat model loaded: the model --model or /model named, its Runtime and what
 // answers.
 type chatRun struct {
-	cm chatModel
+	cm chatcli.ChatModel
 	rt *ai.Runtime
 	c  *text.Chatter    // nil for a translation model
 	tl *text.Translator // a translation model, in place of c
@@ -82,18 +84,18 @@ func (r *chatRun) close() {
 }
 
 // start makes the model cm ready and loads it. before is called when it is not here, before
-// it is downloaded and converted (its error ends start: openAfter); ready, when not nil, once
+// it is downloaded and converted (its error ends start: OpenAfter); ready, when not nil, once
 // it is ready, before it is loaded.
-func (c *ChatCmd) start(ctx context.Context, cm chatModel, before func(*ai.Plan) error, ready func()) (*chatRun, error) {
-	rt, err := openAfter(ctx, cm.app(), before, ready, options(&c.loadFlags, &c.convertFlags, "chat")...)
+func (c *ChatCmd) start(ctx context.Context, cm chatcli.ChatModel, before func(*ai.Plan) error, ready func()) (*chatRun, error) {
+	rt, err := chatcli.OpenAfter(ctx, cm.App(), before, ready, chatcli.Options(&c.LoadFlags, &c.ConvertFlags, "chat")...)
 	if err != nil {
 		return nil, err
 	}
 	r := &chatRun{cm: cm, rt: rt}
-	if cm.translate != nil {
-		r.tl, err = cm.translate.Get(ctx, rt)
+	if cm.Translate != nil {
+		r.tl, err = cm.Translate.Get(ctx, rt)
 	} else {
-		r.c, err = cm.chat.Get(ctx, rt)
+		r.c, err = cm.Chat.Get(ctx, rt)
 	}
 	if err != nil {
 		rt.Close()
@@ -106,13 +108,13 @@ func (c *ChatCmd) start(ctx context.Context, cm chatModel, before func(*ai.Plan)
 // files made by hand for the model it named (--package, --config, --weights, --tokenizer,
 // --codes, --format-for and the encoders), which are that model's alone. Named as on the
 // command line, the model takes them all again.
-func (c *ChatCmd) flagsFor(name string) (*convertFlags, *encoderFlags) {
+func (c *ChatCmd) flagsFor(name string) (*chatcli.ConvertFlags, *chatcli.EncoderFlags) {
 	if strings.EqualFold(strings.TrimSpace(name), strings.TrimSpace(c.Model)) {
-		return &c.convertFlags, &c.encoderFlags
+		return &c.ConvertFlags, &c.EncoderFlags
 	}
-	cf := c.convertFlags
+	cf := c.ConvertFlags
 	cf.Package, cf.Config, cf.Weights, cf.Tokenizer, cf.Codes, cf.FormatFor = "", "", "", "", "", ""
-	return &cf, &encoderFlags{}
+	return &cf, &chatcli.EncoderFlags{}
 }
 
 func (c *ChatCmd) converse(t *talker) error {
@@ -199,12 +201,12 @@ func (t *talker) name() string {
 	if t.run == nil {
 		return "no model"
 	}
-	return cmp.Or(t.run.cm.export, t.run.cm.base)
+	return cmp.Or(t.run.cm.Export, t.run.cm.Base)
 }
 
 // at reports whether the model of the definitions named name is the one that answers.
 func (t *talker) at(name string) bool {
-	return t.run != nil && t.run.cm.export == "" && strings.EqualFold(name, t.run.cm.base)
+	return t.run != nil && t.run.cm.Export == "" && strings.EqualFold(name, t.run.cm.Base)
 }
 
 // translator reports whether the model translates each text.
@@ -226,7 +228,7 @@ func (t *talker) options() text.ChatOptions {
 	if maxNew <= 0 {
 		maxNew = text.Unlimited
 	}
-	o := text.ChatOptions{MaxTokens: maxNew, Think: &t.think, ThinkBudget: samplingFlags{ThinkBudget: t.thinkBudget}.budget(),
+	o := text.ChatOptions{MaxTokens: maxNew, Think: &t.think, ThinkBudget: chatcli.SamplingFlags{ThinkBudget: t.thinkBudget}.Budget(),
 		Sampling: &t.s, Seed: t.seed}
 	if t.c != nil && t.c.Translates() {
 		o.Translation = &t.tr
@@ -245,7 +247,7 @@ func (t *talker) answer(msg text.Message) error {
 	thought, answered := false, false
 	show := func(d text.Delta) bool {
 		if d.Reasoning != "" {
-			fmt.Fprint(os.Stderr, dimmed(d.Reasoning))
+			fmt.Fprint(os.Stderr, chatcli.Dimmed(d.Reasoning))
 			thought = true
 		}
 		if d.Text != "" {
@@ -343,7 +345,7 @@ func (t *talker) retry() {
 		t.msgs = t.msgs[:min(t.lastAt, len(t.msgs))]
 	}
 	if err := t.answer(t.last); err != nil {
-		printError(err)
+		chatcli.PrintError(err)
 	}
 }
 
@@ -365,7 +367,7 @@ func (t *talker) hints() string {
 }
 
 // commands are the commands of the conversation in the terminal (/help lists them).
-func (t *talker) commands() commands {
+func (t *talker) commands() chatcli.Commands {
 	reads := func(feature, what string, has func() bool) func() string {
 		return func() string {
 			if has() {
@@ -388,35 +390,35 @@ func (t *talker) commands() commands {
 		return func(arg string) bool {
 			file, after, _ := strings.Cut(arg, " ")
 			if file == "" {
-				printError(errors.New("a file to send: /image FILE [text], /audio FILE.wav [text]"))
+				chatcli.PrintError(errors.New("a file to send: /image FILE [text], /audio FILE.wav [text]"))
 				return false
 			}
-			m, err := mediaFile(expandHome(file), isAudio)
+			m, err := mediaFile(chatcli.ExpandHome(file), isAudio)
 			if err != nil {
-				printError(err)
+				chatcli.PrintError(err)
 				return false
 			}
 			t.say(text.Message{Role: "user", Text: strings.TrimSpace(after), Media: []text.Media{m}})
 			return false
 		}
 	}
-	return commands{
-		{names: []string{"model", "models"}, args: "[NAME]", about: "choose the model from the list of them, or load NAME (a name, a family or a use, as --model); the conversation goes on with it",
-			run: func(arg string) bool { t.model(arg); return false }},
-		{names: []string{"reset", "clear", "new"}, about: "clear the conversation", run: func(string) bool {
+	return chatcli.Commands{
+		{Names: []string{"model", "models"}, Args: "[NAME]", About: "choose the model from the list of them, or load NAME (a name, a family or a use, as --model); the conversation goes on with it",
+			Run: func(arg string) bool { t.model(arg); return false }},
+		{Names: []string{"reset", "clear", "new"}, About: "clear the conversation", Run: func(string) bool {
 			t.reset()
 			console.Notef("[conversation cleared]\n")
 			return false
 		}},
-		{names: []string{"retry", "regen"}, about: "answer the last message again (after /model: by the other model)", run: func(string) bool { t.retry(); return false }},
-		{names: []string{"system"}, args: "[TEXT|none]", about: "show the system message, or set it and clear the conversation (none: without one)",
-			unless: func() string {
+		{Names: []string{"retry", "regen"}, About: "answer the last message again (after /model: by the other model)", Run: func(string) bool { t.retry(); return false }},
+		{Names: []string{"system"}, Args: "[TEXT|none]", About: "show the system message, or set it and clear the conversation (none: without one)",
+			Unless: func() string {
 				if t.tl != nil {
 					return t.name() + " is a translation model, which takes no system message"
 				}
 				return ""
 			},
-			run: func(arg string) bool {
+			Run: func(arg string) bool {
 				switch arg {
 				case "":
 					if t.system == "" {
@@ -437,39 +439,39 @@ func (t *talker) commands() commands {
 				}
 				return false
 			}},
-		{names: []string{"think"}, args: "on|off", about: "let the model think before it answers, or not", run: func(arg string) bool {
+		{Names: []string{"think"}, Args: "on|off", About: "let the model think before it answers, or not", Run: func(arg string) bool {
 			t.think = arg != "off"
 			t.thinkGiven = &t.think
 			console.Notef("[thinking %s]\n", onOff(t.think))
 			return false
 		}},
-		{names: []string{"to"}, args: "[LANG]", about: "the language to translate into, clearing the history (alone: by the text)",
-			unless: func() string {
+		{Names: []string{"to"}, Args: "[LANG]", About: "the language to translate into, clearing the history (alone: by the text)",
+			Unless: func() string {
 				if !t.translator() {
 					return t.name() + " is not a translation model (/model translate picks one)"
 				}
 				return ""
 			},
-			run: func(arg string) bool {
+			Run: func(arg string) bool {
 				// the history's translations are labelled with the target language: start again
 				t.tr.To = arg
 				t.reset()
 				console.Notef("[translating into %s; history cleared]\n", cmp.Or(t.tr.To, "the language by the text"))
 				return false
 			}},
-		{names: []string{"image"}, args: "FILE [text]", about: "send an image, with a text",
-			unless: reads("vision", "images", func() bool { return t.c != nil && t.c.Images() }), run: media(false)},
-		{names: []string{"audio"}, args: "FILE.wav [text]", about: "send a clip, with a text",
-			unless: reads("audio", "audio", func() bool { return t.c != nil && t.c.Audio() }), run: media(true)},
-		{names: []string{"status", "info"}, about: "the model, the length of the conversation and the settings", run: func(string) bool { t.status(); return false }},
-		quitCommand(),
+		{Names: []string{"image"}, Args: "FILE [text]", About: "send an image, with a text",
+			Unless: reads("vision", "images", func() bool { return t.c != nil && t.c.Images() }), Run: media(false)},
+		{Names: []string{"audio"}, Args: "FILE.wav [text]", About: "send a clip, with a text",
+			Unless: reads("audio", "audio", func() bool { return t.c != nil && t.c.Audio() }), Run: media(true)},
+		{Names: []string{"status", "info"}, About: "the model, the length of the conversation and the settings", Run: func(string) bool { t.status(); return false }},
+		chatcli.QuitCommand(),
 	}
 }
 
 // say sends a message and writes an error as one of the turn: the conversation goes on.
 func (t *talker) say(msg text.Message) {
 	if err := t.answer(msg); err != nil {
-		printError(err)
+		chatcli.PrintError(err)
 	}
 }
 
@@ -520,14 +522,14 @@ func (t *talker) talk() error {
 	t.ed = console.NewEditor("chat")
 	cs := t.commands()
 	for {
-		line, ok := read(t.ed)
+		line, ok := chatcli.Read(t.ed)
 		if !ok {
 			return nil
 		}
 		if line == "" {
 			continue
 		}
-		if handled, quit := cs.do(line); handled {
+		if handled, quit := cs.Do(line); handled {
 			if quit {
 				return nil
 			}
@@ -550,33 +552,4 @@ func mediaFile(path string, isAudio bool) (text.Media, error) {
 		return text.Media{}, fmt.Errorf("%s is %s, not an image", path, mime)
 	}
 	return text.Media{Data: raw}, nil
-}
-
-// read prompts for and reads the next input with the line editor (a history on the arrows; a line
-// ending in \ continues on the next). It returns false at the end of the input.
-func read(ed *console.Editor) (string, bool) {
-	fmt.Println()
-	line, err := ed.Read("> ")
-	if err != nil {
-		return "", false
-	}
-	return strings.TrimSpace(line), true
-}
-
-// printError writes an error of a turn, after which the conversation goes on, in red on a
-// terminal.
-func printError(err error) {
-	if console.Colors(os.Stderr) {
-		fmt.Fprintf(os.Stderr, "\x1b[31merror:\x1b[0m %v\n", err)
-		return
-	}
-	fmt.Fprintln(os.Stderr, "error:", err)
-}
-
-// dimmed is s in dim on a terminal (the thinking).
-func dimmed(s string) string {
-	if !console.Colors(os.Stderr) {
-		return s
-	}
-	return "\x1b[2m" + s + "\x1b[0m"
 }

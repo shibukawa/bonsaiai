@@ -13,7 +13,7 @@
 
   Levels (-Level):
     quick     system information, bonsaiai-dev info, bonsaiai-dev report, a small LFM3-1.7B chat (about 30 min)
-    standard  + LFM3-1.7B with its defaults, the same again from the compile cache, bonsaiai-chat agent,
+    standard  + LFM3-1.7B with its defaults, the same again from the compile cache, bonsaiai-agent,
               bonsaiai-dev formats, PLaMo 3 Translate 0.8B, PLaMo-Embedding-1B, Gemma 4 E2B, what the NPU holds at once
               (bonsaiai-dev probe resident, also with programs the size of Anima's), Anima 512 x 512 in fp16 and int8
               (default; a few hours, about 25 GB of downloads the first time)
@@ -139,7 +139,7 @@ function DirMB([string]$path) {
 # ---------------------------------------------------------------------------------------------
 # executables
 
-$Cmds = @("bonsaiai-dev", "bonsaiai-chat", "bonsaiai-image", "bonsaiai-audio")
+$Cmds = @("bonsaiai-dev", "bonsaiai-chat", "bonsaiai-agent", "bonsaiai-image", "bonsaiai-audio")
 
 # Warm-Build builds every command once, so that go run only links them; a command that does not
 # build fails its tests with the compiler's errors in their logs.
@@ -269,10 +269,10 @@ $Tests = @(
   (T @{ Name = "chat-think"; Level = 1; Exe = "bonsaiai-chat"; Sub = "chat"; Min = 60
         Args = $Lfm + @("--temp", "0", "-n", "1024", "A farmer has 17 sheep. All but 9 run away. How many are left?")
         Note = "LFM3-1.7B thinking before it answers, the prompt given on the command line" }),
-  (T @{ Name = "agent"; Level = 1; Exe = "bonsaiai-chat"; Sub = "agent"; Min = 60
+  (T @{ Name = "agent"; Level = 1; Exe = "bonsaiai-agent"; Sub = "run"; Min = 60
         Args = $Lfm + @("-C", "{AGENT}", "--tools", "read,write", "--yes", "--steps", "8", "--temp", "0",
                  "Read notes.txt and write the secret number it contains, and nothing else, to answer.txt.")
-        Note = "bonsaiai-chat agent calling its read and write tools (check 4); answer.txt should hold 7351" }),
+        Note = "bonsaiai-agent calling its read and write tools (check 4); answer.txt should hold 7351" }),
   (T @{ Name = "formats"; Level = 1; Exe = "bonsaiai-dev"; Sub = "formats"; Min = 180
         Args = @("-backend", "intel", "-json", "{OUT}\formats.json")
         Note = "int8, int4-g128, int4 against fp16: time per call, next token, perplexity (check 5)" }),

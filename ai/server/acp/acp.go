@@ -1,6 +1,6 @@
 // Package acp serves the coding agent (ai/agent/coding) with the Agent Client Protocol
 // (agentclientprotocol.com), as an editor such as Zed runs an agent: the editor starts the
-// program and talks JSON-RPC on its standard input and output (bonsaiai-chat acp uses it).
+// program and talks JSON-RPC on its standard input and output (bonsaiai-agent acp uses it).
 //
 // Each session/new is a coding.Session working in the session's cwd, all on one chat model.
 // A prompt is a task: the model's thinking and answer are streamed as agent_thought_chunk and

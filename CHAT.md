@@ -6,7 +6,7 @@ Run LFM3-1.7B and PLaMo-Embedding-1B on the Apple Neural Engine alone, and use t
 
 The same commands run on Intel's NPU (Core Ultra), where the models are converted to OpenVINO IR and compiled by the NPU driver; this is not yet tried on the hardware. See [INSTALL_INTEL.md](INSTALL_INTEL.md) section 6.
 
-bonsaiai-chat has subcommands: `chat` (the one run when none is named: `bonsaiai-chat` talks in the terminal, `bonsaiai-chat "..."` answers the prompt and exits), `agent` (section 7), `search` (section 4), `opencode` (section 6), `acp` (section 8) and `list`. `-m` (`--model`) picks the model by name, and `list` shows the names and what each model is for:
+bonsaiai-chat has subcommands: `chat` (the one run when none is named: `bonsaiai-chat` talks in the terminal, `bonsaiai-chat "..."` answers the prompt and exits), `search` (section 4) and `list`. The coding agent is a command of its own, bonsaiai-agent: `bonsaiai-agent "..."` runs a task (section 7), `bonsaiai-agent opencode` runs OpenCode on the models (section 6) and `bonsaiai-agent acp` is the agent for an editor (section 8); it takes the same `-m` and the same models. `-m` (`--model`) picks the model by name, and `list` shows the names and what each model is for:
 
 ```bash
 go run ./cmd/bonsaiai-chat models
@@ -79,7 +79,7 @@ go run ./cmd/bonsaiai-chat -m translate "桜が満開です。"
 - At the start, a model that is not here says what it takes before the download begins (`gemma-4-E4B-it is not here yet: about 7.5 GB to download, 8.1 GB kept on the disk`; `bonsaiai-chat models list` shows these sizes for every model). While it is made ready the two are on the disk at once
 - The input is edited as in a shell: ↑ ↓ (Ctrl-P, Ctrl-N) bring back what was typed before (up to 1000 entries kept in `~/Library/Caches/bonsaiai/history/chat`, so also after a restart), and ← →, Home, End, Ctrl-A, Ctrl-E, Ctrl-K, Ctrl-U and Ctrl-W work. Japanese and other wide characters take two columns. A pasted text of several lines comes in as one input, its line breaks shown as `⏎`. Ctrl-C while typing clears the line; on an empty line it quits
 - On AMD's NPU, a model without its export here is made ready on its first run as on the other NPUs: the checkpoint is downloaded and exported with IRON (`tools/amd/iron_export_lm.py`, as model-recipes.yaml's `amd` says) into `~/models/NAME.amd-npu2-q4`. It needs IRON's environment (INSTALL_AMD.md, step 2), named by `BONSAIAI_IRON_ENV` (its virtual environment, or a script that sets it up) or found as python3 on PATH; without it, bonsaiai-chat says what to install and stops. `bonsaiai-chat models list` shows what each model runs from (RUNS FROM)
-- Loading and help are shown in gray, with `all on the NPU` in green when everything is on the Neural Engine and `NOT all on the NPU` in red when not. No colors when not on a terminal or with `NO_COLOR` set (`bonsaiai-chat agent` the same). On AMD's NPU each part of the export (`decode`, `prompt`) says `all on the NPU` too, and `NOT all on the NPU` when it has steps run on the host (Qwen3.6's prompt experts)
+- Loading and help are shown in gray, with `all on the NPU` in green when everything is on the Neural Engine and `NOT all on the NPU` in red when not. No colors when not on a terminal or with `NO_COLOR` set (`bonsaiai-agent` the same). On AMD's NPU each part of the export (`decode`, `prompt`) says `all on the NPU` too, and `NOT all on the NPU` when it has steps run on the host (Qwen3.6's prompt experts)
 - The answer goes to standard output and everything else (loading, the thinking, the statistics) to standard error, so `bonsaiai-chat "..." > answer.txt` keeps the answer alone
 - From the second turn on, only what is new since the last answer is read
 - After each answer it shows the tokens read and the speed of generation (about 15 tokens/s on an M3)
@@ -200,7 +200,7 @@ The flags from `--think` to `--context`, `--package`, `--config`, `--weights` an
 
 ## 3. OpenAI compatible server
 
-The OpenAI compatible API (`/v1/chat/completions`, `/v1/responses`, `/v1/completions`, `/v1/embeddings`) is `bonsaiai-server`'s: see [SERVER.md](SERVER.md). `bonsaiai-chat opencode` (section 6) runs the same server for OpenCode by itself.
+The OpenAI compatible API (`/v1/chat/completions`, `/v1/responses`, `/v1/completions`, `/v1/embeddings`) is `bonsaiai-server`'s: see [SERVER.md](SERVER.md). `bonsaiai-agent opencode` (section 6) runs the same server for OpenCode by itself.
 
 ## 4. Embeddings (PLaMo-Embedding-1B)
 
@@ -307,13 +307,13 @@ go run ./cmd/bonsaiai-audio tts --checkpoint DIR --text DIR/tts-q1.parts.json --
 Started like this in the project directory, it runs the server and OpenCode together.
 
 ```bash
-go run ./cmd/bonsaiai-chat opencode
+go run ./cmd/bonsaiai-agent opencode
 ```
 
 - After loading the model it serves on a free port from 30000 to 49151 (below 49152, where macOS takes ports for outgoing connections), writes an OpenCode config for that server to `~/Library/Caches/bonsaiai/opencode/opencode.json` and hands it to OpenCode with the `OPENCODE_CONFIG` environment variable. Nothing is written into the project
 - OpenCode gets this terminal's standard input, output and error as they are, so its screen, mouse and keys work as when it is started alone. The server's log goes to `~/Library/Caches/bonsaiai/opencode/server.log`, off the screen
-- When OpenCode exits, the server stops, and bonsaiai-chat ends with OpenCode's exit code
-- The arguments after `--` go to OpenCode (e.g. `bonsaiai-chat opencode -- --continue`, `bonsaiai-chat opencode -- run "fix the bug in main.go"`). `--listen` serves at that address instead, and `--bin` names another OpenCode command
+- When OpenCode exits, the server stops, and bonsaiai-agent ends with OpenCode's exit code
+- The arguments after `--` go to OpenCode (e.g. `bonsaiai-agent opencode -- --continue`, `bonsaiai-agent opencode -- run "fix the bug in main.go"`). `--listen` serves at that address instead, and `--bin` names another OpenCode command
 - `opencode run` waits for its standard input to close; from a script, add `< /dev/null`
 - OpenCode puts a project's `opencode.json` over `OPENCODE_CONFIG`: a provider `bonsaiai` written there wins, with its address
 
@@ -348,14 +348,14 @@ To set it up by hand, put an `opencode.json` in the project directory. The model
 - A 1.7B model sometimes writes commands that make no sense. Allowing only some commands for `bash` is safer
 - An example on an M3: asked to fix the bug in `add` of main.go, it read the file, changed `a - b` to `a + b` and checked with `go run`, in 12 requests. The first request read 7.4K tokens in 13 seconds; the later ones reused 99% of the prompt and read the rest in 0.1 to 0.5 seconds. Generation takes about 64 ms a token (about 15 tokens/s)
 
-## 7. `bonsaiai-chat agent`: a coding agent on the engine itself
+## 7. `bonsaiai-agent`: a coding agent on the engine itself
 
-`bonsaiai-chat agent` is a coding agent with four tools, read, edit, write and bash, in the loop of [Pi](https://pi.dev) written in Go on the same engine as bonsaiai-chat, with no HTTP in between. Where OpenCode's first request takes about 7.4K tokens for its system prompt and ten tools, the agent's system prompt and four declarations take about 630 tokens, so nearly all of the context (262144 for LFM3-1.7B) is left for the task, and it makes no side requests (OpenCode asks for a title first), so the task starts at once.
+`bonsaiai-agent` is a coding agent with four tools, read, edit, write and bash, in the loop of [Pi](https://pi.dev) written in Go on the same engine as bonsaiai-chat, with no HTTP in between. Where OpenCode's first request takes about 7.4K tokens for its system prompt and ten tools, the agent's system prompt and four declarations take about 630 tokens, so nearly all of the context (262144 for LFM3-1.7B) is left for the task, and it makes no side requests (OpenCode asks for a title first), so the task starts at once.
 
 ```bash
-go run ./cmd/bonsaiai-chat agent "fix the bug in the add function of main.go"
-go run ./cmd/bonsaiai-chat agent -C ~/src/demo --yes "add a mul function and print mul(2, 3)"
-go run ./cmd/bonsaiai-chat agent
+go run ./cmd/bonsaiai-agent "fix the bug in the add function of main.go"
+go run ./cmd/bonsaiai-agent -C ~/src/demo --yes "add a mul function and print mul(2, 3)"
+go run ./cmd/bonsaiai-agent
 ```
 
 - With a task on the command line it runs that task and exits (0 when the model answered, 1 otherwise); without one it takes tasks in the terminal, in one conversation (`/reset` or `/clear` starts over, `/exit` or `/quit` quits, `/help` lists the commands, Ctrl-C stops the task at hand)
@@ -370,14 +370,14 @@ go run ./cmd/bonsaiai-chat agent
 - A 1.7B model needs guards more than rules, as little-coder's work on Pi shows. `edit` and `write` on a file it has not read in the conversation are refused with a hint to read it first. Its thinking is closed at `--think-budget` tokens (1024, as in bonsaiai-chat) so that it answers from what it has thought. When it writes its final answer and adds a call anyway, round after round, the second such answer ends the task; a call made twice in a row is not run but answered with a hint to stop, and a third time, like the last round, is followed by one request without tools for the summary. Paths like `/main.go` that it writes for `main.go` are taken as relative, `cd` to a directory it has not seen is refused with the rest of the command to run, and the directory's long absolute path is `.` in what it sees
 - An example on an M3, "fix the bug in the add function of main.go" (`a - b` to `a + b`): 8 requests in 53 seconds, with the model compiled already (loading it takes about 15 seconds then, and about 3 minutes the first time, while Core ML compiled it then; bonsaiai-chat now runs on Core AI it). The first request read 629 tokens in 1.3 seconds, the later ones only the new messages (0.1 to 0.4 seconds), and it generated at 15 to 16 tokens/s. It read the file, changed the line with edit, read it again, tried `cd /tmp` (refused), ran `go run main.go`, saw 5, and answered with a summary. Earlier forms of the prompt show how little a 1.7B model forgives: with the directory's absolute path in the system prompt it copied the path wrong for 30 rounds, refusing `/main.go` as outside the directory cost another 30, and it kept adding `echo done` after its final answer until repeated answers ended the task. Section [cli](docs/design/cli.md) of [docs/design/README.md](docs/design/README.md) has the details
 
-## 8. `bonsaiai-chat acp`: the agent in an editor (Agent Client Protocol)
+## 8. `bonsaiai-agent acp`: the agent in an editor (Agent Client Protocol)
 
-`bonsaiai-chat acp` is the agent of section 7 for an editor that runs agents with the [Agent Client Protocol](https://agentclientprotocol.com) (Zed, and the others that speak it): the editor starts it and talks JSON-RPC on its standard input and output. In Zed's `settings.json`:
+`bonsaiai-agent acp` is the agent of section 7 for an editor that runs agents with the [Agent Client Protocol](https://agentclientprotocol.com) (Zed, and the others that speak it): the editor starts it and talks JSON-RPC on its standard input and output. In Zed's `settings.json`:
 
 ```json
 {
   "agent_servers": {
-    "bonsaiai": { "command": "bonsaiai-chat", "args": ["acp", "-m", "LFM3-1.7B"] }
+    "bonsaiai": { "command": "bonsaiai-agent", "args": ["acp", "-m", "LFM3-1.7B"] }
   }
 }
 ```

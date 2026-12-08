@@ -28,15 +28,15 @@ type RunCmd struct {
 	dirs
 	Out     string   `default:"agentbench/results.jsonl" type:"path" placeholder:"FILE" help:"The results, a line of JSON for each exercise: a run adds to it and skips what has a result for the model and the config."`
 	Work    string   `default:"agentbench/work" type:"path" placeholder:"DIR" help:"Where each exercise's files are kept: DIR/CONFIG/MODEL/LANG/NAME with the agent's copy (repo), what it printed (agent.log), its requests (dump) and the copy that was scored (score)."`
-	Chat    string   `default:"bonsaiai-chat" placeholder:"COMMAND" help:"The bonsaiai-chat to run the agent with (one built from the checkout being measured)."`
-	Model   string   `short:"m" required:"" placeholder:"NAME" help:"The chat model, as bonsaiai-chat agent -m takes it."`
+	Agent   string   `default:"bonsaiai-agent" placeholder:"COMMAND" help:"The bonsaiai-agent to run (one built from the checkout being measured)."`
+	Model   string   `short:"m" required:"" placeholder:"NAME" help:"The chat model, as bonsaiai-agent -m takes it."`
 	Config  string   `default:"check" enum:"plain,check,tool" help:"How the agent is run: plain (read, edit, write, bash), check (--check with the test command), tool (the tool check among the tools)."`
 	Split   string   `default:"dev" enum:"dev,heldout,all" help:"The problems to run: dev (a third, to tune on), heldout (the others: only once the dev numbers are final), all."`
 	Only    []string `placeholder:"ID|LANG|TIER" help:"Only these problems: IDs (go/two-fer), languages (go) or tiers (easy, polyglot)."`
 	Limit   int      `placeholder:"N" help:"At most this many problems."`
 	WallMin float64  `name:"wall-min" default:"10" placeholder:"MINUTES" help:"The time the agent has for an exercise; it is stopped after it."`
 	Rerun   bool     `help:"Run the problems that have a result too; the new result replaces the old one."`
-	Arg     []string `name:"agent-arg" placeholder:"FLAG" help:"More flags for bonsaiai-chat agent, one each (--agent-arg=--no-think --agent-arg=--steps=20). They are not in a result's key: give a model with other flags another --out."`
+	Arg     []string `name:"agent-arg" placeholder:"FLAG" help:"More flags for bonsaiai-agent, one each (--agent-arg=--no-think --agent-arg=--steps=20). They are not in a result's key: give a model with other flags another --out."`
 }
 
 func (c *RunCmd) Run() error {
@@ -130,7 +130,7 @@ func (c *RunCmd) one(ctx context.Context, p Problem, r *Result) error {
 	}
 	os.WriteFile(filepath.Join(base, "prompt.md"), []byte(ex.Prompt()), 0o644)
 
-	args := []string{"agent", "-m", c.Model, "-C", repo, "--yes", "--no-notes", "--dump", dumps}
+	args := []string{"run", "-m", c.Model, "-C", repo, "--yes", "--no-notes", "--dump", dumps}
 	switch c.Config {
 	case "check":
 		args = append(args, "--check", t.Check)
@@ -147,7 +147,7 @@ func (c *RunCmd) one(ctx context.Context, p Problem, r *Result) error {
 	}
 	wall, cancel := context.WithTimeout(ctx, time.Duration(c.WallMin*float64(time.Minute)))
 	defer cancel()
-	cmd := exec.CommandContext(wall, c.Chat, args...)
+	cmd := exec.CommandContext(wall, c.Agent, args...)
 	cmd.Stdout, cmd.Stderr = logFile, logFile
 	cmd.Env = append(os.Environ(), "NO_COLOR=1")
 	// an interrupt first, as Ctrl-C in a terminal: the agent ends its commands with it
@@ -164,7 +164,7 @@ func (c *RunCmd) one(ctx context.Context, p Problem, r *Result) error {
 	logFile.Close()
 	r.WallMS = time.Since(start).Milliseconds()
 	if cmd.ProcessState == nil {
-		return fmt.Errorf("%s did not start: %w (--chat names the bonsaiai-chat to run)", c.Chat, err)
+		return fmt.Errorf("%s did not start: %w (--agent names the bonsaiai-agent to run)", c.Agent, err)
 	}
 	if ctx.Err() != nil {
 		return nil // stopped by hand
@@ -227,7 +227,7 @@ func ended(exit int, timedOut bool, log string) string {
 	return "error"
 }
 
-// dump is a request as bonsaiai-chat agent --dump writes it.
+// dump is a request as bonsaiai-agent --dump writes it.
 type dump struct {
 	Messages  []struct{ Role, Text string } `json:"messages"`
 	Generated string                        `json:"generated"`

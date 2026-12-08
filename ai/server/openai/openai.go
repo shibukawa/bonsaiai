@@ -1,5 +1,5 @@
 // Package openai serves an app's text models with the OpenAI API, as an http.Handler for the
-// app to serve or to mount in a server of its own (bonsaiai-server serves it, bonsaiai-chat opencode runs it):
+// app to serve or to mount in a server of its own (bonsaiai-server serves it, bonsaiai-agent opencode runs it):
 //
 //	GET  /v1/models            the models: those loaded, those loaded at their first request,
 //	                           and those not available here (not downloaded, not prepared)

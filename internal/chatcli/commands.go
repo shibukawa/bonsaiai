@@ -1,4 +1,4 @@
-package main
+package chatcli
 
 import (
 	"fmt"
@@ -8,23 +8,23 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/console"
 )
 
-// command is a command of a conversation in the terminal: a line that starts with / and one of
+// Command is a command of a conversation in the terminal: a line that starts with / and one of
 // its names (/model, /exit), as the other chat programs have them.
-type command struct {
-	// names are what calls it, without the /: the first is the one the help shows first.
-	names []string
-	// args is what follows the name, as the help writes it ("[NAME]"; "" for none).
-	args  string
-	about string
-	// unless says why the command is not for the model at hand ("" or nil: it is): the help
+type Command struct {
+	// Names are what calls it, without the /: the first is the one the help shows first.
+	Names []string
+	// Args is what follows the name, as the help writes it ("[NAME]"; "" for none).
+	Args  string
+	About string
+	// Unless says why the command is not for the model at hand ("" or nil: it is): the help
 	// leaves it out, and calling it says so.
-	unless func() string
-	// run does it with what follows the name; quit ends the conversation.
-	run func(arg string) (quit bool)
+	Unless func() string
+	// Run does it with what follows the name; quit ends the conversation.
+	Run func(arg string) (quit bool)
 }
 
-// commands are the commands of a conversation, in the order the help lists them.
-type commands []command
+// Commands are the commands of a conversation, in the order the help lists them.
+type Commands []Command
 
 // commandOf is the name and the rest of a line that calls a command: / and lowercase letters
 // (or ?) up to the first space. A line that only starts with a / is not one (/usr/bin/env, a
@@ -49,11 +49,11 @@ func commandOf(line string) (name, arg string, ok bool) {
 	return name, strings.TrimSpace(arg), true
 }
 
-// do runs the command line calls. handled is false for a line that calls none (a message);
+// Do runs the command line calls. handled is false for a line that calls none (a message);
 // quit is true when the command ends the conversation. A command that is not for the model at
 // hand is an error written here, and so is a name one slip of the keys from a command's
 // (/modle): it is not sent to the model. Any other name is a message (/tmp is full).
-func (cs commands) do(line string) (handled, quit bool) {
+func (cs Commands) Do(line string) (handled, quit bool) {
 	name, arg, ok := commandOf(line)
 	if !ok {
 		return false, false
@@ -63,21 +63,21 @@ func (cs commands) do(line string) (handled, quit bool) {
 		return true, false
 	}
 	for _, c := range cs {
-		for _, n := range c.names {
+		for _, n := range c.Names {
 			if n != name {
 				continue
 			}
-			if c.unless != nil {
-				if why := c.unless(); why != "" {
-					printError(fmt.Errorf("/%s: %s", name, why))
+			if c.Unless != nil {
+				if why := c.Unless(); why != "" {
+					PrintError(fmt.Errorf("/%s: %s", name, why))
 					return true, false
 				}
 			}
-			return true, c.run(arg)
+			return true, c.Run(arg)
 		}
 	}
 	if near := cs.near(name); near != "" {
-		printError(fmt.Errorf("no command /%s: /%s? (/help lists them)", name, near))
+		PrintError(fmt.Errorf("no command /%s: /%s? (/help lists them)", name, near))
 		return true, false
 	}
 	return false, false
@@ -86,9 +86,9 @@ func (cs commands) do(line string) (handled, quit bool) {
 // near is the command's name that name is one slip of the keys from (a letter changed, added,
 // dropped or swapped with the next); "" for none. The folders of a Unix system (/tmp, /dev,
 // /sys) are further than that from every command.
-func (cs commands) near(name string) string {
-	for _, c := range append(cs, command{names: []string{"help"}}) {
-		for _, n := range c.names {
+func (cs Commands) near(name string) string {
+	for _, c := range append(cs, Command{Names: []string{"help"}}) {
+		for _, n := range c.Names {
 			if distance(name, n) == 1 {
 				return n
 			}
@@ -124,21 +124,21 @@ func distance(a, b string) int {
 }
 
 // help writes the commands that are for the model at hand.
-func (cs commands) help() {
+func (cs Commands) help() {
 	var b strings.Builder
 	tw := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
 	for _, c := range cs {
-		if c.unless != nil && c.unless() != "" {
+		if c.Unless != nil && c.Unless() != "" {
 			continue
 		}
-		names := "/" + strings.Join(c.names, ", /")
-		if c.args != "" {
-			names = "/" + c.names[0] + " " + c.args
-			if len(c.names) > 1 {
-				names += " (/" + strings.Join(c.names[1:], ", /") + ")"
+		names := "/" + strings.Join(c.Names, ", /")
+		if c.Args != "" {
+			names = "/" + c.Names[0] + " " + c.Args
+			if len(c.Names) > 1 {
+				names += " (/" + strings.Join(c.Names[1:], ", /") + ")"
 			}
 		}
-		fmt.Fprintf(tw, "%s\t%s\n", names, c.about)
+		fmt.Fprintf(tw, "%s\t%s\n", names, c.About)
 	}
 	fmt.Fprintf(tw, "/help, /?\t%s\n", "this list")
 	tw.Flush()
@@ -146,7 +146,7 @@ func (cs commands) help() {
 	console.Notef("Ctrl-D quits too, ↑ ↓ go through what was typed, a line ending in \\ goes on in the next\n")
 }
 
-// quitCommand is /exit, as every conversation has it.
-func quitCommand() command {
-	return command{names: []string{"exit", "quit", "bye"}, about: "quit", run: func(string) bool { return true }}
+// QuitCommand is /exit, as every conversation has it.
+func QuitCommand() Command {
+	return Command{Names: []string{"exit", "quit", "bye"}, About: "quit", Run: func(string) bool { return true }}
 }

@@ -265,7 +265,7 @@ AMD の手法で Apple と Intel に持っていけそうなもの (試してい
 - NE のメモリのうち重み以外 (KV、途中の値) を分けていない
 - M4 以降: 上限 (`bonsaiai-dev probe limit`、`probe split`) と、既定の部分を大きくして得か
 - 塔と多モーダルのモデルの `blocks.SiLU` (VL の説明、TTS) を前と比べていない
-- Apple での Gemma 4 / Qwen3.5 の `bonsaiai-chat agent`、Gemma 4 とプロンプトの保存
+- Apple での Gemma 4 / Qwen3.5 の `bonsaiai-agent`、Gemma 4 とプロンプトの保存
 - d1-Omni-2B のチームの答えが README と逆 (HF は 16 問をまとめて読む)。LFM3-Audio の TTS を llama.cpp の音と。PLaMo-Embedding の長い文。BERT の本物の重みを ANE で
 - GPTQ の codes で答えが良くなるか (NE で KL は下がる。12 問では決まらない)。NE で lut4 + wkmeans
 - Qwen3.5-2B の lut6 を HF の bf16 と (今は lut8 とだけ)。Whisper の形式を実際の録音で

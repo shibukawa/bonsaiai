@@ -2,7 +2,7 @@
 
 Intel Core Ultra（Meteor Lake、Arrow Lake、Lunar Lake、Panther Lake、Wildcat Lake）の NPU を BonsaiAI から使えるようにし、動作を確かめる手順です。
 
-> **現状。** Intel バックエンドは、Level Zero ドライバを模した偽のドライバでしか試していません。bonsaiai-chat と bonsaiai-chat agent は、同じプログラムを OpenVINO の CPU で動かして確かめました。実機で手順 4 の `bonsaiai-dev report` と手順 6 のチャットを実行し、結果を送っていただけるのがいちばん助かります。
+> **現状。** Intel バックエンドは、Level Zero ドライバを模した偽のドライバでしか試していません。bonsaiai-chat と bonsaiai-agent は、同じプログラムを OpenVINO の CPU で動かして確かめました。実機で手順 4 の `bonsaiai-dev report` と手順 6 のチャットを実行し、結果を送っていただけるのがいちばん助かります。
 
 English: [INSTALL_INTEL.md](INSTALL_INTEL.md)
 
@@ -177,13 +177,13 @@ g, err := gr.Compile(ctx, bonsaiai.GraphSource{Path: "model.xml"})
 
 NPU のコンパイラが対応しない演算を含むモデルは、`bonsaiai.ErrNotOnNPU` で失敗します。エラーには、原因の演算とコンパイラのログが含まれます。
 
-## 6. bonsaiai-chat と bonsaiai-chat agent
+## 6. bonsaiai-chat と bonsaiai-agent
 
 Mac と同じコマンドで、チャットとエージェントが Intel NPU で動きます (実機での確認はまだです。下の「確かめてほしいこと」を参照)。
 
 ```bash
 go run github.com/shibukawa/bonsaiai/cmd/bonsaiai-chat@latest        # 端末で対話
-go run github.com/shibukawa/bonsaiai/cmd/bonsaiai-chat@latest agent "README を要約して"
+go run github.com/shibukawa/bonsaiai/cmd/bonsaiai-agent@latest "README を要約して"
 ```
 
 初回は次のことが起きます。
@@ -211,7 +211,7 @@ bonsaiai-chat --paged -1 --tier none --context 4096
 1. `bonsaiai-chat --paged -1 --tier none --context 4096` が `ready:` まで進むか。止まったら、そのときのメッセージ (コンパイラのログを含む) をください。
 2. 質問に正しく答えるか。トークン/秒 (答えの後に表示) はいくつか。
 3. 既定の設定 (`bonsaiai-chat` だけ) で読み込めるか、コンパイルにどれくらいかかるか、メモリは足りるか。
-4. `bonsaiai-chat agent` がツールを呼べるか。
+4. `bonsaiai-agent` がツールを呼べるか。
 5. `bonsaiai-dev formats` で int8、int4-g128、int4 の精度と速さを比べる (下の節)。
 
 ### 重みの形式を比べる (bonsaiai-dev formats)
@@ -246,7 +246,7 @@ BONSAIAI_OV_PYTHON=~/ov/bin/python go run ./cmd/bonsaiai-dev formats -ref-backen
 | int4-g128 | 0.83 | 80% | 4.28 |
 | int4 | 0.81 | 76% | 4.89 |
 
-形式を決めたら、bonsaiai-chat と bonsaiai-chat agent では `--format int4-g128` のように指定します。
+形式を決めたら、bonsaiai-chat と bonsaiai-agent では `--format int4-g128` のように指定します。
 
 ### OpenVINO で切り分ける
 
@@ -269,7 +269,7 @@ BONSAIAI_OV_PYTHON=~/ov/bin/python BONSAIAI_DEV=ov.device=NPU bonsaiai-chat --ba
 powershell -ExecutionPolicy Bypass -File .\tools\intel\bonsaiai-intel-check.ps1 -Level quick
 ```
 
-`-Level quick` (30 分ほど) はデバイス、`bonsaiai-dev report`、小さな LFM3-1.7B のチャット。`standard` (既定。数時間、初回は 25 GB ほどのダウンロード) は、LFM3-1.7B の既定の設定、bonsaiai-chat agent、bonsaiai-dev formats、PLaMo 3 Translate、PLaMo-Embedding、Gemma 4 E2B、512 × 512 の Anima を足します。`full` はさらにチャットへの画像と音声、Qwen3.5、Qwen3、1024 × 1024 の Anima、bonsaiai-dev probe と、Intel の実機ではまだ動かしていないモデル (OCR、RTMDet、RTMO、YuNet、DA3、MoGe-2、SwiftF0、Basic Pitch、Whisper、LFM3-Audio の読み上げ、Magenta RealTime 2、MOSS-SoundEffect。ダウンロードは 19 GB ほど増え、`-Skip sfx` で 11 GB 減ります)。`-List` でテストの一覧、`-Only` と `-Skip` で選べます。
+`-Level quick` (30 分ほど) はデバイス、`bonsaiai-dev report`、小さな LFM3-1.7B のチャット。`standard` (既定。数時間、初回は 25 GB ほどのダウンロード) は、LFM3-1.7B の既定の設定、bonsaiai-agent、bonsaiai-dev formats、PLaMo 3 Translate、PLaMo-Embedding、Gemma 4 E2B、512 × 512 の Anima を足します。`full` はさらにチャットへの画像と音声、Qwen3.5、Qwen3、1024 × 1024 の Anima、bonsaiai-dev probe と、Intel の実機ではまだ動かしていないモデル (OCR、RTMDet、RTMO、YuNet、DA3、MoGe-2、SwiftF0、Basic Pitch、Whisper、LFM3-Audio の読み上げ、Magenta RealTime 2、MOSS-SoundEffect。ダウンロードは 19 GB ほど増え、`-Skip sfx` で 11 GB 減ります)。`-List` でテストの一覧、`-Only` と `-Skip` で選べます。
 
 ## うまくいかないとき
 

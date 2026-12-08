@@ -64,5 +64,5 @@ curl -s localhost:8080/v1/chat/completions -H 'Content-Type: application/json' -
 | `--idle DURATION` | `5m` | AMD の NPU: 要求のないままこの時間たったら NPU のメモリを返す |
 | `--models FILES` | なし | 追加の定義ファイル (models.yaml の形) |
 
-チャットのモデルの変換のしかた (`--context`、`--paged`、`--package` など) は bonsaiai-chat の役目です。先にそちらで変換するか (`bonsaiai-chat -m NAME --context ...`)、`--models` のファイルに自分の定義を書きます。以前この API を出していた `bonsaiai-chat serve` はなくなりました。`bonsaiai-chat opencode` は今も OpenCode のために自分でサーバーを立てます。
+チャットのモデルの変換のしかた (`--context`、`--paged`、`--package` など) は bonsaiai-chat の役目です。先にそちらで変換するか (`bonsaiai-chat -m NAME --context ...`)、`--models` のファイルに自分の定義を書きます。以前この API を出していた `bonsaiai-chat serve` はなくなりました。`bonsaiai-agent opencode` は今も OpenCode のために自分でサーバーを立てます。
 

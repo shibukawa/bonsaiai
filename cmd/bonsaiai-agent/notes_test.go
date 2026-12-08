@@ -34,16 +34,16 @@ func TestNotesSessions(t *testing.T) {
 		t.Fatal(err)
 	}
 	cs := ns.commands(s)
-	cs.do("/memory add Tests run with make check.")
+	cs.Do("/memory add Tests run with make check.")
 	if all, _ := store.Notes(ctx); len(all) != 1 || all[0].Text != "Tests run with make check." {
 		t.Fatalf("/memory add: %v", all)
 	}
 
-	cs.do("/session other")
+	cs.Do("/session other")
 	if ns.name != "other" || strings.Contains(s.System(), "make check") {
 		t.Fatalf("/session other: %q\n%s", ns.name, s.System())
 	}
-	cs.do("/memory add Another note.")
+	cs.Do("/memory add Another note.")
 	again, _, _ := openNotes(ctx, dir, work, "")
 	if again.name != "other" {
 		t.Errorf("the set chosen for the directory is %q, want other", again.name)
@@ -52,18 +52,18 @@ func TestNotesSessions(t *testing.T) {
 		t.Errorf("sets %v", names)
 	}
 
-	cs.do("/session myproj") // back to the directory's own: nothing chosen
+	cs.Do("/session myproj") // back to the directory's own: nothing chosen
 	if !strings.Contains(s.System(), "[1] Tests run with make check.") {
 		t.Errorf("back to myproj:\n%s", s.System())
 	}
 	if len(again.chosen()) != 0 {
 		t.Errorf("chosen %v", again.chosen())
 	}
-	cs.do("/memory forget 1")
+	cs.Do("/memory forget 1")
 	if all, _ := s.Memory().Notes(ctx); len(all) != 0 {
 		t.Errorf("/memory forget: %v", all)
 	}
-	cs.do("/session ../x") // refused
+	cs.Do("/session ../x") // refused
 	if ns.name != "myproj" {
 		t.Errorf("a bad name switched to %q", ns.name)
 	}
