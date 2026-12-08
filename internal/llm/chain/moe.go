@@ -446,12 +446,23 @@ func (t *tier) runExperts(ctx context.Context, layer int) error {
 // the one the input last picks (the program that reads prompts), else all.
 func (t *tier) stepRows(layer int) int {
 	rows := t.outShape[fmt.Sprintf("moe_x_%d", layer)][1]
-	if last := t.inputs["last"]; last != nil {
-		b := last.Bytes()
+	// the valid rows: up to the one last marks, else (a program of several tokens checking
+	// drafts, every row's logits: no last) those step_valid marks, so that a call without a draft
+	// runs its experts on its one row
+	in := t.inputs["last"]
+	if in == nil {
+		in = t.inputs["step_valid"]
+	}
+	if in != nil {
+		b := in.Bytes()
+		n := 0
 		for j := 0; 2*j+1 < len(b); j++ {
 			if b[2*j] != 0 || b[2*j+1] != 0 {
-				rows = j + 1
+				n = j + 1
 			}
+		}
+		if n > 0 && n <= rows {
+			rows = n
 		}
 	}
 	return rows

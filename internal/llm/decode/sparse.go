@@ -108,6 +108,9 @@ func (s *Session) SetSparse(sp Sparse) error {
 	if s.chunks == nil {
 		return fmt.Errorf("decode: the two-level attention is for a session split at its attention")
 	}
+	if s.store != nil {
+		return fmt.Errorf("decode: the two-level attention reads the programs' chunks, not the host's rows (SetKVFormat)")
+	}
 	c := s.progs[0].p.Attn.Chunk
 	switch {
 	case sp.Bucket < 1 || c%sp.Bucket != 0:

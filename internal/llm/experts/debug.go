@@ -15,7 +15,8 @@ import (
 // brings in N of the next layer's guessed experts (0: none; the default is as many as a token
 // runs); "prefill=0" (or "cpu") disables Neural Engine offloading of hot multi-row prefill
 // experts; "prefill-min-rows=N" sets the minimum rows per expert sent to the Neural Engine
-// (default 24); "min-ratio=R" skips trailing routed experts whose weight is below R*w[0].
+// (default 24); "stats=FILE" runs every row on the CPU a row at a time and adds the importance
+// of the experts' columns (Stats) to FILE when the experts close; "min-ratio=R" skips trailing routed experts whose weight is below R*w[0].
 func DebugOpt(name string) (string, bool) {
 	return devenv.Get("moe." + name)
 }

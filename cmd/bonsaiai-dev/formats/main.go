@@ -69,7 +69,7 @@ type result struct {
 
 func Main() {
 	use := flag.String("use", "LFM3-1.7B", "the chat model: a name that bonsaiai-chat models shows, or a Hugging Face repository OWNER/NAME")
-	formats := flag.String("formats", "int8,int4-g128,int4", "weight formats to compare, comma separated")
+	formats := flag.String("formats", "int8,int4-g128,int4", "weight formats to compare, comma separated; FORMAT+SUBSTRING=FORMAT+… gives the tensors whose names hold SUBSTRING another (lut8+in_proj_qkv=lut4)")
 	ref := flag.String("ref", "fp16", "the reference format (\"none\": no reference, perplexity and time only)")
 	backend := flag.String("backend", "", "the NPU (as bonsaiai-chat's --backend; default: BONSAIAI_BACKEND, else the NPU found)")
 	refBackend := flag.String("ref-backend", "", "where the reference runs (default: -backend), e.g. openvino to compute it on OpenVINO's CPU")
@@ -78,6 +78,9 @@ func Main() {
 	cacheDir := flag.String("cache-dir", "", "compile cache (default: bonsaiai in the user cache directory, as bonsaiai-chat's --cache)")
 	jsonOut := flag.String("json", "", "also write the results to this file")
 	modelFiles := flag.String("models", "", chat.ModelsUsage)
+	textList := flag.String("text", "", "files of text (comma separated, globs) read in pieces of -piece tokens in place of the conversations: perplexity alone, the logits not compared (BONSAIAI_DEV=moe.stats=FILE sums the experts' importance over them)")
+	piece := flag.Int("piece", 1024, "tokens of a piece of -text")
+	packs := flag.String("experts", "", "packs of experts to compare, comma separated, each with every format (a model whose host runs its experts; bonsaiai-dev lowbit's; \"model\" for the model's own): the reference runs with the model's own")
 	flag.Parse()
 	if err := chat.LoadUserModels(*modelFiles, os.Stderr); err != nil {
 		fmt.Fprintln(os.Stderr, "bonsaiai-dev formats:", err)
@@ -88,13 +91,13 @@ func Main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	if err := run(ctx, *use, *formats, *ref, *backend, *refBackend, *cache, *seq, *cacheDir, *jsonOut); err != nil {
+	if err := run(ctx, *use, *formats, *ref, *backend, *refBackend, *cache, *seq, *cacheDir, *jsonOut, *packs, *textList, *piece); err != nil {
 		fmt.Fprintln(os.Stderr, "bonsaiai-dev formats:", err)
 		os.Exit(1)
 	}
 }
 
-func run(ctx context.Context, use, formatList, refFormat, backend, refBackend string, cache, seq int, cacheDir, jsonOut string) error {
+func run(ctx context.Context, use, formatList, refFormat, backend, refBackend string, cache, seq int, cacheDir, jsonOut, packList, textList string, piece int) error {
 	m, err := chat.Resolve(ctx, use, os.Stderr)
 	if err != nil {
 		return err
@@ -114,15 +117,27 @@ func run(ctx context.Context, use, formatList, refFormat, backend, refBackend st
 	if err != nil {
 		return err
 	}
-	// the architecture's tokenizer (PLaMo 3's tokenizer.jsonl) and the checkpoint, in shards or not
-	for _, f := range chat.TokenizerFiles(a.Name) {
-		if _, err := chat.Fetch(ctx, m.Source(), f, os.Stderr); err != nil {
-			return err
-		}
-	}
-	weights, err := chat.FetchWeights(ctx, m.Source(), os.Stderr)
+	// the architecture's tokenizer (PLaMo 3's tokenizer.jsonl; Qwen4's under tokenizer-compat/) and
+	// the checkpoint, in shards or not: of a model whose release's experts are not the host's
+	// (llm.HostDerived), the checkpoint derived from it, with its n-gram table (Qwen4's)
+	tokPath, err := chat.PrepareTokenizer(ctx, m.Source(), chat.TokenizerFiles(a.Name)[0], os.Stderr)
 	if err != nil {
 		return err
+	}
+	var weights string
+	ckpt := src
+	if _, derived := model.(llm.HostDerived); derived {
+		ckpt = chat.DerivedDir(m.Source())
+		weights = filepath.Join(ckpt, "model.safetensors.index.json")
+	} else if weights, err = chat.FetchWeights(ctx, m.Source(), os.Stderr); err != nil {
+		return err
+	}
+	var ctxRows llm.ContextRows
+	if ci, ok := model.(llm.ContextInputs); ok {
+		if ctxRows, err = ci.OpenContextRows(ckpt); err != nil {
+			return err
+		}
+		defer ctxRows.Close()
 	}
 	cm, ok := model.(llm.Cached)
 	if !ok {
@@ -133,7 +148,7 @@ func run(ctx context.Context, use, formatList, refFormat, backend, refBackend st
 		return err
 	}
 	defer w.Close()
-	tok, err := tokenizer.Load(filepath.Join(src, chat.TokenizerFiles(a.Name)[0]))
+	tok, err := tokenizer.Load(tokPath)
 	if err != nil {
 		return err
 	}
@@ -145,7 +160,21 @@ func run(ctx context.Context, use, formatList, refFormat, backend, refBackend st
 	var texts [][]int32
 	var answers []int
 	total := 0
+	if textList != "" {
+		if texts, err = readTexts(tok, textList, min(piece, cache)); err != nil {
+			return err
+		}
+		for _, t := range texts {
+			answers = append(answers, 1)
+			total += len(t)
+		}
+		fmt.Fprintf(os.Stderr, "%d pieces of text, %d tokens\n", len(texts), total)
+		total = 0 // (each piece from an empty cache)
+	}
 	for _, s := range samples {
+		if textList != "" {
+			break
+		}
 		prompt, _, err := tmpl.Render([]chat.Message{{Role: "user", Content: chat.Content{Text: s.user}}}, nil, chat.Options{NoThink: true})
 		if err != nil {
 			return err
@@ -167,23 +196,34 @@ func run(ctx context.Context, use, formatList, refFormat, backend, refBackend st
 	var results []result
 	if refFormat != "none" {
 		fmt.Fprintf(os.Stderr, "reference: %s\n", refFormat)
-		r, rows := measure(ctx, a, model, cm, w, md, cmp.Or(refBackend, backend), refFormat, cache, seq, cacheDir, texts, answers, nil)
+		r, rows := measure(ctx, a, model, cm, w, ctxRows, md, cmp.Or(refBackend, backend), refFormat, cache, seq, cacheDir, "", textList != "", texts, answers, nil)
 		if r.Error != "" {
 			return fmt.Errorf("the reference %s: %s", refFormat, r.Error)
 		}
-		refRows = rows
+		if textList == "" {
+			refRows = rows
+		}
 		results = append(results, r)
 	}
 	for _, f := range strings.Split(formatList, ",") {
 		f = strings.TrimSpace(f)
-		if f == "" || f == refFormat {
+		if f == "" || f == refFormat && packList == "" {
 			continue
 		}
-		fmt.Fprintf(os.Stderr, "%s\n", f)
-		r, _ := measure(ctx, a, model, cm, w, md, backend, f, cache, seq, cacheDir, texts, answers, refRows)
-		results = append(results, r)
-		if ctx.Err() != nil {
-			break
+		for _, pack := range strings.Split(packList, ",") {
+			pack = strings.TrimSpace(pack)
+			if pack == "" && packList != "" {
+				continue
+			}
+			if pack == "model" { // the model's own
+				pack = ""
+			}
+			fmt.Fprintf(os.Stderr, "%s %s\n", f, pack)
+			r, _ := measure(ctx, a, model, cm, w, ctxRows, md, backend, f, cache, seq, cacheDir, pack, textList != "", texts, answers, refRows)
+			results = append(results, r)
+			if ctx.Err() != nil {
+				break
+			}
 		}
 	}
 	report(os.Stdout, m.Name, program, refFormat, cache, seq, results)
@@ -199,8 +239,11 @@ func run(ctx context.Context, use, formatList, refFormat, backend, refBackend st
 // measure converts the model in format (unless it is there), loads it, and reads the texts
 // through it. It returns the logits after every token when keep is nil (the reference's), and
 // compares them with keep otherwise.
-func measure(ctx context.Context, a *llm.Arch, model llm.Model, cm llm.Cached, w llm.Weights, md, backend, format string, cache, seq int, cacheDir string, texts [][]int32, answers []int, keep [][][]float32) (result, [][][]float32) {
+func measure(ctx context.Context, a *llm.Arch, model llm.Model, cm llm.Cached, w llm.Weights, ctxRows llm.ContextRows, md, backend, format string, cache, seq int, cacheDir, pack string, noKeep bool, texts [][]int32, answers []int, keep [][][]float32) (result, [][][]float32) {
 	r := result{Format: format}
+	if pack != "" {
+		r.Format += " + " + filepath.Base(filepath.Dir(pack)) + "/" + filepath.Base(pack)
+	}
 	fail := func(err error) (result, [][][]float32) {
 		r.Error = err.Error()
 		fmt.Fprintf(os.Stderr, "  %s: %v\n", format, err)
@@ -216,7 +259,7 @@ func measure(ctx context.Context, a *llm.Arch, model llm.Model, cm llm.Cached, w
 		return fail(err)
 	}
 	t0 := time.Now()
-	ch, err := chain.Open(ctx, dev, path)
+	ch, err := chain.OpenWith(ctx, dev, path, chain.Options{ExpertsPack: pack})
 	if err != nil {
 		return fail(err)
 	}
@@ -253,11 +296,20 @@ func measure(ctx context.Context, a *llm.Arch, model llm.Model, cm llm.Cached, w
 				if emb[i], err = llm.TokenRow(w, cm, ids[pos+i]); err != nil {
 					return fail(err)
 				}
+				if ctxRows != nil { // the inputs from the tokens before too (Qwen4's n-gram rows)
+					emb[i] = ctxRows.Row(slices.Clone(emb[i]), ids[:pos+i+1])
+				}
 			}
 			t := time.Now()
+			at := pos
 			_, _, err := s.Speculate(emb, func(row func(int) []float32) int {
 				for i := range n {
-					rows = append(rows, slices.Clone(row(i)))
+					if !noKeep {
+						rows = append(rows, slices.Clone(row(i)))
+					} else if j := at + i; j+1 < len(ids) && j+1 >= answers[ti] {
+						nll -= logSoftmax(row(i), ids[j+1]) // (the rows of a long text not kept)
+						nAnswer++
+					}
 				}
 				return n
 			})
@@ -267,7 +319,7 @@ func measure(ctx context.Context, a *llm.Arch, model llm.Model, cm llm.Cached, w
 			times = append(times, time.Since(t))
 			pos += n
 		}
-		for i := 0; i+1 < len(ids); i++ {
+		for i := 0; i+1 < len(rows); i++ {
 			row := rows[i]
 			if i+1 >= answers[ti] {
 				nll -= logSoftmax(row, ids[i+1])
@@ -285,7 +337,9 @@ func measure(ctx context.Context, a *llm.Arch, model llm.Model, cm llm.Cached, w
 			r.WorstRelErr = math.Max(r.WorstRelErr, e)
 			r.Tokens++
 		}
-		all = append(all, rows)
+		if !noKeep {
+			all = append(all, rows)
+		}
 	}
 	if r.Tokens > 0 {
 		r.MeanRelErr = sumErr / float64(r.Tokens)
@@ -328,8 +382,16 @@ func convert(a *llm.Arch, model llm.Model, w llm.Weights, md, program, format st
 		return "", err
 	}
 	set()
-	opts.Backend, opts.Format, opts.Seq, opts.Cache = program, format, seq, cache
-	if program != llm.BackendIntel && !strings.HasPrefix(format, "int") {
+	// FORMAT+SUBSTRING=FORMAT+…: the rules of some tensors' formats (llm.Options.FormatFor)
+	base, rules, _ := strings.Cut(format, "+")
+	opts.Backend, opts.Format, opts.Seq, opts.Cache = program, base, seq, cache
+	if rules != "" {
+		opts.FormatFor = strings.Split(rules, "+")
+	}
+	if _, routed := model.(llm.Routed); routed && program == llm.BackendCoreML {
+		opts.Backend = llm.BackendCoreAI // a mixture of experts converts for Core AI alone (on the same device)
+	}
+	if program != llm.BackendIntel && !strings.HasPrefix(base, "int") {
 		opts.Quant = "kmeans-minmax" // bonsaiai-chat's table fitting
 	}
 	fmt.Fprintf(os.Stderr, "  converting %s\n", name)
@@ -363,6 +425,36 @@ func report(out io.Writer, model, program, ref string, cache, seq int, results [
 		}
 		fmt.Fprintf(out, "| %s | %.2f | %s | %v | %.1f | %s | %s | %.2f |\n", r.Format, float64(r.WeightBytes)/(1<<30), load, r.OnNPU, r.MsPerCall, same, errs, r.Perplexity)
 	}
+}
+
+// readTexts reads the files list names (comma separated, globs) as text and cuts their tokens
+// into pieces of n.
+func readTexts(tok *tokenizer.Tokenizer, list string, n int) ([][]int32, error) {
+	var out [][]int32
+	for _, pat := range strings.Split(list, ",") {
+		pat = strings.TrimSpace(pat)
+		if pat == "" {
+			continue
+		}
+		paths, err := filepath.Glob(pat)
+		if err != nil {
+			return nil, err
+		}
+		if len(paths) == 0 {
+			return nil, fmt.Errorf("-text: no file is %s", pat)
+		}
+		for _, p := range paths {
+			b, err := os.ReadFile(p)
+			if err != nil {
+				return nil, err
+			}
+			ids := tok.Encode(string(b))
+			for i := 0; i+16 < len(ids); i += n {
+				out = append(out, ids[i:min(i+n, len(ids))])
+			}
+		}
+	}
+	return out, nil
 }
 
 func argmax(v []float32) int {

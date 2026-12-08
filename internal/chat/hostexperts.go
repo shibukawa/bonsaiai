@@ -75,5 +75,23 @@ func expertsPack(ctx context.Context, m Model, repo string, hm llm.HostRouted, d
 		}
 		return experts.WritePack(rec, dir)
 	}
-	return SharedExport(ctx, ExpertsKind, expertsRecipe(ctx, m, repo, derived), dir, log, pack)
+	r := expertsRecipe(ctx, m, repo, derived)
+	if r != nil && routersNoNorm(hm) {
+		// a pack with the routers the guess reads on the layer's input as it is (Qwen4's: no norm
+		// before them), which the packs of its model made before held none
+		r["routers"] = "1"
+	}
+	return SharedExport(ctx, ExpertsKind, r, dir, log, pack)
+}
+
+// routersNoNorm reports whether hm's records name routers without a norm before them (Qwen4's,
+// whose routers read the gated residual's mix): the guess of the next layer's experts then runs
+// the next router on the layer's input itself.
+func routersNoNorm(hm llm.HostRouted) bool {
+	for _, l := range hm.RoutedLayers() {
+		if n := hm.HostExperts(l); n.Router != "" && n.Norm == "" {
+			return true
+		}
+	}
+	return false
 }
