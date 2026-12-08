@@ -100,6 +100,10 @@ type Config struct {
 	// that ends while it fails returns ErrCheck with the answer. The tool check lets the model
 	// register its own for a task. Default: none.
 	Check string
+	// CheckFound says that nobody gave Check: it was found for the directory (DetectCheck).
+	// Allow is then asked before its first run, as before a command of bash, and a check that
+	// is not allowed, or does not finish in Timeout, is not run again in the session.
+	CheckFound bool
 	// Allow is asked before a tool that writes or runs anything runs, with the call; nil allows
 	// everything. ctx is the task's: it ends when the task is stopped.
 	Allow func(ctx context.Context, c Call) bool
@@ -238,21 +242,23 @@ const searchesUp = "No more searches in this task. Answer from the results above
 // Session is a conversation with the agent: a task and the tasks after it share it until
 // Reset.
 type Session struct {
-	cfg    Config
-	m      Model
-	tools  []*Tool
-	decls  []text.Tool
-	msgs   []text.Message
-	folded map[int]bool    // tool messages shortened to fit the context
-	core   []memory.Note   // the notes in the system prompt
-	task   string          // the task at hand, whose words pick the lines a fold keeps
-	seen   map[string]bool // files read (or written) in this conversation, by absolute path
-	check  string          // the task's check command ("" for none)
-	failed string          // the check's last result when it failed ("" when it passed or has not run)
-	change bool            // a call of the round changed a file
-	start  time.Time
-	n      int // requests, for Dump
-	calls  int // tool calls run, for Call.ID
+	cfg     Config
+	m       Model
+	tools   []*Tool
+	decls   []text.Tool
+	msgs    []text.Message
+	folded  map[int]bool    // tool messages shortened to fit the context
+	core    []memory.Note   // the notes in the system prompt
+	task    string          // the task at hand, whose words pick the lines a fold keeps
+	seen    map[string]bool // files read (or written) in this conversation, by absolute path
+	check   string          // the task's check command ("" for none)
+	failed  string          // the check's last result when it failed ("" when it passed or has not run)
+	asked   bool            // Allow has been asked for the found check (Config.CheckFound)
+	dropped bool            // the found check does not run in this session any more
+	change  bool            // a call of the round changed a file
+	start   time.Time
+	n       int // requests, for Dump
+	calls   int // tool calls run, for Call.ID
 }
 
 // New makes a session of the model with the config.
@@ -363,6 +369,9 @@ func (s *Session) Run(ctx context.Context, task string, ev Events) (string, erro
 	first := s.cfg.SearchFirst && s.has("search") // the round to come must be a search
 	searches := 0                                 // searches run in this task
 	s.check, s.failed = s.cfg.Check, ""
+	if s.dropped {
+		s.check = ""
+	}
 	sentBack := false // an answer while the check failed has been sent back
 	for range s.cfg.Steps {
 		if err := s.fit(ctx); err != nil {

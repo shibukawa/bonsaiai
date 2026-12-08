@@ -173,7 +173,7 @@ Pi (pi.dev) のループを Go で書き、エンジンを `ai/text` の `Chatte
 | bash | `sh -c`、プロセスグループごと kill、既定 60 秒、末尾 100 行 / 8 KB (Pi の 2000 行 / 50 KB は 16K には大きすぎる)。失敗したコマンドは切った部分の最初のエラー行 3 つまでを末尾の前に出す (parmanu から) |
 | search | `Searcher`: Wikipedia (MediaWiki API、鍵なし、上位の記事の冒頭 2 文)、SearXNG (JSON)、Brave (`BRAVE_API_KEY`)。`--search` で選ぶ |
 | fetch | ページを文章にして先頭 `FetchChars` (6000) 文字。`<main>` (なければ `<article>`) の中だけ、script、style、head、nav、footer、aside、コメントを落とす |
-| check | 課題の確認コマンドを登録してすぐ走らせる (既定では出さない。`--tools ...,check`)。これか `--check CMD` (`Config.Check`) があると、ファイルを変えた往復のたびに確認を走らせ (末尾 40 行 / 3 KB)、その往復の最後の道具の結果に足す。失敗したままの答えは 1 度だけ差し戻す (「直すか、確認が間違っているならそう言え」)。失敗したまま終わった課題は答えと一緒に `ErrCheck` を返す (終了コード 1。ACP では答えのあとに 1 行)。課題ごとに `--check` のコマンドに戻る (parmanu の set_check から) |
+| check | 課題の確認コマンドを登録してすぐ走らせる (既定では出さない。`--tools ...,check`)。これか `Config.Check` があると、ファイルを変えた往復のたびに確認を走らせ (末尾 40 行 / 3 KB)、その往復の最後の道具の結果に足す。失敗したままの答えは 1 度だけ差し戻す (「直すか、確認が間違っているならそう言え」)。失敗したまま終わった課題は答えと一緒に `ErrCheck` を返す (終了コード 1。ACP では答えのあとに 1 行)。課題ごとに `Config.Check` に戻る (parmanu の set_check から)。`Config.Check` は `--check CMD`、なければ `coding.DetectCheck` がディレクトリから見つけたコマンド (go.mod、Cargo.toml、package.json の test スクリプト、Python のテストファイル、Makefile の test。プログラムが PATH にあること)。`--no-check` のときと、道具に edit も write もないときは見つけない。既定で有効なのは、テストが落ちているのに成功と答える課題が 44 問中 14 問から 0 問に減り、合格数は変わらなかったから (Gemma 4 E2B、Exercism)。見つけた確認 (`Config.CheckFound`) は bash と同じく最初に走らせる前に `Allow` に尋ね、断られたときと `Timeout` (60 秒) で終わらなかったときはそのセッションでは走らせない。誰も選んでいないコマンドであり、大きなリポジトリの `go test ./...` はそうしないと毎回課題を失敗にする |
 
 ガード (1.7B のモデルには規則よりガードが効く):
 

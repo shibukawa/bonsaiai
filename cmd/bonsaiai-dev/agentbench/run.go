@@ -17,9 +17,10 @@ import (
 	"time"
 )
 
-// Configs are the ways the agent is run: plain (its four tools), check (--check with the
-// track's test command) and tool (the tool check among its tools, for the model to register
-// the command itself). Every config has the test command in AGENTS.md.
+// Configs are the ways the agent is run: plain (its four tools, and --no-check, without which
+// it finds a check for the directory), check (--check with the track's test command) and tool
+// (the tool check among its tools, for the model to register the command itself). Every config
+// has the test command in AGENTS.md.
 var Configs = []string{"plain", "check", "tool"}
 
 // RunCmd is bonsaiai-dev agentbench run.
@@ -134,7 +135,9 @@ func (c *RunCmd) one(ctx context.Context, p Problem, r *Result) error {
 	case "check":
 		args = append(args, "--check", t.Check)
 	case "tool":
-		args = append(args, "--tools", "read,edit,write,bash,check")
+		args = append(args, "--no-check", "--tools", "read,edit,write,bash,check")
+	default:
+		args = append(args, "--no-check") // the agent finds a check for the directory otherwise
 	}
 	args = append(append(args, c.Arg...), "--", ex.Prompt())
 	logPath := filepath.Join(base, "agent.log")
