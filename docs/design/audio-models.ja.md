@@ -115,6 +115,7 @@
 - 書き出しは `tokenizer.json` ではなく `vocab.json` を持つ: そのうち `cohereasr.LoadVocab` が復号に使う部分 (model の type、vocab、byte_fallback、added_tokens、decoder)。書き出しはトークナイザーのファイルをテキストのまま持てず (`internal/finish` がビルドを止める)、このファイルは `internal/tokenizer` がバイナリにできない (SentencePiece の `Precompiled` の normalizer)
 - 実機での確かめ方: `python tools/amd/iron_cohere_asr.py CHECKPOINT OUT --enc-weights medium --check`、`go run ./tools/amd/irongraph OUT/encoder` と `OUT/decoder`。IRON の MHA は 2B の 192 のヘッドを取る (`--head-pad 256` は要らない)
 - Ryzen AI 9 365 で (2026-12-08): IRON の参照 (乱数の入力、`--enc-weights medium`) と比べると、復号器は合格 (cosine nano 0.99998、2B 0.99995)。符号器の出力は cosine 0.9986〜0.9992 (nano) と 0.75〜0.93 (2B) で、numpy の写しが乱数の入力で予想した bf16 のずれ。実際の音声では M3 と同じ文: 同梱の 28 本で transformers の書き起こしと一字一句同じものが nano 26 本 (読点 1 つ、「avec」が「à bec」)、2B 25 本 (読点、大文字、「(RockTiv, 2002)」が「Eroctive 2002.」)。符号器を低ビット (q4、q6 の GEMM: `DequantBFP`、`QDequant`) にするには入力の幅が 512 の倍数でないといけないが、2B の 1280 と 3840 (nano の 768) はそうではない
+- 速さで試して採らなかったもの (nano の符号器 1 回 555 ms): `--enc-mha image` 549 ms (2B の 192 のヘッドはタイルのメモリに入らない)。256 行のグラフ 414 ms (128 行は flm.ProjectionGEMM の M が 256 の倍数でないといけず作れない)。行を半分にしても 25 % しか縮まないので、長さ別のグラフ (2B では 2 GB の重みの共有が要る) は見送り。深さ方向の畳み込みを 9 タップでなく 1 タップに (計測だけ) すると 478 ms (約 17 %)。符号器は計算ではなく演算の数で決まる (2 ブロックの 1 コマンドが約 126 ステップ、1 ステップ 0.3 ms)。M3 と比べて符号器は 4〜6 倍、復号器は 5 倍遅い
 
 ### ホスト
 
