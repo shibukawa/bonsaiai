@@ -575,7 +575,8 @@ models:
       convert: {format: int8, draft: 1}
       # 1: the first package for the HTP (qnn-v81, 2026-12-05)
       # 2: compiled offline by QAIRT 2.41 for v73 and v81 (qualcomm.prebuild), not on a Snapdragon (2026-12-06)
-      version: 2
+      # 3: the q1 mass program of fewer than 16 rows summed by reduce_sum, named .mass1 (paged.MassName, PR #537)
+      version: 3
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
       convert: {format: lut6, quant: kmeans-minmax}
@@ -766,7 +767,8 @@ models:
       convert: {format: int8, draft: 1}
       # 1: the first package for the HTP (qnn-v81, 2026-12-05)
       # 2: compiled offline by QAIRT 2.41 for v73 and v81 (qualcomm.prebuild), not on a Snapdragon (2026-12-06)
-      version: 2
+      # 3: the q1 mass program of fewer than 16 rows summed by reduce_sum, named .mass1 (paged.MassName, PR #537)
+      version: 3
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
       convert: {format: lut8, quant: kmeans-minmax}
