@@ -282,6 +282,10 @@ models:
     # 6.24 GB on the CPU: their fp16 buffers; over a 2059-token prompt the CPU's time 180 -> 113 s,
     # the prefill 38 -> 42 s; the answer parts from the CPU's after about 30 tokens, fp16's sums)
     machine: 16
+    # no shorter cache tier: Prepare keeps the tiers of models whose experts the host runs (for
+    # Qwen4-35B-A3B, #502), which gave the M2 and later an export with a tier of 2048 that was
+    # never made nor measured; the M1's export is the one the Macs ran and was pinned
+    tier: none
     memory: {amd: 8.3, apple: 6.7}
     variants:
       24: {memory: {amd: 14.6, apple: 12.2}, export: {amd-xdna2: gpt-oss-20b.amd-npu2}}
@@ -563,11 +567,15 @@ models:
     kind: transcribe
     from: hf:CohereLabs/cohere-transcribe-2.0@48365bd792a8542f8a833ee468c261106a9dc80d
     exports:
+      amd-xdna2:
+        cohere-transcribe-2.0.amd-npu2: v2 sha256:25bdde417b9d66da290c687c0cbd26737ae3d63308ebe9f95423f6333e5ae24a
       coreai:
         model: cohere-asr-r0.0.0-lut8-c512.coreai/v1 sha256:6cf5c1df25da88c6d4fb3f5a0b7d896f1775bc47a96311de8350b2260a82d819
     # Intel's memory is an estimate (the 2B weights in 8 bit tables, docs/design/audio-models.md).
     # Apple: memwatch on an M1 16 GB (bonsaiaid and its engine, plus the Neural Engine), the peak of
-    # 104 s of English speech from the compiled programs (2.40 GB; nano 0.97), 2026-12-08. AMD:
+    # 104 s of English speech from the compiled programs (2.40 GB; nano 0.97), 2026-12-08. AMD's
+    # and Apple's bytes and disk: the pinned exports as the sources hold them (bonsaiai-dev models
+    # hf sizes, 2026-12-08). AMD:
     # the NPU's pinned memory (2.41 GiB) and the process's (0.77 GB) of 70 s of speech (a Ryzen
     # AI 9 365, 2026-12-08), disk the export as tools/amd/iron_cohere_asr.py writes it (not
     # packed). Qualcomm: measured on a
@@ -583,8 +591,8 @@ models:
       model.safetensors: fa297096a0ca09110b7d21c89a8987ed5e8bfbd377809221dd45f0da11319e30
     machine: 16
     memory: {amd: 3.4, apple: 2.4, intel: 2.6, qualcomm: 2.7}
-    bytes: {apple: 2.2e9, qualcomm: 4.29e9}
-    disk: {amd: 2.71e9, apple: 2.21e9, qualcomm: 4.5e9}
+    bytes: {amd: 2.40e9, apple: 2.20e9, qualcomm: 4.29e9}
+    disk: {amd: 2.69e9, apple: 2.21e9, qualcomm: 4.5e9}
     about: "Cohere Transcribe 2.0 (2B): transcription of 14 languages (Japanese CER 2.3 on FLEURS), no translation nor timestamps, in 8 bit tables"
   cohere-transcribe-2.0-nano:
     family: cohere-transcribe
@@ -592,6 +600,8 @@ models:
     kind: transcribe
     from: hf:CohereLabs/cohere-transcribe-2.0-nano@5c711e69110b7a9759876fe2e1ad4d831ab7bdc8
     exports:
+      amd-xdna2:
+        cohere-transcribe-2.0-nano.amd-npu2: v2 sha256:22f3f85c7d872048e1067884010aa5947f81e2c74809d1e10458424873a09cdb
       coreai:
         model: cohere-asr-r0.0.0-lut8-c512.coreai/v1 sha256:4a40d5d9e7ef72f80fde9d7f74d702aa4a937f6564e4eb14f03ca9bb8bb4f302
     # Qualcomm: measured as the 2B's (0.6 GB after loading, fp16's 1.0; programs 0.45 GB,
@@ -607,7 +617,7 @@ models:
     # Ryzen AI 9 365, 2026-12-08); its export packed 0.52 GB in the sources
     memory: {amd: 1.3, apple: 1.0, intel: 0.8, qualcomm: 0.9}
     bytes: {amd: 0.52e9, apple: 0.49e9, qualcomm: 0.91e9}
-    disk: {amd: 0.66e9, apple: 0.49e9, qualcomm: 0.98e9}
+    disk: {amd: 0.65e9, apple: 0.49e9, qualcomm: 0.98e9}
     about: "Cohere Transcribe 2.0 nano (450M): transcription of 14 languages (Japanese CER 4.2 on FLEURS), no translation nor timestamps, in 8 bit tables"
   LFM3-Audio-2B-TTS:
     family: lfm3-audio-tts
