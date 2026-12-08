@@ -20,6 +20,7 @@
 | `bonsaiai-dev models package MODEL[/TARGET]` (どの OS でも、その対象向けに用意して書き戻す) | `cmd/bonsaiai-dev/modelscmd`、`airole.For` / `ForTarget`、`chat.ActAsChip` | 済み (2026-11-21)。アプリの初回と同じ `airole.Role.Prepare` を、対象の NPU として呼ぶ (読み込まない)。AMD のチャットのモデルは今までの IRON の書き出し (変種ごと)。Core AI は M1 と M2 (それ以降の代表) の 2 通り: M1 だけ書き出しが違う (`wholeSlower`、`neuralEngineHold`)。Linux で M1 として作った Qwen3-0.6B の鍵は、NAS にある Mac の書き出しと同じだった |
 | `bonsaiai-dev models fetch MODEL[/TARGET]` (変換せずに、チェックポイントと取得元にある変換を手元へ) | `modelscmd/fetch.go`、`llm.WithFetchOnly` / `MayConvert` | 済み (2026-11-21)。export と同じ準備を変換なしで走らせ、取得元にないものは一覧に出す。HF から落としたものは書き戻す取得元にも入る |
 | `bonsaiai-dev models hf plan / push / check` | `cmd/bonsaiai-dev/hfcmd` | 済み (下の 4 節)。手元の 1 回の走りで、取得元から選ぶ、置き場所を作る、prebuilt を書き出しのプログラムで照らす、カード・LICENSE・`config.json` を作る、`hf upload-large-folder`、models.yaml の固定、上がったかの確かめ |
+| `bonsaiai-dev models hf card` | `hfcmd/cardcmd.go` | 済み (2026-12-08)。上げるものがないときに、カード (`README.md`) だけを作り直して上げる。固定は動かさない (3 節) |
 | 書く権限の確かめ (`whoami-v2`) とトークンを貼る | `hfcmd/api.go`、`console.ReadSecret` | 済み。**書くための device flow はまだ** (トークンを貼るか `HF_TOKEN` / `hf auth login`) |
 | 20 GB を超える書き出しを切る | | まだ (今の最大は Qwen3.6 の 22.65 GB) |
 | `bonsaiai-dev models hf check --remake`、gated の同意の文と欄の写し (`extra_gated_fields`) | | まだ (同意の文は BonsaiAI が書いた一文) |
@@ -94,6 +95,8 @@ any/Qwen3.6-35B-A3B/v0-207ccf5b/{entry.json,...}       CPU が回す専門家の
 
 道具 (`card`、`cmd/bonsaiai-dev/hfcmd/stage.go`) が models.yaml と目録 (`config.json`) から作る。モデルごとの原稿は持たない: 変わるのは models.yaml の値 (名前、`from`、`license`、`about`、`content`、`machine`、`memory`、`bytes`、`kind` と `features`) と、置いたエントリだけ。手で書き足す欄 (確かめた結果の補足) は HF のカードの `<!-- bonsaiai:keep -->` から下に書く。`push` は HF の今の README.md のその下を読み、作り直したカードの最後に付ける (2026-12-08 に実装)。
 
+カードは `push` のたびに (上げるエントリが 1 つでもあれば) 作り直す。上げるものがないときにカードだけを直すのは `bonsaiai-dev models hf card [MODEL...]` (2026-12-08): カードの型や models.yaml の `about`、`memory`、`bytes`、`license` を変えたとき。HF の `main` の `config.json` (目録) と models.yaml から `push` と同じカードを作り、HF の今のものと違えば `README.md` だけを `hf upload` で上げる (keep の欄は残す)。`config.json` もエントリも変えず、models.yaml の固定 (コミット) も動かさない (実行はカードを読まないので、固定したコミットのままでよい)。`--dry-run` は変わるカードを出すだけ。モデルを書かなければ、`hub` が名前空間のリポジトリを書いたモデル全部 (聞いてから。`--all` で聞かない)
+
 ```yaml
 ---
 license: apache-2.0              # models.yaml の license.id。HF にない ID は other と license_name、license_link
@@ -143,6 +146,7 @@ bonsaiai-dev models hf plan [SEL...]           何を上げるかを出すだけ
 bonsaiai-dev models hf sizes [N:MODEL...] [--write models.yaml]   ダウンロード量と、ディスクに残る量 (models.yaml の disk)
 bonsaiai-dev models hf push [SEL...] [--dry-run] [--all]
 bonsaiai-dev models hf check [MODEL...] [--remake]
+bonsaiai-dev models hf card [MODEL...] [--dry-run] [--all]   カードだけを作り直して上げる (3 節)
 
 SEL = [N:]MODEL[/TARGET]
   plamo-3-translate-2b                全部の対象、それぞれ一番前の層から
@@ -245,6 +249,7 @@ candidate                           license         pinned  version  chips  hf  
 
 ```
 bonsaiai-dev models hf check [MODEL...] [--remake]
+bonsaiai-dev models hf card [MODEL...] [--dry-run] [--all]   カードだけを作り直して上げる (3 節)
 ```
 
 `hub` のあるモデルごとに `chat.Plan` (4.1 節) の place を出し、models.yaml が固定した HF のコミットで次を見る。1 つでもあれば 0 以外で終わる。リリースの前と、`bonsaiai-dev models hf push` のあとに走らせる。

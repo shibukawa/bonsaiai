@@ -109,7 +109,9 @@ func TestPush(t *testing.T) {
 	defer func(e string) { shared.HubEndpoint = e }(shared.HubEndpoint)
 	shared.HubEndpoint = srv.URL
 	cli := filepath.Join(work, "hf")
-	os.WriteFile(cli, []byte("#!/bin/sh\n[ \"$1\" = upload-large-folder ] && [ \"$HF_TOKEN\" = tok ] || exit 2\nmkdir -p \""+hub.dir+"/$2\" && cp -R \"$3\"/. \""+hub.dir+"/$2/\"\n"), 0o755)
+	os.WriteFile(cli, []byte("#!/bin/sh\n[ \"$HF_TOKEN\" = tok ] || exit 2\ncase \"$1\" in\n"+
+		"upload-large-folder) mkdir -p \""+hub.dir+"/$2\" && cp -R \"$3\"/. \""+hub.dir+"/$2/\" ;;\n"+
+		"upload) cp \"$3\" \""+hub.dir+"/$2/$4\" ;;\n*) exit 2 ;;\nesac\n"), 0o755)
 	t.Setenv("BONSAIAI_HF_CLI", cli)
 	t.Setenv("HF_TOKEN", "tok")
 	t.Setenv("HF_HOME", filepath.Join(work, "hfhome"))
@@ -240,6 +242,31 @@ func TestPush(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(cfg); string(b) != `{"model_type":"whisper"}` {
 		t.Errorf("config.json from the hub: %q", b)
+	}
+
+	// hf card: as push made it, nothing goes; a line written by hand under the mark and a new
+	// about in models.yaml, and the card goes again with both, the pins as they were
+	readme := filepath.Join(hub.dir, "me/whisper-large-v3-turbo/README.md")
+	before := hub.commit("me/whisper-large-v3-turbo")
+	if err := (CardCmd{Model: []string{"whisper-large-v3-turbo"}}).Run(c); err != nil {
+		t.Fatalf("card: %v", err)
+	}
+	if hub.commit("me/whisper-large-v3-turbo") != before {
+		t.Error("the card went again unchanged")
+	}
+	card, _ = os.ReadFile(readme)
+	os.WriteFile(readme, append(card, "\nChecked on a Ryzen AI 9 365.\n"...), 0o644)
+	pinned, _ = os.ReadFile(defs)
+	os.WriteFile(defs, []byte(strings.Replace(string(pinned), "  whisper-large-v3-turbo:\n", "  whisper-large-v3-turbo:\n    about: \"OpenAI's Whisper, turbo\"\n", 1)), 0o644)
+	if err := (CardCmd{Model: []string{"whisper-large-v3-turbo"}}).Run(c); err != nil {
+		t.Fatalf("card: %v", err)
+	}
+	card, _ = os.ReadFile(readme)
+	if !strings.Contains(string(card), "OpenAI's Whisper, turbo.") || !strings.HasSuffix(string(card), keepMark+"\n\nChecked on a Ryzen AI 9 365.\n") {
+		t.Errorf("the card made again:\n%s", card)
+	}
+	if after, _ := os.ReadFile(defs); !strings.Contains(string(after), "amd-xdna2: "+commit) {
+		t.Errorf("a pin moved:\n%s", after)
 	}
 }
 

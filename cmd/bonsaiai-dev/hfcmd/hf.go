@@ -36,6 +36,7 @@ type Cmd struct {
 	Plan  PlanCmd  `cmd:"" help:"Show the layers, and what of each model's conversions they hold could go to Hugging Face now (N:MODEL/TARGET for push), or what to do first."`
 	Push  PushCmd  `cmd:"" help:"Put conversions the layers hold in their models' repositories on Hugging Face (hub.push/MODEL), then pin the commit in models.yaml."`
 	Check CheckCmd `cmd:"" help:"Check the models' repositories on Hugging Face at the commits models.yaml pins: what is missing there, or not what this bonsaiai makes."`
+	Card  CardCmd  `cmd:"" help:"Make the models' cards (README.md) on Hugging Face again from models.yaml and the repository's config.json, and put those that changed: nothing else changes, and no pin moves."`
 	Sizes SizesCmd `cmd:"" help:"Show what each model downloads and keeps on the disk by the NPU's vendor, from the conversions the layers hold; with --write set models.yaml's bytes."`
 }
 
@@ -381,9 +382,9 @@ func (p PushCmd) Run(d *devopt.Defs) error {
 	if err != nil {
 		return err
 	}
-	hfCLI, err := exec.LookPath(cmp.Or(os.Getenv("BONSAIAI_HF_CLI"), "hf"))
+	hfCLI, err := hfCommand()
 	if err != nil {
-		return errors.New("hf (huggingface_hub's command, with hf_xet) is not on PATH: install it (uv tool install huggingface_hub, or pip install -U huggingface_hub) or set BONSAIAI_HF_CLI")
+		return err
 	}
 	byModel := map[string][]*row{}
 	var order []string
@@ -405,6 +406,15 @@ func (p PushCmd) Run(d *devopt.Defs) error {
 		return fmt.Errorf("not put: %s", strings.Join(failed, ", "))
 	}
 	return nil
+}
+
+// hfCommand is the path of huggingface_hub's hf command (BONSAIAI_HF_CLI, else hf on PATH).
+func hfCommand() (string, error) {
+	p, err := exec.LookPath(cmp.Or(os.Getenv("BONSAIAI_HF_CLI"), "hf"))
+	if err != nil {
+		return "", errors.New("hf (huggingface_hub's command, with hf_xet) is not on PATH: install it (uv tool install huggingface_hub, or pip install -U huggingface_hub) or set BONSAIAI_HF_CLI")
+	}
+	return p, nil
 }
 
 // pinFile is the definition file the commits are pinned in.
