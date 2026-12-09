@@ -165,7 +165,8 @@ func NewLayout(c *qwen4.Config) (*Layout, error) {
 	l.InG = next(gdnRows, D, 4, true)
 	l.GDNBytes = off + PkSlack
 	off = inOff
-	l.InA = next(2*c.NumHeads*c.HeadDim+2*c.NumKVHeads*c.HeadDim, D, 0, true)
+	// q (each head's q then its gate) | k | v | the indexer's queries | its key
+	l.InA = next(2*c.NumHeads*c.HeadDim+2*c.NumKVHeads*c.HeadDim+(c.IndexerHeads+1)*c.IndexerHeadDim, D, 0, true)
 	l.AttnBytes = off + PkSlack
 	off = 0
 	l.Head = [2]*Round{next(R, ND, 0, false), next(ND, R, 0, false)}
@@ -268,7 +269,7 @@ func (l *Layout) LayerImage(c *Checkpoint, i int, buf []byte) error {
 		return err
 	}
 	return l.InA.Pack(buf, q8(get("self_attn.q_proj.weight"), 2*H*hd, D), q8(get("self_attn.k_proj.weight"), G*hd, D),
-		q8(get("self_attn.v_proj.weight"), G*hd, D))
+		q8(get("self_attn.v_proj.weight"), G*hd, D), q8(get("self_attn.indexer.index_qk_proj.weight"), (cfg.IndexerHeads+1)*cfg.IndexerHeadDim, D))
 }
 
 // ExpertImages writes layer i's experts into gu and dn (the engine's expert buffers: an expert half's

@@ -64,6 +64,8 @@ type Model struct {
 	// tokens of the positions as the calls ran them, those before known known
 	ctxRows *contextTable
 	history []int32
+	// flm runs the decode steps on FastFlowLM's overlay (UseFLM), or nil
+	flm *flmState
 	known   int
 	// xsBufs and ysBufs are the prompt's MoE passes' buffers of x's stream and of the experts'
 	// output rows (xsBuffer, ysBuffer)
@@ -664,6 +666,9 @@ func (m *Model) Step(ctx context.Context, token int32, position int) ([]float32,
 	v := m.decode
 	if err := m.ringCheck(position); err != nil {
 		return nil, err
+	}
+	if m.flm != nil { // FastFlowLM's overlay (UseFLM)
+		return m.flmStep(ctx, token, position)
 	}
 	own := callValues(token, position, 0, 1)
 	m.ringValues(own, position, position)

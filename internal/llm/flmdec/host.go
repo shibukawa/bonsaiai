@@ -41,7 +41,6 @@ type pleHost struct {
 	normKey, normQ, normC []float32
 	conv                  []float32 // channels x K
 	K, dil                int
-	hist                  [][]float32 // the normed gated values before, the latest last
 }
 
 func newPLE(ck *Checkpoint, c *qwen4.Config) (*pleHost, error) {
@@ -68,10 +67,9 @@ func newPLE(ck *Checkpoint, c *qwen4.Config) (*pleHost, error) {
 	return h, nil
 }
 
-func (h *pleHost) reset() { h.hist = h.hist[:0] }
-
-// apply adds the block to the streams res (N of D) for the token whose table rows are e.
-func (h *pleHost) apply(res, e []float32, N int, eps float32) {
+// apply adds the block to the streams res (N of D) for the token whose table rows are e, its
+// convolution's window from st at pos.
+func (h *pleHost) apply(res, e []float32, N int, eps float32, st State, pos int) error {
 	ND := len(res)
 	D := ND / N
 	key := make([]float32, ND)
@@ -95,21 +93,20 @@ func (h *pleHost) apply(res, e []float32, N int, eps float32) {
 	}
 	normed := make([]float32, ND)
 	groupRMS(normed, gv, h.normC, N, eps)
-	h.hist = append(h.hist, normed)
-	if keep := (h.K-1)*h.dil + 1; len(h.hist) > keep {
-		h.hist = h.hist[len(h.hist)-keep:]
+	win, err := st.PLEWindow(normed, pos)
+	if err != nil {
+		return err
 	}
-	t := len(h.hist) - 1
+	T := len(win) / ND
 	for ch := 0; ch < ND; ch++ {
 		var acc float32
 		for j := 0; j < h.K; j++ {
 			back := (h.K - 1 - j) * h.dil
-			if back <= t {
-				acc += h.conv[ch*h.K+j] * h.hist[t-back][ch]
-			}
+			acc += h.conv[ch*h.K+j] * win[(T-1-back)*ND+ch]
 		}
 		res[ch] += gv[ch] + silu(acc)
 	}
+	return nil
 }
 
 // gdnHost is a Gated DeltaNet layer's host part of a decode step: the short convolution of the
@@ -226,15 +223,14 @@ func (g *gdnHost) step(y []float32) []float32 {
 }
 
 // attnHost is a full attention layer's host part of a decode step: q and k normed (1 + w) and
-// rotated (partial RoPE, the first rot dimensions), the keys and values kept, the attention over
-// every position (dense: the indexer's budget is not reached), times sigmoid(gate). The
-// projection's row is q_proj's (each head's q then its gate) | k | v.
+// rotated (partial RoPE, the first rot dimensions); the attention is the State's, times
+// sigmoid(gate). The projection's row is q_proj's (each head's q then its gate) | k | v | the
+// indexer's queries | its key.
 type attnHost struct {
 	H, G, hd, rot int
 	qn, kn        []float32
 	inv           []float64
 	eps           float32
-	keys, vals    [][]float32
 }
 
 func newAttnHost(ck *Checkpoint, c *qwen4.Config, p string) (*attnHost, error) {
@@ -251,8 +247,6 @@ func newAttnHost(ck *Checkpoint, c *qwen4.Config, p string) (*attnHost, error) {
 	}
 	return a, nil
 }
-
-func (a *attnHost) reset() { a.keys, a.vals = a.keys[:0], a.vals[:0] }
 
 func (a *attnHost) norm(v, w []float32) {
 	var ss float64
@@ -275,23 +269,33 @@ func (a *attnHost) rope(v []float32, pos int) {
 	}
 }
 
-func (a *attnHost) step(y []float32, pos int) []float32 {
+// split is the projection's row y at pos as the attention reads it: q and k normed and rotated,
+// v, the gate, the indexer's queries and key.
+func (a *attnHost) split(y []float32, pos, iqn, ikn int) (q, k, v, gate, iq, ik []float32) {
 	H, G, hd := a.H, a.G, a.hd
-	q := make([]float32, H*hd)
-	gate := make([]float32, H*hd)
+	q = make([]float32, H*hd)
+	gate = make([]float32, H*hd)
 	for h := 0; h < H; h++ {
 		copy(q[h*hd:(h+1)*hd], y[h*2*hd:h*2*hd+hd])
 		copy(gate[h*hd:(h+1)*hd], y[h*2*hd+hd:(h+1)*2*hd])
 		a.norm(q[h*hd:(h+1)*hd], a.qn)
 		a.rope(q[h*hd:(h+1)*hd], pos)
 	}
-	k := append([]float32(nil), y[2*H*hd:2*H*hd+G*hd]...)
-	v := append([]float32(nil), y[2*H*hd+G*hd:2*H*hd+2*G*hd]...)
+	o := 2 * H * hd
+	k = append([]float32(nil), y[o:o+G*hd]...)
+	v = append([]float32(nil), y[o+G*hd:o+2*G*hd]...)
 	for g := 0; g < G; g++ {
 		a.norm(k[g*hd:(g+1)*hd], a.kn)
 		a.rope(k[g*hd:(g+1)*hd], pos)
 	}
-	a.keys, a.vals = append(a.keys, k), append(a.vals, v)
+	o += 2 * G * hd
+	iq = y[o : o+iqn]
+	ik = y[o+iqn : o+iqn+ikn]
+	return
+}
+
+// denseAttend is each head's attention of q over the keys and values (the latest last).
+func denseAttend(q []float32, keys, vals [][]float32, H, G, hd int) []float32 {
 	o := make([]float32, H*hd)
 	scale := float32(1 / math.Sqrt(float64(hd)))
 	var wg sync.WaitGroup
@@ -301,9 +305,9 @@ func (a *attnHost) step(y []float32, pos int) []float32 {
 			defer wg.Done()
 			g := h / (H / G)
 			qh := q[h*hd : (h+1)*hd]
-			sc := make([]float32, len(a.keys))
+			sc := make([]float32, len(keys))
 			mx := float32(math.Inf(-1))
-			for t, kt := range a.keys {
+			for t, kt := range keys {
 				sc[t] = dot(qh, kt[g*hd:(g+1)*hd]) * scale
 				mx = max(mx, sc[t])
 			}
@@ -313,14 +317,11 @@ func (a *attnHost) step(y []float32, pos int) []float32 {
 				sum += sc[t]
 			}
 			oh := o[h*hd : (h+1)*hd]
-			for t, vt := range a.vals {
+			for t, vt := range vals {
 				p := sc[t] / sum
 				for i := range oh {
 					oh[i] += p * vt[g*hd+i]
 				}
-			}
-			for i := range oh {
-				oh[i] *= sigmoid(gate[h*hd+i])
 			}
 		}(h)
 	}

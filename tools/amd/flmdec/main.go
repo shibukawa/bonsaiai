@@ -19,7 +19,9 @@ import (
 	"time"
 
 	"github.com/shibukawa/bonsaiai"
+	"github.com/shibukawa/bonsaiai/internal/chat"
 	"github.com/shibukawa/bonsaiai/internal/llm/flmdec"
+	"github.com/shibukawa/bonsaiai/internal/llm/iron"
 	"github.com/shibukawa/bonsaiai/internal/tokenizer"
 	"github.com/shibukawa/bonsaiai/internal/xdna"
 	"github.com/shibukawa/bonsaiai/internal/xdna/npuseq"
@@ -75,6 +77,18 @@ func main() {
 		log.Fatal(err)
 	}
 
+	if mode == "handoff" {
+		handoff(ctx, dev, k, flag.Arg(1), flag.Arg(2), arg(3, 64))
+		return
+	}
+	if mode == "roundtrip" {
+		roundtrip(ctx, dev, k, flag.Arg(1), flag.Arg(2))
+		return
+	}
+	if mode == "coexist" {
+		coexist(ctx, dev, k, flag.Arg(1), flag.Arg(2))
+		return
+	}
 	if mode == "ppl" {
 		pplModel(ctx, dev, k, flag.Arg(1), arg(2, 128))
 		return
@@ -864,4 +878,241 @@ func pplModel(ctx context.Context, dev *bonsaiai.Device, k *bonsaiai.Kernel, pat
 		}
 	}
 	fmt.Printf("ppl %.3f over %d tokens (%.1f ms a token); first ids %v argmax %v\n", math.Exp(nll/float64(n-1)), n, time.Since(t0).Seconds()*1000/float64(n-1), ids[:8], top)
+}
+
+// coexist: an IRON export's prompt and the overlay's decode steps in turn in one process (the two
+// hardware contexts sharing the NPU).
+func coexist(ctx context.Context, dev *bonsaiai.Device, k *bonsaiai.Kernel, exportDir, textPath string) {
+	im, err := iron.Open(ctx, dev, exportDir, log.Printf)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer im.Close()
+	if err := chat.OpenIronContextRows(im, exportDir); err != nil {
+		log.Fatal(err)
+	}
+	fm, err := flmdec.Load(ctx, dev, k, *ckpt, *ngramPath, *cacheDir, nil)
+	if err != nil {
+		log.Fatal(err)
+	}
+	tok, err := tokenizer.Load(*ckpt + "/tokenizer.json")
+	if err != nil {
+		log.Fatal(err)
+	}
+	text, err := os.ReadFile(textPath)
+	if err != nil {
+		log.Fatal(err)
+	}
+	ids := tok.Encode(string(text))
+	for round := 0; round < 3; round++ {
+		t0 := time.Now()
+		lg, err := im.Prompt(ctx, ids[round*256:(round+1)*256], round*256)
+		if err != nil {
+			log.Fatalf("round %d iron prompt: %v", round, err)
+		}
+		t1 := time.Now()
+		for i := 0; i < 8; i++ {
+			if _, err := fm.Step(ctx, ids[i]); err != nil {
+				log.Fatalf("round %d flm step %d: %v", round, i, err)
+			}
+		}
+		t2 := time.Now()
+		lg2, err := im.Step(ctx, ids[(round+1)*256], (round+1)*256)
+		if err != nil {
+			log.Fatalf("round %d iron step: %v", round, err)
+		}
+		fmt.Printf("round %d: iron prompt %.0f ms (argmax %d), 8 flm steps %.0f ms, iron step %.0f ms (argmax %d)\n", round,
+			t1.Sub(t0).Seconds()*1000, argmaxOf(lg), t2.Sub(t1).Seconds()*1000, time.Since(t2).Seconds()*1000, argmaxOf(lg2))
+	}
+}
+
+func argmaxOf(x []float32) int {
+	b := 0
+	for i, v := range x {
+		if v > x[b] {
+			b = i
+		}
+	}
+	return b
+}
+
+// handoff: an IRON export's prompt of 256 tokens, then n tokens fed one decode step at a time by
+// the export's decode version, then the same by FastFlowLM's overlay on the IRON model's state
+// (iron.Model.UseFLM); each one's perplexity of the fed tokens and how often they agree.
+func handoff(ctx context.Context, dev *bonsaiai.Device, k *bonsaiai.Kernel, exportDir, textPath string, n int) {
+	im, err := iron.Open(ctx, dev, exportDir, log.Printf)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer im.Close()
+	if err := chat.OpenIronContextRows(im, exportDir); err != nil {
+		log.Fatal(err)
+	}
+	fm, err := flmdec.Load(ctx, dev, k, *ckpt, "", *cacheDir, nil)
+	if err != nil {
+		log.Fatal(err)
+	}
+	tok, err := tokenizer.Load(*ckpt + "/tokenizer.json")
+	if err != nil {
+		log.Fatal(err)
+	}
+	text, err := os.ReadFile(textPath)
+	if err != nil {
+		log.Fatal(err)
+	}
+	ids := tok.Encode(string(text))
+	const P = 256
+	run := func(name string) [][]float32 {
+		lg, err := im.Prompt(ctx, ids[:P], 0)
+		if err != nil {
+			log.Fatal(err)
+		}
+		out := [][]float32{lg}
+		t0 := time.Now()
+		for i := 0; i < n; i++ {
+			lg, err := im.Step(ctx, ids[P+i], P+i)
+			if err != nil {
+				log.Fatalf("%s step %d: %v", name, i, err)
+			}
+			out = append(out, lg)
+		}
+		var nll float64
+		for i := 0; i < n; i++ {
+			lg := out[i]
+			mx := lg[0]
+			for _, v := range lg {
+				mx = max(mx, v)
+			}
+			var s float64
+			for _, v := range lg {
+				s += math.Exp(float64(v - mx))
+			}
+			nll += math.Log(s) + float64(mx) - float64(lg[ids[P+i]])
+		}
+		fmt.Printf("%s: ppl %.3f over %d tokens after the prompt, %.1f ms a step\n", name, math.Exp(nll/float64(n)), n,
+			time.Since(t0).Seconds()*1000/float64(n))
+		return out
+	}
+	a := run("iron decode")
+	if err := im.UseFLM(fm); err != nil {
+		log.Fatal(err)
+	}
+	b := run("flm decode")
+	agree := 0
+	var cs float64
+	for i := 1; i <= n; i++ {
+		if argmaxOf(a[i]) == argmaxOf(b[i]) {
+			agree++
+		}
+		var ab, aa, bb float64
+		for j := range a[i] {
+			ab += float64(a[i][j]) * float64(b[i][j])
+			aa += float64(a[i][j]) * float64(a[i][j])
+			bb += float64(b[i][j]) * float64(b[i][j])
+		}
+		cs += ab / math.Sqrt(aa*bb)
+	}
+	fmt.Printf("argmax agree %d of %d, mean logits cosine %.4f\n", agree, n, cs/float64(n))
+	// the overlay alone on the whole text: the same steps after its own prompt of single steps
+	if err := fm.OwnState(*ngramPath); err != nil {
+		log.Fatal(err)
+	}
+	var cs2 float64
+	agree = 0
+	for i := 0; i < P+n; i++ {
+		lg, err := fm.Step(ctx, ids[i])
+		if err != nil {
+			log.Fatal(err)
+		}
+		if i >= P {
+			j := i - P + 1
+			if j > n {
+				break
+			}
+			if argmaxOf(lg) == argmaxOf(b[j]) {
+				agree++
+			}
+			var ab, aa, bb float64
+			for t := range lg {
+				ab += float64(lg[t]) * float64(b[j][t])
+				aa += float64(lg[t]) * float64(lg[t])
+				bb += float64(b[j][t]) * float64(b[j][t])
+			}
+			cs2 += ab / math.Sqrt(aa*bb)
+		}
+	}
+	fmt.Printf("flm on the iron prompt's state against flm alone: argmax agree %d of %d, mean logits cosine %.4f\n", agree, n, cs2/float64(n))
+}
+
+// roundtrip: whether the state FastFlowLM's steps write is the IRON model's: a prompt (0-255),
+// 64 steps (256-319) by the export's decode or by the overlay, a prompt chunk (320-575), then 32
+// decode steps (576-607) by the export's decode, their perplexity either way.
+func roundtrip(ctx context.Context, dev *bonsaiai.Device, k *bonsaiai.Kernel, exportDir, textPath string) {
+	im, err := iron.Open(ctx, dev, exportDir, log.Printf)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer im.Close()
+	if err := chat.OpenIronContextRows(im, exportDir); err != nil {
+		log.Fatal(err)
+	}
+	fm, err := flmdec.Load(ctx, dev, k, *ckpt, "", *cacheDir, nil)
+	if err != nil {
+		log.Fatal(err)
+	}
+	tok, err := tokenizer.Load(*ckpt + "/tokenizer.json")
+	if err != nil {
+		log.Fatal(err)
+	}
+	text, err := os.ReadFile(textPath)
+	if err != nil {
+		log.Fatal(err)
+	}
+	ids := tok.Encode(string(text))
+	nllOf := func(lg []float32, want int32) float64 {
+		mx := lg[0]
+		for _, v := range lg {
+			mx = max(mx, v)
+		}
+		var s float64
+		for _, v := range lg {
+			s += math.Exp(float64(v - mx))
+		}
+		return math.Log(s) + float64(mx) - float64(lg[want])
+	}
+	for _, flm := range []bool{false, true} {
+		if _, err := im.Prompt(ctx, ids[:256], 0); err != nil {
+			log.Fatal(err)
+		}
+		if flm {
+			if err := im.UseFLM(fm); err != nil {
+				log.Fatal(err)
+			}
+		}
+		var mid float64
+		var lg []float32
+		for p := 256; p < 320; p++ {
+			if p > 256 {
+				mid += nllOf(lg, ids[p])
+			}
+			if lg, err = im.Step(ctx, ids[p], p); err != nil {
+				log.Fatal(err)
+			}
+		}
+		if err := im.UseFLM(nil); err != nil {
+			log.Fatal(err)
+		}
+		if lg, err = im.Prompt(ctx, ids[320:576], 320); err != nil {
+			log.Fatal(err)
+		}
+		var nll float64
+		for p := 576; p < 608; p++ {
+			nll += nllOf(lg, ids[p])
+			if lg, err = im.Step(ctx, ids[p], p); err != nil {
+				log.Fatal(err)
+			}
+		}
+		fmt.Printf("steps 256-319 by flm %v: their ppl %.3f; iron's decode after the next chunk: ppl %.3f\n", flm,
+			math.Exp(mid/63), math.Exp(nll/32))
+	}
 }

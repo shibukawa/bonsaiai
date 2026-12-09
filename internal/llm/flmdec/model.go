@@ -41,6 +41,9 @@ type Model struct {
 	pos    int
 	res    []float32 // the streams, N D
 	Prof   Prof
+	// State is the sequence's state the host parts read and write: the model's own (on the host)
+	// unless the caller puts another (SetState)
+	State State
 }
 
 type layer struct {
@@ -95,11 +98,15 @@ func Load(ctx context.Context, dev *bonsaiai.Device, k *bonsaiai.Kernel, dir, ng
 		return nil, err
 	}
 	m := &Model{C: c, L: l, ck: ck}
-	if m.ngram, err = qwen4.OpenNGramTable(ngramPath, c); err != nil {
-		return nil, err
+	own := &ownState{m: m, gdn: map[int]*gdnHost{}, attn: map[int]*attnKV{}}
+	if ngramPath != "" { // none: the caller's State gives the n-gram rows
+		if m.ngram, err = qwen4.OpenNGramTable(ngramPath, c); err != nil {
+			return nil, err
+		}
+		m.ngCtx = m.ngram.NGram.NewContext()
+		m.ngRows = make([]int64, m.ngram.NGram.Heads())
+		m.State = own
 	}
-	m.ngCtx = m.ngram.NGram.NewContext()
-	m.ngRows = make([]int64, m.ngram.NGram.Heads())
 	if m.embed, err = ck.Bytes("embed_tokens.weight"); err != nil {
 		return nil, err
 	}
@@ -155,6 +162,11 @@ func Load(ctx context.Context, dev *bonsaiai.Device, k *bonsaiai.Kernel, dir, ng
 			return nil, err
 		}
 		ly.moe = &MoE{SHGU: l.SHGU, SHD: l.SHD, RouterOff: l.RouterOff}
+		if ly.gdn != nil {
+			own.gdn[i] = ly.gdn
+		} else {
+			own.attn[i] = &attnKV{}
+		}
 		m.layers = append(m.layers, ly)
 		if log != nil {
 			log("layer %d of %d", i+1, c.NumLayers)
@@ -256,20 +268,16 @@ func (m *Model) hostLayer(i int, ly *layer) error {
 	return err
 }
 
-// Reset starts a new sequence.
+// Reset starts a new sequence (of the model's own State).
 func (m *Model) Reset() {
 	m.pos = 0
-	m.ngCtx = m.ngram.NGram.NewContext()
-	for _, ly := range m.layers {
-		if ly.gdn != nil {
-			ly.gdn.reset()
-		}
-		if ly.attn != nil {
-			ly.attn.reset()
-		}
+	if m.State != nil {
+		m.State.Reset()
 	}
-	m.ple.reset()
 }
+
+// SetState puts the State the host parts read and write.
+func (m *Model) SetState(s State) { m.State = s }
 
 func sigmoid(x float32) float32 { return float32(1 / (1 + math.Exp(-float64(x)))) }
 
@@ -399,8 +407,20 @@ func (m *Model) image(wa uint64) []byte {
 	panic("flmdec: no buffer at that address")
 }
 
-// Step runs token at the sequence's next position: the logits.
+// Step runs token at the sequence's next position (of the model's own count): the logits.
 func (m *Model) Step(ctx context.Context, token int32) ([]float32, error) {
+	lg, err := m.StepAt(ctx, token, m.pos)
+	if err == nil {
+		m.pos++
+	}
+	return lg, err
+}
+
+// StepAt runs token at position pos of the State's sequence: the logits.
+func (m *Model) StepAt(ctx context.Context, token int32, pos int) ([]float32, error) {
+	if m.State == nil {
+		return nil, fmt.Errorf("flmdec: no State (no n-gram table, and none put)")
+	}
 	t0 := time.Now()
 	defer func() { m.Prof.Step += time.Since(t0) }()
 	c := m.C
@@ -412,11 +432,15 @@ func (m *Model) Step(ctx context.Context, token int32) ([]float32, error) {
 		}
 	}
 	ngram := make([]float32, c.PLEEmbedDim)
-	m.ngram.Embed(ngram, m.ngCtx, int64(token), m.ngRows)
+	if err := m.State.NGram(ngram, token, pos); err != nil {
+		return nil, err
+	}
 	pleLayer := c.PLELayerIDs[0] - 1
 	for i, ly := range m.layers {
 		if i == pleLayer {
-			m.ple.apply(m.res, ngram, N, float32(c.NormEps))
+			if err := m.ple.apply(m.res, ngram, N, float32(c.NormEps), m.State, pos); err != nil {
+				return nil, err
+			}
 		}
 		mixed, inj, err := m.mix(ctx, ly.attnNorm, ly.attnInj, m.L.HcdA, m.L.HcuA, ly.addr)
 		if err != nil {
@@ -428,13 +452,22 @@ func (m *Model) Step(ctx context.Context, token int32) ([]float32, error) {
 			if err != nil {
 				return nil, err
 			}
-			o = ly.gdn.step(y)
+			if o, err = m.State.Linear(i, y, pos); err != nil {
+				return nil, err
+			}
 		} else {
 			y, err := m.dense(ctx, m.L.InA, ly.addr, mixed)
 			if err != nil {
 				return nil, err
 			}
-			o = ly.attn.step(y, m.pos)
+			iqn := c.IndexerHeads * c.IndexerHeadDim
+			q, k, v, gate, iq, ik := ly.attn.split(y, pos, iqn, c.IndexerHeadDim)
+			if o, err = m.State.Attend(i, q, k, v, iq, ik, pos); err != nil {
+				return nil, err
+			}
+			for j := range o {
+				o[j] *= sigmoid(gate[j])
+			}
 		}
 		out, err := m.dense(ctx, m.L.Out, ly.addr, o)
 		if err != nil {
@@ -503,7 +536,6 @@ func (m *Model) Step(ctx context.Context, token int32) ([]float32, error) {
 	if err := m.E.End(ctx); err != nil {
 		return nil, err
 	}
-	m.pos++
 	return logits, nil
 }
 
@@ -548,4 +580,39 @@ func (m *Model) exactMoE(i int, f []float32, ids [Top]int32, sg float32) []float
 		out[r] += sg * dot(dw[r*SI:(r+1)*SI], h)
 	}
 	return out
+}
+
+// GDNWeights is Gated DeltaNet layer i's host weights: the short convolution's taps (the q, k, v
+// channels in the release's order, the config's ConvKernel each), -exp(A_log) and dt_bias (a
+// value head's each); ok false for another layer.
+func (m *Model) GDNWeights(i int) (conv, A, dt []float32, ok bool) {
+	if i < 0 || i >= len(m.layers) || m.layers[i].gdn == nil {
+		return nil, nil, nil, false
+	}
+	g := m.layers[i].gdn
+	return g.conv, g.A, g.dt, true
+}
+
+// OwnState puts the model's own State (on the host) with the n-gram table at ngramPath, a new
+// sequence.
+func (m *Model) OwnState(ngramPath string) error {
+	var err error
+	if m.ngram == nil {
+		if m.ngram, err = qwen4.OpenNGramTable(ngramPath, m.C); err != nil {
+			return err
+		}
+		m.ngRows = make([]int64, m.ngram.NGram.Heads())
+	}
+	own := &ownState{m: m, gdn: map[int]*gdnHost{}, attn: map[int]*attnKV{}}
+	for i, ly := range m.layers {
+		if ly.gdn != nil {
+			own.gdn[i] = ly.gdn
+		} else {
+			own.attn[i] = &attnKV{}
+		}
+	}
+	m.State = own
+	own.Reset()
+	m.pos = 0
+	return nil
 }

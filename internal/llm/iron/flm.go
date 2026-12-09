@@ -1,0 +1,285 @@
+package iron
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"unsafe"
+
+	"github.com/shibukawa/bonsaiai/internal/llm/flmdec"
+	"github.com/shibukawa/bonsaiai/internal/vecops"
+)
+
+// flmState is Qwen4's decode steps on AMD FastFlowLM's overlay (internal/llm/flmdec) with the
+// sequence's state the IRON model's own, where its prompt chunks read and write it: the n-gram
+// rows from the model's tokens (fillContextRows' history), the n-gram block's convolution rows and
+// each Gated DeltaNet layer's in their checkpoint slots (the ring's), each full attention layer's
+// keys and values in its qsa store. A prompt and decode steps so take turns on one sequence with
+// nothing copied between them.
+type flmState struct {
+	m   *Model
+	fm  *flmdec.Model
+	gdn map[int]*flmGDN
+	ple *Checkpoint
+	qsa map[int]*HostStep
+}
+
+// flmGDN is a Gated DeltaNet layer as GDN.runRow reads it: the shape, the projection's rows in
+// iron_gdn's column order (from the release's: -1 a column's padding), the taps in that order.
+type flmGDN struct {
+	g     *GDN
+	order []int32
+	taps  []float32
+	ck    *Checkpoint
+}
+
+// UseFLM makes the decode steps run on fm (FastFlowLM's overlay, its products from the same
+// release), its host parts on this model's state; nil goes back to the export's decode version.
+func (m *Model) UseFLM(fm *flmdec.Model) error {
+	if fm == nil {
+		m.flm = nil
+		return nil
+	}
+	if m.ctxRows == nil {
+		return errors.New("iron: FastFlowLM's decode reads the n-gram rows: none given (SetContextRows)")
+	}
+	s := &flmState{m: m, fm: fm, gdn: map[int]*flmGDN{}, qsa: map[int]*HostStep{}}
+	for _, h := range m.qsaLayers() {
+		s.qsa[h.Layer] = h
+	}
+	c := fm.C
+	for i := range m.Manifest.Checkpoints {
+		ck := &m.Manifest.Checkpoints[i]
+		switch {
+		case strings.Contains(ck.Buffer, ".ple.conv."):
+			s.ple = ck
+		case strings.HasSuffix(ck.Buffer, ".linear_attn.state.slots"):
+			var layer int
+			if _, err := fmt.Sscanf(ck.Buffer[strings.Index(ck.Buffer, "layers."):], "layers.%d.", &layer); err != nil {
+				return fmt.Errorf("iron: the layer of %s: %w", ck.Buffer, err)
+			}
+			conv, A, dt, ok := fm.GDNWeights(layer)
+			if !ok {
+				return fmt.Errorf("iron: %s of no Gated DeltaNet layer of FastFlowLM's model", ck.Buffer)
+			}
+			p := m.decode.m.Buffers[ck.Buffer]
+			g := &GDN{Heads: c.LinearValueHeads, KeyHeads: c.LinearKeyHeads, KeyDim: c.LinearKeyDim, ValueDim: c.LinearValueDim,
+				Conv: c.ConvKernel, Eps: float32(c.NormEps), Gate: "sigmoid", DtBias: dt, A: A}
+			// a slot is n (pair + the column's heads' blocks): n pair + H dv / 32 pairs in all
+			slot := p.Bytes / ck.Slots / 4
+			g.Columns = slot/g.pair() - g.Heads*g.ValueDim/(2*gdnSlice)
+			if g.Columns <= 0 || g.Columns*g.run() != slot {
+				return fmt.Errorf("iron: %s's slot of %d floats is no Gated DeltaNet state", ck.Buffer, slot)
+			}
+			if err := g.check(); err != nil {
+				return fmt.Errorf("iron: layer %d: %w", layer, err)
+			}
+			s.gdn[layer] = newFLMGDN(g, conv, ck)
+		}
+	}
+	if s.ple == nil || len(s.gdn) == 0 || len(s.qsa) == 0 {
+		return fmt.Errorf("iron: the export's states (n-gram block %v, %d Gated DeltaNet layers, %d attention layers) are not Qwen4's",
+			s.ple != nil, len(s.gdn), len(s.qsa))
+	}
+	fm.SetState(s)
+	m.flm = s
+	return nil
+}
+
+func newFLMGDN(g *GDN, conv []float32, ck *Checkpoint) *flmGDN {
+	n, seg, K := g.Columns, g.seg(), g.Conv
+	KH, H, dk, dv := g.KeyHeads, g.Heads, g.KeyDim, g.ValueDim
+	nqkv := 2*KH*dk + H*dv
+	// the release's [q, k, v | z | a | b] (flmdec's row) at each of iron_gdn.gdn_layout's rows
+	order := make([]int32, 0, n*seg)
+	kh, vh := KH/n, H/n
+	for c := 0; c < n; c++ {
+		for k := c * kh; k < (c+1)*kh; k++ {
+			for i := 0; i < dk; i++ {
+				order = append(order, int32(k*dk+i))
+			}
+		}
+		for k := c * kh; k < (c+1)*kh; k++ {
+			for i := 0; i < dk; i++ {
+				order = append(order, int32(KH*dk+k*dk+i))
+			}
+		}
+		for h := c * vh; h < (c+1)*vh; h++ {
+			for i := 0; i < dv; i++ {
+				order = append(order, int32(2*KH*dk+h*dv+i))
+			}
+		}
+		for h := c * vh; h < (c+1)*vh; h++ {
+			order = append(order, int32(nqkv+H*dv+h), int32(nqkv+H*dv+H+h))
+		}
+		for len(order) < (c+1)*seg {
+			order = append(order, -1)
+		}
+	}
+	// the taps, K rows of the n seg channels: q, k, v's from the checkpoint's (channels, K); a and
+	// b go through as they are (the last tap 1)
+	taps := make([]float32, K*n*seg)
+	for ch, src := range order {
+		switch {
+		case src < 0:
+		case int(src) < nqkv:
+			for k := 0; k < K; k++ {
+				taps[k*n*seg+ch] = conv[int(src)*K+k]
+			}
+		default:
+			taps[(K-1)*n*seg+ch] = 1
+		}
+	}
+	return &flmGDN{g: g, order: order, taps: taps, ck: ck}
+}
+
+// slot is a checkpoint's slot s: its bytes (the host's copy, synced from the device first when
+// read) and its buffer's offset.
+func (s *flmState) slot(ck *Checkpoint, slot int, read bool) ([]byte, int, error) {
+	m := s.m
+	p, ok := m.decode.m.Buffers[ck.Buffer]
+	if !ok {
+		return nil, 0, fmt.Errorf("iron: no buffer %s of a recurrent state", ck.Buffer)
+	}
+	size := p.Bytes / ck.Slots
+	off := p.Offset + slot*size
+	buf := m.buffer(m.decode, p.Argument)
+	if read {
+		if err := buf.SyncFromDevice(off, size); err != nil {
+			return nil, 0, err
+		}
+	}
+	return buf.Bytes()[off : off+size], off, nil
+}
+
+func (s *flmState) sync(ck *Checkpoint, off, n int) error {
+	p := s.m.decode.m.Buffers[ck.Buffer]
+	return s.m.buffer(s.m.decode, p.Argument).SyncToDevice(off, n)
+}
+
+func (s *flmState) NGram(dst []float32, token int32, pos int) error {
+	m := s.m
+	t := m.ctxRows
+	if pos > m.known && m.History != nil {
+		if h := m.History(); len(h) >= pos {
+			copy(m.history[:pos], h[:pos])
+			m.known = pos
+		}
+	}
+	if pos > m.known {
+		return fmt.Errorf("iron: the tokens before position %d are not known (History), which its n-gram rows read", pos)
+	}
+	if pos >= len(m.history) {
+		return fmt.Errorf("iron: position %d past the context of %d", pos, len(m.history))
+	}
+	m.history[pos] = token
+	m.known = pos + 1
+	row := t.rows.Row(dst[:0], m.history[max(0, pos+1-contextBack):pos+1])
+	if len(row) != len(dst) {
+		return fmt.Errorf("iron: an n-gram row of %d values, not %d", len(row), len(dst))
+	}
+	return nil
+}
+
+func (s *flmState) PLEWindow(row []float32, pos int) ([]float32, error) {
+	ck := s.ple
+	rs, ws := stateSlot(*ck, pos), stateSlot(*ck, pos+1)
+	in, _, err := s.slot(ck, rs, true)
+	if err != nil {
+		return nil, err
+	}
+	ND := len(row)
+	if len(in)%(2*ND) != 0 {
+		return nil, fmt.Errorf("iron: %s's slot of %d bytes is not rows of %d", ck.Buffer, len(in), ND)
+	}
+	T := len(in)/(2*ND) + 1
+	win := make([]float32, T*ND)
+	vecops.BF16ToF32(win[:(T-1)*ND], in)
+	copy(win[(T-1)*ND:], row)
+	out, off, err := s.slot(ck, ws, false)
+	if err != nil {
+		return nil, err
+	}
+	for i, v := range win[ND:] { // the rows ending with this one
+		putBF16(out, i, v)
+	}
+	return win, s.sync(ck, off, len(out))
+}
+
+func (s *flmState) Linear(i int, y []float32, pos int) ([]float32, error) {
+	l, ok := s.gdn[i]
+	if !ok {
+		return nil, fmt.Errorf("iron: layer %d is no Gated DeltaNet layer of the export", i)
+	}
+	g := l.g
+	H, dv := g.Heads, g.ValueDim
+	nqkv := 2*g.KeyHeads*g.KeyDim + H*dv
+	p := make([]byte, 2*len(l.order))
+	for r, src := range l.order {
+		if src >= 0 {
+			putBF16(p, r, y[src])
+		}
+	}
+	z := make([]byte, 2*H*dv)
+	for j, v := range y[nqkv : nqkv+H*dv] {
+		putBF16(z, j, v)
+	}
+	rs, ws := stateSlot(*l.ck, pos), stateSlot(*l.ck, pos+1)
+	in, _, err := s.slot(l.ck, rs, true)
+	if err != nil {
+		return nil, err
+	}
+	out, off, err := s.slot(l.ck, ws, false)
+	if err != nil {
+		return nil, err
+	}
+	f := func(b []byte) []float32 { return unsafe.Slice((*float32)(unsafe.Pointer(&b[0])), len(b)/4) }
+	yb := make([]byte, 2*H*dv)
+	g.runRow(&gdnCall{p: p, z: z, taps: l.taps, in: f(in), out: f(out), y: yb})
+	if err := s.sync(l.ck, off, len(out)); err != nil {
+		return nil, err
+	}
+	o := make([]float32, H*dv)
+	vecops.BF16ToF32(o, yb)
+	return o, nil
+}
+
+func (s *flmState) Attend(i int, q, k, v, iq, ik []float32, pos int) ([]float32, error) {
+	h, ok := s.qsa[i]
+	if !ok {
+		return nil, fmt.Errorf("iron: layer %d is no attention layer of the export", i)
+	}
+	q8 := func(x []float32) []byte {
+		b := make([]byte, 2*len(x))
+		for j, e := range x {
+			putBF16(b, j, e)
+		}
+		return b
+	}
+	qs := h.QSA
+	o := make([]byte, 2*qs.Heads*qs.HeadDim)
+	m := s.m
+	st := m.qsaLayer(i, qs)
+	c := &qsaCall{start: pos, n: 1, q: q8(q), iq: q8(iq), k: q8(k), v: q8(v), ik: q8(ik), o: o, scratch: &m.qsaScratch}
+	if err := qs.run(st, c); err != nil {
+		return nil, fmt.Errorf("iron: attention of layer %d: %w", i, err)
+	}
+	out := make([]float32, qs.Heads*qs.HeadDim)
+	vecops.BF16ToF32(out, o)
+	return out, nil
+}
+
+// Reset: a new sequence starts at position 0, whose slot 0 the checkpoints never write and whose
+// stores the qsa steps begin again.
+func (s *flmState) Reset() {}
+
+// flmStep is Step on FastFlowLM's overlay.
+func (m *Model) flmStep(ctx context.Context, token int32, position int) ([]float32, error) {
+	lg, err := m.flm.fm.StepAt(ctx, token, position)
+	if err != nil {
+		return nil, err
+	}
+	m.ringWrote(position)
+	return lg, nil
+}
