@@ -125,7 +125,7 @@ func TestSourceKeyedNewRelease(t *testing.T) {
 	ctx := context.Background()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home) // the home on Windows
+	t.Setenv("USERPROFILE", home)    // the home on Windows
 	t.Setenv(shared.HubEnv, "false") // not the hub of the built-in models.yaml's pins
 	share := t.TempDir()
 	if _, err := withSources(t, []string{"file://" + filepath.ToSlash(share) + "?writeback=true"}); err != nil {

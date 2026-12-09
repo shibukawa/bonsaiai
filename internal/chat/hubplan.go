@@ -95,8 +95,26 @@ func HostWant(ctx context.Context, m Model, got shared.Entry) (shared.Entry, boo
 		if r = expertsRecipe(ctx, m, repo, got.Recipe["derived"] != ""); r == nil {
 			return shared.Entry{}, false
 		}
+		if got.Recipe["routers"] != "" {
+			// a pack with the routers (expertsPack: Qwen4's, whose routers have no norm before
+			// them), which a run of its model looks for in place of one without
+			r["routers"] = got.Recipe["routers"]
+		}
 		r["kind"] = ExpertsKind
 		p = placeOf(ExpertsKind, m, "", filepath.Base(ExpertsDir(repo)), r)
+	case LowbitKind:
+		// the experts in 2 and 3 bits of a plan its models.yaml or recipe names (a Mac of the
+		// memory that picks it reads it in place of the MXFP4 pack): of the plan the name gives now
+		name := path.Base(path.Dir(got.Path))
+		plan, err := lowbitPlan(Setup{Name: m.Name, Repo: repo, Experts: name})
+		if err != nil || plan == "" || plan != got.Recipe["lowbit"] {
+			return shared.Entry{}, false
+		}
+		if r = lowbitRecipe(ctx, m, repo, plan); r == nil {
+			return shared.Entry{}, false
+		}
+		r["kind"] = LowbitKind
+		p = placeOf(LowbitKind, m, "", name, r)
 	case TokbinKind:
 		tm := tokbinModel(repo)
 		file := got.Recipe["file"]
