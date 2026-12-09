@@ -175,27 +175,104 @@ are. The config and the tokenizer are the user's, by section 3.
 
 ## 6. LoRA adapters
 
+### 6.1 What was looked at (2026-12-10)
+
+`adapter_config.json` of the 454 repositories with an adapter alone (440 could be read), and the
+header of `adapter_model.safetensors` of 83 (up to 10 a base).
+
+| Looked at | Found |
+|---|---|
+| `peft_type` | LORA 427, ADALORA 2, kinds of their own 3, none 8 |
+| `r` | 16: 171, 32: 131, 64: 63, 8: 47 |
+| the scale `lora_alpha / r` | 2: 347, 1: 64 |
+| `use_rslora` / `use_dora` / `bias` other than none | 29 / 1 / 1 |
+| `rank_pattern` / `alpha_pattern` given | 13 / 7 |
+| `target_modules` | mostly a list of last names (`q_proj`), 80 a regular expression, a few lists of whole module paths. `exclude_modules` 14, `layers_to_transform` 4 |
+| `target_parameters` (the weights of a MoE's experts themselves) | about 20 (gpt-oss, Qwen4) |
+| `modules_to_save` | 13 (routers, gates, classifier heads, `embed_tokens`) |
+| `trainable_token_indices` | 6 (the embedding rows of a few tokens trained) |
+| `base_model_name_or_path` | the base's repository itself 372, Unsloth's copies 29 (25 of them the 4 bit one), a local path 31, others 8 |
+| where they lie | the config in a subfolder 71, several adapters in one repository 85, `checkpoint-N/` 28 |
+| files beside them | `tokenizer.json` 236, `chat_template.jinja` 212, `added_tokens.json` 54 |
+| size | median 127 MB (0.4 MB to 7.4 GB) |
+| tensor names (of 83) | `base_model.model.<module path>.lora_A.weight` and `.lora_B.weight` in 81, without `.weight` in 2. No adapter name (`default`) in them. 94 % F32 |
+| tensors other than LoRA's (of 83) | 4: a router's weight and bias, a classifier head, `trainable_tokens_delta` |
+
+So: a plain LoRA (2-D linears, the scale `alpha/r` or `alpha/sqrt(r)`, no bias, no module saved
+whole) is about 390 of the 440. A tensor's name without `base_model.model.` and with
+`.lora_A.weight` turned into `.weight` is the name the structure reads: no mapping per structure.
+
+### 6.2 The definition
+
 ```yaml
 models:
   lfm3-1.7b-support:
     extends: LFM3-1.7B
     adapter: hf:acme/lfm3-1.7b-support-lora@COMMIT     # from stays the base's
     sha256: {adapter_model.safetensors: …}
+  # a folder of the repository (checkpoint-500/, one of several)
+  whisper-ja-lora:
+    extends: whisper-large-v3-turbo
+    adapter: {from: hf:acme/whisper-ja@COMMIT, folder: checkpoint-500}
 ```
 
-- inspect reads `adapter_config.json` and the header of `adapter_model.safetensors`
-  - `peft_type` LORA only. `use_dora`, `use_rslora` (the scale is `alpha/sqrt(r)`),
-    `rank_pattern` and `alpha_pattern` are read. Other kinds (IA3, prompts): code is needed
-  - `base_model_name_or_path` is the base's repository, or one of its `same_as` (below)
-  - each pair of `lora_A` and `lora_B` falls on a tensor the structure reads, with its shape.
-    The tensors of `modules_to_save` replace whole tensors
-  - a tokenizer in the adapter's repository with added tokens stops it (the embeddings have rows
-    the base lacks)
-- A base names the repositories of the same weights:
-  `same_as: [unsloth/gemma-4-E2B-it, unsloth/gemma-4-E2B-it-unsloth-bnb-4bit]`. Adapters made
-  with Unsloth name the 4 bit base. Adding them to the base at full precision is what PEFT's
-  `merge_and_unload` does
-- The sum is made in Go: `W + (alpha/r)·B·A` in fp32, written in bf16
+- `models new` writes this for a repository with `adapter_config.json` and no whole weights,
+  the base from `base_model_name_or_path` (and `same_as`, below)
+- Several adapters: inspect lists them and stops; `--folder` chooses. None is taken unasked
+- Only the adapter is downloaded (127 MB at the median). The base's checkpoint is the base
+  model's own
+
+### 6.3 What inspect checks
+
+- `adapter_config.json`: `peft_type` LORA. Read: `r`, `lora_alpha`, `use_rslora`,
+  `rank_pattern`, `alpha_pattern`, `fan_in_fan_out`. A setting of "not taken yet" below stops it,
+  named
+- The base: `base_model_name_or_path` is the base's repository or one of its `same_as`. With a
+  local path (31) it looks at the card's `base_model` and goes on only when the user wrote
+  `--extends` (the entry notes "the adapter names its base as PATH")
+- The header: every pair of `lora_A` and `lora_B` falls on a tensor the structure reads, or one
+  known not to be read (a tower that is not converted). `B: [out, r]` and `A: [r, in]` fit its
+  `[out, in]`. One name that falls on nothing stops it
+- A tokenizer and a chat template in the adapter's repository are compared with the base's as in
+  section 4. Added tokens stop it (the embeddings have rows the base lacks)
+
+A base names the repositories of the same weights:
+
+```yaml
+gemma-4-E2B-it:
+  same_as: [unsloth/gemma-4-E2B-it, unsloth/gemma-4-E2B-it-unsloth-bnb-4bit]
+```
+
+Adapters made with Unsloth name the 4 bit base. Adding them to the base at full precision is
+what Unsloth and PEFT's `merge_and_unload` do.
+
+### 6.4 The sum
+
+- For each tensor: `W' = W + s·B·A`, `s` being `alpha/r`, or `alpha/sqrt(r)` with `use_rslora`,
+  `r` and `alpha` those of the module where `rank_pattern` and `alpha_pattern` give them;
+  transposed with `fan_in_fan_out`
+- Computed in fp32, written in the type of the base's checkpoint (bf16), in Go
+  (`internal/llm/lora`). The product is one `[out, in]` matrix a layer, 6144 × 1536 for the
+  largest, Gemma 4's MLP
+- The check: a tool in `tools/ref` makes the same with PEFT's `merge_and_unload`, compared
+  tensor by tensor (within 1 ulp of bf16). Python is needed for this check only
+- What comes out is a derived checkpoint (below) that passes `llm.Inventory`; from there it is a
+  fine-tune like any other
+
+### 6.5 In what order
+
+| Step | Taken | Of the 440 |
+|---|---|---|
+| 1 | a plain LoRA over 2-D linears (rsLoRA and `r` and `alpha` by module included) | about 390 |
+| 2 | `modules_to_save` replacing whole tensors, `trainable_token_indices` (the vocabulary not grown) | about 20 |
+| not yet | a LoRA over a MoE's experts (`target_parameters`: the experts of gpt-oss and Qwen4 are MXFP4, to be unpacked, added to and packed again), DoRA, AdaLoRA, a LoRA over a convolution's kernel, trained biases, kinds of their own | about 30 |
+
+### 6.6 Not done
+
+- Adding an adapter in a run (one export of the base, adapters switched). An export for an NPU
+  has its weights quantized and baked in, so each adapter needs a conversion of its own, the size
+  of the base's
+- Several adapters added in order (section 11)
 
 ### Derived checkpoints
 
@@ -209,7 +286,9 @@ reads from the files as released". They go on the mechanism of Qwen4's `DeriveMX
   copies it, so an export says what it was made from
 - The Go conversions could read through a layered `llm.Weights`, but AMD's exporter reads a
   folder, so every target reads this folder (the same weights for all)
-- Not put in the sources (made again from the files). `models verify` makes it, then runs
+- Not put in the sources (made again from the files). It is as large as the base (3.5 to 10 GB),
+  so it is removed once this machine's conversions are made, and made again when needed (a new
+  version of the recipe, another target). `models verify` makes it, then runs
   `llm.Inventory` on it
 - The fine-tunes of gpt-oss saved in bf16 (`quant_method ""`, 11) fit the same step: the experts
   packed in MXFP4 again (what `bonsaiai-dev mxfp4` does for Qwen4). Low priority

@@ -126,21 +126,83 @@ Vocabulary func(dir string) ([]string, error)
 
 ## 6. LoRA のアダプター
 
+### 6.1 調べたこと (2026-12-10)
+
+アダプターだけの 454 件の `adapter_config.json` (読めたのは 440 件) と、ベースごとに 10 件までの 83 件の `adapter_model.safetensors` のヘッダ。
+
+| 見たもの | 結果 |
+|---|---|
+| `peft_type` | LORA 427、ADALORA 2、独自のもの 3、なし 8 |
+| `r` | 16 が 171、32 が 131、64 が 63、8 が 47 |
+| 倍率 `lora_alpha / r` | 2 が 347、1 が 64 |
+| `use_rslora` / `use_dora` / `bias` が none でない | 29 / 1 / 1 |
+| `rank_pattern` / `alpha_pattern` あり | 13 / 7 |
+| `target_modules` | 末尾の名前の並び (`q_proj` など) が大半、正規表現の文字列が 80、モジュールの全パスの並びが少数。`exclude_modules` 14、`layers_to_transform` 4 |
+| `target_parameters` (MoE の専門家の重みそのもの) | 約 20 (gpt-oss、Qwen4) |
+| `modules_to_save` | 13 (ルーター、ゲート、分類の頭、`embed_tokens`) |
+| `trainable_token_indices` | 6 (いくつかのトークンの埋め込みの行だけ学習) |
+| `base_model_name_or_path` | 継承元のリポジトリそのもの 372、Unsloth の複製 (うち 4 ビット版 25) 29、手元のパス 31、そのほか 8 |
+| 置き方 | 設定がサブフォルダに 71、1 つのリポジトリにアダプターが複数 85、`checkpoint-N/` あり 28 |
+| 一緒にあるファイル | `tokenizer.json` 236、`chat_template.jinja` 212、`added_tokens.json` 54 |
+| 大きさ | 中央値 127 MB (0.4 MB から 7.4 GB) |
+| テンソルの名前 (83 件) | `base_model.model.<モジュールのパス>.lora_A.weight` と `.lora_B.weight` が 81 件、`.weight` のないものが 2 件。アダプターの名前 (`default`) は入らない。F32 が 94 % |
+| LoRA 以外のテンソル (83 件中) | 4 件: ルーターの重みとバイアス、分類の頭、`trainable_tokens_delta` |
+
+わかったこと: 普通の LoRA (2 次元の線形層に、`alpha/r` か `alpha/sqrt(r)` の倍率、バイアスなし、丸ごと保存するモジュールなし) で 440 件のうち 390 件ほど。テンソルの名前は `base_model.model.` を外して `.lora_A.weight` を `.weight` に替えれば、構造の読む名前になる。構造ごとの対応は要らない。
+
+### 6.2 定義
+
 ```yaml
 models:
   lfm3-1.7b-support:
     extends: LFM3-1.7B
     adapter: hf:acme/lfm3-1.7b-support-lora@COMMIT     # from は継承元のまま
     sha256: {adapter_model.safetensors: …}
+  # リポジトリの中のフォルダ (checkpoint-500/、複数あるうちの 1 つ)
+  whisper-ja-lora:
+    extends: whisper-large-v3-turbo
+    adapter: {from: hf:acme/whisper-ja@COMMIT, folder: checkpoint-500}
 ```
 
-- inspect が読むもの: `adapter_config.json` と `adapter_model.safetensors` のヘッダ
-  - `peft_type` は LORA だけ。`use_dora`、`use_rslora` (倍率が `alpha/sqrt(r)`)、`rank_pattern`、`alpha_pattern` は読む。ほかの種類 (IA3、プロンプト) は「コードが要る」
-  - `base_model_name_or_path` が継承元のリポジトリか、その `same_as` (下) であること
-  - `lora_A`・`lora_B` の組が、構造の読むテンソルに 1 つずつ当たり、形が合うこと。`modules_to_save` のテンソルは丸ごとの置き換え
-  - アダプターのリポジトリにトークナイザがあり、足したトークンがあれば止める (埋め込みの行が増えている)
-- 継承元に、同じ重みのリポジトリを書けるようにする: `same_as: [unsloth/gemma-4-E2B-it, unsloth/gemma-4-E2B-it-unsloth-bnb-4bit]`。Unsloth で作ったアダプターは、4 ビットにしたベースの名前を書いている。元の精度のベースに足すのは PEFT の `merge_and_unload` と同じ扱いである
-- 足すのは Go で、fp32 で `W + (alpha/r)·B·A` を計算し、bf16 で書く
+- `models new` は、リポジトリに `adapter_config.json` があり丸ごとの重みがなければ、この形の項目を書く。継承元は `base_model_name_or_path` から (下の `same_as` も見る)
+- アダプターが複数あれば inspect が並べて止まり、`--folder` で選ぶ。黙って 1 つを取らない
+- 落とすのはアダプター (中央値 127 MB) だけ。ベースのチェックポイントは継承元のものをそのまま使う
+
+### 6.3 inspect が確かめること
+
+- `adapter_config.json`: `peft_type` が LORA。読む設定は `r`、`lora_alpha`、`use_rslora`、`rank_pattern`、`alpha_pattern`、`fan_in_fan_out`。下の「まだ受けない」に当たる設定があれば、その名前を言って止まる
+- 継承元: `base_model_name_or_path` が継承元のリポジトリか、その `same_as`。手元のパス (31 件) のときは Hub のカードの `base_model` を見て、利用者が `--extends` を書いたときだけ進む (項目に「アダプターはベースを PATH と書いている」と残す)
+- ヘッダ: `lora_A` と `lora_B` の組がすべて、構造の読むテンソルか、読まないと分かっているテンソル (変換しない塔) に当たる。形が `B: [out, r]`、`A: [r, in]` で、相手の `[out, in]` に合う。当たらない名前が 1 つでもあれば止まる
+- トークナイザと会話の型がアダプターのリポジトリにあれば、4 節のとおり継承元と比べる。足したトークンがあれば止まる (埋め込みの行が増えている)
+
+継承元に、同じ重みのリポジトリを書けるようにする:
+
+```yaml
+gemma-4-E2B-it:
+  same_as: [unsloth/gemma-4-E2B-it, unsloth/gemma-4-E2B-it-unsloth-bnb-4bit]
+```
+
+Unsloth で作ったアダプターは、4 ビットにしたベースの名前を書いている。元の精度のベースに足すのは、Unsloth と PEFT の `merge_and_unload` がしていることと同じである。
+
+### 6.4 足し込み
+
+- 当たるテンソルごとに `W' = W + s·B·A`。`s` は `alpha/r`、`use_rslora` なら `alpha/sqrt(r)`、`r` と `alpha` は `rank_pattern` と `alpha_pattern` があればそのモジュールの値。`fan_in_fan_out` なら転置
+- 計算は fp32、書くのは継承元のチェックポイントの型 (bf16)。Go で書く (`internal/llm/lora`)。行列の積は層ごとに `[out, in]` 1 枚で、一番大きい Gemma 4 の MLP でも 6144 × 1536
+- 確かめ: `tools/ref` に PEFT の `merge_and_unload` で同じものを作る道具を置き、テンソルごとに比べる (bf16 の 1 ulp 以内)。Python が要るのはこの確かめだけ
+- できたものは派生チェックポイント (下) で、`llm.Inventory` を通る。そこから先はファインチューンと同じ
+
+### 6.5 受ける順
+
+| 段 | 受けるもの | 440 件のうち |
+|---|---|---|
+| 1 | 2 次元の線形層の普通の LoRA (rsLoRA、モジュールごとの `r` と `alpha` を含む) | 約 390 |
+| 2 | `modules_to_save` の丸ごとの置き換え、`trainable_token_indices` (語彙が増えないもの) | 約 20 |
+| まだ受けない | MoE の専門家への LoRA (`target_parameters`。gpt-oss と Qwen4 の専門家は MXFP4 で、展開して足して詰め直すことになる)、DoRA、AdaLoRA、畳み込みの核への LoRA、バイアスの学習、独自の種類 | 約 30 |
+
+### 6.6 やらないこと
+
+- 実行時にアダプターを足すこと (ベースの書き出しを 1 つ持ち、アダプターを切り替える)。NPU の書き出しは重みを量子化して焼き込んでいるので、アダプターごとに変換が 1 つ要る。変換の大きさはベースと同じ
+- 複数のアダプターを順に足すこと (11 節)
 
 ### 派生チェックポイント
 
@@ -149,7 +211,7 @@ GGUF の展開とアダプターの足し込みは、どちらも「元のファ
 - 置き場はキャッシュの `derived/NAME/KIND-DIGEST/` (`KIND` は `gguf`、`lora`)。`DIGEST` は元のファイルの SHA-256 と派生の版から
 - config.json に `bonsaiai_derived: {kind, from, files, version}` を足す。変換したものの `build.json` がこれを写すので、何から作ったかが書き出しに残る
 - Go の変換は `llm.Weights` を重ねて直接読んでもよいが、AMD の書き出しはフォルダを読むので、どの対象もこのフォルダを読むことにする (同じ重みから作ったと言える)
-- 取得元には置かない (元のファイルから作り直せる)。`models verify` は派生を作ってから `llm.Inventory` にかける
+- 取得元には置かない (元のファイルから作り直せる)。ベースと同じ大きさ (3.5 から 10 GB) なので、この機械の対象の変換ができたら消し、次に要るとき (レシピの版が上がった、ほかの対象を作る) に作り直す。`models verify` は派生を作ってから `llm.Inventory` にかける
 - gpt-oss を bf16 で保存し直したファインチューン (`quant_method ""`、11 件) も同じ段で受けられる: 専門家を MXFP4 に詰め直す (`bonsaiai-dev mxfp4` が Qwen4 にしていること)。優先は低い
 
 ## 7. 受けないもの
