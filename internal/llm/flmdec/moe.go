@@ -187,3 +187,12 @@ func Q4KWeight(b []byte, row, col int) float32 {
 func f32At(b []byte, off int) float32 {
 	return math.Float32frombits(binary.LittleEndian.Uint32(b[off:]))
 }
+
+// GUUnit is the unit of expert id's gate | up table holding half h's 32-row block g (rows 256 h + 32 g ..)
+// of the gate (t 0) or the up (t 1) over in-features 256 cb ..: bonsaiai's layout of a half,
+// [pair 4][cb 8][block 2][gate, up] (g = 2 pair + block), which the overlay's OP_EXPERT reads as 4
+// groups of 4 units (decode_core.cc, patched) and the prompt chunk's experts a k-block of both
+// blocks at a time (tools/amd/iron_moep.py's q4kf).
+func GUUnit(id, h, g, cb, t int) int {
+	return ((id*2+h)*64+(g/2)*16+cb*2+g%2)*2 + t
+}

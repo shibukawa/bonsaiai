@@ -167,11 +167,62 @@ inline void tile_sums(const bf16 *x, bf16 *sums) {
     sums[l] = bf16(aie::reduce_add(aie::load_v<32>(x + 32 * l)));
 }
 #ifdef MOE_SB
+#if defined(Q4KF)
+// FastFlowLM's Q4_K unit (its decode overlay's q4k_to_npu order; flmdec's QuantizeQ4KUnit): strip h is
+// rows 16 h + 2 r + par; a row's 8 in-features of unit j are 4 bytes [r][k] a par; w = q (S sc) + M mn
+// with S sc and M mn a row's for the group g = j / 4. The codes are transposed to [k][r] first, so the
+// row's factors repeat by 8 (a vector of 8 tiled), and the two pars zipped into [k][m] (m = 2 r + par).
+static inline aie::vector<bf16, 64> tile8(aie::vector<bf16, 8> v) {
+  const aie::vector<bf16, 16> v2 = aie::concat(v, v);
+  const aie::vector<bf16, 32> v4 = aie::concat(v2, v2);
+  return aie::concat(v4, v4);
+}
+
+// Strip h of a whole unit (its 32 units j of 8 in-features) into out[128 j ..] (strip_unit's tiles):
+// a group's factors (S sc, M mn of its 8 rows a par) made once and tiled by 8, then its 4 units j.
+static inline void q4kf_strip_all(const uint8_t *blk, int h, bf16 *out) {
+  alignas(32) bf16 sa[2][64], ma[2][64];
+#pragma clang loop unroll(full)
+  for (int par = 0; par < 2; par++) {
+    const int hp = 2 * h + par;
+    const aie::vector<bf16, 64> S = tile8(aie::load_v<8>(reinterpret_cast<const bf16 *>(blk + 4608) + 8 * hp));
+    const aie::vector<bf16, 64> M = tile8(aie::load_v<8>(reinterpret_cast<const bf16 *>(blk + 4672) + 8 * hp));
+    aie::accum<accfloat, 64> sc, mn;
+    sc.from_vector(aie::to_float(aie::load_v<64>(blk + 64 * hp), 0));
+    mn.from_vector(aie::to_float(aie::load_v<64>(blk + 256 + 64 * hp), 0));
+    aie::store_v(sa[par], aie::mul(sc.template to_vector<bf16>(), S).template to_vector<bf16>());
+    aie::store_v(ma[par], aie::mul(mn.template to_vector<bf16>(), M).template to_vector<bf16>());
+  }
+  for (int g = 0; g < 8; g++) {
+    const aie::vector<bf16, 64> sv0 = tile8(aie::load_v<8>(sa[0] + 8 * g)), sv1 = tile8(aie::load_v<8>(sa[1] + 8 * g));
+    const aie::vector<bf16, 64> mv0 = tile8(aie::load_v<8>(ma[0] + 8 * g)), mv1 = tile8(aie::load_v<8>(ma[1] + 8 * g));
+    const uint8_t *q0 = blk + 512 + 2048 * h + 32 * 4 * g, *q1 = q0 + 1024;
+#pragma clang loop unroll(full)
+    for (int jj = 0; jj < 4; jj++) {
+      aie::accum<accfloat, 64> f0, f1, m0, m1;
+      f0.from_vector(aie::to_float(aie::load_v<64>(reinterpret_cast<const uint4 *>(q0 + 32 * jj)), 0));
+      f1.from_vector(aie::to_float(aie::load_v<64>(reinterpret_cast<const uint4 *>(q1 + 32 * jj)), 0));
+      m0.from_vector(mv0);
+      m1.from_vector(mv1);
+      const aie::vector<bf16, 64> t0 = aie::mac(m0, aie::transpose(f0.template to_vector<bf16>(), 8, 8), sv0).template to_vector<bf16>();
+      const aie::vector<bf16, 64> t1 = aie::mac(m1, aie::transpose(f1.template to_vector<bf16>(), 8, 8), sv1).template to_vector<bf16>();
+      auto [lo, hi] = aie::interleave_zip(t0, t1, 1);
+      auto [b0, b1] = aie::interleave_unzip(lo, hi, 8);
+      bf16 *o = out + 128 * (4 * g + jj);
+      aie::store_v(o, b0);
+      aie::store_v(o + 64, b1);
+    }
+  }
+}
+#endif
+
 // Unit j (8 in-features) of strip h of a block (q4nx, or kq's q2k / q3k) as weights rounded once to
 // bf16, split into two [k 8][m 8] tiles for the matrix unit: out[0..63] out-features 0..7,
 // out[64..127] 8..15.
 static inline void strip_unit(const uint8_t *blk, int h, int j, bf16 *out) {
-#ifdef KQ_BITS
+#if defined(Q4KF)
+  (void)blk; (void)h; (void)j; (void)out; // Q4KF expands a whole strip at once (q4kf_strip_all)
+#elif defined(KQ_BITS)
   const aie::vector<bf16, 128> w = kq::kq_weights(reinterpret_cast<const kq::kq_block *>(blk), h, j);
 #else
   constexpr int pr = 16;
@@ -188,9 +239,11 @@ static inline void strip_unit(const uint8_t *blk, int h, int j, bf16 *out) {
   m.from_vector(Mn);
   const aie::vector<bf16, 128> w = aie::mac(m, f.template to_vector<bf16>(), S).template to_vector<bf16>();
 #endif
+#if !defined(Q4KF)
   auto [b0, b1] = aie::interleave_unzip(w.template extract<64>(0), w.template extract<64>(1), 8);
   aie::store_v(out, b0);
   aie::store_v(out + 64, b1);
+#endif
 }
 #endif
 } // namespace
@@ -347,10 +400,15 @@ void moe_rows_down2(const uint8_t *b0, const uint8_t *b1, const bf16 *x0, const 
 // [unit 64][tile 2][k 8][m 8] (strip_unit's).
 void moe_dn_deq(const uint8_t *b0, const uint8_t *b1, bf16 *wd, int32_t h) {
   aie::set_rounding(aie::rounding_mode::conv_even);
+#if defined(Q4KF)
+  q4kf_strip_all(b0, h, wd);
+  q4kf_strip_all(b1, h, wd + 128 * (KT / 8));
+#else
   for (int j = 0; j < KT / 8; j++)
     strip_unit(b0, h, j, wd + 128 * j);
   for (int j = 0; j < KT / 8; j++)
     strip_unit(b1, h, j, wd + 128 * (KT / 8 + j));
+#endif
 }
 
 // Four rows of the expert's activation (a row 2 KT) times wd: y_r = the strip's 16 out-features
@@ -385,9 +443,22 @@ void moe_dn_rows(const bf16 *wd, const bf16 *x0, const bf16 *x1, const bf16 *x2,
 // strip_unit's), once an expert and k-block, for every tile of the expert's rows.
 void moe_gu_deq(const uint8_t *blk, bf16 *wd, int32_t h) {
   aie::set_rounding(aie::rounding_mode::conv_even);
+#if defined(Q4KF)
+  q4kf_strip_all(blk, h, wd);
+#else
   for (int j = 0; j < KT / 8; j++)
     strip_unit(blk, h, j, wd + 128 * j);
+#endif
 }
+
+#if defined(Q4KF)
+// moe_gu_deq of a block's gate and up units side by side (FastFlowLM's Q4_K, bonsaiai's layout).
+void moe_gu_deq2(const uint8_t *pair, bf16 *wg, bf16 *wu, int32_t h) {
+  aie::set_rounding(aie::rounding_mode::conv_even);
+  q4kf_strip_all(pair, h, wg);
+  q4kf_strip_all(pair + 4736, h, wu);
+}
+#endif
 
 // Rows r .. r + MOE_SB - 1 (an object of x, rows KT apart, an expert's rows padded with zeros):
 // acc[r..] += wd times them, the products summed in float32 over the block.

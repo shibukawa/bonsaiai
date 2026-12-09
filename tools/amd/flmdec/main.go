@@ -562,10 +562,10 @@ func moeTest(ctx context.Context, dev *bonsaiai.Device, k *bonsaiai.Kernel, iter
 			hh, gg, i := row/256, (row%256)/32, row%32
 			var ga, ua float64
 			for cb := 0; cb < 8; cb++ {
-				base := (((id*2+hh)*64 + gg*8 + cb) * 2) * flmdec.Unit
+				g0, u0 := flmdec.GUUnit(id, hh, gg, cb, 0)*flmdec.Unit, flmdec.GUUnit(id, hh, gg, cb, 1)*flmdec.Unit
 				for col := 0; col < 256; col++ {
-					ga += float64(flmdec.Q4KWeight(gb[base:], i, col)) * xb[256*cb+col]
-					ua += float64(flmdec.Q4KWeight(gb[base+flmdec.Unit:], i, col)) * xb[256*cb+col]
+					ga += float64(flmdec.Q4KWeight(gb[g0:], i, col)) * xb[256*cb+col]
+					ua += float64(flmdec.Q4KWeight(gb[u0:], i, col)) * xb[256*cb+col]
 				}
 			}
 			h[row] = float64(roundBF16(float32(ga / (1 + math.Exp(-ga)) * ua)))

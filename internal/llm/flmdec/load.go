@@ -286,7 +286,7 @@ func (l *Layout) ExpertImages(c *Checkpoint, i int, gu, dn []byte) error {
 			for gg := 0; gg < 8; gg++ {
 				for cb := 0; cb < 8; cb++ {
 					for b := 0; b < 2; b++ {
-						u := (((id*2+h)*64+gg*8+cb)*2 + b) * Unit
+						u := GUUnit(id, h, gg, cb, b) * Unit
 						row := 256*h + 32*gg + b*I
 						QuantizeQ4KUnit(gu[u:u+Unit], g[row*D+256*cb:], D)
 					}

@@ -97,10 +97,10 @@ func (m *MoE) CPU(lb, gu, dn []byte, x []float32, sg float32) ([]float32, [Top]i
 			hh, gg, i := row/256, (row%256)/32, row%32
 			var ga, ua float32
 			for cb := 0; cb < 8; cb++ {
-				base := (((int(id)*2+hh)*64 + gg*8 + cb) * 2) * Unit
+				gb, ub := GUUnit(int(id), hh, gg, cb, 0)*Unit, GUUnit(int(id), hh, gg, cb, 1)*Unit
 				for col := 0; col < 256; col++ {
-					ga += Q4KWeight(gu[base:], i, col) * xb[256*cb+col]
-					ua += Q4KWeight(gu[base+Unit:], i, col) * xb[256*cb+col]
+					ga += Q4KWeight(gu[gb:], i, col) * xb[256*cb+col]
+					ua += Q4KWeight(gu[ub:], i, col) * xb[256*cb+col]
 				}
 			}
 			h[row] = roundBF16(silu(ga) * ua)

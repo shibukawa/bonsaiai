@@ -118,7 +118,7 @@ def tile_capacity(A: int, experts: int, sb: int) -> int:
     return -(-(A + (sb - 1) * experts) // sb)
 
 
-def stream_x_tiles(hn, rows, counts, sb: int, A: int, experts: int, kt: int = 256):
+def stream_x_tiles(hn, rows, counts, sb: int, A: int, experts: int, kt: int = 256, passes: int = 2):
     """MoEGroupGateUp's x with objects of sb rows (group_operators' sb): each expert's rows' k-block
     an object of sb rows (zeros past its count), every k-block for the gate then for the up; then
     zero objects to the stream's fixed length, their count in counts[TAIL] (set here). The padding
@@ -135,16 +135,16 @@ def stream_x_tiles(hn, rows, counts, sb: int, A: int, experts: int, kt: int = 25
             x[:n] = np.where((r >= 0)[:, None], hn[np.maximum(r, 0)], bfloat16(0))
             # [kb][tile][row][kt]
             x = x.reshape(tiles, sb, kbs, kt).transpose(2, 0, 1, 3).reshape(-1)
-            out += [x, x]
-            objs += 2 * kbs * tiles
+            out += [x] * passes
+            objs += passes * kbs * tiles
             at += n
-    total = 2 * kbs * tile_capacity(A, experts, sb)
+    total = passes * kbs * tile_capacity(A, experts, sb)
     counts[TAIL] = total - objs
     out.append(np.zeros((total - objs) * sb * kt, bfloat16))
     return np.concatenate(out)
 
 
-def rows_of_tiles(xs, counts, K: int, sb: int, kt: int = 256):
+def rows_of_tiles(xs, counts, K: int, sb: int, kt: int = 256, passes: int = 2):
     """stream_x_tiles' inverse: the real rows (sorted by expert), from the gate's pass."""
     xs = np.asarray(xs)
     kbs = K // kt
@@ -154,7 +154,7 @@ def rows_of_tiles(xs, counts, K: int, sb: int, kt: int = 256):
             tiles = -(-n // sb)
             x = xs[at : at + tiles * sb * K].reshape(kbs, tiles, sb, kt).transpose(1, 2, 0, 3).reshape(tiles * sb, K)
             out.append(x[:n])
-            at += 2 * tiles * sb * K
+            at += passes * tiles * sb * K
     return np.concatenate(out)
 
 
@@ -165,6 +165,83 @@ def _piece(n: int) -> int:
         if n % p == 0:
             return p
     raise ValueError(f"no piece of {n} bytes")
+
+
+# FastFlowLM's Q4_K units (its Qwen4 decode overlay's experts, bonsaiai's internal/llm/flmdec): 32 rows x
+# 256 in-features a unit; an expert's gate | up units [half 2][g 8][cb 8][gate, up], its down units
+# [half 2][g 16][cb 2][2 row blocks] ("q4kf": the prompt chunk's operators read the same tables).
+Q4KF_BYTES = 4736
+Q4KF_GU_UNITS = 2 * 8 * 8 * 2  # an expert's gate | up units
+Q4KF_DN_UNITS = 2 * 16 * 2 * 2
+
+
+@functools.cache
+def _q4kf_maps():
+    """Index maps of a unit: each (row, col)'s code byte and shift, its scale's and minimum's bytes."""
+    row = np.arange(32)[:, None].repeat(256, 1)
+    col = np.arange(256)[None, :].repeat(32, 0)
+    H, r, par = row // 16, (row % 16) // 2, row % 2
+    hp = 2 * H + par
+    kt, k = col // 8, col % 8
+    g, i = kt // 4, r * 8 + k
+    qb = 512 + 2048 * H + 1024 * par + 32 * kt + i // 2
+    return qb, (i % 2) * 4, 64 * hp + 8 * g + r, 4608 + 16 * hp + 2 * r, 4672 + 16 * hp + 2 * r
+
+
+def q4kf_unit(u) -> np.ndarray:
+    """A Q4_K unit's (32, 256) float64 weights: q (S sc) + M mn."""
+    u = np.asarray(u, np.uint8)
+    qb, sh, sc, Si, Mi = _q4kf_maps()
+    q = (u[qb] >> sh) & 15
+    bf = lambda o: (u[o].astype(np.uint32) | (u[o + 1].astype(np.uint32) << 8)) << 16  # noqa: E731
+    S = bf(Si).view(np.float32).astype(np.float64)
+    M = bf(Mi).view(np.float32).astype(np.float64)
+    return q * (S * u[sc]) + M * u[256 + sc]
+
+
+def q4kf_gu_unit(e: int, h: int, g: int, cb: int, t: int) -> int:
+    """The unit of expert e's half h, 32-row block g, in-features 256 cb .., gate (t 0) or up (t 1): a
+    half's units [pair 4][cb 8][block 2][gate, up] (g = 2 pair + block; flmdec.GUUnit)."""
+    return ((e * 2 + h) * 64 + (g // 2) * 16 + cb * 2 + g % 2) * 2 + t
+
+
+def q4kf_gate_up(table, e: int, K: int = 2048, I: int = 512):
+    """Expert e's gate (I, K) and up (I, K) from a gate | up table of Q4_K units."""
+    t = np.asarray(table, np.uint8).reshape(-1, Q4KF_BYTES)
+    g, u = np.zeros((I, K)), np.zeros((I, K))
+    for h in range(2):
+        for gg in range(8):
+            for cb in range(8):
+                rows = slice(256 * h + 32 * gg, 256 * h + 32 * gg + 32)
+                g[rows, 256 * cb : 256 * cb + 256] = q4kf_unit(t[q4kf_gu_unit(e, h, gg, cb, 0)])
+                u[rows, 256 * cb : 256 * cb + 256] = q4kf_unit(t[q4kf_gu_unit(e, h, gg, cb, 1)])
+    return g, u
+
+
+def q4kf_down(table, e: int, N: int = 2048, I: int = 512):
+    """Expert e's down (N, I) from a down table of Q4_K units."""
+    t = np.asarray(table, np.uint8).reshape(-1, Q4KF_BYTES)
+    d = np.zeros((N, I))
+    for h in range(2):
+        for gg in range(16):
+            for cb in range(2):
+                for b in range(2):
+                    u = (((e * 2 + h) * 16 + gg) * 2 + cb) * 2 + b
+                    r0 = 1024 * h + 64 * gg + 32 * b
+                    d[r0 : r0 + 32, 256 * cb : 256 * cb + 256] = q4kf_unit(t[u])
+    return d
+
+
+def rand_q4kf(rng, units: int) -> np.ndarray:
+    """Random Q4_K units (the test host's fill_q4k): codes and 6-bit sub-scales, S about 2e-4 and
+    M about -1e-3 a row; uint8 (units, Q4KF_BYTES)."""
+    from ml_dtypes import bfloat16 as bf
+
+    u = rng.integers(0, 256, (units, Q4KF_BYTES), dtype=np.uint8)
+    u[:, :512] &= 63
+    u[:, 4608:4672] = (2e-4 * (1 + rng.random((units, 32)))).astype(bf).view(np.uint8).reshape(units, 64)
+    u[:, 4672:4736] = (-1e-3 * rng.random((units, 32))).astype(bf).view(np.uint8).reshape(units, 64)
+    return u
 
 
 @functools.cache
@@ -190,7 +267,10 @@ def group_operators(experts: int = 256, cap: int = CAP, sb: int = 0, fmt: str = 
 
     if fmt != "q4" and not sb:
         raise ValueError(f"group_operators: {fmt} tables with the tiles (sb) alone")
-    B = FORMATS[fmt]
+    flm = fmt == "q4kf"  # FastFlowLM's Q4_K units in its layout (the decode overlay's tables)
+    if flm:  # a core holds the gate's and the up's expansions and a block's 2 units twice: its rows'
+        cap = min(cap, 112)  # accumulators fit for 112
+    B = Q4KF_BYTES if flm else FORMATS[fmt]
     table_fmt = fmt  # the operators' param of the same name hides fmt in their bodies
 
     def dequantize(q, n, k):
@@ -213,7 +293,7 @@ def group_operators(experts: int = 256, cap: int = CAP, sb: int = 0, fmt: str = 
             name, arg_types=args, source_file=str(here / "moe_rows.cc"),
             include_dirs=[str(kdir / "flm_gemma4"), str(kdir), config.cxx_header_path()],
             compile_flags=[f"-DMOE_CAP={cap}"] + ([f"-DMOE_SB={sb}"] if sb else [])
-            + ([f"-DKQ_BITS={KQ_BITS[fmt]}"] if fmt in KQ_BITS else []),
+            + ([f"-DKQ_BITS={KQ_BITS[fmt]}"] if fmt in KQ_BITS else []) + (["-DQ4KF"] if flm else []),
             object_file_name=f"moe_rows_{cap}" + (f"_sb{sb}" if sb else "") + ("" if fmt == "q4" else f"_{fmt}") + ".o")
 
     def i32(v):
@@ -408,11 +488,11 @@ def group_operators(experts: int = 256, cap: int = CAP, sb: int = 0, fmt: str = 
         fmt: str = param(default=table_fmt, init=False, array=True)  # the tables' blocks
         SB: int = param(default=sb, init=False, array=True)
         OBJ: int = param(derive=lambda op: sb * K_TILE, repr=False)
-        AK: int = param(derive=lambda op: 2 * (op.K // K_TILE) * tile_capacity(op.A, experts, sb) * sb * K_TILE,
+        AK: int = param(derive=lambda op: (1 if flm else 2) * (op.K // K_TILE) * tile_capacity(op.A, experts, sb) * sb * K_TILE,
                         repr=False)
         ANE: int = param(derive=lambda op: op.A * op.NE, repr=False)
 
-        W = In(rows, B, dtype=np.uint8, obj_shape=(2, B), per=(columns,))
+        W = In(rows, B, dtype=np.uint8, obj_shape=(4 if flm else 2, B), per=(columns,))
         counts = In(OBJ, obj_shape=(OBJ,), per=(columns,), replicate=True)  # one object
         x = In(AK, obj_shape=(OBJ,), per=(columns,), replicate=True)
         a = Out(ANE, obj_shape=(CB,), per=(columns,))
@@ -422,6 +502,8 @@ def group_operators(experts: int = 256, cap: int = CAP, sb: int = 0, fmt: str = 
                 raise ValueError(f"MoEGroupGateUpTiles: NE {self.NE}, objects of {self.OBJ}")
 
         def expert_bytes(self) -> int:
+            if flm:
+                return Q4KF_GU_UNITS * B
             return 2 * self.NE // CB * (self.K // K_TILE) * 2 * B
 
         def build(self) -> Built:
@@ -433,11 +515,17 @@ def group_operators(experts: int = 256, cap: int = CAP, sb: int = 0, fmt: str = 
             k_zero = kernel("moe_gu_zero", [acc_tt, acc_tt])
             wg_t = np.ndarray[(K_TILE // 8 * 128,), np.dtype[bfloat16]]
             k_deq = kernel("moe_gu_deq", [blk_t, wg_t, np.int32])
+            k_deq2 = kernel("moe_gu_deq2", [np.ndarray[(2 * B,), np.dtype[np.uint8]], wg_t, wg_t, np.int32]) if flm else None
             k_mm = kernel("moe_gu_mm", [wg_t, obj_t, acc_tt, np.int32])
             k_glu = kernel("moe_gu_glu", [acc_tt, acc_tt, np.int32, strip_t])
             w_l3 = [ObjectFifo(self.W.obj_type, depth=2) for _ in range(cols)]
-            w_l1 = [f.cons().split([0, B], obj_types=[blk_t, blk_t], depths=[2, 2], tile=AnyMemTile)
-                    for f in w_l3]
+            pair_t = np.ndarray[(2 * B,), np.dtype[np.uint8]]
+            if flm:  # a k-block's 4 units [block][gate, up]: a block's 2 to its 2 cores
+                w_l1 = [f.cons().split([0, 2 * B], obj_types=[pair_t, pair_t], depths=[2, 2], tile=AnyMemTile)
+                        for f in w_l3]
+            else:
+                w_l1 = [f.cons().split([0, B], obj_types=[blk_t, blk_t], depths=[2, 2], tile=AnyMemTile)
+                        for f in w_l3]
             x_l3 = [ObjectFifo(obj_t, depth=2) for _ in range(cols)]
             x_l1 = [f.cons().forward(obj_type=obj_t, depth=2, tile=AnyMemTile) for f in x_l3]
             a_l3 = [ObjectFifo(self.a.obj_type, depth=2) for _ in range(cols)]
@@ -473,11 +561,49 @@ def group_operators(experts: int = 256, cap: int = CAP, sb: int = 0, fmt: str = 
                     kp(y)
                     y_f.release(1)
 
+            def core_flm(w_f, x_f, y_f, cnt, g, u, wg, wu, kc, kz, kdeq2, kmm, kg, kp, h):
+                """FastFlowLM's units in bonsaiai's layout: a k-block's gate and up of the core's block
+                expanded once (strip h), x's k-block tiles once, used for both."""
+                c = x_f.acquire(1)
+                kc(c, cnt, i32c(0), i32c(COUNTS))
+                x_f.release(1)
+                kz(g, u)
+                for e in range_(experts):
+                    n = count_of(cnt, e)
+                    tiles = ceil_div(n, sb)
+                    for _ in range_(kbs):
+                        b = w_f.acquire(1)
+                        kdeq2(b, wg, wu, i32c(h))
+                        w_f.release(1)
+                        for t in range_(tiles):
+                            xt = x_f.acquire(1)
+                            kmm(wg, xt, g, i32(arith_mulc(t, sb)))
+                            kmm(wu, xt, u, i32(arith_mulc(t, sb)))
+                            x_f.release(1)
+                    for r in range_(n):
+                        y = y_f.acquire(1)
+                        kg(g, u, i32(r), y)
+                        y_f.release(1)
+                for _ in range_(count_of(cnt, TAIL)):
+                    x_f.acquire(1)
+                    x_f.release(1)
+                for _ in range_(count_of(cnt, PAD)):
+                    y = y_f.acquire(1)
+                    kp(y)
+                    y_f.release(1)
+
             workers = []
             for i in range(cols):
                 for j in range(2):  # the block, then its strip: out-features 32 j + 16 h ..
                     for h in range(2):
                         cnt, g, u, wg = Buffer(cnt_t), Buffer(acc_tt), Buffer(acc_tt), Buffer(wg_t)
+                        if flm:
+                            wu = Buffer(wg_t)
+                            fn = lambda w_f, x_f, y_f, cnt, g, u, wg, wu, kc, kz, kq, km, kg, kp, h=h: core_flm(  # noqa: E731
+                                w_f, x_f, y_f, cnt, g, u, wg, wu, kc, kz, kq, km, kg, kp, h)
+                            workers.append(Worker(fn, [w_l1[i][j].cons(), x_l1[i].cons(), a_l1[i][2 * j + h].prod(),
+                                                       cnt, g, u, wg, wu, k_counts, k_zero, k_deq2, k_mm, k_glu, k_pad]))
+                            continue
                         fn = lambda w_f, x_f, y_f, cnt, g, u, wg, kc, kz, kq, km, kg, kp, h=h: core(  # noqa: E731
                             w_f, x_f, y_f, cnt, g, u, wg, kc, kz, kq, km, kg, kp, h)
                         workers.append(Worker(fn, [w_l1[i][j].cons(), x_l1[i].cons(), a_l1[i][2 * j + h].prod(),
@@ -498,11 +624,17 @@ def group_operators(experts: int = 256, cap: int = CAP, sb: int = 0, fmt: str = 
             for c in range(cols):
                 self.counts.fill(TAP((self.OBJ,), 0, [self.OBJ], [1]), lane=c, managed=False)
                 self.x.fill(TAP((self.AK,), 0, [self.AK // 1024, 1024], [1024, 1]), lane=c, managed=False)
-            run = 2 * cbb
-            piece = _piece(run)
-            for c in range(cols):
-                self.W.fill(TAP((total,), 2 * c * cbb, [experts, run // piece, piece], [eb, piece, 1]),
-                            lane=c, managed=False)
+            if flm:  # column c: half c / 4's pair c % 4 (blocks 2 (c % 4), + 1), 32 units of an expert
+                run, piece = 32 * B, B // 2
+                for c in range(cols):
+                    at = ((c // 4) * 64 + (c % 4) * 16) * 2 * B
+                    self.W.fill(TAP((total,), at, [experts, run // piece, piece], [eb, piece, 1]), lane=c, managed=False)
+            else:
+                run = 2 * cbb
+                piece = _piece(run)
+                for c in range(cols):
+                    self.W.fill(TAP((total,), 2 * c * cbb, [experts, run // piece, piece], [eb, piece, 1]),
+                                lane=c, managed=False)
             for d in drains:
                 d.await_()
 
@@ -514,16 +646,20 @@ def group_operators(experts: int = 256, cap: int = CAP, sb: int = 0, fmt: str = 
             flat = np.asarray(W, np.uint8).reshape(-1)
             allc = np.asarray(counts).view(np.int32)
             cnt = allc[:experts]
-            xr = rows_of_tiles(np.asarray(x, np.float64), allc, self.K, sb)
+            xr = rows_of_tiles(np.asarray(x, np.float64), allc, self.K, sb, passes=1 if flm else 2)
             out, at = [], 0
             for e, n in enumerate(cnt):
                 if not n:
                     continue
-                gu = dequantize(flat[e * eb : (e + 1) * eb], 2 * self.NE, self.K).astype(np.float64)
-                gu = gu.reshape(self.NE // CB, 2, CB, self.K)
                 xe = xr[at : at + n]
-                g = xe @ gu[:, 0].reshape(self.NE, self.K).T
-                u = xe @ gu[:, 1].reshape(self.NE, self.K).T
+                if flm:
+                    gw, uw = q4kf_gate_up(flat, e, self.K, self.NE)
+                    g, u = xe @ gw.T, xe @ uw.T
+                else:
+                    gu = dequantize(flat[e * eb : (e + 1) * eb], 2 * self.NE, self.K).astype(np.float64)
+                    gu = gu.reshape(self.NE // CB, 2, CB, self.K)
+                    g = xe @ gu[:, 0].reshape(self.NE, self.K).T
+                    u = xe @ gu[:, 1].reshape(self.NE, self.K).T
                 out.append(silu(g) * u)
                 at += n
             out.append(np.zeros((allc[PAD], self.NE)))
@@ -563,6 +699,8 @@ def group_operators(experts: int = 256, cap: int = CAP, sb: int = 0, fmt: str = 
                 raise ValueError(f"MoEGroupDown: N {self.N} is whole column blocks a column")
 
         def expert_bytes(self) -> int:
+            if flm:
+                return Q4KF_DN_UNITS * B
             return self.N // CB * (self.KE // K_TILE) * 2 * B
 
         def build(self) -> Built:
@@ -682,10 +820,17 @@ def group_operators(experts: int = 256, cap: int = CAP, sb: int = 0, fmt: str = 
             for c in range(cols):
                 self.counts.fill(TAP((2 * COUNTS,), 0, [2 * COUNTS], [1]), lane=c, managed=False)
                 self.a.fill(TAP((A * KE,), 0, [per, A, KE], [0, KE, 1]), lane=c, managed=False)
-            piece = _piece(cbb)
-            for c in range(cols):  # a column block of every expert at a time
-                self.W.fill(TAP((total,), c * per * cbb, [per, experts, cbb // piece, piece],
-                                [cbb, eb, piece, 1]), lane=c, managed=False)
+            if flm:  # column block p of column c: half (4 c + p) / 16, its 64-row group's 4 units [cb][block]
+                piece = B // 2
+                for c in range(cols):
+                    at = ((c // 4) * 16 + 4 * (c % 4)) * 4 * B
+                    self.W.fill(TAP((total,), at, [per, experts, 4 * B // piece, piece], [4 * B, eb, piece, 1]),
+                                lane=c, managed=False)
+            else:
+                piece = _piece(cbb)
+                for c in range(cols):  # a column block of every expert at a time
+                    self.W.fill(TAP((total,), c * per * cbb, [per, experts, cbb // piece, piece],
+                                    [cbb, eb, piece, 1]), lane=c, managed=False)
             for d in drains:
                 d.await_()
 
@@ -702,7 +847,7 @@ def group_operators(experts: int = 256, cap: int = CAP, sb: int = 0, fmt: str = 
             for e, n in enumerate(cnt):
                 if not n:
                     continue
-                d = dequantize(flat[e * eb : (e + 1) * eb], self.N, self.KE).astype(np.float64)
+                d = q4kf_down(flat, e, self.N, self.KE) if flm else dequantize(flat[e * eb : (e + 1) * eb], self.N, self.KE).astype(np.float64)
                 out.append(av[at : at + n] @ d.T)
                 at += n
             out.append(np.zeros((allc[PAD], self.N)))
@@ -725,10 +870,13 @@ def _check(args) -> int:
     E, T, K, NE, N = args.experts, args.tokens, 2048, 512, 2048
     sb = args.sb
     GU, D = group_operators(E, sb=sb, fmt=args.fmt)
-    BLOCK_BYTES = FORMATS[args.fmt]
+    BLOCK_BYTES = Q4KF_BYTES if args.fmt == "q4kf" else FORMATS[args.fmt]
     rng = np.random.default_rng(args.seed)
-    gu = rand_q4(rng, 2 * NE, K, E, 0.02, args.fmt)
-    down = rand_q4(rng, N, NE, E, 0.02, args.fmt)
+    if args.fmt == "q4kf":
+        gu, down = rand_q4kf(rng, E * Q4KF_GU_UNITS), rand_q4kf(rng, E * Q4KF_DN_UNITS)
+    else:
+        gu = rand_q4(rng, 2 * NE, K, E, 0.02, args.fmt)
+        down = rand_q4(rng, N, NE, E, 0.02, args.fmt)
     logits = rng.standard_normal((T, E + 1)).astype(np.float32)
     logits[:, : args.hot] += 4  # experts nearly every token chooses
     ids, w, sg = route_chunk(logits, E)
@@ -739,7 +887,7 @@ def _check(args) -> int:
     hn = (rng.standard_normal((T, K)) * 0.5).astype(bfloat16)
     A = TOP * T
     if sb:
-        xs = stream_x_tiles(hn, rows, counts, sb, A, E)
+        xs = stream_x_tiles(hn, rows, counts, sb, A, E, passes=1 if args.fmt == "q4kf" else 2)
         cw = np.zeros(sb * 256, bfloat16)
         cw[: 2 * COUNTS] = counts_words(counts)
     else:
@@ -780,7 +928,7 @@ def main(argv=None) -> int:
     c.add_argument("--tokens", type=int, default=16)
     c.add_argument("--seed", type=int, default=7)
     c.add_argument("--pad", type=int, default=3, help="tokens of the chunk past the call's (padding)")
-    c.add_argument("--fmt", default="q4", choices=("q4", "q2k", "q3k"), help="the tables' blocks")
+    c.add_argument("--fmt", default="q4", choices=("q4", "q2k", "q3k", "q4kf"), help="the tables' blocks")
     c.add_argument("--sb", type=int, default=0, help="x in objects of this many rows (the matrix unit's gate-up)")
     c.add_argument("--hot", type=int, default=0, help="experts favoured by every token (rows past 128)")
     return _check(ap.parse_args(argv))
