@@ -746,9 +746,12 @@ models:
       # not calibrated, was 2.6 of KL from fp16 (docs/design/qualcomm.md 17). No version: its packages
       # are not made yet.
       # prefill_from: the program that reads prompts only on machines of 24 GB or more
-      # (chat.PrefillFor). The HTP holds each program's 2.3 GB apart: with 16 GB of the 32 locked,
-      # the two left Windows 0.27 GB and the machine stopped; the one program ran (2.5 tokens/s)
-      convert: {format: int8, prefill_from: 24}
+      # (chat.PrefillFor). The HTP holds each program apart (the one of 1 token 3.4 GB of the
+      # system's commit, the prompts' 6.6): with 16 GB of the 32 locked the two left Windows 0.2
+      # to 0.3 GB; the one program ran (3.6 tokens/s).
+      # prompt_rows: 32 rows a call, not 128: 1457 tokens of prompt in 21 to 22 s against 18.3,
+      # its first compile 5 min against 29, the memory the same (2026-12-09)
+      convert: {format: int8, prefill_from: 24, prompt_rows: 32}
   plamo-3-translate-8b:
     qualcomm:
       # the HTP's integer path (2026-12-05); 225 linears calibrated in 1 h 7 min on the CPU. One

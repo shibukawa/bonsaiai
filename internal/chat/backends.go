@@ -36,9 +36,9 @@ var backendHooks = map[string]backendHook{}
 // prefill, as the command or the definitions give it, but off where they give none ("" or auto)
 // for a model whose recipe for the NPU says from how much memory a program to read prompts fits
 // beside the one that generates (convert's prefill_from, GB) on a machine of less
-// (MachineMemory). The Hexagon NPU holds each program's weights apart: on a machine of 16 GB
-// Qwen4-35B-A3B's two (2.3 GB of int8 each, beside 12.3 GB of experts) left Windows 0.27 GB and
-// the machine stopped, twice (docs/design/qualcomm.md 17); its one program runs there.
+// (MachineMemory). The Hexagon NPU holds each program apart, and more than its weights: on a
+// machine of 16 GB Qwen4-35B-A3B's second program (6.6 GB of the system's memory, beside 12.3 GB
+// of experts) left Windows 0.2 to 0.3 GB (docs/design/qualcomm.md 17); its one program runs there.
 func PrefillFor(name, repo, backend, prefill string) string {
 	if prefill != "" && prefill != PrefillAuto {
 		return prefill

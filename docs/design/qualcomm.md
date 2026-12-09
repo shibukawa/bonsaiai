@@ -551,7 +551,7 @@ The programs split at the attention and at the experts (`qwen4`'s `paged.go`, [l
 | parts, experts | KL against fp16 (English / Go / Japanese) | top-1 | prompt | generation |
 |---|---|---|---|---|
 | fp16, 3 bit (the 1-token program alone) | — | — | 1.3 tokens/s | 4.7 tokens/s |
-| **int8 (calibrated), 3 bit** | 0.029 / 0.005 / 0.027 | 94–97 % | 80 tokens/s (1457 tokens in 18.3 s) | 6.3–7.2 tokens/s |
+| **int8 (calibrated), 3 bit** | 0.029 / 0.005 / 0.027 | 94–97 % | 80 tokens/s (1457 tokens in 18.3 s; 128 rows. 68 tokens/s with the 32 rows of now) | 6.3–7.7 tokens/s |
 | int8, 2 bit, KV int4 (the 16 GB setting, on the 32 GB machine) | not measured | — | — | 6.8 tokens/s |
 | int8, MXFP4 (`--memory 48`) | — | — | — | 4.2 tokens/s |
 | int4 (a scale a row, not calibrated), 3 bit | 2.64 / 0.37 / 2.62 | 44–85 % | 68 tokens/s | 10.0–10.7 tokens/s |
@@ -559,7 +559,7 @@ The programs split at the attention and at the experts (`qwen4`'s `paged.go`, [l
 - KL by `chain`'s `TestQNNKL` (3 texts of 128 tokens, with the n-gram rows). int4 is not usable; int8 is taken
 - A step of 136 ms (int8, 3 bit; `BONSAIAI_PROFILE`, `BONSAIAI_DEV=timing,moe.time`): the 51 parts on the NPU about 73 ms (a Gated DeltaNet layer's 1.4 to 2.5 ms, its state of 1 MB in and out; an attention layer's 0.5 to 1 ms, the head 4.8 ms), the experts of 40 layers about 53 ms (1.32 ms a layer), the host's attention of 10 layers about 15 ms
 - MXFP4 experts take 2.85 ms a layer, slower than 3 bits: 32 GB stays on 3 bits, as models.yaml has it
-- The first compile is about 32 min for the two programs (29 of them the 128-row one); compiled, they load in 20 to 30 s
+- The first compile is about 32 min for the two programs (29 of them the 128-row one; 5 min with 32 rows, about 8 in all); compiled, they load in 20 to 30 s
 - The same model: 5.8 to 7 tokens/s on AMD, 9.1 on an M1
 
 ### 16 GB (16 GB locked on the 32 GB machine, 2026-12-09)
@@ -568,12 +568,27 @@ A process holding 16 GB with `VirtualLock` beside the run, the experts placed as
 
 | programs | result |
 |---|---|
-| two (1 token and 128 tokens a call, 2.3 GB of int8 each) | 0.27 GB left free while the second loaded, the machine stopped and restarted (both times) |
+| two (1 token and 128 tokens a call) | 0.2 to 0.3 GB left free while the second loaded (twice with 16 GB locked, once with 14: there the second took 5 min 55 s to load). The machine went down after each, but its lid's action had gone back to sleep, and the move to sleep may be why (bug check 0x19C is the power transitions' watchdog). No run reached an answer |
 | one (the one that generates reads the prompts) | runs: warm, 3.6 tokens/s, a prompt of 31 tokens in 8.7 s; just after a restart 1.6 to 2.5 tokens/s. 0.5 GB free at the least |
 
-- The HTP holds each program's weights apart, and 16 GB has no room for the second: the recipe's `prefill_from: 24` gives machines under 24 GB one program unless told (`chat.PrefillFor`)
+- 16 GB has no room for the second: the recipe's `prefill_from: 24` gives machines under 24 GB one program unless told (`chat.PrefillFor`)
 - Of a step's 257 ms the experts take 4.33 ms a layer (1.3 on 32 GB): 3.8 GB wired (75 % of the runs), the others not fitting the page cache and read from the disk
 - Prompts a token a call, so long ones are slow (about 5 min for 1000 tokens). Not yet: one program of 8 tokens a call (PLaMo 3 Translate 8B's form), the two programs sharing their weights
+
+### What the programs hold (2026-12-09)
+
+What the HTP holds is no process's (the driver's shared memory): measured as the system's commit charge (nothing locked, the experts not wired, `moe.wire=0`).
+
+| loaded | compiled size | commit charge grew by |
+|---|---|---|
+| the 1-token program (51 parts) | 2.30 GiB | about 3.4 GB |
+| the prompt program (51 parts; its head the 1-token one's) | 1.92 GiB | about 6.6 GB (the same at 128 rows and at 32) |
+| both | | 10.3 GB: every process's private bytes 1.0 GB of it, the nonpaged pool 2.2 GB |
+
+- A part (a context) takes about 33 MiB besides what it holds (`TestPartsMemory`: 49 MiB for a binary of 17.5, 81 for 47, 107 for 71): about 3.6 GiB for the 102 parts and the attention programs
+- The prompt program's 6.6 GB is about 2.5 GB over its parts' sum (about 3.7 GiB): not understood yet
+- The prompt's rows do not matter: 32 rows hold the same. They read 1457 tokens in 21 to 22 s (128 rows: 18.3 s) and compile first in 5 min (128: 29 min): the recipe's `prompt_rows: 32` now
+- Not yet: several graphs in a context (less of the fixed part), the prompt program's other 2.5 GB
 
 ### Not yet
 
