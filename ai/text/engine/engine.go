@@ -409,6 +409,9 @@ func prepareEngine(e airole.PrepareEnv) (f airole.Files, err error) {
 	}
 	f.SetValue("tiers", strconv.Itoa(len(c.Tiers)))
 	f.Set("mtp", c.MTP...)
+	if c.Drafter != "" {
+		f.Set("drafter", c.Drafter) // the block drafter's program, its export's files beside it
+	}
 	// the encoders converted by hand, else those Prepare converted (a model with vision or audio)
 	f.Set("vision", or(ps["vision"], c.Vision)...)
 	f.Set("audio", or(ps["audio"], c.Audio)...)
@@ -449,7 +452,7 @@ func loadEngine(ctx context.Context, f airole.Files, e airole.LoadEnv, role stri
 		ModelConfig: f.Path("config"), Weights: f.Path("weights"), Tokenizer: f.Path("tokenizer"),
 		Name: f.Values["name"], Backend: f.Values["backend"], CacheDir: e.Cache, Log: e.Log,
 		PromptDir: chat.PromptStore(set["prompt_cache"], e.Cache), Idle: idle, Dense: set["sparse"] == "off",
-		ExpertsPack: f.Path("experts_pack")}
+		ExpertsPack: f.Path("experts_pack"), Drafter: f.Path("drafter")}
 	kv, err := decode.ParseKVFormat(cmp.Or(set["kv"], f.Values["kv"]))
 	if err != nil {
 		return nil, fmt.Errorf("text: kv: %w", err)
