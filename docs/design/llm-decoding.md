@@ -186,7 +186,10 @@ Neither drafter is official.
   (`selector.safetensors`, mapped by the host). From a source when one has it, else converted here
   from the drafter's checkpoint and the model's output layer
 - Pins: an export that records `taps` needs a pin of the slot `drafter[/FORM]` too (`takePinned`);
-  without one the run builds. Today's pins, without `taps`, run without the drafter
+  without one the run builds. LFM3-1.7B and Gemma 4 E2B pin their exports with `taps` and their
+  drafters (2026-12-09: `chat/M1` to `chat/M2/16g`, `drafter`, `drafter/16g`). The chat
+  (`bonsaiai-chat`) and the agent (`bonsaiai-agent`) go through the daemon's `ai/text/engine`, which
+  passes `Config.Drafter` on
 - Without `taps`, the programs' bytes are as before (compared with main on small LFM3 and Gemma 4
   models in 5 to 6 shapes)
 

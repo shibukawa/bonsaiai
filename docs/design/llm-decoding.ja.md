@@ -166,7 +166,7 @@ M1 16 GB、Core ML、`--prefill off`、温度 0、トークン/秒 (採用 / 下
 - レシピ: `drafter: OWNER/NAME@COMMIT` (コミットで固定)、`drafter_head` (本体の出力層の名前がドラフタの既定と違うとき)、`drafter_vocab: all`
 - `planChat` は、下書きあり (`--draft` 2 以上)、`--mtp` が `off` でなく MTP の層がなく、`BONSAIAI_DEV=dflash=0` でないとき、ドラフタの `config.json` をソースから取り、本体の書き出しに Arch の param `taps` (名前に `-taps2.12.23` など) を付ける。各パートが `tap_K` (1, seq, hidden) を出し、`decode.Session.TapRows` が残した行の分を返す
 - ドラフタは別の書き出し `ARCH-lut8-COMMIT8-VOCAB.coreai` (`convertDrafter`): `model.aimodel` (lut8、出力層は lut6 の行ごとの尺度)、ドラフタの `config.json` (`drafter.json`)、`draft-vocab.json`、DFlash2 の候補の選び手の 2 つのコードブック (`selector.safetensors`、ホストが写像する)。ソースにあればそこから、なければドラフタのチェックポイントと本体の出力層からここで作る
-- ピン: 書き出しが `taps` を記録していれば、スロット `drafter[/FORM]` のピンも要る (`takePinned`)。なければ作る道に移る。`taps` のない今のピンはドラフタなしで動く
+- ピン: 書き出しが `taps` を記録していれば、スロット `drafter[/FORM]` のピンも要る (`takePinned`)。なければ作る道に移る。LFM3-1.7B と Gemma 4 E2B は `taps` つきの書き出しとドラフタをピンした (2026-12-09、`chat/M1`〜`chat/M2/16g`、`drafter`、`drafter/16g`)。チャット (`bonsaiai-chat`) とエージェント (`bonsaiai-agent`) はデーモンの `ai/text/engine` を通り、`Config.Drafter` をそのまま渡す
 - `taps` がないとき、プログラムのバイトは以前と同じ (LFM3 と Gemma 4 の小さなモデルで 5〜6 通りの形を main と比べた)
 
 ### 実行 (`internal/chat/dflash.go`、`dflashDrafter`)
