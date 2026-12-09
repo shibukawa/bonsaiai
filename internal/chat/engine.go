@@ -91,6 +91,10 @@ type Config struct {
 	// ExpertsPack is the pack of the experts the host runs in place of the one the programs name
 	// (chain.Options.ExpertsPack: one in internal/lowbit's formats, LowbitDir), "" for theirs.
 	ExpertsPack string
+	// ContextDir is the folder of the tables of the inputs computed from the tokens before
+	// (llm.ContextInputs: Qwen4's n-gram table), "" to find them by config.json (contextDir): a
+	// package's config.json (the Hexagon NPU's, qnnPrebuilt) is not beside the release
+	ContextDir string
 	// KV is the format a model split at its attention with an indexer (llm.Indexed) holds its
 	// long caches in on the host (decode.Session.SetKVFormat; models.yaml's kv), KVChunks for the
 	// attention programs' chunks. BONSAIAI_DEV's kv=FORMAT overrides it.
@@ -344,7 +348,11 @@ func Load(ctx context.Context, c Config) (*Engine, error) {
 	e.Name = name
 	if ci, ok := model.(llm.ContextInputs); ok {
 		// the tables (Qwen4's n-gram table, mapped)
-		if e.ctxRows, err = ci.OpenContextRows(contextDir(c.ModelConfig, ci.ContextInputs())); err != nil {
+		dir := c.ContextDir
+		if dir == "" {
+			dir = contextDir(c.ModelConfig, ci.ContextInputs())
+		}
+		if e.ctxRows, err = ci.OpenContextRows(dir); err != nil {
 			return nil, err
 		}
 	}

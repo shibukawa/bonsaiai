@@ -35,15 +35,18 @@ var backendHooks = map[string]backendHook{}
 // PrefillFor is Setup.Prefill for backend's programs of the model name of repo on this machine:
 // prefill, as the command or the definitions give it, but off where they give none ("" or auto)
 // for a model whose recipe for the NPU says from how much memory a program to read prompts fits
-// beside the one that generates (convert's prefill_from, GB) on a machine of less
-// (MachineMemory). The Hexagon NPU holds each program apart, and more than its weights: on a
+// beside the one that generates (convert's prefill_from, GB) on a machine of less: memory, the
+// GB the model's form is for (catalog.Model.RunsOn), else this machine's (MachineMemory). The Hexagon NPU holds each program apart, and more than its weights: on a
 // machine of 16 GB Qwen4-35B-A3B's second program (6.6 GB of the system's memory, beside 12.3 GB
 // of experts) left Windows 0.2 to 0.3 GB (docs/design/qualcomm.md 17); its one program runs there.
-func PrefillFor(name, repo, backend, prefill string) string {
+func PrefillFor(name, repo, backend, prefill string, memory int) string {
 	if prefill != "" && prefill != PrefillAuto {
 		return prefill
 	}
-	if from := RecipeInt(name, repo, backend, "prefill_from", 0); from > 0 && MachineMemory() < from {
+	if memory <= 0 {
+		memory = MachineMemory()
+	}
+	if from := RecipeInt(name, repo, backend, "prefill_from", 0); from > 0 && memory < from {
 		return PrefillOff
 	}
 	return prefill

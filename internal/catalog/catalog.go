@@ -120,7 +120,11 @@ type Model struct {
 	// Machine is the least memory of a machine, in GB, that the model is recommended for when its
 	// family is named without a tag (MODEL.md's columns: 8, 16, 24, 32, 48, 64): the largest of
 	// MachineBy, which has it by the NPU's vendor where they differ (MachineFor).
-	Machine   int
+	Machine int
+	// RunsOn is the machine's memory in GB On chose the model's form for, 0 where it was not
+	// asked (the definition's form): what a setting by memory reads (chat.PrefillFor), so that
+	// bonsaiai-dev models package --memory 16 makes a 16 GB machine's on a larger one
+	RunsOn    int
 	MachineBy PerVendor
 	// Memory is what the model takes running, in GB: its NPU buffers and the process after a short
 	// conversation (MODEL.md, "at start"), for a vendor MemoryBy does not name. MemoryBy has it by
@@ -448,6 +452,7 @@ type Variant struct {
 // On is the model as a machine of machine GB runs it: with the variant of the largest memory the
 // machine has (Variants), or as it is when none is that small.
 func (m Model) On(machine int) Model {
+	m.RunsOn = machine
 	best := 0
 	for gb := range m.Variants {
 		if gb <= machine && gb > best {

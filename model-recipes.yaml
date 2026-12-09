@@ -749,9 +749,15 @@ models:
       # (chat.PrefillFor). The HTP holds each program apart (the one of 1 token 3.4 GB of the
       # system's commit, the prompts' 6.6): with 16 GB of the 32 locked the two left Windows 0.2
       # to 0.3 GB; the one program ran (3.6 tokens/s).
-      # prompt_rows: 32 rows a call, not 128: 1457 tokens of prompt in 21 to 22 s against 18.3,
-      # its first compile 5 min against 29, the memory the same (2026-12-09)
+      # prompt_rows: 32 rows a call, not 128. With 128 the two programs' contexts (5.67 GiB
+      # compiled offline) went over two of the HTP's process domains: the load was turned away
+      # 395 times (11 min) and the parts spread over three domains, each call crossing (1
+      # token/s). 32 rows (4.2 GiB) read 1457 tokens in about 15 s, compile in 5 min, not 29
       convert: {format: int8, prefill_from: 24, prompt_rows: 32}
+      # 1: the first packages (qnn-v73, qnn-v81: the programs of 1 and 128 tokens a call on 24 GB
+      # and more, of 1 below; the experts and the n-gram table from their own entries, qnnMoE)
+      # 2: the prompt's program of 32 rows (prompt_rows), the 128 of version 1 too large
+      version: 2
   plamo-3-translate-8b:
     qualcomm:
       # the HTP's integer path (2026-12-05); 225 linears calibrated in 1 h 7 min on the CPU. One
