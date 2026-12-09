@@ -20,6 +20,7 @@ import (
 
 	"github.com/shibukawa/bonsaiai"
 	"github.com/shibukawa/bonsaiai/internal/llm/flmdec"
+	"github.com/shibukawa/bonsaiai/internal/tokenizer"
 	"github.com/shibukawa/bonsaiai/internal/xdna"
 	"github.com/shibukawa/bonsaiai/internal/xdna/npuseq"
 )
@@ -30,7 +31,13 @@ const (
 	yUnit = 96   // floats: a y unit
 )
 
+var ckpt, ngramPath, cacheDir, logitsOut *string
+
 func main() {
+	ckpt = flag.String("ckpt", os.ExpandEnv("$HOME/models/qwen4src"), "run: the checkpoint")
+	ngramPath = flag.String("ngram", os.ExpandEnv("$HOME/models/ngram-real/ngram.safetensors"), "run: the n-gram table")
+	cacheDir = flag.String("cache", os.ExpandEnv("$HOME/models/flmdec-cache"), "run: the device images")
+	logitsOut = flag.String("logits", "", "run: write each step's logits (float32 rows) here")
 	xclbin := flag.String("xclbin", os.ExpandEnv("$HOME/flm/FastFlowLM/flm-dev-kit/FLM_Xclbin/Qwen4/decode_layer/build/xclbins/decode.xclbin"), "the overlay")
 	flag.Parse()
 	mode := flag.Arg(0)
@@ -68,6 +75,14 @@ func main() {
 		log.Fatal(err)
 	}
 
+	if mode == "ppl" {
+		pplModel(ctx, dev, k, flag.Arg(1), arg(2, 128))
+		return
+	}
+	if mode == "run" {
+		runModel(ctx, dev, k, flag.Arg(1), arg(2, 32))
+		return
+	}
 	if mode == "pst" {
 		pstTest(ctx, dev, k, arg(1, 20))
 		return
@@ -754,4 +769,99 @@ func pstTest(ctx context.Context, dev *bonsaiai.Device, k *bonsaiai.Kernel, toke
 	}
 	n := time.Duration(tokens)
 	fmt.Printf("per token (resident run): hc %v, in_proj %v, out_proj %v, moe %v, end %v\n", tHC/n, tIn/n, tOut/n, tMoE/n, tEnd/n)
+}
+
+// runModel runs Qwen4 on the overlay: the prompt (text) a token at a time, then greedy tokens.
+func runModel(ctx context.Context, dev *bonsaiai.Device, k *bonsaiai.Kernel, prompt string, gen int) {
+	t0 := time.Now()
+	m, err := flmdec.Load(ctx, dev, k, *ckpt, *ngramPath, *cacheDir, func(f string, a ...any) { log.Printf(f, a...) })
+	if err != nil {
+		log.Fatal(err)
+	}
+	log.Printf("loaded in %.1f s", time.Since(t0).Seconds())
+	tok, err := tokenizer.Load(*ckpt + "/tokenizer.json")
+	if err != nil {
+		log.Fatal(err)
+	}
+	ids := tok.Encode(prompt)
+	var lf *os.File
+	if *logitsOut != "" {
+		if lf, err = os.Create(*logitsOut); err != nil {
+			log.Fatal(err)
+		}
+		defer lf.Close()
+		os.WriteFile(*logitsOut+".ids", []byte(fmt.Sprint(ids)), 0o644)
+	}
+	var logits []float32
+	t1 := time.Now()
+	for _, id := range ids {
+		if logits, err = m.Step(ctx, id); err != nil {
+			log.Fatal(err)
+		}
+		if lf != nil {
+			binary.Write(lf, binary.LittleEndian, logits)
+		}
+	}
+	pt := time.Since(t1)
+	var out []int32
+	t2 := time.Now()
+	for i := 0; i < gen; i++ {
+		best := 0
+		for j, v := range logits {
+			if v > logits[best] {
+				best = j
+			}
+		}
+		out = append(out, int32(best))
+		if logits, err = m.Step(ctx, int32(best)); err != nil {
+			log.Fatal(err)
+		}
+	}
+	gt := time.Since(t2)
+	fmt.Printf("time in steps %.1f ms a token, of which waiting for the NPU %.1f ms\n", m.Prof.Step.Seconds()*1000/float64(len(ids)+gen),
+		m.Prof.NPU.Seconds()*1000/float64(len(ids)+gen))
+	fmt.Printf("prompt %d tokens in %.2f s (%.1f ms a token)\n", len(ids), pt.Seconds(), pt.Seconds()*1000/float64(len(ids)))
+	fmt.Printf("generated %d tokens: %.1f ms a token, %.2f tokens/s\n%q\n", gen, gt.Seconds()*1000/float64(gen), float64(gen)/gt.Seconds(),
+		tok.Decode(out, false))
+}
+
+// pplModel is the perplexity of the first n tokens of a text file, a token at a time.
+func pplModel(ctx context.Context, dev *bonsaiai.Device, k *bonsaiai.Kernel, path string, n int) {
+	m, err := flmdec.Load(ctx, dev, k, *ckpt, *ngramPath, *cacheDir, nil)
+	if err != nil {
+		log.Fatal(err)
+	}
+	tok, err := tokenizer.Load(*ckpt + "/tokenizer.json")
+	if err != nil {
+		log.Fatal(err)
+	}
+	text, err := os.ReadFile(path)
+	if err != nil {
+		log.Fatal(err)
+	}
+	ids := tok.Encode(string(text))[:n]
+	var nll float64
+	var top []int
+	t0 := time.Now()
+	for i := 0; i < n-1; i++ {
+		lg, err := m.Step(ctx, ids[i])
+		if err != nil {
+			log.Fatal(err)
+		}
+		mx, best := lg[0], 0
+		for j, v := range lg {
+			if v > mx {
+				mx, best = v, j
+			}
+		}
+		var s float64
+		for _, v := range lg {
+			s += math.Exp(float64(v - mx))
+		}
+		nll += math.Log(s) + float64(mx) - float64(lg[ids[i+1]])
+		if i < 8 {
+			top = append(top, best)
+		}
+	}
+	fmt.Printf("ppl %.3f over %d tokens (%.1f ms a token); first ids %v argmax %v\n", math.Exp(nll/float64(n-1)), n, time.Since(t0).Seconds()*1000/float64(n-1), ids[:8], top)
 }

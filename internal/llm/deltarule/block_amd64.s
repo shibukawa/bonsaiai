@@ -2,10 +2,10 @@
 
 // func gdnBlockAVX2(blk, k, q, v *float32, rows int, decay, beta float32, y *float32)
 //
-// gdnBlockGo on AVX2 and FMA: blk is rows x 16 float32, each row two YMM registers. Pass one
+// BlockGo on AVX2 and FMA: blk is rows x 16 float32, each row two YMM registers. Pass one
 // decays each row and sums k[r] row into kv (Y2, Y3); pass two adds k[r] d (d = beta (v - kv))
 // to each row and sums q[r] row into y (Y4, Y5).
-TEXT ·gdnBlockAVX2(SB), NOSPLIT, $0-56
+TEXT ·blockAVX2(SB), NOSPLIT, $0-56
 	MOVQ blk+0(FP), DI
 	MOVQ k+8(FP), SI
 	MOVQ q+16(FP), DX

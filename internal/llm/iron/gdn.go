@@ -10,6 +10,7 @@ import (
 
 	devenv "github.com/shibukawa/bonsaiai/internal/dev"
 	"github.com/shibukawa/bonsaiai/internal/f32"
+	"github.com/shibukawa/bonsaiai/internal/llm/deltarule"
 	"github.com/shibukawa/bonsaiai/internal/vecops"
 )
 
@@ -34,7 +35,7 @@ type GDN struct {
 }
 
 // gdnSlice is the value columns a block of the state holds (iron_gdn.SLICE).
-const gdnSlice = 16
+const gdnSlice = deltarule.Slice
 
 // gdnAlign is what a column's part of the row is rounded up to (iron_gdn.COLUMN_ALIGN).
 const gdnAlign = 64
@@ -186,7 +187,7 @@ func (g *GDN) column(c *gdnCall, col int) {
 			if &in[0] != &out[0] {
 				copy(blk, in[off:off+dk*gdnSlice])
 			}
-			gdnBlock(blk, kv, qv, vv[s*gdnSlice:(s+1)*gdnSlice], decay, beta, yh[s*gdnSlice:(s+1)*gdnSlice])
+			deltarule.Block(blk, kv, qv, vv[s*gdnSlice:(s+1)*gdnSlice], decay, beta, yh[s*gdnSlice:(s+1)*gdnSlice])
 		}
 		// the gated norm without its weight: y / rms(y) * act(z), y rounded to bf16 first
 		var ss float64
@@ -205,32 +206,6 @@ func (g *GDN) column(c *gdnCall, col int) {
 			putBF16(c.y, h*dv+e, yh[e]*r*zh[e])
 		}
 	}
-}
-
-// gdnBlockGo is gdnBlock in Go: blk (dk rows of 16 value columns) decayed, then given
-// outer(k, beta (v - k blk)), and y = q blk.
-func gdnBlockGo(blk, k, q, v []float32, decay, beta float32, y []float32) {
-	var kv [gdnSlice]float32
-	for r := range k {
-		row := blk[r*gdnSlice : (r+1)*gdnSlice]
-		for l := range row {
-			row[l] *= decay
-			kv[l] += k[r] * row[l]
-		}
-	}
-	var d [gdnSlice]float32
-	for l := range d {
-		d[l] = beta * (v[l] - kv[l])
-	}
-	var acc [gdnSlice]float32
-	for r := range k {
-		row := blk[r*gdnSlice : (r+1)*gdnSlice]
-		for l := range row {
-			row[l] += k[r] * d[l]
-			acc[l] += q[r] * row[l]
-		}
-	}
-	copy(y, acc[:])
 }
 
 // gdnStep runs a decode step's host step gdn of layer h.Layer at position: its reads the
