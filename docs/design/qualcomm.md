@@ -528,3 +528,42 @@ AMD takes about 1 min 45 s at 1024², an M3 about 2 min.
 
 - 6 of the DiT's 9 programs held, the others loaded each step (`QNNHeldGroups`): fewer loads a step
 - Edits (on no chip yet), `qnn-ARCH` packages
+
+## 17. Qwen4-35B-A3B (2026-12-09)
+
+The programs split at the attention and at the experts (`qwen4`'s `paged.go`, [llm-qwen.md](llm-qwen.md)) run on the HTP, the experts on the CPU (`internal/lowbit`'s 2 and 3 bits, models.yaml's `experts`), the attention and the indexer on the host. The parts are int8 with 16 bit activations (model-recipes.yaml `qualcomm.convert`). A program of 1 token and a prompt program of 128, 51 parts each.
+
+### Fixed for the HTP
+
+- **The decay's exp gave Inf**: the Gated DeltaNet's decay exp(G), G of layer 1 down to -112.9 on a token, came out Inf in a head instead of 0; the state Inf and NaN, the answer a run of unrelated tokens. Section 3's `exp`, well before -1e4. Qwen4 is in `qnnlower.ExpFloor` now; after it the 51 parts of the 1-token program are within 1.6 % of the CPU (`TestPartsAgainstCPU`, `step_valid` 1)
+- **The prompt program crashed the compile**: a block's output added to the 4 streams with their weights (4 copies of it concatenated, (1, s, 4, d), times the weights (1, s, 4, 1)) after a linear crashes HNRD 2.41's `QnnGraph_finalize` at 128 rows (an access violation; not at 1 row). Built as a broadcast instead, (1, s, 1, d) times (1, s, 4, 1), no copies (`qnnlower.StreamsBroadcast`, `findStreamCopies`). `TestStreamsInject`: copies, rows (the streams as rows) and tile crash, broadcast alone compiles
+- **RMS norms of small heads**: an RMS norm after a transpose is wrong for heads of 4 and 32 over several rows (relative errors 0.7 to 30), right for 128 (this model's 32 of 128) at 1 to 32 rows (`TestHeadNormAfterTranspose`). The small synthetic model is checked with heads of 128 (`qwen4.TestQNNPaged`: 0.9 % up to the dense context, within 10 % past it where the indexer's groups change, every next token the same)
+- Two fp16 programs do not load together (the weights not mapped, the driver's compiler crashing); int8 ones do
+
+### Calibration
+
+- The calibration on the CPU (`calib.MeasureRouted`) passes a part's named outputs (`hc_res_N`...) to the later parts and adds the n-gram rows to a token's row
+- The interpreter keeps a run part's weights as float32: 21 GB of the process for the 51 parts, more than a 32 GB machine has beside the experts. A model whose weights as float32 are over a quarter of the memory has each part opened for its run and closed (`cpuProgramReopened`): 8.9 GB, 7 min 22 s, the same values
+- The experts are placed by the memory as a run's (not wired, Windows read the 17 GB a page fault at a time, over and over)
+
+### Speed and precision (Snapdragon X2 Plus 32 GB, warm)
+
+| parts, experts | KL against fp16 (English / Go / Japanese) | top-1 | prompt | generation |
+|---|---|---|---|---|
+| fp16, 3 bit (the 1-token program alone) | — | — | 1.3 tokens/s | 4.7 tokens/s |
+| **int8 (calibrated), 3 bit** | 0.029 / 0.005 / 0.027 | 94–97 % | 80 tokens/s (1457 tokens in 18.3 s) | 6.3–7.2 tokens/s |
+| int8, 2 bit, KV int4 (the 16 GB setting, on the 32 GB machine) | not measured | — | — | 6.8 tokens/s |
+| int8, MXFP4 (`--memory 48`) | — | — | — | 4.2 tokens/s |
+| int4 (a scale a row, not calibrated), 3 bit | 2.64 / 0.37 / 2.62 | 44–85 % | 68 tokens/s | 10.0–10.7 tokens/s |
+
+- KL by `chain`'s `TestQNNKL` (3 texts of 128 tokens, with the n-gram rows). int4 is not usable; int8 is taken
+- A step of 136 ms (int8, 3 bit; `BONSAIAI_PROFILE`, `BONSAIAI_DEV=timing,moe.time`): the 51 parts on the NPU about 73 ms (a Gated DeltaNet layer's 1.4 to 2.5 ms, its state of 1 MB in and out; an attention layer's 0.5 to 1 ms, the head 4.8 ms), the experts of 40 layers about 53 ms (1.32 ms a layer), the host's attention of 10 layers about 15 ms
+- MXFP4 experts take 2.85 ms a layer, slower than 3 bits: 32 GB stays on 3 bits, as models.yaml has it
+- The first compile is about 32 min for the two programs (29 of them the 128-row one); compiled, they load in 20 to 30 s
+- The same model: 5.8 to 7 tokens/s on AMD, 9.1 on an M1
+
+### Not yet
+
+- A 16 GB machine's measurement. With 16 GB locked on the 32 GB machine, 9.9 GB free, the HTP did not map the second program's weights and the load stopped; the machine later restarted on bug check 0x19C (the cause not known). Not measured this way
+- `qnn-ARCH` packages (no version), the rest of a step (the experts' 1.3 ms a layer, the Gated DeltaNet layers' parts)
+- The download ahead takes no bf16 release (117 GB) for a model converted from a derived checkpoint (`chat.FetchConvertInputs`)

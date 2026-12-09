@@ -742,7 +742,8 @@ models:
       # activations; the routers, the shared expert's gate and the streams' injection in fp16 by
       # the program), their ranges measured on the CPU with the experts between and the n-gram
       # rows after each token (calib.MeasureRouted); the experts on the CPU as models.yaml's
-      # experts give them by memory (2 bit on 16 GB, MXFP4 from 32). No version: its packages
+      # experts give them by memory (2 bit on 16 GB, 3 bit from 24, MXFP4 from 48). int4 a row,
+      # not calibrated, was 2.6 of KL from fp16 (docs/design/qualcomm.md 17). No version: its packages
       # are not made yet
       convert: {format: int8}
   plamo-3-translate-8b:
