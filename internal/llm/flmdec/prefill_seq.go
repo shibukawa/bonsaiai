@@ -79,9 +79,37 @@ func (w *DQWeights) groups(glu bool) uint32 {
 type DQJob struct {
 	Row, Rows uint32
 	Groups    uint32 // output groups (64 rows, GLU 32 channels), in passes of 8; 0: all of W's
+	XOff      int    // bf16 elements into x (row Row at XOff + Row Din)
 	YOff      int    // bf16 elements into y
 	YPitch    uint32 // bf16 elements a row of y: at least the passes' columns
 	W         DQWeights
+}
+
+// DQStage is a run's products of one kind, back to back: its buffers among the run's arguments (0
+// to 4), its in-features (a multiple of 512), units and activation. A run of several stages keeps
+// the host out between them: a stage's y is a later one's x.
+type DQStage struct {
+	Y, X, W  uint32
+	Din      uint32
+	Fmt, Act int
+	Jobs     []DQJob
+}
+
+// How a run starts (DQRun.Switch): without the op switch, with it as FastFlowLM writes it (a
+// command a register), or with it in block writes (the same writes in the same order, registers
+// that follow each other one command: 0.14 ms a run in place of 0.27).
+const (
+	SwitchNone = iota
+	SwitchFLM
+	SwitchBlocks
+)
+
+// DQRun is a run's sequence: its start, its stages, and whether the mem tiles are left as the
+// switch loads them (FastFlowLM's, for a run without the switch after it).
+type DQRun struct {
+	Switch  int
+	Restore bool
+	Stages  []DQStage
 }
 
 type dqGeometry struct{ blocks, m, covered uint32 }
@@ -228,6 +256,43 @@ func switchWords() (sw struct {
 	return
 }
 
+var dqSwitchBlocks = switchBlocks()
+
+// switchBlocks is the op switch with each run of writes to registers that follow each other as
+// one block write (at most 64 registers a command): what the firmware does is the same writes in
+// the same order.
+func switchBlocks() (sw struct {
+	words []uint32
+	n     int
+}) {
+	raw := dqSwitch.words
+	last, end := -1, uint32(0) // the block write being extended and the address after it
+	for i := 0; i < len(raw); {
+		switch raw[i] & 0xff {
+		case 0: // write: op, 0, address, 0, value, bytes
+			addr, v := raw[i+2], raw[i+4]
+			if last >= 0 && addr == end && sw.words[last+3] < 4*(4+64) {
+				sw.words = append(sw.words, v)
+				sw.words[last+3] += 4
+			} else {
+				last = len(sw.words)
+				sw.words = append(sw.words, 1, 0, addr, 5*4, v)
+				sw.n++
+			}
+			end = addr + 4
+			i += 6
+		case 3: // mask write
+			sw.words = append(sw.words, raw[i:i+7]...)
+			sw.n++
+			last = -1
+			i += 7
+		default:
+			panic("flmdec: the prefill overlay's switch holds another command")
+		}
+	}
+	return
+}
+
 func coreTile(r, c int) npuseq.Tile { return npuseq.Tile{Col: uint32(c), Row: uint32(r + 2)} }
 
 // Mem tile registers the re-arm rewrites (overlay_host.hpp; tools/check_memtile_bds.py checks them
@@ -330,69 +395,69 @@ func rearm(s *npuseq.Seq, m uint32, ymode int) {
 // switched: the op switch first (always, on this driver). The cores only count rounds, so the
 // jobs' rounds follow each other, two in flight; the jobs go by m, the largest first.
 func GenDQSeq(s *npuseq.Seq, switched bool, jobs []DQJob, Din uint32, format, act int) error {
-	glu := act == ActGLU
-	passCols := uint32(512)
-	if glu {
-		passCols = 256
+	r := DQRun{Restore: true, Stages: []DQStage{{Y: 0, X: 1, W: 2, Din: Din, Fmt: format, Act: act, Jobs: jobs}}}
+	if switched {
+		r.Switch = SwitchFLM
 	}
-	halfCols := passCols / 2
-	kDivK := Din / dqKTile
-	if Din%dqKTile != 0 || len(jobs) == 0 {
-		return fmt.Errorf("flmdec: a product of %d in-features, or no jobs", Din)
+	return GenDQRun(s, &r)
+}
+
+// GenDQRun writes run r's sequence into s: GenDQSeq's for one stage, and for more each next
+// stage's in-features, units and activation written to the cores once the stage before is out
+// (the kernel reads them within every call), the mem tiles put on its rows and y.
+func GenDQRun(s *npuseq.Seq, r *DQRun) error {
+	type plan struct {
+		order  []int
+		geo    []dqGeometry
+		groups []uint32
 	}
-	order := make([]int, len(jobs))
-	geo := make([]dqGeometry, len(jobs))
-	groups := make([]uint32, len(jobs))
+	if len(r.Stages) == 0 {
+		return fmt.Errorf("flmdec: a run of no stages")
+	}
+	plans := make([]plan, len(r.Stages))
 	calls := uint32(0)
-	for k := range jobs {
-		j := &jobs[k]
-		if j.W.Fmt != format || j.Rows == 0 {
-			return fmt.Errorf("flmdec: a job of another format, or empty")
+	for si := range r.Stages {
+		st := &r.Stages[si]
+		glu := st.Act == ActGLU
+		passCols := uint32(512)
+		if glu {
+			passCols = 256
 		}
-		groups[k] = j.Groups
-		if groups[k] == 0 {
-			groups[k] = j.W.groups(glu)
+		if st.Din%dqKTile != 0 || st.Din == 0 || len(st.Jobs) == 0 || st.Y > 4 || st.X > 4 || st.W > 4 {
+			return fmt.Errorf("flmdec: a product of %d in-features, or no jobs", st.Din)
 		}
-		if groups[k] == 0 || j.YPitch < (groups[k]+7)/8*passCols {
-			return fmt.Errorf("flmdec: a job's y pitch %d for %d groups", j.YPitch, groups[k])
+		p := &plans[si]
+		p.order = make([]int, len(st.Jobs))
+		p.geo = make([]dqGeometry, len(st.Jobs))
+		p.groups = make([]uint32, len(st.Jobs))
+		for k := range st.Jobs {
+			j := &st.Jobs[k]
+			if j.W.Fmt != st.Fmt || j.Rows == 0 {
+				return fmt.Errorf("flmdec: a job of another format, or empty")
+			}
+			p.groups[k] = j.Groups
+			if p.groups[k] == 0 {
+				p.groups[k] = j.W.groups(glu)
+			}
+			if p.groups[k] == 0 || j.YPitch < (p.groups[k]+7)/8*passCols {
+				return fmt.Errorf("flmdec: a job's y pitch %d for %d groups", j.YPitch, p.groups[k])
+			}
+			p.order[k] = k
+			p.geo[k] = dqGeo(j.Rows)
+			calls += p.geo[k].blocks * ((p.groups[k] + 7) / 8)
 		}
-		order[k] = k
-		geo[k] = dqGeo(j.Rows)
-		calls += geo[k].blocks * ((groups[k] + 7) / 8)
+		slices.SortStableFunc(p.order, func(a, b int) int { return int(p.geo[b].m) - int(p.geo[a].m) })
 	}
-	slices.SortStableFunc(order, func(a, b int) int { return int(geo[b].m) - int(geo[a].m) })
 
 	s.Reset()
-	if switched {
-		s.Raw(dqSwitch.words, dqSwitch.n)
-	}
-	curM := geo[order[0]].m
-	if glu {
-		rearm(s, curM, rtmGLU)
-	} else if curM != 128 {
-		rearm(s, curM, rtmPlain)
-	}
-	// each core's RTP block, then go
 	sw := uint32(0)
-	if switched {
+	switch r.Switch {
+	case SwitchFLM:
+		s.Raw(dqSwitch.words, dqSwitch.n)
 		sw = 1
-	}
-	for r := 0; r < dqRows; r++ {
-		for c := 0; c < dqCols; c++ {
-			t := coreTile(r, c)
-			s.Write32(t, dqRTPAddr+4*dqRTPKDivK, kDivK)
-			s.Write32(t, dqRTPAddr+4*dqRTPM, curM/16)
-			s.Write32(t, dqRTPAddr+4*dqRTPAct, uint32(act))
-			s.Write32(t, dqRTPAddr+4*dqRTPFmt, uint32(format))
-			s.Write32(t, dqRTPAddr+4*dqRTPOp, dqOp)
-			s.Write32(t, dqRTPAddr+4*dqRTPCalls, calls)
-			s.Write32(t, dqRTPAddr+4*dqRTPSw, sw)
-		}
-	}
-	for r := 0; r < dqRows; r++ {
-		for c := 0; c < dqCols; c++ {
-			s.Write32(coreTile(r, c), dqOpLock, 1)
-		}
+	case SwitchBlocks:
+		s.Raw(dqSwitchBlocks.words, dqSwitchBlocks.n)
+		sw = 1
 	}
 	// a round's y rows are written once the round after it is issued: at most two in flight, a BD
 	// set (round % 2) used again only once its round is out
@@ -404,72 +469,140 @@ func GenDQSeq(s *npuseq.Seq, switched bool, jobs []DQJob, Din uint32, format, ac
 		}
 		outstanding--
 	}
-	for _, k := range order {
-		job := &jobs[k]
-		m := geo[k].m
-		if m != curM {
-			for outstanding > 0 {
-				waitRound()
+	rtp := func(word, v uint32) {
+		for r := 0; r < dqRows; r++ {
+			for c := 0; c < dqCols; c++ {
+				s.Write32(coreTile(r, c), dqRTPAddr+4*word, v)
+			}
+		}
+	}
+	curM, curGLU := uint32(128), false // the mem tiles' rows and y: the switch's
+	for si := range r.Stages {
+		st, p := &r.Stages[si], &plans[si]
+		glu := st.Act == ActGLU
+		passCols := uint32(512)
+		if glu {
+			passCols = 256
+		}
+		halfCols := passCols / 2
+		kDivK := st.Din / dqKTile
+		m0 := p.geo[p.order[0]].m
+		if si == 0 {
+			if glu {
+				rearm(s, m0, rtmGLU)
+			} else if m0 != 128 {
+				rearm(s, m0, rtmPlain)
+			}
+			// each core's RTP block, then go
+			for r := 0; r < dqRows; r++ {
+				for c := 0; c < dqCols; c++ {
+					t := coreTile(r, c)
+					s.Write32(t, dqRTPAddr+4*dqRTPKDivK, kDivK)
+					s.Write32(t, dqRTPAddr+4*dqRTPM, m0/16)
+					s.Write32(t, dqRTPAddr+4*dqRTPAct, uint32(st.Act))
+					s.Write32(t, dqRTPAddr+4*dqRTPFmt, uint32(st.Fmt))
+					s.Write32(t, dqRTPAddr+4*dqRTPOp, dqOp)
+					s.Write32(t, dqRTPAddr+4*dqRTPCalls, calls)
+					s.Write32(t, dqRTPAddr+4*dqRTPSw, sw)
+				}
 			}
 			for r := 0; r < dqRows; r++ {
 				for c := 0; c < dqCols; c++ {
-					s.Write32(coreTile(r, c), dqRTPAddr+4*dqRTPM, m/16)
+					s.Write32(coreTile(r, c), dqOpLock, 1)
 				}
 			}
-			if glu {
-				rearm(s, m, rtmGLU)
-			} else {
-				rearm(s, m, rtmPlain)
+		} else {
+			// the stage before out: every core waits for its next call's first weights, and reads
+			// these within it
+			for outstanding > 0 {
+				waitRound()
 			}
-			curM = m
+			prev := &r.Stages[si-1]
+			if kDivK != prev.Din/dqKTile {
+				rtp(dqRTPKDivK, kDivK)
+			}
+			if m0 != curM {
+				rtp(dqRTPM, m0/16)
+			}
+			if st.Act != prev.Act {
+				rtp(dqRTPAct, uint32(st.Act))
+			}
+			if st.Fmt != prev.Fmt {
+				rtp(dqRTPFmt, uint32(st.Fmt))
+			}
+			switch {
+			case glu && (!curGLU || m0 != curM):
+				rearm(s, m0, rtmGLU)
+			case !glu && curGLU:
+				rearm(s, m0, rtmRst)
+			case !glu && m0 != curM:
+				rearm(s, m0, rtmPlain)
+			}
 		}
-		passes := (groups[k] + 7) / 8
-		// Q4_K groups in whole passes: a block's passes one task a channel, repeated
-		reps := uint32(1)
-		if job.W.Fmt == FmtQ4K && groups[k]%8 == 0 && passes < 64 {
-			reps = passes
-		}
-		for i := uint32(0); i < geo[k].blocks; i++ {
-			for j := uint32(0); j < passes; j, round = j+reps, round+1 {
-				bd := uint32(round%2) * 8
-				row := job.Row + i*m*4
-				yOff := uint32(job.YOff) + row*job.YPitch + j*passCols
-				xOff := row * Din
-				for col := uint32(0); col < 4; col++ {
-					for h := uint32(0); h < 2; h++ {
-						c := col + 4*h
-						q := 8*j + c
-						if q >= groups[k] {
-							q = 0
-						}
-						ds, err := job.W.wGroup(q, glu)
-						if err != nil {
-							return err
-						}
-						if reps > 1 {
-							if job.W.GateUp {
-								ds[0].size[0], ds[0].stride[0] = reps, 128*Unit // the next half's
-							} else if err := wRepeat(&ds[0], reps, 8*job.W.GUnits*Unit); err != nil {
+		curM, curGLU = m0, glu
+		for _, k := range p.order {
+			job := &st.Jobs[k]
+			m := p.geo[k].m
+			if m != curM {
+				for outstanding > 0 {
+					waitRound()
+				}
+				rtp(dqRTPM, m/16)
+				if glu {
+					rearm(s, m, rtmGLU)
+				} else {
+					rearm(s, m, rtmPlain)
+				}
+				curM = m
+			}
+			passes := (p.groups[k] + 7) / 8
+			// Q4_K groups in whole passes: a block's passes one task a channel, repeated
+			reps := uint32(1)
+			if job.W.Fmt == FmtQ4K && p.groups[k]%8 == 0 && passes < 64 {
+				reps = passes
+			}
+			for i := uint32(0); i < p.geo[k].blocks; i++ {
+				for j := uint32(0); j < passes; j, round = j+reps, round+1 {
+					bd := uint32(round%2) * 8
+					row := job.Row + i*m*4
+					yOff := uint32(job.YOff) + row*job.YPitch + j*passCols
+					xOff := uint32(job.XOff) + row*st.Din
+					for col := uint32(0); col < 4; col++ {
+						for h := uint32(0); h < 2; h++ {
+							c := col + 4*h
+							q := 8*j + c
+							if q >= p.groups[k] {
+								q = 0
+							}
+							ds, err := job.W.wGroup(q, glu)
+							if err != nil {
 								return err
 							}
+							if reps > 1 {
+								if job.W.GateUp {
+									ds[0].size[0], ds[0].stride[0] = reps, 128*Unit // the next half's
+								} else if err := wRepeat(&ds[0], reps, 8*job.W.GUnits*Unit); err != nil {
+									return err
+								}
+							}
+							wbd := [2][2]uint32{{2 + bd, 5 + bd}, {4 + bd, 6 + bd}}
+							for t, d := range ds {
+								s.Memcpy(1, st.W, npuseq.MM2S, npuseq.Tile{Col: c}, wbd[h][t], 1,
+									[4]uint32{0, 0, 0, uint32(d.off)}, d.size, d.stride, -1, 0, false, npuseq.AggressiveCache, 15, true)
+							}
+							ybd := [2]uint32{0 + bd, 3 + bd}
+							s.Memcpy(2, st.Y, npuseq.S2MM, npuseq.Tile{Col: c}, ybd[h], 0,
+								[4]uint32{0, 0, 0, yOff + col*m*job.YPitch + h*halfCols},
+								[4]uint32{reps, 1, m, halfCols}, [4]uint32{passCols, 0, job.YPitch, 1}, -1, 0, true, npuseq.NormalCache, 15, true)
 						}
-						wbd := [2][2]uint32{{2 + bd, 5 + bd}, {4 + bd, 6 + bd}}
-						for t, d := range ds {
-							s.Memcpy(1, 2, npuseq.MM2S, npuseq.Tile{Col: c}, wbd[h][t], 1,
-								[4]uint32{0, 0, 0, uint32(d.off)}, d.size, d.stride, -1, 0, false, npuseq.AggressiveCache, 15, true)
-						}
-						ybd := [2]uint32{0 + bd, 3 + bd}
-						s.Memcpy(2, 0, npuseq.S2MM, npuseq.Tile{Col: c}, ybd[h], 0,
-							[4]uint32{0, 0, 0, yOff + col*m*job.YPitch + h*halfCols},
-							[4]uint32{reps, 1, m, halfCols}, [4]uint32{passCols, 0, job.YPitch, 1}, -1, 0, true, npuseq.NormalCache, 15, true)
+						s.Memcpy(2, st.X, npuseq.MM2S, npuseq.Tile{Col: 2 * col}, 1+bd, 0,
+							[4]uint32{0, 0, 0, xOff + col*m*st.Din},
+							[4]uint32{reps, kDivK, m, dqKTile}, [4]uint32{0, dqKTile, st.Din, 1}, -1, 0, false, npuseq.NormalCache, 15, true)
 					}
-					s.Memcpy(2, 1, npuseq.MM2S, npuseq.Tile{Col: 2 * col}, 1+bd, 0,
-						[4]uint32{0, 0, 0, xOff + col*m*Din},
-						[4]uint32{reps, kDivK, m, dqKTile}, [4]uint32{0, dqKTile, Din, 1}, -1, 0, false, npuseq.NormalCache, 15, true)
-				}
-				outstanding++
-				if outstanding == 2 {
-					waitRound()
+					outstanding++
+					if outstanding == 2 {
+						waitRound()
+					}
 				}
 			}
 		}
@@ -478,10 +611,12 @@ func GenDQSeq(s *npuseq.Seq, switched bool, jobs []DQJob, Din uint32, format, ac
 		waitRound()
 	}
 	// the switch's configuration left behind
-	if glu {
-		rearm(s, 128, rtmRst)
-	} else if curM != 128 {
-		rearm(s, 128, rtmPlain)
+	if r.Restore {
+		if curGLU {
+			rearm(s, 128, rtmRst)
+		} else if curM != 128 {
+			rearm(s, 128, rtmPlain)
+		}
 	}
 	return nil
 }

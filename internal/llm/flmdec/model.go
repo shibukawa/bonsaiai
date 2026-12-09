@@ -53,6 +53,7 @@ type Model struct {
 	// preRows tokens
 	pre     *Prefill
 	preRows int
+	lay     preLay
 	scratch map[string][]float32 // a pass's arrays by role (sc)
 }
 
@@ -282,12 +283,10 @@ func LoadWith(ctx context.Context, dev *bonsaiai.Device, k *bonsaiai.Kernel, dir
 		if m.preRows <= 0 {
 			m.preRows = promptRows
 		}
-		// A and B hold a pass's widest rows (the streams) and a layer's experts' rows: each
-		// expert's own padded to what a job computes (under 64 more, 192 for one of over 320)
-		T := m.preRows
-		rows := Top*T + 64*min(c.NumExperts, Top*T) + 128*(Top*T/321+1)
-		bytes := max(2*DQRows(T)*max(N*D, l.InG.N+512), 2*rows*D)
-		if m.pre, err = NewPrefill(dev, o.Prefill, bytes); err != nil {
+		if m.lay, err = newPreLay(c, l, m.preRows); err != nil {
+			return nil, err
+		}
+		if m.pre, err = NewPrefillAB(dev, o.Prefill, m.lay.aBytes, m.lay.bBytes); err != nil {
 			return nil, err
 		}
 		for _, ly := range m.layers {

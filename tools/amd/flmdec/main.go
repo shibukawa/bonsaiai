@@ -82,6 +82,10 @@ func main() {
 		pair(ctx, dev, flag.Arg(1), flag.Arg(2), arg(3, 256), arg(4, 16))
 		return
 	}
+	if mode == "swcost" {
+		swCost(ctx, dev)
+		return
+	}
 	if mode == "dq" {
 		dqTest(ctx, dev, arg(1, 256))
 		return
@@ -1688,6 +1692,53 @@ func pair(ctx context.Context, dev *bonsaiai.Device, exportDir, textPath string,
 		}
 		return out, best
 	}
+	if os.Getenv("SKIP_IRON") != "" { // the overlays' alone: PAIR_SAVE writes the logits, PAIR_REF compares with a file of them
+		b, tb := run(true)
+		fmt.Printf("prompt of %d tokens: FastFlowLM's overlays %.0f ms (%.0f tokens/s), argmax %d\n", P, tb.Seconds()*1000, float64(P)/tb.Seconds(), argmaxOf(b[0]))
+		raw := make([]byte, 0, 4*len(b)*len(b[0]))
+		for _, lg := range b {
+			for _, v := range lg {
+				raw = binary.LittleEndian.AppendUint32(raw, math.Float32bits(v))
+			}
+		}
+		if f := os.Getenv("PAIR_SAVE"); f != "" {
+			if err := os.WriteFile(f, raw, 0o644); err != nil {
+				log.Fatal(err)
+			}
+		}
+		if f := os.Getenv("PAIR_REF"); f != "" {
+			ref, err := os.ReadFile(f)
+			if err != nil || len(ref) != len(raw) {
+				log.Fatalf("%s: %v (%d bytes, %d here)", f, err, len(ref), len(raw))
+			}
+			agree, same := 0, 0
+			var worst float64 = 1
+			V := len(b[0])
+			for i := range b {
+				r := make([]float32, V)
+				for j := range r {
+					r[j] = math.Float32frombits(binary.LittleEndian.Uint32(ref[4*(i*V+j):]))
+				}
+				var ab, aa, bb float64
+				eq := true
+				for j := range r {
+					ab += float64(r[j]) * float64(b[i][j])
+					aa += float64(r[j]) * float64(r[j])
+					bb += float64(b[i][j]) * float64(b[i][j])
+					eq = eq && r[j] == b[i][j]
+				}
+				if eq {
+					same++
+				}
+				if argmaxOf(r) == argmaxOf(b[i]) {
+					agree++
+				}
+				worst = min(worst, ab/math.Sqrt(aa*bb))
+			}
+			fmt.Printf("against %s: %d of %d logits rows bit-identical, argmax agree %d, worst cosine %.6f\n", f, same, len(b), agree, worst)
+		}
+		return
+	}
 	a, ta := run(false)
 	b, tb := run(true)
 	fmt.Printf("prompt of %d tokens: iron %.0f ms (%.0f tokens/s), FastFlowLM's overlays %.0f ms (%.0f tokens/s)\n", P,
@@ -1755,4 +1806,85 @@ func rewind(ctx context.Context, dev *bonsaiai.Device, exportDir, textPath strin
 		}
 		fmt.Printf("  again from %d (%d tokens, %.0f ms): cosine %.5f, argmax %d\n", b, P-b, time.Since(t0).Seconds()*1000, ab/math.Sqrt(aa*bb), argmaxOf(lg2))
 	}
+}
+
+// swCost: what a run on the prefill overlay costs before its products: a run of one write, of the
+// op switch as FastFlowLM writes it (a command a register), and of the switch with the writes of
+// registers that follow each other as block writes.
+func swCost(ctx context.Context, dev *bonsaiai.Device) {
+	kr, err := dev.Kernel()
+	if err != nil {
+		log.Fatal(err)
+	}
+	prog, err := kr.Load(ctx, bonsaiai.ProgramSource{Xclbin: overlay.Qwen4Prefill})
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer prog.Close()
+	pk, err := prog.Kernel(prog.Kernels()[0])
+	if err != nil {
+		log.Fatal(err)
+	}
+	pf, err := flmdec.NewPrefill(dev, pk, 1<<20)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer pf.Close()
+	b := overlay.Qwen4PrefillSwitch
+	raw := make([]uint32, len(b)/4-4)
+	for i := range raw {
+		raw[i] = binary.LittleEndian.Uint32(b[16+4*i:])
+	}
+	n := int(binary.LittleEndian.Uint32(b[8:]))
+	// the merged form
+	var merged []uint32
+	mn := 0
+	last := -1 // the index in merged of the block write being extended
+	var lastEnd uint32
+	for i := 0; i < len(raw); {
+		switch raw[i] & 0xff {
+		case 0:
+			addr, v := raw[i+2], raw[i+4]
+			if last >= 0 && addr == lastEnd && merged[last+3] < 4*200 {
+				merged = append(merged, v)
+				merged[last+3] += 4
+			} else {
+				last = len(merged)
+				merged = append(merged, 1, 0, addr, 5*4, v)
+				mn++
+			}
+			lastEnd = addr + 4
+			i += 6
+		case 3:
+			merged = append(merged, raw[i:i+7]...)
+			mn++
+			last = -1
+			i += 7
+		default:
+			log.Fatalf("command %#x in the switch", raw[i])
+		}
+	}
+	time1 := func(name string, mk func(s *npuseq.Seq)) {
+		var s npuseq.Seq
+		mk(&s)
+		w := s.Words()
+		best := time.Hour
+		var sum time.Duration
+		for it := 0; it < 200; it++ {
+			t0 := time.Now()
+			if err := pf.RunWords(ctx, pf.B, pf.A, pf.A, w); err != nil {
+				log.Fatalf("%s: %v", name, err)
+			}
+			d := time.Since(t0)
+			best = min(best, d)
+			if it >= 100 {
+				sum += d
+			}
+		}
+		fmt.Printf("%-44s %6d words: best %.3f ms, mean %.3f ms\n", name, len(w), best.Seconds()*1000, sum.Seconds()*1000/100)
+	}
+	time1("one write", func(s *npuseq.Seq) { s.Write32(npuseq.Tile{Col: 0, Row: 2}, 64768, 0) })
+	time1("the switch", func(s *npuseq.Seq) { s.Raw(raw, n) })
+	time1("the switch, block writes", func(s *npuseq.Seq) { s.Raw(merged, mn) })
+	time1("the switch twice", func(s *npuseq.Seq) { s.Raw(raw, n); s.Raw(raw, n) })
 }
