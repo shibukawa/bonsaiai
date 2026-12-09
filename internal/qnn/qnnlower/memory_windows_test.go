@@ -33,7 +33,9 @@ func committed(t *testing.T) int64 {
 // size beside what the system's commit charge grew by while it is loaded: what the HTP holds for
 // it (the driver's shared memory is no process's). BONSAIAI_TEST_QNN_PARTS_OPT is the compiler's
 // optimization level (3, as the engine's), BONSAIAI_TEST_QNN_PARTS_OFF the lowerings to leave out
-// (gatedmlp, convtaps, rowsform, linearconv, normunscaled).
+// (gatedmlp, convtaps, rowsform, linearconv, normunscaled). With BONSAIAI_TEST_QNN_PARTS_KEEP
+// every program stays loaded, and the commit charge grows over all of them: what a run holds of
+// a program of several parts.
 func TestPartsMemory(t *testing.T) {
 	spec := os.Getenv("BONSAIAI_TEST_QNN_PARTS")
 	if spec == "" {
@@ -54,6 +56,8 @@ func TestPartsMemory(t *testing.T) {
 		}
 	}
 	b := backend(t)
+	keep := os.Getenv("BONSAIAI_TEST_QNN_PARTS_KEEP") != ""
+	start, total := committed(t), 0
 	for _, path := range strings.Split(spec, ",") {
 		m, err := qnnlower.OpenPackage(b, path)
 		if err != nil {
@@ -75,8 +79,16 @@ func TestPartsMemory(t *testing.T) {
 			t.Fatal(err)
 		}
 		held := committed(t) - before
-		l.Close()
+		total += len(bin)
+		if keep {
+			defer l.Close()
+		} else {
+			l.Close()
+		}
 		name := path[strings.LastIndexAny(path, `/\`)+1:]
 		t.Logf("%-52s binary %7.1f MiB, commit %+8.1f MiB (%.2f times)", name, float64(len(bin))/(1<<20), float64(held)/(1<<20), float64(held)/float64(len(bin)))
+	}
+	if keep {
+		t.Logf("all %d kept: binaries %.2f GiB, commit %+.2f GiB", len(strings.Split(spec, ",")), float64(total)/(1<<30), float64(committed(t)-start)/(1<<30))
 	}
 }

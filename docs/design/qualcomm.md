@@ -586,7 +586,7 @@ What the HTP holds is no process's (the driver's shared memory): measured as the
 | both | | 10.3 GB: every process's private bytes 1.0 GB of it, the nonpaged pool 2.2 GB |
 
 - A part (a context) takes about 33 MiB besides what it holds (`TestPartsMemory`: 49 MiB for a binary of 17.5, 81 for 47, 107 for 71): about 3.6 GiB for the 102 parts and the attention programs
-- The prompt program's 6.6 GB is about 2.5 GB over its parts' sum (about 3.7 GiB): not understood yet
+- The other 3 GB or so come with the second program taking a second process domain (PD) of the HTP. Parts loaded and kept in one test process (`TestPartsMemory`'s `_KEEP`): the prompt program's 50 parts alone +4.1 GiB, the 1-token program's 50 alone +3.1, both, 100 parts, +9.2. The first 50 go into PD 0; then PD 0 turns parts away 45 times (err 1002 and 5005), they go into the next PD, and from there each part adds about 85 MiB. Not the shared memory (the same with `qnn.shared=0`) nor the room held for the KV (the same with `qnn.reserve=0`)
 - The prompt's rows do not matter: 32 rows hold the same. They read 1457 tokens in 21 to 22 s (128 rows: 18.3 s) and compile first in 5 min (128: 29 min): the recipe's `prompt_rows: 32` now
 - Not yet: several graphs in a context (less of the fixed part), the prompt program's other 2.5 GB
 
