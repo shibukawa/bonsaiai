@@ -171,7 +171,9 @@ def _piece(n: int) -> int:
 def group_operators(experts: int = 256, cap: int = CAP, sb: int = 0, fmt: str = "q4"):
     """MoEGroupGateUp and MoEGroupDown for tables of ``experts`` routed experts (the shared one
     after them is not read). ``sb`` > 0: MoEGroupGateUp's x in objects of sb rows
-    (stream_x_tiles), multiplied on the matrix unit (moe_rows.cc's moe_gu_tile)."""
+    (stream_x_tiles), multiplied on the matrix unit (moe_rows.cc's moe_gu_mm), and MoEGroupDown's
+    rows four at a time on it (moe_dn_rows): each core expands an expert's strip of a block to bf16
+    once (moe_gu_deq, moe_dn_deq) for all of the expert's rows."""
     import aie.dialects.index as index
     from aie.dialects.aie import T
     from aie.helpers.taplib import TensorAccessPattern as TAP
@@ -395,8 +397,8 @@ def group_operators(experts: int = 256, cap: int = CAP, sb: int = 0, fmt: str = 
     class MoEGroupGateUpTiles(Operator):
         """MoEGroupGateUp with x in objects of ``sb`` rows (stream_x_tiles): a core takes an
         expert's rows ``sb`` at a time through each block of its strip on the matrix unit
-        (moe_gu_tile), the objects past the experts' (counts[TAIL]) read past. a is (A, NE) as
-        MoEGroupGateUp's, the padding rows' zeros."""
+        (moe_gu_deq once a block and expert, then moe_gu_mm a tile), the objects past the experts'
+        (counts[TAIL]) read past. a is (A, NE) as MoEGroupGateUp's, the padding rows' zeros."""
 
         rows: int = param(array=True)  # blocks in the table
         A: int = param(array=True)  # rows: 8 a token
@@ -429,7 +431,9 @@ def group_operators(experts: int = 256, cap: int = CAP, sb: int = 0, fmt: str = 
             k_counts = kernel("moe_rows_counts", [obj_t, cnt_t, np.int32, np.int32])
             k_pad = kernel("moe_gu_pad", [strip_t])
             k_zero = kernel("moe_gu_zero", [acc_tt, acc_tt])
-            k_tile = kernel("moe_gu_tile", [blk_t, obj_t, acc_tt, np.int32, np.int32])
+            wg_t = np.ndarray[(K_TILE // 8 * 128,), np.dtype[bfloat16]]
+            k_deq = kernel("moe_gu_deq", [blk_t, wg_t, np.int32])
+            k_mm = kernel("moe_gu_mm", [wg_t, obj_t, acc_tt, np.int32])
             k_glu = kernel("moe_gu_glu", [acc_tt, acc_tt, np.int32, strip_t])
             w_l3 = [ObjectFifo(self.W.obj_type, depth=2) for _ in range(cols)]
             w_l1 = [f.cons().split([0, B], obj_types=[blk_t, blk_t], depths=[2, 2], tile=AnyMemTile)
@@ -440,7 +444,7 @@ def group_operators(experts: int = 256, cap: int = CAP, sb: int = 0, fmt: str = 
             a_l1 = [f.prod().join([0, ST, 2 * ST, 3 * ST], obj_types=[strip_t] * 4, depths=[2] * 4,
                                   tile=AnyMemTile) for f in a_l3]
 
-            def core(w_f, x_f, y_f, cnt, g, u, kc, kz, kt, kg, kp, h):
+            def core(w_f, x_f, y_f, cnt, g, u, wg, kc, kz, kdeq, kmm, kg, kp, h):
                 c = x_f.acquire(1)
                 kc(c, cnt, i32c(0), i32c(COUNTS))
                 x_f.release(1)
@@ -451,11 +455,12 @@ def group_operators(experts: int = 256, cap: int = CAP, sb: int = 0, fmt: str = 
                     for acc in (g, u):  # the table's order: the gate's k-blocks, then the up's
                         for _ in range_(kbs):
                             b = w_f.acquire(1)
+                            kdeq(b, wg, i32c(h))  # the strip's weights once, for every tile
+                            w_f.release(1)
                             for t in range_(tiles):
                                 xt = x_f.acquire(1)
-                                kt(b, xt, acc, i32(arith_mulc(t, sb)), i32c(h))
+                                kmm(wg, xt, acc, i32(arith_mulc(t, sb)))
                                 x_f.release(1)
-                            w_f.release(1)
                     for r in range_(n):
                         y = y_f.acquire(1)
                         kg(g, u, i32(r), y)
@@ -472,11 +477,11 @@ def group_operators(experts: int = 256, cap: int = CAP, sb: int = 0, fmt: str = 
             for i in range(cols):
                 for j in range(2):  # the block, then its strip: out-features 32 j + 16 h ..
                     for h in range(2):
-                        cnt, g, u = Buffer(cnt_t), Buffer(acc_tt), Buffer(acc_tt)
-                        fn = lambda w_f, x_f, y_f, cnt, g, u, kc, kz, kt, kg, kp, h=h: core(  # noqa: E731
-                            w_f, x_f, y_f, cnt, g, u, kc, kz, kt, kg, kp, h)
+                        cnt, g, u, wg = Buffer(cnt_t), Buffer(acc_tt), Buffer(acc_tt), Buffer(wg_t)
+                        fn = lambda w_f, x_f, y_f, cnt, g, u, wg, kc, kz, kq, km, kg, kp, h=h: core(  # noqa: E731
+                            w_f, x_f, y_f, cnt, g, u, wg, kc, kz, kq, km, kg, kp, h)
                         workers.append(Worker(fn, [w_l1[i][j].cons(), x_l1[i].cons(), a_l1[i][2 * j + h].prod(),
-                                                   cnt, g, u, k_counts, k_zero, k_tile, k_glu, k_pad]))
+                                                   cnt, g, u, wg, k_counts, k_zero, k_deq, k_mm, k_glu, k_pad]))
             self.W.bind([f.prod() for f in w_l3])
             self.counts.bind([f.prod() for f in x_l3])
             self.x.bind([f.prod() for f in x_l3])
@@ -531,7 +536,9 @@ def group_operators(experts: int = 256, cap: int = CAP, sb: int = 0, fmt: str = 
         """``y = D_e a`` for each of the A rows (sorted by expert, a (A, KE)): column c keeps
         out-features 256 c .. 256 c + 255, a column block (64) of every expert at a time, its
         two blocks of 32 each to two of its four cores, a strip (16) each; y is (A, N), without
-        the routing weights or the residual (the host's combine)."""
+        the routing weights or the residual (the host's combine). With ``sb``, a core expands its
+        strip of an expert's column block to bf16 once (moe_dn_deq) and takes the expert's rows
+        four at a time on the matrix unit (moe_dn_rows; the rest one at a time)."""
 
         aiecc_flags = ("--reclaim-runtime-bds",)
 
@@ -565,14 +572,52 @@ def group_operators(experts: int = 256, cap: int = CAP, sb: int = 0, fmt: str = 
             k_down2 = kernel("moe_dn2", [blk_t, blk_t, self.a.obj_type, self.a.obj_type, strip_t, strip_t,
                                          np.int32])
             k_pad = kernel("moe_gu_pad", [strip_t])
+            wd_t = np.ndarray[(2 * K_TILE // 8 * 128,), np.dtype[bfloat16]]
+            k_deq = kernel("moe_dn_deq", [blk_t, blk_t, wd_t, np.int32]) if sb else None
+            k_rows = kernel("moe_dn_rows", [wd_t] + [self.a.obj_type] * 4 + [strip_t] * 4) if sb else None
+            dx = 8 if sb else 4  # rows a core holds: tiles of 4 double-buffered
             w_l3 = [ObjectFifo(self.W.obj_type, depth=2) for _ in range(cols)]
             w_l1 = [f.cons().split([0, B], obj_types=[blk_t, blk_t], depths=[2, 2], tile=AnyMemTile)
                     for f in w_l3]
             x_l3 = [ObjectFifo(self.a.obj_type, depth=2) for _ in range(cols)]
-            x_l1 = [f.cons().forward(obj_type=self.a.obj_type, depth=4, tile=AnyMemTile) for f in x_l3]
+            x_l1 = [f.cons().forward(obj_type=self.a.obj_type, depth=dx, tile=AnyMemTile) for f in x_l3]
             y_l3 = [ObjectFifo(self.y.obj_type, depth=2) for _ in range(cols)]
-            y_l1 = [f.prod().join([0, ST, 2 * ST, 3 * ST], obj_types=[strip_t] * 4, depths=[4] * 4,
+            y_l1 = [f.prod().join([0, ST, 2 * ST, 3 * ST], obj_types=[strip_t] * 4, depths=[dx] * 4,
                                   tile=AnyMemTile) for f in y_l3]
+
+            def core_tiles(w_f, x_f, y_f, cnt, wd, kc, kdeq, krows, kpad, h):
+                """An expert's strip as bf16 weights once (moe_dn_deq), then its rows four at a time
+                on the matrix unit (moe_dn_rows), the rest one at a time."""
+                from aie.extras.dialects import arith
+
+                for part in range(2):
+                    c = x_f.acquire(1)
+                    kc(c, cnt, i32c(part), i32c(COUNTS // 2))
+                    x_f.release(1)
+                pad = count_of(cnt, PAD)
+                four = arith.constant(4, index=True)
+                for _ in range_(per):
+                    for e in range_(experts):
+                        n = count_of(cnt, e)
+                        b = w_f.acquire(2)  # k-blocks 0 and 1 of the column block
+                        kdeq(b[0], b[1], wd, i32c(h))
+                        w_f.release(2)
+                        for _ in range_(arith.divui(n, four)):
+                            xt, y = x_f.acquire(4), y_f.acquire(4)
+                            krows(wd, xt[0], xt[1], xt[2], xt[3], y[0], y[1], y[2], y[3])
+                            x_f.release(4)
+                            y_f.release(4)
+                        for _ in range_(arith.remui(n, four)):
+                            xt, y = x_f.acquire(1), y_f.acquire(1)
+                            krows(wd, xt, xt, xt, xt, y, y, y, y)
+                            x_f.release(1)
+                            y_f.release(1)
+                    for _ in range_(pad):  # the padding rows: x read past, zeros out
+                        x_f.acquire(1)
+                        y = y_f.acquire(1)
+                        kpad(y)
+                        x_f.release(1)
+                        y_f.release(1)
 
             def core(w_f, x_f, y_f, cnt, kc, kd, kd2, kpad, h):
                 for part in range(2):
@@ -608,6 +653,14 @@ def group_operators(experts: int = 256, cap: int = CAP, sb: int = 0, fmt: str = 
                 for j in range(2):  # the block, then its strip: out-features 32 j + 16 h ..
                     for h in range(2):
                         cnt = Buffer(cnt_t)
+                        if sb:
+                            wd = Buffer(wd_t)
+                            fn = lambda w_f, x_f, y_f, cnt, wd, kc, kq, kr, kp, h=h: core_tiles(  # noqa: E731
+                                w_f, x_f, y_f, cnt, wd, kc, kq, kr, kp, h)
+                            workers.append(Worker(fn, [w_l1[i][j].cons(), x_l1[i].cons(),
+                                                       y_l1[i][2 * j + h].prod(), cnt, wd, k_counts, k_deq,
+                                                       k_rows, k_pad]))
+                            continue
                         fn = lambda w_f, x_f, y_f, cnt, kc, kd, kd2, kp, h=h: core(  # noqa: E731
                             w_f, x_f, y_f, cnt, kc, kd, kd2, kp, h)
                         workers.append(Worker(fn, [w_l1[i][j].cons(), x_l1[i].cons(), y_l1[i][2 * j + h].prod(),

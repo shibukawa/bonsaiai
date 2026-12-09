@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	devenv "github.com/shibukawa/bonsaiai/internal/dev"
@@ -85,6 +86,9 @@ type Model struct {
 	// qsa is the sparse attention's groups' keys by layer and its buffers (qsa.go)
 	qsa        map[int]*qsaState
 	qsaScratch qsaScratch
+	// the gdn host steps' convolution taps by layer (gdn.go), read once
+	gdnMu     sync.Mutex
+	gdnTapsOf map[int][]float32
 	// KVFormat is how the host keeps the sparse attention's keys and values (qsakv.go); set it
 	// before the first call (BONSAIAI_DEV=iron.kv=bf16|int8|int4 overrides it at Open)
 	KVFormat KVFormat
@@ -743,11 +747,17 @@ func (m *Model) decodeHost(v *version, k int, values map[string]int64) error {
 		if h.Command != k {
 			continue
 		}
-		if h.Kind != "qsa" {
+		switch h.Kind {
+		case "qsa":
+			if err := m.qsaStep(v, h, int(values["position"]), 1); err != nil {
+				return err
+			}
+		case "gdn":
+			if err := m.gdnStep(v, h, int(values["position"])); err != nil {
+				return err
+			}
+		default:
 			return fmt.Errorf("iron: a host step %s before decode command %d", h.Kind, k)
-		}
-		if err := m.qsaStep(v, h, int(values["position"]), 1); err != nil {
-			return err
 		}
 	}
 	return nil
@@ -849,8 +859,37 @@ func (m *Model) runCommands(ctx context.Context, v *version, values map[string]i
 	hosted := m.router != nil && v == m.decode
 	verifyHost := (v == m.verify || v == m.mtp) && len(v.m.Host) > 0 // moe_route_rows: reads the command before's output
 	decodeHost := v == m.decode && len(v.m.Host) > 0                 // qsa: reads the command before's output
-	syncEach := routed != nil || hosted || verifyHost || decodeHost || devenv.On("iron.sync")
+	// What runs on the host before a command reads the commands before's output, so those are
+	// waited for there; the others go in without waiting (the context runs them in order). Waiting
+	// for every command (BONSAIAI_DEV=iron.sync, as before 2026-12-09) cost a wake-up each.
+	syncEach := devenv.On("iron.sync")
+	hostBefore := map[int]bool{}
+	if decodeHost || verifyHost {
+		for i := range v.m.Host {
+			hostBefore[v.m.Host[i].Command] = true
+		}
+	}
+	for k := range routed {
+		hostBefore[k] = true
+	}
+	if hosted {
+		for k := range m.router.cmd {
+			hostBefore[k] = true
+		}
+	}
 	for k, run := range v.runs {
+		if hostBefore[k] && len(fences) > 0 {
+			for j, f := range fences {
+				if werr := f.Wait(ctx); werr != nil {
+					err = fmt.Errorf("iron: decode command %d: %w", k-len(fences)+j, werr)
+					break
+				}
+			}
+			fences = fences[:0]
+			if err != nil {
+				break
+			}
+		}
 		if decodeHost {
 			if err = m.decodeHost(v, k, values); err != nil {
 				break
@@ -902,9 +941,9 @@ func (m *Model) runCommands(ctx context.Context, v *version, values map[string]i
 		}
 		fences = append(fences, f)
 	}
-	for k, f := range fences {
+	for j, f := range fences {
 		if werr := f.Wait(ctx); werr != nil && err == nil {
-			err = fmt.Errorf("iron: decode command %d: %w", k, werr)
+			err = fmt.Errorf("iron: decode command %d: %w", len(v.runs)-len(fences)+j, werr)
 		}
 	}
 	return err

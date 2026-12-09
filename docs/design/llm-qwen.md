@@ -875,6 +875,74 @@ the MXFP4 table), through `ironlm`.
     gate-up + down 29.9 → 23.9 ms (256 experts × 256 tokens; 4 rows 26.6 ms, 16 do not fit a core's
     memory); the chunk 3.10 → 2.88-2.90 s, 895 tokens 11.5 s (78 tokens/s). The host step's `sb`
     names the layout; exports without it keep the row-at-a-time one.
+  - The experts expanded once an expert (2026-12-09, against AMD's FastFlowLM v1.0.15 Qwen4, whose
+    experts of a 2048-token chunk take 11.6 ms gate-up + 10.7 ms down on Strix Halo, about our time
+    for 256 tokens): measured, most of the time grew with the rows (256 / 512 / 1024 tokens 22.4 /
+    39.2 / 72.0 ms, about 8 µs a row). Without the arithmetic, 1024 tokens' gate-up 38 → 19.5 ms and
+    down 38 → 10.2 ms (the down's `moe_dn2` expanded q4 again every two rows, on vector MACs). A shim
+    DMA channel tops out at about 3.4 GB/s (the gate-up's x sent twice, for the gate and the up; the
+    down's a four times, a column block each; all at that rate).
+    - Gate-up: a core expands its 16 out-features × 256 in-features to bf16 once an expert and
+      k-block (`moe_gu_deq`, 8 KB); an 8-row tile only multiplies (`moe_gu_mm`). Before, every tile
+      expanded them again.
+    - Down: a core expands its 16 out-features × 512 of an expert's column block once
+      (`moe_dn_deq`, 16 KB) and runs the rows four at a time on the matrix unit (`moe_dn_rows`, the
+      rest one at a time through the same function). Exports with `sb` only.
+    - The operators (`iron_moep.py check --experts 256 --sb 8`): 256 / 512 / 1024 tokens 22.4 →
+      17.3, 39.2 → 21.1, 72.0 → 34.5 ms; q2k in 48 places 23.7 → 9.8 ms, q3k in 192 places 28.6 →
+      17.5 ms. The cosine to the reference the same or higher (the down alone 0.999971 → 0.999997:
+      weights rounded to bf16 once, sums in float32).
+    - Exports of the real-shaped 4-layer synthetic checkpoint (`~/.cache/qsawork/ckpt`'s shape, 3
+      GDN + 1 attention), 256-token chunks: every expert 855 → 930 tokens/s (the MoE command 25.5 →
+      19.5 ms a layer), q2k in 48 places 493 → 528 (MoE 81.7 → 73.0 ms), q3k in 192 places 650 → 710
+      (49.5 → 42.0 ms). Agreement with the float32 reference (`ref_qwen4.py check --quant`, 300
+      tokens) unchanged (prompt cosine 0.99985 / 0.99980, every top token the same). The real 16 GB
+      export (old) spends 11.4 s of 19.4 s on the MoE for 1024 tokens (3.0 s of copies), so under a
+      tenth is expected at 40 layers (not yet re-exported from the real weights).
+  - Not adopted, or not yet:
+    - 1024-token chunks: every expert, 4 layers 1395 tokens/s (the old code's 1024 1170, 256 855),
+      the MoE command 75 → 37.5 ms a layer. But IRON's streams have fixed lengths, so a short prompt
+      runs the whole chunk: 2-8 tokens 0.19 → 0.38 s (4 layers), which delays every chat turn's
+      answer, so 256 stays. A version of large chunks for long prompts alone would pay (two
+      versions, with the state ring and the marks kept in step).
+    - With places a pass streams x and a at the chunk's fixed row count (48 places: 5.5 passes a
+      chunk, about a fifth of the rows real), which is where it stops. DMA lengths set per call
+      would help.
+    - The gate-up's x once: weights alternating gate and up by k-block would do, but a shim BD has 4
+      dimensions (a 5120-byte block in 2048-byte pieces takes 5); reordered in the mem tile, a core
+      would hold both expansions, about 68 KB, past its 64 KB.
+    - The GDN layers' prompt command A (41.8 ms for 256 rows, 129 ms for 1024) is the next largest.
+      FastFlowLM runs the delta rule on the host (`qwen4_moe_forward.cpp`).
+- **A decode step waits only where it must** (2026-12-09, `runCommands` in
+  `internal/llm/iron/model.go`): a decode version with a host step (`qsa`) or routed places waited
+  for each of its 81 commands in turn (`syncEach`), and every 128K export shipped has `qsa`. Now it
+  waits only before a host step or a routing reads the commands before's output; the others queue
+  on the same hardware context (the old way: `BONSAIAI_DEV=iron.sync`). The real 16 GB export (48
+  places): decode 187 → 177 ms (5.3 → 5.6 tokens/s), the 1024-token prompt's record and logits
+  bit-identical.
+- **A decode step's Gated DeltaNet on the host** (2026-12-09, `--host-gdn`, `iron_qwen35.HOST_GDN`,
+  `internal/llm/iron/gdn.go`; FastFlowLM's split of its decode): a GDN layer's GatedDeltaRule (0.79
+  ms) and SigmoidAsSilu (0.23 ms) leave the device. The host step `gdn` reads the projection's row
+  (before the convolution, in `gdn_layout`'s columns), z and the convolution's taps, runs the
+  convolution, silu, the l2 norms, the gates, the recurrence and the gated norm without its weight
+  (sigmoid(z)), and writes the y out_proj reads. The state stays in the layer's checkpoint slots in
+  GatedDeltaRule's layout (`iron_gdn.state_order`, the convolution's rows in a pair ahead of each
+  column's run), read and written in place (`stateSlot`'s slots; clflush of 2.2 MB about 30-100
+  µs), so a prompt chunk and a check of drafts keep the device's operators on the same state. The
+  recurrence runs a 16-column × dk block at a time on AVX2/FMA (`gdn_amd64.s`, checked against the
+  plain Go `gdnBlockGo`), a column a goroutine: about 0.09 ms a layer.
+  - IRON takes a state only a host step writes for bf16 (`Image.buffer_dtype`), so with
+    `--host-gdn` iron_qwen35 gives such states their own dtype (the shared export code is left
+    alone: other models' versions do not change).
+  - The 4-layer synthetic checkpoint: decode 24.0 → 22.1 ms (about 0.55 ms a GDN layer, the host
+    step's 0.24 ms and one wait included). Agreement with the float32 reference unchanged;
+    `ironlm -verify` (a check of 2 rows, a check after keeping) and `-ring` (read again from a
+    boundary, back to a mark after 512 steps) PASS. At 40 layers (30 GDN) about 16 ms a token
+    (about a tenth) is expected (not yet re-exported from the real weights).
+  - Not adopted: the experts' command (0.78 ms a layer) streams about 2 MB a column on one channel,
+    near its 3.4 GB/s; two channels would need more input channels than a core's two, a rewrite of
+    the operator. The gated residuals' mixes (two a layer, about 0.9 ms) on the host would make three
+    device segments a layer, the waits and the host's time added in series, for little.
 - **Checking drafts and MTP drafts** (`--verify 2 --mtp`, 2026-12-05):
   - The MTP layer (transformers' `MtpLayerHC`, `mtp.*` 0.86B): `fc_embedding(norm(embed(t+1)))`
     added to `fc_hidden` of each of the model's last streams (group norm), Qwen4's decoder layer

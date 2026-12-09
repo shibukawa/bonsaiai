@@ -104,7 +104,8 @@ GUESS = dict(layers={}, names={})
 
 # A prompt chunk's MoEGroupGateUp takes x in objects of MOE_SB rows on the matrix unit
 # (iron_moep.group_operators' sb, stream_x_tiles; the host step's "sb"): 256 tokens' gate-up and down
-# 23.9 ms where the rows one or two at a time took 29.9 (iron_moep.py check --experts 256).
+# 23.9 ms where the rows one or two at a time took 29.9 (iron_moep.py check --experts 256); with each
+# expert's strips expanded to bf16 once and the down's rows on the matrix unit too, 17.3 ms.
 MOE_SB = 8
 
 # The experts' tables' format by layer (install's experts): q4 (q4nx), or q2k / q3k (iron_lowbit's K
@@ -276,6 +277,52 @@ class GatedNorm(iron.Graph):
         return h.reshape(n, width) * F.silu(z)
 
 
+# The decode step's recurrence on the host (--host-gdn, as AMD's FastFlowLM runs it): GatedDeltaRule
+# and the gate's activation leave the device, and bonsaiai's host step "gdn" (internal/llm/iron/gdn.go)
+# runs the short convolution, the rule and the gated norm on the fused projection's row, reading and
+# writing the layer's state slots in place (the operator's layout, iron_gdn's). A prompt chunk and a
+# check of drafts keep the device's operators.
+HOST_GDN = {"on": False, "states": []}
+
+
+def host_written_dtypes() -> None:
+    """IRON views a buffer no step names as bf16 (Image.buffer_dtype): the state slots only the
+    gdn host step writes in a decode step (HOST_GDN) take their own dtype (float32) instead, so
+    the decode version's manifest lists them as the other versions do (the checkpoints, the
+    convolution's pairs). Installed once, for HOST_GDN's states alone."""
+    from iron.common.image import sequence as seq
+
+    if getattr(seq.Image.buffer_dtype, "host_gdn", False):
+        return
+    plain = seq.Image.buffer_dtype
+
+    def buffer_dtype(self, ref):
+        if ref.nbytes is None and not any(r.root == ref.root for st in self.steps for r in st.buffers):
+            for state in HOST_GDN["states"]:
+                if state.name == ref.root:
+                    return np.dtype(state.dtype)
+        return plain(self, ref)
+
+    buffer_dtype.host_gdn = True
+    seq.Image.buffer_dtype = buffer_dtype
+
+
+class GdnHost:
+    """The host step of a decode step's Gated DeltaNet (HOST_GDN): ``bonsaiai`` names it for bonsaiai,
+    which runs it in Go; it reads the projection's row (before the convolution), z (before the gate's
+    activation) and the convolution's taps, and writes the gated norm's output (without its weight,
+    which out_proj holds) and the state slots."""
+
+    def __init__(self, layer: int, shape, conv: int, eps: float, gate: str, dt_bias, A):
+        H, KH, dk, dv = shape
+        self.bonsaiai = dict(kind="gdn", layer=layer, gdn=dict(
+            heads=H, key_heads=KH, key_dim=dk, value_dim=dv, columns=COLUMNS, conv=conv, eps=float(eps),
+            gate=gate, dt_bias=[float(x) for x in dt_bias], a=[float(x) for x in A]))
+
+    def __call__(self, *args):
+        raise NotImplementedError("gdn runs in bonsaiai (internal/llm/iron/gdn.go), not in IRON's host steps")
+
+
 class GatedDeltaNet(iron.Graph):
     """Qwen3.5's linear attention, as the checkpoint's ``linear_attn`` names it (module docstring)."""
 
@@ -307,6 +354,9 @@ class GatedDeltaNet(iron.Graph):
         extra = COLUMNS * 2 * dk * iron_gdn.SLICE if fold else 0
         self.state = Checkpoints.of((H * dk * dv + extra,), c.max_seq_len, c.prefill_chunk, np.float32)
         self.words = None
+        self.layer_index = 0  # the host step's (HOST_GDN), set by the model's layer
+        self.gate = "silu"  # the gated norm's activation of z (HOST_GDN; Qwen4's is sigmoid)
+        self.host_y = iron.state((1, H * dv), bfloat16) if HOST_GDN["on"] and fold else None
         R = iron_verify.ROWS["rows"]
         self.verify_base = 0
         if R and fold and iron_verify.ROWS["slots"]:
@@ -370,6 +420,8 @@ class GatedDeltaNet(iron.Graph):
             self.conv.taps = rows
         A = -np.exp(np.asarray(self.A_log, np.float32))
         self.words = iron_gdn.head_words(np.asarray(self.dt_bias, np.float32), A)
+        # HOST_GDN's, as numbers (an array here would be taken for a weight)
+        self.host_heads = (tuple(float(x) for x in np.asarray(self.dt_bias, np.float32)), tuple(float(x) for x in A))
         # read once here: the fused copies are what the device holds
         self.in_proj_qkv = self.in_proj_a = self.in_proj_b = self.conv1d = None
         self.dt_bias = self.A_log = None
@@ -403,6 +455,15 @@ class GatedDeltaNet(iron.Graph):
             y, final = GDR.step(u, Copy.step(read, dtype=np.float32), **shape)
             Copy.step(final, write, dtype=np.float32)
             return self.out_proj(self.norm(y, zf()))
+        if self.fold and self.host_y is not None:  # HOST_GDN: the rule on the host
+            c = self.config
+            if not any(st is self.state.slots for st in HOST_GDN["states"]):
+                HOST_GDN["states"].append(self.state.slots)
+            host_written_dtypes()
+            iron.on_host(GdnHost(self.layer_index, self.shape, c.linear_conv_kernel_dim, c.eps, self.gate,
+                                 *self.host_heads), p, zf(), self.taps,
+                         writes=(self.host_y, self.state.slots))
+            return self.out_proj(self.host_y)
         if self.fold:
             c = self.config
             GDR = iron_gdn.gdn_operator(COLUMNS, H // (2 * COLUMNS), c.linear_conv_kernel_dim, float(c.eps))

@@ -1,0 +1,325 @@
+package iron
+
+import (
+	"fmt"
+	"math"
+	"os"
+	"sync"
+	"time"
+	"unsafe"
+
+	devenv "github.com/shibukawa/bonsaiai/internal/dev"
+	"github.com/shibukawa/bonsaiai/internal/f32"
+	"github.com/shibukawa/bonsaiai/internal/vecops"
+)
+
+// GDN is the shape of a decode step's Gated DeltaNet run on the host (tools/amd's
+// iron_qwen35.HOST_GDN, the host step "gdn"), as AMD's FastFlowLM runs it: the device projects the
+// row (in_proj, in iron_gdn's column layout, before the short convolution) and z, the host runs
+// the convolution, the recurrence and the gated norm, and the device's out_proj reads the result.
+// The state stays in the layer's checkpoint slots in GatedDeltaRule's own layout (iron_gdn's
+// state_order with the convolution's rows ahead of each column's run), so a prompt chunk and a
+// check of drafts read and write it as before.
+type GDN struct {
+	Heads    int       `json:"heads"`     // value heads (H)
+	KeyHeads int       `json:"key_heads"` // KH
+	KeyDim   int       `json:"key_dim"`   // dk
+	ValueDim int       `json:"value_dim"` // dv
+	Columns  int       `json:"columns"`   // the operator's columns (n)
+	Conv     int       `json:"conv"`      // the short convolution's taps (K)
+	Eps      float32   `json:"eps"`       // the gated norm's
+	Gate     string    `json:"gate"`      // z's activation: silu (Qwen3.5) or sigmoid (Qwen4)
+	DtBias   []float32 `json:"dt_bias"`   // a value head's
+	A        []float32 `json:"a"`         // -exp(A_log), a value head's
+}
+
+// gdnSlice is the value columns a block of the state holds (iron_gdn.SLICE).
+const gdnSlice = 16
+
+// gdnAlign is what a column's part of the row is rounded up to (iron_gdn.COLUMN_ALIGN).
+const gdnAlign = 64
+
+// seg is a column's part of the row (iron_gdn.column_widths).
+func (g *GDN) seg() int {
+	w := 2*g.KeyHeads/g.Columns*g.KeyDim + g.Heads/g.Columns*(g.ValueDim+2)
+	return (w + gdnAlign - 1) / gdnAlign * gdnAlign
+}
+
+// pair is the floats of a state object pair (iron_gdn's 2 dk SLICE); run a column's floats.
+func (g *GDN) pair() int { return 2 * g.KeyDim * gdnSlice }
+
+func (g *GDN) run() int {
+	hc := g.Heads / (2 * g.Columns)
+	return (1 + hc*g.ValueDim/gdnSlice) * g.pair()
+}
+
+func (g *GDN) check() error {
+	n := g.Columns
+	switch {
+	case n <= 0 || g.Heads%(2*n) != 0 || g.KeyHeads%n != 0 || g.Heads%g.KeyHeads != 0:
+		return fmt.Errorf("%d heads, %d key heads on %d columns", g.Heads, g.KeyHeads, n)
+	case g.ValueDim%gdnSlice != 0 || g.KeyDim <= 0:
+		return fmt.Errorf("value dim %d, key dim %d", g.ValueDim, g.KeyDim)
+	case g.Conv < 1 || (g.Conv-1)*g.seg() > 2*g.KeyDim*gdnSlice:
+		return fmt.Errorf("%d taps of a %d-wide column", g.Conv, g.seg())
+	case len(g.DtBias) != g.Heads || len(g.A) != g.Heads:
+		return fmt.Errorf("%d dt_bias and %d A of %d heads", len(g.DtBias), len(g.A), g.Heads)
+	case g.Gate != "silu" && g.Gate != "sigmoid":
+		return fmt.Errorf("gate %q", g.Gate)
+	}
+	return nil
+}
+
+func sigmoid32(x float32) float32 { return float32(1 / (1 + math.Exp(-float64(x)))) }
+
+func softplus32(x float32) float32 {
+	if x > 20 {
+		return x
+	}
+	return float32(math.Log1p(math.Exp(float64(x))))
+}
+
+// gdnCall is one decode row of a layer: the projection's row p (bf16, n seg), z (bf16, H dv), the
+// taps (K rows of n seg), the slot read (in) and the one written (out: may be in), each a layer's
+// state of run floats a column, and y (bf16, H dv).
+type gdnCall struct {
+	p, z    []byte
+	taps    []float32
+	in, out []float32
+	y       []byte
+}
+
+// run runs the row, a column a goroutine.
+func (g *GDN) runRow(c *gdnCall) {
+	var wg sync.WaitGroup
+	for col := 0; col < g.Columns; col++ {
+		wg.Add(1)
+		go func(col int) {
+			defer wg.Done()
+			g.column(c, col)
+		}(col)
+	}
+	wg.Wait()
+}
+
+// column runs column col: its convolution (the rows before from the read slot's first pair, the
+// rows ending with this one into the written one's), its value heads' recurrence on their state
+// blocks, and their gated norm into y.
+func (g *GDN) column(c *gdnCall, col int) {
+	n, K, dk, dv := g.Columns, g.Conv, g.KeyDim, g.ValueDim
+	seg, run, pair := g.seg(), g.run(), g.pair()
+	kh, vh := g.KeyHeads/n, g.Heads/n
+	hc, S := vh/2, dv/gdnSlice
+	rep := vh / kh
+	in, out := c.in[col*run:(col+1)*run], c.out[col*run:(col+1)*run]
+	// the convolution's rows before the call: the first half of the pair, bf16 packed
+	hist := unsafe.Slice((*byte)(unsafe.Pointer(&in[0])), dk*gdnSlice*4)
+	base := col * seg
+	u := make([]float32, seg)
+	rows := make([]float32, (K-1)*seg) // the rows before, then x
+	x := make([]float32, seg)
+	vecops.BF16ToF32(rows, hist[:(K-1)*seg*2])
+	vecops.BF16ToF32(x, c.p[2*base:2*(base+seg)])
+	last := c.taps[(K-1)*n*seg+base:]
+	for ch := range u {
+		u[ch] = last[ch] * x[ch]
+	}
+	for k := 0; k < K-1; k++ {
+		t, r := c.taps[k*n*seg+base:], rows[k*seg:(k+1)*seg]
+		for ch := range u {
+			u[ch] += t[ch] * r[ch]
+		}
+	}
+	for ch := range u {
+		u[ch] = roundBF16(u[ch])
+	}
+	// the rows ending with this one, into both halves of the written slot's pair (the read slot
+	// may be the same memory: the rows are read above)
+	half := make([]byte, dk*gdnSlice*4)
+	copy(half, hist[seg*2:(K-1)*seg*2])
+	for ch := 0; ch < seg; ch++ {
+		half[(K-2)*seg*2+2*ch] = c.p[2*(base+ch)]
+		half[(K-2)*seg*2+2*ch+1] = c.p[2*(base+ch)+1]
+	}
+	if K == 1 {
+		clear(half)
+	}
+	outPair := unsafe.Slice((*byte)(unsafe.Pointer(&out[0])), pair*4)
+	copy(outPair, half)
+	copy(outPair[len(half):], half)
+	// q, k and v through silu (rounded once to bf16); a and b as they are
+	qk := 2 * kh * dk
+	f32.SiLU(u[:qk+vh*dv], u[:qk+vh*dv])
+	for ch := 0; ch < qk+vh*dv; ch++ {
+		u[ch] = roundBF16(u[ch])
+	}
+	q, kk, v := u[:kh*dk], u[kh*dk:qk], u[qk:qk+vh*dv]
+	ab := u[qk+vh*dv:]
+	qn := make([]float32, kh*dk)
+	kn := make([]float32, kh*dk)
+	for h := 0; h < kh; h++ {
+		var sq, sk float64
+		for i := 0; i < dk; i++ {
+			sq += float64(q[h*dk+i]) * float64(q[h*dk+i])
+			sk += float64(kk[h*dk+i]) * float64(kk[h*dk+i])
+		}
+		rq := float32(1 / math.Sqrt(sq+1e-6) / math.Sqrt(float64(dk)))
+		rk := float32(1 / math.Sqrt(sk+1e-6))
+		for i := 0; i < dk; i++ {
+			qn[h*dk+i] = q[h*dk+i] * rq
+			kn[h*dk+i] = kk[h*dk+i] * rk
+		}
+	}
+	yh, zh := make([]float32, dv), make([]float32, dv)
+	for lh := 0; lh < vh; lh++ {
+		j, i := lh/hc, lh%hc
+		h := col*vh + lh
+		a, b := ab[2*lh], ab[2*lh+1]
+		decay := float32(math.Exp(float64(g.A[h] * softplus32(a+g.DtBias[h]))))
+		beta := sigmoid32(b)
+		lk := lh / rep
+		kv, qv := kn[lk*dk:(lk+1)*dk], qn[lk*dk:(lk+1)*dk]
+		vv := v[lh*dv : (lh+1)*dv]
+		for s := 0; s < S; s++ {
+			off := pair + ((i*S+s)*2+j)*dk*gdnSlice
+			blk := out[off : off+dk*gdnSlice]
+			if &in[0] != &out[0] {
+				copy(blk, in[off:off+dk*gdnSlice])
+			}
+			gdnBlock(blk, kv, qv, vv[s*gdnSlice:(s+1)*gdnSlice], decay, beta, yh[s*gdnSlice:(s+1)*gdnSlice])
+		}
+		// the gated norm without its weight: y / rms(y) * act(z), y rounded to bf16 first
+		var ss float64
+		for e := range yh {
+			yh[e] = roundBF16(yh[e])
+			ss += float64(yh[e]) * float64(yh[e])
+		}
+		r := float32(1 / math.Sqrt(ss/float64(dv)+float64(g.Eps)))
+		vecops.BF16ToF32(zh, c.z[2*h*dv:2*(h+1)*dv])
+		if g.Gate == "sigmoid" {
+			f32.Sigmoid(zh, zh)
+		} else {
+			f32.SiLU(zh, zh)
+		}
+		for e := 0; e < dv; e++ {
+			putBF16(c.y, h*dv+e, yh[e]*r*zh[e])
+		}
+	}
+}
+
+// gdnBlockGo is gdnBlock in Go: blk (dk rows of 16 value columns) decayed, then given
+// outer(k, beta (v - k blk)), and y = q blk.
+func gdnBlockGo(blk, k, q, v []float32, decay, beta float32, y []float32) {
+	var kv [gdnSlice]float32
+	for r := range k {
+		row := blk[r*gdnSlice : (r+1)*gdnSlice]
+		for l := range row {
+			row[l] *= decay
+			kv[l] += k[r] * row[l]
+		}
+	}
+	var d [gdnSlice]float32
+	for l := range d {
+		d[l] = beta * (v[l] - kv[l])
+	}
+	var acc [gdnSlice]float32
+	for r := range k {
+		row := blk[r*gdnSlice : (r+1)*gdnSlice]
+		for l := range row {
+			row[l] += k[r] * d[l]
+			acc[l] += q[r] * row[l]
+		}
+	}
+	copy(y, acc[:])
+}
+
+// gdnStep runs a decode step's host step gdn of layer h.Layer at position: its reads the
+// projection's row, z and the taps, its writes y and the layer's state slots.
+func (m *Model) gdnStep(v *version, h *HostStep, position int) error {
+	g := h.GDN
+	if g == nil || len(h.Reads) != 3 || len(h.Writes) != 2 {
+		return fmt.Errorf("iron: gdn of layer %d: no shape, or %d reads and %d writes", h.Layer, len(h.Reads), len(h.Writes))
+	}
+	if err := g.check(); err != nil {
+		return fmt.Errorf("iron: gdn of layer %d: %w", h.Layer, err)
+	}
+	if len(m.Manifest.Checkpoints) == 0 {
+		return fmt.Errorf("iron: gdn of layer %d: no checkpoints", h.Layer)
+	}
+	n, seg, H, dv := g.Columns, g.seg(), g.Heads, g.ValueDim
+	p, err := m.viewRegion(v, h.Reads[0], n*seg*2)
+	if err != nil {
+		return fmt.Errorf("iron: gdn of layer %d: %w", h.Layer, err)
+	}
+	z, err := m.viewRegion(v, h.Reads[1], H*dv*2)
+	if err != nil {
+		return fmt.Errorf("iron: gdn of layer %d: %w", h.Layer, err)
+	}
+	taps, err := m.gdnTaps(v, h)
+	if err != nil {
+		return err
+	}
+	slots := h.Writes[1]
+	if len(slots.Shape) != 2 || slots.DType != "float32" || slots.Shape[1] != n*g.run() {
+		return fmt.Errorf("iron: gdn of layer %d: slots %v %s, not of %d floats", h.Layer, slots.Shape, slots.DType, n*g.run())
+	}
+	all, err := m.region(v, slots)
+	if err != nil {
+		return err
+	}
+	size := slots.Shape[1] * 4
+	c := m.Manifest.Checkpoints[0]
+	rs, ws := stateSlot(c, position), stateSlot(c, position+1)
+	if (max(rs, ws)+1)*size > len(all) {
+		return fmt.Errorf("iron: gdn of layer %d: slot %d or %d past %d", h.Layer, rs, ws, slots.Shape[0])
+	}
+	t0 := time.Now()
+	buf := m.buffer(v, slots.Argument)
+	if err := buf.SyncFromDevice(slots.Offset+rs*size, size); err != nil {
+		return err
+	}
+	t1 := time.Now()
+	f32 := unsafe.Slice((*float32)(unsafe.Pointer(&all[0])), len(all)/4)
+	fl := size / 4
+	y, err := m.region(v, h.Writes[0])
+	if err != nil {
+		return err
+	}
+	if len(y) < H*dv*2 {
+		return fmt.Errorf("iron: gdn of layer %d: %s holds fewer than %d values", h.Layer, h.Writes[0].Name, H*dv)
+	}
+	g.runRow(&gdnCall{p: p, z: z, taps: taps, in: f32[rs*fl : (rs+1)*fl], out: f32[ws*fl : (ws+1)*fl], y: y})
+	t2 := time.Now()
+	if err := buf.SyncToDevice(slots.Offset+ws*size, size); err != nil {
+		return err
+	}
+	if err := m.buffer(v, h.Writes[0].Argument).SyncToDevice(h.Writes[0].Offset, H*dv*2); err != nil {
+		return err
+	}
+	if devenv.On("iron.timing") {
+		fmt.Fprintf(os.Stderr, "host gdn of layer %d: state in %.3f ms, row %.3f ms, out %.3f ms\n", h.Layer,
+			t1.Sub(t0).Seconds()*1000, t2.Sub(t1).Seconds()*1000, time.Since(t2).Seconds()*1000)
+	}
+	return nil
+}
+
+// gdnTaps is the convolution's taps of h (a weight: read once a layer and kept).
+func (m *Model) gdnTaps(v *version, h *HostStep) ([]float32, error) {
+	m.gdnMu.Lock()
+	defer m.gdnMu.Unlock()
+	if t, ok := m.gdnTapsOf[h.Layer]; ok {
+		return t, nil
+	}
+	g := h.GDN
+	b, err := m.readRegion(v, h.Reads[2], g.Conv*g.Columns*g.seg()*2)
+	if err != nil {
+		return nil, fmt.Errorf("iron: gdn of layer %d: %w", h.Layer, err)
+	}
+	t := make([]float32, len(b)/2)
+	vecops.BF16ToF32(t, b)
+	if m.gdnTapsOf == nil {
+		m.gdnTapsOf = map[int][]float32{}
+	}
+	m.gdnTapsOf[h.Layer] = t
+	return t, nil
+}

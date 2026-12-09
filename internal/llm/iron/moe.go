@@ -95,7 +95,10 @@ type HostStep struct {
 	// qsa (Qwen4's sparse attention, qsa.go): the attention of a full attention layer, its
 	// reads q, the indexer's queries, the keys, the values and the indexer's keys, its write
 	// the heads' output
-	QSA    *QSA     `json:"qsa,omitempty"`
+	QSA *QSA `json:"qsa,omitempty"`
+	// gdn (a decode step's Gated DeltaNet on the host, gdn.go): its reads the projection's row, z
+	// and the convolution's taps, its writes the gated norm's output and the layer's state slots
+	GDN    *GDN     `json:"gdn,omitempty"`
 	Reads  []Region `json:"reads"`
 	Writes []Region `json:"writes"`
 }
