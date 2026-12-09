@@ -146,7 +146,7 @@ models:
     hub:
       bonsaiai/LFM3-1.7B:
         amd-xdna2: c147545efa2d70fda603ff0fdb2549466402b229
-        apple: c147545efa2d70fda603ff0fdb2549466402b229
+        apple: 90d8896313077809894390ca2ededa2b2a9aacd0
         qnn-v73: c147545efa2d70fda603ff0fdb2549466402b229
         qnn-v81: c147545efa2d70fda603ff0fdb2549466402b229
     exports:
@@ -263,7 +263,7 @@ models:
     hub:
       bonsaiai/gemma-4-E2B-it:
         amd-xdna2: f15abdce8a75c31f747e8e7ff44f21fdd3dba199
-        apple: f15abdce8a75c31f747e8e7ff44f21fdd3dba199
+        apple: f528589cd7a5862fe0e42b539aa0a1a24f755266
         qnn-v73: f15abdce8a75c31f747e8e7ff44f21fdd3dba199
         qnn-v81: f15abdce8a75c31f747e8e7ff44f21fdd3dba199
     exports:
