@@ -43,6 +43,7 @@ var Keys = map[string]string{
 	"coreai.dump":        "DIR: writes every call's outputs to DIR (a folder a call), to compare two runs",
 	"coreml.trace":       "traces Core ML's graph calls",
 	"qnn.perf":           "burst, poll, burst-nopoll, high, balanced or powersaver: the Hexagon NPU's performance vote, over the power policy's (internal/qnn.Perf)",
+	"chain.attnfirst":    "off: on the HTP, a chain's attention programs load after its parts, not before them (the parts then fill the NPU's first process domain and the attention goes into another)",
 	"chain.borrowhead":   "off: a program that reads prompts holds its own head, not running the step program's on its last row (internal/llm/chain borrowedHead)",
 	"qnn.live":           "set: show the registrations of shared memory with the HTP and the bytes allocated, as they change (internal/backend/qnn)",
 	"qnn.reserve":        "MB: the room held for the cache's chunks in the NPU's process domain of the step program's attention while the prompt's programs load (chain.Reserve; 512, 0 for none)",

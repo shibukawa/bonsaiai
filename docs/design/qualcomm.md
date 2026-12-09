@@ -590,6 +590,20 @@ What the HTP holds is no process's (the driver's shared memory): measured as the
 - The prompt's rows do not matter: 32 rows hold the same. They read 1457 tokens in 21 to 22 s (128 rows: 18.3 s) and compile first in 5 min (128: 29 min): the recipe's `prompt_rows: 32` now
 - Not yet: several graphs in a context (less of the fixed part), the prompt program's other 2.5 GB
 
+### Faster generation (2026-12-09, from the ideas of [amd-flm.md](amd-flm.md))
+
+| change | one program (the 16 GB form) | two programs | energy a token |
+|---|---|---|---|
+| before | 8 to 10 tokens/s (12 on some runs) | 6 to 9 | |
+| **the attention programs loaded before the parts** (`chain`'s `loadAttnSet`, the HTP alone; `BONSAIAI_DEV=chain.attnfirst=off` for the order before) | **12.1 to 13.6** | 8.5 to 9.8 | 1.22 to 1.29 J (system) |
+| also the experts' CPU workers kept awake (`mxfp4.spin=300,mxfp4.workers=4`) | 16.1 to 16.3 | 11.7 to 11.9 | 2.07 to 2.10 J, the CPU about 15 W |
+
+- Why: the HTP puts a context in the first of its process domains with room. The attention programs loaded after the 51 parts (generation calls the 512-key `attn512-single2` 10 times a token) went into the next one, and each call crossed into it and back: 2.4 to 4.8 ms a call (0.2 in the same domain). Which domain they took went by the room at the load: runs split into 8 and 12 tokens/s
+- Kept awake, the workers take a layer's experts in 0.26 ms, not 0.88, and the whole step shrinks (the CPU's work between the NPU's calls too). 100 µs of waiting does as well as 5 ms; the energy is 65 % more a token. Not the default (section 7's policy; choosing it with `PowerPerformance`, as burst, not done yet)
+- The CPU's kernels are not slow: a 3-bit 1024 × 2048 product 76 µs on a thread, MXFP4 47 (`internal/lowbit`'s `BenchmarkRows`). Generation's 1.3 ms a layer was mostly the workers waking (median 0.52 ms, mean 1.48, p90 4.3). MXFP4's experts were slower (`--memory 48`) because 17 GB did not all wire
+- The prompt's experts already run several chunks together on the CPU (`decode`'s waves, `chain`'s `runMany`, `moe.pipe`): 0.17 ms a token a layer, the same with `moe.pipe` 4 and 16; about 10 of the 21 s of 1457 tokens. Not yet: a kernel of several rows for the low-bit formats (MXFP4's I8MM form; `lowbit`'s `Rows4` takes half the time of 4 single rows)
+- MTP drafts not yet: Go's Qwen4 has no MTP layer, and the derived checkpoint drops `mtp.`. On AMD 5.8 → 6.9 tokens/s
+
 ### Not yet
 
 - A measurement on a real 16 GB machine (above: 16 GB locked on the 32 GB one)
