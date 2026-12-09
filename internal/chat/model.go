@@ -1167,12 +1167,15 @@ type chatPlan struct {
 	mtp  string
 	mout string
 	mp   program
+	// drafter is the block drafter's export (nil for none, dflashbuild.go)
+	drafter *drafterPlan
 }
 
 // exports are the Core AI exports of the plan's programs of the model, by their names relative
 // to the programs' folder: those of the caches (one, of a model split at its attention with
-// tiers; else one a cache, the longest last) and the multi-token prediction layer's ("" for none).
-func (p *chatPlan) exports() (model []string, mtp string) {
+// tiers; else one a cache, the longest last), the multi-token prediction layer's and the block
+// drafter's ("" for none).
+func (p *chatPlan) exports() (model []string, mtp, drafter string) {
 	if p.hybrid {
 		model = []string{filepath.Base(p.all.base) + programExt(llm.BackendCoreAI)}
 	} else {
@@ -1183,7 +1186,10 @@ func (p *chatPlan) exports() (model []string, mtp string) {
 	if p.mout != "" {
 		mtp = filepath.Base(p.mout)
 	}
-	return model, mtp
+	if p.drafter != nil {
+		drafter = filepath.Base(p.drafter.out)
+	}
+	return model, mtp, drafter
 }
 
 // planChat computes the programs Prepare converts of the model (a, model; c's config.json and
@@ -1276,6 +1282,18 @@ func planChat(ctx context.Context, s Setup, c Config, a *llm.Arch, model llm.Mod
 		}
 	}
 	p.mtp = mtp
+	// with drafts from the recipe's block drafter (dflashbuild.go), the programs also output the
+	// model's features it reads (the Arch param taps): other programs, named -taps…
+	drafter, err := planDrafter(ctx, s, a, backend, mtp, pdir)
+	if err != nil {
+		return nil, err
+	}
+	if drafter != nil {
+		taps := drafter.spec.tapsParam()
+		params["taps"] = taps
+		kind += "-taps" + strings.ReplaceAll(taps, ",", ".")
+	}
+	p.drafter = drafter
 	// with drafts, the program that checks them, of a model whose state a step replaces as a
 	// whole (Qwen3.5's Gated DeltaNet), also outputs what each row adds to it, so that keeping a
 	// beginning of the drafts does not run them again (llm.StateReplayer): another program,
@@ -1328,7 +1346,9 @@ func planChat(ctx context.Context, s Setup, c Config, a *llm.Arch, model llm.Mod
 			seq = pre.seq // the recipe's prompt_rows (Qwen4-35B-A3B's 32), split at its attention too
 		}
 		pre.seq = min(seq, chunk) // a call's tokens fit in a chunk
-		if cw, ok := model.(llm.CacheWriters); ok && cw.CacheLayers() < model.Layers() {
+		// (with BONSAIAI_DEV=dflash.prompt=rows, a prompt's rows give the drafter their features:
+		// the program of the last row's logits, which computes every row up to the last tap)
+		if cw, ok := model.(llm.CacheWriters); ok && cw.CacheLayers() < model.Layers() && !dflashPromptRows(drafter) {
 			pre.lastRow, pre.kvOnly = false, true
 		}
 	}
@@ -1390,6 +1410,10 @@ func planChat(ctx context.Context, s Setup, c Config, a *llm.Arch, model llm.Mod
 	var others int64
 	if lim.hold > 0 && backend != llm.BackendIntel {
 		others = besideBytes(c.ModelConfig, mtp, cmp.Or(s.Format, RecipeValue(s.Name, s.Repo, backend, "mtp_format")), backend)
+		if drafter != nil {
+			vocab, _ := model.Output()
+			others += drafter.spec.bytes(drafter.rows(vocab))
+		}
 	}
 	shared := sharesWeights(c.Backend)
 	one, why := oneProgramsHold(model, format, backend, s.Prefill, s.Draft, len(caches)+1, pre.kvOnly, shared, others, lim.hold)
@@ -1482,6 +1506,9 @@ func planChat(ctx context.Context, s Setup, c Config, a *llm.Arch, model llm.Mod
 	}
 	if mtp != "" {
 		record["mtp"] = mtp
+	}
+	if drafter != nil {
+		record["drafter"] = drafter.repo
 	}
 	if p.codesHash != "" {
 		record["codes"] = p.codesHash
@@ -1665,25 +1692,31 @@ func buildChat(ctx context.Context, c *Config, s Setup, a *llm.Arch, model llm.M
 		c.Tiers = append(c.Tiers, pkgs)
 	}
 	c.Packages = c.Tiers[len(c.Tiers)-1]
-	if p.mtp == "" {
-		return nil
-	}
-	if !converted(ctx, p.mout) {
-		if err := llm.MayConvert(ctx, p.mout); err != nil {
+	if p.mtp != "" {
+		if !converted(ctx, p.mout) {
+			if err := llm.MayConvert(ctx, p.mout); err != nil {
+				return err
+			}
+			if _, err := checkpoint(); err != nil {
+				return err
+			}
+		}
+		path, err := convert(ctx, c.ModelConfig, c.Weights, p.mout, p.mp, s.Log)
+		if err != nil {
 			return err
 		}
-		if _, err := checkpoint(); err != nil {
+		if err := finishMTP(path, c.ModelConfig, p.mtp, backend, p.chunk > 0, s.Shortest); err != nil {
 			return err
 		}
+		c.MTP = []string{path}
 	}
-	path, err := convert(ctx, c.ModelConfig, c.Weights, p.mout, p.mp, s.Log)
-	if err != nil {
-		return err
+	if p.drafter != nil {
+		path, err := convertDrafter(ctx, p.drafter, a, c.Weights, c.Tokenizer, checkpoint, s.Log)
+		if err != nil {
+			return err
+		}
+		c.Drafter = path
 	}
-	if err := finishMTP(path, c.ModelConfig, p.mtp, backend, p.chunk > 0, s.Shortest); err != nil {
-		return err
-	}
-	c.MTP = []string{path}
 	return nil
 }
 

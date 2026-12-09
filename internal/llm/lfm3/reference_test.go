@@ -53,6 +53,13 @@ func f16(t *testing.T, w llm.Weights, name string) []float64 {
 // causal). It is an oracle independent of the program builder and the interpreter. ids are the
 // prompt alone, without padding. The result is the final hidden state (after the last norm).
 func reference(t *testing.T, c *Config, w llm.Weights, ids []int32) [][]float64 {
+	final, _ := referenceLayers(t, c, w, ids)
+	return final
+}
+
+// referenceLayers is reference with the residual stream after each layer (Hugging Face's
+// model.layers[i] output), by layer.
+func referenceLayers(t *testing.T, c *Config, w llm.Weights, ids []int32) (final [][]float64, layers [][][]float64) {
 	d, s := c.HiddenSize, len(ids)
 	p := c.prefix()
 	matvec := func(m []float64, rows int, x []float64) []float64 {
@@ -249,8 +256,9 @@ func reference(t *testing.T, c *Config, w llm.Weights, ids []int32) [][]float64 
 			f = rms(l+"post_ffn_norm.weight", f)
 		}
 		h = add(h, f)
+		layers = append(layers, h)
 	}
-	return rms(p+"embedding_norm.weight", h)
+	return rms(p+"embedding_norm.weight", h), layers
 }
 
 // embed16 is llm.Embed rounded to fp16, the program's input type.

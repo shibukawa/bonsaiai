@@ -268,7 +268,9 @@ either: no way is seen for a core of the ANE to rewrite DMA descriptors.
 
 ### DFlash-style drafts on dense models
 
-C checked on dense models, without experts (M3 16 GB, 2026-12-09, trial code). Measured as for Qwen4
+C checked on dense models, without experts (M3 16 GB, 2026-12-09, trial code). Since then the
+default for LFM3-1.7B and Gemma 4 E2B (with a gate against the prompt's drafts,
+[Decoding](llm-decoding.md#block-drafters)); the figures below are the trial's. Measured as for Qwen4
 (6 prompts × 150 tokens, greedy, no thinking; q1, q8 without drafts, LookupDraft and the drafter in
 turned orders, twice, under one lock).
 
