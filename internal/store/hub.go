@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -166,10 +167,12 @@ func HubPin(pins map[string]string, target, arch string) string {
 		return pins["apple"]
 	case target == "any":
 		// the entries every machine reads beside its conversions at the commit of those, else at
-		// the repository's any (a model that runs on the CPU alone: a static embedding's)
+		// the repository's any (a model that runs on the CPU alone: a static embedding's). A Mac
+		// whose model has no Core AI exports takes the commit of its Core ML packages (Supertonic:
+		// apple.target coreml), so that its small files (original/) come from there too
 		c := pins["amd-xdna2"]
 		if arch != "" || runtime.GOOS == "darwin" {
-			c = apple()
+			c = cmp.Or(apple(), pins["coreml"])
 		}
 		if c == "" {
 			c = pins["any"]

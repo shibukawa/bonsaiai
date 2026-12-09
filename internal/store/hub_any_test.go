@@ -18,4 +18,15 @@ func TestHubPinAny(t *testing.T) {
 	if got := HubPin(map[string]string{"any": "c-any", "amd-xdna2": "c-amd", "apple": "c-apple"}, "any", ""); got != want {
 		t.Errorf("with conversions: %q, want %q", got, want)
 	}
+	// a Mac whose model runs Core ML packages alone (Supertonic): their commit
+	want = "c-amd"
+	if runtime.GOOS == "darwin" {
+		want = "c-coreml"
+	}
+	if got := HubPin(map[string]string{"amd-xdna2": "c-amd", "coreml": "c-coreml"}, "any", ""); got != want {
+		t.Errorf("Core ML alone: %q, want %q", got, want)
+	}
+	if got := HubPin(map[string]string{"amd-xdna2": "c-amd", "coreml": "c-coreml"}, "any", "h14g"); got != "c-coreml" {
+		t.Errorf("Core ML alone on a Mac: %q", got)
+	}
 }
