@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime"
+	"sync"
 	"unsafe"
 
 	"github.com/shibukawa/bonsaiai"
@@ -171,15 +173,35 @@ func (p *Prefill) submitArgs(ctx context.Context, words []uint32, bufs ...*bonsa
 	return p.run.Run(ctx)
 }
 
-func flushBytes(b []byte) { xdna.FlushCPU(b) }
+// flushBytes writes back and drops b's cache lines (what the host wrote the device's to read, what
+// the device wrote the host's), a megabyte and more over the CPUs: a pass flushes some 180 MB a
+// layer, 3 ms of it on one core.
+func flushBytes(b []byte) {
+	const part = 256 << 10
+	if len(b) < 4*part {
+		xdna.FlushCPU(b)
+		return
+	}
+	n := min(runtime.NumCPU(), len(b)/part)
+	per := (len(b)/n + 63) &^ 63
+	var wg sync.WaitGroup
+	for o := 0; o < len(b); o += per {
+		wg.Add(1)
+		go func(o int) {
+			defer wg.Done()
+			xdna.FlushCPU(b[o:min(len(b), o+per)])
+		}(o)
+	}
+	wg.Wait()
+}
 
 // Flush makes b's first n bytes the device's to read; Read the device's writes of b's first n
 // bytes the host's.
-func Flush(b *bonsaiai.Buffer, n int) { xdna.FlushCPU(b.Bytes()[:n]) }
+func Flush(b *bonsaiai.Buffer, n int) { flushBytes(b.Bytes()[:n]) }
 
 func Read(b *bonsaiai.Buffer, n int) []byte {
 	v := b.Bytes()[:n]
-	xdna.FlushCPU(v)
+	flushBytes(v)
 	return v
 }
 

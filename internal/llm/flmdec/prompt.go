@@ -290,14 +290,15 @@ func (m *Model) pleRows(res, e []float32, T, pos int, cs ChunkState) error {
 	N, D, P := c.HCCount, c.HiddenSize, c.PLEEmbedDim
 	ND := N * D
 	eps := float32(c.NormEps)
-	key, val := make([]float32, T*ND), make([]float32, T*D)
+	key, val := m.sc("ple key", T*ND), m.sc("ple val", T*D)
+	clear(key)
+	clear(val)
 	sgemm.MulAdd(T, ND, P, sgemm.A{Data: e, Stride: P}, sgemm.Transposed{Data: h.key, Stride: P, N: ND}, key, ND, 0)
 	sgemm.MulAdd(T, D, P, sgemm.A{Data: e, Stride: P}, sgemm.Transposed{Data: h.val, Stride: P, N: D}, val, D, 0)
-	gv, normed := make([]float32, T*ND), make([]float32, T*ND)
-	parallel(T, func(t int) {
+	gv, normed := m.sc("ple gv", T*ND), m.sc("ple normed", T*ND)
+	parallelRows(T, ND, func(t int, q []float32) {
 		k := key[t*ND : (t+1)*ND]
 		groupRMS(k, k, h.normKey, N, eps)
-		q := make([]float32, ND)
 		groupRMS(q, res[t*ND:(t+1)*ND], h.normQ, N, eps)
 		for s := 0; s < N; s++ {
 			v := float64(dot(k[s*D:(s+1)*D], q[s*D:(s+1)*D])) / math.Sqrt(float64(D))
@@ -323,8 +324,8 @@ func (m *Model) pleRows(res, e []float32, T, pos int, cs ChunkState) error {
 		}
 		return normed[t*ND : (t+1)*ND]
 	}
-	parallel(T, func(t int) {
-		acc := make([]float32, ND)
+	parallelRows(T, ND, func(t int, acc []float32) {
+		clear(acc)
 		for j := 0; j < h.K; j++ {
 			r := row(t - (h.K-1-j)*h.dil)
 			for ch := range acc {
@@ -350,7 +351,7 @@ func (m *Model) moeRows(ctx context.Context, ly *layer, f []float32, T int) (*pe
 	t0 := time.Now()
 	logits := m.sc("router", T*E)
 	clear(logits)
-	sgemm.MulAdd(T, E, D, sgemm.A{Data: f, Stride: D}, sgemm.Transposed{Data: ly.router, Stride: D, N: E}, logits, E, 0)
+	mulRows(T, E, D, f, sgemm.Transposed{Data: ly.router, Stride: D, N: E}, logits)
 	ids := make([]int32, T*Top)
 	wts := make([]float32, T*Top)
 	sg := make([]float32, T)
@@ -420,12 +421,19 @@ func (m *Model) moeRows(ctx context.Context, ly *layer, f []float32, T int) (*pe
 	}}
 	gu, dn := &run.Stages[2], &run.Stages[3]
 	guB, dnB := 2*GUHalf, 2*DNHalf
+	// the rows past an expert's own are what the buffer held: computed, and not read
+	flushRows := func() {
+		parallelRows(E, 0, func(e int, _ []float32) {
+			if cnt[e] > 0 {
+				flushBytes(xe[2*row0[e]*D : 2*(row0[e]+cnt[e])*D])
+			}
+		})
+	}
+	flushRows()
 	for e, n := range cnt {
 		if n == 0 {
 			continue
 		}
-		// the rows past the expert's own are what the buffer held: computed, and not read
-		flushBytes(xe[2*row0[e]*D : 2*(row0[e]+n)*D])
 		gu.Jobs = append(gu.Jobs, DQJob{Row: uint32(row0[e]), Rows: uint32(n), Groups: 16, XOff: lay.EX.Off / 2, YOff: lay.EH.Off / 2, YPitch: uint32(I),
 			W: DQWeights{Fmt: FmtQ4K, Base: ly.guOff + e*guB, GateUp: true}})
 		dn.Jobs = append(dn.Jobs, DQJob{Row: uint32(row0[e]), Rows: uint32(n), Groups: 32, XOff: lay.EH.Off / 2, YOff: lay.EX.Off / 2, YPitch: uint32(D),
@@ -436,11 +444,7 @@ func (m *Model) moeRows(ctx context.Context, ly *layer, f []float32, T int) (*pe
 		return nil, fmt.Errorf("flmdec: the shared expert and the experts: %w", err)
 	}
 	m.part("npu prompt moe", t0)
-	for e, n := range cnt {
-		if n > 0 {
-			flushBytes(xe[2*row0[e]*D : 2*(row0[e]+n)*D])
-		}
-	}
+	flushRows()
 	sdb := m.readRows(lay.SD, 2*T*pSD)
 	return &pending{row: func(t int, o, tmp []float32) {
 		clear(o)
@@ -611,6 +615,27 @@ func routerOf(lb []byte, off, E, D int) []float32 {
 		}
 	}
 	return r
+}
+
+// mulRows adds a b to c (a m rows of k, b k x n, c m rows of n) over the CPUs by rows. sgemm
+// splits a product's columns or, from 24 rows a goroutine, its rows: the router's of a pass under
+// 480 tokens (256 experts: 16 panels of columns) ran on one core, 4 ms a layer at 256 tokens.
+func mulRows(m, n, k int, a []float32, b sgemm.Source, c []float32) {
+	workers := runtime.NumCPU()
+	per := ((m+workers-1)/workers + sgemm.MR - 1) / sgemm.MR * sgemm.MR
+	if m >= 2*sgemm.MR*workers || m < 8*sgemm.MR { // sgemm's own split, or too few rows to pack b for each
+		sgemm.MulAdd(m, n, k, sgemm.A{Data: a, Stride: k}, b, c, n, 0)
+		return
+	}
+	var wg sync.WaitGroup
+	for i := 0; i < m; i += per {
+		wg.Add(1)
+		go func(i, rows int) {
+			defer wg.Done()
+			sgemm.MulAdd(rows, n, k, sgemm.A{Data: a[i*k:], Stride: k}, b, c[i*n:], n, 1)
+		}(i, min(per, m-i))
+	}
+	wg.Wait()
 }
 
 // parallelRows runs f on the rows 0 to T - 1 over the CPUs, each goroutine with an array of n

@@ -4,7 +4,9 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"runtime"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unsafe"
 
@@ -300,105 +302,192 @@ func (m *Model) gdnTaps(v *version, h *HostStep) ([]float32, error) {
 	return t, nil
 }
 
-// columnRows is column for T rows in turn (a prompt's pass on FastFlowLM's prefill overlay): p, z
-// and y hold T rows each, in the state the pass reads and out the one it writes (which may be in).
-// The convolution's rows stay in floats through the pass and go into the written state's pair
-// once, and the column's buffers are made once: a row costs its arithmetic alone.
-func (g *GDN) columnRows(col, T int, p, z []byte, taps []float32, in, out []float32, y []byte) {
+// gdnTile is the rows of a pass the recurrence takes at a time (rowsRun): their keys, queries and
+// values of every head (4 MB) stay in the cache between the two parts of a tile.
+const gdnTile = 128
+
+// gdnPass is a tile's arrays (rowsRun): by key head the normed keys and queries of its rows (a row
+// of zeros after the last) and their products, by value head the values, decays and betas.
+type gdnPass struct {
+	kn, qn, kq []float32
+	v, al, be  []float32
+}
+
+// rowsRun is runRow for T rows in turn (a part of a prompt's pass on FastFlowLM's prefill overlay
+// within one chunk): p holds T rows of the projection in the columns' order and y T rows of the
+// output; z's row t is at t zPitch values (heads dv of it). in is the state the part reads, out
+// the one it writes (which may be in).
+//
+// A tile of rows at a time, in two parts. The rows' own work first, over the rows: the
+// convolution, the activation, the keys' and queries' norms, the decays (nothing of it reads the
+// state). Then the recurrence, over the value heads: each head's blocks in turn through the
+// tile's rows (deltarule.Run, a sweep of a block a token: the 16 value columns of a block are
+// recurrences of their own), then the head's gated norm. A block (8 KB) so stays in the core's
+// first cache through the tile, and the heads use every core: 32 heads, not 8 columns.
+func (g *GDN) rowsRun(ps *gdnPass, T int, p, z []byte, zPitch int, taps []float32, in, out []float32, y []byte) {
 	n, K, dk, dv := g.Columns, g.Conv, g.KeyDim, g.ValueDim
 	seg, run, pair := g.seg(), g.run(), g.pair()
 	kh, vh := g.KeyHeads/n, g.Heads/n
 	hc, S := vh/2, dv/gdnSlice
 	rep := vh / kh
-	H := g.Heads
-	in, out = in[col*run:(col+1)*run], out[col*run:(col+1)*run]
-	if &in[0] != &out[0] {
-		copy(out[pair:], in[pair:])
-	}
-	base := col * seg
-	// the K rows of the convolution's window, the oldest first: the K - 1 before the pass from the
-	// read state's pair (bf16), then each row of the pass in turn
-	win := make([]float32, K*seg)
-	hist := unsafe.Slice((*byte)(unsafe.Pointer(&in[0])), dk*gdnSlice*4)
-	vecops.BF16ToF32(win[:(K-1)*seg], hist[:(K-1)*seg*2])
-	last := make([]byte, (K-1)*seg*2) // the rows after the pass, bf16 as they came
-	copy(last, hist[:(K-1)*seg*2])
-	u := make([]float32, seg)
+	H, KH := g.Heads, g.KeyHeads
+	np := n * seg
 	qk := 2 * kh * dk
-	qn, kn := make([]float32, kh*dk), make([]float32, kh*dk)
-	yh, zh := make([]float32, dv), make([]float32, dv)
-	tmp := make([]byte, 2*seg)
-	rnd := func(v []float32) { // v rounded to bf16, in place
-		flmdec.PackBF16(u16view(tmp, len(v)), v)
-		vecops.BF16ToF32(v, tmp[:2*len(v)])
-	}
-	for t := 0; t < T; t++ {
-		pt := p[2*(t*n*seg+base) : 2*(t*n*seg+base+seg)]
-		x := win[(K-1)*seg:]
-		vecops.BF16ToF32(x, pt)
-		clear(u)
-		for k := 0; k < K; k++ {
-			flmdec.MulAdd(u, taps[k*n*seg+base:k*n*seg+base+seg], win[k*seg:(k+1)*seg])
-		}
-		rnd(u)
-		copy(win, win[seg:]) // the window a row on
-		copy(last, last[seg*2:])
-		copy(last[(K-2)*seg*2:], pt)
-		f32.SiLU(u[:qk+vh*dv], u[:qk+vh*dv])
-		rnd(u[:qk+vh*dv])
-		q, kk, v := u[:kh*dk], u[kh*dk:qk], u[qk:qk+vh*dv]
-		ab := u[qk+vh*dv:]
-		for h := 0; h < kh; h++ {
-			var sq, sk float64
-			for i := 0; i < dk; i++ {
-				sq += float64(q[h*dk+i]) * float64(q[h*dk+i])
-				sk += float64(kk[h*dk+i]) * float64(kk[h*dk+i])
-			}
-			rq := float32(1 / math.Sqrt(sq+1e-6) / math.Sqrt(float64(dk)))
-			rk := float32(1 / math.Sqrt(sk+1e-6))
-			for i := 0; i < dk; i++ {
-				qn[h*dk+i] = q[h*dk+i] * rq
-				kn[h*dk+i] = kk[h*dk+i] * rk
-			}
-		}
-		for lh := 0; lh < vh; lh++ {
-			j, i := lh/hc, lh%hc
-			h := col*vh + lh
-			a, b := ab[2*lh], ab[2*lh+1]
-			decay := float32(math.Exp(float64(g.A[h] * softplus32(a+g.DtBias[h]))))
-			beta := sigmoid32(b)
-			lk := lh / rep
-			kv, qv := kn[lk*dk:(lk+1)*dk], qn[lk*dk:(lk+1)*dk]
-			vv := v[lh*dv : (lh+1)*dv]
-			for s := 0; s < S; s++ {
-				off := pair + ((i*S+s)*2+j)*dk*gdnSlice
-				deltarule.Block(out[off:off+dk*gdnSlice], kv, qv, vv[s*gdnSlice:(s+1)*gdnSlice], decay, beta, yh[s*gdnSlice:(s+1)*gdnSlice])
-			}
-			rnd(yh)
-			var ss float64
-			for e := range yh {
-				ss += float64(yh[e]) * float64(yh[e])
-			}
-			r := float32(1 / math.Sqrt(ss/float64(dv)+float64(g.Eps)))
-			vecops.BF16ToF32(zh, z[2*(t*H+h)*dv:2*(t*H+h+1)*dv])
-			if g.Gate == "sigmoid" {
-				f32.Sigmoid(zh, zh)
-			} else {
-				f32.SiLU(zh, zh)
-			}
-			for e := range yh {
-				yh[e] *= r * zh[e]
-			}
-			flmdec.PackBF16(u16view(y[2*(t*H+h)*dv:], dv), yh)
+	if &in[0] != &out[0] {
+		for col := 0; col < n; col++ {
+			copy(out[col*run+pair:(col+1)*run], in[col*run+pair:(col+1)*run])
 		}
 	}
-	// the rows ending with the pass's last, into both halves of the written state's pair
+	// the convolution's row tau of the part (below 0: before it, from the read state's pair) of
+	// column col, bf16 as it came
+	rowOf := func(col, tau int) []byte {
+		if tau >= 0 {
+			return p[2*(tau*np+col*seg) : 2*(tau*np+(col+1)*seg)]
+		}
+		hist := unsafe.Slice((*byte)(unsafe.Pointer(&in[col*run])), (K-1)*seg*2)
+		return hist[2*(K-1+tau)*seg : 2*(K+tau)*seg]
+	}
+	const Tt = gdnTile
+	size := func(b *[]float32, n int) {
+		if len(*b) != n {
+			*b = make([]float32, n)
+		}
+	}
+	size(&ps.kn, KH*(Tt+1)*dk)
+	size(&ps.qn, KH*(Tt+1)*dk)
+	size(&ps.kq, KH*Tt)
+	size(&ps.v, H*Tt*dv)
+	size(&ps.al, H*Tt)
+	size(&ps.be, H*Tt)
+	workers := runtime.NumCPU()
+	var wg sync.WaitGroup
+	for t0 := 0; t0 < T; t0 += Tt {
+		n1 := min(Tt, T-t0)
+		// the rows' own work, the tile's rows in runs over the CPUs
+		parts := min(workers, (n1+3)/4)
+		for w := 0; w < parts; w++ {
+			wg.Add(1)
+			go func(a, b int) {
+				defer wg.Done()
+				win := make([]float32, n*K*seg) // by column the window's K rows, the oldest first
+				u := make([]float32, seg)
+				tmp := make([]byte, 2*seg)
+				rnd := func(v []float32) { // v rounded to bf16, in place
+					flmdec.PackBF16(u16view(tmp, len(v)), v)
+					vecops.BF16ToF32(v, tmp[:2*len(v)])
+				}
+				for col := 0; col < n; col++ {
+					for k := 0; k < K-1; k++ {
+						vecops.BF16ToF32(win[(col*K+k)*seg:(col*K+k+1)*seg], rowOf(col, a-(K-1)+k))
+					}
+				}
+				for t := a; t < b; t++ {
+					tau := t - t0
+					for col := 0; col < n; col++ {
+						w := win[col*K*seg : (col+1)*K*seg]
+						vecops.BF16ToF32(w[(K-1)*seg:], rowOf(col, t))
+						clear(u)
+						for k := 0; k < K; k++ {
+							flmdec.MulAdd(u, taps[k*np+col*seg:k*np+(col+1)*seg], w[k*seg:(k+1)*seg])
+						}
+						rnd(u)
+						copy(w, w[seg:]) // the window a row on
+						f32.SiLU(u[:qk+vh*dv], u[:qk+vh*dv])
+						rnd(u[:qk+vh*dv])
+						q, kk, v := u[:kh*dk], u[kh*dk:qk], u[qk:qk+vh*dv]
+						ab := u[qk+vh*dv:]
+						for h := 0; h < kh; h++ {
+							var sq, sk float64
+							for i := 0; i < dk; i++ {
+								sq += float64(q[h*dk+i]) * float64(q[h*dk+i])
+								sk += float64(kk[h*dk+i]) * float64(kk[h*dk+i])
+							}
+							rq := float32(1 / math.Sqrt(sq+1e-6) / math.Sqrt(float64(dk)))
+							rk := float32(1 / math.Sqrt(sk+1e-6))
+							lk := col*kh + h
+							qn, kn := ps.qn[(lk*(Tt+1)+tau)*dk:][:dk], ps.kn[(lk*(Tt+1)+tau)*dk:][:dk]
+							for i := 0; i < dk; i++ {
+								qn[i] = q[h*dk+i] * rq
+								kn[i] = kk[h*dk+i] * rk
+							}
+							ps.kq[lk*Tt+tau] = flmdec.Dot(kn, qn)
+						}
+						for lh := 0; lh < vh; lh++ {
+							h := col*vh + lh
+							ps.al[h*Tt+tau] = float32(math.Exp(float64(g.A[h] * softplus32(ab[2*lh]+g.DtBias[h]))))
+							ps.be[h*Tt+tau] = sigmoid32(ab[2*lh+1])
+							copy(ps.v[(h*Tt+tau)*dv:(h*Tt+tau+1)*dv], v[lh*dv:(lh+1)*dv])
+						}
+					}
+				}
+			}(t0+w*n1/parts, t0+(w+1)*n1/parts)
+		}
+		wg.Wait()
+		for lk := 0; lk < KH; lk++ { // the row after the tile's last: no token's
+			clear(ps.kn[(lk*(Tt+1)+n1)*dk:][:dk])
+			clear(ps.qn[(lk*(Tt+1)+n1)*dk:][:dk])
+		}
+		// the recurrence and the gated norm, a head at a time
+		var next atomic.Int32
+		for w := 0; w < min(workers, H); w++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				yl := make([]float32, n1*dv)
+				zh := make([]float32, dv)
+				tmp := make([]byte, 2*dv)
+				for {
+					h := int(next.Add(1)) - 1
+					if h >= H {
+						return
+					}
+					col, lh := h/vh, h%vh
+					j, i := lh/hc, lh%hc
+					lk := col*kh + lh/rep
+					kn, qn := ps.kn[lk*(Tt+1)*dk:][:(n1+1)*dk], ps.qn[lk*(Tt+1)*dk:][:(n1+1)*dk]
+					for s := 0; s < S; s++ {
+						off := col*run + pair + ((i*S+s)*2+j)*dk*gdnSlice
+						blk := out[off : off+dk*gdnSlice]
+						var ab [2 * gdnSlice]float32
+						deltarule.Dots(blk, kn[:dk], qn[:dk], &ab)
+						deltarule.Run(blk, dk, kn, qn, ps.v[h*Tt*dv+s*gdnSlice:], dv, ps.al[h*Tt:], ps.be[h*Tt:], ps.kq[lk*Tt:], &ab,
+							yl[s*gdnSlice:], dv, n1)
+					}
+					// the gated norm without its weight: y / rms(y) * act(z), y rounded to bf16 first
+					for tau := 0; tau < n1; tau++ {
+						yh := yl[tau*dv : (tau+1)*dv]
+						flmdec.PackBF16(u16view(tmp, dv), yh)
+						vecops.BF16ToF32(yh, tmp)
+						var ss float64
+						for e := range yh {
+							ss += float64(yh[e]) * float64(yh[e])
+						}
+						r := float32(1 / math.Sqrt(ss/float64(dv)+float64(g.Eps)))
+						vecops.BF16ToF32(zh, z[2*((t0+tau)*zPitch+h*dv):])
+						if g.Gate == "sigmoid" {
+							f32.Sigmoid(zh, zh)
+						} else {
+							f32.SiLU(zh, zh)
+						}
+						for e := range yh {
+							yh[e] *= r * zh[e]
+						}
+						flmdec.PackBF16(u16view(y[2*((t0+tau)*H+h)*dv:], dv), yh)
+					}
+				}
+			}()
+		}
+		wg.Wait()
+	}
+	// the rows ending with the part's last, into both halves of the written state's pair (the
+	// read state may be the same memory: a column's rows are gathered first)
 	half := make([]byte, dk*gdnSlice*4)
-	copy(half, last)
-	if K == 1 {
-		clear(half)
+	for col := 0; col < n; col++ {
+		for k := 0; k < K-1; k++ {
+			copy(half[2*k*seg:], rowOf(col, T-(K-1)+k))
+		}
+		outPair := unsafe.Slice((*byte)(unsafe.Pointer(&out[col*run])), pair*4)
+		copy(outPair, half)
+		copy(outPair[len(half):], half)
 	}
-	outPair := unsafe.Slice((*byte)(unsafe.Pointer(&out[0])), pair*4)
-	copy(outPair, half)
-	copy(outPair[len(half):], half)
 }

@@ -31,8 +31,10 @@ type flmState struct {
 	gdn map[int]*flmGDN
 	ple *Checkpoint
 	qsa map[int]*HostStep
-	// a pass's Gated DeltaNet rows in the columns' order, and z (kept between layers)
+	// a pass's Gated DeltaNet rows in the columns' order, and z (kept between layers), and the
+	// recurrence's arrays of a tile
 	gp, gz []byte
+	gps    gdnPass
 }
 
 // flmGDN is a Gated DeltaNet layer as GDN.runRow reads it: the shape, the projection's rows in
@@ -535,7 +537,7 @@ func (s *flmState) LinearChunk(i int, y []float32, T, pos int) ([]float32, error
 		}
 	})
 	yb := make([]byte, 2*T*H*dv)
-	if err := s.linear(l, p, z, T, pos, yb); err != nil {
+	if err := s.linear(l, p, z, H*dv, T, pos, yb); err != nil {
 		return nil, err
 	}
 	o := make([]float32, T*H*dv)
@@ -555,7 +557,7 @@ func (s *flmState) LinearRows(i int, y []byte, pitch, T, pos int, out []byte) er
 	H, dv := g.Heads, g.ValueDim
 	nqkv := 2*g.KeyHeads*g.KeyDim + H*dv
 	np := len(l.order)
-	p, z := s.bytes(&s.gp, 2*T*np), s.bytes(&s.gz, 2*T*H*dv)
+	p := s.bytes(&s.gp, 2*T*np)
 	s.rows(T, func(t0, t1 int) {
 		for t := t0; t < t1; t++ {
 			yt, pt := u16view(y[2*t*pitch:], pitch), u16view(p[2*t*np:], np)
@@ -566,10 +568,10 @@ func (s *flmState) LinearRows(i int, y []byte, pitch, T, pos int, out []byte) er
 					pt[r] = 0
 				}
 			}
-			copy(z[2*t*H*dv:2*(t+1)*H*dv], y[2*(t*pitch+nqkv):])
 		}
 	})
-	return s.linear(l, p, z, T, pos, out[:2*T*H*dv])
+	// z where the device wrote it: after q, k and v in each row
+	return s.linear(l, p, y[2*nqkv:], pitch, T, pos, out[:2*T*H*dv])
 }
 
 // bytes is *b with n bytes (kept between calls, not zeroed).
@@ -594,17 +596,14 @@ func (s *flmState) rows(T int, f func(t0, t1 int)) {
 	wg.Wait()
 }
 
-// linear runs layer l on T rows from pos: p the projection's rows in the columns' order and z
-// (bf16), the output's rows into yb (bf16).
-func (s *flmState) linear(l *flmGDN, p, z []byte, T, pos int, yb []byte) error {
+// linear runs layer l on T rows from pos: p the projection's rows in the columns' order (bf16), z's
+// row t at t zPitch values of z, the output's rows into yb (bf16).
+func (s *flmState) linear(l *flmGDN, p, z []byte, zPitch, T, pos int, yb []byte) error {
 	g := l.g
 	H, dv := g.Heads, g.ValueDim
 	np := len(l.order)
 	f := func(b []byte) []float32 { return unsafe.Slice((*float32)(unsafe.Pointer(&b[0])), len(b)/4) }
-	var wg sync.WaitGroup
-	// the pass's parts by chunk in turn, each from the slot it reads into the one its chunk
-	// writes; within a part a column a goroutine, the rows in turn: its part of the state (4
-	// heads, 280 KB) stays in the core's cache through them
+	// the pass's parts by chunk in turn, each from the slot it reads into the one its chunk writes
 	t0 := 0
 	for _, t1 := range s.bounds(pos, T) {
 		rs, ws := stateSlot(*l.ck, pos+t0), stateSlot(*l.ck, pos+t1)
@@ -616,14 +615,7 @@ func (s *flmState) linear(l *flmGDN, p, z []byte, T, pos int, yb []byte) error {
 		if err != nil {
 			return err
 		}
-		for col := 0; col < g.Columns; col++ {
-			wg.Add(1)
-			go func(col int) {
-				defer wg.Done()
-				g.columnRows(col, t1-t0, p[2*t0*np:], z[2*t0*H*dv:], l.taps, f(in), f(out), yb[2*t0*H*dv:])
-			}(col)
-		}
-		wg.Wait()
+		g.rowsRun(&s.gps, t1-t0, p[2*t0*np:], z[2*t0*zPitch:], zPitch, l.taps, f(in), f(out), yb[2*t0*H*dv:])
 		l.fresh, l.dirty[ws] = ws, true
 		t0 = t1
 	}

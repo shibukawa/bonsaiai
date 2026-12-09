@@ -1714,11 +1714,25 @@ func pair(ctx context.Context, dev *bonsaiai.Device, exportDir, textPath string,
 			agree, same := 0, 0
 			var worst float64 = 1
 			V := len(b[0])
+			nll := func(lg []float32, id int32) float64 {
+				mx := lg[0]
+				for _, v := range lg {
+					mx = max(mx, v)
+				}
+				var s float64
+				for _, v := range lg {
+					s += math.Exp(float64(v - mx))
+				}
+				return math.Log(s) + float64(mx) - float64(lg[id])
+			}
+			var nllRef, nllNow, mean float64
 			for i := range b {
 				r := make([]float32, V)
 				for j := range r {
 					r[j] = math.Float32frombits(binary.LittleEndian.Uint32(ref[4*(i*V+j):]))
 				}
+				nllRef += nll(r, ids[P+i])
+				nllNow += nll(b[i], ids[P+i])
 				var ab, aa, bb float64
 				eq := true
 				for j := range r {
@@ -1734,8 +1748,10 @@ func pair(ctx context.Context, dev *bonsaiai.Device, exportDir, textPath string,
 					agree++
 				}
 				worst = min(worst, ab/math.Sqrt(aa*bb))
+				mean += ab / math.Sqrt(aa*bb) / float64(len(b))
 			}
-			fmt.Printf("against %s: %d of %d logits rows bit-identical, argmax agree %d, worst cosine %.6f\n", f, same, len(b), agree, worst)
+			fmt.Printf("against %s: %d of %d logits rows bit-identical, argmax agree %d, cosine mean %.6f worst %.6f; perplexity of the %d tokens %.3f, the file's %.3f\n",
+				f, same, len(b), agree, mean, worst, len(b), math.Exp(nllNow/float64(len(b))), math.Exp(nllRef/float64(len(b))))
 		}
 		return
 	}

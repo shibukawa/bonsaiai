@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/shibukawa/bonsaiai"
+	"github.com/shibukawa/bonsaiai/internal/llm"
 )
 
 type handle struct {
@@ -196,6 +197,12 @@ func main() {
 		log.Fatalf("%d commands: only one is supported yet", len(m.Kernels))
 	}
 	ctx := context.Background()
+	// the NPU's lock, as the chat engine takes it for an IRON export: with another process's model on
+	// the NPU the two take turns, a change of hardware context a command (24 to 33 ms each), which
+	// spoils both's times
+	if err := llm.LockNPU(ctx); err != nil {
+		log.Fatal(err)
+	}
 	dev, err := bonsaiai.Open(ctx, bonsaiai.WithVendor(bonsaiai.VendorAMD))
 	if err != nil {
 		log.Fatal(err)
