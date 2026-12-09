@@ -20,6 +20,7 @@ import (
 
 	"github.com/shibukawa/bonsaiai"
 	"github.com/shibukawa/bonsaiai/internal/llm/flmdec"
+	"github.com/shibukawa/bonsaiai/internal/xdna"
 	"github.com/shibukawa/bonsaiai/internal/xdna/npuseq"
 )
 
@@ -67,6 +68,18 @@ func main() {
 		log.Fatal(err)
 	}
 
+	if mode == "pst" {
+		pstTest(ctx, dev, k, arg(1, 20))
+		return
+	}
+	if mode == "moe" {
+		moeTest(ctx, dev, k, arg(1, 20))
+		return
+	}
+	if mode == "hc" {
+		hcTest(ctx, dev, k, arg(1, 20))
+		return
+	}
 	if mode == "dense" {
 		denseTest(ctx, dev, k, arg(1, 2048), arg(2, 4096), arg(3, 1) == 1, arg(4, 0), arg(5, 0), arg(6, 20))
 		return
@@ -278,4 +291,467 @@ func denseTest(ctx context.Context, dev *bonsaiai.Device, k *bonsaiai.Kernel, N,
 	}
 	fmt.Printf("dense %d x %d (S %d nc %d nb %d G %d packed %v): %.1f us/run, %.2f GB/s, rel rms err %.2e, worst %.2e of %.3f\n",
 		N, K, r.S, r.NC, r.NB, r.G, pk, us, float64(N*K*17/16)/us/1e3, math.Sqrt(e2/r2), worst, top)
+}
+
+// hcTest runs Qwen4's gated-residual mixer as the engine does (one run, two rounds): v = Wd x / 4
+// (256 x 8192), then gate = Wu bf16(silu(v)) (8192 x 256) chained by OP_YX, against float64.
+func hcTest(ctx context.Context, dev *bonsaiai.Device, k *bonsaiai.Kernel, iters int) {
+	down, err := flmdec.Plan(256, 8192, 0, 0, false)
+	if err != nil {
+		log.Fatal(err)
+	}
+	up, err := flmdec.Plan(8192, 256, down.Bytes(), 0, false)
+	if err != nil {
+		log.Fatal(err)
+	}
+	rnd := rand.New(rand.NewPCG(7, 8))
+	mk := func(n int, sd float64) []float32 {
+		w := make([]float32, n)
+		for i := range w {
+			w[i] = float32(rnd.NormFloat64() * sd)
+		}
+		return w
+	}
+	wdq := flmdec.QuantizeQ8(mk(256*8192, 0.02), 256, 8192)
+	wuq := flmdec.QuantizeQ8(mk(8192*256, 0.05), 8192, 256)
+	wd, wu := flmdec.DequantQ8(wdq, 256, 8192), flmdec.DequantQ8(wuq, 8192, 256)
+	x := mk(8192, 1)
+	wbuf, err := dev.AllocBuffer(down.Bytes() + up.Bytes() + flmdec.PkSlack)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if err := down.Pack(wbuf.Bytes(), flmdec.Part{Q: wdq, N: 256, DS: 0.25}); err != nil {
+		log.Fatal(err)
+	}
+	if err := up.Pack(wbuf.Bytes(), flmdec.Part{Q: wuq, N: 8192}); err != nil {
+		log.Fatal(err)
+	}
+	wbuf.SyncToDevice(0, wbuf.Size())
+	yx := (down.YBytes() + flmdec.Unit - 1) / flmdec.Unit
+	hdr := 0
+	yxHdr := down.S * down.XU * flmdec.Unit
+	yh := yxHdr + flmdec.Unit
+	yd := yh + yx*flmdec.Unit
+	io, err := dev.AllocBuffer(yd + up.YBytes())
+	if err != nil {
+		log.Fatal(err)
+	}
+	down.WriteHeaders(io.Bytes(), hdr, x)
+	up.WriteYXHeader(io.Bytes(), yxHdr, down, false)
+	io.SyncToDevice(0, io.Size())
+	var s npuseq.Seq
+	down.Seq(&s, hdr, yh)
+	up.SeqChained(&s, yxHdr, yh, yx, yd)
+	words := s.Words()
+	instr, err := dev.AllocBuffer(4*len(words), bonsaiai.WithBufferKind(bonsaiai.BufferInstructions))
+	if err != nil {
+		log.Fatal(err)
+	}
+	for i, v := range words {
+		binary.LittleEndian.PutUint32(instr.Bytes()[4*i:], v)
+	}
+	instr.SyncToDevice(0, instr.Size())
+	run, err := k.NewRun()
+	if err != nil {
+		log.Fatal(err)
+	}
+	run.SetUint64(0, 3).SetBuffer(1, instr).SetUint32(2, uint32(len(words))).SetBuffer(3, io).SetBuffer(4, wbuf)
+	if err := run.Run(ctx); err != nil {
+		log.Fatal(err)
+	}
+	t0 := time.Now()
+	for i := 0; i < iters; i++ {
+		if err := run.Run(ctx); err != nil {
+			log.Fatal(err)
+		}
+	}
+	us := float64(time.Since(t0).Microseconds()) / float64(max(iters, 1))
+	io.SyncFromDevice(0, io.Size())
+	gate := make([]float32, 8192)
+	up.Gather(io.Bytes(), yd, up.G, gate)
+	xb := make([]float64, 8192)
+	for i, v := range x {
+		xb[i] = float64(roundBF16(v))
+	}
+	a := make([]float64, 256)
+	for n := range a {
+		var v float64
+		for kk := 0; kk < 8192; kk++ {
+			v += float64(wd[n*8192+kk]) * 0.25 * xb[kk]
+		}
+		a[n] = float64(roundBF16(float32(v / (1 + math.Exp(-v)))))
+	}
+	var e2, r2, worst, top float64
+	for n := 0; n < 8192; n++ {
+		var ref float64
+		for kk := 0; kk < 256; kk++ {
+			ref += float64(wu[n*256+kk]) * a[kk]
+		}
+		d := float64(gate[n]) - ref
+		e2 += d * d
+		r2 += ref * ref
+		worst = math.Max(worst, math.Abs(d))
+		top = math.Max(top, math.Abs(ref))
+	}
+	fmt.Printf("hc mixer (down 256 x 8192, silu, up 8192 x 256 in one run): %.1f us/run, rel rms err %.2e, worst %.2e of %.3f\n",
+		us, math.Sqrt(e2/r2), worst, top)
+}
+
+// roundBF16 rounds f to bf16 (to nearest, ties to even).
+func roundBF16(f float32) float32 {
+	u := math.Float32bits(f)
+	u += 0x7fff + (u>>16)&1
+	return math.Float32frombits(u &^ 0xffff)
+}
+
+// fillQ4K fills Q4_K units (kernel order) as the test host's fill_q4k: random codes, 6-bit
+// sub-scales and minimums, S about 2e-4 and M about -1e-3 a row.
+func fillQ4K(b []byte, seed uint64) {
+	x := seed*0x9E3779B97F4A7C15 + 1
+	next := func() uint64 { x ^= x << 13; x ^= x >> 7; x ^= x << 17; return x }
+	for u := 0; u+flmdec.Unit <= len(b); u += flmdec.Unit {
+		blk := b[u : u+flmdec.Unit]
+		for i := 0; i < flmdec.Unit; i += 8 {
+			binary.LittleEndian.PutUint64(blk[i:], next())
+		}
+		for i := 0; i < 512; i++ {
+			blk[i] &= 63
+		}
+		for i := 0; i < 32; i++ {
+			f := float64(next()>>11) / (1 << 53)
+			binary.LittleEndian.PutUint16(blk[4608+2*i:], uint16(math.Float32bits(float32(2e-4*(1+f)))>>16))
+			f = float64(next()>>11) / (1 << 53)
+			binary.LittleEndian.PutUint16(blk[4672+2*i:], uint16(math.Float32bits(float32(-1e-3*f))>>16))
+		}
+	}
+}
+
+// moeTest runs a layer's MoE (synthetic weights) as one run of the overlay and compares the
+// routing and the output with float64 on the host.
+func moeTest(ctx context.Context, dev *bonsaiai.Device, k *bonsaiai.Kernel, iters int) {
+	shgu, _ := flmdec.Plan(1024, 2048, 0, 0, true)
+	shd, _ := flmdec.Plan(2048, 512, shgu.Bytes(), 0, true)
+	m := &flmdec.MoE{SHGU: shgu, SHD: shd, RouterOff: shgu.Bytes() + shd.Bytes()}
+	rnd := rand.New(rand.NewPCG(9, 10))
+	mk := func(n int, sd float64) []float32 {
+		w := make([]float32, n)
+		for i := range w {
+			w[i] = float32(rnd.NormFloat64() * sd)
+		}
+		return w
+	}
+	router := mk(flmdec.Experts*flmdec.Hidden, 0.05)
+	shq := flmdec.QuantizeQ8(mk(1024*2048, 0.03), 1024, 2048) // gate 512 | up 512
+	sdq := flmdec.QuantizeQ8(mk(2048*512, 0.03), 2048, 512)
+	x := mk(flmdec.Hidden, 1)
+	layer, err := dev.AllocBuffer(m.RouterOff + flmdec.Experts*flmdec.Unit + flmdec.PkSlack)
+	if err != nil {
+		log.Fatal(err)
+	}
+	shgu.Pack(layer.Bytes(), flmdec.Part{Q: shq, N: 1024})
+	shd.Pack(layer.Bytes(), flmdec.Part{Q: sdq, N: 2048})
+	m.WriteRouter(layer.Bytes(), router)
+	layer.SyncToDevice(0, layer.Size())
+	gu, err := dev.AllocBuffer(flmdec.Experts * 2 * flmdec.GUHalf)
+	if err != nil {
+		log.Fatal(err)
+	}
+	dn, err := dev.AllocBuffer(flmdec.Experts * 2 * flmdec.DNHalf)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fillQ4K(gu.Bytes(), 1)
+	fillQ4K(dn.Bytes(), 2)
+	gu.SyncToDevice(0, gu.Size())
+	dn.SyncToDevice(0, dn.Size())
+	io, err := dev.AllocBuffer(flmdec.IoSize)
+	if err != nil {
+		log.Fatal(err)
+	}
+	m.WriteStatic(io.Bytes())
+	m.WriteX(io.Bytes(), x)
+	io.SyncToDevice(0, io.Size())
+	var s npuseq.Seq
+	m.Seq(&s)
+	words := s.Words()
+	instr, err := dev.AllocBuffer(4*len(words), bonsaiai.WithBufferKind(bonsaiai.BufferInstructions))
+	if err != nil {
+		log.Fatal(err)
+	}
+	for i, v := range words {
+		binary.LittleEndian.PutUint32(instr.Bytes()[4*i:], v)
+	}
+	instr.SyncToDevice(0, instr.Size())
+	run, err := k.NewRun()
+	if err != nil {
+		log.Fatal(err)
+	}
+	run.SetUint64(0, 3).SetBuffer(1, instr).SetUint32(2, uint32(len(words))).SetBuffer(3, io).SetBuffer(4, layer).
+		SetBuffer(5, gu).SetBuffer(6, dn)
+	if err := run.Run(ctx); err != nil {
+		log.Fatal(err)
+	}
+	t0 := time.Now()
+	for i := 0; i < iters; i++ {
+		if err := run.Run(ctx); err != nil {
+			log.Fatal(err)
+		}
+	}
+	us := float64(time.Since(t0).Microseconds()) / float64(max(iters, 1))
+	io.SyncFromDevice(0, io.Size())
+	const sg = 0.7
+	out := make([]float32, flmdec.Hidden)
+	ids, w := m.Result(io.Bytes(), sg, out)
+
+	// the reference: router on x, top 8 renormalized; each expert on bf16(x); the shared expert
+	logits := make([]float64, flmdec.Experts)
+	for e := range logits {
+		for kk, v := range x {
+			logits[e] += float64(roundBF16(router[e*flmdec.Hidden+kk])) * float64(v)
+		}
+	}
+	order := make([]int, flmdec.Experts)
+	for i := range order {
+		order[i] = i
+	}
+	for i := 0; i < flmdec.Top; i++ {
+		for j := i + 1; j < flmdec.Experts; j++ {
+			if logits[order[j]] > logits[order[i]] {
+				order[i], order[j] = order[j], order[i]
+			}
+		}
+	}
+	var sum float64
+	rw := make([]float64, flmdec.Top)
+	for i := range rw {
+		rw[i] = math.Exp(logits[order[i]] - logits[order[0]])
+		sum += rw[i]
+	}
+	idsOK := true
+	for i := range rw {
+		rw[i] /= sum
+		if int(ids[i]) != order[i] {
+			idsOK = false
+		}
+	}
+	xb := make([]float64, flmdec.Hidden)
+	for i, v := range x {
+		xb[i] = float64(roundBF16(v))
+	}
+	ref := make([]float64, flmdec.Hidden)
+	gb, db := gu.Bytes(), dn.Bytes()
+	for kk := 0; kk < flmdec.Top; kk++ {
+		id := order[kk]
+		h := make([]float64, flmdec.Inter)
+		for row := 0; row < flmdec.Inter; row++ {
+			hh, gg, i := row/256, (row%256)/32, row%32
+			var ga, ua float64
+			for cb := 0; cb < 8; cb++ {
+				base := (((id*2+hh)*64 + gg*8 + cb) * 2) * flmdec.Unit
+				for col := 0; col < 256; col++ {
+					ga += float64(flmdec.Q4KWeight(gb[base:], i, col)) * xb[256*cb+col]
+					ua += float64(flmdec.Q4KWeight(gb[base+flmdec.Unit:], i, col)) * xb[256*cb+col]
+				}
+			}
+			h[row] = float64(roundBF16(float32(ga / (1 + math.Exp(-ga)) * ua)))
+		}
+		for row := 0; row < flmdec.Hidden; row++ {
+			hh, rem := row/1024, row%1024
+			gg, b, i := rem/64, (rem%64)/32, rem%32
+			var y float64
+			for cb := 0; cb < 2; cb++ {
+				base := ((((id*2+hh)*16+gg)*2+cb)*2 + b) * flmdec.Unit
+				for col := 0; col < 256; col++ {
+					y += float64(flmdec.Q4KWeight(db[base:], i, col)) * h[256*cb+col]
+				}
+			}
+			ref[row] += rw[kk] * y
+		}
+	}
+	shw, sdw := flmdec.DequantQ8(shq, 1024, 2048), flmdec.DequantQ8(sdq, 2048, 512)
+	a := make([]float64, 512)
+	for i := range a {
+		var g, u float64
+		for kk := 0; kk < flmdec.Hidden; kk++ {
+			g += float64(shw[i*2048+kk]) * xb[kk]
+			u += float64(shw[(512+i)*2048+kk]) * xb[kk]
+		}
+		a[i] = float64(roundBF16(float32(g / (1 + math.Exp(-g)) * u)))
+	}
+	shOut := make([]float32, flmdec.Hidden)
+	m.SHD.Gather(io.Bytes(), flmdec.IoYD, m.SHD.G, shOut)
+	var se2, sr2, xe2, xr2 float64
+	for d := 0; d < flmdec.Hidden; d++ {
+		var v float64
+		for i := 0; i < 512; i++ {
+			v += float64(sdw[d*512+i]) * a[i]
+		}
+		e := float64(shOut[d]) - v
+		se2 += e * e
+		sr2 += v * v
+		ex := float64(out[d]) - sg*float64(shOut[d]) - ref[d]
+		xe2 += ex * ex
+		xr2 += ref[d] * ref[d]
+		ref[d] += sg * v
+	}
+	fmt.Printf("shared expert rel rms err %.2e, routed experts rel rms err %.2e\n", math.Sqrt(se2/sr2), math.Sqrt(xe2/xr2))
+	var e2, r2 float64
+	for d := range ref {
+		e := float64(out[d]) - ref[d]
+		e2 += e * e
+		r2 += ref[d] * ref[d]
+	}
+	fmt.Printf("moe: %.1f us/run; ids %v (ref match %v), weights %.4f.. (ref %.4f..); out rel rms err %.2e\n",
+		us, ids, idsOK, w[0], rw[0], math.Sqrt(e2/r2))
+}
+
+// pstTest runs a GDN layer's products (hc mixer, in_proj, out_proj, hc mixer, MoE) on the resident
+// run, a token at a time, and checks each against float64 (dense) or the per-run result (MoE).
+func pstTest(ctx context.Context, dev *bonsaiai.Device, k *bonsaiai.Kernel, tokens int) {
+	rnd := rand.New(rand.NewPCG(11, 12))
+	mk := func(n int, sd float64) []float32 {
+		w := make([]float32, n)
+		for i := range w {
+			w[i] = float32(rnd.NormFloat64() * sd)
+		}
+		return w
+	}
+	// the layer's buffer, as the engine lays it out
+	hcd, _ := flmdec.Plan(256, 8192, 0, 0, false)
+	hcu, _ := flmdec.Plan(8192, 256, hcd.Bytes(), 0, false)
+	shgu, _ := flmdec.Plan(1024, 2048, hcu.WOff+hcu.Bytes(), 0, true)
+	shd, _ := flmdec.Plan(2048, 512, shgu.WOff+shgu.Bytes(), 0, true)
+	routerOff := shd.WOff + shd.Bytes()
+	out, _ := flmdec.Plan(2048, 4096, routerOff+flmdec.Experts*flmdec.Unit, 0, true)
+	in, _ := flmdec.Plan(12352, 2048, out.WOff+out.Bytes(), 4, true)
+	m := &flmdec.MoE{SHGU: shgu, SHD: shd, RouterOff: routerOff}
+	layer, err := dev.AllocBuffer(in.WOff + in.Bytes() + flmdec.PkSlack)
+	if err != nil {
+		log.Fatal(err)
+	}
+	lb := layer.Bytes()
+	hdq, huq := flmdec.QuantizeQ8(mk(256*8192, 0.02), 256, 8192), flmdec.QuantizeQ8(mk(8192*256, 0.05), 8192, 256)
+	inq, outq := flmdec.QuantizeQ8(mk(12352*2048, 0.02), 12352, 2048), flmdec.QuantizeQ8(mk(2048*4096, 0.02), 2048, 4096)
+	hcd.Pack(lb, flmdec.Part{Q: hdq, N: 256, DS: 0.25})
+	hcu.Pack(lb, flmdec.Part{Q: huq, N: 8192})
+	shgu.Pack(lb, flmdec.Part{Q: flmdec.QuantizeQ8(mk(1024*2048, 0.03), 1024, 2048), N: 1024})
+	shd.Pack(lb, flmdec.Part{Q: flmdec.QuantizeQ8(mk(2048*512, 0.03), 2048, 512), N: 2048})
+	m.WriteRouter(lb, mk(flmdec.Experts*flmdec.Hidden, 0.05))
+	out.Pack(lb, flmdec.Part{Q: outq, N: 2048})
+	in.Pack(lb, flmdec.Part{Q: inq, N: 12352})
+	layer.SyncToDevice(0, layer.Size())
+	gu, _ := dev.AllocBuffer(flmdec.Experts * 2 * flmdec.GUHalf)
+	dn, _ := dev.AllocBuffer(flmdec.Experts * 2 * flmdec.DNHalf)
+	fillQ4K(gu.Bytes(), 1)
+	fillQ4K(dn.Bytes(), 2)
+	gu.SyncToDevice(0, gu.Size())
+	dn.SyncToDevice(0, dn.Size())
+
+	e, err := flmdec.NewEngine(dev, k, 60000)
+	if err != nil {
+		log.Fatal(err)
+	}
+	addr, err := e.Capture(ctx, layer, gu, dn)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if a, ok := layer.DeviceAddress(); ok {
+		fmt.Printf("captured io %x layer %x (bound %x) gu %x dn %x\n", e.DIO(), addr[0], a, addr[1], addr[2])
+	}
+	io := e.IO.Bytes()
+	hcu.WriteYXHeader(io, flmdec.IoUHDR, hcd, false)
+	m.SHD.WriteYXHeader(io, flmdec.IoVY, m.SHGU, true)
+	xflush := func() {
+		xdna.FlushCPU(io[:flmdec.IoRY])
+		xdna.FlushCPU(io[flmdec.IoUHDR : flmdec.IoUHDR+flmdec.Unit])
+		xdna.FlushCPU(io[flmdec.IoVY : flmdec.IoVY+flmdec.Unit])
+	}
+	yflush := func(off, n int) { xdna.FlushCPU(io[off : off+n]) }
+	hcP := e.HcPhases(hcd, hcu, addr[0])
+	inP := e.RoundPhase(in, addr[0], flmdec.IoYD, 0, 0, 0)
+	outP := e.RoundPhase(out, addr[0], flmdec.IoYD, 0, 0, 0)
+	moeP := e.MoEPhases(m, addr[0], addr[1], addr[2])
+	ref := func(q []byte, N, K int, ds float32, x []float32) []float64 {
+		w := flmdec.DequantQ8(q, N, K)
+		y := make([]float64, N)
+		for n := range y {
+			for kk := 0; kk < K; kk++ {
+				y[n] += float64(w[n*K+kk]*ds) * float64(roundBF16(x[kk]))
+			}
+		}
+		return y
+	}
+	relErr := func(got []float32, want []float64) float64 {
+		var e2, r2 float64
+		for i := range want {
+			d := float64(got[i]) - want[i]
+			e2 += d * d
+			r2 += want[i] * want[i]
+		}
+		return math.Sqrt(e2 / r2)
+	}
+	var tHC, tIn, tOut, tMoE, tEnd time.Duration
+	for t := 0; t < tokens; t++ {
+		xn := mk(8192, 1)
+		x := mk(2048, 1)
+		o := mk(4096, 1)
+		t0 := time.Now()
+		hcd.WriteHeaders(io, flmdec.IoHDR, xn)
+		xflush()
+		if err := e.Exec(ctx, hcP...); err != nil {
+			log.Fatal(err)
+		}
+		t1 := time.Now()
+		yflush(flmdec.IoYD, hcu.YBytes())
+		gate := make([]float32, 8192)
+		hcu.Gather(io, flmdec.IoYD, hcu.G, gate)
+		in.WriteHeaders(io, flmdec.IoHDR, x)
+		xflush()
+		if err := e.Exec(ctx, inP); err != nil {
+			log.Fatal(err)
+		}
+		t2 := time.Now()
+		yflush(flmdec.IoYD, in.YBytes())
+		yin := make([]float32, 12352)
+		in.Gather(io, flmdec.IoYD, in.G, yin)
+		out.WriteHeaders(io, flmdec.IoHDR, o)
+		xflush()
+		if err := e.Exec(ctx, outP); err != nil {
+			log.Fatal(err)
+		}
+		t3 := time.Now()
+		yflush(flmdec.IoYD, out.YBytes())
+		yout := make([]float32, 2048)
+		out.Gather(io, flmdec.IoYD, out.G, yout)
+		m.WriteX(io, x)
+		xflush()
+		if err := e.Exec(ctx, moeP...); err != nil {
+			log.Fatal(err)
+		}
+		t4 := time.Now()
+		yflush(flmdec.IoTY, 384)
+		yflush(flmdec.IoMY, 16*flmdec.MYCU*384)
+		mo := make([]float32, 2048)
+		ids, _ := m.MoEResult(io, 0.7, mo)
+		if err := e.End(ctx); err != nil {
+			log.Fatal(err)
+		}
+		t5 := time.Now()
+		tHC += t1.Sub(t0)
+		tIn += t2.Sub(t1)
+		tOut += t3.Sub(t2)
+		tMoE += t4.Sub(t3)
+		tEnd += t5.Sub(t4)
+		if t == 0 {
+			hd := ref(hdq, 256, 8192, 0.25, xn)
+			a := make([]float32, 256)
+			for i, v := range hd {
+				a[i] = roundBF16(float32(v / (1 + math.Exp(-v))))
+			}
+			fmt.Printf("token 0: hc %.2e, in_proj %.2e, out_proj %.2e, moe ids %v\n", relErr(gate, ref(huq, 8192, 256, 1, a)),
+				relErr(yin, ref(inq, 12352, 2048, 1, x)), relErr(yout, ref(outq, 2048, 4096, 1, o)), ids)
+		}
+	}
+	n := time.Duration(tokens)
+	fmt.Printf("per token (resident run): hc %v, in_proj %v, out_proj %v, moe %v, end %v\n", tHC/n, tIn/n, tOut/n, tMoE/n, tEnd/n)
 }

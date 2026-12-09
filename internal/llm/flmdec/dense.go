@@ -25,6 +25,7 @@ const (
 	PkSlack  = 2 * Unit
 
 	opGEMVQ8 = 8
+	opYX     = 9
 	packed   = 0x100
 	halfQ8   = 4352 // bytes of a Q8_0 half block without its padding
 )
@@ -208,16 +209,52 @@ func (r *Round) Gather(io []byte, yOff, cu int, y []float32) {
 
 func shim(col int) npuseq.Tile { return npuseq.Tile{Col: uint32(col)} }
 
+// WriteYXHeader writes at io[at:] the OP_YX header of r chained after first (the engine's
+// yx_header): no x; each core sums first's splits from the y units that follow the header and
+// makes its x as bf16(silu(v)) (glu false, rows first.N) or bf16(silu(v[:N/2]) v[N/2:]) (glu).
+func (r *Round) WriteYXHeader(io []byte, at int, first *Round, glu bool) {
+	h := io[at : at+Unit]
+	clear(h)
+	w0 := uint32(opYX)
+	if r.Packed {
+		w0 |= packed
+	}
+	g := uint32(0)
+	if glu {
+		g = 1
+	}
+	for i, w := range []uint32{w0, uint32(r.G), uint32(r.NC), uint32(r.NB), uint32(first.S), uint32(first.G),
+		uint32(first.NB), uint32(first.YBytes()), uint32(first.N), g} {
+		binary.LittleEndian.PutUint32(h[4*i:], w)
+	}
+}
+
+// YBytes is the round's y units' bytes (16 channels).
+func (r *Round) YBytes() int { return Channels * r.G * YUnit * 4 }
+
 // Seq appends the round's commands (the engine's seq_round, unchained): io is run argument 0
 // (headers at hdr, y at yOff), the weights argument 1; then waits for every channel's y.
-func (r *Round) Seq(s *npuseq.Seq, hdr, yOff int) {
+func (r *Round) Seq(s *npuseq.Seq, hdr, yOff int) { r.seq(s, hdr, yOff, 0, 0) }
+
+// SeqChained appends r chained after the round whose y is at io[yh:] (yx units of it): each
+// channel's header is the one unit at yxHdr (WriteYXHeader's), then those y units.
+func (r *Round) SeqChained(s *npuseq.Seq, yxHdr, yh, yx, yOff int) { r.seq(s, yxHdr, yOff, yx, yh) }
+
+func (r *Round) seq(s *npuseq.Seq, hdr, yOff, yx, yh int) {
 	for c := 0; c < Channels; c++ {
 		col, rr := c%8, uint32(c/8)
 		sp := c / r.CPS
 		s.Memcpy(4, 0, npuseq.S2MM, shim(col), 8+rr, rr, [4]uint32{0, 0, 0, uint32(yOff/4 + c*r.G*YUnit)},
 			[4]uint32{1, 1, 1, uint32(r.G * YUnit)}, [4]uint32{0, 0, 0, 1}, -1, 0, false, npuseq.NormalCache, 15, true)
-		s.Memcpy(1, 0, npuseq.MM2S, shim(col), 2*rr, rr, [4]uint32{0, 0, 0, uint32(hdr + sp*r.XU*Unit)},
-			[4]uint32{1, 1, 1, uint32(r.XU * Unit)}, [4]uint32{0, 0, 0, 1}, -1, 0, false, npuseq.NormalCache, 15, true)
+		if yx > 0 {
+			s.Memcpy(1, 0, npuseq.MM2S, shim(col), 2*rr, rr, [4]uint32{0, 0, 0, uint32(hdr)},
+				[4]uint32{1, 1, 1, Unit}, [4]uint32{0, 0, 0, 1}, -1, 0, false, npuseq.NormalCache, 15, true)
+			s.Memcpy(1, 0, npuseq.MM2S, shim(col), 4+rr, rr, [4]uint32{0, 0, 0, uint32(yh)},
+				[4]uint32{1, 1, 1, uint32(yx * Unit)}, [4]uint32{0, 0, 0, 1}, -1, 0, false, npuseq.NormalCache, 15, true)
+		} else {
+			s.Memcpy(1, 0, npuseq.MM2S, shim(col), 2*rr, rr, [4]uint32{0, 0, 0, uint32(hdr + sp*r.XU*Unit)},
+				[4]uint32{1, 1, 1, uint32(r.XU * Unit)}, [4]uint32{0, 0, 0, 1}, -1, 0, false, npuseq.NormalCache, 15, true)
+		}
 		off := uint32(r.WOff + c*r.WCh)
 		if !r.Packed {
 			s.Memcpy(1, 1, npuseq.MM2S, shim(col), 2*rr+1, rr, [4]uint32{0, 0, 0, off},
