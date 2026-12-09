@@ -528,3 +528,91 @@ AMD takes about 1 min 45 s at 1024², an M3 about 2 min.
 
 - 6 of the DiT's 9 programs held, the others loaded each step (`QNNHeldGroups`): fewer loads a step
 - Edits (on no chip yet), `qnn-ARCH` packages
+
+## 17. Qwen4-35B-A3B (2026-12-09)
+
+The programs split at the attention and at the experts (`qwen4`'s `paged.go`, [llm-qwen.md](llm-qwen.md)) run on the HTP, the experts on the CPU (`internal/lowbit`'s 2 and 3 bits, models.yaml's `experts`), the attention and the indexer on the host. The parts are int8 with 16 bit activations (model-recipes.yaml `qualcomm.convert`). A program of 1 token and a prompt program of 128, 51 parts each.
+
+### Fixed for the HTP
+
+- **The decay's exp gave Inf**: the Gated DeltaNet's decay exp(G), G of layer 1 down to -112.9 on a token, came out Inf in a head instead of 0; the state Inf and NaN, the answer a run of unrelated tokens. Section 3's `exp`, well before -1e4. Qwen4 is in `qnnlower.ExpFloor` now; after it the 51 parts of the 1-token program are within 1.6 % of the CPU (`TestPartsAgainstCPU`, `step_valid` 1)
+- **The prompt program crashed the compile**: a block's output added to the 4 streams with their weights (4 copies of it concatenated, (1, s, 4, d), times the weights (1, s, 4, 1)) after a linear crashes HNRD 2.41's `QnnGraph_finalize` at 128 rows (an access violation; not at 1 row). Built as a broadcast instead, (1, s, 1, d) times (1, s, 4, 1), no copies (`qnnlower.StreamsBroadcast`, `findStreamCopies`). `TestStreamsInject`: copies, rows (the streams as rows) and tile crash, broadcast alone compiles
+- **RMS norms of small heads**: an RMS norm after a transpose is wrong for heads of 4 and 32 over several rows (relative errors 0.7 to 30), right for 128 (this model's 32 of 128) at 1 to 32 rows (`TestHeadNormAfterTranspose`). The small synthetic model is checked with heads of 128 (`qwen4.TestQNNPaged`: 0.9 % up to the dense context, within 10 % past it where the indexer's groups change, every next token the same)
+- Two fp16 programs do not load together (the weights not mapped, the driver's compiler crashing); int8 ones do
+
+### Calibration
+
+- The calibration on the CPU (`calib.MeasureRouted`) passes a part's named outputs (`hc_res_N`...) to the later parts and adds the n-gram rows to a token's row
+- The interpreter keeps a run part's weights as float32: 21 GB of the process for the 51 parts, more than a 32 GB machine has beside the experts. A model whose weights as float32 are over a quarter of the memory has each part opened for its run and closed (`cpuProgramReopened`): 8.9 GB, 7 min 22 s, the same values
+- The experts are placed by the memory as a run's (not wired, Windows read the 17 GB a page fault at a time, over and over)
+
+### Speed and precision (Snapdragon X2 Plus 32 GB, warm)
+
+| parts, experts | KL against fp16 (English / Go / Japanese) | top-1 | prompt | generation |
+|---|---|---|---|---|
+| fp16, 3 bit (the 1-token program alone) | — | — | 1.3 tokens/s | 4.7 tokens/s |
+| **int8 (calibrated), 3 bit** | 0.029 / 0.005 / 0.027 | 94–97 % | 80 tokens/s (1457 tokens in 18.3 s; 128 rows. 68 tokens/s with the 32 rows of now) | 6.3–7.7 tokens/s |
+| int8, 2 bit, KV int4 (the 16 GB setting, on the 32 GB machine) | not measured | — | — | 6.8 tokens/s |
+| int8, MXFP4 (`--memory 48`) | — | — | — | 4.2 tokens/s |
+| int4 (a scale a row, not calibrated), 3 bit | 2.64 / 0.37 / 2.62 | 44–85 % | 68 tokens/s | 10.0–10.7 tokens/s |
+
+- KL by `chain`'s `TestQNNKL` (3 texts of 128 tokens, with the n-gram rows). int4 is not usable; int8 is taken
+- A step of 136 ms (int8, 3 bit; `BONSAIAI_PROFILE`, `BONSAIAI_DEV=timing,moe.time`): the 51 parts on the NPU about 73 ms (a Gated DeltaNet layer's 1.4 to 2.5 ms, its state of 1 MB in and out; an attention layer's 0.5 to 1 ms, the head 4.8 ms), the experts of 40 layers about 53 ms (1.32 ms a layer), the host's attention of 10 layers about 15 ms
+- MXFP4 experts take 2.85 ms a layer, slower than 3 bits: 32 GB stays on 3 bits, as models.yaml has it
+- The first compile is about 32 min for the two programs (29 of them the 128-row one; 5 min with 32 rows, about 8 in all); compiled, they load in 20 to 30 s
+- The same model: 5.8 to 7 tokens/s on AMD, 9.1 on an M1
+
+### 16 GB (16 GB locked on the 32 GB machine, 2026-12-09)
+
+A process holding 16 GB with `VirtualLock` beside the run, the experts placed as on a machine of 15.6 GB (`BONSAIAI_DEV=moe.physical=15.6`, `BONSAIAI_MEMORY=16`); the other applications and Windows at about 5.7 GB.
+
+| programs | result |
+|---|---|
+| two (1 token and 128 tokens a call) | 0.2 to 0.3 GB left free while the second loaded (twice with 16 GB locked, once with 14: there the second took 5 min 55 s to load). The machine went down after each, but its lid's action had gone back to sleep, and the move to sleep may be why (bug check 0x19C is the power transitions' watchdog). No run reached an answer |
+| one (the one that generates reads the prompts) | runs: warm, 3.6 tokens/s, a prompt of 31 tokens in 8.7 s; just after a restart 1.6 to 2.5 tokens/s. 0.5 GB free at the least |
+
+- 16 GB has no room for the second: the recipe's `prefill_from: 24` gives machines under 24 GB one program unless told (`chat.PrefillFor`)
+- Of a step's 257 ms the experts take 4.33 ms a layer (1.3 on 32 GB): 3.8 GB wired (75 % of the runs), the others not fitting the page cache and read from the disk
+- Prompts a token a call, so long ones are slow (about 5 min for 1000 tokens). Not yet: one program of 8 tokens a call (PLaMo 3 Translate 8B's form), the two programs sharing their weights
+
+### What the programs hold (2026-12-09)
+
+What the HTP holds is no process's (the driver's shared memory): measured as the system's commit charge (nothing locked, the experts not wired, `moe.wire=0`).
+
+| loaded | compiled size | commit charge grew by |
+|---|---|---|
+| the 1-token program (51 parts) | 2.30 GiB | about 3.4 GB |
+| the prompt program (51 parts; its head the 1-token one's) | 1.92 GiB | about 6.6 GB (the same at 128 rows and at 32) |
+| both | | 10.3 GB: every process's private bytes 1.0 GB of it, the nonpaged pool 2.2 GB |
+
+- A part (a context) takes about 33 MiB besides what it holds (`TestPartsMemory`: 49 MiB for a binary of 17.5, 81 for 47, 107 for 71): about 3.6 GiB for the 102 parts and the attention programs
+- The other 3 GB or so come with the second program taking a second process domain (PD) of the HTP. Parts loaded and kept in one test process (`TestPartsMemory`'s `_KEEP`): the prompt program's 50 parts alone +4.1 GiB, the 1-token program's 50 alone +3.1, both, 100 parts, +9.2. The first 50 go into PD 0; then PD 0 turns parts away 45 times (err 1002 and 5005), they go into the next PD, and from there each part adds about 85 MiB. Not the shared memory (the same with `qnn.shared=0`) nor the room held for the KV (the same with `qnn.reserve=0`)
+- The prompt's rows do not matter: 32 rows hold the same. They read 1457 tokens in 21 to 22 s (128 rows: 18.3 s) and compile first in 5 min (128: 29 min): the recipe's `prompt_rows: 32` now
+- Not yet: several graphs in a context (less of the fixed part), the prompt program's other 2.5 GB
+
+### Faster generation (2026-12-09, from the ideas of [amd-flm.md](amd-flm.md))
+
+| change | one program (the 16 GB form) | two programs | energy a token |
+|---|---|---|---|
+| before | 8 to 10 tokens/s (12 on some runs) | 6 to 9 | |
+| **the attention programs loaded before the parts** (`chain`'s `loadAttnSet`, the HTP alone; `BONSAIAI_DEV=chain.attnfirst=off` for the order before) | **12.1 to 13.6** | 8.5 to 9.8 | 1.22 to 1.29 J (system) |
+| also the experts' CPU workers kept awake (`mxfp4.spin=300,mxfp4.workers=4`) | 16.1 to 16.3 | 11.7 to 11.9 | 2.07 to 2.10 J, the CPU about 15 W |
+| **`bonsaiai-chat --boost`** (the setting `boost: on`): the NPU in burst (`PowerPerformance`), the workers waiting 300 µs (`chat.Config.Boost`, `mxfp4.SetSpin`) | **18.4 to 18.5** | | 1.85 to 1.96 J (1.32 J by default) |
+
+- Why: the HTP puts a context in the first of its process domains with room. The attention programs loaded after the 51 parts (generation calls the 512-key `attn512-single2` 10 times a token) went into the next one, and each call crossed into it and back: 2.4 to 4.8 ms a call (0.2 in the same domain). Which domain they took went by the room at the load: runs split into 8 and 12 tokens/s
+- Kept awake, the workers take a layer's experts in 0.26 ms, not 0.88, and the whole step shrinks (the CPU's work between the NPU's calls too). 100 µs of waiting does as well as 5 ms; the energy is 65 % more a token. Not the default: `--boost` chooses it. The default vote already polls the RPC (section 6)
+- The CPU's kernels are not slow: a 3-bit 1024 × 2048 product 76 µs on a thread, MXFP4 47 (`internal/lowbit`'s `BenchmarkRows`). Generation's 1.3 ms a layer was mostly the workers waking (median 0.52 ms, mean 1.48, p90 4.3). MXFP4's experts were slower (`--memory 48`) because 17 GB did not all wire
+- The prompt's experts already run several chunks together on the CPU (`decode`'s waves, `chain`'s `runMany`, `moe.pipe`): 0.17 ms a token a layer, the same with `moe.pipe` 4 and 16; about 10 s of the CPU's for 1457 tokens, but behind the NPU's (`moe.pipe`)
+- A kernel of many rows for the low-bit formats: the rows decoded once into int8 (k times the level) and a scale a block of 32 (`lowbit`'s `DecodeI8`, NEON), multiplied with 8 vectors at a time by SMMLA (`mxfp4.RowsI8`, `mmI8NEON`), where a layer's expert takes 6 vectors or more (`experts`' `runJobsI8`; `BONSAIAI_DEV=moe.i8mm=off` for `Rows4` as before). 16 vectors: Q3 585 → 250 µs, Q2 523 → 230 (`BenchmarkRows16`). Qwen4's prompts are not faster for it: 1457 tokens 20.7 → 19.7 s. The NPU's parts bound them (265 of a 32-row step's 280 ms, about 13 s over 46 steps), the experts running behind them. It counts where the experts come forward (a prompt program of 128 rows, faster NPU parts)
+- The prompt's NPU time (10.9 s for 1457 tokens) is about 9 s of Gated DeltaNet layers' parts, 30 layers × 46 calls × about 6.5 ms. The delta rule over one chunk of 32 rows, its triangular system solved by doubling (9 products in turn, not 28), took a part of the real shape 5.37 → 4.98 ms (−7 %, about 0.5 s in all): not taken, the time spread over some 210 operations and the state's 1 MB in and out. Programs of more rows do more: 128 rows read 1457 tokens in 18.3 s (32 rows 21), holding the same memory. 32 rows are for the first compile on the machine (29 min against 5); a package compiled offline by QAIRT does better with 128
+- The prompt's CPU side (2026-12-09): the 21 s of 1457 tokens were about 12.6 s of NPU steps and about 8.5 s of the CPU's not overlapping them. The engine's CPU profile (`BONSAIAI_DEV=engine.pprof=FILE`) showed two things:
+  - the n-gram rows were computed a token after another (`chat`'s `rows`): 16 rows a token read at random from the 10.9 GB table, each disk read waited for in turn (8.8 s that looked like `mxfp4.Dequantize`). Now 32 tokens at once (`ctxRowsAtOnce`; `llm.ContextRows` may run in several goroutines)
+  - the SMMLA path (`runJobsI8`) ran only when every expert of a call had 6 vectors or more: now expert by expert
+  - 21 → 14.6 to 15.6 s (about 95 tokens/s); 14.8 s with `moe.pipe=16`, 17.7 without SMMLA. What is left is nearly all the NPU's steps
+- MTP drafts not yet: Go's Qwen4 has no MTP layer, and the derived checkpoint drops `mtp.`. On AMD 5.8 → 6.9 tokens/s
+
+### Not yet
+
+- A measurement on a real 16 GB machine (above: 16 GB locked on the 32 GB one)
+- `qnn-ARCH` packages (no version), the rest of a step (the experts' 1.3 ms a layer, the Gated DeltaNet layers' parts)
+- The download ahead takes no bf16 release (117 GB) for a model converted from a derived checkpoint (`chat.FetchConvertInputs`)

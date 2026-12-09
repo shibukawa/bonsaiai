@@ -19,6 +19,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	devenv "github.com/shibukawa/bonsaiai/internal/dev"
 	"os"
 	"slices"
 	"strconv"
@@ -230,11 +231,22 @@ func open(ctx context.Context, dev *bonsaiai.Device, man *llm.Manifest, shared m
 	}
 	c := &Chain{dev: dev, gr: gr, tiers: man.Tiered(), sharing: shared != nil, units: units, borrow: o.borrow}
 	c.meta, _ = llm.ReadMeta(man) // conversions from before the metadata have none
+	// On the HTP the attention programs load before the parts: a context goes into the first of
+	// the NPU's process domains with room, and the attention programs loaded after Qwen4-35B-A3B's
+	// 51 parts went into another, which a call then crossed into and back (about 3 ms a crossing:
+	// 10 attention calls a token 24 to 48 ms, 1.8 ms when they had landed beside the parts)
+	var pre *attnSet
+	if man.Paged > 0 && dev.Info().Backend == "qnn" && !devenv.IsOff("chain.attnfirst") {
+		if pre, err = loadAttnSet(ctx, c, man); err != nil {
+			return nil, err
+		}
+	}
 	if c.cur, err = c.load(ctx, c.tiers[0].Parts, shared); err != nil {
+		pre.close()
 		return nil, err
 	}
 	if man.Paged > 0 {
-		if err := c.cur.loadPaged(ctx, c, man); err != nil {
+		if err := c.cur.loadPaged(ctx, c, man, pre); err != nil {
 			c.cur.close()
 			return nil, err
 		}
@@ -284,7 +296,86 @@ func (t *tier) loadExperts(ctx context.Context, c *Chain, man *llm.Manifest, sha
 
 // loadPaged loads the attention program of a model split at its attention and groups the parts
 // into the stages between the attention layers: a stage ends with a part that outputs attn_q_N.
-func (t *tier) loadPaged(ctx context.Context, c *Chain, man *llm.Manifest) error {
+// attnSet is the attention programs of a model split at its attention, loaded (loadAttnSet):
+// the one over the manifest's chunks, those over shorter chunks, and the mass program.
+type attnSet struct {
+	attn    *attention
+	smaller []*attention
+	mass    *mass
+}
+
+func (a *attnSet) close() {
+	if a == nil {
+		return
+	}
+	if a.attn != nil {
+		if a.attn.mass == nil && a.mass != nil {
+			a.mass.close()
+		}
+		a.attn.close()
+	} else if a.mass != nil {
+		a.mass.close()
+	}
+	for _, s := range a.smaller {
+		s.close()
+	}
+}
+
+// loadAttnSet loads the attention programs of man (loadPaged's).
+func loadAttnSet(ctx context.Context, c *Chain, man *llm.Manifest) (*attnSet, error) {
+	if man.Attention == nil {
+		return nil, fmt.Errorf("chain: a model split at its attention needs its attention program")
+	}
+	set := &attnSet{}
+	a, err := loadAttention(ctx, c, man.Attention.Path)
+	if a != nil {
+		set.attn = a
+	}
+	if err != nil {
+		set.close()
+		return nil, err
+	}
+	smaller := man.Smaller
+	if llm.HasSinks(man) {
+		// the shorter chunks' programs in the model's form, which give the maximum and sum of
+		// exps the session adds the heads' sinks with (llm.SinkSmallerExt); the form for a chunk
+		// holding the whole sequence (paged.Single) gives neither (m 0, l 1)
+		sm, err := llm.ReadSinkSmaller(man.Attention.Path)
+		if err != nil {
+			set.close()
+			return nil, err
+		}
+		smaller = sm
+	}
+	for _, r := range smaller {
+		// a shorter chunk's program the NPU does not take all of is left out: the host's
+		// cache stays in the next chunk that has one (decode.Program.Smaller)
+		sa, err := loadAttention(ctx, c, r.Path)
+		if err == nil && !sa.placement.OnNPU() {
+			err = fmt.Errorf("not all on the NPU")
+		}
+		if err != nil {
+			if sa != nil {
+				sa.close()
+			}
+			// told: a long prompt then runs over the longer chunks (the HTP's process domain full
+			// at the load: gpt-oss-20b's shorter chunks' programs did not map)
+			fmt.Fprintf(os.Stderr, "chain: the attention over chunks of %d left out: %v\n", r.Chunk(), err)
+			continue
+		}
+		sa.chunk = r.Chunk()
+		set.smaller = append(set.smaller, sa)
+	}
+	if man.Mass != nil {
+		if set.mass, err = loadMass(ctx, c, man.Mass.Path); err != nil {
+			set.close()
+			return nil, err
+		}
+	}
+	return set, nil
+}
+
+func (t *tier) loadPaged(ctx context.Context, c *Chain, man *llm.Manifest, pre *attnSet) error {
 	if man.Attention == nil || man.Cache <= 0 || len(man.Tiers) > 0 {
 		return fmt.Errorf("chain: a model split at its attention needs its attention program and one cache length")
 	}
@@ -314,52 +405,19 @@ func (t *tier) loadPaged(ctx context.Context, c *Chain, man *llm.Manifest) error
 		}
 		t.stages = append(t.stages, cur)
 	}
-	a, err := loadAttention(ctx, c, man.Attention.Path)
-	if a != nil {
-		t.attn = a
-	}
-	if err != nil {
-		return err
-	}
-	smaller := man.Smaller
-	if llm.HasSinks(man) {
-		// the shorter chunks' programs in the model's form, which give the maximum and sum of
-		// exps the session adds the heads' sinks with (llm.SinkSmallerExt); the form for a chunk
-		// holding the whole sequence (paged.Single) gives neither (m 0, l 1)
-		sm, err := llm.ReadSinkSmaller(man.Attention.Path)
-		if err != nil {
+	set := pre
+	if set == nil {
+		var err error
+		if set, err = loadAttnSet(ctx, c, man); err != nil {
 			return err
 		}
-		smaller = sm
 	}
-	for _, r := range smaller {
-		// a shorter chunk's program the NPU does not take all of is left out: the host's
-		// cache stays in the next chunk that has one (decode.Program.Smaller)
-		sa, err := loadAttention(ctx, c, r.Path)
-		if err == nil && !sa.placement.OnNPU() {
-			err = fmt.Errorf("not all on the NPU")
-		}
-		if err != nil {
-			if sa != nil {
-				sa.close()
-			}
-			// told: a long prompt then runs over the longer chunks (the HTP's process domain full
-			// at the load: gpt-oss-20b's shorter chunks' programs did not map)
-			fmt.Fprintf(os.Stderr, "chain: the attention over chunks of %d left out: %v\n", r.Chunk(), err)
-			continue
-		}
-		sa.chunk = r.Chunk()
-		t.smaller = append(t.smaller, sa)
-	}
-	family := append([]*attention{a}, t.smaller...)
+	t.attn, t.smaller = set.attn, set.smaller
+	family := append([]*attention{t.attn}, t.smaller...)
 	for _, f := range family {
 		f.family = family
 	}
-	if man.Mass != nil {
-		if a.mass, err = loadMass(ctx, c, man.Mass.Path); err != nil {
-			return err
-		}
-	}
+	t.attn.mass = set.mass
 	return nil
 }
 

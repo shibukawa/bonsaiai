@@ -736,6 +736,28 @@ models:
       extra: *lm-extra
     intel:
       convert: {format: int8}
+    qualcomm:
+      # split at its experts and at its attention (the host attends, its indexer choosing the
+      # keys past 2051 tokens): the parts on the HTP's integer path (int8 weights, 16 bit
+      # activations; the routers, the shared expert's gate and the streams' injection in fp16 by
+      # the program), their ranges measured on the CPU with the experts between and the n-gram
+      # rows after each token (calib.MeasureRouted); the experts on the CPU as models.yaml's
+      # experts give them by memory (2 bit on 16 GB, 3 bit from 24, MXFP4 from 48). int4 a row,
+      # not calibrated, was 2.6 of KL from fp16 (docs/design/qualcomm.md 17). No version: its packages
+      # are not made yet.
+      # prefill_from: the program that reads prompts only on machines of 24 GB or more
+      # (chat.PrefillFor). The HTP holds each program apart (the one of 1 token 3.4 GB of the
+      # system's commit, the prompts' 6.6): with 16 GB of the 32 locked the two left Windows 0.2
+      # to 0.3 GB; the one program ran (3.6 tokens/s).
+      # prompt_rows: 32 rows a call, not 128. With 128 the two programs' contexts (5.67 GiB
+      # compiled offline) went over two of the HTP's process domains: the load was turned away
+      # 395 times (11 min) and the parts spread over three domains, each call crossing (1
+      # token/s). 32 rows (4.2 GiB) read 1457 tokens in about 15 s, compile in 5 min, not 29
+      convert: {format: int8, prefill_from: 24, prompt_rows: 32}
+      # 1: the first packages (qnn-v73, qnn-v81: the programs of 1 and 128 tokens a call on 24 GB
+      # and more, of 1 below; the experts and the n-gram table from their own entries, qnnMoE)
+      # 2: the prompt's program of 32 rows (prompt_rows), the 128 of version 1 too large
+      version: 2
   plamo-3-translate-8b:
     qualcomm:
       # the HTP's integer path (2026-12-05); 225 linears calibrated in 1 h 7 min on the CPU. One
@@ -1131,7 +1153,7 @@ models:
       # the text encoder's experts run on the CPU from the derived checkpoint in the export
       # (internal/llm/experts' host); the derive, the programs and the host's weights are
       # internal/imagegen/ming's (not its AMD runtime: amd.go, ming.go, vision.go)
-      code: [internal/imagegen/ming, "!internal/imagegen/ming/tokenize.go", internal/imagegen/ming/mil, internal/imagegen/anima/mil, internal/imagegen/milpart, internal/imagegen/milweights, internal/mxfp4, "!internal/mxfp4/matvec.go", "!internal/mxfp4/i8mm_windows.go", "!internal/imagegen/ming/pipeline.go", "!internal/imagegen/ming/encoder.go", "!internal/imagegen/ming/model.go", "!internal/imagegen/ming/timeembed.go", "!internal/imagegen/ming/preprocess.go", "!internal/imagegen/ming/amd.go", "!internal/imagegen/ming/ming.go", "!internal/imagegen/ming/vision.go", "!internal/imagegen/ming/qnn.go"]
+      code: [internal/imagegen/ming, "!internal/imagegen/ming/tokenize.go", internal/imagegen/ming/mil, internal/imagegen/anima/mil, internal/imagegen/milpart, internal/imagegen/milweights, internal/mxfp4, "!internal/mxfp4/matvec.go", "!internal/mxfp4/int8rows.go", "!internal/mxfp4/int8rows_arm64.go", "!internal/mxfp4/int8rows_other.go", "!internal/mxfp4/i8mm_windows.go", "!internal/imagegen/ming/pipeline.go", "!internal/imagegen/ming/encoder.go", "!internal/imagegen/ming/model.go", "!internal/imagegen/ming/timeembed.go", "!internal/imagegen/ming/preprocess.go", "!internal/imagegen/ming/amd.go", "!internal/imagegen/ming/ming.go", "!internal/imagegen/ming/vision.go", "!internal/imagegen/ming/qnn.go"]
     # Qualcomm's Hexagon NPU (converted on the machine, ming.ConvertQNN): Core ML packages that
     # qnnlower lowers as they load, a program each of Apple's functions; Ling's experts on the CPU
     # (the derived MXFP4, as on Apple's)

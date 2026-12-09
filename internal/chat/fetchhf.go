@@ -98,6 +98,24 @@ var errNotFound = errors.New("not in the repository")
 // NotFound reports whether err is Fetch's for a file the repository does not have.
 func NotFound(err error) bool { return errors.Is(err, errNotFound) }
 
+// FetchConvertInputs puts here ahead what a conversion of repo's chat model reads (the role's
+// FetchInputs, while another model compiles): the checkpoint (FetchWeights), but nothing for a
+// model converted from a checkpoint derived from its release (llm.HostDerived: Qwen4-35B-A3B,
+// whose release is 117 GB of bf16 the conversion does not read): Prepare takes the derived one.
+func FetchConvertInputs(ctx context.Context, repo string, log io.Writer) error {
+	config, err := fetch(ctx, repo, "config.json", log)
+	if err != nil {
+		return err
+	}
+	if _, model, err := llm.LoadConfig(config, ""); err == nil {
+		if _, derived := model.(llm.HostDerived); derived {
+			return nil
+		}
+	}
+	_, err = FetchWeights(ctx, repo, log)
+	return err
+}
+
 // FetchWeights puts the checkpoint of repo here (RepoDir): model.safetensors, or when the
 // repository has it in several files (Qwen3.5-4B), its index model.safetensors.index.json and the
 // files it names. It returns the path of model.safetensors, by which llm.OpenWeights opens either.

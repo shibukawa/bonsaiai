@@ -90,6 +90,15 @@ func TestQNNKL(t *testing.T) {
 	}
 	defer dev.Close()
 	cached := mdl.(llm.Cached)
+	// the inputs a model computes from the tokens before as well (Qwen4's n-gram rows), their
+	// table beside the checkpoint
+	var ctxRows llm.ContextRows
+	if ci, ok := mdl.(llm.ContextInputs); ok {
+		if ctxRows, err = ci.OpenContextRows(dir); err != nil {
+			t.Fatal(err)
+		}
+		defer ctxRows.Close()
+	}
 	// logits of every token of every text, by conversion
 	logits := func(p decode.Program) [][][]float32 {
 		var out [][][]float32
@@ -99,10 +108,13 @@ func TestQNNKL(t *testing.T) {
 				t.Fatal(err)
 			}
 			var ls [][]float32
-			for _, id := range ids {
+			for j, id := range ids {
 				r, err := llm.TokenRow(w, mdl, id)
 				if err != nil {
 					t.Fatal(err)
+				}
+				if ctxRows != nil {
+					r = ctxRows.Row(r, ids[:j+1])
 				}
 				l, err := s.Step([][]float32{r})
 				if err != nil {
