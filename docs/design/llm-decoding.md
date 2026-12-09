@@ -269,6 +269,23 @@ At 400 tokens the mean goes 38.0 → 53.1 (Japanese 0 37.9 → 34.5, 1 37.7 → 
   the same 885 / 917, Gemma 4 candidate logits cosine 0.99993 and 226 / 280 (when ported). Where an
   output parts from q1, the top two logits are one fp16 step apart (0.000-0.016), and the prompt's
   drafts and q8 without drafts part at the same places (the rows run together change the rounding)
+- Other conditions (the same machine; the prompt's drafts alone → the drafter; means of the 6
+  prompts, tokens/s; 2026-12-10; `BONSAIAI_TEST_DRAFTER_THINK`, `_TEMP`, `_LONG`, `_MEMORY`):
+
+  | Condition | LFM3-1.7B | Gemma 4 E2B |
+  |---|---|---|
+  | thinking (a budget of 1024), 400 tokens | 54.4 → **69.0** | 37.9 → **53.2** |
+  | temperature 0.7 (top-p 0.95, repetition 1.05, the same seed a prompt), 150 tokens | 50.3 → **57.8** | 33.8 → **52.5** |
+  | 300 tokens after a prompt of 6020 tokens of the docs | 45.0 → 43.0 | 32.1 → **36.0** |
+  | an 8 GB machine's form (`m.On(8)`), 150 tokens | 46.0 → **60.6** | 35.3 → **53.0** |
+
+  With thinking the gate holds the drafter back on no prompt, Japanese ones too, and it beats the
+  prompt's drafts (Gemma 4's Japanese 0 36.8 → 48.0: the thinking is written in English). At
+  temperature 0.7 LFM3's gain about halves (fewer drafts match), Gemma 4's is as greedy. After 6020
+  tokens Gemma 4's drafter goes past its window of 2048 at 1.69 tokens a check, the prompt read as
+  fast (1.24-1.29 s); LFM3's gate holds it back there, 4 % short. On the Neural Engine LFM3 holds
+  2.60 → 2.84-2.85 GiB (the 8 GB form 1.32 → 1.59 GiB, no tier), Gemma 4 1.64 → 2.10-2.12 GiB (its
+  8 GB form the same). Not measured on chips other than the M3, nor on a machine of 8 GB
 - How the gate came about: the first form, against no drafts (q1), lost to the prompt's drafts on
   LFM3's Japanese 0 (55.5 against 63.1). Counting the catching-up calls in the drafter's cost held it
   back on English too (69.4 → 50.0). Carrying the means from trial to trial kept it held back after a

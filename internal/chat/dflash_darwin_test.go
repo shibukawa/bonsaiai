@@ -50,7 +50,8 @@ var drafterPrompts = []string{
 // _SOURCE_1) the sources (the test binary reaches none of its shell's), _HF=1 Hugging Face after
 // them (the drafter's repository), _CHIP the chip it runs as (M3; none: no pinned exports, the
 // build path), _TOKENS the tokens a prompt (150), _LONG a prompt of that many tokens of the docs
-// after the others.
+// after the others, _THINK=1 with thinking (a budget of 1024), _TEMP a temperature (top-p 0.95,
+// repetition 1.05, a seed a prompt), _MEMORY the machine's memory in GB it runs as (16).
 func TestBlockDrafter(t *testing.T) {
 	name := os.Getenv("BONSAIAI_TEST_DRAFTER")
 	if name == "" {
@@ -70,7 +71,10 @@ func TestBlockDrafter(t *testing.T) {
 	if !ok {
 		t.Fatalf("no %s", name)
 	}
-	m = m.On(16)
+	gb, _ := strconv.Atoi(cmp.Or(os.Getenv("BONSAIAI_TEST_DRAFTER_MEMORY"), "16"))
+	m = m.On(gb)
+	think := os.Getenv("BONSAIAI_TEST_DRAFTER_THINK") == "1"
+	temp, _ := strconv.ParseFloat(os.Getenv("BONSAIAI_TEST_DRAFTER_TEMP"), 64)
 	dev := os.Getenv("BONSAIAI_DEV")
 	with := func(v string) string { return strings.Trim(dev+","+v, ",") }
 	ref := map[int][]int32{} // the first mode's tokens by prompt
@@ -115,11 +119,18 @@ func TestBlockDrafter(t *testing.T) {
 				e.drafter = LookupDraft
 			}
 		}
+		// the prompt's tokens and the thinking limit of a request for it (none without thinking)
+		var inside bool
 		encode := func(p string) []int32 {
-			prompt, _, err := e.Template.Render([]Message{{Role: "user", Content: Content{Text: p}}}, nil, Options{NoThink: true, Effort: "off"})
+			o := Options{NoThink: true, Effort: "off"}
+			if think {
+				o = Options{}
+			}
+			prompt, in, err := e.Template.Render([]Message{{Role: "user", Content: Content{Text: p}}}, nil, o)
 			if err != nil {
 				t.Fatal(err)
 			}
+			inside = in
 			return e.Tok.Encode(prompt)
 		}
 		prompts := drafterPrompts
@@ -142,7 +153,15 @@ func TestBlockDrafter(t *testing.T) {
 				ds0 = e.dflash.stats
 			}
 			var gen []int32
-			st, err := e.Generate(ctx, Request{Prompt: encode(p), MaxTokens: n, Sampling: Sampling{Temperature: 0, Repetition: 1}}, func(g []int32) (bool, error) {
+			req := Request{Prompt: encode(p), MaxTokens: n, Sampling: Sampling{Temperature: 0, Repetition: 1}}
+			if temp > 0 {
+				// the same seed a prompt in every mode: what differs is the drafts, not the dice
+				req.Sampling, req.Seed = Sampling{Temperature: temp, TopP: 0.95, Repetition: 1.05}, uint64(i+2)
+			}
+			if think {
+				req.Think = e.ThinkLimit(1024, inside, false)
+			}
+			st, err := e.Generate(ctx, req, func(g []int32) (bool, error) {
 				gen = slices.Clone(g)
 				return false, nil
 			})
