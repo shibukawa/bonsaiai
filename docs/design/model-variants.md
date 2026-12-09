@@ -295,8 +295,12 @@ reads from the files as released". They go on the mechanism of Qwen4's `DeriveMX
   gpt-oss every derived model that rewrites weights (those with the refusals taken out, among
   others) has this shape: besides the 11 that say `quant_method ""`, some keep the MXFP4 config
   over bf16 weights (`ArliAI/gpt-oss-20b-Derestricted`, `wangzhang/gpt-oss-20b-abliterated`: 9
-  safetensors, 41.8 GB). The 4 bits packed again are not the values of the original MXFP4, so
-  the accuracy is not the base's (`models try` measures it)
+  safetensors, 41.8 GB). Packed expert by expert: one whose bf16 values are those of the base's
+  MXFP4 unpacked takes the base's codes and exponents as they are (weights only unpacked go back
+  to what they were). Only the others are rounded to 4 bits again, and how many they were is
+  written in `bonsaiai_derived` and in the entry. Those are not at the base's accuracy (`models
+  try` measures it). Which of the experts a derived model that rewrites weights really changes
+  has not been looked at yet (it takes reading the 41.8 GB)
 
 ## 7. What is not taken
 

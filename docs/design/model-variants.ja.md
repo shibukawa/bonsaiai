@@ -212,7 +212,7 @@ GGUF の展開とアダプターの足し込みは、どちらも「元のファ
 - config.json に `bonsaiai_derived: {kind, from, files, version}` を足す。変換したものの `build.json` がこれを写すので、何から作ったかが書き出しに残る
 - Go の変換は `llm.Weights` を重ねて直接読んでもよいが、AMD の書き出しはフォルダを読むので、どの対象もこのフォルダを読むことにする (同じ重みから作ったと言える)
 - 取得元には置かない (元のファイルから作り直せる)。ベースと同じ大きさ (3.5 から 10 GB) なので、この機械の対象の変換ができたら消し、次に要るとき (レシピの版が上がった、ほかの対象を作る) に作り直す。`models verify` は派生を作ってから `llm.Inventory` にかける
-- 専門家を bf16 で保存し直した MoE の派生も同じ段で受ける (`KIND` は `mxfp4`): 専門家を MXFP4 に詰め直す (`bonsaiai-dev mxfp4` が Qwen4 にしていること)。gpt-oss では、重みを書き換える派生 (拒否を外したものなど) がみなこの形になる: `quant_method ""` と書いた 11 件のほかに、config は MXFP4 のままで中身が bf16 のもの (`ArliAI/gpt-oss-20b-Derestricted`、`wangzhang/gpt-oss-20b-abliterated`: safetensors 9 個で 41.8 GB) がある。詰め直した 4 ビットは元の MXFP4 と同じ値にならないので、継承元と同じ精度とは言えない (`models try` で測る)
+- 専門家を bf16 で保存し直した MoE の派生も同じ段で受ける (`KIND` は `mxfp4`): 専門家を MXFP4 に詰め直す (`bonsaiai-dev mxfp4` が Qwen4 にしていること)。gpt-oss では、重みを書き換える派生 (拒否を外したものなど) がみなこの形になる: `quant_method ""` と書いた 11 件のほかに、config は MXFP4 のままで中身が bf16 のもの (`ArliAI/gpt-oss-20b-Derestricted`、`wangzhang/gpt-oss-20b-abliterated`: safetensors 9 個で 41.8 GB) がある。詰め直しは専門家ごとに: 継承元の MXFP4 を展開した値と bf16 で一致する専門家は、継承元の符号と指数をそのまま写す (展開しただけの重みは元に戻る)。一致しない専門家だけを 4 ビットに丸め直し、いくつがそうだったかを `bonsaiai_derived` と項目に書く。丸め直した専門家は継承元と同じ精度とは言えない (`models try` で測る)。重みを書き換える派生が実際に専門家のどこを変えているかは、まだ確かめていない (派生の 41.8 GB を読む必要がある)
 
 ## 7. 受けないもの
 
