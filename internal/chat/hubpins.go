@@ -3,12 +3,14 @@ package chat
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	shared "github.com/shibukawa/bonsaiai/internal/store"
 )
@@ -96,7 +98,24 @@ func OriginalRepos(m Model) []string {
 // hubAuth is what a repository of conversions that refuses a request does: a gated one signs in
 // or sends the person to agree to its terms as the models' own repositories do (gate); a
 // private one takes the token of HF_TOKEN or hf auth login.
+//
+// With no one at the terminal, a repository that refused is not asked again in the process: the
+// same error comes back at once (a prepare reads many files of it).
 func hubAuth(ctx context.Context, repo string, status int, sent string) (string, error) {
+	if err, ok := hubRefused.Load(repo); ok {
+		return "", err.(error)
+	}
+	tok, err := hubAuthOnce(ctx, repo, status, sent)
+	if err != nil && errors.Is(err, shared.ErrHubRefused) && !interactive() {
+		hubRefused.Store(repo, err)
+	}
+	return tok, err
+}
+
+// hubRefused are the errors of the repositories that refused, by repository (hubAuth).
+var hubRefused sync.Map
+
+func hubAuthOnce(ctx context.Context, repo string, status int, sent string) (string, error) {
 	if isGated(ctx, repo) {
 		if err := gate(ctx, repo, status, sent, os.Stderr); err != nil {
 			return "", err
@@ -106,6 +125,6 @@ func hubAuth(ctx context.Context, repo string, status int, sent string) (string,
 	if t := hfToken(); t != "" && t != sent {
 		return t, nil
 	}
-	return "", fmt.Errorf("chat: %s on Hugging Face refuses to be read (%d): a private repository needs a token that reads it (HF_TOKEN, or hf auth login); %s=false converts here instead",
-		repo, status, shared.HubEnv)
+	return "", fmt.Errorf("chat: %s on Hugging Face refuses to be read (%d): a private repository needs a token that reads it (HF_TOKEN, or hf auth login), or %s=false to convert here instead: %w",
+		repo, status, shared.HubEnv, shared.ErrHubRefused)
 }

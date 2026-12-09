@@ -29,6 +29,12 @@ import (
 // here, or come from the sources, instead). HuggingFaceEnv=false keeps it off them too.
 const HubEnv = "BONSAIAI_MODEL_HUB"
 
+// ErrHubRefused is in the error of a repository of Hugging Face that refuses to be read here: a
+// gated one whose terms are not agreed to or that no one signed in to, a private one without a
+// token that reads it. Its error says what to do, and what the repository holds is not converted
+// here instead (llm.MayConvert; BONSAIAI_MODEL_HUB=false does that, docs/prebuilt.md 5.2).
+var ErrHubRefused = errors.New("refused by Hugging Face")
+
 // HubEndpoint is Hugging Face's address (tests replace it).
 var HubEndpoint = "https://huggingface.co"
 

@@ -247,7 +247,7 @@ converted/MODEL/TARGET/EXPORT/VERSION/   変換結果。entry.json を最後に�
 
 ## 未解決
 
-- 変換済みのモデルの Hugging Face での配布 (組織 `bonsaiai`、1 モデル 1 リポジトリ、取得元から `bonsaiai-dev models hf push` で手で上げ、元のリポジトリの前の層として読む): 読む層、`hub` の固定、`bonsaiai-dev models hf plan / push / check` を実装。まだ何も上げていない。書くための device flow、20 GB を超える書き出しを切ること、gated で断られたら止めることが残り ([../prebuilt.md](../prebuilt.md))。今は利用者の取得元で共有する
+- 変換済みのモデルの Hugging Face での配布 (組織 `bonsaiai`、1 モデル 1 リポジトリ、取得元から `bonsaiai-dev models hf push` で手で上げ、元のリポジトリの前の層として読む): 読む層、`hub` の固定、`bonsaiai-dev models hf plan / push / check` を実装し、2026-12-09 に全 46 モデルを上げて固定した (#552)。gated や非公開で断られたら、手元の変換に進まずそのエラーで止まる。書くための device flow が残り ([../prebuilt.md](../prebuilt.md))
 - 手元の並び: `models/NAME` のプログラムと `entries/` を `converted/MODEL/TARGET/EXPORT/vN/` に移し、完了の印を `entry.json` 1 つに (今は `NAME.done`、`NAME.ext.done`、`entry.json` が混在)。`~/models` を一度移して読まなくする。`modelstore` に変換の API (`Make`)。同梱の変換結果をその場で使う (今はコピー)
 - Core ML と OpenVINO のプログラムのエントリ、機械に縛られた (`host`) エントリの取得元での共有、対象の名前での AMD / Intel の NPU の世代の区別
 - 道具の引数を Go が持たない手で作る画像の書き出し (Anima): 今は名前でだけ

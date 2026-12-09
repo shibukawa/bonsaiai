@@ -3,9 +3,12 @@ package llm
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
+
+	shared "github.com/shibukawa/bonsaiai/internal/store"
 )
 
 // TestProgramPath puts Core AI's single program in an export NAME.coreai (model.aimodel) and
@@ -77,5 +80,26 @@ func TestFetchOnly(t *testing.T) {
 	}
 	if MayConvert(context.Background(), export) != nil || FetchOnly(context.Background()) || !FetchOnly(ctx) {
 		t.Error("an ordinary ctx converts")
+	}
+}
+
+// A fetch that Hugging Face refused (store.ErrHubRefused) is said by MayConvert, of the joined
+// errors of the layers the refusal alone, instead of what is missing, and nothing is converted
+// unasked, in a ctx that converts as well. A fetch that then succeeds forgets it.
+func TestMayConvertRefused(t *testing.T) {
+	export := filepath.Join(t.TempDir(), "x.amd-npu2")
+	refused := fmt.Errorf("hub: agree at https://huggingface.co/bonsaiai/x: %w", shared.ErrHubRefused)
+	NoteFetch(export, errors.Join(errors.New("nas: not there"), refused))
+	t.Cleanup(func() { NoteFetch(export, nil) })
+	if err := MayConvert(WithFetchOnly(context.Background()), export); err != refused {
+		t.Errorf("reader: %v, want the refusal", err)
+	}
+	if err := MayConvert(context.Background(), export); err != refused {
+		t.Errorf("builder: %v, want the refusal", err)
+	}
+	NoteFetch(export, nil)
+	var nf *NotFetchedError
+	if err := MayConvert(WithFetchOnly(context.Background()), export); !errors.As(err, &nf) {
+		t.Errorf("after a fetch: %v", err)
 	}
 }

@@ -111,7 +111,9 @@ func (e *NotFetchedError) Error() string {
 
 // MayConvert is called where a conversion would start, once what it makes was looked for here
 // and in the shared layers: nil, the error of fetching it when the cache had no room for it
-// (FetchFailed), or a *NotFetchedError in a ctx that converts nothing.
+// (FetchFailed), the refusal of Hugging Face (store.ErrHubRefused: what is there is not converted
+// here unasked; BONSAIAI_MODEL_HUB=false converts it), or a *NotFetchedError in a ctx that
+// converts nothing.
 func MayConvert(ctx context.Context, what string) error {
 	if err := FetchFailed(what); err != nil {
 		return err
@@ -128,13 +130,17 @@ var noRoom syncx.SyncMap[string, error]
 
 // NoteFetch is told of the end of a fetch of export from the shared layers (nil: it was made).
 // One the cache has no room for is kept for FetchFailed: converting it here would need the
-// checkpoint, more room still, so it is not tried.
+// checkpoint, more room still, so it is not tried. So is one Hugging Face refused
+// (store.ErrHubRefused): it is said, with what to do, not converted here unasked.
 func NoteFetch(export string, err error) {
-	if errors.Is(err, cache.ErrNoRoom) {
-		// of the errors of each layer, the one without room alone
+	if kept := cache.ErrNoRoom; errors.Is(err, kept) || errors.Is(err, shared.ErrHubRefused) {
+		if !errors.Is(err, kept) {
+			kept = shared.ErrHubRefused
+		}
+		// of the errors of each layer, the one that says it alone
 		if j, ok := err.(interface{ Unwrap() []error }); ok {
 			for _, e := range j.Unwrap() {
-				if errors.Is(e, cache.ErrNoRoom) {
+				if errors.Is(e, kept) {
 					err = e
 					break
 				}
@@ -147,7 +153,7 @@ func NoteFetch(export string, err error) {
 }
 
 // FetchFailed is the error of the last fetch of export from the shared layers when the cache
-// had no room for it (NoteFetch), else nil: what is to download the checkpoint and convert it
+// had no room for it or Hugging Face refused it (NoteFetch), else nil: what is to download the checkpoint and convert it
 // returns it instead.
 func FetchFailed(export string) error {
 	if err, ok := noRoom.Load(filepath.Clean(export)); ok {

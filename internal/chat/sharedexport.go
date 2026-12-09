@@ -148,6 +148,10 @@ func fetchFromErr(ctx context.Context, p place, dst string, log io.Writer) (bool
 		if errors.Is(err, cache.ErrNoRoom) {
 			return false, err
 		}
+		if errors.Is(err, shared.ErrHubRefused) {
+			llm.NoteFetch(dst, err) // what converts it says this (llm.MayConvert)
+			return false, err
+		}
 		if log != nil {
 			fmt.Fprintf(log, "%s: the pinned %s (%s) is in no source: %v\n", filepath.Base(dst), p.pin.At, short(p.pin.Digest), err)
 		}
@@ -174,7 +178,7 @@ func fetchFromErr(ctx context.Context, p place, dst string, log io.Writer) (bool
 		}
 	}
 	if err != nil {
-		if errors.Is(err, cache.ErrNoRoom) {
+		if errors.Is(err, cache.ErrNoRoom) || errors.Is(err, shared.ErrHubRefused) {
 			return false, err
 		}
 		if !errors.Is(err, shared.ErrNotFound) && log != nil {

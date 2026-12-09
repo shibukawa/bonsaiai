@@ -169,7 +169,7 @@ func FetchOriginal(ctx context.Context, ss []Source, repo, commit, name, sum, ds
 		if err := getChecked(ctx, s.Store, OriginalKey(repo, name), f.SHA256, dst, func(n, _ int64) { set(n, f.Size) }); err != nil {
 			br.Done("failed")
 			errs = append(errs, fmt.Errorf("%s: %w", s, err))
-			if log != nil {
+			if log != nil && !errors.Is(err, ErrHubRefused) {
 				fmt.Fprintf(log, "%s: %v; looking further\n", s, err)
 			}
 			continue
