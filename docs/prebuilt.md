@@ -15,7 +15,7 @@
 |---|---|---|
 | models.yaml の `hub.push` と、モデルの `hub` (リポジトリ × 対象のコミット) | `internal/chat/table.go`、`hubpins.go` | 済み。後から読んだファイルのリポジトリが先、同じリポジトリは対象ごとに上書き、`extends` は引き継がない |
 | 読む層 (取得元と同梱の後、元の HF の前) | `internal/store/hub.go`、`store.Sources` | 済み。`BONSAIAI_MODEL_HUB=false` で止まる。`hub` のないモデルにはネットに出ない。`original/` は、`hub` のあるモデルの元のリポジトリの小さいファイルだけ (下の 5.4 節、2026-12-02) |
-| 断られたときの取り方 (gated は元の HF と同じ `gate`、非公開は `HF_TOKEN` か `hf auth login`) | `internal/chat/hubpins.go` (`hubAuth`) | 済み。gated でないリポジトリにはトークンを送らない。**断られたら手元の変換に進む** (エラーで止めるのはまだ) |
+| 断られたときの取り方 (gated は元の HF と同じ `gate`、非公開は `HF_TOKEN` か `hf auth login`) | `internal/chat/hubpins.go` (`hubAuth`) | 済み。gated でないリポジトリにはトークンを送らない。**断られたら手元の変換に進まず、そのエラー (同意とサインインのやり方) で止まる** (2026-12-09、`store.ErrHubRefused`。端末のないときは同じリポジトリに 1 回だけ聞き、案内は 1 回だけ出す)。手元で変換したいなら `BONSAIAI_MODEL_HUB=false` |
 | `vN` がなければ同じ鍵の `v0-HASH` を読み、`vN` として書き戻す | `internal/chat/sharedexport.go` (`fetchFrom`) | 済み。版を書いても取得元の今の書き出しが無駄にならない |
 | `bonsaiai-dev models package MODEL[/TARGET]` (どの OS でも、その対象向けに用意して書き戻す) | `cmd/bonsaiai-dev/modelscmd`、`airole.For` / `ForTarget`、`chat.ActAsChip` | 済み (2026-11-21)。アプリの初回と同じ `airole.Role.Prepare` を、対象の NPU として呼ぶ (読み込まない)。AMD のチャットのモデルは今までの IRON の書き出し (変種ごと)。Core AI は M1 と M2 (それ以降の代表) の 2 通り: M1 だけ書き出しが違う (`wholeSlower`、`neuralEngineHold`)。Linux で M1 として作った Qwen3-0.6B の鍵は、NAS にある Mac の書き出しと同じだった |
 | `bonsaiai-dev models fetch MODEL[/TARGET]` (変換せずに、チェックポイントと取得元にある変換を手元へ) | `modelscmd/fetch.go`、`llm.WithFetchOnly` / `MayConvert` | 済み (2026-11-21)。export と同じ準備を変換なしで走らせ、取得元にないものは一覧に出す。HF から落としたものは書き戻す取得元にも入る |
@@ -488,7 +488,6 @@ samples が既定で使うモデルを先に配る。samples を試す人がチ�
 ## 9. 未決
 
 - 書くための device flow (今はトークンを貼るか `HF_TOKEN` / `hf auth login`)。BonsaiAI の OAuth アプリに `write-repos` を足すか
-- gated で断られたときに止める (今は手元の変換に進む)
 - 1 つで 50 GB を超えるファイルができたときの扱い (詰めずに置くようにしたので、詰めたものを切る形は要らなくなった)
 
 - Intel (OpenVINO IR) を配るか。今は取得元でも共有していない

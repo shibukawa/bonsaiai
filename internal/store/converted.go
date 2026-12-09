@@ -91,11 +91,16 @@ func FetchEntry(ctx context.Context, ss []Source, rel string, match func(Entry) 
 			return i, nil
 		}
 		errs = append(errs, fmt.Errorf("%s: %w", s, err))
-		if log != nil {
+		if log != nil && !errors.Is(err, ErrHubRefused) { // a refusal is said once, by the caller
 			fmt.Fprintf(log, "%s: %v; looking further\n", s, err)
 		}
 	}
 	if len(errs) > 0 {
+		for _, err := range errs {
+			if errors.Is(err, ErrHubRefused) {
+				return -1, err // there, but not to be read here (not ErrNotFound): what to do, once
+			}
+		}
 		return -1, errors.Join(append(errs, ErrNotFound)...)
 	}
 	return -1, ErrNotFound

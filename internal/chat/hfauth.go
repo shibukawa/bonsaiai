@@ -112,8 +112,13 @@ func isGated(ctx context.Context, repo string) bool {
 }
 
 // errGated is fetchHF's for a gated repository that the person could not, or did not, get access
-// to here.
-var errGated = errors.New("gated")
+// to here: a refusal (store.ErrHubRefused).
+var errGated error = gatedError{}
+
+type gatedError struct{}
+
+func (gatedError) Error() string        { return "gated" }
+func (gatedError) Is(target error) bool { return target == shared.ErrHubRefused }
 
 // gate is what fetchHF does on a 401 or 403 from repo (OWNER/NAME) of a gated repository: sign
 // in, or send the person to agree to the terms; nil to try again. sent is the token the refused
