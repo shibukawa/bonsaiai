@@ -31,10 +31,25 @@ type flmState struct {
 	gdn map[int]*flmGDN
 	ple *Checkpoint
 	qsa map[int]*HostStep
-	// a pass's Gated DeltaNet rows in the columns' order, and z (kept between layers), and the
-	// recurrence's arrays of a tile
+	// a pass's arrays (kept between layers): a chain's passes run different layers' parts at the
+	// same time, each with its own
+	work  sync.Pool
+	qsaMu sync.Mutex
+}
+
+// flmWork is a pass's arrays of the state's parts: its Gated DeltaNet rows in the columns' order
+// and z, the recurrence's arrays of a tile, the attention's.
+type flmWork struct {
 	gp, gz []byte
 	gps    gdnPass
+	qsa    qsaScratch
+}
+
+func (s *flmState) getWork() *flmWork {
+	if w, ok := s.work.Get().(*flmWork); ok {
+		return w
+	}
+	return &flmWork{}
 }
 
 // flmGDN is a Gated DeltaNet layer as GDN.runRow reads it: the shape, the projection's rows in
@@ -359,7 +374,13 @@ func (m *Model) OpenFLM(ctx context.Context) (bool, error) {
 	if n, err := strconv.Atoi(devenv.Value("iron.flm.rows")); err == nil && n > 0 {
 		rows = n
 	}
-	fm, err := flmdec.LoadWith(ctx, m.dev, k, dir, flmdec.Options{Cache: dir, Experts: m.expertTables, Prefill: pk, PrefillRows: rows})
+	// two passes at once (BONSAIAI_DEV=iron.flm.passes=1: one): each fills the other's waits for
+	// the NPU and for the host
+	passes := 2
+	if n, err := strconv.Atoi(devenv.Value("iron.flm.passes")); err == nil && n > 0 {
+		passes = n
+	}
+	fm, err := flmdec.LoadWith(ctx, m.dev, k, dir, flmdec.Options{Cache: dir, Experts: m.expertTables, Prefill: pk, PrefillRows: rows, PrefillPasses: passes})
 	if err != nil {
 		prog.Close()
 		return false, err
@@ -522,7 +543,9 @@ func (s *flmState) LinearChunk(i int, y []float32, T, pos int) ([]float32, error
 	nqkv := 2*g.KeyHeads*g.KeyDim + H*dv
 	n := len(y) / T
 	np := len(l.order)
-	p, z := s.bytes(&s.gp, 2*T*np), s.bytes(&s.gz, 2*T*H*dv)
+	w := s.getWork()
+	defer s.work.Put(w)
+	p, z := s.bytes(&w.gp, 2*T*np), s.bytes(&w.gz, 2*T*H*dv)
 	s.rows(T, func(t0, t1 int) {
 		row := make([]float32, np) // the projection's row in the columns' order (the padding 0)
 		for t := t0; t < t1; t++ {
@@ -537,7 +560,7 @@ func (s *flmState) LinearChunk(i int, y []float32, T, pos int) ([]float32, error
 		}
 	})
 	yb := make([]byte, 2*T*H*dv)
-	if err := s.linear(l, p, z, H*dv, T, pos, yb); err != nil {
+	if err := s.linear(l, &w.gps, p, z, H*dv, T, pos, yb); err != nil {
 		return nil, err
 	}
 	o := make([]float32, T*H*dv)
@@ -557,7 +580,9 @@ func (s *flmState) LinearRows(i int, y []byte, pitch, T, pos int, out []byte) er
 	H, dv := g.Heads, g.ValueDim
 	nqkv := 2*g.KeyHeads*g.KeyDim + H*dv
 	np := len(l.order)
-	p := s.bytes(&s.gp, 2*T*np)
+	w := s.getWork()
+	defer s.work.Put(w)
+	p := s.bytes(&w.gp, 2*T*np)
 	s.rows(T, func(t0, t1 int) {
 		for t := t0; t < t1; t++ {
 			yt, pt := u16view(y[2*t*pitch:], pitch), u16view(p[2*t*np:], np)
@@ -571,7 +596,7 @@ func (s *flmState) LinearRows(i int, y []byte, pitch, T, pos int, out []byte) er
 		}
 	})
 	// z where the device wrote it: after q, k and v in each row
-	return s.linear(l, p, y[2*nqkv:], pitch, T, pos, out[:2*T*H*dv])
+	return s.linear(l, &w.gps, p, y[2*nqkv:], pitch, T, pos, out[:2*T*H*dv])
 }
 
 // bytes is *b with n bytes (kept between calls, not zeroed).
@@ -598,7 +623,7 @@ func (s *flmState) rows(T int, f func(t0, t1 int)) {
 
 // linear runs layer l on T rows from pos: p the projection's rows in the columns' order (bf16), z's
 // row t at t zPitch values of z, the output's rows into yb (bf16).
-func (s *flmState) linear(l *flmGDN, p, z []byte, zPitch, T, pos int, yb []byte) error {
+func (s *flmState) linear(l *flmGDN, ps *gdnPass, p, z []byte, zPitch, T, pos int, yb []byte) error {
 	g := l.g
 	H, dv := g.Heads, g.ValueDim
 	np := len(l.order)
@@ -615,7 +640,7 @@ func (s *flmState) linear(l *flmGDN, p, z []byte, zPitch, T, pos int, yb []byte)
 		if err != nil {
 			return err
 		}
-		g.rowsRun(&s.gps, t1-t0, p[2*t0*np:], z[2*t0*zPitch:], zPitch, l.taps, f(in), f(out), yb[2*t0*H*dv:])
+		g.rowsRun(ps, t1-t0, p[2*t0*np:], z[2*t0*zPitch:], zPitch, l.taps, f(in), f(out), yb[2*t0*H*dv:])
 		l.fresh, l.dirty[ws] = ws, true
 		t0 = t1
 	}
@@ -635,8 +660,12 @@ func (s *flmState) AttendChunk(i int, q, k, v, iq, ik []float32, T, pos int) ([]
 	qs := h.QSA
 	o := make([]byte, 2*T*qs.Heads*qs.HeadDim)
 	m := s.m
+	w := s.getWork()
+	defer s.work.Put(w)
+	s.qsaMu.Lock() // a layer's state is made on its first call
 	st := m.qsaLayer(i, qs)
-	c := &qsaCall{start: pos, n: T, q: b16(q), iq: b16(iq), k: b16(k), v: b16(v), ik: b16(ik), o: o, scratch: &m.qsaScratch}
+	s.qsaMu.Unlock()
+	c := &qsaCall{start: pos, n: T, q: b16(q), iq: b16(iq), k: b16(k), v: b16(v), ik: b16(ik), o: o, scratch: &w.qsa}
 	if err := qs.run(st, c); err != nil {
 		return nil, fmt.Errorf("iron: attention of layer %d: %w", i, err)
 	}
@@ -645,9 +674,30 @@ func (s *flmState) AttendChunk(i int, q, k, v, iq, ik []float32, T, pos int) ([]
 	return out, nil
 }
 
-// flmPrompt is a pass of a prompt on the prefill overlay: ids from start, over the chunks'
-// boundaries (the states' slots at them written within the pass: bounds).
-func (m *Model) flmPrompt(ctx context.Context, ids []int32, start int) ([]float32, error) {
+// flmSplitRows is the tokens from which a prompt's part goes as two passes at once
+// (flmdec.Model.PromptChain) and not one: below it the two passes' experts' runs (each expert's
+// weights are streamed once a pass, whatever its rows) cost more than the waits they fill.
+// BONSAIAI_DEV=iron.flm.split=N.
+const flmSplitRows = 640
+
+// flmSizes is the passes of the next part of a prompt of rest tokens on the prefill overlay.
+func (m *Model) flmSizes(rest int) []int {
+	fm := m.flm.fm
+	R, split := fm.PromptRows(), flmSplitRows
+	if n, err := strconv.Atoi(devenv.Value("iron.flm.split")); err == nil && n > 0 {
+		split = n
+	}
+	if fm.PromptPasses() < 2 || rest < split {
+		return []int{min(rest, R)}
+	}
+	n := min(rest, 2*R)
+	return []int{(n + 1) / 2, n / 2}
+}
+
+// flmPrompt is a part of a prompt on the prefill overlay: ids from start in passes of sizes
+// tokens at once, over the chunks' boundaries (the states' slots at them written within a pass:
+// bounds).
+func (m *Model) flmPrompt(ctx context.Context, ids []int32, start int, sizes []int) ([]float32, error) {
 	if m.released {
 		return nil, errReleased
 	}
@@ -669,7 +719,7 @@ func (m *Model) flmPrompt(ctx context.Context, ids []int32, start int) ([]float3
 			}
 		}
 	}
-	lg, err := m.flm.fm.PromptAt(ctx, ids, start)
+	lg, err := m.flm.fm.PromptChain(ctx, ids, start, sizes)
 	if err != nil {
 		return nil, err
 	}

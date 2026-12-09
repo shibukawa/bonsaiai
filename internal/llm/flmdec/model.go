@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/shibukawa/bonsaiai"
@@ -49,12 +50,12 @@ type Model struct {
 	// ownExperts: the experts' tables are the model's own buffers (not Options.Experts')
 	ownExperts bool
 	xn, gate   []float32 // mix's streams normed and their gates, kept between calls
-	// pre runs a prompt's passes on the prefill overlay (Options.Prefill; PromptAt), of at most
-	// preRows tokens
-	pre     *Prefill
+	// passes run a prompt's passes on the prefill overlay (Options.Prefill; PromptAt, PromptChain),
+	// each of at most preRows tokens, their rows' places in a runner's buffers lay
+	passes  []*pass
 	preRows int
 	lay     preLay
-	scratch map[string][]float32 // a pass's arrays by role (sc)
+	profMu  sync.Mutex // Prof.Parts: a chain's passes add to it together
 }
 
 type layer struct {
@@ -119,7 +120,10 @@ type Options struct {
 	// in passes of up to PrefillRows tokens on it (PromptAt; 0: promptRows)
 	Prefill     *bonsaiai.Kernel
 	PrefillRows int
-	Log         func(string, ...any)
+	// PrefillPasses is the passes a prompt runs at once (PromptChain; 0: 1), each with buffers of
+	// its own
+	PrefillPasses int
+	Log           func(string, ...any)
 }
 
 // LoadWith is Load with the Options.
@@ -286,8 +290,15 @@ func LoadWith(ctx context.Context, dev *bonsaiai.Device, k *bonsaiai.Kernel, dir
 		if m.lay, err = newPreLay(c, l, m.preRows); err != nil {
 			return nil, err
 		}
-		if m.pre, err = NewPrefillAB(dev, o.Prefill, m.lay.aBytes, m.lay.bBytes); err != nil {
-			return nil, err
+		// the passes' runs take turns on the kernel
+		turn := make(chan struct{}, 1)
+		for range max(1, o.PrefillPasses) {
+			pre, err := NewPrefillAB(dev, o.Prefill, m.lay.aBytes, m.lay.bBytes)
+			if err != nil {
+				return nil, err
+			}
+			pre.turn = turn
+			m.passes = append(m.passes, &pass{m: m, pre: pre})
 		}
 		for _, ly := range m.layers {
 			ly.router = routerOf(ly.buf.Bytes(), l.RouterOff, c.NumExperts, D)
@@ -412,6 +423,8 @@ func (m *Model) part(name string, t time.Time) time.Time {
 		return t
 	}
 	now := time.Now()
+	m.profMu.Lock()
+	defer m.profMu.Unlock()
 	if m.Prof.Parts == nil {
 		m.Prof.Parts = map[string]time.Duration{}
 	}
@@ -790,9 +803,10 @@ func (m *Model) Close() error {
 	if m.E != nil {
 		errs = append(errs, m.E.Close())
 	}
-	if m.pre != nil {
-		errs = append(errs, m.pre.Close())
+	for _, ps := range m.passes {
+		errs = append(errs, ps.pre.Close())
 	}
+	m.passes = nil
 	m.ck.Close()
 	m.layers = nil
 	return errors.Join(errs...)
@@ -800,5 +814,8 @@ func (m *Model) Close() error {
 
 // HasPrompt says whether the model runs prompts' passes on the prefill overlay (PromptAt), and
 // PromptRows the tokens of a pass at most.
-func (m *Model) HasPrompt() bool { return m.pre != nil }
+func (m *Model) HasPrompt() bool { return len(m.passes) > 0 }
 func (m *Model) PromptRows() int { return m.preRows }
+
+// PromptPasses is the passes PromptChain runs at once at most.
+func (m *Model) PromptPasses() int { return len(m.passes) }

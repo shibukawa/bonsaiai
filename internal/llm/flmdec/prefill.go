@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"runtime"
 	"sync"
+	"time"
 	"unsafe"
 
 	"github.com/shibukawa/bonsaiai"
@@ -24,6 +25,12 @@ type Prefill struct {
 	seq   npuseq.Seq
 	cache map[dqKey][]uint32 // a dense product's sequence by its round and rows: the same for every layer
 	Runs  int                // runs so far
+	// Waited is the time its runs waited for their turn so far
+	Waited time.Duration
+	// turn, where set (several runners on one kernel), is held through a run: a channel of one
+	// place, so that the runner that has waited takes the kernel when a run ends, not the one
+	// that just had it (a mutex lets its last holder in again first)
+	turn chan struct{}
 }
 
 // dqKey is what a dense product's sequence depends on.
@@ -170,6 +177,12 @@ func (p *Prefill) submitArgs(ctx context.Context, words []uint32, bufs ...*bonsa
 		return err
 	}
 	p.Runs++
+	if p.turn != nil {
+		t0 := time.Now()
+		p.turn <- struct{}{}
+		p.Waited += time.Since(t0)
+		defer func() { <-p.turn }()
+	}
 	return p.run.Run(ctx)
 }
 

@@ -1023,12 +1023,17 @@ func (m *Model) Prompt(ctx context.Context, tokens []int32, start int) ([]float3
 	if m.flm != nil && m.flm.fm.HasPrompt() {
 		// FastFlowLM's prefill overlay: passes of its own length, whatever the chunks (the states'
 		// slots at the chunks' boundaries are written within a pass)
-		R := m.flm.fm.PromptRows()
-		for begin := 0; begin < len(tokens); begin += R {
+		for begin := 0; begin < len(tokens); {
+			sizes := m.flmSizes(len(tokens) - begin)
+			n := 0
+			for _, s := range sizes {
+				n += s
+			}
 			var err error
-			if logits, err = m.flmPrompt(ctx, tokens[begin:min(begin+R, len(tokens))], start+begin); err != nil {
+			if logits, err = m.flmPrompt(ctx, tokens[begin:begin+n], start+begin, sizes); err != nil {
 				return nil, err
 			}
+			begin += n
 		}
 		return logits, nil
 	}
