@@ -330,7 +330,7 @@ func (m *limitRunner) formats() error {
 		w[j] = float32(rng.NormFloat64() / 64)
 	}
 	for _, rows := range []int{1, 64} {
-		for _, f := range []string{"fp16", "int8", "int4", "lut8", "lut6", "lut4"} {
+		for _, f := range []string{"fp16", "int8", "int4", "lut8", "lut6", "lut4", "int4-g32", "int4-g64", "int4-g128"} {
 			opts := llm.Options{Backend: llm.BackendCoreML, Format: f}
 			if strings.HasPrefix(f, "lut") {
 				opts.Group = 16
@@ -348,7 +348,7 @@ func (m *limitRunner) formats() error {
 			if err != nil {
 				return err
 			}
-			bits := map[string]float64{"fp16": 16, "int8": 8, "int4": 4, "lut8": 8, "lut6": 6, "lut4": 4}[f]
+			bits := map[string]float64{"fp16": 16, "int8": 8, "int4": 4, "lut8": 8, "lut6": 6, "lut4": 4, "int4-g32": 4.5, "int4-g64": 4.25, "int4-g128": 4.125}[f]
 			bytes := float64(out*in) * bits / 8
 			fmt.Printf("  rows %2d %-5s: %-6s %8.1f us, %6.1f GB/s of weights, %5.1f G weights/s\n", rows, f, p.where, float64(d.Nanoseconds())/1e3, bytes/d.Seconds()/1e9, float64(out*in)/d.Seconds()/1e9)
 		}

@@ -38,6 +38,13 @@ pitfalls, prompt programs, the lock between processes and the ANE's memory. The 
 Minus the 160 µs floor: fp16 about 58 GB/s, int8 and lut8 about 55 GB/s (bytes decide), lut4 tops
 out near 90 G elements/s. lut8 takes 0.6× the time of fp16; lut4 is 1.3–1.4× faster than lut8.
 
+On an M3 (16 GB, 2026-12-09, `aicheck limits -only formats`), one row: fp16 1963 µs, int8 1053,
+lut8 452, lut6 388, lut4 308, int4 (per row) 303 µs; fp16 and int8 are over twice as slow as on the
+M2. **int4 with a scale per 32, 64 or 128 elements along K (`int4-g32` and so on, the shape of
+llama.cpp's Q4_0 or FLM's Q4_K) does not go on the Neural Engine: it runs on the GPU** (one row
+371–433 µs, 64 rows 1181–1202 µs). The Neural Engine's 4 bits are tables per 16 rows (lut4) or a
+scale per row (int4) only.
+
 ## Ops the ANE does not run, and their stand-ins
 
 Seen through Core ML's compute plan (Core AI's own pitfalls are in [Core AI](apple-coreai.md)). The
@@ -237,6 +244,83 @@ back after about 20 minutes). So:
 - A program compiled just now is not on the ANE right after loading; it comes on at its first call.
   `bonsaiai-chat` logs "the Neural Engine holds N GiB", adding "so far" when it is under half the
   weights.
+
+## Ideas brought over from AMD's FastFlowLM (checked on Qwen4-35B-A3B)
+
+Of the [FastFlowLM comparison](amd-flm.md), the ideas that hold for the ANE too, as an NPU a little
+apart from the CPU, were checked on Qwen4-35B-A3B (experts on the CPU in `2bit`, the Neural
+Engine's parts in lut8) on 2026-12-09. The machine: an M3 of 16 GB, macOS 27.2, with the usual
+applications open, 4.7–6.4 GB of swap, and almost no budget to wire experts (memory pressure:
+`budget 4.3 → 0.0 GB`). Every measurement ran under one lock, so that no other experiment on the
+machine overlapped it.
+
+Most of FLM's speed (an array that is never configured again, fewer submissions) is what Core AI
+does already: nothing to bring to the ANE. A dense model's step is its weight reads (an M1's
+LFM3-1.7B: 26.8 of 31.2 ms, [performance](performance.md)). Routing on the device cannot be done
+either: no way is seen for a core of the ANE to rewrite DMA descriptors.
+
+| Idea (FLM's section) | What was checked | Result |
+|---|---|---|
+| A. In a prompt, the CPU's experts and the ANE's parts overlapped a few chunks apart (§2) | Already in main (`chain`'s `tier.runMany`, `moe.pipe`; on an M2, 3211 tokens 44.0 → 35.4 s). A prompt of 4143 tokens, `moe.pipe=0` and the default 4 in turn, 3 times | **No difference on an M3 of 16 GB**: off 90.3 / 102.4 / 88.6 s, on 104.9 / 108.9 / 72.3 s. The experts take 56–99 s and read their file 19–29 GB over in the 4143 tokens (the pack is 12.3 GB). Overlapped, an expert row takes 0.38–0.60 ms rather than 0.33–0.43, which undoes the ANE time hidden. It pays where the experts fit in memory |
+| B. The ANE's parts in 4 bits (§7, §9) | `TestWeightFormatsOnQwen4` (`internal/chat/weightquality_darwin_test.go`): 2048 tokens of the docs (1792 in 32s, 255 one at a time), logits against lut8. lut8 and lut6 in turn, 3 times | **lut4 not adopted**: KL mean 0.415 (worst 5.07), the same top token 198 / 255, perplexity 4.872 → 6.116 (+26 %), 6.80 tokens/s (lut8 6.88). **Nor lut6**: KL 0.091 (worst 1.50), 224 / 255, perplexity 4.964 (+1.9 %). Generating, lut8 6.88 / 5.57 / 5.59 / 5.90, lut6 7.29 / 5.34 / 3.91 / 5.94 tokens/s: lost in the spread. The ANE's weights shrink by only about 0.5 GiB of 2.11, and a step is the experts' reads. lut8 run again gives the same values (KL 0). Fine scales along K as Q4_K's do not go on the ANE ("Weight format speed" above) |
+| C. A strong drafter (DFlash 2; FLM's Inkling 2 12.3 → 30.2 tokens/s) | The unofficial `RadixArk/Qwen4-35B-A3B-Dflash2` (5 layers reading the features of layers 19 / 23 / 27 / 31 / 35) ported to one Core AI program (0.36 GiB, 13–16 ms a block), Qwen4's export given the feature outputs (`tap_K`) and a program checking 8 rows (`sr-q8`) (a trial, not merged). The drafter on the ANE against a float32 reference: candidate logits cosine 0.99990, drafts the same 227 / 280. 6 prompts (2 Japanese, 2 English, 2 code) × 150 tokens with q1, q8 without drafts, LookupDraft and DFlash2, twice in turned orders | **Not adopted**: a check advances 1.97 tokens in Japanese, 2.00–2.42 in English, 3.75–4.55 in code. But a call of 8 rows costs about 2.5–3.5× one of q1 (339–613 ms against 127–207): the ANE's parts only about 1.5×, but the 8 rows choose different experts and the CPU's experts go from 1 row a layer to 7.7–8.0 (215–468 ms). It pays only past about 3 tokens a call: DFlash2 is 1.1–1.3× q1 on code (6.02–7.41 against 5.45–6.79 tokens/s) and 20–45 % slower on Japanese and English (4.02–5.61 against 4.86–7.94). LookupDraft (1.03–1.29 tokens a call) is slower on all. With real features the residual stream reaches 18,000–128,000, past fp16, so the drafter holds it at 1/16. On dense models it pays ("DFlash-style drafts on dense models" below) |
+| D. The next token's first-layer experts brought in during the output layer (§2, "hide the next work under the output layer") | At the last layer, read in the first layer's experts of the token before that are not wired (a trial, `moe.wrap`). 6 prompts × 150 tokens, off and on in turn, 3 times | **Not adopted**: of the first layer's experts out of memory, 21.4–22.4 % were brought in in time (1514–1590 of about 7100): the next token picks the same first-layer experts only about a fifth of the time. Generating, off 4.97 / 6.08 / 6.17, on 5.63 / 6.53 / 5.97 tokens/s (means of the 6 prompts): no difference. A fifth of one layer's misses in 40 is under 1 ms a token |
+
+### DFlash-style drafts on dense models
+
+C checked on dense models, without experts (M3 16 GB, 2026-12-09, trial code). Measured as for Qwen4
+(6 prompts × 150 tokens, greedy, no thinking; q1, q8 without drafts, LookupDraft and the drafter in
+turned orders, twice, under one lock).
+
+**Gemma 4 E2B** (`rasyosef/gemma-4-E2B-it-dflash2@6eb3ade2`, Apache-2.0, speculators' DFlash2, 0.32 B):
+**it pays**.
+
+- A call of 8 rows takes 33.2–34.5 ms, about the same as q1's 31.3–32.8. The drafter takes 11.6–12.7 ms
+  a block; a checking step is about 46 ms (about 1.4× q1), so it pays past about 1.4 tokens a call.
+- Generating: code 76–106 tokens/s (2.4–3.3× q1, 3.57–4.84 tokens a call), English 41–51 (1.3–1.6×,
+  1.90–2.31), Japanese 27.4–30.6 (about q1's 30.7–32.2 or a little slower, 1.25–1.38). LookupDraft
+  31.7–39.1.
+- The drafter reads the states into layers 3 / 13 / 23 / 33 (= the outputs of layers 2 / 12 / 22 / 32,
+  after the PLE and `layer_scalar`; checked in speculators' and vLLM's sources). Its output layer is the
+  whole vocabulary (262144 rows: dv2's would keep 22 % and miss code and English). +0.465 GiB on the
+  Neural Engine.
+- Layers 23 and 33 are among the KV-sharing layers, which the prompt program (q128-kv) computes for its
+  last row only. Computing every row makes a prompt of 2020 tokens take 1.31–1.37 s rather than
+  0.37–0.42, and generating drops to 26.8 tokens/s while the drafter reads the 2020 rows 8 at a time
+  (322 calls). Starting the drafter's context from the generated rows instead (`dflash.prompt=gen`):
+  0.42 s and 41.7 tokens/s (q1 30.5–30.8; 1.97 tokens a call; measured once). That is the better way.
+- The drafter on the ANE against a float32 reference: candidate logits cosine 0.99993, drafts the same
+  226 / 280. The output equals q8's without drafts on 6 of 7 prompts (the other parts where
+  LookupDraft's does: the number of rows changes fp16 rounding).
+- Limits: the full layer's context is cut at 2048 positions (all of it in training). Japanese was
+  hardly in its training data and is drafted badly.
+
+**LFM3-1.7B** (`Lottolabs/LFM3-1.7B-DFlash-Drafter@12fd1c5b`, LFM Open License, 0.16 B, its own 3
+layers): **it pays**.
+
+- A call of 8 rows takes 22.5–22.9 ms, about +2 % over q1's 22.0–22.5 (far below the +17 % measured
+  with Core ML). The drafter takes 5.6–5.9 ms a block (its program 5.2–5.5, the host about 0.4): 28.3 ms
+  a round, so it pays past about 1.28 tokens a call.
+- Generating (means of 2 rounds): q1 45.4, q8 without drafts 44.4, LookupDraft (today's default) 51.9,
+  **the drafter 64.6 tokens/s** (1.42× q1, 1.25× LookupDraft); by prompt 51.9–92.6 (92.6 on one code
+  prompt). It advances 1.47–2.63 tokens a call, 1.76 on average (LookupDraft 1.16), below the author's
+  2.34 (teacher-forced, on other hardware). On one Japanese prompt LookupDraft is faster (63.4 against
+  51.9). The author's runtime uses LookupDraft when the n-gram matches 3 tokens or more and the drafter
+  otherwise (the combination not tried).
+- The drafter reads the outputs of layers 2 / 12 / 23 (from 0, after the FFN's residual add, no norm),
+  RMS-normalised without weights. Its output layer is the target's embedding cut to 65536 tokens. lut8
+  (the output layer lut6r): 0.24 GiB, +0.24 GiB on the Neural Engine.
+- The drafter on the ANE against a float32 reference: logits cosine 0.99980, drafts the same 885 / 917.
+  Where the output parts from q1, the top two logits are 0.000–0.016 apart (one fp16 step), as they are
+  for q8 without drafts and for LookupDraft.
+
+As checking 8 rows costs about what q1 does, on a dense model it comes down to the tokens a check
+advances and the drafter's cost: LFM3's drafter is small (26 % of q1) and pays from 1.28 tokens,
+Gemma 4's is 37 % and pays from 1.4.
+
+For A–D on Qwen4, what decides is that on 16 GB the experts' reads take most of a step (61–76 % of a
+layer's rows wait for reads, 2.3–3.5 ms a layer). The next layer's guess has 21 % of the experts run
+in its top 2 (61 % in its top 8).
 
 ## Not adopted
 
