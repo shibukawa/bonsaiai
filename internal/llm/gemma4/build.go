@@ -90,9 +90,10 @@ func Build(b *mlpackage.Builder, cfg *Config, w llm.Weights, opts Options) (ins,
 			}
 			if i == opts.Start && i > 0 && m.paged(i) {
 				h = m.afterAttention(i, h, ple) // the host attended between the parts
-				continue
+			} else {
+				h = m.layer(i, h, ple)
 			}
-			h = m.layer(i, h, ple)
+			m.tap(i, h)
 		}
 		if m.end == from && m.end > opts.Start {
 			h, ple = m.toLast(h, ple) // the state entering the first layer of the last row alone
@@ -118,9 +119,14 @@ func Build(b *mlpackage.Builder, cfg *Config, w llm.Weights, opts Options) (ins,
 // cache, the first that reuses earlier keys and values. A prompt's step leaves behind the cache
 // and the logits after its last token; those layers write no cache, so the other rows of them go
 // nowhere (docs/design/amd-llm.md on AMD, docs/design/apple-neural-engine.md). Past the last layer without.
+// With taps (a drafter's features of every row), from the last of them on.
 func (m *builder) lastFrom() int {
 	if m.opts.LastRow && m.opts.Cache > 0 && m.cfg.KVShared > 0 {
-		return m.cfg.firstShared()
+		from := m.cfg.firstShared()
+		if ks, _ := Taps(Arch.Param(m.opts.Options, "taps"), m.cfg.NumLayers); len(ks) > 0 {
+			from = max(from, ks[len(ks)-1])
+		}
+		return from
 	}
 	return m.cfg.NumLayers + 1
 }

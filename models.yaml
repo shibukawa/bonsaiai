@@ -146,17 +146,19 @@ models:
     hub:
       bonsaiai/LFM3-1.7B:
         amd-xdna2: c147545efa2d70fda603ff0fdb2549466402b229
-        apple: c147545efa2d70fda603ff0fdb2549466402b229
+        apple: 90d8896313077809894390ca2ededa2b2a9aacd0
         qnn-v73: c147545efa2d70fda603ff0fdb2549466402b229
         qnn-v81: c147545efa2d70fda603ff0fdb2549466402b229
     exports:
-      coreai:
-        chat/M1: lfm3-r1-lut6-grouped-p8192-c262144-q8-q128-last.coreai/v5 sha256:79a2ade51ea28a3ae2e34d8a1e40f9664544635f5f02b45757b6829534f6e6d5
-        chat/M1/16g: lfm3-r1-lut6-grouped-p8192-c262144-q8-q128-last.coreai/v5 sha256:79a2ade51ea28a3ae2e34d8a1e40f9664544635f5f02b45757b6829534f6e6d5
-        chat/M2: lfm3-r1-lut6-grouped-p8192-c262144-q8-q128-last.coreai/v5 sha256:79a2ade51ea28a3ae2e34d8a1e40f9664544635f5f02b45757b6829534f6e6d5
-        chat/M2/16g: lfm3-r1-lut6-grouped-p8192-c2048-q8-c2048-q64-last-c262144-q8-c262144-q128-last.coreai/v5 sha256:f739035ef82db12578d9e74055afebfdf4e1ec119146c0f5bc2871ec11503c1c
       amd-xdna2:
         LFM3-1.7B.amd-npu2-q4: v6 sha256:a718e7ab21acaf071705bb700ad8c208eae40743384b4a9228e869299198a302
+      coreai:
+        chat/M1: lfm3-r1-lut6-grouped-taps2.12.23-p8192-c262144-q8-q128-last.coreai/v5 sha256:3fd51f3a1e11ce9e41a3e0a81b4bfbb017e238852cd8854f545bc4feb6ff22f2
+        chat/M1/16g: lfm3-r1-lut6-grouped-taps2.12.23-p8192-c262144-q8-q128-last.coreai/v5 sha256:3fd51f3a1e11ce9e41a3e0a81b4bfbb017e238852cd8854f545bc4feb6ff22f2
+        chat/M2: lfm3-r1-lut6-grouped-taps2.12.23-p8192-c262144-q8-q128-last.coreai/v5 sha256:3fd51f3a1e11ce9e41a3e0a81b4bfbb017e238852cd8854f545bc4feb6ff22f2
+        chat/M2/16g: lfm3-r1-lut6-grouped-taps2.12.23-p8192-c2048-q8-c2048-q64-last-c262144-q8-c262144-q128-last.coreai/v5 sha256:2bc41ca4aafad138e9ae7afeda30b1f4d1ce9da38f12f2918e0794a3a660e462
+        drafter: lfm3dflash-lut8-12fd1c5b-dv.coreai/v5 sha256:6bfba8ad13646f649fd5552262c472e65079d9e0f6480eed8c0974140890aaf6
+        drafter/16g: lfm3dflash-lut8-12fd1c5b-dv.coreai/v5 sha256:6bfba8ad13646f649fd5552262c472e65079d9e0f6480eed8c0974140890aaf6
     license: {id: lfm-open-1.0, url: "https://huggingface.co/LiquidAI/LFM3-1.7B/blob/main/LICENSE", class: conditional, terms: "commercial use only below 10 million US dollars of annual revenue (the whole group)"}
     # Apple (Core AI, measured on an M1, 2026-11-15, docs/design/memory-and-power.md): the programs split
     # at the attention hold the weights once, 1.36 GiB on the Neural Engine and the process's
@@ -261,15 +263,16 @@ models:
     hub:
       bonsaiai/gemma-4-E2B-it:
         amd-xdna2: f15abdce8a75c31f747e8e7ff44f21fdd3dba199
-        apple: f15abdce8a75c31f747e8e7ff44f21fdd3dba199
+        apple: f528589cd7a5862fe0e42b539aa0a1a24f755266
         qnn-v73: f15abdce8a75c31f747e8e7ff44f21fdd3dba199
         qnn-v81: f15abdce8a75c31f747e8e7ff44f21fdd3dba199
     exports:
       amd-xdna2:
         gemma-4-E2B-it.amd-npu2-q4: v6 sha256:e9ef5e766556e727ccdd71d6dd4b5053dedaf11f17040b2587446f54153bbcff
       coreai:
-        chat/M1: gemma4-r1-lut6-p8192-c131072-q8-q128-kv.coreai/v5 sha256:36f121dd2dd2389a4275cf87f5783371528344aa9fefb027df4676d872e7ae8a
-        chat/M2: gemma4-r1-lut6-p8192-c131072-q8-q128-kv.coreai/v5 sha256:36f121dd2dd2389a4275cf87f5783371528344aa9fefb027df4676d872e7ae8a
+        chat/M1: gemma4-r1-lut6-taps3.13.23.33-p8192-c131072-q8-q128-kv.coreai/v5 sha256:df09f04c4fb3a83a726043344ca122c7f76aa3e53bd6733c929d90baf5a1e6af
+        chat/M2: gemma4-r1-lut6-taps3.13.23.33-p8192-c131072-q8-q128-kv.coreai/v5 sha256:df09f04c4fb3a83a726043344ca122c7f76aa3e53bd6733c929d90baf5a1e6af
+        drafter: dflash2-lut8-6eb3ade2-vall.coreai/v5 sha256:0ebc9d9d41101d169af57373cc715a174a2df06e96da32e4aebe8ff078930576
     license: {id: apache-2.0, url: "https://ai.google.dev/gemma/docs/gemma_4_license", class: open}
     machine: 8
     # AMD (2026-11-17, docs/design/performance.md): the peak of a chat, 1.76 GiB on the NPU and

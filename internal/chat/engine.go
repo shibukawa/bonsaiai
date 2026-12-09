@@ -48,6 +48,10 @@ type Config struct {
 	// guesses the drafts of speculative decoding from the model's final hidden states: the
 	// Packages must output them (hidden-out). Empty: drafts from the prompt alone.
 	MTP []string
+	// Drafter is the program of the model's block drafter (dflashbuild.go: its export holds its
+	// config and vocabulary beside it), which guesses a block of drafts from the model's features:
+	// the Packages must output them (taps). Empty: drafts from the prompt alone.
+	Drafter string
 	// Rotated says the Packages were built from the residual stream rotated (llm.RotateParam):
 	// Weights then holds the rotated embedding table, and the host takes rows back to the
 	// checkpoint's (llm.Unrotate) for a program built unrotated (MTP).
@@ -149,9 +153,10 @@ type Engine struct {
 	// drafter guesses the next tokens of a sequence, up to k (speculative decoding); nil for
 	// none. Load sets it to Lookup when the model has a program to check drafts with (Draft).
 	drafter func(seq []int32, k int) []int32
-	policy  *draftPolicy // whether the lookup's drafts are worth checking; nil where a check costs a step
-	mtp     *mtpDrafter  // the multi-token prediction layer (Config.MTP); nil for none
-	kinds   []tokenKind  // Tok's tokens, for repeats; set by the first generation
+	policy  *draftPolicy   // whether the lookup's drafts are worth checking; nil where a check costs a step
+	mtp     *mtpDrafter    // the multi-token prediction layer (Config.MTP); nil for none
+	dflash  *dflashDrafter // a block drafter (BONSAIAI_DEV=dflash); nil for none
+	kinds   []tokenKind    // Tok's tokens, for repeats; set by the first generation
 
 	ir *iron.Model // the model of an IRON export (Config.IRON); nil for none
 	// irUsage counts the experts an IRON mixture of experts runs, added to the files irUsageTo
@@ -570,6 +575,14 @@ func Load(ctx context.Context, c Config) (*Engine, error) {
 			}
 			e.drafter = e.mtp.draft
 			how = fmt.Sprintf(" (the multi-token prediction layer's %d at most, or the prompt's; loaded in %.1fs)", e.mtp.k, time.Since(t0).Seconds())
+		} else if c.Drafter != "" && e.tapsOut() {
+			t0 := time.Now()
+			if e.dflash, err = loadDFlash(ctx, e, c.Drafter); err != nil {
+				e.Close()
+				return nil, err
+			}
+			e.drafter = e.dflash.draft
+			how = fmt.Sprintf(" (blocks of the %s drafter, or the prompt's; loaded in %.1fs)", e.dflash.s.arch().Name, time.Since(t0).Seconds())
 		}
 		logf("ready: context %d tokens%s%s, up to %d tokens per call, drafts of %d checked per call%s", e.Context(), caches, paged, e.sess.Q(), d, how)
 	} else {
@@ -847,6 +860,10 @@ func (e *Engine) Close() error {
 		e.mtp.close()
 		e.mtp = nil
 	}
+	if e.dflash != nil {
+		e.dflash.close()
+		e.dflash = nil
+	}
 	if e.ctxRows != nil {
 		e.ctxRows.Close()
 		e.ctxRows = nil
@@ -1080,6 +1097,9 @@ func (e *Engine) Generate(ctx context.Context, r Request, emit func(gen []int32)
 	if e.mtp != nil {
 		e.mtp.resetRequest()
 	}
+	if e.dflash != nil {
+		e.dflash.resetRequest()
+	}
 	// pick changes the logits it is given: a copy, in one array for the whole answer (a clone a
 	// token was 1 MB of garbage a token for 248320 logits, more time than the pick)
 	var mine []float32
@@ -1211,6 +1231,9 @@ func (e *Engine) Generate(ctx context.Context, r Request, emit func(gen []int32)
 		}
 		if e.mtp != nil {
 			e.mtp.observed(kept - 1)
+		}
+		if e.dflash != nil {
+			e.dflash.observed(kept-1, picked, time.Since(t0))
 		}
 		for _, d := range drafts[:kept-1] {
 			if over, err := take(d); over || err != nil {
@@ -1429,7 +1452,7 @@ func (e *Engine) prefill(ctx context.Context, prompt []int32, st *Stats) ([]floa
 			kept = nil // marks of the tier before, not the store's programs'
 		}
 		before := len(e.cur.fed)
-		if ds, ok := e.sess.(*decode.Session); ok && ds.Waves() && e.mtp == nil {
+		if ds, ok := e.sess.(*decode.Session); ok && ds.Waves() && e.mtp == nil && e.dflash == nil {
 			// the steps after it that the cache holds as it is, read together a stage at a
 			// time (decode.Session.Steps)
 			ks, marked := []int{k}, []int(nil)
@@ -1802,14 +1825,29 @@ func (e *Engine) steps(ctx context.Context, ds *decode.Session, toks []int32, ks
 // recordHidden gives the multi-token prediction layer the model's final hidden states of the
 // tokens the last step kept, from pos0 on.
 func (e *Engine) recordHidden(pos0 int) {
+	ds, _ := e.sess.(*decode.Session)
+	if e.dflash != nil {
+		var taps [][]float32
+		if ds != nil {
+			taps = ds.TapRows()
+		}
+		e.dflash.record(e.cur.fed, pos0, taps)
+	}
 	if e.mtp == nil {
 		return
 	}
 	var rows [][]float32
-	if ds, ok := e.sess.(*decode.Session); ok {
+	if ds != nil {
 		rows = ds.HiddenRows()
 	}
 	e.mtp.record(e.cur.fed, pos0, rows)
+}
+
+// tapsOut reports whether the session's programs output the target's features a DFlash drafter
+// reads (Qwen4's taps).
+func (e *Engine) tapsOut() bool {
+	ds, ok := e.sess.(*decode.Session)
+	return ok && ds.HasTaps()
 }
 
 // lookAhead reads the rows of the prompt's tokens toks on another goroutine, in order, while the

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"strconv"
+	"strings"
 
 	"github.com/shibukawa/bonsaiai/internal/llm"
 	"github.com/shibukawa/bonsaiai/internal/mlpackage"
@@ -22,6 +23,7 @@ var Arch = &llm.Arch{
 	Params: []llm.Param{
 		{Name: "post-scale", Default: "64", Usage: "power of two multiplied into the weights of out_proj, o_proj and w2 and absorbed by the sandwich norms (Neural Engine accuracy); 1 disables"},
 		{Name: "hidden-out", Default: "0", Usage: "1: a program with a KV cache also outputs h, the final hidden state, besides the logits (LFM3-Audio's speech output reads it); 2: h and no head, y the same hidden state (the speech output reads no logits)"},
+		{Name: "taps", Default: "", Usage: "layers K (comma separated, counted from 0) whose output a drafter reads: the programs also output tap_K (1, seq, hidden), the residual stream after layer K (Hugging Face's model.layers[K] output; the last layer's is what the final norm reads), from the part that ends layer K (internal/llm/lfm3dflash)"},
 	},
 	// int8 on Intel's NPU: in LFM3-1.7B, int4 picks the next token fp16 picks at 22 of 52
 	// positions (int4-g128 29, int4-g32 33, the Neural Engine's lut4 26), int8 at 51
@@ -127,7 +129,28 @@ func (c *Config) BuildCached(b *mlpackage.Builder, w llm.Weights, opts llm.Optio
 	if ho == "2" {
 		opts.Hidden = true
 	}
-	return BuildCached(b, c, w, Options{Options: opts, PostScale: float32(postScale), HiddenOut: ho == "1" || ho == "2"})
+	taps, err := Taps(Arch.Param(opts, "taps"), c.NumLayers)
+	if err != nil {
+		return nil, nil, err
+	}
+	return BuildCached(b, c, w, Options{Options: opts, PostScale: float32(postScale), HiddenOut: ho == "1" || ho == "2", Taps: taps})
+}
+
+// Taps parses the Arch param taps: layers K (comma separated, from 0) of a model of layers layers
+// whose output a drafter reads (tap_K), in increasing order; none for "".
+func Taps(v string, layers int) ([]int, error) {
+	if v == "" {
+		return nil, nil
+	}
+	var ks []int
+	for _, f := range strings.Split(v, ",") {
+		k, err := strconv.Atoi(strings.TrimSpace(f))
+		if err != nil || k < 0 || k >= layers || (len(ks) > 0 && k <= ks[len(ks)-1]) {
+			return nil, fmt.Errorf("lfm3: taps %q: layers K in increasing order, from 0 to %d", v, layers-1)
+		}
+		ks = append(ks, k)
+	}
+	return ks, nil
 }
 
 var _ llm.Paged = (*Config)(nil)
