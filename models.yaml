@@ -389,7 +389,7 @@ models:
     hub:
       bonsaiai/Qwen4-35B-A3B:
         amd-xdna2: 41ae3b93f42792030a063a3c5216471104e1e95c
-        apple: 41ae3b93f42792030a063a3c5216471104e1e95c
+        apple: 06fff85d6922a7d76ceb6792a693ae42cd1974ea
     exports:
       amd-xdna2:
         Qwen4-35B-A3B.amd-npu2-q4: v3 sha256:e6b10dcfe3ca6d85a0257283794261be4677e33e7a2a24ea5e17d49607e4f403
