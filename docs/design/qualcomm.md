@@ -562,8 +562,21 @@ The programs split at the attention and at the experts (`qwen4`'s `paged.go`, [l
 - The first compile is about 32 min for the two programs (29 of them the 128-row one); compiled, they load in 20 to 30 s
 - The same model: 5.8 to 7 tokens/s on AMD, 9.1 on an M1
 
+### 16 GB (16 GB locked on the 32 GB machine, 2026-12-09)
+
+A process holding 16 GB with `VirtualLock` beside the run, the experts placed as on a machine of 15.6 GB (`BONSAIAI_DEV=moe.physical=15.6`, `BONSAIAI_MEMORY=16`); the other applications and Windows at about 5.7 GB.
+
+| programs | result |
+|---|---|
+| two (1 token and 128 tokens a call, 2.3 GB of int8 each) | 0.27 GB left free while the second loaded, the machine stopped and restarted (both times) |
+| one (the one that generates reads the prompts) | runs: warm, 3.6 tokens/s, a prompt of 31 tokens in 8.7 s; just after a restart 1.6 to 2.5 tokens/s. 0.5 GB free at the least |
+
+- The HTP holds each program's weights apart, and 16 GB has no room for the second: the recipe's `prefill_from: 24` gives machines under 24 GB one program unless told (`chat.PrefillFor`)
+- Of a step's 257 ms the experts take 4.33 ms a layer (1.3 on 32 GB): 3.8 GB wired (75 % of the runs), the others not fitting the page cache and read from the disk
+- Prompts a token a call, so long ones are slow (about 5 min for 1000 tokens). Not yet: one program of 8 tokens a call (PLaMo 3 Translate 8B's form), the two programs sharing their weights
+
 ### Not yet
 
-- A 16 GB machine's measurement. With 16 GB locked on the 32 GB machine, 9.9 GB free, the HTP did not map the second program's weights and the load stopped; the machine later restarted on bug check 0x19C (the cause not known). Not measured this way
+- A measurement on a real 16 GB machine (above: 16 GB locked on the 32 GB one)
 - `qnn-ARCH` packages (no version), the rest of a step (the experts' 1.3 ms a layer, the Gated DeltaNet layers' parts)
 - The download ahead takes no bf16 release (117 GB) for a model converted from a derived checkpoint (`chat.FetchConvertInputs`)

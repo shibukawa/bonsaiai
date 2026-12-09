@@ -396,7 +396,7 @@ func prepareEngine(e airole.PrepareEnv) (f airole.Files, err error) {
 		return f, err
 	}
 	c, err := chat.Prepare(e.Ctx, chat.Setup{Dir: e.Dir, Repo: m.Source(), Arch: m.Arch, Name: e.Base.Name,
-		Context: m.Run.Context, Paged: m.Run.Paged, Shortest: shortest, Prefill: m.Run.Prefill, Format: m.Run.Format,
+		Context: m.Run.Context, Paged: m.Run.Paged, Shortest: shortest, Prefill: chat.PrefillFor(e.Base.Name, m.Source(), e.NPU.Format, m.Run.Prefill), Format: m.Run.Format,
 		Codes: set["codes"], CodesHash: m.Run.Codes, FormatFor: split(set["format_for"]),
 		Draft: draft, MTP: cmp.Or(set["mtp"], chat.MTPAuto), Tiers: tiers, Backend: e.NPU.Device, Experts: m.Run.Experts, Log: e.Log})
 	if err != nil {

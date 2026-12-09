@@ -91,6 +91,7 @@ var Keys = map[string]string{
 	"moe.stats":            "PATH: adds the importance of the experts' columns to PATH (bonsaiai-dev lowbit -stats), every row run on the CPU",
 	"moe.pipe":             "N: steps of a batch of a routed part's experts run on the CPU while the Neural Engine goes on in a prompt (4; 0: all after the part, the Neural Engine waiting)",
 	"moe.wire":             "0: a host's experts not wired whatever the memory (for measuring)",
+	"moe.physical":         "GB: a host's experts placed as on a machine of this much memory (for measuring a smaller machine's on a larger)",
 	"moe.prefault":         "wait: a host's experts wired with every page in before the first run (for measuring)",
 	"moe.prefill":          "0 or cpu: keeps a host's multi-row prefill experts on the CPU instead of offloading hot ones to the Neural Engine",
 	"moe.prefill-min-rows": "N: minimum rows an expert takes in a prefill batch to run on the Neural Engine (24)",

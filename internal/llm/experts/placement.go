@@ -261,6 +261,13 @@ func (pl *placer) follow() {
 func (h *Host) wiring() (all bool, budget int64) {
 	n := h.bytes()
 	phys := physical()
+	if v, _ := DebugOpt("physical"); v != "" {
+		// BONSAIAI_DEV=moe.physical=GB: the placement of a machine of that much memory (a 16 GB
+		// machine's measured on a larger one, the rest of its memory held by something else)
+		if gb, err := strconv.ParseFloat(v, 64); err == nil && gb > 0 {
+			phys = int64(gb * (1 << 30))
+		}
+	}
 	if phys > 0 && 2*n <= phys {
 		return true, n
 	}

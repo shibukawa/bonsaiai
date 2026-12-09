@@ -744,8 +744,11 @@ models:
       # rows after each token (calib.MeasureRouted); the experts on the CPU as models.yaml's
       # experts give them by memory (2 bit on 16 GB, 3 bit from 24, MXFP4 from 48). int4 a row,
       # not calibrated, was 2.6 of KL from fp16 (docs/design/qualcomm.md 17). No version: its packages
-      # are not made yet
-      convert: {format: int8}
+      # are not made yet.
+      # prefill_from: the program that reads prompts only on machines of 24 GB or more
+      # (chat.PrefillFor). The HTP holds each program's 2.3 GB apart: with 16 GB of the 32 locked,
+      # the two left Windows 0.27 GB and the machine stopped; the one program ran (2.5 tokens/s)
+      convert: {format: int8, prefill_from: 24}
   plamo-3-translate-8b:
     qualcomm:
       # the HTP's integer path (2026-12-05); 225 linears calibrated in 1 h 7 min on the CPU. One
