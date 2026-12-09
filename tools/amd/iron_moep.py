@@ -351,8 +351,26 @@ def await_all(drains, fills) -> None:
         f.await_()
 
 
+def _picked_values(ns, letter: str, n: int) -> None:
+    """A picked form's per-call byte offsets <letter>0 .. <letter>n-1 into a class body's namespace."""
+    from aie.utils.compile.jit.params import per_call
+
+    for i in range(n):
+        ns[f"{letter}{i}"] = per_call(derive=lambda op: 0)
+
+
+def _picked_value(op, name: str):
+    """A picked group's offset: (the per-call value, 0), or (None, the bytes) where it is fixed."""
+    v = op.value(name)
+    return (v, 0) if v.per_call else (None, int(getattr(op, name)))
+
+
+# Transfers a shim channel holds queued at once (its task queue is 4 deep: docs/design/moe.md)
+QUEUED = 3
+
+
 @functools.cache
-def group_operators(experts: int = 256, cap: int = CAP, sb: int = 0, fmt: str = "q4"):
+def group_operators(experts: int = 256, cap: int = CAP, sb: int = 0, fmt: str = "q4", picked: bool = False):
     """MoEGroupGateUp and MoEGroupDown for tables of ``experts`` routed experts (the shared one
     after them is not read). ``sb`` > 0: MoEGroupGateUp's x in objects of sb rows
     (stream_x_tiles), multiplied on the matrix unit (moe_rows.cc's moe_gu_mm), and MoEGroupDown's
@@ -375,6 +393,11 @@ def group_operators(experts: int = 256, cap: int = CAP, sb: int = 0, fmt: str = 
     if fmt != "q4" and not sb:
         raise ValueError(f"group_operators: {fmt} tables with the tiles (sb) alone")
     flm = fmt == "q4kf"  # FastFlowLM's Q4_K units in its layout (the decode overlay's tables)
+    # picked: the tables hold every expert, and the operators read ``experts`` of them (a decode
+    # step's 8), group i the expert at the per-call byte offset e<i> of the gate | up table and
+    # d<i> of the down's: a run of the table a group, not the whole table past the cores
+    if picked and not flm:
+        raise ValueError("group_operators: picked experts with q4kf tables alone")
     if flm:  # a core holds the gate's and the up's expansions and a block's 2 units twice: its rows'
         cap = min(cap, 112)  # accumulators fit for 112
     B = Q4KF_BYTES if flm else FORMATS[fmt]
@@ -594,6 +617,9 @@ def group_operators(experts: int = 256, cap: int = CAP, sb: int = 0, fmt: str = 
         columns: int = param(default=cols, init=False, array=True)
         fmt: str = param(default=table_fmt, init=False, array=True)  # the tables' blocks
         SB: int = param(default=sb, init=False, array=True)
+        PICKED: int = param(default=experts if picked else 0, init=False, array=True)
+        if picked:
+            _picked_values(locals(), "e", experts)
         OBJ: int = param(derive=lambda op: sb * K_TILE, repr=False)
         AK: int = param(derive=lambda op: (1 if flm else 2) * (op.K // K_TILE) * tile_capacity(op.A, experts, sb) * sb * K_TILE,
                         repr=False)
@@ -733,7 +759,22 @@ def group_operators(experts: int = 256, cap: int = CAP, sb: int = 0, fmt: str = 
                 self.counts.fill(TAP((self.OBJ,), 0, [self.OBJ], [1]), lane=c, managed=False)
                 fills.append(self.x.fill(TAP((self.AK,), 0, [self.AK // 1024, 1024], [1024, 1]), lane=c, wait=True,
                                          managed=False))
-            if flm:  # column c: half c / 4's pair c % 4 (blocks 2 (c % 4), + 1), 32 units of an expert
+            if flm and picked:  # an expert's run at its per-call offset, QUEUED of them a channel at once
+                run, piece = 32 * B, B // 2
+                for e0 in range(0, experts, QUEUED):
+                    wave = []
+                    last = min(experts, e0 + QUEUED) - 1
+                    for e in range(e0, last + 1):
+                        v, fixed = _picked_value(self, f"e{e}")
+                        for c in range(cols):
+                            at = ((c // 4) * 64 + (c % 4) * 16) * 2 * B + fixed
+                            f = self.W.fill(TAP((total,), at, [run // piece, piece], [piece, 1]), lane=c,
+                                            offset_parameter=v, wait=e == last, managed=False)
+                            if e == last:  # a channel's transfers end in turn: its last one's end
+                                wave.append(f)
+                    for f in wave:
+                        f.await_()
+            elif flm:  # column c: half c / 4's pair c % 4 (blocks 2 (c % 4), + 1), 32 units of an expert
                 run, piece = 32 * B, B // 2
                 for c in range(cols):
                     at = ((c // 4) * 64 + (c % 4) * 16) * 2 * B
@@ -750,7 +791,7 @@ def group_operators(experts: int = 256, cap: int = CAP, sb: int = 0, fmt: str = 
         def ops(self) -> int:
             return 2 * 2 * self.A * self.NE * self.K
 
-        def reference(self, W, counts, x):
+        def reference(self, W, counts, x, **off):
             eb = self.expert_bytes()
             flat = np.asarray(W, np.uint8).reshape(-1)
             allc = np.asarray(counts).view(np.int32)
@@ -762,7 +803,7 @@ def group_operators(experts: int = 256, cap: int = CAP, sb: int = 0, fmt: str = 
                     continue
                 xe = xr[at : at + n]
                 if flm:
-                    gw, uw = q4kf_gate_up(flat, e, self.K, self.NE)
+                    gw, uw = q4kf_gate_up(flat, int(off[f"e{e}"]) // eb if picked else e, self.K, self.NE)
                     g, u = xe @ gw.T, xe @ uw.T
                 else:
                     gu = dequantize(flat[e * eb : (e + 1) * eb], 2 * self.NE, self.K).astype(np.float64)
@@ -795,6 +836,9 @@ def group_operators(experts: int = 256, cap: int = CAP, sb: int = 0, fmt: str = 
         fmt: str = param(default=table_fmt, init=False, array=True)  # the tables' blocks
         AKE: int = param(derive=lambda op: op.A * op.KE, repr=False)
         AN: int = param(derive=lambda op: op.A * op.N, repr=False)
+        PICKED: int = param(default=experts if picked else 0, init=False, array=True)
+        if picked:
+            _picked_values(locals(), "d", experts)
 
         W = In(rows, B, dtype=np.uint8, obj_shape=(2, B), per=(columns,))
         counts = In(2 * COUNTS, obj_shape=(KE,), per=(columns,), replicate=True)  # 2 objects
@@ -930,7 +974,23 @@ def group_operators(experts: int = 256, cap: int = CAP, sb: int = 0, fmt: str = 
             for c in range(cols):
                 self.counts.fill(TAP((2 * COUNTS,), 0, [2 * COUNTS], [1]), lane=c, managed=False)
                 fills.append(self.a.fill(TAP((A * KE,), 0, [per, A, KE], [0, KE, 1]), lane=c, wait=True, managed=False))
-            if flm:  # column block p of column c: half (4 c + p) / 16, its 64-row group's 4 units [cb][block]
+            if flm and picked:  # a column block's 4 units of an expert at its per-call offset
+                piece = B // 2
+                runs = [(p, e) for p in range(per) for e in range(experts)]
+                for r0 in range(0, len(runs), QUEUED):
+                    wave = []
+                    part = runs[r0 : r0 + QUEUED]
+                    for i, (p, e) in enumerate(part):
+                        v, fixed = _picked_value(self, f"d{e}")
+                        for c in range(cols):
+                            at = ((c // 4) * 16 + 4 * (c % 4) + p) * 4 * B + fixed
+                            f = self.W.fill(TAP((total,), at, [4 * B // piece, piece], [piece, 1]), lane=c,
+                                            offset_parameter=v, wait=i == len(part) - 1, managed=False)
+                            if i == len(part) - 1:
+                                wave.append(f)
+                    for f in wave:
+                        f.await_()
+            elif flm:  # column block p of column c: half (4 c + p) / 16, its 64-row group's 4 units [cb][block]
                 piece = B // 2
                 for c in range(cols):
                     at = ((c // 4) * 16 + 4 * (c % 4)) * 4 * B
@@ -946,7 +1006,7 @@ def group_operators(experts: int = 256, cap: int = CAP, sb: int = 0, fmt: str = 
         def ops(self) -> int:
             return 2 * self.A * self.N * self.KE
 
-        def reference(self, W, counts, a):
+        def reference(self, W, counts, a, **off):
             eb = self.expert_bytes()
             flat = np.asarray(W, np.uint8).reshape(-1)
             allc = np.asarray(counts).view(np.int32)
@@ -956,7 +1016,7 @@ def group_operators(experts: int = 256, cap: int = CAP, sb: int = 0, fmt: str = 
             for e, n in enumerate(cnt):
                 if not n:
                     continue
-                d = q4kf_down(flat, e, self.N, self.KE) if flm else dequantize(flat[e * eb : (e + 1) * eb], self.N, self.KE).astype(np.float64)
+                d = q4kf_down(flat, int(off[f"d{e}"]) // eb if picked else e, self.N, self.KE) if flm else dequantize(flat[e * eb : (e + 1) * eb], self.N, self.KE).astype(np.float64)
                 out.append(av[at : at + n] @ d.T)
                 at += n
             out.append(np.zeros((allc[PAD], self.N)))
@@ -971,6 +1031,7 @@ def group_operators(experts: int = 256, cap: int = CAP, sb: int = 0, fmt: str = 
 def _check(args) -> int:
     """A graph of MoEGroupGateUp then MoEGroupDown on random tables and a random routing."""
     import iron
+    from iron import Scratchpad
     from iron_graph import bind_device, export_graph, write_check
     from iron_moe_ops import rand_q4
     from iron_q4 import FORMATS
@@ -978,7 +1039,10 @@ def _check(args) -> int:
     bind_device("npu2", 8)
     E, T, K, NE, N = args.experts, args.tokens, 2048, 512, 2048
     sb = args.sb
-    GU, D = group_operators(E, sb=sb, fmt=args.fmt)
+    P = TOP if args.picked else E  # --picked: a decode step's row, its 8 experts by their offsets
+    if args.picked and (T != 1 or args.pad or args.fmt != "q4kf" or not sb):
+        raise SystemExit("--picked: --tokens 1 --pad 0 --fmt q4kf --sb 8")
+    GU, D = group_operators(P, sb=sb, fmt=args.fmt, picked=args.picked)
     BLOCK_BYTES = Q4KF_BYTES if args.fmt == "q4kf" else FORMATS[args.fmt]
     rng = np.random.default_rng(args.seed)
     if args.fmt == "q4kf":
@@ -995,14 +1059,20 @@ def _check(args) -> int:
         raise SystemExit(f"an expert has {counts[:E].max()} rows, past {CAP}")
     hn = (rng.standard_normal((T, K)) * 0.5).astype(bfloat16)
     A = TOP * T
+    chosen = []
+    if args.picked:  # group j the j-th of the row's experts in the tables' order
+        chosen = [e for e in range(E) if counts[e]]
+        counts = np.concatenate([np.ones(TOP, counts.dtype), np.zeros(E - TOP, counts.dtype), counts[E:]])
     if sb:
-        xs = stream_x_tiles(hn, rows, counts, sb, A, E, passes=1 if args.fmt == "q4kf" else 2)
+        xs = stream_x_tiles(hn, rows, counts, sb, A, P, passes=1 if args.fmt == "q4kf" else 2)
         cw = np.zeros(sb * 256, bfloat16)
         cw[: 2 * COUNTS] = counts_words(counts)
     else:
         xs = stream_x(hn, rows, counts)
         cw = counts_words(counts)
     gu_rows, d_rows = gu.size // BLOCK_BYTES, down.size // BLOCK_BYTES
+
+    GE, DE = Q4KF_GU_UNITS * Q4KF_BYTES, Q4KF_DN_UNITS * Q4KF_BYTES
 
     class Graph(iron.Graph):
         def __init__(self):
@@ -1017,11 +1087,26 @@ def _check(args) -> int:
             a = GU(rows=gu_rows, A=A, K=K, NE=NE).reference(gu, cgu, x)
             return D(rows=d_rows, A=A, KE=NE, N=N).reference(down, counts, a)
 
-    g = Graph()
+    class Picked(Graph):  # the 8 experts' ids the call's values e0 .. e7
+        def body(self, counts, cgu, x, *, e0: Scratchpad[np.int32] = np.int32(0), e1: Scratchpad[np.int32] = np.int32(0),
+                 e2: Scratchpad[np.int32] = np.int32(0), e3: Scratchpad[np.int32] = np.int32(0),
+                 e4: Scratchpad[np.int32] = np.int32(0), e5: Scratchpad[np.int32] = np.int32(0),
+                 e6: Scratchpad[np.int32] = np.int32(0), e7: Scratchpad[np.int32] = np.int32(0)):
+            es = [e0, e1, e2, e3, e4, e5, e6, e7]
+            a = GU.step(self.gu, cgu, x, rows=gu_rows, A=A, K=K, NE=NE, **{f"e{i}": es[i] * GE for i in range(TOP)})
+            return D.step(self.down, counts, a, rows=d_rows, A=A, KE=NE, N=N, **{f"d{i}": es[i] * DE for i in range(TOP)})
+
+        def reference(self, counts, cgu, x, e0=0, e1=0, e2=0, e3=0, e4=0, e5=0, e6=0, e7=0):
+            es = [e0, e1, e2, e3, e4, e5, e6, e7]
+            a = GU(rows=gu_rows, A=A, K=K, NE=NE).reference(gu, cgu, x, **{f"e{i}": int(es[i]) * GE for i in range(TOP)})
+            return D(rows=d_rows, A=A, KE=NE, N=N).reference(down, counts, a, **{f"d{i}": int(es[i]) * DE for i in range(TOP)})
+
+    g = Picked() if args.picked else Graph()
     cg = g.compile(counts=(2 * COUNTS,), cgu=cw.shape, x=xs.shape)
     m = export_graph(cg, args.out, "moep", dict(experts=E, tokens=T))
     print(cg.plan.report("moep"))
-    write_check(g, m, args.out, dict(counts=counts_words(counts), cgu=cw, x=xs), None)
+    write_check(g, m, args.out, dict(counts=counts_words(counts), cgu=cw, x=xs),
+                {f"e{j}": int(e) for j, e in enumerate(chosen)} if args.picked else None)
     print(f"{args.out}: MoEGroupGateUp and MoEGroupDown, {T} tokens over {E} experts (most {counts[:E].max()} rows)")
     return 0
 
@@ -1039,6 +1124,7 @@ def main(argv=None) -> int:
     c.add_argument("--pad", type=int, default=3, help="tokens of the chunk past the call's (padding)")
     c.add_argument("--fmt", default="q4", choices=("q4", "q2k", "q3k", "q4kf"), help="the tables' blocks")
     c.add_argument("--sb", type=int, default=0, help="x in objects of this many rows (the matrix unit's gate-up)")
+    c.add_argument("--picked", action="store_true", help="a decode step's row: 8 experts of the tables by per-call offsets")
     c.add_argument("--hot", type=int, default=0, help="experts favoured by every token (rows past 128)")
     return _check(ap.parse_args(argv))
 

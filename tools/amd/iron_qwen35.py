@@ -841,7 +841,7 @@ class SparseMoe(iron.Graph):
         if call.prompt:
             return self.prompt_body(hn, h, call)
         if self.fmt == "q4kf":  # no decode operator of FastFlowLM's units: the prompt's, the host routing
-            return self.prompt_body(hn, h, call, call.moe1, 1)
+            return self.picked_body(hn, h, call)
         E, I = self.hidden, self.inter
         if self.places < self.n:
             GUESS["names"][self.index] = hn.name
@@ -895,6 +895,29 @@ class SparseMoe(iron.Graph):
             self.rows_y[r : r + 1] = y[A : A + E].reshape(1, E)
         return self.rows_y
 
+    def picked_body(self, hn, h, call):
+        """A decode step's experts with q4kf tables: a prompt chunk's of one row (prompt_body) whose
+        group operators read the row's 8 experts alone, each at its per-call offset of the tables
+        (iron_moep's picked form; the host's route gives the call's values e<layer>_<i>, the experts
+        in the tables' order, a row each). Streaming every expert's tables past the cores for the 8
+        took 16 ms a layer, this 1.4."""
+        moe, (C, E), I = call.moe1, hn.shape, self.inter
+        T = iron_moep.TOP
+        Copy.step(h, moe.h)
+        logits = F.linear(hn, self.router, precision=self.precision)
+        iron.on_host(MoEHost("moe_route", self.index, self.n, C, moe, picked=T), logits, hn,
+                     writes=(moe.counts, moe.xs))
+        g, u, d = self.shared
+        Copy.step(d(F.silu(g(hn)) * u(hn)), moe.s)
+        GU, D = iron_moep.group_operators(T, sb=MOE_SB, fmt=self.fmt, picked=True)
+        e = call.experts[self.index]
+        a = GU.step(self.gu, moe.counts, moe.xs, rows=self.gu.shape[0], A=T * C, K=E, NE=I,
+                    **{f"e{i}": e[i] * self.gu_bytes for i in range(T)})
+        y = D.step(self.down, moe.counts[: 2 * iron_moep.COUNTS], a, rows=self.down.shape[0], A=T * C, KE=I, N=E,
+                   **{f"d{i}": e[i] * self.down_bytes for i in range(T)})
+        iron.on_host(MoEHost("moe_combine", self.index, self.n, C, moe), moe.h, y, moe.s, writes=(moe.out,))
+        return moe.out[:C]
+
     def prompt_body(self, hn, h, call, moe=None, rows=None):
         """A prompt chunk's experts, the host routing them (iron_moep.py): the router's logits
         on the device; the host's route; the shared expert, MoEGroupGateUp and MoEGroupDown;
@@ -944,7 +967,7 @@ class MoEHost:
     """A host step of a prompt chunk's experts: ``bonsaiai`` names it for bonsaiai (which runs its own
     in Go); called, it is the reference's (iron_moep's route_chunk, plan, stream_x, combine)."""
 
-    def __init__(self, kind: str, layer: int, experts: int, C: int, states: MoEStates):
+    def __init__(self, kind: str, layer: int, experts: int, C: int, states: MoEStates, picked: int = 0):
         self.kind, self.layer, self.experts, self.C, self.states = kind, layer, experts, C, states
         self.bonsaiai = dict(kind=kind, layer=layer, experts=experts, top=iron_moep.TOP,
                           cap=iron_moep.CAP, tokens=C)
@@ -956,6 +979,8 @@ class MoEHost:
                 self.bonsaiai["passes"] = states.passes
         if "q4kf" in EXPERTS_FMT["plan"].values():  # the operators' cap (group_operators)
             self.bonsaiai["cap"] = min(iron_moep.CAP, 112)
+        if picked:  # a decode step's row: its experts the call's values e<layer>_<i>, group i's row
+            self.bonsaiai["picked"] = picked
         if POOL["places"] and POOL["places"] < experts:  # the places, filled between passes (pool.go)
             self.bonsaiai["places"] = POOL["places"]
 
@@ -1120,9 +1145,10 @@ class Qwen35Moe(Qwen35):
             q4kf = set(EXPERTS_FMT["plan"].values()) == {"q4kf"}
             if not q4kf and "q4kf" in EXPERTS_FMT["plan"].values():
                 raise SystemExit("--experts-format: q4kf for every layer or none (one x stream for all)")
-            setattr(self, key, MoEStates(C or self.config.prefill_chunk, self.config.hidden_size,
-                                         POOL["places"] or int(self.config.num_experts), f"_{C}" if C else "",
-                                         1 if q4kf else 2))
+            # a decode step's (C): its row's 8 experts are the operators' groups (picked_body)
+            places = iron_moep.TOP if C else POOL["places"] or int(self.config.num_experts)
+            setattr(self, key, MoEStates(C or self.config.prefill_chunk, self.config.hidden_size, places,
+                                         f"_{C}" if C else "", 1 if q4kf else 2))
         return getattr(self, key)
 
     def program_rows(self, kernels) -> list:

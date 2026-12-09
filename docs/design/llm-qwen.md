@@ -965,8 +965,13 @@ the MXFP4 table), through `ironlm`.
   - The export's `flm/` (the recipe's finish step `flm`, `flmdec.WriteExport`): the overlay's
     device images of the layers, head and LM head (2.6 GB) and the tensors the host reads
     (`host.safetensors`, 1 GB with the embeddings), written only for a variant whose experts are
-    q4kf (`flmdec.TakesExport`). The export's IRON decode version stays: the q4kf tables read by the
-    prompt's operators as one row, routed on the host (`decodeRoute`; `BONSAIAI_DEV=iron.flm=0`).
+    q4kf (`flmdec.TakesExport`). The export's IRON decode version stays (`BONSAIAI_DEV=iron.flm=0`):
+    the prompt's operators on one row, routed on the host (`decodeRoute`), reading the row's 8
+    experts alone at per-call offsets (`iron_moep.group_operators(picked=True)`,
+    `SparseMoe.picked_body`: group i the i-th of them in the tables' order, the value
+    `e<layer>_<i>`; a shim channel's task queue is 4 deep, so the experts' runs are queued 3 at a
+    time and the last awaited). The operators alone 1.4 ms a layer (16 ms streaming every table);
+    the real step 558 → 204-209 ms, the top token 52 of 64 the overlay's, logits cosine 0.967.
   - Real (40 layers, 128K): export 33 min, 23 GB. A chat answer (`ironlm -flm -prompt`, 200
     tokens): prose and Go code both 11.8 tokens/s, 1.28 J a token (the 48 GB variant before, q4 with
     drafts checked and MTP: prose 6.8, code 8.1). The IRON prompt's (q4kf) logits after 256 tokens
@@ -987,10 +992,19 @@ the MXFP4 table), through `ironlm`.
     decode (top token 46 of 48, logits cosine 0.990); a step 94 ms (attention 11.6 ms: a call of
     one row splits its keys' positions over the idle threads (`qsaPart`) and vectorizes the
     softmax's exp; 20.7 ms on the kv heads' two threads before).
-  - Not yet: drafts checked on the overlay (MTP). Its kernels take one row's x, so a check of two
-    rows costs two steps (the kernels would have to change). The NPU's 65 ms is its weights'
-    streaming, which is most of the distance to FastFlowLM's 15 tokens/s (Strix Halo; this is Strix
-    Point). The IRON decode version (q4kf, `iron.flm=0`) streams whole tables: about 0.56 s a step.
+  - Not adopted: drafts checked on the overlay (MTP); by the numbers it does not pay. A check
+    runs two rows (the token picked and the draft) and moves 1 + a tokens at acceptance a. A step
+    is 65 ms of NPU (dense products 36.5, mixes 11.1, MoE 18.4) and 19 of host. Two rows can share
+    only the dense products (the same weights streamed); the MoE's experts differ by row (the 8
+    columns are one row's 8 experts) and the host's part is a row's. And a core's data memory (64
+    KB) is nearly full with one 8 KB x buffer: two rows' x fit only the products of 2048
+    in-features (the GDN's and the attention's projections, the LM head: 29.3 ms). With those on
+    two rows a check is about 101 ms of NPU + 34 of host + 12 of the MTP layer = 147 ms: prose (a =
+    0.57) 10.7 tokens/s (under the 11.6 without drafts), Go code (a = 0.89) 12.9 (+11 %). With
+    every dense product and the mixes on two rows (the cores' memory laid out again): prose 12.1,
+    code 14.5. IRON's check of 2 rows (214 ms) is slower than two of the overlay's steps (172 ms).
+  - The NPU's 65 ms is its weights' streaming, which is most of the distance to FastFlowLM's 15
+    tokens/s (Strix Halo; this is Strix Point).
 - **The experts' command's timeouts** (2026-12-09, `iron_moep.await_all`): a prompt chunk's experts'
   command hung until amdxdna's timeout (TDR) about once in 1000 to 4000 (4 to 7 of 2000 chunks of
   256 tokens of a 4-layer model, whatever the tables' format or the operators' version, those of
@@ -1005,8 +1019,10 @@ the MXFP4 table), through `ironlm`.
   - Besides: an experts' command that times out runs again with its inputs (the host's) written
     again (`runMoECommand`; a decode step's `decodeAgain`). With an export of before the fix: 6 of
     3000 chunks ran one again, the logits the same bit for bit.
-  - Not checked: gpt-oss's operators (`iron_gptoss_moe`) have fills not awaited too (whether their
-    order can leave transfers behind was not looked at).
+  - gpt-oss's operators (`iron_gptoss_moe`) cannot do the same: the prompt's two (MX4GroupGateUp /
+    Down) await fills and drains in a TaskGroup; the decode step's three (MX4GateUp / Down /
+    Experts) have fills not awaited, but their cores read every weight before the last output
+    (no input is read past), so no transfer is left when the outputs are drained.
 - **Checking drafts and MTP drafts** (`--verify 2 --mtp`, 2026-12-05):
   - The MTP layer (transformers' `MtpLayerHC`, `mtp.*` 0.86B): `fc_embedding(norm(embed(t+1)))`
     added to `fc_hidden` of each of the model's last streams (group norm), Qwen4's decoder layer

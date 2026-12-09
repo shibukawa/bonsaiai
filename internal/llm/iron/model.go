@@ -780,7 +780,7 @@ func (m *Model) decodeHost(v *version, k int, values map[string]int64) error {
 				return err
 			}
 		case "moe_route": // the experts' tables FastFlowLM's (q4kf): a prompt's MoE of 1 row
-			if err := m.decodeRoute(v, h); err != nil {
+			if err := m.decodeRoute(v, h, values); err != nil {
 				return err
 			}
 		case "moe_combine":

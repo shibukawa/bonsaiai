@@ -39,6 +39,10 @@ type HostStep struct {
 	// Passes is how often x's stream holds each object: 2 (the gate's pass, then the up's; 0 says
 	// it too) or 1 (FastFlowLM's Q4_K units, q4kf: a block's gate and up units read together)
 	Passes int `json:"passes,omitempty"`
+	// Picked, where above 0, is a decode step's moe_route whose operators read the row's Picked
+	// experts alone (iron_moep's picked form): group i is the i-th of them in the tables' order,
+	// a row each, and the call's value e<Layer>_<i> its expert
+	Picked int `json:"picked,omitempty"`
 	// moe_route_rows (the version checking drafts, iron_qwen35.SparseMoe.rows_body): Rows rows of
 	// the router's logits read; each row's Top experts become the values e<Layer>_<Top row + k>,
 	// its weights (and the shared expert's sigmoid after them) a row of WV bf16 written
@@ -1330,7 +1334,7 @@ func (m *Model) moeHostRouteMX4(v *version, h *HostStep, n int) (*moeRoute, erro
 // decodeRoute runs a decode step's moe_route (its experts' tables q4kf, iron_qwen35's
 // SparseMoe.body): the row's choices into the one pass's counts and x's stream, the route kept
 // for the layer's moe_combine before the next command.
-func (m *Model) decodeRoute(v *version, h *HostStep) error {
+func (m *Model) decodeRoute(v *version, h *HostStep, values map[string]int64) error {
 	rt, err := m.moeHostRoute(v, h, 1)
 	if err != nil {
 		return err
@@ -1338,7 +1342,30 @@ func (m *Model) decodeRoute(v *version, h *HostStep) error {
 	if len(rt.passes) != 1 {
 		return fmt.Errorf("iron: a decode step's moe_route of layer %d in %d passes", h.Layer, len(rt.passes))
 	}
-	p := rt.passes[0]
+	p := &rt.passes[0]
+	if h.Picked > 0 {
+		// the route's groups are the experts with rows in the tables' order, x's stream theirs:
+		// the same stream for the operators' groups, the counts by group, the experts the values
+		counts := make([]byte, len(p.counts))
+		copy(counts[4*h.Experts:], p.counts[4*h.Experts:]) // the padding rows' and the tail's
+		g := 0
+		for e := 0; e < h.Experts; e++ {
+			c := uint32(p.counts[4*e]) | uint32(p.counts[4*e+1])<<8
+			if c == 0 {
+				continue
+			}
+			if c != 1 || g >= h.Picked {
+				return fmt.Errorf("iron: a decode step's moe_route of layer %d: expert %d with %d rows, group %d of %d", h.Layer, e, c, g, h.Picked)
+			}
+			putCount(counts, g, 1)
+			values[fmt.Sprintf("e%d_%d", h.Layer, g)] = int64(e)
+			g++
+		}
+		if g != h.Picked {
+			return fmt.Errorf("iron: a decode step's moe_route of layer %d chose %d experts, not %d", h.Layer, g, h.Picked)
+		}
+		p.counts = counts
+	}
 	if err := m.writeRegion(v, h.Writes[0], p.counts); err != nil {
 		return err
 	}
@@ -1351,10 +1378,8 @@ func (m *Model) decodeRoute(v *version, h *HostStep) error {
 	m.decRoutes[h.Layer] = rt
 	m.decLast = func() string { // for a failed command's message
 		s := fmt.Sprintf("layer %d experts", h.Layer)
-		for e := 0; e < h.Experts; e++ {
-			if c := uint32(p.counts[4*e]) | uint32(p.counts[4*e+1])<<8; c != 0 {
-				s += fmt.Sprintf(" %d", e)
-			}
+		for g := 0; g < h.Picked; g++ {
+			s += fmt.Sprintf(" %d", values[fmt.Sprintf("e%d_%d", h.Layer, g)])
 		}
 		return s
 	}
