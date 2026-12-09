@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/shibukawa/bonsaiai/internal/llm/flmdec"
 	"github.com/shibukawa/bonsaiai/internal/recipe"
 	"github.com/shibukawa/bonsaiai/internal/tokenizer"
 )
@@ -19,10 +20,28 @@ import (
 // Run does steps to the export in dir, then checks that it holds no tokenizer file the steps do
 // not make binary (recipe.IsTokenizerFile): a model whose recipe forgets one stops its build
 // rather than ship the text the runtime would parse. A step done before (its binary file there,
-// its text gone: an export finished already) is done again by nothing.
-func Run(dir string, steps []recipe.Step) error {
+// its text gone: an export finished already) is done again by nothing. source is the checkpoint
+// the export was made from (an flm step reads it; "" for none).
+func Run(dir string, steps []recipe.Step, source ...string) error {
 	made := map[string]string{}
 	for _, s := range steps {
+		if s.FLM != "" {
+			if len(source) == 0 || source[0] == "" {
+				return fmt.Errorf("finish: flm: no checkpoint the export was made from")
+			}
+			cfg, err := flmdec.ReadConfig(source[0])
+			if err != nil {
+				return fmt.Errorf("finish: flm: %w", err)
+			}
+			// a variant whose experts are in other formats (fewer bits, places) decodes with IRON
+			if ok, err := flmdec.TakesExport(dir, cfg.NumExperts); err != nil {
+				return fmt.Errorf("finish: flm: %w", err)
+			} else if ok {
+				if err := flmdec.WriteExport(filepath.Join(dir, flmdec.ExportDir), source[0]); err != nil {
+					return fmt.Errorf("finish: flm: %w", err)
+				}
+			}
+		}
 		for _, f := range s.Remove {
 			if err := os.Remove(filepath.Join(dir, filepath.FromSlash(f))); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return fmt.Errorf("finish: remove %s: %w", f, err)

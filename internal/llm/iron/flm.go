@@ -4,10 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"unsafe"
 
+	"github.com/shibukawa/bonsaiai"
+	devenv "github.com/shibukawa/bonsaiai/internal/dev"
 	"github.com/shibukawa/bonsaiai/internal/llm/flmdec"
+	"github.com/shibukawa/bonsaiai/internal/llm/flmdec/overlay"
 	"github.com/shibukawa/bonsaiai/internal/vecops"
 )
 
@@ -282,4 +287,77 @@ func (m *Model) flmStep(ctx context.Context, token int32, position int) ([]float
 	}
 	m.ringWrote(position)
 	return lg, nil
+}
+
+// OpenFLM makes the decode steps run on FastFlowLM's overlay (flmdec, its xclbin the one
+// overlay.Qwen4Decode holds) when the export holds the overlay's files (flmdec.ExportDir: its
+// dense images and host tensors, WriteExport); the experts are the export's own tables (their
+// format q4kf, the overlay's units). false: the export holds none.
+func (m *Model) OpenFLM(ctx context.Context) (bool, error) {
+	dir := filepath.Join(m.dir, flmdec.ExportDir)
+	if _, err := os.Stat(filepath.Join(dir, "config.json")); err != nil || devenv.IsOff("iron.flm") {
+		return false, nil // none, or BONSAIAI_DEV=iron.flm=0: the export's decode version
+	}
+	cfg, err := flmdec.ReadConfig(dir)
+	if err != nil {
+		return false, err
+	}
+	if ok, err := flmdec.TakesExport(m.dir, cfg.NumExperts); err != nil || !ok {
+		return false, fmt.Errorf("iron: %s holds FastFlowLM's files, but its experts' tables are not in the overlay's units (%v)", m.dir, err)
+	}
+	kr, err := m.dev.Kernel()
+	if err != nil {
+		return false, err
+	}
+	prog, err := kr.Load(ctx, bonsaiai.ProgramSource{Xclbin: overlay.Qwen4Decode})
+	if err != nil {
+		return false, fmt.Errorf("iron: FastFlowLM's overlay: %w", err)
+	}
+	names := prog.Kernels()
+	if len(names) != 1 {
+		prog.Close()
+		return false, fmt.Errorf("iron: FastFlowLM's overlay has kernels %v", names)
+	}
+	k, err := prog.Kernel(names[0])
+	if err != nil {
+		prog.Close()
+		return false, err
+	}
+	fm, err := flmdec.LoadWith(ctx, m.dev, k, dir, flmdec.Options{Cache: dir, Experts: m.expertTables})
+	if err != nil {
+		prog.Close()
+		return false, err
+	}
+	if err := m.UseFLM(fm); err != nil {
+		prog.Close()
+		return false, err
+	}
+	m.flmProg = prog
+	return true, nil
+}
+
+// expertTables is layer i's experts' tables (iron_qwen35's model.layers.N.mlp.gu and .down):
+// their buffers and offsets.
+func (m *Model) expertTables(i int) (gu, dn *bonsaiai.Buffer, guOff, dnOff int, err error) {
+	g, ok1 := m.decode.m.Buffers[fmt.Sprintf("model.layers.%d.mlp.gu", i)]
+	d, ok2 := m.decode.m.Buffers[fmt.Sprintf("model.layers.%d.mlp.down", i)]
+	if !ok1 || !ok2 {
+		return nil, nil, 0, 0, fmt.Errorf("iron: the export has no experts' tables of layer %d", i)
+	}
+	return m.buffer(m.decode, g.Argument), m.buffer(m.decode, d.Argument), g.Offset, d.Offset, nil
+}
+
+// closeFLM closes the overlay's model and program (OpenFLM's) and goes back to the export's
+// decode version.
+func (m *Model) closeFLM() error {
+	var errs []error
+	if m.flm != nil {
+		errs = append(errs, m.flm.fm.Close())
+		m.flm = nil
+	}
+	if m.flmProg != nil {
+		errs = append(errs, m.flmProg.Close())
+		m.flmProg = nil
+	}
+	return errors.Join(errs...)
 }

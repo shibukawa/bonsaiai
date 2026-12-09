@@ -831,6 +831,34 @@ n-gram の行は MXFP4 の表から) を `ironlm` で比べる。
     そのチャネルの上限 (約 3.4 GB/s) に近い。2 本に分けるにはコアの入力チャネル (2 本) が足りず、
     演算子を作り直す必要がある。ゲート付き残差の mix (1 層 2 つ、約 0.9 ms) をホストへ移すと、デバイスの
     区切りが 1 層 3 つになり、待ちとホストの時間が直列に足されて得が小さい
+- **48 GB から、デコードを AMD FastFlowLM のデコード用オーバーレイで** (2026-12-09、`internal/llm/flmdec`、
+  `internal/llm/iron/flm.go`、レシピの 48 の版): FastFlowLM v1.0.15 の Qwen4 (Strix Halo でデコード 15.1
+  トークン/秒) のデコードの分け方をそのまま移した。NPU は 16 本のストリームのコアが 1 回の常駐の実行で
+  積を回し (各層のゲート付き残差 2 つ、トークンミキサーの射影、MoE、最後の mixer と LM head)、残り (norm、
+  mix と注入、n-gram の埋め込み、GDN の再帰、注意、共有専門家のゲート) はホストで float32。オーバーレイは
+  FastFlowLM の MIT の開発キットから `tools/amd/flm/build.sh` で作り (専門家の gate | up の単位を
+  `flmdec.GUUnit` の並びにするパッチつき)、`internal/llm/flmdec/overlay` に埋め込む。Powered by FastFlowLM
+  - 専門家の表は 1 つ: 書き出しの専門家を FastFlowLM の Q4_K の単位で (`--experts-format q4kf`、
+    `iron_moep.q4kf_quantize` は `flmdec.QuantizeQ4KUnit` とバイト単位で同じ)。プロンプトの塊の MoE
+    (`iron_moep` の q4kf の演算子、x は 1 パス、上限 112 行) もデコードのオーバーレイも同じ表を読む。
+    元のリリースの BF16 から 1 回丸める: 層 10 の 16 専門家の重みの相対誤差 7.4 % (派生の MXFP4 を経ると
+    13.3 %)、実物のパープレキシティ (日本語 128 トークン) 41.88 → 36.71
+  - 状態は IRON のモデルのもの (`flmdec.State` を `iron.Model` が持つ): n-gram の行はトークンの履歴から、
+    n-gram の畳み込みと GDN はチェックポイントのスロット (環のスロット、GDN は `GDN.runRow` を
+    `gdn_layout` の列の並びで)、全注意は qsa のストアと疎な注意をそのまま。プロンプトとデコードの間で
+    何もコピーしない。IRON のプロンプトの後の FLM のステップと、FLM のステップの後の IRON の塊と
+    デコードの一致を確認 (後者のパープレキシティ 10.593、IRON だけなら 10.624)
+  - 書き出しの `flm/` (レシピの finish の `flm`、`flmdec.WriteExport`): オーバーレイの層・head・LM head の
+    デバイスの像 (2.6 GB) と、ホストが読むテンソル (`host.safetensors`、埋め込み込み 1 GB)。専門家が q4kf の
+    版だけに書く (`flmdec.TakesExport`)。IRON のデコードの版も残す: q4kf の表をプロンプトの演算子で 1 行
+    として読み、ホストで経路を選ぶ (`decodeRoute`、`BONSAIAI_DEV=iron.flm=0` で使う)
+  - 実物 (40 層、128K): 書き出し 32 分、23 GB。チャットの回答 (`ironlm -flm -prompt`): 9.6 トークン/秒
+    (デコード 1 ステップ 105〜110 ms、NPU 約 64 ms とホスト約 40 ms)、1.45 J/トークン。前の 48 GB の版
+    (q4、下書きの確認と MTP つき) は文章 6.8、Go のコード 8.1。IRON のプロンプト (q4kf) の 256 トークン
+    後の logits は FLM だけで回したものとコサイン 0.989 (q4 の 48 置き場の版は 0.941)
+  - 未解決: IRON のデコードの版 (q4kf、ホストの経路選択) が数ステップから数十ステップで MoE のコマンドの
+    タイムアウトになることがある (演算子だけの 1 トークンの確認は 48 の種で通る)。FLM の下書きの確認
+    (MTP) はまだ。ホスト側 (約 40 ms) を NPU と重ねれば FastFlowLM の 13〜15 トークン/秒に近づく
 - **下書きの確認と MTP の下書き** (`--verify 2 --mtp`、2026-12-05):
   - MTP の層 (transformers の `MtpLayerHC`、`mtp.*` 0.86B): `fc_embedding(norm(embed(t+1)))` を本体の最後の
     ストリームごとの `fc_hidden` (グループの norm の後) に足し、Qwen4 の decoder 層 1 つ (full attention、MoE、

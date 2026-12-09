@@ -697,11 +697,16 @@ models:
       # (docs/design/llm-qwen.md; 2026-12-08)
       # 4: the prompt's experts expand each expert's strips to bf16 once, the down's rows on the
       # matrix unit (iron_moep's moe_gu_deq / moe_gu_mm, moe_dn_deq / moe_dn_rows), and a decode
-      # step's Gated DeltaNet on the host (--host-gdn: internal/llm/iron/gdn.go; 2026-12-09)
+      # step's Gated DeltaNet on the host (--host-gdn: internal/llm/iron/gdn.go); from 48 GB the
+      # decode steps on AMD FastFlowLM's decode overlay (internal/llm/flmdec, its xclbin built from
+      # FastFlowLM's MIT developer kit: internal/llm/flmdec/overlay), the experts in its Q4_K units
+      # (--experts-format q4kf, rounded once from the release's BF16) which the prompt chunks read
+      # too, the overlay's dense weights and host tensors in the export's flm (finish: flm), no
+      # drafts checked (2026-12-09)
       version: 4
       # the tokenizer as its binary file (tokenizer.tok), which the runtime maps (iron_qwen4 puts
       # the release's tokenizer-compat/tokenizer.json in the export)
-      finish: [{tokenizer: [tokenizer.json]}, {remove: [tokenizer_config.json]}]
+      finish: [{tokenizer: [tokenizer.json]}, {remove: [tokenizer_config.json]}, {flm: qwen4}]
       # Qwen3.6's layout (docs/design/moe.md) with its experts in fewer bits on less memory
       # (iron_lowbit's K quants, --experts-format): on 16 GB 2 bits (layers 0-23 q2k, 24-39 q3k:
       # 10.9 GB of experts) in 48 places a layer, on 24 GB 3 bits (q3k, 13.3 GB) in 192, every
@@ -720,7 +725,7 @@ models:
       args: [iron_qwen4:Qwen4Moe, "{in}", "{out}", --max-seq-len, "131072", --prefill-chunk, "256", --q4, --expert-places, "48", --mha-pipelines, "1", --experts-format, "0-23:q2k,24-39:q3k", --experts-stats, experts-stats.safetensors, --verify, "2", --mtp, --state-ring, "4", --host-gdn]
       variants:
         24: [iron_qwen4:Qwen4Moe, "{in}", "{out}", --max-seq-len, "131072", --prefill-chunk, "256", --q4, --expert-places, "192", --mha-pipelines, "1", --experts-format, q3k, --experts-stats, experts-stats.safetensors, --verify, "2", --mtp, --state-ring, "4", --host-gdn]
-        48: [iron_qwen4:Qwen4Moe, "{in}", "{out}", --max-seq-len, "131072", --prefill-chunk, "256", --q4, --mha-pipelines, "1", --verify, "2", --mtp, --state-ring, "4", --host-gdn]
+        48: [iron_qwen4:Qwen4Moe, "{in}", "{out}", --max-seq-len, "131072", --prefill-chunk, "256", --q4, --mha-pipelines, "1", --experts-format, q4kf, --state-ring, "4", --host-gdn]
       extra: *lm-extra
     intel:
       convert: {format: int8}

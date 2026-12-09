@@ -53,6 +53,10 @@ func main() {
 		}
 		return d
 	}
+	if mode == "q4kfile" {
+		q4kFile(flag.Arg(1), flag.Arg(2), arg(3, 0), arg(4, 0))
+		return
+	}
 	ctx := context.Background()
 	dev, err := bonsaiai.Open(ctx, bonsaiai.WithVendor(bonsaiai.VendorAMD))
 	if err != nil {
@@ -79,6 +83,10 @@ func main() {
 
 	if mode == "handoff" {
 		handoff(ctx, dev, k, flag.Arg(1), flag.Arg(2), arg(3, 64))
+		return
+	}
+	if mode == "promptcmp" {
+		promptcmp(ctx, dev, k, flag.Arg(1), flag.Arg(2))
 		return
 	}
 	if mode == "roundtrip" {
@@ -872,12 +880,15 @@ func pplModel(ctx context.Context, dev *bonsaiai.Device, k *bonsaiai.Kernel, pat
 		for _, v := range lg {
 			s += math.Exp(float64(v - mx))
 		}
-		nll += math.Log(s) + float64(mx) - float64(lg[ids[i+1]])
+		if from, _ := strconv.Atoi(os.Getenv("PPL_FROM")); i+1 >= from {
+			nll += math.Log(s) + float64(mx) - float64(lg[ids[i+1]])
+		}
 		if i < 8 {
 			top = append(top, best)
 		}
 	}
-	fmt.Printf("ppl %.3f over %d tokens (%.1f ms a token); first ids %v argmax %v\n", math.Exp(nll/float64(n-1)), n, time.Since(t0).Seconds()*1000/float64(n-1), ids[:8], top)
+	from, _ := strconv.Atoi(os.Getenv("PPL_FROM"))
+	fmt.Printf("ppl %.3f over %d tokens (%.1f ms a token); first ids %v argmax %v\n", math.Exp(nll/float64(n-1-max(0, from-1))), n, time.Since(t0).Seconds()*1000/float64(n-1), ids[:8], top)
 }
 
 // coexist: an IRON export's prompt and the overlay's decode steps in turn in one process (the two
@@ -948,11 +959,14 @@ func handoff(ctx context.Context, dev *bonsaiai.Device, k *bonsaiai.Kernel, expo
 	if err := chat.OpenIronContextRows(im, exportDir); err != nil {
 		log.Fatal(err)
 	}
-	fm, err := flmdec.Load(ctx, dev, k, *ckpt, "", *cacheDir, nil)
-	if err != nil {
+	var fm *flmdec.Model
+	own := false // the export's own overlay files and experts (OpenFLM), or the checkpoint's
+	if _, err := os.Stat(exportDir + "/" + flmdec.ExportDir); err == nil {
+		own = true
+	} else if fm, err = flmdec.Load(ctx, dev, k, *ckpt, "", *cacheDir, nil); err != nil {
 		log.Fatal(err)
 	}
-	tok, err := tokenizer.Load(*ckpt + "/tokenizer.json")
+	tok, err := tokenizer.Load(exportDir + "/tokenizer.json")
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -993,11 +1007,21 @@ func handoff(ctx context.Context, dev *bonsaiai.Device, k *bonsaiai.Kernel, expo
 			time.Since(t0).Seconds()*1000/float64(n))
 		return out
 	}
-	a := run("iron decode")
-	if err := im.UseFLM(fm); err != nil {
+	var a [][]float32
+	if os.Getenv("SKIP_IRON") == "" {
+		a = run("iron decode")
+	}
+	if own {
+		if _, err := im.OpenFLM(ctx); err != nil {
+			log.Fatal(err)
+		}
+	} else if err := im.UseFLM(fm); err != nil {
 		log.Fatal(err)
 	}
 	b := run("flm decode")
+	if a == nil {
+		return
+	}
 	agree := 0
 	var cs float64
 	for i := 1; i <= n; i++ {
@@ -1013,6 +1037,9 @@ func handoff(ctx context.Context, dev *bonsaiai.Device, k *bonsaiai.Kernel, expo
 		cs += ab / math.Sqrt(aa*bb)
 	}
 	fmt.Printf("argmax agree %d of %d, mean logits cosine %.4f\n", agree, n, cs/float64(n))
+	if own {
+		return
+	}
 	// the overlay alone on the whole text: the same steps after its own prompt of single steps
 	if err := fm.OwnState(*ngramPath); err != nil {
 		log.Fatal(err)
@@ -1114,5 +1141,81 @@ func roundtrip(ctx context.Context, dev *bonsaiai.Device, k *bonsaiai.Kernel, ex
 		}
 		fmt.Printf("steps 256-319 by flm %v: their ppl %.3f; iron's decode after the next chunk: ppl %.3f\n", flm,
 			math.Exp(mid/63), math.Exp(nll/32))
+	}
+}
+
+// q4kFile writes the Q4_K units ([rows/32][K/256]) of a float32 matrix file (rows x K).
+func q4kFile(in, out string, rows, K int) {
+	b, err := os.ReadFile(in)
+	if err != nil {
+		log.Fatal(err)
+	}
+	w := make([]float32, rows*K)
+	for i := range w {
+		w[i] = math.Float32frombits(binary.LittleEndian.Uint32(b[4*i:]))
+	}
+	o := make([]byte, rows/32*(K/256)*unit)
+	for r := 0; r < rows/32; r++ {
+		for c := 0; c < K/256; c++ {
+			flmdec.QuantizeQ4KUnit(o[(r*(K/256)+c)*unit:], w[r*32*K+c*256:], K)
+		}
+	}
+	if err := os.WriteFile(out, o, 0o644); err != nil {
+		log.Fatal(err)
+	}
+}
+
+// promptcmp: an IRON export's prompt of 256 tokens against the overlay alone stepping through
+// them (its own state, the checkpoint's): the logits after the last.
+func promptcmp(ctx context.Context, dev *bonsaiai.Device, k *bonsaiai.Kernel, exportDir, textPath string) {
+	im, err := iron.Open(ctx, dev, exportDir, log.Printf)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer im.Close()
+	if err := chat.OpenIronContextRows(im, exportDir); err != nil {
+		log.Fatal(err)
+	}
+	tok, err := tokenizer.Load(exportDir + "/tokenizer.json")
+	if err != nil {
+		log.Fatal(err)
+	}
+	text, err := os.ReadFile(textPath)
+	if err != nil {
+		log.Fatal(err)
+	}
+	ids := tok.Encode(string(text))
+	var outs [][]float32
+	for _, n := range []int{64, 128, 256} {
+		lg, err := im.Prompt(ctx, ids[:n], 0)
+		if err != nil {
+			log.Fatal(err)
+		}
+		outs = append(outs, lg)
+	}
+	fm, err := flmdec.Load(ctx, dev, k, *ckpt, *ngramPath, *cacheDir, nil)
+	if err != nil {
+		log.Fatal(err)
+	}
+	j := 0
+	for i := 0; i < 256; i++ {
+		lg, err := fm.Step(ctx, ids[i])
+		if err != nil {
+			log.Fatal(err)
+		}
+		if i+1 == []int{64, 128, 256}[j] {
+			a := outs[j]
+			var ab, aa, bb float64
+			for t := range lg {
+				ab += float64(lg[t]) * float64(a[t])
+				aa += float64(a[t]) * float64(a[t])
+				bb += float64(lg[t]) * float64(lg[t])
+			}
+			fmt.Printf("after %d tokens: iron prompt vs flm alone: cosine %.4f, argmax %d / %d\n", i+1, ab/math.Sqrt(aa*bb), argmaxOf(a), argmaxOf(lg))
+			j++
+			if j == 3 {
+				break
+			}
+		}
 	}
 }

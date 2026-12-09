@@ -35,6 +35,9 @@ type HostStep struct {
 	// SB, where above 0, is moe_route's x stream in objects of SB rows (iron_moep's stream_x_tiles:
 	// MoEGroupGateUp on the matrix unit), the tail objects' count in the counts' word moeTail
 	SB int `json:"sb,omitempty"`
+	// Passes is how often x's stream holds each object: 2 (the gate's pass, then the up's; 0 says
+	// it too) or 1 (FastFlowLM's Q4_K units, q4kf: a block's gate and up units read together)
+	Passes int `json:"passes,omitempty"`
 	// moe_route_rows (the version checking drafts, iron_qwen35.SparseMoe.rows_body): Rows rows of
 	// the router's logits read; each row's Top experts become the values e<Layer>_<Top row + k>,
 	// its weights (and the shared expert's sigmoid after them) a row of WV bf16 written
@@ -431,14 +434,19 @@ func (m *Model) xsBuffer(p int) *[]byte {
 	return m.xsBufs[p]
 }
 
-// moeTiles is a moe_route's x stream in objects of sb rows (HostStep.SB), objs of them in all.
-type moeTiles struct{ sb, objs int }
+// moeTiles is a moe_route's x stream in objects of sb rows (HostStep.SB), objs of them in all,
+// each passes times.
+type moeTiles struct{ sb, objs, passes int }
 
 func (h *HostStep) tiles() moeTiles {
 	if h.SB <= 0 {
 		return moeTiles{}
 	}
-	return moeTiles{sb: h.SB, objs: h.Writes[1].Bytes / (2 * h.SB * moeKT)}
+	p := h.Passes
+	if p == 0 {
+		p = 2
+	}
+	return moeTiles{sb: h.SB, objs: h.Writes[1].Bytes / (2 * h.SB * moeKT), passes: p}
 }
 
 // rowsPass is pass p of a moe_route step whose choices (token*top+k) are by the table's expert
@@ -521,8 +529,8 @@ func rowsPassTiles(rt *moeRoute, p int, groups [][]int, rows []byte, a, K, top i
 		at += len(list)
 		starts[e] = x
 		t := (len(list) + sb - 1) / sb
-		objs += 2 * kbs * t
-		x += 2 * kbs * t * sb * moeKT
+		objs += tl.passes * kbs * t
+		x += tl.passes * kbs * t * sb * moeKT
 	}
 	putCount(ps.counts, moePad, a-real)
 	putCount(ps.counts, moeTail, tl.objs-objs)
@@ -539,7 +547,7 @@ func rowsPassTiles(rt *moeRoute, p int, groups [][]int, rows []byte, a, K, top i
 			for e := int(next.Add(1) - 1); e < len(groups); e = int(next.Add(1) - 1) {
 				list, x := groups[e], starts[e]
 				t := (len(list) + sb - 1) / sb
-				for g := 0; g < 2; g++ { // the gate's pass over the k-blocks, then the up's
+				for g := 0; g < tl.passes; g++ { // the gate's pass over the k-blocks, then the up's
 					for kb := 0; kb < K/moeKT; kb++ {
 						for i := 0; i < t*sb; i++ {
 							dst := ps.xs[2*x : 2*(x+moeKT)]
@@ -1292,4 +1300,46 @@ func (m *Model) moeHostRouteMX4(v *version, h *HostStep, n int) (*moeRoute, erro
 		rt.passes = append(rt.passes, ps)
 	}
 	return rt, nil
+}
+
+// decodeRoute runs a decode step's moe_route (its experts' tables q4kf, iron_qwen35's
+// SparseMoe.body): the row's choices into the one pass's counts and x's stream, the route kept
+// for the layer's moe_combine before the next command.
+func (m *Model) decodeRoute(v *version, h *HostStep) error {
+	rt, err := m.moeHostRoute(v, h, 1)
+	if err != nil {
+		return err
+	}
+	if len(rt.passes) != 1 {
+		return fmt.Errorf("iron: a decode step's moe_route of layer %d in %d passes", h.Layer, len(rt.passes))
+	}
+	p := rt.passes[0]
+	if err := m.writeRegion(v, h.Writes[0], p.counts); err != nil {
+		return err
+	}
+	if err := m.writeRegion(v, h.Writes[1], p.xs); err != nil {
+		return err
+	}
+	if m.decRoutes == nil {
+		m.decRoutes = map[int]*moeRoute{}
+	}
+	m.decRoutes[h.Layer] = rt
+	return nil
+}
+
+// decodeCombine runs a decode step's moe_combine: the experts' rows read, combined as a prompt's.
+func (m *Model) decodeCombine(v *version, h *HostStep) error {
+	rt := m.decRoutes[h.Layer]
+	if rt == nil {
+		return fmt.Errorf("iron: layer %d's moe_combine without its route", h.Layer)
+	}
+	delete(m.decRoutes, h.Layer)
+	yr := h.Reads[1]
+	K := h.Reads[0].Shape[1]
+	y, err := m.viewRegion(v, yr, min(yr.Bytes, 2*rt.passes[0].outRows*K))
+	if err != nil {
+		return err
+	}
+	rt.outs = append(rt.outs[:0], append([]byte(nil), y...))
+	return m.moeHostCombine(v, h, rt, 1)
 }

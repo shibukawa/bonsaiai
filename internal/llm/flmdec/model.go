@@ -3,6 +3,7 @@ package flmdec
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -44,11 +45,14 @@ type Model struct {
 	// State is the sequence's state the host parts read and write: the model's own (on the host)
 	// unless the caller puts another (SetState)
 	State State
+	// ownExperts: the experts' tables are the model's own buffers (not Options.Experts')
+	ownExperts bool
 }
 
 type layer struct {
 	linear            bool
 	buf, gu, dn       *bonsaiai.Buffer
+	guOff, dnOff      int // the tables' offsets in gu and dn (Options.Experts)
 	addr, guA, dnA    uint64
 	attnNorm, mlpNorm []float32   // 1 + w, N D
 	attnInj, mlpInj   [][]float32 // N rows of N D, over N
@@ -88,6 +92,26 @@ func image(buf *bonsaiai.Buffer, path string, mk func(b []byte) error) error {
 // Load makes the model from a checkpoint (dir), its n-gram table and the overlay's kernel; the
 // device images are cached in cache (made once, a few minutes, about 21 GB).
 func Load(ctx context.Context, dev *bonsaiai.Device, k *bonsaiai.Kernel, dir, ngramPath, cache string, log func(string, ...any)) (*Model, error) {
+	return LoadWith(ctx, dev, k, dir, Options{NGram: ngramPath, Cache: cache, Log: log})
+}
+
+// Options are LoadWith's.
+type Options struct {
+	// NGram is the n-gram table's path; "": the caller puts the State (SetState)
+	NGram string
+	// Cache is where the device images are read, or made from the checkpoint and written: an
+	// IRON export's ExportDir holds them (WriteExport)
+	Cache string
+	// Experts, where not nil, gives layer i's experts' tables in place of the model's own: the
+	// buffers holding the gate | up's and the down's (GUUnit's and the down's units, every
+	// expert's), and their offsets there (an IRON export's q4kf tables)
+	Experts func(i int) (gu, dn *bonsaiai.Buffer, guOff, dnOff int, err error)
+	Log     func(string, ...any)
+}
+
+// LoadWith is Load with the Options.
+func LoadWith(ctx context.Context, dev *bonsaiai.Device, k *bonsaiai.Kernel, dir string, o Options) (*Model, error) {
+	ngramPath, cache, log := o.NGram, o.Cache, o.Log
 	ck, err := OpenCheckpoint(dir)
 	if err != nil {
 		return nil, err
@@ -97,7 +121,7 @@ func Load(ctx context.Context, dev *bonsaiai.Device, k *bonsaiai.Kernel, dir, ng
 	if err != nil {
 		return nil, err
 	}
-	m := &Model{C: c, L: l, ck: ck}
+	m := &Model{C: c, L: l, ck: ck, ownExperts: o.Experts == nil}
 	own := &ownState{m: m, gdn: map[int]*gdnHost{}, attn: map[int]*attnKV{}}
 	if ngramPath != "" { // none: the caller's State gives the n-gram rows
 		if m.ngram, err = qwen4.OpenNGramTable(ngramPath, c); err != nil {
@@ -128,6 +152,35 @@ func Load(ctx context.Context, dev *bonsaiai.Device, k *bonsaiai.Kernel, dir, ng
 		}
 		if err := image(ly.buf, cachePath(cache, fmt.Sprintf("layer%02d.bin", i)), func(b []byte) error { return l.LayerImage(ck, i, b) }); err != nil {
 			return nil, err
+		}
+		if o.Experts != nil {
+			gu, dn, gOff, dOff, err := o.Experts(i)
+			if err != nil {
+				return nil, err
+			}
+			if gOff+c.NumExperts*2*GUHalf > gu.Size() || dOff+c.NumExperts*2*DNHalf > dn.Size() {
+				return nil, fmt.Errorf("flmdec: layer %d's experts' tables past their buffers", i)
+			}
+			a, err := m.E.Capture(ctx, ly.buf, gu, dn)
+			if err != nil {
+				return nil, err
+			}
+			ly.addr, ly.guA, ly.dnA = a[0], a[1]+uint64(gOff), a[2]+uint64(dOff)
+			ly.gu, ly.dn, ly.guOff, ly.dnOff = gu, dn, gOff, dOff
+			if err := m.hostLayer(i, ly); err != nil {
+				return nil, err
+			}
+			ly.moe = &MoE{SHGU: l.SHGU, SHD: l.SHD, RouterOff: l.RouterOff}
+			if ly.gdn != nil {
+				own.gdn[i] = ly.gdn
+			} else {
+				own.attn[i] = &attnKV{}
+			}
+			m.layers = append(m.layers, ly)
+			if log != nil {
+				log("layer %d of %d", i+1, c.NumLayers)
+			}
+			continue
 		}
 		if ly.gu, err = dev.AllocBuffer(c.NumExperts * 2 * GUHalf); err != nil {
 			return nil, err
@@ -495,7 +548,7 @@ func (m *Model) StepAt(ctx context.Context, token int32, pos int) ([]float32, er
 			fmt.Fprintf(os.Stderr, "layer %d moe vs the release's weights: %.3e\n", i, relDiff(mo, exact))
 		}
 		if checkOn {
-			want, wids := ly.moe.CPU(ly.buf.Bytes(), ly.gu.Bytes(), ly.dn.Bytes(), f, sg)
+			want, wids := ly.moe.CPU(ly.buf.Bytes(), ly.gu.Bytes()[ly.guOff:], ly.dn.Bytes()[ly.dnOff:], f, sg)
 			if ids != wids {
 				fmt.Fprintf(os.Stderr, "CHECK layer %d moe ids %v, host %v\n", i, ids, wids)
 			}
@@ -615,4 +668,27 @@ func (m *Model) OwnState(ngramPath string) error {
 	own.Reset()
 	m.pos = 0
 	return nil
+}
+
+// Close frees the model's device buffers (not the experts' tables Options.Experts gave) and its
+// engine's, and its checkpoint.
+func (m *Model) Close() error {
+	var errs []error
+	for _, ly := range m.layers {
+		errs = append(errs, ly.buf.Close())
+		if m.ownExperts && ly.gu != nil {
+			errs = append(errs, ly.gu.Close(), ly.dn.Close())
+		}
+	}
+	for _, b := range []*bonsaiai.Buffer{m.head.buf, m.lm} {
+		if b != nil {
+			errs = append(errs, b.Close())
+		}
+	}
+	if m.E != nil {
+		errs = append(errs, m.E.Close())
+	}
+	m.ck.Close()
+	m.layers = nil
+	return errors.Join(errs...)
 }

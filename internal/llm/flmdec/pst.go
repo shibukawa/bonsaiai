@@ -468,3 +468,19 @@ func (m *MoE) MoEResult(io []byte, sg float32, out []float32) (ids [Top]int32, w
 	}
 	return ids, w
 }
+
+// Close frees the engine's runs and buffers.
+func (e *Engine) Close() error {
+	var errs []error
+	for _, r := range []*bonsaiai.Run{e.capRun, e.pstRun} {
+		if r != nil {
+			errs = append(errs, r.Close())
+		}
+	}
+	for _, b := range []*bonsaiai.Buffer{e.capInstr, e.pstInstr, e.IO, e.dummy} {
+		if b != nil {
+			errs = append(errs, b.Close())
+		}
+	}
+	return errors.Join(errs...)
+}

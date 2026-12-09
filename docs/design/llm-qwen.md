@@ -943,6 +943,39 @@ the MXFP4 table), through `ironlm`.
     near its 3.4 GB/s; two channels would need more input channels than a core's two, a rewrite of
     the operator. The gated residuals' mixes (two a layer, about 0.9 ms) on the host would make three
     device segments a layer, the waits and the host's time added in series, for little.
+- **From 48 GB, decode steps on AMD FastFlowLM's decode overlay** (2026-12-09, `internal/llm/flmdec`,
+  `internal/llm/iron/flm.go`, the recipe's variant 48): FastFlowLM v1.0.15's split of Qwen4's decode
+  (15.1 tokens/s on Strix Halo) taken as it is. The NPU runs the products in one resident run of 16
+  stream cores (each layer's two gated residuals, the token mixer's projections, the MoE; the final
+  mixer and the LM head); the rest (norms, mixes and injections, the n-gram embedding, the GDN
+  recurrence, attention, the shared expert's gate) on the host in float32. The overlay is built from
+  FastFlowLM's MIT developer kit by `tools/amd/flm/build.sh` (patched for `flmdec.GUUnit`'s order of
+  an expert's gate | up units) and embedded in `internal/llm/flmdec/overlay`. Powered by FastFlowLM.
+  - One table of experts: the export's experts in FastFlowLM's Q4_K units (`--experts-format q4kf`;
+    `iron_moep.q4kf_quantize` byte for byte `flmdec.QuantizeQ4KUnit`), read by the prompt chunks'
+    MoE (`iron_moep`'s q4kf operators, x in one pass, at most 112 rows an expert) and the decode
+    overlay alike. Rounded once from the release's BF16: layer 10's 16 experts 7.4 % relative weight
+    error (13.3 % through the derived MXFP4); real perplexity (128 Japanese tokens) 41.88 → 36.71.
+  - The state is the IRON model's (`iron.Model` holds a `flmdec.State`): the n-gram rows from its
+    tokens, the n-gram convolution and the GDN layers in their checkpoint slots (the ring's; GDN by
+    `GDN.runRow` in `gdn_layout`'s columns), full attention in the qsa stores with the sparse
+    attention as it is. Nothing is copied between prompts and decode steps. Checked both ways: the
+    overlay's steps after an IRON prompt, and IRON's chunk and decode after the overlay's steps
+    (perplexity 10.593 against 10.624 with IRON alone).
+  - The export's `flm/` (the recipe's finish step `flm`, `flmdec.WriteExport`): the overlay's
+    device images of the layers, head and LM head (2.6 GB) and the tensors the host reads
+    (`host.safetensors`, 1 GB with the embeddings), written only for a variant whose experts are
+    q4kf (`flmdec.TakesExport`). The export's IRON decode version stays: the q4kf tables read by the
+    prompt's operators as one row, routed on the host (`decodeRoute`; `BONSAIAI_DEV=iron.flm=0`).
+  - Real (40 layers, 128K): export 32 min, 23 GB. A chat answer (`ironlm -flm -prompt`): 9.6
+    tokens/s (a decode step 105-110 ms: NPU about 64, host about 40), 1.45 J a token; the 48 GB
+    variant before (q4, with drafts checked and MTP) did prose 6.8 and Go code 8.1. The IRON prompt's
+    (q4kf) logits after 256 tokens against the overlay's alone: cosine 0.989 (the q4 48-place
+    variant 0.941).
+  - Open: the IRON decode version (q4kf, routed on the host) sometimes times out on an MoE command
+    after a few to tens of steps (the operator alone on one token passes for 48 seeds). No drafts
+    checked on the overlay yet (MTP). Overlapping the host's part (about 40 ms) with the NPU would
+    come near FastFlowLM's 13-15 tokens/s.
 - **Checking drafts and MTP drafts** (`--verify 2 --mtp`, 2026-12-05):
   - The MTP layer (transformers' `MtpLayerHC`, `mtp.*` 0.86B): `fc_embedding(norm(embed(t+1)))`
     added to `fc_hidden` of each of the model's last streams (group norm), Qwen4's decoder layer

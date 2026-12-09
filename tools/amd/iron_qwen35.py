@@ -142,6 +142,26 @@ def quantize_experts(weights: list, fmt: str, importance=None) -> np.ndarray:
     return np.concatenate(out)
 
 
+def q4kf_tables(gu, down, N: int, I: int):
+    """A layer's gate | up and down tables in FastFlowLM's Q4_K units (iron_moep's q4kf: the decode
+    overlay reads the same, internal/llm/flmdec) from the release's gate_up_proj (N, 2 I, K: the
+    gate then the up) and down_proj (N, K, I), the experts over threads (numpy lets go of the GIL);
+    the shared expert's place after them zeros (a prompt chunk and a decode step run it from its own
+    projections)."""
+    import os
+    from concurrent.futures import ThreadPoolExecutor
+
+    with ThreadPoolExecutor(min(16, os.cpu_count() or 1)) as ex:
+        parts = list(ex.map(lambda e: iron_moep.q4kf_expert(gu[e, :I], gu[e, I:], down[e]), range(N)))
+    B = iron_moep.Q4KF_BYTES
+    g = np.zeros(((N + 1) * iron_moep.Q4KF_GU_UNITS, B), np.uint8)
+    d = np.zeros(((N + 1) * iron_moep.Q4KF_DN_UNITS, B), np.uint8)
+    for e, (a, b) in enumerate(parts):
+        g[e * iron_moep.Q4KF_GU_UNITS : (e + 1) * iron_moep.Q4KF_GU_UNITS] = a
+        d[e * iron_moep.Q4KF_DN_UNITS : (e + 1) * iron_moep.Q4KF_DN_UNITS] = b
+    return g, d
+
+
 def expert_importance(layer: int, n: int):
     """By expert (n of them, then the shared one), the gate-up's and the down's column weights from
     EXPERTS_FMT's stats: each expert's mean square input, the layer's mean for those it never saw
@@ -172,9 +192,9 @@ def parse_experts_format(plan: str, layers: int) -> dict:
         span, fmt = part.split(":")
         lo, _, hi = span.partition("-")
         out.update({l: fmt for l in range(int(lo), int(hi or lo) + 1)})
-    bad = sorted(set(out.values()) - {"q4", "q2k", "q3k"})
+    bad = sorted(set(out.values()) - {"q4", "q2k", "q3k", "q4kf"})
     if bad:
-        raise SystemExit(f"--experts-format {plan}: no format {bad} (q4, q2k, q3k)")
+        raise SystemExit(f"--experts-format {plan}: no format {bad} (q4, q2k, q3k, q4kf)")
     return out
 
 
@@ -739,15 +759,20 @@ class SparseMoe(iron.Graph):
         tables = [iron_moe_ops.gu_table(gu[e, :I], gu[e, I:]) for e in range(N)]
         tables.append(iron_moe_ops.gu_table(np.asarray(sh.gate_proj.weight, np.float32),
                                              np.asarray(sh.up_proj.weight, np.float32)))
-        self.fmt = expert_fmt(self.index)  # the tables' blocks (q4nx, or q2k / q3k)
-        imp = expert_importance(self.index, N) if self.fmt != "q4" else None
-        gu_t = quantize_experts(tables, self.fmt, imp[0] if imp else None)
-        downs = [down[e] for e in range(N)] + [np.asarray(sh.down_proj.weight, np.float32)]
-        dn_t = quantize_experts(downs, self.fmt, imp[1] if imp else None)
+        self.fmt = expert_fmt(self.index)  # the tables' blocks (q4nx, or q2k / q3k, or q4kf)
+        if self.fmt == "q4kf":
+            gu_t, dn_t = q4kf_tables(gu, down, N, I)
+        else:
+            imp = expert_importance(self.index, N) if self.fmt != "q4" else None
+            gu_t = quantize_experts(tables, self.fmt, imp[0] if imp else None)
+            downs = [down[e] for e in range(N)] + [np.asarray(sh.down_proj.weight, np.float32)]
+            dn_t = quantize_experts(downs, self.fmt, imp[1] if imp else None)
         self.gu_bytes = gu_t.nbytes // (N + 1)
         self.down_bytes = dn_t.nbytes // (N + 1)
         # the places (POOL), or every expert: a layer outside the pool (Qwen4's MTP layer, pooled False)
         P = self.places = (POOL["places"] or N) if getattr(self, "pooled", True) else N
+        if P < N and self.fmt == "q4kf":
+            raise SystemExit("--experts-format q4kf: every expert in its place (no --expert-places)")
         if P < N:  # the places zeros (bonsaiai fills them), then the shared expert; every expert's in experts.bin
             gb, db = gu_t.reshape(-1).view(np.uint8), dn_t.reshape(-1).view(np.uint8)
             self.write_pool(gb[: N * self.gu_bytes], db[: N * self.down_bytes])
@@ -815,6 +840,8 @@ class SparseMoe(iron.Graph):
             return self.rows_body(hn, h, call)
         if call.prompt:
             return self.prompt_body(hn, h, call)
+        if self.fmt == "q4kf":  # no decode operator of FastFlowLM's units: the prompt's, the host routing
+            return self.prompt_body(hn, h, call, call.moe1, 1)
         E, I = self.hidden, self.inter
         if self.places < self.n:
             GUESS["names"][self.index] = hn.name
@@ -868,7 +895,7 @@ class SparseMoe(iron.Graph):
             self.rows_y[r : r + 1] = y[A : A + E].reshape(1, E)
         return self.rows_y
 
-    def prompt_body(self, hn, h, call):
+    def prompt_body(self, hn, h, call, moe=None, rows=None):
         """A prompt chunk's experts, the host routing them (iron_moep.py): the router's logits
         on the device; the host's route; the shared expert, MoEGroupGateUp and MoEGroupDown;
         the host's combine into ``call.moe.out``.
@@ -876,7 +903,7 @@ class SparseMoe(iron.Graph):
         IRON's arena does not count a host step's reads as uses: a buffer the host reads must be
         the last step's output, or a state (h and the shared expert's output are copied into
         one), or a later step may have written over it."""
-        moe, (C, E), I = call.moe, hn.shape, self.inter
+        moe, (C, E), I = moe or call.moe, hn.shape, self.inter
         Copy.step(h, moe.h)
         logits = F.linear(hn, self.router, precision=self.precision)
         iron.on_host(MoEHost("moe_route", self.index, self.n, C, moe), logits, hn,
@@ -889,7 +916,7 @@ class SparseMoe(iron.Graph):
         y = D.step(self.down, moe.counts[: 2 * iron_moep.COUNTS], a, rows=self.down.shape[0], A=A, KE=I, N=E)
         iron.on_host(MoEHost("moe_combine", self.index, self.n, C, moe), moe.h, y, moe.s,
                      writes=(moe.out,))
-        return moe.out[: call.rows]
+        return moe.out[: rows or call.rows]
 
 
 class MoEStates:
@@ -898,16 +925,18 @@ class MoEStates:
     the counts are an object of x (MOE_SB k-blocks of a row, MoEGroupDown reading their first
     words) and x's stream is stream_x_tiles' for ``places`` experts."""
 
-    def __init__(self, C: int, E: int, places: int):
+    def __init__(self, C: int, E: int, places: int, suffix: str = "", passes: int = 2):
         A = iron_moep.TOP * C
         sb = MOE_SB
         cw = sb * iron_moep.KT if sb else 2 * iron_moep.COUNTS
-        self.counts = iron.state((cw,), bfloat16, name="moe_counts")
-        xn = 2 * (E // iron_moep.KT) * iron_moep.tile_capacity(A, places, sb) * sb * iron_moep.KT if sb else 2 * A * E
-        self.xs = iron.state((xn,), bfloat16, name="moe_xs")
-        self.out = iron.state((C, E), bfloat16, name="moe_out")
-        self.h = iron.state((C, E), bfloat16, name="moe_h")  # the residual, for combine
-        self.s = iron.state((C, E), bfloat16, name="moe_s")  # the shared expert's output
+        self.counts = iron.state((cw,), bfloat16, name="moe_counts" + suffix)
+        # x's stream: each object passes times (q4kf's gate and up read together: once)
+        xn = passes * (E // iron_moep.KT) * iron_moep.tile_capacity(A, places, sb) * sb * iron_moep.KT if sb else 2 * A * E
+        self.passes = passes
+        self.xs = iron.state((xn,), bfloat16, name="moe_xs" + suffix)
+        self.out = iron.state((C, E), bfloat16, name="moe_out" + suffix)
+        self.h = iron.state((C, E), bfloat16, name="moe_h" + suffix)  # the residual, for combine
+        self.s = iron.state((C, E), bfloat16, name="moe_s" + suffix)  # the shared expert's output
         self.plans = {}  # by layer: route's plan, for combine (the host reference)
 
 
@@ -923,6 +952,10 @@ class MoEHost:
             self.bonsaiai.update(rows=C, wv=iron_moe_ops.WV)
         if MOE_SB and kind == "moe_route":
             self.bonsaiai["sb"] = MOE_SB
+            if states is not None and states.passes != 2:
+                self.bonsaiai["passes"] = states.passes
+        if "q4kf" in EXPERTS_FMT["plan"].values():  # the operators' cap (group_operators)
+            self.bonsaiai["cap"] = min(iron_moep.CAP, 112)
         if POOL["places"] and POOL["places"] < experts:  # the places, filled between passes (pool.go)
             self.bonsaiai["places"] = POOL["places"]
 
@@ -937,7 +970,7 @@ class MoEHost:
             P = POOL["places"] or self.experts
             if P < self.experts:
                 raise NotImplementedError("the host reference of fewer places than experts")
-            xs[:] = iron_moep.stream_x_tiles(hn, rows, cnt, MOE_SB, iron_moep.TOP * C, P)
+            xs[:] = iron_moep.stream_x_tiles(hn, rows, cnt, MOE_SB, iron_moep.TOP * C, P, passes=self.states.passes)
             counts[:] = 0
             counts[: 2 * iron_moep.COUNTS] = iron_moep.counts_words(cnt)
         else:
@@ -1046,6 +1079,8 @@ class Qwen35Moe(Qwen35):
             c.verify_slot = verify_slot
             if c.prompt:
                 c.moe = self._moe_states()
+            elif "q4kf" in EXPERTS_FMT["plan"].values():  # a decode step's experts as a prompt's of 1 row
+                c.moe1 = self._moe_states(1)
             return c
 
         causal.Call = call
@@ -1078,11 +1113,17 @@ class Qwen35Moe(Qwen35):
         return dict(file="router-guess.bin", experts=int(self.config.num_experts), hidden=int(self.config.hidden_size),
                     layers=[dict(x=GUESS["names"][l], offset=int(GUESS["layers"][l])) for l in range(L)])
 
-    def _moe_states(self) -> "MoEStates":
-        if getattr(self, "_moe", None) is None:
-            self._moe = MoEStates(self.config.prefill_chunk, self.config.hidden_size,
-                                  POOL["places"] or int(self.config.num_experts))
-        return self._moe
+    def _moe_states(self, C: int = 0) -> "MoEStates":
+        """The prompt chunk's states, or (C) a call of C rows' (a decode step's, the names their own)."""
+        key = "_moe" if not C else f"_moe{C}"
+        if getattr(self, key, None) is None:
+            q4kf = set(EXPERTS_FMT["plan"].values()) == {"q4kf"}
+            if not q4kf and "q4kf" in EXPERTS_FMT["plan"].values():
+                raise SystemExit("--experts-format: q4kf for every layer or none (one x stream for all)")
+            setattr(self, key, MoEStates(C or self.config.prefill_chunk, self.config.hidden_size,
+                                         POOL["places"] or int(self.config.num_experts), f"_{C}" if C else "",
+                                         1 if q4kf else 2))
+        return getattr(self, key)
 
     def program_rows(self, kernels) -> list:
         """Fill each layer's MoERoute program from the decode step's commands (the manifest's
@@ -1092,6 +1133,8 @@ class Qwen35Moe(Qwen35):
         fed = []
         for layer in self.layers:
             l, m = layer.mlp.index, layer.mlp
+            if getattr(m, "fmt", "") == "q4kf":  # its decode step's experts routed on the host
+                continue
             found = [(k, kern["parameters"]) for k, kern in enumerate(kernels)
                      if any((p.get("form") or {}).get("value", "").startswith(f"e{l}_") for p in kern["parameters"])]
             if len(found) != 1:

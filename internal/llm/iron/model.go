@@ -64,8 +64,13 @@ type Model struct {
 	// tokens of the positions as the calls ran them, those before known known
 	ctxRows *contextTable
 	history []int32
-	// flm runs the decode steps on FastFlowLM's overlay (UseFLM), or nil
-	flm *flmState
+	// flm runs the decode steps on FastFlowLM's overlay (UseFLM), or nil; flmProg its program
+	// (OpenFLM's)
+	flm      *flmState
+	flmProg  *bonsaiai.Program
+	flmAgain bool // released with the overlay: Reload opens it again
+	// decRoutes: a decode step's routes of layers whose experts it routes on the host (q4kf)
+	decRoutes map[int]*moeRoute
 	known   int
 	// xsBufs and ysBufs are the prompt's MoE passes' buffers of x's stream and of the experts'
 	// output rows (xsBuffer, ysBuffer)
@@ -280,6 +285,10 @@ func (m *Model) load(ctx context.Context, dev *bonsaiai.Device) error {
 func (m *Model) Release() error {
 	m.waitGuesses() // no copy into a bank that goes
 	var errs []error
+	if m.flm != nil { // FastFlowLM's overlay: made again by Reload
+		errs = append(errs, m.closeFLM())
+		m.flmAgain = true
+	}
 	for _, v := range m.versions() {
 		if v == nil {
 			continue
@@ -330,6 +339,13 @@ func (m *Model) Reload(ctx context.Context, dev *bonsaiai.Device) error {
 	if err := m.load(ctx, dev); err != nil {
 		m.Release()
 		return err
+	}
+	if m.flmAgain {
+		m.flmAgain = false
+		if _, err := m.OpenFLM(ctx); err != nil {
+			m.Release()
+			return err
+		}
 	}
 	return nil
 }
@@ -482,6 +498,7 @@ func readInto(path string, dst []byte) error {
 
 // Close releases the device memory and the host tables.
 func (m *Model) Close() error {
+	m.closeFLM()
 	m.closeHostTables()
 	m.closeContextRows()
 	if m.pool != nil {
@@ -759,6 +776,14 @@ func (m *Model) decodeHost(v *version, k int, values map[string]int64) error {
 			}
 		case "gdn":
 			if err := m.gdnStep(v, h, int(values["position"])); err != nil {
+				return err
+			}
+		case "moe_route": // the experts' tables FastFlowLM's (q4kf): a prompt's MoE of 1 row
+			if err := m.decodeRoute(v, h); err != nil {
+				return err
+			}
+		case "moe_combine":
+			if err := m.decodeCombine(v, h); err != nil {
 				return err
 			}
 		default:

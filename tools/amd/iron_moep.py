@@ -232,6 +232,98 @@ def q4kf_down(table, e: int, N: int = 2048, I: int = 512):
     return d
 
 
+def _round_away(x):
+    """Go's math.Round: halves away from zero."""
+    return np.sign(x) * np.floor(np.abs(x) + np.float32(0.5))
+
+
+_FIT = [(np.float32(f), np.float32(sh)) for f in (1, 0.96, 0.92, 0.88, 0.84, 0.8) for sh in (0, 0.25, 0.5)]
+
+
+def q4kf_quantize(w) -> np.ndarray:
+    """Q4_K units (uint8 (rows/32, K/256, Q4KF_BYTES)) of w (rows, K), each 32 rows x 256 in-features
+    as flmdec.QuantizeQ4KUnit makes them (the same float32 steps): a group of 32 in-features on 16
+    levels spanning [min(lo, 0), hi], of a few step and offset candidates the least squared error;
+    S and M a row's (bf16), sc and mn a group's."""
+    from ml_dtypes import bfloat16 as bf
+
+    w = np.asarray(w, np.float32)
+    R, K = w.shape
+    nb, nc = R // 32, K // 256
+    # (nb, nc, 32 rows, 8 groups, 32)
+    v = w.reshape(nb, 32, nc, 8, 32).transpose(0, 2, 1, 3, 4)
+    lo = np.minimum(v.min(-1), np.float32(0))
+    hi = np.maximum(v.max(-1), lo)
+    step0 = (hi - lo) / np.float32(15)
+    off0 = -lo
+    best = np.full(step0.shape, np.inf, np.float32)
+    bs, bo = step0.copy(), off0.copy()
+    nz = step0 != 0
+    safe = np.where(nz, step0, np.float32(1))
+    for f, sh in _FIT:
+        s = safe * f
+        o = np.maximum(np.float32(0), off0 - sh * s)
+        q = np.clip(_round_away((v + o[..., None]) / s[..., None]), 0, 15)
+        d = q * s[..., None] - o[..., None] - v
+        e = np.zeros(best.shape, np.float32)
+        for k in range(32):  # Go's order of the sum
+            e += d[..., k] * d[..., k]
+        take = nz & (e < best)
+        best = np.where(take, e, best)
+        bs = np.where(take, s, bs)
+        bo = np.where(take, o, bo)
+    step, off = bs, bo
+    S = (step.max(-1) / np.float32(255)).astype(bf).astype(np.float32)  # (nb, nc, 32)
+    M = (off.max(-1) / np.float32(255)).astype(bf).astype(np.float32)
+    Sg, Mg = S[..., None], M[..., None]
+    sc = np.where(Sg > 0, np.minimum(255, _round_away(step / np.where(Sg > 0, Sg, 1))), 0).astype(np.int64)
+    mn = np.where(Mg > 0, np.minimum(255, _round_away(off / np.where(Mg > 0, Mg, 1))), 0).astype(np.int64)
+    a = Sg * sc.astype(np.float32)
+    b = -Mg * mn.astype(np.float32)
+    q = np.where(a[..., None] > 0, np.clip(_round_away((v - b[..., None]) / np.where(a > 0, a, 1)[..., None]), 0, 15), 0)
+    q = q.astype(np.uint8).reshape(nb, nc, 32, 256)
+    qb, shf, sci, Si, Mi = _q4kf_maps()
+    out = np.zeros((nb, nc, Q4KF_BYTES), np.uint8)
+    # the codes: two a byte (low nibble the even i)
+    lowm = shf == 0
+    np.add.at(out, (slice(None), slice(None), qb[lowm]), q[:, :, lowm])
+    np.add.at(out, (slice(None), slice(None), qb[~lowm]), (q[:, :, ~lowm] << 4).astype(np.uint8))
+    rows = np.arange(32)
+    H, r, par = rows // 16, (rows % 16) // 2, rows % 2
+    hp = 2 * H + par
+    for g in range(8):
+        out[:, :, 64 * hp + 8 * g + r] = sc[:, :, :, g]
+        out[:, :, 256 + 64 * hp + 8 * g + r] = mn[:, :, :, g]
+    Sb = S.astype(bf).view(np.uint16)
+    Mb = (-M).astype(bf).view(np.uint16)
+    so = 4608 + 16 * hp + 2 * r
+    mo = 4672 + 16 * hp + 2 * r
+    out[:, :, so] = (Sb & 255).astype(np.uint8)
+    out[:, :, so + 1] = (Sb >> 8).astype(np.uint8)
+    out[:, :, mo] = (Mb & 255).astype(np.uint8)
+    out[:, :, mo + 1] = (Mb >> 8).astype(np.uint8)
+    return out
+
+
+def q4kf_expert(gate, up, down) -> tuple[np.ndarray, np.ndarray]:
+    """An expert's gate | up units (Q4KF_GU_UNITS, in q4kf_gu_unit's order for expert 0) and its
+    down units (Q4KF_DN_UNITS) from gate, up (I, K) and down (N, I)."""
+    g, u, d = q4kf_quantize(gate), q4kf_quantize(up), q4kf_quantize(down)
+    gu = np.zeros((Q4KF_GU_UNITS, Q4KF_BYTES), np.uint8)
+    for h in range(2):
+        for gg in range(8):
+            for cb in range(8):
+                gu[q4kf_gu_unit(0, h, gg, cb, 0)] = g[8 * h + gg, cb]
+                gu[q4kf_gu_unit(0, h, gg, cb, 1)] = u[8 * h + gg, cb]
+    dn = np.zeros((Q4KF_DN_UNITS, Q4KF_BYTES), np.uint8)
+    for h in range(2):
+        for gg in range(16):
+            for cb in range(2):
+                for b in range(2):
+                    dn[(((h * 16) + gg) * 2 + cb) * 2 + b] = d[(1024 * h + 64 * gg + 32 * b) // 32, cb]
+    return gu, dn
+
+
 def rand_q4kf(rng, units: int) -> np.ndarray:
     """Random Q4_K units (the test host's fill_q4k): codes and 6-bit sub-scales, S about 2e-4 and
     M about -1e-3 a row; uint8 (units, Q4KF_BYTES)."""

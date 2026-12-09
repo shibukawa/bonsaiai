@@ -69,4 +69,7 @@ Pull requests are taken from the collaborators only; bugs and requests are welco
 
 ## License
 
-[Apache-2.0](LICENSE). Model weights follow their own licenses.
+[Apache-2.0](LICENSE). Model weights follow their own licenses. Qwen4-35B-A3B's decode steps on AMD's
+NPU (from 48 GB) run AMD FastFlowLM's decode overlay, built from its MIT-licensed developer kit
+([internal/llm/flmdec/overlay](internal/llm/flmdec/overlay)): Powered by
+[FastFlowLM](https://github.com/ROCm/FastFlowLM).
