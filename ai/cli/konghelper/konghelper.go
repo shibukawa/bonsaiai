@@ -351,9 +351,11 @@ type UpdateOptions struct {
 }
 
 // RunUpdate makes the outdated conversions of the cache current (cachecmd.CheckOutdated): it
-// removes them and prepares their models again (cli.Prepare of ai.ModelsApp: from the sources,
-// and on a builder converted where they lack them). A conversion the sources do not hold yet is
-// kept on a machine that is no builder, which could not prepare its model else.
+// lets go of those the sources hold the current one of (cachecmd.Refetched: fetched over the
+// outdated one, the files that did not change taken from it), removes the others, and prepares
+// their models again (cli.Prepare of ai.ModelsApp: from the sources, and on a builder converted
+// where they lack them). A conversion the sources do not hold yet is kept on a machine that is
+// no builder, which could not prepare its model else.
 func RunUpdate(ctx context.Context, app *ai.App, o UpdateOptions) error {
 	out, err := cachecmd.CheckOutdated(ctx, true)
 	if err != nil {
@@ -383,7 +385,7 @@ func RunUpdate(ctx context.Context, app *ai.App, o UpdateOptions) error {
 	if len(models) == 1 {
 		these = "this model is"
 	}
-	fmt.Printf("\nThese go, and %s prepared again: %s\n", these, strings.Join(models, " "))
+	fmt.Printf("\nThese are replaced (the files that did not change stay, where the sources hold the current one), and %s prepared again: %s\n", these, strings.Join(models, " "))
 	if o.DryRun {
 		fmt.Println("(--dry-run: nothing done)")
 		return nil
@@ -398,12 +400,33 @@ func RunUpdate(ctx context.Context, app *ai.App, o UpdateOptions) error {
 			return errors.New("nothing was updated")
 		}
 	}
-	paths := make([]string, len(take))
-	for i, s := range take {
-		paths[i] = s.Path
+	// one whose current conversion the sources hold stays, let go of (its mark removed): the
+	// current one is fetched over it, and what the two have in common is not downloaded again.
+	// The others are removed
+	var over, gone []string
+	for _, s := range take {
+		if cachecmd.Refetched(s) {
+			over = append(over, s.Path)
+		} else {
+			gone = append(gone, s.Path)
+		}
 	}
-	if err := cachecmd.RemoveExports(ctx, paths); err != nil {
-		return err
+	replaced := cache.CoreAIHashes(over)
+	if len(gone) > 0 {
+		if err := cachecmd.RemoveExports(ctx, gone); err != nil {
+			return err
+		}
 	}
-	return cli.Prepare(ctx, app, cli.PrepareOptions{Models: models, Yes: true, AcceptLicenses: o.AcceptLicenses, Quiet: o.Quiet})
+	if len(over) > 0 {
+		if err := cachecmd.LetGoExports(ctx, over); err != nil {
+			return err
+		}
+	}
+	err = cli.Prepare(ctx, app, cli.PrepareOptions{Models: models, Yes: true, AcceptLicenses: o.AcceptLicenses, Quiet: o.Quiet})
+	// Core AI's compiled programs of the programs replaced (those kept stay compiled); after a
+	// prepare that failed too: of what is still here nothing goes
+	if derr := cachecmd.DropCoreAI(ctx, replaced); derr != nil && err == nil {
+		fmt.Fprintf(os.Stderr, "Core AI's compiled programs of the conversions replaced were not removed: %v\n", derr)
+	}
+	return err
 }

@@ -180,3 +180,102 @@ func TestCheckExportsPinned(t *testing.T) {
 		t.Errorf("an earlier version: %+v", s)
 	}
 }
+
+// An outdated export that models update let go of (its mark removed, its files left) is fetched
+// again over itself: the file the current one has too is taken from it, not downloaded, and
+// stays the same file on the disk.
+func TestFetchOverOutdated(t *testing.T) {
+	cacheHere(t)
+	ctx := context.Background()
+	m, ok := Lookup("YuNet")
+	if !ok {
+		t.Skip("no YuNet in the definitions")
+	}
+	dir := filepath.Join(ModelDir(m), "yunet-r1-fp16-320x256.coreai")
+	ctx = WithModel(ctx, m)
+	mm, r := coreAIRecipe(ctx, dir)
+	if r == nil {
+		t.Fatal("no recipe for YuNet's export")
+	}
+	want := placeOf(CoreAIKind, mm, r["target"], r["export"], r).entry
+	weights := strings.Repeat("0123456789abcdef", shared.LinkLeast/16+1)
+	put := func(d string, e shared.Entry, hash string) {
+		t.Helper()
+		for name, body := range map[string]string{"model.aimodel/main.mlirb": weights, "model.aimodel/main.hash": hash} {
+			p := filepath.Join(d, filepath.FromSlash(name))
+			os.MkdirAll(filepath.Dir(p), 0o755)
+			os.Remove(p)
+			if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		os.Remove(filepath.Join(d, shared.EntryFile))
+		if _, err := shared.Describe(d, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// the source has the current one
+	root := t.TempDir()
+	far := shared.Source{Store: shared.Dir{Name: "far", Root: root}, Writeback: true}
+	made := filepath.Join(t.TempDir(), filepath.Base(dir))
+	put(made, want, "new")
+	if err := shared.PutEntry(ctx, far, made); err != nil {
+		t.Fatal(err)
+	}
+	// a server, not the folder: a folder's files would be linked from it, whatever is here
+	gets := &countGets{Dir: far.Store.(shared.Dir)}
+	shared.SetSources([]shared.Source{{Store: gets}}, false)
+	t.Cleanup(func() { shared.SetSources(nil, true) })
+
+	// here: one of the version before, whole
+	old := want
+	old.Version = want.Version - 1
+	put(dir, old, "old")
+	if err := cache.WriteDone(dir+".done", dir); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Stat(filepath.Join(dir, "model.aimodel", "main.mlirb"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// let go of (cachecmd.RemoveExportsCmd with Marks)
+	if err := os.Remove(dir + ".done"); err != nil {
+		t.Fatal(err)
+	}
+	if !coreAIShares.Fetch(coreAIShares{}, ctx, dir) {
+		t.Fatal("the current export was not fetched over the outdated one")
+	}
+	e, err := shared.ReadEntry(dir)
+	if err != nil || e.Version != want.Version {
+		t.Fatalf("the export here after the fetch: version %d (%v), want %d", e.Version, err, want.Version)
+	}
+	if err := shared.Verify(dir, true); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := os.Stat(filepath.Join(dir, "model.aimodel", "main.mlirb"))
+	if !os.SameFile(before, after) {
+		t.Error("the weights that did not change are another file: downloaded again")
+	}
+	if gets.whole != 0 {
+		t.Errorf("%d objects were downloaded whole, want none (the frame of the changed file alone)", gets.whole)
+	}
+	if gets.spans == 0 {
+		t.Error("no span of the pack was read for the file that changed")
+	}
+}
+
+// countGets is a folder source that counts the objects got whole and the spans.
+type countGets struct {
+	shared.Dir
+	whole, spans int
+}
+
+func (c *countGets) Get(ctx context.Context, key, dst string, bar func(done, total int64)) (int64, error) {
+	c.whole++
+	return c.Dir.Get(ctx, key, dst, bar)
+}
+
+func (c *countGets) GetRange(ctx context.Context, key string, offset, n int64, dst string, bar func(done, total int64)) error {
+	c.spans++
+	return c.Dir.GetRange(ctx, key, offset, n, dst, bar)
+}
