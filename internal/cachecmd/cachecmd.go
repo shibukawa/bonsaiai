@@ -34,7 +34,7 @@ type Env struct {
 
 // Request is a command as it is sent to bonsaiaid: its name and its flags.
 type Request struct {
-	Command       string // info, ls, prune, clear, clean, memory, outdated, remove-exports
+	Command       string // info, ls, prune, clear, clean, memory, outdated, remove-exports, drop-coreai
 	Ls            LsCmd
 	Prune         PruneCmd
 	Clear         ClearCmd
@@ -42,6 +42,7 @@ type Request struct {
 	Memory        MemoryCmd
 	Outdated      OutdatedCmd
 	RemoveExports RemoveExportsCmd
+	DropCoreAI    DropCoreAICmd
 }
 
 // Exec runs the command in this process.
@@ -63,6 +64,8 @@ func (r Request) Exec(e *Env) error {
 		return r.Outdated.exec(e)
 	case "remove-exports":
 		return r.RemoveExports.exec(e)
+	case "drop-coreai":
+		return r.DropCoreAI.exec(e)
 	}
 	return fmt.Errorf("bonsaiai: no command %q of the cache", r.Command)
 }

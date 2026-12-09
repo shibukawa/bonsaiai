@@ -122,24 +122,51 @@ func ReadEntryAt(ctx context.Context, s Source, rel string) (Entry, error) {
 // from a NAS (UGREEN, WebDAV) one stream took 5 MB/s and four 9 MB/s (2026-11-17).
 var FetchStreams = 4
 
-// materialize makes the entry e at rel of s in dst: its files FetchStreams at a time, a part
-// after another (partOrder), into dst.part, which is renamed to dst when all are there and
-// checked.
+// materialize makes the entry e at rel of s in dst: the files that are here already are linked
+// in (prepare), the rest come from s FetchStreams at a time, a part after another (partOrder),
+// into dst.part, which is renamed to dst when all are there and checked.
 func materialize(ctx context.Context, s Source, e Entry, rel, dst string, log io.Writer) error {
 	if e.Pack != nil {
 		return materializePacked(ctx, s, e, rel, dst, log)
 	}
 	part := dst + ".part"
-	if err := os.MkdirAll(part, 0o755); err != nil {
+	need, err := prepare(ctx, e, dst, part, log)
+	if err != nil {
 		return err
 	}
-	total := e.Bytes()
+	if len(need) > 0 {
+		if err := fetchFiles(ctx, s, e, rel, dst, need, log); err != nil {
+			return err
+		}
+	}
+	if err := WriteEntry(part, e); err != nil {
+		return err
+	}
+	os.RemoveAll(dst)
+	return os.Rename(part, dst)
+}
+
+// fetchFiles downloads into dst.part the files need (indices in e.Files) of the entry e at rel
+// of s, each checked against its SHA-256.
+func fetchFiles(ctx context.Context, s Source, e Entry, rel, dst string, need []int, log io.Writer) error {
+	part := dst + ".part"
+	wanted := make([]bool, len(e.Files))
+	var total int64
+	for _, i := range need {
+		wanted[i] = true
+		total += e.Files[i].Size
+	}
 	if err := cache.Room(total, dst, logf(log)); err != nil {
 		return err
 	}
 	br, set := bar(log, fmt.Sprintf("downloading %s from %s", filepath.Base(dst), s), true)
-	parts := newPartBars(log, s, e)
-	order := partOrder(e)
+	parts := newPartBars(log, s, e, wanted)
+	var order []int
+	for _, i := range partOrder(e) {
+		if wanted[i] {
+			order = append(order, i)
+		}
+	}
 	var mu sync.Mutex
 	got := make([]int64, len(e.Files)) // each file's bytes here
 	progress := func(i int, n int64) {
@@ -157,16 +184,6 @@ func materialize(ctx context.Context, s Source, e Entry, rel, dst string, log io
 		i := order[k]
 		f := e.Files[i]
 		p := filepath.Join(part, filepath.FromSlash(f.Path))
-		if fi, err := os.Stat(p); err == nil && fi.Size() == f.Size {
-			// a download cut off before had it, unless the machine stopped before its bytes were
-			// on the disk: after a reboot a file can keep its size with other bytes (two banks of
-			// an export for AMD's NPU of 164 files, 2026-11-16), so it is checked again
-			if sum, err := FileSHA256(p); err == nil && sum == f.SHA256 {
-				progress(i, f.Size)
-				return nil
-			}
-			os.Remove(p)
-		}
 		if err := getChecked(ctx, s.Store, rel+"/"+f.Path, f.SHA256, p, func(n, _ int64) { progress(i, n) }); err != nil {
 			return err
 		}
@@ -175,15 +192,6 @@ func materialize(ctx context.Context, s Source, e Entry, rel, dst string, log io
 	})
 	parts.end(err != nil)
 	if err != nil {
-		br.Done("failed")
-		return err
-	}
-	if err := WriteEntry(part, e); err != nil {
-		br.Done("failed")
-		return err
-	}
-	os.RemoveAll(dst)
-	if err := os.Rename(part, dst); err != nil {
 		br.Done("failed")
 		return err
 	}
@@ -239,6 +247,7 @@ type partBars struct {
 	log    io.Writer
 	source Source
 	e      Entry
+	wanted []bool // the files that are downloaded, by their index in the entry
 
 	mu    sync.Mutex
 	parts map[string]*partBar // by name, started at the first bytes of the part
@@ -253,12 +262,14 @@ type partBar struct {
 	ended bool
 }
 
-// newPartBars are the bars of e's parts on log; nil (none) when log is not a Tracker.
-func newPartBars(log io.Writer, s Source, e Entry) *partBars {
+// newPartBars are the bars of e's parts on log, of the files of them that are downloaded
+// (wanted, by their index in the entry: the others are here already); nil (none) when log is not
+// a Tracker.
+func newPartBars(log io.Writer, s Source, e Entry, wanted []bool) *partBars {
 	if _, ok := log.(console.Tracker); !ok {
 		return nil
 	}
-	return &partBars{log: log, source: s, e: e, parts: map[string]*partBar{}}
+	return &partBars{log: log, source: s, e: e, wanted: wanted, parts: map[string]*partBar{}}
 }
 
 // progress tells that file i of the entry has n bytes here: its part's bar starts at its first
@@ -275,8 +286,8 @@ func (p *partBars) progress(i int, n int64) {
 	pb := p.parts[name]
 	if pb == nil {
 		pb = &partBar{got: map[int]int64{}}
-		for _, f := range p.e.Files {
-			if partOf(f.Path) == name {
+		for j, f := range p.e.Files {
+			if partOf(f.Path) == name && p.wanted[j] {
 				pb.total += f.Size
 			}
 		}
@@ -357,16 +368,29 @@ func PutEntry(ctx context.Context, s Source, dir string) error {
 	if err := s.Store.Delete(ctx, rel+"/"+EntryFile); err != nil {
 		return err
 	}
+	// where the files are in a pack is of the pack put now, not of the one dir was fetched from
+	e.Files = slices.Clone(e.Files)
+	for i := range e.Files {
+		e.Files[i].Packed = nil
+	}
 	if Packs(rel) {
 		// one file (an export for AMD's NPU or of Core AI), entry.json after it: copied in the
 		// source from another version of the same files (copyPack), else packed here and put
-		pf, ok, err := copyPack(ctx, s, rel, e)
+		pf, at, ok, err := copyPack(ctx, s, rel, e)
 		if err != nil {
 			return err
 		}
-		if !ok {
-			if pf, err = putPacked(ctx, s, rel, dir, e); err != nil {
+		if ok {
+			for i, f := range e.Files {
+				e.Files[i].Packed = at[f.Path]
+			}
+		} else {
+			var spans []Span
+			if pf, spans, err = putPacked(ctx, s, rel, dir, e); err != nil {
 				return err
+			}
+			for i := range e.Files {
+				e.Files[i].Packed = &spans[i]
 			}
 		}
 		e.Pack = &pf

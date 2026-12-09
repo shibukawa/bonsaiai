@@ -250,6 +250,74 @@ func (s *S3) Get(ctx context.Context, key, dst string, bar func(done, total int6
 	return size, err
 }
 
+// GetRange downloads the n bytes of the object from offset, going on from dst.part when one of
+// the same span was cut off.
+func (s *S3) GetRange(ctx context.Context, key string, offset, n int64, dst string, bar func(done, total int64)) error {
+	k, err := s.key(key)
+	if err != nil {
+		return err
+	}
+	if offset < 0 || n <= 0 {
+		return fmt.Errorf("store: %s: %s has no %d bytes from %d", s.cfg.Name, key, n, offset)
+	}
+	if err := os.MkdirAll(dirOf(dst), 0o755); err != nil {
+		return err
+	}
+	err = retry(ctx, func() error {
+		have := spanHave(dst, n)
+		if have == n {
+			return replace(dst+".part", dst)
+		}
+		body, err := s.openSpan(ctx, k, offset+have, n-have)
+		if err != nil {
+			return err
+		}
+		defer body.Close()
+		return spanTo(ctx, body, dst, have, n, bar)
+	})
+	if errors.Is(err, ErrNotFound) {
+		return fmt.Errorf("store: %s: %s: %w", s.cfg.Name, key, ErrNotFound)
+	}
+	return err
+}
+
+// openSpan reads the n bytes of the object from offset.
+func (s *S3) openSpan(ctx context.Context, k string, offset, n int64) (io.ReadCloser, error) {
+	if s.client == nil {
+		u := *s.base
+		u.Path += k
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", offset, offset+n-1))
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		switch resp.StatusCode {
+		case http.StatusPartialContent:
+			return resp.Body, nil
+		case http.StatusOK: // the server ignored the range
+			resp.Body.Close()
+			return nil, fmt.Errorf("store: GET %s: %w", u.String(), ErrNoRange)
+		case http.StatusNotFound, http.StatusForbidden: // a public bucket answers 403 for a key it does not have
+			resp.Body.Close()
+			return nil, ErrNotFound
+		}
+		resp.Body.Close()
+		return nil, fmt.Errorf("store: GET %s: %s", u.String(), resp.Status)
+	}
+	obj, err := s.client.GetRange(ctx, s.cfg.Bucket, k, offset, n)
+	if notFound(err) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return obj.Body, nil
+}
+
 func (s *S3) Read(ctx context.Context, key string) ([]byte, error) {
 	k, err := s.key(key)
 	if err != nil {

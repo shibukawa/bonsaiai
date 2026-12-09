@@ -83,3 +83,58 @@ func TestRemoveCoreAIEntries(t *testing.T) {
 		t.Errorf("%s: left after the last export of its hash", kept[0])
 	}
 }
+
+// DropCoreAI removes Core AI's entries of the hashes that no export in the cache has any more
+// (the programs an update replaced), and keeps those of the hashes still there.
+func TestDropCoreAI(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("Core AI's cache is macOS's")
+	}
+	home, root := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv(RootEnv, root)
+	save := coreAICache
+	t.Cleanup(func() { coreAICache = save })
+	coreAICache = func() string { return filepath.Join(home, "Library", "Caches", "coreai-cache") }
+	export := func(rel string, hash []byte) {
+		d := filepath.Join(root, rel)
+		os.MkdirAll(d, 0o755)
+		os.WriteFile(filepath.Join(d, "main.hash"), hash, 0o644)
+	}
+	entry := func(exe string, hash []byte) string {
+		d := filepath.Join(home, "Library", "Caches", "coreai-cache", "26B1", exe, hex.EncodeToString(hash))
+		os.MkdirAll(d, 0o755)
+		os.WriteFile(filepath.Join(d, "main-this.odix"), []byte("program"), 0o644)
+		return d
+	}
+	text, dit, other := []byte{1, 2}, []byte{3, 4}, []byte{5, 6}
+	exp := "models/A/a-v7.coreai"
+	export(exp+"/text.aimodel", text)
+	export(exp+"/dit.aimodel", dit)
+	export("models/B/b.coreai/model.aimodel", other)
+	old := CoreAIHashes([]string{filepath.Join(root, exp)})
+	if len(old) != 2 {
+		t.Fatalf("hashes of the export: %v", old)
+	}
+	kept := []string{entry("bonsaiaid", text), entry("bonsaiai-image", text), entry("bonsaiaid", other)}
+	gone := []string{entry("bonsaiaid", dit), entry("bonsaiai-image", dit)}
+	// nothing replaced yet: nothing goes
+	if n := DropCoreAI(old); n != 0 {
+		t.Errorf("%d bytes removed of an export still here", n)
+	}
+	// the update replaced the dit and kept the text encoder
+	export(exp+"/dit.aimodel", []byte{7, 8})
+	if n := DropCoreAI(append(old, "../x", "*")); n == 0 {
+		t.Error("nothing removed of the program replaced")
+	}
+	for _, e := range gone {
+		if _, err := os.Stat(e); err == nil {
+			t.Errorf("%s: left", e)
+		}
+	}
+	for _, e := range kept {
+		if _, err := os.Stat(e); err != nil {
+			t.Errorf("%s: removed", e)
+		}
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"testing"
 )
@@ -69,6 +70,55 @@ func CoreAIEntries(x Unit) []string {
 		}
 	}
 	return out
+}
+
+// CoreAIHashes are the main.hash (in hex) of the exports (.aimodel) under paths, in order: what
+// finds Core AI's entries of them (DropCoreAI) once they are replaced.
+func CoreAIHashes(paths []string) []string {
+	mine := map[string]bool{}
+	for _, p := range paths {
+		aimodelHashes(p, nil, mine)
+	}
+	out := make([]string, 0, len(mine))
+	for h := range mine {
+		out = append(out, h)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// DropCoreAI removes the entries of Core AI's cache (of every OS build and executable) of the
+// exports of hashes (CoreAIHashes) that no export left in the root has, and returns their bytes:
+// those of the programs a conversion fetched over an outdated one replaced. The entries of the
+// programs it kept (the same main.hash) stay, so that those are not compiled again; none this
+// process uses (Use) goes.
+func DropCoreAI(hashes []string) int64 {
+	base := coreAICache()
+	if base == "" || len(hashes) == 0 {
+		return 0
+	}
+	here := map[string]bool{}
+	aimodelHashes(Root(), nil, here)
+	var entries []string
+	for _, h := range hashes {
+		if _, err := hex.DecodeString(h); err != nil || here[h] || h == "" {
+			continue // not a main.hash in hex: no pattern of what to remove is taken
+		}
+		found, _ := filepath.Glob(filepath.Join(base, "*", "*", h))
+		for _, e := range found {
+			usedMu.Lock()
+			used := usedHere[e]
+			usedMu.Unlock()
+			if fi, err := os.Stat(e); err == nil && fi.IsDir() && !used {
+				entries = append(entries, e)
+			}
+		}
+	}
+	freed := CoreAIBytes(entries)
+	for _, e := range entries {
+		os.RemoveAll(e)
+	}
+	return freed
 }
 
 // CoreAIBytes are the bytes of the entries (CoreAIEntries).

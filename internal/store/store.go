@@ -46,6 +46,18 @@ type Store interface {
 	Delete(ctx context.Context, key string) error
 }
 
+// Ranger is a Store that gets a span of an object: a file of a pack by its frame (File.Packed),
+// without the rest of the pack.
+type Ranger interface {
+	// GetRange writes the n bytes of the object from offset to dst (through dst.part, which a
+	// GetRange of the same span cut off goes on from). ErrNoRange when the store's server does
+	// not serve spans.
+	GetRange(ctx context.Context, key string, offset, n int64, dst string, bar func(done, total int64)) error
+}
+
+// ErrNoRange is a Ranger's error for a server that sends the whole object for a span of it.
+var ErrNoRange = errors.New("the server does not serve a part of a file")
+
 // SafeKey reports whether key is a relative slash path that stays inside the store.
 func SafeKey(key string) bool {
 	if key == "" || strings.HasPrefix(key, "/") || strings.Contains(key, "\\") || strings.Contains(key, ":") {
@@ -103,6 +115,31 @@ func (d Dir) Get(ctx context.Context, key, dst string, bar func(done, total int6
 	}
 	defer in.Close()
 	return copyTo(ctx, in, dst, 0, fi.Size(), bar)
+}
+
+// GetRange copies the n bytes of the file from offset.
+func (d Dir) GetRange(ctx context.Context, key string, offset, n int64, dst string, bar func(done, total int64)) error {
+	src, err := d.file(key)
+	if err != nil {
+		return err
+	}
+	fi, err := os.Stat(src)
+	if err != nil || !fi.Mode().IsRegular() {
+		return fmt.Errorf("store: %s: %s: %w", d.Name, key, ErrNotFound)
+	}
+	if offset < 0 || n <= 0 || offset+n > fi.Size() {
+		return fmt.Errorf("store: %s: %s of %d bytes has no %d from %d", d.Name, key, fi.Size(), n, offset)
+	}
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return err
+	}
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	have := spanHave(dst, n)
+	return spanTo(ctx, io.NewSectionReader(in, offset+have, n-have), dst, have, n, bar)
 }
 
 func (d Dir) Read(_ context.Context, key string) ([]byte, error) {
@@ -292,6 +329,48 @@ func copyTo(ctx context.Context, r io.Reader, dst string, have, total int64, bar
 		return w.n, err
 	}
 	return w.n, replace(part, dst)
+}
+
+// spanHave is how much of a span of n bytes dst.part holds from a GetRange cut off (none of one
+// that holds more than the span).
+func spanHave(dst string, n int64) int64 {
+	fi, err := os.Stat(dst + ".part")
+	if err != nil {
+		return 0
+	}
+	if fi.Size() > n {
+		os.Remove(dst + ".part")
+		return 0
+	}
+	return fi.Size()
+}
+
+// spanTo is copyTo for a span of n bytes, r being those from have on: what r has past the span
+// is not read, and an r that ends before it without an error (the object is shorter than the
+// span) is an error that is not tried again.
+func spanTo(ctx context.Context, r io.Reader, dst string, have, n int64, bar func(done, total int64)) error {
+	part := dst + ".part"
+	flags := os.O_CREATE | os.O_WRONLY | os.O_TRUNC
+	if have > 0 {
+		flags = os.O_CREATE | os.O_WRONLY | os.O_APPEND
+	}
+	f, err := os.OpenFile(part, flags, 0o644)
+	if err != nil {
+		return err
+	}
+	w := &counter{w: f, n: have, total: n, bar: bar, ctx: ctx}
+	_, err = io.Copy(w, io.LimitReader(r, n-have))
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return err
+	}
+	if w.n != n {
+		os.Remove(part)
+		return fmt.Errorf("store: %s: %d of the %d bytes asked for", filepath.Base(dst), w.n, n)
+	}
+	return replace(part, dst)
 }
 
 type counter struct {

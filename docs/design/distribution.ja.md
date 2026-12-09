@@ -131,6 +131,7 @@ converted/MODEL/TARGET/EXPORT/VERSION/   変換結果。entry.json を最後に�
 - queue (`store.PutLater`、`work/queue/`、4 本) は終わる前に待ち、切れたら次の起動で続け、失敗は `work/queue.log` に書き、コマンドを失敗させない
 - 書いている間のフォルダには `.writing-ID` (JSON: 機械、プロセス、始めた時刻、最後に書いた時刻) を置き、5 分ごとに書き直し、終われば消す (`store.MarkWriting`)。書く道はどれも置く (tee と作りながら置くのも)
 - 詰める (`store.Packs`、`entry.json` の隣の `files.tar.zst`): AMD と Core AI の書き出しは tar を zstd で詰めた 1 ファイル。効くのは要求の数 (WebDAV で PUT と MOVE が 1 回)。大きさは Core AI で 1〜5 % (LFM3-1.7B 2.62 → 2.59 GB)、AMD のチャットの 13 モデルで 16 % (65.7 → 55.2 GB)。取るときは続きから落とし、詰めたものの sha256、次に各ファイルを `entry.json` と照らす。手元には展開したものだけを残す。前の BonsaiAI がばらで置いたものも読める (NAS のものは 2026-11-21 に詰め、詰め直すコマンド `bonsaiai-dev cache repack` は外した。今はどの置き方も詰める)
+- 詰めたものはファイルごとの zstd フレーム (2026-12-10、`store.packTo`): 1 ファイルの tar の記録 (ヘッダー、中身、詰め物) を 1 フレームにし、`entry.json` の各ファイルに位置 (`packed: {offset, size}`) を書く。フレームを並べたものは 1 つの zstd のストリームなので、前の BonsaiAI は今までどおり全体を読める。大きさは変わらない (Anima-Turbo の 213 ファイル 3.07 GB で、1 フレームの 2,898.77 MB に対して 2,898.97 MB)。これで要るファイルだけを Range で取れる (下の「ダウンロード」)。digest には入れない。取得元の中で写した版 (同じ digest) は、元の版の位置を引き継ぐ
 
 ### 通信
 
@@ -148,6 +149,11 @@ converted/MODEL/TARGET/EXPORT/VERSION/   変換結果。entry.json を最後に�
 - 何本かを並べる: 4 本 (`store.FetchStreams` は変換結果を大きいものから、`chat.FetchFiles` は画像、音、分割したチャットのチェックポイントの元のファイル)。どのバーも計画の全体の残りを出す (`chat.Expect`)
 - 続き: Hugging Face のダウンロードは ETag を `NAME.part.etag` に残し、同じ版のときだけ `If-Range` で続ける。`X-Repo-Commit` (リダイレクトの前の応答も見る) を、取得元に置くときのコミットにする
 - Hugging Face の前に取得元を探す: models.yaml の sha256、なければ HEAD の `X-Linked-Etag` (LFS のファイル)、なければコミットの lock
+- 手元にあるファイルは落とさない (2026-12-10、`store.prepare`、`internal/store/reuse.go`): 変換結果を取る前に、`entry.json` の各ファイルを SHA-256 で手元に探す。探すのは、置き換えられる同じ名前の書き出し (前の版) と、隣のフォルダで `entry.json` のあるもの (別の名前の前の版、同じ部品を持つ別のモデルの書き出し: Anima-Aesthetic と Anima-Turbo の文の符号器と VAE)。あれば読んで SHA-256 を確かめ、1 MiB 以上はハードリンク (できなければ写し)、小さいものは写しにする (`store.LinkLeast`)。`entry.json` のあとで変わったファイルは使わず、そのままにして落とす
+  - 残りだけを取る: ばらの変換結果はそのファイルだけ。詰めたものは、位置の分かるパックで取得元が Range を返すなら (`store.Ranger`: フォルダ、WebDAV と普通の HTTP、S3、Hugging Face)、要るファイルのフレームだけ (`store.fetchRuns`)。パックの中で隣り合うファイルは 1 つの要求にまとめ (256 MiB まで)、4 本並べ、切れたら続きから。全部手元にあれば `entry.json` を読むだけで終わる
+  - 手元に何もないとき、位置のないパック (2026-12-10 より前に置いたもの)、Range を返さないサーバーは、今までどおりパック全体を落とす。このときも手元にあるファイルは展開せずにリンクする。位置のないパックは `bonsaiai-dev sources repack N [--model NAME] --apply` で取得元の中で書き直す (`store.Repack`: 落として、展開せずにフレームに書き直し、新しい名前で置いてから `entry.json` を書き換え、古いパックを消す。digest は変わらない)。NAS の Anima-Turbo の v5 と v6 はファイルの中身が 3.07 GB のほぼ全部同じで、違うのは小さいファイルだけ: 書き直したあとは、版を上げても数 MB で済む
+  - 版が上がった書き出しは消さずに上から取る: 実行は版の違う書き出しを取り直し (`llm.StaleExport`)、`bonsaiai models update` は、取得元に今のものがある Core AI の書き出しと Core ML のパッケージを消さずに印 (`.done`) だけ外す (`cachecmd.Refetched`)。どちらも、変わっていないファイルは同じファイルのまま残る。変わらなかったプログラム (同じ `main.hash`) は Core AI のコンパイル結果も残り、置き換わったものの分だけ消す (`cache.DropCoreAI`)
+  - 測った値 (plamo-3-translate-0.8b の書き出し、96 ファイル 0.74 GB、HTTP 越し): 空の手元は 0.735 GB を 1 回で。プログラム 1 つの `main.mlirb` を変えた次の版は、その 1 フレーム (0.18 GB) を 1 回の Range で。中身が同じ版は 0 バイト
 - 変換結果が手元か取得元にあるモデルは小さなファイルだけを見る: たとえば `mtpArch` は分割のチェックポイントなら `model.safetensors.index.json` の `weight_map` を読み、重みを落とさない
 
 ### 同意の要るリポジトリ (gated、`internal/chat/hfauth.go`)
@@ -220,6 +226,7 @@ converted/MODEL/TARGET/EXPORT/VERSION/   変換結果。entry.json を最後に�
   - 前からあるファイル: `chat.Prepare` がモデルのフォルダごとに 1 回 `llm.ShareWeights` (印は `.weights-shared`)
   - AMD の書き出し: bonsaiai-chat、bonsaiai-agent の `-iron`、bonsaiai-image が読む前に `iron.ShareExport` / `cache.ShareFiles`: 1 MiB 以上のファイルを、隣の書き出し (`manifest.json` があるか、名前に `.amd-npu` を含む) か前のファイルの同じバイトのものの写しにする。置き換えるのは読むフォルダだけ。印は `.files-shared` で、それより新しいファイルがあれば見直す。シンボリックリンクはたどらない
   - 元のファイル: 別のリポジトリで sha256 を固定したファイルはハードリンク
+  - 取ってきた変換結果: 隣の書き出しにある同じ SHA-256 のファイルはハードリンク (上の「ダウンロード」)。reflink のないファイルシステム (ext4、NTFS) でも共有される。`cache.Clone` は同じファイル (ハードリンク) を見て何もしない
 - 測った値: M3 でモデルのフォルダの重み 24.6 GiB が全部共有され、重みの実際のディスクは約 49.6 → 約 20 GiB。Btrfs で Gemma 4 E2B の AMD の書き出し 2 つ (7.0 + 8.2 GB) が 15.2 → 8.2 GiB、4 秒。出力は変わらない
 - 落とし穴: 前からあるファイルを写しに置き換えた後の最初の読み込みは、プログラム 1 本ごとに 20〜50 秒 (Neural Engine のシステム側のキャッシュがファイルの置き換わりを見てコンパイルし直す)。2 回目からは 2 秒前後。新しく変換するものは最初から共有なので、1 回だけ
 - 大きさはハードリンクを 1 回だけ数える (dev/ino)。macOS の `df` はこの比べには使えない (スワップとシステムのキャッシュで数十 GB 揺れる)。共有されていない大きさは APFS の `ATTR_CMNEXT_PRIVATESIZE`
