@@ -13,6 +13,7 @@ import (
 
 	"github.com/shibukawa/bonsaiai/internal/cache"
 	"github.com/shibukawa/bonsaiai/internal/catalog"
+	devenv "github.com/shibukawa/bonsaiai/internal/dev"
 	"github.com/shibukawa/bonsaiai/internal/llm"
 )
 
@@ -143,6 +144,9 @@ type runSlots struct {
 func slotsOfRun(s Setup, backend string) *runSlots {
 	if backend != llm.BackendCoreAI {
 		return nil
+	}
+	if devenv.Value("routed.draft") != "" {
+		return nil // the developer's exports, not the pinned ones (planChat)
 	}
 	m := modelNamed(s.Name)
 	chip := exportChip(chipName())

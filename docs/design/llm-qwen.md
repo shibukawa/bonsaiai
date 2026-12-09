@@ -624,9 +624,8 @@ Speed-ups since (M2 16 GB, `2bit`, 2026-12-06):
     outputs the Gated DeltaNet's rows and its windows with the step's rows (`state-rows`), from which
     the host brings the state to the rows it keeps (`ReplayState`, as Qwen3.5's): code that copies
     the prompt 9.1 tokens/s against 8.3, prose 7.8 against 8.7 (twice in turn). No better on the
-    whole, so Qwen4's recipe gives no `routed_draft`; the means stay for the MTP layer's drafts,
-    which would need its own 256 experts, the model's 4 streams before the mixer as its input, and
-    the derived checkpoint and the packs again.
+    whole, so Qwen4's recipe gives no `routed_draft`; the means stay for the MTP layer's drafts
+    ("The MTP layer's drafts" below).
   - *The experts of small weight skipped* (`BONSAIAI_DEV=moe.min-ratio=R`: those under R of the
     top's weight, the others' weights scaled to the same sum), `2bit`: the perplexity of the model's
     answers and the docs 2.51 and 11.02 (none skipped), 2.52 and 11.09 (R 0.1), 2.60 and 11.37
@@ -637,6 +636,66 @@ Speed-ups since (M2 16 GB, `2bit`, 2026-12-06):
     prompt of 3210 tokens read in 186 s against 36 on the CPU. Making a hot expert's whole
     matrices int8 costs more than its rows on the CPU (`Rows4`), and with the experts in the
     background the Neural Engine is the busier side already.
+
+**The MTP layer's drafts (Mac, Core AI)** (M1 16 GB, `2bit`, 2026-12-10; not the recipe's default:
+`BONSAIAI_DEV=routed.draft=2`):
+
+- How: the model's generating program takes 2 tokens a call (`routed_draft` 2, `state-rows`) and
+  the MTP layer (`mtp.*`, the AMD section's formulas) drafts one token every call. A call of the
+  model reads the next token and the draft, and goes two tokens on when the draft is kept.
+  - The model: with `hidden-out` its last part also outputs `h`, the 4 streams before the mixer
+    (1, rows, 8192) (`internal/llm/qwen4/build.go`). Its export is
+    `qwen4moe-lut8-h-…-sr-q2-last-q32-last.coreai`.
+  - The MTP layer (`internal/llm/qwen4/mtp.go`, `-arch qwen4moe-mtp`): a Qwen4 model of one layer,
+    by the same builder. Two parts (up to the router; from the experts to the mixer), the host
+    running the layer's own 256 experts in MXFP4 between them. Its attention is the dense one
+    inside its program, over a cache of 1024 rows from where the drafts start (`routedMTPCache`;
+    full, it starts anew from the last 64 rows). 1.8e-7 from the float64 reference
+    (`TestMTPAgainstFP64`; with the cache `TestMTPCachedSteps`).
+  - The weights: the derived checkpoint has no MTP (as before). Only when the MTP program is
+    converted, `model-mtp.safetensors` is made in the derived folder (`qwen4.DeriveMTP`: `mtp.*`,
+    the experts in MXFP4, the shared `lm_head.weight`; 2.7 GB read from Hugging Face, 1.55 GB
+    written, 82 s). The model's own exports do not change (rebuilt, their programs are the same
+    bytes).
+  - The export `qwen4moe-mtp-lut8-dv2-ds1-c1024-q2-last.coreai` runs from its own files: two parts
+    (0.05 GiB), the experts' pack `experts.safetensors` (0.43 GB, `llm.PackExperts`), and in place
+    of the output layer the index `draftscan.bin` (0.15 GB) with `draft-vocab.json`.
+  - The output layer: the MTP program ends at its mixer's output (2048), and the CPU reads every
+    row of `lm_head` of the draft vocabulary (dv2, 74272 rows) as int8 dot products (`DraftScan`,
+    `writeDraftScan`; the output layer is not tied to the embeddings, so the index is in the export).
+  - The model's output layer a row at a time (`decode.Program.RunTail`, `speculateTail`): the
+    program of 2 tokens gives the logits of the one row `last` picks, and its last part runs again
+    for the second row only when the draft was kept.
+- Measured on the way (a Japanese explanation, 80 tokens, temperature 0; the default q1 gives
+  8.9-9.2 tokens/s at 109 ms a step):
+  - The MTP layer's output layer (74272 rows, lut6r) on the Neural Engine: with the model's 51
+    parts an M1 reloaded at every call (1070 ms a step, 1.5 tokens/s; the cliff of `chips.M1`).
+  - The same programs on the CPU (`BONSAIAI_DEV=mtp.units=cpu`: one Core AI program on the CPU
+    alone): 26.6 ms a draft, 9.3 tokens/s (33 of 45 drafts kept).
+  - Without the output layer, the index on the CPU: the layer's two parts stay on the Neural
+    Engine with no cliff, 8.7 ms a draft. Reading a sixth of the index's clusters kept 30 of 48
+    drafts, half 32 of 47, all 35 of 44 (7.6 to 8.7 ms a draft): all are read.
+  - The two rows' output layer at once: the last stage took 29.5 ms (q1's 8.1). A row at a time
+    8.9 ms, and 8 more when the draft is kept; the step of 2 tokens 162 to 144 ms.
+- Measured (`bonsaiai-chat --no-think -n 200`, in turn with the default; kept drafts over the
+  drafts of the 200 tokens):
+
+  | prompt | default (q1) | MTP drafts | kept |
+  |---|---|---|---|
+  | a Japanese explanation, temperature 0 | 8.8 | **9.8-10.3** (+11-17 %) | 76 / 123 |
+  | Go code, temperature 0 | 8.6 | **10.7** (+24 %) | 93 / 105 |
+  | an English explanation, temperature 0 | 8.8 | **9.9** (+13 %) | 76 / 122 |
+  | a Japanese explanation, default temperature | 8.8 | 9.5-10.1 | 62-75 / 123-127 |
+  | Go code, default temperature | 8.6 | 10.6-10.9 | 95-96 / 102-104 |
+  | an English explanation, default temperature | 8.7 | 9.0-9.9 | 56-78 / 104-124 |
+
+  Memory (`tools/memwatch`, two answers of 200 tokens): the footprint 0.41 to 0.71 GiB (the index's
+  0.15 GB and more), the experts wired 3.64 to 4.04 GiB (the MTP layer's experts, 0.43 GB), the
+  Neural Engine 2.58 to 2.48 GiB, together at most 6.54 to 7.14 GiB; the least free memory 34 to 30 %.
+- To make it the default: `routed_draft: 2` in the recipe's `apple.convert` with its version
+  raised, and the exports of 16, 24 and 48 GB made again and pinned (the forms from 24 GB with
+  their tier of 2048, and the M2 and later, are not measured). Until then
+  `BONSAIAI_DEV=recipes,routed.draft=2` makes this machine's exports for comparing.
 
 Power and CPU (M2 16 GB, `2bit`; `powermetrics` every 0.5 s, the engine's CPU by `ps` every second,
 memwatch; 2026-12-06): idle 0.71 W; reading a prompt of 3194 tokens (46.6 s) the CPU 10.93 W, the

@@ -674,7 +674,12 @@ models:
       # 26 s; no prompt program 8.7 but 5 tokens of prompt a second (2026-12-08).
       # No draft checked a call (routed_draft 2, programs of 2 tokens with state-rows, the host
       # replaying the kept rows' state): prompt lookup's drafts made code that copies the prompt
-      # 9.1 tokens/s against 8.3 with programs of 1, prose 7.8 against 8.7 (M2 16 GB, twice in turn)
+      # 9.1 tokens/s against 8.3 with programs of 1, prose 7.8 against 8.7 (M2 16 GB, twice in turn).
+      # With the multi-token prediction layer's drafts (qwen4moe-mtp, its export beside the
+      # model's; the output layer a row at a time) routed_draft 2 gave on an M1 16 GB a Japanese
+      # explanation 8.8 -> 9.8-10.3 tokens/s, Go code 8.6 -> 10.7, an English explanation 8.8 -> 9.9
+      # (2026-12-10, docs/design/llm-qwen.md): not set here until the exports of every form are
+      # made and pinned (BONSAIAI_DEV=routed.draft=2 makes a machine's own)
       convert: {format: lut8, quant: kmeans-minmax, format_for: ["lm_head=lut6r"], prompt_rows: 32}
       # the experts the host runs in internal/lowbit's 2 and 3 bit formats, by models.yaml's
       # experts (bonsaiai-dev lowbit -plan): 2bit after Unsloth's UD-IQ2_XXS of Qwen4-35B-A3B (the
@@ -702,7 +707,7 @@ models:
       # 4: the indexer's keys written by the programs without it too (a tier of 2048 moving to 8192)
       # 3: the routers in the manifest's experts, for the host's guess of the next layer's
       # 2: the sparse attention's indexer past 2051 tokens (internal/llm/qwen4/indexer.go)
-      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", internal/chat/model.go, internal/llm/qwen4, "!internal/llm/qwen4/ngram.go", "!internal/llm/qwen4/ngramtable.go", "!internal/llm/qwen4/advise_unix.go", "!internal/llm/qwen4/advise_other.go", "!internal/llm/qwen4/derive.go", "!internal/llm/qwen4/lowbit.go", "!internal/llm/qwen4/hostindexer.go", "!internal/llm/qwen4/score_arm64.go", "!internal/llm/qwen4/score_arm64.s", "!internal/llm/qwen4/score_other.go", "!internal/llm/qwen4/replay.go", internal/mxfp4/encode.go, internal/llm/experts, "!internal/llm/experts/host.go", "!internal/llm/experts/prefill.go", "!internal/llm/experts/placement.go", "!internal/llm/experts/debug.go", "!internal/llm/experts/pack.go", "!internal/llm/experts/prefetch.go", "!internal/llm/experts/fetch.go", "!internal/llm/experts/runtimes.go", "!internal/llm/experts/usage.go", "!internal/llm/experts/wire_unix.go", "!internal/llm/experts/wire_other.go", "!internal/llm/experts/mxfp4file.go", "!internal/llm/experts/wire_windows.go", "!internal/llm/experts/stats.go", "!internal/llm/experts/lowbitpack.go"]
+      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/hostpack.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", internal/chat/model.go, internal/llm/qwen4, "!internal/llm/qwen4/ngram.go", "!internal/llm/qwen4/ngramtable.go", "!internal/llm/qwen4/advise_unix.go", "!internal/llm/qwen4/advise_other.go", "!internal/llm/qwen4/derive.go", "!internal/llm/qwen4/lowbit.go", "!internal/llm/qwen4/hostindexer.go", "!internal/llm/qwen4/score_arm64.go", "!internal/llm/qwen4/score_arm64.s", "!internal/llm/qwen4/score_other.go", "!internal/llm/qwen4/replay.go", internal/mxfp4/encode.go, internal/llm/experts, "!internal/llm/experts/host.go", "!internal/llm/experts/prefill.go", "!internal/llm/experts/placement.go", "!internal/llm/experts/debug.go", "!internal/llm/experts/pack.go", "!internal/llm/experts/prefetch.go", "!internal/llm/experts/fetch.go", "!internal/llm/experts/runtimes.go", "!internal/llm/experts/usage.go", "!internal/llm/experts/wire_unix.go", "!internal/llm/experts/wire_other.go", "!internal/llm/experts/mxfp4file.go", "!internal/llm/experts/wire_windows.go", "!internal/llm/experts/stats.go", "!internal/llm/experts/lowbitpack.go"]
     amd:
       # (version 2: the next layer's experts guessed into the places, router-guess.bin; the checks
       # of drafts on 16 and 24 GB)

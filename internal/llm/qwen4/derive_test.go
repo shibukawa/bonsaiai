@@ -55,6 +55,19 @@ func writeRelease(t *testing.T, raw []byte) (dir string, c *Config) {
 	for k, v := range extra {
 		w[k] = v
 	}
+	if c.MTPLayers > 0 {
+		// the multi-token prediction layer whole, its experts fused as a layer's
+		m, err := ParseMTP(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for k, v := range m.Tensors() {
+			w[k] = v
+		}
+		x := m.c.layer(0) + "mlp.experts."
+		w[x+"gate_up_proj"] = []int{E, 2 * I, H}
+		w[x+"down_proj"] = []int{E, H, I}
+	}
 	bf16 := func(v []float32) []byte {
 		var b []byte
 		for _, x := range v {
@@ -163,5 +176,88 @@ func TestDeriveMXFP4(t *testing.T) {
 	}
 	if !strings.Contains(log.String(), "there already") {
 		t.Errorf("the second run wrote again: %s", log.String())
+	}
+}
+
+// The multi-token prediction layer of a release is written beside a derived checkpoint as a file
+// of its own (DeriveMTP): its tensors, its experts in MXFP4, and the output layer it shares.
+// The layer's parts are built from that file alone, and the checkpoint derived from the same
+// release (DeriveMXFP4) does not name the layer.
+func TestDeriveMTP(t *testing.T) {
+	raw := []byte(tinyMTPJSON)
+	src, c := writeRelease(t, raw)
+	m, err := ParseMTP(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := t.TempDir()
+	var log bytes.Buffer
+	if err := DeriveMTP(qwen35.DirSource(src), out, &log); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(out, MTPFile)
+	f, err := safetensors.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	has := map[string]bool{}
+	for _, n := range f.Names() {
+		has[n] = true
+		if !strings.HasPrefix(n, mtpPrefix) && n != m.Head() {
+			t.Errorf("%s holds %s, not the layer's", MTPFile, n)
+		}
+	}
+	for name := range m.Tensors() {
+		if name != m.Embedding() && !has[name] {
+			t.Errorf("%s is missing", name)
+		}
+	}
+	e := m.HostExperts(0)
+	E, H, I := c.NumExperts, c.HiddenSize, c.MoEIntermediate
+	for name, size := range map[string]int{e.GateUpBlocks: E * 2 * I * H / 2, e.GateUpScales: E * 2 * I * H / 32, e.DownBlocks: E * H * I / 2, e.DownScales: E * H * I / 32} {
+		if b, err := f.Bytes(name); err != nil || len(b) != size {
+			t.Errorf("%s: %d bytes, want %d (%v)", name, len(b), size, err)
+		}
+	}
+	if has[m.c.layer(0)+"mlp.experts.gate_up_proj"] {
+		t.Error("the layer's experts were kept as the release has them")
+	}
+	f.Close()
+	// the layer's parts are built from the file
+	w, err := llm.OpenWeights(path, MTPArch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	if parts := partsOf(t, m, w, llm.Options{Seq: 2, Cache: 8, LastRow: true, Hidden: true, Format: "fp16"}); len(parts) != 2 {
+		t.Errorf("%d parts built from %s, want 2", len(parts), MTPFile)
+	}
+	// a second run leaves the file as it is
+	before, _ := os.Stat(path)
+	if err := DeriveMTP(qwen35.DirSource(src), out, &log); err != nil {
+		t.Fatal(err)
+	}
+	if after, _ := os.Stat(path); !after.ModTime().Equal(before.ModTime()) {
+		t.Error("the second run wrote the file again")
+	}
+	// the derived checkpoint of the release names none of the layer's tensors
+	derived := filepath.Join(t.TempDir(), "derived")
+	if err := DeriveMXFP4(qwen35.DirSource(src), "test", derived, &log); err != nil {
+		t.Fatal(err)
+	}
+	var ix struct {
+		WeightMap map[string]string `json:"weight_map"`
+	}
+	b, _ := os.ReadFile(filepath.Join(derived, "model.safetensors.index.json"))
+	json.Unmarshal(b, &ix)
+	for name := range ix.WeightMap {
+		if strings.HasPrefix(name, mtpPrefix) {
+			t.Errorf("the derived checkpoint kept %s", name)
+		}
+	}
+	// a release without the layer is refused
+	plain, _ := tinyRelease(t)
+	if err := DeriveMTP(qwen35.DirSource(plain), t.TempDir(), &log); err == nil {
+		t.Error("the layer of a release without one was written")
 	}
 }

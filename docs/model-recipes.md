@@ -239,6 +239,7 @@ models:
   - `mtp_format`: 多トークン予測の層の形式 (Qwen3.5)
   - `format_for`: 一部のテンソルの形式の規則 (gpt-oss の `self_attn=lut8r`、`lm_head=lut6r`、Qwen3.6 の `lm_head=lut6r`)。頼まれた規則 (`-format-for`) の前に入り、プログラムの名前には入らない
   - `prompt_rows`: 専門家で分けたモデル (llm.Routed) のプロンプトを読むプログラムの 1 回のトークン数 (既定 128)。Qwen4-35B-A3B は 32: 128 行の関数を持つパートが M1 の Neural Engine に載りきらず、呼び出しのたびに読み直した ([design/llm-qwen.md](design/llm-qwen.md))
+  - `routed_draft`: 専門家をホストで動かすモデル (llm.HostRouted) の、生成するプログラムの 1 回のトークン数 (既定 1: 下書きを確かめない)。2 で下書きを 1 つ確かめ、チェックポイントに MTP の層があればその下書きも使う (Qwen4-35B-A3B: `qwen4moe-mtp` の書き出しを本体の隣に作る。M1 で日本語 8.8 → 9.8〜10.3、Go のコード 8.6 → 10.7 トークン/秒、まだ置いていない: [design/llm-qwen.md](design/llm-qwen.md))
   - 読むところは `chat.RecipeValue` / `RecipeList`。レシピのない変換 (手で変換するもの、定義にないチェックポイント) だけが、アーキテクチャの既定 (`llm.Arch.Format`、`IntelFormat`) を使う。モデルごとに config.json から形式を決めていたコード (`Format()`、`IntelFormat()`) はなくした
   - 音のモデルも同じに: MOSS-SoundEffect の文のエンコーダーと DiT (`text_format`、`dit_format`: 16 GB の v2.0 は fp16 と lut8、8 GB の -lut8 は lut8 と lut8。前は `sfx.Formats` が機械のメモリで選んでいた)。AMD の書き出しの文のエンコーダーの形式も、`amd.args` に `--text bf16` (v2.0) / `--text q8` (-lut8) と書く (2026-12-03。前はコードが `sfx.Formats` と `{text}` で入れていた。models.yaml の `settings` の `text-format` は今も先に使う: `sfx.withText`)、Magenta の transformer (`format`、`quant`: Core ML と Intel もレシピから)
   - fp16 でしか書かないプログラム (多モーダルのエンコーダー、TTS の depthformer と codec、MOSS の DAC と文脈、Magenta のエンコーダーとデコーダー、Supertonic) の fp16 は、選べる形式がないので、コードに残した

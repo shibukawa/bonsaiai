@@ -853,6 +853,26 @@ func (t *tier) program(ctx context.Context) decode.Program {
 			return nil
 		}
 	}
+	if lp := t.parts[len(t.parts)-1]; lp.head == nil && t.inputs["last"] != nil && !t.kvOnly {
+		// the last part again, for another row's logits (decode.Program.RunTail): its other
+		// inputs are as the step left them
+		p.RunTail = func() error {
+			last := t.inputs["last"]
+			last.SyncToDevice(0, last.Size())
+			if err := lp.run(ctx); err != nil {
+				return fmt.Errorf("chain: %s: %w", lp.Path, err)
+			}
+			if t.out != nil {
+				t.out.SyncFromDevice(0, t.out.Size())
+			}
+			for _, name := range lp.outNames() {
+				if b := t.outputs[name]; b != nil {
+					b.SyncFromDevice(0, b.Size())
+				}
+			}
+			return nil
+		}
+	}
 	p.Run = func() error {
 		for _, b := range t.inputs {
 			b.SyncToDevice(0, b.Size())

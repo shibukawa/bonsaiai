@@ -1226,6 +1226,9 @@ func (e *Engine) Generate(ctx context.Context, r Request, emit func(gen []int32)
 		}
 		st.Calls++
 		st.Accepted += kept - 1
+		if devenv.On("mtp.trace") {
+			fmt.Fprintf(os.Stderr, "mtp.trace: next %d %q drafts %v %q kept %d picked %d %q\n", toks[0], e.Tok.Decode(toks[:1], false), drafts, e.Tok.Decode(drafts, false), kept-1, picked, e.Tok.Decode([]int32{picked}, false))
+		}
 		if pol != nil {
 			pol.checked(match, len(drafts), kept-1, time.Since(t0))
 		}
@@ -1452,7 +1455,7 @@ func (e *Engine) prefill(ctx context.Context, prompt []int32, st *Stats) ([]floa
 			kept = nil // marks of the tier before, not the store's programs'
 		}
 		before := len(e.cur.fed)
-		if ds, ok := e.sess.(*decode.Session); ok && ds.Waves() && e.mtp == nil && e.dflash == nil {
+		if ds, ok := e.sess.(*decode.Session); ok && ds.Waves() && (e.mtp == nil || e.mtp.answerOnly) && e.dflash == nil {
 			// the steps after it that the cache holds as it is, read together a stage at a
 			// time (decode.Session.Steps)
 			ks, marked := []int{k}, []int(nil)
