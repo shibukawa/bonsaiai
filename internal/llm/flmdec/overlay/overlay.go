@@ -1,4 +1,4 @@
-// Package overlay holds AMD FastFlowLM's Qwen4 decode overlay as bonsaiai builds it
+// Package overlay holds AMD FastFlowLM's Qwen4 overlays (decode and prefill) as bonsaiai builds them: the decode overlay
 // (qwen4-decode.xclbin: tools/amd/flm/build.sh, FastFlowLM v1.0.15's
 // flm-dev-kit/FLM_Xclbin/Qwen4/decode_layer with tools/amd/flm/qwen4-decode-layout.patch), which
 // internal/llm/flmdec drives. FastFlowLM's developer kit is MIT-licensed (LICENSE, from its

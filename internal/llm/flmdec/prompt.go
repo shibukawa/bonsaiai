@@ -5,6 +5,8 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math"
+	"runtime"
+	"sync"
 	"time"
 	"unsafe"
 
@@ -59,33 +61,77 @@ func getRows(buf *bonsaiai.Buffer, T, pitch, N, covered int, into []float32) []f
 	return y
 }
 
-// denseRows runs round r of the buffer w (its rounds from base) on T rows of x: T rows of the
-// round's outputs, or with glu of silu(gate) up of its two halves.
-func (m *Model) denseRows(ctx context.Context, r *Round, w *bonsaiai.Buffer, base int, x []float32, T int, glu bool, into ...[]float32) ([]float32, error) {
+// sc is a pass's array of n floats by its role (kept between layers and passes, not zeroed).
+func (m *Model) sc(role string, n int) []float32 {
+	if m.scratch == nil {
+		m.scratch = map[string][]float32{}
+	}
+	b := m.scratch[role]
+	if cap(b) < n {
+		b = make([]float32, n)
+		m.scratch[role] = b
+	}
+	return b[:n]
+}
+
+// runRows runs round r of the buffer w on the T rows already in A (bf16 rows of din, zero past T up
+// to the covered rows, flushed): the outputs' rows in B, pitch bf16 each.
+func (m *Model) runRows(ctx context.Context, r *Round, w *bonsaiai.Buffer, T int, glu bool) (pitch int, err error) {
+	p := m.pre
+	din := (r.K + dqKTile - 1) / dqKTile * dqKTile
+	act, groups, passCols := ActNone, (r.U+3)/4, 512
+	if glu {
+		act, groups, passCols = ActGLU, r.U/4, 256
+	}
+	pitch = (groups + 7) / 8 * passCols
+	t0 := time.Now()
+	if err := p.RunDense(ctx, p.B, p.A, w, r.DQ(0), uint32(T), uint32(pitch), uint32(din), act); err != nil {
+		return 0, err
+	}
+	if profOn {
+		m.part(fmt.Sprintf("npu prompt %d x %d", r.N, r.K), t0)
+	}
+	return pitch, nil
+}
+
+// denseRows runs round r of the buffer w on T rows of x: T rows of the round's outputs (the array
+// of role), or with glu of silu(gate) up of its two halves.
+func (m *Model) denseRows(ctx context.Context, r *Round, w *bonsaiai.Buffer, role string, x []float32, T int, glu bool) ([]float32, error) {
 	p := m.pre
 	din := (r.K + dqKTile - 1) / dqKTile * dqKTile
 	covered := DQRows(T)
 	t0 := time.Now()
 	putRows(p.A, x, T, r.K, din, covered)
-	t0 = m.part("prompt x", t0)
-	act, N, groups, passCols := ActNone, r.N, (r.U+3)/4, 512
-	if glu {
-		act, N, groups, passCols = ActGLU, r.N/2, r.U/4, 256
-	}
-	pitch := (groups + 7) / 8 * passCols
-	if err := p.RunDense(ctx, p.B, p.A, w, r.DQ(base), uint32(T), uint32(pitch), uint32(din), act); err != nil {
+	m.part("prompt x", t0)
+	pitch, err := m.runRows(ctx, r, w, T, glu)
+	if err != nil {
 		return nil, err
 	}
-	if profOn {
-		t0 = m.part(fmt.Sprintf("npu prompt %d x %d", r.N, r.K), t0)
+	N := r.N
+	if glu {
+		N /= 2
 	}
-	var dst []float32
-	if len(into) > 0 {
-		dst = into[0]
-	}
-	y := getRows(p.B, T, pitch, N, covered, dst)
+	t0 = time.Now()
+	y := getRows(p.B, T, pitch, N, covered, m.sc(role, T*N))
 	m.part("prompt y", t0)
 	return y, nil
+}
+
+// groupRMSRows is groupRMS on the vector unit (the sum of squares in float32).
+func groupRMSRows(dst, x, w []float32, N int, eps float32) {
+	D := len(x) / N
+	for s := 0; s < N; s++ {
+		v := x[s*D : (s+1)*D]
+		r := float32(1 / math.Sqrt(float64(Dot(v, v))/float64(D)+float64(eps)))
+		mulScale(dst[s*D:(s+1)*D], v, w[s*D:(s+1)*D], r)
+	}
+}
+
+// linearRows is a ChunkState's LinearChunk on the device's rows as they are, for a State that
+// keeps them in bf16 itself (the IRON model's): y T rows of pitch bf16 (the projection's row first
+// in each), the output's T rows of bf16 into out.
+type linearRows interface {
+	LinearRows(i int, y []byte, pitch, T, pos int, out []byte) error
 }
 
 // mixRows is mix of T rows of the streams: each row's mix (T of D) and, with inj, its injection
@@ -95,40 +141,44 @@ func (m *Model) mixRows(ctx context.Context, res []float32, T int, norm []float3
 	N, D := c.HCCount, c.HiddenSize
 	ND := N * D
 	t0 := time.Now()
-	if cap(m.pxn) < T*ND {
-		m.pxn, m.pgate = make([]float32, T*ND), make([]float32, T*ND)
-	}
-	xn := m.pxn[:T*ND]
-	parallel(T, func(t int) { groupRMS(xn[t*ND:(t+1)*ND], res[t*ND:(t+1)*ND], norm, N, float32(c.NormEps)) })
-	t0 = m.part("prompt mix norm", t0)
-	lo, err := m.denseRows(ctx, down, w, 0, xn, T, false)
+	xn := m.sc("xn", T*ND)
+	parallel(T, func(t int) { groupRMSRows(xn[t*ND:(t+1)*ND], res[t*ND:(t+1)*ND], norm, N, float32(c.NormEps)) })
+	m.part("prompt mix norm", t0)
+	lo, err := m.denseRows(ctx, down, w, "lo", xn, T, false)
 	if err != nil {
 		return nil, nil, err
 	}
 	f32.SiLU(lo, lo)
-	gate, err := m.denseRows(ctx, up, w, 0, lo, T, false, m.pgate)
+	// the gates' rows straight from the device's (bf16), a row at a time: no array of them in
+	// float32 (32 MB a pass of 1024 tokens, written and read back)
+	p := m.pre
+	covered := DQRows(T)
+	t0 = time.Now()
+	putRows(p.A, lo, T, up.K, (up.K+dqKTile-1)/dqKTile*dqKTile, covered)
+	m.part("prompt x", t0)
+	pitch, err := m.runRows(ctx, up, w, T, false)
 	if err != nil {
 		return nil, nil, err
 	}
 	t0 = time.Now()
+	yb := Read(p.B, 2*covered*pitch)
 	mixed = make([]float32, T*D)
-	if inj != nil { // each row's 2 sigmoid(inj xn): one product (inj's rows are one array's)
+	if inj != nil {
 		injW = make([]float32, T*N)
-		sgemm.MulAdd(T, N, ND, sgemm.A{Data: xn, Stride: ND}, sgemm.Transposed{Data: inj[0][:N*ND], Stride: ND, N: N}, injW, N, 0)
-		f32.Sigmoid(injW, injW)
-		for i := range injW {
-			injW[i] *= 2
-		}
 	}
 	r := 1 / float32(N)
-	parallel(T, func(t int) {
-		g, x, mx := gate[t*ND:(t+1)*ND], xn[t*ND:(t+1)*ND], mixed[t*D:(t+1)*D]
+	parallelBuf(T, ND, func(t int, g []float32) {
+		x, mx := xn[t*ND:(t+1)*ND], mixed[t*D:(t+1)*D]
+		vecops.BF16ToF32(g, yb[2*t*pitch:])
 		f32.Sigmoid(g, g)
 		for s := 0; s < N; s++ {
 			mulAdd(mx, g[s*D:(s+1)*D], x[s*D:(s+1)*D])
 		}
 		for j := range mx {
 			mx[j] *= r
+		}
+		for s := range inj {
+			injW[t*N+s] = 2 * sigmoid(Dot(inj[s], x))
 		}
 	})
 	m.part("prompt mix gate", t0)
@@ -241,11 +291,11 @@ func (m *Model) moeRows(ctx context.Context, ly *layer, f []float32, T int) ([]f
 	})
 	m.part("prompt route", t0)
 	// the shared expert
-	a, err := m.denseRows(ctx, m.L.SHGU, ly.buf, 0, f, T, true)
+	a, err := m.denseRows(ctx, m.L.SHGU, ly.buf, "sh", f, T, true)
 	if err != nil {
 		return nil, err
 	}
-	sd, err := m.denseRows(ctx, m.L.SHD, ly.buf, 0, a, T, false)
+	sd, err := m.denseRows(ctx, m.L.SHD, ly.buf, "sd", a, T, false)
 	if err != nil {
 		return nil, err
 	}
@@ -365,8 +415,30 @@ func (m *Model) PromptAt(ctx context.Context, tokens []int32, pos int) ([]float3
 			return nil, fmt.Errorf("flmdec: layer %d mixer: %w", i, err)
 		}
 		var o []float32
-		if ly.linear {
-			y, err := m.denseRows(ctx, m.L.InG, ly.buf, 0, mixed, T, false)
+		oInA := false // o's rows are in A already (bf16, flushed)
+		if lr, ok := cs.(linearRows); ok && ly.linear {
+			// the projection's rows and the recurrence's output stay bf16, the device's to the State's
+			p := m.pre
+			covered := DQRows(T)
+			t0 := time.Now()
+			putRows(p.A, mixed, T, D, D, covered)
+			m.part("prompt x", t0)
+			pitch, err := m.runRows(ctx, m.L.InG, ly.buf, T, false)
+			if err != nil {
+				return nil, err
+			}
+			t0 = time.Now()
+			K := m.L.Out.K
+			xa := p.A.Bytes()[:2*covered*K]
+			if err := lr.LinearRows(i, Read(p.B, 2*covered*pitch), pitch, T, pos, xa); err != nil {
+				return nil, err
+			}
+			clear(xa[2*T*K:])
+			Flush(p.A, len(xa))
+			oInA = true
+			m.part("prompt gdn", t0)
+		} else if ly.linear {
+			y, err := m.denseRows(ctx, m.L.InG, ly.buf, "yin", mixed, T, false)
 			if err != nil {
 				return nil, err
 			}
@@ -376,7 +448,7 @@ func (m *Model) PromptAt(ctx context.Context, tokens []int32, pos int) ([]float3
 			}
 			m.part("prompt gdn", t0)
 		} else {
-			y, err := m.denseRows(ctx, m.L.InA, ly.buf, 0, mixed, T, false)
+			y, err := m.denseRows(ctx, m.L.InA, ly.buf, "yin", mixed, T, false)
 			if err != nil {
 				return nil, err
 			}
@@ -384,16 +456,11 @@ func (m *Model) PromptAt(ctx context.Context, tokens []int32, pos int) ([]float3
 			H, G, hd := c.NumHeads, c.NumKVHeads, c.HeadDim
 			iqn, ikn := c.IndexerHeads*c.IndexerHeadDim, c.IndexerHeadDim
 			n := m.L.InA.N
-			q, k, v := make([]float32, T*H*hd), make([]float32, T*G*hd), make([]float32, T*G*hd)
-			gate, iq, ik := make([]float32, T*H*hd), make([]float32, T*iqn), make([]float32, T*ikn)
+			q, k, v := m.sc("q", T*H*hd), m.sc("k", T*G*hd), m.sc("v", T*G*hd)
+			gate, iq, ik := m.sc("g", T*H*hd), m.sc("iq", T*iqn), m.sc("ik", T*ikn)
 			parallel(T, func(t int) {
-				qt, kt, vt, gt, iqt, ikt := ly.attn.split(y[t*n:(t+1)*n], pos+t, iqn, ikn)
-				copy(q[t*H*hd:], qt)
-				copy(k[t*G*hd:], kt)
-				copy(v[t*G*hd:], vt)
-				copy(gate[t*H*hd:], gt)
-				copy(iq[t*iqn:], iqt)
-				copy(ik[t*ikn:], ikt)
+				ly.attn.splitInto(y[t*n:(t+1)*n], pos+t, q[t*H*hd:(t+1)*H*hd], k[t*G*hd:(t+1)*G*hd], v[t*G*hd:(t+1)*G*hd],
+					gate[t*H*hd:(t+1)*H*hd], iq[t*iqn:(t+1)*iqn], ik[t*ikn:(t+1)*ikn])
 			})
 			if o, err = cs.AttendChunk(i, q, k, v, iq, ik, T, pos); err != nil {
 				return nil, err
@@ -404,8 +471,16 @@ func (m *Model) PromptAt(ctx context.Context, tokens []int32, pos int) ([]float3
 			}
 			m.part("prompt attention", t0)
 		}
-		out, err := m.denseRows(ctx, m.L.Out, ly.buf, 0, o, T, false)
-		if err != nil {
+		var out []float32
+		if oInA {
+			pitch, err := m.runRows(ctx, m.L.Out, ly.buf, T, false)
+			if err != nil {
+				return nil, err
+			}
+			t0 := time.Now()
+			out = getRows(m.pre.B, T, pitch, D, DQRows(T), m.sc("out", T*D))
+			m.part("prompt y", t0)
+		} else if out, err = m.denseRows(ctx, m.L.Out, ly.buf, "out", o, T, false); err != nil {
 			return nil, err
 		}
 		m.injectRows(res, inj, out, T)
@@ -448,4 +523,25 @@ func routerOf(lb []byte, off, E, D int) []float32 {
 		}
 	}
 	return r
+}
+
+// parallelBuf is parallel with an array of n floats of its own for each goroutine.
+func parallelBuf(count, n int, f func(i int, buf []float32)) {
+	var wg sync.WaitGroup
+	ch := make(chan int)
+	for w := 0; w < runtime.NumCPU(); w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			buf := make([]float32, n)
+			for i := range ch {
+				f(i, buf)
+			}
+		}()
+	}
+	for i := 0; i < count; i++ {
+		ch <- i
+	}
+	close(ch)
+	wg.Wait()
 }

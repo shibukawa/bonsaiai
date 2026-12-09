@@ -31,6 +31,8 @@ type flmState struct {
 	gdn map[int]*flmGDN
 	ple *Checkpoint
 	qsa map[int]*HostStep
+	// a pass's Gated DeltaNet rows in the columns' order, and z (kept between layers)
+	gp, gz []byte
 }
 
 // flmGDN is a Gated DeltaNet layer as GDN.runRow reads it: the shape, the projection's rows in
@@ -518,30 +520,88 @@ func (s *flmState) LinearChunk(i int, y []float32, T, pos int) ([]float32, error
 	nqkv := 2*g.KeyHeads*g.KeyDim + H*dv
 	n := len(y) / T
 	np := len(l.order)
-	p := make([]byte, 2*T*np)
-	z := make([]byte, 2*T*H*dv)
+	p, z := s.bytes(&s.gp, 2*T*np), s.bytes(&s.gz, 2*T*H*dv)
+	s.rows(T, func(t0, t1 int) {
+		row := make([]float32, np) // the projection's row in the columns' order (the padding 0)
+		for t := t0; t < t1; t++ {
+			yt := y[t*n : (t+1)*n]
+			for r, src := range l.order {
+				if src >= 0 {
+					row[r] = yt[src]
+				}
+			}
+			flmdec.PackBF16(u16view(p[2*t*np:], np), row)
+			flmdec.PackBF16(u16view(z[2*t*H*dv:], H*dv), yt[nqkv:nqkv+H*dv])
+		}
+	})
+	yb := make([]byte, 2*T*H*dv)
+	if err := s.linear(l, p, z, T, pos, yb); err != nil {
+		return nil, err
+	}
+	o := make([]float32, T*H*dv)
+	vecops.BF16ToF32(o, yb)
+	return o, nil
+}
+
+// LinearRows is LinearChunk on the prefill overlay's rows as they are (flmdec's linearRows): y T
+// rows of pitch bf16, the output's T rows (heads dv bf16 each) into out. No value goes through
+// float32 on the way in or out.
+func (s *flmState) LinearRows(i int, y []byte, pitch, T, pos int, out []byte) error {
+	l, ok := s.gdn[i]
+	if !ok {
+		return fmt.Errorf("iron: layer %d is no Gated DeltaNet layer of the export", i)
+	}
+	g := l.g
+	H, dv := g.Heads, g.ValueDim
+	nqkv := 2*g.KeyHeads*g.KeyDim + H*dv
+	np := len(l.order)
+	p, z := s.bytes(&s.gp, 2*T*np), s.bytes(&s.gz, 2*T*H*dv)
+	s.rows(T, func(t0, t1 int) {
+		for t := t0; t < t1; t++ {
+			yt, pt := u16view(y[2*t*pitch:], pitch), u16view(p[2*t*np:], np)
+			for r, src := range l.order {
+				if src >= 0 {
+					pt[r] = yt[src]
+				} else {
+					pt[r] = 0
+				}
+			}
+			copy(z[2*t*H*dv:2*(t+1)*H*dv], y[2*(t*pitch+nqkv):])
+		}
+	})
+	return s.linear(l, p, z, T, pos, out[:2*T*H*dv])
+}
+
+// bytes is *b with n bytes (kept between calls, not zeroed).
+func (s *flmState) bytes(b *[]byte, n int) []byte {
+	if cap(*b) < n {
+		*b = make([]byte, n)
+	}
+	return (*b)[:n]
+}
+
+// rows runs f on the T rows in parts over the CPUs.
+func (s *flmState) rows(T int, f func(t0, t1 int)) {
 	var wg sync.WaitGroup
-	rowsPer := (T + 15) / 16
-	for t0 := 0; t0 < T; t0 += rowsPer {
+	per := (T + 15) / 16
+	for t0 := 0; t0 < T; t0 += per {
 		wg.Add(1)
 		go func(t0, t1 int) {
 			defer wg.Done()
-			row := make([]float32, np) // the projection's row in the columns' order (the padding 0)
-			for t := t0; t < t1; t++ {
-				yt := y[t*n : (t+1)*n]
-				for r, src := range l.order {
-					if src >= 0 {
-						row[r] = yt[src]
-					}
-				}
-				flmdec.PackBF16(u16view(p[2*t*np:], np), row)
-				flmdec.PackBF16(u16view(z[2*t*H*dv:], H*dv), yt[nqkv:nqkv+H*dv])
-			}
-		}(t0, min(T, t0+rowsPer))
+			f(t0, t1)
+		}(t0, min(T, t0+per))
 	}
 	wg.Wait()
+}
+
+// linear runs layer l on T rows from pos: p the projection's rows in the columns' order and z
+// (bf16), the output's rows into yb (bf16).
+func (s *flmState) linear(l *flmGDN, p, z []byte, T, pos int, yb []byte) error {
+	g := l.g
+	H, dv := g.Heads, g.ValueDim
+	np := len(l.order)
 	f := func(b []byte) []float32 { return unsafe.Slice((*float32)(unsafe.Pointer(&b[0])), len(b)/4) }
-	yb := make([]byte, 2*T*H*dv)
+	var wg sync.WaitGroup
 	// the pass's parts by chunk in turn, each from the slot it reads into the one its chunk
 	// writes; within a part a column a goroutine, the rows in turn: its part of the state (4
 	// heads, 280 KB) stays in the core's cache through them
@@ -550,11 +610,11 @@ func (s *flmState) LinearChunk(i int, y []float32, T, pos int) ([]float32, error
 		rs, ws := stateSlot(*l.ck, pos+t0), stateSlot(*l.ck, pos+t1)
 		in, _, err := s.slot(l.ck, rs, l.fresh != rs && !l.dirty[rs])
 		if err != nil {
-			return nil, err
+			return err
 		}
 		out, _, err := s.slot(l.ck, ws, false)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		for col := 0; col < g.Columns; col++ {
 			wg.Add(1)
@@ -567,9 +627,7 @@ func (s *flmState) LinearChunk(i int, y []float32, T, pos int) ([]float32, error
 		l.fresh, l.dirty[ws] = ws, true
 		t0 = t1
 	}
-	o := make([]float32, T*H*dv)
-	vecops.BF16ToF32(o, yb)
-	return o, nil
+	return nil
 }
 
 func (s *flmState) AttendChunk(i int, q, k, v, iq, ik []float32, T, pos int) ([]float32, error) {

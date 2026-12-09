@@ -53,8 +53,7 @@ type Model struct {
 	// preRows tokens
 	pre     *Prefill
 	preRows int
-	pxn     []float32 // a pass's streams normed and their gates (mixRows), kept between layers
-	pgate   []float32
+	scratch map[string][]float32 // a pass's arrays by role (sc)
 }
 
 type layer struct {

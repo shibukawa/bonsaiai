@@ -300,6 +300,42 @@ func (a *attnHost) split(y []float32, pos, iqn, ikn int) (q, k, v, gate, iq, ik 
 	return
 }
 
+// splitInto is split into the caller's arrays, the positions' rotation computed once for the row
+// (every head's is the same).
+func (a *attnHost) splitInto(y []float32, pos int, q, k, v, gate, iq, ik []float32) {
+	H, G, hd := a.H, a.G, a.hd
+	half := a.rot / 2
+	var cs, sn [64]float32
+	for i := 0; i < half; i++ {
+		s, c := math.Sincos(float64(pos) * a.inv[i])
+		cs[i], sn[i] = float32(c), float32(s)
+	}
+	rope := func(x []float32) {
+		for i := 0; i < half; i++ {
+			x0, x1 := x[i], x[i+half]
+			x[i], x[i+half] = x0*cs[i]-x1*sn[i], x1*cs[i]+x0*sn[i]
+		}
+	}
+	norm := func(dst, src, w []float32) {
+		r := float32(1 / math.Sqrt(float64(Dot(src, src))/float64(len(src))+float64(a.eps)))
+		mulScale(dst, src, w, r)
+	}
+	for h := 0; h < H; h++ {
+		norm(q[h*hd:(h+1)*hd], y[h*2*hd:h*2*hd+hd], a.qn)
+		rope(q[h*hd : (h+1)*hd])
+		copy(gate[h*hd:(h+1)*hd], y[h*2*hd+hd:(h+1)*2*hd])
+	}
+	o := 2 * H * hd
+	for g := 0; g < G; g++ {
+		norm(k[g*hd:(g+1)*hd], y[o+g*hd:o+(g+1)*hd], a.kn)
+		rope(k[g*hd : (g+1)*hd])
+	}
+	copy(v, y[o+G*hd:o+2*G*hd])
+	o += 2 * G * hd
+	copy(iq, y[o:o+len(iq)])
+	copy(ik, y[o+len(iq):o+len(iq)+len(ik)])
+}
+
 // denseAttend is each head's attention of q over the keys and values (the latest last).
 func denseAttend(q []float32, keys, vals [][]float32, H, G, hd int) []float32 {
 	o := make([]float32, H*hd)

@@ -336,15 +336,9 @@ func (g *GDN) columnRows(col, T int, p, z []byte, taps []float32, in, out []floa
 		pt := p[2*(t*n*seg+base) : 2*(t*n*seg+base+seg)]
 		x := win[(K-1)*seg:]
 		vecops.BF16ToF32(x, pt)
-		tl := taps[(K-1)*n*seg+base:]
-		for ch := range u {
-			u[ch] = tl[ch] * x[ch]
-		}
-		for k := 0; k < K-1; k++ {
-			tk, r := taps[k*n*seg+base:], win[k*seg:(k+1)*seg]
-			for ch := range u {
-				u[ch] += tk[ch] * r[ch]
-			}
+		clear(u)
+		for k := 0; k < K; k++ {
+			flmdec.MulAdd(u, taps[k*n*seg+base:k*n*seg+base+seg], win[k*seg:(k+1)*seg])
 		}
 		rnd(u)
 		copy(win, win[seg:]) // the window a row on

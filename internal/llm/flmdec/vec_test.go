@@ -46,3 +46,25 @@ func TestMulAdd(t *testing.T) {
 		}
 	}
 }
+
+func TestDotMulScale(t *testing.T) {
+	rng := rand.New(rand.NewPCG(7, 8))
+	for _, n := range []int{1, 31, 32, 33, 64, 2048, 2051} {
+		a, b := make([]float32, n), make([]float32, n)
+		var want float64
+		for i := range a {
+			a[i], b[i] = float32(rng.NormFloat64()), float32(rng.NormFloat64())
+			want += float64(a[i]) * float64(b[i])
+		}
+		if got := float64(Dot(a, b)); math.Abs(got-want) > 1e-4*math.Sqrt(float64(n)) {
+			t.Fatalf("n %d: dot %g, want %g", n, got, want)
+		}
+		d := make([]float32, n)
+		mulScale(d, a, b, 0.5)
+		for i := range d {
+			if want := a[i] * b[i] * 0.5; math.Abs(float64(d[i]-want)) > 1e-6*math.Abs(float64(want))+1e-7 {
+				t.Fatalf("n %d: value %d: %g, want %g", n, i, d[i], want)
+			}
+		}
+	}
+}
