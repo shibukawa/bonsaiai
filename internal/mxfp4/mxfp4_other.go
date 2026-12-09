@@ -14,3 +14,5 @@ func mm28Kernel(w []byte, e []byte, p *[4]pairVec, out *[16]float32) {}
 func rowsKernel(out []float32, w, e []byte, v *Vec) bool             { return false }
 func dequantF16Kernel(dst, w, e []byte) int                          { return 0 }
 func dequantInt8Kernel(dst, w, e []byte, eMax byte) bool             { return false }
+
+func mmI8Kernel(w0, w1 []int8, ws0, ws1 []float32, p *[4]pairVec, nb int, out *[16]float32) {}

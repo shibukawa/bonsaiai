@@ -107,3 +107,22 @@ func (f Format) rows4GridKernel(out *[4][]float32, rows []byte, v *[4]*mxfp4.Vec
 	rows4Q2INEON(&rows[0], &q, &s, nsb, n, &o, &gridMag[0][0], &signMask[0][0])
 	return true
 }
+
+//go:noescape
+func decodeQ2NEON(rows *byte, nsb int, dst *int8, ws *float32, tab *byte)
+
+//go:noescape
+func decodeQ3NEON(rows *byte, nsb int, dst *int8, ws *float32, tab *byte)
+
+// decodeKernel is DecodeI8 of nsb super blocks by NEON.
+func (f Format) decodeKernel(dst []int8, ws []float32, rows []byte, nsb int) bool {
+	switch f.Bits {
+	case 2:
+		decodeQ2NEON(&rows[0], nsb, &dst[0], &ws[0], &q2tab[0])
+	case 3:
+		decodeQ3NEON(&rows[0], nsb, &dst[0], &ws[0], &q3tab[0])
+	default:
+		return false
+	}
+	return true
+}
