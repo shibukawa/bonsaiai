@@ -30,6 +30,7 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/llm/iron"
 	"github.com/shibukawa/bonsaiai/internal/mem"
 	"github.com/shibukawa/bonsaiai/internal/mxfp4"
+	"github.com/shibukawa/bonsaiai/internal/syncx"
 	"github.com/shibukawa/bonsaiai/internal/tokenizer"
 	"github.com/shibukawa/bonsaiai/internal/vision"
 )
@@ -1902,6 +1903,10 @@ func (e *Engine) lookAhead(toks []int32) (stop func()) {
 	}
 }
 
+// ctxRowsAtOnce is how many tokens' inputs from the tokens before (ctxRows) rows computes at
+// once: reads of a mapped table at random, the disk taking many together.
+const ctxRowsAtOnce = 32
+
 // rows gathers the tokens' rows: the embeddings of the tokens and of the images (negative ids),
 // and with ctxRows each token's inputs computed from it and the tokens before (toks follow the
 // tokens fed).
@@ -1917,8 +1922,16 @@ func (e *Engine) rows(toks []int32) ([][]float32, error) {
 			if err != nil {
 				return nil, err
 			}
-			embs[i] = e.ctxRows.Row(append(make([]float32, 0, len(v)+e.ctxWidth()), v...), hist[:len(fed)+i+1])
+			embs[i] = append(make([]float32, 0, len(v)+e.ctxWidth()), v...)
 		}
+		// the inputs from the tokens before, many at once (llm.ContextRows may run in several
+		// goroutines): Qwen4's n-gram rows are 16 reads at random of a table mapped from the
+		// disk a token, which one after another took a prompt of 1457 tokens 8.8 s on a
+		// Snapdragon X2 Plus, the page faults waited for in turn
+		syncx.ForEachIndexAll(context.Background(), ctxRowsAtOnce, len(toks), func(_ context.Context, i int) error {
+			embs[i] = e.ctxRows.Row(embs[i], hist[:len(fed)+i+1])
+			return nil
+		})
 		return embs, nil
 	}
 	for i, t := range toks {

@@ -1269,7 +1269,7 @@ func runJobs(f *lowbit.Format, cols int, jobs []mxfp4.Job) {
 	}
 	rb := f.RowBytes(cols)
 	rows := max(rowPiece/cols, 1)
-	if runJobsI8(f, cols, jobs, rows) {
+	if jobs = runJobsI8(f, cols, jobs, rows); len(jobs) == 0 {
 		return
 	}
 	// pieces of rows of four of a job's vectors (lowbit.Rows4: a row unpacked once for the four),
@@ -1317,18 +1317,25 @@ type i8Buf struct {
 	ws []float32
 }
 
-// runJobsI8 is runJobs of jobs of i8From vectors or more each by SMMLA: each piece of rows
-// decoded once (lowbit.Format.DecodeI8) and multiplied with all of a job's vectors. False, and
-// nothing run, where it cannot (no SMMLA, a format without a decoder, few vectors, odd rows).
-func runJobsI8(f *lowbit.Format, cols int, jobs []mxfp4.Job, rows int) bool {
+// runJobsI8 runs the jobs of i8From vectors or more by SMMLA: each piece of rows decoded once
+// (lowbit.Format.DecodeI8) and multiplied with all of a job's vectors. It returns the jobs it
+// left for runJobs' other path: all of them where it cannot (no SMMLA, a format without a
+// decoder), those of fewer vectors or odd rows.
+func runJobsI8(f *lowbit.Format, cols int, all []mxfp4.Job, rows int) (left []mxfp4.Job) {
 	if !mxfp4.HaveI8MM() || f.Grid || rows%2 != 0 || cols%(2*mxfp4.Block) != 0 || devenv.IsOff("moe.i8mm") {
-		return false
+		return all
 	}
 	rb := f.RowBytes(cols)
-	for _, jb := range jobs {
+	var jobs []mxfp4.Job
+	for _, jb := range all {
 		if len(jb.V) < i8From || (len(jb.W)/rb)%2 != 0 {
-			return false
+			left = append(left, jb)
+		} else {
+			jobs = append(jobs, jb)
 		}
+	}
+	if len(jobs) == 0 {
+		return left
 	}
 	pairs := make([]mxfp4.Pairs, len(jobs))
 	type piece struct{ j, lo, hi int }
@@ -1358,5 +1365,5 @@ func runJobsI8(f *lowbit.Format, cols int, jobs []mxfp4.Job, rows int) bool {
 	if failed.Load() {
 		panic("experts: the SMMLA products of a lowbit format failed after they were checked")
 	}
-	return true
+	return left
 }
