@@ -407,7 +407,14 @@ models:
       convert: {format: int8}
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
-      convert: {format: lut6, quant: kmeans-minmax}
+      # drafter: Lottolabs' block drafter (internal/llm/lfm3dflash, internal/chat/dflashbuild.go): 3
+      # layers on LFM3's residual after layers 2, 12 and 23, 7 drafts a call. M3 16 GB, 6 prompts
+      # of 150 tokens (2026-12-10): 45.5 tokens/s with the programs of a token a call, 52.0 with the
+      # prompt's drafts alone, 65.3 with the drafter's and its gate (Japanese 5-11 % below the
+      # prompt's drafts: its trials); a check of 8 rows 22.5-22.9 ms against 22.0-22.5 for one,
+      # the drafter 5.6-5.9 ms a block, 0.24 GiB more on the Neural Engine
+      # (docs/design/llm-decoding.md, block drafters)
+      convert: {format: lut6, quant: kmeans-minmax, drafter: "Lottolabs/LFM3-1.7B-DFlash-Drafter@12fd1c5b851d49b0b474ca60d52e79d8db912fff"}
       # 2: the mass program and the activations' layout (the chat models' Core AI version 2, above)
       # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
       version: 5
@@ -420,7 +427,7 @@ models:
       # user prefers (2026-11-27). The other chips' programs are not checked yet
       prebuilt: true
       archs: [h13g]
-      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/lfm3, "!internal/llm/lfm3/step.go"]
+      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/lfm3, "!internal/llm/lfm3/step.go", internal/llm/lfm3dflash, internal/chat/dflashbuild.go]
     amd:
       # 3: tokenizer_config.json removed (the binary tokenizer holds what bonsaiai reads of it)
       version: 6
@@ -579,13 +586,23 @@ models:
       version: 3
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
-      convert: {format: lut6, quant: kmeans-minmax}
+      # drafter: a DFlash2 drafter trained with vLLM's speculators (internal/llm/dflash2,
+      # internal/chat/dflashbuild.go): 5 layers on the states entering layers 3, 13, 23 and 33, 7
+      # drafts a call, its output layer the model's tied embedding over the whole vocabulary
+      # (draftVocab's rows keep 22 %, not its code). M3 16 GB, 6 prompts of 150 tokens
+      # (2026-12-10): 31.8 tokens/s with a token a call, 34.9 with the prompt's drafts alone, 53.3
+      # with the drafter's and its gate (code 71.6-97.1, English 40.6-50.1, Japanese 29.9-30.6:
+      # the gate leaves it mostly to the prompt's drafts); a check of 8 rows 33.2-34.5 ms against
+      # 31.3-32.8 for one, the drafter 11.6-12.7 ms a block, 0.47 GiB more on the Neural Engine.
+      # The prompt programs write the caches alone as before (the drafter's context starts with
+      # the rows generated)
+      convert: {format: lut6, quant: kmeans-minmax, drafter: "rasyosef/gemma-4-E2B-it-dflash2@6eb3ade2e4ae841974d692e9edc177dcaa7e20ff", drafter_head: model.language_model.embed_tokens.weight, drafter_vocab: all}
       # 2: the mass program and the activations' layout (the chat models' Core AI version 2, above)
       # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
       version: 5
       # (version 5: the export records what it is made with and what it is for, build.json and its slot: docs/design/self-contained-exports.md)
       # (version 4: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
-      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/gemma4, "!internal/llm/gemma4/step.go"]
+      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/gemma4, "!internal/llm/gemma4/step.go", internal/llm/dflash2, internal/chat/dflashbuild.go]
       prebuild:
         # Apple's Gemma 4 export says coreai-build's ahead-of-time programs of it are not supported
         # ("a known issue with coreai-build in Xcode 27.2 beta", models/gemma4/README.md of

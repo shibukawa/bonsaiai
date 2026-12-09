@@ -157,7 +157,7 @@ func (s *Session) runWave(st *step, steps [][][]float32, at []int, check func() 
 		prof = profStep(profKeyOf(p))
 	}
 	var logits []float32
-	s.last, s.lastRows = nil, nil
+	s.last, s.lastRows, s.lastTaps = nil, nil, nil
 	for i := 0; i <= len(p.Attend); i++ {
 		var carry [][]byte
 		if i > 0 {

@@ -12,8 +12,12 @@ verify program is in [amd-llm.md](amd-llm.md). The cache and the split are in
 | Setting | Default | Meaning |
 |---|---|---|
 | `--draft N` | 8 | tokens per call of the generating program; drafts = N − 1. 0 or 1: off (Q=1) |
-| `--mtp` | `auto` | also draft from the checkpoint's MTP layer when it has one (Qwen3.5); `off`: prompt only |
+| `--mtp` | `auto` | also draft from the checkpoint's MTP layer when it has one (Qwen3.5), else from the recipe's block drafter (LFM3-1.7B, Gemma 4 E2B, [below](#block-drafters)); `off`: prompt only |
 | `BONSAIAI_DEV=mtp.drafts` | 2 (`mtpDrafts`) | MTP drafts in a row |
+| `BONSAIAI_DEV=dflash=0` | | no block drafter (the export without its features) |
+| `BONSAIAI_DEV=dflash.gate=0` | | the drafter's drafts every time, no gate |
+| `BONSAIAI_DEV=dflash.catchup=N` | 128 | the most context rows the drafter reads before a block |
+| `BONSAIAI_DEV=dflash.prompt=rows` | | every prompt row's features to the drafter (slower prompts on Gemma 4) |
 | `BONSAIAI_DEV=iron.drafts=0` | | AMD: do not use the verify program |
 | `BONSAIAI_DEV=iron.mtp=0` | | AMD: prompt drafts only, where the export has an MTP version (Qwen4 `--mtp`) |
 | `BONSAIAI_DEV=iron.mtp.min=P` | 0 | AMD: check an MTP draft only when the layer gives it probability P or more |
@@ -154,6 +158,122 @@ M1 16 GB, Core ML, `--prefill off`, temp 0, tokens/s (accepted / drafted), with 
 - 2B lut6 on M3: 18.3–24.5 → 27.2–43.7 tokens/s with MTP, 4 answers still right.
 - Greedy text can drift after ~30 tokens: the NE's fp16 rounding depends on the rows run together
   and the host replay is fp32. Bit-identical on the CPU checks.
+
+## Block drafters
+
+A model whose recipe (model-recipes.yaml's `apple.convert`) names a drafter drafts with a small
+model that guesses 7 tokens in one call from the model's layers' features (DFlash-style). Core AI
+only. A model with an MTP layer uses that instead.
+
+| Model | Drafter | Features it reads | Output layer | Neural Engine |
+|---|---|---|---|---|
+| LFM3-1.7B | `Lottolabs/LFM3-1.7B-DFlash-Drafter@12fd1c5b` (LFM Open License, 0.16 B, `internal/llm/lfm3dflash`) | the outputs of layers 2 / 12 / 23 (from 0, after the FFN's residual), RMS-normalised without weights | the model's embedding cut to 65536 tokens (`draft_vocab.json`) | +0.24 GiB |
+| Gemma 4 E2B | `rasyosef/gemma-4-E2B-it-dflash2@6eb3ade2` (Apache-2.0, vLLM speculators' DFlash2, 0.32 B, `internal/llm/dflash2`) | the states entering layers 3 / 13 / 23 / 33 (the outputs of layers 2 / 12 / 22 / 32, after the PLE and `layer_scalar`) | the model's embedding, the whole vocabulary (`drafter_vocab: all`: `dv2` keeps 22 % and misses code and English) | +0.47 GiB |
+
+Neither drafter is official.
+
+### Conversion (`internal/chat/dflashbuild.go`)
+
+- The recipe: `drafter: OWNER/NAME@COMMIT` (pinned to a commit), `drafter_head` (when the model's
+  output layer is not where the drafter expects it), `drafter_vocab: all`
+- With drafts (`--draft` 2 or more), `--mtp` not `off`, no MTP layer and not
+  `BONSAIAI_DEV=dflash=0`, `planChat` fetches the drafter's `config.json` from the sources and gives
+  the model's export the Arch param `taps` (named `-taps2.12.23` and so on). Each part outputs
+  `tap_K` (1, seq, hidden); `decode.Session.TapRows` gives the kept rows' features
+- The drafter is an export of its own, `ARCH-lut8-COMMIT8-VOCAB.coreai` (`convertDrafter`):
+  `model.aimodel` (lut8, its output layer lut6 with a row scale), the drafter's `config.json`
+  (`drafter.json`), `draft-vocab.json`, and a DFlash2 drafter's candidate selector's two codebooks
+  (`selector.safetensors`, mapped by the host). From a source when one has it, else converted here
+  from the drafter's checkpoint and the model's output layer
+- Pins: an export that records `taps` needs a pin of the slot `drafter[/FORM]` too (`takePinned`);
+  without one the run builds. Today's pins, without `taps`, run without the drafter
+- Without `taps`, the programs' bytes are as before (compared with main on small LFM3 and Gemma 4
+  models in 5 to 6 shapes)
+
+### Running (`internal/chat/dflash.go`, `dflashDrafter`)
+
+- After each call of the model, the kept rows' features join the context (`Engine.recordHidden` →
+  `record`): a ring of the drafter's window (2048) the host holds
+- A draft: the rows waiting are added 8 at a time (the last call drafts); from the 7 rows' logits, a
+  DFlash2 drafter takes the top 16 candidates and the selector's lattice's greedy path, Lottolabs'
+  each row's argmax
+- Only the last 128 rows waiting are read (`dflashCatchUp`, `BONSAIAI_DEV=dflash.catchup`): no
+  reading every row 8 at a time after a long prompt or a pause (322 calls for Gemma 4's drafter
+  after a prompt of 2020 tokens)
+- Gemma 4's prompt programs compute the KV-sharing layers (15 on) for the last row only, so layers
+  23 and 33 have no features there. Computing every row (`BONSAIAI_DEV=dflash.prompt=rows`) takes a
+  prompt of 2020 tokens from 0.37-0.42 to 1.31-1.37 s; by default they stay as they are and the
+  context starts with the generated rows
+
+### Against the prompt's drafts (`internal/chat/dflashgate.go`)
+
+- A prompt lookup match of 3 tokens or more takes the lookup's drafts (`dflashLookupMatch`, as in
+  Lottolabs' runtime)
+- The gate: each check of the drafter's drafts also tells how far the prompt's drafts at that chance
+  would have gone (against the tokens the check kept). It compares the tokens advanced over the
+  check's time plus the drafter's (the drafter) and over the check's time (the lookup). After 16
+  checks where the drafter is below 90 % of the lookup, the next 64 chances take the lookup alone,
+  then it tries 16 again; each trial that fails doubles the pause (up to 512). Each trial is judged
+  on its own checks, and checks while the drafter's context has fewer than 32 rows do not count. A
+  request starts it anew (`resetRequest`); `BONSAIAI_DEV=dflash.gate=0` turns it off
+- On Core AI a check of 8 rows costs about one of 1 (LFM3 22.5-22.9 against 22.0-22.5 ms, Gemma 4
+  33.2-34.5 against 31.3-32.8 ms), so what the drafter must beat is the prompt's drafts, not none
+
+### Measured (block drafters)
+
+M3 16 GB, macOS 27.2, 2026-12-10. Exports by the build path (no pins): the drafter from the sources,
+the programs converted here. 6 prompts (Japanese 0-1, English 2-3, code 4-5) and a summary of 2020
+tokens of the docs (6). Greedy, no thinking, two rounds in turned orders, means. Tokens/s (tokens a
+check advanced). `TestBlockDrafter` (`BONSAIAI_TEST_DRAFTER=MODEL`).
+
+LFM3-1.7B, 150 tokens:
+
+| | q1 | prompt drafts (today's default) | drafter (default) | no gate |
+|---|---|---|---|---|
+| Japanese 0 | 45.3 | 63.5 (1.44) | 57.8 (1.46) | 55.9 (1.55) |
+| Japanese 1 | 45.2 | 52.2 (1.18) | 53.9 (1.52) | 54.0 (1.52) |
+| English 2 | 45.6 | 50.8 (1.15) | 69.3 (1.95) | 69.4 (1.95) |
+| English 3 | 45.7 | 44.9 (1.01) | 54.2 (1.53) | 54.4 (1.53) |
+| code 4 | 45.8 | 48.2 (1.09) | 64.7 (1.83) | 64.1 (1.83) |
+| code 5 | 45.8 | 52.5 (1.18) | 92.3 (2.59) | 89.2 (2.59) |
+| mean 0-5 | 45.5 | 52.0 | **65.3** | 64.5 |
+| summary 6 | 40.0 | 52.8 (1.38) | 53.5 (1.49) | 47.3 (1.47) |
+
+At 400 tokens the mean goes 55.1 → 66.6 (Japanese 0 69.5 → 63.5, 1 59.2 → 56.3; English and code
+1.24-1.72×; the summary 54.7 → 53.1).
+
+Gemma 4 E2B, 150 tokens:
+
+| | q1 | prompt drafts (today's default) | drafter (default) | no gate |
+|---|---|---|---|---|
+| Japanese 0 | 31.6 | 33.6 (1.10) | 29.9 (1.14) | 29.1 (1.27) |
+| Japanese 1 | 31.8 | 33.9 (1.11) | 30.6 (1.15) | 29.5 (1.28) |
+| English 2 | 31.7 | 34.9 (1.15) | 50.1 (2.21) | 51.1 (2.21) |
+| English 3 | 31.9 | 32.0 (1.05) | 40.6 (1.79) | 40.7 (1.79) |
+| code 4 | 31.9 | 36.4 (1.19) | 71.6 (3.12) | 72.3 (3.12) |
+| code 5 | 32.0 | 38.7 (1.27) | 97.1 (4.29) | 98.4 (4.29) |
+| mean 0-5 | 31.8 | 34.9 | **53.3** | 53.5 |
+| summary 6 | 30.8 | 37.3 (1.28) | 44.4 (1.95) | 44.6 (1.95) |
+
+At 400 tokens the mean goes 38.0 → 53.1 (Japanese 0 37.9 → 34.5, 1 37.7 → 35.1; English and code
+1.21-2.07×; the summary 36.2 → 44.2).
+
+- On English, code and the summary the gate does not hold the drafter back: as fast as without it.
+  On Japanese it does, and is faster than no gate (3-4 % on Gemma 4), but in 7 of the 8 Japanese runs
+  (2 models, 2 prompts, 2 lengths) 5-11 % short of the prompt's drafts alone (the other 3 % faster):
+  each answer pays a trial of 16 checks. Both drafters saw little Japanese in training (Lottolabs'
+  README has multilingual its weakest)
+- A check of 8 rows: LFM3 22.5-22.9 ms (1 row 22.0-22.5), Gemma 4 33.2-34.5 ms (31.3-32.8). A
+  drafter block: LFM3 5.6-5.9 ms, Gemma 4 11.6-12.7 ms. Loading 1.2 s (first), 0.0 s (after)
+- Output: the drafter on the ANE against a float32 reference, LFM3 logits cosine 0.99980 and drafts
+  the same 885 / 917, Gemma 4 candidate logits cosine 0.99993 and 226 / 280 (when ported). Where an
+  output parts from q1, the top two logits are one fp16 step apart (0.000-0.016), and the prompt's
+  drafts and q8 without drafts part at the same places (the rows run together change the rounding)
+- How the gate came about: the first form, against no drafts (q1), lost to the prompt's drafts on
+  LFM3's Japanese 0 (55.5 against 63.1). Counting the catching-up calls in the drafter's cost held it
+  back on English too (69.4 → 50.0). Carrying the means from trial to trial kept it held back after a
+  story's opening (40.7 → 33.5). Trials of 8 held it back on English by mistake (50.1 → 37.8). Today's
+  (16 a trial, from 32 rows of context, below 90 %) holds it back on neither English nor code
 
 ## Think budget (`chat.ThinkLimit`, `chat.Request.Think`)
 

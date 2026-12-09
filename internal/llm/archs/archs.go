@@ -4,10 +4,12 @@ package archs
 
 import (
 	_ "github.com/shibukawa/bonsaiai/internal/llm/cohereasr"
+	_ "github.com/shibukawa/bonsaiai/internal/llm/dflash2"
 	_ "github.com/shibukawa/bonsaiai/internal/llm/gemma4"
 	_ "github.com/shibukawa/bonsaiai/internal/llm/gptoss"
 	_ "github.com/shibukawa/bonsaiai/internal/llm/lfm3"
 	_ "github.com/shibukawa/bonsaiai/internal/llm/lfm3audio"
+	_ "github.com/shibukawa/bonsaiai/internal/llm/lfm3dflash"
 	_ "github.com/shibukawa/bonsaiai/internal/llm/lfm3gen"
 	_ "github.com/shibukawa/bonsaiai/internal/llm/lfm3vl"
 	_ "github.com/shibukawa/bonsaiai/internal/llm/plamo"

@@ -119,6 +119,9 @@ type Session struct {
 	last    []float32        // h after the last step, if the program outputs it
 	// lastRows is h of each kept token of the last step, when the program outputs it per row
 	lastRows [][]float32
+	// lastTaps is the drafter's features (tap_K) of each kept token of the last step, when the
+	// program outputs them (TapRows)
+	lastTaps [][]float32
 
 	// of a program split at its attention: the chunks of each long cache the session holds,
 	// by the cache's output (kv_NAME_new), allocated as the sequence reaches them
@@ -1922,8 +1925,9 @@ func (s *Session) keep(p Program, q, v int) []float32 {
 		keepState(p, name, v)
 	}
 	s.pos += v
-	s.last, s.lastRows = nil, nil
+	s.last, s.lastRows, s.lastTaps = nil, nil, nil
 	i := s.keepHidden(p, q, v)
+	s.keepTaps(p, v)
 	if p.NoLogits {
 		return nil
 	}
@@ -1982,6 +1986,58 @@ func (s *Session) keepHidden(p Program, q, v int) int {
 // that outputs it for the last row alone, and nil for one without h.
 func (s *Session) HiddenRows() [][]float32 { return s.lastRows }
 
+// keepTaps sets lastTaps to the drafter's features of the first v tokens of the step just run on
+// p, when p outputs them (tap_K, (1, q, w) each): a row a token, tap_K side by side in the order
+// of K.
+func (s *Session) keepTaps(p Program, v int) {
+	var ks []int
+	for name := range p.Out {
+		if n, ok := strings.CutPrefix(name, "tap_"); ok {
+			if k, err := strconv.Atoi(n); err == nil {
+				ks = append(ks, k)
+			}
+		}
+	}
+	if len(ks) == 0 {
+		return
+	}
+	slices.Sort(ks)
+	var w int
+	for _, k := range ks {
+		w += p.OutShape["tap_"+strconv.Itoa(k)][2]
+	}
+	s.lastTaps = make([][]float32, v)
+	for r := range v {
+		row, at := make([]float32, w), 0
+		for _, k := range ks {
+			name := "tap_" + strconv.Itoa(k)
+			d := p.OutShape[name][2]
+			bonsaiai.DecodeF16(row[at:at+d], p.Out[name][2*r*d:2*(r+1)*d])
+			at += d
+		}
+		s.lastTaps[r] = row
+	}
+}
+
+// TapRows is the drafter's features of the last step's kept tokens, a row a token (tap_K of a
+// program that outputs them, side by side in the order of K, internal/llm/qwen4's taps); nil for a
+// program without them, and after steps read a stage at a time (Steps), which do not keep them.
+func (s *Session) TapRows() [][]float32 { return s.lastTaps }
+
+// HasTaps reports whether every program of the session outputs a drafter's features (tap_K).
+func (s *Session) HasTaps() bool {
+	for _, st := range s.progs {
+		found := false
+		for name := range st.p.Out {
+			found = found || strings.HasPrefix(name, "tap_")
+		}
+		if !found {
+			return false
+		}
+	}
+	return len(s.progs) > 0
+}
+
 // Truncate drops the positions from n on, which the next steps write again. Only a session whose
 // state is all KV caches that hold every position can go back without a mark: a window, a
 // state replaced as a whole or a ring would not be as it was at n.
@@ -2000,7 +2056,7 @@ func (s *Session) Truncate(n int) error {
 		}
 	}
 	s.pos = max(n, 0)
-	s.last, s.lastRows = nil, nil
+	s.last, s.lastRows, s.lastTaps = nil, nil, nil
 	return nil
 }
 
