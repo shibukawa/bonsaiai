@@ -125,7 +125,7 @@ func ParseTool(raw []byte) (Tool, error) {
 }
 
 // loadSettings are the settings the engine's text models read (ai.LoadSettings).
-var loadSettings = []string{"idle", "prompt_cache", "experts_key", "sparse", "reserve_moe_memory"}
+var loadSettings = []string{"idle", "prompt_cache", "experts_key", "sparse", "reserve_moe_memory", "boost"}
 
 // MarshalJSON writes the tool as the OpenAI API does.
 func (t Tool) MarshalJSON() ([]byte, error) {

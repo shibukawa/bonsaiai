@@ -88,7 +88,8 @@ func TestPackedEntries(t *testing.T) {
 	// a pack that changed in the source is found out
 	pack[len(pack)/2] ^= 0xff
 	write(t, filepath.Join(root, filepath.FromSlash(rel), PackFile), string(pack))
-	if _, err := FetchEntry(ctx, []Source{far}, rel, func(Entry) bool { return true }, out+"2", nil); err == nil {
+	// (in a folder of its own: beside out its files would be taken from there, and no pack read)
+	if _, err := FetchEntry(ctx, []Source{far}, rel, func(Entry) bool { return true }, filepath.Join(t.TempDir(), "m.amd-npu2"), nil); err == nil {
 		t.Error("a changed pack was taken")
 	}
 }
@@ -106,8 +107,11 @@ func TestUnpackChecks(t *testing.T) {
 		t.Fatal(err)
 	}
 	arch := filepath.Join(t.TempDir(), "p.tar.zst")
-	if _, err := packTo(ctx, dir, e, arch); err != nil {
+	if _, _, err := packTo(ctx, dir, e, arch); err != nil {
 		t.Fatal(err)
+	}
+	unpack := func(ctx context.Context, arch string, e Entry, dir string, _ any) error {
+		return unpackFile(ctx, arch, filesByPath(e.Files), filesByPath(e.Files), dir, nil)
 	}
 	if err := unpack(ctx, arch, e, t.TempDir(), nil); err != nil {
 		t.Fatal(err)

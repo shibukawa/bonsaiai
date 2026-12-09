@@ -27,6 +27,7 @@ type LoadFlags struct {
 	ExpertsKey  string        `placeholder:"KEY" help:"A mixture of experts whose experts do not all fit in memory: the name of this application's counts of the experts it runs, which choose the ones kept wired (default: the command, chat, agent or serve; off: none read or kept)."`
 	ReserveMoE  string        `name:"reserve-moe-memory" placeholder:"SIZE" help:"A mixture of experts whose experts run on the Neural Engine (LFM2-8B-A1B): the memory kept for its experts, a size or a part of the machine's memory (8GB, 50%): they then stay in memory while the model is loaded, and a run does not slow down when other applications take the memory (an M2 of 16 GB with 6 GB taken: 6 against 12 tokens/s; 8GB holds all of LFM2-8B-A1B's). Default: none kept."`
 	Models      string        `placeholder:"FILES" help:"${models_usage}."`
+	Boost       bool          `help:"Run the chat model as fast as the machine can, for more power: the NPU's highest clocks and, for a mixture of experts whose experts run on the CPU, its workers kept awake (Qwen4-35B-A3B on a Snapdragon X2 Plus: 12 to 13 → 18.5 tokens/s, about 1.6 times the energy a token)."`
 }
 
 // ConvertFlags are how a chat model is converted and run.
@@ -294,6 +295,9 @@ func Options(lf *LoadFlags, cf *ConvertFlags, expertsKey string) []ai.Option {
 	}
 	if lf.ReserveMoE != "" {
 		set["reserve_moe_memory"] = lf.ReserveMoE
+	}
+	if lf.Boost {
+		set["boost"] = "on"
 	}
 	if cf != nil && !cf.Sparse {
 		set["sparse"] = "off"

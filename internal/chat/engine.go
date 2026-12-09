@@ -29,6 +29,8 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/llm/experts"
 	"github.com/shibukawa/bonsaiai/internal/llm/iron"
 	"github.com/shibukawa/bonsaiai/internal/mem"
+	"github.com/shibukawa/bonsaiai/internal/mxfp4"
+	"github.com/shibukawa/bonsaiai/internal/syncx"
 	"github.com/shibukawa/bonsaiai/internal/tokenizer"
 	"github.com/shibukawa/bonsaiai/internal/vision"
 )
@@ -89,6 +91,10 @@ type Config struct {
 	// ExpertsPack is the pack of the experts the host runs in place of the one the programs name
 	// (chain.Options.ExpertsPack: one in internal/lowbit's formats, LowbitDir), "" for theirs.
 	ExpertsPack string
+	// ContextDir is the folder of the tables of the inputs computed from the tokens before
+	// (llm.ContextInputs: Qwen4's n-gram table), "" to find them by config.json (contextDir): a
+	// package's config.json (the Hexagon NPU's, qnnPrebuilt) is not beside the release
+	ContextDir string
 	// KV is the format a model split at its attention with an indexer (llm.Indexed) holds its
 	// long caches in on the host (decode.Session.SetKVFormat; models.yaml's kv), KVChunks for the
 	// attention programs' chunks. BONSAIAI_DEV's kv=FORMAT overrides it.
@@ -100,7 +106,16 @@ type Config struct {
 	// the two-level attention (decode.Sparse) past the length where it costs fewer calls, about
 	// 48K tokens with chunks of 8192.
 	Dense bool
+	// Boost runs the model as fast as the machine can, for more power: the NPU's highest clocks
+	// (bonsaiai.PowerPerformance: the Hexagon NPU's burst) and the CPU's workers of a mixture of
+	// experts kept awake between layers (BoostSpin). Qwen4-35B-A3B on a Snapdragon X2 Plus,
+	// one program: 12 to 13 → 18.5 tokens/s, 1.25 → 1.96 J a token (docs/design/qualcomm.md 17).
+	Boost bool
 }
+
+// BoostSpin is how long the experts' idle CPU workers wait for the next layer before they sleep
+// with Config.Boost: 100 µs did as well as 5 ms (their waking took a layer 0.88 ms, not 0.26).
+const BoostSpin = 300 * time.Microsecond
 
 // programName is a model's name from the path of its program: the file name without the
 // extension of a package, an IR or a list of parts.
@@ -333,7 +348,11 @@ func Load(ctx context.Context, c Config) (*Engine, error) {
 	e.Name = name
 	if ci, ok := model.(llm.ContextInputs); ok {
 		// the tables (Qwen4's n-gram table, mapped)
-		if e.ctxRows, err = ci.OpenContextRows(contextDir(c.ModelConfig, ci.ContextInputs())); err != nil {
+		dir := c.ContextDir
+		if dir == "" {
+			dir = contextDir(c.ModelConfig, ci.ContextInputs())
+		}
+		if e.ctxRows, err = ci.OpenContextRows(dir); err != nil {
 			return nil, err
 		}
 	}
@@ -366,7 +385,12 @@ func Load(ctx context.Context, c Config) (*Engine, error) {
 	if pf, ok := e.w.(interface{ Prefetch(maxWillNeed int64) }); ok {
 		pf.Prefetch(mem.Physical() / 8)
 	}
-	if e.dev, _, err = llm.OpenDevice(ctx, c.Backend, c.CacheDir); err != nil {
+	var devOpts []bonsaiai.Option
+	if c.Boost {
+		devOpts = append(devOpts, bonsaiai.WithPowerPolicy(bonsaiai.PowerPerformance))
+		mxfp4.SetSpin(BoostSpin)
+	}
+	if e.dev, _, err = llm.OpenDevice(ctx, c.Backend, c.CacheDir, devOpts...); err != nil {
 		e.Close()
 		return nil, err
 	}
@@ -1890,6 +1914,10 @@ func (e *Engine) lookAhead(toks []int32) (stop func()) {
 	}
 }
 
+// ctxRowsAtOnce is how many tokens' inputs from the tokens before (ctxRows) rows computes at
+// once: reads of a mapped table at random, the disk taking many together.
+const ctxRowsAtOnce = 32
+
 // rows gathers the tokens' rows: the embeddings of the tokens and of the images (negative ids),
 // and with ctxRows each token's inputs computed from it and the tokens before (toks follow the
 // tokens fed).
@@ -1905,8 +1933,16 @@ func (e *Engine) rows(toks []int32) ([][]float32, error) {
 			if err != nil {
 				return nil, err
 			}
-			embs[i] = e.ctxRows.Row(append(make([]float32, 0, len(v)+e.ctxWidth()), v...), hist[:len(fed)+i+1])
+			embs[i] = append(make([]float32, 0, len(v)+e.ctxWidth()), v...)
 		}
+		// the inputs from the tokens before, many at once (llm.ContextRows may run in several
+		// goroutines): Qwen4's n-gram rows are 16 reads at random of a table mapped from the
+		// disk a token, which one after another took a prompt of 1457 tokens 8.8 s on a
+		// Snapdragon X2 Plus, the page faults waited for in turn
+		syncx.ForEachIndexAll(context.Background(), ctxRowsAtOnce, len(toks), func(_ context.Context, i int) error {
+			embs[i] = e.ctxRows.Row(embs[i], hist[:len(fed)+i+1])
+			return nil
+		})
 		return embs, nil
 	}
 	for i, t := range toks {

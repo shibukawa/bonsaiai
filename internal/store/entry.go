@@ -75,6 +75,17 @@ type File struct {
 	Path   string `json:"path"`
 	Size   int64  `json:"size"`
 	SHA256 string `json:"sha256"`
+	// Packed is where the file is in the entry's pack (Entry.Pack) in a source: the zstd frame
+	// that holds its tar record alone, so that it is fetched without the rest of the pack
+	// (Ranger). None for a pack written as one frame (before 2026-12-10), which is fetched whole,
+	// and none here. Not in the Digest: the same files packed again are the same entry.
+	Packed *Span `json:"packed,omitempty"`
+}
+
+// Span is a run of the bytes of an object.
+type Span struct {
+	Offset int64 `json:"offset"`
+	Size   int64 `json:"size"`
 }
 
 // HoldsMore reports whether e holds a part (Holds) that held lacks: an entry of the same key

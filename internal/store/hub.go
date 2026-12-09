@@ -288,6 +288,17 @@ func (h Hub) Get(ctx context.Context, key, dst string, bar func(done, total int6
 	return n, err
 }
 
+func (h Hub) GetRange(ctx context.Context, key string, offset, n int64, dst string, bar func(done, total int64)) error {
+	st, repo, rest, ok, err := h.at(key)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("store: %s: %s: %w", h, key, ErrNotFound)
+	}
+	return signed(ctx, repo, func() error { return st.GetRange(ctx, rest, offset, n, dst, bar) })
+}
+
 func (h Hub) Read(ctx context.Context, key string) ([]byte, error) {
 	st, repo, rest, ok, err := h.at(key)
 	if err != nil {

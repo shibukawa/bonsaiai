@@ -245,9 +245,47 @@ func qnnPrebuilt(ctx context.Context, s Setup, device string) (Config, bool) {
 		fmt.Fprintf(log, "%s: %v; converted and compiled here\n", label, err)
 		return Config{}, false
 	}
+	if err := qnnMoE(ctx, s, &c); err != nil {
+		fmt.Fprintf(log, "%s: %v; converted and compiled here\n", label, err)
+		return Config{}, false
+	}
 	c.Name, c.Backend = cmp.Or(s.Name, c.Name, repoName(s.Repo)), device
 	cache.Touch(dir)
 	return c, true
+}
+
+// qnnMoE readies what a package of a mixture of experts does not hold (packQNN): the pack of its
+// experts for the memory it runs as (Setup.Experts: models.yaml's experts, in 2 or 3 bits), from
+// the sources, and the tables of the inputs from the tokens before (Qwen4's n-gram table),
+// named in c. Nothing for a model without experts. An error where the pack is not in a source
+// (its making reads the release): the model is then converted here.
+func qnnMoE(ctx context.Context, s Setup, c *Config) error {
+	_, model, err := llm.LoadConfig(c.ModelConfig, s.Arch)
+	if err != nil {
+		return err
+	}
+	if _, routed := model.(llm.Routed); !routed {
+		return nil
+	}
+	m, ok := ctx.Value(modelKey{}).(Model)
+	if !ok {
+		m = modelNamed(cmp.Or(s.Name, c.Name)) // as Prepare names it
+	}
+	lb, err := takeLowbit(ctx, s, m)
+	if err != nil {
+		return err
+	}
+	if lb == nil || !lb.here {
+		return fmt.Errorf("its experts (%s) are in no source", cmp.Or(s.Experts, "mxfp4"))
+	}
+	c.ExpertsPack = lb.pack
+	if _, ok := model.(llm.ContextInputs); ok {
+		if err := PrepareContextTables(ctx, m, s.Log); err != nil {
+			return err
+		}
+		c.ContextDir = ContextTablesDir(m.Source())
+	}
+	return nil
 }
 
 // readQNNPackage is the Config of the package at dir, whose contexts this machine's driver takes
@@ -351,14 +389,15 @@ func packQNN(ctx context.Context, s Setup, c Config, arch string) error {
 	if err != nil {
 		return fmt.Errorf("chat: %q is not an architecture of the HTP", arch)
 	}
-	// dense models, with their image and audio encoders: a mixture of experts (its experts'
-	// programs and weights apart) and the multi-token prediction layer come later
+	// dense models with their image and audio encoders, and a mixture of experts whose experts
+	// run on the CPU from a pack of their own (internal/lowbit's formats: Qwen4-35B-A3B), which
+	// the package does not hold (qnnMoE); the multi-token prediction layer comes later
 	a, model, err := llm.LoadConfig(c.ModelConfig, s.Arch)
 	if err != nil {
 		return err
 	}
-	if _, routed := model.(llm.Routed); routed {
-		return fmt.Errorf("chat: %s is a mixture of experts: only dense models are packaged for the Hexagon NPU yet", c.Name)
+	if _, routed := model.(llm.Routed); routed && !lowbitHere(ctx, s, c.Name) {
+		return fmt.Errorf("chat: %s is a mixture of experts whose experts are its checkpoint's (MXFP4): only those in a pack of their own (--memory of 16 or 24 to 47 GB: the experts in 2 or 3 bits) are packaged for the Hexagon NPU", c.Name)
 	}
 	if len(c.MTP) > 0 {
 		return fmt.Errorf("chat: %s has a multi-token prediction layer, which a package does not hold yet", c.Name)
@@ -498,4 +537,17 @@ func replaceDir(tmp, dir string) error {
 		os.RemoveAll(old)
 	}
 	return os.Rename(tmp, dir)
+}
+
+// lowbitHere reports whether the experts of the mixture of experts s asks for run from a pack of
+// their own here (Setup.Experts' plan, internal/lowbit's formats), not from its checkpoint: what a
+// package of it relies on (qnnMoE). (Prepare names the pack in its Config after the backend's
+// made hook, packQNN's caller.)
+func lowbitHere(ctx context.Context, s Setup, name string) bool {
+	m, ok := ctx.Value(modelKey{}).(Model)
+	if !ok {
+		m = modelNamed(name) // as Prepare names it
+	}
+	lb, err := takeLowbit(ctx, s, m)
+	return err == nil && lb != nil && lb.here
 }

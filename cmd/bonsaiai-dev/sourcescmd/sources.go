@@ -47,6 +47,7 @@ type Cmd struct {
 	Verify     VerifyCmd     `cmd:"" help:"Check directories against their entry.json: the sizes, and the SHA-256 with --sums."`
 	Rebrand    RebrandCmd    `cmd:"" help:"Make the Core AI exports of a model's version before its current one, in the sources written back to, the current version without converting them: the names of before the rename rewritten, their build record (build.json, its slot) given."`
 	GC         GCCmd         `cmd:"" name:"gc" help:"Remove conversions from a source (by model, kind, key or age); shows what would go unless --apply. What a writeback cut off left: bonsaiai cache clean."`
+	Repack     RepackCmd     `cmd:"" help:"Write again, in a source, the packs (files.tar.zst) put before each file had a frame of its own: a fetch then downloads from them only the files that are not here already. Each pack is downloaded, written again and put (its files do not change, nor its digest); shows which unless --apply."`
 }
 
 // AfterApply gives the subcommands the definitions' flag.
@@ -457,6 +458,58 @@ func (g GCCmd) Run(d *devopt.Defs) error {
 		return nil
 	}
 	return plan.Apply(ctx, l)
+}
+
+// RepackCmd is bonsaiai-dev sources repack.
+type RepackCmd struct {
+	Source int      `arg:"" help:"The source's number in bonsaiai-dev sources list (one written to)."`
+	Model  []string `help:"Only the packs of these models." placeholder:"NAME"`
+	Apply  bool     `help:"Write them again (without it, only show which would be)."`
+}
+
+func (r RepackCmd) Run(d *devopt.Defs) error {
+	if err := load(d); err != nil {
+		return err
+	}
+	ctx, stop := signalContext()
+	defer stop()
+	l, err := source(r.Source)
+	if err != nil {
+		return err
+	}
+	rels, err := shared.ListEntries(ctx, l)
+	if err != nil {
+		return err
+	}
+	var todo []string
+	var bytes int64
+	for _, rel := range rels {
+		e, err := shared.ReadEntryAt(ctx, l, rel)
+		if err != nil || e.Framed() {
+			continue
+		}
+		if len(r.Model) > 0 && !slices.ContainsFunc(r.Model, func(m string) bool { return strings.EqualFold(m, e.Model) }) {
+			continue
+		}
+		fmt.Printf("%s %s %.2f GB (%d files in one frame)\n", e.Kind, rel, float64(e.Pack.Size)/1e9, len(e.Files))
+		todo = append(todo, rel)
+		bytes += e.Pack.Size
+	}
+	if !r.Apply {
+		fmt.Printf("%s: would write %d packs again (%.2f GB, each downloaded and put)\n", l, len(todo), float64(bytes)/1e9)
+		if len(todo) > 0 {
+			fmt.Println("(--apply writes them)")
+		}
+		return nil
+	}
+	for i, rel := range todo {
+		fmt.Printf("[%d/%d] %s\n", i+1, len(todo), rel)
+		if _, err := shared.Repack(ctx, l, rel, os.Stderr); err != nil {
+			return fmt.Errorf("%s: %w", rel, err)
+		}
+	}
+	fmt.Printf("%s: wrote %d packs again (%.2f GB)\n", l, len(todo), float64(bytes)/1e9)
+	return nil
 }
 
 // VerifyCmd is bonsaiai-dev sources verify.

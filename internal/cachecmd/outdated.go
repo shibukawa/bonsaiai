@@ -118,8 +118,14 @@ func shortPath(p string) string {
 // RemoveExportsCmd removes conversions of the cache by their folders (bonsaiai models update):
 // each must be a conversion under the cache's root (with an entry.json, or a Core AI export made
 // here), and goes with its mark (.done) and Core AI's compiled programs of it.
+//
+// With Marks, a conversion that has a mark loses that alone: no longer whole, it stays where it
+// is, and the current one is fetched over it, the files the two have in common taken from it
+// and not downloaded again (store's held files), and Core AI's compiled programs of those kept
+// (DropCoreAICmd removes the others' after). One without a mark is removed as without Marks.
 type RemoveExportsCmd struct {
 	Paths []string
+	Marks bool
 }
 
 func (c RemoveExportsCmd) exec(e *Env) error {
@@ -135,6 +141,15 @@ func (c RemoveExportsCmd) exec(e *Env) error {
 		if why := e.inUse(x); why != "" {
 			fmt.Fprintf(e.Err, "%s: kept: %s (it can be removed once it is let go)\n", x.Name, why)
 			continue
+		}
+		if c.Marks {
+			if err := os.Remove(p + ".done"); err == nil {
+				fmt.Fprintf(e.Out, "let go of %s (the current one takes from it the files that did not change)\n", x.Name)
+				continue
+			} else if !os.IsNotExist(err) {
+				errs = append(errs, fmt.Errorf("%s: %w", x.Name, err))
+				continue
+			}
 		}
 		if err := x.Remove(); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", x.Name, err))
@@ -184,6 +199,44 @@ func CheckOutdated(ctx context.Context, sources bool) (Outdated, error) {
 // RemoveExports asks bonsaiaid to remove the conversions at paths (RemoveExportsCmd).
 func RemoveExports(ctx context.Context, paths []string) error {
 	return run(ctx, Request{Command: "remove-exports", RemoveExports: RemoveExportsCmd{Paths: paths}})
+}
+
+// LetGoExports asks bonsaiaid to remove the marks of the conversions at paths (RemoveExportsCmd
+// with Marks): each is then fetched again over what it holds.
+func LetGoExports(ctx context.Context, paths []string) error {
+	return run(ctx, Request{Command: "remove-exports", RemoveExports: RemoveExportsCmd{Paths: paths, Marks: true}})
+}
+
+// Refetched reports whether bonsaiai models update fetches the current conversion over the
+// outdated one s (LetGoExports) and does not remove it first: the sources hold the current one,
+// and it is of a kind whose mark (.done) says it is whole (a Core AI export, a Core ML package).
+// Another (the pack of a model's experts, a derived checkpoint; one a builder makes again here)
+// is removed.
+func Refetched(s cache.ExportState) bool {
+	return s.InSources && (s.Kind == "coreai" || s.Kind == "coreml")
+}
+
+// DropCoreAICmd removes Core AI's compiled programs of the exports of Hashes (their main.hash in
+// hex: cache.CoreAIHashes) that the cache holds no more: those of the programs an update
+// replaced (cache.DropCoreAI).
+type DropCoreAICmd struct {
+	Hashes []string
+}
+
+func (c DropCoreAICmd) exec(e *Env) error {
+	if n := cache.DropCoreAI(c.Hashes); n > 0 {
+		fmt.Fprintf(e.Out, "removed %s of Core AI's compiled programs of the conversions replaced\n", cache.FormatSize(n))
+	}
+	return nil
+}
+
+// DropCoreAI asks bonsaiaid to remove Core AI's compiled programs of hashes that the cache holds
+// no more (DropCoreAICmd).
+func DropCoreAI(ctx context.Context, hashes []string) error {
+	if len(hashes) == 0 {
+		return nil
+	}
+	return run(ctx, Request{Command: "drop-coreai", DropCoreAI: DropCoreAICmd{Hashes: hashes}})
 }
 
 // WriteOutdated writes the table of program's models outdated of o (all: the current ones too).

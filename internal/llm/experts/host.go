@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	devenv "github.com/shibukawa/bonsaiai/internal/dev"
 	"github.com/shibukawa/bonsaiai/internal/f32"
 	"github.com/shibukawa/bonsaiai/internal/lowbit"
 	"github.com/shibukawa/bonsaiai/internal/mem"
@@ -1268,6 +1269,9 @@ func runJobs(f *lowbit.Format, cols int, jobs []mxfp4.Job) {
 	}
 	rb := f.RowBytes(cols)
 	rows := max(rowPiece/cols, 1)
+	if jobs = runJobsI8(f, cols, jobs, rows); len(jobs) == 0 {
+		return
+	}
 	// pieces of rows of four of a job's vectors (lowbit.Rows4: a row unpacked once for the four),
 	// the last of fewer
 	type piece struct{ j, v, nv, lo, hi int }
@@ -1297,4 +1301,69 @@ func runJobs(f *lowbit.Format, cols int, jobs []mxfp4.Job) {
 		}
 		f.Rows4(&out, w, &vs)
 	})
+}
+
+// i8From is the vectors of a job from which runJobsI8 decodes its rows once into int8 for SMMLA
+// (mxfp4.RowsI8) rather than once for each four (lowbit.Rows4): a group of 8 costs about what 8
+// vectors do, padded with zeros (mxfp4's padFrom). 16 vectors of an expert's gate and up rows of
+// Qwen4-35B-A3B: Q3 585 → 250 µs, Q2 523 → 230 (lowbit's BenchmarkRows16, a Snapdragon X2 Plus).
+const i8From = 6
+
+// i8Bufs are the decoded rows of a piece (runJobsI8), by worker.
+var i8Bufs = syncx.Pool[i8Buf]{New: func() *i8Buf { return &i8Buf{} }}
+
+type i8Buf struct {
+	w  []int8
+	ws []float32
+}
+
+// runJobsI8 runs the jobs of i8From vectors or more by SMMLA: each piece of rows decoded once
+// (lowbit.Format.DecodeI8) and multiplied with all of a job's vectors. It returns the jobs it
+// left for runJobs' other path: all of them where it cannot (no SMMLA, a format without a
+// decoder), those of fewer vectors or odd rows.
+func runJobsI8(f *lowbit.Format, cols int, all []mxfp4.Job, rows int) (left []mxfp4.Job) {
+	if !mxfp4.HaveI8MM() || f.Grid || rows%2 != 0 || cols%(2*mxfp4.Block) != 0 || devenv.IsOff("moe.i8mm") {
+		return all
+	}
+	rb := f.RowBytes(cols)
+	var jobs []mxfp4.Job
+	for _, jb := range all {
+		if len(jb.V) < i8From || (len(jb.W)/rb)%2 != 0 {
+			left = append(left, jb)
+		} else {
+			jobs = append(jobs, jb)
+		}
+	}
+	if len(jobs) == 0 {
+		return left
+	}
+	pairs := make([]mxfp4.Pairs, len(jobs))
+	type piece struct{ j, lo, hi int }
+	var ps []piece
+	for j, jb := range jobs {
+		pairs[j] = mxfp4.PairUp(jb.V)
+		n := len(jb.W) / rb
+		for lo := 0; lo < n; lo += rows {
+			ps = append(ps, piece{j, lo, min(lo+rows, n)})
+		}
+	}
+	var failed atomic.Bool
+	mxfp4.Parallel(len(ps), func(i int) {
+		p := ps[i]
+		jb := jobs[p.j]
+		n := p.hi - p.lo
+		buf := i8Bufs.Get()
+		defer i8Bufs.Put(buf)
+		if len(buf.w) < n*cols {
+			buf.w, buf.ws = make([]int8, n*cols), make([]float32, n*cols/mxfp4.Block)
+		}
+		w, ws := buf.w[:n*cols], buf.ws[:n*cols/mxfp4.Block]
+		if !f.DecodeI8(w, ws, jb.W[p.lo*rb:p.hi*rb], cols) || !mxfp4.RowsI8(jb.Out, p.lo, n, w, ws, cols, pairs[p.j]) {
+			failed.Store(true)
+		}
+	})
+	if failed.Load() {
+		panic("experts: the SMMLA products of a lowbit format failed after they were checked")
+	}
+	return left
 }
