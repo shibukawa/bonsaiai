@@ -139,6 +139,24 @@ tags: [bonsaiai, npu, amd-xdna2, ryzen-ai, coreai, apple-neural-engine]   # 置�
 
 まだのもの: 作った BonsaiAI のコミットと確かめた機械の列 (entry.json に持っていない)、表示の義務のあるものの帰属 (CC-BY の Magenta RT 2 など。今は `license.terms` に書く)。
 
+### 3.1 組織のカード (2026-12-09)
+
+https://huggingface.co/bonsaiai の上に出る説明は、Space `bonsaiai/README` (static) の `README.md`。原稿は [hf-org-card/README.md](hf-org-card/README.md) で、モデルカードと違って手で書く: BonsaiAI の説明、試し方、NPU ごとにここから何が配られるか、用途ごとのモデルの表、どう加工しているか (重みのビット数、部分に切ること、AMD の ELF、mmap するトークナイザー)、ライセンス。絵はサイトの `site/src/assets/bonsai-hero.png` を Space に置いて読む (リポジトリに写しは持たない)。
+
+- **モデルのリポジトリを足したり消したりしたら、用途ごとの表を直す。** 道具は直さない。数字や文言は README とサイトのトップから取ったので、そちらを変えたら合わせる
+- 上げるのは手で。`hf upload` は使えない: 上げる前にリポジトリを作り直そうとし、SDK を渡さないので、static 以外の Space は組織に有料のプランが要ると 402 で断られる。`hf` の Python (`hf auth login` のトークンで) から huggingface_hub を呼ぶ:
+
+```bash
+"$(dirname "$(readlink -f "$(which hf)")")/python" - <<'PY'
+from huggingface_hub import HfApi
+api = HfApi()
+for src, dst in [("docs/hf-org-card/README.md", "README.md"), ("site/src/assets/bonsai-hero.png", "bonsai-hero.png")]:
+    api.upload_file(repo_id="bonsaiai/README", repo_type="space", path_or_fileobj=src, path_in_repo=dst, commit_message="Organization card")
+PY
+```
+
+- Space は 2026-12-09 に作った (`hf repos create bonsaiai/README --repo-type space --space-sdk static --public`)。作ったときに入る `index.html` と `style.css` は消してある
+
 ## 4. 上げる道具: `bonsaiai-dev models hf push`
 
 ```
