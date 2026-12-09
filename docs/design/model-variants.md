@@ -290,8 +290,13 @@ reads from the files as released". They go on the mechanism of Qwen4's `DeriveMX
   so it is removed once this machine's conversions are made, and made again when needed (a new
   version of the recipe, another target). `models verify` makes it, then runs
   `llm.Inventory` on it
-- The fine-tunes of gpt-oss saved in bf16 (`quant_method ""`, 11) fit the same step: the experts
-  packed in MXFP4 again (what `bonsaiai-dev mxfp4` does for Qwen4). Low priority
+- A MoE's derived model saved with its experts in bf16 goes through the same step (`KIND`:
+  `mxfp4`): the experts packed in MXFP4 again (what `bonsaiai-dev mxfp4` does for Qwen4). With
+  gpt-oss every derived model that rewrites weights (those with the refusals taken out, among
+  others) has this shape: besides the 11 that say `quant_method ""`, some keep the MXFP4 config
+  over bf16 weights (`ArliAI/gpt-oss-20b-Derestricted`, `wangzhang/gpt-oss-20b-abliterated`: 9
+  safetensors, 41.8 GB). The 4 bits packed again are not the values of the original MXFP4, so
+  the accuracy is not the base's (`models try` measures it)
 
 ## 7. What is not taken
 
@@ -318,6 +323,10 @@ distribution from a repository at full precision, which is there.
   bytes: checked by exporting before and after with the same arguments and comparing the SHA-256
   of every file. `gemma-4-E2B-it`'s ToolsHash changes, so its version goes from 6 to 7: done with
   the next round of pins
+- MoE (gptoss, qwen4): inspect looks at the experts' format too. Today it does not count the
+  experts' tensors (a model derived from gpt-oss shows as 1.80B) and passes 96 bf16 expert
+  tensors as unused, 0 missing. The header tells MXFP4 experts (`_blocks` and `_scales`) from
+  bf16 ones; bf16 is "to be packed again" and goes to a derived checkpoint
 - A test: per structure, a sparse checkpoint with the tensors of `Model.Tensors` alone (headers
   and zero weights), through the loading of AMD's exporter. It runs where IRON is installed
 
@@ -344,6 +353,7 @@ By count and size. Each can ship alone.
 | 5 | 3: `files` | repositories without a tokenizer; needed for GGUF | medium |
 | 6 | 8: gemma4's loader | one in three of Gemma 4's | small, with a version and new pins |
 | 7 | 6: derived checkpoints and LoRA | the 454 with an adapter alone | large |
+| 7' | 6 and 8: inspect tells a MoE's experts' format, bf16 packed in MXFP4 again | gpt-oss's derived models that rewrite weights (every one with the refusals taken out) | medium (Qwen4's `DeriveMXFP4` for gptoss) |
 | 8 | 5: GGUF (names for gemma4, qwen3, gptoss; the K formats) | the 604 with a GGUF alone | large |
 
 LoRA comes before GGUF: it is added to the base at full precision, so no question of accuracy

@@ -212,7 +212,7 @@ GGUF の展開とアダプターの足し込みは、どちらも「元のファ
 - config.json に `bonsaiai_derived: {kind, from, files, version}` を足す。変換したものの `build.json` がこれを写すので、何から作ったかが書き出しに残る
 - Go の変換は `llm.Weights` を重ねて直接読んでもよいが、AMD の書き出しはフォルダを読むので、どの対象もこのフォルダを読むことにする (同じ重みから作ったと言える)
 - 取得元には置かない (元のファイルから作り直せる)。ベースと同じ大きさ (3.5 から 10 GB) なので、この機械の対象の変換ができたら消し、次に要るとき (レシピの版が上がった、ほかの対象を作る) に作り直す。`models verify` は派生を作ってから `llm.Inventory` にかける
-- gpt-oss を bf16 で保存し直したファインチューン (`quant_method ""`、11 件) も同じ段で受けられる: 専門家を MXFP4 に詰め直す (`bonsaiai-dev mxfp4` が Qwen4 にしていること)。優先は低い
+- 専門家を bf16 で保存し直した MoE の派生も同じ段で受ける (`KIND` は `mxfp4`): 専門家を MXFP4 に詰め直す (`bonsaiai-dev mxfp4` が Qwen4 にしていること)。gpt-oss では、重みを書き換える派生 (拒否を外したものなど) がみなこの形になる: `quant_method ""` と書いた 11 件のほかに、config は MXFP4 のままで中身が bf16 のもの (`ArliAI/gpt-oss-20b-Derestricted`、`wangzhang/gpt-oss-20b-abliterated`: safetensors 9 個で 41.8 GB) がある。詰め直した 4 ビットは元の MXFP4 と同じ値にならないので、継承元と同じ精度とは言えない (`models try` で測る)
 
 ## 7. 受けないもの
 
@@ -231,6 +231,7 @@ inspect は config.json とヘッダから次を見分け、何であるかと�
 
 - 構造の読むテンソルは `Model.Tensors` が 1 か所で言う。対象ごとの読み手 (AMD の IRON の `load_state_dict`) は、それより多くを要求しない
 - gemma4: `tools/amd/iron_gemma4ple.py` の読み込みで、ほかの層のキーと値を使う層の `k_proj`・`v_proj`・`k_norm` がなければ 0 で埋める (IRON は読んだ直後に捨てる)。あるチェックポイントからの書き出しは同じバイトになるはずで、直す前後に同じ引数で書き出し、全ファイルの SHA-256 を比べて確かめる。`gemma-4-E2B-it` の ToolsHash が変わるので版が 6 から 7 になる。次に固定をやり直すときに一緒にする
+- MoE (gptoss、qwen4): inspect は専門家の形式も見る。今は専門家のテンソルを数えず (gpt-oss の派生が 1.80B と出る)、bf16 の専門家 96 本を「使わない」として 0 missing で通す。専門家が MXFP4 (`_blocks` と `_scales`) か bf16 かをヘッダで見分け、bf16 なら「詰め直しが要る」と言って派生チェックポイントに回す
 - 試験: 構造ごとに、`Model.Tensors` にあるテンソルだけを持つ疎なチェックポイント (ヘッダと 0 の重み) を作り、AMD の書き出しの読み込みまでを通す。IRON のある機械だけで動く
 
 ## 9. 読む側の機械と自分の定義
@@ -252,6 +253,7 @@ inspect は config.json とヘッダから次を見分け、何であるかと�
 | 5 | 3 節: `files` | トークナイザのないもの、GGUF の前提 | 中 |
 | 6 | 8 節: gemma4 の読み込み | Gemma 4 の 3 件に 1 件 | 小、版上げと固定のやり直し |
 | 7 | 6 節: 派生チェックポイントと LoRA | アダプターだけの 454 件 | 大 |
+| 7' | 6 節と 8 節: MoE の専門家の形式を inspect で見分け、bf16 を MXFP4 に詰め直す | gpt-oss の重みを書き換えた派生 (拒否を外したものはすべて) | 中 (Qwen4 の `DeriveMXFP4` を gptoss に) |
 | 8 | 5 節: GGUF (gemma4、qwen3、gptoss の名前、K 量子化) | GGUF だけの 604 件 | 大 |
 
 LoRA を GGUF より先にするのは、元の精度のベースに足すので精度の話が要らず、手順が PEFT と照らせるからである。
