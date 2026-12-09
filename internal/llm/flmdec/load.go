@@ -91,9 +91,15 @@ func (c *Checkpoint) Bytes(name string) ([]byte, error) {
 	return f.Map(full)
 }
 
-// Expert is expert e of an MXFP4 table (name_blocks, name_scales: [experts, rows, K/32, 16] and
-// [experts, rows, K/32]) as float32 rows x K.
+// Expert is expert e of a table as float32 rows x K: the release's BF16 [experts, rows, K] (name),
+// or bonsaiai's derived MXFP4 (name_blocks, name_scales: [experts, rows, K/32, 16] and
+// [experts, rows, K/32]).
 func (c *Checkpoint) Expert(name string, e, rows, K int) ([]float32, error) {
+	if f, ok := c.files[c.Config.Prefix+name]; ok {
+		// the release's own table: [experts, rows, K] in BF16, gate_up_proj's gate the first half
+		// of the rows and the up the second (already the order out has)
+		return f.Float32Range(c.Config.Prefix+name, e*rows*K, (e+1)*rows*K)
+	}
 	blocks, err := c.Bytes(name + "_blocks")
 	if err != nil {
 		return nil, err
