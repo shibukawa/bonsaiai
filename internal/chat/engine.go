@@ -29,6 +29,7 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/llm/experts"
 	"github.com/shibukawa/bonsaiai/internal/llm/iron"
 	"github.com/shibukawa/bonsaiai/internal/mem"
+	"github.com/shibukawa/bonsaiai/internal/mxfp4"
 	"github.com/shibukawa/bonsaiai/internal/tokenizer"
 	"github.com/shibukawa/bonsaiai/internal/vision"
 )
@@ -100,7 +101,16 @@ type Config struct {
 	// the two-level attention (decode.Sparse) past the length where it costs fewer calls, about
 	// 48K tokens with chunks of 8192.
 	Dense bool
+	// Boost runs the model as fast as the machine can, for more power: the NPU's highest clocks
+	// (bonsaiai.PowerPerformance: the Hexagon NPU's burst) and the CPU's workers of a mixture of
+	// experts kept awake between layers (BoostSpin). Qwen4-35B-A3B on a Snapdragon X2 Plus,
+	// one program: 12 to 13 → 18.5 tokens/s, 1.25 → 1.96 J a token (docs/design/qualcomm.md 17).
+	Boost bool
 }
+
+// BoostSpin is how long the experts' idle CPU workers wait for the next layer before they sleep
+// with Config.Boost: 100 µs did as well as 5 ms (their waking took a layer 0.88 ms, not 0.26).
+const BoostSpin = 300 * time.Microsecond
 
 // programName is a model's name from the path of its program: the file name without the
 // extension of a package, an IR or a list of parts.
@@ -366,7 +376,12 @@ func Load(ctx context.Context, c Config) (*Engine, error) {
 	if pf, ok := e.w.(interface{ Prefetch(maxWillNeed int64) }); ok {
 		pf.Prefetch(mem.Physical() / 8)
 	}
-	if e.dev, _, err = llm.OpenDevice(ctx, c.Backend, c.CacheDir); err != nil {
+	var devOpts []bonsaiai.Option
+	if c.Boost {
+		devOpts = append(devOpts, bonsaiai.WithPowerPolicy(bonsaiai.PowerPerformance))
+		mxfp4.SetSpin(BoostSpin)
+	}
+	if e.dev, _, err = llm.OpenDevice(ctx, c.Backend, c.CacheDir, devOpts...); err != nil {
 		e.Close()
 		return nil, err
 	}

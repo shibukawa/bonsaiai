@@ -243,6 +243,15 @@ var spinFor = func() time.Duration {
 	return time.Duration(us) * time.Microsecond
 }()
 
+// SetSpin has the idle workers poll for d before they sleep, unless BONSAIAI_DEV's mxfp4.spin
+// says how long (a boost: a mixture of experts' layers on the CPU between an NPU's calls, the
+// workers not woken each time). Set before the experts run.
+func SetSpin(d time.Duration) {
+	if _, ok := Opt("spin"); !ok {
+		spinFor = d
+	}
+}
+
 // run runs work on the caller and on up to n workers, and returns when all of it is done: work
 // returns to a worker when nothing of it is left to take. The caller does not wait for the workers
 // to wake: one that wakes after the caller's work returned finds the Run closed. (It waited for

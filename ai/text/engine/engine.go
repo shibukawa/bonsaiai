@@ -450,7 +450,7 @@ func loadEngine(ctx context.Context, f airole.Files, e airole.LoadEnv, role stri
 		Vision: f.Paths["vision"], Audio: f.Paths["audio"], Rotated: f.Values["rotated"] == "true",
 		ModelConfig: f.Path("config"), Weights: f.Path("weights"), Tokenizer: f.Path("tokenizer"),
 		Name: f.Values["name"], Backend: f.Values["backend"], CacheDir: e.Cache, Log: e.Log,
-		PromptDir: chat.PromptStore(set["prompt_cache"], e.Cache), Idle: idle, Dense: set["sparse"] == "off",
+		PromptDir: chat.PromptStore(set["prompt_cache"], e.Cache), Idle: idle, Dense: set["sparse"] == "off", Boost: set["boost"] == "on",
 		ExpertsPack: f.Path("experts_pack"), Drafter: f.Path("drafter")}
 	kv, err := decode.ParseKVFormat(cmp.Or(set["kv"], f.Values["kv"]))
 	if err != nil {
