@@ -383,8 +383,12 @@ models:
     # Apple's memory from 24 GB is an estimate: the footprint 1.7 GB, the experts wired (a quarter
     # of the memory, or all of them where they take under half of it) and the Neural Engine's 3.0 GB
     # with the tier
+    # With the multi-token prediction layer's drafts on the Mac (the recipe's routed_draft 2, its
+    # version 14, 2026-12-10): the layer's 256 experts wired (0.43 GB) and the index of its output
+    # rows (0.15 GB), 0.6 GiB more in all on an M1 16 GB (6.54 -> 7.14 GiB with two answers of 200
+    # tokens, tools/memwatch): 8.0 -> 8.6, and as much on the variants (not measured there)
     machine: 16
-    memory: {amd: 9.1, apple: 8.0}
+    memory: {amd: 9.1, apple: 8.6}
     family: qwen4
     tag: 35b-a3b
     kind: chat
@@ -392,19 +396,22 @@ models:
     hub:
       bonsaiai/Qwen4-35B-A3B:
         amd-xdna2: 41ae3b93f42792030a063a3c5216471104e1e95c
-        apple: 06fff85d6922a7d76ceb6792a693ae42cd1974ea
+        apple: 163f5e9616bc536740bccb8c9e625ee517b2641f
     exports:
       amd-xdna2:
         Qwen4-35B-A3B.amd-npu2-q4: v3 sha256:e6b10dcfe3ca6d85a0257283794261be4677e33e7a2a24ea5e17d49607e4f403
         Qwen4-35B-A3B.amd-npu2-q4-p192: v3 sha256:4f85e80f4b2cc0c7f6439e0b29d1652f49dab7fe0c52db739d3b8e608574981e
         Qwen4-35B-A3B.amd-npu2-q4-p48: v3 sha256:09b4181f52771e9aaa3dc271fbc36cb121675bd875455c3c0a438ce43fa7d1c1
       coreai:
-        chat/M1: qwen4moe-lut8-p8192-c131072-q1-q32-last.coreai/v13 sha256:66c399ada57b8d485142b4dee7d9fc0986440b1a41554edcd6cc1afe4e27f223
-        chat/M1/24g: qwen4moe-lut8-p8192-c2048-q1-c2048-q64-last-c131072-q1-c131072-q32-last.coreai/v13 sha256:a7bb7faf9f9049cff67e37335c10b11e095e3efae646694a910b95bc4a413be1
-        chat/M1/48g: qwen4moe-lut8-p8192-c2048-q1-c2048-q64-last-c131072-q1-c131072-q32-last.coreai/v13 sha256:a7bb7faf9f9049cff67e37335c10b11e095e3efae646694a910b95bc4a413be1
-        chat/M2: qwen4moe-lut8-p8192-c131072-q1-q32-last.coreai/v13 sha256:66c399ada57b8d485142b4dee7d9fc0986440b1a41554edcd6cc1afe4e27f223
-        chat/M2/24g: qwen4moe-lut8-p8192-c2048-q1-c2048-q64-last-c131072-q1-c131072-q32-last.coreai/v13 sha256:a7bb7faf9f9049cff67e37335c10b11e095e3efae646694a910b95bc4a413be1
-        chat/M2/48g: qwen4moe-lut8-p8192-c2048-q1-c2048-q64-last-c131072-q1-c131072-q32-last.coreai/v13 sha256:a7bb7faf9f9049cff67e37335c10b11e095e3efae646694a910b95bc4a413be1
+        chat/M1: qwen4moe-lut8-h-p8192-c131072-sr-q2-last-q32-last.coreai/v14 sha256:e79e6cd6159ef617f9d68ec0ea696c37da2c850b0188ab7dea76d7fe85296179
+        chat/M1/24g: qwen4moe-lut8-h-p8192-c2048-sr-q2-last-c2048-q64-last-c131072-sr-q2-last-c131072-q32-last.coreai/v14 sha256:70a45af815db235add2d4e953a0fbc0f3d48d10297b89b5bebd1e0c56674d2d1
+        chat/M1/48g: qwen4moe-lut8-h-p8192-c2048-sr-q2-last-c2048-q64-last-c131072-sr-q2-last-c131072-q32-last.coreai/v14 sha256:70a45af815db235add2d4e953a0fbc0f3d48d10297b89b5bebd1e0c56674d2d1
+        chat/M2: qwen4moe-lut8-h-p8192-c131072-sr-q2-last-q32-last.coreai/v14 sha256:e79e6cd6159ef617f9d68ec0ea696c37da2c850b0188ab7dea76d7fe85296179
+        chat/M2/24g: qwen4moe-lut8-h-p8192-c2048-sr-q2-last-c2048-q64-last-c131072-sr-q2-last-c131072-q32-last.coreai/v14 sha256:70a45af815db235add2d4e953a0fbc0f3d48d10297b89b5bebd1e0c56674d2d1
+        chat/M2/48g: qwen4moe-lut8-h-p8192-c2048-sr-q2-last-c2048-q64-last-c131072-sr-q2-last-c131072-q32-last.coreai/v14 sha256:70a45af815db235add2d4e953a0fbc0f3d48d10297b89b5bebd1e0c56674d2d1
+        mtp: qwen4moe-mtp-lut8-dv2-ds1-c1024-q2-last.coreai/v14 sha256:73142d5ce3b8ae606762a9758896fb4cbf23557334521f072cf25e4a37b0409d
+        mtp/24g: qwen4moe-mtp-lut8-dv2-ds1-c1024-q2-last.coreai/v14 sha256:73142d5ce3b8ae606762a9758896fb4cbf23557334521f072cf25e4a37b0409d
+        mtp/48g: qwen4moe-mtp-lut8-dv2-ds1-c1024-q2-last.coreai/v14 sha256:73142d5ce3b8ae606762a9758896fb4cbf23557334521f072cf25e4a37b0409d
     # 2 and 3 bit experts in 48 places on 16 GB, q3k in 192 on 24, every expert in q4 from 48
     export: {amd-xdna2: Qwen4-35B-A3B.amd-npu2-q4-p48}
     license: {id: apache-2.0, url: "https://huggingface.co/Qwen/Qwen4-35B-A3B/blob/main/LICENSE", class: open}
@@ -437,15 +444,16 @@ models:
     # GiB, int8 1.49 and f16 2.81 (with the indexer's group keys 0.16 more)
     kv: int4
     variants:
-      24: {memory: {amd: 17.0, apple: 10.4}, export: {amd-xdna2: Qwen4-35B-A3B.amd-npu2-q4-p192}, tier: "2048", experts: 3bit, kv: int8}
-      48: {memory: {amd: 26.7, apple: 21.5}, export: {amd-xdna2: Qwen4-35B-A3B.amd-npu2-q4}, tier: "2048", experts: mxfp4, kv: f16}
+      24: {memory: {amd: 17.0, apple: 11.0}, export: {amd-xdna2: Qwen4-35B-A3B.amd-npu2-q4-p192}, tier: "2048", experts: 3bit, kv: int8}
+      48: {memory: {amd: 26.7, apple: 22.1}, export: {amd-xdna2: Qwen4-35B-A3B.amd-npu2-q4}, tier: "2048", experts: mxfp4, kv: f16}
     # the guess of the next layer's experts holds 59-65 % of them in its top 8: bringing in 8 made
     # the generation 3.2-3.5 tok/s, 2 4.4-5.4, none 4.5-5.3 (M2 16 GB, 6 prompts × 150 tokens)
     experts_prefetch: 2
     # AMD: the 16 GB export and the n-gram table (10.9 GB); Apple: 16 GB's export (2.26 GB), the
+    # multi-token prediction layer's (0.64: its experts and the index of its output rows), the
     # experts in 2bit (12.31), the n-gram table (10.88) and the host's tables (1.02); 24 GB's 3bit
     # and its export with the tier take 3.3 GB more, the MXFP4 experts from 48 GB 7.1 more
-    bytes: {amd: 29.01e9, apple: 26.50e9}
+    bytes: {amd: 29.01e9, apple: 27.14e9}
     about: "Qwen's Qwen4-35B-A3B, a mixture of experts (35B, 3B active) with an n-gram embedding: on AMD's NPU its experts in 2 bits on 16 GB (48 of each layer's 256 in its memory, the others read from the disk when chosen), 3 bits on 24 GB and 4 bits from 48 GB, a context of 131072 (its sparse attention's indexer and attention on the CPU, the keys and values in 4 bits on 16 GB, 8 on 24); on a Mac with Core AI its experts on the CPU, in 2 bits on 16 GB and 3 bits on 24 and 32 GB (weighted by their inputs' importance, from the release) and in 4 bit MXFP4 from 48 GB, and its n-gram table in 4 bits mapped from the disk, a context of 131072 (its caches in 4 bits on 16 GB, 8 on 24); it reasons first, at the effort asked (reasoning_effort: low, high, xhigh)"
   plamo-3-translate-8b:
     # the 2B's structure in 8B (hidden 4096, 32 layers, 4 key and value heads). Apple: 4 bit

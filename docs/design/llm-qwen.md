@@ -637,8 +637,9 @@ Speed-ups since (M2 16 GB, `2bit`, 2026-12-06):
     matrices int8 costs more than its rows on the CPU (`Rows4`), and with the experts in the
     background the Neural Engine is the busier side already.
 
-**The MTP layer's drafts (Mac, Core AI)** (M1 16 GB, `2bit`, 2026-12-10; not the recipe's default:
-`BONSAIAI_DEV=routed.draft=2`):
+**The MTP layer's drafts (Mac, Core AI)** (M1 16 GB, `2bit`, 2026-12-10; the recipe's default:
+`routed_draft: 2` in `apple.convert`, version 14. `BONSAIAI_DEV=routed.draft=1` makes the programs
+of a token a call, for comparing):
 
 - How: the model's generating program takes 2 tokens a call (`routed_draft` 2, `state-rows`) and
   the MTP layer (`mtp.*`, the AMD section's formulas) drafts one token every call. A call of the
@@ -692,10 +693,24 @@ Speed-ups since (M2 16 GB, `2bit`, 2026-12-06):
   Memory (`tools/memwatch`, two answers of 200 tokens): the footprint 0.41 to 0.71 GiB (the index's
   0.15 GB and more), the experts wired 3.64 to 4.04 GiB (the MTP layer's experts, 0.43 GB), the
   Neural Engine 2.58 to 2.48 GiB, together at most 6.54 to 7.14 GiB; the least free memory 34 to 30 %.
-- To make it the default: `routed_draft: 2` in the recipe's `apple.convert` with its version
-  raised, and the exports of 16, 24 and 48 GB made again and pinned (the forms from 24 GB with
-  their tier of 2048, and the M2 and later, are not measured). Until then
-  `BONSAIAI_DEV=recipes,routed.draft=2` makes this machine's exports for comparing.
+- Checked before it became the default (2026-12-10):
+  - The logits: the same text read a token a call and two a call (every third call refusing its
+    draft), compared (`TestDraftCheckOnQwen4`, the last 256 of 1024 tokens of the docs): the same
+    top token 100 of 103 (a call's first row), 97 of 102 (the row of a kept draft), 48 of 50 (after
+    a refused one), KL mean 0.015 / 0.012 / 0.019, perplexity 8.51 (a token a call 8.61). As far
+    apart as two layouts of the host's caches were (KL 0.019).
+  - By use (default to drafts, tokens/s): an answer of 1400 tokens 9.1 to 9.7 (426 of 879 drafts
+    kept; it goes on past the MTP cache's 1024 rows), with thinking 8.7 to 11.4 (74 of 80), after
+    a prompt of 5035 tokens 8.0 to 8.4 (read in 64.5 to 67.3 s), the same prompt resumed from the
+    prompt store 7.6 to 8.8.
+  - From the pinned exports alone: an empty cache took the model's and the MTP layer's exports
+    from the NAS and, reading no recipe, gave Japanese 10.0 and Go code 10.5 tokens/s; the same
+    with Hugging Face as the only source (`bonsaiai/Qwen4-35B-A3B`, ready in 2 min 48 s).
+  - The form of 24 GB (the tier of 2048, `3bit`): run on this M1 16 GB from the pinned exports
+    (`TestDraftFormOnQwen4`: 300 tokens after a prompt of 1900, moving from the tier of 2048 to the
+    long one on the way): 115 of 184 drafts kept, the text a continuation of the docs. Its speed is
+    not measured (the `3bit` pack and the programs with the tier do not fit 16 GB).
+- Open: measuring on an M2 and later, a run of the form of 48 GB (the MXFP4 experts).
 
 Power and CPU (M2 16 GB, `2bit`; `powermetrics` every 0.5 s, the engine's CPU by `ps` every second,
 memwatch; 2026-12-06): idle 0.71 W; reading a prompt of 3194 tokens (46.6 s) the CPU 10.93 W, the

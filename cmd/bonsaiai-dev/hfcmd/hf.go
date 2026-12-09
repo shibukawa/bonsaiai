@@ -364,7 +364,7 @@ func (p PushCmd) Run(d *devopt.Defs) error {
 		}
 		for _, name := range order {
 			dir := filepath.Join(p.Stage, name)
-			if _, _, _, err := stageModel(ctx, byModel[name], dir, os.Stderr); err != nil {
+			if _, _, _, err := stageModel(ctx, byModel[name], dir, false, os.Stderr); err != nil {
 				return fmt.Errorf("%s: %w", name, err)
 			}
 			fmt.Printf("%s: staged in %s\n", name, dir)
@@ -502,7 +502,7 @@ func (p PushCmd) pushModel(ctx context.Context, tok string, who whoami, ns, hfCL
 	if !p.Keep {
 		defer os.RemoveAll(dir)
 	}
-	all, originals, commit, err := stageModel(ctx, rs, dir, log)
+	all, originals, commit, err := stageModel(ctx, rs, dir, true, log)
 	if err != nil {
 		return err
 	}
@@ -862,16 +862,44 @@ func checkPin(ctx context.Context, w io.Writer, m chat.Model, repo, target, pin 
 	return problems, nil
 }
 
+// onHub reports whether the repository's main holds f's entry: its entry.json there has f's key
+// and lists f's files (their sizes and digests).
+func onHub(ctx context.Context, repo string, f found) bool {
+	b, err := shared.HubRead(ctx, repo, "main", f.rel()+"/"+shared.EntryFile)
+	var e shared.Entry
+	if err != nil || json.Unmarshal(b, &e) != nil || e.Key != f.got.Key || len(e.Files) != len(f.got.Files) {
+		return false
+	}
+	for i, x := range f.got.Files {
+		if e.Files[i].Path != x.Path || e.Files[i].Size != x.Size || e.Files[i].SHA256 != x.SHA256 {
+			return false
+		}
+	}
+	return true
+}
+
 // stageModel puts in dir the files of what goes of model rs[0].model's rows rs (their entries,
 // the prebuilt programs of their Core AI exports, the small files of its own repositories under
 // original/), as its repository on Hugging Face holds them. It returns the entries, the original
 // files by repository, and the commit of its own repository.
-func stageModel(ctx context.Context, rs []*row, dir string, log io.Writer) (all []found, originals map[string][]string, commit string, err error) {
+//
+// With there, an entry the repository's main holds already (the same key at the same place: a
+// pack of experts, a table, which a push of new exports does not change) is not put in dir: the
+// upload sends what Hugging Face lacks and removes nothing, so its files stay as they are, and
+// they are not downloaded from the source to be found the same (Qwen4-35B-A3B's repository:
+// 80 GB, of which a push of new exports sends 7). The Core AI exports are always put there:
+// their prebuilt programs are told by their files.
+func stageModel(ctx context.Context, rs []*row, dir string, there bool, log io.Writer) (all []found, originals map[string][]string, commit string, err error) {
 	m := rs[0].model
 	ls := layers()
 	for _, r := range rs {
 		fmt.Fprintf(log, "%s/%s: %.2f GB to %s\n", m.Name, r.group, float64(r.bytes())/1e9, HubRepoName(m))
 		for _, f := range r.entries {
+			if there && f.got.Kind != chat.CoreAIKind && f.got.Kind != chat.CoreMLKind && onHub(ctx, HubRepoName(m), f) {
+				fmt.Fprintf(log, "%s: on Hugging Face already (%.2f GB)\n", f.rel(), float64(f.got.Bytes())/1e9)
+				all = append(all, f)
+				continue
+			}
 			if err := stage(ctx, ls, f, dir, log); err != nil {
 				return nil, nil, "", err
 			}

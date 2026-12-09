@@ -675,12 +675,12 @@ models:
       # No draft checked a call (routed_draft 2, programs of 2 tokens with state-rows, the host
       # replaying the kept rows' state): prompt lookup's drafts made code that copies the prompt
       # 9.1 tokens/s against 8.3 with programs of 1, prose 7.8 against 8.7 (M2 16 GB, twice in turn).
-      # With the multi-token prediction layer's drafts (qwen4moe-mtp, its export beside the
-      # model's; the output layer a row at a time) routed_draft 2 gave on an M1 16 GB a Japanese
-      # explanation 8.8 -> 9.8-10.3 tokens/s, Go code 8.6 -> 10.7, an English explanation 8.8 -> 9.9
-      # (2026-12-10, docs/design/llm-qwen.md): not set here until the exports of every form are
-      # made and pinned (BONSAIAI_DEV=routed.draft=2 makes a machine's own)
-      convert: {format: lut8, quant: kmeans-minmax, format_for: ["lm_head=lut6r"], prompt_rows: 32}
+      # routed_draft 2 (version 14): with the multi-token prediction layer's drafts (qwen4moe-mtp,
+      # its export beside the model's; the output layer a row at a time) it gave on an M1 16 GB a
+      # Japanese explanation 8.8 -> 9.8-10.3 tokens/s, Go code 8.6 -> 10.7, an English explanation
+      # 8.8 -> 9.9, an answer of 1400 tokens 9.1 -> 9.7, with its thinking 8.7 -> 11.4 (2026-12-10,
+      # docs/design/llm-qwen.md; BONSAIAI_DEV=routed.draft=1 makes and runs the programs of 1)
+      convert: {format: lut8, quant: kmeans-minmax, format_for: ["lm_head=lut6r"], prompt_rows: 32, routed_draft: 2}
       # the experts the host runs in internal/lowbit's 2 and 3 bit formats, by models.yaml's
       # experts (bonsaiai-dev lowbit -plan): 2bit after Unsloth's UD-IQ2_XXS of Qwen4-35B-A3B (the
       # down one step above the gate and up, the later layers higher) with the gate and up of
@@ -693,7 +693,10 @@ models:
       experts:
         2bit: "0-3:q2i/q3k,4-7:q3k/q3k,8-15:q2i/q3k,16-27:q3k/q3k,28-31:q2i/q3k,32-39:q3k/q3k"
         3bit: "0-39:q3k/q3k"
-      version: 13
+      version: 14
+      # 14: a draft checked a call (routed_draft 2): the generating program of 2 tokens with state-rows that gives a row's
+      #     logits at a time (sr-q2-last) and the streams before the mixer (hidden-out), the multi-token prediction layer's
+      #     export beside it (qwen4moe-mtp: its experts' pack and the index of the draft vocabulary's output rows inside)
       # 13: main's program that reads prompts in 32 rows (prompt_rows, main's version 2) merged with the
       #     sparse attention's branch (PR #502, versions 2-12 below, which had not reached main)
       # 12: q1 again (no routed_draft: prose slower with the drafts)

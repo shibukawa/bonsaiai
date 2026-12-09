@@ -14,7 +14,7 @@ verify program is in [amd-llm.md](amd-llm.md). The cache and the split are in
 | `--draft N` | 8 | tokens per call of the generating program; drafts = N − 1. 0 or 1: off (Q=1) |
 | `--mtp` | `auto` | also draft from the checkpoint's MTP layer when it has one (Qwen3.5), else from the recipe's block drafter (LFM3-1.7B, Gemma 4 E2B, [below](#block-drafters)); `off`: prompt only |
 | `BONSAIAI_DEV=mtp.drafts` | 2 (`mtpDrafts`) | MTP drafts in a row |
-| `BONSAIAI_DEV=routed.draft=N` | | Mac: a model whose experts the host runs (Qwen4-35B-A3B) makes and runs exports that check N − 1 drafts a call (the recipe's `routed_draft`; 2 with the MTP layer's drafts, [llm-qwen.md](llm-qwen.md)) |
+| `BONSAIAI_DEV=routed.draft=N` | the recipe's `routed_draft` | Mac: a model whose experts the host runs (Qwen4-35B-A3B's is 2: the MTP layer's drafts, [llm-qwen.md](llm-qwen.md)) checks N − 1 drafts a call; given, the exports are this machine's own, not the pinned ones (1 for none) |
 | `BONSAIAI_DEV=mtp.units=cpu` | | Mac: the MTP layer's programs on Core AI's CPU (the Neural Engine by default) |
 | `BONSAIAI_DEV=mtp.scan.top=N` | the index's | clusters read when the MTP layer's hidden state is scored on the CPU (`DraftScan`) |
 | `BONSAIAI_DEV=mtp.trace` | | each check of drafts on standard error: the token before, the drafts, how many were kept, the token picked, and the time of a call of the MTP layer |
@@ -373,8 +373,8 @@ time and more. "Seen once before" overlaps (0.50–0.92 in loops, 0.58 in a norm
 
 - MTP drafts on Intel. AMD has them for Qwen4 (an export's `mtp` version, `internal/chat/iron.go`'s
   `mtpDraft`, one draft a check: [llm-qwen.md](llm-qwen.md)). The Mac's Qwen4 has them too
-  (`qwen4moe-mtp`; on an M1 Japanese 8.8 to 9.8-10.3 and Go code 8.6 to 10.7 tokens/s), not yet the
-  recipe's default.
+  (`qwen4moe-mtp`, the recipe's `routed_draft: 2`; on an M1 Japanese 8.8 to 9.8-10.3 and Go code
+  8.6 to 10.7 tokens/s).
 - Time to the first MTP draft after a long prompt (up to 64 calls).
 - argmax over fp16 logits to skip converting 248320 values.
 - Drafts at temperature 0 vs 0.1 on agent tasks; acceptance on OpenCode's long XML turns.

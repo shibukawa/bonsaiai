@@ -797,10 +797,13 @@ type program struct {
 	// packExperts: the experts the program's parts run on the host go in its export as a pack
 	// (llm.PackExperts: a multi-token prediction layer's own, Qwen4's)
 	packExperts bool
-	// scanRows: the rows of the output layer a program without it (hidden) is scored over on the
-	// CPU, their index written into its export with their list (DraftScan, draftVocabFile): of a
-	// model whose output layer is not in the host's tables (Qwen4's, not tied to its embeddings)
-	scanRows []int32
+	// scanVocab: the tokenizer whose draft vocabulary (draftVocab; every token when that is no
+	// part of it) a program without its output layer (hidden) is scored over on the CPU, the
+	// rows' index written into its export with their list (DraftScan, draftVocabFile): of a model
+	// whose output layer is not in the host's tables (Qwen4's, not tied to its embeddings). ""
+	// for none. Read when the program is converted, not when its name is computed (a slot's:
+	// chatSlots has no tokenizer)
+	scanVocab string
 	// record are the values a Core AI export of the program records in its build (llm.AddBuild)
 	// beyond the recipe's, and slot its slot ("" for the one slotOf finds): written before its
 	// mark when it is converted here, not when it is taken from a source
@@ -919,8 +922,19 @@ func convert(ctx context.Context, config, weights, out string, p program, log io
 			return "", err
 		}
 	}
-	if len(p.scanRows) > 0 {
-		if err := writeDraftScan(out, model, w, p.scanRows); err != nil {
+	if p.scanVocab != "" {
+		tok, err := tokenizer.Load(p.scanVocab)
+		if err != nil {
+			return "", err
+		}
+		rows := draftVocab(tok)
+		if rows == nil {
+			rows = make([]int32, tok.VocabSize())
+			for i := range rows {
+				rows[i] = int32(i)
+			}
+		}
+		if err := writeDraftScan(out, model, w, rows); err != nil {
 			return "", err
 		}
 	}
@@ -1233,9 +1247,12 @@ func planChat(ctx context.Context, s Setup, c Config, a *llm.Arch, model llm.Mod
 		// its row alone (chain's stepRows)
 		d := 1
 		if _, host := model.(llm.HostRouted); host {
-			if v, err := strconv.Atoi(cmp.Or(devenv.Value("routed.draft"), RecipeValue(s.Name, s.Repo, backend, "routed_draft"))); err == nil && v > 1 {
-				d = v
+			// (a number of the recipe's: RecipeValue reads strings alone)
+			v := RecipeInt(s.Name, s.Repo, backend, "routed_draft", 1)
+			if dv, err := strconv.Atoi(devenv.Value("routed.draft")); err == nil {
+				v = dv
 			}
+			d = max(v, 1)
 		}
 		s.Draft = min(s.Draft, d)
 	}
@@ -1591,30 +1608,26 @@ func (p *chatPlan) planMTP(s Setup, c Config, backend, pdir string) error {
 	// embedding table, so the index is made with the program and goes in its export (scanRows);
 	// on an M1 the layer's two programs with the output layer of 74272 rows took 27 ms a draft on
 	// the CPU (docs/design/llm-qwen.md)
-	var rows, scanRows []int32
+	var rows []int32
 	var hidden bool
+	scanVocab := ""
 	if backend == llm.BackendCoreAI {
 		scan := devenv.Value("mtp.draftscan") != "0"
-		if p.mtp == "qwen35-mtp" && scan {
+		switch {
+		case p.mtp == "qwen35-mtp" && scan:
 			hidden = true
 			mkind += "-ds1"
-		} else {
+		case routed && scan:
+			// the name says the rule of the rows, which the conversion reads the tokenizer for
+			hidden, scanVocab = true, c.Tokenizer
+			mkind += "-" + draftVocabRule + "-ds1"
+		default:
 			tok, err := tokenizer.Load(c.Tokenizer)
 			if err != nil {
 				return err
 			}
 			if rows = draftVocab(tok); rows != nil {
 				mkind += "-" + draftVocabRule
-			}
-			if routed && scan {
-				hidden = true
-				mkind += "-ds1"
-				if scanRows, rows = rows, nil; scanRows == nil {
-					scanRows = make([]int32, tok.VocabSize())
-					for i := range scanRows {
-						scanRows[i] = int32(i)
-					}
-				}
 			}
 		}
 	}
@@ -1623,7 +1636,7 @@ func (p *chatPlan) planMTP(s Setup, c Config, backend, pdir string) error {
 	if chunk > 0 {
 		record["paged"] = chunk
 	}
-	p.mp = program{backend: backend, arch: p.mtp, format: mformat, quant: p.quant, recipeFor: p.recipeFor, seq: seq, cache: context, paged: chunk, lastRow: true, hidden: hidden, headRows: rows, packExperts: routed, scanRows: scanRows, record: record}
+	p.mp = program{backend: backend, arch: p.mtp, format: mformat, quant: p.quant, recipeFor: p.recipeFor, seq: seq, cache: context, paged: chunk, lastRow: true, hidden: hidden, headRows: rows, packExperts: routed, scanVocab: scanVocab, record: record}
 	return nil
 }
 
