@@ -19,7 +19,7 @@ CPU 内蔵の NPU を cgo なしで Go から使うためのコマンドです (
 ## 試す
 
 ```bash
-go install ./cmd/...                    # コマンドを ~/go/bin に
+go install github.com/shibukawa/bonsaiai/cmd/...@latest   # コマンドを ~/go/bin に
 bonsaiai service install                # macOS と Linux: コマンドがモデルを動かす bonsaiaid
 bonsaiai-chat "日本の首都は？"           # 初回にモデルを NPU 向けに落とす
 bonsaiai-chat models                    # 選べるモデルと、このマシンで選ばれるもの

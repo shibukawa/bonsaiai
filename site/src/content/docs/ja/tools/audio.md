@@ -5,6 +5,17 @@ sidebar:
   order: 5
 ---
 
+:::note[最初に動かす前に]
+このコマンドは、モデルを **bonsaiaid** の中で動かします。Bonsai AI Engine のすべてのコマンドで共有する、ユーザーごとのサービスです。コマンドとサービスを一度だけ入れてください:
+
+```sh
+go install github.com/shibukawa/bonsaiai/cmd/...@latest
+bonsaiai service install      # macOS と Linux
+```
+
+Windows にはまだサービスがありません: コマンドの横で `bonsaiaid serve` を動かすか、`BONSAIAI_DAEMON=off` でコマンド自身のプロセスで動かします。NPU のドライバーは [インストール](/bonsaiai/ja/install/) に。
+:::
+
 音声と音を、聞く方向にも作る方向にも。音声ファイルは WAV、MP3、FLAC、Ogg (Opus と AAC は OS のコーデックで) を、拡張子で選んで読み書きします。
 
 ```sh

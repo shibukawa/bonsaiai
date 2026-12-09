@@ -87,8 +87,7 @@ GPU でも一部を CPU のメモリに逃がせます (diffusers の offload) �
 チャット、コーディングエージェント、翻訳、画像、音声などのすぐ使えるコマンド。どれも用途と機械のメモリでモデルを選びます。
 
 ```sh
-git clone https://github.com/shibukawa/bonsaiai && cd bonsaiai
-go install ./cmd/... && bonsaiai service install
+go install github.com/shibukawa/bonsaiai/cmd/...@latest && bonsaiai service install
 bonsaiai-dev report -o report.md            # この機械の NPU を Bonsai AI Engine が動かせるか
 bonsaiai-chat "日本の首都はどこですか？"     # 初回はモデルを落として変換する
 bonsaiai-image generate "A red fox in a snowy forest at dawn"

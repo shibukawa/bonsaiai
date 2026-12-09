@@ -5,6 +5,17 @@ sidebar:
   order: 6
 ---
 
+:::note[最初に動かす前に]
+`bonsaiai service install` で、Bonsai AI Engine のすべてのコマンドがモデルを動かす、ユーザーごとのサービス **bonsaiaid** を入れます (macOS と Linux。Windows では `bonsaiaid serve` を動かすか、`BONSAIAI_DAEMON=off`)。先にコマンドを入れてください:
+
+```sh
+go install github.com/shibukawa/bonsaiai/cmd/...@latest
+bonsaiai service install
+```
+
+NPU のドライバーは [インストール](/bonsaiai/ja/install/) に。
+:::
+
 身の回りを整えるコマンドです。NPU が何をしているか、キャッシュに何があるか、この機械でモデルをどう動かすか、失敗したときの手助け。
 
 ## 状態

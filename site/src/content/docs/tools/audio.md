@@ -5,6 +5,17 @@ sidebar:
   order: 5
 ---
 
+:::note[Before the first run]
+This command runs its models in **bonsaiaid**, a per-user service shared by every Bonsai AI Engine command. Install the commands and the service once:
+
+```sh
+go install github.com/shibukawa/bonsaiai/cmd/...@latest
+bonsaiai service install      # macOS and Linux
+```
+
+Windows has no service yet: run `bonsaiaid serve` beside the command, or set `BONSAIAI_DAEMON=off` to run the models in the command's own process. The NPU's driver: [Install](/bonsaiai/install/).
+:::
+
 Speech and sound in both directions. Audio goes in and out as WAV, MP3, FLAC and Ogg (and Opus and AAC with the platform's codecs), chosen by the file's extension.
 
 ```sh
