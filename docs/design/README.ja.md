@@ -53,6 +53,7 @@ Apple の Neural Engine (Core ML、Core AI)、Intel の NPU (Level Zero、OpenVI
 | [qualcomm.ja.md](qualcomm.ja.md) | Qualcomm の Hexagon NPU (QNN、HTP): HNRD が通すものと通さないもの、HTP の速い演算と遅い演算、数値の落とし穴、下ろし方の決まり、実行時の設定、電力、測り方の道具 |
 | [amd.ja.md](amd.ja.md) | AMD XDNA: amdxdna ドライバ、ioctl、ERT、xrtshim と Windows、NPU1、全モデルが共有する IRON の基盤とカーネル、電力 |
 | [amd-llm.ja.md](amd-llm.ja.md) | IRON による AMD の NPU の言語モデル: 密なモデル、多モーダルの塔、プロンプトとデコードのプログラム、AMD の重み形式 |
+| [amd-flm.ja.md](amd-flm.ja.md) | FastFlowLM (AMD の LLM ランナー) との比較: 同じモデルでの速さ、常駐の配列、投入の数、デバイスの上での経路選択、重みの並べ方、読み込みの帯域、BonsaiAI が採るとよいもの |
 | [llm-engine.ja.md](llm-engine.ja.md) | KV キャッシュと段、注意の分割 (paged)、疎な注意、プリフィル、最後の行のロジット、プロンプトの保存、長い文脈 |
 | [llm-models.ja.md](llm-models.ja.md) | LFM3 の一族 (VL、Audio、d1)、Gemma 4、PLaMo 3 / Translate / Embedding、MiniLM / BERT、トークナイザー、チャットの形式 |
 | [llm-qwen.ja.md](llm-qwen.ja.md) | Qwen3、Qwen3.5 (Gated DeltaNet)、Qwen2.5-Coder |
