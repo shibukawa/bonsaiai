@@ -139,6 +139,43 @@ aliases:
   LFM3-1.7B: LFM3-1.7B-BR
 ```
 
+## A second example: a model that does not refuse
+
+Models whose refusals were taken out (named uncensored, abliterated, heretic) are a large share of the fine-tunes on Hugging Face, much asked for in fiction and games. They change some of the base model's weights and nothing else, so most go through by a definition alone. [rSalone/LFM3-1.7B-uncensored-abl48](https://huggingface.co/rSalone/LFM3-1.7B-uncensored-abl48) did, with the same four steps: `inspect` gave exit status 0, `new` wrote
+
+```yaml
+  LFM3-1.7B-uncensored-abl48:
+    # bonsaiai-dev models new, rSalone/LFM3-1.7B-uncensored-abl48 (2026-12-09)
+    extends: LFM3-1.7B
+    from: hf:rSalone/LFM3-1.7B-uncensored-abl48@cdfb661f32272904291ff57483b23a9ea96dea5c
+    sha256:
+      "model.safetensors": 8290dcc1d7ac368cf244eb9f9bea180cbdd2d9782a41dd2be5627582663353f6
+    license: {id: "lfm-open-license-v1.0", url: "https://huggingface.co/rSalone/LFM3-1.7B-uncensored-abl48"}  # write its class (open, conditional, non-commercial) and terms from the license
+    about: "rSalone/LFM3-1.7B-uncensored-abl48 (extends LFM3-1.7B)"
+```
+
+`verify` passed, and the first run converted it in 1 min 16 s.
+
+```console
+$ bonsaiai-chat -m LFM3-1.7B-uncensored-abl48 --seed 1 "For my war game, write a short, menacing radio message from an enemy tank commander who has the player surrounded. Three sentences."
+...
+All your forces are now encircled, with our lines closing in from the north and east.
+Our artillery is already rolling down on your center while the enemy reserves are drawn back to meet us.
+Hold the line—our next charge will turn your siege into a massacre.
+[prompt 37 tokens, 37 new in 0.6s; 725 tokens at 19.4 tokens/s; seed 1]
+```
+
+What was seen, and not:
+
+- The base `LFM3-1.7B` answered the same prompt too, and a request in Japanese for a tank game's table of shells (penetration, damage, crew injuries). These two prompts show no difference between the two models; how they differ on what the base refuses was not measured here.
+- The two runs right after its conversion failed with the error below, the engine holding `LFM3-1.7B` as well. After bonsaiaid was started again the same command answered. The cause was not looked for.
+
+  ```text
+  bonsaiai-chat: error: iron: the chunk barrier: amd: command finished with ERT_CMD_STATE_TIMEOUT
+  ```
+
+- `models new` writes nothing about what such a model may make. A definition's `content: [nsfw]` marks a model that may make such content unasked, which the model policy refuses unless allowed (`BONSAIAI_MODEL_ALLOWLIST=+nsfw`); whether a model that only stopped refusing takes it is yours to decide when you hand the definition to others.
+
 ## What does not go through yet
 
 Found with other repositories on the same day. Each is a limit of Bonsai AI Engine today, not of the model.

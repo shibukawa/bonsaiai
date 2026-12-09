@@ -139,6 +139,43 @@ aliases:
   LFM3-1.7B: LFM3-1.7B-BR
 ```
 
+## 2 つ目の例: 拒否しないモデル
+
+拒否を外したモデル (uncensored、abliterated、heretic と名の付くもの) は、Hugging Face のファインチューンのかなりの部分を占め、創作やゲームで求められています。継承元の重みの一部を変えるだけでほかは同じなので、多くが定義だけで通ります。[rSalone/LFM3-1.7B-uncensored-abl48](https://huggingface.co/rSalone/LFM3-1.7B-uncensored-abl48) も同じ 4 段で通りました。`inspect` は終了ステータス 0、`new` が書いた項目は次のとおりです。
+
+```yaml
+  LFM3-1.7B-uncensored-abl48:
+    # bonsaiai-dev models new, rSalone/LFM3-1.7B-uncensored-abl48 (2026-12-09)
+    extends: LFM3-1.7B
+    from: hf:rSalone/LFM3-1.7B-uncensored-abl48@cdfb661f32272904291ff57483b23a9ea96dea5c
+    sha256:
+      "model.safetensors": 8290dcc1d7ac368cf244eb9f9bea180cbdd2d9782a41dd2be5627582663353f6
+    license: {id: "lfm-open-license-v1.0", url: "https://huggingface.co/rSalone/LFM3-1.7B-uncensored-abl48"}  # write its class (open, conditional, non-commercial) and terms from the license
+    about: "rSalone/LFM3-1.7B-uncensored-abl48 (extends LFM3-1.7B)"
+```
+
+`verify` も通り、最初の実行が 1 分 16 秒で変換しました。
+
+```console
+$ bonsaiai-chat -m LFM3-1.7B-uncensored-abl48 --seed 1 "For my war game, write a short, menacing radio message from an enemy tank commander who has the player surrounded. Three sentences."
+...
+All your forces are now encircled, with our lines closing in from the north and east.
+Our artillery is already rolling down on your center while the enemy reserves are drawn back to meet us.
+Hold the line—our next charge will turn your siege into a massacre.
+[prompt 37 tokens, 37 new in 0.6s; 725 tokens at 19.4 tokens/s; seed 1]
+```
+
+見えたことと、見えなかったこと:
+
+- 継承元の `LFM3-1.7B` も同じ依頼に答えました。日本語で頼んだ戦車戦ゲームの砲弾の表 (貫通力、ダメージ、乗員の負傷) にも答えています。この 2 つの依頼では 2 つのモデルの違いは出ません。継承元が断る依頼でどう違うかは、ここでは測っていません。
+- 変換の直後の 2 回の実行は、下のエラーで失敗しました。エンジンが `LFM3-1.7B` も持っているときです。bonsaiaid を起動し直すと、同じコマンドで答えました。原因は調べていません。
+
+  ```text
+  bonsaiai-chat: error: iron: the chunk barrier: amd: command finished with ERT_CMD_STATE_TIMEOUT
+  ```
+
+- `models new` は、こうしたモデルが何を出しうるかについて何も書きません。定義の `content: [nsfw]` は、頼まれなくてもそうした内容を出しうるモデルの印で、モデルのポリシーは許されるまでそれを断ります (`BONSAIAI_MODEL_ALLOWLIST=+nsfw`)。拒否をやめただけのモデルにそれを付けるかは、定義を人に渡すときに自分で決めます。
+
 ## まだ通らないもの
 
 同じ日に、ほかのリポジトリで見つけたものです。どれもモデルではなく、今の Bonsai AI Engine の限界です。
