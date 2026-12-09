@@ -11,6 +11,7 @@ import (
 	devenv "github.com/shibukawa/bonsaiai/internal/dev"
 	"github.com/shibukawa/bonsaiai/internal/f32"
 	"github.com/shibukawa/bonsaiai/internal/llm/deltarule"
+	"github.com/shibukawa/bonsaiai/internal/llm/flmdec"
 	"github.com/shibukawa/bonsaiai/internal/vecops"
 )
 
@@ -297,4 +298,113 @@ func (m *Model) gdnTaps(v *version, h *HostStep) ([]float32, error) {
 	}
 	m.gdnTapsOf[h.Layer] = t
 	return t, nil
+}
+
+// columnRows is column for T rows in turn (a prompt's pass on FastFlowLM's prefill overlay): p, z
+// and y hold T rows each, in the state the pass reads and out the one it writes (which may be in).
+// The convolution's rows stay in floats through the pass and go into the written state's pair
+// once, and the column's buffers are made once: a row costs its arithmetic alone.
+func (g *GDN) columnRows(col, T int, p, z []byte, taps []float32, in, out []float32, y []byte) {
+	n, K, dk, dv := g.Columns, g.Conv, g.KeyDim, g.ValueDim
+	seg, run, pair := g.seg(), g.run(), g.pair()
+	kh, vh := g.KeyHeads/n, g.Heads/n
+	hc, S := vh/2, dv/gdnSlice
+	rep := vh / kh
+	H := g.Heads
+	in, out = in[col*run:(col+1)*run], out[col*run:(col+1)*run]
+	if &in[0] != &out[0] {
+		copy(out[pair:], in[pair:])
+	}
+	base := col * seg
+	// the K rows of the convolution's window, the oldest first: the K - 1 before the pass from the
+	// read state's pair (bf16), then each row of the pass in turn
+	win := make([]float32, K*seg)
+	hist := unsafe.Slice((*byte)(unsafe.Pointer(&in[0])), dk*gdnSlice*4)
+	vecops.BF16ToF32(win[:(K-1)*seg], hist[:(K-1)*seg*2])
+	last := make([]byte, (K-1)*seg*2) // the rows after the pass, bf16 as they came
+	copy(last, hist[:(K-1)*seg*2])
+	u := make([]float32, seg)
+	qk := 2 * kh * dk
+	qn, kn := make([]float32, kh*dk), make([]float32, kh*dk)
+	yh, zh := make([]float32, dv), make([]float32, dv)
+	tmp := make([]byte, 2*seg)
+	rnd := func(v []float32) { // v rounded to bf16, in place
+		flmdec.PackBF16(u16view(tmp, len(v)), v)
+		vecops.BF16ToF32(v, tmp[:2*len(v)])
+	}
+	for t := 0; t < T; t++ {
+		pt := p[2*(t*n*seg+base) : 2*(t*n*seg+base+seg)]
+		x := win[(K-1)*seg:]
+		vecops.BF16ToF32(x, pt)
+		tl := taps[(K-1)*n*seg+base:]
+		for ch := range u {
+			u[ch] = tl[ch] * x[ch]
+		}
+		for k := 0; k < K-1; k++ {
+			tk, r := taps[k*n*seg+base:], win[k*seg:(k+1)*seg]
+			for ch := range u {
+				u[ch] += tk[ch] * r[ch]
+			}
+		}
+		rnd(u)
+		copy(win, win[seg:]) // the window a row on
+		copy(last, last[seg*2:])
+		copy(last[(K-2)*seg*2:], pt)
+		f32.SiLU(u[:qk+vh*dv], u[:qk+vh*dv])
+		rnd(u[:qk+vh*dv])
+		q, kk, v := u[:kh*dk], u[kh*dk:qk], u[qk:qk+vh*dv]
+		ab := u[qk+vh*dv:]
+		for h := 0; h < kh; h++ {
+			var sq, sk float64
+			for i := 0; i < dk; i++ {
+				sq += float64(q[h*dk+i]) * float64(q[h*dk+i])
+				sk += float64(kk[h*dk+i]) * float64(kk[h*dk+i])
+			}
+			rq := float32(1 / math.Sqrt(sq+1e-6) / math.Sqrt(float64(dk)))
+			rk := float32(1 / math.Sqrt(sk+1e-6))
+			for i := 0; i < dk; i++ {
+				qn[h*dk+i] = q[h*dk+i] * rq
+				kn[h*dk+i] = kk[h*dk+i] * rk
+			}
+		}
+		for lh := 0; lh < vh; lh++ {
+			j, i := lh/hc, lh%hc
+			h := col*vh + lh
+			a, b := ab[2*lh], ab[2*lh+1]
+			decay := float32(math.Exp(float64(g.A[h] * softplus32(a+g.DtBias[h]))))
+			beta := sigmoid32(b)
+			lk := lh / rep
+			kv, qv := kn[lk*dk:(lk+1)*dk], qn[lk*dk:(lk+1)*dk]
+			vv := v[lh*dv : (lh+1)*dv]
+			for s := 0; s < S; s++ {
+				off := pair + ((i*S+s)*2+j)*dk*gdnSlice
+				deltarule.Block(out[off:off+dk*gdnSlice], kv, qv, vv[s*gdnSlice:(s+1)*gdnSlice], decay, beta, yh[s*gdnSlice:(s+1)*gdnSlice])
+			}
+			rnd(yh)
+			var ss float64
+			for e := range yh {
+				ss += float64(yh[e]) * float64(yh[e])
+			}
+			r := float32(1 / math.Sqrt(ss/float64(dv)+float64(g.Eps)))
+			vecops.BF16ToF32(zh, z[2*(t*H+h)*dv:2*(t*H+h+1)*dv])
+			if g.Gate == "sigmoid" {
+				f32.Sigmoid(zh, zh)
+			} else {
+				f32.SiLU(zh, zh)
+			}
+			for e := range yh {
+				yh[e] *= r * zh[e]
+			}
+			flmdec.PackBF16(u16view(y[2*(t*H+h)*dv:], dv), yh)
+		}
+	}
+	// the rows ending with the pass's last, into both halves of the written state's pair
+	half := make([]byte, dk*gdnSlice*4)
+	copy(half, last)
+	if K == 1 {
+		clear(half)
+	}
+	outPair := unsafe.Slice((*byte)(unsafe.Pointer(&out[0])), pair*4)
+	copy(outPair, half)
+	copy(outPair[len(half):], half)
 }

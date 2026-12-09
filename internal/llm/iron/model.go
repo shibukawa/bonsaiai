@@ -68,7 +68,8 @@ type Model struct {
 	// (OpenFLM's)
 	flm      *flmState
 	flmProg  *bonsaiai.Program
-	flmAgain bool // released with the overlay: Reload opens it again
+	flmPre   *bonsaiai.Program // the prefill overlay's
+	flmAgain bool              // released with the overlay: Reload opens it again
 	// decRoutes: a decode step's routes of layers whose experts it routes on the host (q4kf)
 	decRoutes map[int]*moeRoute
 	decLast   func() string // the last such route, for a failed command's message
@@ -1019,6 +1020,18 @@ func (m *Model) Prompt(ctx context.Context, tokens []int32, start int) ([]float3
 		return logits, nil
 	}
 	var logits []float32
+	if m.flm != nil && m.flm.fm.HasPrompt() {
+		// FastFlowLM's prefill overlay: passes of its own length, whatever the chunks (the states'
+		// slots at the chunks' boundaries are written within a pass)
+		R := m.flm.fm.PromptRows()
+		for begin := 0; begin < len(tokens); begin += R {
+			var err error
+			if logits, err = m.flmPrompt(ctx, tokens[begin:min(begin+R, len(tokens))], start+begin); err != nil {
+				return nil, err
+			}
+		}
+		return logits, nil
+	}
 	for begin := 0; begin < len(tokens); {
 		end := min(begin+C, len(tokens))
 		if len(m.Manifest.Checkpoints) > 0 {

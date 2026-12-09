@@ -33,8 +33,9 @@ type Tile struct{ Col, Row uint32 }
 type Cache uint32
 
 const (
-	NoCache     Cache = 0x0
-	NormalCache Cache = 0x2
+	NoCache         Cache = 0x0
+	NormalCache     Cache = 0x2
+	AggressiveCache Cache = 0xe
 )
 
 // Seq is a control sequence being written.
@@ -204,6 +205,12 @@ func (s *Seq) Words() []uint32 {
 	out := make([]uint32, 0, lines)
 	out = append(out, 0<<0|1<<8|4<<16|6<<24, 8|1<<8, uint32(s.n), uint32(lines)<<2)
 	return append(out, s.words...)
+}
+
+// Raw appends n commands already encoded (the words of another sequence without its header).
+func (s *Seq) Raw(words []uint32, n int) {
+	s.words = append(s.words, words...)
+	s.n += n
 }
 
 // Reset empties the sequence.

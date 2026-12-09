@@ -23,7 +23,9 @@ import (
 
 	"github.com/shibukawa/bonsaiai"
 	"github.com/shibukawa/bonsaiai/internal/chat"
+	"github.com/shibukawa/bonsaiai/internal/llm"
 	"github.com/shibukawa/bonsaiai/internal/llm/flmdec"
+	"github.com/shibukawa/bonsaiai/internal/llm/flmdec/overlay"
 	"github.com/shibukawa/bonsaiai/internal/llm/iron"
 	"github.com/shibukawa/bonsaiai/internal/tokenizer"
 	"github.com/shibukawa/bonsaiai/internal/xdna"
@@ -61,11 +63,29 @@ func main() {
 		return
 	}
 	ctx := context.Background()
+	// the NPU's lock, as the chat engine takes it for an IRON export: another process's model on
+	// the NPU (bonsaiaid's engine) and this tool's runs would take turns, a change of hardware
+	// context a command (24 to 33 ms each), and spoil both's times
+	if err := llm.LockNPU(ctx); err != nil {
+		log.Fatal(err)
+	}
 	dev, err := bonsaiai.Open(ctx, bonsaiai.WithVendor(bonsaiai.VendorAMD))
 	if err != nil {
 		log.Fatal(err)
 	}
 	defer dev.Close()
+	if mode == "rewind" {
+		rewind(ctx, dev, flag.Arg(1), flag.Arg(2), arg(3, 700))
+		return
+	}
+	if mode == "pair" {
+		pair(ctx, dev, flag.Arg(1), flag.Arg(2), arg(3, 256), arg(4, 16))
+		return
+	}
+	if mode == "dq" {
+		dqTest(ctx, dev, arg(1, 256))
+		return
+	}
 	kr, err := dev.Kernel()
 	if err != nil {
 		log.Fatal(err)
@@ -84,6 +104,10 @@ func main() {
 		log.Fatal(err)
 	}
 
+	if mode == "prompt" {
+		promptTest(ctx, dev, k, flag.Arg(1), arg(2, 256), arg(3, 4))
+		return
+	}
 	if mode == "handoff" {
 		handoff(ctx, dev, k, flag.Arg(1), flag.Arg(2), arg(3, 64), arg(4, 256))
 		return
@@ -1332,4 +1356,403 @@ func stress(ctx context.Context, dev *bonsaiai.Device, exportDir, textPath strin
 		}
 	}
 	fmt.Printf("%d steps, %d failed, %.1f ms each\n", steps, bad, time.Since(t0).Seconds()*1000/float64(max(1, steps)))
+}
+
+// dqTest: products on the prefill overlay against the host (FastFlowLM's FLM_Xclbin/Qwen4/
+// prefill_overlay, driven by flmdec.Prefill): dense Q8_0 rounds packed as the decode overlay's,
+// and an expert's Q4_K tables in bonsaiai's layout.
+func dqTest(ctx context.Context, dev *bonsaiai.Device, rows int) {
+	kr, err := dev.Kernel()
+	if err != nil {
+		log.Fatal(err)
+	}
+	prog, err := kr.Load(ctx, bonsaiai.ProgramSource{Xclbin: overlay.Qwen4Prefill})
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer prog.Close()
+	names := prog.Kernels()
+	k, err := prog.Kernel(names[0])
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Printf("kernel %s, args %v\n", names[0], k.Args())
+	pf, err := flmdec.NewPrefill(dev, k, 64<<20)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer pf.Close()
+	rng := rand.New(rand.NewPCG(1, 2))
+	bf := func(v float32) float32 { return roundBF16(v) }
+	putX := func(x []float32, T, covered, K, din int) { // rows of K, each padded to din, zeros past T
+		b := pf.A.Bytes()
+		clear(b[:covered*din*2])
+		for t := 0; t < T; t++ {
+			for j := 0; j < K; j++ {
+				binary.LittleEndian.PutUint16(b[2*(t*din+j):], bf16bits(x[t*K+j]))
+			}
+		}
+		flmdec.Flush(pf.A, covered*din*2)
+	}
+	rel := func(got, want []float32) float64 {
+		var e, s float64
+		for i := range want {
+			d := float64(got[i] - want[i])
+			e += d * d
+			s += float64(want[i]) * float64(want[i])
+		}
+		return math.Sqrt(e / s)
+	}
+	covered := flmdec.DQRows(rows)
+	dense := func(name string, N, K, force int, glu bool, ds float32) {
+		r, err := flmdec.Plan(N, K, 0, force, true)
+		if err != nil {
+			log.Fatal(err)
+		}
+		w := make([]float32, N*K)
+		for i := range w {
+			w[i] = float32(rng.NormFloat64()) * 0.02
+		}
+		wb, err := dev.AllocBuffer(r.Bytes() + flmdec.PkSlack)
+		if err != nil {
+			log.Fatal(err)
+		}
+		defer wb.Close()
+		part := flmdec.Part{Q: flmdec.QuantizeQ8(w, N, K), N: N, DS: ds}
+		if err := r.Pack(wb.Bytes(), part); err != nil {
+			log.Fatal(err)
+		}
+		wb.SyncToDevice(0, wb.Size())
+		x := make([]float32, rows*K)
+		for i := range x {
+			x[i] = bf(float32(rng.NormFloat64()))
+		}
+		din := (K + 511) / 512 * 512
+		putX(x, rows, covered, K, din)
+		act, cols := flmdec.ActNone, N
+		if glu {
+			act, cols = flmdec.ActGLU, N/2
+		}
+		dq := r.DQ(0)
+		passCols := 512
+		if glu {
+			passCols = 256
+		}
+		groups := (N/16 + 3) / 4
+		if glu {
+			groups = N / 16 / 4
+		}
+		pitch := (groups + 7) / 8 * passCols
+		dt := time.Hour
+		for it := 0; it < 12; it++ {
+			t0 := time.Now()
+			if err := pf.RunDense(ctx, pf.B, pf.A, wb, dq, uint32(rows), uint32(pitch), uint32(din), act); err != nil {
+				log.Fatalf("%s: %v", name, err)
+			}
+			d := time.Since(t0)
+			if os.Getenv("DQ_TIMES") != "" {
+				fmt.Printf(" %.1f", d.Seconds()*1000)
+			}
+			dt = min(dt, d)
+		}
+		if os.Getenv("DQ_TIMES") != "" {
+			fmt.Println()
+		}
+		y := flmdec.Read(pf.B, covered*pitch*2)
+		var worst float64
+		for t := 0; t < rows; t++ {
+			ref := r.CPU(wb.Bytes(), x[t*K:(t+1)*K])
+			want := ref
+			if glu {
+				want = make([]float32, cols)
+				for i := range want {
+					g := ref[i]
+					want[i] = g / (1 + float32(math.Exp(float64(-g)))) * ref[cols+i]
+				}
+			}
+			got := make([]float32, cols)
+			for i := range got {
+				got[i] = math.Float32frombits(uint32(binary.LittleEndian.Uint16(y[2*(t*pitch+i):])) << 16)
+			}
+			worst = max(worst, rel(got, want))
+		}
+		fmt.Printf("%-28s %4d rows: %.2f ms, worst row's rel diff from the host's of the same units %.4f\n", name, rows, dt.Seconds()*1000, worst)
+	}
+	dense("out Q8 4096 -> 2048", 2048, 4096, 0, false, 0)
+	dense("mHC down Q8 8192 -> 256", 256, 8192, 0, false, 0.25)
+	dense("mHC up Q8 256 -> 8192", 8192, 256, 0, false, 0)
+	dense("shexp gate|up GLU 2048 -> 512", 1024, 2048, 0, true, 0)
+	dense("shexp down Q8 512 -> 2048", 2048, 512, 0, false, 0)
+	dense("in_proj GDN 2048 -> 12352", 12352, 2048, 4, false, 0)
+	dense("in_proj attn 2048 -> 9856", 9856, 2048, 4, false, 0)
+	dense("LM head 2048 -> 4096 rows", 4096, 2048, 0, false, 0)
+}
+
+func bf16bits(f float32) uint16 {
+	u := math.Float32bits(f)
+	u += 0x7FFF + (u>>16)&1
+	return uint16(u >> 16)
+}
+
+// promptTest: the checkpoint's first tokens of a text as one pass on the prefill overlay
+// (flmdec.Model.PromptAt) against the same tokens a decode step at a time, both on the model's own
+// state: the logits after the last, and the next steps' after either.
+func promptTest(ctx context.Context, dev *bonsaiai.Device, k *bonsaiai.Kernel, path string, T, more int) {
+	kr, err := dev.Kernel()
+	if err != nil {
+		log.Fatal(err)
+	}
+	prog, err := kr.Load(ctx, bonsaiai.ProgramSource{Xclbin: overlay.Qwen4Prefill})
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer prog.Close()
+	pk, err := prog.Kernel(prog.Kernels()[0])
+	if err != nil {
+		log.Fatal(err)
+	}
+	m, err := flmdec.LoadWith(ctx, dev, k, *ckpt, flmdec.Options{NGram: *ngramPath, Cache: *cacheDir, Prefill: pk, PrefillRows: max(T, 64)})
+	if err != nil {
+		log.Fatal(err)
+	}
+	tok, err := tokenizer.Load(*ckpt + "/tokenizer.json")
+	if err != nil {
+		log.Fatal(err)
+	}
+	text, err := os.ReadFile(path)
+	if err != nil {
+		log.Fatal(err)
+	}
+	ids := tok.Encode(string(text))
+	cos := func(a, b []float32) float64 {
+		var ab, aa, bb float64
+		for i := range a {
+			ab += float64(a[i]) * float64(b[i])
+			aa += float64(a[i]) * float64(a[i])
+			bb += float64(b[i]) * float64(b[i])
+		}
+		return ab / math.Sqrt(aa*bb)
+	}
+	var steps [][]float32
+	t0 := time.Now()
+	for i := 0; i < T+more; i++ {
+		lg, err := m.Step(ctx, ids[i])
+		if err != nil {
+			log.Fatal(err)
+		}
+		if i >= T-1 {
+			steps = append(steps, lg)
+		}
+	}
+	fmt.Printf("%d decode steps: %.1f ms each\n", T+more, time.Since(t0).Seconds()*1000/float64(T+more))
+	var best time.Duration
+	var lg []float32
+	for it := 0; it < 3; it++ {
+		m.Reset()
+		t0 = time.Now()
+		if lg, err = m.PromptAt(ctx, ids[:T], 0); err != nil {
+			log.Fatal(err)
+		}
+		if d := time.Since(t0); it == 0 || d < best {
+			best = d
+		}
+	}
+	fmt.Printf("a pass of %d tokens: %.0f ms (%.0f tokens/s); logits after it against the steps': cosine %.4f, argmax %d / %d\n", T,
+		best.Seconds()*1000, float64(T)/best.Seconds(), cos(lg, steps[0]), argmaxOf(lg), argmaxOf(steps[0]))
+	nll := func(lg []float32, want int32) float64 {
+		mx := lg[0]
+		for _, v := range lg {
+			mx = max(mx, v)
+		}
+		var s float64
+		for _, v := range lg {
+			s += math.Exp(float64(v - mx))
+		}
+		return math.Log(s) + float64(mx) - float64(lg[want])
+	}
+	na, nb, agree := nll(steps[0], ids[T]), nll(lg, ids[T]), 0
+	for i := 0; i < more; i++ {
+		lg, err := m.StepAt(ctx, ids[T+i], T+i)
+		if err != nil {
+			log.Fatal(err)
+		}
+		if i < 4 {
+			fmt.Printf("  step %d after the pass: cosine %.4f, argmax %d / %d\n", i, cos(lg, steps[1+i]), argmaxOf(lg), argmaxOf(steps[1+i]))
+		}
+		if argmaxOf(lg) == argmaxOf(steps[1+i]) {
+			agree++
+		}
+		if i+1 < more {
+			na += nll(steps[1+i], ids[T+i+1])
+			nb += nll(lg, ids[T+i+1])
+		}
+	}
+	fmt.Printf("the %d tokens after: perplexity %.3f after the steps, %.3f after the pass; argmax agree %d of %d\n", more,
+		math.Exp(na/float64(more)), math.Exp(nb/float64(more)), agree, more)
+	if pr := m.Prof; len(pr.Parts) > 0 {
+		type kv struct {
+			k string
+			v time.Duration
+		}
+		var parts []kv
+		for k, v := range pr.Parts {
+			if strings.Contains(k, "prompt") {
+				parts = append(parts, kv{k, v})
+			}
+		}
+		sort.Slice(parts, func(i, j int) bool { return parts[i].v > parts[j].v })
+		for _, p := range parts {
+			fmt.Printf("  %-34s %7.1f ms a pass\n", p.k, p.v.Seconds()*1000/3)
+		}
+	}
+}
+
+// pair: an export's prompt of P tokens and n decode steps by IRON alone (its prompt and decode
+// versions) against the same on FastFlowLM's overlays (the prefill overlay's passes, the decode
+// overlay's steps: iron.Model.OpenFLM), each on its own model: the logits after the prompt and
+// after each step, and the prompts' times.
+func pair(ctx context.Context, dev *bonsaiai.Device, exportDir, textPath string, P, n int) {
+	tok, err := tokenizer.Load(exportDir + "/tokenizer.json")
+	if err != nil {
+		log.Fatal(err)
+	}
+	text, err := os.ReadFile(textPath)
+	if err != nil {
+		log.Fatal(err)
+	}
+	ids := tok.Encode(string(text))
+	run := func(flm bool) ([][]float32, time.Duration) {
+		im, err := iron.Open(ctx, dev, exportDir, nil)
+		if err != nil {
+			log.Fatal(err)
+		}
+		defer im.Close()
+		if err := chat.OpenIronContextRows(im, exportDir); err != nil {
+			log.Fatal(err)
+		}
+		if flm {
+			if ok, err := im.OpenFLM(ctx); err != nil || !ok {
+				log.Fatalf("FastFlowLM's overlays: %v (%v)", err, ok)
+			}
+		}
+		var best time.Duration
+		var lg []float32
+		if f := os.Getenv("FLMDEC_CPUPROF"); f != "" && flm {
+			fh, err := os.Create(f)
+			if err != nil {
+				log.Fatal(err)
+			}
+			pprof.StartCPUProfile(fh)
+			defer pprof.StopCPUProfile()
+		}
+		for it := 0; it < 3; it++ {
+			t0 := time.Now()
+			if lg, err = im.Prompt(ctx, ids[:P], 0); err != nil {
+				log.Fatal(err)
+			}
+			if d := time.Since(t0); it == 0 || d < best {
+				best = d
+			}
+		}
+		pprof.StopCPUProfile()
+		out := [][]float32{lg}
+		for i := 0; i < n; i++ {
+			if lg, err = im.Step(ctx, ids[P+i], P+i); err != nil {
+				log.Fatal(err)
+			}
+			out = append(out, lg)
+		}
+		if pr := im.FLMProf(); len(pr.Parts) > 0 {
+			type kv struct {
+				k string
+				v time.Duration
+			}
+			var parts []kv
+			var npu, host time.Duration
+			for k, v := range pr.Parts {
+				if strings.Contains(k, "prompt") {
+					parts = append(parts, kv{k, v})
+					if strings.HasPrefix(k, "npu ") {
+						npu += v
+					} else {
+						host += v
+					}
+				}
+			}
+			sort.Slice(parts, func(i, j int) bool { return parts[i].v > parts[j].v })
+			fmt.Printf("a prompt of %d tokens on the prefill overlay: the NPU's runs %.0f ms, the host's parts %.0f ms\n", P,
+				npu.Seconds()*1000/3, host.Seconds()*1000/3)
+			for _, p := range parts {
+				fmt.Printf("  %-36s %7.1f ms\n", p.k, p.v.Seconds()*1000/3)
+			}
+		}
+		return out, best
+	}
+	a, ta := run(false)
+	b, tb := run(true)
+	fmt.Printf("prompt of %d tokens: iron %.0f ms (%.0f tokens/s), FastFlowLM's overlays %.0f ms (%.0f tokens/s)\n", P,
+		ta.Seconds()*1000, float64(P)/ta.Seconds(), tb.Seconds()*1000, float64(P)/tb.Seconds())
+	agree := 0
+	for i := range a {
+		var ab, aa, bb float64
+		for j := range a[i] {
+			ab += float64(a[i][j]) * float64(b[i][j])
+			aa += float64(a[i][j]) * float64(a[i][j])
+			bb += float64(b[i][j]) * float64(b[i][j])
+		}
+		if argmaxOf(a[i]) == argmaxOf(b[i]) {
+			agree++
+		}
+		if i < 4 {
+			fmt.Printf("  logits %d (0: after the prompt): cosine %.4f, argmax %d / %d\n", i, ab/math.Sqrt(aa*bb), argmaxOf(a[i]), argmaxOf(b[i]))
+		}
+	}
+	fmt.Printf("argmax agree %d of %d\n", agree, len(a))
+}
+
+// rewind: a prompt of P tokens on FastFlowLM's overlays in passes over the chunks' boundaries, then
+// the tokens from each boundary run again from the state's slot written there within the pass: the
+// logits after the last token the same either way.
+func rewind(ctx context.Context, dev *bonsaiai.Device, exportDir, textPath string, P int) {
+	tok, err := tokenizer.Load(exportDir + "/tokenizer.json")
+	if err != nil {
+		log.Fatal(err)
+	}
+	text, err := os.ReadFile(textPath)
+	if err != nil {
+		log.Fatal(err)
+	}
+	ids := tok.Encode(string(text))
+	im, err := iron.Open(ctx, dev, exportDir, nil)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer im.Close()
+	if err := chat.OpenIronContextRows(im, exportDir); err != nil {
+		log.Fatal(err)
+	}
+	if ok, err := im.OpenFLM(ctx); err != nil || !ok {
+		log.Fatalf("FastFlowLM's overlays: %v (%v)", err, ok)
+	}
+	t0 := time.Now()
+	lg, err := im.Prompt(ctx, ids[:P], 0)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Printf("prompt of %d tokens: %.0f ms (%.0f tokens/s), argmax %d\n", P, time.Since(t0).Seconds()*1000, float64(P)/time.Since(t0).Seconds(), argmaxOf(lg))
+	for b := (P - 1) / 256 * 256; b > 0 && b >= P-4*256; b -= 256 {
+		t0 = time.Now()
+		lg2, err := im.Prompt(ctx, ids[b:P], b)
+		if err != nil {
+			fmt.Printf("  from %d: %v\n", b, err)
+			continue
+		}
+		var ab, aa, bb float64
+		for j := range lg {
+			ab += float64(lg[j]) * float64(lg2[j])
+			aa += float64(lg[j]) * float64(lg[j])
+			bb += float64(lg2[j]) * float64(lg2[j])
+		}
+		fmt.Printf("  again from %d (%d tokens, %.0f ms): cosine %.5f, argmax %d\n", b, P-b, time.Since(t0).Seconds()*1000, ab/math.Sqrt(aa*bb), argmaxOf(lg2))
+	}
 }

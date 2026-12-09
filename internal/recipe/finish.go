@@ -28,8 +28,9 @@ type Step struct {
 // StepVersions are the versions of what each kind of step makes: a model's finish stands for
 // its steps and their versions (Fingerprint), so that a step that comes to make other files
 // asks for the exports' new versions as a changed recipe does. tokenizer: the binary tokenizer
-// file's layout (tokenizer's tokbinVersion; the tokenizer package's test checks they agree).
-var StepVersions = map[string]int{"tokenizer": 1, "remove": 1, "flm": 1}
+// file's layout (tokenizer's tokbinVersion; the tokenizer package's test checks they agree). flm:
+// flmdec.ExportVersion.
+var StepVersions = map[string]int{"tokenizer": 1, "remove": 1, "flm": 2}
 
 // Kind is the step's kind (its field's name in the recipe).
 func (s Step) Kind() string {

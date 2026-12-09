@@ -16,3 +16,17 @@ var Qwen4Decode []byte
 //
 //go:embed LICENSE
 var License string
+
+// Qwen4Prefill is FastFlowLM's Qwen4 prefill overlay (FLM_Xclbin/Qwen4/prefill_overlay, built as it
+// is by tools/amd/flm/build.sh): a base xclbin of the cores' programs alone.
+//
+//go:embed qwen4-prefill.xclbin
+var Qwen4Prefill []byte
+
+// Qwen4PrefillSwitch is the instruction sequence of the prefill overlay's op switch (FastFlowLM's
+// gen_switch on its generated host/op_configs.hpp: the routes, BDs, locks and chain starts of the
+// dequantizing product), as tools/amd/flm/prefill-gold.cpp writes it: the header's 4 words, then the
+// commands.
+//
+//go:embed qwen4-prefill-switch.bin
+var Qwen4PrefillSwitch []byte

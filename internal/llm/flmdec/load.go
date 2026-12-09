@@ -166,7 +166,9 @@ func NewLayout(c *qwen4.Config) (*Layout, error) {
 	l.GDNBytes = off + PkSlack
 	off = inOff
 	// q (each head's q then its gate) | k | v | the indexer's queries | its key
-	l.InA = next(2*c.NumHeads*c.HeadDim+2*c.NumKVHeads*c.HeadDim+(c.IndexerHeads+1)*c.IndexerHeadDim, D, 0, true)
+	// 4 units a group, as InG's: the prefill overlay's shim DMA streams a group's units as equally
+	// spaced runs, which the 5 the plan would take are not
+	l.InA = next(2*c.NumHeads*c.HeadDim+2*c.NumKVHeads*c.HeadDim+(c.IndexerHeads+1)*c.IndexerHeadDim, D, 4, true)
 	l.AttnBytes = off + PkSlack
 	off = 0
 	l.Head = [2]*Round{next(R, ND, 0, false), next(ND, R, 0, false)}

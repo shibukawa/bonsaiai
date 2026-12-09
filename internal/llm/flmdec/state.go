@@ -29,6 +29,22 @@ type State interface {
 	Reset()
 }
 
+// ChunkState is State for a prompt's pass of T tokens at once (Model.PromptAt): the same parts,
+// a row a token, in order.
+type ChunkState interface {
+	State
+	// NGramRows is NGram of the T tokens from pos (dst T rows of PLEEmbedDim).
+	NGramRows(dst []float32, tokens []int32, pos int) error
+	// PLEPrev gives the n-gram block's convolution's rows before pos (T0 rows of N D, the oldest
+	// first; T0 = (K - 1) dilation) and keeps those the tokens after the pass read: rows is the
+	// pass's (T rows of N D).
+	PLEPrev(rows []float32, T, pos int) ([]float32, error)
+	// LinearChunk is Linear of T rows (y T rows of the projection's row): T rows of the output.
+	LinearChunk(i int, y []float32, T, pos int) ([]float32, error)
+	// AttendChunk is Attend of T rows, each over the positions up to its own.
+	AttendChunk(i int, q, k, v, iq, ik []float32, T, pos int) ([]float32, error)
+}
+
 // ownState is State on the host for the overlay alone: the n-gram context, the convolution's
 // rows, the recurrences, dense attention over every position (the indexer's budget is not
 // reached: its queries and keys are not read).
@@ -102,4 +118,61 @@ func (s *ownState) Reset() {
 		a.keys, a.vals = a.keys[:0], a.vals[:0]
 	}
 	s.m.ngCtx = s.m.ngram.NGram.NewContext()
+}
+
+func (s *ownState) NGramRows(dst []float32, tokens []int32, pos int) error {
+	P := len(dst) / len(tokens)
+	for t, tok := range tokens {
+		if err := s.NGram(dst[t*P:(t+1)*P], tok, pos+t); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *ownState) PLEPrev(rows []float32, T, pos int) ([]float32, error) {
+	c := s.m.C
+	T0 := (c.PLEConvKernel - 1) * c.NGramSize
+	ND := len(rows) / T
+	if pos == 0 {
+		s.ple = s.ple[:0]
+	}
+	prev := make([]float32, T0*ND)
+	for i, r := range s.ple[max(0, len(s.ple)-T0):] {
+		copy(prev[(T0-min(T0, len(s.ple))+i)*ND:], r)
+	}
+	for t := 0; t < T; t++ {
+		s.ple = append(s.ple, append([]float32(nil), rows[t*ND:(t+1)*ND]...))
+	}
+	if len(s.ple) > T0+1 {
+		s.ple = s.ple[len(s.ple)-T0-1:]
+	}
+	return prev, nil
+}
+
+func (s *ownState) LinearChunk(i int, y []float32, T, pos int) ([]float32, error) {
+	n := len(y) / T
+	var out []float32
+	for t := 0; t < T; t++ {
+		o, err := s.Linear(i, y[t*n:(t+1)*n], pos+t)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, o...)
+	}
+	return out, nil
+}
+
+func (s *ownState) AttendChunk(i int, q, k, v, iq, ik []float32, T, pos int) ([]float32, error) {
+	nq, nk, niq, nik := len(q)/T, len(k)/T, len(iq)/T, len(ik)/T
+	var out []float32
+	for t := 0; t < T; t++ {
+		o, err := s.Attend(i, q[t*nq:(t+1)*nq], append([]float32(nil), k[t*nk:(t+1)*nk]...), append([]float32(nil), v[t*nk:(t+1)*nk]...),
+			iq[t*niq:(t+1)*niq], ik[t*nik:(t+1)*nik], pos+t)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, o...)
+	}
+	return out, nil
 }

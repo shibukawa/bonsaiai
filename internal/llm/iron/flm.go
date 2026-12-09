@@ -6,7 +6,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"unsafe"
 
 	"github.com/shibukawa/bonsaiai"
@@ -303,6 +306,9 @@ func (m *Model) OpenFLM(ctx context.Context) (bool, error) {
 	if _, err := os.Stat(filepath.Join(dir, "config.json")); err != nil || devenv.IsOff("iron.flm") {
 		return false, nil // none, or BONSAIAI_DEV=iron.flm=0: the export's decode version
 	}
+	if err := flmdec.CheckExport(dir); err != nil {
+		return false, err
+	}
 	cfg, err := flmdec.ReadConfig(dir)
 	if err != nil {
 		return false, err
@@ -328,7 +334,28 @@ func (m *Model) OpenFLM(ctx context.Context) (bool, error) {
 		prog.Close()
 		return false, err
 	}
-	fm, err := flmdec.LoadWith(ctx, m.dev, k, dir, flmdec.Options{Cache: dir, Experts: m.expertTables})
+	// the prompt's passes on the prefill overlay (BONSAIAI_DEV=iron.flm.prompt=0: the export's
+	// prompt version)
+	var pk *bonsaiai.Kernel
+	if !devenv.IsOff("iron.flm.prompt") {
+		pp, err := kr.Load(ctx, bonsaiai.ProgramSource{Xclbin: overlay.Qwen4Prefill})
+		if err != nil {
+			prog.Close()
+			return false, fmt.Errorf("iron: FastFlowLM's prefill overlay: %w", err)
+		}
+		m.flmPre = pp
+		if pk, err = pp.Kernel(pp.Kernels()[0]); err != nil {
+			prog.Close()
+			return false, err
+		}
+	}
+	// a pass of up to 4 chunks: an expert's rows are padded to 64 a job, which a longer pass
+	// fills (256 tokens give an expert 8 rows on average); BONSAIAI_DEV=iron.flm.rows=N
+	rows := 4 * m.Manifest.Config.PrefillChunk
+	if n, err := strconv.Atoi(devenv.Value("iron.flm.rows")); err == nil && n > 0 {
+		rows = n
+	}
+	fm, err := flmdec.LoadWith(ctx, m.dev, k, dir, flmdec.Options{Cache: dir, Experts: m.expertTables, Prefill: pk, PrefillRows: rows})
 	if err != nil {
 		prog.Close()
 		return false, err
@@ -363,9 +390,11 @@ func (m *Model) closeFLM() error {
 		errs = append(errs, m.flm.fm.Close())
 		m.flm = nil
 	}
-	if m.flmProg != nil {
-		errs = append(errs, m.flmProg.Close())
-		m.flmProg = nil
+	for _, p := range []**bonsaiai.Program{&m.flmProg, &m.flmPre} {
+		if *p != nil {
+			errs = append(errs, (*p).Close())
+			*p = nil
+		}
 	}
 	return errors.Join(errs...)
 }
@@ -403,3 +432,222 @@ func (m *Model) flmToDevice() error {
 	}
 	return m.flm.toDevice()
 }
+
+// The prompt's passes on FastFlowLM's prefill overlay (flmdec.Model.PromptAt): the state's parts of
+// a pass of T tokens, a call's rows as a prompt chunk's (the slots a chunk reads and writes, the
+// qsa stores' rows of a call).
+
+func (s *flmState) NGramRows(dst []float32, tokens []int32, pos int) error {
+	m := s.m
+	t := m.ctxRows
+	if pos > m.known && m.History != nil {
+		if h := m.History(); len(h) >= pos {
+			copy(m.history[:pos], h[:pos])
+			m.known = pos
+		}
+	}
+	if pos > m.known {
+		return fmt.Errorf("iron: the tokens before position %d are not known (History), which its n-gram rows read", pos)
+	}
+	if pos+len(tokens) > len(m.history) {
+		return fmt.Errorf("iron: position %d past the context of %d", pos+len(tokens), len(m.history))
+	}
+	copy(m.history[pos:], tokens)
+	m.known = pos + len(tokens)
+	P := len(dst) / len(tokens)
+	var bad atomic.Bool
+	var wg sync.WaitGroup
+	for i := range tokens {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			p := pos + i
+			if row := t.rows.Row(dst[i*P:i*P], m.history[max(0, p+1-contextBack):p+1]); len(row) != P {
+				bad.Store(true)
+			}
+		}(i)
+	}
+	wg.Wait()
+	if bad.Load() {
+		return fmt.Errorf("iron: an n-gram row not of %d values", P)
+	}
+	return nil
+}
+
+func (s *flmState) PLEPrev(rows []float32, T, pos int) ([]float32, error) {
+	ck := s.ple
+	in, _, err := s.slot(ck, stateSlot(*ck, pos), true)
+	if err != nil {
+		return nil, err
+	}
+	ND := len(rows) / T
+	if len(in)%(2*ND) != 0 {
+		return nil, fmt.Errorf("iron: %s's slot of %d bytes is not rows of %d", ck.Buffer, len(in), ND)
+	}
+	T0 := len(in) / (2 * ND)
+	prev := make([]float32, T0*ND)
+	vecops.BF16ToF32(prev, in)
+	// at each chunk's end within the pass, the slot of the T0 rows ending there
+	for _, end := range s.bounds(pos, T) {
+		out, off, err := s.slot(ck, stateSlot(*ck, pos+end), false)
+		if err != nil {
+			return nil, err
+		}
+		for r := 0; r < T0; r++ {
+			t := end - T0 + r
+			src := rows
+			if t < 0 {
+				src, t = prev, T0+t
+			}
+			flmdec.PackBF16(u16view(out[2*r*ND:], ND), src[t*ND:(t+1)*ND])
+		}
+		if err := s.sync(ck, off, len(out)); err != nil {
+			return nil, err
+		}
+	}
+	return prev, nil
+}
+
+func (s *flmState) LinearChunk(i int, y []float32, T, pos int) ([]float32, error) {
+	l, ok := s.gdn[i]
+	if !ok {
+		return nil, fmt.Errorf("iron: layer %d is no Gated DeltaNet layer of the export", i)
+	}
+	g := l.g
+	H, dv := g.Heads, g.ValueDim
+	nqkv := 2*g.KeyHeads*g.KeyDim + H*dv
+	n := len(y) / T
+	np := len(l.order)
+	p := make([]byte, 2*T*np)
+	z := make([]byte, 2*T*H*dv)
+	var wg sync.WaitGroup
+	rowsPer := (T + 15) / 16
+	for t0 := 0; t0 < T; t0 += rowsPer {
+		wg.Add(1)
+		go func(t0, t1 int) {
+			defer wg.Done()
+			row := make([]float32, np) // the projection's row in the columns' order (the padding 0)
+			for t := t0; t < t1; t++ {
+				yt := y[t*n : (t+1)*n]
+				for r, src := range l.order {
+					if src >= 0 {
+						row[r] = yt[src]
+					}
+				}
+				flmdec.PackBF16(u16view(p[2*t*np:], np), row)
+				flmdec.PackBF16(u16view(z[2*t*H*dv:], H*dv), yt[nqkv:nqkv+H*dv])
+			}
+		}(t0, min(T, t0+rowsPer))
+	}
+	wg.Wait()
+	f := func(b []byte) []float32 { return unsafe.Slice((*float32)(unsafe.Pointer(&b[0])), len(b)/4) }
+	yb := make([]byte, 2*T*H*dv)
+	// the pass's parts by chunk in turn, each from the slot it reads into the one its chunk
+	// writes; within a part a column a goroutine, the rows in turn: its part of the state (4
+	// heads, 280 KB) stays in the core's cache through them
+	t0 := 0
+	for _, t1 := range s.bounds(pos, T) {
+		rs, ws := stateSlot(*l.ck, pos+t0), stateSlot(*l.ck, pos+t1)
+		in, _, err := s.slot(l.ck, rs, l.fresh != rs && !l.dirty[rs])
+		if err != nil {
+			return nil, err
+		}
+		out, _, err := s.slot(l.ck, ws, false)
+		if err != nil {
+			return nil, err
+		}
+		for col := 0; col < g.Columns; col++ {
+			wg.Add(1)
+			go func(col int) {
+				defer wg.Done()
+				g.columnRows(col, t1-t0, p[2*t0*np:], z[2*t0*H*dv:], l.taps, f(in), f(out), yb[2*t0*H*dv:])
+			}(col)
+		}
+		wg.Wait()
+		l.fresh, l.dirty[ws] = ws, true
+		t0 = t1
+	}
+	o := make([]float32, T*H*dv)
+	vecops.BF16ToF32(o, yb)
+	return o, nil
+}
+
+func (s *flmState) AttendChunk(i int, q, k, v, iq, ik []float32, T, pos int) ([]float32, error) {
+	h, ok := s.qsa[i]
+	if !ok {
+		return nil, fmt.Errorf("iron: layer %d is no attention layer of the export", i)
+	}
+	b16 := func(x []float32) []byte {
+		b := make([]byte, 2*len(x))
+		flmdec.PackBF16(u16view(b, len(x)), x)
+		return b
+	}
+	qs := h.QSA
+	o := make([]byte, 2*T*qs.Heads*qs.HeadDim)
+	m := s.m
+	st := m.qsaLayer(i, qs)
+	c := &qsaCall{start: pos, n: T, q: b16(q), iq: b16(iq), k: b16(k), v: b16(v), ik: b16(ik), o: o, scratch: &m.qsaScratch}
+	if err := qs.run(st, c); err != nil {
+		return nil, fmt.Errorf("iron: attention of layer %d: %w", i, err)
+	}
+	out := make([]float32, T*qs.Heads*qs.HeadDim)
+	vecops.BF16ToF32(out, o)
+	return out, nil
+}
+
+// flmPrompt is a pass of a prompt on the prefill overlay: ids from start, over the chunks'
+// boundaries (the states' slots at them written within the pass: bounds).
+func (m *Model) flmPrompt(ctx context.Context, ids []int32, start int) ([]float32, error) {
+	if m.released {
+		return nil, errReleased
+	}
+	if err := m.flushVerify(); err != nil {
+		return nil, err
+	}
+	if err := m.ringCheck(start); err != nil {
+		return nil, err
+	}
+	bounds := m.flm.bounds(start, len(ids))
+	if m.ChunkStart != nil {
+		for i, b := range bounds {
+			from := start
+			if i > 0 {
+				from = start + bounds[i-1]
+			}
+			if err := m.ChunkStart(from, start+b-from); err != nil {
+				return nil, err
+			}
+		}
+	}
+	lg, err := m.flm.fm.PromptAt(ctx, ids, start)
+	if err != nil {
+		return nil, err
+	}
+	from := start
+	for _, b := range bounds {
+		if m.ChunkDone != nil {
+			if err := m.ChunkDone(from, start+b-from); err != nil {
+				return nil, err
+			}
+		}
+		m.ringWrote(start + b - 1)
+		from = start + b
+	}
+	return lg, nil
+}
+
+// bounds is the ends (rows of the pass, ascending, the last T) of the parts of a pass of T rows
+// from pos that each lie in one chunk: a state's slot is written at each.
+func (s *flmState) bounds(pos, T int) []int {
+	C := s.ple.Chunk
+	var out []int
+	for t := 0; t < T; {
+		t = min(T, t+C-(pos+t)%C)
+		out = append(out, t)
+	}
+	return out
+}
+
+// u16view is b's first n bf16 values in place (b a byte slice of a Go allocation or a device
+// buffer: aligned for them).
+func u16view(b []byte, n int) []uint16 { return unsafe.Slice((*uint16)(unsafe.Pointer(&b[0])), n) }

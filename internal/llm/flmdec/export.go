@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 
 	"github.com/shibukawa/bonsaiai/internal/llm/qwen4"
 	"github.com/shibukawa/bonsaiai/internal/safetensors"
@@ -17,6 +19,23 @@ const ExportDir = "flm"
 
 // hostFile is the export's file of the tensors the host parts read (WriteExport).
 const hostFile = "host.safetensors"
+
+// ExportVersion is the layout of WriteExport's files, in the directory's file "version": 2 since
+// the attention layers' projection is planned 4 units a group (NewLayout: the prefill overlay's
+// shim DMA streams no other), which moved its units in the layers' buffers.
+const ExportVersion = 2
+
+// CheckExport says whether dir holds WriteExport's files of this layout.
+func CheckExport(dir string) error {
+	b, err := os.ReadFile(filepath.Join(dir, "version"))
+	if err != nil {
+		return fmt.Errorf("flmdec: %s holds the overlay's files of a layout before version %d (no version file): made again by the export's finish", dir, ExportVersion)
+	}
+	if v := strings.TrimSpace(string(b)); v != strconv.Itoa(ExportVersion) {
+		return fmt.Errorf("flmdec: %s holds the overlay's files of layout %s, not %d", dir, v, ExportVersion)
+	}
+	return nil
+}
 
 // WriteExport writes into dir what a decode step on the overlay reads that the IRON export of
 // the same release does not hold: each layer's buffer (layerNN.bin), the final mixer's and the LM
@@ -96,7 +115,10 @@ func WriteExport(dir, release string) error {
 	if err != nil {
 		return err
 	}
-	return writeFile(filepath.Join(dir, "config.json"), cfg)
+	if err := writeFile(filepath.Join(dir, "config.json"), cfg); err != nil {
+		return err
+	}
+	return writeFile(filepath.Join(dir, "version"), []byte(strconv.Itoa(ExportVersion)+"\n"))
 }
 
 // hostTensors are the names (after the config's prefix) of the tensors the host parts read

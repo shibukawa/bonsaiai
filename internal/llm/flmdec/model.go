@@ -49,12 +49,19 @@ type Model struct {
 	// ownExperts: the experts' tables are the model's own buffers (not Options.Experts')
 	ownExperts bool
 	xn, gate   []float32 // mix's streams normed and their gates, kept between calls
+	// pre runs a prompt's passes on the prefill overlay (Options.Prefill; PromptAt), of at most
+	// preRows tokens
+	pre     *Prefill
+	preRows int
+	pxn     []float32 // a pass's streams normed and their gates (mixRows), kept between layers
+	pgate   []float32
 }
 
 type layer struct {
 	linear            bool
 	buf, gu, dn       *bonsaiai.Buffer
-	guOff, dnOff      int // the tables' offsets in gu and dn (Options.Experts)
+	guOff, dnOff      int       // the tables' offsets in gu and dn (Options.Experts)
+	router            []float32 // experts rows of hidden values: a prompt's pass routes on the host
 	addr, guA, dnA    uint64
 	attnNorm, mlpNorm []float32   // 1 + w, N D
 	attnInj, mlpInj   [][]float32 // N rows of N D, over N
@@ -108,7 +115,11 @@ type Options struct {
 	// buffers holding the gate | up's and the down's (GUUnit's and the down's units, every
 	// expert's), and their offsets there (an IRON export's q4kf tables)
 	Experts func(i int) (gu, dn *bonsaiai.Buffer, guOff, dnOff int, err error)
-	Log     func(string, ...any)
+	// Prefill, where not nil, is the prefill overlay's kernel (overlay.Qwen4Prefill): prompts run
+	// in passes of up to PrefillRows tokens on it (PromptAt; 0: promptRows)
+	Prefill     *bonsaiai.Kernel
+	PrefillRows int
+	Log         func(string, ...any)
 }
 
 // LoadWith is Load with the Options.
@@ -267,6 +278,23 @@ func LoadWith(ctx context.Context, dev *bonsaiai.Device, k *bonsaiai.Kernel, dir
 	xdna.FlushCPU(io[IoUHDR : IoUHDR+Unit])
 	xdna.FlushCPU(io[IoVY : IoVY+Unit])
 	m.res = make([]float32, N*D)
+	if o.Prefill != nil {
+		m.preRows = o.PrefillRows
+		if m.preRows <= 0 {
+			m.preRows = promptRows
+		}
+		// A and B hold a pass's widest rows (the streams) and a layer's experts' rows: each
+		// expert's own padded to what a job computes (under 64 more, 192 for one of over 320)
+		T := m.preRows
+		rows := Top*T + 64*min(c.NumExperts, Top*T) + 128*(Top*T/321+1)
+		bytes := max(2*DQRows(T)*max(N*D, l.InG.N+512), 2*rows*D)
+		if m.pre, err = NewPrefill(dev, o.Prefill, bytes); err != nil {
+			return nil, err
+		}
+		for _, ly := range m.layers {
+			ly.router = routerOf(ly.buf.Bytes(), l.RouterOff, c.NumExperts, D)
+		}
+	}
 	return m, nil
 }
 
@@ -374,6 +402,7 @@ func (m *Model) exec(ctx context.Context, ps ...*Phase) error {
 // part with FLMDEC_PROF=1 (Parts).
 type Prof struct {
 	NPU, Step time.Duration
+	Prompt    time.Duration // PromptAt's passes
 	Parts     map[string]time.Duration
 }
 
@@ -763,7 +792,15 @@ func (m *Model) Close() error {
 	if m.E != nil {
 		errs = append(errs, m.E.Close())
 	}
+	if m.pre != nil {
+		errs = append(errs, m.pre.Close())
+	}
 	m.ck.Close()
 	m.layers = nil
 	return errors.Join(errs...)
 }
+
+// HasPrompt says whether the model runs prompts' passes on the prefill overlay (PromptAt), and
+// PromptRows the tokens of a pass at most.
+func (m *Model) HasPrompt() bool { return m.pre != nil }
+func (m *Model) PromptRows() int { return m.preRows }

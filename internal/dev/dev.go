@@ -66,6 +66,8 @@ var Keys = map[string]string{
 	"iron.lookup.trace": "PATH: writes IRON's choice of checking the prompt lookup's drafts, a line a call (tools/amd/probes/draft_analyze.py)",
 	"iron.sync":         "waits for each IRON command",
 	"iron.flm":          "0: an IRON export with AMD FastFlowLM's decode files (Qwen4 from 48 GB) runs its own decode version, not the overlay",
+	"iron.flm.prompt":   "0: such an export's prompts run on its own prompt version, not FastFlowLM's prefill overlay",
+	"iron.flm.rows":     "N: the tokens of a pass on FastFlowLM's prefill overlay at most (4 prompt chunks: 1024)",
 	"iron.guess":        "N: an IRON export with places (Qwen4) guesses N of the next layer's experts and copies them in early (8; 0 none)",
 	"iron.mtp":          "0: an IRON export's multi-token prediction layer (Qwen4 --mtp) drafts nothing, the prompt's drafts alone",
 	"iron.mtp.min":      "P: an IRON MTP draft is checked only when the layer gives it probability P or more (0)",
