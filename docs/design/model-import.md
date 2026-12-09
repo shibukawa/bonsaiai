@@ -33,6 +33,9 @@ request) and runs the commands. A model that needs code goes to the port-archite
 
 The repository is written `hf:OWNER/NAME[@REV]`, or as the URL of its page that a browser shows (`https://huggingface.co/OWNER/NAME`, with `/tree/REV`, `/blob/REV/FILE` or `/resolve/REV/FILE`; `hf.co` and `HF_ENDPOINT`'s host too).
 
+Repositories without safetensors and config.json (GGUF alone, a LoRA alone, quantized) are in
+[model-variants](model-variants.md) (design).
+
 Scope: the models config.json describes (chat, embedding, transcription: `llm.Detect`). ONNX
 models (vision, sound) are reported as not inspected.
 
