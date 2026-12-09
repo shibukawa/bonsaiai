@@ -131,7 +131,9 @@ func writeFile(path string, b []byte) error {
 
 // TablesBytes are the bytes of a layer's gate | up and down tables of experts routed experts in
 // the overlay's units with the shared expert's place after them (iron_qwen35's q4kf tables).
-func TablesBytes(experts int) (gu, dn int) { return (experts + 1) * 2 * GUHalf, (experts + 1) * 2 * DNHalf }
+func TablesBytes(experts int) (gu, dn int) {
+	return (experts + 1) * 2 * GUHalf, (experts + 1) * 2 * DNHalf
+}
 
 // TakesExport says whether the IRON export in dir has its experts' tables in the overlay's units
 // (its manifest's decode version's layer 0 tables of TablesBytes): what WriteExport's files go with.

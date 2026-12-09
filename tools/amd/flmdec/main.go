@@ -15,7 +15,10 @@ import (
 	"math"
 	"math/rand/v2"
 	"os"
+	"runtime/pprof"
+	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/shibukawa/bonsaiai"
@@ -82,7 +85,11 @@ func main() {
 	}
 
 	if mode == "handoff" {
-		handoff(ctx, dev, k, flag.Arg(1), flag.Arg(2), arg(3, 64))
+		handoff(ctx, dev, k, flag.Arg(1), flag.Arg(2), arg(3, 64), arg(4, 256))
+		return
+	}
+	if mode == "stress" {
+		stress(ctx, dev, flag.Arg(1), flag.Arg(2), arg(3, 100), arg(4, 500))
 		return
 	}
 	if mode == "promptcmp" {
@@ -947,10 +954,10 @@ func argmaxOf(x []float32) int {
 	return b
 }
 
-// handoff: an IRON export's prompt of 256 tokens, then n tokens fed one decode step at a time by
+// handoff: an IRON export's prompt of P tokens, then n tokens fed one decode step at a time by
 // the export's decode version, then the same by FastFlowLM's overlay on the IRON model's state
 // (iron.Model.UseFLM); each one's perplexity of the fed tokens and how often they agree.
-func handoff(ctx context.Context, dev *bonsaiai.Device, k *bonsaiai.Kernel, exportDir, textPath string, n int) {
+func handoff(ctx context.Context, dev *bonsaiai.Device, k *bonsaiai.Kernel, exportDir, textPath string, n, P int) {
 	im, err := iron.Open(ctx, dev, exportDir, log.Printf)
 	if err != nil {
 		log.Fatal(err)
@@ -975,7 +982,6 @@ func handoff(ctx context.Context, dev *bonsaiai.Device, k *bonsaiai.Kernel, expo
 		log.Fatal(err)
 	}
 	ids := tok.Encode(string(text))
-	const P = 256
 	run := func(name string) [][]float32 {
 		lg, err := im.Prompt(ctx, ids[:P], 0)
 		if err != nil {
@@ -1018,7 +1024,45 @@ func handoff(ctx context.Context, dev *bonsaiai.Device, k *bonsaiai.Kernel, expo
 	} else if err := im.UseFLM(fm); err != nil {
 		log.Fatal(err)
 	}
+	if f := os.Getenv("FLMDEC_CPUPROF"); f != "" {
+		fh, err := os.Create(f)
+		if err != nil {
+			log.Fatal(err)
+		}
+		if _, err := im.Prompt(ctx, ids[:P], 0); err != nil { // the prompt outside the profile
+			log.Fatal(err)
+		}
+		pprof.StartCPUProfile(fh)
+		for i := 0; i < n; i++ {
+			if _, err := im.Step(ctx, ids[P+i], P+i); err != nil {
+				log.Fatal(err)
+			}
+		}
+		pprof.StopCPUProfile()
+		fh.Close()
+		return
+	}
 	b := run("flm decode")
+	if pr := im.FLMProf(); len(pr.Parts) > 0 {
+		type kv struct {
+			k string
+			v time.Duration
+		}
+		var parts []kv
+		var host time.Duration
+		for k, v := range pr.Parts {
+			parts = append(parts, kv{k, v})
+			if !strings.HasPrefix(k, "npu ") {
+				host += v
+			}
+		}
+		sort.Slice(parts, func(i, j int) bool { return parts[i].v > parts[j].v })
+		fmt.Printf("a step: %.1f ms, the NPU's phases %.1f, the host's parts %.1f\n", pr.Step.Seconds()*1000/float64(n),
+			pr.NPU.Seconds()*1000/float64(n), host.Seconds()*1000/float64(n))
+		for _, p := range parts {
+			fmt.Printf("  %-18s %6.2f ms\n", p.k, p.v.Seconds()*1000/float64(n))
+		}
+	}
 	if a == nil {
 		return
 	}
@@ -1218,4 +1262,74 @@ func promptcmp(ctx context.Context, dev *bonsaiai.Device, k *bonsaiai.Kernel, ex
 			}
 		}
 	}
+}
+
+// stress: an IRON export's prompt chunk (256 tokens from 0) chunks times, then steps decode steps
+// of its own decode version: the calls that fail (an NPU timeout), each with its command.
+func stress(ctx context.Context, dev *bonsaiai.Device, exportDir, textPath string, chunks, steps int) {
+	again := 0 // commands run again after a timeout (the model's log)
+	im, err := iron.Open(ctx, dev, exportDir, func(f string, a ...any) {
+		if strings.Contains(f, "run again") {
+			again++
+			fmt.Printf(f+"\n", a...)
+		}
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer im.Close()
+	if err := chat.OpenIronContextRows(im, exportDir); err != nil {
+		log.Fatal(err)
+	}
+	tok, err := tokenizer.Load(exportDir + "/tokenizer.json")
+	if err != nil {
+		log.Fatal(err)
+	}
+	text, err := os.ReadFile(textPath)
+	if err != nil {
+		log.Fatal(err)
+	}
+	ids := tok.Encode(string(text))
+	bad, wrong := 0, 0
+	t0 := time.Now()
+	const texts = 16 // the chunks' texts in turn: each one's logits the same every time
+	ref := make([][]float32, texts)
+	for c := 0; c < chunks; c++ {
+		t := c % texts
+		off := (t * 997) % (len(ids) - 256)
+		before := again
+		lg, err := im.Prompt(ctx, ids[off:off+256], 0)
+		if err != nil {
+			bad++
+			fmt.Printf("chunk %d: %v\n", c, err)
+			continue
+		}
+		if ref[t] == nil && again == before {
+			ref[t] = append([]float32(nil), lg...)
+		} else if ref[t] != nil {
+			var d float32
+			for i := range lg {
+				d = max(d, float32(math.Abs(float64(lg[i]-ref[t][i]))))
+			}
+			if d != 0 {
+				wrong++
+				fmt.Printf("chunk %d: logits differ from the first run's by %g (run again: %v)\n", c, d, again != before)
+			}
+		}
+	}
+	fmt.Printf("%d chunks, %d failed, %d with other logits, %d commands run again, %.0f ms each\n", chunks, bad, wrong, again,
+		time.Since(t0).Seconds()*1000/float64(max(1, chunks)))
+	if _, err := im.Prompt(ctx, ids[:256], 0); err != nil {
+		log.Fatal(err)
+	}
+	bad = 0
+	t0 = time.Now()
+	for i := 0; i < steps; i++ {
+		if _, err := im.Step(ctx, ids[256+i%1024], 256+i); err != nil {
+			bad++
+			fmt.Printf("step %d: %v\n", i, err)
+			break
+		}
+	}
+	fmt.Printf("%d steps, %d failed, %.1f ms each\n", steps, bad, time.Since(t0).Seconds()*1000/float64(max(1, steps)))
 }

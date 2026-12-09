@@ -13,6 +13,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math"
+	"unsafe"
 
 	"github.com/shibukawa/bonsaiai/internal/xdna/npuseq"
 )
@@ -176,8 +177,9 @@ func (r *Round) WriteHeaders(io []byte, hdr int, x []float32) {
 			binary.LittleEndian.PutUint32(h[4*i:], w)
 		}
 		xs := x[s*r.NC*256 : (s+1)*r.NC*256]
+		dst := unsafe.Slice((*uint16)(unsafe.Pointer(&h[XOff])), len(xs)) // io is page aligned
 		for i, v := range xs {
-			binary.LittleEndian.PutUint16(h[XOff+2*i:], bf16(v))
+			dst[i] = bf16(v)
 		}
 	}
 }
@@ -199,8 +201,10 @@ func (r *Round) Gather(io []byte, yOff, cu int, y []float32) {
 					continue
 				}
 				base := yOff + ((c*cu+g)*YUnit+16*b)*4
-				for i := 0; i < 16; i++ {
-					y[16*u+i] += math.Float32frombits(binary.LittleEndian.Uint32(io[base+4*i:]))
+				src := unsafe.Slice((*float32)(unsafe.Pointer(&io[base])), 16)
+				dst := y[16*u : 16*u+16]
+				for i := range dst {
+					dst[i] += src[i]
 				}
 			}
 		}

@@ -67,16 +67,22 @@ func newPLE(ck *Checkpoint, c *qwen4.Config) (*pleHost, error) {
 	return h, nil
 }
 
-// apply adds the block to the streams res (N of D) for the token whose table rows are e, its
-// convolution's window from st at pos.
-func (h *pleHost) apply(res, e []float32, N int, eps float32, st State, pos int) error {
-	ND := len(res)
-	D := ND / N
-	key := make([]float32, ND)
+// keyValue is the block's key (N D, normed) and value (D) of the token whose table rows are e.
+func (h *pleHost) keyValue(e []float32, N int, eps float32) (key, val []float32) {
+	ND := len(h.normKey)
+	key = make([]float32, ND)
 	matvec(key, h.key, e)
 	groupRMS(key, key, h.normKey, N, eps)
-	val := make([]float32, D)
+	val = make([]float32, ND/N)
 	matvec(val, h.val, e)
+	return
+}
+
+// apply adds the block to the streams res (N of D) for the token's key and value (keyValue), its
+// convolution's window from st at pos.
+func (h *pleHost) apply(res, key, val []float32, N int, eps float32, st State, pos int) error {
+	ND := len(res)
+	D := ND / N
 	q := make([]float32, ND)
 	groupRMS(q, res, h.normQ, N, eps)
 	gv := make([]float32, ND)

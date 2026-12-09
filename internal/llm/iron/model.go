@@ -71,7 +71,8 @@ type Model struct {
 	flmAgain bool // released with the overlay: Reload opens it again
 	// decRoutes: a decode step's routes of layers whose experts it routes on the host (q4kf)
 	decRoutes map[int]*moeRoute
-	known   int
+	decLast   func() string // the last such route, for a failed command's message
+	known     int
 	// xsBufs and ysBufs are the prompt's MoE passes' buffers of x's stream and of the experts'
 	// output rows (xsBuffer, ysBuffer)
 	xsBufs, ysBufs []*[]byte
@@ -910,7 +911,11 @@ func (m *Model) runCommands(ctx context.Context, v *version, values map[string]i
 	for k, run := range v.runs {
 		if hostBefore[k] && len(fences) > 0 {
 			for j, f := range fences {
-				if werr := f.Wait(ctx); werr != nil {
+				werr := f.Wait(ctx)
+				if isTimeout(werr) { // an experts' command routed on the host: again (runMoECommand's)
+					werr = m.decodeAgain(ctx, v, k-len(fences)+j, werr)
+				}
+				if werr != nil {
 					err = fmt.Errorf("iron: decode command %d: %w", k-len(fences)+j, werr)
 					break
 				}
@@ -975,6 +980,9 @@ func (m *Model) runCommands(ctx context.Context, v *version, values map[string]i
 		if werr := f.Wait(ctx); werr != nil && err == nil {
 			err = fmt.Errorf("iron: decode command %d: %w", len(v.runs)-len(fences)+j, werr)
 		}
+	}
+	if err != nil && m.decLast != nil {
+		err = fmt.Errorf("%w (the last route on the host: %s)", err, m.decLast())
 	}
 	return err
 }
@@ -1048,6 +1056,9 @@ func (m *Model) PromptPlaced(ctx context.Context, ids []int32, start int, before
 
 func (m *Model) chunkOn(ctx context.Context, v *version, ids []int32, start int, before []int32) ([]float32, error) {
 	if err := m.flushVerify(); err != nil {
+		return nil, err
+	}
+	if err := m.flmToDevice(); err != nil { // the states FastFlowLM's steps wrote on the host
 		return nil, err
 	}
 	if m.released {

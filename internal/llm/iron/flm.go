@@ -37,14 +37,21 @@ type flmGDN struct {
 	order []int32
 	taps  []float32
 	ck    *Checkpoint
+	// The overlay's steps read and write the state in the host's memory alone: the slot is made
+	// visible to the device only before a call of the export's (toDevice), and read back from it
+	// only after one. fresh is the slot whose host copy is current (-1: the device's is newer);
+	// dirty the slots written and not yet flushed.
+	fresh int
+	dirty map[int]bool
 }
 
 // UseFLM makes the decode steps run on fm (FastFlowLM's overlay, its products from the same
 // release), its host parts on this model's state; nil goes back to the export's decode version.
 func (m *Model) UseFLM(fm *flmdec.Model) error {
 	if fm == nil {
+		err := m.flmToDevice()
 		m.flm = nil
-		return nil
+		return err
 	}
 	if m.ctxRows == nil {
 		return errors.New("iron: FastFlowLM's decode reads the n-gram rows: none given (SetContextRows)")
@@ -136,7 +143,7 @@ func newFLMGDN(g *GDN, conv []float32, ck *Checkpoint) *flmGDN {
 			taps[(K-1)*n*seg+ch] = 1
 		}
 	}
-	return &flmGDN{g: g, order: order, taps: taps, ck: ck}
+	return &flmGDN{g: g, order: order, taps: taps, ck: ck, fresh: -1, dirty: map[int]bool{}}
 }
 
 // slot is a checkpoint's slot s: its bytes (the host's copy, synced from the device first when
@@ -231,20 +238,18 @@ func (s *flmState) Linear(i int, y []float32, pos int) ([]float32, error) {
 		putBF16(z, j, v)
 	}
 	rs, ws := stateSlot(*l.ck, pos), stateSlot(*l.ck, pos+1)
-	in, _, err := s.slot(l.ck, rs, true)
+	in, _, err := s.slot(l.ck, rs, l.fresh != rs && !l.dirty[rs])
 	if err != nil {
 		return nil, err
 	}
-	out, off, err := s.slot(l.ck, ws, false)
+	out, _, err := s.slot(l.ck, ws, false)
 	if err != nil {
 		return nil, err
 	}
 	f := func(b []byte) []float32 { return unsafe.Slice((*float32)(unsafe.Pointer(&b[0])), len(b)/4) }
 	yb := make([]byte, 2*H*dv)
 	g.runRow(&gdnCall{p: p, z: z, taps: l.taps, in: f(in), out: f(out), y: yb})
-	if err := s.sync(l.ck, off, len(out)); err != nil {
-		return nil, err
-	}
+	l.fresh, l.dirty[ws] = ws, true
 	o := make([]float32, H*dv)
 	vecops.BF16ToF32(o, yb)
 	return o, nil
@@ -352,6 +357,9 @@ func (m *Model) expertTables(i int) (gu, dn *bonsaiai.Buffer, guOff, dnOff int, 
 func (m *Model) closeFLM() error {
 	var errs []error
 	if m.flm != nil {
+		if m.banks != nil { // not released: the states the overlay wrote, for the export's versions
+			errs = append(errs, m.flmToDevice())
+		}
 		errs = append(errs, m.flm.fm.Close())
 		m.flm = nil
 	}
@@ -360,4 +368,38 @@ func (m *Model) closeFLM() error {
 		m.flmProg = nil
 	}
 	return errors.Join(errs...)
+}
+
+// FLMProf is where the overlay's decode steps' time went so far (flmdec.Prof), zero without it.
+func (m *Model) FLMProf() flmdec.Prof {
+	if m.flm == nil {
+		return flmdec.Prof{}
+	}
+	return m.flm.fm.Prof
+}
+
+// toDevice makes the Gated DeltaNet states the overlay's steps wrote visible to the device, before
+// a call of the export's own versions (a prompt chunk, a decode step), which reads them and writes
+// its own: the host's copies are stale after it.
+func (s *flmState) toDevice() error {
+	for _, l := range s.gdn {
+		p := s.m.decode.m.Buffers[l.ck.Buffer]
+		size := p.Bytes / l.ck.Slots
+		for slot := range l.dirty {
+			if err := s.sync(l.ck, p.Offset+slot*size, size); err != nil {
+				return err
+			}
+			delete(l.dirty, slot)
+		}
+		l.fresh = -1
+	}
+	return nil
+}
+
+// flmToDevice is toDevice where the overlay runs the decode steps.
+func (m *Model) flmToDevice() error {
+	if m.flm == nil {
+		return nil
+	}
+	return m.flm.toDevice()
 }

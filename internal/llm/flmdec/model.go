@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/shibukawa/bonsaiai"
+	"github.com/shibukawa/bonsaiai/internal/f32"
 	"github.com/shibukawa/bonsaiai/internal/llm/qwen4"
 	"github.com/shibukawa/bonsaiai/internal/xdna"
 )
@@ -47,6 +48,7 @@ type Model struct {
 	State State
 	// ownExperts: the experts' tables are the model's own buffers (not Options.Experts')
 	ownExperts bool
+	xn, gate   []float32 // mix's streams normed and their gates, kept between calls
 }
 
 type layer struct {
@@ -368,8 +370,27 @@ func (m *Model) exec(ctx context.Context, ps ...*Phase) error {
 	return err
 }
 
-// Prof is where a step's time went: waiting for the NPU's phases, and the rest (the host).
-type Prof struct{ NPU, Step time.Duration }
+// Prof is where a step's time went: waiting for the NPU's phases, and the rest (the host), by
+// part with FLMDEC_PROF=1 (Parts).
+type Prof struct {
+	NPU, Step time.Duration
+	Parts     map[string]time.Duration
+}
+
+var profOn = os.Getenv("FLMDEC_PROF") == "1"
+
+// part adds the time since t to the host's part name (FLMDEC_PROF) and returns now.
+func (m *Model) part(name string, t time.Time) time.Time {
+	if !profOn {
+		return t
+	}
+	now := time.Now()
+	if m.Prof.Parts == nil {
+		m.Prof.Parts = map[string]time.Duration{}
+	}
+	m.Prof.Parts[name] += now.Sub(t)
+	return now
+}
 
 func (m *Model) flushX(n int) { xdna.FlushCPU(m.E.IO.Bytes()[:n]) }
 
@@ -384,16 +405,35 @@ func (m *Model) readY(off, n int) []byte {
 func (m *Model) mix(ctx context.Context, norm []float32, inj [][]float32, down, up *Round, wa uint64) (mixed, injW []float32, err error) {
 	c := m.C
 	N, D := c.HCCount, c.HiddenSize
-	xn := make([]float32, N*D)
+	t := time.Now()
+	if len(m.xn) != N*D {
+		m.xn, m.gate = make([]float32, N*D), make([]float32, N*D)
+	}
+	xn, gate := m.xn, m.gate
 	groupRMS(xn, m.res, norm, N, float32(c.NormEps))
+	t = m.part("mix norm", t)
 	io := m.E.IO.Bytes()
 	down.WriteHeaders(io, IoHDR, xn)
 	m.flushX(down.S * down.XU * Unit)
+	t = m.part("mix x", t)
+	// the injection weights read xn alone: while the NPU runs the gate
+	var injDone chan struct{}
+	if inj != nil {
+		injW, injDone = make([]float32, N), make(chan struct{})
+		go func() {
+			for s := range injW {
+				injW[s] = 2 * sigmoid(dot(inj[s], xn))
+			}
+			close(injDone)
+		}()
+		defer func() { <-injDone }()
+	}
 	if err = m.exec(ctx, m.E.HcPhases(down, up, wa)...); err != nil {
 		return
 	}
-	gate := make([]float32, N*D)
+	t = m.part("npu mix", t)
 	up.Gather(m.readY(IoYD, up.YBytes()), IoYD, up.G, gate)
+	t = m.part("mix y", t)
 	if checkOn {
 		img := m.image(wa)
 		lo := down.CPU(img, xn)
@@ -402,21 +442,19 @@ func (m *Model) mix(ctx context.Context, norm []float32, inj [][]float32, down, 
 		}
 		checkLog("hc", relDiff(gate, up.CPU(img, lo)))
 	}
+	f32.Sigmoid(gate, gate)
 	mixed = make([]float32, D)
 	for s := 0; s < N; s++ {
-		for j := 0; j < D; j++ {
-			mixed[j] += sigmoid(gate[s*D+j]) * xn[s*D+j]
+		g, x := gate[s*D:(s+1)*D], xn[s*D:(s+1)*D]
+		for j := range mixed {
+			mixed[j] += g[j] * x[j]
 		}
 	}
+	r := 1 / float32(N)
 	for j := range mixed {
-		mixed[j] /= float32(N)
+		mixed[j] *= r
 	}
-	if inj != nil {
-		injW = make([]float32, N)
-		for s := range injW {
-			injW[s] = 2 * sigmoid(dot(inj[s], xn))
-		}
-	}
+	m.part("mix gate", t)
 	return
 }
 
@@ -431,13 +469,19 @@ func (m *Model) inject(injW, o []float32) {
 
 // dense runs a round on x at device address wa (the layer's buffer): y (its N).
 func (m *Model) dense(ctx context.Context, r *Round, wa uint64, x []float32) ([]float32, error) {
+	t := time.Now()
 	r.WriteHeaders(m.E.IO.Bytes(), IoHDR, x)
 	m.flushX(r.S * r.XU * Unit)
+	t = m.part("dense x", t)
 	if err := m.exec(ctx, m.E.RoundPhase(r, wa, IoYD, 0, 0, 0)); err != nil {
 		return nil, err
 	}
+	if profOn {
+		t = m.part(fmt.Sprintf("npu dense %d x %d", r.N, r.K), t)
+	}
 	y := make([]float32, r.N)
 	r.Gather(m.readY(IoYD, r.YBytes()), IoYD, r.G, y)
+	m.part(fmt.Sprintf("dense y %d", r.N), t)
 	if checkOn {
 		checkLog(fmt.Sprintf("dense %dx%d", r.N, r.K), relDiff(y, r.CPU(m.image(wa), x)))
 	}
@@ -484,16 +528,36 @@ func (m *Model) StepAt(ctx context.Context, token int32, pos int) ([]float32, er
 			m.res[s*D+j] = math.Float32frombits(uint32(row[2*j])<<16 | uint32(row[2*j+1])<<24)
 		}
 	}
-	ngram := make([]float32, c.PLEEmbedDim)
-	if err := m.State.NGram(ngram, token, pos); err != nil {
-		return nil, err
+	// the n-gram table's rows and the block's key and value of them read nothing of the layers
+	// before the block's: beside them (the table's rows are page faults, the key 67 MB of weights)
+	type pleKV struct {
+		key, val []float32
+		err      error
 	}
+	pleCh := make(chan pleKV, 1)
+	go func() {
+		ngram := make([]float32, c.PLEEmbedDim)
+		if err := m.State.NGram(ngram, token, pos); err != nil {
+			pleCh <- pleKV{err: err}
+			return
+		}
+		key, val := m.ple.keyValue(ngram, N, float32(c.NormEps))
+		pleCh <- pleKV{key: key, val: val}
+	}()
+	m.part("embed", t0)
 	pleLayer := c.PLELayerIDs[0] - 1
 	for i, ly := range m.layers {
 		if i == pleLayer {
-			if err := m.ple.apply(m.res, ngram, N, float32(c.NormEps), m.State, pos); err != nil {
+			tp := time.Now()
+			kv := <-pleCh
+			if kv.err != nil {
+				return nil, kv.err
+			}
+			tp = m.part("ple wait", tp)
+			if err := m.ple.apply(m.res, kv.key, kv.val, N, float32(c.NormEps), m.State, pos); err != nil {
 				return nil, err
 			}
+			m.part("ple", tp)
 		}
 		mixed, inj, err := m.mix(ctx, ly.attnNorm, ly.attnInj, m.L.HcdA, m.L.HcuA, ly.addr)
 		if err != nil {
@@ -505,22 +569,27 @@ func (m *Model) StepAt(ctx context.Context, token int32, pos int) ([]float32, er
 			if err != nil {
 				return nil, err
 			}
+			tl := time.Now()
 			if o, err = m.State.Linear(i, y, pos); err != nil {
 				return nil, err
 			}
+			m.part("gdn", tl)
 		} else {
 			y, err := m.dense(ctx, m.L.InA, ly.addr, mixed)
 			if err != nil {
 				return nil, err
 			}
+			ta := time.Now()
 			iqn := c.IndexerHeads * c.IndexerHeadDim
 			q, k, v, gate, iq, ik := ly.attn.split(y, pos, iqn, c.IndexerHeadDim)
+			ta = m.part("attention split", ta)
 			if o, err = m.State.Attend(i, q, k, v, iq, ik, pos); err != nil {
 				return nil, err
 			}
 			for j := range o {
 				o[j] *= sigmoid(gate[j])
 			}
+			m.part("attention", ta)
 		}
 		out, err := m.dense(ctx, m.L.Out, ly.addr, o)
 		if err != nil {
@@ -531,17 +600,21 @@ func (m *Model) StepAt(ctx context.Context, token int32, pos int) ([]float32, er
 		if err != nil {
 			return nil, err
 		}
+		tm := time.Now()
 		io := m.E.IO.Bytes()
 		ly.moe.WriteX(io, f)
 		m.flushX(IoRY)
+		tm = m.part("moe x", tm)
 		if err := m.exec(ctx, m.E.MoEPhases(ly.moe, ly.addr, ly.guA, ly.dnA)...); err != nil {
 			return nil, fmt.Errorf("flmdec: layer %d moe: %w", i, err)
 		}
+		tm = m.part("npu moe", tm)
 		m.readY(IoTY, YUnit*4)
 		m.readY(IoMY, Channels*MYCU*YUnit*4)
 		mo := make([]float32, D)
 		sg := sigmoid(dot(ly.shGate, f))
 		ids, _ := ly.moe.MoEResult(io, sg, mo)
+		m.part("moe y", tm)
 		if os.Getenv("FLMDEC_CHECK") == "2" {
 			exact := m.exactMoE(i, f, ids, sg)
 			checkLog(fmt.Sprintf("layer %d moe vs mxfp4", i), relDiff(mo, exact))
@@ -586,9 +659,11 @@ func (m *Model) StepAt(ctx context.Context, token int32, pos int) ([]float32, er
 	if err != nil {
 		return nil, err
 	}
+	te := time.Now()
 	if err := m.E.End(ctx); err != nil {
 		return nil, err
 	}
+	m.part("npu end", te)
 	return logits, nil
 }
 

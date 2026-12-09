@@ -336,6 +336,21 @@ def rand_q4kf(rng, units: int) -> np.ndarray:
     return u
 
 
+def await_all(drains, fills) -> None:
+    """A group operator's sequence ends once its outputs are drained AND its inputs are all sent.
+    The outputs alone do not say so: with no padding rows (a chunk of exactly its rows' tokens, a
+    decode step's one row) the cores still read the rest of x's stream and the tables of the experts
+    after the last one with rows when the last output leaves, and the command ended with those
+    transfers on the shim's channels: about one such command in a thousand then hung until amdxdna's
+    timeout (4 to 7 of 2000 chunks of 256 tokens of a 4-layer model; the operators alone, 256 tokens
+    and no padding, within 6000 runs, and never in 12000 with padding rows, whose zeros the cores
+    write after reading everything)."""
+    for d in drains:
+        d.await_()
+    for f in fills:
+        f.await_()
+
+
 @functools.cache
 def group_operators(experts: int = 256, cap: int = CAP, sb: int = 0, fmt: str = "q4"):
     """MoEGroupGateUp and MoEGroupDown for tables of ``experts`` routed experts (the shared one
@@ -529,16 +544,16 @@ def group_operators(experts: int = 256, cap: int = CAP, sb: int = 0, fmt: str = 
             total = self.rows * B
             drains = [self.a.drain(TAP((A * NE,), c * CB, [A, CB], [NE, 1]), lane=c, wait=True,
                                    managed=False) for c in range(cols)]
+            fills = []
             for c in range(cols):
                 self.counts.fill(TAP((2 * COUNTS,), 0, [2 * COUNTS], [1]), lane=c, managed=False)
-                self.x.fill(TAP((2 * A * K,), 0, [2 * A * K], [1]), lane=c, managed=False)
+                fills.append(self.x.fill(TAP((2 * A * K,), 0, [2 * A * K], [1]), lane=c, wait=True, managed=False))
             run = 2 * cbb
             piece = _piece(run)  # each expert's two column blocks, in pieces a BD dimension takes
             for c in range(cols):
-                self.W.fill(TAP((total,), 2 * c * cbb, [experts, run // piece, piece], [eb, piece, 1]),
-                            lane=c, managed=False)
-            for d in drains:
-                d.await_()
+                fills.append(self.W.fill(TAP((total,), 2 * c * cbb, [experts, run // piece, piece], [eb, piece, 1]),
+                                         lane=c, wait=True, managed=False))
+            await_all(drains, fills)
 
         def ops(self) -> int:
             return 2 * 2 * self.A * self.NE * self.K
@@ -713,22 +728,24 @@ def group_operators(experts: int = 256, cap: int = CAP, sb: int = 0, fmt: str = 
             total = self.rows * B
             drains = [self.a.drain(TAP((A * NE,), c * CB, [A, CB], [NE, 1]), lane=c, wait=True,
                                    managed=False) for c in range(cols)]
+            fills = []
             for c in range(cols):
                 self.counts.fill(TAP((self.OBJ,), 0, [self.OBJ], [1]), lane=c, managed=False)
-                self.x.fill(TAP((self.AK,), 0, [self.AK // 1024, 1024], [1024, 1]), lane=c, managed=False)
+                fills.append(self.x.fill(TAP((self.AK,), 0, [self.AK // 1024, 1024], [1024, 1]), lane=c, wait=True,
+                                         managed=False))
             if flm:  # column c: half c / 4's pair c % 4 (blocks 2 (c % 4), + 1), 32 units of an expert
                 run, piece = 32 * B, B // 2
                 for c in range(cols):
                     at = ((c // 4) * 64 + (c % 4) * 16) * 2 * B
-                    self.W.fill(TAP((total,), at, [experts, run // piece, piece], [eb, piece, 1]), lane=c, managed=False)
+                    fills.append(self.W.fill(TAP((total,), at, [experts, run // piece, piece], [eb, piece, 1]), lane=c,
+                                             wait=True, managed=False))
             else:
                 run = 2 * cbb
                 piece = _piece(run)
                 for c in range(cols):
-                    self.W.fill(TAP((total,), 2 * c * cbb, [experts, run // piece, piece], [eb, piece, 1]),
-                                lane=c, managed=False)
-            for d in drains:
-                d.await_()
+                    fills.append(self.W.fill(TAP((total,), 2 * c * cbb, [experts, run // piece, piece], [eb, piece, 1]),
+                                             lane=c, wait=True, managed=False))
+            await_all(drains, fills)
 
         def ops(self) -> int:
             return 2 * 2 * self.A * self.NE * self.K
@@ -909,22 +926,22 @@ def group_operators(experts: int = 256, cap: int = CAP, sb: int = 0, fmt: str = 
             total = self.rows * B
             drains = [self.y.drain(TAP((A * N,), c * per * CB, [per, A, CB], [CB, N, 1]), lane=c,
                                    wait=True, managed=False) for c in range(cols)]
+            fills = []
             for c in range(cols):
                 self.counts.fill(TAP((2 * COUNTS,), 0, [2 * COUNTS], [1]), lane=c, managed=False)
-                self.a.fill(TAP((A * KE,), 0, [per, A, KE], [0, KE, 1]), lane=c, managed=False)
+                fills.append(self.a.fill(TAP((A * KE,), 0, [per, A, KE], [0, KE, 1]), lane=c, wait=True, managed=False))
             if flm:  # column block p of column c: half (4 c + p) / 16, its 64-row group's 4 units [cb][block]
                 piece = B // 2
                 for c in range(cols):
                     at = ((c // 4) * 16 + 4 * (c % 4)) * 4 * B
-                    self.W.fill(TAP((total,), at, [per, experts, 4 * B // piece, piece], [4 * B, eb, piece, 1]),
-                                lane=c, managed=False)
+                    fills.append(self.W.fill(TAP((total,), at, [per, experts, 4 * B // piece, piece],
+                                                 [4 * B, eb, piece, 1]), lane=c, wait=True, managed=False))
             else:
                 piece = _piece(cbb)
                 for c in range(cols):  # a column block of every expert at a time
-                    self.W.fill(TAP((total,), c * per * cbb, [per, experts, cbb // piece, piece],
-                                    [cbb, eb, piece, 1]), lane=c, managed=False)
-            for d in drains:
-                d.await_()
+                    fills.append(self.W.fill(TAP((total,), c * per * cbb, [per, experts, cbb // piece, piece],
+                                                 [cbb, eb, piece, 1]), lane=c, wait=True, managed=False))
+            await_all(drains, fills)
 
         def ops(self) -> int:
             return 2 * self.A * self.N * self.KE

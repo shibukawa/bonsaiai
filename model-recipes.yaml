@@ -702,7 +702,9 @@ models:
       # FastFlowLM's MIT developer kit: internal/llm/flmdec/overlay), the experts in its Q4_K units
       # (--experts-format q4kf, rounded once from the release's BF16) which the prompt chunks read
       # too, the overlay's dense weights and host tensors in the export's flm (finish: flm), no
-      # drafts checked (2026-12-09)
+      # drafts checked; a prompt chunk's experts' operators wait for their inputs' transfers too
+      # (iron_moep.await_all: a chunk of exactly 256 tokens hung about once in a thousand of the
+      # experts' commands until amdxdna's timeout) (2026-12-09)
       version: 4
       # the tokenizer as its binary file (tokenizer.tok), which the runtime maps (iron_qwen4 puts
       # the release's tokenizer-compat/tokenizer.json in the export)

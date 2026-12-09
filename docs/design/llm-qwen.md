@@ -967,15 +967,46 @@ the MXFP4 table), through `ironlm`.
     (`host.safetensors`, 1 GB with the embeddings), written only for a variant whose experts are
     q4kf (`flmdec.TakesExport`). The export's IRON decode version stays: the q4kf tables read by the
     prompt's operators as one row, routed on the host (`decodeRoute`; `BONSAIAI_DEV=iron.flm=0`).
-  - Real (40 layers, 128K): export 32 min, 23 GB. A chat answer (`ironlm -flm -prompt`): 9.6
-    tokens/s (a decode step 105-110 ms: NPU about 64, host about 40), 1.45 J a token; the 48 GB
-    variant before (q4, with drafts checked and MTP) did prose 6.8 and Go code 8.1. The IRON prompt's
-    (q4kf) logits after 256 tokens against the overlay's alone: cosine 0.989 (the q4 48-place
-    variant 0.941).
-  - Open: the IRON decode version (q4kf, routed on the host) sometimes times out on an MoE command
-    after a few to tens of steps (the operator alone on one token passes for 48 seeds). No drafts
-    checked on the overlay yet (MTP). Overlapping the host's part (about 40 ms) with the NPU would
-    come near FastFlowLM's 13-15 tokens/s.
+  - Real (40 layers, 128K): export 33 min, 23 GB. A chat answer (`ironlm -flm -prompt`, 200
+    tokens): prose and Go code both 11.8 tokens/s, 1.28 J a token (the 48 GB variant before, q4 with
+    drafts checked and MTP: prose 6.8, code 8.1). The IRON prompt's (q4kf) logits after 256 tokens
+    against the overlay's alone: cosine 0.989 (the q4 48-place variant 0.941).
+  - A step's parts (`FLMDEC_PROF=1`, after a prompt of 256 tokens): of 86 ms the NPU 65 (MoE 18.4,
+    the GDN's input projection 15.8, the mixes 11.1, the LM head 9.4, out_proj 7.2, the attention's
+    projection 4.1: each the time its weights take on the 16 channels), the host 19. The host's was
+    46.6 ms at first:
+    - the mixes' sigmoid vectorized, the injection weights (they read xn alone) while the NPU runs
+      the gate: 11.6 → 1.3 ms
+    - the GDN states (2.2 MB a layer) shown to the device only before a call of the export's
+      versions reads them, read back only after one (`flmState.toDevice`; two clflushes a step
+      before): 9.4 → 5.2 ms
+    - the n-gram table's rows (16 a token, anywhere in 10.9 GB) faulted in together
+      (`NGramTable.touch`), and with the n-gram block's key and value (67 MB of weights) in a
+      goroutine beside layer 0: 11.3 → 2.3 ms
+  - Past 2051 tokens (sparse attention): 48 steps after a prompt of 2600 tokens agree with IRON's
+    decode (top token 46 of 48, logits cosine 0.990); a step 94 ms (attention 11.6 ms: a call of
+    one row splits its keys' positions over the idle threads (`qsaPart`) and vectorizes the
+    softmax's exp; 20.7 ms on the kv heads' two threads before).
+  - Not yet: drafts checked on the overlay (MTP). Its kernels take one row's x, so a check of two
+    rows costs two steps (the kernels would have to change). The NPU's 65 ms is its weights'
+    streaming, which is most of the distance to FastFlowLM's 15 tokens/s (Strix Halo; this is Strix
+    Point). The IRON decode version (q4kf, `iron.flm=0`) streams whole tables: about 0.56 s a step.
+- **The experts' command's timeouts** (2026-12-09, `iron_moep.await_all`): a prompt chunk's experts'
+  command hung until amdxdna's timeout (TDR) about once in 1000 to 4000 (4 to 7 of 2000 chunks of
+  256 tokens of a 4-layer model, whatever the tables' format or the operators' version, those of
+  before 2026-12-08 too). The cause: the operators' sequences ended on their outputs' drains alone.
+  With no padding rows (a chunk of exactly 256 tokens, a decode step's one row) the cores still read
+  the rest of x's stream and the tables of the experts after the last one with rows when the last
+  output leaves, and the command ended with those transfers on the shim's channels (padding rows'
+  zeros are written after everything is read). The fills are awaited too now (`wait=True`). The
+  operators alone (256 tokens, no padding): stopped within 2800 to 4400 runs before, none in 25000
+  after, the same time (15.8 ms). The 4-layer export: 3000 chunks and 3500 decode steps without
+  one; the real one: 64 chunks and 300 decode steps (about 14500 experts' commands).
+  - Besides: an experts' command that times out runs again with its inputs (the host's) written
+    again (`runMoECommand`; a decode step's `decodeAgain`). With an export of before the fix: 6 of
+    3000 chunks ran one again, the logits the same bit for bit.
+  - Not checked: gpt-oss's operators (`iron_gptoss_moe`) have fills not awaited too (whether their
+    order can leave transfers behind was not looked at).
 - **Checking drafts and MTP drafts** (`--verify 2 --mtp`, 2026-12-05):
   - The MTP layer (transformers' `MtpLayerHC`, `mtp.*` 0.86B): `fc_embedding(norm(embed(t+1)))`
     added to `fc_hidden` of each of the model's last streams (group norm), Qwen4's decoder layer

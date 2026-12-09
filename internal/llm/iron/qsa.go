@@ -8,6 +8,7 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/shibukawa/bonsaiai/internal/f32"
 	"github.com/shibukawa/bonsaiai/internal/sgemm"
 	"github.com/shibukawa/bonsaiai/internal/vecops"
 )
@@ -325,6 +326,10 @@ func (s *QSA) run(st *qsaState, c *qsaCall) error {
 	}
 	HG := H / G
 	scale := float32(s.Scale)
+	// a call of few rows (a decode step: one block, a task a kv head) leaves most threads idle:
+	// each task's products then split their columns over the rest (a step at 2600 tokens, 10
+	// layers: 20.7 ms of attention on 2 threads)
+	inner := max(1, threads/len(tasks))
 	parallel(threads, len(tasks), 1, func(lo, hi int) {
 		var qg, sm, om, ex, kb, vb []float32
 		var idx []int32
@@ -365,7 +370,42 @@ func (s *QSA) run(st *qsaState, c *qsaCall) error {
 			}
 			sm = grow(sm, m*K)
 			clear(sm)
-			sgemm.MulAdd(m, K, D, sgemm.A{Data: qg, Stride: D}, kB, sm, K, 1)
+			// the positions in parts over the idle threads (sgemm keeps a product this small on
+			// one: its MinWork): each part its own keys' scores, and below its own share of the
+			// heads' output, summed
+			parts := 1
+			if inner > 1 {
+				parts = min(inner, K/qsaPart)
+			}
+			per := K
+			if parts > 1 {
+				per = ((K+parts-1)/parts + sgemm.NR - 1) / sgemm.NR * sgemm.NR
+			}
+			kSub := func(lo, hi int) sgemm.Source {
+				if at != nil {
+					return gatherT{data: sc.kf, stride: W, off: g * D, idx: idx[lo:hi]}
+				}
+				return sgemm.Transposed{Data: kb[lo*D:], Stride: D, N: hi - lo}
+			}
+			vSub := func(lo, hi int) sgemm.Source {
+				if at != nil {
+					return gatherRows{data: sc.vf, stride: W, off: g * D, idx: idx[lo:hi], n: D}
+				}
+				return sgemm.Matrix{Data: vb[lo*D:], Stride: D, N: D}
+			}
+			if parts > 1 {
+				var wg sync.WaitGroup
+				for lo := 0; lo < K; lo += per {
+					wg.Add(1)
+					go func(lo, hi int) {
+						defer wg.Done()
+						sgemm.MulAdd(m, hi-lo, D, sgemm.A{Data: qg, Stride: D}, kSub(lo, hi), sm[lo:], K, 1)
+					}(lo, min(K, lo+per))
+				}
+				wg.Wait()
+			} else {
+				sgemm.MulAdd(m, K, D, sgemm.A{Data: qg, Stride: D}, kB, sm, K, 1)
+			}
 			// each row's softmax over its positions, the block's others zero
 			for i, r := range b.rows {
 				cs := cols[r]
@@ -378,10 +418,12 @@ func (s *QSA) run(st *qsaState, c *qsaCall) error {
 						ex[k] = v
 						mx = max(mx, v)
 					}
+					for k := range ex {
+						ex[k] -= mx
+					}
+					f32.Exp(ex, ex)
 					var sum float32
-					for k, v := range ex {
-						e := float32(math.Exp(float64(v - mx)))
-						ex[k] = e
+					for _, e := range ex {
 						sum += e
 					}
 					clear(srow)
@@ -393,7 +435,24 @@ func (s *QSA) run(st *qsaState, c *qsaCall) error {
 			}
 			om = grow(om, m*D)
 			clear(om)
-			sgemm.MulAdd(m, D, K, sgemm.A{Data: sm, Stride: K}, vB, om, D, 1)
+			if parts > 1 {
+				n := (K + per - 1) / per
+				omp := make([]float32, n*m*D)
+				var wg sync.WaitGroup
+				for i := 0; i < n; i++ {
+					wg.Add(1)
+					go func(i, lo, hi int) {
+						defer wg.Done()
+						sgemm.MulAdd(m, D, hi-lo, sgemm.A{Data: sm[lo:], Stride: K}, vSub(lo, hi), omp[i*m*D:(i+1)*m*D], D, 1)
+					}(i, i*per, min(K, (i+1)*per))
+				}
+				wg.Wait()
+				for i := 0; i < n; i++ {
+					f32.Axpy(om, 1, omp[i*m*D:(i+1)*m*D])
+				}
+			} else {
+				sgemm.MulAdd(m, D, K, sgemm.A{Data: sm, Stride: K}, vB, om, D, 1)
+			}
 			for i, r := range b.rows {
 				for hh := range HG {
 					o := c.o[((r*H)+g*HG+hh)*D*2:]
@@ -554,6 +613,9 @@ func parallel(threads, n, grain int, f func(lo, hi int)) {
 	}
 	wg.Wait()
 }
+
+// qsaPart is the fewest positions of a part of a call of few rows' keys (run's parts).
+const qsaPart = 256
 
 // qsaStep runs a qsa host step of v for the call's n rows from position start: the rows the
 // call's commands wrote (q, the indexer's queries, k, v, the indexer's key) read, the output

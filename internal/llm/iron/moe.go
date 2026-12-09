@@ -7,6 +7,7 @@ import (
 	"os"
 	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -1081,7 +1082,31 @@ func (m *Model) runMoECommand(ctx context.Context, v *version, rt *moeRoute, rou
 		}
 		t1 := time.Now()
 		if err := run(); err != nil {
-			return err
+			// amdxdna's timeout of an experts' command: about one in a thousand of them hangs
+			// (4 to 7 of 2000 chunks of a 4-layer model, whatever the tables' format and the
+			// operators' version; the operators alone ran 12000 times without one, and the cause
+			// is not known). The context runs again after it, and the command's inputs are the
+			// host's: written again (its y may lie over the shared expert's input), it runs again.
+			if !isTimeout(err) {
+				return err
+			}
+			m.logf("experts' command of layer %d timed out: run again", route.Layer)
+			if err := m.writeRegion(v, route.Reads[1], rt.hn); err != nil {
+				return err
+			}
+			if err := m.writeRegion(v, route.Writes[0], p.counts); err != nil {
+				return err
+			}
+			if p.copies != nil {
+				if err := m.writeCopies(v, route.Writes[1], rt.hn, p.copies); err != nil {
+					return err
+				}
+			} else if err := m.writeRegion(v, route.Writes[1], p.xs); err != nil {
+				return err
+			}
+			if err := run(); err != nil {
+				return fmt.Errorf("%w (run again after a timeout)", err)
+			}
 		}
 		t2 := time.Now()
 		if p.slotRows != nil {
@@ -1324,6 +1349,15 @@ func (m *Model) decodeRoute(v *version, h *HostStep) error {
 		m.decRoutes = map[int]*moeRoute{}
 	}
 	m.decRoutes[h.Layer] = rt
+	m.decLast = func() string { // for a failed command's message
+		s := fmt.Sprintf("layer %d experts", h.Layer)
+		for e := 0; e < h.Experts; e++ {
+			if c := uint32(p.counts[4*e]) | uint32(p.counts[4*e+1])<<8; c != 0 {
+				s += fmt.Sprintf(" %d", e)
+			}
+		}
+		return s
+	}
 	return nil
 }
 
@@ -1342,4 +1376,42 @@ func (m *Model) decodeCombine(v *version, h *HostStep) error {
 	}
 	rt.outs = append(rt.outs[:0], append([]byte(nil), y...))
 	return m.moeHostCombine(v, h, rt, 1)
+}
+
+// isTimeout says whether err is amdxdna's timeout of a command (ERT_CMD_STATE_TIMEOUT: its
+// watchdog found the context without progress).
+func isTimeout(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "ERT_CMD_STATE_TIMEOUT")
+}
+
+// decodeAgain runs a decode step's command k again after amdxdna's timeout (was), where it is the
+// experts' command of a layer routed on the host (decodeRoute): its inputs written again, as
+// runMoECommand does for a prompt chunk's. was for another command.
+func (m *Model) decodeAgain(ctx context.Context, v *version, k int, was error) error {
+	for i := range v.m.Host {
+		h := &v.m.Host[i]
+		rt := m.decRoutes[h.Layer]
+		if h.Command != k || h.Kind != "moe_route" || rt == nil || k >= len(v.runs) {
+			continue
+		}
+		m.logf("experts' command of layer %d timed out: run again", h.Layer)
+		p := rt.passes[0]
+		for _, w := range []struct {
+			r Region
+			b []byte
+		}{{h.Reads[1], rt.hn}, {h.Writes[0], p.counts}, {h.Writes[1], p.xs}} {
+			if err := m.writeRegion(v, w.r, w.b); err != nil {
+				return err
+			}
+		}
+		f, err := v.runs[k].Submit()
+		if err != nil {
+			return err
+		}
+		if err := f.Wait(ctx); err != nil {
+			return fmt.Errorf("%w (run again after a timeout)", err)
+		}
+		return nil
+	}
+	return was
 }
