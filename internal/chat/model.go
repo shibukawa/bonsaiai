@@ -73,6 +73,13 @@ const (
 // time for the drafts after the first; the prompt in calls of as many.
 const mtpSeq = 8
 
+// routedMTPCache is the KV cache of the program of a multi-token prediction layer with experts
+// of its own (Qwen4's): the positions it reads from where its drafts start, after which it
+// starts anew from the last ones (mtpDrafter). On AMD's NPU the layer attending to the answer's
+// rows alone guessed 0.67 and 0.90 of a Japanese text's and a Go program's tokens, to all the
+// rows 0.71 and 0.94 (docs/design/llm-qwen.md).
+const routedMTPCache = 1024
+
 // mtpArch is the architecture of a model's multi-token prediction layer, "" for none: that of
 // the arch with -mtp, when the checkpoint has its tensors. A program of the layer converted
 // before in pdir says it has them, else the index of a checkpoint in several files (index: its
@@ -787,6 +794,16 @@ type program struct {
 	recipeFor         []string // the recipe's rules of llm.Options.FormatFor, ahead of formatFor's
 	formatFor         []string // llm.Options.FormatFor
 	headRows          []int32  // llm.Options.HeadRows, listed in a Core AI export (draftVocabFile)
+	// packExperts: the experts the program's parts run on the host go in its export as a pack
+	// (llm.PackExperts: a multi-token prediction layer's own, Qwen4's)
+	packExperts bool
+	// scanVocab: the tokenizer whose draft vocabulary (draftVocab; every token when that is no
+	// part of it) a program without its output layer (hidden) is scored over on the CPU, the
+	// rows' index written into its export with their list (DraftScan, draftVocabFile): of a model
+	// whose output layer is not in the host's tables (Qwen4's, not tied to its embeddings). ""
+	// for none. Read when the program is converted, not when its name is computed (a slot's:
+	// chatSlots has no tokenizer)
+	scanVocab string
 	// record are the values a Core AI export of the program records in its build (llm.AddBuild)
 	// beyond the recipe's, and slot its slot ("" for the one slotOf finds): written before its
 	// mark when it is converted here, not when it is taken from a source
@@ -899,6 +916,27 @@ func convert(ctx context.Context, config, weights, out string, p program, log io
 	path, err := llm.Convert(a, model, w, dst, "any", p.parts, opts, log)
 	if err != nil {
 		return "", err
+	}
+	if p.packExperts {
+		if err := llm.PackExperts(path); err != nil {
+			return "", err
+		}
+	}
+	if p.scanVocab != "" {
+		tok, err := tokenizer.Load(p.scanVocab)
+		if err != nil {
+			return "", err
+		}
+		rows := draftVocab(tok)
+		if rows == nil {
+			rows = make([]int32, tok.VocabSize())
+			for i := range rows {
+				rows[i] = int32(i)
+			}
+		}
+		if err := writeDraftScan(out, model, w, rows); err != nil {
+			return "", err
+		}
 	}
 	if codes != nil && log != nil {
 		fmt.Fprintf(log, "-codes: %d weights took the chosen tables (%d in %s)\n", codes.Hits()-hits, codes.Len(), p.codes)
@@ -1209,9 +1247,12 @@ func planChat(ctx context.Context, s Setup, c Config, a *llm.Arch, model llm.Mod
 		// its row alone (chain's stepRows)
 		d := 1
 		if _, host := model.(llm.HostRouted); host {
-			if v, err := strconv.Atoi(RecipeValue(s.Name, s.Repo, backend, "routed_draft")); err == nil && v > 1 {
-				d = v
+			// (a number of the recipe's: RecipeValue reads strings alone)
+			v := RecipeInt(s.Name, s.Repo, backend, "routed_draft", 1)
+			if dv, err := strconv.Atoi(devenv.Value("routed.draft")); err == nil {
+				v = dv
 			}
+			d = max(v, 1)
 		}
 		s.Draft = min(s.Draft, d)
 	}
@@ -1358,6 +1399,13 @@ func planChat(ctx context.Context, s Setup, c Config, a *llm.Arch, model llm.Mod
 	}
 	if s.Draft > 1 {
 		progs[0] = chatProg{seq: s.Draft}
+		if _, host := model.(llm.HostRouted); host && a.LastRow && llm.NeuralEngine(backend) {
+			// a model whose experts the host runs checks its few drafts (routed_draft) a row at a
+			// time: the output layer for the row asked for (decode.Program.RunTail), the second
+			// when the first kept its draft. Qwen4-35B-A3B's two rows at once took 29.5 ms of a
+			// call on an M1, a row 8 (docs/design/llm-qwen.md)
+			progs[0].lastRow = true
+		}
 	}
 	tiers := s.Tiers
 	// rings: the shorter caches are of programs split at their attention too, for a short
@@ -1541,19 +1589,39 @@ func (p *chatPlan) planMTP(s Setup, c Config, backend, pdir string) error {
 	}
 	mformat := cmp.Or(s.Format, RecipeValue(s.Name, s.Repo, backend, "mtp_format"), ma.DefaultFormatFor(mm, backend))
 	mkind := ma.Name + ma.Rev() + "-" + mformat
-	if p.chunk > 0 {
-		mkind += fmt.Sprintf("-p%d", p.chunk)
+	// a layer with a mixture of experts of its own (Qwen4's, llm.HostRouted) is cut at them, its
+	// attention in its program over a short cache of its own that starts where the drafts do
+	// (routedMTPCache), a call of as many rows as the model keeps a call; its experts a pack of
+	// its export
+	_, routed := mm.(llm.HostRouted)
+	chunk, context, seq := p.chunk, p.context, mtpSeq
+	if routed {
+		chunk, context, seq = 0, routedMTPCache, p.tps[0].ps[0].seq
+	}
+	if chunk > 0 {
+		mkind += fmt.Sprintf("-p%d", chunk)
 	}
 	// Core AI's qwen35-mtp omits lm_head from the NPU (Options.Hidden) and scores the full
 	// vocabulary on CPU via DraftScan (0% OOV, 0.26-0.68 GiB less ANE memory). Set
 	// BONSAIAI_DEV=mtp.draftscan=0 to fall back to the partial-vocabulary draftVocab (dv2) head.
+	// Qwen4's layer too, over the draft vocabulary's rows: its output layer is not the host's
+	// embedding table, so the index is made with the program and goes in its export (scanRows);
+	// on an M1 the layer's two programs with the output layer of 74272 rows took 27 ms a draft on
+	// the CPU (docs/design/llm-qwen.md)
 	var rows []int32
 	var hidden bool
+	scanVocab := ""
 	if backend == llm.BackendCoreAI {
-		if p.mtp == "qwen35-mtp" && devenv.Value("mtp.draftscan") != "0" {
+		scan := devenv.Value("mtp.draftscan") != "0"
+		switch {
+		case p.mtp == "qwen35-mtp" && scan:
 			hidden = true
 			mkind += "-ds1"
-		} else {
+		case routed && scan:
+			// the name says the rule of the rows, which the conversion reads the tokenizer for
+			hidden, scanVocab = true, c.Tokenizer
+			mkind += "-" + draftVocabRule + "-ds1"
+		default:
 			tok, err := tokenizer.Load(c.Tokenizer)
 			if err != nil {
 				return err
@@ -1563,12 +1631,12 @@ func (p *chatPlan) planMTP(s Setup, c Config, backend, pdir string) error {
 			}
 		}
 	}
-	p.mout = filepath.Join(pdir, fmt.Sprintf("%s-c%d-q%d-last%s", mkind, p.context, mtpSeq, programExt(backend)))
-	record := map[string]any{"format": mformat, "context": p.context}
-	if p.chunk > 0 {
-		record["paged"] = p.chunk
+	p.mout = filepath.Join(pdir, fmt.Sprintf("%s-c%d-q%d-last%s", mkind, context, seq, programExt(backend)))
+	record := map[string]any{"format": mformat, "context": context}
+	if chunk > 0 {
+		record["paged"] = chunk
 	}
-	p.mp = program{backend: backend, arch: p.mtp, format: mformat, quant: p.quant, recipeFor: p.recipeFor, seq: mtpSeq, cache: p.context, paged: p.chunk, lastRow: true, hidden: hidden, headRows: rows, record: record}
+	p.mp = program{backend: backend, arch: p.mtp, format: mformat, quant: p.quant, recipeFor: p.recipeFor, seq: seq, cache: context, paged: chunk, lastRow: true, hidden: hidden, headRows: rows, packExperts: routed, scanVocab: scanVocab, record: record}
 	return nil
 }
 
@@ -1701,7 +1769,19 @@ func buildChat(ctx context.Context, c *Config, s Setup, a *llm.Arch, model llm.M
 				return err
 			}
 		}
-		path, err := convert(ctx, c.ModelConfig, c.Weights, p.mout, p.mp, s.Log)
+		weights := c.Weights
+		if !converted(ctx, p.mout) {
+			// a layer whose weights are a file of their own beside the checkpoint (Qwen4's, which
+			// the derived checkpoint leaves out): made when it is not there
+			if _, mm, err := llm.LoadConfig(c.ModelConfig, p.mtp); err == nil {
+				if sw, ok := mm.(sideWeights); ok {
+					if weights, err = sw.SideWeights(ctx, s.Repo, filepath.Dir(c.Weights), s.Log); err != nil {
+						return err
+					}
+				}
+			}
+		}
+		path, err := convert(ctx, c.ModelConfig, weights, p.mout, p.mp, s.Log)
 		if err != nil {
 			return err
 		}
@@ -1718,6 +1798,13 @@ func buildChat(ctx context.Context, c *Config, s Setup, a *llm.Arch, model llm.M
 		c.Drafter = path
 	}
 	return nil
+}
+
+// sideWeights is a model converted from a file of its own beside the checkpoint of the model it
+// belongs to, which it writes there when it is missing (qwen4.MTP: the multi-token prediction
+// layer, which the checkpoint derived from the release leaves out).
+type sideWeights interface {
+	SideWeights(ctx context.Context, repo, dir string, log io.Writer) (string, error)
 }
 
 // finishPaged completes the program (its manifest at path) of a model split at its attention

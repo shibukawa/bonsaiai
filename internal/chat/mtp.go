@@ -1,11 +1,14 @@
 package chat
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
+	"time"
 
 	devenv "github.com/shibukawa/bonsaiai/internal/dev"
 
@@ -46,6 +49,12 @@ type mtpDrafter struct {
 	// (the session's position after Truncate); -1: the session is empty and starts anywhere
 	base, real int
 	failed     bool // an error turned it off
+	// start is the most positions the layer reads before its first draft when it starts anew
+	// (0: mtpStart; routedMTPStart of a layer with experts of its own), and answerOnly that it
+	// does not read the prompt's positions (the same layer): the prompt is then read as without
+	// it, a stage at a time, not a step at a time for its hidden states (Engine.prefill)
+	start      int
+	answerOnly bool
 	// of a model built rotated (Config.Rotated), whose layer is not: unrot takes the
 	// embeddings and the hidden states back to the checkpoint's, and final (1 + w of the final
 	// norm, which the rotated programs leave out of h) scales the hidden states after
@@ -175,6 +184,21 @@ func (m *mtpDrafter) observed(accepted int) {
 	}
 }
 
+// embed is the row of token t the layer's program takes as x, in a slice of one as Engine.rows
+// gives it. A model whose rows end with inputs computed from the tokens before (Qwen4's n-gram
+// rows, llm.ContextInputs) gives the layer the token's embedding alone: its program has no such
+// input, and those rows are read from a table on the disk.
+func (m *mtpDrafter) embed(t int32) ([][]float32, error) {
+	if m.e.ctxRows == nil || t < 0 {
+		return m.e.rows([]int32{t})
+	}
+	v, err := m.e.tokenRow(t)
+	if err != nil {
+		return nil, err
+	}
+	return [][]float32{v[:min(len(v), m.e.model.Hidden())]}, nil
+}
+
 // plain is row taken back from the rotated residual (unrot) and, for a hidden state, scaled by
 // the final norm's weight; row itself when the model is not rotated.
 func (m *mtpDrafter) plain(row []float32, hidden bool) []float32 {
@@ -202,6 +226,11 @@ const mtpKeep = 4096
 // mtpSeq of them.
 const mtpStart = 512
 
+// routedMTPStart is mtpStart of a layer with a mixture of experts of its own (Qwen4's): each
+// position costs its experts on the CPU besides the two calls, and its cache is short
+// (routedMTPCache), so that it starts anew every few hundred tokens.
+const routedMTPStart = 64
+
 // mtpDrafts is the most drafts in a row the layer guesses (BONSAIAI_DEV=mtp.drafts overrides it): each
 // after the first costs a call of the layer and is right less often.
 var mtpDrafts = 2
@@ -225,6 +254,10 @@ func loadMTP(ctx context.Context, e *Engine, c Config) (*mtpDrafter, error) {
 		return nil, fmt.Errorf("chat: %s cannot run with a KV cache", filepath.Base(c.MTP[0]))
 	}
 	m := &mtpDrafter{e: e, k: mtpDrafts, base: -1}
+	if _, routed := mm.(llm.Routed); routed {
+		// a layer cut at its experts (Qwen4's): it reads the answer's positions alone
+		m.start, m.answerOnly = routedMTPStart, true
+	}
 	if v, err := strconv.Atoi(devenv.Value("mtp.drafts")); err == nil && v > 0 {
 		m.k = v
 	}
@@ -256,10 +289,14 @@ func loadMTP(ctx context.Context, e *Engine, c Config) (*mtpDrafter, error) {
 		return nil, err
 	}
 	m.guard.setVocab(m.ids)
+	units := devenv.Value("mtp.units")
+	if units == "ne" {
+		units = ""
+	}
 	for i, pkg := range c.MTP {
 		var ch *chain.Chain
 		if i == 0 {
-			ch, err = chain.Open(ctx, e.dev, pkg)
+			ch, err = chain.OpenOn(ctx, e.dev, pkg, units)
 		} else {
 			ch, err = m.chains[0].Share(ctx, e.dev, pkg)
 		}
@@ -283,8 +320,9 @@ func loadMTP(ctx context.Context, e *Engine, c Config) (*mtpDrafter, error) {
 		}
 	}
 	// Auto-detect hidden-only MTP programs (exported with Options.Hidden, no lm_head on NPU):
-	// load or build the CPU DraftScan index (cached on disk beside the MTP export).
-	if m.ids == nil {
+	// load or build the CPU DraftScan index (cached on disk beside the MTP export); of a part of
+	// the vocabulary (ids), the export's own (writeDraftScan: Qwen4's)
+	{
 		parts := m.chains[0].Parts()
 		if len(parts) > 0 {
 			shape := parts[len(parts)-1].Output.Shape
@@ -300,7 +338,12 @@ func loadMTP(ctx context.Context, e *Engine, c Config) (*mtpDrafter, error) {
 					srcPath = cp.Path()
 				}
 				cachePath := filepath.Join(filepath.Dir(c.MTP[0]), draftScanFile)
-				ds, err := LoadOrBuildDraftScan(cachePath, srcPath, e.w, headName, vocab, hiddenDim)
+				var ds *DraftScan
+				if m.ids != nil {
+					ds, err = LoadDraftScan(cachePath, len(m.ids), hiddenDim, 0, 0)
+				} else {
+					ds, err = LoadOrBuildDraftScan(cachePath, srcPath, e.w, headName, vocab, hiddenDim)
+				}
 				if err != nil {
 					m.close()
 					return nil, fmt.Errorf("chat: mtp draftscan: %w", err)
@@ -352,6 +395,12 @@ func (m *mtpDrafter) record(fed []int32, pos0 int, rows [][]float32) {
 		return
 	}
 	m.sync(fed[:pos0])
+	if len(m.fed) < pos0 {
+		// tokens read without the layer (a prompt read a stage at a time, Engine.prefill): the
+		// model's hidden states of them are not known, and those before them are behind a gap
+		m.fed = append(m.fed, fed[len(m.fed):pos0]...)
+		m.hbase, m.hrows = pos0, nil
+	}
 	m.fed = append(m.fed, fed[pos0:]...)
 	if m.unrot != nil {
 		plain := make([][]float32, len(rows))
@@ -362,8 +411,13 @@ func (m *mtpDrafter) record(fed []int32, pos0 int, rows [][]float32) {
 	}
 	if len(rows) != len(fed)-pos0 || pos0 != m.hbase+len(m.hrows) {
 		m.hbase, m.hrows = len(fed), nil
-		if len(rows) == len(fed)-pos0 {
+		switch {
+		case len(rows) == len(fed)-pos0:
 			m.hbase, m.hrows = pos0, rows
+		case len(rows) == 1 && len(fed) > pos0:
+			// the last token's alone (a program that computes its last row): the drafts start
+			// from it
+			m.hbase, m.hrows = len(fed)-1, rows
 		}
 		return
 	}
@@ -387,7 +441,11 @@ func (m *mtpDrafter) draft(seq []int32, k int) []int32 {
 	if m.failed || !m.guard.allow(seq) {
 		return look
 	}
+	t0 := time.Now()
 	d, err := m.guess(seq, min(k, m.k))
+	if devenv.On("mtp.trace") {
+		fmt.Fprintf(os.Stderr, "mtp.trace: the layer's draft %v (%v) in %.1f ms; hidden states of %d positions from %d, %d of the sequence's %d tokens recorded\n", d, err, float64(time.Since(t0).Microseconds())/1e3, len(m.hrows), m.hbase, len(m.fed), len(seq)-1)
+	}
 	if err != nil {
 		m.failed = true
 		m.e.logf("the multi-token prediction layer is off: %v", err)
@@ -412,10 +470,11 @@ func (m *mtpDrafter) guess(seq []int32, k int) ([]int32, error) {
 	if m.hbase+len(m.hrows) < end || end <= m.hbase {
 		return nil, nil // the model's hidden state at last-1 is not known
 	}
-	if m.base < 0 || m.base+m.real < m.hbase || end-m.base > m.sess.Cache() || end-(m.base+m.real) > mtpStart {
-		// start anew from the hidden states known, mtpStart of them at most: a long prompt
+	start := cmp.Or(m.start, mtpStart)
+	if m.base < 0 || m.base+m.real < m.hbase || end-m.base > m.sess.Cache() || end-(m.base+m.real) > start {
+		// start anew from the hidden states known, start of them at most: a long prompt
 		// would take a call per mtpSeq tokens before the first draft
-		m.base = max(m.hbase, end-min(mtpStart, m.sess.Cache()/2))
+		m.base = max(m.hbase, end-min(start, m.sess.Cache()/2))
 		m.real = 0
 		m.sess.Reset()
 	}
@@ -427,7 +486,7 @@ func (m *mtpDrafter) guess(seq []int32, k int) ([]int32, error) {
 		n := min(m.sess.Q(), end-t)
 		rows := make([][]float32, n)
 		for i := range rows {
-			x, err := m.e.rows(seq[t+i+1 : t+i+2])
+			x, err := m.embed(seq[t+i+1])
 			if err != nil {
 				return nil, err
 			}
@@ -461,7 +520,7 @@ func (m *mtpDrafter) guess(seq []int32, k int) ([]int32, error) {
 	}
 	drafts := []int32{m.token(logits)}
 	for len(drafts) < k {
-		x, err := m.e.rows(drafts[len(drafts)-1:])
+		x, err := m.embed(drafts[len(drafts)-1])
 		if err != nil {
 			return nil, err
 		}
@@ -484,7 +543,11 @@ func (m *mtpDrafter) guess(seq []int32, k int) ([]int32, error) {
 // token is the draft the logits (or hidden state when DraftScan is active) give.
 func (m *mtpDrafter) token(logits []float32) int32 {
 	if m.scan != nil {
-		return m.scan.Scan(logits)
+		i := m.scan.ScanTop(logits, devenv.Int("mtp.scan.top", m.scan.TopClusters))
+		if m.ids != nil {
+			return m.ids[i]
+		}
+		return i
 	}
 	i := argmax(logits)
 	if m.ids != nil {

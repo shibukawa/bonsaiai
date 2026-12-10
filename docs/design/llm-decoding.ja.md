@@ -13,6 +13,10 @@
 | `--draft N` | 8 | 生成のプログラムの 1 回のトークン数。下書きは N − 1。0 か 1 でなし (Q=1) |
 | `--mtp` | `auto` | チェックポイントに MTP の層があれば (Qwen3.5) それからも下書き。なければレシピのブロックのドラフタ (LFM3-1.7B、Gemma 4 E2B、[下](#ブロックのドラフタ))。`off` はプロンプトだけ |
 | `BONSAIAI_DEV=mtp.drafts` | 2 (`mtpDrafts`) | MTP の下書きを続けていくつ |
+| `BONSAIAI_DEV=routed.draft=N` | レシピの `routed_draft` | Mac: 専門家をホストで動かすモデル (Qwen4-35B-A3B は 2: MTP の層の下書き、[llm-qwen.ja.md](llm-qwen.ja.md)) が 1 回に N − 1 個の下書きを確かめる。指定すると固定した書き出しでなく、この機械で作った書き出しを使う (1 で下書きなし) |
+| `BONSAIAI_DEV=mtp.units=cpu` | | Mac: MTP の層のプログラムを Core AI の CPU で (既定は Neural Engine) |
+| `BONSAIAI_DEV=mtp.scan.top=N` | 索引の値 | MTP の隠れ状態を CPU で採点するときに読むクラスタの数 (`DraftScan`) |
+| `BONSAIAI_DEV=mtp.trace` | | 下書きの確認ごとに、直前のトークン、下書き、受理の数、選ばれたトークン、MTP の 1 回の時間を標準エラーに |
 | `BONSAIAI_DEV=dflash=0` | | ブロックのドラフタを使わない (書き出しも特徴を出さない形) |
 | `BONSAIAI_DEV=dflash.gate=0` | | ゲートなしで毎回ドラフタの下書き |
 | `BONSAIAI_DEV=dflash.catchup=N` | 128 | ドラフタが 1 ブロックの前に読む文脈の行の上限 |
@@ -292,7 +296,8 @@ Gemma 4 E2B、150 トークン:
 ## 未解決
 
 - Intel での MTP の下書き。AMD は Qwen4 で対応した (書き出しの `mtp` 版、`internal/chat/iron.go` の
-  `mtpDraft`、確認 1 回に下書き 1 つ: [llm-qwen.ja.md](llm-qwen.ja.md))
+  `mtpDraft`、確認 1 回に下書き 1 つ: [llm-qwen.ja.md](llm-qwen.ja.md))。Mac の Qwen4 も実装した
+  (`qwen4moe-mtp`、レシピの `routed_draft: 2`。M1 で日本語 8.8 → 9.8〜10.3、Go のコード 8.6 → 10.7 トークン/秒)
 - 長いプロンプトの後の最初の MTP の下書きまでの時間 (最大 64 回)
 - ロジットを fp16 のまま argmax して 248320 個の変換を省く
 - エージェントの課題で温度 0 と 0.1 の下書きの比較。OpenCode の長い XML の往復での採用率

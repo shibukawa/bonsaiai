@@ -535,9 +535,11 @@ func (d *device) Compile(ctx context.Context, src types.GraphSource) (backend.Gr
 	if src.Format != types.GraphFormatNative || src.Path == "" {
 		return nil, fmt.Errorf("coreai: only GraphFormatNative with Path (.mlpackage or .aimodel) is supported: %w", types.ErrUnsupported)
 	}
-	if src.Function != "" || src.Units != "" {
-		return nil, fmt.Errorf("coreai: functions and compute units are not supported: %w", types.ErrUnsupported)
+	if src.Function != "" || src.Units != "" && src.Units != "cpu" {
+		return nil, fmt.Errorf("coreai: functions and compute units but the CPU's are not supported: %w", types.ErrUnsupported)
 	}
+	// this program on Core AI's CPU alone (types.GraphSource.Units), as UnitsKey runs them all
+	onCPU := OnCPU() || src.Units == "cpu"
 	path, fn := splitFunction(src.Path)
 	cache.Touch(path) // the model it is of is used now (the cache's LRU)
 	dir, cached, owned, stored := path, true, "", ""
@@ -550,7 +552,7 @@ func (d *device) Compile(ctx context.Context, src types.GraphSource) (backend.Gr
 	g := &graph{cached: cached, owned: owned, label: filepath.Base(path) + "#" + cmp.Or(fn, "main")}
 	open := func() string {
 		kind := int32(kindNeuralEngine)
-		if OnCPU() {
+		if onCPU {
 			kind = kindCPU
 		}
 		name, prebuilt, packedPB := dir, false, false
@@ -627,11 +629,11 @@ func (d *device) Compile(ctx context.Context, src types.GraphSource) (backend.Gr
 	}
 	var offNPU []string
 	g.placement, offNPU = placement(dir, fn)
-	if OnCPU() { // the cache's entry may be another run's, for the Neural Engine
+	if onCPU { // the cache's entry may be another run's, for the Neural Engine
 		g.placement = types.PlacementReport{Method: "BONSAIAI_DEV=" + UnitsKey + "=cpu", Verified: true, Ops: []types.OpPlacement{{Name: "program", Type: "program", Device: "cpu"}}}
 		offNPU = nil
 	}
-	if g.placement.OnNPU() && !OnCPU() {
+	if g.placement.OnNPU() && !onCPU {
 		g.onANE = true
 		aneLive.Add(1)
 	}

@@ -647,3 +647,36 @@ func sliceAsBytes[T any](s []T) []byte {
 	var zero T
 	return unsafe.Slice((*byte)(unsafe.Pointer(&s[0])), len(s)*int(unsafe.Sizeof(zero)))
 }
+
+// writeDraftScan writes into the export out the index of the rows rows of model's output layer
+// (DraftScan over them, draftScanFile) and their list (draftVocabFile): what scores the hidden
+// state of a program built without its output layer (llm.Options.Hidden), from the export alone.
+func writeDraftScan(out string, model llm.Model, w llm.Weights, rows []int32) error {
+	head := model.Embedding()
+	if hm, ok := model.(interface{ Head() string }); ok && hm.Head() != "" {
+		head = hm.Head()
+	}
+	d := model.Hidden()
+	ds, err := BuildDraftScan(len(rows), d, func(r int, dst []float32) error {
+		v, err := w.Rows(head, int(rows[r]), int(rows[r])+1)
+		if err != nil {
+			return err
+		}
+		if len(v) != d {
+			return fmt.Errorf("chat: draftscan: row %d of %s has %d values, not %d", rows[r], head, len(v), d)
+		}
+		copy(dst, v)
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	// every cluster read: of the draft vocabulary's 74272 rows of Qwen4's, a draft took 8.7 ms
+	// against 7.6 with half of them read, and 35 of 44 drafts of a Japanese answer were kept
+	// against 32 of 47 (a sixth, a whole vocabulary's default: 30 of 48; M1, 2026-12-09)
+	ds.TopClusters = ds.C
+	if err := ds.Save(filepath.Join(out, draftScanFile), 0, 0); err != nil {
+		return err
+	}
+	return writeDraftVocab(out, rows)
+}

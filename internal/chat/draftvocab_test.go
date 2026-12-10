@@ -6,6 +6,8 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/shibukawa/bonsaiai/internal/llm"
+	"github.com/shibukawa/bonsaiai/internal/llm/qwen35"
 	"github.com/shibukawa/bonsaiai/internal/tokenizer"
 )
 
@@ -70,4 +72,50 @@ func TestDraftVocabQwen35(t *testing.T) {
 		t.Errorf("%d of %d tokens of a Japanese sentence in the %d rows", in, len(text), len(ids))
 	}
 	t.Logf("%d rows of %d; %d of %d tokens of the sentence", len(ids), tok.VocabSize(), in, len(text))
+}
+
+// The index of a part of the output layer's rows written into an export (writeDraftScan) is read
+// back from the export alone, reads every cluster, and gives the tokens of its rows: the drafter
+// maps a row to its token (Qwen4's multi-token prediction layer, whose program ends at its hidden
+// state).
+func TestWriteDraftScan(t *testing.T) {
+	cfg, err := qwen35.ParseConfig([]byte(tinyQwen35))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := llm.NewSynthetic(cfg)
+	vocab, _ := cfg.Output()
+	var rows []int32
+	for id := 1; id < vocab; id += 3 {
+		rows = append(rows, int32(id))
+	}
+	dir := t.TempDir()
+	if err := writeDraftScan(dir, cfg, w, rows); err != nil {
+		t.Fatal(err)
+	}
+	ids, err := readDraftVocab(filepath.Join(dir, "model.parts.json"))
+	if err != nil || !slices.Equal(ids, rows) {
+		t.Fatalf("the rows listed: %v, %v", ids, err)
+	}
+	ds, err := LoadDraftScan(filepath.Join(dir, draftScanFile), len(rows), cfg.Hidden(), 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ds.TopClusters != ds.C {
+		t.Errorf("the scan reads %d of %d clusters, want every one", ds.TopClusters, ds.C)
+	}
+	if _, err := LoadDraftScan(filepath.Join(dir, draftScanFile), vocab, cfg.Hidden(), 0, 0); err == nil {
+		t.Error("the index of a part of the rows was taken for the whole vocabulary's")
+	}
+	m := &mtpDrafter{ids: ids, scan: ds}
+	for _, id := range []int32{rows[0], rows[len(rows)/2], rows[len(rows)-1]} {
+		// a hidden state along a row's own weights scores that row highest
+		h, err := w.Rows(cfg.Head(), int(id), int(id)+1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := m.token(h); got != id {
+			t.Errorf("the token of row %d's own direction is %d", id, got)
+		}
+	}
 }

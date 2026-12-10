@@ -64,6 +64,9 @@ func (a *Arch) Rev() string {
 // Param is an architecture specific build setting.
 type Param struct {
 	Name, Default, Usage string
+	// Optional leaves the setting out of a program's metadata at its default: one added after
+	// exports of the architecture were pinned, which a build without it writes as before.
+	Optional bool
 }
 
 // DefaultFormat is the weight format to use for m when none is given: the architecture's. A

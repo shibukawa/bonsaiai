@@ -348,3 +348,91 @@ func encodePiece(b []byte, dtype string, first, n, rows, cols int, gateUp bool, 
 }
 
 func bytesReader(b []byte) io.Reader { return bytes.NewReader(b) }
+
+// MTPFile is the file beside a derived checkpoint that holds the multi-token prediction layer
+// (DeriveMTP): not one of the checkpoint's own files (its index does not name it, and the
+// model's programs are converted as without it), made when the layer's program is converted.
+const MTPFile = "model-mtp.safetensors"
+
+// DeriveMTP writes into out, as MTPFile, the multi-token prediction layer of a Qwen4-MoE release
+// (mtp.*, which DeriveMXFP4 leaves out): its experts in MXFP4 as a layer's, its other tensors as
+// they are, and the model's output layer, which the layer shares (lm_head.weight, or the
+// embedding table when they are tied): what the layer's program is converted from, alone. Of
+// Qwen4-35B-A3B 2.7 GB are read and 1.55 GB written. A file there already is left as it is.
+func DeriveMTP(src qwen35.Source, out string, log io.Writer) error {
+	path := filepath.Join(out, MTPFile)
+	if f, err := safetensors.Open(path); err == nil {
+		f.Close()
+		return nil
+	}
+	raw, err := src.ReadFile("config.json")
+	if err != nil {
+		return err
+	}
+	m, err := ParseMTP(raw)
+	if err != nil {
+		return err
+	}
+	idx, err := src.ReadFile("model.safetensors.index.json")
+	if err != nil {
+		return err
+	}
+	var ix struct {
+		WeightMap map[string]string `json:"weight_map"`
+	}
+	if err := json.Unmarshal(idx, &ix); err != nil {
+		return fmt.Errorf("qwen4: model.safetensors.index.json: %w", err)
+	}
+	headers := map[string]*header{}
+	var ts []tensorAt
+	for name, file := range ix.WeightMap {
+		if !strings.HasPrefix(name, mtpPrefix) && name != m.Head() {
+			continue
+		}
+		h := headers[file]
+		if h == nil {
+			if h, err = readHeader(src, file); err != nil {
+				return err
+			}
+			headers[file] = h
+		}
+		t, ok := h.tensors[name]
+		if !ok {
+			return fmt.Errorf("qwen4: %s is not in %s", name, file)
+		}
+		ts = append(ts, tensorAt{name: name, file: file, base: h.base, t: t})
+	}
+	if len(ts) < 2 {
+		return fmt.Errorf("qwen4: the release has no multi-token prediction layer (%s*)", mtpPrefix)
+	}
+	if err := os.MkdirAll(out, 0o755); err != nil {
+		return err
+	}
+	start := time.Now()
+	outs, err := m.c.deriveGroup(src, ts)
+	if err != nil {
+		return fmt.Errorf("qwen4: %s: %w", MTPFile, err)
+	}
+	var size int64
+	for _, o := range outs {
+		size += o.Size
+	}
+	if err := safetensors.Write(path, outs, map[string]string{"format": "pt"}); err != nil {
+		return err
+	}
+	fmt.Fprintf(log, "%s: %d tensors, %.2f GB in %.0f s\n", MTPFile, len(outs), float64(size)/1e9, time.Since(start).Seconds())
+	return nil
+}
+
+// SideWeights writes the layer's weights beside the derived checkpoint in dir (DeriveMTP, from
+// the Hugging Face repository repo, read over HTTP) unless they are there, and returns the file:
+// what its program is converted from, in place of the model's checkpoint (chat.sideWeights).
+func (m *MTP) SideWeights(ctx context.Context, repo, dir string, log io.Writer) (string, error) {
+	path := filepath.Join(dir, MTPFile)
+	if _, err := os.Stat(path); err == nil {
+		return path, nil
+	}
+	fmt.Fprintf(log, "%s: writing its multi-token prediction layer into %s, read from Hugging Face (2.7 GB read, 1.55 GB written)\n", repo, path)
+	base, rev, _ := strings.Cut(repo, "@")
+	return path, DeriveMTP(NewHTTPSource(ctx, base, rev), dir, log)
+}
