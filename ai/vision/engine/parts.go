@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/shibukawa/bonsaiai/ai"
 	"github.com/shibukawa/bonsaiai/internal/airole"
@@ -78,7 +79,9 @@ func cpuRoute(m chat.Model, flag string, interp bool) (ort, builtin bool) {
 func (c cnn[T]) parts(e airole.PrepareEnv) ([]airole.Part, error) {
 	m := e.Model
 	flag, interp := imagedev.DeviceFlag(m), interpreter(m)
-	files := chat.InputParts(e.Ctx, c.files(m))
+	// asked for only where it is among the parts: its size is a request to its repository when
+	// no source has it (a machine that takes the program from a source sent two for nothing)
+	files := sync.OnceValue(func() []airole.Part { return chat.InputParts(e.Ctx, c.files(m)) })
 	if e.NPU.AMD() && !interp {
 		if device, _, err := chat.ChooseDevice(e.Base, "amd", flag); err == nil && device == "npu" {
 			// imagedev.AMDCNNExport's: from a source, else made with IRON from the ONNX file
@@ -94,7 +97,7 @@ func (c cnn[T]) parts(e airole.PrepareEnv) ([]airole.Part, error) {
 			if parts == nil {
 				parts = []airole.Part{amdBuilt(dir)}
 			}
-			return append(parts, files...), nil
+			return append(parts, files()...), nil
 		}
 	}
 	ort, builtin := cpuRoute(m, flag, interp)
@@ -106,7 +109,7 @@ func (c cnn[T]) parts(e airole.PrepareEnv) ([]airole.Part, error) {
 		}
 	}
 	if ort {
-		return files, nil
+		return files(), nil
 	}
 	backend := e.NPU.Format
 	if interp || builtin {
@@ -121,7 +124,7 @@ func (c cnn[T]) parts(e airole.PrepareEnv) ([]airole.Part, error) {
 	}
 	parts, built := programParts(e.Ctx, path, interp || builtin)
 	if built || !c.programOnly {
-		parts = append(parts, files...)
+		parts = append(parts, files()...)
 	}
 	return parts, nil
 }
@@ -287,9 +290,11 @@ func ocrRepoDir(dir, repo string) string {
 	return filepath.Join(dir, filepath.Base(repo))
 }
 
-// partsOCR are PP-OCR's parts: on the NPU the repositories' files (Prepare downloads them) and
-// every size's programs, here or in a source, else converted; on the CPU the Core ML packages
-// made before, else the files. Its programs load when a picture first takes their size.
+// partsOCR are PP-OCR's parts: on the NPU every size's programs, here or in a source, else
+// converted, and the repositories' files where the reader is opened from them (ocr.Open: a
+// program that holds no settings' part file, Intel's IR, or one converted here); on the CPU the
+// Core ML packages made before, else the files. Its programs load when a picture first takes
+// their size.
 func partsOCR(e airole.PrepareEnv) ([]airole.Part, error) {
 	m := e.Model
 	s, err := ocrSetup(m, nil)
@@ -314,6 +319,7 @@ func partsOCR(e airole.PrepareEnv) ([]airole.Part, error) {
 	}
 	names, shapes := ocr.Shapes()
 	var parts []airole.Part
+	fromFiles := !llm.HoldsParts(backend)
 	for i, n := range names {
 		src := s.Det
 		if n == "rec" {
@@ -338,11 +344,16 @@ func partsOCR(e airole.PrepareEnv) ([]airole.Part, error) {
 			parts = append(parts, p...)
 			continue
 		}
-		p, _ := programParts(ctx, path, false)
+		p, built := programParts(ctx, path, false)
+		if _, err := os.Stat(path); err == nil {
+			if _, err := os.Stat(ocr.ConfigPart(path)); err != nil {
+				built = true // here, of before its settings' part file: read from the files
+			}
+		}
+		fromFiles = fromFiles || built
 		parts = append(parts, lazy(p)...)
 	}
-	if !cpu {
-		// the NPU's reader is opened from the ONNX files and their settings, downloaded always
+	if !cpu && fromFiles {
 		parts = append(parts, chat.InputParts(ctx, files)...)
 	}
 	return parts, nil
@@ -358,7 +369,10 @@ func partsSegment(e airole.PrepareEnv) ([]airole.Part, error) {
 		return nil, err
 	}
 	ctx := chat.WithModel(e.Ctx, m)
-	files := chat.InputParts(ctx, []chat.File{{Repo: s.Repo, Name: s.Encoder}, {Repo: s.Repo, Name: s.Decoder}})
+	// asked for only where they are among the parts (cnn.parts)
+	files := sync.OnceValue(func() []airole.Part {
+		return chat.InputParts(ctx, []chat.File{{Repo: s.Repo, Name: s.Encoder}, {Repo: s.Repo, Name: s.Decoder}})
+	})
 	flag := imagedev.DeviceFlag(m)
 	if e.NPU.AMD() {
 		if device, _, err := chat.ChooseDevice(e.Base, "amd", flag); err == nil && device == "npu" {
@@ -374,7 +388,7 @@ func partsSegment(e airole.PrepareEnv) ([]airole.Part, error) {
 			if parts == nil {
 				parts = []airole.Part{amdBuilt(dir)}
 			}
-			return append(parts, files...), nil
+			return append(parts, files()...), nil
 		}
 	}
 	dir := modelDir(e.Base)
@@ -395,7 +409,7 @@ func partsSegment(e airole.PrepareEnv) ([]airole.Part, error) {
 		if parts := chat.ProgramParts(ctx, p, true); parts != nil {
 			return parts, nil
 		}
-		return files, nil
+		return files(), nil
 	}
 	if e.NPU.Format == "" {
 		return nil, nil
@@ -413,7 +427,7 @@ func partsSegment(e airole.PrepareEnv) ([]airole.Part, error) {
 	if !built && llm.HoldsParts(e.NPU.Format) {
 		return parts, nil // the program holds the decoder (segment.PrepareProgram): no ONNX file
 	}
-	return append(parts, files...), nil
+	return append(parts, files()...), nil
 }
 
 // partsFaces are YuNet's parts: on AMD's NPU the export of IRON; on Apple's and Intel's NPU each
@@ -440,7 +454,7 @@ func partsFaces(e airole.PrepareEnv) ([]airole.Part, error) {
 	if err != nil {
 		return nil, err
 	}
-	files := chat.InputParts(ctx, []chat.File{{Repo: m.Source(), Name: onnx}})
+	files := sync.OnceValue(func() []airole.Part { return chat.InputParts(ctx, []chat.File{{Repo: m.Source(), Name: onnx}}) })
 	dir := modelDir(e.Base)
 	programs := func(backend string, cpu bool) (parts []airole.Part, built bool, err error) {
 		for _, sz := range face.CPUSizes {
@@ -466,9 +480,9 @@ func partsFaces(e airole.PrepareEnv) ([]airole.Part, error) {
 			return parts, nil // the packages made before: no ONNX file
 		}
 		if onnxrt.Available() {
-			return files, nil
+			return files(), nil
 		}
-		return append(parts, files...), nil
+		return append(parts, files()...), nil
 	}
 	if e.NPU.Format == "" {
 		return nil, nil
@@ -480,7 +494,7 @@ func partsFaces(e airole.PrepareEnv) ([]airole.Part, error) {
 	if !built && llm.HoldsParts(e.NPU.Format) {
 		return parts, nil // the programs hold their outputs' shapes: no ONNX file
 	}
-	return append(parts, files...), nil
+	return append(parts, files()...), nil
 }
 
 // isDir reports whether path is a directory (an export of ironcnn's, which holds its graphs).

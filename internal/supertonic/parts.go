@@ -6,9 +6,13 @@ package supertonic
 // what is planned changes no program (2026-12-01).
 
 import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
 	"github.com/shibukawa/bonsaiai/internal/chat"
 	"github.com/shibukawa/bonsaiai/internal/llm"
-	"slices"
 )
 
 // Files are the repository's files Prepare downloads: the graphs and their tables (files) and
@@ -56,4 +60,20 @@ func PackageNames(m chat.Model) []string {
 		}
 	}
 	return names
+}
+
+// ReadsGraph reports whether the program here at path (a stage's, of ProgramNames or
+// PackageNames) is one a run reads its stage's graph beside: a program of a stage with a table
+// made before its table's part file (TablePart). Prepare downloads the graphs for it.
+func ReadsGraph(program string) bool {
+	if _, err := os.Stat(program); err != nil {
+		return false
+	}
+	base := filepath.Base(program)
+	for _, st := range stages {
+		if st.table != "" && strings.Contains(base, "-"+st.name+"-") {
+			return !hasTablePart(program)
+		}
+	}
+	return false
 }

@@ -92,6 +92,11 @@ func partsMusic(e airole.PrepareEnv) ([]airole.Part, error) {
 			return nil, err
 		}
 	}
+	if backend == llm.BackendQNN {
+		// the package compiled for this machine's HTP (music.TakeQNN), here or in a source; else
+		// converted here from the repository's files: none told
+		return music.QNNParts(chat.WithModel(e.Ctx, e.Base), e.Base, music.Setup{Dir: e.Dir, Format: e.Model.Settings["format"]}), nil
+	}
 	if backend != llm.BackendCoreAI && backend != llm.BackendCoreML {
 		return nil, nil
 	}

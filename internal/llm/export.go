@@ -268,8 +268,12 @@ var Starting func(ctx context.Context, path string)
 // HoldsParts reports whether the programs of backend are folders that hold the part files
 // (onnx.PartExt) of what a run reads besides the program: a Core ML package (NAME.mlpackage) and
 // a Core AI program (NAME.coreai/model.aimodel), which go in the sources with them, so that a
-// machine that takes them needs no ONNX file. Intel's IR (NAME.xml) is a file, and holds none.
+// machine that takes them needs no ONNX file. Intel's IR (NAME.xml) is a file, and holds none;
+// the Hexagon NPU's programs are Core ML packages, the CPU's very ones (GraphNPU.Parts).
 func HoldsParts(backend string) bool {
+	if g, ok := GraphNPUOf(backend); ok {
+		return g.Parts
+	}
 	return backend == BackendCoreML || backend == BackendCoreAI
 }
 

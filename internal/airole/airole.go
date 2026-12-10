@@ -287,6 +287,19 @@ func Every(m catalog.Model) []*Role {
 	return out
 }
 
+// Around, when set, is how every role's Prepare is run (Role.Make): what takes a model whole from
+// the sources in place of preparing it, and packs what a prepare made (internal/chat qnnfiles.go:
+// the packages compiled for Qualcomm's Hexagon NPU). It calls r.Prepare itself.
+var Around func(r *Role, e PrepareEnv) (Files, error)
+
+// Make is the role's Prepare as a plan and bonsaiai-dev models package run it: through Around.
+func (r *Role) Make(e PrepareEnv) (Files, error) {
+	if Around != nil {
+		return Around(r, e)
+	}
+	return r.Prepare(e)
+}
+
 // For is the first role registered that runs m; nil when none does (or its package is not
 // imported).
 func For(m catalog.Model) *Role {

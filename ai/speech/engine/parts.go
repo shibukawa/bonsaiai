@@ -225,40 +225,60 @@ func speakPrograms(dir, format, rev string, pp isp.Programs, backend string) (te
 	return text, depth, codec
 }
 
-// partsSupertonic are the parts of Supertonic: its files, always downloaded (the CPU runs its
-// graphs; the NPU's programs are converted from them), and on AMD's NPU the export of
-// supertonic.PrepareAMD, on Apple's Neural Engine its Core ML packages (supertonic.ProgramNames),
-// here or in a source, else converted here.
+// partsSupertonic are the parts of Supertonic: the files its host reads (the text's tables, the
+// voices), and its graphs where they are read (the CPU runs them; AMD's export not pinned and a
+// program converted here are made from them); on AMD's NPU the export of supertonic.PrepareAMD;
+// on Apple's Neural Engine and the Hexagon NPU its Core ML packages (supertonic.PackageNames;
+// the Hexagon NPU's as a build names them, supertonic.ProgramNames), here or in a source, else
+// converted here.
 func partsSupertonic(e airole.PrepareEnv) ([]airole.Part, error) {
 	m := e.Model
 	cpu := e.NPU.CPU(m)
-	var in []chat.File
+	var all, host, graphs []chat.File
 	for _, f := range supertonic.Files() {
-		in = append(in, chat.File{Repo: m.Source(), Name: f})
+		file := chat.File{Repo: m.Source(), Name: f}
+		all = append(all, file)
+		if filepath.Ext(f) == ".onnx" {
+			graphs = append(graphs, file)
+		} else {
+			host = append(host, file)
+		}
 	}
-	parts := chat.InputParts(e.Ctx, in)
 	switch {
 	case cpu:
-		return parts, nil
+		return chat.InputParts(e.Ctx, all), nil
 	case e.NPU.AMD():
 		// a pinned export holds what the run reads of the repository: no file of it downloaded
 		if pinned := chat.AMDPinnedParts(e.Ctx, e.Base, supertonic.AMDExportName(e.Base.Name), supertonic.IsIronExport); pinned != nil {
 			return pinned, nil
 		}
-		return append(parts, amdParts(e.Ctx, e.Base, supertonic.AMDExportName(e.Base.Name), supertonic.AMDTool,
+		return append(chat.InputParts(e.Ctx, all), amdParts(e.Ctx, e.Base, supertonic.AMDExportName(e.Base.Name), supertonic.AMDTool,
 			chat.PinnedRecipe(e.Base, supertonic.AMDTool, supertonic.AMDExportVersion), supertonic.IsIronExport, nil)...), nil
-	case !llm.AppleFormat(e.NPU.Format):
+	case !llm.AppleFormat(e.NPU.Format) && !llm.HoldsParts(e.NPU.Format):
 		return nil, nil
 	}
 	// Core ML's packages on Core AI too (prepareSupertonic: Core AI's lowering has no 1-D
-	// convolution)
-	for _, name := range supertonic.PackageNames(e.Base) {
+	// convolution), and on the Hexagon NPU, whose Prepare names them from the recipe's format.
+	// The graphs only for a package converted here, or one here of before its table's part file
+	// (supertonic.Prepare): their sizes are asked of their repository when no source has them
+	names := supertonic.PackageNames(e.Base)
+	if !llm.AppleFormat(e.NPU.Format) {
+		names = supertonic.ProgramNames(supertonic.Format(e.Base.Name, m.Source(), e.NPU.Format))
+	}
+	parts := chat.InputParts(e.Ctx, host)
+	read := false
+	for _, name := range names {
 		pkg := filepath.Join(e.Dir, name+llm.ProgramExt(llm.BackendCoreML))
 		if got := chat.CoreMLParts(e.Ctx, pkg, false); got != nil {
 			parts = append(parts, got...)
+			read = read || supertonic.ReadsGraph(pkg)
 			continue
 		}
 		parts = append(parts, airole.Part{Name: filepath.Base(pkg), Of: filepath.Base(pkg), Compile: true, Built: true})
+		read = true
+	}
+	if read {
+		parts = append(parts, chat.InputParts(e.Ctx, graphs)...)
 	}
 	return parts, nil
 }

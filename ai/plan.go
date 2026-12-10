@@ -868,7 +868,7 @@ func (p *Plan) Run(ctx context.Context, fn func(Progress)) (err error) {
 			out := r.writer()
 			env := airole.PrepareEnv{Ctx: r.seeing(console.WithLog(aieng.Must().WithModel(dctx, it.model), out)), Model: it.model,
 				Base: p.store.base(it.model), Dir: aieng.Must().ModelDir(it.model), NPU: p.npu, Log: out}
-			_, err := it.req.role.Prepare(env)
+			_, err := it.req.role.Make(env)
 			fetchInputs(it.req.role, env, err)
 			r.learnParts(env.Ctx)
 			// its build waits for the one before: the row says so, not "downloading" (2026-11-30)
@@ -910,7 +910,7 @@ func (p *Plan) Run(ctx context.Context, fn func(Progress)) (err error) {
 			}
 			r.set(StagePrepare)
 			dir := aieng.Must().ModelDir(it.model)
-			files, err := it.req.role.Prepare(airole.PrepareEnv{Ctx: r.seeing(console.WithLog(aieng.Must().WithModel(pctx, it.model), out)), Model: it.model, Base: p.store.base(it.model), Dir: dir, NPU: p.npu, Log: out})
+			files, err := it.req.role.Make(airole.PrepareEnv{Ctx: r.seeing(console.WithLog(aieng.Must().WithModel(pctx, it.model), out)), Model: it.model, Base: p.store.base(it.model), Dir: dir, NPU: p.npu, Log: out})
 			if err != nil {
 				if p.Local {
 					// the sources were not asked: what is missing is not here, no more

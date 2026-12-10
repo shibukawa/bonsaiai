@@ -266,6 +266,9 @@ models:
     # Qualcomm's Hexagon NPU (converted on the machine, flux2klein.ConvertQNN): Core ML packages
     # that qnnlower lowers as they load
     qualcomm:
+      # the package compiled for an HTP (qnn-ARCH): what the role's prepare made, its programs
+      # compiled (internal/chat qnnfiles.go; docs/design/distribution.md, Qualcomm packages)
+      version: 1
       convert:
         text_format: int8
         dit_format: int8
@@ -289,6 +292,9 @@ models:
         vae_opt: 1
   MOSS-SoundEffect-v2.0:
     qualcomm:
+      # the package compiled for an HTP (qnn-ARCH): what the role's prepare made, its programs
+      # compiled (internal/chat qnnfiles.go; docs/design/distribution.md, Qualcomm packages)
+      version: 1
       # the DiT's linears in int8 (weights alone; fp16 activations), as Intel's
       convert: {text_format: fp16, dit_format: int8}
     amd:
@@ -337,6 +343,9 @@ models:
       convert: {text_format: fp16, dit_format: int8, dit_group: 5}
   MOSS-SoundEffect-v2.0-lut8:
     qualcomm:
+      # the package compiled for an HTP (qnn-ARCH): what the role's prepare made, its programs
+      # compiled (internal/chat qnnfiles.go; docs/design/distribution.md, Qualcomm packages)
+      version: 1
       # as MOSS-SoundEffect-v2.0's (the text encoder in int8 not checked on the HTP; Snapdragon
       # machines are Copilot+ PCs of 16 GB or more)
       convert: {text_format: fp16, dit_format: int8}
@@ -862,6 +871,9 @@ models:
       convert: {format: int8}
   d1-2B:
     qualcomm:
+      # the package compiled for an HTP (qnn-ARCH): what the role's prepare made, its programs
+      # compiled (internal/chat qnnfiles.go; docs/design/distribution.md, Qualcomm packages)
+      version: 1
       # the HTP's integer path, as LFM3-1.7B (moved from the code, llm.GraphNPU's formats of
       # architectures); no version: its packages are not shared yet (v0-HASH)
       convert: &d1-parts {format: int8, seqs: [512], vision_format: fp16, image: 512x512}
@@ -890,6 +902,9 @@ models:
       convert: {<<: *d1-parts, format: int8}
   d1-Omni-2B:
     qualcomm:
+      # the package compiled for an HTP (qnn-ARCH): what the role's prepare made, its programs
+      # compiled (internal/chat qnnfiles.go; docs/design/distribution.md, Qualcomm packages)
+      version: 1
       # the HTP's integer path, as LFM3-1.7B (moved from the code, llm.GraphNPU's formats of
       # architectures); no version: its packages are not shared yet (v0-HASH)
       convert: &d1omni-parts {format: int8, seqs: [512], vision_format: fp16, image: 512x512, audio_format: fp16, frames: 3000}
@@ -935,6 +950,9 @@ models:
     intel:
       convert: {format: int8}
     qualcomm:
+      # the package compiled for an HTP (qnn-ARCH): what the role's prepare made, its programs
+      # compiled (internal/chat qnnfiles.go; docs/design/distribution.md, Qualcomm packages)
+      version: 1
       # int8 weights on fp16 activations (no ranges: the HTP's integer path is not used), half
       # fp16's memory at the same text and speed on a Snapdragon X2 Plus (2026-12-08: FLEURS'
       # 28 clips 25/28 as transformers for the 2B as fp16's, 27/28 for nano against fp16's 28/28,
@@ -943,6 +961,10 @@ models:
       convert: {format: int8}
   cohere-transcribe-2.0-nano: *cohere-transcribe
   whisper-large-v3-turbo:
+    qualcomm:
+      # the package compiled for an HTP (qnn-ARCH): what the role's prepare made, its programs
+      # compiled (internal/chat qnnfiles.go; docs/design/distribution.md, Qualcomm packages)
+      version: 1
     apple:
       # (no part split at its attention, so no mass program: the bytes of version 1)
       # 2: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
@@ -972,6 +994,9 @@ models:
       convert: {format: int8}
   LFM3-Audio-2B-TTS:
     qualcomm:
+      # the package compiled for an HTP (qnn-ARCH): what the role's prepare made, its programs
+      # compiled (internal/chat qnnfiles.go; docs/design/distribution.md, Qualcomm packages)
+      version: 1
       # the HTP's integer path, as LFM3-1.7B (moved from the code, llm.GraphNPU's formats of
       # architectures); no version: its packages are not shared yet (v0-HASH)
       convert: &lfm3tts-parts {format: int8, cache: 2048, seqs: [1, 64], depth_format: fp16, codec_format: fp16, codec_frames: 64}
@@ -1022,6 +1047,11 @@ models:
       script: iron_supertonic.py
       args: ["{in}", "{out}", --sizes, "{sizes}"]
   magenta-realtime-2-small:
+    qualcomm:
+      # the package compiled for an HTP (qnn-ARCH: the six programs' contexts and what the host
+      # reads of the repository, internal/music qnn.go; docs/design/distribution.md, Qualcomm
+      # packages). Raised when what makes its programs changes (internal/music, its files)
+      version: 1
     apple:
       # 2: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
       version: 5
@@ -1031,7 +1061,8 @@ models:
       # its mapper, quantizer and audio preprocessor, which Hugging Face's original/ does not hold)
       # parts.go names the export for the parts a prepare plans, not converted: left out
       # (2026-12-01)
-      code: [internal/music, "!internal/music/parts.go", "!internal/music/amd.go", "!internal/music/conditioning.go", "!internal/music/session.go", "!internal/music/resample.go", internal/onnx]
+      # qnn.go packs the programs compiled for an HTP and reads such a package: left out (2026-12-10)
+      code: [internal/music, "!internal/music/parts.go", "!internal/music/amd.go", "!internal/music/qnn.go", "!internal/music/conditioning.go", "!internal/music/session.go", "!internal/music/resample.go", internal/onnx]
       # the depth and temporal transformers in lut8, a lut's values by k-means over the weights' range (the other programs fp16)
       convert: {format: lut8, quant: kmeans-minmax}
       prebuild:
@@ -1108,6 +1139,9 @@ models:
     # Qualcomm's Hexagon NPU (converted on the machine, flux3klein.ConvertQNN): Core ML packages
     # that qnnlower lowers as they load; text to image only, as on the others
     qualcomm:
+      # the package compiled for an HTP (qnn-ARCH): what the role's prepare made, its programs
+      # compiled (internal/chat qnnfiles.go; docs/design/distribution.md, Qualcomm packages)
+      version: 1
       convert:
         text_format: int8
         dit_format: int8
@@ -1158,6 +1192,9 @@ models:
     # qnnlower lowers as they load, a program each of Apple's functions; Ling's experts on the CPU
     # (the derived MXFP4, as on Apple's)
     qualcomm:
+      # the package compiled for an HTP (qnn-ARCH): what the role's prepare made, its programs
+      # compiled (internal/chat qnnfiles.go; docs/design/distribution.md, Qualcomm packages)
+      version: 1
       convert:
         text_format: int8
         dit_format: int8
@@ -1264,6 +1301,9 @@ models:
     # fp16 within 6 %, half the memory and the load), 4 blocks a program, 512 queries an attention
     # scores at a time; no version: no packages yet (docs/design/qualcomm.md section 11)
     qualcomm: &anima-qualcomm
+      # the package compiled for an HTP (qnn-ARCH): what the role's prepare made, its programs
+      # compiled (internal/chat qnnfiles.go; docs/design/distribution.md, Qualcomm packages)
+      version: 1
       convert:
         text_format: int8
         dit_format: int8
@@ -1288,6 +1328,10 @@ models:
     intel: *anima-intel
     qualcomm: *anima-qualcomm
   DA3-BASE: &da3-amd
+    qualcomm:
+      # the package compiled for an HTP (qnn-ARCH): what the role's prepare made, its programs
+      # compiled (internal/chat qnnfiles.go; docs/design/distribution.md, Qualcomm packages)
+      version: 1
     apple:
       # 2: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
       version: 4
@@ -1325,6 +1369,10 @@ models:
   DA3MONO-LARGE: *da3-amd
   DA3METRIC-LARGE: *da3-amd
   moge-2-vits: &moge-amd
+    qualcomm:
+      # the package compiled for an HTP (qnn-ARCH): what the role's prepare made, its programs
+      # compiled (internal/chat qnnfiles.go; docs/design/distribution.md, Qualcomm packages)
+      version: 1
     apple:
       # 2: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
       # 3: version 2 in the sources took the exports of before (ailower.FormatVersion 2 kept their
@@ -1361,6 +1409,10 @@ models:
   moge-2-vitb: *moge-amd
   moge-2-vitl: *moge-amd
   siglip2-base-patch16-224: &siglip-amd
+    qualcomm:
+      # the package compiled for an HTP (qnn-ARCH): what the role's prepare made, its programs
+      # compiled (internal/chat qnnfiles.go; docs/design/distribution.md, Qualcomm packages)
+      version: 1
     apple:
       # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
       version: 5
@@ -1505,6 +1557,10 @@ models:
       convert: {format: fp16}
   EfficientSAM-S: *efficientsam-amd
   plamo-embedding-1b:
+    qualcomm:
+      # the package compiled for an HTP (qnn-ARCH): what the role's prepare made, its programs
+      # compiled (internal/chat qnnfiles.go; docs/design/distribution.md, Qualcomm packages)
+      version: 1
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
       convert: {format: lut8, quant: kmeans-minmax}
