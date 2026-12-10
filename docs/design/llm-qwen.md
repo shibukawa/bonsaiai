@@ -1085,14 +1085,39 @@ the MXFP4 table), through `ironlm`.
       short products in between, was slower.
     - Short prompts: a pass streams a layer's dense weights once whatever its rows (about 46 MB,
       240 ms for one token), so parts of 1 or 2 tokens go as decode steps (`flmStepRows`). The
-      experts' run is about 31 µs a job (the 1.8 MB of weights' transfer; the 4 core rows are
-      parallel, so the rounding up to 64 rows was no time). The router is kept with the experts as
+      experts' run is about 31 µs a job (the 4 core rows are parallel, so the rounding up to 64
+      rows itself was no time). The router is kept with the experts as
       columns (`routerOf`), and a product of under 480 rows is split by rows (`mulRows`: sgemm ran
       it on one core with only 16 panels of columns, 4 ms a layer at 256 tokens).
     - Also: the cache flushes (about 180 MB a layer) over the CPUs, the n-gram block's arrays kept.
-  - Not yet: the host is the GDN (0.39 s), attention (0.3 s), the norms and gates (0.13 s each),
-    the router (0.1 s); the NPU is near what the experts' weights' transfer allows (0.64 s). The
-    export's IRON prompt version stays (`BONSAIAI_DEV=iron.flm.prompt=0`).
+    - Small steps (the same day): what a pass puts through a sigmoid or a SiLU is bf16, so the
+      function is a table of the 65536 values (`flmdec/lut.go`, made with f32's functions: the
+      same results). Attention packs its rows to bf16 and converts its output by rows over the
+      CPUs (0.31 → 0.24 s); the GDN's tile is a chunk (256 rows), 8 parallel parts a layer in
+      place of 24 (a parallel part waits some 0.2 ms for the CPUs to take it up). 1024 tokens in
+      one pass 2.26 → 2.17 s, the same bits. In the end 1 / 37 / 256 / 1024 / 2048 tokens are
+      0.08 / 0.45 / 0.94 / 2.03 / 3.35 s.
+  - **The decode step's host side** (the same day; `StepAt`, `GDN.column`, `QSA.runOne`): a step
+    86.2 → 80 ms (65 of NPU, 15 of host), chat's generation 12.0 → 12.7 tokens/s (1.14 J a token).
+    The loops a value at a time and the arrays made each call went to the vector code the prompt's
+    pass uses (norms, the gate's sum, injections, the n-gram block's product, the experts'
+    combine, the GDN row: 105 → 43 µs alone). Attention's call of one dense row reads the stores'
+    bf16 rows as they are (`flmdec.DotBF16`: AVX512-BF16's VDPBF16PS; a head a goroutine; before,
+    every position was decoded to f32 again each step and layer): 3.0 → 1.9 ms at 256 positions,
+    10.5 → 5.6 ms at 1900. Positions under e^-30 of a head's best weight are not read. The
+    perplexity of the 64 tokens after a prompt over six windows: 11.98 (12.23 before).
+    - Found: the decode step's 65 ms of NPU is some 2.9 GB of weights a token streamed at about
+      50 GB/s (the LM head alone 509 MB, 9.6 ms). The GDN's 5 ms is its state, 66 MB, read from
+      memory and written back each token; more threads do not change it.
+    - Tried and not kept: the router by bf16 products (this CPU's VDPBF16PS is no faster than a
+      float FMA: 117 → 143 ms at 1024 tokens), attention's rows kept in f32 between steps (twice
+      the memory, slower), attention split by ranges of positions (cache lines handed between
+      cores), a column's GDN heads on more goroutines (no change).
+  - Not yet: a prompt's host is the GDN (0.36 s: the recurrence's 0.17 is every core's FMAs),
+    attention (0.24 s), the norms and gates (0.13 s each), the router (0.12 s); its NPU is the
+    experts (0.64 s), near the floor: an expert's run is about 31 µs whatever its rows, the time
+    of 16 rows a core row (the kernel's least). The export's IRON prompt version stays
+    (`BONSAIAI_DEV=iron.flm.prompt=0`).
 - **The experts' command's timeouts** (2026-12-09, `iron_moep.await_all`): a prompt chunk's experts'
   command hung until amdxdna's timeout (TDR) about once in 1000 to 4000 (4 to 7 of 2000 chunks of
   256 tokens of a 4-layer model, whatever the tables' format or the operators' version, those of
