@@ -8,6 +8,11 @@
 //	bonsaiai-dev mxfp4 -o DIR hf:Qwen/Qwen3.6-35B-A3B
 //	bonsaiai-dev mxfp4 -o DIR ~/models/Qwen3.6-35B-A3B
 //
+// A gpt-oss checkpoint saved with its experts unpacked to bf16 (a fine-tune, 41.8 GB for the 20b)
+// is packed again as the release holds them (gptoss.DeriveMXFP4):
+//
+//	bonsaiai-dev mxfp4 -o DIR ~/models/gpt-oss-20b-finetune
+//
 // Then convert from DIR as from any checkpoint (bonsaiai-dev convert -config DIR/config.json
 // -weights DIR/model.safetensors.index.json -backend coreai ..., or bonsaiai-chat -model DIR).
 package mxfp4
@@ -20,6 +25,7 @@ import (
 	"os/signal"
 	"strings"
 
+	"github.com/shibukawa/bonsaiai/internal/llm/gptoss"
 	"github.com/shibukawa/bonsaiai/internal/llm/qwen35"
 	"github.com/shibukawa/bonsaiai/internal/llm/qwen4"
 )
@@ -54,6 +60,10 @@ func Main() {
 		if repo, ok := strings.CutPrefix(from, "hf:"); ok {
 			src = qwen4.NewHTTPSource(ctx, repo, *rev)
 		}
+	}
+	if raw, err := src.ReadFile("config.json"); err == nil && gptoss.ExpertsUnpacked(raw) {
+		// gpt-oss saved with its experts unpacked (a fine-tune): packed again as the release's
+		derive = gptoss.DeriveMXFP4
 	}
 	if err := derive(src, from, *out, os.Stderr); err != nil {
 		fmt.Fprintln(os.Stderr, "bonsaiai-dev mxfp4:", err)

@@ -307,6 +307,12 @@ func exportAMD(ctx context.Context, python []string, m Model, out string, logf f
 			return err
 		}
 	}
+	// a checkpoint held otherwise than the release's (gpt-oss with its experts unpacked) is
+	// written again in the release's form, and exported from that (llm.Repacked)
+	ck, err := repacked(m, ck, logf, log)
+	if err != nil {
+		return err
+	}
 	// the recipe's (model-recipes.yaml) for the machine m runs as (Model.On), and the extra
 	// arguments of this generation
 	args := append([]string{m.AMDExport[0], ck, ExportOut}, m.AMDExport[1:]...)
@@ -317,6 +323,35 @@ func exportAMD(ctx context.Context, python []string, m Model, out string, logf f
 		steps = f.AMDFinish(m.Recipe)
 	}
 	return RunIRON(ctx, python, m.Name, LMTool, args, out, log, steps)
+}
+
+// repacked is the checkpoint to convert model m from: ck, its release as downloaded, or when its
+// structure says that one holds tensors in a form the conversions do not read (llm.Repacked:
+// gpt-oss's experts unpacked to bf16), the one written again from it in the cache's derived/
+// (DerivedDir), made here when it is not there whole.
+func repacked(m Model, ck string, logf func(string, ...any), log io.Writer) (string, error) {
+	raw, err := os.ReadFile(filepath.Join(ck, "config.json"))
+	if err != nil {
+		return ck, nil
+	}
+	arch, err := llm.Detect(raw)
+	if err != nil {
+		return ck, nil
+	}
+	model, err := arch.LoadConfig(raw)
+	if err != nil {
+		return ck, nil
+	}
+	rp, ok := model.(llm.Repacked)
+	if !ok {
+		return ck, nil
+	}
+	out := DerivedDir(strings.TrimPrefix(m.Source(), "hf:"))
+	logf("%s: %s", m.Name, rp.Unpacked())
+	if err := rp.Repack(ck, out, log); err != nil {
+		return "", fmt.Errorf("%s: writing its checkpoint again: %w", m.Name, err)
+	}
+	return out, nil
 }
 
 // placeExpertsStats puts the importance of the experts' columns (internal/llm/experts' Stats file,
