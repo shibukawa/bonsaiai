@@ -87,9 +87,24 @@ type Config struct {
 	IndexerBudget   int `json:"indexer_budget"`
 	IndexerCompress int `json:"indexer_compress_ratio"`
 
+	// The multi-token prediction layer (MTP, mtp.go): how many layers the checkpoint has under
+	// mtp., whether it has an embedding table of its own, and its settings.
+	MTPLayers        int  `json:"mtp_num_hidden_layers"`
+	MTPOwnEmbeddings bool `json:"mtp_use_dedicated_embeddings"`
+	MTPConfig        struct {
+		Layers     int      `json:"num_hidden_layers"`
+		LayerTypes []string `json:"layer_types"`
+		RopeTheta  float64  `json:"rope_theta"`
+		HiddenFrom *int     `json:"mtp_use_hidden_state_from_layer"`
+	} `json:"mtp"`
+
 	// Prefix begins the names of the text model's tensors: "model.language_model." in an image
 	// and text checkpoint, "model." in a text only one.
 	Prefix string `json:"-"`
+
+	// mtp: the config of the multi-token prediction layer as a model of one layer (MTP): its
+	// layer's and mixer's tensors are under mtp., its attention dense whatever the length
+	mtp bool
 }
 
 // eosID is eos_token_id, a number or a list of them (the first is the n-gram's).

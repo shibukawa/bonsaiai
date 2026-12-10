@@ -44,6 +44,13 @@ type Program struct {
 	RunPart func(i int) error
 	Attend  []int
 	Attn    *Attention
+	// RunTail, when not nil, runs the program's last part again with its inputs as they are
+	// now: of a program of several tokens a step that gives one row's logits (its input last
+	// picks the row, llm.Options.LastRow), another row's without the parts before. Speculate
+	// checks drafts on such a program a row at a time: the output layer runs for the rows it is
+	// asked for (Qwen4-35B-A3B's of 248320 x 2048 took 8 ms a row on an M1, and 29.5 ms for two
+	// rows at once, where the second row is read only when the draft before it is kept).
+	RunTail func() error
 	// Smaller are attention programs over shorter chunks than Attn's, shortest first, each
 	// chunk dividing the next's and Attn's. The session holds its cache in the shortest chunk
 	// that covers the sequence and moves the rows into the next as the sequence passes it: a call
@@ -1369,6 +1376,9 @@ func (s *Session) Speculate(emb [][]float32, accept func(row func(i int) []float
 	if err != nil {
 		return nil, 0, err
 	}
+	if lazyRows(p) && len(emb) > 1 {
+		return s.speculateTail(p, q, emb, accept)
+	}
 	kept := accept(func(i int) []float32 { return s.row(p, i) })
 	if kept < 1 || kept > len(emb) {
 		return nil, 0, fmt.Errorf("decode: %d of %d tokens kept", kept, len(emb))
@@ -1387,6 +1397,90 @@ func (s *Session) Speculate(emb [][]float32, accept func(row func(i int) []float
 		}
 	}
 	return s.keep(p, q, kept), kept, nil
+}
+
+// lazyRows reports whether p gives the logits after each token of a step a row at a time: one
+// row's (last picks it), and its last part runs again for another's (RunTail).
+func lazyRows(p Program) bool {
+	return p.RunTail != nil && rows(p) == 1 && !p.NoLogits
+}
+
+// speculateTail is Speculate on a program that gives a row's logits at a time (lazyRows), which
+// run ran with last on row 0: row i runs the program's last part again for it, so that the
+// output layer is computed for the rows accept asks for alone. The rows' logits and hidden
+// states (h, of the row last picks) are kept as they are read.
+func (s *Session) speculateTail(p Program, q int, emb [][]float32, accept func(row func(i int) []float32) int) ([]float32, int, error) {
+	v := len(emb)
+	logits := make([][]float32, v)
+	hidden := make([][]float32, v)
+	cur := 0
+	var tailErr error
+	read := func(i int) {
+		logits[i] = s.row(p, 0)
+		if h, ok := p.Out["h"]; ok {
+			hidden[i] = make([]float32, len(h)/2)
+			bonsaiai.DecodeF16(hidden[i], h)
+		}
+	}
+	row := func(i int) []float32 {
+		if i < 0 || i >= v || tailErr != nil {
+			return nil
+		}
+		if logits[i] != nil {
+			return logits[i]
+		}
+		if i != cur {
+			last := p.In["last"]
+			clear(last)
+			bonsaiai.EncodeF16(last[2*i:2*i+2], []float32{1})
+			if tailErr = p.RunTail(); tailErr != nil {
+				return nil
+			}
+			cur = i
+		}
+		read(i)
+		return logits[i]
+	}
+	kept := accept(row)
+	if tailErr != nil {
+		return nil, 0, tailErr
+	}
+	if kept < 1 || kept > v {
+		return nil, 0, fmt.Errorf("decode: %d of %d tokens kept", kept, v)
+	}
+	if row(kept-1) == nil { // (a row accept kept without reading it)
+		if tailErr != nil {
+			return nil, 0, tailErr
+		}
+		return nil, 0, fmt.Errorf("decode: no logits after token %d of the step", kept-1)
+	}
+	if kept < v && s.replaced(p) {
+		if ok, err := s.replay(p, kept); err != nil {
+			return nil, 0, err
+		} else if !ok {
+			// the kept tokens again, as a step of their own: its last row is theirs
+			if p, q, err = s.run(emb[:kept], false); err != nil {
+				return nil, 0, err
+			}
+			return s.keep(p, q, kept), kept, nil
+		}
+	}
+	s.keep(p, q, kept)
+	// the kept rows' hidden states, when every one was read (each is read on the way to the next)
+	s.last, s.lastRows = nil, nil
+	if _, ok := p.Out["h"]; ok {
+		whole := true
+		for _, h := range hidden[:kept] {
+			whole = whole && h != nil
+		}
+		if whole {
+			s.lastRows = hidden[:kept]
+		} else {
+			s.lastRows = hidden[kept-1 : kept]
+		}
+		s.last = hidden[kept-1]
+	}
+	return logits[kept-1], kept, nil
 }
 
 // replay writes into each st_NAME_new of p the state after the first n rows of the step it
@@ -1437,6 +1531,8 @@ func wholeWindow(p Program, name string) bool {
 // run writes the tokens' rows and the step's inputs into the program with the fewest tokens per
 // step that takes them all, and runs it. With each, the program must compute the logits after
 // each token, not after the last alone (llm.Options.LastRow).
+// A program that gives a row's logits at a time (lazyRows) is run with last on the first row
+// when each asks for more than one: Speculate runs its last part again for the rows after.
 func (s *Session) run(emb [][]float32, each bool) (p Program, q int, err error) {
 	v := len(emb)
 	if v == 0 || v > s.Q() {
@@ -1453,6 +1549,10 @@ func (s *Session) run(emb [][]float32, each bool) (p Program, q int, err error) 
 	if err := s.writeInputs(st, emb); err != nil {
 		return p, 0, err
 	}
+	if last, ok := p.In["last"]; ok && each && v > 1 && lazyRows(p) {
+		clear(last)
+		bonsaiai.EncodeF16(last[0:2], []float32{1})
+	}
 	if p.RunPart != nil {
 		s.sparseTouch(s.pos)
 		return p, q, s.runPaged(st, v)
@@ -1467,7 +1567,7 @@ func (s *Session) run(emb [][]float32, each bool) (p Program, q int, err error) 
 // that computes the logits after each token.
 func (s *Session) pick(v int, each bool) *step {
 	for i := range s.progs {
-		if s.progs[i].q >= v && (!each || v == 1 || rows(s.progs[i].p) == s.progs[i].q) {
+		if s.progs[i].q >= v && (!each || v == 1 || rows(s.progs[i].p) == s.progs[i].q || lazyRows(s.progs[i].p)) {
 			return &s.progs[i]
 		}
 	}
@@ -1963,8 +2063,13 @@ func (s *Session) keepHidden(p Program, q, v int) int {
 		i = 0 // the program computed the last token's row alone
 	}
 	if h, ok := p.Out["h"]; ok {
-		// h has a row per token, or only the last token's (rows of the logits)
-		hr := len(h) / (2 * s.hidden)
+		// h has a row per token, or only the last token's (rows of the logits); a row is the
+		// hidden size, or what the program gives (Qwen4's streams, hc_count times it)
+		w := s.hidden
+		if sh := p.OutShape["h"]; len(sh) == 3 && sh[2] > 0 {
+			w = sh[2]
+		}
+		hr := len(h) / (2 * w)
 		from, last := 0, i
 		if hr == q {
 			from, last = 0, v-1
@@ -1972,8 +2077,8 @@ func (s *Session) keepHidden(p Program, q, v int) int {
 			from = i
 		}
 		for r := from; r <= last; r++ {
-			row := make([]float32, s.hidden)
-			bonsaiai.DecodeF16(row, h[2*r*s.hidden:2*(r+1)*s.hidden])
+			row := make([]float32, w)
+			bonsaiai.DecodeF16(row, h[2*r*w:2*(r+1)*w])
 			s.lastRows = append(s.lastRows, row)
 		}
 		s.last = s.lastRows[len(s.lastRows)-1]

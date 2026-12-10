@@ -25,6 +25,7 @@ var Arch = &llm.Arch{
 	LastRow:       true,
 	LoadConfig:    llm.LoadModel(ParseConfig),
 	Params: []llm.Param{
+		{Name: "hidden-out", Default: "0", Optional: true, Usage: "1: a program with a KV cache also outputs h, the streams (hc_count x hidden) after the last layer of every row it computes logits for, before the final mixer, which the MTP layer (-arch qwen4moe-mtp) reads for speculative decoding"},
 		{Name: "state-rows", Default: "0", Usage: "1: a program of several tokens a step with a KV cache also outputs st_rec_N_rows (each row's k, v, beta and decay of the Gated DeltaNet layer N) and its windows with the step's rows, so that the host keeps a beginning of a step's tokens without running them again (drafts checked, Config.ReplayState)"},
 	},
 }
@@ -36,12 +37,25 @@ var (
 	_ llm.HostRouted = (*Config)(nil)
 )
 
-func (c *Config) prefix() string     { return c.Prefix }
-func (c *Config) layer(i int) string { return fmt.Sprintf("%slayers.%d.", c.Prefix, i) }
-func (c *Config) keyDim() int        { return c.LinearKeyHeads * c.LinearKeyDim }
-func (c *Config) valueDim() int      { return c.LinearValueHeads * c.LinearValueDim }
-func (c *Config) convDim() int       { return 2*c.keyDim() + c.valueDim() }
-func (c *Config) streams() int       { return c.HCCount * c.HiddenSize }
+func (c *Config) prefix() string { return c.Prefix }
+func (c *Config) layer(i int) string {
+	if c.mtp {
+		return fmt.Sprintf("%slayers.%d.", mtpPrefix, i)
+	}
+	return fmt.Sprintf("%slayers.%d.", c.Prefix, i)
+}
+
+// mixer begins the names of the last mixer of the streams.
+func (c *Config) mixer() string {
+	if c.mtp {
+		return mtpPrefix + "hyper_connection_mixer."
+	}
+	return c.prefix() + "hyper_connection_mixer."
+}
+func (c *Config) keyDim() int   { return c.LinearKeyHeads * c.LinearKeyDim }
+func (c *Config) valueDim() int { return c.LinearValueHeads * c.LinearValueDim }
+func (c *Config) convDim() int  { return 2*c.keyDim() + c.valueDim() }
+func (c *Config) streams() int  { return c.HCCount * c.HiddenSize }
 
 // Hidden is the hidden size, the width of the token embedding (x of the first part).
 func (c *Config) Hidden() int { return c.HiddenSize }
@@ -86,7 +100,7 @@ func (c *Config) Tensors() map[string][]int {
 	if !c.TieWordEmbed {
 		t[c.Head()] = []int{c.VocabSize, d}
 	}
-	c.hyperTensors(t, c.prefix()+"hyper_connection_mixer.", false)
+	c.hyperTensors(t, c.mixer(), false)
 	for i := range c.NumLayers {
 		p := c.layer(i)
 		c.hyperTensors(t, p+"attn_hyper_connection.", true)
@@ -120,11 +134,13 @@ func (c *Config) Tensors() map[string][]int {
 			t[a+"o_proj.weight"] = []int{d, c.NumHeads * hd}
 			t[a+"q_norm.weight"] = []int{hd}
 			t[a+"k_norm.weight"] = []int{hd}
-			// the indexer, which a program reads past DenseContext (indexer.go)
-			x := a + "indexer."
-			t[x+"index_qk_proj.weight"] = []int{(c.IndexerHeads + c.IndexerKVHeads) * c.IndexerHeadDim, d}
-			t[x+"q_layernorm.weight"] = []int{c.IndexerHeadDim}
-			t[x+"k_layernorm.weight"] = []int{c.IndexerHeadDim}
+			if !c.mtp {
+				// the indexer, which a program reads past DenseContext (indexer.go)
+				x := a + "indexer."
+				t[x+"index_qk_proj.weight"] = []int{(c.IndexerHeads + c.IndexerKVHeads) * c.IndexerHeadDim, d}
+				t[x+"q_layernorm.weight"] = []int{c.IndexerHeadDim}
+				t[x+"k_layernorm.weight"] = []int{c.IndexerHeadDim}
+			}
 		}
 		m := p + "mlp."
 		t[m+"gate.weight"] = []int{c.NumExperts, d}

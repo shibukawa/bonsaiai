@@ -296,3 +296,31 @@ func mtpFromStart(t *testing.T, cfg *qwen35.Config, mm *qwen35.MTP, w llm.Weight
 	y := run(mm, llm.Options{Seq: n, Format: "fp16"}, map[string][]float32{"x": x[d:], "hid": h})
 	return y[(n-1)*cfg.VocabSize:]
 }
+
+// A prompt read without the layer (a stage at a time) leaves a gap: the hidden states start anew
+// at the first step that gives them, the sequence whole; a step that gives its last row's alone
+// (a program of the last row's logits) starts them at that token.
+func TestMTPRecordGap(t *testing.T) {
+	fed := []int32{1, 2, 3, 4, 5, 6}
+	m := &mtpDrafter{base: -1}
+	m.record(fed[:5], 4, [][]float32{{1}})
+	if !slices.Equal(m.fed, fed[:5]) || m.hbase != 4 || len(m.hrows) != 1 {
+		t.Fatalf("after a prompt of 4 read without it and a step: fed %v, hidden states from %d (%d)", m.fed, m.hbase, len(m.hrows))
+	}
+	m.record(fed, 5, [][]float32{{2}})
+	if !slices.Equal(m.fed, fed) || m.hbase != 4 || len(m.hrows) != 2 {
+		t.Errorf("after the next step: fed %v, hidden states from %d (%d)", m.fed, m.hbase, len(m.hrows))
+	}
+	// the sequence parts from what was recorded: what follows the common beginning goes
+	other := []int32{1, 2, 3, 4, 9, 8, 7}
+	m.record(other, 6, [][]float32{{3}})
+	if !slices.Equal(m.fed, other) || m.hbase != 6 || len(m.hrows) != 1 {
+		t.Errorf("after another sequence's step: fed %v, hidden states from %d (%d)", m.fed, m.hbase, len(m.hrows))
+	}
+	// the last row's alone of a step of several tokens
+	m = &mtpDrafter{base: -1}
+	m.record(fed[:4], 0, [][]float32{{9}})
+	if !slices.Equal(m.fed, fed[:4]) || m.hbase != 3 || len(m.hrows) != 1 {
+		t.Errorf("after a step of 4 with its last hidden state: fed %v, hidden states from %d (%d)", m.fed, m.hbase, len(m.hrows))
+	}
+}

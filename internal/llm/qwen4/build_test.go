@@ -5,6 +5,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -181,14 +182,20 @@ func addInjected(h, inj, o []float64) {
 }
 
 func (r ref) forward(x [][]float64, ngram [][]float64) (streams [][][]float64, logits [][]float64) {
-	c, t, w := r.c, r.t, r.w
-	s, d, hc := len(x), c.HiddenSize, c.HCCount
-	h := make([][]float64, s)
+	h := make([][]float64, len(x))
 	for i := range h {
-		for range hc {
+		for range r.c.HCCount {
 			h[i] = append(h[i], x[i]...)
 		}
 	}
+	return r.layers(h, ngram)
+}
+
+// layers is the model's layers, its last mixer and its output layer on the streams h entering
+// layer 0 (which it changes).
+func (r ref) layers(h [][]float64, ngram [][]float64) (streams [][][]float64, logits [][]float64) {
+	c, t, w := r.c, r.t, r.w
+	s, d, hc := len(h), c.HiddenSize, c.HCCount
 	inv := c.RopeInvFreq()
 	rot := c.RotaryDim()
 	ropeAt := func(v []float64, pos int) {
@@ -277,7 +284,16 @@ func (r ref) forward(x [][]float64, ngram [][]float64) (streams [][][]float64, l
 				}
 			}
 			scale := 1 / math.Sqrt(float64(hd))
-			chosen := r.indexer(a+"indexer.", mixed, ropeAt)
+			var chosen [][]bool
+			if c.mtp {
+				// the multi-token prediction layer's attention has no indexer
+				chosen = make([][]bool, s)
+				for i := range chosen {
+					chosen[i] = slices.Repeat([]bool{true}, s)
+				}
+			} else {
+				chosen = r.indexer(a+"indexer.", mixed, ropeAt)
+			}
 			mix = make([][]float64, s)
 			for i := range s {
 				o := make([]float64, nh*hd)
@@ -326,7 +342,7 @@ func (r ref) forward(x [][]float64, ngram [][]float64) (streams [][][]float64, l
 	}
 	head := f16(t, w, c.Head())
 	for i := range s {
-		f, _ := r.hyper(h[i], c.prefix()+"hyper_connection_mixer.", false)
+		f, _ := r.hyper(h[i], c.mixer(), false)
 		logits = append(logits, matvec(head, c.VocabSize, f))
 	}
 	return streams, logits
@@ -601,7 +617,7 @@ func rows64(v []float32, w int) [][]float64 {
 }
 
 // buildProgram builds a part and loads it into the CPU interpreter.
-func buildProgram(t *testing.T, c *Config, w llm.Weights, opts llm.Options) (p *milcpu.Program, ins, outs []mlpackage.Feature) {
+func buildProgram(t *testing.T, c llm.Cached, w llm.Weights, opts llm.Options) (p *milcpu.Program, ins, outs []mlpackage.Feature) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "weight.bin")
 	blobs, err := mlpackage.NewBlobWriter(path)
@@ -657,7 +673,10 @@ func host(t *testing.T, c *Config, w llm.Weights, layer int, xs, logits []float3
 }
 
 // partsOf builds the parts llm.PlanRouted cuts for opts.
-func partsOf(t *testing.T, c *Config, w llm.Weights, opts llm.Options) []part {
+func partsOf(t *testing.T, c interface {
+	llm.Model
+	llm.Cached
+}, w llm.Weights, opts llm.Options) []part {
 	t.Helper()
 	plan, err := llm.PlanRouted(c, opts, 1<<40)
 	if err != nil {
