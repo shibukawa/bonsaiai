@@ -221,6 +221,12 @@ type linearRows interface {
 	LinearRows(i int, y []byte, pitch, T, pos int, out []byte) error
 }
 
+// attendInto is a ChunkState's AttendChunk into the caller's array (out: T rows of heads hd), for
+// a State that would make one of its own a call.
+type attendInto interface {
+	AttendInto(i int, q, k, v, iq, ik []float32, T, pos int, out []float32) error
+}
+
 // pending is a block's output not yet added to the streams: the gated residual after it adds each
 // row's as it norms the row (normRows).
 type pending struct {
@@ -276,11 +282,9 @@ func (ps *pass) gateRows(ctx context.Context, res []float32, T int, norm []float
 	t0 := time.Now()
 	K, din := up.K, dqDin(up.K)
 	lb, la := ps.readRows(lay.Lo, 2*T*pl), ps.rowsOf(lay.Lo2)
-	parallelRows(T, K, func(t int, lo []float32) {
-		vecops.BF16ToF32(lo, lb[2*t*pl:])
-		f32.SiLU(lo, lo)
+	parallelRows(T, 0, func(t int, _ []float32) {
 		row := u16s(la[2*t*din:], din)
-		PackBF16(row[:K], lo)
+		SiLUBits(row[:K], u16s(lb[2*t*pl:], K))
 		clear(row[K:])
 	})
 	flushBytes(la[:2*T*din])
@@ -298,8 +302,7 @@ func (ps *pass) gateRows(ctx context.Context, res []float32, T int, norm []float
 	parallelRows(T, 2*ND+D, func(t int, buf []float32) {
 		g, x, mx := buf[:ND], buf[ND:2*ND], buf[2*ND:]
 		groupRMSRows(x, res[t*ND:(t+1)*ND], norm, N, eps)
-		vecops.BF16ToF32(g, yb[2*t*pitch:])
-		f32.Sigmoid(g, g)
+		SigmoidBF16(g, u16s(yb[2*t*pitch:], ND))
 		clear(mx)
 		for s := 0; s < N; s++ {
 			mulAdd(mx, g[s*D:(s+1)*D], x[s*D:(s+1)*D])
@@ -686,15 +689,27 @@ func (ps *pass) run(ctx context.Context, cs ChunkState, tokens []int32, pos int,
 				ly.attn.splitInto(y[t*n:(t+1)*n], pos+t, q[t*H*hd:(t+1)*H*hd], k[t*G*hd:(t+1)*G*hd], v[t*G*hd:(t+1)*G*hd],
 					gate[t*H*hd:(t+1)*H*hd], iq[t*iqn:(t+1)*iqn], ik[t*ikn:(t+1)*ikn])
 			})
-			o, err := cs.AttendChunk(i, q, k, v, iq, ik, T, pos)
+			var o []float32
+			if ai, ok := cs.(attendInto); ok {
+				o = ps.sc("o", T*H*hd)
+				err = ai.AttendInto(i, q, k, v, iq, ik, T, pos, o)
+			} else {
+				o, err = cs.AttendChunk(i, q, k, v, iq, ik, T, pos)
+			}
 			if err != nil {
 				return err
 			}
-			f32.Sigmoid(gate, gate)
-			for j := range o {
-				o[j] *= gate[j]
-			}
-			ps.putRows(lay.O, o, T, K, K)
+			// each head's output by its gate, as the out projection's x
+			xo := ps.rowsOf(lay.O)
+			parallelRows(T, 0, func(t int, _ []float32) {
+				g, ot := gate[t*H*hd:(t+1)*H*hd], o[t*H*hd:(t+1)*H*hd]
+				f32.Sigmoid(g, g)
+				mulScale(ot, ot, g, 1)
+				row := u16s(xo[2*t*K:], K)
+				PackBF16(row[:H*hd], ot)
+				clear(row[H*hd:])
+			})
+			flushBytes(xo[:2*T*K])
 			m.part("prompt attention", t0)
 		}
 		ps.over(i)

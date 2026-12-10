@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/shibukawa/bonsaiai/internal/f32"
+	"github.com/shibukawa/bonsaiai/internal/llm/flmdec"
 	"github.com/shibukawa/bonsaiai/internal/sgemm"
 	"github.com/shibukawa/bonsaiai/internal/vecops"
 )
@@ -455,10 +456,7 @@ func (s *QSA) run(st *qsaState, c *qsaCall) error {
 			}
 			for i, r := range b.rows {
 				for hh := range HG {
-					o := c.o[((r*H)+g*HG+hh)*D*2:]
-					for d, v := range om[(i*HG+hh)*D : (i*HG+hh+1)*D] {
-						putBF16(o, d, v)
-					}
+					flmdec.PackBF16(u16view(c.o[((r*H)+g*HG+hh)*D*2:], D), om[(i*HG+hh)*D:(i*HG+hh+1)*D])
 				}
 			}
 		}

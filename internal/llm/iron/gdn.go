@@ -302,24 +302,26 @@ func (m *Model) gdnTaps(v *version, h *HostStep) ([]float32, error) {
 	return t, nil
 }
 
-// gdnTile is the rows of a pass the recurrence takes at a time (rowsRun): their keys, queries and
-// values of every head (4 MB) stay in the cache between the two parts of a tile.
-const gdnTile = 128
+// gdnTile is the rows of a pass the recurrence takes at a time (rowsRun): a chunk's, so a part of
+// a pass is one tile. Their keys, queries and values of every head (8 MB) stay in the cache
+// between the two parts of a tile, and a head's own (0.5 MB) in its core's. A tile is two
+// parallel parts, each of which waits some 0.2 ms for the CPUs to take it up: tiles of 128 rows
+// and a third part for the norm were 24 such waits a layer, a third of the recurrence's time.
+const gdnTile = 256
 
 // gdnPass is a tile's arrays (rowsRun): by key head the normed keys and queries of its rows (a row
 // of zeros after the last) and their products, by value head the values, decays and betas.
 type gdnPass struct {
 	kn, qn, kq []float32
 	v, al, be  []float32
-	y          []float32 // by value head the recurrence's outputs
-	rows       []gdnRows // by goroutine of the rows' own work its arrays
+	rows       []gdnRows // by goroutine its arrays
 }
 
-// gdnRows is a goroutine's arrays of the rows' own work (rowsRun): by column the convolution's
-// window, a column's row, and a row in bf16.
+// gdnRows is a goroutine's arrays (rowsRun): by column the convolution's window, a column's row, a
+// row in bf16, and a head's outputs of a tile.
 type gdnRows struct {
-	win, u []float32
-	tmp    []byte
+	win, u, y []float32
+	tmp       []byte
 }
 
 // rowsRun is runRow for T rows in turn (a part of a prompt's pass on FastFlowLM's prefill overlay
@@ -329,10 +331,10 @@ type gdnRows struct {
 //
 // A tile of rows at a time, in two parts. The rows' own work first, over the rows: the
 // convolution, the activation, the keys' and queries' norms, the decays (nothing of it reads the
-// state). Then the recurrence, over the value heads' blocks: each block through the tile's rows
-// (deltarule.Run, a sweep of a block a token: the 16 value columns of a block are recurrences of
-// their own), then the heads' gated norms. A block (8 KB) so stays in the core's first cache
-// through the tile, and the blocks use every core: 256 of them, not 8 columns.
+// state). Then the recurrence, over the value heads: each head's blocks in turn through the
+// tile's rows (deltarule.Run, a sweep of a block a token: the 16 value columns of a block are
+// recurrences of their own), then the head's gated norm. A block (8 KB) so stays in the core's
+// first cache through the tile, and the heads use every core: 32 heads, not 8 columns.
 func (g *GDN) rowsRun(ps *gdnPass, T int, p, z []byte, zPitch int, taps []float32, in, out []float32, y []byte) {
 	n, K, dk, dv := g.Columns, g.Conv, g.KeyDim, g.ValueDim
 	seg, run, pair := g.seg(), g.run(), g.pair()
@@ -368,12 +370,12 @@ func (g *GDN) rowsRun(ps *gdnPass, T int, p, z []byte, zPitch int, taps []float3
 	size(&ps.v, H*Tt*dv)
 	size(&ps.al, H*Tt)
 	size(&ps.be, H*Tt)
-	size(&ps.y, H*Tt*dv)
 	workers := runtime.NumCPU()
 	if len(ps.rows) != workers || len(ps.rows[0].win) != n*K*seg {
 		ps.rows = make([]gdnRows, workers)
 		for w := range ps.rows {
-			ps.rows[w] = gdnRows{win: make([]float32, n*K*seg), u: make([]float32, seg), tmp: make([]byte, 2*seg)}
+			ps.rows[w] = gdnRows{win: make([]float32, n*K*seg), u: make([]float32, max(seg, dv)), y: make([]float32, Tt*dv),
+				tmp: make([]byte, 2*max(seg, dv))}
 		}
 	}
 	var wg sync.WaitGroup
@@ -387,10 +389,6 @@ func (g *GDN) rowsRun(ps *gdnPass, T int, p, z []byte, zPitch int, taps []float3
 				defer wg.Done()
 				// win: by column the window's K rows, the oldest first
 				win, u, tmp := ps.rows[w].win, ps.rows[w].u, ps.rows[w].tmp
-				rnd := func(v []float32) { // v rounded to bf16, in place
-					flmdec.PackBF16(u16view(tmp, len(v)), v)
-					vecops.BF16ToF32(v, tmp[:2*len(v)])
-				}
 				for col := 0; col < n; col++ {
 					for k := 0; k < K-1; k++ {
 						vecops.BF16ToF32(win[(col*K+k)*seg:(col*K+k+1)*seg], rowOf(col, a-(K-1)+k))
@@ -405,10 +403,13 @@ func (g *GDN) rowsRun(ps *gdnPass, T int, p, z []byte, zPitch int, taps []float3
 						for k := 0; k < K; k++ {
 							flmdec.MulAdd(u, taps[k*np+col*seg:k*np+(col+1)*seg], w[k*seg:(k+1)*seg])
 						}
-						rnd(u)
+						// rounded to bf16; q, k and v then through the SiLU and rounded again (by
+						// table), a and b as they are
+						nq := qk + vh*dv
+						flmdec.PackBF16(u16view(tmp, seg), u)
+						flmdec.SiLURoundBF16(u[:nq], u16view(tmp, nq))
+						vecops.BF16ToF32(u[nq:], tmp[2*nq:2*seg])
 						copy(w, w[seg:]) // the window a row on
-						f32.SiLU(u[:qk+vh*dv], u[:qk+vh*dv])
-						rnd(u[:qk+vh*dv])
 						q, kk, v := u[:kh*dk], u[kh*dk:qk], u[qk:qk+vh*dv]
 						ab := u[qk+vh*dv:]
 						for h := 0; h < kh; h++ {
@@ -442,48 +443,34 @@ func (g *GDN) rowsRun(ps *gdnPass, T int, p, z []byte, zPitch int, taps []float3
 			clear(ps.kn[(lk*(Tt+1)+n1)*dk:][:dk])
 			clear(ps.qn[(lk*(Tt+1)+n1)*dk:][:dk])
 		}
-		// the recurrence, a block of a head at a time (256 of them over the CPUs: a head's 8 at
-		// once left cores idle at the end of a tile), its outputs into the head's rows of the tile
+		// the recurrence and the gated norm, a head at a time: its blocks in turn through the
+		// tile's rows, then its rows' norms
 		var next atomic.Int32
-		for w := 0; w < min(workers, H*S); w++ {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				for {
-					u := int(next.Add(1)) - 1
-					if u >= H*S {
-						return
-					}
-					h, s := u/S, u%S
-					col, lh := h/vh, h%vh
-					j, i := lh/hc, lh%hc
-					lk := col*kh + lh/rep
-					kn, qn := ps.kn[lk*(Tt+1)*dk:][:(n1+1)*dk], ps.qn[lk*(Tt+1)*dk:][:(n1+1)*dk]
-					off := col*run + pair + ((i*S+s)*2+j)*dk*gdnSlice
-					blk := out[off : off+dk*gdnSlice]
-					var ab [2 * gdnSlice]float32
-					deltarule.Dots(blk, kn[:dk], qn[:dk], &ab)
-					deltarule.Run(blk, dk, kn, qn, ps.v[h*Tt*dv+s*gdnSlice:], dv, ps.al[h*Tt:], ps.be[h*Tt:], ps.kq[lk*Tt:], &ab,
-						ps.y[h*Tt*dv+s*gdnSlice:], dv, n1)
-				}
-			}()
-		}
-		wg.Wait()
-		// the gated norm without its weight: y / rms(y) * act(z), y rounded to bf16 first
-		next.Store(0)
 		for w := 0; w < min(workers, H); w++ {
 			wg.Add(1)
-			go func() {
+			go func(w int) {
 				defer wg.Done()
-				zh := make([]float32, dv)
-				tmp := make([]byte, 2*dv)
+				yl, zh, tmp := ps.rows[w].y[:n1*dv], ps.rows[w].u[:dv], ps.rows[w].tmp[:2*dv]
 				for {
 					h := int(next.Add(1)) - 1
 					if h >= H {
 						return
 					}
+					col, lh := h/vh, h%vh
+					j, i := lh/hc, lh%hc
+					lk := col*kh + lh/rep
+					kn, qn := ps.kn[lk*(Tt+1)*dk:][:(n1+1)*dk], ps.qn[lk*(Tt+1)*dk:][:(n1+1)*dk]
+					for s := 0; s < S; s++ {
+						off := col*run + pair + ((i*S+s)*2+j)*dk*gdnSlice
+						blk := out[off : off+dk*gdnSlice]
+						var ab [2 * gdnSlice]float32
+						deltarule.Dots(blk, kn[:dk], qn[:dk], &ab)
+						deltarule.Run(blk, dk, kn, qn, ps.v[h*Tt*dv+s*gdnSlice:], dv, ps.al[h*Tt:], ps.be[h*Tt:], ps.kq[lk*Tt:], &ab,
+							yl[s*gdnSlice:], dv, n1)
+					}
+					// the gated norm without its weight: y / rms(y) * act(z), y rounded to bf16 first
 					for tau := 0; tau < n1; tau++ {
-						yh := ps.y[(h*Tt+tau)*dv : (h*Tt+tau+1)*dv]
+						yh := yl[tau*dv : (tau+1)*dv]
 						flmdec.PackBF16(u16view(tmp, dv), yh)
 						vecops.BF16ToF32(yh, tmp)
 						var ss float64
@@ -491,11 +478,11 @@ func (g *GDN) rowsRun(ps *gdnPass, T int, p, z []byte, zPitch int, taps []float3
 							ss += float64(yh[e]) * float64(yh[e])
 						}
 						r := float32(1 / math.Sqrt(ss/float64(dv)+float64(g.Eps)))
-						vecops.BF16ToF32(zh, z[2*((t0+tau)*zPitch+h*dv):])
+						zb := u16view(z[2*((t0+tau)*zPitch+h*dv):], dv)
 						if g.Gate == "sigmoid" {
-							f32.Sigmoid(zh, zh)
+							flmdec.SigmoidBF16(zh, zb)
 						} else {
-							f32.SiLU(zh, zh)
+							flmdec.SiLUBF16(zh, zb)
 						}
 						for e := range yh {
 							yh[e] *= r * zh[e]
@@ -503,7 +490,7 @@ func (g *GDN) rowsRun(ps *gdnPass, T int, p, z []byte, zPitch int, taps []float3
 						flmdec.PackBF16(u16view(y[2*((t0+tau)*H+h)*dv:], dv), yh)
 					}
 				}
-			}()
+			}(w)
 		}
 		wg.Wait()
 	}

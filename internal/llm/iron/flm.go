@@ -43,6 +43,7 @@ type flmWork struct {
 	gp, gz []byte
 	gps    gdnPass
 	qsa    qsaScratch
+	attn   [6][]byte // the attention's rows in bf16: q, iq, k, v, ik, and its output
 }
 
 func (s *flmState) getWork() *flmWork {
@@ -665,26 +666,39 @@ func (s *flmState) AttendChunk(i int, q, k, v, iq, ik []float32, T, pos int) ([]
 	if !ok {
 		return nil, fmt.Errorf("iron: layer %d is no attention layer of the export", i)
 	}
-	b16 := func(x []float32) []byte {
-		b := make([]byte, 2*len(x))
-		flmdec.PackBF16(u16view(b, len(x)), x)
-		return b
+	out := make([]float32, T*h.QSA.Heads*h.QSA.HeadDim)
+	return out, s.AttendInto(i, q, k, v, iq, ik, T, pos, out)
+}
+
+// AttendInto is AttendChunk into out (flmdec's attendInto). The rows go to the qsa's call in bf16
+// and its output comes back from it, by rows over the CPUs in arrays kept between calls (a layer's
+// are 30 MB: packed on one core and made each call they were a third of its attention's time).
+func (s *flmState) AttendInto(i int, q, k, v, iq, ik []float32, T, pos int, out []float32) error {
+	h, ok := s.qsa[i]
+	if !ok {
+		return fmt.Errorf("iron: layer %d is no attention layer of the export", i)
 	}
 	qs := h.QSA
-	o := make([]byte, 2*T*qs.Heads*qs.HeadDim)
 	m := s.m
 	w := s.getWork()
 	defer s.work.Put(w)
+	b16 := func(slot int, x []float32) []byte {
+		b := s.bytes(&w.attn[slot], 2*len(x))
+		n := len(x) / T
+		s.rows(T, func(t0, t1 int) { flmdec.PackBF16(u16view(b[2*t0*n:], (t1-t0)*n), x[t0*n:t1*n]) })
+		return b
+	}
+	n := qs.Heads * qs.HeadDim
+	o := s.bytes(&w.attn[5], 2*T*n)
 	s.qsaMu.Lock() // a layer's state is made on its first call
 	st := m.qsaLayer(i, qs)
 	s.qsaMu.Unlock()
-	c := &qsaCall{start: pos, n: T, q: b16(q), iq: b16(iq), k: b16(k), v: b16(v), ik: b16(ik), o: o, scratch: &w.qsa}
+	c := &qsaCall{start: pos, n: T, q: b16(0, q), iq: b16(1, iq), k: b16(2, k), v: b16(3, v), ik: b16(4, ik), o: o, scratch: &w.qsa}
 	if err := qs.run(st, c); err != nil {
-		return nil, fmt.Errorf("iron: attention of layer %d: %w", i, err)
+		return fmt.Errorf("iron: attention of layer %d: %w", i, err)
 	}
-	out := make([]float32, T*qs.Heads*qs.HeadDim)
-	vecops.BF16ToF32(out, o)
-	return out, nil
+	s.rows(T, func(t0, t1 int) { vecops.BF16ToF32(out[t0*n:t1*n], o[2*t0*n:2*t1*n]) })
+	return nil
 }
 
 // flmSplitRows is the tokens from which a prompt's part goes as two passes at once
