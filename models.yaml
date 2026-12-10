@@ -290,7 +290,7 @@ models:
     from: hf:openai/gpt-oss-20b@6cee5e81ee83917806bbde320786a8fb61efebee
     hub:
       bonsaiai/gpt-oss-20b:
-        amd-xdna2: afb66c8d5b7a7cc87451e19a663c90c761743c1e
+        amd-xdna2: fde9c798208aad416075f6eaf4b87e8f3672f182
         apple: afb66c8d5b7a7cc87451e19a663c90c761743c1e
     exports:
       amd-xdna2:
@@ -396,7 +396,7 @@ models:
     from: hf:Qwen/Qwen4-35B-A3B@849378c8db0d4537b7c6731738147378729d8920
     hub:
       bonsaiai/Qwen4-35B-A3B:
-        amd-xdna2: 41ae3b93f42792030a063a3c5216471104e1e95c
+        amd-xdna2: 31a85391b4a1b48085bebce350552325bdeca96a
         apple: 5131106d43c71fa1992528b36fe246f14c6c074c
     exports:
       amd-xdna2:
