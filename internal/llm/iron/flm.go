@@ -381,8 +381,8 @@ func (m *Model) OpenFLM(ctx context.Context) (bool, error) {
 			return false, err
 		}
 	}
-	// a pass of up to 4 chunks: an expert's rows are padded to 64 a job, which a longer pass
-	// fills (256 tokens give an expert 8 rows on average); BONSAIAI_DEV=iron.flm.rows=N
+	// a pass of up to 4 chunks: a pass streams each expert's weights once whatever its rows (31 us
+	// an expert), which a longer pass shares among more of them; BONSAIAI_DEV=iron.flm.rows=N
 	rows := 4 * m.Manifest.Config.PrefillChunk
 	if n, err := strconv.Atoi(devenv.Value("iron.flm.rows")); err == nil && n > 0 {
 		rows = n

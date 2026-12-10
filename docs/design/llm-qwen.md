@@ -1013,11 +1013,11 @@ the MXFP4 table), through `ironlm`.
   to bfp16, on all 32 cores (an array column a group of 64 output rows, 32 channels with the GLU; a
   core row m rows of x). The weights are the decode overlay's units read in place (the dense
   rounds' Q8_0 half blocks, the experts' Q4_K: `flm/`'s images and the q4kf tables, no copy). A
-  layer's products are 10 runs (the two gated residuals' down and up, the token mixer's in and out
-  projections, the shared expert's gate | up and down, the routed experts' gate | up and down); the
-  rest is the host's, a row a token (norms, gates and injections, the n-gram block, the GDN
-  recurrence, attention, the router and its top 8, the experts' combine). The last token's mixer
-  and LM head are the decode overlay's.
+  layer's products are 10 (the two gated residuals' down and up, the token mixer's in and out
+  projections, the shared expert's gate | up and down, the routed experts' gate | up and down; in 7
+  runs: "the host side made again" below); the rest is the host's, a row a token (norms, gates and
+  injections, the n-gram block, the GDN recurrence, attention, the router and its top 8, the
+  experts' combine). The last token's mixer and LM head are the decode overlay's.
   - The host side (`overlay_host.hpp`'s `gen_switch` / `gen_dq_seq`) in Go, word for word
     FastFlowLM's (`testdata/prefill_gold.bin.gz`: 10 cases written by
     `tools/amd/flm/prefill-gold.cpp` with FastFlowLM's headers). The base xclbin holds the cores'
@@ -1027,13 +1027,11 @@ the MXFP4 table), through `ironlm`.
     switches (as FastFlowLM does on its HRX; a run of the switch alone is 0.4 ms). The experts'
     gate | up stay in bonsaiai's unit order (`GUUnit`): one BD a column (half units × 4 × 8 column
     blocks, a pass's repeat 128 units on).
-  - The state stays the IRON model's (`flmdec.ChunkState`, `iron/flm.go`): the GDN a goroutine a
-    column through the pass's rows (`GDN.columnRows`: a column's 280 KB of state stays in the
-    core's cache), the projection's rows and the output handed over as the device's bf16
-    (`LinearRows`); attention the qsa chunk path (the sparse one too). A pass is up to 1024 tokens
-    (`iron.flm.rows`), the states' slots at the chunks' (256) boundaries written within it (an
-    expert's rows are rounded up to 64 a job, so a pass longer than 256 tokens, 8 rows an expert on
-    average, pays).
+  - The state stays the IRON model's (`flmdec.ChunkState`, `iron/flm.go`): the GDN the pass's rows
+    a tile at a time (`GDN.rowsRun`), the projection's rows and the output handed over as the
+    device's bf16 (`LinearRows`); attention the qsa chunk path (the sparse one too). A pass is up
+    to 1024 tokens (`iron.flm.rows`), the states' slots at the chunks' (256) boundaries written
+    within it.
   - Checks: the 4-layer model's pass of 256 tokens against decode steps, logits cosine 0.9998. The
     real one: the 64 tokens after 1024, perplexity 9.37 (9.17 with the prompt a step at a time),
     top token 61 of 64; 700 tokens in one pass, then again from the boundaries 256 and 512: cosine
@@ -1044,10 +1042,56 @@ the MXFP4 table), through `ironlm`.
     conversions 0.45, the router 0.16, ...). A product of 256 rows is 0.5 to 1.5 ms. Chat (`ironlm
     -flm`): a prompt of 37 tokens 1.84 → 0.66 s, generation 11.8 tokens/s as before.
   - The NPU's lock: with another process's model on the NPU (bonsaiaid's), the hardware contexts
-    take turns a command, 24 to 33 ms each (a run of one command too). The measuring tool
-    (`tools/amd/flmdec`) takes `llm.LockNPU` as chat does.
-  - Not yet: the host's part (the delta rule's block on AVX-512, the arrays' round trips through
-    memory); the experts' rows' rounding for short prompts (0.43 s of NPU for 37 tokens). The
+    take turns a command, 24 to 33 ms each (a run of one command too). The measuring tools
+    (`tools/amd/flmdec`, `ironlm`, `irongraph`, `ironcheck`) take `llm.LockNPU` as chat does.
+  - **The host side made again** (the same day; `prompt.go`'s `pass`, `deltarule.Run`,
+    `GDN.rowsRun`): a pass of 1024 tokens was 1.1 s of NPU against 2.3 s of host, and the host's
+    time was memory traffic before arithmetic (the streams are 33 MB; a layer read and wrote about
+    900 MB). Prompts of 1 / 37 / 256 / 1024 / 2048 tokens from 0.24 / 0.58 / 1.43 / 3.39 / about
+    6.8 s to 0.08 / 0.45 / 0.95 / 2.0 / 3.44 s (about 500 tokens/s at 1024, 600 at 2048). Chat's
+    prompt of 37 tokens 0.66 → 0.48 s, generation 12.0 tokens/s.
+    - A row's work together: the block's output added, the norm and the bf16 row packed for one
+      row at a time, with no float32 array of the normed streams, the gates or the outputs kept
+      through a layer (the norm is computed again at the gate: cheaper than an array of it). A
+      block's output stays in the device's buffer; the next norm reads and adds it a row at a time
+      (`pending`). Places in A and B (`preLay`): a product reads one and writes the other. This
+      step's logits are the same bit for bit (3.39 → 2.45 s).
+    - Runs joined (`GenDQRun`): stages in one run, the in-features, units and activation written
+      to the cores between them (the kernel reads them within every call). The shared expert's and
+      the routed experts' gate | up and down are 4 stages of one run (10 → 7 runs a layer). The
+      switch goes as block writes of registers that follow each other (the same writes in the same
+      order: 0.27 → 0.14 ms a run, 3918 → 1722 commands). The sequence that is FastFlowLM's word
+      for word (`GenDQSeq`) stays for the check.
+    - The GDN recurrence (0.59 → 0.39 s): `Block` sweeps a block twice a token. A prompt knows the
+      next token, so the sweep that writes the state's rows sums the next token's S^T k and S^T q
+      from them: one sweep (`deltarule.Run`, AVX-512, rows in fours). A block's 16 value columns
+      are recurrences of their own, so a block (8 KB) goes through a tile of 128 rows and stays in
+      the first cache: 256 blocks over every core, not 8 columns. The rounding's order changes
+      (alone: 895 of 1.2 M values differ by an ulp of bf16); the real model's perplexity of the 64
+      tokens after a prompt, over six windows (prompts of 200 to 1024 tokens), is 12.11 (12.23
+      before). Its parts: the recurrence 0.17 s, the rows' own work (convolution, SiLU, norms)
+      0.11, the gated norm 0.05, the gather 0.03.
+    - Two passes at once (`PromptChain`, for parts of 640 tokens and more): a pass alone leaves
+      the NPU idle while the host computes and the host idle while the NPU runs. Two passes fill
+      each other's waits. What orders them is the sequence's state alone: a layer's State's part
+      (GDN, the attention's store, the n-gram block, the n-gram rows) comes after the pass
+      before's. Each pass has its own runner's buffers (A 150 MB, B 110 MB) and arrays; the NPU's
+      turn goes to the one that waited. 2048 tokens 4.70 → 3.44 s, 1024 tokens 2.30 → 2.0 s, 768
+      tokens 1.88 → 1.74 s, slower at 512 (an expert's weights are streamed once a pass, so two
+      half passes are more work for the NPU: the experts' run is 5.5 / 10.9 / 13.0 / 15.9 ms a
+      layer at 37 / 256 / 512 / 1024 tokens). The same bits as the same passes one after another
+      (the 4-layer model under the race detector too). Three or four passes at once: within 7 %
+      at 4096 tokens (`iron.flm.passes`). The experts' run in several, to let the other pass's
+      short products in between, was slower.
+    - Short prompts: a pass streams a layer's dense weights once whatever its rows (about 46 MB,
+      240 ms for one token), so parts of 1 or 2 tokens go as decode steps (`flmStepRows`). The
+      experts' run is about 31 µs a job (the 1.8 MB of weights' transfer; the 4 core rows are
+      parallel, so the rounding up to 64 rows was no time). The router is kept with the experts as
+      columns (`routerOf`), and a product of under 480 rows is split by rows (`mulRows`: sgemm ran
+      it on one core with only 16 panels of columns, 4 ms a layer at 256 tokens).
+    - Also: the cache flushes (about 180 MB a layer) over the CPUs, the n-gram block's arrays kept.
+  - Not yet: the host is the GDN (0.39 s), attention (0.3 s), the norms and gates (0.13 s each),
+    the router (0.1 s); the NPU is near what the experts' weights' transfer allows (0.64 s). The
     export's IRON prompt version stays (`BONSAIAI_DEV=iron.flm.prompt=0`).
 - **The experts' command's timeouts** (2026-12-09, `iron_moep.await_all`): a prompt chunk's experts'
   command hung until amdxdna's timeout (TDR) about once in 1000 to 4000 (4 to 7 of 2000 chunks of

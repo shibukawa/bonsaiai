@@ -1155,11 +1155,24 @@ func roundtrip(ctx context.Context, dev *bonsaiai.Device, k *bonsaiai.Kernel, ex
 	if err := chat.OpenIronContextRows(im, exportDir); err != nil {
 		log.Fatal(err)
 	}
-	fm, err := flmdec.Load(ctx, dev, k, *ckpt, "", *cacheDir, nil)
-	if err != nil {
+	// the export's own overlay files and experts (OpenFLM), or the checkpoint's
+	var fm *flmdec.Model
+	own := false
+	if _, err := os.Stat(exportDir + "/" + flmdec.ExportDir); err == nil {
+		own = true
+	} else if fm, err = flmdec.Load(ctx, dev, k, *ckpt, "", *cacheDir, nil); err != nil {
 		log.Fatal(err)
 	}
-	tok, err := tokenizer.Load(*ckpt + "/tokenizer.json")
+	useFLM := func() {
+		if own {
+			if ok, err := im.OpenFLM(ctx); err != nil || !ok {
+				log.Fatalf("FastFlowLM's overlays: %v (%v)", err, ok)
+			}
+		} else if err := im.UseFLM(fm); err != nil {
+			log.Fatal(err)
+		}
+	}
+	tok, err := tokenizer.Load(exportDir + "/tokenizer.json")
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -1184,9 +1197,7 @@ func roundtrip(ctx context.Context, dev *bonsaiai.Device, k *bonsaiai.Kernel, ex
 			log.Fatal(err)
 		}
 		if flm {
-			if err := im.UseFLM(fm); err != nil {
-				log.Fatal(err)
-			}
+			useFLM()
 		}
 		var mid float64
 		var lg []float32
