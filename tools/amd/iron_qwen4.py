@@ -492,6 +492,7 @@ class Qwen4GatedDeltaNet(GatedDeltaNet):
         self.sigmoid = c.output_gate_type == "sigmoid"
         if self.sigmoid:
             self.norm = GatedNormSiLUF32(c.linear_value_head_dim, c.eps)
+            self.gate = "sigmoid"  # the host step's (iron_qwen35.HOST_GDN) takes z itself
 
     def load_state_dict(self, tree, *, path: str = "") -> None:
         super().load_state_dict(tree, path=path)
@@ -502,7 +503,8 @@ class Qwen4GatedDeltaNet(GatedDeltaNet):
         import iron_verify
 
         call = ring_call(call, self.state.chunk)
-        if not self.sigmoid:
+        host = self.host_y is not None and not call.prompt and not iron_verify.is_rows(x)
+        if not self.sigmoid or host:  # the host step takes z itself (iron_qwen35.HOST_GDN)
             return super().body(x, call)
         lin = self.in_proj
         split = lin.split
@@ -527,6 +529,7 @@ class Qwen4Layer(Qwen35MoeLayer):
         del self.input_layernorm, self.post_attention_layernorm  # the gated residuals norm
         if self.linear_attn is not None:
             self.linear_attn = Qwen4GatedDeltaNet(c, self.fold, self.fold and self.prompt)
+            self.linear_attn.layer_index = i
         elif indexed:  # the sparse attention (IndexedAttention), its rows kept by the host
             self.self_attn = IndexedAttention(c, i)
             self.cache = HostKV(c)
@@ -888,6 +891,9 @@ def bonsaiai_arguments(ap, name: str) -> None:
                          "npz), the weights their 2- and 3-bit rows are rounded with")
     ap.add_argument("--mtp", action="store_true",
                     help="with --verify: the multi-token prediction layer as a version of its own (drafts)")
+    ap.add_argument("--host-gdn", action="store_true",
+                    help="a decode step's Gated DeltaNet recurrence on the host (iron_qwen35.HOST_GDN): "
+                         "the short convolution, the rule and the gated norm in bonsaiai's Go")
     ap.add_argument("--state-ring", type=int, default=0, metavar="K",
                     help="the recurrent states in a ring of K slots (and slot 0), not one per prompt-chunk "
                          "boundary: their memory bounded at any --max-seq-len (module docstring)")
@@ -939,6 +945,7 @@ def bonsaiai_model(a, name: str):
             else:
                 print(f"experts' importance: no {path}: the 2- and 3-bit experts rounded alike")
     iron_verify.ROWS["slots"] = True  # a check's GDN states in spare slots (iron_qwen35's rows_body)
+    iron_qwen35.HOST_GDN["on"] = bool(getattr(a, "host_gdn", False))
     if getattr(a, "state_ring", 0):
         if a.state_ring < 2:
             raise SystemExit("--state-ring: at least 2 slots (a boundary's and the chunk's after it)")

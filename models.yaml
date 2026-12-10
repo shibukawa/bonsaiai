@@ -294,8 +294,8 @@ models:
         apple: afb66c8d5b7a7cc87451e19a663c90c761743c1e
     exports:
       amd-xdna2:
-        gpt-oss-20b.amd-npu2: v5 sha256:250161057a6d54a68b1895df366cffee23698cdc48b494a31ee3b5adcdd4992e
-        gpt-oss-20b.amd-npu2-p16: v5 sha256:05432997c79416e782db2f36caf79d5be86a71d4b771e2ce6a2d1f4064d90e1a
+        gpt-oss-20b.amd-npu2: v6 sha256:250161057a6d54a68b1895df366cffee23698cdc48b494a31ee3b5adcdd4992e
+        gpt-oss-20b.amd-npu2-p16: v6 sha256:05432997c79416e782db2f36caf79d5be86a71d4b771e2ce6a2d1f4064d90e1a
       coreai:
         chat/M1: gptoss-r4-lut8-p8192-c131072-q1-q128-last.coreai/v7 sha256:49ad428927edda29a99f4b60f7b344bc6a4f56aa80f8f0020a224ff1203b07b9
         chat/M2: gptoss-r4-lut8-p8192-c131072-q1-q128-last.coreai/v7 sha256:49ad428927edda29a99f4b60f7b344bc6a4f56aa80f8f0020a224ff1203b07b9
@@ -371,7 +371,8 @@ models:
     # residual (its projections in q8, about 0.4 GB more) and the n-gram rows the host writes
     # before each call from its table (mapped, not pinned). Its experts in 2 bits on 16 GB (48 places
     # a layer of 2 and 3 bit tables, 10.9 GB in experts.bin), 3 bits on 24 GB (192 places of q3k),
-    # q4 from 48 GB
+    # q4 from 48 GB: every expert in AMD FastFlowLM's Q4_K units (q4kf), its decode steps and
+    # prompts on FastFlowLM's overlays (12.7 tokens/s, a prompt of 1024 tokens in 2.0 s)
     # (model-recipes.yaml). Its memory an estimate too: the 48 GB one's (Qwen3.6's and those
     # weights: 6.6 GB besides the experts) with the places' share of the experts' tables, and the
     # MTP layer's experts all held with the versions checking drafts (about 0.4 GB)
@@ -399,9 +400,9 @@ models:
         apple: 5131106d43c71fa1992528b36fe246f14c6c074c
     exports:
       amd-xdna2:
-        Qwen4-35B-A3B.amd-npu2-q4: v3 sha256:e6b10dcfe3ca6d85a0257283794261be4677e33e7a2a24ea5e17d49607e4f403
-        Qwen4-35B-A3B.amd-npu2-q4-p192: v3 sha256:4f85e80f4b2cc0c7f6439e0b29d1652f49dab7fe0c52db739d3b8e608574981e
-        Qwen4-35B-A3B.amd-npu2-q4-p48: v3 sha256:09b4181f52771e9aaa3dc271fbc36cb121675bd875455c3c0a438ce43fa7d1c1
+        Qwen4-35B-A3B.amd-npu2-q4: v4 sha256:09b551d7cde2ecef1f91b8c210bfd98b8e5cf1fa1681c2a99cd2acd7fe3bbb71
+        Qwen4-35B-A3B.amd-npu2-q4-p192: v4 sha256:ba4d5509a4911e1976572fc9edc5cbba85204c4707db0f46fa349adf244d2f29
+        Qwen4-35B-A3B.amd-npu2-q4-p48: v4 sha256:f4c40e6c0c434a40915870f16a4aa321e3815fd8a956cbacd08206bd885aadd8
       coreai:
         chat/M1: qwen4moe-lut8-h-p8192-c131072-sr-q2-last-q32-last.coreai/v14 sha256:ea0720d6006d87d2446ed79e967f1bed881e786f8468de80f830410b5572f665
         chat/M1/24g: qwen4moe-lut8-h-p8192-c2048-sr-q2-last-c2048-q64-last-c131072-sr-q2-last-c131072-q32-last.coreai/v14 sha256:6a4fffe0e38d1c9e2baf35708a9d4025c2c8f1fdc812775efbf1a89cc1dbaaf0

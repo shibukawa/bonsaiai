@@ -548,6 +548,14 @@ func loadIRON(ctx context.Context, c Config) (*Engine, error) {
 	m.KVFormat = ironKV(kvFormat(c.KV))
 	// the marks' recurrent states in bf16 where the keys and values are rounded too (under 48 GB)
 	m.StateBF16 = m.KVFormat != iron.KVBF16
+	// the decode steps on AMD FastFlowLM's overlay where the export holds its files (its experts
+	// in the overlay's units: model-recipes.yaml's finish flm). Powered by FastFlowLM
+	// (https://github.com/ROCm/FastFlowLM).
+	if ok, err := m.OpenFLM(ctx); err != nil {
+		return fail(err)
+	} else if ok {
+		logf("  decode steps on AMD FastFlowLM's overlay")
+	}
 	// a mixture of experts with fewer places than experts: the core experts and this
 	// application's most used in them first (experts.Placement, as the Mac's wired experts)
 	if err := m.PlaceExperts(c.Experts); err != nil {

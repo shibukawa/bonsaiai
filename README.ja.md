@@ -69,4 +69,7 @@ CGO_ENABLED=0 go test ./...
 
 ## ライセンス
 
-[Apache-2.0](LICENSE)。モデルの重みはそれぞれのライセンスに従います。
+[Apache-2.0](LICENSE)。モデルの重みはそれぞれのライセンスに従います。AMD の NPU での Qwen4-35B-A3B の
+プロンプトとデコード (48 GB から) は、AMD FastFlowLM の MIT ライセンスの開発キットから作ったオーバーレイで
+動きます ([internal/llm/flmdec/overlay](internal/llm/flmdec/overlay))。Powered by
+[FastFlowLM](https://github.com/ROCm/FastFlowLM)。

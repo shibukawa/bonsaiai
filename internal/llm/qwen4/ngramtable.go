@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/shibukawa/bonsaiai/internal/llm"
@@ -123,16 +124,37 @@ func (t *NGramTable) Close() error { return t.f.Close() }
 func (t *NGramTable) Embed(dst []float32, ctx NGramContext, tok int64, rows []int64) {
 	t.NGram.Rows(ctx, tok, rows)
 	rb, nb := rowBytes(t.Dim), t.Dim/mxfp4.Block
+	t.touch(rows, rb)
 	for h, r := range rows {
 		row := t.rows[int(r)*rb : int(r+1)*rb]
 		mxfp4.Dequantize(dst[h*t.Dim:(h+1)*t.Dim], row[:nb*16], row[nb*16:])
 	}
 }
 
+// touched keeps touch's reads from being compiled away.
+var touched atomic.Uint32
+
+// touch reads a byte of each of the rows at once, a goroutine each: a row not in the page cache is
+// a read of its page from the disk (the rows are anywhere in the table, 10.9 GB for Qwen4-35B-A3B,
+// and a token's 16 one after another took about 8 ms of a decode step on AMD's NPU), and the disk
+// takes them together. With the pages in memory it costs the goroutines, a few microseconds.
+func (t *NGramTable) touch(rows []int64, rb int) {
+	var wg sync.WaitGroup
+	wg.Add(len(rows))
+	for _, r := range rows {
+		go func(o int) {
+			defer wg.Done()
+			touched.Add(uint32(t.rows[o]) + uint32(t.rows[o+rb-1]))
+		}(int(r) * rb)
+	}
+	wg.Wait()
+}
+
 // EmbedF16 is Embed writing little-endian fp16 (2*Heads*Dim bytes), as a program's input.
 func (t *NGramTable) EmbedF16(dst []byte, ctx NGramContext, tok int64, rows []int64) {
 	t.NGram.Rows(ctx, tok, rows)
 	rb, nb := rowBytes(t.Dim), t.Dim/mxfp4.Block
+	t.touch(rows, rb)
 	for h, r := range rows {
 		row := t.rows[int(r)*rb : int(r+1)*rb]
 		mxfp4.DequantizeF16(dst[2*h*t.Dim:2*(h+1)*t.Dim], row[:nb*16], row[nb*16:])

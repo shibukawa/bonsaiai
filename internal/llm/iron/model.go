@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	devenv "github.com/shibukawa/bonsaiai/internal/dev"
@@ -63,7 +64,16 @@ type Model struct {
 	// tokens of the positions as the calls ran them, those before known known
 	ctxRows *contextTable
 	history []int32
-	known   int
+	// flm runs the decode steps on FastFlowLM's overlay (UseFLM), or nil; flmProg its program
+	// (OpenFLM's)
+	flm      *flmState
+	flmProg  *bonsaiai.Program
+	flmPre   *bonsaiai.Program // the prefill overlay's
+	flmAgain bool              // released with the overlay: Reload opens it again
+	// decRoutes: a decode step's routes of layers whose experts it routes on the host (q4kf)
+	decRoutes map[int]*moeRoute
+	decLast   func() string // the last such route, for a failed command's message
+	known     int
 	// xsBufs and ysBufs are the prompt's MoE passes' buffers of x's stream and of the experts'
 	// output rows (xsBuffer, ysBuffer)
 	xsBufs, ysBufs []*[]byte
@@ -85,6 +95,9 @@ type Model struct {
 	// qsa is the sparse attention's groups' keys by layer and its buffers (qsa.go)
 	qsa        map[int]*qsaState
 	qsaScratch qsaScratch
+	// the gdn host steps' convolution taps by layer (gdn.go), read once
+	gdnMu     sync.Mutex
+	gdnTapsOf map[int][]float32
 	// KVFormat is how the host keeps the sparse attention's keys and values (qsakv.go); set it
 	// before the first call (BONSAIAI_DEV=iron.kv=bf16|int8|int4 overrides it at Open)
 	KVFormat KVFormat
@@ -274,6 +287,10 @@ func (m *Model) load(ctx context.Context, dev *bonsaiai.Device) error {
 func (m *Model) Release() error {
 	m.waitGuesses() // no copy into a bank that goes
 	var errs []error
+	if m.flm != nil { // FastFlowLM's overlay: made again by Reload
+		errs = append(errs, m.closeFLM())
+		m.flmAgain = true
+	}
 	for _, v := range m.versions() {
 		if v == nil {
 			continue
@@ -324,6 +341,13 @@ func (m *Model) Reload(ctx context.Context, dev *bonsaiai.Device) error {
 	if err := m.load(ctx, dev); err != nil {
 		m.Release()
 		return err
+	}
+	if m.flmAgain {
+		m.flmAgain = false
+		if _, err := m.OpenFLM(ctx); err != nil {
+			m.Release()
+			return err
+		}
 	}
 	return nil
 }
@@ -476,6 +500,7 @@ func readInto(path string, dst []byte) error {
 
 // Close releases the device memory and the host tables.
 func (m *Model) Close() error {
+	m.closeFLM()
 	m.closeHostTables()
 	m.closeContextRows()
 	if m.pool != nil {
@@ -661,6 +686,9 @@ func (m *Model) Step(ctx context.Context, token int32, position int) ([]float32,
 	if err := m.ringCheck(position); err != nil {
 		return nil, err
 	}
+	if m.flm != nil { // FastFlowLM's overlay (UseFLM)
+		return m.flmStep(ctx, token, position)
+	}
 	own := callValues(token, position, 0, 1)
 	m.ringValues(own, position, position)
 	values, err := m.complete(v, own)
@@ -743,11 +771,25 @@ func (m *Model) decodeHost(v *version, k int, values map[string]int64) error {
 		if h.Command != k {
 			continue
 		}
-		if h.Kind != "qsa" {
+		switch h.Kind {
+		case "qsa":
+			if err := m.qsaStep(v, h, int(values["position"]), 1); err != nil {
+				return err
+			}
+		case "gdn":
+			if err := m.gdnStep(v, h, int(values["position"])); err != nil {
+				return err
+			}
+		case "moe_route": // the experts' tables FastFlowLM's (q4kf): a prompt's MoE of 1 row
+			if err := m.decodeRoute(v, h, values); err != nil {
+				return err
+			}
+		case "moe_combine":
+			if err := m.decodeCombine(v, h); err != nil {
+				return err
+			}
+		default:
 			return fmt.Errorf("iron: a host step %s before decode command %d", h.Kind, k)
-		}
-		if err := m.qsaStep(v, h, int(values["position"]), 1); err != nil {
-			return err
 		}
 	}
 	return nil
@@ -849,8 +891,41 @@ func (m *Model) runCommands(ctx context.Context, v *version, values map[string]i
 	hosted := m.router != nil && v == m.decode
 	verifyHost := (v == m.verify || v == m.mtp) && len(v.m.Host) > 0 // moe_route_rows: reads the command before's output
 	decodeHost := v == m.decode && len(v.m.Host) > 0                 // qsa: reads the command before's output
-	syncEach := routed != nil || hosted || verifyHost || decodeHost || devenv.On("iron.sync")
+	// What runs on the host before a command reads the commands before's output, so those are
+	// waited for there; the others go in without waiting (the context runs them in order). Waiting
+	// for every command (BONSAIAI_DEV=iron.sync, as before 2026-12-09) cost a wake-up each.
+	syncEach := devenv.On("iron.sync")
+	hostBefore := map[int]bool{}
+	if decodeHost || verifyHost {
+		for i := range v.m.Host {
+			hostBefore[v.m.Host[i].Command] = true
+		}
+	}
+	for k := range routed {
+		hostBefore[k] = true
+	}
+	if hosted {
+		for k := range m.router.cmd {
+			hostBefore[k] = true
+		}
+	}
 	for k, run := range v.runs {
+		if hostBefore[k] && len(fences) > 0 {
+			for j, f := range fences {
+				werr := f.Wait(ctx)
+				if isTimeout(werr) { // an experts' command routed on the host: again (runMoECommand's)
+					werr = m.decodeAgain(ctx, v, k-len(fences)+j, werr)
+				}
+				if werr != nil {
+					err = fmt.Errorf("iron: decode command %d: %w", k-len(fences)+j, werr)
+					break
+				}
+			}
+			fences = fences[:0]
+			if err != nil {
+				break
+			}
+		}
 		if decodeHost {
 			if err = m.decodeHost(v, k, values); err != nil {
 				break
@@ -902,10 +977,13 @@ func (m *Model) runCommands(ctx context.Context, v *version, values map[string]i
 		}
 		fences = append(fences, f)
 	}
-	for k, f := range fences {
+	for j, f := range fences {
 		if werr := f.Wait(ctx); werr != nil && err == nil {
-			err = fmt.Errorf("iron: decode command %d: %w", k, werr)
+			err = fmt.Errorf("iron: decode command %d: %w", len(v.runs)-len(fences)+j, werr)
 		}
+	}
+	if err != nil && m.decLast != nil {
+		err = fmt.Errorf("%w (the last route on the host: %s)", err, m.decLast())
 	}
 	return err
 }
@@ -942,6 +1020,31 @@ func (m *Model) Prompt(ctx context.Context, tokens []int32, start int) ([]float3
 		return logits, nil
 	}
 	var logits []float32
+	if m.flm != nil && m.flm.fm.HasPrompt() {
+		// FastFlowLM's prefill overlay: passes of its own length, whatever the chunks (the states'
+		// slots at the chunks' boundaries are written within a pass)
+		for begin := 0; begin < len(tokens); {
+			if len(tokens)-begin <= flmStepRows { // too few for a pass: the decode overlay's steps
+				var err error
+				if logits, err = m.Step(ctx, tokens[begin], start+begin); err != nil {
+					return nil, err
+				}
+				begin++
+				continue
+			}
+			sizes := m.flmSizes(len(tokens) - begin)
+			n := 0
+			for _, s := range sizes {
+				n += s
+			}
+			var err error
+			if logits, err = m.flmPrompt(ctx, tokens[begin:begin+n], start+begin, sizes); err != nil {
+				return nil, err
+			}
+			begin += n
+		}
+		return logits, nil
+	}
 	for begin := 0; begin < len(tokens); {
 		end := min(begin+C, len(tokens))
 		if len(m.Manifest.Checkpoints) > 0 {
@@ -979,6 +1082,9 @@ func (m *Model) PromptPlaced(ctx context.Context, ids []int32, start int, before
 
 func (m *Model) chunkOn(ctx context.Context, v *version, ids []int32, start int, before []int32) ([]float32, error) {
 	if err := m.flushVerify(); err != nil {
+		return nil, err
+	}
+	if err := m.flmToDevice(); err != nil { // the states FastFlowLM's steps wrote on the host
 		return nil, err
 	}
 	if m.released {

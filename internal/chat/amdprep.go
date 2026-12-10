@@ -420,7 +420,11 @@ func RunIRON(ctx context.Context, python []string, name, script string, args []s
 		os.RemoveAll(part)
 		return fmt.Errorf("exporting %s for AMD's NPU failed (%v); the end of %s:\n%s", name, err, logPath, tail(logPath, 15))
 	}
-	if err := finish.Run(part, steps); err != nil {
+	src := "" // iron_export_lm.py's MODULE:NAME CHECKPOINT OUT: the checkpoint (a finish step's flm reads it)
+	if len(args) > 1 {
+		src = args[1]
+	}
+	if err := finish.Run(part, steps, src); err != nil {
 		bar.Done("failed")
 		return fmt.Errorf("exporting %s for AMD's NPU: %w (the export is left in %s)", name, err, part)
 	}

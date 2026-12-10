@@ -131,6 +131,9 @@ func (m *Model) runRows(ctx context.Context, v *version, values map[string]int64
 	if err := m.chunkBarrier(ctx); err != nil {
 		return err
 	}
+	if err := m.flmToDevice(); err != nil {
+		return err
+	}
 	// The runs kept, as the decode step's, when their control code fits the device heap beside
 	// the decode step's (Qwen3.5-0.8B: 26 and 30 MB of ELF, 64 MiB of heap); else made for each
 	// call, as a prompt chunk's, the decode step's dropped when even one does not fit.

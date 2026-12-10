@@ -8,6 +8,8 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/shibukawa/bonsaiai/internal/f32"
+	"github.com/shibukawa/bonsaiai/internal/llm/flmdec"
 	"github.com/shibukawa/bonsaiai/internal/sgemm"
 	"github.com/shibukawa/bonsaiai/internal/vecops"
 )
@@ -125,6 +127,65 @@ func (st *qsaState) forget(from int) {
 	}
 }
 
+// qsaOneLeast is the least weight a position has in runOne before its head's weights are scaled
+// to sum to 1 (the best's is 1): e^-30.
+const qsaOneLeast = 9.357623e-14
+
+// runOne is run for one dense row (a decode step below the budget: every position up to its own)
+// on stores in bf16, whose rows it reads as they are kept: each head's scores as bf16 dot
+// products with the positions' keys (flmdec.DotBF16: AVX512-BF16), its output the values'
+// weighted sum (AxpyBF16). run decodes every position to f32 for a call, each step and layer
+// again, and packs them for a matrix product of 8 rows a kv head: at 1900 positions a step's 10
+// layers spent 14 ms on it.
+//
+// A head is one goroutine's from its scores to its output (a few heads' where the positions are
+// few): nothing it computes is another core's, and the heads of a kv head read the same rows. A
+// position whose score is 30 or more under the head's best takes no part (its weight is under
+// 1e-13 of the best's: nothing of a float32 sum, and the weights far down are subnormal numbers,
+// slow to compute with), and its value is not read.
+func (s *QSA) runOne(st *qsaState, c *qsaCall, threads int) {
+	H, G, D := s.Heads, s.KVHeads, s.HeadDim
+	K := c.start + 1
+	HG := H / G
+	scale := float32(s.Scale)
+	row := func(x *qsaStore, p, g int) []uint16 {
+		data, _, r := x.at(p)
+		return u16view(data[r*x.bytes+2*g*D:], D)
+	}
+	parallel(threads, H, max(1, (1<<19)/(K*D)), func(lo, hi int) {
+		w, om := make([]float32, K), make([]float32, D)
+		for h := lo; h < hi; h++ {
+			g := h / HG
+			q := u16view(c.q[h*D*2:], D)
+			mx := float32(math.Inf(-1))
+			for p := range w {
+				w[p] = scale * flmdec.DotBF16(q, row(st.k, p, g))
+				mx = max(mx, w[p])
+			}
+			for p := range w {
+				w[p] = max(w[p]-mx, -60)
+			}
+			f32.Exp(w, w)
+			var sum float32
+			for p, e := range w {
+				if e < qsaOneLeast {
+					w[p] = 0
+				} else {
+					sum += e
+				}
+			}
+			inv := 1 / sum
+			clear(om)
+			for p, e := range w {
+				if e != 0 {
+					flmdec.AxpyBF16(om, e*inv, row(st.v, p, g))
+				}
+			}
+			flmdec.PackBF16(u16view(c.o[h*D*2:], D), om)
+		}
+	})
+}
+
 // qsaCall is a call's rows of a qsa step: n rows from position start; q, iq, k, v and ik the
 // rows' (bf16), o the output's rows.
 type qsaCall struct {
@@ -231,6 +292,9 @@ func (s *QSA) run(st *qsaState, c *qsaCall) error {
 	}
 	if len(sparse) > 0 {
 		s.choose(sc, st, c, sparse, sel)
+	} else if c.n == 1 && st.k.f == KVBF16 && st.v.f == KVBF16 {
+		s.runOne(st, c, threads)
+		return nil
 	}
 
 	// each row's positions: a dense row's every one up to it
@@ -325,6 +389,10 @@ func (s *QSA) run(st *qsaState, c *qsaCall) error {
 	}
 	HG := H / G
 	scale := float32(s.Scale)
+	// a call of few rows (a decode step: one block, a task a kv head) leaves most threads idle:
+	// each task's products then split their columns over the rest (a step at 2600 tokens, 10
+	// layers: 20.7 ms of attention on 2 threads)
+	inner := max(1, threads/len(tasks))
 	parallel(threads, len(tasks), 1, func(lo, hi int) {
 		var qg, sm, om, ex, kb, vb []float32
 		var idx []int32
@@ -365,7 +433,42 @@ func (s *QSA) run(st *qsaState, c *qsaCall) error {
 			}
 			sm = grow(sm, m*K)
 			clear(sm)
-			sgemm.MulAdd(m, K, D, sgemm.A{Data: qg, Stride: D}, kB, sm, K, 1)
+			// the positions in parts over the idle threads (sgemm keeps a product this small on
+			// one: its MinWork): each part its own keys' scores, and below its own share of the
+			// heads' output, summed
+			parts := 1
+			if inner > 1 {
+				parts = min(inner, K/qsaPart)
+			}
+			per := K
+			if parts > 1 {
+				per = ((K+parts-1)/parts + sgemm.NR - 1) / sgemm.NR * sgemm.NR
+			}
+			kSub := func(lo, hi int) sgemm.Source {
+				if at != nil {
+					return gatherT{data: sc.kf, stride: W, off: g * D, idx: idx[lo:hi]}
+				}
+				return sgemm.Transposed{Data: kb[lo*D:], Stride: D, N: hi - lo}
+			}
+			vSub := func(lo, hi int) sgemm.Source {
+				if at != nil {
+					return gatherRows{data: sc.vf, stride: W, off: g * D, idx: idx[lo:hi], n: D}
+				}
+				return sgemm.Matrix{Data: vb[lo*D:], Stride: D, N: D}
+			}
+			if parts > 1 {
+				var wg sync.WaitGroup
+				for lo := 0; lo < K; lo += per {
+					wg.Add(1)
+					go func(lo, hi int) {
+						defer wg.Done()
+						sgemm.MulAdd(m, hi-lo, D, sgemm.A{Data: qg, Stride: D}, kSub(lo, hi), sm[lo:], K, 1)
+					}(lo, min(K, lo+per))
+				}
+				wg.Wait()
+			} else {
+				sgemm.MulAdd(m, K, D, sgemm.A{Data: qg, Stride: D}, kB, sm, K, 1)
+			}
 			// each row's softmax over its positions, the block's others zero
 			for i, r := range b.rows {
 				cs := cols[r]
@@ -378,10 +481,12 @@ func (s *QSA) run(st *qsaState, c *qsaCall) error {
 						ex[k] = v
 						mx = max(mx, v)
 					}
+					for k := range ex {
+						ex[k] -= mx
+					}
+					f32.Exp(ex, ex)
 					var sum float32
-					for k, v := range ex {
-						e := float32(math.Exp(float64(v - mx)))
-						ex[k] = e
+					for _, e := range ex {
 						sum += e
 					}
 					clear(srow)
@@ -393,13 +498,27 @@ func (s *QSA) run(st *qsaState, c *qsaCall) error {
 			}
 			om = grow(om, m*D)
 			clear(om)
-			sgemm.MulAdd(m, D, K, sgemm.A{Data: sm, Stride: K}, vB, om, D, 1)
+			if parts > 1 {
+				n := (K + per - 1) / per
+				omp := make([]float32, n*m*D)
+				var wg sync.WaitGroup
+				for i := 0; i < n; i++ {
+					wg.Add(1)
+					go func(i, lo, hi int) {
+						defer wg.Done()
+						sgemm.MulAdd(m, D, hi-lo, sgemm.A{Data: sm[lo:], Stride: K}, vSub(lo, hi), omp[i*m*D:(i+1)*m*D], D, 1)
+					}(i, i*per, min(K, (i+1)*per))
+				}
+				wg.Wait()
+				for i := 0; i < n; i++ {
+					f32.Axpy(om, 1, omp[i*m*D:(i+1)*m*D])
+				}
+			} else {
+				sgemm.MulAdd(m, D, K, sgemm.A{Data: sm, Stride: K}, vB, om, D, 1)
+			}
 			for i, r := range b.rows {
 				for hh := range HG {
-					o := c.o[((r*H)+g*HG+hh)*D*2:]
-					for d, v := range om[(i*HG+hh)*D : (i*HG+hh+1)*D] {
-						putBF16(o, d, v)
-					}
+					flmdec.PackBF16(u16view(c.o[((r*H)+g*HG+hh)*D*2:], D), om[(i*HG+hh)*D:(i*HG+hh+1)*D])
 				}
 			}
 		}
@@ -554,6 +673,9 @@ func parallel(threads, n, grain int, f func(lo, hi int)) {
 	}
 	wg.Wait()
 }
+
+// qsaPart is the fewest positions of a part of a call of few rows' keys (run's parts).
+const qsaPart = 256
 
 // qsaStep runs a qsa host step of v for the call's n rows from position start: the rows the
 // call's commands wrote (q, the indexer's queries, k, v, the indexer's key) read, the output
