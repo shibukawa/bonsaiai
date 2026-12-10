@@ -6,7 +6,7 @@ sidebar:
 ---
 
 :::note[最初に動かす前に]
-`bonsaiai service install` で、Bonsai AI Engine のすべてのコマンドがモデルを動かす、ユーザーごとのサービス **bonsaiaid** を入れます (macOS と Linux。Windows では `bonsaiaid serve` を動かすか、`BONSAIAI_DAEMON=off`)。先にコマンドを入れてください:
+`bonsaiai service install` で、Bonsai AI Engine のすべてのコマンドがモデルを動かす、ユーザーごとのサービス **bonsaiaid** を入れます (macOS と Linux。Windows では `bonsaiaid serve` を動かします)。先にコマンドを入れてください:
 
 ```sh
 go install github.com/shibukawa/bonsaiai/cmd/...@latest
@@ -101,7 +101,7 @@ bonsaiai service status
 bonsaiai service restart
 ```
 
-Windows にはまだサービスがありません: コマンドを使うあいだ、別のターミナルで `bonsaiaid serve` を動かすか、`BONSAIAI_DAEMON=off` で各コマンドのプロセスの中でモデルを動かします。
+Windows にはまだサービスがありません: コマンドを使うあいだ、別のターミナルで `bonsaiaid serve` を動かします。
 
 ## 失敗したとき
 

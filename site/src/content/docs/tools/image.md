@@ -13,7 +13,7 @@ go install github.com/shibukawa/bonsaiai/cmd/...@latest
 bonsaiai service install      # macOS and Linux
 ```
 
-Windows has no service yet: run `bonsaiaid serve` beside the command, or set `BONSAIAI_DAEMON=off` to run the models in the command's own process. The NPU's driver: [Install](/bonsaiai/install/).
+Windows has no service yet: run `bonsaiaid serve` beside the command. The NPU's driver: [Install](/bonsaiai/install/).
 :::
 
 Image generation and editing, and the vision models that read pictures. Each subcommand picks its model by the machine's memory; `bonsaiai-image models` shows them.

@@ -36,4 +36,4 @@ import DaemonDiagram from "../../../../components/DaemonDiagram.astro";
 
 ## 使わないとき
 
-`BONSAIAI_DAEMON=off` にすると、以前のようにプログラム自身のプロセスでモデルを動かします。`bonsaiai service status` で、エンジンとそのモデル、使っている NPU のメモリがわかります。設計の記録: [docs/design/bonsaiaid.ja.md](https://github.com/shibukawa/bonsaiai/blob/main/docs/design/bonsaiaid.ja.md)
+`BONSAIAI_DAEMON=off` でプログラム自身のプロセスでモデルを動かせるのは、エンジンをリンクしたものだけです: bonsaiaid 自身、`bonsaiai-dev`、テスト、`github.com/shibukawa/bonsaiai/ai/engine` を読むアプリ (Mac で約 26 MB 大きくなります)。コマンドとサンプルはリンクしておらず、そう言って止まります。`bonsaiai service status` で、エンジンとそのモデル、使っている NPU のメモリがわかります。設計の記録: [docs/design/bonsaiaid.ja.md](https://github.com/shibukawa/bonsaiai/blob/main/docs/design/bonsaiaid.ja.md)

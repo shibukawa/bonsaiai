@@ -551,7 +551,7 @@ engine, and each stage adds its own:
    which a move would change; each engine's test checks that the copy gives what the original
    does. When that code changes anyway, it should point at the wire package. `imagegen.Export`
    needs the engine to tell an export's family. Every command and sample imports `ai/engine`
-   once (until stage 5 for the commands; a sample imports it to run with `BONSAIAI_DAEMON=off`).
+   once (until stage 5 for the commands, stage 7 for the samples).
 4. The role packages: `Prepare` and `Load` (and the engine types they return) move into
    `ai/engine/...`, registered with `airole.Register`; the client types call an implementation,
    bonsaiaid's (`Remote`) or the engine's when it is imported.
@@ -566,6 +566,10 @@ engine, and each stage adds its own:
    `internal/npustatus` and `internal/cachecmd` are light too. `bonsaiai-dev` keeps the engine.
 6. Done: `BONSAIAI_DAEMON=off` without the engine imported is `aieng.ErrNone`, which says to go through
    bonsaiaid, a checkout's own with `bonsaiai-dev daemon -- COMMAND`.
+7. Done (2026-12-10): the samples (interpreter, layers, parallax, voice-agent) import no engine either and go
+   through bonsaiaid only. A Mac's binary went from 44 MB to 18 MB (parallax, with Ebitengine, from 53 MB to
+   28 MB). What imports the engine: bonsaiaid, `bonsaiai-dev`, the tests, and an app that imports `ai/engine`
+   itself.
 
 The steps as first written:
 

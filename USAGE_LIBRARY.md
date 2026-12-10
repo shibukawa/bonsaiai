@@ -120,6 +120,27 @@ res, err := t.Transcribe(ctx, pcm16k, speech.TranscribeOptions{})
 - **Prepare first, then run**: the Runtime runs only models prepared and compiled for the program (`APP models prepare`, `plan.Run`); `konghelper.Open(ctx, app)` fails before a command starts, naming what is missing. Nothing downloads or compiles while the app runs
 - **Licenses**: a model whose license asks to be accepted fails with `*ai.LicenseError` unless `plan.AcceptLicenses` is set. Show `plan.Licenses()` and get the user's agreement before setting it
 
+### Where the models run (bonsaiaid and ai/engine)
+
+An app of the `ai` package does not run its models in its own process by default. It asks bonsaiaid, the per-user service (`bonsaiai service install`; `bonsaiaid serve` on Windows), over a local socket. The code that converts and runs the models (the engine) is not in the app's binary, and the loaded models and the programs compiled for the NPU are shared with the machine's other programs. When bonsaiaid does not answer, `app.Plan` and `app.Open` return an error that says what to do.
+
+To run the models in the app's own process, import the engine yourself and set `BONSAIAI_DAEMON=off`:
+
+```go
+import _ "github.com/shibukawa/bonsaiai/ai/engine"
+```
+
+| `BONSAIAI_DAEMON` | An app without the import | An app with it |
+|---|---|---|
+| `on` (when not set) | through bonsaiaid | through bonsaiaid |
+| `auto` | through bonsaiaid; an error when it does not answer | through bonsaiaid; its own process when it does not answer |
+| `off` | an error (it says there is no engine) | its own process |
+
+- **Size**: the import links the whole engine. On a Mac the binary goes from about 18 MB to about 44 MB. The import alone does not change where the models run (it stays `on`); it only adds the size
+- **Not shared**: models run in the app's own process are loaded apart from bonsaiaid's and compete with it for the NPU. The settings come from that process's environment, not from bonsaiaid's `.env`
+- **`modelstore`**: `modelstore.Open` needs the engine whatever `BONSAIAI_DAEMON` is; without the import it is an error
+- **Tests**: inside `go test` the mode is `off` unless it is set. A test that prepares and runs models imports the engine in a `_test.go` file, which does not make the app's binary larger
+
 ### Joining models (ai/flow)
 
 Every model has a batch form (one value in, one out) and a stream form (`...Stream`). A stream is an `iter.Seq2`, read with `range`; it stops at a `break`, an error, or the cancel of its context. Stages are joined in three ways, by when the next one may start.

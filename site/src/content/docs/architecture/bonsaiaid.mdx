@@ -36,4 +36,4 @@ Planned next: a budget of programs and memory for the whole machine (unloading t
 
 ## Turning it off
 
-`BONSAIAI_DAEMON=off` runs a program's models in its own process, as before. `bonsaiai service status` shows the engine, its models and the NPU memory they hold. Design record: [docs/design/bonsaiaid.md](https://github.com/shibukawa/bonsaiai/blob/main/docs/design/bonsaiaid.md).
+`BONSAIAI_DAEMON=off` runs the models in the program's own process only where the engine is linked: bonsaiaid itself, `bonsaiai-dev`, the tests, and an app that imports `github.com/shibukawa/bonsaiai/ai/engine` (about 26 MB more on a Mac). The commands and the samples link none, and stop saying so. `bonsaiai service status` shows the engine, its models and the NPU memory they hold. Design record: [docs/design/bonsaiaid.md](https://github.com/shibukawa/bonsaiai/blob/main/docs/design/bonsaiaid.md).

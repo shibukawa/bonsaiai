@@ -35,6 +35,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shibukawa/bonsaiai/internal/aieng"
 	"github.com/shibukawa/bonsaiai/internal/airpc"
 	"github.com/shibukawa/bonsaiai/internal/envfile"
 )
@@ -112,6 +113,25 @@ func DefaultMode() string {
 		return "off"
 	}
 	return "on"
+}
+
+// InProcess is how a message names running the models in this process instead of through bonsaiaid:
+// BONSAIAI_DAEMON=off, and in a process without the engine (where off is aieng.ErrNone) the import
+// that off needs too.
+func InProcess() string {
+	if aieng.E != nil {
+		return ModeEnv + "=off"
+	}
+	return ModeEnv + `=off in a program that imports "github.com/shibukawa/bonsaiai/ai/engine"`
+}
+
+// orOff ends the fix of a message about bonsaiaid: ", or BONSAIAI_DAEMON=off" in a process with the
+// engine, nothing in one without, which has bonsaiaid alone to run its models in.
+func orOff() string {
+	if aieng.E != nil {
+		return ", or " + ModeEnv + "=off"
+	}
+	return ""
 }
 
 // Mode is BONSAIAI_DAEMON: "on", "auto" or "off" (anything else, and unset, is def).
@@ -561,7 +581,7 @@ func Use(ctx context.Context, def string, log io.Writer) (*Client, error) {
 			return nil, nil
 		}
 		if errors.Is(err, ErrNotRunning) {
-			return nil, fmt.Errorf("%s=on: %w (go install ./cmd/bonsaiai ./cmd/bonsaiaid && bonsaiai service install, or %s=off)", ModeEnv, err, ModeEnv)
+			return nil, fmt.Errorf("%s=on: %w (go install ./cmd/bonsaiai ./cmd/bonsaiaid && bonsaiai service install%s)", ModeEnv, err, orOff())
 		}
 		return nil, fmt.Errorf("%s=on: %w", ModeEnv, err)
 	}
@@ -592,7 +612,7 @@ func Use(ctx context.Context, def string, log io.Writer) (*Client, error) {
 // client's: a bonsaiaid left running (or installed) from an earlier build decides the exports and
 // how the models run by its own definitions, and silently, unless told.
 func VersionNote(h Hello) string {
-	const fix = "go install ./cmd/bonsaiaid && bonsaiai service restart, or BONSAIAI_DAEMON=off"
+	fix := "go install ./cmd/bonsaiaid && bonsaiai service restart" + orOff()
 	switch {
 	case Definitions() == "":
 		return ""

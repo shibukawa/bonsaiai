@@ -13,7 +13,7 @@ go install github.com/shibukawa/bonsaiai/cmd/...@latest
 bonsaiai service install      # macOS と Linux
 ```
 
-Windows にはまだサービスがありません: コマンドの横で `bonsaiaid serve` を動かすか、`BONSAIAI_DAEMON=off` でコマンド自身のプロセスで動かします。NPU のドライバーは [インストール](/bonsaiai/ja/install/) に。
+Windows にはまだサービスがありません: コマンドの横で `bonsaiaid serve` を動かします。NPU のドライバーは [インストール](/bonsaiai/ja/install/) に。
 :::
 
 NPU のモデルを OpenAI の API で出すので、OpenAI 向けに書かれたプログラムがそのまま動きます。チャット、埋め込み、書き起こし、音声合成、画像のモデルを全部並べ、リクエストで名指しされたものを読み込みます。

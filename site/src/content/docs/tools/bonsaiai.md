@@ -6,7 +6,7 @@ sidebar:
 ---
 
 :::note[Before the first run]
-`bonsaiai service install` sets up **bonsaiaid**, the per-user service every Bonsai AI Engine command runs its models in (macOS and Linux; on Windows run `bonsaiaid serve`, or set `BONSAIAI_DAEMON=off`). Install the commands first:
+`bonsaiai service install` sets up **bonsaiaid**, the per-user service every Bonsai AI Engine command runs its models in (macOS and Linux; on Windows run `bonsaiaid serve`). Install the commands first:
 
 ```sh
 go install github.com/shibukawa/bonsaiai/cmd/...@latest
@@ -101,7 +101,7 @@ bonsaiai service status
 bonsaiai service restart
 ```
 
-Windows has no service yet: run `bonsaiaid serve` in a terminal of its own while you use the commands, or set `BONSAIAI_DAEMON=off` to run the models in each command's own process.
+Windows has no service yet: run `bonsaiaid serve` in a terminal of its own while you use the commands.
 
 ## When something fails
 
