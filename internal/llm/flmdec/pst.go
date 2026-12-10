@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"math/bits"
 	"time"
+	"unsafe"
 
 	"github.com/shibukawa/bonsaiai"
+	"github.com/shibukawa/bonsaiai/internal/f32"
 	"github.com/shibukawa/bonsaiai/internal/xdna"
 	"github.com/shibukawa/bonsaiai/internal/xdna/npuseq"
 )
@@ -460,9 +462,7 @@ func (m *MoE) MoEResult(io []byte, sg float32, out []float32) (ids [Top]int32, w
 		for r := 0; r < 2; r++ {
 			y := IoMY + ((k+8*r)*MYCU+m.SHD.G)*yBytes
 			for g := 0; g < 16; g++ {
-				for i := 0; i < 64; i++ {
-					out[1024*r+64*g+i] += w[k] * f32At(io, y+(g*YUnit+i)*4)
-				}
+				f32.Axpy(out[1024*r+64*g:1024*r+64*g+64], w[k], unsafe.Slice((*float32)(unsafe.Pointer(&io[y+g*YUnit*4])), 64))
 			}
 		}
 	}

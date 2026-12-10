@@ -35,6 +35,12 @@ type flmState struct {
 	// same time, each with its own
 	work  sync.Pool
 	qsaMu sync.Mutex
+	// a decode step's arrays of a Gated DeltaNet layer (Linear): the projection's row in bf16, in
+	// the columns' order, the output in bf16 and in floats (the caller's until the next call)
+	dec struct {
+		y16, p, yb []byte
+		o          []float32
+	}
 }
 
 // flmWork is a pass's arrays of the state's parts: its Gated DeltaNet rows in the columns' order
@@ -249,9 +255,7 @@ func (s *flmState) PLEWindow(row []float32, pos int) ([]float32, error) {
 	if err != nil {
 		return nil, err
 	}
-	for i, v := range win[ND:] { // the rows ending with this one
-		putBF16(out, i, v)
-	}
+	flmdec.PackBF16(u16view(out, (T-1)*ND), win[ND:]) // the rows ending with this one
 	return win, s.sync(ck, off, len(out))
 }
 
@@ -263,16 +267,22 @@ func (s *flmState) Linear(i int, y []float32, pos int) ([]float32, error) {
 	g := l.g
 	H, dv := g.Heads, g.ValueDim
 	nqkv := 2*g.KeyHeads*g.KeyDim + H*dv
-	p := make([]byte, 2*len(l.order))
-	for r, src := range l.order {
-		if src >= 0 {
-			putBF16(p, r, y[src])
+	// the row in bf16 once (the device's values: exact), then in the columns' order by runs; the
+	// arrays are the step's, kept
+	d := &s.dec
+	yb16 := s.bytes(&d.y16, 2*len(y))
+	y16 := u16view(yb16, len(y))
+	flmdec.PackBF16(y16, y)
+	p := s.bytes(&d.p, 2*len(l.order))
+	pt := u16view(p, len(l.order))
+	for _, r := range l.runs {
+		if r.src >= 0 {
+			copy(pt[r.dst:r.dst+r.n], y16[r.src:])
+		} else {
+			clear(pt[r.dst : r.dst+r.n])
 		}
 	}
-	z := make([]byte, 2*H*dv)
-	for j, v := range y[nqkv : nqkv+H*dv] {
-		putBF16(z, j, v)
-	}
+	z := yb16[2*nqkv : 2*(nqkv+H*dv)]
 	rs, ws := stateSlot(*l.ck, pos), stateSlot(*l.ck, pos+1)
 	in, _, err := s.slot(l.ck, rs, l.fresh != rs && !l.dirty[rs])
 	if err != nil {
@@ -283,12 +293,14 @@ func (s *flmState) Linear(i int, y []float32, pos int) ([]float32, error) {
 		return nil, err
 	}
 	f := func(b []byte) []float32 { return unsafe.Slice((*float32)(unsafe.Pointer(&b[0])), len(b)/4) }
-	yb := make([]byte, 2*H*dv)
+	yb := s.bytes(&d.yb, 2*H*dv)
 	g.runRow(&gdnCall{p: p, z: z, taps: l.taps, in: f(in), out: f(out), y: yb})
 	l.fresh, l.dirty[ws] = ws, true
-	o := make([]float32, H*dv)
-	vecops.BF16ToF32(o, yb)
-	return o, nil
+	if len(d.o) != H*dv {
+		d.o = make([]float32, H*dv)
+	}
+	vecops.BF16ToF32(d.o, yb)
+	return d.o, nil
 }
 
 func (s *flmState) Attend(i int, q, k, v, iq, ik []float32, pos int) ([]float32, error) {
@@ -298,9 +310,7 @@ func (s *flmState) Attend(i int, q, k, v, iq, ik []float32, pos int) ([]float32,
 	}
 	q8 := func(x []float32) []byte {
 		b := make([]byte, 2*len(x))
-		for j, e := range x {
-			putBF16(b, j, e)
-		}
+		flmdec.PackBF16(u16view(b, len(x)), x)
 		return b
 	}
 	qs := h.QSA

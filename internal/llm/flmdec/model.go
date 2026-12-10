@@ -14,6 +14,7 @@ import (
 	"github.com/shibukawa/bonsaiai"
 	"github.com/shibukawa/bonsaiai/internal/f32"
 	"github.com/shibukawa/bonsaiai/internal/llm/qwen4"
+	"github.com/shibukawa/bonsaiai/internal/vecops"
 	"github.com/shibukawa/bonsaiai/internal/xdna"
 )
 
@@ -376,20 +377,7 @@ func sigmoid(x float32) float32 { return float32(1 / (1 + math.Exp(-float64(x)))
 func silu(x float32) float32 { return x * sigmoid(x) }
 
 // groupRMS writes each stream of x (N of D) RMS-normed times w into dst.
-func groupRMS(dst, x, w []float32, N int, eps float32) {
-	D := len(x) / N
-	for s := 0; s < N; s++ {
-		v := x[s*D : (s+1)*D]
-		var ss float64
-		for _, a := range v {
-			ss += float64(a) * float64(a)
-		}
-		r := float32(1 / math.Sqrt(ss/float64(D)+float64(eps)))
-		for j, a := range v {
-			dst[s*D+j] = a * r * w[s*D+j]
-		}
-	}
-}
+func groupRMS(dst, x, w []float32, N int, eps float32) { groupRMSRows(dst, x, w, N, eps) }
 
 func dot(a, b []float32) float32 {
 	var s float32
@@ -416,6 +404,14 @@ type Prof struct {
 }
 
 var profOn = os.Getenv("FLMDEC_PROF") == "1"
+
+// A step's checks by the environment, read once (a step asked 160 times).
+var (
+	envCheck2 = os.Getenv("FLMDEC_CHECK") == "2"
+	envExact  = os.Getenv("FLMDEC_EXACT") == "1"
+	envDump   = os.Getenv("FLMDEC_DUMP")
+	envTrace  = os.Getenv("FLMDEC_TRACE") == "1"
+)
 
 // part adds the time since t to the host's part name (FLMDEC_PROF) and returns now.
 func (m *Model) part(name string, t time.Time) time.Time {
@@ -456,17 +452,11 @@ func (m *Model) mix(ctx context.Context, norm []float32, inj [][]float32, down, 
 	down.WriteHeaders(io, IoHDR, xn)
 	m.flushX(down.S * down.XU * Unit)
 	t = m.part("mix x", t)
-	// the injection weights read xn alone: while the NPU runs the gate
-	var injDone chan struct{}
 	if inj != nil {
-		injW, injDone = make([]float32, N), make(chan struct{})
-		go func() {
-			for s := range injW {
-				injW[s] = 2 * sigmoid(dot(inj[s], xn))
-			}
-			close(injDone)
-		}()
-		defer func() { <-injDone }()
+		injW = make([]float32, N)
+		for s := range injW {
+			injW[s] = 2 * sigmoid(Dot(inj[s], xn))
+		}
 	}
 	if err = m.exec(ctx, m.E.HcPhases(down, up, wa)...); err != nil {
 		return
@@ -485,10 +475,7 @@ func (m *Model) mix(ctx context.Context, norm []float32, inj [][]float32, down, 
 	f32.Sigmoid(gate, gate)
 	mixed = make([]float32, D)
 	for s := 0; s < N; s++ {
-		g, x := gate[s*D:(s+1)*D], xn[s*D:(s+1)*D]
-		for j := range mixed {
-			mixed[j] += g[j] * x[j]
-		}
+		mulAdd(mixed, gate[s*D:(s+1)*D], xn[s*D:(s+1)*D])
 	}
 	r := 1 / float32(N)
 	for j := range mixed {
@@ -501,9 +488,7 @@ func (m *Model) mix(ctx context.Context, norm []float32, inj [][]float32, down, 
 func (m *Model) inject(injW, o []float32) {
 	D := m.C.HiddenSize
 	for s, w := range injW {
-		for j := 0; j < D; j++ {
-			m.res[s*D+j] += w * o[j]
-		}
+		f32.Axpy(m.res[s*D:(s+1)*D], w, o[:D])
 	}
 }
 
@@ -562,11 +547,9 @@ func (m *Model) StepAt(ctx context.Context, token int32, pos int) ([]float32, er
 	defer func() { m.Prof.Step += time.Since(t0) }()
 	c := m.C
 	N, D := c.HCCount, c.HiddenSize
-	row := m.embed[int(token)*D*2 : (int(token)+1)*D*2]
-	for s := 0; s < N; s++ {
-		for j := 0; j < D; j++ {
-			m.res[s*D+j] = math.Float32frombits(uint32(row[2*j])<<16 | uint32(row[2*j+1])<<24)
-		}
+	vecops.BF16ToF32(m.res[:D], m.embed[int(token)*D*2:(int(token)+1)*D*2])
+	for s := 1; s < N; s++ {
+		copy(m.res[s*D:(s+1)*D], m.res[:D])
 	}
 	// the n-gram table's rows and the block's key and value of them read nothing of the layers
 	// before the block's: beside them (the table's rows are page faults, the key 67 MB of weights)
@@ -626,9 +609,8 @@ func (m *Model) StepAt(ctx context.Context, token int32, pos int) ([]float32, er
 			if o, err = m.State.Attend(i, q, k, v, iq, ik, pos); err != nil {
 				return nil, err
 			}
-			for j := range o {
-				o[j] *= sigmoid(gate[j])
-			}
+			f32.Sigmoid(gate, gate)
+			mulScale(o, o, gate, 1)
 			m.part("attention", ta)
 		}
 		out, err := m.dense(ctx, m.L.Out, ly.addr, o)
@@ -652,10 +634,10 @@ func (m *Model) StepAt(ctx context.Context, token int32, pos int) ([]float32, er
 		m.readY(IoTY, YUnit*4)
 		m.readY(IoMY, Channels*MYCU*YUnit*4)
 		mo := make([]float32, D)
-		sg := sigmoid(dot(ly.shGate, f))
+		sg := sigmoid(Dot(ly.shGate, f))
 		ids, _ := ly.moe.MoEResult(io, sg, mo)
 		m.part("moe y", tm)
-		if os.Getenv("FLMDEC_CHECK") == "2" {
+		if envCheck2 {
 			exact := m.exactMoE(i, f, ids, sg)
 			checkLog(fmt.Sprintf("layer %d moe vs mxfp4", i), relDiff(mo, exact))
 			fmt.Fprintf(os.Stderr, "layer %d moe vs the release's weights: %.3e\n", i, relDiff(mo, exact))
@@ -672,18 +654,18 @@ func (m *Model) StepAt(ctx context.Context, token int32, pos int) ([]float32, er
 				return nil, fmt.Errorf("flmdec: layer %d routed to expert %d", i, id)
 			}
 		}
-		if os.Getenv("FLMDEC_EXACT") == "1" { // the MoE from the release's weights (the quantization's share)
+		if envExact { // the MoE from the release's weights (the quantization's share)
 			mo = m.exactMoE(i, f, ids, sg)
 		}
 		m.inject(inj2, mo)
-		if d := os.Getenv("FLMDEC_DUMP"); d != "" {
+		if d := envDump; d != "" {
 			fh, _ := os.OpenFile(d, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 			for _, v := range [][]float32{mixed, inj, out, f, inj2, mo, m.res} {
 				binary.Write(fh, binary.LittleEndian, v)
 			}
 			fh.Close()
 		}
-		if os.Getenv("FLMDEC_TRACE") == "1" {
+		if envTrace {
 			var mx float32
 			for _, v := range m.res {
 				mx = max(mx, float32(math.Abs(float64(v))))

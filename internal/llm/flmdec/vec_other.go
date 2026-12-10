@@ -15,3 +15,7 @@ func mulScale(dst, a, b []float32, r float32) {
 }
 
 func MulAdd(dst, a, b []float32) { mulAddGo(dst, a, b) }
+
+func DotBF16(a, b []uint16) float32 { return dotBF16Go(a, b[:len(a)]) }
+
+func AxpyBF16(dst []float32, a float32, x []uint16) { axpyBF16Go(dst, a, x[:len(dst)]) }

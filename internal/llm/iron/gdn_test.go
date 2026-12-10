@@ -144,3 +144,17 @@ func TestGDNRows(t *testing.T) {
 	}
 	t.Logf("worst y difference %g", worst)
 }
+
+func BenchmarkGDNRowSerial(b *testing.B) {
+	g := &GDN{Heads: 32, KeyHeads: 16, KeyDim: 128, ValueDim: 128, Columns: 8, Conv: 4, Eps: 1e-6, Gate: "sigmoid",
+		DtBias: make([]float32, 32), A: make([]float32, 32)}
+	n, seg := g.Columns, g.seg()
+	st := make([]float32, n*g.run())
+	c := &gdnCall{p: make([]byte, n*seg*2), z: make([]byte, 32*128*2), taps: make([]float32, 4*n*seg),
+		in: st, out: st, y: make([]byte, 32*128*2)}
+	for b.Loop() {
+		for col := 0; col < n; col++ {
+			g.column(c, col)
+		}
+	}
+}

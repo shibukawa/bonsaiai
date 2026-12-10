@@ -11,7 +11,6 @@ import (
 	"unsafe"
 
 	devenv "github.com/shibukawa/bonsaiai/internal/dev"
-	"github.com/shibukawa/bonsaiai/internal/f32"
 	"github.com/shibukawa/bonsaiai/internal/llm/deltarule"
 	"github.com/shibukawa/bonsaiai/internal/llm/flmdec"
 	"github.com/shibukawa/bonsaiai/internal/vecops"
@@ -106,61 +105,63 @@ func (g *GDN) runRow(c *gdnCall) {
 	wg.Wait()
 }
 
+// gdnCol is a column's arrays of a row (column), kept between rows.
+type gdnCol struct {
+	win, u, qn, kn, yh, zh []float32
+	tmp, half              []byte
+}
+
+var gdnCols sync.Pool
+
 // column runs column col: its convolution (the rows before from the read slot's first pair, the
 // rows ending with this one into the written one's), its value heads' recurrence on their state
-// blocks, and their gated norm into y.
+// blocks, and their gated norm into y. The arithmetic is rowsRun's of one row (the same products
+// in the same order), on the state a token at a time (deltarule.Block).
 func (g *GDN) column(c *gdnCall, col int) {
 	n, K, dk, dv := g.Columns, g.Conv, g.KeyDim, g.ValueDim
 	seg, run, pair := g.seg(), g.run(), g.pair()
 	kh, vh := g.KeyHeads/n, g.Heads/n
 	hc, S := vh/2, dv/gdnSlice
 	rep := vh / kh
+	sc, _ := gdnCols.Get().(*gdnCol)
+	if sc == nil || len(sc.win) != K*seg || len(sc.qn) != kh*dk || len(sc.yh) != dv {
+		sc = &gdnCol{win: make([]float32, K*seg), u: make([]float32, seg), qn: make([]float32, kh*dk), kn: make([]float32, kh*dk),
+			yh: make([]float32, dv), zh: make([]float32, dv), tmp: make([]byte, 2*max(seg, dv)), half: make([]byte, dk*gdnSlice*4)}
+	}
+	defer gdnCols.Put(sc)
 	in, out := c.in[col*run:(col+1)*run], c.out[col*run:(col+1)*run]
 	// the convolution's rows before the call: the first half of the pair, bf16 packed
 	hist := unsafe.Slice((*byte)(unsafe.Pointer(&in[0])), dk*gdnSlice*4)
 	base := col * seg
-	u := make([]float32, seg)
-	rows := make([]float32, (K-1)*seg) // the rows before, then x
-	x := make([]float32, seg)
-	vecops.BF16ToF32(rows, hist[:(K-1)*seg*2])
-	vecops.BF16ToF32(x, c.p[2*base:2*(base+seg)])
-	last := c.taps[(K-1)*n*seg+base:]
-	for ch := range u {
-		u[ch] = last[ch] * x[ch]
-	}
-	for k := 0; k < K-1; k++ {
-		t, r := c.taps[k*n*seg+base:], rows[k*seg:(k+1)*seg]
-		for ch := range u {
-			u[ch] += t[ch] * r[ch]
-		}
-	}
-	for ch := range u {
-		u[ch] = roundBF16(u[ch])
+	pt := c.p[2*base : 2*(base+seg)]
+	win, u, tmp := sc.win, sc.u, sc.tmp
+	vecops.BF16ToF32(win[:(K-1)*seg], hist[:(K-1)*seg*2])
+	vecops.BF16ToF32(win[(K-1)*seg:], pt)
+	clear(u)
+	for k := 0; k < K; k++ {
+		flmdec.MulAdd(u, c.taps[k*n*seg+base:k*n*seg+base+seg], win[k*seg:(k+1)*seg])
 	}
 	// the rows ending with this one, into both halves of the written slot's pair (the read slot
 	// may be the same memory: the rows are read above)
-	half := make([]byte, dk*gdnSlice*4)
-	copy(half, hist[seg*2:(K-1)*seg*2])
-	for ch := 0; ch < seg; ch++ {
-		half[(K-2)*seg*2+2*ch] = c.p[2*(base+ch)]
-		half[(K-2)*seg*2+2*ch+1] = c.p[2*(base+ch)+1]
-	}
-	if K == 1 {
-		clear(half)
+	half := sc.half
+	clear(half)
+	if K > 1 {
+		copy(half, hist[seg*2:(K-1)*seg*2])
+		copy(half[(K-2)*seg*2:], pt)
 	}
 	outPair := unsafe.Slice((*byte)(unsafe.Pointer(&out[0])), pair*4)
 	copy(outPair, half)
 	copy(outPair[len(half):], half)
-	// q, k and v through silu (rounded once to bf16); a and b as they are
+	// rounded to bf16; q, k and v then through the SiLU and rounded again (by table), a and b as
+	// they are
 	qk := 2 * kh * dk
-	f32.SiLU(u[:qk+vh*dv], u[:qk+vh*dv])
-	for ch := 0; ch < qk+vh*dv; ch++ {
-		u[ch] = roundBF16(u[ch])
-	}
-	q, kk, v := u[:kh*dk], u[kh*dk:qk], u[qk:qk+vh*dv]
-	ab := u[qk+vh*dv:]
-	qn := make([]float32, kh*dk)
-	kn := make([]float32, kh*dk)
+	nq := qk + vh*dv
+	flmdec.PackBF16(u16view(tmp, seg), u)
+	flmdec.SiLURoundBF16(u[:nq], u16view(tmp, nq))
+	vecops.BF16ToF32(u[nq:], tmp[2*nq:2*seg])
+	q, kk, v := u[:kh*dk], u[kh*dk:qk], u[qk:nq]
+	ab := u[nq:]
+	qn, kn := sc.qn, sc.kn
 	for h := 0; h < kh; h++ {
 		var sq, sk float64
 		for i := 0; i < dk; i++ {
@@ -174,7 +175,7 @@ func (g *GDN) column(c *gdnCall, col int) {
 			kn[h*dk+i] = kk[h*dk+i] * rk
 		}
 	}
-	yh, zh := make([]float32, dv), make([]float32, dv)
+	yh, zh := sc.yh, sc.zh
 	for lh := 0; lh < vh; lh++ {
 		j, i := lh/hc, lh%hc
 		h := col*vh + lh
@@ -193,21 +194,23 @@ func (g *GDN) column(c *gdnCall, col int) {
 			deltarule.Block(blk, kv, qv, vv[s*gdnSlice:(s+1)*gdnSlice], decay, beta, yh[s*gdnSlice:(s+1)*gdnSlice])
 		}
 		// the gated norm without its weight: y / rms(y) * act(z), y rounded to bf16 first
+		flmdec.PackBF16(u16view(tmp, dv), yh)
+		vecops.BF16ToF32(yh, tmp[:2*dv])
 		var ss float64
 		for e := range yh {
-			yh[e] = roundBF16(yh[e])
 			ss += float64(yh[e]) * float64(yh[e])
 		}
 		r := float32(1 / math.Sqrt(ss/float64(dv)+float64(g.Eps)))
-		vecops.BF16ToF32(zh, c.z[2*h*dv:2*(h+1)*dv])
+		zb := u16view(c.z[2*h*dv:], dv)
 		if g.Gate == "sigmoid" {
-			f32.Sigmoid(zh, zh)
+			flmdec.SigmoidBF16(zh, zb)
 		} else {
-			f32.SiLU(zh, zh)
+			flmdec.SiLUBF16(zh, zb)
 		}
-		for e := 0; e < dv; e++ {
-			putBF16(c.y, h*dv+e, yh[e]*r*zh[e])
+		for e := range yh {
+			yh[e] *= r * zh[e]
 		}
+		flmdec.PackBF16(u16view(c.y[2*h*dv:], dv), yh)
 	}
 }
 

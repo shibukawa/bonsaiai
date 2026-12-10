@@ -127,6 +127,65 @@ func (st *qsaState) forget(from int) {
 	}
 }
 
+// qsaOneLeast is the least weight a position has in runOne before its head's weights are scaled
+// to sum to 1 (the best's is 1): e^-30.
+const qsaOneLeast = 9.357623e-14
+
+// runOne is run for one dense row (a decode step below the budget: every position up to its own)
+// on stores in bf16, whose rows it reads as they are kept: each head's scores as bf16 dot
+// products with the positions' keys (flmdec.DotBF16: AVX512-BF16), its output the values'
+// weighted sum (AxpyBF16). run decodes every position to f32 for a call, each step and layer
+// again, and packs them for a matrix product of 8 rows a kv head: at 1900 positions a step's 10
+// layers spent 14 ms on it.
+//
+// A head is one goroutine's from its scores to its output (a few heads' where the positions are
+// few): nothing it computes is another core's, and the heads of a kv head read the same rows. A
+// position whose score is 30 or more under the head's best takes no part (its weight is under
+// 1e-13 of the best's: nothing of a float32 sum, and the weights far down are subnormal numbers,
+// slow to compute with), and its value is not read.
+func (s *QSA) runOne(st *qsaState, c *qsaCall, threads int) {
+	H, G, D := s.Heads, s.KVHeads, s.HeadDim
+	K := c.start + 1
+	HG := H / G
+	scale := float32(s.Scale)
+	row := func(x *qsaStore, p, g int) []uint16 {
+		data, _, r := x.at(p)
+		return u16view(data[r*x.bytes+2*g*D:], D)
+	}
+	parallel(threads, H, max(1, (1<<19)/(K*D)), func(lo, hi int) {
+		w, om := make([]float32, K), make([]float32, D)
+		for h := lo; h < hi; h++ {
+			g := h / HG
+			q := u16view(c.q[h*D*2:], D)
+			mx := float32(math.Inf(-1))
+			for p := range w {
+				w[p] = scale * flmdec.DotBF16(q, row(st.k, p, g))
+				mx = max(mx, w[p])
+			}
+			for p := range w {
+				w[p] = max(w[p]-mx, -60)
+			}
+			f32.Exp(w, w)
+			var sum float32
+			for p, e := range w {
+				if e < qsaOneLeast {
+					w[p] = 0
+				} else {
+					sum += e
+				}
+			}
+			inv := 1 / sum
+			clear(om)
+			for p, e := range w {
+				if e != 0 {
+					flmdec.AxpyBF16(om, e*inv, row(st.v, p, g))
+				}
+			}
+			flmdec.PackBF16(u16view(c.o[h*D*2:], D), om)
+		}
+	})
+}
+
 // qsaCall is a call's rows of a qsa step: n rows from position start; q, iq, k, v and ik the
 // rows' (bf16), o the output's rows.
 type qsaCall struct {
@@ -233,6 +292,9 @@ func (s *QSA) run(st *qsaState, c *qsaCall) error {
 	}
 	if len(sparse) > 0 {
 		s.choose(sc, st, c, sparse, sel)
+	} else if c.n == 1 && st.k.f == KVBF16 && st.v.f == KVBF16 {
+		s.runOne(st, c, threads)
+		return nil
 	}
 
 	// each row's positions: a dense row's every one up to it

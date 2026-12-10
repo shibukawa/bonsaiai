@@ -26,7 +26,7 @@ func matvec(y, W, x []float32) {
 		go func() {
 			defer wg.Done()
 			for r := lo; r < hi; r++ {
-				y[r] = dot(W[r*K:(r+1)*K], x)
+				y[r] = Dot(W[r*K:(r+1)*K], x)
 			}
 		}()
 	}

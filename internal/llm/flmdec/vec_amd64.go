@@ -72,3 +72,37 @@ func mulScale(dst, a, b []float32, r float32) {
 		dst[i] = a[i] * b[i] * r
 	}
 }
+
+var haveBF16 = cpu.X86.HasAVX512F && cpu.X86.HasAVX512BF16
+
+//go:noescape
+func dotBF16AVX512(a, b *uint16, n int) float32
+
+//go:noescape
+func axpyBF16AVX2(dst *float32, a float32, x *uint16, n int)
+
+// DotBF16 is the sum of a b of bf16 values, by the CPU's bf16 products where it has them
+// (AVX512-BF16: the rows are read as they are kept, half a float32 row's memory).
+func DotBF16(a, b []uint16) float32 {
+	n := 0
+	var s float32
+	if haveBF16 {
+		if n = len(a) &^ 63; n > 0 {
+			_ = b[n-1]
+			s = dotBF16AVX512(&a[0], &b[0], n)
+		}
+	}
+	return s + dotBF16Go(a[n:], b[n:len(a)])
+}
+
+// AxpyBF16 adds a x to dst, x bf16 values.
+func AxpyBF16(dst []float32, a float32, x []uint16) {
+	n := 0
+	if haveAVX2 {
+		if n = len(dst) &^ 15; n > 0 {
+			_ = x[n-1]
+			axpyBF16AVX2(&dst[0], a, &x[0], n)
+		}
+	}
+	axpyBF16Go(dst[n:], a, x[n:len(dst)])
+}
