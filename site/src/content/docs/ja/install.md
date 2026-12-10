@@ -15,7 +15,7 @@ go install github.com/shibukawa/bonsaiai/cmd/...@latest   # コマンドを ~/go
 bonsaiai service install        # macOS と Linux: コマンドがモデルを動かす bonsaiaid のサービス
 ```
 
-macOS と Linux では、コマンドは `bonsaiaid` の中でモデルを動かします。ユーザーごとのサービスで、コマンドがつなぐと起動し、使われなくなると終わります (Mac は LaunchAgent、Linux は systemd のユーザーユニット)。入れていないとコマンドはそう言って止まります。`BONSAIAI_DAEMON=off` ならコマンド単体で動きます。Windows にはまだサービスがありません (下の Snapdragon X を見てください)。`go install` でバイナリーを入れ替えると、次の起動から新しいものが動きます。
+macOS と Linux では、コマンドは `bonsaiaid` の中でモデルを動かします。ユーザーごとのサービスで、コマンドがつなぐと起動し、使われなくなると終わります (Mac は LaunchAgent、Linux は systemd のユーザーユニット)。入れていないとコマンドはそう言って止まります。Windows にはまだサービスがありません (下の Snapdragon X を見てください)。`go install` でバイナリーを入れ替えると、次の起動から新しいものが動きます。
 
 ## Mac (Apple Silicon)
 
@@ -53,7 +53,7 @@ macOS と Linux では、コマンドは `bonsaiaid` の中でモデルを動か
 
 - Windows 11 on Arm と、その機械の NPU ドライバー (中の Hexagon NPU Runtime Driver) だけで動きます。Qualcomm の QNN のフロントエンドはコマンドに組み込んであるので (windows/arm64)、ほかに入れるものはありません。
 - その機械でビルドします (上の `go install`、windows/arm64 の Go で)。
-- Windows には `bonsaiaid` のサービスがまだありません: コマンドを使うあいだ別のターミナルで `bonsaiaid serve` を動かすか、`BONSAIAI_DAEMON=off` にします。
+- Windows には `bonsaiaid` のサービスがまだありません: コマンドを使うあいだ別のターミナルで `bonsaiaid serve` を動かします。
 - 確かめたのは Snapdragon X2 Plus (Hexagon V81)。チャットのモデルのパッケージは最初の Snapdragon X (V73) 向けにも作っていますが、まだ動かしていません。
 - ほとんどのモデルが動きます: チャット、翻訳、絵や音声を読むモデル、画像生成、音声合成、書き起こし、音楽、効果音、画像認識のモデル。モデルの初回は HTP 向けにコンパイルします (数分。画像生成は 1 時間以上)。先にコンパイルしたパッケージが取得元にあれば、それを使います。
 

@@ -13,7 +13,7 @@ go install github.com/shibukawa/bonsaiai/cmd/...@latest
 bonsaiai service install      # macOS and Linux
 ```
 
-Windows has no service yet: run `bonsaiaid serve` beside the command, or set `BONSAIAI_DAEMON=off` to run the models in the command's own process. The NPU's driver: [Install](/bonsaiai/install/).
+Windows has no service yet: run `bonsaiaid serve` beside the command. The NPU's driver: [Install](/bonsaiai/install/).
 :::
 
 Language models in the terminal: talk, translate, ask about a picture or a clip, or search texts by their embeddings. `-m` picks the model by use and the machine's memory (`chat`, `translate`, `vision`, `audio`, `embedding`). The coding agent is a command of its own: [bonsaiai-agent](/bonsaiai/tools/agent/).

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/shibukawa/bonsaiai/ai"
+	"github.com/shibukawa/bonsaiai/internal/aieng"
 	"github.com/shibukawa/bonsaiai/internal/daemon"
 	"github.com/shibukawa/bonsaiai/internal/envfile"
 )
@@ -97,6 +98,9 @@ func Env(ctx context.Context, app *ai.App, o EnvOptions) error {
 	return nil
 }
 
+// noEngine is why a process without the engine runs no model itself.
+const noEngine = `it links no engine to run them in its own process (import _ "github.com/shibukawa/bonsaiai/ai/engine")`
+
 func writeEnv(out io.Writer, j envJSON, mode string) {
 	switch {
 	case j.Through == "bonsaiaid":
@@ -113,10 +117,19 @@ func writeEnv(out io.Writer, j envJSON, mode string) {
 			files = []string{envfile.UserFile()}
 		}
 		fmt.Fprintf(out, "%s prepares and runs the models, with the settings of %s:\n", who, strings.Join(files, ", "))
+	// the app runs its models in its own process only with the engine linked, and never with on
+	case mode == "off" && aieng.E == nil:
+		fmt.Fprintf(out, "%s cannot prepare or run the models with %s=off: %s. Its settings:\n", j.App, daemon.ModeEnv, noEngine)
 	case mode == "off":
 		fmt.Fprintf(out, "%s prepares and runs the models in its own process (%s=off), with these settings:\n", j.App, daemon.ModeEnv)
+	case j.Error != "" && mode == "on":
+		fmt.Fprintf(out, "bonsaiaid does not answer (%s), and %s runs no model without it (%s=on). Its settings:\n", j.Error, j.App, daemon.ModeEnv)
+	case j.Error != "" && aieng.E == nil:
+		fmt.Fprintf(out, "bonsaiaid does not answer (%s), and %s cannot prepare or run the models: %s. Its settings:\n", j.Error, j.App, noEngine)
 	case j.Error != "":
 		fmt.Fprintf(out, "bonsaiaid does not answer (%s); %s prepares and runs the models in its own process, with these settings:\n", j.Error, j.App)
+	case aieng.E == nil:
+		fmt.Fprintf(out, "bonsaiaid's settings differ (%s=auto), and %s cannot prepare or run the models: %s. Its settings:\n", daemon.ModeEnv, j.App, noEngine)
 	default:
 		fmt.Fprintf(out, "%s prepares and runs the models in its own process (%s=auto: bonsaiaid's settings differ), with these settings:\n", j.App, daemon.ModeEnv)
 	}
