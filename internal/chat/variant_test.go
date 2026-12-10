@@ -311,3 +311,69 @@ models:
 		})
 	}
 }
+
+// TestChips: a model's chips change how it runs on the Macs that take a chip's exports, over the
+// variant of the machine's memory: the M1's on an M1 (an M1 Pro too), the M2's on an M2 and the
+// later chips; a file over another changes the chips it names.
+func TestChips(t *testing.T) {
+	warn, err := userFiles(t, `version: 1
+models:
+  chip-chat:
+    family: chipchat
+    tag: 4b
+    kind: chat
+    from: hf:test/chip-chat
+    machine: 8
+    format: lut8
+    variants:
+      16: {tier: auto}
+    chips:
+      M1: {format: lut6, format_for: [mlp.gate_proj=lut4, embed_tokens=lut6r], prefill: "off"}
+      M2: {context: 8192}
+`)
+	if err != nil || warn != "" {
+		t.Fatal(err, warn)
+	}
+	m, _ := Lookup("chip-chat")
+	for _, c := range []struct {
+		chip string
+		gb   int
+		want Run
+	}{
+		{"M1", 16, Run{Format: "lut6", FormatFor: "mlp.gate_proj=lut4,embed_tokens=lut6r", Prefill: PrefillOff, Tier: "auto"}},
+		{"M1", 8, Run{Format: "lut6", FormatFor: "mlp.gate_proj=lut4,embed_tokens=lut6r", Prefill: PrefillOff}},
+		{"M2", 16, Run{Format: "lut8", Context: 8192, Tier: "auto"}},
+		{"M4", 16, Run{Format: "lut8", Context: 8192, Tier: "auto"}},
+		{"", 16, Run{Format: "lut8", Tier: "auto"}},
+	} {
+		if got := m.OnChip(c.gb, c.chip).Run; got != c.want {
+			t.Errorf("%s, %d GB: %+v, want %+v", c.chip, c.gb, got, c.want)
+		}
+	}
+	defer ActAsChip("M1")()
+	if got := m.On(16).Run; got.Format != "lut6" {
+		t.Errorf("On on an M1: %+v", got)
+	}
+}
+
+func TestChipErrors(t *testing.T) {
+	chat := "version: 1\nmodels:\n  x:\n    from: hf:a/b\n    kind: chat\n    machine: 8\n"
+	for _, tc := range []struct{ name, more, want string }{
+		{"later chip", "    chips:\n      M3: {format: lut6}\n", "M3"},
+		{"nothing", "    chips:\n      M1: {}\n", "gives nothing"},
+		{"format_for", "    chips:\n      M1: {format_for: [mlp lut4]}\n", "not SUBSTRING=FORMAT"},
+		{"not chat", "    kind: depth\n    chips:\n      M1: {format: lut6}\n", "for chat models"},
+		{"unknown key", "    chips:\n      M1: {fromat: lut6}\n", "fromat"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			file := chat + tc.more
+			if strings.Contains(tc.more, "kind:") {
+				file = strings.Replace(chat, "    kind: chat\n", "", 1) + tc.more
+			}
+			_, err := userFiles(t, file)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("got %v, want an error with %q", err, tc.want)
+			}
+		})
+	}
+}

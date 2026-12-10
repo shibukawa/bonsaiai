@@ -15,6 +15,8 @@ import (
 
 func TestCatalogAndNormalize(t *testing.T) {
 	ownDefinitions(t)
+	// the use picks by the memory: cohere-transcribe-2.0 from 16 GB (nano below, as on a CI runner)
+	t.Setenv(chat.MemoryEnv, "16")
 	var f fakes
 	stt := Define[*fakeModel](f.role("transcribe", "", chat.KindTranscribe), "transcribe")
 	cat, err := testStore(t).Catalog()

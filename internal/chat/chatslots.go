@@ -57,13 +57,13 @@ type chatForm struct {
 	run  Run
 }
 
-// chatForms are model m's forms: the model as it is first, then each variant whose Run differs
-// from every smaller one's, smallest first. A variant that changes the memory alone is the form
-// below it.
-func chatForms(m Model) []chatForm {
-	out := []chatForm{{"", m.Run}}
+// chatForms are model m's forms on a Mac that takes chip's exports: the model as it is first,
+// then each variant whose Run differs from every smaller one's, smallest first, each with the
+// chip's run over it (Model.Chips). A variant that changes the memory alone is the form below it.
+func chatForms(m Model, chip string) []chatForm {
+	out := []chatForm{{"", m.OnChip(0, chip).Run}}
 	for _, gb := range slices.Sorted(maps.Keys(m.Variants)) {
-		run := m.On(gb).Run
+		run := m.OnChip(gb, chip).Run
 		if slices.ContainsFunc(out, func(f chatForm) bool { return f.run == run }) {
 			continue
 		}
@@ -80,8 +80,8 @@ func formSetup(m Model, run Run) (Setup, error) {
 		return Setup{}, err
 	}
 	return Setup{Dir: ModelDir(m), Repo: m.Source(), Arch: m.Arch, Name: m.Name, Context: run.Context, Paged: run.Paged,
-		Prefill: run.Prefill, Format: run.Format, CodesHash: run.Codes, Draft: DefaultDraft, MTP: MTPAuto, Tiers: tiers,
-		Backend: llm.BackendCoreAI}, nil
+		Prefill: run.Prefill, Format: run.Format, CodesHash: run.Codes, FormatFor: FormatRules(run.FormatFor),
+		Draft: DefaultDraft, MTP: MTPAuto, Tiers: tiers, Backend: llm.BackendCoreAI}, nil
 }
 
 // sameRun reports whether s converts the programs of want (a formSetup): the settings that change
@@ -89,21 +89,22 @@ func formSetup(m Model, run Run) (Setup, error) {
 func sameRun(s, want Setup) bool {
 	return s.Repo == want.Repo && s.Arch == want.Arch && s.Context == want.Context && s.Paged == want.Paged &&
 		cmp.Or(s.Prefill, PrefillAuto) == cmp.Or(want.Prefill, PrefillAuto) && s.Format == want.Format &&
-		slices.Equal(s.Tiers, want.Tiers) && s.CodesHash == want.CodesHash && s.Codes == "" && len(s.FormatFor) == 0 &&
+		slices.Equal(s.Tiers, want.Tiers) && s.CodesHash == want.CodesHash && s.Codes == "" && slices.Equal(s.FormatFor, want.FormatFor) &&
 		s.Draft == want.Draft && cmp.Or(s.MTP, MTPAuto) == MTPAuto && s.Shortest == 0
 }
 
 // exportChip is the chip of ExportChips whose Core AI exports a Mac of chip takes: its own, else
 // the last of them for a later chip (catalog.TakesExportsOf); "" for a machine of none of
 // Apple's chips.
-func exportChip(chip string) string {
-	switch {
-	case slices.Contains(ExportChips, chip):
-		return chip
-	case slices.Contains(catalog.Chips, chip):
-		return ExportChips[len(ExportChips)-1]
+func exportChip(chip string) string { return catalog.ExportChipOf(chip) }
+
+// FormatRules are the SUBSTRING=FORMAT rules of a definition's format_for (Run.FormatFor), nil for
+// none.
+func FormatRules(s string) []string {
+	if s == "" {
+		return nil
 	}
-	return ""
+	return strings.Split(s, ",")
 }
 
 // limitsOf are the chipLimits of chip as models.yaml chips give them,
@@ -121,9 +122,20 @@ func modelSlot(chip, form string) string { return withForm("chat/"+chip, form) }
 
 func tierSlot(model string, i int) string { return model + "/tier" + strconv.Itoa(i) }
 
-func mtpSlot(form string) string { return withForm("mtp", form) }
+// mtpSlot and drafterSlot are shared by the chips, unless the model runs otherwise on chip
+// (Model.Chips): its programs, and their side programs, are then the chip's own (mtp/M1).
+func mtpSlot(m Model, chip, form string) string { return withForm(chipSide(m, "mtp", chip), form) }
 
-func drafterSlot(form string) string { return withForm("drafter", form) }
+func drafterSlot(m Model, chip, form string) string {
+	return withForm(chipSide(m, "drafter", chip), form)
+}
+
+func chipSide(m Model, slot, chip string) string {
+	if _, ok := m.Chips[chip]; ok {
+		return slot + "/" + chip
+	}
+	return slot
+}
 
 func withForm(slot, form string) string {
 	if form == "" {
@@ -153,7 +165,7 @@ func slotsOfRun(s Setup, backend string) *runSlots {
 	if m.Kind != KindChat || chip == "" {
 		return nil
 	}
-	for _, f := range chatForms(m) {
+	for _, f := range chatForms(m, chip) {
 		if want, err := formSetup(m, f.run); err == nil && sameRun(s, want) {
 			return &runSlots{m: m, chip: chip, form: f.name}
 		}
@@ -177,10 +189,10 @@ func (r *runSlots) record(p *chatPlan) {
 		}
 	}
 	if p.mtp != "" {
-		p.mp.slot = mtpSlot(r.form)
+		p.mp.slot = mtpSlot(r.m, r.chip, r.form)
 	}
 	if p.drafter != nil {
-		p.drafter.p.slot = drafterSlot(r.form)
+		p.drafter.p.slot = drafterSlot(r.m, r.chip, r.form)
 	}
 }
 
@@ -228,7 +240,7 @@ func takePinned(ctx context.Context, c *Config, s Setup, a *llm.Arch, model llm.
 	var mtp []string
 	mtpPaged := false
 	if meta[llm.MetaParam+"hidden-out"] == "1" {
-		n, ok := PinnedExport(r.m, mtpSlot(r.form))
+		n, ok := PinnedExport(r.m, mtpSlot(r.m, r.chip, r.form))
 		if !ok {
 			return false, nil
 		}
@@ -248,7 +260,7 @@ func takePinned(ctx context.Context, c *Config, s Setup, a *llm.Arch, model llm.
 	// an export of the programs that output a block drafter's features (taps) needs its pin too
 	var drafter string
 	if meta[llm.MetaParam+"taps"] != "" {
-		n, ok := PinnedExport(r.m, drafterSlot(r.form))
+		n, ok := PinnedExport(r.m, drafterSlot(r.m, r.chip, r.form))
 		if !ok {
 			return false, nil
 		}
@@ -403,7 +415,7 @@ func chatSlots(ctx context.Context, m Model, chip string) (map[string]string, er
 	}
 	c := Config{ModelConfig: config, Tokenizer: filepath.Join(RepoDir(repo), "tokenizer.json"), Name: m.Name, Backend: llm.BackendCoreAI}
 	lim := limitsOf(chip)
-	for _, f := range chatForms(m) {
+	for _, f := range chatForms(m, exportChip(chip)) {
 		s, err := formSetup(m, f.run)
 		if err != nil {
 			continue
@@ -424,10 +436,10 @@ func chatSlots(ctx context.Context, m Model, chip string) (map[string]string, er
 			}
 		}
 		if mtp != "" {
-			out[mtpSlot(f.name)] = mtp
+			out[mtpSlot(m, exportChip(chip), f.name)] = mtp
 		}
 		if drafter != "" {
-			out[drafterSlot(f.name)] = drafter
+			out[drafterSlot(m, exportChip(chip), f.name)] = drafter
 		}
 	}
 	return out, nil

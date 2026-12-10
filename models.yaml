@@ -75,10 +75,11 @@
 #                 layer's experts its guess brings in ahead (default: as many as a token picks);
 #                 fewer where the guess is often wrong (its wrong reads push out the pages in use)
 #   no_think      answers without thinking unless asked (its chat template's own default)
-#   prefill, format, context, paged, tier
+#   prefill, format, context, paged, tier, format_for
 #                 how bonsaiai-chat runs a chat model when its flags (--prefill, --format, --context,
-#                 --paged, --tier) do not say: auto, on or off; a weight format (lut8); tokens; a
-#                 chunk of tokens or -1; auto, none or a list of caches
+#                 --paged, --tier, --format-for) do not say: auto, on or off; a weight format (lut8);
+#                 tokens; a chunk of tokens or -1; auto, none or a list of caches; another format for
+#                 some tensors, SUBSTRING=FORMAT rules ([mlp.gate_proj=lut4]) in the programs' names
 #   settings      how the model's role prepares and runs it beyond these fields, by name (a
 #                 transcription or speech model's format, an image model's steps): what a command's
 #                 flags give. A value, or a table by the NPU's vendor and Apple's chip read for this
@@ -90,6 +91,13 @@
 #                 by vendor: {32: {memory: {qualcomm: 5.8}, settings: {format: {qualcomm: fp16}}}});
 #                 a file of your own changes the variants it names. How the exports for AMD's NPU are made (of a
 #                 variant too) is in model-recipes.yaml (docs/model-recipes.md)
+#   chips         how the model runs on the Macs that take a chip's Core AI exports, over the variant
+#                 of the machine's memory: M1, and M2 for it and the later chips (chips: {M1:
+#                 {format: lut6, format_for: [mlp.gate_proj=lut4], prefill: "off"}}), the fields of
+#                 prefill to format_for above. Its exports then are the chip's own, its multi-token
+#                 prediction layer's and drafter's too (slots mtp/M1, drafter/M1): an M1, whose
+#                 Neural Engine holds 2.8 GiB at full speed, runs a 4B model in smaller programs
+#                 (docs/design/apple-neural-engine.md). A file of your own changes the chips it names
 #   not_on        chips (M1, M2, M3, M4, M5; an M1 Pro is an M1) a family or a use does not pick
 #                 the model on: the family's next is picked there (the 2B for PLaMo 3 Translate
 #                 8B on an M1); its name and FAMILY:TAG still run it

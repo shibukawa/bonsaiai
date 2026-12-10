@@ -98,3 +98,24 @@ thinkingmachines/Inkling-2-Mini (Apache 2.0, revision b85c3cfa), estimated witho
 - Quantization: rounding NVFP4 again into BonsaiAI's 4 bit (q4nx) rounds twice. Find out whether NVFP4's blocks of 16 with FP8 scales map onto q4 tables as they are.
 - The MoE parts (routing on the host, expert places, experts read from the disk) come from gpt-oss-20b and Qwen3.6. New code: the parts BonsaiAI does not have (above) and the gates between passes.
 - Apple: the README lists Macs of 32 GB and more. BonsaiAI would run the experts on the CPU, as for Qwen3.6.
+
+## Nanbeige4.3-3B (looped, estimate only) and FrogNano-4B (coding agent) — 2026-12-10 to 11
+
+Small models for coding were looked for. **Decision: Nanbeige4.3-3B is passed over. FrogNano-4B was checked as far as the M1's form (not in the catalog yet; the M2 and later and AMD not checked).**
+
+### Nanbeige4.3-3B (`Nanbeige/Nanbeige4.3-3B`, Apache-2.0, estimate only)
+
+- A looped model: 22 layers (hidden 3072, Q 48 × 128, KV 8) run twice with the same weights (`num_loops` 2, `model.norm` between the passes). 3.15B in the body, a vocabulary of 166144 (an output layer of its own). It has an official DFlash2 drafter (0.87B)
+- A token computes 44 layers. Estimated on an M3: lut6 holds 2.56 GiB, 91 ms at 1K (11 tokens/s), 236 ms at 16K. Each pass keeps its own cache: 176 KiB a token (2.75 GiB at 16K). The memory of a 3B model and the speed of a 7B one: as Ouro, not for the NPU (a step is the weights' reading)
+- Japanese: 132 of its tokens hold hiragana, 113 katakana (69563 kanji); kana are nearly a token a character. Its language tags are en and zh alone
+- Made for GPUs (vLLM / SGLang). Its port would be small (Llama's layer and `llm.Looped`), but it is passed over for the above
+
+### FrogNano-4B (`microsoft/FrogNano-4B-2609@1844d060`, Apache-2.0)
+
+- Qwen3.5-4B post-trained as a coding agent by reinforcement learning alone on 1,500 synthetic repository tasks. Its structure, tokenizer and chat template are Qwen3.5-4B's: the `qwen35` converter reads it as it is (`bonsaiai-dev models inspect`: a definition is enough). It claims 61.5 % on SWE-bench Verified (the base 39.4 %), English and Python first
+- Checks (CPU, against HF fp32): fp16 0.001 or less a layer, argmax 30/30, KL 0.0000; lut8 KL 0.0025 / 0.0009 (30 / 108 tokens)
+- KL of the body by format (against fp16, 128 tokens): lut8 0.0014, lut6 0.0198 (rotated 0.0181), gate in lut4 0.0405, gate and up in lut4 0.0560, the whole MLP in lut4 0.10, all lut4 0.31. The output layer and the Gated DeltaNet's output side (`out_proj`) take 4 bits worst
+- **The M1's form (16 GB)**: lut6, `mlp.gate_proj` and `mlp.up_proj` in lut4, the output layer `lut6r`, the multi-token prediction layer, no program for prompts (models.yaml's `chips: {M1: ...}`, [model-table](model-table.md) 6.3). 2.72 GiB on the Neural Engine. 18.1 to 18.5 tokens/s generated after short prompts; a prompt of 2080 tokens read in 18.7 s, 8.1 tokens/s after it. agentbench's 8 Go problems (dev): 8/8, 43 to 338 s each
+- Forms that failed on the M1: lut6 alone (2.94 GiB) and with a function of 128 rows for prompts (2.96 GiB) ran at 1.5 tokens/s. With one of 32 rows (gate and up in lut4) it held 2.81 GiB and ran at full speed after short prompts, but at 2.0 tokens/s after long ones (two functions taken in turn reload even under the limit)
+- As an agent it sometimes calls a tool inside thinking it never closed (3 of 29 rounds): `qwen35Format.Parse` takes those calls (PR #571)
+- Not checked: the speed of lut8 (3.92 GiB) on the M2 and later, AMD's export, agentbench on tasks in Japanese, GPTQ (it does not run on a machine of 16 GB)

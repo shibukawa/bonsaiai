@@ -378,6 +378,24 @@ search: [team-share, lab-s3, hf]      # 全体の探索順。既定は [hf]
 - ユーザーのファイルは、名前を書いた差分だけを替え、ほかは残す (`device` と同じ)。`extends` は動かし方と差分を引き継ぐ
 - `builds` (6 節) を実装するときは、`builds` の欄がモデルの欄と差分より先に来る (NPU ごとの事情の方が具体的)。今は NPU で分ける必要がない (Qwen3-1.7B は Apple だけ)
 
+### 6.3 チップごとの違い (chips、実装済み 2026-12-11)
+
+M1 の Neural Engine は、順に回す部品の合計が約 2.8 GiB を超えると呼び出しのたびに読み直す ([apple-neural-engine](design/apple-neural-engine.ja.md))。4B のモデルは M2 以降なら lut8 で全速でも、M1 では小さな形にしないと 1 トークン/秒になる。そこで、メモリの差分 (`variants`) とは別に、**チップごとの差分**を書く:
+
+```yaml
+  FrogNano-4B:
+    format: lut8                       # M2 以降 (レシピの lut8)
+    chips:
+      M1: {format: lut6, format_for: [mlp.gate_proj=lut4, mlp.up_proj=lut4, embed_tokens=lut6r], prefill: "off"}
+```
+
+- キーは書き出しが分かれるチップ (`ExportChips`: `M1` と、M2 以降を代表する `M2`)。M3 などは書けない (`M2` が M2 以降に効く)。M1 Pro は M1
+- 書けるのは動かし方 (`prefill`、`format`、`context`、`paged`、`tier`、`codes`、`format_for`)。メモリの差分を当てたあとに重ねる (`Model.OnChip(machine, chip)`。`Model.On` はこの機械のチップで当てる)
+- `format_for` (`SUBSTRING=FORMAT` の並び) は `--format-for` と同じく書き出しの名前に入る (`qwen35-r2-lut6-mlp.gate_proj.lut4-...`)。M1 と M2 の書き出しが同じ名前にならない
+- チップの差分があるモデルは、そのチップの複数トークン予測の層とドラフタの書き出しも別のスロットに置く (`mtp/M1`、`drafter/M1`)。差分のないチップは今までどおり共有のスロット (`mtp`) で、今のピンは変わらない
+- 書き出しを作る側 (`bonsaiai-dev models package` の `ActAsChip`) も動かす側も、同じチップの差分を読むので、ピンはチップのスロット (`chat/M1`) で取れる
+- FrogNano-4B の M1 の形 (M1 16 GB、2026-12-11): 生成 8.8〜9.1 トークン/秒、Neural Engine 2.72 GiB、agentbench の Go 8 問で 8/8。プロンプトを読む 32 行の関数を足すと読み込みは 290 トークン/秒に上がるが、長いプロンプトの後の生成が 2.0 トークン/秒に落ちた (2 つの関数を行き来すると、上限の内側でも読み直す) ので `prefill: off`
+
 ## 7. ほかの部分とのつながり
 
 - **ほかのコマンドも同じ表で選ぶ**: 用途に `transcribe`、`speech`、`decision`、`image` を足し、モデルの `kind` で、どのコマンドが読むかを分ける (`-use chat` を bonsaiai-transcribe に渡せばエラー)。MODEL.md の表は全部の行が定義ファイルから来る。コマンドごとの今の形と、要る作業:

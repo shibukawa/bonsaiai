@@ -15,6 +15,8 @@ import (
 // (cohere-transcribe-2.0 by its name, interpreter's transcribe).
 func TestPreparedUnderAnotherName(t *testing.T) {
 	ownDefinitions(t)
+	// the use picks by the memory: cohere-transcribe-2.0 from 16 GB (nano below, as on a CI runner)
+	t.Setenv(chat.MemoryEnv, "16")
 	var f fakes
 	role := f.role("transcribe", "", chat.KindTranscribe)
 	ctx := context.Background()
