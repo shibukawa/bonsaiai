@@ -20,6 +20,8 @@ type RunEntry struct {
 	Codes   *string `yaml:"codes"`
 	Experts *string `yaml:"experts"`
 	KV      *string `yaml:"kv"`
+	// FormatFor gives some tensors another weight format: SUBSTRING=FORMAT rules (Run.FormatFor).
+	FormatFor *[]string `yaml:"format_for"`
 }
 
 // variantEntry is a variant in a definition file: variants: {16: {memory: 2.3, prefill: auto}}.
@@ -85,6 +87,17 @@ func toRun(e RunEntry) (Run, error) {
 			return r, fmt.Errorf("kv %q is not f16, int8 or int4", r.KV)
 		}
 	}
+	if e.FormatFor != nil {
+		if len(*e.FormatFor) == 0 {
+			return r, fmt.Errorf("format_for is empty")
+		}
+		for _, rule := range *e.FormatFor {
+			if sub, f, ok := strings.Cut(rule, "="); !ok || sub == "" || f == "" || strings.ContainsAny(rule, ",/\\ ") {
+				return r, fmt.Errorf("format_for %q is not SUBSTRING=FORMAT", rule)
+			}
+		}
+		r.FormatFor = strings.Join(*e.FormatFor, ",")
+	}
 	if e.Tier != nil {
 		if r.Tier = strings.TrimSpace(*e.Tier); r.Tier == "" {
 			return r, fmt.Errorf("tier is empty (none for no shorter caches)")
@@ -94,6 +107,32 @@ func toRun(e RunEntry) (Run, error) {
 		}
 	}
 	return r, nil
+}
+
+// toChips checks a definition's chips: each a chip of ExportChips (the M2's stands for it and the
+// later ones), giving fields of Run, of a chat model.
+func toChips(m Model, es map[string]*RunEntry) (map[string]Run, error) {
+	out := map[string]Run{}
+	for chip, e := range es {
+		if !slices.Contains(ExportChips, chip) {
+			return nil, fmt.Errorf("chips: %q is not a chip whose exports differ (%s; the last stands for the later chips)", chip, strings.Join(ExportChips, ", "))
+		}
+		if m.Kind != KindChat {
+			return nil, fmt.Errorf("chips: %s: prefill, format, context, paged, tier, codes and format_for are for chat models (bonsaiai-chat)", chip)
+		}
+		if e == nil {
+			return nil, fmt.Errorf("chips: %s gives nothing", chip)
+		}
+		r, err := toRun(*e)
+		if err != nil {
+			return nil, fmt.Errorf("chips: %s: %w", chip, err)
+		}
+		if r.Zero() {
+			return nil, fmt.Errorf("chips: %s gives nothing", chip)
+		}
+		out[chip] = r
+	}
+	return out, nil
 }
 
 // toVariants checks a definition's variants: each above the model's machine (the least of its

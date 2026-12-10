@@ -98,3 +98,24 @@ thinkingmachines/Inkling-2-Mini (Apache 2.0、リビジョン b85c3cfa) を、�
 - 量子化: NVFP4 からそのまま BonsaiAI の 4 ビット (q4nx) に丸め直すと、2 度丸めることになる。NVFP4 の 16 個の塊と FP8 の倍率を、q4 の表にそのまま写せるかを調べる。
 - MoE の部品 (ホストでの経路の選択、専門家の置き場所、ディスクから読む専門家) は gpt-oss-20b と Qwen3.6 のものを使える。新しく書くのは、上の「BonsaiAI にない部品」と、回をまたぐゲート。
 - Apple: README は 32 GB 以上の Mac を挙げている。BonsaiAI では Qwen3.6 と同じく、専門家を CPU で動かす形になる。
+
+## Nanbeige4.3-3B (ループ型、見積もりだけ) と FrogNano-4B (コーディングエージェント) — 2026-12-10〜11
+
+コーディング向けの小さなモデルを探した。**判断: Nanbeige4.3-3B は見送り。FrogNano-4B は M1 の形まで確かめた (カタログには未登録。M2 以降と AMD は未確認)。**
+
+### Nanbeige4.3-3B (`Nanbeige/Nanbeige4.3-3B`、Apache-2.0、見積もりだけ)
+
+- 22 層 (hidden 3072、Q 48 × 128、KV 8) を同じ重みで 2 周するループ型 (`num_loops` 2、回の間に `model.norm`)。本体 3.15B、語彙 166144 (出力層は別持ち)。公式の DFlash2 ドラフタ (0.87B) がある
+- 1 トークンの計算は 44 層ぶん。机上の見積もり (M3): lut6 で常駐 2.56 GiB、1K で 91 ms (11 トークン/秒)、16K で 236 ms。KV は回ごとに持つので 176 KiB/トークン (16K で 2.75 GiB)。メモリは 3B 級、速さは 7B 級で、Ouro と同じく NPU に向かない (重みの読み出しで決まる)
+- 日本語: 語彙のうちひらがなを含む語は 132、カタカナ 113 (漢字 69563)。かなはほぼ 1 文字 1 トークン。言語のタグは en と zh だけ
+- GPU (vLLM / SGLang) 向けの設計。移植は小さい (Llama 型の層と `llm.Looped`) が、上の理由で見送り
+
+### FrogNano-4B (`microsoft/FrogNano-4B-2609@1844d060`、Apache-2.0)
+
+- Qwen3.5-4B を、合成した 1,500 のリポジトリ課題の強化学習だけで追加学習したコーディングエージェント。構造、トークナイザー、チャットの型は Qwen3.5-4B と同じで、`qwen35` の変換器がそのまま読む (`bonsaiai-dev models inspect`: 定義だけで足りる)。公称 SWE-bench Verified 61.5 % (元 39.4 %)、英語と Python 中心
+- 照合 (CPU、HF fp32 と): fp16 で各層 0.001 以下、argmax 30/30、KL 0.0000。lut8 で KL 0.0025 / 0.0009 (30 / 108 トークン)
+- 形式ごとの KL (本体、fp16 と、128 トークン): lut8 0.0014、lut6 0.0198 (回転して 0.0181)、gate を lut4 0.0405、gate と up を lut4 0.0560、MLP 全部を lut4 0.10、全部 lut4 0.31。出力層と Gated DeltaNet の出力側 (`out_proj`) は 4 ビットに特に弱い
+- **M1 (16 GB) の形**: lut6、`mlp.gate_proj` と `mlp.up_proj` を lut4、出力層を `lut6r`、MTP の層あり、プロンプトのプログラムなし (models.yaml の `chips: {M1: ...}`、[model-table](model-table.md) 6.3)。Neural Engine 2.72 GiB。生成 18.1〜18.5 トークン/秒 (短いプロンプト)、2080 トークンのプロンプトは 18.7 秒で読み、その後 8.1 トークン/秒。agentbench の Go 8 問 (dev) で 8/8、1 問 43〜338 秒
+- M1 で外れた形: lut6 だけ (2.94 GiB) と、128 行のプロンプトの関数つき (2.96 GiB) は 1.5 トークン/秒。32 行の関数つき (gate と up を lut4) は 2.81 GiB で短いプロンプトは全速だが、長いプロンプトの後は 2.0 トークン/秒 (2 つの関数を行き来すると上限の内側でも読み直す)
+- エージェント: 思考を閉じずに思考の中でツールを呼ぶ癖がある (29 往復中 3 回)。`qwen35Format.Parse` が拾う (PR #571)
+- 未確認: M2 以降の lut8 (3.92 GiB) の速さ、AMD の書き出し、日本語の課題での agentbench、GPTQ (16 GB の機械では回せない)

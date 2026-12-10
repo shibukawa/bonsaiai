@@ -138,6 +138,10 @@ type Model struct {
 	// (models.yaml's variants): On is the model as a machine runs it. Lookup and Catalog have it
 	// as it is; Resolve, ResolveFor and Pick give it On the machine.
 	Variants map[int]Variant
+	// Chips change Run on the Macs that take a chip's Core AI exports (ExportChips: the M1's, and
+	// the M2's for it and the later ones), over the variant of the machine's memory: a chip
+	// whose Neural Engine holds less runs the model in smaller programs (models.yaml's chips).
+	Chips map[string]Run
 	// AMDExport is how tools/amd/iron_export_lm.py exports the model for AMD's NPU when its
 	// export is not here: the exporter's model and options (PrepareAMD), from its recipe
 	// (model-recipes.yaml amd: the args but {in} and {out}); none for a model AMD's NPU has no
@@ -419,13 +423,18 @@ type Run struct {
 	// holds its long caches in on the host (decode.ParseKVFormat: f16, int8 or int4; "" for the
 	// attention programs' chunks): int8 and int4 for a long context in less memory.
 	KV string
+	// FormatFor is another weight format for some tensors of its programs, comma separated
+	// SUBSTRING=FORMAT rules as --format-for takes them (Setup.FormatFor, in the programs' names):
+	// FrogNano-4B's mlp.gate_proj=lut4 on an M1, whose Neural Engine holds less (Chips).
+	FormatFor string
 }
 
 // over is r with the fields o gives.
 func (r Run) Over(o Run) Run {
 	return Run{Prefill: cmp.Or(o.Prefill, r.Prefill), Format: cmp.Or(o.Format, r.Format),
 		Context: cmp.Or(o.Context, r.Context), Paged: cmp.Or(o.Paged, r.Paged), Tier: cmp.Or(o.Tier, r.Tier),
-		Codes: cmp.Or(o.Codes, r.Codes), Experts: cmp.Or(o.Experts, r.Experts), KV: cmp.Or(o.KV, r.KV)}
+		Codes: cmp.Or(o.Codes, r.Codes), Experts: cmp.Or(o.Experts, r.Experts), KV: cmp.Or(o.KV, r.KV),
+		FormatFor: cmp.Or(o.FormatFor, r.FormatFor)}
 }
 
 // zero reports whether r gives nothing.
@@ -450,8 +459,22 @@ type Variant struct {
 }
 
 // On is the model as a machine of machine GB runs it: with the variant of the largest memory the
-// machine has (Variants), or as it is when none is that small.
-func (m Model) On(machine int) Model {
+// machine has (Variants), or as it is when none is that small, and the run of the machine's chip
+// (Chips) over it.
+func (m Model) On(machine int) Model { return m.OnChip(machine, ChipName()) }
+
+// OnChip is On for a Mac of chip (of Chips; "" for none of Apple's): the run of the chip whose
+// exports it takes (ExportChipOf) over that of its memory.
+func (m Model) OnChip(machine int, chip string) Model {
+	m = m.onMemory(machine)
+	if r, ok := m.Chips[ExportChipOf(chip)]; ok {
+		m.Run = m.Run.Over(r)
+	}
+	return m
+}
+
+// onMemory is the model with the variant of the largest memory a machine of machine GB has.
+func (m Model) onMemory(machine int) Model {
 	m.RunsOn = machine
 	best := 0
 	for gb := range m.Variants {

@@ -275,6 +275,11 @@ type modelEntry struct {
 	// memory in GB: {16: {memory: 2.3, prefill: auto}}. A file over another changes the
 	// variants it names and keeps the others.
 	Variants *map[int]*variantEntry `yaml:"variants"`
+	// Chips change how the model runs on the Macs that take a chip's exports, over its variants:
+	// {M1: {format: lut6, format_for: [mlp.gate_proj=lut4], prefill: off}} (ExportChips: M1, and M2
+	// for it and the later chips). A file over another changes the chips it names and keeps the
+	// others.
+	Chips *map[string]*RunEntry `yaml:"chips"`
 	// NotOn are the chips (M1) a family or a category does not pick the model on.
 	NotOn *[]string `yaml:"not_on"`
 	// NPU is the model's export for each NPU vendor (apple, amd, intel).
@@ -661,6 +666,11 @@ func merge(dst, src *modelEntry) {
 		maps.Copy(m, *src.Variants)
 		defer func() { dst.Variants = &m }()
 	}
+	if src.Chips != nil && dst.Chips != nil {
+		m := maps.Clone(*dst.Chips)
+		maps.Copy(m, *src.Chips)
+		defer func() { dst.Chips = &m }()
+	}
 	mergeFields(reflect.ValueOf(dst).Elem(), reflect.ValueOf(src).Elem())
 }
 
@@ -854,7 +864,7 @@ func (t *table) resolve(name string, seen []string) (*modelEntry, error) {
 	}
 	merge(&out, &modelEntry{Family: e.Family, Tag: e.Tag, Kind: e.Kind, From: e.From, Arch: e.Arch, Machine: e.Machine,
 		Memory: e.Memory, Bytes: e.Bytes, Features: e.Features, NoThink: e.NoThink, About: e.About, SHA256: e.SHA256, Device: e.Device, ExpertsCore: e.ExpertsCore, ExpertsPrefetch: e.ExpertsPrefetch, File: e.File, Files: e.Files, With: e.With,
-		License: e.License, Content: e.Content, RunEntry: e.RunEntry, Variants: e.Variants, NotOn: e.NotOn,
+		License: e.License, Content: e.Content, RunEntry: e.RunEntry, Variants: e.Variants, Chips: e.Chips, NotOn: e.NotOn,
 		Settings: e.Settings, Programs: e.Programs})
 	return &out, nil
 }
@@ -1106,6 +1116,11 @@ func toModel(name string, e *modelEntry) (Model, error) {
 	m.Run = run
 	if e.Variants != nil {
 		if m.Variants, err = toVariants(m, *e.Variants); err != nil {
+			return m, fmt.Errorf("model %s: %w", name, err)
+		}
+	}
+	if e.Chips != nil {
+		if m.Chips, err = toChips(m, *e.Chips); err != nil {
 			return m, fmt.Errorf("model %s: %w", name, err)
 		}
 	}
