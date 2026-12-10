@@ -18,14 +18,13 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/braheezy/shine-mp3/pkg/mp3"
-	gomp3 "github.com/hajimehoshi/go-mp3"
 	"github.com/jfreymuth/oggvorbis"
 	"github.com/mewkiz/flac"
 	"github.com/mewkiz/flac/frame"
 	"github.com/mewkiz/flac/meta"
 	"github.com/shibukawa/bonsaiai/internal/soundwire"
 	"github.com/shibukawa/bonsaiai/internal/speechwire"
+	"github.com/shibukawa/go-mp3"
 )
 
 // The formats Format names.
@@ -223,21 +222,29 @@ func stereo(a Audio) []float32 {
 	return out
 }
 
-// readMP3 decodes MP3 (go-mp3 gives 16 bit stereo).
+// readMP3 decodes MP3 in the channels it has. What its encoder added at its start and its end (the
+// delay, the last frame's padding) is left out when its Info frame says how much, as the files
+// written here do: such a clip has the samples it was written from, no more.
 func readMP3(data []byte) (Audio, error) {
-	d, err := gomp3.NewDecoder(bytes.NewReader(data))
+	d, err := mp3.NewDecoderWithOptions(bytes.NewReader(data), &mp3.DecoderOptions{KeepChannelCount: true})
 	if err != nil {
 		return Audio{}, fmt.Errorf("audiofile: mp3: %w", err)
 	}
-	raw, err := io.ReadAll(d)
-	if err != nil {
-		return Audio{}, fmt.Errorf("audiofile: mp3: %w", err)
+	var x []float32
+	if n := d.Length(); n > 0 {
+		x = make([]float32, 0, n/2) // Length counts the bytes of 16 bit samples
 	}
-	x := make([]float32, len(raw)/2)
-	for i := range x {
-		x[i] = float32(int16(uint16(raw[2*i])|uint16(raw[2*i+1])<<8)) / 32768
+	buf := make([]float32, 1<<15)
+	for {
+		n, err := d.ReadFloat32(buf)
+		x = append(x, buf[:n]...)
+		if err == io.EOF {
+			break
+		} else if err != nil {
+			return Audio{}, fmt.Errorf("audiofile: mp3: %w", err)
+		}
 	}
-	return Audio{Samples: x, Rate: d.SampleRate(), Channels: 2}, nil
+	return Audio{Samples: x, Rate: d.SampleRate(), Channels: d.ChannelCount()}, nil
 }
 
 // readFLAC decodes FLAC.
@@ -327,22 +334,51 @@ func WriteFLAC(w io.Writer, x []float32, rate int) error {
 // mp3Rates are the rates MP3 (MPEG 1, 2 and 2.5 layer III) takes.
 var mp3Rates = []int{48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000}
 
-// writeMP3 writes a clip as stereo MP3 at 128 kbit/s (mono in both channels: the encoder's mono
-// frames are not read back by go-mp3); a rate MP3 does not take is resampled to 24 kHz.
+// writeMP3 writes a clip as MP3 at 64 kbit/s a channel (MPEG 2.5's rates, 12 kHz and below, take
+// no more than 64 kbit/s in all): mono as mono, the others as stereo (more than two channels mixed
+// down to their first two). A rate MP3 does not take is resampled to 24 kHz. An Info frame at the
+// start says what the encoder added, so that a decoder that reads it (readMP3, FFmpeg) gives the
+// clip's samples back with nothing before or after them.
 func writeMP3(w io.Writer, a Audio) error {
-	x, rate := stereo(a), a.Rate
+	n := 2
+	if a.Channels <= 1 {
+		n = 1
+	} else {
+		a = Audio{Samples: stereo(a), Rate: a.Rate, Channels: 2}
+	}
+	x, rate := a.Samples, a.Rate
 	ok := false
 	for _, r := range mp3Rates {
 		ok = ok || r == rate
 	}
 	if !ok {
-		chs := Channels(Audio{Samples: x, Rate: rate, Channels: 2})
+		chs := Channels(Audio{Samples: x, Rate: rate, Channels: n})
 		for c := range chs {
 			chs[c] = speechwire.Resample(chs[c], rate, 24000)
 		}
 		x, rate = interleave(chs), 24000
 	}
-	return mp3.NewEncoder(rate, 2).Write(w, pcm16(x))
+	if len(x) == 0 {
+		return nil // the encoder writes nothing for no samples
+	}
+	bitrate := 64000 * n
+	if rate <= 12000 {
+		bitrate = 64000
+	}
+	// the length is given, so the Info frame is whole before the first frame and w need not seek
+	enc, err := mp3.NewEncoder(w, &mp3.EncoderOptions{SampleRate: rate, ChannelCount: n, Bitrate: bitrate,
+		InfoFrame: true, TotalSamples: int64(len(x) / n)})
+	if err != nil {
+		return fmt.Errorf("audiofile: mp3: %w", err)
+	}
+	if _, err := enc.WriteFloat32(x[:len(x)/n*n]); err != nil {
+		return fmt.Errorf("audiofile: mp3: %w", err)
+	}
+	// Close ends the stream; it does not close w
+	if err := enc.Close(); err != nil {
+		return fmt.Errorf("audiofile: mp3: %w", err)
+	}
+	return nil
 }
 
 // writeFLAC writes a clip as 16 bit FLAC (up to 2 channels; more are mixed down to their first
