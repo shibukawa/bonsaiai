@@ -144,7 +144,10 @@ func hfState(ctx context.Context, r *row) (string, bool) {
 	for _, f := range r.entries {
 		b, err := shared.HubRead(ctx, repo, pin, f.rel()+"/"+shared.EntryFile)
 		var e shared.Entry
-		if err == nil && json.Unmarshal(b, &e) == nil && chat.Takes(f.want, e) {
+		// of the same files too (Digest, what models.yaml's exports pin): an entry made again
+		// under its key (other bytes: a Core AI program's metadata.json has when it was written)
+		// is old there, and goes
+		if err == nil && json.Unmarshal(b, &e) == nil && chat.Takes(f.want, e) && e.Digest() == f.got.Digest() {
 			have++
 		}
 	}
@@ -863,19 +866,11 @@ func checkPin(ctx context.Context, w io.Writer, m chat.Model, repo, target, pin 
 }
 
 // onHub reports whether the repository's main holds f's entry: its entry.json there has f's key
-// and lists f's files (their sizes and digests).
+// and lists f's files (their sizes and digests: Entry.Digest).
 func onHub(ctx context.Context, repo string, f found) bool {
 	b, err := shared.HubRead(ctx, repo, "main", f.rel()+"/"+shared.EntryFile)
 	var e shared.Entry
-	if err != nil || json.Unmarshal(b, &e) != nil || e.Key != f.got.Key || len(e.Files) != len(f.got.Files) {
-		return false
-	}
-	for i, x := range f.got.Files {
-		if e.Files[i].Path != x.Path || e.Files[i].Size != x.Size || e.Files[i].SHA256 != x.SHA256 {
-			return false
-		}
-	}
-	return true
+	return err == nil && json.Unmarshal(b, &e) == nil && e.Key == f.got.Key && e.Digest() == f.got.Digest()
 }
 
 // stageModel puts in dir the files of what goes of model rs[0].model's rows rs (their entries,

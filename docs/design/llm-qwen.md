@@ -706,6 +706,10 @@ of a token a call, for comparing):
   - From the pinned exports alone: an empty cache took the model's and the MTP layer's exports
     from the NAS and, reading no recipe, gave Japanese 10.0 and Go code 10.5 tokens/s; the same
     with Hugging Face as the only source (`bonsaiai/Qwen4-35B-A3B`, ready in 2 min 48 s).
+  - The three exports made again by the code after main was merged in (#542, #565), compared:
+    only the Core AI programs' `metadata.json` differ (when they were written); the programs,
+    the manifests, the tables, the experts' pack and the index are the same. The pins and the
+    commit on Hugging Face are those made again (the NAS's packs a frame a file).
   - The form of 24 GB (the tier of 2048, `3bit`): run on this M1 16 GB from the pinned exports
     (`TestDraftFormOnQwen4`: 300 tokens after a prompt of 1900, moving from the tier of 2048 to the
     long one on the way): 115 of 184 drafts kept, the text a continuation of the docs. Its speed is

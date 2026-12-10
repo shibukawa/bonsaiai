@@ -396,22 +396,22 @@ models:
     hub:
       bonsaiai/Qwen4-35B-A3B:
         amd-xdna2: 41ae3b93f42792030a063a3c5216471104e1e95c
-        apple: 163f5e9616bc536740bccb8c9e625ee517b2641f
+        apple: 5131106d43c71fa1992528b36fe246f14c6c074c
     exports:
       amd-xdna2:
         Qwen4-35B-A3B.amd-npu2-q4: v3 sha256:e6b10dcfe3ca6d85a0257283794261be4677e33e7a2a24ea5e17d49607e4f403
         Qwen4-35B-A3B.amd-npu2-q4-p192: v3 sha256:4f85e80f4b2cc0c7f6439e0b29d1652f49dab7fe0c52db739d3b8e608574981e
         Qwen4-35B-A3B.amd-npu2-q4-p48: v3 sha256:09b4181f52771e9aaa3dc271fbc36cb121675bd875455c3c0a438ce43fa7d1c1
       coreai:
-        chat/M1: qwen4moe-lut8-h-p8192-c131072-sr-q2-last-q32-last.coreai/v14 sha256:e79e6cd6159ef617f9d68ec0ea696c37da2c850b0188ab7dea76d7fe85296179
-        chat/M1/24g: qwen4moe-lut8-h-p8192-c2048-sr-q2-last-c2048-q64-last-c131072-sr-q2-last-c131072-q32-last.coreai/v14 sha256:70a45af815db235add2d4e953a0fbc0f3d48d10297b89b5bebd1e0c56674d2d1
-        chat/M1/48g: qwen4moe-lut8-h-p8192-c2048-sr-q2-last-c2048-q64-last-c131072-sr-q2-last-c131072-q32-last.coreai/v14 sha256:70a45af815db235add2d4e953a0fbc0f3d48d10297b89b5bebd1e0c56674d2d1
-        chat/M2: qwen4moe-lut8-h-p8192-c131072-sr-q2-last-q32-last.coreai/v14 sha256:e79e6cd6159ef617f9d68ec0ea696c37da2c850b0188ab7dea76d7fe85296179
-        chat/M2/24g: qwen4moe-lut8-h-p8192-c2048-sr-q2-last-c2048-q64-last-c131072-sr-q2-last-c131072-q32-last.coreai/v14 sha256:70a45af815db235add2d4e953a0fbc0f3d48d10297b89b5bebd1e0c56674d2d1
-        chat/M2/48g: qwen4moe-lut8-h-p8192-c2048-sr-q2-last-c2048-q64-last-c131072-sr-q2-last-c131072-q32-last.coreai/v14 sha256:70a45af815db235add2d4e953a0fbc0f3d48d10297b89b5bebd1e0c56674d2d1
-        mtp: qwen4moe-mtp-lut8-dv2-ds1-c1024-q2-last.coreai/v14 sha256:73142d5ce3b8ae606762a9758896fb4cbf23557334521f072cf25e4a37b0409d
-        mtp/24g: qwen4moe-mtp-lut8-dv2-ds1-c1024-q2-last.coreai/v14 sha256:73142d5ce3b8ae606762a9758896fb4cbf23557334521f072cf25e4a37b0409d
-        mtp/48g: qwen4moe-mtp-lut8-dv2-ds1-c1024-q2-last.coreai/v14 sha256:73142d5ce3b8ae606762a9758896fb4cbf23557334521f072cf25e4a37b0409d
+        chat/M1: qwen4moe-lut8-h-p8192-c131072-sr-q2-last-q32-last.coreai/v14 sha256:ea0720d6006d87d2446ed79e967f1bed881e786f8468de80f830410b5572f665
+        chat/M1/24g: qwen4moe-lut8-h-p8192-c2048-sr-q2-last-c2048-q64-last-c131072-sr-q2-last-c131072-q32-last.coreai/v14 sha256:6a4fffe0e38d1c9e2baf35708a9d4025c2c8f1fdc812775efbf1a89cc1dbaaf0
+        chat/M1/48g: qwen4moe-lut8-h-p8192-c2048-sr-q2-last-c2048-q64-last-c131072-sr-q2-last-c131072-q32-last.coreai/v14 sha256:6a4fffe0e38d1c9e2baf35708a9d4025c2c8f1fdc812775efbf1a89cc1dbaaf0
+        chat/M2: qwen4moe-lut8-h-p8192-c131072-sr-q2-last-q32-last.coreai/v14 sha256:ea0720d6006d87d2446ed79e967f1bed881e786f8468de80f830410b5572f665
+        chat/M2/24g: qwen4moe-lut8-h-p8192-c2048-sr-q2-last-c2048-q64-last-c131072-sr-q2-last-c131072-q32-last.coreai/v14 sha256:6a4fffe0e38d1c9e2baf35708a9d4025c2c8f1fdc812775efbf1a89cc1dbaaf0
+        chat/M2/48g: qwen4moe-lut8-h-p8192-c2048-sr-q2-last-c2048-q64-last-c131072-sr-q2-last-c131072-q32-last.coreai/v14 sha256:6a4fffe0e38d1c9e2baf35708a9d4025c2c8f1fdc812775efbf1a89cc1dbaaf0
+        mtp: qwen4moe-mtp-lut8-dv2-ds1-c1024-q2-last.coreai/v14 sha256:5aaccf6bd89d383b17a763131a00ceb6b710a51730814561f9df637332996f7a
+        mtp/24g: qwen4moe-mtp-lut8-dv2-ds1-c1024-q2-last.coreai/v14 sha256:5aaccf6bd89d383b17a763131a00ceb6b710a51730814561f9df637332996f7a
+        mtp/48g: qwen4moe-mtp-lut8-dv2-ds1-c1024-q2-last.coreai/v14 sha256:5aaccf6bd89d383b17a763131a00ceb6b710a51730814561f9df637332996f7a
     # 2 and 3 bit experts in 48 places on 16 GB, q3k in 192 on 24, every expert in q4 from 48
     export: {amd-xdna2: Qwen4-35B-A3B.amd-npu2-q4-p48}
     license: {id: apache-2.0, url: "https://huggingface.co/Qwen/Qwen4-35B-A3B/blob/main/LICENSE", class: open}
