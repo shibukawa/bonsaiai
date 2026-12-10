@@ -464,6 +464,38 @@ models:
     # and its export with the tier take 3.3 GB more, the MXFP4 experts from 48 GB 7.1 more
     bytes: {amd: 29.01e9, apple: 27.14e9}
     about: "Qwen's Qwen4-35B-A3B, a mixture of experts (35B, 3B active) with an n-gram embedding: on AMD's NPU its experts in 2 bits on 16 GB (48 of each layer's 256 in its memory, the others read from the disk when chosen), 3 bits on 24 GB and 4 bits from 48 GB, a context of 131072 (its sparse attention's indexer and attention on the CPU, the keys and values in 4 bits on 16 GB, 8 on 24); on a Mac with Core AI its experts on the CPU, in 2 bits on 16 GB and 3 bits on 24 and 32 GB (weighted by their inputs' importance, from the release) and in 4 bit MXFP4 from 48 GB, and its n-gram table in 4 bits mapped from the disk, a context of 131072 (its caches in 4 bits on 16 GB, 8 on 24); it reasons first, at the effort asked (reasoning_effort: low, high, xhigh)"
+  FrogNano-4B:
+    family: frognano
+    tag: 4b
+    kind: chat
+    from: hf:microsoft/FrogNano-4B-2609@1844d06083df631f634e417938b3b8feda5f9f48
+    exports:
+      coreai:
+        chat/M1: qwen35-r2-lut6-mlp.gate_proj.lut4-mlp.up_proj.lut4-embed_tokens.lut6r-h-rot-p8192-c262144-sr-q8.coreai/v1 sha256:da0de8a1535b351f6cf15bbebf9b69e833a4d36fc66487f8eecb99afe7960ffb
+        chat/M2: qwen35-r2-lut8-h-p8192-c262144-sr-q8-q128-last.coreai/v1 sha256:4c1b5d66bb958a1a5b4f8f6c2cb712b2f1d50a7e854331d8985ba3280546ddc0
+        mtp: qwen35-mtp-lut8-p8192-ds1-c262144-q8-last.coreai/v1 sha256:9afb720be985fc19ca99da1e45e7f05b1adf7bf88f753a0ec20a94375f1191e0
+        mtp/M1: qwen35-mtp-lut6-p8192-ds1-c262144-q8-last.coreai/v1 sha256:5435ef5655c58c0e31fbcac630d4581c2dbf6228cac1bf418d2166186f89d98c
+    license: {id: apache-2.0, url: "https://huggingface.co/microsoft/FrogNano-4B-2609", class: open}
+    # Qwen3.5-4B's structure (qwen35), tokenizer and chat format, its weights tuned as a coding
+    # agent (docs/model-estimation.md). Apple only: AMD's export not made yet.
+    # M2 and later (an M2 16 GB, 2026-12-11): the recipe's lut8, its programs of 8 tokens and
+    # of 128 for prompts, 4.05 GiB on the Neural Engine: 21.6-25.9 tokens/s (the multi-token
+    # prediction layer's drafts), a prompt of 2041 tokens in 3.8 s and 22.9 tokens/s after.
+    # M1 (an M1 16 GB, 2026-12-11): past about 2.8 GiB of parts run in turn its Neural Engine
+    # reloads them every call (lut8, lut6 alone, or a prompt program beside: 1.5 tokens/s), so
+    # lut6 with the MLP's gate and up in lut4 and the output layer in lut6r, no prompt program:
+    # 2.72 GiB, 18.1-18.5 tokens/s, a prompt of 2080 tokens in 18.7 s and 8.1 tokens/s after
+    # memory: the M2's 4.05 GiB on the Neural Engine and the process's peak footprint of 1.70 GB
+    # (a prompt of 2041 tokens); the M1's its 2.72 GiB with the same process (not measured)
+    machine: 16
+    memory: {apple: 6.1, M1: 4.6}
+    # bytes: a chip's export, its multi-token prediction layer's and the tables (the M1's rotated)
+    bytes: {apple: 5.64e9, M1: 4.15e9}
+    format: lut8
+    chips:
+      M1: {format: lut6, format_for: [mlp.gate_proj=lut4, mlp.up_proj=lut4, embed_tokens=lut6r], prefill: "off"}
+    features: [tools, thinking]
+    about: "Microsoft's FrogNano-4B, Qwen3.5-4B trained further as a coding agent (English and Python first): its text model in 8 bit tables (on an M1 in 6 and 4 bit ones), the multi-token prediction layer's drafts"
   plamo-3-translate-8b:
     # the 2B's structure in 8B (hidden 4096, 32 layers, 4 key and value heads). Apple: 4 bit
     # tables (the architecture's Format for the 8B), 3.81 GiB on the Neural Engine and the

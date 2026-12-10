@@ -779,6 +779,15 @@ models:
       # and more, of 1 below; the experts and the n-gram table from their own entries, qnnMoE)
       # 2: the prompt's program of 32 rows (prompt_rows), the 128 of version 1 too large
       version: 2
+  FrogNano-4B:
+    apple:
+      # the weights' formats and the tables' fitting: Qwen3.5-4B's (out of the catalog since
+      # 2026-12-04). The M1's form is models.yaml's chips (format_for in the export's name)
+      convert: {format: lut8, quant: kmeans-minmax, mtp_format: lut8}
+      version: 1
+      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", internal/chat/model.go, internal/llm/qwen35, "!internal/llm/qwen35/replay.go"]
+    intel:
+      convert: {format: int8, mtp_format: int8}
   plamo-3-translate-8b:
     qualcomm:
       # the HTP's integer path (2026-12-05); 225 linears calibrated in 1 h 7 min on the CPU. One

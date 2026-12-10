@@ -359,7 +359,7 @@ func prepare(ctx context.Context, jobs []job, memory []int, chips []string, miss
 				fmt.Fprintf(os.Stderr, "%s: not run on the %s (not_on)\n", j.model.Name, chip)
 				continue
 			}
-			for _, m := range forms(j.model, memory) {
+			for _, m := range forms(j.model, memory, chip) {
 				what := j.target
 				if chip != "" {
 					what += " as on the " + chip
@@ -447,9 +447,10 @@ func amdGeneration(m chat.Model, gen string) error {
 	return nil
 }
 
-// forms are model m as machines of each memory run it (Model.On), once for each way to run it:
-// the model itself and each variant whose Run differs. Given memory, those of its GB alone.
-func forms(m chat.Model, memory []int) []chat.Model {
+// forms are model m as Macs of chip ("" for no chip of Apple's: another target's) with each
+// memory run it (Model.OnChip), once for each way to run it: the model itself and each variant
+// whose Run differs, with the chip's (Model.Chips). Given memory, those of its GB alone.
+func forms(m chat.Model, memory []int, chip string) []chat.Model {
 	gbs := memory
 	if len(gbs) == 0 {
 		gbs = append([]int{0}, slices.Sorted(maps.Keys(m.Variants))...)
@@ -457,7 +458,7 @@ func forms(m chat.Model, memory []int) []chat.Model {
 	sort.Ints(gbs)
 	var out []chat.Model
 	for _, gb := range gbs {
-		v := m.On(gb)
+		v := m.OnChip(gb, chip)
 		if slices.ContainsFunc(out, func(o chat.Model) bool { return o.Run == v.Run }) {
 			continue
 		}
@@ -466,12 +467,13 @@ func forms(m chat.Model, memory []int) []chat.Model {
 	return out
 }
 
-// formNote says how form f of m runs when it is not as m's definition gives.
+// formNote says how form f of m runs when it is not as m's definition gives: a variant of more
+// memory's, or a chip's (Model.Chips).
 func formNote(f, m chat.Model) string {
 	if f.Run == m.Run {
 		return ""
 	}
-	return fmt.Sprintf(" (as on a machine of more memory: %+v)", f.Run)
+	return fmt.Sprintf(" (as its definition runs it there: %+v)", f.Run)
 }
 
 // putHere puts the entries the files of a preparation are in (a folder with entry.json: the
