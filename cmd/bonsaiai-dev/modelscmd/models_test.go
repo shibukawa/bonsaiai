@@ -104,12 +104,32 @@ func TestForms(t *testing.T) {
 	if !ok {
 		t.Fatal("no LFM3-1.7B")
 	}
-	fs := forms(m, nil)
+	fs := forms(m, nil, "")
 	if len(fs) != 2 || fs[0].Run.Tier != "none" || fs[1].Run.Tier != "auto" {
 		t.Errorf("forms = %+v", fs)
 	}
-	if fs := forms(m, []int{16, 32}); len(fs) != 1 || fs[0].Run.Tier != "auto" {
+	if fs := forms(m, []int{16, 32}, ""); len(fs) != 1 || fs[0].Run.Tier != "auto" {
 		t.Errorf("forms of 16 and 32 GB = %+v", fs)
+	}
+}
+
+// TestFormsOfChip: the forms made as on a chip are its own (models.yaml's chips), whatever the
+// machine package runs on: FrogNano-4B's M1 form in lut6 with its format rules, the M2's (and
+// another target's, of no chip) in the recipe's lut8.
+func TestFormsOfChip(t *testing.T) {
+	m, ok := chat.Lookup("FrogNano-4B")
+	if !ok {
+		t.Fatal("no FrogNano-4B")
+	}
+	for _, c := range []struct{ chip, format string }{{"M1", "lut6"}, {"M2", "lut8"}, {"", "lut8"}} {
+		for _, actAs := range []string{"M1", "M2"} {
+			undo := chat.ActAsChip(actAs)
+			fs := forms(m, nil, c.chip)
+			undo()
+			if len(fs) != 1 || fs[0].Run.Format != c.format || (c.chip == "M1") != (fs[0].Run.FormatFor != "") {
+				t.Errorf("forms as on the %q, on an %s: %+v", c.chip, actAs, fs)
+			}
+		}
 	}
 }
 

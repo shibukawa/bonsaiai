@@ -101,7 +101,7 @@ thinkingmachines/Inkling-2-Mini (Apache 2.0、リビジョン b85c3cfa) を、�
 
 ## Nanbeige4.3-3B (ループ型、見積もりだけ) と FrogNano-4B (コーディングエージェント) — 2026-12-10〜11
 
-コーディング向けの小さなモデルを探した。**判断: Nanbeige4.3-3B は見送り。FrogNano-4B は M1 の形まで確かめた (カタログには未登録。M2 以降と AMD は未確認)。**
+コーディング向けの小さなモデルを探した。**判断: Nanbeige4.3-3B は見送り。FrogNano-4B は Apple 向けにカタログに入れる (M1 の形と M2 の lut8 をどちらも測った。AMD は未作成)。**
 
 ### Nanbeige4.3-3B (`Nanbeige/Nanbeige4.3-3B`、Apache-2.0、見積もりだけ)
 
@@ -118,4 +118,6 @@ thinkingmachines/Inkling-2-Mini (Apache 2.0、リビジョン b85c3cfa) を、�
 - **M1 (16 GB) の形**: lut6、`mlp.gate_proj` と `mlp.up_proj` を lut4、出力層を `lut6r`、MTP の層あり、プロンプトのプログラムなし (models.yaml の `chips: {M1: ...}`、[model-table](model-table.md) 6.3)。Neural Engine 2.72 GiB。生成 18.1〜18.5 トークン/秒 (短いプロンプト)、2080 トークンのプロンプトは 18.7 秒で読み、その後 8.1 トークン/秒。agentbench の Go 8 問 (dev) で 8/8、1 問 43〜338 秒
 - M1 で外れた形: lut6 だけ (2.94 GiB) と、128 行のプロンプトの関数つき (2.96 GiB) は 1.5 トークン/秒。32 行の関数つき (gate と up を lut4) は 2.81 GiB で短いプロンプトは全速だが、長いプロンプトの後は 2.0 トークン/秒 (2 つの関数を行き来すると上限の内側でも読み直す)
 - エージェント: 思考を閉じずに思考の中でツールを呼ぶ癖がある (29 往復中 3 回)。`qwen35Format.Parse` が拾う (PR #571)
-- 未確認: M2 以降の lut8 (3.92 GiB) の速さ、AMD の書き出し、日本語の課題での agentbench、GPTQ (16 GB の機械では回せない)
+- **M2 の形 (M2 16 GB、2026-12-11)**: レシピの lut8、プロンプトを読む 128 行のプログラムと MTP の層あり (`qwen35-r2-lut8-h-p8192-c262144-sr-q8-q128-last`)。Neural Engine 4.05 GiB で全速 (M1 のような読み直しはない)。生成は短いプロンプトの後で 21.6〜25.9 トークン/秒 (Go のコード 25.5〜25.9、日本語 21.6〜24.8。下書きの採用 48〜57 %)、2041 トークンのプロンプトを 3.8 秒 (約 540 トークン/秒) で読み、その後 22.8〜22.9 トークン/秒。プロセスの footprint のピーク 1.70 GB (Neural Engine と合わせて 6.1 GB)。初回は生成のプログラムの端末のコンパイルに 16 分 46 秒 (プロンプトのプログラムは 2.4 秒)、以後のロードは 0.4 秒。16 GB では文脈 114688 (1 トークン 36 KiB、3.94 GiB)
+- カタログに登録 (models.yaml の `FrogNano-4B`、レシピの版 1): lut8、M1 の形は `chips`。両チップの書き出しと MTP の層の書き出しを固定 (`chat/M1`、`chat/M2`、`mtp`、`mtp/M1`)。用途では選ばない: 名前で動かす (`-m FrogNano-4B`)
+- 未確認: AMD の書き出し、日本語の課題と M2 での agentbench、GPTQ (16 GB の機械では回せない)、M1 のメモリの実測 (Neural Engine の 2.72 GiB と M2 のプロセスから 4.6 GB と見込み)

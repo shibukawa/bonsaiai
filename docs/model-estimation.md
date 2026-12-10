@@ -101,7 +101,7 @@ thinkingmachines/Inkling-2-Mini (Apache 2.0, revision b85c3cfa), estimated witho
 
 ## Nanbeige4.3-3B (looped, estimate only) and FrogNano-4B (coding agent) — 2026-12-10 to 11
 
-Small models for coding were looked for. **Decision: Nanbeige4.3-3B is passed over. FrogNano-4B was checked as far as the M1's form (not in the catalog yet; the M2 and later and AMD not checked).**
+Small models for coding were looked for. **Decision: Nanbeige4.3-3B is passed over. FrogNano-4B goes into the catalog for Apple (the M1's form and the M2's lut8, both measured; AMD not made).**
 
 ### Nanbeige4.3-3B (`Nanbeige/Nanbeige4.3-3B`, Apache-2.0, estimate only)
 
@@ -118,4 +118,6 @@ Small models for coding were looked for. **Decision: Nanbeige4.3-3B is passed ov
 - **The M1's form (16 GB)**: lut6, `mlp.gate_proj` and `mlp.up_proj` in lut4, the output layer `lut6r`, the multi-token prediction layer, no program for prompts (models.yaml's `chips: {M1: ...}`, [model-table](model-table.md) 6.3). 2.72 GiB on the Neural Engine. 18.1 to 18.5 tokens/s generated after short prompts; a prompt of 2080 tokens read in 18.7 s, 8.1 tokens/s after it. agentbench's 8 Go problems (dev): 8/8, 43 to 338 s each
 - Forms that failed on the M1: lut6 alone (2.94 GiB) and with a function of 128 rows for prompts (2.96 GiB) ran at 1.5 tokens/s. With one of 32 rows (gate and up in lut4) it held 2.81 GiB and ran at full speed after short prompts, but at 2.0 tokens/s after long ones (two functions taken in turn reload even under the limit)
 - As an agent it sometimes calls a tool inside thinking it never closed (3 of 29 rounds): `qwen35Format.Parse` takes those calls (PR #571)
-- Not checked: the speed of lut8 (3.92 GiB) on the M2 and later, AMD's export, agentbench on tasks in Japanese, GPTQ (it does not run on a machine of 16 GB)
+- **The M2's form (M2 16 GB, 2026-12-11)**: the recipe's lut8 with the program of 128 rows for prompts and the multi-token prediction layer (`qwen35-r2-lut8-h-p8192-c262144-sr-q8-q128-last`). 4.05 GiB on the Neural Engine, at full speed (no reload as on the M1). 21.6 to 25.9 tokens/s generated after short prompts (Go code 25.5 to 25.9, Japanese 21.6 to 24.8; 48 to 57 % of the drafts accepted); a prompt of 2041 tokens read in 3.8 s (about 540 tokens/s), 22.8 to 22.9 tokens/s after it. The process's peak footprint 1.70 GB (6.1 GB with the Neural Engine's). The first run compiled the generating program on the device in 16 min 46 s (the prompt program in 2.4 s); later loads 0.4 s. A context of 114688 on 16 GB (36 KiB a token, 3.94 GiB)
+- In the catalog (models.yaml `FrogNano-4B`, recipe version 1): lut8, the M1's form in `chips`, both chips' exports and their multi-token prediction layers' pinned (`chat/M1`, `chat/M2`, `mtp`, `mtp/M1`). Not picked by a use: by name (`-m FrogNano-4B`)
+- Not checked: AMD's export, agentbench on tasks in Japanese and on the M2, GPTQ (it does not run on a machine of 16 GB), the M1's memory measured (estimated at 4.6 GB from its Neural Engine's 2.72 GiB and the M2's process)
