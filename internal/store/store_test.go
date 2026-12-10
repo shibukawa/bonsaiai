@@ -251,7 +251,8 @@ func TestEntries(t *testing.T) {
 	}
 	// a file that changed in the source is found out
 	write(t, filepath.Join(far.Store.(Dir).Root, filepath.FromSlash(rel), "bank.bin"), "tampered")
-	if _, err := FetchEntry(ctx, ss, rel, byKey(e.Key), out+"4", nil); err == nil {
+	// (in a folder of its own: beside out the file would be taken from there, and not read)
+	if _, err := FetchEntry(ctx, ss, rel, byKey(e.Key), filepath.Join(t.TempDir(), "m.amd-npu2"), nil); err == nil {
 		t.Error("a changed file was taken")
 	}
 }

@@ -587,6 +587,61 @@ func (w *WebDAV) get(ctx context.Context, key, dst string, bar func(done, total 
 	})
 }
 
+// GetRange downloads the n bytes of the file from offset, going on from dst.part when one of the
+// same span was cut off, and cut and gone on as Get is when the server stalls or slows.
+func (w *WebDAV) GetRange(ctx context.Context, key string, offset, n int64, dst string, bar func(done, total int64)) error {
+	if err := w.checkKey(key); err != nil {
+		return err
+	}
+	if offset < 0 || n <= 0 {
+		return fmt.Errorf("store: %s: %s has no %d bytes from %d", w.cfg.Name, key, n, offset)
+	}
+	if err := os.MkdirAll(dirOf(dst), 0o755); err != nil {
+		return err
+	}
+	for {
+		before := spanHave(dst, n)
+		err := w.getRange(ctx, key, offset, n, dst, bar)
+		var se *stallError
+		if err == nil || !errors.As(err, &se) || ctx.Err() != nil || spanHave(dst, n) <= before {
+			if errors.Is(err, ErrNotFound) {
+				return fmt.Errorf("store: %s: %s: %w", w.cfg.Name, key, ErrNotFound)
+			}
+			return err
+		}
+	}
+}
+
+// getRange is one round of GetRange's tries.
+func (w *WebDAV) getRange(ctx context.Context, key string, offset, n int64, dst string, bar func(done, total int64)) error {
+	return retryIf(ctx, davTransient, func() error {
+		have := spanHave(dst, n)
+		if have == n {
+			return replace(dst+".part", dst)
+		}
+		rctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		idle := time.AfterFunc(davStall, cancel)
+		defer idle.Stop()
+		hdr := http.Header{"Range": {fmt.Sprintf("bytes=%d-%d", offset+have, offset+n-1)}}
+		resp, err := w.do(rctx, http.MethodGet, w.url(key), hdr, nil, http.StatusOK, http.StatusPartialContent)
+		if davStatus(err, http.StatusNotFound) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return stalled(ctx, rctx, nil, err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusPartialContent {
+			return fmt.Errorf("store: %s: %s: %w", w.cfg.Name, key, ErrNoRange) // the server ignored the range
+		}
+		wb := &watched{r: resp.Body, idle: idle, cancel: cancel}
+		wb.watch()
+		defer wb.stop()
+		return stalled(ctx, rctx, wb, spanTo(ctx, wb, dst, have, n, bar))
+	})
+}
+
 func (w *WebDAV) Read(ctx context.Context, key string) ([]byte, error) {
 	if err := w.checkKey(key); err != nil {
 		return nil, err

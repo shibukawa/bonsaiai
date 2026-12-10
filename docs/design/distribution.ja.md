@@ -131,6 +131,7 @@ converted/MODEL/TARGET/EXPORT/VERSION/   変換結果。entry.json を最後に�
 - queue (`store.PutLater`、`work/queue/`、4 本) は終わる前に待ち、切れたら次の起動で続け、失敗は `work/queue.log` に書き、コマンドを失敗させない
 - 書いている間のフォルダには `.writing-ID` (JSON: 機械、プロセス、始めた時刻、最後に書いた時刻) を置き、5 分ごとに書き直し、終われば消す (`store.MarkWriting`)。書く道はどれも置く (tee と作りながら置くのも)
 - 詰める (`store.Packs`、`entry.json` の隣の `files.tar.zst`): AMD と Core AI の書き出しは tar を zstd で詰めた 1 ファイル。効くのは要求の数 (WebDAV で PUT と MOVE が 1 回)。大きさは Core AI で 1〜5 % (LFM3-1.7B 2.62 → 2.59 GB)、AMD のチャットの 13 モデルで 16 % (65.7 → 55.2 GB)。取るときは続きから落とし、詰めたものの sha256、次に各ファイルを `entry.json` と照らす。手元には展開したものだけを残す。前の BonsaiAI がばらで置いたものも読める (NAS のものは 2026-11-21 に詰め、詰め直すコマンド `bonsaiai-dev cache repack` は外した。今はどの置き方も詰める)
+- 詰めたものはファイルごとの zstd フレーム (2026-12-10、`store.packTo`): 1 ファイルの tar の記録 (ヘッダー、中身、詰め物) を 1 フレームにし、`entry.json` の各ファイルに位置 (`packed: {offset, size}`) を書く。フレームを並べたものは 1 つの zstd のストリームなので、前の BonsaiAI は今までどおり全体を読める。大きさは変わらない (Anima-Turbo の 213 ファイル 3.07 GB で、1 フレームの 2,898.77 MB に対して 2,898.97 MB)。これで要るファイルだけを Range で取れる (下の「ダウンロード」)。digest には入れない。取得元の中で写した版 (同じ digest) は、元の版の位置を引き継ぐ
 
 ### 通信
 
@@ -148,6 +149,11 @@ converted/MODEL/TARGET/EXPORT/VERSION/   変換結果。entry.json を最後に�
 - 何本かを並べる: 4 本 (`store.FetchStreams` は変換結果を大きいものから、`chat.FetchFiles` は画像、音、分割したチャットのチェックポイントの元のファイル)。どのバーも計画の全体の残りを出す (`chat.Expect`)
 - 続き: Hugging Face のダウンロードは ETag を `NAME.part.etag` に残し、同じ版のときだけ `If-Range` で続ける。`X-Repo-Commit` (リダイレクトの前の応答も見る) を、取得元に置くときのコミットにする
 - Hugging Face の前に取得元を探す: models.yaml の sha256、なければ HEAD の `X-Linked-Etag` (LFS のファイル)、なければコミットの lock
+- 手元にあるファイルは落とさない (2026-12-10、`store.prepare`、`internal/store/reuse.go`): 変換結果を取る前に、`entry.json` の各ファイルを SHA-256 で手元に探す。探すのは、置き換えられる同じ名前の書き出し (前の版) と、隣のフォルダで `entry.json` のあるもの (別の名前の前の版、同じ部品を持つ別のモデルの書き出し: Anima-Aesthetic と Anima-Turbo の文の符号器と VAE)。あれば読んで SHA-256 を確かめ、1 MiB 以上はハードリンク (できなければ写し)、小さいものは写しにする (`store.LinkLeast`)。`entry.json` のあとで変わったファイルは使わず、そのままにして落とす
+  - 残りだけを取る: ばらの変換結果はそのファイルだけ。詰めたものは、位置の分かるパックで取得元が Range を返すなら (`store.Ranger`: フォルダ、WebDAV と普通の HTTP、S3、Hugging Face)、要るファイルのフレームだけ (`store.fetchRuns`)。パックの中で隣り合うファイルは 1 つの要求にまとめ (256 MiB まで)、4 本並べ、切れたら続きから。全部手元にあれば `entry.json` を読むだけで終わる
+  - 手元に何もないとき、位置のないパック (2026-12-10 より前に置いたもの)、Range を返さないサーバーは、今までどおりパック全体を落とす。このときも手元にあるファイルは展開せずにリンクする。位置のないパックは `bonsaiai-dev sources repack N [--model NAME] --apply` で取得元の中で書き直す (`store.Repack`: 落として、展開せずにフレームに書き直し、新しい名前で置いてから `entry.json` を書き換え、古いパックを消す。digest は変わらない)。NAS の Anima-Turbo の v5 と v6 はファイルの中身が 3.07 GB のほぼ全部同じで、違うのは小さいファイルだけ: 書き直したあとは、版を上げても数 MB で済む
+  - 版が上がった書き出しは消さずに上から取る: 実行は版の違う書き出しを取り直し (`llm.StaleExport`)、`bonsaiai models update` は、取得元に今のものがある Core AI の書き出しと Core ML のパッケージを消さずに印 (`.done`) だけ外す (`cachecmd.Refetched`)。どちらも、変わっていないファイルは同じファイルのまま残る。変わらなかったプログラム (同じ `main.hash`) は Core AI のコンパイル結果も残り、置き換わったものの分だけ消す (`cache.DropCoreAI`)
+  - 測った値 (plamo-3-translate-0.8b の書き出し、96 ファイル 0.74 GB、HTTP 越し): 空の手元は 0.735 GB を 1 回で。プログラム 1 つの `main.mlirb` を変えた次の版は、その 1 フレーム (0.18 GB) を 1 回の Range で。中身が同じ版は 0 バイト
 - 変換結果が手元か取得元にあるモデルは小さなファイルだけを見る: たとえば `mtpArch` は分割のチェックポイントなら `model.safetensors.index.json` の `weight_map` を読み、重みを落とさない
 
 ### 同意の要るリポジトリ (gated、`internal/chat/hfauth.go`)
@@ -197,7 +203,8 @@ converted/MODEL/TARGET/EXPORT/VERSION/   変換結果。entry.json を最後に�
 - どのドライバーが読めるか: 文脈の blob の版で決まる。HNRD 2.41 が書くのは blob 3.3.3、読めるのはそれとそれより古いもの (QAIRT 2.37〜2.41 は 3.3.3 を書く。2.42 の 3.3.4、2.52 の 4.0 は断る)。新しいドライバーや SDK で作ったパッケージは古いドライバーに断られ、その機械は自分で変換してコンパイルする (上)。パッケージは利用者の一番古いドライバーが読める道具で作る。キーにはドライバーも blob の版も入っていないので、新旧のドライバー向けを並べて置くことはまだできない ([qualcomm.ja.md](qualcomm.ja.md) 10 節)
 - 置く (2026-12-06 から): Windows の機械 1 台で `bonsaiai-dev models package MODEL/qnn` (model-recipes.yaml の `qualcomm.prebuild` のすべてのアーキテクチャ。`MODEL/qnn-ARCH` で 1 つ)。Snapdragon は要らない。アプリと同じにモデルを用意し (`chat.WithQNNPackage(ctx, arch)`)、各プログラムを QAIRT の x86-64 のコンパイラでオフラインにコンパイルして (`internal/qnn/qnnprep`。`prebuild` の QAIRT の版を `internal/qnn/qairt` が Qualcomm の SDK の zip から Range で取り、SHA-256 を確かめてキャッシュの `tools/qairt` に置く。Windows on Arm では x86-64 の補助プログラムを `GOARCH=amd64` でビルドし、エミュレーションで動かす)、パッケージを作り、書き戻す取得元 (NAS) に置く。なければ手元に説明付きで残る。Hugging Face へは `bonsaiai-dev hf` が取得元の `qnn-v73` と `qnn-v81` を上げる。それまでは、その HTP の Snapdragon でドライバー (HNRD) がコンパイルしたものを書き戻していた (`qnnbackend.Prebuild`、消した)
 - エンコーダー (2026-12-05): マルチモーダルのモデルの画像と音声のエンコーダーもパッケージに入れる。それぞれコンパイルし (`NAME.qnn`)、プログラムのメタデータ (`Manifest.Meta`: アーキテクチャ、画像の大きさかフレーム数。`vision.Load` と `audio.Load` が `runner.Open` 越しに確かめる) を持つ 1 部品のマニフェストを添え、`config.json` の横で読むファイル (`processor_config.json`) と、`package.json` の `vision` / `audio`。そうしたモデルの鍵には `encoders` (`vision`、`audio`、`vision+audio`。定義の features から) を足し、パッケージからエンコーダーを読まない bonsaiai が取らないようにする。ほかのモデルの鍵は変わらない。LFM3-VL-2B、LFM3-Audio-2B、LFM3-Omni-2B (版 1)。
-- まだ: 専門家の混合 (MoE) と MTP の層のあるモデルは、作るときに断る。`qnn-v73` のパッケージを Snapdragon X で動かすこと、オフラインのコンパイルの生成が HNRD のものより 1 割ほど遅いこと ([qualcomm.ja.md](qualcomm.ja.md) 10 節)、Linux で作ること (`x86_64-linux-clang` の `libHtpPrepare.so`)、プランのダウンロードの大きさ (models.yaml の `bytes` はチェックポイントのもの)
+- 専門家の混合 (2026-12-10): 専門家を CPU で動かすモデル (`internal/lowbit`) は、専門家のパック (`ExpertsPack`、形のメモリで 2 か 3 ビット) と、n-gram の埋め込みのあるモデルなら文脈の表 (`PrepareContextTables`) を入れて作る。目次は専門家を残し、ホストのチェックポイントを外す (`manifest_retarget.go`)。形のプロンプトのプログラムは作る先のメモリに従う (`PrefillFor` に `catalog.Model.RunsOn`)ので、16 GB の形には入らない。Qwen4-35B-A3B (版 2: プロンプトのプログラムは 32 行。版 1 の 128 行は HTP のプロセスドメインに収まらず、読み込みに 11 分かかった)
+- まだ: MTP の層のあるモデルは、作るときに断る。`qnn-v73` のパッケージを Snapdragon X で動かすこと、オフラインのコンパイルの生成が HNRD のものより 1 割ほど遅いこと ([qualcomm.ja.md](qualcomm.ja.md) 10 節)、Linux で作ること (`x86_64-linux-clang` の `libHtpPrepare.so`)、プランのダウンロードの大きさ (models.yaml の `bytes` はチェックポイントのもの)
 - LFM3-1.7B (fp16、p8192、32 GB の形。X2 Plus、HNRD 2.41): パッケージは 7.1 GB (7 パートのプログラム 2 つがそれぞれ重みを持つ、表 0.5 GB)。パッケージだけの空のキャッシュから `bonsaiai models prepare` が 25 秒で準備完了 (`original/` なし、トークナイザーも落とさない)、`bonsaiai-chat` が 21.6 トークン/秒で答える。取得元もなく `BONSAIAI_MODEL_HUGGING_FACE=false` でも 28 秒で準備完了、28.1 トークン/秒。WebDAV の NAS (Wi-Fi) 越し: 7.53 GB を 7.43 GB に詰めて 20 分 38 秒で置いた (6.1 MB/秒)。NAS だけで `BONSAIAI_MODEL_HUGGING_FACE=false` の空のキャッシュが 10 分 49 秒で準備完了 (ダウンロード 約 11 MB/秒、読み込み 19 秒)、33.2 トークン/秒で答えた
 
 ## 同じファイルをディスクの上で共有する
@@ -219,6 +226,7 @@ converted/MODEL/TARGET/EXPORT/VERSION/   変換結果。entry.json を最後に�
   - 前からあるファイル: `chat.Prepare` がモデルのフォルダごとに 1 回 `llm.ShareWeights` (印は `.weights-shared`)
   - AMD の書き出し: bonsaiai-chat、bonsaiai-agent の `-iron`、bonsaiai-image が読む前に `iron.ShareExport` / `cache.ShareFiles`: 1 MiB 以上のファイルを、隣の書き出し (`manifest.json` があるか、名前に `.amd-npu` を含む) か前のファイルの同じバイトのものの写しにする。置き換えるのは読むフォルダだけ。印は `.files-shared` で、それより新しいファイルがあれば見直す。シンボリックリンクはたどらない
   - 元のファイル: 別のリポジトリで sha256 を固定したファイルはハードリンク
+  - 取ってきた変換結果: 隣の書き出しにある同じ SHA-256 のファイルはハードリンク (上の「ダウンロード」)。reflink のないファイルシステム (ext4、NTFS) でも共有される。`cache.Clone` は同じファイル (ハードリンク) を見て何もしない
 - 測った値: M3 でモデルのフォルダの重み 24.6 GiB が全部共有され、重みの実際のディスクは約 49.6 → 約 20 GiB。Btrfs で Gemma 4 E2B の AMD の書き出し 2 つ (7.0 + 8.2 GB) が 15.2 → 8.2 GiB、4 秒。出力は変わらない
 - 落とし穴: 前からあるファイルを写しに置き換えた後の最初の読み込みは、プログラム 1 本ごとに 20〜50 秒 (Neural Engine のシステム側のキャッシュがファイルの置き換わりを見てコンパイルし直す)。2 回目からは 2 秒前後。新しく変換するものは最初から共有なので、1 回だけ
 - 大きさはハードリンクを 1 回だけ数える (dev/ino)。macOS の `df` はこの比べには使えない (スワップとシステムのキャッシュで数十 GB 揺れる)。共有されていない大きさは APFS の `ATTR_CMNEXT_PRIVATESIZE`
@@ -247,7 +255,7 @@ converted/MODEL/TARGET/EXPORT/VERSION/   変換結果。entry.json を最後に�
 
 ## 未解決
 
-- 変換済みのモデルの Hugging Face での配布 (組織 `bonsaiai`、1 モデル 1 リポジトリ、取得元から `bonsaiai-dev models hf push` で手で上げ、元のリポジトリの前の層として読む): 読む層、`hub` の固定、`bonsaiai-dev models hf plan / push / check` を実装。まだ何も上げていない。書くための device flow、20 GB を超える書き出しを切ること、gated で断られたら止めることが残り ([../prebuilt.md](../prebuilt.md))。今は利用者の取得元で共有する
+- 変換済みのモデルの Hugging Face での配布 (組織 `bonsaiai`、1 モデル 1 リポジトリ、取得元から `bonsaiai-dev models hf push` で手で上げ、元のリポジトリの前の層として読む): 読む層、`hub` の固定、`bonsaiai-dev models hf plan / push / check` を実装し、2026-12-09 に全 46 モデルを上げて固定した (#552)。gated や非公開で断られたら、手元の変換に進まずそのエラーで止まる。書くための device flow が残り ([../prebuilt.md](../prebuilt.md))
 - 手元の並び: `models/NAME` のプログラムと `entries/` を `converted/MODEL/TARGET/EXPORT/vN/` に移し、完了の印を `entry.json` 1 つに (今は `NAME.done`、`NAME.ext.done`、`entry.json` が混在)。`~/models` を一度移して読まなくする。`modelstore` に変換の API (`Make`)。同梱の変換結果をその場で使う (今はコピー)
 - Core ML と OpenVINO のプログラムのエントリ、機械に縛られた (`host`) エントリの取得元での共有、対象の名前での AMD / Intel の NPU の世代の区別
 - 道具の引数を Go が持たない手で作る画像の書き出し (Anima): 今は名前でだけ

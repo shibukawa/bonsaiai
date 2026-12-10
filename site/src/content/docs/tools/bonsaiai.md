@@ -5,6 +5,17 @@ sidebar:
   order: 6
 ---
 
+:::note[Before the first run]
+`bonsaiai service install` sets up **bonsaiaid**, the per-user service every Bonsai AI Engine command runs its models in (macOS and Linux; on Windows run `bonsaiaid serve`, or set `BONSAIAI_DAEMON=off`). Install the commands first:
+
+```sh
+go install github.com/shibukawa/bonsaiai/cmd/...@latest
+bonsaiai service install
+```
+
+The NPU's driver: [Install](/bonsaiai/install/).
+:::
+
 The housekeeping command: what the NPU is doing, what the cache holds, how models are run on this machine, and help when something fails.
 
 ## Status

@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -28,6 +29,12 @@ import (
 // HubEnv=false keeps bonsaiai from reading the converted models on Hugging Face (they are made
 // here, or come from the sources, instead). HuggingFaceEnv=false keeps it off them too.
 const HubEnv = "BONSAIAI_MODEL_HUB"
+
+// ErrHubRefused is in the error of a repository of Hugging Face that refuses to be read here: a
+// gated one whose terms are not agreed to or that no one signed in to, a private one without a
+// token that reads it. Its error says what to do, and what the repository holds is not converted
+// here instead (llm.MayConvert; BONSAIAI_MODEL_HUB=false does that, docs/prebuilt.md 5.2).
+var ErrHubRefused = errors.New("refused by Hugging Face")
 
 // HubEndpoint is Hugging Face's address (tests replace it).
 var HubEndpoint = "https://huggingface.co"
@@ -160,10 +167,12 @@ func HubPin(pins map[string]string, target, arch string) string {
 		return pins["apple"]
 	case target == "any":
 		// the entries every machine reads beside its conversions at the commit of those, else at
-		// the repository's any (a model that runs on the CPU alone: a static embedding's)
+		// the repository's any (a model that runs on the CPU alone: a static embedding's). A Mac
+		// whose model has no Core AI exports takes the commit of its Core ML packages (Supertonic:
+		// apple.target coreml), so that its small files (original/) come from there too
 		c := pins["amd-xdna2"]
 		if arch != "" || runtime.GOOS == "darwin" {
-			c = apple()
+			c = cmp.Or(apple(), pins["coreml"])
 		}
 		if c == "" {
 			c = pins["any"]
@@ -277,6 +286,17 @@ func (h Hub) Get(ctx context.Context, key, dst string, bar func(done, total int6
 	var n int64
 	err = signed(ctx, repo, func() (err error) { n, err = st.Get(ctx, rest, dst, bar); return err })
 	return n, err
+}
+
+func (h Hub) GetRange(ctx context.Context, key string, offset, n int64, dst string, bar func(done, total int64)) error {
+	st, repo, rest, ok, err := h.at(key)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("store: %s: %s: %w", h, key, ErrNotFound)
+	}
+	return signed(ctx, repo, func() error { return st.GetRange(ctx, rest, offset, n, dst, bar) })
 }
 
 func (h Hub) Read(ctx context.Context, key string) ([]byte, error) {

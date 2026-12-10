@@ -51,7 +51,7 @@ type builder struct {
 func (c *Config) BuildCached(b *mlpackage.Builder, w llm.Weights, opts llm.Options) (ins, outs []mlpackage.Feature, err error) {
 	// split at its attention (Paged), the host attends, its indexer choosing the keys
 	// (llm.Indexed); else the program's attention has the indexer past the dense context
-	sparse := opts.Paged == 0 && opts.Cache+opts.Seq > c.DenseContext()
+	sparse := opts.Paged == 0 && opts.Cache+opts.Seq > c.DenseContext() && !c.mtp
 	if sparse && opts.Cache%c.IndexerCompress != 0 {
 		return nil, nil, fmt.Errorf("qwen4moe: a KV cache of %d is not of whole groups of %d (the indexer's)", opts.Cache, c.IndexerCompress)
 	}
@@ -72,6 +72,8 @@ func (c *Config) BuildCached(b *mlpackage.Builder, w llm.Weights, opts llm.Optio
 			x = b.Input("x", mlpackage.Float16, 1, m.seq, m.d)
 		}
 		switch {
+		case first && c.mtp:
+			y = m.upToRouter(0, m.mtpStreams(x))
 		case first:
 			y = m.upToRouter(0, m.streamsOf(x))
 		case afterAttn:
@@ -95,11 +97,18 @@ func (c *Config) BuildCached(b *mlpackage.Builder, w llm.Weights, opts llm.Optio
 				if opts.LastRow {
 					h = m.LastRow(h, m.Input("last", 1, 1, m.seq))
 				}
-				h, _, _ = m.hyper(h, c.prefix()+"hyper_connection_mixer.", false)
+				if opts.Cache > 0 && Arch.Param(opts, "hidden-out") == "1" {
+					m.Output(h, "h") // the streams the MTP layer reads (mtp.go)
+				}
+				h, _, _ = m.hyper(h, c.mixer(), false)
 				if opts.Hidden {
 					y = m.IdentityY(h)
 				} else {
-					y = m.Linear(h, c.Head(), "y", c.VocabSize)
+					vocab := c.VocabSize
+					if len(opts.HeadRows) > 0 {
+						vocab = len(opts.HeadRows) // the weights read the rows alone (MTP.BuildCached)
+					}
+					y = m.Linear(h, c.Head(), "y", vocab)
 				}
 			}
 		}
@@ -393,7 +402,7 @@ func (m *builder) attention(i int, h *mlpackage.Var) *mlpackage.Var {
 		mask := m.Input("mask_full_attention", 1, 1, s, t+s)
 		if m.sparse {
 			mask = m.indexer(i, h)
-		} else {
+		} else if !m.cfg.mtp {
 			m.indexerKeys(i, h)
 		}
 		o = m.SDPAGrouped(q, k, v, 1/math.Sqrt(float64(hd)), func() *mlpackage.Var { return mask })

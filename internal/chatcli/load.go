@@ -27,6 +27,7 @@ type LoadFlags struct {
 	ExpertsKey  string        `placeholder:"KEY" help:"A mixture of experts whose experts do not all fit in memory: the name of this application's counts of the experts it runs, which choose the ones kept wired (default: the command, chat, agent or serve; off: none read or kept)."`
 	ReserveMoE  string        `name:"reserve-moe-memory" placeholder:"SIZE" help:"A mixture of experts whose experts run on the Neural Engine (LFM2-8B-A1B): the memory kept for its experts, a size or a part of the machine's memory (8GB, 50%): they then stay in memory while the model is loaded, and a run does not slow down when other applications take the memory (an M2 of 16 GB with 6 GB taken: 6 against 12 tokens/s; 8GB holds all of LFM2-8B-A1B's). Default: none kept."`
 	Models      string        `placeholder:"FILES" help:"${models_usage}."`
+	Boost       bool          `help:"Run the chat model as fast as the machine can, for more power: the NPU's highest clocks and, for a mixture of experts whose experts run on the CPU, its workers kept awake (Qwen4-35B-A3B on a Snapdragon X2 Plus: 12 to 13 → 18.5 tokens/s, about 1.6 times the energy a token)."`
 }
 
 // ConvertFlags are how a chat model is converted and run.
@@ -44,7 +45,7 @@ type ConvertFlags struct {
 	FormatFor string  `placeholder:"SUBSTRING=FORMAT,..." help:"Another weight format for the chat model's tensors whose names contain SUBSTRING, e.g. per_layer=lut8 (the last match wins); the programs are converted anew for them."`
 	Tier      *string `placeholder:"TOKENS,..." help:"Caches shorter than --context to run on while a conversation is short, comma separated (a step costs in proportion to the cache); empty or none for none, auto for 4096 with a model in 4 bit tables and none with 6 or 8 bits (four such programs overflow the Neural Engine's compile cache and every start compiles them again). On coreai, a model split at its attention (--paged) runs a whole program with its cache inside first: auto for the longest of 512 to 4096 whose keys and values take at most 4 MiB a layer (2048 for LFM3-1.7B, 1024 for Qwen3-0.6B), when the Neural Engine holds its weights twice (default: the model's definition for this machine's memory (models.yaml's tier: none for LFM3-1.7B, Qwen3-0.6B and Qwen3.5-0.8B on 8 GB), else auto)."`
 	Draft     int     `default:"8" help:"Tokens per call of the program that checks drafts (speculative decoding: tokens guessed from the prompt and the answer so far are checked in one call); 0 or 1 turns it off."`
-	MTP       string  `name:"mtp" default:"${mtp}" help:"auto: drafts also from the checkpoint's multi-token prediction layer when it has one (Qwen3.5, Qwen4); off: from the prompt alone."`
+	MTP       string  `name:"mtp" default:"${mtp}" help:"auto: drafts also from the checkpoint's multi-token prediction layer when it has one (Qwen3.5, Qwen4), else from the block drafter its recipe names (LFM3-1.7B, Gemma 4 E2B); off: from the prompt alone."`
 	Prefill   string  `help:"A program of 64 tokens per call (128 for a model split at its attention) to read prompts beside the one that generates: auto (unless the two would not stay in the Neural Engine's compile cache of about 4 GiB, as Gemma 4 E4B's do not: then the one that generates reads the prompts, slower for long ones), on or off (default: the model's definition for this machine's memory, else auto)."`
 	Memory    int     `placeholder:"GB" help:"Run the model as on a machine of this much memory, as MODEL.md's columns: --memory 8 on a 16 GB Mac for the smaller programs models.yaml gives 8 GB (LFM3-1.7B and Qwen3.5-0.8B without the whole program of short conversations, Qwen3-1.7B without the one that reads prompts), to leave room for other programs. Kept for the model once it is ready, and every bonsaiai command runs it so (bonsaiai memory shows and changes it; a tag of memory, lfm3:8g, does the same) (default: the memory chosen for the model, else BONSAIAI_MEMORY, else the machine's)."`
 }
@@ -294,6 +295,9 @@ func Options(lf *LoadFlags, cf *ConvertFlags, expertsKey string) []ai.Option {
 	}
 	if lf.ReserveMoE != "" {
 		set["reserve_moe_memory"] = lf.ReserveMoE
+	}
+	if lf.Boost {
+		set["boost"] = "on"
 	}
 	if cf != nil && !cf.Sparse {
 		set["sparse"] = "off"

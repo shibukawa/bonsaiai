@@ -3,6 +3,7 @@ package lfm3
 import (
 	"fmt"
 	"math"
+	"slices"
 
 	"github.com/shibukawa/bonsaiai/internal/llm"
 	"github.com/shibukawa/bonsaiai/internal/llm/blocks"
@@ -22,6 +23,10 @@ type Options struct {
 	// hidden), besides the logits y: LFM3-Audio's speech output samples from it
 	// (internal/llm/decode reads it as Session.Hidden).
 	HiddenOut bool
+	// Taps are the layers K whose output (the residual stream after layer K) the program also
+	// outputs as tap_K (1, seq, hidden) when it runs the end of that layer: a drafter's features
+	// (internal/llm/lfm3dflash).
+	Taps []int
 }
 
 type builder struct {
@@ -94,9 +99,12 @@ func BuildCached(b *mlpackage.Builder, cfg *Config, w llm.Weights, opts Options)
 		for i := opts.Start; i < opts.Start+opts.Layers; i++ {
 			if i == opts.Start && i > 0 && m.paged(i) {
 				h = m.afterAttention(i, h) // the host attended between the parts
-				continue
+			} else {
+				h = m.layer(i, h)
 			}
-			h = m.layer(i, h)
+			if slices.Contains(opts.Taps, i) {
+				m.Output(h, fmt.Sprintf("tap_%d", i))
+			}
 		}
 		if end := opts.Start + opts.Layers; end < cfg.NumLayers && m.paged(end) {
 			m.beforeAttention(end, h) // the host attends next; y is the hidden state entering end

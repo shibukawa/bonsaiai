@@ -87,8 +87,7 @@ A GPU can also move parts out to the CPU's memory (diffusers' offloading), at th
 Ready-made commands for chat, coding agents, translation, pictures, speech and more. Each picks its model by use and the machine's memory.
 
 ```sh
-git clone https://github.com/shibukawa/bonsaiai && cd bonsaiai
-go install ./cmd/... && bonsaiai service install
+go install github.com/shibukawa/bonsaiai/cmd/...@latest && bonsaiai service install
 bonsaiai-dev report -o report.md                # can Bonsai AI Engine run this machine's NPU?
 bonsaiai-chat "What is the capital of Japan?"   # the first run downloads and converts the model
 bonsaiai-image generate "A red fox in a snowy forest at dawn"

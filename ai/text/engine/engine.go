@@ -30,10 +30,9 @@ import (
 )
 
 // fetchWeights downloads the checkpoint a language model's programs are converted from
-// (airole.Role.FetchInputs).
+// (airole.Role.FetchInputs): none for one converted from a derived checkpoint (Qwen4-35B-A3B).
 func fetchWeights(e airole.PrepareEnv) error {
-	_, err := chat.FetchWeights(e.Ctx, e.Model.Source(), e.Log)
-	return err
+	return chat.FetchConvertInputs(e.Ctx, e.Model.Source(), e.Log)
 }
 
 func init() {
@@ -397,7 +396,7 @@ func prepareEngine(e airole.PrepareEnv) (f airole.Files, err error) {
 		return f, err
 	}
 	c, err := chat.Prepare(e.Ctx, chat.Setup{Dir: e.Dir, Repo: m.Source(), Arch: m.Arch, Name: e.Base.Name,
-		Context: m.Run.Context, Paged: m.Run.Paged, Shortest: shortest, Prefill: m.Run.Prefill, Format: m.Run.Format,
+		Context: m.Run.Context, Paged: m.Run.Paged, Shortest: shortest, Prefill: chat.PrefillFor(e.Base.Name, m.Source(), e.NPU.Format, m.Run.Prefill, m.RunsOn), Format: m.Run.Format,
 		Codes: set["codes"], CodesHash: m.Run.Codes, FormatFor: split(set["format_for"]),
 		Draft: draft, MTP: cmp.Or(set["mtp"], chat.MTPAuto), Tiers: tiers, Backend: e.NPU.Device, Experts: m.Run.Experts, Log: e.Log})
 	if err != nil {
@@ -409,6 +408,9 @@ func prepareEngine(e airole.PrepareEnv) (f airole.Files, err error) {
 	}
 	f.SetValue("tiers", strconv.Itoa(len(c.Tiers)))
 	f.Set("mtp", c.MTP...)
+	if c.Drafter != "" {
+		f.Set("drafter", c.Drafter) // the block drafter's program, its export's files beside it
+	}
 	// the encoders converted by hand, else those Prepare converted (a model with vision or audio)
 	f.Set("vision", or(ps["vision"], c.Vision)...)
 	f.Set("audio", or(ps["audio"], c.Audio)...)
@@ -421,6 +423,9 @@ func prepareEngine(e airole.PrepareEnv) (f airole.Files, err error) {
 	f.SetValue("backend", c.Backend)
 	if c.ExpertsPack != "" {
 		f.Set("experts_pack", c.ExpertsPack)
+	}
+	if c.ContextDir != "" {
+		f.Set("context_dir", c.ContextDir)
 	}
 	if m.Run.KV != "" {
 		f.SetValue("kv", m.Run.KV) // the format of its caches on the host, for the memory it runs as
@@ -448,8 +453,8 @@ func loadEngine(ctx context.Context, f airole.Files, e airole.LoadEnv, role stri
 		Vision: f.Paths["vision"], Audio: f.Paths["audio"], Rotated: f.Values["rotated"] == "true",
 		ModelConfig: f.Path("config"), Weights: f.Path("weights"), Tokenizer: f.Path("tokenizer"),
 		Name: f.Values["name"], Backend: f.Values["backend"], CacheDir: e.Cache, Log: e.Log,
-		PromptDir: chat.PromptStore(set["prompt_cache"], e.Cache), Idle: idle, Dense: set["sparse"] == "off",
-		ExpertsPack: f.Path("experts_pack")}
+		PromptDir: chat.PromptStore(set["prompt_cache"], e.Cache), Idle: idle, Dense: set["sparse"] == "off", Boost: set["boost"] == "on",
+		ExpertsPack: f.Path("experts_pack"), Drafter: f.Path("drafter"), ContextDir: f.Path("context_dir")}
 	kv, err := decode.ParseKVFormat(cmp.Or(set["kv"], f.Values["kv"]))
 	if err != nil {
 		return nil, fmt.Errorf("text: kv: %w", err)

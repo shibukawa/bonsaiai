@@ -68,6 +68,7 @@ func Lower(g *qnn.Graph, fn *milspec.Function, weights io.ReaderAt, extra ...str
 type rules struct {
 	rootDivide bool // the norms' guards' divisions by the root twice (RootDivide)
 	expFloor   bool // exp(max(x, -64)) (ExpFloor)
+	streams    bool // copies of a value times a weight per copy as a broadcast (StreamsBroadcast)
 	precise    bool // sigmoids through Tanh, exact GELUs in the tanh form (PreciseActivations)
 }
 
@@ -78,7 +79,7 @@ func lower(g *qnn.Graph, fn *milspec.Function, weights io.ReaderAt, ranges map[s
 		return nil, fmt.Errorf("qnnlower: the function has no block for opset %q", fn.GetOpset())
 	}
 	l := &lowerer{
-		g: g, weights: weights, ranges: ranges, rootDivide: r.rootDivide, expFloor: r.expFloor, precise: r.precise, rootDiv: map[string]bool{}, mlp: map[string]gatedMLP{}, taps: map[string]convTaps{}, made: map[string]*value{},
+		g: g, weights: weights, ranges: ranges, rootDivide: r.rootDivide, expFloor: r.expFloor, streams: r.streams, streamCopies: map[string]string{}, precise: r.precise, rootDiv: map[string]bool{}, mlp: map[string]gatedMLP{}, taps: map[string]convTaps{}, made: map[string]*value{},
 		vals: map[string]*value{}, consts: map[string]*milspec.Value{}, alias: map[string]string{}, formed: map[*qnn.Tensor]*value{},
 		outName: map[string]string{},
 		skip:    map[string]bool{}, silu: map[string]string{}, scoreScale: map[string]float32{}, expSigmoid: map[string]expSigmoid{}, rms: map[string]rmsNorm{}, rmsGamma: map[string]rmsGamma{}, rotate: map[string]string{}, quant: map[string]*milspec.Operation{}, qw: map[string]*value{},
@@ -112,7 +113,10 @@ type lowerer struct {
 	alias   map[string]string         // identity outputs: the value they pass on
 	outName map[string]string         // MIL values that are the function's outputs: the output's name
 	skip    map[string]bool           // operations folded into another (silu)
-	silu    map[string]string         // real_div outputs that are x / (1 + exp(-x)): their x
+	// streamCopies are mul outputs that are a value copied along a new axis times a weight per
+	// copy (StreamsBroadcast): the copied value, built as a broadcast instead
+	streamCopies map[string]string
+	silu         map[string]string // real_div outputs that are x / (1 + exp(-x)): their x
 	// scoreScale are the matmuls whose scores a constant scales before their softmax: the
 	// constant, put on x (findScaledScores)
 	scoreScale map[string]float32
@@ -137,6 +141,8 @@ type lowerer struct {
 
 	// expFloor lowers exp(x) as exp(max(x, -64)) (ExpFloor)
 	expFloor bool
+	// streams builds copies of a value times a weight per copy as a broadcast (StreamsBroadcast)
+	streams bool
 	// precise lowers sigmoids through Tanh and exact GELUs in the tanh form (PreciseActivations)
 	precise bool
 }
@@ -187,6 +193,7 @@ func (l *lowerer) lower(fn *milspec.Function, block *milspec.Block, extra []stri
 	l.findAbsScaled(block, producer)
 	l.findHeadRules(block, producer)
 	l.findScaledScores(block, producer)
+	l.findStreamCopies(block, producer)
 	var extras []string
 	for _, e := range extra {
 		if op := producer[e]; op != nil && op.GetType() != "const" && op.GetType() != "identity" && l.outName[e] == "" && !l.skip[e] {
@@ -677,6 +684,15 @@ func (l *lowerer) op(op *milspec.Operation) {
 			emit("Reshape", nil, l.in(op, "x").t)
 		}
 	case "add", "sub", "mul", "real_div", "maximum", "minimum":
+		if v, ok := l.streamCopies[name]; ok {
+			// (1, s, n, d) copies of v (1, s, d) times w (1, s, n, 1) as v (1, s, 1, d) times w,
+			// broadcast (StreamsBroadcast)
+			src := l.value(v)
+			o := l.tmp(name+"__v", []int{shape[0], shape[1], 1, shape[3]})
+			l.node("Reshape", nil, []*qnn.Tensor{src.t}, o)
+			emit("ElementWiseMultiply", nil, o, l.ranked(l.in(op, "y"), len(shape)).t)
+			return
+		}
 		x, y := l.ranked(l.in(op, "x"), len(shape)), l.ranked(l.in(op, "y"), len(shape))
 		if l.rootDiv[name] {
 			// x / y as x · rsqrt(y) · rsqrt(y): the HTP divides 128 rows by a reciprocal, which
@@ -702,6 +718,17 @@ func (l *lowerer) op(op *milspec.Operation) {
 			return
 		}
 		emit(unaryOps[typ], nil, x.t)
+	case "log":
+		// log(x + epsilon) (Qwen4's softplus, written out by its builder)
+		x := l.in(op, "x")
+		if eps := l.float(op, "epsilon", 0); eps != 0 {
+			e := l.tensor(name+"__eps", qnn.TensorStatic, ones(len(shape)), f16Bytes(eps))
+			s := l.tmp(name+"__x", shape)
+			l.node("ElementWiseAdd", nil, []*qnn.Tensor{x.t, e}, s)
+			emit("ElementWiseLog", nil, s)
+			return
+		}
+		emit("ElementWiseLog", nil, x.t)
 	case "rsqrt":
 		// 1 / sqrt(x + epsilon)
 		x := l.in(op, "x")
@@ -1978,5 +2005,72 @@ func (l *lowerer) findScaledScores(block *milspec.Block, producer map[string]*mi
 		l.scoreScale[v] = c
 		l.alias[in] = v
 		l.skip[in] = true
+	}
+}
+
+// findStreamCopies finds mul(reshape(concat(v, v, ..., v) on the last axis) to (1, s, n, d),
+// w (1, s, n, 1)) whose concat and reshape nothing else reads (Qwen4-MoE's gated residual adding a
+// block's output to its streams with their weights), to build it as v (1, s, 1, d) times w,
+// broadcast (StreamsBroadcast).
+func (l *lowerer) findStreamCopies(block *milspec.Block, producer map[string]*milspec.Operation) {
+	if !l.streams {
+		return
+	}
+	uses := map[string]int{}
+	for _, op := range block.GetOperations() {
+		for _, a := range op.GetInputs() {
+			for _, b := range a.GetArguments() {
+				if n := b.GetName(); n != "" {
+					uses[n]++
+				}
+			}
+		}
+	}
+	for _, o := range block.GetOutputs() {
+		uses[o]++
+	}
+	arg := func(op *milspec.Operation, key string) string {
+		a := op.GetInputs()[key]
+		if a == nil || len(a.GetArguments()) != 1 {
+			return ""
+		}
+		return a.GetArguments()[0].GetName()
+	}
+	for _, mul := range block.GetOperations() {
+		if mul.GetType() != "mul" {
+			continue
+		}
+		shape := shapeOf(mul.GetOutputs()[0].GetType())
+		r := arg(mul, "x")
+		rs := producer[r]
+		if len(shape) != 4 || rs == nil || rs.GetType() != "reshape" || uses[r] != 1 {
+			continue
+		}
+		if ys := producer[arg(mul, "y")]; ys == nil || !equal(shapeOf(ys.GetOutputs()[0].GetType()), []int{shape[0], shape[1], shape[2], 1}) {
+			continue
+		}
+		c := arg(rs, "x")
+		cc := producer[c]
+		if cc == nil || cc.GetType() != "concat" || uses[c] != 1 || l.boolean(cc, "interleave") {
+			continue
+		}
+		cshape := shapeOf(cc.GetOutputs()[0].GetType())
+		if ax := l.ints(cc, "axis"); len(ax) != 1 || (ax[0] != -1 && int(ax[0]) != len(cshape)-1) {
+			continue
+		}
+		vals := cc.GetInputs()["values"].GetArguments()
+		if len(vals) != shape[2] || len(cshape) != 3 || cshape[1] != shape[1] || cshape[2] != shape[2]*shape[3] {
+			continue
+		}
+		v := vals[0].GetName()
+		same := v != ""
+		for _, a := range vals {
+			same = same && a.GetName() == v
+		}
+		if !same {
+			continue
+		}
+		l.streamCopies[mul.GetOutputs()[0].GetName()] = v
+		l.skip[r], l.skip[c] = true, true
 	}
 }

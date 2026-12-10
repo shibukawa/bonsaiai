@@ -384,3 +384,103 @@ sb43:
 	SUBS $1, R24, R24
 	BNE row43
 	RET
+
+// Decoding to int8 (decodeQ2NEON, decodeQ3NEON): a row's blocks as BLOCK4 unpacks them, each
+// value k·level, stored 32 bytes a block at R1, and the super block's d at R2 once a block.
+#define DECBLOCK(XA, XB, xa, xb) \
+	VTBL V11.B16, [V10.B16], V6.B16 \
+	VADD V28.B16, V11.B16, V11.B16 \
+	VTBL XA.B16, [V30.B16], XA.B16 \
+	VTBL XB.B16, [V30.B16], XB.B16 \
+	MUL16B(6, xa, xa) \
+	MUL16B(6, xb, xb) \
+	VST1.P [XA.B16, XB.B16], 32(R1)
+
+#define DECD \
+	FMOVS.P F17, 4(R2) \
+	FMOVS.P F17, 4(R2) \
+	FMOVS.P F17, 4(R2) \
+	FMOVS.P F17, 4(R2) \
+	FMOVS.P F17, 4(R2) \
+	FMOVS.P F17, 4(R2) \
+	FMOVS.P F17, 4(R2) \
+	FMOVS.P F17, 4(R2)
+
+// func decodeQ2NEON(rows *byte, nsb int, dst *int8, ws *float32, tab *byte)
+// nsb super blocks (of rows one after another) into dst (256 a super block) and ws (8 each).
+TEXT ·decodeQ2NEON(SB), NOSPLIT, $0-40
+	MOVD rows+0(FP), R0
+	MOVD nsb+8(FP), R23
+	MOVD dst+16(FP), R1
+	MOVD ws+24(FP), R2
+	MOVD tab+32(FP), R17
+	VLD1 (R17), [V29.B16, V30.B16]
+	VMOVI $3, V31.B16
+	VMOVI $2, V28.B16
+	VMOVI $15, V27.B16
+	VMOVI $4, V26.B16
+dsb2:
+	KD4(64, 72)
+	LOADPAIR(0)
+	FIELDS4
+	DECBLOCK(V2, V3, 2, 3)
+	DECBLOCK(V4, V5, 4, 5)
+	LOADPAIR(16)
+	FIELDS4
+	DECBLOCK(V2, V3, 2, 3)
+	DECBLOCK(V4, V5, 4, 5)
+	LOADPAIR(32)
+	FIELDS4
+	DECBLOCK(V2, V3, 2, 3)
+	DECBLOCK(V4, V5, 4, 5)
+	LOADPAIR(48)
+	FIELDS4
+	DECBLOCK(V2, V3, 2, 3)
+	DECBLOCK(V4, V5, 4, 5)
+	DECD
+	ADD $74, R0, R0
+	SUBS $1, R23, R23
+	BNE dsb2
+	RET
+
+// func decodeQ3NEON(rows *byte, nsb int, dst *int8, ws *float32, tab *byte)
+TEXT ·decodeQ3NEON(SB), NOSPLIT, $0-40
+	MOVD rows+0(FP), R0
+	MOVD nsb+8(FP), R23
+	MOVD dst+16(FP), R1
+	MOVD ws+24(FP), R2
+	MOVD tab+32(FP), R17
+	VLD1 (R17), [V29.B16, V30.B16]
+	VMOVI $3, V31.B16
+	VMOVI $2, V28.B16
+	VMOVI $15, V27.B16
+	VMOVI $4, V26.B16
+dsb3:
+	KD4(96, 104)
+	LOADHIGH(64)
+	LOADPAIR(0)
+	FIELDS4
+	HIGH04
+	DECBLOCK(V2, V3, 2, 3)
+	DECBLOCK(V4, V5, 4, 5)
+	LOADPAIR(16)
+	FIELDS4
+	HIGH14
+	DECBLOCK(V2, V3, 2, 3)
+	DECBLOCK(V4, V5, 4, 5)
+	LOADHIGH(80)
+	LOADPAIR(32)
+	FIELDS4
+	HIGH04
+	DECBLOCK(V2, V3, 2, 3)
+	DECBLOCK(V4, V5, 4, 5)
+	LOADPAIR(48)
+	FIELDS4
+	HIGH14
+	DECBLOCK(V2, V3, 2, 3)
+	DECBLOCK(V4, V5, 4, 5)
+	DECD
+	ADD $106, R0, R0
+	SUBS $1, R23, R23
+	BNE dsb3
+	RET

@@ -168,7 +168,9 @@ const (
 func metadata(a *Arch, model Model, w Weights, opts Options) map[string]string {
 	m := map[string]string{MetaSource: w.Source(), MetaFormat: opts.Format, MetaArch: a.Name}
 	for _, p := range a.Params {
-		m[MetaParam+p.Name] = a.Param(opts, p.Name)
+		if v := a.Param(opts, p.Name); !p.Optional || v != p.Default {
+			m[MetaParam+p.Name] = v
+		}
 	}
 	for name, v := range a.Fixed {
 		m[MetaParam+name] = v

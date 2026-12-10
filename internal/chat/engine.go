@@ -29,6 +29,8 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/llm/experts"
 	"github.com/shibukawa/bonsaiai/internal/llm/iron"
 	"github.com/shibukawa/bonsaiai/internal/mem"
+	"github.com/shibukawa/bonsaiai/internal/mxfp4"
+	"github.com/shibukawa/bonsaiai/internal/syncx"
 	"github.com/shibukawa/bonsaiai/internal/tokenizer"
 	"github.com/shibukawa/bonsaiai/internal/vision"
 )
@@ -48,6 +50,10 @@ type Config struct {
 	// guesses the drafts of speculative decoding from the model's final hidden states: the
 	// Packages must output them (hidden-out). Empty: drafts from the prompt alone.
 	MTP []string
+	// Drafter is the program of the model's block drafter (dflashbuild.go: its export holds its
+	// config and vocabulary beside it), which guesses a block of drafts from the model's features:
+	// the Packages must output them (taps). Empty: drafts from the prompt alone.
+	Drafter string
 	// Rotated says the Packages were built from the residual stream rotated (llm.RotateParam):
 	// Weights then holds the rotated embedding table, and the host takes rows back to the
 	// checkpoint's (llm.Unrotate) for a program built unrotated (MTP).
@@ -85,6 +91,10 @@ type Config struct {
 	// ExpertsPack is the pack of the experts the host runs in place of the one the programs name
 	// (chain.Options.ExpertsPack: one in internal/lowbit's formats, LowbitDir), "" for theirs.
 	ExpertsPack string
+	// ContextDir is the folder of the tables of the inputs computed from the tokens before
+	// (llm.ContextInputs: Qwen4's n-gram table), "" to find them by config.json (contextDir): a
+	// package's config.json (the Hexagon NPU's, qnnPrebuilt) is not beside the release
+	ContextDir string
 	// KV is the format a model split at its attention with an indexer (llm.Indexed) holds its
 	// long caches in on the host (decode.Session.SetKVFormat; models.yaml's kv), KVChunks for the
 	// attention programs' chunks. BONSAIAI_DEV's kv=FORMAT overrides it.
@@ -96,7 +106,16 @@ type Config struct {
 	// the two-level attention (decode.Sparse) past the length where it costs fewer calls, about
 	// 48K tokens with chunks of 8192.
 	Dense bool
+	// Boost runs the model as fast as the machine can, for more power: the NPU's highest clocks
+	// (bonsaiai.PowerPerformance: the Hexagon NPU's burst) and the CPU's workers of a mixture of
+	// experts kept awake between layers (BoostSpin). Qwen4-35B-A3B on a Snapdragon X2 Plus,
+	// one program: 12 to 13 → 18.5 tokens/s, 1.25 → 1.96 J a token (docs/design/qualcomm.md 17).
+	Boost bool
 }
+
+// BoostSpin is how long the experts' idle CPU workers wait for the next layer before they sleep
+// with Config.Boost: 100 µs did as well as 5 ms (their waking took a layer 0.88 ms, not 0.26).
+const BoostSpin = 300 * time.Microsecond
 
 // programName is a model's name from the path of its program: the file name without the
 // extension of a package, an IR or a list of parts.
@@ -149,9 +168,10 @@ type Engine struct {
 	// drafter guesses the next tokens of a sequence, up to k (speculative decoding); nil for
 	// none. Load sets it to Lookup when the model has a program to check drafts with (Draft).
 	drafter func(seq []int32, k int) []int32
-	policy  *draftPolicy // whether the lookup's drafts are worth checking; nil where a check costs a step
-	mtp     *mtpDrafter  // the multi-token prediction layer (Config.MTP); nil for none
-	kinds   []tokenKind  // Tok's tokens, for repeats; set by the first generation
+	policy  *draftPolicy   // whether the lookup's drafts are worth checking; nil where a check costs a step
+	mtp     *mtpDrafter    // the multi-token prediction layer (Config.MTP); nil for none
+	dflash  *dflashDrafter // a block drafter (BONSAIAI_DEV=dflash); nil for none
+	kinds   []tokenKind    // Tok's tokens, for repeats; set by the first generation
 
 	ir *iron.Model // the model of an IRON export (Config.IRON); nil for none
 	// irUsage counts the experts an IRON mixture of experts runs, added to the files irUsageTo
@@ -328,7 +348,11 @@ func Load(ctx context.Context, c Config) (*Engine, error) {
 	e.Name = name
 	if ci, ok := model.(llm.ContextInputs); ok {
 		// the tables (Qwen4's n-gram table, mapped)
-		if e.ctxRows, err = ci.OpenContextRows(contextDir(c.ModelConfig, ci.ContextInputs())); err != nil {
+		dir := c.ContextDir
+		if dir == "" {
+			dir = contextDir(c.ModelConfig, ci.ContextInputs())
+		}
+		if e.ctxRows, err = ci.OpenContextRows(dir); err != nil {
 			return nil, err
 		}
 	}
@@ -361,7 +385,12 @@ func Load(ctx context.Context, c Config) (*Engine, error) {
 	if pf, ok := e.w.(interface{ Prefetch(maxWillNeed int64) }); ok {
 		pf.Prefetch(mem.Physical() / 8)
 	}
-	if e.dev, _, err = llm.OpenDevice(ctx, c.Backend, c.CacheDir); err != nil {
+	var devOpts []bonsaiai.Option
+	if c.Boost {
+		devOpts = append(devOpts, bonsaiai.WithPowerPolicy(bonsaiai.PowerPerformance))
+		mxfp4.SetSpin(BoostSpin)
+	}
+	if e.dev, _, err = llm.OpenDevice(ctx, c.Backend, c.CacheDir, devOpts...); err != nil {
 		e.Close()
 		return nil, err
 	}
@@ -570,6 +599,14 @@ func Load(ctx context.Context, c Config) (*Engine, error) {
 			}
 			e.drafter = e.mtp.draft
 			how = fmt.Sprintf(" (the multi-token prediction layer's %d at most, or the prompt's; loaded in %.1fs)", e.mtp.k, time.Since(t0).Seconds())
+		} else if c.Drafter != "" && e.tapsOut() {
+			t0 := time.Now()
+			if e.dflash, err = loadDFlash(ctx, e, c.Drafter); err != nil {
+				e.Close()
+				return nil, err
+			}
+			e.drafter = e.dflash.draft
+			how = fmt.Sprintf(" (blocks of the %s drafter, or the prompt's; loaded in %.1fs)", e.dflash.s.arch().Name, time.Since(t0).Seconds())
 		}
 		logf("ready: context %d tokens%s%s, up to %d tokens per call, drafts of %d checked per call%s", e.Context(), caches, paged, e.sess.Q(), d, how)
 	} else {
@@ -847,6 +884,10 @@ func (e *Engine) Close() error {
 		e.mtp.close()
 		e.mtp = nil
 	}
+	if e.dflash != nil {
+		e.dflash.close()
+		e.dflash = nil
+	}
 	if e.ctxRows != nil {
 		e.ctxRows.Close()
 		e.ctxRows = nil
@@ -1080,6 +1121,9 @@ func (e *Engine) Generate(ctx context.Context, r Request, emit func(gen []int32)
 	if e.mtp != nil {
 		e.mtp.resetRequest()
 	}
+	if e.dflash != nil {
+		e.dflash.resetRequest()
+	}
 	// pick changes the logits it is given: a copy, in one array for the whole answer (a clone a
 	// token was 1 MB of garbage a token for 248320 logits, more time than the pick)
 	var mine []float32
@@ -1206,11 +1250,17 @@ func (e *Engine) Generate(ctx context.Context, r Request, emit func(gen []int32)
 		}
 		st.Calls++
 		st.Accepted += kept - 1
+		if devenv.On("mtp.trace") {
+			fmt.Fprintf(os.Stderr, "mtp.trace: next %d %q drafts %v %q kept %d picked %d %q\n", toks[0], e.Tok.Decode(toks[:1], false), drafts, e.Tok.Decode(drafts, false), kept-1, picked, e.Tok.Decode([]int32{picked}, false))
+		}
 		if pol != nil {
 			pol.checked(match, len(drafts), kept-1, time.Since(t0))
 		}
 		if e.mtp != nil {
 			e.mtp.observed(kept - 1)
+		}
+		if e.dflash != nil {
+			e.dflash.observed(kept-1, picked, time.Since(t0))
 		}
 		for _, d := range drafts[:kept-1] {
 			if over, err := take(d); over || err != nil {
@@ -1429,7 +1479,7 @@ func (e *Engine) prefill(ctx context.Context, prompt []int32, st *Stats) ([]floa
 			kept = nil // marks of the tier before, not the store's programs'
 		}
 		before := len(e.cur.fed)
-		if ds, ok := e.sess.(*decode.Session); ok && ds.Waves() && e.mtp == nil {
+		if ds, ok := e.sess.(*decode.Session); ok && ds.Waves() && (e.mtp == nil || e.mtp.answerOnly) && e.dflash == nil {
 			// the steps after it that the cache holds as it is, read together a stage at a
 			// time (decode.Session.Steps)
 			ks, marked := []int{k}, []int(nil)
@@ -1802,14 +1852,29 @@ func (e *Engine) steps(ctx context.Context, ds *decode.Session, toks []int32, ks
 // recordHidden gives the multi-token prediction layer the model's final hidden states of the
 // tokens the last step kept, from pos0 on.
 func (e *Engine) recordHidden(pos0 int) {
+	ds, _ := e.sess.(*decode.Session)
+	if e.dflash != nil {
+		var taps [][]float32
+		if ds != nil {
+			taps = ds.TapRows()
+		}
+		e.dflash.record(e.cur.fed, pos0, taps)
+	}
 	if e.mtp == nil {
 		return
 	}
 	var rows [][]float32
-	if ds, ok := e.sess.(*decode.Session); ok {
+	if ds != nil {
 		rows = ds.HiddenRows()
 	}
 	e.mtp.record(e.cur.fed, pos0, rows)
+}
+
+// tapsOut reports whether the session's programs output the target's features a DFlash drafter
+// reads (Qwen4's taps).
+func (e *Engine) tapsOut() bool {
+	ds, ok := e.sess.(*decode.Session)
+	return ok && ds.HasTaps()
 }
 
 // lookAhead reads the rows of the prompt's tokens toks on another goroutine, in order, while the
@@ -1849,6 +1914,10 @@ func (e *Engine) lookAhead(toks []int32) (stop func()) {
 	}
 }
 
+// ctxRowsAtOnce is how many tokens' inputs from the tokens before (ctxRows) rows computes at
+// once: reads of a mapped table at random, the disk taking many together.
+const ctxRowsAtOnce = 32
+
 // rows gathers the tokens' rows: the embeddings of the tokens and of the images (negative ids),
 // and with ctxRows each token's inputs computed from it and the tokens before (toks follow the
 // tokens fed).
@@ -1864,8 +1933,16 @@ func (e *Engine) rows(toks []int32) ([][]float32, error) {
 			if err != nil {
 				return nil, err
 			}
-			embs[i] = e.ctxRows.Row(append(make([]float32, 0, len(v)+e.ctxWidth()), v...), hist[:len(fed)+i+1])
+			embs[i] = append(make([]float32, 0, len(v)+e.ctxWidth()), v...)
 		}
+		// the inputs from the tokens before, many at once (llm.ContextRows may run in several
+		// goroutines): Qwen4's n-gram rows are 16 reads at random of a table mapped from the
+		// disk a token, which one after another took a prompt of 1457 tokens 8.8 s on a
+		// Snapdragon X2 Plus, the page faults waited for in turn
+		syncx.ForEachIndexAll(context.Background(), ctxRowsAtOnce, len(toks), func(_ context.Context, i int) error {
+			embs[i] = e.ctxRows.Row(embs[i], hist[:len(fed)+i+1])
+			return nil
+		})
 		return embs, nil
 	}
 	for i, t := range toks {

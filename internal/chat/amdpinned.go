@@ -63,7 +63,7 @@ func AMDPinned(ctx context.Context, m Model, name string, have func(dir string) 
 	rel := PinnedPath(m.Name, cache.AMDTarget, name, pin)
 	i, err := shared.FetchEntry(ctx, ss, rel, func(e shared.Entry) bool { return pinTakes(pin, e) }, out, log)
 	if err != nil {
-		if errors.Is(err, cache.ErrNoRoom) {
+		if errors.Is(err, cache.ErrNoRoom) || errors.Is(err, shared.ErrHubRefused) {
 			return "", err
 		}
 		fmt.Fprintf(log, "%s: the pinned %s (%s) is in no source: %v\n", name, pin.At, short(pin.Digest), err)

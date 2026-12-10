@@ -13,6 +13,7 @@ import (
 
 	"github.com/shibukawa/bonsaiai/internal/cache"
 	"github.com/shibukawa/bonsaiai/internal/catalog"
+	devenv "github.com/shibukawa/bonsaiai/internal/dev"
 	"github.com/shibukawa/bonsaiai/internal/llm"
 )
 
@@ -122,6 +123,8 @@ func tierSlot(model string, i int) string { return model + "/tier" + strconv.Ito
 
 func mtpSlot(form string) string { return withForm("mtp", form) }
 
+func drafterSlot(form string) string { return withForm("drafter", form) }
+
 func withForm(slot, form string) string {
 	if form == "" {
 		return slot
@@ -141,6 +144,9 @@ type runSlots struct {
 func slotsOfRun(s Setup, backend string) *runSlots {
 	if backend != llm.BackendCoreAI {
 		return nil
+	}
+	if devenv.Value("routed.draft") != "" {
+		return nil // the developer's exports, not the pinned ones (planChat)
 	}
 	m := modelNamed(s.Name)
 	chip := exportChip(chipName())
@@ -173,6 +179,9 @@ func (r *runSlots) record(p *chatPlan) {
 	if p.mtp != "" {
 		p.mp.slot = mtpSlot(r.form)
 	}
+	if p.drafter != nil {
+		p.drafter.p.slot = drafterSlot(r.form)
+	}
 }
 
 // takePinned takes the exports models.yaml pins for the run's slots into pdir (here, else from
@@ -181,7 +190,8 @@ func (r *runSlots) record(p *chatPlan) {
 // programs' names are read: the export of a pin is what it is, whatever the recipe says now. It
 // reports false, having set nothing, when a slot the run needs has no pin or its export is in no
 // source: the run then builds (buildChat). An export of the programs that output their hidden
-// states for the multi-token prediction layer needs that layer's pin too.
+// states for the multi-token prediction layer needs that layer's pin too, and one of the
+// programs that output a block drafter's features (taps) the drafter's.
 func takePinned(ctx context.Context, c *Config, s Setup, a *llm.Arch, model llm.Model, pdir string, r *runSlots) (bool, error) {
 	main := modelSlot(r.chip, r.form)
 	name, ok := PinnedExport(r.m, main)
@@ -235,6 +245,23 @@ func takePinned(ctx context.Context, c *Config, s Setup, a *llm.Arch, model llm.
 			mtpPaged = mm.Paged > 0
 		}
 	}
+	// an export of the programs that output a block drafter's features (taps) needs its pin too
+	var drafter string
+	if meta[llm.MetaParam+"taps"] != "" {
+		n, ok := PinnedExport(r.m, drafterSlot(r.form))
+		if !ok {
+			return false, nil
+		}
+		out, err := pinnedHere(ctx, pdir, n)
+		if out == "" || err != nil {
+			return false, err
+		}
+		path, ok := cache.ReadDone(doneFile(out))
+		if !ok {
+			return false, nil
+		}
+		drafter = path
+	}
 	rotated := meta[llm.MetaParam+llm.RotateParam] == "1"
 	if b, err := llm.ReadBuildOf(filepath.Dir(last[0])); err == nil {
 		if v, ok := b.Convert["rotate"].(bool); ok {
@@ -259,7 +286,7 @@ func takePinned(ctx context.Context, c *Config, s Setup, a *llm.Arch, model llm.
 			return false, err
 		}
 	}
-	c.Tiers, c.Packages, c.MTP, c.Rotated = tiers, last, mtp, rotated
+	c.Tiers, c.Packages, c.MTP, c.Drafter, c.Rotated = tiers, last, mtp, drafter, rotated
 	if s.Log != nil {
 		fmt.Fprintf(s.Log, "%s: the exports models.yaml pins for %s (%s)\n", c.Name, main, strings.Join(names, ", "))
 	}
@@ -385,7 +412,7 @@ func chatSlots(ctx context.Context, m Model, chip string) (map[string]string, er
 		if err != nil {
 			return nil, err
 		}
-		models, mtp := p.exports()
+		models, mtp, drafter := p.exports()
 		if runs {
 			main := modelSlot(chip, f.name)
 			for i, n := range models {
@@ -398,6 +425,9 @@ func chatSlots(ctx context.Context, m Model, chip string) (map[string]string, er
 		}
 		if mtp != "" {
 			out[mtpSlot(f.name)] = mtp
+		}
+		if drafter != "" {
+			out[drafterSlot(f.name)] = drafter
 		}
 	}
 	return out, nil

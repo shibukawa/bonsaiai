@@ -15,7 +15,7 @@
 |---|---|---|
 | models.yaml の `hub.push` と、モデルの `hub` (リポジトリ × 対象のコミット) | `internal/chat/table.go`、`hubpins.go` | 済み。後から読んだファイルのリポジトリが先、同じリポジトリは対象ごとに上書き、`extends` は引き継がない |
 | 読む層 (取得元と同梱の後、元の HF の前) | `internal/store/hub.go`、`store.Sources` | 済み。`BONSAIAI_MODEL_HUB=false` で止まる。`hub` のないモデルにはネットに出ない。`original/` は、`hub` のあるモデルの元のリポジトリの小さいファイルだけ (下の 5.4 節、2026-12-02) |
-| 断られたときの取り方 (gated は元の HF と同じ `gate`、非公開は `HF_TOKEN` か `hf auth login`) | `internal/chat/hubpins.go` (`hubAuth`) | 済み。gated でないリポジトリにはトークンを送らない。**断られたら手元の変換に進む** (エラーで止めるのはまだ) |
+| 断られたときの取り方 (gated は元の HF と同じ `gate`、非公開は `HF_TOKEN` か `hf auth login`) | `internal/chat/hubpins.go` (`hubAuth`) | 済み。gated でないリポジトリにはトークンを送らない。**断られたら手元の変換に進まず、そのエラー (同意とサインインのやり方) で止まる** (2026-12-09、`store.ErrHubRefused`。端末のないときは同じリポジトリに 1 回だけ聞き、案内は 1 回だけ出す)。手元で変換したいなら `BONSAIAI_MODEL_HUB=false` |
 | `vN` がなければ同じ鍵の `v0-HASH` を読み、`vN` として書き戻す | `internal/chat/sharedexport.go` (`fetchFrom`) | 済み。版を書いても取得元の今の書き出しが無駄にならない |
 | `bonsaiai-dev models package MODEL[/TARGET]` (どの OS でも、その対象向けに用意して書き戻す) | `cmd/bonsaiai-dev/modelscmd`、`airole.For` / `ForTarget`、`chat.ActAsChip` | 済み (2026-11-21)。アプリの初回と同じ `airole.Role.Prepare` を、対象の NPU として呼ぶ (読み込まない)。AMD のチャットのモデルは今までの IRON の書き出し (変種ごと)。Core AI は M1 と M2 (それ以降の代表) の 2 通り: M1 だけ書き出しが違う (`wholeSlower`、`neuralEngineHold`)。Linux で M1 として作った Qwen3-0.6B の鍵は、NAS にある Mac の書き出しと同じだった |
 | `bonsaiai-dev models fetch MODEL[/TARGET]` (変換せずに、チェックポイントと取得元にある変換を手元へ) | `modelscmd/fetch.go`、`llm.WithFetchOnly` / `MayConvert` | 済み (2026-11-21)。export と同じ準備を変換なしで走らせ、取得元にないものは一覧に出す。HF から落としたものは書き戻す取得元にも入る |
@@ -139,6 +139,24 @@ tags: [bonsaiai, npu, amd-xdna2, ryzen-ai, coreai, apple-neural-engine]   # 置�
 
 まだのもの: 作った BonsaiAI のコミットと確かめた機械の列 (entry.json に持っていない)、表示の義務のあるものの帰属 (CC-BY の Magenta RT 2 など。今は `license.terms` に書く)。
 
+### 3.1 組織のカード (2026-12-09)
+
+https://huggingface.co/bonsaiai の上に出る説明は、Space `bonsaiai/README` (static) の `README.md`。原稿は [hf-org-card/README.md](hf-org-card/README.md) で、モデルカードと違って手で書く: BonsaiAI の説明、試し方、NPU ごとにここから何が配られるか、用途ごとのモデルの表、どう加工しているか (重みのビット数、部分に切ること、AMD の ELF、mmap するトークナイザー)、ライセンス。絵はサイトの `site/src/assets/bonsai-hero.png` を Space に置いて読む (リポジトリに写しは持たない)。
+
+- **モデルのリポジトリを足したり消したりしたら、用途ごとの表を直す。** 道具は直さない。数字や文言は README とサイトのトップから取ったので、そちらを変えたら合わせる
+- 上げるのは手で。`hf upload` は使えない: 上げる前にリポジトリを作り直そうとし、SDK を渡さないので、static 以外の Space は組織に有料のプランが要ると 402 で断られる。`hf` の Python (`hf auth login` のトークンで) から huggingface_hub を呼ぶ:
+
+```bash
+"$(dirname "$(readlink -f "$(which hf)")")/python" - <<'PY'
+from huggingface_hub import HfApi
+api = HfApi()
+for src, dst in [("docs/hf-org-card/README.md", "README.md"), ("site/src/assets/bonsai-hero.png", "bonsai-hero.png")]:
+    api.upload_file(repo_id="bonsaiai/README", repo_type="space", path_or_fileobj=src, path_in_repo=dst, commit_message="Organization card")
+PY
+```
+
+- Space は 2026-12-09 に作った (`hf repos create bonsaiai/README --repo-type space --space-sdk static --public`)。作ったときに入る `index.html` と `style.css` は消してある
+
 ## 4. 上げる道具: `bonsaiai-dev models hf push`
 
 ```
@@ -184,6 +202,8 @@ candidate                           license         pinned  version  chips  hf  
 - 行はモデル × 対象 (`amd-xdna2` と `apple`)。Apple の行の `chips` は、取得元にある prebuilt のチップの数 / `coreai-build` の通るチップの数 (今は 12。[design/apple-coreai.md](design/apple-coreai.md) の表)。`0/12` は汎用の `coreai` だけ (チャットのモデルは prebuilt を作らないのでいつもこれ)。`-v` でチップの名前と機種 (`h14g` M2、...) を並べ、足りないチップも出す。prebuilt のないチップの Mac は汎用のもので動くので、`0/12` でも上げられる`N` はその行の place を全部持っている一番前の層で、どの層にもなければ `-:`、層によって分かれていれば `0+1:` (それぞれの place を一番前の層から取る)
 - 並び: 上げられるもの (4.2 節が全部通り、HF が古いか、ない) が先、次に足りないものがあるもの、最後に配らないもの。その中は名前の順。名前は models.yaml の全部のモデルから。どれから上げるかは人が決める (7 節の順)
 - 列: ライセンスの表 (6 節) の判断、元のコミットの固定、`targets` の版、HF の状態 (`hub` があれば 4.5 節の `bonsaiai-dev models hf check` の結果)、次にすること (4.2 節の外れた条件から)
+- HF の状態 (`plan` の `hf` の列) は、固定したコミットのエントリが同じ鍵で、ファイルも同じ (`Entry.Digest`: models.yaml の固定と同じもの) かで決める。同じ鍵で作り直したエントリ (Core AI のプログラムの `metadata.json` に作った日時が入るので、バイトが変わる) は `old` になり、上げ直す (2026-12-10。鍵だけを見ていたときは「up to date」で、固定と HF が食い違った)
+- `push` は、HF の `main` に同じ鍵・同じファイルで既にあるエントリ (専門家のパック、表) を取得元から取り直さない (`onHub`。上げるのは HF にないものだけで、消すものはない)。Core AI の書き出しはいつも並べる (prebuilt をそのファイルで照らすため)。Qwen4-35B-A3B は 80 GB のうち、新しい書き出しの 7.4 GB だけを取って上げた (2026-12-10)
 - `bonsaiai-dev models hf push` を名指さずに走らせると、同じ表を出し、「上げられる」(4.2 節が全部通り、HF が古いか、ない) 行だけを並べて確かめる (端末で y/N)。端末がないときは上げずに終わる。全部を黙って上げることはしない (`--all` で確かめを飛ばす)
 - `bonsaiai-dev models hf check` を名指さないときは、`hub` のあるモデル全部
 
@@ -488,7 +508,6 @@ samples が既定で使うモデルを先に配る。samples を試す人がチ�
 ## 9. 未決
 
 - 書くための device flow (今はトークンを貼るか `HF_TOKEN` / `hf auth login`)。BonsaiAI の OAuth アプリに `write-repos` を足すか
-- gated で断られたときに止める (今は手元の変換に進む)
 - 1 つで 50 GB を超えるファイルができたときの扱い (詰めずに置くようにしたので、詰めたものを切る形は要らなくなった)
 
 - Intel (OpenVINO IR) を配るか。今は取得元でも共有していない

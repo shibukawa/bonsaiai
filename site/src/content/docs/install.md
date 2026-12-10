@@ -3,7 +3,7 @@ title: Install
 description: Set up the NPU of a Mac, an AMD Ryzen AI, an Intel Core Ultra or a Snapdragon X machine for Bonsai AI Engine, and check it.
 ---
 
-Bonsai AI Engine is Go code you run from a checkout. What differs between machines is the NPU's driver: pick yours below, then check it with the report.
+Bonsai AI Engine's commands install with Go, no clone needed. What differs between machines is the NPU's driver: pick yours below, then check it with the report.
 
 ## Every machine
 
@@ -11,8 +11,7 @@ Bonsai AI Engine is Go code you run from a checkout. What differs between machin
 - Disk for the models: a few GB for chat, 15–20 GB for image generation (the checkpoint and the converted copy).
 
 ```sh
-git clone https://github.com/shibukawa/bonsaiai && cd bonsaiai
-go install ./cmd/...            # the commands, into ~/go/bin (put it on your PATH)
+go install github.com/shibukawa/bonsaiai/cmd/...@latest   # the commands, into ~/go/bin (put it on your PATH)
 bonsaiai service install        # macOS and Linux: the bonsaiaid service the commands run their models in
 ```
 
@@ -53,7 +52,7 @@ Details: [INSTALL_INTEL.md](https://github.com/shibukawa/bonsaiai/blob/main/INST
 ## Snapdragon X (Windows on Arm)
 
 - Windows 11 on Arm with the machine's own NPU driver: its Hexagon NPU Runtime Driver is all it needs. Qualcomm's QNN front end is built into the commands (windows/arm64), so there is nothing else to install.
-- Build on the machine itself (`go install ./cmd/...`, Go for windows/arm64).
+- Build on the machine itself (the `go install` above, with Go for windows/arm64).
 - Windows has no service for `bonsaiaid` yet: run `bonsaiaid serve` in a terminal of its own while you use the commands, or set `BONSAIAI_DAEMON=off`.
 - Checked on a Snapdragon X2 Plus (Hexagon V81). The chat models' packages are also made for the first Snapdragon X (V73), which has not been run yet.
 - Most models run there: chat, translation, picture and audio reading, image generation, speech, transcription, music and sound effects, and the vision models. The first run of a model compiles it for the HTP (minutes; an hour or more for the image generators), unless a package compiled ahead is in a source.

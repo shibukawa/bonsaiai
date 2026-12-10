@@ -144,7 +144,10 @@ func hfState(ctx context.Context, r *row) (string, bool) {
 	for _, f := range r.entries {
 		b, err := shared.HubRead(ctx, repo, pin, f.rel()+"/"+shared.EntryFile)
 		var e shared.Entry
-		if err == nil && json.Unmarshal(b, &e) == nil && chat.Takes(f.want, e) {
+		// of the same files too (Digest, what models.yaml's exports pin): an entry made again
+		// under its key (other bytes: a Core AI program's metadata.json has when it was written)
+		// is old there, and goes
+		if err == nil && json.Unmarshal(b, &e) == nil && chat.Takes(f.want, e) && e.Digest() == f.got.Digest() {
 			have++
 		}
 	}
@@ -364,7 +367,7 @@ func (p PushCmd) Run(d *devopt.Defs) error {
 		}
 		for _, name := range order {
 			dir := filepath.Join(p.Stage, name)
-			if _, _, _, err := stageModel(ctx, byModel[name], dir, os.Stderr); err != nil {
+			if _, _, _, err := stageModel(ctx, byModel[name], dir, false, os.Stderr); err != nil {
 				return fmt.Errorf("%s: %w", name, err)
 			}
 			fmt.Printf("%s: staged in %s\n", name, dir)
@@ -502,7 +505,7 @@ func (p PushCmd) pushModel(ctx context.Context, tok string, who whoami, ns, hfCL
 	if !p.Keep {
 		defer os.RemoveAll(dir)
 	}
-	all, originals, commit, err := stageModel(ctx, rs, dir, log)
+	all, originals, commit, err := stageModel(ctx, rs, dir, true, log)
 	if err != nil {
 		return err
 	}
@@ -816,7 +819,7 @@ func checkPin(ctx context.Context, w io.Writer, m chat.Model, repo, target, pin 
 		var want shared.Entry
 		var ok bool
 		switch e.Kind {
-		case chat.TokbinKind, chat.StaticKind, chat.ExpertsKind, chat.NGramKind:
+		case chat.TokbinKind, chat.StaticKind, chat.ExpertsKind, chat.LowbitKind, chat.NGramKind:
 			want, ok = chat.HostWant(ctx, m, e)
 		case chat.CoreAIKind:
 			want, ok = chat.CoreAIWant(ctx, m, e.Recipe["export"])
@@ -862,16 +865,36 @@ func checkPin(ctx context.Context, w io.Writer, m chat.Model, repo, target, pin 
 	return problems, nil
 }
 
+// onHub reports whether the repository's main holds f's entry: its entry.json there has f's key
+// and lists f's files (their sizes and digests: Entry.Digest).
+func onHub(ctx context.Context, repo string, f found) bool {
+	b, err := shared.HubRead(ctx, repo, "main", f.rel()+"/"+shared.EntryFile)
+	var e shared.Entry
+	return err == nil && json.Unmarshal(b, &e) == nil && e.Key == f.got.Key && e.Digest() == f.got.Digest()
+}
+
 // stageModel puts in dir the files of what goes of model rs[0].model's rows rs (their entries,
 // the prebuilt programs of their Core AI exports, the small files of its own repositories under
 // original/), as its repository on Hugging Face holds them. It returns the entries, the original
 // files by repository, and the commit of its own repository.
-func stageModel(ctx context.Context, rs []*row, dir string, log io.Writer) (all []found, originals map[string][]string, commit string, err error) {
+//
+// With there, an entry the repository's main holds already (the same key at the same place: a
+// pack of experts, a table, which a push of new exports does not change) is not put in dir: the
+// upload sends what Hugging Face lacks and removes nothing, so its files stay as they are, and
+// they are not downloaded from the source to be found the same (Qwen4-35B-A3B's repository:
+// 80 GB, of which a push of new exports sends 7). The Core AI exports are always put there:
+// their prebuilt programs are told by their files.
+func stageModel(ctx context.Context, rs []*row, dir string, there bool, log io.Writer) (all []found, originals map[string][]string, commit string, err error) {
 	m := rs[0].model
 	ls := layers()
 	for _, r := range rs {
 		fmt.Fprintf(log, "%s/%s: %.2f GB to %s\n", m.Name, r.group, float64(r.bytes())/1e9, HubRepoName(m))
 		for _, f := range r.entries {
+			if there && f.got.Kind != chat.CoreAIKind && f.got.Kind != chat.CoreMLKind && onHub(ctx, HubRepoName(m), f) {
+				fmt.Fprintf(log, "%s: on Hugging Face already (%.2f GB)\n", f.rel(), float64(f.got.Bytes())/1e9)
+				all = append(all, f)
+				continue
+			}
 			if err := stage(ctx, ls, f, dir, log); err != nil {
 				return nil, nil, "", err
 			}

@@ -407,7 +407,14 @@ models:
       convert: {format: int8}
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
-      convert: {format: lut6, quant: kmeans-minmax}
+      # drafter: Lottolabs' block drafter (internal/llm/lfm3dflash, internal/chat/dflashbuild.go): 3
+      # layers on LFM3's residual after layers 2, 12 and 23, 7 drafts a call. M3 16 GB, 6 prompts
+      # of 150 tokens (2026-12-10): 45.5 tokens/s with the programs of a token a call, 52.0 with the
+      # prompt's drafts alone, 65.3 with the drafter's and its gate (Japanese 5-11 % below the
+      # prompt's drafts: its trials); a check of 8 rows 22.5-22.9 ms against 22.0-22.5 for one,
+      # the drafter 5.6-5.9 ms a block, 0.24 GiB more on the Neural Engine
+      # (docs/design/llm-decoding.md, block drafters)
+      convert: {format: lut6, quant: kmeans-minmax, drafter: "Lottolabs/LFM3-1.7B-DFlash-Drafter@12fd1c5b851d49b0b474ca60d52e79d8db912fff"}
       # 2: the mass program and the activations' layout (the chat models' Core AI version 2, above)
       # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
       version: 5
@@ -420,7 +427,7 @@ models:
       # user prefers (2026-11-27). The other chips' programs are not checked yet
       prebuilt: true
       archs: [h13g]
-      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/lfm3, "!internal/llm/lfm3/step.go"]
+      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/lfm3, "!internal/llm/lfm3/step.go", internal/llm/lfm3dflash, internal/chat/dflashbuild.go]
     amd:
       # 3: tokenizer_config.json removed (the binary tokenizer holds what bonsaiai reads of it)
       version: 6
@@ -579,13 +586,23 @@ models:
       version: 3
     apple:
       # the weights' formats and the tables' fitting (moved from the code, 2026-12-02)
-      convert: {format: lut6, quant: kmeans-minmax}
+      # drafter: a DFlash2 drafter trained with vLLM's speculators (internal/llm/dflash2,
+      # internal/chat/dflashbuild.go): 5 layers on the states entering layers 3, 13, 23 and 33, 7
+      # drafts a call, its output layer the model's tied embedding over the whole vocabulary
+      # (draftVocab's rows keep 22 %, not its code). M3 16 GB, 6 prompts of 150 tokens
+      # (2026-12-10): 31.8 tokens/s with a token a call, 34.9 with the prompt's drafts alone, 53.3
+      # with the drafter's and its gate (code 71.6-97.1, English 40.6-50.1, Japanese 29.9-30.6:
+      # the gate leaves it mostly to the prompt's drafts); a check of 8 rows 33.2-34.5 ms against
+      # 31.3-32.8 for one, the drafter 11.6-12.7 ms a block, 0.47 GiB more on the Neural Engine.
+      # The prompt programs write the caches alone as before (the drafter's context starts with
+      # the rows generated)
+      convert: {format: lut6, quant: kmeans-minmax, drafter: "rasyosef/gemma-4-E2B-it-dflash2@6eb3ade2e4ae841974d692e9edc177dcaa7e20ff", drafter_head: model.language_model.embed_tokens.weight, drafter_vocab: all}
       # 2: the mass program and the activations' layout (the chat models' Core AI version 2, above)
       # 3: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
       version: 5
       # (version 5: the export records what it is made with and what it is for, build.json and its slot: docs/design/self-contained-exports.md)
       # (version 4: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
-      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/gemma4, "!internal/llm/gemma4/step.go"]
+      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/gemma4, "!internal/llm/gemma4/step.go", internal/llm/dflash2, internal/chat/dflashbuild.go]
       prebuild:
         # Apple's Gemma 4 export says coreai-build's ahead-of-time programs of it are not supported
         # ("a known issue with coreai-build in Xcode 27.2 beta", models/gemma4/README.md of
@@ -659,8 +676,13 @@ models:
       # 26 s; no prompt program 8.7 but 5 tokens of prompt a second (2026-12-08).
       # No draft checked a call (routed_draft 2, programs of 2 tokens with state-rows, the host
       # replaying the kept rows' state): prompt lookup's drafts made code that copies the prompt
-      # 9.1 tokens/s against 8.3 with programs of 1, prose 7.8 against 8.7 (M2 16 GB, twice in turn)
-      convert: {format: lut8, quant: kmeans-minmax, format_for: ["lm_head=lut6r"], prompt_rows: 32}
+      # 9.1 tokens/s against 8.3 with programs of 1, prose 7.8 against 8.7 (M2 16 GB, twice in turn).
+      # routed_draft 2 (version 14): with the multi-token prediction layer's drafts (qwen4moe-mtp,
+      # its export beside the model's; the output layer a row at a time) it gave on an M1 16 GB a
+      # Japanese explanation 8.8 -> 9.8-10.3 tokens/s, Go code 8.6 -> 10.7, an English explanation
+      # 8.8 -> 9.9, an answer of 1400 tokens 9.1 -> 9.7, with its thinking 8.7 -> 11.4 (2026-12-10,
+      # docs/design/llm-qwen.md; BONSAIAI_DEV=routed.draft=1 makes and runs the programs of 1)
+      convert: {format: lut8, quant: kmeans-minmax, format_for: ["lm_head=lut6r"], prompt_rows: 32, routed_draft: 2}
       # the experts the host runs in internal/lowbit's 2 and 3 bit formats, by models.yaml's
       # experts (bonsaiai-dev lowbit -plan): 2bit after Unsloth's UD-IQ2_XXS of Qwen4-35B-A3B (the
       # down one step above the gate and up, the later layers higher) with the gate and up of
@@ -673,7 +695,10 @@ models:
       experts:
         2bit: "0-3:q2i/q3k,4-7:q3k/q3k,8-15:q2i/q3k,16-27:q3k/q3k,28-31:q2i/q3k,32-39:q3k/q3k"
         3bit: "0-39:q3k/q3k"
-      version: 13
+      version: 14
+      # 14: a draft checked a call (routed_draft 2): the generating program of 2 tokens with state-rows that gives a row's
+      #     logits at a time (sr-q2-last) and the streams before the mixer (hidden-out), the multi-token prediction layer's
+      #     export beside it (qwen4moe-mtp: its experts' pack and the index of the draft vocabulary's output rows inside)
       # 13: main's program that reads prompts in 32 rows (prompt_rows, main's version 2) merged with the
       #     sparse attention's branch (PR #502, versions 2-12 below, which had not reached main)
       # 12: q1 again (no routed_draft: prose slower with the drafts)
@@ -687,7 +712,7 @@ models:
       # 4: the indexer's keys written by the programs without it too (a tier of 2048 moving to 8192)
       # 3: the routers in the manifest's experts, for the host's guess of the next layer's
       # 2: the sparse attention's indexer past 2051 tokens (internal/llm/qwen4/indexer.go)
-      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", internal/chat/model.go, internal/llm/qwen4, "!internal/llm/qwen4/ngram.go", "!internal/llm/qwen4/ngramtable.go", "!internal/llm/qwen4/advise_unix.go", "!internal/llm/qwen4/advise_other.go", "!internal/llm/qwen4/derive.go", "!internal/llm/qwen4/lowbit.go", "!internal/llm/qwen4/hostindexer.go", "!internal/llm/qwen4/score_arm64.go", "!internal/llm/qwen4/score_arm64.s", "!internal/llm/qwen4/score_other.go", "!internal/llm/qwen4/replay.go", internal/mxfp4/encode.go, internal/llm/experts, "!internal/llm/experts/host.go", "!internal/llm/experts/prefill.go", "!internal/llm/experts/placement.go", "!internal/llm/experts/debug.go", "!internal/llm/experts/pack.go", "!internal/llm/experts/prefetch.go", "!internal/llm/experts/fetch.go", "!internal/llm/experts/runtimes.go", "!internal/llm/experts/usage.go", "!internal/llm/experts/wire_unix.go", "!internal/llm/experts/wire_other.go", "!internal/llm/experts/mxfp4file.go", "!internal/llm/experts/wire_windows.go", "!internal/llm/experts/stats.go", "!internal/llm/experts/lowbitpack.go"]
+      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/hostpack.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", internal/chat/model.go, internal/llm/qwen4, "!internal/llm/qwen4/ngram.go", "!internal/llm/qwen4/ngramtable.go", "!internal/llm/qwen4/advise_unix.go", "!internal/llm/qwen4/advise_other.go", "!internal/llm/qwen4/derive.go", "!internal/llm/qwen4/lowbit.go", "!internal/llm/qwen4/hostindexer.go", "!internal/llm/qwen4/score_arm64.go", "!internal/llm/qwen4/score_arm64.s", "!internal/llm/qwen4/score_other.go", "!internal/llm/qwen4/replay.go", internal/mxfp4/encode.go, internal/llm/experts, "!internal/llm/experts/host.go", "!internal/llm/experts/prefill.go", "!internal/llm/experts/placement.go", "!internal/llm/experts/debug.go", "!internal/llm/experts/pack.go", "!internal/llm/experts/prefetch.go", "!internal/llm/experts/fetch.go", "!internal/llm/experts/runtimes.go", "!internal/llm/experts/usage.go", "!internal/llm/experts/wire_unix.go", "!internal/llm/experts/wire_other.go", "!internal/llm/experts/mxfp4file.go", "!internal/llm/experts/wire_windows.go", "!internal/llm/experts/stats.go", "!internal/llm/experts/lowbitpack.go"]
     amd:
       # (version 2: the next layer's experts guessed into the places, router-guess.bin; the checks
       # of drafts on 16 and 24 GB)
@@ -732,6 +757,28 @@ models:
       extra: *lm-extra
     intel:
       convert: {format: int8}
+    qualcomm:
+      # split at its experts and at its attention (the host attends, its indexer choosing the
+      # keys past 2051 tokens): the parts on the HTP's integer path (int8 weights, 16 bit
+      # activations; the routers, the shared expert's gate and the streams' injection in fp16 by
+      # the program), their ranges measured on the CPU with the experts between and the n-gram
+      # rows after each token (calib.MeasureRouted); the experts on the CPU as models.yaml's
+      # experts give them by memory (2 bit on 16 GB, 3 bit from 24, MXFP4 from 48). int4 a row,
+      # not calibrated, was 2.6 of KL from fp16 (docs/design/qualcomm.md 17). No version: its packages
+      # are not made yet.
+      # prefill_from: the program that reads prompts only on machines of 24 GB or more
+      # (chat.PrefillFor). The HTP holds each program apart (the one of 1 token 3.4 GB of the
+      # system's commit, the prompts' 6.6): with 16 GB of the 32 locked the two left Windows 0.2
+      # to 0.3 GB; the one program ran (3.6 tokens/s).
+      # prompt_rows: 32 rows a call, not 128. With 128 the two programs' contexts (5.67 GiB
+      # compiled offline) went over two of the HTP's process domains: the load was turned away
+      # 395 times (11 min) and the parts spread over three domains, each call crossing (1
+      # token/s). 32 rows (4.2 GiB) read 1457 tokens in about 15 s, compile in 5 min, not 29
+      convert: {format: int8, prefill_from: 24, prompt_rows: 32}
+      # 1: the first packages (qnn-v73, qnn-v81: the programs of 1 and 128 tokens a call on 24 GB
+      # and more, of 1 below; the experts and the n-gram table from their own entries, qnnMoE)
+      # 2: the prompt's program of 32 rows (prompt_rows), the 128 of version 1 too large
+      version: 2
   plamo-3-translate-8b:
     qualcomm:
       # the HTP's integer path (2026-12-05); 225 linears calibrated in 1 h 7 min on the CPU. One
@@ -1127,7 +1174,7 @@ models:
       # the text encoder's experts run on the CPU from the derived checkpoint in the export
       # (internal/llm/experts' host); the derive, the programs and the host's weights are
       # internal/imagegen/ming's (not its AMD runtime: amd.go, ming.go, vision.go)
-      code: [internal/imagegen/ming, "!internal/imagegen/ming/tokenize.go", internal/imagegen/ming/mil, internal/imagegen/anima/mil, internal/imagegen/milpart, internal/imagegen/milweights, internal/mxfp4, "!internal/mxfp4/matvec.go", "!internal/mxfp4/i8mm_windows.go", "!internal/imagegen/ming/pipeline.go", "!internal/imagegen/ming/encoder.go", "!internal/imagegen/ming/model.go", "!internal/imagegen/ming/timeembed.go", "!internal/imagegen/ming/preprocess.go", "!internal/imagegen/ming/amd.go", "!internal/imagegen/ming/ming.go", "!internal/imagegen/ming/vision.go", "!internal/imagegen/ming/qnn.go"]
+      code: [internal/imagegen/ming, "!internal/imagegen/ming/tokenize.go", internal/imagegen/ming/mil, internal/imagegen/anima/mil, internal/imagegen/milpart, internal/imagegen/milweights, internal/mxfp4, "!internal/mxfp4/matvec.go", "!internal/mxfp4/int8rows.go", "!internal/mxfp4/int8rows_arm64.go", "!internal/mxfp4/int8rows_other.go", "!internal/mxfp4/i8mm_windows.go", "!internal/imagegen/ming/pipeline.go", "!internal/imagegen/ming/encoder.go", "!internal/imagegen/ming/model.go", "!internal/imagegen/ming/timeembed.go", "!internal/imagegen/ming/preprocess.go", "!internal/imagegen/ming/amd.go", "!internal/imagegen/ming/ming.go", "!internal/imagegen/ming/vision.go", "!internal/imagegen/ming/qnn.go"]
     # Qualcomm's Hexagon NPU (converted on the machine, ming.ConvertQNN): Core ML packages that
     # qnnlower lowers as they load, a program each of Apple's functions; Ling's experts on the CPU
     # (the derived MXFP4, as on Apple's)

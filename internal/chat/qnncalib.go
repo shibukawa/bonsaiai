@@ -98,7 +98,20 @@ func calibrateQNN(ctx context.Context, tokPath, out string, model llm.Model, w l
 			if man.Experts == nil || man.Experts.Host == nil {
 				return fmt.Errorf("chat: %s's experts are not the host's", out)
 			}
-			r, err = calib.MeasureRouted(ctx, model, w, opts, man.Experts.Host, seqs, cal.Margin, log)
+			var rows llm.ContextRows
+			if ci, ok := model.(llm.ContextInputs); ok {
+				// the tables beside the checkpoint the weights are read from (Qwen4's n-gram
+				// table in its derived checkpoint)
+				cp, ok := w.(llm.CheckpointPath)
+				if !ok {
+					return fmt.Errorf("chat: the tables of %s's inputs from the tokens before: its weights are not a file", out)
+				}
+				if rows, err = ci.OpenContextRows(contextDir(filepath.Join(filepath.Dir(cp.Path()), "config.json"), ci.ContextInputs())); err != nil {
+					return err
+				}
+				defer rows.Close()
+			}
+			r, err = calib.MeasureRouted(ctx, model, w, opts, man.Experts.Host, rows, seqs, cal.Margin, log)
 		} else {
 			r, err = calib.Measure(ctx, model, w, opts, seqs, cal.Margin, log)
 		}

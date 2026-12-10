@@ -198,15 +198,21 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		w.Header().Set("ETag", `"x"`)
 		if rg := r.Header.Get("Range"); rg != "" && r.Method == http.MethodGet {
-			from, _ := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(rg, "bytes="), "-"))
+			// bytes=FROM- or bytes=FROM-TO (TO past the end is the end, as S3 answers)
+			a, z, _ := strings.Cut(strings.TrimPrefix(rg, "bytes="), "-")
+			from, _ := strconv.Atoi(a)
 			if from >= len(b) {
 				w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
 				return
 			}
-			w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", from, len(b)-1, len(b)))
-			w.Header().Set("Content-Length", strconv.Itoa(len(b)-from))
+			to := len(b) - 1
+			if n, err := strconv.Atoi(z); err == nil && n < to {
+				to = n
+			}
+			w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", from, to, len(b)))
+			w.Header().Set("Content-Length", strconv.Itoa(to+1-from))
 			w.WriteHeader(http.StatusPartialContent)
-			w.Write(b[from:])
+			w.Write(b[from : to+1])
 			return
 		}
 		w.Header().Set("Content-Length", strconv.Itoa(len(b)))
