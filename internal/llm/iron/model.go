@@ -1024,6 +1024,14 @@ func (m *Model) Prompt(ctx context.Context, tokens []int32, start int) ([]float3
 		// FastFlowLM's prefill overlay: passes of its own length, whatever the chunks (the states'
 		// slots at the chunks' boundaries are written within a pass)
 		for begin := 0; begin < len(tokens); {
+			if len(tokens)-begin <= flmStepRows { // too few for a pass: the decode overlay's steps
+				var err error
+				if logits, err = m.Step(ctx, tokens[begin], start+begin); err != nil {
+					return nil, err
+				}
+				begin++
+				continue
+			}
 			sizes := m.flmSizes(len(tokens) - begin)
 			n := 0
 			for _, s := range sizes {

@@ -390,7 +390,7 @@ func (ps *pass) moeRows(ctx context.Context, ly *layer, f []float32, T int) (*pe
 	t0 := time.Now()
 	logits := ps.sc("router", T*E)
 	clear(logits)
-	mulRows(T, E, D, f, sgemm.Transposed{Data: ly.router, Stride: D, N: E}, logits)
+	mulRows(T, E, D, f, sgemm.Matrix{Data: ly.router, Stride: E, N: E}, logits)
 	ids := make([]int32, T*Top)
 	wts := make([]float32, T*Top)
 	sg := make([]float32, T)
@@ -726,14 +726,16 @@ func (ps *pass) run(ctx context.Context, cs ChunkState, tokens []int32, pos int,
 	return nil
 }
 
-// routerOf is a layer's router (experts rows of hidden values) from its buffer's units
-// (MoE.WriteRouter's bf16 rows).
+// routerOf is a layer's router from its buffer's units (MoE.WriteRouter's bf16 rows, an expert a
+// row), as the product of a pass's rows reads it: hidden rows of experts values (the experts'
+// rows as columns, which sgemm packs by copying: packing the transpose took 0.5 ms a layer, more
+// than the product itself for a pass of a few tokens).
 func routerOf(lb []byte, off, E, D int) []float32 {
-	r := make([]float32, E*D)
+	r := make([]float32, D*E)
 	for e := 0; e < E; e++ {
 		u := lb[off+e*Unit:]
 		for k := 0; k < D; k++ {
-			r[e*D+k] = math.Float32frombits(uint32(binary.LittleEndian.Uint16(u[2*k:])) << 16)
+			r[k*E+e] = math.Float32frombits(uint32(binary.LittleEndian.Uint16(u[2*k:])) << 16)
 		}
 	}
 	return r

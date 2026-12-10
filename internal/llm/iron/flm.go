@@ -57,6 +57,7 @@ func (s *flmState) getWork() *flmWork {
 type flmGDN struct {
 	g     *GDN
 	order []int32
+	runs  []gdnRun // order as runs of values that follow each other in both rows
 	taps  []float32
 	ck    *Checkpoint
 	// The overlay's steps read and write the state in the host's memory alone: the slot is made
@@ -121,6 +122,10 @@ func (m *Model) UseFLM(fm *flmdec.Model) error {
 	return nil
 }
 
+// gdnRun is n values of the columns' row from dst, the projection's row's from src (below 0:
+// padding, zeros).
+type gdnRun struct{ dst, src, n int32 }
+
 func newFLMGDN(g *GDN, conv []float32, ck *Checkpoint) *flmGDN {
 	n, seg, K := g.Columns, g.seg(), g.Conv
 	KH, H, dk, dv := g.KeyHeads, g.Heads, g.KeyDim, g.ValueDim
@@ -165,7 +170,15 @@ func newFLMGDN(g *GDN, conv []float32, ck *Checkpoint) *flmGDN {
 			taps[(K-1)*n*seg+ch] = 1
 		}
 	}
-	return &flmGDN{g: g, order: order, taps: taps, ck: ck, fresh: -1, dirty: map[int]bool{}}
+	var runs []gdnRun
+	for r, src := range order {
+		if k := len(runs) - 1; k >= 0 && (src < 0 && runs[k].src < 0 || src >= 0 && runs[k].src >= 0 && runs[k].src+runs[k].n == src) {
+			runs[k].n++
+			continue
+		}
+		runs = append(runs, gdnRun{int32(r), src, 1})
+	}
+	return &flmGDN{g: g, order: order, runs: runs, taps: taps, ck: ck, fresh: -1, dirty: map[int]bool{}}
 }
 
 // slot is a checkpoint's slot s: its bytes (the host's copy, synced from the device first when
@@ -586,11 +599,11 @@ func (s *flmState) LinearRows(i int, y []byte, pitch, T, pos int, out []byte) er
 	s.rows(T, func(t0, t1 int) {
 		for t := t0; t < t1; t++ {
 			yt, pt := u16view(y[2*t*pitch:], pitch), u16view(p[2*t*np:], np)
-			for r, src := range l.order {
-				if src >= 0 {
-					pt[r] = yt[src]
+			for _, r := range l.runs {
+				if r.src >= 0 {
+					copy(pt[r.dst:r.dst+r.n], yt[r.src:])
 				} else {
-					pt[r] = 0
+					clear(pt[r.dst : r.dst+r.n])
 				}
 			}
 		}
@@ -680,6 +693,11 @@ func (s *flmState) AttendChunk(i int, q, k, v, iq, ik []float32, T, pos int) ([]
 // BONSAIAI_DEV=iron.flm.split=N.
 const flmSplitRows = 640
 
+// flmStepRows is the tokens up to which a prompt's part goes as decode steps on the decode overlay
+// and not as a pass: a pass streams every dense weight of a layer once whatever its rows (240 ms
+// for one token, 270 for two), a step takes 85 ms.
+const flmStepRows = 2
+
 // flmSizes is the passes of the next part of a prompt of rest tokens on the prefill overlay.
 func (m *Model) flmSizes(rest int) []int {
 	fm := m.flm.fm
@@ -690,8 +708,17 @@ func (m *Model) flmSizes(rest int) []int {
 	if fm.PromptPasses() < 2 || rest < split {
 		return []int{min(rest, R)}
 	}
-	n := min(rest, 2*R)
-	return []int{(n + 1) / 2, n / 2}
+	// two passes, or as many full ones as run at once, the tokens shared evenly
+	k := min(fm.PromptPasses(), max(2, (rest+R-1)/R))
+	n := min(rest, k*R)
+	sizes := make([]int, k)
+	for i := range sizes {
+		sizes[i] = n / k
+		if i < n%k {
+			sizes[i]++
+		}
+	}
+	return sizes
 }
 
 // flmPrompt is a part of a prompt on the prefill overlay: ids from start in passes of sizes

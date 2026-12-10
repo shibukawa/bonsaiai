@@ -311,6 +311,15 @@ const gdnTile = 128
 type gdnPass struct {
 	kn, qn, kq []float32
 	v, al, be  []float32
+	y          []float32 // by value head the recurrence's outputs
+	rows       []gdnRows // by goroutine of the rows' own work its arrays
+}
+
+// gdnRows is a goroutine's arrays of the rows' own work (rowsRun): by column the convolution's
+// window, a column's row, and a row in bf16.
+type gdnRows struct {
+	win, u []float32
+	tmp    []byte
 }
 
 // rowsRun is runRow for T rows in turn (a part of a prompt's pass on FastFlowLM's prefill overlay
@@ -320,10 +329,10 @@ type gdnPass struct {
 //
 // A tile of rows at a time, in two parts. The rows' own work first, over the rows: the
 // convolution, the activation, the keys' and queries' norms, the decays (nothing of it reads the
-// state). Then the recurrence, over the value heads: each head's blocks in turn through the
-// tile's rows (deltarule.Run, a sweep of a block a token: the 16 value columns of a block are
-// recurrences of their own), then the head's gated norm. A block (8 KB) so stays in the core's
-// first cache through the tile, and the heads use every core: 32 heads, not 8 columns.
+// state). Then the recurrence, over the value heads' blocks: each block through the tile's rows
+// (deltarule.Run, a sweep of a block a token: the 16 value columns of a block are recurrences of
+// their own), then the heads' gated norms. A block (8 KB) so stays in the core's first cache
+// through the tile, and the blocks use every core: 256 of them, not 8 columns.
 func (g *GDN) rowsRun(ps *gdnPass, T int, p, z []byte, zPitch int, taps []float32, in, out []float32, y []byte) {
 	n, K, dk, dv := g.Columns, g.Conv, g.KeyDim, g.ValueDim
 	seg, run, pair := g.seg(), g.run(), g.pair()
@@ -359,7 +368,14 @@ func (g *GDN) rowsRun(ps *gdnPass, T int, p, z []byte, zPitch int, taps []float3
 	size(&ps.v, H*Tt*dv)
 	size(&ps.al, H*Tt)
 	size(&ps.be, H*Tt)
+	size(&ps.y, H*Tt*dv)
 	workers := runtime.NumCPU()
+	if len(ps.rows) != workers || len(ps.rows[0].win) != n*K*seg {
+		ps.rows = make([]gdnRows, workers)
+		for w := range ps.rows {
+			ps.rows[w] = gdnRows{win: make([]float32, n*K*seg), u: make([]float32, seg), tmp: make([]byte, 2*seg)}
+		}
+	}
 	var wg sync.WaitGroup
 	for t0 := 0; t0 < T; t0 += Tt {
 		n1 := min(Tt, T-t0)
@@ -367,11 +383,10 @@ func (g *GDN) rowsRun(ps *gdnPass, T int, p, z []byte, zPitch int, taps []float3
 		parts := min(workers, (n1+3)/4)
 		for w := 0; w < parts; w++ {
 			wg.Add(1)
-			go func(a, b int) {
+			go func(w, a, b int) {
 				defer wg.Done()
-				win := make([]float32, n*K*seg) // by column the window's K rows, the oldest first
-				u := make([]float32, seg)
-				tmp := make([]byte, 2*seg)
+				// win: by column the window's K rows, the oldest first
+				win, u, tmp := ps.rows[w].win, ps.rows[w].u, ps.rows[w].tmp
 				rnd := func(v []float32) { // v rounded to bf16, in place
 					flmdec.PackBF16(u16view(tmp, len(v)), v)
 					vecops.BF16ToF32(v, tmp[:2*len(v)])
@@ -420,20 +435,46 @@ func (g *GDN) rowsRun(ps *gdnPass, T int, p, z []byte, zPitch int, taps []float3
 						}
 					}
 				}
-			}(t0+w*n1/parts, t0+(w+1)*n1/parts)
+			}(w, t0+w*n1/parts, t0+(w+1)*n1/parts)
 		}
 		wg.Wait()
 		for lk := 0; lk < KH; lk++ { // the row after the tile's last: no token's
 			clear(ps.kn[(lk*(Tt+1)+n1)*dk:][:dk])
 			clear(ps.qn[(lk*(Tt+1)+n1)*dk:][:dk])
 		}
-		// the recurrence and the gated norm, a head at a time
+		// the recurrence, a block of a head at a time (256 of them over the CPUs: a head's 8 at
+		// once left cores idle at the end of a tile), its outputs into the head's rows of the tile
 		var next atomic.Int32
+		for w := 0; w < min(workers, H*S); w++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for {
+					u := int(next.Add(1)) - 1
+					if u >= H*S {
+						return
+					}
+					h, s := u/S, u%S
+					col, lh := h/vh, h%vh
+					j, i := lh/hc, lh%hc
+					lk := col*kh + lh/rep
+					kn, qn := ps.kn[lk*(Tt+1)*dk:][:(n1+1)*dk], ps.qn[lk*(Tt+1)*dk:][:(n1+1)*dk]
+					off := col*run + pair + ((i*S+s)*2+j)*dk*gdnSlice
+					blk := out[off : off+dk*gdnSlice]
+					var ab [2 * gdnSlice]float32
+					deltarule.Dots(blk, kn[:dk], qn[:dk], &ab)
+					deltarule.Run(blk, dk, kn, qn, ps.v[h*Tt*dv+s*gdnSlice:], dv, ps.al[h*Tt:], ps.be[h*Tt:], ps.kq[lk*Tt:], &ab,
+						ps.y[h*Tt*dv+s*gdnSlice:], dv, n1)
+				}
+			}()
+		}
+		wg.Wait()
+		// the gated norm without its weight: y / rms(y) * act(z), y rounded to bf16 first
+		next.Store(0)
 		for w := 0; w < min(workers, H); w++ {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				yl := make([]float32, n1*dv)
 				zh := make([]float32, dv)
 				tmp := make([]byte, 2*dv)
 				for {
@@ -441,21 +482,8 @@ func (g *GDN) rowsRun(ps *gdnPass, T int, p, z []byte, zPitch int, taps []float3
 					if h >= H {
 						return
 					}
-					col, lh := h/vh, h%vh
-					j, i := lh/hc, lh%hc
-					lk := col*kh + lh/rep
-					kn, qn := ps.kn[lk*(Tt+1)*dk:][:(n1+1)*dk], ps.qn[lk*(Tt+1)*dk:][:(n1+1)*dk]
-					for s := 0; s < S; s++ {
-						off := col*run + pair + ((i*S+s)*2+j)*dk*gdnSlice
-						blk := out[off : off+dk*gdnSlice]
-						var ab [2 * gdnSlice]float32
-						deltarule.Dots(blk, kn[:dk], qn[:dk], &ab)
-						deltarule.Run(blk, dk, kn, qn, ps.v[h*Tt*dv+s*gdnSlice:], dv, ps.al[h*Tt:], ps.be[h*Tt:], ps.kq[lk*Tt:], &ab,
-							yl[s*gdnSlice:], dv, n1)
-					}
-					// the gated norm without its weight: y / rms(y) * act(z), y rounded to bf16 first
 					for tau := 0; tau < n1; tau++ {
-						yh := yl[tau*dv : (tau+1)*dv]
+						yh := ps.y[(h*Tt+tau)*dv : (h*Tt+tau+1)*dv]
 						flmdec.PackBF16(u16view(tmp, dv), yh)
 						vecops.BF16ToF32(yh, tmp)
 						var ss float64

@@ -62,7 +62,7 @@ type layer struct {
 	linear            bool
 	buf, gu, dn       *bonsaiai.Buffer
 	guOff, dnOff      int       // the tables' offsets in gu and dn (Options.Experts)
-	router            []float32 // experts rows of hidden values: a prompt's pass routes on the host
+	router            []float32 // hidden rows of experts values (routerOf): a prompt's pass routes on the host
 	addr, guA, dnA    uint64
 	attnNorm, mlpNorm []float32   // 1 + w, N D
 	attnInj, mlpInj   [][]float32 // N rows of N D, over N
