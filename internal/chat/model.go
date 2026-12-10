@@ -548,14 +548,14 @@ func onePrograms(model llm.Model, format, backend, prefill string, draft, tiers 
 
 // oneProgramsHold is onePrograms on a chip whose Neural Engine holds hold bytes before it slows
 // down (0: no limit), as a build for another chip than this machine's computes it (Slots).
-func oneProgramsHold(model llm.Model, format, backend, prefill string, draft, tiers int, kvOnly, shared bool, others, hold int64) (bool, string) {
+func oneProgramsHold(model llm.Model, format, backend, prefill string, draft, tiers int, kvOnly, shared bool, others, hold int64, formatFor ...string) (bool, string) {
 	switch {
 	case prefill == PrefillOff:
 		return true, "prefill off (--prefill, or the model's definition for this machine's memory)"
 	case prefill == PrefillOn || draft <= 1 || !llm.NeuralEngine(backend) || shared:
 		return false, "" // reading prompts one token per call would be far slower; the cache is the Neural Engine's
 	}
-	gen, read := programBytes(model, format, kvOnly)
+	gen, read := programBytes(model, format, kvOnly, formatFor...)
 	total := heldBytes(gen, read, tiers, false, false)
 	if hold > 0 && total+others > hold {
 		why := fmt.Sprintf("%d programs would hold %.2f GiB on the Neural Engine", 2*tiers, float64(total)/(1<<30))
@@ -571,10 +571,10 @@ func oneProgramsHold(model llm.Model, format, backend, prefill string, draft, ti
 }
 
 // programBytes estimates the weights of a model's program that generates and of the one that
-// reads prompts, in format; with kvOnly the latter has only the layers that write the caches and
-// no output layer.
-func programBytes(model llm.Model, format string, kvOnly bool) (gen, read int64) {
-	pre, layers, post := estimate(model, format)
+// reads prompts, in format (formatFor's rules for some tensors, llm.Options.FormatFor); with
+// kvOnly the latter has only the layers that write the caches and no output layer.
+func programBytes(model llm.Model, format string, kvOnly bool, formatFor ...string) (gen, read int64) {
+	pre, layers, post := estimate(model, format, formatFor...)
 	n := len(layers) // the layers of the program that reads prompts
 	if kvOnly {
 		n = model.(llm.CacheWriters).CacheLayers()
@@ -593,11 +593,11 @@ func programBytes(model llm.Model, format string, kvOnly bool) (gen, read int64)
 }
 
 // estimate is llm.EstimateBytes with the converter's defaults and the weights in format.
-func estimate(model llm.Model, format string) (pre int64, layers []int64, post int64) {
+func estimate(model llm.Model, format string, formatFor ...string) (pre int64, layers []int64, post int64) {
 	var o llm.Options
 	set := llm.BindFlags(flag.NewFlagSet("", flag.ContinueOnError), &o, "")
 	set()
-	o.Format = format
+	o.Format, o.FormatFor = format, formatFor
 	return llm.EstimateBytes(model, o)
 }
 
@@ -1265,6 +1265,8 @@ func planChat(ctx context.Context, s Setup, c Config, a *llm.Arch, model llm.Mod
 	// for some tensors ahead of those asked for (Setup.FormatFor, in the names)
 	quant, recipeFor := RecipeValue(s.Name, s.Repo, backend, "quant"), RecipeList(s.Name, s.Repo, backend, "format_for")
 	p.format, p.quant, p.recipeFor = format, quant, recipeFor
+	// the rules the programs' weights are written with, for the estimates of what they hold
+	formatFor := append(slices.Clip(recipeFor), s.FormatFor...)
 	kind := a.Name + a.Rev() + "-" + format
 	if devenv.On("moe.parallel-shared") && a.Name == "qwen35moe" {
 		kind += "-ps"
@@ -1373,18 +1375,21 @@ func planChat(ctx context.Context, s Setup, c Config, a *llm.Arch, model llm.Mod
 	// that only writes the caches (llm.Options.KVOnly), without those layers and the output layer,
 	// and the program that generates reads the last tokens of a prompt
 	pre := chatProg{seq: prefillSeq, lastRow: a.LastRow && backend != llm.BackendIntel}
-	if _, routed := model.(llm.Routed); routed {
-		// a prompt's call reads each expert its rows chose once (experts.BuildRows), whatever
-		// the rows: more rows a call, fewer reads a token. The recipe's prompt_rows gives fewer
-		// (Qwen4-35B-A3B: 32): its programs with a function of 128 rows beside the one that
-		// generates held more of an M1's Neural Engine than it keeps, and every call reloaded
-		// them (0.6 tokens/s; 32 rows: 9.1 and 840 tokens of prompt in 24 s, 64 rows no faster)
-		pre.seq = RecipeInt(s.Name, s.Repo, backend, "prompt_rows", pagedPrefillSeq)
+	// the recipe's prompt_rows: fewer rows a call for the program that reads prompts. A
+	// function of 128 rows beside the one that generates holds Neural Engine memory beyond the
+	// weights: on an M1 the parts together went over what it keeps and every call reloaded them
+	// (Qwen4-35B-A3B: 0.6 tokens/s, 9.1 with 32 rows and 840 tokens of prompt in 24 s, 64 rows no
+	// faster; FrogNano-4B in lut6: 2.96 GiB held, 1.5 tokens/s, 2.82 GiB and 6.0 without it)
+	rows := RecipeInt(s.Name, s.Repo, backend, "prompt_rows", 0)
+	if _, routed := model.(llm.Routed); routed || rows > 0 {
+		// a routed prompt's call reads each expert its rows chose once (experts.BuildRows),
+		// whatever the rows: more rows a call, fewer reads a token
+		pre.seq = cmp.Or(rows, pagedPrefillSeq)
 	}
 	if chunk > 0 && backend != llm.BackendIntel {
 		seq := pagedPrefillSeq
-		if _, routed := model.(llm.Routed); routed {
-			seq = pre.seq // the recipe's prompt_rows (Qwen4-35B-A3B's 32), split at its attention too
+		if _, routed := model.(llm.Routed); routed || rows > 0 {
+			seq = pre.seq // the recipe's prompt_rows, split at its attention too
 		}
 		pre.seq = min(seq, chunk) // a call's tokens fit in a chunk
 		// (with BONSAIAI_DEV=dflash.prompt=rows, a prompt's rows give the drafter their features:
@@ -1421,7 +1426,7 @@ func planChat(ctx context.Context, s Setup, c Config, a *llm.Arch, model llm.Mod
 			if tiers = ringTiers(model); len(tiers) > 0 {
 				rings = true
 			} else {
-				gen, _ := programBytes(model, format, false)
+				gen, _ := programBytes(model, format, false, formatFor...)
 				tiers = wholeTiersOn(model, gen, lim.wholeSlow)
 			}
 		}
@@ -1464,7 +1469,7 @@ func planChat(ctx context.Context, s Setup, c Config, a *llm.Arch, model llm.Mod
 		}
 	}
 	shared := sharesWeights(c.Backend)
-	one, why := oneProgramsHold(model, format, backend, s.Prefill, s.Draft, len(caches)+1, pre.kvOnly, shared, others, lim.hold)
+	one, why := oneProgramsHold(model, format, backend, s.Prefill, s.Draft, len(caches)+1, pre.kvOnly, shared, others, lim.hold, formatFor...)
 	if one {
 		progs = progs[:1]
 		if s.Log != nil {
@@ -1472,7 +1477,7 @@ func planChat(ctx context.Context, s Setup, c Config, a *llm.Arch, model llm.Mod
 		}
 	}
 	p.one = one
-	if gen, read := programBytes(model, format, pre.kvOnly); lim.hold > 0 && backend != llm.BackendIntel && s.Log != nil {
+	if gen, read := programBytes(model, format, pre.kvOnly, formatFor...); lim.hold > 0 && backend != llm.BackendIntel && s.Log != nil {
 		if held := heldBytes(gen, read, len(caches)+1, one, shared) + others; held > lim.hold {
 			fmt.Fprintf(s.Log, "%s's programs hold %.2f GiB on the Neural Engine, over the %.1f GiB an M1 holds before every call slows down about 12 times: expect it to be slow on this machine (a smaller -format holds less)\n", c.Name, float64(held)/(1<<30), float64(lim.hold)/(1<<30))
 		}
