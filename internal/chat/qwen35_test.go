@@ -58,6 +58,12 @@ func TestQwen35Parse(t *testing.T) {
 		{name: "without thinking", text: "Hi<|im_end|>", final: true, want: Answer{Content: "Hi"}},
 		{name: "call", text: "Edit it.\n</think>\n\nEditing.\n\n" + call + "<|im_end|>", thinking: true, final: true,
 			want: Answer{Reasoning: "Edit it.", Content: "Editing.", Calling: true}, args: []string{`{"path":"a.go","count":3}`}},
+		{name: "call in thinking never closed", text: "Edit it.\n\n" + call + "<|im_end|>", thinking: true, final: true,
+			want: Answer{Reasoning: "Edit it.", Calling: true}, args: []string{`{"path":"a.go","count":3}`}},
+		{name: "call in thinking so far", text: "Edit it.\n\n" + call, thinking: true,
+			want: Answer{Reasoning: "Edit it.\n\n" + call, Thinking: true}},
+		{name: "unfinished call in thinking", text: "Edit it.\n\n<tool_call>\n<function=edit>\n<|im_end|>", thinking: true, final: true,
+			want: Answer{Reasoning: "Edit it.\n\n<tool_call>\n<function=edit>\n", Thinking: true}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			got := Qwen35.Parse(c.text, c.thinking, nil, c.final)
