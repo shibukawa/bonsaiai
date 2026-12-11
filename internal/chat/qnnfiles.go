@@ -47,12 +47,21 @@ const qnnFilesFile = "package.json"
 // role names: its configurations and tokenizers, not its weights (which only a conversion reads).
 var qnnFilesLimit int64 = 48 << 20
 
-// qnnFiles is what qnnFilesFile holds: the role's files, their paths relative to the package.
+// qnnFiles is what qnnFilesFile holds: the files of the model's first role (Role), their paths
+// relative to the package, and those of its other roles by their names (Roles: FLUX.2 klein's
+// edits beside its pictures; the files of one export, held once).
 type qnnFiles struct {
 	Role   string              `json:"role"`
 	Paths  map[string][]string `json:"paths"`
 	Values map[string]string   `json:"values,omitempty"`
+	Roles  map[string]qnnRole  `json:"roles,omitempty"`
 	QNNPackInfo
+}
+
+// qnnRole is the files of another role of the model in a package.
+type qnnRole struct {
+	Paths  map[string][]string `json:"paths"`
+	Values map[string]string   `json:"values,omitempty"`
 }
 
 func init() { airole.Around = aroundQNN }
@@ -70,19 +79,49 @@ func aroundQNN(r *airole.Role, e airole.PrepareEnv) (airole.Files, error) {
 	if e.NPU.Format != llm.BackendQNN || !qnnFilesModel(e.Base) || e.NPU.CPU(e.Model) {
 		return r.Prepare(e)
 	}
-	k := qnnFilesPack(r.Name, e.Model, e.Base)
+	// one package of the model for every role that runs it (airole.Every), named by the first's
+	roles := airole.Every(e.Model)
+	if len(roles) == 0 {
+		roles = []*airole.Role{r}
+	}
+	k := qnnFilesPack(roles[0].Name, e.Model, e.Base)
+	if len(roles) > 1 {
+		// the roles it holds, in its key: a package of the first role's files alone (FLUX.2
+		// klein's version 1) is not taken for the others'
+		var names []string
+		for _, o := range roles {
+			names = append(names, o.Name)
+		}
+		k.Run["roles"] = strings.Join(names, " ")
+	}
 	arch, packing := packingQNN(e.Ctx)
 	if !packing {
-		if f, ok := takeQNNFiles(e.Ctx, k, e.Dir, e.Log); ok {
+		if f, ok := takeQNNFiles(e.Ctx, k, r.Name, e.Dir, e.Log); ok {
 			return f, nil
 		}
 		return r.Prepare(e)
 	}
-	f, err := r.Prepare(e)
-	if err != nil {
-		return f, err
+	// each role prepared (the first's files are what this call returns), then packed together
+	files := map[string]airole.Files{}
+	var f airole.Files
+	for _, o := range roles {
+		of, err := o.Prepare(e)
+		if err != nil {
+			return f, fmt.Errorf("%s (%s): %w", e.Model.Name, o.Name, err)
+		}
+		files[o.Name] = of
+		if o.Name == r.Name {
+			f = of
+		}
 	}
-	if _, err := packQNNFiles(e.Ctx, k, r.Name, e.Dir, arch, f, e.Log); err != nil {
+	if _, ok := files[r.Name]; !ok {
+		var err error
+		if f, err = r.Prepare(e); err != nil {
+			return f, err
+		}
+		files[r.Name] = f
+	}
+	if _, err := packQNNFiles(e.Ctx, k, roles[0].Name, e.Dir, arch, files, e.Log); err != nil {
 		return f, err
 	}
 	return f, nil
@@ -103,8 +142,8 @@ func qnnFilesPack(role string, m, base Model) QNNPack {
 	return QNNPack{Model: base, Export: export, Run: run}
 }
 
-// readQNNFiles is the role's files of the package at pkg, their paths in it.
-func readQNNFiles(pkg string) (airole.Files, error) {
+// readQNNFiles is role's files of the package at pkg, their paths in it.
+func readQNNFiles(pkg, role string) (airole.Files, error) {
 	var f airole.Files
 	raw, err := os.ReadFile(filepath.Join(pkg, qnnFilesFile))
 	if err != nil {
@@ -114,10 +153,18 @@ func readQNNFiles(pkg string) (airole.Files, error) {
 	if err := json.Unmarshal(raw, &pk); err != nil {
 		return f, fmt.Errorf("%s: %w", qnnFilesFile, err)
 	}
-	if len(pk.Paths) == 0 {
+	paths, values := pk.Paths, pk.Values
+	if role != pk.Role {
+		o, ok := pk.Roles[role]
+		if !ok {
+			return f, fmt.Errorf("%s holds no files of the role %s", qnnFilesFile, role)
+		}
+		paths, values = o.Paths, o.Values
+	}
+	if len(paths) == 0 {
 		return f, fmt.Errorf("%s names no files", qnnFilesFile)
 	}
-	for name, rels := range pk.Paths {
+	for name, rels := range paths {
 		var paths []string
 		for _, rel := range rels {
 			if !filepath.IsLocal(filepath.FromSlash(rel)) {
@@ -131,7 +178,7 @@ func readQNNFiles(pkg string) (airole.Files, error) {
 		}
 		f.Set(name, paths...)
 	}
-	for k, v := range pk.Values {
+	for k, v := range values {
 		f.SetValue(k, v)
 	}
 	return f, nil
@@ -139,31 +186,47 @@ func readQNNFiles(pkg string) (airole.Files, error) {
 
 // takeQNNFiles is the role's files of the package k compiled for this machine's HTP, here or
 // from the first source that has it (TakeQNNPack).
-func takeQNNFiles(ctx context.Context, k QNNPack, dir string, log io.Writer) (airole.Files, bool) {
-	pkg, ok := TakeQNNPack(ctx, k, dir, func(pkg string) error { _, err := readQNNFiles(pkg); return err }, log)
+func takeQNNFiles(ctx context.Context, k QNNPack, role, dir string, log io.Writer) (airole.Files, bool) {
+	pkg, ok := TakeQNNPack(ctx, k, dir, func(pkg string) error { _, err := readQNNFiles(pkg, role); return err }, log)
 	if !ok {
 		return airole.Files{}, false
 	}
-	f, err := readQNNFiles(pkg)
+	f, err := readQNNFiles(pkg, role)
 	return f, err == nil
 }
 
-// packQNNFiles makes the package k of the files f a role's Prepare made for the Hexagon NPU, for
-// the HTP's architecture arch, and puts it in the sources written back to (makeQNNPack). It
+// packQNNFiles makes the package k of the files the roles' Prepare made for the Hexagon NPU (by
+// the roles' names; role, the first, names the package), for the HTP's architecture arch, and
+// puts it in the sources written back to (makeQNNPack). A path two roles name is held once. It
 // returns the package's folder.
-func packQNNFiles(ctx context.Context, k QNNPack, role, dir, arch string, f airole.Files, log io.Writer) (string, error) {
-	pk := qnnFiles{Role: role, Paths: map[string][]string{}, Values: f.Values}
+func packQNNFiles(ctx context.Context, k QNNPack, role, dir, arch string, files map[string]airole.Files, log io.Writer) (string, error) {
+	pk := qnnFiles{Role: role}
 	original := cache.Sub("original")
 	return makeQNNPack(ctx, k, dir, arch, func(pkg string, add func(program, manifest string) error) error {
 		l := &qnnLayout{pkg: pkg, add: add, original: original, placed: map[string]string{}, used: map[string]bool{}, log: log}
-		for _, name := range slices.Sorted(maps.Keys(f.Paths)) {
-			for _, p := range f.Paths[name] {
-				rel, err := l.place(p)
-				if err != nil {
-					return fmt.Errorf("chat: %s: packing %s (%s): %w", k.Model.Name, name, p, err)
+		for _, rn := range slices.Sorted(maps.Keys(files)) {
+			f := files[rn]
+			paths := map[string][]string{}
+			for _, name := range slices.Sorted(maps.Keys(f.Paths)) {
+				for _, p := range f.Paths[name] {
+					rel, err := l.place(p)
+					if err != nil {
+						return fmt.Errorf("chat: %s: packing %s's %s (%s): %w", k.Model.Name, rn, name, p, err)
+					}
+					paths[name] = append(paths[name], rel)
 				}
-				pk.Paths[name] = append(pk.Paths[name], rel)
 			}
+			if rn == role {
+				pk.Paths, pk.Values = paths, f.Values
+				continue
+			}
+			if pk.Roles == nil {
+				pk.Roles = map[string]qnnRole{}
+			}
+			pk.Roles[rn] = qnnRole{Paths: paths, Values: f.Values}
+		}
+		if pk.Paths == nil {
+			return fmt.Errorf("chat: %s: no files of the role %s to pack", k.Model.Name, role)
 		}
 		return nil
 	}, func(pkg string, info QNNPackInfo) error {

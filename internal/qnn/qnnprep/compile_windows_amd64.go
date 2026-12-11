@@ -1,6 +1,7 @@
 package qnnprep
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -41,7 +42,7 @@ func Compile(ctx context.Context, req Request, log io.Writer) error {
 		if err := writeFile(j.Out, bin); err != nil {
 			return err
 		}
-		fmt.Fprintf(log, "[%d/%d] %s for the HTP v%d: %.1f MB in %s\n", i+1, len(req.Jobs), filepath.Base(j.Out), req.Arch, float64(len(bin))/1e6, time.Since(start).Round(100*time.Millisecond))
+		fmt.Fprintf(log, "[%d/%d] %s for the HTP v%d: %.1f MB in %s\n", cmp.Or(j.N, i+1), cmp.Or(req.Total, len(req.Jobs)), filepath.Base(j.Out), req.Arch, float64(len(bin))/1e6, time.Since(start).Round(100*time.Millisecond))
 	}
 	return nil
 }

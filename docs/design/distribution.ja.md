@@ -212,7 +212,7 @@ converted/MODEL/TARGET/EXPORT/VERSION/   変換結果。entry.json を最後に�
   |---|---|---|---|---|---|
   | Magenta RealTime 2 small | 6 | 2 分 21 秒 | 1.26 GB | 8 秒 (手元の取得元) | 6 秒の音楽が前と同じサンプル、クリップの続き、音声からのスタイル |
   | SigLIP 2 base / large | 2 | 16 秒 / 1 分 54 秒 | 0.76 / 1.78 GB | 50 秒 / 3 分 24 秒 | 絵のラベル |
-  | DA3 SMALL / BASE / MONO-LARGE | 18 (9 サイズ) | 5 分 22 秒 / 7 分 28 秒 / 21 分 8 秒 | 0.47 / 1.82 / 6.09 GB | 64 秒 / 2 分 15 秒 / 11 分 48 秒 | 504 × 504 の深度 |
+  | DA3 SMALL / MONO-LARGE | 18 (9 サイズ) | 5 分 22 秒 / 21 分 8 秒 | 0.47 / 6.09 GB | 64 秒 / 11 分 48 秒 | 504 × 504 の深度 |
   | MoGe-2 vits | 18 (9 サイズ) | 23 分 21 秒 | 1.08 GB | 69 秒 | メートル単位の深度 (中央 2.18 m) |
   | Cohere Transcribe 2 nano / 2B | 3 / 4 (2B のエンコーダーは 2 部分) | 2 分 56 秒 / 16 分 23 秒 | 0.49 / 2.22 GB | 37 秒 / 2 分 32 秒 | クリップの書き起こしが正しい |
   | Whisper large-v3-turbo | 3 | 14 分 | 1.76 GB | 2 分 | クリップの書き起こしが正しい |
@@ -220,7 +220,7 @@ converted/MODEL/TARGET/EXPORT/VERSION/   変換結果。entry.json を最後に�
   | d1-2B / d1-Omni-2B | 2 / 3 | 7 分 50 秒 / 9 分 33 秒 | 2.35 / 2.60 GB | 2 分 33 秒 / 4 分 3 秒 | 選択に答える (0.999 / 0.971) |
   | LFM3-Audio-2B-TTS | 4 | 5 分 31 秒 | 3.86 GB | 5 分 4 秒 | 2.24 秒の音声を 2.8 倍速で |
 
-  準備の時間はダウンロードの時間 (NAS から約 16 MB/s)。何も変換せず、最初の読み込みで何もコンパイルしない (前は Whisper のエンコーダーをその機械で約 14 分コンパイルしていた)。役が「元のファイルの名前」で渡すトークナイザーで、手元にバイナリのファイルしかないもの (`tokenizers/OWNER/NAME/tokenizer/tokenizer.json` に対して `tokenizer.tok` だけ) は、そのバイナリを同じ名前の下に詰める。まだ詰めていないもの (レシピに版はあるので `bonsaiai-dev models package MODEL/qnn` で作れる): DA3METRIC-LARGE、MoGe-2 vitb と vitl (機械のディスクが足りなかった)、それに、この詰め方をまだ通していない種類: MOSS-SoundEffect、FLUX.2 klein、FLUX.3 klein、Ming-Image、Anima (詰めるのにモデルポリシーの許可が要る)。1 つのモデルの `bonsaiai-dev models package` を 2 つ同時に走らせると、同じ `EXPORT.new` フォルダーに書いて互いに失敗する: 1 つずつ走らせる
+  準備の時間はダウンロードの時間 (NAS から約 16 MB/s)。何も変換せず、最初の読み込みで何もコンパイルしない (前は Whisper のエンコーダーをその機械で約 14 分コンパイルしていた)。役が「元のファイルの名前」で渡すトークナイザーで、手元にバイナリのファイルしかないもの (`tokenizers/OWNER/NAME/tokenizer/tokenizer.json` に対して `tokenizer.tok` だけ) は、そのバイナリを同じ名前の下に詰める。まだ詰めていないもの (レシピに版はあるので `bonsaiai-dev models package MODEL/qnn` で作れる): MoGe-2 vitl、それに、この詰め方をまだ通していない種類: MOSS-SoundEffect、FLUX.2 klein、FLUX.3 klein、Ming-Image、Anima (詰めるのにモデルポリシーの許可が要る)。1 つのモデルの `bonsaiai-dev models package` を 2 つ同時に走らせると、同じ `EXPORT.new` フォルダーに書いて互いに失敗する: 1 つずつ走らせる
 - まだ: MTP の層のあるモデルは、作るときに断る。`qnn-v73` のパッケージを Snapdragon X で動かすこと、オフラインのコンパイルの生成が HNRD のものより 1 割ほど遅いこと ([qualcomm.ja.md](qualcomm.ja.md) 10 節)、Linux で作ること (`x86_64-linux-clang` の `libHtpPrepare.so`)、プランのダウンロードの大きさ (models.yaml の `bytes` はチェックポイントのもの)
 - LFM3-1.7B (fp16、p8192、32 GB の形。X2 Plus、HNRD 2.41): パッケージは 7.1 GB (7 パートのプログラム 2 つがそれぞれ重みを持つ、表 0.5 GB)。パッケージだけの空のキャッシュから `bonsaiai models prepare` が 25 秒で準備完了 (`original/` なし、トークナイザーも落とさない)、`bonsaiai-chat` が 21.6 トークン/秒で答える。取得元もなく `BONSAIAI_MODEL_HUGGING_FACE=false` でも 28 秒で準備完了、28.1 トークン/秒。WebDAV の NAS (Wi-Fi) 越し: 7.53 GB を 7.43 GB に詰めて 20 分 38 秒で置いた (6.1 MB/秒)。NAS だけで `BONSAIAI_MODEL_HUGGING_FACE=false` の空のキャッシュが 10 分 49 秒で準備完了 (ダウンロード 約 11 MB/秒、読み込み 19 秒)、33.2 トークン/秒で答えた
 

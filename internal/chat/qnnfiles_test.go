@@ -156,13 +156,25 @@ func TestReadQNNFiles(t *testing.T) {
 	if err := WriteQNNPackFile(pkg, qnnFilesFile, pk); err != nil {
 		t.Fatal(err)
 	}
-	f, err := readQNNFiles(pkg)
+	f, err := readQNNFiles(pkg, "label")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if f.Path("export") != filepath.Join(pkg, "folders", "x.qnn") || f.Path("weights") != filepath.Join(pkg, "tables") || f.Values["format"] != "qnn" {
 		t.Errorf("%+v", f)
 	}
+	// another role of the model, in the same package
+	pk.Roles = map[string]qnnRole{"label-embed": {Paths: map[string][]string{"export": {"folders/x.qnn"}}, Values: map[string]string{"k": "v"}}}
+	if err := WriteQNNPackFile(pkg, qnnFilesFile, pk); err != nil {
+		t.Fatal(err)
+	}
+	if o, err := readQNNFiles(pkg, "label-embed"); err != nil || o.Path("export") != filepath.Join(pkg, "folders", "x.qnn") || o.Values["k"] != "v" || o.Path("weights") != "" {
+		t.Errorf("another role: %+v, %v", o, err)
+	}
+	if _, err := readQNNFiles(pkg, "depth"); err == nil {
+		t.Error("a role the package holds no files of was read")
+	}
+	pk.Roles = nil
 	for name, paths := range map[string]map[string][]string{
 		"a path outside":  {"export": {"../x"}},
 		"a file not held": {"export": {"folders/y.qnn"}},
@@ -172,7 +184,7 @@ func TestReadQNNFiles(t *testing.T) {
 		if err := WriteQNNPackFile(pkg, qnnFilesFile, pk); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := readQNNFiles(pkg); err == nil {
+		if _, err := readQNNFiles(pkg, "label"); err == nil {
 			t.Errorf("%s: read", name)
 		}
 	}

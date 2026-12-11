@@ -268,7 +268,9 @@ models:
     qualcomm:
       # the package compiled for an HTP (qnn-ARCH): what the role's prepare made, its programs
       # compiled (internal/chat qnnfiles.go; docs/design/distribution.md, Qualcomm packages)
-      version: 1
+      # (version 2: the files of its edit role too, image-edit beside image; version 1 held the
+      # first role's alone, so that a prepare of its edits converted from the checkpoint)
+      version: 2
       convert:
         text_format: int8
         dit_format: int8
@@ -1336,10 +1338,6 @@ models:
     intel: *anima-intel
     qualcomm: *anima-qualcomm
   DA3-BASE: &da3-amd
-    qualcomm:
-      # the package compiled for an HTP (qnn-ARCH): what the role's prepare made, its programs
-      # compiled (internal/chat qnnfiles.go; docs/design/distribution.md, Qualcomm packages)
-      version: 1
     apple:
       # 2: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
       version: 4
@@ -1370,6 +1368,10 @@ models:
       # (version 2: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
       script: iron_da3.py
       args: ["{in}", "{out}"]
+    qualcomm:
+      # the package compiled for an HTP (qnn-ARCH): what the role's prepare made, its programs
+      # compiled (internal/chat qnnfiles.go; docs/design/distribution.md, Qualcomm packages)
+      version: 1
     # Intel's NPU (OpenVINO IR, converted on the machine): the weights in fp16
     intel:
       convert: {format: fp16}
