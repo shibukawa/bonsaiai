@@ -32,6 +32,7 @@ type draftPolicy struct {
 	ok, bad [draftBuckets]float64 // drafts that were right, and drafts that ended a run, decayed
 	open    []openDraft           // drafts left unchecked, waiting for the tokens they guessed
 	ratio   float64               // a check's cost in steps
+	cost    func() float64        // the cost now, where it changes (nil: ratio)
 	trace   *os.File
 }
 
@@ -90,7 +91,11 @@ func (p *draftPolicy) take(match, n int) bool {
 		t *= q
 		e += t
 	}
-	return e > p.ratio*(1+draftMargin)
+	r := p.ratio
+	if p.cost != nil && devenv.Value("iron.lookup.cost") == "" {
+		r = p.cost()
+	}
+	return e > r*(1+draftMargin)
 }
 
 func (p *draftPolicy) count(b, right int, ended bool) {

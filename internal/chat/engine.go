@@ -28,6 +28,7 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/llm/chain"
 	"github.com/shibukawa/bonsaiai/internal/llm/decode"
 	"github.com/shibukawa/bonsaiai/internal/llm/experts"
+	"github.com/shibukawa/bonsaiai/internal/llm/flmdec"
 	"github.com/shibukawa/bonsaiai/internal/llm/iron"
 	"github.com/shibukawa/bonsaiai/internal/mem"
 	"github.com/shibukawa/bonsaiai/internal/mxfp4"
@@ -178,6 +179,9 @@ type Engine struct {
 	kinds   []tokenKind    // Tok's tokens, for repeats; set by the first generation
 
 	ir *iron.Model // the model of an IRON export (Config.IRON); nil for none
+	// flm is a dense Qwen3.5's export for AMD FastFlowLM's overlays (Config.IRON holding
+	// flmdec.Q35File, loadFLM35); nil for none
+	flm *flmModel
 	// irUsage counts the experts an IRON mixture of experts runs, added to the files irUsageTo
 	// (Config.Experts.Usage, BONSAIAI_DEV's moe.usage=FILE) when the engine closes
 	irUsage   *experts.Usage
@@ -323,6 +327,11 @@ func (q *seq) reach(prompt []int32) (int, *mark) {
 // Load loads the model.
 func Load(ctx context.Context, c Config) (*Engine, error) {
 	if c.IRON != "" {
+		if ex, ok, err := flmdec.ReadF35Export(c.IRON); err != nil {
+			return nil, err
+		} else if ok {
+			return loadFLM35(ctx, c, ex)
+		}
 		return loadIRON(ctx, c)
 	}
 	if len(c.Packages) == 0 {
@@ -678,7 +687,7 @@ func compileNote(dev *bonsaiai.Device) string {
 // chains of each cache tier (an IRON export runs on AMD's NPU as a whole). The encoders of
 // images and audio are not counted.
 func (e *Engine) OnNPU() bool {
-	if e.ir != nil {
+	if e.ir != nil || e.flm != nil {
 		return true
 	}
 	if len(e.tiers) == 0 {
@@ -922,6 +931,10 @@ func (e *Engine) Close() error {
 	if e.ir != nil {
 		e.ir.Close()
 		e.ir = nil
+	}
+	if e.flm != nil {
+		e.flm.Close()
+		e.flm = nil
 	}
 	if e.dev != nil {
 		e.dev.Close()

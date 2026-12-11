@@ -21,13 +21,24 @@ import (
 // not make binary (recipe.IsTokenizerFile): a model whose recipe forgets one stops its build
 // rather than ship the text the runtime would parse. A step done before (its binary file there,
 // its text gone: an export finished already) is done again by nothing. source is the checkpoint
-// the export was made from (an flm step reads it; "" for none).
+// the export was made from (an flm step reads it; "" for none), then the recipe's drafter's
+// directory and its name (OWNER/NAME@COMMIT; the flm step qwen35 writes it into the export).
 func Run(dir string, steps []recipe.Step, source ...string) error {
 	made := map[string]string{}
 	for _, s := range steps {
 		if s.FLM != "" {
 			if len(source) == 0 || source[0] == "" {
 				return fmt.Errorf("finish: flm: no checkpoint the export was made from")
+			}
+			if s.FLM == "qwen35" {
+				drafter, repo := "", ""
+				if len(source) >= 3 {
+					drafter, repo = source[1], source[2]
+				}
+				if err := flmdec.WriteF35Export(dir, source[0], drafter, repo); err != nil {
+					return fmt.Errorf("finish: flm: %w", err)
+				}
+				continue
 			}
 			cfg, err := flmdec.ReadConfig(source[0])
 			if err != nil {

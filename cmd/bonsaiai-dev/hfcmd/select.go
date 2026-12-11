@@ -228,7 +228,7 @@ func amdWants(ctx context.Context, m chat.Model) ([]shared.Entry, error) {
 	switch {
 	case len(m.AMDExport) > 0:
 		for _, f := range sourcescmd.AMDForms(m) {
-			r := chat.ExportRecipe(ctx, f, "iron_export_lm.py", f.AMDExport)
+			r := chat.ExportRecipe(ctx, f, chat.AMDScript(f), f.AMDExport)
 			if r == nil {
 				return nil, errors.New("the commit of its files is not known")
 			}

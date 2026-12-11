@@ -792,6 +792,31 @@ models:
       convert: {format: lut8, quant: kmeans-minmax, mtp_format: lut8}
       version: 1
       code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", internal/chat/model.go, internal/llm/qwen35, "!internal/llm/qwen35/replay.go"]
+    amd:
+      # 1: the first (2026-12-11)
+      # 2: the DFlash2 drafter in draft/ (2026-12-11)
+      version: 2
+      # Not IRON: AMD FastFlowLM's purpose-built Qwen3.5-4B overlays (internal/llm/flmdec's F35; built
+      # from FastFlowLM's MIT developer kit at c8106a2, internal/llm/flmdec/overlay). flm_prepare.py
+      # copies the release's config and tokenizer and writes flm.json; the finish step flm qwen35
+      # writes the device images: each layer's projections as q4_k chunks in the decode layer's read
+      # order (the prompt's acc16 matmul and the 8-row check read them in place), the q4_k head, the
+      # norms and the Gated DeltaNet's small weights, and the host's tensors. Every layer runs whole
+      # on the NPU. Ryzen AI 9 365 (2026-12-11): a decode step 48.5 ms (20.5 tokens/s in chat), a
+      # prompt of 2048 tokens 1.24 s, 3.61 GiB pinned without the drafter, 4.08 with it (one form for 16 GB and up), KL against HF
+      # 0.07 to 0.17 by text (docs/model-estimation.md)
+      # The drafter (vllm/Qwen3.5-4B-DFlash2, Apache-2.0): the finish step writes draft/ (its
+      # matrices as the verify overlay's draft app reads them, 0.44 GB; its norms, base kernels and
+      # candidate selector; bonsaiai's 64k draft vocabulary of Qwen3.5's tokenizer), not its release.
+      # A cycle: a block of 7 drafts on the draft app (about 21 ms) and their check of 8 rows (about
+      # 80 ms) against a decode step's 49 ms; the prompt's lookup where it matches 3 tokens or more,
+      # the drafter paused while its checks do not pay. Chat (2026-12-11): an edit of code 62 tokens/s
+      # (the lookup's), a Go answer of 400 tokens 24 (20.6 without the drafter), a short Japanese
+      # answer 18 (20.4: the drafter's blocks keep 1.1 tokens a check there; the gate's trials cost)
+      drafter: vllm/Qwen3.5-4B-DFlash2@50d7919bb821601f23301bc72d2c34f4046a055d
+      finish: [{tokenizer: [tokenizer.json]}, {remove: [tokenizer_config.json]}, {flm: qwen35}]
+      script: flm_prepare.py
+      args: [qwen35, "{in}", "{out}", --rows, "2048", --context, "32768"]
     intel:
       convert: {format: int8, mtp_format: int8}
   plamo-3-translate-8b:

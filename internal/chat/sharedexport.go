@@ -435,8 +435,11 @@ func sourceCommit(ctx context.Context, m Model) string {
 func ExportRecipe(ctx context.Context, m Model, tool string, args []string) map[string]string {
 	commit := sourceCommit(ctx, m)
 	hash, err := amdtools.Hash()
-	if tool == "iron_export_lm.py" {
+	switch tool {
+	case LMTool:
 		hash, err = amdtools.LMHash(args)
+	case FLMTool: // the script alone (the device images are the finish step's, in Go)
+		hash, err = amdtools.ScriptHash(tool, args)
 	}
 	if commit == "" || err != nil {
 		return nil
