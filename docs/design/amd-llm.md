@@ -30,6 +30,7 @@ The current export lines are the `args` of `iron_export_lm.py` in [model-recipes
 | d1-2B / d1-Omni-2B | `d1 / d1omni --max-seq-len 1024 --prefill-chunk 1024 --q4` (a question is one chunk from position 0) |
 | Qwen3.5-0.8B, 2B | `qwen35 --max-seq-len 4096 --q4 --mlp q6 --head q6 --verify 3` |
 | Qwen3.5-4B | `qwen35 --max-seq-len 4096 --q4` |
+| FrogNano-4B | not IRON: AMD FastFlowLM's Qwen3.5-4B overlays, the export their device images alone (`tools/amd/flm_prepare.py qwen35 … --rows 2048 --context 32768` and the finish step `flm: qwen35`; [amd-flm.md](amd-flm.md#qwen35-4b-frognano-4b)) |
 | Qwen3-0.6B, 1.7B | `qwen3 --max-seq-len 4096 --q4 --mlp q8 --head q8 --verify 3` |
 | Qwen2.5-Coder-7B-Instruct | `qwen2 --max-seq-len 4096 --q4 --mlp q4 --head q4` |
 

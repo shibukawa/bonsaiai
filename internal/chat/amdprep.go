@@ -19,6 +19,7 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/console"
 	"github.com/shibukawa/bonsaiai/internal/finish"
 	"github.com/shibukawa/bonsaiai/internal/llm"
+	"github.com/shibukawa/bonsaiai/internal/llm/flmdec"
 	"github.com/shibukawa/bonsaiai/internal/recipe"
 	shared "github.com/shibukawa/bonsaiai/internal/store"
 	amdtools "github.com/shibukawa/bonsaiai/tools/amd"
@@ -63,8 +64,12 @@ func AMDExportDir(m Model) string {
 // isExport reports whether dir is a whole export of iron_export_lm.py: it has its manifest
 // (PrepareAMD writes the export beside it and renames it into place when it is done).
 func isExport(dir string) bool {
-	_, err := os.Stat(filepath.Join(dir, "manifest.json"))
-	return err == nil
+	if _, err := os.Stat(filepath.Join(dir, "manifest.json")); err == nil {
+		return true
+	}
+	// a dense Qwen3.5's export for AMD FastFlowLM's overlays, its images written (flmdec)
+	e, ok, err := flmdec.ReadF35Export(dir)
+	return err == nil && ok && e.Version == flmdec.F35ExportVersion
 }
 
 // FindAMDExport is the export of model m here: the one models.yaml pins for it (AMDRunName),
@@ -257,7 +262,7 @@ func prepareAMD(ctx context.Context, m Model, log io.Writer, byHand string) (str
 	// hub is not asked for the commit)
 	var recipe map[string]string
 	if len(shared.Sources()) > 0 {
-		recipe = ExportRecipe(ctx, m, "iron_export_lm.py", m.AMDExport)
+		recipe = ExportRecipe(ctx, m, AMDScript(m), m.AMDExport)
 	}
 	// else one made by hand under its name and put in the sources (bonsaiai-dev sources import)
 	imported := []SharedRecipe{{Kind: ImportKind, Recipe: ImportedRecipe(m, cache.AMDTarget, filepath.Base(out))}}
@@ -311,11 +316,22 @@ func exportAMD(ctx context.Context, python []string, m Model, out string, logf f
 	args := append([]string{m.AMDExport[0], ck, ExportOut}, m.AMDExport[1:]...)
 	placeExpertsStats(m, ck, args, logf)
 	var steps []recipe.Step
+	var drafter []string
 	if f, err := recipe.Get(); err == nil {
 		args = append(args, f.AMDExtra(m.Recipe, AMDGeneration)...)
 		steps = f.AMDFinish(m.Recipe)
+		if repo := f.AMDDrafter(m.Recipe); repo != "" {
+			// the drafter the export holds (its release, fetched as the model's)
+			for _, name := range []string{"config.json", "model.safetensors"} {
+				if _, err := fetch(ctx, repo, name, log); err != nil {
+					return fmt.Errorf("%s's drafter (%s): %w", m.Name, repo, err)
+				}
+			}
+			base, _, _ := strings.Cut(repo, "@")
+			drafter = []string{RepoDir(base), repo}
+		}
 	}
-	return RunIRON(ctx, python, m.Name, LMTool, args, out, log, steps)
+	return RunIRON(ctx, python, m.Name, AMDScript(m), args, out, log, steps, drafter...)
 }
 
 // placeExpertsStats puts the importance of the experts' columns (internal/llm/experts' Stats file,
@@ -352,7 +368,9 @@ const ExportOut = "{out}"
 // made beside out (out.part, its log out.log), finished as the recipe says (finish.Run: its
 // tokenizer files made binary) and renamed to out when whole, out.done written last. The
 // exporter's latest line follows a bar on log.
-func RunIRON(ctx context.Context, python []string, name, script string, args []string, out string, log io.Writer, steps []recipe.Step) error {
+//
+// drafter, where given, is the recipe's drafter's directory and its name (finish.Run's sources).
+func RunIRON(ctx context.Context, python []string, name, script string, args []string, out string, log io.Writer, steps []recipe.Step, drafter ...string) error {
 	tools, err := amdtools.Extract(cache.Sub("tools"))
 	if err != nil {
 		return err
@@ -424,7 +442,7 @@ func RunIRON(ctx context.Context, python []string, name, script string, args []s
 	if len(args) > 1 {
 		src = args[1]
 	}
-	if err := finish.Run(part, steps, src); err != nil {
+	if err := finish.Run(part, steps, append([]string{src}, drafter...)...); err != nil {
 		bar.Done("failed")
 		return fmt.Errorf("exporting %s for AMD's NPU: %w (the export is left in %s)", name, err, part)
 	}

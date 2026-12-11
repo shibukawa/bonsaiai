@@ -36,6 +36,9 @@ type AMDModel struct {
 	Skip        []Skip              `yaml:"skip"`
 	// Finish is what the build does to the export once the script has made it, in order.
 	Finish []Step `yaml:"finish" json:",omitempty"`
+	// Drafter is the block drafter the export holds (OWNER/NAME@COMMIT, a release fetched as the
+	// model's; the finish step flm qwen35 writes it in), "" for none.
+	Drafter string `yaml:"drafter" json:",omitempty"`
 	// Key is what keys the export in the sources besides its model, target and name: "" for
 	// nothing more (the exports made by hand, by their name alone), KeySource for the model's
 	// files too (models.yaml's repository, file, with and sha256), as Core AI's exports are keyed.
@@ -143,6 +146,11 @@ func (m AMDModel) check(at string) error {
 	if m.Version < 0 {
 		return fmt.Errorf("%s.version: %d", at, m.Version)
 	}
+	if m.Drafter != "" {
+		if _, rev, _ := strings.Cut(m.Drafter, "@"); len(rev) < 8 || strings.Count(m.Drafter, "/") != 1 {
+			return fmt.Errorf("%s.drafter: %q is not OWNER/NAME@COMMIT", at, m.Drafter)
+		}
+	}
 	if m.Key != "" && m.Key != KeySource {
 		return fmt.Errorf("%s.key: %q (none, or %s: the model's files)", at, m.Key, KeySource)
 	}
@@ -189,6 +197,12 @@ func (f *File) AMDOf(model string) (AMDModel, bool) {
 		return AMDModel{}, false
 	}
 	return *m.AMD, true
+}
+
+// AMDDrafter is the drafter model's export for AMD's NPU holds (AMDModel.Drafter), "" for none.
+func (f *File) AMDDrafter(model string) string {
+	m, _ := f.AMDOf(model)
+	return m.Drafter
 }
 
 // AMDKeysSource reports whether model's exports for AMD's NPU are keyed by its files (KeySource).

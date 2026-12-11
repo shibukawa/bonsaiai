@@ -34,9 +34,18 @@ func TestAMDSuffix(t *testing.T) {
 func TestAMDExportRecipes(t *testing.T) {
 	want := map[string]string{"LFM3-1.7B": "-q4",
 		"plamo-3-translate-2b": "-q4", "gemma-4-E2B-it": "-q4", "gpt-oss-20b": "-p16",
-		"Qwen4-35B-A3B": "-q4-p48"}
+		"Qwen4-35B-A3B": "-q4-p48", "FrogNano-4B": ""}
 	for _, m := range Catalog {
 		if len(m.AMDExport) == 0 {
+			continue
+		}
+		if AMDScript(m) == FLMTool { // FastFlowLM's overlays: MODEL is flm_prepare.py's choice
+			if m.AMDExport[0] != "qwen35" {
+				t.Errorf("%s: %s of model %q", m.Name, FLMTool, m.AMDExport[0])
+			}
+			if w := want[m.Name]; !strings.HasSuffix(AMDExportDir(m), m.Name+".amd-npu2"+w) {
+				t.Errorf("%s: export %s, want the suffix %s", m.Name, AMDExportDir(m), w)
+			}
 			continue
 		}
 		// MODULE:NAME, a module of tools/amd whose hooks make NAME (iron_export_lm.py's protocol)

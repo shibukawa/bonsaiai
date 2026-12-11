@@ -50,3 +50,27 @@ if [ -f "$xrt/xrt/xrt_bo.h" ]; then
 else
   echo "no XRT headers in $xrt: prefill-switch.bin and prefill_gold.bin not made" >&2
 fi
+
+# qwen35: FastFlowLM's Qwen3.5-4B overlays (internal/llm/flmdec's F35) from its dev kit at commit
+# c8106a2 (main after v1.0.15: the q4_k head as a guest of the layer's context, the acc16 prompt
+# matmul), built as they are: tools/amd/flm/build.sh OUTDIR qwen35
+if [ "${2:-}" = qwen35 ]; then
+  cd "$src/FastFlowLM"
+  git fetch -q --depth 1 origin c8106a253a557c6641b4de792a3281d91637efa5 && git checkout -q FETCH_HEAD
+  git sparse-checkout set flm-dev-kit/FLM_Xclbin flm-dev-kit/aie2p-launchlib
+  cd flm-dev-kit/FLM_Xclbin
+  (cd Qwen3_5/qwen3_5_decoding && make bitstream MODEL_TYPE=QWEN3_5_4B)
+  (cd Qwen3_5/lm_head_npu_bin && make bitstream MODEL_TYPE=QWEN3_5_4B_Q4K)
+  (cd Qwen3_5/decode_switches && make bitstream)
+  (cd dequant_mm_bfp16_acc16_512x1024 && make bitstream MODEL_TYPE=TEXT)
+  (cd Qwen3_5/prefill_switches_acc16 && make bitstream)
+  (cd Qwen3_5/verify_switches && make bitstream)
+  cp Qwen3_5/qwen3_5_decoding/build/QWEN3_5_4B/xclbins/layer.xclbin "$out/qwen35-layer.xclbin"
+  cp Qwen3_5/lm_head_npu_bin/build/QWEN3_5_4B_Q4K/xclbins/lm_head.xclbin "$out/qwen35-lmhead-q4k.xclbin"
+  cp Qwen3_5/decode_switches/build/xclbins/qwen3_5_decode.switches "$out/qwen35-decode.switches"
+  cp dequant_mm_bfp16_acc16_512x1024/build/TEXT/xclbins/dequant_mm.xclbin "$out/qwen35-mm-acc16.xclbin"
+  cp Qwen3_5/prefill_switches_acc16/build/xclbins/qwen3_5_acc16.switches "$out/qwen35-acc16.switches"
+  cp Qwen3_5/verify_switches/build/xclbins/verify.xclbin "$out/qwen35-verify.xclbin"
+  cp Qwen3_5/verify_switches/build/xclbins/qwen3_5_verify.switches "$out/qwen35-verify.switches"
+  echo "$out/qwen35-*"
+fi

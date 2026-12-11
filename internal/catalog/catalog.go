@@ -147,6 +147,10 @@ type Model struct {
 	// (model-recipes.yaml amd: the args but {in} and {out}); none for a model AMD's NPU has no
 	// form of from that script.
 	AMDExport []string
+	// AMDScript is the script of tools/amd that makes the export from AMDExport (its recipe's):
+	// "" for iron_export_lm.py, or flm_prepare.py (a dense Qwen3.5's export for AMD FastFlowLM's
+	// overlays alone, which the same arguments' form gives: MODEL, then its options)
+	AMDScript string
 	// Recipe is the model whose recipe (model-recipes.yaml) this one is made by: its own, else
 	// that of the model it is like (models.yaml like); "" for none.
 	Recipe string

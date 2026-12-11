@@ -58,6 +58,14 @@ func main() {
 		}
 		return d
 	}
+	if mode == "f35qdq" {
+		f35QDQ(flag.Arg(1), flag.Arg(2))
+		return
+	}
+	if mode == "f35export" {
+		f35Export(flag.Arg(1), flag.Arg(2))
+		return
+	}
 	if mode == "q4kfile" {
 		q4kFile(flag.Arg(1), flag.Arg(2), arg(3, 0), arg(4, 0))
 		return
@@ -138,6 +146,22 @@ func main() {
 	}
 	if mode == "run" {
 		runModel(ctx, dev, k, flag.Arg(1), arg(2, 32))
+		return
+	}
+	if mode == "f35vocab" {
+		f35Vocab(flag.Arg(1), flag.Arg(2), flag.Args()[3:])
+		return
+	}
+	if mode == "f35draft" {
+		f35Draft(ctx, dev, flag.Arg(1), flag.Arg(2), flag.Arg(3), arg(4, 96))
+		return
+	}
+	if mode == "f35verify" {
+		f35Verify(ctx, dev, flag.Arg(1), flag.Arg(2), arg(3, 64))
+		return
+	}
+	if mode == "f35" {
+		f35Run(ctx, dev, os.ExpandEnv("$HOME/flm/q35x"), flag.Arg(1), flag.Arg(2), *logitsOut, 248044, arg(3, 256), arg(4, 256))
 		return
 	}
 	if mode == "pst" {

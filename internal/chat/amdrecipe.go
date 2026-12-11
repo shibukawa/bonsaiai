@@ -15,6 +15,20 @@ import (
 // models) for AMD's NPU: a recipe of it gives the model its AMDExport.
 const LMTool = "iron_export_lm.py"
 
+// FLMTool is the script of tools/amd that begins a dense Qwen3.5's export for AMD FastFlowLM's
+// overlays (its args as LMTool's: MODEL {in} {out} OPTIONS; no IRON run), whose finish step flm
+// qwen35 writes the device images (internal/llm/flmdec.WriteQ35Export).
+const FLMTool = "flm_prepare.py"
+
+// AMDScript is the script of tools/amd model m's export for AMD's NPU is made with (LMTool unless
+// its recipe names FLMTool).
+func AMDScript(m Model) string {
+	if m.AMDScript != "" {
+		return m.AMDScript
+	}
+	return LMTool
+}
+
 // recipeOf is the model whose recipe model name is made by: name when the recipes f have one
 // for it, else that of the model it extends (and so on); "" for none.
 func (t *table) recipeOf(f *recipe.File, name string) string {
@@ -84,8 +98,11 @@ func applyRecipe(f *recipe.File, m *Model, by string) error {
 		}
 		m.Targets[cache.AMDTarget] = r.Version
 	}
-	if r.Script != LMTool {
+	if r.Script != LMTool && r.Script != FLMTool {
 		return nil
+	}
+	if r.Script == FLMTool {
+		m.AMDScript = FLMTool
 	}
 	if m.AMDExport, err = lmArgs(r.Args); err != nil {
 		return fmt.Errorf("model %s: model-recipes.yaml models.%s.amd: %w", m.Name, by, err)
