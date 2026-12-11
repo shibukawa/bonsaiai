@@ -109,13 +109,13 @@ func TestImportedRecipeKeyedBySource(t *testing.T) {
 	}
 
 	// the others are keyed by their name alone, as before
-	d, ok := Lookup("DA3-BASE")
+	d, ok := Lookup("DA3-SMALL")
 	if !ok {
-		t.Fatal("no DA3-BASE")
+		t.Fatal("no DA3-SMALL")
 	}
-	got := ImportedRecipe(d, cache.AMDTarget, "da3-base.amd-npu2")
-	if want := map[string]string{"model": d.Name, "target": cache.AMDTarget, "export": "da3-base.amd-npu2", "made": "by hand (bonsaiai-dev cache import)"}; !maps.Equal(got, want) {
-		t.Errorf("DA3-BASE: %v, want %v", got, want)
+	got := ImportedRecipe(d, cache.AMDTarget, "da3-small.amd-npu2")
+	if want := map[string]string{"model": d.Name, "target": cache.AMDTarget, "export": "da3-small.amd-npu2", "made": "by hand (bonsaiai-dev cache import)"}; !maps.Equal(got, want) {
+		t.Errorf("DA3-SMALL: %v, want %v", got, want)
 	}
 }
 

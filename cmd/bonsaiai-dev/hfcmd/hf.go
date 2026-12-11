@@ -27,6 +27,7 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/cache"
 	"github.com/shibukawa/bonsaiai/internal/chat"
 	"github.com/shibukawa/bonsaiai/internal/console"
+	"github.com/shibukawa/bonsaiai/internal/recipe"
 	shared "github.com/shibukawa/bonsaiai/internal/store"
 )
 
@@ -57,6 +58,29 @@ type selector struct {
 	group, which string
 }
 
+// useAMDGeneration makes the AMD group (groupAMD) and cache.AMDTarget the generation of AMD's NPU
+// the selectors name, amd-xdna1 (MODEL/amd-xdna1), until the function it returns is called: a
+// command handles one generation's exports, amd-xdna2's when none is named.
+func useAMDGeneration(sels []string) (restore func(), err error) {
+	gen := ""
+	for _, s := range sels {
+		_, target, _ := strings.Cut(s, "/")
+		if recipe.GenerationOf(target) == "" {
+			continue
+		}
+		if gen != "" && gen != target {
+			return nil, fmt.Errorf("%s: one generation of AMD's NPU a command (%s and %s)", s, gen, target)
+		}
+		gen = target
+	}
+	if gen == "" || gen == groupAMD {
+		return func() {}, nil
+	}
+	old, back := groupAMD, cache.SetAMDTarget(gen)
+	groupAMD = gen
+	return func() { groupAMD = old; back() }, nil
+}
+
 func parseSelector(s string) (selector, error) {
 	sel := selector{layer: -1}
 	if n, rest, ok := strings.Cut(s, ":"); ok {
@@ -81,7 +105,7 @@ func parseSelector(s string) (selector, error) {
 	case qnnGroup(target):
 		sel.group = target
 	default:
-		return sel, fmt.Errorf("%s: %s is not amd-xdna2, apple, coreai, coreai-ARCH, coreml, any or qnn-ARCH", s, target)
+		return sel, fmt.Errorf("%s: %s is not amd-xdna2, amd-xdna1, apple, coreai, coreai-ARCH, coreml, any or qnn-ARCH", s, target)
 	}
 	return sel, nil
 }
@@ -247,11 +271,16 @@ var prebuiltChips = []string{"h13g", "h14c", "h14g", "h15c", "h15g", "h16c", "h1
 
 // PlanCmd is bonsaiai-dev models hf plan.
 type PlanCmd struct {
-	Sel     []string `arg:"" optional:"" name:"N:MODEL/TARGET" help:"What to show (every model when left out): a model, its target (amd-xdna2, apple, coreai, coreai-ARCH, coreml, qnn-ARCH) after /, the layer it comes from before :."`
+	Sel     []string `arg:"" optional:"" name:"N:MODEL/TARGET" help:"What to show (every model when left out): a model, its target (amd-xdna2, amd-xdna1, apple, coreai, coreai-ARCH, coreml, qnn-ARCH) after /, the layer it comes from before :."`
 	Verbose bool     `short:"v" help:"Show each entry, and the chips that have prebuilt programs."`
 }
 
 func (p PlanCmd) Run(d *devopt.Defs) error {
+	restore, err := useAMDGeneration(p.Sel)
+	if err != nil {
+		return err
+	}
+	defer restore()
 	if err := load(d); err != nil {
 		return err
 	}
@@ -312,6 +341,11 @@ type PushCmd struct {
 }
 
 func (p PushCmd) Run(d *devopt.Defs) error {
+	restore, err := useAMDGeneration(p.Sel)
+	if err != nil {
+		return err
+	}
+	defer restore()
 	if err := load(d); err != nil {
 		return err
 	}
@@ -667,7 +701,13 @@ func (k CheckCmd) Run(d *devopt.Defs) error {
 		for _, h := range m.Hub {
 			for _, target := range slices.Sorted(mapKeys(h.Pins)) {
 				pin := h.Pins[target]
+				// each generation of AMD's NPU as its own group (amd-xdna1 beside amd-xdna2)
+				restore, err := useAMDGeneration([]string{"/" + target})
+				if err != nil {
+					return err
+				}
 				n, err := checkPin(ctx, tw, m, h.Repo, target, pin)
+				restore()
 				if err != nil {
 					fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t-\t%v\n", m.Name, h.Repo, target, short(pin), err)
 					n++

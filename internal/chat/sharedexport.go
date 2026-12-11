@@ -395,7 +395,7 @@ func sourceKey(m Model) map[string]string {
 	r := map[string]string{"source": base}
 	addModelFiles(r, m)
 	// and how it is made: the recipe's args (the formats), which change the export as the files do
-	r["args"] = strings.Join(rf.AMDKeyArgs(m.Recipe, AMDGeneration), " ")
+	r["args"] = strings.Join(rf.AMDKeyArgs(m.Recipe, AMDGeneration()), " ")
 	return r
 }
 

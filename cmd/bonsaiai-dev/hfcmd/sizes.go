@@ -26,6 +26,11 @@ type SizesCmd struct {
 var vendorOf = map[string]string{groupAMD: "amd", groupApple: "apple"}
 
 func (s SizesCmd) Run(d *devopt.Defs) error {
+	restore, err := useAMDGeneration(s.Sel)
+	if err != nil {
+		return err
+	}
+	defer restore()
 	if err := load(d); err != nil {
 		return err
 	}

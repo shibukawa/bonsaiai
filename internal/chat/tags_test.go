@@ -118,7 +118,7 @@ func TestImageMemoryTags(t *testing.T) {
 	for name, want := range map[string]string{
 		"image:8g": "FLUX.2-klein-4B", "image:8G": "FLUX.2-klein-4B", "image:8GB": "FLUX.2-klein-4B", "image:8 G": "FLUX.2-klein-4B",
 		"image:12g": "FLUX.2-klein-4B", "image:4g": "FLUX.2-klein-4B", "depth:12g": "DA3-SMALL", "depth:100g": "DA3MONO-LARGE",
-		"anima": "Anima-Aesthetic", "anima:64g": "Anima-Aesthetic", "anima:aesthetic": "Anima-Aesthetic", "anima-turbo": "Anima-Turbo", "moge:20g": "moge-2-vitb", "image:16g": "FLUX.2-klein-4B", "depth:64g": "DA3MONO-LARGE", "depth:8g": "DA3-SMALL", "depth:16g": "DA3-BASE",
+		"anima": "Anima-Aesthetic", "anima:64g": "Anima-Aesthetic", "anima:aesthetic": "Anima-Aesthetic", "anima-turbo": "Anima-Turbo", "moge:20g": "moge-2-vitl", "moge:8g": "moge-2-vits", "image:16g": "FLUX.2-klein-4B", "depth:64g": "DA3MONO-LARGE", "depth:8g": "DA3-SMALL", "depth:16g": "DA3MONO-LARGE",
 	} {
 		m, _, ok, err := Pick(name, 59)
 		if !ok || err != nil || m.Name != want {

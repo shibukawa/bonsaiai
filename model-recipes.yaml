@@ -35,7 +35,8 @@
 #   amd         what every model's exports for AMD's NPU are made with, unless its own says:
 #     generations  the generations of the NPU they are made for: xdna1 (Phoenix, Hawk Point:
 #               IRON's npu1), xdna2 (Strix, Krackan: npu2). Each goes as its own target
-#               (amd-xdna2); bonsaiai runs amd-xdna2's alone yet, so xdna1's are not made
+#               (amd-xdna2). A model's own generations replace these: xdna1's are made only
+#               for the models whose recipe names it (cross-built on any machine with IRON)
 #     extra     GEN: arguments after every script's own for that generation
 #   models      MODEL (a model of models.yaml): {apple: ..., amd: ...}. apple as above, its rules
 #               after those of apple. A build that fails on a program no rule names stops, and
@@ -437,6 +438,11 @@ models:
       finish: [{tokenizer: [tokenizer.json]}, {remove: [tokenizer_config.json]}]
       script: iron_export_lm.py
       args: [iron_lfm3:Lfm3, "{in}", "{out}", --max-seq-len, "12288", --q4]
+      # xdna1 too: its decode without the resident array (8 columns), its convolution and
+      # attention over 4 columns, a prompt's q4 in bf16 (no BFP16 on AIE2). Checked as the same
+      # export for npu2 (--device npu2 --cols 4 --per-step --q4-prefill bf16: right answers,
+      # 7.5 tokens/s), not on an XDNA 1 machine yet (2026-12-11)
+      generations: [xdna1, xdna2]
       extra: &lm-extra
         # on xdna1: its 4 columns, an xclbin a step (it has no full ELF)
         xdna1: [--cols, "4"]
@@ -781,10 +787,9 @@ models:
       version: 2
   FrogNano-4B:
     apple:
-      # Qwen3.5-4B's (the structure, the tokenizer and the chat template are its): lut8 on the M2
-      # and later; the M1's form is models.yaml's chips (docs/model-estimation.md, FrogNano-4B)
+      # the weights' formats and the tables' fitting: Qwen3.5-4B's (out of the catalog since
+      # 2026-12-04). The M1's form is models.yaml's chips (format_for in the export's name)
       convert: {format: lut8, quant: kmeans-minmax, mtp_format: lut8}
-      # 1: the first (2026-12-11)
       version: 1
       code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", internal/chat/model.go, internal/llm/qwen35, "!internal/llm/qwen35/replay.go"]
     amd:
@@ -798,7 +803,7 @@ models:
       # order (the prompt's acc16 matmul and the 8-row check read them in place), the q4_k head, the
       # norms and the Gated DeltaNet's small weights, and the host's tensors. Every layer runs whole
       # on the NPU. Ryzen AI 9 365 (2026-12-11): a decode step 48.5 ms (20.5 tokens/s in chat), a
-      # prompt of 2048 tokens 1.49 s, 3.61 GiB pinned (one form for 16 GB and up), KL against HF
+      # prompt of 2048 tokens 1.24 s, 3.61 GiB pinned without the drafter, 4.08 with it (one form for 16 GB and up), KL against HF
       # 0.07 to 0.17 by text (docs/model-estimation.md)
       # The drafter (vllm/Qwen3.5-4B-DFlash2, Apache-2.0): the finish step writes draft/ (its
       # matrices as the verify overlay's draft app reads them, 0.44 GB; its norms, base kernels and
@@ -813,7 +818,6 @@ models:
       script: flm_prepare.py
       args: [qwen35, "{in}", "{out}", --rows, "2048", --context, "32768"]
     intel:
-      # Qwen3.5-4B's (not run on Intel's NPU)
       convert: {format: int8, mtp_format: int8}
   plamo-3-translate-8b:
     qualcomm:
@@ -1344,7 +1348,7 @@ models:
     amd: *anima-amd
     intel: *anima-intel
     qualcomm: *anima-qualcomm
-  DA3-BASE: &da3-amd
+  DA3-SMALL: &da3-amd
     apple:
       # 2: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
       version: 4
@@ -1378,9 +1382,7 @@ models:
     # Intel's NPU (OpenVINO IR, converted on the machine): the weights in fp16
     intel:
       convert: {format: fp16}
-  DA3-SMALL: *da3-amd
   DA3MONO-LARGE: *da3-amd
-  DA3METRIC-LARGE: *da3-amd
   moge-2-vits: &moge-amd
     apple:
       # 2: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
@@ -1415,7 +1417,6 @@ models:
     # Intel's NPU (OpenVINO IR, converted on the machine): the weights in fp16
     intel:
       convert: {format: fp16}
-  moge-2-vitb: *moge-amd
   moge-2-vitl: *moge-amd
   siglip2-base-patch16-224: &siglip-amd
     apple:

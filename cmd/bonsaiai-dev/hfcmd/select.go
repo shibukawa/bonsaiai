@@ -27,8 +27,12 @@ import (
 // their prebuilt programs and the tables they read), the Core ML packages the CPU runs on
 // every OS (of a model whose definitions give them a version: chat.CoreMLKinds), and the
 // packages of a chat model for Qualcomm's Hexagon NPU, a group for each HTP (qnn-v81: qnnGroup).
+//
+// groupAMD is the exports for AMD's NPU of one generation: amd-xdna2, or amd-xdna1 when the
+// selectors name it (useAMDGeneration).
+var groupAMD = cache.AMDXDNA2Target
+
 const (
-	groupAMD    = "amd-xdna2"
 	groupApple  = "apple"
 	groupCoreML = "coreml"
 	// groupAny is a model that runs on the CPU of every machine from what it holds as it is (a

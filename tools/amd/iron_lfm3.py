@@ -177,7 +177,7 @@ class ShortConv(iron.Graph):
         slots = self.conv.state.slots
         ns, size, C = slots.shape[0], (K - 1) * E, self.conv.state.chunk
         whole = slots.reshape(ns * size)
-        y, _ = iron_shortconv.short_conv_operator(slots=ns).step(
+        y, _ = iron_shortconv.short_conv_operator(iron_shortconv.columns(), slots=ns).step(
             p.reshape(1, 3 * E), self.conv.taps, whole, whole, width=E, taps_n=K,
             read_at=((call.start - 1) // C + 1) * size, write_at=(call.position // C + 1) * size)
         return self.out_proj(y)
@@ -191,7 +191,9 @@ class ShortConv(iron.Graph):
 
         E, K = self.width, self.conv.taps.shape[0]
         read, write = self.conv.state.at(call)
-        y, final = iron_shortconv.short_conv_chunk_operator().step(
+        n = iron_shortconv.columns()
+        tile = iron_shortconv.chunk_tile(E, K, n)
+        y, final = iron_shortconv.short_conv_chunk_operator(n, tile).step(
             p, self.conv.taps, Copy.step(read), rows=p.shape[0], width=E, taps_n=K)
         Copy.step(final, write)
         if getattr(self, "out_x", None) is not None:
@@ -200,6 +202,16 @@ class ShortConv(iron.Graph):
             w = ll.q8x_dequant_operator().step(self.out_x, K=E)[0]
             return F.linear(y, w, precision=self.out_proj.precision)
         return self.out_proj(y)
+
+
+def _full_array() -> bool:
+    """Whether the bound device has the columns of the resident decode array (Lfm3Step, 8 columns
+    of npu2): npu1's 4 decode a layer with the operators of each part instead."""
+    import aie.utils as aie_utils
+    import iron_lfm3_layer as ll
+
+    dev = aie_utils.get_current_device() if hasattr(aie_utils, "get_current_device") else None
+    return dev is None or dev.cols >= ll.COLS
 
 
 class GatedAttention(Attention):
@@ -398,6 +410,7 @@ class Lfm3(CausalLM):
         c = self.config
         return (
             type(self) is Lfm3
+            and _full_array()
             and isinstance(c, Lfm3Config)
             and QUANT == {"mlp": "q4", "attn": "q8", "conv": "q8", "head": "q4"}
             and c.hidden_size == 2048

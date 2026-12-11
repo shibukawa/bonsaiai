@@ -13,12 +13,12 @@
 | `ocr` | `ocr` | PP-OCRv6-small (8 GB) | ONNX、`PaddlePaddle/PP-OCRv6_small_rec_onnx` と、`with: {detector: ...}` の検出器 (50 言語、仮名を含む 18708 字) | Apache-2.0 |
 | `face-detect` | `face-detect` | YuNet (8 GB) | ONNX、`opencv/face_detection_yunet` (2023mar) | MIT |
 | `segment` | `segment` | EfficientSAM-Ti (8 GB)、EfficientSAM-S (16 GB) | 作者の ONNX の符号器と復号器、`yunyangx/EfficientSAM` | Apache-2.0 |
-| `depth` | `depth` | DA3-SMALL (8 GB)、DA3-BASE (16 GB)、DA3MONO-LARGE (24 GB)。ほかに DA3METRIC-LARGE、moge-2-vits / vitb / vitl | safetensors / `model.pt` のチェックポイント | Apache-2.0 (DA3)、MIT (MoGe-2) |
+| `depth` | `depth` | DA3-SMALL (8 GB)、DA3MONO-LARGE (16 GB)。ほかに moge-2-vits / vitl | safetensors / `model.pt` のチェックポイント | Apache-2.0 (DA3)、MIT (MoGe-2) |
 | `label`、`embed` | `label` | siglip2-base-patch16-224 (8 GB)、siglip2-large-patch16-256 (16 GB) | safetensors のチェックポイント | Apache-2.0 |
 
 - どのモデルも初めて使うときに名前で取得し、[models.yaml](../../models.yaml) の sha256 で固定する。`with:` で 2 つ目のリポジトリを読む (`chat.Model.With`、ハッシュは `detector/FILE`)
 - 出力は JSON 行 (箱、ラベル、文字列、関節)。`--draw` (face-detect) で描いた画像、`--repeat` で時間。1 枚ずつで、流れ (streaming) はない
-- `depth` は `NAME.depth.png` (逆深度を 8 ビットに、入力の大きさで) を書く。`--raw` で float32 (MoGe-2 は点も)、`--sky` で空 / 確信度 (DA3-SMALL/BASE) / マスク (MoGe-2)、`--normal` (MoGe-2)、`--focal` / `--fov` (DA3METRIC のメートル。MoGe-2 は `--fov` を与えると z のずれだけを解く)、`--export-size`、複数視点の書き出しは `--ref` と `--ply`
+- `depth` は `NAME.depth.png` (逆深度を 8 ビットに、入力の大きさで) を書く。`--raw` で float32 (MoGe-2 は点も)、`--sky` で空 / 確信度 (DA3-SMALL) / マスク (MoGe-2)、`--normal` (MoGe-2)、`--focal` / `--fov` (DA3METRIC の書き出しのメートル。MoGe-2 は `--fov` を与えると z のずれだけを解く)、`--export-size`、複数視点の書き出しは `--ref` と `--ply`
 - `label`: 候補 (`-l`、どの言語でも) のゼロショット。なければ組み込みの約 440 ラベル。ラベルごとに独立の sigmoid で、softmax ではない。`embed --compare` は絵と文を比べる
 
 ## どこで動くか
@@ -148,7 +148,7 @@ ONNX の CNN (CSPNeXt、YOLOX 型) を IRON のグラフ 1 つにする。AMD �
 | moge-2-vitb | 2.68 秒 | 3.26 秒 | 2.10 GiB | 0.42 GiB | 1024 | 3.6 GB | 輪郭が細かく、背景の層も分かれる |
 | moge-2-vitl | 3.41 秒 | 4.17 秒 | 2.62 GiB | 0.50 GiB | 1024 | 7.7 GB | 一番細かい。空を「一番遠い」に切り分ける |
 
-- 用途 `depth` の構成はそのまま: 8 GB から SMALL、16 GB から BASE、24 GB から MONO-LARGE。
+- 用途 `depth`: 8 GB から SMALL、16 GB から MONO-LARGE。DA3-BASE、DA3METRIC-LARGE、moge-2-vitb は 2026-12-11 に定義から外した (BASE は SMALL と差が小さく、16 GB でも MONO-LARGE が収まる。METRIC はメートルの深度を MoGe-2 が焦点距離なしで出す。vitb は AMD で vits / vitl と時間がほぼ同じ)。表はその前の記録。HF のリポジトリと NAS の書き出しは残してある。コード (`iron_da3.py`、`internal/vision/depth` の DPT のメートル) はそのまま
 - 近さ (深度の逆数) は、近いもののある絵ではその奥が全部 0 近くになる。`samples/parallax` は log(1 + k·n) / log(1 + k) (既定 k = 30) で広げ、その上に絵ごとの深度の分布から作る曲線 (ヒストグラムの平坦化、傾きは 4 倍まで、log 曲線と 1:3 で混ぜる) をかける。log 曲線だけでは、近景の絵 (ソファの猫) で近さの上半分が 0.8〜1 に押し込まれ、全部が一緒に動く。
 
 ### MoGe-2 (`bonsaiai-image depth -m moge`)
@@ -200,7 +200,7 @@ ONNX の CNN (CSPNeXt、YOLOX 型) を IRON のグラフ 1 つにする。AMD �
 - Core AI の CPU の `reduce_mean` のあふれ
 - ONNX Runtime との照合は RTMDet-s だけ (tiny と m は未)。RTMO-m / l。PP-OCRv6 medium。180 度回った行 (文字の向きの分類器 PP-LCNet なし)。縦書き。段組みの解析 (PP-StructureV3)
 - RTMO と YuNet の `ExpSigmoid` (RTMO も SiLU の CSPNeXt なので良くなる見込み)
-- Apple の Neural Engine で DA3METRIC-LARGE と DA3-BASE を公式のモジュールと比べていない。MoGe-2 の ViT-B / L も Apple で比べていない。複数視点の DA3 は AMD だけ。光線のヘッド (`use_ray_pose`) とカメラを与える使い方 (`cam_enc`) は未対応
+- MoGe-2 の ViT-L は Apple で比べていない。複数視点の DA3 は AMD だけ。光線のヘッド (`use_ray_pose`) とカメラを与える使い方 (`cam_enc`) は未対応
 - AMD の MoGe-2 のヘッドが重い (16 倍の解像度、3 つのヘッドが同じ neck の出力を別々に処理)
 - SigLIP 2: so400m (72 次元の頭が IRON の 64 の倍数の MHA に合わない)、NaFlex、SafeSearch にあたる閾値、`/v1/embeddings` で画像、パッチごとの特徴
 

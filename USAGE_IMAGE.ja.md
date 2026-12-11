@@ -22,7 +22,7 @@ python tools/amd/iron_anima.py ~/models/Anima ~/models/anima-aesthetic.amd-npu2 
 go run ./cmd/bonsaiai-image generate -m anima "masterpiece, best quality, safe, 1girl, cherry blossoms" --negative "worst quality, low quality"
 ```
 
-AMD の NPU では、`-m` の名前で `~/models/NAME.amd-npu2` (`anima-turbo.amd-npu2`、`anima-aesthetic.amd-npu2` など。どれも 8 つのアスペクト比) を使います。モデルは models.yaml の名前、ファミリー (`anima-turbo`、`anima`、`flux2-klein`)、書き出しのディレクトリのどれでも指定できます。ファミリーだけのときは、マシンのメモリで大きさを選びます (深度の `moge` は 24 GB 以上で MoGe-2 ViT-L、16 GB 以上で ViT-B、それ未満で ViT-S)。メモリは `-m moge:8g` (`8G`、`8GB`、表の列にない `12g` も可) のように明示でき、そのメモリのマシンで選ばれるものになります。`bonsaiai-image models` (`list image`、`list depth`、`list face-detect`) が、モデル、AMD の書き出しの有無、ファミリーと用途がメモリごとに選ぶものを表で出します。`-m` に合うものがないときも同じ表を出します。名前で選んだモデルは `~/models/NAME.amd-npu2` (小文字、`-1024` 付きも) を探します。`-o` を省くと、今のディレクトリの `image.png` (あれば `image (2).png`、`image (3).png`、…) に書き、OS のビューア (macOS は open、Windows は関連付け、Linux は xdg-open) で開きます。
+AMD の NPU では、`-m` の名前で `~/models/NAME.amd-npu2` (`anima-turbo.amd-npu2`、`anima-aesthetic.amd-npu2` など。どれも 8 つのアスペクト比) を使います。モデルは models.yaml の名前、ファミリー (`anima-turbo`、`anima`、`flux2-klein`)、書き出しのディレクトリのどれでも指定できます。ファミリーだけのときは、マシンのメモリで大きさを選びます (深度の `moge` は 16 GB 以上で MoGe-2 ViT-L、それ未満で ViT-S)。メモリは `-m moge:8g` (`8G`、`8GB`、表の列にない `12g` も可) のように明示でき、そのメモリのマシンで選ばれるものになります。`bonsaiai-image models` (`list image`、`list depth`、`list face-detect`) が、モデル、AMD の書き出しの有無、ファミリーと用途がメモリごとに選ぶものを表で出します。`-m` に合うものがないときも同じ表を出します。名前で選んだモデルは `~/models/NAME.amd-npu2` (小文字、`-1024` 付きも) を探します。`-o` を省くと、今のディレクトリの `image.png` (あれば `image (2).png`、`image (3).png`、…) に書き、OS のビューア (macOS は open、Windows は関連付け、Linux は xdg-open) で開きます。
 
 Ryzen AI 9 365 で、1024 × 1024 の 1 枚が Anima-Turbo の 8 ステップで約 44 秒 (DiT 1 ステップ 4.6 秒)、Anima-Aesthetic (CFG 4) で約 3 分 20 秒 (1 枚 3.8 kJ。Turbo は 715 J) です。Anima-Aesthetic は、モデルカードのオイラー法 30 ステップの代わりに DPM-Solver++ 2M の 25 ステップで、CFG は雑音の多いステップだけにかけます (絵は同じで、30 ステップのときは 4 分 40 秒、4.8 kJ。`--sampler euler --steps 30 --cfg-sigmas 0,1` で戻せます)。NPU に固定されるメモリは最大 2.4 GiB (VAE の段) で、どのモデルでも同じです。`~/models/Anima` の置き方と、精度の測定は [docs/amd-npu-models.md](docs/amd-npu-models.md) の 11 節にあります。
 
@@ -72,14 +72,14 @@ bonsaiai-image generate -m flux3-klein --size 512 "A rocky coastline at golden h
 
 ## 深度推定 (Depth Anything 3、MoGe-2)
 
-`go run ./cmd/bonsaiai-image depth` は、AMD の NPU か Apple の Neural Engine (Intel の NPU も。実機では未確認) で写真の深度を推定します。モデルは Depth Anything 3 (Apache-2.0) の DA3MONO-LARGE (既定、相対の深度)、DA3METRIC-LARGE (`--fov` か `--focal` でメートル)、DA3-SMALL / BASE (軽い版、深度と確信度) です。画像ごとに `NAME.depth.png` (近いほど明るい) を書き、`--raw` で深度の float32、`--sky` で空 (SMALL / BASE は確信度) の画像も書きます。書き出しは縦横比ごとの大きさを持ち、画像に近いものを使います。`-m` は generate と同じく名前かファミリー (`da3:small`、`da3metric`、`moge`、`moge:vits`) か書き出しのディレクトリです。既定の用途 `depth` はメモリで選び、8 GB は DA3-SMALL、16 GB は DA3-BASE、24 GB 以上は DA3MONO-LARGE です (`depth:24g` や `-m DA3MONO-LARGE` で大きい方も)。
+`go run ./cmd/bonsaiai-image depth` は、AMD の NPU か Apple の Neural Engine (Intel の NPU も。実機では未確認) で写真の深度を推定します。モデルは Depth Anything 3 (Apache-2.0) の DA3MONO-LARGE (相対の深度) と DA3-SMALL (軽い版、深度と確信度) です。メートル単位の深度は MoGe-2 (下) が焦点距離なしで出します。画像ごとに `NAME.depth.png` (近いほど明るい) を書き、`--raw` で深度の float32、`--sky` で空 (SMALL は確信度) の画像も書きます。書き出しは縦横比ごとの大きさを持ち、画像に近いものを使います。`-m` は generate と同じく名前かファミリー (`da3:small`、`moge`、`moge:vits`) か書き出しのディレクトリです。既定の用途 `depth` はメモリで選び、8 GB は DA3-SMALL、16 GB 以上は DA3MONO-LARGE です (`depth:16g` や `-m DA3MONO-LARGE` で大きい方も)。
 
 ```bash
 python tools/amd/iron_da3.py ~/models/DA3MONO-LARGE ~/models/da3mono-large.amd-npu2
 go run ./cmd/bonsaiai-image depth photo.jpg
 ```
 
-Ryzen AI 9 365 で 1 枚 0.7 秒 (LARGE、504 × 378)、SMALL は 0.26 秒、NPU に固定されるメモリは最大 1.4 GiB (SMALL 0.5 GiB) です。DA3-SMALL / BASE を `--views 3` で書き出すと、同じ場面の 3 枚を同時に推定して、1 つの尺度の深度とカメラの位置 (`cameras.json`)、点群 (`--ply`) を出します。DA3-SMALL の 3 視点の書き出しはその名前で取得元にあり、`bonsaiai models prepare da3-small-mv3.amd-npu2` で取ってきて、`bonsaiai-image depth -m da3-small-mv3.amd-npu2 a.png b.png c.png` で動かします (ビルド役、つまり取得元に書き戻す機械では、初回の実行で取ってきます)。手順と精度は [docs/amd-npu-models.md](docs/amd-npu-models.md) の 15 節にあります。
+Ryzen AI 9 365 で 1 枚 0.7 秒 (LARGE、504 × 378)、SMALL は 0.26 秒、NPU に固定されるメモリは最大 1.4 GiB (SMALL 0.5 GiB) です。DA3-SMALL を `--views 3` で書き出すと、同じ場面の 3 枚を同時に推定して、1 つの尺度の深度とカメラの位置 (`cameras.json`)、点群 (`--ply`) を出します。DA3-SMALL の 3 視点の書き出しはその名前で取得元にあり、`bonsaiai models prepare da3-small-mv3.amd-npu2` で取ってきて、`bonsaiai-image depth -m da3-small-mv3.amd-npu2 a.png b.png c.png` で動かします (ビルド役、つまり取得元に書き戻す機械では、初回の実行で取ってきます)。手順と精度は [docs/amd-npu-models.md](docs/amd-npu-models.md) の 15 節にあります。
 
 Apple の Neural Engine では、名前だけで動きます (`bonsaiai-image depth -m da3:small photo.jpg`、`-m moge:vits`)。初回にチェックポイントを取ってきて、縦横比ごとの大きさは初めて使うときに変換します (数秒、その大きさの最初の読み込みでコンパイル)。M1 で 504 × 504 の 1 枚が DA3-SMALL 0.2 秒、DA3MONO-LARGE 0.5 秒、MoGe-2 ViT-S (700 × 700) 0.5 秒で、公式のモジュールとの深度のコサインは 0.99999 以上です。`--views` (複数視点) は AMD だけです。記録は [docs/design/vision-models.ja.md](docs/design/vision-models.ja.md) にあります。
 

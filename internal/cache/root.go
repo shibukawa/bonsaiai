@@ -68,9 +68,11 @@ func Sub(elem ...string) string {
 	return filepath.Join(append([]string{Root()}, elem...)...)
 }
 
-// AMDTarget is the target (docs/model-table.md 4.1) of the exports for AMD's NPU bonsaiai makes:
-// XDNA 2 (IRON's npu2).
-const AMDTarget = "amd-xdna2"
+// AMDTarget is the target (docs/model-table.md 4.1) of the exports for AMD's NPU bonsaiai makes
+// and runs: this machine's generation, amd-xdna1 on an XDNA 1 NPU (Phoenix, Hawk Point: IRON's
+// npu1), else amd-xdna2 (Strix Point and later: npu2). A builder making another generation's
+// exports sets it for their making (SetAMDTarget).
+var AMDTarget = machineAMDTarget()
 
 // CoreAITarget is the target of the Core AI exports (.aimodel, MLIR bytecode): the same on
 // every Mac; what is compiled for a chip goes as its own target, CoreAITarget-ARCH.

@@ -720,19 +720,16 @@ Every model has a batch form and a stream form.
 - **YuNet is a model of real faces.** It does not find the faces of anime pictures (none in a picture of a person made with Anima)
 - **Where they run**: depth on the NPU. On a machine with AMD's NPU the definitions (models.yaml's `device`) put YuNet on the CPU (a small graph: a tenth of the time and of the energy there). On the CPU it needs ONNX Runtime (`BONSAIAI_ONNXRUNTIME` is the library's path). `FaceDetector.Device()` is `npu` or `cpu`
 - On Apple's Neural Engine and Intel's NPU the depth's program of a shape is converted when a picture of that shape first comes (seconds; its first load compiles it)
-- **Which depth model**: `vision.Depth("depth")` picks by the machine's memory (DA3-SMALL from 8 GB, DA3-BASE from 16 GB, DA3MONO-LARGE from 24 GB). A name fixes it (`vision.Depth("moge-2-vitl")`). These are the values on AMD's NPU (Ryzen AI 9 365) over three pictures (one of 1024×672, two of 1024×1024)
+- **Which depth model**: `vision.Depth("depth")` picks by the machine's memory (DA3-SMALL from 8 GB, DA3MONO-LARGE from 16 GB). A name fixes it (`vision.Depth("moge-2-vitl")`). These are the values on AMD's NPU (Ryzen AI 9 365) over three pictures (one of 1024×672, two of 1024×1024)
 
   | Model | A picture (from the second) | The first picture | NPU memory | The depth's size | Outlines and layers |
   |---|---|---|---|---|---|
   | DA3-SMALL | 0.31 s | 0.57 s | 0.48 GiB | 504 | Blurred outlines; thin branches and hair are lost. The order of the layers is right |
-  | DA3-BASE | 0.43 s | 0.86 s | 0.74 GiB | 504 | A little sharper than SMALL |
   | DA3MONO-LARGE | 0.85 s | 1.63 s | 1.36 GiB | 504 | Sharp outlines (strands of hair, branches). The layers of the background (a field of flowers, a garden) are apart too |
-  | DA3METRIC-LARGE | 0.85 s | 1.50 s | 1.36 GiB | 504 | About as MONO. Some pictures get fine specks in the sky and the blossoms |
   | moge-2-vits | 2.52 s | 3.15 s | 1.94 GiB | 1024 | Fine outlines, but little difference between the layers of the background |
-  | moge-2-vitb | 2.68 s | 3.26 s | 2.10 GiB | 1024 | Fine outlines, and the layers of the background are apart |
   | moge-2-vitl | 3.41 s | 4.17 s | 2.62 GiB | 1024 | The finest. It cuts the sky off as the farthest |
 
-  The process takes 0.2 GiB more (0.4 to 0.5 GiB with MoGe-2). Depth Anything 3 gives a depth of 504 pixels on its long side, MoGe-2 one of 1024. For one estimate of one picture take DA3MONO-LARGE (enough for the parallax of a still picture), or moge-2-vitb / vitl when the outlines must be fine; over a video take DA3-SMALL (3 pictures a second). MoGe-2 also gives a depth in metres (`DepthMap.Metric`)
+  The process takes 0.2 GiB more (0.4 to 0.5 GiB with MoGe-2). Depth Anything 3 gives a depth of 504 pixels on its long side, MoGe-2 one of 1024. For one estimate of one picture take DA3MONO-LARGE (enough for the parallax of a still picture), or moge-2-vitl when the outlines must be fine; over a video take DA3-SMALL (3 pictures a second). MoGe-2 also gives a depth in metres (`DepthMap.Metric`)
 - Not there yet: objects, poses, cutouts, OCR, labels
 
 ### 7.4 `ai/imagegen`

@@ -157,6 +157,7 @@ models:
         apple: 90d8896313077809894390ca2ededa2b2a9aacd0
         qnn-v73: c147545efa2d70fda603ff0fdb2549466402b229
         qnn-v81: c147545efa2d70fda603ff0fdb2549466402b229
+        amd-xdna1: 67f4ba1d9eb4b50d32cf1d48d1460868ff7dbbde
     exports:
       amd-xdna2:
         LFM3-1.7B.amd-npu2-q4: v6 sha256:a718e7ab21acaf071705bb700ad8c208eae40743384b4a9228e869299198a302
@@ -167,6 +168,8 @@ models:
         chat/M2/16g: lfm3-r1-lut6-grouped-taps2.12.23-p8192-c2048-q8-c2048-q64-last-c262144-q8-c262144-q128-last.coreai/v5 sha256:2bc41ca4aafad138e9ae7afeda30b1f4d1ce9da38f12f2918e0794a3a660e462
         drafter: lfm3dflash-lut8-12fd1c5b-dv.coreai/v5 sha256:6bfba8ad13646f649fd5552262c472e65079d9e0f6480eed8c0974140890aaf6
         drafter/16g: lfm3dflash-lut8-12fd1c5b-dv.coreai/v5 sha256:6bfba8ad13646f649fd5552262c472e65079d9e0f6480eed8c0974140890aaf6
+      amd-xdna1:
+        LFM3-1.7B.amd-npu1-q4: v6 sha256:ca419da77d6a773fe94fb7cc4f94decef0015b401e7e50a4420ff1da68e712b4
     license: {id: lfm-open-1.0, url: "https://huggingface.co/LiquidAI/LFM3-1.7B/blob/main/LICENSE", class: conditional, terms: "commercial use only below 10 million US dollars of annual revenue (the whole group)"}
     # Apple (Core AI, measured on an M1, 2026-11-15, docs/design/memory-and-power.md): the programs split
     # at the attention hold the weights once, 1.36 GiB on the Neural Engine and the process's
@@ -465,31 +468,45 @@ models:
     bytes: {amd: 29.01e9, apple: 27.14e9}
     about: "Qwen's Qwen4-35B-A3B, a mixture of experts (35B, 3B active) with an n-gram embedding: on AMD's NPU its experts in 2 bits on 16 GB (48 of each layer's 256 in its memory, the others read from the disk when chosen), 3 bits on 24 GB and 4 bits from 48 GB, a context of 131072 (its sparse attention's indexer and attention on the CPU, the keys and values in 4 bits on 16 GB, 8 on 24); on a Mac with Core AI its experts on the CPU, in 2 bits on 16 GB and 3 bits on 24 and 32 GB (weighted by their inputs' importance, from the release) and in 4 bit MXFP4 from 48 GB, and its n-gram table in 4 bits mapped from the disk, a context of 131072 (its caches in 4 bits on 16 GB, 8 on 24); it reasons first, at the effort asked (reasoning_effort: low, high, xhigh)"
   FrogNano-4B:
-    # Microsoft's FrogNano-4B-2609: Qwen3.5-4B post-trained as a coding agent (its structure,
-    # tokenizer and chat template; docs/model-estimation.md). Apple: lut8 on the M2 and later (not
-    # measured there), the M1's form below (2.72 GiB on its Neural Engine, 18.1 to 18.5 tokens/s,
-    # agentbench's 8 Go problems 8/8, M1 16 GB, 2026-12-11). AMD (Ryzen AI 9 365, 2026-12-11,
-    # model-recipes.yaml): AMD FastFlowLM's Qwen3.5-4B overlays (every layer on the NPU, q4_k), a
-    # context of 32768: 20.5 tokens/s (19.8 at 2K), a prompt of 1661 tokens in 1.5 s; with the
-    # DFlash2 drafter its export holds, an edit of code 62 tokens/s, a Go answer 24.6 (20.5 without
-    # it); the NPU's 4.08 GiB pinned (3.61 without the drafter) and the process's, 4.9 GB at most
-    # (2026-12-11). Apple's memory estimated from the Neural
-    # Engine's (M1 2.72 GiB, lut8 3.92) and the process's, not measured
-    machine: 16
-    memory: {amd: 4.9, apple: 4.6, M1: 3.3}
     family: frognano
     tag: 4b
     kind: chat
     from: hf:microsoft/FrogNano-4B-2609@1844d06083df631f634e417938b3b8feda5f9f48
-    license: {id: apache-2.0, url: "https://huggingface.co/microsoft/FrogNano-4B-2609/blob/main/LICENSE", class: open}
+    exports:
+      coreai:
+        chat/M1: qwen35-r2-lut6-mlp.gate_proj.lut4-mlp.up_proj.lut4-embed_tokens.lut6r-h-rot-p8192-c262144-sr-q8.coreai/v1 sha256:da0de8a1535b351f6cf15bbebf9b69e833a4d36fc66487f8eecb99afe7960ffb
+        chat/M2: qwen35-r2-lut8-h-p8192-c262144-sr-q8-q128-last.coreai/v1 sha256:4c1b5d66bb958a1a5b4f8f6c2cb712b2f1d50a7e854331d8985ba3280546ddc0
+        mtp: qwen35-mtp-lut8-p8192-ds1-c262144-q8-last.coreai/v1 sha256:9afb720be985fc19ca99da1e45e7f05b1adf7bf88f753a0ec20a94375f1191e0
+        mtp/M1: qwen35-mtp-lut6-p8192-ds1-c262144-q8-last.coreai/v1 sha256:5435ef5655c58c0e31fbcac630d4581c2dbf6228cac1bf418d2166186f89d98c
+    license: {id: apache-2.0, url: "https://huggingface.co/microsoft/FrogNano-4B-2609", class: open}
     sha256:
       model-00000-of-00002.safetensors: 4a3ea221092b94e9c28adffe554d3d944ee189043cad8aa569e0d9c241fc4aed
       model-00001-of-00002.safetensors: 5805e9ec4b8a243108ba41d02e1b254a6d234e491aee068f617559806e77dd09
+    # Qwen3.5-4B's structure (qwen35), tokenizer and chat format, its weights tuned as a coding
+    # agent (docs/model-estimation.md).
+    # AMD (Ryzen AI 9 365, 2026-12-11, model-recipes.yaml): AMD FastFlowLM's Qwen3.5-4B overlays
+    # (every layer on the NPU, q4_k), a context of 32768: 20.5 tokens/s (19.8 at 2K), a prompt of
+    # 2048 tokens in 1.24 s; with the DFlash2 drafter its export holds, an edit of code 62
+    # tokens/s, a Go answer 24.6 (20.5 without it); agentbench's 22 Go problems (dev) 19 solved.
+    # memory: the NPU's 4.08 GiB pinned (3.61 without the drafter) and the process's, 4.9 GB at most
+    # M2 and later (an M2 16 GB, 2026-12-11): the recipe's lut8, its programs of 8 tokens and
+    # of 128 for prompts, 4.05 GiB on the Neural Engine: 21.6-25.9 tokens/s (the multi-token
+    # prediction layer's drafts), a prompt of 2041 tokens in 3.8 s and 22.9 tokens/s after.
+    # M1 (an M1 16 GB, 2026-12-11): past about 2.8 GiB of parts run in turn its Neural Engine
+    # reloads them every call (lut8, lut6 alone, or a prompt program beside: 1.5 tokens/s), so
+    # lut6 with the MLP's gate and up in lut4 and the output layer in lut6r, no prompt program:
+    # 2.72 GiB, 18.1-18.5 tokens/s, a prompt of 2080 tokens in 18.7 s and 8.1 tokens/s after
+    # memory: the M2's 4.05 GiB on the Neural Engine and the process's peak footprint of 1.70 GB
+    # (a prompt of 2041 tokens); the M1's its 2.72 GiB with the same process (not measured)
+    machine: 16
+    memory: {amd: 4.9, apple: 6.1, M1: 4.6}
+    # bytes: a chip's export, its multi-token prediction layer's and the tables (the M1's rotated)
+    bytes: {amd: 4.42e9, apple: 5.64e9, M1: 4.15e9}
     format: lut8
     chips:
       M1: {format: lut6, format_for: [mlp.gate_proj=lut4, mlp.up_proj=lut4, embed_tokens=lut6r], prefill: "off"}
     features: [tools, thinking]
-    about: "Microsoft's FrogNano-4B, Qwen3.5-4B post-trained as a coding agent (English and Python first): on AMD's NPU through AMD FastFlowLM's Qwen3.5-4B overlays (Powered by FastFlowLM), in 4 bits, a context of 32768; on a Mac its text model in 8 bit tables, on an M1 in 6 and 4 bit ones (its Neural Engine runs 2.8 GiB at full speed); it thinks first"
+    about: "Microsoft's FrogNano-4B, Qwen3.5-4B trained further as a coding agent (English and Python first): on AMD's NPU through AMD FastFlowLM's Qwen3.5-4B overlays (Powered by FastFlowLM) in 4 bits, a context of 32768, with a DFlash2 drafter's drafts; on a Mac its text model in 8 bit tables (on an M1 in 6 and 4 bit ones), the multi-token prediction layer's drafts"
   plamo-3-translate-8b:
     # the 2B's structure in 8B (hidden 4096, 32 layers, 4 key and value heads). Apple: 4 bit
     # tables (the architecture's Format for the 8B), 3.81 GiB on the Neural Engine and the
@@ -1747,7 +1764,7 @@ models:
         504x378: da3mono-large-v1.coreai/504x378/v4 sha256:5fa8a0f039298fa0a48ed9c27711d390ee36541c34142b7850645b643f57073b
         504x504: da3mono-large-v1.coreai/504x504/v4 sha256:afbda1e29753bbb0611abcbaeeafdfdc4d9440fd760a19d1b543b758e732816c
     license: {id: apache-2.0, url: "https://huggingface.co/depth-anything/DA3MONO-LARGE", class: open}
-    machine: 24
+    machine: 16
     # apple: memwatch on an M2 (bonsaiaid and its engine, plus the Neural Engine), the larger of a
     # run from the h14g prebuilt programs and one compiled on the device (2026-11-28, PR #384)
     memory: {amd: 1.4, apple: 0.9}
@@ -1755,35 +1772,6 @@ models:
     # picture size, each with the weights); Apple and Intel: the checkpoint, converted here
     bytes: {amd: 6.59e9, intel: 1.4e9, apple: 6.01e9}
     about: "Depth Anything 3 Mono Large: relative depth and the sky"
-  DA3-BASE:
-    family: da3
-    tag: base
-    kind: depth
-    from: hf:depth-anything/DA3-BASE@f4a6c9b3c95e41c82048423d3493a81ec3fa810e
-    hub:
-      bonsaiai/DA3-BASE:
-        amd-xdna2: 60b123a9f88f6fb4ecde2d890b78c23c18669f44
-        apple: 60b123a9f88f6fb4ecde2d890b78c23c18669f44
-    exports:
-      amd-xdna2:
-        da3-base.amd-npu2: v2 sha256:f6828def85885f562a9d17b334e5a29b37e9183ffd9432f1e55355eb2e532d4a
-      coreai:
-        280x504: da3-base-v1.coreai/280x504/v4 sha256:dffa5985015c19fa32a433ff7a620c289811aa21638ef698a833878aacd41e09
-        322x504: da3-base-v1.coreai/322x504/v4 sha256:89cda26d1131831dab322709055c012b9e0eb2e3bfa1b8525a6b9e5270e0b257
-        336x504: da3-base-v1.coreai/336x504/v4 sha256:b7e66c85b69d02a3b2ad2c343c76318b8ab9267aef260164c4155aee39da3503
-        378x504: da3-base-v1.coreai/378x504/v4 sha256:419b6dbc132fac02928e6cff553e7464c4a33682f040db6ae8a8085aa7c56bad
-        504x280: da3-base-v1.coreai/504x280/v4 sha256:13f94acc0d5e73fce514dc0527120c2067b417b3d4289e97fc1f6902565322ad
-        504x322: da3-base-v1.coreai/504x322/v4 sha256:bbaae0a77819c1fbdba270d4d4d9c18267d55fefc87360334d4d30ddba2fdddf
-        504x336: da3-base-v1.coreai/504x336/v4 sha256:710ae198f5d9d13a4b57053959ae43ddba42b8f55b3dbead418655adcbccf2db
-        504x378: da3-base-v1.coreai/504x378/v4 sha256:8c87916000b24e8eec5e1926990ae26a0bcd4f8173f90b93cf4fe96ef683008b
-        504x504: da3-base-v1.coreai/504x504/v4 sha256:c2ca4b82f83f857b6d9ac3bf3db2533e045f1bdfa390d08862f3bd0b3668ab13
-    license: {id: apache-2.0, url: "https://huggingface.co/depth-anything/DA3-BASE", class: open}
-    machine: 16
-    # apple: memwatch on an M2 (bonsaiaid and its engine, plus the Neural Engine), the larger of a
-    # run from the h14g prebuilt programs and one compiled on the device (2026-11-28, PR #384)
-    memory: {amd: 0.75, apple: 0.6}
-    bytes: {amd: 2.38e9, intel: 0.5e9, apple: 2.00e9}
-    about: "Depth Anything 3 Base, as one view: relative depth and its confidence (iron_da3.py --views N: N pictures of a scene and their cameras)"
   DA3-SMALL:
     family: da3
     tag: small
@@ -1814,35 +1802,6 @@ models:
     memory: {amd: 0.5, apple: 0.6}
     bytes: {amd: 1.03e9, intel: 0.14e9, apple: 0.57e9}
     about: "Depth Anything 3 Small, as one view: relative depth and its confidence"
-  DA3METRIC-LARGE:
-    family: da3metric
-    tag: large
-    kind: depth
-    from: hf:depth-anything/DA3METRIC-LARGE@4010e39f3634a45bc60553321fb49fb760bd594e
-    hub:
-      bonsaiai/DA3METRIC-LARGE:
-        amd-xdna2: 066b06348be7afe4794ddf9f4f6e3eade07f555f
-        apple: 066b06348be7afe4794ddf9f4f6e3eade07f555f
-    exports:
-      amd-xdna2:
-        da3metric-large.amd-npu2: v2 sha256:cf62176aaf6d0d85f4150b4ca78de63071cba6b3de4cd64dc6a75aa5ff347e1c
-      coreai:
-        280x504: da3metric-large-v1.coreai/280x504/v4 sha256:092f03eb3a2c9a09676728c18df91ff2e816fd8de15b65a8e7ddf090d0a5b1eb
-        322x504: da3metric-large-v1.coreai/322x504/v4 sha256:dc3571e79a41c57dd694713c11f81fa4bce3b1f47bb954057cee03bf66f46f8d
-        336x504: da3metric-large-v1.coreai/336x504/v4 sha256:1efe21a8c087e8561fb93c21c3cf94dcfefc4c6ecd0711ddd56beb581f5d409b
-        378x504: da3metric-large-v1.coreai/378x504/v4 sha256:e8057f62fb0f7ea6b22c0b63844769d0521885469f37cbba3c97fb8123883370
-        504x280: da3metric-large-v1.coreai/504x280/v4 sha256:25996fcad844f1d639bb42224d30ae0148bf22f5f97b65ffe3d809aabf1b159d
-        504x322: da3metric-large-v1.coreai/504x322/v4 sha256:34804f81ffdc8380177f03d6225f15423b5e7237d2ab13d76791d60739c328c4
-        504x336: da3metric-large-v1.coreai/504x336/v4 sha256:e2c342ac0f8270718c16dc28da4b50c30e4b04f458d82f99c89ff405c7b1684d
-        504x378: da3metric-large-v1.coreai/504x378/v4 sha256:edab9907f5db56002246a2c06eea070d3661b07c322012589d43b8eacf1eea9d
-        504x504: da3metric-large-v1.coreai/504x504/v4 sha256:2d12668d1762289425de6e53a9bf97c1c8a0fd12c0b3f4ac5e8cf275427352cd
-    license: {id: apache-2.0, url: "https://huggingface.co/depth-anything/DA3METRIC-LARGE", class: open}
-    machine: 8
-    # apple: memwatch on an M2 (bonsaiaid and its engine, plus the Neural Engine), the larger of a
-    # run from the h14g prebuilt programs and one compiled on the device (2026-11-28, PR #384)
-    memory: {amd: 1.4, apple: 0.9}
-    bytes: {amd: 6.59e9, intel: 1.4e9, apple: 6.01e9}
-    about: "Depth Anything 3 Metric Large: meters given the focal length (--focal or --fov), and the sky"
   moge-2-vitl:
     family: moge
     tag: vitl
@@ -1866,41 +1825,12 @@ models:
         882x560: moge-2-vitl-v2.coreai/882x560/v5 sha256:c8d367bf8c6c8e231f83b10be4fbecaddf041997bd9c172db0b961b1bc9cc6c1
         938x532: moge-2-vitl-v2.coreai/938x532/v5 sha256:9b5c2088feb3a0d4f9b8585fe10eb0487625f27b331c11e7aed517ecbaafca17
     license: {id: mit, url: "https://github.com/microsoft/MoGe/blob/main/LICENSE", class: open}
-    machine: 24
+    machine: 16
     # apple: memwatch on an M2 (bonsaiaid and its engine, plus the Neural Engine), the larger of a
     # run from the h14g prebuilt programs and one compiled on the device (2026-11-28, PR #384)
     memory: {amd: 2.6, apple: 1.4}
     bytes: {amd: 8.21e9, intel: 1.3e9, apple: 6.73e9}
     about: "MoGe-2 ViT-L: metric depth without the focal length (solved), points, normals and a mask"
-  moge-2-vitb:
-    family: moge
-    tag: vitb
-    kind: depth
-    from: hf:Ruicheng/moge-2-vitb-normal@ca5f0e07ff01d3e5a364c1d954ed12ee1814b368
-    hub:
-      bonsaiai/moge-2-vitb:
-        amd-xdna2: c9886820b7af6e4e4fcc4f551d1d021445568784
-        apple: c9886820b7af6e4e4fcc4f551d1d021445568784
-    exports:
-      amd-xdna2:
-        moge-2-vitb.amd-npu2: v2 sha256:aa02e7395122ae16bb610791a4c8afc1f843fa4efe6f8bf8de7752a050425582
-      coreai:
-        532x938: moge-2-vitb-v2.coreai/532x938/v5 sha256:36dd426ce891c55cc3759bebf89fb700c447c13c7d8ac88effb49c8c1a7ee15d
-        560x882: moge-2-vitb-v2.coreai/560x882/v5 sha256:17f9d25bd4e6df324bb36b7c60d8c3c6cb238c4e232ad683c3564acb820f5cf5
-        574x854: moge-2-vitb-v2.coreai/574x854/v5 sha256:54bab121e21f9803c9d6ce7a15ceff8eecd077e4acd15b1ba642e97cfff1479e
-        602x812: moge-2-vitb-v2.coreai/602x812/v5 sha256:86e6a29ba522e6a49373298f78d1d06c9ea38ab2897d66bf786c9a658a755df0
-        700x700: moge-2-vitb-v2.coreai/700x700/v5 sha256:6d58ef5f7d7467de1d1526abf0bfdae4a5f669fe07b69f8a2b7b460b89699049
-        812x602: moge-2-vitb-v2.coreai/812x602/v5 sha256:7a16dfd5c8ce6c75433eda7ed1f4a19ed5fa8a924d3320445a82597fbe4540ea
-        854x574: moge-2-vitb-v2.coreai/854x574/v5 sha256:551a4780690cfa2f194e19b54a0e412d76db7e261617b75ed05dda94c710da09
-        882x560: moge-2-vitb-v2.coreai/882x560/v5 sha256:81f73a1ba3ee8b5f852237e108dafaeb3b7a1ce1fef48140c38307699c664ef8
-        938x532: moge-2-vitb-v2.coreai/938x532/v5 sha256:5e0f6032404945b6f4f6abc6b8f45d5bfaad8f42b064f2390740bf4a4e190114
-    license: {id: mit, url: "https://github.com/microsoft/MoGe/blob/main/LICENSE", class: open}
-    machine: 16
-    # apple: memwatch on an M2 (bonsaiaid and its engine, plus the Neural Engine), the larger of a
-    # run from the h14g prebuilt programs and one compiled on the device (2026-11-28, PR #384)
-    memory: {amd: 2.1, apple: 1.0}
-    bytes: {amd: 3.80e9, intel: 0.4e9, apple: 2.65e9}
-    about: "MoGe-2 ViT-B: metric depth, points, normals and a mask"
   moge-2-vits:
     family: moge
     tag: vits
@@ -2132,8 +2062,7 @@ categories:
     about: depth estimation (bonsaiai-image depth)
     picks:
       - {machine: 8, model: DA3-SMALL}
-      - {machine: 16, model: DA3-BASE}
-      - {machine: 24, model: DA3MONO-LARGE}
+      - {machine: 16, model: DA3MONO-LARGE}
   face-detect:
     about: face detection (bonsaiai-image face-detect)
     picks:

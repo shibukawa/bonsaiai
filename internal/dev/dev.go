@@ -74,6 +74,7 @@ var Keys = map[string]string{
 	"iron.drafts":       "0 runs IRON's chat models without drafts",
 	"flm.drafts":        "0 runs the models on FastFlowLM's Qwen3.5 overlays without drafts",
 	"flm.drafter":       "DIR: the DFlash2 drafter (an export's draft/, or vllm/Qwen3.5-4B-DFlash2's release) for a model on FastFlowLM's Qwen3.5 overlays whose export has none; 0: none, even the export's",
+	"amd.target":        "amd-xdna1 or amd-xdna2: the process takes its AMD NPU for that generation (cache.AMDTarget, read once at its start), to run another generation's choice of exports, their download and loading on this machine",
 	"iron.lookup.cost":  "R: what a check of the prompt lookup's drafts costs on IRON, in decode steps (1.8): a check is made when the tokens it is expected to bring are more",
 	"iron.lookup.trace": "PATH: writes IRON's choice of checking the prompt lookup's drafts, a line a call (tools/amd/probes/draft_analyze.py)",
 	"iron.sync":         "waits for each IRON command",
