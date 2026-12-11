@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	devenv "github.com/shibukawa/bonsaiai/internal/dev"
@@ -362,9 +363,10 @@ type targetEntry struct {
 }
 
 type pickEntry struct {
-	Machine int    `yaml:"machine"`
-	Model   string `yaml:"model"`
-	Remove  bool   `yaml:"remove"`
+	Machine int      `yaml:"machine"`
+	Model   string   `yaml:"model"`
+	On      []string `yaml:"on"`
+	Remove  bool     `yaml:"remove"`
 }
 
 type categoryEntry struct {
@@ -407,16 +409,24 @@ type order struct {
 	Categories yaml.MapSlice `yaml:"categories"`
 }
 
-// category is a category being merged: its picks by machine.
+// category is a category being merged: its picks by machine and the vendors they are for.
 type category struct {
 	aliases []string
 	about   string
-	picks   map[int]pick
+	picks   map[pickKey]pick
+}
+
+// pickKey is a column of a category (its machine's GB) and the NPU vendors a pick is for ("" for
+// every one, else their names sorted and joined by commas).
+type pickKey struct {
+	machine int
+	on      string
 }
 
 type pick struct {
 	model string
-	file  string // where it was written
+	on    []string // the NPU vendors it is for (CategoryPick.On)
+	file  string   // where it was written
 	user  bool
 }
 
@@ -704,7 +714,7 @@ func (t *table) addCategory(file, name string, e *categoryEntry, builtin bool) e
 		return nil
 	}
 	if !ok {
-		c = &category{picks: map[int]pick{}}
+		c = &category{picks: map[pickKey]pick{}}
 		t.cats[name] = c
 		t.catOrder = append(t.catOrder, name)
 	}
@@ -719,11 +729,28 @@ func (t *table) addCategory(file, name string, e *categoryEntry, builtin bool) e
 		case p.Machine <= 0:
 			return fmt.Errorf("chat: %s: category %s: a pick needs machine (GB of memory)", file, name)
 		case p.Remove:
-			delete(c.picks, p.Machine)
+			// the column, every vendor's pick in it
+			maps.DeleteFunc(c.picks, func(k pickKey, _ pick) bool { return k.machine == p.Machine })
 		case p.Model == "":
 			return fmt.Errorf("chat: %s: category %s: the pick of %d GB has no model", file, name, p.Machine)
 		default:
-			c.picks[p.Machine] = pick{model: p.Model, file: file, user: !builtin}
+			for _, v := range p.On {
+				if !slices.Contains(catalog.Vendors, v) {
+					return fmt.Errorf("chat: %s: category %s: the pick of %d GB is on %q, not an NPU's vendor (%s)", file, name, p.Machine, v, strings.Join(catalog.Vendors, ", "))
+				}
+			}
+			on := slices.Sorted(slices.Values(p.On))
+			key := pickKey{p.Machine, strings.Join(on, ",")}
+			if len(on) == 0 {
+				// a pick for every vendor replaces the column, the vendors' own picks in it too
+				maps.DeleteFunc(c.picks, func(k pickKey, _ pick) bool { return k.machine == p.Machine })
+			} else {
+				// a vendor in two picks of a column: the later one's
+				maps.DeleteFunc(c.picks, func(k pickKey, _ pick) bool {
+					return k.machine == p.Machine && k.on != "" && slices.ContainsFunc(on, func(v string) bool { return slices.Contains(strings.Split(k.on, ","), v) })
+				})
+			}
+			c.picks[key] = pick{model: p.Model, on: on, file: file, user: !builtin}
 		}
 	}
 	return nil
@@ -786,7 +813,8 @@ func (t *table) build() ([]Model, []Category, map[string]string, error) {
 	for _, name := range t.catOrder {
 		c := t.cats[name]
 		cat := Category{Name: name, Aliases: c.aliases, About: c.about}
-		for machine, p := range c.picks {
+		for k, p := range c.picks {
+			machine := k.machine
 			if !byName[p.model] {
 				if file, ok := t.removed[p.model]; ok {
 					t.warn(file, "category %s: %s, the model of %d GB, is removed; the column is dropped", name, p.model, machine)
@@ -799,12 +827,14 @@ func (t *table) build() ([]Model, []Category, map[string]string, error) {
 				errs = append(errs, fmt.Errorf("chat: %s: category %s: no model %s", p.file, name, p.model))
 				continue
 			}
-			cat.Picks = append(cat.Picks, CategoryPick{Machine: machine, Model: p.model})
+			cat.Picks = append(cat.Picks, CategoryPick{Machine: machine, Model: p.model, On: p.on})
 		}
 		if len(cat.Picks) == 0 {
 			continue
 		}
-		slices.SortFunc(cat.Picks, func(a, b CategoryPick) int { return a.Machine - b.Machine })
+		slices.SortFunc(cat.Picks, func(a, b CategoryPick) int {
+			return cmp.Or(a.Machine-b.Machine, cmp.Compare(strings.Join(a.On, ","), strings.Join(b.On, ",")))
+		})
 		categories = append(categories, cat)
 	}
 	aliases := map[string]string{}

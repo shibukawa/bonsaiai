@@ -130,7 +130,14 @@ func pickModel(name string, machine int) (m Model, why string, ok bool, err erro
 	for _, c := range Categories {
 		if fold(c.Name) == key || slices.ContainsFunc(c.Aliases, func(a string) bool { return fold(a) == key }) {
 			kind, base = "category", c.Name
+			vendor := HereVendor()
 			for _, p := range c.Picks {
+				if !p.For(vendor) {
+					continue // a pick for other NPUs: the use's next column here
+				}
+				if len(p.On) == 0 && slices.ContainsFunc(c.Picks, func(o CategoryPick) bool { return o.Machine == p.Machine && len(o.On) > 0 && o.For(vendor) }) {
+					continue // the column has this vendor's own pick
+				}
 				m := byName(p.Model)
 				if alt, ok := notOnHere(m, p.Machine); ok {
 					m = alt // the column's model is not picked on this chip: its family's next

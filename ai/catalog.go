@@ -84,10 +84,12 @@ type UseInfo struct {
 	Model string `json:"model,omitempty"`
 }
 
-// Pick is a use's model on machines of at least MachineGB GB.
+// Pick is a use's model on machines of at least MachineGB GB (whose NPU is of a vendor of On,
+// when it names some).
 type Pick struct {
-	MachineGB int    `json:"machine_gb"`
-	Model     string `json:"model"`
+	MachineGB int      `json:"machine_gb"`
+	Model     string   `json:"model"`
+	On        []string `json:"on,omitempty"`
 }
 
 // Catalog reads the definitions as the Store says (its Models' files and its Definitions) and
@@ -143,7 +145,7 @@ func (s Store) catalog() (*Catalog, error) {
 	for _, cat := range uses {
 		u := UseInfo{Name: cat.Name, Aliases: slices.Clone(cat.Aliases), About: cat.About}
 		for _, p := range cat.Picks {
-			u.Picks = append(u.Picks, Pick{MachineGB: p.Machine, Model: p.Model})
+			u.Picks = append(u.Picks, Pick{MachineGB: p.Machine, Model: p.Model, On: slices.Clone(p.On)})
 		}
 		slices.SortFunc(u.Picks, func(a, b Pick) int { return a.MachineGB - b.MachineGB })
 		if m, _, ok, err := e.Pick(cat.Name, c.machine); ok && err == nil {

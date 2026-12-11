@@ -39,6 +39,11 @@ bonsaiai-chat and bonsaiai-agent pick from this table themselves: the name under
 <td colspan="2"><b>Gemma 4 E4B</b> (4.3 GB on AMD, 4.0 GB on Apple)<br><i>by name on Apple (from 16 GB) and AMD (from 16 GB, its experts in fewer bits below 48 GB): Qwen4-35B-A3B (MoE, <code>-m Qwen4-35B-A3B</code>; 5.5 tokens/s with 16 GB's 2 bits on a Ryzen AI 9 365, 12.7 with every expert (from 48 GB); 9.8–10.7 tokens/s on an M1 16 GB; not picked by a use)</i></td>
 </tr>
 <tr>
+<th>Coding agent<br><sub>bonsaiai-agent (its default, <code>-m agent</code>)</sub></th>
+<td><b>LFM3-1.7B</b> (1.7 GB on Apple, 2.2 GB on AMD)</td>
+<td colspan="5"><b>FrogNano-4B</b> on Apple and AMD (6.1 GB on an M2, about 4.6 GB on an M1)<br>agentbench: 121 of 130 Exercism exercises (Python's polyglot 5/5, Go's 0/5), 21.6–25.9 tokens/s on an M2<br><b>Gemma 4 E2B</b> on Qualcomm; Intel: LFM3-1.7B</td>
+</tr>
+<tr>
 <th>Reading images<br><sub>bonsaiai-chat <code>-m vision</code> (<code>image_url</code>, <code>/image</code>)</sub></th>
 <td><b>LFM3-VL-2B</b> (2.6 to 2.7 GB)</td>
 <td colspan="5"><b>Gemma 4 E2B with images and audio</b> (3.4 GB)<br><b>LFM3-VL-2B</b> (2.6 to 2.7 GB)</td>

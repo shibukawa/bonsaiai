@@ -108,8 +108,11 @@
 #                 merged over that file's (a file of your own: docs/model-recipes.md)
 #   remove        true: drop the model
 # categories: NAME: a use (-m translate). picks are MODEL.md's columns: the model a machine of
-#   that much memory (GB) or more runs. A file of your own replaces a column's model, or drops it
-#   with remove: true.
+#   that much memory (GB) or more runs; on: [apple] for the machines of those NPUs' vendors alone
+#   (amd, apple, intel, qualcomm), a column holding a pick for each (a model with no conversion
+#   for an NPU yet): a vendor's own pick there over the column's for every vendor, and a vendor
+#   with none in the column takes the use's next. A file of your own replaces a column's model
+#   (every vendor's, or the vendors' its on names), or drops it with remove: true.
 # aliases: NAME: OTHER runs OTHER wherever NAME is picked (a use, a family's tag, -m or -use, a request).
 # policy: [ITEM, ...] (a file of your own only) the model policy, before BONSAIAI_MODEL_ALLOWLIST's
 #   items (comma separated): -license:ID or -license:CLASS refuses, +license:... allows only what
@@ -2082,11 +2085,21 @@ models:
 
 categories:
   chat:
-    aliases: [code, agent]
+    aliases: [code]
     about: chat and coding, with tool calls
     picks:
       - {machine: 8, model: LFM3-1.7B}
       - {machine: 16, model: gemma-4-E2B-it}
+  agent:
+    about: the coding agent's model (bonsaiai-agent), with tool calls
+    picks:
+      - {machine: 8, model: LFM3-1.7B}
+      # FrogNano-4B (2026-12-11, M2 16 GB): agentbench's 130 exercises 121 (93 %; easy 116/120,
+      # polyglot 5/10, the Python ones all), 90 s an exercise (docs/model-estimation.md). On
+      # Apple's and AMD's NPUs; Qualcomm's has no conversion of it yet: Gemma 4 E2B there. Intel's
+      # keeps LFM3-1.7B
+      - {machine: 16, model: FrogNano-4B, on: [apple, amd]}
+      - {machine: 16, model: gemma-4-E2B-it, on: [qualcomm]}
   vision:
     about: reads images (image generation is another use)
     picks:

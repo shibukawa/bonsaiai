@@ -10,9 +10,16 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/chatcmd"
 )
 
-// Required are the models bonsaiai-chat and bonsaiai-agent run when none is named: their --model
-// (main_test checks they agree), which a bare "models prepare" makes ready.
-var Required = []string{"LFM3-1.7B"}
+// RequiredModels are the models a command runs when none is named, which its bare "models
+// prepare" makes ready: each command binds its own (kong.Bind) for ModelsCmd.
+type RequiredModels []string
+
+// Required are bonsaiai-chat's: its --model (main_test checks they agree).
+var Required = RequiredModels{"LFM3-1.7B"}
+
+// AgentRequired are bonsaiai-agent's: its --model, the agent use (models.yaml's categories),
+// the coding model recommended for the machine's memory and NPU.
+var AgentRequired = RequiredModels{"agent"}
 
 // ModelsCmd is "bonsaiai-chat models": the required model and every chat and embedding model of
 // the definitions (models list), made ready ahead of their runs (prepare, download).
@@ -28,15 +35,15 @@ type ModelsCmd struct {
 // ModelsPrepareCmd is models prepare [MODEL...]: konghelper's, the required model when none is named.
 type ModelsPrepareCmd struct{ konghelper.PrepareByName }
 
-func (c ModelsPrepareCmd) Run(ctx context.Context, app *ai.App) error {
-	return c.RunFor(ctx, app, Required...)
+func (c ModelsPrepareCmd) Run(ctx context.Context, app *ai.App, req RequiredModels) error {
+	return c.RunFor(ctx, app, req...)
 }
 
 // ModelsDownloadCmd is models download [MODEL...]: konghelper's, the required model when none is named.
 type ModelsDownloadCmd struct{ konghelper.DownloadByName }
 
-func (c ModelsDownloadCmd) Run(ctx context.Context, app *ai.App) error {
-	return c.RunFor(ctx, app, Required...)
+func (c ModelsDownloadCmd) Run(ctx context.Context, app *ai.App, req RequiredModels) error {
+	return c.RunFor(ctx, app, req...)
 }
 
 // ModelsBriefCmd is "bonsaiai-chat models": a line a chat and embedding model, the required one
@@ -46,12 +53,12 @@ type ModelsBriefCmd struct {
 }
 
 // Run lists the models.
-func (c *ModelsBriefCmd) Run(app *ai.App) error {
+func (c *ModelsBriefCmd) Run(app *ai.App, req RequiredModels) error {
 	cat, err := Store(c.Models).Catalog() // the definitions, as the commands read them
 	if err != nil {
 		return err
 	}
-	konghelper.ListBrief(os.Stdout, app, cat, Required, "chat", "embedding", "decision")
+	konghelper.ListBrief(os.Stdout, app, cat, req, "chat", "embedding", "decision")
 	return nil
 }
 
@@ -64,17 +71,17 @@ type ModelsListCmd struct {
 }
 
 // Run lists the models.
-func (c *ModelsListCmd) Run(ctx context.Context, app *ai.App) error {
+func (c *ModelsListCmd) Run(ctx context.Context, app *ai.App, req RequiredModels) error {
 	st := Store(c.Models)
 	if _, err := st.Catalog(); err != nil { // the definitions, as the commands read them
 		return err
 	}
-	if err := konghelper.ListRequired(ctx, app, os.Stdout, Required...); err != nil {
+	if err := konghelper.ListRequired(ctx, app, os.Stdout, req...); err != nil {
 		return err
 	}
 	if err := chatcmd.List(ctx, st, os.Stdout, chatcmd.ListRequest{Full: true, Backend: strings.TrimSpace(os.Getenv(backendEnv))}); err != nil {
 		return err
 	}
-	konghelper.Next(os.Stdout, app, false, Required...)
+	konghelper.Next(os.Stdout, app, false, req...)
 	return nil
 }
