@@ -49,7 +49,11 @@ The issues reported to Apple and their workarounds: [docs/known-issues.md](https
 
 **Not good yet**
 - Models come converted from Bonsai AI Engine's repositories on Hugging Face. A model with no published conversion is converted on the machine, which needs AMD's IRON (Python, mlir-aie) once; share the result with a cache in your network (`BONSAIAI_MODEL_SOURCE`).
-- Checked on Strix Point (XDNA2) only. Phoenix and Hawk Point (XDNA1) and Windows are written but untested.
+- Checked on Strix Point (XDNA2) only. Windows is written but untested.
+
+:::caution[XDNA1 (Phoenix, Hawk Point) is untested: please try it and tell us]
+XDNA1 runs programs of another kind on its NPU (no full ELF: an xclbin per operator on 4 columns). LFM3-1.7B alone is built ahead for XDNA1 and published, and on an XDNA1 machine the commands see the NPU and download that one. The same kind of export answers correctly on XDNA2, but none has run on an XDNA1 machine yet. The other models still have parts made for 8 columns and cannot be made for XDNA1 yet. How to try it and report: [Install](/bonsaiai/install/#amd-ryzen-ai-linux).
+:::
 - Linux's in-tree driver has no NPU power sensor: energy is read for the whole package.
 
 ## Intel Core Ultra
@@ -60,7 +64,7 @@ The issues reported to Apple and their workarounds: [docs/known-issues.md](https
 - The driver compiles the IR when a model is loaded; the result is kept in the cache, so later starts are quick.
 
 **Not good yet**
-- Tested mostly against a simulated driver and OpenVINO's CPU. Only some models have run on the hardware; image generation is untested. Reports are welcome ([Install](/bonsaiai/install/#intel-core-ultra-linux-windows)).
+- The only real machine so far is a Core Ultra 5 135U (Meteor Lake) on Windows 11: `bonsaiai-dev report`, chat (LFM3-1.7B), the agent and translation (PLaMo 3 Translate 0.8B). Linux on real hardware, the other generations (Lunar Lake, Arrow Lake, Panther Lake and more) and the other models (image generation too) are checked only against a simulated driver and OpenVINO's CPU. Reports are welcome ([Install](/bonsaiai/install/#intel-core-ultra-linux-windows)).
 
 ## Qualcomm Snapdragon X (Windows on Arm)
 
@@ -73,7 +77,11 @@ The issues reported to Apple and their workarounds: [docs/known-issues.md](https
 
 **Not good yet**
 - Windows on Arm only (Linux would need Qualcomm's whole runtime), and no service for `bonsaiaid` on Windows yet: run `bonsaiaid serve` by hand.
-- Checked on a Snapdragon X2 Plus (V81); the first Snapdragon X (V73) has not run.
+- Checked on a Snapdragon X2 Plus (V81) only.
+
+:::caution[The first Snapdragon X (V73) is untested: please try it and tell us]
+Packages compiled ahead for the first Snapdragon X (X Elite, X Plus, Hexagon V73) are built and published too, but none has run on a V73 machine, and whether its driver reads them is not known (if it does not, the machine compiles the models itself, which takes a while). How to try it and report: [Install](/bonsaiai/install/#snapdragon-x-windows-on-arm).
+:::
 - Image generation compiles for long on the first run (FLUX.2 klein about 45 minutes, its edits about 2.5 hours more; Ming-Image about an hour, its edits about 11 hours) and is slower than on AMD (FLUX.2 klein 45 s at 1024 × 1024 against 29 s).
 - Gemma 4's images and audio do not run on the HTP; conversations past 32K tokens are not done yet.
 

@@ -49,7 +49,11 @@ Apple に報告した問題と回避策: [docs/known-issues.md](https://github.c
 
 **まだうまくいかないこと**
 - モデルは Hugging Face の Bonsai AI Engine のリポジトリから変換済みで来ます。変換済みが公開されていないモデルはその機械で変換し、AMD の IRON (Python、mlir-aie) が一度要ります。結果はネットワーク内のキャッシュ (`BONSAIAI_MODEL_SOURCE`) で分け合ってください。
-- 確認したのは Strix Point (XDNA2) だけです。Phoenix と Hawk Point (XDNA1)、Windows は実装済みですが未確認です。
+- 確認したのは Strix Point (XDNA2) だけです。Windows は実装済みですが未確認です。
+
+:::caution[XDNA1 (Phoenix、Hawk Point) は未検証です。試して報告をお願いします]
+XDNA1 は NPU で動くプログラムの形が違います (full ELF がなく、4 列で演算ごとの xclbin)。XDNA1 向けに前もって作って配っているのは LFM3-1.7B だけで、XDNA1 の機械ではコマンドが機種を見てこちらを取ってきます。同じ形のものは XDNA2 で正しく答えますが、XDNA1 の実機では一度も動かしていません。ほかのモデルは、8 列を前提にした部分が残っていて、XDNA1 向けにはまだ作れません。試し方と報告の仕方は[インストール](/bonsaiai/ja/install/#amd-ryzen-ai-linux)にあります。
+:::
 - Linux 本体のドライバーには NPU の電力のセンサーがなく、電力はパッケージ全体で測ります。
 
 ## Intel Core Ultra
@@ -60,7 +64,7 @@ Apple に報告した問題と回避策: [docs/known-issues.md](https://github.c
 - 読み込みのときにドライバーが IR をコンパイルし、結果はキャッシュに残るので、2 回目からは速く起動します。
 
 **まだうまくいかないこと**
-- 確認は主に、模擬のドライバーと OpenVINO の CPU でしたものです。実機で動いたのは一部のモデルで、画像生成は未確認です。報告を歓迎します ([インストール](/bonsaiai/ja/install/#intel-core-ultra-linuxwindows))。
+- 実機で動かしたのは Core Ultra 5 135U (Meteor Lake) の Windows 11 1 台だけで、`bonsaiai-dev report`、チャット (LFM3-1.7B)、エージェント、翻訳 (PLaMo 3 Translate 0.8B) です。Linux の実機、ほかの世代 (Lunar Lake、Arrow Lake、Panther Lake など)、ほかのモデル (画像生成を含む) は、模擬のドライバーと OpenVINO の CPU で確かめただけです。報告を歓迎します ([インストール](/bonsaiai/ja/install/#intel-core-ultra-linuxwindows))。
 
 ## Qualcomm Snapdragon X (Windows on Arm)
 
@@ -73,7 +77,11 @@ Apple に報告した問題と回避策: [docs/known-issues.md](https://github.c
 
 **まだうまくいかないこと**
 - Windows on Arm だけ (Linux には Qualcomm のランタイム一式が要ります)。Windows には `bonsaiaid` のサービスがまだなく、`bonsaiaid serve` を手で動かします。
-- 確かめたのは Snapdragon X2 Plus (V81)。最初の Snapdragon X (V73) ではまだ動かしていません。
+- 確かめたのは Snapdragon X2 Plus (V81) だけです。
+
+:::caution[最初の Snapdragon X (V73) は未検証です。試して報告をお願いします]
+最初の世代の Snapdragon X (X Elite、X Plus、Hexagon V73) 向けにも、前もってコンパイルしたパッケージを作って配っていますが、V73 の実機では一度も動かしていません。その機械のドライバーが読めるかもわかっていません (読めなければ、その機械でコンパイルするので時間がかかります)。試し方と報告の仕方は[インストール](/bonsaiai/ja/install/#snapdragon-x-windows-on-arm)にあります。
+:::
 - 画像生成は初回のコンパイルが長く (FLUX.2 klein は約 45 分、編集はさらに約 2 時間半。Ming-Image は約 1 時間、編集は約 11 時間)、AMD より遅い (1024 × 1024 の FLUX.2 klein で 45 秒、AMD は 29 秒)。
 - Gemma 4 の画像と音声は HTP では動きません。32K トークンを超える会話はまだです。
 
