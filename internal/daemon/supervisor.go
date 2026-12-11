@@ -146,6 +146,12 @@ func (s *Supervisor) Run(ctx context.Context) error {
 		go s.shutdown()
 	})
 	mux.HandleFunc("POST /bonsaiaid/v1/reload", func(w http.ResponseWriter, r *http.Request) {
+		// a request its client has had the answer of may not have ended here yet (a load's
+		// client leaves at the model, before the end of its stream): wait for such a moment,
+		// else the engine is kept and the supervisor's next look stops it
+		for until := time.Now().Add(2 * time.Second); s.active.Load() > 1 && time.Now().Before(until); {
+			time.Sleep(10 * time.Millisecond)
+		}
 		s.reload(1) // this request is one
 		WriteJSON(w, http.StatusOK, s.hello())
 	})
