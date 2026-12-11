@@ -472,12 +472,17 @@ models:
     tag: 4b
     kind: chat
     from: hf:microsoft/FrogNano-4B-2609@1844d06083df631f634e417938b3b8feda5f9f48
+    hub:
+      bonsaiai/FrogNano-4B:
+        amd-xdna2: ba12c837734e57afacd805800f8f4e651f8fad23
     exports:
       coreai:
         chat/M1: qwen35-r2-lut6-mlp.gate_proj.lut4-mlp.up_proj.lut4-embed_tokens.lut6r-h-rot-p8192-c262144-sr-q8.coreai/v1 sha256:da0de8a1535b351f6cf15bbebf9b69e833a4d36fc66487f8eecb99afe7960ffb
         chat/M2: qwen35-r2-lut8-h-p8192-c262144-sr-q8-q128-last.coreai/v1 sha256:4c1b5d66bb958a1a5b4f8f6c2cb712b2f1d50a7e854331d8985ba3280546ddc0
         mtp: qwen35-mtp-lut8-p8192-ds1-c262144-q8-last.coreai/v1 sha256:9afb720be985fc19ca99da1e45e7f05b1adf7bf88f753a0ec20a94375f1191e0
         mtp/M1: qwen35-mtp-lut6-p8192-ds1-c262144-q8-last.coreai/v1 sha256:5435ef5655c58c0e31fbcac630d4581c2dbf6228cac1bf418d2166186f89d98c
+      amd-xdna2:
+        FrogNano-4B.amd-npu2: v2 sha256:cdcc9db2daecff23a9c61b0ee7d6e10c6775dc3d335f0497b5ee9d47b65e2647
     license: {id: apache-2.0, url: "https://huggingface.co/microsoft/FrogNano-4B-2609", class: open}
     sha256:
       model-00000-of-00002.safetensors: 4a3ea221092b94e9c28adffe554d3d944ee189043cad8aa569e0d9c241fc4aed
