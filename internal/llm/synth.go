@@ -71,6 +71,10 @@ func Inventory(m Model, w Weights) (missing, unused, mismatched []string, ok boo
 		return nil, nil, nil, false
 	}
 	want := m.Tensors()
+	if h, ok := m.(HostTensored); ok {
+		want = maps.Clone(want)
+		maps.Copy(want, h.HostTensors())
+	}
 	have := map[string]bool{}
 	for _, n := range l.Names() {
 		have[n] = true

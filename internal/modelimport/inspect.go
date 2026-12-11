@@ -156,6 +156,9 @@ func Inspect(ctx context.Context, h *Hub, ref Ref, o Options) (*Report, error) {
 			r.needsCode("tensors " + arch.Name + " does not read as they are (another layout of the checkpoint, or a part of the structure not ported)")
 		}
 		r.add("tensors", ok, "%s", detail)
+		if rp, is := model.(llm.Repacked); is && ok {
+			r.add("checkpoint", true, "%s", rp.Unpacked())
+		}
 	}
 
 	tok, err := me.tokenizer(ctx)
