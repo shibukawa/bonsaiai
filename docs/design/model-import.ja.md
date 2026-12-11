@@ -28,6 +28,8 @@ CLI は、決まった検査と計測を毎回同じにする。`add-model` の 
 
 リポジトリは `hf:OWNER/NAME[@REV]` か、ブラウザが出すそのページの URL で書く (`https://huggingface.co/OWNER/NAME`。`/tree/REV`、`/blob/REV/FILE`、`/resolve/REV/FILE` 付きも。`hf.co` と `HF_ENDPOINT` のホストも)。
 
+safetensors と config.json の揃わないリポジトリ (GGUF だけ、LoRA だけ、量子化済み) の扱いは [model-variants](model-variants.ja.md) (設計)。
+
 範囲: config.json で構造が決まるモデル (チャット、埋め込み、書き起こし: `llm.Detect`)。ONNX のモデル (画像、音) は「調べられない」と出す。
 
 ## inspect

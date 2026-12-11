@@ -75,6 +75,7 @@ decisions. History stays in git.
 | [memory-and-power.md](memory-and-power.md) | Energy measurement, power policy, memory measurement, machine memory classes, residency |
 | [quantization.md](quantization.md) | Weight formats (lut4/6/8, int8, q4/q6/q8, mxfp4), GPTQ, rotation, per-model choices |
 | [new-model-checklist.md](new-model-checklist.md) | The checklist for bringing in a new model |
+| [model-variants.md](model-variants.md) | A survey of how derived models (fine-tunes, LoRA, GGUF, quantized) lie on the Hub, and what is done with each shape: `files` laid over a repository, how chat templates are compared, derived checkpoints, what is not taken (design) |
 | [model-import.md](model-import.md) | Bringing in a model of a structure bonsaiai runs by a definition alone: `bonsaiai-dev models` inspect, new, verify, build, try, pack |
 | [performance.md](performance.md) | What each improvement bought, caveats when combining them, the speed ceiling, what is not verified yet |
 

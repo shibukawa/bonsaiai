@@ -73,6 +73,7 @@ Apple の Neural Engine (Core ML、Core AI)、Intel の NPU (Level Zero、OpenVI
 | [memory-and-power.ja.md](memory-and-power.ja.md) | エネルギーの測り方、電力ポリシー、メモリの測り方、機械のメモリの区分、常駐 |
 | [quantization.ja.md](quantization.ja.md) | 重みの形式 (lut4/6/8、int8、q4/q6/q8、mxfp4)、GPTQ、回転、モデルごとの選択 |
 | [new-model-checklist.ja.md](new-model-checklist.ja.md) | 新しいモデルを入れるときのチェックリスト |
+| [model-variants.ja.md](model-variants.ja.md) | 派生モデル (ファインチューン、LoRA、GGUF、量子化) が Hub にどんな形であるかの調査と、形ごとの扱い: 手元のファイルを重ねる `files`、会話の型の比べ方、派生チェックポイント、受けないもの (設計) |
 | [model-import.ja.md](model-import.ja.md) | bonsaiai が動かせる構造のモデルを定義だけで取り込む: `bonsaiai-dev models` の inspect、new、verify、build、try、pack |
 | [performance.ja.md](performance.ja.md) | 各改善で得たもの、組み合わせるときの注意、速さの上限、まだ確かめていないこと |
 
