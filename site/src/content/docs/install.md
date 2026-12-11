@@ -27,6 +27,22 @@ Details: [INSTALL_APPLE.md](https://github.com/shibukawa/bonsaiai/blob/main/INST
 
 ## AMD Ryzen AI (Linux)
 
+:::caution[XDNA1 (Phoenix, Hawk Point, Ryzen 7040/8040) is untested: please try it and tell us]
+Only Strix Point (XDNA2, Ryzen AI 9 365) has been checked. XDNA1 runs programs of another kind on its NPU (no full ELF: an xclbin per operator on 4 columns), and none has run on an XDNA1 machine yet.
+
+- **LFM3-1.7B alone is built ahead for XDNA1 and published.** On an XDNA1 machine the commands see the NPU and download that one. The same kind of export answers correctly on XDNA2, but whether it runs on XDNA1 is not known.
+- The other models cannot be made for XDNA1 yet.
+
+If you have an XDNA1 machine, please run the following and tell us the result in a GitHub issue, whether it works or not.
+
+```sh
+bonsaiai-dev report -o report.md                                 # checks the NPU
+bonsaiai-chat -m LFM3-1.7B "What is the capital of Japan?"       # LFM3-1.7B on the XDNA1 NPU
+```
+
+If it fails, `bonsaiai issue` drafts the issue with the error and this machine's NPU.
+:::
+
 1. Enable the NPU (IPU) in the BIOS. Use kernel 6.17 or later (the `amdxdna` driver has been in mainline since 6.14).
 2. Driver and firmware, from AMD's PPA on Ubuntu:
    ```sh
@@ -40,21 +56,56 @@ Details: [INSTALL_APPLE.md](https://github.com/shibukawa/bonsaiai/blob/main/INST
    ```
 4. Models come converted from Hugging Face. Only a model with no published conversion is exported on the machine, which needs AMD's IRON (Python, mlir-aie) once: point to its environment with `BONSAIAI_IRON_ENV`. An export made on one machine runs on any other with the same NPU.
 
-Details, Windows (untested) and troubleshooting: [INSTALL_AMD.md](https://github.com/shibukawa/bonsaiai/blob/main/INSTALL_AMD.md)
+Details and troubleshooting: [INSTALL_AMD.md](https://github.com/shibukawa/bonsaiai/blob/main/INSTALL_AMD.md)
+
+### Windows
+
+:::caution[Untested on Windows]
+On Windows, Bonsai AI Engine calls the XRT that AMD's NPU driver installs, through a small C library of its own (xrtshim). The same path is checked on Linux against XRT, but it has never run on Windows. The steps below are the plan, not something verified.
+:::
+
+- AMD's Ryzen AI NPU driver. `C:\Windows\System32\AMD\xrt-smi.exe examine` should list the NPU.
+- Build with `GOOS=windows GOARCH=amd64` and check that `bonsaiai-dev info` shows the NPU with the backend `xrt`.
+- Windows has no service for `bonsaiaid` yet: run `bonsaiaid serve` in a terminal of its own while you use the commands.
+
+Steps: [the Windows section of INSTALL_AMD.md](https://github.com/shibukawa/bonsaiai/blob/main/INSTALL_AMD.md)
 
 ## Intel Core Ultra (Linux, Windows)
+
+This is the NPU that Task Manager and Device Manager call Intel AI Boost.
+
+:::caution[Only partly checked on real hardware]
+The only real machine so far is a Core Ultra 5 135U (Meteor Lake) on Windows 11, where `bonsaiai-dev report`, chat (LFM3-1.7B), the agent and translation (PLaMo 3 Translate 0.8B) run.
+- **Linux on real hardware is untested.** The steps follow the driver's documentation.
+- **Lunar Lake, Arrow Lake, Panther Lake and the others are untested.**
+- **The other models** (vision, audio, image generation, Gemma 4 and more) are checked only as the same programs on OpenVINO's CPU: whether the NPU compiler accepts them, their speed and their memory are not known.
+
+Reports from real hardware are the most useful help right now.
+:::
 
 - Linux: Intel's NPU packages (`intel-level-zero-npu`, `intel-driver-compiler-npu`, `intel-fw-npu`, `libze1`) and the `render` group.
 - Windows 11: Intel's NPU driver. Nothing more.
 
-Details: [INSTALL_INTEL.md](https://github.com/shibukawa/bonsaiai/blob/main/INSTALL_INTEL.md). Reports from real hardware are the most useful help right now.
+Details: [INSTALL_INTEL.md](https://github.com/shibukawa/bonsaiai/blob/main/INSTALL_INTEL.md)
 
 ## Snapdragon X (Windows on Arm)
+
+:::caution[The first Snapdragon X (X Elite, X Plus) is untested: please try it and tell us]
+Only the Snapdragon X2 Plus (Hexagon V81) has been checked. Packages compiled ahead for the first Snapdragon X (Hexagon V73) are built and published too, but none has run on a V73 machine, and whether its driver reads them is not known (if it does not, the machine converts and compiles the models itself, which takes a while).
+
+If you have a Snapdragon X machine, please run the following and tell us the result in a GitHub issue, whether it works or not.
+
+```sh
+bonsaiai-dev report -o report.md                                 # checks the NPU
+bonsaiai-chat -m LFM3-1.7B "What is the capital of Japan?"       # a chat model on the HTP
+```
+
+If it fails, `bonsaiai issue` drafts the issue with the error and this machine's NPU.
+:::
 
 - Windows 11 on Arm with the machine's own NPU driver: its Hexagon NPU Runtime Driver is all it needs. Qualcomm's QNN front end is built into the commands (windows/arm64), so there is nothing else to install.
 - Build on the machine itself (the `go install` above, with Go for windows/arm64).
 - Windows has no service for `bonsaiaid` yet: run `bonsaiaid serve` in a terminal of its own while you use the commands.
-- Checked on a Snapdragon X2 Plus (Hexagon V81). The chat models' packages are also made for the first Snapdragon X (V73), which has not been run yet.
 - Most models run there: chat, translation, picture and audio reading, image generation, speech, transcription, music and sound effects, and the vision models. The first run of a model compiles it for the HTP (minutes; an hour or more for the image generators), unless a package compiled ahead is in a source.
 
 Details: [docs/design/qualcomm.md](https://github.com/shibukawa/bonsaiai/blob/main/docs/design/qualcomm.md)

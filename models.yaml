@@ -157,6 +157,7 @@ models:
         apple: 90d8896313077809894390ca2ededa2b2a9aacd0
         qnn-v73: c147545efa2d70fda603ff0fdb2549466402b229
         qnn-v81: c147545efa2d70fda603ff0fdb2549466402b229
+        amd-xdna1: 67f4ba1d9eb4b50d32cf1d48d1460868ff7dbbde
     exports:
       amd-xdna2:
         LFM3-1.7B.amd-npu2-q4: v6 sha256:a718e7ab21acaf071705bb700ad8c208eae40743384b4a9228e869299198a302
@@ -167,6 +168,8 @@ models:
         chat/M2/16g: lfm3-r1-lut6-grouped-taps2.12.23-p8192-c2048-q8-c2048-q64-last-c262144-q8-c262144-q128-last.coreai/v5 sha256:2bc41ca4aafad138e9ae7afeda30b1f4d1ce9da38f12f2918e0794a3a660e462
         drafter: lfm3dflash-lut8-12fd1c5b-dv.coreai/v5 sha256:6bfba8ad13646f649fd5552262c472e65079d9e0f6480eed8c0974140890aaf6
         drafter/16g: lfm3dflash-lut8-12fd1c5b-dv.coreai/v5 sha256:6bfba8ad13646f649fd5552262c472e65079d9e0f6480eed8c0974140890aaf6
+      amd-xdna1:
+        LFM3-1.7B.amd-npu1-q4: v6 sha256:ca419da77d6a773fe94fb7cc4f94decef0015b401e7e50a4420ff1da68e712b4
     license: {id: lfm-open-1.0, url: "https://huggingface.co/LiquidAI/LFM3-1.7B/blob/main/LICENSE", class: conditional, terms: "commercial use only below 10 million US dollars of annual revenue (the whole group)"}
     # Apple (Core AI, measured on an M1, 2026-11-15, docs/design/memory-and-power.md): the programs split
     # at the attention hold the weights once, 1.36 GiB on the Neural Engine and the process's

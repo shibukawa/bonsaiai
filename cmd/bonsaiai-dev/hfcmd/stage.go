@@ -236,6 +236,9 @@ func platforms(targets map[string]bool) []platform {
 	if targets["amd-xdna2"] {
 		out = append(out, platform{"AMD Ryzen AI NPU (XDNA2: Strix Point and later)", "Linux (checked); Windows through XRT (not checked yet)", "`amd-xdna2`", "amd"})
 	}
+	if targets["amd-xdna1"] {
+		out = append(out, platform{"AMD Ryzen AI NPU (XDNA1: Phoenix, Hawk Point)", "Linux and Windows: not checked yet (built on an XDNA2 machine)", "`amd-xdna1`", "amd"})
+	}
 	if targets["coreai"] {
 		out = append(out, platform{"Apple Neural Engine (every Mac with Core AI)", "macOS 27 and later", "`coreai`, `coreai-<chip>`", "apple"})
 	}
@@ -344,6 +347,12 @@ func card(m chat.Model, commit string, man manifest, gated, keep string) string 
 	if targets["amd-xdna2"] {
 		tags = append(tags, "amd-xdna2", "ryzen-ai")
 	}
+	if targets["amd-xdna1"] {
+		if !targets["amd-xdna2"] {
+			tags = append(tags, "ryzen-ai")
+		}
+		tags = append(tags, "amd-xdna1")
+	}
 	if targets["coreai"] {
 		tags = append(tags, "coreai", "apple-neural-engine")
 	}
@@ -421,6 +430,9 @@ func card(m chat.Model, commit string, man manifest, gated, keep string) string 
 	b.WriteString("\n")
 	if targets["amd-xdna2"] {
 		b.WriteString("- `amd-xdna2`: the IRON export of the model for AMD's NPU: the same files on Linux and on Windows.\n")
+	}
+	if targets["amd-xdna1"] {
+		b.WriteString("- `amd-xdna1`: the IRON export for the first AMD NPUs (XDNA1, 4 columns, an xclbin a step): not run on one yet.\n")
 	}
 	if targets["coreai"] {
 		b.WriteString("- `coreai`: the Core AI export (the same on every Mac), compiled on the Mac the first time. `coreai-<chip>`: compiled ahead of time for that Neural Engine.\n")

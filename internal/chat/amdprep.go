@@ -57,7 +57,7 @@ func AMDExportDir(m Model) string {
 	if len(m.AMDExport) == 0 {
 		return ""
 	}
-	return filepath.Join(AMDRoot(), m.Name+".amd-npu2"+amdSuffix(m.AMDExport[1:]))
+	return filepath.Join(AMDRoot(), m.Name+cache.AMDExportStem(cache.AMDTarget)+amdSuffix(m.AMDExport[1:]))
 }
 
 // isExport reports whether dir is a whole export of iron_export_lm.py: it has its manifest
@@ -88,9 +88,10 @@ func FindAMDExport(m Model) string {
 }
 
 // handMadeNames are the names of exports of model m made by hand that bonsaiai-chat runs:
-// NAME.amd-npu2-q4, else NAME.amd-npu2.
+// NAME.amd-npu2-q4, else NAME.amd-npu2 (.amd-npu1 on XDNA 1).
 func handMadeNames(m Model) []string {
-	return []string{m.Name + ".amd-npu2-q4", m.Name + ".amd-npu2"}
+	stem := cache.AMDExportStem(cache.AMDTarget)
+	return []string{m.Name + stem + "-q4", m.Name + stem}
 }
 
 // OnlyAMD reports whether the NPU models run on is AMD's: no backend named (backend or
@@ -312,7 +313,7 @@ func exportAMD(ctx context.Context, python []string, m Model, out string, logf f
 	placeExpertsStats(m, ck, args, logf)
 	var steps []recipe.Step
 	if f, err := recipe.Get(); err == nil {
-		args = append(args, f.AMDExtra(m.Recipe, AMDGeneration)...)
+		args = append(args, f.AMDExtra(m.Recipe, AMDGeneration())...)
 		steps = f.AMDFinish(m.Recipe)
 	}
 	return RunIRON(ctx, python, m.Name, LMTool, args, out, log, steps)

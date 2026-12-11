@@ -25,6 +25,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 COLUMNS = 8
 
 
+def columns() -> int:
+    """The columns a step's and a chunk's operators spread over: COLUMNS, or the bound device's
+    fewer (npu1's 4: each column's shim has two channels each way, which ShortConvStep's four
+    objects fill)."""
+    import aie.utils as aie_utils
+
+    dev = aie_utils.get_current_device() if hasattr(aie_utils, "get_current_device") else None
+    return min(COLUMNS, dev.cols) if dev is not None else COLUMNS
+
+
 def bf16(x) -> np.ndarray:
     return np.asarray(x, np.float32).astype(bfloat16)
 
@@ -205,6 +215,23 @@ def short_conv_chunk_silu_reference(x, taps, state, n: int, seg: int, raw: int):
     out[..., : seg - raw] = v[..., : seg - raw] / (1 + np.exp(-v[..., : seg - raw]))
     y[:n] = bf16(out.reshape(n, -1))
     return y, bf16(h[n : n + K - 1])
+
+
+# A core's data memory ShortConvChunk's buffers may take (of 64 KB, the rest its stack)
+CHUNK_BUDGET = 56 * 1024
+
+
+def chunk_tile(width: int, taps_n: int, n: int, parts: int = 3) -> int:
+    """The rows of ShortConvChunk's tile over n columns: 8, or on fewer columns than COLUMNS
+    (npu1's 4, each core twice the channels) the most of 4, 2, 1 whose buffers (p and y in two,
+    the taps with the state, the final state, the history) fit CHUNK_BUDGET."""
+    tile = 8
+    if n >= COLUMNS:
+        return tile
+    W = width // n
+    while tile > 1 and 2 * W * (2 * tile * parts + 2 * tile + (2 * taps_n - 1) + (taps_n - 1) + (taps_n - 1 + tile)) > CHUNK_BUDGET:
+        tile //= 2
+    return tile
 
 
 @functools.cache

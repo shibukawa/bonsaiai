@@ -35,7 +35,8 @@
 #   amd         what every model's exports for AMD's NPU are made with, unless its own says:
 #     generations  the generations of the NPU they are made for: xdna1 (Phoenix, Hawk Point:
 #               IRON's npu1), xdna2 (Strix, Krackan: npu2). Each goes as its own target
-#               (amd-xdna2); bonsaiai runs amd-xdna2's alone yet, so xdna1's are not made
+#               (amd-xdna2). A model's own generations replace these: xdna1's are made only
+#               for the models whose recipe names it (cross-built on any machine with IRON)
 #     extra     GEN: arguments after every script's own for that generation
 #   models      MODEL (a model of models.yaml): {apple: ..., amd: ...}. apple as above, its rules
 #               after those of apple. A build that fails on a program no rule names stops, and
@@ -437,6 +438,11 @@ models:
       finish: [{tokenizer: [tokenizer.json]}, {remove: [tokenizer_config.json]}]
       script: iron_export_lm.py
       args: [iron_lfm3:Lfm3, "{in}", "{out}", --max-seq-len, "12288", --q4]
+      # xdna1 too: its decode without the resident array (8 columns), its convolution and
+      # attention over 4 columns, a prompt's q4 in bf16 (no BFP16 on AIE2). Checked as the same
+      # export for npu2 (--device npu2 --cols 4 --per-step --q4-prefill bf16: right answers,
+      # 7.5 tokens/s), not on an XDNA 1 machine yet (2026-12-11)
+      generations: [xdna1, xdna2]
       extra: &lm-extra
         # on xdna1: its 4 columns, an xclbin a step (it has no full ELF)
         xdna1: [--cols, "4"]

@@ -509,7 +509,7 @@ func loadIRON(ctx context.Context, c Config) (*Engine, error) {
 	}
 	name := c.Name
 	if name == "" {
-		name = strings.TrimSuffix(filepath.Base(c.IRON), ".amd-npu2")
+		name, _, _ = strings.Cut(filepath.Base(c.IRON), ".amd-npu") // .amd-npu2, .amd-npu1
 	}
 	logf("loading %s onto AMD's NPU", shortPath(c.IRON))
 	if err := llm.LockNPU(ctx); err != nil { // one process's chat model on the NPU at a time
