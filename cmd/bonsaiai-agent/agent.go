@@ -264,7 +264,7 @@ func (f *agentFlags) config(e *text.Chatter, work string) (coding.Config, error)
 	}
 	return coding.Config{
 		Dir: work, Tools: chatcli.Split(f.Tools), System: opening, Instructions: instructions,
-		Think: f.Thinks(e), KeepThinking: f.Keep, ThinkBudget: budget, Sampling: f.Sampling(),
+		Think: f.Thinks(e), KeepThinking: f.Keep, ThinkBudget: budget, Sampling: f.SamplingFor(e),
 		MaxTokens: f.N, Reserve: f.N, Steps: f.Steps, Dump: f.Dump, Log: os.Stderr,
 		Search: searcher, SearchFirst: f.SearchFirst, AllowList: chatcli.Split(f.Allow), Check: check, CheckFound: from != "",
 		CoreChars: f.CoreChars, Unconfined: f.Unconfined, Writable: chatcli.Split(f.Writable), Found: f.Found, FoldMatches: f.FoldMatches,

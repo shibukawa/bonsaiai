@@ -27,13 +27,14 @@ type fake struct {
 	opts    []text.ChatOptions
 }
 
-func (f *fake) Name() string       { return f.name }
-func (f *fake) Model() string      { return strings.TrimSuffix(f.name, ".amd-npu2-q4") }
-func (f *fake) Features() []string { return []string{"tools"} }
-func (f *fake) Thinks() bool       { return true }
-func (f *fake) Context() int       { return 4096 }
-func (f *fake) Images() bool       { return false }
-func (f *fake) Audio() bool        { return false }
+func (f *fake) Name() string            { return f.name }
+func (f *fake) Model() string           { return strings.TrimSuffix(f.name, ".amd-npu2-q4") }
+func (f *fake) Features() []string      { return []string{"tools"} }
+func (f *fake) Thinks() bool            { return true }
+func (f *fake) Sampling() text.Sampling { return text.DefaultSampling }
+func (f *fake) Context() int            { return 4096 }
+func (f *fake) Images() bool            { return false }
+func (f *fake) Audio() bool             { return false }
 
 func (f *fake) Count(ctx context.Context, msgs []text.Message, o text.ChatOptions) (int, error) {
 	return 10 * len(msgs), nil

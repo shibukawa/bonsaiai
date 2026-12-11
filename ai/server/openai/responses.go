@@ -360,7 +360,7 @@ func (s *Server) responses(w http.ResponseWriter, r *http.Request) {
 		effort = req.Reasoning.Effort
 	}
 	think := s.thinks(c, effort, nil)
-	o, err := s.generating(req.generation, req.MaxOutputTokens, think)
+	o, err := s.generating(c, req.generation, req.MaxOutputTokens, think)
 	if err == nil {
 		o.Tools, err = tools(fns, req.ToolChoice)
 	}

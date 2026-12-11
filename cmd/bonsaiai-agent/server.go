@@ -86,8 +86,10 @@ func (f *serverFlags) server(ctx context.Context) (*openai.Server, *ai.Runtime, 
 		cm.Keep(ctx)
 	}
 	s.Think, s.ThinkBudget, s.Log, s.Dump = f.Think, f.Budget(), chatcli.Logw(), f.Dump
-	sm := f.Sampling()
-	s.Sampling = &sm
+	if f.Given() { // else each model's own (text.Chatter.Sampling)
+		sm := f.Sampling()
+		s.Sampling = &sm
+	}
 	return s, rt, nil
 }
 

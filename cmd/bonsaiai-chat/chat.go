@@ -57,7 +57,7 @@ func (c *ChatCmd) Run(ctx context.Context, stop context.CancelFunc) error {
 	if err != nil {
 		return err
 	}
-	t := &talker{cmd: c, st: st, cat: cat, maxNew: c.N, s: c.Sampling(), seed: c.Seed, thinkGiven: c.Think, thinkBudget: c.ThinkBudget,
+	t := &talker{cmd: c, st: st, cat: cat, maxNew: c.N, flags: c.SamplingFlags, seed: c.Seed, thinkGiven: c.Think, thinkBudget: c.ThinkBudget,
 		system: c.System, tr: text.TranslateOptions{To: c.To, From: c.From, Form: c.Form}}
 	t.use(run)
 	defer func() { t.run.close() }() // the model at the end, which /model may have changed
@@ -149,6 +149,7 @@ type chatter interface {
 	Images() bool
 	Audio() bool
 	Translates() bool
+	Sampling() text.Sampling
 }
 
 type talker struct {
@@ -175,7 +176,7 @@ type talker struct {
 	thinkGiven  *bool // --think or /think, which the next model keeps (nil: each model's own)
 	thinkBudget int
 	maxNew      int
-	s           text.Sampling
+	flags       chatcli.SamplingFlags // the sampling flags, over the model's own (sampling)
 	seed        uint64
 	tr          text.TranslateOptions
 }
@@ -222,14 +223,24 @@ func (t *talker) reset() {
 	}
 }
 
+// sampling is the sampling of an answer: the flags given, over the chat model's own (a
+// translator's: over text.DefaultSampling).
+func (t *talker) sampling() text.Sampling {
+	if t.tl != nil || t.c == nil {
+		return t.flags.Sampling()
+	}
+	return t.flags.SamplingFor(t.c)
+}
+
 // options are the options of an answer of a chat model.
 func (t *talker) options() text.ChatOptions {
 	maxNew := t.maxNew
 	if maxNew <= 0 {
 		maxNew = text.Unlimited
 	}
+	sm := t.sampling()
 	o := text.ChatOptions{MaxTokens: maxNew, Think: &t.think, ThinkBudget: chatcli.SamplingFlags{ThinkBudget: t.thinkBudget}.Budget(),
-		Sampling: &t.s, Seed: t.seed}
+		Sampling: &sm, Seed: t.seed}
 	if t.c != nil && t.c.Translates() {
 		o.Translation = &t.tr
 	}
@@ -265,7 +276,7 @@ func (t *talker) answer(msg text.Message) error {
 	if t.tl != nil {
 		t.lastAt = len(t.pairs)
 		o := t.tr
-		o.History, o.MaxTokens, o.Sampling, o.Seed = t.pairs, t.options().MaxTokens, &t.s, t.seed
+		o.History, o.MaxTokens, o.Sampling, o.Seed = t.pairs, t.options().MaxTokens, t.options().Sampling, t.seed
 		var tr text.Translation
 		tr, err = t.tl.Reply(ctx, msg.Text, o, show)
 		st = tr.Stats
@@ -302,8 +313,8 @@ func (t *talker) answer(msg text.Message) error {
 	if st.Drafted > 0 {
 		cut += fmt.Sprintf("; %d of %d drafts accepted", st.Accepted, st.Drafted)
 	}
-	if t.s.Temperature > 0 && st.Seed != 0 {
-		cut += fmt.Sprintf("; seed %d", st.Seed)
+	if sm := t.sampling(); sm.Temperature > 0 && st.Seed != 0 {
+		cut += fmt.Sprintf("; temperature %g, seed %d", sm.Temperature, st.Seed)
 	}
 	if errors.Is(err, context.Canceled) {
 		cut += "; stopped"

@@ -80,7 +80,8 @@ type Server struct {
 	// ThinkBudget is the most tokens a model thinks before it is made to answer, as
 	// text.ChatOptions takes it (0: 1024; below 0: no limit).
 	ThinkBudget int
-	// Sampling is the sampling of requests that do not say (nil: text.DefaultSampling).
+	// Sampling is the sampling of requests that do not say (nil: each model's own,
+	// text.Chatter.Sampling).
 	Sampling *text.Sampling
 	// Log receives a line per request (nil for none).
 	Log io.Writer
@@ -278,7 +279,7 @@ func (s *Server) thinks(c chatter, effort string, enable *bool) bool {
 
 // generating are the options of a request that generates: its sampling and stop texts, at most
 // maxTokens tokens (0: until the cache is full), thinking or not.
-func (s *Server) generating(g generation, maxTokens int, think bool) (text.ChatOptions, error) {
+func (s *Server) generating(c chatter, g generation, maxTokens int, think bool) (text.ChatOptions, error) {
 	o := text.ChatOptions{Think: &think, ThinkBudget: s.ThinkBudget, Seed: g.Seed, MaxTokens: text.Unlimited}
 	if o.Seed == 0 {
 		o.Seed = rand.Uint64() // drawn here so that the response and the log tell it
@@ -287,6 +288,9 @@ func (s *Server) generating(g generation, maxTokens int, think bool) (text.ChatO
 		o.MaxTokens = maxTokens
 	}
 	sm := text.DefaultSampling
+	if c != nil {
+		sm = c.Sampling()
+	}
 	if s.Sampling != nil {
 		sm = *s.Sampling
 	}
@@ -344,8 +348,8 @@ func format(typ string, schema json.RawMessage) (*text.Format, error) {
 }
 
 // options are the chat completions request's ChatOptions.
-func (s *Server) options(req *chatRequest, think bool) (text.ChatOptions, error) {
-	o, err := s.generating(req.generation, max(req.MaxTokens, req.MaxCompletionTokens), think)
+func (s *Server) options(c chatter, req *chatRequest, think bool) (text.ChatOptions, error) {
+	o, err := s.generating(c, req.generation, max(req.MaxTokens, req.MaxCompletionTokens), think)
 	if err != nil {
 		return o, err
 	}
@@ -502,7 +506,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		apiError(w, http.StatusBadRequest, "invalid_request_error", "", "messages is empty")
 		return
 	}
-	o, err := s.options(&req, s.thinks(c, req.ReasoningEffort, req.ChatTemplateKwargs.EnableThinking))
+	o, err := s.options(c, &req, s.thinks(c, req.ReasoningEffort, req.ChatTemplateKwargs.EnableThinking))
 	if err != nil {
 		apiError(w, http.StatusBadRequest, "invalid_request_error", "", err.Error())
 		return

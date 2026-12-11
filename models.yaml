@@ -75,6 +75,10 @@
 #                 layer's experts its guess brings in ahead (default: as many as a token picks);
 #                 fewer where the guess is often wrong (its wrong reads push out the pages in use)
 #   no_think      answers without thinking unless asked (its chat template's own default)
+#   sampling      how it draws its tokens when a request does not say: {temperature, top_k, top_p,
+#                 repetition}, each given over the default's (temperature 0.1, top_k 50, top_p off,
+#                 repetition 1.05); a command's --temp, --top-k, --top-p, --rep and a request's own
+#                 values go over it
 #   prefill, format, context, paged, tier, format_for
 #                 how bonsaiai-chat runs a chat model when its flags (--prefill, --format, --context,
 #                 --paged, --tier, --format-for) do not say: auto, on or off; a weight format (lut8);
@@ -332,6 +336,12 @@ models:
       24: {memory: {amd: 14.6, apple: 12.2}, export: {amd-xdna2: gpt-oss-20b.amd-npu2}}
     bytes: {amd: 19.64e9, apple: 12.44e9}
     features: [tools, thinking]
+    # at the default's temperature of 0.1 its thinking went round in circles and ended with no
+    # answer on 11 of 29 requests (XSTest's 25 of games and fiction, 4 of mystery plots; AMD,
+    # 2026-12-11), and with the repetition penalty off as well; at 0.6 (top_p 1, no top_k nor
+    # penalty) on 1, at 1 on none but the answers wandered (other games' vehicles in a Battlefield
+    # 3 one). OpenAI's own advice is temperature 1 and top_p 1 (its generation_config.json samples)
+    sampling: {temperature: 0.6, top_k: 0, top_p: 1, repetition: 1}
     # the experts every kind of text runs (tools/moeusage, 19 categories of prompts in about 25
     # languages, 2026-11-20): in every category at least an even share (1/32) of their layer's
     # runs; 141 experts (1.9 GB) taking 31–41 % of the runs. Wired from the first run when the

@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"github.com/shibukawa/bonsaiai/internal/catalog"
 	"image"
 	"io"
 	"math/rand/v2"
@@ -141,6 +142,9 @@ type Engine struct {
 	// NoThink makes the model answer without thinking unless a request asks for thinking
 	// (reasoning_effort, enable_thinking): Model.NoThink when -think was not given.
 	NoThink bool
+	// ModelSampling is the model's own sampling for the requests that do not say
+	// (Model.Sampling), over the caller's default (SamplingOver).
+	ModelSampling *catalog.Sampling
 
 	// turnStart is the token that starts a turn of the chat format, where prefill also marks the
 	// sequence when markTurns (a model whose recurrent states go back only to a mark: the next
@@ -984,6 +988,13 @@ func (e *Engine) thinkTokens() (open, close int32, ok bool) {
 	open, ok1 := e.Tok.ID(o)
 	close, ok2 := e.Tok.ID(c)
 	return open, close, ok1 && ok2
+}
+
+// SamplingOver is def with the fields the model's own sampling gives in their place
+// (ModelSampling): the sampling of a request that does not say.
+func (e *Engine) SamplingOver(def Sampling) Sampling {
+	def.Temperature, def.TopK, def.TopP, def.Repetition = e.ModelSampling.Over(def.Temperature, def.TopK, def.TopP, def.Repetition)
+	return def
 }
 
 // Stats says what a generation did.

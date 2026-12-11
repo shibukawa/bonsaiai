@@ -82,7 +82,7 @@ func TestRequest(t *testing.T) {
 		t.Errorf("calls %+v", msgs[2:])
 	}
 	s := &Server{ThinkBudget: 100}
-	o, err := s.options(&req, false)
+	o, err := s.options(nil, &req, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,11 +92,11 @@ func TestRequest(t *testing.T) {
 		t.Errorf("options %+v", o)
 	}
 	req = chatRequest{ToolChoice: json.RawMessage(`"none"`), Tools: req.Tools}
-	if o, _ := s.options(&req, true); len(o.Tools) != 0 || o.MaxTokens != text.Unlimited || o.Seed == 0 {
+	if o, _ := s.options(nil, &req, true); len(o.Tools) != 0 || o.MaxTokens != text.Unlimited || o.Seed == 0 {
 		t.Errorf("tool_choice none, no max_tokens, no seed: %+v", o)
 	}
 	req = chatRequest{generation: generation{Stop: json.RawMessage(`3`)}}
-	if _, err := s.options(&req, true); err == nil {
+	if _, err := s.options(nil, &req, true); err == nil {
 		t.Error("a stop of a number was taken")
 	}
 }
