@@ -81,16 +81,46 @@ func memoryGiven(name string, cf *ConvertFlags) int {
 
 // SamplingFlags are how a chat model answers.
 type SamplingFlags struct {
-	Think       *bool   `negatable:"" help:"Let the model think (<think>) before it answers (default: on, unless the model's definition turns it off)."`
-	ThinkBudget int     `default:"1024" placeholder:"TOKENS" help:"Most tokens the model thinks before it is made to answer (0: no limit); a small model may think for thousands."`
-	Temp        float64 `default:"0.1" help:"Sampling temperature; 0 picks the most likely token."`
-	TopK        int     `default:"50" help:"Sample from the k most likely tokens."`
-	TopP        float64 `help:"Sample from the most likely tokens up to this probability (0: off)."`
-	Rep         float64 `default:"1.05" help:"Repetition penalty on the tokens of the answer (1: none)."`
+	Think       *bool    `negatable:"" help:"Let the model think (<think>) before it answers (default: on, unless the model's definition turns it off)."`
+	ThinkBudget int      `default:"1024" placeholder:"TOKENS" help:"Most tokens the model thinks before it is made to answer (0: no limit); a small model may think for thousands."`
+	Temp        *float64 `placeholder:"T" help:"Sampling temperature; 0 picks the most likely token (default: the model's, else 0.1; gpt-oss's 0.6)."`
+	TopK        *int     `placeholder:"K" help:"Sample from the k most likely tokens; 0: all (default: the model's, else 50)."`
+	TopP        *float64 `placeholder:"P" help:"Sample from the most likely tokens up to this probability; 0: off (default: the model's, else off)."`
+	Rep         *float64 `placeholder:"R" help:"Repetition penalty on the tokens of the answer; 1: none (default: the model's, else 1.05)."`
 }
 
-func (f SamplingFlags) Sampling() text.Sampling {
-	return text.Sampling{Temperature: f.Temp, TopK: f.TopK, TopP: f.TopP, Repetition: f.Rep}
+// Over is base with the sampling flags given in place of its fields.
+func (f SamplingFlags) Over(base text.Sampling) text.Sampling {
+	if f.Temp != nil {
+		base.Temperature = *f.Temp
+	}
+	if f.TopK != nil {
+		base.TopK = *f.TopK
+	}
+	if f.TopP != nil {
+		base.TopP = *f.TopP
+	}
+	if f.Rep != nil {
+		base.Repetition = *f.Rep
+	}
+	return base
+}
+
+// Given reports whether a sampling flag was given.
+func (f SamplingFlags) Given() bool {
+	return f.Temp != nil || f.TopK != nil || f.TopP != nil || f.Rep != nil
+}
+
+// Sampling is the flags over text.DefaultSampling; SamplingFor, over a model's own.
+func (f SamplingFlags) Sampling() text.Sampling { return f.Over(text.DefaultSampling) }
+
+// SamplingFor is the flags over chat model c's own sampling (text.Chatter.Sampling: its
+// definition's, else text.DefaultSampling).
+func (f SamplingFlags) SamplingFor(c interface{ Sampling() text.Sampling }) text.Sampling {
+	if c == nil {
+		return f.Sampling()
+	}
+	return f.Over(c.Sampling())
 }
 
 // Budget is --think-budget as text.ChatOptions takes it (0: no limit).

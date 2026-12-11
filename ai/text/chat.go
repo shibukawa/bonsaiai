@@ -193,7 +193,7 @@ type ChatOptions struct {
 	Think        *bool
 	ThinkBudget  int
 	KeepThinking bool
-	// Sampling is how the tokens are drawn (nil: DefaultSampling), with Seed (0: a new one for
+	// Sampling is how the tokens are drawn (nil: the model's, Chatter.Sampling), with Seed (0: a new one for
 	// each answer, which Stats.Seed tells).
 	Sampling *Sampling
 	Seed     uint64
@@ -271,6 +271,7 @@ type chatterImpl interface {
 	Name() string
 	Features() []string
 	Thinks() bool
+	Sampling() Sampling
 	Translates() bool
 	Context() int
 	Images() bool
@@ -294,6 +295,12 @@ func (c *Chatter) Features() []string { return airpc.ProxyValue(c.p, "Features",
 
 // Thinks reports whether the model thinks before it answers when ChatOptions does not say.
 func (c *Chatter) Thinks() bool { return airpc.ProxyValue(c.p, "Thinks", chatterImpl.Thinks) }
+
+// Sampling is how the model draws its tokens when ChatOptions does not say: DefaultSampling, or
+// what the model's definition gives in its place (models.yaml's sampling: gpt-oss's).
+func (c *Chatter) Sampling() Sampling {
+	return airpc.ProxyValue(c.p, "Sampling", chatterImpl.Sampling)
+}
 
 // Translates reports whether the model is a translation model (ChatOptions.Translation).
 func (c *Chatter) Translates() bool {

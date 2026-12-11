@@ -523,7 +523,7 @@ func loadChat(ctx context.Context, req daemon.LoadRequest, log io.Writer, holdin
 	if err != nil {
 		return m, nil, false, err
 	}
-	ce.NoThink = m.NoThink
+	ce.NoThink, ce.ModelSampling = m.NoThink, m.Sampling
 	return m, ce, false, nil
 }
 

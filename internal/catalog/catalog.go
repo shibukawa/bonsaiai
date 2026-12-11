@@ -69,6 +69,37 @@ func mergeByGen[K comparable, V any](base map[K]V, byGen map[string]map[K]V, gen
 	return out
 }
 
+// Sampling is a model's own way of drawing the next token (models.yaml's sampling), for the
+// requests that do not say: each field given replaces the default's (text.DefaultSampling), the
+// others stay (Over).
+type Sampling struct {
+	Temperature *float64 `yaml:"temperature" json:"temperature,omitempty"`
+	TopK        *int     `yaml:"top_k" json:"top_k,omitempty"`
+	TopP        *float64 `yaml:"top_p" json:"top_p,omitempty"`
+	Repetition  *float64 `yaml:"repetition" json:"repetition,omitempty"`
+}
+
+// Over is base with the fields s gives in place of its own: temperature, top k, top p and the
+// repetition penalty. A nil s is base.
+func (s *Sampling) Over(temperature float64, topK int, topP, repetition float64) (float64, int, float64, float64) {
+	if s == nil {
+		return temperature, topK, topP, repetition
+	}
+	if s.Temperature != nil {
+		temperature = *s.Temperature
+	}
+	if s.TopK != nil {
+		topK = *s.TopK
+	}
+	if s.TopP != nil {
+		topP = *s.TopP
+	}
+	if s.Repetition != nil {
+		repetition = *s.Repetition
+	}
+	return temperature, topK, topP, repetition
+}
+
 // Model is a model of the definitions (models.yaml).
 type Model struct {
 	Name     string // what -use and the API call it
@@ -110,6 +141,9 @@ type Model struct {
 	// and 2B: their chat templates think only when asked, and the 0.8B thinks to the budget on
 	// simple questions, docs/design/llm-qwen.md).
 	NoThink bool
+	// Sampling is the model's own sampling for the requests that do not say (nil: the
+	// default's; gpt-oss's thinking goes round in circles at the default's temperature of 0.1).
+	Sampling *Sampling
 	// Device is where the model runs by the vendor of the machine's NPU (Vendors: "amd",
 	// "apple", "intel"), Devices: "npu" or "cpu"; a vendor it leaves out runs it on the NPU
 	// (DeviceFor).
