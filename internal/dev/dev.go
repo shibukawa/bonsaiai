@@ -72,6 +72,7 @@ var Keys = map[string]string{
 	"mtp.draftscan":     "0: Core AI's qwen35-mtp scores a part of the vocabulary on the Neural Engine (dv2) in place of its hidden state scored on the CPU over all of it (DraftScan)",
 	"store.kvq":         "4, 5 or 6: the prompt store keeps its rows in that many bits a value (not exact; 0, the default, as they are)",
 	"iron.drafts":       "0 runs IRON's chat models without drafts",
+	"amd.target":        "amd-xdna1 or amd-xdna2: the process takes its AMD NPU for that generation (cache.AMDTarget, read once at its start), to run another generation's choice of exports, their download and loading on this machine",
 	"iron.lookup.cost":  "R: what a check of the prompt lookup's drafts costs on IRON, in decode steps (1.8): a check is made when the tokens it is expected to bring are more",
 	"iron.lookup.trace": "PATH: writes IRON's choice of checking the prompt lookup's drafts, a line a call (tools/amd/probes/draft_analyze.py)",
 	"iron.sync":         "waits for each IRON command",

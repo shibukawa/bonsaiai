@@ -60,8 +60,9 @@ type Skip struct {
 var Generations = []string{"xdna1", "xdna2"}
 
 // Built are the generations bonsaiai runs the exports of, so that the build makes them: those of
-// the others are skipped (amd-xdna1 is not read yet).
-var Built = []string{"xdna2"}
+// the others are skipped. amd-xdna1's are read on an XDNA 1 machine (cache.AMDTarget) and made
+// only for the models whose recipe names it (generations), not yet run on one.
+var Built = []string{"xdna1", "xdna2"}
 
 // AMDTarget is the target of generation gen's exports (amd-xdna2).
 func AMDTarget(gen string) string { return "amd-" + gen }
@@ -336,7 +337,9 @@ func (m AMDModel) ToolsHash() (string, error) {
 // (KeySource) leaves its args out: they key its exports too (AMDKeyArgs), so that changing them
 // asks for no new version.
 func (m AMDModel) Fingerprint() string {
-	m.Version = 0
+	// the generations say which exports are made, not what one is: a generation added (xdna1)
+	// leaves the others' exports as they were
+	m.Version, m.Generations = 0, nil
 	if m.Key == KeySource {
 		// the args are in the exports' key (AMDKeyArgs): another format is another export
 		m.Args, m.Variants, m.Extra = nil, nil, nil

@@ -103,6 +103,7 @@ type Target struct {
 // Targets are the targets models are prepared for, in the order errors list them.
 var Targets = []Target{
 	{Name: "amd-xdna2", Vendor: VendorAMD},
+	{Name: "amd-xdna1", Vendor: VendorAMD},
 	{Name: "coreai", Vendor: VendorApple, Device: "coreai", Format: "coreai"},
 	{Name: "coreml", Format: "coreml"},
 	{Name: "qnn", Arch: true, Vendor: VendorQualcomm, Device: "qnn", Format: "qnn"},

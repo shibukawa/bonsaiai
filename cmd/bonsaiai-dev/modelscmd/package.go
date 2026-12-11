@@ -315,21 +315,26 @@ func prepare(ctx context.Context, jobs []job, memory []int, chips []string, miss
 	log := console.Log(os.Stderr)
 	var out []prepared
 	for _, j := range jobs {
-		if j.target == cache.AMDTarget && j.model.Kind == chat.KindChat {
-			// IRON's exports of chat models, every form of their recipe (sourcescmd.AMDForms)
+		if recipe.GenerationOf(j.target) != "" && j.model.Kind == chat.KindChat {
+			// IRON's exports of chat models, every form of their recipe (sourcescmd.AMDForms), for
+			// the generation of the target (another than this machine's: cross-built, as IRON
+			// compiles without the NPU)
 			if len(j.model.AMDExport) == 0 {
 				return out, fmt.Errorf("%s has no recipe of iron_export_lm.py (model-recipes.yaml)", j.model.Name)
 			}
-			if missing == nil {
-				if err := (sourcescmd.AMDExport{Model: []string{j.model.Name}}).Make(ctx, memory); err != nil {
-					return out, err
+			if err := func() error {
+				defer cache.SetAMDTarget(j.target)()
+				if missing == nil {
+					return (sourcescmd.AMDExport{Model: []string{j.model.Name}}).Make(ctx, memory)
 				}
-				continue
-			}
-			for _, m := range sourcescmd.AMDFormsOn(j.model, memory) {
-				if _, err := chat.PrepareAMD(chat.WithModel(ctx, m), m, log); err != nil && !skip(m.Name+" (amd-xdna2)", err) {
-					return out, fmt.Errorf("%s: %w", m.Name, err)
+				for _, m := range sourcescmd.AMDFormsOn(j.model, memory) {
+					if _, err := chat.PrepareAMD(chat.WithModel(ctx, m), m, log); err != nil && !skip(m.Name+" ("+j.target+")", err) {
+						return fmt.Errorf("%s: %w", m.Name, err)
+					}
 				}
+				return nil
+			}(); err != nil {
+				return out, err
 			}
 			continue
 		}

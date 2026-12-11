@@ -173,7 +173,7 @@ func ChatModelOf(st ai.Store, cat *ai.Catalog, name string, cf *ConvertFlags, ef
 			return cm, fmt.Errorf("%s is not an export of tools/amd/iron_export_lm.py (no manifest.json)", name)
 		}
 		like := "LFM3-1.7B"
-		if b, _, ok := strings.Cut(filepath.Base(dir), ".amd-npu2"); ok {
+		if b, _, ok := strings.Cut(filepath.Base(dir), ".amd-npu"); ok {
 			if m, err := cat.Find(b, text.Chat(b)); err == nil && m.Kind == string(catalog.KindChat) {
 				like = m.Name
 			}
