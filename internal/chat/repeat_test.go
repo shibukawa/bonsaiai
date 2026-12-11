@@ -134,7 +134,7 @@ func TestThinkLoop(t *testing.T) {
 	}
 	e := &Engine{sess: sess, w: w, model: cfg, emb: map[int32][]float32{}, Stops: map[int32]bool{}}
 	// greedy decoding of the synthetic model falls into a loop, inside the thinking and out
-	think := ThinkLimit{Budget: 300, Open: 46, Close: 47, End: []int32{45, 47}, Inside: true} // tokens it does not generate
+	think := ThinkLimit{Budget: 300, Open: []int32{46}, Close: 47, End: []int32{45, 47}, Inside: true} // tokens it does not generate
 	var gen []int32
 	st, err := e.Generate(context.Background(), Request{Prompt: []int32{3, 1, 4, 1, 5, 9, 2, 6}, Think: think}, func(g []int32) (bool, error) {
 		gen = g

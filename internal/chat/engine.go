@@ -957,10 +957,11 @@ type Request struct {
 // is fed as if generated, so that the answer begins. A small model may think for thousands of
 // tokens, and an agent waits for the answer meanwhile.
 type ThinkLimit struct {
-	Budget      int   // most tokens of thinking (0: no limit)
-	Open, Close int32 // the tokens that open and close the thinking
-	End         []int32
-	Inside      bool // the prompt ends inside the thinking
+	Budget int     // most tokens of thinking (0: no limit)
+	Open   []int32 // the tokens that open the thinking: one, or a header (harmony's analysis channel)
+	Close  int32   // the token that closes it
+	End    []int32
+	Inside bool // the prompt ends inside the thinking
 }
 
 // ThinkLimit bounds the thinking of a request to budget tokens (0, or a model without thinking
@@ -975,19 +976,39 @@ func (e *Engine) ThinkLimit(budget int, inside, tools bool) ThinkLimit {
 	_, _, end := e.Template.Think()
 	if tools {
 		end = strings.Replace(end, thinkOver, thinkOverTools, 1)
+		if t, ok := e.Template.(thinkEndTools); ok {
+			end = t.ThinkEndTools()
+		}
 	}
 	return ThinkLimit{Budget: budget, Open: o, Close: c, End: e.Tok.Encode(end), Inside: inside}
 }
 
-// thinkTokens returns the tokens that open and close the thinking, if the model has them.
-func (e *Engine) thinkTokens() (open, close int32, ok bool) {
+// thinkEndTools is a Template whose thinking, ended at its budget in a request with tools, is
+// left to go on as the model chooses (harmony's: a tool call is another channel than the answer).
+type thinkEndTools interface{ ThinkEndTools() string }
+
+// thinkTokens returns the tokens that open the thinking (a token, or the tokens of a header such
+// as harmony's <|channel|>analysis<|message|>) and the one that closes it, if the model has them.
+func (e *Engine) thinkTokens() (open []int32, close int32, ok bool) {
 	if e.Tok == nil || e.Template == nil {
-		return 0, 0, false
+		return nil, 0, false
 	}
 	o, c, _ := e.Template.Think()
-	open, ok1 := e.Tok.ID(o)
-	close, ok2 := e.Tok.ID(c)
-	return open, close, ok1 && ok2
+	if o == "" || c == "" {
+		return nil, 0, false
+	}
+	if id, ok := e.Tok.ID(o); ok {
+		open = []int32{id}
+	} else {
+		open = e.Tok.Encode(o)
+	}
+	close, ok = e.Tok.ID(c)
+	return open, close, ok && len(open) > 0
+}
+
+// endsWith reports whether gen ends with seq.
+func endsWith(gen, seq []int32) bool {
+	return len(seq) > 0 && len(gen) >= len(seq) && slices.Equal(gen[len(gen)-len(seq):], seq)
 }
 
 // SamplingOver is def with the fields the model's own sampling gives in their place
@@ -1082,13 +1103,13 @@ func (e *Engine) Generate(ctx context.Context, r Request, emit func(gen []int32)
 			switch {
 			case inside && tok == think.Close:
 				inside = false
-			case !inside && tok == think.Open:
+			case !inside && endsWith(gen, think.Open):
 				inside, thought = true, 0
 			case inside:
 				thought++
 			}
 		}
-		if marks && (tok == opens || tok == closes) {
+		if marks && (tok == closes || endsWith(gen, opens)) {
 			// the thinking and the answer count their repeats apart
 			rep.reset()
 			circling = false
