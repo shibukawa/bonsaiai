@@ -1753,7 +1753,7 @@ models:
         504x378: da3mono-large-v1.coreai/504x378/v4 sha256:5fa8a0f039298fa0a48ed9c27711d390ee36541c34142b7850645b643f57073b
         504x504: da3mono-large-v1.coreai/504x504/v4 sha256:afbda1e29753bbb0611abcbaeeafdfdc4d9440fd760a19d1b543b758e732816c
     license: {id: apache-2.0, url: "https://huggingface.co/depth-anything/DA3MONO-LARGE", class: open}
-    machine: 24
+    machine: 16
     # apple: memwatch on an M2 (bonsaiaid and its engine, plus the Neural Engine), the larger of a
     # run from the h14g prebuilt programs and one compiled on the device (2026-11-28, PR #384)
     memory: {amd: 1.4, apple: 0.9}
@@ -1761,35 +1761,6 @@ models:
     # picture size, each with the weights); Apple and Intel: the checkpoint, converted here
     bytes: {amd: 6.59e9, intel: 1.4e9, apple: 6.01e9}
     about: "Depth Anything 3 Mono Large: relative depth and the sky"
-  DA3-BASE:
-    family: da3
-    tag: base
-    kind: depth
-    from: hf:depth-anything/DA3-BASE@f4a6c9b3c95e41c82048423d3493a81ec3fa810e
-    hub:
-      bonsaiai/DA3-BASE:
-        amd-xdna2: 60b123a9f88f6fb4ecde2d890b78c23c18669f44
-        apple: 60b123a9f88f6fb4ecde2d890b78c23c18669f44
-    exports:
-      amd-xdna2:
-        da3-base.amd-npu2: v2 sha256:f6828def85885f562a9d17b334e5a29b37e9183ffd9432f1e55355eb2e532d4a
-      coreai:
-        280x504: da3-base-v1.coreai/280x504/v4 sha256:dffa5985015c19fa32a433ff7a620c289811aa21638ef698a833878aacd41e09
-        322x504: da3-base-v1.coreai/322x504/v4 sha256:89cda26d1131831dab322709055c012b9e0eb2e3bfa1b8525a6b9e5270e0b257
-        336x504: da3-base-v1.coreai/336x504/v4 sha256:b7e66c85b69d02a3b2ad2c343c76318b8ab9267aef260164c4155aee39da3503
-        378x504: da3-base-v1.coreai/378x504/v4 sha256:419b6dbc132fac02928e6cff553e7464c4a33682f040db6ae8a8085aa7c56bad
-        504x280: da3-base-v1.coreai/504x280/v4 sha256:13f94acc0d5e73fce514dc0527120c2067b417b3d4289e97fc1f6902565322ad
-        504x322: da3-base-v1.coreai/504x322/v4 sha256:bbaae0a77819c1fbdba270d4d4d9c18267d55fefc87360334d4d30ddba2fdddf
-        504x336: da3-base-v1.coreai/504x336/v4 sha256:710ae198f5d9d13a4b57053959ae43ddba42b8f55b3dbead418655adcbccf2db
-        504x378: da3-base-v1.coreai/504x378/v4 sha256:8c87916000b24e8eec5e1926990ae26a0bcd4f8173f90b93cf4fe96ef683008b
-        504x504: da3-base-v1.coreai/504x504/v4 sha256:c2ca4b82f83f857b6d9ac3bf3db2533e045f1bdfa390d08862f3bd0b3668ab13
-    license: {id: apache-2.0, url: "https://huggingface.co/depth-anything/DA3-BASE", class: open}
-    machine: 16
-    # apple: memwatch on an M2 (bonsaiaid and its engine, plus the Neural Engine), the larger of a
-    # run from the h14g prebuilt programs and one compiled on the device (2026-11-28, PR #384)
-    memory: {amd: 0.75, apple: 0.6}
-    bytes: {amd: 2.38e9, intel: 0.5e9, apple: 2.00e9}
-    about: "Depth Anything 3 Base, as one view: relative depth and its confidence (iron_da3.py --views N: N pictures of a scene and their cameras)"
   DA3-SMALL:
     family: da3
     tag: small
@@ -1820,35 +1791,6 @@ models:
     memory: {amd: 0.5, apple: 0.6}
     bytes: {amd: 1.03e9, intel: 0.14e9, apple: 0.57e9}
     about: "Depth Anything 3 Small, as one view: relative depth and its confidence"
-  DA3METRIC-LARGE:
-    family: da3metric
-    tag: large
-    kind: depth
-    from: hf:depth-anything/DA3METRIC-LARGE@4010e39f3634a45bc60553321fb49fb760bd594e
-    hub:
-      bonsaiai/DA3METRIC-LARGE:
-        amd-xdna2: 066b06348be7afe4794ddf9f4f6e3eade07f555f
-        apple: 066b06348be7afe4794ddf9f4f6e3eade07f555f
-    exports:
-      amd-xdna2:
-        da3metric-large.amd-npu2: v2 sha256:cf62176aaf6d0d85f4150b4ca78de63071cba6b3de4cd64dc6a75aa5ff347e1c
-      coreai:
-        280x504: da3metric-large-v1.coreai/280x504/v4 sha256:092f03eb3a2c9a09676728c18df91ff2e816fd8de15b65a8e7ddf090d0a5b1eb
-        322x504: da3metric-large-v1.coreai/322x504/v4 sha256:dc3571e79a41c57dd694713c11f81fa4bce3b1f47bb954057cee03bf66f46f8d
-        336x504: da3metric-large-v1.coreai/336x504/v4 sha256:1efe21a8c087e8561fb93c21c3cf94dcfefc4c6ecd0711ddd56beb581f5d409b
-        378x504: da3metric-large-v1.coreai/378x504/v4 sha256:e8057f62fb0f7ea6b22c0b63844769d0521885469f37cbba3c97fb8123883370
-        504x280: da3metric-large-v1.coreai/504x280/v4 sha256:25996fcad844f1d639bb42224d30ae0148bf22f5f97b65ffe3d809aabf1b159d
-        504x322: da3metric-large-v1.coreai/504x322/v4 sha256:34804f81ffdc8380177f03d6225f15423b5e7237d2ab13d76791d60739c328c4
-        504x336: da3metric-large-v1.coreai/504x336/v4 sha256:e2c342ac0f8270718c16dc28da4b50c30e4b04f458d82f99c89ff405c7b1684d
-        504x378: da3metric-large-v1.coreai/504x378/v4 sha256:edab9907f5db56002246a2c06eea070d3661b07c322012589d43b8eacf1eea9d
-        504x504: da3metric-large-v1.coreai/504x504/v4 sha256:2d12668d1762289425de6e53a9bf97c1c8a0fd12c0b3f4ac5e8cf275427352cd
-    license: {id: apache-2.0, url: "https://huggingface.co/depth-anything/DA3METRIC-LARGE", class: open}
-    machine: 8
-    # apple: memwatch on an M2 (bonsaiaid and its engine, plus the Neural Engine), the larger of a
-    # run from the h14g prebuilt programs and one compiled on the device (2026-11-28, PR #384)
-    memory: {amd: 1.4, apple: 0.9}
-    bytes: {amd: 6.59e9, intel: 1.4e9, apple: 6.01e9}
-    about: "Depth Anything 3 Metric Large: meters given the focal length (--focal or --fov), and the sky"
   moge-2-vitl:
     family: moge
     tag: vitl
@@ -1872,41 +1814,12 @@ models:
         882x560: moge-2-vitl-v2.coreai/882x560/v5 sha256:c8d367bf8c6c8e231f83b10be4fbecaddf041997bd9c172db0b961b1bc9cc6c1
         938x532: moge-2-vitl-v2.coreai/938x532/v5 sha256:9b5c2088feb3a0d4f9b8585fe10eb0487625f27b331c11e7aed517ecbaafca17
     license: {id: mit, url: "https://github.com/microsoft/MoGe/blob/main/LICENSE", class: open}
-    machine: 24
+    machine: 16
     # apple: memwatch on an M2 (bonsaiaid and its engine, plus the Neural Engine), the larger of a
     # run from the h14g prebuilt programs and one compiled on the device (2026-11-28, PR #384)
     memory: {amd: 2.6, apple: 1.4}
     bytes: {amd: 8.21e9, intel: 1.3e9, apple: 6.73e9}
     about: "MoGe-2 ViT-L: metric depth without the focal length (solved), points, normals and a mask"
-  moge-2-vitb:
-    family: moge
-    tag: vitb
-    kind: depth
-    from: hf:Ruicheng/moge-2-vitb-normal@ca5f0e07ff01d3e5a364c1d954ed12ee1814b368
-    hub:
-      bonsaiai/moge-2-vitb:
-        amd-xdna2: c9886820b7af6e4e4fcc4f551d1d021445568784
-        apple: c9886820b7af6e4e4fcc4f551d1d021445568784
-    exports:
-      amd-xdna2:
-        moge-2-vitb.amd-npu2: v2 sha256:aa02e7395122ae16bb610791a4c8afc1f843fa4efe6f8bf8de7752a050425582
-      coreai:
-        532x938: moge-2-vitb-v2.coreai/532x938/v5 sha256:36dd426ce891c55cc3759bebf89fb700c447c13c7d8ac88effb49c8c1a7ee15d
-        560x882: moge-2-vitb-v2.coreai/560x882/v5 sha256:17f9d25bd4e6df324bb36b7c60d8c3c6cb238c4e232ad683c3564acb820f5cf5
-        574x854: moge-2-vitb-v2.coreai/574x854/v5 sha256:54bab121e21f9803c9d6ce7a15ceff8eecd077e4acd15b1ba642e97cfff1479e
-        602x812: moge-2-vitb-v2.coreai/602x812/v5 sha256:86e6a29ba522e6a49373298f78d1d06c9ea38ab2897d66bf786c9a658a755df0
-        700x700: moge-2-vitb-v2.coreai/700x700/v5 sha256:6d58ef5f7d7467de1d1526abf0bfdae4a5f669fe07b69f8a2b7b460b89699049
-        812x602: moge-2-vitb-v2.coreai/812x602/v5 sha256:7a16dfd5c8ce6c75433eda7ed1f4a19ed5fa8a924d3320445a82597fbe4540ea
-        854x574: moge-2-vitb-v2.coreai/854x574/v5 sha256:551a4780690cfa2f194e19b54a0e412d76db7e261617b75ed05dda94c710da09
-        882x560: moge-2-vitb-v2.coreai/882x560/v5 sha256:81f73a1ba3ee8b5f852237e108dafaeb3b7a1ce1fef48140c38307699c664ef8
-        938x532: moge-2-vitb-v2.coreai/938x532/v5 sha256:5e0f6032404945b6f4f6abc6b8f45d5bfaad8f42b064f2390740bf4a4e190114
-    license: {id: mit, url: "https://github.com/microsoft/MoGe/blob/main/LICENSE", class: open}
-    machine: 16
-    # apple: memwatch on an M2 (bonsaiaid and its engine, plus the Neural Engine), the larger of a
-    # run from the h14g prebuilt programs and one compiled on the device (2026-11-28, PR #384)
-    memory: {amd: 2.1, apple: 1.0}
-    bytes: {amd: 3.80e9, intel: 0.4e9, apple: 2.65e9}
-    about: "MoGe-2 ViT-B: metric depth, points, normals and a mask"
   moge-2-vits:
     family: moge
     tag: vits
@@ -2138,8 +2051,7 @@ categories:
     about: depth estimation (bonsaiai-image depth)
     picks:
       - {machine: 8, model: DA3-SMALL}
-      - {machine: 16, model: DA3-BASE}
-      - {machine: 24, model: DA3MONO-LARGE}
+      - {machine: 16, model: DA3MONO-LARGE}
   face-detect:
     about: face detection (bonsaiai-image face-detect)
     picks:

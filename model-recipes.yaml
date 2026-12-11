@@ -1317,7 +1317,7 @@ models:
     amd: *anima-amd
     intel: *anima-intel
     qualcomm: *anima-qualcomm
-  DA3-BASE: &da3-amd
+  DA3-SMALL: &da3-amd
     apple:
       # 2: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
       version: 4
@@ -1351,9 +1351,7 @@ models:
     # Intel's NPU (OpenVINO IR, converted on the machine): the weights in fp16
     intel:
       convert: {format: fp16}
-  DA3-SMALL: *da3-amd
   DA3MONO-LARGE: *da3-amd
-  DA3METRIC-LARGE: *da3-amd
   moge-2-vits: &moge-amd
     apple:
       # 2: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
@@ -1388,7 +1386,6 @@ models:
     # Intel's NPU (OpenVINO IR, converted on the machine): the weights in fp16
     intel:
       convert: {format: fp16}
-  moge-2-vitb: *moge-amd
   moge-2-vitl: *moge-amd
   siglip2-base-patch16-224: &siglip-amd
     apple:

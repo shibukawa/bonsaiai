@@ -76,8 +76,8 @@ Hugging Face の API (`cardData.license`)、モデルカード、リポジトリ
 | RTMO-s | `apache-2.0` | 可 | 第三者の変換 (Xenova)。公式の ONNX とバイト単位で違う | ✓ (元の重みは未確認) |
 | RTMDet-tiny、s、m | `apache-2.0` (カードの表記) | 可 | 第三者の書き出し (作り方の記述なし) | △ |
 | PP-OCRv6-small | `apache-2.0` | 可 | 公式 | ✓ |
-| DA3-SMALL、DA3-BASE、DA3MONO-LARGE、DA3METRIC-LARGE | `apache-2.0` | 可 | 公式 | ✓ |
-| moge-2-vits、vitb、vitl | `mit` | 可 | 公式 (第一著者のアカウント) | ✓ |
+| DA3-SMALL、DA3MONO-LARGE | `apache-2.0` | 可 | 公式 | ✓ |
+| moge-2-vits、vitl | `mit` | 可 | 公式 (第一著者のアカウント) | ✓ |
 | YuNet | `mit` | 可 | 公式 (opencv_zoo とバイト単位で同じ) | ✓ |
 | siglip2-base-patch16-224、siglip2-large-patch16-256 | `apache-2.0` | 可 | 公式 | ✓ |
 | EfficientSAM-Ti、S | `apache-2.0` | 可 | 公式 (第一著者のアカウント、GitHub とバイト単位で同じ) | ✓ |

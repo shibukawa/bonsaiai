@@ -13,7 +13,7 @@ func TestIntelConvert(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, m := range []string{"DA3-BASE", "DA3-SMALL", "moge-2-vitl", "siglip2-large-patch16-256", "YuNet", "RTMDet-m", "RTMO-s",
+	for _, m := range []string{"DA3-SMALL", "DA3MONO-LARGE", "moge-2-vitl", "siglip2-large-patch16-256", "YuNet", "RTMDet-m", "RTMO-s",
 		"EfficientSAM-S", "swift-f0", "basic-pitch", "PP-OCRv6-small"} {
 		if got, err := f.IntelConvertOf(m).String(m, "format"); err != nil || got != "fp16" {
 			t.Errorf("%s: intel.convert.format %q, %v; want fp16", m, got, err)

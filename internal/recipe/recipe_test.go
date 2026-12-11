@@ -49,7 +49,7 @@ func TestLeft(t *testing.T) {
 	// the image generators are not prebuilt (2026-11-29: compiled on every Mac); the chat models
 	// checked on the M1 are
 	for model, want := range map[string]bool{"FLUX.2-klein-4B": false, "flux-3-image-klein": false, "Anima-Turbo": false, "Anima-Aesthetic": false,
-		"MOSS-SoundEffect-v2.0": false, "LFM3-1.7B": true, "LFM3-VL-2B": true, "LFM3-Omni-2B": true, "whisper-large-v3-turbo": false, "DA3-BASE": false, "no-such-model": false} {
+		"MOSS-SoundEffect-v2.0": false, "LFM3-1.7B": true, "LFM3-VL-2B": true, "LFM3-Omni-2B": true, "whisper-large-v3-turbo": false, "DA3-SMALL": false, "no-such-model": false} {
 		if got := f.AppleOf(model).Prebuilt; got != want {
 			t.Errorf("%s: prebuilt %v, want %v", model, got, want)
 		}

@@ -13,12 +13,12 @@ Models that read images (not image generation, see [image-models.md](image-model
 | `ocr` | `ocr` | PP-OCRv6-small (8 GB) | ONNX, `PaddlePaddle/PP-OCRv6_small_rec_onnx` + detector in `with: {detector: ...}` (50 languages, 18708 characters with kana) | Apache-2.0 |
 | `face-detect` | `face-detect` | YuNet (8 GB) | ONNX, `opencv/face_detection_yunet` (2023mar) | MIT |
 | `segment` | `segment` | EfficientSAM-Ti (8 GB), EfficientSAM-S (16 GB) | the authors' ONNX encoder and decoder, `yunyangx/EfficientSAM` | Apache-2.0 |
-| `depth` | `depth` | DA3-SMALL (8 GB), DA3-BASE (16 GB), DA3MONO-LARGE (24 GB); also DA3METRIC-LARGE, moge-2-vits / vitb / vitl | safetensors / `model.pt` checkpoints | Apache-2.0 (DA3), MIT (MoGe-2) |
+| `depth` | `depth` | DA3-SMALL (8 GB), DA3MONO-LARGE (16 GB); also moge-2-vits / vitl | safetensors / `model.pt` checkpoints | Apache-2.0 (DA3), MIT (MoGe-2) |
 | `label`, `embed` | `label` | siglip2-base-patch16-224 (8 GB), siglip2-large-patch16-256 (16 GB) | safetensors checkpoint | Apache-2.0 |
 
 - Every model is fetched by name on first use, pinned by sha256 in [models.yaml](../../models.yaml). `with:` lets one model read a second repository (`chat.Model.With`, hashes under `detector/FILE`).
 - Output: JSON lines (boxes, labels, text, keypoints). `--draw` (face-detect) writes a picture; `--repeat` times it. One picture at a time, no streaming.
-- `depth` writes `NAME.depth.png` (8-bit inverse depth at the input's size); `--raw` float32 (MoGe-2 also points), `--sky` sky mask / confidence (DA3-SMALL/BASE) / mask (MoGe-2), `--normal` (MoGe-2), `--focal` / `--fov` (meters for DA3METRIC; MoGe-2 with `--fov` solves only the z shift), `--export-size`, `--ref` and `--ply` for multi-view exports.
+- `depth` writes `NAME.depth.png` (8-bit inverse depth at the input's size); `--raw` float32 (MoGe-2 also points), `--sky` sky mask / confidence (DA3-SMALL) / mask (MoGe-2), `--normal` (MoGe-2), `--focal` / `--fov` (meters for a DA3METRIC export; MoGe-2 with `--fov` solves only the z shift), `--export-size`, `--ref` and `--ply` for multi-view exports.
 - `label`: zero-shot over candidates in any language (`-l`), else a built-in list of about 440 labels. Each label is an independent sigmoid, not a softmax. `embed --compare` compares pictures and texts.
 
 ## Where each runs
@@ -149,7 +149,7 @@ look is from grey maps side by side.
 | moge-2-vitb | 2.68 s | 3.26 s | 2.10 GiB | 0.42 GiB | 1024 | 3.6 GB | fine edges, background layers apart |
 | moge-2-vitl | 3.41 s | 4.17 s | 2.62 GiB | 0.50 GiB | 1024 | 7.7 GB | finest; cuts the sky out as farthest |
 
-- The `depth` use stays: SMALL from 8 GB, BASE from 16 GB, MONO-LARGE from 24 GB.
+- The `depth` use: SMALL from 8 GB, MONO-LARGE from 16 GB. DA3-BASE, DA3METRIC-LARGE and moge-2-vitb left the definitions on 2026-12-11 (BASE is little better than SMALL and MONO-LARGE fits 16 GB; MoGe-2 gives meters without the focal length; vitb takes about the time of vits and vitl on AMD). The table is the record from before. Their HF repositories and NAS exports stay; the code (`iron_da3.py`, `internal/vision/depth`'s metric DPT) is unchanged.
 - Nearness (the inverse of depth) leaves everything behind a close object near 0; `samples/parallax`
   spreads it with log(1 + k·n) / log(1 + k), k = 30 by default, and lays over it a curve made
   from each picture's own depth (histogram equalization, at most 4 times as steep, mixed 3:1 with
@@ -205,7 +205,7 @@ look is from grey maps side by side.
 - Core AI CPU `reduce_mean` overflow.
 - RTMDet-tiny and m checked against ONNX Runtime only through s; RTMO-m / l; PP-OCRv6 medium; 180°-rotated lines (no PP-LCNet orientation classifier); vertical text; layout analysis (PP-StructureV3).
 - `ExpSigmoid` for RTMO and YuNet (likely better: RTMO is a SiLU CSPNeXt).
-- DA3METRIC-LARGE and DA3-BASE not run on Apple's Neural Engine against the official module; MoGe-2 ViT-B / L not compared on Apple. Multi-view DA3 is AMD only; ray pose head (`use_ray_pose`) and given cameras (`cam_enc`) unsupported.
+- MoGe-2 ViT-L not compared on Apple against the official module. Multi-view DA3 is AMD only; ray pose head (`use_ray_pose`) and given cameras (`cam_enc`) unsupported.
 - MoGe-2's heads are heavy on AMD (16× resolution, three heads each over the same neck output).
 - SigLIP 2: so400m (72-dim heads do not fit IRON's 64-multiple MHA), NaFlex, SafeSearch-like thresholds, images in `/v1/embeddings`, dense patch features.
 
