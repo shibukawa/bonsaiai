@@ -38,7 +38,7 @@ func TestParseJobs(t *testing.T) {
 	// which models are prebuilt is the recipe's (apple.prebuilt: the image generators stopped on
 	// 2026-11-29), not written here; some of these are, so that --prebuilt is tried
 	models := []string{"FLUX.2-klein-4B", "flux-3-image-klein", "Anima-Turbo", "Anima-Aesthetic",
-		"LFM3-1.7B", "plamo-3-translate-0.8b", "whisper-large-v3-turbo", "MOSS-SoundEffect-v2.0", "DA3-BASE"}
+		"LFM3-1.7B", "plamo-3-translate-0.8b", "whisper-large-v3-turbo", "MOSS-SoundEffect-v2.0", "DA3-SMALL"}
 	if !slices.ContainsFunc(models, func(m string) bool { return recipes.AppleOf(m).Prebuilt }) {
 		t.Fatal("none of the models is prebuilt by its recipe: --prebuilt is not tried")
 	}

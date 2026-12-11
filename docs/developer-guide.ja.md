@@ -720,19 +720,16 @@ artist.Release(rt)                        // 画像のモデルを下ろして�
 - **YuNet は実写の顔のモデル**です。アニメの絵の顔は見つけません (Anima で作った人物の絵で 0 件でした)
 - **どこで動くか**: 深度は NPU。YuNet は、AMD の NPU の機械では定義 (models.yaml の `device`) が CPU に置きます (小さなグラフで、CPU のほうが 1 枚の時間も電力も 10 分の 1)。CPU では ONNX Runtime が要ります (`BONSAIAI_ONNXRUNTIME` にライブラリの場所)。`FaceDetector.Device()` が `npu` か `cpu` を返します
 - Apple の Neural Engine と Intel の NPU では、深度のプログラムは絵の形ごとに、その形の絵が初めて来たときに変換します (数秒。最初の読み込みでコンパイル)
-- **深度のモデルの選び方**: `vision.Depth("depth")` は機械のメモリで選びます (8 GB から DA3-SMALL、16 GB から DA3-BASE、24 GB から DA3MONO-LARGE)。名前で決めることもできます (`vision.Depth("moge-2-vitl")`)。AMD の NPU (Ryzen AI 9 365) で 3 枚の絵 (1024×672 が 1 枚、1024×1024 が 2 枚) にかけた値です
+- **深度のモデルの選び方**: `vision.Depth("depth")` は機械のメモリで選びます (8 GB から DA3-SMALL、16 GB から DA3MONO-LARGE)。名前で決めることもできます (`vision.Depth("moge-2-vitl")`)。AMD の NPU (Ryzen AI 9 365) で 3 枚の絵 (1024×672 が 1 枚、1024×1024 が 2 枚) にかけた値です
 
   | モデル | 1 枚 (2 枚目から) | 最初の 1 枚 | NPU のメモリ | 深度の大きさ | 輪郭と層 |
   |---|---|---|---|---|---|
   | DA3-SMALL | 0.31 秒 | 0.57 秒 | 0.48 GiB | 504 | 輪郭がぼやけ、細い枝や髪は消える。層の順は合う |
-  | DA3-BASE | 0.43 秒 | 0.86 秒 | 0.74 GiB | 504 | SMALL より少しはっきり |
   | DA3MONO-LARGE | 0.85 秒 | 1.63 秒 | 1.36 GiB | 504 | 輪郭がはっきり (髪の束、枝)。背景の層 (花畑、庭) も分かれる |
-  | DA3METRIC-LARGE | 0.85 秒 | 1.50 秒 | 1.36 GiB | 504 | MONO と同じくらい。空や花の中に細かい粒が出る絵がある |
   | moge-2-vits | 2.52 秒 | 3.15 秒 | 1.94 GiB | 1024 | 輪郭は細かいが、背景の層の差が小さい |
-  | moge-2-vitb | 2.68 秒 | 3.26 秒 | 2.10 GiB | 1024 | 輪郭が細かく、背景の層も分かれる |
   | moge-2-vitl | 3.41 秒 | 4.17 秒 | 2.62 GiB | 1024 | 一番細かい。空は「一番遠い」に切り分ける |
 
-  ほかにプロセスのメモリが 0.2 GiB (MoGe-2 は 0.4〜0.5 GiB)。Depth Anything 3 の深度は長辺 504 画素、MoGe-2 は 1024 画素です。1 枚の絵に 1 回だけ推定するなら DA3MONO-LARGE (止まった絵の視差には十分) か、輪郭を細かく取りたいとき moge-2-vitb / vitl。映像に続けてかけるなら DA3-SMALL (1 秒に 3 枚) です。MoGe-2 はメートルの深度も返します (`DepthMap.Metric`)
+  ほかにプロセスのメモリが 0.2 GiB (MoGe-2 は 0.4〜0.5 GiB)。Depth Anything 3 の深度は長辺 504 画素、MoGe-2 は 1024 画素です。1 枚の絵に 1 回だけ推定するなら DA3MONO-LARGE (止まった絵の視差には十分) か、輪郭を細かく取りたいとき moge-2-vitl。映像に続けてかけるなら DA3-SMALL (1 秒に 3 枚) です。MoGe-2 はメートルの深度も返します (`DepthMap.Metric`)
 - まだない: 物体、姿勢、切り抜き、OCR、ラベル
 
 ### 7.4 `ai/imagegen`
