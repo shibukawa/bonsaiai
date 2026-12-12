@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -40,7 +41,13 @@ type Category struct {
 type CategoryPick struct {
 	Machine int
 	Model   string // its name in Catalog
+	// On are the NPU vendors (Vendors) the pick is for: a machine of another vendor's NPU skips
+	// it (the model has nothing for that NPU yet); none, every vendor.
+	On []string
 }
+
+// For reports whether the pick is for a machine whose NPU is vendor's (HereVendor).
+func (p CategoryPick) For(vendor string) bool { return len(p.On) == 0 || slices.Contains(p.On, vendor) }
 
 // MemoryTag reads a tag of memory, N g or N gb (8g, 16GB): the model a machine of N GB gets.
 func MemoryTag(tag string) (int, bool) {

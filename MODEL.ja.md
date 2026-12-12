@@ -39,6 +39,11 @@ bonsaiai-chat と bonsaiai-agent は、この表から自分でモデルを選�
 <td colspan="2"><b>Gemma 4 E4B</b> (AMD 4.3 GB、Apple 4.0 GB)<br><i>Apple (16 GB から) と AMD (16 GB から。48 GB 未満は専門家のビットを減らして) では名前で動く: Qwen4-35B-A3B (MoE、<code>-m Qwen4-35B-A3B</code>。Ryzen AI 9 365 で 16 GB の 2 ビットは 5.5、全部の専門家 (48 GB から) で 12.7 トークン/秒。Mac は M1 16 GB で 9.8〜10.7 トークン/秒。用途からは選ばれない)</i></td>
 </tr>
 <tr>
+<th>コーディングエージェント<br><sub>bonsaiai-agent (既定、<code>-m agent</code>)</sub></th>
+<td><b>LFM3-1.7B</b> (Apple 1.7 GB、AMD 2.2 GB)</td>
+<td colspan="5"><b>FrogNano-4B</b> (Apple と AMD。M2 で 6.1 GB、M1 で約 4.6 GB)<br>agentbench: Exercism の 130 問中 121 問 (Python の polyglot 5/5、Go は 0/5)、M2 で 21.6〜25.9 トークン/秒<br>Qualcomm は <b>Gemma 4 E2B</b>、Intel は LFM3-1.7B</td>
+</tr>
+<tr>
 <th>画像を読む<br><sub>bonsaiai-chat <code>-m vision</code> (<code>image_url</code>、<code>/image</code>)</sub></th>
 <td><b>LFM3-VL-2B</b> (2.6〜2.7 GB)</td>
 <td colspan="5"><b>Gemma 4 E2B 画像と音声つき</b> (3.4 GB)<br><b>LFM3-VL-2B</b> (2.6〜2.7 GB)</td>

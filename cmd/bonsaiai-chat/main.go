@@ -104,7 +104,8 @@ func main() {
 		},
 		kong.BindTo(ctx, (*context.Context)(nil)),
 		kong.Bind(ai.NewApp("bonsaiai-chat")),
-		kong.Bind(stop))
+		kong.Bind(stop),
+		kong.Bind(chatcli.Required))
 	chatcli.Yes = c.YesDownload
 	console.MeasureEnergy(console.Log(os.Stderr)) // BONSAIAI_ENERGY: the idle power, then each phase's energy in the last lines
 	console.RecordRun()                           // for bonsaiai issue: the arguments, the log and how it ended

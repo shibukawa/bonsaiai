@@ -17,7 +17,7 @@ import (
 
 // serverFlags are the models a server runs and how they answer (serve, opencode).
 type serverFlags struct {
-	Model string `short:"m" default:"LFM3-1.7B" placeholder:"NAME,..." help:"The models to serve, comma separated: names of bonsaiai-agent models, uses or families (translate, plamo3translate:2b), Hugging Face repositories OWNER/NAME, or an export's directory (AMD: one chat model). A request goes to the model it names."`
+	Model string `short:"m" default:"agent" placeholder:"NAME,..." help:"The models to serve, comma separated: names of bonsaiai-agent models, uses or families (agent, the default: the coding model models.yaml recommends for the machine; translate, plamo3translate:2b), Hugging Face repositories OWNER/NAME, or an export's directory (AMD: one chat model). A request goes to the model it names."`
 	Dump  string `type:"path" placeholder:"DIR" help:"Write each chat request, its prompt and the generated text to this directory."`
 	chatcli.LoadFlags
 	chatcli.ConvertFlags
