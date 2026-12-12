@@ -57,10 +57,12 @@ type Request struct {
 	Total int `json:"total,omitempty"`
 }
 
-// WorkersEnv is how many helpers Run compiles with at once on Windows on Arm (default: up to 3,
-// half the processors): QAIRT's compiler keeps about two processors busy a program under the
-// emulation, so the programs of a model are shared between helpers (a Snapdragon X2 Plus of 6
-// processors and 32 GB: MoGe-2 vitb's 18 programs took 103 minutes one after another).
+// WorkersEnv is how many helpers Run compiles with at once on Windows on Arm (default: 2, or 1
+// on a machine of 2 processors): QAIRT's compiler keeps about two processors busy a program under
+// the emulation, so the programs of a model are shared between helpers (a Snapdragon X2 Plus of
+// 6 processors and 32 GB: MoGe-2 vitb's 18 programs took 103 minutes one after another). Three
+// at once ran out of memory there ("bad allocation" in the graph's prepare) on Ming-Image's DiT
+// over 8192 rows and on MoGe-2 vitl's ViT for v73; two compiled both.
 const WorkersEnv = "BONSAIAI_QNN_COMPILERS"
 
 // CompilerEnv names an x86-64 helper (qnnc) to compile with on Windows on Arm, in place of the one
@@ -132,10 +134,10 @@ func Run(ctx context.Context, req Request, toolDir string, log io.Writer) error 
 	return first
 }
 
-// workers is how many helpers compile n jobs at once: WorkersEnv, else up to 3 and half the
-// processors; never more than the jobs.
+// workers is how many helpers compile n jobs at once: WorkersEnv, else 2 (1 on a machine of 2
+// processors); never more than the jobs.
 func workers(n int) int {
-	w := min(3, max(1, runtime.NumCPU()/2))
+	w := min(2, max(1, runtime.NumCPU()/2))
 	if v, err := strconv.Atoi(strings.TrimSpace(os.Getenv(WorkersEnv))); err == nil && v > 0 {
 		w = v
 	}

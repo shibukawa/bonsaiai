@@ -24,8 +24,14 @@ func TestQNNPackPlace(t *testing.T) {
 	if m.Targets[cache.QNNTarget+"-v81"] != 0 {
 		t.Fatal("the model's targets were changed")
 	}
-	if dir := k.Dir("MODELDIR", "v81"); dir != filepath.Join("MODELDIR", "qnn-v81", "music") {
+	if dir := k.Dir("MODELDIR", "v81"); dir != filepath.Join("MODELDIR", "qnn-v81", "M", "music") {
 		t.Fatalf("folder %s", dir)
+	}
+	// two models of one directory (Anima-Turbo and Anima-Aesthetic) keep their packages apart
+	other := k
+	other.Model.Name = "N"
+	if other.Dir("MODELDIR", "v81") == k.Dir("MODELDIR", "v81") {
+		t.Fatal("two models' packages in one folder")
 	}
 	for name, other := range map[string]func() (place, bool){
 		"another architecture": func() (place, bool) { q, _, ok := k.place("v73"); return q, ok },

@@ -59,9 +59,11 @@ type QNNPackInfo struct {
 // (WithQNNPackage: bonsaiai-dev models package MODEL/qnn-ARCH), false for a run's prepare.
 func PackingQNN(ctx context.Context) (string, bool) { return packingQNN(ctx) }
 
-// Dir is where the package compiled for arch is kept here, under the model's directory dir.
+// Dir is where the package compiled for arch is kept here, under the model's directory dir, by
+// the model's name: models of one repository share their directory (Anima-Turbo and
+// Anima-Aesthetic: models/Anima), and each one's package would take the other's place.
 func (k QNNPack) Dir(dir, arch string) string {
-	return filepath.Join(dir, cache.QNNTarget+"-"+arch, k.Export)
+	return filepath.Join(dir, cache.QNNTarget+"-"+arch, k.Model.Name, k.Export)
 }
 
 // place is the package's place for arch. Its key is the model's files as models.yaml names them

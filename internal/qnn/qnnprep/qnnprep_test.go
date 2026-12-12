@@ -124,7 +124,7 @@ func TestWorkers(t *testing.T) {
 	if w := workers(1); w != 1 {
 		t.Errorf("one job: %d helpers", w)
 	}
-	if w := workers(100); w < 1 || w > 3 {
+	if w := workers(100); w < 1 || w > 2 {
 		t.Errorf("%d helpers by default", w)
 	}
 	t.Setenv(WorkersEnv, "5")
@@ -135,7 +135,7 @@ func TestWorkers(t *testing.T) {
 		t.Errorf("two jobs: %d helpers", w)
 	}
 	t.Setenv(WorkersEnv, "x")
-	if w := workers(100); w < 1 || w > 3 {
+	if w := workers(100); w < 1 || w > 2 {
 		t.Errorf("a value that is no number: %d helpers", w)
 	}
 }
