@@ -14,17 +14,22 @@ package qnnprep
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
+	"strconv"
 	"strings"
+	"sync"
 )
 
 // Job is a program to compile (Program, an .mlpackage) and the context to write (Out, NAME.qnn,
@@ -32,6 +37,9 @@ import (
 type Job struct {
 	Program string `json:"program"`
 	Out     string `json:"out"`
+	// N is the job's number among those of the run it is of (from 1; 0: its place in Jobs), for
+	// the progress of a helper given some of them (Request.Total).
+	N int `json:"n,omitempty"`
 }
 
 // Request is what to compile and how: Lib is QAIRT's x86-64 QnnHtp.dll (HtpPrepare.dll beside
@@ -45,7 +53,17 @@ type Request struct {
 	VTCM int    `json:"vtcm,omitempty"`
 	Opt  int    `json:"opt,omitempty"`
 	Jobs []Job  `json:"jobs"`
+	// Total is how many jobs the run has when Jobs are some of them (0: len(Jobs)).
+	Total int `json:"total,omitempty"`
 }
+
+// WorkersEnv is how many helpers Run compiles with at once on Windows on Arm (default: 2, or 1
+// on a machine of 2 processors): QAIRT's compiler keeps about two processors busy a program under
+// the emulation, so the programs of a model are shared between helpers (a Snapdragon X2 Plus of
+// 6 processors and 32 GB: MoGe-2 vitb's 18 programs took 103 minutes one after another). Three
+// at once ran out of memory there ("bad allocation" in the graph's prepare) on Ming-Image's DiT
+// over 8192 rows and on MoGe-2 vitl's ViT for v73; two compiled both.
+const WorkersEnv = "BONSAIAI_QNN_COMPILERS"
 
 // CompilerEnv names an x86-64 helper (qnnc) to compile with on Windows on Arm, in place of the one
 // built from the checkout.
@@ -73,20 +91,124 @@ func Run(ctx context.Context, req Request, toolDir string, log io.Writer) error 
 	if err != nil {
 		return err
 	}
-	raw, err := json.Marshal(req)
-	if err != nil {
-		return err
+	// the jobs shared between helpers that compile at once, each its share one after another
+	shares := share(req.Jobs, workers(len(req.Jobs)), programBytes)
+	if len(shares) > 1 {
+		fmt.Fprintf(log, "compiling with %d helpers at once (%s)\n", len(shares), WorkersEnv)
 	}
-	cmd := exec.CommandContext(ctx, exe)
-	cmd.Stdin = bytes.NewReader(raw)
-	out := quiet(log)
-	cmd.Stdout, cmd.Stderr = out, out
-	err = cmd.Run()
-	out.Flush()
-	if err != nil {
-		return fmt.Errorf("qnnprep: %s: %w", filepath.Base(exe), err)
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var (
+		mu    sync.Mutex
+		wg    sync.WaitGroup
+		first error
+	)
+	locked := &lockedWriter{w: log}
+	for _, jobs := range shares {
+		r := req
+		r.Jobs, r.Total = jobs, len(req.Jobs)
+		raw, err := json.Marshal(r)
+		if err != nil {
+			return err
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			cmd := exec.CommandContext(ctx, exe)
+			cmd.Stdin = bytes.NewReader(raw)
+			out := quiet(locked)
+			cmd.Stdout, cmd.Stderr = out, out
+			err := cmd.Run()
+			out.Flush()
+			if err != nil {
+				mu.Lock()
+				if first == nil {
+					first = fmt.Errorf("qnnprep: %s: %w", filepath.Base(exe), err)
+					cancel() // the others' work is of no use
+				}
+				mu.Unlock()
+			}
+		}()
 	}
-	return nil
+	wg.Wait()
+	return first
+}
+
+// workers is how many helpers compile n jobs at once: WorkersEnv, else 2 (1 on a machine of 2
+// processors); never more than the jobs.
+func workers(n int) int {
+	w := min(2, max(1, runtime.NumCPU()/2))
+	if v, err := strconv.Atoi(strings.TrimSpace(os.Getenv(WorkersEnv))); err == nil && v > 0 {
+		w = v
+	}
+	return max(1, min(w, n))
+}
+
+// programBytes is the size of a program (a Core ML package's files), what its compile takes with.
+func programBytes(program string) int64 {
+	var n int64
+	filepath.WalkDir(program, func(_ string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			if fi, err := d.Info(); err == nil {
+				n += fi.Size()
+			}
+		}
+		return nil
+	})
+	return n
+}
+
+// share shares jobs between n helpers, each job numbered by its place (Job.N): the largest
+// programs first, each to the helper with the least so far, a helper's jobs in the run's order.
+func share(jobs []Job, n int, size func(program string) int64) [][]Job {
+	numbered := make([]Job, len(jobs))
+	sizes := make([]int64, len(jobs))
+	order := make([]int, len(jobs))
+	for i, j := range jobs {
+		j.N = i + 1
+		numbered[i], sizes[i], order[i] = j, size(j.Program), i
+	}
+	n = max(1, min(n, len(jobs)))
+	if n == 1 {
+		return [][]Job{numbered}
+	}
+	slices.SortStableFunc(order, func(a, b int) int { return cmp.Compare(sizes[b], sizes[a]) })
+	picked := make([][]int, n)
+	load := make([]int64, n)
+	for _, i := range order {
+		least := 0
+		for w := range load {
+			if load[w] < load[least] {
+				least = w
+			}
+		}
+		picked[least] = append(picked[least], i)
+		load[least] += max(sizes[i], 1)
+	}
+	var out [][]Job
+	for _, is := range picked {
+		slices.Sort(is)
+		var js []Job
+		for _, i := range is {
+			js = append(js, numbered[i])
+		}
+		if len(js) > 0 {
+			out = append(out, js)
+		}
+	}
+	return out
+}
+
+// lockedWriter writes one helper's line at a time.
+type lockedWriter struct {
+	mu sync.Mutex
+	w  io.Writer
+}
+
+func (l *lockedWriter) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.Write(p)
 }
 
 // helper is the x86-64 helper to run: CompilerEnv's, else built from the checkout.

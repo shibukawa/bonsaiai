@@ -68,10 +68,32 @@ func prepareMusic(e airole.PrepareEnv) (f airole.Files, err error) {
 			bundle = iron
 		}
 	}
-	p, err := music.Prepare(e.Ctx, music.Setup{Name: e.Model.Name, Dir: e.Dir, Repo: e.Model.Source(), Format: e.Model.Settings["format"],
-		Backend: backend, Log: e.Log, Text: true, AudioStyle: true, Encoder: true, Bundle: bundle})
+	s := music.Setup{Name: e.Model.Name, Dir: e.Dir, Repo: e.Model.Source(), Format: e.Model.Settings["format"],
+		Backend: backend, Log: e.Log, Text: true, AudioStyle: true, Encoder: true, Bundle: bundle}
+	arch, packing := "", false
+	if backend == llm.BackendQNN {
+		// the Hexagon NPU: the package compiled for this machine's HTP, here or in a source, which
+		// holds the programs' contexts and what the host reads: no file of the repository
+		// downloaded, nothing converted nor compiled (music.TakeQNN). Without one, as before
+		if arch, packing = chat.PackingQNN(e.Ctx); !packing {
+			if p, ok := music.TakeQNN(chat.WithModel(e.Ctx, e.Base), e.Base, s); ok {
+				for name, path := range musicPaths(&p) {
+					f.Set(name, *path)
+				}
+				return f, nil
+			}
+		}
+	}
+	p, err := music.Prepare(e.Ctx, s)
 	if err != nil {
 		return f, err
+	}
+	if packing {
+		// bonsaiai-dev models package MODEL/qnn-ARCH: the programs made, compiled offline for
+		// the HTP and put in the sources as one package
+		if _, err := music.PackQNN(chat.WithModel(e.Ctx, e.Base), e.Base, s, p, arch); err != nil {
+			return f, err
+		}
 	}
 	p.IronDecoder = iron
 	for name, path := range musicPaths(&p) {

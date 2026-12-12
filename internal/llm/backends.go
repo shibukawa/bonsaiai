@@ -40,6 +40,12 @@ type GraphNPU struct {
 	CheckFormats func(Options) error
 	// Target is its size limit of a part (Targets).
 	Target Target
+	// Parts says its programs are folders that hold the part files of what a run reads besides
+	// the program (HoldsParts): the Hexagon NPU's are Core ML packages, which the sources hold
+	// as the CPU's (cache.CoreMLTarget), so a machine with one takes them and reads no ONNX
+	// file. Without it a Snapdragon downloaded the ONNX files of YuNet, EfficientSAM, PP-OCR
+	// and Supertonic beside the packages that held their parts (2026-12-10).
+	Parts bool
 	// ConvertRouted, when not nil, converts a mixture of experts model (Routed) for it, in place
 	// of ConvertTiers, which takes one for Core AI alone; as ConvertTiers, it returns the path
 	// that loads the whole.
@@ -61,7 +67,7 @@ var graphNPUs = []struct {
 	// The attention from chunks of 512 (each call copied its chunk's keys and values in, as client
 	// buffers, at first: LFM3-1.7B answering 120 tokens took 11.1 tokens a second over 8192 alone,
 	// 14.5 from 1024, 15.3 from 512 and from 256)
-	{BackendQNN, GraphNPU{Format: "fp16", ShortestChunk: 512, SmallerForm: paged.Single, CheckFormats: checkQNNFormats,
+	{BackendQNN, GraphNPU{Format: "fp16", ShortestChunk: 512, SmallerForm: paged.Single, CheckFormats: checkQNNFormats, Parts: true,
 		Target: Target{Name: "qnn", Backend: BackendQNN, MaxBytes: 2 << 30, Note: "assumed: the Hexagon NPU Runtime Driver compiles and runs one graph of LFM3-1.7B's 3.4 GB of fp16 weights (1m38s on a Snapdragon X2 Plus) and of its 1.8 GB in int8; a part a call costs a call's fixed time (0.3 to 2 ms by the power vote)"}}},
 }
 

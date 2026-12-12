@@ -71,3 +71,71 @@ func TestRun(t *testing.T) {
 		t.Error("the contexts for v81 and v73 are the same")
 	}
 }
+
+// A run's jobs are shared between the helpers that compile at once: every job once, numbered by
+// its place, the largest programs apart, each helper's in the run's order.
+func TestShare(t *testing.T) {
+	sizes := map[string]int64{"a": 10, "b": 900, "c": 10, "d": 800, "e": 10, "f": 700, "g": 10}
+	var jobs []Job
+	for _, n := range []string{"a", "b", "c", "d", "e", "f", "g"} {
+		jobs = append(jobs, Job{Program: n, Out: n + ".qnn"})
+	}
+	size := func(p string) int64 { return sizes[p] }
+	got := share(jobs, 3, size)
+	if len(got) != 3 {
+		t.Fatalf("%d helpers: %v", len(got), got)
+	}
+	seen := map[string]int{}
+	for _, js := range got {
+		big, last := 0, 0
+		for _, j := range js {
+			seen[j.Program] = j.N
+			if sizes[j.Program] > 100 {
+				big++
+			}
+			if j.N <= last {
+				t.Errorf("a helper's jobs out of order: %v", js)
+			}
+			last = j.N
+		}
+		if big != 1 {
+			t.Errorf("a helper with %d of the three large programs: %v", big, js)
+		}
+	}
+	for i, j := range jobs {
+		if seen[j.Program] != i+1 {
+			t.Errorf("%s is job %d, want %d", j.Program, seen[j.Program], i+1)
+		}
+	}
+	// one helper, and more helpers than jobs
+	if one := share(jobs, 1, size); len(one) != 1 || len(one[0]) != len(jobs) || one[0][6].N != 7 {
+		t.Errorf("one helper: %v", one)
+	}
+	if many := share(jobs[:2], 5, size); len(many) != 2 {
+		t.Errorf("two jobs between five helpers: %v", many)
+	}
+	if none := share(nil, 3, size); len(none) != 1 || len(none[0]) != 0 {
+		t.Errorf("no jobs: %v", none)
+	}
+}
+
+func TestWorkers(t *testing.T) {
+	t.Setenv(WorkersEnv, "")
+	if w := workers(1); w != 1 {
+		t.Errorf("one job: %d helpers", w)
+	}
+	if w := workers(100); w < 1 || w > 2 {
+		t.Errorf("%d helpers by default", w)
+	}
+	t.Setenv(WorkersEnv, "5")
+	if w := workers(100); w != 5 {
+		t.Errorf("%s=5: %d helpers", WorkersEnv, w)
+	}
+	if w := workers(2); w != 2 {
+		t.Errorf("two jobs: %d helpers", w)
+	}
+	t.Setenv(WorkersEnv, "x")
+	if w := workers(100); w < 1 || w > 2 {
+		t.Errorf("a value that is no number: %d helpers", w)
+	}
+}

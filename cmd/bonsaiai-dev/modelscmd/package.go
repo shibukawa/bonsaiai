@@ -188,8 +188,8 @@ func parseJobs(sel []string, prebuilt bool) ([]job, error) {
 			}
 			ts = []string{cache.CoreAITarget}
 		case target == cache.QNNTarget || strings.HasPrefix(target, cache.QNNTarget+"-"):
-			// a chat model compiled offline for an architecture of the Hexagon NPU's HTP, or for
-			// every one the recipes compile for (internal/chat, qnnprebuilt.go)
+			// a model compiled offline for an architecture of the Hexagon NPU's HTP, or for
+			// every one the recipes compile for (qnnPackaged)
 			var err error
 			if ts, err = qnnTargets(m, target); err != nil {
 				return nil, fmt.Errorf("%s: %w", s, err)
@@ -223,9 +223,9 @@ func parseJobs(sel []string, prebuilt bool) ([]job, error) {
 			if err != nil {
 				return nil, err
 			}
-			// a chat model's packages for every HTP, when its recipe gives them a version (on
+			// a model's packages for every HTP, when its recipe gives them a version (on
 			// Windows, which runs QAIRT's compiler)
-			if m.Targets[cache.QNNTarget] > 0 && m.Kind == chat.KindChat {
+			if m.Targets[cache.QNNTarget] > 0 && qnnPackaged(m) {
 				if err := canCompileQNN(); err != nil {
 					fmt.Fprintf(os.Stderr, "%s: its packages for the Hexagon NPU (%s/%s): %v: skipped here\n", m.Name, m.Name, cache.QNNTarget, err)
 				} else if qts, err := qnnTargets(m, cache.QNNTarget); err == nil {
@@ -343,7 +343,7 @@ func prepare(ctx context.Context, jobs []job, memory []int, chips []string, miss
 		if p := prep.For(j.model, j.target); p != nil {
 			name, makeReady = p.Name, p.Prepare
 		} else if r := airole.For(j.model); r != nil {
-			name, makeReady = r.Name, r.Prepare
+			name, makeReady = r.Name, r.Make
 		} else {
 			return out, fmt.Errorf("%s: bonsaiai-dev models package does not make %s models yet (run its command once on %s)", j.model.Name, j.model.Kind, j.target)
 		}
@@ -399,8 +399,8 @@ func prepare(ctx context.Context, jobs []job, memory []int, chips []string, miss
 // qnnTargets are the targets of model m's packages for the Hexagon NPU target asks for: qnn-ARCH,
 // or qnn for every architecture model-recipes.yaml compiles for (qualcomm.prebuild).
 func qnnTargets(m chat.Model, target string) ([]string, error) {
-	if m.Kind != chat.KindChat {
-		return nil, fmt.Errorf("only chat models are compiled for the Hexagon NPU (%s)", target)
+	if !qnnPackaged(m) {
+		return nil, fmt.Errorf("%s has no package for the Hexagon NPU (%s): its recipe gives them no version (model-recipes.yaml models.%s.qualcomm.version)", m.Name, target, m.Name)
 	}
 	if err := canCompileQNN(); err != nil {
 		return nil, err
@@ -422,6 +422,12 @@ func qnnTargets(m chat.Model, target string) ([]string, error) {
 	}
 	return []string{target}, nil
 }
+
+// qnnPackaged reports whether model m goes in the sources as packages compiled for an HTP: a
+// chat model (internal/chat qnnprebuilt.go), and any other whose recipe gives its packages a
+// version (the music models': internal/music qnn.go; the others', what their role's prepare
+// made: internal/chat qnnfiles.go).
+func qnnPackaged(m chat.Model) bool { return m.Kind == chat.KindChat || m.Targets[cache.QNNTarget] > 0 }
 
 // canCompileQNN is why QAIRT's compiler does not run here: it is Windows' (x86-64, or on Arm
 // under its emulation, internal/qnn/qnnprep).

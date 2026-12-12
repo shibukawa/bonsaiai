@@ -21,7 +21,7 @@ import (
 // then its only part. The parts' paths are returned relative to the working directory, and the
 // experts' checkpoint is this machine's (localCheckpoint).
 func ReadManifest(path string) (*Manifest, error) {
-	m, err := readManifest(path)
+	m, err := readManifest(CompiledProgram(path))
 	if err != nil {
 		return nil, err
 	}
@@ -29,6 +29,25 @@ func ReadManifest(path string) (*Manifest, error) {
 		e.Host.Checkpoint = localCheckpoint(e.Host.Checkpoint)
 	}
 	return m, nil
+}
+
+// CompiledProgram is what stands for the program at path where it was compiled ahead: in a
+// package compiled for Qualcomm's Hexagon NPU (internal/chat qnnpack.go) an export's folder is
+// kept as it is laid out, each Core ML package NAME.mlpackage replaced by the manifest
+// NAME.parts.json of its compiled context, so that a loader that builds the program's name finds
+// it. path itself when it is there, or is no Core ML package, or has no such manifest beside it.
+func CompiledProgram(path string) string {
+	if filepath.Ext(path) != ".mlpackage" {
+		return path
+	}
+	if _, err := os.Stat(path); err == nil {
+		return path
+	}
+	man := strings.TrimSuffix(path, ".mlpackage") + ".parts.json"
+	if _, err := os.Stat(man); err != nil {
+		return path
+	}
+	return man
 }
 
 // SplitFunction splits a program's path PATH.aimodel#NAME (a function of a Core AI program with
@@ -52,6 +71,11 @@ func ReadMeta(m *Manifest) (map[string]string, error) {
 		return nil, errors.New("llm: no parts")
 	}
 	path, _ := SplitFunction(parts[0].Path)
+	if strings.EqualFold(filepath.Ext(path), ".qnn") {
+		// a context compiled for Qualcomm's Hexagon NPU holds none: its manifest carries the
+		// program's (a program without any has none there either)
+		return map[string]string{}, nil
+	}
 	if strings.EqualFold(filepath.Ext(path), ".xml") {
 		raw, err := os.ReadFile(path)
 		if err != nil {
