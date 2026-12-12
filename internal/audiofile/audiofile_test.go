@@ -56,7 +56,8 @@ func TestFormat(t *testing.T) {
 	}
 }
 
-// MP3 written is read back as the same tone, at the rate asked.
+// MP3 written is read back as the clip it was written from: its tone, its rate, its channels and
+// the number of its samples (the Info frame written says what the encoder added).
 func TestMP3(t *testing.T) {
 	var buf bytes.Buffer
 	if err := WriteMP3(&buf, sine(440, 44100), 44100); err != nil {
@@ -65,23 +66,77 @@ func TestMP3(t *testing.T) {
 	if Format(buf.Bytes()) != MP3 {
 		t.Fatalf("written %q", buf.Bytes()[:4])
 	}
+	// a mono clip is written as mono frames (the header's channel mode 3), at 64 kbit/s
+	if mode := buf.Bytes()[3] >> 6; mode != 3 {
+		t.Errorf("a mono clip's channel mode %d", mode)
+	}
+	if n := buf.Len(); n < 7000 || n > 9500 {
+		t.Errorf("%d bytes for a second of mono", n)
+	}
+	a, err := Decode(buf.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Channels != 1 || a.Rate != 44100 || len(a.Samples) != 44100 {
+		t.Errorf("read back %d samples in %d channels at %d Hz, of 44100 in 1 at 44100", len(a.Samples), a.Channels, a.Rate)
+	}
 	x, err := Read(buf.Bytes(), 16000)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n := len(x); n < 15000 || n > 18000 {
+	if n := len(x); n < 15990 || n > 16010 {
 		t.Errorf("%d samples for a second at 16 kHz", n)
 	}
 	if f := tone(x, 16000); f != 440 {
 		t.Errorf("tone %g", f)
 	}
-	// a rate MP3 does not take is resampled
-	buf.Reset()
-	if err := WriteMP3(&buf, sine(880, 44000), 44000); err != nil {
-		t.Fatal(err)
+	// every rate MP3 takes is kept (12 kHz and below are MPEG 2.5's); another is resampled to 24 kHz
+	for _, rate := range []int{48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 44000} {
+		want := rate
+		if rate == 44000 {
+			want = 24000
+		}
+		buf.Reset()
+		if err := WriteMP3(&buf, sine(880, rate), rate); err != nil {
+			t.Errorf("%d: %v", rate, err)
+			continue
+		}
+		a, err := Decode(buf.Bytes())
+		if err != nil || a.Rate != want || a.Channels != 1 || len(a.Samples) != want {
+			t.Errorf("%d: read back %d samples in %d channels at %d Hz, %v", rate, len(a.Samples), a.Channels, a.Rate, err)
+			continue
+		}
+		if f := tone(a.Samples, a.Rate); f != 880 {
+			t.Errorf("%d: tone %g", rate, f)
+		}
 	}
-	if x, err := Read(buf.Bytes(), 16000); err != nil || tone(x, 16000) != 880 {
-		t.Errorf("44000: %v", err)
+	// a stereo clip keeps its two channels, at 8 kHz too (64 kbit/s in all there)
+	for _, rate := range []int{48000, 8000} {
+		l, r := sine(440, rate), sine(880, rate)
+		st := make([]float32, 2*len(l))
+		for i := range l {
+			st[2*i], st[2*i+1] = l[i], r[i]
+		}
+		buf.Reset()
+		if err := Write(&buf, MP3, Audio{Samples: st, Rate: rate, Channels: 2}); err != nil {
+			t.Fatal(err)
+		}
+		if mode := buf.Bytes()[3] >> 6; mode == 3 {
+			t.Errorf("%d: a stereo clip written as mono", rate)
+		}
+		a, err := Decode(buf.Bytes())
+		if err != nil || a.Channels != 2 || a.Rate != rate || len(a.Samples) != 2*rate {
+			t.Fatalf("%d: stereo read back as %d samples in %d channels at %d Hz, %v", rate, len(a.Samples), a.Channels, a.Rate, err)
+		}
+		chs := Channels(a)
+		if fl, fr := tone(chs[0], rate), tone(chs[1], rate); fl != 440 || fr != 880 {
+			t.Errorf("%d: stereo tones %g and %g", rate, fl, fr)
+		}
+	}
+	// no samples: nothing is written
+	buf.Reset()
+	if err := WriteMP3(&buf, nil, 24000); err != nil || buf.Len() != 0 {
+		t.Errorf("no samples: %d bytes, %v", buf.Len(), err)
 	}
 }
 

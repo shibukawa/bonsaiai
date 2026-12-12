@@ -513,7 +513,7 @@ func loadChat(ctx context.Context, req daemon.LoadRequest, log io.Writer, holdin
 	}
 	c, err := chat.Prepare(ctx, chat.Setup{Dir: chat.ModelDir(m), Repo: m.Source(), Arch: m.Arch, Name: m.Name,
 		Context: run.Context, Paged: run.Paged, Prefill: run.Prefill, Format: run.Format, Draft: 8, MTP: chat.MTPAuto,
-		Tiers: tiers, Backend: backend, CodesHash: run.Codes, Experts: run.Experts, Log: log})
+		Tiers: tiers, Backend: backend, CodesHash: run.Codes, FormatFor: chat.FormatRules(run.FormatFor), Experts: run.Experts, Log: log})
 	if err != nil {
 		return m, nil, false, err
 	}
@@ -523,7 +523,7 @@ func loadChat(ctx context.Context, req daemon.LoadRequest, log io.Writer, holdin
 	if err != nil {
 		return m, nil, false, err
 	}
-	ce.NoThink = m.NoThink
+	ce.NoThink, ce.ModelSampling = m.NoThink, m.Sampling
 	return m, ce, false, nil
 }
 

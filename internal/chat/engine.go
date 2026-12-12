@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"github.com/shibukawa/bonsaiai/internal/catalog"
 	"image"
 	"io"
 	"math/rand/v2"
@@ -27,6 +28,7 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/llm/chain"
 	"github.com/shibukawa/bonsaiai/internal/llm/decode"
 	"github.com/shibukawa/bonsaiai/internal/llm/experts"
+	"github.com/shibukawa/bonsaiai/internal/llm/flmdec"
 	"github.com/shibukawa/bonsaiai/internal/llm/iron"
 	"github.com/shibukawa/bonsaiai/internal/mem"
 	"github.com/shibukawa/bonsaiai/internal/mxfp4"
@@ -141,6 +143,9 @@ type Engine struct {
 	// NoThink makes the model answer without thinking unless a request asks for thinking
 	// (reasoning_effort, enable_thinking): Model.NoThink when -think was not given.
 	NoThink bool
+	// ModelSampling is the model's own sampling for the requests that do not say
+	// (Model.Sampling), over the caller's default (SamplingOver).
+	ModelSampling *catalog.Sampling
 
 	// turnStart is the token that starts a turn of the chat format, where prefill also marks the
 	// sequence when markTurns (a model whose recurrent states go back only to a mark: the next
@@ -174,6 +179,9 @@ type Engine struct {
 	kinds   []tokenKind    // Tok's tokens, for repeats; set by the first generation
 
 	ir *iron.Model // the model of an IRON export (Config.IRON); nil for none
+	// flm is a dense Qwen3.5's export for AMD FastFlowLM's overlays (Config.IRON holding
+	// flmdec.Q35File, loadFLM35); nil for none
+	flm *flmModel
 	// irUsage counts the experts an IRON mixture of experts runs, added to the files irUsageTo
 	// (Config.Experts.Usage, BONSAIAI_DEV's moe.usage=FILE) when the engine closes
 	irUsage   *experts.Usage
@@ -319,6 +327,11 @@ func (q *seq) reach(prompt []int32) (int, *mark) {
 // Load loads the model.
 func Load(ctx context.Context, c Config) (*Engine, error) {
 	if c.IRON != "" {
+		if ex, ok, err := flmdec.ReadF35Export(c.IRON); err != nil {
+			return nil, err
+		} else if ok {
+			return loadFLM35(ctx, c, ex)
+		}
 		return loadIRON(ctx, c)
 	}
 	if len(c.Packages) == 0 {
@@ -674,7 +687,7 @@ func compileNote(dev *bonsaiai.Device) string {
 // chains of each cache tier (an IRON export runs on AMD's NPU as a whole). The encoders of
 // images and audio are not counted.
 func (e *Engine) OnNPU() bool {
-	if e.ir != nil {
+	if e.ir != nil || e.flm != nil {
 		return true
 	}
 	if len(e.tiers) == 0 {
@@ -919,6 +932,10 @@ func (e *Engine) Close() error {
 		e.ir.Close()
 		e.ir = nil
 	}
+	if e.flm != nil {
+		e.flm.Close()
+		e.flm = nil
+	}
 	if e.dev != nil {
 		e.dev.Close()
 		e.dev = nil
@@ -953,10 +970,11 @@ type Request struct {
 // is fed as if generated, so that the answer begins. A small model may think for thousands of
 // tokens, and an agent waits for the answer meanwhile.
 type ThinkLimit struct {
-	Budget      int   // most tokens of thinking (0: no limit)
-	Open, Close int32 // the tokens that open and close the thinking
-	End         []int32
-	Inside      bool // the prompt ends inside the thinking
+	Budget int     // most tokens of thinking (0: no limit)
+	Open   []int32 // the tokens that open the thinking: one, or a header (harmony's analysis channel)
+	Close  int32   // the token that closes it
+	End    []int32
+	Inside bool // the prompt ends inside the thinking
 }
 
 // ThinkLimit bounds the thinking of a request to budget tokens (0, or a model without thinking
@@ -971,19 +989,46 @@ func (e *Engine) ThinkLimit(budget int, inside, tools bool) ThinkLimit {
 	_, _, end := e.Template.Think()
 	if tools {
 		end = strings.Replace(end, thinkOver, thinkOverTools, 1)
+		if t, ok := e.Template.(thinkEndTools); ok {
+			end = t.ThinkEndTools()
+		}
 	}
 	return ThinkLimit{Budget: budget, Open: o, Close: c, End: e.Tok.Encode(end), Inside: inside}
 }
 
-// thinkTokens returns the tokens that open and close the thinking, if the model has them.
-func (e *Engine) thinkTokens() (open, close int32, ok bool) {
+// thinkEndTools is a Template whose thinking, ended at its budget in a request with tools, is
+// left to go on as the model chooses (harmony's: a tool call is another channel than the answer).
+type thinkEndTools interface{ ThinkEndTools() string }
+
+// thinkTokens returns the tokens that open the thinking (a token, or the tokens of a header such
+// as harmony's <|channel|>analysis<|message|>) and the one that closes it, if the model has them.
+func (e *Engine) thinkTokens() (open []int32, close int32, ok bool) {
 	if e.Tok == nil || e.Template == nil {
-		return 0, 0, false
+		return nil, 0, false
 	}
 	o, c, _ := e.Template.Think()
-	open, ok1 := e.Tok.ID(o)
-	close, ok2 := e.Tok.ID(c)
-	return open, close, ok1 && ok2
+	if o == "" || c == "" {
+		return nil, 0, false
+	}
+	if id, ok := e.Tok.ID(o); ok {
+		open = []int32{id}
+	} else {
+		open = e.Tok.Encode(o)
+	}
+	close, ok = e.Tok.ID(c)
+	return open, close, ok && len(open) > 0
+}
+
+// endsWith reports whether gen ends with seq.
+func endsWith(gen, seq []int32) bool {
+	return len(seq) > 0 && len(gen) >= len(seq) && slices.Equal(gen[len(gen)-len(seq):], seq)
+}
+
+// SamplingOver is def with the fields the model's own sampling gives in their place
+// (ModelSampling): the sampling of a request that does not say.
+func (e *Engine) SamplingOver(def Sampling) Sampling {
+	def.Temperature, def.TopK, def.TopP, def.Repetition = e.ModelSampling.Over(def.Temperature, def.TopK, def.TopP, def.Repetition)
+	return def
 }
 
 // Stats says what a generation did.
@@ -1071,13 +1116,13 @@ func (e *Engine) Generate(ctx context.Context, r Request, emit func(gen []int32)
 			switch {
 			case inside && tok == think.Close:
 				inside = false
-			case !inside && tok == think.Open:
+			case !inside && endsWith(gen, think.Open):
 				inside, thought = true, 0
 			case inside:
 				thought++
 			}
 		}
-		if marks && (tok == opens || tok == closes) {
+		if marks && (tok == closes || endsWith(gen, opens)) {
 			// the thinking and the answer count their repeats apart
 			rep.reset()
 			circling = false

@@ -36,10 +36,11 @@ func (f *fakeChat) Reply(_ context.Context, msgs []text.Message, _ text.ChatOpti
 func (f *fakeChat) Count(context.Context, []text.Message, text.ChatOptions) (int, error) {
 	return 0, nil
 }
-func (f *fakeChat) Context() int     { return 4096 }
-func (f *fakeChat) Images() bool     { return f.images }
-func (f *fakeChat) Audio() bool      { return f.audio }
-func (f *fakeChat) Translates() bool { return false }
+func (f *fakeChat) Context() int            { return 4096 }
+func (f *fakeChat) Images() bool            { return f.images }
+func (f *fakeChat) Audio() bool             { return f.audio }
+func (f *fakeChat) Translates() bool        { return false }
+func (f *fakeChat) Sampling() text.Sampling { return text.DefaultSampling }
 
 func roles(msgs []text.Message) string {
 	var r []string

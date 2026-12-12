@@ -26,7 +26,7 @@ bonsaiai-chat models                    # 選べるモデルと、このマシ�
 bonsaiai-dev report -o report.md        # この機械の NPU で bonsaiai が動くかを確かめる
 ```
 
-コマンドはモデルを bonsaiaid の中で動かします ([docs/design/bonsaiaid.ja.md](docs/design/bonsaiaid.ja.md))。ないとコマンドは止まり、どうすればよいかを出します。Windows にはまだサービスがありません: `bonsaiaid serve` を横で動かすか、`BONSAIAI_DAEMON=off` でコマンド自身のプロセスで動かします。
+コマンドはモデルを bonsaiaid の中で動かします ([docs/design/bonsaiaid.ja.md](docs/design/bonsaiaid.ja.md))。ないとコマンドは止まり、どうすればよいかを出します。Windows にはまだサービスがありません: `bonsaiaid serve` を横で動かします。
 
 導入の手順は [Apple](INSTALL_APPLE.ja.md)、[Intel](INSTALL_INTEL.ja.md)、[AMD](INSTALL_AMD.ja.md)、[Qualcomm](docs/design/qualcomm.md) にあります。
 
@@ -69,4 +69,7 @@ CGO_ENABLED=0 go test ./...
 
 ## ライセンス
 
-[Apache-2.0](LICENSE)。モデルの重みはそれぞれのライセンスに従います。
+[Apache-2.0](LICENSE)。モデルの重みはそれぞれのライセンスに従います。AMD の NPU での Qwen4-35B-A3B の
+プロンプトとデコード (48 GB から) は、AMD FastFlowLM の MIT ライセンスの開発キットから作ったオーバーレイで
+動きます ([internal/llm/flmdec/overlay](internal/llm/flmdec/overlay))。Powered by
+[FastFlowLM](https://github.com/ROCm/FastFlowLM)。

@@ -27,7 +27,7 @@ func parse(t *testing.T, args ...string) (*cli, string) {
 // The task is the command when none is named, so that bonsaiai-agent TASK runs it; run names it.
 func TestParse(t *testing.T) {
 	c, cmd := parse(t)
-	if cmd != "run" || len(c.Task.Task) != 0 || c.Task.Model != chatcli.Required[0] || c.Task.Yes {
+	if cmd != "run" || len(c.Task.Task) != 0 || c.Task.Model != chatcli.AgentRequired[0] || c.Task.Yes {
 		t.Errorf("no arguments: %s %+v", cmd, c.Task)
 	}
 	c, cmd = parse(t, "-C", ".", "--yes", "fix", "the", "bug")

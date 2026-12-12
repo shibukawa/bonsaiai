@@ -287,7 +287,7 @@ func TestThinkBudget(t *testing.T) {
 	}
 	e := &Engine{sess: sess, w: w, model: cfg, emb: map[int32][]float32{}, Stops: map[int32]bool{}}
 	prompt := []int32{3, 1, 4, 1, 5, 9, 2, 6}
-	think := ThinkLimit{Budget: 3, Open: 40, Close: 41, End: []int32{42, 43, 41}, Inside: true}
+	think := ThinkLimit{Budget: 3, Open: []int32{40}, Close: 41, End: []int32{42, 43, 41}, Inside: true}
 	var last []int32
 	emits := 0
 	st, err := e.Generate(context.Background(), Request{Prompt: prompt, MaxTokens: 12, Think: think}, func(gen []int32) (bool, error) {
@@ -374,7 +374,7 @@ func TestThinkBudgetKVOnly(t *testing.T) {
 	}
 	prompt := []int32{3, 1, 4, 1, 5, 9, 2, 6}
 	// with the token before it, End fills the program that gives no logits
-	think := ThinkLimit{Budget: 3, Open: 40, Close: 41, End: []int32{44, 45, 41}, Inside: true}
+	think := ThinkLimit{Budget: 3, Open: []int32{40}, Close: 41, End: []int32{44, 45, 41}, Inside: true}
 	var gen []int32
 	st, err := e.Generate(context.Background(), Request{Prompt: prompt, MaxTokens: 12, Think: think}, func(g []int32) (bool, error) {
 		gen = slices.Clone(g)
@@ -433,7 +433,7 @@ func TestGenerateNoLogits(t *testing.T) {
 	}
 	e := &Engine{sess: sess, w: w, model: cfg, emb: map[int32][]float32{}, Stops: map[int32]bool{}}
 	// a prompt of one token is read by the program that generates
-	think := ThinkLimit{Budget: 3, Open: 40, Close: 41, End: []int32{44, 45, 41}, Inside: true}
+	think := ThinkLimit{Budget: 3, Open: []int32{40}, Close: 41, End: []int32{44, 45, 41}, Inside: true}
 	var gen []int32
 	_, err = e.Generate(context.Background(), Request{Prompt: []int32{3}, MaxTokens: 12, Think: think}, func(g []int32) (bool, error) {
 		gen = slices.Clone(g)

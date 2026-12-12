@@ -165,7 +165,7 @@ func (a *App) Spec() (AppSpec, error) {
 func (st Store) spec() (StoreSpec, error) {
 	o := st.Models
 	if o.Bundle != nil {
-		return StoreSpec{}, fmt.Errorf("models bundled with it (Store.Models.Bundle) are not read through bonsaiaid yet (%s=off reads them here)", daemon.ModeEnv)
+		return StoreSpec{}, fmt.Errorf("models bundled with it (Store.Models.Bundle) are not read through bonsaiaid yet (%s reads them here)", daemon.InProcess())
 	}
 	s := StoreSpec{Root: o.Root, Sources: o.Sources, SourcesSet: o.Sources != nil, Files: o.Files, Definitions: o.Definitions,
 		Prepared: st.Prepared, AppDefinitions: st.Definitions}
@@ -241,8 +241,8 @@ func (a *App) remoteRoles() error {
 	if len(missing) == 0 {
 		return nil
 	}
-	return fmt.Errorf("ai: the models of %s (%s) do not run through bonsaiaid yet; %s=off runs them in this process",
-		a.Name, strings.Join(missing, ", "), daemon.ModeEnv)
+	return fmt.Errorf("ai: the models of %s (%s) do not run through bonsaiaid yet; %s runs them in this process",
+		a.Name, strings.Join(missing, ", "), daemon.InProcess())
 }
 
 // session opens a session with bonsaiaid's engine and the handle of its Host.

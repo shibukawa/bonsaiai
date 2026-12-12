@@ -15,6 +15,20 @@ import (
 // models) for AMD's NPU: a recipe of it gives the model its AMDExport.
 const LMTool = "iron_export_lm.py"
 
+// FLMTool is the script of tools/amd that begins a dense Qwen3.5's export for AMD FastFlowLM's
+// overlays (its args as LMTool's: MODEL {in} {out} OPTIONS; no IRON run), whose finish step flm
+// qwen35 writes the device images (internal/llm/flmdec.WriteQ35Export).
+const FLMTool = "flm_prepare.py"
+
+// AMDScript is the script of tools/amd model m's export for AMD's NPU is made with (LMTool unless
+// its recipe names FLMTool).
+func AMDScript(m Model) string {
+	if m.AMDScript != "" {
+		return m.AMDScript
+	}
+	return LMTool
+}
+
 // recipeOf is the model whose recipe model name is made by: name when the recipes f have one
 // for it, else that of the model it extends (and so on); "" for none.
 func (t *table) recipeOf(f *recipe.File, name string) string {
@@ -77,15 +91,28 @@ func applyRecipe(f *recipe.File, m *Model, by string) error {
 		return nil
 	}
 	// the version of what it makes for AMD's NPU: the recipe's (the built-in models.yaml gives
-	// none; a file of one's own may, over it)
-	if _, ok := m.Targets[cache.AMDTarget]; r.Version > 0 && !ok {
-		if m.Targets == nil {
-			m.Targets = map[string]int{}
+	// none; a file of one's own may, over it), for this machine's generation and each its recipe
+	// makes (a builder making another's: cache.SetAMDTarget)
+	targets := []string{cache.AMDTarget}
+	gens, _ := f.AMDGenerations(by)
+	for _, g := range gens {
+		if t := recipe.AMDTarget(g); !slices.Contains(targets, t) {
+			targets = append(targets, t)
 		}
-		m.Targets[cache.AMDTarget] = r.Version
 	}
-	if r.Script != LMTool {
+	for _, t := range targets {
+		if _, ok := m.Targets[t]; r.Version > 0 && !ok {
+			if m.Targets == nil {
+				m.Targets = map[string]int{}
+			}
+			m.Targets[t] = r.Version
+		}
+	}
+	if r.Script != LMTool && r.Script != FLMTool {
 		return nil
+	}
+	if r.Script == FLMTool {
+		m.AMDScript = FLMTool
 	}
 	if m.AMDExport, err = lmArgs(r.Args); err != nil {
 		return fmt.Errorf("model %s: model-recipes.yaml models.%s.amd: %w", m.Name, by, err)
@@ -119,8 +146,9 @@ func lmArgs(args []string) ([]string, error) {
 	return out, nil
 }
 
-// AMDGeneration is the generation of AMD's NPU the exports bonsaiai runs are of (cache.AMDTarget).
-var AMDGeneration = recipe.GenerationOf(cache.AMDTarget)
+// AMDGeneration is the generation of AMD's NPU the exports bonsaiai runs and makes are of
+// (cache.AMDTarget: this machine's, or the one a builder makes).
+func AMDGeneration() string { return recipe.GenerationOf(cache.AMDTarget) }
 
 // AMDCommand is how model m's export for AMD's NPU (cache.AMDTarget) is made, as its recipe says
 // (model-recipes.yaml amd, Model.Recipe; a variant's args on the machine m runs as): the script
@@ -135,7 +163,7 @@ func AMDCommand(m Model, vars map[string][]string, want ...string) (recipe.Comma
 	if err != nil {
 		return recipe.Command{}, err
 	}
-	c, err := f.AMDCommand(m.Recipe, m.Machine, AMDGeneration, vars)
+	c, err := f.AMDCommand(m.Recipe, m.Machine, AMDGeneration(), vars)
 	if err != nil {
 		return c, err
 	}

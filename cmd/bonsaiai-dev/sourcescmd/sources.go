@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/shibukawa/bonsaiai/internal/llm/flmdec"
 	"os"
 	"os/signal"
 	"path"
@@ -311,7 +312,7 @@ func (p PushCmd) Run(d *devopt.Defs) error {
 				return fmt.Errorf("%s: no export %s here", m.Name, filepath.Base(dir))
 			}
 		}
-		recipe := chat.ExportRecipe(ctx, m, "iron_export_lm.py", m.AMDExport)
+		recipe := chat.ExportRecipe(ctx, m, chat.AMDScript(m), m.AMDExport)
 		if recipe == nil {
 			return fmt.Errorf("%s: the commit of its files is not known (pin it, or reach Hugging Face)", m.Name)
 		}
@@ -739,8 +740,9 @@ func (ic ImportCmd) coreAI(ctx context.Context, dir string) error {
 // when none), described by its name.
 func (ic ImportCmd) export(ctx context.Context, writes []shared.Source, dir string) error {
 	have := func(f string) bool { _, err := os.Stat(filepath.Join(dir, f)); return err == nil }
-	if !have("manifest.json") && !have("model.json") && !have("dit_blocks") { // Anima's has neither
-		return errors.New("not a whole export (no manifest.json or model.json)")
+	// Anima's has neither; FastFlowLM's (flmdec.F35File) holds the device images alone
+	if !have("manifest.json") && !have("model.json") && !have("dit_blocks") && !have(flmdec.F35File) {
+		return errors.New("not a whole export (no manifest.json, model.json or flm.json)")
 	}
 	name := filepath.Base(dir)
 	stem, _, _ := strings.Cut(name, ".amd-npu2")
@@ -755,7 +757,7 @@ func (ic ImportCmd) export(ctx context.Context, writes []shared.Source, dir stri
 	var recipe map[string]string
 	switch {
 	case m.Name != "" && len(m.AMDExport) > 0 && filepath.Base(chat.AMDExportDir(m)) == name:
-		kind, recipe = "iron-lm", chat.ExportRecipe(ctx, m, "iron_export_lm.py", m.AMDExport)
+		kind, recipe = "iron-lm", chat.ExportRecipe(ctx, m, chat.AMDScript(m), m.AMDExport)
 	case m.Name != "":
 		if tool, version, ok := FirstRunExport(m); ok && strings.EqualFold(name, strings.ToLower(m.Name)+".amd-npu2") {
 			kind, recipe = chat.ExportKind(tool), chat.PinnedRecipe(m, tool, version)

@@ -68,6 +68,7 @@ type chatter interface {
 	Model() string
 	Features() []string
 	Thinks() bool
+	Sampling() text.Sampling
 	Context() int
 	Images() bool
 	Audio() bool

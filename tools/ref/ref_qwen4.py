@@ -16,6 +16,7 @@ rows: bonsaiai-dev ngram writes it), dequantized: the values the device is given
 
 import argparse
 import json
+import os
 import math
 import struct
 import sys
@@ -226,7 +227,15 @@ class Qwen4:
         return w
 
     def expert(self, name, e):
-        w = np.asarray(self.w.raw(name)[e], np.float32)
+        if name not in self.w and name + "_blocks" in self.w:  # the release's MXFP4 (blocks of 32, E8M0 scales)
+            blk = np.asarray(self.w.raw(name + "_blocks")[e])
+            sc = np.asarray(self.w.raw(name + "_scales")[e]).astype(np.float32)
+            v = np.stack([FP4[blk & 15], FP4[blk >> 4]], -1).reshape(*blk.shape[:-1], 32)
+            w = (v * np.exp2(sc - 127)[..., None]).reshape(blk.shape[0], -1)
+            if name.endswith("gate_up_proj"):  # bonsaiai's derived checkpoint: the gate the even rows, the up the odd
+                w = np.concatenate([w[0::2], w[1::2]])
+        else:
+            w = np.asarray(self.w.raw(name)[e], np.float32)
         if not self.quant:
             return w
         key = (name, e)
@@ -419,10 +428,15 @@ class Qwen4:
             else:
                 o = self.attention(mixed, lp + "self_attn.")
             h = self.inject(h, inj, o)
-            f, inj = self.hyper(h, lp + "mlp_hyper_connection.", True)
-            h = self.inject(h, inj, self.moe(f, lp + "mlp."))
+            f, inj2 = self.hyper(h, lp + "mlp_hyper_connection.", True)
+            mo = self.moe(f, lp + "mlp.")
+            h = self.inject(h, inj2, mo)
+            if os.environ.get("REF_DUMP"):  # the last row's intermediates (bonsaiai's flmdec trace)
+                with open(os.environ["REF_DUMP"], "ab") as fh:
+                    for v in (mixed, inj, o, f, inj2, mo, h):
+                        np.asarray(v[-1], np.float32).tofile(fh)
             if log:
-                print(f"layer {l}: |h| max {np.abs(h).max():.3g}", file=sys.stderr)
+                print(f"layer {l}: |h| max {np.abs(h[-1]).max():.4g}", file=sys.stderr)
         mixed, _ = self.hyper(h, P + "hyper_connection_mixer.", False)
         head = "lm_head.weight" if "lm_head.weight" in self.w else P + "embed_tokens.weight"
         return mixed @ self.g(head).T

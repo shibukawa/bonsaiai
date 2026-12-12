@@ -26,9 +26,16 @@ var harmonyNow = time.Now
 
 func (gptOssFormat) Stops() []string { return []string{"<|return|>", "<|call|>", "<|endoftext|>"} }
 
-// Think has no tokens of its own: the analysis channel opens with the same <|channel|> as the
-// final one, so a budget counting from it would cut the answer.
-func (gptOssFormat) Think() (open, close, end string) { return "", "", "" }
+// Think is the analysis channel: its header <|channel|>analysis<|message|> opens the thinking and
+// <|end|> closes it (the final channel ends with <|return|>, a tool call with <|call|>). Ended at
+// its budget, or going round in circles, the thinking is closed and the final channel opened.
+func (gptOssFormat) Think() (open, close, end string) {
+	return "<|channel|>analysis<|message|>", "<|end|>", thinkOver + "<|end|><|start|>assistant<|channel|>final<|message|>"
+}
+
+// ThinkEndTools ends the thinking of a request with tools and leaves the channel to the model:
+// a tool call goes to commentary, the answer to final.
+func (gptOssFormat) ThinkEndTools() string { return thinkOverTools + "<|end|><|start|>assistant" }
 
 func (gptOssFormat) Render(msgs []Message, tools []Tool, o Options) (string, bool, error) {
 	if len(msgs) == 0 {

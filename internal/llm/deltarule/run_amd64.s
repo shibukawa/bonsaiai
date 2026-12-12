@@ -1,0 +1,135 @@
+#include "textflag.h"
+
+// func dotsAVX512(blk, k, q, ab *float32, dk int)
+//
+// DotsGo: a (Z0..Z3 summed) and b (Z4..Z7 summed) over the rows in fours.
+TEXT ·dotsAVX512(SB), NOSPLIT, $0-40
+	MOVQ blk+0(FP), DI
+	MOVQ k+8(FP), SI
+	MOVQ q+16(FP), DX
+	MOVQ ab+24(FP), R8
+	MOVQ dk+32(FP), CX
+	VPXORD Z0, Z0, Z0
+	VPXORD Z1, Z1, Z1
+	VPXORD Z2, Z2, Z2
+	VPXORD Z3, Z3, Z3
+	VPXORD Z4, Z4, Z4
+	VPXORD Z5, Z5, Z5
+	VPXORD Z6, Z6, Z6
+	VPXORD Z7, Z7, Z7
+dots:
+	VMOVUPS (DI), Z8
+	VMOVUPS 64(DI), Z9
+	VMOVUPS 128(DI), Z10
+	VMOVUPS 192(DI), Z11
+	VFMADD231PS.BCST (SI), Z8, Z0
+	VFMADD231PS.BCST 4(SI), Z9, Z1
+	VFMADD231PS.BCST 8(SI), Z10, Z2
+	VFMADD231PS.BCST 12(SI), Z11, Z3
+	VFMADD231PS.BCST (DX), Z8, Z4
+	VFMADD231PS.BCST 4(DX), Z9, Z5
+	VFMADD231PS.BCST 8(DX), Z10, Z6
+	VFMADD231PS.BCST 12(DX), Z11, Z7
+	ADDQ $256, DI
+	ADDQ $16, SI
+	ADDQ $16, DX
+	SUBQ $4, CX
+	JNZ  dots
+	VADDPS Z1, Z0, Z0
+	VADDPS Z3, Z2, Z2
+	VADDPS Z2, Z0, Z0
+	VADDPS Z5, Z4, Z4
+	VADDPS Z7, Z6, Z6
+	VADDPS Z6, Z4, Z4
+	VMOVUPS Z0, (R8)
+	VMOVUPS Z4, 64(R8)
+	VZEROUPPER
+	RET
+
+// func runAVX512(blk, k, q, v *float32, vBytes int, alpha, beta, kq, ab, y *float32, yBytes, T, dk int)
+//
+// RunGo. Z0 a, Z1 b, Z2 d, Z3 alpha; a token's sweep takes the rows in fours (Z12..Z15), the next
+// token's a in Z4..Z7 and b in Z8..Z11.
+TEXT ·runAVX512(SB), NOSPLIT, $0-104
+	MOVQ blk+0(FP), DI
+	MOVQ k+8(FP), SI   // the token's keys
+	MOVQ q+16(FP), DX  // the token's queries
+	MOVQ v+24(FP), R8
+	MOVQ alpha+40(FP), R10
+	MOVQ beta+48(FP), R11
+	MOVQ kq+56(FP), R12
+	MOVQ ab+64(FP), R13
+	MOVQ y+72(FP), R14
+	MOVQ T+88(FP), CX
+	MOVQ dk+96(FP), AX
+	SHLQ $2, AX        // a row of keys in bytes
+	VMOVUPS (R13), Z0
+	VMOVUPS 64(R13), Z1
+token:
+	VBROADCASTSS (R10), Z3
+	VMULPS Z3, Z0, Z16       // alpha a
+	VMOVUPS (R8), Z2
+	VSUBPS Z16, Z2, Z2       // v - alpha a
+	VBROADCASTSS (R11), Z17
+	VMULPS Z17, Z2, Z2       // d
+	VBROADCASTSS (R12), Z17
+	VMULPS Z3, Z1, Z18       // alpha b
+	VFMADD231PS Z17, Z2, Z18 // + (k . q) d
+	VMOVUPS Z18, (R14)
+	VPXORD Z4, Z4, Z4
+	VPXORD Z5, Z5, Z5
+	VPXORD Z6, Z6, Z6
+	VPXORD Z7, Z7, Z7
+	VPXORD Z8, Z8, Z8
+	VPXORD Z9, Z9, Z9
+	VPXORD Z10, Z10, Z10
+	VPXORD Z11, Z11, Z11
+	MOVQ DI, R9          // the rows
+	XORQ R13, R13        // the row's key, bytes
+	LEAQ (SI)(AX*1), BX  // the next token's keys
+	LEAQ (DX)(AX*1), R15 // and queries
+rows:
+	VMULPS (R9), Z3, Z12
+	VMULPS 64(R9), Z3, Z13
+	VMULPS 128(R9), Z3, Z14
+	VMULPS 192(R9), Z3, Z15
+	VFMADD231PS.BCST (SI)(R13*1), Z2, Z12
+	VFMADD231PS.BCST 4(SI)(R13*1), Z2, Z13
+	VFMADD231PS.BCST 8(SI)(R13*1), Z2, Z14
+	VFMADD231PS.BCST 12(SI)(R13*1), Z2, Z15
+	VMOVUPS Z12, (R9)
+	VMOVUPS Z13, 64(R9)
+	VMOVUPS Z14, 128(R9)
+	VMOVUPS Z15, 192(R9)
+	VFMADD231PS.BCST (BX)(R13*1), Z12, Z4
+	VFMADD231PS.BCST 4(BX)(R13*1), Z13, Z5
+	VFMADD231PS.BCST 8(BX)(R13*1), Z14, Z6
+	VFMADD231PS.BCST 12(BX)(R13*1), Z15, Z7
+	VFMADD231PS.BCST (R15)(R13*1), Z12, Z8
+	VFMADD231PS.BCST 4(R15)(R13*1), Z13, Z9
+	VFMADD231PS.BCST 8(R15)(R13*1), Z14, Z10
+	VFMADD231PS.BCST 12(R15)(R13*1), Z15, Z11
+	ADDQ $256, R9
+	ADDQ $16, R13
+	CMPQ R13, AX
+	JLT  rows
+	VADDPS Z5, Z4, Z4
+	VADDPS Z7, Z6, Z6
+	VADDPS Z6, Z4, Z0
+	VADDPS Z9, Z8, Z8
+	VADDPS Z11, Z10, Z10
+	VADDPS Z10, Z8, Z1
+	MOVQ BX, SI
+	MOVQ R15, DX
+	ADDQ vBytes+32(FP), R8
+	ADDQ yBytes+80(FP), R14
+	ADDQ $4, R10
+	ADDQ $4, R11
+	ADDQ $4, R12
+	DECQ CX
+	JNZ  token
+	MOVQ ab+64(FP), R13
+	VMOVUPS Z0, (R13)
+	VMOVUPS Z1, 64(R13)
+	VZEROUPPER
+	RET

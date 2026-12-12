@@ -83,7 +83,7 @@ func (s *Server) completions(w http.ResponseWriter, r *http.Request) {
 	if req.MaxTokens != nil {
 		maxTokens = *req.MaxTokens // -1 and 0: until the cache is full
 	}
-	o, err := s.generating(req.generation, maxTokens, false)
+	o, err := s.generating(c, req.generation, maxTokens, false)
 	if err != nil {
 		apiError(w, http.StatusBadRequest, "invalid_request_error", "", err.Error())
 		return

@@ -35,7 +35,8 @@
 #   amd         what every model's exports for AMD's NPU are made with, unless its own says:
 #     generations  the generations of the NPU they are made for: xdna1 (Phoenix, Hawk Point:
 #               IRON's npu1), xdna2 (Strix, Krackan: npu2). Each goes as its own target
-#               (amd-xdna2); bonsaiai runs amd-xdna2's alone yet, so xdna1's are not made
+#               (amd-xdna2). A model's own generations replace these: xdna1's are made only
+#               for the models whose recipe names it (cross-built on any machine with IRON)
 #     extra     GEN: arguments after every script's own for that generation
 #   models      MODEL (a model of models.yaml): {apple: ..., amd: ...}. apple as above, its rules
 #               after those of apple. A build that fails on a program no rule names stops, and
@@ -448,6 +449,11 @@ models:
       finish: [{tokenizer: [tokenizer.json]}, {remove: [tokenizer_config.json]}]
       script: iron_export_lm.py
       args: [iron_lfm3:Lfm3, "{in}", "{out}", --max-seq-len, "12288", --q4]
+      # xdna1 too: its decode without the resident array (8 columns), its convolution and
+      # attention over 4 columns, a prompt's q4 in bf16 (no BFP16 on AIE2). Checked as the same
+      # export for npu2 (--device npu2 --cols 4 --per-step --q4-prefill bf16: right answers,
+      # 7.5 tokens/s), not on an XDNA 1 machine yet (2026-12-11)
+      generations: [xdna1, xdna2]
       extra: &lm-extra
         # on xdna1: its 4 columns, an xclbin a step (it has no full ELF)
         xdna1: [--cols, "4"]
@@ -652,10 +658,12 @@ models:
       version: 7
       # (version 6: the export records what it is made with and what it is for, build.json and its slot: docs/design/self-contained-exports.md)
       # (version 5: the name became BonsaiAI, which the programs carry: ailower's producer, the metadata keys, tokenizer.tok's magic)
-      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/gptoss, internal/llm/experts, "!internal/llm/experts/host.go", "!internal/llm/experts/prefill.go", "!internal/llm/experts/placement.go", "!internal/llm/experts/debug.go", "!internal/llm/experts/pack.go", "!internal/llm/experts/prefetch.go", "!internal/llm/experts/fetch.go", "!internal/llm/experts/runtimes.go", "!internal/llm/experts/usage.go", "!internal/llm/experts/wire_unix.go", "!internal/llm/experts/wire_other.go", "!internal/llm/experts/mxfp4file.go", "!internal/llm/experts/wire_windows.go", "!internal/llm/experts/stats.go", "!internal/llm/experts/lowbitpack.go"]
+      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", "!internal/llm/paged/singlesink.go", internal/chat/model.go, internal/llm/gptoss, "!internal/llm/gptoss/derive.go", internal/llm/experts, "!internal/llm/experts/host.go", "!internal/llm/experts/prefill.go", "!internal/llm/experts/placement.go", "!internal/llm/experts/debug.go", "!internal/llm/experts/pack.go", "!internal/llm/experts/prefetch.go", "!internal/llm/experts/fetch.go", "!internal/llm/experts/runtimes.go", "!internal/llm/experts/usage.go", "!internal/llm/experts/wire_unix.go", "!internal/llm/experts/wire_other.go", "!internal/llm/experts/mxfp4file.go", "!internal/llm/experts/wire_windows.go", "!internal/llm/experts/stats.go", "!internal/llm/experts/lowbitpack.go"]
     amd:
       # 3: tokenizer_config.json removed (the binary tokenizer holds what bonsaiai reads of it)
-      version: 5
+      # 6: tools/amd's files it reads changed (iron_moep's prompt experts, through iron_qwen35;
+      # gpt-oss's own experts are iron_gptoss_moe's, so its exports should not change; 2026-12-09)
+      version: 6
       # (version 5: iron_export_lm.py names no model: the model is MODULE:NAME, its own defaults written in the args, 2026-12-02)
       # (version 4: the name became BonsaiAI, tools/amd's files and tokenizer.tok's magic changed with it)
       # the tokenizer as its binary file (tokenizer.tok), which the runtime maps
@@ -729,10 +737,21 @@ models:
       # (the keys and values kept there, bf16 / int8 / int4 by the machine's memory), the
       # recurrent states in a ring of 4 slots (--state-ring 4), the MTP layer's cache of 4096
       # (docs/design/llm-qwen.md; 2026-12-08)
-      version: 3
+      # 4: the prompt's experts expand each expert's strips to bf16 once, the down's rows on the
+      # matrix unit (iron_moep's moe_gu_deq / moe_gu_mm, moe_dn_deq / moe_dn_rows), and a decode
+      # step's Gated DeltaNet on the host (--host-gdn: internal/llm/iron/gdn.go); from 48 GB the
+      # decode steps on AMD FastFlowLM's decode overlay (internal/llm/flmdec, its xclbin built from
+      # FastFlowLM's MIT developer kit: internal/llm/flmdec/overlay), the experts in its Q4_K units
+      # (--experts-format q4kf, rounded once from the release's BF16) which the prompt chunks read
+      # too, the overlay's dense weights and host tensors in the export's flm (finish: flm), no
+      # drafts checked; prompts on FastFlowLM's prefill overlay, which reads the same units
+      # (internal/llm/flmdec's PromptAt: 1024 tokens 12.7 -> 3.3 s; 2026-12-10); a prompt chunk's experts' operators wait for their inputs' transfers too
+      # (iron_moep.await_all: a chunk of exactly 256 tokens hung about once in a thousand of the
+      # experts' commands until amdxdna's timeout) (2026-12-09)
+      version: 4
       # the tokenizer as its binary file (tokenizer.tok), which the runtime maps (iron_qwen4 puts
       # the release's tokenizer-compat/tokenizer.json in the export)
-      finish: [{tokenizer: [tokenizer.json]}, {remove: [tokenizer_config.json]}]
+      finish: [{tokenizer: [tokenizer.json]}, {remove: [tokenizer_config.json]}, {flm: qwen4}]
       # Qwen3.6's layout (docs/design/moe.md) with its experts in fewer bits on less memory
       # (iron_lowbit's K quants, --experts-format): on 16 GB 2 bits (layers 0-23 q2k, 24-39 q3k:
       # 10.9 GB of experts) in 48 places a layer, on 24 GB 3 bits (q3k, 13.3 GB) in 192, every
@@ -748,10 +767,10 @@ models:
       # routed by expert: Go code 5.8 -> 6.9 tokens/s and prose 5.7 -> 5.8 with q3k in 40 places;
       # 48 GB 6.4 -> 8.1 and 6.4 -> 6.8).
       script: iron_export_lm.py
-      args: [iron_qwen4:Qwen4Moe, "{in}", "{out}", --max-seq-len, "131072", --prefill-chunk, "256", --q4, --expert-places, "48", --mha-pipelines, "1", --experts-format, "0-23:q2k,24-39:q3k", --experts-stats, experts-stats.safetensors, --verify, "2", --mtp, --state-ring, "4"]
+      args: [iron_qwen4:Qwen4Moe, "{in}", "{out}", --max-seq-len, "131072", --prefill-chunk, "256", --q4, --expert-places, "48", --mha-pipelines, "1", --experts-format, "0-23:q2k,24-39:q3k", --experts-stats, experts-stats.safetensors, --verify, "2", --mtp, --state-ring, "4", --host-gdn]
       variants:
-        24: [iron_qwen4:Qwen4Moe, "{in}", "{out}", --max-seq-len, "131072", --prefill-chunk, "256", --q4, --expert-places, "192", --mha-pipelines, "1", --experts-format, q3k, --experts-stats, experts-stats.safetensors, --verify, "2", --mtp, --state-ring, "4"]
-        48: [iron_qwen4:Qwen4Moe, "{in}", "{out}", --max-seq-len, "131072", --prefill-chunk, "256", --q4, --mha-pipelines, "1", --verify, "2", --mtp, --state-ring, "4"]
+        24: [iron_qwen4:Qwen4Moe, "{in}", "{out}", --max-seq-len, "131072", --prefill-chunk, "256", --q4, --expert-places, "192", --mha-pipelines, "1", --experts-format, q3k, --experts-stats, experts-stats.safetensors, --verify, "2", --mtp, --state-ring, "4", --host-gdn]
+        48: [iron_qwen4:Qwen4Moe, "{in}", "{out}", --max-seq-len, "131072", --prefill-chunk, "256", --q4, --mha-pipelines, "1", --experts-format, q4kf, --state-ring, "4", --host-gdn]
       extra: *lm-extra
     intel:
       convert: {format: int8}
@@ -777,6 +796,40 @@ models:
       # and more, of 1 below; the experts and the n-gram table from their own entries, qnnMoE)
       # 2: the prompt's program of 32 rows (prompt_rows), the 128 of version 1 too large
       version: 2
+  FrogNano-4B:
+    apple:
+      # the weights' formats and the tables' fitting: Qwen3.5-4B's (out of the catalog since
+      # 2026-12-04). The M1's form is models.yaml's chips (format_for in the export's name)
+      convert: {format: lut8, quant: kmeans-minmax, mtp_format: lut8}
+      version: 1
+      code: [internal/llm/arch.go, internal/llm/convert.go, internal/llm/rotate.go, internal/llm/split.go, internal/llm/tables.go, internal/llm/blocks, "!internal/llm/blocks/stepmask.go", internal/llm/paged, "!internal/llm/paged/merge.go", internal/chat/model.go, internal/llm/qwen35, "!internal/llm/qwen35/replay.go"]
+    amd:
+      # 1: the first (2026-12-11)
+      # 2: the DFlash2 drafter in draft/ (2026-12-11)
+      version: 2
+      # Not IRON: AMD FastFlowLM's purpose-built Qwen3.5-4B overlays (internal/llm/flmdec's F35; built
+      # from FastFlowLM's MIT developer kit at c8106a2, internal/llm/flmdec/overlay). flm_prepare.py
+      # copies the release's config and tokenizer and writes flm.json; the finish step flm qwen35
+      # writes the device images: each layer's projections as q4_k chunks in the decode layer's read
+      # order (the prompt's acc16 matmul and the 8-row check read them in place), the q4_k head, the
+      # norms and the Gated DeltaNet's small weights, and the host's tensors. Every layer runs whole
+      # on the NPU. Ryzen AI 9 365 (2026-12-11): a decode step 48.5 ms (20.5 tokens/s in chat), a
+      # prompt of 2048 tokens 1.24 s, 3.61 GiB pinned without the drafter, 4.08 with it (one form for 16 GB and up), KL against HF
+      # 0.07 to 0.17 by text (docs/model-estimation.md)
+      # The drafter (vllm/Qwen3.5-4B-DFlash2, Apache-2.0): the finish step writes draft/ (its
+      # matrices as the verify overlay's draft app reads them, 0.44 GB; its norms, base kernels and
+      # candidate selector; bonsaiai's 64k draft vocabulary of Qwen3.5's tokenizer), not its release.
+      # A cycle: a block of 7 drafts on the draft app (about 21 ms) and their check of 8 rows (about
+      # 80 ms) against a decode step's 49 ms; the prompt's lookup where it matches 3 tokens or more,
+      # the drafter paused while its checks do not pay. Chat (2026-12-11): an edit of code 62 tokens/s
+      # (the lookup's), a Go answer of 400 tokens 24 (20.6 without the drafter), a short Japanese
+      # answer 18 (20.4: the drafter's blocks keep 1.1 tokens a check there; the gate's trials cost)
+      drafter: vllm/Qwen3.5-4B-DFlash2@50d7919bb821601f23301bc72d2c34f4046a055d
+      finish: [{tokenizer: [tokenizer.json]}, {remove: [tokenizer_config.json]}, {flm: qwen35}]
+      script: flm_prepare.py
+      args: [qwen35, "{in}", "{out}", --rows, "2048", --context, "32768"]
+    intel:
+      convert: {format: int8, mtp_format: int8}
   plamo-3-translate-8b:
     qualcomm:
       # the HTP's integer path (2026-12-05); 225 linears calibrated in 1 h 7 min on the CPU. One
@@ -1337,7 +1390,7 @@ models:
     amd: *anima-amd
     intel: *anima-intel
     qualcomm: *anima-qualcomm
-  DA3-BASE: &da3-amd
+  DA3-SMALL: &da3-amd
     apple:
       # 2: the programs' bytes of PR #384 (one location for every op, weights shared between a part's functions)
       version: 4
@@ -1375,9 +1428,7 @@ models:
     # Intel's NPU (OpenVINO IR, converted on the machine): the weights in fp16
     intel:
       convert: {format: fp16}
-  DA3-SMALL: *da3-amd
   DA3MONO-LARGE: *da3-amd
-  DA3METRIC-LARGE: *da3-amd
   moge-2-vits: &moge-amd
     qualcomm:
       # the package compiled for an HTP (qnn-ARCH): what the role's prepare made, its programs
@@ -1416,7 +1467,6 @@ models:
     # Intel's NPU (OpenVINO IR, converted on the machine): the weights in fp16
     intel:
       convert: {format: fp16}
-  moge-2-vitb: *moge-amd
   moge-2-vitl: *moge-amd
   siglip2-base-patch16-224: &siglip-amd
     qualcomm:

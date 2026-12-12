@@ -56,7 +56,7 @@ type AgentCmd struct {
 
 // agentFlags are the coding agent's model and how it works (agent, acp).
 type agentFlags struct {
-	Model       string `short:"m" default:"LFM3-1.7B" placeholder:"NAME|EXPORT" help:"The chat model, one with tool calls: a name of bonsaiai-agent models, chat for the one recommended for the machine's memory, a family with or without a tag (gemma4, gemma4:e4b), a Hugging Face repository OWNER/NAME, or an export's directory (AMD)."`
+	Model       string `short:"m" default:"agent" placeholder:"NAME|EXPORT" help:"The chat model, one with tool calls: a name of bonsaiai-agent models, agent (the default) for the one models.yaml recommends for coding on the machine's memory and NPU, chat for the chat one, a family with or without a tag (gemma4, gemma4:e4b), a Hugging Face repository OWNER/NAME, or an export's directory (AMD)."`
 	Tools       string `default:"read,edit,write,bash" help:"The tools to offer, comma separated: read, edit, write, bash, search, fetch, check (search alone makes an assistant that looks facts up; check lets the model register a command that runs after every change); remember and forget follow them unless --no-notes."`
 	Check       string `placeholder:"COMMAND" xor:"check" help:"The command that checks the work, such as \"go test ./...\": it runs after every round that changes a file and the model sees its result; an answer while it fails is sent back once, and a task that ends while it fails is an error. Without it, the command is found for the working directory: go test ./... (go.mod), cargo test (Cargo.toml), npm test (a test script in package.json), Python's unittest or pytest (test_*.py, *_test.py), make test (a Makefile's test); that one is asked for before its first run (not with --yes or --allow) and dropped when it does not finish in time."`
 	NoCheck     bool   `name:"no-check" xor:"check" help:"Run no check found for the working directory."`
@@ -264,7 +264,7 @@ func (f *agentFlags) config(e *text.Chatter, work string) (coding.Config, error)
 	}
 	return coding.Config{
 		Dir: work, Tools: chatcli.Split(f.Tools), System: opening, Instructions: instructions,
-		Think: f.Thinks(e), KeepThinking: f.Keep, ThinkBudget: budget, Sampling: f.Sampling(),
+		Think: f.Thinks(e), KeepThinking: f.Keep, ThinkBudget: budget, Sampling: f.SamplingFor(e),
 		MaxTokens: f.N, Reserve: f.N, Steps: f.Steps, Dump: f.Dump, Log: os.Stderr,
 		Search: searcher, SearchFirst: f.SearchFirst, AllowList: chatcli.Split(f.Allow), Check: check, CheckFound: from != "",
 		CoreChars: f.CoreChars, Unconfined: f.Unconfined, Writable: chatcli.Split(f.Writable), Found: f.Found, FoldMatches: f.FoldMatches,

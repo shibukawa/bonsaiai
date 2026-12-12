@@ -69,6 +69,37 @@ func mergeByGen[K comparable, V any](base map[K]V, byGen map[string]map[K]V, gen
 	return out
 }
 
+// Sampling is a model's own way of drawing the next token (models.yaml's sampling), for the
+// requests that do not say: each field given replaces the default's (text.DefaultSampling), the
+// others stay (Over).
+type Sampling struct {
+	Temperature *float64 `yaml:"temperature" json:"temperature,omitempty"`
+	TopK        *int     `yaml:"top_k" json:"top_k,omitempty"`
+	TopP        *float64 `yaml:"top_p" json:"top_p,omitempty"`
+	Repetition  *float64 `yaml:"repetition" json:"repetition,omitempty"`
+}
+
+// Over is base with the fields s gives in place of its own: temperature, top k, top p and the
+// repetition penalty. A nil s is base.
+func (s *Sampling) Over(temperature float64, topK int, topP, repetition float64) (float64, int, float64, float64) {
+	if s == nil {
+		return temperature, topK, topP, repetition
+	}
+	if s.Temperature != nil {
+		temperature = *s.Temperature
+	}
+	if s.TopK != nil {
+		topK = *s.TopK
+	}
+	if s.TopP != nil {
+		topP = *s.TopP
+	}
+	if s.Repetition != nil {
+		repetition = *s.Repetition
+	}
+	return temperature, topK, topP, repetition
+}
+
 // Model is a model of the definitions (models.yaml).
 type Model struct {
 	Name     string // what -use and the API call it
@@ -110,6 +141,9 @@ type Model struct {
 	// and 2B: their chat templates think only when asked, and the 0.8B thinks to the budget on
 	// simple questions, docs/design/llm-qwen.md).
 	NoThink bool
+	// Sampling is the model's own sampling for the requests that do not say (nil: the
+	// default's; gpt-oss's thinking goes round in circles at the default's temperature of 0.1).
+	Sampling *Sampling
 	// Device is where the model runs by the vendor of the machine's NPU (Vendors: "amd",
 	// "apple", "intel"), Devices: "npu" or "cpu"; a vendor it leaves out runs it on the NPU
 	// (DeviceFor).
@@ -138,11 +172,19 @@ type Model struct {
 	// (models.yaml's variants): On is the model as a machine runs it. Lookup and Catalog have it
 	// as it is; Resolve, ResolveFor and Pick give it On the machine.
 	Variants map[int]Variant
+	// Chips change Run on the Macs that take a chip's Core AI exports (ExportChips: the M1's, and
+	// the M2's for it and the later ones), over the variant of the machine's memory: a chip
+	// whose Neural Engine holds less runs the model in smaller programs (models.yaml's chips).
+	Chips map[string]Run
 	// AMDExport is how tools/amd/iron_export_lm.py exports the model for AMD's NPU when its
 	// export is not here: the exporter's model and options (PrepareAMD), from its recipe
 	// (model-recipes.yaml amd: the args but {in} and {out}); none for a model AMD's NPU has no
 	// form of from that script.
 	AMDExport []string
+	// AMDScript is the script of tools/amd that makes the export from AMDExport (its recipe's):
+	// "" for iron_export_lm.py, or flm_prepare.py (a dense Qwen3.5's export for AMD FastFlowLM's
+	// overlays alone, which the same arguments' form gives: MODEL, then its options)
+	AMDScript string
 	// Recipe is the model whose recipe (model-recipes.yaml) this one is made by: its own, else
 	// that of the model it is like (models.yaml like); "" for none.
 	Recipe string
@@ -419,13 +461,18 @@ type Run struct {
 	// holds its long caches in on the host (decode.ParseKVFormat: f16, int8 or int4; "" for the
 	// attention programs' chunks): int8 and int4 for a long context in less memory.
 	KV string
+	// FormatFor is another weight format for some tensors of its programs, comma separated
+	// SUBSTRING=FORMAT rules as --format-for takes them (Setup.FormatFor, in the programs' names):
+	// FrogNano-4B's mlp.gate_proj=lut4 on an M1, whose Neural Engine holds less (Chips).
+	FormatFor string
 }
 
 // over is r with the fields o gives.
 func (r Run) Over(o Run) Run {
 	return Run{Prefill: cmp.Or(o.Prefill, r.Prefill), Format: cmp.Or(o.Format, r.Format),
 		Context: cmp.Or(o.Context, r.Context), Paged: cmp.Or(o.Paged, r.Paged), Tier: cmp.Or(o.Tier, r.Tier),
-		Codes: cmp.Or(o.Codes, r.Codes), Experts: cmp.Or(o.Experts, r.Experts), KV: cmp.Or(o.KV, r.KV)}
+		Codes: cmp.Or(o.Codes, r.Codes), Experts: cmp.Or(o.Experts, r.Experts), KV: cmp.Or(o.KV, r.KV),
+		FormatFor: cmp.Or(o.FormatFor, r.FormatFor)}
 }
 
 // zero reports whether r gives nothing.
@@ -450,8 +497,22 @@ type Variant struct {
 }
 
 // On is the model as a machine of machine GB runs it: with the variant of the largest memory the
-// machine has (Variants), or as it is when none is that small.
-func (m Model) On(machine int) Model {
+// machine has (Variants), or as it is when none is that small, and the run of the machine's chip
+// (Chips) over it.
+func (m Model) On(machine int) Model { return m.OnChip(machine, ChipName()) }
+
+// OnChip is On for a Mac of chip (of Chips; "" for none of Apple's): the run of the chip whose
+// exports it takes (ExportChipOf) over that of its memory.
+func (m Model) OnChip(machine int, chip string) Model {
+	m = m.onMemory(machine)
+	if r, ok := m.Chips[ExportChipOf(chip)]; ok {
+		m.Run = m.Run.Over(r)
+	}
+	return m
+}
+
+// onMemory is the model with the variant of the largest memory a machine of machine GB has.
+func (m Model) onMemory(machine int) Model {
 	m.RunsOn = machine
 	best := 0
 	for gb := range m.Variants {

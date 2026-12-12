@@ -19,6 +19,7 @@ import (
 	"github.com/shibukawa/bonsaiai/internal/console"
 	"github.com/shibukawa/bonsaiai/internal/finish"
 	"github.com/shibukawa/bonsaiai/internal/llm"
+	"github.com/shibukawa/bonsaiai/internal/llm/flmdec"
 	"github.com/shibukawa/bonsaiai/internal/recipe"
 	shared "github.com/shibukawa/bonsaiai/internal/store"
 	amdtools "github.com/shibukawa/bonsaiai/tools/amd"
@@ -57,14 +58,18 @@ func AMDExportDir(m Model) string {
 	if len(m.AMDExport) == 0 {
 		return ""
 	}
-	return filepath.Join(AMDRoot(), m.Name+".amd-npu2"+amdSuffix(m.AMDExport[1:]))
+	return filepath.Join(AMDRoot(), m.Name+cache.AMDExportStem(cache.AMDTarget)+amdSuffix(m.AMDExport[1:]))
 }
 
 // isExport reports whether dir is a whole export of iron_export_lm.py: it has its manifest
 // (PrepareAMD writes the export beside it and renames it into place when it is done).
 func isExport(dir string) bool {
-	_, err := os.Stat(filepath.Join(dir, "manifest.json"))
-	return err == nil
+	if _, err := os.Stat(filepath.Join(dir, "manifest.json")); err == nil {
+		return true
+	}
+	// a dense Qwen3.5's export for AMD FastFlowLM's overlays, its images written (flmdec)
+	e, ok, err := flmdec.ReadF35Export(dir)
+	return err == nil && ok && e.Version == flmdec.F35ExportVersion
 }
 
 // FindAMDExport is the export of model m here: the one models.yaml pins for it (AMDRunName),
@@ -88,9 +93,10 @@ func FindAMDExport(m Model) string {
 }
 
 // handMadeNames are the names of exports of model m made by hand that bonsaiai-chat runs:
-// NAME.amd-npu2-q4, else NAME.amd-npu2.
+// NAME.amd-npu2-q4, else NAME.amd-npu2 (.amd-npu1 on XDNA 1).
 func handMadeNames(m Model) []string {
-	return []string{m.Name + ".amd-npu2-q4", m.Name + ".amd-npu2"}
+	stem := cache.AMDExportStem(cache.AMDTarget)
+	return []string{m.Name + stem + "-q4", m.Name + stem}
 }
 
 // OnlyAMD reports whether the NPU models run on is AMD's: no backend named (backend or
@@ -257,7 +263,7 @@ func prepareAMD(ctx context.Context, m Model, log io.Writer, byHand string) (str
 	// hub is not asked for the commit)
 	var recipe map[string]string
 	if len(shared.Sources()) > 0 {
-		recipe = ExportRecipe(ctx, m, "iron_export_lm.py", m.AMDExport)
+		recipe = ExportRecipe(ctx, m, AMDScript(m), m.AMDExport)
 	}
 	// else one made by hand under its name and put in the sources (bonsaiai-dev sources import)
 	imported := []SharedRecipe{{Kind: ImportKind, Recipe: ImportedRecipe(m, cache.AMDTarget, filepath.Base(out))}}
@@ -306,16 +312,62 @@ func exportAMD(ctx context.Context, python []string, m Model, out string, logf f
 			return err
 		}
 	}
+	// a checkpoint held otherwise than the release's (gpt-oss with its experts unpacked) is
+	// written again in the release's form, and exported from that (llm.Repacked)
+	ck, err := repacked(m, ck, logf, log)
+	if err != nil {
+		return err
+	}
 	// the recipe's (model-recipes.yaml) for the machine m runs as (Model.On), and the extra
 	// arguments of this generation
 	args := append([]string{m.AMDExport[0], ck, ExportOut}, m.AMDExport[1:]...)
 	placeExpertsStats(m, ck, args, logf)
 	var steps []recipe.Step
+	var drafter []string
 	if f, err := recipe.Get(); err == nil {
-		args = append(args, f.AMDExtra(m.Recipe, AMDGeneration)...)
+		args = append(args, f.AMDExtra(m.Recipe, AMDGeneration())...)
 		steps = f.AMDFinish(m.Recipe)
+		if repo := f.AMDDrafter(m.Recipe); repo != "" {
+			// the drafter the export holds (its release, fetched as the model's)
+			for _, name := range []string{"config.json", "model.safetensors"} {
+				if _, err := fetch(ctx, repo, name, log); err != nil {
+					return fmt.Errorf("%s's drafter (%s): %w", m.Name, repo, err)
+				}
+			}
+			base, _, _ := strings.Cut(repo, "@")
+			drafter = []string{RepoDir(base), repo}
+		}
 	}
-	return RunIRON(ctx, python, m.Name, LMTool, args, out, log, steps)
+	return RunIRON(ctx, python, m.Name, AMDScript(m), args, out, log, steps, drafter...)
+}
+
+// repacked is the checkpoint to convert model m from: ck, its release as downloaded, or when its
+// structure says that one holds tensors in a form the conversions do not read (llm.Repacked:
+// gpt-oss's experts unpacked to bf16), the one written again from it in the cache's derived/
+// (DerivedDir), made here when it is not there whole.
+func repacked(m Model, ck string, logf func(string, ...any), log io.Writer) (string, error) {
+	raw, err := os.ReadFile(filepath.Join(ck, "config.json"))
+	if err != nil {
+		return ck, nil
+	}
+	arch, err := llm.Detect(raw)
+	if err != nil {
+		return ck, nil
+	}
+	model, err := arch.LoadConfig(raw)
+	if err != nil {
+		return ck, nil
+	}
+	rp, ok := model.(llm.Repacked)
+	if !ok {
+		return ck, nil
+	}
+	out := DerivedDir(strings.TrimPrefix(m.Source(), "hf:"))
+	logf("%s: %s", m.Name, rp.Unpacked())
+	if err := rp.Repack(ck, out, log); err != nil {
+		return "", fmt.Errorf("%s: writing its checkpoint again: %w", m.Name, err)
+	}
+	return out, nil
 }
 
 // placeExpertsStats puts the importance of the experts' columns (internal/llm/experts' Stats file,
@@ -352,7 +404,9 @@ const ExportOut = "{out}"
 // made beside out (out.part, its log out.log), finished as the recipe says (finish.Run: its
 // tokenizer files made binary) and renamed to out when whole, out.done written last. The
 // exporter's latest line follows a bar on log.
-func RunIRON(ctx context.Context, python []string, name, script string, args []string, out string, log io.Writer, steps []recipe.Step) error {
+//
+// drafter, where given, is the recipe's drafter's directory and its name (finish.Run's sources).
+func RunIRON(ctx context.Context, python []string, name, script string, args []string, out string, log io.Writer, steps []recipe.Step, drafter ...string) error {
 	tools, err := amdtools.Extract(cache.Sub("tools"))
 	if err != nil {
 		return err
@@ -420,7 +474,11 @@ func RunIRON(ctx context.Context, python []string, name, script string, args []s
 		os.RemoveAll(part)
 		return fmt.Errorf("exporting %s for AMD's NPU failed (%v); the end of %s:\n%s", name, err, logPath, tail(logPath, 15))
 	}
-	if err := finish.Run(part, steps); err != nil {
+	src := "" // iron_export_lm.py's MODULE:NAME CHECKPOINT OUT: the checkpoint (a finish step's flm reads it)
+	if len(args) > 1 {
+		src = args[1]
+	}
+	if err := finish.Run(part, steps, append([]string{src}, drafter...)...); err != nil {
 		bar.Done("failed")
 		return fmt.Errorf("exporting %s for AMD's NPU: %w (the export is left in %s)", name, err, part)
 	}

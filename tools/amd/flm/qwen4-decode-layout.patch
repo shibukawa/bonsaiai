@@ -1,0 +1,34 @@
+--- a/flm-dev-kit/FLM_Xclbin/Qwen4/decode_layer/kernel/decode_core.cc	2026-12-09 14:49:42.038271826 +0900
++++ b/flm-dev-kit/FLM_Xclbin/Qwen4/decode_layer/kernel/decode_core.cc	2026-12-09 14:49:42.053629862 +0900
+@@ -213,7 +213,7 @@
+         const int rows = q4 ? 32 : 16, slices = rows / 8;
+         if (pk) { cur = take(); off = 0; }
+         for (int g = 0; g < groups; g++) {
+-            for (int i = 0; i < 12 * 64; i += 64) aie::store_v(acc + i, aie::zeros<float, 64>());
++            for (int i = 0; i < 16 * 64; i += 64) aie::store_v(acc + i, aie::zeros<float, 64>());
+             for (int cb = 0; cb < nc; cb++) {
+                 prep_x(xr, xnr, xs, xv + 256 * cb, q4);
+                 for (int b = 0; b < nb; b++) {
+@@ -304,7 +304,10 @@
+             // blocks (rows 1024 row ..) over the whole h: 16 y units of 64 rows
+             read((uint8*)x, 2048 * 2);
+             give();
+-            gemv(8, 8, 2, true, true, x, false);
++            // bonsaiai's layout: a half's gate | up units [pair 4][cb 8][block 2][gate, up] (the pair's two
++            // 32-row blocks side by side, as its prompt chunk's experts read them): 4 groups of 4 units, unit
++            // b = 2 block + (gate, up) of group p lands at gu's (b & 1) HF + 32 (2 p + block), as before
++            gemv(4, 8, 4, true, true, x, false);
+             if (row == 0) {
+                 _lock_acquire(HB_C3);
+                 mem_barrier();
+--- a/flm-dev-kit/FLM_Xclbin/Qwen4/decode_layer/iron/decode_aie.py	2026-12-09 14:49:42.041271832 +0900
++++ b/flm-dev-kit/FLM_Xclbin/Qwen4/decode_layer/iron/decode_aie.py	2026-12-09 14:49:42.053839568 +0900
+@@ -174,7 +174,7 @@
+             unit_ty = np.ndarray[(UNIT,), np.dtype[np.uint8]]
+             y_ty = np.ndarray[(Y_UNIT,), np.dtype[np.float32]]
+             x_ty = np.ndarray[(X_MAX,), np.dtype[np.uint16]]
+-            acc_ty = np.ndarray[(12 * 64,), np.dtype[np.float32]]
++            acc_ty = np.ndarray[(16 * 64,), np.dtype[np.float32]]
+             # one column block's prepared x: xnr 8 x 64 fp32, xs 8 x 8 bf16, xr 32 x 64 bf16; ss 16 x 64 bf16
+             xn_ty = np.ndarray[(512,), np.dtype[np.float32]]
+             xs_ty = np.ndarray[(64,), np.dtype[np.uint16]]

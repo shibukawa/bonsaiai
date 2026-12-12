@@ -22,6 +22,7 @@ import (
 
 	"github.com/shibukawa/bonsaiai"
 	"github.com/shibukawa/bonsaiai/internal/chat"
+	"github.com/shibukawa/bonsaiai/internal/llm"
 	"github.com/shibukawa/bonsaiai/internal/llm/iron"
 	"github.com/shibukawa/bonsaiai/internal/tokenizer"
 )
@@ -107,10 +108,17 @@ func main() {
 	mtpDir := flag.String("mtp", "", "a prompt of -record-tokens tokens of -text, its next token, then the MTP layer on it: its row 0's logits and the ids into this directory (mtp.json), for tools/ref/ref_qwen4_mtp.py check-device")
 	recordCalls := flag.Int("record-calls", 4, "the calls -record writes: the prompt's, then greedy decode steps")
 	stateBF16 := flag.Bool("state-bf16", false, "marks' recurrent states in bf16 (iron.Model.StateBF16, the chat engine's under 48 GB)")
+	flm := flag.Bool("flm", false, "decode steps on AMD FastFlowLM's overlay (the export's flm files, iron.Model.OpenFLM), as the chat engine runs them")
 	ring := flag.Bool("ring", false, "check going back in the recurrent states' ring (--state-ring) on check/'s prompt: the last boundary read again, the first one refused once dropped, a mark taken and put back")
 	flag.Parse()
 	dir := flag.Arg(0)
 	ctx := context.Background()
+	// the NPU's lock, as the chat engine takes it for an IRON export: with another process's model on
+	// the NPU the two take turns, a change of hardware context a command (24 to 33 ms each), which
+	// spoils both's times
+	if err := llm.LockNPU(ctx); err != nil {
+		log.Fatal(err)
+	}
 	dev, err := bonsaiai.Open(ctx, bonsaiai.WithVendor(bonsaiai.VendorAMD))
 	if err != nil {
 		log.Fatal(err)
@@ -126,6 +134,11 @@ func main() {
 	// Qwen4's n-gram rows: its table (in the export, or a checkpoint derived in the cache)
 	if err := chat.OpenIronContextRows(m, dir); err != nil {
 		log.Fatal(err)
+	}
+	if *flm {
+		if ok, err := m.OpenFLM(ctx); err != nil || !ok {
+			log.Fatalf("FastFlowLM's overlay: %v (the export holds its files: %v)", err, ok)
+		}
 	}
 	log.Printf("loaded in %.1f s", time.Since(t0).Seconds())
 	if *verify {

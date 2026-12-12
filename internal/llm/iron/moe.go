@@ -7,6 +7,7 @@ import (
 	"os"
 	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -35,6 +36,13 @@ type HostStep struct {
 	// SB, where above 0, is moe_route's x stream in objects of SB rows (iron_moep's stream_x_tiles:
 	// MoEGroupGateUp on the matrix unit), the tail objects' count in the counts' word moeTail
 	SB int `json:"sb,omitempty"`
+	// Passes is how often x's stream holds each object: 2 (the gate's pass, then the up's; 0 says
+	// it too) or 1 (FastFlowLM's Q4_K units, q4kf: a block's gate and up units read together)
+	Passes int `json:"passes,omitempty"`
+	// Picked, where above 0, is a decode step's moe_route whose operators read the row's Picked
+	// experts alone (iron_moep's picked form): group i is the i-th of them in the tables' order,
+	// a row each, and the call's value e<Layer>_<i> its expert
+	Picked int `json:"picked,omitempty"`
 	// moe_route_rows (the version checking drafts, iron_qwen35.SparseMoe.rows_body): Rows rows of
 	// the router's logits read; each row's Top experts become the values e<Layer>_<Top row + k>,
 	// its weights (and the shared expert's sigmoid after them) a row of WV bf16 written
@@ -95,7 +103,10 @@ type HostStep struct {
 	// qsa (Qwen4's sparse attention, qsa.go): the attention of a full attention layer, its
 	// reads q, the indexer's queries, the keys, the values and the indexer's keys, its write
 	// the heads' output
-	QSA    *QSA     `json:"qsa,omitempty"`
+	QSA *QSA `json:"qsa,omitempty"`
+	// gdn (a decode step's Gated DeltaNet on the host, gdn.go): its reads the projection's row, z
+	// and the convolution's taps, its writes the gated norm's output and the layer's state slots
+	GDN    *GDN     `json:"gdn,omitempty"`
 	Reads  []Region `json:"reads"`
 	Writes []Region `json:"writes"`
 }
@@ -428,14 +439,19 @@ func (m *Model) xsBuffer(p int) *[]byte {
 	return m.xsBufs[p]
 }
 
-// moeTiles is a moe_route's x stream in objects of sb rows (HostStep.SB), objs of them in all.
-type moeTiles struct{ sb, objs int }
+// moeTiles is a moe_route's x stream in objects of sb rows (HostStep.SB), objs of them in all,
+// each passes times.
+type moeTiles struct{ sb, objs, passes int }
 
 func (h *HostStep) tiles() moeTiles {
 	if h.SB <= 0 {
 		return moeTiles{}
 	}
-	return moeTiles{sb: h.SB, objs: h.Writes[1].Bytes / (2 * h.SB * moeKT)}
+	p := h.Passes
+	if p == 0 {
+		p = 2
+	}
+	return moeTiles{sb: h.SB, objs: h.Writes[1].Bytes / (2 * h.SB * moeKT), passes: p}
 }
 
 // rowsPass is pass p of a moe_route step whose choices (token*top+k) are by the table's expert
@@ -518,8 +534,8 @@ func rowsPassTiles(rt *moeRoute, p int, groups [][]int, rows []byte, a, K, top i
 		at += len(list)
 		starts[e] = x
 		t := (len(list) + sb - 1) / sb
-		objs += 2 * kbs * t
-		x += 2 * kbs * t * sb * moeKT
+		objs += tl.passes * kbs * t
+		x += tl.passes * kbs * t * sb * moeKT
 	}
 	putCount(ps.counts, moePad, a-real)
 	putCount(ps.counts, moeTail, tl.objs-objs)
@@ -536,7 +552,7 @@ func rowsPassTiles(rt *moeRoute, p int, groups [][]int, rows []byte, a, K, top i
 			for e := int(next.Add(1) - 1); e < len(groups); e = int(next.Add(1) - 1) {
 				list, x := groups[e], starts[e]
 				t := (len(list) + sb - 1) / sb
-				for g := 0; g < 2; g++ { // the gate's pass over the k-blocks, then the up's
+				for g := 0; g < tl.passes; g++ { // the gate's pass over the k-blocks, then the up's
 					for kb := 0; kb < K/moeKT; kb++ {
 						for i := 0; i < t*sb; i++ {
 							dst := ps.xs[2*x : 2*(x+moeKT)]
@@ -1070,7 +1086,31 @@ func (m *Model) runMoECommand(ctx context.Context, v *version, rt *moeRoute, rou
 		}
 		t1 := time.Now()
 		if err := run(); err != nil {
-			return err
+			// amdxdna's timeout of an experts' command: about one in a thousand of them hangs
+			// (4 to 7 of 2000 chunks of a 4-layer model, whatever the tables' format and the
+			// operators' version; the operators alone ran 12000 times without one, and the cause
+			// is not known). The context runs again after it, and the command's inputs are the
+			// host's: written again (its y may lie over the shared expert's input), it runs again.
+			if !isTimeout(err) {
+				return err
+			}
+			m.logf("experts' command of layer %d timed out: run again", route.Layer)
+			if err := m.writeRegion(v, route.Reads[1], rt.hn); err != nil {
+				return err
+			}
+			if err := m.writeRegion(v, route.Writes[0], p.counts); err != nil {
+				return err
+			}
+			if p.copies != nil {
+				if err := m.writeCopies(v, route.Writes[1], rt.hn, p.copies); err != nil {
+					return err
+				}
+			} else if err := m.writeRegion(v, route.Writes[1], p.xs); err != nil {
+				return err
+			}
+			if err := run(); err != nil {
+				return fmt.Errorf("%w (run again after a timeout)", err)
+			}
 		}
 		t2 := time.Now()
 		if p.slotRows != nil {
@@ -1289,4 +1329,114 @@ func (m *Model) moeHostRouteMX4(v *version, h *HostStep, n int) (*moeRoute, erro
 		rt.passes = append(rt.passes, ps)
 	}
 	return rt, nil
+}
+
+// decodeRoute runs a decode step's moe_route (its experts' tables q4kf, iron_qwen35's
+// SparseMoe.body): the row's choices into the one pass's counts and x's stream, the route kept
+// for the layer's moe_combine before the next command.
+func (m *Model) decodeRoute(v *version, h *HostStep, values map[string]int64) error {
+	rt, err := m.moeHostRoute(v, h, 1)
+	if err != nil {
+		return err
+	}
+	if len(rt.passes) != 1 {
+		return fmt.Errorf("iron: a decode step's moe_route of layer %d in %d passes", h.Layer, len(rt.passes))
+	}
+	p := &rt.passes[0]
+	if h.Picked > 0 {
+		// the route's groups are the experts with rows in the tables' order, x's stream theirs:
+		// the same stream for the operators' groups, the counts by group, the experts the values
+		counts := make([]byte, len(p.counts))
+		copy(counts[4*h.Experts:], p.counts[4*h.Experts:]) // the padding rows' and the tail's
+		g := 0
+		for e := 0; e < h.Experts; e++ {
+			c := uint32(p.counts[4*e]) | uint32(p.counts[4*e+1])<<8
+			if c == 0 {
+				continue
+			}
+			if c != 1 || g >= h.Picked {
+				return fmt.Errorf("iron: a decode step's moe_route of layer %d: expert %d with %d rows, group %d of %d", h.Layer, e, c, g, h.Picked)
+			}
+			putCount(counts, g, 1)
+			values[fmt.Sprintf("e%d_%d", h.Layer, g)] = int64(e)
+			g++
+		}
+		if g != h.Picked {
+			return fmt.Errorf("iron: a decode step's moe_route of layer %d chose %d experts, not %d", h.Layer, g, h.Picked)
+		}
+		p.counts = counts
+	}
+	if err := m.writeRegion(v, h.Writes[0], p.counts); err != nil {
+		return err
+	}
+	if err := m.writeRegion(v, h.Writes[1], p.xs); err != nil {
+		return err
+	}
+	if m.decRoutes == nil {
+		m.decRoutes = map[int]*moeRoute{}
+	}
+	m.decRoutes[h.Layer] = rt
+	m.decLast = func() string { // for a failed command's message
+		s := fmt.Sprintf("layer %d experts", h.Layer)
+		for g := 0; g < h.Picked; g++ {
+			s += fmt.Sprintf(" %d", values[fmt.Sprintf("e%d_%d", h.Layer, g)])
+		}
+		return s
+	}
+	return nil
+}
+
+// decodeCombine runs a decode step's moe_combine: the experts' rows read, combined as a prompt's.
+func (m *Model) decodeCombine(v *version, h *HostStep) error {
+	rt := m.decRoutes[h.Layer]
+	if rt == nil {
+		return fmt.Errorf("iron: layer %d's moe_combine without its route", h.Layer)
+	}
+	delete(m.decRoutes, h.Layer)
+	yr := h.Reads[1]
+	K := h.Reads[0].Shape[1]
+	y, err := m.viewRegion(v, yr, min(yr.Bytes, 2*rt.passes[0].outRows*K))
+	if err != nil {
+		return err
+	}
+	rt.outs = append(rt.outs[:0], append([]byte(nil), y...))
+	return m.moeHostCombine(v, h, rt, 1)
+}
+
+// isTimeout says whether err is amdxdna's timeout of a command (ERT_CMD_STATE_TIMEOUT: its
+// watchdog found the context without progress).
+func isTimeout(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "ERT_CMD_STATE_TIMEOUT")
+}
+
+// decodeAgain runs a decode step's command k again after amdxdna's timeout (was), where it is the
+// experts' command of a layer routed on the host (decodeRoute): its inputs written again, as
+// runMoECommand does for a prompt chunk's. was for another command.
+func (m *Model) decodeAgain(ctx context.Context, v *version, k int, was error) error {
+	for i := range v.m.Host {
+		h := &v.m.Host[i]
+		rt := m.decRoutes[h.Layer]
+		if h.Command != k || h.Kind != "moe_route" || rt == nil || k >= len(v.runs) {
+			continue
+		}
+		m.logf("experts' command of layer %d timed out: run again", h.Layer)
+		p := rt.passes[0]
+		for _, w := range []struct {
+			r Region
+			b []byte
+		}{{h.Reads[1], rt.hn}, {h.Writes[0], p.counts}, {h.Writes[1], p.xs}} {
+			if err := m.writeRegion(v, w.r, w.b); err != nil {
+				return err
+			}
+		}
+		f, err := v.runs[k].Submit()
+		if err != nil {
+			return err
+		}
+		if err := f.Wait(ctx); err != nil {
+			return fmt.Errorf("%w (run again after a timeout)", err)
+		}
+		return nil
+	}
+	return was
 }

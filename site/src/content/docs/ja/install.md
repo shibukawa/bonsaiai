@@ -15,7 +15,7 @@ go install github.com/shibukawa/bonsaiai/cmd/...@latest   # コマンドを ~/go
 bonsaiai service install        # macOS と Linux: コマンドがモデルを動かす bonsaiaid のサービス
 ```
 
-macOS と Linux では、コマンドは `bonsaiaid` の中でモデルを動かします。ユーザーごとのサービスで、コマンドがつなぐと起動し、使われなくなると終わります (Mac は LaunchAgent、Linux は systemd のユーザーユニット)。入れていないとコマンドはそう言って止まります。`BONSAIAI_DAEMON=off` ならコマンド単体で動きます。Windows にはまだサービスがありません (下の Snapdragon X を見てください)。`go install` でバイナリーを入れ替えると、次の起動から新しいものが動きます。
+macOS と Linux では、コマンドは `bonsaiaid` の中でモデルを動かします。ユーザーごとのサービスで、コマンドがつなぐと起動し、使われなくなると終わります (Mac は LaunchAgent、Linux は systemd のユーザーユニット)。入れていないとコマンドはそう言って止まります。Windows にはまだサービスがありません (下の Snapdragon X を見てください)。`go install` でバイナリーを入れ替えると、次の起動から新しいものが動きます。
 
 ## Mac (Apple Silicon)
 
@@ -26,6 +26,22 @@ macOS と Linux では、コマンドは `bonsaiaid` の中でモデルを動か
 詳しくは [INSTALL_APPLE.ja.md](https://github.com/shibukawa/bonsaiai/blob/main/INSTALL_APPLE.ja.md)
 
 ## AMD Ryzen AI (Linux)
+
+:::caution[XDNA1 (Phoenix、Hawk Point、Ryzen 7040/8040) は未検証です。試して報告をお願いします]
+確かめたのは Strix Point (XDNA2、Ryzen AI 9 365) だけです。XDNA1 は NPU で動くプログラムの形が違い (full ELF がなく、4 列で演算ごとの xclbin)、今のところ XDNA1 の実機で一度も動かしていません。
+
+- **LFM3-1.7B だけ、XDNA1 向けに前もって作って配っています。** XDNA1 の機械では、コマンドが機種を見てこちらを取ってきます。同じ形のものを XDNA2 で動かすと正しく答えますが、XDNA1 で動くかはわかりません。
+- ほかのモデルは XDNA1 向けにはまだ作れません。
+
+XDNA1 の機械をお持ちなら、次を試して、結果を GitHub の issue で教えてください。動いた場合も、動かなかった場合も助かります。
+
+```sh
+bonsaiai-dev report -o report.md                 # NPU の確認
+bonsaiai-chat -m LFM3-1.7B "日本の首都は？"       # LFM3-1.7B を XDNA1 の NPU で
+```
+
+失敗したときは `bonsaiai issue` で、エラーとこの機械の NPU が入った issue の下書きができます。
+:::
 
 1. BIOS で NPU (IPU) を有効にします。カーネルは 6.17 以降を (`amdxdna` ドライバーは 6.14 から本体に入っています)。
 2. ドライバーとファームウェアを、Ubuntu なら AMD の PPA から:
@@ -40,21 +56,56 @@ macOS と Linux では、コマンドは `bonsaiaid` の中でモデルを動か
    ```
 4. モデルは Hugging Face から変換済みで来ます。変換済みが公開されていないモデルだけはその機械で変換し、AMD の IRON (Python、mlir-aie) が一度要ります: その環境を `BONSAIAI_IRON_ENV` で教えます。ある機械で変換したものは、同じ NPU のほかの機械でそのまま動きます。
 
-詳しい手順、Windows (未確認)、困ったときは [INSTALL_AMD.ja.md](https://github.com/shibukawa/bonsaiai/blob/main/INSTALL_AMD.ja.md)
+詳しい手順と困ったときは [INSTALL_AMD.ja.md](https://github.com/shibukawa/bonsaiai/blob/main/INSTALL_AMD.ja.md)
+
+### Windows
+
+:::caution[Windows では未確認]
+Windows では、AMD の NPU ドライバーが入れる XRT を、Bonsai AI Engine の小さな C のライブラリ (xrtshim) から呼びます。同じ経路を Linux の XRT の上では確かめましたが、Windows ではまだ一度も動かしていません。手順は予定であって、確かめたものではありません。
+:::
+
+- AMD の Ryzen AI の NPU ドライバー。`C:\Windows\System32\AMD\xrt-smi.exe examine` に NPU が出ること。
+- `GOOS=windows GOARCH=amd64` でビルドし、`bonsaiai-dev info` で NPU のバックエンドが `xrt` と出るか見ます。
+- Windows には `bonsaiaid` のサービスがまだありません: コマンドを使うあいだ別のターミナルで `bonsaiaid serve` を動かします。
+
+手順: [INSTALL_AMD.ja.md の Windows の節](https://github.com/shibukawa/bonsaiai/blob/main/INSTALL_AMD.ja.md)
 
 ## Intel Core Ultra (Linux、Windows)
+
+Intel AI Boost (タスクマネージャーやデバイスマネージャーでの NPU の名前) です。
+
+:::caution[実機で確かめたのは一部だけ]
+実機で動かしたのは Core Ultra 5 135U (Meteor Lake) の Windows 11 1 台だけで、確かめたのは `bonsaiai-dev report`、チャット (LFM3-1.7B)、エージェント、翻訳 (PLaMo 3 Translate 0.8B) です。
+- **Linux の実機は未確認です。** 手順はドライバーの資料に沿ったものです。
+- **Lunar Lake、Arrow Lake、Panther Lake などは未確認です。**
+- **ほかのモデル** (画像、音声、画像生成、Gemma 4 など) は OpenVINO の CPU で同じプログラムを確かめただけで、NPU のコンパイラーが受け付けるか、速さ、メモリはわかっていません。
+
+実機で動かした結果の報告が、いま一番助かります。
+:::
 
 - Linux: Intel の NPU のパッケージ (`intel-level-zero-npu`、`intel-driver-compiler-npu`、`intel-fw-npu`、`libze1`) と `render` グループ。
 - Windows 11: Intel の NPU ドライバーだけ。
 
-詳しくは [INSTALL_INTEL.ja.md](https://github.com/shibukawa/bonsaiai/blob/main/INSTALL_INTEL.ja.md)。いま一番助かるのは、実機で動かした結果の報告です。
+詳しくは [INSTALL_INTEL.ja.md](https://github.com/shibukawa/bonsaiai/blob/main/INSTALL_INTEL.ja.md)
 
 ## Snapdragon X (Windows on Arm)
 
+:::caution[最初の Snapdragon X (X Elite、X Plus) は未検証です。試して報告をお願いします]
+確かめたのは Snapdragon X2 Plus (Hexagon V81) だけです。最初の世代の Snapdragon X (Hexagon V73) 向けにも、前もってコンパイルしたパッケージを作って配っていますが、V73 の実機では一度も動かしていません。その機械のドライバーが読めるかもわかっていません (読めなければ、その機械でモデルを変換・コンパイルするので時間がかかります)。
+
+Snapdragon X の機械をお持ちなら、次を試して、結果を GitHub の issue で教えてください。動いた場合も、動かなかった場合も助かります。
+
+```sh
+bonsaiai-dev report -o report.md                 # NPU の確認
+bonsaiai-chat -m LFM3-1.7B "日本の首都は？"       # チャットのモデルを HTP で
+```
+
+失敗したときは `bonsaiai issue` で、エラーとこの機械の NPU が入った issue の下書きができます。
+:::
+
 - Windows 11 on Arm と、その機械の NPU ドライバー (中の Hexagon NPU Runtime Driver) だけで動きます。Qualcomm の QNN のフロントエンドはコマンドに組み込んであるので (windows/arm64)、ほかに入れるものはありません。
 - その機械でビルドします (上の `go install`、windows/arm64 の Go で)。
-- Windows には `bonsaiaid` のサービスがまだありません: コマンドを使うあいだ別のターミナルで `bonsaiaid serve` を動かすか、`BONSAIAI_DAEMON=off` にします。
-- 確かめたのは Snapdragon X2 Plus (Hexagon V81)。チャットのモデルのパッケージは最初の Snapdragon X (V73) 向けにも作っていますが、まだ動かしていません。
+- Windows には `bonsaiaid` のサービスがまだありません: コマンドを使うあいだ別のターミナルで `bonsaiaid serve` を動かします。
 - ほとんどのモデルが動きます: チャット、翻訳、絵や音声を読むモデル、画像生成、音声合成、書き起こし、音楽、効果音、画像認識のモデル。モデルの初回は HTP 向けにコンパイルします (数分。画像生成は 1 時間以上)。先にコンパイルしたパッケージが取得元にあれば、それを使います。
 
 詳しくは [docs/design/qualcomm.ja.md](https://github.com/shibukawa/bonsaiai/blob/main/docs/design/qualcomm.ja.md)

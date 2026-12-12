@@ -524,6 +524,8 @@ def main(argv=None) -> int:
     ap.add_argument("--random-weights", type=int, default=None, help="weights drawn at this seed")
     ap.add_argument("--device", default="npu2")
     ap.add_argument("--cols", type=int, default=8)
+    ap.add_argument("--q4-prefill", choices=("bfp16", "bf16"), default=None,
+                    help="how a prompt chunk's q4 linears dequantize (iron_q4.PREFILL): bfp16, bf16 on npu1 by default")
     ap.add_argument("--per-step", action="store_true", help="package each version as an xclbin per step (as on NPU1, which has no full ELF)")
     ap.add_argument("--check", type=int, default=0, metavar="TOKENS", help="write a check of a prompt of TOKENS tokens")
     ap.add_argument("--steps", type=int, default=3, help="greedy steps of the check")
@@ -563,6 +565,11 @@ def main(argv=None) -> int:
     if hasattr(module, "bonsaiai_arguments"):
         module.bonsaiai_arguments(ap, name)
     a = ap.parse_args(argv)
+    if a.q4_prefill or a.device == "npu1":
+        import iron_q4
+
+        # npu1 (AIE2) has no BFP16: a prompt chunk's q4 linears dequantize into bf16 (QDequant)
+        iron_q4.PREFILL["q4"] = a.q4_prefill or "bf16"
     Model = module.bonsaiai_model(a, name) if hasattr(module, "bonsaiai_model") else getattr(module, name)
     if a.q4_codes:
         if getattr(a, "q4", None) is False:  # a model of no --q4 (gpt-oss) quantizes its parts without it
@@ -589,7 +596,7 @@ def main(argv=None) -> int:
     if a.command_per_step or a.command_per_step_decode:  # last: it overrides the cuts the installs above make
         install_command_per_step(a.out, a.command_per_step_decode)
     model = Model.from_checkpoint(a.checkpoint, random_weights=a.random_weights, max_seq_len=a.max_seq_len)
-    pipelines = a.mha_pipelines
+    pipelines = min(a.mha_pipelines, a.cols)  # a pipeline a column at most (npu1's 4)
     if pipelines > 1:
         prompt_attention_profile(model, pipelines)
     if a.q4_codes:

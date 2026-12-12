@@ -35,6 +35,18 @@ func Chip() string { return ChipName() }
 // a kind of its own here.
 var ExportChips = []string{"M1", "M2"}
 
+// ExportChipOf is the chip of ExportChips whose Core AI exports a Mac of chip takes: its own, else
+// the last of them for a later chip (TakesExportsOf); "" for a machine of none of Apple's chips.
+func ExportChipOf(chip string) string {
+	switch {
+	case slices.Contains(ExportChips, chip):
+		return chip
+	case slices.Contains(Chips, chip):
+		return ExportChips[len(ExportChips)-1]
+	}
+	return ""
+}
+
 // ActAsChip makes the process convert as a Mac of chip (of Chips; "" for this machine's) would:
 // bonsaiai-dev models package makes each chip's Core AI exports on any machine. It returns what
 // undoes it.

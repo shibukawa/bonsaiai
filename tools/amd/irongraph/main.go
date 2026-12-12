@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/shibukawa/bonsaiai"
+	"github.com/shibukawa/bonsaiai/internal/llm"
 	"github.com/shibukawa/bonsaiai/internal/llm/iron"
 )
 
@@ -63,6 +64,12 @@ func main() {
 	flag.Parse()
 	dir := flag.Arg(0)
 	ctx := context.Background()
+	// the NPU's lock, as the chat engine takes it for an IRON export: with another process's model on
+	// the NPU the two take turns, a change of hardware context a command (24 to 33 ms each), which
+	// spoils both's times
+	if err := llm.LockNPU(ctx); err != nil {
+		log.Fatal(err)
+	}
 	dev, err := bonsaiai.Open(ctx, bonsaiai.WithVendor(bonsaiai.VendorAMD))
 	if err != nil {
 		log.Fatal(err)

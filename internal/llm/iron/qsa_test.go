@@ -357,3 +357,40 @@ func TestQSARowsExportImport(t *testing.T) {
 		t.Fatalf("%d groups kept after rows from 20, want 5", st.n)
 	}
 }
+
+// TestQSAOneRow checks a decode step's dense row (runOne on bf16 stores, run on the others)
+// against the reference: after a prompt's chunk, and after going back with other rows from a
+// position.
+func TestQSAOneRow(t *testing.T) {
+	for _, f := range []KVFormat{KVBF16, KVInt8} {
+		s := testQSA(2048) // dense throughout
+		if err := s.check(); err != nil {
+			t.Fatal(err)
+		}
+		const T = 90
+		d := newQSAData(s, T, 3)
+		ref := quantized(s, d, f, T)
+		st, sc := newQSAState(s, f), &qsaScratch{}
+		o := qsaRun(t, s, st, sc, d, 0, 40)
+		checkQSARows(t, s, ref, o, 0, 40, "chunk")
+		for p := 40; p < 70; p++ {
+			o = qsaRun(t, s, st, sc, d, p, 1)
+			checkQSARows(t, s, ref, o, p, 1, "step")
+		}
+		d2 := newQSAData(s, T, 4)
+		for _, b := range [][2][]byte{{d.q, d2.q}, {d.iq, d2.iq}, {d.keys, d2.keys}, {d.values, d2.values}} {
+			W := len(b[0]) / T
+			copy(b[0][50*W:], b[1][50*W:])
+		}
+		copy(d.ikeys[50*s.IndexDim*2:], d2.ikeys[50*s.IndexDim*2:])
+		ref = quantized(s, d, f, T)
+		for p := 50; p < 60; p++ {
+			o = qsaRun(t, s, st, sc, d, p, 1)
+			checkQSARows(t, s, ref, o, p, 1, "step after going back")
+		}
+		o = qsaRun(t, s, st, sc, d, 60, 20)
+		checkQSARows(t, s, ref, o, 60, 20, "chunk after the steps")
+		o = qsaRun(t, s, st, sc, d, 80, 1)
+		checkQSARows(t, s, ref, o, 80, 1, "step after the chunk")
+	}
+}

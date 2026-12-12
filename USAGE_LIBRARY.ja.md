@@ -120,6 +120,27 @@ res, err := t.Transcribe(ctx, pcm16k, speech.TranscribeOptions{})
 - **先に準備してから動かす**: Runtime は、そのプログラム向けに準備・コンパイル済みのモデルだけを動かします (`APP models prepare`、`plan.Run`)。`konghelper.Open(ctx, app)` は、足りないものを挙げてコマンドが始まる前に失敗します。アプリの実行中にダウンロードもコンパイルもしません
 - **ライセンス**: 同意の要るライセンスのモデルは、`plan.AcceptLicenses` を付けないと `*ai.LicenseError` になります。`plan.Licenses()` を見せて同意を取ってから付けてください
 
+### モデルが動く場所 (bonsaiaid と ai/engine)
+
+`ai` のパッケージを使うアプリは、既定ではモデルを自分のプロセスで動かしません。ユーザーごとのサービス bonsaiaid (`bonsaiai service install`。Windows では `bonsaiaid serve`) に、ローカルのソケットで頼みます。モデルを変換して動かすコード (エンジン) はアプリのバイナリに入らず、読み込んだモデルと NPU 向けにコンパイルしたプログラムを、その機械のほかのプログラムと共有します。bonsaiaid が答えなければ、`app.Plan` と `app.Open` はどうすればよいかを添えたエラーを返します。
+
+アプリ自身のプロセスで動かしたいときは、エンジンを自分でインポートして `BONSAIAI_DAEMON=off` にします:
+
+```go
+import _ "github.com/shibukawa/bonsaiai/ai/engine"
+```
+
+| `BONSAIAI_DAEMON` | インポートしないアプリ | インポートしたアプリ |
+|---|---|---|
+| `on` (設定しないとき) | bonsaiaid を通る | bonsaiaid を通る |
+| `auto` | bonsaiaid を通る。答えなければエラー | bonsaiaid を通る。答えなければ自分のプロセス |
+| `off` | エラー (エンジンがないと伝える) | 自分のプロセス |
+
+- **大きさ**: インポートするとエンジンが丸ごとリンクされます。Mac ではバイナリが約 18 MB から約 44 MB になります。インポートするだけでは動く場所は変わらず (`on` のまま)、大きさだけが増えます
+- **共有しない**: 自分のプロセスで動かすモデルは bonsaiaid のものと別にメモリに載り、同じ NPU を bonsaiaid と取り合います。設定も bonsaiaid の `.env` ではなくそのプロセスの環境から読みます
+- **`modelstore`**: `modelstore.Open` は `BONSAIAI_DAEMON` に関わらずエンジンが要ります。インポートしていないとエラーです
+- **テスト**: `go test` の中では、設定しなければ `off` です。モデルを準備して動かすテストは、`_test.go` のファイルでインポートします。アプリのバイナリは大きくなりません
+
 ### モデルをつなぐ (ai/flow)
 
 どの機能も、一括の形 (値を 1 つ渡して 1 つ受け取る) と流れの形 (`...Stream`) を持ちます。流れは `iter.Seq2` で、`range` で読み、`break`、エラー、ctx の取り消しで止まります。つなぎ方は、次の段をいつ始められるかで 3 つあります。

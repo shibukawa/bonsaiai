@@ -26,7 +26,7 @@ bonsaiai-chat models                              # the models, and which one th
 bonsaiai-dev report -o report.md                  # check that bonsaiai runs this machine's NPU
 ```
 
-The commands run their models in bonsaiaid ([docs/design/bonsaiaid.md](docs/design/bonsaiaid.md)); without it they stop and say what to do. Windows has no service yet: run `bonsaiaid serve` beside them, or set `BONSAIAI_DAEMON=off` to run a command's models in its own process.
+The commands run their models in bonsaiaid ([docs/design/bonsaiaid.md](docs/design/bonsaiaid.md)); without it they stop and say what to do. Windows has no service yet: run `bonsaiaid serve` beside them.
 
 Setup: [Apple](INSTALL_APPLE.md), [Intel](INSTALL_INTEL.md), [AMD](INSTALL_AMD.md), [Qualcomm](docs/design/qualcomm.md).
 
@@ -69,4 +69,7 @@ Pull requests are taken from the collaborators only; bugs and requests are welco
 
 ## License
 
-[Apache-2.0](LICENSE). Model weights follow their own licenses.
+[Apache-2.0](LICENSE). Model weights follow their own licenses. Qwen4-35B-A3B's prompts and decode
+steps on AMD's NPU (from 48 GB) run AMD FastFlowLM's overlays, built from its MIT-licensed developer kit
+([internal/llm/flmdec/overlay](internal/llm/flmdec/overlay)): Powered by
+[FastFlowLM](https://github.com/ROCm/FastFlowLM).

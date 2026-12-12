@@ -427,7 +427,7 @@ func TestRowsPassTiles(t *testing.T) {
 	}
 	rt := &moeRoute{pass: make([]int32, 6), row: make([]int32, 6)}
 	objs := 2 * (K / moeKT) * 4 // the stream's
-	ps := rowsPass(rt, 0, groups, rows, a, K, top, moeTiles{sb: sb, objs: objs}, &buf)
+	ps := rowsPass(rt, 0, groups, rows, a, K, top, moeTiles{sb: sb, objs: objs, passes: 2}, &buf)
 	word := func(e int) int { return int(int32(binary.LittleEndian.Uint32(ps.counts[4*e:]))) }
 	if word(0) != 5 || word(1) != 0 || word(2) != 1 || word(moePad) != a-6 || word(moeTail) != objs-2*2*3 {
 		t.Fatalf("counts %d %d %d pad %d tail %d", word(0), word(1), word(2), word(moePad), word(moeTail))

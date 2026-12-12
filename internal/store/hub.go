@@ -203,7 +203,7 @@ func (h Hub) at(key string) (st *WebDAV, repo, rest string, ok bool, err error) 
 	}
 	r := rs[h.Rank]
 	arch := ""
-	if archOf != nil && parts[2] != "amd-xdna2" && (runtime.GOOS == "darwin" || parts[2] != "any") {
+	if archOf != nil && !strings.HasPrefix(parts[2], "amd-") && (runtime.GOOS == "darwin" || parts[2] != "any") {
 		arch = archOf()
 	}
 	commit := HubPin(r.Pins, parts[2], arch)

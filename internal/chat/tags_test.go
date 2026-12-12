@@ -118,7 +118,7 @@ func TestImageMemoryTags(t *testing.T) {
 	for name, want := range map[string]string{
 		"image:8g": "FLUX.2-klein-4B", "image:8G": "FLUX.2-klein-4B", "image:8GB": "FLUX.2-klein-4B", "image:8 G": "FLUX.2-klein-4B",
 		"image:12g": "FLUX.2-klein-4B", "image:4g": "FLUX.2-klein-4B", "depth:12g": "DA3-SMALL", "depth:100g": "DA3MONO-LARGE",
-		"anima": "Anima-Aesthetic", "anima:64g": "Anima-Aesthetic", "anima:aesthetic": "Anima-Aesthetic", "anima-turbo": "Anima-Turbo", "moge:20g": "moge-2-vitb", "image:16g": "FLUX.2-klein-4B", "depth:64g": "DA3MONO-LARGE", "depth:8g": "DA3-SMALL", "depth:16g": "DA3-BASE",
+		"anima": "Anima-Aesthetic", "anima:64g": "Anima-Aesthetic", "anima:aesthetic": "Anima-Aesthetic", "anima-turbo": "Anima-Turbo", "moge:20g": "moge-2-vitl", "moge:8g": "moge-2-vits", "image:16g": "FLUX.2-klein-4B", "depth:64g": "DA3MONO-LARGE", "depth:8g": "DA3-SMALL", "depth:16g": "DA3MONO-LARGE",
 	} {
 		m, _, ok, err := Pick(name, 59)
 		if !ok || err != nil || m.Name != want {
@@ -219,5 +219,74 @@ func TestPerVendor(t *testing.T) {
 	merge(dst, &modelEntry{Memory: &PerVendor{"": 2}})
 	if m := *dst.Memory; m.For("amd") != 2 || len(m) != 1 {
 		t.Errorf("number over a table: %v", m)
+	}
+}
+
+// TestPickOn: a use's pick for some NPUs' vendors alone (on) is skipped on the others: the agent
+// use's column of 16 GB is FrogNano-4B on Apple's and AMD's NPUs and Gemma 4 E2B on Qualcomm's,
+// and Intel's, with none there, takes the column of 8 GB. A file of your own replaces a vendor's
+// pick, or the column with one for every vendor, over which a vendor's own pick wins.
+func TestPickOn(t *testing.T) {
+	defer func(f func() string) { HereVendor = f }(HereVendor)
+	for _, c := range []struct {
+		vendor  string
+		machine int
+		want    string
+	}{
+		{"apple", 16, "FrogNano-4B"},
+		{"apple", 32, "FrogNano-4B"},
+		{"apple", 8, "LFM3-1.7B"},
+		{"amd", 16, "FrogNano-4B"},
+		{"qualcomm", 16, "gemma-4-E2B-it"},
+		{"qualcomm", 8, "LFM3-1.7B"},
+		{"intel", 16, "LFM3-1.7B"},
+		{"", 16, "LFM3-1.7B"},
+	} {
+		HereVendor = func() string { return c.vendor }
+		p, why, ok, err := Pick("agent", c.machine)
+		if !ok || err != nil || p.Name != c.want {
+			t.Errorf("%q, %d GB: %s (%s, %v), want %s", c.vendor, c.machine, p.Name, why, err, c.want)
+		}
+	}
+	HereVendor = func() string { return "amd" }
+	if p, _, _, err := Pick("chat", 16); err != nil || p.Name != "gemma-4-E2B-it" {
+		t.Errorf("chat on AMD 16 GB: %s (%v)", p.Name, err)
+	}
+	HereVendor = func() string { return "qualcomm" }
+	if _, err := userFiles(t, `version: 1
+categories:
+  agent:
+    picks:
+      - {machine: 16, model: LFM3-1.7B, on: [qualcomm]}
+`); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ vendor, want string }{{"qualcomm", "LFM3-1.7B"}, {"apple", "FrogNano-4B"}} {
+		HereVendor = func() string { return c.vendor }
+		if p, _, _, err := Pick("agent", 16); err != nil || p.Name != c.want {
+			t.Errorf("%s's pick replaced, on %s: %s (%v), want %s", "qualcomm", c.vendor, p.Name, err, c.want)
+		}
+	}
+	if _, err := userFiles(t, `version: 1
+categories:
+  agent:
+    picks:
+      - {machine: 16, model: gemma-4-E2B-it}
+`); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ vendor, want string }{{"qualcomm", "gemma-4-E2B-it"}, {"apple", "gemma-4-E2B-it"}, {"intel", "gemma-4-E2B-it"}} {
+		HereVendor = func() string { return c.vendor }
+		if p, _, _, err := Pick("agent", 16); err != nil || p.Name != c.want {
+			t.Errorf("the column replaced, on %s: %s (%v), want %s", c.vendor, p.Name, err, c.want)
+		}
+	}
+	if _, err := userFiles(t, `version: 1
+categories:
+  agent:
+    picks:
+      - {machine: 16, model: FrogNano-4B, on: [apple, nvidia]}
+`); err == nil || !strings.Contains(err.Error(), `"nvidia"`) {
+		t.Errorf("a pick on no NPU's vendor: %v", err)
 	}
 }

@@ -430,8 +430,8 @@ bonsaiaid に聞く。アプリが自分のプロセスでモデルを動かす�
    (レートと既定、MIDI、WAV)。これらはモデルの `code:` (model-recipes.yaml) にあるコードの写しで、
    移すとハッシュが変わるので移さない。各エンジンのテストが、写しが元と同じ結果を返すことを確かめる。
    そのコードを変えるときに、wire のパッケージを指すようにする。`imagegen.Export` は書き出しの family を
-   見分けるのにエンジンが要る。どのコマンドとサンプルも `ai/engine` を 1 か所で読む (コマンドは段 5 まで。
-   サンプルは `BONSAIAI_DAEMON=off` で動かすために) `Prepare` と `Load` (と、それが返すエンジンの型) を `ai/engine/...` に移して
+   見分けるのにエンジンが要る。どのコマンドとサンプルも `ai/engine` を 1 か所で読む (コマンドは段 5 まで、
+   サンプルは段 7 まで) `Prepare` と `Load` (と、それが返すエンジンの型) を `ai/engine/...` に移して
    `airole.Register` で登録する。クライアントの型は実装を呼ぶ: bonsaiaid のもの (`Remote`) か、読んであれば
    エンジンのもの
 5. 済み: `bonsaiai`、`bonsaiai-chat`、`bonsaiai-image`、`bonsaiai-audio` はエンジンを読まない (`internal/boundary` が
@@ -444,6 +444,9 @@ bonsaiaid に聞く。アプリが自分のプロセスでモデルを動かす�
    `internal/npustatus`、`internal/cachecmd` も軽い。`bonsaiai-dev` はエンジンを持つ
 6. 済み: エンジンを読まずに `BONSAIAI_DAEMON=off` は `aieng.ErrNone` で、bonsaiaid を通すよう伝える。チェックアウトの
    ものは `bonsaiai-dev daemon -- COMMAND`
+7. 済み (2026-12-10): サンプル (interpreter、layers、parallax、voice-agent) もエンジンを読まず、bonsaiaid だけを通る。
+   Mac のバイナリは 44 MB から 18 MB に (parallax は Ebitengine があり 53 MB から 28 MB)。エンジンを読むのは bonsaiaid、
+   `bonsaiai-dev`、テストと、`ai/engine` を自分で読むアプリ
 
 最初に書いた段取り:
 

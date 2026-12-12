@@ -77,12 +77,20 @@ func (c *chatter) Model() string      { return c.model }
 func (c *chatter) Name() string       { return c.e.Name }
 func (c *chatter) Features() []string { return slices.Clone(c.def.Features) }
 func (c *chatter) Thinks() bool       { return !c.e.NoThink }
-func (c *chatter) Translates() bool   { return c.e.Template == chat.Plamo3 }
-func (c *chatter) Context() int       { return c.e.Context() }
-func (c *chatter) Images() bool       { return c.e.Images() }
-func (c *chatter) Audio() bool        { return c.e.Audio() }
-func (c *chatter) OnNPU() bool        { return c.e.OnNPU() }
-func (c *chatter) Device() string     { return c.e.DeviceName() }
+
+// Sampling is the model's sampling for the requests that do not say: its definition's
+// (Model.Sampling) over text.DefaultSampling.
+func (c *chatter) Sampling() text.Sampling {
+	d := text.DefaultSampling
+	d.Temperature, d.TopK, d.TopP, d.Repetition = c.e.ModelSampling.Over(d.Temperature, d.TopK, d.TopP, d.Repetition)
+	return d
+}
+func (c *chatter) Translates() bool { return c.e.Template == chat.Plamo3 }
+func (c *chatter) Context() int     { return c.e.Context() }
+func (c *chatter) Images() bool     { return c.e.Images() }
+func (c *chatter) Audio() bool      { return c.e.Audio() }
+func (c *chatter) OnNPU() bool      { return c.e.OnNPU() }
+func (c *chatter) Device() string   { return c.e.DeviceName() }
 
 func (c *chatter) Reply(ctx context.Context, msgs []text.Message, o text.ChatOptions, fn func(text.Delta) bool) (text.Answer, error) {
 	if o.Raw {
@@ -95,7 +103,7 @@ func (c *chatter) Reply(ctx context.Context, msgs []text.Message, o text.ChatOpt
 			return text.Answer{}, err
 		}
 		defer unlock()
-		a, err := generateRaw(ctx, c.e, prompt, request(o.Sampling, text.DefaultSampling, o.MaxTokens, o.Seed), o.Stop, fn)
+		a, err := generateRaw(ctx, c.e, prompt, request(o.Sampling, c.Sampling(), o.MaxTokens, o.Seed), o.Stop, fn)
 		if err == nil && o.Format != nil {
 			var t string
 			if t, err = o.Format.Check(a.Text); err == nil {
@@ -128,7 +136,7 @@ func (c *chatter) Reply(ctx context.Context, msgs []text.Message, o text.ChatOpt
 		return text.Answer{}, err
 	}
 	defer unlock()
-	a, err := generate(ctx, c.e, in, tools, opts, request(o.Sampling, text.DefaultSampling, o.MaxTokens, o.Seed), thinkBudget(o.ThinkBudget), o.Stop, fn)
+	a, err := generate(ctx, c.e, in, tools, opts, request(o.Sampling, c.Sampling(), o.MaxTokens, o.Seed), thinkBudget(o.ThinkBudget), o.Stop, fn)
 	if err == nil && o.Format != nil {
 		var t string
 		if t, err = o.Format.Check(a.Text); err == nil {
@@ -397,7 +405,7 @@ func prepareEngine(e airole.PrepareEnv) (f airole.Files, err error) {
 	}
 	c, err := chat.Prepare(e.Ctx, chat.Setup{Dir: e.Dir, Repo: m.Source(), Arch: m.Arch, Name: e.Base.Name,
 		Context: m.Run.Context, Paged: m.Run.Paged, Shortest: shortest, Prefill: chat.PrefillFor(e.Base.Name, m.Source(), e.NPU.Format, m.Run.Prefill, m.RunsOn), Format: m.Run.Format,
-		Codes: set["codes"], CodesHash: m.Run.Codes, FormatFor: split(set["format_for"]),
+		Codes: set["codes"], CodesHash: m.Run.Codes, FormatFor: split(cmp.Or(set["format_for"], m.Run.FormatFor)),
 		Draft: draft, MTP: cmp.Or(set["mtp"], chat.MTPAuto), Tiers: tiers, Backend: e.NPU.Device, Experts: m.Run.Experts, Log: e.Log})
 	if err != nil {
 		return f, err
@@ -476,7 +484,7 @@ func loadEngine(ctx context.Context, f airole.Files, e airole.LoadEnv, role stri
 	if err != nil {
 		return nil, err
 	}
-	eng.NoThink = e.Def.NoThink
+	eng.NoThink, eng.ModelSampling = e.Def.NoThink, e.Def.Sampling
 	return eng, nil
 }
 

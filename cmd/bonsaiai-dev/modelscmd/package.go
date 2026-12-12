@@ -315,21 +315,26 @@ func prepare(ctx context.Context, jobs []job, memory []int, chips []string, miss
 	log := console.Log(os.Stderr)
 	var out []prepared
 	for _, j := range jobs {
-		if j.target == cache.AMDTarget && j.model.Kind == chat.KindChat {
-			// IRON's exports of chat models, every form of their recipe (sourcescmd.AMDForms)
+		if recipe.GenerationOf(j.target) != "" && j.model.Kind == chat.KindChat {
+			// IRON's exports of chat models, every form of their recipe (sourcescmd.AMDForms), for
+			// the generation of the target (another than this machine's: cross-built, as IRON
+			// compiles without the NPU)
 			if len(j.model.AMDExport) == 0 {
 				return out, fmt.Errorf("%s has no recipe of iron_export_lm.py (model-recipes.yaml)", j.model.Name)
 			}
-			if missing == nil {
-				if err := (sourcescmd.AMDExport{Model: []string{j.model.Name}}).Make(ctx, memory); err != nil {
-					return out, err
+			if err := func() error {
+				defer cache.SetAMDTarget(j.target)()
+				if missing == nil {
+					return (sourcescmd.AMDExport{Model: []string{j.model.Name}}).Make(ctx, memory)
 				}
-				continue
-			}
-			for _, m := range sourcescmd.AMDFormsOn(j.model, memory) {
-				if _, err := chat.PrepareAMD(chat.WithModel(ctx, m), m, log); err != nil && !skip(m.Name+" (amd-xdna2)", err) {
-					return out, fmt.Errorf("%s: %w", m.Name, err)
+				for _, m := range sourcescmd.AMDFormsOn(j.model, memory) {
+					if _, err := chat.PrepareAMD(chat.WithModel(ctx, m), m, log); err != nil && !skip(m.Name+" ("+j.target+")", err) {
+						return fmt.Errorf("%s: %w", m.Name, err)
+					}
 				}
+				return nil
+			}(); err != nil {
+				return out, err
 			}
 			continue
 		}
@@ -359,7 +364,7 @@ func prepare(ctx context.Context, jobs []job, memory []int, chips []string, miss
 				fmt.Fprintf(os.Stderr, "%s: not run on the %s (not_on)\n", j.model.Name, chip)
 				continue
 			}
-			for _, m := range forms(j.model, memory) {
+			for _, m := range forms(j.model, memory, chip) {
 				what := j.target
 				if chip != "" {
 					what += " as on the " + chip
@@ -453,9 +458,10 @@ func amdGeneration(m chat.Model, gen string) error {
 	return nil
 }
 
-// forms are model m as machines of each memory run it (Model.On), once for each way to run it:
-// the model itself and each variant whose Run differs. Given memory, those of its GB alone.
-func forms(m chat.Model, memory []int) []chat.Model {
+// forms are model m as Macs of chip ("" for no chip of Apple's: another target's) with each
+// memory run it (Model.OnChip), once for each way to run it: the model itself and each variant
+// whose Run differs, with the chip's (Model.Chips). Given memory, those of its GB alone.
+func forms(m chat.Model, memory []int, chip string) []chat.Model {
 	gbs := memory
 	if len(gbs) == 0 {
 		gbs = append([]int{0}, slices.Sorted(maps.Keys(m.Variants))...)
@@ -463,7 +469,7 @@ func forms(m chat.Model, memory []int) []chat.Model {
 	sort.Ints(gbs)
 	var out []chat.Model
 	for _, gb := range gbs {
-		v := m.On(gb)
+		v := m.OnChip(gb, chip)
 		if slices.ContainsFunc(out, func(o chat.Model) bool { return o.Run == v.Run }) {
 			continue
 		}
@@ -472,12 +478,13 @@ func forms(m chat.Model, memory []int) []chat.Model {
 	return out
 }
 
-// formNote says how form f of m runs when it is not as m's definition gives.
+// formNote says how form f of m runs when it is not as m's definition gives: a variant of more
+// memory's, or a chip's (Model.Chips).
 func formNote(f, m chat.Model) string {
 	if f.Run == m.Run {
 		return ""
 	}
-	return fmt.Sprintf(" (as on a machine of more memory: %+v)", f.Run)
+	return fmt.Sprintf(" (as its definition runs it there: %+v)", f.Run)
 }
 
 // putHere puts the entries the files of a preparation are in (a folder with entry.json: the

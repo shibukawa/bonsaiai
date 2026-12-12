@@ -157,8 +157,16 @@ func qwen35Call(sb *strings.Builder, tc ToolCall, asJSON bool) error {
 }
 
 // Parse takes apart an answer: the thinking up to </think> (without the newlines the template
-// puts around it), then the content and the tool calls as in LFM3's Parse.
+// puts around it), then the content and the tool calls as in LFM3's Parse. A finished answer
+// whose thinking never closed but holds a whole tool call is taken as closed before the call:
+// FrogNano-4B (Qwen3.5-4B post-trained) wrote its edit or its test run so in 3 of 29 rounds of
+// agentbench's Go problems on an M1 (lut6), and the call was lost with the task.
 func (qwen35Format) Parse(text string, thinking bool, tools []Tool, final bool) Answer {
+	if final && thinking && !strings.Contains(text, "</think>") {
+		if i := strings.Index(text, callTag); i >= 0 && callRe.MatchString(text[i:]) {
+			text = text[:i] + "</think>\n\n" + text[i:]
+		}
+	}
 	a := Parse(text, thinking, tools, final)
 	a.Reasoning = strings.TrimLeft(a.Reasoning, "\n")
 	if !a.Thinking {

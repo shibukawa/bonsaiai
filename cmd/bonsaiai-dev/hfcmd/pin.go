@@ -16,6 +16,7 @@ import (
 	"github.com/shibukawa/bonsaiai/cmd/bonsaiai-dev/devopt"
 	"github.com/shibukawa/bonsaiai/internal/cache"
 	"github.com/shibukawa/bonsaiai/internal/chat"
+	"github.com/shibukawa/bonsaiai/internal/recipe"
 	shared "github.com/shibukawa/bonsaiai/internal/store"
 )
 
@@ -23,7 +24,7 @@ import (
 // hold, by their folder and digest, so that every bonsaiai of that models.yaml takes those bytes
 // whatever tools made them (docs/prebuilt.md 5.3).
 type PinCmd struct {
-	Models []string `arg:"" optional:"" help:"MODEL or MODEL/TARGET (amd-xdna2; coreai, its exports at its version keyed by their slots; coreml, the Core ML packages of a model whose Macs run them, as coreai's); all the models the layers hold exports of when none is named, for all."`
+	Models []string `arg:"" optional:"" help:"MODEL or MODEL/TARGET (amd-xdna2, amd-xdna1; coreai, its exports at its version keyed by their slots; coreml, the Core ML packages of a model whose Macs run them, as coreai's); all the models the layers hold exports of when none is named, for all."`
 	Layer  int      `default:"-1" help:"Take the entries of this layer only (bonsaiai-dev models hf plan's numbers; 0, this machine's cache, only when named)."`
 	Write  string   `help:"The definition file to write (default: models.yaml of bonsaiai's source tree the current folder is in)."`
 	DryRun bool     `name:"dry-run" help:"Show the pins, and write nothing."`
@@ -59,8 +60,8 @@ func (c PinCmd) Run(d *devopt.Defs) error {
 	} else {
 		for _, s := range c.Models {
 			name, target, _ := strings.Cut(s, "/")
-			if target != "" && target != cache.AMDTarget && target != cache.CoreAITarget && target != cache.CoreMLTarget {
-				return fmt.Errorf("%s: no target %q to pin (%s, %s, %s)", s, target, cache.AMDTarget, cache.CoreAITarget, cache.CoreMLTarget)
+			if target != "" && recipe.GenerationOf(target) == "" && target != cache.CoreAITarget && target != cache.CoreMLTarget {
+				return fmt.Errorf("%s: no target %q to pin (%s, %s, %s, %s)", s, target, cache.AMDXDNA1Target, cache.AMDXDNA2Target, cache.CoreAITarget, cache.CoreMLTarget)
 			}
 			m, ok := chat.Lookup(name)
 			if !ok {

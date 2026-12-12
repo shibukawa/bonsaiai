@@ -19,25 +19,38 @@ type Step struct {
 	// script writes for its own use or for a step before (tokenizer_config.json, which PLaMo's
 	// tokenizer step reads and the binary file then holds). One missing is gone already.
 	Remove Strings `yaml:"remove,omitempty" json:"remove,omitempty"`
+	// FLM writes what AMD FastFlowLM's decode overlay reads beside an IRON export of the release
+	// (internal/llm/flmdec.WriteExport, into its directory flm): its value the model it is of,
+	// qwen4 (the export's experts in q4kf, the overlay's units); qwen35, a dense Qwen3.5-4B's
+	// export for FastFlowLM's Qwen3.5-4B overlays alone (flmdec.WriteF35Export: the device images
+	// and the host's tensors into the export tools/amd/flm_prepare.py began)
+	FLM string `yaml:"flm,omitempty" json:"flm,omitempty"`
 }
 
 // StepVersions are the versions of what each kind of step makes: a model's finish stands for
 // its steps and their versions (Fingerprint), so that a step that comes to make other files
 // asks for the exports' new versions as a changed recipe does. tokenizer: the binary tokenizer
-// file's layout (tokenizer's tokbinVersion; the tokenizer package's test checks they agree).
-var StepVersions = map[string]int{"tokenizer": 1, "remove": 1}
+// file's layout (tokenizer's tokbinVersion; the tokenizer package's test checks they agree). flm:
+// flmdec.ExportVersion.
+var StepVersions = map[string]int{"tokenizer": 1, "remove": 1, "flm": 2}
 
 // Kind is the step's kind (its field's name in the recipe).
 func (s Step) Kind() string {
+	n := 0
+	for _, given := range []bool{len(s.Tokenizer) > 0, len(s.Remove) > 0, s.FLM != ""} {
+		if given {
+			n++
+		}
+	}
 	switch {
-	case len(s.Tokenizer) > 0 && len(s.Remove) > 0:
+	case n != 1:
 		return "" // one of them
 	case len(s.Tokenizer) > 0:
 		return "tokenizer"
 	case len(s.Remove) > 0:
 		return "remove"
 	}
-	return ""
+	return "flm"
 }
 
 func checkFinish(at string, steps []Step) error {
@@ -54,6 +67,9 @@ func checkFinish(at string, steps []Step) error {
 			if IsTokenizerFile(f) {
 				return fmt.Errorf("%s.remove: %q is a tokenizer file: a tokenizer step makes it binary (and removes it)", at, f)
 			}
+		}
+		if s.FLM != "" && s.FLM != "qwen4" && s.FLM != "qwen35" {
+			return fmt.Errorf("%s.flm: %q (qwen4, qwen35)", at, s.FLM)
 		}
 		for _, f := range s.Tokenizer {
 			if f == "" || path.IsAbs(f) || path.Clean(f) != f || strings.HasPrefix(f, "../") || f == ".." {

@@ -27,7 +27,7 @@ func slotModel(pins map[string]Pin) Model {
 // changes its memory alone is the form below it.
 func TestChatForms(t *testing.T) {
 	var names []string
-	for _, f := range chatForms(slotModel(nil)) {
+	for _, f := range chatForms(slotModel(nil), "M2") {
 		names = append(names, f.name)
 	}
 	if !slices.Equal(names, []string{"", "16g"}) {
@@ -73,6 +73,47 @@ func TestSlotsOfRun(t *testing.T) {
 	}
 	if r := slotsOfRun(s, llm.BackendCoreML); r != nil {
 		t.Errorf("Core ML has slots %+v", r)
+	}
+}
+
+// TestSlotsOfChip: a model that runs otherwise on the M1 (Model.Chips) has the M1's form there:
+// its format rules in the run's Setup, its side programs in slots of their own (mtp/M1), while
+// the M2 and the later chips keep the shared ones; a run of other rules builds.
+func TestSlotsOfChip(t *testing.T) {
+	m := slotModel(nil)
+	m.Chips = map[string]Run{"M1": {Format: "lut6", FormatFor: "mlp.gate_proj=lut4", Prefill: PrefillOff}}
+	saved := Catalog
+	t.Cleanup(func() { Catalog = saved })
+	Catalog = []Model{m}
+	undo := ActAsChip("M1")
+	s, err := formSetup(m, m.On(16).Run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Format != "lut6" || !slices.Equal(s.FormatFor, []string{"mlp.gate_proj=lut4"}) || s.Prefill != PrefillOff {
+		t.Fatalf("the M1's setup: %+v", s)
+	}
+	r := slotsOfRun(s, llm.BackendCoreAI)
+	if r == nil || r.chip != "M1" || r.form != "16g" {
+		t.Fatalf("slots on an M1: %+v", r)
+	}
+	if got := mtpSlot(r.m, r.chip, r.form); got != "mtp/M1/16g" {
+		t.Errorf("the M1's mtp slot %s, want mtp/M1/16g", got)
+	}
+	o := s
+	o.FormatFor = []string{"mlp.up_proj=lut4"}
+	if r := slotsOfRun(o, llm.BackendCoreAI); r != nil {
+		t.Errorf("a run of other format rules has slots %+v: it must build", r)
+	}
+	undo()
+	defer ActAsChip("M3")()
+	s2, _ := formSetup(m, m.On(16).Run)
+	r2 := slotsOfRun(s2, llm.BackendCoreAI)
+	if r2 == nil || r2.chip != "M2" || s2.Format != "" || len(s2.FormatFor) != 0 {
+		t.Fatalf("on an M3: %+v %+v", r2, s2)
+	}
+	if got := mtpSlot(r2.m, r2.chip, r2.form); got != "mtp/16g" {
+		t.Errorf("the M2's mtp slot %s, want mtp/16g", got)
 	}
 }
 

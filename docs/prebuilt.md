@@ -474,7 +474,7 @@ samples が既定で使うモデルを先に配る。samples を試す人がチ�
 | interpreter | transcribe | whisper-large-v3-turbo | MIT | `iron-whisper` (鍵あり) | なし |
 | | translate | plamo-3-translate-0.8b (8 GB)、2b (16 GB)、8b (32 GB) | PLaMo | `iron-lm` | 0.8b と 2b は元のコミットの固定 |
 | | speech | LFM3-Audio-2B-TTS | LFM | `iron-lfm3speech` | なし |
-| parallax、layers | depth | DA3-SMALL (8 GB)、DA3-BASE (16 GB)、DA3MONO-LARGE (24 GB) | Apache-2.0 | `iron-import` (鍵なし) | 鍵を持たせる、固定 |
+| parallax、layers | depth | DA3-SMALL (8 GB)、DA3MONO-LARGE (16 GB) | Apache-2.0 | `iron-import` (鍵なし) | 鍵を持たせる、固定 |
 | | image | FLUX.2-klein-4B | Apache-2.0 | `iron-import` (鍵なし) | 鍵を持たせる (`PinnedRecipe` の形は distribution.md にあるが、NAS のものは手で取り込んだもの)、固定 |
 | parallax | face-detect | YuNet | MIT | `iron-import` (鍵なし) | 鍵を持たせる、固定 |
 

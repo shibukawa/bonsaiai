@@ -18,7 +18,7 @@ root=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
 work=${WORK:-$(mktemp -d)}
 models=("$@")
 if [ ${#models[@]} -eq 0 ]; then
-	models=(YuNet RTMO-s RTMDet-tiny PP-OCRv6-small EfficientSAM-Ti DA3-BASE moge-2-vits siglip2-base-patch16-224
+	models=(YuNet RTMO-s RTMDet-tiny PP-OCRv6-small EfficientSAM-Ti DA3-SMALL moge-2-vits siglip2-base-patch16-224
 		swift-f0 basic-pitch whisper-large-v3-turbo supertonic-3 LFM3-Audio-2B-TTS magenta-realtime-2-small
 		MOSS-SoundEffect-v2.0-lut8 LFM3-1.7B LFM3-VL-2B LFM3-Audio-2B plamo-3-translate-0.8b plamo-embedding-1b d1-2B)
 fi

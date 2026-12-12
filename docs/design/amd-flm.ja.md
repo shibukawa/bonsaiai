@@ -15,6 +15,7 @@ AMD の公式の LLM ランナー FastFlowLM (FLM、[github.com/ROCm/FastFlowLM]
 | Gemma 4 E2B | 22.6 tok/s (44 ms) | 11.0 tok/s (91.2 ms) | 721 (1k)〜1124 (8k) tok/s | 要再測定 (下) | Kraken Point |
 | gpt-oss-20b | 18.2 tok/s | 20.2 tok/s | 221 (1k)〜477 (8k) tok/s | 約 140 tok/s | Kraken Point |
 | Qwen3.6-35B-A3B | 17.5 tok/s | 8.8〜8.9 tok/s (全専門家を常駐) | 102 (1k)〜281 (32k) tok/s | 約 83 tok/s | Kraken Point |
+| Qwen3.5-4B (FrogNano-4B) | 18.8 tok/s | 20.5 tok/s (下書きつきのコード編集で 62) | 約 1700 tok/s | 1654 tok/s (2048 トークン) | Strix Halo |
 | Whisper large-v3-turbo | 20 ms/トークン、エンコーダ 606 ms/窓 | 約 12 ms/トークン、542 ms/窓 | | | Strix Halo |
 
 FLM の数字は `docs/docs/benchmarks/*_results.md`。gpt-oss と Whisper では BonsaiAI の方が速い。LFM3、Gemma 4、Qwen3.6、Inkling では FLM が 2 倍前後速い。差の大部分は、デコードで配列の設定をし直すかどうかで説明できる (下)。
@@ -124,6 +125,15 @@ FLM は 24 層の runlist と出力層で 25 実行。BonsaiAI の `GptOssStep` 
 ### Qwen3.6-35B-A3B
 
 FLM は GDN と注意を同じ常駐の配列で、41 実行の runlist と別の xclbin の出力層 (Q8_0、約 540 MB)。全部の行列が Q4_K で 1 トークン約 2.1 GB、約 37 GB/s。経路選択は §3。BonsaiAI は約 2.3 GB で 50 GB/s なら約 46 ms のところ、112 ms かかる。差の約 60 ms は、層ごとの 2 コマンドと演算子の設定のし直し (GDN の演算子 1.06 ms の大半は読み込みと流れの組み立て)。
+
+### Qwen3.5-4B (FrogNano-4B)
+
+BonsaiAI は FLM 自身の Qwen3.5-4B の経路をそのまま動かす (2026-12-11、`internal/llm/flmdec` の F35。オーバーレイは `flmdec/overlay` に埋め込み、`tools/amd/flm/build.sh OUT qwen35` で c8106a2 から作る)。命令列はすべて Go で作り、FLM の生成コードの出力と 1 語ずつ照合する (`tools/amd/flm/qwen35-gold.cpp`、`testdata/q35_gold.bin.gz`)。書き出しはデバイスの像だけ (層が読む順の q4_k の塊、4 帯に並べた q4_k の出力層、Gated DeltaNet の小さい重み) で、bf16 のチェックポイントから FLM の重みつきの q4_k の当てはめで作る。
+
+- 生成: `qwen3_5_decoding` の `layer.xclbin` を層ごとに 1 回 (32 回)、RTP の 1 回、出力層は `qwen3_5_decode.switches` で層のコンテキストに相乗り (コンテキストの切り替えなし)。48.5 ms (チャットで 20.5 トークン/秒)。FLM の公表値 18.8 トークン/秒は Strix Halo のもの
+- プロンプト: acc16 の行列積のオーバーレイ (`dequant_mm_bfp16_acc16_512x1024`) に、畳み込み・Gated DeltaNet・注意を相乗りさせる (`prefill_switches_acc16`)。ホストは正規化、ゲート、x の bfp16 への詰め直し (AVX-512)。2048 トークンが 1.24 秒 (1654 トークン/秒)。FLM は Strix Halo で約 1700。ホストに残る時間 (秒): 詰め直し 0.10、alpha/beta 0.07 (NPU の裏)、正規化 0.06、残差の足し算 0.05、ゲートつき正規化 0.04
+- 下書き: `verify_switches` の 8 行の Gated DeltaNet・注意の層と 8 行の出力層を 1 つのコンテキストで (49 回の実行、層の種類が変わるたびに切り替え)、生成と同じバッファを使う。注意は 8 行の鍵と値を書き、Gated DeltaNet は状態を読むだけで、採った行の分はパスが残す arena からホストが畳み込む (AVX-512、2 ms)。採らなかった注意の行は 0 にする。確認 1 回 78 ms (層 67、出力層 7、確定 3)、生成 1 ステップは 49 ms。プロンプトからの下書きでコードの編集が 62 トークン/秒。それ以外は FLM の DFlash2 の下書き器 (`dflash2_layer`、同じコンテキストの draft アプリ。`f35draft*.go`) が 1 回に 7 つ下書きする。1 回約 37 回の実行で 21 ms。英語のコード生成 20.5 → 24.6 トークン/秒 (FLM は Strix Halo で 27.6、コードで 32.9)、日本語の短い答えはゲートがあっても 20.4 → 17.8
+- 精度: HF fp32 との KL は文章により 0.07〜0.17。およそ半分が量子化、半分がカーネルの bfp16 の計算 (IRON の q4 は 0.03〜0.08)
 
 ### Whisper large-v3-turbo
 

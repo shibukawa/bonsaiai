@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	devenv "github.com/shibukawa/bonsaiai/internal/dev"
@@ -236,6 +237,8 @@ type modelEntry struct {
 	// fetched from any source must have it (docs/model-table.md 5.3).
 	SHA256  *map[string]string `yaml:"sha256"`
 	NoThink *bool              `yaml:"no_think"`
+	// Sampling is the model's own sampling for the requests that do not say (catalog.Sampling).
+	Sampling *catalog.Sampling `yaml:"sampling"`
 	// Device is where the model runs by the vendor of the machine's NPU (amd: cpu); a file
 	// over another changes the vendors it names and keeps the others.
 	Device *map[string]string `yaml:"device"`
@@ -275,6 +278,11 @@ type modelEntry struct {
 	// memory in GB: {16: {memory: 2.3, prefill: auto}}. A file over another changes the
 	// variants it names and keeps the others.
 	Variants *map[int]*variantEntry `yaml:"variants"`
+	// Chips change how the model runs on the Macs that take a chip's exports, over its variants:
+	// {M1: {format: lut6, format_for: [mlp.gate_proj=lut4], prefill: off}} (ExportChips: M1, and M2
+	// for it and the later chips). A file over another changes the chips it names and keeps the
+	// others.
+	Chips *map[string]*RunEntry `yaml:"chips"`
 	// NotOn are the chips (M1) a family or a category does not pick the model on.
 	NotOn *[]string `yaml:"not_on"`
 	// NPU is the model's export for each NPU vendor (apple, amd, intel).
@@ -357,9 +365,10 @@ type targetEntry struct {
 }
 
 type pickEntry struct {
-	Machine int    `yaml:"machine"`
-	Model   string `yaml:"model"`
-	Remove  bool   `yaml:"remove"`
+	Machine int      `yaml:"machine"`
+	Model   string   `yaml:"model"`
+	On      []string `yaml:"on"`
+	Remove  bool     `yaml:"remove"`
 }
 
 type categoryEntry struct {
@@ -402,16 +411,24 @@ type order struct {
 	Categories yaml.MapSlice `yaml:"categories"`
 }
 
-// category is a category being merged: its picks by machine.
+// category is a category being merged: its picks by machine and the vendors they are for.
 type category struct {
 	aliases []string
 	about   string
-	picks   map[int]pick
+	picks   map[pickKey]pick
+}
+
+// pickKey is a column of a category (its machine's GB) and the NPU vendors a pick is for ("" for
+// every one, else their names sorted and joined by commas).
+type pickKey struct {
+	machine int
+	on      string
 }
 
 type pick struct {
 	model string
-	file  string // where it was written
+	on    []string // the NPU vendors it is for (CategoryPick.On)
+	file  string   // where it was written
 	user  bool
 }
 
@@ -661,6 +678,11 @@ func merge(dst, src *modelEntry) {
 		maps.Copy(m, *src.Variants)
 		defer func() { dst.Variants = &m }()
 	}
+	if src.Chips != nil && dst.Chips != nil {
+		m := maps.Clone(*dst.Chips)
+		maps.Copy(m, *src.Chips)
+		defer func() { dst.Chips = &m }()
+	}
 	mergeFields(reflect.ValueOf(dst).Elem(), reflect.ValueOf(src).Elem())
 }
 
@@ -694,7 +716,7 @@ func (t *table) addCategory(file, name string, e *categoryEntry, builtin bool) e
 		return nil
 	}
 	if !ok {
-		c = &category{picks: map[int]pick{}}
+		c = &category{picks: map[pickKey]pick{}}
 		t.cats[name] = c
 		t.catOrder = append(t.catOrder, name)
 	}
@@ -709,11 +731,28 @@ func (t *table) addCategory(file, name string, e *categoryEntry, builtin bool) e
 		case p.Machine <= 0:
 			return fmt.Errorf("chat: %s: category %s: a pick needs machine (GB of memory)", file, name)
 		case p.Remove:
-			delete(c.picks, p.Machine)
+			// the column, every vendor's pick in it
+			maps.DeleteFunc(c.picks, func(k pickKey, _ pick) bool { return k.machine == p.Machine })
 		case p.Model == "":
 			return fmt.Errorf("chat: %s: category %s: the pick of %d GB has no model", file, name, p.Machine)
 		default:
-			c.picks[p.Machine] = pick{model: p.Model, file: file, user: !builtin}
+			for _, v := range p.On {
+				if !slices.Contains(catalog.Vendors, v) {
+					return fmt.Errorf("chat: %s: category %s: the pick of %d GB is on %q, not an NPU's vendor (%s)", file, name, p.Machine, v, strings.Join(catalog.Vendors, ", "))
+				}
+			}
+			on := slices.Sorted(slices.Values(p.On))
+			key := pickKey{p.Machine, strings.Join(on, ",")}
+			if len(on) == 0 {
+				// a pick for every vendor replaces the column, the vendors' own picks in it too
+				maps.DeleteFunc(c.picks, func(k pickKey, _ pick) bool { return k.machine == p.Machine })
+			} else {
+				// a vendor in two picks of a column: the later one's
+				maps.DeleteFunc(c.picks, func(k pickKey, _ pick) bool {
+					return k.machine == p.Machine && k.on != "" && slices.ContainsFunc(on, func(v string) bool { return slices.Contains(strings.Split(k.on, ","), v) })
+				})
+			}
+			c.picks[key] = pick{model: p.Model, on: on, file: file, user: !builtin}
 		}
 	}
 	return nil
@@ -776,7 +815,8 @@ func (t *table) build() ([]Model, []Category, map[string]string, error) {
 	for _, name := range t.catOrder {
 		c := t.cats[name]
 		cat := Category{Name: name, Aliases: c.aliases, About: c.about}
-		for machine, p := range c.picks {
+		for k, p := range c.picks {
+			machine := k.machine
 			if !byName[p.model] {
 				if file, ok := t.removed[p.model]; ok {
 					t.warn(file, "category %s: %s, the model of %d GB, is removed; the column is dropped", name, p.model, machine)
@@ -789,12 +829,14 @@ func (t *table) build() ([]Model, []Category, map[string]string, error) {
 				errs = append(errs, fmt.Errorf("chat: %s: category %s: no model %s", p.file, name, p.model))
 				continue
 			}
-			cat.Picks = append(cat.Picks, CategoryPick{Machine: machine, Model: p.model})
+			cat.Picks = append(cat.Picks, CategoryPick{Machine: machine, Model: p.model, On: p.on})
 		}
 		if len(cat.Picks) == 0 {
 			continue
 		}
-		slices.SortFunc(cat.Picks, func(a, b CategoryPick) int { return a.Machine - b.Machine })
+		slices.SortFunc(cat.Picks, func(a, b CategoryPick) int {
+			return cmp.Or(a.Machine-b.Machine, cmp.Compare(strings.Join(a.On, ","), strings.Join(b.On, ",")))
+		})
 		categories = append(categories, cat)
 	}
 	aliases := map[string]string{}
@@ -853,8 +895,8 @@ func (t *table) resolve(name string, seen []string) (*modelEntry, error) {
 		out.Variants = &vs
 	}
 	merge(&out, &modelEntry{Family: e.Family, Tag: e.Tag, Kind: e.Kind, From: e.From, Arch: e.Arch, Machine: e.Machine,
-		Memory: e.Memory, Bytes: e.Bytes, Features: e.Features, NoThink: e.NoThink, About: e.About, SHA256: e.SHA256, Device: e.Device, ExpertsCore: e.ExpertsCore, ExpertsPrefetch: e.ExpertsPrefetch, File: e.File, Files: e.Files, With: e.With,
-		License: e.License, Content: e.Content, RunEntry: e.RunEntry, Variants: e.Variants, NotOn: e.NotOn,
+		Memory: e.Memory, Bytes: e.Bytes, Features: e.Features, NoThink: e.NoThink, Sampling: e.Sampling, About: e.About, SHA256: e.SHA256, Device: e.Device, ExpertsCore: e.ExpertsCore, ExpertsPrefetch: e.ExpertsPrefetch, File: e.File, Files: e.Files, With: e.With,
+		License: e.License, Content: e.Content, RunEntry: e.RunEntry, Variants: e.Variants, Chips: e.Chips, NotOn: e.NotOn,
 		Settings: e.Settings, Programs: e.Programs})
 	return &out, nil
 }
@@ -975,6 +1017,7 @@ func toModel(name string, e *modelEntry) (Model, error) {
 	if e.NoThink != nil {
 		m.NoThink = *e.NoThink
 	}
+	m.Sampling = e.Sampling
 	if e.Features != nil {
 		for _, f := range *e.Features {
 			if !slices.ContainsFunc(Features, func(k struct{ Name, About string }) bool { return k.Name == f }) {
@@ -1106,6 +1149,11 @@ func toModel(name string, e *modelEntry) (Model, error) {
 	m.Run = run
 	if e.Variants != nil {
 		if m.Variants, err = toVariants(m, *e.Variants); err != nil {
+			return m, fmt.Errorf("model %s: %w", name, err)
+		}
+	}
+	if e.Chips != nil {
+		if m.Chips, err = toChips(m, *e.Chips); err != nil {
 			return m, fmt.Errorf("model %s: %w", name, err)
 		}
 	}

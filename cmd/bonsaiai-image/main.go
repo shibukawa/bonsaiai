@@ -14,7 +14,7 @@
 //	bonsaiai-image embed --compare photo.jpg -t "a red car"         # cosine and probability of a text and a picture
 //
 // --model takes a name, a family or a use of models.yaml (image, flux2-klein, anima-turbo, anima;
-// depth, da3:small, da3metric, moge:vits; face-detect, yunet; pose, rtmo;
+// depth, da3:small, moge:vits; face-detect, yunet; pose, rtmo;
 // detect, rtmdet:tiny; ocr, ppocr:medium; label, siglip2:large): a family alone picks for the
 // machine's memory, as bonsaiai-chat's --model. On AMD's NPU the model picked runs ~/models/NAME.amd-npu2. A
 // value with a / (or a leading . or ~) is an export's directory. Without -o, generate writes

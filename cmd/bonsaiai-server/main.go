@@ -150,7 +150,7 @@ func export(cat *ai.Catalog, name string) (ai.Definition, error) {
 		return ai.Definition{}, fmt.Errorf("%s is not an export of tools/amd/iron_export_lm.py (no manifest.json)", name)
 	}
 	like := "LFM3-1.7B"
-	if b, _, ok := strings.Cut(filepath.Base(dir), ".amd-npu2"); ok {
+	if b, _, ok := strings.Cut(filepath.Base(dir), ".amd-npu"); ok {
 		if m, err := cat.Find(b, text.Chat(b)); err == nil && m.Kind == string(catalog.KindChat) {
 			like = m.Name
 		}

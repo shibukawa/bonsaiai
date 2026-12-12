@@ -98,3 +98,34 @@ thinkingmachines/Inkling-2-Mini (Apache 2.0、リビジョン b85c3cfa) を、�
 - 量子化: NVFP4 からそのまま BonsaiAI の 4 ビット (q4nx) に丸め直すと、2 度丸めることになる。NVFP4 の 16 個の塊と FP8 の倍率を、q4 の表にそのまま写せるかを調べる。
 - MoE の部品 (ホストでの経路の選択、専門家の置き場所、ディスクから読む専門家) は gpt-oss-20b と Qwen3.6 のものを使える。新しく書くのは、上の「BonsaiAI にない部品」と、回をまたぐゲート。
 - Apple: README は 32 GB 以上の Mac を挙げている。BonsaiAI では Qwen3.6 と同じく、専門家を CPU で動かす形になる。
+
+## Nanbeige4.3-3B (ループ型、見積もりだけ) と FrogNano-4B (コーディングエージェント) — 2026-12-10〜11
+
+コーディング向けの小さなモデルを探した。**判断: Nanbeige4.3-3B は見送り。FrogNano-4B は Apple (M1 の形と M2 の lut8 をどちらも測った) と AMD (AMD FastFlowLM のオーバーレイ、測定済み) 向けにカタログに入れる。**
+
+### Nanbeige4.3-3B (`Nanbeige/Nanbeige4.3-3B`、Apache-2.0、見積もりだけ)
+
+- 22 層 (hidden 3072、Q 48 × 128、KV 8) を同じ重みで 2 周するループ型 (`num_loops` 2、回の間に `model.norm`)。本体 3.15B、語彙 166144 (出力層は別持ち)。公式の DFlash2 ドラフタ (0.87B) がある
+- 1 トークンの計算は 44 層ぶん。机上の見積もり (M3): lut6 で常駐 2.56 GiB、1K で 91 ms (11 トークン/秒)、16K で 236 ms。KV は回ごとに持つので 176 KiB/トークン (16K で 2.75 GiB)。メモリは 3B 級、速さは 7B 級で、Ouro と同じく NPU に向かない (重みの読み出しで決まる)
+- 日本語: 語彙のうちひらがなを含む語は 132、カタカナ 113 (漢字 69563)。かなはほぼ 1 文字 1 トークン。言語のタグは en と zh だけ
+- GPU (vLLM / SGLang) 向けの設計。移植は小さい (Llama 型の層と `llm.Looped`) が、上の理由で見送り
+
+### FrogNano-4B (`microsoft/FrogNano-4B-2609@1844d060`、Apache-2.0)
+
+- Qwen3.5-4B を、合成した 1,500 のリポジトリ課題の強化学習だけで追加学習したコーディングエージェント。構造、トークナイザー、チャットの型は Qwen3.5-4B と同じで、`qwen35` の変換器がそのまま読む (`bonsaiai-dev models inspect`: 定義だけで足りる)。公称 SWE-bench Verified 61.5 % (元 39.4 %)、英語と Python 中心
+- 照合 (CPU、HF fp32 と): fp16 で各層 0.001 以下、argmax 30/30、KL 0.0000。lut8 で KL 0.0025 / 0.0009 (30 / 108 トークン)
+- 形式ごとの KL (本体、fp16 と、128 トークン): lut8 0.0014、lut6 0.0198 (回転して 0.0181)、gate を lut4 0.0405、gate と up を lut4 0.0560、MLP 全部を lut4 0.10、全部 lut4 0.31。出力層と Gated DeltaNet の出力側 (`out_proj`) は 4 ビットに特に弱い
+- **M1 (16 GB) の形**: lut6、`mlp.gate_proj` と `mlp.up_proj` を lut4、出力層を `lut6r`、MTP の層あり、プロンプトのプログラムなし (models.yaml の `chips: {M1: ...}`、[model-table](model-table.md) 6.3)。Neural Engine 2.72 GiB。生成 18.1〜18.5 トークン/秒 (短いプロンプト)、2080 トークンのプロンプトは 18.7 秒で読み、その後 8.1 トークン/秒。agentbench の Go 8 問 (dev) で 8/8、1 問 43〜338 秒
+- M1 で外れた形: lut6 だけ (2.94 GiB) と、128 行のプロンプトの関数つき (2.96 GiB) は 1.5 トークン/秒。32 行の関数つき (gate と up を lut4) は 2.81 GiB で短いプロンプトは全速だが、長いプロンプトの後は 2.0 トークン/秒 (2 つの関数を行き来すると上限の内側でも読み直す)
+- エージェント: 思考を閉じずに思考の中でツールを呼ぶ癖がある (29 往復中 3 回)。`qwen35Format.Parse` が拾う (PR #571)
+- **M2 の形 (M2 16 GB、2026-12-11)**: レシピの lut8、プロンプトを読む 128 行のプログラムと MTP の層あり (`qwen35-r2-lut8-h-p8192-c262144-sr-q8-q128-last`)。Neural Engine 4.05 GiB で全速 (M1 のような読み直しはない)。生成は短いプロンプトの後で 21.6〜25.9 トークン/秒 (Go のコード 25.5〜25.9、日本語 21.6〜24.8。下書きの採用 48〜57 %)、2041 トークンのプロンプトを 3.8 秒 (約 540 トークン/秒) で読み、その後 22.8〜22.9 トークン/秒。プロセスの footprint のピーク 1.70 GB (Neural Engine と合わせて 6.1 GB)。初回は生成のプログラムの端末のコンパイルに 16 分 46 秒 (プロンプトのプログラムは 2.4 秒)、以後のロードは 0.4 秒。16 GB では文脈 114688 (1 トークン 36 KiB、3.94 GiB)
+- **agentbench (M2 16 GB、config check、2026-12-11〜12)**: 130 問中 121 問 (93 %、95 % 区間 87〜96 %)。Go の易しい問題 57/60、Go の polyglot 0/5、Python の易しい問題 59/60、Python の polyglot 5/5。「できた」と答えてテストが落ちたもの 0、テストの書き換え 0。1 問平均 90 秒、6.9 往復、生成 1956 トークン。落ちた 9 問: 時間切れ (go/twelve-days、go/simple-linked-list、python/ocr-numbers)、往復の上限 (go/rational-numbers、go/palindrome-products)、文脈で切れた (go/pov、go/alphametics、go/book-store)、確認が落ちたまま (go/simple-cipher)。動いている間の電力 (powermetrics、マシン全体): 7.2 W (CPU 2.0、GPU 0、ANE 5.25)、1 問約 0.65 kJ
+- bonsaiai-agent の既定 (`-m agent`、models.yaml の用途 agent): 16 GB 以上の Apple と AMD は FrogNano-4B、Qualcomm は Gemma 4 E2B、16 GB 未満と Intel は LFM3-1.7B
+- カタログに登録 (models.yaml の `FrogNano-4B`、レシピの版 1): lut8、M1 の形は `chips`。両チップの書き出しと MTP の層の書き出しを固定 (`chat/M1`、`chat/M2`、`mtp`、`mtp/M1`)。用途では選ばない: 名前で動かす (`-m FrogNano-4B`)
+- **AMD (Ryzen AI 9 365、2026-12-11)**: IRON ではなく、AMD FastFlowLM の Qwen3.5-4B 専用のオーバーレイ (開発キットの c8106a2、MIT。[design/amd-flm.ja.md](design/amd-flm.ja.md#qwen35-4b-frognano-4b)) で動かす。1 層を丸ごと NPU で 1 回の実行、q4_k の出力層は層のコンテキストに相乗り、プロンプトは acc16 の行列積のオーバーレイに短い畳み込み・Gated DeltaNet・注意を相乗りさせ、下書きは 8 行まとめて確かめる。書き出しはデバイスの像だけ (`tools/amd/flm_prepare.py` と仕上げの `flm: qwen35`、下書き器込みで 4.42 GB)、文脈 32768
+- 速さとメモリ: 生成 1 ステップ 48.5 ms (チャットで 20.5 トークン/秒、2K の後 19.8)、2048 トークンのプロンプトが 1.24 秒 (1654 トークン/秒)。固定 4.08 GiB、プロセスと合わせて 4.9 GB (下書き器込み)。形は 1 つ (16 GB の機械も同じ)
+- 下書き: 8 行まとめて確かめる (1 回 78 ms、生成 1.6 ステップ分)。プロンプトとの一致が 3 トークン以上ならプロンプトからの下書き、それ以外は DFlash2 の下書き器 `vllm/Qwen3.5-4B-DFlash2` (Apache-2.0、5 層を確認用コンテキストの draft アプリで、下書きの語彙 64k は自前) の 7 つ。得にならないときはゲートが止める。1 周期約 105 ms (下書き 21、確認 75、確定 3)。コードの編集 20.4 → 62 トークン/秒で答えは同じ、英語のコード生成 20.5 → 24.6、日本語の短い答えは 20.4 → 17.8 (下書き器が 1 回 1.1 トークンしか当てない)。下書き器で書き出しが 0.70 GB、固定が 0.47 GiB 増える
+- HF fp32 との KL (256 トークンの後の 256 行、先頭に BOS。README / GPL-3 / Go / wiki40b-ja / wikitext-2): 0.095 / 0.154 / 0.124 / 0.169 / 0.071。およそ半分が q4_k の量子化、半分がカーネルの bfp16 の計算 (プロンプトの経路と生成だけの差は 0.017)。重要度行列 (`tools/ref/imatrix.py`) は文章によって良くも悪くもなった (0.078 / 0.142 / 0.149 / 0.171 / 0.067) ので使わない
+- 最初に試したもの: Qwen3.5-4B の IRON の書き出し (`iron_qwen35`) の再帰の状態を 4 スロットのリングに (Qwen4-35B-A3B のもの)。q4 7.7 トークン/秒 (KL 0.035 / 0.039 / 0.032 / 0.075 / 0.028)、q6 6.1。上に置き換えた
+- AMD での agentbench (dev 分割の Go 22 問、`check`): 19 問正解 (86 %、95 % 区間 67〜95 %。easy 19/20、polyglot 0/2)、偽の完了報告なし、平均 121 秒・10.3 往復。外れは `twelve-days` と `simple-linked-list` (14 / 19 往復しても確認が通らない)、`pov` (2048 トークンの答えがエージェントの `-n` で切れた)。エージェントの往復での生成は下書きつきで約 23.6 トークン/秒
+- 未確認: 日本語の課題と M2 での agentbench、GPTQ (16 GB の機械では回せない)、M1 のメモリの実測 (Neural Engine の 2.72 GiB と M2 のプロセスから 4.6 GB と見込み)
