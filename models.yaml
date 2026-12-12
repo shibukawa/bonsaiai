@@ -422,6 +422,8 @@ models:
       bonsaiai/Qwen4-35B-A3B:
         amd-xdna2: 31a85391b4a1b48085bebce350552325bdeca96a
         apple: 5131106d43c71fa1992528b36fe246f14c6c074c
+        qnn-v73: 4c1a83e15dbbee298752c3c1005bb125704bc07f
+        qnn-v81: 4c1a83e15dbbee298752c3c1005bb125704bc07f
     exports:
       amd-xdna2:
         Qwen4-35B-A3B.amd-npu2-q4: v4 sha256:09b551d7cde2ecef1f91b8c210bfd98b8e5cf1fa1681c2a99cd2acd7fe3bbb71
@@ -626,6 +628,8 @@ models:
       bonsaiai/plamo-embedding-1b:
         amd-xdna2: 93908b1e9161b05d6bafd94420f6ab072f137eaf
         apple: 93908b1e9161b05d6bafd94420f6ab072f137eaf
+        qnn-v73: 2d0b9db19d1a140be2b479ab5b22e7683b0aa856
+        qnn-v81: 2d0b9db19d1a140be2b479ab5b22e7683b0aa856
     exports:
       amd-xdna2:
         plamo-embedding-1b.amd-npu2: v2 sha256:bf1b0ea10b3d3aed6150cf09e25909665bf7262923bda8d5e991a3e7452cab1c
@@ -675,6 +679,8 @@ models:
       bonsaiai/whisper-large-v3-turbo:
         amd-xdna2: 762ddb70b64a254a3fcbca5e9b20c87bd76f2585
         apple: 762ddb70b64a254a3fcbca5e9b20c87bd76f2585
+        qnn-v73: e19906860e8bf367718a24863745d001beb36d91
+        qnn-v81: e19906860e8bf367718a24863745d001beb36d91
     exports:
       amd-xdna2:
         whisper-large-v3-turbo.amd-npu2: v4 sha256:3b4a5c7c7c1640dacdd672cab1b471abb8ae8f08d6b42e1186710ee82914b6bd
@@ -705,6 +711,8 @@ models:
       bonsaiai/cohere-transcribe-2.0:
         amd-xdna2: 1317b16b082b3f6f091631f917a3dfc0f3ccedb3
         apple: 1317b16b082b3f6f091631f917a3dfc0f3ccedb3
+        qnn-v73: 8a4e4f52c647220bb31400ea5640882213604a89
+        qnn-v81: 8a4e4f52c647220bb31400ea5640882213604a89
     exports:
       amd-xdna2:
         cohere-transcribe-2.0.amd-npu2: v2 sha256:25bdde417b9d66da290c687c0cbd26737ae3d63308ebe9f95423f6333e5ae24a
@@ -740,6 +748,8 @@ models:
       bonsaiai/cohere-transcribe-2.0-nano:
         amd-xdna2: 3958625da534b57bed761f29d524f3ba2f54d0a1
         apple: 3958625da534b57bed761f29d524f3ba2f54d0a1
+        qnn-v73: 7b53f1fc864b690f5ad8ac305b9a431a769265c4
+        qnn-v81: 7b53f1fc864b690f5ad8ac305b9a431a769265c4
     exports:
       amd-xdna2:
         cohere-transcribe-2.0-nano.amd-npu2: v2 sha256:22f3f85c7d872048e1067884010aa5947f81e2c74809d1e10458424873a09cdb
@@ -768,6 +778,8 @@ models:
       bonsaiai/LFM3-Audio-2B-TTS:
         amd-xdna2: 5871b8b84917663774ce5a0366af8dbcc8546810
         apple: 5871b8b84917663774ce5a0366af8dbcc8546810
+        qnn-v73: 9c01e659befe6da18bc3418c6689442350eaa468
+        qnn-v81: 9c01e659befe6da18bc3418c6689442350eaa468
     exports:
       amd-xdna2:
         lfm3-audio-2b-tts.amd-npu2: v5 sha256:240a0f7dca8a5ffa88002883e53c5f1a53e149cd8b19e2c41e3153de3efdc3ea
@@ -842,6 +854,8 @@ models:
       bonsaiai/d1-2B:
         amd-xdna2: f3fbfd5496d0c2d3f89b7c1df66366bb78fc1bd2
         apple: f3fbfd5496d0c2d3f89b7c1df66366bb78fc1bd2
+        qnn-v73: 0e4cae3c2633c7f4a57968b251cd3ad844d5326a
+        qnn-v81: 0e4cae3c2633c7f4a57968b251cd3ad844d5326a
     exports:
       coreai:
         d1/s512: d1-lfm3-r1-lut8-s512.coreai/v5 sha256:546abafdcbdc4a813cd50ff2605fe7d7cdf601b455b1d6eb8e3a8fff73b4a5f1
@@ -864,6 +878,8 @@ models:
       bonsaiai/d1-Omni-2B:
         amd-xdna2: 1dfceef2152ff81f759f75fdb9dcef1360c8da58
         apple: 1dfceef2152ff81f759f75fdb9dcef1360c8da58
+        qnn-v73: 48b12a6d476306ce56ac4aaa3911e4a929026333
+        qnn-v81: 48b12a6d476306ce56ac4aaa3911e4a929026333
     exports:
       coreai:
         audio: lfm3-audio-encoder-r1-3000.coreai/v5 sha256:185e169e82ce66109912d47db60df8459746d7bf2be12c08ecaaa10ae0ed0587
@@ -1109,6 +1125,8 @@ models:
         amd-xdna2: 94396f921dde7c8582bde22ceb4eaef16315cd0b
         apple: 94396f921dde7c8582bde22ceb4eaef16315cd0b
         coreml: 94396f921dde7c8582bde22ceb4eaef16315cd0b
+        qnn-v73: 32782d30816fd223494576b1e0c2f8259498272d
+        qnn-v81: 32782d30816fd223494576b1e0c2f8259498272d
     # its checkpoint (the depthformer of its size, SpectroStream's decoder and quantizer); MusicCoCa and SpectroStream's encoder are every size's
     files: {checkpoint: [checkpoints/mrt2_small.safetensors]}
     exports:
@@ -1152,6 +1170,8 @@ models:
       bonsaiai/MOSS-SoundEffect-v2.0:
         amd-xdna2: b2b905eeff5745fb6d14916a54978fdbce6539fe
         apple: b2b905eeff5745fb6d14916a54978fdbce6539fe
+        qnn-v73: 0f2a657caef040673166004448c52f4629d9c93a
+        qnn-v81: 0f2a657caef040673166004448c52f4629d9c93a
     exports:
       amd-xdna2:
         moss-soundeffect-v2.0.amd-npu2: v7 sha256:4d1d5076118d3da1f97bfdc54a2d0e2dbbee0c718440f1bf09d14391072f38c2
@@ -1200,6 +1220,8 @@ models:
       bonsaiai/MOSS-SoundEffect-v2.0-lut8:
         amd-xdna2: ce060e9dbe8f9d2e16eb6fe8214b5b28a4af111e
         apple: ce060e9dbe8f9d2e16eb6fe8214b5b28a4af111e
+        qnn-v73: 8c08ab718996ca0b175f41f6883f92502fa810a3
+        qnn-v81: 8c08ab718996ca0b175f41f6883f92502fa810a3
     exports:
       amd-xdna2:
         moss-soundeffect-v2.0-lut8.amd-npu2: v7 sha256:14db21b2e476276c62910c99e66c382651e2b89b04e34f2c8af896c536f325cf
@@ -1258,6 +1280,8 @@ models:
       bonsaiai/Anima-Turbo:
         amd-xdna2: 32267cd407936c18cbd72f94ef5d955a20fd033b
         apple: 32267cd407936c18cbd72f94ef5d955a20fd033b
+        qnn-v73: f4e7339fff3d734ce867ff301fa5bf6bc30642a7
+        qnn-v81: f4e7339fff3d734ce867ff301fa5bf6bc30642a7
     exports:
       amd-xdna2:
         anima-turbo.amd-npu2: v4-11308638 sha256:3e05bd34fb8f54d5b8f627d2accba7c2cf229a8970cc8e71e2928940bfc78bc3
@@ -1320,6 +1344,8 @@ models:
       bonsaiai/Anima-Aesthetic:
         amd-xdna2: 1de3a848932db2471e3a5491fdb9cabc7c6e5ef6
         apple: 1de3a848932db2471e3a5491fdb9cabc7c6e5ef6
+        qnn-v73: f86887692b2d22f9e20ee766873a513908ecf189
+        qnn-v81: f86887692b2d22f9e20ee766873a513908ecf189
     exports:
       amd-xdna2:
         anima-aesthetic.amd-npu2: v4-13ec4745 sha256:5ef3affd55b536b2e53454e57e5b6bc186f42a754c6deffee0558f9193312766
@@ -1359,6 +1385,8 @@ models:
       bonsaiai/FLUX.2-klein-4B:
         amd-xdna2: bbbe78c38be5bb02bd98624b619a228bf62d735f
         apple: bbbe78c38be5bb02bd98624b619a228bf62d735f
+        qnn-v73: cb552e0b406c332794b656c78d4778e117702ee6
+        qnn-v81: cb552e0b406c332794b656c78d4778e117702ee6
     # the files of the repository a conversion reads, by target (the code names none: a new release changes them here)
     files:
       coreai:
@@ -1495,6 +1523,8 @@ models:
       bonsaiai/flux-3-image-klein:
         amd-xdna2: bf5d14add6fb83652a3272f0845d3bc2dd74d0bc
         apple: bf5d14add6fb83652a3272f0845d3bc2dd74d0bc
+        qnn-v73: b186b52e38887dce017502067c59d6877f093d4a
+        qnn-v81: b186b52e38887dce017502067c59d6877f093d4a
     # the DiT's activation statistics a conversion fits its lut8 tables to (tools/ref/ref_flux3klein.py
     # --stats, 4 prompts at 512x512): a repository of bonsaiai's in the sources, not on Hugging Face
     # (chat.CalibrationRole: with, files and sha256 of calibration). A run of the pinned export
@@ -1611,6 +1641,8 @@ models:
       bonsaiai/Ming-Image-0.2-Design:
         amd-xdna2: 2187ddd7e7db9b02e8f2b2dcd2efb8c45ffe81ec
         apple: 2187ddd7e7db9b02e8f2b2dcd2efb8c45ffe81ec
+        qnn-v73: 0afe17fca3c45965edf0612bbdef26dfca7ecd5b
+        qnn-v81: 0afe17fca3c45965edf0612bbdef26dfca7ecd5b
     # the files of the repository a conversion reads, by target (the code names none: a new release changes them here)
     files:
       coreai:
@@ -1769,6 +1801,8 @@ models:
       bonsaiai/DA3MONO-LARGE:
         amd-xdna2: 1cd4a35359289172ba9bab3b310ee30ba1fced38
         apple: 1cd4a35359289172ba9bab3b310ee30ba1fced38
+        qnn-v73: 71827ec5fd6db3fb2190470cd535ae9b0cdd18a5
+        qnn-v81: 71827ec5fd6db3fb2190470cd535ae9b0cdd18a5
     exports:
       amd-xdna2:
         da3mono-large.amd-npu2: v2 sha256:2db0b574b9a04314b4fceabf4ea69412bf554fcf46eae6a8f7023d4af3217ce4
@@ -1800,6 +1834,8 @@ models:
       bonsaiai/DA3-SMALL:
         amd-xdna2: ba65e51382e131d2a28ce933bbba01aa7735e556
         apple: ba65e51382e131d2a28ce933bbba01aa7735e556
+        qnn-v73: 5d8ed8b33b5c55c895396d8dac8bea381cabd1ee
+        qnn-v81: 5d8ed8b33b5c55c895396d8dac8bea381cabd1ee
     exports:
       amd-xdna2:
         da3-small-mv3.amd-npu2: v2 sha256:5ca2a9ab513577ece04c82e4b5ac9a9bbbf28f45305e65a40820a91ae88a6f78
@@ -1830,6 +1866,8 @@ models:
       bonsaiai/moge-2-vitl:
         amd-xdna2: 8331c647a96619fb29fd2be37b9202378a766032
         apple: 8331c647a96619fb29fd2be37b9202378a766032
+        qnn-v73: 51db9b5a450a72842e53f96be21e1ff29197b185
+        qnn-v81: 51db9b5a450a72842e53f96be21e1ff29197b185
     exports:
       amd-xdna2:
         moge-2-vitl.amd-npu2: v2 sha256:30aea38f6f875a976d231a91e03bf6d5618a13db78797c057e20e1fe6dcf6936
@@ -1859,6 +1897,8 @@ models:
       bonsaiai/moge-2-vits:
         amd-xdna2: b373a22caa0cec28e5eeaa7b34cf11508745bfcc
         apple: b373a22caa0cec28e5eeaa7b34cf11508745bfcc
+        qnn-v73: b91fd8436a8bea61b29fb567259f1225704de903
+        qnn-v81: b91fd8436a8bea61b29fb567259f1225704de903
     exports:
       amd-xdna2:
         moge-2-vits.amd-npu2: v2 sha256:50bca72460bcf4684aa5c32709237f349aa48fda53eb3d80815b154ac62ee4ef
@@ -1926,6 +1966,8 @@ models:
       bonsaiai/siglip2-base-patch16-224:
         amd-xdna2: 3c2759ba92596c99de961e7469451229e85d4c9c
         apple: 3c2759ba92596c99de961e7469451229e85d4c9c
+        qnn-v73: 865f584b2d2b7472feb04496f99359d38e14b71c
+        qnn-v81: 865f584b2d2b7472feb04496f99359d38e14b71c
     exports:
       amd-xdna2:
         siglip2-base-patch16-224.amd-npu2: v3 sha256:286b26b78b6299e73ef9382cb9b382334762dad57e3f5dd27509212fefcfee42
@@ -1950,6 +1992,8 @@ models:
       bonsaiai/siglip2-large-patch16-256:
         amd-xdna2: b1de0b7a0a1900965bb9eb248aafc5cdf425a6d5
         apple: b1de0b7a0a1900965bb9eb248aafc5cdf425a6d5
+        qnn-v73: d37b4941a79d5d65147966bc49f9556a4691f80e
+        qnn-v81: d37b4941a79d5d65147966bc49f9556a4691f80e
     exports:
       amd-xdna2:
         siglip2-large-patch16-256.amd-npu2: v3 sha256:3afb238d10678c545f6e4707988f1a1579264c1a7cbbc2a8cd664036524c094b
