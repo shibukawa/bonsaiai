@@ -219,8 +219,16 @@ converted/MODEL/TARGET/EXPORT/VERSION/   変換結果。entry.json を最後に�
   | plamo-embedding-1b | 2 | 10 分 19 秒 | 4.01 GB | 4 分 | 検索の順位が正しい |
   | d1-2B / d1-Omni-2B | 2 / 3 | 7 分 50 秒 / 9 分 33 秒 | 2.35 / 2.60 GB | 2 分 33 秒 / 4 分 3 秒 | 選択に答える (0.999 / 0.971) |
   | LFM3-Audio-2B-TTS | 4 | 5 分 31 秒 | 3.86 GB | 5 分 4 秒 | 2.24 秒の音声を 2.8 倍速で |
+  | MoGe-2 vitl | 18 (9 サイズ) | 2 時間 46 分 (ViT のうち 4 つが各 1 時間前後) | 6.75 GB | 6 分 27 秒 | メートル単位の深度 |
+  | MOSS-SoundEffect v2.0 / lut8 | 22 | 26 分 / 53 分 | 6.55 / 6.56 GB | 6 分 34 秒 / ダウンロード 7 分 25 秒 (全体は記録なし) | 3 秒の効果音、1 ステップ 2.2 秒 |
+  | FLUX.2 klein 4B | 49 | 2 時間 46 分 | 14.04 GB | 13 分 46 秒 | 1024²: 1 枚 47 秒、5.09 GB / 512²: 37 秒、4.88 GB |
+  | FLUX.3 klein | 34 | 1 時間 22 分 | 10.54 GB | 12 分 25 秒 | 1024²: 4 分 21 秒、4.89 GB / 512²: 4 分 6 秒、4.90 GB |
+  | Ming-Image-0.2-Design | 136 | 3 時間 23 分 (補助 2 つ) | 25.71 GB | 27 分 41 秒 | 1024²: 3 分 30 秒、6.38 GB / 512²: 3 分 21 秒、6.40 GB |
+  | Anima-Turbo / Aesthetic | 28 | 各 1 時間 10 分 | 各 5.62 GB | 8 分 15 秒 / 5 分 1 秒 | 1024²: 29 秒 / 2 分 19 秒、512²: 6.2 秒 / 24 秒、3.9〜4.3 GB |
 
-  準備の時間はダウンロードの時間 (NAS から約 16 MB/s)。何も変換せず、最初の読み込みで何もコンパイルしない (前は Whisper のエンコーダーをその機械で約 14 分コンパイルしていた)。役が「元のファイルの名前」で渡すトークナイザーで、手元にバイナリのファイルしかないもの (`tokenizers/OWNER/NAME/tokenizer/tokenizer.json` に対して `tokenizer.tok` だけ) は、そのバイナリを同じ名前の下に詰める。まだ詰めていないもの (レシピに版はあるので `bonsaiai-dev models package MODEL/qnn` で作れる): MoGe-2 vitl、それに、この詰め方をまだ通していない種類: MOSS-SoundEffect、FLUX.2 klein、FLUX.3 klein、Ming-Image、Anima (詰めるのにモデルポリシーの許可が要る)。1 つのモデルの `bonsaiai-dev models package` を 2 つ同時に走らせると、同じ `EXPORT.new` フォルダーに書いて互いに失敗する: 1 つずつ走らせる
+  24 モデルすべての両方の HTP のパッケージが NAS にある (2026-12-12)。`qnn-v73` のものはどこでも動かしていない (手元に Snapdragon X がない)。役が 2 つあるモデル (画像生成: `image` と `image-edit`) は、両方のファイルを 1 つのパッケージに入れ、役の並びを鍵に入れる (`run:roles`。FLUX.2 klein は版 2。版 1 は最初の役のファイルだけで、編集の役の準備がチェックポイントを落としていた)。リポジトリのフォルダーを共有するモデル (Anima-Turbo と Anima-Aesthetic: `models/Anima`) のパッケージは、手元ではモデル名のフォルダーに置く (`qnn-ARCH/MODEL/EXPORT`)。`bonsaiai-dev models package` は補助プロセス 2 つでコンパイルする (`BONSAIAI_QNN_COMPILERS`。3 つだと 32 GB の機械で Ming-Image の 8192 行の DiT と MoGe-2 vitl の v73 の ViT がメモリ不足)。止まった続きから作る (再起動、コンパイラーのメモリ不足): パッケージを作るフォルダー (`EXPORT.new`) を鍵の印 (`.bonsaiai-pack-key`) と一緒に残し、そこでコンパイル済みのコンテキストはもう一度使う
+
+  準備の時間はダウンロードの時間 (NAS から約 16 MB/s)。何も変換せず、最初の読み込みで何もコンパイルしない (前は Whisper のエンコーダーをその機械で約 14 分コンパイルしていた)。役が「元のファイルの名前」で渡すトークナイザーで、手元にバイナリのファイルしかないもの (`tokenizers/OWNER/NAME/tokenizer/tokenizer.json` に対して `tokenizer.tok` だけ) は、そのバイナリを同じ名前の下に詰める。Anima を詰めるにはモデルポリシーの許可が要る (`BONSAIAI_MODEL_ALLOWLIST=+nsfw`)。1 つのモデルの `bonsaiai-dev models package` を 2 つ同時に走らせると、同じ `EXPORT.new` フォルダーに書いて互いに失敗する: 1 つずつ走らせる
 - まだ: MTP の層のあるモデルは、作るときに断る。`qnn-v73` のパッケージを Snapdragon X で動かすこと、オフラインのコンパイルの生成が HNRD のものより 1 割ほど遅いこと ([qualcomm.ja.md](qualcomm.ja.md) 10 節)、Linux で作ること (`x86_64-linux-clang` の `libHtpPrepare.so`)、プランのダウンロードの大きさ (models.yaml の `bytes` はチェックポイントのもの)
 - LFM3-1.7B (fp16、p8192、32 GB の形。X2 Plus、HNRD 2.41): パッケージは 7.1 GB (7 パートのプログラム 2 つがそれぞれ重みを持つ、表 0.5 GB)。パッケージだけの空のキャッシュから `bonsaiai models prepare` が 25 秒で準備完了 (`original/` なし、トークナイザーも落とさない)、`bonsaiai-chat` が 21.6 トークン/秒で答える。取得元もなく `BONSAIAI_MODEL_HUGGING_FACE=false` でも 28 秒で準備完了、28.1 トークン/秒。WebDAV の NAS (Wi-Fi) 越し: 7.53 GB を 7.43 GB に詰めて 20 分 38 秒で置いた (6.1 MB/秒)。NAS だけで `BONSAIAI_MODEL_HUGGING_FACE=false` の空のキャッシュが 10 分 49 秒で準備完了 (ダウンロード 約 11 MB/秒、読み込み 19 秒)、33.2 トークン/秒で答えた
 

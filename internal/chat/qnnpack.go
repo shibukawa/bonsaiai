@@ -254,17 +254,21 @@ func makeQNNPack(ctx context.Context, k QNNPack, dir, arch string, lay func(pkg 
 		return "", err
 	}
 	pkg := k.Dir(dir, arch)
+	// the folder it is made in, kept when a run stops (a restart, a compiler out of memory) so
+	// that the next goes on: the contexts compiled are taken again when the folder is of the same
+	// package (its key in qnnResumeFile), else it is made anew. MoGe-2 vitl's 18 programs take
+	// about 3 hours, and a machine's restart had them compiled again from the first
 	tmp := pkg + ".new"
-	os.RemoveAll(tmp)
+	marker := filepath.Join(tmp, qnnResumeFile)
+	if b, err := os.ReadFile(marker); err != nil || string(b) != p.entry.Key {
+		os.RemoveAll(tmp)
+	}
 	if err := os.MkdirAll(tmp, 0o755); err != nil {
 		return "", err
 	}
-	done := false
-	defer func() {
-		if !done {
-			os.RemoveAll(tmp)
-		}
-	}()
+	if err := os.WriteFile(marker, []byte(p.entry.Key), 0o644); err != nil {
+		return "", err
+	}
 	req := qnnprep.Request{Lib: lib, Arch: htp, SoC: pb.SoC, VTCM: pb.VTCM, Opt: qnnbackend.OptLevel()}
 	seen := map[string]string{} // a manifest's place, and the program it is of
 	add := func(prog, man string) error {
@@ -296,6 +300,13 @@ func makeQNNPack(ctx context.Context, k QNNPack, dir, arch string, lay func(pkg 
 	if len(req.Jobs) == 0 {
 		return "", fmt.Errorf("chat: %s: no program to compile for the HTP %s", k.Model.Name, arch)
 	}
+	// the contexts a run before compiled (a context and its description are each written whole,
+	// through a file of their own: qnnprep's writeFile)
+	all := len(req.Jobs)
+	req.Jobs = slices.DeleteFunc(req.Jobs, func(j qnnprep.Job) bool { return exists(j.Out) && exists(j.Out+".json") })
+	if n := all - len(req.Jobs); n > 0 {
+		fmt.Fprintf(log, "%d of the %d programs of %s are compiled here from a run before\n", n, all, k.Model.Name)
+	}
 	fmt.Fprintf(log, "compiling %d programs of %s for the HTP %s (QAIRT %s, VTCM %d MB)\n", len(req.Jobs), k.Model.Name, arch, pb.QAIRT, pb.VTCM)
 	if err := qnnprep.Run(ctx, req, filepath.Join(cache.Root(), "tools"), log); err != nil {
 		return "", fmt.Errorf("chat: %s for the HTP %s: %w", k.Model.Name, arch, err)
@@ -303,10 +314,10 @@ func makeQNNPack(ctx context.Context, k QNNPack, dir, arch string, lay func(pkg 
 	if err := fill(tmp, QNNPackInfo{Arch: arch, QAIRT: pb.QAIRT, Host: hostName()}); err != nil {
 		return "", err
 	}
+	os.Remove(marker) // not the package's
 	if err := replaceDir(tmp, pkg); err != nil {
 		return "", fmt.Errorf("chat: %s for the HTP %s: %w", k.Model.Name, arch, err)
 	}
-	done = true
 	e := p.entry
 	e.MadeBy = map[string]string{"host": hostName()}
 	if _, err := shared.Describe(pkg, e); err != nil {
@@ -319,6 +330,10 @@ func makeQNNPack(ctx context.Context, k QNNPack, dir, arch string, lay func(pkg 
 	putConverted(p, pkg, labelLog{log, filepath.Base(pkg), k.Model.Name + " (compiled for " + arch + ")"})
 	return pkg, nil
 }
+
+// qnnResumeFile is the file in the folder a package is made in (PKG.new) that says which package
+// it is (its key), so that a run that stopped goes on there.
+const qnnResumeFile = ".bonsaiai-pack-key"
 
 // WriteQNNPackFile writes v as the JSON file name of the package at pkg (what describes it).
 func WriteQNNPackFile(pkg, name string, v any) error {
