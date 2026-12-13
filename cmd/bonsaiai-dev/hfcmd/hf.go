@@ -102,10 +102,10 @@ func parseSelector(s string) (selector, error) {
 		sel.group = target
 	case target == chat.CoreAITarget, strings.HasPrefix(target, chat.CoreAITarget+"-"):
 		sel.group, sel.which = groupApple, target
-	case qnnGroup(target):
+	case qualcommGroup(target):
 		sel.group = target
 	default:
-		return sel, fmt.Errorf("%s: %s is not amd-xdna2, amd-xdna1, apple, coreai, coreai-ARCH, coreml, any or qnn-ARCH", s, target)
+		return sel, fmt.Errorf("%s: %s is not amd-xdna2, amd-xdna1, apple, coreai, coreai-ARCH, coreml, any, qnn-ARCH or ggml-hexagon", s, target)
 	}
 	return sel, nil
 }
@@ -259,6 +259,9 @@ func printRows(ctx context.Context, w io.Writer, rs []*row) {
 		}
 		if qnnGroup(r.group) {
 			conv = cache.QNNTarget
+		}
+		if ggmlGroup(r.group) {
+			conv = cache.GGMLHexagonTarget
 		}
 		version := "-"
 		if v := r.model.Targets[conv]; v > 0 {
@@ -763,7 +766,7 @@ func checkPin(ctx context.Context, w io.Writer, m chat.Model, repo, target, pin 
 		}
 	}
 	ofTarget := func(t string) bool {
-		if qnnGroup(target) {
+		if qualcommGroup(target) {
 			return t == target
 		}
 		switch target {
@@ -791,6 +794,8 @@ func checkPin(ctx context.Context, w io.Writer, m chat.Model, repo, target, pin 
 		conv = chat.CoreMLTarget
 	case qnnGroup(target):
 		conv = cache.QNNTarget
+	case ggmlGroup(target):
+		conv = cache.GGMLHexagonTarget
 	default:
 		conv = chat.CoreAITarget
 	}
@@ -914,9 +919,9 @@ func checkPin(ctx context.Context, w io.Writer, m chat.Model, repo, target, pin 
 	switch {
 	case target == groupCoreML && current == 0:
 		report("-", "no Core ML package of the version this bonsaiai reads", true)
-	case qnnGroup(target) && current == 0:
+	case qualcommGroup(target) && current == 0:
 		report("-", "no package for the HTP of the version this bonsaiai reads", true)
-	case target != groupAMD && target != groupCoreML && target != groupAny && !qnnGroup(target) && current == 0:
+	case target != groupAMD && target != groupCoreML && target != groupAny && !qualcommGroup(target) && current == 0:
 		report("-", "no Core AI export of the version this bonsaiai reads", true)
 	}
 	return problems, nil

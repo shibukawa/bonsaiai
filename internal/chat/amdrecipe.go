@@ -86,6 +86,15 @@ func applyRecipe(f *recipe.File, m *Model, by string) error {
 			m.Targets[cache.QNNTarget] = v
 		}
 	}
+	// and of its package for ggml's graphs on the HTP (qualcomm.ggml, ggmlPlace)
+	if g := f.QualcommGGMLOf(by); g != nil {
+		if _, ok := m.Targets[cache.GGMLHexagonTarget]; !ok {
+			if m.Targets == nil {
+				m.Targets = map[string]int{}
+			}
+			m.Targets[cache.GGMLHexagonTarget] = g.Version
+		}
+	}
 	r, ok := f.AMDOf(by)
 	if !ok {
 		return nil
