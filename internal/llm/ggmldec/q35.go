@@ -6,6 +6,8 @@ package ggmldec
 import (
 	"fmt"
 	"math"
+	"runtime"
+	"sync"
 	"time"
 
 	"github.com/shibukawa/bonsaiai/internal/ggml"
@@ -289,19 +291,38 @@ func (m *Q35) Close() {
 	m.file.Close()
 }
 
-// embed reads the tokens' rows of the embedding (on the host: the table is Q6_K).
+// embed reads the tokens' rows of the embedding (on the host: the table is Q6_K, its copy on
+// the device is the output layer's), the rows in parallel (2048 one by one took 25-65 ms).
 func (m *Q35) embed(toks []int32) ([]float32, error) {
 	h := m.Cfg.Hidden
-	out := make([]float32, 0, h*len(toks))
+	out := make([]float32, h*len(toks))
 	for _, t := range toks {
 		if t < 0 || int(t) >= m.Cfg.Vocab {
 			return nil, fmt.Errorf("ggmldec: token %d out of the vocabulary", t)
 		}
-		row, err := m.file.Float32Range("token_embd.weight", int(t)*h, int(t+1)*h)
+	}
+	workers := min(len(toks), runtime.GOMAXPROCS(0))
+	errs := make([]error, workers)
+	var wg sync.WaitGroup
+	for w := range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := w; i < len(toks); i += workers {
+				row, err := m.file.Float32Range("token_embd.weight", int(toks[i])*h, int(toks[i]+1)*h)
+				if err != nil {
+					errs[w] = err
+					return
+				}
+				copy(out[i*h:], row)
+			}
+		}()
+	}
+	wg.Wait()
+	for _, err := range errs {
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, row...)
 	}
 	return out, nil
 }

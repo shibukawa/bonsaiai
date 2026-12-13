@@ -120,6 +120,7 @@ func TestQ35Speed(t *testing.T) {
 	}
 	for rep := range reps {
 		m.Reset()
+		m.Stats = Stats{}
 		var logits []float32
 		ps, err := measure(func() (err error) {
 			logits, err = m.Forward(prompt, false)
@@ -127,6 +128,10 @@ func TestQ35Speed(t *testing.T) {
 		})
 		if err != nil {
 			t.Fatal(err)
+		}
+		if st := m.Stats; st.Calls > 0 {
+			t.Logf("run %d: the prompt's host phases: embed %v, build %v, alloc %v, set %v, compute %v, fetch %v (%d graphs)",
+				rep, st.Embed, st.Build, st.Alloc, st.Set, st.Compute, st.Fetch, st.Calls)
 		}
 		m.Stats = Stats{}
 		ds, err := measure(func() (err error) {
