@@ -279,3 +279,144 @@ func TestQ35Check(t *testing.T) {
 		t.Errorf("the step after a commit of 2 differs (KL %.5f)", k)
 	}
 }
+
+// TestQ35MTP decodes greedily and, at each step, compares the multi-token prediction layer's
+// drafts with the tokens that follow: how many of each step's drafts would be accepted.
+func TestQ35MTP(t *testing.T) {
+	m, tok := openTest(t, 2048)
+	if err := m.UseMTP(); err != nil {
+		t.Fatal(err)
+	}
+	prompt := tok.Encode("<|im_start|>user\nWrite a Go function that returns the n-th Fibonacci number, iteratively.<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n")
+	lg, err := m.Forward(prompt, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const steps = 96
+	var gen []int32
+	var drafts [][]int32
+	next := argmax(lg)
+	for range steps {
+		d, err := m.Draft(nil, next)
+		if err != nil {
+			t.Fatal(err)
+		}
+		drafts = append(drafts, d)
+		gen = append(gen, next)
+		if lg, err = m.Forward([]int32{next}, false); err != nil {
+			t.Fatal(err)
+		}
+		next = argmax(lg)
+	}
+	gen = append(gen, next)
+	accepted, proposed, first := 0, 0, 0
+	for i, d := range drafts {
+		for j, x := range d {
+			proposed++
+			if i+1+j >= len(gen) || gen[i+1+j] != x {
+				break
+			}
+			accepted++
+			if j == 0 {
+				first++
+			}
+		}
+	}
+	t.Logf("text: %q", tok.Decode(gen, false))
+	t.Logf("%d steps: first drafts right %d (%.0f%%), %d of %d drafts accepted in a row (%.2f a step)",
+		steps, first, 100*float64(first)/steps, accepted, proposed, float64(accepted)/steps)
+	if first < steps/3 {
+		t.Errorf("first drafts right %d of %d", first, steps)
+	}
+}
+
+// TestQ35DraftCost times a decode step, a check of CheckRowsN rows, a commit of 2 (replayed) and
+// the MTP layer's drafts, each the mean of 32.
+func TestQ35DraftCost(t *testing.T) {
+	m, tok := openTest(t, 4096)
+	if err := m.UseMTP(); err != nil {
+		t.Fatal(err)
+	}
+	prompt := tok.Encode("func main() {\n\tfor i := 0; i < 10; i++ {\n\t\tfmt.Println(i)\n\t}\n}\n")
+	lg, err := m.Forward(prompt, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := argmax(lg)
+	const n = 32
+	mean := func(f func()) time.Duration {
+		t0 := time.Now()
+		for range n {
+			f()
+		}
+		return time.Since(t0) / n
+	}
+	step := mean(func() {
+		if lg, err = m.Forward([]int32{next}, false); err != nil {
+			t.Fatal(err)
+		}
+		next = argmax(lg)
+	})
+	var d []int32
+	draft := mean(func() {
+		if d, err = m.Draft(nil, next); err != nil {
+			t.Fatal(err)
+		}
+	})
+	check := mean(func() {
+		if err := m.Check(nil, append([]int32{next}, d...)); err != nil {
+			t.Fatal(err)
+		}
+		if err := m.Commit(len(d) + 1); err != nil {
+			t.Fatal(err)
+		}
+	})
+	partial := mean(func() {
+		if err := m.Check(nil, append([]int32{next}, d...)); err != nil {
+			t.Fatal(err)
+		}
+		if err := m.Commit(2); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Logf("step %v, MTP drafts of %d %v, check of %d kept whole %v, kept 2 %v", step, len(d), draft, len(d)+1, check, partial)
+}
+
+// TestQ35RowsCost times a call of n rows with every row's logits (a check's), n = 1 to 8.
+func TestQ35RowsCost(t *testing.T) {
+	m, tok := openTest(t, 4096)
+	prompt := tok.Encode("func main() {\n\tfor i := 0; i < 10; i++ {\n\t\tfmt.Println(i)\n\t}\n}\n")
+	if _, err := m.Forward(prompt, false); err != nil {
+		t.Fatal(err)
+	}
+	base := m.Pos()
+	for _, all := range []bool{false, true} {
+		for n := 1; n <= 8; n++ {
+			toks := make([]int32, n)
+			const reps = 16
+			var total time.Duration
+			for r := range reps + 1 {
+				if err := m.SetState(base, mustState(t, m)); err != nil {
+					t.Fatal(err)
+				}
+				t0 := time.Now()
+				if _, err := m.Forward(toks, all); err != nil {
+					t.Fatal(err)
+				}
+				if r > 0 {
+					total += time.Since(t0)
+				}
+			}
+			t.Logf("all=%v rows %d: %v", all, n, total/reps)
+		}
+	}
+}
+
+func mustState(t *testing.T, m *Q35) []byte {
+	t.Helper()
+	st, err := m.State()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return st
+}

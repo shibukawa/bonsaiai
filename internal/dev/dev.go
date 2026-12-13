@@ -78,6 +78,8 @@ var Keys = map[string]string{
 	"ggml.context":      "N: the positions the cache of a model on ggml's graphs holds (32768)",
 	"ggml.device":       "NAME: ggml's device a model on ggml's graphs runs on (HTP0; CPU for comparing)",
 	"ggml.drafts":       "0: a model on ggml's graphs generates without checking drafts",
+	"ggml.mtp":          "1: a model on ggml's graphs drafts with its multi-token prediction layer too (off: from the prompt alone)",
+	"ggml.mtp.drafts":   "N: the multi-token prediction layer's drafts a check of a model on ggml's graphs reads (1 to 3, 1)",
 	"amd.target":        "amd-xdna1 or amd-xdna2: the process takes its AMD NPU for that generation (cache.AMDTarget, read once at its start), to run another generation's choice of exports, their download and loading on this machine",
 	"iron.lookup.cost":  "R: what a check of the prompt lookup's drafts costs on IRON, in decode steps (1.8): a check is made when the tokens it is expected to bring are more",
 	"iron.lookup.trace": "PATH: writes IRON's choice of checking the prompt lookup's drafts, a line a call (tools/amd/probes/draft_analyze.py)",

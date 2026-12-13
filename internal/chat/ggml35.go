@@ -115,12 +115,32 @@ func loadGGML35(ctx context.Context, c Config) (*Engine, error) {
 		}
 	}
 	if d := e.Draft(); d > 0 && devenv.Value("ggml.drafts") != "0" {
-		// drafts from the prompt and the answer, only those that pay: a check of 4 rows costs
-		// about a step, a check that keeps fewer a step more (the kept rows read again)
-		e.drafter = LookupDraft
-		e.policy = newDraftPolicy()
-		e.policy.cost = e.sess.(*flmSession).checkCost
-		logf("ready: context %d tokens, up to %d tokens per call, drafts of %d checked per call (%s)", e.Context(), e.sess.Q(), d, device)
+		fs := e.sess.(*flmSession)
+		how := "the prompt's"
+		// the multi-token prediction layer's drafts only when asked (BONSAIAI_DEV=ggml.mtp=1): on
+		// HTP0 a check of 2 rows costs 1.4 steps, of 4 rows 2, and the layer's head reads the whole
+		// output layer a draft, so they do not pay yet (docs/design/qualcomm-hexagon.md, M2c)
+		if m.HasMTP() && devenv.Value("ggml.mtp") == "1" {
+			if v, err := strconv.Atoi(devenv.Value("ggml.mtp.drafts")); err == nil {
+				m.SetMTPDrafts(v)
+			}
+			if err := m.UseMTP(); err != nil {
+				logf("no multi-token prediction drafts: %v", err)
+			} else {
+				// the prompt's drafts where they match, else the layer's (flmSession.draft, its gate)
+				fs.drafter = true
+				e.drafter = fs.draft
+				how = "the multi-token prediction layer's, or the prompt's"
+			}
+		}
+		if !fs.drafter {
+			// drafts from the prompt and the answer, only those that pay: a check of 4 rows costs
+			// about a step, a check that keeps fewer a step more (the kept rows read again)
+			e.drafter = LookupDraft
+			e.policy = newDraftPolicy()
+			e.policy.cost = fs.checkCost
+		}
+		logf("ready: context %d tokens, up to %d tokens per call, drafts of %d checked per call (%s; %s)", e.Context(), e.sess.Q(), d, how, device)
 	} else {
 		logf("ready: context %d tokens, up to %d tokens per call (%s)", e.Context(), e.sess.Q(), device)
 	}

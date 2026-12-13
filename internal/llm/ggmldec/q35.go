@@ -94,8 +94,20 @@ type Q35 struct {
 	// the windows and states before a check of drafts, to go back to (Check, Commit)
 	bconv, bssm map[int]ggml.Tensor
 	check       checked
-	cpu         ggml.Backend // the scheduler's last backend
-	sched       *ggml.Scheduler
+	// a check's rows into each Gated DeltaNet layer's recurrence (q, k, v, gate, beta, and the
+	// window's qkv rows), for Commit to replay a kept prefix without the whole model
+	pend   map[int]*pendRows
+	rsched *ggml.Scheduler
+	rlast  *graph
+
+	// the multi-token prediction layer (q35mtp.go): its weights are the file's blk.Layers.*
+	hasMTP bool
+	mtp    mtpState
+	// hid is the last graph's final hidden states (normed), rows of Hidden from position hidPos
+	hid    []float32
+	hidPos int
+	cpu    ggml.Backend // the scheduler's last backend
+	sched  *ggml.Scheduler
 	// last is the graph the scheduler allocated last, reused while the shape repeats (a graph
 	// once allocated cannot be allocated again: its tensors keep their buffers)
 	last *graph
@@ -130,7 +142,7 @@ func OpenQ35(l *ggml.Lib, be ggml.Backend, path string, ctx int) (*Q35, error) {
 	}
 	m := &Q35{Cfg: cfg, l: l, be: be, ctx: ctx, file: f, w: map[string]ggml.Tensor{},
 		kc: map[int]ggml.Tensor{}, vc: map[int]ggml.Tensor{}, conv: map[int]ggml.Tensor{}, ssm: map[int]ggml.Tensor{},
-		bconv: map[int]ggml.Tensor{}, bssm: map[int]ggml.Tensor{}}
+		bconv: map[int]ggml.Tensor{}, bssm: map[int]ggml.Tensor{}, pend: map[int]*pendRows{}}
 	m.rope = ggml.Rope{Dims: cfg.RopeDims, Sections: cfg.Sections, Mode: ggml.RopeIMRoPE, CtxOrig: cfg.CtxTrain,
 		FreqBase: cfg.FreqBase, FreqScale: 1, ExtFactor: 0, AttnFactor: 1, BetaFast: 32, BetaSlow: 1}
 	if err := m.loadWeights(); err != nil {
@@ -151,6 +163,10 @@ func OpenQ35(l *ggml.Lib, be ggml.Backend, path string, ctx int) (*Q35, error) {
 		return nil, err
 	}
 	if m.sched, err = l.NewScheduler([]ggml.Backend{be, m.cpu}, graphNodes); err != nil {
+		m.Close()
+		return nil, err
+	}
+	if m.rsched, err = l.NewScheduler([]ggml.Backend{be, m.cpu}, 1024); err != nil {
 		m.Close()
 		return nil, err
 	}
@@ -179,12 +195,11 @@ func (m *Q35) warmUp() error {
 // loadWeights makes a tensor of each trunk weight (the MTP layer's left out) and copies the
 // file's bytes in unchanged.
 func (m *Q35) loadWeights() error {
-	var names []string
-	for _, n := range m.file.Names() {
+	names := m.file.Names()
+	for _, n := range names {
 		if isMTP(n, m.Cfg.Layers) {
-			continue
+			m.hasMTP = true
 		}
-		names = append(names, n)
 	}
 	c, err := m.l.NewCtx(len(names)+1, 1)
 	if err != nil {
@@ -232,18 +247,27 @@ func isMTP(name string, layers int) bool {
 }
 
 func (m *Q35) makeState() error {
-	c, err := m.l.NewCtx(6*m.Cfg.Layers, 1)
+	c, err := m.l.NewCtx(12*m.Cfg.Layers+2, 1)
 	if err != nil {
 		return err
 	}
 	m.sctx = c
 	cfg := &m.Cfg
+	if m.hasMTP {
+		il := cfg.Layers
+		m.kc[il] = c.New2D(ggml.F16, int64(cfg.HeadDim*cfg.KVHeads), int64(m.ctx))
+		m.vc[il] = c.New2D(ggml.F16, int64(cfg.HeadDim*cfg.KVHeads), int64(m.ctx))
+	}
 	for il := range cfg.Layers {
 		if cfg.Recurrent(il) {
 			m.conv[il] = c.New1D(ggml.F32, int64((cfg.ConvK-1)*cfg.ConvChannels()))
 			m.ssm[il] = c.New1D(ggml.F32, int64(cfg.State*cfg.State*cfg.VHeads))
 			m.bconv[il] = c.New1D(ggml.F32, m.conv[il].Ne[0])
 			m.bssm[il] = c.New1D(ggml.F32, m.ssm[il].Ne[0])
+			S, Hk, Hv, r := int64(cfg.State), int64(cfg.KHeads), int64(cfg.VHeads), int64(CheckRowsN)
+			m.pend[il] = &pendRows{
+				q: c.New1D(ggml.F32, S*Hk*r), k: c.New1D(ggml.F32, S*Hk*r), v: c.New1D(ggml.F32, S*Hv*r),
+				g: c.New1D(ggml.F32, Hv*r), beta: c.New1D(ggml.F32, Hv*r), qkv: c.New1D(ggml.F32, int64(cfg.ConvChannels())*r)}
 		} else {
 			m.kc[il] = c.New2D(ggml.F16, int64(cfg.HeadDim*cfg.KVHeads), int64(m.ctx))
 			m.vc[il] = c.New2D(ggml.F16, int64(cfg.HeadDim*cfg.KVHeads), int64(m.ctx))
@@ -262,6 +286,7 @@ func (m *Q35) makeState() error {
 // Reset empties the sequence: positions back to 0, the recurrent states and windows to zero.
 func (m *Q35) Reset() {
 	m.pos = 0
+	m.mtp.forget(0)
 	for il, t := range m.conv {
 		ggml.Set(m.l, t, make([]float32, t.Ne[0]))
 		ggml.Set(m.l, m.ssm[il], make([]float32, m.ssm[il].Ne[0]))
@@ -278,6 +303,13 @@ func (m *Q35) Close() {
 	}
 	if m.sched != nil {
 		m.sched.Free()
+	}
+	m.mtp.close()
+	if m.rlast != nil {
+		m.rlast.c.Free()
+	}
+	if m.rsched != nil {
+		m.rsched.Free()
 	}
 	if m.cpu != 0 {
 		m.l.Close(m.cpu)
@@ -384,6 +416,7 @@ func (m *Q35) forward(toks []int32, all bool) ([]float32, error) {
 		}
 	}
 	t3 := time.Now()
+	b.start, b.lo = m.pos, 0
 	ggml.Set(m.l, b.inEmb, emb)
 	ggml.Set(m.l, b.inPos, b.positions())
 	ggml.Set(m.l, b.inMask, b.mask())
@@ -402,6 +435,15 @@ func (m *Q35) forward(toks []int32, all bool) ([]float32, error) {
 	}
 	out := make([]float32, rows*m.Cfg.Vocab)
 	ggml.Get(m.l, logits, out)
+	if gr.hidden != nil {
+		hr := int(gr.hidden.Ne[1])
+		if cap(m.hid) < hr*m.Cfg.Hidden {
+			m.hid = make([]float32, hr*m.Cfg.Hidden)
+		}
+		m.hid = m.hid[:hr*m.Cfg.Hidden]
+		ggml.Get(m.l, gr.hidden, m.hid)
+		m.hidPos = m.pos + n - hr
+	}
 	t6 := time.Now()
 	st.Embed += t1.Sub(t0)
 	st.Build += t2.Sub(t1)
@@ -409,7 +451,13 @@ func (m *Q35) forward(toks []int32, all bool) ([]float32, error) {
 	st.Set += t4.Sub(t3)
 	st.Compute += t5.Sub(t4)
 	st.Fetch += t6.Sub(t5)
+	start := m.pos
 	m.pos += n
+	if m.mtp.on {
+		if err := m.mtpFeed(toks, start); err != nil {
+			return nil, err
+		}
+	}
 	return out, nil
 }
 
@@ -428,6 +476,7 @@ type graph struct {
 	g      ggml.Graph
 	b      *builder
 	logits ggml.Tensor
+	hidden ggml.Tensor // the final hidden states of the last rows (for the MTP layer); nil: none
 }
 
 // graph returns the graph for n rows at the cache's position: the last one again when its
@@ -443,13 +492,16 @@ func (m *Q35) graph(n int, all bool) (*graph, bool, error) {
 		return nil, false, err
 	}
 	g := c.Graph(graphNodes)
-	b := &builder{m: m, c: c, g: g, n: n, kv: kv}
-	logits := c.Output(b.build(all))
-	c.Expand(g, logits)
+	b := &builder{m: m, c: c, g: g, n: n, kv: kv, saveRows: all && n <= CheckRowsN}
+	logits, hidden := b.build(all)
+	c.Expand(g, c.Output(logits))
+	if hidden != nil {
+		c.Expand(g, c.Output(hidden))
+	}
 	if m.last != nil {
 		m.last.c.Free()
 	}
-	m.last = &graph{key: key, c: c, g: g, b: b, logits: logits}
+	m.last = &graph{key: key, c: c, g: g, b: b, logits: logits, hidden: hidden}
 	return m.last, true, nil
 }
 
@@ -459,6 +511,11 @@ type builder struct {
 	c     *ggml.Ctx
 	g     ggml.Graph
 	n, kv int
+	// start is the position of the first row, lo the first position the attention sees (the
+	// MTP layer's cache starts anywhere); set before each call of a reused graph
+	start, lo int
+	// saveRows: a check's graph, the recurrences' inputs kept (pendRows)
+	saveRows bool
 
 	inEmb, inPos, inMask, inIdx ggml.Tensor
 }
@@ -478,12 +535,21 @@ func (b *builder) norm(x, w ggml.Tensor) ggml.Tensor {
 	return b.c.Mul(b.c.RMSNorm(x, b.m.Cfg.Eps), w)
 }
 
-func (b *builder) build(all bool) ggml.Tensor {
+// build is the trunk: the logits of the last row (every row with all) and, with the MTP layer,
+// the final hidden states of the last mtpRows rows (every row with all) for it.
+func (b *builder) build(all bool) (logits, hidden ggml.Tensor) {
 	c, cfg, n := b.c, &b.m.Cfg, int64(b.n)
 	b.inEmb = c.Input(c.New2D(ggml.F32, int64(cfg.Hidden), n))
 	b.inPos = c.Input(c.New1D(ggml.I32, 4*n))
 	b.inMask = c.Input(c.New2D(ggml.F16, int64(b.kv), n))
 	b.inIdx = c.Input(c.New1D(ggml.I64, n))
+	keep := n // rows past the last layer's attention
+	if !all {
+		keep = 1
+		if b.m.mtp.on {
+			keep = min(n, mtpRows)
+		}
+	}
 	x := b.inEmb
 	for il := range cfg.Layers {
 		res := x
@@ -493,27 +559,43 @@ func (b *builder) build(all bool) ggml.Tensor {
 		} else {
 			cur = b.attention(il, cur)
 		}
-		if il == cfg.Layers-1 && !all && n > 1 {
-			cur = b.lastRow(cur)
-			res = b.lastRow(res)
+		if il == cfg.Layers-1 && keep < n {
+			cur = b.lastRows(cur, keep)
+			res = b.lastRows(res, keep)
 		}
 		cur = c.Add(cur, res)
-		ffnRes := cur
-		h := b.norm(cur, b.wt(il, "post_attention_norm.weight"))
-		h = c.MulMat(b.wt(il, "ffn_down.weight"),
-			c.SwiGLU(c.MulMat(b.wt(il, "ffn_gate.weight"), h), c.MulMat(b.wt(il, "ffn_up.weight"), h)))
-		x = c.Add(h, ffnRes)
+		x = b.ffn(il, cur)
 	}
 	x = b.norm(x, b.m.w["output_norm.weight"])
-	head, ok := b.m.w["output.weight"]
-	if !ok {
-		head = b.m.w["token_embd.weight"]
+	if b.m.mtp.on {
+		hidden = x
 	}
-	return c.MulMat(head, x)
+	if !all && keep > 1 {
+		x = b.lastRows(x, 1)
+	}
+	return c.MulMat(b.head(), x), hidden
 }
 
-func (b *builder) lastRow(t ggml.Tensor) ggml.Tensor {
-	return b.c.View2D(t, t.Ne[0], 1, t.Nb[1], uintptr(b.n-1)*t.Nb[1])
+// ffn is the residual's MLP after the attention (post_attention_norm, SwiGLU).
+func (b *builder) ffn(il int, cur ggml.Tensor) ggml.Tensor {
+	c := b.c
+	h := b.norm(cur, b.wt(il, "post_attention_norm.weight"))
+	h = c.MulMat(b.wt(il, "ffn_down.weight"),
+		c.SwiGLU(c.MulMat(b.wt(il, "ffn_gate.weight"), h), c.MulMat(b.wt(il, "ffn_up.weight"), h)))
+	return c.Add(h, cur)
+}
+
+// head is the output layer (the embedding's when tied).
+func (b *builder) head() ggml.Tensor {
+	if t, ok := b.m.w["output.weight"]; ok {
+		return t
+	}
+	return b.m.w["token_embd.weight"]
+}
+
+// lastRows is a view of t's last k rows.
+func (b *builder) lastRows(t ggml.Tensor, k int64) ggml.Tensor {
+	return b.c.View2D(t, t.Ne[0], k, t.Nb[1], uintptr(t.Ne[1]-k)*t.Nb[1])
 }
 
 // attention is a full attention layer (build_layer_attn): q with its gate, q and k normed,
@@ -582,6 +664,18 @@ func (b *builder) linear(il int, x ggml.Tensor) ggml.Tensor {
 	}
 	q, k = l2(q), l2(k)
 
+	if b.saveRows {
+		p := b.m.pend[il]
+		save := func(src, dst ggml.Tensor) {
+			b.side(c.Cpy(src, c.View1D(dst, src.Ne[0]*src.Ne[1]*src.Ne[2]*src.Ne[3], 0)))
+		}
+		save(q, p.q)
+		save(k, p.k)
+		save(v, p.v)
+		save(g, p.g)
+		save(beta, p.beta)
+		save(qkv, p.qkv)
+	}
 	state := c.Reshape4D(b.m.ssm[il], S, S, Hv, 1)
 	res := c.GatedDeltaNet(q, k, v, g, beta, state)
 	f := func(k int64) uintptr { return l.RowSize(res.Type, k) }
@@ -605,11 +699,14 @@ func (b *builder) positions() []int32 {
 	return p
 }
 
-// mask is causal over the cache's first kv positions (f16 0 or -inf).
+// mask is causal over the cache's positions [lo, kv) (f16 0 or -inf).
 func (b *builder) mask() []uint16 {
 	m := make([]uint16, b.kv*b.n)
 	for i := range b.n {
-		for j := b.m.pos + i + 1; j < b.kv; j++ {
+		for j := range b.lo {
+			m[i*b.kv+j] = 0xfc00
+		}
+		for j := b.start + i + 1; j < b.kv; j++ {
 			m[i*b.kv+j] = 0xfc00
 		}
 	}
@@ -619,7 +716,7 @@ func (b *builder) mask() []uint16 {
 func (b *builder) indices() []int64 {
 	x := make([]int64, b.n)
 	for i := range x {
-		x[i] = int64(b.m.pos + i)
+		x[i] = int64(b.start + i)
 	}
 	return x
 }
